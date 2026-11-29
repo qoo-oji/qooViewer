@@ -1176,6 +1176,9 @@ struct ContentView: View {
         appState.fileBrowser = fileBrowser
         appState.welcomeLibrary = welcomeLibrary
         appState.smartLibrary = smartLibrary
+        #if DEBUG
+        appState.debugSidePanelBrowser = sidePanelBrowser
+        #endif
         // 「ツールバーを隠す」「プログレスバーを隠す」「サイドパネルを隠す」は、前回終了時
         // (またはこのセッション中に他のウインドウで変更された時点)の値をpreferencesから
         // 引き継ぐ。これにより、新しいウインドウ/タブや次回起動時にも同じ表示状態で始まる。
@@ -2146,6 +2149,9 @@ struct ContentView: View {
         // 一覧の並びを本のページ順に合わせる(BookContentsBrowserState.pageOrder参照)。
         newBrowser?.pageOrder = pageOrderMap()
         bookContentsBrowser = newBrowser
+        #if DEBUG
+        appState.debugBookContentsBrowser = newBrowser
+        #endif
         // 作り直した直後の一覧に、今表示しているページのハイライト+スクロールを反映させる。
         //
         // ユーザー報告: 画像を直接開いた状態から、その画像が入っているフォルダを開くと、

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -51,6 +52,103 @@ struct SidePanelBrowserStateTests {
                 images.appendingPathComponent("002.png"),
             ])
         }
+    }
+
+    // MARK: - 戻る/進む/上へでの一覧の位置(2026-11-29)
+
+    /// 一覧の代わりに位置を答え、着いた一覧を測ったことにする(`PanelListScrollTracker` そのものに実測を渡す)。
+    private func measure(_ tracker: PanelListScrollTracker, offsetY: CGFloat, rowCount: Int) {
+        // 1 行 20pt、見える高さ 200pt。
+        _ = tracker.update(
+            .init(offsetY: offsetY, visibleRect: CGRect(x: 0, y: offsetY, width: 200, height: 200),
+                  contentHeight: CGFloat(rowCount) * 20),
+            rowCount: rowCount
+        )
+    }
+
+    @Test("入った先は先頭から、戻る・進む・直前の場所への上へは離れたときの位置から(戻る・上へは元いたフォルダを強調して中央寄せ)")
+    func historyRestoresTheListPosition() async throws {
+        // 2026-11-29、実機で測った: 入ると親で見ていた位置のまま、戻ると位置が失われ、上へで出たフォルダが一番下に来ていた。
+        let fixture = try Fixture("browser-history-scroll")
+        let tracker = PanelListScrollTracker()
+        fixture.state.listScrollReporter = tracker
+        fixture.state.navigate(into: fixture.root)
+        await fixture.settle()
+        _ = fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: fixture.state.entries.count)
+        let rootCount = fixture.state.entries.count
+        measure(tracker, offsetY: 30, rowCount: rootCount)
+
+        fixture.state.navigate(into: fixture.inner)
+        await fixture.settle()
+        // まだ新しい一覧を測っていない(前の行数の実測しか無い)なら使わない。
+        let innerCount = fixture.state.entries.count
+        if innerCount != rootCount {
+            #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: innerCount) == nil)
+            #expect(tracker.hasPendingReveal)
+        }
+        measure(tracker, offsetY: 30, rowCount: innerCount)
+        #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: innerCount) == 0)
+        #expect(!fixture.state.revealsHighlightCentered)
+        measure(tracker, offsetY: 0, rowCount: innerCount)
+
+        fixture.state.goBack()
+        await fixture.settle()
+        measure(tracker, offsetY: 0, rowCount: rootCount)
+        // 届く範囲(行数 × 20 − 200)に収めた値。root の行は少ないので 0 に切り詰められることがある。
+        let reachable = max(0, CGFloat(rootCount) * 20 - 200)
+        #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: rootCount) == min(30, reachable))
+        #expect(fixture.state.highlightedURL == fixture.inner)
+        #expect(fixture.state.revealsHighlightCentered)
+        // 使い切ったら残らない。
+        #expect(!fixture.state.hasPendingArrival)
+
+        fixture.state.goForward()
+        await fixture.settle()
+        measure(tracker, offsetY: 0, rowCount: innerCount)
+        #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: innerCount) == 0)
+        #expect(fixture.state.highlightedURL == nil)
+
+        fixture.state.goUp()
+        await fixture.settle()
+        measure(tracker, offsetY: 0, rowCount: rootCount)
+        #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: rootCount) == min(30, reachable))
+        #expect(fixture.state.highlightedURL == fixture.inner)
+    }
+
+    @Test("離れた後に並べ替えを変えたら、戻っても先頭から")
+    func historyDropsThePositionWhenTheSortChanged() async throws {
+        let fixture = try Fixture("browser-history-scroll-sort")
+        let tracker = PanelListScrollTracker()
+        fixture.state.listScrollReporter = tracker
+        fixture.state.navigate(into: fixture.root)
+        await fixture.settle()
+        let rootCount = fixture.state.entries.count
+        measure(tracker, offsetY: 30, rowCount: rootCount)
+        fixture.state.navigate(into: fixture.inner)
+        await fixture.settle()
+        fixture.preferences.folderBrowserSortDirection = fixture.preferences.folderBrowserSortDirection == .ascending
+            ? .descending : .ascending
+        fixture.state.applySortSettings()
+        fixture.state.goBack()
+        await fixture.settle()
+        measure(tracker, offsetY: 0, rowCount: rootCount)
+        #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: rootCount) == 0)
+    }
+
+    @Test("見えていない行は、中央寄せなら縦の中央へ、そうでなければ端まで最小限に(見えていれば動かさない)")
+    func trackerRevealsCenteredOrMinimal() {
+        let tracker = PanelListScrollTracker()
+        measure(tracker, offsetY: 0, rowCount: 100)   // 0〜200 が見えている(10 行)
+        #expect(tracker.offsetToReveal(rows: 5...5, rowCount: 100, centered: true) == nil)
+        // 行 50(1000〜1020)。最小限なら下端に合わせて 820、中央なら 1010 − 100 = 910。
+        #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100) == 820)
+        #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100, centered: true) == 910)
+        // 戻す位置(base)から測る: 900 にいれば行 50 は見えている。
+        #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100, centered: true, fromOffset: 900) == nil)
+        // 末尾は届く所まで(2000 − 200)。
+        #expect(tracker.offsetToReveal(rows: 99...99, rowCount: 100, centered: true) == 1800)
+        #expect(tracker.scrollOffsetIfReady(5000, rowCount: 100) == 1800)
+        #expect(tracker.scrollOffsetIfReady(10, rowCount: 99) == nil)
     }
 
     // MARK: - 移動と履歴
@@ -316,8 +414,9 @@ struct SidePanelBrowserStateTests {
         fixture.state.goBack()
         await fixture.settle()
         #expect(fixture.state.currentDirectory == fixture.root)
-        // 戻ると「上へ」の強調(highlightedURL)は外れるが、今の本の行は変わらない。
-        #expect(fixture.state.highlightedURL == nil)
+        // 戻り先が今いたフォルダの親なら、今いたフォルダを「上へ」と同じ強調(highlightedURL)で示す(2026-11-29。ファイルブラウザの
+        // 戻ると同じ ―― 以前は外していた)。今の本の行は変わらない。
+        #expect(fixture.state.highlightedURL == fixture.inner)
         #expect(fixture.state.currentBookRowURL == fixture.images)
 
         // 「上へ」で出てきたフォルダは highlightedURL の側。

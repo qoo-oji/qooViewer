@@ -86,6 +86,15 @@ AppKit のブートストラップ(`NSApplication` + `NSHostingView`)で SwiftUI
     見えきっている項目の範囲・選んでいる項目と、その縦位置(0 = 上端、1 = 下端)。`scrollToY` があれば先にそこへスクロールする。戻る/進むで一覧の
     位置が戻るかの検証に使った、2026-11-29)/ `fileBrowserArrangement '{"sortDirection":"descending","iconSize":160,"treeWidth":300}'`(一覧の並び ――
     `sortKey` / `sortDirection` / `showsHiddenFiles` / `iconSize` / `treeWidth`。省いたものは変えず、今の値を返す)/
+    `sidePanelFolder '{"windowNumber":N,"action":"into","path":…}'`(サイドパネル上段。`action` は back / forward / up / into)・
+    `bookContents '{"windowNumber":N,"action":"into","index":3}'`(下段。into は一覧の何行目へ踏み込むか)・
+    `smartLibraryGrid '{"windowNumber":N,"grouping":"author","openGroup":…}'`(`exitGroup: true` で束から出る)。どれも `scrollToY` で先に
+    一覧を動かし(一覧の `ScrollPosition` を通す ―― クリップビューを直に動かすと SwiftUI が次の更新で位置を戻すことがあった)、動かした後の
+    状態と寸法(`geometry`: 位置・行数・縦に見えきっている行・目印の行の縦位置)を返す。寸法は次の実測で更新されるので、読む側は
+    落ち着くまで読み直す。サイドパネルは本を開いた窓でしか出ないので、シークレットウインドウ(`newWindow '{"private":true}'` →
+    `open '{"via":"windowNumber",…}'` → `setSidePanel '{"mode":"browser","hidden":false,"windowNumber":N}'`)で行う(2026-11-29)。
+    スマートライブラリの束は書誌の値が要り、シークレットウインドウだけでは集めないので、ふつうの窓で行い、保存データ(ストア・
+    `MetadataCorpus`・`SmartLibrary`)を前後で控えて戻す/
     `fileBrowserContextMenu '{"path":…,"kind":"tree","isVolume":true}'`(右クリックメニューを AppKit の一覧と同じ `FileBrowserMenuBuilder`
     で組んで、題・淡色・⌥ で入れ替わる項目を返す。`kind` は folder / file / tree、`isVolume` はボリュームの行)/
     `fileBrowserMenuCommand '{"command":"openAsBookInNewTab","path":…,"kind":"folder"}'`(その項目を選んだのと同じ。淡色なら断る。開く 8 項目だけ)/

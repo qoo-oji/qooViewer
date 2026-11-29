@@ -207,7 +207,8 @@ final class DebugControlPort {
                 guard let mode = SidePanelMode(rawValue: raw) else { throw Failure("unknown side panel mode: \(raw)") }
                 stores.preferences.sidePanelMode = mode
             }
-            if let hidden = arguments["hidden"] as? Bool { try frontmost().hideSidePanel = hidden }
+            // `windowNumber` があればその窓(シークレットの窓のサイドパネルを出すため。2026-11-29)。
+            if let hidden = arguments["hidden"] as? Bool { try appState(arguments).hideSidePanel = hidden }
             return ["mode": stores.preferences.sidePanelMode.rawValue]
         case "newWindow":
             guard let opener = appDelegate?.openNewWindowFromDock else { throw Failure("the app delegate is not ready") }
@@ -339,6 +340,10 @@ final class DebugControlPort {
                 "sortKey": browser.sortKey.rawValue, "sortDirection": browser.sortDirection.rawValue,
                 "showsHiddenFiles": browser.showsHiddenFiles, "iconSize": browser.iconSize, "treeWidth": browser.treeWidth,
             ] as [String: Any]
+        case "sidePanelFolder", "bookContents", "smartLibraryGrid":
+            // サイドパネルの上段(フォルダブラウザ)・下段(本の中身ブラウザ)・スマートライブラリのグリッドの移動と、一覧の寸法
+            // (戻る/進む/上へ・束から出たときの位置の検証。2026-11-29)。
+            return try sidePanelOrSmartGrid(command, arguments)
         case "fileBrowserListGeometry":
             // 右の一覧(リスト・アイコン)のスクロール位置と、縦に見えきっている項目の範囲・選んでいる項目の位置(2026-11-29)。
             // `scrollToY` があれば先にその位置へ動かす(利用者がスクロールしたのと同じく、クリップビューを動かす)。
@@ -455,6 +460,83 @@ final class DebugControlPort {
             return [:] as [String: Any]
         default:
             throw Failure("unknown command: \(command)")
+        }
+    }
+
+    /// `sidePanelFolder` / `bookContents` / `smartLibraryGrid` の中身。`action`(back / forward / up / into)・`path`(上段の into)・
+    /// `index`(下段の into: 一覧の何行目へ踏み込むか)・`grouping` / `openGroup` / `exitGroup`(グリッド)・`scrollToY` を受け、
+    /// 動かした後の状態を返す(寸法は次の実測で更新されるので、動かした直後の値は古いことがある ―― 読む側が待って読み直す)。
+    private func sidePanelOrSmartGrid(_ command: String, _ arguments: [String: Any]) throws -> Any {
+        let app = try appState(arguments)
+        let action = arguments["action"] as? String
+        switch command {
+        case "sidePanelFolder":
+            guard let browser = app.debugSidePanelBrowser else { throw Failure("no side panel folder browser") }
+            switch action {
+            case "back": browser.goBack()
+            case "forward": browser.goForward()
+            case "up": browser.goUp()
+            case "into":
+                guard let path = arguments["path"] as? String else { throw Failure("into needs path") }
+                browser.navigate(into: URL(filePath: path, directoryHint: .isDirectory))
+            case nil: break
+            default: throw Failure("unknown action: \(action ?? "")")
+            }
+            let tracker = browser.listScrollReporter as? PanelListScrollTracker
+            if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
+            let entries = browser.entries
+            let highlighted = browser.highlightedURL.flatMap { url in entries.firstIndex { $0.url.path == url.path } }
+            let bookRow = browser.currentBookRowURL.flatMap { url in entries.firstIndex { $0.url.path == url.path } }
+            return [
+                "directory": browser.currentDirectory?.path ?? NSNull(), "isListingStale": browser.isListingStale,
+                "entryCount": entries.count, "highlighted": highlighted ?? NSNull(), "bookRow": bookRow ?? NSNull(),
+                "geometry": tracker?.debugGeometry(highlightedRows: highlighted.map { [$0] } ?? []) ?? NSNull(),
+            ] as [String: Any]
+        case "bookContents":
+            guard let contents = app.debugBookContentsBrowser else { throw Failure("no book contents browser") }
+            switch action {
+            case "back": contents.goBack()
+            case "forward": contents.goForward()
+            case "up": contents.goUp()
+            case "into":
+                guard let index = arguments["index"] as? Int, contents.entries.indices.contains(index) else {
+                    throw Failure("into needs a valid index")
+                }
+                contents.navigate(contents.entries[index])
+            case nil: break
+            default: throw Failure("unknown action: \(action ?? "")")
+            }
+            let tracker = contents.listScrollReporter as? PanelListScrollTracker
+            if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
+            let entries = contents.entries
+            let highlighted = entries.indices.filter { contents.highlightedMatchKeys.contains(entries[$0].matchKey) }
+            return [
+                "locationName": contents.currentLocationName ?? NSNull(), "canGoBack": contents.canGoBack,
+                "entryCount": entries.count, "highlighted": highlighted,
+                "geometry": tracker?.debugGeometry(highlightedRows: highlighted) ?? NSNull(),
+            ] as [String: Any]
+        default:
+            guard let smart = app.smartLibrary else { throw Failure("no smart library") }
+            if let raw = arguments["grouping"] as? String {
+                guard let grouping = SmartGrouping(rawValue: raw) else { throw Failure("unknown grouping: \(raw)") }
+                smart.grouping = grouping
+            }
+            if let name = arguments["openGroup"] as? String { smart.openedGroup = name }
+            if arguments["exitGroup"] as? Bool == true { smart.openedGroup = nil }
+            let tracker = smart.debugGridScrollTracker
+            if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
+            let items = smart.gridItems
+            let selected = items.indices.filter { smart.selection.contains(items[$0].id) }
+            let columns = max(tracker?.columns ?? 1, 1)
+            let groupNames: [String] = items.compactMap { item in
+                if case .group(_, let name, _) = item { return name }
+                return nil
+            }
+            return [
+                "openedGroup": smart.openedGroup ?? NSNull(), "itemCount": items.count, "groupNames": groupNames,
+                "selected": selected, "columns": columns,
+                "geometry": tracker?.debugGeometry(highlightedRows: selected.map { $0 / columns }) ?? NSNull(),
+            ] as [String: Any]
         }
     }
 

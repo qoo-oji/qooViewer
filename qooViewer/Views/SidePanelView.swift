@@ -632,6 +632,10 @@ struct SidePanelView: View {
                                 folderRow(entry)
                             }
                         }
+                        #if DEBUG
+                        // 実機の検証で Debug の制御口が一覧を動かすため(PanelListScrollTracker.scrollView)。ScrollView の内側に置く。
+                        .background(ScrollViewAccessor(onResolve: { [folderScrollTracker] in folderScrollTracker.scrollView = $0 }))
+                        #endif
                     }
                     // 移った先を読み終えるまでは、前のフォルダの一覧を押させず、少し待ってから回転表示(2026-10-06 の応答性の点検 R5-3)。
                     .allowsHitTesting(!folderState.isListingStale)
@@ -692,7 +696,14 @@ struct SidePanelView: View {
         // .onAppearでも同じ呼び出しをしておくのは、このセクションが表示されていない間
         // (パネルを隠している、別のモードを表示している、環境設定ウインドウで変更した)の
         // 変更を取りこぼさないため。設定が変わっていなければ何もしないので二重呼び出しは無害。
-        .onAppear { folderState.applySortSettings() }
+        .onAppear {
+            folderState.applySortSettings()
+            // 場所を離れるときに位置を答える(SidePanelBrowserState.listScrollReporter)。
+            folderState.listScrollReporter = folderScrollTracker
+            #if DEBUG
+            folderScrollTracker.debugScrollTo = { [position = $folderScrollPosition] y in position.wrappedValue.scrollTo(y: y) }
+            #endif
+        }
         .onChange(of: preferences.folderBrowserSort) { _, _ in
             folderState.applySortSettings()
         }
@@ -702,12 +713,35 @@ struct SidePanelView: View {
     /// 下段(本の中身ブラウザ)のscrollToHighlighted(proxy:animated:)のフォルダ一覧版。
     /// 行が画面から外れていたら、見える位置まで最小限だけスクロールする(既に見えているなら
     /// 何もしない)。計算と、なぜproxy.scrollToを使わないのかはPanelListScrollTracker参照。
+    ///
+    /// 移動の後(`SidePanelBrowserState.takeArrivalOffset`)は、新しい一覧を測れてから 1 度だけ、先頭か離れたときの位置へ置き、
+    /// そこで目印の行が見えていなければ中央へ寄せる(1 回の scrollTo で。2026-11-29 ―― 以前は前の一覧の位置のまま最小限に
+    /// 動かしたので、入った先が親で見ていた位置から始まり、戻ると位置が失われ、上へで出てきたフォルダが一番下に来ていた)。
+    /// 上へ・戻る・本を開いて別のフォルダへ着いたときは、見えていなければ中央へ(`revealsHighlightCentered`)。
     private func scrollToHighlightedFolder(animated: Bool = true) {
         let entries = filteredFolderEntries
-        guard let highlighted = folderState.highlightedURL,
-              // 絞り込みで一覧から外れている行へはスクロールできない。
-              let row = entries.firstIndex(where: { $0.url.path == highlighted.path }),
-              let target = folderScrollTracker.offsetToReveal(rows: row...row, rowCount: entries.count)
+        let row = folderState.highlightedURL.flatMap { highlighted in
+            // 絞り込みで一覧から外れている行へはスクロールできない。
+            entries.firstIndex(where: { $0.url.path == highlighted.path })
+        }
+        if folderState.hasPendingArrival {
+            // 新しい一覧を測れるまで待つ(測れていなければ保留の旗が立ち、次の実測でここへ戻る)。
+            guard let wanted = folderState.takeArrivalOffsetIfMeasured(using: folderScrollTracker, rowCount: entries.count) else { return }
+            var target = wanted
+            if let row, let reveal = folderScrollTracker.offsetToReveal(
+                rows: row...row, rowCount: entries.count, centered: folderState.revealsHighlightCentered, fromOffset: wanted
+            ) {
+                target = reveal
+            }
+            if abs(target - (folderScrollTracker.currentOffsetY ?? -1)) > 0.5 {
+                folderScrollPosition.scrollTo(y: target)
+            }
+            return
+        }
+        guard let row,
+              let target = folderScrollTracker.offsetToReveal(
+                rows: row...row, rowCount: entries.count, centered: folderState.revealsHighlightCentered
+              )
         else { return }
         if animated {
             withAnimation { folderScrollPosition.scrollTo(y: target) }
@@ -1152,6 +1186,9 @@ private struct BookContentsSectionView: View {
                                 row(for: entry)
                             }
                         }
+                        #if DEBUG
+                        .background(ScrollViewAccessor(onResolve: { [scrollTracker] in scrollTracker.scrollView = $0 }))
+                        #endif
                     }
                     .scrollPosition($scrollPosition)
                     // 一覧の寸法とスクロール量を実測して控える(PanelListScrollTracker参照)。
@@ -1214,6 +1251,13 @@ private struct BookContentsSectionView: View {
             }
         }
         .onDisappear { stepInFailureDismissTask?.cancel() }
+        // 階層を離れるときに位置を答える(BookContentsBrowserState.listScrollReporter)。本が替わると状態も替わる。
+        .task(id: ObjectIdentifier(state)) {
+            state.listScrollReporter = scrollTracker
+            #if DEBUG
+            scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
+            #endif
+        }
         // 踏み込んだ階層の画像をビューアに表示する(BookContentsBrowserState.requestPageOfSteppedInLevel)。ページ番号は今の並びから
         // 引く(頼みは鍵で来る。除外・並べ替えで番号はずれうる)。
         .onChange(of: state.steppedInPageRequest) { _, request in
@@ -1225,11 +1269,29 @@ private struct BookContentsSectionView: View {
     /// 今表示しているページの行(見開きで2ページとも表示中なら、その2行)が画面から外れて
     /// いたら、見える位置まで最小限だけスクロールする。既に見えているなら何もしない
     /// (計算と、なぜproxy.scrollToを使わないのかはPanelListScrollTracker参照)。
+    ///
+    /// 階層を移った後(`BookContentsBrowserState.takeArrivalOffsetIfMeasured`)は、新しい一覧を測れてから 1 度だけ、先頭か離れたときの
+    /// 位置へ置き、そこで今のページの行が見えていなければ中央へ寄せる(上段の scrollToHighlightedFolder と同じ。2026-11-29 ―― 以前は
+    /// 前の一覧の位置のまま最小限に動かしたので、戻ると位置が失われ先頭から見えていた)。
     private func scrollToHighlighted(animated: Bool = true) {
         let entries = filteredEntries
         // 絞り込みで一覧から外れている行へはスクロールできない(folderSectionと同じ理由)。
-        guard let first = entries.firstIndex(where: { state.highlightedMatchKeys.contains($0.matchKey) }),
-              let last = entries.lastIndex(where: { state.highlightedMatchKeys.contains($0.matchKey) }),
+        let first = entries.firstIndex(where: { state.highlightedMatchKeys.contains($0.matchKey) })
+        let last = entries.lastIndex(where: { state.highlightedMatchKeys.contains($0.matchKey) })
+        if state.hasPendingArrival {
+            guard let wanted = state.takeArrivalOffsetIfMeasured(using: scrollTracker, rowCount: entries.count) else { return }
+            var target = wanted
+            if let first, let last, let reveal = scrollTracker.offsetToReveal(
+                rows: first...last, rowCount: entries.count, centered: true, fromOffset: wanted
+            ) {
+                target = reveal
+            }
+            if abs(target - (scrollTracker.currentOffsetY ?? -1)) > 0.5 {
+                scrollPosition.scrollTo(y: target)
+            }
+            return
+        }
+        guard let first, let last,
               let target = scrollTracker.offsetToReveal(rows: first...last, rowCount: entries.count)
         else { return }
         if animated {
@@ -2105,7 +2167,7 @@ private struct SidePanelPagesSectionView: View {
 ///
 /// スクロール中は毎フレーム実測値が届くため、@Stateではなくこの参照型に控える
 /// (@Stateに書くと、指を動かしている間じゅう一覧全体のbodyが評価され直す)。
-@MainActor final class PanelListScrollTracker {
+@MainActor final class PanelListScrollTracker: PanelListScrollReporting {
     /// 一覧の寸法とスクロール量の実測値(.onScrollGeometryChangeが届ける)。
     struct Metrics: Equatable {
         var offsetY: CGFloat
@@ -2129,6 +2191,47 @@ private struct SidePanelPagesSectionView: View {
     /// 寸法をまだ観測できていない時点で来た「この行を見せる」指示を覚えておく旗。
     private(set) var hasPendingReveal = false
 
+    #if DEBUG
+    /// 実機の検証(Debug の制御口)が一覧を動かすための、裏の NSScrollView(`ScrollViewAccessor` が入れる)。
+    weak var scrollView: NSScrollView?
+    /// グリッドの列の数(スマートライブラリのグリッドが入れる。制御口が枠の位置を割り出すため)。
+    var columns = 1
+    /// 制御口が読む、最後に測った寸法と、そのときの行数。
+    var currentMetrics: Metrics? { metrics }
+    var observedRowCount: Int { rowCount }
+
+    /// 制御口へ返す寸法: 位置・見える高さ・行数・縦に見えきっている行の範囲と、`highlightedRows` の行の縦位置(0 = 上端、1 = 下端)。
+    func debugGeometry(highlightedRows: [Int]) -> [String: Any] {
+        guard let metrics, metrics.contentHeight > 0, rowCount > 0 else { return ["ready": false] }
+        let pitch = (metrics.contentHeight - verticalPadding * 2 + rowSpacing) / CGFloat(rowCount)
+        let rowHeight = pitch - rowSpacing
+        let visible = metrics.visibleRect
+        func top(_ row: Int) -> CGFloat { verticalPadding + pitch * CGFloat(row) }
+        let fully = (0..<rowCount).filter { top($0) >= visible.minY - 0.5 && top($0) + rowHeight <= visible.maxY + 0.5 }
+        return [
+            "ready": true, "offsetY": metrics.offsetY, "visibleHeight": visible.height,
+            "contentHeight": metrics.contentHeight, "rowCount": rowCount,
+            "firstFullyVisible": fully.first ?? NSNull(), "lastFullyVisible": fully.last ?? NSNull(),
+            "highlightedRows": highlightedRows,
+            "highlightedPositions": highlightedRows.map { Double((top($0) + rowHeight / 2 - visible.minY) / max(visible.height, 1)) },
+        ]
+    }
+
+    /// 一覧の `ScrollPosition` を動かす口(一覧が入れる)。クリップビューを直に動かすと、SwiftUI が次の更新で `ScrollPosition` の
+    /// 位置へ戻すことがあったので、こちらを先に使う(2026-11-29 の実測)。
+    var debugScrollTo: ((CGFloat) -> Void)?
+
+    /// 制御口から一覧を `y` へ動かす。
+    func debugScroll(toY y: CGFloat) {
+        if let debugScrollTo { return debugScrollTo(y) }
+        guard let scrollView else { return }
+        let clip = scrollView.contentView
+        let target = clip.constrainBoundsRect(NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: y), size: clip.bounds.size)).origin
+        clip.scroll(to: target)
+        scrollView.reflectScrolledClipView(clip)
+    }
+    #endif
+
     /// `.onScrollGeometryChange`のactionから呼ぶ。控えを更新し、保留中の指示があればtrueを返す
     /// (呼び出し側はその場でスクロールをやり直す)。
     func update(_ metrics: Metrics, rowCount: Int) -> Bool {
@@ -2140,7 +2243,15 @@ private struct SidePanelPagesSectionView: View {
     /// `rows`の行(見開きで2行にまたがるときは、その範囲)を見せるために必要なスクロール位置。
     /// 既に見えていて動かす必要が無ければnil。寸法をまだ観測していない/控えが古い場合も、
     /// 保留の旗を立ててnilを返す(次に実測値が届いた時点でやり直される)。
-    func offsetToReveal(rows: ClosedRange<Int>, rowCount: Int) -> CGFloat? {
+    ///
+    /// - Parameter centered: 見えていなければ、最小限ではなく**縦の中央**へ寄せる(端では届く所まで)。移動の後に元いたフォルダ・束を
+    ///   見せるとき(上へ・戻る)。最小限だと、下のほうにあった行が一覧の一番下に来ていた(2026-11-29、利用者の報告 ―― ファイル
+    ///   ブラウザの `FileBrowserState.ScrollPlacement.centeredIfHidden` と同じ決まり)。
+    /// - Parameter base: 今の位置の代わりに、この位置にいるとして測る(これから戻す位置。`scrollOffsetIfReady` で求めた値)。
+    ///   動かす必要が無ければ nil(呼び出し側は `base` へ動かす)。
+    func offsetToReveal(
+        rows: ClosedRange<Int>, rowCount: Int, centered: Bool = false, fromOffset base: CGFloat? = nil
+    ) -> CGFloat? {
         guard let metrics, metrics.contentHeight > 0, rowCount > 0, self.rowCount == rowCount else {
             hasPendingReveal = true
             return nil
@@ -2152,22 +2263,45 @@ private struct SidePanelPagesSectionView: View {
         let rowHeight = pitch - rowSpacing
         let top = verticalPadding + pitch * CGFloat(rows.lowerBound)
         let bottom = verticalPadding + pitch * CGFloat(rows.upperBound) + rowHeight
-        let visible = metrics.visibleRect
+        let offset = base ?? metrics.offsetY
+        let visible = metrics.visibleRect.offsetBy(dx: 0, dy: offset - metrics.offsetY)
 
-        let delta: CGFloat
-        if top < visible.minY {
+        let target: CGFloat
+        if top >= visible.minY, bottom <= visible.maxY {
+            return nil // 既に見えている: 動かさない(ユーザー報告: 不要なスクロールが目障り)
+        } else if centered {
+            let maxOffset = max(0, metrics.contentHeight - visible.height)
+            target = min(max(0, (top + bottom) / 2 - visible.height / 2), maxOffset)
+        } else if top < visible.minY {
             // 上へはみ出している。はみ出した分だけ戻す。
-            delta = top - visible.minY
-        } else if bottom > visible.maxY {
+            target = max(0, offset + top - visible.minY)
+        } else {
             // 下へはみ出している。はみ出した分だけ進める(2行が画面に収まらないほど狭い
             // ときは、読み順で先にくる行の方を優先して見せる)。
-            delta = min(bottom - visible.maxY, top - visible.minY)
-        } else {
-            return nil // 既に見えている: 動かさない(ユーザー報告: 不要なスクロールが目障り)
+            target = max(0, offset + min(bottom - visible.maxY, top - visible.minY))
         }
-        let target = max(0, metrics.offsetY + delta)
-        guard abs(target - metrics.offsetY) > 0.5 else { return nil }
+        guard abs(target - offset) > 0.5 else { return nil }
         return target
+    }
+
+    /// 一覧を `y` へ戻すときの、届く範囲に収めた位置(移動で着いた一覧を、離れたときの位置・先頭へ。2026-11-29)。今の行数の寸法を
+    /// まだ測っていなければ、保留の旗を立てて nil(次の実測で `update` が true を返すので、呼び出し側がやり直す)。
+    func scrollOffsetIfReady(_ y: CGFloat, rowCount: Int) -> CGFloat? {
+        guard let metrics, metrics.contentHeight > 0, self.rowCount == rowCount else {
+            hasPendingReveal = true
+            return nil
+        }
+        hasPendingReveal = false
+        return min(max(0, y), max(0, metrics.contentHeight - metrics.visibleRect.height))
+    }
+
+    /// 今の位置(ふつうに動かした後の実測)。動かした直後で実測がまだなら、動かす前の位置。
+    var currentOffsetY: CGFloat? { metrics?.offsetY }
+
+    /// `PanelListScrollReporting`: 今 `rowCount` 行の一覧を測っているなら、その位置(場所を離れるときに履歴へ添える)。
+    func scrollOffset(showingRowCount rowCount: Int) -> CGFloat? {
+        guard let metrics, metrics.contentHeight > 0, rowCount > 0, self.rowCount == rowCount else { return nil }
+        return metrics.offsetY
     }
 
     /// 1 画面に収まる行の数(PageUp / PageDown で動く行数。スマートライブラリのグリッド、2026-09-22)。寸法をまだ

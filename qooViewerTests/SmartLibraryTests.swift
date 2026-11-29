@@ -520,6 +520,39 @@ struct SmartLibraryTests {
         #expect(state.revealRequest?.id == "series|月の庭")
     }
 
+    @Test("グリッドで束から出ると、束へ入る前のグリッドの位置を添えて、出てきた束を見せるよう頼む(2026-11-29)")
+    func exitingAGroupRestoresTheGridPosition() {
+        // 実機で測った: 束の中の位置のまま最小限に動かし、出てきた束がグリッドの一番下に来ていた。
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let state = SmartLibraryViewState(defaults: suite.defaults)
+        state.sortKey = .fileName
+        state.viewMode = .grid
+        state.update(books: [
+            book("/b/a.zip", series: "月の庭", volume: "1"),
+            book("/b/b.zip", title: "星の庭"),
+            book("/b/c.zip", series: "月の庭", volume: "2"),
+        ], shelves: [])
+        state.grouping = .series
+        state.recompute(now: now)
+        // グリッドはスクロールのたびに、いまの場面の鍵へ位置を控える(HomeScrollRestorer.observe)。
+        state.scrollMemory.save(CGPoint(x: 0, y: 480), for: state.scrollKey(for: .grid))
+        state.openedGroup = "月の庭"
+        state.recompute(now: now)
+        state.scrollMemory.save(CGPoint(x: 0, y: 40), for: state.scrollKey(for: .grid))
+        state.openedGroup = nil
+        state.recompute(now: now)
+        #expect(state.revealRequest?.id == "series|月の庭")
+        #expect(state.revealRequest?.restoringY == 480)
+
+        // 控えが無ければ位置は添えない(見えていなければ中央へ寄せるだけ)。控えは出たときに使い切っている。
+        state.openedGroup = "月の庭"
+        state.recompute(now: now)
+        state.openedGroup = nil
+        state.recompute(now: now)
+        #expect(state.revealRequest?.restoringY == nil)
+    }
+
     @Test("リストで開いた束の中の本は選べたまま。グリッドへ移る・束を閉じると、その束の選択に置き換わる(2026-10-04、監査 SL-2)")
     func innerBookSelectionFollowsTheViewMode() {
         let suite = TestDefaultsPool.checkout()

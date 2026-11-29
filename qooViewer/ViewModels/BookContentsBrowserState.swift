@@ -50,8 +50,39 @@ final class BookContentsBrowserState: ObservableObject {
 
     private var currentLevel: BookEntryLevel
     private var currentLocator: ArchiveLocator?
-    private var backStack: [(BookEntryLevel, ArchiveLocator?)] = []
-    private var forwardStack: [(BookEntryLevel, ArchiveLocator?)] = []
+    /// いま出ている一覧(下段。弱参照)。階層を離れるときにスクロール位置を聞く(`SidePanelBrowserState.listScrollReporter` と同じ)。
+    weak var listScrollReporter: PanelListScrollReporting?
+    /// 戻る/進むの履歴の 1 件。階層と、そこを離れたときの一覧の位置(2026-11-29、利用者の要望 ―― 上段・ファイルブラウザと
+    /// 同じ決まり。以前は階層だけを積み、戻ると一覧が先頭から見えていた ―― 実機で測った)。ページ送りで辿り直した道筋
+    /// (`applyResolvedLevel`)は位置を持たない。
+    private struct HistoryEntry {
+        let level: BookEntryLevel
+        let locator: ArchiveLocator?
+        var scrollOffset: CGFloat?
+    }
+
+    private var backStack: [HistoryEntry] = []
+    private var forwardStack: [HistoryEntry] = []
+    /// 移った階層の一覧を、読み終えたらどの位置から見せるか(先頭、または戻る/進むで離れたときの位置)。画面が新しい一覧を
+    /// 測れたときに `takeArrivalOffsetIfMeasured` で 1 度だけ使う。publish しない(一覧の差し替えの知らせに乗って届く)。
+    private var arrivalOffset: CGFloat?
+
+    /// 今の階層を、履歴に積む 1 件にする(位置は、一覧が今の階層を出し終えていて、その行数を測っているときだけ)。
+    private func currentHistoryEntry() -> HistoryEntry {
+        let offset = isListingPending ? nil : listScrollReporter?.scrollOffset(showingRowCount: entries.count)
+        return HistoryEntry(level: currentLevel, locator: currentLocator, scrollOffset: offset)
+    }
+
+    /// 移動の後の位置の頼みが残っているか(画面が、一覧を測り終えるのを待っている間)。
+    var hasPendingArrival: Bool { arrivalOffset != nil }
+
+    /// 移動の後の、一覧を見せ始める位置(届く範囲に収めたもの。`SidePanelBrowserState.takeArrivalOffsetIfMeasured` と同じ)。
+    func takeArrivalOffsetIfMeasured(using tracker: PanelListScrollTracker, rowCount: Int) -> CGFloat? {
+        guard let arrivalOffset, !isListingPending,
+              let reachable = tracker.scrollOffsetIfReady(arrivalOffset, rowCount: rowCount) else { return nil }
+        self.arrivalOffset = nil
+        return reachable
+    }
     /// 本自身のルート階層(init時点のcurrentLevel/currentLocatorと同じ値。以後変更しない)。
     /// revealCurrentPage(sortKeys:)が、現在どこにいるかに関わらず常に本の最初から
     /// たどり直せるようにするために保持する。
@@ -280,6 +311,7 @@ final class BookContentsBrowserState: ObservableObject {
         // その場で一時ファイルが消える)。
         backStack.removeAll()
         forwardStack.removeAll()
+        arrivalOffset = nil
         currentLevel = .imageFileList([])
         rootLevel = .imageFileList([])
         currentLocator = nil
@@ -477,8 +509,10 @@ final class BookContentsBrowserState: ObservableObject {
         }
         switch result {
         case .success(let next?):
-            backStack.append((currentLevel, currentLocator))
+            backStack.append(currentHistoryEntry())
             forwardStack.removeAll()
+            // 踏み込んだ先は先頭から(以前は前の一覧の位置のまま見せていた)。
+            arrivalOffset = 0
             currentLevel = next.0
             currentLocator = next.1
             awaitsSteppedInListing = true
@@ -606,20 +640,25 @@ final class BookContentsBrowserState: ObservableObject {
     }
 
     func goBack() {
-        guard let (level, locator) = backStack.popLast() else { return }
+        guard let entry = backStack.popLast() else { return }
+        let (level, locator) = (entry.level, entry.locator)
         historyMoveSerial &+= 1
         awaitsSteppedInListing = false
-        forwardStack.append((currentLevel, currentLocator))
+        forwardStack.append(currentHistoryEntry())
+        // 戻り先を離れたときの位置へ(位置が無ければ先頭から)。
+        arrivalOffset = entry.scrollOffset ?? 0
         currentLevel = level
         currentLocator = locator
         reload()
     }
 
     func goForward() {
-        guard let (level, locator) = forwardStack.popLast() else { return }
+        guard let entry = forwardStack.popLast() else { return }
+        let (level, locator) = (entry.level, entry.locator)
         historyMoveSerial &+= 1
         awaitsSteppedInListing = false
-        backStack.append((currentLevel, currentLocator))
+        backStack.append(currentHistoryEntry())
+        arrivalOffset = entry.scrollOffset ?? 0
         currentLevel = level
         currentLocator = locator
         reload()
@@ -749,8 +788,10 @@ final class BookContentsBrowserState: ObservableObject {
         path: [(BookEntryLevel, ArchiveLocator?)], final: (BookEntryLevel, ArchiveLocator?),
         entries newEntries: [BookInternalBrowsing.Entry], sortKeys: [String]
     ) {
-        backStack = path
+        backStack = path.map { HistoryEntry(level: $0.0, locator: $0.1, scrollOffset: nil) }
         forwardStack.removeAll()
+        // ページ送りで別の階層へ移った: その階層は先頭から(今のページの行は、見えていなければ最小限に動かして見せる)。
+        arrivalOffset = 0
         awaitsSteppedInListing = false
         currentLevel = final.0
         currentLocator = final.1

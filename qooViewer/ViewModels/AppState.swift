@@ -981,6 +981,11 @@ final class AppState: ObservableObject {
     weak var welcomeLibrary: WelcomeLibraryState?
     /// このウインドウのスマートライブラリの状態。表示メニューの「アイコン」「リスト」が見せ方を切り替える(2026-09-27)。持ち主はContentView。
     weak var smartLibrary: SmartLibraryViewState?
+    #if DEBUG
+    /// サイドパネルの上段・下段の状態(実機の検証で、Debug の制御口が動かす・読むため。ContentView が入れる)。
+    weak var debugSidePanelBrowser: SidePanelBrowserState?
+    weak var debugBookContentsBrowser: BookContentsBrowserState?
+    #endif
 
     /// ホーム(コレクション・スマートライブラリ)から出した「本の書き出し」シートの VM(2026-10-04 の監査 TW-6)。
     ///
