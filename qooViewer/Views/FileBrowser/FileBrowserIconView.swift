@@ -107,6 +107,8 @@ struct FileBrowserIconView: NSViewRepresentable {
         let restoration = state.takeSavedScrollRestoration(for: .icons)
         if restoration != nil { coordinator.markScrollRequestApplied(state.scrollRequest) }
         if case .reveal(let id) = restoration { coordinator.revealAfterRestoring(id: id) }
+        // 戻る/進むで着いたときの位置の依頼は、着いた時点の一覧だけが使う(リスト表示と同じ。FileBrowserState.scrollRestoreRequest)。
+        coordinator.markScrollRestoreApplied(state.scrollRestoreRequest)
         coordinator.appliedFocusRequest = state.focusRequest
         coordinator.appliedQuickLookRequest = state.quickLookRequest
         coordinator.update(from: self)
@@ -125,6 +127,7 @@ struct FileBrowserIconView: NSViewRepresentable {
         // 捨てる直前に一覧を取り込み直さない(取り込むと、捨てるビューが絵を頼み直す)。
         coordinator.finishEditing(commit: true, syncsAfterward: false)
         coordinator.saveScrollOrigin(of: scroll)
+        coordinator.stopReportingScroll()
         coordinator.nameClickRename.cancel()
         if let collection = coordinator.collection {
             // クイックルックのパネルがこの一覧から中身を受け取っていれば閉じ、パネルのキーが外れた一覧へ届かないようにする
@@ -315,6 +318,18 @@ struct FileBrowserIconView: NSViewRepresentable {
             appliedScroll = request
         }
 
+        /// 戻る/進むで着いたときの位置の依頼のうち、使い終えた(または使わない)もの(リスト表示と同じ)。
+        private var appliedScrollRestore: FileBrowserState.ScrollRestoreRequest?
+
+        func markScrollRestoreApplied(_ request: FileBrowserState.ScrollRestoreRequest?) {
+            appliedScrollRestore = request
+        }
+
+        /// 状態へ位置を答えるのをやめる(リスト表示と同じ)。
+        func stopReportingScroll() {
+            if state?.listScrollReporter === self { state?.listScrollReporter = nil }
+        }
+
         /// 作り直した一覧で見せる項目(`FileBrowserState.SavedScrollRestoration.reveal`。監査 FBU-8)。スクロールの依頼と同じ所
         /// (`update(from:)` の、一覧を取り込んだ後)で 1 度だけ使う。
         private var pendingRevealID: String?
@@ -331,6 +346,7 @@ struct FileBrowserIconView: NSViewRepresentable {
         func update(from view: FileBrowserIconView) {
             guard let collection, let layout else { return }
             state = view.state
+            if view.state.listScrollReporter !== self { view.state.listScrollReporter = self }
             actions = view.actions
             thumbnails = view.thumbnails
             onWholeViewDropTargetChange = view.onWholeViewDropTargetChange
@@ -410,6 +426,10 @@ struct FileBrowserIconView: NSViewRepresentable {
         private func syncWithState(_ state: FileBrowserState, reconfiguringVisibleItems: Bool, refreshingThumbnails: Bool = false) {
             guard let collection else { return }
             var needsReload = false
+            if state.currentFolder != displayedFolder {
+                // 前のフォルダの位置へ戻している途中なら取りやめる(次のフォルダの一覧へ当てない。HomeWheelScrollView.cancelRestore)。
+                (collection.enclosingScrollView as? HomeWheelScrollView)?.cancelRestore()
+            }
             if state.entriesRevision != revision || state.currentFolder != displayedFolder {
                 revision = state.entriesRevision
                 entries = state.entries
@@ -434,9 +454,35 @@ struct FileBrowserIconView: NSViewRepresentable {
             if needsReload || state.selectionRevision != appliedSelectionRevision {
                 applySelection(from: state)
             }
+            // 戻る/進むで着いた: 離れたときの位置へ戻し、元いたフォルダが見えていなければ中央へ(リスト表示の syncWithState と同じ)。
+            var restoringOrigin: CGPoint?
+            if let restore = state.scrollRestoreRequest, restore != appliedScrollRestore {
+                appliedScrollRestore = restore
+                // 幅が違えば 1 行に並ぶ数が違い、同じ座標が別の項目を指す(FileBrowserState.ScrollRestoreRequest.width)。
+                if restore.mode == .icons, let clip = collection.enclosingScrollView?.contentView,
+                   abs(clip.bounds.width - restore.width) < 1 {
+                    restoringOrigin = restore.origin
+                }
+            }
             if let request = state.scrollRequest, request != appliedScroll {
                 appliedScroll = request
-                if let index = entries.firstIndex(where: { $0.id == request.id }) { scrollToItem(index) }
+                if let index = entries.firstIndex(where: { $0.id == request.id }) {
+                    switch request.placement {
+                    case .minimal:
+                        scrollToItem(index)
+                    case .centeredIfHidden:
+                        if let origin = restoringOrigin, let scroll = collection.enclosingScrollView as? HomeWheelScrollView {
+                            restoringOrigin = nil
+                            let id = request.id
+                            scroll.restoreScrollOrigin(origin) { [weak self] in self?.centerItemIfHidden(id: id) }
+                        } else {
+                            centerItemIfHidden(id: request.id)
+                        }
+                    }
+                }
+            }
+            if let origin = restoringOrigin, let scroll = collection.enclosingScrollView as? HomeWheelScrollView {
+                scroll.restoreScrollOrigin(origin)
             }
             if let id = pendingRevealID {
                 pendingRevealID = nil
@@ -459,6 +505,14 @@ struct FileBrowserIconView: NSViewRepresentable {
             isApplyingSelection = true
             collection.selectionIndexPaths = wanted
             isApplyingSelection = false
+        }
+
+        /// 項目が見えていなければ一覧の縦の中央へ(`FileBrowserState.ScrollPlacement.centeredIfHidden`)。
+        private func centerItemIfHidden(id: String) {
+            guard let collection, let index = entries.firstIndex(where: { $0.id == id }) else { return }
+            collection.layoutSubtreeIfNeeded()
+            guard let frame = collection.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return }
+            collection.enclosingScrollView?.scrollToCenterVerticallyIfHidden(frame)
         }
 
         private func scrollToItem(_ index: Int) {
@@ -1594,5 +1648,17 @@ final class FileBrowserIconCellView: NSView {
             hints: [.interpolation: NSImageInterpolation.high.rawValue]
         )
         NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+extension FileBrowserIconView.Coordinator: FileBrowserListScrollReporting {
+    /// 今の格子の姿(戻る/進むの履歴に添える位置。リスト表示と同じ)。
+    var listScrollSnapshot: FileBrowserState.ListScrollSnapshot? {
+        guard let collection, collection.window != nil,
+              let scroll = collection.enclosingScrollView as? HomeWheelScrollView else { return nil }
+        return FileBrowserState.ListScrollSnapshot(
+            folder: displayedFolder, entriesRevision: revision, mode: .icons, origin: scroll.scrollOriginForSaving,
+            width: scroll.contentView.bounds.width
+        )
     }
 }

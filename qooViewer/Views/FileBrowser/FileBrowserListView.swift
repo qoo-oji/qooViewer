@@ -129,6 +129,8 @@ struct FileBrowserListView: NSViewRepresentable {
         let restoration = state.takeSavedScrollRestoration(for: .list)
         if restoration != nil { coordinator.markScrollRequestApplied(state.scrollRequest) }
         if case .reveal(let id) = restoration { coordinator.revealAfterRestoring(id: id) }
+        // 戻る/進むで着いたときの位置の依頼は、着いた時点の一覧だけが使う(FileBrowserState.scrollRestoreRequest)。
+        coordinator.markScrollRestoreApplied(state.scrollRestoreRequest)
         coordinator.appliedFocusRequest = state.focusRequest
         coordinator.appliedQuickLookRequest = state.quickLookRequest
         coordinator.update(from: self)
@@ -151,6 +153,7 @@ struct FileBrowserListView: NSViewRepresentable {
         // 切り替える・ホームが畳まれると打った名前が黙って捨てられた(実測)。下で表と状態を切る前に行う。
         coordinator.commitEditingForDismantle()
         coordinator.saveScrollOrigin(of: scroll)
+        coordinator.stopReportingScroll()
         if let table = coordinator.table {
             table.dataSource = nil
             table.delegate = nil
@@ -280,6 +283,18 @@ struct FileBrowserListView: NSViewRepresentable {
             appliedScroll = request
         }
 
+        /// 戻る/進むで着いたときの位置の依頼(`FileBrowserState.scrollRestoreRequest`)のうち、使い終えた(または使わない)もの。
+        private var appliedScrollRestore: FileBrowserState.ScrollRestoreRequest?
+
+        func markScrollRestoreApplied(_ request: FileBrowserState.ScrollRestoreRequest?) {
+            appliedScrollRestore = request
+        }
+
+        /// 状態へ位置を答えるのをやめる(`dismantleNSView`。後から作られた別の一覧が答えているなら、そちらはそのまま)。
+        func stopReportingScroll() {
+            if state?.listScrollReporter === self { state?.listScrollReporter = nil }
+        }
+
         /// 作り直した一覧で見せる項目(`FileBrowserState.SavedScrollRestoration.reveal`。監査 FBU-8)。スクロールの依頼と同じ所
         /// (`update(from:)` の、一覧を取り込んだ後)で 1 度だけ使う。
         private var pendingRevealID: String?
@@ -293,9 +308,16 @@ struct FileBrowserListView: NSViewRepresentable {
             state?.saveScrollOrigin(scroll.scrollOriginForSaving, for: .list, folder: displayedFolder)
         }
 
+        /// 行が見えていなければ一覧の縦の中央へ(`FileBrowserState.ScrollPlacement.centeredIfHidden`)。
+        private func centerRowIfHidden(id: String) {
+            guard let table, let row = entries.firstIndex(where: { $0.id == id }) else { return }
+            table.enclosingScrollView?.scrollToCenterVerticallyIfHidden(table.rect(ofRow: row))
+        }
+
         func update(from view: FileBrowserListView) {
             guard let table else { return }
             state = view.state
+            if view.state.listScrollReporter !== self { view.state.listScrollReporter = self }
             actions = view.actions
             // ツリーからの Tab(FileBrowserState.requestFocus)。焦点を動かすので SwiftUI の更新の外で。
             if let request = view.state.focusRequest, request.pane == .content, request != appliedFocusRequest {
@@ -379,6 +401,10 @@ struct FileBrowserListView: NSViewRepresentable {
                 appliedCutPaths = state.cutPaths
                 needsReload = true
             }
+            if state.currentFolder != displayedFolder {
+                // 前のフォルダの位置へ戻している途中なら取りやめる(次のフォルダの一覧へ当てない。HomeWheelScrollView.cancelRestore)。
+                (table.enclosingScrollView as? HomeWheelScrollView)?.cancelRestore()
+            }
             if state.entriesRevision != revision || state.currentFolder != displayedFolder {
                 revision = state.entriesRevision
                 entries = state.entries
@@ -393,11 +419,32 @@ struct FileBrowserListView: NSViewRepresentable {
             if needsReload || state.selectionRevision != appliedSelectionRevision {
                 applySelection(from: state)
             }
+            // 戻る/進むで着いた: 離れたときの位置へ戻す(FileBrowserState.scrollRestoreRequest)。元いたフォルダを見せる依頼が同じ読み終わりで
+            // 来ていれば、戻し終えてから、そこで見えていなければ中央へ寄せる(戻すのはレイアウトを待つことがあるので、その後で測る)。
+            var restoringOrigin: CGPoint?
+            if let restore = state.scrollRestoreRequest, restore != appliedScrollRestore {
+                appliedScrollRestore = restore
+                if restore.mode == .list { restoringOrigin = restore.origin }
+            }
             if let request = state.scrollRequest, request != appliedScroll {
                 appliedScroll = request
                 if let row = entries.firstIndex(where: { $0.id == request.id }) {
-                    table.scrollRowToVisible(row)
+                    switch request.placement {
+                    case .minimal:
+                        table.scrollRowToVisible(row)
+                    case .centeredIfHidden:
+                        if let origin = restoringOrigin, let scroll = table.enclosingScrollView as? HomeWheelScrollView {
+                            restoringOrigin = nil
+                            let id = request.id
+                            scroll.restoreScrollOrigin(origin) { [weak self] in self?.centerRowIfHidden(id: id) }
+                        } else {
+                            centerRowIfHidden(id: request.id)
+                        }
+                    }
                 }
+            }
+            if let origin = restoringOrigin, let scroll = table.enclosingScrollView as? HomeWheelScrollView {
+                scroll.restoreScrollOrigin(origin)
             }
             if let id = pendingRevealID {
                 pendingRevealID = nil
@@ -998,5 +1045,16 @@ final class FileBrowserTableView: NSTableView, NSMenuItemValidation {
         case #selector(selectAll(_:)): numberOfRows > 0
         default: true
         }
+    }
+}
+
+extension FileBrowserListView.Coordinator: FileBrowserListScrollReporting {
+    /// 今の表の姿(戻る/進むの履歴に添える位置。FileBrowserState.listScrollReporter)。
+    var listScrollSnapshot: FileBrowserState.ListScrollSnapshot? {
+        guard let table, table.window != nil, let scroll = table.enclosingScrollView as? HomeWheelScrollView else { return nil }
+        return FileBrowserState.ListScrollSnapshot(
+            folder: displayedFolder, entriesRevision: revision, mode: .list, origin: scroll.scrollOriginForSaving,
+            width: scroll.contentView.bounds.width
+        )
     }
 }

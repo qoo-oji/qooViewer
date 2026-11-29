@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -329,6 +330,167 @@ struct FileBrowserStateTests {
         state.goForward()
         await state.settle()
         #expect(FileBrowserState.id(of: state.currentFolder) == fixture.id(fixture.aFolder))
+    }
+
+    /// 一覧の代わりに位置を答える(`FileBrowserListScrollReporting`)。いつも状態の今の場所を描いている一覧のふりをする。
+    @MainActor
+    private final class FakeListScroll: FileBrowserListScrollReporting {
+        weak var state: FileBrowserState?
+        var origin: CGPoint = .zero
+        var mode: FileBrowserViewMode = .list
+
+        var listScrollSnapshot: FileBrowserState.ListScrollSnapshot? {
+            guard let state else { return nil }
+            return FileBrowserState.ListScrollSnapshot(
+                folder: state.currentFolder, entriesRevision: state.entriesRevision, mode: mode, origin: origin, width: 600
+            )
+        }
+    }
+
+    @Test("戻る・進む・直前の場所への上へは、その場所を離れたときの一覧の位置へ戻し、元いたフォルダは見えていなければ中央へ寄せる")
+    func historyRestoresScrollOrigin() async throws {
+        // 2026-11-29、利用者の要望: スクロールしてサブフォルダへ入り、戻ると、そのフォルダが一覧の一番下に来ていた。
+        let fixture = try Fixture("fb-history-scroll")
+        let state = fixture.state
+        let list = FakeListScroll()
+        list.state = state
+        state.listScrollReporter = list
+
+        state.navigate(to: fixture.root)
+        await state.settle()
+        list.origin = CGPoint(x: 0, y: 300)
+        state.navigate(to: fixture.aFolder)
+        await state.settle()
+        // 入った先へは位置を戻さない。
+        #expect(state.scrollRestoreRequest == nil)
+
+        list.origin = CGPoint(x: 0, y: 40)
+        state.goBack()
+        await state.settle()
+        let back = try #require(state.scrollRestoreRequest)
+        #expect(back.origin == CGPoint(x: 0, y: 300))
+        #expect(back.mode == .list)
+        #expect(state.scrollRequest?.id == fixture.id(fixture.aFolder))
+        #expect(state.scrollRequest?.placement == .centeredIfHidden)
+
+        // 進む: a-folder を離れたときの位置へ。
+        list.origin = CGPoint(x: 0, y: 500)
+        state.goForward()
+        await state.settle()
+        let forward = try #require(state.scrollRestoreRequest)
+        #expect(forward.serial != back.serial)
+        #expect(forward.origin == CGPoint(x: 0, y: 40))
+
+        // 上へ: 戻るの直前が上の場所(root、離れたときの位置は 500)なら、その位置へ。
+        state.goUp()
+        await state.settle()
+        let up = try #require(state.scrollRestoreRequest)
+        #expect(up.serial != forward.serial)
+        #expect(up.origin == CGPoint(x: 0, y: 500))
+        #expect(state.scrollRequest?.placement == .centeredIfHidden)
+
+        // 別の場所へ入っただけでは出さない。
+        state.navigate(to: fixture.bFolder)
+        await state.settle()
+        #expect(state.scrollRestoreRequest?.serial == up.serial)
+    }
+
+    @Test("絞り込み中に離れた場所・一覧が答えない場所へ戻っても位置は戻さない(元いたフォルダを中央へ寄せるだけ)")
+    func historySkipsScrollOriginWhenUnreliable() async throws {
+        let fixture = try Fixture("fb-history-scroll-skip")
+        let state = fixture.state
+        let list = FakeListScroll()
+        list.state = state
+
+        // 一覧が答えない(画面に出ていない)。
+        state.navigate(to: fixture.root)
+        await state.settle()
+        state.navigate(to: fixture.aFolder)
+        await state.settle()
+        state.goBack()
+        await state.settle()
+        #expect(state.scrollRestoreRequest == nil)
+        #expect(state.scrollRequest?.placement == .centeredIfHidden)
+
+        // 絞り込み中に離れた(戻ると絞り込みは解けるので、絞った一覧の位置は別の所を指す)。
+        state.listScrollReporter = list
+        list.origin = CGPoint(x: 0, y: 300)
+        state.filterText = "folder"
+        state.navigate(to: fixture.aFolder)
+        await state.settle()
+        state.goBack()
+        await state.settle()
+        #expect(state.scrollRestoreRequest == nil)
+        #expect(state.selection == [fixture.id(fixture.aFolder)])
+    }
+
+    @Test("離れた後に並べ替え・隠しファイル・表示形式を変えたら、戻っても進んでも位置は戻さない(同じ座標が別の項目を指す)")
+    func historySkipsScrollOriginWhenArrangementChanged() async throws {
+        // レビュー 2026-11-29: 進むには元いたフォルダを見せる依頼が無いので、無関係な所が出ていた。
+        let fixture = try Fixture("fb-history-scroll-arrangement")
+        let state = fixture.state
+        let list = FakeListScroll()
+        list.state = state
+        state.listScrollReporter = list
+        list.origin = CGPoint(x: 0, y: 300)
+
+        func enterAndReturn(changing change: () -> Void, restoring: Bool) async {
+            state.navigate(to: fixture.aFolder)
+            await state.settle()
+            change()
+            await state.settle()
+            let before = state.scrollRestoreRequest?.serial
+            state.goBack()
+            await state.settle()
+            #expect((state.scrollRestoreRequest?.serial != before) == restoring)
+            #expect(state.selection == [fixture.id(fixture.aFolder)])
+            #expect(state.scrollRequest?.placement == .centeredIfHidden)
+        }
+
+        state.navigate(to: fixture.root)
+        await state.settle()
+        // 何も変えなければ戻す(比べる相手)。
+        await enterAndReturn(changing: {}, restoring: true)
+        await enterAndReturn(changing: { state.sortKey = .size }, restoring: false)
+        await enterAndReturn(changing: { state.showsHiddenFiles.toggle() }, restoring: false)
+        await enterAndReturn(changing: { state.viewMode = .icons }, restoring: false)
+
+        // 進む(見せる依頼が無い)も同じ。
+        state.viewMode = .list
+        list.mode = .list
+        state.navigate(to: fixture.aFolder)
+        await state.settle()
+        state.goBack()
+        await state.settle()
+        state.sortKey = .name
+        await state.settle()
+        let before = state.scrollRestoreRequest?.serial
+        state.goForward()
+        await state.settle()
+        #expect(state.scrollRestoreRequest?.serial == before)
+    }
+
+    @Test("戻るの読み込み中に選ぶ依頼(ペーストの後)が来ても、元いたフォルダを見せる依頼が先に使われるなら位置は戻す")
+    func historyRestoresScrollOriginWhenRevealWinsOverPendingSelection() async throws {
+        // レビュー 2026-11-29: 以前は選ぶ依頼があるだけで位置を捨て、見せる依頼のほうが使われて、どちらも約束どおりにならなかった。
+        let fixture = try Fixture("fb-history-scroll-pending-selection")
+        let state = fixture.state
+        let list = FakeListScroll()
+        list.state = state
+        state.listScrollReporter = list
+
+        state.navigate(to: fixture.root)
+        await state.settle()
+        list.origin = CGPoint(x: 0, y: 300)
+        state.navigate(to: fixture.aFolder)
+        await state.settle()
+        state.goBack()
+        // 読み込みの最中に、別のフォルダで済んだ操作が選ぶ依頼を置く(FileBrowserOperations の `reload(selecting:)`)。
+        state.reload(selecting: [fixture.id(fixture.inner)])
+        await state.settle()
+        #expect(state.scrollRestoreRequest?.origin == CGPoint(x: 0, y: 300))
+        #expect(state.selection == [fixture.id(fixture.aFolder)])
+        #expect(state.scrollRequest?.id == fixture.id(fixture.aFolder))
     }
 
     @Test("新しく移動すると、進むの履歴は捨てる")

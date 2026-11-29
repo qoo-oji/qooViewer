@@ -565,7 +565,10 @@ expandable rows; it shares the grid's selection/sort state. Design in docs/14「
 return: state that must survive lives on the per-window states, including scroll positions (2026-09-27) — `HomeScrollMemory` keyed by
 scene (`WelcomeLibraryState` / `SmartLibraryViewState.scrollMemory`, `.homeScrollRestoration` for SwiftUI grids, save on
 `dismantleNSView` + `HomeWheelScrollView.restoreScrollOrigin` for AppKit lists; the file browser keeps its own in `FileBrowserState`,
-tree expansion included). A new Home list must do the same, and a SwiftUI one must not save before restoring starts (the first
+tree expansion included). **File browser back/forward restore the list's scroll position** (2026-11-29, user request): each history entry
+carries the position the list reported when the place was left (`listScrollReporter` → `HistoryEntry`), used only if view mode, sort, hidden
+files and (icons) icon size/width still match; navigation reveals (up/back/reveal) use `ScrollPlacement.centeredIfHidden`, never the edge —
+new navigation entry points push `currentHistoryEntry()`, not a bare location (docs/15「移動の規則」). A new Home list must do the same, and a SwiftUI one must not save before restoring starts (the first
 geometry report, offset 0, can arrive before `onAppear`).
 **Finder tags in the Home inspector (2026-11-03; `HomeInspectorTagsSection`, `Services/FileBrowser/FinderTagStore.swift`, `Models/FinderTag.swift`; measurements in docs/14「インスペクタ」)**:
 read with `getxattr`, never by trusting `URL.tagNames` — outside the granted scope it returns one colour from `FinderInfo` or nil **without an error**, and Spotlight

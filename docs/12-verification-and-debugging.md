@@ -80,6 +80,12 @@ AppKit のブートストラップ(`NSApplication` + `NSHostingView`)で SwiftUI
   - ファイルブラウザの「開く」系(2026-10-24。どれも `windowNumber` で窓を名指しでき、無ければ前面の窓): `fileBrowserNavigate '{"path":…}'`
     (そのフォルダへ移る)/ `fileBrowserSelect '{"paths":[…]}'`(一覧の選択 ―― メニューバーの「ファイル」の項目の相手)/
     `fileBrowserOpen '{"paths":[…]}'`(ダブルクリック / Return と同じ `FileBrowserActions.open`)/
+    `fileBrowserGo '{"direction":"back"}'`(戻る・進む・上へ ―― `back` / `forward` / `up`。ペインのボタン・移動メニューと同じ入口)/
+    `fileBrowserViewMode '{"mode":"icons"}'`(表示形式。`list` / `icons`)/
+    `fileBrowserListGeometry '{"scrollToY":1500}'`(右の一覧のスクロール位置 `originY`・透明度 `alpha`(位置を戻している途中は 0)・項目数・縦に
+    見えきっている項目の範囲・選んでいる項目と、その縦位置(0 = 上端、1 = 下端)。`scrollToY` があれば先にそこへスクロールする。戻る/進むで一覧の
+    位置が戻るかの検証に使った、2026-11-29)/ `fileBrowserArrangement '{"sortDirection":"descending","iconSize":160,"treeWidth":300}'`(一覧の並び ――
+    `sortKey` / `sortDirection` / `showsHiddenFiles` / `iconSize` / `treeWidth`。省いたものは変えず、今の値を返す)/
     `fileBrowserContextMenu '{"path":…,"kind":"tree","isVolume":true}'`(右クリックメニューを AppKit の一覧と同じ `FileBrowserMenuBuilder`
     で組んで、題・淡色・⌥ で入れ替わる項目を返す。`kind` は folder / file / tree、`isVolume` はボリュームの行)/
     `fileBrowserMenuCommand '{"command":"openAsBookInNewTab","path":…,"kind":"folder"}'`(その項目を選んだのと同じ。淡色なら断る。開く 8 項目だけ)/

@@ -302,6 +302,47 @@ final class DebugControlPort {
             guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
             browser.navigate(to: URL(filePath: path, directoryHint: .isDirectory))
             return [:] as [String: Any]
+        case "fileBrowserGo":
+            // 戻る・進む・上へ(ペインの戻る/進むのボタン・移動メニューと同じ入口。実機で、戻ったときの一覧の位置を確かめるため。2026-11-29)。
+            guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
+            switch arguments["direction"] as? String {
+            case "back": browser.goBack()
+            case "forward": browser.goForward()
+            case "up": browser.goUp()
+            default: throw Failure("fileBrowserGo needs direction: back / forward / up")
+            }
+            return [:] as [String: Any]
+        case "fileBrowserViewMode":
+            // 表示形式(⌘1 / ⌘2 と同じ値)。
+            guard let raw = arguments["mode"] as? String, let mode = FileBrowserViewMode(rawValue: raw) else {
+                throw Failure("fileBrowserViewMode needs mode: list / icons")
+            }
+            guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
+            browser.viewMode = mode
+            return [:] as [String: Any]
+        case "fileBrowserArrangement":
+            // 一覧の並び(並べ替えの基準・向き・隠しファイル・アイコンの大きさ・ツリーの幅)。どれも省けば変えない。今の値を返す
+            // (実機で、離れた後に並びを変えたら戻る/進むが位置を使わないことを確かめるため。2026-11-29)。
+            guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
+            if let raw = arguments["sortKey"] as? String {
+                guard let key = FolderBrowserSortKey(rawValue: raw) else { throw Failure("unknown sortKey: \(raw)") }
+                browser.sortKey = key
+            }
+            if let raw = arguments["sortDirection"] as? String {
+                guard let direction = FolderBrowserSortDirection(rawValue: raw) else { throw Failure("unknown sortDirection: \(raw)") }
+                browser.sortDirection = direction
+            }
+            if let value = arguments["showsHiddenFiles"] as? Bool { browser.showsHiddenFiles = value }
+            if let value = arguments["iconSize"] as? Double { browser.iconSize = CGFloat(value) }
+            if let value = arguments["treeWidth"] as? Double { browser.treeWidth = CGFloat(value) }
+            return [
+                "sortKey": browser.sortKey.rawValue, "sortDirection": browser.sortDirection.rawValue,
+                "showsHiddenFiles": browser.showsHiddenFiles, "iconSize": browser.iconSize, "treeWidth": browser.treeWidth,
+            ] as [String: Any]
+        case "fileBrowserListGeometry":
+            // 右の一覧(リスト・アイコン)のスクロール位置と、縦に見えきっている項目の範囲・選んでいる項目の位置(2026-11-29)。
+            // `scrollToY` があれば先にその位置へ動かす(利用者がスクロールしたのと同じく、クリップビューを動かす)。
+            return try fileBrowserListGeometry(arguments)
         case "fileBrowserSelect":
             // 一覧の選択(メニューバーの「ファイル」の項目が相手にするもの)。
             guard let paths = arguments["paths"] as? [String] else { throw Failure("fileBrowserSelect needs paths") }
@@ -415,6 +456,57 @@ final class DebugControlPort {
         default:
             throw Failure("unknown command: \(command)")
         }
+    }
+
+    /// `fileBrowserListGeometry` の中身。窓の中の出ている一覧(FileBrowserTableView / FileBrowserCollectionView)を探して測る。
+    private func fileBrowserListGeometry(_ arguments: [String: Any]) throws -> Any {
+        let state = try appState(arguments)
+        guard let window = state.hostWindow, let content = window.contentView else { throw Failure("no host window") }
+        func find(_ view: NSView) -> NSView? {
+            if (view is FileBrowserTableView || view is FileBrowserCollectionView), !view.isHiddenOrHasHiddenAncestor { return view }
+            for sub in view.subviews { if let found = find(sub) { return found } }
+            return nil
+        }
+        guard let list = find(content), let scroll = list.enclosingScrollView else { throw Failure("no file browser list on screen") }
+        let clip = scroll.contentView
+        if let y = arguments["scrollToY"] as? Double {
+            let target = clip.constrainBoundsRect(NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: y), size: clip.bounds.size)).origin
+            clip.scroll(to: target)
+            scroll.reflectScrolledClipView(clip)
+            list.layoutSubtreeIfNeeded()
+        }
+        let insets = clip.contentInsets
+        let visibleTop = clip.bounds.minY + insets.top
+        let visibleBottom = clip.bounds.maxY - insets.bottom
+        var frames: [NSRect] = []
+        var selected: [Int] = []
+        var mode = "list"
+        if let table = list as? NSTableView {
+            frames = (0..<table.numberOfRows).map { table.rect(ofRow: $0) }
+            selected = Array(table.selectedRowIndexes)
+        } else if let collection = list as? NSCollectionView {
+            mode = "icons"
+            let count = collection.numberOfItems(inSection: 0)
+            frames = (0..<count).map { collection.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))?.frame ?? .zero }
+            selected = collection.selectionIndexPaths.map(\.item).sorted()
+        }
+        let fullyVisible = frames.indices.filter { frames[$0].minY >= visibleTop - 0.5 && frames[$0].maxY <= visibleBottom + 0.5 }
+        // 選んだ項目の中心が、見える範囲の縦のどこにあるか(0 = 上端、1 = 下端)。
+        let selectedPositions = selected.map { index -> Double in
+            Double((frames[index].midY - visibleTop) / max(visibleBottom - visibleTop, 1))
+        }
+        return [
+            "mode": mode,
+            "alpha": scroll.alphaValue,
+            "originY": clip.bounds.origin.y,
+            "visibleHeight": visibleBottom - visibleTop,
+            "visibleWidth": clip.bounds.width,
+            "itemCount": frames.count,
+            "firstFullyVisible": fullyVisible.first ?? NSNull(),
+            "lastFullyVisible": fullyVisible.last ?? NSNull(),
+            "selected": selected,
+            "selectedPositions": selectedPositions,
+        ] as [String: Any]
     }
 
     /// `windowNumber` があればその窓、無ければいちばん前の窓(`frontmost`)。
