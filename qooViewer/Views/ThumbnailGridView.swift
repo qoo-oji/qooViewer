@@ -81,6 +81,8 @@ struct ThumbnailGridView: View {
     @State private var didInitialReveal = false
     /// `revealInitially` の試し直しが次の周回に積まれている(入口が 2 つあるので、試し直しの列を 1 本にする)。
     @State private var isInitialRevealScheduled = false
+    /// 前の周回で測った中身の高さ(`revealInitially` が、並べ終えたかを見る)。
+    @State private var lastInitialRevealContentHeight: CGFloat = -1
 
     /// セルが@Stateに保持したサムネイル・プレビューの合計量の帳簿。LazyVGridは画面外へ
     /// 出たセルの保持物を解放しないため、予算(256MB)を超えたらグリッドを`.id(epoch)`で
@@ -388,7 +390,16 @@ struct ThumbnailGridView: View {
         let bottom = top + rowHeight
         // 今のページの行を縦の中央に(届く所まで ―― 先頭の近くでは動かない。開いている間のページ送りと同じ。2026-11-29、利用者の指示)。
         let centered = min(max(0, (top + bottom) / 2 - bounds.visibleSize.height / 2), bounds.maxY)
-        if abs(bounds.position.y - centered) < 0.5, bottom <= bounds.contentSize.height - Self.contentPadding + 0.5 {
+        // 見せてよい: 行が並んでいて、見えきっていて、中央(届く所)から半行以内。中身の高さの見積もりが伸びるたびに中央の位置も少し
+        // 動くので、ぴったり一致を待つと試し直しが続いて透明の時間が延びる(2026-11-29 のレビュー)。
+        let visibleTop = bounds.position.y
+        let isLaidOut = bottom <= bounds.contentSize.height - Self.contentPadding + 0.5
+        let isFullyVisible = top >= visibleTop - 0.5 && bottom <= visibleTop + bounds.visibleSize.height + 0.5
+        // 中身の高さが前の周回から変わっていない(並べ終えた)ことも条件にする: 作った直後の見積もりは小さく、末尾の行まで
+        // 「見えている」と出てしまう(実機: 最後のページで、見積もりの小さいうちに見せて、伸びた後に行が外れていた)。
+        let isStable = abs(bounds.contentSize.height - lastInitialRevealContentHeight) < 0.5
+        lastInitialRevealContentHeight = bounds.contentSize.height
+        if isLaidOut, isFullyVisible, isStable, abs(visibleTop - centered) <= pitch / 2 {
             didInitialReveal = true
             return
         }

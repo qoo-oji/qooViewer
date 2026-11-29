@@ -200,6 +200,7 @@ struct BookContentsBrowserStateTests {
         let chapter = try #require(browser.entries.first { $0.displayName == "ch3" })
         browser.navigate(chapter)
         await browser.waitUntilListed()
+        #expect(!browser.arrivalKeepsCentered)
         measure(offsetY: 40)
         #expect(browser.takeArrivalOffsetIfMeasured(using: tracker, rowCount: browser.entries.count) == 0)
 
@@ -220,10 +221,14 @@ struct BookContentsBrowserStateTests {
         measure(offsetY: 0)
         #expect(browser.takeArrivalOffsetIfMeasured(using: tracker, rowCount: browser.entries.count) == 40)
 
-        // ページ送りで別の階層へ移ったときは先頭から置く(今のページの行は、画面が見えていなければ中央へ寄せる)。
+        // 戻る・進むは「戻した位置で見えていなければ中央へ」(中央に保たない)。
+        #expect(!browser.arrivalKeepsCentered)
+
+        // ページ送りで別の階層へ移ったときは先頭から置き、今のページの行を中央に保つ(2026-11-29)。
         browser.revealCurrentPage(sortKeys: ["ch2/001.png"])
         await browser.waitUntilListed()
         #expect(browser.entries.map(\.matchKey).contains("ch2/001.png"))
+        #expect(browser.arrivalKeepsCentered)
         measure(offsetY: 0)
         #expect(browser.takeArrivalOffsetIfMeasured(using: tracker, rowCount: browser.entries.count) == 0)
     }

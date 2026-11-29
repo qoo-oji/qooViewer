@@ -90,6 +90,11 @@ AppKit のブートストラップ(`NSApplication` + `NSHostingView`)で SwiftUI
     `bookContents '{"windowNumber":N,"action":"into","index":3}'`(下段。into は一覧の何行目へ踏み込むか)・
     `smartLibraryGrid '{"windowNumber":N,"grouping":"author","openGroup":…}'`(`exitGroup: true` で束から出る)。
     `resizeWindow '{"windowNumber":N,"height":500}'`(窓の大きさ。左上を保つ。離れた後に表示領域が変わってから戻る・進む検証に)。
+    `probeAction '{"name":"sidePanelPages.click","value":40}'`(一覧の中の操作を、画面と同じ処理で行う ―― `sidePanelPages.click` /
+    `sidePanelPages.scrollTo`(行・位置)、`bookContents.click`(行)、`sidePanelFolder.openFromList`(パス)。一覧が `DebugScrollProbes.registerAction`
+    で名乗る)・`setPageLayout '{"windowNumber":N,"index":100,"state":"excluded"}'`(保存データへ直に書く ―― ビューアの経路はそのページへ移るので、
+    今のページを動かさずに一覧の中身だけを変えるため。`clear` で消す。記録する本だけ)・`sidePanelFolder` の `action: "reload"`。
+    `scrollProbe '{"name":"log"}'` は調べ物で `DebugScrollProbes.log` に書いた行を読む(2026-11-29)。
     `scrollProbe '{"name":"pageListPanel"}'`(一覧の見え方: 位置・見える高さ・中身の高さと、目印が見えきっているか・縦位置。名前は
     `pageListPanel`(ページ一覧パネルの今のページ)/ `sidePanelPages`(ページモード)/ `smartLibraryList` / `fileBrowserTree` /
     `metadataTable`(選んでいる行)。一覧が `DebugScrollProbes.register` で名乗る。出ていなければ null)・`fileBrowserFocus '{"pane":"tree"}'`

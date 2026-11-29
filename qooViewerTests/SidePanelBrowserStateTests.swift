@@ -155,6 +155,43 @@ struct SidePanelBrowserStateTests {
         #expect(fixture.state.hasPendingArrival)
     }
 
+    @Test("上段の行から開いた本は、本の行を中央に保たない(押した行を動かさない。2026-11-29 のレビュー)")
+    func bookOpenedFromTheListIsNotKeptCentered() async throws {
+        let fixture = try Fixture("browser-open-from-list")
+        await fixture.settle()
+        let book = try await FixtureBook.load(fixture.images)
+        fixture.state.noteBookOpenedFromList(fixture.images)
+        fixture.state.handlePanelRevealed(currentBook: book)
+        await fixture.settle()
+        #expect(fixture.state.highlightPlacement == .centerIfHidden)
+        // 印は 1 度きり(次の切り替えはビューアからの本の送りなど ―― 中央に保つ)。
+        fixture.state.handlePanelRevealed(currentBook: try await FixtureBook.load(fixture.images))
+        #expect(fixture.state.highlightPlacement == .keepCentered)
+    }
+
+    @Test("利用者が動かしたスクロールだけを数える(頼んだスクロールの行き先へ向かう動き・一覧の差し替えは数えない)")
+    func trackerCountsOnlyUserScrolls() {
+        let tracker = PanelListScrollTracker()
+        measure(tracker, offsetY: 0, rowCount: 100)
+        tracker.noteScrolled(to: 300)
+        measure(tracker, offsetY: 150, rowCount: 100)   // 向かう途中(アニメーション)
+        measure(tracker, offsetY: 300, rowCount: 100)   // 着いた
+        #expect(!tracker.consumeUserScroll())
+        measure(tracker, offsetY: 360, rowCount: 100)   // 利用者が動かした
+        #expect(tracker.consumeUserScroll())
+        #expect(!tracker.consumeUserScroll())
+        measure(tracker, offsetY: 0, rowCount: 40)      // 一覧の差し替え(行数が変わった)
+        #expect(!tracker.consumeUserScroll())
+    }
+
+    @Test("見開きの 2 行が見える高さに収まらないときは、中央に保たず先の行を上端に")
+    func keepCenteredShowsTheFirstRowWhenTheRangeIsTooTall() {
+        let tracker = PanelListScrollTracker()
+        measure(tracker, offsetY: 0, rowCount: 100)   // 見える高さ 200(10 行)
+        // 行 30〜45(600〜920、高さ 320 > 200): 先の行の上端 600 へ。
+        #expect(tracker.offsetToReveal(rows: 30...45, rowCount: 100, keepsCentered: true) == 600)
+    }
+
     @Test("離れた後に並べ替えを変えたら、戻っても先頭から")
     func historyDropsThePositionWhenTheSortChanged() async throws {
         let fixture = try Fixture("browser-history-scroll-sort")
@@ -456,8 +493,10 @@ struct SidePanelBrowserStateTests {
         fixture.state.handlePanelRevealed(currentBook: book)
         await fixture.settle()
         #expect(fixture.state.currentBookRowURL == fixture.images)
-        // 本を開いた・替えたときは、本の行を中央に保つ(本の送りもページ送りと同じ。2026-11-29)。
+        // 本を開いた・替えたときは、本の行を中央に保つ(本の送りもページ送りと同じ。2026-11-29)。利用者が一覧を動かしたらやめる。
         #expect(fixture.state.highlightPlacement == .keepCentered)
+        fixture.state.userDidScroll()
+        #expect(fixture.state.highlightPlacement == .centerIfHidden)
 
         fixture.state.navigate(into: fixture.inner)
         await fixture.settle()

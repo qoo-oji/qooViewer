@@ -353,6 +353,28 @@ final class DebugControlPort {
                 "sortKey": browser.sortKey.rawValue, "sortDirection": browser.sortDirection.rawValue,
                 "showsHiddenFiles": browser.showsHiddenFiles, "iconSize": browser.iconSize, "treeWidth": browser.treeWidth,
             ] as [String: Any]
+        case "probeAction":
+            // 一覧の中の操作(DebugScrollProbes.registerAction。`sidePanelPages.click` {value: 行} / `bookContents.click` {value: 行} /
+            // `sidePanelFolder.openFromList` {value: パス})。
+            guard let name = arguments["name"] as? String else { throw Failure("probeAction needs name") }
+            guard DebugScrollProbes.perform(name, arguments["value"]) else { throw Failure("no probe action \(name)") }
+            return [:] as [String: Any]
+        case "setPageLayout":
+            // ビューアの本のページのレイアウト(`excluded` など。`clear` で消す)。今のページ以外も指せる(実機で、今のページを動かさずに一覧の
+            // 中身を変えるため。2026-11-29)。シークレットウインドウ・記録しない本では効かない(書き込まない)。
+            guard let index = arguments["index"] as? Int, let raw = arguments["state"] as? String else {
+                throw Failure("setPageLayout needs index and state")
+            }
+            // 保存データへ直に書く(ビューアの経路はそのページへ移るので、今のページを動かさずに一覧の中身だけを変えられない)。ビューアは
+            // 保存データの変化の知らせで並びを読み直す。
+            let state = try appState(arguments)
+            guard let book = state.currentBook, !state.isPrivateWindow, !book.leavesNoRecord, book.pages.indices.contains(index) else {
+                throw Failure("no recordable book with page \(index)")
+            }
+            stores.layoutStore.setPageLayoutState(
+                for: book, pageKey: book.pages[index].sortKey, state: raw == "clear" ? nil : PageLayoutState(rawValue: raw)
+            )
+            return [:] as [String: Any]
         case "scrollProbe":
             // 一覧の見え方(DebugScrollProbes)。出ていなければ nil。
             guard let name = arguments["name"] as? String else { throw Failure("scrollProbe needs name") }
@@ -507,6 +529,8 @@ final class DebugControlPort {
             case "into":
                 guard let path = arguments["path"] as? String else { throw Failure("into needs path") }
                 browser.navigate(into: URL(filePath: path, directoryHint: .isDirectory))
+            case "reload":
+                browser.reload()
             case nil: break
             default: throw Failure("unknown action: \(action ?? "")")
             }
@@ -518,6 +542,7 @@ final class DebugControlPort {
             return [
                 "directory": browser.currentDirectory?.path ?? NSNull(), "isListingStale": browser.isListingStale,
                 "entryCount": entries.count, "highlighted": highlighted ?? NSNull(), "bookRow": bookRow ?? NSNull(),
+                "placement": "\(browser.highlightPlacement)", "hasPendingArrival": browser.hasPendingArrival,
                 "geometry": tracker?.debugGeometry(highlightedRows: highlighted.map { [$0] } ?? []) ?? NSNull(),
             ] as [String: Any]
         case "bookContents":
@@ -889,7 +914,28 @@ enum DebugScrollProbes {
     }
 
     static func read(_ name: String) -> [String: Any]? {
-        providers[name]?()
+        if name == "log" { return ["lines": logLines] }
+        return providers[name]?()
+    }
+
+    /// 調べ物の一時的な記録(`scrollProbe` の名前 `log` で読む)。
+    private(set) static var logLines: [String] = []
+    static func log(_ line: String) {
+        logLines.append(line)
+        if logLines.count > 200 { logLines.removeFirst() }
+    }
+
+    /// 一覧の中の操作(行のクリックなど)を、画面と同じ処理で行う口(`probeAction`)。閉包は一覧の部品を弱く持つこと。
+    private static var actions: [String: (Any?) -> Void] = [:]
+
+    static func registerAction(_ name: String, _ action: @escaping (Any?) -> Void) {
+        actions[name] = action
+    }
+
+    static func perform(_ name: String, _ value: Any?) -> Bool {
+        guard let action = actions[name] else { return false }
+        action(value)
+        return true
     }
 
     /// 一覧の見え方(上端を 0 として下へ測る): 位置・見える高さ・中身の高さと、目印(上からの top/bottom)が縦に見えきっているか・

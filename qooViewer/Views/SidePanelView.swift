@@ -655,7 +655,12 @@ struct SidePanelView: View {
                             contentHeight: geometry.contentSize.height
                         )
                     } action: { _, newValue in
-                        if folderScrollTracker.update(newValue, rowCount: entries.count) {
+                        let needsReveal = folderScrollTracker.update(newValue, rowCount: entries.count)
+                        // 利用者が一覧を動かしたら、本を開いた・替えたときの「中央に保つ」はやめる(残すと、後の読み直し・並べ替えのたびに
+                        // 手で送った一覧を本の行へ引き戻す ―― 2026-11-29 のレビュー。置き終えた時点でやめる形は、本を替えた直後に一覧が
+                        // 一時的にパネル全体の高さへ広がり、その高さで「まだ中央より上」と判じて終わってしまった ―― 実機)。
+                        if folderScrollTracker.consumeUserScroll() { folderState.userDidScroll() }
+                        if needsReveal {
                             scrollToHighlightedFolder(animated: false)
                         }
                     }
@@ -705,6 +710,12 @@ struct SidePanelView: View {
             folderState.listScrollReporter = folderScrollTracker
             #if DEBUG
             folderScrollTracker.debugScrollTo = { [position = $folderScrollPosition] y in position.wrappedValue.scrollTo(y: y) }
+            // 上段の行から本を開くのと同じ処理(openFromList)。
+            let view = self
+            DebugScrollProbes.registerAction("sidePanelFolder.openFromList") { value in
+                guard let path = value as? String else { return }
+                view.openFromList(URL(filePath: path))
+            }
             #endif
         }
         .onChange(of: preferences.folderBrowserSort) { _, _ in
@@ -832,9 +843,9 @@ struct SidePanelView: View {
                     label.onTapGesture { handleSingleClick(rowID: entry.id) { handleFolderClick(entry) } }
                 }
             } else if preferences.sidePanelUsesDoubleClick {
-                label.onTapGesture(count: 2) { onOpen(entry.url) }
+                label.onTapGesture(count: 2) { openFromList(entry.url) }
             } else {
-                label.onTapGesture { handleSingleClick(rowID: entry.id) { onOpen(entry.url) } }
+                label.onTapGesture { handleSingleClick(rowID: entry.id) { openFromList(entry.url) } }
             }
         }
         .sidePanelContextHighlight(rowID: "folder:\(entry.id)")
@@ -852,7 +863,7 @@ struct SidePanelView: View {
             // 走ることになる(DirectoryBrowser.Entry.containsImageFileのコメント参照)。
             if !entry.isDirectory || entry.containsImageFile {
                 BookOpenContextMenuItems(
-                    onOpen: { onOpen(entry.url) },
+                    onOpen: { openFromList(entry.url) },
                     onOpenIn: { onOpenInNewWindow(entry.url, $0) }
                 )
                 Divider()
@@ -1032,7 +1043,7 @@ struct SidePanelView: View {
     /// 一覧の先頭にバナーが出る(こちらは通り抜けなので履歴には残さない)。
     private func handleFolderClick(_ entry: DirectoryBrowser.Entry) {
         if entry.isLeafBookFolder {
-            onOpen(entry.url)
+            openFromList(entry.url)
         } else {
             moveAndShowImages { folderState.navigate(into: entry.url) }
         }
@@ -1065,10 +1076,17 @@ struct SidePanelView: View {
         // 右クリックメニューの出し分けと同じ値を使うので、「メニューには『開く』が出るのに
         // ダブルクリックでは移動してしまう」といった食い違いが起きない。
         if entry.containsImageFile {
-            onOpen(entry.url)
+            openFromList(entry.url)
         } else {
             folderState.navigate(into: entry.url)
         }
+    }
+
+    /// 上段の行から本を開く。開いた本の行は、押した行なので手元から動かさない(見えていれば中央へ寄せない ―― 本を開いた・替えたときの
+    /// 「中央に保つ」の例外。2026-11-29 のレビュー)。
+    private func openFromList(_ url: URL) {
+        folderState.noteBookOpenedFromList(url)
+        onOpen(url)
     }
 
     private func rowLabel(icon: String, name: String) -> some View {
@@ -1133,6 +1151,10 @@ private struct BookContentsSectionView: View {
     /// (PanelListScrollTracker。3つの一覧で共有。行間・余白ゼロの詰めた一覧)。
     @State private var scrollPosition = ScrollPosition()
     @State private var scrollTracker = PanelListScrollTracker()
+    /// 一覧の中のクリックでページへ移った直後(この時刻まで)。その間の「今のページの行を見せる」は、見えていれば動かさない。
+    @State private var clickRevealUntil: Date?
+    /// 寸法を測る前に頼まれた「今のページの行を見せる」の見せ方(次の実測でやり直す)。
+    @State private var pendingRevealMode: PanelListScrollTracker.RevealMode?
     /// 出している「踏み込めなかった」の知らせ(BookContentsBrowserState.stepInFailure)と、それを下ろす待ち。
     @State private var stepInFailureMessage: String?
     @State private var stepInFailureDismissTask: Task<Void, Never>?
@@ -1217,7 +1239,7 @@ private struct BookContentsSectionView: View {
                         )
                     } action: { _, newValue in
                         if scrollTracker.update(newValue, rowCount: entries.count) {
-                            scrollToHighlighted(animated: false)
+                            scrollToHighlighted(animated: false, mode: pendingRevealMode)
                         }
                     }
                     // folderSectionの同名の.focusable(false)と同じ理由。
@@ -1238,7 +1260,9 @@ private struct BookContentsSectionView: View {
                     // 新しい階層へ切り替わって一覧そのものが変わるたびに、その行が常に
                     // 表示枠内に見えるようスクロールする(ユーザー要望)。
                     .onChange(of: state.highlightedMatchKeys) { _, _ in scrollToHighlighted() }
-                    .onChange(of: state.entries) { _, _ in scrollToHighlighted() }
+                    // 一覧の中身だけが変わった(同じ階層の読み直し・並び順の補正)ときは、見えていれば動かさない(2026-11-29 のレビュー)。
+                    // 階層を移った後は scrollToHighlighted の「移動の後」の扱いが先に効く。
+                    .onChange(of: state.entries) { _, _ in scrollToHighlighted(mode: .centerIfHidden) }
                 }
             }
         }
@@ -1274,6 +1298,12 @@ private struct BookContentsSectionView: View {
             state.listScrollReporter = scrollTracker
             #if DEBUG
             scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
+            // 行のクリックと同じ処理(画像の行: handleImageClick)。
+            let view = self
+            DebugScrollProbes.registerAction("bookContents.click") { value in
+                guard let index = value as? Int, view.state.entries.indices.contains(index) else { return }
+                view.handleImageClick(view.state.entries[index])
+            }
             #endif
         }
         // 踏み込んだ階層の画像をビューアに表示する(BookContentsBrowserState.requestPageOfSteppedInLevel)。ページ番号は今の並びから
@@ -1294,7 +1324,9 @@ private struct BookContentsSectionView: View {
     ///
     /// 移った後以外(ページ送り・出たとき)は、今のページの行を**中央に保つ**(ページモードの revealCurrentPageIfNeeded と同じ。
     /// 2026-11-29、利用者の指示 ―― 以前は最小限で、読み進めると下端に張り付いていた。実機: 0.96 の位置で止まった)。
-    private func scrollToHighlighted(animated: Bool = true) {
+    ///
+    /// - Parameter mode: 省けば中央に保つ(一覧の中のクリックで移った直後だけは「見えていなければ中央へ」)。
+    private func scrollToHighlighted(animated: Bool = true, mode requested: PanelListScrollTracker.RevealMode? = nil) {
         let entries = filteredEntries
         // 絞り込みで一覧から外れている行へはスクロールできない(folderSectionと同じ理由)。
         let first = entries.firstIndex(where: { state.highlightedMatchKeys.contains($0.matchKey) })
@@ -1315,9 +1347,11 @@ private struct BookContentsSectionView: View {
             }
             return
         }
-        guard let first, let last,
-              let target = scrollTracker.offsetToReveal(rows: first...last, rowCount: entries.count, keepsCentered: true)
-        else { return }
+        guard let first, let last else { return }
+        let mode = requested ?? (clickRevealUntil.map { Date() < $0 } == true ? .centerIfHidden : .keepCentered)
+        let target = scrollTracker.offsetToReveal(rows: first...last, rowCount: entries.count, mode: mode)
+        pendingRevealMode = scrollTracker.hasPendingReveal ? mode : nil
+        guard let target else { return }
         if animated {
             withAnimation { scrollPosition.scrollTo(y: target) }
         } else {
@@ -1498,6 +1532,9 @@ private struct BookContentsSectionView: View {
         }
         switch result {
         case .jumpToPage(let index):
+            // 一覧の中のクリックで移ったときは、押した行を手元から動かさない(ページモードと同じ。2026-11-29 のレビュー)。強調の
+            // 変化はビューアを回って後から届くので、少しの間だけ効かせる。
+            clickRevealUntil = Date().addingTimeInterval(0.5)
             onJumpToPage(index)
         case .materializingNewBook:
             pendingIntent.intent = openIntentOwner?.beginOpenIntent()
@@ -2027,6 +2064,10 @@ private struct SidePanelPagesSectionView: View {
         verticalPadding: SidePanelPagesSectionView.listVerticalPadding,
         rowSpacing: SidePanelPagesSectionView.rowSpacing
     )
+    /// 一覧の中のクリックでページへ移った直後(この時刻まで)。その間の「今のページを見せる」は、見えていれば動かさない。
+    @State private var clickRevealUntil: Date?
+    /// 寸法を測る前に頼まれた「今のページを見せる」の見せ方(次の実測でやり直す)。
+    @State private var pendingRevealMode: PanelListScrollTracker.RevealMode?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2068,7 +2109,13 @@ private struct SidePanelPagesSectionView: View {
                                 loadThumbnail: loadThumbnail,
                                 loadPageImage: loadPageImage,
                                 previewArrowEdge: previewArrowEdge,
-                                onTap: { onJumpToPage(index) },
+                                onTap: {
+                                    // 一覧の中のクリックで移ったときは、押した行を手元から動かさない(見えていれば中央へ寄せない。
+                                    // 2026-11-29 のレビュー: 中央に保つと、押した行が滑っていき、続けて押す・拡大プレビューを
+                                    // 出すと別の行に当たった)。見開きの相方の変化も続けて届くので、少しの間だけ効かせる。
+                                    clickRevealUntil = Date().addingTimeInterval(0.5)
+                                    onJumpToPage(index)
+                                },
                                 onRetainedImage: { image in
                                     cellImageBudget.note(
                                         retaining: image,
@@ -2110,7 +2157,7 @@ private struct SidePanelPagesSectionView: View {
                 } action: { _, newValue in
                     // 寸法が分かる前に来ていた指示(本を開いた直後など)は、ここで実行する。
                     if scrollTracker.update(newValue, rowCount: pages.count) {
-                        revealCurrentPageIfNeeded(animated: false)
+                        revealCurrentPageIfNeeded(animated: false, mode: pendingRevealMode)
                     }
                 }
                 .focusable(false)
@@ -2138,7 +2185,9 @@ private struct SidePanelPagesSectionView: View {
                     #endif
                 }
                 .onChange(of: partnerPageIndex) { _, _ in revealCurrentPageIfNeeded(animated: true) }
-                .onChange(of: pages) { _, _ in revealCurrentPageIfNeeded(animated: true) }
+                // 一覧の中身だけが変わった(除外・並べ替えの補正)ときは、見えていれば動かさない(手で送っていた一覧を今のページへ
+                // 引き戻さない。2026-11-29 のレビュー)。
+                .onChange(of: pages) { _, _ in revealCurrentPageIfNeeded(animated: true, mode: .centerIfHidden) }
                 // 本を切り替えたら一覧そのものを作り直す。世代番号は本を開くたびに増える
                 // (AppState.pageThumbnailGeneration)ので、同じ本を読んでいる間ここは変わらない。
                 // 狙いは2つ: 切り替え時に走る自動スクロールの起点を.onAppearの1本にまとめること
@@ -2157,6 +2206,19 @@ private struct SidePanelPagesSectionView: View {
     private func registerDebugProbe() {
         let rows = [currentPageIndex]
         DebugScrollProbes.register("sidePanelPages") { [weak scrollTracker] in scrollTracker?.debugGeometry(highlightedRows: rows) }
+        // 行のクリックと同じ処理(onTap)。
+        let jump = onJumpToPage
+        let clickUntil = $clickRevealUntil
+        scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
+        DebugScrollProbes.registerAction("sidePanelPages.scrollTo") { [weak scrollTracker] value in
+            guard let y = value as? Double else { return }
+            scrollTracker?.debugScroll(toY: CGFloat(y))
+        }
+        DebugScrollProbes.registerAction("sidePanelPages.click") { value in
+            guard let index = value as? Int else { return }
+            clickUntil.wrappedValue = Date().addingTimeInterval(0.5)
+            jump(index)
+        }
     }
     #endif
 
@@ -2172,17 +2234,19 @@ private struct SidePanelPagesSectionView: View {
     /// ページ送り。2026-11-29、利用者の指示 ―― 以前は見えていれば動かさず、外れたら最小限だったので、読み進めると今のページが一覧の
     /// 下端に張り付いていた。実機: 0.91 の位置で止まったまま一覧だけが送られた)。先頭・末尾の近くでは中央まで寄せられないので動かない。
     /// 位置の計算と、なぜproxy.scrollToを使わないのかはPanelListScrollTrackerを参照。
-    private func revealCurrentPageIfNeeded(animated: Bool) {
+    ///
+    /// - Parameter mode: 省けば中央に保つ(一覧の中のクリックで移った直後だけは「見えていなければ中央へ」)。
+    private func revealCurrentPageIfNeeded(animated: Bool, mode requested: PanelListScrollTracker.RevealMode? = nil) {
         guard pages.indices.contains(currentPageIndex) else { return }
+        let mode = requested ?? (clickRevealUntil.map { Date() < $0 } == true ? .centerIfHidden : .keepCentered)
         // 見開きで2ページとも表示しているときは、相方の行まで含めて見えるようにする
         // (ハイライトも2行に付くため。SidePanelPageCell.isCurrent参照)。
         let lastRow = partnerPageIndex.map { max(currentPageIndex, min($0, pages.count - 1)) }
             ?? currentPageIndex
-        guard let target = scrollTracker.offsetToReveal(
-            rows: currentPageIndex...lastRow,
-            rowCount: pages.count,
-            keepsCentered: true
-        ) else { return }
+        let target = scrollTracker.offsetToReveal(rows: currentPageIndex...lastRow, rowCount: pages.count, mode: mode)
+        // 測る前なら、次の実測で同じ見せ方でやり直す。
+        pendingRevealMode = scrollTracker.hasPendingReveal ? mode : nil
+        guard let target else { return }
         if animated {
             withAnimation { scrollPosition.scrollTo(y: target) }
         } else {
@@ -2283,9 +2347,35 @@ private struct SidePanelPagesSectionView: View {
     /// `.onScrollGeometryChange`のactionから呼ぶ。控えを更新し、保留中の指示があればtrueを返す
     /// (呼び出し側はその場でスクロールをやり直す)。
     func update(_ metrics: Metrics, rowCount: Int) -> Bool {
+        // 動いたのが、こちらが頼んだスクロール(`noteScrolled` の行き先へ向かう途中・着いた)でなければ、利用者が動かした。
+        if let previous = self.metrics, abs(metrics.offsetY - previous.offsetY) > 0.5 {
+            if let target = programmaticTarget {
+                let from = programmaticFrom ?? previous.offsetY
+                let wasBetween = (min(from, target) - 0.5...max(from, target) + 0.5).contains(metrics.offsetY)
+                if !wasBetween { userScrolled = true }
+                if abs(metrics.offsetY - target) < 0.5 || !wasBetween {
+                    programmaticTarget = nil
+                    programmaticFrom = nil
+                }
+            } else if self.rowCount == rowCount {
+                userScrolled = true
+            }
+        }
         self.metrics = metrics
         self.rowCount = rowCount
         return hasPendingReveal
+    }
+
+    /// こちらが頼んだスクロールの行き先(`noteScrolled`)。着くまでの動きは利用者の操作と見なさない。
+    private var programmaticTarget: CGFloat?
+    /// 頼んだスクロールを始めた位置(`noteScrolled` は控えの位置を行き先へ進めるので、向かう途中の実測と比べる起点を別に持つ)。
+    private var programmaticFrom: CGFloat?
+    private var userScrolled = false
+
+    /// 前に聞いてから、利用者が一覧を動かしたか(聞いたら下ろす)。行数の変わった実測(一覧の差し替え)での動きは数えない。
+    func consumeUserScroll() -> Bool {
+        defer { userScrolled = false }
+        return userScrolled
     }
 
     /// `rows`の行(見開きで2行にまたがるときは、その範囲)を見せるために必要なスクロール位置。
@@ -2322,7 +2412,10 @@ private struct SidePanelPagesSectionView: View {
         let target: CGFloat
         if keepsCentered {
             let maxOffset = max(0, metrics.contentHeight - visible.height)
-            target = min(max(0, (top + bottom) / 2 - visible.height / 2), maxOffset)
+            // 目印の行の範囲(見開きの 2 行)が見える高さに収まらないときは、読み順で先の行を上端に(最小限の計算と同じ扱い。
+            // 真ん中を中央に置くと、離れた 2 行がどちらも外れる ―― 2026-11-29 のレビュー)。
+            let wanted = bottom - top > visible.height ? top : (top + bottom) / 2 - visible.height / 2
+            target = min(max(0, wanted), maxOffset)
         } else if top >= visible.minY, bottom <= visible.maxY {
             return nil // 既に見えている: 動かさない(ユーザー報告: 不要なスクロールが目障り)
         } else if centered {
@@ -2338,6 +2431,20 @@ private struct SidePanelPagesSectionView: View {
         }
         guard abs(target - offset) > 0.5 else { return nil }
         return target
+    }
+
+    /// 目印の行の見せ方(`offsetToReveal(rows:rowCount:mode:)`)。
+    enum RevealMode: Equatable {
+        /// 見えていなければ最小限。
+        case minimal
+        /// 見えていなければ縦の中央へ。
+        case centerIfHidden
+        /// いつも縦の中央に保つ(届く所まで)。
+        case keepCentered
+    }
+
+    func offsetToReveal(rows: ClosedRange<Int>, rowCount: Int, mode: RevealMode) -> CGFloat? {
+        offsetToReveal(rows: rows, rowCount: rowCount, centered: mode != .minimal, keepsCentered: mode == .keepCentered)
     }
 
     /// 一覧を `y` へ戻すときの、届く範囲に収めた位置(移動で着いた一覧を、離れたときの位置・先頭へ。2026-11-29)。今の行数の寸法を
@@ -2360,6 +2467,9 @@ private struct SidePanelPagesSectionView: View {
     func noteScrolled(to y: CGFloat) {
         guard var metrics else { return }
         let target = min(max(0, y), max(0, metrics.contentHeight - metrics.visibleRect.height))
+        // 続けて頼まれたときは、最初に動き始めた位置から行き先までを「こちらの動き」とする。
+        if programmaticTarget == nil { programmaticFrom = metrics.offsetY }
+        programmaticTarget = target
         metrics.visibleRect = metrics.visibleRect.offsetBy(dx: 0, dy: target - metrics.offsetY)
         metrics.offsetY = target
         self.metrics = metrics

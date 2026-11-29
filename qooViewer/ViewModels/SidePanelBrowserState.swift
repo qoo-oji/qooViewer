@@ -150,6 +150,19 @@ final class SidePanelBrowserState: ObservableObject {
     }
 
     private(set) var highlightPlacement: HighlightPlacement = .minimal
+    /// 上段の行から開こうとしている本(`noteBookOpenedFromList`)。その本へ切り替わったら、本の行は中央に保たず「見えていなければ中央へ」。
+    private var bookOpenedFromList: URL?
+
+    /// 上段の行から本を開く直前に呼ぶ(押した行を手元から動かさない。2026-11-29 のレビュー)。
+    func noteBookOpenedFromList(_ url: URL) {
+        bookOpenedFromList = url
+    }
+
+    /// 利用者が一覧を動かした。本を開いた・替えたときの「中央に保つ」はやめて「見えていなければ中央へ」に戻す(手で送った一覧を、後の
+    /// 読み直し・並べ替えで本の行へ引き戻さない。2026-11-29 のレビュー)。
+    func userDidScroll() {
+        if highlightPlacement == .keepCentered { highlightPlacement = .centerIfHidden }
+    }
 
     /// 戻る先へ積む。深さはファイルブラウザと同じ(`FileBrowserState.historyDepth`。2026-10-25 のリークの点検 ―― 以前は上限が無く、
     /// 1 つのウインドウで本を開くたび・フォルダを行き来するたびに増え、ファイル操作の知らせのたびに全部を付け替え直していた)。
@@ -336,6 +349,13 @@ final class SidePanelBrowserState: ObservableObject {
         if let skipTarget, MountTable.normalized(skipTarget.path) == MountTable.normalized(currentBook.sourceURL.path) {
             return
         }
+        let openedFromList = bookOpenedFromList.map {
+            MountTable.normalized($0.path) == MountTable.normalized(currentBook.sourceURL.path)
+        } == true
+        bookOpenedFromList = nil
+        // 上段の行から開いた本は、押した行なので動かさない(見えていなければ中央へ)。それ以外(ビューアの本の送り・履歴などから)は
+        // 本の行を中央に保つ。
+        let bookPlacement: HighlightPlacement = openedFromList ? .centerIfHidden : .keepCentered
         let directoryChanged = anchor.directory != currentDirectory
         if directoryChanged {
             pushBack(currentHistoryEntry())
@@ -343,9 +363,9 @@ final class SidePanelBrowserState: ObservableObject {
             currentDirectory = anchor.directory
             // 別のフォルダへ着いたら先頭から置き、本の行を中央に保つ(以前は前の一覧の位置のまま最小限に動かし、本の行が一覧の
             // 一番下に来ていた ―― 2026-11-29 の実測)。同じフォルダの中で替わったとき(本の送り)も中央に保つ(利用者の指示)。
-            arrive(restoring: nil, placement: .keepCentered)
+            arrive(restoring: nil, placement: bookPlacement)
         } else {
-            highlightPlacement = .keepCentered
+            highlightPlacement = bookPlacement
         }
         highlightedURL = anchor.highlighted
         reloadWhenVisible(directoryChanged: directoryChanged)
