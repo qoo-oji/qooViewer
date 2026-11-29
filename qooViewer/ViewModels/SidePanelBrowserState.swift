@@ -139,10 +139,17 @@ final class SidePanelBrowserState: ObservableObject {
     /// 移動の後、読み終えた一覧をどの位置から見せるか(先頭、または戻る/進む・上へで離れたときの位置)。画面(SidePanelView)が
     /// 新しい一覧を測れたときに `takeArrivalOffset` で 1 度だけ使う。publish しない(一覧の差し替えの知らせに乗って届く)。
     private var arrival: HistoryScroll?
-    /// `highlightedURL` を見せるとき、見えていなければ**縦の中央**へ寄せる(上へ・戻る・本を開いて別のフォルダへ着いた)。
-    /// false なら最小限(同じフォルダの中で本が替わった ―― 隣の本なら 1 行だけ動く)。以前はいつも最小限で、下のほうの行は
-    /// 一覧の一番下に来ていた(2026-11-29 の実測)。
-    private(set) var revealsHighlightCentered = false
+    /// `highlightedURL` の見せ方(2026-11-29)。
+    enum HighlightPlacement {
+        /// 見えていなければ最小限(入ったとき ―― 目印は無い)。
+        case minimal
+        /// 見えていなければ縦の中央へ(上へ・戻る・進む。以前はいつも最小限で、下のほうの行は一覧の一番下に来ていた ―― 実測)。
+        case centerIfHidden
+        /// いつも縦の中央に保つ(本を開いた・替えた ―― 本の送りもページ送りと同じく、今の本の行を中央に。利用者の指示)。
+        case keepCentered
+    }
+
+    private(set) var highlightPlacement: HighlightPlacement = .minimal
 
     /// 戻る先へ積む。深さはファイルブラウザと同じ(`FileBrowserState.historyDepth`。2026-10-25 のリークの点検 ―― 以前は上限が無く、
     /// 1 つのウインドウで本を開くたび・フォルダを行き来するたびに増え、ファイル操作の知らせのたびに全部を付け替え直していた)。
@@ -162,9 +169,9 @@ final class SidePanelBrowserState: ObservableObject {
     }
 
     /// 移った先を、読み終えたらどこから見せるか(`arrival`)。`restoring` が無ければ先頭から。
-    private func arrive(restoring scroll: HistoryScroll?, centersHighlight: Bool) {
+    private func arrive(restoring scroll: HistoryScroll?, placement: HighlightPlacement) {
         arrival = scroll ?? HistoryScroll(offsetY: 0, sort: nil)
-        revealsHighlightCentered = centersHighlight
+        highlightPlacement = placement
     }
 
     /// 移動の後の、一覧を見せ始める位置(届く範囲に収めたもの)。1 度だけ ―― 今の場所を読み終え、画面がその行数の一覧を測れて
@@ -334,11 +341,11 @@ final class SidePanelBrowserState: ObservableObject {
             pushBack(currentHistoryEntry())
             forwardStack.removeAll()
             currentDirectory = anchor.directory
-            // 別のフォルダへ着いたら先頭から見せ、本の行が見えていなければ中央へ(以前は前の一覧の位置のまま最小限に動かし、
-            // 本の行が一覧の一番下に来ていた ―― 2026-11-29 の実測)。同じフォルダの中で替わったときは最小限(隣の本なら 1 行)。
-            arrive(restoring: nil, centersHighlight: true)
+            // 別のフォルダへ着いたら先頭から置き、本の行を中央に保つ(以前は前の一覧の位置のまま最小限に動かし、本の行が一覧の
+            // 一番下に来ていた ―― 2026-11-29 の実測)。同じフォルダの中で替わったとき(本の送り)も中央に保つ(利用者の指示)。
+            arrive(restoring: nil, placement: .keepCentered)
         } else {
-            revealsHighlightCentered = false
+            highlightPlacement = .keepCentered
         }
         highlightedURL = anchor.highlighted
         reloadWhenVisible(directoryChanged: directoryChanged)
@@ -395,7 +402,7 @@ final class SidePanelBrowserState: ObservableObject {
         currentDirectory = folder
         highlightedURL = nil
         // 入った先は先頭から(以前は親で見ていた位置のまま見せていた ―― 2026-11-29 の実測)。
-        arrive(restoring: nil, centersHighlight: false)
+        arrive(restoring: nil, placement: .minimal)
         reload()
     }
 
@@ -414,7 +421,7 @@ final class SidePanelBrowserState: ObservableObject {
         forwardStack.removeAll()
         currentDirectory = destination
         highlightedURL = leaving
-        arrive(restoring: restoring, centersHighlight: true)
+        arrive(restoring: restoring, placement: .centerIfHidden)
         reload()
     }
 
@@ -431,7 +438,7 @@ final class SidePanelBrowserState: ObservableObject {
         } else {
             highlightedURL = entry.highlighted
         }
-        arrive(restoring: entry.scroll, centersHighlight: true)
+        arrive(restoring: entry.scroll, placement: .centerIfHidden)
         reload()
     }
 
@@ -442,7 +449,7 @@ final class SidePanelBrowserState: ObservableObject {
         pushBack(currentHistoryEntry())
         currentDirectory = entry.directory
         highlightedURL = entry.highlighted
-        arrive(restoring: entry.scroll, centersHighlight: true)
+        arrive(restoring: entry.scroll, placement: .centerIfHidden)
         reload()
     }
 
@@ -522,7 +529,7 @@ final class SidePanelBrowserState: ObservableObject {
                         guard let self, !Task.isCancelled, self.currentDirectory == directory else { return }
                         self.currentDirectory = ancestor
                         self.highlightedURL = nil
-                        self.arrive(restoring: nil, centersHighlight: false)
+                        self.arrive(restoring: nil, placement: .minimal)
                         self.reload()
                         return
                     case .needsAccess:

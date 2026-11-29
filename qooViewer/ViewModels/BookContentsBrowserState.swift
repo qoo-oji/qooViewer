@@ -66,6 +66,9 @@ final class BookContentsBrowserState: ObservableObject {
     /// 移った階層の一覧を、読み終えたらどの位置から見せるか(先頭、または戻る/進むで離れたときの位置)。画面が新しい一覧を
     /// 測れたときに `takeArrivalOffsetIfMeasured` で 1 度だけ使う。publish しない(一覧の差し替えの知らせに乗って届く)。
     private var arrivalOffset: CGFloat?
+    /// 置いた位置で今のページの行を中央に保つか(ページ送りで別の階層へ移った ―― ページ送りと同じく中央に)。false なら
+    /// 「見えていなければ中央へ」(戻る・進む・踏み込む ―― 戻した位置を活かす)。2026-11-29、利用者の指示。
+    private(set) var arrivalKeepsCentered = false
 
     /// 今の階層を、履歴に積む 1 件にする(位置は、一覧が今の階層を出し終えていて、その行数を測っているときだけ)。
     private func currentHistoryEntry() -> HistoryEntry {
@@ -517,6 +520,7 @@ final class BookContentsBrowserState: ObservableObject {
             forwardStack.removeAll()
             // 踏み込んだ先は先頭から(以前は前の一覧の位置のまま見せていた)。
             arrivalOffset = 0
+            arrivalKeepsCentered = false
             currentLevel = next.0
             currentLocator = next.1
             awaitsSteppedInListing = true
@@ -651,6 +655,7 @@ final class BookContentsBrowserState: ObservableObject {
         forwardStack.append(currentHistoryEntry())
         // 戻り先を離れたときの位置へ(位置が無ければ先頭から)。
         arrivalOffset = entry.scrollOffset ?? 0
+        arrivalKeepsCentered = false
         currentLevel = level
         currentLocator = locator
         reload()
@@ -663,6 +668,7 @@ final class BookContentsBrowserState: ObservableObject {
         awaitsSteppedInListing = false
         backStack.append(currentHistoryEntry())
         arrivalOffset = entry.scrollOffset ?? 0
+        arrivalKeepsCentered = false
         currentLevel = level
         currentLocator = locator
         reload()
@@ -794,10 +800,10 @@ final class BookContentsBrowserState: ObservableObject {
     ) {
         backStack = path.map { HistoryEntry(level: $0.0, locator: $0.1, scrollOffset: nil) }
         forwardStack.removeAll()
-        // ページ送りで別の階層へ移った: 一覧の中身が替わったので、先頭から置いて今のページの行が見えていなければ中央へ(同じ階層の
-        // 中のページ送りは最小限のまま ―― 中身の替わらない小さな動き。続けて読んで次の章へ移ったときは、その章の最初の行なので
-        // 先頭のまま見えている。2026-11-29 のレビュー: 以前のコメントは「最小限」と書いていたが、動きは中央寄せで、こちらを決まりにした)。
+        // ページ送りで別の階層へ移った: 先頭から置き、今のページの行を中央に保つ(ページ送りの決まり。続けて読んで次の章へ移ったときは、
+        // その章の最初の行なので先頭のまま ―― 中央まで寄せられない。2026-11-29、利用者の指示)。
         arrivalOffset = 0
+        arrivalKeepsCentered = true
         awaitsSteppedInListing = false
         currentLevel = final.0
         currentLocator = final.1

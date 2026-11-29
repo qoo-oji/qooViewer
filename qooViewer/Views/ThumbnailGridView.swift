@@ -386,8 +386,9 @@ struct ThumbnailGridView: View {
         let rowHeight = pitch - CGFloat(appearance.thumbnailGridVerticalSpacing)
         let top = Self.contentPadding + CGFloat(index / max(1, columns)) * pitch
         let bottom = top + rowHeight
-        let visibleTop = bounds.position.y
-        if top >= visibleTop, bottom <= visibleTop + bounds.visibleSize.height {
+        // 今のページの行を縦の中央に(届く所まで ―― 先頭の近くでは動かない。開いている間のページ送りと同じ。2026-11-29、利用者の指示)。
+        let centered = min(max(0, (top + bottom) / 2 - bounds.visibleSize.height / 2), bounds.maxY)
+        if abs(bounds.position.y - centered) < 0.5, bottom <= bounds.contentSize.height - Self.contentPadding + 0.5 {
             didInitialReveal = true
             return
         }
@@ -401,7 +402,7 @@ struct ThumbnailGridView: View {
         let target = (top + bottom) / 2 - bounds.visibleSize.height / 2
         bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
         // LazyVGrid の中身の高さは見積もりで、動かした先の行が並ぶと伸びることがある(実機: 最後のページで、動かした後に中身が伸び、
-        // 行が下に外れたまま残った)。次の周回で見えているか確かめ、外れていれば寄せ直す(見えていればそこで見せる)。
+        // 行が下に外れたまま残った)。次の周回で中央(届く所)にいるか確かめ、ずれていれば寄せ直す(いればそこで見せる)。
         retryInitialReveal(columns: columns, attempt: attempt)
     }
 
@@ -428,19 +429,17 @@ struct ThumbnailGridView: View {
         bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
     }
 
-    /// ページの行を見える位置へ(矢印キーで動かしたとき。最小限に)。上下に 1 行ぶんの余裕を見る。
+    /// 開いている間にページが動いたら(矢印キー)、今のページの行を**縦の中央に保つ**(届く所まで。2026-11-29、利用者の指示 ―― 以前は
+    /// 外れたら最小限で、送り続けると今のページが下端に張り付いた。実機: 0.85 の位置で止まった)。先頭の近くでは中央まで寄せられない
+    /// ので動かない。
     private func reveal(index: Int, columns: Int) {
         guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView) else { return }
-        let rowHeight = rowPitch(bounds: bounds, columns: columns)
-        let top = Self.contentPadding + CGFloat(index / max(1, columns)) * rowHeight
-        let bottom = top + rowHeight
-        let visibleTop = bounds.position.y
-        let visibleBottom = visibleTop + bounds.visibleSize.height
-        if top < visibleTop {
-            bounds.scroll(to: CGPoint(x: bounds.position.x, y: max(0, top - Self.contentPadding)))
-        } else if bottom > visibleBottom {
-            bounds.scroll(to: CGPoint(x: bounds.position.x, y: bottom + Self.contentPadding - bounds.visibleSize.height))
-        }
+        let pitch = rowPitch(bounds: bounds, columns: columns)
+        let rowHeight = pitch - CGFloat(appearance.thumbnailGridVerticalSpacing)
+        let top = Self.contentPadding + CGFloat(index / max(1, columns)) * pitch
+        let target = min(max(0, top + rowHeight / 2 - bounds.visibleSize.height / 2), bounds.maxY)
+        guard abs(target - bounds.position.y) > 0.5 else { return }
+        bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
     }
 
     #if DEBUG

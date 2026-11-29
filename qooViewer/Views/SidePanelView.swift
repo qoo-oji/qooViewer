@@ -720,12 +720,16 @@ struct SidePanelView: View {
     /// 移動の後(`SidePanelBrowserState.takeArrivalOffset`)は、新しい一覧を測れてから 1 度だけ、先頭か離れたときの位置へ置き、
     /// そこで目印の行が見えていなければ中央へ寄せる(1 回の scrollTo で。2026-11-29 ―― 以前は前の一覧の位置のまま最小限に
     /// 動かしたので、入った先が親で見ていた位置から始まり、戻ると位置が失われ、上へで出てきたフォルダが一番下に来ていた)。
-    /// 上へ・戻る・本を開いて別のフォルダへ着いたときは、見えていなければ中央へ(`revealsHighlightCentered`)。
+    /// 上へ・戻る・進むで着いたときは、見えていなければ中央へ。本を開いた・替えたとき(本の送りを含む)は本の行を**中央に保つ**
+    /// (`highlightPlacement`。2026-11-29、利用者の指示 ―― ページ送りと同じ。以前は同じフォルダの中の本の送りは最小限で、送り続けると
+    /// 本の行が一覧の下へ進んでいった)。
     ///
-    /// - Parameter centered: 見えていなければ中央へ(パネルが出たとき)。`revealsHighlightCentered` のときもそう。
+    /// - Parameter centered: 見えていなければ中央へ(パネルが出たとき)。`highlightPlacement` が中央に保つなら、そちらが勝つ。
     private func scrollToHighlightedFolder(animated: Bool = true, centered: Bool = false) {
         let entries = filteredFolderEntries
-        let centers = centered || folderPendingRevealCentered || folderState.revealsHighlightCentered
+        let placement = folderState.highlightPlacement
+        let keeps = placement == .keepCentered
+        let centers = centered || folderPendingRevealCentered || placement == .centerIfHidden
         let row = folderState.highlightedURL.flatMap { highlighted in
             // 絞り込みで一覧から外れている行へはスクロールできない。
             entries.firstIndex(where: { $0.url.path == highlighted.path })
@@ -737,7 +741,8 @@ struct SidePanelView: View {
             folderPendingRevealCentered = false
             var target = wanted
             if let row, let reveal = folderScrollTracker.offsetToReveal(
-                rows: row...row, rowCount: entries.count, centered: folderState.revealsHighlightCentered, fromOffset: wanted
+                rows: row...row, rowCount: entries.count, centered: placement != .minimal, keepsCentered: keeps,
+                fromOffset: wanted
             ) {
                 target = reveal
             }
@@ -748,7 +753,9 @@ struct SidePanelView: View {
             return
         }
         guard let row else { return }
-        let target = folderScrollTracker.offsetToReveal(rows: row...row, rowCount: entries.count, centered: centers)
+        let target = folderScrollTracker.offsetToReveal(
+            rows: row...row, rowCount: entries.count, centered: centers, keepsCentered: keeps
+        )
         // 測る前なら、次の実測で同じ見せ方でやり直す。
         folderPendingRevealCentered = folderScrollTracker.hasPendingReveal && centers
         guard let target else { return }
@@ -1126,8 +1133,6 @@ private struct BookContentsSectionView: View {
     /// (PanelListScrollTracker。3つの一覧で共有。行間・余白ゼロの詰めた一覧)。
     @State private var scrollPosition = ScrollPosition()
     @State private var scrollTracker = PanelListScrollTracker()
-    /// 寸法を測る前に頼まれた「今のページの行を見せる」が、中央寄せ(パネルが出たとき)だったか。
-    @State private var pendingRevealCentered = false
     /// 出している「踏み込めなかった」の知らせ(BookContentsBrowserState.stepInFailure)と、それを下ろす待ち。
     @State private var stepInFailureMessage: String?
     @State private var stepInFailureDismissTask: Task<Void, Never>?
@@ -1212,7 +1217,7 @@ private struct BookContentsSectionView: View {
                         )
                     } action: { _, newValue in
                         if scrollTracker.update(newValue, rowCount: entries.count) {
-                            scrollToHighlighted(animated: false, centered: pendingRevealCentered)
+                            scrollToHighlighted(animated: false)
                         }
                     }
                     // folderSectionの同名の.focusable(false)と同じ理由。
@@ -1227,8 +1232,8 @@ private struct BookContentsSectionView: View {
                     // (SidePanelPagesSectionView.revealCurrentPageIfNeeded参照)。
                     // 現れた瞬間のスクロールはアニメーションさせない(パネルのスライドインと
                     // 同時に中身も動くと落ち着かないため)。
-                    // 出たときは、見えていなければ中央へ(上段と同じ。2026-11-29)。
-                    .onAppear { scrollToHighlighted(animated: false, centered: true) }
+                    // 出たときも、今のページの行を中央に保つ(ページモードと同じ。2026-11-29)。
+                    .onAppear { scrollToHighlighted(animated: false) }
                     // ページ送りでハイライト対象が変わるたび、またはハイライト対象を含む
                     // 新しい階層へ切り替わって一覧そのものが変わるたびに、その行が常に
                     // 表示枠内に見えるようスクロールする(ユーザー要望)。
@@ -1287,19 +1292,20 @@ private struct BookContentsSectionView: View {
     /// 位置へ置き、そこで今のページの行が見えていなければ中央へ寄せる(上段の scrollToHighlightedFolder と同じ。2026-11-29 ―― 以前は
     /// 前の一覧の位置のまま最小限に動かしたので、戻ると位置が失われ先頭から見えていた)。
     ///
-    /// - Parameter centered: 見えていなければ中央へ(パネルが出たとき)。false なら最小限(ページ送り)。
-    private func scrollToHighlighted(animated: Bool = true, centered: Bool = false) {
+    /// 移った後以外(ページ送り・出たとき)は、今のページの行を**中央に保つ**(ページモードの revealCurrentPageIfNeeded と同じ。
+    /// 2026-11-29、利用者の指示 ―― 以前は最小限で、読み進めると下端に張り付いていた。実機: 0.96 の位置で止まった)。
+    private func scrollToHighlighted(animated: Bool = true) {
         let entries = filteredEntries
         // 絞り込みで一覧から外れている行へはスクロールできない(folderSectionと同じ理由)。
         let first = entries.firstIndex(where: { state.highlightedMatchKeys.contains($0.matchKey) })
         let last = entries.lastIndex(where: { state.highlightedMatchKeys.contains($0.matchKey) })
         if state.hasPendingArrival {
             guard let wanted = state.takeArrivalOffsetIfMeasured(using: scrollTracker, rowCount: entries.count) else { return }
-            // 出たときの中央寄せの持ち越しは、この置き方が引き継いだ(残すと、次のページ送りが 1 度だけ中央へ寄る)。
-            pendingRevealCentered = false
+            // 戻る・進む・踏み込むは「戻した位置で見えていなければ中央へ」、ページ送りで別の階層へ移ったときは中央に保つ。
             var target = wanted
             if let first, let last, let reveal = scrollTracker.offsetToReveal(
-                rows: first...last, rowCount: entries.count, centered: true, fromOffset: wanted
+                rows: first...last, rowCount: entries.count, centered: true,
+                keepsCentered: state.arrivalKeepsCentered, fromOffset: wanted
             ) {
                 target = reveal
             }
@@ -1309,10 +1315,9 @@ private struct BookContentsSectionView: View {
             }
             return
         }
-        guard let first, let last else { return }
-        let target = scrollTracker.offsetToReveal(rows: first...last, rowCount: entries.count, centered: centered)
-        pendingRevealCentered = scrollTracker.hasPendingReveal && centered
-        guard let target else { return }
+        guard let first, let last,
+              let target = scrollTracker.offsetToReveal(rows: first...last, rowCount: entries.count, keepsCentered: true)
+        else { return }
         if animated {
             withAnimation { scrollPosition.scrollTo(y: target) }
         } else {
@@ -2022,8 +2027,6 @@ private struct SidePanelPagesSectionView: View {
         verticalPadding: SidePanelPagesSectionView.listVerticalPadding,
         rowSpacing: SidePanelPagesSectionView.rowSpacing
     )
-    /// 寸法を測る前に頼まれた「今のページを見せる」が、中央寄せ(出たとき・本を替えたとき)だったか。
-    @State private var pendingRevealCentered = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2107,7 +2110,7 @@ private struct SidePanelPagesSectionView: View {
                 } action: { _, newValue in
                     // 寸法が分かる前に来ていた指示(本を開いた直後など)は、ここで実行する。
                     if scrollTracker.update(newValue, rowCount: pages.count) {
-                        revealCurrentPageIfNeeded(animated: false, centered: pendingRevealCentered)
+                        revealCurrentPageIfNeeded(animated: false)
                     }
                 }
                 .focusable(false)
@@ -2120,11 +2123,10 @@ private struct SidePanelPagesSectionView: View {
                 // ・currentPageIndex: ページ送りでハイライト対象そのものが変わったとき。
                 // ・pages: レイアウトの除外/ページ順補正で一覧の中身が変わったとき。同じ
                 //   currentPageIndexでも行の位置が動くため、これも見る必要がある。
-                // 出たとき(本を開いた・替えたときも、下の .id で作り直されてここを通る)は、見えていなければ**中央へ**
-                // (2026-11-29、利用者の点検の依頼 ―― 以前は最小限で、後ろのほうのページは一覧の一番下に来ていた)。
-                // ページ送りは最小限のまま(読み進めるたびに中央へ跳ね直さない)。
+                // 出たとき(本を開いた・替えたときも、下の .id で作り直されてここを通る)も、ページ送りも、今のページを中央に保つ
+                // (revealCurrentPageIfNeeded。2026-11-29、利用者の指示)。
                 .onAppear {
-                    revealCurrentPageIfNeeded(animated: false, centered: true)
+                    revealCurrentPageIfNeeded(animated: false)
                     #if DEBUG
                     registerDebugProbe()
                     #endif
@@ -2166,25 +2168,21 @@ private struct SidePanelPagesSectionView: View {
         return CGFloat(digits) * 8 + 2
     }
 
-    /// 現在ページ(見開きで2ページとも表示中なら、その相方も)の行が画面から外れていたら、
-    /// 見える位置まで一覧をスクロールする。既に見えているなら**何もしない**。
+    /// 現在ページ(見開きで2ページとも表示中なら、その相方も)の行を、一覧の**縦の中央に保つ**(届く所まで。出たとき・本を替えたとき・
+    /// ページ送り。2026-11-29、利用者の指示 ―― 以前は見えていれば動かさず、外れたら最小限だったので、読み進めると今のページが一覧の
+    /// 下端に張り付いていた。実機: 0.91 の位置で止まったまま一覧だけが送られた)。先頭・末尾の近くでは中央まで寄せられないので動かない。
     /// 位置の計算と、なぜproxy.scrollToを使わないのかはPanelListScrollTrackerを参照。
-    ///
-    /// - Parameter centered: 見えていなければ縦の中央へ(出たとき)。false なら最小限(ページ送り)。
-    private func revealCurrentPageIfNeeded(animated: Bool, centered: Bool = false) {
+    private func revealCurrentPageIfNeeded(animated: Bool) {
         guard pages.indices.contains(currentPageIndex) else { return }
         // 見開きで2ページとも表示しているときは、相方の行まで含めて見えるようにする
         // (ハイライトも2行に付くため。SidePanelPageCell.isCurrent参照)。
         let lastRow = partnerPageIndex.map { max(currentPageIndex, min($0, pages.count - 1)) }
             ?? currentPageIndex
-        let target = scrollTracker.offsetToReveal(
+        guard let target = scrollTracker.offsetToReveal(
             rows: currentPageIndex...lastRow,
             rowCount: pages.count,
-            centered: centered
-        )
-        // 測る前なら、次の実測で同じ見せ方でやり直す。
-        pendingRevealCentered = scrollTracker.hasPendingReveal && centered
-        guard let target else { return }
+            keepsCentered: true
+        ) else { return }
         if animated {
             withAnimation { scrollPosition.scrollTo(y: target) }
         } else {
@@ -2299,8 +2297,13 @@ private struct SidePanelPagesSectionView: View {
     ///   ブラウザの `FileBrowserState.ScrollPlacement.centeredIfHidden` と同じ決まり)。
     /// - Parameter base: 今の位置の代わりに、この位置にいるとして測る(これから戻す位置。`scrollOffsetIfReady` で求めた値)。
     ///   動かす必要が無ければ nil(呼び出し側は `base` へ動かす)。
+    /// - Parameter keepsCentered: 見えていても**いつも縦の中央へ**(届く所まで)。ページ送りで今のページを中央に保つ(2026-11-29、
+    ///   利用者の指示「ハイライトが一覧の中央にきてからスクロールする」―― 先頭のうちは中央まで寄せられないので動かず、中央に来てから
+    ///   一覧が動き、末尾では届く所で止まる。以前「ページ送りのたびに中央へ寄せ直して目障り」と言われたのは、`proxy.scrollTo(anchor:
+    ///   .center)` が最初のページ送りから動いていたため(このコメントの上の経緯)で、届く所に収める計算ではそうならない)。
     func offsetToReveal(
-        rows: ClosedRange<Int>, rowCount: Int, centered: Bool = false, fromOffset base: CGFloat? = nil
+        rows: ClosedRange<Int>, rowCount: Int, centered: Bool = false, keepsCentered: Bool = false,
+        fromOffset base: CGFloat? = nil
     ) -> CGFloat? {
         guard let metrics, metrics.contentHeight > 0, rowCount > 0, self.rowCount == rowCount else {
             hasPendingReveal = true
@@ -2317,7 +2320,10 @@ private struct SidePanelPagesSectionView: View {
         let visible = metrics.visibleRect.offsetBy(dx: 0, dy: offset - metrics.offsetY)
 
         let target: CGFloat
-        if top >= visible.minY, bottom <= visible.maxY {
+        if keepsCentered {
+            let maxOffset = max(0, metrics.contentHeight - visible.height)
+            target = min(max(0, (top + bottom) / 2 - visible.height / 2), maxOffset)
+        } else if top >= visible.minY, bottom <= visible.maxY {
             return nil // 既に見えている: 動かさない(ユーザー報告: 不要なスクロールが目障り)
         } else if centered {
             let maxOffset = max(0, metrics.contentHeight - visible.height)

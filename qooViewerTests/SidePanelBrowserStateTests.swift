@@ -88,7 +88,7 @@ struct SidePanelBrowserStateTests {
         }
         measure(tracker, offsetY: 30, rowCount: innerCount)
         #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: innerCount) == 0)
-        #expect(!fixture.state.revealsHighlightCentered)
+        #expect(fixture.state.highlightPlacement == .minimal)
         measure(tracker, offsetY: 0, rowCount: innerCount)
 
         fixture.state.goBack()
@@ -98,7 +98,7 @@ struct SidePanelBrowserStateTests {
         let reachable = max(0, CGFloat(rootCount) * 20 - 200)
         #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: rootCount) == min(30, reachable))
         #expect(fixture.state.highlightedURL == fixture.inner)
-        #expect(fixture.state.revealsHighlightCentered)
+        #expect(fixture.state.highlightPlacement == .centerIfHidden)
         // 使い切ったら残らない。
         #expect(!fixture.state.hasPendingArrival)
 
@@ -138,7 +138,7 @@ struct SidePanelBrowserStateTests {
         await fixture.settle()
         #expect(fixture.state.currentDirectory == fixture.inner)
         #expect(fixture.state.highlightedURL == fixture.leaf)
-        #expect(fixture.state.revealsHighlightCentered)
+        #expect(fixture.state.highlightPlacement == .centerIfHidden)
     }
 
     @Test("移った先の一覧が空(置く物が無い)なら、移動の後の位置の頼みは残さない(2026-11-29 のレビュー)")
@@ -189,6 +189,14 @@ struct SidePanelBrowserStateTests {
         #expect(tracker.offsetToReveal(rows: 99...99, rowCount: 100, centered: true) == 1800)
         #expect(tracker.scrollOffsetIfReady(5000, rowCount: 100) == 1800)
         #expect(tracker.scrollOffsetIfReady(10, rowCount: 99) == nil)
+
+        // 中央に保つ(ページ送り): 中央より上の行は動かさず、中央を過ぎた行は中央へ、末尾は届く所まで(2026-11-29、利用者の指示)。
+        measure(tracker, offsetY: 0, rowCount: 100)
+        #expect(tracker.offsetToReveal(rows: 3...3, rowCount: 100, keepsCentered: true) == nil)   // 中心 70 < 100: 動かさない
+        #expect(tracker.offsetToReveal(rows: 5...5, rowCount: 100, keepsCentered: true) == 10)    // 中心 110: 10 動かす
+        #expect(tracker.offsetToReveal(rows: 99...99, rowCount: 100, keepsCentered: true) == 1800)
+        measure(tracker, offsetY: 410, rowCount: 100)
+        #expect(tracker.offsetToReveal(rows: 25...25, rowCount: 100, keepsCentered: true) == nil) // もう中央(中心 510)
     }
 
     // MARK: - 移動と履歴
@@ -448,6 +456,8 @@ struct SidePanelBrowserStateTests {
         fixture.state.handlePanelRevealed(currentBook: book)
         await fixture.settle()
         #expect(fixture.state.currentBookRowURL == fixture.images)
+        // 本を開いた・替えたときは、本の行を中央に保つ(本の送りもページ送りと同じ。2026-11-29)。
+        #expect(fixture.state.highlightPlacement == .keepCentered)
 
         fixture.state.navigate(into: fixture.inner)
         await fixture.settle()
