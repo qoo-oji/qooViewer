@@ -62,7 +62,12 @@ final class SmartLibraryViewState: ObservableObject {
                     scrollMemory.forget(Self.scrollKey(mode: mode, shelf: oldValue, group: group))
                 }
             }
+            // 棚を替えて束から出るのは「束から出る」ではない: 出てきた束を選ばず、束へ入る前の位置も戻さない(新しい棚は先頭から ――
+            // `narrowingChanged`)。以前は `openedGroup` の didSet が新しい棚の鍵で控えを取り出し、新しい棚を前に見ていた位置で開いて
+            // いた(2026-11-29 のレビュー)。
+            isLeavingGroupForShelfChange = true
             openedGroup = nil
+            isLeavingGroupForShelfChange = false
             narrowingChanged()
         }
     }
@@ -103,6 +108,7 @@ final class SmartLibraryViewState: ObservableObject {
             // 束ね方を変えたら、開いていた束からは出る(その束はもう無い。出た束を選び直すこともしない)。
             openedGroup = nil
             pendingSelectionID = nil
+            pendingRevealRestoreY = nil
             narrowingChanged()
         }
     }
@@ -117,8 +123,12 @@ final class SmartLibraryViewState: ObservableObject {
                 }
             }
             // 束から出たら、出てきた束を選んでおく(Finder で上のフォルダへ戻ったときと同じ。矢印キーの続きがそこから)。
-            if let oldValue, openedGroup == nil {
+            if let oldValue, openedGroup == nil, !isLeavingGroupForShelfChange {
                 pendingSelectionID = SmartGridItem.groupID(grouping, name: oldValue)
+                // 束へ入る前のグリッドの位置(束の一覧の鍵に、スクロールのたびに控えてある ―― 束の中はその束の鍵に控えるので残っている)。
+                // リスト表示は束をその場で開くだけなので、グリッドのときだけ。
+                pendingRevealRestoreY = viewMode == .grid
+                    ? scrollMemory.take(for: Self.scrollKey(mode: .grid, shelf: selectedShelfID, group: nil))?.y : nil
                 setNeedsRecompute()
             } else {
                 // 束へ入ったら先頭から(出たときは、出てきた束が見える位置へ ―― `revealRequest`)。
@@ -189,9 +199,21 @@ final class SmartLibraryViewState: ObservableObject {
     struct RevealRequest: Equatable {
         let id: String
         let serial: Int
+        /// 束から出たときの、束へ入る前のグリッドの位置(`HomeScrollMemory` の控え)。画面はまずこの位置へ戻し、そこで出てきた束が
+        /// 見えていなければ中央へ寄せる(2026-11-29、利用者の要望 ―― 以前は束の中の位置のまま最小限に動かし、出てきた束が
+        /// グリッドの一番下に来ていた。実機で測った)。nil なら今の位置から(見えていなければ中央へ)。
+        var restoringY: CGFloat?
     }
     /// 次に並べ直したときに選ぶ枠(束から出たときの、その束)。
     private var pendingSelectionID: String?
+    /// 束から出たときに戻すグリッドの位置(`RevealRequest.restoringY`)。
+    private var pendingRevealRestoreY: CGFloat?
+    /// 棚を替えたために束から出ている最中(`selectedShelfID` の didSet)。そのときは束から出た扱いをしない。
+    private var isLeavingGroupForShelfChange = false
+    #if DEBUG
+    /// 実機の検証(Debug の制御口)が読む、グリッドの寸法の控え(グリッドが入れる)。
+    weak var debugGridScrollTracker: PanelListScrollTracker?
+    #endif
     /// 「一覧を先頭へ戻して」の合図(通し番号。画面が受けてスクロールする)。**絞り込み・検索・並べ替え・棚・束ね方を
     /// 利用者が変えたときだけ**進め、裏で集め直した結果が届いただけのとき(`update(books:shelves:)`)は進めない
     /// (StackNest と同じ区別。深く流した所で検索すると結果の途中から見える・空に見える、を防ぎ、読み込み直しで
@@ -689,10 +711,12 @@ final class SmartLibraryViewState: ObservableObject {
         pruneSelection()
         if let pending = pendingSelectionID {
             pendingSelectionID = nil
+            let restoringY = pendingRevealRestoreY
+            pendingRevealRestoreY = nil
             if gridItemIDs.contains(pending) {
                 self.selection.select(pending)
                 revealSerial += 1
-                revealRequest = RevealRequest(id: pending, serial: revealSerial)
+                revealRequest = RevealRequest(id: pending, serial: revealSerial, restoringY: restoringY)
             }
         }
     }

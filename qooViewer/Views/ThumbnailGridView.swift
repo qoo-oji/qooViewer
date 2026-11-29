@@ -77,6 +77,12 @@ struct ThumbnailGridView: View {
     /// (ScrollViewAccessor参照)。参照型の入れ物にしてあるのは、NSEventモニタの
     /// クロージャから常に最新の値を読む必要があるため(ViewerViewの同名の入れ物と同じ)。
     @State private var scrollGeometryBox = ScrollGeometryBox()
+    /// 開いたときに今のページの行を見せ終えたか(`revealInitially`)。終えるまでグリッドは透明(先頭を描いてから跳ぶのを見せない)。
+    @State private var didInitialReveal = false
+    /// `revealInitially` の試し直しが次の周回に積まれている(入口が 2 つあるので、試し直しの列を 1 本にする)。
+    @State private var isInitialRevealScheduled = false
+    /// 前の周回で測った中身の高さ(`revealInitially` が、並べ終えたかを見る)。
+    @State private var lastInitialRevealContentHeight: CGFloat = -1
 
     /// セルが@Stateに保持したサムネイル・プレビューの合計量の帳簿。LazyVGridは画面外へ
     /// 出たセルの保持物を解放しないため、予算(256MB)を超えたらグリッドを`.id(epoch)`で
@@ -304,13 +310,25 @@ struct ThumbnailGridView: View {
                     // 祖先をたどってもNSScrollViewには行き当たらない(ViewerViewの
                     // 同じアクセサの取り付け位置と同じ理由。実際にここで一度間違えて、
                     // ホイールの設定が効かずAppKitの既定のスクロールだけが起きていた)。
-                    .background(ScrollViewAccessor(onResolve: { scrollGeometryBox.scrollView = $0 }))
+                    .background(ScrollViewAccessor(onResolve: { scrollView in
+                        scrollGeometryBox.scrollView = scrollView
+                        // 開いたら今のページの行を見せる(2026-11-29、利用者の点検の依頼 ―― 以前は開くたびに先頭から表示し、
+                        // 今のページが画面の外にあっても動かさなかった)。
+                        if scrollView != nil { revealInitially(columns: count) }
+                    }))
                 }
+                // 今のページの行を見せ終えるまで隠す(開くたびに作られるので、最初の 1 フレームは先頭が描かれる)。
+                .opacity(didInitialReveal ? 1 : 0)
             }
             .frame(width: panelWidth, height: panelHeight)
-            .onChange(of: count, initial: true) { _, newValue in onColumnCountChange(newValue) }
-            // 矢印キーで表示中のページが動いたら、そのページの行を見える位置へ送る(2026-09-27、監査 32。ViewerView の
-            // キーのモニタが動かす)。見えていれば動かさない。
+            .onChange(of: count, initial: true) { _, newValue in
+                onColumnCountChange(newValue)
+                #if DEBUG
+                registerDebugProbe(columns: newValue)
+                #endif
+            }
+            // 矢印キーで表示中のページが動いたら、そのページの行を中央に保つ(2026-09-27、監査 32 ―― ViewerView のキーのモニタが動かす。
+            // 2026-11-29 から、見えていても中央へ。届く所に収めるので、先頭・末尾の近くでは動かない。reveal(index:columns:))。
             .onChange(of: viewModel.currentIndex) { _, index in reveal(index: index, columns: count) }
             // パネルの背景の濃さと重ね色は環境設定「外観」に従う(ユーザー要望)。
             // 既定値では従来の .background(.regularMaterial, in:) と同じ描画になる。
@@ -334,6 +352,8 @@ struct ThumbnailGridView: View {
             .background(PanelScreenFrameAccessor(onChange: onPanelScreenFrameChange))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear {
+                // 裏の NSScrollView がまだ見つかっていなくても、試し直しの末に必ず見せる(revealInitially)。
+                DispatchQueue.main.async { revealInitially(columns: count) }
                 guard eventMonitor == nil else { return }
                 eventMonitor = makeGridEventMonitor()
             }
@@ -344,20 +364,114 @@ struct ThumbnailGridView: View {
         }
     }
 
-    /// ページの行を見える位置へ(行の高さは見積もり ―― gridRowHeight のコメント)。上下に 1 行ぶんの余裕を見る。
-    private func reveal(index: Int, columns: Int) {
-        guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView) else { return }
-        let rowHeight = Self.gridRowHeight(from: appearance)
-        let top = Self.contentPadding + CGFloat(index / max(1, columns)) * rowHeight
+    /// 行の高さ(行間込み)。並んだ中身の高さから割り出す(列数・行数とパディングから。行はどれも同じ高さ)。中身がまだ並んで
+    /// いなければ見積もり(gridRowHeight)。
+    private func rowPitch(bounds: ScrollViewBounds, columns: Int) -> CGFloat {
+        let rows = (viewModel.pageCount + max(1, columns) - 1) / max(1, columns)
+        let spacing = CGFloat(appearance.thumbnailGridVerticalSpacing)
+        let measured = (bounds.contentSize.height - Self.contentPadding * 2 + spacing) / CGFloat(max(rows, 1))
+        return rows > 0 && measured > spacing ? measured : Self.gridRowHeight(from: appearance)
+    }
+
+    /// 開いた直後に、今のページの行を見せる(2026-11-29)。**見えていればそのまま、見えていなければ縦の中央へ**(端の行は届く所まで。
+    /// ファイルブラウザ・サイドパネルの移動と同じ決まり)。中身がその行まで並ぶ高さになるのを待ってから動かす(LazyVGrid の高さは
+    /// 作った直後は決まっていない)。待ちきれなければ届く所まで動かして見せる(隠したままにしない)。
+    private func revealInitially(columns: Int, attempt: Int = 0) {
+        // 試し直しが待っている間の別の入口(onAppear と裏の NSScrollView が見つかったとき)は、その試し直しに任せる。
+        guard !didInitialReveal, attempt > 0 || !isInitialRevealScheduled else { return }
+        let index = viewModel.currentIndex
+        guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView), bounds.visibleSize.height > 0 else {
+            retryInitialReveal(columns: columns, attempt: attempt)
+            return
+        }
+        let pitch = rowPitch(bounds: bounds, columns: columns)
+        let rowHeight = pitch - CGFloat(appearance.thumbnailGridVerticalSpacing)
+        let top = Self.contentPadding + CGFloat(index / max(1, columns)) * pitch
         let bottom = top + rowHeight
+        // 今のページの行を縦の中央に(届く所まで ―― 先頭の近くでは動かない。開いている間のページ送りと同じ。2026-11-29、利用者の指示)。
+        let centered = min(max(0, (top + bottom) / 2 - bounds.visibleSize.height / 2), bounds.maxY)
+        // 見せてよい: 行が並んでいて、見えきっていて、中央(届く所)から半行以内。中身の高さの見積もりが伸びるたびに中央の位置も少し
+        // 動くので、ぴったり一致を待つと試し直しが続いて透明の時間が延びる(2026-11-29 のレビュー)。
         let visibleTop = bounds.position.y
-        let visibleBottom = visibleTop + bounds.visibleSize.height
-        if top < visibleTop {
-            bounds.scroll(to: CGPoint(x: bounds.position.x, y: max(0, top - Self.contentPadding)))
-        } else if bottom > visibleBottom {
-            bounds.scroll(to: CGPoint(x: bounds.position.x, y: bottom + Self.contentPadding - bounds.visibleSize.height))
+        let isLaidOut = bottom <= bounds.contentSize.height - Self.contentPadding + 0.5
+        let isFullyVisible = top >= visibleTop - 0.5 && bottom <= visibleTop + bounds.visibleSize.height + 0.5
+        // 中身の高さが前の周回から変わっていない(並べ終えた)ことも条件にする: 作った直後の見積もりは小さく、末尾の行まで
+        // 「見えている」と出てしまう(実機: 最後のページで、見積もりの小さいうちに見せて、伸びた後に行が外れていた)。
+        let isStable = abs(bounds.contentSize.height - lastInitialRevealContentHeight) < 0.5
+        lastInitialRevealContentHeight = bounds.contentSize.height
+        if isLaidOut, isFullyVisible, isStable, abs(visibleTop - centered) <= pitch / 2 {
+            didInitialReveal = true
+            return
+        }
+        // 中身がまだその行まで並んでいなければ次の周回で。並んでいれば、中央へ寄せた位置(端の行は届く所まで ―― scroll が収める)へ。
+        // 以前は「中央へ寄せた位置まで届くか」で待ったので、末尾近くの行(中央まで寄せられない)では試し直しを使い切るまで透明だった
+        // (2026-11-29 のレビュー)。
+        if bottom > bounds.contentSize.height - Self.contentPadding + 0.5, attempt < 20 {
+            retryInitialReveal(columns: columns, attempt: attempt)
+            return
+        }
+        let target = (top + bottom) / 2 - bounds.visibleSize.height / 2
+        bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
+        // LazyVGrid の中身の高さは見積もりで、動かした先の行が並ぶと伸びることがある(実機: 最後のページで、動かした後に中身が伸び、
+        // 行が下に外れたまま残った)。次の周回で中央(届く所)にいるか確かめ、ずれていれば寄せ直す(いればそこで見せる)。
+        retryInitialReveal(columns: columns, attempt: attempt)
+    }
+
+    private func retryInitialReveal(columns: Int, attempt: Int) {
+        guard attempt < 20 else {
+            // 待ちきれなかった: 今の寸法で届く所まで動かしてから見せる(何もせずに見せると、今のページが画面の外のまま)。
+            revealWithCurrentLayout(columns: columns)
+            didInitialReveal = true
+            return
+        }
+        isInitialRevealScheduled = true
+        DispatchQueue.main.async {
+            isInitialRevealScheduled = false
+            revealInitially(columns: columns, attempt: attempt + 1)
         }
     }
+
+    /// 今の寸法のまま、今のページの行を中央へ寄せた位置(届く所まで)へ動かす(`retryInitialReveal` が待ちきれなかったとき)。
+    private func revealWithCurrentLayout(columns: Int) {
+        guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView), bounds.visibleSize.height > 0 else { return }
+        let pitch = rowPitch(bounds: bounds, columns: columns)
+        let top = Self.contentPadding + CGFloat(viewModel.currentIndex / max(1, columns)) * pitch
+        let target = top + (pitch - CGFloat(appearance.thumbnailGridVerticalSpacing)) / 2 - bounds.visibleSize.height / 2
+        bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
+    }
+
+    /// 開いている間にページが動いたら(矢印キー)、今のページの行を**縦の中央に保つ**(届く所まで。2026-11-29、利用者の指示 ―― 以前は
+    /// 外れたら最小限で、送り続けると今のページが下端に張り付いた。実機: 0.85 の位置で止まった)。先頭の近くでは中央まで寄せられない
+    /// ので動かない。
+    private func reveal(index: Int, columns: Int) {
+        guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView) else { return }
+        let pitch = rowPitch(bounds: bounds, columns: columns)
+        let rowHeight = pitch - CGFloat(appearance.thumbnailGridVerticalSpacing)
+        let top = Self.contentPadding + CGFloat(index / max(1, columns)) * pitch
+        let target = min(max(0, top + rowHeight / 2 - bounds.visibleSize.height / 2), bounds.maxY)
+        guard abs(target - bounds.position.y) > 0.5 else { return }
+        bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
+    }
+
+    #if DEBUG
+    /// 制御口へ、今のページの行の見え方を答える(DebugScrollProbes)。行の高さは並んだ中身の高さから割り出す。
+    private func registerDebugProbe(columns: Int) {
+        let padding = Self.contentPadding
+        DebugScrollProbes.register("pageListPanel") { [weak viewModel, weak box = scrollGeometryBox, weak appearance] in
+            guard let viewModel, let appearance, let scrollView = box?.scrollView, scrollView.window != nil,
+                  let bounds = ScrollViewBounds(scrollView) else { return nil }
+            let columns = max(1, columns)
+            let rows = max(1, (viewModel.pageCount + columns - 1) / columns)
+            let spacing = CGFloat(appearance.thumbnailGridVerticalSpacing)
+            let pitch = (bounds.contentSize.height - padding * 2 + spacing) / CGFloat(rows)
+            let top = padding + CGFloat(viewModel.currentIndex / columns) * pitch
+            var result = DebugScrollProbes.geometry(scrollView, target: (top, top + pitch - spacing)) ?? [:]
+            result["currentIndex"] = viewModel.currentIndex
+            result["columns"] = columns
+            return result
+        }
+    }
+    #endif
 
     // MARK: - ホイール1ノッチあたりのスクロール量(ユーザー要望)
 

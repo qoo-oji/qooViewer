@@ -80,6 +80,35 @@ AppKit のブートストラップ(`NSApplication` + `NSHostingView`)で SwiftUI
   - ファイルブラウザの「開く」系(2026-10-24。どれも `windowNumber` で窓を名指しでき、無ければ前面の窓): `fileBrowserNavigate '{"path":…}'`
     (そのフォルダへ移る)/ `fileBrowserSelect '{"paths":[…]}'`(一覧の選択 ―― メニューバーの「ファイル」の項目の相手)/
     `fileBrowserOpen '{"paths":[…]}'`(ダブルクリック / Return と同じ `FileBrowserActions.open`)/
+    `fileBrowserGo '{"direction":"back"}'`(戻る・進む・上へ ―― `back` / `forward` / `up`。ペインのボタン・移動メニューと同じ入口)/
+    `fileBrowserViewMode '{"mode":"icons"}'`(表示形式。`list` / `icons`)/
+    `fileBrowserListGeometry '{"scrollToY":1500}'`(右の一覧のスクロール位置 `originY`・透明度 `alpha`(位置を戻している途中は 0)・項目数・縦に
+    見えきっている項目の範囲・選んでいる項目と、その縦位置(0 = 上端、1 = 下端)。`scrollToY` があれば先にそこへスクロールする。戻る/進むで一覧の
+    位置が戻るかの検証に使った、2026-11-29)/ `fileBrowserArrangement '{"sortDirection":"descending","iconSize":160,"treeWidth":300}'`(一覧の並び ――
+    `sortKey` / `sortDirection` / `showsHiddenFiles` / `iconSize` / `treeWidth`。省いたものは変えず、今の値を返す)/
+    `sidePanelFolder '{"windowNumber":N,"action":"into","path":…}'`(サイドパネル上段。`action` は back / forward / up / into)・
+    `bookContents '{"windowNumber":N,"action":"into","index":3}'`(下段。into は一覧の何行目へ踏み込むか)・
+    `smartLibraryGrid '{"windowNumber":N,"grouping":"author","openGroup":…}'`(`exitGroup: true` で束から出る)。
+    `resizeWindow '{"windowNumber":N,"height":500}'`(窓の大きさ。左上を保つ。離れた後に表示領域が変わってから戻る・進む検証に)。
+    `probeAction '{"name":"sidePanelPages.click","value":40}'`(一覧の中の操作を、画面と同じ処理で行う ―― `sidePanelPages.click` /
+    `sidePanelPages.scrollTo`(行・位置)、`bookContents.click`(行)、`sidePanelFolder.openFromList`(パス)。一覧が `DebugScrollProbes.registerAction`
+    で名乗る。中身は一覧の `@State` の `DebugActionHolder` が持ち、登録先には弱く置くだけ ―― 強く持つと閉じた窓が解放されず、消えるときに外す形は
+    出し直したサイドパネルで消える・現れるの知らせが対で届かず外れたままになった。PR #4 のレビュー)・`setPageLayout '{"windowNumber":N,"index":100,"state":"excluded"}'`(保存データへ直に書く ―― ビューアの経路はそのページへ移るので、
+    今のページを動かさずに一覧の中身だけを変えるため。`clear` で消す。記録する本だけ)・`sidePanelFolder` の `action: "reload"`。
+    `scrollProbe '{"name":"log"}'` は調べ物で `DebugScrollProbes.log` に書いた行を読む(2026-11-29)。
+    `scrollProbe '{"name":"pageListPanel"}'`(一覧の見え方: 位置・見える高さ・中身の高さと、目印が見えきっているか・縦位置。名前は
+    `pageListPanel`(ページ一覧パネルの今のページ)/ `sidePanelPages`(ページモード)/ `smartLibraryList` / `fileBrowserTree` /
+    `metadataTable`(選んでいる行)。一覧が `DebugScrollProbes.register` で名乗る。出ていなければ null)・`fileBrowserFocus '{"pane":"tree"}'`
+    (Tab と同じ焦点の移動)・`metadataReveal '{"bookID":…}'`(編集メニューの「メタデータの編集…」の頼み。開いている窓に届く)。
+    `perform`・`jumpToPage` も `windowNumber` を取る。`smartLibraryGrid` は `viewMode`(grid / list)・`click`(枠の id を選ぶ)・`shelf`
+    (スマートシェルフの何番目か。-1 は「すべての本」)も取り、`itemIDs` を返す(2026-11-29)。端の項目は中央まで寄せられない(届く所まで)ので、
+    「中央付近」を確かめるときは一覧の中ほどの項目を選ぶこと(2026-11-29、150 件中 141 番目で測って取り違えた)。どれも `scrollToY` で先に
+    一覧を動かし(一覧の `ScrollPosition` を通す ―― クリップビューを直に動かすと SwiftUI が次の更新で位置を戻すことがあった)、動かした後の
+    状態と寸法(`geometry`: 位置・行数・縦に見えきっている行・目印の行の縦位置)を返す。寸法は次の実測で更新されるので、読む側は
+    落ち着くまで読み直す。サイドパネルは本を開いた窓でしか出ないので、シークレットウインドウ(`newWindow '{"private":true}'` →
+    `open '{"via":"windowNumber",…}'` → `setSidePanel '{"mode":"browser","hidden":false,"windowNumber":N}'`)で行う(2026-11-29)。
+    スマートライブラリの束は書誌の値が要り、シークレットウインドウだけでは集めないので、ふつうの窓で行い、保存データ(ストア・
+    `MetadataCorpus`・`SmartLibrary`)を前後で控えて戻す/
     `fileBrowserContextMenu '{"path":…,"kind":"tree","isVolume":true}'`(右クリックメニューを AppKit の一覧と同じ `FileBrowserMenuBuilder`
     で組んで、題・淡色・⌥ で入れ替わる項目を返す。`kind` は folder / file / tree、`isVolume` はボリュームの行)/
     `fileBrowserMenuCommand '{"command":"openAsBookInNewTab","path":…,"kind":"folder"}'`(その項目を選んだのと同じ。淡色なら断る。開く 8 項目だけ)/

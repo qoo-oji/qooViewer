@@ -1085,6 +1085,13 @@ struct SmartLibraryContent: View {
     @State private var scrollTracker = PanelListScrollTracker(verticalPadding: Self.gridPadding, rowSpacing: Self.spacing)
     /// 寸法を実測する前に頼まれた「見せる」相手(実測が届いたらやり直す)。
     @State private var pendingRevealID: String?
+    /// `pendingRevealID` の見せ方(束から出た: 戻す位置と、見えていなければ中央へ。`SmartLibraryViewState.RevealRequest`)。
+    @State private var pendingRevealPlacement: RevealPlacement?
+
+    private struct RevealPlacement: Equatable {
+        var restoringY: CGFloat?
+        var centered: Bool
+    }
     /// 本を開いて戻ってきたとき・リストから切り替えたときに、離れたときの位置へ戻す段取り(HomeScrollMemory)。
     @State private var scrollRestorer = HomeScrollRestorer()
     /// 画面外の表紙を手放すための帳簿(型コメントは CollectionGridView「画面外のカバーを手放す」)。2026-09-22 の監査で指摘:
@@ -1456,7 +1463,12 @@ struct SmartLibraryContent: View {
                 .id(gridID)
                 // ホイール1ノッチのスクロール量のために、裏の NSScrollView を控える(ScrollViewAccessor の
                 // コメント: **ScrollView の内側**に置くこと)。
-                .background(ScrollViewAccessor(onResolve: { scrollBox.scrollView = $0 }))
+                .background(ScrollViewAccessor(onResolve: { [scrollTracker] in
+                    scrollBox.scrollView = $0
+                    #if DEBUG
+                    scrollTracker.scrollView = $0
+                    #endif
+                }))
             }
             .scrollPosition($scrollPosition)
             // 一覧の寸法とスクロール量を実測して控える(PanelListScrollTracker)。
@@ -1467,8 +1479,15 @@ struct SmartLibraryContent: View {
                     contentHeight: geometry.contentSize.height
                 )
             } action: { _, newValue in
+                #if DEBUG
+                scrollTracker.columns = columns.count
+                state.debugGridScrollTracker = scrollTracker
+                if scrollTracker.debugScrollTo == nil {
+                    scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
+                }
+                #endif
                 if scrollTracker.update(newValue, rowCount: rowCount(columns: columns.count)), let pendingRevealID {
-                    reveal(pendingRevealID)
+                    reveal(pendingRevealID, placement: pendingRevealPlacement)
                 }
             }
             // 位置を控え、戻す途中なら届く高さになったところで戻す(HomeScrollRestorer)。
@@ -1511,7 +1530,8 @@ struct SmartLibraryContent: View {
             copy(state.selectedItems)
         }
         .onChange(of: state.revealRequest) { _, request in
-            if let request { reveal(request.id) }
+            // 束から出た(このときだけ届く)。束へ入る前の位置へ戻し、出てきた束が見えていなければ中央へ。
+            if let request { reveal(request.id, placement: RevealPlacement(restoringY: request.restoringY, centered: true)) }
         }
         // 本を開いて戻ってきたとき(状態はウインドウが持つので、選んでいた本も開いていた束も残っている)・リストから切り替えたときは、
         // **離れたときの位置から**(2026-09-27。HomeScrollMemory)。控えが無ければ(初めて見る場面)、選んでいる枠が見える所から
@@ -1521,16 +1541,19 @@ struct SmartLibraryContent: View {
             scrollRestorer.begin(saved) { y in scrollPosition.scrollTo(y: y) }
             if saved != nil {
                 pendingRevealID = nil
+                pendingRevealPlacement = nil
                 return
             }
+            // 見えていなければ中央へ(2026-11-29、利用者の点検の依頼 ―― 以前は最小限で、選んでいた本が端に来た)。
             if let id = state.selection.cursor.flatMap({ state.selection.contains($0) ? $0 : nil })
                 ?? state.gridItems.first(where: { state.selection.contains($0.id) })?.id {
-                reveal(id)
+                reveal(id, placement: RevealPlacement(restoringY: nil, centered: true))
             }
         }
         // 絞り込み・検索・並べ替え・棚・束ね方を変えたら先頭から(`SmartLibraryViewState.scrollResetSerial`)。
         .onChange(of: state.scrollResetSerial) { _, _ in
             pendingRevealID = nil
+            pendingRevealPlacement = nil
             scrollRestorer.begin(nil) { _ in }
             scrollPosition.scrollTo(edge: .top)
         }
@@ -1539,7 +1562,7 @@ struct SmartLibraryContent: View {
         } action: { size in
             gridSize = size
             // 列の数はこの寸法から割り出す。寸法より先に届いた「見せて」は、寸法が決まってからやり直す。
-            if let pendingRevealID { reveal(pendingRevealID) }
+            if let pendingRevealID { reveal(pendingRevealID, placement: pendingRevealPlacement) }
         }
         // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(`.id` の外に付ける ―― CollectionGridView の同じ箇所)。
         .onChange(of: gridID) { marquee.forgetFrames() }
@@ -1644,18 +1667,36 @@ struct SmartLibraryContent: View {
 
     /// 枠を見える位置へ(見えていれば動かさない。はみ出していればそのぶんだけ。アニメーションはしない ―― 矢印キーを
     /// 押し続けたときに追いつかない)。寸法をまだ実測していなければ、届いたときにやり直す。
-    private func reveal(_ id: String) {
+    ///
+    /// - Parameter placement: 束から出たとき(`SmartLibraryViewState.RevealRequest`)。`restoringY` があれば先にその位置へ置いたとして
+    ///   測り、見えていなければ中央へ寄せる(1 回の scrollTo で。2026-11-29 ―― 以前は束の中の位置のまま最小限に動かしたので、
+    ///   出てきた束がグリッドの一番下に来ていた)。nil なら最小限(矢印キーなど)。
+    private func reveal(_ id: String, placement: RevealPlacement? = nil) {
         guard let index = state.gridItems.firstIndex(where: { $0.id == id }) else {
             pendingRevealID = nil
+            pendingRevealPlacement = nil
             return
         }
         let columns = columnCount
         let row = index / columns
-        if let offset = scrollTracker.offsetToReveal(rows: row...row, rowCount: rowCount(columns: columns)) {
-            scrollPosition.scrollTo(y: offset)
+        let rows = rowCount(columns: columns)
+        var target: CGFloat?
+        if let restoringY = placement?.restoringY {
+            // 寸法が今の並びのものになるまで待つ(保留の旗が立ち、次の実測でやり直す)。
+            if let base = scrollTracker.scrollOffsetIfReady(restoringY, rowCount: rows) {
+                target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, centered: true, fromOffset: base) ?? base
+            }
+        } else {
+            target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, centered: placement?.centered ?? false)
+        }
+        if let target {
+            scrollPosition.scrollTo(y: target)
+            scrollTracker.noteScrolled(to: target)
         }
         let pending = scrollTracker.hasPendingReveal ? id : nil
         if pendingRevealID != pending { pendingRevealID = pending }
+        let pendingPlacement = pending == nil ? nil : placement
+        if pendingRevealPlacement != pendingPlacement { pendingRevealPlacement = pendingPlacement }
     }
 
     /// 本の右クリック。**右クリックした本が選択に入っていれば選んだ本の全部が相手**(`SmartLibraryViewState.contextTargets`)。

@@ -192,6 +192,9 @@ struct FileBrowserTreeView: NSViewRepresentable {
         coordinator.concealUntilRestored()
         coordinator.update(from: self)
         coordinator.start()
+        #if DEBUG
+        DebugScrollProbes.register("fileBrowserTree") { [weak outline] in DebugScrollProbes.selectedRowGeometry(outline) }
+        #endif
         return scroll
     }
 
@@ -923,7 +926,9 @@ struct FileBrowserTreeView: NSViewRepresentable {
             }
             applySelection(folderID: appliedFolderID ?? nil)
             let row = outline.row(forItem: node)
-            if row >= 0 { outline.scrollRowToVisible(row) }
+            // 見えていなければ中央へ(2026-11-29、利用者の点検の依頼 ―― 以前は scrollRowToVisible で、今のフォルダの行がツリーの
+            // 端に来ていた。右の一覧の `ScrollPlacement.centeredIfHidden` と同じ)。
+            if row >= 0 { outline.enclosingScrollView?.scrollToCenterVerticallyIfHidden(outline.rect(ofRow: row)) }
         }
 
         /// 行を開いて、子を読み終えるまで待つ。開けなかった・途中でやめたら nil。

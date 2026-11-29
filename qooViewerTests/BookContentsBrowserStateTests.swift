@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -165,6 +166,71 @@ struct BookContentsBrowserStateTests {
         await browser.waitUntilListed()
         try await stepInto("ch3")
         #expect(browser.steppedInPageRequest == request)
+    }
+
+    @Test("踏み込んだ先は先頭から、戻る・進むは離れたときの一覧の位置から(2026-11-29)")
+    func historyRestoresTheListPosition() async throws {
+        // 実機で測った: 戻ると一覧が先頭から見え、離れたときの位置が失われていた。
+        let temporary = try TemporaryDirectory("contents-history-scroll")
+        var builder = ZipFixtureBuilder()
+        for (index, path) in ["ch1/001.png", "ch2/001.png", "ch3/001.png"].enumerated() {
+            builder.add(path, PageImageFactory.data(number: UInt8(index + 1), fileExtension: "png"))
+        }
+        let url = temporary.file("book.cbz")
+        try builder.write(to: url)
+        let book = try await FixtureBook.load(url)
+        let browser = try #require(await BookContentsBrowserState.make(book: book))
+        defer { browser.releaseResources() }
+        browser.pageOrder = Dictionary(uniqueKeysWithValues: book.pages.enumerated().map { ($1.sortKey, $0) })
+        await browser.waitUntilListed()
+        let tracker = PanelListScrollTracker()
+        browser.listScrollReporter = tracker
+        func measure(offsetY: CGFloat) {
+            // 1 行 20pt、見える高さ 20pt(1 行ぶん。3 行の一覧なら 40 まで動ける)。
+            let rows = browser.entries.count
+            _ = tracker.update(
+                .init(offsetY: offsetY, visibleRect: CGRect(x: 0, y: offsetY, width: 200, height: 20),
+                      contentHeight: CGFloat(rows) * 20),
+                rowCount: rows
+            )
+        }
+        #expect(browser.entries.count == 3)
+        measure(offsetY: 40)
+
+        let chapter = try #require(browser.entries.first { $0.displayName == "ch3" })
+        browser.navigate(chapter)
+        await browser.waitUntilListed()
+        #expect(!browser.arrivalKeepsCentered)
+        measure(offsetY: 40)
+        #expect(browser.takeArrivalOffsetIfMeasured(using: tracker, rowCount: browser.entries.count) == 0)
+
+        browser.goBack()
+        await browser.waitUntilListed()
+        measure(offsetY: 0)
+        #expect(browser.takeArrivalOffsetIfMeasured(using: tracker, rowCount: browser.entries.count) == 40)
+        #expect(!browser.hasPendingArrival)
+        // 画面はその位置へ動かす(その実測が届いた)。
+        measure(offsetY: 40)
+
+        browser.goForward()
+        await browser.waitUntilListed()
+        measure(offsetY: 0)
+        #expect(browser.takeArrivalOffsetIfMeasured(using: tracker, rowCount: browser.entries.count) == 0)
+        browser.goUp()
+        await browser.waitUntilListed()
+        measure(offsetY: 0)
+        #expect(browser.takeArrivalOffsetIfMeasured(using: tracker, rowCount: browser.entries.count) == 40)
+
+        // 戻る・進むは「戻した位置で見えていなければ中央へ」(中央に保たない)。
+        #expect(!browser.arrivalKeepsCentered)
+
+        // ページ送りで別の階層へ移ったときは先頭から置き、今のページの行を中央に保つ(2026-11-29)。
+        browser.revealCurrentPage(sortKeys: ["ch2/001.png"])
+        await browser.waitUntilListed()
+        #expect(browser.entries.map(\.matchKey).contains("ch2/001.png"))
+        #expect(browser.arrivalKeepsCentered)
+        measure(offsetY: 0)
+        #expect(browser.takeArrivalOffsetIfMeasured(using: tracker, rowCount: browser.entries.count) == 0)
     }
 
     @Test("書庫を開いている最中に手放されたら、結果を当てずに捨てる")

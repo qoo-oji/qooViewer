@@ -76,24 +76,92 @@ final class HomeWheelScrollView: NSScrollView {
     fileprivate(set) var pendingRestoreOrigin: CGPoint?
     /// 戻しの世代(新しく戻し始めた・戻し終えたら、古い試し直しを捨てる)。
     fileprivate var restoreSerial = 0
+    /// 戻し終えたら(届かず諦めたときも)1 度だけ呼ぶ(`restoreScrollOrigin(_:then:)`)。新しく戻し始めたら捨てる。
+    fileprivate var restoreCompletion: (() -> Void)?
+
+    /// 大きさが決まるまで中央に保つ行(`centerWhenLaidOut`)と、保つのをやめる時刻。
+    private var pendingCenterRect: (() -> NSRect?)?
+    private var pendingCenterDeadline: Date?
+    /// `pendingCenterRect` の行が、最初に測ったときに見えていなかった(= 中央へ寄せ続ける)か。nil はまだ測っていない。
+    private var pendingCenterKeepsCentering: Bool?
+    /// 見回り(`tickPendingCenter`)の世代。新しく頼み直したら古い見回りは止まる。
+    private var pendingCenterSerial = 0
 
     /// 枠が変わったら、戻す途中の位置を次のレイアウトで試す(`restoreScrollOrigin` の「最初のフレームより前に戻す」)。
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        if pendingRestoreOrigin != nil { needsLayout = true }
+        if pendingRestoreOrigin != nil || pendingCenterRect != nil { needsLayout = true }
     }
 
     /// レイアウトの中(描く前)で、中身を並べさせてから戻す。ここで届けば、作り直した一覧は最初のフレームから控えの位置で描かれる。
     override func layout() {
         super.layout()
+        if pendingCenterRect != nil {
+            documentView?.layoutSubtreeIfNeeded()
+            applyPendingCenter()
+        }
         guard pendingRestoreOrigin != nil, let documentView else { return }
         documentView.layoutSubtreeIfNeeded()
         applyPendingRestoreOrigin(isFinalAttempt: false)
     }
 
     override func scrollWheel(with event: NSEvent) {
+        // 利用者が動かしたら、中央に保つのはやめる。
+        cancelPendingCenter()
         if HomeWheelScroll.apply(event, to: self, distancePerNotch: wheelStepDistance) { return }
         super.scrollWheel(with: event)
+    }
+
+    /// 作り直した直後の一覧で、行(`rect`。中身の座標)を見せる: 見えていなければ縦の中央へ寄せ、**大きさが決まるまで**(0.5 秒の間の
+    /// レイアウトのたびに)寄せ直す(2026-11-29 の実機: 作った直後の一覧は途中の大きさで測られ、寄せた後に一覧が伸びて、行が下のほうに
+    /// 残っていた)。最初に測ったとき見えていれば何もしない。
+    ///
+    /// 寄せ直す契機は、この枠のレイアウトに加えて**短い間隔の見回り**(30ms ごと)。一覧の大きさだけでなく、表の行の高さ・中身の高さが
+    /// 後から決まって行が動くことがあり(実機: 枠の大きさの変化だけを見ていたら、寄せた後に行が下のほうへずれたまま残った)、それらは
+    /// この枠のレイアウトを呼ばないことがある。
+    func centerWhenLaidOut(_ rect: @escaping () -> NSRect?) {
+        pendingCenterRect = rect
+        pendingCenterDeadline = Date().addingTimeInterval(0.5)
+        pendingCenterKeepsCentering = nil
+        pendingCenterSerial &+= 1
+        needsLayout = true
+        applyPendingCenter()
+        tickPendingCenter(serial: pendingCenterSerial)
+    }
+
+    private func tickPendingCenter(serial: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+            guard let self, self.pendingCenterSerial == serial, self.pendingCenterRect != nil else { return }
+            self.documentView?.layoutSubtreeIfNeeded()
+            self.applyPendingCenter()
+            self.tickPendingCenter(serial: serial)
+        }
+    }
+
+    private func applyPendingCenter() {
+        guard let provider = pendingCenterRect else { return }
+        if let deadline = pendingCenterDeadline, Date() > deadline {
+            cancelPendingCenter()
+            return
+        }
+        guard contentView.bounds.height > 0, window != nil, let rect = provider() else { return }
+        if pendingCenterKeepsCentering == nil {
+            let clip = contentView
+            let top = clip.bounds.minY + clip.contentInsets.top
+            let bottom = clip.bounds.maxY - clip.contentInsets.bottom
+            pendingCenterKeepsCentering = !(rect.minY >= top - 0.5 && rect.maxY <= bottom + 0.5)
+        }
+        guard pendingCenterKeepsCentering == true else {
+            cancelPendingCenter()
+            return
+        }
+        scrollToCenterVertically(rect)
+    }
+
+    private func cancelPendingCenter() {
+        pendingCenterRect = nil
+        pendingCenterDeadline = nil
+        pendingCenterKeepsCentering = nil
     }
 }
 
@@ -189,9 +257,15 @@ extension HomeWheelScrollView {
     /// - 届かないうちは一覧を**透明にしておき**(`alphaValue`)、戻せたら見せる(先頭を見せてから跳ぶのを見せない)
     /// - レイアウトで届かなかったとき(中身が後から来る)のために、今までどおりランループを跨いで試し直す(長くて
     ///   `remainingAttempts` 回。尽きたら届く所まで動かして見せる)
-    func restoreScrollOrigin(_ origin: CGPoint, remainingAttempts: Int = 20) {
+    ///
+    /// - Parameter completion: 戻し終えたら(届かず届く所まで動かしたときも)1 度だけ呼ぶ。戻す前に次の戻しが始まった・取り消した
+    ///   (`cancelRestore`)なら呼ばない。**次の周回で呼び、呼び終えるまで透明のまま**(戻し終えるのはレイアウトの最中のことがあり、
+    ///   そこで中身を並べ直してスクロールすると、進行中のレイアウトと食い合う ―― レビュー 2026-11-29)。ビューが持つので、Coordinator
+    ///   などは弱く捕まえる。
+    func restoreScrollOrigin(_ origin: CGPoint, remainingAttempts: Int = 20, then completion: (() -> Void)? = nil) {
         restoreSerial &+= 1
         pendingRestoreOrigin = origin
+        restoreCompletion = completion
         alphaValue = 0
         if applyPendingRestoreOrigin(isFinalAttempt: false) { return }
         // 枠が与えられたら `layout()` が呼ばれるようにする(setFrameSize の上書きも同じ)。
@@ -242,6 +316,58 @@ extension HomeWheelScrollView {
     private func finishRestore() {
         pendingRestoreOrigin = nil
         restoreSerial &+= 1
+        guard let completion = restoreCompletion else {
+            alphaValue = 1
+            return
+        }
+        restoreCompletion = nil
+        let serial = restoreSerial
+        DispatchQueue.main.async { [weak self] in
+            // 間に次の戻しが始まった・取り消された(どちらも世代が進む)なら、見せるのもそちらに任せる。
+            guard let self, self.restoreSerial == serial else { return }
+            completion()
+            self.alphaValue = 1
+        }
+    }
+
+    /// 戻す途中なら取りやめて見せる(表示するフォルダが変わった ―― 前のフォルダの位置を次のフォルダの一覧へ当てない。レビュー 2026-11-29)。
+    /// 戻し終えた後の後始末(`restoreScrollOrigin(_:then:)` の completion)もまだなら捨てる。
+    func cancelRestore() {
+        guard pendingRestoreOrigin != nil || alphaValue < 1 else { return }
+        pendingRestoreOrigin = nil
+        restoreCompletion = nil
+        restoreSerial &+= 1
         alphaValue = 1
+    }
+}
+
+extension NSScrollView {
+    /// 中身の座標の `rect` が縦に見えきっていれば何もせず、見えていなければその中央が見える範囲の縦の中央に来るよう動かす
+    /// (`FileBrowserState.ScrollPlacement.centeredIfHidden`)。見える範囲は、クリップビューの上下の余白(リスト表示の見出し)を除いた所。
+    /// 上下反転の中身(NSTableView・NSCollectionView)だけを扱う。
+    func scrollToCenterVerticallyIfHidden(_ rect: NSRect) {
+        guard let documentView, documentView.isFlipped else { return }
+        let clip = contentView
+        let insets = clip.contentInsets
+        let visibleTop = clip.bounds.minY + insets.top
+        let visibleHeight = clip.bounds.height - insets.top - insets.bottom
+        guard visibleHeight > 0 else { return }
+        if rect.minY >= visibleTop - 0.5, rect.maxY <= visibleTop + visibleHeight + 0.5 { return }
+        scrollToCenterVertically(rect)
+    }
+
+    /// `rect` の中央が見える範囲の縦の中央に来るよう動かす(届く所まで)。見えているかは見ない。
+    func scrollToCenterVertically(_ rect: NSRect) {
+        guard let documentView, documentView.isFlipped else { return }
+        let clip = contentView
+        let insets = clip.contentInsets
+        let visibleHeight = clip.bounds.height - insets.top - insets.bottom
+        guard visibleHeight > 0 else { return }
+        let y = rect.midY - visibleHeight / 2 - insets.top
+        let target = clip.constrainBoundsRect(
+            NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: y), size: clip.bounds.size)
+        ).origin
+        clip.scroll(to: target)
+        reflectScrolledClipView(clip)
     }
 }

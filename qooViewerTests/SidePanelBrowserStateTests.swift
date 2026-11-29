@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -51,6 +52,214 @@ struct SidePanelBrowserStateTests {
                 images.appendingPathComponent("002.png"),
             ])
         }
+    }
+
+    // MARK: - 戻る/進む/上へでの一覧の位置(2026-11-29)
+
+    /// 一覧の代わりに位置を答え、着いた一覧を測ったことにする(`PanelListScrollTracker` そのものに実測を渡す)。
+    private func measure(_ tracker: PanelListScrollTracker, offsetY: CGFloat, rowCount: Int) {
+        // 1 行 20pt、見える高さ 200pt。
+        _ = tracker.update(
+            .init(offsetY: offsetY, visibleRect: CGRect(x: 0, y: offsetY, width: 200, height: 200),
+                  contentHeight: CGFloat(rowCount) * 20),
+            rowCount: rowCount
+        )
+    }
+
+    @Test("入った先は先頭から、戻る・進む・直前の場所への上へは離れたときの位置から(戻る・上へは元いたフォルダを強調して中央寄せ)")
+    func historyRestoresTheListPosition() async throws {
+        // 2026-11-29、実機で測った: 入ると親で見ていた位置のまま、戻ると位置が失われ、上へで出たフォルダが一番下に来ていた。
+        let fixture = try Fixture("browser-history-scroll")
+        let tracker = PanelListScrollTracker()
+        fixture.state.listScrollReporter = tracker
+        fixture.state.navigate(into: fixture.root)
+        await fixture.settle()
+        _ = fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: fixture.state.entries.count)
+        let rootCount = fixture.state.entries.count
+        measure(tracker, offsetY: 30, rowCount: rootCount)
+
+        fixture.state.navigate(into: fixture.inner)
+        await fixture.settle()
+        // まだ新しい一覧を測っていない(前の行数の実測しか無い)なら使わない。
+        let innerCount = fixture.state.entries.count
+        if innerCount != rootCount {
+            #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: innerCount) == nil)
+            #expect(tracker.hasPendingReveal)
+        }
+        measure(tracker, offsetY: 30, rowCount: innerCount)
+        #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: innerCount) == 0)
+        #expect(fixture.state.highlightPlacement == .minimal)
+        measure(tracker, offsetY: 0, rowCount: innerCount)
+
+        fixture.state.goBack()
+        await fixture.settle()
+        measure(tracker, offsetY: 0, rowCount: rootCount)
+        // 届く範囲(行数 × 20 − 200)に収めた値。root の行は少ないので 0 に切り詰められることがある。
+        let reachable = max(0, CGFloat(rootCount) * 20 - 200)
+        #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: rootCount) == min(30, reachable))
+        #expect(fixture.state.highlightedURL == fixture.inner)
+        #expect(fixture.state.highlightPlacement == .centerIfHidden)
+        // 使い切ったら残らない。
+        #expect(!fixture.state.hasPendingArrival)
+
+        fixture.state.goForward()
+        await fixture.settle()
+        measure(tracker, offsetY: 0, rowCount: innerCount)
+        #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: innerCount) == 0)
+        #expect(fixture.state.highlightedURL == nil)
+
+        fixture.state.goUp()
+        await fixture.settle()
+        measure(tracker, offsetY: 0, rowCount: rootCount)
+        #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: rootCount) == min(30, reachable))
+        #expect(fixture.state.highlightedURL == fixture.inner)
+    }
+
+    @Test("進む・親でない場所への戻るは、離れたときに枠で示していた行を示し直し、見えていなければ中央へ寄せる")
+    func historyRestoresTheHighlight() async throws {
+        // 2026-11-29、利用者の指示(ファイルブラウザと同じ)。
+        let fixture = try Fixture("browser-history-highlight")
+        let tracker = PanelListScrollTracker()
+        fixture.state.listScrollReporter = tracker
+        fixture.state.navigate(into: fixture.root)
+        await fixture.settle()
+        fixture.state.navigate(into: fixture.inner)
+        await fixture.settle()
+        fixture.state.navigate(into: fixture.leaf)
+        await fixture.settle()
+        // 上へで inner に戻ると leaf が枠で示される。そこから戻る(leaf へ)→ 進む(inner へ)。
+        fixture.state.goUp()
+        await fixture.settle()
+        #expect(fixture.state.highlightedURL == fixture.leaf)
+        fixture.state.goBack()
+        await fixture.settle()
+        #expect(fixture.state.currentDirectory == fixture.leaf)
+        fixture.state.goForward()
+        await fixture.settle()
+        #expect(fixture.state.currentDirectory == fixture.inner)
+        #expect(fixture.state.highlightedURL == fixture.leaf)
+        #expect(fixture.state.highlightPlacement == .centerIfHidden)
+    }
+
+    @Test("移った先の一覧が空(置く物が無い)なら、移動の後の位置の頼みは残さない(2026-11-29 のレビュー)")
+    func emptyListingDropsTheArrival() async throws {
+        // 画面は一覧の差し替えを合図に頼みを使う。空から空では合図が来ず、残った頼みが後の目印の移動を置き損ねた位置へ跳ばしていた。
+        let fixture = try Fixture("browser-arrival-empty")
+        fixture.state.navigate(into: fixture.leaf)
+        await fixture.settle()
+        #expect(fixture.state.entries.isEmpty)
+        #expect(!fixture.state.hasPendingArrival)
+        fixture.state.goUp()
+        await fixture.settle()
+        #expect(!fixture.state.entries.isEmpty)
+        #expect(fixture.state.hasPendingArrival)
+    }
+
+    @Test("上段の行から開いた本は、本の行を中央に保たない(押した行を動かさない。2026-11-29 のレビュー)")
+    func bookOpenedFromTheListIsNotKeptCentered() async throws {
+        let fixture = try Fixture("browser-open-from-list")
+        await fixture.settle()
+        let book = try await FixtureBook.load(fixture.images)
+        fixture.state.noteBookOpenedFromList(fixture.images)
+        fixture.state.handlePanelRevealed(currentBook: book)
+        await fixture.settle()
+        #expect(fixture.state.highlightPlacement == .centerIfHidden)
+        // 開けなかった(別の本のまま読み込みが終わった)なら、印は下ろす(PR #4 のレビュー)。
+        fixture.state.noteBookOpenedFromList(fixture.inner)
+        fixture.state.handleOpenEnded(currentBook: book)
+        fixture.state.handlePanelRevealed(currentBook: try await FixtureBook.load(fixture.images))
+        #expect(fixture.state.highlightPlacement == .keepCentered)
+        // 印は 1 度きり(次の切り替えはビューアからの本の送りなど ―― 中央に保つ)。
+        fixture.state.handlePanelRevealed(currentBook: try await FixtureBook.load(fixture.images))
+        #expect(fixture.state.highlightPlacement == .keepCentered)
+    }
+
+    @Test("利用者が動かしたスクロールだけを数える(頼んだスクロールの行き先へ向かう動き・一覧の差し替えは数えない)")
+    func trackerCountsOnlyUserScrolls() {
+        let tracker = PanelListScrollTracker()
+        measure(tracker, offsetY: 0, rowCount: 100)
+        tracker.noteScrolled(to: 300)
+        measure(tracker, offsetY: 150, rowCount: 100)   // 向かう途中(アニメーション)
+        measure(tracker, offsetY: 300, rowCount: 100)   // 着いた
+        #expect(!tracker.consumeUserScroll())
+        measure(tracker, offsetY: 360, rowCount: 100)   // 利用者が動かした
+        #expect(tracker.consumeUserScroll())
+        #expect(!tracker.consumeUserScroll())
+        measure(tracker, offsetY: 0, rowCount: 40)      // 一覧の差し替え(行数が変わった)
+        #expect(!tracker.consumeUserScroll())
+
+        // 一覧の大きさが変わって位置が収め直された動きは数えない(PR #4 のレビュー)。
+        _ = tracker.update(
+            .init(offsetY: 100, visibleRect: CGRect(x: 0, y: 100, width: 200, height: 120), contentHeight: 800), rowCount: 40
+        )
+        #expect(!tracker.consumeUserScroll())
+
+        // 頼んだスクロールが行き先ちょうどで止まらなくても、時間が過ぎたら控えを下ろし、その後の利用者の動きを数える。
+        let start = Date()
+        measure(tracker, offsetY: 0, rowCount: 100)
+        tracker.noteScrolled(to: 300, now: start)
+        _ = tracker.update(
+            .init(offsetY: 298, visibleRect: CGRect(x: 0, y: 298, width: 200, height: 200), contentHeight: 2000),
+            rowCount: 100, now: start.addingTimeInterval(0.2)
+        )   // 2pt 手前で止まった
+        #expect(!tracker.consumeUserScroll())
+        _ = tracker.update(
+            .init(offsetY: 250, visibleRect: CGRect(x: 0, y: 250, width: 200, height: 200), contentHeight: 2000),
+            rowCount: 100, now: start.addingTimeInterval(1.5)
+        )   // 少し戻した(範囲の中だが、控えはもう下りている)
+        #expect(tracker.consumeUserScroll())
+    }
+
+    @Test("見開きの 2 行が見える高さに収まらないときは、中央に保たず先の行を上端に")
+    func keepCenteredShowsTheFirstRowWhenTheRangeIsTooTall() {
+        let tracker = PanelListScrollTracker()
+        measure(tracker, offsetY: 0, rowCount: 100)   // 見える高さ 200(10 行)
+        // 行 30〜45(600〜920、高さ 320 > 200): 先の行の上端 600 へ。
+        #expect(tracker.offsetToReveal(rows: 30...45, rowCount: 100, keepsCentered: true) == 600)
+    }
+
+    @Test("離れた後に並べ替えを変えたら、戻っても先頭から")
+    func historyDropsThePositionWhenTheSortChanged() async throws {
+        let fixture = try Fixture("browser-history-scroll-sort")
+        let tracker = PanelListScrollTracker()
+        fixture.state.listScrollReporter = tracker
+        fixture.state.navigate(into: fixture.root)
+        await fixture.settle()
+        let rootCount = fixture.state.entries.count
+        measure(tracker, offsetY: 30, rowCount: rootCount)
+        fixture.state.navigate(into: fixture.inner)
+        await fixture.settle()
+        fixture.preferences.folderBrowserSortDirection = fixture.preferences.folderBrowserSortDirection == .ascending
+            ? .descending : .ascending
+        fixture.state.applySortSettings()
+        fixture.state.goBack()
+        await fixture.settle()
+        measure(tracker, offsetY: 0, rowCount: rootCount)
+        #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: rootCount) == 0)
+    }
+
+    @Test("見えていない行は、中央寄せなら縦の中央へ、そうでなければ端まで最小限に(見えていれば動かさない)")
+    func trackerRevealsCenteredOrMinimal() {
+        let tracker = PanelListScrollTracker()
+        measure(tracker, offsetY: 0, rowCount: 100)   // 0〜200 が見えている(10 行)
+        #expect(tracker.offsetToReveal(rows: 5...5, rowCount: 100, centered: true) == nil)
+        // 行 50(1000〜1020)。最小限なら下端に合わせて 820、中央なら 1010 − 100 = 910。
+        #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100) == 820)
+        #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100, centered: true) == 910)
+        // 戻す位置(base)から測る: 900 にいれば行 50 は見えている。
+        #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100, centered: true, fromOffset: 900) == nil)
+        // 末尾は届く所まで(2000 − 200)。
+        #expect(tracker.offsetToReveal(rows: 99...99, rowCount: 100, centered: true) == 1800)
+        #expect(tracker.scrollOffsetIfReady(5000, rowCount: 100) == 1800)
+        #expect(tracker.scrollOffsetIfReady(10, rowCount: 99) == nil)
+
+        // 中央に保つ(ページ送り): 中央より上の行は動かさず、中央を過ぎた行は中央へ、末尾は届く所まで(2026-11-29、利用者の指示)。
+        measure(tracker, offsetY: 0, rowCount: 100)
+        #expect(tracker.offsetToReveal(rows: 3...3, rowCount: 100, keepsCentered: true) == nil)   // 中心 70 < 100: 動かさない
+        #expect(tracker.offsetToReveal(rows: 5...5, rowCount: 100, keepsCentered: true) == 10)    // 中心 110: 10 動かす
+        #expect(tracker.offsetToReveal(rows: 99...99, rowCount: 100, keepsCentered: true) == 1800)
+        measure(tracker, offsetY: 410, rowCount: 100)
+        #expect(tracker.offsetToReveal(rows: 25...25, rowCount: 100, keepsCentered: true) == nil) // もう中央(中心 510)
     }
 
     // MARK: - 移動と履歴
@@ -310,14 +519,19 @@ struct SidePanelBrowserStateTests {
         fixture.state.handlePanelRevealed(currentBook: book)
         await fixture.settle()
         #expect(fixture.state.currentBookRowURL == fixture.images)
+        // 本を開いた・替えたときは、本の行を中央に保つ(本の送りもページ送りと同じ。2026-11-29)。利用者が一覧を動かしたらやめる。
+        #expect(fixture.state.highlightPlacement == .keepCentered)
+        fixture.state.userDidScroll()
+        #expect(fixture.state.highlightPlacement == .centerIfHidden)
 
         fixture.state.navigate(into: fixture.inner)
         await fixture.settle()
         fixture.state.goBack()
         await fixture.settle()
         #expect(fixture.state.currentDirectory == fixture.root)
-        // 戻ると「上へ」の強調(highlightedURL)は外れるが、今の本の行は変わらない。
-        #expect(fixture.state.highlightedURL == nil)
+        // 戻り先が今いたフォルダの親なら、今いたフォルダを「上へ」と同じ強調(highlightedURL)で示す(2026-11-29。ファイルブラウザの
+        // 戻ると同じ ―― 以前は外していた)。今の本の行は変わらない。
+        #expect(fixture.state.highlightedURL == fixture.inner)
         #expect(fixture.state.currentBookRowURL == fixture.images)
 
         // 「上へ」で出てきたフォルダは highlightedURL の側。

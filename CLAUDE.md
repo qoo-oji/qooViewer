@@ -565,7 +565,22 @@ expandable rows; it shares the grid's selection/sort state. Design in docs/14「
 return: state that must survive lives on the per-window states, including scroll positions (2026-09-27) — `HomeScrollMemory` keyed by
 scene (`WelcomeLibraryState` / `SmartLibraryViewState.scrollMemory`, `.homeScrollRestoration` for SwiftUI grids, save on
 `dismantleNSView` + `HomeWheelScrollView.restoreScrollOrigin` for AppKit lists; the file browser keeps its own in `FileBrowserState`,
-tree expansion included). A new Home list must do the same, and a SwiftUI one must not save before restoring starts (the first
+tree expansion included). **File browser back/forward restore the list's scroll position** (2026-11-29, user request): each history entry
+carries the position the list reported when the place was left (`listScrollReporter` → `HistoryEntry`), used only if view mode, sort, hidden
+files and (icons) icon size/width still match; forward and back to a non-parent reselect what was selected when the place was left
+(`HistoryEntry.selection`; side panel: `highlighted`) — shown at the restored offset if fully visible in the *current* viewport, else centered; navigation reveals (up/back/reveal) use `ScrollPlacement.centeredIfHidden`, never the edge —
+new navigation entry points push `currentHistoryEntry()`, not a bare location (docs/15「移動の規則」). The side panel's folder browser and
+book contents browser and the smart library grid's group exit follow the same rules (SwiftUI lists: history entries carry the
+`PanelListScrollTracker` offset, the arrival offset is placed once the new list is measured — `takeArrivalOffsetIfMeasured`, `RevealRequest.restoringY`;
+docs/09, docs/14). **Any list or grid that appears, switches content or is jumped to with a marked item (current page, book row,
+selection) shows it centered if it is not fully visible** (page list panel, side panel modes, smart library, file browser tree,
+Edit Metadata — 2026-11-29); lists that follow the reader (page list panel, side panel pages mode and book contents, the side panel folder browser's book row) keep the
+current page / book row centered on every page turn and next/previous book — clamped (`offsetToReveal(keepsCentered:)`), so nothing scrolls
+until the row reaches the middle (user decision; an earlier report against "scrolls from the first page turn" was about `anchor: .center`);
+exceptions: a click in the list itself (0.5 s, `clickRevealUntil` / `noteBookOpenedFromList`), a change of the list's content only
+(`pages` / `entries`) and, for the folder browser's book row, once the user scrolls (`consumeUserScroll` → `userDidScroll`) use
+"center if hidden"; arrow keys in other lists keep the minimal scroll. New lists follow this; the Debug port's
+`scrollProbe` reads where the marked item ends up. A new Home list must do the same, and a SwiftUI one must not save before restoring starts (the first
 geometry report, offset 0, can arrive before `onAppear`).
 **Finder tags in the Home inspector (2026-11-03; `HomeInspectorTagsSection`, `Services/FileBrowser/FinderTagStore.swift`, `Models/FinderTag.swift`; measurements in docs/14「インスペクタ」)**:
 read with `getxattr`, never by trusting `URL.tagNames` — outside the granted scope it returns one colour from `FinderInfo` or nil **without an error**, and Spotlight

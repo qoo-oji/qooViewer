@@ -181,12 +181,13 @@ final class DebugControlPort {
             guard let raw = arguments["action"] as? String, let action = ViewerAction(rawValue: raw) else {
                 throw Failure("unknown viewer action: \(arguments["action"] ?? "nil")")
             }
-            guard let performer = try frontmost().performViewerAction else { throw Failure("no viewer is shown") }
+            // `windowNumber` があればその窓(シークレットの窓の本を動かすため。2026-11-29)。
+            guard let performer = try appState(arguments).performViewerAction else { throw Failure("no viewer is shown") }
             performer(action)
             return [:] as [String: Any]
         case "jumpToPage":
             guard let index = arguments["index"] as? Int else { throw Failure("missing index") }
-            guard let jump = try frontmost().jumpToPageIndex else { throw Failure("no viewer is shown") }
+            guard let jump = try appState(arguments).jumpToPageIndex else { throw Failure("no viewer is shown") }
             jump(index)
             return [:] as [String: Any]
         case "selectHomeMode":
@@ -207,7 +208,8 @@ final class DebugControlPort {
                 guard let mode = SidePanelMode(rawValue: raw) else { throw Failure("unknown side panel mode: \(raw)") }
                 stores.preferences.sidePanelMode = mode
             }
-            if let hidden = arguments["hidden"] as? Bool { try frontmost().hideSidePanel = hidden }
+            // `windowNumber` があればその窓(シークレットの窓のサイドパネルを出すため。2026-11-29)。
+            if let hidden = arguments["hidden"] as? Bool { try appState(arguments).hideSidePanel = hidden }
             return ["mode": stores.preferences.sidePanelMode.rawValue]
         case "newWindow":
             guard let opener = appDelegate?.openNewWindowFromDock else { throw Failure("the app delegate is not ready") }
@@ -302,6 +304,100 @@ final class DebugControlPort {
             guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
             browser.navigate(to: URL(filePath: path, directoryHint: .isDirectory))
             return [:] as [String: Any]
+        case "resizeWindow":
+            // 窓の大きさを変える(左上を保つ)。実機で、離れた後に表示領域が変わってから戻る・進むときの見せ方を確かめるため(2026-11-29)。
+            guard let number = arguments["windowNumber"] as? Int,
+                  let window = NSApp.windows.first(where: { $0.windowNumber == number })
+            else { throw Failure("no window \(arguments["windowNumber"] ?? "nil")") }
+            var frame = window.frame
+            let top = frame.maxY
+            if let width = arguments["width"] as? Double { frame.size.width = CGFloat(width) }
+            if let height = arguments["height"] as? Double { frame.size.height = CGFloat(height) }
+            frame.origin.y = top - frame.size.height
+            window.setFrame(frame, display: true)
+            return ["width": window.frame.width, "height": window.frame.height]
+        case "fileBrowserGo":
+            // 戻る・進む・上へ(ペインの戻る/進むのボタン・移動メニューと同じ入口。実機で、戻ったときの一覧の位置を確かめるため。2026-11-29)。
+            guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
+            switch arguments["direction"] as? String {
+            case "back": browser.goBack()
+            case "forward": browser.goForward()
+            case "up": browser.goUp()
+            default: throw Failure("fileBrowserGo needs direction: back / forward / up")
+            }
+            return [:] as [String: Any]
+        case "fileBrowserViewMode":
+            // 表示形式(⌘1 / ⌘2 と同じ値)。
+            guard let raw = arguments["mode"] as? String, let mode = FileBrowserViewMode(rawValue: raw) else {
+                throw Failure("fileBrowserViewMode needs mode: list / icons")
+            }
+            guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
+            browser.viewMode = mode
+            return [:] as [String: Any]
+        case "fileBrowserArrangement":
+            // 一覧の並び(並べ替えの基準・向き・隠しファイル・アイコンの大きさ・ツリーの幅)。どれも省けば変えない。今の値を返す
+            // (実機で、離れた後に並びを変えたら戻る/進むが位置を使わないことを確かめるため。2026-11-29)。
+            guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
+            if let raw = arguments["sortKey"] as? String {
+                guard let key = FolderBrowserSortKey(rawValue: raw) else { throw Failure("unknown sortKey: \(raw)") }
+                browser.sortKey = key
+            }
+            if let raw = arguments["sortDirection"] as? String {
+                guard let direction = FolderBrowserSortDirection(rawValue: raw) else { throw Failure("unknown sortDirection: \(raw)") }
+                browser.sortDirection = direction
+            }
+            if let value = arguments["showsHiddenFiles"] as? Bool { browser.showsHiddenFiles = value }
+            if let value = arguments["iconSize"] as? Double { browser.iconSize = CGFloat(value) }
+            if let value = arguments["treeWidth"] as? Double { browser.treeWidth = CGFloat(value) }
+            return [
+                "sortKey": browser.sortKey.rawValue, "sortDirection": browser.sortDirection.rawValue,
+                "showsHiddenFiles": browser.showsHiddenFiles, "iconSize": browser.iconSize, "treeWidth": browser.treeWidth,
+            ] as [String: Any]
+        case "probeAction":
+            // 一覧の中の操作(DebugScrollProbes.registerAction。`sidePanelPages.click` {value: 行} / `bookContents.click` {value: 行} /
+            // `sidePanelFolder.openFromList` {value: パス})。
+            guard let name = arguments["name"] as? String else { throw Failure("probeAction needs name") }
+            guard DebugScrollProbes.perform(name, arguments["value"]) else { throw Failure("no probe action \(name)") }
+            return [:] as [String: Any]
+        case "setPageLayout":
+            // ビューアの本のページのレイアウト(`excluded` など。`clear` で消す)。今のページ以外も指せる(実機で、今のページを動かさずに一覧の
+            // 中身を変えるため。2026-11-29)。シークレットウインドウ・記録しない本では効かない(書き込まない)。
+            guard let index = arguments["index"] as? Int, let raw = arguments["state"] as? String else {
+                throw Failure("setPageLayout needs index and state")
+            }
+            // 保存データへ直に書く(ビューアの経路はそのページへ移るので、今のページを動かさずに一覧の中身だけを変えられない)。ビューアは
+            // 保存データの変化の知らせで並びを読み直す。
+            let state = try appState(arguments)
+            guard let book = state.currentBook, !state.isPrivateWindow, !book.leavesNoRecord, book.pages.indices.contains(index) else {
+                throw Failure("no recordable book with page \(index)")
+            }
+            stores.layoutStore.setPageLayoutState(
+                for: book, pageKey: book.pages[index].sortKey, state: raw == "clear" ? nil : PageLayoutState(rawValue: raw)
+            )
+            return [:] as [String: Any]
+        case "scrollProbe":
+            // 一覧の見え方(DebugScrollProbes)。出ていなければ nil。
+            guard let name = arguments["name"] as? String else { throw Failure("scrollProbe needs name") }
+            return DebugScrollProbes.read(name) ?? NSNull()
+        case "fileBrowserFocus":
+            // 焦点をツリー / 右の一覧へ(Tab / ⇧Tab と同じ入口。ツリーへ移ると今のフォルダの行を見せる)。
+            guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
+            browser.requestFocus(arguments["pane"] as? String == "tree" ? .tree : .content)
+            return [:] as [String: Any]
+        case "metadataReveal":
+            // 「メタデータの編集」ウインドウに、その本の行を選んで見せるよう頼む(編集メニューの「メタデータの編集…」の頼みと同じ。
+            // 窓が開いていれば token の変化で届く)。
+            guard let bookID = arguments["bookID"] as? String else { throw Failure("metadataReveal needs bookID") }
+            MetadataEditorReveal.shared.request(bookID: bookID)
+            return [:] as [String: Any]
+        case "sidePanelFolder", "bookContents", "smartLibraryGrid":
+            // サイドパネルの上段(フォルダブラウザ)・下段(本の中身ブラウザ)・スマートライブラリのグリッドの移動と、一覧の寸法
+            // (戻る/進む/上へ・束から出たときの位置の検証。2026-11-29)。
+            return try sidePanelOrSmartGrid(command, arguments)
+        case "fileBrowserListGeometry":
+            // 右の一覧(リスト・アイコン)のスクロール位置と、縦に見えきっている項目の範囲・選んでいる項目の位置(2026-11-29)。
+            // `scrollToY` があれば先にその位置へ動かす(利用者がスクロールしたのと同じく、クリップビューを動かす)。
+            return try fileBrowserListGeometry(arguments)
         case "fileBrowserSelect":
             // 一覧の選択(メニューバーの「ファイル」の項目が相手にするもの)。
             guard let paths = arguments["paths"] as? [String] else { throw Failure("fileBrowserSelect needs paths") }
@@ -415,6 +511,150 @@ final class DebugControlPort {
         default:
             throw Failure("unknown command: \(command)")
         }
+    }
+
+    /// `sidePanelFolder` / `bookContents` / `smartLibraryGrid` の中身。`action`(back / forward / up / into)・`path`(上段の into)・
+    /// `index`(下段の into: 一覧の何行目へ踏み込むか)・`grouping` / `openGroup` / `exitGroup`(グリッド)・`scrollToY` を受け、
+    /// 動かした後の状態を返す(寸法は次の実測で更新されるので、動かした直後の値は古いことがある ―― 読む側が待って読み直す)。
+    private func sidePanelOrSmartGrid(_ command: String, _ arguments: [String: Any]) throws -> Any {
+        let app = try appState(arguments)
+        let action = arguments["action"] as? String
+        switch command {
+        case "sidePanelFolder":
+            guard let browser = app.debugSidePanelBrowser else { throw Failure("no side panel folder browser") }
+            switch action {
+            case "back": browser.goBack()
+            case "forward": browser.goForward()
+            case "up": browser.goUp()
+            case "into":
+                guard let path = arguments["path"] as? String else { throw Failure("into needs path") }
+                browser.navigate(into: URL(filePath: path, directoryHint: .isDirectory))
+            case "reload":
+                browser.reload()
+            case nil: break
+            default: throw Failure("unknown action: \(action ?? "")")
+            }
+            let tracker = browser.listScrollReporter as? PanelListScrollTracker
+            if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
+            let entries = browser.entries
+            let highlighted = browser.highlightedURL.flatMap { url in entries.firstIndex { $0.url.path == url.path } }
+            let bookRow = browser.currentBookRowURL.flatMap { url in entries.firstIndex { $0.url.path == url.path } }
+            return [
+                "directory": browser.currentDirectory?.path ?? NSNull(), "isListingStale": browser.isListingStale,
+                "entryCount": entries.count, "highlighted": highlighted ?? NSNull(), "bookRow": bookRow ?? NSNull(),
+                "placement": "\(browser.highlightPlacement)", "hasPendingArrival": browser.hasPendingArrival,
+                "geometry": tracker?.debugGeometry(highlightedRows: highlighted.map { [$0] } ?? []) ?? NSNull(),
+            ] as [String: Any]
+        case "bookContents":
+            guard let contents = app.debugBookContentsBrowser else { throw Failure("no book contents browser") }
+            switch action {
+            case "back": contents.goBack()
+            case "forward": contents.goForward()
+            case "up": contents.goUp()
+            case "into":
+                guard let index = arguments["index"] as? Int, contents.entries.indices.contains(index) else {
+                    throw Failure("into needs a valid index")
+                }
+                contents.navigate(contents.entries[index])
+            case nil: break
+            default: throw Failure("unknown action: \(action ?? "")")
+            }
+            let tracker = contents.listScrollReporter as? PanelListScrollTracker
+            if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
+            let entries = contents.entries
+            let highlighted = entries.indices.filter { contents.highlightedMatchKeys.contains(entries[$0].matchKey) }
+            return [
+                "locationName": contents.currentLocationName ?? NSNull(), "canGoBack": contents.canGoBack,
+                "entryCount": entries.count, "highlighted": highlighted,
+                "geometry": tracker?.debugGeometry(highlightedRows: highlighted) ?? NSNull(),
+            ] as [String: Any]
+        default:
+            guard let smart = app.smartLibrary else { throw Failure("no smart library") }
+            if let raw = arguments["grouping"] as? String {
+                guard let grouping = SmartGrouping(rawValue: raw) else { throw Failure("unknown grouping: \(raw)") }
+                smart.grouping = grouping
+            }
+            if let raw = arguments["viewMode"] as? String {
+                guard let mode = SmartLibraryViewMode(rawValue: raw) else { throw Failure("unknown viewMode: \(raw)") }
+                smart.viewMode = mode
+            }
+            // `shelf`: スマートシェルフの何番目か(-1 は「すべての本」)。
+            if let index = arguments["shelf"] as? Int {
+                let shelves = stores.smartLibraryStore.shelves
+                guard index < shelves.count else { throw Failure("no shelf #\(index)") }
+                smart.selectedShelfID = index < 0 ? nil : shelves[index].id
+            }
+            if let id = arguments["click"] as? String { smart.click(id, .plain) }
+            if let name = arguments["openGroup"] as? String { smart.openedGroup = name }
+            if arguments["exitGroup"] as? Bool == true { smart.openedGroup = nil }
+            let tracker = smart.debugGridScrollTracker
+            if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
+            let items = smart.gridItems
+            let selected = items.indices.filter { smart.selection.contains(items[$0].id) }
+            let columns = max(tracker?.columns ?? 1, 1)
+            let itemIDs = items.map(\.id)
+            let groupNames: [String] = items.compactMap { item in
+                if case .group(_, let name, _) = item { return name }
+                return nil
+            }
+            return [
+                "openedGroup": smart.openedGroup ?? NSNull(), "itemCount": items.count, "groupNames": groupNames,
+                "itemIDs": itemIDs, "viewMode": smart.viewMode.rawValue,
+                "selected": selected, "columns": columns,
+                "geometry": tracker?.debugGeometry(highlightedRows: selected.map { $0 / columns }) ?? NSNull(),
+            ] as [String: Any]
+        }
+    }
+
+    /// `fileBrowserListGeometry` の中身。窓の中の出ている一覧(FileBrowserTableView / FileBrowserCollectionView)を探して測る。
+    private func fileBrowserListGeometry(_ arguments: [String: Any]) throws -> Any {
+        let state = try appState(arguments)
+        guard let window = state.hostWindow, let content = window.contentView else { throw Failure("no host window") }
+        func find(_ view: NSView) -> NSView? {
+            if (view is FileBrowserTableView || view is FileBrowserCollectionView), !view.isHiddenOrHasHiddenAncestor { return view }
+            for sub in view.subviews { if let found = find(sub) { return found } }
+            return nil
+        }
+        guard let list = find(content), let scroll = list.enclosingScrollView else { throw Failure("no file browser list on screen") }
+        let clip = scroll.contentView
+        if let y = arguments["scrollToY"] as? Double {
+            let target = clip.constrainBoundsRect(NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: y), size: clip.bounds.size)).origin
+            clip.scroll(to: target)
+            scroll.reflectScrolledClipView(clip)
+            list.layoutSubtreeIfNeeded()
+        }
+        let insets = clip.contentInsets
+        let visibleTop = clip.bounds.minY + insets.top
+        let visibleBottom = clip.bounds.maxY - insets.bottom
+        var frames: [NSRect] = []
+        var selected: [Int] = []
+        var mode = "list"
+        if let table = list as? NSTableView {
+            frames = (0..<table.numberOfRows).map { table.rect(ofRow: $0) }
+            selected = Array(table.selectedRowIndexes)
+        } else if let collection = list as? NSCollectionView {
+            mode = "icons"
+            let count = collection.numberOfItems(inSection: 0)
+            frames = (0..<count).map { collection.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))?.frame ?? .zero }
+            selected = collection.selectionIndexPaths.map(\.item).sorted()
+        }
+        let fullyVisible = frames.indices.filter { frames[$0].minY >= visibleTop - 0.5 && frames[$0].maxY <= visibleBottom + 0.5 }
+        // 選んだ項目の中心が、見える範囲の縦のどこにあるか(0 = 上端、1 = 下端)。
+        let selectedPositions = selected.map { index -> Double in
+            Double((frames[index].midY - visibleTop) / max(visibleBottom - visibleTop, 1))
+        }
+        return [
+            "mode": mode,
+            "alpha": scroll.alphaValue,
+            "originY": clip.bounds.origin.y,
+            "visibleHeight": visibleBottom - visibleTop,
+            "visibleWidth": clip.bounds.width,
+            "itemCount": frames.count,
+            "firstFullyVisible": fullyVisible.first ?? NSNull(),
+            "lastFullyVisible": fullyVisible.last ?? NSNull(),
+            "selected": selected,
+            "selectedPositions": selectedPositions,
+        ] as [String: Any]
     }
 
     /// `windowNumber` があればその窓、無ければいちばん前の窓(`frontmost`)。
@@ -660,6 +900,97 @@ enum DebugStateDump {
 
     private static func frame(_ rect: NSRect) -> [String: Double] {
         ["x": rect.origin.x, "y": rect.origin.y, "width": rect.width, "height": rect.height]
+    }
+}
+
+/// 一覧が持つ、制御口の操作の中身(`DebugScrollProbes.registerAction`)。一覧が消えれば一緒に消える。
+@MainActor
+final class DebugActionHolder {
+    var actions: [String: (Any?) -> Void] = [:]
+}
+
+/// 一覧の見え方を制御口へ答える口(実機の検証で、開いた・切り替えた直後に目印の行がどこに見えるかを測るため。2026-11-29)。
+/// 一覧が名前で 1 つずつ登録し(同じ名前は後から登録したものが勝つ)、`scrollProbe` が呼ぶ。閉包は一覧の部品を弱く持つこと。
+@MainActor
+enum DebugScrollProbes {
+    private static var providers: [String: () -> [String: Any]?] = [:]
+
+    static func register(_ name: String, _ provider: @escaping () -> [String: Any]?) {
+        providers[name] = provider
+    }
+
+    static func read(_ name: String) -> [String: Any]? {
+        if name == "log" { return ["lines": logLines] }
+        return providers[name]?()
+    }
+
+    /// 調べ物の一時的な記録(`scrollProbe` の名前 `log` で読む)。
+    private(set) static var logLines: [String] = []
+    static func log(_ line: String) {
+        logLines.append(line)
+        if logLines.count > 200 { logLines.removeFirst() }
+    }
+
+    /// 一覧の中の操作(行のクリックなど)を、画面と同じ処理で行う口(`probeAction`)。閉包は一覧の部品を弱く持つこと。
+    /// 操作の中身は一覧が自分の `DebugActionHolder`(`@State`)に持ち、ここには持ち物を**弱く**置くだけ(閉包は一覧の状態・窓を
+    /// 捕まえるので、ここで強く持つと閉じた窓が解放されなかった ―― PR #4 のレビュー。消えるときに外す形は、出し直したサイドパネルで
+    /// 消える・現れるの知らせが対で届かず、外したまま登録し直されなかった)。
+    private final class WeakHolder {
+        weak var holder: DebugActionHolder?
+        init(_ holder: DebugActionHolder) { self.holder = holder }
+    }
+
+    private static var actions: [String: WeakHolder] = [:]
+
+    static func registerAction(_ name: String, in holder: DebugActionHolder, _ action: @escaping (Any?) -> Void) {
+        holder.actions[name] = action
+        actions[name] = WeakHolder(holder)
+    }
+
+    static func perform(_ name: String, _ value: Any?) -> Bool {
+        guard let action = actions[name]?.holder?.actions[name] else { return false }
+        action(value)
+        return true
+    }
+
+    /// 一覧の見え方(上端を 0 として下へ測る): 位置・見える高さ・中身の高さと、目印(上からの top/bottom)が縦に見えきっているか・
+    /// 縦位置(中心が 0 = 上端、1 = 下端)。上下の余白(リストの見出し)は見える範囲から除く。
+    static func geometry(_ scrollView: NSScrollView?, target: (top: CGFloat, bottom: CGFloat)?) -> [String: Any]? {
+        guard let scrollView, let document = scrollView.documentView else { return nil }
+        let clip = scrollView.contentView
+        let insets = clip.contentInsets
+        let height = document.frame.height
+        let bounds = clip.bounds
+        let visibleTop = (document.isFlipped ? bounds.minY : height - bounds.maxY) + insets.top
+        let visibleHeight = bounds.height - insets.top - insets.bottom
+        var result: [String: Any] = [
+            "offsetTop": visibleTop, "visibleHeight": visibleHeight, "documentHeight": height,
+            "alpha": scrollView.alphaValue,
+        ]
+        if let target {
+            result["targetFullyVisible"] = target.top >= visibleTop - 0.5 && target.bottom <= visibleTop + visibleHeight + 0.5
+            result["targetPosition"] = Double(((target.top + target.bottom) / 2 - visibleTop) / max(visibleHeight, 1))
+        }
+        return result
+    }
+
+    /// 表・アウトラインの選んでいる行の見え方(`geometry` に行の番号と行数を足したもの)。
+    static func selectedRowGeometry(_ table: NSTableView?) -> [String: Any]? {
+        guard let table, table.window != nil, let scroll = table.enclosingScrollView else { return nil }
+        let row = table.selectedRow
+        let target = row >= 0 ? topBased(table.rect(ofRow: row), in: scroll) : nil
+        var result = geometry(scroll, target: target) ?? [:]
+        result["selectedRow"] = row
+        result["rowCount"] = table.numberOfRows
+        return result
+    }
+
+    /// 文書の座標の矩形を、上からの (top, bottom) へ。
+    static func topBased(_ rect: NSRect, in scrollView: NSScrollView?) -> (top: CGFloat, bottom: CGFloat)? {
+        guard let document = scrollView?.documentView else { return nil }
+        if document.isFlipped { return (rect.minY, rect.maxY) }
+        let height = document.frame.height
+        return (height - rect.maxY, height - rect.minY)
     }
 }
 #endif

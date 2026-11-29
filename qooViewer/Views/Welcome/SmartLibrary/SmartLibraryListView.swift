@@ -155,6 +155,9 @@ struct SmartLibraryListView: NSViewRepresentable {
         let savedOrigin = scrollMemory.take(for: scrollKey)
         coordinator.apply(self, initial: true, restoringScroll: savedOrigin != nil)
         if let savedOrigin { scroll.restoreScrollOrigin(savedOrigin) }
+        #if DEBUG
+        DebugScrollProbes.register("smartLibraryList") { [weak outline] in DebugScrollProbes.selectedRowGeometry(outline) }
+        #endif
         return scroll
     }
 
@@ -339,9 +342,10 @@ struct SmartLibraryListView: NSViewRepresentable {
             // 作ったとき(本を開いて戻ってきた・グリッドから切り替えた)は、離れたときの位置へ戻す(makeNSView)。控えが無ければ、
             // 選んでいる行が見える所から。作った直後の表はまだ寸法が 0 なので、SwiftUI が大きさを決めた後(次の周回)で動かす。
             if initial, !restoringScroll, !outline.selectedRowIndexes.isEmpty {
+                // 見えていなければ中央へ(2026-11-29 ―― 以前は scrollRowToVisible で、選んでいた行が端に来た)。
                 DispatchQueue.main.async { [weak outline] in
                     guard let outline, let row = outline.selectedRowIndexes.first else { return }
-                    outline.scrollRowToVisible(row)
+                    outline.enclosingScrollView?.scrollToCenterVerticallyIfHidden(outline.rect(ofRow: row))
                 }
             }
             if !initial, lastScrollResetSerial != parent.scrollResetSerial, outline.numberOfRows > 0 {
@@ -354,7 +358,7 @@ struct SmartLibraryListView: NSViewRepresentable {
             if let request = parent.revealRequest, request.serial != lastRevealSerial {
                 lastRevealSerial = request.serial
                 if let node = nodeByID[request.id], case let row = outline.row(forItem: node), row >= 0 {
-                    outline.scrollRowToVisible(row)
+                    outline.enclosingScrollView?.scrollToCenterVerticallyIfHidden(outline.rect(ofRow: row))
                 }
             }
         }
