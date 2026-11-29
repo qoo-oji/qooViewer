@@ -20,61 +20,6 @@ import AppKit
 ///   頼みの中の `id` は使わない(`../` を含む id で outbox の外へ書かせない。2026-10-11 のレビュー)。
 ///
 /// テストホストの中では始めない(テストは入口を直に叩く)。
-/// 一覧の見え方を制御口へ答える口(実機の検証で、開いた・切り替えた直後に目印の行がどこに見えるかを測るため。2026-11-29)。
-/// 一覧が名前で 1 つずつ登録し(同じ名前は後から登録したものが勝つ)、`scrollProbe` が呼ぶ。閉包は一覧の部品を弱く持つこと。
-@MainActor
-enum DebugScrollProbes {
-    private static var providers: [String: () -> [String: Any]?] = [:]
-
-    static func register(_ name: String, _ provider: @escaping () -> [String: Any]?) {
-        providers[name] = provider
-    }
-
-    static func read(_ name: String) -> [String: Any]? {
-        providers[name]?()
-    }
-
-    /// 一覧の見え方(上端を 0 として下へ測る): 位置・見える高さ・中身の高さと、目印(上からの top/bottom)が縦に見えきっているか・
-    /// 縦位置(中心が 0 = 上端、1 = 下端)。上下の余白(リストの見出し)は見える範囲から除く。
-    static func geometry(_ scrollView: NSScrollView?, target: (top: CGFloat, bottom: CGFloat)?) -> [String: Any]? {
-        guard let scrollView, let document = scrollView.documentView else { return nil }
-        let clip = scrollView.contentView
-        let insets = clip.contentInsets
-        let height = document.frame.height
-        let bounds = clip.bounds
-        let visibleTop = (document.isFlipped ? bounds.minY : height - bounds.maxY) + insets.top
-        let visibleHeight = bounds.height - insets.top - insets.bottom
-        var result: [String: Any] = [
-            "offsetTop": visibleTop, "visibleHeight": visibleHeight, "documentHeight": height,
-            "alpha": scrollView.alphaValue,
-        ]
-        if let target {
-            result["targetFullyVisible"] = target.top >= visibleTop - 0.5 && target.bottom <= visibleTop + visibleHeight + 0.5
-            result["targetPosition"] = Double(((target.top + target.bottom) / 2 - visibleTop) / max(visibleHeight, 1))
-        }
-        return result
-    }
-
-    /// 表・アウトラインの選んでいる行の見え方(`geometry` に行の番号と行数を足したもの)。
-    static func selectedRowGeometry(_ table: NSTableView?) -> [String: Any]? {
-        guard let table, table.window != nil, let scroll = table.enclosingScrollView else { return nil }
-        let row = table.selectedRow
-        let target = row >= 0 ? topBased(table.rect(ofRow: row), in: scroll) : nil
-        var result = geometry(scroll, target: target) ?? [:]
-        result["selectedRow"] = row
-        result["rowCount"] = table.numberOfRows
-        return result
-    }
-
-    /// 文書の座標の矩形を、上からの (top, bottom) へ。
-    static func topBased(_ rect: NSRect, in scrollView: NSScrollView?) -> (top: CGFloat, bottom: CGFloat)? {
-        guard let document = scrollView?.documentView else { return nil }
-        if document.isFlipped { return (rect.minY, rect.maxY) }
-        let height = document.frame.height
-        return (height - rect.maxY, height - rect.minY)
-    }
-}
-
 @MainActor
 final class DebugControlPort {
     private(set) static var shared: DebugControlPort?
@@ -608,6 +553,12 @@ final class DebugControlPort {
                 guard let mode = SmartLibraryViewMode(rawValue: raw) else { throw Failure("unknown viewMode: \(raw)") }
                 smart.viewMode = mode
             }
+            // `shelf`: スマートシェルフの何番目か(-1 は「すべての本」)。
+            if let index = arguments["shelf"] as? Int {
+                let shelves = stores.smartLibraryStore.shelves
+                guard index < shelves.count else { throw Failure("no shelf #\(index)") }
+                smart.selectedShelfID = index < 0 ? nil : shelves[index].id
+            }
             if let id = arguments["click"] as? String { smart.click(id, .plain) }
             if let name = arguments["openGroup"] as? String { smart.openedGroup = name }
             if arguments["exitGroup"] as? Bool == true { smart.openedGroup = nil }
@@ -924,6 +875,61 @@ enum DebugStateDump {
 
     private static func frame(_ rect: NSRect) -> [String: Double] {
         ["x": rect.origin.x, "y": rect.origin.y, "width": rect.width, "height": rect.height]
+    }
+}
+
+/// 一覧の見え方を制御口へ答える口(実機の検証で、開いた・切り替えた直後に目印の行がどこに見えるかを測るため。2026-11-29)。
+/// 一覧が名前で 1 つずつ登録し(同じ名前は後から登録したものが勝つ)、`scrollProbe` が呼ぶ。閉包は一覧の部品を弱く持つこと。
+@MainActor
+enum DebugScrollProbes {
+    private static var providers: [String: () -> [String: Any]?] = [:]
+
+    static func register(_ name: String, _ provider: @escaping () -> [String: Any]?) {
+        providers[name] = provider
+    }
+
+    static func read(_ name: String) -> [String: Any]? {
+        providers[name]?()
+    }
+
+    /// 一覧の見え方(上端を 0 として下へ測る): 位置・見える高さ・中身の高さと、目印(上からの top/bottom)が縦に見えきっているか・
+    /// 縦位置(中心が 0 = 上端、1 = 下端)。上下の余白(リストの見出し)は見える範囲から除く。
+    static func geometry(_ scrollView: NSScrollView?, target: (top: CGFloat, bottom: CGFloat)?) -> [String: Any]? {
+        guard let scrollView, let document = scrollView.documentView else { return nil }
+        let clip = scrollView.contentView
+        let insets = clip.contentInsets
+        let height = document.frame.height
+        let bounds = clip.bounds
+        let visibleTop = (document.isFlipped ? bounds.minY : height - bounds.maxY) + insets.top
+        let visibleHeight = bounds.height - insets.top - insets.bottom
+        var result: [String: Any] = [
+            "offsetTop": visibleTop, "visibleHeight": visibleHeight, "documentHeight": height,
+            "alpha": scrollView.alphaValue,
+        ]
+        if let target {
+            result["targetFullyVisible"] = target.top >= visibleTop - 0.5 && target.bottom <= visibleTop + visibleHeight + 0.5
+            result["targetPosition"] = Double(((target.top + target.bottom) / 2 - visibleTop) / max(visibleHeight, 1))
+        }
+        return result
+    }
+
+    /// 表・アウトラインの選んでいる行の見え方(`geometry` に行の番号と行数を足したもの)。
+    static func selectedRowGeometry(_ table: NSTableView?) -> [String: Any]? {
+        guard let table, table.window != nil, let scroll = table.enclosingScrollView else { return nil }
+        let row = table.selectedRow
+        let target = row >= 0 ? topBased(table.rect(ofRow: row), in: scroll) : nil
+        var result = geometry(scroll, target: target) ?? [:]
+        result["selectedRow"] = row
+        result["rowCount"] = table.numberOfRows
+        return result
+    }
+
+    /// 文書の座標の矩形を、上からの (top, bottom) へ。
+    static func topBased(_ rect: NSRect, in scrollView: NSScrollView?) -> (top: CGFloat, bottom: CGFloat)? {
+        guard let document = scrollView?.documentView else { return nil }
+        if document.isFlipped { return (rect.minY, rect.maxY) }
+        let height = document.frame.height
+        return (height - rect.maxY, height - rect.minY)
     }
 }
 #endif

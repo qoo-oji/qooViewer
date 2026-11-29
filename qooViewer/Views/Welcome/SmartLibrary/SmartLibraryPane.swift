@@ -1689,7 +1689,10 @@ struct SmartLibraryContent: View {
         } else {
             target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, centered: placement?.centered ?? false)
         }
-        if let target { scrollPosition.scrollTo(y: target) }
+        if let target {
+            scrollPosition.scrollTo(y: target)
+            scrollTracker.noteScrolled(to: target)
+        }
         let pending = scrollTracker.hasPendingReveal ? id : nil
         if pendingRevealID != pending { pendingRevealID = pending }
         let pendingPlacement = pending == nil ? nil : placement

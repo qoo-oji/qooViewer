@@ -141,6 +141,20 @@ struct SidePanelBrowserStateTests {
         #expect(fixture.state.revealsHighlightCentered)
     }
 
+    @Test("移った先の一覧が空(置く物が無い)なら、移動の後の位置の頼みは残さない(2026-11-29 のレビュー)")
+    func emptyListingDropsTheArrival() async throws {
+        // 画面は一覧の差し替えを合図に頼みを使う。空から空では合図が来ず、残った頼みが後の目印の移動を置き損ねた位置へ跳ばしていた。
+        let fixture = try Fixture("browser-arrival-empty")
+        fixture.state.navigate(into: fixture.leaf)
+        await fixture.settle()
+        #expect(fixture.state.entries.isEmpty)
+        #expect(!fixture.state.hasPendingArrival)
+        fixture.state.goUp()
+        await fixture.settle()
+        #expect(!fixture.state.entries.isEmpty)
+        #expect(fixture.state.hasPendingArrival)
+    }
+
     @Test("離れた後に並べ替えを変えたら、戻っても先頭から")
     func historyDropsThePositionWhenTheSortChanged() async throws {
         let fixture = try Fixture("browser-history-scroll-sort")

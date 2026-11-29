@@ -493,6 +493,9 @@ final class SidePanelBrowserState: ObservableObject {
                     result = await DirectoryBrowser.mountedVolumeEntriesAsync(sort: sort)
                 }
                 guard let self, !Task.isCancelled else { return }
+                // 一覧が前と同じ(空から空など)だと画面は差し替えの知らせを受けず、移動の後の位置の頼みが使われないまま残る ―― 残すと、
+                // 後の目印の移動が置き損ねた位置へ跳ぶ。置く物が無い(空)ときも捨てる(2026-11-29 のレビュー)。
+                if result.isEmpty || result == self.entries { self.arrival = nil }
                 self.entries = result
                 if self.isListingStale, self.currentDirectory == directory { self.isListingStale = false }
                 self.currentDirectoryHasImages = hasImages
@@ -529,6 +532,7 @@ final class SidePanelBrowserState: ObservableObject {
                     }
                 }
                 guard let self else { return }
+                self.arrival = nil
                 self.entries = []
                 if self.isListingStale, self.currentDirectory == directory { self.isListingStale = false }
                 self.currentDirectoryHasImages = false

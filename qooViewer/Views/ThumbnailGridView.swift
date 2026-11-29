@@ -79,6 +79,8 @@ struct ThumbnailGridView: View {
     @State private var scrollGeometryBox = ScrollGeometryBox()
     /// 開いたときに今のページの行を見せ終えたか(`revealInitially`)。終えるまでグリッドは透明(先頭を描いてから跳ぶのを見せない)。
     @State private var didInitialReveal = false
+    /// `revealInitially` の試し直しが次の周回に積まれている(入口が 2 つあるので、試し直しの列を 1 本にする)。
+    @State private var isInitialRevealScheduled = false
 
     /// セルが@Stateに保持したサムネイル・プレビューの合計量の帳簿。LazyVGridは画面外へ
     /// 出たセルの保持物を解放しないため、予算(256MB)を超えたらグリッドを`.id(epoch)`で
@@ -373,7 +375,8 @@ struct ThumbnailGridView: View {
     /// ファイルブラウザ・サイドパネルの移動と同じ決まり)。中身がその行まで並ぶ高さになるのを待ってから動かす(LazyVGrid の高さは
     /// 作った直後は決まっていない)。待ちきれなければ届く所まで動かして見せる(隠したままにしない)。
     private func revealInitially(columns: Int, attempt: Int = 0) {
-        guard !didInitialReveal else { return }
+        // 試し直しが待っている間の別の入口(onAppear と裏の NSScrollView が見つかったとき)は、その試し直しに任せる。
+        guard !didInitialReveal, attempt > 0 || !isInitialRevealScheduled else { return }
         let index = viewModel.currentIndex
         guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView), bounds.visibleSize.height > 0 else {
             retryInitialReveal(columns: columns, attempt: attempt)
@@ -388,22 +391,41 @@ struct ThumbnailGridView: View {
             didInitialReveal = true
             return
         }
-        let target = (top + bottom) / 2 - bounds.visibleSize.height / 2
-        // 中身がまだその位置まで届いていなければ次の周回で(中央へ寄せた位置が届く高さまで)。
-        if target > bounds.maxY + 0.5, attempt < 20 {
+        // 中身がまだその行まで並んでいなければ次の周回で。並んでいれば、中央へ寄せた位置(端の行は届く所まで ―― scroll が収める)へ。
+        // 以前は「中央へ寄せた位置まで届くか」で待ったので、末尾近くの行(中央まで寄せられない)では試し直しを使い切るまで透明だった
+        // (2026-11-29 のレビュー)。
+        if bottom > bounds.contentSize.height - Self.contentPadding + 0.5, attempt < 20 {
             retryInitialReveal(columns: columns, attempt: attempt)
             return
         }
+        let target = (top + bottom) / 2 - bounds.visibleSize.height / 2
         bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
-        didInitialReveal = true
+        // LazyVGrid の中身の高さは見積もりで、動かした先の行が並ぶと伸びることがある(実機: 最後のページで、動かした後に中身が伸び、
+        // 行が下に外れたまま残った)。次の周回で見えているか確かめ、外れていれば寄せ直す(見えていればそこで見せる)。
+        retryInitialReveal(columns: columns, attempt: attempt)
     }
 
     private func retryInitialReveal(columns: Int, attempt: Int) {
         guard attempt < 20 else {
+            // 待ちきれなかった: 今の寸法で届く所まで動かしてから見せる(何もせずに見せると、今のページが画面の外のまま)。
+            revealWithCurrentLayout(columns: columns)
             didInitialReveal = true
             return
         }
-        DispatchQueue.main.async { revealInitially(columns: columns, attempt: attempt + 1) }
+        isInitialRevealScheduled = true
+        DispatchQueue.main.async {
+            isInitialRevealScheduled = false
+            revealInitially(columns: columns, attempt: attempt + 1)
+        }
+    }
+
+    /// 今の寸法のまま、今のページの行を中央へ寄せた位置(届く所まで)へ動かす(`retryInitialReveal` が待ちきれなかったとき)。
+    private func revealWithCurrentLayout(columns: Int) {
+        guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView), bounds.visibleSize.height > 0 else { return }
+        let pitch = rowPitch(bounds: bounds, columns: columns)
+        let top = Self.contentPadding + CGFloat(viewModel.currentIndex / max(1, columns)) * pitch
+        let target = top + (pitch - CGFloat(appearance.thumbnailGridVerticalSpacing)) / 2 - bounds.visibleSize.height / 2
+        bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
     }
 
     /// ページの行を見える位置へ(矢印キーで動かしたとき。最小限に)。上下に 1 行ぶんの余裕を見る。

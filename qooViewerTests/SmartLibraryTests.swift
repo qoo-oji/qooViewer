@@ -553,6 +553,41 @@ struct SmartLibraryTests {
         #expect(state.revealRequest?.restoringY == nil)
     }
 
+    @Test("束の中から棚を替えたら、束から出た扱いにしない(新しい棚の位置の控えは使わず残し、出てきた束も選ばない。2026-11-29 のレビュー)")
+    func switchingShelvesInsideAGroupIsNotAGroupExit() {
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let state = SmartLibraryViewState(defaults: suite.defaults)
+        state.sortKey = .fileName
+        state.viewMode = .grid
+        let shelves = [
+            SmartShelf(name: "棚1", conditions: SmartShelfConditions(rules: [SmartShelfRule(field: .title, op: .contains, text: "庭")])),
+            SmartShelf(name: "棚2", conditions: SmartShelfConditions(rules: [SmartShelfRule(field: .title, op: .contains, text: "庭")])),
+        ]
+        state.update(books: [
+            book("/b/a.zip", title: "月の庭 1", series: "月の庭", volume: "1"),
+            book("/b/c.zip", title: "月の庭 2", series: "月の庭", volume: "2"),
+        ], shelves: shelves)
+        state.grouping = .series
+        state.selectedShelfID = shelves[1].id
+        state.recompute(now: now)
+        // 棚2 のグリッドを見ていた位置(控え)。
+        state.scrollMemory.save(CGPoint(x: 0, y: 1200), for: state.scrollKey(for: .grid))
+        let shelf2Key = state.scrollKey(for: .grid)
+        state.selectedShelfID = shelves[0].id
+        state.recompute(now: now)
+        state.openedGroup = "月の庭"
+        state.recompute(now: now)
+        let before = state.revealRequest
+        let resetBefore = state.scrollResetSerial
+        state.selectedShelfID = shelves[1].id
+        state.recompute(now: now)
+        #expect(state.openedGroup == nil)
+        #expect(state.revealRequest == before)
+        #expect(state.scrollResetSerial != resetBefore)
+        #expect(state.scrollMemory.peek(for: shelf2Key)?.y == 1200)
+    }
+
     @Test("リストで開いた束の中の本は選べたまま。グリッドへ移る・束を閉じると、その束の選択に置き換わる(2026-10-04、監査 SL-2)")
     func innerBookSelectionFollowsTheViewMode() {
         let suite = TestDefaultsPool.checkout()

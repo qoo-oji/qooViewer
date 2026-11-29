@@ -733,6 +733,8 @@ struct SidePanelView: View {
         if folderState.hasPendingArrival {
             // 新しい一覧を測れるまで待つ(測れていなければ保留の旗が立ち、次の実測でここへ戻る)。
             guard let wanted = folderState.takeArrivalOffsetIfMeasured(using: folderScrollTracker, rowCount: entries.count) else { return }
+            // 出たときの中央寄せの持ち越しは、この置き方が引き継いだ(残すと、次の本の切り替えが 1 度だけ中央へ寄る)。
+            folderPendingRevealCentered = false
             var target = wanted
             if let row, let reveal = folderScrollTracker.offsetToReveal(
                 rows: row...row, rowCount: entries.count, centered: folderState.revealsHighlightCentered, fromOffset: wanted
@@ -741,6 +743,7 @@ struct SidePanelView: View {
             }
             if abs(target - (folderScrollTracker.currentOffsetY ?? -1)) > 0.5 {
                 folderScrollPosition.scrollTo(y: target)
+                folderScrollTracker.noteScrolled(to: target)
             }
             return
         }
@@ -754,6 +757,7 @@ struct SidePanelView: View {
         } else {
             folderScrollPosition.scrollTo(y: target)
         }
+        folderScrollTracker.noteScrolled(to: target)
     }
 
     /// 絞り込み検索欄(folderFilterText)を適用した一覧。空欄のときは全件そのまま
@@ -1291,6 +1295,8 @@ private struct BookContentsSectionView: View {
         let last = entries.lastIndex(where: { state.highlightedMatchKeys.contains($0.matchKey) })
         if state.hasPendingArrival {
             guard let wanted = state.takeArrivalOffsetIfMeasured(using: scrollTracker, rowCount: entries.count) else { return }
+            // 出たときの中央寄せの持ち越しは、この置き方が引き継いだ(残すと、次のページ送りが 1 度だけ中央へ寄る)。
+            pendingRevealCentered = false
             var target = wanted
             if let first, let last, let reveal = scrollTracker.offsetToReveal(
                 rows: first...last, rowCount: entries.count, centered: true, fromOffset: wanted
@@ -1299,6 +1305,7 @@ private struct BookContentsSectionView: View {
             }
             if abs(target - (scrollTracker.currentOffsetY ?? -1)) > 0.5 {
                 scrollPosition.scrollTo(y: target)
+                scrollTracker.noteScrolled(to: target)
             }
             return
         }
@@ -1311,6 +1318,7 @@ private struct BookContentsSectionView: View {
         } else {
             scrollPosition.scrollTo(y: target)
         }
+        scrollTracker.noteScrolled(to: target)
     }
 
     private func row(for entry: BookInternalBrowsing.Entry) -> some View {
@@ -2182,6 +2190,7 @@ private struct SidePanelPagesSectionView: View {
         } else {
             scrollPosition.scrollTo(y: target)
         }
+        scrollTracker.noteScrolled(to: target)
     }
 }
 
@@ -2336,8 +2345,19 @@ private struct SidePanelPagesSectionView: View {
         return min(max(0, y), max(0, metrics.contentHeight - metrics.visibleRect.height))
     }
 
-    /// 今の位置(ふつうに動かした後の実測)。動かした直後で実測がまだなら、動かす前の位置。
+    /// 今の位置(ふつうに動かした後の実測)。動かした直後で実測がまだなら、`noteScrolled` で控えた行き先。
     var currentOffsetY: CGFloat? { metrics?.offsetY }
+
+    /// 一覧を `y` へ動かすよう頼んだ(`ScrollPosition.scrollTo(y:)`)。実測が届くまでの間に来る次の「見せる」を、動かした先から測る
+    /// ため、控えの位置をその場で行き先へ進める(2026-11-29 の実機: 下段で、別の章へ移って中央へ寄せた直後に、見開きの相方の分の
+    /// 強調の変化が古い実測(位置 0)から最小限に測り直し、行を一覧の下端へ戻していた)。
+    func noteScrolled(to y: CGFloat) {
+        guard var metrics else { return }
+        let target = min(max(0, y), max(0, metrics.contentHeight - metrics.visibleRect.height))
+        metrics.visibleRect = metrics.visibleRect.offsetBy(dx: 0, dy: target - metrics.offsetY)
+        metrics.offsetY = target
+        self.metrics = metrics
+    }
 
     /// `PanelListScrollReporting`: 今 `rowCount` 行の一覧を測っているなら、その位置(場所を離れるときに履歴へ添える)。
     func scrollOffset(showingRowCount rowCount: Int) -> CGFloat? {

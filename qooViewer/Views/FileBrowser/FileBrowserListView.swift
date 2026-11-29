@@ -308,6 +308,15 @@ struct FileBrowserListView: NSViewRepresentable {
             state?.saveScrollOrigin(scroll.scrollOriginForSaving, for: .list, folder: displayedFolder)
         }
 
+        /// 作り直した直後の一覧で、行が見えていなければ中央へ ―― 一覧の大きさが決まるまで寄せ直す(`HomeWheelScrollView.centerWhenLaidOut`)。
+        private func centerRowWhenLaidOut(id: String) {
+            guard let table, let scroll = table.enclosingScrollView as? HomeWheelScrollView else { return }
+            scroll.centerWhenLaidOut { [weak self] in
+                guard let self, let table = self.table, let row = self.entries.firstIndex(where: { $0.id == id }) else { return nil }
+                return table.rect(ofRow: row)
+            }
+        }
+
         /// 行が見えていなければ一覧の縦の中央へ(`FileBrowserState.ScrollPlacement.centeredIfHidden`)。
         private func centerRowIfHidden(id: String) {
             guard let table, let row = entries.firstIndex(where: { $0.id == id }) else { return }
@@ -448,7 +457,9 @@ struct FileBrowserListView: NSViewRepresentable {
             }
             if let id = pendingRevealID {
                 pendingRevealID = nil
-                if let row = entries.firstIndex(where: { $0.id == id }) { table.scrollRowToVisible(row) }
+                // 作り直した一覧に選択を見せる: 見えていなければ中央へ(2026-11-29 のレビュー ―― 以前は端まで最小限)。作った直後は
+                // 一覧の大きさがまだ決まっていない(見える高さ 0)ので、決まるまで次の周回で試し直す(実機で、その場では何も動かなかった)。
+                centerRowWhenLaidOut(id: id)
             }
             if let request = state.renameRequest, request != appliedRename,
                let row = entries.firstIndex(where: { $0.id == request.id }) {

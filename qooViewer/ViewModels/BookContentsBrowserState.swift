@@ -427,10 +427,14 @@ final class BookContentsBrowserState: ObservableObject {
         listingTask = nil
         switch result {
         case .success(let list):
+            // 一覧が前と同じ(空から空など)だと画面は差し替えの知らせを受けず、移動の後の位置の頼みが使われないまま残る ―― 残すと、
+            // 後のページ送りが置き損ねた位置へ跳ぶ。置く物が無い(空)ときも捨てる(2026-11-29 のレビュー)。
+            if list.isEmpty || list == entries { arrivalOffset = nil }
             entries = list
             navigationErrorMessage = nil
             if awaitsSteppedInListing { requestPageOfSteppedInLevel() }
         case .failure(let error):
+            arrivalOffset = nil
             entries = []
             navigationErrorMessage = localizedErrorMessage(for: error, fallback: "This folder could not be read.")
         }
@@ -790,7 +794,9 @@ final class BookContentsBrowserState: ObservableObject {
     ) {
         backStack = path.map { HistoryEntry(level: $0.0, locator: $0.1, scrollOffset: nil) }
         forwardStack.removeAll()
-        // ページ送りで別の階層へ移った: その階層は先頭から(今のページの行は、見えていなければ最小限に動かして見せる)。
+        // ページ送りで別の階層へ移った: 一覧の中身が替わったので、先頭から置いて今のページの行が見えていなければ中央へ(同じ階層の
+        // 中のページ送りは最小限のまま ―― 中身の替わらない小さな動き。続けて読んで次の章へ移ったときは、その章の最初の行なので
+        // 先頭のまま見えている。2026-11-29 のレビュー: 以前のコメントは「最小限」と書いていたが、動きは中央寄せで、こちらを決まりにした)。
         arrivalOffset = 0
         awaitsSteppedInListing = false
         currentLevel = final.0

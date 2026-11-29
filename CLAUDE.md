@@ -574,7 +574,8 @@ book contents browser and the smart library grid's group exit follow the same ru
 `PanelListScrollTracker` offset, the arrival offset is placed once the new list is measured — `takeArrivalOffsetIfMeasured`, `RevealRequest.restoringY`;
 docs/09, docs/14). **Any list or grid that appears, switches content or is jumped to with a marked item (current page, book row,
 selection) shows it centered if it is not fully visible** (page list panel, side panel modes, smart library, file browser tree,
-Edit Metadata — 2026-11-29); incremental moves (page turns, arrow keys) keep the minimal scroll. New lists follow this; the Debug port's
+Edit Metadata — 2026-11-29); incremental moves within the same list (page turns, arrow keys) keep the minimal scroll — a page turn that switches the list's content
+(the book contents browser moving to another level) counts as a content switch. New lists follow this; the Debug port's
 `scrollProbe` reads where the marked item ends up. A new Home list must do the same, and a SwiftUI one must not save before restoring starts (the first
 geometry report, offset 0, can arrive before `onAppear`).
 **Finder tags in the Home inspector (2026-11-03; `HomeInspectorTagsSection`, `Services/FileBrowser/FinderTagStore.swift`, `Models/FinderTag.swift`; measurements in docs/14「インスペクタ」)**:

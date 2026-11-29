@@ -486,7 +486,8 @@ struct FileBrowserIconView: NSViewRepresentable {
             }
             if let id = pendingRevealID {
                 pendingRevealID = nil
-                if let index = entries.firstIndex(where: { $0.id == id }) { scrollToItem(index) }
+                // 作り直した一覧に選択を見せる: 見えていなければ中央へ(リスト表示と同じ。大きさが決まってから。2026-11-29 のレビュー)。
+                centerItemWhenLaidOut(id: id)
             }
             if let request = state.renameRequest, request != appliedRename,
                let index = entries.firstIndex(where: { $0.id == request.id }) {
@@ -505,6 +506,15 @@ struct FileBrowserIconView: NSViewRepresentable {
             isApplyingSelection = true
             collection.selectionIndexPaths = wanted
             isApplyingSelection = false
+        }
+
+        /// 作り直した直後の格子で、項目が見えていなければ中央へ ―― 大きさが決まるまで寄せ直す(リスト表示の `centerRowWhenLaidOut` と同じ)。
+        private func centerItemWhenLaidOut(id: String) {
+            guard let collection, let scroll = collection.enclosingScrollView as? HomeWheelScrollView else { return }
+            scroll.centerWhenLaidOut { [weak self] in
+                guard let self, let collection = self.collection, let index = self.entries.firstIndex(where: { $0.id == id }) else { return nil }
+                return collection.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame
+            }
         }
 
         /// 項目が見えていなければ一覧の縦の中央へ(`FileBrowserState.ScrollPlacement.centeredIfHidden`)。

@@ -62,7 +62,12 @@ final class SmartLibraryViewState: ObservableObject {
                     scrollMemory.forget(Self.scrollKey(mode: mode, shelf: oldValue, group: group))
                 }
             }
+            // 棚を替えて束から出るのは「束から出る」ではない: 出てきた束を選ばず、束へ入る前の位置も戻さない(新しい棚は先頭から ――
+            // `narrowingChanged`)。以前は `openedGroup` の didSet が新しい棚の鍵で控えを取り出し、新しい棚を前に見ていた位置で開いて
+            // いた(2026-11-29 のレビュー)。
+            isLeavingGroupForShelfChange = true
             openedGroup = nil
+            isLeavingGroupForShelfChange = false
             narrowingChanged()
         }
     }
@@ -118,7 +123,7 @@ final class SmartLibraryViewState: ObservableObject {
                 }
             }
             // 束から出たら、出てきた束を選んでおく(Finder で上のフォルダへ戻ったときと同じ。矢印キーの続きがそこから)。
-            if let oldValue, openedGroup == nil {
+            if let oldValue, openedGroup == nil, !isLeavingGroupForShelfChange {
                 pendingSelectionID = SmartGridItem.groupID(grouping, name: oldValue)
                 // 束へ入る前のグリッドの位置(束の一覧の鍵に、スクロールのたびに控えてある ―― 束の中はその束の鍵に控えるので残っている)。
                 // リスト表示は束をその場で開くだけなので、グリッドのときだけ。
@@ -203,6 +208,8 @@ final class SmartLibraryViewState: ObservableObject {
     private var pendingSelectionID: String?
     /// 束から出たときに戻すグリッドの位置(`RevealRequest.restoringY`)。
     private var pendingRevealRestoreY: CGFloat?
+    /// 棚を替えたために束から出ている最中(`selectedShelfID` の didSet)。そのときは束から出た扱いをしない。
+    private var isLeavingGroupForShelfChange = false
     #if DEBUG
     /// 実機の検証(Debug の制御口)が読む、グリッドの寸法の控え(グリッドが入れる)。
     weak var debugGridScrollTracker: PanelListScrollTracker?

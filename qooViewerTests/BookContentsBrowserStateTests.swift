@@ -219,6 +219,13 @@ struct BookContentsBrowserStateTests {
         await browser.waitUntilListed()
         measure(offsetY: 0)
         #expect(browser.takeArrivalOffsetIfMeasured(using: tracker, rowCount: browser.entries.count) == 40)
+
+        // ページ送りで別の階層へ移ったときは先頭から置く(今のページの行は、画面が見えていなければ中央へ寄せる)。
+        browser.revealCurrentPage(sortKeys: ["ch2/001.png"])
+        await browser.waitUntilListed()
+        #expect(browser.entries.map(\.matchKey).contains("ch2/001.png"))
+        measure(offsetY: 0)
+        #expect(browser.takeArrivalOffsetIfMeasured(using: tracker, rowCount: browser.entries.count) == 0)
     }
 
     @Test("書庫を開いている最中に手放されたら、結果を当てずに捨てる")
