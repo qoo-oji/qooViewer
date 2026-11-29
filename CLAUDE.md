@@ -567,7 +567,8 @@ scene (`WelcomeLibraryState` / `SmartLibraryViewState.scrollMemory`, `.homeScrol
 `dismantleNSView` + `HomeWheelScrollView.restoreScrollOrigin` for AppKit lists; the file browser keeps its own in `FileBrowserState`,
 tree expansion included). **File browser back/forward restore the list's scroll position** (2026-11-29, user request): each history entry
 carries the position the list reported when the place was left (`listScrollReporter` → `HistoryEntry`), used only if view mode, sort, hidden
-files and (icons) icon size/width still match; navigation reveals (up/back/reveal) use `ScrollPlacement.centeredIfHidden`, never the edge —
+files and (icons) icon size/width still match; forward and back to a non-parent reselect what was selected when the place was left
+(`HistoryEntry.selection`; side panel: `highlighted`) — shown at the restored offset if fully visible in the *current* viewport, else centered; navigation reveals (up/back/reveal) use `ScrollPlacement.centeredIfHidden`, never the edge —
 new navigation entry points push `currentHistoryEntry()`, not a bare location (docs/15「移動の規則」). The side panel's folder browser and
 book contents browser and the smart library grid's group exit follow the same rules (SwiftUI lists: history entries carry the
 `PanelListScrollTracker` offset, the arrival offset is placed once the new list is measured — `takeArrivalOffsetIfMeasured`, `RevealRequest.restoringY`;

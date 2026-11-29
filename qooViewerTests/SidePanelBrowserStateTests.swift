@@ -115,6 +115,32 @@ struct SidePanelBrowserStateTests {
         #expect(fixture.state.highlightedURL == fixture.inner)
     }
 
+    @Test("進む・親でない場所への戻るは、離れたときに枠で示していた行を示し直し、見えていなければ中央へ寄せる")
+    func historyRestoresTheHighlight() async throws {
+        // 2026-11-29、利用者の指示(ファイルブラウザと同じ)。
+        let fixture = try Fixture("browser-history-highlight")
+        let tracker = PanelListScrollTracker()
+        fixture.state.listScrollReporter = tracker
+        fixture.state.navigate(into: fixture.root)
+        await fixture.settle()
+        fixture.state.navigate(into: fixture.inner)
+        await fixture.settle()
+        fixture.state.navigate(into: fixture.leaf)
+        await fixture.settle()
+        // 上へで inner に戻ると leaf が枠で示される。そこから戻る(leaf へ)→ 進む(inner へ)。
+        fixture.state.goUp()
+        await fixture.settle()
+        #expect(fixture.state.highlightedURL == fixture.leaf)
+        fixture.state.goBack()
+        await fixture.settle()
+        #expect(fixture.state.currentDirectory == fixture.leaf)
+        fixture.state.goForward()
+        await fixture.settle()
+        #expect(fixture.state.currentDirectory == fixture.inner)
+        #expect(fixture.state.highlightedURL == fixture.leaf)
+        #expect(fixture.state.revealsHighlightCentered)
+    }
+
     @Test("離れた後に並べ替えを変えたら、戻っても先頭から")
     func historyDropsThePositionWhenTheSortChanged() async throws {
         let fixture = try Fixture("browser-history-scroll-sort")

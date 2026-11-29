@@ -424,6 +424,53 @@ struct FileBrowserStateTests {
         #expect(state.selection == [fixture.id(fixture.aFolder)])
     }
 
+    @Test("進む・親でない場所への戻るは、離れたときに選んでいた項目を選び直し、戻した位置で見えていなければ中央へ寄せる依頼を出す")
+    func historyReselectsWhatWasSelected() async throws {
+        // 2026-11-29、利用者の指示: 進むで移動したら、前回そのフォルダで選んでいたものをハイライトする。
+        let fixture = try Fixture("fb-history-reselect")
+        let state = fixture.state
+        let list = FakeListScroll()
+        list.state = state
+        state.listScrollReporter = list
+        let innerID = fixture.id(fixture.inner)
+
+        state.navigate(to: fixture.root)
+        await state.settle()
+        state.navigate(to: fixture.aFolder)
+        await state.settle()
+        list.origin = CGPoint(x: 0, y: 120)
+        state.selection = [innerID]
+        // 進む: a-folder を離れる(戻る)→ 進む。
+        state.goBack()
+        await state.settle()
+        #expect(state.selection == [fixture.id(fixture.aFolder)])
+        state.goForward()
+        await state.settle()
+        #expect(state.selection == [innerID])
+        #expect(state.scrollRequest?.id == innerID)
+        #expect(state.scrollRequest?.placement == .centeredIfHidden)
+        #expect(state.scrollRestoreRequest?.origin == CGPoint(x: 0, y: 120))
+
+        // 親でない場所への戻る(a-folder → b-folder → 戻る)も選び直す。
+        state.navigate(to: fixture.bFolder)
+        await state.settle()
+        state.goBack()
+        await state.settle()
+        #expect(FileBrowserState.id(of: state.currentFolder) == fixture.id(fixture.aFolder))
+        #expect(state.selection == [innerID])
+
+        // 選んでいた項目がもう無ければ、何も選ばず位置を戻すだけ(見せる依頼は出さない)。
+        state.navigate(to: fixture.bFolder)
+        await state.settle()
+        try FileManager.default.removeItem(at: fixture.inner)
+        let serial = state.scrollRequest?.serial
+        state.goBack()
+        await state.settle()
+        #expect(state.selection.isEmpty)
+        #expect(state.scrollRequest?.serial == serial)
+        #expect(state.scrollRestoreRequest?.origin == CGPoint(x: 0, y: 120))
+    }
+
     @Test("離れた後に並べ替え・隠しファイル・表示形式を変えたら、戻っても進んでも位置は戻さない(同じ座標が別の項目を指す)")
     func historySkipsScrollOriginWhenArrangementChanged() async throws {
         // レビュー 2026-11-29: 進むには元いたフォルダを見せる依頼が無いので、無関係な所が出ていた。

@@ -149,6 +149,9 @@ final class FileBrowserState: ObservableObject {
     private struct HistoryEntry: Equatable {
         var location: FileBrowserLocation
         var scroll: HistoryScroll?
+        /// 離れたときに選んでいた項目(id = パス)。戻る(親への戻るを除く)・進むで着いたら選び直す(2026-11-29、利用者の指示:
+        /// 「進むで移動した場合、前回そのフォルダで選択していたものがあればハイライト」)。
+        var selection: Set<String> = []
     }
 
     private struct HistoryScroll: Equatable {
@@ -729,6 +732,8 @@ final class FileBrowserState: ObservableObject {
     private var pendingReveal: String?
     /// 読み込みが終わったら一覧を戻す位置(戻る・進む。`scrollRestoreRequest`)。
     private var pendingScrollRestore: HistoryScroll?
+    /// 読み込みが終わったら選び直す項目(戻る・進むで、離れたときに選んでいたもの。`HistoryEntry.selection`)。
+    private var pendingHistorySelection: Set<String>?
     /// 読み込みが終わったら選ぶ項目(ペーストで運んだもの)。
     private var pendingSelection: Set<String>?
     /// 上の 2 つの依頼を、読み直しを待つために 1 度持ち越したか。**持ち越すのは 1 度だけ**(2026-09-15 の 3 回目の監査。書き込みの続くフォルダでは
@@ -1031,24 +1036,32 @@ final class FileBrowserState: ObservableObject {
 
     /// 戻る。**戻り先が直前のフォルダの親なら、そのフォルダを選ぶ**(上へ移動したのと同じ見え方にする)。一覧は、戻り先を
     /// 離れたときのスクロール位置へ戻し、選んだフォルダがそこで見えていなければ中央へ寄せる(`scrollRestoreRequest`)。
+    ///
+    /// 戻り先が親でなければ、戻り先で離れたときに選んでいた項目を選び直す(進むと同じ。2026-11-29)。
     func goBack() {
         guard let entry = backStack.popLast() else { return }
         let previous = reachable(entry.location)
         let leaving = currentFolder
         forwardStack.append(currentHistoryEntry())
-        var highlight: String?
+        let isSame = previous == entry.location
         if let leaving, Self.id(of: Self.parent(of: leaving)) == previous.folder.map(Self.id(for:)),
            !previous.isRecents {
-            highlight = Self.id(for: leaving)
+            move(to: previous, selecting: Self.id(for: leaving), restoring: isSame ? entry.scroll : nil)
+        } else {
+            move(to: previous, selecting: nil, restoring: isSame ? entry.scroll : nil,
+                 reselecting: isSame ? entry.selection : [])
         }
-        move(to: previous, selecting: highlight, restoring: previous == entry.location ? entry.scroll : nil)
     }
 
+    /// 進む。進み先を離れたときの位置へ戻し、そのとき選んでいた項目を選び直す(2026-11-29、利用者の指示)。選び直した項目が戻した
+    /// 位置で見えていれば位置のまま、見えていなければ中央へ寄せる(元いたフォルダを見せる戻ると同じ `.centeredIfHidden`)。選んで
+    /// いた項目が無い(・もう無い)なら位置を戻すだけ。
     func goForward() {
         guard let entry = forwardStack.popLast() else { return }
         let next = reachable(entry.location)
         pushBack(currentHistoryEntry())
-        move(to: next, selecting: nil, restoring: next == entry.location ? entry.scroll : nil)
+        let isSame = next == entry.location
+        move(to: next, selecting: nil, restoring: isSame ? entry.scroll : nil, reselecting: isSame ? entry.selection : [])
     }
 
     /// 今の場所を、履歴に積む 1 件にする(一覧の位置を添える)。
@@ -1064,7 +1077,7 @@ final class FileBrowserState: ObservableObject {
                 arrangement: currentArrangement(for: snapshot.mode)
             )
         }
-        return HistoryEntry(location: location, scroll: scroll)
+        return HistoryEntry(location: location, scroll: scroll, selection: selection)
     }
 
     /// 項目の入っているフォルダへ移動して、その項目を選んでスクロールする。
@@ -1331,7 +1344,7 @@ final class FileBrowserState: ObservableObject {
         // 読んでいる最中に読み直しを頼まれていたら(`reload` のコメント)、この一覧は頼まれる前の姿かもしれない。選ぶ・見せる項目の依頼は
         // 次の読み直しまで取っておく(操作で作った項目がまだ無い一覧で依頼を使い切らない)。
         if needsReloadAfterLoad, !didDeferPendingRequests,
-           pendingReveal != nil || pendingSelection != nil || pendingScrollRestore != nil {
+           pendingReveal != nil || pendingSelection != nil || pendingScrollRestore != nil || pendingHistorySelection != nil {
             didDeferPendingRequests = true
             applyFilter()
             return
@@ -1344,7 +1357,7 @@ final class FileBrowserState: ObservableObject {
         // - 位置を測ったときと並び・表示形式が違えば使わない(`ListArrangement`)。
         if let restore = pendingScrollRestore {
             pendingScrollRestore = nil
-            let selectionWins = pendingReveal == nil && pendingSelection != nil
+            let selectionWins = pendingReveal == nil && pendingHistorySelection == nil && pendingSelection != nil
             if !selectionWins, restore.mode == viewMode, restore.arrangement == currentArrangement(for: restore.mode) {
                 scrollRestoreSerial += 1
                 scrollRestoreRequest = ScrollRestoreRequest(
@@ -1363,6 +1376,18 @@ final class FileBrowserState: ObservableObject {
             applyFilter()
             scrollSerial += 1
             scrollRequest = ScrollRequest(id: reveal, serial: scrollSerial, placement: .centeredIfHidden)
+        } else if let wanted = pendingHistorySelection {
+            // 戻る・進む: 離れたときに選んでいた項目のうち、まだあるものを選び直す(絞り込みは移動で解けている)。一覧で最初のものを、
+            // 戻した位置で見えていなければ中央へ(`scrollRestoreRequest` と同じ読み終わりで出す ―― 一覧は位置を戻してから見る)。
+            pendingHistorySelection = nil
+            applyFilter()
+            let present = entries.filter { wanted.contains($0.id) }
+            selection = Set(present.map(\.id))
+            if let first = present.first {
+                selectionAnchor = first.id
+                scrollSerial += 1
+                scrollRequest = ScrollRequest(id: first.id, serial: scrollSerial, placement: .centeredIfHidden)
+            }
         } else if let wanted = pendingSelection {
             pendingSelection = nil
             // 集合で引く(2026-09-14 の 2 回目の監査 16。以前は選ぶ項目ごとに一覧を端から探し、2 万件のフォルダへ 1000 件を
@@ -1508,7 +1533,11 @@ final class FileBrowserState: ObservableObject {
 
     /// 表示する場所を差し替えて読み込む。履歴は触らない(呼び出し側が積む)。
     /// - Parameter restoring: 読み終えたら一覧を戻す位置(戻る・進む。`scrollRestoreRequest`)。
-    private func move(to location: FileBrowserLocation, selecting reveal: String?, restoring: HistoryScroll? = nil) {
+    /// - Parameter reselecting: 読み終えたら選び直す項目(戻る・進む。`HistoryEntry.selection`)。`reveal` があればそちらが先。
+    private func move(
+        to location: FileBrowserLocation, selecting reveal: String?, restoring: HistoryScroll? = nil,
+        reselecting: Set<String> = []
+    ) {
         let target = Self.normalized(location)
         if target.selectionKey != self.location.selectionKey {
             isShowingRecents = target.isRecents
@@ -1529,6 +1558,7 @@ final class FileBrowserState: ObservableObject {
         selection = reveal.map { [$0] } ?? []
         pendingReveal = reveal
         pendingScrollRestore = restoring
+        pendingHistorySelection = reveal == nil && !reselecting.isEmpty ? reselecting : nil
         didDeferPendingRequests = false
         rememberLastFolder()
         reload()
@@ -1607,9 +1637,11 @@ final class FileBrowserState: ObservableObject {
             guard let folder = location.folder, let path = change.relocatedPath(for: folder.path) else { return location }
             return .folder(Self.folderURL(URL(fileURLWithPath: path, isDirectory: true)))
         }
-        // 位置は残す(名前が変わっただけで中身は同じ)。
+        // 位置は残す(名前が変わっただけで中身は同じ)。選んでいた項目(パス)も付け替える。
         func relocatedEntry(_ entry: HistoryEntry) -> HistoryEntry {
-            HistoryEntry(location: relocated(entry.location), scroll: entry.scroll)
+            let selection = change.relocations.isEmpty ? entry.selection
+                : Set(entry.selection.map { change.relocatedPath(for: $0) ?? $0 })
+            return HistoryEntry(location: relocated(entry.location), scroll: entry.scroll, selection: selection)
         }
         backStack = backStack.map(relocatedEntry)
         forwardStack = forwardStack.map(relocatedEntry)

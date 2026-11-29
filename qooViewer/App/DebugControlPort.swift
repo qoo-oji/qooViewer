@@ -303,6 +303,18 @@ final class DebugControlPort {
             guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
             browser.navigate(to: URL(filePath: path, directoryHint: .isDirectory))
             return [:] as [String: Any]
+        case "resizeWindow":
+            // 窓の大きさを変える(左上を保つ)。実機で、離れた後に表示領域が変わってから戻る・進むときの見せ方を確かめるため(2026-11-29)。
+            guard let number = arguments["windowNumber"] as? Int,
+                  let window = NSApp.windows.first(where: { $0.windowNumber == number })
+            else { throw Failure("no window \(arguments["windowNumber"] ?? "nil")") }
+            var frame = window.frame
+            let top = frame.maxY
+            if let width = arguments["width"] as? Double { frame.size.width = CGFloat(width) }
+            if let height = arguments["height"] as? Double { frame.size.height = CGFloat(height) }
+            frame.origin.y = top - frame.size.height
+            window.setFrame(frame, display: true)
+            return ["width": window.frame.width, "height": window.frame.height]
         case "fileBrowserGo":
             // 戻る・進む・上へ(ペインの戻る/進むのボタン・移動メニューと同じ入口。実機で、戻ったときの一覧の位置を確かめるため。2026-11-29)。
             guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }

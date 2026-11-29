@@ -88,7 +88,8 @@ AppKit のブートストラップ(`NSApplication` + `NSHostingView`)で SwiftUI
     `sortKey` / `sortDirection` / `showsHiddenFiles` / `iconSize` / `treeWidth`。省いたものは変えず、今の値を返す)/
     `sidePanelFolder '{"windowNumber":N,"action":"into","path":…}'`(サイドパネル上段。`action` は back / forward / up / into)・
     `bookContents '{"windowNumber":N,"action":"into","index":3}'`(下段。into は一覧の何行目へ踏み込むか)・
-    `smartLibraryGrid '{"windowNumber":N,"grouping":"author","openGroup":…}'`(`exitGroup: true` で束から出る)。どれも `scrollToY` で先に
+    `smartLibraryGrid '{"windowNumber":N,"grouping":"author","openGroup":…}'`(`exitGroup: true` で束から出る)。
+    `resizeWindow '{"windowNumber":N,"height":500}'`(窓の大きさ。左上を保つ。離れた後に表示領域が変わってから戻る・進む検証に)。どれも `scrollToY` で先に
     一覧を動かし(一覧の `ScrollPosition` を通す ―― クリップビューを直に動かすと SwiftUI が次の更新で位置を戻すことがあった)、動かした後の
     状態と寸法(`geometry`: 位置・行数・縦に見えきっている行・目印の行の縦位置)を返す。寸法は次の実測で更新されるので、読む側は
     落ち着くまで読み直す。サイドパネルは本を開いた窓でしか出ないので、シークレットウインドウ(`newWindow '{"private":true}'` →

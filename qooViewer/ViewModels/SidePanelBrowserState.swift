@@ -119,6 +119,9 @@ final class SidePanelBrowserState: ObservableObject {
     private struct HistoryEntry {
         var directory: URL?
         var scroll: HistoryScroll?
+        /// 離れたときに枠で示していた行(`highlightedURL`)。戻る(親への戻るを除く)・進むで着いたら示し直す(2026-11-29、
+        /// 利用者の指示 ―― ファイルブラウザの `HistoryEntry.selection` と同じ)。
+        var highlighted: URL?
     }
 
     private struct HistoryScroll {
@@ -152,7 +155,10 @@ final class SidePanelBrowserState: ObservableObject {
     /// (絞り込み中は行数が違うので添えない ―― 移ると絞り込みは空に戻る)。
     private func currentHistoryEntry() -> HistoryEntry {
         let offset = isListingStale ? nil : listScrollReporter?.scrollOffset(showingRowCount: entries.count)
-        return HistoryEntry(directory: currentDirectory, scroll: offset.map { HistoryScroll(offsetY: $0, sort: appliedSort) })
+        return HistoryEntry(
+            directory: currentDirectory, scroll: offset.map { HistoryScroll(offsetY: $0, sort: appliedSort) },
+            highlighted: highlightedURL
+        )
     }
 
     /// 移った先を、読み終えたらどこから見せるか(`arrival`)。`restoring` が無ければ先頭から。
@@ -270,8 +276,12 @@ final class SidePanelBrowserState: ObservableObject {
             return URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath)
         }
         // 位置は残す(名前が変わっただけで中身は同じ)。
-        backStack = backStack.map { HistoryEntry(directory: relocated($0.directory), scroll: $0.scroll) }
-        forwardStack = forwardStack.map { HistoryEntry(directory: relocated($0.directory), scroll: $0.scroll) }
+        backStack = backStack.map {
+            HistoryEntry(directory: relocated($0.directory), scroll: $0.scroll, highlighted: relocated($0.highlighted))
+        }
+        forwardStack = forwardStack.map {
+            HistoryEntry(directory: relocated($0.directory), scroll: $0.scroll, highlighted: relocated($0.highlighted))
+        }
         if let highlightedURL, let moved = relocated(highlightedURL), moved != highlightedURL { self.highlightedURL = moved }
         guard let directory = currentDirectory else { return }
         if let moved = relocated(directory), moved != directory {
@@ -409,7 +419,8 @@ final class SidePanelBrowserState: ObservableObject {
     }
 
     /// 戻る。戻り先を離れたときの位置へ戻す。**戻り先が今のフォルダの親なら、今のフォルダを目印にする**(上へと同じ見え方。
-    /// ファイルブラウザの戻ると同じ ―― 以前は何も目印にせず、位置も前の一覧のままだった。2026-11-29)。
+    /// ファイルブラウザの戻ると同じ ―― 以前は何も目印にせず、位置も前の一覧のままだった。2026-11-29)。親でなければ、戻り先で
+    /// 離れたときに示していた行を示し直す(進むと同じ)。
     func goBack() {
         guard let entry = backStack.popLast() else { return }
         let leaving = currentDirectory
@@ -418,19 +429,20 @@ final class SidePanelBrowserState: ObservableObject {
         if let leaving, Self.isSamePlace(Self.parentPlace(of: leaving), entry.directory) {
             highlightedURL = leaving
         } else {
-            highlightedURL = nil
+            highlightedURL = entry.highlighted
         }
         arrive(restoring: entry.scroll, centersHighlight: true)
         reload()
     }
 
-    /// 進む。進み先を離れたときの位置へ戻す(目印は無い)。
+    /// 進む。進み先を離れたときの位置へ戻し、そのとき示していた行を示し直す(2026-11-29、利用者の指示)。その行が戻した位置で
+    /// 見えていれば位置のまま、見えていなければ中央へ寄せる。示していた行が無いなら位置を戻すだけ。
     func goForward() {
         guard let entry = forwardStack.popLast() else { return }
         pushBack(currentHistoryEntry())
         currentDirectory = entry.directory
-        highlightedURL = nil
-        arrive(restoring: entry.scroll, centersHighlight: false)
+        highlightedURL = entry.highlighted
+        arrive(restoring: entry.scroll, centersHighlight: true)
         reload()
     }
 
