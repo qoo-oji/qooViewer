@@ -92,7 +92,8 @@ AppKit のブートストラップ(`NSApplication` + `NSHostingView`)で SwiftUI
     `resizeWindow '{"windowNumber":N,"height":500}'`(窓の大きさ。左上を保つ。離れた後に表示領域が変わってから戻る・進む検証に)。
     `probeAction '{"name":"sidePanelPages.click","value":40}'`(一覧の中の操作を、画面と同じ処理で行う ―― `sidePanelPages.click` /
     `sidePanelPages.scrollTo`(行・位置)、`bookContents.click`(行)、`sidePanelFolder.openFromList`(パス)。一覧が `DebugScrollProbes.registerAction`
-    で名乗る)・`setPageLayout '{"windowNumber":N,"index":100,"state":"excluded"}'`(保存データへ直に書く ―― ビューアの経路はそのページへ移るので、
+    で名乗る。中身は一覧の `@State` の `DebugActionHolder` が持ち、登録先には弱く置くだけ ―― 強く持つと閉じた窓が解放されず、消えるときに外す形は
+    出し直したサイドパネルで消える・現れるの知らせが対で届かず外れたままになった。PR #4 のレビュー)・`setPageLayout '{"windowNumber":N,"index":100,"state":"excluded"}'`(保存データへ直に書く ―― ビューアの経路はそのページへ移るので、
     今のページを動かさずに一覧の中身だけを変えるため。`clear` で消す。記録する本だけ)・`sidePanelFolder` の `action: "reload"`。
     `scrollProbe '{"name":"log"}'` は調べ物で `DebugScrollProbes.log` に書いた行を読む(2026-11-29)。
     `scrollProbe '{"name":"pageListPanel"}'`(一覧の見え方: 位置・見える高さ・中身の高さと、目印が見えきっているか・縦位置。名前は

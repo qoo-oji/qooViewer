@@ -208,6 +208,10 @@ struct SidePanelView: View {
     /// どうかの判定(PanelListScrollTracker。3つの一覧で共有。行間・余白ゼロの詰めた一覧)。
     @State private var folderScrollPosition = ScrollPosition()
     @State private var folderScrollTracker = PanelListScrollTracker()
+    #if DEBUG
+    /// 制御口の操作の中身(DebugScrollProbes.registerAction)。この一覧と一緒に消える。
+    @State private var debugActions = DebugActionHolder()
+    #endif
     /// 寸法を測る前に頼まれた「目印の行を見せる」が、中央寄せ(パネルが出たとき)だったか。
     @State private var folderPendingRevealCentered = false
     @GestureState private var dragOffset: CGFloat = 0
@@ -710,14 +714,21 @@ struct SidePanelView: View {
             folderState.listScrollReporter = folderScrollTracker
             #if DEBUG
             folderScrollTracker.debugScrollTo = { [position = $folderScrollPosition] y in position.wrappedValue.scrollTo(y: y) }
-            // 上段の行から本を開くのと同じ処理(openFromList)。
-            let view = self
-            DebugScrollProbes.registerAction("sidePanelFolder.openFromList") { value in
+            // 上段の行から本を開くのと同じ処理(openFromList)。この一覧自身(`self`)は捕まえない ―― 中身を持つ `debugActions` を
+            // 一覧が持っているので、捕まえると互いに放さなくなる。
+            let open = onOpen
+            // 状態はウインドウ(ContentView)が持つので強く持ってよい(中身は一覧の `debugActions` が持ち、一覧と一緒に消える)。
+            let browser = folderState
+            DebugScrollProbes.registerAction("sidePanelFolder.openFromList", in: debugActions) { value in
                 guard let path = value as? String else { return }
-                view.openFromList(URL(filePath: path))
+                let folderState = browser
+                let url = URL(filePath: path)
+                folderState.noteBookOpenedFromList(url)
+                open(url)
             }
             #endif
         }
+
         .onChange(of: preferences.folderBrowserSort) { _, _ in
             folderState.applySortSettings()
         }
@@ -1151,6 +1162,10 @@ private struct BookContentsSectionView: View {
     /// (PanelListScrollTracker。3つの一覧で共有。行間・余白ゼロの詰めた一覧)。
     @State private var scrollPosition = ScrollPosition()
     @State private var scrollTracker = PanelListScrollTracker()
+    #if DEBUG
+    /// 制御口の操作の中身(DebugScrollProbes.registerAction)。この一覧と一緒に消える。
+    @State private var debugActions = DebugActionHolder()
+    #endif
     /// 一覧の中のクリックでページへ移った直後(この時刻まで)。その間の「今のページの行を見せる」は、見えていれば動かさない。
     @State private var clickRevealUntil: Date?
     /// 寸法を測る前に頼まれた「今のページの行を見せる」の見せ方(次の実測でやり直す)。
@@ -1292,17 +1307,27 @@ private struct BookContentsSectionView: View {
                 stepInFailureMessage = nil
             }
         }
-        .onDisappear { stepInFailureDismissTask?.cancel() }
+        .onDisappear {
+            stepInFailureDismissTask?.cancel()
+
+        }
         // 階層を離れるときに位置を答える(BookContentsBrowserState.listScrollReporter)。本が替わると状態も替わる。
         .task(id: ObjectIdentifier(state)) {
             state.listScrollReporter = scrollTracker
             #if DEBUG
             scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
-            // 行のクリックと同じ処理(画像の行: handleImageClick)。
-            let view = self
-            DebugScrollProbes.registerAction("bookContents.click") { value in
-                guard let index = value as? Int, view.state.entries.indices.contains(index) else { return }
-                view.handleImageClick(view.state.entries[index])
+            // 画像の行のクリックと同じ処理(handleImageClick のページへ飛ぶ場合)。この一覧自身(`self`)は捕まえない(上段と同じ理由)。
+            let jump = onJumpToPage
+            let pages = bookPages
+            let clickUntil = $clickRevealUntil
+            let contents = state
+            DebugScrollProbes.registerAction("bookContents.click", in: debugActions) { value in
+                let state = contents
+                guard let index = value as? Int, state.entries.indices.contains(index) else { return }
+                guard case .jumpToPage(let page) = state.resolveImageClick(on: state.entries[index], bookPages: pages)
+                else { return }
+                clickUntil.wrappedValue = Date().addingTimeInterval(0.5)
+                jump(page)
             }
             #endif
         }
@@ -2066,6 +2091,10 @@ private struct SidePanelPagesSectionView: View {
     )
     /// 一覧の中のクリックでページへ移った直後(この時刻まで)。その間の「今のページを見せる」は、見えていれば動かさない。
     @State private var clickRevealUntil: Date?
+    #if DEBUG
+    /// 制御口の操作の中身(DebugScrollProbes.registerAction)。この一覧と一緒に消える。
+    @State private var debugActions = DebugActionHolder()
+    #endif
     /// 寸法を測る前に頼まれた「今のページを見せる」の見せ方(次の実測でやり直す)。
     @State private var pendingRevealMode: PanelListScrollTracker.RevealMode?
 
@@ -2185,6 +2214,7 @@ private struct SidePanelPagesSectionView: View {
                     #endif
                 }
                 .onChange(of: partnerPageIndex) { _, _ in revealCurrentPageIfNeeded(animated: true) }
+
                 // 一覧の中身だけが変わった(除外・並べ替えの補正)ときは、見えていれば動かさない(手で送っていた一覧を今のページへ
                 // 引き戻さない。2026-11-29 のレビュー)。
                 .onChange(of: pages) { _, _ in revealCurrentPageIfNeeded(animated: true, mode: .centerIfHidden) }
@@ -2210,11 +2240,11 @@ private struct SidePanelPagesSectionView: View {
         let jump = onJumpToPage
         let clickUntil = $clickRevealUntil
         scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
-        DebugScrollProbes.registerAction("sidePanelPages.scrollTo") { [weak scrollTracker] value in
+        DebugScrollProbes.registerAction("sidePanelPages.scrollTo", in: debugActions) { [weak scrollTracker] value in
             guard let y = value as? Double else { return }
             scrollTracker?.debugScroll(toY: CGFloat(y))
         }
-        DebugScrollProbes.registerAction("sidePanelPages.click") { value in
+        DebugScrollProbes.registerAction("sidePanelPages.click", in: debugActions) { value in
             guard let index = value as? Int else { return }
             clickUntil.wrappedValue = Date().addingTimeInterval(0.5)
             jump(index)
@@ -2346,18 +2376,23 @@ private struct SidePanelPagesSectionView: View {
 
     /// `.onScrollGeometryChange`のactionから呼ぶ。控えを更新し、保留中の指示があればtrueを返す
     /// (呼び出し側はその場でスクロールをやり直す)。
-    func update(_ metrics: Metrics, rowCount: Int) -> Bool {
-        // 動いたのが、こちらが頼んだスクロール(`noteScrolled` の行き先へ向かう途中・着いた)でなければ、利用者が動かした。
+    func update(_ metrics: Metrics, rowCount: Int, now: Date = Date()) -> Bool {
+        // 頼んだスクロールの控えは、着いた・時間が過ぎた(行き先ちょうどで止まらなかった ―― SwiftUI の届く上限が控えと違う、アニメーションが
+        // 途中で止まった)ら下ろす。残すと、その間の利用者のスクロールを見逃した(PR #4 のレビュー)。
+        if let deadline = programmaticDeadline, now > deadline { clearProgrammatic() }
+        // 動いたのが、こちらが頼んだスクロール(`noteScrolled` の行き先へ向かう途中・着いた)でなく、一覧の差し替え(行数が変わった)でも
+        // 一覧・中身の大きさの変化(窓やパネルの大きさを変えて位置が収め直された)でもなければ、利用者が動かした(PR #4 のレビュー: 大きさの
+        // 変化まで数えて、本の行を中央に保つのが黙って止まっていた)。
         if let previous = self.metrics, abs(metrics.offsetY - previous.offsetY) > 0.5 {
+            let sameShape = self.rowCount == rowCount
+                && abs(metrics.contentHeight - previous.contentHeight) < 0.5
+                && abs(metrics.visibleRect.height - previous.visibleRect.height) < 0.5
             if let target = programmaticTarget {
                 let from = programmaticFrom ?? previous.offsetY
                 let wasBetween = (min(from, target) - 0.5...max(from, target) + 0.5).contains(metrics.offsetY)
-                if !wasBetween { userScrolled = true }
-                if abs(metrics.offsetY - target) < 0.5 || !wasBetween {
-                    programmaticTarget = nil
-                    programmaticFrom = nil
-                }
-            } else if self.rowCount == rowCount {
+                if !wasBetween, sameShape { userScrolled = true }
+                if abs(metrics.offsetY - target) < 0.5 || !wasBetween { clearProgrammatic() }
+            } else if sameShape {
                 userScrolled = true
             }
         }
@@ -2366,10 +2401,18 @@ private struct SidePanelPagesSectionView: View {
         return hasPendingReveal
     }
 
+    private func clearProgrammatic() {
+        programmaticTarget = nil
+        programmaticFrom = nil
+        programmaticDeadline = nil
+    }
+
     /// こちらが頼んだスクロールの行き先(`noteScrolled`)。着くまでの動きは利用者の操作と見なさない。
     private var programmaticTarget: CGFloat?
     /// 頼んだスクロールを始めた位置(`noteScrolled` は控えの位置を行き先へ進めるので、向かう途中の実測と比べる起点を別に持つ)。
     private var programmaticFrom: CGFloat?
+    /// 頼んだスクロールの控えを下ろす時刻(アニメーションが終わるのに足りる長さ)。
+    private var programmaticDeadline: Date?
     private var userScrolled = false
 
     /// 前に聞いてから、利用者が一覧を動かしたか(聞いたら下ろす)。行数の変わった実測(一覧の差し替え)での動きは数えない。
@@ -2464,12 +2507,13 @@ private struct SidePanelPagesSectionView: View {
     /// 一覧を `y` へ動かすよう頼んだ(`ScrollPosition.scrollTo(y:)`)。実測が届くまでの間に来る次の「見せる」を、動かした先から測る
     /// ため、控えの位置をその場で行き先へ進める(2026-11-29 の実機: 下段で、別の章へ移って中央へ寄せた直後に、見開きの相方の分の
     /// 強調の変化が古い実測(位置 0)から最小限に測り直し、行を一覧の下端へ戻していた)。
-    func noteScrolled(to y: CGFloat) {
+    func noteScrolled(to y: CGFloat, now: Date = Date()) {
         guard var metrics else { return }
         let target = min(max(0, y), max(0, metrics.contentHeight - metrics.visibleRect.height))
         // 続けて頼まれたときは、最初に動き始めた位置から行き先までを「こちらの動き」とする。
         if programmaticTarget == nil { programmaticFrom = metrics.offsetY }
         programmaticTarget = target
+        programmaticDeadline = now.addingTimeInterval(0.8)
         metrics.visibleRect = metrics.visibleRect.offsetBy(dx: 0, dy: target - metrics.offsetY)
         metrics.offsetY = target
         self.metrics = metrics

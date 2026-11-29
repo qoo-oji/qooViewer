@@ -327,8 +327,8 @@ struct ThumbnailGridView: View {
                 registerDebugProbe(columns: newValue)
                 #endif
             }
-            // 矢印キーで表示中のページが動いたら、そのページの行を見える位置へ送る(2026-09-27、監査 32。ViewerView の
-            // キーのモニタが動かす)。見えていれば動かさない。
+            // 矢印キーで表示中のページが動いたら、そのページの行を中央に保つ(2026-09-27、監査 32 ―― ViewerView のキーのモニタが動かす。
+            // 2026-11-29 から、見えていても中央へ。届く所に収めるので、先頭・末尾の近くでは動かない。reveal(index:columns:))。
             .onChange(of: viewModel.currentIndex) { _, index in reveal(index: index, columns: count) }
             // パネルの背景の濃さと重ね色は環境設定「外観」に従う(ユーザー要望)。
             // 既定値では従来の .background(.regularMaterial, in:) と同じ描画になる。

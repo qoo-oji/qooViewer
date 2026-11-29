@@ -164,6 +164,11 @@ struct SidePanelBrowserStateTests {
         fixture.state.handlePanelRevealed(currentBook: book)
         await fixture.settle()
         #expect(fixture.state.highlightPlacement == .centerIfHidden)
+        // 開けなかった(別の本のまま読み込みが終わった)なら、印は下ろす(PR #4 のレビュー)。
+        fixture.state.noteBookOpenedFromList(fixture.inner)
+        fixture.state.handleOpenEnded(currentBook: book)
+        fixture.state.handlePanelRevealed(currentBook: try await FixtureBook.load(fixture.images))
+        #expect(fixture.state.highlightPlacement == .keepCentered)
         // 印は 1 度きり(次の切り替えはビューアからの本の送りなど ―― 中央に保つ)。
         fixture.state.handlePanelRevealed(currentBook: try await FixtureBook.load(fixture.images))
         #expect(fixture.state.highlightPlacement == .keepCentered)
@@ -182,6 +187,27 @@ struct SidePanelBrowserStateTests {
         #expect(!tracker.consumeUserScroll())
         measure(tracker, offsetY: 0, rowCount: 40)      // 一覧の差し替え(行数が変わった)
         #expect(!tracker.consumeUserScroll())
+
+        // 一覧の大きさが変わって位置が収め直された動きは数えない(PR #4 のレビュー)。
+        _ = tracker.update(
+            .init(offsetY: 100, visibleRect: CGRect(x: 0, y: 100, width: 200, height: 120), contentHeight: 800), rowCount: 40
+        )
+        #expect(!tracker.consumeUserScroll())
+
+        // 頼んだスクロールが行き先ちょうどで止まらなくても、時間が過ぎたら控えを下ろし、その後の利用者の動きを数える。
+        let start = Date()
+        measure(tracker, offsetY: 0, rowCount: 100)
+        tracker.noteScrolled(to: 300, now: start)
+        _ = tracker.update(
+            .init(offsetY: 298, visibleRect: CGRect(x: 0, y: 298, width: 200, height: 200), contentHeight: 2000),
+            rowCount: 100, now: start.addingTimeInterval(0.2)
+        )   // 2pt 手前で止まった
+        #expect(!tracker.consumeUserScroll())
+        _ = tracker.update(
+            .init(offsetY: 250, visibleRect: CGRect(x: 0, y: 250, width: 200, height: 200), contentHeight: 2000),
+            rowCount: 100, now: start.addingTimeInterval(1.5)
+        )   // 少し戻した(範囲の中だが、控えはもう下りている)
+        #expect(tracker.consumeUserScroll())
     }
 
     @Test("見開きの 2 行が見える高さに収まらないときは、中央に保たず先の行を上端に")

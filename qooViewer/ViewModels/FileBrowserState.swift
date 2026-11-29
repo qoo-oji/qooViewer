@@ -1637,23 +1637,26 @@ final class FileBrowserState: ObservableObject {
             guard let folder = location.folder, let path = change.relocatedPath(for: folder.path) else { return location }
             return .folder(Self.folderURL(URL(fileURLWithPath: path, isDirectory: true)))
         }
-        // 位置は残す(名前が変わっただけで中身は同じ)。選んでいた項目(パス)も付け替える。
+        // 選んでいた項目(パス)の付け替えは、移った元の祖先を持つパスにだけ当てる(`relocatedPath` は組の数ぶん回るので、多数を選んだ
+        // ままの一括リネーム・移動で「選択の件数 × 組の数」になった。2026-10-05 の効率の監査 A3)。履歴の各件の選択(戻る/進むで選び直す。
+        // 2026-11-29)も同じ絞り込みを通す ―― 通さないと「履歴の件数 × 選択の件数 × 組の数」になる(PR #4 のレビュー)。
+        let displaced = change.relocations.isEmpty ? nil : change.displacedPathSet
+        let relocator = change.relocations.isEmpty ? nil : change.relocator()
+        func relocatedSelection(_ paths: Set<String>) -> Set<String> {
+            guard let displaced, let relocator, !paths.isEmpty else { return paths }
+            return Set(paths.map { path in
+                FileSystemChange.mayAffect(path, displaced: displaced) ? relocator.relocatedPath(for: path) ?? path : path
+            })
+        }
+        // 位置は残す(名前が変わっただけで中身は同じ)。
         func relocatedEntry(_ entry: HistoryEntry) -> HistoryEntry {
-            let selection = change.relocations.isEmpty ? entry.selection
-                : Set(entry.selection.map { change.relocatedPath(for: $0) ?? $0 })
-            return HistoryEntry(location: relocated(entry.location), scroll: entry.scroll, selection: selection)
+            HistoryEntry(location: relocated(entry.location), scroll: entry.scroll, selection: relocatedSelection(entry.selection))
         }
         backStack = backStack.map(relocatedEntry)
         forwardStack = forwardStack.map(relocatedEntry)
-        // 付け替えは、移った元の祖先を持つパスにだけ当てる(`relocatedPath` は組の数ぶん回るので、多数を選んだままの一括リネーム・
-        // 移動で「選択の件数 × 組の数」になった。2026-10-05 の効率の監査 A3)。
-        if !change.relocations.isEmpty {
-            let displaced = change.displacedPathSet
-            let relocator = change.relocator()
-            let relocatedSelection = Set(selection.map { path in
-                FileSystemChange.mayAffect(path, displaced: displaced) ? relocator.relocatedPath(for: path) ?? path : path
-            })
-            if relocatedSelection != selection { selection = relocatedSelection }
+        if displaced != nil {
+            let moved = relocatedSelection(selection)
+            if moved != selection { selection = moved }
         }
         if let request = renameRequest, change.displaces(request.id) { renameRequest = nil }
         cutClipboard.forget(displacedBy: change)

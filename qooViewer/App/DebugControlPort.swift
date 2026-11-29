@@ -903,6 +903,12 @@ enum DebugStateDump {
     }
 }
 
+/// 一覧が持つ、制御口の操作の中身(`DebugScrollProbes.registerAction`)。一覧が消えれば一緒に消える。
+@MainActor
+final class DebugActionHolder {
+    var actions: [String: (Any?) -> Void] = [:]
+}
+
 /// 一覧の見え方を制御口へ答える口(実機の検証で、開いた・切り替えた直後に目印の行がどこに見えるかを測るため。2026-11-29)。
 /// 一覧が名前で 1 つずつ登録し(同じ名前は後から登録したものが勝つ)、`scrollProbe` が呼ぶ。閉包は一覧の部品を弱く持つこと。
 @MainActor
@@ -926,14 +932,23 @@ enum DebugScrollProbes {
     }
 
     /// 一覧の中の操作(行のクリックなど)を、画面と同じ処理で行う口(`probeAction`)。閉包は一覧の部品を弱く持つこと。
-    private static var actions: [String: (Any?) -> Void] = [:]
+    /// 操作の中身は一覧が自分の `DebugActionHolder`(`@State`)に持ち、ここには持ち物を**弱く**置くだけ(閉包は一覧の状態・窓を
+    /// 捕まえるので、ここで強く持つと閉じた窓が解放されなかった ―― PR #4 のレビュー。消えるときに外す形は、出し直したサイドパネルで
+    /// 消える・現れるの知らせが対で届かず、外したまま登録し直されなかった)。
+    private final class WeakHolder {
+        weak var holder: DebugActionHolder?
+        init(_ holder: DebugActionHolder) { self.holder = holder }
+    }
 
-    static func registerAction(_ name: String, _ action: @escaping (Any?) -> Void) {
-        actions[name] = action
+    private static var actions: [String: WeakHolder] = [:]
+
+    static func registerAction(_ name: String, in holder: DebugActionHolder, _ action: @escaping (Any?) -> Void) {
+        holder.actions[name] = action
+        actions[name] = WeakHolder(holder)
     }
 
     static func perform(_ name: String, _ value: Any?) -> Bool {
-        guard let action = actions[name] else { return false }
+        guard let action = actions[name]?.holder?.actions[name] else { return false }
         action(value)
         return true
     }

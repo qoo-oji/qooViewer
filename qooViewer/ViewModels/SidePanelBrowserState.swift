@@ -323,6 +323,10 @@ final class SidePanelBrowserState: ObservableObject {
     /// 名残。その呼び出しは、フォルダブラウザで移動した場所がパネルが隠れるたびに失われて
     /// 常時表示と挙動が食い違うため、やめた(ユーザーの指示)。今は本の切り替わりだけが契機。
     func handlePanelRevealed(currentBook: MangaBook?) {
+        // 上段の行から開いた印は、どの経路を通っても 1 度で下ろす(手前で抜ける経路で残すと、後で同じ本を別の経路で開いたときに上段から
+        // 開いたと見なされ、本の行が中央に保たれなかった。PR #4 のレビュー)。
+        let openedFromListURL = bookOpenedFromList
+        bookOpenedFromList = nil
         guard let currentBook else {
             currentBookRowURL = nil
             // 見送りの印も下ろす(2026-10-04 のレビューの R7-6)。通り抜けで頼んだ本が出る前に本を閉じた(読み込みの失敗・中止で
@@ -349,10 +353,9 @@ final class SidePanelBrowserState: ObservableObject {
         if let skipTarget, MountTable.normalized(skipTarget.path) == MountTable.normalized(currentBook.sourceURL.path) {
             return
         }
-        let openedFromList = bookOpenedFromList.map {
+        let openedFromList = openedFromListURL.map {
             MountTable.normalized($0.path) == MountTable.normalized(currentBook.sourceURL.path)
         } == true
-        bookOpenedFromList = nil
         // 上段の行から開いた本は、押した行なので動かさない(見えていなければ中央へ)。それ以外(ビューアの本の送り・履歴などから)は
         // 本の行を中央に保つ。
         let bookPlacement: HighlightPlacement = openedFromList ? .centerIfHidden : .keepCentered
@@ -407,6 +410,11 @@ final class SidePanelBrowserState: ObservableObject {
     /// 再アンカーが黙って見送られた。開けたときは本の切り替わり(`handlePanelRevealed`)と同じ更新で届くが、表示中の本がもう相手なので
     /// 下ろさない(どちらが先に呼ばれても、見送りは `handlePanelRevealed` が 1 回だけ行う)。
     func handleOpenEnded(currentBook: MangaBook?) {
+        // 上段の行から開こうとした本が出なかった(失敗・中止)なら、その印も下ろす(PR #4 のレビュー)。出たなら handlePanelRevealed が使う。
+        if let fromList = bookOpenedFromList,
+           currentBook.map({ MountTable.normalized($0.sourceURL.path) == MountTable.normalized(fromList.path) }) != true {
+            bookOpenedFromList = nil
+        }
         guard let skipTarget = skipsNextAnchorFor else { return }
         if let currentBook,
            MountTable.normalized(skipTarget.path) == MountTable.normalized(currentBook.sourceURL.path) {
