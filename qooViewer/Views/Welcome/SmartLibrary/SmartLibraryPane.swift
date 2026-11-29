@@ -1544,9 +1544,10 @@ struct SmartLibraryContent: View {
                 pendingRevealPlacement = nil
                 return
             }
+            // 見えていなければ中央へ(2026-11-29、利用者の点検の依頼 ―― 以前は最小限で、選んでいた本が端に来た)。
             if let id = state.selection.cursor.flatMap({ state.selection.contains($0) ? $0 : nil })
                 ?? state.gridItems.first(where: { state.selection.contains($0.id) })?.id {
-                reveal(id)
+                reveal(id, placement: RevealPlacement(restoringY: nil, centered: true))
             }
         }
         // 絞り込み・検索・並べ替え・棚・束ね方を変えたら先頭から(`SmartLibraryViewState.scrollResetSerial`)。

@@ -572,7 +572,10 @@ files and (icons) icon size/width still match; forward and back to a non-parent 
 new navigation entry points push `currentHistoryEntry()`, not a bare location (docs/15「移動の規則」). The side panel's folder browser and
 book contents browser and the smart library grid's group exit follow the same rules (SwiftUI lists: history entries carry the
 `PanelListScrollTracker` offset, the arrival offset is placed once the new list is measured — `takeArrivalOffsetIfMeasured`, `RevealRequest.restoringY`;
-docs/09, docs/14). A new Home list must do the same, and a SwiftUI one must not save before restoring starts (the first
+docs/09, docs/14). **Any list or grid that appears, switches content or is jumped to with a marked item (current page, book row,
+selection) shows it centered if it is not fully visible** (page list panel, side panel modes, smart library, file browser tree,
+Edit Metadata — 2026-11-29); incremental moves (page turns, arrow keys) keep the minimal scroll. New lists follow this; the Debug port's
+`scrollProbe` reads where the marked item ends up. A new Home list must do the same, and a SwiftUI one must not save before restoring starts (the first
 geometry report, offset 0, can arrive before `onAppear`).
 **Finder tags in the Home inspector (2026-11-03; `HomeInspectorTagsSection`, `Services/FileBrowser/FinderTagStore.swift`, `Models/FinderTag.swift`; measurements in docs/14「インスペクタ」)**:
 read with `getxattr`, never by trusting `URL.tagNames` — outside the granted scope it returns one colour from `FinderInfo` or nil **without an error**, and Spotlight

@@ -247,6 +247,9 @@ struct MetadataBookTable: NSViewRepresentable {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         coordinator.apply(self, initial: true)
+        #if DEBUG
+        DebugScrollProbes.register("metadataTable") { [weak table] in DebugScrollProbes.selectedRowGeometry(table) }
+        #endif
         return scroll
     }
 
@@ -513,9 +516,11 @@ struct MetadataBookTable: NSViewRepresentable {
                 // 運ぶのは次の回しで。窓を開いた直後は、表の大きさがまだ決まっていないことがあり、
                 // 行の位置は「見えている範囲」から計るので、その場で運ぶと外れる。
                 let id = request.id
+                // 見えていなければ中央へ(2026-11-29、利用者の点検の依頼 ―― 以前は scrollRowToVisible で、ホームから指した本の行が
+                // 表の一番下に来ていた)。
                 DispatchQueue.main.async { [weak self] in
                     guard let self, let table = self.table, let row = self.index(of: id) else { return }
-                    table.scrollRowToVisible(row)
+                    table.enclosingScrollView?.scrollToCenterVerticallyIfHidden(table.rect(ofRow: row))
                 }
             }
         }

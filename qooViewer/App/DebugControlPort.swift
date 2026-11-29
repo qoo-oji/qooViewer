@@ -20,6 +20,61 @@ import AppKit
 ///   頼みの中の `id` は使わない(`../` を含む id で outbox の外へ書かせない。2026-10-11 のレビュー)。
 ///
 /// テストホストの中では始めない(テストは入口を直に叩く)。
+/// 一覧の見え方を制御口へ答える口(実機の検証で、開いた・切り替えた直後に目印の行がどこに見えるかを測るため。2026-11-29)。
+/// 一覧が名前で 1 つずつ登録し(同じ名前は後から登録したものが勝つ)、`scrollProbe` が呼ぶ。閉包は一覧の部品を弱く持つこと。
+@MainActor
+enum DebugScrollProbes {
+    private static var providers: [String: () -> [String: Any]?] = [:]
+
+    static func register(_ name: String, _ provider: @escaping () -> [String: Any]?) {
+        providers[name] = provider
+    }
+
+    static func read(_ name: String) -> [String: Any]? {
+        providers[name]?()
+    }
+
+    /// 一覧の見え方(上端を 0 として下へ測る): 位置・見える高さ・中身の高さと、目印(上からの top/bottom)が縦に見えきっているか・
+    /// 縦位置(中心が 0 = 上端、1 = 下端)。上下の余白(リストの見出し)は見える範囲から除く。
+    static func geometry(_ scrollView: NSScrollView?, target: (top: CGFloat, bottom: CGFloat)?) -> [String: Any]? {
+        guard let scrollView, let document = scrollView.documentView else { return nil }
+        let clip = scrollView.contentView
+        let insets = clip.contentInsets
+        let height = document.frame.height
+        let bounds = clip.bounds
+        let visibleTop = (document.isFlipped ? bounds.minY : height - bounds.maxY) + insets.top
+        let visibleHeight = bounds.height - insets.top - insets.bottom
+        var result: [String: Any] = [
+            "offsetTop": visibleTop, "visibleHeight": visibleHeight, "documentHeight": height,
+            "alpha": scrollView.alphaValue,
+        ]
+        if let target {
+            result["targetFullyVisible"] = target.top >= visibleTop - 0.5 && target.bottom <= visibleTop + visibleHeight + 0.5
+            result["targetPosition"] = Double(((target.top + target.bottom) / 2 - visibleTop) / max(visibleHeight, 1))
+        }
+        return result
+    }
+
+    /// 表・アウトラインの選んでいる行の見え方(`geometry` に行の番号と行数を足したもの)。
+    static func selectedRowGeometry(_ table: NSTableView?) -> [String: Any]? {
+        guard let table, table.window != nil, let scroll = table.enclosingScrollView else { return nil }
+        let row = table.selectedRow
+        let target = row >= 0 ? topBased(table.rect(ofRow: row), in: scroll) : nil
+        var result = geometry(scroll, target: target) ?? [:]
+        result["selectedRow"] = row
+        result["rowCount"] = table.numberOfRows
+        return result
+    }
+
+    /// 文書の座標の矩形を、上からの (top, bottom) へ。
+    static func topBased(_ rect: NSRect, in scrollView: NSScrollView?) -> (top: CGFloat, bottom: CGFloat)? {
+        guard let document = scrollView?.documentView else { return nil }
+        if document.isFlipped { return (rect.minY, rect.maxY) }
+        let height = document.frame.height
+        return (height - rect.maxY, height - rect.minY)
+    }
+}
+
 @MainActor
 final class DebugControlPort {
     private(set) static var shared: DebugControlPort?
@@ -181,12 +236,13 @@ final class DebugControlPort {
             guard let raw = arguments["action"] as? String, let action = ViewerAction(rawValue: raw) else {
                 throw Failure("unknown viewer action: \(arguments["action"] ?? "nil")")
             }
-            guard let performer = try frontmost().performViewerAction else { throw Failure("no viewer is shown") }
+            // `windowNumber` があればその窓(シークレットの窓の本を動かすため。2026-11-29)。
+            guard let performer = try appState(arguments).performViewerAction else { throw Failure("no viewer is shown") }
             performer(action)
             return [:] as [String: Any]
         case "jumpToPage":
             guard let index = arguments["index"] as? Int else { throw Failure("missing index") }
-            guard let jump = try frontmost().jumpToPageIndex else { throw Failure("no viewer is shown") }
+            guard let jump = try appState(arguments).jumpToPageIndex else { throw Failure("no viewer is shown") }
             jump(index)
             return [:] as [String: Any]
         case "selectHomeMode":
@@ -352,6 +408,21 @@ final class DebugControlPort {
                 "sortKey": browser.sortKey.rawValue, "sortDirection": browser.sortDirection.rawValue,
                 "showsHiddenFiles": browser.showsHiddenFiles, "iconSize": browser.iconSize, "treeWidth": browser.treeWidth,
             ] as [String: Any]
+        case "scrollProbe":
+            // 一覧の見え方(DebugScrollProbes)。出ていなければ nil。
+            guard let name = arguments["name"] as? String else { throw Failure("scrollProbe needs name") }
+            return DebugScrollProbes.read(name) ?? NSNull()
+        case "fileBrowserFocus":
+            // 焦点をツリー / 右の一覧へ(Tab / ⇧Tab と同じ入口。ツリーへ移ると今のフォルダの行を見せる)。
+            guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
+            browser.requestFocus(arguments["pane"] as? String == "tree" ? .tree : .content)
+            return [:] as [String: Any]
+        case "metadataReveal":
+            // 「メタデータの編集」ウインドウに、その本の行を選んで見せるよう頼む(編集メニューの「メタデータの編集…」の頼みと同じ。
+            // 窓が開いていれば token の変化で届く)。
+            guard let bookID = arguments["bookID"] as? String else { throw Failure("metadataReveal needs bookID") }
+            MetadataEditorReveal.shared.request(bookID: bookID)
+            return [:] as [String: Any]
         case "sidePanelFolder", "bookContents", "smartLibraryGrid":
             // サイドパネルの上段(フォルダブラウザ)・下段(本の中身ブラウザ)・スマートライブラリのグリッドの移動と、一覧の寸法
             // (戻る/進む/上へ・束から出たときの位置の検証。2026-11-29)。
@@ -533,6 +604,11 @@ final class DebugControlPort {
                 guard let grouping = SmartGrouping(rawValue: raw) else { throw Failure("unknown grouping: \(raw)") }
                 smart.grouping = grouping
             }
+            if let raw = arguments["viewMode"] as? String {
+                guard let mode = SmartLibraryViewMode(rawValue: raw) else { throw Failure("unknown viewMode: \(raw)") }
+                smart.viewMode = mode
+            }
+            if let id = arguments["click"] as? String { smart.click(id, .plain) }
             if let name = arguments["openGroup"] as? String { smart.openedGroup = name }
             if arguments["exitGroup"] as? Bool == true { smart.openedGroup = nil }
             let tracker = smart.debugGridScrollTracker
@@ -540,12 +616,14 @@ final class DebugControlPort {
             let items = smart.gridItems
             let selected = items.indices.filter { smart.selection.contains(items[$0].id) }
             let columns = max(tracker?.columns ?? 1, 1)
+            let itemIDs = items.map(\.id)
             let groupNames: [String] = items.compactMap { item in
                 if case .group(_, let name, _) = item { return name }
                 return nil
             }
             return [
                 "openedGroup": smart.openedGroup ?? NSNull(), "itemCount": items.count, "groupNames": groupNames,
+                "itemIDs": itemIDs, "viewMode": smart.viewMode.rawValue,
                 "selected": selected, "columns": columns,
                 "geometry": tracker?.debugGeometry(highlightedRows: selected.map { $0 / columns }) ?? NSNull(),
             ] as [String: Any]
