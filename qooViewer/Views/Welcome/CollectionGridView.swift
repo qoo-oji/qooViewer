@@ -67,8 +67,6 @@ struct CollectionGridView: View {
     @State private var marquee = MarqueeSelection()
     /// 検索欄の焦点(メニューバーの「検索」⌘Fで入れる)。
     @FocusState private var isSearchFocused: Bool
-    /// ライブラリの設定のポップオーバー(LibraryPaneControls.isShowingSettingsのコメント)。
-    @State private var isShowingSettings = false
     /// 一覧がキーの行き先か(矢印キー・⌘A・Return を受ける。2026-09-27、ホームの操作の統一)。札を押す・余白を押すと入る。
     @FocusState private var isGridFocused: Bool
     /// 右クリックの相手の枠(HomeContextMenuTargetBorder)。
@@ -112,10 +110,10 @@ struct CollectionGridView: View {
                     size: $state.tileSize,
                     sizeRange: WelcomeLibraryState.tileSizeRange,
                     sizeHelp: "Tile Size",
-                    library: library,
                     allowsEditing: allowsEditing,
                     home: state,
-                    isShowingSettings: $isShowingSettings
+                    // 一覧には歯車が無い(コレクショングループの設定は左ペイン。CollectionSidebar)。
+                    isShowingSettings: .constant(false)
                 )
             }
             .padding(.horizontal, 16)
@@ -188,13 +186,11 @@ struct CollectionGridView: View {
         .onChange(of: state.menuRequest) { _, _ in
             guard let kind = state.takeMenuRequest(where: {
                 switch $0 {
-                case .renameCollection, .deleteCollections, .focusSearch, .showSettings: true
+                case .renameCollection, .deleteCollections, .focusSearch: true
                 default: false
                 }
             }) else { return }
             switch kind {
-            case .showSettings where allowsEditing:
-                isShowingSettings = true
             case .renameCollection(let id) where allowsEditing:
                 renamingCollectionID = id
             case .deleteCollections(let ids) where allowsEditing:

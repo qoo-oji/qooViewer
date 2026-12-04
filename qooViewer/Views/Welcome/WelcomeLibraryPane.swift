@@ -147,10 +147,8 @@ struct LibraryPaneControls: View {
     @Binding var size: CGFloat
     let sizeRange: ClosedRange<CGFloat>
     let sizeHelp: LocalizedStringKey
-    /// 歯車から設定するライブラリ(いま見ているライブラリ)。
-    let library: BookLibrary
-    /// いま中を開いているコレクション。nil(一覧)ならライブラリの設定、開いていれば
-    /// **そのコレクションの設定**が歯車から出る(ユーザー指示 2026-09-09。型コメント参照)。
+    /// いま中を開いているコレクション。開いていれば**そのコレクションの設定**の歯車を出す。nil(一覧)なら歯車は出さない
+    /// (コレクショングループの設定は左ペインのグループのボタンの右。2026-12-05)。
     var collection: BookCollection?
     /// 編集操作を許すか(シークレットウインドウではfalse)。
     let allowsEditing: Bool
@@ -181,28 +179,28 @@ struct LibraryPaneControls: View {
                 onAdd()
             }
             WelcomeEditToggle(isEditing: $isEditing, isDisabled: !allowsEditing)
-            WelcomeSortMenu(option: $sort, fields: sortFields)
+            // 大きさのスライダー → 並べ替えの順(2026-12-05、利用者の指摘。ファイルブラウザ・スマートライブラリの操作列と揃えた ――
+            // それまではここだけ並べ替えが先で、画面を切り替えると 2 つの左右が入れ替わった)。3 つの画面とも、右から
+            // インスペクタ・(その画面だけの 1 つ: ここでは歯車、スマートライブラリでは束ねる)・並べ替え、その左にスライダー。
             // ネイティブのスライダーはつまみが白く、明るい面の上で見えなくなる。輪郭ではなく
             // 溝を敷く(panelControlWellのコメント参照)。
             Slider(value: $size, in: sizeRange)
                 .frame(width: 110)
                 .panelControlWell()
                 .help(sizeHelp)
-            // 設定。一覧ではライブラリ(カバーの見せ方)、コレクションの中ではそのコレクション
-            // (自動登録フォルダ)。**編集モードは条件にしない** ―― 棚の中身を変える操作では
-            // ないので、閲覧しているだけのときにも触れてよい。書き込みではあるので、
-            // シークレットウインドウでだけ塞ぐ。
-            SidePanelNavButton(
-                systemName: "gearshape", isDisabled: !allowsEditing,
-                help: collection == nil ? "Collection Group Settings" : "Collection Settings"
-            ) {
-                isShowingSettings = true
-            }
-            .popover(isPresented: $isShowingSettings, arrowEdge: .bottom) {
-                if let collection {
+            WelcomeSortMenu(option: $sort, fields: sortFields)
+            // コレクションの設定(自動登録フォルダ)。**コレクションの中でだけ出す**(2026-12-05、利用者の指示。それまでは一覧でも
+            // 同じ位置に歯車があり、コレクショングループの設定を出していた ―― そちらは左ペインのグループのボタンの右へ移した。
+            // CollectionSidebar)。**編集モードは条件にしない** ―― 棚の中身を変える操作ではないので、閲覧しているだけのときにも
+            // 触れてよい。書き込みではあるので、シークレットウインドウでだけ塞ぐ。
+            if let collection {
+                SidePanelNavButton(
+                    systemName: "gearshape", isDisabled: !allowsEditing, help: "Collection Settings"
+                ) {
+                    isShowingSettings = true
+                }
+                .popover(isPresented: $isShowingSettings, arrowEdge: .bottom) {
                     CollectionSettingsPopover(collectionID: collection.id)
-                } else {
-                    LibrarySettingsPopover(library: library)
                 }
             }
             // いちばん右はインスペクタ(右ペイン)の出し入れ(どの画面でも操作列の右端)。

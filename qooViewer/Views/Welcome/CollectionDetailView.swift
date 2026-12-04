@@ -331,7 +331,6 @@ struct CollectionDetailView: View {
                 size: $state.coverSize,
                 sizeRange: WelcomeLibraryState.coverSizeRange,
                 sizeHelp: "Cover Size",
-                library: library,
                 collection: collection,
                 allowsEditing: allowsEditing,
                 home: state,

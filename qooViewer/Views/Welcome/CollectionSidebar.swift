@@ -13,7 +13,7 @@ import SwiftUI
 /// ■ グループのボタン
 /// 幅は左ペインいっぱい。押すとそのグループへ移り、**選んでいるグループをもう一度押すとコレクションの一覧へ戻る**
 /// (チップの頃からの決まり。`WelcomeLibraryState.showLibrary`)。右クリックで名前の変更・削除、掴んで並べ替え
-/// (`CollectionGroupReorder`)。いちばん下に、グループを増やす「＋」。作成・改名・削除のシートと確認は、ほかの画面からも
+/// (`CollectionGroupReorder`)。ボタンの右の歯車はそのグループの設定(`LibrarySettingsPopover`)。いちばん下に、グループを増やす「＋」。作成・改名・削除のシートと確認は、ほかの画面からも
 /// (メニューバーの「ホーム」)出せるよう `CollectionGroupDialogs` が持ち、ここは頼むだけ(`WelcomeLibraryState.request`)。
 /// グループが多いときは、この欄だけがペインの高さの 45% までで止まり、中でスクロールする(下の一覧を押し出さない)。
 ///
@@ -46,6 +46,8 @@ struct CollectionSidebar: View {
     @State private var dropTargetLibraryID: UUID?
     /// ファイルを運んでいる間、その下にあるコレクションの行(編集モードのとき)。
     @State private var dropTargetCollectionID: UUID?
+    /// 設定のポップオーバーを出しているグループ(ボタンの右の歯車。メニューバーの「コレクショングループの設定…」からも)。
+    @State private var settingsGroupID: UUID?
     /// 名前を変えるコレクション(行の右クリック)。
     @State private var renamingCollectionID: UUID?
     /// 右クリックの相手の枠。
@@ -61,6 +63,8 @@ struct CollectionSidebar: View {
     private static let listPadding: CGFloat = 6
     private static let groupSpacing: CGFloat = 4
     private static let groupPadding: CGFloat = 8
+    /// グループのボタンと、その右の歯車の間隔。
+    private static let groupGearSpacing: CGFloat = 2
 
     private final class ScrollMetrics {
         var offset: CGFloat = 0
@@ -118,6 +122,14 @@ struct CollectionSidebar: View {
         .onChange(of: renamingCollectionID != nil && renamingCollection == nil) { _, isStale in
             if isStale { renamingCollectionID = nil }
         }
+        // メニューバーの「ホーム」▸「コレクショングループの設定…」(コレクションの一覧を出している間だけ有効な項目。中に居る間の
+        // 「コレクションの設定…」は CollectionDetailView が受ける)。見ているグループの歯車を押したのと同じ。
+        .onChange(of: state.menuRequest) { _, _ in
+            guard state.openedCollectionID == nil,
+                  state.takeMenuRequest(where: { $0 == .showSettings }) != nil
+            else { return }
+            if allowsEditing { settingsGroupID = library.id } else { UserFeedback.beep() }
+        }
     }
 
     private var renamingCollection: BookCollection? {
@@ -139,13 +151,49 @@ struct CollectionSidebar: View {
         ScrollView {
             VStack(spacing: Self.groupSpacing) {
                 ForEach(collectionStore.libraries, id: \.id) { group in
-                    groupButton(for: group)
+                    groupRow(for: group)
                 }
                 newGroupButton
             }
             .padding(Self.groupPadding)
         }
         .scrollIndicators(.automatic)
+    }
+
+    /// グループ 1 行: 選ぶボタンと、その右の設定の歯車。
+    private func groupRow(for group: BookLibrary) -> some View {
+        HStack(spacing: Self.groupGearSpacing) {
+            groupButton(for: group)
+            groupSettingsButton(for: group)
+        }
+    }
+
+    /// そのグループの設定(カバーの見せ方、先頭・末尾に固定するコレクション。`LibrarySettingsPopover`)。2026-12-05 までは
+    /// 中央の操作列の右の歯車で、見ているグループの設定だけを出していた(利用者の指示で、グループのボタンの右へ移した)。
+    /// **編集モードは条件にしない**(閲覧しているだけのときにも触れてよい)。書き込みなので、シークレットウインドウでは淡色。
+    private func groupSettingsButton(for group: BookLibrary) -> some View {
+        Button {
+            settingsGroupID = group.id
+        } label: {
+            Image(systemName: "gearshape")
+                // 地の無いアイコンなので輪郭を掛ける(すりガラス面の決まりごと)。
+                .panelOutlinedContent()
+                .frame(width: Self.rowHeight, height: Self.rowHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!allowsEditing)
+        .help("Collection Group Settings")
+        .accessibilityLabel(Text("Collection Group Settings"))
+        .popover(
+            isPresented: Binding(
+                get: { settingsGroupID == group.id },
+                set: { if !$0, settingsGroupID == group.id { settingsGroupID = nil } }
+            ),
+            arrowEdge: .trailing
+        ) {
+            LibrarySettingsPopover(library: group)
+        }
     }
 
     @ViewBuilder
@@ -222,6 +270,8 @@ struct CollectionSidebar: View {
         .disabled(!allowsEditing)
         .help("New Collection Group")
         .accessibilityLabel(Text("New Collection Group"))
+        // 幅はグループのボタンと揃える(2026-12-05、利用者の指示)。右に歯車 1 つぶん(groupRow の間隔 + 歯車の幅)を空ける。
+        .padding(.trailing, Self.groupGearSpacing + Self.rowHeight)
     }
 
     /// 落としたグループを、落とし先のグループが居た位置へ入れる。番号の振り直しだけを CollectionStore へ渡す。
