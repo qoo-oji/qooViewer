@@ -48,18 +48,14 @@ struct FileBrowserPane: View {
     @Environment(\.panelContentOutlineWidth) private var outlineWidth
 
     @ObservedObject var state: FileBrowserState
-    /// ホームの表示の状態(インスペクタの出し入れのボタン。2026-09-30)。
+    /// ホームの表示の状態(左ペインの最上部のボタン列と共通の幅、操作列の右端のインスペクタの出し入れのボタン)。
+    /// このペインは購読しない(読むのは描くときだけ。ボタンはそれぞれ自分で購読する)。
     let home: WelcomeLibraryState
-    /// 操作列の右端(検索の右)にインスペクタの出し入れのボタンを置くか。帯が無いホーム(ファイルブラウザだけ)のとき ―― 帯が
-    /// あれば帯の右端に置く(利用者の指定)。値で受ける(`home` の変化をこのペインは購読しない)。
-    let showsInspectorToggle: Bool
 
     /// 3つの一覧が共有する「開く」などの口。**ビューを捕まえない**(FileBrowserActionsの型コメント)。
     @State private var actions = FileBrowserActions()
     /// 左の幅をドラッグしている間の幅(離したときに状態へ書く。毎フレーム保存しない)。
     @State private var liveTreeWidth: CGFloat?
-    /// 検索がボタンから欄へ広がっているか(ユーザー要望 2026-09-13)。
-    @State private var isSearchExpanded = false
     /// 右ペインがドロップの受け口として反応しているか(表示中のフォルダへ落とす。段階4b)。
     @State private var isDropTargeted = false
     /// リスト・アイコン表示の全体が受け口になっている(FileBrowserListView.onWholeListDropTargetChange /
@@ -70,20 +66,24 @@ struct FileBrowserPane: View {
     private static let coordinateSpace = "fileBrowser.pane"
 
     var body: some View {
-        let treeWidth = liveTreeWidth ?? state.treeWidth
+        // 左ペインの幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
+        let treeWidth = liveTreeWidth ?? home.leftPaneWidth
         HStack(spacing: 0) {
-            FileBrowserTreeView(
-                state: state, favoriteLocations: favoriteLocations, actions: actions,
-                outlineWidth: outlineWidth, locale: locale,
-                allowsEditingFavorites: !appState.isPrivateWindow,
-                expandsToCurrentFolder: preferences.fileBrowserExpandsTreeToCurrentFolder,
-                childSort: preferences.fileBrowserTreeFollowsListSort ? state.sort : FileBrowserTreeView.nameSort,
-                // シークレットウインドウでは履歴を見せない(AppState.isPrivateWindow)ので、最近の項目も出さない。
-                showsRecents: preferences.fileBrowserShowsRecents && !appState.isPrivateWindow,
-                networkServers: unobservedStores.networkServers,
-                showsNetwork: preferences.fileBrowserShowsNetwork,
-                wheelScrollRows: appearance.homeListWheelScrollRows
-            )
+            // 最上部は 3 つの画面で共通のボタン列(HomeLeftPaneHeader)、その下にツリー。
+            HomeLeftPane(home: home) {
+                FileBrowserTreeView(
+                    state: state, favoriteLocations: favoriteLocations, actions: actions,
+                    outlineWidth: outlineWidth, locale: locale,
+                    allowsEditingFavorites: !appState.isPrivateWindow,
+                    expandsToCurrentFolder: preferences.fileBrowserExpandsTreeToCurrentFolder,
+                    childSort: preferences.fileBrowserTreeFollowsListSort ? state.sort : FileBrowserTreeView.nameSort,
+                    // シークレットウインドウでは履歴を見せない(AppState.isPrivateWindow)ので、最近の項目も出さない。
+                    showsRecents: preferences.fileBrowserShowsRecents && !appState.isPrivateWindow,
+                    networkServers: unobservedStores.networkServers,
+                    showsNetwork: preferences.fileBrowserShowsNetwork,
+                    wheelScrollRows: appearance.homeListWheelScrollRows
+                )
+            }
             .frame(width: treeWidth)
 
             // 左右の境目。標準の Divider はすりガラスの上で薄い(WelcomeSeparator参照)。
@@ -159,10 +159,9 @@ struct FileBrowserPane: View {
             actions.openWindow = nil
             if appState.fileBrowserActions === actions { appState.fileBrowserActions = nil }
         }
-        // メニューバーの「検索」(⌘F。2026-09-15)。ボタンを押したときと同じく、欄に広げてから焦点を入れる。
+        // メニューバーの「検索」(⌘F。2026-09-15)。行の中央の検索欄へ焦点を入れる。
         .onChange(of: state.searchFocusRequest) { _, _ in
-            isSearchExpanded = true
-            DispatchQueue.main.async { isSearchFocused = true }
+            isSearchFocused = true
         }
         .sheet(isPresented: $state.isShowingGoToFolder) {
             FileBrowserGoToFolderSheet(state: state)
@@ -245,8 +244,8 @@ struct FileBrowserPane: View {
                     state.goUp()
                 }
             }
-            // 行の中央は**いまのフォルダの名前**。検索は右端のボタンから広がる(ユーザー要望 2026-09-13)。
-            folderTitle
+            // 行の中央は検索欄(スマートライブラリ・コレクションと同じ。いまのフォルダの名前はタイトルバーに出ている)。
+            search
             HStack(spacing: 6) {
                 // アイコンの大きさ。**アイコン表示のときだけ出し、列の左端(表示切替のボタンの左)に置く**
                 // (ユーザー指示 2026-09-13)。列は右端に揃えてあるので、左へ伸びる形にしておけば出し入れしても
@@ -266,10 +265,8 @@ struct FileBrowserPane: View {
                     FileBrowserViewModeButton(mode: mode, selection: $state.viewMode)
                 }
                 FileBrowserSortMenu(key: $state.sortKey, direction: $state.sortDirection)
-                search
-                if showsInspectorToggle {
-                    HomeInspectorToggleButton(state: home)
-                }
+                // いちばん右はインスペクタ(右ペイン)の出し入れ(2026-12-05 から、どの画面でも操作列の右端。それまでは帯の右端)。
+                HomeInspectorToggleButton(state: home)
             }
         }
         .padding(.horizontal, 12)
@@ -278,49 +275,18 @@ struct FileBrowserPane: View {
         .dimsInInactiveWindow()
     }
 
-    /// いまの場所の名前(コンピュータなら「コンピュータ」、最近の項目なら「最近の項目」)。すりガラス面に直に置く文字なので輪郭を掛ける。
-    private var folderTitle: some View {
-        // 名前の決め方はウインドウのタイトルと共有する(WindowTitle.locationName)。
-        Text(WindowTitle.locationName(
-            state.location, computerTitle: String(localized: "Computer", language: locale),
-            recentsTitle: String(localized: "Recents", language: locale)
-        ))
-            .font(.system(size: 13, weight: .semibold))
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .panelOutlinedContent()
-            .frame(maxWidth: .infinity)
-            .help(state.currentFolder?.path ?? "")
-    }
-
-    /// 検索: ふだんは虫眼鏡のボタン、押すと欄に広がって焦点が入る。**欄が空のまま焦点が外れたら**(Esc・
-    /// 他をクリック・フォルダを移って空になった)ボタンへ戻る。文字が入っている間は欄のまま
-    /// (絞り込み中だと分かるように。ユーザー決定 2026-09-13)。欄は不透明な地を持つので輪郭は掛けない。
-    @ViewBuilder
+    /// 検索欄(現フォルダの絞り込み)。**行の中央にいつも出しておく**(2026-12-05、利用者の指示。スマートライブラリ・コレクションと
+    /// 同じ置き方)。それまで行の中央はいまのフォルダの名前で、検索は右端の虫眼鏡のボタンから広がる欄だった(2026-09-13)が、
+    /// フォルダの名前はタイトルバー(タブを出していればタブ)にも出ていて、同じ情報のために場所を使っていた。名前はタイトルバーに
+    /// 任せる(`WindowTitle`)。欄は不透明な地を持つので輪郭は掛けない。Esc は文字を消して焦点を外す。
     private var search: some View {
-        if isSearchExpanded || !state.filterText.isEmpty {
-            WelcomeSearchField(
-                text: $state.filterText, prompt: "Search This Folder", focus: $isSearchFocused,
-                onEscape: {
-                    state.filterText = ""
-                    isSearchFocused = false
-                    isSearchExpanded = false
-                }
-            )
-                .frame(width: 200)
-                .onChange(of: isSearchFocused) { _, focused in
-                    if !focused, state.filterText.isEmpty { isSearchExpanded = false }
-                }
-                .onChange(of: state.filterText) { _, text in
-                    if text.isEmpty, !isSearchFocused { isSearchExpanded = false }
-                }
-        } else {
-            SidePanelNavButton(systemName: "magnifyingglass", isDisabled: false, help: "Search") {
-                isSearchExpanded = true
-                // 欄が出来てから焦点を入れる(同じ更新の中では TextField がまだ無い)。
-                DispatchQueue.main.async { isSearchFocused = true }
+        WelcomeSearchField(
+            text: $state.filterText, prompt: "Search This Folder", focus: $isSearchFocused,
+            onEscape: {
+                state.filterText = ""
+                isSearchFocused = false
             }
-        }
+        )
     }
 
     // MARK: - 中身
@@ -400,9 +366,9 @@ struct FileBrowserPane: View {
     /// 区切り線の上の、幅を変える掴みどころ(PaneWidthDragHandle。座標はペインの座標空間で読む)。
     private func widthDragHandle(currentWidth: CGFloat) -> some View {
         PaneWidthDragHandle(
-            currentWidth: currentWidth, range: FileBrowserState.treeWidthRange, growth: .trailing,
+            currentWidth: currentWidth, range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing,
             coordinateSpace: Self.coordinateSpace, liveWidth: $liveTreeWidth,
-            onCommit: { [state] width in state.treeWidth = width }
+            onCommit: { [home] width in home.leftPaneWidth = width }
         )
     }
 }

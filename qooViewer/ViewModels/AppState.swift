@@ -256,20 +256,6 @@ final class AppState: ObservableObject {
         refreshLastBookAvailability()
     }
 
-    /// 帯の無いファイルブラウザだけのホームが、次に出たときに `lastOpenedBook` を選んで見せるべきか
-    /// (`WelcomeLibraryState.revealsLastBookInFileBrowser`)。**本を閉じてホームへ戻ったときだけ** true にし、読み込みに
-    /// 失敗してホームが出た場合は対象外(利用者の指示 2026-09-28 ―― 失敗の知らせを見ている画面で、別の本の場所へ勝手に
-    /// 移らない)。`closeBook` が立て、失敗の反映が下ろし、ホームが `takeLastBookForHomeSelection` で 1 回だけ受け取る。
-    private(set) var lastBookAwaitsHomeSelection = false
-
-    /// ホームが出たときに 1 回だけ受け取る(受け取ったら消える)。選ぶ本が無ければ nil。
-    func takeLastBookForHomeSelection() -> LastOpenedBook? {
-        guard lastBookAwaitsHomeSelection else { return nil }
-        lastBookAwaitsHomeSelection = false
-        // StackNest から受け取った本は選ばせない(参照ファイルは本の置き場所ではない。`LastOpenedBook.comesFromStackNest`)。
-        return lastOpenedBook?.comesFromStackNest == true ? nil : lastOpenedBook
-    }
-
     /// 本を開いた直後に表示したいページ。「同じフォルダの画像をすべて開く」
     /// (openAllImagesInCurrentFolder)が、直前まで見ていた画像のページへ着地させるために使う。
     ///
@@ -1817,8 +1803,6 @@ final class AppState: ObservableObject {
                     }
                     self.currentBook = nil
                     self.loadRestorePoint = nil
-                    // 失敗して出たホームでは、直前の本を選びに行かない(lastBookAwaitsHomeSelection のコメント)。
-                    self.lastBookAwaitsHomeSelection = false
                     self.clearSiblingBooks()
                     self.pendingInitialPage = nil
                     self.pendingInitialEdge = nil
@@ -2358,8 +2342,6 @@ final class AppState: ObservableObject {
         loadRestorePoint = nil
         bookSequence = nil
         passedOverBook = nil
-        // 閉じて戻ったホームには、直前の本を選ばせてよい(lastBookAwaitsHomeSelection のコメント)。
-        if currentBook != nil, lastOpenedBook != nil { lastBookAwaitsHomeSelection = true }
         currentBook = nil
         clearSiblingBooks()
         siblingProbeKey = nil

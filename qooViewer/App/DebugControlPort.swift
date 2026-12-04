@@ -348,10 +348,9 @@ final class DebugControlPort {
             }
             if let value = arguments["showsHiddenFiles"] as? Bool { browser.showsHiddenFiles = value }
             if let value = arguments["iconSize"] as? Double { browser.iconSize = CGFloat(value) }
-            if let value = arguments["treeWidth"] as? Double { browser.treeWidth = CGFloat(value) }
             return [
                 "sortKey": browser.sortKey.rawValue, "sortDirection": browser.sortDirection.rawValue,
-                "showsHiddenFiles": browser.showsHiddenFiles, "iconSize": browser.iconSize, "treeWidth": browser.treeWidth,
+                "showsHiddenFiles": browser.showsHiddenFiles, "iconSize": browser.iconSize,
             ] as [String: Any]
         case "probeAction":
             // 一覧の中の操作(DebugScrollProbes.registerAction。`sidePanelPages.click` {value: 行} / `bookContents.click` {value: 行} /

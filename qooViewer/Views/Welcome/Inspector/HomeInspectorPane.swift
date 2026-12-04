@@ -413,7 +413,7 @@ private struct HomeInspectorCollectionView: View {
 
     private var rows: [HomeInspectorInfoRow] {
         var rows: [HomeInspectorInfoRow] = [
-            .init(label: "Library", value: library.displayName(language: locale)),
+            .init(label: "Collection Group", value: library.displayName(language: locale)),
         ]
         if let folder = collection.autoFolderURL {
             rows.append(.init(label: "Auto-Add Folder", value: HomeInspectorFormat.abbreviated(folder.path),

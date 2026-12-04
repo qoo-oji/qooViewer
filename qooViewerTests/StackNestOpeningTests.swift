@@ -441,7 +441,6 @@ struct StackNestOpeningTests {
         // 同じフォルダの本も探さない。
         #expect(state.lastOpenedBook?.comesFromStackNest == true)
         #expect(!state.canReopenLastBook)
-        #expect(state.takeLastBookForHomeSelection() == nil)
         // 前へ・次へのどちらも、それぞれ理由を知らせる(片方が黙って何もしない形を見逃さないよう、1 回ずつ確かめる)。
         let expectedNotice = AppState.noBrowsableLocationNotice(locale: preferences.effectiveLocale)
         state.openSibling(after: fixture.referenceURL)

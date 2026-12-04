@@ -334,6 +334,7 @@ struct CollectionDetailView: View {
                 library: library,
                 collection: collection,
                 allowsEditing: allowsEditing,
+                home: state,
                 isShowingSettings: $isShowingSettings
             )
         }
@@ -693,7 +694,7 @@ struct CollectionDetailView: View {
 
             // 「メタデータの編集」は**編集モードを条件にしない**(ユーザー指摘 2026-09-09)。
             // 棚から本を出し入れする操作ではなく、その1冊の中身を整える操作なので、モードの
-            // 奥に置く理由が無い(帯のリネームと同じ判断。WelcomeTopBar.canEditLibraries参照)。
+            // 奥に置く理由が無い(コレクショングループの名前の変更と同じ判断。CollectionGroupDialogs.allowsEditing参照)。
             // シークレットウインドウでは淡色(保存データへの書き込み。項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23。
             // 以前はシークレットウインドウでは消していた)。
             Divider()

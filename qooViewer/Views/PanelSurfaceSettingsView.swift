@@ -433,7 +433,7 @@ struct PanelSurfaceSettingsView: View {
             SettingsColorRow(
                 "Cover Margin Color",
                 color: appearance.effectiveCollectionCoverMargin,
-                help: "Fills the space around a cover when a library’s Fit to Shape is set to Add Margins.",
+                help: "Fills the space around a cover when a collection group’s Fit to Shape is set to Add Margins.",
                 reset: appearance.collectionCoverMarginColor == nil
                     ? nil
                     : { appearance.collectionCoverMarginColor = nil }
@@ -441,7 +441,7 @@ struct PanelSurfaceSettingsView: View {
                 colorTarget = .collectionCoverMargin
             }
         } header: {
-            Text("Library")
+            Text("Collections")
         }
     }
 

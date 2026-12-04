@@ -113,12 +113,16 @@ struct HomeMenuItems: View {
     /// 「自動リネームの設定…」(2026-09-15)。ウインドウを開く口は App が持つ(値の OpenWindowAction)。
     let openAutoRenameSettings: @MainActor () -> Void
 
-    /// モードの切り替え(帯のボタンと同じ)。切り替える相手が居る機能だけ(出せるモードが 2 つ以上のとき)。
+    /// モードの切り替え(左ペインの最上部のボタンと同じ)。切り替える相手が居る機能だけ(出せるモードが 2 つ以上のとき)。
     private var showsFileBrowserToggle: Bool {
         isFileBrowserFeatureEnabled && (isLibraryFeatureEnabled || isSmartLibraryFeatureEnabled)
     }
     private var showsSmartLibraryToggle: Bool {
         isSmartLibraryFeatureEnabled && (isLibraryFeatureEnabled || isFileBrowserFeatureEnabled)
+    }
+
+    private var showsCollectionsToggle: Bool {
+        isLibraryFeatureEnabled && (isFileBrowserFeatureEnabled || isSmartLibraryFeatureEnabled)
     }
 
     var body: some View {
@@ -129,11 +133,19 @@ struct HomeMenuItems: View {
             ))
             .disabled(!home.isShown)
         }
-        // スマートライブラリ(帯のボタンと同じ。2026-09-21)。
+        // スマートライブラリ(左ペインの最上部のボタンと同じ。2026-09-21)。
         if showsSmartLibraryToggle {
             Toggle("Smart Library", isOn: Binding(
                 get: { [home] in home.isShown && home.mode == .smart },
                 set: { [weak appState] _ in appState?.welcomeLibrary?.selectMode(.smart) }
+            ))
+            .disabled(!home.isShown)
+        }
+        // コレクション(左ペインの最上部のボタンと同じ。2026-12-05 ―― それまではライブラリのチップが入口を兼ねていた)。
+        if showsCollectionsToggle {
+            Toggle("Collections", isOn: Binding(
+                get: { [home] in home.isShown && home.mode == .shelf },
+                set: { [weak appState] _ in appState?.welcomeLibrary?.selectMode(.shelf) }
             ))
             .disabled(!home.isShown)
         }
@@ -155,7 +167,7 @@ struct HomeMenuItems: View {
 
     @ViewBuilder
     private var libraryItems: some View {
-        MenuBarSubmenu("Libraries", isEnabled: home.isShown) {
+        MenuBarSubmenu("Collection Groups", isEnabled: home.isShown) {
             // 外側の閉包でも`appState`を**弱く**捕まえる。Swift 6.4(Xcode 27)は「中で弱く捕まえているのに、外側が暗黙に強く
             // 捕まえている」形を警告する(#ImplicitStrongCapture)。以前は外側を `[appState]`(強い)と明示して黙らせていたが、
             // `ForEach` の中身の閉包はメニューに残るので、それが閉じたウインドウの AppState を掴んでいた(2026-10-25 のリークの
@@ -172,13 +184,13 @@ struct HomeMenuItems: View {
 
         Divider()
 
-        Button("New Library…") { [weak appState] in Self.request(.createLibrary, appState) }
+        Button("New Collection Group…") { [weak appState] in Self.request(.createLibrary, appState) }
             .disabled(!home.canCreateLibrary)
-        Button("Rename Library…") { [weak appState, home] in
+        Button("Rename Collection Group…") { [weak appState, home] in
             if let id = home.libraryID { Self.request(.renameLibrary(id), appState) }
         }
         .disabled(!home.canRenameLibrary)
-        Button("Delete Library…") { [weak appState, home] in
+        Button("Delete Collection Group…") { [weak appState, home] in
             if let id = home.libraryID { Self.request(.deleteLibrary(id), appState) }
         }
         .disabled(!home.canDeleteLibrary(in: directory))
@@ -209,7 +221,7 @@ struct HomeMenuItems: View {
             Self.request(.deleteCollections(home.collectionTargets), appState)
         }
         .disabled(!home.canDeleteCollections)
-        MenuBarSubmenu("Move to Library", isEnabled: home.canDeleteCollections && directory.libraries.count >= 2) {
+        MenuBarSubmenu("Move to Collection Group", isEnabled: home.canDeleteCollections && directory.libraries.count >= 2) {
             ForEach(directory.libraries.filter { $0.id != home.libraryID }) { [weak appState] library in
                 let canMove = home.canMoveCollections(to: library.id, in: directory)
                 let name = library.displayName(language: locale)
@@ -239,7 +251,7 @@ struct HomeMenuItems: View {
             set: { [weak appState] _ in appState?.welcomeLibrary?.isEditing.toggle() }
         ))
         .disabled(!home.canToggleEditing)
-        Button("Library Settings…") { [weak appState] in Self.request(.showSettings, appState) }
+        Button("Collection Group Settings…") { [weak appState] in Self.request(.showSettings, appState) }
             .disabled(!home.canShowLibrarySettings)
         Button("Collection Settings…") { [weak appState] in Self.request(.showSettings, appState) }
             .disabled(!home.canShowCollectionSettings)
@@ -286,8 +298,8 @@ struct HomeMenuItems: View {
         appState?.welcomeLibrary?.request(kind)
     }
 
-    /// 帯のライブラリのチップを押したときと同じ(WelcomeTopBar.chip)。
-    /// 決まりはチップと共通(WelcomeLibraryState.showLibrary。2026-10-04 の監査 H-13 ―― 以前は見ているライブラリで
+    /// 左ペインのコレクショングループのボタンを押したときと同じ(CollectionSidebar.groupButton)。
+    /// 決まりはボタンと共通(WelcomeLibraryState.showLibrary。2026-10-04 の監査 H-13 ―― 以前は見ているライブラリで
     /// `openedCollectionID = nil` だけにし、出てきた棚を選ばなかった)。
     private static func selectLibrary(_ id: UUID, appState: AppState?, home: HomeMenuState) {
         guard let welcome = appState?.welcomeLibrary else { return }

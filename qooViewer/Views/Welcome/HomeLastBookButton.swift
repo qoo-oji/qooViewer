@@ -13,20 +13,22 @@ import SwiftUI
 /// ツールチップは、押せない理由を題名つきで言う。StackNest から受け取った本も淡色(`AppState.LastOpenedBook.comesFromStackNest`。
 /// 開き直すのは StackNest から)。
 ///
-/// ■ 置き場所
-/// - 帯があるホーム(ライブラリかスマートライブラリが ON) → 帯のいちばん左。すぐ右に「履歴から開く」(時計に矢印の記号)が組になって並び
-///   (`WelcomeTopBar.historyDropdownButton`)、その右のボタンとは区切り線で分ける
-/// - 帯が無く、ファイルブラウザも OFF(旧ウェルカム画面) → 画面の左上(`ClassicWelcomeView`)
-/// - 帯が無く、ファイルブラウザだけ → 置き場が無いので、ボタンではなくファイルブラウザがその本を選んで見せる
-///   (`WelcomeLibraryState.revealsLastBookInFileBrowser`)
+/// ■ 置き場所(2026-12-05 にトップバーを無くしてから)
+/// - ファイルブラウザ・スマートライブラリ・コレクションのどれかが ON のホーム → 左ペインの最上部のボタン列のいちばん左
+///   (`HomeLeftPaneHeader`。すぐ右に「履歴から開く」が並ぶ)。ここでは列のほかのボタンと同じ正方形(`squareSide`)
+/// - 3 つとも OFF(旧ウェルカム画面) → 画面の左上(`ClassicWelcomeView`)
+///
+/// 2026-12-05 までは、帯が無いファイルブラウザだけのホームにはボタンの置き場が無く、代わりにファイルブラウザがその本を選んで
+/// 見せていた。左ペインの最上部にボタン列を置いたので、その例外は無くした(利用者の決定)。
 ///
 /// ■ 見た目
-/// 帯の「＋」と同じ、選ばれていないチップの地に左向きの三角(利用者の指定)。記号は `Text` に埋め込んでチップと高さを揃える
-/// (`WelcomeTopBar.newLibraryButton` と同じ理由)。地がほぼ無いので輪郭を掛ける(すりガラス面の決まりごと)。淡色は、
+/// 選ばれていないモードボタンと同じ地に左向きの三角(利用者の指定)。地がほぼ無いので輪郭を掛ける(すりガラス面の決まりごと)。淡色は、
 /// `.disabled` に任せず自分で薄くする(プレーンなボタンの淡色は地には掛からないため、押せない状態が地の色からも読めるように)。
 struct HomeLastBookButton: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.locale) private var locale
+    /// 正方形のボタンにするときの一辺(左ペインの最上部のボタン列)。nil なら文字の行の高さの横長(旧ウェルカム画面)。
+    var squareSide: CGFloat?
 
     /// 確かめ直す契機: アプリが前面に戻った(よそで移した・消した)、ボリュームの付け外し、アプリ自身がファイルを動かした
     /// (`FileSystemChange`。値つきで届き、直前の本に関わるものだけ確かめる)。前の 3 つは nil で届く。
@@ -56,8 +58,7 @@ struct HomeLastBookButton: View {
         } label: {
             Text(Image(systemName: "arrowtriangle.left.fill"))
                 .panelOutlinedContent()
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .modifier(HomeLastBookButtonSizing(squareSide: squareSide))
                 .background(shape.fill(Color.primary.opacity(0.07)))
                 .foregroundStyle(Color.primary)
                 .contentShape(shape)
@@ -91,5 +92,18 @@ struct HomeLastBookButton: View {
         case .failedToOpen: String(localized: "“%@” couldn’t be opened", language: locale)
         }
         return String(format: format, last.title)
+    }
+}
+
+/// 「直前の本へ戻る」のラベルの大きさ(`HomeLastBookButton.squareSide`)。
+private struct HomeLastBookButtonSizing: ViewModifier {
+    let squareSide: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let squareSide {
+            content.frame(width: squareSide, height: squareSide)
+        } else {
+            content.padding(.horizontal, 8).padding(.vertical, 4)
+        }
     }
 }

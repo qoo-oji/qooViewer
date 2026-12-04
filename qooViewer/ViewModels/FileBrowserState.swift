@@ -36,7 +36,6 @@ final class FileBrowserState: ObservableObject {
         static let viewMode = "qooViewer.fileBrowser.viewMode"
         static let hiddenListColumns = "qooViewer.fileBrowser.hiddenListColumns"
         static let iconSize = "qooViewer.fileBrowser.iconSize"
-        static let treeWidth = "qooViewer.fileBrowser.treeWidth"
         static let lastFolderPath = "qooViewer.fileBrowser.lastFolderPath"
         static let bulkRename = "qooViewer.fileBrowser.bulkRename"
         static let showsHiddenFiles = "qooViewer.fileBrowser.showsHiddenFiles"
@@ -51,8 +50,6 @@ final class FileBrowserState: ObservableObject {
     /// (CollectionCoverStore.maxPixelSize)、アイコン表示のためだけに大きい段を足すことはしない(ユーザーの判断)。
     static let iconSizeRange: ClosedRange<CGFloat> = 48...450
     static let defaultIconSize: CGFloat = 96
-    static let treeWidthRange: ClosedRange<CGFloat> = 160...480
-    static let defaultTreeWidth: CGFloat = 220
     /// 戻る/進むの履歴の上限。古いものから捨てる。
     static let historyDepth = 100
 
@@ -312,13 +309,6 @@ final class FileBrowserState: ObservableObject {
         didSet {
             guard iconSize != oldValue else { return }
             defaults.set(Double(iconSize), forKey: Keys.iconSize)
-        }
-    }
-
-    @Published var treeWidth: CGFloat {
-        didSet {
-            guard treeWidth != oldValue else { return }
-            defaults.set(Double(treeWidth), forKey: Keys.treeWidth)
         }
     }
 
@@ -793,8 +783,6 @@ final class FileBrowserState: ObservableObject {
             ?? Self.defaultHiddenListColumns
         iconSize = (defaults.object(forKey: Keys.iconSize) as? Double)
             .map { Self.clamp(CGFloat($0), to: Self.iconSizeRange) } ?? Self.defaultIconSize
-        treeWidth = (defaults.object(forKey: Keys.treeWidth) as? Double)
-            .map { Self.clamp(CGFloat($0), to: Self.treeWidthRange) } ?? Self.defaultTreeWidth
         watcher = FolderChangeWatcher(onEvents: { [weak self] events in
             // FSEvents 自身のキューから呼ばれる(FolderChangeWatcher.init のコメント)。
             Task { @MainActor [weak self] in self?.handleChangedPaths(events) }
@@ -867,18 +855,6 @@ final class FileBrowserState: ObservableObject {
         }
         hasStarted = true
         go(to: destination)
-    }
-
-    /// 入っているフォルダで**この項目を選んで**見せる(フォルダの本でも中へは入らない)。ホームへ戻ったときに直前に開いていた本を
-    /// 選ぶため(`WelcomeLibraryState.revealsLastBookInFileBrowser`、2026-09-28)。`show(_:isDirectory:)` と同じく、出ていなければ
-    /// 次に出たときに。見える位置へのスクロールは `reveal` が頼む(`scrollRequest`)。
-    func show(selecting url: URL) {
-        guard isVisible else {
-            pendingDestination = .item(url)
-            return
-        }
-        hasStarted = true
-        go(to: .item(url))
     }
 
     /// 予約・「ファイルブラウザで開く」の行き先。

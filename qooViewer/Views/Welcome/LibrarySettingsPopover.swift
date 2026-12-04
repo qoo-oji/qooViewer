@@ -41,7 +41,7 @@ struct LibrarySettingsPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Library Settings")
+                Text("Collection Group Settings")
                     .font(.headline)
                 Text(library.displayName(language: locale))
                     .font(.subheadline)

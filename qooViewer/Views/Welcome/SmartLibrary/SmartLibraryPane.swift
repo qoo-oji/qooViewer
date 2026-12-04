@@ -28,15 +28,18 @@ struct SmartLibraryPane: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var preferences: AppPreferences
     @State private var liveSidebarWidth: CGFloat?
-    @State private var dragStartWidth: CGFloat = 0
 
     private static let coordinateSpace = "smartLibraryPane"
 
     var body: some View {
-        let width = liveSidebarWidth ?? state.sidebarWidth
+        // 左ペインの幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
+        let width = liveSidebarWidth ?? home.leftPaneWidth
         HStack(spacing: 0) {
-            SmartLibrarySidebar(state: state, allowsEditing: allowsEditing)
-                .frame(width: width)
+            // 最上部は 3 つの画面で共通のボタン列(HomeLeftPaneHeader)。
+            HomeLeftPane(home: home) {
+                SmartLibrarySidebar(state: state, allowsEditing: allowsEditing)
+            }
+            .frame(width: width)
             WelcomeSeparator(axis: .vertical)
                 .overlay { widthDragHandle(currentWidth: width) }
             SmartLibraryContent(home: home, state: state, allowsEditing: allowsEditing)
@@ -70,27 +73,13 @@ struct SmartLibraryPane: View {
         .onChange(of: preferences.smartLibraryUsesFirstAuthorOnly) { _, value in state.usesFirstAuthorOnly = value }
     }
 
-    /// 区切り線の上の、幅を変える掴みどころ(FileBrowserPane.widthDragHandle と同じ作り。座標はペインの座標空間で読む)。
+    /// 区切り線の上の、幅を変える掴みどころ(PaneWidthDragHandle。座標はペインの座標空間で読む)。
     private func widthDragHandle(currentWidth: CGFloat) -> some View {
-        Color.clear
-            .frame(width: 8)
-            .contentShape(Rectangle())
-            // 左右矢印のカーソルは hoverCursor で(2026-09-27、監査 38。以前は onHover で直に push / pop していて、掴んだまま
-            // ペインが消えると pop されずにカーソルが残りえた ―― HoverCursor.swift の決まり)。
-            .hoverCursor(.resizeLeftRight)
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.coordinateSpace))
-                    .onChanged { value in
-                        if liveSidebarWidth == nil { dragStartWidth = currentWidth }
-                        let range = SmartLibraryViewState.sidebarWidthRange
-                        let proposed = dragStartWidth + value.location.x - value.startLocation.x
-                        liveSidebarWidth = min(range.upperBound, max(range.lowerBound, proposed))
-                    }
-                    .onEnded { _ in
-                        if let liveSidebarWidth { state.sidebarWidth = liveSidebarWidth }
-                        liveSidebarWidth = nil
-                    }
-            )
+        PaneWidthDragHandle(
+            currentWidth: currentWidth, range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing,
+            coordinateSpace: Self.coordinateSpace, liveWidth: $liveSidebarWidth,
+            onCommit: { [home] width in home.leftPaneWidth = width }
+        )
     }
 }
 
@@ -1239,6 +1228,8 @@ struct SmartLibraryContent: View {
                                     isSelected: state.viewMode == .list) { state.viewMode = .list }
                 sortMenu
                 groupingMenu
+                // いちばん右はインスペクタ(右ペイン)の出し入れ(2026-12-05 から、どの画面でも操作列の右端)。
+                HomeInspectorToggleButton(state: home)
             }
         }
     }

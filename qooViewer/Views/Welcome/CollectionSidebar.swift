@@ -1,0 +1,584 @@
+import AppKit
+import SwiftUI
+
+/// コレクションの画面の左ペインの中身(2026-12-05、利用者の指示)。上にコレクショングループ(コード上は `BookLibrary`。
+/// 2026-12-05 までの UI 名は「ライブラリ」)のボタンを縦に並べ、区切り線を挟んで、選んでいるグループのコレクションを
+/// 名前だけの行で並べる。
+///
+/// ■ 何のためか
+/// それまでコレクションの画面には左ペインが無く、別のコレクションへ移るには一度コレクションの一覧へ戻る必要があった。
+/// 左に一覧を出しておけば、コレクションの中に居るまま隣のコレクションへ移れる。グループのボタンは、画面いちばん上の帯
+/// (トップバー。同じ日に廃止)に横に並んでいたチップが移ってきたもの。
+///
+/// ■ グループのボタン
+/// 幅は左ペインいっぱい。押すとそのグループへ移り、**選んでいるグループをもう一度押すとコレクションの一覧へ戻る**
+/// (チップの頃からの決まり。`WelcomeLibraryState.showLibrary`)。右クリックで名前の変更・削除、掴んで並べ替え
+/// (`CollectionGroupReorder`)。いちばん下に、グループを増やす「＋」。作成・改名・削除のシートと確認は、ほかの画面からも
+/// (メニューバーの「ホーム」)出せるよう `CollectionGroupDialogs` が持ち、ここは頼むだけ(`WelcomeLibraryState.request`)。
+/// グループが多いときは、この欄だけがペインの高さの 45% までで止まり、中でスクロールする(下の一覧を押し出さない)。
+///
+/// ■ コレクションの一覧
+/// 文字だけ、1 コレクション = 1 行(利用者の指定。表紙は出さない)。並びは中央の一覧と同じ(`collectionSort`)で、
+/// 検索では絞らない(中に入ると検索欄は本の検索になる)。行を押すとそのコレクションの中へ移る ―― 移動のための一覧なので、
+/// 中央のグリッド(クリックで選ぶ・ダブルクリックで開く)と違い 1 回で開く。中を開いているコレクションの行は選択の地で示し、
+/// 見えていなければ中央へ寄せる(一覧の決まり: 印の付いた行は、全部見えていなければ中央に。自分の行を押したときは動かさない)。
+/// 編集モードの間は、行の上に落とした本をそのコレクションへ足す(中央の札と同じ)。
+///
+/// ■ 輪郭(すりガラス面の決まりごと)
+/// 選ばれていないボタン・行は地がほぼ無いので `.panelOutlinedContent()`、選択中は不透明な地なので `.panelOutlinedAccent(in:)`。
+struct CollectionSidebar: View {
+    @EnvironmentObject private var collectionStore: CollectionStore
+    @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
+    @EnvironmentObject private var preferences: AppPreferences
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.locale) private var locale
+    /// 選択中のボタン・行の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
+    @Environment(\.appearsActive) private var appearsActive
+    @ObservedObject var state: WelcomeLibraryState
+    /// いま見ているグループ(未選択・消えたときは先頭へ読み替えた後の値)。
+    let library: BookLibrary
+    /// 編集操作を許すか(シークレットウインドウでは false)。
+    let allowsEditing: Bool
+
+    /// いまドラッグしているグループ。落とし先の印を、掴んだボタン自身には出さないために持つ。
+    @State private var draggingLibraryID: UUID?
+    /// ドラッグが乗っているグループ。
+    @State private var dropTargetLibraryID: UUID?
+    /// ファイルを運んでいる間、その下にあるコレクションの行(編集モードのとき)。
+    @State private var dropTargetCollectionID: UUID?
+    /// 名前を変えるコレクション(行の右クリック)。
+    @State private var renamingCollectionID: UUID?
+    /// 右クリックの相手の枠。
+    @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
+    /// 一覧のスクロール位置(印の付いた行を見える位置へ寄せる)。
+    @State private var scrollPosition = ScrollPosition()
+    /// 一覧の実測(位置と見えている高さ)。**購読しない入れ物** ―― スクロールのたびに body を回さない。
+    @State private var scrollMetrics = ScrollMetrics()
+    /// 自分の行を押して開いた直後か(そのときは一覧を動かさない)。
+    @State private var openedFromList = false
+
+    private static let rowHeight: CGFloat = 26
+    private static let listPadding: CGFloat = 6
+    private static let groupSpacing: CGFloat = 4
+    private static let groupPadding: CGFloat = 8
+
+    private final class ScrollMetrics {
+        var offset: CGFloat = 0
+        var viewport: CGFloat = 0
+    }
+
+    private struct ScrollReading: Equatable {
+        var offset: CGFloat
+        var viewport: CGFloat
+    }
+
+    /// このグループのコレクション(中央の一覧と同じ並び。検索では絞らない)。
+    private var collections: [BookCollection] {
+        collectionStore.collections(in: library, sort: state.collectionSort, matching: nil)
+    }
+
+    /// 中を開いているコレクション(このグループにあるものだけ)。
+    private var openedCollectionID: UUID? {
+        guard let id = state.openedCollectionID,
+              collectionStore.collection(withID: id)?.library?.id == library.id
+        else { return nil }
+        return id
+    }
+
+    var body: some View {
+        let collections = collections
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
+                groups
+                    .frame(maxHeight: min(groupsContentHeight, max(120, proxy.size.height * 0.45)))
+                    .dimsInInactiveWindow(unless: dropTargetLibraryID != nil)
+                WelcomeSeparator(axis: .horizontal)
+                collectionList(collections)
+                    .dimsInInactiveWindow(unless: dropTargetCollectionID != nil)
+            }
+        }
+        // 名前を変えるシートは、相手を引ける間だけ出す(CollectionGridView と同じ。監査 H-3)。
+        .sheet(
+            isPresented: Binding(
+                get: { renamingCollection != nil },
+                set: { if !$0 { renamingCollectionID = nil } }
+            )
+        ) {
+            if let collection = renamingCollection {
+                CollectionNameSheet(
+                    kind: .renameCollection,
+                    initialName: collection.name,
+                    isDuplicate: { name in
+                        collectionStore.hasCollectionNamed(name, in: library, excluding: collection)
+                    },
+                    onCommit: { name, _ in collectionStore.rename(collection, to: name) }
+                )
+            }
+        }
+        .onChange(of: renamingCollectionID != nil && renamingCollection == nil) { _, isStale in
+            if isStale { renamingCollectionID = nil }
+        }
+    }
+
+    private var renamingCollection: BookCollection? {
+        guard let collection = renamingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
+              collection.library?.id == library.id
+        else { return nil }
+        return collection
+    }
+
+    // MARK: - コレクショングループ
+
+    /// グループの欄の中身の高さ(ボタン + 「＋」)。上限より低ければこの高さ、超えたら欄の中でスクロール。
+    private var groupsContentHeight: CGFloat {
+        let count = CGFloat(collectionStore.libraries.count + 1)
+        return count * Self.rowHeight + (count - 1) * Self.groupSpacing + Self.groupPadding * 2
+    }
+
+    private var groups: some View {
+        ScrollView {
+            VStack(spacing: Self.groupSpacing) {
+                ForEach(collectionStore.libraries, id: \.id) { group in
+                    groupButton(for: group)
+                }
+                newGroupButton
+            }
+            .padding(Self.groupPadding)
+        }
+        .scrollIndicators(.automatic)
+    }
+
+    @ViewBuilder
+    private func groupButton(for group: BookLibrary) -> some View {
+        let isSelected = group.id == library.id
+        let name = group.displayName(language: locale)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        Button {
+            // 選んでいるグループをもう一度押したら、そのグループのコレクションの一覧へ戻る(型コメント)。
+            state.showLibrary(group.id, currentLibraryID: library.id)
+        } label: {
+            Text(verbatim: name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // 選択中は不透明な地があるので輪郭は掛けない(SidePanelModeSwitcher と同じ判断)。
+                .panelOutlinedContent(isEnabled: !isSelected)
+                .padding(.horizontal, 10)
+                .frame(height: Self.rowHeight)
+                .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.primary.opacity(0.07)))
+                .panelOutlinedAccent(in: shape, isEnabled: isSelected)
+                .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        // 収まらない名前は中略して出し、全体はツールチップで読める。
+        .help(name)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .opacity(draggingLibraryID == group.id ? 0.35 : 1)
+        // 落とし先の印。ボタンを丸ごと縁取る(ドラッグ中は指の下にドラッグの絵が乗るので、挿入線だと隠れる。実測)。
+        // 掴んだボタン自身には出さない(そこへ落としても何も起きないため)。
+        .overlay {
+            if dropTargetLibraryID == group.id, draggingLibraryID != group.id {
+                shape.strokeBorder(Color.accentColor, lineWidth: 2)
+                    // 面をアクセント色で塗られると縁が地に溶けるので輪郭を掛ける(すりガラス面の決まりごと)。
+                    .panelOutlinedAccent(in: shape)
+            }
+        }
+        .modifier(
+            CollectionGroupReorder(
+                isEnabled: allowsEditing,
+                group: group,
+                title: name,
+                draggingID: $draggingLibraryID,
+                dropTargetID: $dropTargetLibraryID,
+                onDrop: { droppedID in move(groupWithID: droppedID, onto: group) }
+            )
+        )
+        // 右クリックはいつでも付け、書き込む項目は**消さずに淡色**にする(2026-10-04 の監査 X-4・決定 8)。
+        .contextMenu {
+            Button("Rename…") { state.request(.renameLibrary(group.id)) }
+                .disabled(!allowsEditing)
+            // 最後の 1 つは消させない ―― グループが無くなるとコレクションを置く先が無くなる(CollectionStore.delete(_ library:))。
+            Button("Delete…", role: .destructive) { state.request(.deleteLibrary(group.id)) }
+                .disabled(!allowsEditing || collectionStore.libraries.count <= 1)
+        }
+    }
+
+    /// グループを増やす「＋」。グループのボタンのすぐ下に、同じ幅・同じ地で置く。
+    private var newGroupButton: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return Button {
+            state.request(.createLibrary)
+        } label: {
+            Image(systemName: "plus")
+                .panelOutlinedContent()
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.rowHeight)
+                .background(shape.fill(Color.primary.opacity(0.07)))
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(!allowsEditing)
+        .help("New Collection Group")
+        .accessibilityLabel(Text("New Collection Group"))
+    }
+
+    /// 落としたグループを、落とし先のグループが居た位置へ入れる。番号の振り直しだけを CollectionStore へ渡す。
+    private func move(groupWithID draggedID: UUID, onto target: BookLibrary) -> Bool {
+        guard draggedID != target.id else { return false }
+        var ids = collectionStore.libraries.map(\.id)
+        guard let from = ids.firstIndex(of: draggedID),
+              let to = ids.firstIndex(of: target.id)
+        else { return false }
+        ids.remove(at: from)
+        ids.insert(draggedID, at: to)
+        collectionStore.reorderLibraries(ids)
+        return true
+    }
+
+    // MARK: - コレクションの一覧
+
+    private func collectionList(_ collections: [BookCollection]) -> some View {
+        let ids = collections.map(\.id)
+        return ScrollView {
+            // 文字だけの行なので Lazy にしない(行の位置を数えられる。LazyVStack では scrollTo の位置がずれる)。
+            VStack(spacing: 0) {
+                ForEach(collections, id: \.id) { collection in
+                    row(for: collection)
+                }
+            }
+            .padding(.vertical, Self.listPadding)
+        }
+        .scrollPosition($scrollPosition)
+        .onScrollGeometryChange(for: ScrollReading.self) { geometry in
+            ScrollReading(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height)
+        } action: { old, new in
+            scrollMetrics.offset = new.offset
+            scrollMetrics.viewport = new.viewport
+            // 最初に高さが測れた時点で、開いているコレクションの行を見える位置へ(本を開いて戻った・ほかの画面から戻った)。
+            if old.viewport <= 0, new.viewport > 0 { revealOpened(in: ids) }
+        }
+        // 開いているコレクションが替わった(中央の一覧から開いた・グループを移った)・並びが変わったら寄せ直す。
+        .onChange(of: openedCollectionID) { _, _ in
+            if openedFromList {
+                openedFromList = false
+            } else {
+                revealOpened(in: ids)
+            }
+        }
+        .onChange(of: ids) { _, newIDs in revealOpened(in: newIDs) }
+    }
+
+    /// 開いているコレクションの行が全部見えていなければ、中央へ寄せる。
+    private func revealOpened(in ids: [UUID]) {
+        guard let opened = openedCollectionID, let index = ids.firstIndex(of: opened), scrollMetrics.viewport > 0
+        else { return }
+        let top = Self.listPadding + CGFloat(index) * Self.rowHeight
+        let visible = scrollMetrics.offset...(scrollMetrics.offset + scrollMetrics.viewport)
+        guard top < visible.lowerBound || top + Self.rowHeight > visible.upperBound else { return }
+        let contentHeight = Self.listPadding * 2 + CGFloat(ids.count) * Self.rowHeight
+        let centered = top + Self.rowHeight / 2 - scrollMetrics.viewport / 2
+        scrollPosition.scrollTo(y: min(max(0, centered), max(0, contentHeight - scrollMetrics.viewport)))
+    }
+
+    @ViewBuilder
+    private func row(for collection: BookCollection) -> some View {
+        let isOpened = collection.id == openedCollectionID
+        let isTarget = dropTargetCollectionID == collection.id
+            || contextHighlight.highlightedRowID == collection.id.uuidString
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        Button {
+            open(collection)
+        } label: {
+            HStack(spacing: 6) {
+                Text(verbatim: collection.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: "\(collectionStore.itemCount(in: collection))")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(isOpened ? AnyShapeStyle(SelectionEmphasis.foreground(isActive: appearsActive)) : AnyShapeStyle(.secondary))
+            }
+            .panelOutlinedContent(isEnabled: !isOpened)
+            .padding(.horizontal, 8)
+            .frame(height: Self.rowHeight)
+            .background(shape.fill(isOpened ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
+            .panelOutlinedAccent(in: shape, isEnabled: isOpened)
+            .foregroundStyle(isOpened ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        // 途中で切れる名前は、重ねると全文が読める(CLAUDE.md「切れうる名前はホバーで全文」)。
+        .help(collection.name)
+        .accessibilityLabel(Text(verbatim: collection.name))
+        .accessibilityAddTraits(isOpened ? .isSelected : [])
+        // 右クリックの相手・ファイルを落とす先の枠(どちらも「これが相手」の印。落とし先の強調はアクセント色のまま)。
+        .overlay {
+            if isTarget {
+                shape.strokeBorder(Color.accentColor, lineWidth: 2)
+                    .panelOutlinedAccent(in: shape)
+                    .padding(.horizontal, 6)
+            }
+        }
+        .contextMenuHover(id: collection.id.uuidString, in: contextHighlight)
+        // 編集モードでは、行の上に落とした本をそのコレクションへ足す(中央の札と同じ。CollectionGridView.tile)。
+        .modifier(CollectionTileDropTarget(
+            isEnabled: allowsEditing && state.isEditing,
+            isTargeted: Binding(
+                get: { dropTargetCollectionID == collection.id },
+                set: { targeted in
+                    if targeted {
+                        dropTargetCollectionID = collection.id
+                    } else if dropTargetCollectionID == collection.id {
+                        dropTargetCollectionID = nil
+                    }
+                }
+            ),
+            refusesDrop: { [weak appState] in
+                appState.map { HomeBookDragTracker.isDragging(from: $0) } ?? false
+            },
+            receive: { [weak appState, collectionStore, coverExtractor, preferences] urls in
+                WelcomeDropHandling.addDropped(
+                    urls, toCollection: collection.id, collectionStore: collectionStore,
+                    coverExtractor: coverExtractor, preferences: preferences,
+                    notify: { appState?.postViewerNotice($0) }, waitHost: appState
+                )
+            }
+        ))
+        // 書き込む項目は消さずに淡色(シークレットウインドウ)。削除は中央の一覧の編集モードから(取り消しの積み場所と
+        // 「表示中 ∩ 選択」の決まりをそちらが持つ)。
+        .contextMenu {
+            Button("Open") { open(collection) }
+            Divider()
+            Button("Add Books…") {
+                state.addingBooks = .init(
+                    collectionID: collection.id, name: collection.name, libraryID: library.id
+                )
+            }
+            .disabled(!allowsEditing)
+            Divider()
+            Button("Rename…") { renamingCollectionID = collection.id }
+                .disabled(!allowsEditing)
+        }
+    }
+
+    /// 行を押した: そのコレクションの中へ。開いているコレクションの行なら何もしない。
+    /// 検索は捨てる(前のコレクション・一覧向けの絞り込みを、移った先へ持ち越さない)。
+    private func open(_ collection: BookCollection) {
+        guard collection.id != openedCollectionID else { return }
+        openedFromList = true
+        state.openCollection(collection.id, keepingSearch: false)
+    }
+}
+
+/// コレクショングループの作成・名前の変更のシートと、削除の確認(2026-12-05。トップバーが持っていたものを移した)。
+///
+/// **`WelcomeView` の背景に 1 つ置く**(大きさの無いビュー)。左ペイン(`CollectionSidebar`)に持たせないのは、メニューバーの
+/// 「ホーム」▸「新しいコレクショングループ…」などが、ファイルブラウザ・スマートライブラリを出している間にも届くから ――
+/// 左ペインはコレクションの画面にしか無いので、そこに置くとメニューを押しても黙って何も起きない。左ペインのボタン・右クリックも
+/// メニューと同じ口(`WelcomeLibraryState.request`)で頼む。`WelcomeView` 自身に付けないのは、同じビューに `.sheet` を
+/// 2 つ付けると後から付けたほうだけが効くため(あちらにはコレクションの名前を訊くシートが付いている)。
+struct CollectionGroupDialogs: View {
+    @EnvironmentObject private var collectionStore: CollectionStore
+    /// 削除を取り消せるようにする積み場所(DataUndoStack。2026-09-27、監査 34)。
+    @Environment(\.dataUndoStack) private var dataUndo
+    @Environment(\.locale) private var locale
+    @ObservedObject var state: WelcomeLibraryState
+    /// 編集操作を許すか(シークレットウインドウでは false)。編集モードは条件にしない(グループの操作は、クリックの意味も
+    /// まとめての選択も要らない。2026-09-09 のユーザー指摘)。
+    let allowsEditing: Bool
+
+    /// 出しているシート。**2 つの `.sheet` を同じビューに付けない**ため、作成と名前の変更を 1 つの状態にまとめている。
+    @State private var sheet: Sheet?
+    @State private var deletingID: UUID?
+
+    private enum Sheet {
+        case create
+        case rename(UUID)
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            // 名前を変えるシートは、相手のグループを引ける間だけ出す(監査 H-3)。引けなくなったら種類も捨てる。
+            .sheet(
+                isPresented: Binding(
+                    get: { isSheetResolvable },
+                    set: { if !$0 { sheet = nil } }
+                )
+            ) {
+                sheetContent
+            }
+            .onChange(of: sheet != nil && !isSheetResolvable) { _, isStale in
+                if isStale { sheet = nil }
+            }
+            // コレクションの機能を OFF にしたら、出したシートと削除の確認も下ろす(2026-10-04 の監査 X-3)。
+            .onChange(of: state.isLibraryFeatureEnabled) { _, isEnabled in
+                guard !isEnabled else { return }
+                sheet = nil
+                deletingID = nil
+            }
+            .alert(
+                "Delete the collection group “\(deletingID.flatMap { collectionStore.library(withID: $0)?.displayName(language: locale) } ?? "")”?",
+                isPresented: Binding(
+                    get: { deletingID != nil && state.isLibraryFeatureEnabled },
+                    set: { if !$0 { deletingID = nil } }
+                )
+            ) {
+                Button("Cancel", role: .cancel) { deletingID = nil }
+                Button("Delete", role: .destructive) {
+                    // 押した時点でも確かめる(X-3。アラートが下りる前の一瞬に OFF になった場合)。
+                    if state.isLibraryFeatureEnabled,
+                       let group = deletingID.flatMap({ collectionStore.library(withID: $0) }) {
+                        DataUndoStack.deleteLibrary(group, in: collectionStore, recordingOn: dataUndo)
+                    }
+                    deletingID = nil
+                }
+            } message: {
+                Text("Its collections are deleted too. Book files aren’t deleted.")
+            }
+            // メニューバーの「ホーム」メニュー・左ペインのボタンと右クリックから(WelcomeLibraryState.menuRequest)。
+            .onChange(of: state.menuRequest) { _, _ in
+                guard let kind = state.takeMenuRequest(where: {
+                    switch $0 {
+                    case .createLibrary, .renameLibrary, .deleteLibrary: true
+                    default: false
+                    }
+                }) else { return }
+                // 頼まれたのに出せないときは鳴らす(押したのに黙って何もしない、にしない)。
+                guard allowsEditing, state.isLibraryFeatureEnabled else {
+                    UserFeedback.beep()
+                    return
+                }
+                switch kind {
+                case .createLibrary:
+                    sheet = .create
+                case .renameLibrary(let id):
+                    sheet = .rename(id)
+                case .deleteLibrary(let id):
+                    // 最後の 1 つは消させない(右クリック・メニューも淡色にしてある)。
+                    if collectionStore.libraries.count > 1 { deletingID = id } else { UserFeedback.beep() }
+                default:
+                    break
+                }
+            }
+    }
+
+    /// 出しているシートの相手を引けるか(作成は相手が無いので常に引ける)。機能が OFF なら出さない(X-3)。
+    private var isSheetResolvable: Bool {
+        guard state.isLibraryFeatureEnabled else { return false }
+        return switch sheet {
+        case .create: true
+        case .rename(let id): collectionStore.library(withID: id) != nil
+        case nil: false
+        }
+    }
+
+    @ViewBuilder
+    private var sheetContent: some View {
+        switch sheet {
+        case .create:
+            CollectionNameSheet(
+                kind: .newLibrary,
+                initialName: "",
+                isDuplicate: { collectionStore.hasLibraryNamed($0) },
+                onCommit: { name, _ in
+                    // シートの間に OFF になっていたら作らない(X-3)。
+                    guard state.isLibraryFeatureEnabled else { return }
+                    if let created = collectionStore.createLibrary(name: name) {
+                        state.selectedLibraryID = created.id
+                        state.openedCollectionID = nil
+                    }
+                }
+            )
+        case .rename(let id):
+            if let group = collectionStore.library(withID: id) {
+                CollectionNameSheet(
+                    kind: .renameLibrary,
+                    // 既定のグループは表示している見出しを初期値にする(BookLibrary.displayName参照)。
+                    initialName: group.displayName(language: locale),
+                    isDuplicate: { collectionStore.hasLibraryNamed($0, excluding: group) },
+                    onCommit: { name, _ in
+                        // シートの間に OFF になっていたら変えない(X-3)。
+                        guard state.isLibraryFeatureEnabled else { return }
+                        collectionStore.rename(group, to: name)
+                    }
+                )
+            }
+        case nil:
+            EmptyView()
+        }
+    }
+}
+
+/// グループのボタンを掴んで並べ替えるための修飾(トップバーのチップの並べ替え ―― ユーザー要望 2026-09-09 ―― を引き継いだ)。
+///
+/// **修飾子として切り出してある理由。** `.onDrag`/`.dropDestination` は条件で付けたり外したりしたいのに(シークレット
+/// ウインドウでは並べ替えさせない)、`if` で分岐すると SwiftUI から見て別のビューになり、ボタンが作り直される ―― 選択中の
+/// 地が一瞬消える、という形で出る。`ViewModifier` にして中で分岐すれば、同じビューのまま効き目だけを切り替えられる。
+///
+/// 運ぶのは `BookLibrary.id` の文字列。`Transferable` に適合した専用の型は作らない ―― このアプリの中でしか意味を持たない値で、
+/// 外のアプリへ落としても何も起きないほうがよい(文字列なら受け取り側が無視するだけで済む)。
+private struct CollectionGroupReorder: ViewModifier {
+    let isEnabled: Bool
+    let group: BookLibrary
+    /// ドラッグ中に出す絵の文字。既定のグループは DB の文字列を表示に使わないので、呼び出し側が解決して渡す。
+    let title: String
+    @Binding var draggingID: UUID?
+    @Binding var dropTargetID: UUID?
+    /// 落とせたら true。false なら元の位置へ戻る。
+    let onDrop: (UUID) -> Bool
+
+    func body(content: Content) -> some View {
+        content
+            // `.draggable` ではなく `.onDrag` を使う ―― **掴んだ瞬間が分かる口が要る**ため(掴んでいるボタンを淡く描く)。
+            .onDrag {
+                guard isEnabled else { return NSItemProvider() }
+                draggingID = group.id
+                return NSItemProvider(object: group.id.uuidString as NSString)
+            } preview: {
+                // ドラッグ中に指の下へ出す絵。**自前の地を持たせる** ―― 文字だけにすると、下を通るボタンの文字と重なって
+                // 両方読めなくなる(実測)。
+                Text(title)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+            }
+            .dropDestination(for: String.self) { items, _ in
+                dropTargetID = nil
+                draggingID = nil
+                guard isEnabled,
+                      let first = items.first,
+                      let droppedID = UUID(uuidString: first)
+                else { return false }
+                return onDrop(droppedID)
+            } isTargeted: { isTargeted in
+                if isTargeted {
+                    dropTargetID = group.id
+                } else if dropTargetID == group.id {
+                    dropTargetID = nil
+                }
+            }
+            // ボタン以外で離した・Esc で取りやめたときにも淡色を戻す(2026-10-04 の監査 H-5)。`.onDrag` にはドラッグの終わりを
+            // 知る口が無いので、掴んでいるボタンだけがマウスのボタンを見張り、離れたら戻す。受け口のほうが先に戻していれば、
+            // この見張りは id が変わって取り消される。
+            .task(id: draggingID == group.id) {
+                guard draggingID == group.id else { return }
+                while !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0 {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                // 受け口の `performDrop` はボタンを離した少し後に届く。それを先に通す。
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, draggingID == group.id else { return }
+                draggingID = nil
+                dropTargetID = nil
+            }
+    }
+}

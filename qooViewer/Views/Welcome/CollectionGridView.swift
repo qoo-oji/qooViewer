@@ -114,6 +114,7 @@ struct CollectionGridView: View {
                     sizeHelp: "Tile Size",
                     library: library,
                     allowsEditing: allowsEditing,
+                    home: state,
                     isShowingSettings: $isShowingSettings
                 )
             }
@@ -540,7 +541,7 @@ struct CollectionGridView: View {
                 } else if collectionStore.libraries.count > 1 {
                     // `.contextMenu` の中の `Menu` には `.disabled` が効かないので、押せない `Button` で描く
                     // (FileBrowserDisabledSubmenu の型コメント)。
-                    FileBrowserDisabledSubmenu(title: String(localized: "Move to Library", language: locale))
+                    FileBrowserDisabledSubmenu(title: String(localized: "Move to Collection Group", language: locale))
                 }
                 Divider()
                 Button("Rename…") { renamingCollectionID = collection.id }
@@ -593,7 +594,7 @@ struct CollectionGridView: View {
     private func moveMenu(for targets: [BookCollection]) -> some View {
         let others = collectionStore.libraries.filter { $0.id != library.id }
         if !others.isEmpty {
-            Menu("Move to Library") {
+            Menu("Move to Collection Group") {
                 ForEach(others, id: \.id) { target in
                     let canMove = targets.allSatisfy { collectionStore.canMove($0, to: target) }
                     Button {
@@ -680,7 +681,7 @@ struct CollectionGridView: View {
 
 /// 札をファイルの落とし先にする(編集モードのときだけ。CollectionGridView.tile)。受け口の中身は本を開く経路と同じ
 /// `fileURLDropTarget`(URL の取り出しを 1 か所に保つ ―― BookFileDropTarget.swift)。
-private struct CollectionTileDropTarget: ViewModifier {
+struct CollectionTileDropTarget: ViewModifier {
     let isEnabled: Bool
     @Binding var isTargeted: Bool
     let refusesDrop: () -> Bool

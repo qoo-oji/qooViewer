@@ -90,7 +90,7 @@ final class CollectionDeletionUndo: DataUndoStep {
         self.store = store
         self.record = record
         title = String(
-            localized: record.library == nil ? "Collection Deletion" : "Library Deletion",
+            localized: record.library == nil ? "Collection Deletion" : "Collection Group Deletion",
             language: AppLanguage.menuBarLocale
         )
     }

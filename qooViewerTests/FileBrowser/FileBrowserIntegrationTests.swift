@@ -945,12 +945,12 @@ struct FileBrowserIntegrationTests {
         // ライブラリが増えると、「コレクションを作成」は作る先のライブラリを選ぶサブメニューになる(名前は本棚の帯と同じ。
         // 既定のライブラリは表示言語の訳)。「コレクションに登録」もライブラリごとの 2 段になる。
         #expect(fixture.library.collections.createLibrary(name: "Second") != nil)
-        #expect(titles(.createCollection) == ["Library", "Second"])
-        #expect(titles(.addToCollection) == ["Library", "Second"])
+        #expect(titles(.createCollection) == ["Collection Group", "Second"])
+        #expect(titles(.addToCollection) == ["Collection Group", "Second"])
         let menu = NSMenu()
         FileBrowserMenuBuilder().rebuild(menu, for: context, actions: fixture.actions, locale: english)
         let createItem = try #require(menu.items.first { $0.title == "Create Collection" })
-        #expect(createItem.submenu?.items.map(\.title) == ["Library", "Second"])
+        #expect(createItem.submenu?.items.map(\.title) == ["Collection Group", "Second"])
     }
 
     @Test("AppKit のメニューに組んだ場面で変わる項目は、押すと自分の閉包へ届く(NSObject のメソッドを指さない)")

@@ -278,18 +278,18 @@
         }
       }
     },
-    "Bookmarks, reading positions, page layouts, metadata, libraries and collections (the SwiftData store and its write-ahead log)." : {
+    "Bookmarks, reading positions, page layouts, metadata, collection groups and collections (the SwiftData store and its write-ahead log)." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bookmarks, reading positions, page layouts, metadata, libraries and collections (the SwiftData store and its write-ahead log)."
+            "value" : "Bookmarks, reading positions, page layouts, metadata, collection groups and collections (the SwiftData store and its write-ahead log)."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ブックマーク・読書位置・ページのレイアウト・メタデータ・ライブラリとコレクションです(SwiftData のストアと先行書き込みログ)。"
+            "value" : "ブックマーク・読書位置・ページのレイアウト・メタデータ・コレクショングループとコレクションです(SwiftData のストアと先行書き込みログ)。"
           }
         }
       }
@@ -584,18 +584,18 @@
         }
       }
     },
-    "Decoded collection tiles for the library’s collection list, against their built-in limit." : {
+    "Decoded collection tiles for the collection list, against their built-in limit." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Decoded collection tiles for the library’s collection list, against their built-in limit."
+            "value" : "Decoded collection tiles for the collection list, against their built-in limit."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリのコレクションの一覧に出す、デコード済みのコレクションのタイルです。分母は固定の上限です。"
+            "value" : "コレクションの一覧に出す、デコード済みのコレクションのタイルです。分母は固定の上限です。"
           }
         }
       }
@@ -1674,18 +1674,18 @@
         }
       }
     },
-    "The file browser, libraries, smart library and inspector: their thumbnails and covers, and the books read to make collection covers." : {
+    "The file browser, collections, smart library and inspector: their thumbnails and covers, and the books read to make collection covers." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The file browser, libraries, smart library and inspector: their thumbnails and covers, and the books read to make collection covers."
+            "value" : "The file browser, collections, smart library and inspector: their thumbnails and covers, and the books read to make collection covers."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ファイルブラウザ・ライブラリ・スマートライブラリ・インスペクタのサムネイルとカバー、コレクションのカバーを作るために読んでいる本です。"
+            "value" : "ファイルブラウザ・コレクション・スマートライブラリ・インスペクタのサムネイルとカバー、コレクションのカバーを作るために読んでいる本です。"
           }
         }
       }
@@ -4840,18 +4840,18 @@
         }
       }
     },
-    "A library with this name already exists." : {
+    "A collection group with this name already exists." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A library with this name already exists."
+            "value" : "A collection group with this name already exists."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "同じ名前のライブラリが既にあります。"
+            "value" : "同じ名前のコレクショングループが既にあります。"
           }
         }
       }
@@ -9611,18 +9611,18 @@
         }
       }
     },
-    "Collections: %d library(ies), %d collection(s), %d book(s) imported." : {
+    "Collections: %d collection group(s), %d collection(s), %d book(s) imported." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Collections: %d library(ies), %d collection(s), %d book(s) imported."
+            "value" : "Collections: %d collection group(s), %d collection(s), %d book(s) imported."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コレクション: ライブラリ%d件、コレクション%d件、本%d件を読み込みました。"
+            "value" : "コレクション: コレクショングループ%d件、コレクション%d件、本%d件を読み込みました。"
           }
         }
       }
@@ -11605,18 +11605,18 @@
         }
       }
     },
-    "Delete Library…" : {
+    "Delete Collection Group…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete Library…"
+            "value" : "Delete Collection Group…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリを削除…"
+            "value" : "コレクショングループを削除…"
           }
         }
       }
@@ -13241,18 +13241,18 @@
         }
       }
     },
-    "Enable Libraries" : {
+    "Enable Collections" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enable Libraries"
+            "value" : "Enable Collections"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリを有効にする"
+            "value" : "コレクションを有効にする"
           }
         }
       }
@@ -13416,18 +13416,18 @@
         }
       }
     },
-    "Enter a library name." : {
+    "Enter a collection group name." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enter a library name."
+            "value" : "Enter a collection group name."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの名前を入力してください。"
+            "value" : "コレクショングループの名前を入力してください。"
           }
         }
       }
@@ -14914,18 +14914,18 @@
         }
       }
     },
-    "Fills the space around a cover when a library’s Fit to Shape is set to Add Margins." : {
+    "Fills the space around a cover when a collection group’s Fit to Shape is set to Add Margins." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fills the space around a cover when a library’s Fit to Shape is set to Add Margins."
+            "value" : "Fills the space around a cover when a collection group’s Fit to Shape is set to Add Margins."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの設定の「形の合わせ方」が「余白を付ける」のとき、表紙の周りの余白を塗る色。"
+            "value" : "コレクショングループの設定の「形の合わせ方」が「余白を付ける」のとき、表紙の周りの余白を塗る色。"
           }
         }
       }
@@ -18580,12 +18580,18 @@
         }
       }
     },
-    "Libraries" : {
+    "Collection Groups" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collection Groups"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリ"
+            "value" : "コレクショングループ"
           }
         }
       }
@@ -18606,18 +18612,34 @@
         }
       }
     },
-    "Library Deletion" : {
+    "Collection Group" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Library Deletion"
+            "value" : "Collection Group"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの削除"
+            "value" : "コレクショングループ"
+          }
+        }
+      }
+    },
+    "Collection Group Deletion" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collection Group Deletion"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクショングループの削除"
           }
         }
       }
@@ -18638,34 +18660,34 @@
         }
       }
     },
-    "Library Settings" : {
+    "Collection Group Settings" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Library Settings"
+            "value" : "Collection Group Settings"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの設定"
+            "value" : "コレクショングループの設定"
           }
         }
       }
     },
-    "Library Settings…" : {
+    "Collection Group Settings…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Library Settings…"
+            "value" : "Collection Group Settings…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの設定…"
+            "value" : "コレクショングループの設定…"
           }
         }
       }
@@ -19941,18 +19963,18 @@
         }
       }
     },
-    "Move to Library" : {
+    "Move to Collection Group" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Move to Library"
+            "value" : "Move to Collection Group"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別のライブラリへ移動"
+            "value" : "別のコレクショングループへ移動"
           }
         }
       }
@@ -20511,34 +20533,34 @@
         }
       }
     },
-    "New Library" : {
+    "New Collection Group" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Library"
+            "value" : "New Collection Group"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新しいライブラリ"
+            "value" : "新しいコレクショングループ"
           }
         }
       }
     },
-    "New Library…" : {
+    "New Collection Group…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Library…"
+            "value" : "New Collection Group…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新しいライブラリ…"
+            "value" : "新しいコレクショングループ…"
           }
         }
       }
@@ -25589,34 +25611,34 @@
         }
       }
     },
-    "Rename Library" : {
+    "Rename Collection Group" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rename Library"
+            "value" : "Rename Collection Group"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの名前を変更"
+            "value" : "コレクショングループの名前を変更"
           }
         }
       }
     },
-    "Rename Library…" : {
+    "Rename Collection Group…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rename Library…"
+            "value" : "Rename Collection Group…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの名前を変更…"
+            "value" : "コレクショングループの名前を変更…"
           }
         }
       }
@@ -26288,18 +26310,18 @@
         }
       }
     },
-    "Restores every setting on this page. Your libraries and collections are not affected." : {
+    "Restores every setting on this page. Your collection groups and collections are not affected." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Restores every setting on this page. Your libraries and collections are not affected."
+            "value" : "Restores every setting on this page. Your collection groups and collections are not affected."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この画面の設定をすべて初期設定に戻します。ライブラリとコレクションには影響しません。"
+            "value" : "この画面の設定をすべて初期設定に戻します。コレクショングループとコレクションには影響しません。"
           }
         }
       }
@@ -28325,34 +28347,34 @@
         }
       }
     },
-    "Shows the bookshelf — libraries and collections — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the library and collection items disappear from the menus, context menus and the side panel, and the background work that exists only for libraries stops: checking that registered books are still there, making covers, and watching auto-add folders. Your libraries and collections are kept and come back when you turn this on again." : {
+    "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching auto-add folders. Your collection groups and collections are kept and come back when you turn this on again." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shows the bookshelf — libraries and collections — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the library and collection items disappear from the menus, context menus and the side panel, and the background work that exists only for libraries stops: checking that registered books are still there, making covers, and watching auto-add folders. Your libraries and collections are kept and come back when you turn this on again."
+            "value" : "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching auto-add folders. Your collection groups and collections are kept and come back when you turn this on again."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ホームに本棚(ライブラリとコレクション)を表示します。オフにすると、ホームはほかにオンにしている機能だけになり(すべてオフなら以前のウェルカム画面)、メニュー・右クリックメニュー・サイドパネルからライブラリとコレクションの項目が消え、ライブラリのためだけの裏の処理(登録した本があるかの確認・表紙の作成・自動登録フォルダの監視)が止まります。ライブラリとコレクションは消えず、オンに戻せば元どおり表示されます。"
+            "value" : "ホームにコレクション(本をまとめたコレクションと、それを束ねるコレクショングループ)を表示します。オフにすると、ホームはほかにオンにしている機能だけになり(すべてオフなら以前のウェルカム画面)、メニュー・右クリックメニュー・サイドパネルからコレクションの項目が消え、コレクションのためだけの裏の処理(登録した本があるかの確認・表紙の作成・自動登録フォルダの監視)が止まります。コレクショングループとコレクションは消えず、オンに戻せば元どおり表示されます。"
           }
         }
       }
     },
-    "Shows the file browser on the Home screen. When off, the file browser and its items — including Show in File Browser — disappear from Home, the menus and context menus, and the background work that exists only for it stops: Auto Rename and making video thumbnails ahead of time. The top bar shows Open Book… in its place. Your favorite locations, Auto Rename rules and thumbnail cache are kept. With Smart Library and Libraries also off, Home shows the original welcome screen: an Open button and your recent books." : {
+    "Shows the file browser on the Home screen. When off, the file browser and its items — including Show in File Browser — disappear from Home, the menus and context menus, and the background work that exists only for it stops: Auto Rename and making video thumbnails ahead of time. The top of the left pane shows an Open Book… button in its place. Your favorite locations, Auto Rename rules and thumbnail cache are kept. With Smart Library and Collections also off, Home shows the original welcome screen: an Open button and your recent books." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shows the file browser on the Home screen. When off, the file browser and its items — including Show in File Browser — disappear from Home, the menus and context menus, and the background work that exists only for it stops: Auto Rename and making video thumbnails ahead of time. The top bar shows Open Book… in its place. Your favorite locations, Auto Rename rules and thumbnail cache are kept. With Smart Library and Libraries also off, Home shows the original welcome screen: an Open button and your recent books."
+            "value" : "Shows the file browser on the Home screen. When off, the file browser and its items — including Show in File Browser — disappear from Home, the menus and context menus, and the background work that exists only for it stops: Auto Rename and making video thumbnails ahead of time. The top of the left pane shows an Open Book… button in its place. Your favorite locations, Auto Rename rules and thumbnail cache are kept. With Smart Library and Collections also off, Home shows the original welcome screen: an Open button and your recent books."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ホームにファイルブラウザを表示します。オフにすると、ホーム・メニュー・右クリックメニューからファイルブラウザとその項目(「ファイルブラウザで表示」を含む)が消え、ファイルブラウザのためだけの裏の処理(自動リネーム・動画のサムネイルの先回り作成)が止まります。帯の左端には代わりに「本を開く…」が出ます。よく使う項目・自動リネームの規則・サムネイルのキャッシュは消えません。スマートライブラリとライブラリもオフにすると、ホームは「開く…」ボタンと最近開いた本だけの、以前のウェルカム画面になります。"
+            "value" : "ホームにファイルブラウザを表示します。オフにすると、ホーム・メニュー・右クリックメニューからファイルブラウザとその項目(「ファイルブラウザで表示」を含む)が消え、ファイルブラウザのためだけの裏の処理(自動リネーム・動画のサムネイルの先回り作成)が止まります。左ペインの最上部には代わりに「本を開く…」のボタンが出ます。よく使う項目・自動リネームの規則・サムネイルのキャッシュは消えません。スマートライブラリとコレクションもオフにすると、ホームは「開く…」ボタンと最近開いた本だけの、以前のウェルカム画面になります。"
           }
         }
       }
@@ -35694,18 +35716,18 @@
         }
       }
     },
-    "Delete the library “%@”?" : {
+    "Delete the collection group “%@”?" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete the library “%@”?"
+            "value" : "Delete the collection group “%@”?"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリ“%@”を削除しますか?"
+            "value" : "コレクショングループ“%@”を削除しますか?"
           }
         }
       }

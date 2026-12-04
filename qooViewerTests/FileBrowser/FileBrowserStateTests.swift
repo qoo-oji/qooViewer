@@ -226,7 +226,7 @@ struct FileBrowserStateTests {
         #expect(other.selectionRevision != fixture.state.selectionRevision)
     }
 
-    @Test("表示形式・アイコンの大きさ・左の幅・隠した列は保存され、次に作った状態へ引き継がれる")
+    @Test("表示形式・アイコンの大きさ・隠した列は保存され、次に作った状態へ引き継がれる")
     func viewSettingsPersist() throws {
         let suite = PreferencesSuite(label: "fb-persist")
         let state = FileBrowserState(defaults: suite.defaults)
@@ -235,13 +235,11 @@ struct FileBrowserStateTests {
         #expect(FileBrowserListView.Column.allCases.map(\.rawValue).contains("created"))
         state.viewMode = .icons
         state.iconSize = 150
-        state.treeWidth = 300
         state.hiddenListColumns = ["kind", "created"]
 
         let reopened = FileBrowserState(defaults: suite.defaults)
         #expect(reopened.viewMode == .icons)
         #expect(reopened.iconSize == 150)
-        #expect(reopened.treeWidth == 300)
         #expect(reopened.hiddenListColumns == ["kind", "created"])
         // 全部出したことも覚える(空を「保存なし」と取り違えて作成日を隠し直さない)。
         reopened.hiddenListColumns = []
