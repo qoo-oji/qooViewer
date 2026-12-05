@@ -369,10 +369,10 @@ tab last opened, and a `clock.arrow.circlepath` button right next to it drops do
 also dimmed while the book cannot be reopened, 2026-09-29 — `AppState.lastBookAvailability`: a failed reopen, or not at the path it was
 opened from, rechecked on `FileIO` only while the button is on screen; `LastBookPresence` answers "absent" only for ENOENT/ENOTDIR or an
 unmounted volume, and a book that came back is enabled again). The welcome screen has a second mode, the **file browser** (`WelcomeLibraryState.mode`, `Views/FileBrowser/`,
-`FileBrowserState` one-per-window — its place is a `FileBrowserLocation` (computer / recents / folder; `currentFolder` stays nil for the
-first two, so everything that refuses writes for "no real folder" covers both); the tree's optional first row **「最近の項目」**
-(`fileBrowserShowsRecents`, default OFF, hidden in private windows) lists `RecentFilesStore.entries` newest-first and ignores the sort,
-2026-09-28 — its sort key/direction are the side panel's `AppPreferences.folderBrowserSortKey`/`…Direction`, shared on purpose, while "folders first" stays separate — `FavoriteLocationStore`): list, tree and icons are AppKit (`NSTableView`/`NSOutlineView`/`NSCollectionView` — the icon view was moved off SwiftUI on 2026-09-15 so all three share the same drop, menu, key and rename paths), listing runs on `FileIO` (never `Task.detached`), and new tabs/windows receive a folder through
+`FileBrowserState` one-per-window — its place is a `FileBrowserLocation` (computer / folder; `currentFolder` is nil for the computer,
+which is what "no real folder" write refusals key on; the tree's optional 「最近の項目」 row and its `recents` location, 2026-09-28,
+were removed on 2026-12-05 once every Home got the history button — do not add another non-folder location without that weight) —
+its sort key/direction are the side panel's `AppPreferences.folderBrowserSortKey`/`…Direction`, shared on purpose, while "folders first" stays separate — `FavoriteLocationStore`): list, tree and icons are AppKit (`NSTableView`/`NSOutlineView`/`NSCollectionView` — the icon view was moved off SwiftUI on 2026-09-15 so all three share the same drop, menu, key and rename paths), listing runs on `FileIO` (never `Task.detached`), and new tabs/windows receive a folder through
 `WindowContentRequest.browse` (the value type of the book `WindowGroup`s). Every write operation (copy/cut/paste, trash, compress/extract,
 new folder, rename, bulk rename, undo/redo) goes through `FileBrowserOperations` (one per `FileBrowserState`, serial, confirmations via
 `FileBrowserOperationPresenting`), which is also the one place that refuses them while read-only mode is on — or the file browser feature is off —

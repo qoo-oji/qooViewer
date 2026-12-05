@@ -200,20 +200,6 @@ nonisolated enum FileBrowserListing {
     }
 
     /// 1行ぶんを組み立てる。先読み済みの値だけを読む。
-    /// 「最近の項目」の一覧(FileBrowserLocation の型コメント)。履歴の並び(新しい順)のまま、項目の属性だけ読む。
-    /// 読めない場所(許可の無いフォルダの中)の項目は、履歴が覚えている「フォルダか」だけで作る(URL の `hasDirectoryPath`)。
-    /// URL はパスと「フォルダか」から組む(`Entry.displayURL` と同じ形。あちらはメインアクター限定なのでここでは呼べない)。
-    /// **ネットワーク越しのボリュームにある項目には触らない**(2026-09-29 の監査。応答しない共有の上の 1 冊ごとに 30 秒、直列で
-    /// 待った ―― サイドパネルの履歴モードは stat しない)。種類は名前から引き、大きさ・日付は無し。
-    /// **FileIO の上で呼ぶ。**
-    static func recentEntries(from entries: [RecentFilesStore.Entry], mountTable: MountTable) -> [FileBrowserEntry] {
-        var kindCache: [String: String] = [:]
-        return entries.map {
-            let url = URL(fileURLWithPath: $0.path, isDirectory: $0.isDirectory)
-            return makeEntry(url, touchesFileSystem: !mountTable.isRemote(url), kindCache: &kindCache)
-        }
-    }
-
     /// - Parameter touchesFileSystem: false なら項目を読まず(stat も種類の問い合わせもしない)、URL の綴りだけで組む。
     static func makeEntry(_ url: URL, touchesFileSystem: Bool = true, kindCache: inout [String: String]) -> FileBrowserEntry {
         let values = touchesFileSystem ? try? url.resourceValues(forKeys: resourceKeySet) : nil

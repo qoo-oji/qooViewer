@@ -5805,22 +5805,6 @@
         }
       }
     },
-    "Adds “Recents” above Volumes in the tree on the left. It lists the books you have opened in qooViewer, newest first (the same list as the File menu's Open Recent), so you can get back to them from a Home that has no history button. It is not shown in private windows." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Adds “Recents” above Volumes in the tree on the left. It lists the books you have opened in qooViewer, newest first (the same list as the File menu's Open Recent), so you can get back to them from a Home that has no history button. It is not shown in private windows."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "左のツリーの「ボリューム」の上に「最近の項目」を加えます。qooViewer で開いた本が新しい順に並びます(メニューバー「ファイル」の「最近使った項目を開く」と同じ一覧)。履歴のボタンが無いホームからも、開いた本へ戻れます。シークレットウインドウでは表示しません。"
-          }
-        }
-      }
-    },
     "Adds every bracket left over in these names to the excluded text, so each one stays in the title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20776,22 +20760,6 @@
         }
       }
     },
-    "No books have been opened yet." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No books have been opened yet."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "まだ本を開いていません。"
-          }
-        }
-      }
-    },
     "No books in this collection" : {
       "localizations" : {
         "en" : {
@@ -24732,22 +24700,6 @@
         }
       }
     },
-    "Recents" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recents"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近の項目"
-          }
-        }
-      }
-    },
     "Recording since %@" : {
       "localizations" : {
         "en" : {
@@ -28069,22 +28021,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "プログレスバーを表示"
-          }
-        }
-      }
-    },
-    "Show Recents at the Top of the Tree" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show Recents at the Top of the Tree"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ツリーの先頭に「最近の項目」を表示"
           }
         }
       }

@@ -267,8 +267,7 @@ struct ContentView: View {
             mode: welcomeLibrary.mode,
             folderName: WindowTitle.locationName(
                 fileBrowser.location,
-                computerTitle: String(localized: "Computer", language: preferences.effectiveLocale),
-                recentsTitle: String(localized: "Recents", language: preferences.effectiveLocale)
+                computerTitle: String(localized: "Computer", language: preferences.effectiveLocale)
             ),
             // 既定のライブラリは DB の文字列でなく表示言語の名前(チップ・ホームメニューと同じ `displayName(language:)`。
             // 2026-10-04 の監査 M-5 = H-10 ―― `name` を直に読んでいて、既定名を作ったときの言語のまま題に出ていた)。
@@ -1175,7 +1174,6 @@ struct ContentView: View {
         // よく使う項目(起動時のフォルダ)はそれより前に要る。シークレットかどうかは作るときに渡してある(init)。
         fileBrowser.favoriteLocations = favoriteLocations
         fileBrowser.folderAccess = folderAccess
-        fileBrowser.recentFiles = recentFiles
         fileBrowser.isPrivate = isPrivateWindow
         fileBrowser.preferences = preferences
         appState.fileBrowser = fileBrowser

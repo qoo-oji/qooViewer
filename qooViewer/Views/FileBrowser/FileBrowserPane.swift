@@ -77,8 +77,6 @@ struct FileBrowserPane: View {
                     allowsEditingFavorites: !appState.isPrivateWindow,
                     expandsToCurrentFolder: preferences.fileBrowserExpandsTreeToCurrentFolder,
                     childSort: preferences.fileBrowserTreeFollowsListSort ? state.sort : FileBrowserTreeView.nameSort,
-                    // シークレットウインドウでは履歴を見せない(AppState.isPrivateWindow)ので、最近の項目も出さない。
-                    showsRecents: preferences.fileBrowserShowsRecents && !appState.isPrivateWindow,
                     networkServers: unobservedStores.networkServers,
                     showsNetwork: preferences.fileBrowserShowsNetwork,
                     wheelScrollRows: appearance.homeListWheelScrollRows
@@ -114,8 +112,6 @@ struct FileBrowserPane: View {
                 FileBrowserPathBar(
                     folder: state.currentFolder,
                     computerTitle: String(localized: "Computer", language: locale),
-                    isRecents: state.isShowingRecents,
-                    recentsTitle: String(localized: "Recents", language: locale),
                     actions: actions,
                     onNavigate: { [weak state] folder in state?.navigate(to: folder) }
                 )
@@ -325,8 +321,6 @@ struct FileBrowserPane: View {
                     Group {
                         if !state.filterText.isEmpty {
                             WelcomeNoMatchesMessage(textKey: "No items match your search.")
-                        } else if state.isShowingRecents {
-                            FileBrowserMessage(systemImage: "clock", textKey: "No books have been opened yet.")
                         } else {
                             FileBrowserMessage(systemImage: "folder", textKey: "This folder is empty.")
                         }
