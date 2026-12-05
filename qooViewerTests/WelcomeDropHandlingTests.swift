@@ -40,15 +40,31 @@ struct WelcomeDropHandlingTests {
             library.close()
         }
 
-        /// 振り分けが終わるまで待って、引き受けたかどうかを返す。
+        /// 左ペインのコレクションの一覧(行の無い所)へ落とす。振り分けが終わるまで待って、引き受けたかどうかを返す。
         func drop(_ urls: [URL], notify: @escaping @MainActor (String) -> Void = { _ in }) async -> Bool {
             await withCheckedContinuation { continuation in
-                let accepted = WelcomeDropHandling.handle(
-                    urls, allowsEditing: true, state: state,
-                    collectionStore: library.collections, coverExtractor: extractor,
+                let accepted = WelcomeDropHandling.createCollections(
+                    fromDropped: urls, allowsEditing: true, state: state,
+                    collectionStore: library.collections,
                     preferences: preferences, notify: notify, onFinished: { continuation.resume(returning: true) }
                 )
                 if !accepted { continuation.resume(returning: false) }
+            }
+        }
+
+        /// 左ペインのコレクションの行へ落とす。足し終わるまで待つ。
+        func drop(
+            _ urls: [URL], onto collectionID: UUID, meanwhile: () -> Void = {},
+            notify: @escaping @MainActor (String) -> Void = { _ in }
+        ) async {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                WelcomeDropHandling.addDropped(
+                    urls, toCollection: collectionID, collectionStore: library.collections,
+                    coverExtractor: extractor, preferences: preferences, notify: notify,
+                    onFinished: { continuation.resume() }
+                )
+                // 振り分けの Task はメインアクターの上で、ここから戻った後に走る ―― その前に変える。
+                meanwhile()
             }
         }
     }
@@ -59,26 +75,25 @@ struct WelcomeDropHandlingTests {
         try builder.write(to: url)
     }
 
-    @Test("編集モードの外では引き受けない(本を開く経路へ回す)")
-    func dropsOutsideEditModeAreNotHandled() async throws {
-        let harness = try Harness("welcome-drop-not-editing")
+    @Test("シークレットウインドウ・コレクションの機能が OFF の間は引き受けない")
+    func dropsAreNotHandledWithoutWriteAccessOrTheFeature() async throws {
+        let harness = try Harness("welcome-drop-not-allowed")
         defer { harness.close() }
-        let temporary = try TemporaryDirectory("welcome-drop-not-editing")
+        let temporary = try TemporaryDirectory("welcome-drop-not-allowed")
         let book = temporary.file("01.cbz")
         try makeArchive(book, number: 1)
 
-        #expect(await harness.drop([book]) == false)
-        #expect(harness.state.pendingCreations.isEmpty)
-
-        // シークレットウインドウ(allowsEditing == false)も同じ。
-        harness.state.isEditing = true
+        // シークレットウインドウ(allowsEditing == false)。
         #expect(
-            WelcomeDropHandling.handle(
-                [book], allowsEditing: false, state: harness.state,
-                collectionStore: harness.library.collections, coverExtractor: harness.extractor,
-                preferences: harness.preferences
+            WelcomeDropHandling.createCollections(
+                fromDropped: [book], allowsEditing: false, state: harness.state,
+                collectionStore: harness.library.collections, preferences: harness.preferences
             ) == false
         )
+        // コレクションの機能が OFF。
+        harness.state.isLibraryFeatureEnabled = false
+        #expect(await harness.drop([book]) == false)
+        #expect(harness.state.pendingCreations.isEmpty)
     }
 
     @Test("本が 1 つも無いドロップは知らせる。本でないものが混ざっていれば数を知らせる(2026-09-27。以前は黙っていた)")
@@ -91,7 +106,6 @@ struct WelcomeDropHandlingTests {
         let empty = try temporary.directory("empty")
         let book = temporary.file("01.cbz")
         try makeArchive(book, number: 1)
-        harness.state.isEditing = true
         let locale = harness.preferences.effectiveLocale
 
         // 閉包が書き換えるのは箱の中身(捕まえた変数そのものを書き換えると、CI の Swift だけが落ちる)。
@@ -119,7 +133,6 @@ struct WelcomeDropHandlingTests {
         // 対象外のものは黙って落とす。
         let note = folder.appendingPathComponent("readme.txt")
         try Data("memo".utf8).write(to: note)
-        harness.state.isEditing = true
 
         #expect(await harness.drop([first, note, second]))
 
@@ -143,7 +156,6 @@ struct WelcomeDropHandlingTests {
         let second = try temporary.directory("b").appendingPathComponent("02.cbz")
         try makeArchive(first, number: 1)
         try makeArchive(second, number: 2)
-        harness.state.isEditing = true
 
         #expect(await harness.drop([first, second]))
 
@@ -162,7 +174,6 @@ struct WelcomeDropHandlingTests {
         try makeArchive(shelfBook, number: 1)
         let loose = temporary.file("loose.cbz")
         try makeArchive(loose, number: 2)
-        harness.state.isEditing = true
 
         #expect(await harness.drop([shelf, loose]))
 
@@ -180,8 +191,8 @@ struct WelcomeDropHandlingTests {
         #expect(shelfCreation.fromDrop)
     }
 
-    @Test("コレクションの中へ落とすと、そのコレクションへ本が足される(棚は中の本へ展開する)")
-    func dropsInsideACollectionAddBooksToIt() async throws {
+    @Test("コレクションの行へ落とすと、そのコレクションへ本が足される(棚は中の本へ展開する)")
+    func dropsOnACollectionRowAddBooksToIt() async throws {
         let harness = try Harness("welcome-drop-into-collection")
         defer { harness.close() }
         let temporary = try TemporaryDirectory("welcome-drop-into-collection")
@@ -195,11 +206,7 @@ struct WelcomeDropHandlingTests {
         let shelf = try temporary.directory("more")
         let shelfBook = shelf.appendingPathComponent("02.cbz")
         try makeArchive(shelfBook, number: 2)
-        // 中へ入ると編集モードは解除されるので、入ってから編集モードにする。
-        harness.state.openedCollectionID = collection.id
-        harness.state.isEditing = true
-
-        #expect(await harness.drop([shelf, seed]))
+        await harness.drop([shelf, seed], onto: collection.id)
         await harness.extractor.waitUntilIdle()
 
         // 棚の中の本が足され、既に入っている本は二重にならない。作成待ちには積まない。
@@ -209,16 +216,12 @@ struct WelcomeDropHandlingTests {
 }
 
 extension WelcomeDropHandlingTests {
-    /// 落としてから、振り分けを待つ前に `meanwhile` を走らせ、振り分けが終わるまで待つ(待つ間に起きた変化の確かめ用)。
-    private func drop(
-        _ urls: [URL], into harness: Harness, meanwhile: () -> Void,
-        notify: @escaping @MainActor (String) -> Void = { _ in }
-    ) async -> Bool {
+    /// 一覧へ落としてから、振り分けを待つ前に `meanwhile` を走らせ、振り分けが終わるまで待つ(待つ間に起きた変化の確かめ用)。
+    private func drop(_ urls: [URL], into harness: Harness, meanwhile: () -> Void) async -> Bool {
         await withCheckedContinuation { continuation in
-            let accepted = WelcomeDropHandling.handle(
-                urls, allowsEditing: true, state: harness.state,
-                collectionStore: harness.library.collections, coverExtractor: harness.extractor,
-                preferences: harness.preferences, notify: notify,
+            let accepted = WelcomeDropHandling.createCollections(
+                fromDropped: urls, allowsEditing: true, state: harness.state,
+                collectionStore: harness.library.collections, preferences: harness.preferences,
                 onFinished: { continuation.resume(returning: true) }
             )
             // 振り分けの Task はメインアクターの上で、ここから戻った後に走る ―― その前に変える。
@@ -227,25 +230,19 @@ extension WelcomeDropHandlingTests {
         }
     }
 
-    @Test("振り分けを待つ間にライブラリ機能が OFF になった・編集モードを出たら、作成の待ち行列に積まない(2026-10-04、監査 H-3)")
-    func creationsAreNotQueuedAfterTheFeatureOrEditModeWentAway() async throws {
+    @Test("振り分けを待つ間にコレクションの機能が OFF になったら、作成の待ち行列に積まない(2026-10-04、監査 H-3)")
+    func creationsAreNotQueuedAfterTheFeatureWentAway() async throws {
         let harness = try Harness("welcome-drop-feature-off")
         defer { harness.close() }
         let temporary = try TemporaryDirectory("welcome-drop-feature-off")
         let book = temporary.file("01.cbz")
         try makeArchive(book, number: 1)
 
-        harness.state.isEditing = true
         #expect(await drop([book], into: harness) { harness.state.isLibraryFeatureEnabled = false })
-        #expect(harness.state.pendingCreations.isEmpty)
-
-        harness.state.isLibraryFeatureEnabled = true
-        harness.state.isEditing = true
-        #expect(await drop([book], into: harness) { harness.state.isEditing = false })
         #expect(harness.state.pendingCreations.isEmpty)
     }
 
-    @Test("中にいたコレクションが待つ間に消えたら、新しいコレクションを作らずに知らせる(2026-10-04、監査 H-9)")
+    @Test("落とした先のコレクションが待つ間に消えたら、新しいコレクションを作らずに知らせる(2026-10-04、監査 H-9)")
     func droppingIntoAVanishedCollectionCreatesNothing() async throws {
         let harness = try Harness("welcome-drop-vanished")
         defer { harness.close() }
@@ -259,14 +256,13 @@ extension WelcomeDropHandlingTests {
         let collection = try #require(
             harness.library.collections.createCollection(name: "Shelf", in: shelfLibrary, items: [pending])
         )
-        harness.state.openedCollectionID = collection.id
-        harness.state.isEditing = true
         let locale = harness.preferences.effectiveLocale
         let received = MessageBox()
+        let collectionID = collection.id
 
-        #expect(await drop([book], into: harness, meanwhile: {
+        await harness.drop([book], onto: collectionID, meanwhile: {
             harness.library.collections.delete([collection])
-        }, notify: { received.messages.append($0) }))
+        }, notify: { received.messages.append($0) })
 
         // 以前は一覧へのドロップと同じく、名前を訊く作成待ちへ回っていた。
         #expect(harness.state.pendingCreations.isEmpty)

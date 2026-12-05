@@ -22,8 +22,9 @@ import SwiftUI
 /// 検索では絞らない(中に入ると検索欄は本の検索になる)。行を押すとそのコレクションの中へ移る ―― 移動のための一覧なので、
 /// 中央のグリッド(クリックで選ぶ・ダブルクリックで開く)と違い 1 回で開く。中を開いているコレクションの行は選択の地で示し、
 /// 見えていなければ中央へ寄せる(一覧の決まり: 印の付いた行は、全部見えていなければ中央に。自分の行を押したときは動かさない)。
-/// 中央の本を行の上へドラッグすると、そのコレクションへ足す(元からは外さない)。編集モードの間は、外から運んできた
-/// ファイルも行の上で受ける(中央の札と同じ)。フォルダと同期しているコレクションの行は、足さずに理由を知らせる。
+/// 行の上へ落とした本(中央から運んだ本も、外から運んだファイルも)は、そのコレクションへ足す(中央から運んだ本は、元からは
+/// 外さない)。フォルダと同期しているコレクションの行は、足さずに理由を知らせる。行の無い所(見出し・余白)へ落とすと、
+/// 新しいコレクションを作る。見出しの右端の「＋」もコレクションを作る。
 ///
 /// ■ 輪郭(すりガラス面の決まりごと)
 /// 選ばれていないボタン・行は地がほぼ無いので `.panelOutlinedContent()`、選択中は不透明な地なので `.panelOutlinedAccent(in:)`。
@@ -47,8 +48,10 @@ struct CollectionSidebar: View {
     @State private var draggingLibraryID: UUID?
     /// ドラッグが乗っているグループ。
     @State private var dropTargetLibraryID: UUID?
-    /// ファイルを運んでいる間、その下にあるコレクションの行(編集モードのとき)。
+    /// ファイルを運んでいる間、その下にあるコレクションの行。
     @State private var dropTargetCollectionID: UUID?
+    /// ファイルを運んでいる間、コレクションの見出し・一覧の上に居るか(落とすと新しいコレクションを作る)。
+    @State private var isCreationDropTargeted = false
     /// 設定のポップオーバーを出しているグループ(ボタンの右の歯車。メニューバーの「コレクショングループの設定…」からも)。
     @State private var settingsGroupID: UUID?
     /// マウスが乗っているグループの行(歯車はその行にだけ出す)。
@@ -127,13 +130,8 @@ struct CollectionSidebar: View {
                 }
                 .dimsInInactiveWindow(unless: dropTargetLibraryID != nil)
                 WelcomeSeparator(axis: .horizontal)
-                Group {
-                    SmartSidebarHeader(titleKey: "Collections") { EmptyView() }
-                        .padding(.horizontal, Self.headerPadding)
-                        .padding(.top, 4)
-                    collectionList(collections)
-                }
-                .dimsInInactiveWindow(unless: dropTargetCollectionID != nil)
+                collectionsSection(collections)
+                    .dimsInInactiveWindow(unless: dropTargetCollectionID != nil || isCreationDropTargeted)
             }
         }
         // 名前を変えるシートは、相手を引ける間だけ出す(CollectionGridView と同じ。監査 H-3)。
@@ -188,6 +186,47 @@ struct CollectionSidebar: View {
                   state.takeMenuRequest(where: { $0 == .showSettings }) != nil
             else { return }
             if allowsEditing { settingsGroupID = library.id } else { UserFeedback.beep() }
+        }
+    }
+
+    /// 「コレクション」の節: 見出し(右端に「＋」)と一覧。節の全体が、新しいコレクションを作るドロップの受け口。
+    /// (body の GeometryReader の閉包の中に書くと、受け口の閉包の弱い捕まえ方が外側の暗黙の強い捕まえ方と食い違う ――
+    /// #ImplicitStrongCapture。メソッドに出してある。)
+    private func collectionsSection(_ collections: [BookCollection]) -> some View {
+        // コレクションを作る「＋」も、見出しの右端(2026-12-05、利用者の指摘: グループの「＋」が左ペインなのに、コレクションの
+        // 「＋」が中央の操作列にあるのは不統一)。見出しと一覧は、落とした本から新しいコレクションを作る受け口でもある。
+        VStack(spacing: 0) {
+            SmartSidebarHeader(titleKey: "Collections") { newCollectionButton }
+                .padding(.leading, Self.headerPadding)
+                .padding(.trailing, Self.groupPadding + Self.rowHeight / 2 - PanelIconButtonLabel.width / 2)
+                .padding(.top, 4)
+            collectionList(collections)
+        }
+        // 行の無い所(見出し・一覧の余白・「すべてのコレクション」)へ落とした本・フォルダから、新しいコレクションを作る
+        // (名前を訊く。ばらの本はまとめて 1 つ、棚のフォルダはフォルダごとに 1 つ ―― WelcomeDropHandling.createCollections)。
+        // 行の上は行の受け口が先に受ける(そのコレクションへ足す)。2026-12-05 までは、編集モードの間に中央へ落とした。
+        .modifier(CollectionTileDropTarget(
+            isEnabled: allowsEditing,
+            isTargeted: $isCreationDropTargeted,
+            refusesDrop: { false },
+            receive: { [weak appState, weak state, collectionStore, preferences] urls in
+                guard let state else { return }
+                WelcomeDropHandling.createCollections(
+                    fromDropped: urls, allowsEditing: true, state: state,
+                    collectionStore: collectionStore, preferences: preferences,
+                    notify: { appState?.postViewerNotice($0) }, waitHost: appState
+                )
+            }
+        ))
+        // 落とし先の印(行の上に居る間は、行の枠だけを出す)。
+        .overlay {
+            if isCreationDropTargeted, dropTargetCollectionID == nil {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .panelOutlinedAccent(in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .padding(3)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
@@ -357,6 +396,20 @@ struct CollectionSidebar: View {
         .accessibilityLabel(Text("New Collection Group"))
     }
 
+    /// コレクションを作る「＋」(「コレクション」の見出しの右端)。名前だけ先に決め、本はこの後の「本を追加」パネルで入れる
+    /// (1 冊も入らなければコレクションの行は作られない ―― AddBooksPanel の型コメント)。2026-12-05 までは中央の操作列にあった。
+    private var newCollectionButton: some View {
+        Button {
+            state.pendingCreations.append(.init(defaultName: "", books: [], fromShelf: false, fromDrop: false))
+        } label: {
+            Image(systemName: "plus").panelIconButtonLabel()
+        }
+        .buttonStyle(.borderless)
+        .disabled(!allowsEditing)
+        .help("New Collection")
+        .accessibilityLabel(Text("New Collection"))
+    }
+
     /// 落としたグループを、落とし先のグループが居た位置へ入れる。番号の振り直しだけを CollectionStore へ渡す。
     private func move(groupWithID draggedID: UUID, onto target: BookLibrary) -> Bool {
         guard draggedID != target.id else { return false }
@@ -487,9 +540,7 @@ struct CollectionSidebar: View {
     @ViewBuilder
     private func row(for collection: BookCollection) -> some View {
         let isOpened = collection.id == openedCollectionID
-        // 落とし先の枠は、落としたら受ける場面でだけ出す(下の受け口の refusesDrop と同じ条件)。
-        let acceptsDrop = state.isEditing || HomeBookDragTracker.isDragging(from: appState)
-        let isTarget = (dropTargetCollectionID == collection.id && acceptsDrop)
+        let isTarget = dropTargetCollectionID == collection.id
             || contextHighlight.highlightedRowID == collection.id.uuidString
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         listRowButton(
@@ -510,11 +561,9 @@ struct CollectionSidebar: View {
             }
         }
         .contextMenuHover(id: collection.id.uuidString, in: contextHighlight)
-        // 行の上に落とした本を、そのコレクションへ足す。受けるのは 2 つの場面(2026-12-05):
-        // - **このウインドウの中央から運んできた本**(いつでも。左に一覧があると、まず試したくなる操作 ―― レビュー)。足すだけで、
-        //   元のコレクションからは外さない(ミュージックのプレイリストと同じ。本を動かすわけではない)
-        // - 外(Finder など)から運んできたファイル: 編集モードの間だけ(中央の札と同じ。CollectionGridView.tile ―― 編集モードの
-        //   外では、落としたファイルは「開く」)
+        // 行の上に落とした本を、そのコレクションへ足す(2026-12-05。中央から運んできた本も、外 ―― Finder など ―― から運んできた
+        // ファイルも。編集モードは無い: 落とした場所が左ペインの行なら「足す」、中央なら「開く」)。中央から運んだ本は足すだけで、
+        // 元のコレクションからは外さない(ミュージックのプレイリストと同じ)。
         // フォルダと同期しているコレクションの行は、落とされても足さずに理由を知らせる(WelcomeDropHandling.add)。
         .modifier(CollectionTileDropTarget(
             isEnabled: allowsEditing,
@@ -528,10 +577,7 @@ struct CollectionSidebar: View {
                     }
                 }
             ),
-            refusesDrop: { [weak appState, weak state] in
-                let isFromThisWindow = appState.map { HomeBookDragTracker.isDragging(from: $0) } ?? false
-                return !(isFromThisWindow || (state?.isEditing ?? false))
-            },
+            refusesDrop: { false },
             receive: { [weak appState, collectionStore, coverExtractor, preferences] urls in
                 WelcomeDropHandling.addDropped(
                     urls, toCollection: collection.id, collectionStore: collectionStore,
@@ -542,7 +588,7 @@ struct CollectionSidebar: View {
         ))
         // **中央の札と同じメニュー**(2026-12-05 のレビュー。ファイルブラウザの「ツリーの行は、右ペインのそのフォルダと同じメニュー」と
         // 同じ決まり ―― CollectionGridView.tile)。相手はこの行の 1 つだけ(左の一覧は選択を持たない)。書き込む項目は消さずに
-        // 淡色(シークレットウインドウ)、「削除…」は札と同じく編集モードの間だけ。
+        // 淡色(シークレットウインドウ)。
         .contextMenu {
             Button("Open") { open(collection) }
             Divider()
@@ -564,9 +610,8 @@ struct CollectionSidebar: View {
             Divider()
             Button("Rename…") { renamingCollectionID = collection.id }
                 .disabled(!allowsEditing)
-            if allowsEditing && state.isEditing {
-                Button("Delete…", role: .destructive) { deletingCollectionID = collection.id }
-            }
+            Button("Delete…", role: .destructive) { deletingCollectionID = collection.id }
+                .disabled(!allowsEditing)
         }
     }
 

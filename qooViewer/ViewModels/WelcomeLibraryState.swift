@@ -68,7 +68,6 @@ final class WelcomeLibraryState: ObservableObject {
             // 戻れるように)。利用者が選んだモードは、ほかの機能が OFF の間でも保存する(3 つに増えて、全部 ON のときだけ
             // 保存するのでは、どれか 1 つを OFF にしている人の選択がずっと残らなくなった)。
             if !isForcingMode { defaults.set(mode.rawValue, forKey: Keys.mode) }
-            isEditing = false
             clearSelection()
             inspectorFocusRequest = nil
         }
@@ -278,8 +277,7 @@ final class WelcomeLibraryState: ObservableObject {
         didSet {
             guard selectedLibraryID != oldValue else { return }
             defaults.set(selectedLibraryID?.uuidString, forKey: Keys.selectedLibraryID)
-            // 画面が移ったら編集モードから出て、選択も捨てる(isEditing・selectedCollectionIDsのコメント参照)。
-            isEditing = false
+            // 画面が移ったら選択を捨てる(selectedCollectionIDsのコメント参照)。
             clearSelection()
             // 別の棚を見始めたら検索も捨てる(searchTextのコメント参照)。
             searchText = ""
@@ -295,8 +293,7 @@ final class WelcomeLibraryState: ObservableObject {
             guard openedCollectionID != oldValue else { return }
             // 出たコレクションの位置の控えは捨てる(入り直したら先頭から。一覧へ戻ったときは一覧の控えから ―― HomeScrollMemory)。
             if let oldValue { scrollMemory.forget(Self.scrollKey(collection: oldValue)) }
-            // 画面が移ったら編集モードから出て、選択も捨てる(isEditing・selectedCollectionIDsのコメント参照)。
-            isEditing = false
+            // 画面が移ったら選択を捨てる(selectedCollectionIDsのコメント参照)。
             clearSelection()
             // 検索はここでは触らない。一覧へ戻るときは残し、中へ入るときに残すかどうかは
             // 入り口のopenCollection(_:keepingSearch:)が先に決めてある(searchTextのコメント参照)。
@@ -335,21 +332,9 @@ final class WelcomeLibraryState: ObservableObject {
         openedCollectionID = id
     }
 
-    /// 編集モード。**コレクションに入れる・外す操作を前に出すモード**(2026-09-27 から。ホームの操作の統一、
-    /// docs/plans/home-interaction-design.md)。効くのは、ドロップの意味(開く → 登録する)・全選択とゴミ箱・右クリックの
-    /// 「削除…」「コレクションから削除」・見出しの名前のクリックでの名前の変更・選択の丸い印。**クリックの意味は変えない**
-    /// (モードの外でも中でも「選ぶ」。以前は外で「開く」、中で選択のトグルだった)。「足す」操作はモードと無関係
-    /// (LibraryPaneControls.isEditingのコメント参照)。
-    ///
-    /// **入っても出ても選択は捨てない**(選択はモードの外でもできるようになったので、出入りで消すと、選んでから鉛筆を押した
-    /// ものが消える)。見えていないものをゴミ箱が消さない決まりは、画面が移ったときに捨てることで守る(selectedCollectionIDs)。
-    ///
-    /// **画面が移ったら必ず解除する。** 本を開いたとき(ContentViewの`currentBook`のonChange)に
-    /// 加えて、ライブラリを移ったとき・コレクションの中へ入った/出たときも解除する
-    /// (ユーザー指摘 2026-09-09)。編集モードはいま見えているものに手を入れるための状態なので、
-    /// 別のものを見始めた時点で持ち越す理由が無い ―― 持ち越すと、入った先でクリックの意味が
-    /// 変わったままなのに、なぜそうなっているのかが画面から読めない。
-    @Published var isEditing = false
+    // 編集モードは無い(2026-12-05、利用者の判断)。それまでは `isEditing` が、ドロップの意味(開く → 登録する)・全選択と
+    // ゴミ箱のボタン・右クリックの「削除…」「コレクションから削除」・選択の丸い印を出し入れしていた。左ペインができて登録する
+    // ドロップの落とし先が中央と別になり、削除は確認と ⌘Z があるので、モードごと無くした(WelcomeView の型コメント)。
 
     /// 選んだコレクション/本。規則はスマートライブラリのグリッドと同じ `GridSelection`(クリックで選ぶ、⌘ で足す/外す、
     /// ⇧ で範囲、矢印キー。2026-09-27 から。それまでは編集モードの中でだけ、クリックで選ぶ/外すができた)。
@@ -651,7 +636,6 @@ final class WelcomeLibraryState: ObservableObject {
     /// 本を開いたとき・ウェルカム画面から離れるときの後始末。編集モードと出しかけのシートを
     /// 畳む(コレクションの中に居ることと選択は保つ ―― openedCollectionID・selectedCollectionIDsのコメント参照)。
     func endEditing() {
-        isEditing = false
         pendingCreations = []
         addingBooks = nil
         menuRequest = nil

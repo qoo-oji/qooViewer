@@ -21,7 +21,7 @@ struct HomeMenuTests {
     ) -> HomeMenuState {
         HomeMenuState(
             isShown: true, mode: .shelf, allowsEditing: allowsEditing, libraryID: UUID(),
-            openedCollectionID: opened, isEditing: true,
+            openedCollectionID: opened,
             selectedCollectionIDs: collections, selectedItemIDs: items
         )
     }
@@ -67,7 +67,6 @@ struct HomeMenuTests {
         reading.isShown = false
         #expect(reading.collectionTargets.isEmpty)
         #expect(!reading.canCreateLibrary)
-        #expect(!reading.canToggleEditing)
 
         var browsing = shelf(opened: id, items: [UUID()])
         browsing.mode = .browser
@@ -82,7 +81,6 @@ struct HomeMenuTests {
         #expect(!privateWindow.canDeleteCollections)
         #expect(!privateWindow.canRemoveItems)
         #expect(!privateWindow.canCreateLibrary)
-        #expect(!privateWindow.canToggleEditing)
     }
 
     @Test("最後の1つのライブラリは削除できない")

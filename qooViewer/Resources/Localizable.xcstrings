@@ -11734,22 +11734,6 @@
         }
       }
     },
-    "Delete Selected Collections" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Delete Selected Collections"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選択したコレクションを削除"
-          }
-        }
-      }
-    },
     "Delete Selected…" : {
       "localizations" : {
         "en" : {
@@ -12670,22 +12654,6 @@
         }
       }
     },
-    "Drag books here to add them" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drag books here to add them"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ここに本をドラッグすると追加できます"
-          }
-        }
-      }
-    },
     "Drag books here, or use “Add Books…”." : {
       "localizations" : {
         "en" : {
@@ -12795,22 +12763,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "末尾の「side」「part」などを削除"
-          }
-        }
-      }
-    },
-    "Drop books or folders here to make a collection" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drop books or folders here to make a collection"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本やフォルダをここに落とすとコレクションを作れます"
           }
         }
       }
@@ -12947,22 +12899,6 @@
         }
       }
     },
-    "Edit" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edit"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "編集"
-          }
-        }
-      }
-    },
     "Edit Bookmarks & Layout" : {
       "localizations" : {
         "en" : {
@@ -13056,22 +12992,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "メタデータの編集…"
-          }
-        }
-      }
-    },
-    "Edit Mode" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edit Mode"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "編集モード"
           }
         }
       }
@@ -25288,22 +25208,6 @@
         }
       }
     },
-    "Remove Selected Books" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remove Selected Books"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選択した本をコレクションから削除"
-          }
-        }
-      }
-    },
     "Remove This Condition" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -37028,22 +36932,6 @@
         }
       }
     },
-    "This collection is synced with a folder. Books are removed by moving them out of that folder." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This collection is synced with a folder. Books are removed by moving them out of that folder."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フォルダと同期しています。そのフォルダの外へ本を移すと外れます。"
-          }
-        }
-      }
-    },
     "Books put in the synced folder appear here" : {
       "localizations" : {
         "en" : {
@@ -37072,6 +36960,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "同期していたフォルダが無くなったため、コレクション「%@」を削除しました。"
+          }
+        }
+      }
+    },
+    "Use ＋ in the left pane, or drop books or folders on the list there, to make a collection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use ＋ in the left pane, or drop books or folders on the list there, to make a collection"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左ペインの「＋」か、左の一覧へ本やフォルダをドロップして、コレクションを作れます"
+          }
+        }
+      }
+    },
+    "Add books with ＋, or drop them on this collection in the left pane" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add books with ＋, or drop them on this collection in the left pane"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「＋」で本を追加するか、左の一覧のこのコレクションへ本をドロップしてください"
           }
         }
       }

@@ -246,11 +246,6 @@ struct HomeMenuItems: View {
 
         Divider()
 
-        Toggle("Edit Mode", isOn: Binding(
-            get: { [home] in home.isShelfShown && home.isEditing },
-            set: { [weak appState] _ in appState?.welcomeLibrary?.isEditing.toggle() }
-        ))
-        .disabled(!home.canToggleEditing)
         Button("Collection Group Settings…") { [weak appState] in Self.request(.showSettings, appState) }
             .disabled(!home.canShowLibrarySettings)
         Button("Collection Settings…") { [weak appState] in Self.request(.showSettings, appState) }

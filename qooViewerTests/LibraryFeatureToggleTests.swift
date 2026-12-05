@@ -44,11 +44,9 @@ struct LibraryFeatureToggleTests {
         let state = WelcomeLibraryState(defaults: suite.defaults)
         #expect(state.isLibraryFeatureEnabled)
         #expect(state.mode == .shelf)
-        state.isEditing = true
 
         state.isLibraryFeatureEnabled = false
         #expect(state.mode == .browser)
-        #expect(!state.isEditing)
         // 本棚へは切り替えられない。
         state.mode = .shelf
         #expect(state.mode == .browser)

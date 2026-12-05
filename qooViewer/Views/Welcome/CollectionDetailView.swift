@@ -7,8 +7,8 @@ import SwiftUI
 /// コレクションの中(改善要望5)。登録した本のカバーを並べる。
 ///
 /// クリックで選び、ダブルクリック・Return・⌘↓ で開く(2026-09-27、ホームの操作の統一。環境設定「クリック 1 回で開く」なら
-/// 1 回で開く。規則は HomeGridInteraction)。⌘↑・Esc・見出しの ‹ で一覧へ戻る。編集モード中はカバーの左上に選択の印
-/// (SelectionCheckmarkBadge)が出て、選んだ本を右上のゴミ箱でまとめてコレクションから削除できる(本の実体は消えない)。
+/// 1 回で開く。規則は HomeGridInteraction)。⌘↑・Esc・見出しの ‹ で一覧へ戻る。選んだ本は、右クリック・Delete キー・
+/// メニューバーの「ホーム」からコレクションから外せる(本の実体は消えない。2026-12-05 までは編集モードの中のゴミ箱)。
 ///
 /// カバーの下に何を書くかは**アプリ全体の設定**(環境設定「外観」→「ウェルカム画面」。
 /// `AppPreferences.collectionCoverCaptionStyle`)。既定は**何も書かない** ―― カバーがそのまま
@@ -163,21 +163,6 @@ struct CollectionDetailView: View {
                               keeping: state.bookKeptWhileEditing)
     }
 
-    /// いま出ている本が残らず選ばれているか。空のときは false(押せる先が無い)。
-    private var isEveryItemSelected: Bool {
-        let shown = items
-        return !shown.isEmpty && shown.allSatisfy { state.selectedItemIDs.contains($0.id) }
-    }
-
-    /// 全選択 / 全選択解除。**いま出ているぶんだけ**を入れ替える(CollectionGridViewと同じ)。
-    private func toggleSelectAll() {
-        if isEveryItemSelected {
-            state.clearSelection()
-        } else {
-            state.selectedItemIDs = Set(items.map(\.id))
-        }
-    }
-
     /// このカバーで残す位置(本ごとの上書き ?? ライブラリの既定。CollectionGridViewと同じ)。
     private func cropAnchor(for item: CollectionItem) -> CoverCropAnchor {
         layoutStore.bookLayoutSettings(forBookID: item.bookID)?.coverCropAnchor
@@ -315,15 +300,6 @@ struct CollectionDetailView: View {
                     )
                 },
                 canAdd: !collection.isSynced,
-                isAllSelected: isEveryItemSelected,
-                canSelectAll: !items.isEmpty,
-                onToggleSelectAll: { toggleSelectAll() },
-                deleteHelp: collection.isSynced
-                    ? "This collection is synced with a folder. Books are removed by moving them out of that folder." : "Remove Selected Books",
-                // 相手は表示中 ∩ 選択(監査 H-1。以前は生の選択で、検索で隠れた本まで外した)。
-                canDelete: !collection.isSynced && items.contains { state.selectedItemIDs.contains($0.id) },
-                onDelete: { removeItems(items.map(\.id).filter(state.selectedItemIDs.contains)) },
-                isEditing: $state.isEditing,
                 sort: $state.itemSort,
                 // 本の行には「更新日時」に相当する情報が無い(CollectionStore.items(in:sort:))。
                 // 「タイトル」を出すのはこの画面だけ(ユーザー要望 2026-09-10。
@@ -560,7 +536,6 @@ struct CollectionDetailView: View {
     }
 
     private func cell(for item: CollectionItem) -> some View {
-        let isEditing = allowsEditing && state.isEditing
         let isSelected = state.selectedItemIDs.contains(item.id)
         let shape = RoundedRectangle(
             cornerRadius: CollectionCoverThumbnail.cornerRadius(forWidth: state.coverSize),
@@ -582,7 +557,7 @@ struct CollectionDetailView: View {
                 }
             )
             // 選択中の枠と印(CollectionTileと同じ形・同じ理由。輪郭の扱いは
-            // SelectionCheckmarkBadgeの型コメント参照)。**カバーにだけ掛ける** ――
+            // SelectionEmphasisBorder の型コメント参照)。**カバーにだけ掛ける** ――
             // 下の文字まで枠で囲むと、選んだ範囲がカバー1枚に見えなくなる。
             .overlay {
                 SelectionEmphasisBorder(shape: shape, isFocused: isGridFocused)
@@ -592,11 +567,6 @@ struct CollectionDetailView: View {
             // 右クリックの相手の枠(常に置いたまま色だけ変える ―― HomeContextMenuTargetBorder)。
             .overlay {
                 HomeContextMenuTargetBorder(shape: shape, isTarget: isContextTarget(item))
-            }
-            .overlay(alignment: .topLeading) {
-                if isEditing {
-                    SelectionCheckmarkBadge(isSelected: isSelected, size: state.coverSize)
-                }
             }
             // 開く前の確かめが長引いている本(眠っている NAS へ繋ぎに行っている等)。以前は何も出ないまま固まっていた
             // (withExistingURL(of:) のコメント。2026-09-27、表示の切り替えの監査の 11)。カバーの上に置くのですりガラス面の
@@ -695,21 +665,18 @@ struct CollectionDetailView: View {
             // 「本の書き出し」(2026-09-23、ファイルブラウザ・ビューアの右クリックと同じ)。書き出し自体は保存データを書かないので、
             // シークレットウインドウでも使える(カバーの選択は淡色、ページ一覧のディスクキャッシュも読み書きしない)。
             BookExportMenu(isEnabled: isSingle && exportRequest == nil) { format in startExport(item.id, format: format) }
-            // コレクションから外す操作は、ゴミ箱と同じく編集モードの中に置く(2026-09-27 から ⌘Z で取り消せる)。
+            // コレクションから外す操作は、いつでも出す(2026-12-05 に編集モードを無くした。確認は出さず、⌘Z で取り消せる)。
+            // 書き込みなので、シークレットウインドウでは淡色。フォルダと同期しているコレクションでも淡色(手では外せない)。
             //
             // **「別のコレクションへ移す」は置かない**(2026-09-09に一度入れて同日に撤回した)。
             // 自動登録フォルダを持つコレクションから本を移しても、次の走査でそのまま戻ってくる
             // ―― 移動が成立したりしなかったりする操作は、右クリックの一項目としては読めない。
-            // 移したいときは、移す先へ本を足してから元から外す。
-            if allowsEditing && state.isEditing {
-                Divider()
-                Button("Remove from Collection", role: .destructive) {
-                    // 確認は出さない(⌘Z で取り消せる。どの入り口も同じ扱い)。
-                    removeItems(contextTargets(for: item).map(\.id))
-                }
-                // フォルダと同期しているコレクションでは淡色(手では外せない)。
-                .disabled(collection.isSynced)
+            // 移したいときは、移す先へ本を足してから元から外す(左ペインの行へドラッグすれば足せる)。
+            Divider()
+            Button("Remove from Collection", role: .destructive) {
+                removeItems(contextTargets(for: item).map(\.id))
             }
+            .disabled(!allowsEditing || collection.isSynced)
         }
     }
 
@@ -910,9 +877,7 @@ struct CollectionDetailView: View {
             Text(
                 collection.isSynced
                     ? "Books put in the synced folder appear here"
-                    : allowsEditing && state.isEditing
-                        ? "Drag books here to add them"
-                        : "You can also open by dragging and dropping here"
+                    : "Add books with ＋, or drop them on this collection in the left pane"
             )
             .font(.caption)
             .foregroundStyle(.tertiary)
@@ -947,6 +912,17 @@ struct CollectionDetailView: View {
         // Tab は左ペインの一覧へ焦点を移す(CollectionGridView.handleKey と同じ)。
         if press.key == .tab, press.modifiers.isDisjoint(with: [.command, .option, .control]) {
             state.requestCollectionSidebarFocus()
+            return .handled
+        }
+        // Delete(⌫ / ⌦)は、選んでいる本をコレクションから外す(⌘Z で取り消せる。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
+        // 断る場合(シークレットウインドウ・同期しているコレクション・何も選んでいない)は removeItems が鳴らして理由を知らせる。
+        if press.key == .delete || press.key == .deleteForward,
+           press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) {
+            if allowsEditing {
+                removeItems(items.map(\.id).filter(state.selectedItemIDs.contains))
+            } else {
+                UserFeedback.beep()
+            }
             return .handled
         }
         guard let command = HomeGridInteraction.keyCommand(

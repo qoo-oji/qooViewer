@@ -68,7 +68,6 @@ struct HomeMenuState: Equatable {
     /// いま見ているライブラリ(保存されていた id の実体が無ければ先頭へ読み替えた後)。
     var libraryID: UUID?
     var openedCollectionID: UUID?
-    var isEditing = false
     /// 一覧で選んでいるコレクション(表示順)。コレクションの中にいる間は空。
     var selectedCollectionIDs: [UUID] = []
     /// コレクションの中で選んでいる本(表示順)。
@@ -157,7 +156,6 @@ struct HomeMenuState: Equatable {
         guard allowsEditing, !itemTargets.isEmpty else { return false }
         return !(openedCollectionID.map(syncedCollectionIDs.contains) ?? false)
     }
-    var canToggleEditing: Bool { isShelfShown && allowsEditing }
     var canShowLibrarySettings: Bool { isShelfShown && allowsEditing && openedCollectionID == nil }
     var canShowCollectionSettings: Bool { isShelfShown && allowsEditing && openedCollectionID != nil }
 

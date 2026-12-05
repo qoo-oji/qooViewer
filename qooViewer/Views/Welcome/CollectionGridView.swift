@@ -73,8 +73,6 @@ struct CollectionGridView: View {
     @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
     /// 頭文字で選ぶ(type-select)の入力の控え。
     @State private var typeSelect = HomeTypeSelect()
-    /// ファイルを運んでいる間、その上にある札(編集モードのとき。落とすとその札のコレクションへ足す)。
-    @State private var dropTargetCollectionID: UUID?
 
     /// 検索欄の文字列を照合できる形にしたもの。空欄ならnil(絞り込まない)。
     private var searchQuery: LibrarySearchQuery? {
@@ -92,17 +90,8 @@ struct CollectionGridView: View {
             WelcomePaneHeaderLayout {
                 Color.clear.frame(width: 0, height: 0)
                 WelcomeSearchField(text: $state.searchText, prompt: "Search Collections", focus: $isSearchFocused)
+                // コレクションを作る「＋」は左ペインの見出しにある(CollectionSidebar)。ここは並べ替えと大きさだけ。
                 LibraryPaneControls(
-                    addHelp: "New Collection",
-                    onAdd: { beginCreatingCollection() },
-                    isAllSelected: isEveryCollectionSelected,
-                    canSelectAll: !collections.isEmpty,
-                    onToggleSelectAll: { toggleSelectAll() },
-                    deleteHelp: "Delete Selected Collections",
-                    // 相手は表示中 ∩ 選択(監査 H-1。以前は生の選択で、見えていない棚まで消した)。
-                    canDelete: !selectedShownCollectionIDs.isEmpty,
-                    onDelete: { deletingCollectionIDs = selectedShownCollectionIDs },
-                    isEditing: $state.isEditing,
                     sort: $state.collectionSort,
                     // コレクションそのものには書誌のタイトルが無いので「タイトル」は出さない
                     // (ItemSortOptionの型コメント参照)。
@@ -230,22 +219,6 @@ struct CollectionGridView: View {
               collection.library?.id == library.id
         else { return nil }
         return collection
-    }
-
-    /// いま出ているコレクションが残らず選ばれているか。空のときは false(押せる先が無い)。
-    private var isEveryCollectionSelected: Bool {
-        let shown = collections
-        return !shown.isEmpty && shown.allSatisfy { state.selectedCollectionIDs.contains($0.id) }
-    }
-
-    /// 全選択 / 全選択解除。**いま出ているぶんだけ**を入れ替える ―― 選択は「いま目に見えて
-    /// いる印」がすべて、という決まりに合わせる(WelcomeLibraryState.selectedCollectionIDs参照)。
-    private func toggleSelectAll() {
-        if isEveryCollectionSelected {
-            state.clearSelection()
-        } else {
-            state.selectedCollectionIDs = Set(collections.map(\.id))
-        }
     }
 
     private func confirmDeletion() {
@@ -414,6 +387,16 @@ struct CollectionGridView: View {
             state.requestCollectionSidebarFocus()
             return .handled
         }
+        // Delete(⌫ / ⌦)は、選んでいるコレクションの削除(確認を出す。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
+        if press.key == .delete || press.key == .deleteForward,
+           press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) {
+            guard allowsEditing, !selectedShownCollectionIDs.isEmpty else {
+                UserFeedback.beep()
+                return .handled
+            }
+            deletingCollectionIDs = selectedShownCollectionIDs
+            return .handled
+        }
         guard let command = HomeGridInteraction.keyCommand(
             key: press.key, characters: press.characters, modifiers: press.modifiers
         ) else { return .ignored }
@@ -487,11 +470,9 @@ struct CollectionGridView: View {
                     retaining: image, cellCount: cellCount, minimumCellCount: minimumCellCount
                 )
             },
-            isEditing: allowsEditing && state.isEditing,
             isSelected: state.selectedCollectionIDs.contains(collection.id),
             isFocused: isGridFocused,
-            // 右クリックの相手・ファイルを落とす先のどちらでも同じ枠(どちらも「これが相手」の印)。
-            isContextTarget: isContextTarget(collection) || dropTargetCollectionID == collection.id,
+            isContextTarget: isContextTarget(collection),
             onClick: { clicked(collection) }
         )
         let targets = contextTargets(for: collection)
@@ -499,36 +480,13 @@ struct CollectionGridView: View {
         // 2026-09-09)。押せてしまうと、右クリックした1つだけに効くのか選んだ全部に効くのかが
         // 画面から読めない。
         let isSingle = targets.count == 1
-        // 右クリックのメニューは**いつでも付ける**(2026-09-27、ホームの操作の統一。監査 #30。それまでは編集モードの中だけで、
-        // 閲覧中はメニューが出なかった)。**削除だけは今どおり編集モードの中**(利用者の判断 ―― 取り消せない書き込みなので、
-        // ゴミ箱と同じくモードの奥に置く)。シークレットウインドウでは書き込む項目を淡色にする(消さない ―― 利用者の決定 2026-09-23)。
+        // 右クリックのメニューは**いつでも付ける**(2026-09-27、ホームの操作の統一。監査 #30)。「削除…」もいつでも出す
+        // (2026-12-05 に編集モードを無くした。確認を出し、⌘Z で取り消せる)。シークレットウインドウでは書き込む項目を淡色にする
+        // (消さない ―― 利用者の決定 2026-09-23)。
         tile
             .contextMenuHover(id: collection.id.uuidString, in: contextHighlight)
-            // 編集モードでは、札の上に落とした本はその札のコレクションへ足す(2026-09-27、ホームの操作の統一。監査 #36 ―― 以前は
-            // 札の上でも余白と同じく新しいコレクションを作っていた)。札の外(余白)はウインドウ全体の受け口のまま(WelcomeDropHandling)。
-            .modifier(CollectionTileDropTarget(
-                isEnabled: allowsEditing && state.isEditing,
-                isTargeted: Binding(
-                    get: { dropTargetCollectionID == collection.id },
-                    set: { targeted in
-                        if targeted {
-                            dropTargetCollectionID = collection.id
-                        } else if dropTargetCollectionID == collection.id {
-                            dropTargetCollectionID = nil
-                        }
-                    }
-                ),
-                refusesDrop: { [weak appState] in
-                    appState.map { HomeBookDragTracker.isDragging(from: $0) } ?? false
-                },
-                receive: { [weak appState] urls in
-                    WelcomeDropHandling.addDropped(
-                        urls, toCollection: collection.id, collectionStore: collectionStore,
-                        coverExtractor: coverExtractor, preferences: preferences,
-                        notify: { appState?.postViewerNotice($0) }, waitHost: appState
-                    )
-                }
-            ))
+            // 札の上に落とした本は、ほかの場所と同じく「開く」(中央へのドロップはいつでも開く。コレクションへ足すのは左ペインの行へ ――
+            // 2026-12-05 に編集モードを無くした。それまでは編集モードの間だけ、札の上に落とすとその札のコレクションへ足していた)。
             .contextMenu {
                 Button("Open") { open(collection) }
                     .disabled(!isSingle)
@@ -551,11 +509,10 @@ struct CollectionGridView: View {
                 Divider()
                 Button("Rename…") { renamingCollectionID = collection.id }
                     .disabled(!isSingle || !allowsEditing)
-                if allowsEditing && state.isEditing {
-                    Button("Delete…", role: .destructive) {
-                        deletingCollectionIDs = targets.map(\.id)
-                    }
+                Button("Delete…", role: .destructive) {
+                    deletingCollectionIDs = targets.map(\.id)
                 }
+                .disabled(!allowsEditing)
             }
     }
 
@@ -629,10 +586,6 @@ struct CollectionGridView: View {
             ?? library.coverCropAnchor
     }
 
-    /// いまこの画面へのドロップが「登録」になるか(閲覧中は「開く」)。
-    /// シークレットウインドウは編集モードに入れないので常にfalse。
-    private var isRegisteringDrops: Bool { allowsEditing && state.isEditing }
-
     private var emptyMessage: some View {
         VStack(spacing: 16) {
             Spacer(minLength: 0)
@@ -659,14 +612,8 @@ struct CollectionGridView: View {
             Text("No collections to show")
                 .foregroundStyle(.secondary)
                 .panelOutlinedContent()
-            // ドロップの意味は編集モードで変わる(閲覧中は開く / 編集モード中は登録する。
-            // WelcomeView.handleDrop参照)ので、**案内も一緒に変える**。編集モードに入っても
-            // 「落とせば開けます」と出したままだったのは間違い(ユーザー指摘 2026-09-09)。
-            Text(
-                isRegisteringDrops
-                    ? "Drop books or folders here to make a collection"
-                    : "You can also open by dragging and dropping here"
-            )
+            // コレクションの作り方を言う(2026-12-05 から、左ペインの「＋」か、左の一覧へのドロップ。中央へのドロップは開く)。
+            Text("Use ＋ in the left pane, or drop books or folders on the list there, to make a collection")
             .font(.caption)
             .foregroundStyle(.tertiary)
             .panelOutlinedContent()
@@ -675,16 +622,9 @@ struct CollectionGridView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func beginCreatingCollection() {
-        // 名前だけ先に決める(本はこの後の「本を追加」パネルで入れる)。1冊も入らなければ
-        // コレクションの行は作られない(AddBooksPanelの型コメント参照)。
-        state.pendingCreations.append(
-            .init(defaultName: "", books: [], fromShelf: false, fromDrop: false)
-        )
-    }
 }
 
-/// 札をファイルの落とし先にする(編集モードのときだけ。CollectionGridView.tile)。受け口の中身は本を開く経路と同じ
+/// 行をファイルの落とし先にする(左ペインのコレクションの行。CollectionSidebar.row)。受け口の中身は本を開く経路と同じ
 /// `fileURLDropTarget`(URL の取り出しを 1 か所に保つ ―― BookFileDropTarget.swift)。
 struct CollectionTileDropTarget: ViewModifier {
     let isEnabled: Bool
