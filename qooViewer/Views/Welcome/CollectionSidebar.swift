@@ -34,6 +34,8 @@ struct CollectionSidebar: View {
     @Environment(\.locale) private var locale
     /// 選択中のボタン・行の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
     @Environment(\.appearsActive) private var appearsActive
+    /// 削除を取り消せるようにする積み場所(DataUndoStack。行の右クリックの「削除…」)。
+    @Environment(\.dataUndoStack) private var dataUndo
     @ObservedObject var state: WelcomeLibraryState
     /// いま見ているグループ(未選択・消えたときは先頭へ読み替えた後の値)。
     let library: BookLibrary
@@ -48,6 +50,10 @@ struct CollectionSidebar: View {
     @State private var dropTargetCollectionID: UUID?
     /// 設定のポップオーバーを出しているグループ(ボタンの右の歯車。メニューバーの「コレクショングループの設定…」からも)。
     @State private var settingsGroupID: UUID?
+    /// マウスが乗っているグループの行(歯車はその行にだけ出す)。
+    @State private var hoveredGroupID: UUID?
+    /// 削除の確認を出しているコレクション(行の右クリック。編集モードの間だけ)。
+    @State private var deletingCollectionID: UUID?
     /// 名前を変えるコレクション(行の右クリック)。
     @State private var renamingCollectionID: UUID?
     /// 右クリックの相手の枠。
@@ -102,7 +108,10 @@ struct CollectionSidebar: View {
                 // いちばん下に同じ形の行で置いていて、グループの 1 つに見えた)。
                 Group {
                     SmartSidebarHeader(titleKey: "Collection Groups") { newGroupButton }
-                        .padding(.horizontal, Self.headerPadding)
+                        .padding(.leading, Self.headerPadding)
+                        // 「＋」の中心を、下の行の歯車の中心と縦に揃える(2026-12-05、利用者の指摘。見出しの余白のままだと
+                        // 数ポイント左へずれた)。歯車は行の右端(groupPadding)から rowHeight の幅。
+                        .padding(.trailing, Self.groupPadding + Self.rowHeight / 2 - PanelIconButtonLabel.width / 2)
                         .padding(.top, 4)
                     groups
                         .frame(maxHeight: min(groupsContentHeight, max(120, proxy.size.height * 0.45)))
@@ -138,6 +147,30 @@ struct CollectionSidebar: View {
         }
         .onChange(of: renamingCollectionID != nil && renamingCollection == nil) { _, isStale in
             if isStale { renamingCollectionID = nil }
+        }
+        // 行の右クリックの「削除…」の確認(文言は中央の札の「削除…」と同じ。CollectionGridView)。
+        .alert(
+            "Delete the collection “\(deletingCollection?.name ?? "")”?",
+            isPresented: Binding(
+                get: { deletingCollection != nil },
+                set: { if !$0 { deletingCollectionID = nil } }
+            )
+        ) {
+            Button("Cancel", role: .cancel) { deletingCollectionID = nil }
+            Button("Delete", role: .destructive) {
+                // 確認を出している間に別のウインドウが消している・移していることがあるので、引き直す。
+                if let target = deletingCollection {
+                    // 中を開いているコレクションなら、先に一覧へ戻す(消した行を中央の画面が描き直しで読まないように)。
+                    if state.openedCollectionID == target.id { state.openedCollectionID = nil }
+                    DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
+                }
+                deletingCollectionID = nil
+            }
+        } message: {
+            Text("Book files aren’t deleted.")
+        }
+        .onChange(of: deletingCollectionID != nil && deletingCollection == nil) { _, isStale in
+            if isStale { deletingCollectionID = nil }
         }
         // メニューバーの「ホーム」▸「コレクショングループの設定…」(コレクションの一覧を出している間だけ有効な項目。中に居る間の
         // 「コレクションの設定…」は CollectionDetailView が受ける)。見ているグループの歯車を押したのと同じ。
@@ -183,9 +216,22 @@ struct CollectionSidebar: View {
 
     /// グループ 1 行: 選ぶボタンと、その右の設定の歯車。
     private func groupRow(for group: BookLibrary) -> some View {
-        HStack(spacing: Self.groupGearSpacing) {
+        // 歯車は、マウスが乗っている行と、設定を出している行にだけ見せる(2026-12-05 のレビュー ―― 全部の行に出すとうるさい。
+        // Mac の定石。選んでいるグループの行に出しっぱなしにするのも、うるさいので止めた ―― 利用者の指摘)。隠している間も場所は取ったままなので、ボタンの幅は変わらない。
+        // 同じ設定は右クリックの「コレクショングループの設定…」からも出せる。
+        let showsGear = hoveredGroupID == group.id || settingsGroupID == group.id
+        return HStack(spacing: Self.groupGearSpacing) {
             groupButton(for: group)
             groupSettingsButton(for: group)
+                .opacity(showsGear ? 1 : 0)
+                .accessibilityHidden(!showsGear)
+        }
+        .onHover { isInside in
+            if isInside {
+                hoveredGroupID = group.id
+            } else if hoveredGroupID == group.id {
+                hoveredGroupID = nil
+            }
         }
     }
 
@@ -220,10 +266,10 @@ struct CollectionSidebar: View {
     @ViewBuilder
     private func groupButton(for group: BookLibrary) -> some View {
         let isSelected = group.id == library.id
-        // コレクションの中に居る間は、選んでいるグループを灰色の選択に落とす(2026-12-05 のレビュー)。現在地は下の一覧の
-        // コレクションの行で、グループはその親 ―― 同じアクセント色が縦に並ぶと、どれが現在地か迷う。一覧を見ている間は
-        // グループが現在地なのでアクセント色(後ろのウインドウでは、どちらも灰色)。
-        let isEmphasized = appearsActive && openedCollectionID == nil
+        // コレクションの中に居る間も、選んでいるグループの色は変えない(2026-12-05、利用者の判断)。レビューで一度、中に居る間は
+        // 灰色の選択に落とした(現在地はコレクションの行、という読み)が、選んでいる事実は変わらないのに色が変わるほうが
+        // 違和感があった。
+        let isEmphasized = appearsActive
         let name = group.displayName(language: locale)
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         Button {
@@ -270,6 +316,9 @@ struct CollectionSidebar: View {
         )
         // 右クリックはいつでも付け、書き込む項目は**消さずに淡色**にする(2026-10-04 の監査 X-4・決定 8)。
         .contextMenu {
+            Button("Collection Group Settings…") { settingsGroupID = group.id }
+                .disabled(!allowsEditing)
+            Divider()
             Button("Rename…") { state.request(.renameLibrary(group.id)) }
                 .disabled(!allowsEditing)
             // 最後の 1 つは消させない ―― グループが無くなるとコレクションを置く先が無くなる(CollectionStore.delete(_ library:))。
@@ -400,8 +449,9 @@ struct CollectionSidebar: View {
                 )
             }
         ))
-        // 書き込む項目は消さずに淡色(シークレットウインドウ)。削除は中央の一覧の編集モードから(取り消しの積み場所と
-        // 「表示中 ∩ 選択」の決まりをそちらが持つ)。
+        // **中央の札と同じメニュー**(2026-12-05 のレビュー。ファイルブラウザの「ツリーの行は、右ペインのそのフォルダと同じメニュー」と
+        // 同じ決まり ―― CollectionGridView.tile)。相手はこの行の 1 つだけ(左の一覧は選択を持たない)。書き込む項目は消さずに
+        // 淡色(シークレットウインドウ)、「削除…」は札と同じく編集モードの間だけ。
         .contextMenu {
             Button("Open") { open(collection) }
             Divider()
@@ -412,8 +462,19 @@ struct CollectionSidebar: View {
             }
             .disabled(!allowsEditing)
             Divider()
+            if allowsEditing {
+                moveMenu(for: collection)
+            } else if collectionStore.libraries.count > 1 {
+                // `.contextMenu` の中の `Menu` には `.disabled` が効かないので、押せない `Button` で描く
+                // (FileBrowserDisabledSubmenu の型コメント)。
+                FileBrowserDisabledSubmenu(title: String(localized: "Move to Collection Group", language: locale))
+            }
+            Divider()
             Button("Rename…") { renamingCollectionID = collection.id }
                 .disabled(!allowsEditing)
+            if allowsEditing && state.isEditing {
+                Button("Delete…", role: .destructive) { deletingCollectionID = collection.id }
+            }
         }
     }
 
@@ -457,6 +518,40 @@ struct CollectionSidebar: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
+    }
+
+    /// 別のコレクショングループへ移す(中央の札の右クリックと同じ。CollectionGridView.moveMenu)。グループが 1 つなら項目ごと
+    /// 出さない。移す先に同じ名前のコレクションがあるグループは選べないようにし、理由を名前に添える(CollectionStore.canMove)。
+    @ViewBuilder
+    private func moveMenu(for collection: BookCollection) -> some View {
+        let others = collectionStore.libraries.filter { $0.id != library.id }
+        if !others.isEmpty {
+            Menu("Move to Collection Group") {
+                ForEach(others, id: \.id) { target in
+                    let canMove = collectionStore.canMove(collection, to: target)
+                    Button {
+                        guard collectionStore.move([collection], to: target) else { return }
+                        // 移したものは今見えていないので選択から外し、開いていたなら一覧へ戻る(WelcomeLibraryState.collectionsMovedAway)。
+                        state.collectionsMovedAway([collection.id])
+                    } label: {
+                        if canMove {
+                            Text(target.displayName(language: locale))
+                        } else {
+                            Text("\(target.displayName(language: locale)) (name already used)")
+                        }
+                    }
+                    .disabled(!canMove)
+                }
+            }
+        }
+    }
+
+    /// 削除の確認の相手。このグループにあるものだけ(確認の間に別のウインドウが消した・移したら nil ―― 確認を下ろす)。
+    private var deletingCollection: BookCollection? {
+        guard let collection = deletingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
+              collection.library?.id == library.id
+        else { return nil }
+        return collection
     }
 
     /// 行を押した: そのコレクションの中へ。開いているコレクションの行なら何もしない。
