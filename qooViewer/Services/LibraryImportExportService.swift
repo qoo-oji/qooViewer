@@ -1206,14 +1206,18 @@ enum LibraryImportExportService {
                     // (まだ設定されていないときだけ入れる)。JSONを追加で取り込んだだけで、
                     // 手元で決めた自動登録フォルダが差し替わるのは筋が通らない。
                     if existing.autoFolderPath == nil {
-                        applyAutoFolder(exportedCollection, to: existing, collectionStore: collectionStore, mounts: mounts)
+                        // 既にあるコレクションへは、同期の印は入れない(手元で集めた本が、読み込んだだけで外れる。
+                        // 2026-12-05 のコードレビュー)。フォルダだけ入れる(足すだけ)。
+                        applyAutoFolder(
+                            exportedCollection, to: existing, collectionStore: collectionStore, mounts: mounts, allowsSync: false)
                     }
                 } else if let created = collectionStore.createCollection(
                     name: collectionName, in: library, items: pending
                 ) {
                     summary.collectionsImportedCollections += 1
                     summary.collectionsImportedBooks += created.items.count
-                    applyAutoFolder(exportedCollection, to: created, collectionStore: collectionStore, mounts: mounts)
+                    applyAutoFolder(
+                        exportedCollection, to: created, collectionStore: collectionStore, mounts: mounts, allowsSync: true)
                 }
             }
 
@@ -1240,13 +1244,15 @@ enum LibraryImportExportService {
     /// (2026-10-25 のハング・クラッシュの監査 #10)。
     private static func applyAutoFolder(
         _ exported: ExportedCollection, to collection: BookCollection,
-        collectionStore: CollectionStore, mounts: MountTable
+        collectionStore: CollectionStore, mounts: MountTable, allowsSync: Bool
     ) {
         guard let path = exported.autoFolderPath, !path.isEmpty else { return }
         guard BackupFolderPaths.shouldImport(path, mounts: mounts) else { return }
         collectionStore.setAutoFolder(URL(fileURLWithPath: path, isDirectory: true), for: collection)
-        // 同期するかも、フォルダを入れたときだけ一緒に入れる(BookCollection.autoFolderSyncs。書かれていなければ足すだけ)。
-        if exported.autoFolderSyncs == true { collectionStore.setAutoFolderSyncs(true, for: collection) }
+        // 同期するかも、**新しく作ったコレクションに**フォルダを入れたときだけ一緒に入れる(BookCollection.autoFolderSyncs。
+        // 書かれていなければ足すだけ)。フォルダが実は無かった場合も、一覧を読めるまではコレクションを削除しない
+        // (CollectionAutoFolderScanner.confirmedFolders)。
+        if allowsSync, exported.autoFolderSyncs == true { collectionStore.setAutoFolderSyncs(true, for: collection) }
     }
 
     /// JSONに書かれていた「常に先頭/末尾に表示するコレクション」を設定する

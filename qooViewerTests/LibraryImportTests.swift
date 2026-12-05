@@ -649,6 +649,37 @@ struct LibraryImportTests {
         #expect(collection.items.first?.coverState == .pending)
     }
 
+    @Test("同期の印は新しく作ったコレクションにだけ入り、既にあるコレクションへ混ぜるときは足すだけのまま")
+    func theSyncChoiceIsImportedOnlyIntoNewCollections() async throws {
+        let source = try await ExportSource.zip(pages: 3, label: "import-collection-sync")
+        let temporary = try TemporaryDirectory("import-collection-sync")
+        let folder = try temporary.directory("shelf")
+        var file = collectionsFile([source], library: "Manga", collection: "シリーズ")
+        file.libraries?[0].collections[0].autoFolderPath = folder.path
+        file.libraries?[0].collections[0].autoFolderSyncs = true
+
+        // 新しく作るコレクションには、フォルダと一緒に同期の印も入る。
+        let fresh = try InMemoryLibrary(label: "import-collection-sync-new")
+        defer { fresh.close() }
+        await fresh.apply(file, policies: .all(.merge))
+        let created = try #require(fresh.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        #expect(created.autoFolderPath == folder.path)
+        #expect(created.isSynced)
+
+        // 既にある同じ名前のコレクション(フォルダ未設定)へ混ぜるときは、フォルダだけ入り、同期にはしない
+        // (手元で集めた本が、読み込んだだけで外れないように)。
+        let existing = try InMemoryLibrary(label: "import-collection-sync-existing")
+        defer { existing.close() }
+        var plain = file
+        plain.libraries?[0].collections[0].autoFolderPath = nil
+        plain.libraries?[0].collections[0].autoFolderSyncs = nil
+        await existing.apply(plain, policies: .all(.merge))
+        await existing.apply(file, policies: .all(.merge))
+        let merged = try #require(existing.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        #expect(merged.autoFolderPath == folder.path)
+        #expect(!merged.isSynced)
+    }
+
     @Test("同じファイルを 2 回 merge しても、ライブラリもコレクションも本も増えない")
     func mergingCollectionsTwiceDoesNotDuplicate() async throws {
         let source = try await ExportSource.zip(pages: 3, label: "import-collection-twice")

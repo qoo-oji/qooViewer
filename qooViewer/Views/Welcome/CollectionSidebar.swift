@@ -82,11 +82,17 @@ struct CollectionSidebar: View {
     private final class ScrollMetrics {
         var offset: CGFloat = 0
         var viewport: CGFloat = 0
+        /// 離れたときの位置を戻し終えたグループ。**戻すまでは控えを書き換えない**(2026-12-05 のコードレビュー: 一覧は
+        /// グループを替えても作り直されないので、替えた直後の位置 ―― 中身が縮んで 0 へ詰められた値 ―― を、替えた先の
+        /// グループの控えとして上書きしていた。戻すのも最初の 1 回だけだった)。
+        var restoredLibraryID: UUID?
     }
 
     private struct ScrollReading: Equatable {
         var offset: CGFloat
         var viewport: CGFloat
+        /// 中身の高さ(グループを替えて中身だけが変わったときにも、実測の知らせが来るように)。
+        var contentHeight: CGFloat
     }
 
     /// このグループのコレクション(中央の一覧と同じ並び。検索では絞らない)。
@@ -381,22 +387,25 @@ struct CollectionSidebar: View {
         }
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: ScrollReading.self) { geometry in
-            ScrollReading(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height)
-        } action: { old, new in
+            ScrollReading(
+                offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
+                contentHeight: geometry.contentSize.height)
+        } action: { _, new in
             scrollMetrics.offset = new.offset
             scrollMetrics.viewport = new.viewport
-            let key = WelcomeLibraryState.scrollKey(sidebarOfLibrary: library.id)
-            if old.viewport <= 0, new.viewport > 0 {
-                // 最初に高さが測れた時点で、離れたときの位置へ戻す(本を開いている間・ほかの画面を出している間、ホームの一覧は
-                // 捨てられる。HomeScrollMemory)。そのうえで、開いているコレクションの行が見えていなければ見える位置へ。
-                if let saved = state.scrollMemory.peek(for: key), saved.y > 0 {
-                    scrollMetrics.offset = saved.y
-                    scrollPosition.scrollTo(y: saved.y)
-                }
-                revealOpened(in: ids)
-            } else if new.viewport > 0 {
-                state.scrollMemory.save(CGPoint(x: 0, y: new.offset), for: key)
+            guard new.viewport > 0 else { return }
+            if scrollMetrics.restoredLibraryID != library.id {
+                // 高さが測れた最初の機会に、このグループの離れたときの位置へ戻す(本を開いている間・ほかの画面を出している間、
+                // ホームの一覧は捨てられる。HomeScrollMemory)。
+                restoreScroll(in: ids)
+            } else {
+                state.scrollMemory.save(
+                    CGPoint(x: 0, y: new.offset), for: WelcomeLibraryState.scrollKey(sidebarOfLibrary: library.id))
             }
+        }
+        // グループを替えたら、替えた先のグループの位置へ戻す(一覧は作り直されないので、自分で戻す)。
+        .onChange(of: library.id) { _, _ in
+            if scrollMetrics.viewport > 0 { restoreScroll(in: ids) }
         }
         // キーは動かない外枠で受ける(行に焦点を持たせない。中央のグリッドと同じ)。焦点の枠は描かない(選択の地がある)。
         .focusable()
@@ -420,6 +429,16 @@ struct CollectionSidebar: View {
             }
         }
         .onChange(of: ids) { _, newIDs in revealOpened(in: newIDs) }
+    }
+
+    /// いまのグループの、離れたときの位置へ戻す(無ければ先頭)。そのうえで、開いているコレクションの行が見えていなければ
+    /// 見える位置へ。戻したグループを覚え、以後のスクロールはそのグループの控えへ書く(ScrollMetrics.restoredLibraryID)。
+    private func restoreScroll(in ids: [UUID]) {
+        scrollMetrics.restoredLibraryID = library.id
+        let saved = state.scrollMemory.peek(for: WelcomeLibraryState.scrollKey(sidebarOfLibrary: library.id))?.y ?? 0
+        scrollMetrics.offset = saved
+        scrollPosition.scrollTo(y: saved)
+        revealOpened(in: ids)
     }
 
     /// 一覧のキー(2026-12-05)。↑↓ で隣の行へ移り、その場で開く(移動のための一覧なので、選ぶ = 開く。行は上から

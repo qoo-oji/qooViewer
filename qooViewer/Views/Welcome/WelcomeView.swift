@@ -127,6 +127,10 @@ struct WelcomeView: View {
         .onChange(of: appState.viewerNotice) { _, notice in
             if let notice { showNotice(notice.message) }
         }
+        // 同期がコレクションを削除した(取り消しには載らないので、黙って消さない。CollectionAutoFolderScanner.removalNotice)。
+        .onChange(of: autoFolderScanner.removalNotice) { _, notice in
+            if let notice { showNotice(notice.message) }
+        }
         .onAppear {
             if let notice = appState.viewerNotice, notice.isFresh { showNotice(notice.message) }
         }

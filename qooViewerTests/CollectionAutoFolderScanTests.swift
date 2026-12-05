@@ -158,6 +158,9 @@ struct CollectionAutoFolderScanTests {
                 collectionStore: library.collections, coverExtractor: extractor,
                 folderAccess: folderAccess, preferences: suite.makePreferences(), defaults: suite.defaults
             )
+            // 同期の猶予(本を外す 10 秒・コレクションを削除する 30 秒)は、テストでは短くする。
+            scanner.absenceGrace = 0.2
+            scanner.folderGoneGrace = 0.3
         }
 
         /// 走査と、それが積んだ抽出が終わるまで待つ。
@@ -321,6 +324,54 @@ struct CollectionAutoFolderScanTests {
         #expect(remaining.items.map(\.bookID) == [first.path])
     }
 
+    @Test("中身を読めなくなっただけのフォルダの本は、名前が在る限り外さない")
+    @MainActor
+    func anUnreadableFolderBookIsNotTreatedAsGone() async throws {
+        let harness = try ScannerHarness("sync-unreadable")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("sync-unreadable")
+        let (shelf, _, _, collection) = try makeSyncedCollection(harness, temporary)
+        let folderBook = shelf.appendingPathComponent("03-folder")
+        try FixtureFolder.make(at: folderBook, pages: [.init("001.png", number: 3)])
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(collection.items.count == 3)
+
+        // 中身を読めなくする(本と判定できなくなるが、名前は一覧に在る)。
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folderBook.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folderBook.path) }
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(collection.items.contains { $0.bookID == folderBook.path })
+    }
+
+    @Test("一度も一覧を読めていないフォルダと同期しても、コレクションは削除されない")
+    @MainActor
+    func syncingWithAFolderThatNeverExistedDoesNotDeleteTheCollection() async throws {
+        let harness = try ScannerHarness("sync-never-listed")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("sync-never-listed")
+        let store = harness.library.collections
+        let library = try #require(store.libraries.first)
+        let book = temporary.file("book.cbz")
+        try writeArchive(book, number: 1, modifiedAgo: 60)
+        let seed = try #require(CollectionStore.makePendingItem(for: book))
+        let collection = try #require(store.createCollection(name: "Shelf", in: library, items: [seed]))
+        let collectionID = collection.id
+        // ずっと前に消えていた・打ち間違えたフォルダ(親は読める)のまま、同期を ON にする。
+        #expect(harness.folderAccess.add(url: temporary.url))
+        store.setAutoFolder(temporary.file("no-such-shelf"), for: collection)
+        store.setAutoFolderSyncs(true, for: collection)
+
+        for _ in 0..<3 {
+            harness.scanner.scheduleScan()
+            await harness.settle()
+        }
+        #expect(store.collection(withID: collectionID)?.items.count == 1)
+    }
+
     @Test("同期フォルダそのものが無くなったら、コレクションも削除される")
     @MainActor
     func theCollectionGoesWhenItsSyncFolderIsDeleted() async throws {
@@ -405,12 +456,15 @@ struct CollectionAutoFolderScanTests {
     func surveyTellsListedMissingAndUnknownApart() throws {
         let (temporary, shelf) = try makeShelf("sync-survey")
         // 読めた: 直下の本。
-        guard case .listed(let paths) = CollectionAutoFolderScan.survey(of: shelf, order: .byName, relocationBookmark: nil).state
-        else {
+        let survey = CollectionAutoFolderScan.survey(of: shelf, order: .byName, relocationBookmark: nil)
+        guard case .listed(let present) = survey.state else {
             Issue.record("the shelf was not listed")
             return
         }
-        #expect(paths.count == 3)
+        // 足す本は直下の 3 冊。「在るもの」は本かどうかを問わない(本を持たないフォルダも数える)。
+        #expect(survey.books.count == 3)
+        #expect(present.count == 4)
+        #expect(present.contains(CollectionAutoFolderScan.presenceKey(shelf.appendingPathComponent("zz-empty").path)))
         // 空のフォルダ: 読めて、本は無い(コレクションを空にする)。
         let empty = try temporary.directory("empty")
         guard case .listed(let none) = CollectionAutoFolderScan.survey(of: empty, order: .byName, relocationBookmark: nil).state
@@ -427,11 +481,15 @@ struct CollectionAutoFolderScanTests {
         }
         // 親ごと無いフォルダも、実在するいちばん近い親の一覧で確かめる。
         #expect(CollectionAutoFolderScan.isConfirmedGone(gone.appendingPathComponent("deeper")))
-        // 分からない: それ自体が 1 冊の本になっているフォルダ(中の本を外さない)。
+        // それ自体が 1 冊の本になっているフォルダ: 足す本は無いが、在る名前は読める(在る本を外さない)。
         let single = try temporary.directory("single")
         try FixtureFolder.make(at: single, pages: [.init("001.png", number: 1)])
-        if case .frozen = CollectionAutoFolderScan.survey(of: single, order: .byName, relocationBookmark: nil).state {} else {
-            Issue.record("a folder that is itself a book was not frozen")
+        let singleSurvey = CollectionAutoFolderScan.survey(of: single, order: .byName, relocationBookmark: nil)
+        #expect(singleSurvey.books.isEmpty)
+        if case .listed(let names) = singleSurvey.state {
+            #expect(names.count == 1)
+        } else {
+            Issue.record("a folder that is itself a book was not listed")
         }
         // 分からない: 繋がっていないボリュームの上(「無い」にしない)。
         let unmounted = URL(fileURLWithPath: "/Volumes/qooViewerTests-no-such-volume-\(UUID().uuidString)/shelf", isDirectory: true)

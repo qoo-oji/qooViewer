@@ -570,6 +570,11 @@ struct ContentView: View {
         let isShown = isHomeOnScreen
         let isShelf = isShown && welcomeLibrary.mode == .shelf
         let opened = welcomeLibrary.openedCollectionID.flatMap { collectionStore.collection(withID: $0) }
+        let selectedCollectionIDs = isShelf && opened == nil ? welcomeLibrary.targetCollectionIDs : []
+        // 相手のうち、フォルダと同期しているもの(HomeMenuState.syncedCollectionIDs)。
+        let syncedCollectionIDs = Set(
+            ((opened.map { [$0.id] } ?? []) + selectedCollectionIDs)
+                .filter { collectionStore.collection(withID: $0)?.isSynced == true })
         return HomeMenuState(
             isShown: isShown,
             mode: welcomeLibrary.mode,
@@ -580,8 +585,9 @@ struct ContentView: View {
             // 選択は**表示中 ∩ 選択**を表示順で渡す(2026-10-04、監査 H-1。以前は生の選択を渡し、検索で隠れた棚・別のウインドウが
             // 別のライブラリへ移した棚まで「コレクションを削除…」「別のライブラリへ移動」の相手になった)。並びは表示順で固定
             // (Setを配列にしただけだと、同じ選択でも並びが揺れて値が変わったことになる)。
-            selectedCollectionIDs: isShelf && opened == nil ? welcomeLibrary.targetCollectionIDs : [],
+            selectedCollectionIDs: selectedCollectionIDs,
             selectedItemIDs: isShelf && opened != nil ? welcomeLibrary.targetItemIDs : [],
+            syncedCollectionIDs: syncedCollectionIDs,
             smartBookPaths: isShown && welcomeLibrary.mode == .smart ? welcomeLibrary.smartSelectedBookPaths : [],
             shelfSort: opened != nil ? welcomeLibrary.itemSort : welcomeLibrary.collectionSort,
             browserViewMode: fileBrowser.viewMode,

@@ -73,6 +73,10 @@ struct HomeMenuState: Equatable {
     var selectedCollectionIDs: [UUID] = []
     /// コレクションの中で選んでいる本(表示順)。
     var selectedItemIDs: [UUID] = []
+    /// 相手のコレクション(開いているもの・一覧で選んでいるもの)のうち、フォルダと同期しているもの(BookCollection.isSynced。
+    /// 2026-12-05)。手での本の追加・削除を受けないので、「本を追加…」「コレクションから削除」を淡色にする ―― 画面のボタン・
+    /// 右クリックが淡色にするのと同じ条件(淡色の条件は、断る側と同じ。コードレビュー)。
+    var syncedCollectionIDs: Set<UUID> = []
     /// スマートライブラリで選んでいる本のパス(2026-09-23。束は含めない。**多くても 2 つ** ―― 見るのは 1 冊だけかどうかなので。
     /// `SmartLibraryViewState.selectedBookPaths`)。メニューバーの「Finder で表示」「ファイルブラウザで表示」「メタデータの編集…」が
     /// 相手にする。
@@ -143,10 +147,16 @@ struct HomeMenuState: Equatable {
         canRenameLibrary && directory.libraries.count > 1
     }
     var canCreateCollection: Bool { isShelfShown && allowsEditing && libraryID != nil }
-    var canAddBooks: Bool { allowsEditing && singleCollectionTarget != nil }
+    var canAddBooks: Bool {
+        guard allowsEditing, let target = singleCollectionTarget else { return false }
+        return !syncedCollectionIDs.contains(target)
+    }
     var canRenameCollection: Bool { allowsEditing && singleCollectionTarget != nil }
     var canDeleteCollections: Bool { allowsEditing && !collectionTargets.isEmpty }
-    var canRemoveItems: Bool { allowsEditing && !itemTargets.isEmpty }
+    var canRemoveItems: Bool {
+        guard allowsEditing, !itemTargets.isEmpty else { return false }
+        return !(openedCollectionID.map(syncedCollectionIDs.contains) ?? false)
+    }
     var canToggleEditing: Bool { isShelfShown && allowsEditing }
     var canShowLibrarySettings: Bool { isShelfShown && allowsEditing && openedCollectionID == nil }
     var canShowCollectionSettings: Bool { isShelfShown && allowsEditing && openedCollectionID != nil }

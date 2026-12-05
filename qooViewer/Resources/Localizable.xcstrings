@@ -37059,6 +37059,22 @@
           }
         }
       }
+    },
+    "The collection “%@” was deleted because the folder it was synced with is gone." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The collection “%@” was deleted because the folder it was synced with is gone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期していたフォルダが無くなったため、コレクション「%@」を削除しました。"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"
