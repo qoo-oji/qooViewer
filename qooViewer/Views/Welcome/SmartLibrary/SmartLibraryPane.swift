@@ -401,8 +401,9 @@ struct SmartLibrarySidebar: View {
     ]
 }
 
-/// 節の見出し(小さな灰色の文字と、右端の操作)。
-private struct SmartSidebarHeader<Trailing: View>: View {
+/// 節の見出し(小さな灰色の文字と、右端の操作)。コレクションの画面の左ペインも同じものを使う(CollectionSidebar。2026-12-05 ――
+/// 左ペインの見出しの形を画面の間で揃える)。
+struct SmartSidebarHeader<Trailing: View>: View {
     let titleKey: LocalizedStringKey
     @ViewBuilder var trailing: Trailing
 

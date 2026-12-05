@@ -36899,6 +36899,22 @@
           }
         }
       }
+    },
+    "All Collections" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Collections"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのコレクション"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

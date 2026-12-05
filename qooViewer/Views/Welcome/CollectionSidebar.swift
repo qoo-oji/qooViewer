@@ -61,8 +61,12 @@ struct CollectionSidebar: View {
 
     private static let rowHeight: CGFloat = 26
     private static let listPadding: CGFloat = 6
+    /// 見出しのすぐ下なので、一覧の上の余白は詰める。
+    private static let listTopPadding: CGFloat = 2
     private static let groupSpacing: CGFloat = 4
     private static let groupPadding: CGFloat = 8
+    /// 節の見出しの左右の余白(スマートライブラリの左ペインと同じ)。
+    private static let headerPadding: CGFloat = 12
     /// グループのボタンと、その右の歯車の間隔。
     private static let groupGearSpacing: CGFloat = 2
 
@@ -93,12 +97,25 @@ struct CollectionSidebar: View {
         let collections = collections
         GeometryReader { proxy in
             VStack(spacing: 0) {
-                groups
-                    .frame(maxHeight: min(groupsContentHeight, max(120, proxy.size.height * 0.45)))
-                    .dimsInInactiveWindow(unless: dropTargetLibraryID != nil)
+                // 節の見出しはスマートライブラリの左ペインと同じ形(小さな灰色の文字。右端にその節の操作)。グループを増やす「＋」は
+                // 見出しの右端(スマートコレクションの「＋」と同じ置き方。2026-12-05 のレビュー ―― それまではボタンの並びの
+                // いちばん下に同じ形の行で置いていて、グループの 1 つに見えた)。
+                Group {
+                    SmartSidebarHeader(titleKey: "Collection Groups") { newGroupButton }
+                        .padding(.horizontal, Self.headerPadding)
+                        .padding(.top, 4)
+                    groups
+                        .frame(maxHeight: min(groupsContentHeight, max(120, proxy.size.height * 0.45)))
+                }
+                .dimsInInactiveWindow(unless: dropTargetLibraryID != nil)
                 WelcomeSeparator(axis: .horizontal)
-                collectionList(collections)
-                    .dimsInInactiveWindow(unless: dropTargetCollectionID != nil)
+                Group {
+                    SmartSidebarHeader(titleKey: "Collections") { EmptyView() }
+                        .padding(.horizontal, Self.headerPadding)
+                        .padding(.top, 4)
+                    collectionList(collections)
+                }
+                .dimsInInactiveWindow(unless: dropTargetCollectionID != nil)
             }
         }
         // 名前を変えるシートは、相手を引ける間だけ出す(CollectionGridView と同じ。監査 H-3)。
@@ -141,11 +158,14 @@ struct CollectionSidebar: View {
 
     // MARK: - コレクショングループ
 
-    /// グループの欄の中身の高さ(ボタン + 「＋」)。上限より低ければこの高さ、超えたら欄の中でスクロール。
+    /// グループの欄の中身の高さ(ボタンの並び)。上限より低ければこの高さ、超えたら欄の中でスクロール。
     private var groupsContentHeight: CGFloat {
-        let count = CGFloat(collectionStore.libraries.count + 1)
-        return count * Self.rowHeight + (count - 1) * Self.groupSpacing + Self.groupPadding * 2
+        let count = CGFloat(max(collectionStore.libraries.count, 1))
+        return count * Self.rowHeight + (count - 1) * Self.groupSpacing + Self.groupTopPadding + Self.groupPadding
     }
+
+    /// 見出しのすぐ下なので、上の余白は詰める。
+    private static let groupTopPadding: CGFloat = 2
 
     private var groups: some View {
         ScrollView {
@@ -153,9 +173,10 @@ struct CollectionSidebar: View {
                 ForEach(collectionStore.libraries, id: \.id) { group in
                     groupRow(for: group)
                 }
-                newGroupButton
             }
-            .padding(Self.groupPadding)
+            .padding(.horizontal, Self.groupPadding)
+            .padding(.top, Self.groupTopPadding)
+            .padding(.bottom, Self.groupPadding)
         }
         .scrollIndicators(.automatic)
     }
@@ -199,6 +220,10 @@ struct CollectionSidebar: View {
     @ViewBuilder
     private func groupButton(for group: BookLibrary) -> some View {
         let isSelected = group.id == library.id
+        // コレクションの中に居る間は、選んでいるグループを灰色の選択に落とす(2026-12-05 のレビュー)。現在地は下の一覧の
+        // コレクションの行で、グループはその親 ―― 同じアクセント色が縦に並ぶと、どれが現在地か迷う。一覧を見ている間は
+        // グループが現在地なのでアクセント色(後ろのウインドウでは、どちらも灰色)。
+        let isEmphasized = appearsActive && openedCollectionID == nil
         let name = group.displayName(language: locale)
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         Button {
@@ -213,9 +238,9 @@ struct CollectionSidebar: View {
                 .panelOutlinedContent(isEnabled: !isSelected)
                 .padding(.horizontal, 10)
                 .frame(height: Self.rowHeight)
-                .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.primary.opacity(0.07)))
+                .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: isEmphasized) : Color.primary.opacity(0.07)))
                 .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-                .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
+                .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: isEmphasized) : Color.primary)
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -253,25 +278,17 @@ struct CollectionSidebar: View {
         }
     }
 
-    /// グループを増やす「＋」。グループのボタンのすぐ下に、同じ幅・同じ地で置く。
+    /// グループを増やす「＋」。節の見出しの右端に置く(スマートライブラリの「新規スマートコレクション」と同じ形)。
     private var newGroupButton: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        return Button {
+        Button {
             state.request(.createLibrary)
         } label: {
-            Image(systemName: "plus")
-                .panelOutlinedContent()
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.rowHeight)
-                .background(shape.fill(Color.primary.opacity(0.07)))
-                .contentShape(shape)
+            Image(systemName: "plus").panelIconButtonLabel()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .disabled(!allowsEditing)
         .help("New Collection Group")
         .accessibilityLabel(Text("New Collection Group"))
-        // 幅はグループのボタンと揃える(2026-12-05、利用者の指示)。右に歯車 1 つぶん(groupRow の間隔 + 歯車の幅)を空ける。
-        .padding(.trailing, Self.groupGearSpacing + Self.rowHeight)
     }
 
     /// 落としたグループを、落とし先のグループが居た位置へ入れる。番号の振り直しだけを CollectionStore へ渡す。
@@ -294,11 +311,13 @@ struct CollectionSidebar: View {
         return ScrollView {
             // 文字だけの行なので Lazy にしない(行の位置を数えられる。LazyVStack では scrollTo の位置がずれる)。
             VStack(spacing: 0) {
+                allCollectionsRow(count: collections.count)
                 ForEach(collections, id: \.id) { collection in
                     row(for: collection)
                 }
             }
-            .padding(.vertical, Self.listPadding)
+            .padding(.top, Self.listTopPadding)
+            .padding(.bottom, Self.listPadding)
         }
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: ScrollReading.self) { geometry in
@@ -324,10 +343,11 @@ struct CollectionSidebar: View {
     private func revealOpened(in ids: [UUID]) {
         guard let opened = openedCollectionID, let index = ids.firstIndex(of: opened), scrollMetrics.viewport > 0
         else { return }
-        let top = Self.listPadding + CGFloat(index) * Self.rowHeight
+        // 先頭に「すべてのコレクション」の行が 1 つある。
+        let top = Self.listTopPadding + CGFloat(index + 1) * Self.rowHeight
         let visible = scrollMetrics.offset...(scrollMetrics.offset + scrollMetrics.viewport)
         guard top < visible.lowerBound || top + Self.rowHeight > visible.upperBound else { return }
-        let contentHeight = Self.listPadding * 2 + CGFloat(ids.count) * Self.rowHeight
+        let contentHeight = Self.listTopPadding + Self.listPadding + CGFloat(ids.count + 1) * Self.rowHeight
         let centered = top + Self.rowHeight / 2 - scrollMetrics.viewport / 2
         scrollPosition.scrollTo(y: min(max(0, centered), max(0, contentHeight - scrollMetrics.viewport)))
     }
@@ -338,28 +358,11 @@ struct CollectionSidebar: View {
         let isTarget = dropTargetCollectionID == collection.id
             || contextHighlight.highlightedRowID == collection.id.uuidString
         let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-        Button {
+        listRowButton(
+            title: collection.name, count: collectionStore.itemCount(in: collection), isSelected: isOpened
+        ) {
             open(collection)
-        } label: {
-            HStack(spacing: 6) {
-                Text(verbatim: collection.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(verbatim: "\(collectionStore.itemCount(in: collection))")
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(isOpened ? AnyShapeStyle(SelectionEmphasis.foreground(isActive: appearsActive)) : AnyShapeStyle(.secondary))
-            }
-            .panelOutlinedContent(isEnabled: !isOpened)
-            .padding(.horizontal, 8)
-            .frame(height: Self.rowHeight)
-            .background(shape.fill(isOpened ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
-            .panelOutlinedAccent(in: shape, isEnabled: isOpened)
-            .foregroundStyle(isOpened ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 6)
         // 途中で切れる名前は、重ねると全文が読める(CLAUDE.md「切れうる名前はホバーで全文」)。
         .help(collection.name)
         .accessibilityLabel(Text(verbatim: collection.name))
@@ -412,6 +415,48 @@ struct CollectionSidebar: View {
             Button("Rename…") { renamingCollectionID = collection.id }
                 .disabled(!allowsEditing)
         }
+    }
+
+    /// 一覧の先頭の「すべてのコレクション」(2026-12-05 のレビュー)。コレクションの一覧(中央のタイル)を見ている間はこの行が
+    /// 選択の地で、コレクションの中に居る間に押すと一覧へ戻る。スマートライブラリの「すべての本」と同じ役 ―― それまでは
+    /// 「いま一覧に居る」ことが左ペインから読めず、戻る手段も「選んでいるグループをもう一度押す」という見えない操作だけだった
+    /// (そちらも残してある)。右の数はコレクションの数。
+    private func allCollectionsRow(count: Int) -> some View {
+        let title = String(localized: "All Collections", language: locale)
+        return listRowButton(title: title, count: count, isSelected: openedCollectionID == nil) {
+            // 出てきたコレクションを中央の一覧で選んだ状態にする(見出しの ‹ と同じ。WelcomeLibraryState.leaveCollection)。
+            state.leaveCollection()
+        }
+        .help(title)
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityAddTraits(openedCollectionID == nil ? .isSelected : [])
+    }
+
+    /// 一覧の 1 行(名前と右端の数。選択中は選択の地)。数の文字はスマートライブラリの左ペインの行と同じ大きさ。
+    private func listRowButton(
+        title: String, count: Int, isSelected: Bool, action: @escaping () -> Void
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        return Button(action: action) {
+            HStack(spacing: 6) {
+                Text(verbatim: title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: "\(count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(isSelected ? AnyShapeStyle(SelectionEmphasis.foreground(isActive: appearsActive)) : AnyShapeStyle(.secondary))
+            }
+            .panelOutlinedContent(isEnabled: !isSelected)
+            .padding(.horizontal, 8)
+            .frame(height: Self.rowHeight)
+            .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
+            .panelOutlinedAccent(in: shape, isEnabled: isSelected)
+            .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
     }
 
     /// 行を押した: そのコレクションの中へ。開いているコレクションの行なら何もしない。
