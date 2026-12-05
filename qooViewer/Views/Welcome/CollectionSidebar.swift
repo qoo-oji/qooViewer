@@ -30,7 +30,9 @@ import SwiftUI
 /// 選ばれていないボタン・行は地がほぼ無いので `.panelOutlinedContent()`、選択中は不透明な地なので `.panelOutlinedAccent(in:)`。
 struct CollectionSidebar: View {
     @EnvironmentObject private var collectionStore: CollectionStore
-    @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
+    /// 表紙の抽出役は、落とされた本を足すときに渡すだけ(描くものには使わない)。**購読しない**(抽出のたびに publish するので、
+    /// 購読すると、表紙を作っている間じゅう一覧の全部の行を組み直す。CLAUDE.md「unobservedStores」。3 回目のコードレビュー)。
+    @Environment(\.unobservedStores) private var unobservedStores
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var appState: AppState
     @Environment(\.locale) private var locale
@@ -578,7 +580,8 @@ struct CollectionSidebar: View {
                 }
             ),
             refusesDrop: { false },
-            receive: { [weak appState, collectionStore, coverExtractor, preferences] urls in
+            receive: { [weak appState, collectionStore, unobservedStores, preferences] urls in
+                let coverExtractor = UnobservedStores.required(unobservedStores.coverExtractor)
                 WelcomeDropHandling.addDropped(
                     urls, toCollection: collection.id, collectionStore: collectionStore,
                     coverExtractor: coverExtractor, preferences: preferences,

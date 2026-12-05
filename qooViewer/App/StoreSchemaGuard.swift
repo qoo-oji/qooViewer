@@ -57,7 +57,8 @@ nonisolated enum StoreSchemaGuard {
     ///   1.85 でリリース済み(**この行の指紋はもう書き換えない**)
     /// - 6: ページごとの画像の向き(`PageRotationOverride`)を足した時点(2026-11-23)。1.90 までにリリース済み
     ///   (**この行の指紋はもう書き換えない**)
-    /// - 7: `BookCollection.autoFolderSyncs`(自動登録フォルダと同期するか)を足した時点(2026-12-05)。
+    /// - 7: `BookCollection.autoFolderSyncs`(自動登録フォルダと同期するか)と、同期を始めてから一覧を読めたフォルダの記録
+    ///   (`autoFolderConfirmedPath` / `autoFolderConfirmedVolume`)を足した時点(2026-12-05)。
     ///   **リリースするまでは、この行の指紋を書き換えてよい**
     static let generations: [Int: String] = [
         1: "82a1fb6d0d07bdc10cc4f297ac78096f48f6d101c0d8ec685ede6c0e803429d2",
@@ -66,7 +67,7 @@ nonisolated enum StoreSchemaGuard {
         4: "ce41991138ed8c0438c7609667c0344ef6a8dd173c0dbbd6cd1c2009461bac24",
         5: "1a1ae023bf8e522820c2897dbf3d2ecacc2216132a6f0828982478e1c679b03a",
         6: "165360dc895cd90f0689e18d91f1a701e74f3df991f6975b40abbfdea2059d30",
-        7: "37dcbb549857581b467d065810f85d42e177c49a982e2578c6ae06389b4381b5",
+        7: "3afa8a73e18da21ae35b5190d2a87387525a114f953f4d1ac17f0200b3338184",
     ]
 
     /// 削除したエンティティの名前(2026-10-24)。古いストアにはまだあるので、「いまのモデルが知らないエンティティ = 新しいアプリの

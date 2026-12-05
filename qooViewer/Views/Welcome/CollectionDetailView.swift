@@ -136,12 +136,14 @@ struct CollectionDetailView: View {
         alert.addButton(withTitle: String(localized: "OK", language: locale))
         // 削除はDBへの書き込みなので、シークレットウインドウでは出さない
         // (当時のお気に入りが見つからないときのアラートと同じ判断)。
-        if allowsEditing {
+        // フォルダと同期しているコレクションでも出さない(手では外せない。フォルダから無くなった本は同期が外す)。
+        let canRemove = allowsEditing && !collection.isSynced
+        if canRemove {
             let remove = alert.addButton(withTitle: String(localized: "Remove from Collection", language: locale))
             remove.hasDestructiveAction = true
         }
         let response = WindowSheet.runAsFinderDialog(alert)
-        if response == .alertSecondButtonReturn, allowsEditing,
+        if response == .alertSecondButtonReturn, canRemove,
            let item = collectionStore.item(withID: missing.id) {
             // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。
             DataUndoStack.removeItems([item], in: collectionStore, recordingOn: dataUndo)

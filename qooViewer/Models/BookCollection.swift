@@ -57,6 +57,20 @@ final class BookCollection {
     /// **属性の後追加なので宣言時のデフォルト値が要る**(SwiftDataの軽量マイグレーション。既存の行はすべて false で入る)。
     var autoFolderSyncs: Bool = false
 
+    /// 同期を ON にしてから、**一覧を読めたことのある**自動登録フォルダのパスと、そのときのボリュームの同定
+    /// (`MountTable.volumeIdentifier`)。nil = まだ一度も読めていない。
+    ///
+    /// 同期がコレクションを削除してよいのは、ここに覚えたフォルダが、同じボリュームの上で無くなったときだけ
+    /// (CollectionAutoFolderScanner の型コメント「同期」): 実在しないフォルダのまま同期を ON にした・ボリュームが外れて空の
+    /// マウント先が残っただけ、でコレクションを消さない。**フォルダの指定・同期の ON/OFF を変えたら消す**
+    /// (`CollectionStore.setAutoFolder` / `setAutoFolderSyncs`。最初は UserDefaults に置いていたが、設定を変えても走査が
+    /// 回らない経路で古い記録が残り、同じパスを指定し直したときに効いてしまった ―― 3 回目のコードレビュー。行に置けば、
+    /// 設定を変える所とコレクションの削除で必ず消える)。保存データ JSON には入れない(その Mac での観測の記録)。
+    ///
+    /// **属性の後追加なのでOptional**(SwiftDataの軽量マイグレーション)。
+    var autoFolderConfirmedPath: String?
+    var autoFolderConfirmedVolume: String?
+
     /// フォルダと同期しているか(自動登録フォルダがあり、同期が ON)。同期しているコレクションの中身はそのフォルダの直下の本と
     /// 一致し続けるので、**手での本の追加・削除は受けない** ―― 入口はこれを見て淡色にするか、理由を知らせて断る
     /// (`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`)。

@@ -37011,6 +37011,38 @@
           }
         }
       }
+    },
+    "%lld collections were deleted because the folders they were synced with are gone: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld collections were deleted because the folders they were synced with are gone: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期していたフォルダが無くなったため、%lld 個のコレクションを削除しました: %@"
+          }
+        }
+      }
+    },
+    ", " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", "
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "、"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

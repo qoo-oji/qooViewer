@@ -335,9 +335,11 @@ it, saved-data import included). This is the one place the app deletes saved dat
 "gone"** (`CollectionAutoFolderScan.survey`): presence is decided by the name being in the folder listing (not by being recognised
 as a book), nothing is removed while the volume is unmounted / the listing fails / the scan timed out, absence must last
 `absenceGrace` (10 s) for a book and `folderGoneGrace` (30 s) for the collection, and the collection is deleted only when a folder
-that was listed at least once since sync was turned on (`confirmedFolders`) is confirmed absent from its parent's listing on the
-same volume (`confirmedVolumes` — an unmounted volume outside /Volumes leaves an empty mount point) and its `FolderSettingBookmarks`
-bookmark does not resolve elsewhere. That deletion is not undoable, so it posts `removalNotice` (Home shows it, also on return from
+that was listed at least once since sync was turned on (`BookCollection.autoFolderConfirmedPath`, cleared by `setAutoFolder` /
+`setAutoFolderSyncs`) is confirmed absent from its parent's listing on the same volume (`autoFolderConfirmedVolume` — an unmounted
+volume outside /Volumes leaves an empty mount point) and its `FolderSettingBookmarks` bookmark exists and does not resolve elsewhere
+(no bookmark — network volumes, or before the first app deactivation — means "unknown", never "gone": a rename from another Mac
+looks the same as a deletion). That deletion is not undoable, so it posts `removalNotice` (Home shows it, also on return from
 a book). The TEST_HOST never removes or deletes on shared data. The sync choice is exported (`autoFolderSyncs` in the JSON) and
 imported only into newly created collections. **Clicks,
 selection and keys are the same on every Home grid** (2026-09-27, `docs/plans/home-interaction-design.md`): click selects,

@@ -1313,6 +1313,9 @@ final class CollectionStore: ObservableObject {
         let path = url?.path
         guard collection.autoFolderPath != path else { return }
         collection.autoFolderPath = path
+        // 別のフォルダになったので、「一覧を読めた」記録は取り直し(BookCollection.autoFolderConfirmedPath)。
+        collection.autoFolderConfirmedPath = nil
+        collection.autoFolderConfirmedVolume = nil
         saveAndNotify()
         reload()
     }
@@ -1322,8 +1325,21 @@ final class CollectionStore: ObservableObject {
     func setAutoFolderSyncs(_ syncs: Bool, for collection: BookCollection) {
         guard collection.autoFolderSyncs != syncs else { return }
         collection.autoFolderSyncs = syncs
+        // 同期を始め直すたびに、「一覧を読めた」記録は取り直し(BookCollection.autoFolderConfirmedPath)。
+        collection.autoFolderConfirmedPath = nil
+        collection.autoFolderConfirmedVolume = nil
         saveAndNotify()
         reload()
+    }
+
+    /// 同期しているコレクションの自動登録フォルダの一覧を読めた(走査役から。BookCollection.autoFolderConfirmedPath)。
+    /// 画面に出る値ではないので、変わったときだけ保存し、知らせは出さない。
+    func confirmSyncFolder(path: String, volume: String?, for collection: BookCollection) {
+        let path = MountTable.normalized(path)
+        guard collection.autoFolderConfirmedPath != path || collection.autoFolderConfirmedVolume != volume else { return }
+        collection.autoFolderConfirmedPath = path
+        collection.autoFolderConfirmedVolume = volume
+        try? modelContext.save()
     }
 
     /// アプリの中での移動・名前の変更に、自動登録フォルダを付いていかせる(2026-09-22 の監査。以前は付け替える先が無く、
@@ -1338,6 +1354,8 @@ final class CollectionStore: ObservableObject {
             guard let path = collection.autoFolderPath,
                   let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path else { continue }
             collection.autoFolderPath = moved
+            // 動いたフォルダは同じフォルダなので、「一覧を読めた」記録も付いていく(ボリュームは次に読めたときに書き直す)。
+            if collection.autoFolderConfirmedPath != nil { collection.autoFolderConfirmedPath = moved }
             changed = true
         }
         guard changed else { return false }

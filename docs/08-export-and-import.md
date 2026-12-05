@@ -262,7 +262,7 @@
   (手元で集めた本が、読み込んだだけで外れるのを防ぐ)。(3) **同期している既存のコレクションへは、読み込みでも本を足さない**
   (ほかの入口と同じ。足しても、フォルダに無い本は同期がすぐ外す。読み込んだ件数にも入れない ―― 「N 冊読み込みました」と
   食い違わないように)。読み込んだフォルダが実は無かった場合も、一覧を読めるまではコレクションを削除しない。同期を始めてから
-  一覧を読めたフォルダの控え(`qooViewer.collectionSync.*`)は JSON に入れない(その Mac での観測の記録)。`LibraryImportTests` が
+  一覧を読めたフォルダの記録(`BookCollection.autoFolderConfirmedPath` / `autoFolderConfirmedVolume`)は JSON に入れない(その Mac での観測の記録)。`LibraryImportTests` が
   (1)(2) を見る。
   既定のコレクショングループは表示名で書き(2026-12-05 から「コレクショングループ」/「Collection Group」。それまでは「ライブラリ」/
   「Library」)、合流は `occupiedNames` で判定する。以前の名前で書かれた既定のグループの扱いは

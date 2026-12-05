@@ -347,40 +347,44 @@ struct CollectionAutoFolderScanTests {
         #expect(collection.items.contains { $0.bookID == folderBook.path })
     }
 
-    @Test("一覧を読めたときと違うボリュームで「無い」と見えても、コレクションは削除されない")
+    @Test("一覧を読めたときと違うボリュームで「無い」と見えても、コレクションは削除されない。設定を変えたら記録は取り直す")
     @MainActor
     func aFolderMissingOnAnotherVolumeDoesNotDeleteTheCollection() async throws {
         let harness = try ScannerHarness("sync-other-volume")
         defer { harness.close() }
         let temporary = try TemporaryDirectory("sync-other-volume")
         let (shelf, _, _, collection) = try makeSyncedCollection(harness, temporary)
+        let store = harness.library.collections
         let collectionID = collection.id
         #expect(harness.folderAccess.add(url: shelf.deletingLastPathComponent()))
         harness.scanner.scheduleScan()
         await harness.settle()
-        harness.scanner.releaseResources()
+        let bookmark = try shelf.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        harness.scanner.relocationBookmark = { _ in bookmark }
 
         // 一覧を読めたときのボリュームを、別のものに書き換える(`/Volumes` の外にマウントした共有が外れて、空のマウント先が
         // 残った場面の代わり ―― 今その場所に在るのは別のボリューム)。
-        var volumes = try #require(
-            harness.suite.defaults.dictionary(forKey: CollectionAutoFolderScanner.confirmedVolumesKey) as? [String: String])
-        #expect(volumes[collectionID.uuidString] != nil)
-        volumes[collectionID.uuidString] = "another-volume"
-        harness.suite.defaults.set(volumes, forKey: CollectionAutoFolderScanner.confirmedVolumesKey)
-        let scanner = CollectionAutoFolderScanner(
-            collectionStore: harness.library.collections, coverExtractor: harness.extractor,
-            folderAccess: harness.folderAccess, preferences: harness.suite.makePreferences(), defaults: harness.suite.defaults
-        )
-        defer { scanner.releaseResources() }
-        scanner.absenceGrace = 0.2
-        scanner.folderGoneGrace = 0.3
-
+        collection.autoFolderConfirmedVolume = "another-volume"
         try FileManager.default.removeItem(at: shelf)
         for _ in 0..<3 {
-            scanner.scheduleScan()
-            await scanner.settle()
+            harness.scanner.scheduleScan()
+            await harness.settle()
         }
-        #expect(harness.library.collections.collection(withID: collectionID) != nil)
+        #expect(store.collection(withID: collectionID) != nil)
+
+        // フォルダの指定を外して入れ直す・同期を入れ直すと、「一覧を読めた」記録は消える(同じパスを指定し直しても、
+        // 読めるまでは削除しない)。
+        collection.autoFolderConfirmedVolume = "x"
+        store.setAutoFolder(nil, for: collection)
+        #expect(collection.autoFolderConfirmedPath == nil)
+        store.setAutoFolder(shelf, for: collection)
+        store.setAutoFolderSyncs(true, for: collection)
+        #expect(collection.autoFolderConfirmedPath == nil && collection.autoFolderConfirmedVolume == nil)
+        for _ in 0..<3 {
+            harness.scanner.scheduleScan()
+            await harness.settle()
+        }
+        #expect(store.collection(withID: collectionID) != nil)
     }
 
     @Test("一度も一覧を読めていないフォルダと同期しても、コレクションは削除されない")
@@ -423,11 +427,50 @@ struct CollectionAutoFolderScanTests {
         harness.scanner.scheduleScan()
         await harness.settle()
         #expect(collection.items.count == 2)
+        // 一覧を読めたことが、行に記録される。
+        #expect(collection.autoFolderConfirmedPath == shelf.path)
+        #expect(collection.autoFolderConfirmedVolume != nil)
 
+        // 控えのブックマークが無い間は、フォルダが無くなっても削除しない(アプリの外で名前を変えた・移しただけのフォルダと
+        // 見分けられない)。
+        let bookmark = try shelf.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         try FileManager.default.removeItem(at: shelf)
+        for _ in 0..<2 {
+            harness.scanner.scheduleScan()
+            await harness.settle()
+        }
+        #expect(harness.library.collections.collection(withID: collectionID) != nil)
+
+        // 控えのブックマークがあり、それがどこも指さなくなっていれば、削除する。知らせも出る。
+        harness.scanner.relocationBookmark = { _ in bookmark }
         harness.scanner.scheduleScan()
         await harness.settle()
         #expect(harness.library.collections.collection(withID: collectionID) == nil)
+        #expect(harness.scanner.removalNotice != nil)
+        #expect(!harness.scanner.isRemovalNoticeShown)
+    }
+
+    @Test("アプリの外で名前を変えただけのフォルダ(控えのブックマークが新しい場所を指す)では、コレクションは削除されない")
+    @MainActor
+    func aFolderRenamedOutsideTheAppDoesNotDeleteTheCollection() async throws {
+        let harness = try ScannerHarness("sync-folder-renamed")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("sync-folder-renamed")
+        let (shelf, _, _, collection) = try makeSyncedCollection(harness, temporary)
+        let collectionID = collection.id
+        #expect(harness.folderAccess.add(url: shelf.deletingLastPathComponent()))
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        let bookmark = try shelf.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        harness.scanner.relocationBookmark = { _ in bookmark }
+
+        try FileManager.default.moveItem(at: shelf, to: shelf.deletingLastPathComponent().appendingPathComponent("renamed"))
+        for _ in 0..<3 {
+            harness.scanner.scheduleScan()
+            await harness.settle()
+        }
+        // 削除されず、本も外れない(付け替えは AppStores の追従の仕事)。
+        #expect(harness.library.collections.collection(withID: collectionID)?.items.count == 2)
     }
 
     @Test("既定の足すだけでは何も外れず、同期へ切り替えると、フォルダに無い本(外の本も)が外れる")
@@ -510,10 +553,16 @@ struct CollectionAutoFolderScanTests {
         }
         #expect(none.isEmpty)
         // 無い: 親の一覧に無いことまで確かめられた。
-        let gone = temporary.file("no-such-folder")
+        let gone = try temporary.directory("no-such-folder")
+        let goneBookmark = try gone.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        try FileManager.default.removeItem(at: gone)
         #expect(CollectionAutoFolderScan.isConfirmedGone(gone))
-        if case .missing = CollectionAutoFolderScan.survey(of: gone, order: .byName, relocationBookmark: nil).state {} else {
+        if case .missing = CollectionAutoFolderScan.survey(of: gone, order: .byName, relocationBookmark: goneBookmark).state {} else {
             Issue.record("a deleted folder was not reported missing")
+        }
+        // 控えのブックマークが無ければ、無いとは言い切らない(動いただけかどうかを確かめられない)。
+        if case .frozen = CollectionAutoFolderScan.survey(of: gone, order: .byName, relocationBookmark: nil).state {} else {
+            Issue.record("a missing folder without a bookmark was not frozen")
         }
         // 親ごと無いフォルダも、実在するいちばん近い親の一覧で確かめる。
         #expect(CollectionAutoFolderScan.isConfirmedGone(gone.appendingPathComponent("deeper")))

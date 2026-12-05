@@ -261,7 +261,7 @@ struct StorePersistenceTests {
         #expect(metadata.metadata(forBookID: "/books/locked")?.isLocked == true)
     }
 
-    @Test("コレクションの「フォルダと同期する」は、開き直しても残る(既定は足すだけ)")
+    @Test("コレクションの「フォルダと同期する」と、一覧を読めた記録は、開き直しても残る(既定は足すだけ)")
     func collectionSyncChoiceSurvivesReopening() throws {
         let store = try DisposableStore("collection-sync")
         do {
@@ -272,6 +272,8 @@ struct StorePersistenceTests {
             let synced = BookCollection(name: "Synced", library: library)
             synced.autoFolderPath = "/books/synced"
             synced.autoFolderSyncs = true
+            synced.autoFolderConfirmedPath = "/books/synced"
+            synced.autoFolderConfirmedVolume = "volume-1"
             let addOnly = BookCollection(name: "AddOnly", library: library)
             addOnly.autoFolderPath = "/books/add-only"
             context.insert(synced)
@@ -284,6 +286,9 @@ struct StorePersistenceTests {
         let addOnly = try #require(collections.first { $0.name == "AddOnly" })
         #expect(synced.autoFolderSyncs)
         #expect(synced.isSynced)
+        #expect(synced.autoFolderConfirmedPath == "/books/synced")
+        #expect(synced.autoFolderConfirmedVolume == "volume-1")
+        #expect(addOnly.autoFolderConfirmedPath == nil)
         #expect(!addOnly.autoFolderSyncs)
         #expect(!addOnly.isSynced)
     }

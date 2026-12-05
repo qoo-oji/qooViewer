@@ -1150,9 +1150,16 @@ FSEvents のコールバックが解放済みの `ModelContext` に触った ―
 - **Finder で名前を変えた・移しただけのフォルダは削除しない**: 控えのブックマーク(`FolderSettingBookmarks`。`AppStores` が
   `relocationBookmark` として渡す)が、ゴミ箱の外の実在するフォルダを指していれば「アプリの外で動いただけ」= 分からない
   (付け替えは `AppStores` の追従が行う)。ゴミ箱の中を指すなら無くなった扱い。
+  **控えのブックマークが無いフォルダは「無い」と言い切らない**(同日の 3 回目のコードレビュー): 動いただけのフォルダと
+  削除されたフォルダはパスからは見分けられず、見分ける手段は控えのブックマークだけ。控えは、ネットワークのボリュームのフォルダと、
+  設定してからまだアプリを離れていないフォルダには無い(`FolderSettingBookmarks`)―― その間はフォルダが無くなってもコレクションを
+  削除しない(NAS 上のフォルダを別の Mac から改名しただけで、コレクションが消えた)。
 - **コレクションを削除するのは、同期を ON にしてから一度は一覧を読めたフォルダが、同じボリュームの上で無くなったときだけ**
-  (`confirmedFolders` / `confirmedVolumes`。コレクションの id → フォルダのパス / ボリュームの同定。UserDefaults の
-  `qooViewer.collectionSync.confirmedFolders` / `…confirmedVolumes`)。
+  (`BookCollection.autoFolderConfirmedPath` / `autoFolderConfirmedVolume`。走査役が `CollectionStore.confirmSyncFolder` で書く)。
+  **フォルダの指定・同期の ON/OFF を変えたら消す**(`setAutoFolder` / `setAutoFolderSyncs`)。最初は UserDefaults
+  (`qooViewer.collectionSync.*`)に置き、走査の中で捨てていたが、設定を変えても走査が回らない経路(指定を外した・許可を失った・
+  機能が OFF)で古い記録が残り、同じパスを指定し直したときに効いてコレクションを削除した(3 回目のコードレビュー)。行に置けば、
+  設定を変える所とコレクションの削除で必ず消える。
   - 一度も読めていないフォルダが「無い」だけでは削除しない: 実在しないフォルダ(ずっと前に消えていた・打ち間違えた・読み込んだ
     保存データが指していた)のまま同期を ON にした瞬間に、コレクションが丸ごと消えるのを防ぐ(コードレビュー)。
   - ボリュームも覚える: `/Volumes` の外にマウントした共有を外すと、空のマウント先が残って「親の一覧に名前が無い」になる。
@@ -1169,7 +1176,7 @@ FSEvents のコールバックが解放済みの `ModelContext` に触った ―
 
 保存データ: `BookCollection.autoFolderSyncs` を足したので、ストアの世代は 7(→ [06](06-persistence.md))。JSON の `autoFolderSyncs` と
 読み込みの規則(同期の印が入るのは新しく作られたコレクションだけ)は下の「環境設定・JSON・削除」と
-[08](08-export-and-import.md)。`confirmedFolders` / `confirmedVolumes` は `qooViewer.pref.*` ではないので保存データ JSON には入らない
+[08](08-export-and-import.md)。「一覧を読めた」記録(`autoFolderConfirmedPath` / `autoFolderConfirmedVolume`)は保存データ JSON には入れない
 (その Mac での観測の記録で、ほかの Mac では意味を持たない)。コレクションの削除の取り消し(⌘Z)は、同期の印も元へ戻す。
 
 ## 実体の確認 ―― 「見つからない」には理由がある
@@ -1622,7 +1629,7 @@ StackNest では画面の上にある絞り込み(フィルタのポップオー
   フォルダだけ入り、足すだけのまま(手元で集めた本が、読み込んだだけで外れるのを防ぐ ―― コードレビュー)。**同期している既存の
   コレクションへは、読み込みでも本を足さない**(足しても、フォルダに無い本は同期がすぐ外す。件数にも入れない ―― 2 回目のコード
   レビュー: 「N 冊読み込みました」と食い違った)。読み込んだフォルダが実は無かった場合も、一覧を読めるまではコレクションを削除しない
-  (上の「同期」の `confirmedFolders`)。入れてよいかはほかのパスだけのフォルダの設定と同じ
+  (上の「同期」の `autoFolderConfirmedPath`)。入れてよいかはほかのパスだけのフォルダの設定と同じ
   `BackupFolderPaths.shouldImport`(繋がっているローカルのボリュームでフォルダが無いものだけを落とし、繋がっていないボリューム・
   ネットワーク上のものは確かめずに入れる。2026-10-25 のハング・クラッシュの監査 #10 ―― 以前は「その場所に実際にフォルダがあるときだけ」で、
   `fileExists` をメインでコレクションごとに呼び、応答しない共有では 1 つあたり 30 秒〜無期限止まった)。既定のコレクショングループは表示名で書き、合流は `occupiedNames` で見る(英語環境で
