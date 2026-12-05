@@ -36995,6 +36995,22 @@
           }
         }
       }
+    },
+    "Collection List" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collection List"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクションの一覧"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

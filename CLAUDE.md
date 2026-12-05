@@ -317,24 +317,56 @@ read** (`AppPreferences.storedDouble`; a `1e30` in a backup trapped `UInt64(…)
 the two retention limits. Details in `docs/06-persistence.md` and
 `docs/08-export-and-import.md`.
 
-**Welcome screen (UI name: 「ホーム」 / "Home" since 2026-09-15; code keeps `Welcome*`, and the file browser's home directory is "Home Folder" / 「ホームフォルダ」) = the bookshelf (libraries / collections)**: `Views/Welcome/` plus `CollectionStore`,
+**Welcome screen (UI name: 「ホーム」 / "Home" since 2026-09-15; code keeps `Welcome*`, and the file browser's home directory is "Home Folder" / 「ホームフォルダ」) = the bookshelf (collection groups / collections)**: `Views/Welcome/` plus `CollectionStore`,
 `CollectionCoverStore` (covers on disk under Application Support — not a cache, never evicted),
 `CollectionCoverExtractor` (one app-wide queue) and `CollectionAutoFolderScanner` + `FolderChangeWatcher`
-(FSEvents). Covers are stored uncropped; aspect ratio / crop anchor are per-library and applied at draw
-time. The auto-add folder holds a *path only* — folder permission stays with `FolderAccessStore`. **Clicks,
+(FSEvents). **UI names since 2026-12-05 (user decision): the feature is 「コレクション」 / "Collections" and a library is a
+「コレクショングループ」 / "Collection Group"** — only the UI strings changed; code names (`BookLibrary`, `WelcomeLibraryState`,
+`libraryFeatureEnabled`, the "library" wording in this file), preference keys and saved-data JSON keys keep "library", and the
+smart library is not renamed. The default group's name follows the display language; the old default names 「ライブラリ」/"Library"
+are still adopted as the default group (`BookLibrary.legacyDefaultNames`). Covers are stored uncropped; aspect ratio / crop anchor
+are per-library and applied at draw time. The auto-add folder holds a *path only* — folder permission stays with `FolderAccessStore`.
+**A collection can sync with its auto-add folder (2026-12-05, user decision; `BookCollection.autoFolderSyncs`, default OFF = add
+only, as before; the Collection Settings toggle "Sync with This Folder"; docs/14)**: a synced collection (`isSynced`) mirrors the
+folder — books that leave the folder are removed (registration only, never the book's saved data), an empty folder keeps an empty
+collection, a deleted folder deletes the collection — and takes no manual adds/removes (dim with `isSynced`, or refuse with
+`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`; a new entry point that adds to or removes from a collection must check
+it, saved-data import included). This is the one place the app deletes saved data on its own, so **"could not read" is never
+"gone"** (`CollectionAutoFolderScan.survey`): presence is decided by the name being in the folder listing (not by being recognised
+as a book), nothing is removed while the volume is unmounted / the listing fails / the scan timed out, absence must last
+`absenceGrace` (10 s) for a book and `folderGoneGrace` (30 s) for the collection, and the collection is deleted only when a folder
+that was listed at least once since sync was turned on (`confirmedFolders`) is confirmed absent from its parent's listing on the
+same volume (`confirmedVolumes` — an unmounted volume outside /Volumes leaves an empty mount point) and its `FolderSettingBookmarks`
+bookmark does not resolve elsewhere. That deletion is not undoable, so it posts `removalNotice` (Home shows it, also on return from
+a book). The TEST_HOST never removes or deletes on shared data. The sync choice is exported (`autoFolderSyncs` in the JSON) and
+imported only into newly created collections. **Clicks,
 selection and keys are the same on every Home grid** (2026-09-27, `docs/plans/home-interaction-design.md`): click selects,
 double-click/Return/⌘↓ opens, ⌘↑/Esc leaves a collection or group, ⌘/⇧ click, marquee, arrows, type-select
 (`GridSelection`, `HomeGridInteraction`; the setting `homeOpensWithSingleClick` makes a plain click open on the shelf and the
-smart library's grid, never in the file browser or the smart library's list, which share the file browser's parts). Edit mode no longer changes clicks: it only decides what a drop means (open vs.
-create/add — and a drop on a tile adds to that collection), shows the select-all/trash buttons and the delete items, and the
-header rename; creating/adding/renaming are not gated on it (the user kept edit mode on purpose: without it, people who drop
-to open would lose drop-to-create). **「直前の本へ戻る」** (2026-09-28): the leftmost item of every Home top bar (and the top-left of the classic screen) reopens the book this
-tab last opened, and a narrow `clock.arrow.circlepath` button right next to it drops down the history (`RecentBooksPopover`; the only history button on the bar since 2026-09-28), from `AppState.lastOpenedBook` — a per-window, in-memory record (never written to disk, so private windows have it too; the button is
+smart library's grid, never in the file browser or the smart library's list, which share the file browser's parts). **There is no
+edit mode (removed 2026-12-05, user decision; it had survived 2026-09-27 only because, with no other drop target, people who drop to
+open would have lost drop-to-create)**: what a drop means is decided by where it lands — the centre always opens (collection tiles
+and the inside of a collection included), a collection row in the left pane adds to that collection (books dragged from the centre
+too; add only, never move), the left pane's Collections header / list background creates collections
+(`WelcomeDropHandling.createCollections(fromDropped:)`, dropped if Home was left meanwhile — `WelcomeLibraryState.creationEpoch`);
+Delete… / Remove from Collection are always in the context menus (dimmed in private windows), the Delete key does the same in both
+grids, ⌘A selects all. Do not reintroduce a mode for these.
+**The Home has no top bar (removed 2026-12-05, user decision)**: every non-classic Home screen has a left pane whose top is the same
+button row (`HomeLeftPaneHeader` in `HomeLeftPane`: last book, history, Open Book… only while the file browser is off, then one
+mode button per *enabled* feature — a lone enabled feature still gets its button; no special case for file-browser-only Home), the
+left pane width is one per-window value shared by the three screens (`WelcomeLibraryState.leftPaneWidth`), and the inspector toggle
+sits at the right end of each screen's control row. The control rows keep the same order on the three screens (size slider, view
+mode, sort, a screen-specific button, inspector) and put the search field in the middle (the file browser shows no folder name there —
+the window title has it). **The Collections screen's left pane (`CollectionSidebar`)** holds the collection-group buttons (click
+again = back to the collection list; gear on hover and in the context menu = `LibrarySettingsPopover`; "+" in the section header)
+and a text-only list of the selected group's collections ("All Collections" first; one click opens; same context menu as the tile;
+↑↓ move, Tab switches with the grid; "+" in the header creates a collection — the centre's "+" exists only inside a collection, for
+adding books); group create/rename/delete sheets live in `CollectionGroupDialogs` on `WelcomeView`'s background so the Home menu
+reaches them from any screen. **「直前の本へ戻る」** (2026-09-28): the leftmost button of that row (and the top-left of the classic screen) reopens the book this
+tab last opened, and a `clock.arrow.circlepath` button right next to it drops down the history (`RecentBooksPopover`; the only history button on Home since 2026-09-28), from `AppState.lastOpenedBook` — a per-window, in-memory record (never written to disk, so private windows have it too; the button is
 also dimmed while the book cannot be reopened, 2026-09-29 — `AppState.lastBookAvailability`: a failed reopen, or not at the path it was
 opened from, rechecked on `FileIO` only while the button is on screen; `LastBookPresence` answers "absent" only for ENOENT/ENOTDIR or an
-unmounted volume, and a book that came back is enabled again);
-with no top bar and only the file browser, `WelcomeView`'s onAppear instead makes the browser select that book, but only after `closeBook`
-(`AppState.takeLastBookForHomeSelection`), never after a failed load. The welcome screen has a second mode, the **file browser** (`WelcomeLibraryState.mode`, `Views/FileBrowser/`,
+unmounted volume, and a book that came back is enabled again). The welcome screen has a second mode, the **file browser** (`WelcomeLibraryState.mode`, `Views/FileBrowser/`,
 `FileBrowserState` one-per-window — its place is a `FileBrowserLocation` (computer / recents / folder; `currentFolder` stays nil for the
 first two, so everything that refuses writes for "no real folder" covers both); the tree's optional first row **「最近の項目」**
 (`fileBrowserShowsRecents`, default OFF, hidden in private windows) lists `RecentFilesStore.entries` newest-first and ignores the sort,
@@ -460,8 +492,9 @@ cover extraction/existence check); the menu bar's **Home** menu (2026-09-15) rea
 items (Home menu; file-browser items in File/Edit; View menu swapped while Home is shown) read per-window values from
 `MenuCheckmarkState.homeMenu` / `.fileBrowserSelection`, and anything that needs a sheet/alert owned by a view goes
 through `WelcomeLibraryState.menuRequest` (docs/09「メニューバーのホーム画面の項目」). **The whole library feature can be
-switched off at run time** (Settings ▸ General ▸ "Enable Libraries", `AppPreferences.libraryFeatureEnabled`, default ON;
-2026-09-21): Home shows only the file browser (no top bar, `WelcomeLibraryState.mode` pinned to `.browser`), the library
+switched off at run time** (Settings ▸ General ▸ "Enable Collections" — "Enable Libraries" until 2026-12-05 —,
+`AppPreferences.libraryFeatureEnabled`, default ON; 2026-09-21): Home shows only the other enabled features (with only the file
+browser left, `WelcomeLibraryState.mode` is pinned to `.browser`), the library
 items leave the Home menu, the file browser context menu and the side panel, and the library-only background work stops —
 existence refresh, cover extraction and its launch preparation, auto-folder scanning and FSEvents, launch sweeps, the Home
 menu directory, collection reconciliation on book open. What stops and what deliberately does not (`BookRecordRelocator`,
@@ -484,10 +517,11 @@ Smart Library", `AppPreferences.smartLibraryFeatureEnabled`, 2026-09-22; see the
 together pick the Home layout in one place, `WelcomeLibraryState.constrained(_:library:fileBrowser:smart:)`: a disabled
 feature's mode is never shown (fallback order shelf → browser → smart), all three off = `WelcomeMode.classic`, the
 pre-bookshelf welcome screen restored as `ClassicWelcomeView` (and no Home menu; the side panel is shown there without a
-book, as in v1.42 — `ContentView.isSidePanelSuppressedForWelcome`). The top bar shows only with the library or the smart
-library on (`showsTopBar`); with the file browser off, the toggle's place is taken by Open Book… alone (the v1.50–v1.56 Open from History
-button was folded into the history button next to 「直前の本へ戻る」 on 2026-09-28), with the library off the chips and ＋ go. Top-bar buttons and Home-menu toggles go through `selectMode` (pressing the current mode's
-button keeps it — until 2026-09-23 it went to another enabled mode, which the user found wrong; the shelf is reached by a library chip). `.classic` is never a user choice; a mode forced by a flag change is not saved, one
+book, as in v1.42 — `ContentView.isSidePanelSuppressedForWelcome`). The left pane's button row shows a mode button only for an
+enabled feature; with the file browser off, an Open Book… button joins the last-book and history buttons (the v1.50–v1.56 Open from
+History button was folded into the history button on 2026-09-28). The mode buttons and Home-menu toggles go through `selectMode` (pressing the current mode's
+button keeps it — until 2026-09-23 it went to another enabled mode, which the user found wrong; the Collections button returns to
+the group and collection that were shown when the screen was left). `.classic` is never a user choice; a mode forced by a flag change is not saved, one
 the user picks is (even while some feature is off). The 8 combinations are tabled in docs/plans/feature-toggle-audit.md and
 run by `LibraryFeatureToggleTests.everyCombinationOfTheThreeFlags`. New file
 browser entry points must check the flag (docs/15「ファイルブラウザ機能の ON/OFF」) — including `Window` scenes, which add
@@ -598,7 +632,7 @@ readers, so a tag changed in Finder or the inspector reaches the filter only the
 (user decision), so the next normal window can open on the smart library and record — when verifying on the real app, set `qooViewer.welcome.mode` before each launch and read which window wrote.
 **Home inspector (2026-09-30; `Views/Welcome/Inspector/`, docs/14「インスペクタ」)**: a Finder-preview-like right pane next to the
 file browser / smart library / library, one per-window flag shared by all three (`WelcomeLibraryState.isInspectorShown`, View ▸ Show/Hide
-Inspector ⇧⌘P, a button at the right end of the top bar — or of the file browser's header when there is no top bar), absent in `.classic`.
+Inspector ⇧⌘P, a button at the right end of each screen's control row), absent in `.classic`.
 It shows the selection (`HomeInspectorSubject`): a book's collection cover with the old metadata sheet's cover editing
 (`BookCoverEditAreas.swift`), name, the metadata fields (written when a field loses focus or the pane goes away), and Finder's info rows;
 non-books get Finder-like previews (thumbnail provider → QuickLook → system icon, never reading unentered/remote locations). Private
@@ -869,7 +903,7 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   key — and, for AppKit lists, while that list is first responder — grey otherwise, as in macOS; 2026-09-19), never
   `Color.accentColor` directly; drop-target highlights and state colours stay accent (docs/15「選択の強調」).
   **In a window that is not key, Home's bars and left panes are dimmed to 50% and its content is not** (Finder's split, user
-  decision 2026-09-30): a new top bar, control row or left pane on Home gets `.dimsInInactiveWindow()` on its container
+  decision 2026-09-30): a new control row or left pane on Home gets `.dimsInInactiveWindow()` on its container
   (`unless:` while a drop target inside it is hovered); covers, captions, list rows and the path bar get nothing. Measured on
   macOS 27: only a `.sourceList` outline dims by itself (cells at 50%) — SwiftUI buttons, menus and text never do
   (docs/15「後ろのウインドウで薄くするもの」).

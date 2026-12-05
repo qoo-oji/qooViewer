@@ -71,9 +71,13 @@ final class BookLibrary {
     ///
     /// 既定のライブラリは**すべての言語の既定名を塞ぐ**。日本語表示で「ライブラリ」を別に
     /// 作れてしまうと、表示言語を英語へ切り替えた瞬間に同じ名前が2つ帯に並ぶため。
+    ///
+    /// **以前の既定名(「ライブラリ」/「Library」)も塞ぐ**(2026-12-05): 古い保存データ JSON の既定のグループは、その名前で
+    /// 書き出されている。塞いでおけば、読み込みは既定のグループへ混ぜる(塞がないと、その名前のグループが別に作られ、
+    /// 拾い直し ―― `adoptableDefaultNames` ―― で既定のグループが 2 つになる)。
     var occupiedNames: Set<String> {
         var names: Set<String> = [name.trimmingCharacters(in: .whitespacesAndNewlines)]
-        if usesDefaultName { names.formUnion(Self.allDefaultNames) }
+        if usesDefaultName { names.formUnion(Self.adoptableDefaultNames) }
         return names
     }
 

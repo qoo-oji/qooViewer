@@ -870,9 +870,8 @@ struct CollectionDetailView: View {
             Text("No books in this collection")
                 .foregroundStyle(.secondary)
                 .panelOutlinedContent()
-            // 一覧側と同じ理由で、案内はドロップの意味に合わせる
-            // (CollectionGridView.isRegisteringDropsのコメント参照)。ここも編集モードの
-            // 外では、落とした本は**コレクションに入らず開く**。
+            // 案内は本の入れ方を言う(ここへ落とした本は、コレクションに入らず開く ―― 2026-12-05 から、足すのは「＋」か
+            // 左ペインの行へのドロップ)。
             // フォルダと同期しているコレクションは、手では足せない(落としても入らない)。入れ方を言う。
             Text(
                 collection.isSynced

@@ -678,6 +678,13 @@ struct LibraryImportTests {
         let merged = try #require(existing.collections.libraries.first { $0.name == "Manga" }?.collections.first)
         #expect(merged.autoFolderPath == folder.path)
         #expect(!merged.isSynced)
+
+        // 既にあるコレクションがフォルダと同期していれば、読み込みでも本を足さない(数にも入れない)。
+        existing.collections.setAutoFolderSyncs(true, for: merged)
+        existing.collections.remove(merged.items)
+        let summary = await existing.apply(file, policies: .all(.merge))
+        #expect(merged.items.isEmpty)
+        #expect(summary.collectionsImportedBooks == 0)
     }
 
     @Test("同じファイルを 2 回 merge しても、ライブラリもコレクションも本も増えない")

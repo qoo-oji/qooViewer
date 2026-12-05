@@ -55,7 +55,7 @@ import Foundation
 /// ■ 棚の判定は増やさない
 /// 「そのフォルダに並んでいる本」は ShelfFolderResolver.role(of:order:) の `.shelf(books:)`
 /// そのもの ―― **直下だけ**で、ファイルの本と画像を直接持つフォルダが並び順どおりに入る。
-/// 編集モード中にそのフォルダをドロップしたときに入る本と、1冊のずれもなく一致する
+/// そのフォルダをドロップしてコレクションを作ったときに入る本と、1冊のずれもなく一致する
 /// (CollectionDropClassifier も同じ判定を通っている)。
 ///
 /// ■ アクセス権は FolderAccessStore に一本化する
@@ -114,10 +114,22 @@ final class CollectionAutoFolderScanner: ObservableObject {
     /// **一度も読めていないフォルダが「無い」だけでは、コレクションを削除しない**(2026-12-05 のコードレビュー): 実在しない
     /// フォルダ(ずっと前に消えていた・打ち間違えた・読み込んだ保存データが指していた)のまま同期を ON にした瞬間に、
     /// コレクションが丸ごと消えるのを防ぐ。削除するのは「在ることを見ていたフォルダが、無くなった」ときだけ。
+    ///
+    /// **ボリュームも覚える**(`confirmedVolumes`。2 回目のコードレビュー): `/Volumes` の外にマウントした共有を外すと、空の
+    /// マウント先が残って「親の一覧に名前が無い」になる。削除するのは、無いことを確かめた親が、一覧を読めたときと同じ
+    /// ボリュームの上に在るときだけ(どちらかのボリュームが読めなければ削除しない)。
     static let confirmedFoldersKey = "qooViewer.collectionSync.confirmedFolders"
+    static let confirmedVolumesKey = "qooViewer.collectionSync.confirmedVolumes"
     private var confirmedFolders: [String: String]
+    private var confirmedVolumes: [String: String]
     /// 同期がコレクションを削除したことの知らせ(ホームが下に出す)。取り消し(⌘Z)には載らないので、黙って消さない。
     @Published private(set) var removalNotice: RemovalNotice?
+    /// その知らせを、どこかのホームが出したか。本を読んでいる間はホームが畳まれていて誰も出せないので、ホームは現れたときにも
+    /// 出していない知らせを出す(WelcomeView。2 回目のコードレビュー: 読んでいる間に消えたコレクションが、何の説明もなく
+    /// 無くなっていた)。
+    private(set) var isRemovalNoticeShown = true
+
+    func markRemovalNoticeShown() { isRemovalNoticeShown = true }
 
     struct RemovalNotice: Equatable {
         let id = UUID()
@@ -167,6 +179,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
         self.preferences = preferences
         self.defaults = defaults
         confirmedFolders = (defaults.dictionary(forKey: Self.confirmedFoldersKey) as? [String: String]) ?? [:]
+        confirmedVolumes = (defaults.dictionary(forKey: Self.confirmedVolumesKey) as? [String: String]) ?? [:]
 
         // 取りこぼしの回収。CollectionStore が実体の存在確認をやり直すのと同じ契機
         // (あちらの init と同じ形)。画面側の契機(ウェルカム画面が出た・コレクションを開いた)は
@@ -384,7 +397,14 @@ final class CollectionAutoFolderScanner: ObservableObject {
         // ここを通る。
         let touchesSharedDataUnderTests = RuntimeEnvironment.isRunningTests && defaults === UserDefaults.standard
         let now = Date()
-        var needsFollowUp = false
+        // 猶予が明ける時刻のうち、いちばん早いもの(この回に待たせたものだけ。次に見に行く時刻)。
+        var nextDeadline: Date?
+        func waitUntil(_ deadline: Date) { nextDeadline = min(nextDeadline ?? deadline, deadline) }
+        // もう対象でないコレクション(削除された・自動登録フォルダを外した)の控えは捨てる(2 回目のコードレビュー: 残った古い
+        // 控えが「もう猶予が明けている」と読まれ、0.05 秒おきに全部のフォルダを読み直し続けた)。
+        let targetIDs = Set(collectionStore.autoFolderTargets().map(\.id))
+        absentSince = absentSince.filter { targetIDs.contains($0.key) }
+        folderMissingSince = folderMissingSince.filter { targetIDs.contains($0.key) }
 
         for entry in found {
             guard let collection = collectionStore.collection(withID: entry.id) else { continue }
@@ -401,18 +421,24 @@ final class CollectionAutoFolderScanner: ObservableObject {
                 if !touchesSharedDataUnderTests { forgetConfirmedFolder(of: entry.id) }
             }
             switch entry.state {
-            case .missing:
+            case .missing(let volume):
                 absentSince[entry.id] = nil
-                // 一度も一覧を読めていないフォルダなら、削除しない(confirmedFolders のコメント)。
+                // 一度も一覧を読めていないフォルダ・一覧を読めたときと違うボリューム(外れて空のマウント先が残っただけかも
+                // しれない)なら、削除しない(confirmedFolders のコメント)。
                 guard removes, let folderPath = entry.folderPath,
-                      confirmedFolders[entry.id.uuidString] == MountTable.normalized(folderPath)
-                else { break }
+                      confirmedFolders[entry.id.uuidString] == MountTable.normalized(folderPath),
+                      let volume, confirmedVolumes[entry.id.uuidString] == volume
+                else {
+                    folderMissingSince[entry.id] = nil
+                    break
+                }
                 if let since = folderMissingSince[entry.id] {
                     if now.timeIntervalSince(since) >= folderGoneGrace {
                         folderMissingSince[entry.id] = nil
                         let name = collection.name
                         collectionStore.delete(collection)
                         forgetConfirmedFolder(of: entry.id)
+                        isRemovalNoticeShown = false
                         removalNotice = RemovalNotice(message: String(
                             format: String(
                                 localized: "The collection “%@” was deleted because the folder it was synced with is gone.",
@@ -420,15 +446,16 @@ final class CollectionAutoFolderScanner: ObservableObject {
                             name))
                         continue
                     }
+                    waitUntil(since.addingTimeInterval(folderGoneGrace))
                 } else {
                     folderMissingSince[entry.id] = now
+                    waitUntil(now.addingTimeInterval(folderGoneGrace))
                 }
-                needsFollowUp = true
-            case .listed(let present):
+            case .listed(let present, let volume):
                 folderMissingSince[entry.id] = nil
                 guard removes else { break }
                 // 同期を始めてから一覧を読めたフォルダとして覚える(無くなったときに削除してよい相手。confirmedFolders)。
-                if let folderPath = entry.folderPath { rememberConfirmedFolder(folderPath, of: entry.id) }
+                if let folderPath = entry.folderPath { rememberConfirmedFolder(folderPath, volume: volume, of: entry.id) }
                 // 一覧に別の名前で居る同じファイル(名前を変えた直後)は、無くなった本にしない。
                 let freshIdentifiers = entry.books.compactMap(\.identifier)
                 let absent = collection.items.filter { item in
@@ -451,7 +478,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
                     }
                 }
                 absentSince[entry.id] = waiting.isEmpty ? nil : waiting
-                if !waiting.isEmpty { needsFollowUp = true }
+                for since in waiting.values { waitUntil(since.addingTimeInterval(absenceGrace)) }
                 if !confirmed.isEmpty { collectionStore.remove(confirmed) }
             case .frozen:
                 // 読めなかった・それ自体が 1 冊になっている。何もしない(1 回目の控えも捨てる ―― 読めない間を挟んだら数え直す)。
@@ -510,28 +537,37 @@ final class CollectionAutoFolderScanner: ObservableObject {
         }
 
         if !stillWriting.isEmpty { scheduleRecheck() }
-        if needsFollowUp { scheduleFollowUp() }
+        if let nextDeadline { scheduleFollowUp(at: nextDeadline) }
     }
 
-    private func rememberConfirmedFolder(_ folderPath: String, of collectionID: UUID) {
+    private func rememberConfirmedFolder(_ folderPath: String, volume: String?, of collectionID: UUID) {
+        let key = collectionID.uuidString
         let path = MountTable.normalized(folderPath)
-        guard confirmedFolders[collectionID.uuidString] != path else { return }
-        confirmedFolders[collectionID.uuidString] = path
-        defaults.set(confirmedFolders, forKey: Self.confirmedFoldersKey)
+        if confirmedFolders[key] != path {
+            confirmedFolders[key] = path
+            defaults.set(confirmedFolders, forKey: Self.confirmedFoldersKey)
+        }
+        if confirmedVolumes[key] != volume {
+            confirmedVolumes[key] = volume
+            defaults.set(confirmedVolumes, forKey: Self.confirmedVolumesKey)
+        }
     }
 
     private func forgetConfirmedFolder(of collectionID: UUID) {
-        guard confirmedFolders.removeValue(forKey: collectionID.uuidString) != nil else { return }
-        defaults.set(confirmedFolders, forKey: Self.confirmedFoldersKey)
+        let key = collectionID.uuidString
+        if confirmedFolders.removeValue(forKey: key) != nil {
+            defaults.set(confirmedFolders, forKey: Self.confirmedFoldersKey)
+        }
+        if confirmedVolumes.removeValue(forKey: key) != nil {
+            defaults.set(confirmedVolumes, forKey: Self.confirmedVolumesKey)
+        }
     }
 
-    /// 「一覧に無かった」「フォルダが無かった」をもう一度見に行く(猶予の後。待っているもののうち、いちばん早く猶予が明けるもの)。
-    private func scheduleFollowUp() {
+    /// 「一覧に無かった」「フォルダが無かった」をもう一度見に行く(`deadline` = この回に待たせたもののうち、いちばん早く猶予が
+    /// 明ける時刻)。
+    private func scheduleFollowUp(at deadline: Date) {
         guard followUpTask == nil, !didRelease else { return }
-        let now = Date()
-        let deadlines = absentSince.values.flatMap(\.values).map { $0.addingTimeInterval(absenceGrace) }
-            + folderMissingSince.values.map { $0.addingTimeInterval(folderGoneGrace) }
-        let delay = max(0.05, (deadlines.min() ?? now).timeIntervalSince(now))
+        let delay = max(0.05, deadline.timeIntervalSinceNow)
         followUpTask = Task { [weak self] in
             // 待ち: 猶予が明けるまで(一瞬だけ無くなったファイル・フォルダを、無くなったことにしない)。
             try? await Task.sleep(for: .seconds(delay))
@@ -644,13 +680,16 @@ nonisolated enum CollectionAutoFolderScan {
     enum FolderState: Sendable {
         /// 一覧を最後まで読めた。`present` はその直下に在るものすべて(本かどうかを問わない。`presenceKey` の形)。ここに無い
         /// コレクションの本は、フォルダから無くなった本。
-        case listed(present: Set<String>)
+        /// `volume` はそのフォルダが載っているボリュームの同定(`MountTable.volumeIdentifier`。読めなければ nil)。
+        case listed(present: Set<String>, volume: String?)
         /// 見送ったファイルだけを見た(一覧は読んでいない)。足すことにしか使わない。
         case partial
         /// 分からない: 読めなかった(繋がっていないボリューム・権限・エラー)、アプリの外で動いただけ。何も外さない・削除しない。
         case frozen
-        /// フォルダが無い(親フォルダの一覧に無いことまで確かめた。ゴミ箱へ移したものを含む)。
-        case missing
+        /// フォルダが無い(親フォルダの一覧に無いことまで確かめた。ゴミ箱へ移したものを含む)。`volume` は、無いことを確かめた
+        /// 親フォルダが載っているボリュームの同定 ―― 一覧を読めたときのボリュームと同じでなければ、ボリュームが外れて
+        /// 空のマウント先が残っているだけかもしれないので、削除の根拠にしない(CollectionAutoFolderScanner.confirmedFolders)。
+        case missing(volume: String?)
     }
 
     /// `survey` の答え。
@@ -691,15 +730,16 @@ nonisolated enum CollectionAutoFolderScan {
     /// - 読めたら、直下に在る名前すべてを持ち帰る(外すかどうかは、名前が在るかで決める ―― 本と判定できたかではない)
     static func survey(of folder: URL, order: SiblingBookOrder, relocationBookmark: Data?) -> Survey {
         let frozen = Survey(state: .frozen, books: [])
-        guard !MountTable.current().isOnAnUnmountedVolume(folder) else { return frozen }
+        let mounts = MountTable.current()
+        guard !mounts.isOnAnUnmountedVolume(folder) else { return frozen }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) else {
-            guard isConfirmedGone(folder) else { return frozen }
+            guard let ancestor = ancestorConfirmingAbsence(of: folder) else { return frozen }
             if let relocationBookmark, let moved = BookmarkResolution.resolve(relocationBookmark),
                !BookLocationResolver.isInTrash(moved), FileManager.default.fileExists(atPath: moved.path) {
                 return frozen
             }
-            return Survey(state: .missing, books: [])
+            return Survey(state: .missing(volume: mounts.volumeIdentifier(ancestor)), books: [])
         }
         // 「在るか」は**名前が一覧に在るか**で決める(本と判定できたかではない。2026-12-05 のコードレビュー): 中身を一時的に
         // 読めないフォルダの本は「本」の一覧から落ちるが、名前は在る ―― それを「無い」にしない。隠しファイルも含めた素の一覧。
@@ -710,7 +750,7 @@ nonisolated enum CollectionAutoFolderScan {
         let present = Set(names.map { presenceKey(folder.appendingPathComponent($0).path) })
         // 足す本は今までどおり(棚の直下の本だけ。それ自体が 1 冊のフォルダ・本の無いフォルダからは何も足さない)。
         let books: [URL] = if case .shelf(let books) = ShelfFolderResolver.role(of: listing) { books } else { [] }
-        return Survey(state: .listed(present: present), books: books)
+        return Survey(state: .listed(present: present, volume: mounts.volumeIdentifier(folder)), books: books)
     }
 
     /// 「在るか」を比べるための鍵(Unicode の正規化の違いを無視する。`FolderState.listed`)。
@@ -723,20 +763,31 @@ nonisolated enum CollectionAutoFolderScan {
     /// 一覧を読めない・名前はあるのに開けない(リンク切れ・権限)・たどり着いた先が `/Volumes`(ボリュームが外れている)なら、
     /// 確かめられなかった(false)。名前は大文字小文字と Unicode の正規化の違いを無視して比べる(違う綴りで居るものを
     /// 「無い」にしない)。
+    ///
+    /// **これだけでは、`/Volumes` の外にマウントしたボリュームが外れた場合を見分けられない**(空のマウント先が残り、その一覧に
+    /// 名前が無い。2026-12-05 の 2 回目のコードレビュー)。削除の根拠にするときは、確かめた親のボリュームが、一覧を読めたときの
+    /// ボリュームと同じかも見る(`FolderState.missing(volume:)`)。
     static func isConfirmedGone(_ folder: URL) -> Bool {
+        ancestorConfirmingAbsence(of: folder) != nil
+    }
+
+    /// `folder` が無いことを確かめられた親フォルダ(実在するいちばん近い親。その一覧に、たどってきた名前が無い)。
+    /// 確かめられなければ nil。
+    static func ancestorConfirmingAbsence(of folder: URL) -> URL? {
         var child = URL(fileURLWithPath: MountTable.normalized(folder.path), isDirectory: true)
         while true {
             let parent = child.deletingLastPathComponent()
-            guard parent.path != child.path else { return false }
+            guard parent.path != child.path else { return nil }
             var isDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: parent.path, isDirectory: &isDirectory) {
                 guard isDirectory.boolValue, MountTable.normalized(parent.path) != "/Volumes",
                       let names = try? FileManager.default.contentsOfDirectory(atPath: parent.path)
-                else { return false }
+                else { return nil }
                 let wanted = child.lastPathComponent.precomposedStringWithCanonicalMapping
-                return !names.contains {
+                let isListed = names.contains {
                     $0.precomposedStringWithCanonicalMapping.caseInsensitiveCompare(wanted) == .orderedSame
                 }
+                return isListed ? nil : parent
             }
             child = parent
         }

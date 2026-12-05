@@ -84,8 +84,10 @@ AppKit のブートストラップ(`NSApplication` + `NSHostingView`)で SwiftUI
     `fileBrowserViewMode '{"mode":"icons"}'`(表示形式。`list` / `icons`)/
     `fileBrowserListGeometry '{"scrollToY":1500}'`(右の一覧のスクロール位置 `originY`・透明度 `alpha`(位置を戻している途中は 0)・項目数・縦に
     見えきっている項目の範囲・選んでいる項目と、その縦位置(0 = 上端、1 = 下端)。`scrollToY` があれば先にそこへスクロールする。戻る/進むで一覧の
-    位置が戻るかの検証に使った、2026-11-29)/ `fileBrowserArrangement '{"sortDirection":"descending","iconSize":160,"treeWidth":300}'`(一覧の並び ――
-    `sortKey` / `sortDirection` / `showsHiddenFiles` / `iconSize` / `treeWidth`。省いたものは変えず、今の値を返す)/
+    位置が戻るかの検証に使った、2026-11-29)/ `fileBrowserArrangement '{"sortDirection":"descending","iconSize":160}'`(一覧の並び ――
+    `sortKey` / `sortDirection` / `showsHiddenFiles` / `iconSize`。省いたものは変えず、今の値を返す。**`treeWidth` は 2026-12-05 に
+    無くした** ―― 左ペインの幅が 3 つの画面で共通の `WelcomeLibraryState.leftPaneWidth` へ移ったため。渡しても無視され、返す値にも
+    入らない。幅を変えて確かめるときは、起動前に `qooViewer.welcome.leftPaneWidth` を defaults に書く)/
     `sidePanelFolder '{"windowNumber":N,"action":"into","path":…}'`(サイドパネル上段。`action` は back / forward / up / into)・
     `bookContents '{"windowNumber":N,"action":"into","index":3}'`(下段。into は一覧の何行目へ踏み込むか)・
     `smartLibraryGrid '{"windowNumber":N,"grouping":"author","openGroup":…}'`(`exitGroup: true` で束から出る)。
@@ -118,7 +120,7 @@ AppKit のブートストラップ(`NSApplication` + `NSHostingView`)で SwiftUI
   - 合成データを用意する頼み(2026-10-24、実機で確認・報告を出すため): `rememberExportFolder '{"format":"cbz","path":…}'`(本の書き出しの
     「決まったフォルダ」をパネルを通さずに覚えさせる)/ `makeGrantBookmark '{"path":…}'`(フォルダの許可のブックマークをアプリ自身に作らせて
     base64 で返す。外で作ったセキュリティスコープ付きのブックマークはこのアプリでは解けないため。defaults へ書くのは頼む側)/
-    `createCollection '{"library":…,"name":…,"paths":[…]}'`(合成名のライブラリ・コレクションを作る)。
+    `createCollection '{"library":…,"name":…,"paths":[…]}'`(合成名のコレクショングループ・コレクションを作る。引数の名前は `library` のまま)。
   - **`menu` の淡色は、メニューバーの今の状態を映さないことがある**(2026-10-18 実測。本に依る項目が、普通の本でも淡色と返った)。
     淡色の確認は AX で読む(下の「StackNest の本の実機の確かめ方」)。
     2026-11-23 の実測(画像の回転): アプリを前面に出して窓をキーにしても、`menu` は「本なし」の形(レイアウトが左右に分かれない・
@@ -262,7 +264,7 @@ Release と同じ権限の使い捨てのアプリを作る:
 **まず守ること**(どの検証でも):
 
 - **実蔵書を画面に出さない・撮らない。** 検証は使い捨てボリューム(`hdiutil`)に合成名のフォルダ・本を置いて行い、起動時のフォルダもそこへ向ける。
-  ホームフォルダ・蔵書のボリューム・Debug に残った実ストアのライブラリ名・「フォルダのアクセス権」の一覧・ファイル選択パネルは、どれも実名が写る。
+  ホームフォルダ・蔵書のボリューム・Debug に残った実ストアのコレクショングループとコレクションの名前・「フォルダのアクセス権」の一覧・ファイル選択パネルは、どれも実名が写る。
   撮ってしまったらすぐ消し、名前を会話・コミット・docs に書かない(CLAUDE.md「個人情報の流出防止」)。
 - **利用者が Mac を使っている最中(Xcode から Debug を動かしている最中を含む)は、カーソルを動かす・撮る検証をしない**(下に経緯)。
 - ファイル選択パネル・TCC の確認ダイアログは自動操作しない。押すのは利用者に頼む。
@@ -312,7 +314,9 @@ Release と同じ権限の使い捨てのアプリを作る:
 - メニューバーの項目の淡色は、AX で `enabled of menu item "…" of menu 1 of menu bar item "…"` を読むのが早い(撮らなくてよい)。**選択を変えてから
   1.5 秒ほど待って読む**(2026-09-19。0.6 秒では 1 つ前の選択の値が返ることがあった ―― メニューバーへの値は `AppState` の保留付きの値を通る)。
 - 選択の強調(`SelectionEmphasis`)は、一覧をクリックして操作先を変える・`tell application "Finder" to activate` で後ろへ回す、の組み合わせで撮る。
-  上の帯(y がウインドウの上端 + 約 40pt まで)にはライブラリの名前が出るので、撮る範囲と AX の出力から外す。
+  **左ペイン**にはコレクショングループとコレクションの名前(コレクションの画面)・よく使う項目の名前(ファイルブラウザ)が出るので、
+  撮る範囲と AX の出力から外す(2026-12-05 までは、上の帯 ―― y がウインドウの上端 + 約 40pt まで ―― にライブラリの名前が出ていた。
+  帯は無くなり、名前は左ペインへ移った)。
 - 後ろのウインドウでの見た目(`InactiveWindowDimming`)は、**ウインドウだけを撮る** `screencapture -x -o -l<ウインドウ番号>`(番号は
   `CGWindowListCopyWindowInfo` で引く)で、前面のときと `tell application "Finder" to activate` の後とを撮り比べる(2026-09-30)。手前に来た Finder の
   ウインドウが写らない。薄さは、範囲ごとに「地からいちばん離れた画素」の輝度差を出して比べると、目で見比べるより確か。スマートライブラリの対象フォルダは
@@ -326,7 +330,7 @@ Release と同じ権限の使い捨てのアプリを作る:
   Return は変換の確定に使われてアプリへ届かない(「Return で確定しない」とアプリの不具合に見えた)。空白の無い名前にし、Return の前にもう一度
   `key code 102`(英数)を送る。
 - **コンテナの `Library/Logs/` は最初は無い**(2026-09-15)。`#if DEBUG` の一時ログを `Data.write(to:)` で書くと黙って失敗するので、先に `mkdir -p` する。
-- **アイコン表示の確認で撮るのは一覧の内側だけ**(帯のライブラリの名前・ツリーのよく使う項目の名前を写さない)。右ペインの左上から撮る範囲を
+- **アイコン表示の確認で撮るのは一覧の内側だけ**(ツリーのよく使う項目の名前を写さない。2026-12-05 までは帯のライブラリの名前も)。右ペインの左上から撮る範囲を
   固定した小さなスクリプトを作っておくと、座標の逆算(画像の px ÷ 縮小率 + 撮った範囲の左上)も毎回同じになる。
 - ドラッグ&ドロップ(段階 4b): ドラッグは CGEvent(`leftMouseDown` → `leftMouseDragged` を 20ms 刻みで 30 回 → `leftMouseUp`)を
   `cghidEventTap` へ送る小さな Swift のプログラムで合成できる(qooViewer から他のアプリへのドラッグも Finder からのドラッグも同じ)。
@@ -388,7 +392,8 @@ Release と同じ権限の使い捨てのアプリを作る:
   同じ仕組みの別の項目(「このアプリケーションで開く ▸ その他…」でパネルが出るか)と比べると、配線の問題か処理の問題かを 1 回で切り分けられる。
 - **保存先を尋ねるパネル(NSOpenPanel)は、出たことだけ確かめて Esc で閉じる**。撮った画像にはパネルに実在のフォルダ名が写りうるので、見ずに消す。
 - **ウインドウのタイトルは AX の `name of windows` で読める**(タブのうち前面のもの)。タブ全部の名前はタブバーを撮る。
-- **Debug のコンテナに実ストアの写しがあるまま起動しない**(2026-09-14、段階 8.5)。ホームの帯にライブラリの名前が出る。
+- **Debug のコンテナに実ストアの写しがあるまま起動しない**(2026-09-14、段階 8.5)。当時はホームの帯にライブラリの名前が出た ――
+  今はコレクションの画面の左ペインにコレクショングループとコレクションの名前が並ぶので、なおさら。
   控えを取ったら `Application Support/` の `default.store*` と `com.qooProject.qooViewer.debug/` を退避してから起動する(上の「表紙の保管庫を残したまま起動しない」)。
 - **環境設定の画面は、スイッチを押す前に撮って画面の名前を確かめる**(2026-09-14)。`defaults import` で `qooViewer.settings.selectedPane` が戻ると、
   次に開いたときは別の画面(「フォルダのアクセス権」)で開き、「ファイルブラウザ」の「読み取り専用」のスイッチの座標には、許可したフォルダの削除ボタンがある。

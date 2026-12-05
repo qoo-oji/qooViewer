@@ -1201,7 +1201,11 @@ enum LibraryImportExportService {
                     .first(where: {
                         $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == collectionName
                     }) {
-                    summary.collectionsImportedBooks += collectionStore.add(pending, to: existing).count
+                    // フォルダと同期している既存のコレクションへは足さない(ほかの入口と同じ。足しても、フォルダに無い本は
+                    // 同期がすぐ外す ―― 2 回目のコードレビュー: 「N 冊読み込みました」と食い違った)。数にも入れない。
+                    if !existing.isSynced {
+                        summary.collectionsImportedBooks += collectionStore.add(pending, to: existing).count
+                    }
                     // 既にあるコレクションへ混ぜる場合は、**こちらの設定を上書きしない**
                     // (まだ設定されていないときだけ入れる)。JSONを追加で取り込んだだけで、
                     // 手元で決めた自動登録フォルダが差し替わるのは筋が通らない。

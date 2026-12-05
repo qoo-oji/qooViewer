@@ -56,7 +56,7 @@ struct CollectionSidebar: View {
     @State private var settingsGroupID: UUID?
     /// マウスが乗っているグループの行(歯車はその行にだけ出す)。
     @State private var hoveredGroupID: UUID?
-    /// 削除の確認を出しているコレクション(行の右クリック。編集モードの間だけ)。
+    /// 削除の確認を出しているコレクション(行の右クリックの「削除…」)。
     @State private var deletingCollectionID: UUID?
     /// 名前を変えるコレクション(行の右クリック)。
     @State private var renamingCollectionID: UUID?
@@ -622,7 +622,7 @@ struct CollectionSidebar: View {
     private func allCollectionsRow(count: Int) -> some View {
         let title = String(localized: "All Collections", language: locale)
         return listRowButton(title: title, count: count, isSelected: openedCollectionID == nil) {
-            isListFocused = true
+            takeListFocus()
             // 出てきたコレクションを中央の一覧で選んだ状態にする(見出しの ‹ と同じ。WelcomeLibraryState.leaveCollection)。
             state.leaveCollection()
         }
@@ -693,11 +693,22 @@ struct CollectionSidebar: View {
         return collection
     }
 
+    /// 一覧をキーの行き先にする。**状態の印も同じ場で立てる**(2 回目のコードレビュー): 印は `isListFocused` の変化を受けて
+    /// 立てているが、行を押すとコレクションを開く処理も同じ更新で走り、開いた先の画面が印の立つ前に焦点を取りうる。
+    private func takeListFocus() {
+        state.isCollectionSidebarFocused = true
+        isListFocused = true
+        // 焦点が実際には移らなかったとき(印だけが立ったまま残ると、中央の画面がいつまでも焦点を取らない)は、印を下ろす。
+        DispatchQueue.main.async { [state] in
+            if !isListFocused { state.isCollectionSidebarFocused = false }
+        }
+    }
+
     /// 行を押した: そのコレクションの中へ。開いているコレクションの行なら何もしない。
     /// 検索は捨てる(前のコレクション・一覧向けの絞り込みを、移った先へ持ち越さない)。
     private func open(_ collection: BookCollection) {
         // 押した一覧をキーの行き先にする(続けて ↑↓ で隣へ移れる)。
-        isListFocused = true
+        takeListFocus()
         guard collection.id != openedCollectionID else { return }
         openedFromList = true
         state.openCollection(collection.id, keepingSearch: false)

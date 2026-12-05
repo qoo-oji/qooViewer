@@ -130,10 +130,17 @@ struct WelcomeView: View {
         }
         // 同期がコレクションを削除した(取り消しには載らないので、黙って消さない。CollectionAutoFolderScanner.removalNotice)。
         .onChange(of: autoFolderScanner.removalNotice) { _, notice in
-            if let notice { showNotice(notice.message) }
+            guard let notice else { return }
+            showNotice(notice.message)
+            autoFolderScanner.markRemovalNoticeShown()
         }
         .onAppear {
             if let notice = appState.viewerNotice, notice.isFresh { showNotice(notice.message) }
+            // 本を読んでいる間に同期が削除したコレクションの知らせ(まだどのホームも出していないもの)。
+            if let notice = autoFolderScanner.removalNotice, !autoFolderScanner.isRemovalNoticeShown {
+                showNotice(notice.message)
+                autoFolderScanner.markRemovalNoticeShown()
+            }
         }
         // コレクショングループの作成・名前の変更・削除のシートと確認(どの画面を出していても「ホーム」メニューから届く)。
         .background {
@@ -379,13 +386,16 @@ enum WelcomeDropHandling {
         let order = preferences.siblingBookOrder
         let locale = preferences.effectiveLocale
         let wait = waitHost?.beginOpenWait(.adding)
+        let epoch = state.creationEpoch
         Task { [weak waitHost] in
             defer { if let wait { waitHost?.endOpenWait(wait) } }
             let classified = await CollectionDropClassifier.classifyAsync(urls, order: order)
             defer { onFinished?() }
             if let wait, waitHost?.isOpenWaitCancelled(wait) == true { return }
-            // 振り分け(フォルダの列挙)を待つ間にコレクションの機能が OFF になったら、名前を訊く作成は積まない(監査 H-3)。
-            guard state.isLibraryFeatureEnabled else { return }
+            // 振り分け(フォルダの列挙)を待つ間にコレクションの機能が OFF になった・ホームから離れた(本を開いた ―― endEditing が
+            // 待ち行列を空にした)・ほかの画面へ移ったなら、名前を訊く作成は積まない(監査 H-3。編集モードを無くす前は、
+            // 編集モードの解除がこの歯止めだった ―― 2 回目のコードレビュー: 戻ってきたときに、覚えのないシートが出た)。
+            guard state.isLibraryFeatureEnabled, state.creationEpoch == epoch, state.mode == .shelf else { return }
             let skipped = classified.filter { if case .ignored = $0 { true } else { false } }.count
             if queueCreations(from: classified, into: state) {
                 if skipped > 0 { notify(skippedMessage(skipped, locale: locale)) }

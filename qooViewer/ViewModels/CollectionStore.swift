@@ -251,10 +251,13 @@ final class CollectionStore: ObservableObject {
         // 以前の既定名(「ライブラリ」/「Library」)のままの行も拾う(BookLibrary.legacyDefaultNames)。
         let defaultNames = BookLibrary.adoptableDefaultNames
         var didAdopt = false
-        for library in allLibraries() where !library.usesDefaultName {
+        // 既定のグループは 1 つだけ(既に在るなら拾わない。2 つになると、同じ名前のグループが並ぶ)。
+        var hasDefault = allLibraries().contains { $0.usesDefaultName }
+        for library in allLibraries() where !library.usesDefaultName && !hasDefault {
             guard defaultNames.contains(library.name.trimmingCharacters(in: .whitespacesAndNewlines))
             else { continue }
             library.usesDefaultName = true
+            hasDefault = true
             didAdopt = true
         }
         guard didAdopt else { return }

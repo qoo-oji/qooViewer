@@ -633,9 +633,15 @@ final class WelcomeLibraryState: ObservableObject {
             .map { Self.inspectorWidthRange.clamping(CGFloat($0)) } ?? Self.defaultInspectorWidth
     }
 
-    /// 本を開いたとき・ウェルカム画面から離れるときの後始末。編集モードと出しかけのシートを
+    /// ホームから離れた回数(`endEditing` が進める。publish しない)。落としたものの振り分けを待つ仕事が、待つ間にホームから
+    /// 離れたかを見る。
+    private(set) var creationEpoch = 0
+
+    /// 本を開いたとき・ウェルカム画面から離れるときの後始末。出しかけのシートを
     /// 畳む(コレクションの中に居ることと選択は保つ ―― openedCollectionID・selectedCollectionIDsのコメント参照)。
     func endEditing() {
+        // 待っている最中の「落としたものからコレクションを作る」を捨てさせる(WelcomeDropHandling.createCollections)。
+        creationEpoch &+= 1
         pendingCreations = []
         addingBooks = nil
         menuRequest = nil

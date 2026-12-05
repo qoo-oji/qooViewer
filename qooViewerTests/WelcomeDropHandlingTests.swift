@@ -230,7 +230,7 @@ extension WelcomeDropHandlingTests {
         }
     }
 
-    @Test("振り分けを待つ間にコレクションの機能が OFF になったら、作成の待ち行列に積まない(2026-10-04、監査 H-3)")
+    @Test("振り分けを待つ間にコレクションの機能が OFF になった・ホームから離れたら、作成の待ち行列に積まない(2026-10-04、監査 H-3)")
     func creationsAreNotQueuedAfterTheFeatureWentAway() async throws {
         let harness = try Harness("welcome-drop-feature-off")
         defer { harness.close() }
@@ -240,6 +240,17 @@ extension WelcomeDropHandlingTests {
 
         #expect(await drop([book], into: harness) { harness.state.isLibraryFeatureEnabled = false })
         #expect(harness.state.pendingCreations.isEmpty)
+
+        // ホームから離れた(本を開いた)・ほかの画面へ移った場合も積まない(戻ったときに、覚えのないシートを出さない)。
+        harness.state.isLibraryFeatureEnabled = true
+        #expect(await drop([book], into: harness) { harness.state.endEditing() })
+        #expect(harness.state.pendingCreations.isEmpty)
+        #expect(await drop([book], into: harness) { harness.state.mode = .browser })
+        #expect(harness.state.pendingCreations.isEmpty)
+        // 何も起きなければ積まれる。
+        harness.state.mode = .shelf
+        #expect(await drop([book], into: harness) {})
+        #expect(harness.state.pendingCreations.count == 1)
     }
 
     @Test("落とした先のコレクションが待つ間に消えたら、新しいコレクションを作らずに知らせる(2026-10-04、監査 H-9)")
