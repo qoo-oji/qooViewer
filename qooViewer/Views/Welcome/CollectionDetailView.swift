@@ -307,7 +307,7 @@ struct CollectionDetailView: View {
 
             LibraryPaneControls(
                 // フォルダと同期しているコレクションでは、足す・外すを淡色にして理由を出す(BookCollection.isSynced。2026-12-05)。
-                addHelp: collection.isSynced ? "Books are added by putting them in the sync folder." : "Add Books…",
+                addHelp: collection.isSynced ? "This collection is synced with a folder. Books are added by putting them in that folder." : "Add Books…",
                 onAdd: {
                     state.addingBooks = .init(
                         collectionID: collection.id, name: collection.name,
@@ -319,7 +319,7 @@ struct CollectionDetailView: View {
                 canSelectAll: !items.isEmpty,
                 onToggleSelectAll: { toggleSelectAll() },
                 deleteHelp: collection.isSynced
-                    ? "Books are removed by moving them out of the sync folder." : "Remove Selected Books",
+                    ? "This collection is synced with a folder. Books are removed by moving them out of that folder." : "Remove Selected Books",
                 // 相手は表示中 ∩ 選択(監査 H-1。以前は生の選択で、検索で隠れた本まで外した)。
                 canDelete: !collection.isSynced && items.contains { state.selectedItemIDs.contains($0.id) },
                 onDelete: { removeItems(items.map(\.id).filter(state.selectedItemIDs.contains)) },
@@ -909,7 +909,7 @@ struct CollectionDetailView: View {
             // フォルダと同期しているコレクションは、手では足せない(落としても入らない)。入れ方を言う。
             Text(
                 collection.isSynced
-                    ? "Books put in the sync folder appear here"
+                    ? "Books put in the synced folder appear here"
                     : allowsEditing && state.isEditing
                         ? "Drag books here to add them"
                         : "You can also open by dragging and dropping here"

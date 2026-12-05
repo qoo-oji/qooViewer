@@ -119,6 +119,9 @@ struct ExportedCollection: Codable {
     /// Optionalなので、これを足す前に書き出したJSONもそのまま読める(formatVersionは据え置き。
     /// ExportedLibrary.coverAspectRatioと同じ扱い)。
     var autoFolderPath: String?
+    /// 自動登録フォルダと同期するか(`BookCollection.autoFolderSyncs`。2026-12-05)。足すだけ(既定)なら書かない(nil)。
+    /// Optionalなので、これを足す前に書き出したJSONもそのまま読める(足すだけとして入る。formatVersionは据え置き)。
+    var autoFolderSyncs: Bool?
     var books: [ExportedCollectionBook]
 }
 

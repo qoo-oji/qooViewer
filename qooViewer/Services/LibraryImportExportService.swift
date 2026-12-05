@@ -552,6 +552,7 @@ enum LibraryImportExportService {
                     name: collection.name,
                     createdAt: collection.createdAt,
                     autoFolderPath: collection.autoFolderPath,
+                    autoFolderSyncs: collection.isSynced ? true : nil,
                     books: books
                 ))
             }
@@ -1244,6 +1245,8 @@ enum LibraryImportExportService {
         guard let path = exported.autoFolderPath, !path.isEmpty else { return }
         guard BackupFolderPaths.shouldImport(path, mounts: mounts) else { return }
         collectionStore.setAutoFolder(URL(fileURLWithPath: path, isDirectory: true), for: collection)
+        // 同期するかも、フォルダを入れたときだけ一緒に入れる(BookCollection.autoFolderSyncs。書かれていなければ足すだけ)。
+        if exported.autoFolderSyncs == true { collectionStore.setAutoFolderSyncs(true, for: collection) }
     }
 
     /// JSONに書かれていた「常に先頭/末尾に表示するコレクション」を設定する

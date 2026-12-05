@@ -51,7 +51,7 @@ struct GeneralSettingsView: View {
                 SettingsToggle(
                     "Enable Collections",
                     isOn: $preferences.libraryFeatureEnabled,
-                    help: "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching sync folders. Your collection groups and collections are kept and come back when you turn this on again."
+                    help: "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching auto-add folders. Your collection groups and collections are kept and come back when you turn this on again."
                 )
                 // 「クリック 1 回で開く」「見つからなくなった本の削除を尋ねる」は「ライブラリ」の画面へ移した(2026-09-27、利用者の指示。
                 // この欄は大きな機能の ON/OFF だけにする。LibrarySettingsView)。

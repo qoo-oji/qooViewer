@@ -292,8 +292,6 @@ final class AppStores: ObservableObject {
             collectionStore: collectionStore, coverExtractor: collectionCoverExtractor,
             folderAccess: folderAccess, preferences: preferences, defaults: dependencies.defaults
         )
-        // 同期フォルダの外の本があれば、アプリ本体でだけ利用者に尋ねる(テストの中では尋ねない)。
-        collectionAutoFolderScanner.asksAboutOutsideBooks = dependencies.isAppWide
         collectionAutoFolderScanner.setLibraryFeatureEnabled(isLibraryEnabled)
         // フォルダの許可は起動時・ボリュームの知らせで裏で解決する(2026-09-27、表示の切り替えの監査の 11。
         // FolderAccessStore.reloadInBackground)。解決が済む前に走った自動登録フォルダの走査は、そのフォルダを「許可なし」として

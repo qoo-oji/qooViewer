@@ -861,22 +861,19 @@ final class CollectionStore: ObservableObject {
     /// **1冊も入らないコレクションは作らない。** 空のコレクションはタイルとして何も描けず、
     /// 「作ったのに何も起きない」ように見えるため(検討メモ §5)。名前が空・同じライブラリ内で
     /// 重複、または本が1冊も登録できなかった場合はnilを返し、行を残さない。
-    ///
-    /// - Parameter allowsEmpty: 本が無くても作る。**同期フォルダを持たせるコレクションだけ**(2026-12-05): 中身はフォルダが決める
-    ///   ので、フォルダが今は空でも、フォルダがある限りコレクションは在る(CollectionAutoFolderScanner の型コメント)。
     @discardableResult
     func createCollection(
-        name: String, in library: BookLibrary, items: [PendingItem], allowsEmpty: Bool = false
+        name: String, in library: BookLibrary, items: [PendingItem]
     ) -> BookCollection? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !hasCollectionNamed(trimmed, in: library), allowsEmpty || !items.isEmpty else {
+        guard !trimmed.isEmpty, !hasCollectionNamed(trimmed, in: library), !items.isEmpty else {
             return nil
         }
         let collection = BookCollection(name: trimmed, library: library)
         modelContext.insert(collection)
         invalidateLookupCaches()
         let added = insertItems(items, into: collection)
-        guard allowsEmpty || !added.isEmpty else {
+        guard !added.isEmpty else {
             // 1冊も入らなかった(ブックマークが作れない等)。作りかけの行を残さない。
             modelContext.delete(collection)
             invalidateLookupCaches()
@@ -1317,6 +1314,15 @@ final class CollectionStore: ObservableObject {
         reload()
     }
 
+    /// 自動登録フォルダと同期するかを切り替える(`BookCollection.autoFolderSyncs`)。`updatedAt` は動かさない(棚の設定。
+    /// setAutoFolder と同じ)。
+    func setAutoFolderSyncs(_ syncs: Bool, for collection: BookCollection) {
+        guard collection.autoFolderSyncs != syncs else { return }
+        collection.autoFolderSyncs = syncs
+        saveAndNotify()
+        reload()
+    }
+
     /// アプリの中での移動・名前の変更に、自動登録フォルダを付いていかせる(2026-09-22 の監査。以前は付け替える先が無く、
     /// ファイルブラウザで自動登録フォルダの名前を変えると、自動登録が黙って止まった ―― docs/plans/fs-ui-consistency-audit.md の M4)。
     /// ライブラリ機能が OFF でも付け替える(設定を正しく保つ仕事。AppStores.applyLibraryFeature の決まり)。
@@ -1341,7 +1347,7 @@ final class CollectionStore: ObservableObject {
     nonisolated static func syncedAddRefusal(collectionName: String, locale: Locale) -> String {
         String(
             format: String(
-                localized: "“%@” is synced with a folder, so books can’t be added to it by hand. Put them in the sync folder instead.",
+                localized: "“%@” is synced with a folder, so books can’t be added to it by hand. Put them in that folder instead.",
                 language: locale),
             collectionName)
     }
@@ -1350,19 +1356,9 @@ final class CollectionStore: ObservableObject {
     nonisolated static func syncedRemoveRefusal(collectionName: String, locale: Locale) -> String {
         String(
             format: String(
-                localized: "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of the sync folder instead.",
+                localized: "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of that folder instead.",
                 language: locale),
             collectionName)
-    }
-
-    /// 同期フォルダのあるコレクションのうち、そのフォルダの直下に無い本(パスで見る)を持っているものと、その本
-    /// (2026-12-05。CollectionAutoFolderScanner の型コメント「同期フォルダの外の本」)。足すだけだった頃に手で足した本。
-    func syncedCollectionsHoldingOutsideBooks() -> [(collection: BookCollection, items: [CollectionItem])] {
-        allCollections().compactMap { collection in
-            guard let folder = collection.autoFolderPath, !folder.isEmpty else { return nil }
-            let outside = collection.items.filter { !Self.isDirectChild($0.bookID, of: folder) }
-            return outside.isEmpty ? nil : (collection, outside)
-        }
     }
 
     /// `bookID`(本のパス)が `folderPath` の直下か(文字列だけで見る。ファイルには触らない)。
@@ -1920,6 +1916,7 @@ final class CollectionStore: ObservableObject {
         let updatedAt: Date
         let libraryID: UUID?
         let autoFolderPath: String?
+        let autoFolderSyncs: Bool
         let items: [ItemSnapshot]
 
         init(_ collection: BookCollection) {
@@ -1929,6 +1926,7 @@ final class CollectionStore: ObservableObject {
             updatedAt = collection.updatedAt
             libraryID = collection.library?.id
             autoFolderPath = collection.autoFolderPath
+            autoFolderSyncs = collection.autoFolderSyncs
             items = collection.items.map(ItemSnapshot.init)
         }
     }
@@ -2085,6 +2083,7 @@ final class CollectionStore: ObservableObject {
             collection.createdAt = snapshot.createdAt
             collection.updatedAt = snapshot.updatedAt
             collection.autoFolderPath = snapshot.autoFolderPath
+            collection.autoFolderSyncs = snapshot.autoFolderSyncs
             if hasCollectionNamed(snapshot.name, in: library) {
                 collection.name = uniqueName(snapshot.name) { hasCollectionNamed($0, in: library) }
             }

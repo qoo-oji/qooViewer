@@ -47,10 +47,20 @@ final class BookCollection {
     /// 自動登録なしで入る)。
     var autoFolderPath: String?
 
-    /// フォルダと同期しているか(2026-12-05。同期フォルダが設定されている)。同期しているコレクションの中身はそのフォルダの
-    /// 直下の本と一致し続けるので(CollectionAutoFolderScanner の型コメント)、**手での本の追加・削除は受けない** ―― 入口は
-    /// これを見て淡色にするか、理由を知らせて断る(`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`)。
-    var isSynced: Bool { autoFolderPath?.isEmpty == false }
+    /// 自動登録フォルダと**同期する**か(2026-12-05、利用者の決定)。既定は false = 今までどおり足すだけ(自動登録)。
+    ///
+    /// true にすると、コレクションの中身がそのフォルダの直下の本と一致し続ける(フォルダから無くなった本は外れ、フォルダが
+    /// 無くなればコレクションも削除される。CollectionAutoFolderScanner の型コメント「同期」)。足すだけと同期は違う動きなので、
+    /// **コレクションごとに利用者が選ぶ**(同じ日に一度、自動登録を同期へ置き換えたが、選べる形に改めた)。既定を足すだけに
+    /// してあるので、設定を変えない限り、今までのコレクションの動きは変わらない。
+    ///
+    /// **属性の後追加なので宣言時のデフォルト値が要る**(SwiftDataの軽量マイグレーション。既存の行はすべて false で入る)。
+    var autoFolderSyncs: Bool = false
+
+    /// フォルダと同期しているか(自動登録フォルダがあり、同期が ON)。同期しているコレクションの中身はそのフォルダの直下の本と
+    /// 一致し続けるので、**手での本の追加・削除は受けない** ―― 入口はこれを見て淡色にするか、理由を知らせて断る
+    /// (`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`)。
+    var isSynced: Bool { autoFolderSyncs && autoFolderPath?.isEmpty == false }
 
     /// 自動登録フォルダ(nil = 自動登録なし)。
     var autoFolderURL: URL? {

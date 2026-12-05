@@ -2,14 +2,16 @@ import AppKit
 import Combine
 import Foundation
 
-/// 同期フォルダ(`BookCollection.autoFolderPath`。2026-12-05 までの UI 名は「自動登録フォルダ」)を見に行って、コレクションの
-/// 中身をそのフォルダの直下の本に合わせる(足すだけだった頃からの経緯: ユーザー要望 2026-09-09)。
+/// 自動登録フォルダ(`BookCollection.autoFolderPath`)を見に行って、まだ入っていない本を
+/// コレクションへ足す(ユーザー要望 2026-09-09)。**同期を選んだコレクション**(`BookCollection.autoFolderSyncs`)では、
+/// 中身をそのフォルダの直下の本に合わせる。
 ///
-/// ■ 同期(2026-12-05、利用者の決定)
-/// それまでは**足すだけ**で、フォルダから無くなった本はコレクションに残り、コレクションから外した本は次の走査でまた入った。
-/// 「フォルダと同期させているなら、コレクションの中身とフォルダの中身が一致し続けるのが自然」という利用者の指摘で、
-/// 両方向にした:
-///   ・フォルダに増えた本は入る(今までどおり)
+/// ■ 同期(2026-12-05、利用者の決定。コレクションごとに選ぶ。既定は足すだけ)
+/// 既定の**足すだけ**(自動登録)では、フォルダから無くなった本はコレクションに残り、コレクションから外した本は次の走査で
+/// また入る。「フォルダと同期させるなら、コレクションの中身とフォルダの中身が一致し続けるのが自然」という利用者の指摘で、
+/// 同期を足した。足すだけと同期は違う動きなので、置き換えずに選べるようにしてある(同じ日に一度置き換えてから改めた)。
+/// 同期を選んだコレクションでは:
+///   ・フォルダに増えた本は入る(足すだけと同じ)
 ///   ・フォルダの一覧に無い本は外す。フォルダが空でも、フォルダがある限りコレクションは残す
 ///   ・フォルダそのものが無くなったら、コレクションも削除する
 /// 勝手に消える方向の仕事なので、**「読めない」を「無い」と取り違えない**(`CollectionAutoFolderScan.survey`)。外すのは
@@ -20,11 +22,8 @@ import Foundation
 /// 行のパスは、存在の確認とアプリの中での移動の付け替えが書き換える)。
 ///
 /// 外すのはコレクションへの登録だけで、その本の保存データ(読書位置・ブックマーク・表紙の指定)には触らない。
-///
-/// ■ 同期フォルダの外の本(以前の版で手で足したもの)
-/// 足すだけだった頃は、同期フォルダのあるコレクションへほかの場所の本を手で足せた。同期にすると、それらは「一覧に無い本」
-/// として外れる。黙って外さないよう、**該当するコレクションがある間は外す仕事を始めず**、一度だけ利用者に尋ねる
-/// (同期を解除して残す / 本を外す / あとで。`askAboutOutsideBooksIfNeeded`)。答えるまで足す仕事は今までどおり続ける。
+/// 同期へ切り替えた時点でフォルダの外の本(手で足したもの)が入っていれば、それも「一覧に無い本」として外れる。設定の面が
+/// 切り替える前に冊数を言う(CollectionSettingsPopover)。
 ///
 /// ■ 監視する(2026-09-09に方針変更)
 /// 最初は FSEvents を入れず、契機を人の操作(アプリのアクティブ化・画面の表示)だけにしていた。
@@ -92,15 +91,9 @@ final class CollectionAutoFolderScanner: ObservableObject {
 
     // MARK: 同期(外す・削除する)
 
-    /// 「同期フォルダの外の本」の扱いが決まったか(型コメント)。決まるまで、本を外す・コレクションを削除する仕事はしない。
-    static let outsideBooksResolvedKey = "qooViewer.collectionSync.outsideBooksResolved"
-    /// 外の本の扱いが決まった印の置き場(テストは自分の suite)。
+    /// アプリの設定の置き場(テストは自分の suite)。**共有の置き場(`.standard`)のままテストの間に動いているか**を見るためだけに
+    /// 持つ(finishScan の `touchesSharedDataUnderTests`)。
     private let defaults: UserDefaults
-    /// 外の本があったとき、利用者に尋ねるか(アプリ本体だけ。テストでは尋ねず、`resolveOutsideBooks` を直に呼ぶ)。
-    var asksAboutOutsideBooks = false
-    /// 尋ねている最中か・「あとで」と答えたか(この起動の間はもう尋ねない)。
-    private var isAskingAboutOutsideBooks = false
-    private var didDeferOutsideBooks = false
     /// 同期フォルダがアプリの外で動いていないかを確かめるためのブックマーク(パス → ブックマーク。`FolderSettingBookmarks`)。
     /// 無くなったように見えるフォルダが、動いただけなら削除しない(付け替えは AppStores の追従が行う)。
     var relocationBookmark: (String) -> Data? = { _ in nil }
@@ -365,13 +358,10 @@ final class CollectionAutoFolderScanner: ObservableObject {
         var stillWritingCollectionIDs: [URL: UUID] = [:]
         var toRegister: [(id: UUID, urls: [URL])] = []
 
-        // 同期フォルダの外の本の扱いが決まっているか(決まるまで、外す・削除する仕事はしない。型コメント)。
-        // **テストの間のアプリ本体(TEST_HOST)では、外す・削除する・尋ねる・済み印を書く、のどれもしない** ―― テストホストの
-        // ウインドウのホームはこの走査を Debug の保存データ(本番の写し)に対して走らせる(テストは共有の状態に触らない)。
-        // 部品のテストは自分の suite を渡すので、ここを通る。
+        // **テストの間のアプリ本体(TEST_HOST)では、外す・削除する仕事をしない** ―― テストホストのウインドウのホームはこの走査を
+        // Debug の保存データ(本番の写し)に対して走らせる(テストは共有の状態に触らない)。部品のテストは自分の suite を渡すので、
+        // ここを通る。
         let touchesSharedDataUnderTests = RuntimeEnvironment.isRunningTests && defaults === UserDefaults.standard
-        if !touchesSharedDataUnderTests { askAboutOutsideBooksIfNeeded() }
-        let removes = !touchesSharedDataUnderTests && defaults.bool(forKey: Self.outsideBooksResolvedKey)
         let now = Date()
         var needsFollowUp = false
 
@@ -381,7 +371,12 @@ final class CollectionAutoFolderScanner: ObservableObject {
             if let folderPath = entry.folderPath, collection.autoFolderPath != folderPath { continue }
 
             // 同期(型コメント): フォルダが無くなっていたらコレクションを削除し、一覧に無い本は外す。どちらも、間を空けた
-            // 2 回続けて無かったときだけ。
+            // 2 回続けて無かったときだけ。**同期を選んだコレクションだけ**(既定の足すだけでは、外す・削除する仕事は無い)。
+            let removes = collection.isSynced && !touchesSharedDataUnderTests
+            if !removes {
+                absentSince[entry.id] = nil
+                folderMissingSince[entry.id] = nil
+            }
             switch entry.state {
             case .missing:
                 absentSince[entry.id] = nil
@@ -492,91 +487,6 @@ final class CollectionAutoFolderScanner: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             self.followUpTask = nil
             self.scheduleScan()
-        }
-    }
-
-    // MARK: - 同期フォルダの外の本(型コメント)
-
-    /// 外の本の扱いを決める。該当するコレクションが無ければ、その場で「決まった」にする(以後は同期が外す)。あれば一度だけ尋ねる。
-    private func askAboutOutsideBooksIfNeeded() {
-        guard !defaults.bool(forKey: Self.outsideBooksResolvedKey) else { return }
-        let outside = collectionStore.syncedCollectionsHoldingOutsideBooks()
-        guard !outside.isEmpty else {
-            defaults.set(true, forKey: Self.outsideBooksResolvedKey)
-            return
-        }
-        guard asksAboutOutsideBooks, !isAskingAboutOutsideBooks, !didDeferOutsideBooks else { return }
-        isAskingAboutOutsideBooks = true
-        let bookCount = outside.reduce(0) { $0 + $1.items.count }
-        let single = outside.count == 1 ? outside[0].collection.name : nil
-        let collectionCount = outside.count
-        let locale = preferences.effectiveLocale
-        Task { [weak self] in
-            let choice = await Self.askAboutOutsideBooks(
-                collectionName: single, collectionCount: collectionCount, bookCount: bookCount, locale: locale)
-            guard let self else { return }
-            self.isAskingAboutOutsideBooks = false
-            self.resolveOutsideBooks(choice)
-        }
-    }
-
-    enum OutsideBooksChoice {
-        /// 該当するコレクションの同期を解除し、本は残す。
-        case turnOffSync
-        /// 外の本をコレクションから外す(同期を続ける)。
-        case removeBooks
-        /// 今は決めない(次の起動でまた尋ねる。それまで、外す仕事はしない)。
-        case later
-    }
-
-    /// 外の本の扱いを当てる(尋ねた答え。テストは直に呼ぶ)。
-    func resolveOutsideBooks(_ choice: OutsideBooksChoice) {
-        guard !didRelease else { return }
-        switch choice {
-        case .later:
-            didDeferOutsideBooks = true
-            return
-        case .turnOffSync:
-            // 尋ねている間に変わっていることがあるので、引き直す。
-            for entry in collectionStore.syncedCollectionsHoldingOutsideBooks() {
-                collectionStore.setAutoFolder(nil, for: entry.collection)
-            }
-        case .removeBooks:
-            let items = collectionStore.syncedCollectionsHoldingOutsideBooks().flatMap(\.items)
-            if !items.isEmpty { collectionStore.remove(items) }
-        }
-        defaults.set(true, forKey: Self.outsideBooksResolvedKey)
-        scheduleScan()
-    }
-
-    /// 尋ねるダイアログ(アプリ全体の、一度きりの確認。どのウインドウのものでもないので、ウインドウ無しで出す)。
-    /// 取り消せない「本を外す」は赤で、既定のボタンは置かない。Esc は「あとで」(ダイアログの作法 ―― docs/09)。
-    private static func askAboutOutsideBooks(
-        collectionName: String?, collectionCount: Int, bookCount: Int, locale: Locale
-    ) async -> OutsideBooksChoice {
-        let alert = NSAlert()
-        if let collectionName {
-            alert.messageText = String(
-                format: String(localized: "The collection “%@” holds %lld book(s) from outside its sync folder.", language: locale),
-                collectionName, bookCount)
-        } else {
-            alert.messageText = String(
-                format: String(localized: "%lld collections hold %lld book(s) from outside their sync folders.", language: locale),
-                collectionCount, bookCount)
-        }
-        alert.informativeText = String(
-            localized: "A collection with a sync folder now holds only the books in that folder.", language: locale)
-        let turnOff = alert.addButton(withTitle: String(localized: "Turn Off Sync", language: locale))
-        turnOff.keyEquivalent = ""
-        let remove = alert.addButton(withTitle: String(localized: "Remove Books", language: locale))
-        remove.hasDestructiveAction = true
-        remove.keyEquivalent = ""
-        let later = alert.addButton(withTitle: String(localized: "Later", language: locale))
-        later.keyEquivalent = "\u{1b}"
-        switch await WindowSheet.run(alert) {
-        case .alertFirstButtonReturn: return .turnOffSync
-        case .alertSecondButtonReturn: return .removeBooks
-        default: return .later
         }
     }
 

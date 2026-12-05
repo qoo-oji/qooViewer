@@ -264,9 +264,9 @@ struct CollectionAutoFolderScanTests {
         #expect(CollectionAutoFolderScan.snapshot(of: temporary.file("missing")) == nil)
     }
 
-    // MARK: - 同期(2026-12-05。フォルダの一覧に無い本は外す・フォルダが無くなったらコレクションを削除する)
+    // MARK: - 同期(2026-12-05。コレクションごとに選ぶ。フォルダの一覧に無い本は外す・フォルダが無くなったらコレクションを削除する)
 
-    /// 同期フォルダの棚(本 2 冊)と、それに同期したコレクション。
+    /// 自動登録フォルダの棚(本 2 冊)と、それに**同期する**コレクション。
     @MainActor
     private func makeSyncedCollection(
         _ harness: ScannerHarness, _ temporary: TemporaryDirectory
@@ -282,6 +282,7 @@ struct CollectionAutoFolderScanTests {
             harness.library.collections.createCollection(name: "Shelf", in: library, items: [seed])
         )
         harness.library.collections.setAutoFolder(shelf, for: collection)
+        harness.library.collections.setAutoFolderSyncs(true, for: collection)
         #expect(harness.folderAccess.add(url: shelf))
         return (shelf, first, second, collection)
     }
@@ -342,45 +343,43 @@ struct CollectionAutoFolderScanTests {
         #expect(harness.library.collections.collection(withID: collectionID) == nil)
     }
 
-    @Test("同期フォルダの外の本があるうちは何も外さず、扱いを決めてから同期が始まる")
+    @Test("既定の足すだけでは何も外れず、同期へ切り替えると、フォルダに無い本(外の本も)が外れる")
     @MainActor
-    func outsideBooksAreKeptUntilTheUserDecides() async throws {
-        for choice in [CollectionAutoFolderScanner.OutsideBooksChoice.turnOffSync, .removeBooks, .later] {
-            let harness = try ScannerHarness("sync-outside-\(choice)")
-            defer { harness.close() }
-            let temporary = try TemporaryDirectory("sync-outside-\(choice)")
-            let (_, first, second, collection) = try makeSyncedCollection(harness, temporary)
-            // 足すだけだった頃に手で足した、フォルダの外の本。
-            let outside = temporary.file("elsewhere.cbz")
-            try writeArchive(outside, number: 9, modifiedAgo: 60)
-            let pending = try #require(CollectionStore.makePendingItem(for: outside))
-            harness.library.collections.add([pending], to: collection)
-            #expect(harness.library.collections.syncedCollectionsHoldingOutsideBooks().count == 1)
+    func addOnlyKeepsEverythingUntilSyncIsTurnedOn() async throws {
+        let harness = try ScannerHarness("sync-choice")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("sync-choice")
+        let (shelf, first, second, collection) = try makeSyncedCollection(harness, temporary)
+        let store = harness.library.collections
+        let collectionID = collection.id
+        // 既定(足すだけ)へ戻す。新しく作ったコレクションの既定も足すだけ。
+        store.setAutoFolderSyncs(false, for: collection)
+        #expect(!collection.isSynced)
+        // 手で足した、フォルダの外の本。
+        let outside = temporary.file("elsewhere.cbz")
+        try writeArchive(outside, number: 9, modifiedAgo: 60)
+        let pending = try #require(CollectionStore.makePendingItem(for: outside))
+        store.add([pending], to: collection)
 
-            // 決めるまでは、足す仕事だけが動く(フォルダから消した本も外れない)。
-            try FileManager.default.removeItem(at: first)
-            harness.scanner.scheduleScan()
-            await harness.settle()
-            #expect(Set(collection.items.map(\.bookID)) == [first.path, second.path, outside.path], "\(choice)")
-            #expect(!harness.suite.defaults.bool(forKey: CollectionAutoFolderScanner.outsideBooksResolvedKey), "\(choice)")
+        // 足すだけ: フォルダから消した本も、外の本も残る(今までの動き)。
+        try FileManager.default.removeItem(at: first)
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(Set(collection.items.map(\.bookID)) == [first.path, second.path, outside.path])
 
-            harness.scanner.resolveOutsideBooks(choice)
-            await harness.settle()
-            switch choice {
-            case .turnOffSync:
-                // 同期を解除して、本は全部残す。
-                #expect(!collection.isSynced)
-                #expect(collection.items.count == 3)
-            case .removeBooks:
-                // 外の本を外し、同期を続ける(フォルダから消えた本も外れる)。
-                #expect(collection.isSynced)
-                #expect(collection.items.map(\.bookID) == [second.path])
-            case .later:
-                // 決めていない。何も変わらず、次の起動でまた尋ねる。
-                #expect(collection.items.count == 3)
-                #expect(!harness.suite.defaults.bool(forKey: CollectionAutoFolderScanner.outsideBooksResolvedKey))
-            }
-        }
+        // 同期へ切り替えると、フォルダの直下に無い本が外れる。
+        store.setAutoFolderSyncs(true, for: collection)
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(collection.items.map(\.bookID) == [second.path])
+
+        // 足すだけへ戻せば、フォルダが無くなってもコレクションは削除されない。
+        store.setAutoFolderSyncs(false, for: collection)
+        #expect(harness.folderAccess.add(url: shelf.deletingLastPathComponent()))
+        try FileManager.default.removeItem(at: shelf)
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(store.collection(withID: collectionID)?.items.count == 1)
     }
 
     @Test("フォルダの中で名前を変えただけの本は、無くなった本として外さない")
@@ -444,25 +443,26 @@ struct CollectionAutoFolderScanTests {
         #expect(!CollectionAutoFolderScan.isConfirmedGone(shelf))
     }
 
-    @Test("同期フォルダを持たせるコレクションは空でも作れ、同期しているコレクションへは手で足せない")
+    @Test("同期しているコレクションへは手で足せず、足すだけのコレクションへは足せる")
     @MainActor
-    func syncedCollectionsMayBeEmptyAndRefuseManualAdds() async throws {
+    func syncedCollectionsRefuseManualAdds() async throws {
         let harness = try ScannerHarness("sync-manual")
         defer { harness.close() }
         let temporary = try TemporaryDirectory("sync-manual")
         let store = harness.library.collections
-        let library = try #require(store.libraries.first)
-        // ふつうのコレクションは空では作れない。
-        #expect(store.createCollection(name: "Empty", in: library, items: []) == nil)
-        let synced = try #require(store.createCollection(name: "Synced", in: library, items: [], allowsEmpty: true))
-        store.setAutoFolder(try temporary.directory("shelf"), for: synced)
-        #expect(synced.isSynced)
-
+        let (_, _, _, collection) = try makeSyncedCollection(harness, temporary)
         let book = temporary.file("book.cbz")
         try writeArchive(book, number: 1, modifiedAgo: 60)
-        let result = try #require(await CollectionBookAdding.add(
-            [book], to: synced.id, collectionStore: store, coverExtractor: harness.extractor))
-        #expect(result.refusedAsSynced)
-        #expect(synced.items.isEmpty)
+
+        let refused = try #require(await CollectionBookAdding.add(
+            [book], to: collection.id, collectionStore: store, coverExtractor: harness.extractor))
+        #expect(refused.refusedAsSynced)
+        #expect(collection.items.count == 1)
+
+        store.setAutoFolderSyncs(false, for: collection)
+        let added = try #require(await CollectionBookAdding.add(
+            [book], to: collection.id, collectionStore: store, coverExtractor: harness.extractor))
+        #expect(!added.refusedAsSynced)
+        #expect(collection.items.count == 2)
     }
 }

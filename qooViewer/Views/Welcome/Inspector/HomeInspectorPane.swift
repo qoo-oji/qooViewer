@@ -416,7 +416,8 @@ private struct HomeInspectorCollectionView: View {
             .init(label: "Collection Group", value: library.displayName(language: locale)),
         ]
         if let folder = collection.autoFolderURL {
-            rows.append(.init(label: "Sync Folder", value: HomeInspectorFormat.abbreviated(folder.path),
+            // 同期しているコレクションでは「同期フォルダ」と出す(足すだけなら「自動登録フォルダ」)。
+            rows.append(.init(label: collection.isSynced ? "Sync Folder" : "Auto-Add Folder", value: HomeInspectorFormat.abbreviated(folder.path),
                               help: folder.path))
         }
         rows.append(.init(label: "Created", value: HomeInspectorFormat.date(collection.createdAt, locale: locale)))

@@ -76,8 +76,8 @@ struct CollectionSidebar: View {
     private static let groupPadding: CGFloat = 8
     /// 節の見出しの左右の余白(スマートライブラリの左ペインと同じ)。
     private static let headerPadding: CGFloat = 12
-    /// グループのボタンと、その右の歯車の間隔。
-    private static let groupGearSpacing: CGFloat = 2
+    /// ボタン・行の中の、文字の左右の余白(グループのボタンとコレクションの行で同じ)。
+    private static let rowInset: CGFloat = 10
 
     private final class ScrollMetrics {
         var offset: CGFloat = 0
@@ -220,12 +220,16 @@ struct CollectionSidebar: View {
     /// グループ 1 行: 選ぶボタンと、その右の設定の歯車。
     private func groupRow(for group: BookLibrary) -> some View {
         // 歯車は、マウスが乗っている行と、設定を出している行にだけ見せる(2026-12-05 のレビュー ―― 全部の行に出すとうるさい。
-        // Mac の定石。選んでいるグループの行に出しっぱなしにするのも、うるさいので止めた ―― 利用者の指摘)。隠している間も場所は取ったままなので、ボタンの幅は変わらない。
+        // Mac の定石。選んでいるグループの行に出しっぱなしにするのも、うるさいので止めた ―― 利用者の指摘)。
         // 同じ設定は右クリックの「コレクショングループの設定…」からも出せる。
+        //
+        // **歯車はボタンの中の右端に重ねる**(同日、利用者の指摘)。ボタンの右隣に並べていた間は、歯車のぶんグループのボタンが
+        // 下のコレクションの行より狭く、幅の違いが目に付いた。重ねれば、ボタンと行の左右の端が揃う。名前の右には、歯車の
+        // ぶんの余白をいつも空けてある(groupButton)ので、出し入れで名前の切れ方は変わらない。
         let showsGear = hoveredGroupID == group.id || settingsGroupID == group.id
-        return HStack(spacing: Self.groupGearSpacing) {
+        return ZStack(alignment: .trailing) {
             groupButton(for: group)
-            groupSettingsButton(for: group)
+            groupSettingsButton(for: group, isOnSelection: group.id == library.id)
                 .opacity(showsGear ? 1 : 0)
                 .accessibilityHidden(!showsGear)
         }
@@ -241,13 +245,15 @@ struct CollectionSidebar: View {
     /// そのグループの設定(カバーの見せ方、先頭・末尾に固定するコレクション。`LibrarySettingsPopover`)。2026-12-05 までは
     /// 中央の操作列の右の歯車で、見ているグループの設定だけを出していた(利用者の指示で、グループのボタンの右へ移した)。
     /// **編集モードは条件にしない**(閲覧しているだけのときにも触れてよい)。書き込みなので、シークレットウインドウでは淡色。
-    private func groupSettingsButton(for group: BookLibrary) -> some View {
+    /// - Parameter isOnSelection: 選んでいるグループのボタン(不透明な選択の地)の上か。文字と同じ色にし、輪郭は掛けない。
+    private func groupSettingsButton(for group: BookLibrary, isOnSelection: Bool) -> some View {
         Button {
             settingsGroupID = group.id
         } label: {
             Image(systemName: "gearshape")
-                // 地の無いアイコンなので輪郭を掛ける(すりガラス面の決まりごと)。
-                .panelOutlinedContent()
+                // 地の薄いボタンの上では輪郭を掛ける(すりガラス面の決まりごと)。選択の地の上では掛けない(グループの名前と同じ)。
+                .panelOutlinedContent(isEnabled: !isOnSelection)
+                .foregroundStyle(isOnSelection ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
                 .frame(width: Self.rowHeight, height: Self.rowHeight)
                 .contentShape(Rectangle())
         }
@@ -285,7 +291,9 @@ struct CollectionSidebar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // 選択中は不透明な地があるので輪郭は掛けない(SidePanelModeSwitcher と同じ判断)。
                 .panelOutlinedContent(isEnabled: !isSelected)
-                .padding(.horizontal, 10)
+                .padding(.leading, Self.rowInset)
+                // 右は、中に重ねる歯車のぶんを空ける(groupRow)。
+                .padding(.trailing, Self.rowHeight)
                 .frame(height: Self.rowHeight)
                 .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: isEmphasized) : Color.primary.opacity(0.07)))
                 .panelOutlinedAccent(in: shape, isEnabled: isSelected)
@@ -464,7 +472,7 @@ struct CollectionSidebar: View {
         let acceptsDrop = state.isEditing || HomeBookDragTracker.isDragging(from: appState)
         let isTarget = (dropTargetCollectionID == collection.id && acceptsDrop)
             || contextHighlight.highlightedRowID == collection.id.uuidString
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         listRowButton(
             title: collection.name, count: collectionStore.itemCount(in: collection), isSelected: isOpened
         ) {
@@ -479,7 +487,7 @@ struct CollectionSidebar: View {
             if isTarget {
                 shape.strokeBorder(Color.accentColor, lineWidth: 2)
                     .panelOutlinedAccent(in: shape)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, Self.groupPadding)
             }
         }
         .contextMenuHover(id: collection.id.uuidString, in: contextHighlight)
@@ -563,7 +571,7 @@ struct CollectionSidebar: View {
     private func listRowButton(
         title: String, count: Int, isSelected: Bool, action: @escaping () -> Void
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         return Button(action: action) {
             HStack(spacing: 6) {
                 Text(verbatim: title)
@@ -575,7 +583,7 @@ struct CollectionSidebar: View {
                     .foregroundStyle(isSelected ? AnyShapeStyle(SelectionEmphasis.foreground(isActive: appearsActive)) : AnyShapeStyle(.secondary))
             }
             .panelOutlinedContent(isEnabled: !isSelected)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Self.rowInset)
             .frame(height: Self.rowHeight)
             .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
             .panelOutlinedAccent(in: shape, isEnabled: isSelected)
@@ -583,7 +591,8 @@ struct CollectionSidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 6)
+        // グループのボタンと左右の端を揃える(2026-12-05、利用者の指摘。幅・角の丸み・中の文字の位置も同じ)。
+        .padding(.horizontal, Self.groupPadding)
     }
 
     /// 別のコレクショングループへ移す(中央の札の右クリックと同じ。CollectionGridView.moveMenu)。グループが 1 つなら項目ごと

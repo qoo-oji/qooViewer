@@ -9,7 +9,8 @@ import SwiftUI
 /// (縦横比・切り出す位置・地の色)はライブラリ単位の設定のままなので、変えるときは
 /// 一覧へ戻る。
 ///
-/// いま持っているのは自動登録フォルダだけ:
+/// いま持っているのは自動登録フォルダと、そのフォルダと同期するかどうか(2026-12-05。既定は足すだけ。同期にすると、フォルダから
+/// 無くなった本が外れ、フォルダが無くなればコレクションも削除され、手での追加・削除はできなくなる ―― BookCollection.autoFolderSyncs):
 /// - **自動登録フォルダ** … ここに指定したフォルダの直下へ本が増えると、ウェルカム画面を
 ///   見にきたタイミングでこのコレクションへ自動的に足される(CollectionAutoFolderScanner)。
 ///   拾う本の範囲は、そのフォルダを編集モード中にドロップしたときとまったく同じ
@@ -37,10 +38,12 @@ struct CollectionSettingsPopover: View {
     /// save() と `.collectionsDidChange` の通知と `reload()` が走り、後ろの一覧が描き直される。
     /// 打ち終わりを待って1回だけ書く。
     @State private var draftFolder: URL?
+    /// 同期するか(下書き。フォルダと一緒に、閉じたとき・Return で書く)。
+    @State private var draftSyncs = false
 
     /// 下書きのフォルダと同期したら外れる本の数(そのフォルダの直下に無い本。パスだけで数える)。
     private var outsideBookCount: Int {
-        guard let collection, let folder = draftFolder else { return 0 }
+        guard draftSyncs, let collection, let folder = draftFolder else { return 0 }
         return collection.items.filter { !CollectionStore.isDirectChild($0.bookID, of: folder.path) }.count
     }
 
@@ -66,11 +69,17 @@ struct CollectionSettingsPopover: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Sync Folder")
+                Text("Auto-Add Folder")
                     .font(.subheadline)
                     .fontWeight(.semibold)
                 CollectionAutoFolderRow(folder: $draftFolder)
-                // 同期すると外れる本があるなら、書き込む前に言う(2026-12-05。同期するコレクションの中身はフォルダの直下の本だけ)。
+                // 足すだけ(既定)か、フォルダと同期するか(2026-12-05、利用者の決定。BookCollection.autoFolderSyncs)。
+                // 何が起きるかはツールチップで(この面には説明文を置かない)。フォルダが未設定の間は押せない。
+                Toggle("Sync with This Folder", isOn: $draftSyncs)
+                    .disabled(draftFolder == nil)
+                    .help("Keeps the collection identical to the folder: books that leave the folder are removed from the collection, and deleting the folder deletes the collection. Books can no longer be added or removed by hand.")
+                    .padding(.top, 4)
+                // 同期すると外れる本があるなら、書き込む前に言う(同期するコレクションの中身はフォルダの直下の本だけ)。
                 // 飾りの説明文ではなく、設定を入れた結果として本が消えることを画面から読めるようにする 1 行。
                 if outsideBookCount > 0 {
                     Text("\(outsideBookCount) book(s) that aren’t in this folder will be removed from the collection.")
@@ -81,7 +90,10 @@ struct CollectionSettingsPopover: View {
                 }
             }
         }
-        .onAppear { draftFolder = collection?.autoFolderURL }
+        .onAppear {
+            draftFolder = collection?.autoFolderURL
+            draftSyncs = collection?.autoFolderSyncs ?? false
+        }
         // 打ち終わりの合図は2つ ―― Returnと、この面が閉じたとき。`.onSubmit`は下にある
         // TextFieldの確定を拾う(SwiftUIの確定は親へ伝わる)。パネルやドロップで選んだ場合も
         // 同じく閉じたときに書かれる ―― どのみち結果が見えるのは一覧へ戻ってからなので、
@@ -102,8 +114,12 @@ struct CollectionSettingsPopover: View {
     /// LibrarySettingsPopoverのラジオは`@State`に写さず毎回DBを読んでいるが、こちらは
     /// 打っている途中という中間状態があるので下書きを持つ(draftFolderのコメント参照)。
     private func commitDraft() {
-        guard let collection, draftFolder?.path != collection.autoFolderPath else { return }
+        guard let collection else { return }
+        // フォルダを外したら、同期も外す(フォルダの無い同期は無い)。
+        let syncs = draftSyncs && draftFolder != nil
+        guard draftFolder?.path != collection.autoFolderPath || syncs != collection.autoFolderSyncs else { return }
         collectionStore.setAutoFolder(draftFolder, for: collection)
+        collectionStore.setAutoFolderSyncs(syncs, for: collection)
         autoFolderScanner.scheduleScan()
     }
 }
