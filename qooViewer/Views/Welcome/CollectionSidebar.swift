@@ -22,7 +22,8 @@ import SwiftUI
 /// 検索では絞らない(中に入ると検索欄は本の検索になる)。行を押すとそのコレクションの中へ移る ―― 移動のための一覧なので、
 /// 中央のグリッド(クリックで選ぶ・ダブルクリックで開く)と違い 1 回で開く。中を開いているコレクションの行は選択の地で示し、
 /// 見えていなければ中央へ寄せる(一覧の決まり: 印の付いた行は、全部見えていなければ中央に。自分の行を押したときは動かさない)。
-/// 編集モードの間は、行の上に落とした本をそのコレクションへ足す(中央の札と同じ)。
+/// 中央の本を行の上へドラッグすると、そのコレクションへ足す(元からは外さない)。編集モードの間は、外から運んできた
+/// ファイルも行の上で受ける(中央の札と同じ)。フォルダと同期しているコレクションの行は、足さずに理由を知らせる。
 ///
 /// ■ 輪郭(すりガラス面の決まりごと)
 /// 選ばれていないボタン・行は地がほぼ無いので `.panelOutlinedContent()`、選択中は不透明な地なので `.panelOutlinedAccent(in:)`。
@@ -64,6 +65,8 @@ struct CollectionSidebar: View {
     @State private var scrollMetrics = ScrollMetrics()
     /// 自分の行を押して開いた直後か(そのときは一覧を動かさない)。
     @State private var openedFromList = false
+    /// 一覧がキーの行き先か(↑↓ で隣のコレクションへ移る。2026-12-05)。行を押すと入り、中央の画面からは Tab で入る。
+    @FocusState private var isListFocused: Bool
 
     private static let rowHeight: CGFloat = 26
     private static let listPadding: CGFloat = 6
@@ -374,9 +377,32 @@ struct CollectionSidebar: View {
         } action: { old, new in
             scrollMetrics.offset = new.offset
             scrollMetrics.viewport = new.viewport
-            // 最初に高さが測れた時点で、開いているコレクションの行を見える位置へ(本を開いて戻った・ほかの画面から戻った)。
-            if old.viewport <= 0, new.viewport > 0 { revealOpened(in: ids) }
+            let key = WelcomeLibraryState.scrollKey(sidebarOfLibrary: library.id)
+            if old.viewport <= 0, new.viewport > 0 {
+                // 最初に高さが測れた時点で、離れたときの位置へ戻す(本を開いている間・ほかの画面を出している間、ホームの一覧は
+                // 捨てられる。HomeScrollMemory)。そのうえで、開いているコレクションの行が見えていなければ見える位置へ。
+                if let saved = state.scrollMemory.peek(for: key), saved.y > 0 {
+                    scrollMetrics.offset = saved.y
+                    scrollPosition.scrollTo(y: saved.y)
+                }
+                revealOpened(in: ids)
+            } else if new.viewport > 0 {
+                state.scrollMemory.save(CGPoint(x: 0, y: new.offset), for: key)
+            }
         }
+        // キーは動かない外枠で受ける(行に焦点を持たせない。中央のグリッドと同じ)。焦点の枠は描かない(選択の地がある)。
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isListFocused)
+        .onKeyPress(phases: [.down, .repeat]) { press in
+            handleKey(press, ids: ids)
+        }
+        .onChange(of: isListFocused, initial: true) { _, focused in
+            state.isCollectionSidebarFocused = focused
+        }
+        .onDisappear { state.isCollectionSidebarFocused = false }
+        // 中央の画面で Tab を押した(焦点をこちらへ)。
+        .onChange(of: state.collectionSidebarFocusSerial) { _, _ in isListFocused = true }
         // 開いているコレクションが替わった(中央の一覧から開いた・グループを移った)・並びが変わったら寄せ直す。
         .onChange(of: openedCollectionID) { _, _ in
             if openedFromList {
@@ -386,6 +412,36 @@ struct CollectionSidebar: View {
             }
         }
         .onChange(of: ids) { _, newIDs in revealOpened(in: newIDs) }
+    }
+
+    /// 一覧のキー(2026-12-05)。↑↓ で隣の行へ移り、その場で開く(移動のための一覧なので、選ぶ = 開く。行は上から
+    /// 「すべてのコレクション」、コレクション…)。Home / End は端へ。Tab と → は中央の画面へ焦点を渡す。ほかは受けない。
+    private func handleKey(_ press: KeyPress, ids: [UUID]) -> KeyPress.Result {
+        guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+        // いまの行(0 = 「すべてのコレクション」)。
+        let current = openedCollectionID.flatMap { ids.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        let target: Int
+        switch press.key {
+        case .upArrow: target = current - 1
+        case .downArrow: target = current + 1
+        case .home: target = 0
+        case .end: target = ids.count
+        case .tab, .rightArrow:
+            state.requestCollectionContentFocus()
+            return .handled
+        default:
+            return .ignored
+        }
+        let row = min(max(target, 0), ids.count)
+        guard row != current else { return .handled }
+        if row == 0 {
+            state.leaveCollection()
+        } else {
+            // 見える位置へ寄せる(行を押したときと違い、端の外へ出うる)。
+            openedFromList = false
+            state.openCollection(ids[row - 1], keepingSearch: false)
+        }
+        return .handled
     }
 
     /// 開いているコレクションの行が全部見えていなければ、中央へ寄せる。
@@ -404,7 +460,9 @@ struct CollectionSidebar: View {
     @ViewBuilder
     private func row(for collection: BookCollection) -> some View {
         let isOpened = collection.id == openedCollectionID
-        let isTarget = dropTargetCollectionID == collection.id
+        // 落とし先の枠は、落としたら受ける場面でだけ出す(下の受け口の refusesDrop と同じ条件)。
+        let acceptsDrop = state.isEditing || HomeBookDragTracker.isDragging(from: appState)
+        let isTarget = (dropTargetCollectionID == collection.id && acceptsDrop)
             || contextHighlight.highlightedRowID == collection.id.uuidString
         let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         listRowButton(
@@ -425,9 +483,14 @@ struct CollectionSidebar: View {
             }
         }
         .contextMenuHover(id: collection.id.uuidString, in: contextHighlight)
-        // 編集モードでは、行の上に落とした本をそのコレクションへ足す(中央の札と同じ。CollectionGridView.tile)。
+        // 行の上に落とした本を、そのコレクションへ足す。受けるのは 2 つの場面(2026-12-05):
+        // - **このウインドウの中央から運んできた本**(いつでも。左に一覧があると、まず試したくなる操作 ―― レビュー)。足すだけで、
+        //   元のコレクションからは外さない(ミュージックのプレイリストと同じ。本を動かすわけではない)
+        // - 外(Finder など)から運んできたファイル: 編集モードの間だけ(中央の札と同じ。CollectionGridView.tile ―― 編集モードの
+        //   外では、落としたファイルは「開く」)
+        // フォルダと同期しているコレクションの行は、落とされても足さずに理由を知らせる(WelcomeDropHandling.add)。
         .modifier(CollectionTileDropTarget(
-            isEnabled: allowsEditing && state.isEditing,
+            isEnabled: allowsEditing,
             isTargeted: Binding(
                 get: { dropTargetCollectionID == collection.id },
                 set: { targeted in
@@ -438,8 +501,9 @@ struct CollectionSidebar: View {
                     }
                 }
             ),
-            refusesDrop: { [weak appState] in
-                appState.map { HomeBookDragTracker.isDragging(from: $0) } ?? false
+            refusesDrop: { [weak appState, weak state] in
+                let isFromThisWindow = appState.map { HomeBookDragTracker.isDragging(from: $0) } ?? false
+                return !(isFromThisWindow || (state?.isEditing ?? false))
             },
             receive: { [weak appState, collectionStore, coverExtractor, preferences] urls in
                 WelcomeDropHandling.addDropped(
@@ -460,7 +524,8 @@ struct CollectionSidebar: View {
                     collectionID: collection.id, name: collection.name, libraryID: library.id
                 )
             }
-            .disabled(!allowsEditing)
+            // フォルダと同期しているコレクションには手で足せない(BookCollection.isSynced)。
+            .disabled(!allowsEditing || collection.isSynced)
             Divider()
             if allowsEditing {
                 moveMenu(for: collection)
@@ -485,6 +550,7 @@ struct CollectionSidebar: View {
     private func allCollectionsRow(count: Int) -> some View {
         let title = String(localized: "All Collections", language: locale)
         return listRowButton(title: title, count: count, isSelected: openedCollectionID == nil) {
+            isListFocused = true
             // 出てきたコレクションを中央の一覧で選んだ状態にする(見出しの ‹ と同じ。WelcomeLibraryState.leaveCollection)。
             state.leaveCollection()
         }
@@ -557,6 +623,8 @@ struct CollectionSidebar: View {
     /// 行を押した: そのコレクションの中へ。開いているコレクションの行なら何もしない。
     /// 検索は捨てる(前のコレクション・一覧向けの絞り込みを、移った先へ持ち越さない)。
     private func open(_ collection: BookCollection) {
+        // 押した一覧をキーの行き先にする(続けて ↑↓ で隣へ移れる)。
+        isListFocused = true
         guard collection.id != openedCollectionID else { return }
         openedFromList = true
         state.openCollection(collection.id, keepingSearch: false)

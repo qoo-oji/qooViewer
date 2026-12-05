@@ -103,7 +103,7 @@ extension FileBrowserActions {
                 addedTitles: result.addedTitles, requestedCount: result.requestedCount,
                 collectionName: result.collectionName,
                 locale: self.preferences?.effectiveLocale ?? .autoupdatingCurrent,
-                skippedSecretCount: result.skippedSecretCount
+                skippedSecretCount: result.skippedSecretCount, refusedAsSynced: result.refusedAsSynced
             ))
         }
     }
@@ -111,8 +111,13 @@ extension FileBrowserActions {
     /// 「コレクションに登録」の後の知らせの文。1 冊なら本の名前、複数なら冊数。既に入っていて足さなかった本
     /// (CollectionStore.add が弾いたもの)があれば、それも分かるようにする。
     static func addedToCollectionMessage(
-        addedTitles: [String], requestedCount: Int, collectionName: String, locale: Locale, skippedSecretCount: Int = 0
+        addedTitles: [String], requestedCount: Int, collectionName: String, locale: Locale, skippedSecretCount: Int = 0,
+        refusedAsSynced: Bool = false
     ) -> String {
+        // フォルダと同期しているコレクションには足せなかった(CollectionBookAdding.Result.refusedAsSynced)。
+        guard !refusedAsSynced else {
+            return CollectionStore.syncedAddRefusal(collectionName: collectionName, locale: locale)
+        }
         // シークレットフォルダの本を入れなかったことを添える(CollectionStore.makePendingItems)。
         guard skippedSecretCount == 0 else {
             let secret = CollectionStore.secretBooksNotAddedMessage(count: skippedSecretCount, locale: locale)

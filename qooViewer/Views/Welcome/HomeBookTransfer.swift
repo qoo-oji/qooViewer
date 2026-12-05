@@ -232,6 +232,8 @@ enum CollectionBookAdding {
         let collectionName: String
         /// シークレットフォルダの本で、入れなかった数(CollectionStore.makePendingItems)。
         var skippedSecretCount = 0
+        /// フォルダと同期しているコレクションなので足さなかった(BookCollection.isSynced。2026-12-05)。
+        var refusedAsSynced = false
     }
 
     /// - Returns: 登録した結果。コレクションが待っている間に消された・入れる本が無ければ nil。
@@ -254,6 +256,10 @@ enum CollectionBookAdding {
         let skippedSecret = books.filter { !decidedNotSecret.contains($0.path) && SecretFolderStore.isSecretAppWide($0) }.count
         // 待っている間に消されたコレクションには足さない(idで引き直す。WelcomeDropHandling.handle と同じ)。
         guard let collectionStore, let collection = collectionStore.collection(withID: collectionID) else { return nil }
+        // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。BookCollection.isSynced)。
+        guard !collection.isSynced else {
+            return Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, refusedAsSynced: true)
+        }
         guard !pending.isEmpty else {
             // 全部シークレットフォルダの本だった(何も足さなかったことを知らせる)。
             return skippedSecret > 0

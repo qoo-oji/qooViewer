@@ -271,6 +271,12 @@ struct AddBooksPanel: View {
         let collection = into.collectionID.flatMap { collectionStore.collection(withID: $0) }
         let added: [CollectionItem]
         if let collection {
+            // フォルダと同期しているコレクションへは足さない(パネルを開いている間に同期フォルダを設定された場合。
+            // BookCollection.isSynced)。
+            guard !collection.isSynced else {
+                notice = CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale)
+                return into
+            }
             added = collectionStore.add(pending, to: collection)
         } else if into.collectionID != nil {
             // 入れ先のコレクションが(別のウインドウで)消えた。**新しく作らない**(監査 H-9。以前は nil を「まだ作っていない」と

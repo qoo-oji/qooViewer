@@ -306,19 +306,22 @@ struct CollectionDetailView: View {
             WelcomeSearchField(text: $state.searchText, prompt: "Search Books", focus: $isSearchFocused)
 
             LibraryPaneControls(
-                addHelp: "Add Books…",
+                // フォルダと同期しているコレクションでは、足す・外すを淡色にして理由を出す(BookCollection.isSynced。2026-12-05)。
+                addHelp: collection.isSynced ? "Books are added by putting them in the sync folder." : "Add Books…",
                 onAdd: {
                     state.addingBooks = .init(
                         collectionID: collection.id, name: collection.name,
                         libraryID: collection.library?.id ?? UUID()
                     )
                 },
+                canAdd: !collection.isSynced,
                 isAllSelected: isEveryItemSelected,
                 canSelectAll: !items.isEmpty,
                 onToggleSelectAll: { toggleSelectAll() },
-                deleteHelp: "Remove Selected Books",
+                deleteHelp: collection.isSynced
+                    ? "Books are removed by moving them out of the sync folder." : "Remove Selected Books",
                 // 相手は表示中 ∩ 選択(監査 H-1。以前は生の選択で、検索で隠れた本まで外した)。
-                canDelete: items.contains { state.selectedItemIDs.contains($0.id) },
+                canDelete: !collection.isSynced && items.contains { state.selectedItemIDs.contains($0.id) },
                 onDelete: { removeItems(items.map(\.id).filter(state.selectedItemIDs.contains)) },
                 isEditing: $state.isEditing,
                 sort: $state.itemSort,
@@ -421,6 +424,13 @@ struct CollectionDetailView: View {
 
     /// 本をコレクションから外す(確認なし。⌘Z で取り消せる ―― DataUndoStack)。
     private func removeItems(_ ids: [UUID]) {
+        // フォルダと同期しているコレクションからは、手では外さない(BookCollection.isSynced。ボタンと右クリックは淡色に
+        // してあるが、メニューバーの項目やキーから来たときのために、ここでも断って理由を知らせる)。
+        guard !collection.isSynced else {
+            UserFeedback.beep()
+            appState.postViewerNotice(CollectionStore.syncedRemoveRefusal(collectionName: collection.name, locale: locale))
+            return
+        }
         // メニューからの要求は別のウインドウの操作の後に届くことがあるので、idから引き直す。**いま並んでいる本だけ**
         // (メニューの値を作った後で検索・別のウインドウの操作で隠れた本を外さない。監査 H-1)。
         let shown = Set(items.map(\.id))
@@ -531,11 +541,14 @@ struct CollectionDetailView: View {
         // 選び直したら(帯でまとめて選ぶ・「すべてを選択」のボタンも)、そのまま ⌘C が効くようにグリッドへ焦点を移す。
         // 右クリックの「メタデータの編集…」で選び直したときは移さない(インスペクタの題の欄が焦点を取る。2026-09-30)。
         .onChange(of: state.selectedItemIDs) { _, selection in
-            if !selection.isEmpty, !state.isInspectorTakingFocus() { isGridFocused = true }
+            if !selection.isEmpty, !state.isInspectorTakingFocus(), !state.isCollectionSidebarFocused { isGridFocused = true }
         }
         // 画面に出たらキーの行き先にする(コレクションへ入った・一覧へ戻った直後から矢印キー・Return・⌘↑ が効くように。
         // Finder がウインドウの一覧に焦点を置くのと同じ)。
-        .onAppear { isGridFocused = true }
+        // 左の一覧を矢印キーで動かして入ってきたときは取らない(WelcomeLibraryState.isCollectionSidebarFocused)。
+        .onAppear { if !state.isCollectionSidebarFocused { isGridFocused = true } }
+        // 左の一覧で Tab を押した(焦点をこちらへ)。
+        .onChange(of: state.collectionContentFocusSerial) { _, _ in isGridFocused = true }
         // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(コレクションの
         // 切り替え・グリッドの作り直し)。`.id`より外に付ける理由はCollectionGridView参照。
         .onChange(of: gridID) { marquee.forgetFrames() }
@@ -694,6 +707,8 @@ struct CollectionDetailView: View {
                     // 確認は出さない(⌘Z で取り消せる。どの入り口も同じ扱い)。
                     removeItems(contextTargets(for: item).map(\.id))
                 }
+                // フォルダと同期しているコレクションでは淡色(手では外せない)。
+                .disabled(collection.isSynced)
             }
         }
     }
@@ -891,10 +906,13 @@ struct CollectionDetailView: View {
             // 一覧側と同じ理由で、案内はドロップの意味に合わせる
             // (CollectionGridView.isRegisteringDropsのコメント参照)。ここも編集モードの
             // 外では、落とした本は**コレクションに入らず開く**。
+            // フォルダと同期しているコレクションは、手では足せない(落としても入らない)。入れ方を言う。
             Text(
-                allowsEditing && state.isEditing
-                    ? "Drag books here to add them"
-                    : "You can also open by dragging and dropping here"
+                collection.isSynced
+                    ? "Books put in the sync folder appear here"
+                    : allowsEditing && state.isEditing
+                        ? "Drag books here to add them"
+                        : "You can also open by dragging and dropping here"
             )
             .font(.caption)
             .foregroundStyle(.tertiary)
@@ -926,6 +944,11 @@ struct CollectionDetailView: View {
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
+        // Tab は左ペインの一覧へ焦点を移す(CollectionGridView.handleKey と同じ)。
+        if press.key == .tab, press.modifiers.isDisjoint(with: [.command, .option, .control]) {
+            state.requestCollectionSidebarFocus()
+            return .handled
+        }
         guard let command = HomeGridInteraction.keyCommand(
             key: press.key, characters: press.characters, modifiers: press.modifiers
         ) else { return .ignored }

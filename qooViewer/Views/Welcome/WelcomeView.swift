@@ -281,11 +281,10 @@ struct WelcomeView: View {
         Task { [weak appState] in
             defer { appState?.endOpenWait(wait) }
             var books = creation.books
-            // 「＋」から作って自動登録フォルダだけを選んだ場合は、そのフォルダに並んでいる本で
-            // 棚を作る ―― 指定した瞬間に中身が入るほうが素直で、そうしないと「空の棚は作らない」
-            // 方針(CollectionStore.createCollection)に阻まれて、行が作られないまま
-            // 「本を追加」パネルだけが開くことになる。
-            if books.isEmpty, let autoFolder, folderAccess.isPathCovered(autoFolder) {
+            // 同期フォルダを選んだ場合は、そのフォルダに並んでいる本でコレクションを作る(2026-12-05 から、落とした本が
+            // あっても ―― 同期するコレクションの中身はフォルダが決める。それまでは「＋」から作って本を入れなかったときだけ)。
+            // フォルダを読む許可がまだ無ければ、落とした本のまま作る(許可された後の同期が合わせる)。
+            if let autoFolder, folderAccess.isPathCovered(autoFolder) {
                 // フォルダを列挙するので FileIO の上で(R7。以前は `Task.detached`)。
                 books = await FileIO.perform {
                     CollectionAutoFolderScan.books(in: autoFolder, order: order)
@@ -307,7 +306,9 @@ struct WelcomeView: View {
             //
             // ドロップから来た作成では、ここへ来るのは落とされたものが1つも本にならなかった
             // ときだけ。空のパネルを出しても入れるものが無いので、何もせず終わる。
-            guard !pending.isEmpty else {
+            // 同期フォルダを持たせるコレクションは、本が無くても作る(フォルダがある限りコレクションは在る。「本を追加」は
+            // 出さない ―― 手では足せない。2026-12-05)。
+            guard !pending.isEmpty || autoFolder != nil else {
                 guard !creation.fromDrop else { return }
                 presentAddBooks(
                     .init(
@@ -318,7 +319,7 @@ struct WelcomeView: View {
                 return
             }
             guard let created = collectionStore.createCollection(
-                name: name, in: library, items: pending
+                name: name, in: library, items: pending, allowsEmpty: autoFolder != nil
             ) else { return }
             if let autoFolder {
                 collectionStore.setAutoFolder(autoFolder, for: created)
@@ -337,7 +338,12 @@ struct WelcomeView: View {
             // 出るのは、棚を1つ作るたびに閉じるだけの手間が増えるということでしかない。
             // 「＋」から作ったときだけは、本を入れる場がそこにしか無いので開く
             // (作成の直後は本が入った状態で開き、そのまま足せる)。
-            guard !creation.fromDrop else { return }
+            // 同期するコレクションにも出さない(手では足せない)。
+            guard !creation.fromDrop, autoFolder == nil else {
+                // 同期フォルダを指定した直後から、足りない本が入るように見に行かせる。
+                if autoFolder != nil { autoFolderScanner.scheduleScan() }
+                return
+            }
             presentAddBooks(
                 .init(
                     collectionID: created.id, name: created.name, libraryID: library.id,
@@ -468,6 +474,11 @@ enum WelcomeDropHandling {
         locale: Locale, notify: @MainActor (String) -> Void, isCancelled: @MainActor () -> Bool = { false }
     ) async {
         guard !isCancelled() else { return }
+        // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。BookCollection.isSynced。2026-12-05)。
+        if let target = collectionStore.collection(withID: collectionID), target.isSynced {
+            notify(CollectionStore.syncedAddRefusal(collectionName: target.name, locale: locale))
+            return
+        }
         let books = CollectionDropClassifier.booksToAdd(from: classified)
         let skipped = classified.filter { if case .ignored = $0 { true } else { false } }.count
         guard !books.isEmpty else {

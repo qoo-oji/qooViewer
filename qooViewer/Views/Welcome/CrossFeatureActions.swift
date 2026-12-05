@@ -72,7 +72,8 @@ struct CollectionAddingContext {
             ) else { return }
             report(FileBrowserActions.addedToCollectionMessage(
                 addedTitles: result.addedTitles, requestedCount: result.requestedCount,
-                collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount
+                collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount,
+                refusedAsSynced: result.refusedAsSynced
             ))
         }
     }

@@ -38,6 +38,12 @@ struct CollectionSettingsPopover: View {
     /// 打ち終わりを待って1回だけ書く。
     @State private var draftFolder: URL?
 
+    /// 下書きのフォルダと同期したら外れる本の数(そのフォルダの直下に無い本。パスだけで数える)。
+    private var outsideBookCount: Int {
+        guard let collection, let folder = draftFolder else { return 0 }
+        return collection.items.filter { !CollectionStore.isDirectChild($0.bookID, of: folder.path) }.count
+    }
+
     /// いまのコレクション(消されていればnil)。
     private var collection: BookCollection? {
         collectionStore.collection(withID: collectionID)
@@ -60,10 +66,19 @@ struct CollectionSettingsPopover: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Auto-Add Folder")
+                Text("Sync Folder")
                     .font(.subheadline)
                     .fontWeight(.semibold)
                 CollectionAutoFolderRow(folder: $draftFolder)
+                // 同期すると外れる本があるなら、書き込む前に言う(2026-12-05。同期するコレクションの中身はフォルダの直下の本だけ)。
+                // 飾りの説明文ではなく、設定を入れた結果として本が消えることを画面から読めるようにする 1 行。
+                if outsideBookCount > 0 {
+                    Text("\(outsideBookCount) book(s) that aren’t in this folder will be removed from the collection.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 320, alignment: .leading)
+                }
             }
         }
         .onAppear { draftFolder = collection?.autoFolderURL }

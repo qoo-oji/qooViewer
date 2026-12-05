@@ -47,6 +47,11 @@ final class BookCollection {
     /// 自動登録なしで入る)。
     var autoFolderPath: String?
 
+    /// フォルダと同期しているか(2026-12-05。同期フォルダが設定されている)。同期しているコレクションの中身はそのフォルダの
+    /// 直下の本と一致し続けるので(CollectionAutoFolderScanner の型コメント)、**手での本の追加・削除は受けない** ―― 入口は
+    /// これを見て淡色にするか、理由を知らせて断る(`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`)。
+    var isSynced: Bool { autoFolderPath?.isEmpty == false }
+
     /// 自動登録フォルダ(nil = 自動登録なし)。
     var autoFolderURL: URL? {
         get { autoFolderPath.map { URL(fileURLWithPath: $0, isDirectory: true) } }

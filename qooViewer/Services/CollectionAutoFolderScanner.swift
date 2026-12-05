@@ -2,8 +2,29 @@ import AppKit
 import Combine
 import Foundation
 
-/// 自動登録フォルダ(`BookCollection.autoFolderPath`)を見に行って、まだ入っていない本を
-/// コレクションへ足す(ユーザー要望 2026-09-09)。
+/// 同期フォルダ(`BookCollection.autoFolderPath`。2026-12-05 までの UI 名は「自動登録フォルダ」)を見に行って、コレクションの
+/// 中身をそのフォルダの直下の本に合わせる(足すだけだった頃からの経緯: ユーザー要望 2026-09-09)。
+///
+/// ■ 同期(2026-12-05、利用者の決定)
+/// それまでは**足すだけ**で、フォルダから無くなった本はコレクションに残り、コレクションから外した本は次の走査でまた入った。
+/// 「フォルダと同期させているなら、コレクションの中身とフォルダの中身が一致し続けるのが自然」という利用者の指摘で、
+/// 両方向にした:
+///   ・フォルダに増えた本は入る(今までどおり)
+///   ・フォルダの一覧に無い本は外す。フォルダが空でも、フォルダがある限りコレクションは残す
+///   ・フォルダそのものが無くなったら、コレクションも削除する
+/// 勝手に消える方向の仕事なので、**「読めない」を「無い」と取り違えない**(`CollectionAutoFolderScan.survey`)。外すのは
+/// 一覧を最後まで読めたときだけ、削除するのは親フォルダの一覧にそのフォルダが無いと確かめられたときだけ(ボリュームが
+/// 繋がっていない・権限が無い・時間切れ・アプリの外で動いただけ、は何もしない)。そのうえで、**間を空けた 2 回**続けて
+/// 無かったときにだけ手を下す(上書き保存やコピーのやり直しで、ファイルやフォルダは一瞬無くなる。`absenceGrace`)。
+/// 名前の変更は同じ本として追う(一覧に同じファイル ―― ファイルノード識別子が同じ ―― が別の名前で居る間は外さない。
+/// 行のパスは、存在の確認とアプリの中での移動の付け替えが書き換える)。
+///
+/// 外すのはコレクションへの登録だけで、その本の保存データ(読書位置・ブックマーク・表紙の指定)には触らない。
+///
+/// ■ 同期フォルダの外の本(以前の版で手で足したもの)
+/// 足すだけだった頃は、同期フォルダのあるコレクションへほかの場所の本を手で足せた。同期にすると、それらは「一覧に無い本」
+/// として外れる。黙って外さないよう、**該当するコレクションがある間は外す仕事を始めず**、一度だけ利用者に尋ねる
+/// (同期を解除して残す / 本を外す / あとで。`askAboutOutsideBooksIfNeeded`)。答えるまで足す仕事は今までどおり続ける。
 ///
 /// ■ 監視する(2026-09-09に方針変更)
 /// 最初は FSEvents を入れず、契機を人の操作(アプリのアクティブ化・画面の表示)だけにしていた。
@@ -68,6 +89,27 @@ final class CollectionAutoFolderScanner: ObservableObject {
     }
     private var activationObserver: NSObjectProtocol?
     private var volumeObservers: [NSObjectProtocol] = []
+
+    // MARK: 同期(外す・削除する)
+
+    /// 「同期フォルダの外の本」の扱いが決まったか(型コメント)。決まるまで、本を外す・コレクションを削除する仕事はしない。
+    static let outsideBooksResolvedKey = "qooViewer.collectionSync.outsideBooksResolved"
+    /// 外の本の扱いが決まった印の置き場(テストは自分の suite)。
+    private let defaults: UserDefaults
+    /// 外の本があったとき、利用者に尋ねるか(アプリ本体だけ。テストでは尋ねず、`resolveOutsideBooks` を直に呼ぶ)。
+    var asksAboutOutsideBooks = false
+    /// 尋ねている最中か・「あとで」と答えたか(この起動の間はもう尋ねない)。
+    private var isAskingAboutOutsideBooks = false
+    private var didDeferOutsideBooks = false
+    /// 同期フォルダがアプリの外で動いていないかを確かめるためのブックマーク(パス → ブックマーク。`FolderSettingBookmarks`)。
+    /// 無くなったように見えるフォルダが、動いただけなら削除しない(付け替えは AppStores の追従が行う)。
+    var relocationBookmark: (String) -> Data? = { _ in nil }
+    /// 一覧に無かった本(コレクション → パス → 最初に無かった時刻)。次に見たときも無ければ外す。
+    private var absentSince: [UUID: [String: Date]] = [:]
+    /// 無くなっていた同期フォルダ(コレクション → 最初に無かった時刻)。次に見たときも無ければコレクションを削除する。
+    private var folderMissingSince: [UUID: Date] = [:]
+    /// 「次に見る」の予約(`absenceGrace` の後)。
+    private var followUpTask: Task<Void, Never>?
     /// 監視役。**`init`の中では作れない** ―― あそこの`self`はまだ確定しておらず、並行に走る
     /// クロージャへ渡せない(Swift 6 ではエラー)。最初に`scheduleScan()`が呼ばれたときに作る。
     private var watcher: FolderChangeWatcher?
@@ -87,6 +129,11 @@ final class CollectionAutoFolderScanner: ObservableObject {
         } else {
             recheckTask?.cancel()
             recheckTask = nil
+            followUpTask?.cancel()
+            followUpTask = nil
+            // 「続けて 2 回」の 1 回目の控えも捨てる(OFF の間に戻ってきた本を、ON へ戻した直後の 1 回で外さない)。
+            absentSince = [:]
+            folderMissingSince = [:]
             needsAnotherScan = false
             if let watcher {
                 Task { await watcher.watch([]) }
@@ -98,12 +145,14 @@ final class CollectionAutoFolderScanner: ObservableObject {
         collectionStore: CollectionStore,
         coverExtractor: CollectionCoverExtractor,
         folderAccess: FolderAccessStore,
-        preferences: AppPreferences
+        preferences: AppPreferences,
+        defaults: UserDefaults
     ) {
         self.collectionStore = collectionStore
         self.coverExtractor = coverExtractor
         self.folderAccess = folderAccess
         self.preferences = preferences
+        self.defaults = defaults
 
         // 取りこぼしの回収。CollectionStore が実体の存在確認をやり直すのと同じ契機
         // (あちらの init と同じ形)。画面側の契機(ウェルカム画面が出た・コレクションを開いた)は
@@ -138,6 +187,8 @@ final class CollectionAutoFolderScanner: ObservableObject {
         runningFolderScans = [:]
         recheckTask?.cancel()
         recheckTask = nil
+        followUpTask?.cancel()
+        followUpTask = nil
         watcher?.tearDown()
         watcher = nil
         if let activationObserver {
@@ -207,14 +258,21 @@ final class CollectionAutoFolderScanner: ObservableObject {
             let key = FolderScanKey(collectionID: target.id, folderPath: target.folder.path)
             if let running = runningFolderScans[key] { return (key, running) }
             let known = knownPathsByID[target.id] ?? []
+            // 無くなったように見えたときに「動いただけ」かを確かめる材料(relocationBookmark のコメント)。
+            let bookmark = relocationBookmark(MountTable.normalized(target.folder.path))
             let task = Task<CollectionAutoFolderScan.FolderResult?, Never> {
                 await FileIO.perform(qos: .utility) { () -> CollectionAutoFolderScan.FolderResult? in
-                    let books = CollectionAutoFolderScan.books(in: target.folder, order: order)
-                    let fresh = books.filter { !known.contains($0.path) }
-                    guard !fresh.isEmpty else { return nil }
+                    // 一覧を読めたか・フォルダが無いのかも持ち帰る(同期。型コメント)。足す本が無くても結果は返す。
+                    let survey = CollectionAutoFolderScan.survey(
+                        of: target.folder, order: order, relocationBookmark: bookmark)
+                    let fresh = survey.books.filter { !known.contains($0.path) }
                     return .init(
-                        id: target.id,
-                        books: fresh.map { .init(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0)) },
+                        id: target.id, folderPath: target.folder.path, state: survey.state,
+                        books: fresh.map {
+                            .init(
+                                url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0),
+                                identifier: FileNodeIdentifier.current(for: $0))
+                        },
                         observedAt: Date()
                     )
                 }
@@ -257,6 +315,10 @@ final class CollectionAutoFolderScanner: ObservableObject {
                 continue
             }
             if let task = recheckTask {
+                await task.value
+                continue
+            }
+            if let task = followUpTask {
                 await task.value
                 continue
             }
@@ -303,8 +365,72 @@ final class CollectionAutoFolderScanner: ObservableObject {
         var stillWritingCollectionIDs: [URL: UUID] = [:]
         var toRegister: [(id: UUID, urls: [URL])] = []
 
+        // 同期フォルダの外の本の扱いが決まっているか(決まるまで、外す・削除する仕事はしない。型コメント)。
+        // **テストの間のアプリ本体(TEST_HOST)では、外す・削除する・尋ねる・済み印を書く、のどれもしない** ―― テストホストの
+        // ウインドウのホームはこの走査を Debug の保存データ(本番の写し)に対して走らせる(テストは共有の状態に触らない)。
+        // 部品のテストは自分の suite を渡すので、ここを通る。
+        let touchesSharedDataUnderTests = RuntimeEnvironment.isRunningTests && defaults === UserDefaults.standard
+        if !touchesSharedDataUnderTests { askAboutOutsideBooksIfNeeded() }
+        let removes = !touchesSharedDataUnderTests && defaults.bool(forKey: Self.outsideBooksResolvedKey)
+        let now = Date()
+        var needsFollowUp = false
+
         for entry in found {
             guard let collection = collectionStore.collection(withID: entry.id) else { continue }
+            // 走査の間に同期フォルダを替えた・外したコレクションには、前のフォルダの結果を当てない。
+            if let folderPath = entry.folderPath, collection.autoFolderPath != folderPath { continue }
+
+            // 同期(型コメント): フォルダが無くなっていたらコレクションを削除し、一覧に無い本は外す。どちらも、間を空けた
+            // 2 回続けて無かったときだけ。
+            switch entry.state {
+            case .missing:
+                absentSince[entry.id] = nil
+                guard removes else { break }
+                if let since = folderMissingSince[entry.id] {
+                    if now.timeIntervalSince(since) >= CollectionAutoFolderScan.absenceGrace {
+                        folderMissingSince[entry.id] = nil
+                        collectionStore.delete(collection)
+                        continue
+                    }
+                } else {
+                    folderMissingSince[entry.id] = now
+                }
+                needsFollowUp = true
+            case .listed(let paths):
+                folderMissingSince[entry.id] = nil
+                guard removes else { break }
+                // 一覧に別の名前で居る同じファイル(名前を変えた直後)は、無くなった本にしない。
+                let freshIdentifiers = entry.books.compactMap(\.identifier)
+                let absent = collection.items.filter { item in
+                    guard !paths.contains(item.bookID) else { return false }
+                    guard let identifier = item.fileNodeIdentifier else { return true }
+                    return !freshIdentifiers.contains { $0 == identifier }
+                }
+                let previous = absentSince[entry.id] ?? [:]
+                var waiting: [String: Date] = [:]
+                var confirmed: [CollectionItem] = []
+                for item in absent {
+                    if let since = previous[item.bookID] {
+                        if now.timeIntervalSince(since) >= CollectionAutoFolderScan.absenceGrace {
+                            confirmed.append(item)
+                        } else {
+                            waiting[item.bookID] = since
+                        }
+                    } else {
+                        waiting[item.bookID] = now
+                    }
+                }
+                absentSince[entry.id] = waiting.isEmpty ? nil : waiting
+                if !waiting.isEmpty { needsFollowUp = true }
+                if !confirmed.isEmpty { collectionStore.remove(confirmed) }
+            case .frozen:
+                // 読めなかった・それ自体が 1 冊になっている。何もしない(1 回目の控えも捨てる ―― 読めない間を挟んだら数え直す)。
+                absentSince[entry.id] = nil
+                folderMissingSince[entry.id] = nil
+            case .partial:
+                break
+            }
+
             // 走査の側でも既知の本は落としているが、走査中に手で足された本がありうるので
             // ここでもう一度落とす(unregisteredURLsのコメント参照)。
             let fresh = Set(collectionStore.unregisteredURLs(entry.books.map(\.url), in: collection))
@@ -354,6 +480,104 @@ final class CollectionAutoFolderScanner: ObservableObject {
         }
 
         if !stillWriting.isEmpty { scheduleRecheck() }
+        if needsFollowUp { scheduleFollowUp() }
+    }
+
+    /// 「一覧に無かった」「フォルダが無かった」の 2 回目を見に行く(`absenceGrace` の後)。
+    private func scheduleFollowUp() {
+        guard followUpTask == nil, !didRelease else { return }
+        followUpTask = Task { [weak self] in
+            // 待ち: 1 回目と 2 回目の間を空ける(一瞬だけ無くなったファイル・フォルダを、無くなったことにしない)。
+            try? await Task.sleep(for: .seconds(CollectionAutoFolderScan.absenceGrace))
+            guard let self, !Task.isCancelled else { return }
+            self.followUpTask = nil
+            self.scheduleScan()
+        }
+    }
+
+    // MARK: - 同期フォルダの外の本(型コメント)
+
+    /// 外の本の扱いを決める。該当するコレクションが無ければ、その場で「決まった」にする(以後は同期が外す)。あれば一度だけ尋ねる。
+    private func askAboutOutsideBooksIfNeeded() {
+        guard !defaults.bool(forKey: Self.outsideBooksResolvedKey) else { return }
+        let outside = collectionStore.syncedCollectionsHoldingOutsideBooks()
+        guard !outside.isEmpty else {
+            defaults.set(true, forKey: Self.outsideBooksResolvedKey)
+            return
+        }
+        guard asksAboutOutsideBooks, !isAskingAboutOutsideBooks, !didDeferOutsideBooks else { return }
+        isAskingAboutOutsideBooks = true
+        let bookCount = outside.reduce(0) { $0 + $1.items.count }
+        let single = outside.count == 1 ? outside[0].collection.name : nil
+        let collectionCount = outside.count
+        let locale = preferences.effectiveLocale
+        Task { [weak self] in
+            let choice = await Self.askAboutOutsideBooks(
+                collectionName: single, collectionCount: collectionCount, bookCount: bookCount, locale: locale)
+            guard let self else { return }
+            self.isAskingAboutOutsideBooks = false
+            self.resolveOutsideBooks(choice)
+        }
+    }
+
+    enum OutsideBooksChoice {
+        /// 該当するコレクションの同期を解除し、本は残す。
+        case turnOffSync
+        /// 外の本をコレクションから外す(同期を続ける)。
+        case removeBooks
+        /// 今は決めない(次の起動でまた尋ねる。それまで、外す仕事はしない)。
+        case later
+    }
+
+    /// 外の本の扱いを当てる(尋ねた答え。テストは直に呼ぶ)。
+    func resolveOutsideBooks(_ choice: OutsideBooksChoice) {
+        guard !didRelease else { return }
+        switch choice {
+        case .later:
+            didDeferOutsideBooks = true
+            return
+        case .turnOffSync:
+            // 尋ねている間に変わっていることがあるので、引き直す。
+            for entry in collectionStore.syncedCollectionsHoldingOutsideBooks() {
+                collectionStore.setAutoFolder(nil, for: entry.collection)
+            }
+        case .removeBooks:
+            let items = collectionStore.syncedCollectionsHoldingOutsideBooks().flatMap(\.items)
+            if !items.isEmpty { collectionStore.remove(items) }
+        }
+        defaults.set(true, forKey: Self.outsideBooksResolvedKey)
+        scheduleScan()
+    }
+
+    /// 尋ねるダイアログ(アプリ全体の、一度きりの確認。どのウインドウのものでもないので、ウインドウ無しで出す)。
+    /// 取り消せない「本を外す」は赤で、既定のボタンは置かない。Esc は「あとで」(ダイアログの作法 ―― docs/09)。
+    private static func askAboutOutsideBooks(
+        collectionName: String?, collectionCount: Int, bookCount: Int, locale: Locale
+    ) async -> OutsideBooksChoice {
+        let alert = NSAlert()
+        if let collectionName {
+            alert.messageText = String(
+                format: String(localized: "The collection “%@” holds %lld book(s) from outside its sync folder.", language: locale),
+                collectionName, bookCount)
+        } else {
+            alert.messageText = String(
+                format: String(localized: "%lld collections hold %lld book(s) from outside their sync folders.", language: locale),
+                collectionCount, bookCount)
+        }
+        alert.informativeText = String(
+            localized: "A collection with a sync folder now holds only the books in that folder.", language: locale)
+        let turnOff = alert.addButton(withTitle: String(localized: "Turn Off Sync", language: locale))
+        turnOff.keyEquivalent = ""
+        let remove = alert.addButton(withTitle: String(localized: "Remove Books", language: locale))
+        remove.hasDestructiveAction = true
+        remove.keyEquivalent = ""
+        let later = alert.addButton(withTitle: String(localized: "Later", language: locale))
+        later.keyEquivalent = "\u{1b}"
+        switch await WindowSheet.run(alert) {
+        case .alertFirstButtonReturn: return .turnOffSync
+        case .alertSecondButtonReturn: return .removeBooks
+        default: return .later
+        }
     }
 
     /// まだ書き込みが止まっていないファイルを、少し待ってからもう一度見る。
@@ -407,7 +631,8 @@ final class CollectionAutoFolderScanner: ObservableObject {
                         .filter { FileManager.default.fileExists(atPath: $0.path) }
                         .map { CollectionAutoFolderScan.FreshBook(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0)) }
                     guard !books.isEmpty else { continue }
-                    found.append(.init(id: id, books: books, observedAt: Date()))
+                    // 見送ったファイルだけを見た結果(一覧は読んでいない)。同期の「外す」には使わない(.partial)。
+                    found.append(.init(id: id, folderPath: nil, state: .partial, books: books, observedAt: Date()))
                 }
                 return found
             }
@@ -444,9 +669,37 @@ nonisolated enum CollectionAutoFolderScan {
         var at: Date
     }
 
+    /// 一覧に無かった本・無くなっていたフォルダを、もう一度見るまでの待ち。2 回の確認の**最短の間隔**でもある
+    /// (CollectionAutoFolderScanner の型コメント「同期」)。
+    static let absenceGrace: TimeInterval = 1
+
+    /// 同期フォルダを見に行った結果(同期。CollectionAutoFolderScanner の型コメント)。
+    enum FolderState: Sendable {
+        /// 一覧を最後まで読めた。`paths` はその直下に並んでいる本(無ければ空 ―― コレクションも空にする)。
+        case listed(paths: Set<String>)
+        /// 見送ったファイルだけを見た(一覧は読んでいない)。足すことにしか使わない。
+        case partial
+        /// 分からない: 読めなかった(繋がっていないボリューム・権限・エラー)、アプリの外で動いただけ、フォルダ自体が 1 冊の本に
+        /// なっている。何も外さない・削除しない。
+        case frozen
+        /// フォルダが無い(親フォルダの一覧に無いことまで確かめた。ゴミ箱へ移したものを含む)。
+        case missing
+    }
+
+    /// `survey` の答え。
+    struct Survey: Sendable {
+        var state: FolderState
+        /// 直下に並んでいる本(`.listed` のときだけ中身がある)。
+        var books: [URL]
+    }
+
     /// 走査がフォルダ1つについて持ち帰るもの。まだ入っていない本と、その時点の様子。
     struct FolderResult: Sendable {
         var id: UUID
+        /// 見に行ったフォルダ(走査の間に同期フォルダを替えたコレクションへ、前のフォルダの結果を当てないため)。
+        /// 見送ったファイルだけを見た結果では nil。
+        var folderPath: String?
+        var state: FolderState
         var books: [FreshBook]
         /// `books`の様子を読んだ時刻(Observation.atに使う)。
         var observedAt: Date
@@ -456,6 +709,67 @@ nonisolated enum CollectionAutoFolderScan {
     struct FreshBook: Sendable {
         var url: URL
         var snapshot: Snapshot?
+        /// そのファイルの同一性(名前を変えただけの本を、無くなった本と取り違えないため。同期)。読めなければ nil。
+        var identifier: FileNodeIdentifier?
+    }
+
+    /// 同期フォルダを見に行く: 直下に並んでいる本と、「一覧を読めたのか・フォルダが無いのか・分からないのか」。
+    ///
+    /// **「分からない」を「無い」にしない**(外す・削除する仕事の根拠になる)。
+    /// - 繋がっていないボリュームの上 → 分からない(パスの実体には触らない。MountTable)
+    /// - フォルダが見つからない → 親をたどって、実在するいちばん近いフォルダの一覧にその名前が無いと確かめられたときだけ
+    ///   「無い」(`isConfirmedGone`)。確かめられなければ分からない。無くても、控えのブックマークが別の場所(ゴミ箱の外)の
+    ///   実在するフォルダを指すなら、アプリの外で動いただけなので分からない(付け替えは AppStores の追従が行う)
+    /// - 一覧を読めない → 分からない
+    /// - フォルダ自体が 1 冊の本(直下に画像・章のフォルダ) → 分からない(`books(in:order:)` が何も拾わないのと同じ場面。
+    ///   中の本を外すと、画像を 1 枚置いただけでコレクションが空になる)
+    static func survey(of folder: URL, order: SiblingBookOrder, relocationBookmark: Data?) -> Survey {
+        let frozen = Survey(state: .frozen, books: [])
+        guard !MountTable.current().isOnAnUnmountedVolume(folder) else { return frozen }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) else {
+            guard isConfirmedGone(folder) else { return frozen }
+            if let relocationBookmark, let moved = BookmarkResolution.resolve(relocationBookmark),
+               !BookLocationResolver.isInTrash(moved), FileManager.default.fileExists(atPath: moved.path) {
+                return frozen
+            }
+            return Survey(state: .missing, books: [])
+        }
+        guard isDirectory.boolValue,
+              let listing = try? DirectoryBrowser.listing(in: folder, sort: order.sort)
+        else { return frozen }
+        switch ShelfFolderResolver.role(of: listing) {
+        case .book:
+            return frozen
+        case .shelf(let books):
+            return Survey(state: .listed(paths: Set(books.map(\.path))), books: books)
+        case .neither:
+            return Survey(state: .listed(paths: []), books: [])
+        }
+    }
+
+    /// `folder` が無いことを確かめる: 親をたどって最初に実在するフォルダの一覧を読み、たどってきた名前がそこに無ければ無い。
+    ///
+    /// 一覧を読めない・名前はあるのに開けない(リンク切れ・権限)・たどり着いた先が `/Volumes`(ボリュームが外れている)なら、
+    /// 確かめられなかった(false)。名前は大文字小文字と Unicode の正規化の違いを無視して比べる(違う綴りで居るものを
+    /// 「無い」にしない)。
+    static func isConfirmedGone(_ folder: URL) -> Bool {
+        var child = URL(fileURLWithPath: MountTable.normalized(folder.path), isDirectory: true)
+        while true {
+            let parent = child.deletingLastPathComponent()
+            guard parent.path != child.path else { return false }
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: parent.path, isDirectory: &isDirectory) {
+                guard isDirectory.boolValue, MountTable.normalized(parent.path) != "/Volumes",
+                      let names = try? FileManager.default.contentsOfDirectory(atPath: parent.path)
+                else { return false }
+                let wanted = child.lastPathComponent.precomposedStringWithCanonicalMapping
+                return !names.contains {
+                    $0.precomposedStringWithCanonicalMapping.caseInsensitiveCompare(wanted) == .orderedSame
+                }
+            }
+            child = parent
+        }
     }
 
     /// `folder`の直下に並んでいる本。

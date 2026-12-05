@@ -156,7 +156,7 @@ struct CollectionAutoFolderScanTests {
             )
             scanner = CollectionAutoFolderScanner(
                 collectionStore: library.collections, coverExtractor: extractor,
-                folderAccess: folderAccess, preferences: suite.makePreferences()
+                folderAccess: folderAccess, preferences: suite.makePreferences(), defaults: suite.defaults
             )
         }
 
@@ -262,5 +262,207 @@ struct CollectionAutoFolderScanTests {
         #expect(abs(snapshot.modified.timeIntervalSince(stamp)) < 1)
         // 読めないものはnil(呼び出し側は「判定の材料が無い」として通す)。
         #expect(CollectionAutoFolderScan.snapshot(of: temporary.file("missing")) == nil)
+    }
+
+    // MARK: - 同期(2026-12-05。フォルダの一覧に無い本は外す・フォルダが無くなったらコレクションを削除する)
+
+    /// 同期フォルダの棚(本 2 冊)と、それに同期したコレクション。
+    @MainActor
+    private func makeSyncedCollection(
+        _ harness: ScannerHarness, _ temporary: TemporaryDirectory
+    ) throws -> (shelf: URL, first: URL, second: URL, collection: BookCollection) {
+        let shelf = try temporary.directory("shelf")
+        let first = shelf.appendingPathComponent("01.cbz")
+        let second = shelf.appendingPathComponent("02.cbz")
+        try writeArchive(first, number: 1, modifiedAgo: 60)
+        try writeArchive(second, number: 2, modifiedAgo: 60)
+        let library = try #require(harness.library.collections.libraries.first)
+        let seed = try #require(CollectionStore.makePendingItem(for: first))
+        let collection = try #require(
+            harness.library.collections.createCollection(name: "Shelf", in: library, items: [seed])
+        )
+        harness.library.collections.setAutoFolder(shelf, for: collection)
+        #expect(harness.folderAccess.add(url: shelf))
+        return (shelf, first, second, collection)
+    }
+
+    @Test("同期フォルダから無くなった本はコレクションから外れ、フォルダが空になってもコレクションは残る")
+    @MainActor
+    func booksGoneFromTheSyncFolderLeaveTheCollection() async throws {
+        let harness = try ScannerHarness("sync-remove")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("sync-remove")
+        let (_, first, second, collection) = try makeSyncedCollection(harness, temporary)
+        let collectionID = collection.id
+
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(Set(collection.items.map(\.bookID)) == [first.path, second.path])
+
+        // 1 冊を消す。間を空けた 2 回の確認の後で外れる(settle は 2 回目まで待つ)。
+        try FileManager.default.removeItem(at: first)
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(collection.items.map(\.bookID) == [second.path])
+
+        // 残りも消してフォルダが空になっても、コレクションは残る(中身だけが空になる)。
+        try FileManager.default.removeItem(at: second)
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        let remaining = try #require(harness.library.collections.collection(withID: collectionID))
+        #expect(remaining.items.isEmpty)
+        #expect(remaining.isSynced)
+
+        // 本を戻せば入り直す。
+        try writeArchive(first, number: 1, modifiedAgo: 60)
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(remaining.items.map(\.bookID) == [first.path])
+    }
+
+    @Test("同期フォルダそのものが無くなったら、コレクションも削除される")
+    @MainActor
+    func theCollectionGoesWhenItsSyncFolderIsDeleted() async throws {
+        let harness = try ScannerHarness("sync-folder-gone")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("sync-folder-gone")
+        let (shelf, _, _, collection) = try makeSyncedCollection(harness, temporary)
+        let collectionID = collection.id
+        // フォルダが無くなった後も見に行けるよう、親フォルダの許可を持たせる(同期フォルダそのものの許可だけだと、無くなった時点で
+        // 見に行けなくなり、コレクションは残る ―― 「読めない」は「無い」ではない)。
+        let parent = shelf.deletingLastPathComponent()
+        #expect(harness.folderAccess.add(url: parent))
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(collection.items.count == 2)
+
+        try FileManager.default.removeItem(at: shelf)
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(harness.library.collections.collection(withID: collectionID) == nil)
+    }
+
+    @Test("同期フォルダの外の本があるうちは何も外さず、扱いを決めてから同期が始まる")
+    @MainActor
+    func outsideBooksAreKeptUntilTheUserDecides() async throws {
+        for choice in [CollectionAutoFolderScanner.OutsideBooksChoice.turnOffSync, .removeBooks, .later] {
+            let harness = try ScannerHarness("sync-outside-\(choice)")
+            defer { harness.close() }
+            let temporary = try TemporaryDirectory("sync-outside-\(choice)")
+            let (_, first, second, collection) = try makeSyncedCollection(harness, temporary)
+            // 足すだけだった頃に手で足した、フォルダの外の本。
+            let outside = temporary.file("elsewhere.cbz")
+            try writeArchive(outside, number: 9, modifiedAgo: 60)
+            let pending = try #require(CollectionStore.makePendingItem(for: outside))
+            harness.library.collections.add([pending], to: collection)
+            #expect(harness.library.collections.syncedCollectionsHoldingOutsideBooks().count == 1)
+
+            // 決めるまでは、足す仕事だけが動く(フォルダから消した本も外れない)。
+            try FileManager.default.removeItem(at: first)
+            harness.scanner.scheduleScan()
+            await harness.settle()
+            #expect(Set(collection.items.map(\.bookID)) == [first.path, second.path, outside.path], "\(choice)")
+            #expect(!harness.suite.defaults.bool(forKey: CollectionAutoFolderScanner.outsideBooksResolvedKey), "\(choice)")
+
+            harness.scanner.resolveOutsideBooks(choice)
+            await harness.settle()
+            switch choice {
+            case .turnOffSync:
+                // 同期を解除して、本は全部残す。
+                #expect(!collection.isSynced)
+                #expect(collection.items.count == 3)
+            case .removeBooks:
+                // 外の本を外し、同期を続ける(フォルダから消えた本も外れる)。
+                #expect(collection.isSynced)
+                #expect(collection.items.map(\.bookID) == [second.path])
+            case .later:
+                // 決めていない。何も変わらず、次の起動でまた尋ねる。
+                #expect(collection.items.count == 3)
+                #expect(!harness.suite.defaults.bool(forKey: CollectionAutoFolderScanner.outsideBooksResolvedKey))
+            }
+        }
+    }
+
+    @Test("フォルダの中で名前を変えただけの本は、無くなった本として外さない")
+    @MainActor
+    func aRenamedBookIsNotTreatedAsGone() async throws {
+        let harness = try ScannerHarness("sync-rename")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("sync-rename")
+        let (shelf, first, second, collection) = try makeSyncedCollection(harness, temporary)
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(collection.items.count == 2)
+
+        // 同じファイル(ファイルノード識別子が同じ)が別の名前で一覧に居る間は、行を外さない(パスは存在の確認が付け替える)。
+        let renamed = shelf.appendingPathComponent("01-renamed.cbz")
+        try FileManager.default.moveItem(at: first, to: renamed)
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(Set(collection.items.map(\.bookID)) == [first.path, second.path])
+    }
+
+    @Test("同期フォルダの様子: 読めた・無い・分からないを取り違えない")
+    func surveyTellsListedMissingAndUnknownApart() throws {
+        let (temporary, shelf) = try makeShelf("sync-survey")
+        // 読めた: 直下の本。
+        guard case .listed(let paths) = CollectionAutoFolderScan.survey(of: shelf, order: .byName, relocationBookmark: nil).state
+        else {
+            Issue.record("the shelf was not listed")
+            return
+        }
+        #expect(paths.count == 3)
+        // 空のフォルダ: 読めて、本は無い(コレクションを空にする)。
+        let empty = try temporary.directory("empty")
+        guard case .listed(let none) = CollectionAutoFolderScan.survey(of: empty, order: .byName, relocationBookmark: nil).state
+        else {
+            Issue.record("the empty folder was not listed")
+            return
+        }
+        #expect(none.isEmpty)
+        // 無い: 親の一覧に無いことまで確かめられた。
+        let gone = temporary.file("no-such-folder")
+        #expect(CollectionAutoFolderScan.isConfirmedGone(gone))
+        if case .missing = CollectionAutoFolderScan.survey(of: gone, order: .byName, relocationBookmark: nil).state {} else {
+            Issue.record("a deleted folder was not reported missing")
+        }
+        // 親ごと無いフォルダも、実在するいちばん近い親の一覧で確かめる。
+        #expect(CollectionAutoFolderScan.isConfirmedGone(gone.appendingPathComponent("deeper")))
+        // 分からない: それ自体が 1 冊の本になっているフォルダ(中の本を外さない)。
+        let single = try temporary.directory("single")
+        try FixtureFolder.make(at: single, pages: [.init("001.png", number: 1)])
+        if case .frozen = CollectionAutoFolderScan.survey(of: single, order: .byName, relocationBookmark: nil).state {} else {
+            Issue.record("a folder that is itself a book was not frozen")
+        }
+        // 分からない: 繋がっていないボリュームの上(「無い」にしない)。
+        let unmounted = URL(fileURLWithPath: "/Volumes/qooViewerTests-no-such-volume-\(UUID().uuidString)/shelf", isDirectory: true)
+        #expect(!CollectionAutoFolderScan.isConfirmedGone(unmounted))
+        if case .frozen = CollectionAutoFolderScan.survey(of: unmounted, order: .byName, relocationBookmark: nil).state {} else {
+            Issue.record("a folder on an unmounted volume was not frozen")
+        }
+        // ある名前を「無い」にしない(大文字小文字の違い)。
+        #expect(!CollectionAutoFolderScan.isConfirmedGone(shelf))
+    }
+
+    @Test("同期フォルダを持たせるコレクションは空でも作れ、同期しているコレクションへは手で足せない")
+    @MainActor
+    func syncedCollectionsMayBeEmptyAndRefuseManualAdds() async throws {
+        let harness = try ScannerHarness("sync-manual")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("sync-manual")
+        let store = harness.library.collections
+        let library = try #require(store.libraries.first)
+        // ふつうのコレクションは空では作れない。
+        #expect(store.createCollection(name: "Empty", in: library, items: []) == nil)
+        let synced = try #require(store.createCollection(name: "Synced", in: library, items: [], allowsEmpty: true))
+        store.setAutoFolder(try temporary.directory("shelf"), for: synced)
+        #expect(synced.isSynced)
+
+        let book = temporary.file("book.cbz")
+        try writeArchive(book, number: 1, modifiedAgo: 60)
+        let result = try #require(await CollectionBookAdding.add(
+            [book], to: synced.id, collectionStore: store, coverExtractor: harness.extractor))
+        #expect(result.refusedAsSynced)
+        #expect(synced.items.isEmpty)
     }
 }

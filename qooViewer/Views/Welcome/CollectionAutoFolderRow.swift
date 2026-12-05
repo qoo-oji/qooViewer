@@ -150,7 +150,7 @@ struct CollectionAutoFolderRow: View {
     /// ここではドロップ中の枠を自分で太らせたい、という事情も重なる。
     private var pathField: some View {
         TextField(
-            String(localized: "None (no auto-add)", language: locale), text: $pathText
+            String(localized: "None (not synced)", language: locale), text: $pathText
         )
         .textFieldStyle(.plain)
         .lineLimit(1)

@@ -377,11 +377,14 @@ struct CollectionGridView: View {
         }
         // 帯・全選択のボタンで選び直したら、そのままキーが効くように一覧へ焦点を移す。
         .onChange(of: state.selectedCollectionIDs) { _, selection in
-            if !selection.isEmpty { isGridFocused = true }
+            // 左の一覧を矢印キーで動かしている間は取らない(WelcomeLibraryState.isCollectionSidebarFocused)。
+            if !selection.isEmpty, !state.isCollectionSidebarFocused { isGridFocused = true }
         }
         // 画面に出たらキーの行き先にする(コレクションへ入った・一覧へ戻った直後から矢印キー・Return・⌘↑ が効くように。
         // Finder がウインドウの一覧に焦点を置くのと同じ)。
-        .onAppear { isGridFocused = true }
+        .onAppear { if !state.isCollectionSidebarFocused { isGridFocused = true } }
+        // 左の一覧で Tab を押した(焦点をこちらへ)。
+        .onChange(of: state.collectionContentFocusSerial) { _, _ in isGridFocused = true }
     }
 
     // MARK: - クリックとキー(2026-09-27、ホームの操作の統一。HomeGridInteraction)
@@ -406,6 +409,11 @@ struct CollectionGridView: View {
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
+        // Tab は左ペインの一覧へ焦点を移す(ファイルブラウザのツリー ⇄ 一覧と同じ。2026-12-05)。
+        if press.key == .tab, press.modifiers.isDisjoint(with: [.command, .option, .control]) {
+            state.requestCollectionSidebarFocus()
+            return .handled
+        }
         guard let command = HomeGridInteraction.keyCommand(
             key: press.key, characters: press.characters, modifiers: press.modifiers
         ) else { return .ignored }
@@ -530,7 +538,8 @@ struct CollectionGridView: View {
                         collectionID: collection.id, name: collection.name, libraryID: library.id
                     )
                 }
-                .disabled(!isSingle || !allowsEditing)
+                // フォルダと同期しているコレクションには手で足せない(BookCollection.isSynced)。
+                .disabled(!isSingle || !allowsEditing || collection.isSynced)
                 Divider()
                 if allowsEditing {
                     moveMenu(for: targets)

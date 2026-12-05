@@ -159,7 +159,7 @@ struct CollectionNameSheet: View {
 
             if autoFolder != nil {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Auto-Add Folder")
+                    Text("Sync Folder")
                         .font(.subheadline)
                         .fontWeight(.semibold)
                     CollectionAutoFolderRow(folder: $selectedAutoFolder)

@@ -24,6 +24,8 @@ final class WelcomeLibraryState: ObservableObject {
     static func scrollKey(library: UUID) -> String { "library|\(library.uuidString)" }
     /// コレクションの中身の位置の鍵。
     static func scrollKey(collection: UUID) -> String { "collection|\(collection.uuidString)" }
+    /// コレクションの画面の左ペインの一覧(CollectionSidebar)。グループごと。
+    static func scrollKey(sidebarOfLibrary library: UUID) -> String { "sidebar|\(library.uuidString)" }
 
     private enum Keys {
         static let selectedLibraryID = "qooViewer.welcome.selectedLibraryID"
@@ -133,6 +135,18 @@ final class WelcomeLibraryState: ObservableObject {
     }
 
     // MARK: - 左ペイン(2026-12-05)
+
+    /// コレクションの画面の左ペインの一覧(CollectionSidebar)がキーの行き先か。**publish しない**(一覧が自分で書き、中央の
+    /// 画面が読むだけ)。左の一覧を矢印キーで動かしている間、開いたコレクションの中の画面・戻った一覧が焦点を取らないために
+    /// 見る(どちらも「画面に出たら・選び直したら自分へ焦点を移す」ので、放っておくと 1 回押すたびに焦点が中央へ移る)。
+    var isCollectionSidebarFocused = false
+
+    /// 焦点を左の一覧 ⇄ 中央の画面へ移す頼み(Tab)。値は数えるだけ(変わったことが合図)。
+    @Published private(set) var collectionSidebarFocusSerial = 0
+    @Published private(set) var collectionContentFocusSerial = 0
+
+    func requestCollectionSidebarFocus() { collectionSidebarFocusSerial &+= 1 }
+    func requestCollectionContentFocus() { collectionContentFocusSerial &+= 1 }
 
     /// 左ペインの幅。**ファイルブラウザ・スマートライブラリ・コレクションで共通の 1 つの値**(2026-12-05、利用者の決定)。
     ///

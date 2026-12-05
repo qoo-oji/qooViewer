@@ -113,6 +113,8 @@ struct LibraryPaneControls: View {
     /// **編集モードとは無関係に押せる**(ユーザー指摘 2026-09-09。下の`isEditing`のコメント参照)。
     let addHelp: LocalizedStringKey
     let onAdd: () -> Void
+    /// 「＋」を押せるか。フォルダと同期しているコレクションの中では false(手では足せない。BookCollection.isSynced)。
+    var canAdd = true
     /// 全選択 / 全選択解除。ゴミ箱と同じく**編集モードのときだけ出し**、その左に並べる。
     /// 押すと、いまこの画面に出ているものを全部選ぶ ―― 既に全部選ばれていれば全部外す
     /// (ユーザー要望 2026-09-10)。**外す側も要る** ―― 選択を外す道はタイルを1枚ずつ
@@ -174,7 +176,7 @@ struct LibraryPaneControls: View {
                 }
             }
             SidePanelNavButton(
-                systemName: "plus", isDisabled: !allowsEditing, help: addHelp
+                systemName: "plus", isDisabled: !allowsEditing || !canAdd, help: addHelp
             ) {
                 onAdd()
             }

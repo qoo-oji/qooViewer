@@ -7166,18 +7166,18 @@
         }
       }
     },
-    "Auto-Add Folder" : {
+    "Sync Folder" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Auto-Add Folder"
+            "value" : "Sync Folder"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自動登録フォルダ"
+            "value" : "同期フォルダ"
           }
         }
       }
@@ -21404,18 +21404,18 @@
         }
       }
     },
-    "None (no auto-add)" : {
+    "None (not synced)" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "None (no auto-add)"
+            "value" : "None (not synced)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未設定(自動登録しない)"
+            "value" : "未設定(同期しない)"
           }
         }
       }
@@ -28347,18 +28347,18 @@
         }
       }
     },
-    "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching auto-add folders. Your collection groups and collections are kept and come back when you turn this on again." : {
+    "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching sync folders. Your collection groups and collections are kept and come back when you turn this on again." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching auto-add folders. Your collection groups and collections are kept and come back when you turn this on again."
+            "value" : "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching sync folders. Your collection groups and collections are kept and come back when you turn this on again."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ホームにコレクション(本をまとめたコレクションと、それを束ねるコレクショングループ)を表示します。オフにすると、ホームはほかにオンにしている機能だけになり(すべてオフなら以前のウェルカム画面)、メニュー・右クリックメニュー・サイドパネルからコレクションの項目が消え、コレクションのためだけの裏の処理(登録した本があるかの確認・表紙の作成・自動登録フォルダの監視)が止まります。コレクショングループとコレクションは消えず、オンに戻せば元どおり表示されます。"
+            "value" : "ホームにコレクション(本をまとめたコレクションと、それを束ねるコレクショングループ)を表示します。オフにすると、ホームはほかにオンにしている機能だけになり(すべてオフなら以前のウェルカム画面)、メニュー・右クリックメニュー・サイドパネルからコレクションの項目が消え、コレクションのためだけの裏の処理(登録した本があるかの確認・表紙の作成・同期フォルダの監視)が止まります。コレクショングループとコレクションは消えず、オンに戻せば元どおり表示されます。"
           }
         }
       }
@@ -36912,6 +36912,182 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "すべてのコレクション"
+          }
+        }
+      }
+    },
+    "“%@” is synced with a folder, so books can’t be added to it by hand. Put them in the sync folder instead." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” is synced with a folder, so books can’t be added to it by hand. Put them in the sync folder instead."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」はフォルダと同期しているので、手では追加できません。本を同期フォルダへ入れてください。"
+          }
+        }
+      }
+    },
+    "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of the sync folder instead." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of the sync folder instead."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」はフォルダと同期しているので、手では外せません。本を同期フォルダの外へ移してください。"
+          }
+        }
+      }
+    },
+    "Books are added by putting them in the sync folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Books are added by putting them in the sync folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期フォルダへ本を入れると追加されます。"
+          }
+        }
+      }
+    },
+    "Books are removed by moving them out of the sync folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Books are removed by moving them out of the sync folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期フォルダの外へ本を移すと外れます。"
+          }
+        }
+      }
+    },
+    "Books put in the sync folder appear here" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Books put in the sync folder appear here"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期フォルダへ入れた本がここに並びます"
+          }
+        }
+      }
+    },
+    "%lld book(s) that aren’t in this folder will be removed from the collection." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld book(s) that aren’t in this folder will be removed from the collection."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダに無い %lld 冊は、コレクションから外れます。"
+          }
+        }
+      }
+    },
+    "The collection “%@” holds %lld book(s) from outside its sync folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The collection “%@” holds %lld book(s) from outside its sync folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクション“%@”に、同期フォルダの外の本が %lld 冊入っています。"
+          }
+        }
+      }
+    },
+    "%lld collections hold %lld book(s) from outside their sync folders." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld collections hold %lld book(s) from outside their sync folders."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個のコレクションに、同期フォルダの外の本が合わせて %lld 冊入っています。"
+          }
+        }
+      }
+    },
+    "A collection with a sync folder now holds only the books in that folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A collection with a sync folder now holds only the books in that folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期フォルダのあるコレクションには、そのフォルダの中の本だけが入るようになりました。"
+          }
+        }
+      }
+    },
+    "Turn Off Sync" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn Off Sync"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期を解除"
+          }
+        }
+      }
+    },
+    "Remove Books" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Books"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本を外す"
           }
         }
       }

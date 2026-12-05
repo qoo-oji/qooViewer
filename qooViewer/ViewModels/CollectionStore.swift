@@ -861,19 +861,22 @@ final class CollectionStore: ObservableObject {
     /// **1冊も入らないコレクションは作らない。** 空のコレクションはタイルとして何も描けず、
     /// 「作ったのに何も起きない」ように見えるため(検討メモ §5)。名前が空・同じライブラリ内で
     /// 重複、または本が1冊も登録できなかった場合はnilを返し、行を残さない。
+    ///
+    /// - Parameter allowsEmpty: 本が無くても作る。**同期フォルダを持たせるコレクションだけ**(2026-12-05): 中身はフォルダが決める
+    ///   ので、フォルダが今は空でも、フォルダがある限りコレクションは在る(CollectionAutoFolderScanner の型コメント)。
     @discardableResult
     func createCollection(
-        name: String, in library: BookLibrary, items: [PendingItem]
+        name: String, in library: BookLibrary, items: [PendingItem], allowsEmpty: Bool = false
     ) -> BookCollection? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !hasCollectionNamed(trimmed, in: library), !items.isEmpty else {
+        guard !trimmed.isEmpty, !hasCollectionNamed(trimmed, in: library), allowsEmpty || !items.isEmpty else {
             return nil
         }
         let collection = BookCollection(name: trimmed, library: library)
         modelContext.insert(collection)
         invalidateLookupCaches()
         let added = insertItems(items, into: collection)
-        guard !added.isEmpty else {
+        guard allowsEmpty || !added.isEmpty else {
             // 1冊も入らなかった(ブックマークが作れない等)。作りかけの行を残さない。
             modelContext.delete(collection)
             invalidateLookupCaches()
@@ -1332,6 +1335,40 @@ final class CollectionStore: ObservableObject {
         saveAndNotify()
         reload()
         return true
+    }
+
+    /// 同期しているコレクションへ手で本を足そうとしたときの知らせ(`BookCollection.isSynced`)。
+    nonisolated static func syncedAddRefusal(collectionName: String, locale: Locale) -> String {
+        String(
+            format: String(
+                localized: "“%@” is synced with a folder, so books can’t be added to it by hand. Put them in the sync folder instead.",
+                language: locale),
+            collectionName)
+    }
+
+    /// 同期しているコレクションから手で本を外そうとしたときの知らせ。
+    nonisolated static func syncedRemoveRefusal(collectionName: String, locale: Locale) -> String {
+        String(
+            format: String(
+                localized: "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of the sync folder instead.",
+                language: locale),
+            collectionName)
+    }
+
+    /// 同期フォルダのあるコレクションのうち、そのフォルダの直下に無い本(パスで見る)を持っているものと、その本
+    /// (2026-12-05。CollectionAutoFolderScanner の型コメント「同期フォルダの外の本」)。足すだけだった頃に手で足した本。
+    func syncedCollectionsHoldingOutsideBooks() -> [(collection: BookCollection, items: [CollectionItem])] {
+        allCollections().compactMap { collection in
+            guard let folder = collection.autoFolderPath, !folder.isEmpty else { return nil }
+            let outside = collection.items.filter { !Self.isDirectChild($0.bookID, of: folder) }
+            return outside.isEmpty ? nil : (collection, outside)
+        }
+    }
+
+    /// `bookID`(本のパス)が `folderPath` の直下か(文字列だけで見る。ファイルには触らない)。
+    nonisolated static func isDirectChild(_ bookID: String, of folderPath: String) -> Bool {
+        let parent = (MountTable.normalized(bookID) as NSString).deletingLastPathComponent
+        return parent == MountTable.normalized(folderPath)
     }
 
     /// 自動登録フォルダが設定されているコレクション(走査役が使う)。
