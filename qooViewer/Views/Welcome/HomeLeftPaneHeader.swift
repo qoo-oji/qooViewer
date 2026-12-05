@@ -43,8 +43,9 @@ struct HomeLeftPaneHeader: View {
                 openButton
             }
 
-            Divider()
-                .frame(height: Self.buttonHeight)
+            // 標準の Divider はすりガラスの上で薄く、区切りが読めない(WelcomeSeparator参照。2026-12-05 のレビュー ――
+            // サイドパネルから写したときは Divider のままだった)。
+            WelcomeSeparator(axis: .vertical, length: 20)
 
             if state.isFileBrowserFeatureEnabled {
                 PanelModeIconButton(
