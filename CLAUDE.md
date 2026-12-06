@@ -805,6 +805,12 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   既存の 1 件(ルートのフォルダ名、`8adb1d9` 以降の履歴)はユーザー判断で履歴に残してある。
   詳細は `docs/02-project-and-build.md`「CI」と `docs/plans/file-browser-study.md` §1。
 
+- **No feature manages file or folder paths on its own** (2026-12-06, user decision). Recording a path / symlink-resolved path /
+  bookmark / inode / device number / volume UUID, deciding whether an item is there or what happened to it, following moves, renames,
+  deletions and the Trash, and normalizing or comparing paths must all go through one common procedure — one identity record per file or
+  folder that every feature references, never a copy per feature or per row. The current per-feature implementations and why they keep
+  producing review findings are inventoried in `docs/plans/file-identity-inventory-2026-12-06.md`; the common design is being drawn up
+  from it. Until it exists, do not add new per-feature path handling; propose extending the common procedure instead.
 - **Do not update README.md/MANUAL.md/CHANGELOG.md, and do not run `git commit`, unless explicitly
   instructed for that specific change.** Likewise, do not create release tags (e.g. `vX.YY`) unless
   explicitly instructed. **A request to "update the documentation" (ドキュメントを更新) is such an
