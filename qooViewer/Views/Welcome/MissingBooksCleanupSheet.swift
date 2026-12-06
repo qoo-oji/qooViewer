@@ -192,7 +192,29 @@ struct MissingBooksCleanupSheet: View {
     /// パスは出す ―― 「どの本か」はタイトルだけでは決められない(同名の本が別の場所にある、
     /// というのがまさにこの機能が扱う状況)。同期フォルダが見つからないコレクションは、その後に「削除の候補」として並べる。
     private var list: some View {
-        ScrollView {
+        // 数行なら枠を行の高さに合わせる(以前は 1 冊でも高さ 220 の枠で、下が大きく空いた ―― 2026-12-07 の実機確認。
+        // 「ほかの N 冊」のシートと同じ決まり ―― LocateOtherBooksSheet.rowsShownWithoutScrolling)。それより多いときだけ、高さを
+        // 決めて中でスクロールさせる(`collectionBookListBox`)。
+        Group {
+            if shownRowCount <= LocateOtherBooksSheet.rowsShownWithoutScrolling {
+                listContent
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            } else {
+                ScrollView { listContent }
+                    .collectionBookListBox(height: 220)
+            }
+        }
+    }
+
+    /// 一覧に並ぶ行の数(本・見つからない同期フォルダのコレクション・見つからないフォルダの設定)。
+    private var shownRowCount: Int {
+        shownBooks.count + sweep.goneFolderCollections.count
+            + sweep.missingFolders.filter { !locatedFolders.contains($0.path) }.count
+    }
+
+    private var listContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(shownBooks) { book in
                     HStack(alignment: .center, spacing: 8) {
@@ -243,7 +265,6 @@ struct MissingBooksCleanupSheet: View {
             .padding(8)
             folderSection
         }
-        .collectionBookListBox(height: 220)
     }
 
     private func binding(_ id: UUID, in set: Binding<Set<UUID>>) -> Binding<Bool> {
@@ -372,7 +393,8 @@ struct LocateOtherBooksSheet: View {
         .frame(width: 520)
     }
 
-    /// 枠を行に合わせる冊数(3 冊で高さ 160 の枠に収まる ―― 行は題 1 行 + パス 1 行)。
+    /// 枠を行に合わせる行の数(3 冊で高さ 160 の枠に収まる ―― 行は題 1 行 + パス 1 行)。見つからない本の一覧
+    /// (`MissingBooksCleanupSheet.list`。行は 3 段で、3 行なら高さ 220 の枠に収まる)も同じ数で切り替える。
     static let rowsShownWithoutScrolling = 3
 
     private var rowList: some View {
