@@ -286,6 +286,73 @@ struct DataUndoTests {
         #expect(store.items(in: collection, sort: .nameAscending).count == 2)
     }
 
+    @Test("取り消しは戻せる本だけを戻し、戻せなかった本は理由つきで一覧に出す(コレクションが無い・同期している。2026-12-06)")
+    func undoingARemovalRestoresWhatItCanAndReportsTheRest() throws {
+        let library = try InMemoryLibrary(label: "undo-removal-partial")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("undo-removal-partial")
+        let store = library.collections
+        let home = try #require(store.libraries.first)
+        let books = try ["a", "b", "c"].map { try makeBookFolder(temporary, named: "book-\($0)") }
+        let kept = try #require(store.createCollection(name: "Kept", in: home, items: pendingItems([books[0]])))
+        let gone = try #require(store.createCollection(name: "Gone", in: home, items: pendingItems([books[1]])))
+        let synced = try #require(store.createCollection(name: "Synced", in: home, items: pendingItems([books[2]])))
+        let removed = [kept, gone, synced].flatMap { store.items(in: $0, sort: .nameAscending) }
+        let stack = DataUndoStack()
+
+        DataUndoStack.removeItems(removed, in: store, recordingOn: stack)
+        // 外した後で、入れ先のコレクションを消し、別のコレクションを同期にする。
+        store.delete([gone])
+        synced.autoFolderPath = temporary.url.path
+        synced.autoFolderSyncs = true
+
+        stack.undo()
+        #expect(store.items(in: kept, sort: .nameAscending).count == 1)
+        #expect(store.items(in: synced, sort: .nameAscending).isEmpty)
+        let report = try #require(stack.shortfallReport)
+        #expect(!report.isRedo)
+        #expect(report.shortfalls.map(\.reason).sorted { "\($0)" < "\($1)" } == [.collectionGone, .collectionSynced])
+        #expect(Set(report.shortfalls.map(\.place)) == ["Gone", "Synced"])
+        #expect(Set(report.shortfalls.map(\.path)) == [books[1].path, books[2].path])
+        // 1 冊でも戻ったので、やり直し先へ移る。
+        #expect(stack.redoTitle != nil)
+    }
+
+    @Test("まとめた取り消しは一つずつ戻し、コレクショングループが無くて戻せないコレクションの本は本ごとには並べない(2026-12-06)")
+    func aCompositeUndoRestoresEachStepOnItsOwn() throws {
+        let library = try InMemoryLibrary(label: "undo-composite-partial")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("undo-composite-partial")
+        let store = library.collections
+        let home = try #require(store.libraries.first)
+        let other = try #require(store.createLibrary(name: "Other"))
+        let books = try ["a", "b", "c"].map { try makeBookFolder(temporary, named: "book-\($0)") }
+        let kept = try #require(store.createCollection(name: "Kept", in: home, items: pendingItems([books[0], books[1]])))
+        let doomed = try #require(store.createCollection(name: "Doomed", in: other, items: pendingItems([books[2]])))
+        let doomedID = doomed.id
+        let removedItems = [
+            try #require(store.items(in: kept, sort: .nameAscending).first),
+            try #require(store.items(in: doomed, sort: .nameAscending).first),
+        ]
+        let stack = DataUndoStack()
+        // 見つからない本の一覧と同じ形: 本を外し、空になったコレクションを削除して 1 回の取り消しに積む。
+        var steps: [any DataUndoStep] = []
+        steps.append(CollectionItemRemovalUndo(store: store, record: try #require(store.removeRecording(removedItems))))
+        steps.append(CollectionDeletionUndo(store: store, record: try #require(store.deleteRecording([doomed]))))
+        stack.push(CompositeDataUndo(steps: steps))
+        // その後で、削除したコレクションのグループも消す(取り消しの積み場所の外で)。
+        store.delete(other)
+
+        stack.undo()
+        // 本は戻り(以前は全部戻せないと何も戻さなかった)、コレクションは理由つきで一覧に出る。
+        #expect(store.items(in: kept, sort: .nameAscending).count == 2)
+        #expect(store.collection(withID: doomedID) == nil)
+        let report = try #require(stack.shortfallReport)
+        #expect(report.shortfalls.map(\.reason) == [.groupGone])
+        #expect(report.shortfalls.first?.title == "Doomed")
+        #expect(report.shortfalls.first?.place == "Other")
+    }
+
     // MARK: - ブックマーク
 
     /// 2026-10-04 の監査 BE-10 = SP-14(実測: 改名のアラートを出したまま別の窓で消すと、保存は落ちずに黙って失われた)。
@@ -469,10 +536,10 @@ private final class NoOpStep: DataUndoStep {
         self.undoSucceeds = undoSucceeds
     }
 
-    func undo() -> Bool {
+    func undo() -> DataUndoOutcome {
         undoCount += 1
-        return undoSucceeds
+        return undoSucceeds ? .done : .failed
     }
-    func redo() -> Bool { true }
+    func redo() -> DataUndoOutcome { .done }
     func discard() { discardCount += 1 }
 }

@@ -33,6 +33,17 @@ final class DataUndoStack {
     private(set) var undoTop: Top?
     private(set) var redoTop: Top?
 
+    /// 取り消し・やり直しで戻せなかったもの(理由つき)。入ったら、この積み場所のウインドウがシートで一覧を出す
+    /// (`dataUndoShortfallSheet`。2026-12-06、利用者の決定「戻せるものは戻し、戻せなかったものは理由と一緒に一覧で出す」)。
+    var shortfallReport: ShortfallReport?
+
+    struct ShortfallReport: Identifiable {
+        let id = UUID()
+        let shortfalls: [DataUndoShortfall]
+        /// やり直し(⇧⌘Z)で出たか(理由の言い方が変わる ―― 「戻せません」/「外せません」)。
+        let isRedo: Bool
+    }
+
     /// 編集メニューに出す名前(「コレクションの削除」など。メニューは「%@を取り消す」で包む)。
     var undoTitle: String? { undoTop?.title }
     var redoTitle: String? { redoTop?.title }
@@ -64,29 +75,41 @@ final class DataUndoStack {
         publish()
     }
 
-    /// ⌘Z。戻せなかった(相手が別の操作で消えていた等)ときは、その操作を捨てる。
+    /// ⌘Z。戻せるものは戻し、戻せなかったものは理由と一緒に知らせる(`shortfallReport`)。1 つも戻せなかった(相手が別の操作で
+    /// 消えていた等)ときは、その操作を捨てる。
     func undo() {
         guard let entry = undoSteps.popLast() else { return }
-        if entry.step.undo() {
+        let outcome = entry.step.undo()
+        if outcome.applied {
             // 戻したことが「いちばん新しい操作」(⇧⌘Z でファイル操作のやり直しと比べるとき)。積んだ画面はそのまま。
             redoSteps.append(Entry(step: entry.step, isFromFileBrowserScreen: entry.isFromFileBrowserScreen, recency: UndoRecency.next()))
         } else {
             entry.step.discard()
-            UserFeedback.beep()
         }
+        report(outcome, isRedo: false)
         publish()
     }
 
-    /// ⇧⌘Z。
+    /// ⇧⌘Z。扱いは `undo()` と同じ。
     func redo() {
         guard let entry = redoSteps.popLast() else { return }
-        if entry.step.redo() {
+        let outcome = entry.step.redo()
+        if outcome.applied {
             undoSteps.append(Entry(step: entry.step, isFromFileBrowserScreen: entry.isFromFileBrowserScreen, recency: UndoRecency.next()))
         } else {
             entry.step.discard()
+        }
+        report(outcome, isRedo: true)
+        publish()
+    }
+
+    /// 戻せなかったものがあれば一覧で知らせる。1 つも戻せず、理由も無いときは鳴らすだけ(以前からの扱い)。
+    private func report(_ outcome: DataUndoOutcome, isRedo: Bool) {
+        if !outcome.shortfalls.isEmpty {
+            shortfallReport = ShortfallReport(shortfalls: outcome.shortfalls, isRedo: isRedo)
+        } else if !outcome.applied {
             UserFeedback.beep()
         }
-        publish()
     }
 
     /// 積んだものをすべて捨てる(道具のウインドウを閉じたとき。`OwnsDataUndoStack`)。捨てる操作の後片付け(`discard`)も済ませる
@@ -154,13 +177,48 @@ protocol DataUndoStep: AnyObject {
     /// 編集メニューに出す名前。**メニューバーの言語**(`AppLanguage.menuBarLocale` = 起動時の言語)で引く ―― メニューの「%@を取り消す」の
     /// 枠は起動時の言語なので、表示言語で引くと実行中に切り替えたときに枠と中身の言語が混ざる(2026-10-04 の監査 M-7)。
     var title: String { get }
-    /// 書き戻す。戻せなかったら false(その操作は捨てられる)。
-    func undo() -> Bool
-    /// もう一度消す。
-    func redo() -> Bool
+    /// 書き戻す。戻せるものは戻し、戻せなかったものは理由と一緒に返す。1 つも戻せなかったら `applied` が false(その操作は捨てられる)。
+    func undo() -> DataUndoOutcome
+    /// もう一度消す(扱いは `undo()` と同じ)。
+    func redo() -> DataUndoOutcome
     /// 積み場所から捨てられる(深さを超えた・やり直し先が捨てられた)。削除したままなら、後回しにしていた後片付け
     /// (コレクションの表紙のファイルを消す)をここで済ませる。
     func discard()
+}
+
+/// 取り消し・やり直し 1 回の結果。
+struct DataUndoOutcome {
+    /// 1 つでも戻した(やり直した)か。
+    var applied: Bool
+    /// 戻せなかったもの(理由つき)。
+    var shortfalls: [DataUndoShortfall] = []
+
+    static let done = DataUndoOutcome(applied: true)
+    static let failed = DataUndoOutcome(applied: false)
+}
+
+/// 取り消し・やり直しで戻せなかったもの 1 件(シートの一覧の 1 行)。理由は、戻す側(`CollectionStore.restore` / `reapply`)が飛ばした
+/// 分岐そのもの。同じ本が既にある・別のウインドウで戻した、のように**目的の状態になっているもの**は入れない。
+struct DataUndoShortfall: Identifiable, Equatable {
+    let id: UUID
+    /// 本のタイトル・コレクションの名前。
+    let title: String
+    /// 本のパス(コレクションなら空)。
+    let path: String
+    /// 入れ先のコレクションの名前(本)・コレクショングループの名前(コレクション)。
+    let place: String
+    /// 入れ先のコレクションの id(本)・そのコレクション自身の id(コレクション)。
+    let collectionID: UUID?
+    let reason: Reason
+
+    enum Reason: Equatable {
+        /// 入れ先のコレクションが無くなっていた(本)。
+        case collectionGone
+        /// 入れ先のコレクションがフォルダと同期している(手で足す・外すことはできない)。
+        case collectionSynced
+        /// 入れ先のコレクショングループが無くなっていた(コレクション)。
+        case groupGone
+    }
 }
 
 /// 本のウインドウに属さない道具のウインドウ(ブックマーク・レイアウトの編集、履歴の削除)の取り消しを、編集メニューへ
@@ -201,6 +259,7 @@ private struct OwnsDataUndoStack: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.dataUndoStack, stack)
+            .dataUndoShortfallSheet(stack)
             .onChange(of: controlActiveState, initial: true) { _, state in
                 DataUndoRouter.shared.windowKeyStateChanged(state, stack: stack)
             }

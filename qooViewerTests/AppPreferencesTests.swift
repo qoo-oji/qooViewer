@@ -324,7 +324,7 @@ struct AppPreferencesTests {
         ],
         .fileBrowser: [
             "fileBrowserStartupLocation", "fileBrowserStartupFavoriteID", "fileBrowserFoldersFirst",
-            "fileBrowserExternalDropAction", "fileBrowserExpandsTreeToCurrentFolder", "fileBrowserTreeFollowsListSort", "fileBrowserShowsRecents",
+            "fileBrowserExternalDropAction", "fileBrowserExpandsTreeToCurrentFolder", "fileBrowserTreeFollowsListSort",
             "fileBrowserShowsNetwork",
             "fileBrowserCompressionFormat",
             "fileBrowserVideoThumbnailsEnabled", "fileBrowserRevealDestination", "fileBrowserReadOnly",

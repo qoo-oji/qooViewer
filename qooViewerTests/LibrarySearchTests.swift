@@ -183,7 +183,6 @@ struct LibrarySearchTests {
         let suite = PreferencesSuite(label: "search-selection")
         defer { withExtendedLifetime(suite) {} }
         let state = WelcomeLibraryState(defaults: suite.defaults)
-        state.isEditing = true
         state.toggleCollectionSelection(UUID())
         state.searchText = "a"
         #expect(state.selectedCollectionIDs.isEmpty)

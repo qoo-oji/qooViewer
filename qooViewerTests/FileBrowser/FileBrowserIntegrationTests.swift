@@ -486,17 +486,15 @@ struct FileBrowserIntegrationTests {
         #expect(fixture.state.selection == [FileBrowserState.id(for: book)])
     }
 
-    @Test("本を開いていないウインドウでは、ウェルカム画面がファイルブラウザに切り替わり、編集モードは畳まれる")
+    @Test("本を開いていないウインドウでは、ウェルカム画面がファイルブラウザに切り替わる")
     func revealInThisWindowSwitchesTheWelcomeMode() async throws {
         let fixture = try Fixture("fb-reveal-this-window")
         defer { fixture.close() }
         let book = try fixture.archive("shelf/book.cbz")
-        fixture.welcome.isEditing = true
         #expect(fixture.welcome.mode == .shelf)
 
         fixture.appState.showInFileBrowser(book, isDirectory: false, openWindow: nil)
         #expect(fixture.welcome.mode == .browser)
-        #expect(!fixture.welcome.isEditing)
         fixture.state.activate()
         await fixture.state.settle()
         #expect(fixture.state.selection == [FileBrowserState.id(for: book)])
@@ -509,11 +507,9 @@ struct FileBrowserIntegrationTests {
         let book = try fixture.archive("shelf/book.cbz")
         fixture.preferences.fileBrowserFeatureEnabled = false
         fixture.welcome.isFileBrowserFeatureEnabled = false
-        fixture.welcome.isEditing = true
 
         fixture.appState.showInFileBrowser(book, isDirectory: false, openWindow: nil)
         #expect(fixture.welcome.mode == .shelf)
-        #expect(fixture.welcome.isEditing)
     }
 
     // MARK: - 右クリックの判定

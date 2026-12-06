@@ -5,6 +5,13 @@ import Foundation
 /// 自動登録フォルダ(`BookCollection.autoFolderPath`)を見に行って、まだ入っていない本を
 /// コレクションへ足す(ユーザー要望 2026-09-09)。
 ///
+/// ■ フォルダとの同期(2026-12-05。`BookCollection.autoFolderSyncs`)
+/// **ここがするのは足すことだけ**(同期していても、していなくても同じ)。同期しているコレクションから外すのは、利用者が確認の一覧で
+/// 選んだときだけ(`CollectionStore.syncReviewSweep`。一覧はコレクションの本の実体の確認 ―― `BookLocation` ―― の結果から作る)。
+/// 「見えないだけか、無くなったのか」の切り分けをここに重ねて持たない
+/// (一度ここに作り、同じ本を 2 つの仕組みが別々に判定する形になった ―― docs/14「同期」)。ここが受け持つのは、フォルダの中身が
+/// 変わったとき(FSEvents。`folderDidChange`)に実体の確認も頼むことだけ。
+///
 /// ■ 監視する(2026-09-09に方針変更)
 /// 最初は FSEvents を入れず、契機を人の操作(アプリのアクティブ化・画面の表示)だけにしていた。
 /// 「見にきたときに走査すれば見え方は同じ」という判断だったが、**ユーザーの要望は「コピーした
@@ -32,7 +39,7 @@ import Foundation
 /// ■ 棚の判定は増やさない
 /// 「そのフォルダに並んでいる本」は ShelfFolderResolver.role(of:order:) の `.shelf(books:)`
 /// そのもの ―― **直下だけ**で、ファイルの本と画像を直接持つフォルダが並び順どおりに入る。
-/// 編集モード中にそのフォルダをドロップしたときに入る本と、1冊のずれもなく一致する
+/// そのフォルダを左ペインの一覧へドロップしてコレクションを作ったときに入る本と、1冊のずれもなく一致する
 /// (CollectionDropClassifier も同じ判定を通っている)。
 ///
 /// ■ アクセス権は FolderAccessStore に一本化する
@@ -68,6 +75,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
     }
     private var activationObserver: NSObjectProtocol?
     private var volumeObservers: [NSObjectProtocol] = []
+
     /// 監視役。**`init`の中では作れない** ―― あそこの`self`はまだ確定しておらず、並行に走る
     /// クロージャへ渡せない(Swift 6 ではエラー)。最初に`scheduleScan()`が呼ばれたときに作る。
     private var watcher: FolderChangeWatcher?
@@ -158,9 +166,12 @@ final class CollectionAutoFolderScanner: ObservableObject {
         // 解放したあとに届く契機(取り下げる前に飛んでいた監視の知らせ・見直しの予約)では
         // 何もしない。ストアの側が先に片付いていることがある(テストで実測: 解放済みの
         // ModelContext の行に触って落ちた)。
-        guard !didRelease else { return }
-        // ライブラリ機能がOFFの間は何もしない(アクティブ化・ボリュームの着脱・監視の知らせ、どの契機でも)。
-        guard isLibraryFeatureEnabled else { return }
+        guard !didRelease, isLibraryFeatureEnabled else {
+            // ライブラリ機能がOFFの間は何もしない(アクティブ化・ボリュームの着脱・監視の知らせ、どの契機でも)。実体の確認の頼みも
+            // 捨てる(後の関係ない走査に持ち越さない)。
+            wantsExistenceRefresh = false
+            return
+        }
         // 権限が無いフォルダはここで落とす(走査も監視も始めない)。
         let targets = collectionStore.autoFolderTargets()
             .filter { folderAccess.isPathCovered($0.folder) }
@@ -178,6 +189,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
             return
         }
         guard !targets.isEmpty else {
+            wantsExistenceRefresh = false
             observations = [:]
             pendingCollectionIDByURL = [:]
             // 期限を過ぎた列挙も、待ち直す相手がもう無い(下の「今回の対象でなくなった組」と同じ。レビューで指摘)。
@@ -264,6 +276,18 @@ final class CollectionAutoFolderScanner: ObservableObject {
         }
     }
 
+    /// 自動登録フォルダの中身が変わった(FSEvents)。走査し、終わったら実体の確認も頼む(同期しているコレクションから本を
+    /// 外す・コレクションを削除する仕事は、その結果を使う ―― 型コメント「フォルダとの同期」)。
+    ///
+    /// **実体の確認を頼むのは、この契機だけ**: 確認は全コレクションの全冊のブックマークを解くので、走査のたび(ホームが出た・
+    /// コレクションを開いた・書き込み中のファイルの 0.5 秒おきの見直し)に頼むと、1 冊のコピーの間じゅう全冊を確かめ続ける。
+    /// アプリのアクティブ化・ボリュームの着脱・アプリ自身のファイル操作では、ストアが自分で確認を走らせる。
+    func folderDidChange() {
+        wantsExistenceRefresh = true
+        scheduleScan()
+    }
+    private var wantsExistenceRefresh = false
+
     /// 監視役を用意する(watcherのコメント参照。`init`ではなくここで作る)。
     private func ensureWatcher() {
         guard watcher == nil, !didRelease else { return }
@@ -272,7 +296,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
             // (Swift 6: reference to captured var in concurrently-executing code)。
             // letへ束ね直してから渡す。
             guard let scanner = self else { return }
-            Task { @MainActor in scanner.scheduleScan() }
+            Task { @MainActor in scanner.folderDidChange() }
         }
     }
 
@@ -286,6 +310,10 @@ final class CollectionAutoFolderScanner: ObservableObject {
     /// `isScanning`は**この関数を抜けるまで**立てたままにする。途中の`await`の間に届いた
     /// scheduleScan()は`needsAnotherScan`に積まれ、抜けた直後にもう一度だけ走る。
     private func finishScan(_ found: [CollectionAutoFolderScan.FolderResult]) async {
+        // 実体の確認の頼み(folderDidChange)は、書き込み中のファイルの見直しへ続くときだけ持ち越す。途中で抜けたときに残すと、
+        // 後の関係ない走査(ホームが出た・コレクションを開いた)が全冊の確認を走らせる。
+        var carriesRefreshRequest = false
+        defer { if !carriesRefreshRequest { wantsExistenceRefresh = false } }
         defer {
             isScanning = false
             if needsAnotherScan {
@@ -353,7 +381,15 @@ final class CollectionAutoFolderScanner: ObservableObject {
             }
         }
 
-        if !stillWriting.isEmpty { scheduleRecheck() }
+        if !stillWriting.isEmpty {
+            carriesRefreshRequest = true
+            scheduleRecheck()
+        } else if wantsExistenceRefresh {
+            // フォルダの中身が変わったのを受けた走査で、書き込み中のファイルがもう無い(= フォルダが落ち着いた)なら、実体の
+            // 確認も頼む(folderDidChange)。コピーの最中は頼まない ―― 確認は全冊のブックマークを解く。
+            wantsExistenceRefresh = false
+            if collectionStore.hasSyncedCollections { collectionStore.scheduleExistenceRefresh() }
+        }
     }
 
     /// まだ書き込みが止まっていないファイルを、少し待ってからもう一度見る。
@@ -395,6 +431,11 @@ final class CollectionAutoFolderScanner: ObservableObject {
         guard !pending.isEmpty else {
             observations = [:]
             pendingCollectionIDByURL = [:]
+            // 見直す相手がもう無い = 書き込みは終わった扱い。持ち越していた実体の確認の頼みは、ここで果たす(finishScan と同じ)。
+            if wantsExistenceRefresh {
+                wantsExistenceRefresh = false
+                if collectionStore.hasSyncedCollections { collectionStore.scheduleExistenceRefresh() }
+            }
             return
         }
         isScanning = true

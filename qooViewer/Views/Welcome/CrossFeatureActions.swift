@@ -72,7 +72,8 @@ struct CollectionAddingContext {
             ) else { return }
             report(FileBrowserActions.addedToCollectionMessage(
                 addedTitles: result.addedTitles, requestedCount: result.requestedCount,
-                collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount
+                collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount,
+                refusedAsSynced: result.refusedAsSynced
             ))
         }
     }
@@ -89,7 +90,8 @@ extension CollectionMenuLibrary {
         directory.libraries.map { library in
             CollectionMenuLibrary(
                 id: library.id, name: library.displayName(language: locale),
-                collections: library.collections.map { ($0.id, $0.name) }
+                collections: library.collections.map { ($0.id, $0.name) },
+                syncedCollectionIDs: Set(library.collections.filter(\.isSynced).map(\.id))
             )
         }
     }

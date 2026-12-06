@@ -267,8 +267,7 @@ struct ContentView: View {
             mode: welcomeLibrary.mode,
             folderName: WindowTitle.locationName(
                 fileBrowser.location,
-                computerTitle: String(localized: "Computer", language: preferences.effectiveLocale),
-                recentsTitle: String(localized: "Recents", language: preferences.effectiveLocale)
+                computerTitle: String(localized: "Computer", language: preferences.effectiveLocale)
             ),
             // 既定のライブラリは DB の文字列でなく表示言語の名前(チップ・ホームメニューと同じ `displayName(language:)`。
             // 2026-10-04 の監査 M-5 = H-10 ―― `name` を直に読んでいて、既定名を作ったときの言語のまま題に出ていた)。
@@ -576,7 +575,6 @@ struct ContentView: View {
             allowsEditing: !isPrivateWindow,
             libraryID: WelcomeDropHandling.resolvedLibrary(state: welcomeLibrary, collectionStore: collectionStore)?.id,
             openedCollectionID: opened?.id,
-            isEditing: welcomeLibrary.isEditing,
             // 選択は**表示中 ∩ 選択**を表示順で渡す(2026-10-04、監査 H-1。以前は生の選択を渡し、検索で隠れた棚・別のウインドウが
             // 別のライブラリへ移した棚まで「コレクションを削除…」「別のライブラリへ移動」の相手になった)。並びは表示順で固定
             // (Setを配列にしただけだと、同じ選択でも並びが揺れて値が変わったことになる)。
@@ -617,6 +615,8 @@ struct ContentView: View {
         windowBody.environmentObject(effectiveAppearance)
             // 削除の取り消しの積み場所(DataUndoStack)。ホーム・ビューア・サイドパネルがここから受け取る。
             .environment(\.dataUndoStack, appState.dataUndo)
+            // 取り消しで戻せなかったものの一覧(DataUndoShortfallSheet)。
+            .dataUndoShortfallSheet(appState.dataUndo)
             // ウインドウを前に出すクリックを受ける覆い(WindowActivationClickFilter の型コメント)。ほかのビューに覆われないよう、
             // いちばん外側に重ねる。ふだんは当たり判定に出てこない。
             .overlay { WindowActivationClickShield() }
@@ -974,8 +974,11 @@ struct ContentView: View {
                 // FileBrowserState などを掴む)。2026-10-25 のリークの点検。
                 MissingBooksCleanupSheet(
                     sweep: sweep,
-                    onRemove: { [collectionStore, pending = $pendingMissingBookSweep] in
-                        collectionStore.applyMissingBookSweep(sweep)
+                    onRemove: { [collectionStore, weak undo = appState.dataUndo, pending = $pendingMissingBookSweep] books, collections in
+                        // チェックしたものだけ。⌘Z で戻る(DataUndoStack.applyMissingBookSweep)。
+                        DataUndoStack.applyMissingBookSweep(
+                            sweep, books: books, collections: collections,
+                            in: collectionStore, recordingOn: undo)
                         pending.wrappedValue = nil
                     },
                     onCancel: { [pending = $pendingMissingBookSweep] in pending.wrappedValue = nil }
@@ -1170,7 +1173,6 @@ struct ContentView: View {
         // よく使う項目(起動時のフォルダ)はそれより前に要る。シークレットかどうかは作るときに渡してある(init)。
         fileBrowser.favoriteLocations = favoriteLocations
         fileBrowser.folderAccess = folderAccess
-        fileBrowser.recentFiles = recentFiles
         fileBrowser.isPrivate = isPrivateWindow
         fileBrowser.preferences = preferences
         appState.fileBrowser = fileBrowser

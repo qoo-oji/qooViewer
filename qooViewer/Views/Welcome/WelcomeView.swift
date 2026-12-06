@@ -8,13 +8,14 @@ import SwiftUI
 /// 束ねた棚)をカバー付きのタイルで並べ、タイルをクリックすると中の本が並ぶ。従来どおり
 /// ドラッグ&ドロップやボタンから直接開くこともでき、履歴は「履歴から開く」(左ペインの最上部)へ畳んだ。
 ///
-/// ■ 編集モード
-/// 右上の鉛筆ボタンの**編集モード**は、コレクションに入れる・外す操作を前に出すモード(2026-09-27 から。
-/// WelcomeLibraryState.isEditing)。ドロップの意味(開く / 登録する)を切り替え、削除(ゴミ箱・右クリックの削除)を出す。
-/// クリックの意味は変えない(いつでも選ぶ)。本を開いた時点で編集モードは解除される(ContentView)。
+/// ■ 編集モードは無い(2026-12-05、利用者の判断)
+/// それまでは右上の鉛筆ボタンの編集モードが、ドロップの意味(開く / 登録する)を切り替え、削除(ゴミ箱・右クリックの削除)を
+/// 出していた。左ペインができて、登録するドロップの落とし先(コレクションの行・一覧)が中央(開く)と別に在るようになり、
+/// 削除は確認と ⌘Z があるので、モードを無くした: 中央へのドロップはいつでも開き、左ペインへのドロップは登録し、削除は
+/// 右クリック・Delete キー・メニューバーの「ホーム」からいつでもできる。
 ///
 /// ■ シークレットウインドウ
-/// 編集モードに入れない(`allowsEditing == false`)。コレクションの登録はDBへの書き込みで、
+/// 書き込む操作はできない(`allowsEditing == false`)。コレクションの登録はDBへの書き込みで、
 /// 「シークレットウインドウは何も記録しない」という約束から外れるため(AppState.isPrivateWindow
 /// のコメント参照)。閲覧と、そこから本を開くことは通常どおりできる。
 ///
@@ -158,40 +159,12 @@ struct WelcomeView: View {
         .onChange(of: hasStaleSelectedLibrary, initial: true) { _, isStale in
             if isStale, let library { state.selectedLibraryID = library.id }
         }
-        // ファイル/フォルダのドロップの受け口はウインドウ全体に1つだけ
-        // (ContentView.applyFileDropTarget)。ウェルカム画面が出ている間だけ、その手前に
-        // 割り込ませてもらう(AppState.welcomeDropHandler参照)。
-        // 外側のonAppearでも、中で弱く捕まえる4つを**明示的に**捕まえる。Swift 6.4(Xcode 27)は
-        // 「中で`weak`なのに外側が暗黙に強く捕まえている」形を警告する(#ImplicitStrongCapture)。
-        // 捕まえ方は今までと同じで、AppStateに預ける閉包が弱いまま、という下のコメントの肝は変わらない。
-        .onAppear { [state, collectionStore, coverExtractor, preferences, appState] in
-            // ライブラリ機能がOFFの間は、下の2つは呼んでも何もしない(それぞれの isLibraryFeatureEnabled)。ドロップの受け口は
-            // 編集モードのときだけ引き受けるので、編集モードに入れないOFFの間は常に「本を開く」へ回る。
+        .onAppear {
+            // コレクションの機能がOFFの間は、下の2つは呼んでも何もしない(それぞれの isLibraryFeatureEnabled)。
             coverExtractor.refill()
             // 自動登録フォルダを見に行く契機のひとつ(CollectionAutoFolderScannerの型コメント
             // 参照。監視の取りこぼしを、この画面を見にきた時点で回収する)。
             autoFolderScanner.scheduleScan()
-            // **このViewの値(self)を閉包に捕まえない**(監査で指摘 2026-09-09)。捕まえると
-            // AppState → 閉包 → WelcomeViewの写し → @EnvironmentObject → AppState の循環になり、
-            // onDisappearが来るまで(来なければずっと)AppStateが解放されない。要るものだけを
-            // weakで捕まえ、振り分けの本体は状態を持たないWelcomeDropHandlingに置いてある。
-            let allowsEditing = allowsEditing
-            appState.welcomeDropHandler = {
-                [weak state, weak collectionStore, weak coverExtractor, weak preferences, weak appState] urls in
-                guard let state, let collectionStore, let coverExtractor, let preferences else {
-                    return false
-                }
-                return WelcomeDropHandling.handle(
-                    urls, allowsEditing: allowsEditing, state: state,
-                    collectionStore: collectionStore, coverExtractor: coverExtractor,
-                    preferences: preferences,
-                    notify: { appState?.postViewerNotice($0) },
-                    waitHost: appState
-                )
-            }
-        }
-        .onDisappear {
-            appState.welcomeDropHandler = nil
         }
     }
 
@@ -281,18 +254,33 @@ struct WelcomeView: View {
         Task { [weak appState] in
             defer { appState?.endOpenWait(wait) }
             var books = creation.books
+            // 自動登録フォルダは実体のパスにしてから使う(CollectionStore.AutoFolder。走査で拾う本のパスも実体のパスになる)。
+            var canonicalFolder: CollectionStore.AutoFolder?
+            if let autoFolder { canonicalFolder = await CollectionStore.AutoFolder.canonical(autoFolder) }
             // 「＋」から作って自動登録フォルダだけを選んだ場合は、そのフォルダに並んでいる本で
             // 棚を作る ―― 指定した瞬間に中身が入るほうが素直で、そうしないと「空の棚は作らない」
             // 方針(CollectionStore.createCollection)に阻まれて、行が作られないまま
             // 「本を追加」パネルだけが開くことになる。
-            if books.isEmpty, let autoFolder, folderAccess.isPathCovered(autoFolder) {
+            if books.isEmpty, let folder = canonicalFolder?.url, folderAccess.isPathCovered(folder) {
                 // フォルダを列挙するので FileIO の上で(R7。以前は `Task.detached`)。
                 books = await FileIO.perform {
-                    CollectionAutoFolderScan.books(in: autoFolder, order: order)
+                    CollectionAutoFolderScan.books(in: folder, order: order)
                 }
             }
             // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
-            let pending = await CollectionStore.makePendingItems(for: books)
+            var pending = await CollectionStore.makePendingItems(for: books)
+            // ブックマークを作れなかった本のうち、ほかのコレクションに登録済みのものは、その登録のブックマークを引き継ぐ
+            // (中央から運んできた本を一覧の余白へ落として新しいコレクションを作るとき。運び出しの間だけ開けていた許可は
+            // 落とし終えた時点で閉じるので、フォルダの許可が無い場所の本はここで作り直せない ―― 9 回目のコードレビュー:
+            // 名前を入れても何も作られず、知らせも出なかった)。
+            // **ホームから運んできた本で始めた作成だけ**(PendingCollectionCreation.reusesRegisteredRows。11 回目のコードレビュー):
+            // Finder から落としたファイルが、名前を訊いている間に置き換わった・消えた場合に、同じパスの古い行のブックマークと
+            // 同一性(前の実体を指す)を写さない。
+            let made = Set(pending.map(\.url.path))
+            let missed = creation.reusesRegisteredRows
+                ? books.filter { !made.contains($0.path) }.compactMap { collectionStore.items(forBookID: $0.path).first }
+                : []
+            pending.append(contentsOf: collectionStore.pendingItems(reusing: missed))
             // シークレットフォルダの本は入れない(makePendingItems が外す)。入れなかったことを知らせる。
             let skippedSecret = books.filter(SecretFolderStore.isSecretAppWide).count
             if skippedSecret > 0 {
@@ -308,11 +296,17 @@ struct WelcomeView: View {
             // ドロップから来た作成では、ここへ来るのは落とされたものが1つも本にならなかった
             // ときだけ。空のパネルを出しても入れるものが無いので、何もせず終わる。
             guard !pending.isEmpty else {
-                guard !creation.fromDrop else { return }
+                guard !creation.fromDrop else {
+                    // 名前まで入れたのに何も起きない、にしない(シークレットフォルダの本だけなら、上でもう知らせてある)。
+                    if skippedSecret == 0 {
+                        appState?.postViewerNotice(WelcomeDropHandling.noBooksMessage(locale: preferences.effectiveLocale))
+                    }
+                    return
+                }
                 presentAddBooks(
                     .init(
                         collectionID: nil, name: name, libraryID: library.id,
-                        autoFolder: autoFolder
+                        autoFolder: canonicalFolder
                     )
                 )
                 return
@@ -320,8 +314,8 @@ struct WelcomeView: View {
             guard let created = collectionStore.createCollection(
                 name: name, in: library, items: pending
             ) else { return }
-            if let autoFolder {
-                collectionStore.setAutoFolder(autoFolder, for: created)
+            if let autoFolder, let canonicalFolder {
+                collectionStore.setAutoFolder(canonicalFolder, for: created)
                 // 棚のフォルダを落として作ったときは、そのフォルダの許可も預ける(2026-09-27)。落としたフォルダにはドロップの
                 // 許可が付いているが、自動登録フォルダを走査するのは FolderAccessStore が覆う場所だけなので、預けないと
                 // 「アクセスを許可」待ちのまま止まっていた(docs/14 の「フォルダをドロップ → 権限も付いてくる」はこれで本当になる)。
@@ -341,7 +335,7 @@ struct WelcomeView: View {
             presentAddBooks(
                 .init(
                     collectionID: created.id, name: created.name, libraryID: library.id,
-                    autoFolder: autoFolder
+                    autoFolder: canonicalFolder
                 )
             )
         }
@@ -360,10 +354,9 @@ struct WelcomeView: View {
     }
 }
 
-/// ウェルカム画面へのドロップの振り分け(WelcomeView.handleDropから切り出したもの)。
+/// コレクションへ登録するドロップの振り分け(左ペインの行・一覧の受け口と、ファイルブラウザの右クリックが使う)。
 ///
-/// Viewの外にあるのは、AppState.welcomeDropHandlerへ登録する閉包に**Viewの値を捕まえさせない**
-/// ため(WelcomeView.onAppearのコメント参照)。状態は持たず、要るものはすべて引数で受ける。
+/// Viewの外にあるのは、受け口の閉包に**Viewの値を捕まえさせない**ため。状態は持たず、要るものはすべて引数で受ける。
 @MainActor
 enum WelcomeDropHandling {
     /// いま見ているライブラリ。保存されていたidの実体が無ければ先頭へ読み替える
@@ -376,78 +369,89 @@ enum WelcomeDropHandling {
             ?? collectionStore.libraries.first
     }
 
-    /// ウインドウへ落とされたURLの振り分け。`true`を返したらこのドロップは処理済みで、
-    /// 本を開く処理へは回さない。
+    /// 左ペインのコレクションの一覧(行の無い所・見出し)へ落とされたものから、新しいコレクションを作る(名前を訊く作成待ちへ積む)。
+    /// ばらの本はまとめて 1 つ、棚(本が並んだフォルダ)はフォルダごとに 1 つ(`queueCreations`)。
     ///
-    /// **編集モードのときだけ引き受ける。** 閲覧中のドロップは従来どおり「その本を開く」で、
-    /// 意味が変わるのは編集モードに入っている間だけ、という1つの規則にしてある。
-    /// (タイルの上に落としたときは、タイル自身の受け口が先に受ける ―― `addDropped(_:toCollection:…)`。)
+    /// 2026-12-05 までは、ウインドウのどこへ落としても**編集モードの間だけ**ここへ回り、コレクションの中に居れば
+    /// そのコレクションへ足していた。編集モードを無くし、落とした**場所**で決めるようにした: 中央はいつでも「開く」、
+    /// 左ペインの行は「そのコレクションへ足す」(`addDropped`)、左ペインの一覧の余白は「新しく作る」(ここ)。
     ///
-    /// 本にならなかったもの・既に入っていた本は `notify` で知らせる(2026-09-27。以前は黙っていた)。
+    /// 本にならなかったものは `notify` で知らせる(2026-09-27。以前は黙っていた)。
     ///
+    /// - Returns: 引き受けたか(シークレットウインドウ・コレクションの機能が OFF・落とすものが無いときは false)。
     /// - Parameter onFinished: 振り分け(フォルダの列挙を伴うのでメインアクターの外で走る)が
     ///   終わり、結果を積み終えたときに呼ぶ(**テストのための口**。画面は渡さない)。
-    ///
-    /// - Parameter waitHost: 振り分け・ブックマークの作成を待つ間、札(「本を追加しています…」)を出す窓(2026-10-06 の応答性の点検
-    ///   R2-10。以前は落とした後、名前のシートかトーストが出るまで何も出なかった ―― 千冊の棚・ネットワークでは数秒〜数十秒)。札の
-    ///   「中止」で打ち切ったら、足さない。
-    static func handle(
-        _ urls: [URL], allowsEditing: Bool, state: WelcomeLibraryState,
-        collectionStore: CollectionStore, coverExtractor: CollectionCoverExtractor,
-        preferences: AppPreferences, notify: @escaping @MainActor (String) -> Void = { _ in },
+    /// - Parameter waitHost: 振り分けを待つ間、札(「本を追加しています…」)を出す窓(2026-10-06 の応答性の点検 R2-10)。札の
+    ///   「中止」で打ち切ったら、積まない。
+    @discardableResult
+    static func createCollections(
+        fromDropped urls: [URL], allowsEditing: Bool, state: WelcomeLibraryState,
+        collectionStore: CollectionStore, preferences: AppPreferences,
+        notify: @escaping @MainActor (String) -> Void = { _ in },
+        isFromHome: Bool = false,
         waitHost: AppState? = nil, onFinished: (@MainActor () -> Void)? = nil
     ) -> Bool {
-        guard allowsEditing, state.isEditing, !urls.isEmpty,
-              resolvedLibrary(state: state, collectionStore: collectionStore) != nil
+        guard allowsEditing, !urls.isEmpty, state.isLibraryFeatureEnabled,
+              let droppedOnLibraryID = resolvedLibrary(state: state, collectionStore: collectionStore)?.id
         else { return false }
+        // ホームから運んできた本(どれもコレクションに登録済み)は、ファイルを調べずに 1 つのコレクションの作成として積む
+        // (15 回目のコードレビュー): 運び出しの間だけ開けていた許可は落とし終えた時点で閉じるので、フォルダの許可が無い場所の本は
+        // 振り分けで「本ではない」になり、名前を訊く前に「本がありません」で終わった。ブックマークは finishCreation が登録から引き継ぐ。
+        if isFromHome, urls.allSatisfy({ !collectionStore.items(forBookID: $0.path).isEmpty }) {
+            queueCreations(from: urls.map { .book($0) }, into: state, reusesRegisteredRows: true)
+            onFinished?()
+            return true
+        }
         let order = preferences.siblingBookOrder
         let locale = preferences.effectiveLocale
-        let openedCollectionID = state.openedCollectionID
         let wait = waitHost?.beginOpenWait(.adding)
+        let epoch = state.creationEpoch
         Task { [weak waitHost] in
             defer { if let wait { waitHost?.endOpenWait(wait) } }
             let classified = await CollectionDropClassifier.classifyAsync(urls, order: order)
             defer { onFinished?() }
             if let wait, waitHost?.isOpenWaitCancelled(wait) == true { return }
-            if let openedCollectionID {
-                // 落とした時点で中にいたコレクションが待つ間に消えたら、新しいコレクションを作らずに知らせる(監査 H-9。以前は
-                // 一覧へのドロップと同じく名前を訊くシートへ回っていた)。
-                guard collectionStore.collection(withID: openedCollectionID) != nil else {
-                    notify(collectionGoneMessage(locale: locale))
-                    return
-                }
-                await add(
-                    classified, toCollection: openedCollectionID,
-                    collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale, notify: notify,
-                    isCancelled: { wait.map { waitHost?.isOpenWaitCancelled($0) ?? false } ?? false }
-                )
+            // 振り分け(フォルダの列挙)を待つ間にコレクションの機能が OFF になった・ホームから離れた(本を開いた ―― endEditing が
+            // 待ち行列を空にした)・ほかの画面へ移ったなら、名前を訊く作成は積まない(監査 H-3。編集モードを無くす前は、
+            // 編集モードの解除がこの歯止めだった ―― 2 回目のコードレビュー: 戻ってきたときに、覚えのないシートが出た)。
+            // 落としたときのグループから別のグループへ移っていても積まない(名前のシートは、その時点で選んでいるグループに
+            // 作る ―― 落とした先と違うグループにコレクションができた。6 回目のコードレビュー)。
+            guard state.isLibraryFeatureEnabled, state.creationEpoch == epoch, state.mode == .shelf,
+                  resolvedLibrary(state: state, collectionStore: collectionStore)?.id == droppedOnLibraryID
+            else {
+                // 札(「本を追加しています…」)を出していたのに何も起きない、にしない(断るなら鳴らす)。
+                UserFeedback.beep()
+                return
+            }
+            let skipped = classified.filter { if case .ignored = $0 { true } else { false } }.count
+            if queueCreations(from: classified, into: state, reusesRegisteredRows: isFromHome) {
+                if skipped > 0 { notify(skippedMessage(skipped, locale: locale)) }
             } else {
-                // 振り分け(フォルダの列挙)を待つ間に、ライブラリ機能が OFF になった・編集モードを出た(本を開いた・画面を移った ――
-                // endEditing が待ち行列を空にした)なら、名前を訊く作成は積まない(監査 H-3。以前は待った後に確かめず、OFF の間に
-                // 積んで作る先の無いシートを出していた)。開いている棚へ足す上の枝は、利用者が始めた操作を終わらせるだけなので続ける
-                // (docs/14「止めないもの」と同じ考え方)。
-                guard state.isLibraryFeatureEnabled, state.isEditing else { return }
-                let skipped = classified.filter { if case .ignored = $0 { true } else { false } }.count
-                if queueCreations(from: classified, into: state) {
-                    if skipped > 0 { notify(skippedMessage(skipped, locale: locale)) }
-                } else {
-                    notify(noBooksMessage(locale: locale))
-                }
+                notify(noBooksMessage(locale: locale))
             }
         }
         return true
     }
 
-    /// タイルの上に落とされた本を、そのコレクションへ足す(編集モードのとき。2026-09-27、ホームの操作の統一 ―― 以前はタイルの上でも
-    /// 一覧の余白と同じく新しいコレクションを作っていた)。
+    /// 左ペインのコレクションの行の上に落とされた本を、そのコレクションへ足す(CollectionSidebar.row。2026-12-05 までは、
+    /// 編集モードの間に中央の札の上へ落としたとき)。
+    /// - Parameter onFinished: 足し終えたときに呼ぶ(**テストのための口**)。
     static func addDropped(
         _ urls: [URL], toCollection collectionID: UUID, collectionStore: CollectionStore,
         coverExtractor: CollectionCoverExtractor, preferences: AppPreferences,
-        notify: @escaping @MainActor (String) -> Void, waitHost: AppState? = nil
+        notify: @escaping @MainActor (String) -> Void, waitHost: AppState? = nil,
+        onFinished: (@MainActor () -> Void)? = nil
     ) {
         guard !urls.isEmpty else { return }
         let order = preferences.siblingBookOrder
         let locale = preferences.effectiveLocale
+        // フォルダと同期しているコレクションなら、落とされたものを調べる前に断る(4 回目のコードレビュー: 以前は NAS の大きな
+        // フォルダを全部読んでから断っていた)。待った後の `add` でも確かめ直す(待つ間に同期を ON にされた場合)。
+        if let target = collectionStore.collection(withID: collectionID), target.isSynced {
+            notify(CollectionStore.syncedAddRefusal(collectionName: target.name, locale: locale))
+            onFinished?()
+            return
+        }
         // 待つ間は札を出す(`handle` の waitHost と同じ。R2-10)。
         let wait = waitHost?.beginOpenWait(.adding)
         Task { [weak waitHost] in
@@ -458,7 +462,48 @@ enum WelcomeDropHandling {
                 collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale, notify: notify,
                 isCancelled: { wait.map { waitHost?.isOpenWaitCancelled($0) ?? false } ?? false }
             )
+            onFinished?()
         }
+    }
+
+    /// 落とされたものが**どれもコレクションに登録済みの本**(中央から運んできた本)なら、その登録のブックマークを引き継いで足す
+    /// (8 回目のコードレビュー)。ファイルには触らない: 運び出しの間だけ開けていた許可は、落とし終えた時点で閉じられる
+    /// (HomeBookDragSource)ので、フォルダの許可が無い場所の本(1 冊だけ落として登録した本)は、そこからブックマークを作り
+    /// 直せない。登録済みの行は、もう使えるブックマークを持っている。
+    ///
+    /// **呼ぶのは、ホームから始まったドラッグを受けたときだけ**(`CollectionTileDropTarget` の `isFromHome`。10 回目の
+    /// コードレビュー): パスが登録済みかだけで決めると、Finder から落としたファイルにも古い行のブックマークと同一性を写す。
+    ///
+    /// - Returns: 引き受けたか。1 つでも登録の無いものが混ざっていれば false(外から運んできたファイル。`addDropped` へ)。
+    static func addKnownBooks(
+        _ urls: [URL], toCollection collectionID: UUID, collectionStore: CollectionStore,
+        coverExtractor: CollectionCoverExtractor, locale: Locale, notify: @MainActor (String) -> Void
+    ) -> Bool {
+        let sources = urls.compactMap { collectionStore.items(forBookID: $0.path).first }
+        guard !urls.isEmpty, sources.count == urls.count else { return false }
+        guard let collection = collectionStore.collection(withID: collectionID) else {
+            notify(collectionGoneMessage(locale: locale))
+            return true
+        }
+        // フォルダと同期しているコレクションへは、手では足さない(BookCollection.isSynced)。
+        guard !collection.isSynced else {
+            notify(CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale))
+            return true
+        }
+        // シークレットフォルダの本は入れない(登録した後でそのフォルダをシークレットフォルダにした本。ほかの入口の
+        // makePendingItems と同じ ―― 9 回目のコードレビュー)。
+        let pending = collectionStore.pendingItems(reusing: sources)
+        let skippedSecret = sources.count - pending.count
+        guard !pending.isEmpty else {
+            if skippedSecret > 0 { notify(CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale)) }
+            return true
+        }
+        let added = collectionStore.add(pending, to: collection)
+        coverExtractor.enqueue(added)
+        notify(FileBrowserActions.addedToCollectionMessage(
+            addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name, locale: locale,
+            skippedSecretCount: skippedSecret))
+        return true
     }
 
     /// 振り分けたものをコレクションへ足し、結果を知らせる(棚は中の本に展開する)。
@@ -468,6 +513,11 @@ enum WelcomeDropHandling {
         locale: Locale, notify: @MainActor (String) -> Void, isCancelled: @MainActor () -> Bool = { false }
     ) async {
         guard !isCancelled() else { return }
+        // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。BookCollection.isSynced。2026-12-05)。
+        if let target = collectionStore.collection(withID: collectionID), target.isSynced {
+            notify(CollectionStore.syncedAddRefusal(collectionName: target.name, locale: locale))
+            return
+        }
         let books = CollectionDropClassifier.booksToAdd(from: classified)
         let skipped = classified.filter { if case .ignored = $0 { true } else { false } }.count
         guard !books.isEmpty else {
@@ -484,6 +534,11 @@ enum WelcomeDropHandling {
         guard let collection = collectionStore.collection(withID: collectionID) else {
             // 待つ間に消えた。黙って捨てずに知らせる(監査 H-9)。
             notify(collectionGoneMessage(locale: locale))
+            return
+        }
+        // 待つ間に同期を ON にされていたら、足さない(待つ前の確認だけでは足りない ―― 7 回目のコードレビュー)。
+        guard !collection.isSynced else {
+            notify(CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale))
             return
         }
         guard !pending.isEmpty else {
@@ -529,7 +584,8 @@ enum WelcomeDropHandling {
     /// - Returns: 1件でも積んだか(何も本にならなかったら false)。
     @discardableResult
     static func queueCreations(
-        from classified: [CollectionDropClassifier.Item], into state: WelcomeLibraryState, libraryID: UUID? = nil
+        from classified: [CollectionDropClassifier.Item], into state: WelcomeLibraryState, libraryID: UUID? = nil,
+        reusesRegisteredRows: Bool = false
     ) -> Bool {
         var queued: [WelcomeLibraryState.PendingCollectionCreation] = []
         let looseBooks = classified.compactMap { item -> URL? in
@@ -540,7 +596,10 @@ enum WelcomeDropHandling {
             queued.append(
                 .init(
                     defaultName: "", books: looseBooks, fromShelf: false, fromDrop: true,
-                    autoFolder: commonParentFolder(of: looseBooks), libraryID: libraryID
+                    // ホームから運んできた本では、その本が入っていたフォルダを自動登録フォルダに提案しない(15 回目のコード
+                    // レビュー: 3 冊を運んで作ったコレクションに、そのフォルダの 200 冊が全部入った)。
+                    autoFolder: reusesRegisteredRows ? nil : commonParentFolder(of: looseBooks), libraryID: libraryID,
+                    reusesRegisteredRows: reusesRegisteredRows
                 )
             )
         }
@@ -549,7 +608,8 @@ enum WelcomeDropHandling {
             queued.append(
                 .init(
                     defaultName: folder.lastPathComponent, books: books, fromShelf: true,
-                    fromDrop: true, autoFolder: folder, libraryID: libraryID
+                    fromDrop: true, autoFolder: folder, libraryID: libraryID,
+                    reusesRegisteredRows: reusesRegisteredRows
                 )
             )
         }

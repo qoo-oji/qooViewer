@@ -7,8 +7,8 @@ import SwiftUI
 /// コレクションの中(改善要望5)。登録した本のカバーを並べる。
 ///
 /// クリックで選び、ダブルクリック・Return・⌘↓ で開く(2026-09-27、ホームの操作の統一。環境設定「クリック 1 回で開く」なら
-/// 1 回で開く。規則は HomeGridInteraction)。⌘↑・Esc・見出しの ‹ で一覧へ戻る。編集モード中はカバーの左上に選択の印
-/// (SelectionCheckmarkBadge)が出て、選んだ本を右上のゴミ箱でまとめてコレクションから削除できる(本の実体は消えない)。
+/// 1 回で開く。規則は HomeGridInteraction)。⌘↑・Esc・見出しの ‹ で一覧へ戻る。選んだ本は、右クリック・Delete キー・
+/// メニューバーの「ホーム」からコレクションから外せる(本の実体は消えない。2026-12-05 までは編集モードの中のゴミ箱)。
 ///
 /// カバーの下に何を書くかは**アプリ全体の設定**(環境設定「外観」→「ウェルカム画面」。
 /// `AppPreferences.collectionCoverCaptionStyle`)。既定は**何も書かない** ―― カバーがそのまま
@@ -23,6 +23,8 @@ struct CollectionDetailView: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     /// 削除を取り消せるようにする積み場所(DataUndoStack。2026-09-27、監査 34)。
     @Environment(\.dataUndoStack) private var dataUndo
+    /// 同期の見つからない本・フォルダの一覧(帯の「確認…」で出す。nil = 出していない)。
+    @State private var syncSweep: CollectionStore.MissingBookSweep?
     @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
     @EnvironmentObject private var autoFolderScanner: CollectionAutoFolderScanner
     @EnvironmentObject private var layoutStore: LayoutStore
@@ -136,15 +138,23 @@ struct CollectionDetailView: View {
         alert.addButton(withTitle: String(localized: "OK", language: locale))
         // 削除はDBへの書き込みなので、シークレットウインドウでは出さない
         // (当時のお気に入りが見つからないときのアラートと同じ判断)。
-        if allowsEditing {
+        // フォルダと同期しているコレクションでも出さない(手では外せない。見つからない本は同期の確認の一覧で尋ねる)。
+        let canRemove = allowsEditing && !collection.isSynced
+        if canRemove {
             let remove = alert.addButton(withTitle: String(localized: "Remove from Collection", language: locale))
             remove.hasDestructiveAction = true
         }
         let response = WindowSheet.runAsFinderDialog(alert)
-        if response == .alertSecondButtonReturn, allowsEditing,
+        if response == .alertSecondButtonReturn, canRemove,
            let item = collectionStore.item(withID: missing.id) {
-            // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。
-            DataUndoStack.removeItems([item], in: collectionStore, recordingOn: dataUndo)
+            // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。その間に同期を始めたコレクションからは
+            // 外さない(手では外せない ―― 理由を知らせる)。
+            if item.collection?.isSynced == true {
+                appState.postViewerNotice(
+                    CollectionStore.syncedRemoveRefusal(collectionName: item.collection?.name ?? "", locale: locale))
+            } else {
+                DataUndoStack.removeItems([item], in: collectionStore, recordingOn: dataUndo)
+            }
         }
         missingBook = nil
     }
@@ -163,21 +173,6 @@ struct CollectionDetailView: View {
                               keeping: state.bookKeptWhileEditing)
     }
 
-    /// いま出ている本が残らず選ばれているか。空のときは false(押せる先が無い)。
-    private var isEveryItemSelected: Bool {
-        let shown = items
-        return !shown.isEmpty && shown.allSatisfy { state.selectedItemIDs.contains($0.id) }
-    }
-
-    /// 全選択 / 全選択解除。**いま出ているぶんだけ**を入れ替える(CollectionGridViewと同じ)。
-    private func toggleSelectAll() {
-        if isEveryItemSelected {
-            state.clearSelection()
-        } else {
-            state.selectedItemIDs = Set(items.map(\.id))
-        }
-    }
-
     /// このカバーで残す位置(本ごとの上書き ?? ライブラリの既定。CollectionGridViewと同じ)。
     private func cropAnchor(for item: CollectionItem) -> CoverCropAnchor {
         layoutStore.bookLayoutSettings(forBookID: item.bookID)?.coverCropAnchor
@@ -189,6 +184,7 @@ struct CollectionDetailView: View {
         let _ = rulesStore.rules.contentHash
         VStack(spacing: 0) {
             header
+            syncAttention
             if items.isEmpty {
                 if searchQuery != nil, collectionStore.itemCount(in: collection) > 0 {
                     WelcomeNoMatchesMessage(textKey: "No books match the search.")
@@ -306,21 +302,15 @@ struct CollectionDetailView: View {
             WelcomeSearchField(text: $state.searchText, prompt: "Search Books", focus: $isSearchFocused)
 
             LibraryPaneControls(
-                addHelp: "Add Books…",
+                // フォルダと同期しているコレクションでは、足す・外すを淡色にして理由を出す(BookCollection.isSynced。2026-12-05)。
+                addHelp: collection.isSynced ? "This collection is synced with a folder. Books are added by putting them in that folder." : "Add Books…",
                 onAdd: {
                     state.addingBooks = .init(
                         collectionID: collection.id, name: collection.name,
                         libraryID: collection.library?.id ?? UUID()
                     )
                 },
-                isAllSelected: isEveryItemSelected,
-                canSelectAll: !items.isEmpty,
-                onToggleSelectAll: { toggleSelectAll() },
-                deleteHelp: "Remove Selected Books",
-                // 相手は表示中 ∩ 選択(監査 H-1。以前は生の選択で、検索で隠れた本まで外した)。
-                canDelete: items.contains { state.selectedItemIDs.contains($0.id) },
-                onDelete: { removeItems(items.map(\.id).filter(state.selectedItemIDs.contains)) },
-                isEditing: $state.isEditing,
+                canAdd: !collection.isSynced,
                 sort: $state.itemSort,
                 // 本の行には「更新日時」に相当する情報が無い(CollectionStore.items(in:sort:))。
                 // 「タイトル」を出すのはこの画面だけ(ユーザー要望 2026-09-10。
@@ -427,6 +417,14 @@ struct CollectionDetailView: View {
         let targets = ids.filter(shown.contains).compactMap { collectionStore.item(withID: $0) }
         // 1 冊も残らなければ鳴らす(押したのに黙って何もしない、にしない。2026-10-04 のレビューの R2-6)。
         guard !targets.isEmpty else { return UserFeedback.beep() }
+        // フォルダと同期しているコレクションからは、手では外さない(BookCollection.isSynced。ボタンと右クリックは淡色に
+        // してあるが、メニューバーの項目やキーから来たときのために、ここでも断って理由を知らせる)。外す相手があるときだけ
+        // 言う(何も選ばずに Delete を押しただけなら、上で鳴らすだけ)。
+        guard !collection.isSynced else {
+            UserFeedback.beep()
+            appState.postViewerNotice(CollectionStore.syncedRemoveRefusal(collectionName: collection.name, locale: locale))
+            return
+        }
         DataUndoStack.removeItems(targets, in: collectionStore, recordingOn: dataUndo)
         state.clearSelection()
     }
@@ -531,11 +529,20 @@ struct CollectionDetailView: View {
         // 選び直したら(帯でまとめて選ぶ・「すべてを選択」のボタンも)、そのまま ⌘C が効くようにグリッドへ焦点を移す。
         // 右クリックの「メタデータの編集…」で選び直したときは移さない(インスペクタの題の欄が焦点を取る。2026-09-30)。
         .onChange(of: state.selectedItemIDs) { _, selection in
-            if !selection.isEmpty, !state.isInspectorTakingFocus() { isGridFocused = true }
+            // 左の一覧にキーの行き先が在る間は取らない(左の矢印キーで移ってきたとき)。ただし**帯を引いて選んでいる最中**
+            // (マウスのボタンを押したまま選択が変わった)なら取る ―― 左の行を押して入った後に帯で選ぶと、Delete・矢印・⌘A が
+            // 左の一覧へ行ったままだった(15 回目のコードレビュー)。
+            let isMarqueeing = NSEvent.pressedMouseButtons & 1 != 0
+            if !selection.isEmpty, !state.isInspectorTakingFocus(), !state.isCollectionSidebarFocused || isMarqueeing {
+                isGridFocused = true
+            }
         }
         // 画面に出たらキーの行き先にする(コレクションへ入った・一覧へ戻った直後から矢印キー・Return・⌘↑ が効くように。
         // Finder がウインドウの一覧に焦点を置くのと同じ)。
-        .onAppear { isGridFocused = true }
+        // 左の一覧を矢印キーで動かして入ってきたときは取らない(WelcomeLibraryState.isCollectionSidebarFocused)。
+        .onAppear { if !state.isCollectionSidebarFocused { isGridFocused = true } }
+        // 左の一覧で Tab を押した(焦点をこちらへ)。
+        .onChange(of: state.collectionContentFocusSerial) { _, _ in isGridFocused = true }
         // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(コレクションの
         // 切り替え・グリッドの作り直し)。`.id`より外に付ける理由はCollectionGridView参照。
         .onChange(of: gridID) { marquee.forgetFrames() }
@@ -544,10 +551,33 @@ struct CollectionDetailView: View {
         .background {
             Color.clear.homeBookExportSheet($exportRequest, allowsCoverSelection: allowsEditing)
         }
+        // 同期の見つからない本・フォルダの一覧(帯の「確認…」)。書き出しのシートとも別の階層に付ける(上と同じ理由)。
+        .background {
+            Color.clear
+                .sheet(item: $syncSweep) { sweep in
+                    MissingBooksCleanupSheet(
+                        sweep: sweep,
+                        // 閉包は積み場所と状態を弱く掴む(シートの部品が閉じた後も最後の閉包を持つことがある ―― ContentView の
+                        // 起動時の一覧と同じ。2026-10-25 のリークの点検)。
+                        onRemove: { [collectionStore, weak undo = dataUndo, weak home = state, openedID = collection.id] books, collections in
+                            // 開いているこのコレクションを削除するなら、先に一覧へ戻す(消した行で描き直さない ―― 左ペインの
+                            // 「削除…」と同じ順番)。
+                            // 削除が決まったもの(今も同期フォルダが見つからないもの)だけを見る ―― 一覧を出している間にフォルダが
+                            // 戻ったコレクションは削除されない。
+                            let deleting = collectionStore.missingBookSweepPlan(sweep, books: [], collections: collections)
+                                .collections.map(\.id)
+                            if deleting.contains(openedID) { home?.leaveCollection() }
+                            DataUndoStack.applyMissingBookSweep(
+                                sweep, books: books, collections: collections,
+                                in: collectionStore, recordingOn: undo)
+                        },
+                        onCancel: {}
+                    )
+                }
+        }
     }
 
     private func cell(for item: CollectionItem) -> some View {
-        let isEditing = allowsEditing && state.isEditing
         let isSelected = state.selectedItemIDs.contains(item.id)
         let shape = RoundedRectangle(
             cornerRadius: CollectionCoverThumbnail.cornerRadius(forWidth: state.coverSize),
@@ -569,7 +599,7 @@ struct CollectionDetailView: View {
                 }
             )
             // 選択中の枠と印(CollectionTileと同じ形・同じ理由。輪郭の扱いは
-            // SelectionCheckmarkBadgeの型コメント参照)。**カバーにだけ掛ける** ――
+            // SelectionEmphasisBorder の型コメント参照)。**カバーにだけ掛ける** ――
             // 下の文字まで枠で囲むと、選んだ範囲がカバー1枚に見えなくなる。
             .overlay {
                 SelectionEmphasisBorder(shape: shape, isFocused: isGridFocused)
@@ -579,11 +609,6 @@ struct CollectionDetailView: View {
             // 右クリックの相手の枠(常に置いたまま色だけ変える ―― HomeContextMenuTargetBorder)。
             .overlay {
                 HomeContextMenuTargetBorder(shape: shape, isTarget: isContextTarget(item))
-            }
-            .overlay(alignment: .topLeading) {
-                if isEditing {
-                    SelectionCheckmarkBadge(isSelected: isSelected, size: state.coverSize)
-                }
             }
             // 開く前の確かめが長引いている本(眠っている NAS へ繋ぎに行っている等)。以前は何も出ないまま固まっていた
             // (withExistingURL(of:) のコメント。2026-09-27、表示の切り替えの監査の 11)。カバーの上に置くのですりガラス面の
@@ -682,19 +707,18 @@ struct CollectionDetailView: View {
             // 「本の書き出し」(2026-09-23、ファイルブラウザ・ビューアの右クリックと同じ)。書き出し自体は保存データを書かないので、
             // シークレットウインドウでも使える(カバーの選択は淡色、ページ一覧のディスクキャッシュも読み書きしない)。
             BookExportMenu(isEnabled: isSingle && exportRequest == nil) { format in startExport(item.id, format: format) }
-            // コレクションから外す操作は、ゴミ箱と同じく編集モードの中に置く(2026-09-27 から ⌘Z で取り消せる)。
+            // コレクションから外す操作は、いつでも出す(2026-12-05 に編集モードを無くした。確認は出さず、⌘Z で取り消せる)。
+            // 書き込みなので、シークレットウインドウでは淡色。フォルダと同期しているコレクションでも淡色(手では外せない)。
             //
             // **「別のコレクションへ移す」は置かない**(2026-09-09に一度入れて同日に撤回した)。
             // 自動登録フォルダを持つコレクションから本を移しても、次の走査でそのまま戻ってくる
             // ―― 移動が成立したりしなかったりする操作は、右クリックの一項目としては読めない。
-            // 移したいときは、移す先へ本を足してから元から外す。
-            if allowsEditing && state.isEditing {
-                Divider()
-                Button("Remove from Collection", role: .destructive) {
-                    // 確認は出さない(⌘Z で取り消せる。どの入り口も同じ扱い)。
-                    removeItems(contextTargets(for: item).map(\.id))
-                }
+            // 移したいときは、移す先へ本を足してから元から外す(左ペインの行へドラッグすれば足せる)。
+            Divider()
+            Button("Remove from Collection", role: .destructive) {
+                removeItems(contextTargets(for: item).map(\.id))
             }
+            .disabled(!allowsEditing || collection.isSynced)
         }
     }
 
@@ -882,19 +906,39 @@ struct CollectionDetailView: View {
         return items.filter { state.selectedItemIDs.contains($0.id) }
     }
 
+    /// フォルダと同期しているコレクションで、利用者に決めてもらうことがあるときの帯(docs/14「同期」の尋ね方 ―― 判定が誤りうるものは
+    /// 尋ねる ―― 外すものはすべて確認の一覧を通す)。いまの判定結果からその場で作る(「出したか」を覚えない)。「確認…」で、同期している
+    /// 全コレクションのフォルダの外の本・見つからない本・フォルダの一覧(既存の「見つからない本の掃除」と同じ部品)を出す。シークレットウインドウでは書き込めないので、ボタンは淡色。
+    @ViewBuilder
+    private var syncAttention: some View {
+        if collectionStore.needsSyncAttention(collection) {
+            SyncAttentionBar(
+                message: String(localized: "Some books or folders don’t match the synced folder.", language: locale),
+                actionTitle: String(localized: "Review…", language: locale),
+                isEnabled: allowsEditing
+            ) {
+                syncSweep = collectionStore.syncReviewSweep(first: collection.id)
+            }
+        }
+    }
+
     private var emptyMessage: some View {
         VStack(spacing: 12) {
             Spacer(minLength: 0)
             Text("No books in this collection")
                 .foregroundStyle(.secondary)
                 .panelOutlinedContent()
-            // 一覧側と同じ理由で、案内はドロップの意味に合わせる
-            // (CollectionGridView.isRegisteringDropsのコメント参照)。ここも編集モードの
-            // 外では、落とした本は**コレクションに入らず開く**。
+            // 案内は本の入れ方を言う(ここへ落とした本は、コレクションに入らず開く ―― 2026-12-05 から、足すのは「＋」か
+            // 左ペインの行へのドロップ)。
+            // フォルダと同期しているコレクションは、手では足せない(落としても入らない)。入れ方を言う。
+            // シークレットウインドウでは足せない(「＋」は淡色で、左の行は受け口を持たない)ので、できること ―― 落とせば
+            // 開く ―― だけを言う(10 回目のコードレビュー)。
             Text(
-                allowsEditing && state.isEditing
-                    ? "Drag books here to add them"
-                    : "You can also open by dragging and dropping here"
+                collection.isSynced
+                    ? "Books put in the synced folder appear here"
+                    : allowsEditing
+                        ? "Add books with ＋, or drop them on this collection in the left pane"
+                        : "You can also open by dragging and dropping here"
             )
             .font(.caption)
             .foregroundStyle(.tertiary)
@@ -926,6 +970,24 @@ struct CollectionDetailView: View {
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
+        // Tab は左ペインの一覧へ焦点を移す(CollectionGridView.handleKey と同じ)。
+        // ⇧Tab は受けない(標準のキーの巡回へ渡す。Tab を全部ここで取ると、検索欄やインスペクタの欄へキーで行けなくなる ――
+        // 8 回目のコードレビュー)。
+        if press.key == .tab, press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) {
+            state.requestCollectionSidebarFocus()
+            return .handled
+        }
+        // Delete(⌫ / ⌦)は、選んでいる本をコレクションから外す(⌘Z で取り消せる。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
+        // 断る場合(シークレットウインドウ・同期しているコレクション・何も選んでいない)は removeItems が鳴らして理由を知らせる。
+        if press.key == .delete || press.key == .deleteForward,
+           press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) {
+            if allowsEditing {
+                removeItems(items.map(\.id).filter(state.selectedItemIDs.contains))
+            } else {
+                UserFeedback.beep()
+            }
+            return .handled
+        }
         guard let command = HomeGridInteraction.keyCommand(
             key: press.key, characters: press.characters, modifiers: press.modifiers
         ) else { return .ignored }
@@ -994,5 +1056,38 @@ private struct PressDimmingButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
+/// 同期しているコレクションの中の上部に出す、決めてほしいことの 1 行(自動登録フォルダの欄の「そのフォルダが見つかりません。」と
+/// 「アクセスを許可」と同じ形 ―― 文と押しボタン)。すりガラスの面の上なので、文と印には輪郭を付ける(ボタンは自前の地を持つ)。
+private struct SyncAttentionBar: View {
+    let message: String
+    let actionTitle: String
+    let isEnabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                Text(verbatim: message)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // フォルダの名前が切れうる(CLAUDE.md「切れうる名前はホバーで全文」)。
+                    .help(message)
+            }
+            .font(.callout)
+            .panelOutlinedContent()
+            Spacer(minLength: 8)
+            Button(actionTitle, action: action)
+                .controlSize(.small)
+                .disabled(!isEnabled)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        // 後ろのウインドウでは、ホームの帯と同じく薄くする(CLAUDE.md「後ろのウインドウで薄くするもの」)。
+        .dimsInInactiveWindow()
     }
 }

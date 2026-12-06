@@ -44,6 +44,8 @@ enum SettingsBackup {
         "qooViewer.pref.usesFinderSortOrder",
         // 廃止した「初回起動時に決めた読み方向」(AppPreferences.Keys.retiredDefaultReadingDirection)。
         "qooViewer.pref.defaultReadingDirection",
+        // 廃止した「ツリーの最上部に最近の項目を表示」(2026-12-05。履歴のボタンへ一本化)。
+        "qooViewer.pref.fileBrowser.showsRecents",
         // 削除したお気に入り機能の設定は AppPreferences.retiredFavoritesKeys(起動時に消している一覧と同じもの)。
     ]).union(AppPreferences.retiredFavoritesKeys)
 

@@ -81,6 +81,15 @@ struct HomeBookTransferTests {
         #expect(title == "Shelf")
         action()
         #expect(added == collectionID)
+        // フォルダと同期しているコレクションは淡色(手では足せない)。
+        var synced = library
+        synced.syncedCollectionIDs = [collectionID]
+        if case .item(_, _, let isEnabled, _) = CollectionMenuLibrary.addMenuNodes(for: [synced], locale: english, add: { _ in })[0] {
+            #expect(!isEnabled)
+        } else {
+            Issue.record("item expected")
+        }
+        if case .item(_, _, let isEnabled, _) = flat[0] { #expect(isEnabled) }
 
         let empty = CollectionMenuLibrary(id: UUID(), name: "Empty", collections: [])
         let nested = CollectionMenuLibrary.addMenuNodes(for: [library, empty], locale: english, add: { _ in })

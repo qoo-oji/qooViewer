@@ -42,25 +42,14 @@ struct WelcomeLibraryStateTests {
         #expect(state.selectedItemIDs.isEmpty)
     }
 
-    @Test("編集モードの出入りでは選択を捨てない(本を開いたときの後始末でも) ―― 2026-09-27 から選択はモードの外でもできる")
-    func editModeKeepsTheSelection() {
+    @Test("本を開いたときの後始末(endEditing)は、選択を残す(戻ってきたら同じ画面)")
+    func endEditingKeepsTheSelection() {
         let (state, suite) = makeState("welcome-end-editing")
         defer { withExtendedLifetime(suite) {} }
         let collection = UUID()
-        let item = UUID()
         state.toggleCollectionSelection(collection)
-        state.toggleItemSelection(item)
 
-        state.isEditing = true
-        #expect(state.selectedCollectionIDs == [collection])
-        state.isEditing = false
-        #expect(state.selectedCollectionIDs == [collection])
-        #expect(state.selectedItemIDs == [item])
-
-        // 本を開いたときの後始末(endEditing)は編集モードから出るが、選択は残す(戻ってきたら同じ画面)。
-        state.isEditing = true
         state.endEditing()
-        #expect(state.isEditing == false)
         #expect(state.selectedCollectionIDs == [collection])
     }
 
@@ -92,48 +81,40 @@ struct WelcomeLibraryStateTests {
         #expect(state.selectedCollectionIDs.isEmpty)
     }
 
-    @Test("コレクションの中へ入る/出ると、編集モードから出て選択も捨てる")
-    func movingBetweenTheGridAndACollectionLeavesEditMode() {
+    @Test("コレクションの中へ入る/出ると、選択を捨てる")
+    func movingBetweenTheGridAndACollectionClearsTheSelection() {
         let (state, suite) = makeState("welcome-navigate")
         defer { withExtendedLifetime(suite) {} }
-        state.isEditing = true
         state.toggleCollectionSelection(UUID())
 
         state.openedCollectionID = UUID()
-        #expect(state.isEditing == false)
         #expect(state.selectedCollectionIDs.isEmpty)
 
-        state.isEditing = true
         state.toggleItemSelection(UUID())
         state.openedCollectionID = nil
-        #expect(state.isEditing == false)
         #expect(state.selectedItemIDs.isEmpty)
 
-        // 場所が変わらない代入では何も起きない(@Published の再代入で編集モードを落とさない)。
-        state.isEditing = true
+        // 場所が変わらない代入では何も起きない(@Published の再代入で選択を落とさない)。
         state.toggleItemSelection(UUID())
         state.openedCollectionID = nil
-        #expect(state.isEditing)
         #expect(state.selectedItemIDs.count == 1)
     }
 
-    @Test("ライブラリを移っても編集モードから出る")
-    func switchingLibrariesLeavesEditMode() {
+    @Test("コレクショングループを移ると選択を捨てる")
+    func switchingGroupsClearsTheSelection() {
         let (state, suite) = makeState("welcome-library-switch")
         defer { withExtendedLifetime(suite) {} }
         state.selectedLibraryID = UUID()
-        state.isEditing = true
         state.toggleCollectionSelection(UUID())
 
         state.selectedLibraryID = UUID()
-        #expect(state.isEditing == false)
         #expect(state.selectedCollectionIDs.isEmpty)
 
-        // 同じライブラリを選び直しただけなら何も起きない。
+        // 同じグループを選び直しただけなら何も起きない。
         let current = state.selectedLibraryID
-        state.isEditing = true
+        state.toggleCollectionSelection(UUID())
         state.selectedLibraryID = current
-        #expect(state.isEditing)
+        #expect(state.selectedCollectionIDs.count == 1)
     }
 
     // MARK: - 表示中の並びと操作の相手(2026-10-04、状態と画面の監査 H-1)

@@ -102,7 +102,7 @@ struct MenuBarStateTests {
 private final class MenuBarTestStep: DataUndoStep {
     let title: String
     init(title: String) { self.title = title }
-    func undo() -> Bool { true }
-    func redo() -> Bool { true }
+    func undo() -> DataUndoOutcome { .done }
+    func redo() -> DataUndoOutcome { .done }
     func discard() {}
 }

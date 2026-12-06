@@ -59,20 +59,66 @@ struct CollectionStoreTests {
         #expect(only.displayName(language: Locale(identifier: "en")) == "Collection Group")
     }
 
-    @Test("日本語訳を入れる前のビルドが作った「Library」も既定のライブラリとして拾い直す")
-    func anOldDefaultLibraryIsAdoptedByItsName() throws {
+    @Test("既定名と同じ名前を付けても、既定のグループにはならない。既定のグループが在るのに既定名を名乗るグループには番号を付ける")
+    func aGroupNamedLikeTheDefaultStaysAnOrdinaryGroup() throws {
         let library = try InMemoryLibrary(label: "collections-default-adopt")
         defer { library.close() }
         let store = library.collections
         let only = try #require(store.libraries.first)
-        // 属性を足す前の保存データの再現(名前だけがあり、既定の印は付いていない)。
-        only.name = "Library"
-        only.usesDefaultName = false
+        // グループが 1 つだけでも、名前を付けたらその名前のまま(既定名と同じでも、読み込み直しで既定のグループへ戻さない)。
+        // 付けるのは、今の表示言語の見出しでない方の既定名 ―― 今の見出しのまま確定するのは「名前を変えない」扱い
+        // (confirmingTheDefaultGroupsNameUnchangedKeepsItDefault)で、表示言語が英語の CI では "Collection Group" がそれに当たった。
+        let shown = only.displayName(language: AppLanguage.currentLocale)
+        let otherDefaultName = shown == "Collection Group" ? "コレクショングループ" : "Collection Group"
+        store.rename(only, to: otherDefaultName)
+        store.reload()
+        #expect(!only.usesDefaultName)
+        #expect(only.displayName(language: Locale(identifier: "ja")) == otherDefaultName)
+        #expect(only.displayName(language: Locale(identifier: "en")) == otherDefaultName)
+        store.rename(only, to: "ライブラリ")
+        store.reload()
+        #expect(only.displayName(language: Locale(identifier: "en")) == "ライブラリ")
 
-        store.adoptDefaultLibraryName()
-
+        // 既定のグループが在るのに、ほかのグループが既定名を名乗っていたら(既定名を変える前に利用者が付けた名前)、番号を付ける。
+        only.usesDefaultName = true
+        let other = try #require(store.createLibrary(name: "Other"))
+        other.name = "コレクショングループ"
+        store.renameGroupsClashingWithDefaultName()
         #expect(only.usesDefaultName)
-        #expect(only.displayName(language: Locale(identifier: "ja")) == "コレクショングループ")
+        #expect(!other.usesDefaultName)
+        #expect(other.name == "コレクショングループ 2")
+    }
+
+    @Test("既定のグループの削除を取り消したとき、別の既定のグループが既にあれば、ふつうのグループとして戻る")
+    func restoringTheDefaultGroupNeverMakesTwoDefaults() throws {
+        let library = try InMemoryLibrary(label: "collections-default-restore")
+        defer { library.close() }
+        let store = library.collections
+        let original = try #require(store.libraries.first)
+        let other = try #require(store.createLibrary(name: "Other"))
+        let record = try #require(store.deleteRecording(original))
+        // 残ったグループを既定のグループにする(別の窓で戻した・読み込んだ、などの代わり)。
+        other.usesDefaultName = true
+
+        #expect(store.restore(record).applied)
+        #expect(store.libraries.filter(\.usesDefaultName).count == 1)
+        let restored = try #require(store.libraries.first { $0.id == original.id })
+        #expect(!restored.usesDefaultName)
+    }
+
+    @Test("既定のグループの名前を変えずに確定しても、既定のグループのまま(2026-12-06)")
+    func confirmingTheDefaultGroupsNameUnchangedKeepsItDefault() throws {
+        let library = try InMemoryLibrary(label: "collections-default-rename-unchanged")
+        defer { library.close() }
+        let store = library.collections
+        let group = try #require(store.libraries.first)
+        #expect(group.usesDefaultName)
+
+        store.rename(group, to: group.displayName(language: AppLanguage.currentLocale))
+        #expect(group.usesDefaultName)
+        store.rename(group, to: "Mine")
+        #expect(!group.usesDefaultName)
+        #expect(group.name == "Mine")
     }
 
     @Test("名前を付けたら既定ではなくなる(表示言語を変えても付けた名前のまま)")
@@ -101,6 +147,12 @@ struct CollectionStoreTests {
         #expect(store.hasLibraryNamed("Collection Group"))
         #expect(store.createLibrary(name: "コレクショングループ") == nil)
         #expect(store.createLibrary(name: " Collection Group ") == nil)
+        // 以前の既定名(「ライブラリ」)は塞がない(利用者が付けてよい名前。読み込みの合流にだけ使う ―― importMergeNames)。
+        #expect(!store.hasLibraryNamed("ライブラリ"))
+        #expect(try #require(store.libraries.first).importMergeNames.contains("ライブラリ"))
+        // 既定のグループの行に保存してある名前(以前の版が作ったときの既定名)も塞がない ―― 表示には使っていない。
+        try #require(store.libraries.first).name = "ライブラリ"
+        #expect(!store.hasLibraryNamed("ライブラリ"))
         #expect(store.libraries.count == 1)
         // 関係のない名前は作れる。
         #expect(store.createLibrary(name: "Doujinshi") != nil)
@@ -150,7 +202,7 @@ struct CollectionStoreTests {
         #expect(library.collections.libraries.map(\.id) == [first.id, third.id, fourth.id])
 
         // 取り消すと元の位置(2 番目)へ戻り、番号は 0 から振り直される。
-        #expect(library.collections.restore(record))
+        #expect(library.collections.restore(record).applied)
         let order = library.collections.libraries
         #expect(order.map(\.name) == [first.name, "Second", "Third", "Fourth"])
         #expect(order.map(\.sortOrder) == [0, 1, 2, 3])
@@ -439,7 +491,7 @@ struct CollectionStoreTests {
     // MARK: - 自動登録フォルダ
 
     @Test("自動登録フォルダは設定・変更・クリアでき、クリアしても中の本は残る")
-    func theAutoAddFolderIsStoredAndClearedWithoutTouchingTheBooks() throws {
+    func theAutoAddFolderIsStoredAndClearedWithoutTouchingTheBooks() async throws {
         let library = try InMemoryLibrary(label: "collections-auto-folder")
         defer { library.close() }
         let temporary = try TemporaryDirectory("collections-auto-folder")
@@ -452,7 +504,7 @@ struct CollectionStoreTests {
         #expect(collection.autoFolderURL == nil)
         #expect(library.collections.autoFolderTargets().isEmpty)
 
-        library.collections.setAutoFolder(shelf, for: collection)
+        library.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(shelf), for: collection)
 
         #expect(collection.autoFolderURL?.path == shelf.path)
         let targets = library.collections.autoFolderTargets()
@@ -786,7 +838,7 @@ struct CollectionStoreTests {
         ))
         // 自動登録フォルダを持つコレクションも同じ扱いにする(ユーザーの指定 2026-09-10。
         // フォルダの指定も一緒に失われることは承知の上)。
-        library.collections.setAutoFolder(temporary.url, for: emptied)
+        library.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(temporary.url), for: emptied)
         _ = try #require(library.collections.createCollection(
             name: "Kept", in: target, items: pendingItems([other])
         ))
@@ -800,6 +852,38 @@ struct CollectionStoreTests {
 
         library.collections.applyMissingBookSweep(sweep)
         #expect(library.collections.collections(in: target, sort: .nameAscending).map(\.name) == ["Kept"])
+    }
+
+    @Test("掃除の一覧はチェックした本だけを外し、本が残るコレクションは消さない。⌘Z 1 回で全部戻る")
+    func theSweepRemovesOnlyCheckedBooksAndIsUndoable() async throws {
+        let library = try InMemoryLibrary(label: "collections-sweep-checked")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collections-sweep-checked")
+        let target = try #require(library.collections.libraries.first)
+        let first = try makeBookFolder(temporary, named: "first")
+        let second = try makeBookFolder(temporary, named: "second")
+        let lone = try makeBookFolder(temporary, named: "lone")
+        let pair = try #require(library.collections.createCollection(
+            name: "Pair", in: target, items: pendingItems([first, second])))
+        _ = try #require(library.collections.createCollection(
+            name: "Lone", in: target, items: pendingItems([lone])))
+        for url in [first, second, lone] { try FileManager.default.removeItem(at: url) }
+        library.collections.scheduleExistenceRefresh()
+        await library.collections.settleExistenceRefresh()
+
+        let sweep = library.collections.missingBookSweep()
+        #expect(Set(sweep.emptiedCollectionNames) == ["Pair", "Lone"])
+        // 「second」のチェックを外す: Pair は本が残るので消えない。Lone は空になって消える。
+        let checked = Set(sweep.books.filter { $0.title != "second" }.map(\.id))
+        let undo = DataUndoStack()
+        DataUndoStack.applyMissingBookSweep(
+            sweep, books: checked, collections: [], in: library.collections, recordingOn: undo)
+        #expect(pair.items.map(\.title) == ["second"])
+        #expect(library.collections.collections(in: target, sort: .nameAscending).map(\.name) == ["Pair"])
+
+        undo.undo()
+        #expect(Set(pair.items.map(\.title)) == ["first", "second"])
+        #expect(library.collections.collections(in: target, sort: .nameAscending).map(\.name) == ["Lone", "Pair"])
     }
 
     @Test("ボリュームを外しているだけの本は掃除に入らない")

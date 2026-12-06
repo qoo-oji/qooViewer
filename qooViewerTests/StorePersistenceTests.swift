@@ -260,4 +260,34 @@ struct StorePersistenceTests {
         #expect(unlocked.didImportSourceMetadata)
         #expect(metadata.metadata(forBookID: "/books/locked")?.isLocked == true)
     }
+
+    @Test("コレクションの「フォルダと同期する」と同期フォルダのボリュームの記録は、開き直しても残る(既定は足すだけ)")
+    func collectionSyncChoiceSurvivesReopening() throws {
+        let store = try DisposableStore("collection-sync")
+        do {
+            let container = try store.openCurrent()
+            let context = container.mainContext
+            let library = BookLibrary(name: "Group", sortOrder: 0)
+            context.insert(library)
+            let synced = BookCollection(name: "Synced", library: library)
+            synced.autoFolderPath = "/books/synced"
+            synced.autoFolderSyncs = true
+            synced.autoFolderVolume = "volume-1"
+            let addOnly = BookCollection(name: "AddOnly", library: library)
+            addOnly.autoFolderPath = "/books/add-only"
+            context.insert(synced)
+            context.insert(addOnly)
+            try context.save()
+        }
+        let container = try store.openCurrent()
+        let collections = try container.mainContext.fetch(FetchDescriptor<BookCollection>())
+        let synced = try #require(collections.first { $0.name == "Synced" })
+        let addOnly = try #require(collections.first { $0.name == "AddOnly" })
+        #expect(synced.autoFolderSyncs)
+        #expect(synced.isSynced)
+        #expect(synced.autoFolderVolume == "volume-1")
+        #expect(addOnly.autoFolderVolume == nil)
+        #expect(!addOnly.autoFolderSyncs)
+        #expect(!addOnly.isSynced)
+    }
 }
