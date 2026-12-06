@@ -1312,7 +1312,8 @@ struct FileBrowserIntegrationTests {
         #expect(fixture.presenter.problems.count == 1)
 
         await fixture.actions.addToSmartLibrary([shelf, imageFolder])?.value
-        #expect(store.folders.map(\.path) == [MountTable.normalized(shelfURL.standardizedFileURL.path)])
+        // 対象は実体のパスで足す(サンドボックスの外の CI では一時フォルダが /private/var の下 ―― standardizedFileURL は /private を外す)。
+        #expect(store.folders.map(\.path) == [FileIdentityChecks.canonicalPath(of: shelfURL) ?? shelfURL.path])
         #expect(fixture.presenter.problems.count == 1)
         #expect(fixture.state.toastMessage != nil)
         // 足したフォルダは登録済み ―― 画像フォルダは残っているので、2 つを選べばまだ押せる。

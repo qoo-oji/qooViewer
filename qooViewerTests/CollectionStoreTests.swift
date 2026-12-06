@@ -66,10 +66,15 @@ struct CollectionStoreTests {
         let store = library.collections
         let only = try #require(store.libraries.first)
         // グループが 1 つだけでも、名前を付けたらその名前のまま(既定名と同じでも、読み込み直しで既定のグループへ戻さない)。
-        store.rename(only, to: "Collection Group")
+        // 付けるのは、今の表示言語の見出しでない方の既定名 ―― 今の見出しのまま確定するのは「名前を変えない」扱い
+        // (confirmingTheDefaultGroupsNameUnchangedKeepsItDefault)で、表示言語が英語の CI では "Collection Group" がそれに当たった。
+        let shown = only.displayName(language: AppLanguage.currentLocale)
+        let otherDefaultName = shown == "Collection Group" ? "コレクショングループ" : "Collection Group"
+        store.rename(only, to: otherDefaultName)
         store.reload()
         #expect(!only.usesDefaultName)
-        #expect(only.displayName(language: Locale(identifier: "ja")) == "Collection Group")
+        #expect(only.displayName(language: Locale(identifier: "ja")) == otherDefaultName)
+        #expect(only.displayName(language: Locale(identifier: "en")) == otherDefaultName)
         store.rename(only, to: "ライブラリ")
         store.reload()
         #expect(only.displayName(language: Locale(identifier: "en")) == "ライブラリ")
