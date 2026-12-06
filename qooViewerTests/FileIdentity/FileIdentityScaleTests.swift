@@ -47,33 +47,19 @@ struct FileIdentityScaleTests {
         #expect(library.collections.missingBookSweep().isEmpty)
     }
 
-    @Test("既存の行からの写し取りと、記録の索引の読み直しは、何千冊でも 1 回の保存で済む")
-    func seedingAndIndexingManyRows() async throws {
-        let library = try InMemoryLibrary(label: "identity-scale-seed")
+    @Test("記録の索引の読み直しは、何千冊でも重くならない")
+    func indexingManyRecords() async throws {
+        let library = try InMemoryLibrary(label: "identity-scale-index")
         defer { library.close() }
-        let context = library.context
-        var bookIDs: Set<String> = []
         for index in 0..<Self.count {
-            let bookID = "/scale/book-\(index).cbz"
-            bookIDs.insert(bookID)
-            let layout = BookLayoutSettings(bookID: bookID)
-            layout.bookmarkData = Data([UInt8(index % 256)])
-            context.insert(layout)
-            context.insert(Bookmark(bookID: bookID, pageIndex: 0, name: "p", bookmarkData: Data([1])))
+            library.fileRecords.register(FileRegistration.Facts(
+                path: "/scale/book-\(index).cbz", isDirectory: false, bookmark: Data([UInt8(index % 256)]), node: nil), saving: false)
         }
-        try context.save()
-
-        var start = ContinuousClock.now
-        let items = await FileRecordSeed.items(knownBookIDs: bookIDs, modelContext: context, folders: [], history: [])
-        record("seed items (main)", start)
-        start = ContinuousClock.now
-        #expect(await library.fileRecords.seedIfEmpty(items) == Self.count)
-        record("seed insert (main)", start)
-        #expect(library.fileRecords.saveCount == 1)
+        library.fileRecords.save()
 
         // 次の起動と同じく、索引を表から読み直す(新しいストアで最初に引く)。
-        let reopened = FileRecordStore(modelContext: context)
-        start = ContinuousClock.now
+        let reopened = FileRecordStore(modelContext: library.context)
+        let start = ContinuousClock.now
         #expect(reopened.probe(forPath: "/scale/book-0.cbz") != nil)
         record("index build (main)", start)
     }

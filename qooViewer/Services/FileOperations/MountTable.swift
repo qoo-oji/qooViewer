@@ -158,6 +158,18 @@ nonisolated struct MountTable: Sendable {
         return trimmed
     }
 
+    /// 文字列だけで「同じ場所か・その配下か」を比べるための形: Unicode の正規化を NFC に揃え、頭の `/private` を外し、末尾の `/` を落とす
+    /// (`standardizedFileURL` の `/private` は実在に左右されるので使わない ―― docs/13)。**片側が実体のパスとは限らない比べ方**が使う:
+    /// シークレットフォルダの照合(本のパスは一覧・読み込み・サムネイルの綴りのまま来る。漏れると記録が残るので緩めない)と、同期フォルダの
+    /// 直下か(ネットワークの共有の上のフォルダは打ったままの綴り ―― `AutoFolder`)。同定(在るか・同じ物か)には使わない ―― それは
+    /// 共通の判定(`FileJudgement`)の仕事。2026-12-06(段 9a)に `BookExistenceProbe.comparablePath` からここへ移した(同じ規則)。
+    static func comparable(_ path: String) -> String {
+        var path = path.precomposedStringWithCanonicalMapping
+        if path.hasPrefix("/private/") { path.removeFirst("/private".count) }
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        return path
+    }
+
     /// `path` が `ancestor` そのものかその配下か。素の hasPrefix だと `/Volumes/A` が
     /// `/Volumes/AB` に一致するので、区切りまで含めて見る。
     static func path(_ path: String, isAtOrUnder ancestor: String) -> Bool {

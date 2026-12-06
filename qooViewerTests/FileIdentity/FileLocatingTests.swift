@@ -137,6 +137,35 @@ struct FileLocatingTests {
         await fixture.stores.collectionStore.settleExistenceRefresh()
     }
 
+    @Test("「ほかの本」には、ブックマークを作れた(開ける)本だけを並べる。作れなかった本は付け替えない")
+    func otherBooksWithoutABookmarkAreLeftOut() async throws {
+        let fixture = try await makeFixture("locate-others-no-bookmark", books: ["01.cbz", "02.cbz", "03.cbz"])
+        defer { fixture.harness.close() }
+        for name in ["01.cbz", "02.cbz", "03.cbz"] {
+            try moveWithoutTrail(fixture.shelf.appendingPathComponent(name), to: fixture.elsewhere.appendingPathComponent(name))
+        }
+        await judge(fixture)
+        let old = try #require(fixture.collection.items.first { $0.bookID.hasSuffix("01.cbz") }?.bookID)
+        // 03 は許可の外にある(ブックマークを作れない)ものとして確かめる。
+        var locating = fixture.locating()
+        locating.inspectOther = { url in
+            guard case .accepted(var facts) = FileRegistration.inspect(url, makesBookmark: true) else { return .notFound }
+            if url.lastPathComponent == "03.cbz" { facts.bookmark = nil }
+            return .accepted(facts)
+        }
+
+        let (outcome, responder) = await locate(
+            fixture, locating, bookID: old, name: "01", replies: [
+            .choose([fixture.elsewhere.appendingPathComponent("01.cbz")]), .response(.OK),
+        ])
+
+        #expect(outcome.relocatedCount == 2)
+        #expect(responder.presentations.last?.messageText == "Change the location of 1 other book to “elsewhere” too?")
+        await fixture.stores.lastFileSystemChangeHandling?.value
+        #expect(fixture.collection.items.contains { $0.bookID.hasSuffix("/shelf/03.cbz") }, "開けない本を付け替えた")
+        await fixture.stores.collectionStore.settleExistenceRefresh()
+    }
+
     @Test("「ほかの本も」を取り消すと、指した 1 冊だけを付け替える")
     func decliningOthersMovesOnlyTheChosenBook() async throws {
         let fixture = try await makeFixture("locate-others-declined", books: ["01.cbz", "02.cbz"])

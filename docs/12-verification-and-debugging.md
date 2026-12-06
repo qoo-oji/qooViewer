@@ -195,7 +195,8 @@ Release と同じ権限の使い捨てのアプリを作る:
 
 「このファイルは同じものか」に関わる API は、**思い込みが当たらない**ところが多いので測ります
 (結論は [06](06-persistence.md#移動リネームへの追従) / [10](10-sandbox-and-security.md) と
-`FileNodeIdentifier` / `BookLocationResolver` の型コメントが正典)。
+`FileNodeIdentifier` の型コメントと、同定の共通化の review の実測 ―― `docs/plans/file-identity-review-2026-12-06.md` §4 ―― が正典。
+同定の共通化の段 2 の実機確認の道具は `scripts/dev/file-identity-devcheck.py`)。
 
 - **ディスクイメージで測る。** `hdiutil create -size 10m -fs APFS -volname X -quiet X.dmg` →
   `hdiutil attach -nobrowse` → `stat -f "st_dev=%d st_ino=%i"` → `hdiutil detach`。

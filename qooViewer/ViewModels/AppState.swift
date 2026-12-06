@@ -1552,7 +1552,10 @@ final class AppState: ObservableObject {
                                 from: loadURL,
                                 // シークレットフォルダの本はページ一覧のキャッシュも読み書きしない(シークレットウインドウと同じ。
                                 // SecretFolderStore)。棚を読み替えた先で決める(棚の外にシークレットフォルダの本だけがある形もある)。
-                                cachesPageList: cachesPageList && !SecretFolderStore.isSecretAppWide(candidate),
+                                // 読み込むのは実体のパス(`loadURL`)なので、渡された綴りと実体のパスの両方で確かめる(2026-12-06 の
+                                // ブランチのレビュー: シークレットフォルダは実体のパスで持つので、リンク越しの綴りだけで見ると漏れた)。
+                                cachesPageList: cachesPageList && !SecretFolderStore.isSecretAppWide(candidate)
+                                    && !SecretFolderStore.isSecretAppWide(loadURL),
                                 nestedArchiveMemoryLimitBytes: nestedArchiveMemoryLimitBytes,
                                 onProgress: onProgress
                             )
@@ -1711,13 +1714,8 @@ final class AppState: ObservableObject {
                         let pageKeys = book.pages.map(\.sortKey)
                         self.layoutStore?.repairStalePageKeys(forBookID: book.id, currentPageKeys: pageKeys)
                         self.bookmarkStore?.repairStalePageKeys(forBookID: book.id, currentPageKeys: pageKeys)
-                        // 識別子の補完(backfill)は4つのストアすべてに対して行う。
-                        // 識別子を持たない古い行に足すのが元々の役目だったが、**ボリュームUUIDを
-                        // 持たない行をUUIDでの照合へ昇格させる唯一の経路**でもある
-                        // (FileNodeIdentifier.needsBackfill参照)。ここで4つ揃えておかないと、
-                        // マウント順でデバイス番号が変わる外付けの本で、追従するストアと
-                        // しないストアが混ざる。識別子の取得は1回で済ませて使い回す
-                        // (未接続のボリュームでは秒単位ブロックしうる問い合わせのため。上で求めた値)。
+                        // 識別子の補完(backfill)。段 8b から行には書かず、同定の記録にだけ足す(まだ無いときだけ)。識別子の取得は
+                        // 1 回で済ませて使い回す(未接続のボリュームでは秒単位ブロックしうる問い合わせのため。上で求めた値)。
                         if let identifier {
                             self.layoutStore?.backfillFileNodeIdentifier(
                                 forBookID: book.id, identifier: identifier
@@ -2354,7 +2352,7 @@ final class AppState: ObservableObject {
     /// 一覧の並びの 1 冊を確かめる材料(コレクションの項目が見つからなくなっていれば、パスで確かめる)。
     private func sequenceProbe(for entry: BookSequence.Entry) -> BookSequence.Probe {
         if case .collectionItem(let id, _) = entry, let item = collectionStore?.item(withID: id) {
-            return BookSequence.Probe(path: item.bookID, bookmark: collectionStore?.bookmarkData(for: item) ?? item.bookmarkData)
+            return BookSequence.Probe(path: item.bookID, bookmark: collectionStore?.bookmarkData(for: item))
         }
         return BookSequence.Probe(path: entry.path, bookmark: nil)
     }

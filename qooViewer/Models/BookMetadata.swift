@@ -95,44 +95,18 @@ final class BookMetadata {
     /// ファイル(EPUB/PDF/ComicInfo.xml)の持つ書誌情報を取り込んだか。取り込みは 1 冊につき 1 度だけ。
     var didImportSourceMetadata: Bool = false
 
-    /// この本を指すセキュリティスコープ付きブックマーク(Bookmark.bookmarkDataと同じもの)。
-    /// 「メタデータの編集」ウインドウ、およびEPUB/PDF出力が、今開いていない本の実ファイルへ
-    /// アクセスする必要がある場合に使う。取得できなかった場合はnil。
-    var bookmarkData: Data?
+    // 世代 9 で手がかりの列 `bookmarkData`・`inodeNumber`・`volumeDeviceNumber`・`volumeUUID` を外した(2026-12-06) ―― 本の手がかりは
+    // 同定の記録 `FileRecord` がパスごとに持つ。以前の版の値は `StoreHintMigration` が記録へ写してから消した。
 
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 
-    /// ファイルパスだけでなくファイルノード(iノード番号)でも識別し、同一ボリューム内での
-    /// 移動・リネームを引き継げるようにするためのもの(Bookmark/BookLayoutSettingsと同じ仕組み。
-    /// BookMetadataStore.reconcileBookIDIfMoved(book:)が本を開き直したときに照合する)。
-    var inodeNumber: Int64?
-    var volumeDeviceNumber: Int64?
-    /// ボリュームのUUID。**デバイス番号だけではボリュームを同定できない**(マウント順で変わる)
-    /// ことが実測で分かったため後から追加した。詳細はFileNodeIdentifierの型コメント参照。
-    ///
-    /// **後追加なのでOptional**(SwiftDataの軽量マイグレーション)。既存の行はnilで入り、
-    /// その本を開いたときにストアのbackfillFileNodeIdentifierが書き足す。
-    var volumeUUID: String?
-
-    init(
-        bookID: String,
-        author: String = "",
-        title: String = "",
-        series: String = "",
-        seriesIndex: String = "",
-        bookmarkData: Data? = nil,
-        fileNodeIdentifier: FileNodeIdentifier? = nil
-    ) {
+    init(bookID: String, author: String = "", title: String = "", series: String = "", seriesIndex: String = "") {
         self.bookID = bookID
         self.author = author
         self.title = title
         self.series = series
         self.seriesIndex = seriesIndex
-        self.bookmarkData = bookmarkData
-        self.inodeNumber = fileNodeIdentifier?.inodeNumber
-        self.volumeDeviceNumber = fileNodeIdentifier?.volumeDeviceNumber
-        self.volumeUUID = fileNodeIdentifier?.volumeUUID
         let now = Date()
         self.createdAt = now
         self.updatedAt = now
@@ -178,13 +152,6 @@ final class BookMetadata {
     /// 並べ替えに使う巻の数(qooMeta の並べ替え用の数、無ければ表示用の巻を数として読んだもの)。
     var sortableVolume: Double? { volumeSort ?? numericSeriesIndex }
 
-    /// inodeNumber/volumeDeviceNumberが両方揃っている場合のみFileNodeIdentifierとして返す。
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
 
     /// すべての欄が空かどうか。「登録はされているが中身が何も無い」行を作らないための
     /// 判定に使う(BookMetadataStore.upsertは、すべて空の内容で登録しようとした場合は

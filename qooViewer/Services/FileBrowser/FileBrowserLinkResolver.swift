@@ -188,7 +188,7 @@ nonisolated enum FileBrowserLinkResolver {
         guard let data = try? URL.bookmarkData(withContentsOf: url),
               let recorded = URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: data)?.path
         else { return .unresolvable }
-        let recordedOutcome = followSymbolicLinks(URL(fileURLWithPath: recorded), mayRead: mayRead)
+        let recordedOutcome = followSymbolicLinks(URL(filePath: recorded), mayRead: mayRead)
         guard case .target(let recordedTarget) = recordedOutcome else { return recordedOutcome }
         if FileManager.default.fileExists(atPath: recordedTarget.path) { return .target(recordedTarget) }
         var isStale = false
@@ -214,13 +214,16 @@ nonisolated enum FileBrowserLinkResolver {
     }
 
     /// 辿った結果と、止まった時点のパス(`.target` ならその先、`.refused` なら断った段まで解いたパス)。
+    ///
+    /// この型の中で URL は `URL(filePath:)` で作る(2026-12-06 のブランチのレビュー)。`URL(fileURLWithPath:)` は向き(`isDirectory:`)を
+    /// 渡さないとパスを stat するので、`mayRead` が断る前に共有の段へ触り、応答しない共有で FileIO のスレッドが止まった。
     private static func walk(_ path: URL, mayRead: (URL) -> Bool, maxHops: Int) -> (outcome: Outcome, reached: URL) {
         var components = lexicalComponents(of: path.path)
-        func current() -> URL { URL(fileURLWithPath: "/" + components.joined(separator: "/")) }
+        func current() -> URL { URL(filePath: "/" + components.joined(separator: "/")) }
         var hops = 0
         var index = 0
         while index < components.count {
-            let prefix = URL(fileURLWithPath: "/" + components[0...index].joined(separator: "/"))
+            let prefix = URL(filePath: "/" + components[0...index].joined(separator: "/"))
             guard mayRead(prefix) else { return (.refused, current()) }
             var status = stat()
             guard lstat(prefix.path, &status) == 0 else { break }
@@ -236,9 +239,12 @@ nonisolated enum FileBrowserLinkResolver {
             }
             index += 1
         }
-        // 無い段で止まった残りも含めて、最後のパス全体をもう一度確かめる(呼ぶ側はこのパスを stat する)。
+        // 無い段で止まった残りも含めて、最後のパス全体をもう一度確かめる(呼ぶ側はこのパスを stat する)。読んでよいと分かった後だけ、
+        // 向き(フォルダか)の入った URL にする(呼ぶ側・テストは URL をそのまま比べる。ここで stat してよいのは `mayRead` が通した後)。
         let target = current()
-        return (mayRead(target) ? .target(target) : .refused, target)
+        guard mayRead(target) else { return (.refused, target) }
+        let readable = URL(fileURLWithPath: target.path)
+        return (.target(readable), readable)
     }
 
     /// `readlink` の値を絶対パスにする。相対ならリンクのあるフォルダから。`.`・`..` は**字面で**畳む(型コメント)。
@@ -246,7 +252,7 @@ nonisolated enum FileBrowserLinkResolver {
         let absolute = destination.hasPrefix("/")
             ? destination
             : link.deletingLastPathComponent().path + "/" + destination
-        return URL(fileURLWithPath: "/" + lexicalComponents(of: absolute).joined(separator: "/"))
+        return URL(filePath: "/" + lexicalComponents(of: absolute).joined(separator: "/"))
     }
 
     /// パスの段(`.`・`..` を字面で畳んだもの)。

@@ -58,7 +58,7 @@
 | `didImportSourceLayout` | EPUB/PDF/ComicInfo のレイアウトを取り込み済みか(下記) |
 | 指紋3つ | 差し替え検知(→ [06](06-persistence.md#指紋と差し替え検知)) |
 | `bookmarkData` | 今開いていない本を編集ウインドウで扱うためのセキュリティスコープ付きブックマーク |
-| `coverPageKey` / `coverPageDisplayName` / `externalCoverBookmarkData` / `externalCoverFileName` | 書き出しのカバー画像の上書き(→ [08](08-export-and-import.md)) |
+| `coverPageKey` / `coverPageDisplayName` / `externalCoverPath` / `externalCoverFileName` | 書き出しのカバー画像の上書き(→ [08](08-export-and-import.md))。外部の画像は実体のパスで同定の記録を引く(世代 9。以前は `externalCoverBookmarkData`) |
 | `contrastCorrectionEnabled` | 白黒補正(狭義のレイアウトではない) |
 | `hasEpubLayoutLock` | **未使用**(スキーマ変更を避けて残してある) |
 
@@ -113,7 +113,7 @@
   回すときは今見えている向き(`PageLoader.effectiveRotation`)から足し、結果がファイルの向きと同じでも記録は残す。消すのは「元の向きに戻す」
   だけ。EXIF の左右反転(2・4・5・7)は、記録したページでは捨てる。
 - `PageLayoutOverride` とは別のモデル(あちらは「行がある = 単ページ/見開き/除外の指定がある」で読まれている)。書き手は `LayoutStore` だけで、
-  付け替え(`reconcileBookIDIfMoved` / `applyBookRelocation` / `repairStalePageKeys`、`PageKeyRelocation`)・「レイアウト」の削除
+  付け替え(`applyBookRelocation` / `repairStalePageKeys`、`PageKeyRelocation`)・「レイアウト」の削除
   (`discardPageLayout`)・その本の保存データの削除(`deleteLayoutRow`)・保存データの JSON(`ExportedBookLayout.rotations`。formatVersion は据え置き)を
   `PageLayoutOverride` と同じ道で通る。新しく書くときは `BookLayoutSettings` の行も作る(差し替え検知と移動の追従の手がかり)。
 - **シークレットでなければ記録する**(ユーザー要望)。記録を残さない本(`skipsPersistence`: シークレットウインドウ・シークレットフォルダ・

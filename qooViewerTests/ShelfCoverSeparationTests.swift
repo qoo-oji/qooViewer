@@ -71,7 +71,7 @@ struct ShelfCoverSeparationTests {
         let settings = try #require(library.layouts.bookLayoutSettings(forBookID: bookID))
         settings.coverPageKey = nil
         settings.coverPageDisplayName = nil
-        settings.externalCoverBookmarkData = Data([0xAB, 0xCD])
+        settings.externalCoverPath = "/nowhere/lost-cover.webp"
         settings.externalCoverFileName = "表紙.webp"
         try library.context.save()
     }
@@ -102,7 +102,7 @@ struct ShelfCoverSeparationTests {
 
         let settings = try #require(library.layouts.bookLayoutSettings(forBookID: item.bookID))
         // 書き出し側は空に。指し示す先はもう無く、既に既定へ落ちていたので何も失われない。
-        #expect(settings.externalCoverBookmarkData == nil)
+        #expect(settings.externalCoverPath == nil)
         #expect(settings.externalCoverFileName == nil)
         #expect(settings.coverPageKey == nil)
         // 棚側が絵を引き取った。

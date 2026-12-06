@@ -341,8 +341,8 @@ final class BookMetadataStore: ObservableObject {
             return unchanged && !filled ? .noChange : .updated(existing)
         }
 
-        // 行には手がかりを書かない(同定の記録にだけ。段 8b)。
-        let created = BookMetadata(bookID: bookID, bookmarkData: nil, fileNodeIdentifier: nil)
+        // 手がかりは同定の記録にだけ(段 8b。世代 9 から行に列が無い)。
+        let created = BookMetadata(bookID: bookID)
         if let anchors {
             fileRecords?.adoptIfMissing(path: bookID, bookmark: anchors.bookmarkData, identifier: anchors.fileNodeIdentifier)
         }

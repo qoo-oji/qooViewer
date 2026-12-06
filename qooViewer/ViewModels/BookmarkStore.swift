@@ -729,13 +729,6 @@ final class BookmarkStore: ObservableObject {
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
     }
 
-    /// この本を指すセキュリティスコープ付きブックマークのうち、最初に見つかったもの。
-    /// ファイルの実在確認は行わずデータ自体を返す
-    /// (「本ごとの保存データを削除」ウインドウが、実在するかどうかを自分で判定するために使う)。
-    func anyBookmarkData(forBookID bookID: String) -> Data? {
-        (bookmarksByBookID()[bookID] ?? []).compactMap(\.bookmarkData).first
-    }
-
     /// すべてのブックマークを削除する。環境設定「リセット」タブの「すべての
     /// ブックマーク・読書履歴を削除」から呼ばれる、緊急時向けの強力な操作
     /// (ResetDataSettingsView参照)。

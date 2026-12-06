@@ -155,6 +155,15 @@ struct FileIdentityPartsTests {
         #expect(refreshed != nil)
     }
 
+    @Test("記録したパスがゴミ箱の中なら(「置き換える」で付け替えた行き先)、在っても「ゴミ箱の中」")
+    func recordedPathInsideTheTrashIsInTrash() throws {
+        let temporary = try TemporaryDirectory("identity-recorded-in-trash")
+        let trash = try temporary.directory(".Trash")
+        let file = trash.appendingPathComponent("book.cbz")
+        try write(file)
+        #expect(FileJudgement.judge(probe(file, bookmark: nil), context: Self.plainContext) == .inTrash)
+    }
+
     @Test("ゴミ箱の中へ解けたら「ゴミ箱の中」")
     func trashedIsInTrash() throws {
         let temporary = try TemporaryDirectory("judge-trash")

@@ -22,7 +22,8 @@ nonisolated enum CollectionItemOpenProbe {
     struct Material: Sendable {
         let itemID: UUID
         let title: String
-        let bookmark: Data
+        /// 同定の記録のブックマーク(記録が無い・持たない本は nil ―― パスで確かめる)。
+        let bookmark: Data?
         let recordedPath: String
 
         /// - Parameter store: 本へ届くブックマークを同定の記録から読む(`CollectionStore.bookmarkData(for:)`)。
@@ -30,7 +31,7 @@ nonisolated enum CollectionItemOpenProbe {
         init(_ item: CollectionItem, store: CollectionStore?) {
             itemID = item.id
             title = item.title
-            bookmark = store?.bookmarkData(for: item) ?? item.bookmarkData
+            bookmark = store?.bookmarkData(for: item)
             recordedPath = item.bookID
         }
     }
@@ -53,7 +54,7 @@ nonisolated enum CollectionItemOpenProbe {
                     // 場所は保存データから本の場所を割り出す口で(StoredBookLocator。2026-12-06、同定の共通化の段 3e。以前は
                     // CollectionStore.existingURL)。開く操作なので、未接続のボリュームへは繋ぎに行く。
                     if let url = StoredBookLocator.resolveNow(
-                        .init(bookID: material.recordedPath, bookmarks: [material.bookmark]), purpose: .userOpen) {
+                        .init(bookID: material.recordedPath, bookmarks: material.bookmark.map { [$0] } ?? []), purpose: .userOpen) {
                         return .found(url)
                     }
                     return .notFound(location(of: material))

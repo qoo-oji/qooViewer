@@ -50,6 +50,9 @@ struct CollectionAutoFolderRow: View {
     /// 1文字ごとに描き直されるので、落ちたネットワーク共有のパスを打つと1文字ごとに
     /// メインが止まる。確認はメインアクターの外で行い、結果だけをここへ写す。
     @State private var folderStatus: FileJudgement.Status?
+    /// 在ると判定された物がフォルダでない(ファイルのパスを打った)。「見つかりません」を出す(共通の判定へ移す前の
+    /// `FolderExistenceProbe.isDirectory` と同じ答え ―― 2026-12-06 のブランチのレビューで、移したときに抜けていたのを戻した)。
+    @State private var folderIsNotDirectory = false
     /// 「選択…」で最後に選んだフォルダと、パネルを閉じた時点で見ていた場所(`panelStartDirectory`)。
     @State private var lastChoice: (chosen: URL, panelDirectory: URL)?
 
@@ -68,7 +71,9 @@ struct CollectionAutoFolderRow: View {
         guard let folder, let folderStatus else { return nil }
         switch folderStatus {
         case .missing: return .notFound
-        case .present, .respelled, .moved: return folderAccess.isPathCovered(folder) ? nil : .needsAccess
+        case .present, .respelled, .moved:
+            if folderIsNotDirectory { return .notFound }
+            return folderAccess.isPathCovered(folder) ? nil : .needsAccess
         case .inTrash, .offline, .unverifiable: return nil
         }
     }
@@ -135,6 +140,7 @@ struct CollectionAutoFolderRow: View {
         // (2026-12-06 からは共通の判定 FileRecordStore.judgeForUse。期限を過ぎたら「確かめられない」)。
         .task(id: folder?.path ?? "") {
             folderStatus = nil
+            folderIsNotDirectory = false
             guard let path = folder?.path else { return }
             // 待ち: 打っている間は確かめない(入力が止まってから)。
             try? await Task.sleep(for: .milliseconds(300))
@@ -143,6 +149,25 @@ struct CollectionAutoFolderRow: View {
             let normalized = MountTable.normalized(path)
             let status = await collectionStore.fileRecords.judgeForUse(paths: [normalized])[normalized]
             guard !Task.isCancelled else { return }
+            // 在ると答えたときだけ、フォルダかを見る(判定は種類を見ない)。在ると答えたのでボリュームは応答しているが、念のため期限つき
+            // (過ぎたら分からない = 言わない)。リンクはたどる(以前の fileExists と同じ)。
+            var isNotDirectory = false
+            let existing: String? = switch status {
+            case .present?: normalized
+            case .respelled(let canonical)?: canonical
+            default: nil
+            }
+            if let existing {
+                let isDirectory = try? await FileIO.withDeadline(.seconds(5)) {
+                    await FileIO.perform { () -> Bool in
+                        var isDirectory: ObjCBool = false
+                        return FileManager.default.fileExists(atPath: existing, isDirectory: &isDirectory) && isDirectory.boolValue
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                isNotDirectory = isDirectory == false
+            }
+            folderIsNotDirectory = isNotDirectory
             folderStatus = status
         }
         // 外(パネル・ドロップ・別のウインドウ)から変わったときに欄を追従させる。

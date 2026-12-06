@@ -117,7 +117,7 @@ final class AppStores: ObservableObject {
     /// ファイル・フォルダの同定の記録(FileRecordStore。2026-12-06、docs/plans/file-identity-plan-2026-12-06.md)。段 1 では表を保つ
     /// だけで、どの機能もまだ読まない。メニューバーは読まないので allObjectWillChangePublishers には足さない。
     let fileRecords: FileRecordStore
-    /// アプリの外で移った物のうち、この起動の間に付け替えを試したもの(古いパス。reportFoundRelocations)。
+    /// アプリの外で移った物のうち、付け替えを試したのに記録がまだ古いパスに残っているもの(古いパス。reportFoundRelocations)。
     private var outsideMoveAttempted: Set<String> = []
     /// テキストの欄を編集しているか(編集メニューの「取り消す」「やり直す」の淡色。TextEditingMenuState の型コメント)。
     let textEditingMenuState = TextEditingMenuState()
@@ -137,6 +137,10 @@ final class AppStores: ObservableObject {
     private var smartLibraryFeatureSubscription: AnyCancellable?
     /// コレクションの本の一覧・対象フォルダの変化の購読(`metadataCorpusStore` へ記録する)。
     private var metadataCorpusSubscriptions: Set<AnyCancellable> = []
+    /// 綴りの対応表を作り直す契機(よく使う項目の変化・ボリュームの着脱)の購読(`refreshPathSpellings`)。
+    private var pathSpellingSubscriptions: Set<AnyCancellable> = []
+    /// 綴りの対応表を作り直した回の番号(後から頼んだ回の結果だけを当てる)。
+    private var pathSpellingGeneration = 0
     /// 起動時の掃除(行の無い表紙・元画像・札の絵)を済ませたか。ライブラリ機能がOFFで起動したら、最初にONになるまで先送りする。
     private var didSweepLibraryOrphans = false
     /// 作ったときの選択(AppStores.Dependencies)。起動の後で切り替わる仕事(機能の ON/OFF)も、これに従う。
@@ -390,6 +394,21 @@ final class AppStores: ObservableObject {
         // 解析した本はすべて DB に登録する(利用者の指示 2026-09-22。BookMetadataRecord の型コメント)。以前の下書き
         // (drafts.json)を DB へ移し、規則が変わったらロックしていない行を読み直す。テストの中では動かさない(本物の
         // drafts.json を読んで消すため。テストは自分のストアで確かめる)。
+        // 綴りの対応表(PathSpellings。2026-12-06、§16-A1)。アプリに 1 つの表なので、アプリに 1 つのストアのときだけ作る(テストは自分の
+        // 表を渡す ―― 共有の状態に触らない)。起動時・よく使う項目が変わったとき・ボリュームの着脱のとき。
+        if dependencies.isAppWide {
+            favoriteLocations.$items
+                .map { $0.map(\.path) }
+                .removeDuplicates()
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.refreshPathSpellings() } }
+                .store(in: &pathSpellingSubscriptions)
+            let workspace = NSWorkspace.shared.notificationCenter
+            Publishers.Merge(workspace.publisher(for: NSWorkspace.didMountNotification),
+                             workspace.publisher(for: NSWorkspace.didUnmountNotification))
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.refreshPathSpellings() } }
+                .store(in: &pathSpellingSubscriptions)
+        }
         if dependencies.runsLaunchSweeps {
             collectionStore.renameGroupsClashingWithDefaultName()
             dependencies.metadataDraftStore?.migrate(into: metadataStore, rules: metadataRulesStore.rules)
@@ -405,7 +424,8 @@ final class AppStores: ObservableObject {
                 // フォルダの許可の解決(裏で走る。FolderAccessStore.reloadInBackground)が済んでから始める。済む前は許可したフォルダの
                 // 配下の本が「許可の外」に見え、在るかを確かめきれないまま見送られる(2026-09-27、表示の切り替えの監査の 11)。
                 // 応答しない共有の許可があると解決が戻らないので、待つのは期限まで(過ぎたら今の許可で進む ―― 見送った本は消さない側に
-                // 倒れるだけ。BookExistenceProbe)。
+                // 倒れるだけ。BookExistenceProbe)。材料は同定の記録(段 9a。以前の版の行の手がかりは、ストアを開く前に StoreHintMigration
+                // が写してある)。
                 let folderAccess = self.folderAccess
                 _ = try? await FileIO.withDeadline(Self.launchFolderAccessWaitLimit) { @MainActor in
                     await folderAccess.waitForPendingResolutions()
@@ -413,18 +433,18 @@ final class AppStores: ObservableObject {
                 await NonBookFolderSweeper.sweep(
                     collectionStore: self.collectionStore,
                     bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore, metadataStore: self.metadataStore,
-                    folderAccess: self.folderAccess, modelContext: context)
+                    modelContext: context)
             }
-            // 同定の記録を既存の行から写す(表が空のときだけ。FileRecordStore.seedIfEmpty)。全部の表を読むので、起動の続きを
-            // 待たせないよう、この番の後で。
-            // 続けて、記録の無いフォルダの設定を登録する(段 5。FileRecordStore.registerFolderSettings ―― 外での移動・「見つからない」の
+            // 記録の無いフォルダの設定を登録する(段 5。FileRecordStore.registerFolderSettings ―― 外での移動・「見つからない」の
             // 判定は共通の部品が受け持つ。以前は FolderSettingBookmarks が設定ごとの控えで追っていた)。
-            // その後で、アプリの控え(履歴・書き出し先)が持っていた以前のブックマークを記録へ写して消す(段 7。写し取りより先に記録が
-            // できると、空の表からの写し取りが走らない)。
+            // その後で、アプリの控え(履歴・書き出し先)が持っていた以前のブックマークを記録へ写して消す(段 7。どちらも、無い記録だけを
+            // 足す)。保存データの行の手がかりは、ストアを開く前に StoreHintMigration が写してある(段 9b。以前はここで起動後の写し取り
+            // seedFileRecordsIfNeeded が、記録の表が空のときだけ走っていた)。
             Task { @MainActor [weak self] in
-                await self?.seedFileRecordsIfNeeded()
                 await self?.registerFolderSettingsIfNeeded()
                 self?.adoptLegacyAppBookmarks()
+                // どこからも指されなくなった記録を消す(仕様 §1。登録と引き取りの後 ―― 消してから登録し直さないように)。
+                self?.pruneUnreferencedFileRecords()
             }
         }
         // メタデータ生成の母体の記録(コレクションの本・対象フォルダ)を保ち、メタデータ生成を動かす。規則の変更・付け替えた
@@ -481,8 +501,8 @@ final class AppStores: ObservableObject {
     ///   古いパスに残すと、その行から`bookID`で引く表紙の指定とメタデータが外れる(いったんは止めていた。2026-09-21 の監査の D2)
     /// - 保存データの書き出し・読み込み・削除(コレクションも対象のまま)
     /// - 「このアプリが知っている本」の一覧と、本の実体へ届くための最後の手がかり(`KnownBooks.collect`・
-    ///   `CollectionStore.allRegisteredBookIDs` / `anyBookmarkData(forBookID:)` ―― 「メタデータの編集」「本の書き出し」「保存データの
-    ///   削除」「コレクション表紙の読み込み」)。コレクションにしか無い本も編集・書き出しの対象で、権限もそこにしか無いことがある
+    ///   `CollectionStore.allRegisteredBookIDs` ―― 「メタデータの編集」「本の書き出し」「保存データの削除」「コレクション表紙の
+    ///   読み込み」)。コレクションにしか無い本も編集・書き出しの対象(本へ届く手がかりは同定の記録が持つ)
     /// これらは登録した本の全件フェッチを伴う(1回引けばキャッシュに残る)。**止めるのは「ライブラリのためだけの仕事」で、
     /// 「`CollectionItem`に触るもの全部」ではない**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D1)。
     ///
@@ -557,30 +577,6 @@ final class AppStores: ObservableObject {
         collectionStore.sweepOrphanedTileImages()
     }
 
-    /// 同定の記録を既存の行から写す(段 1。FileRecordStore.seedIfEmpty の型コメント)。表が空でなければ何もしない。
-    ///
-    /// ライブラリ機能が OFF でもコレクションの行から写す ―― 保存データを正しく保つ仕事で、`KnownBooks.collect` と同じく
-    /// `applyLibraryFeature` の「止めないもの」に当たる(コレクションにしか手がかりの無い本がある)。テストホストでは呼ばれない
-    /// (`runsLaunchSweeps` が false。Debug の保存データに書かない)。
-    func seedFileRecordsIfNeeded() async {
-        guard fileRecords.isEmpty else { return }
-        let known = KnownBooks.collect(from: KnownBooks.Sources(
-            metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, modelContext: modelContext
-        ))
-        let settingBookmarks = LegacyFolderSettingBookmarks.read(dependencies.defaults)
-        let folders = folderSettingPaths().map {
-            FileRecordSeed.Folder(path: $0, bookmark: settingBookmarks[$0])
-        }
-        let history = recentFiles.rowsForSeeding.compactMap { row in
-            row.bookmark.map { FileRecordSeed.HistoryEntry(path: row.path, isDirectory: row.isDirectory, bookmark: $0) }
-        }
-        let items = await FileRecordSeed.items(
-            knownBookIDs: known, modelContext: modelContext, folders: folders, history: history)
-        // 写した記録は起動時の判定(startAutomaticJudgement)より後にできるので、写したら確かめる。
-        if await fileRecords.seedIfEmpty(items) > 0 { fileRecords.scheduleJudgement() }
-    }
-
     /// フォルダの設定のパス(自動登録・同期フォルダ・スマートライブラリの対象・シークレットフォルダ・よく使う項目・自動リネームの対象)。
     /// 機能の ON/OFF に関わらず全部(OFF の間に動いても付いていけるように ―― 記録を保つのは止めない仕事)。
     private func folderSettingPaths() -> Set<String> {
@@ -592,6 +588,38 @@ final class AppStores: ObservableObject {
         // 書き出しの固定の保存先(段 7。書き込みの許可は記録のブックマークが持つ)。
         paths.formUnion(LastUsedFolderMemory.fixedExportFolderPaths(defaults: dependencies.defaults))
         return paths
+    }
+
+    /// 綴りの対応表を作り直す(`PathSpellings.make` を FileIO の上で。共有には触らない)。作り終えたら、シークレットフォルダの照合役を
+    /// 新しい表で作り直す。後から頼んだ回の結果だけを当てる。
+    func refreshPathSpellings() {
+        let roots = favoriteLocations.items.map(\.path)
+        pathSpellingGeneration += 1
+        let generation = pathSpellingGeneration
+        Task { @MainActor [weak self] in
+            let spellings = await FileIO.perform { PathSpellings.make(roots: roots) }
+            guard let self, generation == self.pathSpellingGeneration else { return }
+            PathSpellings.setAppWide(spellings)
+            self.secretFolderStore.refreshSpellings()
+        }
+    }
+
+    /// どこからも指されていない同定の記録を消す(起動時に 1 回。仕様 §1 ―― `FileRecordStore.pruneUnreferenced`)。記録を引く所を
+    /// すべて集める: 保存データの本(`KnownBooks`。コレクションの本はライブラリ機能が OFF でも)・フォルダの設定(書き出しの固定の保存先を
+    /// 含む)・履歴・前回の本・フォルダを選ぶパネルの控え・外部のカバー画像・いまビューアで開いている本。**記録を引く所を新しく足したら、
+    /// ここにも足す**(足し忘れると、その記録のブックマーク ―― 許可 ―― が次の起動で消える)。メインで値を集めるだけ(KnownBooks は
+    /// 起動時の `pruneParsedOnlyMetadata` と同じ量)。
+    func pruneUnreferencedFileRecords() {
+        var keep = KnownBooks.collect(from: KnownBooks.Sources(
+            metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+            collectionStore: collectionStore, modelContext: modelContext))
+        keep.formUnion(folderSettingPaths())
+        keep.formUnion(recentFiles.entries.map(\.path))
+        if case .path(let path)? = LastActiveBookStore.recorded(defaults: dependencies.defaults) { keep.insert(path) }
+        keep.formUnion(LastUsedFolderMemory.all(defaults: dependencies.defaults).compactMap { $0.lastFolderPath() })
+        keep.formUnion(layoutStore.externalCoverPaths())
+        keep.formUnion(ViewerViewModel.openBookIDs)
+        fileRecords.pruneUnreferenced(keeping: keep)
     }
 
     /// アプリの控えが段 7 より前に持っていたブックマークを同定の記録へ写して消す(起動時に 1 回。写し取りと設定の登録の後)。
@@ -613,10 +641,12 @@ final class AppStores: ObservableObject {
     ///
     /// - ビューアで開いている本(その中・その上のフォルダも)は見送る(試したことにもしない。閉じた後の確かめで付け替える ――
     ///   `BookRecordRelocator.excludingOpenBooks`。開いている本の保存データは、そのビューアが古いパスへ書き続けるため)。
-    /// - 同じ古いパスを試すのは起動の間に 1 回(移った先に行があって付け替わらなかった本を、確かめのたびに流し直さない)。
+    /// - 同じ古いパスを試すのは、記録がそこに残っている間は 1 回(移った先に記録があって付け替わらなかった物を、確かめのたびに流し
+    ///   直さない)。付け替えで記録が古いパスを離れたら忘れる(`handleFileSystemChange`) ―― 2026-12-06 のブランチのレビュー: 判定は
+    ///   アプリへ切り替えるたびに回るので、起動の間ずっと覚えていると、Finder で A → B → A → B と名前を変えた 3 回目の A → B が流れなかった。
     private func reportFoundRelocations(_ change: FileSystemChange, to changeCenter: FileSystemChangeCenter) {
         let allowed = BookRecordRelocator.excludingOpenBooks(change.relocations, openBookIDs: ViewerViewModel.openBookIDs)
-        let fresh = allowed.filter { outsideMoveAttempted.insert($0.from.path).inserted }
+        let fresh = allowed.filter { outsideMoveAttempted.insert(MountTable.normalized($0.from.path)).inserted }
         guard !fresh.isEmpty else { return }
         changeCenter.report(.foundOutsideTheApp(fresh))
     }
@@ -706,6 +736,10 @@ final class AppStores: ObservableObject {
     private func handleFileSystemChange(_ change: FileSystemChange) {
         // 同定の記録が先(仕様 §5。段 2 以降、ほかの受け手は記録から引く)。
         fileRecords.relocate(change)
+        // 記録が古いパスを離れた外での移動は、試した印を外す(同じパスへ戻って、また動いたときに流せるように ―― reportFoundRelocations)。
+        if !outsideMoveAttempted.isEmpty {
+            outsideMoveAttempted = outsideMoveAttempted.filter { fileRecords.record(forPath: $0) != nil }
+        }
         metadataCorpusStore.relocate(using: change)
         favoriteLocations.relocate(using: change)
         smartLibraryStore.relocate(using: change)
@@ -715,6 +749,8 @@ final class AppStores: ObservableObject {
         LastUsedFolderMemory.relocateAll(using: change, defaults: dependencies.defaults)
         folderAccess.handleFileSystemChange(change)
         autoRenameStore.relocateTargets(using: change)
+        // 書き出し用の外部のカバー画像(行は画像のパスで同定の記録を引く。世代 9)。
+        layoutStore.relocateExternalCovers(using: change)
         // 監視するフォルダは走査のときに張り直すので、付け替えたら走査を頼む。
         if collectionStore.relocateAutoFolders(using: change) { collectionAutoFolderScanner.scheduleScan() }
         smartLibraryCatalog.handleFileSystemChange(change)
@@ -750,6 +786,7 @@ final class AppStores: ObservableObject {
         fileBrowserFeatureSubscription = nil
         smartLibraryFeatureSubscription = nil
         metadataCorpusSubscriptions = []
+        pathSpellingSubscriptions = []
         fileRecords.releaseResources()
         metadataGenerator.stop()
         autoRenameService.stop()

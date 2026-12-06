@@ -14,7 +14,7 @@
 | 03 | [03-architecture.md](03-architecture.md) | 全体構造。アプリ全体で1つのもの/ウインドウごとのもの、シーン構成、橋渡しの仕組み、並行処理の規約 |
 | 04 | [04-book-loading.md](04-book-loading.md) | 本(フォルダ・書庫・PDF・EPUB)を開いてページ一覧を作るまで。入れ子書庫、ページの識別子 |
 | 05 | [05-page-display-and-memory.md](05-page-display-and-memory.md) | ページ画像のデコード・キャッシュ・先読み・メモリ管理。ソリッド7zの扱い |
-| 06 | [06-persistence.md](06-persistence.md) | 何をどこに保存するか。SwiftData の落とし穴、シークレットウインドウ、リセット |
+| 06 | [06-persistence.md](06-persistence.md) | 何をどこに保存するか。SwiftData の落とし穴、ファイル・フォルダの同定(同定の記録・判定・付け替え・場所を指定…)、移動への追従、シークレットウインドウ、リセット |
 | 07 | [07-page-order-layout-bookmarks.md](07-page-order-layout-bookmarks.md) | ページの並び順・見開きの組み方・レイアウト設定・ブックマークの鍵 |
 | 08 | [08-export-and-import.md](08-export-and-import.md) | EPUB/PDF/CBZ の書き出し、画像の書き出し、保存データ(JSON)の書き出し・読み込み |
 | 09 | [09-ui-and-windows.md](09-ui-and-windows.md) | 画面の構成、入力の扱い、パネルの見た目、補助ウインドウの共通の形、環境設定の方針 |
@@ -53,3 +53,5 @@
    (→ [11](11-forked-dependencies.md#ピンの更新手順))。
 5. すりガラスの面に文字やアイコンを載せたら、文字の輪郭の扱いを決める
    (→ [09](09-ui-and-windows.md#パネルの面と文字の輪郭))。
+6. ファイル・フォルダのパスやブックマークを機能ごとに持たない。同定の記録(`FileRecordStore`)と共通の判定・付け替えを通す
+   (→ [06](06-persistence.md#ファイルフォルダの同定同定の記録2026-12-06))。

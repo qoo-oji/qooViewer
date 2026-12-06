@@ -80,9 +80,14 @@ nonisolated enum FileJudgement {
         // 1. パスに在るか。lstat はサンドボックスの中でも許可なしで答える(§4-8)。
         var status = stat()
         if lstat(probe.path, &status) == 0 {
+            // 記録したパスがゴミ箱の中なら、在っても「ゴミ箱の中」(2026-12-06 のブランチのレビュー)。ファイルブラウザの「置き換える」で
+            // ゴミ箱へ送られた物の記録は、ゴミ箱の中のパスへ付け替わる(`FileSystemChange.replacedIntoTrash`)。以前の判定
+            // (`BookLocationResolver`)と同じく、ゴミ箱の中は「ある」に数えない(2026-09-19 の監査の H2)。取り消しで戻すと
+            // `returnedFromTrash` が記録を元の場所へ戻す。
+            if FileIdentityChecks.isInTrash(path: probe.path) { return .inTrash }
             let url = URL(filePath: probe.path, directoryHint: probe.isDirectory ? .isDirectory : .notDirectory)
             if let canonical = FileIdentityChecks.canonicalPath(of: url), canonical != probe.path {
-                return .respelled(canonical)
+                return FileIdentityChecks.isInTrash(path: canonical) ? .inTrash : .respelled(canonical)
             }
             return .present
         }

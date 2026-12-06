@@ -55,11 +55,17 @@ struct StorePersistenceTests {
         let store = try DisposableStore("upgrade-1.54")
         // 1.54が書いたストア: 外部ファイルを指定した本と、本の中のページを指定した本、
         // それぞれがコレクションに入っている。
+        // 外部ファイルのブックマークは本物の形で(移行は中身からパスを読む)。指していたファイルは消してある(実データでは 131 冊すべての
+        // 元ファイルが失われていた)。
+        let lostCover = store.file("lost-cover.webp")
+        try Data([0]).write(to: lostCover)
+        let lostCoverBookmark = try lostCover.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        try FileManager.default.removeItem(at: lostCover)
         do {
             let container = try store.open(SchemaSnapshot_1_54.types)
             let context = container.mainContext
             let external = SchemaSnapshot_1_54.BookLayoutSettings(bookID: "/books/external")
-            external.externalCoverBookmarkData = Data([1, 2, 3])
+            external.externalCoverBookmarkData = lostCoverBookmark
             external.externalCoverFileName = "cover.webp"
             let page = SchemaSnapshot_1_54.BookLayoutSettings(bookID: "/books/page")
             page.coverPageKey = "002.jpg"
@@ -73,7 +79,9 @@ struct StorePersistenceTests {
             context.insert(SchemaSnapshot_1_54.CollectionItem(bookID: "/books/external", collection: collection))
             try context.save()
         }
-        // 1.55以降で開く(ここで軽量マイグレーションが走る)。移行の本体をアプリと同じ関数で。
+        // 1.55以降で開く(ここで軽量マイグレーションが走る)。アプリと同じ順に、先に行の手がかり・外部のカバーを写し
+        // (StoreHintMigration。世代 9 から外部のカバーは画像のパスで持つ)、移行の本体をアプリと同じ関数で。
+        #expect(StoreHintMigration.runIfNeeded(storeURL: store.url, recordedGeneration: nil).covers == 1)
         do {
             let container = try store.openCurrent()
             let layouts = LayoutStore(
@@ -90,7 +98,7 @@ struct StorePersistenceTests {
         let external = try #require(rows.first { $0.bookID == "/books/external" })
         let page = try #require(rows.first { $0.bookID == "/books/page" })
         #expect(external.shelfCoverImageFileName == "migrated.jpg")
-        #expect(external.externalCoverBookmarkData == nil)
+        #expect(external.externalCoverPath == nil)
         #expect(page.shelfCoverPageKey == "002.jpg")
         #expect(page.coverPageKey == "002.jpg")
         // 移行と無関係なデータ(コレクション)も残っている。
@@ -261,7 +269,7 @@ struct StorePersistenceTests {
         #expect(metadata.metadata(forBookID: "/books/locked")?.isLocked == true)
     }
 
-    @Test("コレクションの「フォルダと同期する」と同期フォルダのボリュームの記録は、開き直しても残る(既定は足すだけ)")
+    @Test("コレクションの「フォルダと同期する」は、開き直しても残る(既定は足すだけ)")
     func collectionSyncChoiceSurvivesReopening() throws {
         let store = try DisposableStore("collection-sync")
         do {
@@ -272,7 +280,6 @@ struct StorePersistenceTests {
             let synced = BookCollection(name: "Synced", library: library)
             synced.autoFolderPath = "/books/synced"
             synced.autoFolderSyncs = true
-            synced.autoFolderVolume = "volume-1"
             let addOnly = BookCollection(name: "AddOnly", library: library)
             addOnly.autoFolderPath = "/books/add-only"
             context.insert(synced)
@@ -285,8 +292,6 @@ struct StorePersistenceTests {
         let addOnly = try #require(collections.first { $0.name == "AddOnly" })
         #expect(synced.autoFolderSyncs)
         #expect(synced.isSynced)
-        #expect(synced.autoFolderVolume == "volume-1")
-        #expect(addOnly.autoFolderVolume == nil)
         #expect(!addOnly.autoFolderSyncs)
         #expect(!addOnly.isSynced)
     }

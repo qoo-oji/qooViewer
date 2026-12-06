@@ -573,7 +573,7 @@ final class CollectionCoverExtractor: ObservableObject {
         // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。場所は保存データから本の場所を割り出す口
         // (StoredBookLocator。2026-12-06、同定の共通化の段 3e。以前は CollectionStore.existingURL)で、FileIO の上から。
         // 本へ届くブックマークは同定の記録のもの(CollectionStore.bookmarkData(for:)。2026-12-06、計画の段 3)。
-        let material = StoredBookLocator.Material(bookID: bookID, bookmarks: [collectionStore.bookmarkData(for: item)])
+        let material = collectionStore.locatorMaterial(for: item)
         let generationBeforeResolving = runGeneration
         // 解決を待つ間も「抽出の最中」として積み直させない(`resolvingItemIDs` のコメント)。
         resolvingItemIDs.insert(itemID)
@@ -631,8 +631,7 @@ final class CollectionCoverExtractor: ObservableObject {
             // 読んでいる途中で本が見えなくなった(外付けを抜いた・共有が落ちた)なら、本が壊れて
             // いるとは言えない。`.pending`のまま置き、実体確認の結果が変われば積み直される
             // (deferredItemIDsのコメント・型コメント「実体が見つからない本」参照)。
-            let currentMaterial = StoredBookLocator.Material(
-                bookID: current.bookID, bookmarks: [collectionStore.bookmarkData(for: current)])
+            let currentMaterial = collectionStore.locatorMaterial(for: current)
             if url != nil, snapshot.imageFileURL == nil,
                await FileIO.perform({ StoredBookLocator.resolveNow(currentMaterial, purpose: .background) }) == nil {
                 return

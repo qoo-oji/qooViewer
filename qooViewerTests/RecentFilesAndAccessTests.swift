@@ -84,13 +84,11 @@ struct RecentFilesAndAccessTests {
         suite.defaults.set([bookmark], forKey: "recentBookBookmarks")
         let store = RecentFilesStore(defaults: suite.defaults)
         store.attach(fileRecords: library.fileRecords)
-        #expect(store.rowsForSeeding.first?.bookmark == bookmark, "写し取りに渡す行はブックマークを添える")
 
         store.adoptLegacyBookmarks()
 
         #expect(library.fileRecords.probe(forPath: book.path)?.bookmark == bookmark)
         #expect(store.entries.map(\.path) == [book.path])
-        #expect(store.rowsForSeeding.first?.bookmark == nil)
         #expect(suite.storedDomain["recentBookBookmarks"] == nil)
         let json = try #require((suite.storedDomain["recentBookEntries"] as? Data).flatMap { String(data: $0, encoding: .utf8) })
         #expect(!json.contains("bookmark"))

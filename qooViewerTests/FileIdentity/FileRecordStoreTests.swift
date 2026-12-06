@@ -7,7 +7,7 @@ import Testing
 
 @testable import qooViewer
 
-/// 同定の記録の表の持ち主(`FileRecordStore`)と、既存の行からの写し取り(`FileRecordSeed`)。計画 docs/plans/file-identity-plan-2026-12-06.md §3。
+/// 同定の記録の表の持ち主(`FileRecordStore`)。既存の行からの写し取りは StoreHintMigrationTests。計画 docs/plans/file-identity-plan-2026-12-06.md §3。
 @MainActor
 struct FileRecordStoreTests {
     private func facts(_ path: String, isDirectory: Bool = false, bookmark: Data? = nil,
@@ -110,18 +110,26 @@ struct FileRecordStoreTests {
 
     // MARK: - 掃除
 
-    @Test("どこからも指されていない記録を消す")
-    func pruneRemovesUnreferenced() throws {
+    @Test("起動時の掃除は、指されていない記録だけを消す(この起動で登録・付け替えた記録は消さない)")
+    func pruningKeepsReferencedAndFreshRecords() throws {
         let library = try InMemoryLibrary(label: "records-prune")
         defer { library.close() }
-        let store = library.fileRecords
-        store.register(facts("/keep.cbz"))
-        store.register(facts("/drop.cbz"))
+        // 前の起動で作った記録(このストアの前に、別のストアが登録して保存した)。
+        let previous = FileRecordStore(modelContext: library.context)
+        for path in ["/books/kept.cbz", "/books/orphan.cbz"] {
+            previous.register(FileRegistration.Facts(path: path, isDirectory: false, bookmark: Data([1]), node: nil), saving: false)
+        }
+        previous.save()
+        // この起動のストア。開いたばかりの本(読書位置の行はまだ無い)を登録した。
+        let store = FileRecordStore(modelContext: library.context)
+        store.register(FileRegistration.Facts(path: "/books/just-opened.cbz", isDirectory: false, bookmark: Data([2]), node: nil))
 
-        store.pruneUnreferenced(keeping: ["/keep.cbz"])
+        store.pruneUnreferenced(keeping: ["/books/kept.cbz/"])
 
-        #expect(store.allPaths == ["/keep.cbz"])
-        #expect(try records(library).map(\.path) == ["/keep.cbz"])
+        #expect(store.record(forPath: "/books/kept.cbz") != nil)
+        #expect(store.record(forPath: "/books/just-opened.cbz") != nil)
+        #expect(store.record(forPath: "/books/orphan.cbz") == nil)
+        #expect(try records(library).map(\.path).sorted() == ["/books/just-opened.cbz", "/books/kept.cbz"])
     }
 
     // MARK: - 判定
@@ -301,47 +309,6 @@ struct FileRecordStoreTests {
         if case .moved? = quiet[moving.path] {} else { Issue.record("流さない判定が動いたと答えなかった") }
         #expect(quiet[gone.path] == .missing)
         #expect(reported.isEmpty)
-    }
-
-    // MARK: - 写し取り
-
-    @Test("写し取り: 本は行のブックマーク(コレクション → レイアウト → メタデータ → ブックマークの順)、フォルダ・履歴も入る")
-    func seedFromExistingRows() async throws {
-        let library = try InMemoryLibrary(label: "records-seed")
-        defer { library.close() }
-        let context = library.context
-        let layout = BookLayoutSettings(bookID: "/books/a.cbz")
-        layout.bookmarkData = Data([10])
-        context.insert(layout)
-        context.insert(Bookmark(bookID: "/books/a.cbz", pageIndex: 0, name: "p", bookmarkData: Data([20]),
-                                fileNodeIdentifier: FileNodeIdentifier(inodeNumber: 7, volumeDeviceNumber: 1, volumeUUID: "V")))
-        context.insert(Bookmark(bookID: "/books/folder-book", pageIndex: 0, name: "p", bookmarkData: Data([30])))
-        context.insert(BookReadingState(bookID: "/books/read-only.zip"))
-        try context.save()
-
-        let items = await FileRecordSeed.items(
-            knownBookIDs: ["/books/a.cbz", "/books/folder-book", "/books/read-only.zip"], modelContext: context,
-            folders: [.init(path: "/shelf/", bookmark: Data([40])), .init(path: "/books/folder-book", bookmark: Data([50]))],
-            history: [.init(path: "/books/read-only.zip", isDirectory: false, bookmark: Data([60])),
-                      .init(path: "/history/folder", isDirectory: true, bookmark: Data([70])),
-                      .init(path: "", isDirectory: false, bookmark: Data([80]))]
-        )
-        let byPath = Dictionary(uniqueKeysWithValues: items.map { ($0.path, $0) })
-        #expect(Set(byPath.keys) == ["/books/a.cbz", "/books/folder-book", "/books/read-only.zip", "/shelf", "/history/folder"])
-        #expect(byPath["/books/a.cbz"]?.bookmark == Data([10]))
-        #expect(byPath["/books/a.cbz"]?.node == .init(inodeNumber: 7, volumeUUID: "V"))
-        #expect(byPath["/books/a.cbz"]?.isDirectory == false)
-        #expect(byPath["/books/folder-book"]?.isDirectory == true)
-        #expect(byPath["/books/folder-book"]?.bookmark == Data([30]))
-        #expect(byPath["/books/read-only.zip"]?.bookmark == Data([60]))
-        #expect(byPath["/shelf"]?.bookmark == Data([40]))
-        #expect(byPath["/history/folder"]?.isDirectory == true)
-
-        let store = library.fileRecords
-        #expect(await store.seedIfEmpty(items) == 5)
-        #expect(try records(library).count == 5)
-        // 表が空でなければ何もしない。
-        #expect(await store.seedIfEmpty([.init(path: "/late", isDirectory: false, bookmark: nil, node: nil)]) == 0)
     }
 
     // MARK: - 配線

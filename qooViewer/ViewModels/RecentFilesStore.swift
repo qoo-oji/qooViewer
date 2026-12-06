@@ -585,11 +585,6 @@ final class RecentFilesStore: ObservableObject {
         defaults.removeObject(forKey: legacyDefaultsKey)
         publish(migrated)
     }
-
-    /// 同定の記録の写し取り(段 1。表が空のときだけ)に渡す行。段 7 より前の行はブックマークを添える(写し取りがそれで記録を作る)。
-    var rowsForSeeding: [(path: String, isDirectory: Bool, bookmark: Data?)] {
-        loadStored().filter { !$0.path.isEmpty }.map { ($0.path, $0.isDirectory, $0.bookmark) }
-    }
 }
 
 extension Notification.Name {

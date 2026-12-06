@@ -240,7 +240,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
 ///
 /// 出す側はどのスレッドからでも `report` する(`FileOperationService` は actor)。続けて届いた知らせは**起きた順のまま 1 つにまとめ**、
 /// 少し間を置いてメインアクターで配る(一括リネームは 1 件ごとに届く)。操作を終えた側は `flush()` で待たずに配れる。
-/// アプリの外での移動を見つけた知らせ(同じ時点の写し)はまとめず、そのまま 1 つずつ配る(`pendingFound`)。
+/// アプリの外での移動を見つけた知らせ(同じ時点の写し)はまとめず、届いた順のまま 1 つずつ配る(`ordered`)。
 ///
 /// **テストは自分の箱を作って渡す**(`FileBrowserState` / `SidePanelBrowserState` は、テストの中では既定で自分だけの箱を持つ)。
 /// `shared` を使うと、並んで走る別のテストの操作で一覧が読み直される。
@@ -252,11 +252,15 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
 
     private let lock = NSLock()
     private var pending = FileSystemChange()
-    /// アプリの外での移動を見つけた知らせ(`isFoundOutsideTheApp`)。**まとめずに 1 つずつ配る**(2026-12-06、段 6 で発覚):
-    /// 起きた順の知らせ(`pending`)と混ぜると「同じ時点の写し」の印(`relocationsAreSimultaneous`)が `merge` で落ち、つないで
-    /// 当てられる(`[1 → 2, 2 → 3]` が `1 → 3` になる ―― その印の型コメントの穴)。受け手も外での移動だと分からなくなる
-    /// (自動リネームの対象が確認待ちにならなかった)。
-    private var pendingFound: [FileSystemChange] = []
+    /// 配る順に並べた知らせ(`pending` の前に届いた分)。アプリの外での移動を見つけた知らせ(`isFoundOutsideTheApp`)は**まとめずに
+    /// 1 つずつ置く**(2026-12-06、段 6 で発覚): 起きた順の知らせ(`pending`)と混ぜると「同じ時点の写し」の印
+    /// (`relocationsAreSimultaneous`)が `merge` で落ち、つないで当てられる(`[1 → 2, 2 → 3]` が `1 → 3` になる ―― その印の型コメントの穴)。
+    /// 受け手も外での移動だと分からなくなる(自動リネームの対象が確認待ちにならなかった)。
+    ///
+    /// **届いた順に配る**(2026-12-06 のブランチのレビュー)。以前はアプリの中の操作をいつも先に配っていたので、外での移動 A → B を
+    /// 見つけた知らせの後、同じまとめる間に B → C の操作が届くと、B → C(B にはまだ何も無い)→ A → B の順に当たり、保存データが B に
+    /// 残った。外での移動の知らせが届いたら、それまでにまとめていたアプリの中の知らせを先に並べてから置く。
+    private var ordered: [FileSystemChange] = []
     private var isScheduled = false
     private let subject = PassthroughSubject<FileSystemChange, Never>()
 
@@ -274,7 +278,11 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
         guard !change.isEmpty else { return }
         lock.lock()
         if change.isFoundOutsideTheApp {
-            pendingFound.append(change)
+            if !pending.isEmpty {
+                ordered.append(pending)
+                pending = FileSystemChange()
+            }
+            ordered.append(change)
         } else {
             pending.merge(change)
         }
@@ -292,14 +300,12 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
     @MainActor
     func flush() {
         lock.lock()
-        let change = pending
-        let found = pendingFound
+        var changes = ordered
+        if !pending.isEmpty { changes.append(pending) }
         pending = FileSystemChange()
-        pendingFound = []
+        ordered = []
         isScheduled = false
         lock.unlock()
-        // アプリの中の操作が先(外での移動は、その時点の写しを記録したパスへ当てる)。
-        if !change.isEmpty { subject.send(change) }
-        for found in found where !found.isEmpty { subject.send(found) }
+        for change in changes where !change.isEmpty { subject.send(change) }
     }
 }

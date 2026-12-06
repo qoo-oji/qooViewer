@@ -49,6 +49,10 @@ struct FileLocating {
     /// FileIO の上の確かめを待つ長さ(応答しない共有の上では待つのをやめる ―― 判定の束の期限と同じ)。
     nonisolated static let probeLimit: Duration = .seconds(5)
 
+    /// 「ほかの本」の登録の確かめ(**テストの口**。既定は共通の登録)。テストホストはアプリの入れ物の中の一時フォルダを使うので、いつも
+    /// ブックマークを作れる ―― 作れなかった本を外すこと(`otherBooks`)を確かめるテストが差し替える。
+    var inspectOther: @Sendable (URL) -> FileRegistration.Outcome = { FileRegistration.inspect($0, makesBookmark: true) }
+
     init(fileRecords: FileRecordStore, collectionStore: CollectionStore?, undo: DataUndoStack?, locale: Locale) {
         self.fileRecords = fileRecords
         self.collectionStore = collectionStore
@@ -159,7 +163,11 @@ struct FileLocating {
 
     // MARK: - ほかの本
 
-    /// `old` と同じフォルダに在った見つからない本のうち、`newPath` のフォルダに同じ名前で在り、登録を受けられるもの。
+    /// `old` と同じフォルダに在った見つからない本のうち、`newPath` のフォルダに同じ名前で在り、登録を受けられ、**ブックマークを作れた
+    /// もの**(2026-12-06、ブランチのレビューの B1。利用者の決定)。パネルが許可を渡すのは選んだ 1 冊だけで、ほかの本のブックマークは
+    /// 新しいフォルダが許可の中(フォルダのアクセス許可)のときしか作れない。作れなかった本を付け替えると「在る」と出るのに開けない
+    /// (名前の変更に付いていけない exFAT・NAS では古いブックマークも解けない)ので、並べない ―― 1 冊ずつ「場所を指定…」で指せば、
+    /// パネルが許可を渡す。
     private func otherBooks(besides old: String, movedTo newPath: String) async -> [(from: String, to: FileRegistration.Facts)] {
         let newFolder = (newPath as NSString).deletingLastPathComponent
         // 同じフォルダの中で名前を変えただけなら、同じ名前で探しても元の場所そのもの(見つからない)。
@@ -169,12 +177,13 @@ struct FileLocating {
         let kinds = Dictionary(uniqueKeysWithValues: candidates.map {
             ($0, fileRecords.probe(forPath: $0)?.isDirectory ?? BookFileName.bookExtension(forBookID: $0).isEmpty)
         })
+        let inspect = inspectOther
         let found = try? await FileIO.withDeadline(Self.probeLimit) {
             await FileIO.perform { () -> [(String, FileRegistration.Facts)] in
                 candidates.compactMap { candidate in
                     let name = (candidate as NSString).lastPathComponent
                     let url = URL(filePath: newFolder).appending(component: name)
-                    guard case .accepted(let facts) = FileRegistration.inspect(url, makesBookmark: true),
+                    guard case .accepted(let facts) = inspect(url), facts.bookmark != nil,
                           facts.isDirectory == kinds[candidate] else { return nil }
                     return (candidate, facts)
                 }

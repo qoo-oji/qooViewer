@@ -54,7 +54,6 @@ struct BackupIdentityTests {
         #expect(metadata.inodeNumber == node.inodeNumber)
         #expect(library.fileRecords.saveCount == saves, "書き出しで記録を保存した")
         #expect(library.fileRecords.probe(forPath: unrecorded.path) == nil, "書き出しで記録を作った")
-        #expect(library.metadata.metadata(forBookID: unrecorded.path)?.inodeNumber == nil, "書き出しで行へ書き足した")
     }
 
     @Test("読み込みは記録の番号で引く: 書き出した後に名前を変えた本も、同じ Mac へ読み込めば今の場所へ付く")

@@ -240,14 +240,15 @@ creation on 2026-10-06 — inside FileIO `Task.isCancelled` is always false, so 
 `BookLoader.checkLoadCancellation()`) — **and never runs synchronously on
 the main actor either** (decision 18 of the 2026-10-04 audit: e.g. `FolderAccessStore` matches grants by the path recorded in the
 bookmark data and resolves only the one just added, instead of resolving every grant on main). **Saved-data rows get their
-identifier, fingerprint and bookmark from `MangaBook.sourceFacts`** (`BookSourceFacts`, gathered on `FileIO` when a book is opened or
-loaded for editing/import, 2026-10-11) — code that rebuilds a `MangaBook` must carry `sourceFacts` (the viewer's `prepareBook` once
+fingerprint, and the file record gets the book's identifier and bookmark, from `MangaBook.sourceFacts`** (`BookSourceFacts`, gathered on
+`FileIO` when a book is opened or loaded for editing/import, 2026-10-11; since generation 9 the rows hold no identifier/bookmark columns) —
+code that rebuilds a `MangaBook` must carry `sourceFacts` (the viewer's `prepareBook` once
 dropped it and every layout/bookmark write queried the file on main), and book-less writes (cover choices, metadata) take
 `BookRowAnchors` built on `FileIO` (`anchors:`), never a URL to stat on main; the Debug build logs a fault when a write falls back to
 querying the file (docs/06「行に添える手がかりはメインの外で」).
 
-**SwiftData persistence**: `BookmarkStore`, `LayoutStore`, `BookMetadataStore`, and
-`CollectionStore` (ViewModels/) all share a
+**SwiftData persistence**: `BookmarkStore`, `LayoutStore`, `BookMetadataStore`,
+`CollectionStore` and `FileRecordStore` (ViewModels/) all share a
 single `ModelContext` (`QooViewerApp.modelContainer.mainContext`), constructed once in
 App/QooViewerApp.swift and injected via `.environmentObject`/`.modelContext` everywhere. Do not create
 additional/separate `ModelContext` instances for these models — a prior split-context design caused
@@ -337,18 +338,17 @@ manual adds/removes (dim with `isSynced`, or refuse with
 it, saved-data import included). The scanner only adds. **Sync has no existence logic of its own** and **follows the existing spec (docs/14「同期」, agreed
 2026-12-06): it only ever adds automatically; everything it would remove goes through a review list.** After each existence refresh,
 while the sync folder exists at its path, books whose `BookLocation` is `.found` outside the folder or `.missing` (not in the Trash) are
-flagged (`syncReviewItems`), and the sync folder's situation is decided in the order of auto rename's target probe (`syncFolderStatus`, precedent
-`AutoRenameTargetProbe.availability`): the recorded volume (`BookCollection.autoFolderVolume`) not connected there → nothing; no access
-→ nothing; present → review books; absent with its bookmark resolving elsewhere (renamed/moved — the existing `FolderSettingBookmarks`
-follow will rewrite the path) or into the Trash → nothing; bookmark says no such file → flagged as a deletion candidate. A bar inside
+flagged (`syncReviewItems`), and the sync folder's situation comes from the shared file judgement of its file record
+(`CollectionStore.SyncFolderStatus`, since stage 5 of the 2026-12-06 file identity work): present → review books; missing → flagged as a
+deletion candidate; moved (the shared relocation rewrites the path), in the Trash, offline or unverifiable → nothing. A bar inside
 the collection ("Review…") and a sidebar mark open the **same sheet as the launch missing-book sweep** (`MissingBooksCleanupSheet`, one
-list for all synced collections — `syncReviewSweep`; per-row checkboxes; `DataUndoStack.applyMissingBookSweep`, one undo step). Folders without a recorded volume or a bookmark flag nothing unless present.
+list for all synced collections — `syncReviewSweep`; per-row checkboxes; `DataUndoStack.applyMissingBookSweep`, one undo step).
 **Auto-add folders (both modes) are registered as real paths** (`CollectionStore.AutoFolder`, only made by `AutoFolder.canonical` on `FileIO`:
 symlinks resolved, on-disk spelling, stopping before network volumes) — every entry point that sets one goes through it, so the sync
 review compares the folder and the books' resolved paths directly (no link resolving or case folding at refresh time).
 Out of scope for sync reviews (docs/14「範囲外」; misjudgments only add or omit a row in the review list): symlinked book files inside
-the folder, a share path typed in another case, a folder recreated at the old path after a move (the bookmark resolves to the path), a changed
-volume identifier for the same share (stays "not connected", as auto rename does), hung shares (the existing checks wait there too). No automatic removals, no grace periods, no notices;
+the folder, a share path typed in another case, a folder recreated at the old path after a move (the bookmark resolves to the path),
+a renamed sync folder on a volume without persistent IDs (exFAT/FAT32/NAS — it reads as missing; the user locates it). No automatic removals, no grace periods, no notices;
 misjudgments of the existing resolvers only add or omit a row in the list. The sync choice is exported (`autoFolderSyncs` in the JSON) and
 imported only into newly created collections. **Clicks,
 selection and keys are the same on every Home grid** (2026-09-27, `docs/plans/home-interaction-design.md`): click selects,
@@ -478,7 +478,7 @@ returned picture of another aspect is resampled (2026-09-29); a change in how vi
 raises the TCC dialog or blocks for 30 s (docs/15 「サンドボックスと TCC の約束」). Design in `docs/15-file-browser.md`,
 remaining stages and the handoff in `docs/plans/file-browser-plan.md`.
 **A folder book's page keys (`PageRef.sortKey`) are absolute paths**, so everything that rekeys a moved book
-(`reconcileBookIDIfMoved`, `applyBookRelocation`, `BookRecordRelocator`) must also rewrite the page keys stored with it —
+(`applyBookRelocation` — also used when an opened book is found moved —, `BookRecordRelocator`) must also rewrite the page keys stored with it —
 `PageLayoutOverride.pageKey`, `coverPageKey` / `shelfCoverPageKey`, `Bookmark.pageKey`, `BookReadingState.lastPageKey` — through
 `PageKeyRelocation` (2026-09-21; before that only `bookID` moved and per-page layout and cover choices silently fell off). New
 page-keyed persisted data must join that list (docs/06「移動・リネームへの追従」). **Moves made outside the app are followed too**
@@ -486,8 +486,9 @@ page-keyed persisted data must join that list (docs/06「移動・リネーム�
 `FileSystemChangeCenter` like in-app moves — `AppStores.reportFoundRelocations`; since stage 3d it judges *every* record at launch, app
 activation and volume mount/unmount — `FileRecordStore.startAutomaticJudgement`, replacing the launch-only `ExternalMoveSweeper`) and the Edit
 Metadata window feed books whose bookmark resolves elsewhere into `BookRecordRelocator` (skipping books open in a viewer and the Trash);
-opening a moved book relocates all four stores *and* the reading position from whatever old path any store found; path-only folder settings
-(secret folders, smart library folders, auto-add folders) follow through `FolderSettingBookmarks`. Such found moves are a snapshot and go
+opening a moved book relocates all four stores *and* the reading position from the old path its file record (looked up by inode + volume
+UUID) holds; folder settings (secret folders, smart library folders, auto-add folders, favorites, auto rename targets) are file records too and
+follow through the same found-move notice. Such found moves are a snapshot and go
 through `FileSystemChange.foundOutsideTheApp` (applied simultaneously, never chained — chaining `[1→2, 2→3]` gave volume 1's data to volume 3);
 in-app changes stay chained. Which rows move is decided after the
 move (`BookRelocationPlan.moves`), a "Replace" destination's old rows move to the replaced item's Trash path (`replacedIntoTrash`) and back
@@ -512,7 +513,7 @@ browser left, `WelcomeLibraryState.mode` is pinned to `.browser`), the library
 items leave the Home menu, the file browser context menu and the side panel, and the library-only background work stops —
 existence refresh, cover extraction and its launch preparation, auto-folder scanning and FSEvents, launch sweeps, the Home
 menu directory, collection reconciliation on book open. What stops and what deliberately does not (`BookRecordRelocator`,
-saved-data import/export/cleanup, following a moved book on open — `reconcileBookIDIfMoved` on all four stores together —
+saved-data import/export/cleanup, following a moved book on open — all four stores together, from the file record —
 and the "books this app knows" lookups behind Edit Metadata / Export / cleanup) is listed on `AppStores.applyLibraryFeature`;
 **new library-only work must check the flag there too**, and must not fetch `CollectionItem`s while it is off — what stays on
 is only work that keeps saved data correct or a user action from failing. Work already running when a flag goes off re-checks it after
@@ -811,9 +812,17 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
 - **No feature manages file or folder paths on its own** (2026-12-06, user decision). Recording a path / symlink-resolved path /
   bookmark / inode / device number / volume UUID, deciding whether an item is there or what happened to it, following moves, renames,
   deletions and the Trash, and normalizing or comparing paths must all go through one common procedure — one identity record per file or
-  folder that every feature references, never a copy per feature or per row. The current per-feature implementations and why they keep
-  producing review findings are inventoried in `docs/plans/file-identity-inventory-2026-12-06.md`; the common design is being drawn up
-  from it. Until it exists, do not add new per-feature path handling; propose extending the common procedure instead.
+  folder that every feature references, never a copy per feature or per row. **The common procedure exists** (2026-12-06, stages 0–9 of
+  `docs/plans/file-identity-plan-2026-12-06.md`; how to use it: docs/06「ファイル・フォルダの同定」): the record `FileRecord` held by
+  `FileRecordStore` (keyed by the real path), registration `FileRegistration.inspect` (refuses links, aliases and Trash items), judgement
+  `FileJudgement` (path → bookmark → volume), relocation through `FileSystemChange`, `FileLocating` ("Locate…"), `StoredBookLocator` (the
+  only way from saved data to a URL), and `PathSpellings` (link spellings mapped to real paths before string comparisons). A feature keeps
+  only the path and reads everything else from the record. **New code that reads a record by path must add its paths to
+  `AppStores.pruneUnreferencedFileRecords`**, or the launch prune deletes that record (and its bookmark — the permission). Saved-data rows
+  hold no identity columns since generation 9; older stores are copied into records by `StoreHintMigration` *before* the store is opened
+  with the current schema (SwiftData drops removed columns at open) — **removing a persisted column needs the same copy-before-open step**.
+  Propose extending the common procedure instead of adding per-feature path handling; the pre-unification inventory is
+  `docs/plans/file-identity-inventory-2026-12-06.md`.
 - **Do not update README.md/MANUAL.md/CHANGELOG.md, and do not run `git commit`, unless explicitly
   instructed for that specific change.** Likewise, do not create release tags (e.g. `vX.YY`) unless
   explicitly instructed. **A request to "update the documentation" (ドキュメントを更新) is such an

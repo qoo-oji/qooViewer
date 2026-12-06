@@ -838,7 +838,7 @@ struct CollectionDetailView: View {
     /// 「本が見つかりません」。
     private func copy(_ targets: [CollectionItem]) {
         let requests = targets.map {
-            (id: $0.id, material: StoredBookLocator.Material(bookID: $0.bookID, bookmarks: [collectionStore.bookmarkData(for: $0)]))
+            (id: $0.id, material: collectionStore.locatorMaterial(for: $0))
         }
         Task { @MainActor in
             let resolved = await FileIO.perform {

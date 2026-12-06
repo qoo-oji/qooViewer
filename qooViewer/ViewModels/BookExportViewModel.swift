@@ -665,7 +665,7 @@ class BookExportViewModel: ObservableObject {
         if let pageKey = settings.coverPageKey {
             return .existingPage(pageKey: pageKey)
         }
-        guard settings.externalCoverBookmarkData != nil,
+        guard settings.externalCoverPath != nil,
               let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID)
         else { return nil }
         let data = await FileIO.perform(qos: .userInitiated) { () -> Data? in

@@ -204,6 +204,10 @@ struct QooViewerApp: App {
         // **開く前に**、このストアが新しいqooViewerのものではないかを確かめる
         // (StoreSchemaGuardの型コメント。古いアプリで開くと、SwiftDataが黙って列を消す)。
         confirmOpeningNewerStoreIfNeeded(at: modelConfiguration.url)
+        // 行の手がかりの列(世代 8 まで)を同定の記録へ写す。いつもの定義で開くと列の値が捨てられるので、**その前に**列のある中間の
+        // 定義で開いて写す(StoreHintMigration の型コメント。番人が通す、世代 9 より前のストアだけ。失敗しても先へ進む)。
+        StoreHintMigration.runIfNeeded(
+            storeURL: modelConfiguration.url, recordedGeneration: StoreSchemaGuard.recordedGeneration(in: .standard))
         do {
             let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
             StoreSchemaGuard.recordOpened(in: .standard)

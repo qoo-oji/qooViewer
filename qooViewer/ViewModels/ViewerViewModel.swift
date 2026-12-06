@@ -2137,8 +2137,7 @@ final class ViewerViewModel: ObservableObject {
             }
             let copy = Bookmark(
                 bookID: bookmark.bookID, pageIndex: resolvedIndex, pageKey: bookmark.pageKey,
-                name: bookmark.name, bookmarkData: bookmark.bookmarkData,
-                isEpubDerived: bookmark.isEpubDerived, fileNodeIdentifier: bookmark.fileNodeIdentifier
+                name: bookmark.name, isEpubDerived: bookmark.isEpubDerived
             )
             copy.id = bookmark.id
             copy.createdAt = bookmark.createdAt

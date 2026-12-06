@@ -31,18 +31,9 @@ final class Bookmark {
     var pageKey: String?
     var name: String
     var createdAt: Date
-    /// この本を指すセキュリティスコープ付きブックマーク(CollectionItem.bookmarkDataと同じもの)。
-    /// 「ブックマークの編集」ウインドウから、今開いていない本をダブルクリックで新たに開いて
-    /// ジャンプする機能のために保持する。bookIDは素のパス文字列でしかなく、サンドボックス環境では
-    /// それだけでは(環境設定「フォルダのアクセス権」で許可済みのフォルダ配下でない限り)ファイルへ
-    /// アクセスできないため、開く直前にこれを解決してURLを得る(BookmarkListView.resolvedURL参照)。
-    ///
-    /// 必須にしていない(Optional)のは、この属性を追加する前から
-    /// 存在するブックマークにはそもそも作成時点でこの値を持たせようがなく、後から復元する
-    /// 手段も無いため。値が無い場合はbookIDのパスをそのまま使う形にフォールバックする
-    /// (今開いている本へのジャンプ(要望1)には影響しない。今開いていない本を新たに開く場合
-    /// (要望2〜4)にのみ影響し、フォルダへのアクセス権が既に許可されていれば問題なく開ける)。
-    var bookmarkData: Data?
+    // 世代 9 で手がかりの列 `bookmarkData`・`inodeNumber`・`volumeDeviceNumber`・`volumeUUID` を外した(2026-12-06) ―― 本の手がかりは
+    // 同定の記録 `FileRecord` がパスごとに持つ。以前の版の値は `StoreHintMigration` が記録へ写してから消した。
+
     /// 最後に更新された日時。並び替え基準「更新順」に使う(ItemSortOption/BookmarkStore参照)。
     /// ブックマークにはフォルダ移動の概念が無く、後から変えられる唯一の値が
     /// 名前(リネーム)であるため、リネームしたときにのみ更新する(登録時点ではcreatedAtと同じ値。
@@ -79,46 +70,16 @@ final class Bookmark {
     /// あり、falseとして扱って問題ない)。
     var isEpubDerived: Bool = false
 
-    /// ユーザー要望: ブックマークをファイルパスだけでなくファイルノード(iノード番号)でも
-    /// 識別し、同一ボリューム内での移動・リネームを引き継げるようにしたい。作成時点の
-    /// FileNodeIdentifierを記録しておく(取得できなかった場合はnilのまま)。
-    /// BookmarkStore.reconcileBookIDIfMoved(book:)が、この本を開き直したときにbookID(パス)が
-    /// 変わっていないかをこれと照合し、変わっていれば自動的に追従させる。
-    var inodeNumber: Int64?
-    var volumeDeviceNumber: Int64?
-    /// ボリュームのUUID。**デバイス番号だけではボリュームを同定できない**(マウント順で変わる)
-    /// ことが実測で分かったため後から追加した。詳細はFileNodeIdentifierの型コメント参照。
-    ///
-    /// **後追加なのでOptional**(SwiftDataの軽量マイグレーション)。既存の行はnilで入り、
-    /// その本を開いたときにストアのbackfillFileNodeIdentifierが書き足す。
-    var volumeUUID: String?
-
-    init(
-        bookID: String, pageIndex: Int, pageKey: String? = nil, name: String,
-        bookmarkData: Data? = nil, isEpubDerived: Bool = false,
-        fileNodeIdentifier: FileNodeIdentifier? = nil
-    ) {
+    init(bookID: String, pageIndex: Int, pageKey: String? = nil, name: String, isEpubDerived: Bool = false) {
         self.id = UUID()
         self.bookID = bookID
         self.pageIndex = pageIndex
         self.pageKey = pageKey
         self.name = name
-        self.bookmarkData = bookmarkData
         self.isEpubDerived = isEpubDerived
-        self.inodeNumber = fileNodeIdentifier?.inodeNumber
-        self.volumeDeviceNumber = fileNodeIdentifier?.volumeDeviceNumber
-        self.volumeUUID = fileNodeIdentifier?.volumeUUID
         let now = Date()
         self.createdAt = now
         self.updatedAt = now
-    }
-
-    /// inodeNumber/volumeDeviceNumberが両方揃っている場合のみFileNodeIdentifierとして返す。
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
     }
 }
 
@@ -142,9 +103,9 @@ extension Notification.Name {
 }
 
 extension Bookmark {
-    /// 取り消しのための控え(2026-09-27、監査 34。`BookmarkStore.deleteRecording`)。id・日付・セキュリティスコープ付きの
-    /// ブックマークまで写すので、書き戻した行は元の行と見分けが付かない(id を鍵に引く所 ―― `resolveKeys` やサイドパネルの
-    /// 一覧 ―― も元どおりに働く)。
+    /// 取り消しのための控え(2026-09-27、監査 34。`BookmarkStore.deleteRecording`)。id・日付まで写すので、書き戻した行は元の行と
+    /// 見分けが付かない(id を鍵に引く所 ―― `resolveKeys` やサイドパネルの一覧 ―― も元どおりに働く)。本の手がかり(セキュリティ
+    /// スコープ付きのブックマーク・識別子)は行に無い(同定の記録がパスごとに持つ。世代 9)。
     struct Snapshot: Equatable, Sendable {
         let id: UUID
         let bookID: String
@@ -153,11 +114,7 @@ extension Bookmark {
         let name: String
         let createdAt: Date
         let updatedAt: Date
-        let bookmarkData: Data?
         let isEpubDerived: Bool
-        let inodeNumber: Int64?
-        let volumeDeviceNumber: Int64?
-        let volumeUUID: String?
 
         /// 本が付け替えられた後の控え(bookID と、フォルダの本ならページの鍵も。`PageKeyRelocation`)。2026-10-04 の監査 BE-13:
         /// 消した時点の値のまま書き戻すと、その間に改名・移動された本では古いパスに行ができた。
@@ -165,23 +122,18 @@ extension Bookmark {
             Snapshot(
                 id: id, bookID: newBookID, pageIndex: pageIndex,
                 pageKey: pageKey.map { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: newBookID) ?? $0 },
-                name: name, createdAt: createdAt, updatedAt: updatedAt, bookmarkData: bookmarkData,
-                isEpubDerived: isEpubDerived, inodeNumber: inodeNumber,
-                volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
+                name: name, createdAt: createdAt, updatedAt: updatedAt, isEpubDerived: isEpubDerived
             )
         }
 
         func makeBookmark() -> Bookmark {
             let bookmark = Bookmark(
                 bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name,
-                bookmarkData: bookmarkData, isEpubDerived: isEpubDerived
+                isEpubDerived: isEpubDerived
             )
             bookmark.id = id
             bookmark.createdAt = createdAt
             bookmark.updatedAt = updatedAt
-            bookmark.inodeNumber = inodeNumber
-            bookmark.volumeDeviceNumber = volumeDeviceNumber
-            bookmark.volumeUUID = volumeUUID
             return bookmark
         }
     }
@@ -189,9 +141,7 @@ extension Bookmark {
     var snapshot: Snapshot {
         Snapshot(
             id: id, bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name,
-            createdAt: createdAt, updatedAt: updatedAt, bookmarkData: bookmarkData,
-            isEpubDerived: isEpubDerived, inodeNumber: inodeNumber,
-            volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
+            createdAt: createdAt, updatedAt: updatedAt, isEpubDerived: isEpubDerived
         )
     }
 }

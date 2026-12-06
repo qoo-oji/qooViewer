@@ -61,6 +61,10 @@ nonisolated enum StoreSchemaGuard {
     ///   **リリースするまでは、この行の指紋を書き換えてよい**
     /// - 8: `FileRecord`(ファイル・フォルダ 1 つにつき 1 つの同定の記録。docs/plans/file-identity-plan-2026-12-06.md)を足した時点
     ///   (2026-12-06)。**リリースするまでは、この行の指紋を書き換えてよい**
+    /// - 9: 4 つの表の手がかりの列(`bookmarkData`・`inodeNumber`・`volumeDeviceNumber`・`volumeUUID`)・`BookCollection.autoFolderVolume`・
+    ///   `BookLayoutSettings.externalCoverBookmarkData` を外し、`BookLayoutSettings.externalCoverPath` を足した時点(2026-12-06、同定の
+    ///   共通化の段 9b)。世代 8 以前のストアは、いつもの定義で開く前に `StoreHintMigration` が手がかりを同定の記録へ写す。
+    ///   **リリースするまでは、この行の指紋を書き換えてよい**
     static let generations: [Int: String] = [
         1: "82a1fb6d0d07bdc10cc4f297ac78096f48f6d101c0d8ec685ede6c0e803429d2",
         2: "507a48b2e004d8fbb926c846af2267835092ae6233def7f4da1da8917b7f3ad8",
@@ -70,6 +74,7 @@ nonisolated enum StoreSchemaGuard {
         6: "165360dc895cd90f0689e18d91f1a701e74f3df991f6975b40abbfdea2059d30",
         7: "33d8ca2a767b348d608fc6cf7c7610ccca54696932b737afb63191b27e21e4a6",
         8: "a1b75627da95314fd12d5b5fc9fea5606ea8cb85931b68e4e99a322ffb64143f",
+        9: "2d546a53bb3a54ed34da130eb72c5e80978526894d8ccc72084db153c45e7f56",
     ]
 
     /// 削除したエンティティの名前(2026-10-24)。古いストアにはまだあるので、「いまのモデルが知らないエンティティ = 新しいアプリの

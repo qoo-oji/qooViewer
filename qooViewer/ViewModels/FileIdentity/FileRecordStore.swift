@@ -11,7 +11,7 @@ import SwiftData
 /// コンテナで作る。
 ///
 /// ■ 段 1(2026-12-06)の時点
-/// 表を作って既存の行から写し(`seedIfEmpty`)、アプリの中の移動に付いていく(`relocate`)。**どの機能もまだ記録を読まない**ので、
+/// 表を持ち(既存の行からの写し取りは、ストアを開く前の `StoreHintMigration`)、アプリの中の移動に付いていく(`relocate`)。**どの機能もまだ記録を読まない**ので、
 /// アプリの動きは変わらない。判定(`scheduleJudgement`)は状況を覚えるだけで、外で見つけた移動は `onFoundRelocations` が nil の間は
 /// 流さない(行の付け替えは今までの仕組みのまま。段 2 から AppStores がつなぐ)。
 ///
@@ -207,6 +207,7 @@ final class FileRecordStore: ObservableObject {
     @discardableResult
     func register(_ facts: FileRegistration.Facts, saving: Bool = true) -> FileRecord {
         let path = MountTable.normalized(facts.path)
+        touchedThisSession.insert(path)
         if let existing = index[path] {
             // ブックマークが作れなかった回(許可が無い)は、前のものを残す。
             if let bookmark = facts.bookmark { existing.bookmarkData = bookmark }
@@ -747,6 +748,7 @@ final class FileRecordStore: ObservableObject {
                         refreshNeeded.append((move.to, isDirectory))
                     }
                     rebuilt[move.to] = move.record
+                    touchedThisSession.insert(move.to)
                     probes[move.to] = FileJudgement.Probe(path: move.to, isDirectory: isDirectory, bookmark: bookmark)
                     if let node = movingNodes[move.from] { setNode(node, for: move.to) }
                 }
@@ -796,9 +798,16 @@ final class FileRecordStore: ObservableObject {
 
     // MARK: - 掃除
 
-    /// どこからも指されていない記録を消す(起動時に 1 回。本の一覧は `KnownBooks`、フォルダは各設定の一覧、履歴)。
+    /// この起動の間に登録・付け替えた記録のパス。起動時の掃除(`pruneUnreferenced`)は消さない ―― 本を開いた直後は、読書位置の行
+    /// (400 ms の遅延保存)や履歴(裏で書く)がまだ無く、掃除から見ると「どこからも指されていない」に見える。
+    private var touchedThisSession: Set<String> = []
+
+    /// どこからも指されていない記録を消す(起動時に 1 回 ―― 仕様 §1。`AppStores.pruneUnreferencedFileRecords` が、起動の仕事の最後に
+    /// 本の一覧 `KnownBooks`・フォルダの設定・履歴・前回の本・書き出し先・外部のカバー画像を集めて渡す)。2026-12-06 のブランチのレビューまで
+    /// 呼ばれておらず、保存データを消した本・コレクションから外した本の記録(ブックマーク)が残り続けた。この起動で登録・付け替えた記録は
+    /// 消さない(`touchedThisSession`)。辞書をなめるだけで、記録の属性は読まない。
     func pruneUnreferenced(keeping paths: Set<String>) {
-        let keep = Set(paths.map(MountTable.normalized))
+        let keep = Set(paths.map(MountTable.normalized)).union(touchedThisSession)
         var removed = false
         for (path, record) in index where !keep.contains(path) {
             modelContext.delete(record)
@@ -809,39 +818,6 @@ final class FileRecordStore: ObservableObject {
             removed = true
         }
         if removed { save() }
-    }
-
-    // MARK: - 写し取り
-
-    /// 既存の行から記録を作る(段 1。起動時に 1 回)。**表が空で、写す物があるときだけ** ―― 印を別に持たないので、ストアを作り直した・
-    /// 保存データを読み込み直した後にも効く。ファイルには触らない(DB と設定の値だけ)。綴りの直し(リンク越し・大小文字)はここでは
-    /// しない(判定が回り始めると 1 段目が直す)。
-    ///
-    /// - Returns: 作った記録の数。
-    ///
-    /// `FileRecordSeed.chunk` 件ごとにメインアクターを譲る(何万件でもメインを続けて塞がない)。保存は最後に 1 回だけ ―― 途中で
-    /// アプリを終えても表は空のままなので、次の起動でやり直す。譲っている間に別の入口が登録した記録は飛ばす(1 パス 1 行)。
-    @discardableResult
-    func seedIfEmpty(_ items: [FileRecordSeed.Item]) async -> Int {
-        guard isEmpty, !items.isEmpty else { return 0 }
-        var created = 0
-        for (offset, item) in items.enumerated() {
-            if offset > 0, offset % FileRecordSeed.chunk == 0 {
-                await Task.yield()
-                guard !didRelease else { return created }
-            }
-            let path = MountTable.normalized(item.path)
-            guard !path.isEmpty, index[path] == nil else { continue }
-            let record = FileRecord(path: path, bookmarkData: item.bookmark, inodeNumber: item.node?.inodeNumber,
-                                    volumeUUID: item.node?.volumeUUID, isDirectory: item.isDirectory)
-            modelContext.insert(record)
-            cachedIndex?[path] = record
-            cachedProbes[path] = FileJudgement.Probe(path: path, isDirectory: item.isDirectory, bookmark: item.bookmark)
-            setNode(item.node, for: path)
-            created += 1
-        }
-        if created > 0 { save() }
-        return created
     }
 
     /// 保存する(`register(_:saving: false)` でまとめて登録した後に呼ぶ)。

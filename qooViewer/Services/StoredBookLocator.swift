@@ -13,7 +13,8 @@ import Foundation
 ///
 /// ■ 形
 /// `CollectionItemOpenProbe`(コレクションの本を開く前の確かめ)と同じ: 材料(`Material`)はメインで値へ写し取り、解決は `FileIO` の上で
-/// 期限つき。手がかりは同定の記録 → ブックマーク → レイアウト → メタデータ → コレクションの順に試し、どれも無ければ記録したパスそのもの。
+/// 期限つき。手がかりは同定の記録のブックマークだけ(段 9a。以前は記録 → ブックマーク → レイアウト → メタデータ → コレクションの行の値を
+/// 順に試した ―― 行の手がかりの列は世代 9 で外した)。無ければ記録したパスそのもの。
 /// ゴミ箱の中まで追った場所は見つからない扱い(監査 O-11)。
 ///
 /// ■ 保存データから本の場所を割り出す口はここだけ(2026-12-06、同定の共通化の段 3e)
@@ -26,7 +27,7 @@ nonisolated enum StoredBookLocator {
     /// 解決の材料。SwiftData のモデルはアクターを跨げないので、メインにいるうちに値へ写し取る。
     struct Material: Sendable {
         let bookID: String
-        /// 試す順のブックマーク(ブックマーク → レイアウト → メタデータ → コレクション)。
+        /// 試す順のブックマーク(同定の記録のもの。記録が無い・ブックマークを持たない本は空)。
         let bookmarks: [Data]
     }
 
@@ -45,14 +46,10 @@ nonisolated enum StoredBookLocator {
         forBookID bookID: String, bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
         metadataStore: BookMetadataStore? = nil, collectionStore: CollectionStore? = nil
     ) -> Material {
-        // 同定の記録のブックマークが先(2026-12-06、計画の段 3)。行の値は、記録が無い・解けないときの控え(行の列は段 9 で消える)。
+        // 同定の記録のブックマークだけ(2026-12-06、計画の段 3・段 9)。以前の版の行の値は、ストアを開く前に StoreHintMigration が
+        // 記録へ写してある。ストアはどれも同じ記録の表を持つので、渡されたどれからでも引ける。
         let records = bookmarkStore?.fileRecords ?? layoutStore?.fileRecords ?? metadataStore?.fileRecords ?? collectionStore?.fileRecords
-        var bookmarks = records?.probe(forPath: bookID)?.bookmark.map { [$0] } ?? []
-        bookmarks += bookmarkStore?.bookmarks(forBookID: bookID).compactMap(\.bookmarkData) ?? []
-        if let data = layoutStore?.bookLayoutSettings(forBookID: bookID)?.bookmarkData { bookmarks.append(data) }
-        if let data = metadataStore?.metadata(forBookID: bookID)?.bookmarkData { bookmarks.append(data) }
-        if let data = collectionStore?.anyBookmarkData(forBookID: bookID) { bookmarks.append(data) }
-        return Material(bookID: bookID, bookmarks: bookmarks)
+        return Material(bookID: bookID, bookmarks: records?.probe(forPath: bookID)?.bookmark.map { [$0] } ?? [])
     }
 
     /// アプリの控え(履歴・最後に開いていた本・書き出し先)のように、パスだけを持つ物の材料。手がかりは同定の記録のブックマークだけ
@@ -126,8 +123,9 @@ nonisolated enum StoredBookLocator {
     }
 
     /// 判定が在ると答えた場所の URL。ブックマークがその場所へ解ければ解いた URL(呼ぶ側がスコープを開ける。許可の無い場所の本 ――
-    /// 直接開いてブックマークだけ付けた本 ―― は、これでないと読めない)。解けなければパスの URL。
-    private static func scopedURL(at path: String, isDirectory: Bool, bookmark: Data?) -> URL {
+    /// 直接開いてブックマークだけ付けた本 ―― は、これでないと読めない)。解けなければパスの URL。起動時の本でないフォルダの掃除
+    /// (`BookExistenceProbe`)も使う。**ブロッキングする**。
+    static func scopedURL(at path: String, isDirectory: Bool, bookmark: Data?) -> URL {
         if let bookmark, let url = BookmarkResolution.resolve(bookmark),
            (FileIdentityChecks.canonicalPath(of: url) ?? MountTable.normalized(url.path)) == path {
             return url

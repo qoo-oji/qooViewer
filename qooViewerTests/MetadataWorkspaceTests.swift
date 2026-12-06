@@ -49,15 +49,12 @@ struct MetadataWorkspaceTests {
         let book = temporary.file("[架空工房] 月の庭 1.zip")
         try Data("a".utf8).write(to: book)
         let workspace = await open(library, [book.path])
-        // 読みだけの行は手がかりを持たなくてよい(作り直せる)。
-        #expect(library.metadata.metadata(forBookID: book.path)?.fileNodeIdentifier == nil)
 
         workspace.setLocked([book.path], true)
         await workspace.settle()
 
         // 手がかりは同定の記録に入る(段 8b から行には書かない)。
-        let row = try #require(library.metadata.metadata(forBookID: book.path))
-        #expect(row.fileNodeIdentifier == nil)
+        #expect(library.metadata.metadata(forBookID: book.path) != nil)
         let current = try #require(FileNodeIdentifier.current(for: book))
         #expect(library.fileRecords.node(forPath: book.path)?.inodeNumber == current.inodeNumber)
         #expect(library.fileRecords.probe(forPath: book.path)?.bookmark != nil)

@@ -291,7 +291,7 @@ struct ExternalMoveTests {
 
         let moved = reported.flatMap(\.relocations)
         #expect(moved.map(\.from.path) == [old.path])
-        #expect(moved.first.map { BookExistenceProbe.comparablePath($0.to.path) } == BookExistenceProbe.comparablePath(new.path))
+        #expect(moved.first.map { MountTable.comparable($0.to.path) } == MountTable.comparable(new.path))
         #expect(!reported.contains { !$0.relocationsAreSimultaneous })
     }
 
@@ -389,6 +389,35 @@ struct ExternalMoveTests {
         let states = try stores.modelContext.fetch(FetchDescriptor<BookReadingState>())
         #expect(states.map { MountTable.normalized($0.bookID) } == [FileIdentityChecks.canonicalPath(of: new) ?? new.path])
         #expect(states.first?.lastPageIndex == 7)
+    }
+
+    @Test("Finder で同じ本を A → B → A → B と名前を変えても、そのたびに付いていく(試した印は記録が離れたら忘れる)")
+    func repeatedOutsideRenamesAreAllFollowed() async throws {
+        let harness = try AppStoresHarness(label: "outside-move-repeated")
+        defer { harness.close() }
+        let stores = harness.stores
+        let first = harness.temporary.file("first.cbz"), second = harness.temporary.file("second.cbz")
+        try Data("a".utf8).write(to: first)
+        let facts = await FileIO.perform { () -> FileRegistration.Facts? in
+            if case .accepted(let facts) = FileRegistration.inspect(first, makesBookmark: true) { return facts }
+            return nil
+        }
+        stores.fileRecords.register(try #require(facts))
+        stores.modelContext.insert(BookReadingState(bookID: try #require(facts).path, lastPageIndex: 3))
+        try stores.modelContext.save()
+        let canonical = { (url: URL) in FileIdentityChecks.canonicalPath(of: url) ?? MountTable.normalized(url.path) }
+
+        for (from, to) in [(first, second), (second, first), (first, second)] {
+            try FileManager.default.moveItem(at: from, to: to)
+            let delivered = OneShotSignal()
+            let subscription = harness.changeCenter.changes.sink { _ in delivered.fire() }
+            stores.fileRecords.scheduleJudgement()
+            #expect(await delivered.wait(), "\(from.lastPathComponent) → \(to.lastPathComponent) が流れなかった")
+            subscription.cancel()
+            await stores.lastFileSystemChangeHandling?.value
+            let states = try stores.modelContext.fetch(FetchDescriptor<BookReadingState>())
+            #expect(states.map { MountTable.normalized($0.bookID) } == [canonical(to)])
+        }
     }
 
     @Test("Finder で改名した本の履歴と、動かした固定の書き出し先は、判定 → 共通の知らせで今の場所へ付いていく(段 7 の端から端まで)")

@@ -109,10 +109,10 @@
 - 札の時限は `DispatchQueue.main.asyncAfter`(`Task.sleep` はプールが塞がると発火しない ―― 待ちが長いのはまさにその場面)。
 - 窓に属さない編集ウインドウ(ブックマーク・レイアウト、メタデータ)は `PendingBookOpens.isShowingWait` で「本を探しています…」を出し、
   期限切れは理由を出す(以前はビープだけ)。
-5. 成功したら `reconcileBookIDIfMoved(book:)` を `BookmarkStore` /
-   `LayoutStore` / `BookMetadataStore` / `CollectionStore` の4つで呼ぶ(同一ボリューム内の
-   移動・リネームに inode で追従。コレクションはファイル名の表示もここで追従する。
-   → [06](06-persistence.md#移動リネームへの追従))。
+5. 成功したら、本の inode + ボリューム UUID で同定の記録を引き、記録が別のパスにあれば 4 つのストアと読書位置をそこから付け替える
+   (Finder で動かした本への追従。コレクションはファイル名の表示もここで追従する)。続けて本を同定の記録へ登録する
+   (→ [06](06-persistence.md#ファイルフォルダの同定同定の記録2026-12-06)・[06](06-persistence.md#移動リネームへの追従))。
+   2026-12-06 までは 4 つのストアの `reconcileBookIDIfMoved(book:)` がそれぞれ自分の行の識別子で探していた。
 6. 履歴(`RecentFilesStore.record`)と `LastActiveBookStore.record`。記録するのは
    **`book.sourceURL`**(=解決後の1冊)で、要求された URL ではない。シークレットウインドウと
    その場限りの本では行わない。
