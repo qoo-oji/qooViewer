@@ -329,21 +329,13 @@ final class AppState: ObservableObject {
     /// 画面へは ContentView が環境値 `\.dataUndoStack` で配る。
     let dataUndo = DataUndoStack()
 
-    /// ウェルカム画面が表示されている**間だけ**登録される、ドロップの横取り口(改善要望5)。
-    /// `true`を返したら「そのドロップはウェルカム画面が引き受けた」という意味で、本を開く
-    /// 処理(`open(urls:)`)へは回さない。
-    ///
-    /// ドロップの受け口はウインドウ全体に1つしか無い(ContentView.applyFileDropTarget参照)ので、
-    /// 「編集モード中のウェルカム画面へ落としたときだけコレクションを作る」という出し分けは、
-    /// performViewerActionと同じ「画面が自分自身を登録する」形で解いている。ウェルカム画面が
-    /// 出ていなければnilのままで、従来どおり本が開く。
-    var welcomeDropHandler: (([URL]) -> Bool)?
-
     /// このウインドウへ落とされたファイル/フォルダの扱い(ウインドウ全体の受け口 ContentView.applyFileDropTarget と、ホームの
-    /// インスペクタの列の受け口 HomeInspectorDropDelegate が共有する。2026-09-30)。ホームが引き受ければ(編集モードの本棚)
-    /// 登録、引き受けなければ開く。
+    /// インスペクタの列の受け口 HomeInspectorDropDelegate が共有する。2026-09-30)。**いつでも開く**。
+    ///
+    /// 2026-12-05 までは、ホームが「編集モードの本棚」の間だけドロップを横取りしてコレクションへ登録していた
+    /// (`welcomeDropHandler`)。編集モードを無くし、登録するドロップは左ペインの行・一覧(CollectionSidebar)が自分の受け口で
+    /// 受けるようにしたので、ここへ来るドロップはすべて「開く」。
     func openDroppedFiles(_ urls: [URL]) {
-        if let handler = welcomeDropHandler, handler(urls) { return }
         open(urls: urls)
     }
 

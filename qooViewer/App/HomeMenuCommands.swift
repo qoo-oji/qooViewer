@@ -198,7 +198,7 @@ struct HomeMenuItems: View {
         Divider()
 
         Button("New Collection…") { [weak appState] in
-            // 「＋」と同じ。名前だけ先に決め、本はこの後の「本を追加」パネルで入れる(CollectionGridView.beginCreatingCollection)。
+            // 「＋」と同じ。名前だけ先に決め、本はこの後の「本を追加」パネルで入れる(CollectionSidebar.newCollectionButton)。
             appState?.welcomeLibrary?.pendingCreations.append(
                 .init(defaultName: "", books: [], fromShelf: false, fromDrop: false)
             )
@@ -212,7 +212,7 @@ struct HomeMenuItems: View {
                 collectionID: collection.id, name: collection.name, libraryID: libraryID
             )
         }
-        .disabled(!home.canAddBooks)
+        .disabled(!home.canAddBooks(in: directory))
         Button("Rename Collection…") { [weak appState, home] in
             if let id = home.singleCollectionTarget { Self.request(.renameCollection(id), appState) }
         }
@@ -237,7 +237,7 @@ struct HomeMenuItems: View {
         Button("Remove from Collection") { [weak appState, home] in
             Self.request(.removeItems(home.itemTargets), appState)
         }
-        .disabled(!home.canRemoveItems)
+        .disabled(!home.canRemoveItems(in: directory))
 
         if isFileBrowserFeatureEnabled {
             Divider()
@@ -246,11 +246,6 @@ struct HomeMenuItems: View {
 
         Divider()
 
-        Toggle("Edit Mode", isOn: Binding(
-            get: { [home] in home.isShelfShown && home.isEditing },
-            set: { [weak appState] _ in appState?.welcomeLibrary?.isEditing.toggle() }
-        ))
-        .disabled(!home.canToggleEditing)
         Button("Collection Group Settings…") { [weak appState] in Self.request(.showSettings, appState) }
             .disabled(!home.canShowLibrarySettings)
         Button("Collection Settings…") { [weak appState] in Self.request(.showSettings, appState) }

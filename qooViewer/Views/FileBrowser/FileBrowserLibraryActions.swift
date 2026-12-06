@@ -103,7 +103,7 @@ extension FileBrowserActions {
                 addedTitles: result.addedTitles, requestedCount: result.requestedCount,
                 collectionName: result.collectionName,
                 locale: self.preferences?.effectiveLocale ?? .autoupdatingCurrent,
-                skippedSecretCount: result.skippedSecretCount
+                skippedSecretCount: result.skippedSecretCount, refusedAsSynced: result.refusedAsSynced
             ))
         }
     }
@@ -111,8 +111,13 @@ extension FileBrowserActions {
     /// 「コレクションに登録」の後の知らせの文。1 冊なら本の名前、複数なら冊数。既に入っていて足さなかった本
     /// (CollectionStore.add が弾いたもの)があれば、それも分かるようにする。
     static func addedToCollectionMessage(
-        addedTitles: [String], requestedCount: Int, collectionName: String, locale: Locale, skippedSecretCount: Int = 0
+        addedTitles: [String], requestedCount: Int, collectionName: String, locale: Locale, skippedSecretCount: Int = 0,
+        refusedAsSynced: Bool = false
     ) -> String {
+        // フォルダと同期しているコレクションには足せなかった(CollectionBookAdding.Result.refusedAsSynced)。
+        guard !refusedAsSynced else {
+            return CollectionStore.syncedAddRefusal(collectionName: collectionName, locale: locale)
+        }
         // シークレットフォルダの本を入れなかったことを添える(CollectionStore.makePendingItems)。
         guard skippedSecretCount == 0 else {
             let secret = CollectionStore.secretBooksNotAddedMessage(count: skippedSecretCount, locale: locale)
@@ -430,9 +435,12 @@ struct CollectionMenuLibrary: Equatable {
     let id: UUID
     let name: String
     let collections: [(id: UUID, name: String)]
+    /// フォルダと同期しているコレクション(BookCollection.isSynced)。手では足せないので、「コレクションに登録」の項目を
+    /// 淡色にする(押してから断るのではなく ―― 9 回目のコードレビュー)。
+    var syncedCollectionIDs: Set<UUID> = []
 
     static func == (lhs: CollectionMenuLibrary, rhs: CollectionMenuLibrary) -> Bool {
-        lhs.id == rhs.id && lhs.name == rhs.name
+        lhs.id == rhs.id && lhs.name == rhs.name && lhs.syncedCollectionIDs == rhs.syncedCollectionIDs
             && lhs.collections.map(\.id) == rhs.collections.map(\.id)
             && lhs.collections.map(\.name) == rhs.collections.map(\.name)
     }

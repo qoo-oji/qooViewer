@@ -154,6 +154,7 @@ struct ExternalMoveTests {
         #expect(bookmarks.bookmarks.isEmpty)
     }
 
+
     @Test("アプリの外で見つけた移動は同じ時点の写しで、互いにつながない: 振り直し・入れ替え(2026-09-23 の 3 回目の監査の高 3)")
     func movesFoundOutsideTheAppAreSimultaneous() async throws {
         let library = try InMemoryLibrary(label: "outside-move-simultaneous")

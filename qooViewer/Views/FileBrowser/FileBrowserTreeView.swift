@@ -93,7 +93,7 @@ import SwiftUI
 /// ■ Return で行を開閉する(2026-09-30、ユーザー要望)
 /// 選ばれている行で Return / Enter を押すと、開いていればたたみ、閉じていれば開く(三角の無い行では何もしない)。画像フォルダ
 /// (**直下に画像があるフォルダだけ**)は右ペインの Return と同じ設定に従う(`FileBrowserActions.openTreeRow`): 本として開く側なら
-/// 調べて本なら開き、そうでなければ開閉。グループの見出しと「最近の項目」では何もしない。
+/// 調べて本なら開き、そうでなければ開閉。グループの見出しでは何もしない。
 ///
 /// ■ コピー・カット・ペースト(2026-10-04、ユーザー要望)
 /// ツリーに焦点があるときの ⌘C / ⌘X / ⌘V(編集メニュー)は、**選ばれている行**へ効く(`FileBrowserTreeOutlineView`)。
@@ -123,9 +123,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
     let expandsToCurrentFolder: Bool
     /// 開いた行の子を並べる順(型コメント「子の並び」)。
     let childSort: FolderBrowserSort
-    /// 先頭に「最近の項目」の行を出すか(環境設定「ツリーの先頭に「最近の項目」を表示」。シークレットウインドウでは false。
-    /// FileBrowserLocation の型コメント)。
-    let showsRecents: Bool
     /// 「ネットワーク」のグループに並べるサーバ(型コメント「ネットワーク」)。nil なら出さない。
     let networkServers: NetworkServerDirectory?
     /// 「ネットワーク」を出すか(環境設定「ツリーに「ネットワーク」を表示」。OFF の間は LAN を探さない)。
@@ -235,8 +232,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
     final class Node: NSObject {
         enum Kind: Equatable {
             case group(Group)
-            /// 先頭の「最近の項目」(グループの外の根。url は無く、子も無い。選ぶと `FileBrowserState.showRecents`)。
-            case recents
             case volume
             case home
             case favorite(UUID)
@@ -302,7 +297,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         }
 
         /// 読み込んで子を出す行か(グループは自前で持つ)。
-        var loadsChildren: Bool { !isGroup && kind != .recents && !isNetworkRow }
+        var loadsChildren: Bool { !isGroup && !isNetworkRow }
 
         /// 「ネットワーク」のグループの行(サーバ・許可の案内)。選べず、子も無い。
         var isNetworkRow: Bool { serverName != nil || kind == .networkNotice }
@@ -315,8 +310,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
 
         /// 右ペインの場所と突き合わせる鍵(`FileBrowserLocation.selectionKey` と同じ規則)。
         var selectionKey: String? {
-            if kind == .recents { return FileBrowserLocation.recentsSelectionKey }
-            return url.map { FileBrowserState.id(for: $0) }
+            url.map { FileBrowserState.id(for: $0) }
         }
 
         var entry: FileBrowserEntry? {
@@ -398,11 +392,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private var unmountableMountPoints: Set<String> = []
         /// アンマウントしている最中のボリューム(`FileBrowserState.unmountingVolumePaths` の写し。ボタンを淡色にし、行に回転表示)。
         private var unmountingMountPoints: Set<String> = []
-        /// 先頭の「最近の項目」(三角なし・子なし)。出すかどうかは `showsRecents`。
-        private let recentsNode = Node(kind: .recents, url: nil, name: "", hasSubfolders: false)
-        private var showsRecents = false
-        /// ツリーの根: 「最近の項目」(出すとき)と 3 つのグループ。
-        private var roots: [Node] { (showsRecents ? [recentsNode] : []) + groups }
+        /// ツリーの根: グループ(2026-12-05 までは、設定で先頭に「最近の項目」の行も出せた。FileBrowserLocation の型コメント)。
+        private var roots: [Node] { groups }
 
         func start() {
             guard let outline else { return }
@@ -607,11 +598,10 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 reloadExpandedRows(in: nil)
             }
             if view.outlineWidth != outlineWidth || view.locale != locale
-                || view.allowsEditingFavorites != allowsEditingFavorites || view.showsRecents != showsRecents {
+                || view.allowsEditingFavorites != allowsEditingFavorites {
                 outlineWidth = view.outlineWidth
                 locale = view.locale
                 allowsEditingFavorites = view.allowsEditingFavorites
-                showsRecents = view.showsRecents
                 outline.outlineWidth = outlineWidth
                 needsRedraw = true
             }
@@ -668,7 +658,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 appliedChange = change
                 reloadExpandedRows(in: change.isUnknownScope ? nil : change.folderIDs)
             }
-            // 右ペインの場所の鍵(フォルダはパス、最近の項目は固定の文字、コンピュータは nil)。
+            // 右ペインの場所の鍵(フォルダはパス、コンピュータは nil)。
             let folderID = view.state.location.selectionKey
             if view.expandsToCurrentFolder != expandsToCurrentFolder {
                 // ON にしたら、いまのフォルダまで開く。OFF にしたら走っている展開をやめる。
@@ -713,7 +703,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
 
         // MARK: コピー・カット・ペースト
 
-        /// 選ばれている行(型コメント「コピー・カット・ペースト」)。グループの見出し・「最近の項目」は対象にしない。
+        /// 選ばれている行(型コメント「コピー・カット・ペースト」)。グループの見出しは対象にしない。
         private var editTarget: FileBrowserTreeEditTarget? {
             guard let outline, outline.selectedRow >= 0, let node = outline.item(atRow: outline.selectedRow) as? Node,
                   node.loadsChildren, let entry = node.entry
@@ -769,7 +759,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             case .volume: rootKey = "volume:" + (root.url.map { FileBrowserState.id(for: $0) } ?? "")
             case .home: rootKey = "home"
             case .favorite(let id): rootKey = "favorite:" + id.uuidString
-            case .group, .folder, .recents, .networkServer, .networkNotice: return nil
+            case .group, .folder, .networkServer, .networkNotice: return nil
             }
             return rootKey + "|" + FileBrowserState.id(for: url)
         }
@@ -1348,10 +1338,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
             let cell = (outlineView.makeView(withIdentifier: identifier, owner: nil) as? FileBrowserCellView)
                 ?? FileBrowserCellView(identifier: identifier, showsIcon: true)
             switch node.kind {
-            case .recents:
-                // Finder のサイドバーの「最近の項目」と同じ時計。名前は言語に合わせてここで引く(Node は名前を持たない)。
-                cell.icon?.image = FileBrowserIconProvider.recentsIcon
-                cell.configure(text: String(localized: "Recents", language: locale), outlineWidth: outlineWidth)
             case .volume:
                 cell.icon?.image = FileBrowserIconProvider.volumeIcon
                 cell.configure(text: node.name, outlineWidth: outlineWidth)
@@ -1420,14 +1406,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
             guard !isApplyingSelection, let outline, outline.selectedRow >= 0,
                   let node = outline.item(atRow: outline.selectedRow) as? Node
             else { return }
-            if node.kind == .recents {
-                // 「最近の項目」(FileBrowserLocation の型コメント)。フォルダの行と同じく、走っている展開はやめる。
-                appliedFolderID = FileBrowserLocation.recentsSelectionKey
-                revealGeneration += 1
-                pendingRevealFolderID = nil
-                state?.showRecents()
-                return
-            }
             guard let url = node.url else { return }
             let id = FileBrowserState.id(for: url)
             appliedFolderID = id

@@ -72,7 +72,6 @@ final class AppPreferences: ObservableObject {
         static let fileBrowserExternalDropAction = "qooViewer.pref.fileBrowser.externalDropAction"
         static let fileBrowserExpandsTreeToCurrentFolder = "qooViewer.pref.fileBrowser.expandsTreeToCurrentFolder"
         static let fileBrowserTreeFollowsListSort = "qooViewer.pref.fileBrowser.treeFollowsListSort"
-        static let fileBrowserShowsRecents = "qooViewer.pref.fileBrowser.showsRecents"
         static let fileBrowserShowsNetwork = "qooViewer.pref.fileBrowser.showsNetwork"
         static let fileBrowserCompressionFormat = "qooViewer.pref.fileBrowser.compressionFormat"
         static let fileBrowserVideoThumbnailsEnabled = "qooViewer.pref.fileBrowser.videoThumbnailsEnabled"
@@ -577,13 +576,6 @@ final class AppPreferences: ObservableObject {
     /// 型コメント「子の並び」。
     @Published var fileBrowserTreeFollowsListSort: Bool {
         didSet { defaults.set(fileBrowserTreeFollowsListSort, forKey: Keys.fileBrowserTreeFollowsListSort) }
-    }
-    /// 左のツリーの先頭に Finder の「最近の項目」にあたる行を出すか(既定 OFF。2026-09-28、利用者の要望)。選ぶと右ペインに
-    /// このアプリで最近開いた本(ファイルメニューの「最近使った項目を開く」と同じ一覧)が新しい順に並ぶ。帯の無い
-    /// ファイルブラウザだけのホームには履歴のボタンが無いので、そこから履歴を見る手段として置く。シークレットウインドウでは
-    /// 設定に関わらず出さない(履歴を見せない約束)。`FileBrowserLocation.recents`。
-    @Published var fileBrowserShowsRecents: Bool {
-        didSet { defaults.set(fileBrowserShowsRecents, forKey: Keys.fileBrowserShowsRecents) }
     }
     /// 左のツリーに「ネットワーク」(LAN で見つかった SMB のサーバ。クリックで繋ぐ)を出すか(既定 OFF。2026-10-25、利用者の要望)。
     /// OFF の間は LAN を探さない ―― 初めて ON にしてツリーが出たときに、macOS がローカルネットワークの許可を確かめる
@@ -1463,7 +1455,6 @@ final class AppPreferences: ObservableObject {
             defaults.object(forKey: Keys.fileBrowserExpandsTreeToCurrentFolder) as? Bool ?? false
         self.fileBrowserTreeFollowsListSort =
             defaults.object(forKey: Keys.fileBrowserTreeFollowsListSort) as? Bool ?? false
-        self.fileBrowserShowsRecents = defaults.object(forKey: Keys.fileBrowserShowsRecents) as? Bool ?? false
         self.fileBrowserShowsNetwork = defaults.object(forKey: Keys.fileBrowserShowsNetwork) as? Bool ?? false
         self.fileBrowserVideoThumbnailsEnabled =
             defaults.object(forKey: Keys.fileBrowserVideoThumbnailsEnabled) as? Bool ?? true
@@ -1740,7 +1731,6 @@ extension AppPreferences {
                 Keys.fileBrowserExternalDropAction,
                 Keys.fileBrowserExpandsTreeToCurrentFolder,
                 Keys.fileBrowserTreeFollowsListSort,
-                Keys.fileBrowserShowsRecents,
                 Keys.fileBrowserShowsNetwork,
                 Keys.fileBrowserCompressionFormat,
                 Keys.fileBrowserVideoThumbnailsEnabled,
@@ -1880,7 +1870,6 @@ extension AppPreferences {
             fileBrowserExternalDropAction = source.fileBrowserExternalDropAction
             fileBrowserExpandsTreeToCurrentFolder = source.fileBrowserExpandsTreeToCurrentFolder
             fileBrowserTreeFollowsListSort = source.fileBrowserTreeFollowsListSort
-            fileBrowserShowsRecents = source.fileBrowserShowsRecents
             fileBrowserShowsNetwork = source.fileBrowserShowsNetwork
             fileBrowserCompressionFormat = source.fileBrowserCompressionFormat
             fileBrowserVideoThumbnailsEnabled = source.fileBrowserVideoThumbnailsEnabled

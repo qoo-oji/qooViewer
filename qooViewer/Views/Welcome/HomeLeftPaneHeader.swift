@@ -115,7 +115,9 @@ struct HomeLeftPaneHeader: View {
 
 /// ホームの左ペイン: 最上部のボタン列(`HomeLeftPaneHeader`)と、その下の画面ごとの中身。3 つの画面が同じ入れ物を使う。
 struct HomeLeftPane<Content: View>: View {
-    @ObservedObject var home: WelcomeLibraryState
+    /// **購読しない**(渡すだけ。購読するのはボタン列 ―― HomeLeftPaneHeader。ここで購読すると、検索欄の 1 打鍵・選択・インスペクタの
+    /// 幅など、ホームの状態が変わるたびに左ペインの中身ごと描き直される)。
+    let home: WelcomeLibraryState
     @ViewBuilder let content: Content
 
     var body: some View {

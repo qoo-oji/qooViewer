@@ -34,7 +34,10 @@ final class CollectionStore: ObservableObject {
     /// 以前は Bool(あるか無いか)だった。**消してよいかの判断には理由が要る**ので
     /// `BookLocation`に変えてある(あちらの型コメント参照)。淡く描くだけの用途は
     /// `cachedFileExists(for:)`がそのまま担う。
-    @Published private(set) var locationByItemID: [UUID: BookLocation] = [:]
+    @Published private(set) var locationByItemID: [UUID: BookLocation] = [:] {
+        // 左ペインの印の覚え(needsSyncAttention)は、本の様子が変わったら作り直す。
+        didSet { syncAttentionCache = nil }
+    }
 
     /// 本のファイル/フォルダの作成日・変更日のキャッシュ(CollectionItem.id -> 日付)。並び順
     /// 「作成日」「変更日」の鍵(ユーザー要望 2026-09-13。BookFileDatesの型コメント)。
@@ -146,7 +149,15 @@ final class CollectionStore: ObservableObject {
             workspaceCenter.removeObserver(observer)
         }
         volumeObservers = []
+        // 走っている実体の確認は捨て、以後は予約も受けない(確認の後ろの仕事が、閉じた後のストアを読みに行かないように。テストで、
+        // 閉じた後に終わった確認がコンテナの無い文脈を読んで落ちた)。
+        didRelease = true
+        existenceRefreshTask?.cancel()
+        // 控えた行も手放す(閉じた後は allItems などが空を返す ―― 控えから閉じたコンテナの行を渡さない)。
+        invalidateLookupCaches()
     }
+    /// `releaseResources()` を通ったか(**テストのための口**)。
+    private var didRelease = false
 
     // MARK: - 読み込み
 
@@ -157,7 +168,6 @@ final class CollectionStore: ObservableObject {
         invalidateLookupCaches()
         libraries = Self.orderedLibraries(allLibraries())
         ensureDefaultLibrary()
-        adoptDefaultLibraryName()
     }
 
     /// 帯の並び(`sortOrder` の順)。**番号が同じものどうしは作った順、さらに id で決める**(2026-10-04 の監査 H-14)。以前は番号だけで
@@ -172,6 +182,7 @@ final class CollectionStore: ObservableObject {
     }
 
     private func invalidateLookupCaches() {
+        syncAttentionCache = nil
         advanceItemOrderRevision()
         cachedLibraries = nil
         cachedCollections = nil
@@ -194,6 +205,9 @@ final class CollectionStore: ObservableObject {
 
     private func allLibraries() -> [BookLibrary] {
         if let cachedLibraries { return cachedLibraries }
+        // 閉じた後のストアは何も持たない(下の 2 つも同じ。releaseResources の後に終わった仕事が、コンテナの無い文脈を読んで落ちない
+        // ように ―― テストで、閉じた後に書き終えた表紙の抽出が `item(withID:)` から読んで落ちた。2026-12-06)。
+        guard !didRelease else { return [] }
         let fetched = (try? modelContext.fetch(FetchDescriptor<BookLibrary>())) ?? []
         cachedLibraries = fetched
         return fetched
@@ -201,6 +215,7 @@ final class CollectionStore: ObservableObject {
 
     private func allCollections() -> [BookCollection] {
         if let cachedCollections { return cachedCollections }
+        guard !didRelease else { return [] }
         let fetched = (try? modelContext.fetch(FetchDescriptor<BookCollection>())) ?? []
         cachedCollections = fetched
         return fetched
@@ -209,6 +224,7 @@ final class CollectionStore: ObservableObject {
     /// 登録してあるすべての本(全コレクション横断)。
     func allItems() -> [CollectionItem] {
         if let cachedItems { return cachedItems }
+        guard !didRelease else { return [] }
         let fetched = (try? modelContext.fetch(FetchDescriptor<CollectionItem>())) ?? []
         cachedItems = fetched
         return fetched
@@ -237,28 +253,30 @@ final class CollectionStore: ObservableObject {
         libraries = [library]
     }
 
-    /// 既に保存されている行のうち、**まだ名前を付けていない既定のライブラリ**を拾い直す。
-    ///
-    /// `usesDefaultName`は後から足した属性なので、既存の行はすべてfalse(=名前がある)で
-    /// 入ってくる。そのうち「どれかの表示言語の既定名そのまま」の行は、アプリが仮に付けた
-    /// 見出しがそのまま残っているだけなので、既定のライブラリとして扱い直す ―― これで、
-    /// 日本語訳を入れる前のビルドが作った「Library」が「ライブラリ」と表示されるようになる。
-    ///
-    /// **ユーザーが自分で既定名(「ライブラリ」/「Library」)を付けた場合も既定扱いに戻る。**
-    /// 保存された文字列からは区別できないため。表示は同じ文字列のままなので、変わるのは
-    /// 「表示言語を切り替えたときに追従するかどうか」だけ。
-    func adoptDefaultLibraryName() {
-        // 以前の既定名(「ライブラリ」/「Library」)のままの行も拾う(BookLibrary.legacyDefaultNames)。
-        let defaultNames = BookLibrary.adoptableDefaultNames
-        var didAdopt = false
+    // 名前が既定名と同じ行を既定のグループとして「拾い直す」処理(adoptDefaultLibraryName)は、2026-12-06 に外した(利用者の判断):
+    // 既定かどうかの印(`usesDefaultName`)が無かった頃の保存データのためのもので、いまの保存データには印が付いている。既定名を
+    // 「コレクショングループ」に変えた後で拾われるのは、利用者が自分で付けた名前だけ(既定のグループの名前を変えていた人の
+    // 「コレクショングループ」というグループが、既定のグループに変わり、名前が表示言語で変わった ―― コードレビュー)。
+
+    /// **既定のグループが塞いでいる名前を、ほかのグループが名乗っていたら番号を付ける**(14 回目のコードレビュー): 既定名を
+    /// 「コレクショングループ」に変える前から、その名前のグループを利用者が作っていた場合、更新後に同じ名前のグループが
+    /// 2 つ並ぶ(左ペイン・メニュー・「グループへ移動」で見分けられない)。新しく作る・名前を変えるときは断っている名前。
+    /// **起動時の掃除として 1 回だけ**(AppStores が `Dependencies.runsLaunchSweeps` のときに呼ぶ ―― テストホストのアプリが Debug の
+    /// 保存データのグループの名前を書き換えない)。
+    func renameGroupsClashingWithDefaultName() {
+        guard allLibraries().contains(where: \.usesDefaultName) else { return }
+        var didRename = false
         for library in allLibraries() where !library.usesDefaultName {
-            guard defaultNames.contains(library.name.trimmingCharacters(in: .whitespacesAndNewlines))
-            else { continue }
-            library.usesDefaultName = true
-            didAdopt = true
+            let name = library.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard BookLibrary.allDefaultNames.contains(name) else { continue }
+            var number = 2
+            while hasLibraryNamed("\(name) \(number)") { number += 1 }
+            library.name = "\(name) \(number)"
+            didRename = true
         }
-        guard didAdopt else { return }
-        try? modelContext.save()
+        guard didRename else { return }
+        saveAndNotify()
+        reload()
     }
 
     // MARK: - 読み取り
@@ -774,10 +792,13 @@ final class CollectionStore: ObservableObject {
     func rename(_ library: BookLibrary, to newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !hasLibraryNamed(trimmed, excluding: library) else { return }
+        // 名前を変えずに確定した(シートの初期値は表示している見出し ―― 既定のグループなら表示言語の既定名)なら何もしない。
+        // 既定のグループのまま残す(2026-12-06 のコードレビュー。以前は読み込み直しの `adoptDefaultLibraryName` が既定へ戻していたが、
+        // 名前で既定のグループに戻す仕組みは外した ―― 名前を変えずに OK を押しただけで、表示言語に付いていかなくなった)。
+        guard trimmed != library.displayName(language: AppLanguage.currentLocale) else { return }
         library.name = trimmed
-        // 名前が付いた時点で「既定のライブラリ」ではなくなる(以後は表示言語で変わらない)。
-        // 付けた名前が既定名そのものだった場合だけは、この後のreloadで既定扱いへ戻る
-        // (adoptDefaultLibraryNameのコメント参照)。
+        // 名前が付いた時点で「既定のライブラリ」ではなくなる(以後は表示言語で変わらない。付けた名前が既定名と同じでも、付けた
+        // 名前のまま ―― 既定のグループが別にあるときは、その名前は付けられない。hasLibraryNamed)。
         library.usesDefaultName = false
         saveAndNotify()
         reload()
@@ -861,19 +882,23 @@ final class CollectionStore: ObservableObject {
     /// **1冊も入らないコレクションは作らない。** 空のコレクションはタイルとして何も描けず、
     /// 「作ったのに何も起きない」ように見えるため(検討メモ §5)。名前が空・同じライブラリ内で
     /// 重複、または本が1冊も登録できなかった場合はnilを返し、行を残さない。
+    ///
+    /// - Parameter allowsEmpty: 本が無くても作る。**フォルダと同期するコレクションを保存データから読み込むときだけ**
+    ///   (2026-12-05、4 回目のコードレビュー): 同期しているコレクションは、フォルダが空でも在る(中身はフォルダが決める)。
+    ///   画面から作るコレクションは今までどおり、空では作らない。
     @discardableResult
     func createCollection(
-        name: String, in library: BookLibrary, items: [PendingItem]
+        name: String, in library: BookLibrary, items: [PendingItem], allowsEmpty: Bool = false
     ) -> BookCollection? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !hasCollectionNamed(trimmed, in: library), !items.isEmpty else {
+        guard !trimmed.isEmpty, !hasCollectionNamed(trimmed, in: library), allowsEmpty || !items.isEmpty else {
             return nil
         }
         let collection = BookCollection(name: trimmed, library: library)
         modelContext.insert(collection)
         invalidateLookupCaches()
         let added = insertItems(items, into: collection)
-        guard !added.isEmpty else {
+        guard allowsEmpty || !added.isEmpty else {
             // 1冊も入らなかった(ブックマークが作れない等)。作りかけの行を残さない。
             modelContext.delete(collection)
             invalidateLookupCaches()
@@ -1045,6 +1070,20 @@ final class CollectionStore: ObservableObject {
     ) async -> [PendingItem] {
         await FileIO.perform {
             urls.filter { decidedNotSecret.contains($0.path) || !SecretFolderStore.isSecretAppWide($0) }.compactMap(makePendingItem(for:))
+        }
+    }
+
+    /// 登録済みの本を、その登録のブックマークを引き継いで別のコレクションへ足すための材料(ファイルには触らない。
+    /// WelcomeDropHandling.addKnownBooks)。**シークレットフォルダの本は外す**(`makePendingItems` と同じ ―― 開かずに本の
+    /// パスを書く経路は、場所で決める。CLAUDE.md「Secret folders」)。アプリの一覧の写し(作り置きの照合役)で確かめる。
+    func pendingItems(reusing items: [CollectionItem]) -> [PendingItem] {
+        // 何冊も続けて確かめるので、照合役を 1 回だけ取り出す(CLAUDE.md「Secret folders」)。
+        let secretFolders = SecretFolderStore.currentAppWideMatcher
+        return items.compactMap { item in
+            guard !secretFolders.contains(path: item.bookID) else { return nil }
+            return PendingItem(
+                url: URL(filePath: item.bookID), bookmarkData: item.bookmarkData, title: item.title,
+                identifier: item.fileNodeIdentifier)
         }
     }
 
@@ -1297,7 +1336,38 @@ final class CollectionStore: ObservableObject {
 
     // MARK: - 自動登録フォルダ
 
-    /// 自動登録フォルダを設定する(nilで解除。ユーザー要望 2026-09-09)。
+    /// 自動登録フォルダとして書くパス(2026-12-06、利用者の決定)。**実体のパス**: 記号リンクを(途中の段も)解き、名前の書き方
+    /// (大小文字・Unicode の正規化)をディスクのものに揃えたもの。作れるのは `canonical(_:)` だけなので、自動登録フォルダを書く
+    /// 入り口(設定の欄・コレクションの作成・本を追加のパネル・保存データの読み込み)はすべて、ここを通ってから `setAutoFolder` へ来る。
+    ///
+    /// 実体のパスで持つのは、走査役が足す本のパス・本のブックマークが解ける先(どちらも実体のパスとディスクの綴り)と、同期の確認
+    /// (本がフォルダの直下か)・ボリュームの記録(`autoFolderVolume`)を同じ綴りで比べるため。リンクの名前や打った綴りのまま持つと、
+    /// 比べるたびにリンクを解き、大小文字を畳む必要があった(以前の作り)。
+    ///
+    /// **ネットワークのボリュームの段には触らない**(リンクを辿る途中で着いたら、そこまで解いたパスにして、そこから先は打ったまま ――
+    /// 共有のボリュームを指すリンクの下は共有のボリュームのパスになり、本のブックマークが解ける先と揃う。応答しない共有で止まる ――
+    /// CLAUDE.md、`FinderTagStore` と同じ辿り方)。綴りを直すのもローカルの上だけ。辿れないリンク(ループ・読めない)は、打ったままにする。
+    nonisolated struct AutoFolder: Sendable, Equatable {
+        let url: URL
+
+        private init(url: URL) { self.url = url }
+
+        /// 実体のパスにする(**ブロッキングする**ので `FileIO` の上で)。
+        static func canonicalBlocking(_ url: URL, mounts: MountTable = .current()) -> AutoFolder {
+            let isRemote = { (candidate: URL) in NetworkVolumeReading.isOnNetworkVolume(candidate, mounts: mounts) }
+            guard let reached = FileBrowserLinkResolver.followSymbolicLinksAsFarAsAllowed(url, mayRead: { !isRemote($0) })
+            else { return AutoFolder(url: url) }
+            // 共有の上は綴りを読みに行かない(上の型コメント)。
+            return AutoFolder(url: isRemote(reached) ? reached : FileBrowserListing.onDiskSpelling(of: reached))
+        }
+
+        /// 実体のパスにする(`FileIO` の上で確かめる)。
+        static func canonical(_ url: URL) async -> AutoFolder {
+            await FileIO.perform { canonicalBlocking(url) }
+        }
+    }
+
+    /// 自動登録フォルダを設定する(nilで解除。ユーザー要望 2026-09-09)。パスは実体のパス(`AutoFolder`)。
     ///
     /// **解除しても、それまでに入った本はそのまま残す。** 自動で入ったか手で入れたかを
     /// 行に記録していない(区別する必要が出たことがない)し、仮に区別できたとしても、
@@ -1306,32 +1376,119 @@ final class CollectionStore: ObservableObject {
     /// `updatedAt`は動かさない ―― これは棚の中身でも見出しでもなく、棚の設定であるため
     /// (BookCollection.updatedAtのコメント参照。「更新順」の並びが設定を触るたびに
     /// 入れ替わるのは、並びの意味として読めない)。
-    func setAutoFolder(_ url: URL?, for collection: BookCollection) {
-        let path = url?.path
+    func setAutoFolder(_ folder: AutoFolder?, for collection: BookCollection) {
+        let path = folder?.url.path
         guard collection.autoFolderPath != path else { return }
         collection.autoFolderPath = path
+        // 別のフォルダになったので、ボリュームの記録は取り直し(次に在るのを見たとき ―― recordSyncFolderVolumes)。
+        collection.autoFolderVolume = nil
         saveAndNotify()
         reload()
+        // 同期しているコレクションのフォルダを替えたら、確かめ直す(フォルダの外になった本を確認の一覧に載せる ―― syncReviewSweep)。
+        forgetSyncAttention(of: collection)
+        if collection.isSynced { scheduleExistenceRefresh() }
+    }
+
+    /// 自動登録フォルダと同期するかを切り替える(`BookCollection.autoFolderSyncs`)。`updatedAt` は動かさない(棚の設定。
+    /// setAutoFolder と同じ)。
+    func setAutoFolderSyncs(_ syncs: Bool, for collection: BookCollection) {
+        guard collection.autoFolderSyncs != syncs else { return }
+        collection.autoFolderSyncs = syncs
+        saveAndNotify()
+        reload()
+        // 同期を始めたら確かめ直す(フォルダの外の本・見つからない本を確認の一覧に載せる ―― syncReviewSweep)。
+        forgetSyncAttention(of: collection)
+        if syncs { scheduleExistenceRefresh() }
     }
 
     /// アプリの中での移動・名前の変更に、自動登録フォルダを付いていかせる(2026-09-22 の監査。以前は付け替える先が無く、
     /// ファイルブラウザで自動登録フォルダの名前を変えると、自動登録が黙って止まった ―― docs/plans/fs-ui-consistency-audit.md の M4)。
     /// ライブラリ機能が OFF でも付け替える(設定を正しく保つ仕事。AppStores.applyLibraryFeature の決まり)。
-    /// - Returns: 書き換えたか。
+    ///
+    /// **覚えている本の場所(`locationByItemID` の `.found`)も、同じ知らせで同時に付け替える**(2026-12-06 のコードレビュー)。
+    /// 同期の確認(`syncReviewItems`)はフォルダのパスと本の場所を比べるので、フォルダだけが新しいパスになると、次の実体の確認が
+    /// 終わるまで全冊が「同期フォルダの外」に見えた(仕様の表の「フォルダの名前を変える → 何も尋ねない」に反する)。
+    /// - Returns: 自動登録フォルダを書き換えたか。
     @discardableResult
     func relocateAutoFolders(using change: FileSystemChange) -> Bool {
         guard !change.relocations.isEmpty else { return false }
+        relocateFoundLocations(using: change)
         var changed = false
         for collection in allCollections() {
             guard let path = collection.autoFolderPath,
                   let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path else { continue }
             collection.autoFolderPath = moved
+            // フォルダの場所が変わったので、ボリュームの記録は取り直す(別のボリュームへ移したかもしれない。次に在るのを見たとき ――
+            // recordSyncFolderVolumes。状況の表の「フォルダの指定を変えたら取り直す」)。
+            collection.autoFolderVolume = nil
             changed = true
         }
         guard changed else { return false }
         saveAndNotify()
         reload()
         return true
+    }
+
+    /// 覚えている本の場所を、移動・名前の変更の知らせで付け替える(`relocateAutoFolders` が、フォルダと同時に呼ぶ)。
+    private func relocateFoundLocations(using change: FileSystemChange) {
+        guard !locationByItemID.isEmpty else { return }
+        let relocator = change.relocator()
+        var next = locationByItemID
+        var changed = false
+        for (id, location) in locationByItemID {
+            guard let url = location.url, let moved = relocator.relocatedPath(for: url.path) else { continue }
+            next[id] = .found(URL(filePath: moved, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory))
+            changed = true
+        }
+        guard changed else { return }
+        syncAttentionCache = nil
+        locationByItemID = next
+    }
+
+    /// 同期しているコレクションへ手で本を足そうとしたときの知らせ(`BookCollection.isSynced`)。
+    nonisolated static func syncedAddRefusal(collectionName: String, locale: Locale) -> String {
+        String(
+            format: String(
+                localized: "“%@” is synced with a folder, so books can’t be added to it by hand. Put them in that folder instead.",
+                language: locale),
+            collectionName)
+    }
+
+    /// 同期しているコレクションから手で本を外そうとしたときの知らせ。
+    nonisolated static func syncedRemoveRefusal(collectionName: String, locale: Locale) -> String {
+        String(
+            format: String(
+                localized: "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of that folder instead.",
+                language: locale),
+            collectionName)
+    }
+
+    /// 本のパスが同期フォルダの直下か(文字列だけで見る。ファイルには触らない)。同期フォルダは実体のパス(`AutoFolder`)で持つので、
+    /// 本のパス(ブックマークが解けた先)とそのまま比べられる。揃えるのは 2 つだけ: Unicode の正規化(ネットワークの共有の上の
+    /// フォルダは打ったままの綴りで持つ ―― `AutoFolder`)と、頭の `/private` の有無(`BookExistenceProbe.comparablePath`)。
+    ///
+    /// 何冊もの本を同じフォルダと比べる(14 回目のコードレビュー): フォルダの鍵は 1 回だけ作り、本の親の
+    /// 判定は親の文字列ごとに覚える(同じフォルダの本は親が同じ)。1 冊ごとにフォルダのパスを整え直すと、1 万冊の同期
+    /// コレクションで走査のたび・設定の欄の 1 打鍵ごとに、メインアクターの上で万単位の正規化が走った。
+    nonisolated struct DirectChildMatcher {
+        private let folderKey: String
+        private var verdicts: [String: Bool] = [:]
+
+        init(folderPath: String) {
+            folderKey = Self.key(folderPath)
+        }
+
+        private static func key(_ path: String) -> String {
+            BookExistenceProbe.comparablePath(MountTable.normalized(path))
+        }
+
+        mutating func contains(_ bookID: String) -> Bool {
+            let parent = (bookID as NSString).deletingLastPathComponent
+            if let known = verdicts[parent] { return known }
+            let verdict = Self.key(parent) == folderKey
+            verdicts[parent] = verdict
+            return verdict
+        }
     }
 
     /// 自動登録フォルダが設定されているコレクション(走査役が使う)。
@@ -1520,7 +1677,7 @@ final class CollectionStore: ObservableObject {
     /// 全登録の実体確認を非同期に予約する。
     func scheduleExistenceRefresh() {
         // ライブラリ機能がOFFの間は確かめない(結果を見る画面がどこにも無い。isLibraryFeatureEnabledのコメント)。
-        guard isLibraryFeatureEnabled else { return }
+        guard isLibraryFeatureEnabled, !didRelease else { return }
         guard !isRefreshingExistence else {
             needsAnotherExistenceRefresh = true
             return
@@ -1534,10 +1691,22 @@ final class CollectionStore: ObservableObject {
                 volumeUUID: $0.volumeUUID
             )
         }
-        guard !probes.isEmpty else {
+        // 同期しているコレクションの本(ゴミ箱の中かを確かめるのは、同期の確認の一覧に使うこれらだけ)。
+        let syncedItemIDs = Set(allCollections().filter(\.isSynced).flatMap { $0.items.map(\.id) })
+        // 同期しているコレクションのフォルダ(パスと、フォルダの設定の控えのブックマーク ―― SyncFolderStatus)。
+        let syncFolders: [UUID: SyncFolderProbe] = Dictionary(
+            allCollections().compactMap { collection -> (UUID, SyncFolderProbe)? in
+                guard collection.isSynced, let path = collection.autoFolderPath else { return nil }
+                let normalized = MountTable.normalized(path)
+                return (collection.id, SyncFolderProbe(
+                    path: path, recordedVolume: collection.autoFolderVolume,
+                    isAccessible: syncFolderIsAccessible(normalized), bookmark: syncFolderBookmark(normalized)))
+            }, uniquingKeysWith: { first, _ in first })
+        guard !probes.isEmpty || !syncFolders.isEmpty else {
             isRefreshingExistence = false
             if !locationByItemID.isEmpty { locationByItemID = [:] }
             if !fileDatesByItemID.isEmpty { fileDatesByItemID = [:] }
+            publishSyncAttention(folderStatuses: [:], inTrash: [])
             return
         }
         // [weak self]で受けたselfを、awaitをまたぐ前にguard letで強参照へ変換しておく
@@ -1549,6 +1718,12 @@ final class CollectionStore: ObservableObject {
             struct Outcome: Sendable {
                 let locations: [UUID: BookLocation]
                 let dates: [UUID: BookFileDates]
+                /// 同期フォルダの様子(SyncFolderStatus)。
+                let folderStatuses: [UUID: SyncFolderStatus]
+                /// 在るのを見た同期フォルダのうち、ボリュームをまだ記録していないものの同定(BookCollection.autoFolderVolume)。
+                let folderVolumes: [UUID: String]
+                /// `.missing` の本のうち、ブックマークがゴミ箱の中へ解けるもの(まだ戻せる)。
+                let inTrash: Set<UUID>
             }
             let outcome = await FileIO.perform(qos: .utility) { () -> Outcome? in
                 // マウント中のボリュームは1回だけ数えて使い回す(本ごとに数え直すと、
@@ -1556,11 +1731,17 @@ final class CollectionStore: ObservableObject {
                 let mountedVolumeUUIDs = BookLocationResolver.mountedVolumeUUIDs()
                 var result: [UUID: BookLocation] = [:]
                 var dates: [UUID: BookFileDates] = [:]
+                var inTrash: Set<UUID> = []
                 for probe in probes {
                     // 取り消し = ライブラリ機能を OFF にした(setLibraryFeatureEnabled)。残りは確かめない。
                     guard !Cancellation.isRequestedInCurrentScope else { return nil }
                     let location = BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mountedVolumeUUIDs)
                     result[probe.itemID] = location
+                    // 見つからない本のうち、ゴミ箱の中にあるもの(戻せるので、同期でも尋ねない。BookLocationResolver.isInTrash)。
+                    if location == .missing, syncedItemIDs.contains(probe.itemID),
+                       let url = BookmarkResolution.resolve(probe.bookmark), BookLocationResolver.isInTrash(url) {
+                        inTrash.insert(probe.itemID)
+                    }
                     // 実体に届いた本だけ、ついでに作成日・変更日を読む(fileDatesByItemIDのコメント)。
                     // 読むのは属性だけだが、サンドボックスの外の本なのでスコープを開けてから。
                     if let url = location.url {
@@ -1569,7 +1750,21 @@ final class CollectionStore: ObservableObject {
                         if didStart { url.stopAccessingSecurityScopedResource() }
                     }
                 }
-                return Outcome(locations: result, dates: dates)
+                var folderStatuses: [UUID: SyncFolderStatus] = [:]
+                var folderVolumes: [UUID: String] = [:]
+                let mounts = MountTable.current()
+                for (id, folder) in syncFolders {
+                    guard !Cancellation.isRequestedInCurrentScope else { return nil }
+                    let status = Self.syncFolderStatus(folder, mounts: mounts, mountedVolumeUUIDs: mountedVolumeUUIDs)
+                    folderStatuses[id] = status
+                    if status == .present, folder.recordedVolume == nil,
+                       let volume = mounts.volumeIdentifier(URL(fileURLWithPath: folder.path, isDirectory: true)) {
+                        folderVolumes[id] = volume
+                    }
+                }
+                return Outcome(
+                    locations: result, dates: dates, folderStatuses: folderStatuses,
+                    folderVolumes: folderVolumes, inTrash: inTrash)
             }
             guard let self else { return }
             // 途中でやめた結果は一部の本しか含まないので、公開しない。
@@ -1581,6 +1776,13 @@ final class CollectionStore: ObservableObject {
             let dates = outcome.dates
             let recordedPaths = Dictionary(probes.map { ($0.itemID, $0.recordedPath) }, uniquingKeysWith: { first, _ in first })
             self.finishExistenceRefresh(result, fileDates: dates, recordedPaths: recordedPaths)
+            // 確かめている間にフォルダや同期を替えたコレクションには、その回の結果を当てない(前のフォルダの様子で一覧に載せない)。
+            let current = Set(self.allCollections().filter { collection in
+                collection.isSynced && collection.autoFolderPath == syncFolders[collection.id]?.path
+            }.map(\.id))
+            self.recordSyncFolderVolumes(outcome.folderVolumes.filter { current.contains($0.key) })
+            self.publishSyncAttention(
+                folderStatuses: outcome.folderStatuses.filter { current.contains($0.key) }, inTrash: outcome.inTrash)
         }
     }
 
@@ -1656,6 +1858,142 @@ final class CollectionStore: ObservableObject {
         locationByItemID = result
     }
 
+    // MARK: - フォルダとの同期(2026-12-05)
+
+    /// 同期しているコレクションがあるか(走査役が、実体の確認も頼むかを決める)。
+    var hasSyncedCollections: Bool { allCollections().contains { $0.isSynced } }
+
+    /// 同期フォルダの設定の控えのブックマーク(パス → ブックマーク。AppStores が `FolderSettingBookmarks` から渡す)。
+    /// 無ければ、そのフォルダが見つからなくても、動いたのか消えたのかを見分けられない(SyncFolderStatus.unknown)。
+    var syncFolderBookmark: (String) -> Data? = { _ in nil }
+    /// 同期フォルダを読む許可があるか(パス → 許可。AppStores が `FolderAccessStore.isPathCovered` を渡す)。
+    var syncFolderIsAccessible: (String) -> Bool = { _ in true }
+
+    /// 同期フォルダの様子を決める材料(メインアクターで写し取って `FileIO` へ渡す)。
+    nonisolated struct SyncFolderProbe: Sendable {
+        let path: String
+        /// 記録したボリュームの同定(BookCollection.autoFolderVolume)。
+        let recordedVolume: String?
+        let isAccessible: Bool
+        let bookmark: Data?
+    }
+
+    /// 同期フォルダの様子(docs/14「同期」の状況の表)。
+    nonisolated enum SyncFolderStatus: Sendable, Equatable {
+        /// そのパスにフォルダが在る(表の 3)。フォルダの外の本・見つからない本を尋ねる。
+        case present
+        /// 削除された(表の 6: ボリュームは繋がっていて、パスに無く、ブックマークが「そのファイルは無い」)。コレクションを削除するか尋ねる。
+        case missing
+        /// それ以外: ボリュームが繋がっていない(1)・許可が無い(2)・動いた(4。既存の付け替えを待つ)・ゴミ箱の中(5)・
+        /// 見分けられない(ボリュームの記録・ブックマークが無い)。何もしない。
+        case unknown
+    }
+
+    /// 同期フォルダの様子を、状況の表の順に決める(**ブロッキングする**ので `FileIO` の上で)。順番は自動リネームの対象フォルダの
+    /// 切り分け(`AutoRenameTargetProbe.availability`)と同じ ―― 消えていないのに消えたと判定しないよう、ボリュームの接続を同定まで
+    /// 確かめてから、はじめてフォルダの有無を見る。動いた・ゴミ箱の中・削除されたは、同期フォルダのブックマークで見分ける
+    /// (ブックマークはフォルダそのものを指すので、フォルダ自身の改名も、上のフォルダの改名も、同じく「動いた」)。
+    nonisolated static func syncFolderStatus(
+        _ probe: SyncFolderProbe, mounts: MountTable, mountedVolumeUUIDs: Set<String>
+    ) -> SyncFolderStatus {
+        let url = URL(fileURLWithPath: probe.path, isDirectory: true)
+        func isPresent() -> Bool {
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: probe.path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }
+        // 1. ボリュームが繋がっていない(記録したボリュームが、その位置に繋がっていない)。記録が無ければ、許可があって在るとき
+        //    以外は見分けられない(2・3 の順は記録があるときと同じ)。
+        guard let recordedVolume = probe.recordedVolume else { return probe.isAccessible && isPresent() ? .present : .unknown }
+        if mounts.isOnAnUnmountedVolume(url) || mounts.volumeIdentifier(url) != recordedVolume { return .unknown }
+        // 2. 許可が無い。
+        guard probe.isAccessible else { return .unknown }
+        // 3. 在る。
+        if isPresent() { return .present }
+        // 4・5. 動いた(ゴミ箱の外)・ゴミ箱の中: ブックマークが解ける。どちらも何もしない。ブックマークが無ければ見分けられない。
+        guard let bookmark = probe.bookmark, BookmarkResolution.resolve(bookmark) == nil else { return .unknown }
+        // 6. 削除された: 本と同じ判定で「見つからない」。
+        let location = BookLocationResolver.resolve(
+            .init(itemID: UUID(), bookmark: bookmark, recordedPath: probe.path, volumeUUID: nil),
+            mountedVolumeUUIDs: mountedVolumeUUIDs)
+        return location == .missing ? .missing : .unknown
+    }
+
+    /// 在るのを初めて見た同期フォルダのボリュームを記録する(BookCollection.autoFolderVolume)。画面に出る値ではないので、
+    /// 保存だけして知らせは出さない。
+    private func recordSyncFolderVolumes(_ volumes: [UUID: String]) {
+        var changed = false
+        for (id, volume) in volumes {
+            guard let collection = collection(withID: id), collection.autoFolderVolume == nil else { continue }
+            collection.autoFolderVolume = volume
+            changed = true
+        }
+        if changed { try? modelContext.save() }
+    }
+
+    /// 同期フォルダが見つからないコレクション(確認の一覧に削除の候補として並べる)。
+    @Published private(set) var missingSyncFolderCollectionIDs: Set<UUID> = []
+    /// `.missing` の本のうち、ゴミ箱の中にあるもの(同期でも尋ねない ―― まだ戻せる)。
+    @Published private(set) var inTrashItemIDs: Set<UUID> = []
+    /// 同期フォルダがそのパスに在るコレクション。フォルダの外の本・見つからない本を尋ねるのはここだけ(フォルダが無い・読めない・
+    /// 動いた間は尋ねない)。帯・左ペインの印が読むので、変わったら知らせる。
+    @Published private var presentSyncFolderIDs: Set<UUID> = []
+
+    /// フォルダ・同期の設定を替えたコレクションの、前の様子を忘れる(次の確認の結果が出るまで、帯・一覧に載せない)。
+    private func forgetSyncAttention(of collection: BookCollection) {
+        syncAttentionCache = nil
+        if missingSyncFolderCollectionIDs.contains(collection.id) { missingSyncFolderCollectionIDs.remove(collection.id) }
+        if presentSyncFolderIDs.contains(collection.id) { presentSyncFolderIDs.remove(collection.id) }
+    }
+
+    private func publishSyncAttention(
+        folderStatuses: [UUID: SyncFolderStatus], inTrash: Set<UUID>
+    ) {
+        let missing = Set(folderStatuses.filter { $0.value == .missing }.keys)
+        syncAttentionCache = nil
+        let present = Set(folderStatuses.filter { $0.value == .present }.keys)
+        if present != presentSyncFolderIDs { presentSyncFolderIDs = present }
+        if inTrash != inTrashItemIDs { inTrashItemIDs = inTrash }
+        if missing != missingSyncFolderCollectionIDs { missingSyncFolderCollectionIDs = missing }
+    }
+
+    /// 同期しているコレクションで、確認してほしい本(docs/14「同期」 ―― **外すものはすべて確認の一覧を通す**。2026-12-06、利用者の
+    /// 決定)。同期フォルダがそのパスに在るときだけ。判定は既存の `BookLocation` をそのまま使う:
+    /// - `.found` で、見つかった場所がフォルダの外(フォルダの外へ移した・元から外に在った)→ `.outsideFolder`
+    /// - `.missing` で、ゴミ箱の中でない(削除した・ゴミ箱を空にした)→ `.missing`
+    /// - それ以外(ゴミ箱の中・ボリュームが外れている・場所を確定できない)→ 尋ねない(今までどおり淡く出る)
+    func syncReviewItems(in collection: BookCollection) -> [(item: CollectionItem, reason: MissingBookSweep.Reason)] {
+        guard collection.isSynced, let folderPath = collection.autoFolderPath,
+              presentSyncFolderIDs.contains(collection.id)
+        else { return [] }
+        // 同期フォルダは実体のパス(AutoFolder)なので、見つかった場所(ブックマークが解けた実体のパス)とそのまま比べる。
+        var matcher = DirectChildMatcher(folderPath: folderPath)
+        return collection.items.compactMap { item in
+            switch locationByItemID[item.id] {
+            case .found(let url)?:
+                return matcher.contains(url.path) ? nil : (item, .outsideFolder)
+            case .missing?:
+                return inTrashItemIDs.contains(item.id) ? nil : (item, .missing)
+            default:
+                return nil
+            }
+        }
+    }
+
+    /// 決めてほしいことがあるコレクション(同期フォルダが見つからない・確認してほしい本がある)か。帯と左ペインの行の印
+    /// (行ごとに全冊をなめないよう、確認の結果・本の出入りが変わるまで覚える)。
+    func needsSyncAttention(_ collection: BookCollection) -> Bool {
+        if syncAttentionCache == nil {
+            syncAttentionCache = Set(allCollections().filter { isSyncFolderMissing($0) || !syncReviewItems(in: $0).isEmpty }.map(\.id))
+        }
+        return syncAttentionCache?.contains(collection.id) ?? false
+    }
+    private var syncAttentionCache: Set<UUID>?
+
+    /// 同期フォルダが見つからないか。
+    func isSyncFolderMissing(_ collection: BookCollection) -> Bool {
+        collection.isSynced && missingSyncFolderCollectionIDs.contains(collection.id)
+    }
+
     // MARK: - 見つからない本の掃除
 
     /// 起動時に「コレクションから外しますか」と尋ねる材料(ユーザー要望 2026-09-10)。
@@ -1667,7 +2005,9 @@ final class CollectionStore: ObservableObject {
     ///
     /// 実体確認が済んでいない本(辞書に無い)も入らない。呼ぶ側は
     /// `settleExistenceRefresh()`で確認の完了を待ってから呼ぶこと。
-    struct MissingBookSweep: Equatable {
+    struct MissingBookSweep: Equatable, Identifiable {
+        /// シートを出すたびに別のもの(`.sheet(item:)`)。
+        let id = UUID()
         /// 外す本1冊。シートに並べるための表示用の値で、モデルへの参照は持たない
         /// (シートを開いている間に別のウインドウが消していることがあるため、実行時にidから
         /// 引き直す。CollectionDetailViewの「本が見つかりません」と同じ作り)。
@@ -1676,16 +2016,35 @@ final class CollectionStore: ObservableObject {
             let title: String
             let path: String
             let collectionName: String
+            var collectionID: UUID?
+            /// 同期の確認の一覧で、なぜ尋ねるか(起動時の掃除の一覧では nil ―― どれも見つからない本)。
+            var reason: Reason?
+        }
+        enum Reason: Equatable {
+            /// 同期フォルダの外に在る(フォルダの外へ移した・元から外に在った)。
+            case outsideFolder
+            /// 見つからない(削除した・ゴミ箱を空にした)。
+            case missing
+        }
+        /// 同期フォルダが見つからないコレクション(同期の一覧だけ。チェックしたものを削除する)。
+        struct GoneFolderCollection: Equatable, Identifiable {
+            let id: UUID
+            let name: String
+            let folderPath: String
         }
 
         var books: [Book] = []
+        var goneFolderCollections: [GoneFolderCollection] = []
+        /// 同期しているコレクションの本の一覧か(外した本を取り消しで同期しているコレクションへ戻せるように ――
+        /// ItemRemovalRecord.includesSynced)。
+        var includesSynced = false
         /// 中の本が全部なくなるため、一緒に削除されるコレクションの名前(表示用)。
         var emptiedCollectionNames: [String] = []
         /// 同じコレクションの id。実行時に消してよいのは**ここに挙げた(シートで名指しした)コレクションだけ**
         /// (2026-10-04 の監査 H-12。`applyMissingBookSweep` のコメント)。
         var emptiedCollectionIDs: Set<UUID> = []
 
-        var isEmpty: Bool { books.isEmpty }
+        var isEmpty: Bool { books.isEmpty && goneFolderCollections.isEmpty }
     }
 
     /// 掃除の候補を数える(何も消さない)。
@@ -1695,10 +2054,13 @@ final class CollectionStore: ObservableObject {
         for item in allItems() {
             guard locationByItemID[item.id] == .missing else { continue }
             let collection = item.collection
+            // フォルダと同期しているコレクションの本は尋ねない(同期の確認の一覧で尋ねる ―― syncReviewSweep。ここで外すと、空に
+            // なった同期のコレクションまで「全部なくなる」として削除する)。
+            if collection?.isSynced == true { continue }
             sweep.books.append(
                 MissingBookSweep.Book(
                     id: item.id, title: item.title, path: item.bookID,
-                    collectionName: collection?.name ?? ""
+                    collectionName: collection?.name ?? "", collectionID: collection?.id
                 )
             )
             if let collection { missingCountByCollectionID[collection.id, default: 0] += 1 }
@@ -1722,34 +2084,73 @@ final class CollectionStore: ObservableObject {
         return sweep
     }
 
-    /// 掃除を実行する。本をコレクションから外し、**中身が空になったコレクションは削除する**
-    /// (ユーザーの指定。自動登録フォルダを持つコレクションも同じ扱い ―― フォルダの指定も
-    /// 一緒に失われる点は承知の上での選択)。
+    /// 同期しているコレクションで尋ねること(フォルダの外の本・見つからない本・見つからない同期フォルダ)の一覧。同期している
+    /// **全コレクション**の分をまとめ、`first` のコレクションの分を先頭に並べる(docs/14「同期」の尋ね方)。同期しているコレクションは
+    /// 空になっても残すので、「一緒に削除されるコレクション」は無い。
+    func syncReviewSweep(first: UUID? = nil) -> MissingBookSweep {
+        var sweep = MissingBookSweep()
+        sweep.includesSynced = true
+        let synced = allCollections().filter(\.isSynced).sorted {
+            if ($0.id == first) != ($1.id == first) { return $0.id == first }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        for collection in synced {
+            if isSyncFolderMissing(collection) {
+                sweep.goneFolderCollections.append(.init(
+                    id: collection.id, name: collection.name, folderPath: collection.autoFolderPath ?? ""))
+                continue
+            }
+            let entries = syncReviewItems(in: collection)
+                .sorted { $0.item.title.localizedStandardCompare($1.item.title) == .orderedAscending }
+            sweep.books += entries.map {
+                .init(id: $0.item.id, title: $0.item.title, path: $0.item.bookID, collectionName: collection.name,
+                      collectionID: collection.id, reason: $0.reason)
+            }
+        }
+        return sweep
+    }
+
+    /// 一覧のうち、チェックした本・コレクションから、実際に外す本と削除するコレクションを決める。
     ///
-    /// 候補を数えてから実行するまでの間に別のウインドウが消していることがあるので、**idから
-    /// 引き直してから**消す。数え直しはしない(確認した一覧と違うものを消さないため)。
-    ///
-    /// **削除するコレクションはシートで名指ししたもの(`emptiedCollectionIDs`)に限る**(2026-10-04 の監査 H-12)。以前は空になるかを
-    /// 実行時に数え直していたので、シートを出している間に別のウインドウで残りの本が外されると、名指ししていないコレクションが
-    /// 取り消せずに消えた(自動登録フォルダの指定ごと)。名指ししたものでも、その間に本が増えて空にならないなら消さない。
-    func applyMissingBookSweep(_ sweep: MissingBookSweep) {
-        let items = sweep.books.compactMap { item(withID: $0.id) }
-        guard !items.isEmpty else { return }
-        // 外す前に、どのコレクションが空になるかを数える(外した後では items が減っていて
-        // 「元から空だったコレクション」と区別できない)。
+    /// 候補を数えてから実行するまでの間に別のウインドウが消していることがあるので、**idから引き直してから**決める。数え直しは
+    /// しない(確認した一覧と違うものを消さないため)。**空になるコレクションは、一覧で名指ししたもの(`emptiedCollectionIDs`)のうち、
+    /// 中の本がチェックした本で全部なくなるものだけ**(2026-10-04 の監査 H-12。チェックを外した本が残るコレクションは消さない)。
+    /// - Parameters:
+    ///   - books: 外す本(nil = 一覧の全部)。
+    ///   - collections: 削除する、同期フォルダが見つからないコレクション(nil = 一覧の全部)。
+    func missingBookSweepPlan(
+        _ sweep: MissingBookSweep, books: Set<UUID>? = nil, collections: Set<UUID>? = nil
+    ) -> (items: [CollectionItem], collections: [BookCollection]) {
+        // 一覧を出している間に、同期を始めた・やめたコレクションの本は外さない(どちらの一覧で尋ねるかが変わった ―― 起動時の一覧は
+        // 同期していないコレクション、同期の一覧は同期しているコレクションの本だけ。取り消しもそれに合わせて戻すので、変わったものを
+        // 外すと戻せなくなる)。
+        let items = sweep.books.filter { books?.contains($0.id) ?? true }.compactMap { item(withID: $0.id) }
+            .filter { ($0.collection?.isSynced ?? false) == sweep.includesSynced }
         var removedCountByCollection: [UUID: (collection: BookCollection, count: Int)] = [:]
         for item in items {
             guard let collection = item.collection else { continue }
             let entry = removedCountByCollection[collection.id]
             removedCountByCollection[collection.id] = (collection, (entry?.count ?? 0) + 1)
         }
-        let emptiedCollections = removedCountByCollection.values
+        let emptied = removedCountByCollection.values
             .filter { sweep.emptiedCollectionIDs.contains($0.collection.id) && $0.count == $0.collection.items.count }
             .map(\.collection)
+        // 一覧を出している間に、フォルダが戻った・同期を外した・別のウインドウで消したものは削除しない(今も同期フォルダが
+        // 見つからないものだけ ―― 空になるコレクションと同じく、確認した後で変わったものを消さない)。
+        let gone = sweep.goneFolderCollections
+            .filter { collections?.contains($0.id) ?? true }
+            .compactMap { collection(withID: $0.id) }
+            .filter { isSyncFolderMissing($0) }
+        return (items, emptied + gone)
+    }
 
-        remove(items)
-        guard !emptiedCollections.isEmpty else { return }
-        delete(emptiedCollections)
+    /// 掃除を実行する(取り消しの積み場所が無いとき。ふだんは `DataUndoStack.applyMissingBookSweep`)。本をコレクションから外し、
+    /// **中身が空になったコレクションは削除する**(ユーザーの指定。自動登録フォルダを持つコレクションも同じ扱い ―― フォルダの指定も
+    /// 一緒に失われる点は承知の上での選択)。
+    func applyMissingBookSweep(_ sweep: MissingBookSweep, books: Set<UUID>? = nil, collections: Set<UUID>? = nil) {
+        let plan = missingBookSweepPlan(sweep, books: books, collections: collections)
+        if !plan.items.isEmpty { remove(plan.items) }
+        if !plan.collections.isEmpty { delete(plan.collections) }
     }
 
     // MARK: - 一括削除
@@ -1882,7 +2283,11 @@ final class CollectionStore: ObservableObject {
         let createdAt: Date
         let updatedAt: Date
         let libraryID: UUID?
+        /// 戻せなかったときの一覧に出す、消した時点のコレクショングループの名前(DataUndoShortfall.place)。
+        let libraryName: String
         let autoFolderPath: String?
+        let autoFolderSyncs: Bool
+        let autoFolderVolume: String?
         let items: [ItemSnapshot]
 
         init(_ collection: BookCollection) {
@@ -1891,7 +2296,10 @@ final class CollectionStore: ObservableObject {
             createdAt = collection.createdAt
             updatedAt = collection.updatedAt
             libraryID = collection.library?.id
+            libraryName = collection.library?.name ?? ""
             autoFolderPath = collection.autoFolderPath
+            autoFolderSyncs = collection.autoFolderSyncs
+            autoFolderVolume = collection.autoFolderVolume
             items = collection.items.map(ItemSnapshot.init)
         }
     }
@@ -1906,6 +2314,8 @@ final class CollectionStore: ObservableObject {
         let coverStatus: Int
         let coverAspect: Double
         let collectionID: UUID?
+        /// 戻せなかったときの一覧に出す、外した時点のコレクションの名前(DataUndoShortfall.place)。
+        let collectionName: String
         let fileNodeIdentifier: FileNodeIdentifier?
 
         init(_ item: CollectionItem) {
@@ -1918,7 +2328,14 @@ final class CollectionStore: ObservableObject {
             coverStatus = item.coverStatus
             coverAspect = item.coverAspect
             collectionID = item.collection?.id
+            collectionName = item.collection?.name ?? ""
             fileNodeIdentifier = item.fileNodeIdentifier
+        }
+
+        /// 戻せなかったときの一覧の 1 行。
+        func shortfall(_ reason: DataUndoShortfall.Reason) -> DataUndoShortfall {
+            DataUndoShortfall(
+                id: id, title: title, path: bookID, place: collectionName, collectionID: collectionID, reason: reason)
         }
 
         /// 行を作る。**コレクションへはつながない** ―― `insert` した後にコレクションの `items` へまとめて足す(`restoreItems`)。作る時点で
@@ -1944,6 +2361,9 @@ final class CollectionStore: ObservableObject {
         let previousUpdatedAt: [UUID: Date]
         /// 外す前の「どうなっているか」(`restoreLocations`。2026-10-04 の監査 H-8)。
         var locations: [UUID: BookLocation] = [:]
+        /// 同期しているコレクションの本も戻す・外し直すか(同期の「コレクションから外す」 ―― 利用者が尋ねられて外した本。ふだんの
+        /// 「コレクションから削除」は同期しているコレクションに効かないので、取り消しも同期しているコレクションへは戻さない)。
+        var includesSynced = false
 
         var itemIDs: [UUID] { items.map(\.id) }
     }
@@ -2007,10 +2427,11 @@ final class CollectionStore: ObservableObject {
         return record
     }
 
-    /// 控えからライブラリ・コレクション・本を作り直す。**入れ先のライブラリが無くなっていたら戻せない**(false)。
-    /// 名前が今ある別のものとぶつかるときは番号を足す(同じ名前を許さない決まり ―― hasCollectionNamed / hasLibraryNamed)。
-    /// 同じ id のものが既にあれば(別のウインドウで戻した等)そのコレクションは飛ばす。
-    func restore(_ record: CollectionDeletionRecord) -> Bool {
+    /// 控えからライブラリ・コレクション・本を作り直す。**入れ先のライブラリが無くなっていたコレクションは戻せない**(理由つきで返す ――
+    /// `DataUndoShortfall.Reason.groupGone`)。名前が今ある別のものとぶつかるときは番号を足す(同じ名前を許さない決まり ――
+    /// hasCollectionNamed / hasLibraryNamed)。同じ id のものが既にあれば(別のウインドウで戻した等)そのコレクションは飛ばす(戻って
+    /// いるので、戻せなかったものには入れない)。
+    func restore(_ record: CollectionDeletionRecord) -> DataUndoOutcome {
         var libraryByID: [UUID: BookLibrary] = [:]
         let existingLibraries = Self.orderedLibraries(allLibraries())
         for library in existingLibraries { libraryByID[library.id] = library }
@@ -2024,9 +2445,21 @@ final class CollectionStore: ObservableObject {
             library.pinnedFirstCollectionID = snapshot.pinnedFirstCollectionID
             library.pinnedLastCollectionID = snapshot.pinnedLastCollectionID
             library.coverBackgroundColorRaw = snapshot.coverBackgroundColorRaw
-            if hasLibraryNamed(snapshot.name) {
+            // 既定のグループは 1 つだけ: 戻す間に別の既定のグループができていたら、ふつうのグループとして戻す(名前がぶつからなくても
+            // ―― 以前の既定名「ライブラリ」の行は、今の既定名とは重複しない)。
+            if snapshot.usesDefaultName {
+                // 既定のグループは 1 つだけ: 戻す間に別の既定のグループができていたら、ふつうのグループとして戻す。名前は利用者が
+                // 見ていた表示名から取る(行に入っている名前は以前の既定名「ライブラリ」のことがあり、画面には出ていなかった)。
+                // 既定のグループが無い間に、既定名を名乗るふつうのグループができていた場合も同じ(同じ名前が 2 つ並ぶ)。
+                if existingLibraries.contains(where: {
+                    $0.usesDefaultName
+                        || BookLibrary.allDefaultNames.contains($0.name.trimmingCharacters(in: .whitespacesAndNewlines))
+                }) {
+                    library.name = uniqueName(BookLibrary.defaultName(language: AppLanguage.currentLocale)) { hasLibraryNamed($0) }
+                    library.usesDefaultName = false
+                }
+            } else if hasLibraryNamed(snapshot.name) {
                 library.name = uniqueName(snapshot.name) { hasLibraryNamed($0) }
-                library.usesDefaultName = false
             }
             modelContext.insert(library)
             libraryByID[snapshot.id] = library
@@ -2040,14 +2473,22 @@ final class CollectionStore: ObservableObject {
         }
         var restoredAny = false
         var restoredItemIDs = Set<UUID>()
+        var shortfalls: [DataUndoShortfall] = []
         let existingCollectionIDs = Set(allCollections().map(\.id))
         for snapshot in record.collections where !existingCollectionIDs.contains(snapshot.id) {
-            guard let libraryID = snapshot.libraryID, let library = libraryByID[libraryID] else { continue }
+            guard let libraryID = snapshot.libraryID, let library = libraryByID[libraryID] else {
+                shortfalls.append(DataUndoShortfall(
+                    id: snapshot.id, title: snapshot.name, path: "", place: snapshot.libraryName,
+                    collectionID: snapshot.id, reason: .groupGone))
+                continue
+            }
             let collection = BookCollection(name: snapshot.name, library: library)
             collection.id = snapshot.id
             collection.createdAt = snapshot.createdAt
             collection.updatedAt = snapshot.updatedAt
             collection.autoFolderPath = snapshot.autoFolderPath
+            collection.autoFolderSyncs = snapshot.autoFolderSyncs
+            collection.autoFolderVolume = snapshot.autoFolderVolume
             if hasCollectionNamed(snapshot.name, in: library) {
                 collection.name = uniqueName(snapshot.name) { hasCollectionNamed($0, in: library) }
             }
@@ -2064,12 +2505,12 @@ final class CollectionStore: ObservableObject {
                 library.pinnedLastCollectionID = pin.collectionID
             }
         }
-        guard restoredAny || record.library != nil else { return false }
+        guard restoredAny || record.library != nil else { return DataUndoOutcome(applied: false, shortfalls: shortfalls) }
         invalidateLookupCaches()
         saveAndNotify()
         reload()
         restoreLocations(record.locations, restoredIDs: restoredItemIDs)
-        return true
+        return DataUndoOutcome(applied: true, shortfalls: shortfalls)
     }
 
     /// もう一度消す(やり直し)。表紙のファイルは消さない。消す相手が 1 つも無ければ false。
@@ -2096,7 +2537,7 @@ final class CollectionStore: ObservableObject {
     }
 
     /// `remove(_ items:)` と同じくコレクションから外し、控えを返す(表紙のファイルは消さない)。
-    func removeRecording(_ items: [CollectionItem]) -> ItemRemovalRecord? {
+    func removeRecording(_ items: [CollectionItem], includesSynced: Bool = false) -> ItemRemovalRecord? {
         guard !items.isEmpty else { return nil }
         var previousUpdatedAt: [UUID: Date] = [:]
         for item in items {
@@ -2106,13 +2547,15 @@ final class CollectionStore: ObservableObject {
         }
         var record = ItemRemovalRecord(items: items.map(ItemSnapshot.init), previousUpdatedAt: previousUpdatedAt)
         record.locations = recordedLocations(record.itemIDs)
+        record.includesSynced = includesSynced
         performRemoval(of: items)
         return record
     }
 
-    /// 外した本をコレクションへ戻す。**同じ本が今そのコレクションにあれば(自動登録フォルダが足し直した等)戻さない**。
-    /// コレクションが無くなっていれば、その本は戻せない。1 冊も戻せなければ false。
-    func restore(_ record: ItemRemovalRecord) -> Bool {
+    /// 外した本をコレクションへ戻す。**同じ本が今そのコレクションにあれば(自動登録フォルダが足し直した等)戻さない**(戻っているので、
+    /// 戻せなかったものには入れない)。コレクションが無くなっていた・同期している本は戻せない(理由つきで返す)。1 冊も戻せなければ
+    /// `applied` が false。
+    func restore(_ record: ItemRemovalRecord) -> DataUndoOutcome {
         var restoredCollections: [UUID: BookCollection] = [:]
         var restoredItemIDs = Set<UUID>()
         // 索引はループの後で 1 回だけ捨てる。以前は 1 冊戻すごとに捨てていて、次の 1 冊の `item(withID:)` が全件 fetch と索引の
@@ -2123,10 +2566,19 @@ final class CollectionStore: ObservableObject {
         var presentByCollection: [UUID: (bookIDs: Set<String>, nodes: Set<FileNodeIdentifier>)] = [:]
         // コレクションごとにまとめてつなぐ(`restoreItems`。1 冊ずつつなぐと逆の関係の写し直しで遅い ―― `insertItems` のコメント)。
         var restoredByCollection: [UUID: [ItemSnapshot]] = [:]
+        var shortfalls: [DataUndoShortfall] = []
         for snapshot in record.items {
-            guard let collectionID = snapshot.collectionID, let collection = collection(withID: collectionID),
-                  item(withID: snapshot.id) == nil
-            else { continue }
+            guard item(withID: snapshot.id) == nil else { continue }
+            guard let collectionID = snapshot.collectionID, let collection = collection(withID: collectionID) else {
+                shortfalls.append(snapshot.shortfall(.collectionGone))
+                continue
+            }
+            // フォルダと同期しているコレクションへは戻さない(手では足せない。外した後で同期を ON にした場合 ―― 中身はフォルダが
+            // 決める。4 回目のコードレビュー)。
+            guard record.includesSynced || !collection.isSynced else {
+                shortfalls.append(snapshot.shortfall(.collectionSynced))
+                continue
+            }
             var present = presentByCollection[collectionID]
                 ?? (Set(collection.items.map(\.bookID)), Set(collection.items.compactMap(\.fileNodeIdentifier)))
             defer { presentByCollection[collectionID] = present }
@@ -2139,7 +2591,7 @@ final class CollectionStore: ObservableObject {
             restoredCollections[collectionID] = collection
             restoredItemIDs.insert(snapshot.id)
         }
-        guard !restoredCollections.isEmpty else { return false }
+        guard !restoredCollections.isEmpty else { return DataUndoOutcome(applied: false, shortfalls: shortfalls) }
         for (id, snapshots) in restoredByCollection {
             if let collection = restoredCollections[id] { restoreItems(snapshots, into: collection) }
         }
@@ -2149,15 +2601,25 @@ final class CollectionStore: ObservableObject {
         invalidateLookupCaches()
         saveAndNotify()
         restoreLocations(record.locations, restoredIDs: restoredItemIDs)
-        return true
+        return DataUndoOutcome(applied: true, shortfalls: shortfalls)
     }
 
-    /// もう一度外す(やり直し)。表紙のファイルは消さない。
-    func reapply(_ record: ItemRemovalRecord) -> Bool {
-        let targets = record.itemIDs.compactMap { item(withID: $0) }
-        guard !targets.isEmpty else { return false }
+    /// もう一度外す(やり直し)。表紙のファイルは消さない。もう無い本は外れているので飛ばす。
+    func reapply(_ record: ItemRemovalRecord) -> DataUndoOutcome {
+        var targets: [CollectionItem] = []
+        var shortfalls: [DataUndoShortfall] = []
+        for snapshot in record.items {
+            guard let item = item(withID: snapshot.id) else { continue }
+            // フォルダと同期しているコレクションの本は外さない(`restore` と同じ)。
+            guard record.includesSynced || item.collection?.isSynced != true else {
+                shortfalls.append(snapshot.shortfall(.collectionSynced))
+                continue
+            }
+            targets.append(item)
+        }
+        guard !targets.isEmpty else { return DataUndoOutcome(applied: false, shortfalls: shortfalls) }
         performRemoval(of: targets)
-        return true
+        return DataUndoOutcome(applied: true, shortfalls: shortfalls)
     }
 
     /// 取り消せなくなった「コレクションから削除」の後片付け: 表紙のファイルを消す(戻っている本の表紙は消さない)。

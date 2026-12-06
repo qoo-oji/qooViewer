@@ -99,6 +99,8 @@ final class HomeMenuDirectoryStore: ObservableObject {
         struct Collection: Hashable {
             let id: UUID
             let name: String
+            /// フォルダと同期しているか(メニューの淡色に使う。HomeMenuDirectory.Collection.isSynced)。
+            let isSynced: Bool
         }
 
         let libraries: [Library]
@@ -108,7 +110,7 @@ final class HomeMenuDirectoryStore: ObservableObject {
                 Library(
                     id: library.id, name: library.name, usesDefaultName: library.usesDefaultName,
                     pinnedFirst: library.pinnedFirstCollectionID, pinnedLast: library.pinnedLastCollectionID,
-                    collections: Set(library.collections.map { Collection(id: $0.id, name: $0.name) })
+                    collections: Set(library.collections.map { Collection(id: $0.id, name: $0.name, isSynced: $0.isSynced) })
                 )
             }
         }
@@ -119,7 +121,7 @@ final class HomeMenuDirectoryStore: ObservableObject {
             HomeMenuDirectory.Library(
                 id: library.id, name: library.name, usesDefaultName: library.usesDefaultName,
                 collections: store.collections(in: library, sort: .nameAscending).map {
-                    HomeMenuDirectory.Collection(id: $0.id, name: $0.name)
+                    HomeMenuDirectory.Collection(id: $0.id, name: $0.name, isSynced: $0.isSynced)
                 }
             )
         })

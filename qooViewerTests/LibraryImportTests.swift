@@ -649,6 +649,93 @@ struct LibraryImportTests {
         #expect(collection.items.first?.coverState == .pending)
     }
 
+    @Test("同期の印は新しく作ったコレクションにだけ入り、既にあるコレクションへ混ぜるときは足すだけのまま")
+    func theSyncChoiceIsImportedOnlyIntoNewCollections() async throws {
+        let source = try await ExportSource.zip(pages: 3, label: "import-collection-sync")
+        let temporary = try TemporaryDirectory("import-collection-sync")
+        let folder = try temporary.directory("shelf")
+        var file = collectionsFile([source], library: "Manga", collection: "シリーズ")
+        file.libraries?[0].collections[0].autoFolderPath = folder.path
+        file.libraries?[0].collections[0].autoFolderSyncs = true
+
+        // 新しく作るコレクションには、フォルダと一緒に同期の印も入る。
+        let fresh = try InMemoryLibrary(label: "import-collection-sync-new")
+        defer { fresh.close() }
+        await fresh.apply(file, policies: .all(.merge))
+        let created = try #require(fresh.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        #expect(created.autoFolderPath == folder.path)
+        #expect(created.isSynced)
+
+        // 既にある同じ名前のコレクション(フォルダ未設定)へ混ぜるときは、フォルダだけ入り、同期にはしない
+        // (手元で集めた本が、読み込んだだけで外れないように)。
+        let existing = try InMemoryLibrary(label: "import-collection-sync-existing")
+        defer { existing.close() }
+        var plain = file
+        plain.libraries?[0].collections[0].autoFolderPath = nil
+        plain.libraries?[0].collections[0].autoFolderSyncs = nil
+        await existing.apply(plain, policies: .all(.merge))
+        await existing.apply(file, policies: .all(.merge))
+        let merged = try #require(existing.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        #expect(merged.autoFolderPath == folder.path)
+        #expect(!merged.isSynced)
+
+        // 既にあるコレクションがフォルダと同期していれば、読み込みでも本を足さない(数にも入れない)。
+        existing.collections.setAutoFolderSyncs(true, for: merged)
+        existing.collections.remove(merged.items)
+        let summary = await existing.apply(file, policies: .all(.merge))
+        #expect(merged.items.isEmpty)
+        #expect(summary.collectionsImportedBooks == 0)
+
+        // 本が 1 冊も無い(空のフォルダと同期していた)コレクションも、同期の設定ごと作られる。足すだけのコレクションは、
+        // 今までどおり本が無ければ作られない。
+        var emptyFile = file
+        emptyFile.libraries?[0].collections[0].books = []
+        let restored = try InMemoryLibrary(label: "import-collection-sync-empty")
+        defer { restored.close() }
+        await restored.apply(emptyFile, policies: .all(.merge))
+        let empty = try #require(restored.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        #expect(empty.items.isEmpty)
+        #expect(empty.isSynced)
+        emptyFile.libraries?[0].collections[0].autoFolderSyncs = nil
+        let addOnly = try InMemoryLibrary(label: "import-collection-add-only-empty")
+        defer { addOnly.close() }
+        await addOnly.apply(emptyFile, policies: .all(.merge))
+        #expect(addOnly.collections.libraries.first { $0.name == "Manga" }?.collections.isEmpty != false)
+    }
+
+    @Test("以前の既定名(「ライブラリ」)で書き出された既定のグループは、手元の既定のグループへ合流する")
+    func anOldDefaultGroupMergesIntoTheDefaultGroup() async throws {
+        let source = try await ExportSource.zip(pages: 3, label: "import-legacy-default")
+        let library = try InMemoryLibrary(label: "import-legacy-default")
+        defer { library.close() }
+
+        await library.apply(collectionsFile([source], library: "ライブラリ", collection: "シリーズ"), policies: .all(.merge))
+        #expect(library.collections.libraries.count == 1)
+        #expect(library.collections.libraries.first?.usesDefaultName == true)
+        #expect(library.collections.libraries.first?.collections.count == 1)
+
+        // 「既定のグループではない」と書いてある「ライブラリ」(利用者が付けた名前)は、既定のグループへ混ぜずに別のグループとして作る。
+        var named = collectionsFile([source], library: "ライブラリ", collection: "別の棚")
+        named.libraries?[0].usesDefaultName = false
+        await library.apply(named, policies: .all(.merge))
+        #expect(library.collections.libraries.count == 2)
+        let made = try #require(library.collections.libraries.first { !$0.usesDefaultName })
+        #expect(made.name == "ライブラリ")
+        // 「既定のグループ」と書いてあれば、名前が何語でも手元の既定のグループへ入る。
+        var flagged = collectionsFile([source], library: "Whatever", collection: "三つ目")
+        flagged.libraries?[0].usesDefaultName = true
+        await library.apply(flagged, policies: .all(.merge))
+        #expect(library.collections.libraries.count == 2)
+        #expect(library.collections.libraries.first { $0.usesDefaultName }?.collections.count == 2)
+        // 既定のグループが塞いでいる名前(今の既定名)を利用者が付けていたグループは、作れないので、塞いでいるグループへ入る
+        // (読み飛ばして、そのグループのコレクションを落とさない)。
+        var occupied = collectionsFile([source], library: "Collection Group", collection: "四つ目")
+        occupied.libraries?[0].usesDefaultName = false
+        await library.apply(occupied, policies: .all(.merge))
+        #expect(library.collections.libraries.count == 2)
+        #expect(library.collections.libraries.first { $0.usesDefaultName }?.collections.count == 3)
+    }
+
     @Test("同じファイルを 2 回 merge しても、ライブラリもコレクションも本も増えない")
     func mergingCollectionsTwiceDoesNotDuplicate() async throws {
         let source = try await ExportSource.zip(pages: 3, label: "import-collection-twice")
@@ -741,7 +828,7 @@ struct LibraryImportTests {
         // 自動登録フォルダは**パスだけ**を運ぶ(ExportedCollection.autoFolderPath 参照)。
         // 実在するフォルダでないと取り込み側が設定しないので、本の入っている場所を指す。
         let autoFolder = source.book.sourceURL.deletingLastPathComponent()
-        origin.collections.setAutoFolder(autoFolder, for: created)
+        origin.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(autoFolder), for: created)
 
         let (file, _) = await origin.buildExportFile(.everything)
         let destination = try InMemoryLibrary(label: "import-collection-roundtrip-dest")

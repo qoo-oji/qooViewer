@@ -44,11 +44,9 @@ struct LibraryFeatureToggleTests {
         let state = WelcomeLibraryState(defaults: suite.defaults)
         #expect(state.isLibraryFeatureEnabled)
         #expect(state.mode == .shelf)
-        state.isEditing = true
 
         state.isLibraryFeatureEnabled = false
         #expect(state.mode == .browser)
-        #expect(!state.isEditing)
         // 本棚へは切り替えられない。
         state.mode = .shelf
         #expect(state.mode == .browser)
@@ -114,6 +112,10 @@ struct LibraryFeatureToggleTests {
         #expect(WelcomeLibraryState(defaults: suite.defaults).leftPaneWidth == 300)
         suite.defaults.set(100.0, forKey: "qooViewer.fileBrowser.treeWidth")
         #expect(WelcomeLibraryState(defaults: suite.defaults).leftPaneWidth == WelcomeLibraryState.leftPaneWidthRange.lowerBound)
+        // スマートライブラリの頃の幅もあれば、広いほうを引き継ぐ。
+        suite.defaults.set(300.0, forKey: "qooViewer.fileBrowser.treeWidth")
+        suite.defaults.set(400.0, forKey: "qooViewer.smartLibrary.sidebarWidth")
+        #expect(WelcomeLibraryState(defaults: suite.defaults).leftPaneWidth == 400)
         // 変えたら保存され、以後は古い値より優先する。
         let state = WelcomeLibraryState(defaults: suite.defaults)
         state.leftPaneWidth = 360

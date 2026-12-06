@@ -98,14 +98,12 @@ struct FileBrowserModelTests {
 
     // MARK: - WelcomeLibraryState.mode
 
-    @Test("ウェルカム画面のモードは保存され、本棚へ戻ると編集モードから出る")
+    @Test("ウェルカム画面のモードは保存される")
     func welcomeModePersists() {
         let suite = PreferencesSuite(label: "welcome-mode")
         let state = WelcomeLibraryState(defaults: suite.defaults)
         #expect(state.mode == .shelf)
-        state.isEditing = true
         state.mode = .browser
-        #expect(!state.isEditing)
         #expect(WelcomeLibraryState(defaults: suite.defaults).mode == .browser)
     }
 

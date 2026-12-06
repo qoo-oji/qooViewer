@@ -441,7 +441,9 @@ struct PanelSurfaceSettingsView: View {
                 colorTarget = .collectionCoverMargin
             }
         } header: {
-            Text("Collections")
+            // コレクションの一覧(タイルの並ぶ画面)の見た目。2026-12-05 までの見出しは「ライブラリ」(下の「コレクション」= コレクションの
+            // 中の見た目、と対)。機能の名前を「コレクション」へ改めたとき、いったん両方が「コレクション」になっていた。
+            Text("Collection List")
         }
     }
 

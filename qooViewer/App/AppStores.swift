@@ -324,6 +324,7 @@ final class AppStores: ObservableObject {
         // (drafts.json)を DB へ移し、規則が変わったらロックしていない行を読み直す。テストの中では動かさない(本物の
         // drafts.json を読んで消すため。テストは自分のストアで確かめる)。
         if dependencies.runsLaunchSweeps {
+            collectionStore.renameGroupsClashingWithDefaultName()
             dependencies.metadataDraftStore?.migrate(into: metadataStore, rules: metadataRulesStore.rules)
             pruneParsedOnlyMetadata()
             // アプリの外で名前を変えた本の保存データを付け替え(ExternalMoveSweeper)、本ではないフォルダ(棚を 1 冊として
@@ -353,7 +354,14 @@ final class AppStores: ObservableObject {
             }
             // フォルダの設定をアプリの外での移動に付いていかせる(FolderSettingBookmarks の型コメント)。戻ったとき・ボリュームを
             // 付けたときに確かめ、離れるときに控えを作る(設定を足してから Finder で名前を変えるまでの間に)。
-            folderSettingBookmarks = FolderSettingBookmarks(defaults: defaults)
+            let settingBookmarks = FolderSettingBookmarks(defaults: defaults)
+            folderSettingBookmarks = settingBookmarks
+            // 同期フォルダの様子を本と同じ判定に掛けるためのブックマーク(CollectionStore.syncFolderStatus)。
+            collectionStore.syncFolderBookmark = { [weak settingBookmarks] path in settingBookmarks?.bookmarks[path] }
+            let grantedFolders = folderAccess
+            collectionStore.syncFolderIsAccessible = { [weak grantedFolders] path in
+                grantedFolders?.isPathCovered(URL(filePath: path, directoryHint: .isDirectory)) ?? false
+            }
             let center = NotificationCenter.default
             folderSettingObservers.append(center.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main

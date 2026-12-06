@@ -1182,7 +1182,13 @@ extension MetadataBookTableView {
         typealias Item = MetadataBookTable.MenuItem
         func items(_ library: CollectionMenuLibrary) -> [Item] {
             guard !library.collections.isEmpty else { return [Item(title: "No Collections".ui, isEnabled: false)] }
-            return library.collections.map { collection in Item(title: collection.name) { add(collection.id) } }
+            // フォルダと同期しているコレクションは淡色(手では足せない。ほかの「コレクションに登録」と同じ ――
+            // CollectionMenuLibrary.syncedCollectionIDs)。
+            return library.collections.map { collection in
+                Item(title: collection.name, isEnabled: !library.syncedCollectionIDs.contains(collection.id)) {
+                    add(collection.id)
+                }
+            }
         }
         if libraries.count == 1, let only = libraries.first { return items(only) }
         return libraries.map { Item(title: $0.name, children: items($0)) }

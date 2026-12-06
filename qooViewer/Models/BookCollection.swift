@@ -47,6 +47,31 @@ final class BookCollection {
     /// 自動登録なしで入る)。
     var autoFolderPath: String?
 
+    /// 自動登録フォルダと**同期する**か(2026-12-05、利用者の決定)。既定は false = 今までどおり足すだけ(自動登録)。
+    ///
+    /// true にすると、コレクションの中身がそのフォルダの直下の本と一致し続ける(フォルダの外の本・見つからない本は、確認の一覧で
+    /// 選んで外す。CollectionStore.syncReviewSweep)。足すだけと同期は違う動きなので、
+    /// **コレクションごとに利用者が選ぶ**(同じ日に一度、自動登録を同期へ置き換えたが、選べる形に改めた)。既定を足すだけに
+    /// してあるので、設定を変えない限り、今までのコレクションの動きは変わらない。
+    ///
+    /// **属性の後追加なので宣言時のデフォルト値が要る**(SwiftDataの軽量マイグレーション。既存の行はすべて false で入る)。
+    var autoFolderSyncs: Bool = false
+
+    /// 同期フォルダが載っているボリュームの同定(`MountTable.volumeIdentifier`。同期を設定したとき、または同期フォルダが在るのを
+    /// 初めて見たときに記録する)。nil = まだ記録していない。
+    ///
+    /// 同期フォルダが見つからないとき、**ボリュームが繋がっていないだけ**(取り外した・同じ場所に別のボリューム)かを見分けるための
+    /// 入力(docs/14「同期」の状況の表の 1)。自動リネームが対象フォルダごとに記録している `volumeUUID` と同じもの
+    /// (`AutoRenameTargetProbe.availability`)。フォルダの指定を変えたら取り直す。保存データ JSON には入れない(その Mac での記録)。
+    ///
+    /// **属性の後追加なのでOptional**(SwiftDataの軽量マイグレーション)。
+    var autoFolderVolume: String?
+
+    /// フォルダと同期しているか(自動登録フォルダがあり、同期が ON)。同期しているコレクションの中身はそのフォルダの直下の本と
+    /// 一致し続けるので、**手での本の追加・削除は受けない** ―― 入口はこれを見て淡色にするか、理由を知らせて断る
+    /// (`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`)。
+    var isSynced: Bool { autoFolderSyncs && autoFolderPath?.isEmpty == false }
+
     /// 自動登録フォルダ(nil = 自動登録なし)。
     var autoFolderURL: URL? {
         get { autoFolderPath.map { URL(fileURLWithPath: $0, isDirectory: true) } }

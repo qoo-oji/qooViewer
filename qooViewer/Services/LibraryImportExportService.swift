@@ -552,6 +552,7 @@ enum LibraryImportExportService {
                     name: collection.name,
                     createdAt: collection.createdAt,
                     autoFolderPath: collection.autoFolderPath,
+                    autoFolderSyncs: collection.isSynced ? true : nil,
                     books: books
                 ))
             }
@@ -559,6 +560,7 @@ enum LibraryImportExportService {
                 // 既定のライブラリは表示言語の見出しで書き出す(DBの文字列は表示に使って
                 // いないため。BookLibrary.displayName参照)。
                 name: library.displayName(language: AppLanguage.currentLocale),
+                usesDefaultName: library.usesDefaultName,
                 coverAspectRatio: library.coverAspectRatio.rawValue,
                 coverCropAnchor: library.coverCropAnchor.rawValue,
                 coverFit: library.coverFit.rawValue,
@@ -1121,10 +1123,19 @@ enum LibraryImportExportService {
         }
         // (2) 解決と登録の材料づくり(外)。
         let resolved = await makePendingItems(for: hints)
+        // 自動登録フォルダを実体のパスにする(外。CollectionStore.AutoFolder ―― ほかの入り口と同じく、実体のパスで書く)。
+        // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
+        // マウントの一覧は MNT_NOWAIT で、応答しない共有でも止まらない。
+        let mounts = MountTable.current()
+        let folderPaths = Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }
+            .filter { !$0.isEmpty && BackupFolderPaths.shouldImport($0, mounts: mounts) })
+        let autoFolders: [String: CollectionStore.AutoFolder] = await FileIO.perform {
+            Dictionary(uniqueKeysWithValues: folderPaths.map {
+                ($0, CollectionStore.AutoFolder.canonicalBlocking(URL(fileURLWithPath: $0, isDirectory: true), mounts: mounts))
+            })
+        }
 
         // (3) ここからメイン。
-        // 自動登録フォルダの確かめ方(applyAutoFolder)に使う。マウントの一覧は MNT_NOWAIT で、応答しない共有でも止まらない。
-        let mounts = MountTable.current()
         if policy == .overwrite {
             collectionStore.deleteAll()
         }
@@ -1137,16 +1148,30 @@ enum LibraryImportExportService {
             // 同名のライブラリがあれば合流する。JSON側に同名のライブラリが2つあった場合も、
             // 2つ目は1つ目へ合流する(createLibraryが重複を作らないため)。
             let library: BookLibrary
-            if let existing = collectionStore.libraries.first(where: {
-                // 既定のライブラリは全言語の既定名で合流させる ―― 英語環境で書き出した
-                // 「Library」が、日本語環境の既定のライブラリへ入るように
-                // (BookLibrary.occupiedNames参照)。
-                $0.occupiedNames.contains(name)
-            }) {
+            // その名前そのもののグループがあれば、そちらへ(利用者が「ライブラリ」と名付けたグループがあるなら、古い JSON の
+            // 「ライブラリ」は既定のグループではなくそこへ入る)。無ければ、既定のグループは全言語の既定名と以前の既定名で
+            // 合流させる ―― 英語環境で書き出した既定のグループが、日本語環境の既定のグループへ入るように
+            // (BookLibrary.importMergeNames)。
+            let exact = collectionStore.libraries.first {
+                !$0.usesDefaultName && $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == name
+            }
+            // 既定のグループかどうかが JSON に書いてあれば(2026-12-05 から。ExportedLibrary.usesDefaultName)、それで決める:
+            // 既定のグループなら手元の既定のグループへ、そうでなければ名前そのもののグループにだけ合流する。書いていない
+            // 古い JSON は、名前で決める。
+            let merged: BookLibrary? = switch exportedLibrary.usesDefaultName {
+            case true?: collectionStore.libraries.first(where: \.usesDefaultName) ?? exact
+            case false?: exact
+            case nil: exact ?? collectionStore.libraries.first(where: { $0.importMergeNames.contains(name) })
+            }
+            if let existing = merged {
                 library = existing
             } else if let created = collectionStore.createLibrary(name: name) {
                 library = created
                 summary.collectionsImportedLibraries += 1
+            } else if let occupant = collectionStore.libraries.first(where: { $0.occupiedNames.contains(name) }) {
+                // その名前では作れない = 既定のグループが塞いでいる名前(利用者が「コレクショングループ」と名付けていたグループ。
+                // 11 回目のコードレビュー: 黙って読み飛ばし、そのグループのコレクションが全部落ちた)。塞いでいるグループへ入れる。
+                library = occupant
             } else {
                 continue
             }
@@ -1193,26 +1218,41 @@ enum LibraryImportExportService {
                     resolvedPaths.insert(item.url.path)
                 }
                 // 1冊も見つからなかったコレクションは作らない(空のコレクションは作らない
-                // というアプリ全体の方針。CollectionStore.createCollection参照)。
-                guard !pending.isEmpty else { continue }
+                // というアプリ全体の方針。CollectionStore.createCollection参照)。**フォルダと同期するコレクションは別**
+                // (4 回目のコードレビュー): フォルダが空でも在るコレクションなので、読み込めるフォルダがあれば本が無くても
+                // 作る(中身は同期が入れる。作らないと、空のフォルダと同期していたコレクションが復元されない)。
+                let restoresEmptySynced = exportedCollection.autoFolderSyncs == true
+                    && exportedCollection.autoFolderPath.map { autoFolders[$0] != nil } == true
+                guard !pending.isEmpty || restoresEmptySynced else { continue }
 
                 if let existing = collectionStore.collections(in: library, sort: .nameAscending)
                     .first(where: {
                         $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == collectionName
                     }) {
-                    summary.collectionsImportedBooks += collectionStore.add(pending, to: existing).count
+                    // フォルダと同期している既存のコレクションへは足さない(ほかの入口と同じ。足しても、フォルダに無い本は
+                    // 同期がすぐ外す ―― 2 回目のコードレビュー: 「N 冊読み込みました」と食い違った)。数にも入れない。
+                    if !existing.isSynced, !pending.isEmpty {
+                        summary.collectionsImportedBooks += collectionStore.add(pending, to: existing).count
+                    }
                     // 既にあるコレクションへ混ぜる場合は、**こちらの設定を上書きしない**
                     // (まだ設定されていないときだけ入れる)。JSONを追加で取り込んだだけで、
                     // 手元で決めた自動登録フォルダが差し替わるのは筋が通らない。
                     if existing.autoFolderPath == nil {
-                        applyAutoFolder(exportedCollection, to: existing, collectionStore: collectionStore, mounts: mounts)
+                        // 既にあるコレクションへは、同期の印は入れない(手元で集めた本が、読み込んだだけで外れる。
+                        // 2026-12-05 のコードレビュー)。フォルダだけ入れる(足すだけ)。
+                        applyAutoFolder(
+                            exportedCollection, to: existing, collectionStore: collectionStore, autoFolders: autoFolders, allowsSync: false)
                     }
                 } else if let created = collectionStore.createCollection(
-                    name: collectionName, in: library, items: pending
+                    // 同期するコレクションにも、見つかった本はそのまま入れる(フォルダの外の本は、同期の確認の一覧で尋ねる ――
+                    // ここで絞ると、リンク越しのフォルダ・読み込まれなかったフォルダで本が落ちる。docs/08)。
+                    name: collectionName, in: library, items: pending,
+                    allowsEmpty: restoresEmptySynced
                 ) {
                     summary.collectionsImportedCollections += 1
                     summary.collectionsImportedBooks += created.items.count
-                    applyAutoFolder(exportedCollection, to: created, collectionStore: collectionStore, mounts: mounts)
+                    applyAutoFolder(
+                        exportedCollection, to: created, collectionStore: collectionStore, autoFolders: autoFolders, allowsSync: true)
                 }
             }
 
@@ -1233,17 +1273,21 @@ enum LibraryImportExportService {
     }
 
     /// JSONに書かれていた自動登録フォルダを設定する(ExportedCollection.autoFolderPath参照)。
-    /// 登録してよいかは、ほかのパスだけのフォルダの設定と同じ `BackupFolderPaths.shouldImport` で決める: 繋がっているローカルの
+    /// 登録してよいかは、ほかのパスだけのフォルダの設定と同じ `BackupFolderPaths.shouldImport` で決める(applyCollections の (2) で
+    /// 決め、入れるものだけを実体のパスにして `autoFolders` に入れてある): 繋がっているローカルの
     /// ボリュームでフォルダが無いものだけを落とし、繋がっていないボリューム・ネットワークのボリュームの上は確かめずに登録する。
     /// 以前は `fileExists` をメインでコレクションごとに呼んでいて、応答しない共有では 1 つあたり 30 秒〜無期限止まった
     /// (2026-10-25 のハング・クラッシュの監査 #10)。
     private static func applyAutoFolder(
         _ exported: ExportedCollection, to collection: BookCollection,
-        collectionStore: CollectionStore, mounts: MountTable
+        collectionStore: CollectionStore, autoFolders: [String: CollectionStore.AutoFolder], allowsSync: Bool
     ) {
-        guard let path = exported.autoFolderPath, !path.isEmpty else { return }
-        guard BackupFolderPaths.shouldImport(path, mounts: mounts) else { return }
-        collectionStore.setAutoFolder(URL(fileURLWithPath: path, isDirectory: true), for: collection)
+        // 入れるフォルダだけが、実体のパスにして `autoFolders` に入っている(applyCollections の (2))。
+        guard let path = exported.autoFolderPath, let folder = autoFolders[path] else { return }
+        collectionStore.setAutoFolder(folder, for: collection)
+        // 同期するかも、**新しく作ったコレクションに**フォルダを入れたときだけ一緒に入れる(BookCollection.autoFolderSyncs。
+        // 書かれていなければ足すだけ)。繋がっているローカルのボリュームに無いフォルダは、上の shouldImport が落としている。
+        if allowsSync, exported.autoFolderSyncs == true { collectionStore.setAutoFolderSyncs(true, for: collection) }
     }
 
     /// JSONに書かれていた「常に先頭/末尾に表示するコレクション」を設定する

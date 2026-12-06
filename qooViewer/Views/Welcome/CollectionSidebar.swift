@@ -22,13 +22,17 @@ import SwiftUI
 /// 検索では絞らない(中に入ると検索欄は本の検索になる)。行を押すとそのコレクションの中へ移る ―― 移動のための一覧なので、
 /// 中央のグリッド(クリックで選ぶ・ダブルクリックで開く)と違い 1 回で開く。中を開いているコレクションの行は選択の地で示し、
 /// 見えていなければ中央へ寄せる(一覧の決まり: 印の付いた行は、全部見えていなければ中央に。自分の行を押したときは動かさない)。
-/// 編集モードの間は、行の上に落とした本をそのコレクションへ足す(中央の札と同じ)。
+/// 行の上へ落とした本(中央から運んだ本も、外から運んだファイルも)は、そのコレクションへ足す(中央から運んだ本は、元からは
+/// 外さない)。フォルダと同期しているコレクションの行は、足さずに理由を知らせる。行の無い所(見出し・余白)へ落とすと、
+/// 新しいコレクションを作る。見出しの右端の「＋」もコレクションを作る。
 ///
 /// ■ 輪郭(すりガラス面の決まりごと)
 /// 選ばれていないボタン・行は地がほぼ無いので `.panelOutlinedContent()`、選択中は不透明な地なので `.panelOutlinedAccent(in:)`。
 struct CollectionSidebar: View {
     @EnvironmentObject private var collectionStore: CollectionStore
-    @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
+    /// 表紙の抽出役は、落とされた本を足すときに渡すだけ(描くものには使わない)。**購読しない**(抽出のたびに publish するので、
+    /// 購読すると、表紙を作っている間じゅう一覧の全部の行を組み直す。CLAUDE.md「unobservedStores」。3 回目のコードレビュー)。
+    @Environment(\.unobservedStores) private var unobservedStores
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var appState: AppState
     @Environment(\.locale) private var locale
@@ -46,13 +50,15 @@ struct CollectionSidebar: View {
     @State private var draggingLibraryID: UUID?
     /// ドラッグが乗っているグループ。
     @State private var dropTargetLibraryID: UUID?
-    /// ファイルを運んでいる間、その下にあるコレクションの行(編集モードのとき)。
+    /// ファイルを運んでいる間、その下にあるコレクションの行。
     @State private var dropTargetCollectionID: UUID?
+    /// ファイルを運んでいる間、コレクションの見出し・一覧の上に居るか(落とすと新しいコレクションを作る)。
+    @State private var isCreationDropTargeted = false
     /// 設定のポップオーバーを出しているグループ(ボタンの右の歯車。メニューバーの「コレクショングループの設定…」からも)。
     @State private var settingsGroupID: UUID?
     /// マウスが乗っているグループの行(歯車はその行にだけ出す)。
     @State private var hoveredGroupID: UUID?
-    /// 削除の確認を出しているコレクション(行の右クリック。編集モードの間だけ)。
+    /// 削除の確認を出しているコレクション(行の右クリックの「削除…」)。
     @State private var deletingCollectionID: UUID?
     /// 名前を変えるコレクション(行の右クリック)。
     @State private var renamingCollectionID: UUID?
@@ -64,6 +70,10 @@ struct CollectionSidebar: View {
     @State private var scrollMetrics = ScrollMetrics()
     /// 自分の行を押して開いた直後か(そのときは一覧を動かさない)。
     @State private var openedFromList = false
+    /// 矢印キーで隣へ移った(寄せるのは最小限 ―― CLAUDE.md「矢印キーは最小限のスクロール」)。
+    @State private var openedByArrowKey = false
+    /// 一覧がキーの行き先か(↑↓ で隣のコレクションへ移る。2026-12-05)。行を押すと入り、中央の画面からは Tab で入る。
+    @FocusState private var isListFocused: Bool
 
     private static let rowHeight: CGFloat = 26
     private static let listPadding: CGFloat = 6
@@ -73,17 +83,23 @@ struct CollectionSidebar: View {
     private static let groupPadding: CGFloat = 8
     /// 節の見出しの左右の余白(スマートライブラリの左ペインと同じ)。
     private static let headerPadding: CGFloat = 12
-    /// グループのボタンと、その右の歯車の間隔。
-    private static let groupGearSpacing: CGFloat = 2
+    /// ボタン・行の中の、文字の左右の余白(グループのボタンとコレクションの行で同じ)。
+    private static let rowInset: CGFloat = 10
 
     private final class ScrollMetrics {
         var offset: CGFloat = 0
         var viewport: CGFloat = 0
+        /// 離れたときの位置を戻し終えたグループ。**戻すまでは控えを書き換えない**(2026-12-05 のコードレビュー: 一覧は
+        /// グループを替えても作り直されないので、替えた直後の位置 ―― 中身が縮んで 0 へ詰められた値 ―― を、替えた先の
+        /// グループの控えとして上書きしていた。戻すのも最初の 1 回だけだった)。
+        var restoredLibraryID: UUID?
     }
 
     private struct ScrollReading: Equatable {
         var offset: CGFloat
         var viewport: CGFloat
+        /// 中身の高さ(グループを替えて中身だけが変わったときにも、実測の知らせが来るように)。
+        var contentHeight: CGFloat
     }
 
     /// このグループのコレクション(中央の一覧と同じ並び。検索では絞らない)。
@@ -118,13 +134,8 @@ struct CollectionSidebar: View {
                 }
                 .dimsInInactiveWindow(unless: dropTargetLibraryID != nil)
                 WelcomeSeparator(axis: .horizontal)
-                Group {
-                    SmartSidebarHeader(titleKey: "Collections") { EmptyView() }
-                        .padding(.horizontal, Self.headerPadding)
-                        .padding(.top, 4)
-                    collectionList(collections)
-                }
-                .dimsInInactiveWindow(unless: dropTargetCollectionID != nil)
+                collectionsSection(collections)
+                    .dimsInInactiveWindow(unless: dropTargetCollectionID != nil || isCreationDropTargeted)
             }
         }
         // 名前を変えるシートは、相手を引ける間だけ出す(CollectionGridView と同じ。監査 H-3)。
@@ -182,6 +193,47 @@ struct CollectionSidebar: View {
         }
     }
 
+    /// 「コレクション」の節: 見出し(右端に「＋」)と一覧。節の全体が、新しいコレクションを作るドロップの受け口。
+    /// (body の GeometryReader の閉包の中に書くと、受け口の閉包の弱い捕まえ方が外側の暗黙の強い捕まえ方と食い違う ――
+    /// #ImplicitStrongCapture。メソッドに出してある。)
+    private func collectionsSection(_ collections: [BookCollection]) -> some View {
+        // コレクションを作る「＋」も、見出しの右端(2026-12-05、利用者の指摘: グループの「＋」が左ペインなのに、コレクションの
+        // 「＋」が中央の操作列にあるのは不統一)。見出しと一覧は、落とした本から新しいコレクションを作る受け口でもある。
+        VStack(spacing: 0) {
+            SmartSidebarHeader(titleKey: "Collections") { newCollectionButton }
+                .padding(.leading, Self.headerPadding)
+                .padding(.trailing, Self.groupPadding + Self.rowHeight / 2 - PanelIconButtonLabel.width / 2)
+                .padding(.top, 4)
+            collectionList(collections)
+        }
+        // 行の無い所(見出し・一覧の余白・「すべてのコレクション」)へ落とした本・フォルダから、新しいコレクションを作る
+        // (名前を訊く。ばらの本はまとめて 1 つ、棚のフォルダはフォルダごとに 1 つ ―― WelcomeDropHandling.createCollections)。
+        // 行の上は行の受け口が先に受ける(そのコレクションへ足す)。2026-12-05 までは、編集モードの間に中央へ落とした。
+        .modifier(CollectionTileDropTarget(
+            isEnabled: allowsEditing,
+            isTargeted: $isCreationDropTargeted,
+            refusesDrop: { false },
+            receive: { [weak appState, weak state, collectionStore, preferences] urls, isFromHome in
+                guard let state else { return }
+                WelcomeDropHandling.createCollections(
+                    fromDropped: urls, allowsEditing: true, state: state,
+                    collectionStore: collectionStore, preferences: preferences,
+                    notify: { appState?.postViewerNotice($0) }, isFromHome: isFromHome, waitHost: appState
+                )
+            }
+        ))
+        // 落とし先の印(行の上に居る間は、行の枠だけを出す)。
+        .overlay {
+            if isCreationDropTargeted, dropTargetCollectionID == nil {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .panelOutlinedAccent(in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .padding(3)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
     private var renamingCollection: BookCollection? {
         guard let collection = renamingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
               collection.library?.id == library.id
@@ -217,14 +269,21 @@ struct CollectionSidebar: View {
     /// グループ 1 行: 選ぶボタンと、その右の設定の歯車。
     private func groupRow(for group: BookLibrary) -> some View {
         // 歯車は、マウスが乗っている行と、設定を出している行にだけ見せる(2026-12-05 のレビュー ―― 全部の行に出すとうるさい。
-        // Mac の定石。選んでいるグループの行に出しっぱなしにするのも、うるさいので止めた ―― 利用者の指摘)。隠している間も場所は取ったままなので、ボタンの幅は変わらない。
+        // Mac の定石。選んでいるグループの行に出しっぱなしにするのも、うるさいので止めた ―― 利用者の指摘)。
         // 同じ設定は右クリックの「コレクショングループの設定…」からも出せる。
+        //
+        // **歯車はボタンの中の右端に重ねる**(同日、利用者の指摘)。ボタンの右隣に並べていた間は、歯車のぶんグループのボタンが
+        // 下のコレクションの行より狭く、幅の違いが目に付いた。重ねれば、ボタンと行の左右の端が揃う。名前の右には、歯車の
+        // ぶんの余白をいつも空けてある(groupButton)ので、出し入れで名前の切れ方は変わらない。
         let showsGear = hoveredGroupID == group.id || settingsGroupID == group.id
-        return HStack(spacing: Self.groupGearSpacing) {
+        return ZStack(alignment: .trailing) {
             groupButton(for: group)
-            groupSettingsButton(for: group)
+            groupSettingsButton(for: group, isOnSelection: group.id == library.id)
                 .opacity(showsGear ? 1 : 0)
                 .accessibilityHidden(!showsGear)
+                // 見えていない歯車・押せない歯車(シークレットウインドウ)はクリックを取らない(透明でもクリックは受ける ――
+                // 下のグループのボタンの右端が押せなくなる)。
+                .allowsHitTesting(showsGear && allowsEditing)
         }
         .onHover { isInside in
             if isInside {
@@ -238,13 +297,15 @@ struct CollectionSidebar: View {
     /// そのグループの設定(カバーの見せ方、先頭・末尾に固定するコレクション。`LibrarySettingsPopover`)。2026-12-05 までは
     /// 中央の操作列の右の歯車で、見ているグループの設定だけを出していた(利用者の指示で、グループのボタンの右へ移した)。
     /// **編集モードは条件にしない**(閲覧しているだけのときにも触れてよい)。書き込みなので、シークレットウインドウでは淡色。
-    private func groupSettingsButton(for group: BookLibrary) -> some View {
+    /// - Parameter isOnSelection: 選んでいるグループのボタン(不透明な選択の地)の上か。文字と同じ色にし、輪郭は掛けない。
+    private func groupSettingsButton(for group: BookLibrary, isOnSelection: Bool) -> some View {
         Button {
             settingsGroupID = group.id
         } label: {
             Image(systemName: "gearshape")
-                // 地の無いアイコンなので輪郭を掛ける(すりガラス面の決まりごと)。
-                .panelOutlinedContent()
+                // 地の薄いボタンの上では輪郭を掛ける(すりガラス面の決まりごと)。選択の地の上では掛けない(グループの名前と同じ)。
+                .panelOutlinedContent(isEnabled: !isOnSelection)
+                .foregroundStyle(isOnSelection ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
                 .frame(width: Self.rowHeight, height: Self.rowHeight)
                 .contentShape(Rectangle())
         }
@@ -282,7 +343,9 @@ struct CollectionSidebar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // 選択中は不透明な地があるので輪郭は掛けない(SidePanelModeSwitcher と同じ判断)。
                 .panelOutlinedContent(isEnabled: !isSelected)
-                .padding(.horizontal, 10)
+                .padding(.leading, Self.rowInset)
+                // 右は、中に重ねる歯車のぶんを空ける(groupRow)。
+                .padding(.trailing, Self.rowHeight)
                 .frame(height: Self.rowHeight)
                 .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: isEmphasized) : Color.primary.opacity(0.07)))
                 .panelOutlinedAccent(in: shape, isEnabled: isSelected)
@@ -340,6 +403,20 @@ struct CollectionSidebar: View {
         .accessibilityLabel(Text("New Collection Group"))
     }
 
+    /// コレクションを作る「＋」(「コレクション」の見出しの右端)。名前だけ先に決め、本はこの後の「本を追加」パネルで入れる
+    /// (1 冊も入らなければコレクションの行は作られない ―― AddBooksPanel の型コメント)。2026-12-05 までは中央の操作列にあった。
+    private var newCollectionButton: some View {
+        Button {
+            state.pendingCreations.append(.init(defaultName: "", books: [], fromShelf: false, fromDrop: false))
+        } label: {
+            Image(systemName: "plus").panelIconButtonLabel()
+        }
+        .buttonStyle(.borderless)
+        .disabled(!allowsEditing)
+        .help("New Collection")
+        .accessibilityLabel(Text("New Collection"))
+    }
+
     /// 落としたグループを、落とし先のグループが居た位置へ入れる。番号の振り直しだけを CollectionStore へ渡す。
     private func move(groupWithID draggedID: UUID, onto target: BookLibrary) -> Bool {
         guard draggedID != target.id else { return false }
@@ -370,26 +447,107 @@ struct CollectionSidebar: View {
         }
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: ScrollReading.self) { geometry in
-            ScrollReading(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height)
-        } action: { old, new in
+            ScrollReading(
+                offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
+                contentHeight: geometry.contentSize.height)
+        } action: { _, new in
             scrollMetrics.offset = new.offset
             scrollMetrics.viewport = new.viewport
-            // 最初に高さが測れた時点で、開いているコレクションの行を見える位置へ(本を開いて戻った・ほかの画面から戻った)。
-            if old.viewport <= 0, new.viewport > 0 { revealOpened(in: ids) }
+            guard new.viewport > 0 else { return }
+            if scrollMetrics.restoredLibraryID != library.id {
+                // 高さが測れた最初の機会に、このグループの離れたときの位置へ戻す(本を開いている間・ほかの画面を出している間、
+                // ホームの一覧は捨てられる。HomeScrollMemory)。
+                restoreScroll(in: ids)
+            } else {
+                state.scrollMemory.save(
+                    CGPoint(x: 0, y: new.offset), for: WelcomeLibraryState.scrollKey(sidebarOfLibrary: library.id))
+            }
         }
+        // グループを替えたら、替えた先のグループの位置へ戻す(一覧は作り直されないので、自分で戻す)。
+        .onChange(of: library.id) { _, _ in
+            if scrollMetrics.viewport > 0 { restoreScroll(in: ids) }
+        }
+        // キーは動かない外枠で受ける(行に焦点を持たせない。中央のグリッドと同じ)。焦点の枠は描かない(選択の地がある)。
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isListFocused)
+        .onKeyPress(phases: [.down, .repeat]) { press in
+            handleKey(press, ids: ids)
+        }
+        .onChange(of: isListFocused, initial: true) { _, focused in
+            state.isCollectionSidebarFocused = focused
+        }
+        .onDisappear { state.isCollectionSidebarFocused = false }
+        // 中央の画面で Tab を押した(焦点をこちらへ)。
+        .onChange(of: state.collectionSidebarFocusSerial) { _, _ in isListFocused = true }
         // 開いているコレクションが替わった(中央の一覧から開いた・グループを移った)・並びが変わったら寄せ直す。
         .onChange(of: openedCollectionID) { _, _ in
             if openedFromList {
                 openedFromList = false
             } else {
-                revealOpened(in: ids)
+                revealOpened(in: ids, minimally: openedByArrowKey)
             }
+            openedByArrowKey = false
         }
         .onChange(of: ids) { _, newIDs in revealOpened(in: newIDs) }
     }
 
-    /// 開いているコレクションの行が全部見えていなければ、中央へ寄せる。
-    private func revealOpened(in ids: [UUID]) {
+    /// いまのグループの、離れたときの位置へ戻す(無ければ先頭)。そのうえで、開いているコレクションの行が見えていなければ
+    /// 見える位置へ。戻したグループを覚え、以後のスクロールはそのグループの控えへ書く(ScrollMetrics.restoredLibraryID)。
+    private func restoreScroll(in ids: [UUID]) {
+        scrollMetrics.restoredLibraryID = library.id
+        let saved = state.scrollMemory.peek(for: WelcomeLibraryState.scrollKey(sidebarOfLibrary: library.id))?.y ?? 0
+        scrollMetrics.offset = saved
+        scrollPosition.scrollTo(y: saved)
+        revealOpened(in: ids)
+    }
+
+    /// 一覧のキー(2026-12-05)。↑↓ で隣の行へ移り、その場で開く(移動のための一覧なので、選ぶ = 開く。行は上から
+    /// 「すべてのコレクション」、コレクション…)。Home / End は端へ。→ / Return は中央の画面へ焦点を渡す。コレクションの中では
+    /// Esc / ⌘↑ で一覧へ戻る。ほかは受けない ―― **Tab は
+    /// 受けず、標準のキーの巡回へ渡す**(9 回目のコードレビュー: ここでも Tab を取って中央へ返すと、Tab が 2 つの一覧の間を
+    /// 往復するだけで、検索欄やインスペクタの欄へキーで行けなくなる。中央の画面の Tab はここへ来る)。
+    private func handleKey(_ press: KeyPress, ids: [UUID]) -> KeyPress.Result {
+        // コレクションの中に居る間の Esc・⌘↑ は一覧へ戻る(中央の画面と同じ。行を押して入ると焦点はここに在るので、ここでも
+        // 受けないと「⌘↑ / Esc で出る」が左から入ったときだけ効かない ―― 10 回目のコードレビュー)。
+        if openedCollectionID != nil,
+           (press.key == .escape && press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]))
+            || (press.key == .upArrow && press.modifiers.intersection([.command, .option, .control, .shift]) == .command) {
+            state.leaveCollection()
+            return .handled
+        }
+        guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+        // いまの行(0 = 「すべてのコレクション」)。
+        let current = openedCollectionID.flatMap { ids.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        let target: Int
+        switch press.key {
+        case .upArrow: target = current - 1
+        case .downArrow: target = current + 1
+        case .home: target = 0
+        case .end: target = ids.count
+        // → と Return は中央の画面へ焦点を渡す(渡した先で Return・頭文字・矢印が効く)。
+        case .rightArrow, .return:
+            state.requestCollectionContentFocus()
+            return .handled
+        default:
+            return .ignored
+        }
+        let row = min(max(target, 0), ids.count)
+        guard row != current else { return .handled }
+        if row == 0 {
+            state.leaveCollection()
+        } else {
+            // 見える位置へ寄せる(行を押したときと違い、端の外へ出うる)。矢印キーなので最小限に。
+            openedFromList = false
+            openedByArrowKey = true
+            state.openCollection(ids[row - 1], keepingSearch: false)
+        }
+        return .handled
+    }
+
+    /// 開いているコレクションの行が全部見えていなければ、見える位置へ寄せる。
+    /// - Parameter minimally: 端に揃えるだけ(矢印キー)。false なら中央へ寄せる(現れた・中身が替わった)。
+    private func revealOpened(in ids: [UUID], minimally: Bool = false) {
         guard let opened = openedCollectionID, let index = ids.firstIndex(of: opened), scrollMetrics.viewport > 0
         else { return }
         // 先頭に「すべてのコレクション」の行が 1 つある。
@@ -397,8 +555,10 @@ struct CollectionSidebar: View {
         let visible = scrollMetrics.offset...(scrollMetrics.offset + scrollMetrics.viewport)
         guard top < visible.lowerBound || top + Self.rowHeight > visible.upperBound else { return }
         let contentHeight = Self.listTopPadding + Self.listPadding + CGFloat(ids.count + 1) * Self.rowHeight
-        let centered = top + Self.rowHeight / 2 - scrollMetrics.viewport / 2
-        scrollPosition.scrollTo(y: min(max(0, centered), max(0, contentHeight - scrollMetrics.viewport)))
+        let target = minimally
+            ? (top < visible.lowerBound ? top : top + Self.rowHeight - scrollMetrics.viewport)
+            : top + Self.rowHeight / 2 - scrollMetrics.viewport / 2
+        scrollPosition.scrollTo(y: min(max(0, target), max(0, contentHeight - scrollMetrics.viewport)))
     }
 
     @ViewBuilder
@@ -406,9 +566,13 @@ struct CollectionSidebar: View {
         let isOpened = collection.id == openedCollectionID
         let isTarget = dropTargetCollectionID == collection.id
             || contextHighlight.highlightedRowID == collection.id.uuidString
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        // 決めてほしいことがあるコレクション(同期フォルダが見つからない・フォルダから無くなった本がある)には印を付ける
+        // (中の上部の 1 行と同じ判定。docs/14「同期」)。
+        let needsAttention = collectionStore.needsSyncAttention(collection)
         listRowButton(
-            title: collection.name, count: collectionStore.itemCount(in: collection), isSelected: isOpened
+            title: collection.name, count: collectionStore.itemCount(in: collection), isSelected: isOpened,
+            needsAttention: needsAttention
         ) {
             open(collection)
         }
@@ -421,13 +585,16 @@ struct CollectionSidebar: View {
             if isTarget {
                 shape.strokeBorder(Color.accentColor, lineWidth: 2)
                     .panelOutlinedAccent(in: shape)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, Self.groupPadding)
             }
         }
         .contextMenuHover(id: collection.id.uuidString, in: contextHighlight)
-        // 編集モードでは、行の上に落とした本をそのコレクションへ足す(中央の札と同じ。CollectionGridView.tile)。
+        // 行の上に落とした本を、そのコレクションへ足す(2026-12-05。中央から運んできた本も、外 ―― Finder など ―― から運んできた
+        // ファイルも。編集モードは無い: 落とした場所が左ペインの行なら「足す」、中央なら「開く」)。中央から運んだ本は足すだけで、
+        // 元のコレクションからは外さない(ミュージックのプレイリストと同じ)。
+        // フォルダと同期しているコレクションの行は、落とされても足さずに理由を知らせる(WelcomeDropHandling.add)。
         .modifier(CollectionTileDropTarget(
-            isEnabled: allowsEditing && state.isEditing,
+            isEnabled: allowsEditing,
             isTargeted: Binding(
                 get: { dropTargetCollectionID == collection.id },
                 set: { targeted in
@@ -438,10 +605,17 @@ struct CollectionSidebar: View {
                     }
                 }
             ),
-            refusesDrop: { [weak appState] in
-                appState.map { HomeBookDragTracker.isDragging(from: $0) } ?? false
-            },
-            receive: { [weak appState, collectionStore, coverExtractor, preferences] urls in
+            refusesDrop: { false },
+            receive: { [weak appState, collectionStore, unobservedStores, preferences] urls, isFromHome in
+                let coverExtractor = UnobservedStores.required(unobservedStores.coverExtractor)
+                // 中央から運んできた本(どれも登録済み)は、登録のブックマークを引き継いで足す(ファイルには触らない)。
+                // **ホームから始まったドラッグのときだけ**(10 回目のコードレビュー): Finder から落としたファイルは、パスが
+                // 登録済みでも落とされたファイルそのものから作り直す ―― 同じ名前の別のファイルに置き換わっていると、古い行の
+                // ブックマークと同一性は前の実体(ゴミ箱の中)を指している。
+                if isFromHome, WelcomeDropHandling.addKnownBooks(
+                    urls, toCollection: collection.id, collectionStore: collectionStore, coverExtractor: coverExtractor,
+                    locale: preferences.effectiveLocale, notify: { appState?.postViewerNotice($0) }
+                ) { return }
                 WelcomeDropHandling.addDropped(
                     urls, toCollection: collection.id, collectionStore: collectionStore,
                     coverExtractor: coverExtractor, preferences: preferences,
@@ -451,7 +625,7 @@ struct CollectionSidebar: View {
         ))
         // **中央の札と同じメニュー**(2026-12-05 のレビュー。ファイルブラウザの「ツリーの行は、右ペインのそのフォルダと同じメニュー」と
         // 同じ決まり ―― CollectionGridView.tile)。相手はこの行の 1 つだけ(左の一覧は選択を持たない)。書き込む項目は消さずに
-        // 淡色(シークレットウインドウ)、「削除…」は札と同じく編集モードの間だけ。
+        // 淡色(シークレットウインドウ)。
         .contextMenu {
             Button("Open") { open(collection) }
             Divider()
@@ -460,7 +634,8 @@ struct CollectionSidebar: View {
                     collectionID: collection.id, name: collection.name, libraryID: library.id
                 )
             }
-            .disabled(!allowsEditing)
+            // フォルダと同期しているコレクションには手で足せない(BookCollection.isSynced)。
+            .disabled(!allowsEditing || collection.isSynced)
             Divider()
             if allowsEditing {
                 moveMenu(for: collection)
@@ -472,9 +647,8 @@ struct CollectionSidebar: View {
             Divider()
             Button("Rename…") { renamingCollectionID = collection.id }
                 .disabled(!allowsEditing)
-            if allowsEditing && state.isEditing {
-                Button("Delete…", role: .destructive) { deletingCollectionID = collection.id }
-            }
+            Button("Delete…", role: .destructive) { deletingCollectionID = collection.id }
+                .disabled(!allowsEditing)
         }
     }
 
@@ -485,6 +659,7 @@ struct CollectionSidebar: View {
     private func allCollectionsRow(count: Int) -> some View {
         let title = String(localized: "All Collections", language: locale)
         return listRowButton(title: title, count: count, isSelected: openedCollectionID == nil) {
+            takeListFocus()
             // 出てきたコレクションを中央の一覧で選んだ状態にする(見出しの ‹ と同じ。WelcomeLibraryState.leaveCollection)。
             state.leaveCollection()
         }
@@ -495,21 +670,27 @@ struct CollectionSidebar: View {
 
     /// 一覧の 1 行(名前と右端の数。選択中は選択の地)。数の文字はスマートライブラリの左ペインの行と同じ大きさ。
     private func listRowButton(
-        title: String, count: Int, isSelected: Bool, action: @escaping () -> Void
+        title: String, count: Int, isSelected: Bool, needsAttention: Bool = false, action: @escaping () -> Void
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         return Button(action: action) {
             HStack(spacing: 6) {
                 Text(verbatim: title)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if needsAttention {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .help(String(localized: "This synced collection needs your attention.", language: locale))
+                }
                 Text(verbatim: "\(count)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(isSelected ? AnyShapeStyle(SelectionEmphasis.foreground(isActive: appearsActive)) : AnyShapeStyle(.secondary))
             }
             .panelOutlinedContent(isEnabled: !isSelected)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Self.rowInset)
             .frame(height: Self.rowHeight)
             .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
             .panelOutlinedAccent(in: shape, isEnabled: isSelected)
@@ -517,7 +698,8 @@ struct CollectionSidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 6)
+        // グループのボタンと左右の端を揃える(2026-12-05、利用者の指摘。幅・角の丸み・中の文字の位置も同じ)。
+        .padding(.horizontal, Self.groupPadding)
     }
 
     /// 別のコレクショングループへ移す(中央の札の右クリックと同じ。CollectionGridView.moveMenu)。グループが 1 つなら項目ごと
@@ -554,9 +736,22 @@ struct CollectionSidebar: View {
         return collection
     }
 
+    /// 一覧をキーの行き先にする。**状態の印も同じ場で立てる**(2 回目のコードレビュー): 印は `isListFocused` の変化を受けて
+    /// 立てているが、行を押すとコレクションを開く処理も同じ更新で走り、開いた先の画面が印の立つ前に焦点を取りうる。
+    private func takeListFocus() {
+        state.isCollectionSidebarFocused = true
+        isListFocused = true
+        // 焦点が実際には移らなかったとき(印だけが立ったまま残ると、中央の画面がいつまでも焦点を取らない)は、印を下ろす。
+        DispatchQueue.main.async { [state] in
+            if !isListFocused { state.isCollectionSidebarFocused = false }
+        }
+    }
+
     /// 行を押した: そのコレクションの中へ。開いているコレクションの行なら何もしない。
     /// 検索は捨てる(前のコレクション・一覧向けの絞り込みを、移った先へ持ち越さない)。
     private func open(_ collection: BookCollection) {
+        // 押した一覧をキーの行き先にする(続けて ↑↓ で隣へ移れる)。
+        takeListFocus()
         guard collection.id != openedCollectionID else { return }
         openedFromList = true
         state.openCollection(collection.id, keepingSearch: false)
@@ -643,14 +838,30 @@ struct CollectionGroupDialogs: View {
                     UserFeedback.beep()
                     return
                 }
+                // グループが見える画面へ移ってから出す(11 回目のコードレビュー): トップバーを無くしてから、グループが見えるのは
+                // コレクションの画面だけ。ファイルブラウザ・スマートライブラリのまま作る・名前を変える・削除すると、画面の何も
+                // 変わらず、相手も見えない。
+                // **移るのは、頼みを引き受けると決まってから**(14 回目のコードレビュー: 断る場合にも先に画面を移し、モードを保存して
+                // から鳴らしていた)。
                 switch kind {
                 case .createLibrary:
+                    state.selectMode(.shelf)
                     sheet = .create
                 case .renameLibrary(let id):
+                    guard collectionStore.library(withID: id) != nil else {
+                        UserFeedback.beep()
+                        return
+                    }
+                    state.selectMode(.shelf)
                     sheet = .rename(id)
                 case .deleteLibrary(let id):
                     // 最後の 1 つは消させない(右クリック・メニューも淡色にしてある)。
-                    if collectionStore.libraries.count > 1 { deletingID = id } else { UserFeedback.beep() }
+                    guard collectionStore.libraries.count > 1, collectionStore.library(withID: id) != nil else {
+                        UserFeedback.beep()
+                        return
+                    }
+                    state.selectMode(.shelf)
+                    deletingID = id
                 default:
                     break
                 }
