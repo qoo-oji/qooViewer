@@ -41,6 +41,9 @@ struct LayoutSettingsView: View {
     /// いま開いている形式の子ページ(SettingsNavigator.openedLayoutFormat参照)。
     /// `@ObservedObject`にしてあるのは、子ページの開閉に追従するため。
     @ObservedObject private var navigator = SettingsNavigator.shared
+    /// 固定の保存先の行を描き直させる世代番号(付け替えで記憶のパスが書き換わったとき ―― `LastUsedFolderMemory.didRelocate`。
+    /// BookExportFormatSettingsView.fixedFolderGeneration と同じ。2026-12-07 の実機確認: 子ページだけ直し、この一覧の行は古いままだった)。
+    @State private var fixedFolderGeneration = 0
 
     var body: some View {
         // 詳細ペイン(SettingsViewのNavigationSplitViewの右側)の中で、一覧と子ページを
@@ -54,6 +57,9 @@ struct LayoutSettingsView: View {
             }
         }
         .onDisappear { navigator.openedLayoutFormat = nil }
+        .onReceive(NotificationCenter.default.publisher(for: LastUsedFolderMemory.didRelocate)) { _ in
+            fixedFolderGeneration &+= 1
+        }
     }
 
     /// 一覧のページ(見開きの規則・自動レイアウト・形式の一覧・書き出したあとの動作・初期設定に戻す)。
@@ -117,9 +123,9 @@ struct LayoutSettingsView: View {
                     format: format,
                     destination: preferences.bookExportDestinationMode(for: format),
                     // 固定の保存先はUserDefaultsを直接読む(`@Published`ではない)。
-                    // 子ページでフォルダを選び直すとこの画面ごと組み直されるので
-                    // (navigatorの変化で再評価される)、ここでは世代番号を持たなくてよい。
-                    fixedFolderPath: format.fixedFolder.lastFolderPath()
+                    // 子ページでフォルダを選び直すとこの画面ごと組み直される(navigatorの変化で再評価される)。
+                    // フォルダがアプリの中・外で動いたときは、付け替えの知らせで世代番号を進めて読み直す(上の @State)。
+                    fixedFolderPath: { _ = fixedFolderGeneration; return format.fixedFolder.lastFolderPath() }()
                 ) {
                     navigator.openedLayoutFormat = format
                 }

@@ -185,7 +185,7 @@ extension LastUsedFolderMemory {
     }
 
     /// `relocateAll` が記憶しているパスを書き換えたときに届く(object = 書き換えた保存先の `UserDefaults`)。記憶は `@Published` では
-    /// ないので、開いたままの環境設定の書き出し先の行(`BookExportFormatSettingsView`)がこれで描き直す ―― 以前はフォルダを動かしても、
+    /// ないので、開いたままの環境設定の書き出し先の行(`BookExportFormatSettingsView`・`LayoutSettingsView` の形式の一覧)がこれで描き直す ―― 以前はフォルダを動かしても、
     /// 画面を描き直すまで古いパスのままだった(記録は付け替わっている。2026-12-07 の実機確認)。
     static let didRelocate = Notification.Name("qooViewer.lastUsedFolderMemoryDidRelocate")
 
