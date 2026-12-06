@@ -1721,7 +1721,9 @@ final class CollectionStore: ObservableObject {
         }
         // 同期フォルダも同じ判定の回に入れる(フォルダの設定も同定の記録 ―― 段 5)。記録のまだ無いフォルダ(登録の前)は入れない:
         // 判定は記録だけを確かめるので、入れると答えが出ないまま毎回頼み直し、判定の終わり → 組み直し → 頼み直しが回り続ける。
-        let syncFolderPaths = Set(syncFolders.values).filter { fileRecords.probe(forPath: $0) != nil }
+        // `self.` は省かない: 下の `let fileRecords` より前の閉包が同じ名前を捕まえると、CI の Xcode 26.6 は
+        // 「宣言より前に捕まえた」としてエラーにする(Xcode 27 は通す。2026-12-07 の PR #5 の CI)。
+        let syncFolderPaths = Set(syncFolders.values).filter { self.fileRecords.probe(forPath: $0) != nil }
         let paths = Set(recordedPaths.values).union(syncFolderPaths)
         let fileRecords = fileRecords
         existenceRefreshTask = Task { [weak self] in
@@ -1856,7 +1858,8 @@ final class CollectionStore: ObservableObject {
     @Published private(set) var inTrashItemIDs: Set<UUID> = []
     /// 同期フォルダがそのパスに在るコレクション。フォルダの外の本・見つからない本を尋ねるのはここだけ(フォルダが無い・読めない・
     /// 動いた間は尋ねない)。帯・左ペインの印が読むので、変わったら知らせる。
-    @Published private var presentSyncFolderIDs: Set<UUID> = []
+    /// (読むのはこのストアと、「見つからない項目…」を押せるかの写し ―― HomeMenuDirectoryStore が購読する。)
+    @Published private(set) var presentSyncFolderIDs: Set<UUID> = []
 
     /// フォルダ・同期の設定を替えたコレクションの、前の様子を忘れる(次の確認の結果が出るまで、帯・一覧に載せない)。
     private func forgetSyncAttention(of collection: BookCollection) {
@@ -2057,12 +2060,18 @@ final class CollectionStore: ObservableObject {
         return sweep
     }
 
-    /// ホームのメニューの「見つからない項目…」を押せるか(並べるものがあるか)。確かめの答え(`locationByItemID`)と同期の確認の控えを
-    /// 数えるだけで、コレクションの本の属性は読まない(控えが無いときだけ、帯の印と同じく 1 回組む)。
+    /// ホームのメニューの「見つからない項目…」を押せるか(並べるものがあるか)。**一覧(`homeMenuReviewSweep`)と同じ決まりで数える**:
+    /// 同期していないコレクションの見つからない本(ゴミ箱の中も並ぶ ―― `missingBookSweep`)と、同期の確認(`needsSyncAttention`)。
+    /// 以前は見つからない本を同期しているかを問わず数え、同期しているコレクションの本をゴミ箱へ入れただけで押せるのに、開くと一覧が空で
+    /// ビープだけだった(2026-12-07、PR #5 のレビュー)。読むのは確かめの答え(`locationByItemID`)と、同期しているコレクションの本の id
+    /// だけ(見つからない本があるときだけ。控えが無いときは、帯の印と同じく 1 回組む)。
     var hasItemsToReview: Bool {
-        if locationByItemID.values.contains(.missing) { return true }
-        if syncAttentionCache == nil, !allCollections().contains(where: \.isSynced) { return false }
-        return allCollections().contains { needsSyncAttention($0) }
+        let synced = allCollections().filter(\.isSynced)
+        if locationByItemID.values.contains(.missing) {
+            let syncedItemIDs = Set(synced.flatMap { $0.items.map(\.id) })
+            if locationByItemID.contains(where: { $0.value == .missing && !syncedItemIDs.contains($0.key) }) { return true }
+        }
+        return synced.contains { needsSyncAttention($0) }
     }
 
     /// 「場所を指定…」で付け替えられなかったコレクションの本(選んだ先の本がすでにコレクションに入っている)を、外すかを尋ねる一覧

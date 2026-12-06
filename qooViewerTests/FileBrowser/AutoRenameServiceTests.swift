@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import Testing
 
 @testable import qooViewer
@@ -683,6 +684,43 @@ struct AutoRenameServiceTests {
         #expect(located.state == .enabled)
         #expect(located.awaitsReview == true)
         #expect(await eventually { harness.service.targetsAwaitingConfirmation == [targetID] })
+    }
+
+    @Test("見つからない対象を OFF にするのは、そのパスを確かめ直した回の後だけ。ほかのパスの回が終わっただけでは OFF にしない(PR #5 のレビュー)")
+    func missingTargetWaitsForItsOwnRecheck() async throws {
+        let harness = try Harness("missing-own-recheck")
+        // 1 回目に見つからないと分かってから確かめ直すまでの間に、ほかのパスの回を何度も終わらせる(間を広く取る)。
+        harness.service.missingConfirmationDelay = 1.0
+        let library = try harness.folder("library")
+        let shelf = try harness.folder("library/shelf")
+        let other = try harness.folder("library/keep")
+        harness.favorite(library)
+        let rule = harness.addRule(find: " [tag]", replace: "", target: shelf)
+        harness.addRule(find: " [tag]", replace: "", target: other)
+        let shelfPath = AutoRename.canonicalPath(shelf.path)
+        let otherPath = AutoRename.canonicalPath(other.path)
+        // 対象のパスは、判定ではいつも「見つからない」(数える)。
+        let shelfJudged = OSAllocatedUnfairLock(initialState: 0)
+        harness.library.fileRecords.judgeProbe = { probe, context in
+            guard probe.path == shelfPath else { return FileJudgement.judge(probe, context: context) }
+            shelfJudged.withLock { $0 += 1 }
+            return .missing
+        }
+        harness.service.start()
+        let targetID = try #require(rule.targets.first?.id)
+        #expect(await eventually { harness.service.availability[targetID] == .missing })
+        let judgedAtDetection = shelfJudged.withLock { $0 }
+
+        for _ in 0..<200 {
+            if harness.store.rule(withID: rule.id)?.targets.first?.state == .disabledMissing { break }
+            harness.library.fileRecords.scheduleJudgement(paths: [otherPath])
+            // ほかのパスの判定の回を、間を置いて流し続ける。間はまとめる時間(coalescingDelay 0.05 秒)より長く ―― 短いと読み直しが
+            // 先送りされ続け、何も確かめられない。
+            try await Task.sleep(for: .milliseconds(100))  // 待ち: 条件ではなく、回と回の間隔そのもの
+        }
+
+        #expect(harness.store.rule(withID: rule.id)?.targets.first?.state == .disabledMissing)
+        #expect(shelfJudged.withLock { $0 } > judgedAtDetection, "そのパスを確かめ直す前に OFF にした")
     }
 
     @Test("ゴミ箱へ入れたフォルダは OFF にし、同じ場所に戻っても自動では ON にしない")

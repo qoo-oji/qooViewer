@@ -271,18 +271,21 @@ extension WelcomeDropHandlingTests {
         let target = try #require(store.createCollection(name: "B", in: group, items: [otherItem]))
         let locale = harness.preferences.effectiveLocale
 
-        #expect(WelcomeDropHandling.addKnownBooks(
+        // 呼び出しは #expect の外で: 中に置くと、マクロが閉包を Sendable でない引数として渡し直して警告になる。
+        let tookKnown = WelcomeDropHandling.addKnownBooks(
             [book], toCollection: target.id, collectionStore: store, coverExtractor: harness.extractor,
-            locale: locale, notify: { _ in }))
+            locale: locale, notify: { _ in })
+        #expect(tookKnown)
         #expect(Set(target.items.map(\.bookID)) == [book.path, other.path])
         #expect(source.items.map(\.bookID) == [book.path])
 
         // 登録の無いファイルが混ざっていれば引き受けない(外から運んできたファイルとして、ふつうの経路へ)。
         let stranger = temporary.file("03.cbz")
         try makeArchive(stranger, number: 3)
-        #expect(!WelcomeDropHandling.addKnownBooks(
+        let tookStranger = WelcomeDropHandling.addKnownBooks(
             [book, stranger], toCollection: target.id, collectionStore: store, coverExtractor: harness.extractor,
-            locale: locale, notify: { _ in }))
+            locale: locale, notify: { _ in })
+        #expect(!tookStranger)
     }
 
     @Test("落とした先のコレクションが待つ間に消えたら、新しいコレクションを作らずに知らせる(2026-10-04、監査 H-9)")

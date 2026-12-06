@@ -179,7 +179,7 @@ struct FileLocatingTests {
         await judge(fixture)
         let old = try #require(fixture.collection.items.first { $0.bookID.hasSuffix("01.cbz") }?.bookID)
 
-        let (outcome, responder) = await locate(
+        let (outcome, _) = await locate(
             fixture, fixture.locating(), bookID: old, name: "01", replies: [
             .choose([fixture.elsewhere.appendingPathComponent("01.cbz")]), .response(.cancel),
         ])
@@ -280,6 +280,44 @@ struct FileLocatingTests {
         #expect(sweep.books.map(\.offersLocating) == [false])
         #expect(sweep.emptiedCollectionIDs.isEmpty)
         #expect(!sweep.includesSynced)
+    }
+
+    @Test("同期しているコレクションの本をゴミ箱へ入れただけなら「見つからない項目…」は押せない(一覧と同じ決まり。PR #5 のレビュー)")
+    func trashedSyncedBookLeavesNothingToReview() async throws {
+        let fixture = try await makeFixture("locate-synced-trash", books: ["volume.cbz"])
+        defer { fixture.harness.close() }
+        let store = fixture.stores.collectionStore
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(fixture.shelf), for: fixture.collection)
+        store.setAutoFolderSyncs(true, for: fixture.collection)
+        let trash = try fixture.harness.temporary.directory(".Trash")
+        try FileManager.default.moveItem(at: fixture.shelf.appendingPathComponent("volume.cbz"),
+                                         to: trash.appendingPathComponent("volume.cbz"))
+        let old = try #require(fixture.collection.items.first?.bookID)
+        await judge(fixture)
+        #expect(await eventuallyHere { fixture.stores.fileRecords.statusByPath[old] == .inTrash })
+        await judge(fixture)
+
+        #expect(store.homeMenuReviewSweep().books.isEmpty)
+        #expect(!store.hasItemsToReview)
+    }
+
+    @Test("同期を始めてフォルダの外の本が分かったら、「見つからない項目…」の写しも押せるようになる(本の場所が変わらなくても。PR #5 のレビュー)")
+    func missingItemsMenuFollowsSyncAttention() async throws {
+        let fixture = try await makeFixture("locate-synced-menu", books: ["volume.cbz"])
+        defer { fixture.harness.close() }
+        let store = fixture.stores.collectionStore
+        let directory = fixture.stores.homeMenuDirectory
+        #expect(!directory.directory.hasItemsToReview)
+
+        // 空のフォルダと同期させる(棚の本はフォルダの外 = 確認の一覧に並ぶ。本の場所の答えは変わらない)。
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(fixture.elsewhere), for: fixture.collection)
+        store.setAutoFolderSyncs(true, for: fixture.collection)
+        #expect(await eventuallyHere {
+            store.scheduleExistenceRefresh()
+            return store.needsSyncAttention(fixture.collection)
+        })
+        await store.settleExistenceRefresh()
+        #expect(await eventuallyHere { directory.directory.hasItemsToReview })
     }
 
     @Test("ホームのメニューの「見つからない項目…」は、並べるものがあり、書き込める窓のホームでだけ押せる")

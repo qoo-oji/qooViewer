@@ -53,6 +53,38 @@ struct FolderSettingIdentityTests {
         #expect(records.statusByPath[MountTable.normalized(absent)] == .missing)
     }
 
+    @Test("ネットワークのボリュームの上の設定は共有に触らずパスだけで登録し(以前の控えのブックマークは使う)、確かめは判定に任せる(PR #5 のレビュー)")
+    func remoteSettingsAreRegisteredByPathOnly() async throws {
+        let temporary = try TemporaryDirectory("folder-setting-remote")
+        let local = try temporary.directory("local")
+        let share = try temporary.directory("share")
+        let remote = try temporary.directory("share/books")
+        let library = try InMemoryLibrary(label: "folder-setting-remote")
+        defer { library.close() }
+        let records = library.collections.fileRecords
+        // 一時フォルダの中の 1 つを、ネットワークのボリュームのマウント先に見せる(判定と同じ口)。
+        let shareMount = MountTable.Entry(mountPoint: share.path, mountedFrom: "//someone@server/share",
+                                          fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false)
+        records.makeJudgementContext = {
+            var context = FileJudgement.Context.current()
+            context.mounts = MountTable(entries: context.mounts.entries + [shareMount])
+            return context
+        }
+        let legacy = Data([9, 9])
+
+        await records.registerFolderSettings([local.path, remote.path], legacyBookmarks: [remote.path: legacy])
+        await records.waitForJudgement()
+
+        // ローカルは確かめて番号を持つ。共有の上はパスだけ(番号は無く、ブックマークは以前の控え)。
+        #expect(records.record(forPath: local.path)?.inodeNumber != nil)
+        let recorded = try #require(records.record(forPath: remote.path))
+        #expect(recorded.inodeNumber == nil)
+        #expect(recorded.bookmarkData == legacy)
+        #expect(recorded.isDirectory)
+        // 確かめは判定(マウントごとの期限つき)が受け持つ。
+        #expect(records.statusByPath[MountTable.normalized(remote.path)] == .present)
+    }
+
     // MARK: - 外での移動
 
     @Test("Finder で名前を変えたフォルダに、4 つの設定とも共通の判定で付いていく(よく使う項目も)")

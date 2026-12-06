@@ -41,6 +41,9 @@ final class FileRecordStore: ObservableObject {
     /// 絞り込み(`AppStores.reportFoundRelocations`)を通さない ―― 利用者の操作なので、同じ本を何度指し直しても付け替える。
     /// nil の間(テストの中のアプリ・つなぐ前)は付け替えない(`relocateAtUserRequest` が false を返す)。
     var onUserRelocations: ((FileSystemChange) -> Bool)?
+    /// 本でない記録のパス(フォルダの設定・書き出しの保存先・書き出し用のカバー画像。AppStores がつなぐ)。「場所を指定…」の
+    /// 「ほかの見つからない本」の候補から外す(`notFoundPaths`)。nil の間(テスト・つなぐ前)は外さない。
+    var nonBookPaths: (() -> Set<String>)?
 
     /// 判定の束の値(マウント表など)の作り方。テストはブックマークのオプションを替える(テストホストでスコープ付きを作れない場合 ――
     /// 計画 §14)。
@@ -114,6 +117,7 @@ final class FileRecordStore: ObservableObject {
     func releaseResources() {
         didRelease = true
         onFoundRelocations = nil
+        nonBookPaths = nil
         stopAutomaticJudgement()
         queuedJudgement = nil
         cachedIndex = [:]
@@ -309,11 +313,21 @@ final class FileRecordStore: ObservableObject {
     /// 付け替える(仕様 §9 ―― 設定の側も共通の付け替えで揃う)。ブックマークは、作れればその場で(許可がある)、作れなければ以前の控え
     /// (`legacyBookmarks`、`FolderSettingBookmarks` の名残)を使う。在らない・リンクそのものでも、パスだけの記録を作る(判定が「見つからない」
     /// 「綴り違い」と答えられるように)。登録した記録は確かめに掛ける。
+    ///
+    /// **ネットワークのボリュームの上の設定は、パスだけで登録する**(以前の控えのブックマークは使う)。確かめは判定に任せる ―― 判定は
+    /// マウントごとに期限を付けるが、ここで共有に触ると期限が無く、電源の切れた NAS の上の設定が 1 つあると(SMB で 30 秒、ハードマウントの
+    /// NFS では戻らない)同じ回のローカルの設定も登録されず、起動時の後続の仕事(以前のブックマークの引き取り・記録の掃除)まで止まった
+    /// (2026-12-07、PR #5 のレビュー)。マウントの見分けは判定と同じマウント表の文字列だけ(`makeJudgementContext`。パスには触らない)。
     func registerFolderSettings(_ paths: some Sequence<String>, legacyBookmarks: [String: Data] = [:]) async {
         let pending = Array(Set(paths.map(MountTable.normalized)).filter { !$0.isEmpty && index[$0] == nil })
         guard !pending.isEmpty else { return }
+        let makeContext = makeJudgementContext
         let facts = await FileIO.perform { () -> [FileRegistration.Facts] in
-            pending.map { path in
+            let mounts = makeContext().mounts
+            return pending.map { path in
+                if let entry = mounts.entry(containing: path), !entry.isLocal {
+                    return FileRegistration.Facts(path: path, isDirectory: true, bookmark: legacyBookmarks[path], node: nil)
+                }
                 let url = URL(filePath: path, directoryHint: .isDirectory)
                 if case .accepted(let found) = FileRegistration.inspect(url, makesBookmark: true) {
                     return FileRegistration.Facts(
@@ -644,20 +658,33 @@ final class FileRecordStore: ObservableObject {
     /// 見つけた移動と同じ 1 本の入口(`FileSystemChangeCenter` → `relocate(_:)`)を通る。
     ///
     /// 選んだ先のブックマークは、パネルが渡した URL から作ったもの(`FileRegistration.inspect`)を記録へ書く(パネルの許可がある
-    /// うちに作ったもの。パスから組み立てた URL では、許可したフォルダの外で作れない)。記録の無いパス(記録を作らない保存データだけの
-    /// 行)には持たせない ―― 付け替えが届いても書く記録が無く、残ってしまう。
+    /// うちに作ったもの。パスから組み立てた URL では、許可したフォルダの外で作れない)。古いパスに記録があれば、付け替わった記録へ
+    /// (`refreshedBookmarks`)。**記録の無いパス(ファイル名から読んだだけのメタデータの行など)は、付け替えを流した後で選んだ先を
+    /// 登録する** ―― 以前は持たせずに捨てていたので、許可したフォルダの外の本は付け替えた後に開けなかった(`StoredBookLocator` は
+    /// 記録のブックマークで開く。2026-12-07、PR #5 のレビュー)。登録した記録は付け替わった行が指すので、起動時の掃除にも残る。
     /// - Returns: 付け替えを流せたか(つなぐ先が無い・開いている本だけだった、なら false)。
     @discardableResult
     func relocateAtUserRequest(_ moves: [(from: String, to: FileRegistration.Facts)]) -> Bool {
         guard let onUserRelocations, !moves.isEmpty else { return false }
         var relocations: [FileSystemChange.Relocation] = []
+        var unrecorded: [FileRegistration.Facts] = []
         for move in moves {
             let from = MountTable.normalized(move.from), to = MountTable.normalized(move.to.path)
-            if index[from] != nil, let bookmark = move.to.bookmark { refreshedBookmarks[to] = bookmark }
+            if index[from] != nil {
+                if let bookmark = move.to.bookmark { refreshedBookmarks[to] = bookmark }
+            } else {
+                unrecorded.append(move.to)
+            }
             let hint: URL.DirectoryHint = move.to.isDirectory ? .isDirectory : .notDirectory
             relocations.append(.init(from: URL(filePath: from, directoryHint: hint), to: URL(filePath: to, directoryHint: hint)))
         }
-        return onUserRelocations(.foundOutsideTheApp(relocations))
+        guard onUserRelocations(.foundOutsideTheApp(relocations)) else { return false }
+        // 付け替えの後で登録する(先に登録すると、移った先に記録が在るものとして付け替えの側が扱う ―― `relocate` の「移った先に既に
+        // 記録があれば」)。同じパスに記録が在れば `register` は今の値で更新するだけ。
+        guard !didRelease, !unrecorded.isEmpty else { return true }
+        for facts in unrecorded { register(facts, saving: false) }
+        save()
+        return true
     }
 
     /// 自分の確かめで「見つからない」とした本に「場所を指定…」を出してよいか(`FileJudgement.Status.offersLocating`)。最後の判定が
@@ -666,13 +693,20 @@ final class FileRecordStore: ObservableObject {
         statusByPath[MountTable.normalized(path)] != .inTrash
     }
 
-    /// `path` と同じフォルダに在った、いま「見つからない」記録のパス(仕様 §6 の「ほかの見つからない本」の候補)。判定の答えの写し
+    /// `path` と同じフォルダに在った、いま「見つからない」本の記録のパス(仕様 §6 の「ほかの見つからない本」の候補)。判定の答えの写し
     /// (`statusByPath`)だけをなめる ―― ファイルにも記録の属性にも触らない(2 万件で文字列の比べ 2 万回)。
+    ///
+    /// 候補は**「場所を指定…」を出す物だけ**(`offersLocating` ―― ゴミ箱の中は戻せば付いていくので動かさない)で、**本でない記録**
+    /// (フォルダの設定・書き出し先・書き出し用のカバー画像 ―― `nonBookPaths`)は入れない。指した物が本でない(フォルダの設定の
+    /// 「場所を指定…」)なら、ほかの本は探さない。以前はゴミ箱の中の本や、同じ名前の物が新しいフォルダに在ったフォルダの設定まで
+    /// 「ほかの本」として並べ、OK 1 回で無関係な物へ付け替えた(2026-12-07、PR #5 のレビュー)。
     func notFoundPaths(besides path: String) -> [String] {
         let normalized = MountTable.normalized(path)
+        let nonBooks = nonBookPaths?() ?? []
+        guard !nonBooks.contains(normalized) else { return [] }
         let parent = (normalized as NSString).deletingLastPathComponent
         return statusByPath.compactMap { candidate, status in
-            guard status.isNotFoundForSavedData, candidate != normalized,
+            guard status.offersLocating, candidate != normalized, !nonBooks.contains(candidate),
                   (candidate as NSString).deletingLastPathComponent == parent else { return nil }
             return candidate
         }.sorted()

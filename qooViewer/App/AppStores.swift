@@ -391,6 +391,8 @@ final class AppStores: ObservableObject {
                 MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
             }
         }
+        // 「場所を指定…」の「ほかの見つからない本」から、本でない記録を外す(FileRecordStore.notFoundPaths。2026-12-07、PR #5 のレビュー)。
+        fileRecords.nonBookPaths = { [weak self] in self?.nonBookRecordPaths() ?? [] }
         // 解析した本はすべて DB に登録する(利用者の指示 2026-09-22。BookMetadataRecord の型コメント)。以前の下書き
         // (drafts.json)を DB へ移し、規則が変わったらロックしていない行を読み直す。テストの中では動かさない(本物の
         // drafts.json を読んで消すため。テストは自分のストアで確かめる)。
@@ -587,6 +589,15 @@ final class AppStores: ObservableObject {
         paths.formUnion(autoRenameStore.rules.flatMap(\.targets).map { MountTable.normalized($0.path) })
         // 書き出しの固定の保存先(段 7。書き込みの許可は記録のブックマークが持つ)。
         paths.formUnion(LastUsedFolderMemory.fixedExportFolderPaths(defaults: dependencies.defaults))
+        return paths
+    }
+
+    /// 本でない同定の記録のパス(フォルダの設定・書き出しの最後のフォルダ・書き出し用のカバー画像 ―― `pruneUnreferencedFileRecords` が
+    /// 本の保存データとは別に数える物)。「場所を指定…」で 1 回引くだけ(どれも設定・控えの数の写し。カバー画像の行は LayoutStore が覚える)。
+    private func nonBookRecordPaths() -> Set<String> {
+        var paths = folderSettingPaths()
+        paths.formUnion(LastUsedFolderMemory.all(defaults: dependencies.defaults).compactMap { $0.lastFolderPath() }.map(MountTable.normalized))
+        paths.formUnion(layoutStore.externalCoverPaths().map(MountTable.normalized))
         return paths
     }
 

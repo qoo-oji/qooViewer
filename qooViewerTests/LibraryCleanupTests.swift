@@ -252,8 +252,9 @@ struct LibraryCleanupTests {
         let trashed = try env.book("trashed.cbz")
         let offline = env.id("offline.cbz")
         // ゴミ箱は記録のブックマークで分かる(パスだけでは、ゴミ箱の中の物は「在る」に見える)。本を開いたときと同じく登録する。
+        let trashedURL = trashed.sourceURL
         let facts = await FileIO.perform { () -> FileRegistration.Facts? in
-            if case .accepted(let facts) = FileRegistration.inspect(trashed.sourceURL, makesBookmark: true) { return facts }
+            if case .accepted(let facts) = FileRegistration.inspect(trashedURL, makesBookmark: true) { return facts }
             return nil
         }
         env.library.fileRecords.register(try #require(facts))

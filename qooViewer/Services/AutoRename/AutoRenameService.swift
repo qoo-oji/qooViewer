@@ -102,6 +102,11 @@ final class AutoRenameService: ObservableObject {
     /// 最後に記録の判定の回が終わった時刻(`judgementFinished`)。見つからない対象を OFF にするのは、1 回目に見つからないと分かってから
     /// 置いた時間より後に終わった判定でも見つからないときだけ(判定の答えは判定が回るまで変わらないので、時間だけ置いても見直しにならない)。
     private var lastJudgementFinishedAt: Date?
+    /// 見つからない対象のパスの、確かめ直しを頼んだ時刻(`missingRecheckTask`)。**OFF にするのは、この後に判定の回が終わってもまだ
+    /// 見つからないときだけ** ―― 判定の終わりの知らせは列が空になったときに届くので、頼んだ後の知らせは、そのパスを確かめ直した回の後。
+    /// 以前は 1 回目から置いた時間より後に終わった回なら何でも数え、確かめ直しの前に別のパスの回が終わると、古い「見つからない」のまま
+    /// OFF にしえた(名前を変えている最中の一瞬など。2026-12-07、PR #5 のレビュー)。
+    private var missingRecheckRequestedAt: [String: Date] = [:]
     /// 判定・登録を頼んだが、まだ答えの無い対象のパス。**同じパスを答えが出るまで頼み直さない** ―― 判定の終わりの知らせ
     /// (`judgementFinished`)で読み直すので、答えの出ないパスを頼み続けると、判定 → 読み直し → 頼み直しが回り続ける
     /// (段 5 でテスト全体が止まった形。FileRecordStore の「守ること」)。答えが出たら外す。
@@ -213,6 +218,7 @@ final class AutoRenameService: ObservableObject {
         unsettledRechecks.removeAll()
         activeTargetKeys.removeAll()
         missingSince.removeAll()
+        missingRecheckRequestedAt.removeAll()
         requestedJudgements.removeAll()
         lastJudgementFinishedAt = nil
         if !availability.isEmpty { availability = [:] }
@@ -503,24 +509,31 @@ final class AutoRenameService: ObservableObject {
         guard isCurrent(generation) else { return }
         if availability != probed { availability = probed }
 
-        // 見つからない対象: 1 回目は時刻を控えて判定し直しを予約し、置いた時間より後に終わった判定でもまだ見つからなければ OFF にする(§6.2)。
+        // 見つからない対象: 1 回目は時刻を控え、置いた時間の後にそのパスの判定し直しを頼む。頼んだ後に終わった判定でもまだ見つからなければ
+        // OFF にする(§6.2。`missingRecheckRequestedAt` のコメント)。
         let now = Date()
         var confirmedMissing: Set<UUID> = []
         var recheckPaths: Set<String> = []
+        var stillMissingPaths: Set<String> = []
         for target in targets {
             guard probed[target.id] == .missing, target.state == .enabled else {
                 missingSince[target.id] = nil
                 continue
             }
-            if let since = missingSince[target.id], let judged = lastJudgementFinishedAt,
-               judged.timeIntervalSince(since) >= missingConfirmationDelay {
+            stillMissingPaths.insert(target.path)
+            if missingSince[target.id] != nil, let requested = missingRecheckRequestedAt[target.path],
+               let judged = lastJudgementFinishedAt, judged >= requested {
                 confirmedMissing.insert(target.id)
                 missingSince[target.id] = nil
             } else {
                 if missingSince[target.id] == nil { missingSince[target.id] = now }
-                recheckPaths.insert(target.path)
+                // 頼んで答えを待っている間は頼み直さない。
+                if missingRecheckRequestedAt[target.path] == nil { recheckPaths.insert(target.path) }
             }
         }
+        // 見つかった・OFF にした対象の頼みは忘れる(次に見つからなくなったら、また 1 回目から)。
+        missingRecheckRequestedAt = missingRecheckRequestedAt.filter { stillMissingPaths.contains($0.key) }
+        for target in targets where confirmedMissing.contains(target.id) { missingRecheckRequestedAt[target.path] = nil }
         if !confirmedMissing.isEmpty {
             store.markMissing(targetIDs: confirmedMissing)
         }
@@ -530,7 +543,10 @@ final class AutoRenameService: ObservableObject {
                 try? await Task.sleep(for: .seconds(delay + 0.05))
                 guard let self, !Task.isCancelled, self.isCurrent(generation) else { return }
                 self.missingRecheckTask = nil
-                // 判定し直してもらう。終わりの知らせ(`judgementFinished`)で読み直す。
+                // 判定し直してもらう。終わりの知らせ(`judgementFinished`)で読み直す。頼んだ時刻を控える(OFF にするのは、この後に
+                // 終わった回でも見つからないときだけ)。
+                let requestedAt = Date()
+                for path in recheckPaths { self.missingRecheckRequestedAt[path] = requestedAt }
                 self.fileRecords.scheduleJudgement(paths: recheckPaths)
             }
         }

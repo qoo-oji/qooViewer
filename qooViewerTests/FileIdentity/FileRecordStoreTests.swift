@@ -52,6 +52,66 @@ struct FileRecordStoreTests {
         #expect(!library.context.hasChanges)
     }
 
+    // MARK: - 場所を指定…
+
+    @Test("記録の無い本の「場所を指定…」は、付け替えの後で選んだ先をブックマークごと登録する(許可を捨てない。PR #5 のレビュー)")
+    func userRelocationRegistersAnUnrecordedBook() throws {
+        let library = try InMemoryLibrary(label: "records-locate-unrecorded")
+        defer { library.close() }
+        let store = library.fileRecords
+        var delivered: [FileSystemChange] = []
+        store.onUserRelocations = { delivered.append($0); return true }
+        store.register(facts("/old/recorded.cbz", bookmark: Data([1])))
+
+        #expect(store.relocateAtUserRequest([
+            (from: "/old/parsed-only.cbz", to: facts("/new/parsed-only.cbz", bookmark: Data([7]))),
+        ]))
+
+        #expect(delivered.count == 1)
+        let registered = try #require(store.record(forPath: "/new/parsed-only.cbz"))
+        #expect(registered.bookmarkData == Data([7]))
+        #expect(store.record(forPath: "/old/parsed-only.cbz") == nil)
+        // 付け替えを流せなかったら登録しない。
+        store.onUserRelocations = { _ in false }
+        #expect(!store.relocateAtUserRequest([(from: "/old/other.cbz", to: facts("/new/other.cbz", bookmark: Data([8])))]))
+        #expect(store.record(forPath: "/new/other.cbz") == nil)
+    }
+
+    @Test("「ほかの見つからない本」の候補は、見つからない本だけ(ゴミ箱の中・本でない記録は入れず、本でない物を指したら探さない)")
+    func otherMissingCandidatesAreMissingBooksOnly() async throws {
+        let library = try InMemoryLibrary(label: "records-locate-candidates")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("records-locate-candidates")
+        let shelf = try temporary.directory("shelf")
+        let chosen = shelf.appending(path: "01.cbz"), sibling = shelf.appending(path: "02.cbz")
+        let trashed = shelf.appending(path: "03.cbz")
+        let setting = try temporary.directory("shelf/setting"), cover = shelf.appending(path: "cover.jpg")
+        for url in [chosen, sibling, trashed, cover] { try Data("x".utf8).write(to: url) }
+        let store = library.fileRecords
+        store.makeJudgementContext = {
+            var context = FileJudgement.Context.current()
+            context.resolutionOptions = [.withoutUI, .withoutMounting]
+            context.refreshOptions = []
+            return context
+        }
+        for url in [chosen, sibling, cover] { store.register(facts(url.path)) }
+        store.register(facts(setting.path, isDirectory: true))
+        // 03 はブックマークで追える形でゴミ箱へ(ゴミ箱の中と判定される)。
+        let bookmark = try trashed.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        store.register(facts(trashed.path, bookmark: bookmark))
+        let trash = try temporary.directory(".Trash")
+        try FileManager.default.moveItem(at: trashed, to: trash.appending(path: "03.cbz"))
+        for url in [chosen, sibling, cover, setting] { try FileManager.default.removeItem(at: url) }
+        store.scheduleJudgement()
+        await store.waitForJudgement()
+        #expect(store.statusByPath[trashed.path] == .inTrash)
+        #expect(store.statusByPath[setting.path] == .missing)
+        store.nonBookPaths = { [setting.path, cover.path] }
+
+        #expect(store.notFoundPaths(besides: chosen.path) == [sibling.path])
+        #expect(store.notFoundPaths(besides: setting.path).isEmpty)
+    }
+
     // MARK: - 付け替え
 
     @Test("フォルダの付け替えは、その下の記録もまとめて動かす")
