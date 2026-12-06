@@ -35,7 +35,7 @@ struct BookSourceFactsTests {
         #expect(viewer.book.sourceFacts?.fileNodeIdentifier == Self.sentinelIdentifier)
     }
 
-    @Test("ブックマークの行・レイアウトの行は、事実の識別子・ブックマーク・指紋で作る")
+    @Test("ブックマークの行・レイアウトの行は、事実の指紋で作り、手がかり(識別子・ブックマーク)は行でなく同定の記録へ入れる(段 8b)")
     func rowsAreBuiltFromTheFacts() async throws {
         let harness = try ViewerHarness(label: "source-facts-rows")
         defer { harness.close() }
@@ -44,14 +44,15 @@ struct BookSourceFactsTests {
 
         #expect(viewer.addBookmark(atIndex: 1))
         let bookmark = try #require(harness.bookmarks(for: book).first)
-        #expect(bookmark.fileNodeIdentifier == Self.sentinelIdentifier)
-        #expect(bookmark.bookmarkData == Self.sentinelBookmark)
+        #expect(bookmark.fileNodeIdentifier == nil)
+        #expect(bookmark.bookmarkData == nil)
 
         harness.library.layouts.setReadingDirectionOverride(for: viewer.book, .leftToRight)
         let settings = try #require(harness.library.layouts.bookLayoutSettings(forBookID: book.id))
-        #expect(settings.fileNodeIdentifier == Self.sentinelIdentifier)
-        #expect(settings.bookmarkData == Self.sentinelBookmark)
+        #expect(settings.fileNodeIdentifier == nil)
+        #expect(settings.bookmarkData == nil)
         #expect(settings.recordedSourceModificationDate == Self.sentinelDate)
+        #expect(harness.library.fileRecords.probe(forPath: book.id)?.bookmark == Self.sentinelBookmark)
     }
 
     @Test("指紋は事実の更新日時・大きさ・フォルダかを使う")
@@ -67,7 +68,7 @@ struct BookSourceFactsTests {
         #expect(snapshot.pageCount == 2)
     }
 
-    @Test("本を開かずに作る行(カバーの指定)は、渡した手がかりで作る")
+    @Test("本を開かずに作る行(カバーの指定)は、渡した手がかりを同定の記録へ入れ、行には書かない(段 8b)")
     func bookLessRowsUseTheGivenAnchors() throws {
         let library = try InMemoryLibrary(label: "source-facts-anchors")
         defer { library.close() }
@@ -76,7 +77,8 @@ struct BookSourceFactsTests {
         library.layouts.setCoverCropAnchor(forBookID: "/nowhere/anchored.cbz", anchors: anchors, anchor: .center)
 
         let settings = try #require(library.layouts.bookLayoutSettings(forBookID: "/nowhere/anchored.cbz"))
-        #expect(settings.fileNodeIdentifier == Self.sentinelIdentifier)
-        #expect(settings.bookmarkData == Self.sentinelBookmark)
+        #expect(settings.fileNodeIdentifier == nil)
+        #expect(settings.bookmarkData == nil)
+        #expect(library.fileRecords.probe(forPath: "/nowhere/anchored.cbz")?.bookmark == Self.sentinelBookmark)
     }
 }

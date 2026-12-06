@@ -263,7 +263,7 @@ SwiftData のモデルの変更は SwiftUI の再描画を自動では起こし�
 - 既定隔離が `MainActor` なので、**メインアクターの外で使うものには `nonisolated` を明示する**
   (型・関数・static プロパティ・enum の計算プロパティ)。対象は `PageLoader`(actor)、
   `BookLoader` の走査、各 Exporter、`DirectoryBrowser`、`SiblingFinder`、
-  `MetadataRulesStore` の static な読み取り(qooMeta)、`SmartLibraryScanner`、`BookURLResolver`、`LibraryCleanupViewModel.evaluate` など。
+  `MetadataRulesStore` の static な読み取り(qooMeta)、`SmartLibraryScanner`、`StoredBookLocator`、`FileJudgement` など。
   正典は `Services/ArchiveReading.swift` 冒頭のコメント。
 - 書庫の reader(`ArchiveReading`)は `Sendable` ではなく、スレッドセーフでもない。
   **`PageLoader`(actor)の中でだけ触る。** デコード(CPU 負荷)は actor の外の `Task` で行い、

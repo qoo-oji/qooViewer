@@ -110,6 +110,8 @@ struct HomeMenuItems: View {
     /// 既定のライブラリの名前・コレクションのサブメニューの文言を組み立てる言語。**メニューバーの言語**(`AppLanguage.menuBarLocale`
     /// = 起動時の言語)を渡す ―― 表示言語を渡すと、実行中に切り替えたときにこれらだけ新しい言語になって混ざる(監査 M-7)。
     let locale: Locale
+    /// 見つからないフォルダの設定があるか(段 5。「見つからない項目…」の淡色 ―― MissingFolderSettings)。
+    var hasMissingFolderSettings = false
     /// 「自動リネームの設定…」(2026-09-15)。ウインドウを開く口は App が持つ(値の OpenWindowAction)。
     let openAutoRenameSettings: @MainActor () -> Void
 
@@ -152,6 +154,12 @@ struct HomeMenuItems: View {
         if isLibraryFeatureEnabled {
             libraryItems
         }
+        // 見つからないコレクションの本・同期の確認・見つからないフォルダの設定を 1 つの一覧で(2026-12-06、計画の段 4・5。仕様 §7)。
+        // ホームのメニューがある間はいつも出し、中身は ON の機能のものだけ(MissingItemsDialog は WelcomeView の背景にあり、どの画面
+        // からでも届く)。
+        Divider()
+        Button("Missing Items…") { [weak appState] in Self.request(.showMissingItems, appState) }
+            .disabled(!home.canShowMissingItems(in: directory, hasMissingFolderSettings: hasMissingFolderSettings))
         // 「自動リネームの設定…」の前の区切り。ライブラリが OFF でも、切り替えの項目が上にあれば区切る
         // (2026-09-22 の組み合わせの監査: ライブラリ OFF・ファイルブラウザ ON・スマートライブラリ ON で、切り替えの直下に続いていた)。
         if isFileBrowserFeatureEnabled, isLibraryFeatureEnabled || showsFileBrowserToggle || showsSmartLibraryToggle {

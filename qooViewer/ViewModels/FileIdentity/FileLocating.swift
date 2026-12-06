@@ -1,0 +1,264 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// **「場所を指定…」**(2026-12-06、計画の段 4。仕様 docs/plans/file-identity-spec-2026-12-06.md §6)。見つからない本に、新しい場所を
+/// 教え直す操作。どこから呼んでも同じこれ 1 つ(コレクションの「見つかりません」のダイアログ・見つからない本の一覧・保存データの削除の
+/// ウインドウ・メタデータの編集)。
+///
+/// 流れ:
+/// 1. 開くパネル(初期位置は、記録のブックマークが覚えている最後の場所の、在るいちばん近い上のフォルダ)。種類で絞る ―― フォルダの本は
+///    フォルダだけ、ファイルの本は本のファイルだけを選べる(仕様の「種類が合わなければ断る」を、断る場面を作らない形で)。
+/// 2. 登録の確かめ(`FileRegistration.inspect`。ゴミ箱の中・リンクは理由を添えて断る)。
+/// 3. 同じフォルダに在った、ほかの見つからない本のうち、新しいフォルダに同じ名前で在るものを 1 回尋ねる(一覧つき)。それ以上は探さない。
+/// 4. 付け替えは、アプリの中の移動と同じ 1 本の入口(`FileRecordStore.relocateAtUserRequest` → `FileSystemChangeCenter`)。
+/// 5. 選んだ先の本がすでにコレクションに入っていて付け替えられなかった本は、黙って外さず、理由を添えた一覧で外すかを尋ねる
+///    (利用者の決まり 2026-12-06。付け替えの決まり `BookRelocationPlan.moves` は、移った先に行がある表を付け替えない)。
+///
+/// 取り消し(⌘Z)の対象にしない(保存データの削除ではない。もう一度「場所を指定…」できる ―― 仕様 §6)。外した本は今までどおり取り消せる。
+/// シークレットウインドウでは呼ばない(呼び出し側が淡色にする)。
+///
+/// ■ メインの負担(書いた時点の確かめ)
+/// ファイルに触るのは FileIO の上だけ(初期位置・確かめ・ほかの本の確かめ、どれも期限つき)。メインでするのは、判定の答えの写し
+/// (`statusByPath`)を 1 回なめることと、コレクションの本の索引(`items(forBookID:)`)を本ごとに 2 回引くこと。保存は付け替えの入口で
+/// まとめて 1 回(アプリの中の移動と同じ)。
+@MainActor
+struct FileLocating {
+    let fileRecords: FileRecordStore
+    /// 付け替えられなかったコレクションの本を尋ねるため(無ければ尋ねない)。
+    let collectionStore: CollectionStore?
+    /// 外したときの取り消しの積み場所。
+    weak var undo: DataUndoStack?
+    let locale: Locale
+
+    enum Outcome: Equatable {
+        /// 付け替えを流した(冊数と、指した 1 冊の新しい実体のパス)。
+        case relocated(count: Int, destination: String)
+        case cancelled
+        /// 断った・できなかった(理由はもう知らせてある)。
+        case refused
+
+        var isRelocated: Bool { relocatedCount != nil }
+
+        var relocatedCount: Int? {
+            if case .relocated(let count, _) = self { return count }
+            return nil
+        }
+    }
+
+    /// FileIO の上の確かめを待つ長さ(応答しない共有の上では待つのをやめる ―― 判定の束の期限と同じ)。
+    nonisolated static let probeLimit: Duration = .seconds(5)
+
+    init(fileRecords: FileRecordStore, collectionStore: CollectionStore?, undo: DataUndoStack?, locale: Locale) {
+        self.fileRecords = fileRecords
+        self.collectionStore = collectionStore
+        self.undo = undo
+        self.locale = locale
+    }
+
+    /// 本 1 冊の新しい場所を尋ねて付け替える。
+    /// - Parameters:
+    ///   - bookID: 本の記録のパス(見つからない本のパス)。
+    ///   - name: パネルの題に出す名前。
+    ///   - window: パネルを付けるウインドウ(nil ならキーウインドウ ―― `WindowSheet`)。
+    func locate(bookID: String, name: String, window: NSWindow? = nil) async -> Outcome {
+        let old = MountTable.normalized(bookID)
+        let probe = fileRecords.probe(forPath: old)
+        let isDirectory = probe?.isDirectory ?? BookFileName.bookExtension(forBookID: old).isEmpty
+
+        // 1. パネル。
+        let bookmark = probe?.bookmark
+        let initialFolder = try? await FileIO.withDeadline(Self.probeLimit) {
+            await FileIO.perform { () -> URL? in
+                // ブックマークのデータから最後のパスを読む(ファイルに触らない)。無ければ記録のパス。
+                let last = bookmark.flatMap { URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: $0)?.path } ?? old
+                return FileBrowserListing.nearestExistingAncestor(of: URL(filePath: last))
+            }
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = !isDirectory
+        panel.canChooseDirectories = isDirectory
+        panel.allowsMultipleSelection = false
+        if !isDirectory {
+            panel.allowedContentTypes = (archiveExtensions.sorted() + ["pdf", "epub"]).compactMap { UTType(filenameExtension: $0) }
+        }
+        panel.message = String(format: text("Choose the new location of “%@”."), name)
+        panel.prompt = text("Choose")
+        if let initialFolder = initialFolder ?? nil { panel.directoryURL = initialFolder }
+        guard let chosen = await WindowSheet.chooseURLs(panel, for: window)?.first else { return .cancelled }
+
+        // 2. 登録の確かめ。
+        guard let outcome = try? await FileIO.withDeadline(Self.probeLimit, {
+            await FileIO.perform { FileRegistration.inspect(chosen, makesBookmark: true) }
+        }) else {
+            UserFeedback.beep()
+            return .refused
+        }
+        let chosenName = chosen.lastPathComponent
+        let facts: FileRegistration.Facts
+        switch outcome {
+        case .accepted(let accepted):
+            facts = accepted
+        case .refused(.inTrash):
+            refuse(String(format: text("“%@” can’t be used because it’s in the Trash."), chosenName))
+            return .refused
+        case .refused(.symbolicLink), .refused(.alias):
+            refuse(String(format: text("“%@” can’t be used because it’s a link or an alias."), chosenName))
+            return .refused
+        case .notFound:
+            UserFeedback.beep()
+            return .refused
+        }
+        // パネルで種類を絞っているので、合わないのはパネルの外から来た答えだけ(念のため。黙って何もしない、にしない)。
+        guard facts.isDirectory == isDirectory else {
+            UserFeedback.beep()
+            return .refused
+        }
+        // 元の場所そのもの(本が戻っていた)。付け替えるものは無い。次の判定で「在る」になるよう確かめ直す。
+        if MountTable.normalized(facts.path) == old {
+            fileRecords.scheduleJudgement(paths: [old])
+            return .cancelled
+        }
+
+        // 3. 同じフォルダに在った、ほかの見つからない本。
+        var moves: [(from: String, to: FileRegistration.Facts)] = [(old, facts)]
+        let others = await otherBooks(besides: old, movedTo: facts.path)
+        if !others.isEmpty, await confirmOthers(others, folder: (facts.path as NSString).deletingLastPathComponent) {
+            moves += others
+        }
+
+        // 開いている本は付け替えない(そのビューアが古いパスへ書き続ける。付け替えの入口も見送る ―― AppStores)。
+        let openBookIDs = ViewerViewModel.openBookIDs
+        if let open = moves.first(where: { openBookIDs.contains($0.from) || openBookIDs.contains($0.to.path) }) {
+            let openName = openBookIDs.contains(open.to.path)
+                ? (open.to.path as NSString).lastPathComponent : (open.from as NSString).lastPathComponent
+            refuse(String(format: text("“%@” is open in qooViewer."), openName))
+            return .refused
+        }
+
+        // 5 の材料は付け替える前に集める(付け替えられない本は古いパスのまま残る)。
+        let blocked = moves.filter { move in
+            guard let collectionStore else { return false }
+            return !collectionStore.items(forBookID: move.from).isEmpty
+                && !collectionStore.items(forBookID: MountTable.normalized(move.to.path)).isEmpty
+        }.map(\.from)
+
+        // 4. 付け替え。
+        guard fileRecords.relocateAtUserRequest(moves) else {
+            UserFeedback.beep()
+            return .refused
+        }
+
+        // 5. 付け替えられなかったコレクションの本を、外すか尋ねる。
+        if let collectionStore, !blocked.isEmpty {
+            let sweep = collectionStore.alreadyInCollectionSweep(bookIDs: blocked)
+            if !sweep.isEmpty { await offerRemoving(sweep, from: collectionStore) }
+        }
+        return .relocated(count: moves.count, destination: MountTable.normalized(facts.path))
+    }
+
+    // MARK: - ほかの本
+
+    /// `old` と同じフォルダに在った見つからない本のうち、`newPath` のフォルダに同じ名前で在り、登録を受けられるもの。
+    private func otherBooks(besides old: String, movedTo newPath: String) async -> [(from: String, to: FileRegistration.Facts)] {
+        let newFolder = (newPath as NSString).deletingLastPathComponent
+        // 同じフォルダの中で名前を変えただけなら、同じ名前で探しても元の場所そのもの(見つからない)。
+        guard newFolder != (old as NSString).deletingLastPathComponent else { return [] }
+        let candidates = fileRecords.notFoundPaths(besides: old)
+        guard !candidates.isEmpty else { return [] }
+        let kinds = Dictionary(uniqueKeysWithValues: candidates.map {
+            ($0, fileRecords.probe(forPath: $0)?.isDirectory ?? BookFileName.bookExtension(forBookID: $0).isEmpty)
+        })
+        let found = try? await FileIO.withDeadline(Self.probeLimit) {
+            await FileIO.perform { () -> [(String, FileRegistration.Facts)] in
+                candidates.compactMap { candidate in
+                    let name = (candidate as NSString).lastPathComponent
+                    let url = URL(filePath: newFolder).appending(component: name)
+                    guard case .accepted(let facts) = FileRegistration.inspect(url, makesBookmark: true),
+                          facts.isDirectory == kinds[candidate] else { return nil }
+                    return (candidate, facts)
+                }
+            }
+        }
+        return (found ?? []).map { (from: $0.0, to: $0.1) }
+    }
+
+    /// 「ほかの N 冊の場所も変えますか」を 1 回尋ねる(一覧つき。見つからない本の一覧と同じ部品)。
+    private func confirmOthers(_ others: [(from: String, to: FileRegistration.Facts)], folder: String) async -> Bool {
+        let rows = others.map { LocateOtherBooksSheet.Row(title: BookFileName.displayName(forBookID: $0.to.path), path: $0.to.path) }
+        let folderName = (folder as NSString).lastPathComponent
+        // 冊数で英語の単複が変わるので、書式ではなく埋め込みで引く(文字列カタログの plural)。
+        let title = text("Change the location of \(others.count) other books to “\(folderName)” too?")
+        let response = await HostedSheet.run(title: title, locale: locale) { finish in
+            LocateOtherBooksSheet(title: title, rows: rows, finish: finish)
+        }
+        return response == .OK
+    }
+
+    // MARK: - 付け替えられなかった本
+
+    /// 見つからない本の一覧と同じシートで、外すかを尋ねる。チェックしたものだけを外す(⌘Z で戻る)。
+    private func offerRemoving(_ sweep: CollectionStore.MissingBookSweep, from store: CollectionStore) async {
+        final class Choice {
+            var books: Set<UUID>
+            init(_ books: Set<UUID>) { self.books = books }
+        }
+        // 答える役が応答だけを返したとき(テスト)は、シートの既定(全部チェック)。
+        let choice = Choice(Set(sweep.books.map(\.id)))
+        let response = await HostedSheet.run(title: text("Remove these books from their collections?"), locale: locale) { finish in
+            MissingBooksCleanupSheet(
+                sweep: sweep,
+                onRemove: { books, _ in
+                    choice.books = books
+                    finish(.OK)
+                },
+                onCancel: { finish(.cancel) },
+                dismissesItself: false
+            )
+        }
+        guard response == .OK, !choice.books.isEmpty else { return }
+        DataUndoStack.applyMissingBookSweep(sweep, books: choice.books, collections: [], in: store, recordingOn: undo)
+    }
+
+    // MARK: - 付け替えが届くのを待つ
+
+    /// 付け替えは知らせの道(`FileSystemChangeCenter` → 各ストア)を通って少し後に当たる。一覧を自分で作り直す画面(保存データの削除の
+    /// ウインドウ)が、当たった後に作り直すために待つ。行の書き換えの知らせ(`.booksDidRelocate`)か、`limit` 秒(行の無い本は知らせが
+    /// 来ない)。待ちの期限は `DispatchQueue.main.asyncAfter`(協調スレッドが塞がっていても発火する ―― CLAUDE.md の待ちの決まり)。
+    static func waitForRelocation(limit: TimeInterval = 2) async {
+        final class Once: @unchecked Sendable {
+            var continuation: CheckedContinuation<Void, Never>?
+            var token: NSObjectProtocol?
+            @MainActor func finish() {
+                guard let continuation else { return }
+                self.continuation = nil
+                if let token { NotificationCenter.default.removeObserver(token) }
+                token = nil
+                continuation.resume()
+            }
+        }
+        let once = Once()
+        await withCheckedContinuation { continuation in
+            once.continuation = continuation
+            once.token = NotificationCenter.default.addObserver(forName: .booksDidRelocate, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { once.finish() }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + limit) {
+                MainActor.assumeIsolated { once.finish() }
+            }
+        }
+    }
+
+    // MARK: -
+
+    private func refuse(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: text("OK"))
+        _ = WindowSheet.runAsFinderDialog(alert)
+    }
+
+    private func text(_ key: String.LocalizationValue) -> String {
+        String(localized: key, language: locale)
+    }
+}

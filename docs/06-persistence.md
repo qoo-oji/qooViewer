@@ -209,11 +209,11 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 残り続けた)、直したメタデータとロックが新しい名前に付いてこない(解析した本はすべて登録するので新しいパスに読みだけの行が先にでき、
 「移った先に行がある」で追従をやめた)、コレクションの画面のキャプション・タイトル・並べ替え・検索が古いまま、ブックマーク・レイアウトの編集や
 掃除のウインドウに古い名前で並ぶ、自動で追加するフォルダの走査が毎回その本を足そうとする。いまの経路:
-- コレクションの実在確認(`CollectionStore.scheduleExistenceRefresh`)が記録と別のパスに本を見つけたら、`onBooksFoundAtNewPaths` →
-  `AppStores.relocateBooksMovedOutsideTheApp` → `BookRecordRelocator`。
-- それ以外の本(コレクション機能が OFF ならコレクションの本も)は、起動後に `ExternalMoveSweeper` が各ストアのブックマークを解決して探す
-  (`BookExistenceProbe.locateAtRecordedPath` の `movedTo`。繋がっていないボリュームの本は見ない)。
-- メタデータの編集ウインドウも開いたときに同じことをする(取りこぼしの受け皿)。
+- 2026-12-06(同定の共通化の段 2〜3d)から: 同定の記録の判定(`FileRecordStore`)が、起動・アプリへ切り替えたとき・ボリュームの
+  着脱のたびに**全部の記録**を確かめ(`startAutomaticJudgement`)、使うとき(メタデータの編集・保存データの掃除のウインドウ・書き出しの
+  候補)にもその本を確かめる(`judgeForUse`)。記録と別のパスに見つけたら、アプリの中の移動と同じ知らせ(`FileSystemChangeCenter`)へ
+  流し(`AppStores.reportFoundRelocations`)、`BookRecordRelocator` が付け替える。以前はコレクションの実在確認・起動後の
+  `ExternalMoveSweeper`・メタデータの編集ウインドウが、それぞれ自前で探して付け替えていた。
 - 同じ本はこの起動の間に 1 度だけ試す(移った先に行があって付け替わらないストアがあると、実在確認のたびに繰り返すため)。
 - 見つけた一覧は「記録したパス → 今のパス」を同じ時点で並べた写しなので、**互いにつながない**
   (`FileSystemChange.foundOutsideTheApp` / `relocationsAreSimultaneous`: パスごとにいちばん深く当たる組を 1 つだけ当てる)。

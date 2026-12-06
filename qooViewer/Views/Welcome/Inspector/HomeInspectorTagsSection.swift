@@ -287,7 +287,7 @@ final class HomeInspectorTagsModel: ObservableObject {
     nonisolated private static func withAccess<T>(_ target: HomeInspectorTagTarget, _ body: (URL) throws -> T) rethrows -> T {
         guard let bookmark = target.bookmark,
               let resolved = BookmarkResolution.resolve(bookmark, purpose: .background),
-              !BookLocationResolver.isInTrash(resolved) else {
+              !FileIdentityChecks.isInTrash(resolved) else {
             return try body(target.url)
         }
         let scoped = resolved.startAccessingSecurityScopedResource()

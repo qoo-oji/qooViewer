@@ -124,6 +124,18 @@ final class SecretFolderStore: ObservableObject {
         add(paths: [url.standardizedFileURL.path])
     }
 
+    /// 設定を書く入口の確かめと登録に使う記録の表(AppStores がつなぐ)。
+    weak var fileRecords: FileRecordStore?
+
+    /// 画面の入口(段 5): 確かめて実体のパスで足す。リンク・エイリアス・ゴミ箱の中は足さずに返す(知らせは呼ぶ側 ――
+    /// `CollectionStore.refusedRegistrationMessage`)。
+    @discardableResult
+    func addFolders(_ urls: [URL]) async -> [FileRegistration.Refusal] {
+        let prepared = await FileRecordStore.prepareFolderSettings(urls, registeringIn: fileRecords)
+        add(paths: prepared.accepted.map(\.path))
+        return prepared.refused
+    }
+
     func add(paths: [String]) {
         var updated = folders
         for path in paths.map(MountTable.normalized)
@@ -163,6 +175,11 @@ final class SecretFolderStore: ObservableObject {
             if !folders.contains(where: { Self.comparable($0) == Self.comparable(path) }) { added += 1 }
         }
         if updated != folders { setFolders(updated) }
+        // 取り込んだフォルダも同定の記録に登録する(段 5)。
+        if let fileRecords, added > 0 {
+            let paths = updated
+            Task { @MainActor in await fileRecords.registerFolderSettings(paths) }
+        }
         return added
     }
 

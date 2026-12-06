@@ -241,6 +241,8 @@ enum CollectionBookAdding {
         var skippedSecretCount = 0
         /// フォルダと同期しているコレクションなので足さなかった(BookCollection.isSynced。2026-12-05)。
         var refusedAsSynced = false
+        /// 登録を断った本(リンク・エイリアス・ゴミ箱の中。CollectionStore.inspectForRegistration)。
+        var refusedRegistrations: [FileRegistration.Refusal] = []
     }
 
     /// - Returns: 登録した結果。コレクションが待っている間に消された・入れる本が無ければ nil。
@@ -258,7 +260,8 @@ enum CollectionBookAdding {
         let books = books.filter { !isStackNestReferenceFile($0.lastPathComponent) }
         guard !books.isEmpty else { return nil }
         // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント)。
-        let pending = await CollectionStore.makePendingItems(for: books, decidedNotSecret: decidedNotSecret)
+        let (pending, refused) = await CollectionStore.makePendingItemsReportingRefusals(
+            for: books, decidedNotSecret: decidedNotSecret)
         guard isStillEnabled() else { return nil }
         let skippedSecret = books.filter { !decidedNotSecret.contains($0.path) && SecretFolderStore.isSecretAppWide($0) }.count
         // 待っている間に消されたコレクションには足さない(idで引き直す。WelcomeDropHandling.handle と同じ)。
@@ -268,9 +271,10 @@ enum CollectionBookAdding {
             return Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, refusedAsSynced: true)
         }
         guard !pending.isEmpty else {
-            // 全部シークレットフォルダの本だった(何も足さなかったことを知らせる)。
-            return skippedSecret > 0
-                ? Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, skippedSecretCount: skippedSecret)
+            // 全部シークレットフォルダの本か、登録を断った本だった(何も足さなかったことを知らせる)。
+            return skippedSecret > 0 || !refused.isEmpty
+                ? Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, skippedSecretCount: skippedSecret,
+                         refusedRegistrations: refused)
                 : nil
         }
         // 足してから表紙の抽出を頼む。`coverExtractor?.enqueue(store.add(...))` と 1 行で書くと、抽出役が居ないときに
@@ -278,6 +282,6 @@ enum CollectionBookAdding {
         let added = collectionStore.add(pending, to: collection)
         coverExtractor?.enqueue(added)
         return Result(addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name,
-                      skippedSecretCount: skippedSecret)
+                      skippedSecretCount: skippedSecret, refusedRegistrations: refused)
     }
 }

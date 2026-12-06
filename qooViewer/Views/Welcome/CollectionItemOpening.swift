@@ -18,26 +18,25 @@ import Observation
 /// 歯止めで、過ぎたら鳴らして待つのをやめる(I/O 自体は止まらない。FileIO.withDeadline)。
 nonisolated enum CollectionItemOpenProbe {
     /// 確かめの材料。SwiftData のモデルはアクターを跨げないので、メインにいるうちに値へ写し取る
-    /// (`BookLocationResolver.Probe` と同じ理由)。
+    /// (`FileJudgement.Probe` と同じ理由)。
     struct Material: Sendable {
         let itemID: UUID
         let title: String
         let bookmark: Data
         let recordedPath: String
-        let volumeUUID: String?
 
+        /// - Parameter store: 本へ届くブックマークを同定の記録から読む(`CollectionStore.bookmarkData(for:)`)。
         @MainActor
-        init(_ item: CollectionItem) {
+        init(_ item: CollectionItem, store: CollectionStore?) {
             itemID = item.id
             title = item.title
-            bookmark = item.bookmarkData
+            bookmark = store?.bookmarkData(for: item) ?? item.bookmarkData
             recordedPath = item.bookID
-            volumeUUID = item.volumeUUID
         }
     }
 
     enum Outcome: Sendable {
-        /// 解決でき、実体もある(スコープはもう閉じてある。`CollectionStore.existingURL` と同じ)。
+        /// 解決でき、実体もある(スコープはもう閉じてある。`StoredBookLocator.resolveNow` と同じ)。
         case found(URL)
         /// 見つからなかった。理由は `CollectionStore.location(for:)` と同じ割り出し(裏の解決。繋ぎに行かない)。
         case notFound(BookLocation)
@@ -51,7 +50,10 @@ nonisolated enum CollectionItemOpenProbe {
         do {
             return try await FileIO.withDeadline(limit) {
                 await FileIO.perform { () -> Outcome in
-                    if let url = CollectionStore.existingURL(fromBookmark: material.bookmark, purpose: .userOpen) {
+                    // 場所は保存データから本の場所を割り出す口で(StoredBookLocator。2026-12-06、同定の共通化の段 3e。以前は
+                    // CollectionStore.existingURL)。開く操作なので、未接続のボリュームへは繋ぎに行く。
+                    if let url = StoredBookLocator.resolveNow(
+                        .init(bookID: material.recordedPath, bookmarks: [material.bookmark]), purpose: .userOpen) {
                         return .found(url)
                     }
                     return .notFound(location(of: material))
@@ -62,16 +64,13 @@ nonisolated enum CollectionItemOpenProbe {
         }
     }
 
-    /// 見つからなかった理由の割り出しだけ(「本が見つかりません」の文言を理由ごとに書き分ける)。以前はメインで
-    /// `CollectionStore.location(for:)` を呼んでいた ―― 中身はこれと同じ(裏の解決。繋ぎに行かない)。**ブロッキングする**。
+    /// 見つからなかった理由の割り出しだけ(「本が見つかりません」の文言を理由ごとに書き分ける)。同定の共通の判定(`FileJudgement`。
+    /// 裏の解決 ―― 繋ぎに行かない)を通す(2026-12-06、計画の段 2。以前は `BookLocationResolver`)。**ブロッキングする**。
     static func location(of material: Material) -> BookLocation {
-        BookLocationResolver.resolve(
-            BookLocationResolver.Probe(
-                itemID: material.itemID, bookmark: material.bookmark,
-                recordedPath: material.recordedPath, volumeUUID: material.volumeUUID
-            ),
-            mountedVolumeUUIDs: BookLocationResolver.mountedVolumeUUIDs()
-        )
+        let isDirectory = BookFileName.bookExtension(forBookID: material.recordedPath).isEmpty
+        let status = FileJudgement.judge(
+            .init(path: material.recordedPath, isDirectory: isDirectory, bookmark: material.bookmark), context: .current())
+        return BookLocation(status, recordedPath: material.recordedPath, isDirectory: isDirectory)
     }
 }
 

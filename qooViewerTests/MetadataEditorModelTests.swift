@@ -14,16 +14,12 @@ struct MetadataEditorModelTests {
                            access: FolderAccessStore) -> MetadataEditorModel {
         let generator = library.makeMetadataGenerator(books: books)
         generator.start()
-        let relocator = BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context
-        )
         return MetadataEditorModel(
             metadataStore: library.metadata, rulesStore: library.metadataRules,
             stores: .init(collectionStore: library.collections, bookmarkStore: library.bookmarks,
                           layoutStore: library.layouts, metadataStore: library.metadata, folderAccess: access,
                           generator: generator, modelContext: library.context),
-            preferences: library.preferences, relocator: relocator, fileSystemChanges: center,
+            preferences: library.preferences, fileSystemChanges: center,
             rulesPicked: MetadataRulesPicked())
     }
 
@@ -32,7 +28,7 @@ struct MetadataEditorModelTests {
         try Data("a".utf8).write(to: url)
         library.metadata.upsertAll([BookMetadataStore.BatchEntry(
             bookID: url.path, values: BookMetadataValues(title: "架空の題"), anchors: .probe(url), state: .locked)])
-        #expect(library.metadata.metadata(forBookID: url.path)?.bookmarkData != nil)
+        #expect(library.fileRecords.probe(forPath: url.path)?.bookmark != nil)
     }
 
     @Test("アプリの中の変更が契機の確かめは、保存データを付け替えず、その変更で移った本を灰色にしない。消えた本は灰色にする(R4-3)")
@@ -45,7 +41,7 @@ struct MetadataEditorModelTests {
         let other = temporary.file("[架空工房] 月の庭 2.zip")
         try registerBook(book, in: library)
         try registerBook(other, in: library)
-        // 消えた本を「無い」と言い切れるのは、許可したフォルダの中だけ(BookExistenceProbe)。
+        // 許可したフォルダ(以前の判定は許可の中でしか「無い」と言えなかった。2026-12-06 からの同定の記録の判定は許可を要らない)。
         let access = FolderAccessStore(defaults: suite.defaults)
         #expect(access.add(url: temporary.url))
         let center = FileSystemChangeCenter()

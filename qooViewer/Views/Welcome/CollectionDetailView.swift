@@ -136,6 +136,16 @@ struct CollectionDetailView: View {
         alert.alertStyle = .warning
         alert.messageText = missingBookTitle
         alert.addButton(withTitle: String(localized: "OK", language: locale))
+        // 「場所を指定…」(2026-12-06、計画の段 4。仕様 §4)。並びは Finder のエイリアスの元が見つからないダイアログ(右から「OK」
+        // 「エイリアスを修正…」「エイリアスを削除」)に合わせる。理由が「見つからない」のときだけ(未接続・読めないときは、繋げば・許可すれば
+        // 戻る。ゴミ箱の中も、戻せば付いていく)。付け替えは保存データへの書き込みなので、シークレットウインドウでは出さない(削除と同じ)。同期しているコレクションでも出す
+        // (付け替えは手での追加・削除ではない)。
+        // ゴミ箱の中の本には出さない(戻せば付いていく ―― FileJudgement.Status.offersLocating)。
+        let canLocate = allowsEditing && missing.reason == .missing
+            && collectionStore.item(withID: missing.id).map { collectionStore.fileRecords.offersLocating(forMissingPath: $0.bookID) } == true
+        if canLocate {
+            alert.addButton(withTitle: String(localized: "Locate…", language: locale))
+        }
         // 削除はDBへの書き込みなので、シークレットウインドウでは出さない
         // (当時のお気に入りが見つからないときのアラートと同じ判断)。
         // フォルダと同期しているコレクションでも出さない(手では外せない。見つからない本は同期の確認の一覧で尋ねる)。
@@ -145,7 +155,18 @@ struct CollectionDetailView: View {
             remove.hasDestructiveAction = true
         }
         let response = WindowSheet.runAsFinderDialog(alert)
-        if response == .alertSecondButtonReturn, canRemove,
+        let locateResponse: NSApplication.ModalResponse? = canLocate ? .alertSecondButtonReturn : nil
+        let removeResponse: NSApplication.ModalResponse? = canRemove
+            ? (canLocate ? .alertThirdButtonReturn : .alertSecondButtonReturn) : nil
+        if response == locateResponse, let item = collectionStore.item(withID: missing.id) {
+            let locating = FileLocating(
+                fileRecords: collectionStore.fileRecords, collectionStore: collectionStore, undo: dataUndo, locale: locale)
+            let bookID = item.bookID, name = item.title
+            missingBook = nil
+            Task { @MainActor in _ = await locating.locate(bookID: bookID, name: name) }
+            return
+        }
+        if response == removeResponse,
            let item = collectionStore.item(withID: missing.id) {
             // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。その間に同期を始めたコレクションからは
             // 外さない(手では外せない ―― 理由を知らせる)。
@@ -276,7 +297,7 @@ struct CollectionDetailView: View {
         of item: CollectionItem, stillWanted: (@MainActor () -> Bool)? = nil,
         perform: @escaping @MainActor (URL) -> Void
     ) {
-        let material = CollectionItemOpenProbe.Material(item)
+        let material = CollectionItemOpenProbe.Material(item, store: collectionStore)
         let preferences = preferences
         let appState = appState
         openTracker.resolve(material, stillWanted: {
@@ -571,7 +592,12 @@ struct CollectionDetailView: View {
                                 sweep, books: books, collections: collections,
                                 in: collectionStore, recordingOn: undo)
                         },
-                        onCancel: {}
+                        onCancel: {},
+                        onLocate: { [collectionStore, weak undo = dataUndo, locale] book in
+                            await FileLocating(
+                                fileRecords: collectionStore.fileRecords, collectionStore: collectionStore, undo: undo, locale: locale
+                            ).locate(bookID: book.path, name: book.title).isRelocated
+                        }
                     )
                 }
         }
@@ -808,19 +834,24 @@ struct CollectionDetailView: View {
     }
 
     /// 本の実体をペーストボードへ(HomeBookPasteboard)。ブックマークの解決と在るかの確かめは FileIO の上で(何冊もあり、
-    /// ボリュームへの問い合わせになる。CollectionStore.existingURL のコメント)。見つかった本だけを載せ、1冊も無ければ
+    /// ボリュームへの問い合わせになる。StoredBookLocator)。見つかった本だけを載せ、1冊も無ければ
     /// 「本が見つかりません」。
     private func copy(_ targets: [CollectionItem]) {
-        let requests = targets.map { (id: $0.id, bookmark: $0.bookmarkData) }
+        let requests = targets.map {
+            (id: $0.id, material: StoredBookLocator.Material(bookID: $0.bookID, bookmarks: [collectionStore.bookmarkData(for: $0)]))
+        }
         Task { @MainActor in
             let resolved = await FileIO.perform {
-                requests.map { (id: $0.id, url: CollectionStore.existingURL(fromBookmark: $0.bookmark, purpose: .userOpen)) }
+                let context = FileJudgement.Context.current()
+                return requests.map {
+                    (id: $0.id, url: StoredBookLocator.resolveNow($0.material, purpose: .userOpen, context: context))
+                }
             }
             let urls = resolved.compactMap(\.url)
             guard !urls.isEmpty else {
                 // 理由の割り出しもメインの外で(withExistingURL(of:) と同じ。2026-09-27、表示の切り替えの監査の 11)。
                 if let item = requests.first.flatMap({ collectionStore.item(withID: $0.id) }) {
-                    let material = CollectionItemOpenProbe.Material(item)
+                    let material = CollectionItemOpenProbe.Material(item, store: collectionStore)
                     let location = await FileIO.perform { CollectionItemOpenProbe.location(of: material) }
                     missingBook = MissingBook(id: material.itemID, title: material.title, reason: location)
                 }

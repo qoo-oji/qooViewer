@@ -2264,15 +2264,15 @@ private struct BookmarkDetailPane: View {
         // 解決はメインアクターの外で行う。セキュリティスコープ付きブックマークの解決と存在確認は、
         // 対象が未接続の外付け/ネットワークボリュームを指していると秒単位ブロックしうるため、
         // メインスレッドで行うとブックマークを1つ付けるだけで画面が固まる
-        // (LayoutStore.resolvedURL(bookmarkData:bookID:)のコメント参照)。DBを読む部分だけを
-        // ここで済ませ、Sendableな値だけを渡す。
-        let bookmarkData = layoutStore.bookLayoutSettings(forBookID: bookID)?.bookmarkData
+        // DBを読む部分だけをここで済ませ、Sendableな値だけを渡す。場所は保存データから本の場所を割り出す 1 つの口で
+        // (StoredBookLocator。2026-12-06、同定の共通化の段 3e。以前はレイアウトの行のブックマークだけを LayoutStore.resolvedURL で解いていた)。
+        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
         let targetBookID = bookID
         Task {
             // FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
             let fileNodeIdentifier = await FileIO.perform {
                 () -> FileNodeIdentifier? in
-                guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: targetBookID) else {
+                guard let url = StoredBookLocator.resolveNow(material, purpose: .background) else {
                     return nil
                 }
                 let didAccess = url.startAccessingSecurityScopedResource()

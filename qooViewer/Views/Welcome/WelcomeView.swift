@@ -135,6 +135,10 @@ struct WelcomeView: View {
         .background {
             CollectionGroupDialogs(state: state, allowsEditing: allowsEditing)
         }
+        // 「ホーム」▸「見つからない項目…」(同じビューに .sheet を 2 つ付けないため、別の背景)。
+        .background {
+            MissingItemsDialog(state: state, allowsEditing: allowsEditing)
+        }
         // 名前を訊くシート。棚をまとめてドロップすると複数たまるので、1枚を開いたまま中身だけ
         // 差し替えて順に処理し、行列が空になった時点で閉じる(CollectionNameSheet.
         // dismissesOnFinishのコメント参照)。
@@ -268,7 +272,9 @@ struct WelcomeView: View {
                 }
             }
             // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
-            var pending = await CollectionStore.makePendingItems(for: books)
+            let registration = await CollectionStore.makePendingItemsReportingRefusals(for: books)
+            var pending = registration.items
+            let refused = registration.refused
             // ブックマークを作れなかった本のうち、ほかのコレクションに登録済みのものは、その登録のブックマークを引き継ぐ
             // (中央から運んできた本を一覧の余白へ落として新しいコレクションを作るとき。運び出しの間だけ開けていた許可は
             // 落とし終えた時点で閉じるので、フォルダの許可が無い場所の本はここで作り直せない ―― 9 回目のコードレビュー:
@@ -283,10 +289,13 @@ struct WelcomeView: View {
             pending.append(contentsOf: collectionStore.pendingItems(reusing: missed))
             // シークレットフォルダの本は入れない(makePendingItems が外す)。入れなかったことを知らせる。
             let skippedSecret = books.filter(SecretFolderStore.isSecretAppWide).count
-            if skippedSecret > 0 {
-                appState?.postViewerNotice(CollectionStore.secretBooksNotAddedMessage(
-                    count: skippedSecret, locale: preferences.effectiveLocale))
-            }
+            // 登録を断った本(リンク・エイリアス・ゴミ箱の中。仕様 docs/plans/file-identity-spec-2026-12-06.md §2)も知らせる。
+            let notices = [
+                skippedSecret > 0
+                    ? CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: preferences.effectiveLocale) : nil,
+                CollectionStore.refusedRegistrationMessage(refused, locale: preferences.effectiveLocale),
+            ].compactMap { $0 }
+            if !notices.isEmpty { appState?.postViewerNotice(notices.joined(separator: " ")) }
             // 札の「中止」で打ち切ったら作らない。
             guard appState?.isOpenWaitCancelled(wait) == false else { return }
             // 本の入っていない作成(「＋」から)は、行を作らずに「本を追加」パネルへ進む。
@@ -527,7 +536,7 @@ enum WelcomeDropHandling {
         // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsの
         // コメント参照)。待っている間に消されたコレクションには足さないよう、戻ってから
         // idで引き直す。
-        let pending = await CollectionStore.makePendingItems(for: books)
+        let (pending, refused) = await CollectionStore.makePendingItemsReportingRefusals(for: books)
         guard !isCancelled() else { return }
         // シークレットフォルダの本は入れない(makePendingItems が外す)。
         let skippedSecret = books.filter(SecretFolderStore.isSecretAppWide).count
@@ -542,14 +551,19 @@ enum WelcomeDropHandling {
             return
         }
         guard !pending.isEmpty else {
-            if skippedSecret > 0 { notify(CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale)) }
+            // 登録を断った本(リンク・エイリアス・ゴミ箱の中。仕様 §2)も知らせる。
+            let notices = [
+                skippedSecret > 0 ? CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale) : nil,
+                CollectionStore.refusedRegistrationMessage(refused, locale: locale),
+            ].compactMap { $0 }
+            if !notices.isEmpty { notify(notices.joined(separator: " ")) }
             return
         }
         let added = collectionStore.add(pending, to: collection)
         coverExtractor.enqueue(added)
         var message = FileBrowserActions.addedToCollectionMessage(
             addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name, locale: locale,
-            skippedSecretCount: skippedSecret
+            skippedSecretCount: skippedSecret, refusedRegistrations: refused
         )
         if skipped > 0 { message += " " + skippedMessage(skipped, locale: locale) }
         notify(message)

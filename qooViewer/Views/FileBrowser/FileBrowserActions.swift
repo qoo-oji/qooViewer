@@ -521,7 +521,16 @@ final class FileBrowserActions {
             guard let granted = urls?.first,
                   preferences?.fileBrowserFeatureEnabled ?? true else { return }
             folderAccess?.add(url: granted)
-            favoriteLocations?.add(granted)
+            // 登録の確かめを通して実体のパスで足す(段 5)。リンク・ゴミ箱の中は足さずに知らせる。
+            if let favoriteLocations {
+                let locale = locale
+                Task { @MainActor [weak self] in
+                    let result = await favoriteLocations.addFolders([granted])
+                    if let notice = CollectionStore.refusedRegistrationMessage(result.refused, locale: locale) {
+                        self?.state?.showToast(notice)
+                    }
+                }
+            }
             state?.navigate(to: granted)
             // 次の「＋」は**パネルを閉じた時点で見ていた場所**から始める(2026-09-15、ユーザー判断)。FolderB の中まで入って
             // 何も選ばずに「追加」したなら FolderB の中から。
@@ -555,8 +564,13 @@ final class FileBrowserActions {
     /// 登録するのはパスだけ。**ここではアクセス権を足さない**: 一覧に見えている時点で読めているフォルダで、読めなくなれば
     /// 行は残って「アクセスを許可…」の案内に落ちる(FavoriteLocationStore の型コメント。「＋」とはここが違う)。
     func addToFavoriteLocations(_ entries: [FileBrowserEntry]) {
-        guard canAddToFavoriteLocations(entries) else { return }
-        for entry in entries { favoriteLocations?.add(entry.url) }
+        guard canAddToFavoriteLocations(entries), let favoriteLocations else { return }
+        // 登録の確かめを通して実体のパスで足す(段 5)。リンク・ゴミ箱の中は足さずに知らせる。
+        let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
+        Task { @MainActor [weak self] in
+            let result = await favoriteLocations.addFolders(entries.map(\.url))
+            if let notice = CollectionStore.refusedRegistrationMessage(result.refused, locale: locale) { self?.state?.showToast(notice) }
+        }
     }
 
     func removeFavoriteLocation(id: UUID) {

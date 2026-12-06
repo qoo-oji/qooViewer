@@ -55,6 +55,8 @@ final class InMemoryLibrary {
     let bookTitles: BookTitleResolver
     /// シークレットフォルダ(メモリの上だけ。アプリの一覧の写し `SecretFolderStore.appWideMatcher` には触らない)。
     let secretFolders = SecretFolderStore(defaults: nil)
+    /// ファイル・フォルダの同定の記録(2026-12-06。ほかのストアと同じコンテナ)。
+    let fileRecords: FileRecordStore
 
     // MARK: - 本ごとのデータ以外(2026-09-23 に保存データへ足したカテゴリ)
     //
@@ -76,6 +78,7 @@ final class InMemoryLibrary {
         )
         container = try ModelContainer(for: QooViewerApp.modelSchema, configurations: [configuration])
         context = container.mainContext
+        fileRecords = FileRecordStore(modelContext: context)
         bookmarks = BookmarkStore(modelContext: context)
         // コレクション表紙の元画像も SwiftData の外(ディスク上の JPEG)なので、
         // **このライブラリ専用の一時フォルダ**を渡す ―― 既定のままだと利用者の
@@ -87,6 +90,9 @@ final class InMemoryLibrary {
             coverSourceStore: CollectionCoverSourceStore(directory: coverSourcesDirectory)
         )
         metadata = BookMetadataStore(modelContext: context)
+        bookmarks.fileRecords = fileRecords
+        layouts.fileRecords = fileRecords
+        metadata.fileRecords = fileRecords
         collectionCoversDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).\(UUID().uuidString)", isDirectory: true)
         collectionCovers = CollectionCoverStore(directory: collectionCoversDirectory)
@@ -107,7 +113,7 @@ final class InMemoryLibrary {
         )
         bookTitles = BookTitleResolver(metadataStore: metadata, rulesStore: metadataRules)
         collections = CollectionStore(
-            modelContext: context, coverStore: collectionCovers, tileStore: collectionTileImages,
+            modelContext: context, fileRecords: fileRecords, coverStore: collectionCovers, tileStore: collectionTileImages,
             titleResolver: bookTitles
         )
         let backup = TestDefaultsPool.checkout()
@@ -139,6 +145,7 @@ final class InMemoryLibrary {
     func close() {
         bookmarks.releaseResources()
         collections.releaseResources()
+        fileRecords.releaseResources()
         metadataRulesSuite.release()
         backupSuite.release()
         try? FileManager.default.removeItem(at: metadataRulesDirectory)

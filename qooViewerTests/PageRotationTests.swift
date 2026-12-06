@@ -51,7 +51,7 @@ struct PageRotationTests {
         let old = "/books/old", new = "/books/new"
         let book = MangaBook(id: old, title: "old", sourceURL: URL(filePath: old, directoryHint: .isDirectory), pages: [])
         library.layouts.setPageRotation(for: book, pageKey: old + "/001.jpg", rotation: 90)
-        library.layouts.applyBookRelocation(BookRelocationPlan(bookIDs: [old: new], locators: [:], directoryBookIDs: []))
+        library.layouts.applyBookRelocation(BookRelocationPlan(bookIDs: [old: new], directoryBookIDs: []))
         #expect(library.layouts.pageRotations(forBookID: old).isEmpty)
         #expect(library.layouts.pageRotations(forBookID: new) == [new + "/001.jpg": 90])
     }

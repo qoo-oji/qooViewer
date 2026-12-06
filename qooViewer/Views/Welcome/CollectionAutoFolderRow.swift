@@ -31,19 +31,25 @@ import SwiftUI
 /// (CLAUDE.md)。
 struct CollectionAutoFolderRow: View {
     @Binding var folder: URL?
+    /// 見つからないフォルダに「場所を指定…」を出すか(設定済みのフォルダを直す所 ―― コレクションの設定。作るときの名前のシートでは
+    /// 出さない: まだ設定ではなく、選び直せばよい)。段 5。
+    var offersLocating = false
 
     @EnvironmentObject private var folderAccess: FolderAccessStore
+    /// 在るかの判定は同定の共通の判定(`FileRecordStore.judgeForUse`。段 5 ―― 以前は自前の `FolderExistenceProbe`)。
+    @EnvironmentObject private var collectionStore: CollectionStore
+    @Environment(\.dataUndoStack) private var dataUndo
     @Environment(\.locale) private var locale
     @State private var isDropTargeted = false
     /// 欄に見えている文字列。**打っている途中の状態を持つのはこちら**で、`folder`へは
     /// 前後の空白を除いたものを書き戻す(空なら自動登録なし = nil)。
     @State private var pathText = ""
-    /// `folder`の場所に実際にフォルダがあるか。nil = まだ確かめていない。
+    /// `folder`の場所の判定(共通の判定の答え)。nil = まだ確かめていない。
     ///
     /// 描画のたびに`fileExists`を呼んでいたのをやめた(監査で指摘 2026-09-09)。この欄は
     /// 1文字ごとに描き直されるので、落ちたネットワーク共有のパスを打つと1文字ごとに
     /// メインが止まる。確認はメインアクターの外で行い、結果だけをここへ写す。
-    @State private var folderExists: Bool?
+    @State private var folderStatus: FileJudgement.Status?
     /// 「選択…」で最後に選んだフォルダと、パネルを閉じた時点で見ていた場所(`panelStartDirectory`)。
     @State private var lastChoice: (chosen: URL, panelDirectory: URL)?
 
@@ -56,10 +62,15 @@ struct CollectionAutoFolderRow: View {
     }
 
     private var advice: Advice? {
-        // 確かめ終わるまでは何も言わない(存在しない前提で「見つかりません」を出さない)。
-        guard let folder, let folderExists else { return nil }
-        guard folderExists else { return .notFound }
-        return folderAccess.isPathCovered(folder) ? nil : .needsAccess
+        // 確かめ終わるまでは何も言わない(存在しない前提で「見つかりません」を出さない)。未接続・確かめられない・ゴミ箱の中も言わない
+        // (共通化に伴う新しい扱いの標準: 「見つかりません」は判定が「見つからない」の物だけ ―― 以前はボリュームを外しているだけでも
+        // 「見つかりません」と出した)。
+        guard let folder, let folderStatus else { return nil }
+        switch folderStatus {
+        case .missing: return .notFound
+        case .present, .respelled, .moved: return folderAccess.isPathCovered(folder) ? nil : .needsAccess
+        case .inTrash, .offline, .unverifiable: return nil
+        }
     }
 
     /// 注意書きの文言。**`advice`がnilのときも出す**(見えないだけ。高さを予約するため)。
@@ -93,11 +104,19 @@ struct CollectionAutoFolderRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 // 「アクセスを許可」は**フォルダが実在するときだけ**押せる。無い場所への
                 // 許可を求めるパネルは開いても意味が無い。場所は空けたまま隠す(上と同じ理由)。
-                Button("Grant Access") { if let folder { grantAccess(to: folder) } }
-                    .font(.caption)
-                    .fixedSize()
-                    .disabled(advice != .needsAccess)
-                    .opacity(advice == .needsAccess ? 1 : 0)
+                // 見つからないときは同じ場所に「場所を指定…」(段 5。設定済みのフォルダだけ ―― offersLocating)。
+                ZStack {
+                    Button("Grant Access") { if let folder { grantAccess(to: folder) } }
+                        .disabled(advice != .needsAccess)
+                        .opacity(advice == .needsAccess ? 1 : 0)
+                    if offersLocating {
+                        Button("Locate…") { if let folder { locate(folder) } }
+                            .disabled(advice != .notFound)
+                            .opacity(advice == .notFound ? 1 : 0)
+                    }
+                }
+                .font(.caption)
+                .fixedSize()
                 Spacer(minLength: 0)
             }
             .opacity(advice == nil ? 0 : 1)
@@ -113,15 +132,18 @@ struct CollectionAutoFolderRow: View {
         // 1本ずつタイムアウトまで塞がれていた。そのスレッドは数に限りがあり(コア数程度)、
         // 十数文字でページの復号・実体確認・表紙の抽出までまとめて止まる。いまは入力が止まって
         // から確かめ、確かめる本体はスレッドプールの外の直列キューで1本ずつ走らせる
-        // (FolderExistenceProbe。期限を過ぎたら「分からない」= nil のまま)。
+        // (2026-12-06 からは共通の判定 FileRecordStore.judgeForUse。期限を過ぎたら「確かめられない」)。
         .task(id: folder?.path ?? "") {
-            folderExists = nil
+            folderStatus = nil
             guard let path = folder?.path else { return }
+            // 待ち: 打っている間は確かめない(入力が止まってから)。
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            let exists = await FolderExistenceProbe.isDirectory(atPath: path)
+            // 共通の判定(段 5)。応答しない共有の上は判定の期限で「確かめられない」になる(何も言わない)。
+            let normalized = MountTable.normalized(path)
+            let status = await collectionStore.fileRecords.judgeForUse(paths: [normalized])[normalized]
             guard !Task.isCancelled else { return }
-            folderExists = exists
+            folderStatus = status
         }
         // 外(パネル・ドロップ・別のウインドウ)から変わったときに欄を追従させる。
         //
@@ -233,6 +255,19 @@ struct CollectionAutoFolderRow: View {
 
     /// 権限の付いていないフォルダ(落とされたファイルの親など)への許可を求める。
     /// AppState.ensureAccess(toFolder:message:)と同じ形・同じ保存先。
+    /// 「場所を指定…」(段 4 の `FileLocating`。フォルダの設定も同じ 1 つの操作)。付け替えはアプリの中の移動と同じ知らせで届き、設定・
+    /// その中の本の保存データが付いていく。欄の下書きも新しい場所へ(下書きのまま閉じても、前の場所へ書き戻さない)。
+    private func locate(_ folder: URL) {
+        let locating = FileLocating(fileRecords: collectionStore.fileRecords, collectionStore: collectionStore,
+                                    undo: dataUndo, locale: locale)
+        Task { @MainActor in
+            let outcome = await locating.locate(bookID: folder.path, name: folder.lastPathComponent)
+            if case .relocated(_, let destination) = outcome {
+                self.folder = URL(filePath: destination, directoryHint: .isDirectory)
+            }
+        }
+    }
+
     private func grantAccess(to folder: URL) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -247,34 +282,6 @@ struct CollectionAutoFolderRow: View {
         WindowSheet.beginChoosing(panel) { urls in
             guard let granted = urls?.first else { return }
             folderAccess.add(url: granted)
-        }
-    }
-}
-
-/// フォルダの有無を、**Swift Concurrencyのスレッドプールの外で1本ずつ**確かめる
-/// (CollectionAutoFolderRowの`.task`のコメント参照)。
-///
-/// 到達できないネットワーク上のパスでは`fileExists`がタイムアウトまで返ってこない(hard マウントの NFS では返らない)。直列の
-/// DispatchQueue に載せておけば、塞がるのはこのキューの 1 本だけ(打ち直すたびにスレッドが増えない)。待っている側は
-/// continuation で待つのでスレッドを握らない。
-///
-/// **待つのは `limit` まで**(2026-10-25 のハング・クラッシュの監査 A7-3)。以前は期限が無く、1 度キューが止まると、後のすべての
-/// 確かめ(どのコレクションの自動登録フォルダでも)が答えを待ち続けた。期限を過ぎたら nil(分からない)を返す ―― キューの
-/// 後ろに並んだ確かめも、止まっている間は期限で nil になる。
-nonisolated enum FolderExistenceProbe {
-    private static let queue = DispatchQueue(label: "jp.qooViewer.folderExistenceProbe", qos: .userInitiated)
-    static let limit: Duration = .seconds(10)
-
-    /// - Returns: フォルダがあるか。期限までに答えが返らなければ nil。
-    static func isDirectory(atPath path: String) async -> Bool? {
-        try? await FileIO.withDeadline(limit) {
-            await withCheckedContinuation { continuation in
-                queue.async {
-                    var isDirectory: ObjCBool = false
-                    let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-                    continuation.resume(returning: exists && isDirectory.boolValue)
-                }
-            }
         }
     }
 }

@@ -17,6 +17,25 @@ final class BookRecordRelocator {
     private let modelContext: ModelContext
     private var tail: Task<Void, Never>?
 
+    /// ビューアで開いている本(とその中・その上のフォルダ)に当たる付け替えを外す(2026-09-22 の監査)。アプリの外で見つけた移動
+    /// (同定の記録の判定・フォルダの設定の追従・メタデータの編集ウインドウ)を流す前に通す。
+    ///
+    /// ビューアは「開いている間は `bookID` が変わらない」前提で、レイアウト・ブックマークを `bookID` で読み直し・書き込む。
+    /// アプリの中の操作は開いている本を動かすこと自体を断る(`FileBrowserOperations.refusesBecauseOpenInViewer`)が、アプリの外での
+    /// 移動は止められないので、付け替えのほうを見送る。開いたまま付け替えると、読んでいる途中でレイアウトとブックマークが外れ、
+    /// その後の書き込みが古いパスに行を作って保存データが 2 か所に割れた。見送った本は、閉じた後の判定・次に開いたときの追従で
+    /// 付け替わる。(起動時の見回り ExternalMoveSweeper から移した。2026-12-06、段 3d)
+    nonisolated static func excludingOpenBooks(
+        _ relocations: [FileSystemChange.Relocation], openBookIDs: Set<String>
+    ) -> [FileSystemChange.Relocation] {
+        guard !openBookIDs.isEmpty else { return relocations }
+        // パスを揃えるだけ(メインから呼ばれる。`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する ―― 2026-10-11 の規約監査)。
+        let openPaths = openBookIDs.map { URL(filePath: $0).path }
+        return relocations.filter { relocation in
+            FileBrowserOperations.openBookConflict(among: [relocation.from, relocation.to], openBookPaths: openPaths) == nil
+        }
+    }
+
     init(
         bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
         metadataStore: BookMetadataStore?, collectionStore: CollectionStore?, modelContext: ModelContext,
@@ -43,7 +62,7 @@ final class BookRecordRelocator {
             // そのパスで古い本の読書位置・ブックマーク・メタデータを引き継ぎ、移してきた本の保存データは「移った先に行がある」で
             // 付け替わらず実在しないパスに取り残された。
             // - 置き換えられた本が**ゴミ箱へ行った**なら、保存データもゴミ箱の中のパスへ付け替える(2026-09-23 の 3 回目の監査の中 1)。
-            //   ゴミ箱の中の本は「無い」扱い(BookLocationResolver.isInTrash)だが消えてはいないので、⌘Z で項目を戻せば
+            //   ゴミ箱の中の本は「無い」扱い(FileIdentityChecks.isInTrash)だが消えてはいないので、⌘Z で項目を戻せば
             //   `returnedFromTrash` で保存データも戻る。以前はここで一式(コレクションの所属・ブックマーク・ロック)を消していて、
             //   フォルダを置き換えると配下の全冊のデータが戻らなかった。
             // - ゴミ箱へ行かなかった(ゴミ箱の無い場所ですぐに消した・隠し項目として残した)ものだけ、ここで消す。
@@ -142,7 +161,7 @@ final class BookRecordRelocator {
         guard !bookIDs.isEmpty else { return }
         let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
         // 実際に動かす組は、付け替えの後の姿で決める(BookRelocationPlan.moves。連なる改名・入れ替えで取り残さない)。
-        let moves = BookRelocationPlan(bookIDs: bookIDs, locators: [:], directoryBookIDs: [])
+        let moves = BookRelocationPlan(bookIDs: bookIDs, directoryBookIDs: [])
             .moves(present: Set(states.map(\.bookID)))
         var changed = false
         for state in states {

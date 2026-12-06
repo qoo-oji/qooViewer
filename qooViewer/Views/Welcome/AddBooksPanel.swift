@@ -259,10 +259,15 @@ struct AddBooksPanel: View {
             return into
         }
         // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
-        let pending = await CollectionStore.makePendingItems(for: books)
-        // シークレットフォルダの本は入れない(makePendingItems が外す)。入れなかったことを知らせる。
+        let (pending, refused) = await CollectionStore.makePendingItemsReportingRefusals(for: books)
+        // シークレットフォルダの本は入れない(makePendingItems が外す)。入れなかったことを知らせる。登録を断った本(リンク・
+        // エイリアス・ゴミ箱の中。仕様 docs/plans/file-identity-spec-2026-12-06.md §2)も。
         let skippedSecret = books.filter(SecretFolderStore.isSecretAppWide).count
-        if skippedSecret > 0 { notice = CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale) }
+        let notices = [
+            skippedSecret > 0 ? CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale) : nil,
+            CollectionStore.refusedRegistrationMessage(refused, locale: locale),
+        ].compactMap { $0 }
+        if !notices.isEmpty { notice = notices.joined(separator: " ") }
         guard !pending.isEmpty else { return into }
 
         // 待つ間にこのパネル(同じ対象)が別の回でコレクションを作っていれば、それへ入れる。

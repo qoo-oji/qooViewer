@@ -52,8 +52,8 @@ struct RecentFilesAndAccessTests {
         #expect(store.entries.contains { $0.path.hasSuffix("book01.cbz") } == false)
     }
 
-    @Test("記録は新旧2つの形式へ書く(古いバージョンへ戻しても履歴が消えないように)")
-    func recordingWritesBothStorageFormats() async throws {
+    @Test("記録はパスと種類だけ。旧形式(ブックマークの配列)は書かない(段 7)")
+    func recordingWritesPathsOnly() async throws {
         let suite = PreferencesSuite(label: "recent")
         let temporary = try TemporaryDirectory("recent")
         let store = RecentFilesStore(defaults: suite.defaults)
@@ -62,8 +62,38 @@ struct RecentFilesAndAccessTests {
 
         await store.recordInBackground(url: url).value
 
-        #expect(suite.storedDomain["recentBookEntries"] != nil)
-        #expect((suite.storedDomain["recentBookBookmarks"] as? [Data])?.count == 1)
+        let data = try #require(suite.storedDomain["recentBookEntries"] as? Data)
+        let json = try #require(String(data: data, encoding: .utf8))
+        #expect(json.contains("\"path\""))
+        #expect(!json.contains("bookmark"))
+        #expect(suite.storedDomain["recentBookBookmarks"] == nil)
+    }
+
+    @Test("以前の版の行のブックマークは、起動時に同定の記録へ写して行と旧形式から消す(段 7)")
+    func legacyBookmarksMoveIntoTheIdentityRecords() async throws {
+        let suite = PreferencesSuite(label: "recent-legacy")
+        let temporary = try TemporaryDirectory("recent-legacy")
+        let library = try InMemoryLibrary(label: "recent-legacy")
+        defer { library.close() }
+        let book = temporary.file("book.cbz")
+        try Data().write(to: book)
+        let bookmark = try book.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        struct Stored: Codable { let bookmark: Data; let path: String; let isDirectory: Bool }
+        suite.defaults.set(try JSONEncoder().encode([Stored(bookmark: bookmark, path: book.path, isDirectory: false)]),
+                           forKey: "recentBookEntries")
+        suite.defaults.set([bookmark], forKey: "recentBookBookmarks")
+        let store = RecentFilesStore(defaults: suite.defaults)
+        store.attach(fileRecords: library.fileRecords)
+        #expect(store.rowsForSeeding.first?.bookmark == bookmark, "写し取りに渡す行はブックマークを添える")
+
+        store.adoptLegacyBookmarks()
+
+        #expect(library.fileRecords.probe(forPath: book.path)?.bookmark == bookmark)
+        #expect(store.entries.map(\.path) == [book.path])
+        #expect(store.rowsForSeeding.first?.bookmark == nil)
+        #expect(suite.storedDomain["recentBookBookmarks"] == nil)
+        let json = try #require((suite.storedDomain["recentBookEntries"] as? Data).flatMap { String(data: $0, encoding: .utf8) })
+        #expect(!json.contains("bookmark"))
     }
 
     @Test("一覧が空でも、保存済みの履歴は「すべて削除」で消える")
@@ -82,29 +112,61 @@ struct RecentFilesAndAccessTests {
         #expect(suite.storedDomain["recentBookEntries"] == nil)
     }
 
-    @Test("繋がっていないボリュームの本は、確かめ直しで消さない(消えたファイルは消す。2026-09-22 の監査)")
-    func revalidationKeepsBooksOnUnmountedVolumes() async throws {
-        let suite = PreferencesSuite(label: "recent-unmounted")
-        let temporary = try TemporaryDirectory("recent-unmounted")
-        let gone = temporary.file("gone.cbz")
-        try Data().write(to: gone)
-        let bookmark = try gone.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-        try FileManager.default.removeItem(at: gone)
-        let offline = "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz"
-        struct Stored: Codable { let bookmark: Data; let path: String; let isDirectory: Bool }
-        let stored = [Stored(bookmark: Data([0x01]), path: offline, isDirectory: false),
-                      Stored(bookmark: bookmark, path: gone.path, isDirectory: false)]
-        suite.defaults.set(try JSONEncoder().encode(stored), forKey: "recentBookEntries")
+    @Test("判定の答えで行を落とす: 見つからない・ゴミ箱の中は落とし、未接続・確かめられない・記録の無い行は残す(段 7)")
+    func theSharedJudgementPrunesRows() async throws {
+        let suite = PreferencesSuite(label: "recent-judgement")
+        let temporary = try TemporaryDirectory("recent-judgement")
+        let library = try InMemoryLibrary(label: "recent-judgement")
+        defer { library.close() }
+        let records = library.fileRecords
+        let names = ["present", "gone", "trashed", "offline", "unverifiable", "unrecorded"]
+        var paths: [String: String] = [:]
+        for name in names {
+            let url = temporary.file(name + ".cbz")
+            try Data().write(to: url)
+            paths[name] = url.path
+        }
+        let statuses: [String: FileJudgement.Status] = [
+            paths["present"]!: .present, paths["gone"]!: .missing, paths["trashed"]!: .inTrash,
+            paths["offline"]!: .offline, paths["unverifiable"]!: .unverifiable,
+        ]
+        records.judgeProbe = { probe, _ in statuses[probe.path] ?? .present }
+        for name in names where name != "unrecorded" {
+            records.register(FileRegistration.Facts(path: paths[name]!, isDirectory: false, bookmark: nil, node: nil))
+        }
         let store = RecentFilesStore(defaults: suite.defaults)
+        for name in names { await store.recordInBackground(url: URL(filePath: paths[name]!)).value }
+        store.attach(fileRecords: records)
 
-        store.scheduleRefresh()
-        // 消えたファイルが落ちたら確かめ直しは済んでいる(待ち合わせの口が無いので、結果で待つ)。
-        _ = await eventuallyHere { !store.entries.contains(where: { $0.path == gone.path }) }
-        #expect(store.entries.map(\.path) == [offline])
+        records.scheduleJudgement()
+        await records.waitForJudgement()
+
+        #expect(Set(store.entries.map(\.path)) == Set(["present", "offline", "unverifiable", "unrecorded"].map { paths[$0]! }))
+        #expect(Set(RecentFilesStore(defaults: suite.defaults).entries.map(\.path)) == Set(store.entries.map(\.path)))
+    }
+
+    @Test("行は共通の付け替えの知らせで新しいパスへ移る(アプリの中の移動・外での移動とも)。移った先に行があれば上の行を残す(段 7)")
+    func rowsFollowRelocations() async throws {
+        let suite = PreferencesSuite(label: "recent-relocate")
+        let store = RecentFilesStore(defaults: suite.defaults)
+        let temporary = try TemporaryDirectory("recent-relocate")
+        let a = temporary.file("a.cbz"), b = temporary.file("b.cbz"), folder = try temporary.directory("shelf")
+        let inside = folder.appendingPathComponent("c.cbz")
+        for url in [a, b, inside] { try Data().write(to: url) }
+        for url in [inside, b, a] { await store.recordInBackground(url: url).value }
+
+        #expect(store.relocate(using: FileSystemChange(relocations: [
+            .init(from: folder, to: temporary.file("shelf-2")),
+        ])))
+        #expect(store.entries.map(\.path) == [a.path, b.path, temporary.file("shelf-2").appendingPathComponent("c.cbz").path])
+
+        #expect(store.relocate(using: .foundOutsideTheApp([.init(from: a, to: b)])))
+        #expect(store.entries.map(\.path).filter { $0 == b.path }.count == 1)
+        #expect(store.entries.first?.path == b.path)
     }
 
     /// 2026-10-04 の監査 SP-7 = M-4・H-6。以前は nil だけを返し、4 つの入口がどれも黙っていた。
-    @Test("履歴の項目を開けないときは理由を返す: 繋がっていないボリュームは行を残し、消えた本は行を取り除く")
+    @Test("履歴の項目を開けないときは理由を返す: 繋がっていないボリュームは行を残し、消えた本は行を取り除く(場所は共通の判定から。段 7)")
     func resolvingForOpeningReportsWhyItFailed() async throws {
         let suite = PreferencesSuite(label: "recent-open-failure")
         let temporary = try TemporaryDirectory("recent-open-failure")
@@ -112,12 +174,10 @@ struct RecentFilesAndAccessTests {
         let gone = temporary.file("gone.cbz")
         try Data().write(to: present)
         try Data().write(to: gone)
-        let goneBookmark = try gone.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         try FileManager.default.removeItem(at: gone)
         let offline = "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz"
-        struct Stored: Codable { let bookmark: Data; let path: String; let isDirectory: Bool }
-        let stored = [Stored(bookmark: Data([0x01]), path: offline, isDirectory: false),
-                      Stored(bookmark: goneBookmark, path: gone.path, isDirectory: false)]
+        struct Stored: Codable { let path: String; let isDirectory: Bool }
+        let stored = [Stored(path: offline, isDirectory: false), Stored(path: gone.path, isDirectory: false)]
         suite.defaults.set(try JSONEncoder().encode(stored), forKey: "recentBookEntries")
         let store = RecentFilesStore(defaults: suite.defaults)
         await store.recordInBackground(url: present).value
@@ -127,7 +187,7 @@ struct RecentFilesAndAccessTests {
         #expect(await store.resolveForOpening(offlineEntry) == .failure(.volumeNotConnected))
         #expect(store.entries.contains { $0.path == offline }, "繋がっていないボリュームの行を消した")
 
-        let goneEntry = RecentFilesStore.Entry(path: gone.path, isDirectory: false, bookmark: goneBookmark)
+        let goneEntry = try #require(store.entries.first { $0.path == gone.path })
         #expect(await store.resolveForOpening(goneEntry) == .failure(.missing))
         #expect(!store.entries.contains { $0.path == gone.path })
 
@@ -145,6 +205,39 @@ struct RecentFilesAndAccessTests {
         #expect(reported.opened.isEmpty)
         #expect(reported.messages.count == 1)
         #expect(reported.messages.first?.contains(offlineEntry.displayName) == true)
+    }
+
+    @Test("履歴を開くときは同定の記録のブックマークを使う: 動いた本はその場所で開く。確かめられない本は「見つかりません」の文で行を残す(段 7)")
+    func openingUsesTheIdentityRecord() async throws {
+        let suite = PreferencesSuite(label: "recent-open-record")
+        let temporary = try TemporaryDirectory("recent-open-record")
+        let library = try InMemoryLibrary(label: "recent-open-record")
+        defer { library.close() }
+        let old = temporary.file("old.cbz"), locked = temporary.file("locked.cbz")
+        for url in [old, locked] { try Data().write(to: url) }
+        let facts = await FileIO.perform { () -> FileRegistration.Facts? in
+            if case .accepted(let facts) = FileRegistration.inspect(old, makesBookmark: true) { return facts }
+            return nil
+        }
+        library.fileRecords.register(try #require(facts))
+        let store = RecentFilesStore(defaults: suite.defaults)
+        store.attach(fileRecords: library.fileRecords)
+        await store.recordInBackground(url: old).value
+        await store.recordInBackground(url: locked).value
+        let new = temporary.file("new.cbz")
+        try FileManager.default.moveItem(at: old, to: new)
+
+        let movedEntry = try #require(store.entries.first { $0.path == old.path })
+        let opened = try await store.resolveForOpening(movedEntry).get()
+        #expect(MountTable.normalized(opened.path) == MountTable.normalized(new.path))
+
+        // 許可が無くて見られない(判定の「確かめられない」)は、テストホストでは作れない(Xcode が / の読み取りの例外を足す ―― docs/12)。
+        // 理由から行の扱いと文への当て方だけを確かめる。
+        let name = try #require(store.entries.first { $0.path == locked.path }).displayName
+        let english = Locale(identifier: "en")
+        #expect(RecentFilesStore.OpenFailure.unverifiable.removesEntry == false)
+        #expect(RecentFilesStore.OpenFailure.unverifiable.message(name: name, locale: english)
+            == RecentFilesStore.OpenFailure.missing.message(name: name, locale: english))
     }
 
     /// 2026-10-04 のレビューの R8a-3。以前は確かめの中で行を取り除いていたので、待つ間に別の本を開くと(`stillWanted` が false)、

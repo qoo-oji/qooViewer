@@ -1,0 +1,395 @@
+import Combine
+import AppKit
+import Foundation
+import os
+import SwiftData
+import Testing
+
+@testable import qooViewer
+
+/// 同定の記録の表の持ち主(`FileRecordStore`)と、既存の行からの写し取り(`FileRecordSeed`)。計画 docs/plans/file-identity-plan-2026-12-06.md §3。
+@MainActor
+struct FileRecordStoreTests {
+    private func facts(_ path: String, isDirectory: Bool = false, bookmark: Data? = nil,
+                       node: FileIdentityChecks.PersistentNode? = nil) -> FileRegistration.Facts {
+        FileRegistration.Facts(path: path, isDirectory: isDirectory, bookmark: bookmark, node: node)
+    }
+
+    private func records(_ library: InMemoryLibrary) throws -> [FileRecord] {
+        try library.context.fetch(FetchDescriptor<FileRecord>())
+    }
+
+    // MARK: - 登録
+
+    @Test("同じパスの登録は 1 行にまとまり、作れなかったブックマークは前のものを残す")
+    func registerKeepsOneRowPerPath() throws {
+        let library = try InMemoryLibrary(label: "records-register")
+        defer { library.close() }
+        let store = library.fileRecords
+        let first = store.register(facts("/books/a.cbz", bookmark: Data([1])))
+        let second = store.register(facts("/books/a.cbz/", bookmark: nil,
+                                          node: .init(inodeNumber: 42, volumeUUID: "V")))
+
+        #expect(ObjectIdentifier(first) == ObjectIdentifier(second))
+        #expect(try records(library).count == 1)
+        #expect(second.bookmarkData == Data([1]))
+        #expect(store.record(node: .init(inodeNumber: 42, volumeUUID: "V")).map(ObjectIdentifier.init) == ObjectIdentifier(second))
+        #expect(store.record(node: .init(inodeNumber: 42, volumeUUID: "other")) == nil)
+        #expect(store.record(forPath: "/books/a.cbz").map(ObjectIdentifier.init) == ObjectIdentifier(second))
+    }
+
+    @Test("まとめて登録する所は保存せず(saving: false)、判定の材料の写しは保存を待たずに引ける")
+    func batchRegistrationDefersTheSave() throws {
+        let library = try InMemoryLibrary(label: "records-batch")
+        defer { library.close() }
+        let store = library.fileRecords
+        try library.context.save()
+        // 1 冊ごとに保存すると冊数の 2 乗になった(2026-12-06、段 2 の実機確認で 1 万冊が 10 分を超えた)。
+        for index in 0..<3 { store.register(facts("/batch/\(index).cbz", bookmark: Data([UInt8(index)])), saving: false) }
+        #expect(library.context.hasChanges)
+        #expect(store.probe(forPath: "/batch/2.cbz") == FileJudgement.Probe(path: "/batch/2.cbz", isDirectory: false, bookmark: Data([2])))
+        store.save()
+        #expect(!library.context.hasChanges)
+    }
+
+    // MARK: - 付け替え
+
+    @Test("フォルダの付け替えは、その下の記録もまとめて動かす")
+    func relocateMovesDescendants() throws {
+        let library = try InMemoryLibrary(label: "records-relocate")
+        defer { library.close() }
+        let store = library.fileRecords
+        store.register(facts("/shelf", isDirectory: true))
+        store.register(facts("/shelf/a.cbz"))
+        store.register(facts("/shelf-other/b.cbz"))
+
+        store.relocate(FileSystemChange(relocations: [.init(from: URL(filePath: "/shelf"), to: URL(filePath: "/moved"))]))
+
+        #expect(store.allPaths == ["/moved", "/moved/a.cbz", "/shelf-other/b.cbz"])
+        #expect(try records(library).count == 3)
+    }
+
+    @Test("移った先に記録があれば、移った先の記録を残す。置き換えでゴミ箱へ行かなかった物の記録は消す")
+    func relocateIntoOccupiedPathAndReplaced() throws {
+        let library = try InMemoryLibrary(label: "records-occupied")
+        defer { library.close() }
+        let store = library.fileRecords
+        store.register(facts("/a.cbz", bookmark: Data([1])))
+        let occupant = store.register(facts("/b.cbz", bookmark: Data([2])))
+        store.register(facts("/c.cbz"))
+
+        var change = FileSystemChange(relocations: [.init(from: URL(filePath: "/a.cbz"), to: URL(filePath: "/b.cbz"))])
+        change.replaced = [URL(filePath: "/c.cbz")]
+        store.relocate(change)
+
+        #expect(store.allPaths == ["/b.cbz"])
+        #expect(store.record(forPath: "/b.cbz").map(ObjectIdentifier.init) == ObjectIdentifier(occupant))
+        #expect(occupant.bookmarkData == Data([2]))
+    }
+
+    @Test("アプリの外での移動の写し(同じ時点)はつながない")
+    func simultaneousRelocationsDoNotChain() throws {
+        let library = try InMemoryLibrary(label: "records-simultaneous")
+        defer { library.close() }
+        let store = library.fileRecords
+        let one = store.register(facts("/v1.cbz", node: .init(inodeNumber: 1, volumeUUID: "V")))
+        let two = store.register(facts("/v2.cbz", node: .init(inodeNumber: 2, volumeUUID: "V")))
+
+        store.relocate(.foundOutsideTheApp([
+            .init(from: URL(filePath: "/v1.cbz"), to: URL(filePath: "/v2.cbz")),
+            .init(from: URL(filePath: "/v2.cbz"), to: URL(filePath: "/v3.cbz")),
+        ]))
+
+        #expect(store.allPaths == ["/v2.cbz", "/v3.cbz"])
+        #expect(store.record(forPath: "/v2.cbz").map(ObjectIdentifier.init) == ObjectIdentifier(one))
+        #expect(store.record(forPath: "/v3.cbz").map(ObjectIdentifier.init) == ObjectIdentifier(two))
+        // 番号の写しも入れ替わりについていく(本を開いたときの追従は番号で引く)。
+        #expect(store.record(node: .init(inodeNumber: 1, volumeUUID: "V")).map(ObjectIdentifier.init) == ObjectIdentifier(one))
+        #expect(store.record(node: .init(inodeNumber: 2, volumeUUID: "V")).map(ObjectIdentifier.init) == ObjectIdentifier(two))
+    }
+
+    // MARK: - 掃除
+
+    @Test("どこからも指されていない記録を消す")
+    func pruneRemovesUnreferenced() throws {
+        let library = try InMemoryLibrary(label: "records-prune")
+        defer { library.close() }
+        let store = library.fileRecords
+        store.register(facts("/keep.cbz"))
+        store.register(facts("/drop.cbz"))
+
+        store.pruneUnreferenced(keeping: ["/keep.cbz"])
+
+        #expect(store.allPaths == ["/keep.cbz"])
+        #expect(try records(library).map(\.path) == ["/keep.cbz"])
+    }
+
+    // MARK: - 判定
+
+    @Test("判定は状況を覚え、外で見つけた移動は渡し先があるときだけ流す")
+    func judgementRecordsStatusesAndReportsMoves() async throws {
+        let library = try InMemoryLibrary(label: "records-judge")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("records-judge")
+        let present = temporary.file("present.cbz")
+        let moving = temporary.file("moving.cbz")
+        let gone = temporary.file("gone.cbz")
+        for url in [present, moving, gone] { try Data("x".utf8).write(to: url) }
+        let store = library.fileRecords
+        store.makeJudgementContext = {
+            var context = FileJudgement.Context.current()
+            context.resolutionOptions = [.withoutUI, .withoutMounting]
+            context.refreshOptions = []
+            return context
+        }
+        for url in [present, moving, gone] {
+            let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            store.register(facts(url.path, bookmark: bookmark))
+        }
+        let renamed = temporary.file("moved.cbz")
+        try FileManager.default.moveItem(at: moving, to: renamed)
+        try FileManager.default.removeItem(at: gone)
+
+        // 渡し先が無い間(段 1): 状況だけ覚え、記録は動かさない。
+        store.scheduleJudgement()
+        await store.waitForJudgement()
+        #expect(store.statusByPath[present.path] == .present)
+        #expect(store.statusByPath[gone.path] == .missing)
+        if case .moved(let destination, _)? = store.statusByPath[moving.path] {
+            #expect(destination == renamed.path)
+        } else {
+            Issue.record("動いたと判定されなかった: \(String(describing: store.statusByPath[moving.path]))")
+        }
+        #expect(store.record(forPath: moving.path) != nil)
+
+        // 渡し先があれば、同じ時点の写しとして流す。付け替えが届けば、取り直したブックマークが記録へ入る。
+        var reported: [FileSystemChange] = []
+        store.onFoundRelocations = { reported.append($0) }
+        store.scheduleJudgement(paths: [moving.path])
+        await store.waitForJudgement()
+        #expect(reported.count == 1)
+        #expect(reported.first?.relocationsAreSimultaneous == true)
+        #expect(reported.first?.relocations.map(\.to.path) == [renamed.path])
+        let before = store.record(forPath: moving.path)?.bookmarkData
+        store.relocate(try #require(reported.first))
+        let moved = try #require(store.record(forPath: renamed.path))
+        #expect(moved.bookmarkData != nil)
+        #expect(moved.bookmarkData != before)
+        #expect(store.statusByPath[moving.path] == nil)
+    }
+
+    @Test("判定の回が始まる前に頼まれた分は、その回にまとめる(同じ契機の全部とコレクションの分で 2 度なめない)")
+    func requestsBeforeAPassStartsShareIt() async throws {
+        let library = try InMemoryLibrary(label: "records-judge-merge")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("records-judge-merge")
+        let first = temporary.file("first.cbz"), second = temporary.file("second.cbz")
+        for url in [first, second] { try Data("x".utf8).write(to: url) }
+        let store = library.fileRecords
+        for url in [first, second] { store.register(facts(url.path, bookmark: nil)) }
+        var finished = 0
+        let subscription = store.judgementFinished.sink { finished += 1 }
+        defer { subscription.cancel() }
+
+        store.scheduleJudgement(paths: [first.path])
+        store.scheduleJudgement(paths: [second.path])
+        store.scheduleJudgement()
+        await store.waitForJudgement()
+
+        #expect(store.judgementPassCount == 1)
+        #expect(finished == 1)
+        #expect(store.statusByPath[first.path] == .present)
+        #expect(store.statusByPath[second.path] == .present)
+    }
+
+    @Test("応答しない共有の上の記録は、期限で「確かめられない」にして、ほかの答えを待たせない。戻るまで次の回はそこに触らない")
+    func aHungShareDoesNotHoldTheJudgement() async throws {
+        let library = try InMemoryLibrary(label: "records-judge-hung")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("records-judge-hung")
+        let share = temporary.file("share")
+        try FileManager.default.createDirectory(at: share, withIntermediateDirectories: true)
+        let local = temporary.file("local.cbz")
+        let hung = share.appending(path: "hung.cbz"), sibling = share.appending(path: "sibling.cbz")
+        for url in [local, hung, sibling] { try Data("x".utf8).write(to: url) }
+        let store = library.fileRecords
+        for url in [local, hung, sibling] { store.register(facts(url.path, bookmark: nil)) }
+        // 一時フォルダの中の 1 つを、ネットワークのボリュームのマウント先に見せる。
+        let shareMount = MountTable.Entry(mountPoint: share.path, mountedFrom: "//someone@server/share",
+                                          fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false)
+        store.makeJudgementContext = {
+            var context = FileJudgement.Context.current()
+            context.mounts = MountTable(entries: context.mounts.entries + [shareMount])
+            return context
+        }
+        // 共有の上の 1 件目で止まる判定(合図で戻る)。止まった回数も数える。
+        let release = DispatchSemaphore(value: 0)
+        let hungCalls = OSAllocatedUnfairLock(initialState: 0)
+        let hungPath = hung.path
+        store.judgeProbe = { probe, context in
+            if probe.path == hungPath {
+                hungCalls.withLock { $0 += 1 }
+                release.wait()  // 待ち: 応答しない共有の lstat の代わり。テストが合図するまで戻らない。
+            }
+            return FileJudgement.judge(probe, context: context)
+        }
+        store.remoteJudgementLimit = .milliseconds(200)
+        defer { release.signal() }
+
+        store.scheduleJudgement()
+        await store.waitForJudgement()
+        #expect(store.statusByPath[local.path] == .present)
+        #expect(store.statusByPath[hung.path] == .unverifiable)
+        #expect(store.statusByPath[sibling.path] == .unverifiable)
+        #expect(store.isJudgementStillWaiting(onMount: share.path))
+
+        // 戻るまでの回は、その共有に触らない(止まる糸を増やさない)。
+        store.scheduleJudgement()
+        await store.waitForJudgement()
+        #expect(hungCalls.withLock { $0 } == 1)
+        #expect(store.statusByPath[sibling.path] == .unverifiable)
+
+        // 戻ったら、次の回はまた確かめる。
+        release.signal()
+        #expect(await eventuallyHere { !store.isJudgementStillWaiting(onMount: share.path) })
+        store.judgeProbe = FileJudgement.judge
+        store.scheduleJudgement()
+        await store.waitForJudgement()
+        #expect(store.statusByPath[hung.path] == .present)
+        #expect(store.statusByPath[sibling.path] == .present)
+    }
+
+    @Test("使うときの判定: 記録の在る本はふだんの判定(移動は流れる)、記録の無い本はパスだけで確かめて返すだけ")
+    func judgeForUseCoversRecordedAndUnrecordedPaths() async throws {
+        let library = try InMemoryLibrary(label: "records-judge-use")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("records-judge-use")
+        let moving = temporary.file("moving.cbz"), plain = temporary.file("plain.cbz")
+        for url in [moving, plain] { try Data("x".utf8).write(to: url) }
+        let gone = temporary.file("gone.cbz")
+        let store = library.fileRecords
+        store.makeJudgementContext = {
+            var context = FileJudgement.Context.current()
+            context.resolutionOptions = [.withoutUI, .withoutMounting]
+            context.refreshOptions = []
+            return context
+        }
+        let bookmark = try moving.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        store.register(facts(moving.path, bookmark: bookmark))
+        let renamed = temporary.file("renamed.cbz")
+        try FileManager.default.moveItem(at: moving, to: renamed)
+        var reported: [FileSystemChange] = []
+        store.onFoundRelocations = { reported.append($0) }
+
+        let statuses = await store.judgeForUse(paths: [moving.path, plain.path, gone.path])
+
+        if case .moved(let destination, _)? = statuses[moving.path] {
+            #expect(destination == renamed.path)
+        } else {
+            Issue.record("動いたと判定されなかった: \(String(describing: statuses[moving.path]))")
+        }
+        #expect(statuses[plain.path] == .present)
+        #expect(statuses[gone.path] == .missing)
+        #expect(reported.flatMap(\.relocations).map(\.from.path) == [moving.path])
+        // 記録の無い本には記録を作らず、状況も公開しない。
+        #expect(store.record(forPath: plain.path) == nil)
+        #expect(store.statusByPath[plain.path] == nil)
+
+        // 流さない判定は、答えだけを返す。
+        reported = []
+        let quiet = await store.judgeWithoutFollowing(paths: [moving.path, gone.path])
+        if case .moved? = quiet[moving.path] {} else { Issue.record("流さない判定が動いたと答えなかった") }
+        #expect(quiet[gone.path] == .missing)
+        #expect(reported.isEmpty)
+    }
+
+    // MARK: - 写し取り
+
+    @Test("写し取り: 本は行のブックマーク(コレクション → レイアウト → メタデータ → ブックマークの順)、フォルダ・履歴も入る")
+    func seedFromExistingRows() async throws {
+        let library = try InMemoryLibrary(label: "records-seed")
+        defer { library.close() }
+        let context = library.context
+        let layout = BookLayoutSettings(bookID: "/books/a.cbz")
+        layout.bookmarkData = Data([10])
+        context.insert(layout)
+        context.insert(Bookmark(bookID: "/books/a.cbz", pageIndex: 0, name: "p", bookmarkData: Data([20]),
+                                fileNodeIdentifier: FileNodeIdentifier(inodeNumber: 7, volumeDeviceNumber: 1, volumeUUID: "V")))
+        context.insert(Bookmark(bookID: "/books/folder-book", pageIndex: 0, name: "p", bookmarkData: Data([30])))
+        context.insert(BookReadingState(bookID: "/books/read-only.zip"))
+        try context.save()
+
+        let items = await FileRecordSeed.items(
+            knownBookIDs: ["/books/a.cbz", "/books/folder-book", "/books/read-only.zip"], modelContext: context,
+            folders: [.init(path: "/shelf/", bookmark: Data([40])), .init(path: "/books/folder-book", bookmark: Data([50]))],
+            history: [.init(path: "/books/read-only.zip", isDirectory: false, bookmark: Data([60])),
+                      .init(path: "/history/folder", isDirectory: true, bookmark: Data([70])),
+                      .init(path: "", isDirectory: false, bookmark: Data([80]))]
+        )
+        let byPath = Dictionary(uniqueKeysWithValues: items.map { ($0.path, $0) })
+        #expect(Set(byPath.keys) == ["/books/a.cbz", "/books/folder-book", "/books/read-only.zip", "/shelf", "/history/folder"])
+        #expect(byPath["/books/a.cbz"]?.bookmark == Data([10]))
+        #expect(byPath["/books/a.cbz"]?.node == .init(inodeNumber: 7, volumeUUID: "V"))
+        #expect(byPath["/books/a.cbz"]?.isDirectory == false)
+        #expect(byPath["/books/folder-book"]?.isDirectory == true)
+        #expect(byPath["/books/folder-book"]?.bookmark == Data([30]))
+        #expect(byPath["/books/read-only.zip"]?.bookmark == Data([60]))
+        #expect(byPath["/shelf"]?.bookmark == Data([40]))
+        #expect(byPath["/history/folder"]?.isDirectory == true)
+
+        let store = library.fileRecords
+        #expect(await store.seedIfEmpty(items) == 5)
+        #expect(try records(library).count == 5)
+        // 表が空でなければ何もしない。
+        #expect(await store.seedIfEmpty([.init(path: "/late", isDirectory: false, bookmark: nil, node: nil)]) == 0)
+    }
+
+    // MARK: - 配線
+
+    @Test("アプリの中の移動の知らせで、記録も付け替わる(AppStores の配線)")
+    func appStoresRelocatesRecords() async throws {
+        let harness = try AppStoresHarness(label: "records-wiring")
+        defer { harness.close() }
+        let records = harness.stores.fileRecords
+        records.register(facts("/wiring/shelf", isDirectory: true))
+        records.register(facts("/wiring/shelf/a.cbz"))
+
+        await harness.report(FileSystemChange(relocations: [
+            .init(from: URL(filePath: "/wiring/shelf"), to: URL(filePath: "/wiring/renamed")),
+        ]))
+        // 保存データの付け替え(BookRecordRelocator の Task)が済むまで待つ。待たずにハーネスを畳むと、手放したコンテナを
+        // その Task が読んで SwiftData がトラップする(2026-12-06、このテストの最初の版で起きた)。
+        await harness.stores.lastFileSystemChangeHandling?.value
+
+        #expect(records.allPaths == ["/wiring/renamed", "/wiring/renamed/a.cbz"])
+    }
+
+    @Test("アプリへの切り替え・ボリュームの着脱の知らせで、全部の記録を判定し直す(起動時の 1 回も。テストの口: 知らせの箱)")
+    func automaticJudgementFollowsActivationAndMounts() async throws {
+        let library = try InMemoryLibrary(label: "records-judge-automatic")
+        defer { library.close() }
+        let store = library.fileRecords
+        store.register(facts("/automatic/a.cbz"))
+        store.judgeProbe = { _, _ in .present }
+        let appCenter = NotificationCenter(), workspaceCenter = NotificationCenter()
+
+        store.startAutomaticJudgement(appCenter: appCenter, workspaceCenter: workspaceCenter)
+        await store.waitForJudgement()
+        #expect(store.judgementPassCount == 1, "始めたときに 1 回")
+
+        for (center, name) in [(appCenter, NSApplication.didBecomeActiveNotification),
+                               (workspaceCenter, NSWorkspace.didMountNotification),
+                               (workspaceCenter, NSWorkspace.didUnmountNotification)] {
+            let before = store.judgementPassCount
+            center.post(name: name, object: nil)
+            await store.waitForJudgement()
+            #expect(store.judgementPassCount == before + 1, "\(name.rawValue)")
+        }
+        // 手放した後は知らせが来ても判定しない。
+        store.releaseResources()
+        let after = store.judgementPassCount
+        appCenter.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        await store.waitForJudgement()
+        #expect(store.judgementPassCount == after)
+    }
+}

@@ -38,6 +38,9 @@ struct HomeMenuDirectory: Equatable {
     }
 
     var libraries: [Library] = []
+    /// 「見つからない項目…」に並べるものがあるか(見つからないコレクションの本・同期の確認。`CollectionStore.hasItemsToReview`)。
+    /// 確かめの答えが変わったときにメニューが作り直されるよう、この写しに持つ(上の `isSynced` と同じ理由)。
+    var hasItemsToReview = false
 
     func library(withID id: UUID) -> Library? {
         libraries.first { $0.id == id }
@@ -165,6 +168,12 @@ struct HomeMenuState: Equatable {
     func canRemoveItems(in directory: HomeMenuDirectory) -> Bool {
         guard allowsEditing, !itemTargets.isEmpty else { return false }
         return !directory.isSynced(openedCollectionID)
+    }
+    /// 「見つからない項目…」(2026-12-06、計画の段 4。仕様 §7)。並べるものが無ければ淡色。一覧は外す・場所を指定するためのもの
+    /// (保存データへの書き込み)なので、シークレットウインドウでも淡色。
+    /// - Parameter hasMissingFolderSettings: 見つからないフォルダの設定があるか(段 5。MissingFolderSettings)。
+    func canShowMissingItems(in directory: HomeMenuDirectory, hasMissingFolderSettings: Bool = false) -> Bool {
+        isShown && allowsEditing && (directory.hasItemsToReview || hasMissingFolderSettings)
     }
     var canShowLibrarySettings: Bool { isShelfShown && allowsEditing && openedCollectionID == nil }
     var canShowCollectionSettings: Bool { isShelfShown && allowsEditing && openedCollectionID != nil }

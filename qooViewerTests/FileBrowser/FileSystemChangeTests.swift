@@ -118,6 +118,22 @@ struct FileSystemChangeTests {
         #expect(received.first?.relocatedPath(for: "/v/a") == "/v/c")
     }
 
+    @Test("アプリの外での移動の知らせはまとめず、同じ時点の写しのまま配る(まとめると印が落ちてつないで当てていた。段 6)")
+    func centerKeepsFoundChangesApart() {
+        let center = FileSystemChangeCenter()
+        var received: [FileSystemChange] = []
+        let subscription = center.changes.sink { received.append($0) }
+        defer { subscription.cancel() }
+        let a = URL(fileURLWithPath: "/v/a"), b = URL(fileURLWithPath: "/v/b"), c = URL(fileURLWithPath: "/v/c")
+        center.report(FileSystemChange(created: [a]))
+        center.report(.foundOutsideTheApp([.init(from: a, to: b), .init(from: b, to: c)]))
+        center.flush()
+        #expect(received.count == 2)
+        #expect(received.first?.isFoundOutsideTheApp == false)
+        #expect(received.last?.isFoundOutsideTheApp == true)
+        #expect(received.last?.relocatedPath(for: "/v/a") == "/v/b", "同じ時点の写しなのでつながない")
+    }
+
     // MARK: エンジン
 
     @Test("エンジンは、済んだ操作を種類ごとに知らせる(作った・移した・名前を変えた・ゴミ箱へ送った・戻した)")

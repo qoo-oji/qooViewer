@@ -25,6 +25,8 @@ struct BookExportFormatSettingsView: View {
     let format: BookExportFormat
 
     @EnvironmentObject private var preferences: AppPreferences
+    /// 固定の保存先を同定の記録へ登録する(段 7。`LayoutStore.fileRecords` ―― 環境設定のシーンに入っている記録の表への道)。
+    @EnvironmentObject private var layoutStore: LayoutStore
 
     /// 固定の保存先フォルダの表示を描き直させるための世代番号。
     ///
@@ -158,7 +160,13 @@ struct BookExportFormatSettingsView: View {
         panel.directoryURL = format.fixedFolder.folderPanelStartDirectory()
             ?? format.lastUsedFolder.folderPanelStartDirectory()
         guard let folder = await WindowSheet.chooseURLs(panel)?.first else { return false }
-        await format.fixedFolder.remember(folder, panelDirectory: panel.directoryURL)
+        // 書き込む先なので同定の記録へ登録して覚える(段 7。リンク・ゴミ箱の中のフォルダは覚えない ―― 断ったら音で知らせる)。
+        guard await format.fixedFolder.rememberFolder(
+            folder, panelDirectory: panel.directoryURL, records: layoutStore.fileRecords
+        ) else {
+            UserFeedback.beep()
+            return false
+        }
         fixedFolderGeneration &+= 1
         return true
     }

@@ -13,8 +13,15 @@ import Foundation
 ///
 /// ■ 形
 /// `CollectionItemOpenProbe`(コレクションの本を開く前の確かめ)と同じ: 材料(`Material`)はメインで値へ写し取り、解決は `FileIO` の上で
-/// 期限つき。手がかりはブックマーク → レイアウト → メタデータ → コレクションの順に試し、どれも無ければ記録したパスそのもの。
-/// ゴミ箱の中まで追った場所は見つからない扱い(`BookLocationResolver.outsideTrash`。監査 O-11)。
+/// 期限つき。手がかりは同定の記録 → ブックマーク → レイアウト → メタデータ → コレクションの順に試し、どれも無ければ記録したパスそのもの。
+/// ゴミ箱の中まで追った場所は見つからない扱い(監査 O-11)。
+///
+/// ■ 保存データから本の場所を割り出す口はここだけ(2026-12-06、同定の共通化の段 3e)
+/// 在る・動いた・ゴミ箱の中・未接続・見つからないの見分けは、共通の判定(`FileJudgement.judge`。パス → ブックマーク → ボリューム)に
+/// 任せ、ここは判定が在る・動いたと答えた場所の URL を作るだけ(ブックマークが同じ場所へ解ければ、スコープを開ける解いた URL)。
+/// 以前はここと `BookURLResolver`(書き出しの候補)・`LayoutStore.resolvedURL`(ブックマークの追加・保存データの書き出し)が、それぞれ
+/// ブックマークを先に解いて `fileExists` を見る自前の確かめを持っていた。開く操作(`.userOpen`)だけは、未接続のボリュームへ繋ぎに行く
+/// (判定は繋ぎに行かない)。
 nonisolated enum StoredBookLocator {
     /// 解決の材料。SwiftData のモデルはアクターを跨げないので、メインにいるうちに値へ写し取る。
     struct Material: Sendable {
@@ -38,30 +45,106 @@ nonisolated enum StoredBookLocator {
         forBookID bookID: String, bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
         metadataStore: BookMetadataStore? = nil, collectionStore: CollectionStore? = nil
     ) -> Material {
-        var bookmarks = bookmarkStore?.bookmarks(forBookID: bookID).compactMap(\.bookmarkData) ?? []
+        // 同定の記録のブックマークが先(2026-12-06、計画の段 3)。行の値は、記録が無い・解けないときの控え(行の列は段 9 で消える)。
+        let records = bookmarkStore?.fileRecords ?? layoutStore?.fileRecords ?? metadataStore?.fileRecords ?? collectionStore?.fileRecords
+        var bookmarks = records?.probe(forPath: bookID)?.bookmark.map { [$0] } ?? []
+        bookmarks += bookmarkStore?.bookmarks(forBookID: bookID).compactMap(\.bookmarkData) ?? []
         if let data = layoutStore?.bookLayoutSettings(forBookID: bookID)?.bookmarkData { bookmarks.append(data) }
         if let data = metadataStore?.metadata(forBookID: bookID)?.bookmarkData { bookmarks.append(data) }
         if let data = collectionStore?.anyBookmarkData(forBookID: bookID) { bookmarks.append(data) }
         return Material(bookID: bookID, bookmarks: bookmarks)
     }
 
-    /// 解決の本体。**ブロッキングする**(ボリュームへの問い合わせ)ので、メインから呼ばない。
-    static func resolveNow(_ material: Material, purpose: BookmarkResolution.Purpose) -> URL? {
-        for data in material.bookmarks {
-            if let url = BookmarkResolution.resolve(data, purpose: purpose),
-               existsWithinScope(url),
-               let outside = BookLocationResolver.outsideTrash(url) {
-                return outside
+    /// アプリの控え(履歴・最後に開いていた本・書き出し先)のように、パスだけを持つ物の材料。手がかりは同定の記録のブックマークだけ
+    /// (2026-12-06、段 7 ―― 控えごとのブックマークは持たない)。記録が無ければパスだけで判定する。
+    @MainActor
+    static func material(forRecordedPath path: String, records: FileRecordStore?) -> Material {
+        Material(bookID: path, bookmarks: records?.probe(forPath: path)?.bookmark.map { [$0] } ?? [])
+    }
+
+    /// 解決の本体。**ブロッキングする**(ボリュームへの問い合わせ)ので、メインから呼ばない。見つからない理由は捨てて URL だけを返す
+    /// (理由が要る入口は `locateNow`)。
+    ///
+    /// - Parameter context: 判定の束の値。何冊もまとめて解くときは 1 回だけ作って渡す(`resolveAll`)。
+    static func resolveNow(_ material: Material, purpose: BookmarkResolution.Purpose,
+                           context: FileJudgement.Context? = nil) -> URL? {
+        if case .found(let url) = locateNow(material, purpose: purpose, context: context) { return url }
+        return nil
+    }
+
+    /// `locateNow` の答え。見つからないときは理由(共通の判定の言葉)を添える。
+    enum Located: Sendable, Equatable {
+        case found(URL)
+        case inTrash
+        /// 記録のボリュームが付いていない(開く操作なら繋ぎに行っても解けなかった)。
+        case offline
+        case missing
+        /// 許可が無くてパスを見られず、ブックマークのスコープの中でも見つからなかった。
+        case unverifiable
+    }
+
+    /// 理由つきの解決(2026-12-06、段 7 ―― 履歴を開くときの知らせが理由ごとの文を出す。以前は履歴が自前でブックマークを解いて理由を
+    /// 決めていた)。**ブロッキングする**ので、メインから呼ばない。
+    ///
+    /// 手がかりのブックマークを 1 つずつ判定に掛ける: 在る・動いた → その場所 / ゴミ箱の中 → ゴミ箱の中(ほかの手がかりも同じ物を
+    /// 指すので試さない)/ 見つからない・未接続・確かめられない → 次の手がかり。未接続は、開く操作なら繋ぎに行って解き直す。
+    /// 確かめられない(許可が無くパスを見られない)は、ブックマークのスコープの中で在るかを見る。どの手がかりでも見つからなければ、
+    /// 未接続 → 確かめられない → 見つからない の順に、出てきた中でいちばん「無いとは言い切れない」理由を返す。
+    static func locateNow(_ material: Material, purpose: BookmarkResolution.Purpose,
+                          context: FileJudgement.Context? = nil) -> Located {
+        let context = context ?? FileJudgement.Context.current()
+        let path = MountTable.normalized(material.bookID)
+        let isDirectory = BookFileName.bookExtension(forBookID: path).isEmpty
+        let candidates: [Data?] = material.bookmarks.isEmpty ? [nil] : material.bookmarks.map { $0 }
+        var sawOffline = false, sawUnverifiable = false
+        for bookmark in candidates {
+            let probe = FileJudgement.Probe(path: path, isDirectory: isDirectory, bookmark: bookmark)
+            switch FileJudgement.judge(probe, context: context) {
+            case .present:
+                return .found(scopedURL(at: path, isDirectory: isDirectory, bookmark: bookmark))
+            case .respelled(let canonical):
+                return .found(scopedURL(at: canonical, isDirectory: isDirectory, bookmark: bookmark))
+            case .moved(let destination, _):
+                return .found(scopedURL(at: destination, isDirectory: isDirectory, bookmark: bookmark))
+            case .inTrash:
+                return .inTrash
+            case .offline:
+                sawOffline = true
+                guard purpose == .userOpen, let url = resolvedWithinScope(bookmark, purpose: .userOpen) else { continue }
+                return .found(url)
+            case .unverifiable:
+                sawUnverifiable = true
+                guard let url = resolvedWithinScope(bookmark, purpose: purpose) else { continue }
+                return .found(url)
+            case .missing:
+                continue
             }
         }
-        let recorded = URL(fileURLWithPath: material.bookID)
-        guard FileManager.default.fileExists(atPath: recorded.path) else { return nil }
-        return BookLocationResolver.outsideTrash(recorded)
+        if sawOffline { return .offline }
+        if sawUnverifiable { return .unverifiable }
+        return .missing
+    }
+
+    /// 判定が在ると答えた場所の URL。ブックマークがその場所へ解ければ解いた URL(呼ぶ側がスコープを開ける。許可の無い場所の本 ――
+    /// 直接開いてブックマークだけ付けた本 ―― は、これでないと読めない)。解けなければパスの URL。
+    private static func scopedURL(at path: String, isDirectory: Bool, bookmark: Data?) -> URL {
+        if let bookmark, let url = BookmarkResolution.resolve(bookmark),
+           (FileIdentityChecks.canonicalPath(of: url) ?? MountTable.normalized(url.path)) == path {
+            return url
+        }
+        return URL(filePath: path, directoryHint: isDirectory ? .isDirectory : .notDirectory)
+    }
+
+    /// ブックマークを解き、そのスコープの中で在り、ゴミ箱の外なら URL(判定が未接続・確かめられないと答えたときの、開く操作の解き直し)。
+    private static func resolvedWithinScope(_ bookmark: Data?, purpose: BookmarkResolution.Purpose) -> URL? {
+        guard let bookmark, let url = BookmarkResolution.resolve(bookmark, purpose: purpose),
+              existsWithinScope(url) else { return nil }
+        return FileIdentityChecks.outsideTrash(url)
     }
 
     /// 解いた URL のセキュリティスコープを開いてから在るかを見る(2026-10-04 のレビューの R7-2)。以前はスコープを開かずに
     /// `fileExists` を見ていたので、許可の無い場所の本(直接開いてブックマークだけ付けた本)はサンドボックスで「無い」になり、
-    /// 編集ウインドウで開けなかった。同種の確かめ(CollectionStore.existingURL・RecentFilesStore.fileExists(at:))と同じ形。
+    /// 編集ウインドウで開けなかった。
     private static func existsWithinScope(_ url: URL) -> Bool {
         let didStart = url.startAccessingSecurityScopedResource()
         defer { if didStart { url.stopAccessingSecurityScopedResource() } }
@@ -74,7 +157,8 @@ nonisolated enum StoredBookLocator {
     static func resolveAll(_ materials: [Material], purpose: BookmarkResolution.Purpose) async -> [URL?] {
         guard !materials.isEmpty else { return [] }
         return await FileIO.perform {
-            materials.map { Cancellation.isRequestedInCurrentScope ? nil : resolveNow($0, purpose: purpose) }
+            let context = FileJudgement.Context.current()
+            return materials.map { Cancellation.isRequestedInCurrentScope ? nil : resolveNow($0, purpose: purpose, context: context) }
         }
     }
 

@@ -59,6 +59,8 @@ nonisolated enum StoreSchemaGuard {
     ///   (**この行の指紋はもう書き換えない**)
     /// - 7: `BookCollection.autoFolderSyncs`(自動登録フォルダと同期するか)と `autoFolderVolume`(同期フォルダが載っているボリューム)を足した時点(2026-12-05)。
     ///   **リリースするまでは、この行の指紋を書き換えてよい**
+    /// - 8: `FileRecord`(ファイル・フォルダ 1 つにつき 1 つの同定の記録。docs/plans/file-identity-plan-2026-12-06.md)を足した時点
+    ///   (2026-12-06)。**リリースするまでは、この行の指紋を書き換えてよい**
     static let generations: [Int: String] = [
         1: "82a1fb6d0d07bdc10cc4f297ac78096f48f6d101c0d8ec685ede6c0e803429d2",
         2: "507a48b2e004d8fbb926c846af2267835092ae6233def7f4da1da8917b7f3ad8",
@@ -67,6 +69,7 @@ nonisolated enum StoreSchemaGuard {
         5: "1a1ae023bf8e522820c2897dbf3d2ecacc2216132a6f0828982478e1c679b03a",
         6: "165360dc895cd90f0689e18d91f1a701e74f3df991f6975b40abbfdea2059d30",
         7: "33d8ca2a767b348d608fc6cf7c7610ccca54696932b737afb63191b27e21e4a6",
+        8: "a1b75627da95314fd12d5b5fc9fea5606ea8cb85931b68e4e99a322ffb64143f",
     ]
 
     /// 削除したエンティティの名前(2026-10-24)。古いストアにはまだあるので、「いまのモデルが知らないエンティティ = 新しいアプリの

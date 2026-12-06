@@ -68,7 +68,7 @@ struct CollectionSettingsPopover: View {
                 Text("Auto-Add Folder")
                     .font(.subheadline)
                     .fontWeight(.semibold)
-                CollectionAutoFolderRow(folder: $draftFolder)
+                CollectionAutoFolderRow(folder: $draftFolder, offersLocating: true)
                 // 足すだけ(既定)か、フォルダと同期するか(2026-12-05、利用者の決定。BookCollection.autoFolderSyncs)。
                 // 何が起きるかはツールチップで(この面には説明文を置かない)。フォルダが未設定の間は押せない。
                 Toggle("Sync with This Folder", isOn: $draftSyncs)

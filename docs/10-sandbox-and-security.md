@@ -54,8 +54,9 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
 
 `bookID` はパス文字列でしかなく、それだけでは(許可済みフォルダの配下でない限り)開けません。
 ブックマークを持たない古い行は、本を開けた(=アクセス権がある)タイミングで補完します(`backfill*`)。
-複数のストアが同じ本のブックマークを持ちうるので、`BookURLResolver.Candidates` は全部を集めて
-解決できたものを使います。
+複数のストアが同じ本のブックマークを持ちうるので、保存データから本の場所を割り出す口(`StoredBookLocator`)は、同定の記録の
+ブックマークを先に、行のブックマークを控えに試します。在る・動いた・見つからないの見分けは共通の判定(`FileJudgement`)が持ちます
+(2026-12-06、同定の共通化の段 3e。以前の `BookURLResolver` と `LayoutStore.resolvedURL` はここへまとめた)。
 
 ## 約束事
 
@@ -92,7 +93,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
   ボリュームのマウント/アンマウントで非同期に(`RecentFilesStore`)。
 - コレクションの本の実在確認はキャッシュ(`existenceByItemID`)を読むだけ。未確認は「存在する」扱い
   (起動直後に全部が消えたように見えないため)。確認はメインアクターの外。
-- 書き出しウインドウの対象一覧の実在確認は `BookURLResolver` でメインアクターの外。
+- 書き出しウインドウの対象一覧の実在確認は同定の記録の使うときの判定(`FileRecordStore.judgeForUse`)でメインアクターの外。
 - 「保存データの削除」の実在判定は3値(exists / missing / **unknown**)。アクセス権が無くて確認
   できない本を「消えた」と表示して削除を促さない。判定済みの本は再判定しない。
 - 履歴の削除ウインドウには「実在するか」の列を**意図的に置かない**。
@@ -113,15 +114,17 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 
 繋がっていないボリュームの上の本は、`.withoutMounting` で**約 10ms で `NSFileNoSuchFileError`(4)** ―― 実体が無いときと
 同じコードで失敗する(実測 2026-09-24)。したがって「無い」と言い切る所は、ボリュームが付いているかを**マウントの一覧で**
-別に確かめる(`BookLocationResolver.isVolumeAvailable`、`BookExistenceProbe` の `isOnAnUnmountedVolume`。後者は以前、
-許可済みの共有の上の本を NAS が落ちている間「実体の無い本」に数えていた)。
+別に確かめる(2026-12-06 から同定の共通の判定 `FileJudgement` の 3 段目 ―― `FileIdentityChecks.isVolumeConnected`。以前の
+`BookLocationResolver.isVolumeAvailable`・`BookExistenceProbe` の `isOnAnUnmountedVolume` は、許可済みの共有の上の本を NAS が落ちている間
+「実体の無い本」に数えていた)。
 
-### 存在確認の判定順(LibraryCleanupViewModel.evaluate)
+### 存在確認の判定順(共通の判定 `FileJudgement`。2026-12-06 から)
 
-1. いずれかのストアのブックマークから URL を解決できるなら、開いて `fileExists`(最も確実)。
-2. 解決できなくても許可済みフォルダの配下なら、素のパスの `fileExists` を信用する。
-3. どちらでもなければ、`fileExists` が成功すれば存在する。失敗は「無い」のか「見えない」のか
-   区別できないので `.unknown`。
+1. 記録したパスに在るか(`lstat` はサンドボックスの中でも許可なしで答える ―― docs/plans/file-identity-review-2026-12-06.md §4-8)。
+2. ブックマークが解けるか(繋ぎに行かない)。ゴミ箱の外なら「動いた」、中なら「ゴミ箱の中」。
+3. 記録のボリュームが繋がっているか。繋がっていなければ「未接続」、繋がっていれば「見つからない」。許可が無くて 1 を確かめられず
+   2 も解けないとき・応答しない共有で期限を過ぎたときは「確かめられない」。
+以前は画面ごとに「ブックマーク → 許可済みフォルダなら素のパス → それ以外は分からない」の順で確かめていた(`LibraryCleanupViewModel.evaluate`)。
 
 ### ブックマークの解決は削除されていても成功しうる
 

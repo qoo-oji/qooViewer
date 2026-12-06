@@ -55,9 +55,12 @@ struct MetadataWorkspaceTests {
         workspace.setLocked([book.path], true)
         await workspace.settle()
 
+        // 手がかりは同定の記録に入る(段 8b から行には書かない)。
         let row = try #require(library.metadata.metadata(forBookID: book.path))
-        #expect(row.fileNodeIdentifier == FileNodeIdentifier.current(for: book))
-        #expect(row.bookmarkData != nil)
+        #expect(row.fileNodeIdentifier == nil)
+        let current = try #require(FileNodeIdentifier.current(for: book))
+        #expect(library.fileRecords.node(forPath: book.path)?.inodeNumber == current.inodeNumber)
+        #expect(library.fileRecords.probe(forPath: book.path)?.bookmark != nil)
     }
 
     @Test("シリーズの無い巻だけを持つ登録済みの本は、巻が見え、鍵を外して掛け直しても巻が残る(2026-09-22 の監査)")
@@ -515,7 +518,7 @@ extension MetadataWorkspaceTests {
         ])
 
         // アプリでの順(BookRecordRelocator.apply): ストアとメタデータ生成を付け替えてから、知らせが届く。
-        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], locators: [:], directoryBookIDs: []))
+        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], directoryBookIDs: []))
         generator.relocate(using: change)
         workspace.followRelocation(BookRelocationNotice(change: change))
         await workspace.settle()
@@ -544,7 +547,7 @@ extension MetadataWorkspaceTests {
         let change = FileSystemChange(relocations: [
             .init(from: URL(fileURLWithPath: first), to: URL(fileURLWithPath: moved)),
         ])
-        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], locators: [:], directoryBookIDs: []))
+        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], directoryBookIDs: []))
         generator.relocate(using: change)
         workspace.followRelocation(BookRelocationNotice(change: change))
 

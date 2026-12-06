@@ -155,7 +155,10 @@ struct QooViewerApp: App {
         BookReadingState.self, Bookmark.self,
         // PageRotationOverride(ページごとの画像の向き)は 2026-11-23 に足した(StoreSchemaGuard の世代 6)。
         BookLayoutSettings.self, PageLayoutOverride.self, PageRotationOverride.self, BookMetadata.self,
-        BookLibrary.self, BookCollection.self, CollectionItem.self
+        BookLibrary.self, BookCollection.self, CollectionItem.self,
+        // FileRecord(ファイル・フォルダ 1 つにつき 1 つの同定の記録)は 2026-12-06 に足した(StoreSchemaGuard の世代 8。
+        // docs/plans/file-identity-plan-2026-12-06.md)。
+        FileRecord.self
     ]
 
     /// スキーマの移行に失敗した場合に、ストアファイルを削除して作り直せるよう、URLを
@@ -683,6 +686,7 @@ struct QooViewerApp: App {
             .environmentObject(smartLibraryCatalog)
             // シークレットフォルダ(2026-10-03。右クリックの追加・外す、インスペクタの注意書き)。
             .environmentObject(secretFolderStore)
+            .environmentObject(stores.missingFolderSettings)
             .environmentObject(bookmarkStore)
             .environmentObject(layoutStore)
             .environmentObject(metadataStore)
@@ -1407,6 +1411,7 @@ struct QooViewerApp: App {
                         collectionStore: collectionStore,
                         // メニューバーの文言は起動時の言語で揃える(AppLanguage.menuBarLocale。監査 M-7)。
                         locale: AppLanguage.menuBarLocale,
+                        hasMissingFolderSettings: !stores.missingFolderSettings.entries.isEmpty,
                         openAutoRenameSettings: { [openWindow] in openWindow(id: AutoRenameSettingsWindow.windowID) }
                     )
                 }
@@ -1836,6 +1841,7 @@ struct QooViewerApp: App {
                 .environmentObject(layoutStore)
                 // 「シークレットフォルダ」(2026-10-03)。一覧と、フォルダの中に残っている保存データ・履歴の削除。
                 .environmentObject(secretFolderStore)
+                .environmentObject(stores.missingFolderSettings)
                 .environmentObject(metadataStore)
                 .environmentObject(collectionStore)
                 // 「一般」▸「アップデート」が、アップデーターが動いているか(Debug では動かない)で淡色を決める。
@@ -1920,8 +1926,6 @@ struct QooViewerApp: App {
                 .environment(metadataRulesStore)
                 // 並べる本と値はメタデータ生成から受け取る(2026-09-22。MetadataGenerator)。
                 .environment(\.metadataGenerator, stores.metadataGenerator)
-                // アプリの外で名前を変えた本の保存データの付け替え(2026-09-22)。
-                .environment(\.bookRecordRelocator, stores.bookRecordRelocator)
                 .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
                     .environmentObject(collectionStore)
@@ -2031,6 +2035,7 @@ struct QooViewerApp: App {
                 .environmentObject(autoRenameStore)
                 .environmentObject(keyBindingStore)
                 .environmentObject(secretFolderStore)
+                .environmentObject(stores.missingFolderSettings)
                 .environment(metadataRulesStore)
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)
@@ -2055,6 +2060,7 @@ struct QooViewerApp: App {
                 .environmentObject(autoRenameStore)
                 .environmentObject(keyBindingStore)
                 .environmentObject(secretFolderStore)
+                .environmentObject(stores.missingFolderSettings)
                 .environment(metadataRulesStore)
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)

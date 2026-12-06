@@ -114,6 +114,8 @@ import SwiftUI
 struct FileBrowserTreeView: NSViewRepresentable {
     @ObservedObject var state: FileBrowserState
     @ObservedObject var favoriteLocations: FavoriteLocationStore
+    /// 見つからないよく使う項目(段 5。行の印と右クリックの「場所を指定…」)。
+    @EnvironmentObject var missingFolders: MissingFolderSettings
     let actions: FileBrowserActions
     let outlineWidth: CGFloat
     let locale: Locale
@@ -390,6 +392,10 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private var hasStarted = false
         /// アンマウントのボタンを付けるボリューム(`FileBrowserEntry.isUnmountable`。ボリュームの一覧と一緒に読む)。
         private var unmountableMountPoints: Set<String> = []
+        /// 見つからないフォルダの設定のパス(よく使う項目の行の印。MissingFolderSettings)。
+        private var appliedMissingFolderPaths: Set<String> = []
+        /// 「場所を指定…」で使う記録の表(よく使う項目のストアがつながっているもの)。
+        private weak var missingFolderRecords: FileRecordStore?
         /// アンマウントしている最中のボリューム(`FileBrowserState.unmountingVolumePaths` の写し。ボタンを淡色にし、行に回転表示)。
         private var unmountingMountPoints: Set<String> = []
         /// ツリーの根: グループ(2026-12-05 までは、設定で先頭に「最近の項目」の行も出せた。FileBrowserLocation の型コメント)。
@@ -633,6 +639,12 @@ struct FileBrowserTreeView: NSViewRepresentable {
             if let listing = view.state.loadedFolderListing, listing.serial != appliedPaneListingSerial {
                 appliedPaneListingSerial = listing.serial
                 adoptPaneListing(listing)
+            }
+            // 見つからないよく使う項目の顔ぶれが変わったら、その行の印を描き直す(段 5)。
+            if view.missingFolders.paths != appliedMissingFolderPaths {
+                appliedMissingFolderPaths = view.missingFolders.paths
+                missingFolderRecords = view.favoriteLocations.fileRecords
+                outline.reloadItem(favoritesGroup, reloadChildren: true)
             }
             if view.favoriteLocations.items != appliedFavorites {
                 appliedFavorites = view.favoriteLocations.items
@@ -1354,7 +1366,17 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 cell.icon?.image = FileBrowserIconProvider.folderIcon
                 cell.configure(text: node.name, outlineWidth: outlineWidth)
             }
-            if node.kind == .volume, let path = node.url?.standardizedFileURL.path, unmountableMountPoints.contains(path) {
+            if case .favorite = node.kind, let path = node.url.map({ MountTable.normalized($0.path) }),
+               appliedMissingFolderPaths.contains(path) {
+                // 見つからないよく使う項目(段 5)。印を押すと「場所を指定…」(MissingFolderMark と同じ印・同じ操作)。
+                cell.setAccessory(
+                    symbol: "exclamationmark.triangle.fill",
+                    help: String(localized: "This folder can’t be found. Click to locate it.", language: locale),
+                    outlineWidth: outlineWidth, target: self, action: #selector(locateFavorite(_:))
+                )
+                cell.accessoryButton?.isEnabled = allowsEditingFavorites
+                cell.accessoryButton?.contentTintColor = .systemOrange
+            } else if node.kind == .volume, let path = node.url?.standardizedFileURL.path, unmountableMountPoints.contains(path) {
                 cell.setAccessory(
                     symbol: "eject",
                     help: String(format: String(localized: "Unmount “%@”", language: locale), node.name),
@@ -1790,6 +1812,16 @@ struct FileBrowserTreeView: NSViewRepresentable {
             )
             if case .favorite(let id) = node.kind {
                 menu.addItem(.separator())
+                // 見つからない項目に新しい場所を教える(段 5。仕様 §4: 行に印、右クリックに「場所を指定…」)。
+                let locate = NSMenuItem(
+                    title: String(localized: "Locate…", language: locale),
+                    action: #selector(locateFavorite(_:)), keyEquivalent: ""
+                )
+                locate.target = self
+                locate.representedObject = node.url
+                let isMissing = node.url.map { appliedMissingFolderPaths.contains(MountTable.normalized($0.path)) } ?? false
+                locate.isEnabled = allowsEditingFavorites && isMissing
+                menu.addItem(locate)
                 let item = NSMenuItem(
                     title: String(localized: "Remove from Favorite Locations", language: locale),
                     action: #selector(removeFavorite(_:)), keyEquivalent: ""
@@ -1799,6 +1831,19 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 item.isEnabled = allowsEditingFavorites
                 menu.addItem(item)
             }
+        }
+
+        /// 「場所を指定…」(行の印のボタン・右クリックの項目)。
+        @objc private func locateFavorite(_ sender: Any) {
+            let url: URL? = if let item = sender as? NSMenuItem {
+                item.representedObject as? URL
+            } else if let button = sender as? NSButton, let outline {
+                (outline.item(atRow: outline.row(for: button)) as? Node)?.url
+            } else {
+                nil
+            }
+            guard let url, allowsEditingFavorites else { return UserFeedback.beep() }
+            FolderSettingLocating.locate(path: url.path, fileRecords: missingFolderRecords, locale: locale)
         }
 
         @objc private func removeFavorite(_ sender: NSMenuItem) {

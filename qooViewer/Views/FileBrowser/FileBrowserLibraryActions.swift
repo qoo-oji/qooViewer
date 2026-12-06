@@ -103,7 +103,8 @@ extension FileBrowserActions {
                 addedTitles: result.addedTitles, requestedCount: result.requestedCount,
                 collectionName: result.collectionName,
                 locale: self.preferences?.effectiveLocale ?? .autoupdatingCurrent,
-                skippedSecretCount: result.skippedSecretCount, refusedAsSynced: result.refusedAsSynced
+                skippedSecretCount: result.skippedSecretCount, refusedAsSynced: result.refusedAsSynced,
+                refusedRegistrations: result.refusedRegistrations
             ))
         }
     }
@@ -112,8 +113,16 @@ extension FileBrowserActions {
     /// (CollectionStore.add が弾いたもの)があれば、それも分かるようにする。
     static func addedToCollectionMessage(
         addedTitles: [String], requestedCount: Int, collectionName: String, locale: Locale, skippedSecretCount: Int = 0,
-        refusedAsSynced: Bool = false
+        refusedAsSynced: Bool = false, refusedRegistrations: [FileRegistration.Refusal] = []
     ) -> String {
+        // 登録を断った本(リンク・エイリアス・ゴミ箱の中。仕様 docs/plans/file-identity-spec-2026-12-06.md §2)を添える。
+        if let refusal = CollectionStore.refusedRegistrationMessage(refusedRegistrations, locale: locale) {
+            guard requestedCount > 0 || skippedSecretCount > 0 || refusedAsSynced else { return refusal }
+            return addedToCollectionMessage(
+                addedTitles: addedTitles, requestedCount: requestedCount, collectionName: collectionName, locale: locale,
+                skippedSecretCount: skippedSecretCount, refusedAsSynced: refusedAsSynced
+            ) + " " + refusal
+        }
         // フォルダと同期しているコレクションには足せなかった(CollectionBookAdding.Result.refusedAsSynced)。
         guard !refusedAsSynced else {
             return CollectionStore.syncedAddRefusal(collectionName: collectionName, locale: locale)
@@ -192,8 +201,10 @@ extension FileBrowserActions {
                 }
             ), let self else { return }
             guard !result.added.isEmpty else {
-                if result.refusedBooks.isEmpty, !result.refusedSecret.isEmpty {
-                    self.state?.showToast(SmartLibraryTargetAdding.secretRefusedMessage(result.refusedSecret, locale: locale))
+                if result.refusedBooks.isEmpty, let notice = result.refusalNotice(locale: locale) {
+                    self.state?.showToast(notice)
+                } else if result.refusedBooks.isEmpty {
+                    UserFeedback.beep()
                 } else {
                     // 「本なので足せない」と言うのは本だったフォルダだけ。シークレットフォルダも一緒に選んでいたら、それは別の理由
                     // として添える(以前は選んだフォルダの名前を全部並べ、シークレットフォルダも「本」と書いた。2026-10-04 の
@@ -207,9 +218,7 @@ extension FileBrowserActions {
             }
             // 一緒に選んだシークレットフォルダは足していない。そう添える(X-7)。
             var message = SmartLibraryTargetAdding.addedMessage(result.added, locale: locale)
-            if !result.refusedSecret.isEmpty {
-                message += "\n" + SmartLibraryTargetAdding.secretRefusedMessage(result.refusedSecret, locale: locale)
-            }
+            if let notice = result.refusalNotice(locale: locale) { message += "\n" + notice }
             self.state?.showToast(message)
         }
     }

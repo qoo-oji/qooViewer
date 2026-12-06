@@ -2,51 +2,35 @@ import Foundation
 
 /// 「直前の本へ戻る」の戻り先が、開いたときの場所に今も在るか(2026-09-29。`AppState.refreshLastBookAvailability`)。
 ///
+/// ■ 答えは共通の判定から(2026-12-06、同定の共通化の段 7)
+/// 確かめは `FileRecordStore.judgeForUse`(記録の在るパスは判定の列で、記録の無いパス ―― 棚のフォルダ・画像をまとめた本・
+/// シークレットウインドウの本 ―― はパスだけで)。以前はここが自前で stat していた。
+///
 /// ■ 「無い」と「分からない」を分ける
-/// 無いと答えるのは、**その名前のものが無い**と OS が答えたとき(`ENOENT` / `ENOTDIR`)と、載っていたボリュームが繋がって
-/// いないときだけ。許可が無い・読めない・応答しない、は「分からない」で、ボタンの状態を変えない ―― 読めなかったことを
-/// 「無い」に読み替えると、押せば開ける本のボタンが淡色になる。
+/// 無いと答えるのは、見つからない・ゴミ箱の中・未接続のときと、**動いた**とき。確かめられない(許可が無い・応答しない)は
+/// 「分からない」で、ボタンの状態を変えない ―― 読めなかったことを「無い」に読み替えると、押せば開ける本のボタンが淡色になる。
 ///
 /// ■ 確かめるのは開いたときのパス
-/// ブックマークはたどらない。ボタンが開くのは控えてある URL そのもの(`BookOpenRequest.urls`)なので、本がよそへ移って
-/// いれば、ボタンからは開けない ―― 移った先を見つけて「在る」と答えてはいけない。
-///
-/// nonisolated: `FileIO` の上(メインの外)で走らせる。ボリュームへ問い合わせるので、メインから呼ばない。
+/// ボタンが開くのは控えてある URL そのもの(`BookOpenRequest.urls`)なので、本がよそへ移っていれば、ボタンからは開けない ――
+/// 判定が「動いた」と答えても「在る」にしてはいけない。
 nonisolated enum LastBookPresence: Sendable, Equatable {
     case present
     case absent
     case unknown
 
-    /// `urls` は `BookOpenRequest.urls`。2 件以上なら画像をまとめた 1 冊で、1 枚でも残っていれば開ける
-    /// (`BookLoader.load(imageFiles:)` は無い画像を除いて開く)ので、**どれかが在れば在る**。どれも無ければ無い。
-    static func probe(_ urls: [URL], mounts: MountTable = .current()) -> LastBookPresence {
+    /// `statuses` は控えた URL ごとの判定の答え(答えの無いものは nil)。2 件以上なら画像をまとめた 1 冊で、1 枚でも残っていれば
+    /// 開ける(`BookLoader.load(imageFiles:)` は無い画像を除いて開く)ので、**どれかが在れば在る**。どれも無ければ無い。
+    static func from(_ statuses: [FileJudgement.Status?]) -> LastBookPresence {
         var sawUnknown = false
-        for url in urls {
-            switch probe(url, mounts: mounts) {
-            case .present: return .present
-            case .unknown: sawUnknown = true
-            case .absent: break
+        for status in statuses {
+            switch status {
+            case .present?, .respelled?: return .present
+            case .unverifiable?, nil: sawUnknown = true
+            case .missing?, .inTrash?, .offline?, .moved?: break
             }
         }
-        if urls.isEmpty || sawUnknown { return .unknown }
+        if statuses.isEmpty || sawUnknown { return .unknown }
         return .absent
-    }
-
-    private static func probe(_ url: URL, mounts: MountTable) -> LastBookPresence {
-        // 繋がっていないボリュームは、綴りだけで分かるので触らない(外れたあとも空のフォルダが残ることがある。
-        // MountTable.isOnAnUnmountedVolume のコメント)。
-        if mounts.isOnAnUnmountedVolume(url) { return .absent }
-        // 開くとき(AppState.open)と同じく、ブックマークから解決した URL はスコープを開いてから見る。開かずに見ると、
-        // 在る本がサンドボックスに隠されて見えない。
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        var info = stat()
-        // stat(リンクはたどる): 記号リンクの本は、先が無ければ開けない。
-        if stat(url.path, &info) == 0 { return .present }
-        switch errno {
-        case ENOENT, ENOTDIR: return .absent
-        default: return .unknown
-        }
     }
 }
 

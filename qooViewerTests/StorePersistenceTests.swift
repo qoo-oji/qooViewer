@@ -290,4 +290,26 @@ struct StorePersistenceTests {
         #expect(!addOnly.autoFolderSyncs)
         #expect(!addOnly.isSynced)
     }
+
+    @Test("同定の記録(パス・ブックマーク・inode + UUID・種類)は、開き直しても残る(2026-12-06)")
+    func fileRecordsSurviveReopening() throws {
+        let store = try DisposableStore("file-records")
+        do {
+            let container = try store.openCurrent()
+            container.mainContext.insert(FileRecord(path: "/books/a.cbz", bookmarkData: Data([1, 2]), inodeNumber: 42,
+                                                    volumeUUID: "volume-1", isDirectory: false))
+            container.mainContext.insert(FileRecord(path: "/books/shelf", bookmarkData: nil, inodeNumber: nil,
+                                                    volumeUUID: nil, isDirectory: true))
+            try container.mainContext.save()
+        }
+        let container = try store.openCurrent()
+        let records = try container.mainContext.fetch(FetchDescriptor<FileRecord>()).sorted { $0.path < $1.path }
+        #expect(records.map(\.path) == ["/books/a.cbz", "/books/shelf"])
+        #expect(records[0].bookmarkData == Data([1, 2]))
+        #expect(records[0].inodeNumber == 42)
+        #expect(records[0].volumeUUID == "volume-1")
+        #expect(!records[0].isDirectory)
+        #expect(records[1].bookmarkData == nil)
+        #expect(records[1].isDirectory)
+    }
 }

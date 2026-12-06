@@ -40,7 +40,7 @@ struct QooLibraryExportFile: Codable {
     /// 読める形が変わっただけで書く形は 7 のまま増えていないので、版は上げていない。
     ///
     /// **意図して入れないもの**: フォルダのアクセス権(`FolderAccessStore` /
-    /// `FolderSettingBookmarks`。セキュリティスコープ付きブックマークは書き出した端末でしか
+    /// `LegacyFolderSettingBookmarks`。セキュリティスコープ付きブックマークは書き出した端末でしか
     /// 意味を持たない)、最近開いた本の履歴(同じ理由。`RecentFilesStore.Entry.bookmark`)、
     /// 自動で作り直せるもの(コレクション表紙・サムネイル・スマートライブラリのカタログ・
     /// `MetadataCorpusStore`)。
@@ -248,13 +248,14 @@ struct ExportedBookMetadataEntry: Codable {
 }
 
 extension ExportedBookMetadataEntry {
-    /// DB の行から書き出す形を作る。空の欄は書かない(ファイルを読みやすく、古い版と同じ形に保つ)。
-    init(_ metadata: BookMetadata) {
+    /// DB の行から書き出す形を作る。空の欄は書かない(ファイルを読みやすく、古い版と同じ形に保つ)。識別子は同定の記録の番号
+    /// (`LibraryImportExportService.exportIdentifier`。段 8 ―― 以前は行の列)。
+    init(_ metadata: BookMetadata, identifier: (inodeNumber: Int64?, volumeDeviceNumber: Int64?, volumeUUID: String?)) {
         let values = metadata.values
         func nonEmpty(_ s: String) -> String? { s.isEmpty ? nil : s }
         self.init(
-            bookID: metadata.bookID, inodeNumber: metadata.inodeNumber,
-            volumeDeviceNumber: metadata.volumeDeviceNumber, volumeUUID: metadata.volumeUUID,
+            bookID: metadata.bookID, inodeNumber: identifier.inodeNumber,
+            volumeDeviceNumber: identifier.volumeDeviceNumber, volumeUUID: identifier.volumeUUID,
             author: values.author, title: values.title, series: values.series, seriesIndex: values.volume,
             authors: values.authors.count > 1 ? values.authors : nil,
             genre: nonEmpty(values.genre), event: nonEmpty(values.event), source: nonEmpty(values.source),
@@ -499,8 +500,6 @@ struct ExportedAutoRenameRule: Codable {
         var copy = rule
         copy.targets = rule.targets.map { target in
             var target = target
-            target.bookmark = nil
-            target.volumeUUID = nil
             target.confirmedSignature = nil
             return target
         }

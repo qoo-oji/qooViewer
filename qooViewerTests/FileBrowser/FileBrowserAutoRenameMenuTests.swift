@@ -15,21 +15,28 @@ struct FileBrowserAutoRenameMenuTests {
         let service: AutoRenameService
         let appState: AppState
         let actions = FileBrowserActions()
+        let library: InMemoryLibrary
+        var records: FileRecordStore { library.fileRecords }
 
         init(isPrivate: Bool = false) throws {
             temporary = try TemporaryDirectory("fb-auto-rename-menu")
+            library = try InMemoryLibrary(label: "fb-auto-rename-menu")
             preferences = suite.makePreferences()
             favorites = FavoriteLocationStore(defaults: suite.defaults)
             store = AutoRenameStore(defaults: suite.defaults)
             service = AutoRenameService(
                 store: store, log: AutoRenameActivityLog(defaults: suite.defaults), favorites: favorites,
-                preferences: preferences, hasAccess: { _ in true }
+                preferences: preferences, fileRecords: library.fileRecords, hasAccess: { _ in true }
             )
             appState = AppState(isPrivateWindow: isPrivate, usesPageListCache: false)
             actions.appState = appState
             actions.favoriteLocations = favorites
             actions.autoRenameStore = store
             actions.autoRenameService = service
+        }
+
+        deinit {
+            MainActor.assumeIsolated { library.close() }
         }
 
         func entry(_ url: URL, isDirectory: Bool = true) -> FileBrowserEntry {
@@ -49,7 +56,7 @@ struct FileBrowserAutoRenameMenuTests {
         let library = try fixture.temporary.directory("library")
         let shelf = try fixture.temporary.directory("library/shelf")
         let outside = try fixture.temporary.directory("outside")
-        fixture.favorites.add(library)
+        fixture.favorites.add(path: library.path)
         #expect(fixture.actions.canConfigureAutoRename([fixture.entry(shelf)]))
         #expect(fixture.actions.canConfigureAutoRename([fixture.entry(library)]))
         #expect(!fixture.actions.canConfigureAutoRename([fixture.entry(outside)]))
@@ -61,7 +68,7 @@ struct FileBrowserAutoRenameMenuTests {
 
         let privateFixture = try Fixture(isPrivate: true)
         let privateLibrary = try privateFixture.temporary.directory("library")
-        privateFixture.favorites.add(privateLibrary)
+        privateFixture.favorites.add(path: privateLibrary.path)
         #expect(!privateFixture.actions.canConfigureAutoRename([privateFixture.entry(privateLibrary)]))
     }
 
@@ -69,7 +76,7 @@ struct FileBrowserAutoRenameMenuTests {
     func submenuTogglesTargets() async throws {
         let fixture = try Fixture()
         let library = try fixture.temporary.directory("library")
-        fixture.favorites.add(library)
+        fixture.favorites.add(path: library.path)
         var rule = try #require(fixture.store.addRule())
         rule.find = "x"
         fixture.store.update(rule: rule)
@@ -84,12 +91,13 @@ struct FileBrowserAutoRenameMenuTests {
         #expect(itemTitles == ["New Rule for This Folder…", "Auto Rename Settings…"])
         #expect(toggles().map(\.1) == [false])
 
-        // 入れるほうはブックマークを作る I/O を挟む。時間で見張らず、その Task の完了を待つ
+        // 入れるほうは同定の記録へ登録する I/O を挟む。時間で見張らず、その Task の完了を待つ
         // (以前は 5 秒の期限で見張っていて、CI の混んだ機では期限を過ぎて落ちた)。
         let adding = try #require(fixture.actions.toggleAutoRename(folder: library, ruleID: rule.id))
         await adding.value
         #expect(fixture.store.rule(withID: rule.id)?.targets.first?.path == AutoRename.canonicalPath(library.path))
-        #expect(fixture.store.rule(withID: rule.id)?.targets.first?.bookmark != nil)
+        // 書く入口の確かめを通って、同定の記録に登録される(段 6)。
+        #expect(fixture.records.probe(forPath: AutoRename.canonicalPath(library.path)) != nil)
         #expect(toggles().map(\.1) == [true])
 
         // 外すほうはその場で済む(Task は返らない)。
@@ -101,7 +109,7 @@ struct FileBrowserAutoRenameMenuTests {
     func ineligibleFolderCanStillBeRemoved() async throws {
         let fixture = try Fixture()
         let library = try fixture.temporary.directory("library")
-        let favorite = fixture.favorites.add(library)
+        let favorite = fixture.favorites.add(path: library.path)
         var rule = try #require(fixture.store.addRule())
         rule.find = "x"
         fixture.store.update(rule: rule)
@@ -138,7 +146,7 @@ struct FileBrowserAutoRenameMenuTests {
     func createRuleForFolder() async throws {
         let fixture = try Fixture()
         let library = try fixture.temporary.directory("library")
-        fixture.favorites.add(library)
+        fixture.favorites.add(path: library.path)
         let creating = try #require(fixture.actions.createAutoRenameRule(for: library))
         await creating.value
         #expect(fixture.store.rules.count == 1)
@@ -154,5 +162,23 @@ struct FileBrowserAutoRenameMenuTests {
         let result = await fixture.service.addTarget(folder: outside, toRule: rule.id)
         #expect(result == .ineligible(.outsideFavorites))
         #expect(fixture.store.rule(withID: rule.id)?.targets.isEmpty == true)
+    }
+
+    @Test("リンクそのものは対象にしない(書く入口の確かめ。段 6)。リンク越しに選んだフォルダは実体のパスで足す")
+    func linksAreRefusedAndPathsAreReal() async throws {
+        let fixture = try Fixture()
+        let library = try fixture.temporary.directory("library")
+        let real = try fixture.temporary.directory("library/real")
+        let link = library.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        fixture.favorites.add(path: library.path)
+        let rule = try #require(fixture.store.addRule())
+
+        #expect(await fixture.service.addTarget(folder: link, toRule: rule.id) == .refused(.symbolicLink))
+        #expect(fixture.store.rule(withID: rule.id)?.targets.isEmpty == true)
+
+        let inside = try fixture.temporary.directory("library/real/sub")
+        #expect(await fixture.service.addTarget(folder: link.appendingPathComponent("sub"), toRule: rule.id) == .added)
+        #expect(fixture.store.rule(withID: rule.id)?.targets.map(\.path) == [AutoRename.canonicalPath(inside.path)])
     }
 }

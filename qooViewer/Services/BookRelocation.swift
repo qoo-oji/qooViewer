@@ -14,20 +14,13 @@ import Foundation
 /// - 付け替えるのは `bookID` が移った項目自身か、その配下にある行。
 /// - **移った先のパスにすでに行があるストアでは付け替えない**(`reconcileBookIDIfMoved` と同じ。置き換えで上書きした本の行を黙って
 ///   混ぜない)。
-/// - 別ボリュームへ移した本は inode もブックマークも変わるので、新しい場所で取り直す(`locators`)。同じボリュームの中なら
-///   どちらもそのまま使える(ブックマークは移動に付いていく)。
+/// - 手がかり(識別子・ブックマーク)は行に書き直さない(2026-12-06、同定の共通化の段 8b)。同定の記録の付け替え
+///   (`FileRecordStore.relocate`)がブックマークを取り直す。以前は別ボリュームへ移した本の識別子とブックマークをここで作り、
+///   4 つのストアの行へ書いていた(`locators`)。
 /// - 取り消しで戻したときも、同じ仕組みで元のパスへ戻る(取り消しも `FileOperationService` を通る)。
 nonisolated struct BookRelocationPlan: Sendable {
-    /// 別ボリュームへ移した本の、新しい場所の手がかり。
-    struct Locator: Sendable {
-        let identifier: FileNodeIdentifier?
-        let bookmarkData: Data?
-    }
-
     /// 古い `bookID` → 新しい `bookID`。
     let bookIDs: [String: String]
-    /// 新しい `bookID` → 取り直した手がかり(別ボリュームへ移したものだけ)。
-    let locators: [String: Locator]
     /// 新しい `bookID` のうちフォルダの本(棚のキャプションの付け替えに使う。`derivedTitle`)。
     let directoryBookIDs: Set<String>
 
@@ -70,10 +63,9 @@ nonisolated struct BookRelocationPlan: Sendable {
     }
 
     /// `knownBookIDs`(どれかのストアに行のある本)のうち、`change` で移ったものの付け替えを組む。
-    /// 手がかりの取り直しはファイルに触るので、**メインアクターの外で呼ぶ**。
-    static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: MountTable = .current()) -> BookRelocationPlan {
+    /// 移った先がフォルダかを見るのでファイルに触る ―― **メインアクターの外で呼ぶ**。
+    static func make(knownBookIDs: Set<String>, change: FileSystemChange) -> BookRelocationPlan {
         var bookIDs: [String: String] = [:]
-        var locators: [String: Locator] = [:]
         var directories: Set<String> = []
         // 移った元の祖先を持たない本は、組を 1 つずつ当てる前に外す(パスの深さぶんの辞書引き)。以前は記録のある全冊に
         // `relocatedPath`(組の数ぶん回る)を当てていたので、2 万冊 × 2000 件の一括リネームで数十秒ぶんの CPU を使った
@@ -84,16 +76,10 @@ nonisolated struct BookRelocationPlan: Sendable {
             guard FileSystemChange.mayAffect(old, displaced: displaced),
                   let new = relocator.relocatedPath(for: old), new != old else { continue }
             bookIDs[old] = new
-            let oldURL = URL(fileURLWithPath: old), newURL = URL(fileURLWithPath: new)
             var isDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: new, isDirectory: &isDirectory), isDirectory.boolValue { directories.insert(new) }
-            guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
-            locators[new] = Locator(
-                identifier: FileNodeIdentifier.current(for: newURL),
-                bookmarkData: try? newURL.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-            )
         }
-        return BookRelocationPlan(bookIDs: bookIDs, locators: locators, directoryBookIDs: directories)
+        return BookRelocationPlan(bookIDs: bookIDs, directoryBookIDs: directories)
     }
 
     /// 2 つの計画を合わせる(`BookRecordRelocator.apply` が、計画を作っている間に増えた行のぶんを足す。2026-10-04 のレビューの R4-1)。
@@ -101,7 +87,6 @@ nonisolated struct BookRelocationPlan: Sendable {
     func merging(_ other: BookRelocationPlan) -> BookRelocationPlan {
         BookRelocationPlan(
             bookIDs: bookIDs.merging(other.bookIDs) { mine, _ in mine },
-            locators: locators.merging(other.locators) { mine, _ in mine },
             directoryBookIDs: directoryBookIDs.union(other.directoryBookIDs)
         )
     }
@@ -170,7 +155,7 @@ nonisolated enum PageKeyRelocation {
 ///
 /// ■ なぜこの形か(採らなかった案)
 /// - 画面が `FileSystemChangeCenter` を購読する案: あの箱が運ぶのは**アプリの中の操作**だけで、アプリの外での移動を見つけた経路
-///   (起動後の `ExternalMoveSweeper`・コレクションの実在確認・フォルダの設定の追従・メタデータの編集ウインドウ・本を開いたときの
+///   (起動後の見回り ―― 2026-12-06 から同定の記録の判定 ――・コレクションの実在確認・フォルダの設定の追従・メタデータの編集ウインドウ・本を開いたときの
 ///   `reconcileBookIDIfMoved`)は箱を通らずに付け替える。画面がそれを受けられない。
 /// - 各ストアの知らせに旧 → 新を載せる案: ストアごとに「そのストアで動いた行」しか言えず(移った先に行があれば動かない)、
 ///   メタデータのストアは bookID の無い知らせを出す。画面は 5 つの知らせを継ぎ合わせることになる。

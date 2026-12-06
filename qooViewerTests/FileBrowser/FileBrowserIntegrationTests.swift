@@ -860,7 +860,7 @@ struct FileBrowserIntegrationTests {
     }
 
     @Test("「よく使う項目に登録」はフォルダだけ。登録済みなら淡色、シークレットウインドウでも淡色。読み取り専用モードでは押せる")
-    func addToFavoriteLocations() throws {
+    func addToFavoriteLocations() async throws {
         let fixture = try Fixture("fb-menu-favorite")
         defer { fixture.close() }
         let favorites = FavoriteLocationStore(defaults: fixture.suite.defaults)
@@ -887,13 +887,14 @@ struct FileBrowserIntegrationTests {
         FileBrowserMenuCommand.addToFavoriteLocations.perform(
             in: FileBrowserMenuContext(kind: .folder, entries: [folder], folder: nil), actions: fixture.actions
         )
-        #expect(favorites.contains(folder.url))
+        // 足すのは登録の確かめ(FileIO の上)の後(段 5)。
+        #expect(await eventuallyHere { favorites.contains(folder.url) })
         #expect(favorites.items.count == 1)
         // 登録済みなら淡色。まだのものが混ざっていれば押せて、足すのはそのぶんだけ。
         #expect(!enabled([folder]))
         #expect(enabled([folder, other]))
         fixture.actions.addToFavoriteLocations([folder, other])
-        #expect(favorites.items.count == 2)
+        #expect(await eventuallyHere { favorites.items.count == 2 })
         #expect(!enabled([folder, other]))
     }
 
@@ -1043,7 +1044,7 @@ struct FileBrowserIntegrationTests {
     }
 
     @Test("右クリックの「シークレットフォルダに追加/から外す」: フォルダ 1 つだけ、載っていれば題が「外す」、中のフォルダとシークレットウインドウでは淡色")
-    func secretFolderMenuItem() throws {
+    func secretFolderMenuItem() async throws {
         let fixture = try Fixture("fb-menu-secret-folder")
         defer { fixture.close() }
         let store = SecretFolderStore(defaults: nil)
@@ -1068,7 +1069,8 @@ struct FileBrowserIntegrationTests {
         #expect(!FileBrowserMenuCommand.secretFolder.isEnabled(in: context([folder, inner]), actions: fixture.actions))
 
         FileBrowserMenuCommand.secretFolder.perform(in: context([folder]), actions: fixture.actions)
-        #expect(store.isListed(folder))
+        // 足すのは登録の確かめ(FileIO の上)の後(段 5)。
+        #expect(await eventuallyHere { store.isListed(folder) })
         #expect(FileBrowserMenuCommand.secretFolder.title(in: context([folder]), locale: english, actions: fixture.actions)
             == "Remove from Secret Folders")
         // もうシークレットフォルダの中にあるフォルダは、足しても何も変わらないので淡色。

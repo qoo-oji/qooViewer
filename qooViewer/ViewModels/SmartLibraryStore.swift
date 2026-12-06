@@ -87,7 +87,8 @@ final class SmartLibraryStore: ObservableObject {
     @discardableResult
     func importBackup(
         shelves importedShelves: [SmartShelf], folderPaths: [String],
-        pins importedPins: [SmartFacetField: [SmartFacetValue]], replacingExisting: Bool
+        pins importedPins: [SmartFacetField: [SmartFacetValue]], replacingExisting: Bool,
+        importable: Set<String>? = nil
     ) -> (shelves: Int, folders: Int) {
         if replacingExisting {
             shelves = []
@@ -100,15 +101,22 @@ final class SmartLibraryStore: ObservableObject {
             addedShelves += 1
         }
         var addedFolders = 0
-        let mounts = MountTable.current()
+        var addedPaths: [String] = []
+        let mounts = importable == nil ? MountTable.current() : nil
         for path in folderPaths {
             let normalized = MountTable.normalized(path)
             guard !folders.contains(where: { $0.path == normalized }) else { continue }
             // 繋がっているローカルのボリュームで無いフォルダだけ落とす(繋がっていないボリュームの上のものは残す。
-            // BackupFolderPaths。2026-09-23 の 3 回目の監査の中 5)。
-            guard BackupFolderPaths.shouldImport(normalized, mounts: mounts) else { continue }
+            // BackupFolderPaths。2026-09-23 の 3 回目の監査の中 5)。読み込みは FileIO の上で決めた答え(`importable`)を渡す(段 5)。
+            guard importable?.contains(normalized) ?? BackupFolderPaths.shouldImport(normalized, mounts: mounts ?? .current())
+            else { continue }
             folders.append(Folder(id: UUID(), path: normalized))
+            addedPaths.append(normalized)
             addedFolders += 1
+        }
+        // 取り込んだフォルダも同定の記録に登録する(段 5。外での移動・「見つからない」の判定)。
+        if let fileRecords, !addedPaths.isEmpty {
+            Task { @MainActor in await fileRecords.registerFolderSettings(addedPaths) }
         }
         for (field, values) in importedPins {
             var merged = pins[field] ?? []
@@ -178,6 +186,26 @@ final class SmartLibraryStore: ObservableObject {
         return folders.contains { $0.path == path }
     }
 
+    /// 設定を書く入口の確かめと登録に使う記録の表(AppStores がつなぐ ―― `FileRecordStore.prepareFolderSettings`)。
+    weak var fileRecords: FileRecordStore?
+
+    /// 実体のパス(`FileRecordStore.prepareFolderSettings` の答え)で足す。画面の入口はこちら(段 5)。
+    @discardableResult
+    func addFolder(path: String) -> Folder {
+        let path = MountTable.normalized(path)
+        if let existing = folders.first(where: { $0.path == path }) { return existing }
+        let folder = Folder(id: UUID(), path: path)
+        folders.append(folder)
+        save()
+        return folder
+    }
+
+    func containsFolder(path: String) -> Bool {
+        let path = MountTable.normalized(path)
+        return folders.contains { $0.path == path }
+    }
+
+    /// 渡された URL のパスのまま足す(テストと、確かめ済みのパスを持たない古い経路)。
     @discardableResult
     func addFolder(_ url: URL) -> Folder {
         let path = MountTable.normalized(url.standardizedFileURL.path)

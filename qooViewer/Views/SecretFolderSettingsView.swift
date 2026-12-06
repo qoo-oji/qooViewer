@@ -21,6 +21,8 @@ struct SecretFolderSettingsView: View {
     @EnvironmentObject private var layoutStore: LayoutStore
     @EnvironmentObject private var metadataStore: BookMetadataStore
     @EnvironmentObject private var collectionStore: CollectionStore
+    /// 見つからないシークレットフォルダ(段 5。印と「場所を指定…」)。
+    @EnvironmentObject private var missingFolders: MissingFolderSettings
     @Environment(\.modelContext) private var modelContext
     @Environment(\.locale) private var locale
 
@@ -159,6 +161,10 @@ struct SecretFolderSettingsView: View {
     private func row(for path: String) -> some View {
         let found = counts(in: path)
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            // 見つからないフォルダは印(押すと「場所を指定…」)。段 5。見つからない間は、中の本は記録を残す側になる。
+            if missingFolders.isMissing(path) {
+                MissingFolderMark(path: path, fileRecords: secretFolders.fileRecords)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: (path as NSString).lastPathComponent.isEmpty ? path : (path as NSString).lastPathComponent)
                 Text(verbatim: path)
@@ -246,7 +252,7 @@ struct SecretFolderSettingsView: View {
     }
 
     /// フォルダの中の本の保存データ(「保存データの削除」ウインドウと同じ一式。BookSavedDataEraser)と履歴を消す。
-    /// 開いている本は見送る(ビューアが行を握っている。ExternalMoveSweeper.excludingOpenBooks と同じ考え方)。
+    /// 開いている本は見送る(ビューアが行を握っている。BookRecordRelocator.excludingOpenBooks と同じ考え方)。
     private func deleteData(in folder: String) {
         let openBookIDs = ViewerViewModel.openBookIDs
         let bookIDs = (savedBookIDsByFolder[folder] ?? []).filter { !openBookIDs.contains($0) }
@@ -269,9 +275,17 @@ struct SecretFolderSettingsView: View {
             localized: "Choose folders whose books should leave no history, saved data or metadata.", language: locale
         )
         // 読む権限は要らない(パスで比べるだけ)ので、FolderAccessStore には足さない。
-        WindowSheet.beginChoosing(panel) { urls in
+        // 登録の確かめを通して実体のパスで足す(段 5)。リンク・エイリアス・ゴミ箱の中は足さずに理由を知らせる。
+        WindowSheet.beginChoosing(panel) { [secretFolders, locale] urls in
             guard let urls else { return }
-            secretFolders.add(paths: urls.map { $0.standardizedFileURL.path })
+            Task { @MainActor in
+                let refused = await secretFolders.addFolders(urls)
+                guard let message = CollectionStore.refusedRegistrationMessage(refused, locale: locale) else { return }
+                let alert = NSAlert()
+                alert.messageText = message
+                alert.addButton(withTitle: String(localized: "OK", language: locale))
+                WindowSheet.begin(alert) { _ in }
+            }
         }
     }
 }

@@ -239,4 +239,43 @@ struct LibraryCleanupTests {
         #expect(await waitForExistence(of: bookID, in: viewModel, toBe: .exists))
         #expect(viewModel.missingCount == 1)
     }
+
+    // MARK: - 共通の判定の答え(段 3d の 2。実機の確認の一覧から CI へ移した ―― 2026-12-06、利用者の指示)
+
+    @Test("在るかは共通の判定の答え: 在る・本でないフォルダは「ある」、消えた・ゴミ箱の中は「見つからない」、未接続は「不明」。「場所を指定…」は見つからない物だけ")
+    func existenceFollowsTheSharedJudgement() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let present = try env.book("present.cbz")
+        let shelf = try env.temporary.directory("shelf")
+        let gone = env.id("gone.cbz")
+        let trashed = try env.book("trashed.cbz")
+        let offline = env.id("offline.cbz")
+        // ゴミ箱は記録のブックマークで分かる(パスだけでは、ゴミ箱の中の物は「在る」に見える)。本を開いたときと同じく登録する。
+        let facts = await FileIO.perform { () -> FileRegistration.Facts? in
+            if case .accepted(let facts) = FileRegistration.inspect(trashed.sourceURL, makesBookmark: true) { return facts }
+            return nil
+        }
+        env.library.fileRecords.register(try #require(facts))
+        let trash = try env.temporary.directory(".Trash")
+        try FileManager.default.moveItem(at: trashed.sourceURL, to: trash.appendingPathComponent("trashed.cbz"))
+        // 未接続の答えは判定の口で差す(ボリュームの着脱そのものは FileRecordStoreTests・FileJudgement のテストが見る)。
+        env.library.fileRecords.judgeProbe = { probe, context in
+            probe.path == offline ? .offline : FileJudgement.judge(probe, context: context)
+        }
+        for bookID in [present.id, shelf.path, gone, trashed.id, offline] {
+            env.library.bookmarks.addBookmark(bookID: bookID, pageIndex: 0, name: "b")
+        }
+        let viewModel = env.makeViewModel()
+        #expect(await eventuallyHere { !viewModel.isCheckingExistence && viewModel.rows.count == 5 })
+
+        let existence = Dictionary(uniqueKeysWithValues: viewModel.rows.map { ($0.bookID, $0.existence) })
+        #expect(existence[present.id] == .exists)
+        #expect(existence[shelf.path] == .exists)
+        #expect(existence[gone] == .missing)
+        #expect(existence[trashed.id] == .missing)
+        #expect(existence[offline] == .unknown)
+        let locatable = Set(viewModel.rows.filter(\.offersLocating).map(\.bookID))
+        #expect(locatable == [gone])
+    }
 }

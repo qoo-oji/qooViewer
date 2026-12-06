@@ -521,6 +521,8 @@ final class WelcomeLibraryState: ObservableObject {
             /// スマートライブラリで選んでいる本(パス。2026-09-23)。
             case showSmartBookInFinder(String)
             case showSmartBookInFileBrowser(String)
+            /// 「見つからない項目…」(2026-12-06。MissingItemsDialog が拾う)。
+            case showMissingItems
         }
     }
 

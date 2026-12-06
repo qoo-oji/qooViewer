@@ -106,19 +106,18 @@ enum LibraryImportExportService {
             result.skippedLayoutsBookIDs = skipped
         }
         if selection.includeMetadata {
-            file.metadata = exportMetadata(metadataStore: metadataStore)
+            file.metadata = exportMetadata(metadataStore: metadataStore, records: layoutStore.fileRecords)
         }
         if selection.includeMetadataRules {
             file.metadataRules = metadataRulesStore.exportableRulesBundle
         }
         if selection.includeCollections {
-            file.libraries = await exportCollections(collectionStore: collectionStore)
+            file.libraries = exportCollections(collectionStore: collectionStore)
         }
         if let backupStores {
             if selection.includeReadingStates {
-                file.readingStates = await exportReadingStates(
-                    modelContext: backupStores.modelContext,
-                    bookmarkStore: bookmarkStore, layoutStore: layoutStore
+                file.readingStates = exportReadingStates(
+                    modelContext: backupStores.modelContext, records: layoutStore.fileRecords
                 )
             }
             if selection.includeSmartLibrary {
@@ -142,31 +141,20 @@ enum LibraryImportExportService {
 
     // MARK: - 読書位置の書き出し(2026-09-23)
 
-    /// 読書位置をすべて書き出す。`BookReadingState` はファイルノード識別子を持たないので、
-    /// 同じ本のレイアウト設定が覚えているものを使い、無ければその場で実ファイルから取る
-    /// (`exportLayouts` と同じ手順)。識別子が取れなくても bookID(パス)で書き出す ――
+    /// 読書位置をすべて書き出す。識別子は同定の記録の番号から書く(`exportIdentifier`。2026-12-06、段 8 ―― 以前は同じ本のレイアウトの
+    /// 行が覚えている値を使い、無ければその場で実ファイルから取っていた)。識別子が無くても bookID(パス)で書き出す ――
     /// メタデータと同じで、実ファイルが今そこに無くても書き出せることに意味がある。
     private static func exportReadingStates(
-        modelContext: ModelContext,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore
-    ) async -> [ExportedBookReadingState] {
+        modelContext: ModelContext, records: FileRecordStore?
+    ) -> [ExportedBookReadingState] {
         let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
-        var entries: [ExportedBookReadingState] = []
-        var hints: [(index: Int, hint: BookLocatorHints)] = []
-        for state in states {
-            let identifier = layoutStore.bookLayoutSettings(forBookID: state.bookID)?.fileNodeIdentifier
-            if identifier == nil {
-                hints.append((entries.count, bookLocatorHints(
-                    bookID: state.bookID, fileNodeIdentifier: nil,
-                    bookmarkStore: bookmarkStore, layoutStore: layoutStore
-                )))
-            }
-            entries.append(ExportedBookReadingState(
+        return states.map { state in
+            let identifier = exportIdentifier(forBookID: state.bookID, records: records)
+            return ExportedBookReadingState(
                 bookID: state.bookID,
-                inodeNumber: identifier?.inodeNumber,
-                volumeDeviceNumber: identifier?.volumeDeviceNumber,
-                volumeUUID: identifier?.volumeUUID,
+                inodeNumber: identifier.inodeNumber,
+                volumeDeviceNumber: identifier.volumeDeviceNumber,
+                volumeUUID: identifier.volumeUUID,
                 lastPageIndex: state.lastPageIndex,
                 lastPageKey: state.lastPageKey,
                 displayMode: state.displayModeRaw,
@@ -177,17 +165,19 @@ enum LibraryImportExportService {
                 recordedSourceModificationDate: state.recordedSourceModificationDate,
                 recordedSourceFileSize: state.recordedSourceFileSize,
                 isAtLastPage: state.isAtLastPage ? true : nil
-            ))
+            )
         }
-        // 識別子の取れない本の場所探しと識別子の取得は、まとめて `FileIO` の上で(`locateAll`)。
-        let located = await locateAll(hints.map(\.hint), identifies: true)
-        for (pending, found) in zip(hints, located) {
-            guard let identifier = found?.identifier else { continue }
-            entries[pending.index].inodeNumber = identifier.inodeNumber
-            entries[pending.index].volumeDeviceNumber = identifier.volumeDeviceNumber
-            entries[pending.index].volumeUUID = identifier.volumeUUID
-        }
-        return entries.sorted { $0.bookID < $1.bookID }
+        .sorted { $0.bookID < $1.bookID }
+    }
+
+    /// 書き出す本の識別子(2026-12-06、段 8)。**同定の記録の番号**(inode + ボリューム UUID。値の写しを引くだけで、記録の属性も
+    /// 行も読まず、ファイルにも触らない)。デバイス番号はマウント順で変わるので意味が無く、0 を書く(欄は形のために残す ―― 読み込みは
+    /// inode とボリューム UUID だけで照らす)。記録の無い本(番号が永続しないボリューム・一度も開いていない本)は書かない。
+    /// 以前は行の列から書き、無ければ書き出しの最中に本を探して取り、行にも書き足していた。
+    static func exportIdentifier(forBookID bookID: String, records: FileRecordStore?)
+        -> (inodeNumber: Int64?, volumeDeviceNumber: Int64?, volumeUUID: String?) {
+        guard let node = records?.node(forPath: bookID) else { return (nil, nil, nil) }
+        return (node.inodeNumber, 0, node.volumeUUID)
     }
 
     // MARK: - スマートライブラリの書き出し(2026-09-23)
@@ -209,148 +199,126 @@ enum LibraryImportExportService {
     /// 他のカテゴリと違い「ファイルが見つからなかった本」を集めていない(ExportResultへも
     /// 積まない)。メタデータは本の中身に一切依存しない情報で、書き出すために実ファイルを
     /// 開く必要が無く、ファイルが今そこにあるかどうかは書き出せるかどうかに影響しないため。
-    private static func exportMetadata(metadataStore: BookMetadataStore) -> [ExportedBookMetadataEntry] {
+    private static func exportMetadata(metadataStore: BookMetadataStore, records: FileRecordStore?) -> [ExportedBookMetadataEntry] {
         metadataStore.allMetadata()
-            .map(ExportedBookMetadataEntry.init)
+            .map { ExportedBookMetadataEntry($0, identifier: exportIdentifier(forBookID: $0.bookID, records: records)) }
             // 出力の並びを安定させる(allMetadata()は辞書の値のため順不同)。同じ内容の
             // ライブラリから書き出したJSONが毎回同じ並びになり、差分を取りやすい。
             .sorted { $0.bookID < $1.bookID }
     }
 
-    // MARK: - 本の場所を探す
+    // MARK: - 本の場所(2026-12-06、同定の共通化の段 8)
 
-    // bookIDからこの本のURLを解決する(以前の `resolveURL`)。
+    // 保存データの本の場所は、同定の記録から求める。読み込みは 1 冊ずつ: (1) JSON の inode + ボリューム UUID で記録を引き、その記録の
+    // パスで、(2) 引けなければ JSON のパスで、`StoredBookLocator.locateNow`(共通の判定。手がかりは記録のブックマーク)。見つけた本で
+    // 記録の無いものは登録する(`FileRegistration.inspect` → `register`)。リンク・エイリアスそのもの・ゴミ箱の中なら、その本の保存データは
+    // 読み込まない(仕様 §2)。メインでは値を写すだけ(1 冊あたり辞書の引き 2 回)、ファイルに触るのはまとめて 1 回の FileIO の上。
     //
-    // ユーザー要望: iノード番号による管理に変更したい。ファイルノード識別子(fileNodeIdentifier)が
-    // 分かっている場合は、まずそれを手がかりに(レイアウト/ブックマークいずれかの)
-    // ローカルのセキュリティスコープ付きブックマークから現在の実際のURLを解決できないか試す。
-    // この方法なら、エクスポート後にファイルがリネーム・移動されていても正しく解決できる
-    // (JSONのbookID(パス)は参考情報として残すが、この解決処理では優先して使わない)。
-    // 手がかりが無い/見つからない場合のみ、従来通りbookID(パス)に基づく解決(ブックマーク由来・
-    // レイアウト由来のどちらかのセキュリティスコープ付きブックマーク、それも無ければ生パス)にフォールバックする。
-    //
-    // ■ 解決はメインの外でまとめて(2026-10-11 の規約監査)
-    // 以前は `resolveURL` がメインで同期に、1 冊ごとにブックマークを解いて存在を確かめていた(書き出し・取り込みの全カテゴリで、
-    // 本の数だけ)。応答しない共有の上の本が 1 冊あるだけで、その 1 冊で約 30 秒メインが止まった。いまはコレクションの取り込み
-    // (2026-09-13)と同じ形 ―― メインでは手がかり(ブックマークのバイト列)を集めるだけ(`bookLocatorHints`)、解決と存在確認・
-    // 識別子の取得は `FileIO` の上で(`locate` / `locateAll`)。手がかりの優先順は以前と同じ(識別子が一致する
-    // レイアウト → ブックマーク、次に bookID のブックマーク → レイアウト、最後に記録したパス。2026-10-24 までは識別子が一致する
-    // お気に入りが先頭だった)。違いは、確かめる前にセキュリティスコープを開くこと(許可の無い場所の本も見つかる。
-    // StoredBookLocator と同じ)。
+    // 以前(`bookLocatorHints`・`gatherHints`・`FileNodeIndexes`・`locate`)は、JSON の識別子と一致する**行のブックマーク**を 3 つの
+    // ストアから集め、1 つずつ解いて `fileExists` を見ていた(行の索引を段ごとに作り直しながら)。
 
-    /// 手がかりで見つけた本の場所。
-    nonisolated struct LocatedBook: Sendable {
-        let url: URL
-        /// 見つけた場所の今の識別子(`locate(_:identifies:)` に true を渡したときだけ)。
-        let identifier: FileNodeIdentifier?
+    /// 1 冊ぶんの手がかり(メインで写した値。FileIO へ渡す)。
+    nonisolated struct BookLocatorMaterial: Sendable {
+        /// JSON(または行)に書いてあるパス。
+        let bookID: String
+        /// 場所を求める材料(記録のパスと、記録のブックマーク)。
+        let material: StoredBookLocator.Material
+        /// 記録がある(見つけても登録は要らない)。
+        let isRecorded: Bool
     }
 
-    /// 手がかりから本の場所を探す。**ブロッキングする**(ボリュームへの問い合わせ)ので、`FileIO` の上で呼ぶ。
-    ///
-    /// - Parameter identifies: 見つけた場所の識別子も求めるか(スコープを開いている間に求める)。
-    nonisolated static func locate(_ hints: BookLocatorHints, identifies: Bool) -> LocatedBook? {
-        for data in hints.bookmarks {
-            guard let url = BookmarkResolution.resolve(data) else { continue }
+    /// 見つけた場所。
+    nonisolated enum BookLocation: Sendable {
+        /// 見つかった。`registration` は記録の無い本の登録の材料(登録済み・登録しないときは nil)。
+        case found(URL, registration: FileRegistration.Facts?)
+        /// リンク・エイリアスそのもの・ゴミ箱の中(仕様 §2。保存データを読み込まない)。
+        case refused
+        case notFound
+
+        var url: URL? {
+            if case .found(let url, _) = self { return url }
+            return nil
+        }
+    }
+
+    @MainActor
+    static func locatorMaterial(
+        bookID: String, inodeNumber: Int64?, volumeUUID: String?, records: FileRecordStore?
+    ) -> BookLocatorMaterial {
+        var path = MountTable.normalized(bookID)
+        if let inodeNumber, let volumeUUID, let records,
+           let recorded = records.path(forNode: .init(inodeNumber: inodeNumber, volumeUUID: volumeUUID)) {
+            path = recorded
+        }
+        return BookLocatorMaterial(
+            bookID: bookID, material: StoredBookLocator.material(forRecordedPath: path, records: records),
+            isRecorded: records?.probe(forPath: path) != nil)
+    }
+
+    /// 1 冊の場所。**ブロッキングする**ので FileIO の上で。
+    /// - Parameter registers: 見つけた本で記録の無いものを登録の材料にするか(読み込みだけ。書き出しは記録を作らない)。
+    nonisolated static func locate(
+        _ material: BookLocatorMaterial, context: FileJudgement.Context, registers: Bool
+    ) -> BookLocation {
+        switch StoredBookLocator.locateNow(material.material, purpose: .background, context: context) {
+        case .found(let url):
+            guard registers, !material.isRecorded else { return .found(url, registration: nil) }
             let didAccess = url.startAccessingSecurityScopedResource()
             defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            return LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url) : nil)
-        }
-        guard hints.fallsBackToRecordedPath else { return nil }
-        let recorded = URL(fileURLWithPath: hints.bookID)
-        guard FileManager.default.fileExists(atPath: recorded.path) else { return nil }
-        return LocatedBook(url: recorded, identifier: identifies ? FileNodeIdentifier.current(for: recorded) : nil)
-    }
-
-    /// 何冊ぶんもまとめて、1 回の `FileIO` で探す(並びは `hints` のまま)。
-    static func locateAll(_ hints: [BookLocatorHints], identifies: Bool) async -> [LocatedBook?] {
-        guard !hints.isEmpty else { return [] }
-        return await FileIO.perform(qos: .utility) { hints.map { locate($0, identifies: identifies) } }
-    }
-
-    /// 1 冊ぶんの手がかりを集める(解決はしない。メインで DB を読むだけ)。
-    ///
-    /// - Parameter indexes: 識別子で引く索引(`FileNodeIndexes`)。行を書き換えない段でだけ渡す。nil なら全行から(答えは同じ)。
-    /// - Parameter collectionStore: 渡せば、識別子が一致するコレクションの行のブックマークも最後に試す(コレクションの取り込み)。
-    private static func bookLocatorHints(
-        bookID: String, fileNodeIdentifier: FileNodeIdentifier?,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
-        collectionStore: CollectionStore? = nil, indexes: FileNodeIndexes? = nil
-    ) -> BookLocatorHints {
-        var bookmarks: [Data] = []
-        if let fileNodeIdentifier {
-            bookmarks += layoutStore.bookmarkDataCandidates(matching: fileNodeIdentifier, index: indexes?.layouts)
-            bookmarks += bookmarkStore.bookmarkDataCandidates(matching: fileNodeIdentifier, index: indexes?.bookmarks)
-        }
-        bookmarks += bookmarkStore.bookmarks(forBookID: bookID).compactMap(\.bookmarkData)
-        if let data = layoutStore.bookLayoutSettings(forBookID: bookID)?.bookmarkData {
-            bookmarks.append(data)
-        }
-        if let fileNodeIdentifier, let collectionStore {
-            bookmarks += collectionStore.bookmarkDataCandidates(matching: fileNodeIdentifier, index: indexes?.collections)
-        }
-        return BookLocatorHints(bookID: bookID, bookmarks: bookmarks)
-    }
-
-    /// 取り込む全件の手がかりを集める(行を書き換えない段の頭で。識別子の索引を作って使い、ときどきメインを譲る ―― 譲った後は
-    /// 索引を取り直す。`yieldPeriodically`)。
-    private static func gatherHints(
-        _ books: [(bookID: String, identifier: FileNodeIdentifier?)],
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore
-    ) async -> [BookLocatorHints] {
-        var indexes = FileNodeIndexes(layoutStore: layoutStore, bookmarkStore: bookmarkStore)
-        var hints: [BookLocatorHints] = []
-        hints.reserveCapacity(books.count)
-        for (index, book) in books.enumerated() {
-            if await yieldPeriodically(index) {
-                indexes = FileNodeIndexes(layoutStore: layoutStore, bookmarkStore: bookmarkStore)
+            switch FileRegistration.inspect(url, makesBookmark: true) {
+            case .accepted(let facts): return .found(url, registration: facts)
+            case .refused: return .refused
+            case .notFound: return .notFound
             }
-            hints.append(bookLocatorHints(
-                bookID: book.bookID, fileNodeIdentifier: book.identifier,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore, indexes: indexes
-            ))
-        }
-        return hints
-    }
-
-    /// 識別子で行を引く索引を、取り込みの 1 段ぶん作ったもの(2026-10-05 の効率の監査 A5)。以前は 1 件ごとに各ストアの全行を
-    /// なめ直し(読み込むメタデータの行数 × ほかのストアの行数)、メインを止めた。**その段の間、レイアウト・ブックマーク・
-    /// コレクションの行を書き換えないときだけ**使う(メタデータ・読書位置の取り込み、コレクションの取り込みの手がかり集め)。
-    private struct FileNodeIndexes {
-        let layouts: FileNodeIndex<BookLayoutSettings>
-        let bookmarks: FileNodeIndex<Bookmark>
-        var collections: FileNodeIndex<CollectionItem>?
-
-        @MainActor
-        init(layoutStore: LayoutStore, bookmarkStore: BookmarkStore, collectionStore: CollectionStore? = nil) {
-            layouts = layoutStore.fileNodeIndex()
-            bookmarks = bookmarkStore.fileNodeIndex()
-            collections = collectionStore?.fileNodeIndex()
+        case .inTrash:
+            return .refused
+        case .offline, .missing, .unverifiable:
+            return .notFound
         }
     }
 
-    /// bookIDの本を実際に読み込む(URL解決 + セキュリティスコープの開始/終了 + BookLoader)。
-    /// 失敗した場合(URLが解決できない/ファイルが見つからない/読み込みエラー)はnilを返す。
+    /// 何冊ぶんもまとめて、1 回の `FileIO` で(並びは `materials` のまま)。
+    static func locateAll(_ materials: [BookLocatorMaterial], registers: Bool) async -> [BookLocation] {
+        guard !materials.isEmpty else { return [] }
+        return await FileIO.perform(qos: .utility) {
+            let context = FileJudgement.Context.current()
+            return materials.map { locate($0, context: context, registers: registers) }
+        }
+    }
+
+    /// 見つけた本を記録へ登録する(まとめて 1 回の保存)。
+    @MainActor
+    static func register(_ locations: [BookLocation], in records: FileRecordStore?) {
+        guard let records else { return }
+        var registered = false
+        for location in locations {
+            guard case .found(_, let facts?) = location else { continue }
+            records.register(facts, saving: false)
+            registered = true
+        }
+        if registered { records.save() }
+    }
+
+    /// bookIDの本を実際に読み込む(場所 + セキュリティスコープの開始/終了 + BookLoader)。
+    /// 失敗した場合(見つからない/リンク・ゴミ箱の中/読み込みエラー)はnilを返す。
     ///
-    /// 場所の解決と、読み込んだ本の居場所の事実(識別子・指紋・ブックマーク。`BookSourceFacts`)は `FileIO` の上で求める
-    /// (`resolveURL` から置き換えた節のコメント)。返す本の `sourceFacts` が埋まっているので、レイアウトの行を作る書き込み
-    /// (`LayoutStore.applyImportedLayout`)もメインでファイルに触らない。
+    /// 場所は同定の記録から(上の節)。読み込んだ本の居場所の事実(識別子・指紋・ブックマーク。`BookSourceFacts`)は `FileIO` の上で
+    /// 求める。返す本の `sourceFacts` が埋まっているので、レイアウトの行を作る書き込み(`LayoutStore.applyImportedLayout`)もメインで
+    /// ファイルに触らない。
     ///
-    /// - Parameter makesBookmark: 行に添えるブックマークも作るか(レイアウトの取り込み ―― 行を作る ―― だけ。識別子しか使わない
-    ///   ブックマークの書き出し・取り込みでは作らない)。
+    /// - Parameter makesBookmark: 行に添えるブックマークも作るか(レイアウトの取り込み ―― 行を作る ―― だけ)。
+    /// - Parameter registers: 見つけた本で記録の無いものを登録するか(読み込みだけ。書き出しは記録を作らない)。
     private static func loadBook(
-        bookID: String, fileNodeIdentifier: FileNodeIdentifier?,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
-        cachesPageList: Bool, makesBookmark: Bool
+        bookID: String, inodeNumber: Int64?, volumeUUID: String?, records: FileRecordStore?,
+        cachesPageList: Bool, makesBookmark: Bool, registers: Bool
     ) async -> MangaBook? {
         // StackNest の参照ファイルの本は、保存データの書き出しでも読み込みでも本を読み込まない(読み込みは StackNest へ問い合わせる。
         // 読み込みでは `apply` が先に外している ―― removingStackNestBooks)。
         guard !isStackNestReferenceFile(bookID) else { return nil }
-        let hints = bookLocatorHints(
-            bookID: bookID, fileNodeIdentifier: fileNodeIdentifier,
-            bookmarkStore: bookmarkStore, layoutStore: layoutStore
-        )
-        guard let url = await FileIO.perform(qos: .utility, { locate(hints, identifies: false)?.url }) else { return nil }
+        let material = locatorMaterial(bookID: bookID, inodeNumber: inodeNumber, volumeUUID: volumeUUID, records: records)
+        let locations = await locateAll([material], registers: registers)
+        guard let url = locations.first?.url else { return nil }
+        if registers { register(locations, in: records) }
         let didAccess = url.startAccessingSecurityScopedResource()
         defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
         guard var book = try? await BookLoader.load(from: url, cachesPageList: cachesPageList) else { return nil }
@@ -374,28 +342,15 @@ enum LibraryImportExportService {
                 .sorted { $0.pageIndex < $1.pageIndex }
                 .map { (pageKey: $0.pageKey, pageIndex: $0.pageIndex, name: $0.name) }
             guard !bookmarks.isEmpty else { continue }
-            // 同じbookIDのBookmark行はすべて同じファイルノード識別子を記録しているはずのため、
-            // 最初に見つかった値をこの本の識別子として使う(1件も記録が無い場合はnilのまま)。
-            var fileNodeIdentifier = bookmarkStore.bookmarks(forBookID: group.bookID).lazy.compactMap(\.fileNodeIdentifier).first
+            // 識別子は同定の記録の番号(`exportIdentifier`。段 8 ―― 以前は行の値、無ければ読み込んだ本から取り、行にも書き足していた)。
+            let identifier = exportIdentifier(forBookID: group.bookID, records: layoutStore.fileRecords)
+            // 本を読み込むのは、古い行のページ番号を鍵へ直すため(下)。場所は同定の記録から。書き出しは記録を作らない。
             guard let book = await loadBook(
-                bookID: group.bookID, fileNodeIdentifier: fileNodeIdentifier,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                cachesPageList: cachesPageList, makesBookmark: false
+                bookID: group.bookID, inodeNumber: nil, volumeUUID: nil, records: layoutStore.fileRecords,
+                cachesPageList: cachesPageList, makesBookmark: false, registers: false
             ) else {
                 skipped.append(group.bookID)
                 continue
-            }
-            // ユーザー要望(後方互換性): この本のブックマークに1件も識別子が無かった場合でも、
-            // 本自体は(パスなどを手がかりに)実際に読み込めている=実在が確認できているため、
-            // 今読み込めたbook.sourceURLから識別子を取得し直し、書き出すJSONに含める。
-            // ついでにDB側の該当行にも補完しておく(BookmarkStore.backfillFileNodeIdentifier参照。
-            // 次回以降のエクスポートで再び同じ手間をかけずに済む)。
-            // 識別子は読み込みと一緒に FileIO の上で求めてある(`loadBook` の `sourceFacts`)。
-            if fileNodeIdentifier == nil {
-                fileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
-                if let fileNodeIdentifier {
-                    bookmarkStore.backfillFileNodeIdentifier(forBookID: group.bookID, identifier: fileNodeIdentifier)
-                }
             }
             let settings = layoutStore.bookLayoutSettings(forBookID: group.bookID)
             let excludedKeys = Set(
@@ -423,9 +378,9 @@ enum LibraryImportExportService {
             result.append(
                 ExportedBookmarkEntry(
                     bookID: group.bookID,
-                    inodeNumber: fileNodeIdentifier?.inodeNumber,
-                    volumeDeviceNumber: fileNodeIdentifier?.volumeDeviceNumber,
-                    volumeUUID: fileNodeIdentifier?.volumeUUID,
+                    inodeNumber: identifier.inodeNumber,
+                    volumeDeviceNumber: identifier.volumeDeviceNumber,
+                    volumeUUID: identifier.volumeUUID,
                     bookmarks: entries
                 )
             )
@@ -433,28 +388,24 @@ enum LibraryImportExportService {
         return (result, skipped)
     }
 
-    /// レイアウト設定はpageKeyをそのまま使うため、本を読み込み直す必要が無く軽量に書き出せる。
+    /// レイアウト設定はpageKeyをそのまま使うため、本を読み込み直す必要が無く軽量に書き出せる。識別子は同定の記録の番号
+    /// (`exportIdentifier`。段 8 ―― 以前は行の値、無ければ見つけた本から取り、行にも書き足していた)。
     ///
-    /// ユーザー要望(後方互換性): 識別子を持たない古いBookLayoutSettings行についても、
-    /// LayoutStore.resolvedURL(bookmarkData:bookID:)(FileIO の上)でファイルの実在が確認できる場合は、そこから
-    /// 改めて識別子を取得してJSONに含める(ついでにDB側にも補完しておく。exportBookmarksの
-    /// 同種の処理と同じ理由)。resolvedURL自体はbookmarkDataの解決またはbookIDの生パスへの
-    /// フォールバックのどちらもfileExistsで確認済みのURLしか返さないため、ここで本自体を
-    /// 読み込み直す(BookLoader)必要は無い。
-    ///
-    /// 存在の確かめと識別子の取得は、まとめて `FileIO` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで解いていた)。
+    /// ファイルが見つからなかった本のパスを、書き出しの画面の下にまとめて出す(ユーザー要望。レイアウト設定そのものは実ファイルの
+    /// 有無に関わらず書き出す)。在るかの確かめは保存データから本の場所を割り出す口(`StoredBookLocator`)で、まとめて `FileIO` の上。
     private static func exportLayouts(layoutStore: LayoutStore) async -> ([ExportedBookLayoutEntry], [String]) {
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
         var entries: [ExportedBookLayoutEntry] = []
-        var probes: [(bookmarkData: Data?, bookID: String, needsIdentifier: Bool)] = []
+        var materials: [StoredBookLocator.Material] = []
+        let records = layoutStore.fileRecords
         for bookID in layoutStore.layoutBookIDs {
             let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
             let overrides = layoutStore.pageOverrides(forBookID: bookID)
             let rotations = layoutStore.pageRotations(forBookID: bookID)
             guard settings != nil || !overrides.isEmpty || !rotations.isEmpty else { continue }
 
-            let fileNodeIdentifier = settings?.fileNodeIdentifier
-            probes.append((settings?.bookmarkData, bookID, fileNodeIdentifier == nil))
+            let identifier = exportIdentifier(forBookID: bookID, records: records)
+            materials.append(StoredBookLocator.material(forBookID: bookID, bookmarkStore: nil, layoutStore: layoutStore))
 
             var pages: [String: ExportedPageState] = [:]
             for override in overrides {
@@ -463,9 +414,9 @@ enum LibraryImportExportService {
             entries.append(
                 ExportedBookLayoutEntry(
                     bookID: bookID,
-                    inodeNumber: fileNodeIdentifier?.inodeNumber,
-                    volumeDeviceNumber: fileNodeIdentifier?.volumeDeviceNumber,
-                    volumeUUID: fileNodeIdentifier?.volumeUUID,
+                    inodeNumber: identifier.inodeNumber,
+                    volumeDeviceNumber: identifier.volumeDeviceNumber,
+                    volumeUUID: identifier.volumeUUID,
                     layout: ExportedBookLayout(
                         readingDirection: settings?.readingDirectionOverride?.stableID,
                         forcedDisplayMode: settings?.forcedDisplayMode?.stableID,
@@ -477,35 +428,12 @@ enum LibraryImportExportService {
             )
         }
 
-        // (見つかったか, 今の識別子)。識別子は記録に無い本だけ求める。
-        let sendableProbes = probes
-        let probed: [(found: Bool, identifier: FileNodeIdentifier?)] = await FileIO.perform(qos: .utility) {
-            sendableProbes.map { probe in
-                guard let url = LayoutStore.resolvedURL(bookmarkData: probe.bookmarkData, bookID: probe.bookID) else {
-                    return (false, nil)
-                }
-                guard probe.needsIdentifier else { return (true, nil) }
-                let didAccess = url.startAccessingSecurityScopedResource()
-                defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-                return (true, FileNodeIdentifier.current(for: url))
-            }
+        let sendableMaterials = materials
+        let found: [Bool] = await FileIO.perform(qos: .utility) {
+            let context = FileJudgement.Context.current()
+            return sendableMaterials.map { StoredBookLocator.resolveNow($0, purpose: .background, context: context) != nil }
         }
-
-        // ユーザー要望: ファイルが見つからなかった本のパスを、書き出しの画面の下にまとめて出すために
-        // 集めておく(レイアウト設定自体は従来通り、実ファイルの有無に関わらずエクスポートする)。
-        var skipped: [String] = []
-        for (index, result) in probed.enumerated() {
-            let bookID = probes[index].bookID
-            if let identifier = result.identifier {
-                entries[index].inodeNumber = identifier.inodeNumber
-                entries[index].volumeDeviceNumber = identifier.volumeDeviceNumber
-                entries[index].volumeUUID = identifier.volumeUUID
-                layoutStore.backfillFileNodeIdentifier(forBookID: bookID, identifier: identifier)
-            }
-            if !result.found {
-                skipped.append(bookID)
-            }
-        }
+        let skipped = zip(entries, found).filter { !$0.1 }.map(\.0.bookID)
         return (entries, skipped)
     }
 
@@ -514,19 +442,13 @@ enum LibraryImportExportService {
     /// ライブラリ → コレクション → 本を、ストアの公開APIだけを経由して書き出す。
     ///
     /// レイアウトと違い「ファイルが見つからなかった本」を`ExportResult`へ積まない ―― 参考情報
-    /// (パス・タイトル・追加日時)だけで書き出せるうえ、書き出しのたびに全冊ぶんのブックマーク
-    /// 解決を走らせると、未接続のボリューム上の本があるだけで1件あたり秒単位ブロックしうる。
-    /// 識別子を持たない古い行についてだけ、実体を1回探して補完する(exportLayoutsの同種の
-    /// 処理と同じ理由)。
+    /// (パス・タイトル・追加日時)だけで書き出せる。識別子は同定の記録の番号(`exportIdentifier`。段 8 ―― 以前は行の値、無ければ
+    /// 実体を探して取り、行にも書き足していた)。ファイルには触らない。
     ///
     /// 並びは追加日時の昇順で固定する。同じ内容のライブラリから書き出したJSONが毎回同じ並びに
     /// なり、差分を取りやすい(exportMetadataがbookID順に揃えているのと同じ理由)。
-    ///
-    /// 識別子を持たない行の実体探しと識別子の取得は、まとめて `FileIO` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで
-    /// 解いていた)。
-    private static func exportCollections(collectionStore: CollectionStore) async -> [ExportedLibrary] {
-        // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。識別子の欄は後から埋める。
-        var missing: [(path: [Int], bookID: String, bookmarkData: Data)] = []
+    private static func exportCollections(collectionStore: CollectionStore) -> [ExportedLibrary] {
+        let records = collectionStore.fileRecords
         var libraries: [ExportedLibrary] = []
         for library in collectionStore.libraries {
             var collections: [ExportedCollection] = []
@@ -535,15 +457,12 @@ enum LibraryImportExportService {
             for collection in collectionStore.collections(in: library, sort: .dateAddedAscending, applyingPins: false) {
                 var books: [ExportedCollectionBook] = []
                 for item in collectionStore.items(in: collection, sort: .dateAddedAscending) {
-                    let identifier = item.fileNodeIdentifier
-                    if identifier == nil {
-                        missing.append(([libraries.count, collections.count, books.count], item.bookID, item.bookmarkData))
-                    }
+                    let identifier = exportIdentifier(forBookID: item.bookID, records: records)
                     books.append(ExportedCollectionBook(
                         bookID: item.bookID,
-                        inodeNumber: identifier?.inodeNumber,
-                        volumeDeviceNumber: identifier?.volumeDeviceNumber,
-                        volumeUUID: identifier?.volumeUUID,
+                        inodeNumber: identifier.inodeNumber,
+                        volumeDeviceNumber: identifier.volumeDeviceNumber,
+                        volumeUUID: identifier.volumeUUID,
                         title: item.title,
                         addedAt: item.addedAt
                     ))
@@ -569,24 +488,6 @@ enum LibraryImportExportService {
                 pinnedLastCollection: collectionStore.pinnedLastCollection(in: library)?.name,
                 collections: collections
             ))
-        }
-
-        let bookmarks = missing.map(\.bookmarkData)
-        let identifiers: [FileNodeIdentifier?] = await FileIO.perform(qos: .utility) {
-            bookmarks.map { data in
-                guard let url = CollectionStore.existingURL(fromBookmark: data) else { return nil }
-                let didAccess = url.startAccessingSecurityScopedResource()
-                defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-                return FileNodeIdentifier.current(for: url)
-            }
-        }
-        for (pending, identifier) in zip(missing, identifiers) {
-            guard let identifier else { continue }
-            let (l, c, b) = (pending.path[0], pending.path[1], pending.path[2])
-            libraries[l].collections[c].books[b].inodeNumber = identifier.inodeNumber
-            libraries[l].collections[c].books[b].volumeDeviceNumber = identifier.volumeDeviceNumber
-            libraries[l].collections[c].books[b].volumeUUID = identifier.volumeUUID
-            collectionStore.backfillFileNodeIdentifier(forBookID: pending.bookID, identifier: identifier)
         }
         return libraries
     }
@@ -795,20 +696,26 @@ enum LibraryImportExportService {
                 )
             }
             if let smart = file.smartLibrary, policies.smartLibrary != .ignore {
+                // 在るかの確かめは FileIO の上で(段 5。BackupFolderPaths.importable)。
+                let importable = await BackupFolderPaths.importable(smart.folderPaths)
                 let added = backupStores.smartLibrary.importBackup(
                     shelves: smart.shelves, folderPaths: smart.folderPaths,
-                    pins: decodePins(smart.pins), replacingExisting: policies.smartLibrary == .overwrite
+                    pins: decodePins(smart.pins), replacingExisting: policies.smartLibrary == .overwrite,
+                    importable: importable
                 )
                 summary.smartLibraryImportedShelves += added.shelves
                 summary.smartLibraryImportedFolders += added.folders
             }
             if let browser = file.fileBrowser, policies.fileBrowser != .ignore {
                 let replacing = policies.fileBrowser == .overwrite
+                let importable = await BackupFolderPaths.importable(browser.favoriteLocationPaths)
                 summary.fileBrowserImportedLocations += backupStores.favoriteLocations.importBackup(
-                    paths: browser.favoriteLocationPaths, replacingExisting: replacing
+                    paths: browser.favoriteLocationPaths, replacingExisting: replacing, importable: importable
                 )
+                let importedRules = browser.autoRenameRules.map(\.rule)
+                let importableTargets = await BackupFolderPaths.importable(AutoRenameStore.targetPaths(of: importedRules))
                 summary.fileBrowserImportedAutoRenameRules += backupStores.autoRename.importBackup(
-                    rules: browser.autoRenameRules.map(\.rule), replacingExisting: replacing
+                    rules: importedRules, replacingExisting: replacing, importable: importableTargets
                 )
             }
             // シークレットフォルダは足すだけ(上書きでも外さない。QooLibraryExportFile.secretFolders のコメント)。
@@ -888,13 +795,13 @@ enum LibraryImportExportService {
             let existing = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
             return Dictionary(existing.map { ($0.bookID, $0) }, uniquingKeysWith: { first, _ in first })
         }
-        // 他のカテゴリと同じく、ファイルノード識別子での照合を優先する(別の端末・移動後で
-        // パスが変わっていても引き継げる)。手がかりはメインで集め(この段は読書位置の行しか書かないので、識別子の索引を作って
-        // 使う ―― FileNodeIndexes。メインを譲った後は取り直す)、解決はまとめて FileIO の上で(`locateAll`)。
-        let located = await locateAll(await gatherHints(
-            entries.map { ($0.bookID, $0.fileNodeIdentifier) },
-            bookmarkStore: bookmarkStore, layoutStore: layoutStore
-        ), identifies: false)
+        // 他のカテゴリと同じく、同定の記録の番号での照合を優先する(移動後でパスが変わっていても引き継げる)。場所はまとめて
+        // FileIO の上で(`locateAll`)、見つけた本は記録へ登録する。リンク・ゴミ箱の中の本の読書位置は読み込まない(段 8)。
+        let records = layoutStore.fileRecords
+        let located = await locateAll(entries.map {
+            locatorMaterial(bookID: $0.bookID, inodeNumber: $0.inodeNumber, volumeUUID: $0.volumeUUID, records: records)
+        }, registers: true)
+        register(located, in: records)
         var byBookID = fetchByBookID()
         for (index, entry) in entries.enumerated() {
             if await yieldPeriodically(index) {
@@ -902,7 +809,8 @@ enum LibraryImportExportService {
                 try? modelContext.save()
                 byBookID = fetchByBookID()
             }
-            let bookID = located[index]?.url.path ?? entry.bookID
+            if case .refused = located[index] { continue }
+            let bookID = located[index].url.map { MountTable.normalized($0.path) } ?? entry.bookID
             // フォルダの本のページの鍵は絶対パスなので、本が別のパスで見つかったら鍵も付け替える(PageKeyRelocation。ブックマーク・
             // レイアウトの取り込みと同じ。2026-09-23 の 3 回目の監査の低 ―― 以前はそのまま写し、ページ番号へ落ちていた)。
             let lastPageKey = entry.lastPageKey.map {
@@ -958,8 +866,7 @@ enum LibraryImportExportService {
     /// 以前は 1 件ごとの場所の照合と、行ごとのブックマークの作成・識別子の stat(`upsertAll` の `sourceURL`)を、await を挟まずに
     /// メインで回していた。メタデータ生成が作った行はブックマークを持たないので、同じ Mac への復元でも行の数だけ作り、実在する本
     /// 5000 件で 8.6 秒止まった(実測。読み込み中の回転表示も止まる)。いまは照合を区切ってメインを譲り(`yieldPeriodically`)、書き込みも
-    /// 区切り(`upsertAllInBatches`)、手がかり(ブックマークと識別子)は FileIO の上でまとめて作ってから入れる(`fillLocators` ――
-    /// メタデータの編集ウインドウの一括の操作と同じ)。
+    /// 区切り(`upsertAllInBatches`)、見つけた本の登録(同定の記録)は FileIO の上でまとめて確かめてから入れる(段 8)。
     private static func applyMetadata(
         _ entries: [ExportedBookMetadataEntry], policy: ImportPolicy,
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
@@ -971,19 +878,18 @@ enum LibraryImportExportService {
         var batch: [BookMetadataStore.BatchEntry] = []
         batch.reserveCapacity(entries.count)
         var sourceImported = Set<String>()
-        // 他のカテゴリと同じく、ファイルノード識別子による照合を優先し、解決できた場合は
-        // 現在のパスをbookIDとして使う(別マシン/移動後でパスが変わっていても引き継げる)。手がかりはメインで集め
-        // (書き込みはループの後の upsertAll だけなので、識別子の索引を作って使う)、解決はまとめて FileIO の上で(`locateAll`)。
-        let located = await locateAll(await gatherHints(
-            entries.map { ($0.bookID, $0.fileNodeIdentifier) },
-            bookmarkStore: bookmarkStore, layoutStore: layoutStore
-        ), identifies: false)
-        // 手がかりを後から作る本(bookID → 見つかった場所)。
-        var locatorTargets: [String: URL] = [:]
+        // 他のカテゴリと同じく、同定の記録の番号による照合を優先し、見つかった場合は現在のパスをbookIDとして使う(移動後で
+        // パスが変わっていても引き継げる)。場所はまとめて FileIO の上で(`locateAll`)、見つけた本は記録へ登録する(段 8 ―― 以前は
+        // 行へ手がかりを書き足していた `fillLocators`)。リンク・ゴミ箱の中の本のメタデータは読み込まない。
+        let records = metadataStore.fileRecords
+        let located = await locateAll(entries.map {
+            locatorMaterial(bookID: $0.bookID, inodeNumber: $0.inodeNumber, volumeUUID: $0.volumeUUID, records: records)
+        }, registers: true)
+        register(located, in: records)
         for (index, entry) in entries.enumerated() {
             await yieldPeriodically(index)
-            let resolvedURL = located[index]?.url
-            let bookID = resolvedURL?.path ?? entry.bookID
+            if case .refused = located[index] { continue }
+            let bookID = located[index].url.map { MountTable.normalized($0.path) } ?? entry.bookID
             // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
             // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
             // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
@@ -993,7 +899,6 @@ enum LibraryImportExportService {
             batch.append(BookMetadataStore.BatchEntry(bookID: bookID, values: entry.values,
                                                       fieldsVersion: entry.importedFieldsVersion,
                                                       state: entry.importedState))
-            if let resolvedURL { locatorTargets[bookID] = resolvedURL }
             if entry.importedSourceMetadata == true { sourceImported.insert(bookID) }
         }
         // 「足す」は、照合の間(メインを譲っている間)に利用者が手を入れた行を変えない ―― 書く直前に確かめ直す(コードレビュー)。
@@ -1005,16 +910,6 @@ enum LibraryImportExportService {
         summary.metadataImportedBooks += await metadataStore.upsertAllInBatches(batch) { written in
             metadataStore.markSourceMetadataImported(Set(written.map(\.bookID)).intersection(sourceImported))
         }
-        // 手がかりはファイルに触るので FileIO の上でまとめて作る(上の型コメント)。書いた行のうち、まだ無いものにだけ入る。
-        let written = Set(batch.map(\.bookID))
-        let targets = locatorTargets.filter { written.contains($0.key) }
-        if !targets.isEmpty {
-            let locators = await FileIO.perform(qos: .utility) {
-                targets.mapValues { BookMetadataStore.makeLocator(for: $0) }
-            }
-            metadataStore.fillLocators(locators)
-        }
-
     }
 
     // MARK: - コレクションの取り込み
@@ -1025,43 +920,20 @@ enum LibraryImportExportService {
         let collection: Int
     }
 
-    /// 本1冊ぶんの、場所を探す手がかり。メインアクターの外へ持ち出せる値だけで作る(`bookLocatorHints`)。
-    nonisolated struct BookLocatorHints: Sendable {
-        let bookID: String
-        /// 試す順に並べたセキュリティスコープ付きブックマーク。
-        let bookmarks: [Data]
-        /// どのブックマークでも見つからなければ、記録したパス(bookID)そのものを試すか。
-        var fallsBackToRecordedPath = true
-    }
-
-    /// 手がかりから、コレクションへ登録する材料を作る。見つからなければその本はnil。
+    /// 手がかりから、コレクションへ登録する材料を作る。見つからない・リンク・ゴミ箱の中ならその本はnil。
     ///
-    /// **`FileIO` の上で走る**(applyCollectionsのコメント参照)。以前は `@concurrent` で協調スレッドプールの上を走り、応答しない共有の
-    /// 本があるとプールのスレッドを塞いだ(同じ形の `CollectionStore.makePendingItems` は先に FileIO へ移してあった。2026-10-11 の
-    /// 規約監査で揃えた)。
-    ///
-    /// **ブックマークを解決したURLは、アクセスを開始してから触る**(監査で指摘 2026-09-13)。
-    /// 以前は開始しないまま存在確認とブックマークの生成をしていたので、許可済みフォルダの外に
-    /// ある本は、実在して有効なブックマークもあるのに「見つからない」として飛ばされえた。
-    /// 見つからなかったブックマークは次の候補へ進む(以前は最初の1件目が解決できた
-    /// 時点で打ち切り、それが消えた場所を指していても次を試さなかった)。
+    /// **`FileIO` の上で走る**(applyCollectionsのコメント参照)。場所は同定の記録から(`locate`。段 8 ―― 以前は行のブックマークを
+    /// 1 つずつ解いていた)。見つけた URL は**アクセスを開始してから**触る(監査で指摘 2026-09-13。許可済みフォルダの外の本)。
     static func makePendingItems(
-        for hints: [BookLocatorHints]
+        for materials: [BookLocatorMaterial]
     ) async -> [CollectionStore.PendingItem?] {
         await FileIO.perform(qos: .utility) {
-            hints.map { hint in
-                for data in hint.bookmarks {
-                    guard let url = BookmarkResolution.resolve(data) else { continue }
-                    let didAccess = url.startAccessingSecurityScopedResource()
-                    defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-                    guard FileManager.default.fileExists(atPath: url.path),
-                          let item = CollectionStore.makePendingItem(for: url)
-                    else { continue }
-                    return item
-                }
-                let fallback = URL(fileURLWithPath: hint.bookID)
-                guard FileManager.default.fileExists(atPath: fallback.path) else { return nil }
-                return CollectionStore.makePendingItem(for: fallback)
+            let context = FileJudgement.Context.current()
+            return materials.map { material in
+                guard case .found(let url, _) = locate(material, context: context, registers: false) else { return nil }
+                let didAccess = url.startAccessingSecurityScopedResource()
+                defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+                return CollectionStore.makePendingItem(for: url)
             }
         }
     }
@@ -1081,12 +953,10 @@ enum LibraryImportExportService {
     /// 以前は本1冊ごとに、メインアクター上で各ストアのブックマークを解決して存在を確かめ、
     /// さらにブックマークを作り直していた。数千冊のJSONで、到達できないボリュームを指す
     /// ブックマークが混ざると、1冊あたり秒単位でメインが止まり、取り込み中の表示すら出ない。
-    /// いまは(1)メインで各ストアから**ブックマークのバイト列だけ**を集め(bookLocatorHints)、
-    /// (2)解決・存在確認・ブックマークの生成を外で済ませ(makePendingItems)、(3)メインへ
-    /// 戻って行を作る。
+    /// いまは(1)メインで同定の記録から手がかりを写し(locatorMaterial)、(2)場所と登録の材料づくりを外で済ませ
+    /// (makePendingItems)、(3)メインへ戻って行を作る。
     ///
-    /// 手がかりは**上書きで消す前に**集める。以前は消してから探していたので、コレクション自身の
-    /// 登録(collectionStore.bookmarkDataCandidates)が上書きのときには必ず空振りしていた。
+    /// 手がかりは**上書きで消す前に**集める(上書きで消すのはコレクションの行で、同定の記録は残る)。
     ///
     /// **`libraries`が空なら何もしない**(上書きでも消さない)。アプリ自身は必ずライブラリを
     /// 1つ以上書き出す(CollectionStore.ensureDefaultLibrary)ので、空の配列は手で編集した
@@ -1103,26 +973,21 @@ enum LibraryImportExportService {
         // (1) 手がかりを集める(メイン。DBを読むだけ)。本はJSONの並びどおりに平らに並べ、
         //     どのコレクションの何冊目からかを控えておく ―― 下のループはライブラリを作れずに
         //     飛ばすことがあるので、順に読み出す形にするとそこから先が1冊ずつずれる。
-        var hints: [BookLocatorHints] = []
+        var materials: [BookLocatorMaterial] = []
         var startIndexByCollection: [CollectionPosition: Int] = [:]
-        // 手がかり集めは読むだけなので、識別子の索引を 1 度だけ作って使う(FileNodeIndexes)。
-        let indexes = FileNodeIndexes(
-            layoutStore: layoutStore, bookmarkStore: bookmarkStore, collectionStore: collectionStore
-        )
+        // 手がかりは同定の記録から(段 8。記録の番号 → 記録のパス、無ければ JSON のパス)。
+        let records = collectionStore.fileRecords
         for (libraryIndex, exportedLibrary) in libraries.enumerated() {
             for (collectionIndex, exportedCollection) in exportedLibrary.collections.enumerated() {
-                startIndexByCollection[CollectionPosition(library: libraryIndex, collection: collectionIndex)] = hints.count
+                startIndexByCollection[CollectionPosition(library: libraryIndex, collection: collectionIndex)] = materials.count
                 for book in exportedCollection.books {
-                    hints.append(bookLocatorHints(
-                        bookID: book.bookID, fileNodeIdentifier: book.fileNodeIdentifier,
-                        bookmarkStore: bookmarkStore,
-                        layoutStore: layoutStore, collectionStore: collectionStore, indexes: indexes
-                    ))
+                    materials.append(locatorMaterial(
+                        bookID: book.bookID, inodeNumber: book.inodeNumber, volumeUUID: book.volumeUUID, records: records))
                 }
             }
         }
-        // (2) 解決と登録の材料づくり(外)。
-        let resolved = await makePendingItems(for: hints)
+        // (2) 場所と登録の材料づくり(外)。登録そのものはコレクションへ入れるときに行われる(CollectionStore.insertItems)。
+        let resolved = await makePendingItems(for: materials)
         // 自動登録フォルダを実体のパスにする(外。CollectionStore.AutoFolder ―― ほかの入り口と同じく、実体のパスで書く)。
         // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
         // マウントの一覧は MNT_NOWAIT で、応答しない共有でも止まらない。
@@ -1206,9 +1071,8 @@ enum LibraryImportExportService {
                 for (offset, book) in exportedCollection.books.enumerated() {
                     // (2)で解決済み。
                     //
-                    // ユーザー要望: JSONのファイルパスは参考情報。まずファイルノード識別子を
-                    // 手がかりに、ローカルに保存済みのセキュリティスコープ付きブックマークから
-                    // 現在のURLを解決する(bookLocatorHints参照)。
+                    // ユーザー要望: JSONのファイルパスは参考情報。まず同定の記録の番号を手がかりに、今の場所を求める
+                    // (locatorMaterial 参照)。
                     guard let item = resolved[startIndex + offset] else {
                         summary.collectionsSkippedBookIDs.append(book.bookID)
                         continue
@@ -1326,9 +1190,9 @@ enum LibraryImportExportService {
         for entry in bookmarks {
             guard !entry.bookmarks.isEmpty else { continue }
             guard let book = await loadBook(
-                bookID: entry.bookID, fileNodeIdentifier: entry.fileNodeIdentifier,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                cachesPageList: cachesPageList, makesBookmark: false
+                bookID: entry.bookID, inodeNumber: entry.inodeNumber, volumeUUID: entry.volumeUUID,
+                records: bookmarkStore.fileRecords,
+                cachesPageList: cachesPageList, makesBookmark: false, registers: true
             ) else {
                 summary.bookmarksSkippedBookIDs.append(entry.bookID)
                 continue
@@ -1401,9 +1265,9 @@ enum LibraryImportExportService {
     ) async {
         for entry in layouts {
             guard let book = await loadBook(
-                bookID: entry.bookID, fileNodeIdentifier: entry.fileNodeIdentifier,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                cachesPageList: cachesPageList, makesBookmark: true
+                bookID: entry.bookID, inodeNumber: entry.inodeNumber, volumeUUID: entry.volumeUUID,
+                records: layoutStore.fileRecords,
+                cachesPageList: cachesPageList, makesBookmark: true, registers: true
             ) else {
                 summary.layoutsSkippedBookIDs.append(entry.bookID)
                 continue

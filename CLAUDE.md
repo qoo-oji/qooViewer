@@ -417,7 +417,7 @@ each state gets a private center/clipboard and `AppStores` does not subscribe. O
 `FileOperationOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
 "restore" checks `inUsePaths` too; matching folds case through `FileOperationService.comparisonKey` — a replace target arrives in the
 source's spelling — and the engine confirms by `FileIdentity`, never raw path strings, 2026-10-04 review R3-1), and a book whose bookmark resolves into the Trash counts as missing
-(`BookLocationResolver.isInTrash`; entry points that open a book from saved data filter with `outsideTrash`, and `AppState.open` never
+(`FileIdentityChecks.isInTrash`; entry points that open a book from saved data filter with `outsideTrash`, and `AppState.open` never
 relocates saved data to a path in the Trash). Audit and rationale: `docs/plans/fs-ui-consistency-audit.md`, docs/15「アプリ自身の変更の知らせ」.
 Tab / ⇧Tab moves keyboard focus between the tree and the list/icon view through `FileBrowserState.requestFocus`
 (the AppKit lists never reached each other through the key view loop; a Tab from the right pane reveals the current folder's row through
@@ -482,7 +482,9 @@ remaining stages and the handoff in `docs/plans/file-browser-plan.md`.
 `PageLayoutOverride.pageKey`, `coverPageKey` / `shelfCoverPageKey`, `Bookmark.pageKey`, `BookReadingState.lastPageKey` — through
 `PageKeyRelocation` (2026-09-21; before that only `bookID` moved and per-page layout and cover choices silently fell off). New
 page-keyed persisted data must join that list (docs/06「移動・リネームへの追従」). **Moves made outside the app are followed too**
-(2026-09-22): the collection existence check (`CollectionStore.onBooksFoundAtNewPaths`), a post-launch `ExternalMoveSweeper` and the Edit
+(2026-09-22): the collection existence check (since 2026-12-06 the shared judgement of `FileRecordStore`, whose found moves go through
+`FileSystemChangeCenter` like in-app moves — `AppStores.reportFoundRelocations`; since stage 3d it judges *every* record at launch, app
+activation and volume mount/unmount — `FileRecordStore.startAutomaticJudgement`, replacing the launch-only `ExternalMoveSweeper`) and the Edit
 Metadata window feed books whose bookmark resolves elsewhere into `BookRecordRelocator` (skipping books open in a viewer and the Trash);
 opening a moved book relocates all four stores *and* the reading position from whatever old path any store found; path-only folder settings
 (secret folders, smart library folders, auto-add folders) follow through `FolderSettingBookmarks`. Such found moves are a snapshot and go
@@ -490,7 +492,8 @@ through `FileSystemChange.foundOutsideTheApp` (applied simultaneously, never cha
 in-app changes stay chained. Which rows move is decided after the
 move (`BookRelocationPlan.moves`), a "Replace" destination's old rows move to the replaced item's Trash path (`replacedIntoTrash`) and back
 on undo (`returnedFromTrash`) — only rows of an item not trashed are erased (`FileSystemChange.replaced`), and "is it there *at this
-path*" is `BookExistenceProbe.locateAtRecordedPath` — plain `evaluate()` follows the bookmark and says "exists" for an old path. **What
+path*" is the shared judgement (`FileRecordStore.judgeForUse`, step 1 = the recorded path; a bookmark that resolves elsewhere is
+"moved", never "exists") — the per-window `BookExistenceProbe.locateAtRecordedPath` was removed in stage 3d. **What
 counts as a book** is one rule (`ShelfFolderResolver.isBookEntry`: rule 1 images inside, rule 2 chapter folders; packages never) shared by
 shelves, siblings and `SmartLibraryScanner`; non-book folders' saved data is erased at launch (`NonBookFolderSweeper`), but only for folders
 confirmed by reading every child (`BookExistenceProbe.isNonBookFolder` — "could not read" is never "not a book"). When a feature

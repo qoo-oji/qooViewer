@@ -1,18 +1,13 @@
 import Foundation
 import SwiftData
 
-/// 本の実体があるかを確かめる材料と、その判定(「本ごとの保存データを削除」ウインドウとメタデータの編集ウインドウが使う)。
+/// 本の記録したパスに在るフォルダが**本ではない**と確かめる材料(起動時の掃除 `NonBookFolderSweeper` が使う)。
 ///
-/// 元は LibraryCleanupViewModel の中にあった(2026-09-21、メタデータの編集ウインドウの「実体の無い本の削除」で同じ判定が
-/// 要るので切り出した)。判定の順序と理由は `evaluate` のコメント。メインアクターの外で判定するので、材料は Sendable な値で持つ。
+/// 元は「本の実体があるか」の判定(本ごとの保存データを削除・メタデータの編集・メタデータ生成・起動後の見回りが使っていた)も
+/// 持っていたが、2026-12-06(同定の共通化の段 3d)にすべて同定の記録の判定(`FileRecordStore.judgeForUse` /
+/// `startAutomaticJudgement`)へ移し、ここには本かどうかの確かめだけが残った(同定の手続きではないので残す ―― 計画 §5)。
+/// メインアクターの外で確かめるので、材料は Sendable な値で持つ。
 nonisolated struct BookExistenceProbe: Sendable {
-    enum Result: Sendable, Equatable {
-        case exists
-        case missing
-        /// アクセス権が無く判定できない(外付けボリュームが未接続の場合などもここに入る)。
-        case unknown
-    }
-
     let bookID: String
     /// この本を指すセキュリティスコープ付きブックマークの候補(各ストアから集めた順)。
     let bookmarkCandidates: [Data]
@@ -36,86 +31,6 @@ nonisolated struct BookExistenceProbe: Sendable {
             ].compactMap { $0 },
             isPathCovered: folderAccess.isPathCovered(URL(fileURLWithPath: bookID, isDirectory: false))
         )
-    }
-
-    /// 元のファイル/フォルダが今も存在するかどうかを判定する。**ブロッキングする**(ブックマークの解決は、未接続の
-    /// 外付け/ネットワークボリュームを指していると秒単位で止まる)ので、メインアクターの外で呼ぶ。
-    ///
-    /// 判定の順序:
-    /// 1. いずれかのストアが持つセキュリティスコープ付きブックマークからURLを解決できるなら、
-    ///    それを開いて確認する(最も確実。環境設定「フォルダのアクセス権」でフォルダを許可していなくても判定できる)。
-    /// 2. 解決できない場合でも、環境設定「フォルダのアクセス権」で許可済みのフォルダ配下のパスなら、
-    ///    素のパスに対する存在確認の結果をそのまま信用してよい。
-    /// 3. どちらでもない場合、存在確認が成功すれば存在する(見えている以上は確実)。
-    ///    失敗した場合は「無い」のか「アクセス権が無くて見えない」のか区別できないため、
-    ///    `.unknown` として扱う(誤って「消えた」と表示して削除を促さないため)。
-    func evaluate() -> Result {
-        for data in bookmarkCandidates {
-            guard let url = BookmarkResolution.resolve(data) else { continue }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            return FileManager.default.fileExists(atPath: url.path) ? .exists : .missing
-        }
-        if FileManager.default.fileExists(atPath: bookID) { return .exists }
-        return isPathCovered && !isOnAnUnmountedVolume ? .missing : .unknown
-    }
-
-    /// 記録したパスが、いま繋がっていないボリュームの上か。そこでは許可済みのフォルダの中でも「無い」と言えない ――
-    /// ブックマークは繋ぎに行かずに失敗する(BookmarkResolution)し、以前は繋ぎに行って失敗していた(NAS の電源が落ちて
-    /// いると、許可済みの共有の本が「実体の無い本」に数えられた)。マウントの一覧だけを見て、パスには触らない。
-    private var isOnAnUnmountedVolume: Bool {
-        MountTable.current().isOnAnUnmountedVolume(URL(fileURLWithPath: bookID, isDirectory: false))
-    }
-
-    /// **記録したパス(`bookID`)に今**、本があるか。メタデータの編集ウインドウが使う(本をパスで並べ、パスで登録するため)。
-    ///
-    /// `evaluate()` との違いは 2 つ:
-    /// - ブックマークはアプリの外での移動・改名を追うので、解決した場所が `bookID` と違えば「無い」(古いパスには無い)。
-    ///   `evaluate()` はここで「ある」と答え、改名した本の古いパスがメタデータの編集に並び続けた(2026-09-22、利用者の報告)。
-    /// - フォルダは、それ自体で 1 冊のとき(画像フォルダ。`ShelfFolderResolver.isSingleBookFolder`)だけ「ある」。棚(本が
-    ///   並んでいるだけのフォルダ)や中間フォルダは本ではないので「無い」にする(棚を 1 冊として開いていた頃の古い読書位置が残っている)。
-    func evaluateAtRecordedPath() -> Result {
-        locateAtRecordedPath().result
-    }
-
-    /// `evaluateAtRecordedPath` に加えて、ブックマークが別の場所(アプリの外での移動・改名の先)を指し、そこに本があれば
-    /// そのパス(`movedTo`)。呼び出し側は保存データをそこへ付け替える(`BookRecordRelocator`)。
-    func locateAtRecordedPath() -> (result: Result, movedTo: String?) {
-        for data in bookmarkCandidates {
-            guard let url = BookmarkResolution.resolve(data) else { continue }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            // ゴミ箱へ移った本は「無い」(BookLocationResolver と同じ決まり)。ブックマークはゴミ箱の中まで追うので、ここで
-            // 弾かないと保存データがゴミ箱の中のパスへ付け替えられた(2026-09-22 の監査)。
-            if BookLocationResolver.isInTrash(url) { return (.missing, nil) }
-            let result = Self.bookResult(at: url.path)
-            guard Self.isSamePlace(recorded: bookID, resolved: url) else {
-                return (.missing, result == .exists ? url.path : nil)
-            }
-            return (result, nil)
-        }
-        let result = Self.bookResult(at: bookID)
-        if result != .missing { return (result, nil) }
-        // 見えないのが「無い」からか「アクセス権が無い」からかは、許可済みのフォルダの中でしか区別できない(evaluate と同じ)。
-        return (FileManager.default.fileExists(atPath: bookID) || (isPathCovered && !isOnAnUnmountedVolume) ? .missing : .unknown, nil)
-    }
-
-    /// `locateAtRecordedPath().movedTo` だけを求める(起動後のアプリの外での移動の追従。ExternalMoveSweeper)。
-    ///
-    /// 答えは同じだが、ブックマークが**記録どおりの場所**を指す本(動いていない本 ―― ほとんど全部)では、そこに本があるかの
-    /// 確かめ(`bookResult`。フォルダなら中を読み、子フォルダも読む)をしない(2026-09-25 の監査)。`movedTo` はその答えに
-    /// 関わらず nil なのに、以前は起動のたびに知っている本の全冊ぶん、フォルダの本の中を読んでいた。
-    func movedDestination() -> String? {
-        for data in bookmarkCandidates {
-            guard let url = BookmarkResolution.resolve(data) else { continue }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            // ゴミ箱の中へ移った本は付け替えない(locateAtRecordedPath と同じ)。
-            if BookLocationResolver.isInTrash(url) { return nil }
-            guard !Self.isSamePlace(recorded: bookID, resolved: url) else { return nil }
-            return Self.bookResult(at: url.path) == .exists ? url.path : nil
-        }
-        return nil
     }
 
     /// 記録したパスにあるのが**本ではないフォルダ**(棚・中間のフォルダ・空のフォルダ)だと確かめられたか。起動時の掃除
@@ -172,15 +87,6 @@ nonisolated struct BookExistenceProbe: Sendable {
             if children.contains(where: { !$0.hasPrefix(".") && isImageFile($0) }) { return false }
         }
         return true
-    }
-
-    /// `path` にあるものが本か。無ければ `.missing`、本でないフォルダも `.missing`、中を読めないフォルダは `.unknown`。
-    private static func bookResult(at path: String) -> Result {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return .missing }
-        guard isDirectory.boolValue else { return .exists }
-        if isNonBookFolder(at: path) { return .missing }
-        return ShelfFolderResolver.isSingleBookFolder(URL(fileURLWithPath: path, isDirectory: true)) ? .exists : .unknown
     }
 
     /// ブックマークを解いた場所が、記録したパスと同じ場所か。記録したパスがシンボリックリンクを通っている(リンクの先のフォルダを

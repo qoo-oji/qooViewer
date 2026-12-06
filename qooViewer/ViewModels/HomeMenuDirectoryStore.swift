@@ -41,6 +41,10 @@ final class HomeMenuDirectoryStore: ObservableObject {
         collectionStore.$libraries
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRefresh() } }
             .store(in: &subscriptions)
+        // 確かめの答え(「見つからない項目…」を押せるか ―― HomeMenuDirectory.hasItemsToReview)。保存を伴わないので revision は進まない。
+        collectionStore.$locationByItemID
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRefresh() } }
+            .store(in: &subscriptions)
     }
 
     /// ライブラリ機能のON/OFF(`isLibraryFeatureEnabled`のコメント)。ONへ戻ったら写しを作り直す。
@@ -104,8 +108,10 @@ final class HomeMenuDirectoryStore: ObservableObject {
         }
 
         let libraries: [Library]
+        let hasItemsToReview: Bool
 
         init(_ store: CollectionStore) {
+            hasItemsToReview = store.hasItemsToReview
             libraries = store.libraries.map { library in
                 Library(
                     id: library.id, name: library.name, usesDefaultName: library.usesDefaultName,
@@ -124,6 +130,6 @@ final class HomeMenuDirectoryStore: ObservableObject {
                     HomeMenuDirectory.Collection(id: $0.id, name: $0.name, isSynced: $0.isSynced)
                 }
             )
-        })
+        }, hasItemsToReview: store.hasItemsToReview)
     }
 }

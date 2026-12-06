@@ -11,41 +11,22 @@ import Foundation
 ///
 /// ■ いつ名前を変えないか
 /// - 読み取り専用モードの間(§8 の 1)。
-/// - 対象が使えないとき(よく使う項目の外・未接続・ネットワーク・権限なし・見つからない。AutoRenameTargetProbe)。
+/// - 対象が使えないとき(よく使う項目の外・未接続・ネットワーク・権限なし・見つからない。AutoRenameTargetProbe)。在るか・未接続か・
+///   動いたかは同定の記録の判定(`FileRecordStore.statusByPath`)の答えを読む。
 /// - 今ある項目に掛けることをまだ確認していない対象(§8 の 2)。確認の一覧に出す。変わる項目が 1 つも無ければ、確認は要らないので黙って印を付ける。
 /// - 書き込みが終わっていない(Finder のコピー中の印・2 回の観測。§5.2)。
 /// - ビューアで開いている本(またはそれを含むフォルダ)。
 /// - 規則をもう一度かけると変わる・使えない名前(§5.1・§5.3)。実行ログに 1 回だけ残す。
 ///
-/// ■ 見つからない対象(§6.2・§6.3)
-/// ボリュームは繋がっているのにフォルダが無ければ、1 秒ほど置いて確かめ直してから、その対象を自動で OFF にする。そのうえで保存しておいた
-/// ブックマークを解き、移動したと思われる場所を提案として出す(`moveSuggestions`)。
+/// ■ 見つからない対象・動いた対象(§6.2。2026-12-06、段 6 で同定を共通の判定へ移した)
+/// 判定が「見つからない」(ゴミ箱の中も)と答えたら、1 秒ほど置いて判定し直してもらい、まだ見つからなければその対象を自動で OFF にする。
+/// アプリの外で動いた対象は、判定が見つけて共通の知らせで付け替わり、確認待ちになる(`AutoRenameStore.relocateTargets`)。以前は
+/// OFF にしてから自前のブックマークを解き、「移動しましたか」と提案していた(移動の提案は消した)。見つからない対象には「場所を指定…」。
 ///
 /// 名前の変更は `FileOperationService.rename`(RENAME_EXCL・名前を正確に保つ・宛先の名前の長さの上限・ロックされた項目は断る)。
 /// ウインドウの ⌘Z の履歴には積まない(どのウインドウの操作でもない)。戻すのは実行ログから(段階 7)。
 @MainActor
 final class AutoRenameService: ObservableObject {
-    struct MoveSuggestion: Identifiable, Equatable, Sendable {
-        enum Status: Equatable, Sendable {
-            /// 更新できる。
-            case updatable
-            case inTrash
-            case outsideFavorites
-            case networkVolume
-            case noAccess
-            /// ブックマークから場所が分からなかった。
-            case notFound
-        }
-
-        /// 元の場所(同じパスの対象は規則をまたいで 1 行にまとめる)。
-        var id: String { originalPath }
-        let originalPath: String
-        let foundPath: String?
-        let status: Status
-        let targetIDs: Set<UUID>
-        let ruleNames: [String]
-    }
-
     struct PreviewItem: Identifiable, Equatable, Sendable {
         var id: String { folder + "/" + name }
         let folder: String
@@ -60,7 +41,6 @@ final class AutoRenameService: ObservableObject {
     @Published private(set) var availability: [UUID: AutoRenameTargetAvailability] = [:]
     /// 今ある項目に掛ける前の確認を待っている対象(§8 の 2)。
     @Published private(set) var targetsAwaitingConfirmation: Set<UUID> = []
-    @Published private(set) var moveSuggestions: [MoveSuggestion] = []
     /// 読み取り専用モードで止まっている。
     @Published private(set) var isPausedForReadOnly = false
     /// 規則の変更のたびに、利用者の操作で開く確認を促す通し番号(画面は値の変化だけを見る)。
@@ -73,6 +53,8 @@ final class AutoRenameService: ObservableObject {
     private let favorites: FavoriteLocationStore
     private let preferences: AppPreferences
     private let fileOps: FileOperationService
+    /// 同定の記録(段 6)。対象の在る・無い・未接続・動いたは、これの判定の答えを読む。
+    let fileRecords: FileRecordStore
     /// そのフォルダに読み書きの許可があるか。本番は `FolderAccessStore.isPathCovered`。テストはコンテナの中を許可済みとして渡す。
     private let hasAccess: @MainActor (URL) -> Bool
     /// ビューアで開いている本のパス。
@@ -117,6 +99,13 @@ final class AutoRenameService: ObservableObject {
     private var needsAnotherAvailabilityPass = false
     private var availabilityRecheck: Task<Void, Never>?
     private var missingRecheckTask: Task<Void, Never>?
+    /// 最後に記録の判定の回が終わった時刻(`judgementFinished`)。見つからない対象を OFF にするのは、1 回目に見つからないと分かってから
+    /// 置いた時間より後に終わった判定でも見つからないときだけ(判定の答えは判定が回るまで変わらないので、時間だけ置いても見直しにならない)。
+    private var lastJudgementFinishedAt: Date?
+    /// 判定・登録を頼んだが、まだ答えの無い対象のパス。**同じパスを答えが出るまで頼み直さない** ―― 判定の終わりの知らせ
+    /// (`judgementFinished`)で読み直すので、答えの出ないパスを頼み続けると、判定 → 読み直し → 頼み直しが回り続ける
+    /// (段 5 でテスト全体が止まった形。FileRecordStore の「守ること」)。答えが出たら外す。
+    private var requestedJudgements: Set<String> = []
 
     /// 見送った項目を見直すまでの待ち。
     var recheckDelay: TimeInterval = 1.0
@@ -133,6 +122,7 @@ final class AutoRenameService: ObservableObject {
         favorites: FavoriteLocationStore,
         preferences: AppPreferences,
         fileOps: FileOperationService = FileOperationService(),
+        fileRecords: FileRecordStore,
         hasAccess: @escaping @MainActor (URL) -> Bool,
         inUsePaths: @escaping @MainActor () -> [String] = { [] },
         locale: @escaping @MainActor () -> Locale = { AppLanguage.currentLocale }
@@ -142,6 +132,7 @@ final class AutoRenameService: ObservableObject {
         self.favorites = favorites
         self.preferences = preferences
         self.fileOps = fileOps
+        self.fileRecords = fileRecords
         self.hasAccess = hasAccess
         self.inUsePaths = inUsePaths
         self.locale = locale
@@ -166,15 +157,17 @@ final class AutoRenameService: ObservableObject {
         folderAccessChanges?
             .sink { [weak self] _ in self?.refreshAvailabilitySoon() }
             .store(in: &subscriptions)
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            // メインで受ける(2026-10-25 のハング・クラッシュの監査 A3-4)。NSWorkspace のマウントの知らせはメインで届くが、それに
-            // 頼って assumeIsolated すると、別のスレッドから届いた回に落ちる。ほかの同じ知らせの購読(FileBrowserSystemIcon)と揃える。
-            center.publisher(for: name)
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in MainActor.assumeIsolated { self?.refreshAvailabilitySoon() } }
-                .store(in: &subscriptions)
-        }
+        // 記録の判定が終わったら読み直す(段 6)。ボリュームの着脱・アプリへの切り替えでは記録の側が判定を回す
+        // (FileRecordStore.startAutomaticJudgement)ので、着脱の知らせを自分では受けない。**ここで判定を頼まない**(頼むのは答えの無い
+        // パスだけ、1 回ずつ ―― `requestedJudgements`)。
+        fileRecords.judgementFinished
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.lastJudgementFinishedAt = Date()
+                    self?.refreshAvailabilitySoon()
+                }
+            }
+            .store(in: &subscriptions)
         isPausedForReadOnly = preferences.fileBrowserReadOnly
         refreshAvailability(thenScanEverything: true)
     }
@@ -220,9 +213,10 @@ final class AutoRenameService: ObservableObject {
         unsettledRechecks.removeAll()
         activeTargetKeys.removeAll()
         missingSince.removeAll()
+        requestedJudgements.removeAll()
+        lastJudgementFinishedAt = nil
         if !availability.isEmpty { availability = [:] }
         if !targetsAwaitingConfirmation.isEmpty { targetsAwaitingConfirmation = [] }
-        if !moveSuggestions.isEmpty { moveSuggestions = [] }
         if isPausedForReadOnly { isPausedForReadOnly = false }
     }
 
@@ -313,16 +307,6 @@ final class AutoRenameService: ObservableObject {
         return true
     }
 
-    /// 移動の提案で「更新」する(§6.3)。新しい場所のボリュームとブックマークを読み直してから書き換える。
-    func applyMoveSuggestions(_ suggestions: [MoveSuggestion]) async {
-        for suggestion in suggestions where suggestion.status == .updatable {
-            guard let found = suggestion.foundPath else { continue }
-            let (volume, bookmark) = await FileIO.perform { Self.volumeAndBookmark(for: found) }
-            store.relocate(targetIDs: suggestion.targetIDs, to: found, volumeUUID: volume, bookmark: bookmark)
-        }
-        refreshAvailability()
-    }
-
     /// 実行ログの行を元の名前に戻す。戻した項目は規則の対象から外す(AutoRenameStore.excludedPaths)。
     /// - Returns: 戻せなかった項目があれば、その説明(1 件目)。
     ///
@@ -391,38 +375,33 @@ final class AutoRenameService: ObservableObject {
         return firstProblem
     }
 
-    func suppressMoveSuggestions(_ suggestions: [MoveSuggestion]) {
-        store.suppressMoveSuggestion(targetIDs: Set(suggestions.flatMap(\.targetIDs)))
-        moveSuggestions.removeAll { suggestion in suggestions.contains { $0.id == suggestion.id } }
-    }
-
-    /// 対象として足すフォルダの材料(ボリュームの UUID とブックマーク)。**ブロッキングする**ので `FileIO` の上で。
-    nonisolated static func volumeAndBookmark(for path: String) -> (String?, Data?) {
-        let url = URL(fileURLWithPath: path, isDirectory: true)
-        let volume = MountTable.current().volumeIdentifier(url)
-        // セキュリティスコープの無いブックマーク(AutoRenameTarget.bookmark のコメント)。
-        let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-        return (volume, bookmark)
-    }
-
     enum AddTargetResult: Equatable {
         case added
         case alreadyAdded
         case limitReached
         case ineligible(AutoRenameTargetAvailability)
+        /// リンク・エイリアスそのもの・ゴミ箱の中(書く入口の確かめ ―― `FileRecordStore.prepareFolderSettings`。段 6)。
+        case refused(FileRegistration.Refusal)
     }
 
     /// 規則に対象フォルダを足す(設定ウインドウの「フォルダを追加…」と右クリック)。よく使う項目の配下のローカルのフォルダだけ。
+    ///
+    /// 書くパスは実体のパス(段 6。フォルダの設定を書く入口の口 `FileRecordStore.prepareFolderSettings` を通し、記録へ登録する ――
+    /// 以前は自前でボリュームの UUID とスコープの無いブックマークを取っていた)。よく使う項目の配下か・ネットワークでないかは、
+    /// 登録の前に渡された綴りで、登録の後に実体のパスでもう一度見る(途中にリンクがあれば実体のパスで外れうる)。
     func addTarget(folder url: URL, toRule ruleID: UUID) async -> AddTargetResult {
         let eligibility = eligibility(ofFolder: url)
         guard eligibility == .available else { return .ineligible(eligibility) }
-        let path = AutoRename.canonicalPath(of: url)
         guard let rule = store.rule(withID: ruleID) else { return .limitReached }
-        if rule.targets.contains(where: { $0.path == path }) { return .alreadyAdded }
+        if rule.targets.contains(where: { $0.path == AutoRename.canonicalPath(of: url) }) { return .alreadyAdded }
         guard rule.targets.count < AutoRename.maxTargetsPerRule else { return .limitReached }
-        let (volume, bookmark) = await FileIO.perform { Self.volumeAndBookmark(for: path) }
-        return store.add(target: AutoRenameTarget(path: path, volumeUUID: volume, bookmark: bookmark), toRule: ruleID)
-            ? .added : .alreadyAdded
+        let prepared = await FileRecordStore.prepareFolderSettings([url], registeringIn: fileRecords)
+        if let refusal = prepared.refused.first { return .refused(refusal) }
+        guard let path = prepared.accepted.first?.path else { return .alreadyAdded }
+        let real = URL(filePath: path, directoryHint: .isDirectory)
+        let realEligibility = self.eligibility(ofFolder: real)
+        guard realEligibility == .available else { return .ineligible(realEligibility) }
+        return store.add(target: AutoRenameTarget(path: path), toRule: ruleID) ? .added : .alreadyAdded
     }
 
     /// そのフォルダを対象にできるか(よく使う項目の配下のローカルのフォルダ。§6.1)。できなければ理由。
@@ -471,7 +450,7 @@ final class AutoRenameService: ObservableObject {
 
     /// 全部の対象の状態を読み直し、見つからない対象を OFF にし、確認を待つ対象と走査し直す対象を決める。
     ///
-    /// 設定ウインドウからも直に呼ばれる(「アクセスを許可」・移動の提案の「更新」)。**止まっている間は何もしない** ―― ここに確認が無かった
+    /// 設定ウインドウからも直に呼ばれる(「アクセスを許可」)。**止まっている間は何もしない** ―― ここに確認が無かった
     /// ころは、ファイルブラウザ機能が OFF でもパスの末尾が監視を張り直し、走査を予約して、裏で名前を変え始めた(`stop()` のコメント)。
     func refreshAvailability(thenScanEverything: Bool = false) {
         guard isStarted else { return }
@@ -494,26 +473,29 @@ final class AutoRenameService: ObservableObject {
 
     private func performAvailabilityPass(generation: UInt64) async {
         let targets = store.rules.flatMap(\.targets)
+        let statuses = fileRecords.statusByPath
+        requestJudgementsForUnansweredTargets(targets.map(\.path), statuses: statuses)
         let inputs = targets.map { target in
             (target.id, AutoRenameTargetProbe.Input(
-                path: target.path, volumeUUID: target.volumeUUID, isUnderFavorite: isUnderFavorite(target.path),
+                path: target.path, status: statuses[target.path], isUnderFavorite: isUnderFavorite(target.path),
                 hasAccess: hasAccess(target.url)
             ))
         }
         let probed = await FileIO.perform { () -> [UUID: AutoRenameTargetAvailability] in
             let mounts = MountTable.current()
             var result: [UUID: AutoRenameTargetAvailability] = [:]
-            // 同じパスは 1 回だけ見る。
-            var byPath: [String: AutoRenameTargetAvailability] = [:]
+            // 同じパスは 1 回だけ見る(判定の答えはパスごとに 1 つ)。
+            var byPath: [String: AutoRenameTargetAvailability?] = [:]
             for (id, input) in inputs {
-                let key = [input.path, input.volumeUUID ?? "", input.isUnderFavorite ? "f" : "", input.hasAccess ? "a" : ""].joined(separator: "\u{0}")
+                let key = [input.path, input.isUnderFavorite ? "f" : "", input.hasAccess ? "a" : ""].joined(separator: "\u{0}")
+                let value: AutoRenameTargetAvailability?
                 if let known = byPath[key] {
-                    result[id] = known
+                    value = known
                 } else {
-                    let value = AutoRenameTargetProbe.availability(input, mounts: mounts)
+                    value = AutoRenameTargetProbe.availability(input, mounts: mounts)
                     byPath[key] = value
-                    result[id] = value
                 }
+                if let value { result[id] = value }
             }
             return result
         }
@@ -521,41 +503,59 @@ final class AutoRenameService: ObservableObject {
         guard isCurrent(generation) else { return }
         if availability != probed { availability = probed }
 
-        // 見つからない対象: 1 回目は時刻を控えて確かめ直しを予約し、2 回目(置いた時間の後)で OFF にする(§6.2)。
+        // 見つからない対象: 1 回目は時刻を控えて判定し直しを予約し、置いた時間より後に終わった判定でもまだ見つからなければ OFF にする(§6.2)。
         let now = Date()
         var confirmedMissing: Set<UUID> = []
-        var needsRecheck = false
+        var recheckPaths: Set<String> = []
         for target in targets {
             guard probed[target.id] == .missing, target.state == .enabled else {
                 missingSince[target.id] = nil
                 continue
             }
-            if let since = missingSince[target.id], now.timeIntervalSince(since) >= missingConfirmationDelay {
+            if let since = missingSince[target.id], let judged = lastJudgementFinishedAt,
+               judged.timeIntervalSince(since) >= missingConfirmationDelay {
                 confirmedMissing.insert(target.id)
                 missingSince[target.id] = nil
             } else {
                 if missingSince[target.id] == nil { missingSince[target.id] = now }
-                needsRecheck = true
+                recheckPaths.insert(target.path)
             }
         }
         if !confirmedMissing.isEmpty {
             store.markMissing(targetIDs: confirmedMissing)
         }
-        if needsRecheck, missingRecheckTask == nil {
+        if !recheckPaths.isEmpty, missingRecheckTask == nil {
             let delay = missingConfirmationDelay
             missingRecheckTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(delay + 0.05))
                 guard let self, !Task.isCancelled, self.isCurrent(generation) else { return }
                 self.missingRecheckTask = nil
-                self.refreshAvailability()
+                // 判定し直してもらう。終わりの知らせ(`judgementFinished`)で読み直す。
+                self.fileRecords.scheduleJudgement(paths: recheckPaths)
             }
         }
-        await refreshMoveSuggestions(generation: generation)
-        guard isCurrent(generation) else { return }
         await refreshConfirmations(generation: generation)
         guard isCurrent(generation) else { return }
         updateWatcher()
         scheduleScansForChangedTargets()
+    }
+
+    /// 判定の答えの無い対象のパスについて、記録があれば判定を、無ければ登録を頼む(登録すると記録の側が判定する ――
+    /// `FileRecordStore.registerFolderSettings`)。答えが出るまで同じパスは頼み直さない(`requestedJudgements` のコメント)。
+    /// メインでの手間は対象の数(400 以下)だけの辞書の引き。
+    private func requestJudgementsForUnansweredTargets(_ paths: [String], statuses: [String: FileJudgement.Status]) {
+        requestedJudgements = requestedJudgements.filter { statuses[$0] == nil }
+        var unregistered: [String] = []
+        var unjudged: Set<String> = []
+        for path in Set(paths) where statuses[path] == nil && !requestedJudgements.contains(path) {
+            requestedJudgements.insert(path)
+            if fileRecords.probe(forPath: path) == nil { unregistered.append(path) } else { unjudged.insert(path) }
+        }
+        if !unjudged.isEmpty { fileRecords.scheduleJudgement(paths: unjudged) }
+        if !unregistered.isEmpty {
+            let records = fileRecords
+            Task { @MainActor in await records.registerFolderSettings(unregistered) }
+        }
     }
 
     // MARK: - 確認(§8 の 2)
@@ -572,8 +572,8 @@ final class AutoRenameService: ObservableObject {
                         && (item.folder == target.path || target.includesSubfolders)
                 }
                 guard isCurrent(generation) else { return }
-                // 取り込んだ規則は、変えるものが無くても利用者の確認を待つ(AutoRenameTarget.awaitsReviewAfterImport)。
-                if items.isEmpty, target.awaitsReviewAfterImport != true {
+                // 取り込んだ規則・動いた対象は、変えるものが無くても利用者の確認を待つ(AutoRenameTarget.awaitsReview)。
+                if items.isEmpty, target.awaitsReview != true {
                     noChanges.insert(target.id)
                 } else {
                     awaiting.insert(target.id)
@@ -584,66 +584,6 @@ final class AutoRenameService: ObservableObject {
             store.confirm(targetIDs: noChanges)
         }
         if targetsAwaitingConfirmation != awaiting { targetsAwaitingConfirmation = awaiting }
-    }
-
-    // MARK: - 移動の提案(§6.3)
-
-    private func refreshMoveSuggestions(generation: UInt64) async {
-        var groups: [String: (ids: Set<UUID>, rules: [String], bookmark: Data?)] = [:]
-        let currentLocale = locale()
-        for rule in store.rules {
-            for target in rule.targets where target.state == .disabledMissing && !target.suppressesMoveSuggestion {
-                var group = groups[target.path] ?? ([], [], nil)
-                group.ids.insert(target.id)
-                let name = rule.displayName(locale: currentLocale)
-                if !group.rules.contains(name) { group.rules.append(name) }
-                group.bookmark = group.bookmark ?? target.bookmark
-                groups[target.path] = group
-            }
-        }
-        guard !groups.isEmpty else {
-            if !moveSuggestions.isEmpty { moveSuggestions = [] }
-            return
-        }
-        let bookmarks = groups.mapValues(\.bookmark)
-        let resolved = await FileIO.perform { () -> [String: String] in
-            var paths: [String: String] = [:]
-            for (original, data) in bookmarks {
-                guard let data else { continue }
-                var isStale = false
-                if let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting], relativeTo: nil,
-                                      bookmarkDataIsStale: &isStale) {
-                    paths[original] = AutoRename.canonicalPath(url.path)
-                }
-            }
-            return paths
-        }
-        guard isCurrent(generation) else { return }
-        let mounts = MountTable.current()
-        var suggestions: [MoveSuggestion] = []
-        for (original, group) in groups.sorted(by: { $0.key < $1.key }) {
-            let found = resolved[original]
-            let status: MoveSuggestion.Status
-            if let found {
-                if found.contains("/.Trash/") || found.contains("/.Trashes/") || found.hasSuffix("/.Trash") {
-                    status = .inTrash
-                } else if mounts.isRemote(URL(fileURLWithPath: found, isDirectory: false)) {
-                    status = .networkVolume
-                } else if !isUnderFavorite(found) {
-                    status = .outsideFavorites
-                } else if !hasAccess(URL(fileURLWithPath: found, isDirectory: true)) {
-                    status = .noAccess
-                } else {
-                    status = .updatable
-                }
-            } else {
-                status = .notFound
-            }
-            suggestions.append(MoveSuggestion(
-                originalPath: original, foundPath: found, status: status, targetIDs: group.ids, ruleNames: group.rules
-            ))
-        }
-        if suggestions != moveSuggestions { moveSuggestions = suggestions }
     }
 
     // MARK: - 走査の計画
@@ -718,13 +658,11 @@ final class AutoRenameService: ObservableObject {
         recentlyRenamed = recentlyRenamed.filter { now.timeIntervalSince($0.value) < 5 }
         let plan = makePlan()
         let allTargetPaths = Set(store.rules.flatMap(\.targets).map(\.path))
-        var touchesTargetRoot = false
+        var touchedTargetPaths: Set<String> = []
         for event in events {
             let path = AutoRename.canonicalPath(event.path)
-            if allTargetPaths.contains(where: { MountTable.path($0, isAtOrUnder: path) }) {
-                // 対象そのもの(か祖先)が改名・削除された。WatchRoot が無くても対象自身のパスで届く(§9.1)。
-                touchesTargetRoot = true
-            }
+            // 対象そのもの(か祖先)が改名・削除された。WatchRoot が無くても対象自身のパスで届く(§9.1)。
+            touchedTargetPaths.formUnion(allTargetPaths.filter { MountTable.path($0, isAtOrUnder: path) })
             guard recentlyRenamed[path] == nil else { continue }
             if event.mustScanSubdirectories {
                 if plan.isRelevant(folder: path) { pendingDeepFolders.insert(path) }
@@ -734,7 +672,10 @@ final class AutoRenameService: ObservableObject {
             if !plan.ruleIndices(forFolder: parent).isEmpty { pendingShallowFolders.insert(parent) }
             if event.isDirectoryCreatedOrRenamed, plan.isRelevant(folder: path) { pendingDeepFolders.insert(path) }
         }
-        if touchesTargetRoot { refreshAvailabilitySoon() }
+        // 在るか・動いたかは記録の判定に確かめ直してもらう(段 6)。終わりの知らせ(`judgementFinished`)で読み直す。記録のある
+        // パスだけ(記録の無いパスは答えが出ない ―― 無ければ読み直しの側が登録を頼む)。
+        let judgeable = touchedTargetPaths.filter { fileRecords.probe(forPath: $0) != nil }
+        if !judgeable.isEmpty { fileRecords.scheduleJudgement(paths: judgeable) }
         scheduleRun()
     }
 
@@ -772,6 +713,8 @@ final class AutoRenameService: ObservableObject {
             if let runScheduled { await runScheduled.value; continue }
             if let runTask { await runTask.value; continue }
             if let missingRecheckTask { await missingRecheckTask.value; continue }
+            // 記録の判定が回っていれば待つ(終わりの知らせで読み直しが予約される)。
+            if fileRecords.isJudging { await fileRecords.waitForJudgement(); continue }
             if availabilityRecheck != nil, !(availabilityRecheck?.isCancelled ?? true) {
                 await availabilityRecheck?.value
                 availabilityRecheck = nil

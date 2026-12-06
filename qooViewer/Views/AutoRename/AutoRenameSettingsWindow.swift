@@ -35,13 +35,11 @@ struct AutoRenameSettingsWindow: View {
         /// `service.targetsAwaitingConfirmation` を読んでいたので、開いた後で確認待ちが増えると、プレビューに出ていない対象まで
         /// 「名前を変更」が確認した。`sheet` に入った値は描き直しでは変わらない。
         case confirmation(Set<UUID>)
-        case moveSuggestions
         case activityLog
 
         var id: String {
             switch self {
             case .confirmation: "confirmation"
-            case .moveSuggestions: "moveSuggestions"
             case .activityLog: "activityLog"
             }
         }
@@ -75,8 +73,6 @@ struct AutoRenameSettingsWindow: View {
             switch kind {
             case .confirmation(let targetIDs):
                 AutoRenameConfirmationSheet(targetIDs: targetIDs)
-            case .moveSuggestions:
-                AutoRenameMoveSuggestionsSheet()
             case .activityLog:
                 AutoRenameActivityLogSheet()
             }
@@ -231,16 +227,6 @@ struct AutoRenameSettingsWindow: View {
                     Button("Review Changes…") { sheet = .confirmation(service.targetsAwaitingConfirmation) }
                 }
             }
-            if !service.moveSuggestions.isEmpty {
-                AutoRenameBanner(systemImage: "arrow.right.circle", tint: .orange) {
-                    Text(String(
-                        format: String(localized: "%lld target folders seem to have moved.", language: locale),
-                        service.moveSuggestions.count
-                    ))
-                } action: {
-                    Button("Review…") { sheet = .moveSuggestions }
-                }
-            }
         }
     }
 
@@ -337,7 +323,7 @@ private struct AutoRenameRuleEditor: View {
     @State private var addProblem: String?
 
     struct AddedTarget {
-        /// 揃えたパス(`AutoRename.canonicalPath`)。
+        /// 対象のパス(実体のパス。足した対象の `path`)。
         let path: String
         let panelDirectory: URL
     }
@@ -500,8 +486,8 @@ private struct AutoRenameRuleEditor: View {
                 addProblem = Self.message(for: result, locale: locale)
                 // 次の「フォルダを追加…」は、よく使う項目の「＋」と同じく**パネルを閉じた時点で見ていた場所**から始める
                 // (FileBrowserActions.addFavoriteLocation)。
-                if result == .added {
-                    lastAddedTarget = AddedTarget(path: AutoRename.canonicalPath(of: url), panelDirectory: panelDirectory)
+                if result == .added, let added = store.rule(withID: ruleID)?.targets.last {
+                    lastAddedTarget = AddedTarget(path: added.path, panelDirectory: panelDirectory)
                 }
             }
         }
@@ -529,6 +515,8 @@ private struct AutoRenameRuleEditor: View {
         case .limitReached: String(localized: "This rule already has as many target folders as it can.", language: locale)
         case .ineligible(.networkVolume): String(localized: "Folders on network volumes can’t be targets.", language: locale)
         case .ineligible: String(localized: "Choose a folder in Favorite Locations, or a folder inside one.", language: locale)
+        // 段 5 のフォルダの設定と同じ文(リンク・エイリアスそのもの・ゴミ箱の中は対象にできない)。
+        case .refused(let refusal): CollectionStore.refusedRegistrationMessage([refusal], locale: locale)
         }
     }
 }
@@ -587,6 +575,13 @@ private struct AutoRenameTargetRow: View {
             Spacer(minLength: 8)
             if service.availability[target.id] == .noAccess {
                 Button("Grant Access…") { grantAccess() }
+            }
+            // 見つからない対象だけ(判定が「見つからない」。ゴミ箱の中・未接続には出さない ―― 共通の標準。2026-12-06、段 6)。
+            // 指した先へ付け替わると確認待ちになる(AutoRenameStore.relocateTargets)。
+            if service.fileRecords.statusByPath[target.path]?.offersLocating == true {
+                Button("Locate…") {
+                    FolderSettingLocating.locate(path: target.path, fileRecords: service.fileRecords, locale: locale)
+                }
             }
             Toggle("Include Subfolders", isOn: Binding(
                 get: { target.includesSubfolders },

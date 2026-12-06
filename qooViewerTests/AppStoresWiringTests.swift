@@ -167,24 +167,4 @@ struct AppStoresWiringTests {
         #expect(MetadataGenerator.appWide === previousAppWide)
     }
 
-    // MARK: - 在るかの確かめ
-
-    @Test("在るかの確かめは、記録どおりの場所にある本だけを返す")
-    func probeExistenceReturnsBooksAtTheirRecordedPaths() async throws {
-        let harness = try AppStoresHarness(label: "wiring-probe")
-        defer { harness.close() }
-        let stores = harness.stores
-        let present = harness.temporary.file("present")
-        try makeBookFolder(at: present)
-        let missing = harness.temporary.file("missing")
-        let probes = [present, missing].map {
-            BookExistenceProbe.make(
-                bookID: $0.path, metadataStore: stores.metadataStore, layoutStore: stores.layoutStore,
-                bookmarkStore: stores.bookmarkStore, collectionStore: nil,
-                folderAccess: stores.folderAccess
-            )
-        }
-        let existing = await AppStores.probeExistence(probes, mounts: MountTable.current())
-        #expect(existing == [present.path])
-    }
 }

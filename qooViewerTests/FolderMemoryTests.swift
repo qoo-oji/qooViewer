@@ -3,14 +3,14 @@ import Testing
 
 @testable import qooViewer
 
-/// セキュリティスコープ付きブックマークで場所を覚えておく 2 つの仕組み。
+/// 場所を覚えておく 2 つの仕組み。
 ///
 /// - `LastUsedFolderMemory`(Services/): 保存パネルが最後に開いたフォルダ、および「固定の保存先」。
 /// - `LastActiveBookStore`(ViewModels/): 「起動時に前回開いていた本を自動的に開く」ための 1 冊。
 ///
-/// どちらも**単なるパスの文字列では足りない**のが要点 ―― サンドボックスでは、次の起動でその
-/// パスへアクセスする権限が無い。保存されるのがブックマークであること、そして解決が実在確認まで
-/// 行うことを固定する。保存先はその場限りの suite(`PreferencesSuite`)に向ける。
+/// 段 7(2026-12-06)から、どちらも**パスだけ**を持ち、次の起動で開く・書き込む権限は同定の記録のブックマークが持つ(書き込み先は
+/// 覚えるときに記録へ登録する)。保存されるのがパスであること、記録から場所を求めること、付け替えに付いていくこと、以前の版の
+/// ブックマークの移行を固定する。保存先はその場限りの suite(`PreferencesSuite`)と `InMemoryLibrary` の記録の表に向ける。
 @MainActor
 struct FolderMemoryTests {
     private struct Fixture {
@@ -44,33 +44,91 @@ struct FolderMemoryTests {
     @Test("何も覚えていなければ nil(初回はパネルが OS の既定の場所から始まる)")
     func afreshMemoryIsEmpty() async throws {
         let fixture = try Fixture("folder-memory-empty")
+        let library = try InMemoryLibrary(label: "folder-memory-empty")
+        defer { library.close() }
         let subject = memory(fixture)
-        #expect(await subject.lastFolder() == nil)
+        #expect(await subject.lastFolder(records: library.fileRecords) == nil)
         #expect(subject.lastFolderPath() == nil)
     }
 
-    @Test("覚えたフォルダを解決して返す")
+    @Test("書き込み先として覚えたフォルダを、同定の記録から求めて返す(段 7)")
     func aRememberedFolderComesBack() async throws {
         let fixture = try Fixture("folder-memory-round")
+        let library = try InMemoryLibrary(label: "folder-memory-round")
+        defer { library.close() }
         let subject = memory(fixture)
-        await subject.remember(fixture.alpha)
-        #expect(await subject.lastFolder()?.path == fixture.alpha.path)
+        #expect(await subject.rememberFolder(fixture.alpha, records: library.fileRecords))
+        #expect(await subject.lastFolder(records: library.fileRecords)?.path == fixture.alpha.path)
     }
 
-    @Test("保存されるのはパスの文字列ではなくブックマーク(サンドボックスで次の起動でも開けるように)")
-    func whatIsStoredIsABookmark() async throws {
+    @Test("保存されるのはパスだけ。書き込みの許可(ブックマーク)は同定の記録に入る(段 7)")
+    func whatIsStoredIsAPathAndTheRecordHoldsTheBookmark() async throws {
         let fixture = try Fixture("folder-memory-bookmark")
+        let library = try InMemoryLibrary(label: "folder-memory-bookmark")
+        defer { library.close() }
         let subject = memory(fixture, key: "test.bookmarkShape")
-        await subject.remember(fixture.alpha)
+        await subject.rememberFolder(fixture.alpha, records: library.fileRecords)
 
-        let stored = fixture.suite.storedDomain
-        let data = try #require(stored["test.bookmarkShape"] as? Data)
-        // ブックマークとして解決でき、同じ場所を指す。
-        var isStale = false
-        let resolved = try URL(
-            resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil,
-            bookmarkDataIsStale: &isStale)
-        #expect(resolved.path == fixture.alpha.path)
+        #expect(fixture.suite.storedDomain["test.bookmarkShape"] == nil)
+        #expect(subject.lastFolderPath() == fixture.alpha.path)
+        #expect(library.fileRecords.probe(forPath: fixture.alpha.path)?.bookmark != nil)
+    }
+
+    @Test("リンクそのものは書き込み先として覚えない(フォルダの設定と同じ確かめ。段 7)")
+    func linksAreNotRememberedAsDestinations() async throws {
+        let fixture = try Fixture("folder-memory-link")
+        let library = try InMemoryLibrary(label: "folder-memory-link")
+        defer { library.close() }
+        let link = fixture.temporary.file("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.alpha)
+        let subject = memory(fixture)
+        #expect(await subject.rememberFolder(link, records: library.fileRecords) == false)
+        #expect(subject.lastFolderPath() == nil)
+    }
+
+    @Test("Finder で動かした書き込み先は、記録のブックマークで付いていき、付け替えの知らせで用途のパスも今の場所になる(段 7)")
+    func aMovedDestinationIsFollowed() async throws {
+        let fixture = try Fixture("folder-memory-moved")
+        let library = try InMemoryLibrary(label: "folder-memory-moved")
+        defer { library.close() }
+        let subject = LastUsedFolderMemory.fixedExportFolder(.epub, defaults: fixture.suite.defaults)
+        await subject.rememberFolder(fixture.alpha, records: library.fileRecords)
+        let moved = fixture.temporary.file("alpha-moved")
+        try FileManager.default.moveItem(at: fixture.alpha, to: moved)
+
+        #expect(await subject.lastFolder(records: library.fileRecords).map { MountTable.normalized($0.path) }
+            == MountTable.normalized(moved.path))
+        LastUsedFolderMemory.relocateAll(using: .foundOutsideTheApp([.init(from: fixture.alpha, to: moved)]),
+                                         defaults: fixture.suite.defaults)
+        #expect(subject.lastFolderPath() == MountTable.normalized(moved.path))
+    }
+
+    @Test("見つからない書き込み先は nil(パネルへ落ちる)")
+    func aMissingDestinationIsNil() async throws {
+        let fixture = try Fixture("folder-memory-missing")
+        let library = try InMemoryLibrary(label: "folder-memory-missing")
+        defer { library.close() }
+        let subject = memory(fixture)
+        await subject.rememberFolder(fixture.alpha, records: library.fileRecords)
+        try FileManager.default.removeItem(at: fixture.alpha)
+        #expect(await subject.lastFolder(records: library.fileRecords) == nil)
+    }
+
+    @Test("以前の版の固定の保存先のブックマークは、起動時の登録へ渡してから消す(段 7)")
+    func legacyFixedFolderBookmarksAreHandedOverAndRemoved() async throws {
+        let fixture = try Fixture("folder-memory-legacy")
+        let defaults = fixture.suite.defaults
+        let bookmark = try fixture.alpha.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        defaults.set(bookmark, forKey: "qooViewer.pref.fixedExportFolderBookmark.pdf")
+        defaults.set(fixture.alpha.path, forKey: "qooViewer.pref.fixedExportFolderBookmark.pdf.path")
+        defaults.set(Data([1]), forKey: "qooViewer.pref.lastEpubExportFolderBookmark")
+
+        #expect(LastUsedFolderMemory.fixedExportFolderPaths(defaults: defaults) == [fixture.alpha.path])
+        #expect(LastUsedFolderMemory.legacyFixedExportFolderBookmarks(defaults: defaults) == [fixture.alpha.path: bookmark])
+        LastUsedFolderMemory.removeLegacyBookmarks(defaults: defaults)
+        #expect(defaults.object(forKey: "qooViewer.pref.fixedExportFolderBookmark.pdf") == nil)
+        #expect(defaults.object(forKey: "qooViewer.pref.lastEpubExportFolderBookmark") == nil)
+        #expect(defaults.string(forKey: "qooViewer.pref.fixedExportFolderBookmark.pdf.path") == fixture.alpha.path)
     }
 
     @Test("表示用のパスは別のキーに、ブックマークを解決せずに読めるよう控える")
@@ -129,10 +187,12 @@ struct FolderMemoryTests {
     @Test("覚え直すと上書きされる")
     func rememberingAgainReplacesIt() async throws {
         let fixture = try Fixture("folder-memory-replace")
+        let library = try InMemoryLibrary(label: "folder-memory-replace")
+        defer { library.close() }
         let subject = memory(fixture)
-        await subject.remember(fixture.alpha)
-        await subject.remember(fixture.beta)
-        #expect(await subject.lastFolder()?.path == fixture.beta.path)
+        await subject.rememberFolder(fixture.alpha, records: library.fileRecords)
+        await subject.rememberFolder(fixture.beta, records: library.fileRecords)
+        #expect(await subject.lastFolder(records: library.fileRecords)?.path == fixture.beta.path)
         #expect(subject.lastFolderPath() == fixture.beta.path)
     }
 
@@ -143,7 +203,7 @@ struct FolderMemoryTests {
         await subject.remember(fixture.alpha, panelDirectory: fixture.temporary.url)
         subject.forget()
 
-        #expect(await subject.lastFolder() == nil)
+        #expect(await subject.lastFolder(records: nil) == nil)
         #expect(subject.lastFolderPath() == nil)
         #expect(fixture.suite.storedDomain["test.forgetting"] == nil)
         #expect(fixture.suite.storedDomain["test.forgetting.path"] == nil)
@@ -153,16 +213,19 @@ struct FolderMemoryTests {
     @Test("用途ごとに別のキーで、お互いに干渉しない")
     func eachPurposeKeepsItsOwnFolder() async throws {
         let fixture = try Fixture("folder-memory-keys")
+        let library = try InMemoryLibrary(label: "folder-memory-keys")
+        defer { library.close() }
+        let records = library.fileRecords
         let epub = memory(fixture, key: "test.epub")
         let pdf = memory(fixture, key: "test.pdf")
-        await epub.remember(fixture.alpha)
-        await pdf.remember(fixture.beta)
+        await epub.rememberFolder(fixture.alpha, records: records)
+        await pdf.rememberFolder(fixture.beta, records: records)
 
-        #expect(await epub.lastFolder()?.path == fixture.alpha.path)
-        #expect(await pdf.lastFolder()?.path == fixture.beta.path)
+        #expect(await epub.lastFolder(records: records)?.path == fixture.alpha.path)
+        #expect(await pdf.lastFolder(records: records)?.path == fixture.beta.path)
         epub.forget()
-        #expect(await epub.lastFolder() == nil)
-        #expect(await pdf.lastFolder()?.path == fixture.beta.path)
+        #expect(await epub.lastFolder(records: records) == nil)
+        #expect(await pdf.lastFolder(records: records)?.path == fixture.beta.path)
     }
 
     @Test("出荷時の用途が使うキーは、保存済みの設定の識別子なので変えられない")
@@ -190,77 +253,70 @@ struct FolderMemoryTests {
         }
     }
 
-    // MARK: - LastActiveBookStore
+    // MARK: - LastActiveBookStore(段 7 からパスだけ)
 
     @Test("何も記録していなければ nil(前回ウェルカム画面なら次回もウェルカム画面)")
-    func noRecordedBookResolvesToNil() async throws {
+    func noRecordedBookIsNil() async throws {
         let fixture = try Fixture("last-book-empty")
-        #expect(LastActiveBookStore.resolve(defaults: fixture.suite.defaults) == nil)
+        #expect(LastActiveBookStore.recorded(defaults: fixture.suite.defaults) == nil)
     }
 
-    @Test("記録した本を解決して返す")
-    func aRecordedBookComesBack() async throws {
-        let fixture = try Fixture("last-book-round")
-        // 記録(ブックマークを作る)は裏で行う(2026-09-27、表示の切り替えの監査の 11)。終わるのを待つ。
-        await LastActiveBookStore.record(url: fixture.alpha, defaults: fixture.suite.defaults).value
-        #expect(LastActiveBookStore.resolve(defaults: fixture.suite.defaults)?.path == fixture.alpha.path)
-    }
-
-    @Test("記録し直すと上書きされる(最後にアクティブだった 1 冊だけを持つ)")
-    func recordingAgainReplacesTheBook() async throws {
-        let fixture = try Fixture("last-book-replace")
-        // 続けて記録したら、先の記録の終わりを待たなくても後のものが残る(LastActiveBookStore.recordGenerations)。
-        LastActiveBookStore.record(url: fixture.alpha, defaults: fixture.suite.defaults)
-        await LastActiveBookStore.record(url: fixture.beta, defaults: fixture.suite.defaults).value
-        #expect(LastActiveBookStore.resolve(defaults: fixture.suite.defaults)?.path == fixture.beta.path)
-    }
-
-    @Test("同じ本の記録は作り直さないが、同じパスに置き換えられた本は記録し直す(2026-10-05 のコードレビュー)")
-    func aBookReplacedAtTheSamePathIsRecordedAgain() async throws {
-        let fixture = try Fixture("last-book-same-path")
+    @Test("記録はパスだけ。記録し直すと上書きされ、以前の版のブックマークは消える")
+    func theRecordIsAPath() async throws {
+        let fixture = try Fixture("last-book-path")
         let defaults = fixture.suite.defaults
-        await LastActiveBookStore.record(url: fixture.alpha, defaults: defaults).value
-        let first = try #require(defaults.data(forKey: "qooViewer.lastActiveBookBookmark"))
-        // 何も変わっていなければ書き直さない(効率の監査 C9)。目印の値に変えておき、残ることを確かめる。
         defaults.set(Data([1]), forKey: "qooViewer.lastActiveBookBookmark")
-        await LastActiveBookStore.record(url: fixture.alpha, defaults: defaults).value
-        #expect(defaults.data(forKey: "qooViewer.lastActiveBookBookmark") == Data([1]))
-        // 同じパスへ別のもの(別のファイルノード)が置かれたら、記録し直す。
-        defaults.set(first, forKey: "qooViewer.lastActiveBookBookmark")
-        try FileManager.default.removeItem(at: fixture.alpha)
-        try FileManager.default.createDirectory(at: fixture.alpha, withIntermediateDirectories: false)
-        await LastActiveBookStore.record(url: fixture.alpha, defaults: defaults).value
-        let second = try #require(defaults.data(forKey: "qooViewer.lastActiveBookBookmark"))
-        #expect(second != first)
-        #expect(LastActiveBookStore.resolve(defaults: defaults)?.path == fixture.alpha.path)
+        #expect(LastActiveBookStore.recorded(defaults: defaults) == .legacyBookmark(Data([1])))
+
+        LastActiveBookStore.record(url: fixture.alpha, defaults: defaults)
+        #expect(LastActiveBookStore.recorded(defaults: defaults) == .path(fixture.alpha.path))
+        #expect(defaults.object(forKey: "qooViewer.lastActiveBookBookmark") == nil)
+        LastActiveBookStore.record(url: fixture.beta, defaults: defaults)
+        #expect(LastActiveBookStore.recorded(defaults: defaults) == .path(fixture.beta.path))
     }
 
-    @Test("消すと解決しなくなる(ウェルカム画面へ戻ったときに呼ぶ)")
-    func clearingStopsTheResolution() async throws {
+    @Test("消すと記録も以前の版のブックマークも無くなる(ウェルカム画面へ戻ったときに呼ぶ)")
+    func clearingRemovesEverything() async throws {
         let fixture = try Fixture("last-book-clear")
-        await LastActiveBookStore.record(url: fixture.alpha, defaults: fixture.suite.defaults).value
-        LastActiveBookStore.clear(defaults: fixture.suite.defaults)
-        #expect(LastActiveBookStore.resolve(defaults: fixture.suite.defaults) == nil)
+        let defaults = fixture.suite.defaults
+        LastActiveBookStore.record(url: fixture.alpha, defaults: defaults)
+        defaults.set(Data([1]), forKey: "qooViewer.lastActiveBookBookmark")
+        LastActiveBookStore.clear(defaults: defaults)
+        #expect(LastActiveBookStore.recorded(defaults: defaults) == nil)
     }
 
-    @Test("記録した本が消えていたら nil(存在しない本を復元しようとしない)")
-    func aDeletedBookResolvesToNil() async throws {
-        let fixture = try Fixture("last-book-deleted")
-        await LastActiveBookStore.record(url: fixture.alpha, defaults: fixture.suite.defaults).value
+    @Test("起動時の場所は同定の記録から: 動いた本は付いていき、ゴミ箱の中・消えた本は開かない(段 7)")
+    func theLaunchLocationComesFromTheIdentityRecord() async throws {
+        let fixture = try Fixture("last-book-locate")
+        let library = try InMemoryLibrary(label: "last-book-locate")
+        defer { library.close() }
+        let book = fixture.temporary.file("book.cbz")
+        try Data().write(to: book)
+        let facts = await FileIO.perform { () -> FileRegistration.Facts? in
+            if case .accepted(let facts) = FileRegistration.inspect(book, makesBookmark: true) { return facts }
+            return nil
+        }
+        library.fileRecords.register(try #require(facts))
+        let material = StoredBookLocator.material(forRecordedPath: book.path, records: library.fileRecords)
+        let moved = fixture.temporary.file("moved.cbz")
+        try FileManager.default.moveItem(at: book, to: moved)
+        let found = await FileIO.perform { StoredBookLocator.locateNow(material, purpose: .background) }
+        guard case .found(let url) = found else { Issue.record("動いた本が見つからない: \(found)"); return }
+        #expect(MountTable.normalized(url.path) == MountTable.normalized(moved.path))
+
+        try FileManager.default.createDirectory(at: fixture.temporary.file(".Trash"), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: moved, to: fixture.temporary.file(".Trash/moved.cbz"))
+        #expect(await FileIO.perform { StoredBookLocator.locateNow(material, purpose: .background) } == .inTrash)
+        try FileManager.default.removeItem(at: fixture.temporary.file(".Trash/moved.cbz"))
+        #expect(await FileIO.perform { StoredBookLocator.locateNow(material, purpose: .background) } == .missing)
+    }
+
+    @Test("以前の版の記録(ブックマーク)は、消えていれば nil(存在しない本を復元しようとしない)")
+    func aLegacyRecordOfADeletedBookIsNil() async throws {
+        let fixture = try Fixture("last-book-legacy-deleted")
+        let data = try fixture.alpha.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        #expect(LastActiveBookStore.resolve(bookmarkData: data)?.path == fixture.alpha.path)
         try FileManager.default.removeItem(at: fixture.alpha)
-        #expect(LastActiveBookStore.resolve(defaults: fixture.suite.defaults) == nil)
-    }
-
-    @Test("保存されるのはブックマーク(パスの文字列では次の起動で開けない)")
-    func theRecordedBookIsStoredAsABookmark() async throws {
-        let fixture = try Fixture("last-book-bookmark")
-        await LastActiveBookStore.record(url: fixture.alpha, defaults: fixture.suite.defaults).value
-        let stored = fixture.suite.storedDomain
-        let data = try #require(stored["qooViewer.lastActiveBookBookmark"] as? Data)
-        var isStale = false
-        let resolved = try URL(
-            resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil,
-            bookmarkDataIsStale: &isStale)
-        #expect(resolved.path == fixture.alpha.path)
+        #expect(LastActiveBookStore.resolve(bookmarkData: data) == nil)
     }
 }

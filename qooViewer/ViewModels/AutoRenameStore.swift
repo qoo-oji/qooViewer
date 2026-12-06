@@ -28,6 +28,8 @@ final class AutoRenameStore: ObservableObject {
     @Published private(set) var excludedPaths: [String]
 
     private let defaults: UserDefaults
+    /// 取り込んだ対象を登録する記録の表(AppStores がつなぐ。段 6)。
+    weak var fileRecords: FileRecordStore?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -71,14 +73,21 @@ final class AutoRenameStore: ObservableObject {
         return true
     }
 
-    /// アプリの中での移動・名前の変更に、対象フォルダを付いていかせる(2026-09-22 の監査。以前はファイルブラウザで対象フォルダの
-    /// 名前を変えると、対象が「見つからない」→ OFF → 移動の提案 →「更新」待ちになった。よく使う項目のほうは自動で付いていく)。
-    /// 同じボリュームの中での移動だけ(ボリュームをまたぐと記録したボリュームの UUID が合わなくなるので、今までどおり移動の提案に任せる)。
-    /// 確認の印は、付け替える前に確認済みだったなら新しいパスで付け直す(中身は同じなので、確認し直させない)。
+    /// 対象フォルダを付け替える(共通の付け替えの知らせ。AppStores.handleFileSystemChange)。
+    ///
+    /// - **アプリの中の移動・名前の変更**(2026-09-22 の監査): 付いていき、確認の印は、付け替える前に確認済みだったなら新しいパスで
+    ///   付け直す(中身は同じなので、確認し直させない)。以前は同じボリュームの中だけだった(記録したボリュームの UUID と照らすため)。
+    ///   段 6 で UUID を持たなくなったので、ボリュームをまたぐ移動にも付いていく。
+    /// - **アプリの外で動いたのが見つかった・「場所を指定…」で指した**(`FileSystemChange.isFoundOutsideTheApp`。2026-12-06、段 6 ――
+    ///   以前は「見つからない」で OFF にしてから、ブックマークで探した場所を「移動しましたか」と提案していた): 付いていったうえで、
+    ///   確認の印を外し、確認待ちにする(`awaitsReview`。変えるものが無くても待つ ―― 仕様 §4: 利用者のファイルの名前を変える機能なので、
+    ///   場所が変わったら確かめ直してもらう)。見つからないので OFF にしていた対象は、その前の ON/OFF へ戻す(以前の提案の「更新」と同じ)。
+    /// - 同じ規則に移った先のパスが既にある対象は付け替えない(1 つの規則に同じフォルダを 2 つ持たない。残った方は見つからない → OFF)。
     /// - Returns: 書き換えたか。
     @discardableResult
-    func relocateTargets(using change: FileSystemChange, mounts: MountTable = .current()) -> Bool {
+    func relocateTargets(using change: FileSystemChange) -> Bool {
         guard !change.relocations.isEmpty else { return false }
+        let isFoundOutside = change.isFoundOutsideTheApp
         var changed = false
         for ruleIndex in rules.indices {
             let rule = rules[ruleIndex]
@@ -86,11 +95,19 @@ final class AutoRenameStore: ObservableObject {
             for targetIndex in targets.indices {
                 let old = targets[targetIndex]
                 guard let moved = change.relocatedPath(for: old.path).map(AutoRename.canonicalPath), moved != old.path,
-                      mounts.areOnSameVolume(URL(fileURLWithPath: old.path, isDirectory: false), URL(fileURLWithPath: moved, isDirectory: false)),
                       !targets.contains(where: { $0.id != old.id && $0.path == moved }) else { continue }
-                let wasConfirmed = old.confirmedSignature == old.signature(for: rule)
                 targets[targetIndex].path = moved
-                targets[targetIndex].confirmedSignature = wasConfirmed ? targets[targetIndex].signature(for: rule) : nil
+                if isFoundOutside {
+                    targets[targetIndex].confirmedSignature = nil
+                    targets[targetIndex].awaitsReview = true
+                    if old.state == .disabledMissing {
+                        targets[targetIndex].state = old.stateBeforeMissing ?? .enabled
+                        targets[targetIndex].stateBeforeMissing = nil
+                    }
+                } else {
+                    let wasConfirmed = old.confirmedSignature == old.signature(for: rule)
+                    targets[targetIndex].confirmedSignature = wasConfirmed ? targets[targetIndex].signature(for: rule) : nil
+                }
             }
             if targets != rule.targets {
                 rules[ruleIndex].targets = targets
@@ -115,36 +132,47 @@ final class AutoRenameStore: ObservableObject {
     /// (`confirmedSignature`)は必ず落とす** ―― 別の端末で「いまその中に何があるかを確認した」
     /// 印を持ち込むと、取り込んだ直後から中身を見ずに名前を変え始めることになる(§8 の 2)。
     /// 印が無ければ、利用者が確認し直すまで自動リネームは何もしない ―― 変えるものが今は無い対象も
-    /// (`awaitsReviewAfterImport`。以前はそこで黙って確認済みになり、以後届いたファイルの名前を変え始めた)。ボリューム UUID と
-    /// ブックマークも端末ごとの値なので落とす(その端末で登録し直されたときに入る)。
+    /// (`awaitsReview`。以前はそこで黙って確認済みになり、以後届いたファイルの名前を変え始めた)。
+    ///
+    /// 在るかの答え(`importable`)は FileIO の上で決めたもの(`BackupFolderPaths.importable`。段 6 ―― 以前はメインで `fileExists`)。
+    /// nil ならここで確かめる(テストの経路)。取り込んだ対象のフォルダは同定の記録に登録する(段 5 のよく使う項目と同じ)。
     ///
     /// - Returns: 取り込んだ規則の数。
     @discardableResult
-    func importBackup(rules importedRules: [AutoRenameRule], replacingExisting: Bool) -> Int {
+    func importBackup(rules importedRules: [AutoRenameRule], replacingExisting: Bool, importable: Set<String>? = nil) -> Int {
         if replacingExisting { rules = [] }
         var added = 0
-        let mounts = MountTable.current()
+        var addedPaths: [String] = []
+        let mounts = importable == nil ? MountTable.current() : nil
         for imported in importedRules {
             guard canAddRule else { break }
             guard !rules.contains(where: { $0.id == imported.id }) else { continue }
             var rule = imported
             rule.targets = imported.targets.compactMap { target in
                 // 繋がっているローカルのボリュームで無いフォルダだけ落とす(BackupFolderPaths。中 5)。
-                guard BackupFolderPaths.shouldImport(target.path, mounts: mounts) else { return nil }
+                guard importable?.contains(MountTable.normalized(target.path))
+                        ?? BackupFolderPaths.shouldImport(target.path, mounts: mounts ?? .current()) else { return nil }
                 var target = target
-                target.bookmark = nil
-                target.volumeUUID = nil
                 target.confirmedSignature = nil
                 // 変えるものが無くても、利用者が確認するまで待つ(黙って確認済みにしない。中 6)。
-                target.awaitsReviewAfterImport = true
+                target.awaitsReview = true
                 return target
             }
             rule.targets = Array(rule.targets.prefix(AutoRename.maxTargetsPerRule))
+            addedPaths += rule.targets.map(\.path)
             rules.append(rule)
             added += 1
         }
+        if let fileRecords, !addedPaths.isEmpty {
+            Task { @MainActor in await fileRecords.registerFolderSettings(addedPaths) }
+        }
         if added > 0 || replacingExisting { save() }
         return added
+    }
+
+    /// 取り込みで在るかを確かめるパス(すべての規則の対象。`BackupFolderPaths.importable` へ渡す)。
+    static func targetPaths(of rules: [AutoRenameRule]) -> [String] {
+        rules.flatMap(\.targets).map(\.path)
     }
 
     // MARK: - 規則
@@ -263,57 +291,13 @@ final class AutoRenameStore: ObservableObject {
         for ruleIndex in rules.indices {
             let rule = rules[ruleIndex]
             for targetIndex in rule.targets.indices where targetIDs.contains(rule.targets[targetIndex].id) {
-                if rules[ruleIndex].targets[targetIndex].awaitsReviewAfterImport != nil {
-                    rules[ruleIndex].targets[targetIndex].awaitsReviewAfterImport = nil
+                if rules[ruleIndex].targets[targetIndex].awaitsReview != nil {
+                    rules[ruleIndex].targets[targetIndex].awaitsReview = nil
                     changed = true
                 }
                 let signature = rule.targets[targetIndex].signature(for: rule)
                 guard rules[ruleIndex].targets[targetIndex].confirmedSignature != signature else { continue }
                 rules[ruleIndex].targets[targetIndex].confirmedSignature = signature
-                changed = true
-            }
-        }
-        if changed { save() }
-    }
-
-    /// 移動の提案で「更新」した(§6.3)。パス・ボリューム・ブックマークを新しい場所で書き直し、見つからなくなる前の ON/OFF に戻す。
-    /// 確認の印は外れる(パスが印の中身に入っている)ので、ON に戻った対象は確認し直してから掛かる。
-    func relocate(targetIDs: Set<UUID>, to path: String, volumeUUID: String?, bookmark: Data?) {
-        let normalized = AutoRename.canonicalPath(path)
-        var changed = false
-        for ruleIndex in rules.indices {
-            var targets = rules[ruleIndex].targets
-            var removing: Set<UUID> = []
-            for targetIndex in targets.indices where targetIDs.contains(targets[targetIndex].id) {
-                // 同じ規則に移動先のパスが既にあれば、重複させずに見つからない方を外す。
-                if targets.contains(where: { $0.id != targets[targetIndex].id && $0.path == normalized }) {
-                    removing.insert(targets[targetIndex].id)
-                    continue
-                }
-                targets[targetIndex].path = normalized
-                targets[targetIndex].volumeUUID = volumeUUID
-                targets[targetIndex].bookmark = bookmark
-                targets[targetIndex].state = targets[targetIndex].stateBeforeMissing ?? .enabled
-                targets[targetIndex].stateBeforeMissing = nil
-                targets[targetIndex].confirmedSignature = nil
-                targets[targetIndex].suppressesMoveSuggestion = false
-            }
-            targets.removeAll { removing.contains($0.id) }
-            if targets != rules[ruleIndex].targets {
-                rules[ruleIndex].targets = targets
-                changed = true
-            }
-        }
-        if changed { save() }
-    }
-
-    /// 「この提案を表示しない」。
-    func suppressMoveSuggestion(targetIDs: Set<UUID>) {
-        var changed = false
-        for ruleIndex in rules.indices {
-            for targetIndex in rules[ruleIndex].targets.indices where targetIDs.contains(rules[ruleIndex].targets[targetIndex].id) {
-                guard !rules[ruleIndex].targets[targetIndex].suppressesMoveSuggestion else { continue }
-                rules[ruleIndex].targets[targetIndex].suppressesMoveSuggestion = true
                 changed = true
             }
         }

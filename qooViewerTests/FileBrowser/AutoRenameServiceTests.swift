@@ -18,6 +18,9 @@ struct AutoRenameServiceTests {
         let store: AutoRenameStore
         let log: AutoRenameActivityLog
         let service: AutoRenameService
+        /// 同定の記録(段 6)。判定が見つけた移動・「場所を指定…」は、アプリと同じく記録と対象の両方へ流す
+        /// (AppStores.handleFileSystemChange の該当の 2 行)。
+        let library: InMemoryLibrary
         var inUse: [String] = []
         var access = true
 
@@ -28,9 +31,19 @@ struct AutoRenameServiceTests {
             favorites = FavoriteLocationStore(defaults: suite.defaults)
             store = AutoRenameStore(defaults: suite.defaults)
             log = AutoRenameActivityLog(defaults: suite.defaults)
-            var box: Harness?
+            library = try InMemoryLibrary(label: "auto-rename-\(label)")
+            let records = library.fileRecords
+            let relocate: (FileSystemChange) -> Void = { [weak records, weak store] change in
+                records?.relocate(change)
+                store?.relocateTargets(using: change)
+            }
+            records.onFoundRelocations = relocate
+            records.onUserRelocations = { relocate($0); return true }
+            // 弱く持つ(強く持つと 道具 → 実行役 → 閉包 → 道具 の輪になり、deinit が走らずに UserDefaults の領域と記録の表を
+            // 返さないまま残る ―― 段 6 で記録の表を足したら、領域の借りが上限を越えた)。
+            weak var box: Harness?
             service = AutoRenameService(
-                store: store, log: log, favorites: favorites, preferences: preferences,
+                store: store, log: log, favorites: favorites, preferences: preferences, fileRecords: records,
                 hasAccess: { _ in box?.access ?? true },
                 inUsePaths: { box?.inUse ?? [] },
                 locale: { Locale(identifier: "en") }
@@ -43,7 +56,17 @@ struct AutoRenameServiceTests {
         }
 
         deinit {
-            MainActor.assumeIsolated { service.stop() }
+            MainActor.assumeIsolated {
+                service.stop()
+                library.close()
+            }
+        }
+
+        /// よく使う項目に足す(実体のパスのまま ―― アプリの入口は実体のパスで書く。`add(_ URL)` は `standardizedFileURL` で
+        /// `/private` を外すので、サンドボックスの無い CI で対象の実体のパスと食い違う)。
+        @discardableResult
+        func favorite(_ folder: URL) -> FavoriteLocationStore.Item {
+            favorites.add(path: folder.path)
         }
 
         func folder(_ relative: String) throws -> URL {
@@ -75,8 +98,7 @@ struct AutoRenameServiceTests {
             rule.replaceWith = replace
             rule.includesFolders = includesFolders
             store.update(rule: rule)
-            let (volume, bookmark) = AutoRenameService.volumeAndBookmark(for: target.path)
-            var newTarget = AutoRenameTarget(path: target.path, volumeUUID: volume, bookmark: bookmark, includesSubfolders: includesSubfolders)
+            var newTarget = AutoRenameTarget(path: target.path, includesSubfolders: includesSubfolders)
             let saved = store.rule(withID: rule.id)!
             if confirmed { newTarget.confirmedSignature = newTarget.signature(for: saved) }
             store.add(target: newTarget, toRule: rule.id)
@@ -162,7 +184,7 @@ struct AutoRenameServiceTests {
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/one [tag].zip")
         try harness.file("shelf/sub/two [tag].zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
 
@@ -180,8 +202,8 @@ struct AutoRenameServiceTests {
         let shelf = try harness.folder("shelf")
         let empty = try harness.folder("empty")
         try harness.file("shelf/one [tag].zip")
-        harness.favorites.add(shelf)
-        harness.favorites.add(empty)
+        harness.favorite(shelf)
+        harness.favorite(empty)
         let rule = harness.addRule(find: " [tag]", replace: "", target: shelf, confirmed: false)
         let quiet = harness.addRule(find: " [tag]", replace: "", target: empty, confirmed: false)
         harness.service.start()
@@ -206,8 +228,8 @@ struct AutoRenameServiceTests {
         let later = try harness.folder("later")
         try harness.file("shelf/one [tag].zip")
         try harness.file("later/two [tag].zip")
-        harness.favorites.add(shelf)
-        harness.favorites.add(later)
+        harness.favorite(shelf)
+        harness.favorite(later)
         let rule = harness.addRule(find: " [tag]", replace: "", target: shelf, confirmed: false)
         harness.service.start()
         let shown = try #require(rule.targets.first?.id)
@@ -225,9 +247,8 @@ struct AutoRenameServiceTests {
         // 見せ直した一覧を確認する前に、同じ規則へ別の対象が足された(別のウインドウのファイルブラウザから)。
         let fresh = await harness.service.previewForConfirmation(targetIDs: [shown])
         #expect(fresh.items.map(\.newName) == ["one [x].zip"])
-        let (volume, bookmark) = AutoRenameService.volumeAndBookmark(for: later.path)
         harness.store.add(
-            target: AutoRenameTarget(path: later.path, volumeUUID: volume, bookmark: bookmark), toRule: rule.id
+            target: AutoRenameTarget(path: later.path), toRule: rule.id
         )
         #expect(harness.service.confirm(fresh))
         #expect(await eventually { harness.exists("shelf/one [x].zip") })
@@ -247,11 +268,10 @@ struct AutoRenameServiceTests {
         let later = try harness.folder("later")
         try harness.file("shelf/one [tag].zip")
         try harness.file("later/two [tag].zip")
-        harness.favorites.add(shelf)
-        let laterFavorite = harness.favorites.add(later)
+        harness.favorite(shelf)
+        let laterFavorite = harness.favorite(later)
         let rule = harness.addRule(find: " [tag]", replace: "", target: shelf, confirmed: false)
-        let (volume, bookmark) = AutoRenameService.volumeAndBookmark(for: later.path)
-        harness.store.add(target: AutoRenameTarget(path: later.path, volumeUUID: volume, bookmark: bookmark), toRule: rule.id)
+        harness.store.add(target: AutoRenameTarget(path: later.path), toRule: rule.id)
         let targets = try #require(harness.store.rule(withID: rule.id)?.targets)
         let shelfID = try #require(targets.first { $0.path == AutoRename.canonicalPath(shelf.path) }?.id)
         let laterID = try #require(targets.first { $0.path == AutoRename.canonicalPath(later.path) }?.id)
@@ -274,7 +294,7 @@ struct AutoRenameServiceTests {
         #expect(laterTarget.confirmedSignature == nil, "見せていない対象を確認済みにした")
 
         // 使えるようになっても、確認するまで中の今ある項目は変えない。
-        harness.favorites.add(later)
+        harness.favorite(later)
         harness.service.refreshAvailability()
         #expect(await eventually { harness.service.availability[laterID] == .available })
         #expect(await eventually { harness.service.targetsAwaitingConfirmation.contains(laterID) })
@@ -287,13 +307,13 @@ struct AutoRenameServiceTests {
     func importedRulesWaitForReviewEvenWithoutChanges() async throws {
         let harness = try Harness("imported")
         let folder = try harness.folder("imported")
-        harness.favorites.add(folder)
+        harness.favorite(folder)
         harness.addRule(find: " [tag]", replace: "", target: folder, confirmed: true)
         // バックアップから戻した(確認の印は落ち、確認待ちの印が付く)。
         harness.store.importBackup(rules: harness.store.rules, replacingExisting: true)
         let target = try #require(harness.store.rules.first?.targets.first)
         #expect(target.confirmedSignature == nil)
-        #expect(target.awaitsReviewAfterImport == true)
+        #expect(target.awaitsReview == true)
         harness.service.start()
 
         #expect(await eventually { harness.service.targetsAwaitingConfirmation == [target.id] })
@@ -301,10 +321,10 @@ struct AutoRenameServiceTests {
         // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
         try await Task.sleep(for: .milliseconds(800))
         #expect(harness.exists("imported/new [tag].zip"), "確認する前に、取り込んだ規則が名前を変えた")
-        #expect(harness.store.rules.first?.targets.first?.awaitsReviewAfterImport == true)
+        #expect(harness.store.rules.first?.targets.first?.awaitsReview == true)
 
         harness.service.confirm(targetIDs: [target.id])
-        #expect(harness.store.rules.first?.targets.first?.awaitsReviewAfterImport == nil)
+        #expect(harness.store.rules.first?.targets.first?.awaitsReview == nil)
         #expect(await eventually { harness.exists("imported/new.zip") })
     }
 
@@ -312,7 +332,7 @@ struct AutoRenameServiceTests {
     func renamesNewItemsAndContentsOfMovedInFolders() async throws {
         let harness = try Harness("events")
         let shelf = try harness.folder("shelf")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
         await harness.service.waitUntilIdle()
@@ -336,8 +356,8 @@ struct AutoRenameServiceTests {
         try harness.file("shelf/dir [tag]/page [tag].jpg")
         try harness.file("flat/top [tag].zip")
         try harness.file("flat/deep/inner [tag].zip")
-        harness.favorites.add(shelf)
-        harness.favorites.add(flat)
+        harness.favorite(shelf)
+        harness.favorite(flat)
         harness.addRule(find: " [tag]", replace: "", target: shelf, includesFolders: true)
         harness.addRule(find: " [tag]", replace: "", target: flat, includesSubfolders: false)
         harness.service.start()
@@ -354,7 +374,7 @@ struct AutoRenameServiceTests {
         let harness = try Harness("folders-off")
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/dir [tag]/page.jpg")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
         await harness.service.waitUntilIdle()
@@ -368,7 +388,7 @@ struct AutoRenameServiceTests {
         let harness = try Harness("extension")
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/book.zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         var ext = harness.store.addRule()!
         ext.find = "zip"
         ext.replaceWith = "cbz"
@@ -396,7 +416,7 @@ struct AutoRenameServiceTests {
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/one.zip")
         try harness.file("shelf/one [tag].zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
         #expect(await eventually { harness.exists("shelf/one 2.zip") })
@@ -408,7 +428,7 @@ struct AutoRenameServiceTests {
         let harness = try Harness("growing")
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/a.zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: "a", replace: "aa", target: shelf)
         harness.service.start()
         #expect(await eventually { !harness.log.entries.isEmpty })
@@ -430,7 +450,7 @@ struct AutoRenameServiceTests {
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/one [tag].zip")
         try harness.file("shelf/two [tag].zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
         #expect(await eventually { harness.exists("shelf/one.zip") && harness.exists("shelf/two.zip") })
@@ -464,7 +484,7 @@ struct AutoRenameServiceTests {
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/one [tag].zip")
         try harness.file("shelf/two [tag].zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
         #expect(await eventually { harness.log.entries.filter(\.isRestorable).count == 2 })
@@ -491,7 +511,7 @@ struct AutoRenameServiceTests {
         let harness = try Harness("restore-open-late")
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/one [tag].zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
         #expect(await eventually { harness.log.entries.filter(\.isRestorable).count == 1 })
@@ -515,7 +535,7 @@ struct AutoRenameServiceTests {
         let harness = try Harness("restore-read-only")
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/one [tag].zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
         #expect(await eventually { harness.log.entries.contains(where: \.isRestorable) })
@@ -536,7 +556,7 @@ struct AutoRenameServiceTests {
         let harness = try Harness("read-only")
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/one [tag].zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.preferences.fileBrowserReadOnly = true
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
@@ -562,7 +582,7 @@ struct AutoRenameServiceTests {
         #expect(harness.exists("shelf/one [tag].zip"))
         #expect(harness.store.rule(withID: rule.id)?.targets.first?.state == .enabled, "状態は変えない")
 
-        harness.favorites.add(harness.temporary.url)
+        harness.favorite(harness.temporary.url)
         #expect(await eventually { harness.exists("shelf/one.zip") })
     }
 
@@ -571,7 +591,7 @@ struct AutoRenameServiceTests {
         let harness = try Harness("in-use")
         let shelf = try harness.folder("shelf")
         let book = try harness.file("shelf/one [tag].zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.inUse = [book.path]
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
@@ -591,7 +611,7 @@ struct AutoRenameServiceTests {
         var info = [UInt8](repeating: 0, count: 32)
         info.replaceSubrange(0..<8, with: AutoRenameFileSystem.finderCopyMarker)
         #expect(setxattr(file.path, "com.apple.FinderInfo", info, info.count, 0, 0) == 0)
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
         // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
@@ -603,61 +623,105 @@ struct AutoRenameServiceTests {
 
     // MARK: - 見つからない対象
 
-    @Test("フォルダが消えたら、置いた時間の後にその対象だけを OFF にし、移動先を提案する。更新すると元の状態に戻り確認し直す")
-    func missingTargetIsTurnedOffAndMoveIsSuggested() async throws {
-        let harness = try Harness("missing")
+    @Test("アプリの外で動いた対象には付いていき、変えるものが無くても確認待ちになる。ほかの対象は変えない(段 6)")
+    func movedTargetFollowsAndAwaitsReview() async throws {
+        let harness = try Harness("moved")
         let library = try harness.folder("library")
         let shelf = try harness.folder("library/shelf")
         let other = try harness.folder("library/keep")
         try harness.file("library/shelf/one.zip")
-        harness.favorites.add(library)
+        harness.favorite(library)
         let rule = harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.addRule(find: " [tag]", replace: "", target: other)
         harness.service.start()
         let targetID = try #require(rule.targets.first?.id)
         #expect(await eventually { harness.service.availability[targetID] == .available })
 
-        try FileManager.default.moveItem(at: shelf, to: library.appendingPathComponent("moved"))
-        #expect(await eventually { harness.store.rule(withID: rule.id)?.targets.first?.state == .disabledMissing })
-        #expect(harness.store.rules[1].targets.first?.state == .enabled, "ほかの対象は変えない")
-        #expect(await eventually { harness.service.moveSuggestions.first?.status == .updatable })
-        let suggestion = try #require(harness.service.moveSuggestions.first)
-        #expect(suggestion.foundPath == AutoRename.canonicalPath(library.appendingPathComponent("moved").path))
+        let moved = library.appendingPathComponent("moved")
+        try FileManager.default.moveItem(at: shelf, to: moved)
+        #expect(await eventually { harness.store.rule(withID: rule.id)?.targets.first?.path == AutoRename.canonicalPath(moved.path) })
+        let followed = try #require(harness.store.rule(withID: rule.id)?.targets.first)
+        #expect(followed.state == .enabled)
+        #expect(followed.awaitsReview == true)
+        #expect(followed.confirmedSignature == nil)
+        #expect(await eventually { harness.service.targetsAwaitingConfirmation == [targetID] })
+        #expect(harness.store.rules[1].targets.first?.isConfirmed(for: harness.store.rules[1]) == true, "ほかの対象は変えない")
 
-        await harness.service.applyMoveSuggestions([suggestion])
-        let updated = try #require(harness.store.rule(withID: rule.id)?.targets.first)
-        #expect(updated.path == AutoRename.canonicalPath(library.appendingPathComponent("moved").path))
-        #expect(updated.state == .enabled)
-        #expect(await eventually { harness.service.moveSuggestions.isEmpty })
+        // 確認すれば、動いた先で名前を変える。
+        harness.service.confirm(targetIDs: [targetID])
+        try harness.file("library/moved/two [tag].zip")
+        #expect(await eventually { harness.exists("library/moved/two.zip") })
     }
 
-    @Test("ゴミ箱へ入れたフォルダは更新できない提案になる。同じ場所に戻っても自動では ON にしない")
-    func trashedTargetIsNotUpdatable() async throws {
+    @Test("見つからない対象は置いた時間の後に OFF にする。「場所を指定…」で指すと元の状態に戻り、確認待ちになる(段 6)")
+    func missingTargetIsTurnedOffAndCanBeLocated() async throws {
+        let harness = try Harness("missing")
+        let library = try harness.folder("library")
+        let shelf = try harness.folder("library/shelf")
+        let other = try harness.folder("library/keep")
+        harness.favorite(library)
+        let rule = harness.addRule(find: " [tag]", replace: "", target: shelf)
+        harness.addRule(find: " [tag]", replace: "", target: other)
+        harness.service.start()
+        let targetID = try #require(rule.targets.first?.id)
+        #expect(await eventually { harness.service.availability[targetID] == .available })
+
+        try FileManager.default.removeItem(at: shelf)
+        #expect(await eventually { harness.store.rule(withID: rule.id)?.targets.first?.state == .disabledMissing })
+        #expect(harness.store.rules[1].targets.first?.state == .enabled, "ほかの対象は変えない")
+        #expect(harness.library.fileRecords.statusByPath[AutoRename.canonicalPath(shelf.path)]?.offersLocating == true)
+
+        // 「場所を指定…」(パネルの代わりに、選んだ先の確かめから付け替えの口までを直に通す ―― FileLocating と同じ口)。
+        let chosen = try harness.folder("library/chosen")
+        let facts = await FileIO.perform { () -> FileRegistration.Facts? in
+            if case .accepted(let facts) = FileRegistration.inspect(chosen, makesBookmark: true) { return facts }
+            return nil
+        }
+        #expect(harness.library.fileRecords.relocateAtUserRequest([(from: shelf.path, to: try #require(facts))]))
+        let located = try #require(harness.store.rule(withID: rule.id)?.targets.first)
+        #expect(located.path == AutoRename.canonicalPath(chosen.path))
+        #expect(located.state == .enabled)
+        #expect(located.awaitsReview == true)
+        #expect(await eventually { harness.service.targetsAwaitingConfirmation == [targetID] })
+    }
+
+    @Test("ゴミ箱へ入れたフォルダは OFF にし、同じ場所に戻っても自動では ON にしない")
+    func trashedTargetIsTurnedOff() async throws {
         let harness = try Harness("trash")
         let library = try harness.folder("library")
         let shelf = try harness.folder("library/shelf")
-        harness.favorites.add(library)
+        harness.favorite(library)
         let rule = harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
+        let targetID = try #require(rule.targets.first?.id)
+        #expect(await eventually { harness.service.availability[targetID] == .available })
         try FileManager.default.createDirectory(at: library.appendingPathComponent(".Trash"), withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: shelf, to: library.appendingPathComponent(".Trash/shelf"))
-        #expect(await eventually { harness.service.moveSuggestions.first?.status == .inTrash })
+        #expect(await eventually { harness.store.rule(withID: rule.id)?.targets.first?.state == .disabledMissing })
+        #expect(harness.library.fileRecords.statusByPath[AutoRename.canonicalPath(shelf.path)] == .inTrash)
+        #expect(harness.store.rule(withID: rule.id)?.targets.first?.path == AutoRename.canonicalPath(shelf.path), "ゴミ箱の中へは付いていかない")
 
         try FileManager.default.moveItem(at: library.appendingPathComponent(".Trash/shelf"), to: shelf)
-        harness.service.refreshAvailability()
+        harness.library.fileRecords.scheduleJudgement(paths: [AutoRename.canonicalPath(shelf.path)])
         await harness.service.waitUntilIdle()
+        #expect(harness.library.fileRecords.statusByPath[AutoRename.canonicalPath(shelf.path)] == .present)
         #expect(harness.store.rule(withID: rule.id)?.targets.first?.state == .disabledMissing)
     }
 
-    @Test("登録したときと別のボリュームの上なら、フォルダが無くても削除扱いにしない")
-    func otherVolumeIsNotConnectedRatherThanMissing() async throws {
+    @Test("記録の判定が「未接続」と答える対象は、止めるだけで OFF にしない")
+    func offlineTargetIsNotTurnedOff() async throws {
         let harness = try Harness("volume")
         let library = try harness.folder("library")
-        harness.favorites.add(library)
+        harness.favorite(library)
+        let gone = AutoRename.canonicalPath(library.appendingPathComponent("gone").path)
+        // 別のディスクが同じ場所に付いている・取り外した、の答え(判定そのものは FileRecordStoreTests が確かめる)。
+        harness.library.fileRecords.judgeProbe = { probe, context in
+            probe.path == gone ? .offline : FileJudgement.judge(probe, context: context)
+        }
         var rule = harness.store.addRule()!
         rule.find = "x"
         harness.store.update(rule: rule)
-        let target = AutoRenameTarget(path: library.appendingPathComponent("gone").path, volumeUUID: "another-volume")
+        let target = AutoRenameTarget(path: gone)
         harness.store.add(target: target, toRule: rule.id)
         harness.service.start()
         #expect(await eventually { harness.service.availability[target.id] == .volumeNotConnected })
@@ -673,7 +737,7 @@ struct AutoRenameServiceTests {
         let harness = try Harness("access")
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/one [tag].zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.access = false
         let rule = harness.addRule(find: " [tag]", replace: "", target: shelf)
         harness.service.start()
@@ -693,8 +757,8 @@ struct AutoRenameServiceTests {
         let shelf = try harness.folder("shelf")
         let pending = try harness.folder("pending")
         try harness.file("pending/old [tag].zip")
-        harness.favorites.add(shelf)
-        harness.favorites.add(pending)
+        harness.favorite(shelf)
+        harness.favorite(pending)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         let unconfirmed = harness.addRule(find: " [tag]", replace: "", target: pending, confirmed: false)
         harness.service.start()
@@ -707,7 +771,7 @@ struct AutoRenameServiceTests {
         #expect(harness.service.availability.isEmpty)
         #expect(harness.service.targetsAwaitingConfirmation.isEmpty)
 
-        // 設定ウインドウの「アクセスを許可」・移動の提案の「更新」が呼ぶ口と、遅れて届いた FSEvents。
+        // 設定ウインドウの「アクセスを許可」が呼ぶ口と、遅れて届いた FSEvents。
         try harness.file("shelf/new [tag].zip")
         harness.service.refreshAvailability()
         harness.service.refreshAvailability(thenScanEverything: true)
@@ -729,7 +793,7 @@ struct AutoRenameServiceTests {
     func restartsAfterStoppingWithScheduledWork() async throws {
         let harness = try Harness("restart")
         let shelf = try harness.folder("shelf")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
         // 予約が確実に残っているうちに止められるよう、まとめる時間を長くする。
         harness.service.coalescingDelay = 0.5
@@ -757,7 +821,7 @@ struct AutoRenameServiceTests {
         let harness = try Harness("mid-pass")
         let shelf = try harness.folder("shelf")
         try harness.file("shelf/one [tag].zip")
-        harness.favorites.add(shelf)
+        harness.favorite(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
 
         // start の直後は最初のパスが FileIO の上で待っている。
@@ -808,16 +872,42 @@ struct AutoRenameServiceTests {
         target.confirmedSignature = target.signature(for: current)
         #expect(store.add(target: target, toRule: rule.id))
         let renamed = temporary.file("target-renamed")
-        // 知らせは対象を登録したときと同じ綴りで届く(アプリの中では、よく使う項目の中のフォルダに `/private` は付かない)。
-        // TemporaryDirectory は実体の `/private/var/…` を返すが、対象は `AutoRename.canonicalPath` で `/var/…` に揃えて持つので、
-        // `/private/var/…` のまま知らせると当たらなかった(サンドボックスの無い CI でだけ落ちた。2026-09-23)。
-        let spelledFolder = URL(fileURLWithPath: AutoRename.canonicalPath(folder.path), isDirectory: true)
+        // 対象は実体のパスで持つ(段 6。TemporaryDirectory も実体の `/private/var/…` を返す)ので、知らせもそのパスで当たる。
 
-        #expect(store.relocateTargets(using: FileSystemChange(relocations: [.init(from: spelledFolder, to: renamed)])))
+        #expect(store.relocateTargets(using: FileSystemChange(relocations: [.init(from: folder, to: renamed)])))
 
         let relocated = try #require(store.rules.first?.targets.first)
         #expect(relocated.path == AutoRename.canonicalPath(renamed.path))
         #expect(relocated.confirmedSignature == relocated.signature(for: try #require(store.rule(withID: rule.id))))
+        #expect(relocated.awaitsReview == nil)
+    }
+
+    @Test("アプリの外での移動・「場所を指定…」の知らせでは、付いていったうえで確認待ちになり、見つからないので OFF にしていた対象は元の状態に戻る(段 6)")
+    func targetsFoundOutsideTheAppAwaitReview() throws {
+        let suite = PreferencesSuite(label: "auto-rename-found")
+        let store = AutoRenameStore(defaults: suite.defaults)
+        var rule = try #require(store.addRule())
+        rule.find = "a"
+        store.update(rule: rule)
+        let current = try #require(store.rule(withID: rule.id))
+        var confirmed = AutoRenameTarget(path: "/Volumes/X/A")
+        confirmed.confirmedSignature = confirmed.signature(for: current)
+        let missing = AutoRenameTarget(path: "/Volumes/X/B", state: .disabledMissing, stateBeforeMissing: .disabledByUser)
+        #expect(store.add(target: confirmed, toRule: rule.id))
+        #expect(store.add(target: missing, toRule: rule.id))
+
+        #expect(store.relocateTargets(using: .foundOutsideTheApp([
+            .init(from: URL(filePath: "/Volumes/X/A"), to: URL(filePath: "/Volumes/X/A2")),
+            .init(from: URL(filePath: "/Volumes/X/B"), to: URL(filePath: "/Volumes/X/elsewhere/B")),
+        ])))
+
+        let targets = try #require(store.rules.first?.targets)
+        #expect(targets.map(\.path) == ["/Volumes/X/A2", "/Volumes/X/elsewhere/B"])
+        #expect(targets.map(\.confirmedSignature) == [nil, nil])
+        #expect(targets.map(\.awaitsReview) == [true, true])
+        #expect(targets.map(\.state) == [.enabled, .disabledByUser])
+        // 保存して読み直しても同じ(JSON の鍵は以前の `awaitsReviewAfterImport` のまま)。
+        #expect(AutoRenameStore(defaults: suite.defaults).rules.first?.targets == targets)
     }
 
     @Test("規則を OFF にすると確認の印が消える。保存して読み直せば同じ")

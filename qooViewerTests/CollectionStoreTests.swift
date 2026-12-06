@@ -666,131 +666,6 @@ struct CollectionStoreTests {
 
     // MARK: - 移動・リネームへの追従
 
-    @Test("同一ボリューム内で移動した本は、次に開いたときに登録が追従する")
-    func aMovedBookKeepsItsCollectionEntry() async throws {
-        let library = try InMemoryLibrary(label: "collections-reconcile")
-        defer { library.close() }
-        let temporary = try TemporaryDirectory("collections-reconcile")
-        let original = try makeBookFolder(temporary, named: "book-a")
-        let target = try #require(library.collections.libraries.first)
-        let collection = try #require(library.collections.createCollection(
-            name: "Series", in: target, items: pendingItems([original])
-        ))
-
-        let moved = temporary.file("book-a-renamed")
-        try FileManager.default.moveItem(at: original, to: moved)
-        let book = try await FixtureBook.load(moved)
-        library.collections.reconcileBookIDIfMoved(book: book)
-
-        #expect(library.collections.allRegisteredBookIDs() == [moved.path])
-        // 表示名も新しいフォルダ名へ追従する(カバー下のキャプションに古い名前が残らない)。
-        #expect(collection.items.map(\.title) == ["book-a-renamed"])
-    }
-
-    @Test("リネームに追従した書庫の表示名は、登録時と同じ規則(拡張子を落とす)で付け直される")
-    func aRenamedArchiveKeepsTheRegistrationTitleRule() async throws {
-        let library = try InMemoryLibrary(label: "collections-reconcile-title")
-        defer { library.close() }
-        let temporary = try TemporaryDirectory("collections-reconcile-title")
-        var builder = ZipFixtureBuilder()
-        builder.add("001.png", PageImageFactory.png(number: 1))
-        let original = temporary.file("volume-01.cbz")
-        try builder.write(to: original)
-        let target = try #require(library.collections.libraries.first)
-        let collection = try #require(library.collections.createCollection(
-            name: "Series", in: target, items: pendingItems([original])
-        ))
-        #expect(collection.items.map(\.title) == ["volume-01"])
-
-        let renamed = temporary.file("volume-02.cbz")
-        try FileManager.default.moveItem(at: original, to: renamed)
-        let book = try await FixtureBook.load(renamed)
-        library.collections.reconcileBookIDIfMoved(book: book)
-
-        #expect(library.collections.allRegisteredBookIDs() == [renamed.path])
-        #expect(collection.items.map(\.title) == ["volume-02"])
-    }
-
-    @Test("デバイス番号がズレていても、ボリュームUUIDが一致すれば追従する")
-    func theVolumeUUIDCarriesTheFollowThroughARemount() async throws {
-        let library = try InMemoryLibrary(label: "collections-reconcile-remount")
-        defer { library.close() }
-        let temporary = try TemporaryDirectory("collections-reconcile-remount")
-        let original = try makeBookFolder(temporary, named: "book-a")
-        let target = try #require(library.collections.libraries.first)
-        let collection = try #require(library.collections.createCollection(
-            name: "Series", in: target, items: pendingItems([original])
-        ))
-        let item = try #require(collection.items.first)
-        try #require(item.volumeUUID != nil)
-        // 外付けを挿す順番が変わって st_dev だけ変わった状態を作る(実測した現象。
-        // FileNodeIdentifier の型コメント参照)。iノードとUUIDはそのまま。
-        let recordedDevice = try #require(item.volumeDeviceNumber)
-        item.volumeDeviceNumber = recordedDevice + 4
-
-        let moved = temporary.file("book-a-renamed")
-        try FileManager.default.moveItem(at: original, to: moved)
-        let book = try await FixtureBook.load(moved)
-        library.collections.reconcileBookIDIfMoved(book: book)
-
-        #expect(library.collections.allRegisteredBookIDs() == [moved.path])
-        #expect(collection.items.map(\.title) == ["book-a-renamed"])
-    }
-
-    @Test("UUIDを持たない古い行は、デバイス番号が頼りのまま(昇格の必要性そのもの)")
-    func aRowWithoutAUUIDStillDependsOnTheDeviceNumber() async throws {
-        let library = try InMemoryLibrary(label: "collections-reconcile-legacy")
-        defer { library.close() }
-        let temporary = try TemporaryDirectory("collections-reconcile-legacy")
-        let original = try makeBookFolder(temporary, named: "book-a")
-        let target = try #require(library.collections.libraries.first)
-        let collection = try #require(library.collections.createCollection(
-            name: "Series", in: target, items: pendingItems([original])
-        ))
-        let item = try #require(collection.items.first)
-        // UUIDを記録する前のバージョンが作った行を再現する。
-        let recordedDevice = try #require(item.volumeDeviceNumber)
-        item.volumeUUID = nil
-        item.volumeDeviceNumber = recordedDevice + 4
-
-        let moved = temporary.file("book-a-renamed")
-        try FileManager.default.moveItem(at: original, to: moved)
-        let book = try await FixtureBook.load(moved)
-        library.collections.reconcileBookIDIfMoved(book: book)
-
-        // 追従できない ―― これが修正前の全ストアの挙動で、UUIDの昇格が要る理由。
-        #expect(library.collections.allRegisteredBookIDs() == [original.path])
-
-        // 本を開けたときの補完でUUIDが入り(AppState.openが5つのストアに対して行う)、
-        // 以降はデバイス番号のズレに巻き込まれない。
-        let identifier = try #require(FileNodeIdentifier.current(for: moved))
-        library.collections.backfillFileNodeIdentifier(forBookID: original.path, identifier: identifier)
-        #expect(item.volumeUUID == identifier.volumeUUID)
-        #expect(item.volumeDeviceNumber == identifier.volumeDeviceNumber)
-
-        library.collections.reconcileBookIDIfMoved(book: book)
-        #expect(library.collections.allRegisteredBookIDs() == [moved.path])
-    }
-
-    @Test("iノードが一致しない別のファイルでは、登録も表示名も書き換えない")
-    func anUnrelatedBookLeavesTheEntryAlone() async throws {
-        let library = try InMemoryLibrary(label: "collections-reconcile-other")
-        defer { library.close() }
-        let temporary = try TemporaryDirectory("collections-reconcile-other")
-        let registered = try makeBookFolder(temporary, named: "book-a")
-        let other = try makeBookFolder(temporary, named: "book-b")
-        let target = try #require(library.collections.libraries.first)
-        let collection = try #require(library.collections.createCollection(
-            name: "Series", in: target, items: pendingItems([registered])
-        ))
-
-        let book = try await FixtureBook.load(other)
-        library.collections.reconcileBookIDIfMoved(book: book)
-
-        #expect(library.collections.allRegisteredBookIDs() == [registered.path])
-        #expect(collection.items.map(\.title) == ["book-a"])
-    }
-
     // MARK: - 見つからない本の掃除
 
     @Test("掃除の対象は、ボリュームが健在で実体が無い本だけ")
@@ -885,17 +760,14 @@ struct CollectionStoreTests {
     func booksOnAnAbsentVolumeAreNeverSwept() async throws {
         let library = try InMemoryLibrary(label: "collections-sweep-volume")
         defer { library.close() }
-        let temporary = try TemporaryDirectory("collections-sweep-volume")
         let target = try #require(library.collections.libraries.first)
-        let book = try makeBookFolder(temporary, named: "on-external")
-        let collection = try #require(library.collections.createCollection(
-            name: "Series", in: target, items: pendingItems([book])
-        ))
+        // 外付けにある本を再現する ―― 付いていない /Volumes/<名前> の下の本(2026-12-06 から、ボリュームの有無は同定の記録の
+        // 判定が、ブックマークのデータ → 記録したパスの順で見る。ブックマークは読めないものにして、パスで見させる)。
+        let absent = URL(filePath: "/Volumes/qooViewerTest-absent-\(UUID().uuidString)/on-external", directoryHint: .isDirectory)
+        let pending = CollectionStore.PendingItem(
+            url: absent, bookmarkData: Data(repeating: 0xAB, count: 64), title: "on-external", identifier: nil)
+        let collection = try #require(library.collections.createCollection(name: "Series", in: target, items: [pending]))
         let item = try #require(collection.items.first)
-        // 外付けにある本を再現する ―― 記録してあるボリュームUUIDを、いまマウントされて
-        // いないものに差し替える(実体も消してある)。
-        item.volumeUUID = "NOT-MOUNTED-\(UUID().uuidString)"
-        try FileManager.default.removeItem(at: book)
 
         library.collections.scheduleExistenceRefresh()
         await library.collections.settleExistenceRefresh()

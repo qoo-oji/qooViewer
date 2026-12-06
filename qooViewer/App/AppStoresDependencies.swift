@@ -6,8 +6,8 @@ extension AppStores {
     ///
     /// ■ なぜ外から渡すのか
     /// 以前の `AppStores.init()` は `QooViewerApp.modelContainer.mainContext`・`FileSystemChangeCenter.shared`・`.standard` を直に読み、
-    /// テストの中では `RuntimeEnvironment.isRunningTests` で配線ごと外していた。部品(BookRecordRelocator・ExternalMoveSweeper・
-    /// FolderSettingBookmarks・MetadataGenerator …)はそれぞれテストされていても、**それらをつなぐ配線**(ファイルの変化が 11 の受け手へ
+    /// テストの中では `RuntimeEnvironment.isRunningTests` で配線ごと外していた。部品(BookRecordRelocator・FileRecordStore・
+    /// FileRecordStore・MetadataGenerator …)はそれぞれテストされていても、**それらをつなぐ配線**(ファイルの変化が 11 の受け手へ
     /// 届くか、機能の ON/OFF が止めるべき仕事を止めるか)は一度も確かめられていなかった。置き場所と配線の選択を値にしておけば、
     /// テストは自分の ModelContext・suite・一時フォルダ・知らせの箱で AppStores を丸ごと組み立てられる。
     ///

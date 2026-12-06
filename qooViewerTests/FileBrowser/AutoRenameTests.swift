@@ -169,15 +169,13 @@ struct AutoRenameTests {
         #expect(!deep.covers(folder: "/Volumes/X/AB"))
     }
 
-    @Test("パスの書き方を揃える: /private の付いた一時フォルダ、/System/Volumes/Data、末尾の /。外すのはリンクの 3 つだけ")
+    @Test("パスの書き方を揃える: /System/Volumes/Data・末尾の /。/private は外さない(対象は実体のパスで持つ。段 6)")
     func canonicalPaths() {
-        #expect(AutoRename.canonicalPath("/private/var/folders/x/T/a/") == "/var/folders/x/T/a")
-        #expect(AutoRename.canonicalPath("/private/tmp/a") == "/tmp/a")
-        #expect(AutoRename.canonicalPath("/private/var") == "/var")
+        #expect(AutoRename.canonicalPath("/private/var/folders/x/T/a/") == "/private/var/folders/x/T/a")
         #expect(AutoRename.canonicalPath(FileBrowserState.dataVolumePrefix + "/Users/nobody/a") == "/Users/nobody/a")
-        #expect(AutoRename.canonicalPath("/private/varied") == "/private/varied")
         #expect(AutoRename.canonicalPath("/Volumes/X/A") == "/Volumes/X/A")
-        #expect(AutoRenameTarget(path: "/private/var/folders/x").covers(folder: "/var/folders/x"))
+        #expect(AutoRename.canonicalPath(of: URL(filePath: "/Volumes/X/A/../B/")) == "/Volumes/X/B")
+        #expect(AutoRenameTarget(path: "/Volumes/X/A/").covers(folder: "/Volumes/X/A"))
     }
 
     @Test("確認済みの印は規則の中身と対象の設定が変わると外れる")
@@ -216,12 +214,25 @@ struct AutoRenameTests {
         let rule = AutoRenameRule(
             name: "n", operation: .addText, find: "a", replaceWith: "b", replaceScope: .fileExtension, addedText: "t",
             addPlacement: .beforeName, isCaseSensitive: true, includesFolders: true,
-            targets: [AutoRenameTarget(path: "/Volumes/X/A", volumeUUID: "U", bookmark: Data([1, 2]), includesSubfolders: false,
-                                       state: .disabledMissing, stateBeforeMissing: .enabled, suppressesMoveSuggestion: true,
-                                       confirmedSignature: "s")]
+            targets: [AutoRenameTarget(path: "/Volumes/X/A", includesSubfolders: false,
+                                       state: .disabledMissing, stateBeforeMissing: .enabled, confirmedSignature: "s")]
         )
         let again = try JSONDecoder().decode(AutoRenameRule.self, from: JSONEncoder().encode(rule))
         #expect(again == rule)
+    }
+
+    @Test("以前の版の対象の JSON も読める: 確認待ちの鍵は awaitsReviewAfterImport のまま、消した鍵(UUID・ブックマーク・提案)は読み飛ばす(段 6)")
+    func readsTargetsWrittenBeforeStage6() throws {
+        let id = UUID()
+        let old = #"{"id":"\#(id.uuidString)","path":"/Volumes/X/A","volumeUUID":"U","bookmark":"AQI=","includesSubfolders":true,"#
+            + #""state":"enabled","suppressesMoveSuggestion":true,"awaitsReviewAfterImport":true}"#
+        let target = try JSONDecoder().decode(AutoRenameTarget.self, from: Data(old.utf8))
+        #expect(target.id == id)
+        #expect(target.path == "/Volumes/X/A")
+        #expect(target.awaitsReview == true)
+        let written = try #require(String(data: JSONEncoder().encode(target), encoding: .utf8))
+        #expect(written.contains("\"awaitsReviewAfterImport\":true"))
+        #expect(!written.contains("volumeUUID") && !written.contains("bookmark") && !written.contains("suppressesMoveSuggestion"))
     }
 
     // MARK: - 書き終わり

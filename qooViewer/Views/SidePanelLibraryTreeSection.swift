@@ -264,7 +264,7 @@ struct SidePanelLibraryTreeSection: View {
         perform body: @escaping @MainActor (URL) -> Void
     ) {
         let preferences = preferences
-        let material = CollectionItemOpenProbe.Material(item)
+        let material = CollectionItemOpenProbe.Material(item, store: collectionStore)
         let appState = appState
         // 見つからない・応答しないときは理由を窓の下に出す(2026-10-06 の応答性の点検 R2-5。以前は待った末にビープだけだった)。
         openTracker.resolve(

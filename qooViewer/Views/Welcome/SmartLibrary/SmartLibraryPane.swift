@@ -94,6 +94,8 @@ struct SmartLibrarySidebar: View {
     @EnvironmentObject private var catalog: SmartLibraryCatalog
     @EnvironmentObject private var folderAccess: FolderAccessStore
     @EnvironmentObject private var appState: AppState
+    /// 見つからない対象フォルダ(段 5。印と「場所を指定…」)。
+    @EnvironmentObject private var missingFolders: MissingFolderSettings
     @Environment(\.locale) private var locale
     /// 対象フォルダの行の右クリックの「ファイルブラウザで表示」(2026-09-23)。
     @Environment(\.revealInFileBrowser) private var revealInFileBrowser
@@ -202,8 +204,13 @@ struct SmartLibrarySidebar: View {
             }
             ForEach(store.folders) { folder in
                 HStack(spacing: 6) {
-                    Image(systemName: folderAccess.isPathCovered(folder.url) ? "folder" : "folder.badge.questionmark")
-                        .foregroundStyle(.secondary)
+                    // 見つからないフォルダは印(押すと「場所を指定…」)。段 5。
+                    if missingFolders.isMissing(folder.path) {
+                        MissingFolderMark(path: folder.path, fileRecords: store.fileRecords, isEnabled: allowsEditing)
+                    } else {
+                        Image(systemName: folderAccess.isPathCovered(folder.url) ? "folder" : "folder.badge.questionmark")
+                            .foregroundStyle(.secondary)
+                    }
                     Text(verbatim: folder.url.lastPathComponent)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -223,6 +230,11 @@ struct SmartLibrarySidebar: View {
                 .contentShape(Rectangle())
                 // 右クリックで Finder / ファイルブラウザでフォルダを見に行く(2026-09-23、利用者の指示。外すのは右の −)。
                 .contextMenu {
+                    Button("Locate…") {
+                        FolderSettingLocating.locate(path: folder.path, fileRecords: store.fileRecords, locale: locale)
+                    }
+                    .disabled(!allowsEditing || !missingFolders.isMissing(folder.path))
+                    Divider()
                     Button("Show in Finder") { showFolderInFinder(folder.url) }
                     if revealInFileBrowser.isFeatureEnabled {
                         Button("Show in File Browser") { revealInFileBrowser(folder.url, isDirectory: true) }
@@ -295,10 +307,10 @@ struct SmartLibrarySidebar: View {
             )
             if result?.added.isEmpty ?? true { UserFeedback.beep() }
             // シークレットフォルダは足さない。黙って捨てると「落としたのに並ばない」になるので知らせる(X-7)。
-            if let refused = result?.refusedSecret, !refused.isEmpty, let appState {
-                appState.postViewerNotice(SmartLibraryTargetAdding.secretRefusedMessage(
-                    refused, locale: appState.preferences?.effectiveLocale ?? AppLanguage.currentLocale
-                ))
+            // リンク・エイリアス・ゴミ箱の中も同じく知らせる(段 5)。
+            if let appState, let notice = result?.refusalNotice(
+                locale: appState.preferences?.effectiveLocale ?? AppLanguage.currentLocale) {
+                appState.postViewerNotice(notice)
             }
         }
     }
@@ -312,17 +324,11 @@ struct SmartLibrarySidebar: View {
         panel.prompt = String(localized: "Add", language: locale)
         panel.message = String(localized: "Choose folders to show in the smart library.", language: locale)
         // このウインドウのシート(2026-09-27。WindowSheet)。その間にスマートライブラリ機能が切られていたら足さない(上のドロップと同じ)。
-        let locale = locale
+        // 足すのはドロップと同じ口(段 5、UI の部品の共通化): 登録の確かめ・シークレットフォルダ・1 冊の本になるフォルダを同じ規則で断り、
+        // 理由はホームの下に知らせる(AppState.postViewerNotice)。
         WindowSheet.beginChoosing(panel) { [weak appState] urls in
             guard let urls, appState?.preferences?.smartLibraryFeatureEnabled ?? false else { return }
-            // シークレットフォルダそのもの・その中は足さずに知らせる(2026-10-04 の監査 X-7。以前は足して、一冊も並ばなかった)。
-            let refused = urls.filter(SmartLibraryTargetAdding.isRefusedAsSecret)
-            for url in urls where !SmartLibraryTargetAdding.isRefusedAsSecret(url) {
-                folderAccess.add(url: url)
-                store.addFolder(url)
-            }
-            // 知らせはホームの下(AppState.postViewerNotice)。
-            if !refused.isEmpty { appState?.postViewerNotice(SmartLibraryTargetAdding.secretRefusedMessage(refused, locale: locale)) }
+            addDroppedFolders(urls)
         }
     }
 
@@ -1931,7 +1937,7 @@ struct SmartLibraryContent: View {
                 showToast(FileBrowserActions.addedToCollectionMessage(
                     addedTitles: result.addedTitles, requestedCount: result.requestedCount,
                     collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount,
-                    refusedAsSynced: result.refusedAsSynced
+                    refusedAsSynced: result.refusedAsSynced, refusedRegistrations: result.refusedRegistrations
                 ))
             }
         }

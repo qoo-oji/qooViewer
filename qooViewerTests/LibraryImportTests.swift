@@ -374,7 +374,7 @@ struct LibraryImportTests {
             .init(bookID: "/nowhere/locked.cbz", values: BookMetadataValues(title: "ロックした題"), state: .locked),
         ])
         library.metadata.markSourceMetadataImported(["/nowhere/unlocked.cbz"])
-        let exported = library.metadata.allMetadata().map(ExportedBookMetadataEntry.init)
+        let exported = library.metadata.allMetadata().map { ExportedBookMetadataEntry($0, identifier: (nil, nil, nil)) }
         let data = try JSONEncoder().encode(QooLibraryExportFile(metadata: exported))
         let file = try JSONDecoder().decode(QooLibraryExportFile.self, from: data)
 
@@ -517,8 +517,8 @@ struct LibraryImportTests {
         origin.metadata.upsert(bookID: "/nowhere/plain.cbz", values: BookMetadataValues(title: "題名だけ"))
 
         let entries = try [
-            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/extra.cbz"))),
-            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/plain.cbz"))),
+            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/extra.cbz")), identifier: (nil, nil, nil)),
+            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/plain.cbz")), identifier: (nil, nil, nil)),
         ]
         // 1 つずつしか持たない本の行は、前の版と同じ形のまま(新しい鍵を書かない)。
         #expect(!encoded(entries[1]).contains("moreValues"))

@@ -11,7 +11,7 @@
 `BookExportFormat` の switch だけです(形式を増やすときに触るのは原則そのファイルだけ)。
 
 1. **対象一覧**: レイアウト・ブックマーク・メタデータ(EPUB/CBZ はカバー上書きも)のどれかを持つ本。
-   実在確認(`BookURLResolver`)はメインアクターの外で行い、結果が返るまで直前の一覧を出したまま
+   実在確認(同定の記録の使うときの判定 `FileRecordStore.judgeForUse`。2026-12-06 まで `BookURLResolver`)はメインアクターの外で行い、結果が返るまで直前の一覧を出したまま
    (以前はウインドウを開くだけで、未接続ボリュームの本の数だけ秒単位ブロックした)。
    `bookmarksDidChange` / `layoutDataDidChange` / `bookMetadataDidChange`
    で読み直す(ウインドウは単一インスタンスで ViewModel が使い回されるため)。

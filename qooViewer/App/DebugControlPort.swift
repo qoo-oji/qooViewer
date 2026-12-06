@@ -454,7 +454,7 @@ final class DebugControlPort {
             guard let raw = arguments["format"] as? String, let format = BookExportFormat(rawValue: raw),
                   let path = arguments["path"] as? String
             else { throw Failure("rememberExportFolder needs format and path") }
-            await format.fixedFolder.remember(URL(filePath: path, directoryHint: .isDirectory))
+            await format.fixedFolder.rememberFolder(URL(filePath: path, directoryHint: .isDirectory), records: stores.fileRecords)
             return ["path": format.fixedFolder.lastFolderPath() ?? ""]
         case "makeGrantBookmark":
             // フォルダの許可のブックマーク(セキュリティスコープ付き)をアプリ自身に作らせ、base64 で返す(実機で「許可が 1 つだけ」の状態を
@@ -476,6 +476,42 @@ final class DebugControlPort {
                 throw Failure("could not create the collection")
             }
             return ["items": items.count]
+        case "collectionState":
+            // 合成名のコレクション 1 つの本と、確かめの結果(2026-12-06、同定の共通の部品の段 2 の実機確認)。利用者の蔵書の名前を
+            // 出さないよう、名前で指したコレクションだけを返す。
+            guard let name = arguments["name"] as? String else { throw Failure("collectionState needs name") }
+            let store = stores.collectionStore
+            guard let collection = store.libraries.lazy.flatMap(\.collections).first(where: { $0.name == name }) else {
+                throw Failure("no collection \(name)")
+            }
+            return collection.items.sorted { $0.sortOrder < $1.sortOrder }.map { item -> [String: Any] in
+                let location: String
+                switch store.cachedLocation(for: item) {
+                case .found?: location = "found"
+                case .missing?: location = "missing"
+                case .volumeUnavailable?: location = "volumeUnavailable"
+                case .unreachable?: location = "unreachable"
+                case nil: location = "unchecked"
+                }
+                return ["title": item.title, "bookID": item.bookID, "location": location,
+                        "foundPath": store.cachedLocation(for: item)?.url?.path ?? "",
+                        "hasRecord": stores.fileRecords.record(forPath: item.bookID) != nil]
+            }
+        case "refreshCollections":
+            // 本の実体の確かめを 1 回走らせて待つ(アプリへ切り替えたときと同じ仕事)。見つけた移動の付け替え(知らせの箱 → 付け替え役)
+            // も済むまで待ち、確かめにかかった時間を返す。
+            let store = stores.collectionStore
+            await store.settleExistenceRefresh()
+            let start = ContinuousClock.now
+            store.scheduleExistenceRefresh()
+            await store.settleExistenceRefresh()
+            let elapsed = ContinuousClock.now - start
+            // 知らせの箱はまとめる間隔(80 ms)の後に届ける。届いた後の付け替えと、それが頼んだ確かめ直しまで待つ。
+            try? await Task.sleep(for: .milliseconds(400))
+            await stores.lastFileSystemChangeHandling?.value
+            await store.settleExistenceRefresh()
+            let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+            return ["elapsedMs": ms]
         case "closeWindow":
             guard let number = arguments["windowNumber"] as? Int,
                   let window = NSApp.windows.first(where: { $0.windowNumber == number })

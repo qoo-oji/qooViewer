@@ -114,23 +114,6 @@ struct PageKeyRelocationTests {
         try expectKeys(in: library, bookID: original.path)
     }
 
-    @Test("Finder で移したフォルダの本は、開いたときの追従で鍵も新しいパスになる")
-    func reconcileRewritesPageKeysOfFolderBooks() async throws {
-        let library = try InMemoryLibrary(label: "pagekey-reconcile")
-        defer { library.close() }
-        let temporary = try TemporaryDirectory("pagekey-reconcile")
-        let original = temporary.file("book-a")
-        try makeBook(at: original)
-        try addKeyedRecords(for: try await FixtureBook.load(original), in: library)
-
-        let moved = temporary.file("book-b")
-        try FileManager.default.moveItem(at: original, to: moved)
-        let reopened = try await FixtureBook.load(moved)
-        library.layouts.reconcileBookIDIfMoved(book: reopened)
-        library.bookmarks.reconcileBookIDIfMoved(book: reopened)
-        try expectKeys(in: library, bookID: moved.path)
-    }
-
     @Test("以前の版で付け替え漏れになった鍵は、本を開いたときに直る")
     func staleKeysAreRepairedOnOpen() async throws {
         let library = try InMemoryLibrary(label: "pagekey-repair")

@@ -16,45 +16,101 @@ import SwiftUI
 /// CollectionStore.syncReviewSweep)。そちらはフォルダの外の本(理由つき)と、見つからない同期フォルダのコレクション(削除の候補)も並ぶ。**行ごとにチェックボックス**
 /// (既定は全部チェック)があり、チェックしたものだけを外す・削除する(どちらの一覧も ⌘Z で戻る ―― DataUndoStack.applyMissingBookSweep)。
 ///
+/// **見つからない本の行には「場所を指定…」がある**(2026-12-06、計画の段 4。仕様 §7)。押すと `onLocate`(`FileLocating`)で新しい場所を
+/// 尋ね、付け替えた本は一覧から消える。同じ部品は、ホームのメニューの「見つからない項目…」(起動時の一覧と同期の確認を 1 つに並べた
+/// もの ―― `CollectionStore.homeMenuReviewSweep`)と、「場所を指定…」で付け替えられなかった本を外すかの問い合わせ
+/// (`CollectionStore.alreadyInCollectionSweep`)にも使う。
+///
 /// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md参照)。
 struct MissingBooksCleanupSheet: View {
     let sweep: CollectionStore.MissingBookSweep
     /// 外す本・削除するコレクション(チェックしたもの)。
     let onRemove: (_ books: Set<UUID>, _ collections: Set<UUID>) -> Void
     let onCancel: () -> Void
+    /// 見つからない本の「場所を指定…」(nil なら行にボタンを出さない)。付け替えを流せたら true(その行を一覧から外す)。
+    let onLocate: (@MainActor (CollectionStore.MissingBookSweep.Book) async -> Bool)?
+    /// 見つからないフォルダの設定の「場所を指定…」(段 5。ホームのメニューの一覧だけ)。付け替えを流せたら true(その行を外す)。
+    let onLocateFolder: (@MainActor (MissingFolderSettings.Entry) async -> Bool)?
+    /// SwiftUI の `.sheet` で出したか(閉じるのは `dismiss`)。`HostedSheet` で出したものは、呼び出し側の閉包が閉じる。
+    let dismissesItself: Bool
 
     @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     /// チェックしている本・コレクション(既定は全部)。
     @State private var checkedBooks: Set<UUID>
     @State private var checkedCollections: Set<UUID>
+    /// 「場所を指定…」で付け替えた本(一覧から外す)。
+    @State private var locatedBooks: Set<UUID> = []
+    /// 「場所を指定…」で付け替えたフォルダの設定(一覧から外す)。
+    @State private var locatedFolders: Set<String> = []
+    /// 「場所を指定…」の最中(ほかのボタンを押させない)。
+    @State private var isLocating = false
 
     init(
         sweep: CollectionStore.MissingBookSweep,
         onRemove: @escaping (_ books: Set<UUID>, _ collections: Set<UUID>) -> Void,
-        onCancel: @escaping () -> Void
+        onCancel: @escaping () -> Void,
+        onLocate: (@MainActor (CollectionStore.MissingBookSweep.Book) async -> Bool)? = nil,
+        onLocateFolder: (@MainActor (MissingFolderSettings.Entry) async -> Bool)? = nil,
+        dismissesItself: Bool = true
     ) {
         self.sweep = sweep
         self.onRemove = onRemove
         self.onCancel = onCancel
+        self.onLocate = onLocate
+        self.onLocateFolder = onLocateFolder
+        self.dismissesItself = dismissesItself
         _checkedBooks = State(initialValue: Set(sweep.books.map(\.id)))
         _checkedCollections = State(initialValue: Set(sweep.goneFolderCollections.map(\.id)))
     }
 
+    /// 並べる本(「場所を指定…」で付け替えたものを除く)。
+    private var shownBooks: [CollectionStore.MissingBookSweep.Book] {
+        locatedBooks.isEmpty ? sweep.books : sweep.books.filter { !locatedBooks.contains($0.id) }
+    }
+
+    /// 「場所を指定…」で付け替えられなかった本を外すかの一覧(`FileLocating`)。
+    private var isAlreadyInCollectionList: Bool {
+        !sweep.books.isEmpty && sweep.books.allSatisfy { $0.reason == .alreadyInCollection }
+    }
+
+    /// 同期している本としていない本が両方並ぶ(ホームのメニューの「見つからない項目…」)。
+    private var mixesSyncedAndUnsynced: Bool {
+        sweep.includesSynced && sweep.books.contains { !$0.wasSynced }
+    }
+
     /// 題(問い 1 文)。同期の一覧は、フォルダの外の本も並ぶので「見つからない」とは言わない。削除の候補のコレクションが並ぶときは、
-    /// そのことも言う(「外す」で消えるのが本だけではないので)。
+    /// そのことも言う(「外す」で消えるのが本だけではないので)。同期している本としていない本が並ぶ一覧・付け替えられなかった本の一覧は
+    /// 「同期している」と言わない。
     private var titleKey: LocalizedStringKey {
-        guard sweep.includesSynced else { return "Remove books that are no longer there from their collections?" }
-        return sweep.goneFolderCollections.isEmpty
+        // フォルダの設定だけの一覧(外すものが無い)。段 5。
+        if !sweep.hasRemovableItems { return "Some folders in your settings can’t be found." }
+        if !sweep.goneFolderCollections.isEmpty { return "Remove these books and delete these collections?" }
+        if isAlreadyInCollectionList || mixesSyncedAndUnsynced { return "Remove these books from their collections?" }
+        return sweep.includesSynced
             ? "Remove these books from their synced collections?"
-            : "Remove these books and delete these collections?"
+            : "Remove books that are no longer there from their collections?"
+    }
+
+    /// 説明(1 文)。
+    private var explanationKey: LocalizedStringKey {
+        if !sweep.hasRemovableItems { return "Choose Locate… to tell qooViewer where each folder is now." }
+        if isAlreadyInCollectionList { return "The books at the locations you chose are already in a collection." }
+        return sweep.includesSynced
+            ? "Only the checked books and collections are removed."
+            : "Their files can’t be found on the connected volumes."
+    }
+
+    private func close() {
+        if dismissesItself { dismiss() }
     }
 
     /// チェックに合わせた「一緒に削除されるコレクション」(名指ししたもののうち、中の見つからない本が全部チェックされているもの)。
     private var emptiedCollectionNames: [String] {
         let byCollection = Dictionary(grouping: sweep.books.filter { $0.collectionID != nil }, by: { $0.collectionID! })
         return byCollection.compactMap { id, books -> String? in
-            guard sweep.emptiedCollectionIDs.contains(id), books.allSatisfy({ checkedBooks.contains($0.id) }) else { return nil }
+            guard sweep.emptiedCollectionIDs.contains(id),
+                  books.allSatisfy({ checkedBooks.contains($0.id) && !locatedBooks.contains($0.id) }) else { return nil }
             return books.first?.collectionName
         }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
@@ -73,9 +129,7 @@ struct MissingBooksCleanupSheet: View {
             Text(titleKey)
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(sweep.includesSynced
-                 ? "Only the checked books and collections are removed."
-                 : "Their files can’t be found on the connected volumes.")
+            Text(explanationKey)
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -98,21 +152,34 @@ struct MissingBooksCleanupSheet: View {
 
             HStack(spacing: 12) {
                 Spacer(minLength: 0)
+                // 外すものが無い一覧(フォルダの設定だけ)は「完了」1 つ(段 5)。
+                if !sweep.hasRemovableItems {
+                    Button {
+                        onCancel()
+                        close()
+                    } label: {
+                        Text("Done").frame(width: labelWidth)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isLocating)
+                } else {
                 Button(role: .cancel) {
                     onCancel()
-                    dismiss()
+                    close()
                 } label: {
                     Text("Cancel").frame(width: labelWidth)
                 }
                 .keyboardShortcut(.cancelAction)
+                .disabled(isLocating)
                 // 削除なので、Returnの既定ボタンにはしない(うっかり確定させない。⌘Z で戻せるが、決めるのは押した人)。
                 Button(role: .destructive) {
-                    onRemove(checkedBooks, checkedCollections)
-                    dismiss()
+                    onRemove(checkedBooks.subtracting(locatedBooks), checkedCollections)
+                    close()
                 } label: {
                     Text("Remove").frame(width: labelWidth)
                 }
-                .disabled(checkedBooks.isEmpty && checkedCollections.isEmpty)
+                .disabled(isLocating || (checkedBooks.subtracting(locatedBooks).isEmpty && checkedCollections.isEmpty))
+                }
             }
         }
         .padding(20)
@@ -125,17 +192,32 @@ struct MissingBooksCleanupSheet: View {
     private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(sweep.books) { book in
-                    Toggle(isOn: binding(book.id, in: $checkedBooks)) {
-                        CollectionBookListRow(book: book, locale: locale)
+                ForEach(shownBooks) { book in
+                    HStack(alignment: .center, spacing: 8) {
+                        Toggle(isOn: binding(book.id, in: $checkedBooks)) {
+                            CollectionBookListRow(book: book, locale: locale)
+                        }
+                        .toggleStyle(.checkbox)
+                        // 見つからない本だけ(ゴミ箱の中・フォルダの外に在る本・付け替えられなかった本には出さない ―― 一覧を作るときに
+                        // 決めてある。`MissingBookSweep.Book.offersLocating`)。
+                        if let onLocate, book.offersLocating {
+                            Button("Locate…") {
+                                isLocating = true
+                                Task { @MainActor in
+                                    if await onLocate(book) { locatedBooks.insert(book.id) }
+                                    isLocating = false
+                                }
+                            }
+                            .controlSize(.small)
+                            .disabled(isLocating)
+                        }
                     }
-                    .toggleStyle(.checkbox)
                 }
                 if !sweep.goneFolderCollections.isEmpty {
                     Text("These collections’ synced folders can’t be found. Checked collections are deleted:")
                         .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, sweep.books.isEmpty ? 0 : 4)
+                        .padding(.top, shownBooks.isEmpty ? 0 : 4)
                     ForEach(sweep.goneFolderCollections) { gone in
                         Toggle(isOn: binding(gone.id, in: $checkedCollections)) {
                             VStack(alignment: .leading, spacing: 1) {
@@ -155,6 +237,7 @@ struct MissingBooksCleanupSheet: View {
                 }
             }
             .padding(8)
+            folderSection
         }
         .collectionBookListBox(height: 220)
     }
@@ -189,6 +272,7 @@ struct CollectionBookListRow: View {
         let reason = switch book.reason {
         case .outsideFolder?: String(localized: "Not in the synced folder", language: locale)
         case .missing?: String(localized: "Can’t be found", language: locale)
+        case .alreadyInCollection?: String(localized: "The location you chose is already in a collection", language: locale)
         case nil: ""
         }
         self.init(title: book.title, path: book.path, details: [book.collectionName, reason])
@@ -221,5 +305,116 @@ extension View {
     func collectionBookListBox(height: CGFloat) -> some View {
         frame(height: height)
             .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// 「場所を指定…」の続きの問い合わせ:「ほかの N 冊の場所も変えますか」(2026-12-06、仕様 §6)。同じフォルダに在った見つからない本の
+/// うち、新しいフォルダに同じ名前で在るものを並べる。見つからない本の一覧と同じ行・枠(`CollectionBookListRow`・`collectionBookListBox`)。
+/// 何も消さないので、「変更」は Return の既定のボタン。`HostedSheet` で出す(`FileLocating.confirmOthers`)。
+struct LocateOtherBooksSheet: View {
+    struct Row: Identifiable {
+        var id: String { path }
+        let title: String
+        /// 新しい場所。
+        let path: String
+    }
+
+    let title: String
+    let rows: [Row]
+    let finish: @MainActor (NSApplication.ModalResponse) -> Void
+
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let labelWidth = MetadataButtonWidthEstimator.equalWidth(
+            for: [String(localized: "Cancel", language: locale), String(localized: "Change", language: locale)],
+            minWidth: 60,
+            chrome: 0
+        )
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(verbatim: title)
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("They were in the same folder and can’t be found.")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(rows) { row in
+                        CollectionBookListRow(title: row.title, path: row.path, details: [])
+                    }
+                }
+                .padding(8)
+            }
+            .collectionBookListBox(height: 160)
+            HStack(spacing: 12) {
+                Spacer(minLength: 0)
+                Button(role: .cancel) {
+                    finish(.cancel)
+                } label: {
+                    Text("Cancel").frame(width: labelWidth)
+                }
+                .keyboardShortcut(.cancelAction)
+                Button {
+                    finish(.OK)
+                } label: {
+                    Text("Change").frame(width: labelWidth)
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+}
+
+extension MissingBooksCleanupSheet {
+    /// 見つからないフォルダの設定(段 5。仕様 §7: 行は「場所を指定…」だけ。外すのはそれぞれの設定の画面で)。
+    @ViewBuilder
+    fileprivate var folderSection: some View {
+        let folders = sweep.missingFolders.filter { !locatedFolders.contains($0.path) }
+        if !folders.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if sweep.hasRemovableItems {
+                    Text("These folders in your settings can’t be found:")
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(folders) { folder in
+                    HStack(alignment: .center, spacing: 8) {
+                        CollectionBookListRow(
+                            title: (folder.path as NSString).lastPathComponent, path: folder.path,
+                            details: [Self.kindLabel(folder.kind, locale: locale)])
+                        if let onLocateFolder {
+                            Button("Locate…") {
+                                isLocating = true
+                                Task { @MainActor in
+                                    if await onLocateFolder(folder) { locatedFolders.insert(folder.path) }
+                                    isLocating = false
+                                }
+                            }
+                            .controlSize(.small)
+                            .disabled(isLocating)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// 設定の種類の説明(行の下の段)。
+    static func kindLabel(_ kind: MissingFolderSettings.Kind, locale: Locale) -> String {
+        switch kind {
+        case .autoAdd(let name):
+            String(format: String(localized: "Auto-add folder of “%@”", language: locale), name)
+        case .smartLibrary: String(localized: "Smart library target folder", language: locale)
+        case .secret: String(localized: "Secret folder", language: locale)
+        case .favorite: String(localized: "Favorite location", language: locale)
+        case .autoRename(let ruleNames):
+            String(format: String(localized: "Auto rename target of “%@”", language: locale),
+                   ruleNames.joined(separator: ", "))
+        }
     }
 }
