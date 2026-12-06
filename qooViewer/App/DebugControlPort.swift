@@ -476,6 +476,53 @@ final class DebugControlPort {
                 throw Failure("could not create the collection")
             }
             return ["items": items.count]
+        case "answerNextPanels":
+            // 次に開くファイル選択のパネルたちに、出さずに答える(実機確認でパネルを画面で操作しない。WindowSheet.debugPanelAnswers)。
+            //   answers: [[パス]](空の配列はキャンセル)。答えたパネルの文言は panelMessages で読む。
+            guard let answers = arguments["answers"] as? [[String]] else { throw Failure("answerNextPanels needs answers") }
+            WindowSheet.debugPanelAnswers = answers.map { $0.map { URL(filePath: $0) } }
+            WindowSheet.debugPanelMessages = []
+            return ["queued": answers.count]
+        case "panelMessages":
+            return ["messages": WindowSheet.debugPanelMessages, "pending": WindowSheet.debugPanelAnswers.count]
+        case "seedFolderSettings":
+            // 合成名のフォルダの設定を、画面の入口と同じ確かめ(FileRecordStore.prepareFolderSettings)を通して足す(2026-12-06、同定の
+            // 共通化の実機確認 ―― 見つからない設定の印・「見つからない項目…」・自動リネームの確認待ちを出すため)。どれも省略できる。
+            //   favorites / secret / smartLibrary: [パス]、autoAdd: {"collection", "path"}、
+            //   autoRename: {"find", "replace", "scope": "name"|"fileExtension", "targets": [パス]}
+            func folders(_ key: String) -> [URL] {
+                (arguments[key] as? [String] ?? []).map { URL(filePath: $0, directoryHint: .isDirectory) }
+            }
+            var result: [String: Any] = [:]
+            result["favorites"] = await stores.favoriteLocations.addFolders(folders("favorites")).items.count
+            result["secretRefused"] = await stores.secretFolderStore.addFolders(folders("secret")).count
+            let smart = await SmartLibraryTargetAdding.add(
+                folders("smartLibrary"), store: stores.smartLibraryStore, folderAccess: stores.folderAccess,
+                isFeatureEnabled: { true })
+            result["smartLibrary"] = smart?.added.count ?? 0
+            if let autoAdd = arguments["autoAdd"] as? [String: Any], let name = autoAdd["collection"] as? String,
+               let path = autoAdd["path"] as? String {
+                guard let collection = stores.collectionStore.libraries.lazy.flatMap(\.collections).first(where: { $0.name == name })
+                else { throw Failure("no collection \(name)") }
+                let folder = await CollectionStore.AutoFolder.canonical(URL(filePath: path, directoryHint: .isDirectory))
+                stores.collectionStore.setAutoFolder(folder, for: collection)
+                result["autoAdd"] = folder.url.path
+            }
+            if let autoRename = arguments["autoRename"] as? [String: Any] {
+                guard var rule = stores.autoRenameStore.addRule() else { throw Failure("could not add a rule") }
+                rule.find = autoRename["find"] as? String ?? ""
+                rule.replaceWith = autoRename["replace"] as? String ?? ""
+                rule.replaceScope = AutoRenameRule.ReplaceScope(rawValue: autoRename["scope"] as? String ?? "name") ?? .name
+                stores.autoRenameStore.update(rule: rule)
+                var outcomes: [String] = []
+                for path in autoRename["targets"] as? [String] ?? [] {
+                    let outcome = await stores.autoRenameService.addTarget(
+                        folder: URL(filePath: path, directoryHint: .isDirectory), toRule: rule.id)
+                    outcomes.append(String(describing: outcome))
+                }
+                result["autoRename"] = outcomes
+            }
+            return result
         case "collectionState":
             // 合成名のコレクション 1 つの本と、確かめの結果(2026-12-06、同定の共通の部品の段 2 の実機確認)。利用者の蔵書の名前を
             // 出さないよう、名前で指したコレクションだけを返す。

@@ -125,6 +125,9 @@ struct FileLocatingTests {
         ])
 
         #expect(outcome.relocatedCount == 2)
+        // 一覧が行を消すのに使う元のパスは、一緒に付け替えた本も含む(2026-12-06 の実機確認)。
+        #expect(outcome.relocatedFromPaths.count == 2)
+        #expect(outcome.relocatedFromPaths.contains(old))
         #expect(responder.presentations.map(\.kind) == [.openPanel, .sheetWindow])
         #expect(responder.presentations.last?.messageText == "Change the location of 1 other book to “elsewhere” too?")
         let elsewhere = canonical(fixture.elsewhere)

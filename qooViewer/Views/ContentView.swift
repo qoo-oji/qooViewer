@@ -985,7 +985,7 @@ struct ContentView: View {
                     onLocate: { [collectionStore, weak undo = appState.dataUndo, locale = preferences.effectiveLocale] book in
                         await FileLocating(
                             fileRecords: collectionStore.fileRecords, collectionStore: collectionStore, undo: undo, locale: locale
-                        ).locate(bookID: book.path, name: book.title).isRelocated
+                        ).locate(bookID: book.path, name: book.title).relocatedFromPaths
                     }
                 )
             }

@@ -40,7 +40,7 @@ struct MissingItemsDialog: View {
                     onLocate: { [collectionStore, weak undo = dataUndo, locale] book in
                         await FileLocating(
                             fileRecords: collectionStore.fileRecords, collectionStore: collectionStore, undo: undo, locale: locale
-                        ).locate(bookID: book.path, name: book.title).isRelocated
+                        ).locate(bookID: book.path, name: book.title).relocatedFromPaths
                     },
                     onLocateFolder: { [collectionStore, locale] folder in
                         await FileLocating(

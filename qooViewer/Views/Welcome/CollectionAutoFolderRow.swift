@@ -287,7 +287,7 @@ struct CollectionAutoFolderRow: View {
                                     undo: dataUndo, locale: locale)
         Task { @MainActor in
             let outcome = await locating.locate(bookID: folder.path, name: folder.lastPathComponent)
-            if case .relocated(_, let destination) = outcome {
+            if case .relocated(_, let destination, _) = outcome {
                 self.folder = URL(filePath: destination, directoryHint: .isDirectory)
             }
         }

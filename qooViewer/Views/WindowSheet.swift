@@ -162,6 +162,16 @@ enum WindowSheet {
             completion(responder.reply(to: .init(panel: panel)).chosenURLs)
             return
         }
+        #if DEBUG
+        // Debug の制御口が答えを積んであれば、パネルを出さずにそれで答える(実機確認でファイル選択のパネルを画面で操作しない ――
+        // DebugControlPort の answerNextPanels。2026-12-06)。出したはずのパネルの文言は控える(`debugPanelMessages`)。
+        if !debugPanelAnswers.isEmpty {
+            debugPanelMessages.append(panel.message)
+            let answer = debugPanelAnswers.removeFirst()
+            completion(answer.isEmpty ? nil : answer)
+            return
+        }
+        #endif
         begin(panel, for: window) { response in
             guard response == .OK else { return completion(nil) }
             let urls = (panel as? NSOpenPanel)?.urls ?? panel.url.map { [$0] } ?? []
@@ -182,6 +192,13 @@ enum WindowSheet {
         let urls = (panel as? NSOpenPanel)?.urls ?? panel.url.map { [$0] } ?? []
         return urls.isEmpty ? nil : urls
     }
+
+    #if DEBUG
+    /// Debug の制御口が積んだ、次のパネルたちへの答え(空の配列はキャンセル)。`beginChoosing` が先頭から使う。
+    static var debugPanelAnswers: [[URL]] = []
+    /// 答えたパネルの文言(制御口が読む)。
+    static var debugPanelMessages: [String] = []
+    #endif
 
     /// `beginChoosing(_:for:completion:)`の async 版。
     static func chooseURLs(_ panel: NSSavePanel, for window: NSWindow? = nil) async -> [URL]? {

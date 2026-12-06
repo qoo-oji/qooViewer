@@ -32,8 +32,9 @@ struct FileLocating {
     let locale: Locale
 
     enum Outcome: Equatable {
-        /// 付け替えを流した(冊数と、指した 1 冊の新しい実体のパス)。
-        case relocated(count: Int, destination: String)
+        /// 付け替えを流した(冊数と、指した 1 冊の新しい実体のパスと、付け替えた物すべての元のパス ――「ほかの N 冊」を含む。一覧が
+        /// 行を消すのに使う。2026-12-06 の実機確認: 指した 1 冊の行しか消さず、一緒に付け替えた本が「見つからない」のまま残った)。
+        case relocated(count: Int, destination: String, from: [String])
         case cancelled
         /// 断った・できなかった(理由はもう知らせてある)。
         case refused
@@ -41,8 +42,14 @@ struct FileLocating {
         var isRelocated: Bool { relocatedCount != nil }
 
         var relocatedCount: Int? {
-            if case .relocated(let count, _) = self { return count }
+            if case .relocated(let count, _, _) = self { return count }
             return nil
+        }
+
+        /// 付け替えた物の元のパス(付け替えなかったときは空)。
+        var relocatedFromPaths: Set<String> {
+            if case .relocated(_, _, let from) = self { return Set(from.map(MountTable.normalized)) }
+            return []
         }
     }
 
@@ -158,7 +165,7 @@ struct FileLocating {
             let sweep = collectionStore.alreadyInCollectionSweep(bookIDs: blocked)
             if !sweep.isEmpty { await offerRemoving(sweep, from: collectionStore) }
         }
-        return .relocated(count: moves.count, destination: MountTable.normalized(facts.path))
+        return .relocated(count: moves.count, destination: MountTable.normalized(facts.path), from: moves.map(\.from))
     }
 
     // MARK: - ほかの本

@@ -28,7 +28,9 @@ struct MissingBooksCleanupSheet: View {
     let onRemove: (_ books: Set<UUID>, _ collections: Set<UUID>) -> Void
     let onCancel: () -> Void
     /// 見つからない本の「場所を指定…」(nil なら行にボタンを出さない)。付け替えを流せたら true(その行を一覧から外す)。
-    let onLocate: (@MainActor (CollectionStore.MissingBookSweep.Book) async -> Bool)?
+    /// 「場所を指定…」。付け替えた物すべての元のパスを返す(「ほかの N 冊」も一緒に付け替わるので、指した行だけでなく、そのパスの行を
+    /// すべて消す ―― 2026-12-06 の実機確認で、一緒に付け替えた本が「見つからない」のまま残り、「削除」で見つかった本を外しえた)。
+    let onLocate: (@MainActor (CollectionStore.MissingBookSweep.Book) async -> Set<String>)?
     /// 見つからないフォルダの設定の「場所を指定…」(段 5。ホームのメニューの一覧だけ)。付け替えを流せたら true(その行を外す)。
     let onLocateFolder: (@MainActor (MissingFolderSettings.Entry) async -> Bool)?
     /// SwiftUI の `.sheet` で出したか(閉じるのは `dismiss`)。`HostedSheet` で出したものは、呼び出し側の閉包が閉じる。
@@ -50,7 +52,7 @@ struct MissingBooksCleanupSheet: View {
         sweep: CollectionStore.MissingBookSweep,
         onRemove: @escaping (_ books: Set<UUID>, _ collections: Set<UUID>) -> Void,
         onCancel: @escaping () -> Void,
-        onLocate: (@MainActor (CollectionStore.MissingBookSweep.Book) async -> Bool)? = nil,
+        onLocate: (@MainActor (CollectionStore.MissingBookSweep.Book) async -> Set<String>)? = nil,
         onLocateFolder: (@MainActor (MissingFolderSettings.Entry) async -> Bool)? = nil,
         dismissesItself: Bool = true
     ) {
@@ -204,7 +206,9 @@ struct MissingBooksCleanupSheet: View {
                             Button("Locate…") {
                                 isLocating = true
                                 Task { @MainActor in
-                                    if await onLocate(book) { locatedBooks.insert(book.id) }
+                                    let relocated = await onLocate(book)
+                                    locatedBooks.formUnion(sweep.books
+                                        .filter { relocated.contains(MountTable.normalized($0.path)) }.map(\.id))
                                     isLocating = false
                                 }
                             }
