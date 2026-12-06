@@ -75,7 +75,7 @@ struct SidePanelLibraryTreeSection: View {
     var body: some View {
         VStack(spacing: 0) {
             // 他の段(ブックマーク)と同じ位置・同じ書式の見出し。
-            Text("Libraries")
+            Text("Collections")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

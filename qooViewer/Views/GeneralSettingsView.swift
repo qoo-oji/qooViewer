@@ -37,7 +37,7 @@ struct GeneralSettingsView: View {
                 SettingsToggle(
                     "Enable File Browser",
                     isOn: $preferences.fileBrowserFeatureEnabled,
-                    help: "Shows the file browser on the Home screen. When off, the file browser and its items — including Show in File Browser — disappear from Home, the menus and context menus, and the background work that exists only for it stops: Auto Rename and making video thumbnails ahead of time. The top bar shows Open Book… in its place. Your favorite locations, Auto Rename rules and thumbnail cache are kept. With Smart Library and Libraries also off, Home shows the original welcome screen: an Open button and your recent books."
+                    help: "Shows the file browser on the Home screen. When off, the file browser and its items — including Show in File Browser — disappear from Home, the menus and context menus, and the background work that exists only for it stops: Auto Rename and making video thumbnails ahead of time. The top of the left pane shows an Open Book… button in its place. Your favorite locations, Auto Rename rules and thumbnail cache are kept. With Smart Library and Collections also off, Home shows the original welcome screen: an Open button and your recent books."
                 )
                 // 2026-09-22、利用者の要望。スマートライブラリの本は自分の対象フォルダの中だけなので、ほかの 2 つとは別に切り替える
                 // (AppPreferences.smartLibraryFeatureEnabled)。
@@ -49,9 +49,9 @@ struct GeneralSettingsView: View {
                 // ユーザー要望 2026-09-21。サイドパネルのON/OFF(下の欄)と同じ位置づけ ―― ファイルビューアとしてだけ使う人が、
                 // 本棚とそのための裏の仕事を丸ごと止められる。保存データは消さない(AppPreferences.libraryFeatureEnabled)。
                 SettingsToggle(
-                    "Enable Libraries",
+                    "Enable Collections",
                     isOn: $preferences.libraryFeatureEnabled,
-                    help: "Shows the bookshelf — libraries and collections — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the library and collection items disappear from the menus, context menus and the side panel, and the background work that exists only for libraries stops: checking that registered books are still there, making covers, and watching auto-add folders. Your libraries and collections are kept and come back when you turn this on again."
+                    help: "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching auto-add folders. Your collection groups and collections are kept and come back when you turn this on again."
                 )
                 // 「クリック 1 回で開く」「見つからなくなった本の削除を尋ねる」は「ライブラリ」の画面へ移した(2026-09-27、利用者の指示。
                 // この欄は大きな機能の ON/OFF だけにする。LibrarySettingsView)。

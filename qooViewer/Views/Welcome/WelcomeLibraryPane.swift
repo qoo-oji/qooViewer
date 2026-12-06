@@ -35,20 +35,48 @@ struct WelcomeLibraryPane: View {
         state.openedCollectionID != nil && openedCollection == nil
     }
 
+    /// 左ペインの幅をドラッグしている間の幅(離したときに状態へ書く。毎フレーム保存しない)。
+    @State private var liveSidebarWidth: CGFloat?
+
+    private static let coordinateSpace = "welcome.collections"
+
     var body: some View {
-        VStack(spacing: 0) {
-            // 開いていたコレクションが別のウインドウから消された(移された)場合は、黙って一覧へ戻す。
-            if let collection = openedCollection {
-                CollectionDetailView(
-                    state: state, collection: collection, library: library,
-                    allowsEditing: allowsEditing
-                )
-            } else {
-                CollectionGridView(
-                    state: state, library: library, allowsEditing: allowsEditing
-                )
+        // 左ペインの幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
+        let sidebarWidth = liveSidebarWidth ?? state.leftPaneWidth
+        HStack(spacing: 0) {
+            // 左ペイン(2026-12-05、利用者の指示): 最上部は 3 つの画面で共通のボタン列、その下にコレクショングループの
+            // ボタンと、選んでいるグループのコレクションの一覧(CollectionSidebar)。
+            HomeLeftPane(home: state) {
+                CollectionSidebar(state: state, library: library, allowsEditing: allowsEditing)
             }
+            .frame(width: sidebarWidth)
+
+            // 左右の境目。標準の Divider はすりガラスの上で薄い(WelcomeSeparator参照)。
+            WelcomeSeparator(axis: .vertical)
+                .overlay {
+                    PaneWidthDragHandle(
+                        currentWidth: sidebarWidth, range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing,
+                        coordinateSpace: Self.coordinateSpace, liveWidth: $liveSidebarWidth,
+                        onCommit: { [state] width in state.leftPaneWidth = width }
+                    )
+                }
+
+            VStack(spacing: 0) {
+                // 開いていたコレクションが別のウインドウから消された(移された)場合は、黙って一覧へ戻す。
+                if let collection = openedCollection {
+                    CollectionDetailView(
+                        state: state, collection: collection, library: library,
+                        allowsEditing: allowsEditing
+                    )
+                } else {
+                    CollectionGridView(
+                        state: state, library: library, allowsEditing: allowsEditing
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .coordinateSpace(.named(Self.coordinateSpace))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // 一覧へ戻したら、状態の id も捨てる(監査 H-2・H-15。§1-1 の方針 (4)「表示を差し替えたら元の状態も書き換える」)。
         // 以前は id が残り、インスペクタが一覧の選択を「選択されていません」と出し、メニューの相手も食い違い、削除が別のウインドウで
@@ -105,7 +133,7 @@ struct LibraryPaneControls: View {
     /// 編集モード。**ゴミ箱を出すかどうかだけ**に効く。
     ///
     /// 当初は「＋」も編集モード中しか押せなかったが、やめた(ユーザー指摘 2026-09-09。帯の
-    /// ライブラリを編集モードから切り離したのと同じ話。WelcomeTopBar.canEditLibraries参照)。
+    /// ライブラリを編集モードから切り離したのと同じ話。CollectionGroupDialogs.allowsEditing参照)。
     /// 編集モードがあるのは、クリックの意味が変わる(開く/選ぶ)ことと、まとめて削除するための
     /// 選択が要るからで、**足す操作にはどちらの事情も無い** ―― 棚を作る・本を入れるのは
     /// この画面で最初にやることなのに、それがモードの奥に隠れていた。
@@ -119,13 +147,13 @@ struct LibraryPaneControls: View {
     @Binding var size: CGFloat
     let sizeRange: ClosedRange<CGFloat>
     let sizeHelp: LocalizedStringKey
-    /// 歯車から設定するライブラリ(いま見ているライブラリ)。
-    let library: BookLibrary
-    /// いま中を開いているコレクション。nil(一覧)ならライブラリの設定、開いていれば
-    /// **そのコレクションの設定**が歯車から出る(ユーザー指示 2026-09-09。型コメント参照)。
+    /// いま中を開いているコレクション。開いていれば**そのコレクションの設定**の歯車を出す。nil(一覧)なら歯車は出さない
+    /// (コレクショングループの設定は左ペインのグループのボタンの右。2026-12-05)。
     var collection: BookCollection?
     /// 編集操作を許すか(シークレットウインドウではfalse)。
     let allowsEditing: Bool
+    /// ホームの表示の状態(列のいちばん右のインスペクタの出し入れのボタン。2026-12-05 から操作列の右端)。
+    let home: WelcomeLibraryState
     /// 歯車のポップオーバーを出しているか。持ち主は呼び出し側 ―― メニューバーの「ホーム」▸「ライブラリの設定…」
     /// 「コレクションの設定…」からも開くため(WelcomeLibraryState.menuRequest)。
     @Binding var isShowingSettings: Bool
@@ -151,30 +179,32 @@ struct LibraryPaneControls: View {
                 onAdd()
             }
             WelcomeEditToggle(isEditing: $isEditing, isDisabled: !allowsEditing)
-            WelcomeSortMenu(option: $sort, fields: sortFields)
+            // 大きさのスライダー → 並べ替えの順(2026-12-05、利用者の指摘。ファイルブラウザ・スマートライブラリの操作列と揃えた ――
+            // それまではここだけ並べ替えが先で、画面を切り替えると 2 つの左右が入れ替わった)。3 つの画面とも、右から
+            // インスペクタ・(その画面だけの 1 つ: ここでは歯車、スマートライブラリでは束ねる)・並べ替え、その左にスライダー。
             // ネイティブのスライダーはつまみが白く、明るい面の上で見えなくなる。輪郭ではなく
             // 溝を敷く(panelControlWellのコメント参照)。
             Slider(value: $size, in: sizeRange)
                 .frame(width: 110)
                 .panelControlWell()
                 .help(sizeHelp)
-            // 設定。一覧ではライブラリ(カバーの見せ方)、コレクションの中ではそのコレクション
-            // (自動登録フォルダ)。**編集モードは条件にしない** ―― 棚の中身を変える操作では
-            // ないので、閲覧しているだけのときにも触れてよい。書き込みではあるので、
-            // シークレットウインドウでだけ塞ぐ。
-            SidePanelNavButton(
-                systemName: "gearshape", isDisabled: !allowsEditing,
-                help: collection == nil ? "Library Settings" : "Collection Settings"
-            ) {
-                isShowingSettings = true
-            }
-            .popover(isPresented: $isShowingSettings, arrowEdge: .bottom) {
-                if let collection {
+            WelcomeSortMenu(option: $sort, fields: sortFields)
+            // コレクションの設定(自動登録フォルダ)。**コレクションの中でだけ出す**(2026-12-05、利用者の指示。それまでは一覧でも
+            // 同じ位置に歯車があり、コレクショングループの設定を出していた ―― そちらは左ペインのグループのボタンの右へ移した。
+            // CollectionSidebar)。**編集モードは条件にしない** ―― 棚の中身を変える操作ではないので、閲覧しているだけのときにも
+            // 触れてよい。書き込みではあるので、シークレットウインドウでだけ塞ぐ。
+            if let collection {
+                SidePanelNavButton(
+                    systemName: "gearshape", isDisabled: !allowsEditing, help: "Collection Settings"
+                ) {
+                    isShowingSettings = true
+                }
+                .popover(isPresented: $isShowingSettings, arrowEdge: .bottom) {
                     CollectionSettingsPopover(collectionID: collection.id)
-                } else {
-                    LibrarySettingsPopover(library: library)
                 }
             }
+            // いちばん右はインスペクタ(右ペイン)の出し入れ(どの画面でも操作列の右端)。
+            HomeInspectorToggleButton(state: home)
         }
     }
 }

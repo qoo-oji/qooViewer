@@ -248,7 +248,8 @@ final class CollectionStore: ObservableObject {
     /// 保存された文字列からは区別できないため。表示は同じ文字列のままなので、変わるのは
     /// 「表示言語を切り替えたときに追従するかどうか」だけ。
     func adoptDefaultLibraryName() {
-        let defaultNames = BookLibrary.allDefaultNames
+        // 以前の既定名(「ライブラリ」/「Library」)のままの行も拾う(BookLibrary.legacyDefaultNames)。
+        let defaultNames = BookLibrary.adoptableDefaultNames
         var didAdopt = false
         for library in allLibraries() where !library.usesDefaultName {
             guard defaultNames.contains(library.name.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -782,11 +783,11 @@ final class CollectionStore: ObservableObject {
         reload()
     }
 
-    /// 帯のライブラリの並びを、渡された順に付け替える(ユーザー要望 2026-09-09。
-    /// チップのドラッグ&ドロップ)。
+    /// コレクショングループ(ライブラリ)の並びを、渡された順に付け替える(ユーザー要望 2026-09-09。
+    /// 左ペインのボタンのドラッグ&ドロップ。2026-12-05 までは帯のチップ)。
     ///
     /// `sortOrder`は最初からこのために持っていた列(BookLibrary.sortOrderのコメント)。
-    /// 呼び出し側(WelcomeTopBar)が「動かした後の並び」をidの配列として作って渡す ―― どこへ
+    /// 呼び出し側(CollectionSidebar)が「動かした後の並び」をidの配列として作って渡す ―― どこへ
     /// 落としたかの解釈は画面の都合なので、ストアは言われたとおりに番号を振り直すだけにする。
     ///
     /// 渡された配列が今あるライブラリと1対1で対応しないときは**何もしない**。別のウインドウが

@@ -346,7 +346,7 @@ struct LibraryImportWindow: View {
         if categories.hasCollections, policies.collections != .ignore {
             Text(
                 String(
-                    format: String(localized: "Collections: %d library(ies), %d collection(s), %d book(s) imported.", language: preferences.effectiveLocale),
+                    format: String(localized: "Collections: %d collection group(s), %d collection(s), %d book(s) imported.", language: preferences.effectiveLocale),
                     summary.collectionsImportedLibraries, summary.collectionsImportedCollections,
                     summary.collectionsImportedBooks
                 )

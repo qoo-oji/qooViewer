@@ -45,7 +45,7 @@ struct LibrarySettingsView: View {
             }
 
             SettingsResetSection(
-                help: "Restores every setting on this page. Your libraries and collections are not affected."
+                help: "Restores every setting on this page. Your collection groups and collections are not affected."
             ) {
                 preferences.resetToDefaults(.library)
             }

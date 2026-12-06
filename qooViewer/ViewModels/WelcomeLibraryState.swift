@@ -35,9 +35,12 @@ final class WelcomeLibraryState: ObservableObject {
         static let showsInspector = "qooViewer.welcome.showsInspector"
         static let inspectorWidth = "qooViewer.welcome.inspectorWidth"
         static let inspectorMode = "qooViewer.welcome.inspectorMode"
+        static let leftPaneWidth = "qooViewer.welcome.leftPaneWidth"
+        /// 左ペインの幅を画面ごとに持っていた頃のファイルブラウザの鍵(2026-12-05 まで)。共通の幅の最初の値として 1 度だけ読む。
+        static let legacyFileBrowserTreeWidth = "qooViewer.fileBrowser.treeWidth"
     }
 
-    /// 本棚かファイルブラウザか(改善要望7 段階3、2026-09-13)。帯の左端のボタンで切り替える。
+    /// 本棚かファイルブラウザか(改善要望7 段階3、2026-09-13)。左ペインの最上部のボタン(HomeLeftPaneHeader。2026-12-05 までは画面いちばん上の帯)で切り替える。
     ///
     /// **保存する**(次に開くウインドウは前回のモードで始まる ―― Finderの代わりに使う人は
     /// いつもファイルブラウザから始めたい)。本を開いて「ウェルカム画面へ戻る」で帰ってきたときは、
@@ -77,7 +80,7 @@ final class WelcomeLibraryState: ObservableObject {
     /// **最初の値は init で保存先から読む**(写しが届くのは最初の1コマの後で、その1コマを別のモードで描かない)。
     ///
     /// OFF の機能のモードは出せない(`constrained`)。3 つとも OFF なら `.classic`(本棚を足す前のウェルカム画面)。
-    /// 切り替える手段(帯のボタン・「ホーム」メニュー)も OFF の機能のぶんは画面から消える。ON へ戻したら、保存してあるモード
+    /// 切り替える手段(左ペインの最上部のボタン・「ホーム」メニュー)も OFF の機能のぶんは画面から消える。ON へ戻したら、保存してあるモード
     /// (OFFにする前に見ていたほう)へ戻る。
     @Published var isLibraryFeatureEnabled: Bool {
         didSet {
@@ -100,16 +103,6 @@ final class WelcomeLibraryState: ObservableObject {
         }
     }
 
-    /// 帯を出すか。ライブラリかスマートライブラリがあるときだけ(ファイルブラウザだけのホームは帯なし ―― 切り替える相手が無い)。
-    var showsTopBar: Bool { isLibraryFeatureEnabled || isSmartLibraryFeatureEnabled }
-
-    /// ホームへ戻ったとき、直前に開いていた本をファイルブラウザに選ばせるか(2026-09-28、利用者の要望「ホームから前の本に戻る
-    /// ボタン」)。**帯が無く、ファイルブラウザだけのホーム**のとき。帯があればその左端に「直前の本へ戻る」のボタンを置き、
-    /// 帯もファイルブラウザも無ければ旧ウェルカム画面の左上に置く(`HomeLastBookButton`)が、この組だけはボタンの置き場が無い。
-    /// 代わりに、戻った時点でファイルブラウザがその本を表示・選択している状態にする(Finder などから開いた本も含めて、
-    /// **ビューアを開く前のフォルダへ戻すのではなく**その本の場所へ行く。`WelcomeView` の onAppear)。
-    var revealsLastBookInFileBrowser: Bool { !showsTopBar && isFileBrowserFeatureEnabled }
-
     /// 機能のON/OFFが変わった。保存してあるモードを、いま出せるモードへ読み替えて当てる。
     private func applyFeatureChange() {
         isForcingMode = true
@@ -120,7 +113,7 @@ final class WelcomeLibraryState: ObservableObject {
         isForcingMode = false
     }
 
-    /// 帯のボタン・「ホーム」メニューの切り替え。**いま出ているモードをもう一度押しても、そのまま**(2026-09-23、利用者の指示)。
+    /// 左ペインの最上部のボタン・「ホーム」メニューの切り替え。**いま出ているモードをもう一度押しても、そのまま**(2026-09-23、利用者の指示)。
     ///
     /// 以前は `toggleMode` で、もう一度押すとほかの出せるモード(本棚があれば本棚)へ戻っていた。ファイルブラウザ・
     /// スマートライブラリを見ているときに同じボタンを押すと最後に使ったライブラリへ飛ぶのは、選んだ画面が勝手に替わるだけで
@@ -139,12 +132,30 @@ final class WelcomeLibraryState: ObservableObject {
         return allowed.contains(wanted) ? wanted : fallback
     }
 
+    // MARK: - 左ペイン(2026-12-05)
+
+    /// 左ペインの幅。**ファイルブラウザ・スマートライブラリ・コレクションで共通の 1 つの値**(2026-12-05、利用者の決定)。
+    ///
+    /// それまではファイルブラウザ(`FileBrowserState.treeWidth`)とスマートライブラリ(`SmartLibraryViewState.sidebarWidth`)が
+    /// 別々に持っていたが、トップバーを無くしてモードの切り替えを左ペインの最上部(`HomeLeftPaneHeader`)へ移したので、
+    /// 別々のままだと画面を切り替えるたびにそのボタンの幅と位置が動く。最初の値はファイルブラウザの保存値を引き継ぐ。
+    @Published var leftPaneWidth: CGFloat {
+        didSet {
+            guard leftPaneWidth != oldValue else { return }
+            defaults.set(Double(leftPaneWidth), forKey: Keys.leftPaneWidth)
+        }
+    }
+
+    /// 下限は、最上部のボタン列(直前の本・履歴・本を開く + モード 3 つ)が潰れない幅。
+    static let leftPaneWidthRange: ClosedRange<CGFloat> = 200...480
+    static let defaultLeftPaneWidth: CGFloat = 220
+
     // MARK: - インスペクタ(右ペイン。2026-09-30)
 
     /// インスペクタ(ホームの右ペイン)を出しているか(2026-09-30、利用者の要望。`HomeInspectorPane`)。
     ///
     /// **ファイルブラウザ・スマートライブラリ・ライブラリで共通の 1 つの値**(利用者の指定)。表示メニューの「インスペクタを表示/隠す」
-    /// (⇧⌘P)・帯の右端のボタン・帯の無いホームではファイルブラウザの操作列の右端のボタンで切り替える。値はウインドウごとに持ち、
+    /// (⇧⌘P)・中央の操作列の右端のボタン(2026-12-05 まではトップバーの右端)で切り替える。値はウインドウごとに持ち、
     /// 最後に切り替えた値を次に開くウインドウが引き継ぐ(ファイルブラウザの表示形式・隠しファイルと同じ扱い)。
     /// 3 つとも OFF のホーム(`.classic`)には出さない(`showsInspector`)。
     @Published var isInspectorShown: Bool {
@@ -247,7 +258,7 @@ final class WelcomeLibraryState: ObservableObject {
     static let coverSizeRange: ClosedRange<CGFloat> = 80...300
     static let defaultCoverSize: CGFloat = 140
 
-    /// 帯で選択中のライブラリ。ウインドウをまたいで同じものを選んだ状態から始めたいので保存する。
+    /// 選択中のコレクショングループ(コード上はライブラリ。左ペインのボタン)。ウインドウをまたいで同じものを選んだ状態から始めたいので保存する。
     /// 実体が消えている(削除された)場合の読み替えは表示側(WelcomeView.resolvedLibrary)が行う。
     @Published var selectedLibraryID: UUID? {
         didSet {
@@ -484,7 +495,7 @@ final class WelcomeLibraryState: ObservableObject {
     ///
     /// 名前を訊くシート・削除の確認・設定のポップオーバー・「本が見つかりません」は、それぞれの画面が`@State`で
     /// 持っている(右クリックから出すものと同じ)。メニューはそれを直接は開けないので、ここへ依頼を置き、出している
-    /// 画面(WelcomeTopBar / CollectionGridView / CollectionDetailView / LibraryPaneControls)が拾って
+    /// 画面(CollectionGroupDialogs / CollectionGridView / CollectionDetailView / LibraryPaneControls)が拾って
     /// **自分の右クリックと同じ経路で**開く。拾った画面が`nil`へ戻す。
     ///
     /// シートやアラートを出さずに済む操作(本の追加・別のライブラリへ移動・編集モード)はメニューが直接行う。
@@ -615,6 +626,8 @@ final class WelcomeLibraryState: ObservableObject {
             .map { Self.tileSizeRange.clamping(CGFloat($0)) } ?? Self.defaultTileSize
         coverSize = (defaults.object(forKey: Keys.coverSize) as? Double)
             .map { Self.coverSizeRange.clamping(CGFloat($0)) } ?? Self.defaultCoverSize
+        leftPaneWidth = ((defaults.object(forKey: Keys.leftPaneWidth) ?? defaults.object(forKey: Keys.legacyFileBrowserTreeWidth)) as? Double)
+            .map { Self.leftPaneWidthRange.clamping(CGFloat($0)) } ?? Self.defaultLeftPaneWidth
         isInspectorShown = defaults.bool(forKey: Keys.showsInspector)
         inspectorMode = HomeInspectorMode(rawValue: defaults.string(forKey: Keys.inspectorMode) ?? "") ?? .info
         inspectorWidth = (defaults.object(forKey: Keys.inspectorWidth) as? Double)
@@ -656,14 +669,14 @@ final class WelcomeLibraryState: ObservableObject {
         collectionSelection.select(opened)
     }
 
-    /// ライブラリを見せる(帯のチップ・ホーム ▸ ライブラリの項目。2026-10-04 の監査 H-13 で入口を 1 つにした ―― 以前メニューは
+    /// コレクショングループ(ライブラリ)を見せる(左ペインのボタン・ホーム ▸ コレクショングループの項目。2026-10-04 の監査 H-13 で入口を 1 つにした ―― 以前メニューは
     /// 見ているライブラリでも `openedCollectionID = nil` だけで、チップと違い出てきた棚を選ばなかった)。
     ///
     /// ほかのモードの間は本棚へ戻る(見ていたライブラリなら、開いていたコレクションもそのまま ―― 離れたときの棚へ戻る)。
     /// 本棚で見ているライブラリならそのコレクション一覧へ戻り、出てきた棚を選ぶ(`leaveCollection`。検索は残す)。
     /// 別のライブラリなら移る(開いていたコレクションからは出る ―― 今のライブラリには無い)。
     ///
-    /// - Parameter currentLibraryID: いま本棚が見せているライブラリ(未選択なら先頭へ落とした後の値。帯・メニューの値)。
+    /// - Parameter currentLibraryID: いま本棚が見せているライブラリ(未選択なら先頭へ落とした後の値。左ペイン・メニューの値)。
     func showLibrary(_ id: UUID, currentLibraryID: UUID?) {
         if mode != .shelf {
             mode = .shelf

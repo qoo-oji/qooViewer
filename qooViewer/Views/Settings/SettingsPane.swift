@@ -106,7 +106,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .appearance: "Appearance"
         case .fileBrowser: "File Browser"
         case .smartLibrary: "Smart Library"
-        case .library: "Libraries"
+        case .library: "Collections"
         case .opening: "Opening Books"
         case .rendering: "Image Display"
         case .reading: "While Reading"
@@ -138,10 +138,10 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         // 「塗り分けられた面」= 色と質感の設定。paintpalette系より字面が小さく潰れにくい。
         case .appearance: "paintbrush.fill"
         case .fileBrowser: "folder.fill"
-        // ホームの帯のスマートライブラリのボタンと同じ図形(WelcomeTopBar.smartLibraryToggle)。
-        case .smartLibrary: "line.3.horizontal.decrease.circle.fill"
-        // 本棚(ライブラリとコレクション)。
-        case .library: "books.vertical.fill"
+        // ホームの左ペインの最上部のスマートライブラリのボタンと同じ図形(HomeLeftPaneHeader)。
+        case .smartLibrary: "sparkles.rectangle.stack.fill"
+        // コレクション。ホームの左ペインの最上部のコレクションのボタンと同じ図形(HomeLeftPaneHeader)。
+        case .library: "square.stack.3d.up.fill"
         // 「閉じた本を開く」=これから開く本の設定。ページ(=閲覧中)の `reading` と対にしてある。
         case .opening: "book.closed.fill"
         case .rendering: "photo.fill"

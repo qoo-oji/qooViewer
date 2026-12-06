@@ -20,8 +20,8 @@ struct CollectionNameSheet: View {
             switch self {
             case .newCollection: return "New Collection"
             case .renameCollection: return "Rename Collection"
-            case .newLibrary: return "New Library"
-            case .renameLibrary: return "Rename Library"
+            case .newLibrary: return "New Collection Group"
+            case .renameLibrary: return "Rename Collection Group"
             }
         }
 
@@ -43,12 +43,12 @@ struct CollectionNameSheet: View {
         }
 
         var emptyMessageKey: LocalizedStringKey {
-            isLibrary ? "Enter a library name." : "Enter a collection name."
+            isLibrary ? "Enter a collection group name." : "Enter a collection name."
         }
 
         var duplicateMessageKey: LocalizedStringKey {
             isLibrary
-                ? "A library with this name already exists."
+                ? "A collection group with this name already exists."
                 : "A collection with this name already exists."
         }
 
@@ -115,7 +115,7 @@ struct CollectionNameSheet: View {
     var body: some View {
         // **幅はボタンではなくラベルに与える。** `Button(...).frame(width:)`では、与えた幅は
         // レイアウト上の枠にしか効かず、実際に描かれるベゼルは文字列の長さのまま枠の中央に
-        // 置かれる(実測。WelcomeTopBarの同じコメント参照)。ラベル側を同じ幅にすれば、
+        // 置かれる(実測: `Button(...).frame(width:)` の幅はレイアウト上の枠にしか効かない)。ラベル側を同じ幅にすれば、
         // ベゼルもその幅+左右のインセットで揃う。余白(chrome)を0にしているのはそのため。
         let labelWidth = MetadataButtonWidthEstimator.equalWidth(
             for: [

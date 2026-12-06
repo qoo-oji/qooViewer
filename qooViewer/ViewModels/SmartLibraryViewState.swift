@@ -23,7 +23,6 @@ final class SmartLibraryViewState: ObservableObject {
         static let sortKey = "qooViewer.smartLibrary.sortKey"
         static let sortAscending = "qooViewer.smartLibrary.sortAscending"
         static let coverSize = "qooViewer.smartLibrary.coverSize"
-        static let sidebarWidth = "qooViewer.smartLibrary.sidebarWidth"
         static let grouping = "qooViewer.smartLibrary.grouping"
         static let viewMode = "qooViewer.smartLibrary.viewMode"
         /// 束ねる設定が「シリーズでまとめる」の ON/OFF だった頃の鍵(読むだけ。`grouping` が無いときの初期値に使う)。
@@ -44,8 +43,6 @@ final class SmartLibraryViewState: ObservableObject {
 
     static let coverSizeRange: ClosedRange<CGFloat> = 80...300
     static let defaultCoverSize: CGFloat = 130
-    static let sidebarWidthRange: ClosedRange<CGFloat> = 200...460
-    static let defaultSidebarWidth: CGFloat = 270
     /// ブラウザのボタンの最初の並び(利用者の指示 2026-09-22: ジャンル・著者・シリーズ)。
     static let defaultFacetFields: [SmartFacetField] = [.genre, .authors, .series]
 
@@ -172,7 +169,6 @@ final class SmartLibraryViewState: ObservableObject {
         }
     }
     @Published var coverSize: CGFloat { didSet { defaults.set(Double(coverSize), forKey: Keys.coverSize) } }
-    @Published var sidebarWidth: CGFloat { didSet { defaults.set(Double(sidebarWidth), forKey: Keys.sidebarWidth) } }
 
     // MARK: 作り置き
 
@@ -305,8 +301,6 @@ final class SmartLibraryViewState: ObservableObject {
         viewMode = SmartLibraryViewMode(rawValue: defaults.string(forKey: Keys.viewMode) ?? "") ?? .grid
         coverSize = (defaults.object(forKey: Keys.coverSize) as? Double)
             .map { Self.coverSizeRange.clamping(CGFloat($0)) } ?? Self.defaultCoverSize
-        sidebarWidth = (defaults.object(forKey: Keys.sidebarWidth) as? Double)
-            .map { Self.sidebarWidthRange.clamping(CGFloat($0)) } ?? Self.defaultSidebarWidth
     }
 
     /// 本の一覧・保存したスマートシェルフが変わった(画面から渡す)。

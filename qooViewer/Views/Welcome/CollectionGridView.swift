@@ -67,8 +67,6 @@ struct CollectionGridView: View {
     @State private var marquee = MarqueeSelection()
     /// 検索欄の焦点(メニューバーの「検索」⌘Fで入れる)。
     @FocusState private var isSearchFocused: Bool
-    /// ライブラリの設定のポップオーバー(LibraryPaneControls.isShowingSettingsのコメント)。
-    @State private var isShowingSettings = false
     /// 一覧がキーの行き先か(矢印キー・⌘A・Return を受ける。2026-09-27、ホームの操作の統一)。札を押す・余白を押すと入る。
     @FocusState private var isGridFocused: Bool
     /// 右クリックの相手の枠(HomeContextMenuTargetBorder)。
@@ -112,9 +110,10 @@ struct CollectionGridView: View {
                     size: $state.tileSize,
                     sizeRange: WelcomeLibraryState.tileSizeRange,
                     sizeHelp: "Tile Size",
-                    library: library,
                     allowsEditing: allowsEditing,
-                    isShowingSettings: $isShowingSettings
+                    home: state,
+                    // 一覧には歯車が無い(コレクショングループの設定は左ペイン。CollectionSidebar)。
+                    isShowingSettings: .constant(false)
                 )
             }
             .padding(.horizontal, 16)
@@ -187,13 +186,11 @@ struct CollectionGridView: View {
         .onChange(of: state.menuRequest) { _, _ in
             guard let kind = state.takeMenuRequest(where: {
                 switch $0 {
-                case .renameCollection, .deleteCollections, .focusSearch, .showSettings: true
+                case .renameCollection, .deleteCollections, .focusSearch: true
                 default: false
                 }
             }) else { return }
             switch kind {
-            case .showSettings where allowsEditing:
-                isShowingSettings = true
             case .renameCollection(let id) where allowsEditing:
                 renamingCollectionID = id
             case .deleteCollections(let ids) where allowsEditing:
@@ -540,7 +537,7 @@ struct CollectionGridView: View {
                 } else if collectionStore.libraries.count > 1 {
                     // `.contextMenu` の中の `Menu` には `.disabled` が効かないので、押せない `Button` で描く
                     // (FileBrowserDisabledSubmenu の型コメント)。
-                    FileBrowserDisabledSubmenu(title: String(localized: "Move to Library", language: locale))
+                    FileBrowserDisabledSubmenu(title: String(localized: "Move to Collection Group", language: locale))
                 }
                 Divider()
                 Button("Rename…") { renamingCollectionID = collection.id }
@@ -593,7 +590,7 @@ struct CollectionGridView: View {
     private func moveMenu(for targets: [BookCollection]) -> some View {
         let others = collectionStore.libraries.filter { $0.id != library.id }
         if !others.isEmpty {
-            Menu("Move to Library") {
+            Menu("Move to Collection Group") {
                 ForEach(others, id: \.id) { target in
                     let canMove = targets.allSatisfy { collectionStore.canMove($0, to: target) }
                     Button {
@@ -680,7 +677,7 @@ struct CollectionGridView: View {
 
 /// 札をファイルの落とし先にする(編集モードのときだけ。CollectionGridView.tile)。受け口の中身は本を開く経路と同じ
 /// `fileURLDropTarget`(URL の取り出しを 1 か所に保つ ―― BookFileDropTarget.swift)。
-private struct CollectionTileDropTarget: ViewModifier {
+struct CollectionTileDropTarget: ViewModifier {
     let isEnabled: Bool
     @Binding var isTargeted: Bool
     let refusesDrop: () -> Bool

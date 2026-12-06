@@ -295,7 +295,7 @@ struct CollectionDetailView: View {
     }
 
     private var header: some View {
-        // 左に戻るボタンと名前、中央に検索欄、右に操作列(WelcomePaneHeaderLayout参照)。
+        // 左に戻るボタン、中央に検索欄、右に操作列(WelcomePaneHeaderLayout参照)。
         //
         // 左と上下の余白は**戻るボタンが自分の押せる範囲として持つ**(backButtonのコメント)ので、
         // 行の余白は右だけ。検索欄の中央は、持たせた左の余白ぶんを勘定に入れて求める
@@ -331,9 +331,9 @@ struct CollectionDetailView: View {
                 size: $state.coverSize,
                 sizeRange: WelcomeLibraryState.coverSizeRange,
                 sizeHelp: "Cover Size",
-                library: library,
                 collection: collection,
                 allowsEditing: allowsEditing,
+                home: state,
                 isShowingSettings: $isShowingSettings
             )
         }
@@ -344,52 +344,26 @@ struct CollectionDetailView: View {
         // 同じく確認なしでその場で外す。以前は 1 冊でも確認を出していた)。
     }
 
-    /// 見出しの左側: 戻るボタン・コレクション名・冊数。
+    /// 見出しの左側: 戻るボタン(と、検索で絞り込んでいる間の「出ている数 / 全体」)。
     private var titleArea: some View {
         HStack(spacing: 8) {
             backButton
                 // ボタンが右に持った4ptぶん、名前との間隔を詰める(見た目の間隔は従来の8pt)。
                 .padding(.trailing, -4)
-            // 編集モード中は名前を押すとリネームのシートが出る。TextFieldをその場に置く案も
-            // あったが、空欄・重複の知らせ方を作成のシートと揃えたいので、同じ部品を使う。
-            Group {
-                if allowsEditing && state.isEditing {
-                    Button {
-                        isRenaming = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(collection.name)
-                                .font(.headline)
-                            Image(systemName: "pencil")
-                                .font(.caption)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .help("Rename Collection")
-                } else {
-                    // 省略された名前の全体(2026-10-12)。編集モードの側はボタンの説明(「名前を変更」)のまま。
-                    Text(collection.name)
-                        .font(.headline)
-                        .help(collection.name)
-                }
+            // コレクションの名前はここに出さない(2026-12-05、利用者の判断)。どのコレクションに居るかは左ペインの一覧の選択と
+            // タイトルバーから読め、同じ情報のために場所を使っていた(ファイルブラウザの操作列からフォルダ名を外したのと同じ)。
+            // それまでは名前を出し、編集モード中は押すと名前を変えるシートが出た ―― 名前の変更は、左ペインの行の右クリックと
+            // メニューバーの「ホーム」▸「コレクションの名前を変更…」から(シートはこの画面が持つ。isRenaming)。
+            // 冊数は、検索で絞り込んでいる間だけ「出ている数 / 全体」を出す ―― 絞り込みが効いていることと、どれだけ残って
+            // いるかが見出しだけで読める。絞り込んでいない間の冊数は左ペインの行の右端に出ているので、名前と一緒に外した
+            // (戻るボタンの隣に数字だけが残ると、何の数か読めない)。
+            if searchQuery != nil {
+                Text("\(items.count) / \(collectionStore.itemCount(in: collection))")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .panelOutlinedContent()
             }
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .panelOutlinedContent()
-
-            // 冊数。検索で絞り込んでいる間は「出ている数 / 全体」にする ―― 絞り込みが効いて
-            // いることと、どれだけ残っているかが見出しだけで読める。
-            Group {
-                if searchQuery != nil {
-                    Text("\(items.count) / \(collectionStore.itemCount(in: collection))")
-                } else {
-                    Text("\(collectionStore.itemCount(in: collection))")
-                }
-            }
-            .font(.caption)
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .panelOutlinedContent()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // 「本が見つかりません」(body)・本の削除(header)とは別の階層に付ける ―― 同じビューに`.alert`を2つ
@@ -693,7 +667,7 @@ struct CollectionDetailView: View {
 
             // 「メタデータの編集」は**編集モードを条件にしない**(ユーザー指摘 2026-09-09)。
             // 棚から本を出し入れする操作ではなく、その1冊の中身を整える操作なので、モードの
-            // 奥に置く理由が無い(帯のリネームと同じ判断。WelcomeTopBar.canEditLibraries参照)。
+            // 奥に置く理由が無い(コレクショングループの名前の変更と同じ判断。CollectionGroupDialogs.allowsEditing参照)。
             // シークレットウインドウでは淡色(保存データへの書き込み。項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23。
             // 以前はシークレットウインドウでは消していた)。
             Divider()

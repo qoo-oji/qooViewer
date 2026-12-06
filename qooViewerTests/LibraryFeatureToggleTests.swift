@@ -64,7 +64,7 @@ struct LibraryFeatureToggleTests {
         #expect(state.mode == .shelf)
     }
 
-    @Test("3 つの設定の 8 通りすべてで、出せるモード・帯の有無・切り替えの行き先が揃う")
+    @Test("3 つの設定の 8 通りすべてで、出せるモード・切り替えの行き先が揃う")
     func everyCombinationOfTheThreeFlags() {
         for library in [false, true] {
             for fileBrowser in [false, true] {
@@ -82,17 +82,13 @@ struct LibraryFeatureToggleTests {
                             if allowed.contains(wanted) { #expect(result == wanted, "\(label)") }
                         }
                     }
-                    // 実際の状態でも同じ(ON/OFF を変えるたびに押し込まれ、帯はライブラリかスマートライブラリがあるときだけ)。
+                    // 実際の状態でも同じ(ON/OFF を変えるたびに押し込まれる)。
                     let suite = TestDefaultsPool.checkout()
                     let state = WelcomeLibraryState(defaults: suite.defaults)
                     state.isLibraryFeatureEnabled = library
                     state.isFileBrowserFeatureEnabled = fileBrowser
                     state.isSmartLibraryFeatureEnabled = smart
                     #expect(allowed.isEmpty ? state.mode == .classic : allowed.contains(state.mode), "\(label)")
-                    #expect(state.showsTopBar == (library || smart), "\(label)")
-                    // 「直前の本へ戻る」のボタンの置き場が無い組(帯なし + ファイルブラウザだけ)だけ、ファイルブラウザが本を選ぶ
-                    // (2026-09-28。WelcomeLibraryState.revealsLastBookInFileBrowser)。
-                    #expect(state.revealsLastBookInFileBrowser == (!(library || smart) && fileBrowser), "\(label)")
                     // 帯・メニューの切り替え: 出せるモードを押せばそのモード、いまのモードをもう一度押してもそのまま
                     // (2026-09-23、利用者の指示。以前はほかのモードへ戻っていた)。
                     for target in allowed {
@@ -107,17 +103,33 @@ struct LibraryFeatureToggleTests {
         }
     }
 
-    @Test("スマートライブラリの設定も別に効き、帯のボタンでいまのモードをもう一度押してもそのまま")
+    @Test("左ペインの幅は 3 つの画面で共通の 1 つの値で、保存される。最初の値はファイルブラウザの頃の保存値を引き継ぐ")
+    func leftPaneWidthIsSharedAndPersists() {
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        // 何も保存していなければ既定値。
+        #expect(WelcomeLibraryState(defaults: suite.defaults).leftPaneWidth == WelcomeLibraryState.defaultLeftPaneWidth)
+        // 2026-12-05 までファイルブラウザが持っていた幅を引き継ぐ(範囲の外なら丸める)。
+        suite.defaults.set(300.0, forKey: "qooViewer.fileBrowser.treeWidth")
+        #expect(WelcomeLibraryState(defaults: suite.defaults).leftPaneWidth == 300)
+        suite.defaults.set(100.0, forKey: "qooViewer.fileBrowser.treeWidth")
+        #expect(WelcomeLibraryState(defaults: suite.defaults).leftPaneWidth == WelcomeLibraryState.leftPaneWidthRange.lowerBound)
+        // 変えたら保存され、以後は古い値より優先する。
+        let state = WelcomeLibraryState(defaults: suite.defaults)
+        state.leftPaneWidth = 360
+        #expect(WelcomeLibraryState(defaults: suite.defaults).leftPaneWidth == 360)
+    }
+
+    @Test("スマートライブラリの設定も別に効き、左ペインのボタンでいまのモードをもう一度押してもそのまま")
     func smartLibraryFlagAndToggle() {
         let suite = TestDefaultsPool.checkout()
         defer { suite.release() }
         let state = WelcomeLibraryState(defaults: suite.defaults)
         state.mode = .smart
         #expect(state.mode == .smart)
-        // ライブラリを OFF にしてもスマートライブラリのまま(帯は残る)。
+        // コレクションを OFF にしてもスマートライブラリのまま。
         state.isLibraryFeatureEnabled = false
         #expect(state.mode == .smart)
-        #expect(state.showsTopBar)
         // もう一度押してもスマートライブラリのまま(2026-09-23 まではほかのモードへ戻っていた)。ファイルブラウザのボタンでも同じ。
         state.selectMode(.smart)
         #expect(state.mode == .smart)
@@ -128,7 +140,6 @@ struct LibraryFeatureToggleTests {
         // スマートライブラリを OFF にすると押し出され、ON へ戻すと保存してあったスマートライブラリへ戻る。
         state.isSmartLibraryFeatureEnabled = false
         #expect(state.mode == .browser)
-        #expect(!state.showsTopBar)
         state.isSmartLibraryFeatureEnabled = true
         #expect(state.mode == .smart)
     }

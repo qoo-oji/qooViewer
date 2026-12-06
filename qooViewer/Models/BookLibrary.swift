@@ -49,13 +49,23 @@ final class BookLibrary {
 
     /// 既定のライブラリの見出し。
     static func defaultName(language: Locale) -> String {
-        String(localized: "Library", language: language)
+        String(localized: "Collection Group", language: language)
     }
 
     /// 表示言語ごとの既定名すべて。
     static var allDefaultNames: Set<String> {
         Set(AppLanguage.allCases.map { defaultName(language: $0.locale) })
     }
+
+    /// 2026-12-05 までの既定名(UI 名が「ライブラリ」だった頃。同じ日に「コレクショングループ」へ改めた)。
+    ///
+    /// 既定の印(`usesDefaultName`)が付く前の保存データや、古い版が書き出した保存データ JSON には、既定のグループが
+    /// この文字列の名前で入っている。今の既定名と同じく既定のグループとして拾い直す(`adoptableDefaultNames`)―― 拾わないと、
+    /// 利用者が付けたわけではない「ライブラリ」という名前のグループが残る。
+    static let legacyDefaultNames: Set<String> = ["Library", "ライブラリ"]
+
+    /// 名前がこのどれかなら、既定のグループとして拾い直す(CollectionStore.adoptDefaultLibraryName)。
+    static var adoptableDefaultNames: Set<String> { allDefaultNames.union(legacyDefaultNames) }
 
     /// 名前の重複判定(CollectionStore.hasLibraryNamed)で塞ぐ名前。
     ///

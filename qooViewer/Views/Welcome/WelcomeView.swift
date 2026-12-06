@@ -4,9 +4,9 @@ import SwiftUI
 /// 起動時、まだ何も開いていないときに表示する画面(改善要望5で全面的に作り直した)。
 ///
 /// 以前は「開く…」ボタンと、最近開いたファイル/最近のお気に入りの2列を中央に置いただけの
-/// 画面だった。いまは**本棚**を持つ ―― 上の帯でライブラリを選び、その下にコレクション(本を
+/// 画面だった。いまは**本棚**を持つ ―― 左ペインでコレクショングループ(コード上はライブラリ)を選び、中央にコレクション(本を
 /// 束ねた棚)をカバー付きのタイルで並べ、タイルをクリックすると中の本が並ぶ。従来どおり
-/// ドラッグ&ドロップやボタンから直接開くこともでき、履歴は帯の「履歴から開く」へ畳んだ。
+/// ドラッグ&ドロップやボタンから直接開くこともでき、履歴は「履歴から開く」(左ペインの最上部)へ畳んだ。
 ///
 /// ■ 編集モード
 /// 右上の鉛筆ボタンの**編集モード**は、コレクションに入れる・外す操作を前に出すモード(2026-09-27 から。
@@ -56,15 +56,8 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // ライブラリもスマートライブラリも OFF の間は帯ごと出さない(環境設定「一般」→「ホーム」。2026-09-21、ユーザー要望) ――
-            // 帯に並ぶのはモードの切り替えとライブラリで、ファイルブラウザしか無いなら置く意味が無い(WelcomeLibraryState.showsTopBar)。
-            if state.showsTopBar {
-                WelcomeTopBar(
-                    state: state, allowsEditing: allowsEditing, selectedLibraryID: library?.id
-                )
-                // 標準の Divider はすりガラスの上で薄く、帯と中身の境目が読みにくい(WelcomeSeparator参照)。
-                WelcomeSeparator(axis: .horizontal)
-            }
+            // 画面いちばん上の帯(トップバー)は 2026-12-05 に無くした(利用者の指示)。並んでいたものは、どの画面にもある
+            // 左ペインの最上部(HomeLeftPaneHeader)へ、インスペクタの出し入れだけは中央の操作列の右端へ移した。
             // 中央の中身の右に、インスペクタ(右ペイン。2026-09-30。HomeInspectorPane)。出し入れは 3 つの画面で共通の 1 つの値
             // (WelcomeLibraryState.isInspectorShown)で、3 つとも OFF のホーム(.classic)には出さない。
             HStack(spacing: 0) {
@@ -136,15 +129,10 @@ struct WelcomeView: View {
         }
         .onAppear {
             if let notice = appState.viewerNotice, notice.isFresh { showNotice(notice.message) }
-            // 帯が無くファイルブラウザだけのホームには「直前の本へ戻る」のボタンの置き場が無いので、本を閉じて戻ってきた時点で
-            // ファイルブラウザに直前の本を選ばせる(2026-09-28、利用者の要望。WelcomeLibraryState.revealsLastBookInFileBrowser)。
-            // ホームは本を開いている間は畳まれているので、戻るたびにここを通る。選ぶのは**本を閉じて戻ってきたとき**だけで、
-            // 一度も開いていないタブ(起動直後)や、読み込みに失敗してホームが出たときは何もしない(AppState.lastBookAwaitsHomeSelection。
-            // 利用者の指示)。見せるのは実際に開いた本(棚なら中の 1 冊)で、ビューアを開く前に見ていたフォルダへは戻さない ――
-            // Finder などから開いた本も同じように選ばれる。選んだ行へのスクロールは FileBrowserState.reveal が頼む。
-            if state.revealsLastBookInFileBrowser, let last = appState.takeLastBookForHomeSelection() {
-                fileBrowser.show(selecting: last.sourceURL)
-            }
+        }
+        // コレクショングループの作成・名前の変更・削除のシートと確認(どの画面を出していても「ホーム」メニューから届く)。
+        .background {
+            CollectionGroupDialogs(state: state, allowsEditing: allowsEditing)
         }
         // 名前を訊くシート。棚をまとめてドロップすると複数たまるので、1枚を開いたまま中身だけ
         // 差し替えて順に処理し、行列が空になった時点で閉じる(CollectionNameSheet.
@@ -215,8 +203,7 @@ struct WelcomeView: View {
         if state.mode == .classic {
             ClassicWelcomeView()
         } else if state.mode == .browser {
-            // 帯が無いホーム(ファイルブラウザだけ)では、インスペクタの出し入れのボタンを操作列の右端に置く(帯があれば帯の右端)。
-            FileBrowserPane(state: fileBrowser, home: state, showsInspectorToggle: !state.showsTopBar)
+            FileBrowserPane(state: fileBrowser, home: state)
         } else if state.mode == .smart, state.isSmartLibraryFeatureEnabled {
             SmartLibraryPane(home: state, state: smartLibrary, allowsEditing: allowsEditing)
         } else if let library {

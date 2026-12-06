@@ -55,8 +55,8 @@ struct CollectionStoreTests {
         let only = try #require(library.collections.libraries.first)
 
         #expect(only.usesDefaultName)
-        #expect(only.displayName(language: Locale(identifier: "ja")) == "ライブラリ")
-        #expect(only.displayName(language: Locale(identifier: "en")) == "Library")
+        #expect(only.displayName(language: Locale(identifier: "ja")) == "コレクショングループ")
+        #expect(only.displayName(language: Locale(identifier: "en")) == "Collection Group")
     }
 
     @Test("日本語訳を入れる前のビルドが作った「Library」も既定のライブラリとして拾い直す")
@@ -72,7 +72,7 @@ struct CollectionStoreTests {
         store.adoptDefaultLibraryName()
 
         #expect(only.usesDefaultName)
-        #expect(only.displayName(language: Locale(identifier: "ja")) == "ライブラリ")
+        #expect(only.displayName(language: Locale(identifier: "ja")) == "コレクショングループ")
     }
 
     @Test("名前を付けたら既定ではなくなる(表示言語を変えても付けた名前のまま)")
@@ -95,12 +95,12 @@ struct CollectionStoreTests {
         defer { library.close() }
         let store = library.collections
 
-        // 表示言語が何であれ、「ライブラリ」も「Library」も既定のライブラリが塞いでいる
+        // 表示言語が何であれ、「コレクショングループ」も「Collection Group」も既定のグループが塞いでいる
         // (許すと、表示言語を切り替えた瞬間に同じ名前が2つ帯に並ぶ)。
-        #expect(store.hasLibraryNamed("ライブラリ"))
-        #expect(store.hasLibraryNamed("Library"))
-        #expect(store.createLibrary(name: "ライブラリ") == nil)
-        #expect(store.createLibrary(name: " Library ") == nil)
+        #expect(store.hasLibraryNamed("コレクショングループ"))
+        #expect(store.hasLibraryNamed("Collection Group"))
+        #expect(store.createLibrary(name: "コレクショングループ") == nil)
+        #expect(store.createLibrary(name: " Collection Group ") == nil)
         #expect(store.libraries.count == 1)
         // 関係のない名前は作れる。
         #expect(store.createLibrary(name: "Doujinshi") != nil)

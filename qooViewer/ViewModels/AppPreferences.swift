@@ -493,7 +493,7 @@ final class AppPreferences: ObservableObject {
     // - 「並び順をFinderに揃える」(PageOrder.retiredSettingKey) … 表示順は常に正準順
     //   (PageOrder.swift冒頭)
     // - 「最近開いたファイルを表示」(qooViewer.pref.showRecentFilesOnWelcome) … ウェルカム画面の
-    //   「履歴から開く」ボタンごと無くなった(WelcomeTopBar)
+    //   「履歴から開く」ボタンごと無くなった(当時のトップバー)
     /// 環境設定「一般」タブの、サイドパネル上段(フォルダブラウザ)のフォルダ・ファイルの
     /// 並び順(既定はフォルダをまとめて上に表示、Finderと同じ考え方)。DirectoryBrowserは
     /// nonisolated enum(MainActor隔離のAppPreferencesを直接読めない)のため、
