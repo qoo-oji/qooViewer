@@ -122,10 +122,13 @@ final class FavoriteLocationStore: ObservableObject {
         preferences.fileBrowserStartupFavoriteID = match.id.uuidString
     }
 
-    /// そのフォルダが登録済みか(`add`と同じ規則でパスをそろえて比べる)。
+    /// そのフォルダが登録済みか。登録の入口(`addFolders` → `add(path:)`)は実体のパスで足すので、渡された綴りのままでも比べる
+    /// (`standardizedFileURL` は在るパスの `/private` を外すので、それだけでは `/private/var/…` の項目を「まだ無い」と答えた ――
+    /// 2026-12-07、PR #5 の CI。SmartLibraryStore.containsFolder と同じ)。古い経路(`add(_ URL)`)が足した綴りにも当たるよう、整えた綴りでも比べる。
     func contains(_ folder: URL) -> Bool {
-        let path = Self.path(for: folder)
-        return items.contains { $0.path == path }
+        let raw = MountTable.normalized(folder.path)
+        let standardized = Self.path(for: folder)
+        return items.contains { $0.path == raw || $0.path == standardized }
     }
 
     private static func path(for folder: URL) -> String {

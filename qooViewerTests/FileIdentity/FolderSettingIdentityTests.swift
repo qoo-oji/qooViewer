@@ -217,7 +217,8 @@ struct FolderSettingIdentityTests {
         #expect(followed.awaitsReview == true)
         #expect(followed.confirmedSignature == nil)
         stores.missingFolderSettings.refresh()
-        #expect(stores.missingFolderSettings.entries.map(\.kind) == [.autoRename(ruleNames: ["Tags"])])
+        // 規則の名前は文に置く形(付けた名前は “…” で囲む ―― AutoRenameRule.nameInSentence)。
+        #expect(stores.missingFolderSettings.entries.map(\.kind) == [.autoRename(ruleNames: ["“Tags”"])])
         #expect(stores.missingFolderSettings.isMissing(gone.path))
     }
 }

@@ -342,15 +342,16 @@ struct LocateOtherBooksSheet: View {
             Text("They were in the same folder and can’t be found.")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(rows) { row in
-                        CollectionBookListRow(title: row.title, path: row.path, details: [])
-                    }
-                }
-                .padding(8)
+            // 数冊なら枠を行の高さに合わせる(以前は 1 冊でも高さ 160 の枠で、下が大きく空いた ―― 2026-12-07 の実機確認)。
+            // それより多いときだけ、高さを決めて中でスクロールさせる(`collectionBookListBox`)。
+            if rows.count <= Self.rowsShownWithoutScrolling {
+                rowList
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            } else {
+                ScrollView { rowList }
+                    .collectionBookListBox(height: 160)
             }
-            .collectionBookListBox(height: 160)
             HStack(spacing: 12) {
                 Spacer(minLength: 0)
                 Button(role: .cancel) {
@@ -369,6 +370,18 @@ struct LocateOtherBooksSheet: View {
         }
         .padding(20)
         .frame(width: 520)
+    }
+
+    /// 枠を行に合わせる冊数(3 冊で高さ 160 の枠に収まる ―― 行は題 1 行 + パス 1 行)。
+    static let rowsShownWithoutScrolling = 3
+
+    private var rowList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(rows) { row in
+                CollectionBookListRow(title: row.title, path: row.path, details: [])
+            }
+        }
+        .padding(8)
     }
 }
 
@@ -417,7 +430,10 @@ extension MissingBooksCleanupSheet {
         case .secret: String(localized: "Secret folder", language: locale)
         case .favorite: String(localized: "Favorite location", language: locale)
         case .autoRename(let ruleNames):
-            String(format: String(localized: "Auto rename target of “%@”", language: locale),
+            // 規則の名前は文に置く形で渡される(利用者が付けた名前は “…” で囲み、中身から作った名前はそのまま ――
+            // AutoRenameRule.nameInSentence)。ここで更に “…” で囲むと、中身から作った名前の引用符が二重になった
+            // (“「.zip」→「.cbz」”。2026-12-07 の実機確認)。
+            String(format: String(localized: "Auto rename target of %@", language: locale),
                    ruleNames.joined(separator: ", "))
         }
     }

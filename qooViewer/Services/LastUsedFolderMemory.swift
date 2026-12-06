@@ -184,16 +184,24 @@ extension LastUsedFolderMemory {
         return keys.map { LastUsedFolderMemory(defaultsKey: $0, defaults: defaults) }
     }
 
+    /// `relocateAll` が記憶しているパスを書き換えたときに届く(object = 書き換えた保存先の `UserDefaults`)。記憶は `@Published` では
+    /// ないので、開いたままの環境設定の書き出し先の行(`BookExportFormatSettingsView`)がこれで描き直す ―― 以前はフォルダを動かしても、
+    /// 画面を描き直すまで古いパスのままだった(記録は付け替わっている。2026-12-07 の実機確認)。
+    static let didRelocate = Notification.Name("qooViewer.lastUsedFolderMemoryDidRelocate")
+
     /// 共通の付け替えの知らせで、用途の鍵のパス(とパネルの場所)を書き換える(AppStores.handleFileSystemChange)。
     static func relocateAll(using change: FileSystemChange, defaults: UserDefaults) {
         guard !change.relocations.isEmpty else { return }
+        var changed = false
         for memory in all(defaults: defaults) {
             for key in [memory.pathDefaultsKey, memory.panelDirectoryDefaultsKey] {
                 guard let path = defaults.string(forKey: key),
                       let moved = change.relocatedPath(for: path), moved != MountTable.normalized(path) else { continue }
                 defaults.set(moved, forKey: key)
+                changed = true
             }
         }
+        if changed { NotificationCenter.default.post(name: didRelocate, object: defaults) }
     }
 
     /// 固定の保存先のパス(起動時に同定の記録へ登録する ―― AppStores.folderSettingPaths)。

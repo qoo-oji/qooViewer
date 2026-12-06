@@ -294,7 +294,7 @@ final class AppStores: ObservableObject {
                     // 自動リネームの対象(段 6)。同じフォルダを複数の規則が対象にしていれば、規則の名前を並べて 1 行にする。
                     var ruleNamesByPath: [String: [String]] = [:]
                     for rule in autoRenameStore?.rules ?? [] {
-                        let name = rule.displayName(locale: preferences.effectiveLocale)
+                        let name = rule.nameInSentence(locale: preferences.effectiveLocale)
                         for target in rule.targets where !(ruleNamesByPath[target.path]?.contains(name) ?? false) {
                             ruleNamesByPath[target.path, default: []].append(name)
                         }

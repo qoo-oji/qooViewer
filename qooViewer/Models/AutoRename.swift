@@ -66,6 +66,14 @@ nonisolated struct AutoRenameRule: Codable, Identifiable, Equatable, Sendable {
         self.targets = targets
     }
 
+    /// 文の中に置く名前(「見つからない項目…」の行の説明)。利用者が付けた名前は “…” で囲み(ダイアログの作法 ―― docs/09)、中身から
+    /// 作った名前(`displayName` ―― もう引用符を含む)と「名称未設定の規則」はそのまま。
+    func nameInSentence(locale: Locale) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return displayName(locale: locale) }
+        return String(format: String(localized: "“%@”", language: locale), trimmed)
+    }
+
     /// 一覧に出す名前。名前が空なら中身から(「“foo” → “bar”」「“.zip” → “.cbz”」「“[tag] ” + 名前」)、中身も空なら「名称未設定の規則」。
     func displayName(locale: Locale) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

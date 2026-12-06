@@ -97,6 +97,22 @@ struct AutoRenameTests {
         #expect(!AutoRenameRule(replaceScope: .fileExtension).canApplyToFolders)
     }
 
+    @Test("見つからない項目の行の規則名: 付けた名前は “…” で一度だけ囲み、中身から作った名前の引用符は重ねない(2026-12-07 の実機確認)")
+    func ruleNamesInTheMissingItemsList() {
+        let en = Locale(identifier: "en"), ja = Locale(identifier: "ja")
+        let derived = AutoRenameRule(find: "zip", replaceWith: ".cbz", replaceScope: .fileExtension)
+        let named = AutoRenameRule(name: "Archives")
+        #expect(derived.nameInSentence(locale: en) == "“.zip” → “.cbz”")
+        #expect(named.nameInSentence(locale: en) == "“Archives”")
+        #expect(MissingBooksCleanupSheet.kindLabel(.autoRename(ruleNames: [derived.nameInSentence(locale: en)]), locale: en)
+            == "Auto rename target of “.zip” → “.cbz”")
+        let jaLabel = MissingBooksCleanupSheet.kindLabel(
+            .autoRename(ruleNames: [derived.nameInSentence(locale: ja), named.nameInSentence(locale: ja)]), locale: ja)
+        #expect(!jaLabel.contains("“「"), "中身から作った名前を更に囲んだ: \(jaLabel)")
+        #expect(jaLabel.hasSuffix("の自動リネームの対象"))
+        #expect(jaLabel.contains("“Archives”"))
+    }
+
     @Test("規則は上から順にかける")
     func rulesApplyInOrder() {
         // 「_ を空白に」の後に「空白 2 つを 1 つに」。逆順だと空白 2 つが残る。

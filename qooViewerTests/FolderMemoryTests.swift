@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 
 @testable import qooViewer
@@ -98,9 +99,20 @@ struct FolderMemoryTests {
 
         #expect(await subject.lastFolder(records: library.fileRecords).map { MountTable.normalized($0.path) }
             == MountTable.normalized(moved.path))
+        // 書き換えたら知らせる(開いたままの環境設定の行が描き直す。2026-12-07 の実機確認)。知らせは自分の保存先の分だけ数える。
+        let defaults = fixture.suite.defaults
+        let notices = OSAllocatedUnfairLock(initialState: 0)
+        let token = NotificationCenter.default.addObserver(
+            forName: LastUsedFolderMemory.didRelocate, object: defaults, queue: nil) { _ in notices.withLock { $0 += 1 } }
+        defer { NotificationCenter.default.removeObserver(token) }
         LastUsedFolderMemory.relocateAll(using: .foundOutsideTheApp([.init(from: fixture.alpha, to: moved)]),
-                                         defaults: fixture.suite.defaults)
+                                         defaults: defaults)
         #expect(subject.lastFolderPath() == MountTable.normalized(moved.path))
+        #expect(notices.withLock { $0 } == 1)
+        // 何も書き換えない知らせでは届かない。
+        LastUsedFolderMemory.relocateAll(using: .foundOutsideTheApp([.init(from: fixture.temporary.file("unrelated"), to: moved)]),
+                                         defaults: defaults)
+        #expect(notices.withLock { $0 } == 1)
     }
 
     @Test("見つからない書き込み先は nil(パネルへ落ちる)")

@@ -95,6 +95,10 @@ struct BookExportFormatSettingsView: View {
         // 形式名は固有名詞で翻訳の対象にならないため、`SettingsPane`/`PanelSurface`の
         // タイトルと違って表示言語で引く必要がない(BookExportFormat.displayName参照)。
         .navigationTitle(format.displayName)
+        // 固定の保存先がアプリの中・外で動いたら描き直す(LastUsedFolderMemory.didRelocate のコメント)。
+        .onReceive(NotificationCenter.default.publisher(for: LastUsedFolderMemory.didRelocate)) { _ in
+            fixedFolderGeneration &+= 1
+        }
     }
 
     // MARK: - 固定の保存先
