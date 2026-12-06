@@ -105,6 +105,10 @@ final class FileRecordStore: ObservableObject {
     /// 判定が取り直したブックマーク(新しいパス → データ)。付け替えが届いたら記録へ書く。
     private var refreshedBookmarks: [String: Data] = [:]
 
+    /// 許可の印(`FileRecord.keepsAccessOpen`)の付いた記録のパスの写し(段 10)。索引を作るときに属性から作り、印・付け替え・削除の
+    /// たびに書き換える(許可の一覧のために全記録の属性を読み直さない)。
+    private var grantPaths: Set<String> = []
+
     /// `releaseResources()` を通ったか。通った後は、裏の仕事(判定の反映・ブックマークの取り直し)が表に触らない。
     private var didRelease = false
 
@@ -124,6 +128,7 @@ final class FileRecordStore: ObservableObject {
         cachedProbes = [:]
         pathByNode = [:]
         nodeByPath = [:]
+        grantPaths = []
     }
 
     // MARK: - 引く
@@ -133,9 +138,10 @@ final class FileRecordStore: ObservableObject {
         let records = (try? modelContext.fetch(FetchDescriptor<FileRecord>())) ?? []
         var built: [String: FileRecord] = [:]
         for record in records {
-            // 1 パス 1 行を保つ(万一重なっていたら、新しいほうを残して古いほうを消す)。
+            // 1 パス 1 行を保つ(万一重なっていたら、新しいほうを残して古いほうを消す)。消すほうが許可なら、残すほうへ印を移す。
             if let existing = built[record.path] {
                 let (keep, drop) = existing.updatedAt >= record.updatedAt ? (existing, record) : (record, existing)
+                if drop.keepsAccessOpen { keep.keepsAccessOpen = true }
                 modelContext.delete(drop)
                 built[record.path] = keep
             } else {
@@ -143,6 +149,8 @@ final class FileRecordStore: ObservableObject {
             }
         }
         cachedIndex = built
+        // 許可の印の写し(段 10。記録を作り直す 1 回だけ属性を読む ―― 許可の一覧はこの写しから引く)。
+        grantPaths = Set(built.filter { $0.value.keepsAccessOpen }.keys)
         cachedProbes = built.mapValues { FileJudgement.Probe(path: $0.path, isDirectory: $0.isDirectory, bookmark: $0.bookmarkData) }
         pathByNode = [:]
         nodeByPath = [:]
@@ -652,6 +660,98 @@ final class FileRecordStore: ObservableObject {
         }
     }
 
+    // MARK: - フォルダのアクセス許可(段 10)
+
+    /// 許可 1 件(印の付いた記録の写し。記録の属性は読まない ―― `cachedProbes`)。
+    struct AccessGrant: Equatable, Sendable {
+        /// 記録のパス(許可の鍵。付け替えで変わる)。
+        let path: String
+        /// 開くときに解決するブックマーク(記録のもの)。作れなかった記録は nil で、開けない。
+        let bookmark: Data?
+    }
+
+    /// 許可の一覧(パスの順)。メインで許可の数だけの辞書の引き。
+    var accessGrants: [AccessGrant] {
+        _ = index
+        return grantPaths.sorted().map { AccessGrant(path: $0, bookmark: cachedProbes[$0]?.bookmark) }
+    }
+
+    func isAccessGrant(_ path: String) -> Bool {
+        _ = index
+        return grantPaths.contains(MountTable.normalized(path))
+    }
+
+    /// 許可する(`FolderAccessStore.add`)。記録を登録し(在れば今の値で更新)、印を付けて保存する。
+    func grantAccess(_ facts: FileRegistration.Facts) {
+        guard !didRelease else { return }
+        let record = register(facts, saving: false)
+        record.keepsAccessOpen = true
+        grantPaths.insert(record.path)
+        save()
+    }
+
+    /// 許可を取り消す(印を外すだけ。記録はほかの機能が指していれば残り、指されていなければ次の起動時の掃除が消す)。
+    func revokeAccess(paths: some Sequence<String>) {
+        guard !didRelease else { return }
+        var changed = false
+        for path in paths.map(MountTable.normalized) where grantPaths.remove(path) != nil {
+            index[path]?.keepsAccessOpen = false
+            changed = true
+        }
+        if changed { save() }
+    }
+
+    /// 以前の版が UserDefaults に持っていた許可の一覧を、記録へ写して印を付ける(段 10 の決定 1。起動時、許可を開く前に 1 回 ――
+    /// `FolderAccessStore.init`。「すべてのデータを削除」の後も同じ手順で取り込み直す)。パスはブックマークの中身から読む(ファイルに
+    /// 触らない)。保存は 1 回。
+    ///
+    /// 記録は 1 フォルダ 1 つなので、**同じフォルダの許可が何件もあれば、開けるもの(`isUsable`)を後から足したほうから選ぶ**。どれも
+    /// 開けなければ後から足したもの。記録が在り、どの許可も開けないときは、記録のブックマークが開けるならそれを残す。以前の一覧は同じ
+    /// フォルダを重ねて持てたので、先に写したほうをそのまま残すと、解けない古い許可だけが残って許可が効かなくなった(2026-12-07、
+    /// Debug の保存データ ―― 別のアプリの入れ物から写した許可が並んでいた ―― で実際に起きた)。
+    /// - Parameter isUsable: そのブックマークで開けるか(`FolderAccessStore.legacyBookmarkIsUsable`。ローカルはその場で解く)。
+    /// - Returns: 印を付けた記録の数。
+    @discardableResult
+    func adoptLegacyAccessGrants(_ bookmarks: [Data], isUsable: (Data) -> Bool = { _ in true }) -> Int {
+        guard !didRelease, !bookmarks.isEmpty else { return 0 }
+        var order: [String] = []
+        var candidatesByPath: [String: [Data]] = [:]
+        for data in bookmarks {
+            guard let recorded = FolderAccessStore.recordedPath(of: data) else { continue }
+            let path = MountTable.normalized(recorded)
+            guard !path.isEmpty else { continue }
+            if candidatesByPath[path] == nil { order.append(path) }
+            candidatesByPath[path, default: []].append(data)
+        }
+        for path in order {
+            guard let candidates = candidatesByPath[path], let latest = candidates.last else { continue }
+            let existing = index[path]
+            let chosen = candidates.reversed().first(where: isUsable)
+                ?? existing?.bookmarkData.flatMap { isUsable($0) ? $0 : nil }
+                ?? latest
+            let record: FileRecord
+            if let existing {
+                record = existing
+                if record.bookmarkData != chosen {
+                    record.bookmarkData = chosen
+                    cachedProbes[path] = FileJudgement.Probe(path: path, isDirectory: record.isDirectory, bookmark: chosen)
+                }
+            } else {
+                record = register(FileRegistration.Facts(path: path, isDirectory: true, bookmark: chosen, node: nil), saving: false)
+            }
+            record.keepsAccessOpen = true
+            grantPaths.insert(path)
+        }
+        save()
+        return order.count
+    }
+
+    /// 「すべてのデータを削除」でストアを消す前に、許可のブックマークを書き出す(段 10 の決定 1。次の起動で `adoptLegacyAccessGrants`
+    /// が取り込み直す)。ブックマークを持たない許可は書き出せない(開けない許可なので、失っても読めるものは変わらない)。
+    func accessGrantBookmarksForReset() -> [Data] {
+        accessGrants.compactMap(\.bookmark)
+    }
+
     // MARK: - 場所を指定…
 
     /// 「場所を指定…」で選ばれた先へ付け替える(仕様 §6。流れは `FileLocating`)。付け替えそのものは、アプリの中の移動・判定が
@@ -731,6 +831,7 @@ final class FileRecordStore: ObservableObject {
                 cachedProbes[path] = nil
                 moveNode(from: path, to: nil)
                 statusByPath[path] = nil
+                grantPaths.remove(path)
                 changed = true
             }
         }
@@ -755,17 +856,26 @@ final class FileRecordStore: ObservableObject {
                 // 番号の写しも、動くものを先にすべて外してから置き直す(A → B と B → C が同じ知らせにあると、1 つずつ動かしたのでは
                 // A の番号が B の番号を上書きした後に B が動く)。
                 var movingNodes: [String: FileIdentityChecks.PersistentNode] = [:]
+                // 許可の印も同じく、動くものを先に外してから置き直す。
+                var movingGrants: Set<String> = []
                 for move in moves {
                     rebuilt[move.from] = nil
                     statuses[move.from] = nil
                     moving[move.from] = probes.removeValue(forKey: move.from)
                     if let node = nodeByPath[move.from] { movingNodes[move.from] = node }
                     moveNode(from: move.from, to: nil)
+                    if grantPaths.remove(move.from) != nil { movingGrants.insert(move.from) }
                 }
                 var refreshNeeded: [(path: String, isDirectory: Bool)] = []
                 for move in moves {
+                    let isGrant = movingGrants.contains(move.from)
                     // 移った先に、動かない記録がある(または先に同じ先へ動いた記録がある)。
-                    if rebuilt[move.to] != nil {
+                    if let destination = rebuilt[move.to] {
+                        // 許可は、移った先の記録に印を移して残す(段 10。許可したフォルダを、別の設定の記録が在る場所へ動かした)。
+                        if isGrant {
+                            destination.keepsAccessOpen = true
+                            grantPaths.insert(move.to)
+                        }
                         modelContext.delete(move.record)
                         // 「場所を指定…」が置いた、この記録のためのブックマークも捨てる(移った先の記録は自分のものを持つ)。
                         refreshedBookmarks[move.to] = nil
@@ -782,6 +892,7 @@ final class FileRecordStore: ObservableObject {
                         refreshNeeded.append((move.to, isDirectory))
                     }
                     rebuilt[move.to] = move.record
+                    if isGrant { grantPaths.insert(move.to) }
                     touchedThisSession.insert(move.to)
                     probes[move.to] = FileJudgement.Probe(path: move.to, isDirectory: isDirectory, bookmark: bookmark)
                     if let node = movingNodes[move.from] { setNode(node, for: move.to) }
@@ -841,7 +952,9 @@ final class FileRecordStore: ObservableObject {
     /// 呼ばれておらず、保存データを消した本・コレクションから外した本の記録(ブックマーク)が残り続けた。この起動で登録・付け替えた記録は
     /// 消さない(`touchedThisSession`)。辞書をなめるだけで、記録の属性は読まない。
     func pruneUnreferenced(keeping paths: Set<String>) {
-        let keep = Set(paths.map(MountTable.normalized)).union(touchedThisSession)
+        _ = index
+        // 許可の印の付いた記録は残す(段 10。許可は記録そのもの ―― ほかの何にも指されていなくても消さない)。
+        let keep = Set(paths.map(MountTable.normalized)).union(touchedThisSession).union(grantPaths)
         var removed = false
         for (path, record) in index where !keep.contains(path) {
             modelContext.delete(record)

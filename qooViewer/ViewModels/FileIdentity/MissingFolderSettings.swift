@@ -22,6 +22,8 @@ final class MissingFolderSettings: ObservableObject {
         case favorite
         /// 自動リネームの対象(段 6)。説明は対象にしている規則の名前。
         case autoRename(ruleNames: [String])
+        /// フォルダのアクセス許可(段 10 の決定 3)。
+        case folderAccess
     }
 
     struct Entry: Hashable, Identifiable, Sendable {

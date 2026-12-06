@@ -435,6 +435,7 @@ extension MissingBooksCleanupSheet {
             // (“「.zip」→「.cbz」”。2026-12-07 の実機確認)。
             String(format: String(localized: "Auto rename target of %@", language: locale),
                    ruleNames.joined(separator: ", "))
+        case .folderAccess: String(localized: "Folder access permission", language: locale)
         }
     }
 }

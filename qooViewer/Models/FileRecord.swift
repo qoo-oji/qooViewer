@@ -30,6 +30,11 @@ final class FileRecord {
     var isDirectory: Bool
     /// 最後に書き換えた時刻(登録・付け替え・ブックマークの取り直し)。
     var updatedAt: Date
+    /// **フォルダのアクセス許可**(環境設定「フォルダのアクセス権」。2026-12-07、同定の共通化の段 10 ―― 利用者が案 A を選んだ)。
+    /// 印の付いたフォルダの記録を、アプリが起動している間ずっと開けたままにする(`FolderAccessStore`。ブックマークはこの記録のもの)。
+    /// 以前は許可だけが UserDefaults に別のブックマークの一覧を持ち、同じフォルダのブックマークが 2 か所にあった。起動時の記録の掃除は
+    /// 印の付いた記録を残す。既定値は軽量マイグレーションで足した列のため(古いストアの記録はどれも許可でない)。
+    var keepsAccessOpen: Bool = false
 
     init(path: String, bookmarkData: Data?, inodeNumber: Int64?, volumeUUID: String?, isDirectory: Bool, updatedAt: Date = Date()) {
         self.path = path

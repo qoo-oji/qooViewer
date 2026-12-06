@@ -151,7 +151,9 @@ struct FileBrowserStateTests {
 
         // 読めるようになった(許可が付いた)。以前は、フォルダを移り直すまで案内のままだった。
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
-        let access = FolderAccessStore(defaults: fixture.suite.defaults)
+        let library = try InMemoryLibrary(label: "fb-access")
+        defer { library.close() }
+        let access = FolderAccessStore(fileRecords: library.fileRecords, defaults: fixture.suite.defaults)
         fixture.state.folderAccess = access
         let revision = fixture.state.folderAccessRevision
         #expect(access.add(url: fixture.bFolder))

@@ -821,6 +821,11 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   `AppStores.pruneUnreferencedFileRecords`**, or the launch prune deletes that record (and its bookmark — the permission). Saved-data rows
   hold no identity columns since generation 9; older stores are copied into records by `StoreHintMigration` *before* the store is opened
   with the current schema (SwiftData drops removed columns at open) — **removing a persisted column needs the same copy-before-open step**.
+  **Folder access permissions are a mark on the folder's record** (`FileRecord.keepsAccessOpen`, generation 10, stage 10 on 2026-12-07 —
+  `docs/plans/file-identity-stage10-worktable-2026-12-07.md`): `FolderAccessStore(fileRecords:defaults:)` opens the marked records, follows
+  relocations and judgement passes (missing/in-Trash permissions are closed, unverifiable ones keep trying), and the old UserDefaults list
+  (`qooViewer.grantedFolderBookmarks`) is only a carrier — adopted into records at launch and written out before a full reset deletes the store.
+  The test host must never adopt it (it once rewrote the developer's Debug permissions, and the disposable-volume tests rely on the Debug `/` permission).
   Propose extending the common procedure instead of adding per-feature path handling; the pre-unification inventory is
   `docs/plans/file-identity-inventory-2026-12-06.md`.
 - **Do not update README.md/MANUAL.md/CHANGELOG.md, and do not run `git commit`, unless explicitly

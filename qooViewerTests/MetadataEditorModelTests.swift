@@ -42,7 +42,7 @@ struct MetadataEditorModelTests {
         try registerBook(book, in: library)
         try registerBook(other, in: library)
         // 許可したフォルダ(以前の判定は許可の中でしか「無い」と言えなかった。2026-12-06 からの同定の記録の判定は許可を要らない)。
-        let access = FolderAccessStore(defaults: suite.defaults)
+        let access = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
         #expect(access.add(url: temporary.url))
         let center = FileSystemChangeCenter()
         let model = makeModel(library, books: [book.path, other.path], center: center, access: access)
@@ -85,7 +85,7 @@ struct MetadataEditorModelTests {
         let renamed = temporary.file("[架空工房] 月の庭 01.zip")
         try FileManager.default.moveItem(at: book, to: renamed)
         let center = FileSystemChangeCenter()
-        let model = makeModel(library, books: [book.path], center: center, access: FolderAccessStore(defaults: suite.defaults))
+        let model = makeModel(library, books: [book.path], center: center, access: FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults))
 
         // 開くと全冊の確かめが並ぶ(まだ走っていない)。続けてアプリの中の変更で一部の確かめが、その後ろに並ぶ。
         await model.open()

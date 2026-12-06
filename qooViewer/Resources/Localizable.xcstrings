@@ -843,6 +843,22 @@
         }
       }
     },
+    "Folder access permission" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder access permission"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダのアクセス権"
+          }
+        }
+      }
+    },
     "Favorite location" : {
       "localizations" : {
         "en" : {
@@ -30684,6 +30700,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "この本のファイルまたはフォルダが見つかりませんでした。移動または削除された可能性があります。"
+          }
+        }
+      }
+    },
+    "The folder can’t be checked right now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder can’t be checked right now."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今はフォルダを確かめられません。"
+          }
+        }
+      }
+    },
+    "The folder can’t be opened." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder can’t be opened."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを開けません。"
+          }
+        }
+      }
+    },
+    "The folder is in the Trash. Access returns when you put it back." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder is in the Trash. Access returns when you put it back."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダはゴミ箱の中です。元の場所へ戻すと、ふたたび使えます。"
           }
         }
       }

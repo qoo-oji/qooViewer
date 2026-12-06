@@ -22,7 +22,7 @@ struct LibraryCleanupTests {
         init() throws {
             library = try InMemoryLibrary(label: "cleanup")
             suite = PreferencesSuite(label: "cleanup")
-            folderAccess = FolderAccessStore(defaults: suite.defaults)
+            folderAccess = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
             temporary = try TemporaryDirectory("cleanup")
         }
 

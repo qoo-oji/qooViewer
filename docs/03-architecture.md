@@ -41,7 +41,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 |---|---|---|
 | `AppPreferences` | UserDefaults | 環境設定。1プロパティ=1キー、`didSet` で即保存 |
 | `RecentFilesStore` | UserDefaults | 履歴(セキュリティスコープ付きブックマーク+パスのキャッシュ) |
-| `FolderAccessStore` | UserDefaults | 環境設定「フォルダのアクセス権」。起動中ずっとアクセスを開いたまま維持 |
+| `FolderAccessStore` | SwiftData(同定の記録の印 `FileRecord.keepsAccessOpen`。2026-12-07 までは UserDefaults) | 環境設定「フォルダのアクセス権」。起動中ずっとアクセスを開いたまま維持 |
 | `CollectionStore` | SwiftData | コレクショングループ(`BookLibrary`。2026-12-05 までの UI 名は「ライブラリ」)/ コレクション / その中の本。**`allObjectWillChangePublishers` に入れない**(表紙の抽出・存在確認のたびに publish するので、つなぐと名前が変わっていなくてもメニューが作り直される) |
 | `HomeMenuDirectoryStore` | メモリ | 「ホーム」メニューに出すコレクショングループとコレクションの名前の写し(2026-09-15)。`CollectionStore` の代わりに `allObjectWillChangePublishers` に入り、名前・並び・所属が変わったときだけ publish する(→ [09](09-ui-and-windows.md#メニューバーのホーム画面の項目)) |
 | `CollectionCoverStore` | ディスク(Application Support) | コレクション表紙の表示用JPEG(actor) |

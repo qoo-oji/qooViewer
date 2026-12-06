@@ -21,7 +21,7 @@
 | 「置き換える」の退避の記録 | コンテナの `Application Support/FileOperations/replace-backups.json` | `ReplaceBackupJournal` | 置き換えの最中だけ 1 件ずつあり、片付けたら消す(空ならファイルごと)。落ちて残ったものは次の起動で `ReplaceBackupRecovery` が戻す。「すべてのデータを削除」で消える(終了時。→ [15](15-file-browser.md#保存するもの)) |
 | 環境設定 | UserDefaults(`qooViewer.pref.*`) | `AppPreferences` | 保存データの書き出しに入る(2026-09-23。キーは接頭辞で拾う → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ)) |
 | 履歴 | UserDefaults(`recentBookEntries` + 旧 `recentBookBookmarks`) | `RecentFilesStore` | 環境設定「履歴の保存件数」(既定 30)。**保存データの書き出しには入らない**(アクセス権と同じ理由)。件数を下げると取り消せない形で切り詰めるので、スライダーは離したときの値だけを当て(`SettingsSlider(commitsOnRelease:)`)、吹き出しで「すぐ消えて戻せない」と言う(2026-10-04 の監査 ST-6、決定 15(a)。以前はドラッグの途中で通り過ぎた値で切り詰めた) |
-| フォルダのアクセス権 | UserDefaults(`qooViewer.grantedFolderBookmarks`) | `FolderAccessStore` | 全削除でも残す。**保存データの書き出しには入らない**(書き出した端末でしか意味を持たないブックマーク) |
+| フォルダのアクセス権 | SwiftData(同定の記録 `FileRecord` の印 `keepsAccessOpen`。2026-12-07、段 10 ―― 以前は UserDefaults `qooViewer.grantedFolderBookmarks`。今はその鍵は受け渡しの箱) | `FolderAccessStore` | 全削除でも残す(消す前に箱へ書き出し、次の起動で取り込み直す)。**保存データの書き出しには入らない**(書き出した端末でしか意味を持たないブックマーク) |
 | 最後に開いていた本 | UserDefaults | `LastActiveBookStore` | 1件 |
 | キー・マウスの割り当て | UserDefaults(JSON、`*.v1` キー) | `KeyBindingStore` | 保存データの書き出しに入る(2026-09-23。環境設定と同じカテゴリ) |
 | メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする |
@@ -205,6 +205,9 @@ bookID(パス)が同じでも中身が別物になっていることがありま
   動かす(下の節)。**追えないボリュームでは付いていくことを約束しない**(名前を変えた物は「見つからない」になり、「場所を指定…」で教え直す)。
 - **場所を指定…**(`FileLocating.locate` → `FileRecordStore.relocateAtUserRequest`。本もフォルダも)と、見つからないフォルダの設定の一覧
   (`MissingFolderSettings` + `MissingFolderMark` / `FolderSettingLocating`)。
+- **フォルダのアクセス許可**(2026-12-07、段 10。作業表 `docs/plans/file-identity-stage10-worktable-2026-12-07.md`): 許可は記録の印
+  (`FileRecord.keepsAccessOpen`)。ブックマークは記録の 1 つだけで、在る・動いた・見つからないは上の判定と付け替えに乗る(下の「FolderAccessStore」)。
+  起動時の記録の掃除(`pruneUnreferenced`)は印の付いた記録を残す。
 - **綴りの対応表**(`PathSpellings`、2026-12-06): 「パスの下か」を文字列で比べる所(シークレットフォルダの照合・同期フォルダの直下か)は、
   比べる前に、リンクのよく使う項目(以前の版で足した物)の下の綴りを実体の綴りへ写す。`canonicalPathKey` は末端のリンクを解かないので、
   リンクのよく使う項目はリンクの綴りのまま残り、その下を並べるファイルブラウザからリンク越しの綴りが届く。表は FileIO の上で作り
@@ -411,7 +414,24 @@ JSON 読み込みの照合も記録の番号を使う(docs/08)。
 
 ### FolderAccessStore
 
-セキュリティスコープ付きブックマークの一覧を持ち、起動中ずっと `startAccessing` を維持。
+**許可は同定の記録の印**(2026-12-07、同定の共通化の段 10。作業表 `docs/plans/file-identity-stage10-worktable-2026-12-07.md` ―― 利用者が
+案 A と 4 つの決めごとを選んだ)。印(`FileRecord.keepsAccessOpen`)の付いたフォルダの記録のブックマークを開く。以前は UserDefaults に別の一覧を
+持ち、同じフォルダのブックマークが許可と記録の 2 か所にあった。開く・待つ・知らせ・`isPathCovered` の答え方は以前のまま(下の段落)。
+- 在る・動いた・見つからないは共通の判定と付け替え。付け替え(アプリの中・Finder・「場所を指定…」)の後、`handleFileSystemChange` が新しい
+  パスで開き直す(Finder での移動にも、アプリへ切り替えたときの判定で付いていく。以前は次の起動まで古いパス)。判定の回が終わるたびに
+  (`judgementFinished`)状態を作り直し、ゴミ箱の中・見つからない許可は閉じ、在ると分かった許可を開く。
+- 状態(`Grant.Status`): 開いている / 繋がっていない / 解決中 / 見つからない(「場所を指定…」。「見つからない項目…」にも並ぶ ―― 決定 3)/
+  ゴミ箱の中(開かない。印は残し、元へ戻せばまた開く ―― 決定 2。ブックマークはゴミ箱の中まで付いていくので、起動直後は解決した先の
+  パスでも止める)/ 確かめられない(開こうとするのはやめない ―― 決定 4)/ 開けない。
+- 以前の一覧(`defaultsKey`)は**受け渡しの箱**(決定 1): 起動時、許可を開く前に記録へ写して消す(同じフォルダの許可が何件もあれば、開ける
+  ものを後から足したほうから選ぶ ―― 別のアプリの入れ物から写した保存データで、解けない古い許可だけが残った)。「すべてのデータを削除」は、
+  予約したときと終了時に消す直前に許可を箱へ書き出し(`writeGrantsForReset`)、UserDefaults を消すときにも箱だけ書き戻す。**テストの中で走る
+  実物のアプリでは写さない**(開発機の Debug の許可を書き換えた ―― 2026-12-07)。
+- 許可を足すときの記録のパスはパネルが渡したパス(綴りが違えば判定の「綴り違い」が付け替える)。ブックマークの作成・解決は以前どおりメインで。
+
+以下は記録へ移す前からの決まり(ブックマークのデータで照合していた所は、記録のパスで照合する)。
+
+起動中ずっと `startAccessing` を維持。
 差分だけを開閉する(以前は init で1回開くだけで、追加直後のフォルダを
 開かず、呼び出し側が自前で `startAccessing` して漏らしていた)。祖先が許可済みなら追加しない、
 子孫の許可は冗長として取り除く。全削除でもこのキーだけは書き戻す。

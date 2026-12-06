@@ -280,7 +280,8 @@ Release と同じ権限の使い捨てのアプリを作る:
   (書類は `SystemPolicyDocumentsFolder`、ダウンロードは `SystemPolicyDownloadsFolder`、外付けは `SystemPolicyRemovableVolumes`、
   ネットワークは `SystemPolicyNetworkVolumes`)。**bundle id を省かない**(省くとすべてのアプリの許可が消える)、**Release の id に使わない**
   (ふだん使いの qooViewer の許可が消える)。アプリを終えてから実行する。
-- ホームフォルダを読む許可は Debug の `qooViewer.grantedFolderBookmarks` 次第(下の「Debug に残っている許可を先に疑う」)。控えてから入れ替え、終わったら戻す。
+- ホームフォルダを読む許可は Debug の許可次第(下の「Debug に残っている許可を先に疑う」)。2026-12-07(段 10)から許可は Debug のストアの同定の記録の印
+  (`FileRecord.keepsAccessOpen`)で、`qooViewer.grantedFolderBookmarks` は起動時に記録へ写して消える受け渡しの箱。控えてから入れ替え、終わったら戻す。
 - デスクトップ・書類の中身は実名なので、この検証は**撮らない**。確認が出たか・右ペインが何を出したかは、AX のウインドウの数と題、または利用者の目で見る。
 - 確認が「入っていないのに出た」ら、どの部品が読んだかを `DirectoryProbe` / 絵の提供役 / 先回りの役に一時的なログ(コンテナの `Library/Logs/`)を仕込んで見る。
   保護下の場所の一覧(`DirectoryProbe.protectedPrefixes`)に足りない場所がある、が最初の疑い。
@@ -355,8 +356,10 @@ Release と同じ権限の使い捨てのアプリを作る:
 - **サンドボックスの許可の有無を測るときは、Debug に残っている許可を先に疑う**(2026-09-14、Finder からのペーストの実測)。
   ① テストで作られた Debug の app(DerivedData)には Xcode が `com.apple.security.temporary-exception.files.absolute-path.read-only` = `/` を
   足している(`codesign -d --entitlements -` で見える)。`-derivedDataPath` を scratchpad にした素の `build` なら付かない。
-  ② Debug の defaults の `qooViewer.grantedFolderBookmarks` に `/` の許可が入っていることがある(開発中に付けたもの)。控えてから `defaults delete`
-  して起動し、終わったら `defaults import` で戻す。どちらも、プロセスへの判定を `sandbox_check(pid, "file-read-data", SANDBOX_FILTER_PATH, path)` を
+  ② Debug の許可に `/` が入っていることがある(開発中に付けたもの)。2026-12-07(段 10)からは Debug のストアの同定の記録の印で、環境設定
+  「フォルダのアクセス権」で取り消して起動し、終わったら付け直す(以前は defaults の `qooViewer.grantedFolderBookmarks` を控えて消した)。
+  **テストホストの使い捨てボリュームへの書き込みも、この `/` の許可に頼っている**(2026-12-07 に、写し替えの不具合でこの許可が開かなくなり、
+  ボリュームのテストが EPERM でまとめて落ちた)。どちらも、プロセスへの判定を `sandbox_check(pid, "file-read-data", SANDBOX_FILTER_PATH, path)` を
   呼ぶ小さな C のプログラムで確かめてから測る(一度、両方が効いたまま「拡張の無い URL でも読める」と測ってしまった)。
   対照は「一度もペーストボードに載せていない同じボリュームのファイル」が拒否されること。
 - **環境設定ウインドウを撮るときは、先に defaults で画面を選ぶ**(2026-09-14、ツリーの自動展開の検証)。環境設定は前回の画面

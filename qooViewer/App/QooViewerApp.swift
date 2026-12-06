@@ -776,6 +776,7 @@ struct QooViewerApp: App {
                     suppressesExternalEventWindows = true
                     appDelegate.preferences = preferences
                     appDelegate.launchCoordinator = launchCoordinator
+                    appDelegate.folderAccess = folderAccess
                     // Finderから別の本を開こうとしたとき(環境設定「本を開く」の「Finderから」が
                     // 「新しいタブ/ウインドウで開く」の場合)に、AppDelegate自身は持たない
                     // openWindow環境値を使ってウインドウ/タブを作るための橋渡し。
@@ -2677,6 +2678,8 @@ struct QooViewerApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var preferences: AppPreferences?
     weak var launchCoordinator: LaunchCoordinator?
+    /// 「すべてのデータを削除」の予約があるとき、終了時にストアを消す前に許可を書き出す(段 10 の決定 1)。
+    weak var folderAccess: FolderAccessStore?
     /// Finderから(ダブルクリックや「このアプリケーションで開く」で)別の本を開こうとしたときの
     /// 環境設定「本を開く」の「Finderから」が「新しいタブ/ウインドウで開く」の場合に使う、実際に
     /// ウインドウ/タブを開くためのクロージャ(QooViewerApp.openInNewWindow(_:asTab:tabTarget:
@@ -3429,6 +3432,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TemporaryFileStore.removeSessionDirectory()
         // 環境設定「リセット」の「すべて削除」の予約があれば、ここで実ファイルを消す
         // (QooViewerApp.pendingStoreResetDefaultsKeyのコメント参照)。
+        // 消す前に、許可(同定の記録の印)を受け渡しの箱へ書き出す(段 10 の決定 1。ストアと一緒に消えるため ―― 次の起動で取り込み直す)。
+        if UserDefaults.standard.bool(forKey: QooViewerApp.pendingStoreResetDefaultsKey) {
+            folderAccess?.writeGrantsForReset()
+        }
         QooViewerApp.performPendingStoreResetIfNeeded()
     }
 }

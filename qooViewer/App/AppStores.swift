@@ -169,7 +169,6 @@ final class AppStores: ObservableObject {
         preferences = AppPreferences(defaults: defaults)
         keyBindingStore = KeyBindingStore(defaults: defaults)
         recentFiles = RecentFilesStore(defaults: defaults)
-        folderAccess = FolderAccessStore(defaults: defaults)
         resourceSampler = ProcessResourceSampler()
         // Debug・テストの中・約束を満たさない Info.plist では Sparkle を起動しない(AppUpdater / UpdaterConfiguration)。
         appUpdater = AppUpdater(preferences: preferences)
@@ -188,6 +187,8 @@ final class AppStores: ObservableObject {
         let context = dependencies.modelContext
         modelContext = context
         fileRecords = FileRecordStore(modelContext: context)
+        // 許可は同定の記録の印(段 10)。記録の表の後で作る(作るときに以前の一覧を記録へ写し、ローカルの許可をその場で開く)。
+        folderAccess = FolderAccessStore(fileRecords: fileRecords, defaults: defaults)
         bookmarkStore = BookmarkStore(modelContext: context)
         layoutStore = LayoutStore(
             modelContext: context, coverSourceStore: CollectionCoverSourceStore(directory: dependencies.coverSourceDirectory)
@@ -275,7 +276,7 @@ final class AppStores: ObservableObject {
         missingFolderSettings = MissingFolderSettings(
             fileRecords: fileRecords,
             settings: { [weak collectionStore, weak smartLibraryStore, weak secretFolderStore, weak favoriteLocations,
-                         weak autoRenameStore, weak preferences] in
+                         weak autoRenameStore, weak preferences, weak fileRecords] in
                 guard let preferences else { return [] }
                 var entries: [MissingFolderSettings.Entry] = []
                 if preferences.libraryFeatureEnabled, let collectionStore {
@@ -301,6 +302,8 @@ final class AppStores: ObservableObject {
                     }
                     entries += ruleNamesByPath.map { .init(kind: .autoRename(ruleNames: $0.value), path: $0.key) }
                 }
+                // フォルダのアクセス許可(段 10 の決定 3。機能のスイッチは無いので常に)。
+                entries += fileRecords?.accessGrants.map { .init(kind: .folderAccess, path: $0.path) } ?? []
                 return entries
             },
             changes: [
@@ -310,6 +313,7 @@ final class AppStores: ObservableObject {
                 autoRenameStore.$rules.map { _ in () }.eraseToAnyPublisher(),
                 collectionStore.$revision.map { _ in () }.eraseToAnyPublisher(),
                 preferences.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                folderAccess.$grants.map { _ in () }.eraseToAnyPublisher(),
             ]
         )
         // テストの中では記録を保存しない(共有の状態に触らない。Dependencies.live())。
@@ -598,6 +602,7 @@ final class AppStores: ObservableObject {
         var paths = folderSettingPaths()
         paths.formUnion(LastUsedFolderMemory.all(defaults: dependencies.defaults).compactMap { $0.lastFolderPath() }.map(MountTable.normalized))
         paths.formUnion(layoutStore.externalCoverPaths().map(MountTable.normalized))
+        paths.formUnion(fileRecords.accessGrants.map(\.path))
         return paths
     }
 

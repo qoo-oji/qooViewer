@@ -298,31 +298,41 @@ struct RecentFilesAndAccessTests {
     @Test("許可したフォルダの名前をアプリの中で変えると、新しいパスも許可の中と答える(2026-09-22 の監査)")
     func grantedFoldersFollowInAppRenames() async throws {
         let suite = PreferencesSuite(label: "access-rename")
+        let library = try InMemoryLibrary(label: "access-rename")
+        defer { library.close() }
         let temporary = try TemporaryDirectory("access-rename")
         let folder = try temporary.directory("granted")
-        let store = FolderAccessStore(defaults: suite.defaults)
+        let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
         #expect(store.add(url: folder))
         let renamed = temporary.file("granted-renamed")
         try FileManager.default.moveItem(at: folder, to: renamed)
         #expect(!store.isPathCovered(renamed.appendingPathComponent("book.cbz")))
 
-        store.handleFileSystemChange(FileSystemChange(relocations: [.init(from: folder, to: renamed)]))
+        // アプリと同じ順(AppStores.handleFileSystemChange): 記録を付け替えてから、許可が開き直す(段 10)。
+        let change = FileSystemChange(relocations: [.init(from: folder, to: renamed)])
+        library.fileRecords.relocate(change)
+        store.handleFileSystemChange(change)
 
         #expect(store.isPathCovered(renamed.appendingPathComponent("book.cbz")))
+        #expect(store.grants.map(\.grantPath) == [MountTable.normalized(renamed.path)])
     }
 
     @Test("許可したフォルダは保存され、開き直しても残る")
     func grantedFoldersArePersisted() async throws {
         let suite = PreferencesSuite(label: "access")
+        let library = try InMemoryLibrary(label: "access")
+        defer { library.close() }
         let temporary = try TemporaryDirectory("access")
         let folder = try temporary.directory("granted")
-        let store = FolderAccessStore(defaults: suite.defaults)
+        let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
 
         #expect(store.add(url: folder))
         #expect(store.entries.map(\.url.path) == [folder.path])
-        #expect(suite.storedDomain[FolderAccessStore.defaultsKey] != nil)
+        // 許可は同定の記録の印(段 10)。UserDefaults の一覧には書かない。
+        #expect(library.fileRecords.isAccessGrant(folder.path))
+        #expect(suite.storedDomain[FolderAccessStore.defaultsKey] == nil)
 
-        let reopened = FolderAccessStore(defaults: suite.defaults)
+        let reopened = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
         // 起動時(作った直後)の解決は裏で走る(2026-09-27、表示の切り替えの監査の 11。FolderAccessStore.reloadInBackground)。
         await reopened.waitForPendingResolutions()
         #expect(reopened.entries.map(\.url.path) == [folder.path])
@@ -335,16 +345,18 @@ struct RecentFilesAndAccessTests {
     @Test("環境設定の一覧には、解決できない許可も状態つきで出て、取り消せる(2026-10-04 の監査 ST-3)")
     func unresolvableGrantsAreListedAndRemovable() async throws {
         let suite = PreferencesSuite(label: "access-grants")
+        let library = try InMemoryLibrary(label: "access-grants")
+        defer { library.close() }
         let temporary = try TemporaryDirectory("access-grants")
         let kept = try temporary.directory("kept")
         let gone = try temporary.directory("gone")
-        let store = FolderAccessStore(defaults: suite.defaults)
+        let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
         #expect(store.add(url: kept))
         #expect(store.add(url: gone))
         try FileManager.default.removeItem(at: gone)
 
         // 開き直す(起動)と、消えたフォルダは開けない。以前は一覧からも消え、取り消す手段が無かった。
-        let reopened = FolderAccessStore(defaults: suite.defaults)
+        let reopened = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
         await reopened.waitForPendingResolutions()
         #expect(reopened.entries.map(\.url.path) == [kept.path])
         #expect(reopened.grants.count == 2)
@@ -356,16 +368,18 @@ struct RecentFilesAndAccessTests {
         reopened.remove(unresolved)
         #expect(reopened.grants.map(\.status) == [.active])
         #expect(reopened.entries.map(\.url.path) == [kept.path])
-        #expect(FolderAccessStore(defaults: suite.defaults).grants.count == 1)
+        #expect(FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults).grants.count == 1)
     }
 
     @Test("許可を足しても、ほかの許可(解決できないものも)は記録したパスで比べて残す(ST-16)")
     func addingAGrantKeepsUnrelatedGrants() async throws {
         let suite = PreferencesSuite(label: "access-add")
+        let library = try InMemoryLibrary(label: "access-add")
+        defer { library.close() }
         let temporary = try TemporaryDirectory("access-add")
         let gone = try temporary.directory("gone")
         let other = try temporary.directory("other")
-        let store = FolderAccessStore(defaults: suite.defaults)
+        let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
         #expect(store.add(url: gone))
         try FileManager.default.removeItem(at: gone)
 
@@ -377,31 +391,37 @@ struct RecentFilesAndAccessTests {
     @Test("許可したフォルダを動かした後で元の親を許可しても、動いた先の許可は残る(開いた今の場所で比べる。2026-10-04 のレビューの R8a-FA)")
     func addingTheOldParentOfAMovedGrantKeepsIt() async throws {
         let suite = PreferencesSuite(label: "access-moved")
+        let library = try InMemoryLibrary(label: "access-moved")
+        defer { library.close() }
         let temporary = try TemporaryDirectory("access-moved")
         let oldParent = try temporary.directory("old-parent")
         let newParent = try temporary.directory("new-parent")
         let folder = try temporary.directory("old-parent/granted")
-        let store = FolderAccessStore(defaults: suite.defaults)
+        let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
         #expect(store.add(url: folder))
         let moved = newParent.appendingPathComponent("granted", isDirectory: true)
         try FileManager.default.moveItem(at: folder, to: moved)
         // アプリの中で移した(ブックマークは移動を追うので、開き直した許可は動いた先を開く。記録したパスは元のまま)。
-        store.handleFileSystemChange(FileSystemChange(relocations: [.init(from: folder, to: moved)]))
+        let change = FileSystemChange(relocations: [.init(from: folder, to: moved)])
+        library.fileRecords.relocate(change)
+        store.handleFileSystemChange(change)
         #expect(store.isPathCovered(moved.appendingPathComponent("book.cbz")))
 
         #expect(store.add(url: oldParent))
         #expect(store.isPathCovered(moved.appendingPathComponent("book.cbz")), "動いた先の許可が「元の親の配下」として消えた")
         #expect(store.grants.count == 2)
-        #expect(FolderAccessStore(defaults: suite.defaults).grants.count == 2)
+        #expect(FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults).grants.count == 2)
     }
 
     @Test("既に許可済みのフォルダの配下は、重ねて許可しない")
     func aDescendantOfAGrantedFolderIsNotAddedAgain() throws {
         let suite = PreferencesSuite(label: "access")
+        let library = try InMemoryLibrary(label: "access")
+        defer { library.close() }
         let temporary = try TemporaryDirectory("access")
         let parent = try temporary.directory("parent")
         let child = try temporary.directory("parent/child")
-        let store = FolderAccessStore(defaults: suite.defaults)
+        let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
 
         #expect(store.add(url: parent))
         // サンドボックスのアクセス許可は配下すべてに及ぶので、追加の処理は要らない。
@@ -417,10 +437,12 @@ struct RecentFilesAndAccessTests {
     @Test("新しく許可したフォルダの配下にあたる既存の許可は、冗長なので取り除く")
     func grantingAnAncestorRemovesTheRedundantChildren() throws {
         let suite = PreferencesSuite(label: "access")
+        let library = try InMemoryLibrary(label: "access")
+        defer { library.close() }
         let temporary = try TemporaryDirectory("access")
         let parent = try temporary.directory("parent")
         let child = try temporary.directory("parent/child")
-        let store = FolderAccessStore(defaults: suite.defaults)
+        let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
 
         #expect(store.add(url: child))
         #expect(store.add(url: parent))
@@ -430,10 +452,12 @@ struct RecentFilesAndAccessTests {
     @Test("配下かどうかは、パスの区切りの単位で比べる")
     func coverageIsComparedComponentWise() throws {
         let suite = PreferencesSuite(label: "access")
+        let library = try InMemoryLibrary(label: "access")
+        defer { library.close() }
         let temporary = try TemporaryDirectory("access")
         let granted = try temporary.directory("cover")
         let sibling = try temporary.directory("coverage")
-        let store = FolderAccessStore(defaults: suite.defaults)
+        let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
 
         #expect(store.add(url: granted))
         // 単純な前方一致だと "…/cover" が "…/coverage" にも一致してしまう。

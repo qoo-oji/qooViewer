@@ -149,7 +149,7 @@ struct CollectionAutoFolderScanTests {
         init(_ label: String) throws {
             library = try InMemoryLibrary(label: label)
             suite = PreferencesSuite(label: label)
-            folderAccess = FolderAccessStore(defaults: suite.defaults)
+            folderAccess = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
             extractor = CollectionCoverExtractor(
                 collectionStore: library.collections, coverStore: library.collectionCovers,
                 layoutStore: library.layouts, cachesPageList: false, defaults: suite.defaults

@@ -55,6 +55,8 @@ struct ResetDataSettingsView: View {
     /// SwiftDataではなくUserDefaultsに保存されているため、下の「すべて削除」が行う
     /// ストアファイルの削除では**消えない**。
     @EnvironmentObject private var recentFiles: RecentFilesStore
+    /// 許可は同定の記録の印で、ストアと一緒に消える(段 10)。予約したときに受け渡しの箱へ書き出す(FolderAccessStore.writeGrantsForReset)。
+    @EnvironmentObject private var folderAccess: FolderAccessStore
     @State private var isShowingConfirmation = false
     @State private var isShowingCompletion = false
     /// 削除を済ませたか。済ませた後は、完了アラートがどう閉じても(ウインドウごと閉じても)アプリを終える(下の`quitAfterReset`)。
@@ -271,6 +273,10 @@ struct ResetDataSettingsView: View {
         // 2つのディスクキャッシュとUserDefaults(環境設定・割り当て・履歴・ウインドウの位置)。
         // UserDefaultsはストアと同じ理由で終了時に消す(QooViewerApp.pendingFullResetDefaultsKey参照)。
         QooViewerApp.scheduleFullReset()
+        // フォルダのアクセス権は残す(ユーザーの指示)。許可は記録の印なのでストアと一緒に消える ―― 予約したこの時点で受け渡しの箱へ
+        // 書き出し、次の起動で記録へ取り込み直す(段 10 の決定 1)。終了時に消す直前にも書き直す(AppDelegate.applicationWillTerminate。
+        // この後で足し引きした許可のため)。こちらは終了前に落ちて、次の起動で消すときのため。
+        folderAccess.writeGrantsForReset()
         // ページサムネイル(ThumbnailDiskCache)とページ一覧(BookPageListCache)の永続
         // キャッシュはその場でも捨てる(終了時にもう一度消える)。完了は待たない(このあと
         // ユーザーが「Quit Now」を押すまでの間に終わればよい)。
