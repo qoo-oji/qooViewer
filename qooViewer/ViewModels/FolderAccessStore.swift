@@ -130,7 +130,7 @@ final class FolderAccessStore: ObservableObject {
     /// 起動時に記録へ写して消す(`init`)。「すべてのデータを削除」はストアを消す前に許可をここへ書き出し(`writeGrantsForReset`)、
     /// UserDefaults のドメインを丸ごと消したうえで**このキーだけ**を書き戻す(QooViewerApp.performPendingStoreResetIfNeeded。
     /// ユーザーの指示: アクセス権は対象外)。次の起動で同じ写しの手順が取り込み直す。
-    static let defaultsKey = "qooViewer.grantedFolderBookmarks"
+    nonisolated static let defaultsKey = "qooViewer.grantedFolderBookmarks"
 
     /// 許可の記録(段 10)。開くブックマーク・状態の判定・付け替えはここから。
     let fileRecords: FileRecordStore

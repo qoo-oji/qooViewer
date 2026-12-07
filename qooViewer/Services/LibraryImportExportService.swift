@@ -1100,7 +1100,12 @@ enum LibraryImportExportService {
                     // フォルダで決まり、手で足さない。`CollectionStore.syncedAddRefusal`)。読み込んだ数には入れず、足さなかった数として
                     // 結果に出す(断ったら知らせる決まり。2026-12-07、PR #5 のレビュー)。
                     if existing.isSynced {
-                        summary.collectionsSkippedSyncedBooks += pending.count
+                        // 数えるのは、コレクションにまだ無い本だけ(既にある本は断ったのではない。同じ本かはパスで見る ―― 読み込みの
+                        // 解決は今の場所のパスを返す。2026-12-07、PR #5 のレビュー)。
+                        let present = Set(existing.items.map { MountTable.normalized($0.bookID) })
+                        summary.collectionsSkippedSyncedBooks += pending.filter {
+                            !present.contains(MountTable.normalized($0.url.path))
+                        }.count
                     } else if !pending.isEmpty {
                         summary.collectionsImportedBooks += collectionStore.add(pending, to: existing).count
                     }
