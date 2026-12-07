@@ -764,9 +764,16 @@ final class FileRecordStore: ObservableObject {
         for path in order {
             guard let candidates = candidatesByPath[path], let latest = candidates.last else { continue }
             let existing = index[path]
-            let chosen = candidates.reversed().first(where: isUsable)
-                ?? existing?.bookmarkData.flatMap { isUsable($0) ? $0 : nil }
-                ?? latest
+            // 開けるかを解いて確かめるのは、同じフォルダの許可が重なっているとき(許可が何件も、または記録のブックマークも在る)だけ。
+            // 1 件だけなら解かずにそれを使う(ローカルの許可をメインで解く回数を、選ぶ必要のある場面に絞る ―― 2026-12-07、PR #5 の振り分け)。
+            let chosen: Data
+            if candidates.count == 1, existing?.bookmarkData == nil {
+                chosen = latest
+            } else {
+                chosen = candidates.reversed().first(where: isUsable)
+                    ?? existing?.bookmarkData.flatMap { isUsable($0) ? $0 : nil }
+                    ?? latest
+            }
             let record: FileRecord
             if let existing {
                 record = existing
@@ -826,8 +833,9 @@ final class FileRecordStore: ObservableObject {
             }
             return false
         }
-        // 付け替えの後で登録する(先に登録すると、移った先に記録が在るものとして付け替えの側が扱う ―― `relocate` の「移った先に既に
-        // 記録があれば」)。同じパスに記録が在れば `register` は今の値で更新するだけ。
+        // 記録の無い物の選んだ先を登録する。付け替えの知らせは少し後(FileSystemChangeCenter のまとめる間隔の後)に届くので、登録が先に
+        // なる。古いパスに記録が無いので、付け替えで動く記録は無く、先に登録しても困らない(先に在る記録は、移った先の記録として残る ――
+        // `relocate` の「移った先に既に記録があれば」)。同じパスに記録が在れば `register` は今の値で更新するだけ。
         guard !didRelease, !unrecorded.isEmpty else { return true }
         for facts in unrecorded { register(facts, saving: false) }
         save()

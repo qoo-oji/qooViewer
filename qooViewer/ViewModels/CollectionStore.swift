@@ -1174,6 +1174,10 @@ final class CollectionStore: ObservableObject {
         func node(_ identifier: FileNodeIdentifier?) -> FileIdentityChecks.PersistentNode? {
             identifier.flatMap { id in id.volumeUUID.map { .init(inodeNumber: id.inodeNumber, volumeUUID: $0) } }
         }
+        // 範囲外(2026-12-07、PR #5 の振り分け docs/plans/pr5-review-triage-2026-12-07.md の 7 回目): アプリの中の移動では、記録が先に
+        // 新しいパスへ動き(AppStores.handleFileSystemChange)、行は付け替えの下調べ(FileIO、知らせの約 80 ms 後に数 ms)の後で動く。
+        // そのすき間に自動登録フォルダの走査が新しいパスを足すと、古い行のパスに記録が無く、ここで重なりを見逃しうる。走査は FSEvents の
+        // 約 1 秒後なので現実には起きにくく、重なっても失うのはコレクションの行(アプリ内の情報)だけ ―― すき間を埋める仕組みは足さない。
         var existingIdentifiers = Set(collection.items.compactMap { fileRecords.node(forPath: $0.bookID) })
         var nextSortOrder = collection.items.count
         var created: [CollectionItem] = []
@@ -1701,6 +1705,8 @@ final class CollectionStore: ObservableObject {
         var adopted = false
         for (id, path) in itemPaths {
             var probe = fileRecords.probe(forPath: path)
+            // 範囲外(PR #5 の振り分けの 7 回目): 記録が先に動き行がまだ古いパスにあるすき間(insertItems のコメント)にここへ来ると、古い
+            // パスにパスだけの記録を作る。すき間は数 ms で現実には起きにくく、その記録は次の起動の掃除で消える(保存データには触れない)。
             if probe == nil, let item = item(withID: id) {
                 adoptRecord(for: item, saving: false)
                 probe = fileRecords.probe(forPath: path)
