@@ -25,15 +25,12 @@ import SwiftUI
 /// DB から読み直すだけで済む)。
 struct MetadataEditorWindow: View {
     @EnvironmentObject private var metadataStore: BookMetadataStore
-    @EnvironmentObject private var bookmarkStore: BookmarkStore
-    @EnvironmentObject private var layoutStore: LayoutStore
-    @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var folderAccess: FolderAccessStore
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.metadataGenerator) private var metadataGenerator
     @Environment(MetadataRulesStore.self) private var rulesStore
-    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は読書位置のためだけに `@Environment(\.modelContext)` を読んでいた)。
-    @EnvironmentObject private var readingStates: ReadingStateStore
+    /// 本ごとの保存データの窓口(2026-12-08、段 4 ―― 以前は窓の持ちものへ 4 つのストアと読書位置の窓口を並べて渡していた)。何も publish しない。
+    @EnvironmentObject private var bookSavedData: BookSavedData
 
     @State private var model: MetadataEditorModel?
     /// ツールバーのボタンから、中身(MetadataEditorContent)が持つ確かめの窓・シートを出す頼み。
@@ -73,12 +70,10 @@ struct MetadataEditorWindow: View {
             .disabled(workspace == nil)
         }
         .frame(minWidth: 900, minHeight: 480)
-        .task { [metadataStore, bookmarkStore, layoutStore, collectionStore, folderAccess, metadataGenerator, readingStates] in
+        .task { [metadataStore, bookSavedData, folderAccess, metadataGenerator] in
             let model = MetadataEditorModel(
                 metadataStore: metadataStore, rulesStore: rulesStore,
-                stores: .init(collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-                              layoutStore: layoutStore, metadataStore: metadataStore, folderAccess: folderAccess,
-                              generator: metadataGenerator, readingStates: readingStates),
+                stores: .init(savedData: bookSavedData, folderAccess: folderAccess, generator: metadataGenerator),
                 preferences: preferences)
             self.model = model
             await model.open()
@@ -100,17 +95,15 @@ extension EnvironmentValues {
 /// 窓の持ちもの: 中身(`MetadataWorkspace`)と、それを DB・規則・ほかの窓へつなぐ所。
 @MainActor @Observable
 final class MetadataEditorModel {
-    /// 本の保存データに触るストア一式(一覧の母体・実体の確かめ・保存データの削除)。
+    /// 窓が使う窓口(2026-12-08、段 4 ―― 以前は 4 つのストアと読書位置の窓口を並べていた。表 D の D-27)。
     struct Stores {
-        let collectionStore: CollectionStore
-        let bookmarkStore: BookmarkStore
-        let layoutStore: LayoutStore
-        let metadataStore: BookMetadataStore
+        /// 本ごとの保存データの窓口(本の場所の材料・表紙の列・場所を指定…)。
+        let savedData: BookSavedData
         let folderAccess: FolderAccessStore
         /// 並べる本と値の出どころ(メタデータ生成)。
         let generator: MetadataGenerator?
-        /// 読書位置の窓口(一覧の母体・保存データの削除。2026-12-08、段 2 ―― 以前は `ModelContext` を持っていた)。
-        let readingStates: ReadingStateStore
+        var collectionStore: CollectionStore { savedData.collectionStore }
+        var layoutStore: LayoutStore { savedData.layoutStore }
     }
 
     private(set) var workspace: MetadataWorkspace?
@@ -164,10 +157,7 @@ final class MetadataEditorModel {
     }
 
     private static func locatorMaterial(forBookID bookID: String, stores: Stores) -> StoredBookLocator.Material {
-        StoredBookLocator.material(
-            forBookID: bookID, bookmarkStore: stores.bookmarkStore, layoutStore: stores.layoutStore,
-            metadataStore: stores.metadataStore, collectionStore: stores.collectionStore
-        )
+        StoredBookLocator.material(forBookID: bookID, savedData: stores.savedData)
     }
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, stores: Stores,

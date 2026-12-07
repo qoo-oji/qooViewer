@@ -14,13 +14,9 @@ import UniformTypeIdentifiers
 /// 「読み込む」で確定する。名前での照合は当たり外れがあり(同じ名前の本、名前を変えた本)、
 /// 黙って入れてしまうと、どの表紙がいつ差し替わったのか後から辿れない。
 struct ShelfCoverImportWindow: View {
-    @EnvironmentObject private var metadataStore: BookMetadataStore
-    @EnvironmentObject private var bookmarkStore: BookmarkStore
-    @EnvironmentObject private var layoutStore: LayoutStore
-    @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var preferences: AppPreferences
-    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は読書位置のためだけに `@Environment(\.modelContext)` を読んでいた)。
-    @EnvironmentObject private var readingStates: ReadingStateStore
+    /// 本ごとの保存データの窓口(照合の母体 ―― 2026-12-08、段 4。以前は 4 つのストアと読書位置の窓口を `KnownBooks.Sources` に並べていた)。
+    @EnvironmentObject private var bookSavedData: BookSavedData
 
     @State private var viewModel: ShelfCoverImportViewModel?
 
@@ -32,11 +28,7 @@ struct ShelfCoverImportWindow: View {
                 Color.clear
                     .onAppear {
                         viewModel = ShelfCoverImportViewModel(
-                            sources: KnownBooks.Sources(
-                                metadataStore: metadataStore, bookmarkStore: bookmarkStore,
-                                layoutStore: layoutStore,
-                                collectionStore: collectionStore, readingStates: readingStates
-                            ),
+                            savedData: bookSavedData,
                             preferences: preferences
                         )
                     }

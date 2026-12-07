@@ -55,9 +55,7 @@ struct NonBookFolderSweeperTests {
             try record(path, in: library)
         }
 
-        let swept = await NonBookFolderSweeper.sweep(
-            collectionStore: library.collections, bookmarkStore: library.bookmarks,
-            layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates)
+        let swept = await NonBookFolderSweeper.sweep(savedData: library.savedData)
 
         // 空のフォルダは、画像をいったん外へ出しただけの本かもしれないので消さない(2026-09-22 の監査)。
         #expect(swept == 2)
@@ -83,9 +81,7 @@ struct NonBookFolderSweeperTests {
         library.context.insert(BookReadingState(bookID: pathOnly.path))
         try library.context.save()
 
-        let swept = await NonBookFolderSweeper.sweep(
-            collectionStore: library.collections, bookmarkStore: library.bookmarks,
-            layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates)
+        let swept = await NonBookFolderSweeper.sweep(savedData: library.savedData)
 
         #expect(swept == 1)
         #expect(library.metadata.registeredBookIDs.isEmpty)

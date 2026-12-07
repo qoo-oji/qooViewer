@@ -5,7 +5,7 @@ import SwiftData
 ///
 /// 棚(本が並んでいるだけのフォルダ)を開くと、今は中の先頭の本を開く(`ShelfFolderResolver`、2026-09-06 から)。それより前は
 /// 棚をまるごと 1 冊として開いていたので、そのときの読書位置などがフォルダのパスで残っている。それを「このアプリが知っている本」
-/// (`KnownBooks`)として、メタデータの編集ウインドウが並べ・登録し直し、削除しても戻ってきた。
+/// (当時の `KnownBooks`、今は `BookSavedData` の行のある本)として、メタデータの編集ウインドウが並べ・登録し直し、削除しても戻ってきた。
 ///
 /// - 対象は、書庫・PDF・EPUB の名前ではない `bookID` のうち、**その場所にあって中を読めて、本ではないと確かめられたフォルダ**
 ///   だけ(`BookExistenceProbe.isNonBookFolderAtRecordedPath`)。無い・読めない・繋がっていないボリュームのものは消さない
@@ -13,22 +13,18 @@ import SwiftData
 ///   (`isLocallyReachable`。ブックマークの解決が止まる・ディスクイメージを勝手にマウントしうる。2026-09-22 の監査)。
 ///   外付けのフォルダは、同定の記録が覚えているボリュームの UUID が今のボリュームと一致するものだけ(UUID を覚えていない記録は
 ///   消さない)。
-/// - 消すのは保存データ一式(`BookSavedDataEraser.deleteAllData`: コレクションの項目・ブックマーク・レイアウト・
+/// - 消すのは保存データ一式(`BookSavedData.deleteAllData`: コレクションの項目・ブックマーク・レイアウト・
 ///   メタデータ・読書位置)。本ではないので、どれも意味を持たない。
 /// - ライブラリ機能が OFF でも走る(保存データを正しく保つ仕事。`AppStores.applyLibraryFeature` の型コメントの決まり)。
 @MainActor
 enum NonBookFolderSweeper {
     /// 消した本の数。
     @discardableResult
-    static func sweep(
-        collectionStore: CollectionStore, bookmarkStore: BookmarkStore,
-        layoutStore: LayoutStore, metadataStore: BookMetadataStore, readingStates: ReadingStateStore
-    ) async -> Int {
-        let known = KnownBooks.collect(from: KnownBooks.Sources(
-            metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, readingStates: readingStates))
+    static func sweep(savedData: BookSavedData) async -> Int {
+        // 行のある本すべて(読みだけのメタデータの行の本も消す相手に入る ―― 仕様 §10 の Q3。補正などだけの本も ―― Q1)。
+        let known = savedData.bookIDsWithRows
         let bookIDs = candidates(in: known)
-        let records = metadataStore.fileRecords
+        let records: FileRecordStore? = savedData.fileRecords
         let probes = bookIDs.map { BookExistenceProbe.make(bookID: $0, records: records) }
         guard !probes.isEmpty else { return 0 }
         // 外付けの本は、記録したボリュームの UUID と今そこにあるボリュームの UUID が同じときだけ消す(2026-09-22 の監査。
@@ -63,10 +59,7 @@ enum NonBookFolderSweeper {
             }.map(\.bookID)
         }
         guard !targets.isEmpty else { return 0 }
-        BookSavedDataEraser(
-            collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates
-        ).deleteAllData(forBookIDs: targets.sorted())
+        savedData.deleteAllData(forBookIDs: targets.sorted())
         return targets.count
     }
 

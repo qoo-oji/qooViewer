@@ -34,10 +34,8 @@ struct PersistenceReviewTableC2Tests {
         generator.start()
         let model = MetadataEditorModel(
             metadataStore: library.metadata, rulesStore: library.metadataRules,
-            stores: .init(collectionStore: library.collections, bookmarkStore: library.bookmarks,
-                          layoutStore: library.layouts, metadataStore: library.metadata,
-                          folderAccess: FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults),
-                          generator: generator, readingStates: library.readingStates),
+            stores: .init(savedData: library.savedData, folderAccess: FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults),
+                          generator: generator),
             preferences: library.preferences, fileSystemChanges: FileSystemChangeCenter(),
             rulesPicked: MetadataRulesPicked())
         return (model, generator)
@@ -203,9 +201,7 @@ struct PersistenceReviewTableC2Tests {
         // アプリでの順(BookRecordRelocator.apply): ストアを付け替えてから、付け替えの知らせ(.booksDidRelocate)が届く。
         let moved = temporary.file("book-b")
         try FileManager.default.moveItem(at: book, to: moved)
-        let relocator = BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
-            collectionStore: library.collections, readingStates: library.readingStates)
+        let relocator = BookRecordRelocator(bookSavedData: library.savedData)
         await relocator.apply(FileSystemChange(relocations: [.init(from: book, to: moved)])).value
 
         #expect(await eventuallyHere { viewModel.rows.map(\.bookID) == [moved.path] })
@@ -279,7 +275,7 @@ struct PersistenceReviewTableC2Tests {
         try builder.write(to: zipURL)
         let preferences = suite.makePreferences()
         preferences.displayLanguage = .english
-        let viewModel = ShelfCoverImportViewModel(sources: library.knownBookSources, preferences: preferences)
+        let viewModel = ShelfCoverImportViewModel(savedData: library.savedData, preferences: preferences)
         await viewModel.load(zipAt: zipURL)
         #expect(viewModel.importableCount == 2)
 

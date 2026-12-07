@@ -462,11 +462,9 @@ struct LibraryFeatureToggleTests {
         // アプリ自身が本の名前を変えた(ファイルブラウザの操作)。保存データと一緒に控えも付け替わる。
         let moved = temporary.file("renamed.zip")
         try FileManager.default.moveItem(at: url, to: moved)
-        let relocator = BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, readingStates: library.readingStates,
-            coverExtractor: extractor
-        )
+        let relocator = BookRecordRelocator(bookSavedData: BookSavedData(
+            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+            collectionStore: library.collections, readingStates: library.readingStates, coverExtractor: extractor, pageListCache: nil))
         await relocator.apply(FileSystemChange(relocations: [.init(from: url, to: moved)])).value
         #expect(item.bookID == moved.path)
         let remembered = suite.defaults.stringArray(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) ?? []
@@ -504,6 +502,7 @@ struct LibraryFeatureToggleTests {
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
         state.collectionStore = library.collections
         let recentFiles = RecentFilesStore(defaults: suite.defaults)
         state.recentFiles = recentFiles

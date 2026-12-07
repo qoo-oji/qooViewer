@@ -557,6 +557,18 @@ final class BookmarkStore: ObservableObject {
         }
     }
 
+    /// ブックマーク・レイアウトの編集の行の「＋」(名前は「ページ N」)。**その場で足す**(2026-12-08、保存データの読み書きの共通化の段 4 ―― 点検表 F10)。
+    /// 以前は画面が本の識別子を同定の記録へ足すために、本の場所を FileIO で期限なしに解いてから足していた。その待ちの間に同じ窓で「ブックマークを
+    /// すべて削除」すると後から 1 件でき、本が動くと古い bookID に作り、古いパスの記録に今の識別子を足した(点検表 B18 の K3・K4)。段 8b から行は
+    /// 識別子を持たず、識別子は本を開いたときに記録へ登録・補完される(BookSavedData.backfillIdentity)。
+    @discardableResult
+    /// 画面はボタンの値をそのまま渡す(ページの番号が分からない行 ―― `pageIndex` が nil ―― では何もしない。以前は画面の中で見ていた)。
+    func addPageBookmark(bookID: String, pageIndex: Int?, pageKey: String, locale: Locale) -> Bool {
+        guard let pageIndex else { return false }
+        let pagePrefix = String(localized: "Page", language: locale)
+        return addBookmark(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: "\(pagePrefix) \(pageIndex + 1)")
+    }
+
     /// 指定したbookID・ページ番号に、直接ブックマークを追加する。5節の一括リネームウインドウの
     /// 「表紙の固定割り当て」で、先頭ページにブックマークが無い場合に使う。ViewerViewModel.
     /// addBookmarkと異なり、その本を今開いているウインドウ/タブが無くても動作する
@@ -570,8 +582,8 @@ final class BookmarkStore: ObservableObject {
     ///
     /// - Parameter fileNodeIdentifier: 呼び出し側がこの本のURLを解決済みであれば渡す
     ///   (FileNodeIdentifier.current(for:)で計算したもの)。ViewerViewModel.addBookmark(atIndex:)と
-    ///   異なり、この関数は本を開いていない状態でも呼ばれる(BookmarkListView「+」ボタン、
-    ///   一括リネームウインドウの表紙自動追加)ため、呼び出し元でURLを解決できた場合にだけ
+    ///   異なり、この関数は本を開いていない状態でも呼ばれる(一括リネームウインドウの表紙自動追加。編集ウインドウの「+」は
+    ///   2026-12-08 から識別子を渡さない ―― addPageBookmark)ため、呼び出し元でURLを解決できた場合にだけ
     ///   渡してもらう(解決できなければnilのままでよく、従来通りinode無しで作成される。
     ///   FileNodeIdentifierのコメント参照: 致命的な問題にはならない)。
     /// - Parameter pageKey: そのページの鍵(PageRef.sortKey)。**分かるなら必ず渡すこと。**

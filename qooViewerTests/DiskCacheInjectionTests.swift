@@ -216,7 +216,7 @@ struct DiskCacheInjectionTests {
         })
     }
 
-    // MARK: - BookSavedDataEraser
+    // MARK: - BookSavedData(本ごとの保存データの削除)
 
     @Test("本の保存データを消すと、渡したキャッシュのページ一覧も消える")
     func eraserRemovesPageListFromInjectedCache() async throws {
@@ -227,12 +227,10 @@ struct DiskCacheInjectionTests {
         let keep = try await loadCaching(try makeZipBook(in: temporary, named: "keep.cbz"), caches: caches)
         let erase = try await loadCaching(try makeZipBook(in: temporary, named: "erase.cbz"), caches: caches)
 
-        let eraser = BookSavedDataEraser(
-            collectionStore: library.collections,
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, readingStates: library.readingStates,
-            pageListCache: caches.pageLists
-        )
+        let eraser = BookSavedData(
+            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+            collectionStore: library.collections, readingStates: library.readingStates,
+            pageListCache: caches.pageLists)
         let purge = try #require(eraser.deleteAllData(forBookIDs: [erase.id]))
         await purge.value
 
@@ -240,8 +238,8 @@ struct DiskCacheInjectionTests {
         #expect(await caches.pageLists.pageList(forBookID: keep.id) != nil)
     }
 
-    @Test("テストの中の既定の BookSavedDataEraser は、共有のキャッシュに触らない")
+    @Test("テストの中の既定の BookSavedData の削除は、共有のキャッシュに触らない")
     func eraserDefaultsToNoCacheUnderTests() throws {
-        #expect(BookSavedDataEraser.defaultPageListCache == nil)
+        #expect(BookSavedData.defaultPageListCache == nil)
     }
 }

@@ -98,10 +98,7 @@ struct PageKeyRelocationTests {
         try addKeyedRecords(for: book, in: library)
         try expectKeys(in: library, bookID: original.path)
 
-        let relocator = BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, readingStates: library.readingStates
-        )
+        let relocator = BookRecordRelocator(bookSavedData: library.savedData)
         let moved = temporary.file("book-b")
         try FileManager.default.moveItem(at: original, to: moved)
         await relocator.apply(FileSystemChange(relocations: [.init(from: original, to: moved)])).value

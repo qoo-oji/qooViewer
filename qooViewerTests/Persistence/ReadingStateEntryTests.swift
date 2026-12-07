@@ -101,14 +101,14 @@ struct ReadingStateEntryTests {
 
     // MARK: - 横断の読み出し(O1・O2・D-13・D-14・D-16)
 
-    @Test("O2: 読書位置だけを持つ本も「保存データを持つ本」に数える(KnownBooks の入口)")
+    @Test("O2: 読書位置だけを持つ本も「保存データを持つ本」に数える(本ごとの保存データの窓口の 3 つの集合)")
     func knownBooksCountReadingStateOnlyBooks() throws {
         let library = try InMemoryLibrary(label: "entry-known")
         defer { library.close() }
         _ = library.readingStates.create(ReadingStateStore.Value(bookID: "/架空/entry-known/a.zip"))
-        #expect(KnownBooks.collect(from: library.knownBookSources).contains("/架空/entry-known/a.zip"))
-        let withoutFeatures = KnownBooks.collectWithoutFeatures(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts, readingStates: library.readingStates)
+        #expect(library.savedData.bookIDsWithRows.contains("/架空/entry-known/a.zip"))
+        #expect(library.savedData.bookIDsWithSavedData.contains("/架空/entry-known/a.zip"))
+        let withoutFeatures = library.savedData.bookIDsWithFeatureFreeData(includingCollections: false)
         #expect(withoutFeatures.contains("/架空/entry-known/a.zip"))
     }
 
@@ -122,9 +122,7 @@ struct ReadingStateEntryTests {
         try Data("x".utf8).write(to: from)
         _ = library.readingStates.create(ReadingStateStore.Value(bookID: from.path, lastPageIndex: 4))
         try FileManager.default.moveItem(at: from, to: to)
-        let relocator = BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
-            collectionStore: library.collections, readingStates: library.readingStates)
+        let relocator = BookRecordRelocator(bookSavedData: library.savedData)
         await relocator.apply(FileSystemChange(relocations: [.init(from: from, to: to)])).value
         #expect(library.readingStates.value(forBookID: from.path) == nil)
         #expect(library.readingStates.value(forBookID: to.path)?.lastPageIndex == 4)
@@ -215,7 +213,7 @@ struct ReadingStateEntryTests {
 
     // MARK: - 削除役(O4)
 
-    @Test("O4: 本ごとの保存データの削除役(BookSavedDataEraser)は、読書位置をまとめて消して保存 1 回、削除の知らせを出す")
+    @Test("O4: 本ごとの保存データの削除(BookSavedData.deleteAllData)は、読書位置をまとめて消して保存 1 回、削除の知らせを出す")
     func theEraserDeletesReadingStatesInOneSave() throws {
         let library = try InMemoryLibrary(label: "entry-eraser")
         defer { library.close() }
@@ -229,10 +227,10 @@ struct ReadingStateEntryTests {
         }
         defer { NotificationCenter.default.removeObserver(observer) }
         let saves = store.saveCount
-        BookSavedDataEraser(
-            collectionStore: library.collections, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, readingStates: store
-        ).deleteAllData(forBookIDs: ["/架空/entry-eraser/a.zip", "/架空/entry-eraser/c.zip"])
+        BookSavedData(
+            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+            collectionStore: library.collections, readingStates: store,
+            pageListCache: nil).deleteAllData(forBookIDs: ["/架空/entry-eraser/a.zip", "/架空/entry-eraser/c.zip"])
         let remaining = store.bookIDs.filter { $0.hasPrefix("/架空/entry-eraser/") }
         #expect(remaining == ["/架空/entry-eraser/b.zip"] as Set<String>)
         #expect(store.saveCount == saves + 1, "まとめて消していない")

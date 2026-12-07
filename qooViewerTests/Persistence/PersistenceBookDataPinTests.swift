@@ -13,10 +13,7 @@ struct PersistenceBookDataPinTests {
     }
 
     private func makeRelocator(_ library: InMemoryLibrary) -> BookRecordRelocator {
-        BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, readingStates: library.readingStates
-        )
+        BookRecordRelocator(bookSavedData: library.savedData)
     }
 
     private func book(_ url: URL) -> MangaBook {
@@ -109,9 +106,9 @@ struct PersistenceBookDataPinTests {
         let url = temporary.file("book")
         try makeBookFolder(at: url)
         _ = try seedLayoutMetadataCollectionAndRecord(url, in: library)
-        let eraser = BookSavedDataEraser(
-            collectionStore: library.collections, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, readingStates: library.readingStates,
+        let eraser = BookSavedData(
+            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+            collectionStore: library.collections, readingStates: library.readingStates,
             pageListCache: BookPageListCache(directory: temporary.file("page-lists")))
 
         await eraser.deleteAllData(forBookIDs: [url.path])?.value
@@ -202,9 +199,7 @@ struct PersistenceBookDataPinTests {
             library.layouts.setPageLayoutState(for: book(folder), pageKey: "001.jpg", state: .single)
         }
 
-        let swept = await NonBookFolderSweeper.sweep(
-            collectionStore: library.collections, bookmarkStore: library.bookmarks,
-            layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates)
+        let swept = await NonBookFolderSweeper.sweep(savedData: library.savedData)
 
         #expect(swept == 1)
         #expect(library.bookmarks.bookmarks(forBookID: shelf.path).isEmpty)
@@ -285,9 +280,9 @@ struct PersistenceBookDataPinTests {
         let name = try #require(library.layouts.bookLayoutSettings(forBookID: url.path)?.shelfCoverImageFileName)
         let sources = library.layouts.coverSourceStore
         let stored = try #require(sources.url(forFileName: name))
-        let eraser = BookSavedDataEraser(
-            collectionStore: library.collections, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, readingStates: library.readingStates,
+        let eraser = BookSavedData(
+            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+            collectionStore: library.collections, readingStates: library.readingStates,
             pageListCache: BookPageListCache(directory: temporary.file("page-lists")))
 
         await eraser.deleteAllData(forBookIDs: [url.path])?.value

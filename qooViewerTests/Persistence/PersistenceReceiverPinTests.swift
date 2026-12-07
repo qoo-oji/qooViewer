@@ -216,9 +216,7 @@ struct PersistenceReceiverPinTests {
 
         // 付け替え(本のパスが変わるだけ)では作り直さない。
         let countBeforeRelocation = publishCount
-        let relocator = BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
-            collectionStore: library.collections, readingStates: library.readingStates)
+        let relocator = BookRecordRelocator(bookSavedData: library.savedData)
         let moved = temporary.file("book-a-moved")
         try FileManager.default.moveItem(at: first, to: moved)
         await relocator.apply(FileSystemChange(relocations: [.init(from: first, to: moved)])).value

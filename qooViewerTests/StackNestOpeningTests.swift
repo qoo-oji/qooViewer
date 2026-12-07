@@ -432,6 +432,7 @@ struct StackNestOpeningTests {
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
         state.open(request: request)
@@ -500,6 +501,7 @@ struct StackNestOpeningTests {
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
         let recentFiles = RecentFilesStore(defaults: suite.defaults)
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
@@ -542,6 +544,7 @@ struct StackNestOpeningTests {
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
         let recentFiles = RecentFilesStore(defaults: suite.defaults)
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
@@ -571,6 +574,7 @@ struct StackNestOpeningTests {
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
         let recentFiles = RecentFilesStore(defaults: suite.defaults)
         state.recentFiles = recentFiles
         state.open(request: BookOpenRequest(fixture.referenceURL))

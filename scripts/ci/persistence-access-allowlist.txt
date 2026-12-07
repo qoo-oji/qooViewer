@@ -106,7 +106,7 @@ qooViewer/ViewModels/MetadataCorpusStore.swift	applicationSupportDirectory	1
 qooViewer/ViewModels/ReadingStateStore.swift	BookReadingState	14
 qooViewer/ViewModels/ReadingStateStore.swift	FetchDescriptor	3
 qooViewer/ViewModels/ReadingStateStore.swift	ModelContext	4
-qooViewer/ViewModels/ReadingStateStore.swift	modelContext	12
+qooViewer/ViewModels/ReadingStateStore.swift	modelContext	11
 qooViewer/ViewModels/SmartLibraryCatalog.swift	applicationSupportDirectory	1
 qooViewer/ViewModels/SmartLibraryCatalog.swift	cachesDirectory	1
 qooViewer/ViewModels/ViewerViewModel.swift	BookLayoutSettings	2

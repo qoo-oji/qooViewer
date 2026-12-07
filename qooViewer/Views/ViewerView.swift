@@ -28,12 +28,10 @@ struct ViewerView: View {
     private var layoutStore: LayoutStore { UnobservedStores.required(unobservedStores.layoutStore) }
     private var metadataStore: BookMetadataStore { UnobservedStores.required(unobservedStores.metadataStore) }
     private var readingStates: ReadingStateStore { UnobservedStores.required(unobservedStores.readingStates) }
+    private var bookSavedData: BookSavedData { UnobservedStores.required(unobservedStores.bookSavedData) }
     /// 書き出し後の後始末で、書き出した本を履歴から取り除くために使う
     /// (環境設定「レイアウト」の「履歴: 削除」)。
     private var recentFilesStore: RecentFilesStore { UnobservedStores.required(unobservedStores.recentFiles) }
-    /// 同じく後始末で、書き出した本の読書位置以外の保存データを消すために使う。
-    /// 読書位置(BookReadingState)だけはViewerViewModelが行(readingState)を握っているため、
-    /// ここからは触らずviewModel.discardReadingState()に任せる。
     @FocusState private var isFocused: Bool
     /// このViewerViewインスタンス自身を表す使い捨てのトークン。同じウインドウ内で本を
     /// 切り替えたとき(.id(book.id)により、このView自体が古い本のものから新しい本のものへ
@@ -1139,37 +1137,11 @@ struct ViewerView: View {
         }
     }
 
-    /// 書き出した本についてアプリが保存しているものを、設定に従って片付ける。
-    ///
-    /// DBへ書かない本(シークレットウインドウ・その場限りの本)では、そもそも消すものが無い
-    /// ので何もしない。
+    /// 書き出した本についてアプリが保存しているものを、設定に従って片付ける(ExportedBookCleanup ―― 2026-12-08、段 4 で取り出した)。
     private func cleanUpExportedBook(format: BookExportFormat) {
-        guard !viewModel.skipsPersistence else { return }
-        let book = viewModel.book
-
-        if preferences.bookExportDataCleanup(for: format) == .delete {
-            // レイアウトは狭義のものだけ。コレクション表紙・切り出し位置は残す(コレクションの所属を残すのと揃える。2026-10-04 の
-            // 監査 BE-2 / §3 の決定 7。以前は行ごと消していた。BookDataDeletion)。
-            BookDataDeletion.deleteAfterExport(
-                forBookID: book.id, bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore
-            )
-            // 読書位置(BookReadingState)の行はViewerViewModelが握っているため、ここで
-            // modelContextから直接消してはいけない(消した行へページ送りのたびに書き込もうと
-            // してしまう)。ViewerViewModel.discardReadingState()参照。
-            viewModel.discardReadingState()
-        }
-
-        if preferences.bookExportHistoryCleanup(for: format) == .delete {
-            // 履歴の項目はブックマークとパスで照合する(RecentFilesStore.remove(_:)参照)。
-            // 同じ実体を指す項目が複数入っていることがあるので、一致するものをまとめて渡す。
-            let path = book.sourceURL.standardizedFileURL.path
-            let matches = recentFilesStore.entries.filter {
-                // パスから作るだけ(`URL(fileURLWithPath:)` は項目ごとに lstat し、応答しない共有の項目で止まった。2026-10-06 の
-                // 応答性の点検 R3-8)。
-                URL(filePath: $0.path).standardizedFileURL.path == path
-            }
-            recentFilesStore.remove(matches)
-        }
+        ExportedBookCleanup.perform(
+            book: viewModel.book, skipsPersistence: viewModel.skipsPersistence, format: format,
+            preferences: preferences, savedData: bookSavedData, recentFiles: recentFilesStore)
     }
 
     /// 「書き出したあとの動作」の実行。

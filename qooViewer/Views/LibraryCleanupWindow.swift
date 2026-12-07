@@ -13,13 +13,9 @@ import AppKit
 /// 組み立てる必要があるため、まず素の@Stateで持ち、実体の表示・状態観測は@ObservedObjectを持つ
 /// 子ビューへ委ねる。
 struct LibraryCleanupWindow: View {
-    @EnvironmentObject private var bookmarkStore: BookmarkStore
-    @EnvironmentObject private var layoutStore: LayoutStore
-    @EnvironmentObject private var metadataStore: BookMetadataStore
-    @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var folderAccess: FolderAccessStore
-    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は読書位置のためだけに `@Environment(\.modelContext)` を読んでいた)。
-    @EnvironmentObject private var readingStates: ReadingStateStore
+    /// 本ごとの保存データの窓口(一覧の母体・削除 ―― 2026-12-08、段 4。以前は 4 つのストアと読書位置の窓口を並べて渡していた)。
+    @EnvironmentObject private var bookSavedData: BookSavedData
 
     @State private var viewModel: LibraryCleanupViewModel?
 
@@ -31,14 +27,7 @@ struct LibraryCleanupWindow: View {
                 ProgressView()
                     .frame(minWidth: 900, minHeight: 460)
                     .onAppear {
-                        viewModel = LibraryCleanupViewModel(
-                            collectionStore: collectionStore,
-                            bookmarkStore: bookmarkStore,
-                            layoutStore: layoutStore,
-                            metadataStore: metadataStore,
-                            folderAccess: folderAccess,
-                            readingStates: readingStates
-                        )
+                        viewModel = LibraryCleanupViewModel(savedData: bookSavedData, folderAccess: folderAccess)
                     }
             }
         }

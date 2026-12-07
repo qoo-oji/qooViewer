@@ -42,6 +42,7 @@ struct LaunchCoordinatorTests {
             state.layoutStore = library.layouts
             state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
             state.recentFiles = recentFiles
             return state
         }

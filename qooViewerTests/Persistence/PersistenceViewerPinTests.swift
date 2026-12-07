@@ -9,11 +9,11 @@ import Testing
 /// 同じ結果になることをこのテストで確かめる。
 @MainActor
 struct PersistenceViewerPinTests {
-    private func makeEraser(_ harness: ViewerHarness) -> BookSavedDataEraser {
-        BookSavedDataEraser(
-            collectionStore: harness.library.collections, bookmarkStore: harness.library.bookmarks,
-            layoutStore: harness.library.layouts, metadataStore: harness.library.metadata,
-            readingStates: harness.library.readingStates, pageListCache: harness.diskCaches.pageLists)
+    private func makeEraser(_ harness: ViewerHarness) -> BookSavedData {
+        BookSavedData(
+            bookmarkStore: harness.library.bookmarks, layoutStore: harness.library.layouts, metadataStore: harness.library.metadata,
+            collectionStore: harness.library.collections, readingStates: harness.library.readingStates,
+            pageListCache: harness.diskCaches.pageLists)
     }
 
     @Test("ほかの所が本ごとの保存データを消すと、開いているビューアは読書位置を以後書かず、ブックマークとレイアウトは知らせで読み直す(E:ViewerViewModel:S1・C:U1:E4)")

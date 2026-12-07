@@ -18,6 +18,8 @@ struct UnobservedStores: Equatable {
     weak var metadataStore: BookMetadataStore?
     /// 読書位置の窓口(2026-12-08、段 2)。
     weak var readingStates: ReadingStateStore?
+    /// 本ごとの保存データの窓口(2026-12-08、段 4 ―― 本を開いたときの付け替え・補完・鍵の直し、書き出し後の片付け)。
+    weak var bookSavedData: BookSavedData?
     weak var recentFiles: RecentFilesStore?
     weak var folderAccess: FolderAccessStore?
     weak var launchCoordinator: LaunchCoordinator?
@@ -33,6 +35,7 @@ struct UnobservedStores: Equatable {
         lhs.collectionStore === rhs.collectionStore && lhs.coverExtractor === rhs.coverExtractor
             && lhs.bookmarkStore === rhs.bookmarkStore && lhs.layoutStore === rhs.layoutStore
             && lhs.metadataStore === rhs.metadataStore && lhs.readingStates === rhs.readingStates
+            && lhs.bookSavedData === rhs.bookSavedData
             && lhs.recentFiles === rhs.recentFiles
             && lhs.folderAccess === rhs.folderAccess && lhs.launchCoordinator === rhs.launchCoordinator
             && lhs.autoRenameStore === rhs.autoRenameStore && lhs.autoRenameService === rhs.autoRenameService

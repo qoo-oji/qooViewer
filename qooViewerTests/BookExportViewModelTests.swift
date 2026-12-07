@@ -639,9 +639,9 @@ struct BookExportViewModelTests {
         await controller.refreshCoverName(forBookID: book.id)
         #expect(controller.coverDisplayName(forBookID: book.id) == "p1.jpg")
 
-        let eraser = BookSavedDataEraser(
-            collectionStore: env.library.collections, bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts,
-            metadataStore: env.library.metadata, readingStates: env.library.readingStates,
+        let eraser = BookSavedData(
+            bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts, metadataStore: env.library.metadata,
+            collectionStore: env.library.collections, readingStates: env.library.readingStates,
             pageListCache: BookPageListCache(directory: env.temporary.file("page-lists")))
         await eraser.deleteAllData(forBookIDs: [book.id])?.value
 

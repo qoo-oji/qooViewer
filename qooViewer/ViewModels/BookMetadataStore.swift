@@ -486,6 +486,12 @@ final class BookMetadataStore: ObservableObject {
     /// 行のある本の `bookID`(アプリ自身が移した本の付け替えの材料。BookRelocationPlan)。
     var knownBookIDs: Set<String> { Set(metadataByBookID().keys) }
 
+    /// 利用者が手を入れたメタデータの行(ロック・直した欄・ルールセット・ファイルの書誌の取り込み ―― 読みだけの行 `isParsedOnly` でないもの)の
+    /// ある本(本ごとの保存データの窓口の「保存データを持つ本」―― BookSavedData.bookIDsWithSavedData)。写しの値の 1 属性を読むだけ。
+    var bookIDsWithUserMetadata: Set<String> {
+        Set(metadataByBookID().filter { !$0.value.isParsedOnly }.keys)
+    }
+
     /// アプリ自身が移した・名前を変えた本のメタデータを新しいパスへ付け替える(BookRelocationPlan の型コメント)。
     /// - Returns: 付け替えた本の数。
     @discardableResult

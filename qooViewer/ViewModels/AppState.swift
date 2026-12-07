@@ -1047,6 +1047,10 @@ final class AppState: ObservableObject {
     /// 表 D の D-26)。ほかのストアと同じく weak。
     weak var readingStates: ReadingStateStore?
 
+    /// 本ごとの保存データの窓口(本を開いて見つかった移動の付け替え・ページの鍵の直し・同定の記録への補完。2026-12-08、段 4 ―― 以前は 4 つの
+    /// ストアと読書位置の窓口を名指しで呼んでいた。表 D の D-20)。ほかのストアと同じく weak。
+    weak var bookSavedData: BookSavedData?
+
     /// コレクション(ライブラリ → コレクション → 本)の管理。他のストアと同じく、
     /// open(url:)で本を開くたびにreconcileBookIDIfMoved(ファイルノード識別子による自動追従)と
     /// 識別子の補完を行うために参照する。weakにしか保持しない。
@@ -1685,7 +1689,7 @@ final class AppState: ObservableObject {
                         // 引く**(2026-12-06、計画の段 3。以前は 4 つのストアがそれぞれ自分の行の識別子で探していた ―― reconcileBookIDIfMoved)。
                         // 記録が別のパスにあれば、それが元のパス。番号が永続するボリューム(APFS・HFS+)の本だけが番号を持つ(仕様 §1)。
                         // **ライブラリ機能がOFFの間もコレクションの行を付け替える**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の
-                        // D2): 下の付け替えは 4 つのストアと読書位置を必ず揃えて動かす(コレクションの行だけ古いパスに残すと、その行から
+                        // D2): 下の付け替えは本ごとの保存データの 5 つの窓口を必ず揃えて動かす(コレクションの行だけ古いパスに残すと、その行から
                         // `bookID` で引く表紙の指定とメタデータが外れた)。
                         if let oldBookID = node.flatMap({ self.fileRecords?.record(node: $0)?.path }), oldBookID != book.id {
                             // フォルダの本は棚のキャプションの決め方が違う(BookRelocationPlan.derivedTitle)。種別は上でメインの外で
@@ -1693,18 +1697,16 @@ final class AppState: ObservableObject {
                             let isDirectory = probedLocation?.isDirectory == true
                             let plan = BookRelocationPlan(bookIDs: [oldBookID: book.id],
                                                           directoryBookIDs: isDirectory ? [book.id] : [])
-                            self.layoutStore?.applyBookRelocation(plan)
-                            self.bookmarkStore?.applyBookRelocation(plan)
-                            self.metadataStore?.applyBookRelocation(plan)
-                            self.collectionStore?.applyBookRelocation(plan)
-                            self.readingStates?.relocate([oldBookID: book.id])
+                            // 5 つの窓口と表紙の抽出の控え(アプリの中・外の移動と同じ 1 本の道 ―― BookSavedData.relocate、V4。以前はここで
+                            // 4 つのストアと読書位置を別の順に名指しで付け替え、表紙の抽出の控えは付け替えなかった)。
+                            self.bookSavedData?.relocate(plan)
                             let found = FileSystemChange.foundOutsideTheApp([
                                 // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは上でメインの外で求めたもの。
                                 .init(from: URL(filePath: oldBookID, directoryHint: isDirectory ? .isDirectory : .notDirectory),
                                       to: URL(filePath: book.id, directoryHint: isDirectory ? .isDirectory : .notDirectory)),
                             ])
                             // 同定の記録も同じ付け替えで動かし、ほかの受け手(履歴など)へは共通の知らせの道で流す(仕様 §5 ――
-                            // FileRecordStore.relocateFoundOnOpen。上の 4 つのストアは、本を表示する前に揃っている必要があるのでここで動かす)。
+                            // FileRecordStore.relocateFoundOnOpen。上の保存データの付け替えは、本を表示する前に揃っている必要があるのでここで動かす)。
                             self.fileRecords?.relocateFoundOnOpen(found)
                             // メタデータ生成が古いパスを「確かめ済み」のまま持たないように(MetadataGenerator.relocate)。
                             MetadataGenerator.appWide?.relocate(using: found)
@@ -1715,21 +1717,7 @@ final class AppState: ObservableObject {
                         // 付け替え漏れのページの鍵(2026-09-21 より前に移したフォルダの本)を、ページが分かったいま直す
                         // (PageKeyRelocation.repairs。フォルダの本でなければ何もしない)。
                         let pageKeys = book.pages.map(\.sortKey)
-                        self.layoutStore?.repairStalePageKeys(forBookID: book.id, currentPageKeys: pageKeys)
-                        self.bookmarkStore?.repairStalePageKeys(forBookID: book.id, currentPageKeys: pageKeys)
-                        // 識別子の補完(backfill)。段 8b から行には書かず、同定の記録にだけ足す(まだ無いときだけ)。識別子の取得は
-                        // 1 回で済ませて使い回す(未接続のボリュームでは秒単位ブロックしうる問い合わせのため。上で求めた値)。
-                        if let identifier {
-                            self.layoutStore?.backfillFileNodeIdentifier(
-                                forBookID: book.id, identifier: identifier
-                            )
-                            self.bookmarkStore?.backfillFileNodeIdentifier(
-                                forBookID: book.id, identifier: identifier
-                            )
-                            self.collectionStore?.backfillFileNodeIdentifier(
-                                forBookID: book.id, identifier: identifier
-                            )
-                        }
+                        self.bookSavedData?.repairStalePageKeys(forBookID: book.id, currentPageKeys: pageKeys)
                     }
                     // メタデータを登録した時点ではこの本を開いていない(「メタデータの編集」
                     // ウインドウはファイルを開かない)ことが多く、その場合はセキュリティスコープ付き
@@ -1737,8 +1725,11 @@ final class AppState: ObservableObject {
                     // どちらも取得できるため、ここで補完しておく(EPUB/PDF出力が、今開いていない
                     // 本の実ファイルへ到達するために必要)。
                     if !skipsPersistence, !isInTrash {
-                        // 手がかりは上でメインの外で求めたもの(`MangaBook.sourceFacts`)。
-                        self.metadataStore?.backfillIdentifiers(forBookID: book.id, anchors: book.recordAnchors)
+                        // 識別子の補完(backfill)。段 8b から行には書かず、同定の記録にだけ足す(まだ無いときだけ)。行のある窓口ごとの条件は
+                        // 本ごとの保存データの窓口の 1 か所(BookSavedData.backfillIdentity ―― 2026-12-08、段 4。以前はここで 4 つのストアを呼んだ)。
+                        // 識別子は上で 1 回だけ求めたもの(未接続のボリュームでは秒単位ブロックしうる問い合わせのため)、手がかりは上でメインの外で
+                        // 求めたもの(`MangaBook.sourceFacts`)。
+                        self.bookSavedData?.backfillIdentity(forBookID: book.id, identifier: identifier, anchors: book.recordAnchors)
                         // 同定の記録(仕様 §2 の 4)。パスは読み込む前に実体のパスへ直してある(上の登録の確かめ)。ブックマークは
                         // 行に添えるのと同じもの(上でメインの外で作った)。
                         self.fileRecords?.register(FileRegistration.Facts(

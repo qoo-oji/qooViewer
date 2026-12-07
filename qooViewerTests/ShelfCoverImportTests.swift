@@ -132,7 +132,7 @@ struct ShelfCoverImportTests {
         library.layouts.clearShelfCover(forBookID: "/books/第1巻.cbz")
 
         let viewModel = ShelfCoverImportViewModel(
-            sources: library.knownBookSources, preferences: suite.makePreferences()
+            savedData: library.savedData, preferences: suite.makePreferences()
         )
         await viewModel.load(zipAt: zipURL)
         #expect(viewModel.rows.count == 1)
@@ -166,7 +166,7 @@ struct ShelfCoverImportTests {
 
         let before = try #require(library.layouts.shelfCoverImageFileName(forBookID: "/books/第1巻.cbz"))
         let viewModel = ShelfCoverImportViewModel(
-            sources: library.knownBookSources, preferences: suite.makePreferences()
+            savedData: library.savedData, preferences: suite.makePreferences()
         )
         await viewModel.load(zipAt: zipURL)
         await viewModel.apply()
@@ -194,7 +194,7 @@ struct ShelfCoverImportTests {
         try builder.write(to: zipURL)
 
         let viewModel = ShelfCoverImportViewModel(
-            sources: library.knownBookSources, preferences: suite.makePreferences()
+            savedData: library.savedData, preferences: suite.makePreferences()
         )
         await viewModel.load(zipAt: zipURL)
 
@@ -226,7 +226,7 @@ struct ShelfCoverImportTests {
         try builder.write(to: zipURL)
 
         let viewModel = ShelfCoverImportViewModel(
-            sources: library.knownBookSources, preferences: suite.makePreferences()
+            savedData: library.savedData, preferences: suite.makePreferences()
         )
         await viewModel.load(zipAt: zipURL)
         let row = try #require(viewModel.rows.first)
@@ -264,7 +264,7 @@ struct ShelfCoverImportTests {
         try builder.write(to: zipURL)
 
         let viewModel = ShelfCoverImportViewModel(
-            sources: library.knownBookSources, preferences: suite.makePreferences()
+            savedData: library.savedData, preferences: suite.makePreferences()
         )
         await viewModel.load(zipAt: zipURL)
         #expect(viewModel.rows.count == 2)
@@ -299,7 +299,7 @@ struct ShelfCoverImportTests {
         try builder.write(to: zipURL)
 
         let viewModel = ShelfCoverImportViewModel(
-            sources: library.knownBookSources, preferences: suite.makePreferences()
+            savedData: library.savedData, preferences: suite.makePreferences()
         )
         await viewModel.load(zipAt: zipURL)
         #expect(viewModel.rows.first?.selectedBookID == "/books/第1巻.cbz")
@@ -338,7 +338,7 @@ struct ShelfCoverImportTests {
         try builder.write(to: zipURL)
 
         let viewModel = ShelfCoverImportViewModel(
-            sources: library.knownBookSources, preferences: suite.makePreferences()
+            savedData: library.savedData, preferences: suite.makePreferences()
         )
         await viewModel.load(zipAt: zipURL)
         #expect(viewModel.importableCount == 2)
@@ -380,7 +380,7 @@ struct ShelfCoverImportTests {
         // 一覧はテストが持つ(アプリの一覧 ―― 共有の状態 ―― には触れない)。
         let secret = SecretFolders(["/架空/秘密"])
         let viewModel = ShelfCoverImportViewModel(
-            sources: library.knownBookSources, preferences: suite.makePreferences(),
+            savedData: library.savedData, preferences: suite.makePreferences(),
             secretFolders: { SecretFolderStore.Matcher(secret.folders) }
         )
         await viewModel.load(zipAt: zipURL)

@@ -25,6 +25,8 @@ struct SecretFolderSettingsView: View {
     @EnvironmentObject private var missingFolders: MissingFolderSettings
     /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は読書位置のためだけに `@Environment(\.modelContext)` を読んでいた)。
     @EnvironmentObject private var readingStates: ReadingStateStore
+    /// 本ごとの保存データの窓口(数える・消す ―― 2026-12-08、段 4)。何も publish しない。
+    @EnvironmentObject private var bookSavedData: BookSavedData
     @Environment(\.locale) private var locale
 
     /// フォルダごとの、保存データのある本(数え直すのは画面が出たとき・一覧が変わったとき・消したとき。描くたびには数えない)。
@@ -213,8 +215,7 @@ struct SecretFolderSettingsView: View {
     }
 
     private func historyEntries(in folder: String) -> [RecentFilesStore.Entry] {
-        let secret = SecretFolderStore.Matcher([folder])
-        return recentFiles.entries.filter { secret.contains(path: $0.path) }
+        SecretFolderSavedData.historyEntries(in: folder, recentFiles: recentFiles)
     }
 
     /// 知らせが続く間は待ち、止んでから 1 度だけ数え直す(上の `.onReceive` のコメント)。
@@ -240,28 +241,14 @@ struct SecretFolderSettingsView: View {
             savedBookIDsByFolder = [:]
             return
         }
-        let known = KnownBooks.collect(from: KnownBooks.Sources(
-            metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, readingStates: readingStates
-        ))
-        var result: [String: [String]] = [:]
-        for folder in folders {
-            let secret = SecretFolderStore.Matcher([folder])
-            result[folder] = known.filter { secret.contains(path: $0) }.sorted()
-        }
-        savedBookIDsByFolder = result
+        savedBookIDsByFolder = SecretFolderSavedData.savedBookIDsByFolder(folders, savedData: bookSavedData)
     }
 
-    /// フォルダの中の本の保存データ(「保存データの削除」ウインドウと同じ一式。BookSavedDataEraser)と履歴を消す。
-    /// 開いている本は見送る(ビューアが行を握っている。BookRecordRelocator.excludingOpenBooks と同じ考え方)。
+    /// フォルダの中の本の保存データと履歴を消す(SecretFolderSavedData.deleteData ―― 開いている本は見送る)。
     private func deleteData(in folder: String) {
-        let openBookIDs = ViewerViewModel.openBookIDs
-        let bookIDs = (savedBookIDsByFolder[folder] ?? []).filter { !openBookIDs.contains($0) }
-        BookSavedDataEraser(
-            collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates
-        ).deleteAllData(forBookIDs: bookIDs)
-        recentFiles.remove(historyEntries(in: folder))
+        SecretFolderSavedData.deleteData(
+            in: folder, savedBookIDs: savedBookIDsByFolder[folder] ?? [], openBookIDs: ViewerViewModel.openBookIDs,
+            savedData: bookSavedData, recentFiles: recentFiles)
         recount()
     }
 

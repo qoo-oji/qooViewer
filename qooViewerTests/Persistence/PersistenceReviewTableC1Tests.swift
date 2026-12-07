@@ -47,6 +47,7 @@ struct PersistenceReviewTableC1Tests {
             state.layoutStore = library.layouts
             state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
             state.collectionStore = library.collections
             state.recentFiles = recentFiles
             return state
@@ -276,9 +277,8 @@ struct PersistenceReviewTableC1Tests {
         let access = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
         let model = MetadataEditorModel(
             metadataStore: library.metadata, rulesStore: library.metadataRules,
-            stores: .init(collectionStore: library.collections, bookmarkStore: library.bookmarks,
-                          layoutStore: library.layouts, metadataStore: library.metadata, folderAccess: access,
-                          generator: library.makeMetadataGenerator(books: [book.id]), readingStates: library.readingStates),
+            stores: .init(savedData: library.savedData, folderAccess: access,
+                          generator: library.makeMetadataGenerator(books: [book.id])),
             preferences: library.preferences, fileSystemChanges: FileSystemChangeCenter(),
             rulesPicked: MetadataRulesPicked())
         defer { model.close() }
@@ -523,9 +523,7 @@ struct PersistenceReviewTableC1Tests {
         try library.context.save()
         let collection = try #require(library.collections.createCollection(name: "棚", in: group, items: pendings))
 
-        let swept = await NonBookFolderSweeper.sweep(
-            collectionStore: library.collections, bookmarkStore: library.bookmarks,
-            layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates)
+        let swept = await NonBookFolderSweeper.sweep(savedData: library.savedData)
 
         #expect(swept == 1)
         let readingStates = { (try? library.context.fetch(FetchDescriptor<BookReadingState>()))?.map(\.bookID) ?? [] }

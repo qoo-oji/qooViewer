@@ -404,7 +404,7 @@ enum LibraryImportExportService {
             guard settings != nil || !overrides.isEmpty || !rotations.isEmpty else { continue }
 
             let identifier = exportIdentifier(forBookID: bookID, records: records)
-            materials.append(StoredBookLocator.material(forBookID: bookID, bookmarkStore: nil, layoutStore: layoutStore))
+            materials.append(StoredBookLocator.material(forRecordedPath: bookID, records: records))
 
             var pages: [String: ExportedPageState] = [:]
             for override in overrides {

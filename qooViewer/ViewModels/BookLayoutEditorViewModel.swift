@@ -278,7 +278,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // ブックマークだけを見たので、ブックマークしか持たない本(許可の無い場所の本を直接開いてブックマークだけ付けた)は素のパスが
         // サンドボックスの外で読めず「見つかりません」になった。左ペインのダブルクリックでは開けるのに)。裏の読み込みなので
         // 繋がっていないボリュームへは繋ぎに行かない(.background)。
-        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
+        let material = StoredBookLocator.material(forRecordedPath: bookID, records: layoutStore.fileRecords)
         guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else {
             // キャッシュから描けていても、本体が見つからないことに変わりはないので
             // 素直にエラー表示へ倒す(サムネイルもジャンプも機能しないため)。

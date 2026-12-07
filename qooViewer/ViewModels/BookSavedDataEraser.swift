@@ -1,5 +1,4 @@
 import Foundation
-import SwiftData
 
 /// 本の記録したパスに在るフォルダが**本ではない**と確かめる材料(起動時の掃除 `NonBookFolderSweeper` が使う)。
 ///
@@ -86,52 +85,5 @@ nonisolated struct BookExistenceProbe: Sendable {
             if children.contains(where: { !$0.hasPrefix(".") && isImageFile($0) }) { return false }
         }
         return true
-    }
-}
-
-/// 本に関する保存データを、種類を問わずすべて削除する(コレクション・ブックマーク・レイアウト・メタデータ・
-/// 読書履歴)。「本ごとの保存データを削除」ウインドウとメタデータの編集ウインドウの右クリックが使う。
-///
-/// 読書履歴(BookReadingState)まで消すのは、これを残すと「メタデータの編集」ウインドウにも掃除のウインドウにも、
-/// その本の行が出続けてしまうため(LibraryCleanupViewModel.deleteAllData のコメント)。
-@MainActor
-struct BookSavedDataEraser {
-    let collectionStore: CollectionStore
-    let bookmarkStore: BookmarkStore
-    let layoutStore: LayoutStore
-    let metadataStore: BookMetadataStore
-    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は共有の `ModelContext` から直に消していた)。
-    let readingStates: ReadingStateStore
-    /// 消す本のページ一覧を一緒に消すキャッシュ。既定はアプリのもの、テストの中では nil(共有のキャッシュに触らない)。
-    /// 消えることを確かめるテストは一時フォルダのもの(BookDiskCaches(directory:))を渡す。
-    var pageListCache: BookPageListCache? = Self.defaultPageListCache
-
-    static var defaultPageListCache: BookPageListCache? {
-        RuntimeEnvironment.isRunningTests ? nil : .shared
-    }
-
-    /// - Returns: ページ一覧のキャッシュを消している裏の仕事(キャッシュを持たないときは nil)。呼び出し側は待たなくてよい。
-    @discardableResult
-    func deleteAllData(forBookIDs bookIDs: [String]) -> Task<Void, Never>? {
-        // コレクションの登録はまとめて外す(1 冊ずつだと 1 冊ごとに全登録を取り直した。CollectionStore.removeItems(forBookIDs:))。
-        collectionStore.removeItems(forBookIDs: bookIDs)
-        for bookID in bookIDs {
-            bookmarkStore.deleteAllBookmarks(forBookID: bookID)
-            // 行ごと(コレクション表紙なども)。この操作は「その本の保存データをすべて消す」(LayoutStore.deleteLayoutRow)。
-            layoutStore.deleteLayoutRow(forBookID: bookID)
-            metadataStore.delete(forBookID: bookID)
-        }
-        // 読書履歴だけは、本ごとではなく最後にまとめて消す(deleteReadingStates 参照)。
-        deleteReadingStates(forBookIDs: Set(bookIDs))
-        // ページ一覧のキャッシュ(本のパスとページ名を持つ)も消す(2026-09-22 の監査)。テストの中では共有のキャッシュに触らない
-        // (`pageListCache` の既定)。
-        guard let pageListCache else { return nil }
-        return Task { await pageListCache.remove(forBookIDs: bookIDs) }
-    }
-
-    /// 読書履歴の削除は窓口(ReadingStateStore.delete ―― まとめて消して保存 1 回、`.bookReadingStatesDidDelete` を出す。開いているビューアは
-    /// 以後その行へ書かない)。本 1 冊ごとではなく**まとめて**渡す(1 冊ずつだと N 冊で全件の読み出しと保存が N 回ずつ走る)。
-    private func deleteReadingStates(forBookIDs bookIDs: Set<String>) {
-        readingStates.delete(forBookIDs: bookIDs)
     }
 }

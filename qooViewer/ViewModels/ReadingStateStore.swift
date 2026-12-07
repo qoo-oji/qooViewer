@@ -298,16 +298,7 @@ final class ReadingStateStore: ObservableObject {
 
     // MARK: - 消す(O4)
 
-    /// 書き出し後の片付け(環境設定「レイアウト」の「保存データ: 削除」)で、開いている本の行を消して保存する。`.bookReadingStatesDidDelete` を出す
-    /// (同じ本を開いているほかの窓も以後書かない ―― V2。以前はこの窓だけが止まり、知らせは無かった)。
-    func discard(_ handle: Handle) {
-        modelContext.delete(handle.row)
-        removeFromCache(handle.row)
-        storage.save("discard()")
-        postDeletion([handle.bookID])
-    }
-
-    /// 本ごとの保存データの削除(BookSavedDataEraser)。まとめて消して保存 1 回、`.bookReadingStatesDidDelete` を出す(開いているビューアは以後書かない)。
+    /// 本ごとの保存データの削除と書き出し後の片付け(BookSavedData.deleteAllData・deleteAfterExport)。まとめて消して保存 1 回、`.bookReadingStatesDidDelete` を出す(開いているビューアは以後書かない)。
     func delete(forBookIDs bookIDs: Set<String>) {
         guard !bookIDs.isEmpty else { return }
         // 写しから(全件の読み出しは写しを作るときの 1 回 ―― R9。同じ本の 2 つ目の行は起こせない ―― V6・R0 の (i)。段 2 のレビュー R2-3)。
@@ -353,7 +344,7 @@ final class ReadingStateStore: ObservableObject {
     // MARK: - 付け替え(O6・O7)
 
     /// 読書位置を `bookIDs`(古い → 新しい)のとおり付け替える。新しいパスに読書位置が既にあれば付け替えない。フォルダの本はページの鍵も付け替える(PageKeyRelocation)。
-    /// アプリの中・外の移動(BookRecordRelocator)と、本を開いたときの付け替え(AppState)が呼ぶ(1 本にまとめるのは段 4 ―― V4)。
+    /// アプリの中・外の移動と本を開いたときの付け替えの 1 本の道(BookSavedData.relocate ―― 段 4、V4)から呼ばれる。
     func relocate(_ bookIDs: [String: String]) {
         guard !bookIDs.isEmpty else { return }
         // 写しから(R9。段 2 のレビュー R2-3)。書き換えた後は写しを捨てる(下)。

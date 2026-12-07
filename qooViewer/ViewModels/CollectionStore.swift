@@ -1284,7 +1284,7 @@ final class CollectionStore: ObservableObject {
         removeItems(forBookIDs: [bookID])
     }
 
-    /// 何冊ぶんかの登録をまとめて外す(`BookSavedDataEraser.deleteAllData`)。保存と通知は 1 回。
+    /// 何冊ぶんかの登録をまとめて外す(`BookSavedData.deleteAllData`)。保存と通知は 1 回。
     ///
     /// 1 冊ずつ `removeItems(forBookID:)` を呼ぶと、外すたびに索引(`invalidateLookupCaches`)が捨てられ、次の 1 冊が全登録を
     /// 取り直した(冊数 × 登録数。掃除のウインドウの「表示中をすべて削除」・シークレットフォルダの「データを削除」・起動時の

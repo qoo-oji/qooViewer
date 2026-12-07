@@ -38,6 +38,8 @@ final class InMemoryLibrary {
     /// SwiftData の外(ディスク上の JPEG)なので、**このライブラリ専用の一時フォルダ**を渡す
     /// ―― 既定のままだと利用者の `Application Support` へテスト用のカバーが残る。
     let collections: CollectionStore
+    /// 本ごとの保存データの窓口(5 つの窓口から組む。ページ一覧のキャッシュは持たない ―― 共有のキャッシュに触らない。2026-12-08、段 4)。
+    let savedData: BookSavedData
     let collectionCovers: CollectionCoverStore
     private let collectionCoversDirectory: URL
     /// コレクション表紙の元画像(利用者が指定した画像の複製)の置き場所。
@@ -137,6 +139,10 @@ final class InMemoryLibrary {
             modelContext: context, fileRecords: fileRecords, coverStore: collectionCovers, tileStore: collectionTileImages,
             titleResolver: bookTitles
         )
+        savedData = BookSavedData(
+            bookmarkStore: bookmarks, layoutStore: layouts, metadataStore: metadata,
+            collectionStore: collections, readingStates: readingStates, pageListCache: nil
+        )
         let backup = TestDefaultsPool.checkout()
         backupSuite = backup
         backupDefaults = backup.defaults
@@ -185,15 +191,6 @@ final class InMemoryLibrary {
         try? FileManager.default.removeItem(at: collectionCoversDirectory)
         try? FileManager.default.removeItem(at: collectionTileImagesDirectory)
         try? FileManager.default.removeItem(at: coverSourcesDirectory)
-    }
-
-    /// 「このアプリが知っている本」を数え上げる母体(KnownBooks参照)。コレクション表紙の
-    /// 読み込み(ShelfCoverImportViewModel)が本と名前で照合するために要る。
-    var knownBookSources: KnownBooks.Sources {
-        KnownBooks.Sources(
-            metadataStore: metadata, bookmarkStore: bookmarks, layoutStore: layouts,
-            collectionStore: collections, readingStates: readingStates
-        )
     }
 
     // MARK: - 取り込み / 書き出し

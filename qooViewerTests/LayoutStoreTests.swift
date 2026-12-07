@@ -207,7 +207,7 @@ struct LayoutStoreTests {
         #expect(library.pageStates(forBookID: second.book.id).count == 1)
     }
 
-    /// 利用者がレイアウトを消す 3 つの操作(呼び出し側が使う `BookDataDeletion` の入口)。
+    /// 利用者がレイアウトを消す 3 つの操作(呼び出し側が使う本ごとの保存データの窓口 `BookSavedData` の名前の付いた消し方 ―― 以前の `BookDataDeletion`)。
     enum DiscardingOperation: CaseIterable, Sendable {
         case deleteLayout, deleteBookmarksAndLayout, cleanUpAfterExport
     }
@@ -218,7 +218,7 @@ struct LayoutStoreTests {
     )
     func discardingTheLayoutKeepsCoversAndCorrection(_ operation: DiscardingOperation) async throws {
         // 以前のテストは `discardPageLayout` そのものを呼んでいたので、呼び出し側(編集ウインドウの 2 つの確認・書き出し後の
-        // 片付け)が行ごと消す形に戻っても通った。呼び出し側が通る `BookDataDeletion` から確かめる(レビューの R1-4)。
+        // 片付け)が行ごと消す形に戻っても通った。呼び出し側が通る `BookSavedData` の名前の付いた消し方から確かめる(レビューの R1-4。2026-12-08 の段 4 までは `BookDataDeletion`)。
         let library = try InMemoryLibrary(label: "layout-discard-keeps-covers")
         defer { library.close() }
         let source = try await makeSource("layout-discard-keeps-covers")
@@ -235,16 +235,11 @@ struct LayoutStoreTests {
 
         switch operation {
         case .deleteLayout:
-            BookDataDeletion.deleteLayout(forBookID: book.id, layoutStore: library.layouts)
+            library.savedData.deleteLayout(forBookID: book.id)
         case .deleteBookmarksAndLayout:
-            BookDataDeletion.deleteBookmarksAndLayout(
-                forBookID: book.id, bookmarkStore: library.bookmarks, layoutStore: library.layouts
-            )
+            library.savedData.deleteBookmarksAndLayout(forBookID: book.id)
         case .cleanUpAfterExport:
-            BookDataDeletion.deleteAfterExport(
-                forBookID: book.id, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-                metadataStore: library.metadata
-            )
+            library.savedData.deleteAfterExport(forBookID: book.id)
         }
 
         let row = try #require(settings(library, book), "行ごと消えた(表紙・切り出し位置・補正も失われる)")

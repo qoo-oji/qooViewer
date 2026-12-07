@@ -34,6 +34,7 @@ struct PortDrivenFlowTests {
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
         state.folderAccess = folderAccess
         state.open(request: BookOpenRequest(book))
         await state.openTask?.value

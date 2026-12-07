@@ -45,16 +45,12 @@ nonisolated enum StoredBookLocator {
     /// 期限は `CollectionItemOpenProbe` と同じ(利用者が自分で開いた本。眠っていた共有へ繋ぎに行く時間は待つ)。
     static var limit: Duration { CollectionItemOpenProbe.limit }
 
+    /// 保存データしか手がかりの無い本の材料。手がかりは同定の記録のブックマークだけ(2026-12-06、計画の段 3・段 9 ―― 以前の版の行の値は、ストアを
+    /// 開く前に StoreHintMigration が記録へ写してある)。記録の窓口は本ごとの保存データの窓口から受け取る(2026-12-08、保存データの読み書きの
+    /// 共通化の段 4 ―― 表 D の D-27。以前はブックマーク・レイアウト・メタデータ・コレクションのストアを受け取り、どれかから記録を借りていた)。
     @MainActor
-    static func material(
-        forBookID bookID: String, bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
-        metadataStore: BookMetadataStore? = nil, collectionStore: CollectionStore? = nil
-    ) -> Material {
-        // 同定の記録のブックマークだけ(2026-12-06、計画の段 3・段 9)。以前の版の行の値は、ストアを開く前に StoreHintMigration が
-        // 記録へ写してある。ストアはどれも同じ記録の表を持つので、渡されたどれからでも引ける。
-        let records = bookmarkStore?.fileRecords ?? layoutStore?.fileRecords ?? metadataStore?.fileRecords ?? collectionStore?.fileRecords
-        let probe = records?.probe(forPath: bookID)
-        return Material(bookID: bookID, bookmarks: probe?.bookmark.map { [$0] } ?? [], isDirectory: probe?.isDirectory)
+    static func material(forBookID bookID: String, savedData: BookSavedData?) -> Material {
+        material(forRecordedPath: bookID, records: savedData?.fileRecords)
     }
 
     /// アプリの控え(履歴・最後に開いていた本・書き出し先)のように、パスだけを持つ物の材料。手がかりは同定の記録のブックマークだけ

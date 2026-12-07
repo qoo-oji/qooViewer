@@ -24,6 +24,7 @@ struct SheetAndFeedbackPortTests {
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
         return state
     }
 

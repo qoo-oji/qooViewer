@@ -16,9 +16,8 @@ struct MetadataEditorModelTests {
         generator.start()
         return MetadataEditorModel(
             metadataStore: library.metadata, rulesStore: library.metadataRules,
-            stores: .init(collectionStore: library.collections, bookmarkStore: library.bookmarks,
-                          layoutStore: library.layouts, metadataStore: library.metadata, folderAccess: access,
-                          generator: generator, readingStates: library.readingStates),
+            stores: .init(savedData: library.savedData, folderAccess: access,
+                          generator: generator),
             preferences: library.preferences, fileSystemChanges: center,
             rulesPicked: MetadataRulesPicked())
     }

@@ -13,10 +13,7 @@ struct BookRecordRelocatorTests {
     }
 
     private func makeRelocator(_ library: InMemoryLibrary) -> BookRecordRelocator {
-        BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, readingStates: library.readingStates
-        )
+        BookRecordRelocator(bookSavedData: library.savedData)
     }
 
     /// 1 冊ぶんの保存データ(棚・ブックマーク・メタデータ・読書位置)を付ける。

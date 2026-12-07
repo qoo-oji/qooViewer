@@ -692,8 +692,7 @@ class BookExportViewModel: ObservableObject {
     private func sourceSizeMaterials() -> [(direct: URL?, material: StoredBookLocator.Material)] {
         rows.filter { selectedBookIDs.contains($0.bookID) }.map { row in
             (directSourceURLs[row.bookID], StoredBookLocator.material(
-                forBookID: row.bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                metadataStore: metadataStore, collectionStore: collectionStore
+                forRecordedPath: row.bookID, records: bookmarkStore.fileRecords
             ))
         }
     }
@@ -816,8 +815,7 @@ class BookExportViewModel: ObservableObject {
     private func resolveSourceURL(forBookID bookID: String) async -> URL? {
         if let direct = directSourceURLs[bookID] { return direct }
         let material = StoredBookLocator.material(
-            forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, collectionStore: collectionStore
+            forRecordedPath: bookID, records: bookmarkStore.fileRecords
         )
         guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
         return url

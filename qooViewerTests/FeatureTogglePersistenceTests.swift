@@ -67,6 +67,7 @@ struct FeatureTogglePersistenceTests {
             state.layoutStore = library.layouts
             state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
             // AppStores と同じく、コレクションのストアはライブラリ機能の ON/OFF に関わらず渡す(付け替えは止めない約束)。
             state.collectionStore = library.collections
             return state

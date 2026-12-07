@@ -46,6 +46,8 @@ struct BulkRenameBookmarksSheet: View {
 
     @EnvironmentObject private var bookmarkStore: BookmarkStore
     @EnvironmentObject private var layoutStore: LayoutStore
+    /// 本ごとの保存データの窓口(本の場所の材料 ―― 2026-12-08、段 4)。何も publish しない。
+    @EnvironmentObject private var bookSavedData: BookSavedData
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.dismiss) private var dismiss
 
@@ -454,7 +456,7 @@ struct BulkRenameBookmarksSheet: View {
         // 移った先の bookID へ書く(`BookIDFollower`。2026-10-11 のレビュー)。
         // 場所は保存データから本の場所を割り出す 1 つの口で(StoredBookLocator。2026-12-06、同定の共通化の段 3e。以前はレイアウトの行の
         // ブックマークだけを LayoutStore.resolvedURL で解いていた)。
-        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: store, layoutStore: layoutStore)
+        let material = StoredBookLocator.material(forBookID: bookID, savedData: bookSavedData)
         let follower = BookIDFollower(bookID)
         Task {
             let lookup = try? await FileIO.withDeadline(StoredBookLocator.limit) {

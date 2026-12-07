@@ -287,30 +287,73 @@ struct FileLocating {
 
     // MARK: - 付け替えが届くのを待つ
 
-    /// 付け替えは知らせの道(`FileSystemChangeCenter` → 各ストア)を通って少し後に当たる。一覧を自分で作り直す画面(保存データの削除の
-    /// ウインドウ)が、当たった後に作り直すために待つ。行の書き換えの知らせ(`.booksDidRelocate`)か、`limit` 秒(行の無い本は知らせが
-    /// 来ない)。待ちの期限は `DispatchQueue.main.asyncAfter`(協調スレッドが塞がっていても発火する ―― CLAUDE.md の待ちの決まり)。
-    static func waitForRelocation(limit: TimeInterval = 2) async {
-        final class Once: @unchecked Sendable {
-            var continuation: CheckedContinuation<Void, Never>?
-            var token: NSObjectProtocol?
-            @MainActor func finish() {
-                guard let continuation else { return }
-                self.continuation = nil
-                if let token { NotificationCenter.default.removeObserver(token) }
-                token = nil
-                continuation.resume()
+    /// 「場所を指定…」で付け替えた本の保存データが書き換わるのを待つ見張り(一覧を自分で作り直す画面 ―― 保存データの削除のウインドウ)。
+    ///
+    /// 付け替えは知らせの道(`FileSystemChangeCenter` のまとめる間隔 → `AppStores` → 付け替え役 → 計画作りは FileIO の上)を通って少し後に
+    /// 当たり、ストアを書き換え終えた直後に付け替え役が `.booksDidRelocate`(`BookRelocationNotice`)を出す ―― 行の無い本でも出す。それが完了の
+    /// 合図なので、**自分が付け替えた元のパスを含む知らせ**を待つ(2026-12-08、保存データの読み書きの共通化の段 4 で直した)。以前は
+    /// `.booksDidRelocate` のどれか、または 2 秒で目を覚ましていた: ほかの本の付け替えの知らせで先に起き、付け替えの前に一覧を読み直して移した本が
+    /// 古いパスのまま残った(並んで走るテストで実際に落ちた)。2 秒には根拠が無く(理由に書かれていた「行の無い本は知らせが来ない」は、付け替え役が
+    /// 行の無い本にも知らせを出すようになって成り立たない)、遅いボリュームで計画作りが長引けば同じく早すぎた。期限は置かない ―― 「場所を指定…」が
+    /// `.relocated` と答えるのは知らせの道へ流せたときだけで、流した付け替えは必ず付け替え役まで届く。待つ側の Task を取り消せば(画面を閉じた)
+    /// すぐ戻る。
+    ///
+    /// **`locate` を呼ぶ前に作る。** `locate` は付け替えを流した後に、外すかを尋ねるシートを出すことがあり、その答えを待つ間に知らせが届きうる。
+    /// 作った時から届いた知らせを持っておき、`wait(for:)` はすでに届いていればすぐ戻る。
+    final class RelocationWatch {
+        private var received: [BookRelocationNotice] = []
+        /// deinit(メインの外)からも外すので `nonisolated(unsafe)`(書くのは init と stop だけ ―― どちらもメイン)。
+        nonisolated(unsafe) private var token: NSObjectProtocol?
+        private var pending: (targets: [String], continuation: CheckedContinuation<Void, Never>)?
+
+        init() {
+            token = NotificationCenter.default.addObserver(forName: .booksDidRelocate, object: nil, queue: .main) { [weak self] note in
+                guard let notice = BookRelocationNotice(note) else { return }
+                MainActor.assumeIsolated { self?.receive(notice) }
             }
         }
-        let once = Once()
-        await withCheckedContinuation { continuation in
-            once.continuation = continuation
-            once.token = NotificationCenter.default.addObserver(forName: .booksDidRelocate, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { once.finish() }
+
+        deinit {
+            if let token { NotificationCenter.default.removeObserver(token) }
+        }
+
+        /// `fromPaths`(`Outcome.relocated` の `from`)のどれかを付け替えた知らせが届くまで待つ。待つ側の Task が取り消されたら戻る。
+        func wait(for fromPaths: [String]) async {
+            let targets = fromPaths.map(MountTable.normalized)
+            guard !targets.isEmpty, !received.contains(where: { Self.matches($0, targets) }) else { return }
+            received.removeAll()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    pending = (targets, continuation)
+                }
+            } onCancel: {
+                DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.finish() } }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + limit) {
-                MainActor.assumeIsolated { once.finish() }
+            stop()
+        }
+
+        private func receive(_ notice: BookRelocationNotice) {
+            guard let pending else {
+                received.append(notice)
+                return
             }
+            if Self.matches(notice, pending.targets) { finish() }
+        }
+
+        private func finish() {
+            guard let pending else { return }
+            self.pending = nil
+            pending.continuation.resume()
+        }
+
+        private func stop() {
+            if let token { NotificationCenter.default.removeObserver(token) }
+            token = nil
+            received.removeAll()
+        }
+
+        private static func matches(_ notice: BookRelocationNotice, _ targets: [String]) -> Bool {
+            targets.contains { notice.newBookID(for: $0) != nil }
         }
     }
 

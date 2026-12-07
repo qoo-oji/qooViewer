@@ -67,6 +67,7 @@ struct PersistenceReviewTableBTests {
             state.layoutStore = library.layouts
             state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
             state.collectionStore = library.collections
             state.recentFiles = recentFiles
             return state
@@ -420,9 +421,9 @@ struct PersistenceReviewTableBTests {
         let stack = DataUndoStack()
         DataUndoStack.removeItems(removedFrom.items, in: store, recordingOn: stack)
         DataUndoStack.deleteCollections([deletedCollection], in: store, recordingOn: stack)
-        let relocator = BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: store, readingStates: library.readingStates)
+        let relocator = BookRecordRelocator(bookSavedData: BookSavedData(
+            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+            collectionStore: store, readingStates: library.readingStates, pageListCache: nil))
 
         // 外した本・削除したコレクションの本を、コレクション B の本のパスへ付け替える(「場所を指定…」で、先が別のコレクションの本だった形)。
         await relocator.apply(.foundOutsideTheApp([.init(from: URL(filePath: removedPath), to: URL(filePath: occupantPath))])).value

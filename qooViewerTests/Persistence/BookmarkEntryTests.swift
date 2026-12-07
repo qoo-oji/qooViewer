@@ -168,9 +168,7 @@ struct BookmarkEntryTests {
         try Data("x".utf8).write(to: from)
         #expect(library.bookmarks.addBookmark(bookID: from.path, pageIndex: 1, pageKey: "p02.png", name: "p2"))
         try FileManager.default.moveItem(at: from, to: to)
-        let relocator = BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
-            collectionStore: library.collections, readingStates: library.readingStates)
+        let relocator = BookRecordRelocator(bookSavedData: library.savedData)
         await relocator.apply(FileSystemChange(relocations: [.init(from: from, to: to)])).value
         #expect(library.bookmarks.rows(forBookID: from.path).isEmpty)
         #expect(library.bookmarks.rows(forBookID: to.path).map(\.name) == ["p2"])

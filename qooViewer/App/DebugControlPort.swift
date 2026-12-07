@@ -398,10 +398,7 @@ final class DebugControlPort {
         case "eraseSavedData":
             // 本の保存データをすべて消す(「本ごとの保存データを削除」と同じ。実機の確かめで作った合成の本の後片付け)。
             guard let bookIDs = arguments["bookIDs"] as? [String] else { throw Failure("eraseSavedData needs bookIDs") }
-            let eraser = BookSavedDataEraser(
-                collectionStore: stores.collectionStore, bookmarkStore: stores.bookmarkStore, layoutStore: stores.layoutStore,
-                metadataStore: stores.metadataStore, readingStates: stores.readingStateStore)
-            await eraser.deleteAllData(forBookIDs: bookIDs.map(MountTable.normalized))?.value
+            await stores.bookSavedData.deleteAllData(forBookIDs: bookIDs.map(MountTable.normalized))?.value
             return [:] as [String: Any]
         case "moveFile":
             // アプリのファイル操作で移す(実機で、本をシークレットフォルダの中へ移す確かめのため。2026-12-07、網羅表 B14)。

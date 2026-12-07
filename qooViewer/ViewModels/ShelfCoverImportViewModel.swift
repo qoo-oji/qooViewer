@@ -59,16 +59,17 @@ final class ShelfCoverImportViewModel: ObservableObject {
     /// 読み込んだzipの場所。取り込むときに画像を読み直す(Row.entryPathのコメント参照)。
     private var loadedZipURL: URL?
 
-    private let sources: KnownBooks.Sources
+    /// 本ごとの保存データの窓口(照合の母体・表紙を書くレイアウトの窓口 ―― 2026-12-08、段 4。以前は `KnownBooks.Sources` のストアの組)。
+    private let savedData: BookSavedData
     private let preferences: AppPreferences
     /// シークレットフォルダの一覧(呼ぶたびに今の値)。既定はアプリの一覧の写し。**テストは自分の一覧を渡す**(アプリの一覧は共有の状態)。
     private let secretFolders: () -> SecretFolderStore.Matcher
 
     init(
-        sources: KnownBooks.Sources, preferences: AppPreferences,
+        savedData: BookSavedData, preferences: AppPreferences,
         secretFolders: @escaping () -> SecretFolderStore.Matcher = { SecretFolderStore.currentAppWideMatcher }
     ) {
-        self.sources = sources
+        self.savedData = savedData
         self.preferences = preferences
         self.secretFolders = secretFolders
     }
@@ -80,7 +81,8 @@ final class ShelfCoverImportViewModel: ObservableObject {
     /// 入口は `allowsCoverChanges` で断っている。読み込むときと取り込む直前の両方で作る(開いている間にシークレットフォルダが増えても書かない)。
     private func matchableBooks() -> (books: Set<String>, secret: Set<String>) {
         let secret = secretFolders()
-        let known = KnownBooks.collect(from: sources)
+        // 行のある本すべて(読みだけのメタデータの行の本も ―― 仕様 §10 の Q3、補正などだけの本も ―― Q1)。
+        let known = savedData.bookIDsWithRows
         guard !secret.isEmpty else { return (known, []) }
         let hidden = known.filter { secret.contains(path: $0) }
         return (known.subtracting(hidden), hidden)
@@ -275,7 +277,7 @@ final class ShelfCoverImportViewModel: ObservableObject {
                     continue
                 }
                 do {
-                    let wasReencoded = try await sources.layoutStore.setShelfCoverImage(
+                    let wasReencoded = try await savedData.layoutStore.setShelfCoverImage(
                         forBookID: bookID, anchors: await anchorsForNewRow(forBookID: bookID), data: data
                     )
                     imported += 1
@@ -329,11 +331,8 @@ final class ShelfCoverImportViewModel: ObservableObject {
     /// 上の本が多いと読み込みの間メインが止まった)。解けた場所から作る行の手がかり(ブックマークと識別子)も FileIO の上で
     /// (`BookRowAnchors`。2026-10-11 の規約監査 ―― 以前はストアがメインで作っていた)。解けなければ nil(行は手がかり無しで作る)。
     private func anchorsForNewRow(forBookID bookID: String) async -> BookRowAnchors? {
-        guard sources.layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return nil }
-        let material = StoredBookLocator.material(
-            forBookID: bookID, bookmarkStore: sources.bookmarkStore, layoutStore: sources.layoutStore,
-            metadataStore: sources.metadataStore
-        )
+        guard savedData.layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return nil }
+        let material = StoredBookLocator.material(forBookID: bookID, savedData: savedData)
         guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
         return await BookRowAnchors.gather(url)
     }

@@ -32,12 +32,7 @@ struct LibraryCleanupTests {
         }
 
         func makeViewModel() -> LibraryCleanupViewModel {
-            LibraryCleanupViewModel(
-                collectionStore: library.collections,
-                bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-                metadataStore: library.metadata, folderAccess: folderAccess,
-                readingStates: library.readingStates
-            )
+            LibraryCleanupViewModel(savedData: library.savedData, folderAccess: folderAccess)
         }
 
         /// この画面から見えるぶんだけの本。
@@ -253,10 +248,7 @@ struct LibraryCleanupTests {
         // ほかの所が消す・付け替える(知らせは受けない)。
         env.library.bookmarks.delete(ids: Set(env.library.bookmarks.bookmarks(forBookID: second).map(\.id)), bookIDs: [second])
         let moved = env.id("first-moved.cbz")
-        await BookRecordRelocator(
-            bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts, metadataStore: env.library.metadata,
-            collectionStore: env.library.collections, readingStates: env.library.readingStates
-        ).apply(FileSystemChange(relocations: [.init(from: URL(filePath: first), to: URL(filePath: moved))])).value
+        await BookRecordRelocator(bookSavedData: env.library.savedData).apply(FileSystemChange(relocations: [.init(from: URL(filePath: first), to: URL(filePath: moved))])).value
         // 待ち: 起きないこと(知らせで読み直さないのを確かめる間)
         try await Task.sleep(for: .milliseconds(100))
         #expect(Set(viewModel.rows.map(\.bookID)) == [first, second])

@@ -117,6 +117,9 @@ final class AppStores: ObservableObject {
     let autoRenameService: AutoRenameService
     /// アプリ自身が移した本の保存データの付け替え役(BookRecordRelocator)。
     let bookRecordRelocator: BookRecordRelocator
+    /// 本ごとの保存データの窓口(付け替え・削除・行のある本・補完・鍵の直し ―― 2026-12-08、保存データの読み書きの共通化の段 4、仕様 M2)。
+    /// メニューバーは読まない(何も publish しない)。
+    let bookSavedData: BookSavedData
     /// ファイル・フォルダの同定の記録(FileRecordStore。2026-12-06、docs/plans/file-identity-plan-2026-12-06.md)。段 1 では表を保つ
     /// だけで、どの機能もまだ読まない。メニューバーは読まないので allObjectWillChangePublishers には足さない。
     let fileRecords: FileRecordStore
@@ -230,6 +233,12 @@ final class AppStores: ObservableObject {
             cachedPageList: { bookID in await bookDiskCaches?.pageLists.pageList(forBookID: bookID)?.pages },
             isLibraryFeatureEnabled: isLibraryEnabled
         )
+        bookSavedData = BookSavedData(
+            bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
+            collectionStore: collectionStore, readingStates: readingStateStore, coverExtractor: collectionCoverExtractor,
+            // ページ一覧のキャッシュは今までの削除役と同じ既定(テストの中では nil。注入を Dependencies へ寄せるのは段 7)。
+            pageListCache: BookSavedData.defaultPageListCache
+        )
         fileBrowserThumbnails = FileBrowserThumbnailProvider(
             diskCache: dependencies.fileBrowserThumbnailDiskCache,
             collectionStore: collectionStore, coverStore: collectionCoverStore, layoutStore: layoutStore
@@ -331,9 +340,8 @@ final class AppStores: ObservableObject {
         metadataGenerator = MetadataGenerator(
             metadataStore: metadataStore, rulesStore: metadataRulesStore, corpusStore: metadataCorpusStore,
             secretFolders: secretFolderStore,
-            knownBooks: { [bookmarkStore, layoutStore, readingStateStore] in
-                KnownBooks.collectWithoutFeatures(bookmarkStore: bookmarkStore, layoutStore: layoutStore, readingStates: readingStateStore)
-            },
+            // 機能に属さない保存データを持つ本(補正などだけの本は入れない ―― 仕様 §10 の Q4)。
+            knownBooks: { [bookSavedData] in bookSavedData.bookIDsWithFeatureFreeData(includingCollections: false) },
             probe: { [weak recordsForProbe] bookIDs in
                 // 行の無い本は記録どおりの場所に在るか。同定の記録の使うときの判定で確かめる(2026-12-06、段 3d の 2。以前はここで
                 // 4 つの表のブックマークを集めて、本ごとに期限を付けて自前で確かめていた ―― probeExistence)。応答しない共有の期限と、
@@ -372,11 +380,7 @@ final class AppStores: ObservableObject {
             catalogForAccess?.handleFolderAccessGained()
         }
 
-        bookRecordRelocator = BookRecordRelocator(
-            bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, collectionStore: collectionStore, readingStates: readingStateStore,
-            coverExtractor: collectionCoverExtractor
-        )
+        bookRecordRelocator = BookRecordRelocator(bookSavedData: bookSavedData)
         // テストの中で走る実物のアプリでは繋がない(テストの操作で、開発機の本物の保存データとよく使う項目を書き換えない。
         // Dependencies.live() が箱を nil にする)。テストが組み立てるときは、そのテストの箱を渡して配線を確かめる。
         if let changeCenter = dependencies.changeCenter {
@@ -440,10 +444,7 @@ final class AppStores: ObservableObject {
                 _ = try? await FileIO.withDeadline(Self.launchFolderAccessWaitLimit) { @MainActor in
                     await folderAccess.waitForPendingResolutions()
                 }
-                await NonBookFolderSweeper.sweep(
-                    collectionStore: self.collectionStore,
-                    bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore, metadataStore: self.metadataStore,
-                    readingStates: self.readingStateStore)
+                await NonBookFolderSweeper.sweep(savedData: self.bookSavedData)
             }
             // 記録の無いフォルダの設定を登録する(段 5。FileRecordStore.registerFolderSettings ―― 外での移動・「見つからない」の
             // 判定は共通の部品が受け持つ。以前は FolderSettingBookmarks が設定ごとの控えで追っていた)。
@@ -510,7 +511,7 @@ final class AppStores: ObservableObject {
     ///   `backfillFileNodeIdentifier`)。ブックマーク・レイアウト・メタデータと**4つ揃えて**付け替える ―― コレクションの行だけ
     ///   古いパスに残すと、その行から`bookID`で引く表紙の指定とメタデータが外れる(いったんは止めていた。2026-09-21 の監査の D2)
     /// - 保存データの書き出し・読み込み・削除(コレクションも対象のまま)
-    /// - 「このアプリが知っている本」の一覧と、本の実体へ届くための最後の手がかり(`KnownBooks.collect`・
+    /// - 「このアプリが知っている本」の一覧と、本の実体へ届くための最後の手がかり(`BookSavedData` の行のある本の集合・
     ///   `CollectionStore.allRegisteredBookIDs` ―― 「メタデータの編集」「本の書き出し」「保存データの削除」「コレクション表紙の
     ///   読み込み」)。コレクションにしか無い本も編集・書き出しの対象(本へ届く手がかりは同定の記録が持つ)
     /// これらは登録した本の全件フェッチを伴う(1回引けばキャッシュに残る)。**止めるのは「ライブラリのためだけの仕事」で、
@@ -625,10 +626,10 @@ final class AppStores: ObservableObject {
     }
 
     /// どこからも指されていない同定の記録を消す(起動時に 1 回。仕様 §1 ―― `FileRecordStore.pruneUnreferenced`)。記録を引く所を
-    /// すべて集める: 保存データの本(`KnownBooks`。コレクションの本はライブラリ機能が OFF でも)・フォルダの設定(書き出しの固定の保存先を
+    /// すべて集める: 行のある本(`BookSavedData.bookIDsWithRows`。コレクションの本はライブラリ機能が OFF でも)・フォルダの設定(書き出しの固定の保存先を
     /// 含む)・履歴・前回の本・フォルダを選ぶパネルの控え・外部のカバー画像・いまビューアで開いている本。**記録を引く所を新しく足したら、
-    /// ここにも足す**(足し忘れると、その記録のブックマーク ―― 許可 ―― が次の起動で消える)。メインで値を集めるだけ(KnownBooks は
-    /// 起動時の `pruneParsedOnlyMetadata` と同じ量)。
+    /// ここにも足す**(足し忘れると、その記録のブックマーク ―― 許可 ―― が次の起動で消える)。メインで値を集めるだけ(窓口の写しの
+    /// 集合の和。起動時の `pruneParsedOnlyMetadata` と同じ量)。
     func pruneUnreferencedFileRecords() {
         fileRecords.pruneUnreferenced(keeping: referencedFileRecordPaths())
     }
@@ -636,9 +637,8 @@ final class AppStores: ObservableObject {
     /// 記録の掃除で残すパス(どこかの機能が持っているパス)。2026-12-07 に `pruneUnreferencedFileRecords` から取り出した(中身は同じ)。
     /// 段 0 のテストが今の一覧として写す(docs/plans/db-access-plan-2026-12-07.md の段 6 で、保存の登録表から作る一覧と比べる)。
     func referencedFileRecordPaths() -> Set<String> {
-        var keep = KnownBooks.collect(from: KnownBooks.Sources(
-            metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, readingStates: readingStateStore))
+        // 行のある本すべて(読みだけのメタデータの行の本も ―― メタデータの編集ウインドウ・インスペクタが記録へ作った手がかりを残す。仕様 §10 の Q3)。
+        var keep = bookSavedData.bookIDsWithRows
         keep.formUnion(folderSettingPaths())
         keep.formUnion(recentFiles.entries.map(\.path))
         if case .path(let path)? = LastActiveBookStore.recorded(defaults: dependencies.defaults) { keep.insert(path) }
@@ -682,12 +682,10 @@ final class AppStores: ObservableObject {
     /// 記録がまだ無い対象フォルダ(一度も探していない)の中の行は残す(無いのではなく、まだ数えていないだけ)。
     /// ライブラリ機能が OFF の間もコレクションの本は数える(「このアプリが知っている本」の一覧は止めない仕事。
     /// `applyLibraryFeature` のコメント)。
-    private func pruneParsedOnlyMetadata() {
-        var known = KnownBooks.collect(from: KnownBooks.Sources(
-            metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore,
-            readingStates: readingStateStore
-        ), includingMetadata: false)
+    /// 起動時に 1 回(テストは直に呼んで、残す本の顔ぶれを入口から確かめる ―― 段 4。アプリの動きは変えない)。
+    func pruneParsedOnlyMetadata() {
+        // 機能に属さない保存データを持つ本 + コレクションの本(補正などだけの本は入れない ―― 仕様 §10 の Q4)。
+        var known = bookSavedData.bookIDsWithFeatureFreeData(includingCollections: true)
         known.formUnion(metadataCorpusStore.collectionBookIDs)
         known.formUnion(metadataCorpusStore.smartLibraryBookIDs)
         let recordedRoots = Set(metadataCorpusStore.record.smartLibrary.keys)

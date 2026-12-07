@@ -183,6 +183,8 @@ struct BookmarkEditorView: View {
     @ObservedObject var layoutStore: LayoutStore
     /// 読書位置の窓口(右ペインの「最後に表示していた向き」へ渡すだけ。何も publish しない。2026-12-08、段 2)。
     @EnvironmentObject private var readingStates: ReadingStateStore
+    /// 本ごとの保存データの窓口(名前の付いた削除・本の場所の材料 ―― 2026-12-08、段 4)。何も publish しない。
+    @EnvironmentObject private var bookSavedData: BookSavedData
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
     @EnvironmentObject private var preferences: AppPreferences
 
@@ -929,8 +931,8 @@ struct BookmarkEditorView: View {
                 Button("Delete", role: .destructive) {
                     if let bookID = pendingDeleteLayoutBookID, stillListed(bookID) {
                         // 確認文が言うとおり狭義のレイアウトだけ(コレクション表紙・切り出し位置・書き出し用のカバーは残す。
-                        // 2026-10-04 の監査 BE-2 まで行ごと消していた。BookDataDeletion)。
-                        BookDataDeletion.deleteLayout(forBookID: bookID, layoutStore: layoutStore)
+                        // 2026-10-04 の監査 BE-2 まで行ごと消していた。名前の付いた消し方は本ごとの保存データの窓口 ―― BookSavedData、段 4)。
+                        bookSavedData.deleteLayout(forBookID: bookID)
                     }
                     pendingDeleteLayoutBookID = nil
                     // 上のブックマーク全削除と同じ理由(ユーザー要望)。
@@ -954,10 +956,8 @@ struct BookmarkEditorView: View {
                 Button("Cancel", role: .cancel) { pendingDeleteBookmarksAndLayoutBookID = nil }
                 Button("Delete", role: .destructive) {
                     if let bookID = pendingDeleteBookmarksAndLayoutBookID, stillListed(bookID) {
-                        // レイアウトは上の「レイアウトをすべて削除」と同じ範囲(監査 BE-2。BookDataDeletion)。
-                        BookDataDeletion.deleteBookmarksAndLayout(
-                            forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore
-                        )
+                        // レイアウトは上の「レイアウトをすべて削除」と同じ範囲(監査 BE-2。BookSavedData)。
+                        bookSavedData.deleteBookmarksAndLayout(forBookID: bookID)
                     }
                     pendingDeleteBookmarksAndLayoutBookID = nil
                     // 上のブックマーク全削除・レイアウト全削除と同じ理由(ユーザー要望)。
@@ -973,6 +973,7 @@ struct BookmarkEditorView: View {
                 BulkRenameBookmarksSheet(bookID: target.bookID)
                     .environmentObject(bookmarkStore)
                     .environmentObject(layoutStore)
+                    .environmentObject(bookSavedData)
                     .environmentObject(preferences)
                     .environmentObject(preferences.appearance)
             }
@@ -1131,7 +1132,7 @@ struct BookmarkEditorView: View {
 
         // 場所の解決はメインの外で、期限つき(StoredBookLocator。2026-10-04 の監査 O-12 ―― 以前はメインで同期に `.userOpen` の
         // 解決をして、電源の落ちた NAS の本では約 30 秒アプリ全体が止まった)。ゴミ箱の中まで追った場所は「見つからない」(O-11)。
-        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
+        let material = StoredBookLocator.material(forBookID: bookID, savedData: bookSavedData)
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(待つ間にその窓で別の本を頼んで
         // いたら開かない ―― 後から頼んだ方が勝つ。AppState.OpenIntent、2026-10-04 のレビューの R7-3)。
         let intent = AppState.beginOpenIntentForAnyWindow()
@@ -1179,7 +1180,7 @@ struct BookmarkEditorView: View {
     /// openBook(bookID:)と同じ。
     private func openBook(bookID: String, to destination: BookOpenDestination) {
         // 解決は openBook(bookID:) と同じ(メインの外・期限つき・ゴミ箱の中は見つからない。監査 O-12・O-11)。
-        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
+        let material = StoredBookLocator.material(forBookID: bookID, savedData: bookSavedData)
         // 新しい窓・タブなので、どの窓の本とも競わない(開く意図は見ない)。待つ間に編集ウインドウを閉じたらやめる(R7-3)。ほかの
         // 「開く」では取り消さない ―― 続けて 2 冊を新しいタブで開くと、先の 1 冊が黙って開かれなかった(PendingBookOpens。
         // 2026-10-04 のレビューの RC-3)。
@@ -1409,6 +1410,8 @@ private struct BookmarkDetailPane: View {
     @ObservedObject var bookmarkStore: BookmarkStore
     @ObservedObject var layoutStore: LayoutStore
     let preferences: AppPreferences
+    /// 本ごとの保存データの窓口(本の場所の材料 ―― 2026-12-08、段 4)。何も publish しない。
+    @EnvironmentObject private var bookSavedData: BookSavedData
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
     @Environment(\.openWindow) private var openWindow
 
@@ -2275,37 +2278,8 @@ private struct BookmarkDetailPane: View {
     ///   番号が**従来順**として解釈される(Bookmark.pageKeyのコメント参照)。この画面の行は
     ///   実効順の番号を持っているため、並びが入れ替わる本では別のページの鍵が焼き付いてしまう。
     private func addBookmark(atPageIndex pageIndex: Int?, pageKey: String) {
-        guard let pageIndex else { return }
-        let pagePrefix = String(localized: "Page", language: preferences.effectiveLocale)
-        // ユーザー要望: ここで新規作成するブックマークにもファイルノード識別子(iノード番号)を
-        // 記録したい。この本を今開いているとは限らないため、ViewerViewModel.addBookmarkのように
-        // 既に読み込み済みのbook.sourceURLを使うことはできず、都度解決する
-        // (解決できなければnilのままでよく、従来通りinode無しで作成される)。
-        //
-        // 解決はメインアクターの外で行う。セキュリティスコープ付きブックマークの解決と存在確認は、
-        // 対象が未接続の外付け/ネットワークボリュームを指していると秒単位ブロックしうるため、
-        // メインスレッドで行うとブックマークを1つ付けるだけで画面が固まる
-        // DBを読む部分だけをここで済ませ、Sendableな値だけを渡す。場所は保存データから本の場所を割り出す 1 つの口で
-        // (StoredBookLocator。2026-12-06、同定の共通化の段 3e。以前はレイアウトの行のブックマークだけを LayoutStore.resolvedURL で解いていた)。
-        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
-        let targetBookID = bookID
-        Task {
-            // FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-            let fileNodeIdentifier = await FileIO.perform {
-                () -> FileNodeIdentifier? in
-                guard let url = StoredBookLocator.resolveNow(material, purpose: .background) else {
-                    return nil
-                }
-                let didAccess = url.startAccessingSecurityScopedResource()
-                defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-                return FileNodeIdentifier.current(for: url)
-            }
-            bookmarkStore.addBookmark(
-                bookID: targetBookID, pageIndex: pageIndex, pageKey: pageKey,
-                name: "\(pagePrefix) \(pageIndex + 1)",
-                fileNodeIdentifier: fileNodeIdentifier
-            )
-        }
+        // その場で足す(点検表 F10 ―― 以前の識別子を求める待ちと、それを消した理由は BookmarkStore.addPageBookmark)。
+        bookmarkStore.addPageBookmark(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, locale: preferences.effectiveLocale)
     }
 
     /// サムネイルのダブルクリックでそのページへジャンプする(4.2節)。
@@ -2330,7 +2304,7 @@ private struct BookmarkDetailPane: View {
         // 場所はブックマーク → レイアウトの順に、メインの外で期限つきで解決する(StoredBookLocator。2026-10-04 の監査 BE-12・O-12 ――
         // 以前はレイアウトの行だけをメインで同期に解決し、ブックマークしか持たない本は左ペインのダブルクリックでは開けるのに
         // ここでは「見つかりません」だった)。ゴミ箱の中まで追った場所は「見つからない」(O-11)。
-        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
+        let material = StoredBookLocator.material(forBookID: bookID, savedData: bookSavedData)
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(R7-3。左ペインの openBook(bookID:) と同じ)。
         let intent = AppState.beginOpenIntentForAnyWindow()
         pendingOpen.startReplacing {

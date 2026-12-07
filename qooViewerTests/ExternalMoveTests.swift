@@ -12,10 +12,7 @@ import Testing
 @MainActor
 struct ExternalMoveTests {
     private func makeRelocator(_ library: InMemoryLibrary) -> BookRecordRelocator {
-        BookRecordRelocator(
-            bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, readingStates: library.readingStates
-        )
+        BookRecordRelocator(bookSavedData: library.savedData)
     }
 
     /// 利用者が登録した(ロックした)メタデータの行を、ブックマークと識別子つきで作る。

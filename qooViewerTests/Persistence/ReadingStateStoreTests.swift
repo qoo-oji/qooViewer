@@ -173,7 +173,7 @@ struct ReadingStateStoreTests {
         #expect(harness.library.readingStates.value(forBookID: book.id)?.lastPageIndex == 2, "先の窓が新しい行へ書いた")
     }
 
-    @Test("V2・O4: 書き出し後の片付け(discard)は行を消して保存し、削除の知らせを出す(同じ本を開いているほかの窓も止まる)")
+    @Test("V2・O4・D-22: 書き出し後の片付け(BookSavedData.deleteAfterExport)は読書位置を消して保存し、削除の知らせを出す(書き出した窓も、同じ本を開いているほかの窓も止まる)")
     func discardingAfterExportPostsTheDeletion() async throws {
         let harness = try ViewerHarness(label: "reading-store-discard")
         defer { harness.close() }
@@ -184,10 +184,14 @@ struct ReadingStateStoreTests {
         let second = await harness.open(book)
         first.jump(toPageIndex: 2)
         await first.settle()
-        first.discardReadingState()
+        // 以前は書き出した窓のビューアが自分で `discardReadingState` を呼んでいた(2026-12-08、段 4 で本ごとの保存データの窓口へ ―― 表 D の D-22)。
+        harness.library.savedData.deleteAfterExport(forBookID: book.id)
         #expect(notices.bookIDs == [book.id])
         #expect(harness.library.readingStates.value(forBookID: book.id) == nil)
         #expect(!harness.library.context.hasChanges, "消した後に保存していない")
+        first.jump(toPageIndex: 3)
+        await first.settle()
+        #expect(harness.library.readingStates.value(forBookID: book.id) == nil, "書き出した窓が消えた本の行を書いた")
         second.jump(toPageIndex: 3)
         await second.settle()
         #expect(harness.library.readingStates.value(forBookID: book.id) == nil, "知らせを受けた窓が消えた本の行を書いた")

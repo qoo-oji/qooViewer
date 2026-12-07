@@ -32,6 +32,7 @@ struct OpenIdentityTests {
             state.layoutStore = library.layouts
             state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
             state.collectionStore = library.collections
             state.recentFiles = recentFiles
             return state
@@ -207,8 +208,7 @@ struct OpenIdentityTests {
         let moved = env.temporary.file("after.cbz")
         try FileManager.default.moveItem(at: original, to: moved)
 
-        let material = StoredBookLocator.material(
-            forBookID: original.path, bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts)
+        let material = StoredBookLocator.material(forBookID: original.path, savedData: env.library.savedData)
         #expect(material.bookmarks.first == bookmark)
         guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else {
             Issue.record("記録のブックマークで見つからなかった"); return

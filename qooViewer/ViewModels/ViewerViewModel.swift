@@ -4269,23 +4269,9 @@ final class ViewerViewModel: ObservableObject {
         reloadLayoutData()
     }
 
-    /// 書き出し後の後始末(環境設定「レイアウト」の「保存データ: 削除」)で、この本の
-    /// 読書位置(BookReadingState)を削除する。
-    ///
-    /// この本を開いたままでも呼べるように、ViewerViewModel自身に持たせてある。DBの行を
-    /// 消すだけでは、この後もページを送るたびに`persistState()`が削除済みの行へ書き込もうと
-    /// してしまうため、保留中の保存を捨て、以後の保存を止めるところまでを1つの操作にする
-    /// (readingStateDiscardedのコメント参照)。
-    func discardReadingState() {
-        guard !skipsPersistence, !readingStateDiscarded, let readingStateHandle else { return }
-        stopWritingReadingState()
-        // 窓口が消して保存し、`.bookReadingStatesDidDelete` を出す(同じ本を開いているほかの窓も以後書かない ―― V2)。
-        readingStates.discard(readingStateHandle)
-    }
-
-    /// 以後readingStateへ書かない(保留中の保存も捨てる)。行そのものは消さない ―― 他所
-    /// (LibraryCleanupViewModel)が既に消した行に対して使う(readingStatesDeleteObserver参照)。
-    /// discardReadingStateはこれに削除を足したもの。
+    /// 以後readingStateへ書かない(保留中の保存も捨てる)。行そのものは消さない ―― 他所(本ごとの保存データの削除・書き出し後の片付け
+    /// ―― どちらも BookSavedData)が既に消した行に対して使う(readingStatesDeleteObserver参照)。以前は書き出し後の片付けのために、これに
+    /// 削除を足した `discardReadingState` もあった(2026-12-08、段 4 で本ごとの保存データの窓口へ移した ―― 表 D の D-22)。
     private func stopWritingReadingState() {
         // まとめ待ちの保存は窓口のもの(共有の `ModelContext` 全体を保存するだけで、消した行へは書かない)なので取り消さない。この窓からは以後予約しない。
         hasScheduledSave = false

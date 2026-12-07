@@ -90,31 +90,21 @@ final class LibraryCleanupViewModel: ObservableObject {
     /// 表示し、確認ダイアログでも件数を必ず見せる。
     @Published var selectedBookIDs: Set<String> = []
 
-    private let collectionStore: CollectionStore
-    private let bookmarkStore: BookmarkStore
-    private let layoutStore: LayoutStore
-    private let metadataStore: BookMetadataStore
+    /// 本ごとの保存データの窓口(一覧の母体・削除 ―― 2026-12-08、段 4。以前は 4 つのストアと読書位置の窓口を受け取り、母体の数え上げと
+    /// 削除役へ並べ直していた。表 D の D-27)。行ごとの数(コレクション・ブックマーク・レイアウト・メタデータ)は窓口の持つストアから読む。
+    private let savedData: BookSavedData
+    private var collectionStore: CollectionStore { savedData.collectionStore }
+    private var bookmarkStore: BookmarkStore { savedData.bookmarkStore }
+    private var layoutStore: LayoutStore { savedData.layoutStore }
+    private var metadataStore: BookMetadataStore { savedData.metadataStore }
     private let folderAccess: FolderAccessStore
-    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は共有の `ModelContext` を受け取って数え上げ・削除役へ渡していた)。
-    private let readingStates: ReadingStateStore
 
     /// 絞り込み前の全行。
     private var allRows: [Row] = []
 
-    init(
-        collectionStore: CollectionStore,
-        bookmarkStore: BookmarkStore,
-        layoutStore: LayoutStore,
-        metadataStore: BookMetadataStore,
-        folderAccess: FolderAccessStore,
-        readingStates: ReadingStateStore
-    ) {
-        self.collectionStore = collectionStore
-        self.bookmarkStore = bookmarkStore
-        self.layoutStore = layoutStore
-        self.metadataStore = metadataStore
+    init(savedData: BookSavedData, folderAccess: FolderAccessStore) {
+        self.savedData = savedData
         self.folderAccess = folderAccess
-        self.readingStates = readingStates
         reload()
     }
 
@@ -129,15 +119,12 @@ final class LibraryCleanupViewModel: ObservableObject {
     /// 「開き直せば最新になる」は `setPresented(true)` が作り直すことで成り立つ ―― 2026-10-04 の監査 TW-7 までは、この ViewModel が
     /// 閉じても残る(`Window` シーン)のに開き直しで何も読み直さず、一覧も実在の判定も最初に開いたときのままだった。
     ///
-    /// 母体は `KnownBooks`(メタデータの編集ウインドウと同じ数え方。以前は自前で集め、コレクション表紙の指定だけの本が漏れた)。
-    /// ただし**ファイル名の読みだけのメタデータの行**(`isParsedOnly`)は「保存データ」に数えない(2026-09-22 の監査。解析した本は
-    /// すべて行を持つので、数えるとスマートライブラリの対象フォルダの全冊が並んだ)。
+    /// 母体は本ごとの保存データの窓口の「保存データを持つ本」(`BookSavedData.bookIDsWithSavedData` ―― V5 の基。以前は `KnownBooks` に
+    /// 手を入れたメタデータの行を足していた。補正・切り出し位置・指紋・印だけの本も出る ―― 仕様 §10 の Q1)。**ファイル名の読みだけの
+    /// メタデータの行**(`isParsedOnly`)は「保存データ」に数えない(2026-09-22 の監査。解析した本はすべて行を持つので、数えると
+    /// スマートライブラリの対象フォルダの全冊が並んだ)。
     func reload() {
-        var bookIDs = KnownBooks.collect(from: KnownBooks.Sources(
-            metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, readingStates: readingStates
-        ), includingMetadata: false)
-        bookIDs.formUnion(metadataStore.registeredBookIDs.filter(hasUserMetadata))
+        let bookIDs = savedData.bookIDsWithSavedData
 
         allRows = bookIDs
             .map { bookID in
@@ -196,6 +183,9 @@ final class LibraryCleanupViewModel: ObservableObject {
             searchText = ""
             // 閉じたウインドウのために確かめ続けない(開き直したら全部やり直す)。
             existenceScanTask?.cancel()
+            // 「場所を指定…」の後の待ちもやめる(閉じたウインドウの一覧は読み直さない)。
+            relocationWaits.values.forEach { $0.cancel() }
+            relocationWaits.removeAll()
             existenceScanTask = nil
             isCheckingExistence = false
         }
@@ -229,15 +219,26 @@ final class LibraryCleanupViewModel: ObservableObject {
     func locate(_ row: Row, undo: DataUndoStack?, locale: Locale) {
         let locating = FileLocating(
             fileRecords: collectionStore.fileRecords, collectionStore: collectionStore, undo: undo, locale: locale)
+        // 見張りは `locate` の前に作る(付け替えの知らせは、`locate` が外すかを尋ねている間に届きうる ―― FileLocating.RelocationWatch)。
+        let watch = FileLocating.RelocationWatch()
+        let waitID = UUID()
         Task { @MainActor [weak self] in
-            guard await locating.locate(bookID: row.bookID, name: row.fileName).isRelocated else { return }
-            await FileLocating.waitForRelocation()
-            guard let self, self.isPresented else { return }
+            guard case .relocated(_, _, let from) = await locating.locate(bookID: row.bookID, name: row.fileName),
+                  let self, self.isPresented else { return }
+            // 自分の付け替えの知らせを待つ(期限は置かない。閉じたら `setPresented(false)` が取り消す)。
+            let wait = Task { await watch.wait(for: from) }
+            self.relocationWaits[waitID] = wait
+            await wait.value
+            self.relocationWaits[waitID] = nil
+            guard !wait.isCancelled, self.isPresented else { return }
             self.existenceByBookID[row.bookID] = nil
             self.locatableBookIDs.remove(row.bookID)
             self.reload()
         }
     }
+
+    /// 「場所を指定…」の後の、付け替えの知らせの待ち(閉じたら取り消す ―― `setPresented(false)`)。
+    private var relocationWaits: [UUID: Task<Void, Never>] = [:]
 
     private func rebuildRows() {
         var filtered = allRows
@@ -359,10 +360,7 @@ final class LibraryCleanupViewModel: ObservableObject {
     /// コレクションの所属も対象に含めており、一覧のインジケータで登録の有無が分かるようにしてある
     /// (削除前に確認ダイアログで何が消えるのかを明示する。LibraryCleanupWindow参照)。
     func deleteAllData(forBookIDs bookIDs: [String]) {
-        BookSavedDataEraser(
-            collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates
-        ).deleteAllData(forBookIDs: bookIDs)
+        savedData.deleteAllData(forBookIDs: bookIDs)
         // 消した本の実在判定の結果は用済み。残しておくと、同じパスの本が後からまた
         // 現れたときに古い判定を引き継いでしまう。
         for bookID in bookIDs {

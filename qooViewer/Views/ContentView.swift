@@ -22,6 +22,7 @@ struct ContentView: View {
     /// ViewerView経由でViewerViewModelへ渡す。
     private var metadataStore: BookMetadataStore { UnobservedStores.required(unobservedStores.metadataStore) }
     private var readingStates: ReadingStateStore { UnobservedStores.required(unobservedStores.readingStates) }
+    private var bookSavedData: BookSavedData { UnobservedStores.required(unobservedStores.bookSavedData) }
     private var collectionStore: CollectionStore { UnobservedStores.required(unobservedStores.collectionStore) }
     @EnvironmentObject private var favoriteLocations: FavoriteLocationStore
     /// 起動の調整役は購読のまま(2026-10-05 のコードレビュー)。ほかのウインドウで本を開く・閉じると知らせ(手前の本のウインドウと
@@ -1169,6 +1170,7 @@ struct ContentView: View {
         appState.layoutStore = layoutStore
         appState.metadataStore = metadataStore
         appState.readingStates = readingStates
+        appState.bookSavedData = bookSavedData
         appState.collectionStore = collectionStore
         // 「同じ本を二重に開かない」判定のため
         // (AppState.open(request:reusesExistingWindow:)参照)。

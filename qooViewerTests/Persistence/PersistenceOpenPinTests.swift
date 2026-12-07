@@ -70,6 +70,7 @@ struct PersistenceOpenPinTests {
             state.layoutStore = library.layouts
             state.metadataStore = library.metadata
         state.readingStates = library.readingStates
+        state.bookSavedData = library.savedData
             state.collectionStore = library.collections
             state.recentFiles = recentFiles
             return state
