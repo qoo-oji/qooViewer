@@ -200,7 +200,8 @@ enum SmartLibraryTargetAdding {
                 refused.append(candidate.url)
             } else {
                 // 読む許可は渡された URL で(パネル・ドロップの許可はその URL に付く)。
-                folderAccess?.add(url: candidate.url)
+                // 登録の確かめは上の `prepareFolderSettings` で通っている(断られた物は `candidates` に無い)。
+                _ = await folderAccess?.add(url: candidate.url)
                 store.addFolder(path: candidate.path)
                 added.append(candidate.url)
             }

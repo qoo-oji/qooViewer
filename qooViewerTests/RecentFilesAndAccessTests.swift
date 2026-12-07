@@ -303,7 +303,7 @@ struct RecentFilesAndAccessTests {
         let temporary = try TemporaryDirectory("access-rename")
         let folder = try temporary.directory("granted")
         let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
-        #expect(store.add(url: folder))
+        #expect(await store.add(url: folder).coversFolder)
         let renamed = temporary.file("granted-renamed")
         try FileManager.default.moveItem(at: folder, to: renamed)
         #expect(!store.isPathCovered(renamed.appendingPathComponent("book.cbz")))
@@ -326,7 +326,7 @@ struct RecentFilesAndAccessTests {
         let folder = try temporary.directory("granted")
         let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
 
-        #expect(store.add(url: folder))
+        #expect(await store.add(url: folder).coversFolder)
         #expect(store.entries.map(\.url.path) == [folder.path])
         // 許可は同定の記録の印(段 10)。UserDefaults の一覧には書かない。
         #expect(library.fileRecords.isAccessGrant(folder.path))
@@ -351,8 +351,8 @@ struct RecentFilesAndAccessTests {
         let kept = try temporary.directory("kept")
         let gone = try temporary.directory("gone")
         let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
-        #expect(store.add(url: kept))
-        #expect(store.add(url: gone))
+        #expect(await store.add(url: kept).coversFolder)
+        #expect(await store.add(url: gone).coversFolder)
         try FileManager.default.removeItem(at: gone)
 
         // 開き直す(起動)と、消えたフォルダは開けない。以前は一覧からも消え、取り消す手段が無かった。
@@ -380,10 +380,10 @@ struct RecentFilesAndAccessTests {
         let gone = try temporary.directory("gone")
         let other = try temporary.directory("other")
         let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
-        #expect(store.add(url: gone))
+        #expect(await store.add(url: gone).coversFolder)
         try FileManager.default.removeItem(at: gone)
 
-        #expect(store.add(url: other))
+        #expect(await store.add(url: other).coversFolder)
         #expect(store.isPathCovered(other.appendingPathComponent("book.cbz")))
         #expect(store.grants.count == 2)
     }
@@ -398,7 +398,7 @@ struct RecentFilesAndAccessTests {
         let newParent = try temporary.directory("new-parent")
         let folder = try temporary.directory("old-parent/granted")
         let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
-        #expect(store.add(url: folder))
+        #expect(await store.add(url: folder).coversFolder)
         let moved = newParent.appendingPathComponent("granted", isDirectory: true)
         try FileManager.default.moveItem(at: folder, to: moved)
         // アプリの中で移した(ブックマークは移動を追うので、開き直した許可は動いた先を開く。記録したパスは元のまま)。
@@ -407,14 +407,14 @@ struct RecentFilesAndAccessTests {
         store.handleFileSystemChange(change)
         #expect(store.isPathCovered(moved.appendingPathComponent("book.cbz")))
 
-        #expect(store.add(url: oldParent))
+        #expect(await store.add(url: oldParent).coversFolder)
         #expect(store.isPathCovered(moved.appendingPathComponent("book.cbz")), "動いた先の許可が「元の親の配下」として消えた")
         #expect(store.grants.count == 2)
         #expect(FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults).grants.count == 2)
     }
 
     @Test("既に許可済みのフォルダの配下は、重ねて許可しない")
-    func aDescendantOfAGrantedFolderIsNotAddedAgain() throws {
+    func aDescendantOfAGrantedFolderIsNotAddedAgain() async throws {
         let suite = PreferencesSuite(label: "access")
         let library = try InMemoryLibrary(label: "access")
         defer { library.close() }
@@ -423,9 +423,9 @@ struct RecentFilesAndAccessTests {
         let child = try temporary.directory("parent/child")
         let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
 
-        #expect(store.add(url: parent))
+        #expect(await store.add(url: parent).coversFolder)
         // サンドボックスのアクセス許可は配下すべてに及ぶので、追加の処理は要らない。
-        #expect(store.add(url: child))
+        #expect(await store.add(url: child).coversFolder)
         #expect(store.entries.map(\.url.path) == [parent.path])
         // **実在しないファイル**で確かめる ―― この判定は「見つからない本」に対しても行われる。
         // `standardizedFileURL` は先頭の `/private` を実在するときだけ外すため、ここを実在する
@@ -435,7 +435,7 @@ struct RecentFilesAndAccessTests {
     }
 
     @Test("新しく許可したフォルダの配下にあたる既存の許可は、冗長なので取り除く")
-    func grantingAnAncestorRemovesTheRedundantChildren() throws {
+    func grantingAnAncestorRemovesTheRedundantChildren() async throws {
         let suite = PreferencesSuite(label: "access")
         let library = try InMemoryLibrary(label: "access")
         defer { library.close() }
@@ -444,13 +444,13 @@ struct RecentFilesAndAccessTests {
         let child = try temporary.directory("parent/child")
         let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
 
-        #expect(store.add(url: child))
-        #expect(store.add(url: parent))
+        #expect(await store.add(url: child).coversFolder)
+        #expect(await store.add(url: parent).coversFolder)
         #expect(store.entries.map(\.url.path) == [parent.path])
     }
 
     @Test("配下かどうかは、パスの区切りの単位で比べる")
-    func coverageIsComparedComponentWise() throws {
+    func coverageIsComparedComponentWise() async throws {
         let suite = PreferencesSuite(label: "access")
         let library = try InMemoryLibrary(label: "access")
         defer { library.close() }
@@ -459,7 +459,7 @@ struct RecentFilesAndAccessTests {
         let sibling = try temporary.directory("coverage")
         let store = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
 
-        #expect(store.add(url: granted))
+        #expect(await store.add(url: granted).coversFolder)
         // 単純な前方一致だと "…/cover" が "…/coverage" にも一致してしまう。
         // ここも実在しないファイルで確かめる(上のテストのコメント参照)。
         #expect(store.isPathCovered(granted.appendingPathComponent("book.cbz")))

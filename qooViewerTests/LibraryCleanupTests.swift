@@ -217,7 +217,7 @@ struct LibraryCleanupTests {
         let env = try Environment()
         defer { env.close() }
         // 「見つかりません」と言えるのは許可済みのフォルダの中だけ(外では「不明」)。
-        #expect(env.folderAccess.add(url: env.temporary.url))
+        #expect(await env.folderAccess.add(url: env.temporary.url).coversFolder)
         let bookID = env.id("away.cbz")
         env.library.bookmarks.addBookmark(bookID: bookID, pageIndex: 0, name: "b")
         let viewModel = env.makeViewModel()

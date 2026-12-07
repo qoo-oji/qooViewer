@@ -269,28 +269,91 @@ final class FolderAccessStore: ObservableObject {
         for observer in volumeObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 
+    /// 許可を足した結果(呼び出し側が断った理由を知らせる ―― CLAUDE.md「断ったら知らせる」。`refusalMessage`)。
+    enum AddOutcome: Equatable {
+        /// 足した(または同じパスの許可を足し直した)。
+        case granted
+        /// 祖先のフォルダがもう許可されていた(足すものは無い)。
+        case alreadyCovered
+        /// 登録の確かめが断った(リンク・エイリアス・ゴミ箱の中)。
+        case refused(FileRegistration.Refusal)
+        /// 確かめられなかった・ブックマークを作れなかった(応答しない共有・消えていた)。
+        case failed
+
+        /// そのフォルダを読めるようになった(足した・もう覆われていた)。
+        var coversFolder: Bool { self == .granted || self == .alreadyCovered }
+    }
+
+    /// 足す前の確かめの期限(応答しない共有の上のフォルダを落とされても待ち続けない)。
+    nonisolated static let inspectionLimit: Duration = .seconds(5)
+
     /// フォルダへのアクセスを新たに許可する(既に同じパスがあれば入れ替える)。
     /// 指定したフォルダが、既に許可済みの別フォルダの配下(子孫)にあたる場合は、
     /// 新しいブックマークを重複して追加せず、既存の許可がそのまま使われる(すでに
     /// アクセス可能なため)。逆に、新しく許可するフォルダの配下にあたる既存の許可は、
     /// 冗長になるため取り除く(一覧を整理された状態に保つため)。
     ///
-    /// 許可は記録の印(段 10)。記録のパスはパネルが渡したパス(実体のパスと綴りが違えば、判定の「綴り違い」が付け替える)。
-    /// ブックマークの作成・解決はメインで(以前と同じ。利用者が今パネルで選んだフォルダ)。
+    /// **登録の確かめ(`FileRegistration.inspect`)を通す**(2026-12-07、PR #5 の 9 回目のレビュー・利用者の判断。CLAUDE.md「登録は
+    /// `FileRegistration.inspect`」): 記録のパスは実体のパスで、リンク・エイリアス・ゴミ箱の中の物は断る(`.refused` ―― 呼び出し側が
+    /// `refusalMessage` で知らせる)。確かめとブックマークの作成・解決は `FileIO` の上(期限 `inspectionLimit`)。以前はパネル・ドロップの
+    /// URL のまま記録し、メインでブックマークを作って解決していた。**戻った時点で `isPathCovered` は新しい答えを返す**(呼び出し側と
+    /// テストが当てにしている)。
     @discardableResult
-    func add(url: URL) -> Bool {
+    func add(url: URL) async -> AddOutcome {
         if isPathCovered(url) {
             // 既に祖先フォルダが許可済み。macOSのサンドボックスでは、フォルダへの
             // アクセス許可はその配下すべてに及ぶため、追加の処理は不要。
-            return true
+            return .alreadyCovered
         }
+        let inspected = try? await FileIO.withDeadline(Self.inspectionLimit) {
+            await FileIO.perform { () -> (outcome: FileRegistration.Outcome, resolved: URL?) in
+                let outcome = FileRegistration.inspect(url, makesBookmark: true)
+                guard case .accepted(let facts) = outcome, let data = facts.bookmark else { return (outcome, nil) }
+                return (outcome, BookmarkResolution.resolve(data))
+            }
+        }
+        guard let inspected else { return .failed }
+        switch inspected.outcome {
+        case .refused(let refusal):
+            return .refused(refusal)
+        case .notFound:
+            return .failed
+        case .accepted(let facts):
+            guard facts.bookmark != nil else { return .failed }
+            let realURL = URL(filePath: facts.path, directoryHint: .isDirectory)
+            if isPathCovered(realURL) { return .alreadyCovered }
+            grant(facts, resolved: inspected.resolved ?? url)
+            return .granted
+        }
+    }
 
-        guard let newData = try? url.bookmarkData(
-            options: .withSecurityScope,
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        ) else { return false }
-        let newPath = MountTable.normalized(url.path)
+    /// 断った理由の文(共通の文言 ―― `CollectionStore.refusedRegistrationMessage`)。断っていなければ nil。
+    static func refusalMessage(_ outcome: AddOutcome, locale: Locale) -> String? {
+        guard case .refused(let refusal) = outcome else { return nil }
+        return CollectionStore.refusedRegistrationMessage([refusal], locale: locale)
+    }
+
+    /// 結果を利用者へ知らせる(断った: 理由の警告 / 確かめられなかった: ビープ。足した・もう覆われていた: 何もしない)。トーストを
+    /// 持つ呼び出し側は `refusalMessage` をトーストで出してもよい。
+    static func report(_ outcome: AddOutcome, locale: Locale, window: NSWindow? = nil) async {
+        switch outcome {
+        case .granted, .alreadyCovered:
+            return
+        case .failed:
+            UserFeedback.beep()
+        case .refused:
+            guard let message = refusalMessage(outcome, locale: locale) else { return }
+            let alert = NSAlert()
+            alert.messageText = message
+            alert.addButton(withTitle: String(localized: "OK", language: locale))
+            _ = await WindowSheet.run(alert, for: window)
+        }
+    }
+
+    /// 確かめを通った許可を記録へ書き、開く(`add(url:)` の後半)。メインでは辞書の引きと開くことだけ。
+    private func grant(_ facts: FileRegistration.Facts, resolved: URL) {
+        let url = URL(filePath: facts.path, directoryHint: .isDirectory)
+        let newPath = MountTable.normalized(facts.path)
 
         // 同じパス、または新しく許可するフォルダの配下(子孫)にあたる既存の許可を取り除く。**照合は解決し直さずに**(2026-10-04 の
         // 監査 ST-16。以前は全部のブックマークをメインで解決して比べたので、応答しない共有の許可が 1 つあると、追加のたびに止まりえた)。
@@ -306,7 +369,7 @@ final class FolderAccessStore: ObservableObject {
         let closing = Set(redundant.map { openedPathByGrant[$0] ?? $0 })
         // 同じパスの許可を足し直す(ブックマークを取り直す)ときは、その記録の印は外さない。
         fileRecords.revokeAccess(paths: redundant.filter { $0 != newPath })
-        fileRecords.grantAccess(FileRegistration.Facts(path: newPath, isDirectory: true, bookmark: newData, node: nil))
+        fileRecords.grantAccess(FileRegistration.Facts(path: newPath, isDirectory: true, bookmark: facts.bookmark, node: facts.node))
         // 取り除いた許可の裏の解決も捨てる(2026-10-05 の監査 A4-F1)。残すと遅れて返った解決が採られ(`adoptResolvedFolder` は
         // 同じフォルダが開いていれば対応だけ足す)、新しい許可を取り消しても「ほかの許可が同じフォルダを開いている」として閉じず、
         // 環境設定の一覧には無いのにフォルダが終了まで開いたままになった。
@@ -315,14 +378,12 @@ final class FolderAccessStore: ObservableObject {
             openedPathByGrant[grantPath] = nil
         }
         close(paths: closing)
-        // 新しい許可だけを解決して開く(利用者が今パネルで選んだフォルダなので応答する。呼び出し側とテストは、戻った時点で
-        // `isPathCovered` が新しい答えを返すことを当てにしている)。
+        // 新しい許可だけを開く(解決は `add(url:)` が FileIO の上で済ませた。呼び出し側とテストは、戻った時点で `isPathCovered` が
+        // 新しい答えを返すことを当てにしている)。
         // `accessGained`(裏の解決で開いた、の知らせ)は送らない ―― 以前の追加と同じく、起動直後に見送った仕事のやり直しは頼まない
         // (`accessChanged` は送る)。
-        let resolved = BookmarkResolution.resolve(newData) ?? url
         adoptResolvedFolder(resolved, grant: newPath, announcesGain: false)
         rebuildGrants()
-        return true
     }
 
     /// 許可を取り消す(開いているフォルダから)。そのフォルダを開いた許可をすべて取り消す。

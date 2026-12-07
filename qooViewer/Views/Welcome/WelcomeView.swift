@@ -331,7 +331,7 @@ struct WelcomeView: View {
                 // シートで別のフォルダへ変えたときは、そのフォルダの許可は付いてこないので預けない。
                 if creation.fromDrop, creation.fromShelf, autoFolder == creation.autoFolder,
                    !folderAccess.isPathCovered(autoFolder) {
-                    folderAccess.add(url: autoFolder)
+                    await FolderAccessStore.report(await folderAccess.add(url: autoFolder), locale: preferences.effectiveLocale)
                 }
             }
             coverExtractor.enqueue(collectionStore.items(in: created, sort: .dateAddedAscending))

@@ -50,7 +50,7 @@ struct FolderAccessIdentityTests {
         let folder = try temporary.directory("granted")
         let first = try AppStoresHarness(label: "access-reset")
         defer { first.close() }
-        #expect(first.stores.folderAccess.add(url: folder))
+        #expect(await first.stores.folderAccess.add(url: folder).coversFolder)
         // ふだんは UserDefaults に書かない(許可は記録の 1 か所だけ)。
         #expect(first.defaults.object(forKey: FolderAccessStore.defaultsKey) == nil)
         first.stores.folderAccess.writeGrantsForReset()
@@ -128,6 +128,30 @@ struct FolderAccessIdentityTests {
 
     // MARK: - 共通の判定と付け替え
 
+    @Test("許可を足すときは登録の確かめを通す: 実体のパスで記録し、リンク・ゴミ箱の中のフォルダは断る(PR #5 の 9 回目のレビュー・利用者の判断)")
+    func addingAGrantGoesThroughTheRegistrationCheck() async throws {
+        let harness = try AppStoresHarness(label: "access-inspect")
+        defer { harness.close() }
+        let stores = harness.stores
+        let real = try harness.temporary.directory("real")
+        let link = harness.temporary.file("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let trashed = try harness.temporary.directory(".Trash/granted")
+
+        #expect(await stores.folderAccess.add(url: link) == .refused(.symbolicLink))
+        #expect(await stores.folderAccess.add(url: trashed) == .refused(.inTrash))
+        #expect(stores.folderAccess.grants.isEmpty)
+        #expect(FolderAccessStore.refusalMessage(.refused(.symbolicLink), locale: Locale(identifier: "en")) != nil)
+
+        // 途中にリンクがあるパスでも、記録は実体のパス。
+        let inside = try harness.temporary.directory("real/inner")
+        let throughLink = link.appendingPathComponent("inner", isDirectory: true)
+        #expect(await stores.folderAccess.add(url: throughLink) == .granted)
+        #expect(stores.folderAccess.grants.map(\.grantPath) == [canonical(inside)])
+        #expect(stores.fileRecords.record(forPath: MountTable.normalized(throughLink.path)) == nil, "リンクの綴りで記録を作った")
+        await settle(stores)
+    }
+
     @Test("Finder で名前を変えた許可フォルダに、判定で付いていく(以前は次の起動まで古いパス)")
     func grantsFollowOutsideRenamesThroughTheJudgement() async throws {
         let harness = try AppStoresHarness(label: "access-outside-rename")
@@ -136,7 +160,7 @@ struct FolderAccessIdentityTests {
         // 判定はアプリと同じ形(スコープ付きのブックマークを解き、取り直す)。素のブックマークで取り直すと、許可が開けない
         // (FolderAccessStore はスコープ付きで解く)。
         let folder = try harness.temporary.directory("granted")
-        #expect(stores.folderAccess.add(url: folder))
+        #expect(await stores.folderAccess.add(url: folder).coversFolder)
         let renamed = harness.temporary.file("granted-renamed")
         try FileManager.default.moveItem(at: folder, to: renamed)
 
@@ -156,7 +180,7 @@ struct FolderAccessIdentityTests {
         // 判定はアプリと同じ形(スコープ付きのブックマークを解き、取り直す)。素のブックマークで取り直すと、許可が開けない
         // (FolderAccessStore はスコープ付きで解く)。
         let folder = try harness.temporary.directory("granted")
-        #expect(stores.folderAccess.add(url: folder))
+        #expect(await stores.folderAccess.add(url: folder).coversFolder)
         let trashed = try harness.temporary.directory(".Trash").appendingPathComponent("granted", isDirectory: true)
         try FileManager.default.moveItem(at: folder, to: trashed)
 
@@ -187,7 +211,7 @@ struct FolderAccessIdentityTests {
         // 判定はアプリと同じ形(スコープ付きのブックマークを解き、取り直す)。素のブックマークで取り直すと、許可が開けない
         // (FolderAccessStore はスコープ付きで解く)。
         let folder = try harness.temporary.directory("granted")
-        #expect(stores.folderAccess.add(url: folder))
+        #expect(await stores.folderAccess.add(url: folder).coversFolder)
         // 写して消す(番号が変わるので、ブックマークでは追えない ―― 別のボリュームへ移したのと同じ形)。
         let moved = try harness.temporary.directory("elsewhere").appendingPathComponent("granted", isDirectory: true)
         try FileManager.default.copyItem(at: folder, to: moved)

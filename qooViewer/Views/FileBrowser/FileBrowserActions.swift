@@ -496,8 +496,13 @@ final class FileBrowserActions {
         // 操作されたウインドウのシート(2026-09-27。WindowSheet)。
         WindowSheet.beginChoosing(panel) { [self] urls in
             guard let granted = urls?.first else { return }
-            folderAccess?.add(url: granted)
-            state.reload()
+            let folderAccess = self.folderAccess
+            Task { @MainActor in
+                if let folderAccess {
+                    await FolderAccessStore.report(await folderAccess.add(url: granted), locale: locale)
+                }
+                state.reload()
+            }
         }
     }
 
@@ -520,11 +525,13 @@ final class FileBrowserActions {
         WindowSheet.beginChoosing(panel) { [self] urls in
             guard let granted = urls?.first,
                   preferences?.fileBrowserFeatureEnabled ?? true else { return }
-            folderAccess?.add(url: granted)
-            // 登録の確かめを通して実体のパスで足す(段 5)。リンク・ゴミ箱の中は足さずに知らせる。
+            // 登録の確かめを通して実体のパスで足す(段 5)。リンク・ゴミ箱の中は足さずに知らせる(許可の追加も同じ確かめで断るので、
+            // 知らせはよく使う項目の側の 1 回だけ)。
             if let favoriteLocations {
                 let locale = locale
+                let folderAccess = folderAccess
                 Task { @MainActor [weak self] in
+                    _ = await folderAccess?.add(url: granted)
                     let result = await favoriteLocations.addFolders([granted])
                     if let notice = CollectionStore.refusedRegistrationMessage(result.refused, locale: locale) {
                         self?.state?.showToast(notice)

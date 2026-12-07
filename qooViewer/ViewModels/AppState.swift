@@ -2490,7 +2490,9 @@ final class AppState: ObservableObject {
         panel.prompt = String(localized: "Grant Access", language: locale)
         panel.message = message
         guard let grantedURL = await WindowSheet.chooseURLs(panel, for: hostWindow)?.first else { return false }
-        _ = folderAccess?.add(url: grantedURL)
+        if let folderAccess {
+            await FolderAccessStore.report(await folderAccess.add(url: grantedURL), locale: locale, window: hostWindow)
+        }
         // ユーザーが親フォルダなど別の場所を選んだ場合でも、目的のフォルダが配下に入っていれば
         // 列挙できる。入っていなければこの後の読み込みが素直にエラーになる。
         return folderAccess?.isPathCovered(folderURL) ?? false

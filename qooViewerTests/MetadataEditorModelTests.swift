@@ -43,7 +43,7 @@ struct MetadataEditorModelTests {
         try registerBook(other, in: library)
         // 許可したフォルダ(以前の判定は許可の中でしか「無い」と言えなかった。2026-12-06 からの同定の記録の判定は許可を要らない)。
         let access = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
-        #expect(access.add(url: temporary.url))
+        #expect(await access.add(url: temporary.url).coversFolder)
         let center = FileSystemChangeCenter()
         let model = makeModel(library, books: [book.path, other.path], center: center, access: access)
         defer { model.close() }
