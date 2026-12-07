@@ -215,6 +215,14 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
         return bookPaths.contains { MountTable.path($0, isAtOrUnderAnyOf: touched) }
     }
 
+    /// `paths` のうち、この変更でそれ自身か祖先が変わった(移った・消えた・できた・置き換わった)もの。アプリのファイル操作の後に
+    /// 判定し直す記録を選ぶ(仕様 §3 の契機。AppStores.handleFileSystemChange)。中身が変わっただけのフォルダは入れない(在るかは変わらない)。
+    func pathsDisplacedOrCreated(among paths: Set<String>) -> Set<String> {
+        let touched = touchedPathSet
+        guard !touched.isEmpty else { return [] }
+        return paths.filter { MountTable.path($0, isAtOrUnderAnyOf: touched) }
+    }
+
     /// `path`(またはその祖先)がその場所から無くなったか(移った・消えた)。
     func displaces(_ path: String) -> Bool {
         let path = MountTable.normalized(path)

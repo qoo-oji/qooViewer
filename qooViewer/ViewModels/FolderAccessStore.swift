@@ -214,6 +214,10 @@ final class FolderAccessStore: ObservableObject {
         let staleGrants = openedPathByGrant.keys.filter { !grantPaths.contains($0) }
         guard !moved.isEmpty || !staleGrants.isEmpty || change.relocations.contains(where: { grantPaths.contains(MountTable.normalized($0.to.path)) })
         else { return }
+        // **範囲外(意図してこのまま)**: 許可したフォルダそのものをファイルブラウザの「置き換える」で上書きすると、許可の記録は
+        // ゴミ箱のパスへ移る(`replacedIntoTrash`)が、ここは `relocations` で動いた入り口しか閉じないので、元のパスの入り口は許可の
+        // 無いまま終了まで開いている。許可の根を置き換えるのはまれで、許可はアプリ内の情報(終了で閉じ、付け直せる)なので、置き換えの
+        // ための分岐は足さない(2026-12-07、PR #5 の振り分け docs/plans/pr5-review-triage-2026-12-07.md の 9 回目)。
         for grant in staleGrants { openedPathByGrant[grant] = nil }
         close(paths: moved)
         reloadInBackground()

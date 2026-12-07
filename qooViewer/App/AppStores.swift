@@ -784,13 +784,13 @@ final class AppStores: ObservableObject {
                change.touchesAny(of: self.collectionStore.normalizedRegisteredBookPaths()) {
                 self.collectionStore.scheduleExistenceRefresh()
             }
-            // 履歴の本に関わる変更なら、その本を判定し直してもらう(ゴミ箱へ送った本の行は、判定の終わりで落ちる ――
-            // RecentFilesStore.pruneByJudgement。動いた行は上の付け替えで済んでいる)。記録のあるパスだけ(段 7)。
-            let historyPaths = Set(self.recentFiles.entries.map { MountTable.normalized($0.path) })
-            if change.touchesAny(of: historyPaths) {
-                let judgeable = historyPaths.filter { self.fileRecords.probe(forPath: $0) != nil }
-                if !judgeable.isEmpty { self.fileRecords.scheduleJudgement(paths: judgeable) }
-            }
+            // この変更が触れた記録(それ自身か祖先が移った・消えた・できた)を判定し直してもらう(仕様 §3「アプリ自身のファイル操作の
+            // 後」)。ゴミ箱へ送った履歴の本の行は判定の終わりで落ち(RecentFilesStore.pruneByJudgement)、ゴミ箱へ入れた許可は閉じる
+            // (FolderAccessStore.followJudgement)。以前は履歴の行のパスだけを見ていたので、ゴミ箱へ入れて(行が落ちて)⌘Z で戻した
+            // 本は「ゴミ箱の中」のまま残り、開き直すと無関係な判定の回で新しい履歴の行がまた落ちた(2026-12-07、PR #5 の振り分け
+            // docs/plans/pr5-review-triage-2026-12-07.md の 9 回目)。メインでは記録の数 × 変わった項目の数の前方一致だけ。
+            let touchedRecords = change.pathsDisplacedOrCreated(among: self.fileRecords.allPaths)
+            if !touchedRecords.isEmpty { self.fileRecords.scheduleJudgement(paths: touchedRecords) }
         }
     }
 

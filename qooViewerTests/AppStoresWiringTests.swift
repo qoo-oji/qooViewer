@@ -67,6 +67,27 @@ struct AppStoresWiringTests {
         #expect(stores.smartLibraryStore.folders.map(\.path) == [to.path])
     }
 
+    @Test("アプリのファイル操作の後は、その変更が触れた記録を判定し直す(履歴の行の無い物でも。仕様 §3。PR #5 のレビュー)")
+    func appFileOperationsRejudgeTouchedRecords() async throws {
+        let harness = try AppStoresHarness(label: "wiring-rejudge")
+        defer { harness.close() }
+        let records = harness.stores.fileRecords
+        let folder = try harness.temporary.directory("granted")
+        let path = FileIdentityChecks.canonicalPath(of: folder) ?? MountTable.normalized(folder.path)
+        records.register(FileRegistration.Facts(path: path, isDirectory: true, bookmark: nil, node: nil))
+        // アプリの外で動かして「見つからない」にする(ゴミ箱へ入れて行が落ちた後と同じく、どの一覧にも行が無い記録)。
+        let aside = harness.temporary.file("aside")
+        try FileManager.default.moveItem(at: folder, to: aside)
+        records.scheduleJudgement(paths: [path])
+        #expect(await eventuallyHere { records.statusByPath[path] == .missing })
+
+        // アプリの操作で元の場所へ戻した(⌘Z でゴミ箱から戻したのと同じく、知らせは「できた」)。
+        try FileManager.default.moveItem(at: aside, to: URL(filePath: path, directoryHint: .isDirectory))
+        await harness.report(FileSystemChange(created: [URL(filePath: path, directoryHint: .isDirectory)]))
+        await harness.stores.lastFileSystemChangeHandling?.value
+        #expect(await eventuallyHere { records.statusByPath[path] == .present })
+    }
+
     @Test("知らせの箱を渡さなければ購読しない(テストホストとして起動したアプリの形)")
     func withoutChangeCenterNothingFollows() async throws {
         let unsubscribedCenter = FileSystemChangeCenter()
