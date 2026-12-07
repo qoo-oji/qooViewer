@@ -630,6 +630,11 @@ final class CoverOverrideController: ObservableObject {
         guard !isAlreadyWaiting else { return }
         Task {
             let (target, anchors) = await rowAnchorsFollowingRelocation(forBookID: bookID)
+            // **範囲外(意図してこのまま)**: 付け替えの知らせが、ここで選んでからこの Task が走り始めるまでの間(メインの次の周回まで)に
+            // 届くと、待っている指定だけが新しいパスへ移り、書く先は古いパスのままなので、指定は書かれずに消える。手がかりを求めて待つ間
+            // (ふつうに起きる幅)に届いた知らせは `inFlightWriteTargets` が付いていかせる(CoverageMatrixTests
+            // `coverCropAnchorFollowsARelocationWhileWaiting`)。残る幅は 1 周回だけで、失うのは切り出し位置の指定(アプリ内の情報。選び直せる)
+            // なので、そのための控えは足さない(2026-12-07、網羅表 B9・振り分け「網羅表から」)。
             guard let latest = pendingCropAnchors.removeValue(forKey: target) else { return }
             guard allowsCoverChanges(forBookID: target) else { return }
             layoutStore.setCoverCropAnchor(forBookID: target, anchors: anchors, anchor: latest)

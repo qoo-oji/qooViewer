@@ -387,4 +387,39 @@ struct CoverageMatrixTests {
         #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [canonical(renamed)],
                 "履歴の削除の取り消しが古いパスへ戻した")
     }
+
+    /// 表 B の B9(表紙の選び直し)の S1: 行の無い本の切り出し位置は、手がかりを求めて書くまで待つ。その間に本が付け替えられたら、
+    /// 待っている指定も書く先も新しい bookID へ移る(`CoverOverrideController` の `.booksDidRelocate` の購読)。
+    @Test("行の無い本の表紙の切り出し位置を選んだ直後に本が付け替えられると、指定は新しいパスの本へ書かれ、古いパスには行を作らない(網羅表 B9 の S1)")
+    func coverCropAnchorFollowsARelocationWhileWaiting() async throws {
+        let library = try InMemoryLibrary(label: "matrix-cover-anchor")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("matrix-cover-anchor")
+        let oldURL = temporary.file("volume.cbz")
+        try Data("x".utf8).write(to: oldURL)
+        let oldID = MountTable.normalized(oldURL.path)
+        let newURL = temporary.file("volume-renamed.cbz")
+        let newID = MountTable.normalized(newURL.path)
+        // 手がかりを求めている間(本の場所を解く ―― `resolveURL`)に付け替えの知らせが届く形にする。
+        let entered = OneShotSignal()
+        let gate = OneShotSignal()
+        let controller = CoverOverrideController(
+            target: .collectionCover, layoutStore: library.layouts, preferences: library.preferences,
+            resolveURL: { _ in
+                entered.fire()
+                _ = await gate.wait()
+                return nil
+            })
+
+        controller.setCropAnchor(forBookID: oldID, .start)
+        #expect(controller.cropAnchor(forBookID: oldID) == .start)
+        #expect(await entered.wait())
+        try FileManager.default.moveItem(at: oldURL, to: newURL)
+        BookRelocationNotice.post(FileSystemChange(relocations: [.init(from: oldURL, to: newURL)]))
+        gate.fire()
+
+        #expect(controller.cropAnchor(forBookID: newID) == .start, "待っている指定が新しいパスへ移らない")
+        #expect(await eventuallyHere { library.layouts.bookLayoutSettings(forBookID: newID)?.coverCropAnchor == .start })
+        #expect(library.layouts.bookLayoutSettings(forBookID: oldID) == nil, "古いパスに行を作った")
+    }
 }

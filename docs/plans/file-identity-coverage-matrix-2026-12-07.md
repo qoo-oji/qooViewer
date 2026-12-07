@@ -220,6 +220,7 @@ F5 配下への出入り。
 | `cutMemoryIsDroppedWhenItsItemsAreDisplaced` | ゴミ箱へ・外の移動 | B11 の S2・S4 | 表どおり |
 | `openBooksAreRelocatedAfterClosing` | 開いている本を外で動かす | B5 の S1・R12 | 表どおり(閉じた後の判定で付け替わる) |
 | `missingFolderSettingsAreListedAndLocatable` | フォルダの設定が見つからない →「場所を指定…」 | B12・B13・B14 の S4 | 表どおり |
+| `coverCropAnchorFollowsARelocationWhileWaiting` | 表紙の切り出し位置を書くのを待つ間に付け替え | B9 の S1(表紙の選び直し) | 表どおり(待つ間の知らせは付いていく。1 周回だけの幅は範囲外 ―― 振り分け「網羅表から」) |
 | `undoingACollectionRemovalFollowsARelocation`・`undoingCollectionAndHistoryDeletionsFollowsARelocation` | 外した・消した後に名前を変えて ⌘Z | B4 の S1 | **落ちた → 直した**: コレクションから外した本・コレクションの削除・履歴の削除の控えが付け替えに付いていかず、古いパスへ戻した(CLAUDE.md の決まりに反する以前からの欠け。振り分け「網羅表から」の 2 行目)。ブックマークの控えと同じ形で知らせを受けるようにした |
 
 取り消しの控えの 1 件を除き、足したテストは表どおりに動いた(ほかに落ちたのは、テストの待ち方の誤りだけ ―― 付け替えの仕事を待たずに
