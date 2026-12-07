@@ -90,37 +90,6 @@ struct FolderAccessIdentityTests {
         #expect(records.accessGrants.first { $0.path == MountTable.normalized(other.path) }?.bookmark == otherUsable)
     }
 
-    @Test("ストアを SwiftData で開かずに消す経路(開けないストアの削除・予約した全削除を次の起動で果たす)でも、許可はストアのファイルから箱へ移る(PR #5 のレビュー)")
-    func grantsAreRescuedFromTheStoreFileBeforeDeletion() throws {
-        let store = try DisposableStore("access-rescue")
-        do {
-            let container = try store.openCurrent()
-            let granted = FileRecord(path: "/granted", bookmarkData: Data([5, 6]), inodeNumber: nil, volumeUUID: nil, isDirectory: true)
-            granted.keepsAccessOpen = true
-            container.mainContext.insert(granted)
-            container.mainContext.insert(FileRecord(path: "/other", bookmarkData: Data([7]), inodeNumber: nil, volumeUUID: nil,
-                                                    isDirectory: true))
-            try container.mainContext.save()
-        }
-        #expect(AccessGrantRescue.grantBookmarks(inStoreAt: store.url) == [Data([5, 6])])
-
-        // 予約した全削除を次の起動で果たす(UserDefaults のドメインごと消しても、箱だけ書き戻す)。
-        let suite = PreferencesSuite(label: "access-rescue")
-        suite.defaults.set(true, forKey: QooViewerApp.pendingStoreResetDefaultsKey)
-        suite.defaults.set(true, forKey: QooViewerApp.pendingFullResetDefaultsKey)
-        let temporary = try TemporaryDirectory("access-rescue-caches")
-        QooViewerApp.performPendingStoreResetIfNeeded(
-            defaults: suite.defaults, storeURL: store.url, domainName: suite.name,
-            cacheDirectories: [try temporary.directory("cache")], replaceBackupJournalURL: temporary.file("journal.json"))
-
-        #expect(!FileManager.default.fileExists(atPath: store.url.path))
-        #expect((suite.storedDomain[FolderAccessStore.defaultsKey] as? [Data]) == [Data([5, 6])])
-        // 読めないファイルからは何も書かない(箱に触らない)。
-        let junk = temporary.file("junk.store")
-        try Data("x".utf8).write(to: junk)
-        #expect(AccessGrantRescue.grantBookmarks(inStoreAt: junk).isEmpty)
-    }
-
     @Test("起動時の記録の掃除は、ほかに指されていない許可の記録も残す")
     func pruningKeepsGrants() throws {
         let library = try InMemoryLibrary(label: "access-prune")

@@ -1983,7 +1983,7 @@ final class CollectionStore: ObservableObject {
         var books: [Book] = []
         var goneFolderCollections: [GoneFolderCollection] = []
         /// 同期しているコレクションの本の一覧か(外した本を取り消しで同期しているコレクションへ戻せるように ――
-        /// ItemRemovalRecord.syncedItemIDs)。
+        /// ItemRemovalRecord.includesSynced)。
         var includesSynced = false
         /// 中の本が全部なくなるため、一緒に削除されるコレクションの名前(表示用)。
         var emptiedCollectionNames: [String] = []
@@ -2358,12 +2358,11 @@ final class CollectionStore: ObservableObject {
         let previousUpdatedAt: [UUID: Date]
         /// 外す前の「どうなっているか」(`restoreLocations`。2026-10-04 の監査 H-8)。
         var locations: [UUID: BookLocation] = [:]
-        /// 同期しているコレクションへも戻す・外し直してよい本(同期の確認の一覧で、**外したときに同期しているコレクションの本だった**
-        /// もの ―― 利用者が尋ねられて外した本)。ほかの本は、同期しているコレクションへは戻さない・外し直さない(ふだんの「コレクション
-        /// から削除」は同期しているコレクションに効かない)。**本ごとに持つ**(2026-12-07、PR #5 のレビュー: 以前は控え全体で 1 つの旗で、
-        /// 同期している本と同期していない本が並ぶ「見つからない項目…」から外すと、外した後で同期を ON にしたコレクションへ取り消しが
-        /// 手で戻していた)。
-        var syncedItemIDs: Set<UUID> = []
+        /// 同期しているコレクションの本も戻す・外し直すか(同期の「コレクションから外す」 ―― 利用者が尋ねられて外した本。ふだんの
+        /// 「コレクションから削除」は同期しているコレクションに効かないので、取り消しも同期しているコレクションへは戻さない)。
+        /// 範囲外(PR #5 の振り分け docs/plans/pr5-review-triage-2026-12-07.md): 控え全体で 1 つの旗なので、同期している本と同期していない
+        /// 本が並ぶ一覧から外し、その後で同期を始めたコレクションへは、取り消しが戻しうる(まれな順序で、コレクションはアプリ内の情報)。
+        var includesSynced = false
 
         var itemIDs: [UUID] { items.map(\.id) }
     }
@@ -2546,9 +2545,7 @@ final class CollectionStore: ObservableObject {
         }
         var record = ItemRemovalRecord(items: items.map(ItemSnapshot.init), previousUpdatedAt: previousUpdatedAt)
         record.locations = recordedLocations(record.itemIDs)
-        if includesSynced {
-            record.syncedItemIDs = Set(items.filter { $0.collection?.isSynced == true }.map(\.id))
-        }
+        record.includesSynced = includesSynced
         performRemoval(of: items)
         return record
     }
@@ -2576,7 +2573,9 @@ final class CollectionStore: ObservableObject {
             }
             // フォルダと同期しているコレクションへは戻さない(手では足せない。外した後で同期を ON にした場合 ―― 中身はフォルダが
             // 決める。4 回目のコードレビュー)。
-            guard record.syncedItemIDs.contains(snapshot.id) || !collection.isSynced else {
+            // 範囲外: 控え全体で 1 つの旗なので、同期している本と同期していない本が並ぶ一覧から外した後で同期を始めたコレクション
+            // へは戻しうる(まれな順序で、コレクションはアプリ内の情報。本ごとの控えは足さない ―― ItemRemovalRecord.includesSynced)。
+            guard record.includesSynced || !collection.isSynced else {
                 shortfalls.append(snapshot.shortfall(.collectionSynced))
                 continue
             }
@@ -2615,7 +2614,7 @@ final class CollectionStore: ObservableObject {
         for snapshot in record.items {
             guard let item = item(withID: snapshot.id) else { continue }
             // フォルダと同期しているコレクションの本は外さない(`restore` と同じ)。
-            guard record.syncedItemIDs.contains(snapshot.id) || item.collection?.isSynced != true else {
+            guard record.includesSynced || item.collection?.isSynced != true else {
                 shortfalls.append(snapshot.shortfall(.collectionSynced))
                 continue
             }

@@ -102,13 +102,20 @@ final class FileRecordStore: ObservableObject {
     /// (2026-12-06。メインの負担は見積もりでなくテストで上限を見る ―― FileIdentityScaleTests)。付け替えの知らせを流した先の仕事
     /// (`onFoundRelocations` の受け手)は入らない。
     private(set) var lastJudgementMainCost: Duration = .zero
-    /// 判定が取り直したブックマーク・「場所を指定…」のパネルが渡したブックマーク(**元のパスと新しいパスの組** → データ)。その組の
-    /// 付け替えが届いたら記録へ書く。新しいパスだけで控えると、付け替えが見送られた(開いている本・同じパスは 1 回だけ ―― AppStores)
-    /// ときに残り、後で別の物が同じパスへ動いたときにその記録が他人のブックマークを受け取った(2026-12-07、PR #5 のレビュー)。
+    /// 「場所を指定…」のパネルが渡したブックマーク(**元のパスと新しいパスの組** → データ)。その組の付け替えが届いたら記録へ書き、
+    /// 流せなかったら捨てる(`relocateAtUserRequest`)。**判定が見つけた移動では控えない**(2026-12-07、PR #5 の振り分け
+    /// docs/plans/pr5-review-triage-2026-12-07.md: 判定の控えは、付け替えが見送られた ―― 開いている本・同じパスは 1 回だけ ―― ときに残り、
+    /// 後で別の物へ渡りえた。安全側に倒して削った。付け替えた記録は今のブックマークのまま(ブックマークは動いても解ける)で、新しい場所で
+    /// 作り直せればそれ ―― `refreshBookmarks`)。
     private var refreshedBookmarks: [RelocationKey: Data] = [:]
-    /// 「場所を指定…」で選んだ物の番号(元と先の組 → 番号)。付け替えた記録に、元の(見つからない)物の番号を残さない(2026-12-07、
-    /// PR #5 のレビュー: 以前は番号を捨て、付け替えた記録が元の物の番号を持ち続け、書き出しの識別子・番号で引く照合が別の物に当たった)。
-    private var chosenNodes: [RelocationKey: FileIdentityChecks.PersistentNode] = [:]
+    /// 「場所を指定…」で選んだ物の番号(元と先の組 → 番号。**番号が無い、も持つ**)。付け替えた記録に、元の(見つからない)物の番号を
+    /// 残さない(2026-12-07、PR #5 のレビュー: 書き出しの識別子・番号で引く照合が別の物に当たった。番号を持たないディスクの写しを選んだ
+    /// ときは番号を消す)。
+    private var chosenNodes: [RelocationKey: ChosenNode] = [:]
+
+    private struct ChosenNode {
+        let node: FileIdentityChecks.PersistentNode?
+    }
 
     private struct RelocationKey: Hashable {
         let from: String
@@ -662,9 +669,12 @@ final class FileRecordStore: ObservableObject {
             switch status {
             case .respelled(let canonical):
                 found.append(.init(from: URL(filePath: path), to: URL(filePath: canonical)))
-            case .moved(let destination, let bookmark):
+            case .moved(let destination, _):
+                // **取り直したブックマークは控えない(意図して捨てる)**: 控えると、付け替えが見送られた(開いている本・同じパスは 1 回
+                // だけ)ときに残り、後で同じパスへ動いた別の物へ渡りえた。まれな場面だが保存データに触れるので、安全側に倒して控え自体を
+                // 削った(2026-12-07、PR #5 の振り分け docs/plans/pr5-review-triage-2026-12-07.md)。付け替えた記録は今のブックマークのまま
+                // (ブックマークは動いても解ける)で、新しい場所で作り直せれば `refreshBookmarks` が書く。
                 found.append(.init(from: URL(filePath: path), to: URL(filePath: destination)))
-                if let bookmark { refreshedBookmarks[RelocationKey(from: path, to: MountTable.normalized(destination))] = bookmark }
             default:
                 break
             }
@@ -675,12 +685,7 @@ final class FileRecordStore: ObservableObject {
 
     /// 判定が見つけた移動を、アプリの中の移動と同じ知らせへ流す(`onFoundRelocations`)。
     private func deliverFoundRelocations(_ change: FileSystemChange) {
-        if let onFoundRelocations {
-            onFoundRelocations(change)
-        } else {
-            // 流す先がまだ無い(段 1)。取り直したブックマークは、付け替えが届かないので持たない。
-            refreshedBookmarks.removeAll()
-        }
+        onFoundRelocations?(change)
     }
 
     /// 本を開いたときに見つけた外での移動(`AppState.open`。目の前の本の番号で記録を引き、記録が別のパスにあった)。記録はその場で
@@ -805,7 +810,7 @@ final class FileRecordStore: ObservableObject {
             let from = MountTable.normalized(move.from), to = MountTable.normalized(move.to.path)
             if index[from] != nil {
                 if let bookmark = move.to.bookmark { refreshedBookmarks[RelocationKey(from: from, to: to)] = bookmark }
-                if let node = move.to.node { chosenNodes[RelocationKey(from: from, to: to)] = node }
+                chosenNodes[RelocationKey(from: from, to: to)] = ChosenNode(node: move.to.node)
             } else {
                 unrecorded.append(move.to)
             }
@@ -950,9 +955,9 @@ final class FileRecordStore: ObservableObject {
                     probes[move.to] = FileJudgement.Probe(path: move.to, isDirectory: isDirectory, bookmark: bookmark)
                     // 「場所を指定…」で選んだ物の番号があればそれ(元の見つからない物の番号は別の物のもの)。無ければ動いた物の番号のまま。
                     if let chosen = chosenNodes.removeValue(forKey: RelocationKey(from: move.from, to: move.to)) {
-                        setNode(chosen, for: move.to)
-                        move.record.inodeNumber = chosen.inodeNumber
-                        move.record.volumeUUID = chosen.volumeUUID
+                        setNode(chosen.node, for: move.to)
+                        move.record.inodeNumber = chosen.node?.inodeNumber
+                        move.record.volumeUUID = chosen.node?.volumeUUID
                     } else if let node = movingNodes[move.from] {
                         setNode(node, for: move.to)
                     }

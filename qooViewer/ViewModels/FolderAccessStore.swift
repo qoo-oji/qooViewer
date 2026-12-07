@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import Combine
-import SQLite3
 
 /// サンドボックス環境で、ユーザーが明示的に許可したフォルダ(ルートフォルダ・ホームフォルダ・
 /// 外部ボリュームなど任意の場所)への継続的なアクセス権を管理する。
@@ -26,10 +25,10 @@ import SQLite3
 /// - 見つからない許可は環境設定の一覧と「見つからない項目…」に並び、「場所を指定…」できる(決定 3)。
 /// - ゴミ箱の中の許可フォルダは開かない(印は残し、元へ戻せばまた開く。決定 2 ―― 以前はゴミ箱の中まで付いていって開いた)。
 /// - 確かめられない(応答しない共有)許可も、開こうとするのはやめない(決定 4)。
-/// 以前の UserDefaults の一覧(`defaultsKey`)は受け渡しの箱としてだけ残す: 起動時に記録へ写して消し、ストアを消す前に書き出す
-/// (決定 1。「すべてのデータを削除」は `writeGrantsForReset`、開けないストアの「削除して続行」と予約を次の起動で果たすときは
-/// `AccessGrantRescue` がストアのファイルから読む)。**ふだんは箱へ書き続けない**(利用者の決定: 写した後も書き続ける案は採らない)。
-/// そのため、新しい許可の形を知らない古い版で起動すると許可は無い ―― 古い版で同じ保存データを開かない決まり(CLAUDE.md)の内側の話。
+/// 以前の UserDefaults の一覧(`defaultsKey`)は受け渡しの箱としてだけ残す: 起動時に記録へ写して消し、「すべてのデータを削除」の
+/// 前に書き出す(決定 1)。**ふだんは箱へ書き続けない**(利用者の決定)。範囲外(PR #5 の振り分け docs/plans/pr5-review-triage-2026-12-07.md):
+/// 開けないストアの「削除して続行」では許可も消える(まれな復旧の経路で、許可は付け直せるアプリ内の情報)。古い版で起動すると許可は
+/// 無い(古い版で同じ保存データを開かない決まり ―― CLAUDE.md)。
 @MainActor
 final class FolderAccessStore: ObservableObject {
     nonisolated struct Entry: Identifiable, Hashable, Sendable {
@@ -576,39 +575,5 @@ final class FolderAccessStore: ObservableObject {
     /// 上と同じく、応答しない共有があると長く戻らないので、期限で包むこと。
     func waitForPendingResolutions() async {
         for task in Array(pendingResolutions.values) { await task.value }
-    }
-}
-
-/// **ストアを消す前に、許可を受け渡しの箱へ移す**(段 10 の決定 1 の続き。2026-12-07、PR #5 のレビュー)。許可は記録の印で、ストアと
-/// 一緒に消える。ストアが開けて画面がある間は `FolderAccessStore.writeGrantsForReset` が書き出すが、ストアを消す経路はほかにもある:
-/// 開けないストアの「削除して続行」(`QooViewerApp.modelContainer`)と、終了前に落ちた「すべてのデータを削除」の予約を次の起動で
-/// 果たすとき(`performPendingStoreResetIfNeeded`)。どちらも SwiftData では開けない・まだ開かないので、**ストアの実ファイルを
-/// SQLite で直に読み**、許可の印の付いた記録のブックマークを箱へ書く(次の起動の `FolderAccessStore.init` が取り込み直す)。
-/// 読めない(壊れている・表が無い)ときは何もしない。列の名前は Core Data の決まり(`Z` + 大文字の属性名)。
-nonisolated enum AccessGrantRescue {
-    static func grantBookmarks(inStoreAt url: URL) -> [Data] {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return []
-        }
-        defer { sqlite3_close(db) }
-        var statement: OpaquePointer?
-        let sql = "SELECT ZBOOKMARKDATA FROM ZFILERECORD WHERE ZKEEPSACCESSOPEN = 1 AND ZBOOKMARKDATA IS NOT NULL"
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
-        defer { sqlite3_finalize(statement) }
-        var result: [Data] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            guard let bytes = sqlite3_column_blob(statement, 0) else { continue }
-            result.append(Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0))))
-        }
-        return result
-    }
-
-    /// ストアに許可があれば箱へ書く(無ければ箱に触らない ―― 予約したときに書き出した分を消さない)。
-    static func rescue(fromStoreAt url: URL, into defaults: UserDefaults) {
-        let grants = grantBookmarks(inStoreAt: url)
-        guard !grants.isEmpty else { return }
-        defaults.set(grants, forKey: FolderAccessStore.defaultsKey)
     }
 }

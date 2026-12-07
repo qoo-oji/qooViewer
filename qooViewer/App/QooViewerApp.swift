@@ -255,8 +255,10 @@ struct QooViewerApp: App {
                 exit(0)
             }
 
-            // 消す前に、許可(同定の記録の印)を受け渡しの箱へ移す(段 10。AccessGrantRescue)。
-            AccessGrantRescue.rescue(fromStoreAt: modelConfiguration.url, into: .standard)
+            // **範囲外(許可も一緒に消える)**: フォルダのアクセス許可は同定の記録の印(段 10)なので、ストアを消すと消える。ここで
+            // ストアのファイルを直に読んで救うことはしない ―― 開けないストアの復旧はまれな経路で、許可はアプリ内の情報(付け直せる)。
+            // まれな場面のために仕組みを足さない原則による(2026-12-07、PR #5 の振り分け docs/plans/pr5-review-triage-2026-12-07.md。
+            // 一度 SQLite の直読みで救う部品を足して元に戻した)。「すべてのデータを削除」は消す前に書き出す(FolderAccessStore.writeGrantsForReset)。
             deleteStoreFiles(at: modelConfiguration.url)
             do {
                 let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
@@ -552,8 +554,6 @@ struct QooViewerApp: App {
         cacheDirectories: [URL]? = nil, replaceBackupJournalURL: URL? = nil
     ) {
         guard defaults.bool(forKey: pendingStoreResetDefaultsKey) else { return }
-        // 消す前に、許可(同定の記録の印)を受け渡しの箱へ移す(段 10。終了前に落ちて次の起動で消すときも残るように ―― AccessGrantRescue)。
-        AccessGrantRescue.rescue(fromStoreAt: storeURL ?? modelConfiguration.url, into: defaults)
         deleteStoreFiles(at: storeURL ?? modelConfiguration.url)
         defaults.removeObject(forKey: pendingStoreResetDefaultsKey)
         guard defaults.bool(forKey: pendingFullResetDefaultsKey) else { return }

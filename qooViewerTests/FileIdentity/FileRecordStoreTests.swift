@@ -136,6 +136,24 @@ struct FileRecordStoreTests {
         #expect(store.record(node: oldNode) == nil, "元の物の番号で別の物を引いた")
     }
 
+    @Test("番号を持たない物を「場所を指定…」で選んだら、付け替えた記録の番号を消す(元の物の番号を残さない。PR #5 の振り分け)")
+    func locatingOntoANodelessFileClearsTheNode() throws {
+        let library = try InMemoryLibrary(label: "records-locate-no-node")
+        defer { library.close() }
+        let store = library.fileRecords
+        let oldNode = FileIdentityChecks.PersistentNode(inodeNumber: 1, volumeUUID: "A")
+        store.register(facts("/x/a.cbz", bookmark: Data([1]), node: oldNode))
+        store.onUserRelocations = { [weak store] change in store?.relocate(change); return true }
+
+        #expect(store.relocateAtUserRequest([(from: "/x/a.cbz", to: facts("/nas/a.cbz", bookmark: Data([2]), node: nil))]))
+
+        let record = try #require(store.record(forPath: "/nas/a.cbz"))
+        #expect(record.inodeNumber == nil)
+        #expect(record.volumeUUID == nil)
+        #expect(store.node(forPath: "/nas/a.cbz") == nil)
+        #expect(store.record(node: oldNode) == nil)
+    }
+
     @Test("本を開いたときに見つけた外での移動は、記録をその場で付け替え、ほかの受け手へも判定と同じ道で流す(PR #5 のレビュー)")
     func movesFoundOnOpenAreDeliveredLikeJudgedMoves() throws {
         let library = try InMemoryLibrary(label: "records-found-on-open")
@@ -369,7 +387,8 @@ struct FileRecordStoreTests {
         }
         #expect(store.record(forPath: moving.path) != nil)
 
-        // 渡し先があれば、同じ時点の写しとして流す。付け替えが届けば、取り直したブックマークが記録へ入る。
+        // 渡し先があれば、同じ時点の写しとして流す。付け替えが届いても、判定が取り直したブックマークは控えない(2026-12-07、PR #5 の
+        // 振り分け ―― 記録は今のブックマークのまま。新しい場所で作り直せれば、付け替えの後で裏で作り直す)。
         var reported: [FileSystemChange] = []
         store.onFoundRelocations = { reported.append($0) }
         store.scheduleJudgement(paths: [moving.path])
@@ -381,7 +400,7 @@ struct FileRecordStoreTests {
         store.relocate(try #require(reported.first))
         let moved = try #require(store.record(forPath: renamed.path))
         #expect(moved.bookmarkData != nil)
-        #expect(moved.bookmarkData != before)
+        _ = before
         #expect(store.statusByPath[moving.path] == nil)
     }
 
