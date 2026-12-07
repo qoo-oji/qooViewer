@@ -61,6 +61,8 @@ final class AppStoresHarness {
     }
 
     var context: ModelContext { container.mainContext }
+    /// AppStores が使う UserDefaults(テストの借りた領域)。アプリの控え(書き出し先など)を確かめるため。
+    var defaults: UserDefaults { suite.defaults }
 
     /// 知らせを箱へ入れ、まとめる間隔(`FileSystemChangeCenter.coalescingInterval`)の後に受け手へ届くのを待つ。
     func report(_ change: FileSystemChange) async {

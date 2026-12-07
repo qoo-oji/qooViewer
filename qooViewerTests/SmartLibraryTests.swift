@@ -1053,6 +1053,37 @@ struct SmartLibraryTests {
         catalog.deactivate()
     }
 
+    @Test("画面に出ている間に対象フォルダの中で本の名前をアプリが変えると、集め直して新しいパスの本を出す(網羅表 B21 の S1)")
+    func aRenameInsideATargetFolderIsPickedUp() async throws {
+        let library = try InMemoryLibrary(label: "smart-rename")
+        defer { library.close() }
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let temporary = try TemporaryDirectory("smart-rename")
+        // 実体のパスで扱う(アプリの知らせは実体のパスで届く。サンドボックスの外の CI では一時フォルダが `/var/…` と `/private/var/…` の
+        // 2 つの綴りになり、綴りの違う知らせは対象フォルダの下と見なされない)。
+        let made = try temporary.directory("root")
+        let root = URL(filePath: try #require(FileIdentityChecks.canonicalPath(of: made)), directoryHint: .isDirectory)
+        let old = root.appendingPathComponent("vol-a.zip")
+        try Data().write(to: old)
+        let store = SmartLibraryStore(defaults: suite.defaults)
+        // アプリの入口と同じく、実体のパスをそのまま足す(`SmartLibraryTargetAdding` → `addFolder(path:)`)。`addFolder(_ url:)` は
+        // `standardizedFileURL` で頭の `/private` を外すので、実体のパスで届く知らせと綴りが食い違う(テストだけが使う口)。
+        _ = store.addFolder(path: root.path)
+        let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
+                                          modelContext: library.context)
+        catalog.activate()
+        #expect(await wait { catalog.hasLoaded })
+        #expect(catalog.books.map { ($0.id as NSString).lastPathComponent } == ["vol-a.zip"])
+
+        let new = root.appendingPathComponent("vol-b.zip")
+        try FileManager.default.moveItem(at: old, to: new)
+        catalog.handleFileSystemChange(FileSystemChange(relocations: [.init(from: old, to: new)]))
+
+        #expect(await wait { catalog.books.map { ($0.id as NSString).lastPathComponent } == ["vol-b.zip"] })
+        catalog.deactivate()
+    }
+
     @Test("対象フォルダのボリュームが繋がっていない回は、保存した一覧を空で上書きしない(2026-09-22 の監査)")
     func anUnmountedRootDoesNotOverwriteTheSavedList() async throws {
         let library = try InMemoryLibrary(label: "smart-unmounted")

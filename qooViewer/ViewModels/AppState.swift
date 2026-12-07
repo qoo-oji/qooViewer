@@ -230,9 +230,13 @@ final class AppState: ObservableObject {
             return
         }
         let urls = last.request.urls
+        // 確かめは共通の判定(段 7。LastBookPresence の型コメント)。記録の表が無い(テストの一部)なら確かめない。
+        guard let records = fileRecords else { return }
+        let paths = urls.map(\.path)
         lastBookProbeTask = Task { [weak self] in
-            let presence = try? await FileIO.withDeadline(Self.lastBookProbeLimit) {
-                await FileIO.perform { LastBookPresence.probe(urls) }
+            let presence = try? await FileIO.withDeadline(Self.lastBookProbeLimit) { @MainActor in
+                let statuses = await records.judgeForUse(paths: paths)
+                return LastBookPresence.from(paths.map { statuses[$0] })
             }
             guard let self else { return }
             self.lastBookProbeTask = nil
@@ -254,20 +258,6 @@ final class AppState: ObservableObject {
         let paths = Set(last.request.urls.map { MountTable.normalized($0.path) })
         guard change.touchesAny(of: paths) else { return }
         refreshLastBookAvailability()
-    }
-
-    /// 帯の無いファイルブラウザだけのホームが、次に出たときに `lastOpenedBook` を選んで見せるべきか
-    /// (`WelcomeLibraryState.revealsLastBookInFileBrowser`)。**本を閉じてホームへ戻ったときだけ** true にし、読み込みに
-    /// 失敗してホームが出た場合は対象外(利用者の指示 2026-09-28 ―― 失敗の知らせを見ている画面で、別の本の場所へ勝手に
-    /// 移らない)。`closeBook` が立て、失敗の反映が下ろし、ホームが `takeLastBookForHomeSelection` で 1 回だけ受け取る。
-    private(set) var lastBookAwaitsHomeSelection = false
-
-    /// ホームが出たときに 1 回だけ受け取る(受け取ったら消える)。選ぶ本が無ければ nil。
-    func takeLastBookForHomeSelection() -> LastOpenedBook? {
-        guard lastBookAwaitsHomeSelection else { return nil }
-        lastBookAwaitsHomeSelection = false
-        // StackNest から受け取った本は選ばせない(参照ファイルは本の置き場所ではない。`LastOpenedBook.comesFromStackNest`)。
-        return lastOpenedBook?.comesFromStackNest == true ? nil : lastOpenedBook
     }
 
     /// 本を開いた直後に表示したいページ。「同じフォルダの画像をすべて開く」
@@ -343,21 +333,13 @@ final class AppState: ObservableObject {
     /// 画面へは ContentView が環境値 `\.dataUndoStack` で配る。
     let dataUndo = DataUndoStack()
 
-    /// ウェルカム画面が表示されている**間だけ**登録される、ドロップの横取り口(改善要望5)。
-    /// `true`を返したら「そのドロップはウェルカム画面が引き受けた」という意味で、本を開く
-    /// 処理(`open(urls:)`)へは回さない。
-    ///
-    /// ドロップの受け口はウインドウ全体に1つしか無い(ContentView.applyFileDropTarget参照)ので、
-    /// 「編集モード中のウェルカム画面へ落としたときだけコレクションを作る」という出し分けは、
-    /// performViewerActionと同じ「画面が自分自身を登録する」形で解いている。ウェルカム画面が
-    /// 出ていなければnilのままで、従来どおり本が開く。
-    var welcomeDropHandler: (([URL]) -> Bool)?
-
     /// このウインドウへ落とされたファイル/フォルダの扱い(ウインドウ全体の受け口 ContentView.applyFileDropTarget と、ホームの
-    /// インスペクタの列の受け口 HomeInspectorDropDelegate が共有する。2026-09-30)。ホームが引き受ければ(編集モードの本棚)
-    /// 登録、引き受けなければ開く。
+    /// インスペクタの列の受け口 HomeInspectorDropDelegate が共有する。2026-09-30)。**いつでも開く**。
+    ///
+    /// 2026-12-05 までは、ホームが「編集モードの本棚」の間だけドロップを横取りしてコレクションへ登録していた
+    /// (`welcomeDropHandler`)。編集モードを無くし、登録するドロップは左ペインの行・一覧(CollectionSidebar)が自分の受け口で
+    /// 受けるようにしたので、ここへ来るドロップはすべて「開く」。
     func openDroppedFiles(_ urls: [URL]) {
-        if let handler = welcomeDropHandler, handler(urls) { return }
         open(urls: urls)
     }
 
@@ -1066,6 +1048,8 @@ final class AppState: ObservableObject {
     /// 識別子の補完を行うために参照する。weakにしか保持しない。
     /// (QooViewerAppのonAppearで設定される)
     weak var collectionStore: CollectionStore?
+    /// ファイル・フォルダの同定の記録(アプリで 1 つ。ストアが持つものを使う ―― 同じ文脈の 1 つの表。どのストアも同じものを持つ)。
+    var fileRecords: FileRecordStore? { collectionStore?.fileRecords ?? layoutStore?.fileRecords }
 
     /// 現在進行中の読み込みタスク。開いている途中でさらに別の本を開こうとした場合、
     /// 古い方の結果でcurrentBookが上書きされてしまわないようキャンセルする。
@@ -1484,6 +1468,8 @@ final class AppState: ObservableObject {
             // EPUB を飛ばした先の本のために開けたスコープ(R7-1)。開けたときだけ、要求の URL のぶんを閉じてよい(下の成功側)。
             var landedScope: URL?
             var sequenceSteps = step?.sequence
+            // 開く本の登録の確かめで断った理由(リンク・エイリアス・ゴミ箱の中。MangaBook.unregisteredReason)。
+            var unregisteredReason: FileRegistration.Refusal?
             do {
                 var loaded: MangaBook
                 if request.bundlesMultipleImages {
@@ -1536,11 +1522,40 @@ final class AppState: ObservableObject {
                             return
                         }
                         do {
+                            // 登録の確かめ(仕様 docs/plans/file-identity-spec-2026-12-06.md §2)を読み込む前に通す: 受けたら**実体の
+                            // パスから読み込む**(本の鍵 `bookID` とフォルダの本のページの鍵が実体のパスに揃う ―― 同じ本がリンク越しの
+                            // 綴りと 2 つにならない。inventory §1-2)。断ったら(リンク・エイリアス・ゴミ箱の中)、開くが記録を残さない。
+                            // Finder から開く経路では macOS が行き先・実体のパスを渡すので、ふつうは渡された URL のまま(review §4-8)。
+                            // リンクそのものは行き先の実体のパスから読む(フォルダへのリンクを起点にした列挙は何も返さない ―― review
+                            // §4-4。読み込みが「画像が見つからない」で失敗した)。
+                            let inspected = candidate
+                            let (registration, linkTarget) = await FileIO.perform { () -> (FileRegistration.Outcome, URL?) in
+                                let outcome = FileRegistration.inspect(inspected, makesBookmark: false)
+                                guard outcome == .refused(.symbolicLink) else { return (outcome, nil) }
+                                let resolved = inspected.resolvingSymlinksInPath()
+                                let isDirectory = (try? resolved.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+                                let path = FileIdentityChecks.canonicalPath(of: resolved) ?? resolved.path
+                                return (outcome, URL(filePath: path, directoryHint: isDirectory ? .isDirectory : .notDirectory))
+                            }
+                            var loadURL = candidate
+                            unregisteredReason = nil
+                            switch registration {
+                            case .accepted(let facts) where facts.path != MountTable.normalized(candidate.path):
+                                loadURL = URL(filePath: facts.path, directoryHint: facts.isDirectory ? .isDirectory : .notDirectory)
+                            case .refused(let refusal):
+                                unregisteredReason = refusal
+                                if let linkTarget { loadURL = linkTarget }
+                            default:
+                                break
+                            }
                             loaded = try await BookLoader.load(
-                                from: candidate,
+                                from: loadURL,
                                 // シークレットフォルダの本はページ一覧のキャッシュも読み書きしない(シークレットウインドウと同じ。
                                 // SecretFolderStore)。棚を読み替えた先で決める(棚の外にシークレットフォルダの本だけがある形もある)。
-                                cachesPageList: cachesPageList && !SecretFolderStore.isSecretAppWide(candidate),
+                                // 読み込むのは実体のパス(`loadURL`)なので、渡された綴りと実体のパスの両方で確かめる(2026-12-06 の
+                                // ブランチのレビュー: シークレットフォルダは実体のパスで持つので、リンク越しの綴りだけで見ると漏れた)。
+                                cachesPageList: cachesPageList && !SecretFolderStore.isSecretAppWide(candidate)
+                                    && !SecretFolderStore.isSecretAppWide(loadURL),
                                 nestedArchiveMemoryLimitBytes: nestedArchiveMemoryLimitBytes,
                                 onProgress: onProgress
                             )
@@ -1592,6 +1607,7 @@ final class AppState: ObservableObject {
                 // (leavesNoRecord)、表示している間この窓はシークレットウインドウの見た目になる(showsAsPrivate)。
                 loaded.isInSecretFolder = SecretFolderStore.isSecretAppWide(loaded.sourceURL)
                     || request.urls.contains(where: SecretFolderStore.isSecretAppWide)
+                loaded.unregisteredReason = unregisteredReason
                 // 本の識別子(iノード・ボリューム)と「フォルダか」は、**反映の前にメインの外で**求めておく(2026-09-27、表示の切り替えの
                 // 監査の 11)。どちらもボリュームへの問い合わせで、以前は下の反映(メイン)の中で求めていた ―― FileNodeIdentifier.current の
                 // コメントのとおり、遅い・眠っているボリュームでは秒単位で止まりうる。本は読み終えたところなので、ここで求めても同じ値に
@@ -1604,10 +1620,11 @@ final class AppState: ObservableObject {
                 // ブックマークだけを記録する本に限る。
                 let sourceURL = loaded.sourceURL
                 let recordsBook = !(isPrivate || loaded.leavesNoRecord)
-                let facts = await FileIO.perform {
+                let (facts, node) = await FileIO.perform { () -> (BookSourceFacts, FileIdentityChecks.PersistentNode?) in
                     var facts = BookSourceFacts.probe(sourceURL, makesBookmark: recordsBook)
                     if !recordsBook { facts.fileNodeIdentifier = nil }
-                    return facts
+                    // 同定の記録の inode + UUID(番号が永続するボリュームだけ。記録する本だけ)。
+                    return (facts, recordsBook ? FileIdentityChecks.persistentNode(of: sourceURL) : nil)
                 }
                 loaded.sourceFacts = facts
                 let book = loaded
@@ -1656,30 +1673,21 @@ final class AppState: ObservableObject {
                     // **ゴミ箱の中の本では、付け替え・ページの鍵の修理・識別子の補完をしない**(2026-10-04 の監査 O-11)。ブックマークも iノードも
                     // ゴミ箱へ送った本に付いていくので、Finder・ドロップ・編集ウインドウからゴミ箱の中の本を開くと、5 つのストアと読書位置が
                     // ゴミ箱の中のパスへ移っていた ―― 元へ戻しても次に開くまで付いてこず、ゴミ箱を空にすると取り残された。外での移動の追従
-                    // (ExternalMoveSweeper・メタデータの編集の relocateMovedBooks)がゴミ箱を飛ばすのと同じ決まり(BookLocationResolver.isInTrash)。
+                    // (同定の記録の判定 FileJudgement)がゴミ箱を飛ばすのと同じ決まり(FileIdentityChecks.isInTrash)。
                     // 開くこと自体は止めない(利用者がゴミ箱の中を名指しした)。読書位置・履歴などの記録は、ほかの本と同じくそのパスで残る。
-                    let isInTrash = BookLocationResolver.isInTrash(book.sourceURL)
+                    let isInTrash = FileIdentityChecks.isInTrash(book.sourceURL)
                     if !skipsPersistence, !isInTrash {
-                        var movedFrom: [String?] = []
-                        movedFrom.append(self.layoutStore?.reconcileBookIDIfMoved(book: book, knownIdentifier: identifier))
-                        movedFrom.append(self.bookmarkStore?.reconcileBookIDIfMoved(book: book, knownIdentifier: identifier))
-                        movedFrom.append(self.metadataStore?.reconcileBookIDIfMoved(book: book, knownIdentifier: identifier))
-                        // **ライブラリ機能がOFFの間もコレクションの行を追従させる**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2。
-                        // 「止めないもの」の側 ―― AppStores.applyLibraryFeature)。いったんは「登録した本の全件フェッチを伴うので触らない。
-                        // ONへ戻したときの存在確認がブックマークで追う」としたが、存在確認が埋めるのは場所の辞書だけで`bookID`は直さない。
-                        // 上の3つだけを付け替えると、コレクションの行だけが古いパスに残り、その行から`bookID`で引くもの(表紙の指定・
-                        // メタデータ)が、ONへ戻してその本をもう一度開くまで外れたままになった。4つは必ず揃えて付け替える(2026-10-24 にお気に入りを削除するまでは5つ)。
-                        movedFrom.append(self.collectionStore?.reconcileBookIDIfMoved(book: book, knownIdentifier: identifier))
-                        // 上の 4 つのどれかが元のパスを見つけたら、その元のパスで**4 つと読書位置をまとめて**付け替える(2026-09-22)。
-                        // 識別子で探せるのは識別子を持つ行だけで、読書位置は識別子を持たず、メタデータの編集ウインドウ・スマートライブラリ
-                        // が作った行も持たないことがある ―― 1 つずつだと、そういう行が古いパスに取り残された(読書位置が無いと 1 ページ目
-                        // から始まり、直したメタデータが付いてこなかった。2026-09-22 の利用者の報告と監査)。付け替えの決まり(移った先に
-                        // 行があるストアは付け替えない、メタデータの読みだけの行は置き換える)は BookRecordRelocator と同じ。
-                        if let oldBookID = movedFrom.compactMap({ $0 }).first {
+                        // 本を開いたときの追従(Finder で移した・名前を変えた本): **同定の記録を、目の前の本の inode + ボリューム UUID で
+                        // 引く**(2026-12-06、計画の段 3。以前は 4 つのストアがそれぞれ自分の行の識別子で探していた ―― reconcileBookIDIfMoved)。
+                        // 記録が別のパスにあれば、それが元のパス。番号が永続するボリューム(APFS・HFS+)の本だけが番号を持つ(仕様 §1)。
+                        // **ライブラリ機能がOFFの間もコレクションの行を付け替える**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の
+                        // D2): 下の付け替えは 4 つのストアと読書位置を必ず揃えて動かす(コレクションの行だけ古いパスに残すと、その行から
+                        // `bookID` で引く表紙の指定とメタデータが外れた)。
+                        if let oldBookID = node.flatMap({ self.fileRecords?.record(node: $0)?.path }), oldBookID != book.id {
                             // フォルダの本は棚のキャプションの決め方が違う(BookRelocationPlan.derivedTitle)。種別は上でメインの外で
                             // 求めてある(2026-09-27)。
                             let isDirectory = probedLocation?.isDirectory == true
-                            let plan = BookRelocationPlan(bookIDs: [oldBookID: book.id], locators: [:],
+                            let plan = BookRelocationPlan(bookIDs: [oldBookID: book.id],
                                                           directoryBookIDs: isDirectory ? [book.id] : [])
                             self.layoutStore?.applyBookRelocation(plan)
                             self.bookmarkStore?.applyBookRelocation(plan)
@@ -1693,6 +1701,9 @@ final class AppState: ObservableObject {
                                 .init(from: URL(filePath: oldBookID, directoryHint: isDirectory ? .isDirectory : .notDirectory),
                                       to: URL(filePath: book.id, directoryHint: isDirectory ? .isDirectory : .notDirectory)),
                             ])
+                            // 同定の記録も同じ付け替えで動かし、ほかの受け手(履歴など)へは共通の知らせの道で流す(仕様 §5 ――
+                            // FileRecordStore.relocateFoundOnOpen。上の 4 つのストアは、本を表示する前に揃っている必要があるのでここで動かす)。
+                            self.fileRecords?.relocateFoundOnOpen(found)
                             // メタデータ生成が古いパスを「確かめ済み」のまま持たないように(MetadataGenerator.relocate)。
                             MetadataGenerator.appWide?.relocate(using: found)
                             // 画面の側が握っている bookID も付いていかせる(BookRelocationNotice。2026-10-04 の監査 §1-7 ――
@@ -1704,13 +1715,8 @@ final class AppState: ObservableObject {
                         let pageKeys = book.pages.map(\.sortKey)
                         self.layoutStore?.repairStalePageKeys(forBookID: book.id, currentPageKeys: pageKeys)
                         self.bookmarkStore?.repairStalePageKeys(forBookID: book.id, currentPageKeys: pageKeys)
-                        // 識別子の補完(backfill)は4つのストアすべてに対して行う。
-                        // 識別子を持たない古い行に足すのが元々の役目だったが、**ボリュームUUIDを
-                        // 持たない行をUUIDでの照合へ昇格させる唯一の経路**でもある
-                        // (FileNodeIdentifier.needsBackfill参照)。ここで4つ揃えておかないと、
-                        // マウント順でデバイス番号が変わる外付けの本で、追従するストアと
-                        // しないストアが混ざる。識別子の取得は1回で済ませて使い回す
-                        // (未接続のボリュームでは秒単位ブロックしうる問い合わせのため。上で求めた値)。
+                        // 識別子の補完(backfill)。段 8b から行には書かず、同定の記録にだけ足す(まだ無いときだけ)。識別子の取得は
+                        // 1 回で済ませて使い回す(未接続のボリュームでは秒単位ブロックしうる問い合わせのため。上で求めた値)。
                         if let identifier {
                             self.layoutStore?.backfillFileNodeIdentifier(
                                 forBookID: book.id, identifier: identifier
@@ -1731,6 +1737,10 @@ final class AppState: ObservableObject {
                     if !skipsPersistence, !isInTrash {
                         // 手がかりは上でメインの外で求めたもの(`MangaBook.sourceFacts`)。
                         self.metadataStore?.backfillIdentifiers(forBookID: book.id, anchors: book.recordAnchors)
+                        // 同定の記録(仕様 §2 の 4)。パスは読み込む前に実体のパスへ直してある(上の登録の確かめ)。ブックマークは
+                        // 行に添えるのと同じもの(上でメインの外で作った)。
+                        self.fileRecords?.register(FileRegistration.Facts(
+                            path: book.id, isDirectory: facts.isDirectory, bookmark: facts.bookmarkData, node: node))
                     }
                     self.currentBook = book
                     self.loadRestorePoint = nil
@@ -1817,8 +1827,6 @@ final class AppState: ObservableObject {
                     }
                     self.currentBook = nil
                     self.loadRestorePoint = nil
-                    // 失敗して出たホームでは、直前の本を選びに行かない(lastBookAwaitsHomeSelection のコメント)。
-                    self.lastBookAwaitsHomeSelection = false
                     self.clearSiblingBooks()
                     self.pendingInitialPage = nil
                     self.pendingInitialEdge = nil
@@ -2345,7 +2353,7 @@ final class AppState: ObservableObject {
     /// 一覧の並びの 1 冊を確かめる材料(コレクションの項目が見つからなくなっていれば、パスで確かめる)。
     private func sequenceProbe(for entry: BookSequence.Entry) -> BookSequence.Probe {
         if case .collectionItem(let id, _) = entry, let item = collectionStore?.item(withID: id) {
-            return BookSequence.Probe(path: item.bookID, bookmark: item.bookmarkData)
+            return BookSequence.Probe(path: item.bookID, bookmark: collectionStore?.bookmarkData(for: item))
         }
         return BookSequence.Probe(path: entry.path, bookmark: nil)
     }
@@ -2358,8 +2366,6 @@ final class AppState: ObservableObject {
         loadRestorePoint = nil
         bookSequence = nil
         passedOverBook = nil
-        // 閉じて戻ったホームには、直前の本を選ばせてよい(lastBookAwaitsHomeSelection のコメント)。
-        if currentBook != nil, lastOpenedBook != nil { lastBookAwaitsHomeSelection = true }
         currentBook = nil
         clearSiblingBooks()
         siblingProbeKey = nil
@@ -2484,7 +2490,9 @@ final class AppState: ObservableObject {
         panel.prompt = String(localized: "Grant Access", language: locale)
         panel.message = message
         guard let grantedURL = await WindowSheet.chooseURLs(panel, for: hostWindow)?.first else { return false }
-        _ = folderAccess?.add(url: grantedURL)
+        if let folderAccess {
+            await FolderAccessStore.report(await folderAccess.add(url: grantedURL), name: grantedURL.lastPathComponent, locale: locale, window: hostWindow)
+        }
         // ユーザーが親フォルダなど別の場所を選んだ場合でも、目的のフォルダが配下に入っていれば
         // 列挙できる。入っていなければこの後の読み込みが素直にエラーになる。
         return folderAccess?.isPathCovered(folderURL) ?? false

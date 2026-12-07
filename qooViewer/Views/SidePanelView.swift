@@ -934,7 +934,13 @@ struct SidePanelView: View {
             }
             .disabled(isPrivateWindow)
         } else {
-            Button("Add to Secret Folders") { [secretFolderStore] in secretFolderStore.add(entry.url) }
+            // 登録の確かめを通して実体のパスで足す(段 5)。リンク・ゴミ箱の中は足さずに知らせる。
+            Button("Add to Secret Folders") { [secretFolderStore, windowNotice, locale = preferences.effectiveLocale] in
+                Task { @MainActor in
+                    let refused = await secretFolderStore.addFolders([entry.url])
+                    if let notice = CollectionStore.refusedRegistrationMessage(refused, locale: locale) { windowNotice(notice) }
+                }
+            }
                 .disabled(isPrivateWindow || secretFolderStore.contains(path: entry.url.path))
         }
     }
@@ -950,8 +956,8 @@ struct SidePanelView: View {
                 [entry.url], store: smartLibraryStore, folderAccess: folderAccess,
                 isFeatureEnabled: { [weak preferences] in (preferences?.smartLibraryFeatureEnabled ?? false) && !isPrivateWindow }
             ) else { return }
-            if result.added.isEmpty, !result.refusedSecret.isEmpty {
-                windowNotice(SmartLibraryTargetAdding.secretRefusedMessage(result.refusedSecret, locale: locale))
+            if result.added.isEmpty, let notice = result.refusalNotice(locale: locale), result.refusedBooks.isEmpty {
+                windowNotice(notice)
             } else if result.added.isEmpty {
                 windowNotice(FileBrowserActions.bookFolderCannotBeSmartTarget(names: [name], locale: locale).title)
             } else {

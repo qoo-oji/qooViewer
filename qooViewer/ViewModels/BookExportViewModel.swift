@@ -483,15 +483,14 @@ class BookExportViewModel: ObservableObject {
     /// バグ修正(ユーザー報告): 過去にレイアウトやブックマークを編集した本の元ファイル/フォルダを
     /// 後から削除しても、DB上のBookLayoutSettings/Bookmarkレコード自体は(設計コンセプト10.3節の
     /// 方針により)自動削除されず残り続けるため、それだけで一覧に表示されてしまっていた。
-    /// BookURLResolverはセキュリティスコープ付きブックマークの解決先(無ければ生パス)について
-    /// FileManager.fileExistsを確認したうえで返す(見つからなければnil)ため、これを使って
-    /// 実在が確認できた本だけに絞り込む。
+    /// 同定の記録の使うときの判定(FileRecordStore.judgeForUse。2026-12-06 の段 3e まで BookURLResolver)で、
+    /// 在ると確かめられた本だけに絞り込む(下の reload の中のコメント)。
     ///
     /// ユーザー報告と同じ構図の改善: この実在確認は、登録済みの本1冊ごとにセキュリティスコープ
     /// 付きブックマークの解決を行う。以前はこれをメインスレッドで同期実行していたため、本体が
     /// 未接続の外付け/ネットワークボリューム上にあると、このウインドウを開くだけでその間ずっと
     /// 操作を受け付けなくなっていた。SwiftDataから材料を集める部分(軽い)だけをここで行い、
-    /// 解決本体はメインアクターの外へ逃がす(BookURLResolver参照)。結果が返るまでは一覧を
+    /// 判定はメインアクターの外(FileIO)。結果が返るまでは一覧を
     /// 空にせず、直前の内容をそのまま見せておく。
     ///
     /// 絞り込みが実行中に呼ばれた場合は、その場では走らせず1回ぶんだけ覚えておいて、
@@ -518,58 +517,28 @@ class BookExportViewModel: ObservableObject {
         // (MangaBook.leavesNoRecord)ので行は作られないが、以前のビルドや手で作った保存データに行が残っていても、一覧に並べない。
         bookIDs = bookIDs.filter { !isStackNestReferenceFile($0) }
 
-        let candidates = bookIDs.map { bookID in
-            BookURLResolver.Candidates(
-                bookID: bookID,
-                bookmarkStoreBookmarks: bookmarkStore.bookmarkDataList(forBookID: bookID),
-                layoutBookmark: layoutStore.bookLayoutSettings(forBookID: bookID)?.bookmarkData,
-                metadataBookmark: metadataStore.metadata(forBookID: bookID)?.bookmarkData
-            )
-        }
         reloadGeneration &+= 1
         let generation = reloadGeneration
         isLoadingRows = true
-        // [weak self]で受けたselfを、awaitをまたぐ前にguard letで強参照へ変換しておく
-        // (理由はRecentFilesStore.scheduleRefresh()の同種のコメント参照)。
-        // ブックマークの解決はボリュームに触るので FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached` で、期限も無く、
-        // 応答しない共有の本があると協調スレッドプールのスレッドを塞いだ)。
-        //
-        // **1 冊ごとに待つのは `eligibilityCheckLimit` まで**(2026-10-25 のハング・クラッシュの監査 #13)。以前は期限が無く、マウント
-        // されたまま応答しない共有の本が 1 冊あると、3 つの書き出しウインドウが「読み込み中」のまま戻らず、後の reload() もすべて
-        // needsAnotherReload に畳まれた。期限を過ぎた本は**確かめられなかった本として並べる**(無ければ書き出しのときに「見つからない」と
-        // 数える ―― 書き出しは本ごとに場所を解き直す)。同じボリュームの残りの本も、この回は確かめずに並べる(止まった共有で 1 冊ずつ
-        // 期限まで待ち、確かめのスレッドを積み上げない)。確かめずに並ぶのは、期限を過ぎたボリュームの本だけ(ほかの本は 1 冊ずつ
-        // 確かめる ―― 以前の案の「全体で 30 秒」では、止まった 1 冊の後ろの本がすべて確かめられずに並んだ。直しのレビュー)。
-        let mounts = MountTable.current()
+        // 書き出せる本(元のファイルが在る本)の絞り込みは、同定の記録の使うときの判定で(2026-12-06、同定の共通化の段 3e)。在る・動いた
+        // (付け替えで付いていく)本と、確かめられなかった本(応答しない共有で期限を過ぎた・許可が無い)を並べる ―― 確かめられなかった本は、
+        // 無ければ書き出しのときに「見つからない」と数える(書き出しは本ごとに場所を解き直す。2026-10-25 のハング・クラッシュの監査 #13 の
+        // 決まり)。見つからない・ゴミ箱の中・未接続の本は並べない。応答しない共有の期限と、止まったボリュームの残りを確かめないことは判定の
+        // 側が持つ。以前はここで 4 つの表の行のブックマークを集め、1 冊ごとに期限を付けて自前で確かめていた(`BookURLResolver`)。
+        let records = bookmarkStore.fileRecords
+        let candidates = Array(bookIDs)
         Task { [weak self] in
-            var eligible: Set<String> = []
-            var stalledMountPoints: Set<String> = []
-            for candidate in candidates {
-                let mountPoint = mounts.entry(containing: candidate.bookID)?.mountPoint
-                if let mountPoint, stalledMountPoints.contains(mountPoint) {
-                    eligible.insert(candidate.bookID)
-                    continue
+            let statuses = await records?.judgeForUse(paths: candidates) ?? [:]
+            let eligible = Set(candidates.filter { bookID in
+                switch statuses[bookID] {
+                case .present?, .respelled?, .moved?, .unverifiable?: return true
+                case .inTrash?, .missing?, .offline?, nil: return false
                 }
-                let found = try? await FileIO.withDeadline(Self.eligibilityCheckLimit) {
-                    await FileIO.perform { BookURLResolver.resolvedURL(candidate) != nil }
-                }
-                switch found {
-                case true?:
-                    eligible.insert(candidate.bookID)
-                case false?:
-                    break
-                case nil:
-                    eligible.insert(candidate.bookID)
-                    if let mountPoint { stalledMountPoints.insert(mountPoint) }
-                }
-            }
+            })
             guard let self else { return }
             self.applyEligibleBookIDs(eligible, generation: generation)
         }
     }
-
-    /// reload() の確かめで 1 冊を待つ上限(上のコメント)。
-    static let eligibilityCheckLimit: Duration = .seconds(10)
 
     /// reload()の絞り込み結果を反映して、一覧を組み立てる。
     func applyEligibleBookIDs(_ eligibleIDs: Set<String>, generation: Int) {
@@ -696,7 +665,7 @@ class BookExportViewModel: ObservableObject {
         if let pageKey = settings.coverPageKey {
             return .existingPage(pageKey: pageKey)
         }
-        guard settings.externalCoverBookmarkData != nil,
+        guard settings.externalCoverPath != nil,
               let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID)
         else { return nil }
         let data = await FileIO.perform(qos: .userInitiated) { () -> Data? in

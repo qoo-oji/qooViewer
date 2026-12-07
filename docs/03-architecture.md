@@ -15,7 +15,7 @@ ContentView(ウインドウ/タブごと)
  ├─ AppState(このウインドウの状態。本を開く/閉じる、橋渡しクロージャ、メニュー用の値)
  ├─ SidePanelBrowserState(フォルダブラウザ。本の切替をまたいで生きる)
  ├─ BookContentsBrowserState(本の中身ブラウザ。本ごとに作り直す)
- ├─ WelcomeLibraryState(ホームの表示の状態。選択中のライブラリ・編集モード・並び順)
+ ├─ WelcomeLibraryState(ホームの表示の状態。選択中のコレクショングループ・モード・並び順・3 画面で共通の左ペインの幅)
  ├─ SidePanelView
  └─ ViewerView(本ごとに `.id(book.id)` で作り直す) / WelcomeView(Views/Welcome/ → [14](14-library-collections.md))
       └─ ViewerViewModel(表示状態・ページ送り・レイアウト・ブックマーク)
@@ -41,14 +41,14 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 |---|---|---|
 | `AppPreferences` | UserDefaults | 環境設定。1プロパティ=1キー、`didSet` で即保存 |
 | `RecentFilesStore` | UserDefaults | 履歴(セキュリティスコープ付きブックマーク+パスのキャッシュ) |
-| `FolderAccessStore` | UserDefaults | 環境設定「フォルダのアクセス権」。起動中ずっとアクセスを開いたまま維持 |
-| `CollectionStore` | SwiftData | ライブラリ / コレクション / その中の本。**`allObjectWillChangePublishers` に入れない**(表紙の抽出・存在確認のたびに publish するので、つなぐと名前が変わっていなくてもメニューが作り直される) |
-| `HomeMenuDirectoryStore` | メモリ | 「ホーム」メニューに出すライブラリとコレクションの名前の写し(2026-09-15)。`CollectionStore` の代わりに `allObjectWillChangePublishers` に入り、名前・並び・所属が変わったときだけ publish する(→ [09](09-ui-and-windows.md#メニューバーのホーム画面の項目)) |
+| `FolderAccessStore` | SwiftData(同定の記録の印 `FileRecord.keepsAccessOpen`。2026-12-07 までは UserDefaults) | 環境設定「フォルダのアクセス権」。起動中ずっとアクセスを開いたまま維持 |
+| `CollectionStore` | SwiftData | コレクショングループ(`BookLibrary`。2026-12-05 までの UI 名は「ライブラリ」)/ コレクション / その中の本。**`allObjectWillChangePublishers` に入れない**(表紙の抽出・存在確認のたびに publish するので、つなぐと名前が変わっていなくてもメニューが作り直される) |
+| `HomeMenuDirectoryStore` | メモリ | 「ホーム」メニューに出すコレクショングループとコレクションの名前の写し(2026-09-15)。`CollectionStore` の代わりに `allObjectWillChangePublishers` に入り、名前・並び・所属が変わったときだけ publish する(→ [09](09-ui-and-windows.md#メニューバーのホーム画面の項目)) |
 | `CollectionCoverStore` | ディスク(Application Support) | コレクション表紙の表示用JPEG(actor) |
 | `CollectionCoverSourceStore` | ディスク(Application Support) | コレクション表紙のうち、利用者が指定した画像の複製 |
 | `CollectionTileImageStore` | ディスク(Caches)+メモリ | 焼いた札の絵(タイル1枚 = JPEG 1枚)と、その復号済み LRU(actor) |
 | `CollectionCoverExtractor` | メモリ | カバー抽出の待ち行列(アプリ全体で1本、同時1件) |
-| `CollectionAutoFolderScanner` | メモリ | 自動登録フォルダの走査と FSEvents の監視(`FolderChangeWatcher`) |
+| `CollectionAutoFolderScanner` | メモリ(同期の観測の記録だけ UserDefaults) | 自動登録フォルダの走査と FSEvents の監視(`FolderChangeWatcher`)。同期を選んだコレクション(2026-12-05)では、フォルダから無くなった本を外し、フォルダが無くなればコレクションを削除する(→ [14](14-library-collections.md)) |
 | `BookmarkStore` | SwiftData | すべての本を横断したブックマーク(「ブックマーク・レイアウトの編集」用) |
 | `LayoutStore` | SwiftData | すべての本のレイアウト設定 |
 | `BookMetadataStore` | SwiftData | 書誌メタデータ |
@@ -263,7 +263,7 @@ SwiftData のモデルの変更は SwiftUI の再描画を自動では起こし�
 - 既定隔離が `MainActor` なので、**メインアクターの外で使うものには `nonisolated` を明示する**
   (型・関数・static プロパティ・enum の計算プロパティ)。対象は `PageLoader`(actor)、
   `BookLoader` の走査、各 Exporter、`DirectoryBrowser`、`SiblingFinder`、
-  `MetadataRulesStore` の static な読み取り(qooMeta)、`SmartLibraryScanner`、`BookURLResolver`、`LibraryCleanupViewModel.evaluate` など。
+  `MetadataRulesStore` の static な読み取り(qooMeta)、`SmartLibraryScanner`、`StoredBookLocator`、`FileJudgement` など。
   正典は `Services/ArchiveReading.swift` 冒頭のコメント。
 - 書庫の reader(`ArchiveReading`)は `Sendable` ではなく、スレッドセーフでもない。
   **`PageLoader`(actor)の中でだけ触る。** デコード(CPU 負荷)は actor の外の `Task` で行い、

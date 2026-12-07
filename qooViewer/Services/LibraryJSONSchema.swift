@@ -40,7 +40,7 @@ struct QooLibraryExportFile: Codable {
     /// 読める形が変わっただけで書く形は 7 のまま増えていないので、版は上げていない。
     ///
     /// **意図して入れないもの**: フォルダのアクセス権(`FolderAccessStore` /
-    /// `FolderSettingBookmarks`。セキュリティスコープ付きブックマークは書き出した端末でしか
+    /// `LegacyFolderSettingBookmarks`。セキュリティスコープ付きブックマークは書き出した端末でしか
     /// 意味を持たない)、最近開いた本の履歴(同じ理由。`RecentFilesStore.Entry.bookmark`)、
     /// 自動で作り直せるもの(コレクション表紙・サムネイル・スマートライブラリのカタログ・
     /// `MetadataCorpusStore`)。
@@ -80,6 +80,12 @@ struct QooLibraryExportFile: Codable {
 /// 1つのライブラリと、その中のコレクション。階層が2段で固定なので、フラットな配列 + 親idではなく素直な入れ子で持つ。
 struct ExportedLibrary: Codable {
     var name: String
+    /// 名前を付けていない既定のコレクショングループか(`BookLibrary.usesDefaultName`。2026-12-05)。既定のグループは表示言語の
+    /// 名前で書き出すので、読み込み側は名前だけでは「既定のグループ」と「利用者がその名前を付けたグループ」を見分けられない。
+    /// true なら手元の既定のグループへ合流させ、false なら名前そのもののグループにだけ合流させる(利用者が「ライブラリ」と
+    /// 名付けたグループを、以前の既定名だからと既定のグループへ混ぜない ―― 9 回目のコードレビュー)。
+    /// Optional: これを足す前に書き出した JSON(nil)は、今までどおり名前で合流を決める(formatVersion は据え置き)。
+    var usesDefaultName: Bool?
     /// カバーの縦横比(CoverAspectRatio.rawValue)。この2つはどちらもOptionalで、
     /// 無ければ取り込み側の既定(2:3 / 中央)のまま ―― これらを足す前に書き出したJSONも
     /// そのまま読めるようにしてある(formatVersionは据え置き)。
@@ -119,6 +125,9 @@ struct ExportedCollection: Codable {
     /// Optionalなので、これを足す前に書き出したJSONもそのまま読める(formatVersionは据え置き。
     /// ExportedLibrary.coverAspectRatioと同じ扱い)。
     var autoFolderPath: String?
+    /// 自動登録フォルダと同期するか(`BookCollection.autoFolderSyncs`。2026-12-05)。足すだけ(既定)なら書かない(nil)。
+    /// Optionalなので、これを足す前に書き出したJSONもそのまま読める(足すだけとして入る。formatVersionは据え置き)。
+    var autoFolderSyncs: Bool?
     var books: [ExportedCollectionBook]
 }
 
@@ -239,13 +248,14 @@ struct ExportedBookMetadataEntry: Codable {
 }
 
 extension ExportedBookMetadataEntry {
-    /// DB の行から書き出す形を作る。空の欄は書かない(ファイルを読みやすく、古い版と同じ形に保つ)。
-    init(_ metadata: BookMetadata) {
+    /// DB の行から書き出す形を作る。空の欄は書かない(ファイルを読みやすく、古い版と同じ形に保つ)。識別子は同定の記録の番号
+    /// (`LibraryImportExportService.exportIdentifier`。段 8 ―― 以前は行の列)。
+    init(_ metadata: BookMetadata, identifier: (inodeNumber: Int64?, volumeDeviceNumber: Int64?, volumeUUID: String?)) {
         let values = metadata.values
         func nonEmpty(_ s: String) -> String? { s.isEmpty ? nil : s }
         self.init(
-            bookID: metadata.bookID, inodeNumber: metadata.inodeNumber,
-            volumeDeviceNumber: metadata.volumeDeviceNumber, volumeUUID: metadata.volumeUUID,
+            bookID: metadata.bookID, inodeNumber: identifier.inodeNumber,
+            volumeDeviceNumber: identifier.volumeDeviceNumber, volumeUUID: identifier.volumeUUID,
             author: values.author, title: values.title, series: values.series, seriesIndex: values.volume,
             authors: values.authors.count > 1 ? values.authors : nil,
             genre: nonEmpty(values.genre), event: nonEmpty(values.event), source: nonEmpty(values.source),
@@ -490,8 +500,6 @@ struct ExportedAutoRenameRule: Codable {
         var copy = rule
         copy.targets = rule.targets.map { target in
             var target = target
-            target.bookmark = nil
-            target.volumeUUID = nil
             target.confirmedSignature = nil
             return target
         }

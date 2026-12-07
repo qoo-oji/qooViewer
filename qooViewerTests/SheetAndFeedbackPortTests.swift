@@ -102,8 +102,8 @@ struct SheetAndFeedbackPortTests {
     /// 戻せない操作(相手が消えていた)。
     private final class FailingStep: DataUndoStep {
         var title: String { "step" }
-        func undo() -> Bool { false }
-        func redo() -> Bool { false }
+        func undo() -> DataUndoOutcome { .failed }
+        func redo() -> DataUndoOutcome { .failed }
         func discard() {}
     }
 

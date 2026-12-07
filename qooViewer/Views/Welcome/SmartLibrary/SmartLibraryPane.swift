@@ -28,15 +28,18 @@ struct SmartLibraryPane: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var preferences: AppPreferences
     @State private var liveSidebarWidth: CGFloat?
-    @State private var dragStartWidth: CGFloat = 0
 
     private static let coordinateSpace = "smartLibraryPane"
 
     var body: some View {
-        let width = liveSidebarWidth ?? state.sidebarWidth
+        // 左ペインの幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
+        let width = liveSidebarWidth ?? home.leftPaneWidth
         HStack(spacing: 0) {
-            SmartLibrarySidebar(state: state, allowsEditing: allowsEditing)
-                .frame(width: width)
+            // 最上部は 3 つの画面で共通のボタン列(HomeLeftPaneHeader)。
+            HomeLeftPane(home: home) {
+                SmartLibrarySidebar(state: state, allowsEditing: allowsEditing)
+            }
+            .frame(width: width)
             WelcomeSeparator(axis: .vertical)
                 .overlay { widthDragHandle(currentWidth: width) }
             SmartLibraryContent(home: home, state: state, allowsEditing: allowsEditing)
@@ -70,27 +73,13 @@ struct SmartLibraryPane: View {
         .onChange(of: preferences.smartLibraryUsesFirstAuthorOnly) { _, value in state.usesFirstAuthorOnly = value }
     }
 
-    /// 区切り線の上の、幅を変える掴みどころ(FileBrowserPane.widthDragHandle と同じ作り。座標はペインの座標空間で読む)。
+    /// 区切り線の上の、幅を変える掴みどころ(PaneWidthDragHandle。座標はペインの座標空間で読む)。
     private func widthDragHandle(currentWidth: CGFloat) -> some View {
-        Color.clear
-            .frame(width: 8)
-            .contentShape(Rectangle())
-            // 左右矢印のカーソルは hoverCursor で(2026-09-27、監査 38。以前は onHover で直に push / pop していて、掴んだまま
-            // ペインが消えると pop されずにカーソルが残りえた ―― HoverCursor.swift の決まり)。
-            .hoverCursor(.resizeLeftRight)
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.coordinateSpace))
-                    .onChanged { value in
-                        if liveSidebarWidth == nil { dragStartWidth = currentWidth }
-                        let range = SmartLibraryViewState.sidebarWidthRange
-                        let proposed = dragStartWidth + value.location.x - value.startLocation.x
-                        liveSidebarWidth = min(range.upperBound, max(range.lowerBound, proposed))
-                    }
-                    .onEnded { _ in
-                        if let liveSidebarWidth { state.sidebarWidth = liveSidebarWidth }
-                        liveSidebarWidth = nil
-                    }
-            )
+        PaneWidthDragHandle(
+            currentWidth: currentWidth, range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing,
+            coordinateSpace: Self.coordinateSpace, liveWidth: $liveSidebarWidth,
+            onCommit: { [home] width in home.leftPaneWidth = width }
+        )
     }
 }
 
@@ -105,6 +94,8 @@ struct SmartLibrarySidebar: View {
     @EnvironmentObject private var catalog: SmartLibraryCatalog
     @EnvironmentObject private var folderAccess: FolderAccessStore
     @EnvironmentObject private var appState: AppState
+    /// 見つからない対象フォルダ(段 5。印と「場所を指定…」)。
+    @EnvironmentObject private var missingFolders: MissingFolderSettings
     @Environment(\.locale) private var locale
     /// 対象フォルダの行の右クリックの「ファイルブラウザで表示」(2026-09-23)。
     @Environment(\.revealInFileBrowser) private var revealInFileBrowser
@@ -213,8 +204,13 @@ struct SmartLibrarySidebar: View {
             }
             ForEach(store.folders) { folder in
                 HStack(spacing: 6) {
-                    Image(systemName: folderAccess.isPathCovered(folder.url) ? "folder" : "folder.badge.questionmark")
-                        .foregroundStyle(.secondary)
+                    // 見つからないフォルダは印(押すと「場所を指定…」)。段 5。
+                    if missingFolders.isMissing(folder.path) {
+                        MissingFolderMark(path: folder.path, fileRecords: store.fileRecords, isEnabled: allowsEditing)
+                    } else {
+                        Image(systemName: folderAccess.isPathCovered(folder.url) ? "folder" : "folder.badge.questionmark")
+                            .foregroundStyle(.secondary)
+                    }
                     Text(verbatim: folder.url.lastPathComponent)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -234,6 +230,11 @@ struct SmartLibrarySidebar: View {
                 .contentShape(Rectangle())
                 // 右クリックで Finder / ファイルブラウザでフォルダを見に行く(2026-09-23、利用者の指示。外すのは右の −)。
                 .contextMenu {
+                    Button("Locate…") {
+                        FolderSettingLocating.locate(path: folder.path, fileRecords: store.fileRecords, locale: locale)
+                    }
+                    .disabled(!allowsEditing || !missingFolders.isMissing(folder.path))
+                    Divider()
                     Button("Show in Finder") { showFolderInFinder(folder.url) }
                     if revealInFileBrowser.isFeatureEnabled {
                         Button("Show in File Browser") { revealInFileBrowser(folder.url, isDirectory: true) }
@@ -305,11 +306,18 @@ struct SmartLibrarySidebar: View {
                 }
             )
             if result?.added.isEmpty ?? true { UserFeedback.beep() }
+            let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
+            // 1 冊の本になるフォルダは足さない。理由を名前つきで知らせる(ファイルブラウザの右クリックと同じ文言 ―― 以前はビープだけで、
+            // 上のコメントと食い違っていた。2026-12-07、同定の外の点検表の G10)。
+            if let appState, let refusedBooks = result?.refusedBooks, !refusedBooks.isEmpty {
+                let problem = FileBrowserActions.bookFolderCannotBeSmartTarget(
+                    names: refusedBooks.map(\.lastPathComponent), locale: locale)
+                appState.postViewerNotice(problem.title + "\n" + problem.message)
+            }
             // シークレットフォルダは足さない。黙って捨てると「落としたのに並ばない」になるので知らせる(X-7)。
-            if let refused = result?.refusedSecret, !refused.isEmpty, let appState {
-                appState.postViewerNotice(SmartLibraryTargetAdding.secretRefusedMessage(
-                    refused, locale: appState.preferences?.effectiveLocale ?? AppLanguage.currentLocale
-                ))
+            // リンク・エイリアス・ゴミ箱の中も同じく知らせる(段 5)。
+            if let appState, let notice = result?.refusalNotice(locale: locale) {
+                appState.postViewerNotice(notice)
             }
         }
     }
@@ -323,17 +331,11 @@ struct SmartLibrarySidebar: View {
         panel.prompt = String(localized: "Add", language: locale)
         panel.message = String(localized: "Choose folders to show in the smart library.", language: locale)
         // このウインドウのシート(2026-09-27。WindowSheet)。その間にスマートライブラリ機能が切られていたら足さない(上のドロップと同じ)。
-        let locale = locale
+        // 足すのはドロップと同じ口(段 5、UI の部品の共通化): 登録の確かめ・シークレットフォルダ・1 冊の本になるフォルダを同じ規則で断り、
+        // 理由はホームの下に知らせる(AppState.postViewerNotice)。
         WindowSheet.beginChoosing(panel) { [weak appState] urls in
             guard let urls, appState?.preferences?.smartLibraryFeatureEnabled ?? false else { return }
-            // シークレットフォルダそのもの・その中は足さずに知らせる(2026-10-04 の監査 X-7。以前は足して、一冊も並ばなかった)。
-            let refused = urls.filter(SmartLibraryTargetAdding.isRefusedAsSecret)
-            for url in urls where !SmartLibraryTargetAdding.isRefusedAsSecret(url) {
-                folderAccess.add(url: url)
-                store.addFolder(url)
-            }
-            // 知らせはホームの下(AppState.postViewerNotice)。
-            if !refused.isEmpty { appState?.postViewerNotice(SmartLibraryTargetAdding.secretRefusedMessage(refused, locale: locale)) }
+            addDroppedFolders(urls)
         }
     }
 
@@ -412,8 +414,9 @@ struct SmartLibrarySidebar: View {
     ]
 }
 
-/// 節の見出し(小さな灰色の文字と、右端の操作)。
-private struct SmartSidebarHeader<Trailing: View>: View {
+/// 節の見出し(小さな灰色の文字と、右端の操作)。コレクションの画面の左ペインも同じものを使う(CollectionSidebar。2026-12-05 ――
+/// 左ペインの見出しの形を画面の間で揃える)。
+struct SmartSidebarHeader<Trailing: View>: View {
     let titleKey: LocalizedStringKey
     @ViewBuilder var trailing: Trailing
 
@@ -1239,6 +1242,8 @@ struct SmartLibraryContent: View {
                                     isSelected: state.viewMode == .list) { state.viewMode = .list }
                 sortMenu
                 groupingMenu
+                // いちばん右はインスペクタ(右ペイン)の出し入れ(2026-12-05 から、どの画面でも操作列の右端)。
+                HomeInspectorToggleButton(state: home)
             }
         }
     }
@@ -1938,7 +1943,8 @@ struct SmartLibraryContent: View {
                 ) else { return }
                 showToast(FileBrowserActions.addedToCollectionMessage(
                     addedTitles: result.addedTitles, requestedCount: result.requestedCount,
-                    collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount
+                    collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount,
+                    refusedAsSynced: result.refusedAsSynced, refusedRegistrations: result.refusedRegistrations
                 ))
             }
         }

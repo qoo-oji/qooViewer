@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
 ///   (シークレットウインドウでは出さない)
 /// - 「開く…」のボタンに ⌘O を付けない(ファイルメニューの「開く…」が持っている)
 /// - 背景は WelcomeView が敷く
-/// - 左上に「直前の本へ戻る」(`HomeLastBookButton`、2026-09-28。帯の左端の代わり)
+/// - 左上に「直前の本へ戻る」(`HomeLastBookButton`、2026-09-28。ほかのホームでは左ペインの最上部にあるボタン)
 struct ClassicWelcomeView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var preferences: AppPreferences
@@ -125,11 +125,11 @@ struct ClassicWelcomeView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 左上に「直前の本へ戻る」(2026-09-28、利用者の要望)。帯が無いこの画面では、帯の左端の代わりにここへ置く
-        // (WelcomeTopBar の型コメント)。中央の塊とは重ならない位置なので overlay でよい。
+        // 左上に「直前の本へ戻る」(2026-09-28、利用者の要望)。左ペインが無いこの画面では、左ペインの最上部の代わりにここへ置く
+        // (HomeLeftPaneHeader の型コメント)。中央の塊とは重ならない位置なので overlay でよい。
         .overlay(alignment: .topLeading) {
             HomeLastBookButton()
-                // 帯の左端の代わりなので、後ろのウインドウでは帯と同じく薄くする(InactiveWindowDimming)。
+                // 左ペインの最上部のボタンの代わりなので、後ろのウインドウでは同じく薄くする(InactiveWindowDimming)。
                 .dimsInInactiveWindow()
                 .padding(12)
         }

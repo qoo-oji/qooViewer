@@ -73,13 +73,8 @@ final class BookLayoutSettings {
     var recordedSourceModificationDate: Date?
     var recordedSourceFileSize: Int64?
 
-    /// この本を指すセキュリティスコープ付きブックマーク(Bookmark.bookmarkDataと同じもの)。
-    /// 「ブックマーク・レイアウトの編集」ウインドウ(4節)が、レイアウト情報はあるが
-    /// ブックマークは1件も無い本のサムネイルを表示するために、今開いていない本のURLを
-    /// 解決する必要があり、そのために保持する。行の作成時点(LayoutStore.existingOrNewSettings)で、
-    /// その時点で本を開けている=このURLへのアクセス権を持っている、という前提で生成する。
-    /// Bookmark.bookmarkDataと同じくOptional(この属性を追加する前から存在する行には無いため)。
-    var bookmarkData: Data?
+    // 世代 9 で手がかりの列 `bookmarkData`・`inodeNumber`・`volumeDeviceNumber`・`volumeUUID` を外した(2026-12-06) ―― 本の手がかりは
+    // 同定の記録 `FileRecord` がパスごとに持つ。以前の版の値は `StoreHintMigration` が記録へ写してから消した。
 
     /// **書き出し用のカバー画像**の上書き(ユーザー要望: EPUB出力時のカバー画像を選択・変更
     /// できるようにしたい)。EPUB/CBZ/PDFの書き出しにだけ効く ―― 棚(コレクション)の表示に使う
@@ -95,7 +90,7 @@ final class BookLayoutSettings {
     /// そこで用語ごと分け、棚側(コレクション表紙)はアプリの中で完結させた。書き出し用の
     /// カバー画像は従来どおり書き出しウインドウでだけ指定し、既定は実質的な先頭ページに戻した。
     ///
-    /// coverPageKey/externalCoverBookmarkDataがどちらもnilの間は「既定」で、書き出し時に本の
+    /// coverPageKey/externalCoverPathがどちらもnilの間は「既定」で、書き出し時に本の
     /// 実質的な先頭ページ(除外・並べ替えを反映した後の1ページ目)をカバーとして使う
     /// (EpubExporter参照)。
     ///
@@ -105,16 +100,16 @@ final class BookLayoutSettings {
     /// キャッシュしたもの。編集ウインドウの一覧に表示するためだけに使い、本を再読み込みせずに
     /// 済ませる(LayoutStore.setCoverPageKey参照)。
     ///
-    /// 「本に含まれない専用ファイルを追加する」場合はexternalCoverBookmarkData
-    /// (セキュリティスコープ付きブックマーク)とexternalCoverFileName(表示・書き出し用の
-    /// ファイル名)を設定する。この専用ファイルは本の一部として扱わない(LayoutStore/
+    /// 「本に含まれない専用ファイルを追加する」場合はexternalCoverPath(画像の実体のパス。同定の記録 `FileRecord` の鍵 ――
+    /// 画像へ届くブックマークと、Finder で動かしたときの追従は記録が受け持つ。世代 9。以前は行が `externalCoverBookmarkData` に
+    /// 画像のブックマークを持っていた)とexternalCoverFileName(表示・書き出し用のファイル名)を設定する。この専用ファイルは本の一部として扱わない(LayoutStore/
     /// BookLoaderのどこからも参照しない)ため、ビューアのページ一覧には一切現れない。
     ///
     /// 両方が同時に設定されることは無い(LayoutStore.setCoverPageKey/setExternalCoverが
     /// 互いをクリアする)。
     var coverPageKey: String?
     var coverPageDisplayName: String?
-    var externalCoverBookmarkData: Data?
+    var externalCoverPath: String?
     var externalCoverFileName: String?
 
     /// **コレクション表紙**(棚・コレクションの表示に使う絵)の上書き。上の書き出し用カバー画像
@@ -161,35 +156,9 @@ final class BookLayoutSettings {
 
     var updatedAt: Date = Date()
 
-    /// ユーザー要望: レイアウト設定をファイルパスだけでなくファイルノード(iノード番号)でも
-    /// 識別し、同一ボリューム内での移動・リネームを引き継げるようにしたい。作成時点の
-    /// FileNodeIdentifierを記録しておく(取得できなかった場合はnilのまま)。
-    /// LayoutStore.reconcileBookIDIfMoved(book:)が、この本を開き直したときにbookID(パス)が
-    /// 変わっていないかをこれと照合し、変わっていれば自動的に追従させる(PageLayoutOverrideの
-    /// bookIDも合わせて追従させる)。
-    var inodeNumber: Int64?
-    var volumeDeviceNumber: Int64?
-    /// ボリュームのUUID。**デバイス番号だけではボリュームを同定できない**(マウント順で変わる)
-    /// ことが実測で分かったため後から追加した。詳細はFileNodeIdentifierの型コメント参照。
-    ///
-    /// **後追加なのでOptional**(SwiftDataの軽量マイグレーション)。既存の行はnilで入り、
-    /// その本を開いたときにストアのbackfillFileNodeIdentifierが書き足す。
-    var volumeUUID: String?
-
-    init(bookID: String, fileNodeIdentifier: FileNodeIdentifier? = nil) {
+    init(bookID: String) {
         self.bookID = bookID
         self.updatedAt = Date()
-        self.inodeNumber = fileNodeIdentifier?.inodeNumber
-        self.volumeDeviceNumber = fileNodeIdentifier?.volumeDeviceNumber
-        self.volumeUUID = fileNodeIdentifier?.volumeUUID
-    }
-
-    /// inodeNumber/volumeDeviceNumberが両方揃っている場合のみFileNodeIdentifierとして返す。
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
     }
 
     var readingDirectionOverride: ReadingDirection? {
@@ -237,7 +206,7 @@ final class BookLayoutSettings {
 
     /// カバー画像が上書き設定されているかどうか(LayoutStore.coverOverrideBookIDs参照)。
     var hasCoverOverride: Bool {
-        coverPageKey != nil || externalCoverBookmarkData != nil
+        coverPageKey != nil || externalCoverPath != nil
     }
 
     /// コレクション表紙を上書きしているか(既定=実質的な先頭ページ、ではないか)。

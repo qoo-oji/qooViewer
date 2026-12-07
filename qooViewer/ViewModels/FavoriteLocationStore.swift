@@ -42,7 +42,27 @@ final class FavoriteLocationStore: ObservableObject {
         }
     }
 
-    /// 登録する。同じパスが既にあれば何もしない。
+    /// 設定を書く入口の確かめと登録に使う記録の表(AppStores がつなぐ)。
+    weak var fileRecords: FileRecordStore?
+
+    /// 画面の入口(段 5): 確かめて実体のパスで足す。リンク・エイリアス・ゴミ箱の中は足さずに返す。
+    /// - Returns: 足した(または既にあった)項目と、断ったもの。
+    func addFolders(_ urls: [URL]) async -> (items: [Item], refused: [FileRegistration.Refusal]) {
+        let prepared = await FileRecordStore.prepareFolderSettings(urls, registeringIn: fileRecords)
+        return (prepared.accepted.map { add(path: $0.path) }, prepared.refused)
+    }
+
+    @discardableResult
+    func add(path: String) -> Item {
+        let path = MountTable.normalized(path)
+        if let existing = items.first(where: { $0.path == path }) { return existing }
+        let item = Item(id: UUID(), path: path)
+        items.append(item)
+        save()
+        return item
+    }
+
+    /// 登録する。同じパスが既にあれば何もしない(渡された URL のパスのまま ―― テストと確かめ済みでない経路)。
     /// - Returns: 登録された(または既にあった)項目。
     @discardableResult
     func add(_ folder: URL) -> Item {
@@ -62,18 +82,26 @@ final class FavoriteLocationStore: ObservableObject {
     /// **上書きでも、手元にあった同じパスの項目は id をそのまま使う**(2026-10-04 の監査 ST-12)。以前は毎回 id を振り直したので、
     /// 環境設定「起動時のフォルダ: よく使う項目」(項目の id を持つ)が、同じ Mac で上書きしただけでも外れた。
     @discardableResult
-    func importBackup(paths: [String], replacingExisting: Bool) -> Int {
+    func importBackup(paths: [String], replacingExisting: Bool, importable: Set<String>? = nil) -> Int {
         let previousIDs = Dictionary(items.map { ($0.path, $0.id) }, uniquingKeysWith: { first, _ in first })
         if replacingExisting { items = [] }
         var added = 0
-        let mounts = MountTable.current()
+        var addedPaths: [String] = []
+        let mounts = importable == nil ? MountTable.current() : nil
         for path in paths {
             let normalized = Self.path(for: URL(fileURLWithPath: path, isDirectory: true))
+            // 読み込みは FileIO の上で決めた答え(`importable`)を渡す(段 5。以前はメインで `fileExists`)。
             guard !items.contains(where: { $0.path == normalized }),
-                  BackupFolderPaths.shouldImport(normalized, mounts: mounts)
+                  importable?.contains(MountTable.normalized(path))
+                    ?? BackupFolderPaths.shouldImport(normalized, mounts: mounts ?? .current())
             else { continue }
             items.append(Item(id: previousIDs[normalized] ?? UUID(), path: normalized))
+            addedPaths.append(normalized)
             added += 1
+        }
+        // 取り込んだフォルダも同定の記録に登録する(段 5)。
+        if let fileRecords, !addedPaths.isEmpty {
+            Task { @MainActor in await fileRecords.registerFolderSettings(addedPaths) }
         }
         save()
         return added
@@ -94,10 +122,19 @@ final class FavoriteLocationStore: ObservableObject {
         preferences.fileBrowserStartupFavoriteID = match.id.uuidString
     }
 
-    /// そのフォルダが登録済みか(`add`と同じ規則でパスをそろえて比べる)。
+    /// そのフォルダが登録済みか。登録の入口(`addFolders` → `add(path:)`)は実体のパスで足すが、ファイルブラウザからはリンクのよく使う
+    /// 項目の下の綴りや `/private` の有無の違う綴りで届くので、**両側を綴りの対応表で比べる形にしてから**比べる
+    /// (`PathSpellings.comparable`。ファイルには触らない)。以前は渡された綴りと `standardizedFileURL` だけで比べ、登録済みのフォルダを
+    /// リンク越しに見ると「よく使う項目に追加」が押せたまま、押しても何も起きなかった(2026-12-07、PR #5 のレビュー)。大小文字の違う綴りは
+    /// 対応表の範囲外(PathSpellings の型コメント)。
     func contains(_ folder: URL) -> Bool {
-        let path = Self.path(for: folder)
-        return items.contains { $0.path == path }
+        let spellings = PathSpellings.appWide
+        let target = spellings.comparable(folder.path)
+        let standardized = spellings.comparable(Self.path(for: folder))
+        return items.contains { item in
+            let key = spellings.comparable(item.path)
+            return key == target || key == standardized
+        }
     }
 
     private static func path(for folder: URL) -> String {

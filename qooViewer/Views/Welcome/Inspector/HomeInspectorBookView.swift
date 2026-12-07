@@ -192,7 +192,7 @@ struct HomeInspectorBookView: View {
         case .smart(let smartBook):
             HomeInspectorTagTarget(url: URL(filePath: smartBook.id, directoryHint: smartBook.kind == .folder ? .isDirectory : .notDirectory))
         case .collectionItem(_, let bookID):
-            HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: collectionItem?.bookmarkData)
+            HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: collectionItem.flatMap(collectionStore.bookmarkData(for:)))
         }
     }
 
@@ -252,10 +252,10 @@ struct HomeInspectorBookView: View {
     /// 読むのは FileIO の上(応答しない共有で固まらない)。**読むのはブックマークのスコープを開けている間**(許可したフォルダの外の本は
     /// そのブックマークでしか読めない ―― スコープを閉じてから確かめると、開ける本を「見つかりません」と出す)。フォルダの本の大きさも
     /// 同じスコープの中で数える(ネットワーク越し・保護下の場所では数えない)。解けなければ記録したパスを読み、それも無ければ
-    /// 「見つかりません」。ゴミ箱の中まで追ったものは見つからない扱い(`CollectionStore.existingURL` と同じ)。
+    /// 「見つかりません」。ゴミ箱の中まで追ったものは見つからない扱い(`StoredBookLocator`)。
     private func loadCollectionItemFacts() async {
         guard case .collectionItem = book, let item = collectionItem else { return }
-        let bookmark = item.bookmarkData
+        let bookmark = collectionStore.bookmarkData(for: item)
         let recordedPath = item.bookID
         let outcome = try? await FileIO.withDeadline(.seconds(30)) {
             await FileIO.perform { Self.readCollectionItem(bookmark: bookmark, recordedPath: recordedPath) }
@@ -335,16 +335,14 @@ struct HomeInspectorBookView: View {
     }
 
     /// **ブロッキングする**(FileIO の上で)。
-    nonisolated private static func readCollectionItem(bookmark: Data, recordedPath: String) -> CollectionItemReading {
+    nonisolated private static func readCollectionItem(bookmark: Data?, recordedPath: String) -> CollectionItemReading {
         var reading = CollectionItemReading()
-        var url = URL(fileURLWithPath: recordedPath)
-        var scoped: URL?
-        if let resolved = BookmarkResolution.resolve(bookmark, purpose: .background), !BookLocationResolver.isInTrash(resolved) {
-            url = resolved
-            if resolved.startAccessingSecurityScopedResource() { scoped = resolved }
-        }
-        defer { scoped?.stopAccessingSecurityScopedResource() }
-        guard FileManager.default.fileExists(atPath: url.path) else { return reading }
+        // 場所は保存データから本の場所を割り出す口で(StoredBookLocator。2026-12-06、同定の共通化の段 3e。以前はここでブックマークを
+        // 解いて fileExists を見ていた)。ブックマークが同じ場所へ解ければ解いた URL が返るので、そのスコープを開けて読む。
+        guard let url = StoredBookLocator.resolveNow(.init(bookID: recordedPath, bookmarks: bookmark.map { [$0] } ?? []), purpose: .background)
+        else { return reading }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         reading.resolvedURL = url
         var kindCache: [String: String] = [:]
         let entry = FileBrowserListing.makeEntry(url, kindCache: &kindCache)

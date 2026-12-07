@@ -35,15 +35,15 @@ final class BookmarkDeletionUndo: DataUndoStep {
         }
     }
 
-    func undo() -> Bool {
-        guard let store else { return false }
-        return !store.restore(snapshots).isEmpty
+    func undo() -> DataUndoOutcome {
+        guard let store else { return .failed }
+        return store.restore(snapshots).isEmpty ? .failed : .done
     }
 
-    func redo() -> Bool {
-        guard let store else { return false }
+    func redo() -> DataUndoOutcome {
+        guard let store else { return .failed }
         store.delete(ids: Set(snapshots.map(\.id)), bookIDs: Set(snapshots.map(\.bookID)))
-        return true
+        return .done
     }
 
     func discard() {}
@@ -53,25 +53,32 @@ final class BookmarkDeletionUndo: DataUndoStep {
 @MainActor
 final class HistoryRemovalUndo: DataUndoStep {
     private weak var store: RecentFilesStore?
-    private let record: RecentFilesStore.RemovalRecord
+    private var record: RecentFilesStore.RemovalRecord
+    /// 本の付け替えの知らせ(控えの bookID を書き換える ―― 網羅表 B4。`BookmarkDeletionUndo` と同じ)。
+    private var relocationSubscription: AnyCancellable?
     let title: String
 
     init(store: RecentFilesStore, record: RecentFilesStore.RemovalRecord) {
         self.store = store
         self.record = record
         title = String(localized: "History Deletion", language: AppLanguage.menuBarLocale)
+        relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
+            .sink { [weak self] notification in
+                guard let notice = BookRelocationNotice(notification) else { return }
+                MainActor.assumeIsolated { self?.record.followRelocation(notice) }
+            }
     }
 
-    func undo() -> Bool {
-        guard let store else { return false }
+    func undo() -> DataUndoOutcome {
+        guard let store else { return .failed }
         store.restore(record)
-        return true
+        return .done
     }
 
-    func redo() -> Bool {
-        guard let store else { return false }
+    func redo() -> DataUndoOutcome {
+        guard let store else { return .failed }
         store.reapply(record)
-        return true
+        return .done
     }
 
     func discard() {}
@@ -81,7 +88,9 @@ final class HistoryRemovalUndo: DataUndoStep {
 @MainActor
 final class CollectionDeletionUndo: DataUndoStep {
     private weak var store: CollectionStore?
-    private let record: CollectionStore.CollectionDeletionRecord
+    private var record: CollectionStore.CollectionDeletionRecord
+    /// 本の付け替えの知らせ(控えの bookID を書き換える ―― 網羅表 B4。`BookmarkDeletionUndo` と同じ)。
+    private var relocationSubscription: AnyCancellable?
     /// いま削除した状態か(取り消した後に捨てられたなら、表紙は消さない)。
     private var isDeleted = true
     let title: String
@@ -90,21 +99,30 @@ final class CollectionDeletionUndo: DataUndoStep {
         self.store = store
         self.record = record
         title = String(
-            localized: record.library == nil ? "Collection Deletion" : "Library Deletion",
+            localized: record.library == nil ? "Collection Deletion" : "Collection Group Deletion",
             language: AppLanguage.menuBarLocale
         )
+        relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
+            .sink { [weak self] notification in
+                guard let notice = BookRelocationNotice(notification) else { return }
+                MainActor.assumeIsolated {
+                    guard let self, let store = self.store else { return }
+                    self.record.followRelocation(notice) { !store.items(forBookID: $0).isEmpty }
+                }
+            }
     }
 
-    func undo() -> Bool {
-        guard let store, store.restore(record) else { return false }
-        isDeleted = false
-        return true
+    func undo() -> DataUndoOutcome {
+        guard let store else { return .failed }
+        let outcome = store.restore(record)
+        if outcome.applied { isDeleted = false }
+        return outcome
     }
 
-    func redo() -> Bool {
-        guard let store, store.reapply(record) else { return false }
+    func redo() -> DataUndoOutcome {
+        guard let store, store.reapply(record) else { return .failed }
         isDeleted = true
-        return true
+        return .done
     }
 
     func discard() {
@@ -117,7 +135,9 @@ final class CollectionDeletionUndo: DataUndoStep {
 @MainActor
 final class CollectionItemRemovalUndo: DataUndoStep {
     private weak var store: CollectionStore?
-    private let record: CollectionStore.ItemRemovalRecord
+    private var record: CollectionStore.ItemRemovalRecord
+    /// 本の付け替えの知らせ(控えの bookID を書き換える ―― 網羅表 B4。`BookmarkDeletionUndo` と同じ)。
+    private var relocationSubscription: AnyCancellable?
     private var isRemoved = true
     let title: String
 
@@ -125,18 +145,28 @@ final class CollectionItemRemovalUndo: DataUndoStep {
         self.store = store
         self.record = record
         title = String(localized: "Removal from Collection", language: AppLanguage.menuBarLocale)
+        relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
+            .sink { [weak self] notification in
+                guard let notice = BookRelocationNotice(notification) else { return }
+                MainActor.assumeIsolated {
+                    guard let self, let store = self.store else { return }
+                    self.record.followRelocation(notice) { !store.items(forBookID: $0).isEmpty }
+                }
+            }
     }
 
-    func undo() -> Bool {
-        guard let store, store.restore(record) else { return false }
-        isRemoved = false
-        return true
+    func undo() -> DataUndoOutcome {
+        guard let store else { return .failed }
+        let outcome = store.restore(record)
+        if outcome.applied { isRemoved = false }
+        return outcome
     }
 
-    func redo() -> Bool {
-        guard let store, store.reapply(record) else { return false }
-        isRemoved = true
-        return true
+    func redo() -> DataUndoOutcome {
+        guard let store else { return .failed }
+        let outcome = store.reapply(record)
+        if outcome.applied { isRemoved = true }
+        return outcome
     }
 
     func discard() {
@@ -190,12 +220,86 @@ extension DataUndoStack {
         stack.push(CollectionDeletionUndo(store: store, record: record))
     }
 
-    static func removeItems(_ items: [CollectionItem], in store: CollectionStore, recordingOn stack: DataUndoStack?) {
+    /// 見つからない本の一覧で、チェックした本を外し、コレクションを削除する(起動時の掃除・同期の一覧。MissingBooksCleanupSheet)。
+    /// 外すのと削除するのを **1 回の取り消し**にまとめる(⌘Z 1 回で全部戻る)。
+    static func applyMissingBookSweep(
+        _ sweep: CollectionStore.MissingBookSweep, books: Set<UUID>, collections: Set<UUID>,
+        in store: CollectionStore, recordingOn stack: DataUndoStack?
+    ) {
+        let plan = store.missingBookSweepPlan(sweep, books: books, collections: collections)
+        // 一覧を出している間に、外すものが無くなった(別のウインドウで同期を外した・本が外れた・フォルダが戻った)。黙って終わらずに
+        // 鳴らす(CLAUDE.md「断る・失敗する入口は知らせる」。2026-12-06 のコードレビュー)。
+        guard !plan.items.isEmpty || !plan.collections.isEmpty else {
+            UserFeedback.beep()
+            return
+        }
+        guard let stack else {
+            store.applyMissingBookSweep(sweep, books: books, collections: collections)
+            return
+        }
+        // 外してから削除する(空になるコレクションの中の本は、外す側の控えに入る)。取り消しは逆順(コレクションを戻してから本を戻す)。
+        var steps: [any DataUndoStep] = []
+        if let record = store.removeRecording(plan.items, includesSynced: sweep.includesSynced) {
+            steps.append(CollectionItemRemovalUndo(store: store, record: record))
+        }
+        if let record = store.deleteRecording(plan.collections) {
+            steps.append(CollectionDeletionUndo(store: store, record: record))
+        }
+        guard !steps.isEmpty else { return }
+        // 編集メニューの名前は、コレクションの削除を含むならそちら(⌘Z 1 回で削除したコレクションも戻ることが読めるように)。
+        stack.push(steps.count == 1 ? steps[0] : CompositeDataUndo(steps: steps, title: steps.last?.title))
+    }
+
+    /// - Parameter includesSynced: 同期しているコレクションの本(同期の「コレクションから外す」)。取り消しで戻せるようにする。
+    static func removeItems(
+        _ items: [CollectionItem], in store: CollectionStore, recordingOn stack: DataUndoStack?, includesSynced: Bool = false
+    ) {
+        // 同期しているコレクションの本は、手では外さない(入口は淡色にするか理由を知らせて断る ―― ここは、入口が確かめた後で同期を
+        // 始めた場合の受け止め。同期の確認の一覧からだけ `includesSynced` で外す)。
+        let items = includesSynced ? items : items.filter { $0.collection?.isSynced != true }
+        guard !items.isEmpty else { return }
         guard let stack else {
             store.remove(items)
             return
         }
-        guard let record = store.removeRecording(items) else { return }
+        guard let record = store.removeRecording(items, includesSynced: includesSynced) else { return }
         stack.push(CollectionItemRemovalUndo(store: store, record: record))
+    }
+}
+
+/// いくつかの取り消しを 1 回にまとめたもの。取り消しは逆順、やり直しは順に。名前は渡されたもの(無ければ最初の一つのもの)。
+final class CompositeDataUndo: DataUndoStep {
+    private let steps: [any DataUndoStep]
+    let title: String
+
+    init(steps: [any DataUndoStep], title: String? = nil) {
+        self.steps = steps
+        self.title = title ?? steps.first?.title ?? ""
+    }
+
+    /// どれも、ほかとは別に戻せるものを戻す(ひとつだけの取り消しと同じ扱い ―― 2026-12-06、利用者の決定)。戻せなかったものは
+    /// まとめて返す。
+    func undo() -> DataUndoOutcome {
+        Self.combine(steps.reversed().map { $0.undo() })
+    }
+
+    func redo() -> DataUndoOutcome {
+        Self.combine(steps.map { $0.redo() })
+    }
+
+    /// 1 つでも戻せたら成功。戻せなかったものは並べるが、**グループが無くて戻せなかったコレクションの本は、本ごとには並べない**
+    /// (コレクションの行が理由を言っている ―― 同じ理由で一覧が本の数だけ伸びない)。
+    private static func combine(_ outcomes: [DataUndoOutcome]) -> DataUndoOutcome {
+        let shortfalls = outcomes.flatMap(\.shortfalls)
+        let unrestoredCollections = Set(shortfalls.filter { $0.reason == .groupGone }.compactMap(\.collectionID))
+        return DataUndoOutcome(
+            applied: outcomes.contains { $0.applied },
+            shortfalls: shortfalls.filter {
+                !($0.reason == .collectionGone && $0.collectionID.map(unrestoredCollections.contains) == true)
+            })
+    }
+
+    func discard() {
+        steps.forEach { $0.discard() }
     }
 }

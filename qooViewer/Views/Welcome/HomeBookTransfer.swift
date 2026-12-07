@@ -73,6 +73,10 @@ enum HomeBookDragTracker {
     static func isDragging(from appState: AppState) -> Bool {
         isActive && sourceAppState === appState
     }
+
+    /// どのウインドウからであれ、ホームから始まった本のドラッグの最中か(左ペインのコレクションの行が「登録済みの本を
+    /// 運んできた」と読むため。CollectionTileDropTarget)。
+    static var isDraggingFromHome: Bool { isActive }
 }
 
 /// ホームのグリッド(SwiftUI)の本のドラッグの出し口(ファイル冒頭のコメント)。ドラッグ 1 回につき 1 つ作り、終わったら手放す。
@@ -176,7 +180,8 @@ extension CollectionMenuLibrary {
             CollectionMenuLibrary(
                 // 本棚の帯と同じ名前(既定のライブラリは表示言語の訳)。
                 id: library.id, name: library.displayName(language: locale),
-                collections: collectionStore.collections(in: library, sort: sort).map { ($0.id, $0.name) }
+                collections: collectionStore.collections(in: library, sort: sort).map { ($0.id, $0.name) },
+                syncedCollectionIDs: Set(library.collections.filter(\.isSynced).map(\.id))
             )
         }
         cache = CollectionMenuCache(
@@ -207,7 +212,9 @@ extension CollectionMenuLibrary {
                 )]
             }
             return library.collections.map { collection in
-                .item(title: collection.name, image: nil, isEnabled: true, action: { add(collection.id) })
+                .item(
+                    title: collection.name, image: nil, isEnabled: !library.syncedCollectionIDs.contains(collection.id),
+                    action: { add(collection.id) })
             }
         }
         if libraries.count == 1, let only = libraries.first { return collectionItems(only) }
@@ -232,6 +239,10 @@ enum CollectionBookAdding {
         let collectionName: String
         /// シークレットフォルダの本で、入れなかった数(CollectionStore.makePendingItems)。
         var skippedSecretCount = 0
+        /// フォルダと同期しているコレクションなので足さなかった(BookCollection.isSynced。2026-12-05)。
+        var refusedAsSynced = false
+        /// 登録を断った本(リンク・エイリアス・ゴミ箱の中。CollectionStore.inspectForRegistration)。
+        var refusedRegistrations: [FileRegistration.Refusal] = []
     }
 
     /// - Returns: 登録した結果。コレクションが待っている間に消された・入れる本が無ければ nil。
@@ -249,15 +260,21 @@ enum CollectionBookAdding {
         let books = books.filter { !isStackNestReferenceFile($0.lastPathComponent) }
         guard !books.isEmpty else { return nil }
         // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント)。
-        let pending = await CollectionStore.makePendingItems(for: books, decidedNotSecret: decidedNotSecret)
+        let (pending, refused) = await CollectionStore.makePendingItemsReportingRefusals(
+            for: books, decidedNotSecret: decidedNotSecret)
         guard isStillEnabled() else { return nil }
         let skippedSecret = books.filter { !decidedNotSecret.contains($0.path) && SecretFolderStore.isSecretAppWide($0) }.count
         // 待っている間に消されたコレクションには足さない(idで引き直す。WelcomeDropHandling.handle と同じ)。
         guard let collectionStore, let collection = collectionStore.collection(withID: collectionID) else { return nil }
+        // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。BookCollection.isSynced)。
+        guard !collection.isSynced else {
+            return Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, refusedAsSynced: true)
+        }
         guard !pending.isEmpty else {
-            // 全部シークレットフォルダの本だった(何も足さなかったことを知らせる)。
-            return skippedSecret > 0
-                ? Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, skippedSecretCount: skippedSecret)
+            // 全部シークレットフォルダの本か、登録を断った本だった(何も足さなかったことを知らせる)。
+            return skippedSecret > 0 || !refused.isEmpty
+                ? Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, skippedSecretCount: skippedSecret,
+                         refusedRegistrations: refused)
                 : nil
         }
         // 足してから表紙の抽出を頼む。`coverExtractor?.enqueue(store.add(...))` と 1 行で書くと、抽出役が居ないときに
@@ -265,6 +282,6 @@ enum CollectionBookAdding {
         let added = collectionStore.add(pending, to: collection)
         coverExtractor?.enqueue(added)
         return Result(addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name,
-                      skippedSecretCount: skippedSecret)
+                      skippedSecretCount: skippedSecret, refusedRegistrations: refused)
     }
 }

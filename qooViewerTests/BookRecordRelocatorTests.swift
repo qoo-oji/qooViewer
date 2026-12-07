@@ -146,7 +146,7 @@ struct BookRecordRelocatorTests {
         #expect(try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) == [to.path])
     }
 
-    @Test("別ボリュームへ移した本も付いていく: inode とブックマークを新しい場所で取り直し、棚で「見つからない」にならない")
+    @Test("別ボリュームへ移した本も付いていく: 同定の記録の番号とブックマークを新しい場所で取り直し、棚で「見つからない」にならない")
     func recordsFollowAMoveToAnotherVolume() async throws {
         // 以前は inode が変わるので追えず(docs/06「ボリュームをまたぐ移動は諦める」)、棚では見つからない本になり、次の起動の掃除の候補に挙がった。
         guard let volume = DisposableVolume.make(.apfs, "relocator-volume") else { return }
@@ -161,15 +161,19 @@ struct BookRecordRelocatorTests {
         let service = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
         let outcome = try await service.move([book], to: volume.url)
         let moved = try #require(outcome.receipts.first).destination
-        await makeRelocator(library).apply(FileSystemChange(relocations: [.init(from: book, to: moved)])).value
+        let change = FileSystemChange(relocations: [.init(from: book, to: moved)])
+        // アプリと同じく、同定の記録の付け替えが先(AppStores.handleFileSystemChange)。
+        library.fileRecords.relocate(change)
+        await makeRelocator(library).apply(change).value
 
         #expect(library.collections.allRegisteredBookIDs() == [moved.path])
         let item = try #require(library.collections.allItems().first)
-        let after = try #require(item.fileNodeIdentifier)
-        #expect(after != before)
-        #expect(after == FileNodeIdentifier.current(for: moved))
-        #expect(library.collections.location(for: item).exists, "移した先の本が棚で見つからない扱いになった")
-        #expect(library.bookmarks.bookmarks(forBookID: moved.path).first?.fileNodeIdentifier == after)
+        // 番号の取り直しは記録の付け替え(FileRecordStore.refreshBookmarks)が裏で行う(段 8b から行は手がかりを持たない)。
+        let after = try #require(FileNodeIdentifier.current(for: moved))
+        #expect(after.inodeNumber != before.inodeNumber || after.volumeUUID != before.volumeUUID)
+        #expect(await eventuallyHere { library.fileRecords.node(forPath: moved.path)?.volumeUUID == after.volumeUUID })
+        #expect(library.fileRecords.node(forPath: moved.path)?.inodeNumber == after.inodeNumber)
+        #expect(await library.collections.location(for: item).exists, "移した先の本が棚で見つからない扱いになった")
     }
 
     // MARK: - 付け替えの知らせ(2026-10-04 の監査 §1-7。BookRelocationNotice)

@@ -486,17 +486,15 @@ struct FileBrowserIntegrationTests {
         #expect(fixture.state.selection == [FileBrowserState.id(for: book)])
     }
 
-    @Test("本を開いていないウインドウでは、ウェルカム画面がファイルブラウザに切り替わり、編集モードは畳まれる")
+    @Test("本を開いていないウインドウでは、ウェルカム画面がファイルブラウザに切り替わる")
     func revealInThisWindowSwitchesTheWelcomeMode() async throws {
         let fixture = try Fixture("fb-reveal-this-window")
         defer { fixture.close() }
         let book = try fixture.archive("shelf/book.cbz")
-        fixture.welcome.isEditing = true
         #expect(fixture.welcome.mode == .shelf)
 
         fixture.appState.showInFileBrowser(book, isDirectory: false, openWindow: nil)
         #expect(fixture.welcome.mode == .browser)
-        #expect(!fixture.welcome.isEditing)
         fixture.state.activate()
         await fixture.state.settle()
         #expect(fixture.state.selection == [FileBrowserState.id(for: book)])
@@ -509,11 +507,9 @@ struct FileBrowserIntegrationTests {
         let book = try fixture.archive("shelf/book.cbz")
         fixture.preferences.fileBrowserFeatureEnabled = false
         fixture.welcome.isFileBrowserFeatureEnabled = false
-        fixture.welcome.isEditing = true
 
         fixture.appState.showInFileBrowser(book, isDirectory: false, openWindow: nil)
         #expect(fixture.welcome.mode == .shelf)
-        #expect(fixture.welcome.isEditing)
     }
 
     // MARK: - 右クリックの判定
@@ -864,7 +860,7 @@ struct FileBrowserIntegrationTests {
     }
 
     @Test("「よく使う項目に登録」はフォルダだけ。登録済みなら淡色、シークレットウインドウでも淡色。読み取り専用モードでは押せる")
-    func addToFavoriteLocations() throws {
+    func addToFavoriteLocations() async throws {
         let fixture = try Fixture("fb-menu-favorite")
         defer { fixture.close() }
         let favorites = FavoriteLocationStore(defaults: fixture.suite.defaults)
@@ -891,13 +887,14 @@ struct FileBrowserIntegrationTests {
         FileBrowserMenuCommand.addToFavoriteLocations.perform(
             in: FileBrowserMenuContext(kind: .folder, entries: [folder], folder: nil), actions: fixture.actions
         )
-        #expect(favorites.contains(folder.url))
+        // 足すのは登録の確かめ(FileIO の上)の後(段 5)。
+        #expect(await eventuallyHere { favorites.contains(folder.url) })
         #expect(favorites.items.count == 1)
         // 登録済みなら淡色。まだのものが混ざっていれば押せて、足すのはそのぶんだけ。
         #expect(!enabled([folder]))
         #expect(enabled([folder, other]))
         fixture.actions.addToFavoriteLocations([folder, other])
-        #expect(favorites.items.count == 2)
+        #expect(await eventuallyHere { favorites.items.count == 2 })
         #expect(!enabled([folder, other]))
     }
 
@@ -945,12 +942,12 @@ struct FileBrowserIntegrationTests {
         // ライブラリが増えると、「コレクションを作成」は作る先のライブラリを選ぶサブメニューになる(名前は本棚の帯と同じ。
         // 既定のライブラリは表示言語の訳)。「コレクションに登録」もライブラリごとの 2 段になる。
         #expect(fixture.library.collections.createLibrary(name: "Second") != nil)
-        #expect(titles(.createCollection) == ["Library", "Second"])
-        #expect(titles(.addToCollection) == ["Library", "Second"])
+        #expect(titles(.createCollection) == ["Collection Group", "Second"])
+        #expect(titles(.addToCollection) == ["Collection Group", "Second"])
         let menu = NSMenu()
         FileBrowserMenuBuilder().rebuild(menu, for: context, actions: fixture.actions, locale: english)
         let createItem = try #require(menu.items.first { $0.title == "Create Collection" })
-        #expect(createItem.submenu?.items.map(\.title) == ["Library", "Second"])
+        #expect(createItem.submenu?.items.map(\.title) == ["Collection Group", "Second"])
     }
 
     @Test("AppKit のメニューに組んだ場面で変わる項目は、押すと自分の閉包へ届く(NSObject のメソッドを指さない)")
@@ -1047,7 +1044,7 @@ struct FileBrowserIntegrationTests {
     }
 
     @Test("右クリックの「シークレットフォルダに追加/から外す」: フォルダ 1 つだけ、載っていれば題が「外す」、中のフォルダとシークレットウインドウでは淡色")
-    func secretFolderMenuItem() throws {
+    func secretFolderMenuItem() async throws {
         let fixture = try Fixture("fb-menu-secret-folder")
         defer { fixture.close() }
         let store = SecretFolderStore(defaults: nil)
@@ -1072,7 +1069,8 @@ struct FileBrowserIntegrationTests {
         #expect(!FileBrowserMenuCommand.secretFolder.isEnabled(in: context([folder, inner]), actions: fixture.actions))
 
         FileBrowserMenuCommand.secretFolder.perform(in: context([folder]), actions: fixture.actions)
-        #expect(store.isListed(folder))
+        // 足すのは登録の確かめ(FileIO の上)の後(段 5)。
+        #expect(await eventuallyHere { store.isListed(folder) })
         #expect(FileBrowserMenuCommand.secretFolder.title(in: context([folder]), locale: english, actions: fixture.actions)
             == "Remove from Secret Folders")
         // もうシークレットフォルダの中にあるフォルダは、足しても何も変わらないので淡色。
@@ -1314,7 +1312,8 @@ struct FileBrowserIntegrationTests {
         #expect(fixture.presenter.problems.count == 1)
 
         await fixture.actions.addToSmartLibrary([shelf, imageFolder])?.value
-        #expect(store.folders.map(\.path) == [MountTable.normalized(shelfURL.standardizedFileURL.path)])
+        // 対象は実体のパスで足す(サンドボックスの外の CI では一時フォルダが /private/var の下 ―― standardizedFileURL は /private を外す)。
+        #expect(store.folders.map(\.path) == [FileIdentityChecks.canonicalPath(of: shelfURL) ?? shelfURL.path])
         #expect(fixture.presenter.problems.count == 1)
         #expect(fixture.state.toastMessage != nil)
         // 足したフォルダは登録済み ―― 画像フォルダは残っているので、2 つを選べばまだ押せる。

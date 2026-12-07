@@ -29,30 +29,32 @@ appcast と更新の書庫だけ。→ [自動アップデート](#自動アッ�
 
 | 場所 | 何のため |
 |---|---|
-| `RecentFilesStore` | 履歴(ファイルメニュー・サイドパネル)から開く |
-| `CollectionItem.bookmarkData` | コレクションから開く・カバーを抽出する |
-| `Bookmark.bookmarkData` | 編集ウインドウから今開いていない本を開いてジャンプ |
-| `BookLayoutSettings.bookmarkData` | 編集ウインドウでレイアウトだけある本のサムネイル |
-| `BookLayoutSettings.externalCoverBookmarkData` | 本に含まれないカバー画像 |
-| `BookMetadata.bookmarkData` | 書き出しウインドウがメタデータだけの本を解決する |
-| `LastActiveBookStore` | 起動時に前回の本を開く |
+| `FileRecord.bookmarkData`(同定の記録) | 本・フォルダの設定・外部のカバー画像・履歴・前回の本・書き出し先へ届く。ファイル・フォルダ 1 つに 1 つ |
 | `FolderAccessStore` | 許可したフォルダ |
-| `LastUsedFolderMemory` | フォルダ選択パネルの前回位置、書き出しの固定の保存先 |
+| `LastUsedFolderMemory` | フォルダ選択パネルの前回位置(固定の保存先のブックマークは同定の記録へ移した) |
+
+2026-12-06(同定の共通化)より前は、`RecentFilesStore`・`LastActiveBookStore`・`CollectionItem` / `Bookmark` / `BookLayoutSettings` /
+`BookMetadata` の `bookmarkData`・`BookLayoutSettings.externalCoverBookmarkData`・フォルダの設定ごとの控え(`FolderSettingBookmarks`)が、
+同じ本・同じフォルダのブックマークを別々に持っていた。行の列は世代 9 で外し、以前の版の値は `StoreHintMigration`(保存データ)と各ストアの
+引き取り(UserDefaults)が記録へ写す(→ [06](06-persistence.md#ファイルフォルダの同定同定の記録2026-12-06))。
 
 コレクションの**自動登録フォルダ**(`BookCollection.autoFolderPath`)は意図的にブックマークを持たず
 パスだけです。フォルダを列挙する権限は `FolderAccessStore` に一本化してあり、走査と FSEvents の監視は
 `isPathCovered` に「いま列挙してよいか」を訊いて、覆われていなければ黙って見送ります(設定の面が
 「アクセスを許可」を出す)。別のブックマークを持たせると、同じフォルダの権限を2箇所が別々に開閉する
 ―― 過去に漏れを出したのと同じ形になります(→ [14](14-library-collections.md#自動登録フォルダ))。
+フォルダと同期しているコレクション(2026-12-05)も同じで、持つのはパスだけです。その結果、**アクセス許可が同期フォルダそのものだけに
+付いている場合**は、フォルダを消しても親フォルダの一覧を読めず「無い」と確かめられないので、コレクションは削除されずに残ります
+(消せない側に倒す。docs/14「同期」)。
 
 FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り権限の無いパスのイベントも届きます
 (届いても列挙できなければ何もできないので、許可済みのフォルダだけを渡す)。ネットワークボリューム
 (SMB/AFP)では飛びません。
 
-`bookID` はパス文字列でしかなく、それだけでは(許可済みフォルダの配下でない限り)開けません。
-ブックマークを持たない古い行は、本を開けた(=アクセス権がある)タイミングで補完します(`backfill*`)。
-複数のストアが同じ本のブックマークを持ちうるので、`BookURLResolver.Candidates` は全部を集めて
-解決できたものを使います。
+`bookID` はパス文字列でしかなく、それだけでは(許可済みフォルダの配下でない限り)開けません。本へ届くのは同定の記録のブックマークで、
+記録の無い本は、本を開けた(=アクセス権がある)ときに登録されます。保存データから本の場所を割り出す口は `StoredBookLocator` だけで、
+在る・動いた・見つからないの見分けは共通の判定(`FileJudgement`)が持ちます(2026-12-06、同定の共通化の段 3e。以前の `BookURLResolver` と
+`LayoutStore.resolvedURL` はここへまとめた。段 9 からは行のブックマークを控えに試すこともしない ―― 行に列が無い)。
 
 ## 約束事
 
@@ -89,7 +91,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
   ボリュームのマウント/アンマウントで非同期に(`RecentFilesStore`)。
 - コレクションの本の実在確認はキャッシュ(`existenceByItemID`)を読むだけ。未確認は「存在する」扱い
   (起動直後に全部が消えたように見えないため)。確認はメインアクターの外。
-- 書き出しウインドウの対象一覧の実在確認は `BookURLResolver` でメインアクターの外。
+- 書き出しウインドウの対象一覧の実在確認は同定の記録の使うときの判定(`FileRecordStore.judgeForUse`)でメインアクターの外。
 - 「保存データの削除」の実在判定は3値(exists / missing / **unknown**)。アクセス権が無くて確認
   できない本を「消えた」と表示して削除を促さない。判定済みの本は再判定しない。
 - 履歴の削除ウインドウには「実在するか」の列を**意図的に置かない**。
@@ -110,15 +112,17 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 
 繋がっていないボリュームの上の本は、`.withoutMounting` で**約 10ms で `NSFileNoSuchFileError`(4)** ―― 実体が無いときと
 同じコードで失敗する(実測 2026-09-24)。したがって「無い」と言い切る所は、ボリュームが付いているかを**マウントの一覧で**
-別に確かめる(`BookLocationResolver.isVolumeAvailable`、`BookExistenceProbe` の `isOnAnUnmountedVolume`。後者は以前、
-許可済みの共有の上の本を NAS が落ちている間「実体の無い本」に数えていた)。
+別に確かめる(2026-12-06 から同定の共通の判定 `FileJudgement` の 3 段目 ―― `FileIdentityChecks.isVolumeConnected`。以前の
+`BookLocationResolver.isVolumeAvailable`・`BookExistenceProbe` の `isOnAnUnmountedVolume` ―― どちらも消した ―― は、許可済みの共有の上の本を NAS が落ちている間
+「実体の無い本」に数えていた)。
 
-### 存在確認の判定順(LibraryCleanupViewModel.evaluate)
+### 存在確認の判定順(共通の判定 `FileJudgement`。2026-12-06 から)
 
-1. いずれかのストアのブックマークから URL を解決できるなら、開いて `fileExists`(最も確実)。
-2. 解決できなくても許可済みフォルダの配下なら、素のパスの `fileExists` を信用する。
-3. どちらでもなければ、`fileExists` が成功すれば存在する。失敗は「無い」のか「見えない」のか
-   区別できないので `.unknown`。
+1. 記録したパスに在るか(`lstat` はサンドボックスの中でも許可なしで答える ―― docs/plans/file-identity-review-2026-12-06.md §4-8)。
+2. ブックマークが解けるか(繋ぎに行かない)。ゴミ箱の外なら「動いた」、中なら「ゴミ箱の中」。
+3. 記録のボリュームが繋がっているか。繋がっていなければ「未接続」、繋がっていれば「見つからない」。許可が無くて 1 を確かめられず
+   2 も解けないとき・応答しない共有で期限を過ぎたときは「確かめられない」。
+以前は画面ごとに「ブックマーク → 許可済みフォルダなら素のパス → それ以外は分からない」の順で確かめていた(`LibraryCleanupViewModel.evaluate`)。
 
 ### ブックマークの解決は削除されていても成功しうる
 
@@ -140,8 +144,9 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 `.withSecurityScope` を付けた解決は、**実体が消えただけでも壊れたデータと同じ 259 で失敗する**
 ため、それだけでは「無くなった」と「ブックマークが使えなくなった」を区別できません。
 オプション無しで解き直すと 4 と 259 に分かれます(権限は付きませんが、失敗の理由を知るだけなら
-それで足ります)。この2段構えが `BookLocationResolver` の土台です
-(→ [14](14-library-collections.md#実体の確認--見つからないには理由がある))。
+それで足ります)。この2段構えが以前の `BookLocationResolver` の土台でした(2026-12-06 からは、理由をエラーの番号でなくボリュームの
+有無で分ける共通の判定 `FileJudgement` に置き換えた ―― macOS 27.2 では削除した物のスコープ付きの解決が 4 を返すようになり、番号は当てに
+ならない。→ [14](14-library-collections.md#実体の確認--見つからないには理由がある))。
 
 リネームと**ゴミ箱への移動は解決に成功します**(`bookmarkDataIsStale` が立つだけで、
 `fileExists` も true)。ゴミ箱を空にして初めて失敗します。
@@ -499,7 +504,7 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   ウインドウでは送りません(`ViewerViewModel.recordingRule` → `writesBackToStackNest`)。
 - **ほかの機能の外**: コレクション(`CollectionStore.makePendingItem` が実ファイルの参照ファイルを断る)・本の書き出し・
   メタデータ(`MetadataGenerator` の母体)・サムネイルのディスクキャッシュ(鍵を掛けられるライブラリの絵を、施錠や期限と関係なく
-  残さない)には入れません。起動時の掃除(`ExternalMoveSweeper`・`NonBookFolderSweeper`)は参照ファイルの本を見ません。
+  残さない)には入れません。起動時の掃除(`NonBookFolderSweeper`)は参照ファイルの本を見ません。
 - **シークレットフォルダ**: 参照ファイルの場所からは StackNest の本の実際の置き場が分からないので、効きません(StackNest の本はもともと記録を残さない)。
 - **名乗り**: `X-StackNest-Viewer: <バンドル ID>/<版>; format=<参照ファイルの版>; kit=<部品の版>`(部品の `StackNestViewerIdentification`)。
 - **対応の宣言**: `Info.plist` の `StackNestViewerSupport.referenceFormatVersions`(今は `[1]`)。StackNest はこの鍵をファイルとして読みます。

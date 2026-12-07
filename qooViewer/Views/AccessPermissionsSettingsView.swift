@@ -46,6 +46,13 @@ struct AccessPermissionsSettingsView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
+                            // 見つからない許可は教え直せる(段 10 の決定 3。共通の「場所を指定…」―― 記録が付け替わり、新しい場所で開き直す)。
+                            if grant.status == .missing {
+                                Button("Locate…") {
+                                    locate(grant)
+                                }
+                            }
+
                             Button {
                                 folderAccess.remove(grant)
                             } label: {
@@ -80,8 +87,18 @@ struct AccessPermissionsSettingsView: View {
         case .active: nil
         case .notConnected: "The volume isn’t connected. Access returns when you connect it."
         case .resolving: "Checking…"
-        case .unresolvable: "The folder can’t be found."
+        case .missing: "The folder can’t be found."
+        case .inTrash: "The folder is in the Trash. Access returns when you put it back."
+        case .unverifiable: "The folder can’t be checked right now."
+        case .unresolvable: "The folder can’t be opened."
         }
+    }
+
+    /// 見つからない許可の新しい場所を尋ねる(どこから呼んでも同じ「場所を指定…」 ―― FileLocating)。
+    private func locate(_ grant: FolderAccessStore.Grant) {
+        let locating = FileLocating(fileRecords: folderAccess.fileRecords, collectionStore: nil, undo: nil,
+                                    locale: preferences.effectiveLocale)
+        Task { _ = await locating.locate(bookID: grant.grantPath, name: grant.displayName) }
     }
 
     private func addFolder() {
@@ -101,7 +118,9 @@ struct AccessPermissionsSettingsView: View {
             // ここでstartAccessingSecurityScopedResource()を呼ぶ必要は無い(対になるstopが無く、
             // 呼ぶたびにカーネルリソースを漏らしていた)。アクセスの開閉はFolderAccessStoreが
             // 一手に管理する(FolderAccessStore.accessedURLsByPathのコメント参照)。
-            folderAccess.add(url: url)
+            Task { @MainActor in
+                await FolderAccessStore.report(await folderAccess.add(url: url), name: url.lastPathComponent, locale: locale)
+            }
         }
     }
 }

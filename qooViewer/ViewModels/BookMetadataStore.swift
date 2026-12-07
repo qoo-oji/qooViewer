@@ -47,6 +47,9 @@ final class BookMetadataStore: ObservableObject {
     /// 全件フェッチ+Swift側での仕分け、かつinsert/deleteのたびに差分だけをキャッシュへ反映)。
     private var cachedByBookID: [String: BookMetadata]?
 
+    /// 同定の記録(行に手がかりを書いたら、同じ値で記録を作る ―― FileRecordStore.adoptIfMissing)。AppStores が渡す。
+    weak var fileRecords: FileRecordStore?
+
     init(modelContext: ModelContext) {
         self.modelContext = modelContext
         registeredBookIDs = Set(metadataByBookID().keys)
@@ -330,30 +333,19 @@ final class BookMetadataStore: ObservableObject {
                 if let state { existing.apply(state) }
                 existing.updatedAt = Date()
             }
-            // 識別子・ブックマークは、これまで取れていなかった場合にだけ補完する
-            // (既存の値を、解決できないかもしれない新しい値で上書きしない)。
-            var filled = false
-            if let anchors {
-                if existing.bookmarkData == nil, let bookmark = anchors.bookmarkData {
-                    existing.bookmarkData = bookmark
-                    filled = true
-                }
-                if FileNodeIdentifier.needsBackfill(existing.fileNodeIdentifier),
-                   let identifier = anchors.fileNodeIdentifier {
-                    existing.inodeNumber = identifier.inodeNumber
-                    existing.volumeDeviceNumber = identifier.volumeDeviceNumber
-                    existing.volumeUUID = identifier.volumeUUID
-                    filled = true
-                }
-            }
+            // 手がかり(識別子・ブックマーク)は同定の記録にだけ入れる(まだ無いときだけ。段 8b ―― 以前は行にも書き足していた)。
+            // 記録を書き足したら保存が要るので、変わったものとして返す。
+            let filled = anchors.map {
+                fileRecords?.adoptIfMissing(path: bookID, bookmark: $0.bookmarkData, identifier: $0.fileNodeIdentifier) ?? false
+            } ?? false
             return unchanged && !filled ? .noChange : .updated(existing)
         }
 
-        let created = BookMetadata(
-            bookID: bookID,
-            bookmarkData: anchors?.bookmarkData,
-            fileNodeIdentifier: anchors?.fileNodeIdentifier
-        )
+        // 手がかりは同定の記録にだけ(段 8b。世代 9 から行に列が無い)。
+        let created = BookMetadata(bookID: bookID)
+        if let anchors {
+            fileRecords?.adoptIfMissing(path: bookID, bookmark: anchors.bookmarkData, identifier: anchors.fileNodeIdentifier)
+        }
         created.values = values
         created.fieldsVersion = fieldsVersion
         created.apply(state ?? (onlyIfUnlocked ? BookMetadataRowState(isLocked: false) : .locked))
@@ -514,49 +506,6 @@ final class BookMetadataStore: ObservableObject {
 
     // MARK: - bookIDの追従・URL解決
 
-    /// ユーザー要望(他のモデルと同様): メタデータが付いている本が、同一ボリューム内で移動・
-    /// リネームされた場合でも登録内容を引き継げるようにする(ボリュームを跨いだ移動は諦める)。
-    /// LayoutStore.reconcileBookIDIfMoved(book:)と同じ考え方。AppState.open(url:)から、本を
-    /// 開くたびに呼ばれる想定。
-    /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
-    @discardableResult
-    ///
-    /// 新しいパスに**ファイル名の読みだけの行**(`isParsedOnly`)があれば、古い行(ロック・直した欄のあるもの)で置き換える
-    /// (2026-09-22、利用者の報告。解析した本はすべて登録するので、スマートライブラリやメタデータの編集ウインドウが先に新しい
-    /// 名前の行を作っていると、以前は「新しいパスに行がある」で付け替えをやめ、直した値とロックが古い名前に取り残された)。
-    /// - Parameter knownIdentifier: 呼び出し側が求めた本の識別子(本を開いたとき、5 つのストアへ同じ値を渡す ―― 求めるのは
-    ///   ボリュームへの問い合わせなので 1 回で済ませる。2026-09-25 の監査)。省けばここで求める。
-    func reconcileBookIDIfMoved(book: MangaBook, knownIdentifier: FileNodeIdentifier?? = nil) -> String? {
-        let current = metadata(forBookID: book.id)
-        if let current, !current.isParsedOnly { return nil }
-        guard let identifier = knownIdentifier ?? FileNodeIdentifier.current(for: book.sourceURL) else { return nil }
-        // 同じiノードを指す行が過去のパスぶん複数残っている場合に備えて、最後に更新された
-        // 行を選ぶ(LayoutStoreと同じ基準)。新しいパスに読みだけの行があるときは、読みだけではない行だけを候補にする。
-        guard let matched = allMetadata()
-            .filter({ $0.bookID != book.id && $0.fileNodeIdentifier == identifier && (current == nil || !$0.isParsedOnly) })
-            .max(by: { $0.updatedAt < $1.updatedAt })
-        else { return nil }
-
-        if let current {
-            modelContext.delete(current)
-            cachedByBookID?[book.id] = nil
-        }
-        let oldBookID = matched.bookID
-        if !matched.isLocked {
-            NotificationCenter.default.post(name: .bookMetadataUnlockedRowsRelocated, object: self)
-        }
-        matched.bookID = book.id
-        matched.updatedAt = Date()
-        // bookIDはキャッシュ辞書のキーそのものなので、旧キーから新キーへ移す。
-        cachedByBookID?[oldBookID] = nil
-        cachedByBookID?[book.id] = matched
-        registeredBookIDs.remove(oldBookID)
-        // `allRecords()` の控えは古いパスの項目も外す(書いた本だけを差し替える控えなので、ここで言わないと古いパスの項目が残り、
-        // メタデータ生成が実在しないパスに行を作り直していた ―― 2026-10-05 のコードレビュー)。
-        saveAndNotify(bookID: book.id, alsoChanging: [oldBookID])
-        return oldBookID
-    }
-
     /// 行のある本の `bookID`(アプリ自身が移した本の付け替えの材料。BookRelocationPlan)。
     var knownBookIDs: Set<String> { Set(metadataByBookID().keys) }
 
@@ -581,12 +530,6 @@ final class BookMetadataStore: ObservableObject {
             guard let row = byBookID[old] else { continue }
             row.bookID = new
             if !row.isLocked { relocatedUnlocked = true }
-            if let locator = plan.locators[new] {
-                row.inodeNumber = locator.identifier?.inodeNumber
-                row.volumeDeviceNumber = locator.identifier?.volumeDeviceNumber
-                row.volumeUUID = locator.identifier?.volumeUUID
-                if let data = locator.bookmarkData { row.bookmarkData = data }
-            }
             relocated += 1
         }
         guard relocated > 0 else { return 0 }
@@ -605,34 +548,15 @@ final class BookMetadataStore: ObservableObject {
         return relocated
     }
 
-    /// ファイルノード識別子・セキュリティスコープ付きブックマークを持たない行について、
-    /// 本を開けた(=アクセス権を持っている)タイミングで補完する。
-    /// LayoutStore.backfillFileNodeIdentifierと同じ考え方。
+    /// 本を開けた(=アクセス権を持っている)タイミングで、その本の手がかりを同定の記録へ入れる(まだ無いときだけ)。
+    /// 段 8b から行には書かない(以前は行の識別子・ブックマークを補完していた)。
     /// - Parameter anchors: 本を開いたときにメインの外で求めた手がかり(`MangaBook.recordAnchors`。2026-10-11 の規約監査 ――
     ///   以前は本の URL を受け取り、ここでメインでブックマークを作っていた)。
     func backfillIdentifiers(forBookID bookID: String, anchors: BookRowAnchors) {
-        guard let metadata = metadata(forBookID: bookID) else { return }
-        var didChange = false
-        if FileNodeIdentifier.needsBackfill(metadata.fileNodeIdentifier),
-           let identifier = anchors.fileNodeIdentifier {
-            metadata.inodeNumber = identifier.inodeNumber
-            metadata.volumeDeviceNumber = identifier.volumeDeviceNumber
-            metadata.volumeUUID = identifier.volumeUUID
-            didChange = true
-        }
-        if metadata.bookmarkData == nil, let data = anchors.bookmarkData {
-            metadata.bookmarkData = data
-            didChange = true
-        }
-        guard didChange else { return }
-        // 行の増減もbookIDの変化も無いため、キャッシュには手を入れなくてよい
-        // (キャッシュが保持しているのはこのmetadata自身と同じ参照)。
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("backfillIdentifiers() failed for bookID=\(bookID): \(error)")
-        }
+        guard metadata(forBookID: bookID) != nil, let fileRecords,
+              fileRecords.adoptIfMissing(path: bookID, bookmark: anchors.bookmarkData, identifier: anchors.fileNodeIdentifier)
+        else { return }
+        fileRecords.save()
     }
 
     // MARK: - 内部処理
@@ -652,31 +576,22 @@ final class BookMetadataStore: ObservableObject {
         (makeBookmarkData(for: url), FileNodeIdentifier.current(for: url))
     }
 
-    /// 手がかりの無い行に、メインの外で作った手がかりを入れる(`upsertAll` の `anchors` と同じく、まだ無いときだけ)。
-    /// 行の値・形は変えないので、変更の知らせは出さない。
+    /// その本の場所の手がかりが同定の記録に無いか(ブックマークが無い)。メタデータの編集・インスペクタが、手がかりを作りに行くかを
+    /// 決める(段 8b ―― 以前は行の列を見ていた。行はもう持たないので、行を見ると毎回作り直していた)。値の写しを引くだけ。
+    func needsLocator(forBookID bookID: String) -> Bool {
+        fileRecords?.probe(forPath: bookID)?.bookmark == nil
+    }
+
+    /// 行のある本の、メインの外で作った手がかりを同定の記録へ入れる(`upsertAll` の `anchors` と同じく、まだ無いときだけ)。
+    /// 段 8b から行には書かない。行の値・形は変えないので、変更の知らせは出さない。保存はまとめて 1 回。
     func fillLocators(_ locators: [String: (bookmark: Data?, identifier: FileNodeIdentifier?)]) {
+        guard let fileRecords else { return }
         let byBookID = metadataByBookID()
         var changed = false
-        for (bookID, locator) in locators {
-            guard let row = byBookID[bookID] else { continue }
-            if row.bookmarkData == nil, let bookmark = locator.bookmark {
-                row.bookmarkData = bookmark
-                changed = true
-            }
-            if FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier), let identifier = locator.identifier {
-                row.inodeNumber = identifier.inodeNumber
-                row.volumeDeviceNumber = identifier.volumeDeviceNumber
-                row.volumeUUID = identifier.volumeUUID
-                changed = true
-            }
+        for (bookID, locator) in locators where byBookID[bookID] != nil {
+            if fileRecords.adoptIfMissing(path: bookID, bookmark: locator.bookmark, identifier: locator.identifier) { changed = true }
         }
-        guard changed else { return }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("fillLocators save() failed: \(error)")
-        }
+        if changed { fileRecords.save() }
     }
 
     /// - Parameter alsoChanging: `bookID` のほかに行が消えた・移った本(`allRecords()` の控えの差し替えの相手。通知は `bookID` だけ)。

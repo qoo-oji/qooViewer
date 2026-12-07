@@ -72,7 +72,8 @@ struct CollectionAddingContext {
             ) else { return }
             report(FileBrowserActions.addedToCollectionMessage(
                 addedTitles: result.addedTitles, requestedCount: result.requestedCount,
-                collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount
+                collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount,
+                refusedAsSynced: result.refusedAsSynced, refusedRegistrations: result.refusedRegistrations
             ))
         }
     }
@@ -89,7 +90,8 @@ extension CollectionMenuLibrary {
         directory.libraries.map { library in
             CollectionMenuLibrary(
                 id: library.id, name: library.displayName(language: locale),
-                collections: library.collections.map { ($0.id, $0.name) }
+                collections: library.collections.map { ($0.id, $0.name) },
+                syncedCollectionIDs: Set(library.collections.filter(\.isSynced).map(\.id))
             )
         }
     }
@@ -143,6 +145,18 @@ enum SmartLibraryTargetAdding {
         let refusedBooks: [URL]
         /// シークレットフォルダそのもの・その中だったので足さなかったもの(`isRefusedAsSecret`)。
         var refusedSecret: [URL] = []
+        /// リンク・エイリアスそのもの・ゴミ箱の中だったので足さなかったもの(段 5。登録の確かめ ―― 仕様 §2)。
+        var refusedRegistrations: [FileRegistration.Refusal] = []
+
+        /// 足さなかった理由の文(シークレットフォルダ・リンクなど。本のフォルダは呼ぶ側が名前つきで言う)。
+        func refusalNotice(locale: Locale) -> String? {
+            var parts: [String] = []
+            if !refusedSecret.isEmpty { parts.append(SmartLibraryTargetAdding.secretRefusedMessage(refusedSecret, locale: locale)) }
+            if let message = CollectionStore.refusedRegistrationMessage(refusedRegistrations, locale: locale) {
+                parts.append(message)
+            }
+            return parts.isEmpty ? nil : parts.joined(separator: "\n")
+        }
     }
 
     /// シークレットフォルダそのもの・その中のフォルダは対象にしない(2026-10-04 の監査 X-7)。足してもカタログが中の本を全部外す
@@ -170,23 +184,32 @@ enum SmartLibraryTargetAdding {
         _ folders: [URL], store: SmartLibraryStore, folderAccess: FolderAccessStore?,
         isFeatureEnabled: @escaping @MainActor () -> Bool
     ) async -> Result? {
-        let unlisted = folders.filter { !store.containsFolder($0) }
-        let refusedSecret = unlisted.filter(isRefusedAsSecret)
-        let candidates = unlisted.filter { !isRefusedAsSecret($0) }
-        let isBook = await FileIO.perform { candidates.map { ShelfFolderResolver.isSingleBookFolder($0) } }
+        // 登録の確かめ(段 5): 実体のパスにし、リンク・エイリアス・ゴミ箱の中は断る。以下の照合は実体のパスで。
+        let prepared = await FileRecordStore.prepareFolderSettings(folders, registeringIn: store.fileRecords)
+        let unlisted = prepared.accepted.filter { !store.containsFolder(path: $0.path) }
+        let refusedSecret = unlisted.filter { SecretFolderStore.isSecretAppWide(path: $0.path) }.map(\.url)
+        let candidates = unlisted.filter { !SecretFolderStore.isSecretAppWide(path: $0.path) }
+        let isBook = await FileIO.perform {
+            candidates.map { ShelfFolderResolver.isSingleBookFolder(URL(filePath: $0.path, directoryHint: .isDirectory)) }
+        }
         guard isFeatureEnabled() else { return nil }
         var added: [URL] = []
         var refused: [URL] = []
-        for (url, book) in zip(candidates, isBook) {
+        for (candidate, book) in zip(candidates, isBook) {
             if book {
-                refused.append(url)
+                refused.append(candidate.url)
             } else {
-                folderAccess?.add(url: url)
-                store.addFolder(url)
-                added.append(url)
+                // 読む許可は渡された URL で(パネル・ドロップの許可はその URL に付く)。
+                // 登録の確かめは上の `prepareFolderSettings` で通っている(断られた物は `candidates` に無い)。
+                _ = await folderAccess?.add(url: candidate.url)
+                // 許可の確かめを待つ間に機能が切られたら、もう書かない(CLAUDE.md「await の後で旗を確かめ直す」)。
+                guard isFeatureEnabled() else { break }
+                store.addFolder(path: candidate.path)
+                added.append(candidate.url)
             }
         }
-        return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret)
+        return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret,
+                      refusedRegistrations: prepared.refused)
     }
 
     /// 足したときの知らせの文。
@@ -265,7 +288,7 @@ extension FileBrowserBookSheet.Export {
     ) async -> FileBrowserBookSheet.Export? {
         let destination: OpenBookExportSheet.Destination
         let asks: Bool
-        if preferences.bookExportDestinationMode(for: format) == .fixedFolder, let fixed = await format.fixedFolder.lastFolder() {
+        if preferences.bookExportDestinationMode(for: format) == .fixedFolder, let fixed = await format.fixedFolder.lastFolder(records: layoutStore.fileRecords) {
             destination = .init(url: fixed, isSecurityScoped: true)
             asks = false
         } else {

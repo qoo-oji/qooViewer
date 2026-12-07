@@ -11,17 +11,17 @@
 | ページごとの画像の向き | SwiftData `PageRotationOverride`(2026-11-23、`StoreSchemaGuard` の世代 6) | `LayoutStore` | 無制限 |
 | (お気に入り) | **2026-10-24 に機能ごと削除** | ―― | 改善要望5で入り口を閉じたまま使わなくなったので、利用者の判断でモデル(`FavoriteBook` / `FavoriteFolder`)・ストア・ウインドウ・JSON の節をすべて消した。既存のストアからは SwiftData の軽量マイグレーションが表ごと落とす(`StoreSchemaGuard` の世代 5。削除したエンティティの名前は `retiredEntityNames` に並べ、「知らない表 = 新しいアプリのストア」の判定から外す)。設定の 4 つのキーは起動時に消し、保存データの JSON にも入れない(`AppPreferences.retiredFavoritesKeys` の 1 か所に書き、`SettingsBackup.excludedKeys` もそれを読む ―― 2 か所に書くと片方だけ直して控えから書き戻しうる) |
 | 書誌メタデータ | SwiftData `BookMetadata` | `BookMetadataStore` | 無制限 |
-| ライブラリ / コレクション / その中の本 | SwiftData `BookLibrary` / `BookCollection` / `CollectionItem` | `CollectionStore` | 無制限。ライブラリは必ず1つ以上(既定のライブラリは名前を持たず表示言語で組み立てる)。→ [14](14-library-collections.md) |
+| コレクショングループ / コレクション / その中の本(2026-12-05 までの UI 名は「ライブラリ / コレクション」。型名はそのまま) | SwiftData `BookLibrary` / `BookCollection` / `CollectionItem` | `CollectionStore` | 無制限。コレクショングループは必ず1つ以上(既定のグループは名前を持たず表示言語で組み立てる。以前の既定名「ライブラリ」「Library」のままの行も既定として拾い直す)。`BookCollection.autoFolderSyncs`(自動登録フォルダと同期するか。2026-12-05、既定 false、`StoreSchemaGuard` の世代 7。開き直しても残ることは `StorePersistenceTests`)。→ [14](14-library-collections.md) |
 | コレクション表紙(表示用) | `~/Library/Application Support/<bundle id>/CollectionCovers/<itemID>.jpg` | `CollectionCoverStore` | **キャッシュではない**(消えると登録した本を全冊読み直す)。長辺768px。上限も自動削除も無し。行と一緒に消す。起動時に孤児を掃除 |
 | コレクション表紙(元画像) | `~/Library/Application Support/<bundle id>/CollectionCoverSources/<uuid>.jpg` | `CollectionCoverSourceStore` | 利用者が「ファイルを選ぶ…」で指定した画像の複製(長辺1536px)。**作り直せない**(元ファイルは捨てられているかもしれない)。`BookLayoutSettings.shelfCoverImageFileName` から参照し、起動時に孤児を掃除 |
-| ホームの表示の状態 | UserDefaults(`qooViewer.welcome.*`) | `WelcomeLibraryState` | 選択中のライブラリ・並び順2つ・大きさ2つ・本棚/ファイルブラウザのモード。`qooViewer.pref.*` ではないので「初期設定に戻す」の対象外、全削除では消える |
-| ファイルブラウザの表示の状態 | UserDefaults(`qooViewer.fileBrowser.*`、リストの列の幅と並びは `NSTableView … qooViewer.fileBrowser.list`) | `FileBrowserState` | 表示形式・アイコンの大きさ・左の幅・隠したリストの列・最後に表示したフォルダ(パスだけ)・一括リネームの前回の入力(JSON)。後ろの 2 つはシークレットウインドウでは書かない。「初期設定に戻す」の対象外。並べ替えの基準と向きはサイドパネルのフォルダブラウザと共通の `qooViewer.pref.folderBrowserSortKey` / `…Direction`。→ [15](15-file-browser.md#保存するもの) |
+| ホームの表示の状態 | UserDefaults(`qooViewer.welcome.*`) | `WelcomeLibraryState` | 選択中のコレクショングループ・並び順2つ・大きさ2つ・ホームのモード(本棚 / ファイルブラウザ / スマートライブラリ)・インスペクタの出し入れと幅・**左ペインの幅**(`qooViewer.welcome.leftPaneWidth`。2026-12-05 から、ファイルブラウザ・スマートライブラリ・コレクションの 3 つの画面で共通の 1 つの値。200〜480pt、既定 220pt。最初の値は以前のファイルブラウザの幅 `qooViewer.fileBrowser.treeWidth` を 1 度だけ引き継ぐ)。`qooViewer.pref.*` ではないので「初期設定に戻す」の対象外で保存データ JSON にも入らない、全削除では消える |
+| ファイルブラウザの表示の状態 | UserDefaults(`qooViewer.fileBrowser.*`、リストの列の幅と並びは `NSTableView … qooViewer.fileBrowser.list`) | `FileBrowserState` | 表示形式・アイコンの大きさ・隠したリストの列・最後に表示したフォルダ(パスだけ)・一括リネームの前回の入力(JSON)。左ペインの幅は 2026-12-05 に上の行(`qooViewer.welcome.leftPaneWidth`)へ移った(`FileBrowserState.treeWidth` と `SmartLibraryViewState.sidebarWidth` は削除)。後ろの 2 つはシークレットウインドウでは書かない。「初期設定に戻す」の対象外。並べ替えの基準と向きはサイドパネルのフォルダブラウザと共通の `qooViewer.pref.folderBrowserSortKey` / `…Direction`。→ [15](15-file-browser.md#保存するもの) |
 | よく使う項目 | UserDefaults(`qooViewer.fileBrowser.favoriteLocations`、JSON) | `FavoriteLocationStore` | パスだけ(読む権限は `FolderAccessStore`)。上限なし。保存データの書き出しに入る(2026-09-23 → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ)) |
 | 自動リネームの規則・除外・実行ログ | UserDefaults(`qooViewer.fileBrowser.autoRename.rules` JSON / `.excludedPaths` 配列 / `.activityLog` JSON) | `AutoRenameStore` / `AutoRenameActivityLog` | 規則 20・規則ごとの対象 20・除外 2000・ログ 500。対象はパス・ボリュームの UUID・**セキュリティスコープの無い**ブックマーク(移動の提案用)を持ち、読む権限は `FolderAccessStore`。SwiftData ではないので世代は増えない。「初期設定に戻す」の対象外、全削除では消える。**保存データの書き出しには規則と対象が入る**(2026-09-23。ボリュームの UUID・ブックマーク・確認の印は落とす → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ))。→ [15](15-file-browser.md#自動リネーム2026-09-15ユーザー要望) |
 | 「置き換える」の退避の記録 | コンテナの `Application Support/FileOperations/replace-backups.json` | `ReplaceBackupJournal` | 置き換えの最中だけ 1 件ずつあり、片付けたら消す(空ならファイルごと)。落ちて残ったものは次の起動で `ReplaceBackupRecovery` が戻す。「すべてのデータを削除」で消える(終了時。→ [15](15-file-browser.md#保存するもの)) |
 | 環境設定 | UserDefaults(`qooViewer.pref.*`) | `AppPreferences` | 保存データの書き出しに入る(2026-09-23。キーは接頭辞で拾う → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ)) |
 | 履歴 | UserDefaults(`recentBookEntries` + 旧 `recentBookBookmarks`) | `RecentFilesStore` | 環境設定「履歴の保存件数」(既定 30)。**保存データの書き出しには入らない**(アクセス権と同じ理由)。件数を下げると取り消せない形で切り詰めるので、スライダーは離したときの値だけを当て(`SettingsSlider(commitsOnRelease:)`)、吹き出しで「すぐ消えて戻せない」と言う(2026-10-04 の監査 ST-6、決定 15(a)。以前はドラッグの途中で通り過ぎた値で切り詰めた) |
-| フォルダのアクセス権 | UserDefaults(`qooViewer.grantedFolderBookmarks`) | `FolderAccessStore` | 全削除でも残す。**保存データの書き出しには入らない**(書き出した端末でしか意味を持たないブックマーク) |
+| フォルダのアクセス権 | SwiftData(同定の記録 `FileRecord` の印 `keepsAccessOpen`。2026-12-07、段 10 ―― 以前は UserDefaults `qooViewer.grantedFolderBookmarks`。今はその鍵は受け渡しの箱) | `FolderAccessStore` | 全削除でも残す(消す前に箱へ書き出し、次の起動で取り込み直す)。**保存データの書き出しには入らない**(書き出した端末でしか意味を持たないブックマーク) |
 | 最後に開いていた本 | UserDefaults | `LastActiveBookStore` | 1件 |
 | キー・マウスの割り当て | UserDefaults(JSON、`*.v1` キー) | `KeyBindingStore` | 保存データの書き出しに入る(2026-09-23。環境設定と同じカテゴリ) |
 | メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする |
@@ -82,7 +82,10 @@
     `setPageLayoutStates`、`clearPageLayoutStates`)は保存と通知を1回にする(JSON 読み込みが
     1行ごとに SQLite へ書いて非常に遅かった)。
 11. **モデルを変えたら、スキーマの世代を1つ足す**(`StoreSchemaGuard.generations`)。足し忘れは
-    `StoreSchemaGuardTests` が落とす。理由は次の節。
+    `StoreSchemaGuardTests` が落とす。理由は次の節。いまの世代は 9(2026-12-06、行の手がかりの列を外し、`BookLayoutSettings.externalCoverPath`
+    を足した時点 ―― 下の「ファイル・フォルダの同定」。7・8・9 はリリースするまでは指紋を書き換えてよい ―― 6 までの行はリリース済みで、
+    もう書き換えない)。**列を外すときは、外す前に値を写す手順も要る**(SwiftData は列の無い定義で開いた時点で値を捨てる。前例は
+    `StoreHintMigration`)。
 12. **足した列は、ディスク上の使い捨てストアで「書く → 閉じる → 開き直す」を通す**
     (`StorePersistenceTests` / `DisposableStore`)。メモリ内のストア(`InMemoryLibrary`)は
     開き直しも移行も通らない。
@@ -181,13 +184,70 @@ bookID(パス)が同じでも中身が別物になっていることがありま
   (`hasUserChangedReadingDirection`)、ファイルの向きではなく利用者の向きを上書きとして記録して取り込み済みにする(見送ると
   次に開いたときにまた取り込んでしまう)。
 
+## ファイル・フォルダの同定(同定の記録、2026-12-06)
+
+**どの機能も、ファイル・フォルダのパスやブックマークを自分で持たない**(2026-12-06、利用者の決定。CLAUDE.md の決まり)。ファイル・フォルダ
+1 つにつき**同定の記録**(`FileRecord`)を 1 つ持ち、機能はパスで記録を引く。仕様と決定は `docs/plans/file-identity-spec-2026-12-06.md`・
+`file-identity-review-2026-12-06.md`、実装の段と記録は `file-identity-plan-2026-12-06.md`(作業前の棚卸しは `file-identity-inventory-2026-12-06.md`)。
+
+- **記録**(`FileRecord`、表の持ち主は `FileRecordStore` ―― 4 つのストアと同じ文脈): 実体のパス(リンク越し・大小文字の違う綴りを直したもの。
+  末尾の `/` なし)・スコープ付きのブックマーク・inode + ボリューム UUID(**番号が永続するボリュームだけ** ―― `volumeSupportsPersistentIDsKey`。
+  exFAT・FAT32・測った SMB では名前の変更で番号が変わるので持たない。デバイス番号は持たない)・フォルダか。記録の属性を画面から読まないよう、
+  ストアが値の写し(`cachedProbes`・`pathByNode`・`nodeByPath`)を持つ。何冊もまとめて登録するときは `register(_:saving: false)` と最後に 1 回の保存。
+- **登録**(`FileRegistration.inspect`、FileIO の上): システムが渡した URL を受け、**リンク・Finder のエイリアス・ゴミ箱の中の物は断る**(リンク
+  から作ったブックマークはリンクという物を追うため)。断った本を開いたときは、シークレットフォルダの本と同じく記録を残さない本として開く。
+  フォルダの設定の入口は `FileRecordStore.prepareFolderSettings`。
+- **判定**(`FileJudgement.judge`、FileIO の上): 1 記録したパスに在るか(実体のパスで比べる。綴りだけ違えば `respelled`)→ 2 ブックマークが解けるか
+  (繋ぎに行かない。ゴミ箱の外なら「動いた」、中なら「ゴミ箱の中」)→ 3 記録のボリュームが繋がっているか(「見つからない」か「未接続」)。
+  許可が無くて 1 を見られず 2 も解けなければ「確かめられない」。応答しない共有は束ごとの期限(`remoteJudgementLimit`)で「確かめられない」。
+  画面に「見つからない」と出すのは `isNotFoundForSavedData`(見つからない・ゴミ箱の中)、「場所を指定…」は `offersLocating`(見つからないだけ)。
+- **付け替え**: アプリの中の移動(`FileOperationService` → `FileSystemChange`)も、判定が見つけた外での移動も、同じ知らせで記録と保存データを
+  動かす(下の節)。**追えないボリュームでは付いていくことを約束しない**(名前を変えた物は「見つからない」になり、「場所を指定…」で教え直す)。
+  **移った先に記録が在れば 1 つにまとめ、同定の値(ブックマーク・番号・フォルダか)はすべて動いてきた記録のものにする**(2026-12-07、PR #5 の
+  レビュー・利用者の判断): 付け替えのどの出どころでも、移った先に今在るのは動いてきた物で、先の記録の値は消えた前の物のものか空の値。
+  先の判定の答えは捨て、新しい場所でブックマークと番号を取り直す。許可の印はどちらかに付いていれば残す。本ごとの保存データの行は
+  `BookRelocationPlan` の決まり(移った先に行があるストアでは付け替えない)のまま。
+- **場所を指定…**(`FileLocating.locate` → `FileRecordStore.relocateAtUserRequest`。本もフォルダも)と、見つからないフォルダの設定の一覧
+  (`MissingFolderSettings` + `MissingFolderMark` / `FolderSettingLocating`)。
+- **フォルダのアクセス許可**(2026-12-07、段 10。作業表 `docs/plans/file-identity-stage10-worktable-2026-12-07.md`): 許可は記録の印
+  (`FileRecord.keepsAccessOpen`)。ブックマークは記録の 1 つだけで、在る・動いた・見つからないは上の判定と付け替えに乗る(下の「FolderAccessStore」)。
+  起動時の記録の掃除(`pruneUnreferenced`)は印の付いた記録を残す。
+- **綴りの対応表**(`PathSpellings`、2026-12-06): 「パスの下か」を文字列で比べる所(シークレットフォルダの照合・同期フォルダの直下か)は、
+  比べる前に、リンクのよく使う項目(以前の版で足した物)の下の綴りを実体の綴りへ写す。`canonicalPathKey` は末端のリンクを解かないので、
+  リンクのよく使う項目はリンクの綴りのまま残り、その下を並べるファイルブラウザからリンク越しの綴りが届く。表は FileIO の上で作り
+  (共有には触らない)、引くだけならファイルに触らない。
+
+| したいこと | 口 |
+|---|---|
+| 契機(起動・アプリへ切り替え・ボリュームの着脱)で全部を確かめる | `FileRecordStore.startAutomaticJudgement`(AppStores が起動時に 1 回) |
+| 画面に「在る・無い」を出す | `FileRecordStore.judgeForUse(paths:)`(記録の在る本だけ移動を流す。記録の無いパスはパスだけで確かめる) |
+| アプリの中の変更の直後に確かめ直す | `FileRecordStore.judgeWithoutFollowing(paths:)` |
+| 保存データから本・画像の URL を得て読む・開く | `StoredBookLocator.resolveNow` / `resolve`(FileIO の上。開く操作だけ未接続のボリュームへ繋ぎに行く) |
+| 判定の答えから自分の表示を組み直す | `FileRecordStore.judgementFinished` を購読(そこで `judgeForUse` を呼ばない ―― 判定が回り続ける) |
+
+**行は手がかりを持たない**。`CollectionItem` / `Bookmark` / `BookLayoutSettings` / `BookMetadata` の `bookmarkData`・`inodeNumber`・
+`volumeDeviceNumber`・`volumeUUID`、`BookCollection.autoFolderVolume`、`BookLayoutSettings.externalCoverBookmarkData` は**世代 9 で列ごと外した**
+(外部のカバー画像は `externalCoverPath` = 画像の実体のパスで記録を引き、`LayoutStore.relocateExternalCovers` が移動に付いていく)。
+行を作る経路(本を開く・コレクションへ足す・メタデータの登録・ブックマーク)は、手がかり(`BookSourceFacts` / `BookRowAnchors`)を記録へ入れる。
+
+**以前の版の手がかりの引き取り**:
+- 保存データの行: 世代 8 以前のストアは、**いつもの定義で開く前に** `StoreHintMigration` が写す。SwiftData は列の無い定義でストアを開いた時点で
+  (アプリのコードが動く前に)値を捨てるので、先に列のある**中間の定義**(世代 8 の凍結した写し + `externalCoverPath`)で開いて写し、保存して
+  手放してから、いつもの定義で開く(そこで列が消える)。版を 2 つに分けずに済み、版を飛ばして更新した人も取りこぼさない。写すのは番人
+  (`StoreSchemaGuard`)が通す世代 9 より前のストアだけで、何度走っても同じ結果。手がかりを 1 つも持たない本には記録を作らない。**中間の定義は
+  今後モデルを変えても書き換えない**(写し間違いは `StoreHintMigrationTests` が世代 8 の指紋と照らす)。起動時にメインで同期に走る(一度きり。
+  2 万行で約 1.3 秒)。
+- UserDefaults の控え: フォルダの設定ごとのブックマーク(`LegacyFolderSettingBookmarks`、以前の `FolderSettingBookmarks`)は
+  `FileRecordStore.registerFolderSettings` が、履歴・書き出し先のブックマークは `RecentFilesStore.adoptLegacyBookmarks` /
+  `LastUsedFolderMemory` が、無い記録にだけ写す(起動時、`AppStores` の起動の仕事)。
+
 ## 移動・リネームへの追従
 
-4つのモデル(`Bookmark` / `BookLayoutSettings` / `BookMetadata` /
-`CollectionItem`)は作成時の `FileNodeIdentifier` を持ち、本を開くたびに各ストアの
-`reconcileBookIDIfMoved(book:)` が「現在のパスに行が無く、同じファイルの行がある」なら bookID を
-書き換えます(同一ボリューム内の移動・リネームだけ。ボリュームをまたぐ移動は諦める)。
-JSON 読み込みの重複判定も同じ識別子を使います。
+**本を開いたときの追従**は、目の前の本の inode + ボリューム UUID で同定の記録を引く(`AppState.open`。記録が別のパスにあれば、それが元の
+パス)。見つかれば 4 つのストアと読書位置を `applyBookRelocation` / `BookRecordRelocator.relocateReadingStates` で付け替え、記録も同じ組で
+動かし、`BookRelocationNotice` を出す。番号が永続するボリュームの本だけ。2026-12-06 より前は、4 つのモデルがそれぞれ作成時の
+`FileNodeIdentifier` を持ち、各ストアの `reconcileBookIDIfMoved(book:)` が自分の行の識別子で探していた(同定の共通化の段 3b で消した)。
+JSON 読み込みの照合も記録の番号を使う(docs/08)。
 
 **アプリ自身が移した・名前を変えた本は、開くのを待たずに付け替える**(2026-09-19。`BookRecordRelocator` / `BookRelocationPlan`)。
 ファイルブラウザの操作・取り消し・自動リネームは `FileOperationService` を通り、新旧のパスが `FileSystemChange.relocations` で届くので、
@@ -205,27 +265,27 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 **アプリの外(Finder)で動かした本も、開くのを待たずに付け替える**(2026-09-22、利用者の指示)。それまでは開いたときの追従だけで、
 その間に次のことが起きていた: 読書位置が消えて 1 ページ目から始まる(開いたときの追従は 5 つのストアだけで、読書位置は付け替えず古い行が
 残り続けた)、直したメタデータとロックが新しい名前に付いてこない(解析した本はすべて登録するので新しいパスに読みだけの行が先にでき、
-「移った先に行がある」で追従をやめた)、ライブラリのキャプション・タイトル・並べ替え・検索が古いまま、ブックマーク・レイアウトの編集や
+「移った先に行がある」で追従をやめた)、コレクションの画面のキャプション・タイトル・並べ替え・検索が古いまま、ブックマーク・レイアウトの編集や
 掃除のウインドウに古い名前で並ぶ、自動で追加するフォルダの走査が毎回その本を足そうとする。いまの経路:
-- コレクションの実在確認(`CollectionStore.scheduleExistenceRefresh`)が記録と別のパスに本を見つけたら、`onBooksFoundAtNewPaths` →
-  `AppStores.relocateBooksMovedOutsideTheApp` → `BookRecordRelocator`。
-- それ以外の本(ライブラリ機能が OFF ならコレクションの本も)は、起動後に `ExternalMoveSweeper` が各ストアのブックマークを解決して探す
-  (`BookExistenceProbe.locateAtRecordedPath` の `movedTo`。繋がっていないボリュームの本は見ない)。
-- メタデータの編集ウインドウも開いたときに同じことをする(取りこぼしの受け皿)。
+- 2026-12-06(同定の共通化の段 2〜3d)から: 同定の記録の判定(`FileRecordStore`)が、起動・アプリへ切り替えたとき・ボリュームの
+  着脱のたびに**全部の記録**を確かめ(`startAutomaticJudgement`)、使うとき(メタデータの編集・保存データの掃除のウインドウ・書き出しの
+  候補)にもその本を確かめる(`judgeForUse`)。記録と別のパスに見つけたら、アプリの中の移動と同じ知らせ(`FileSystemChangeCenter`)へ
+  流し(`AppStores.reportFoundRelocations`)、`BookRecordRelocator` が付け替える。以前はコレクションの実在確認・起動後の
+  見回り(`ExternalMoveSweeper`)・メタデータの編集ウインドウが、それぞれ自前で探して付け替えていた。
 - 同じ本はこの起動の間に 1 度だけ試す(移った先に行があって付け替わらないストアがあると、実在確認のたびに繰り返すため)。
 - 見つけた一覧は「記録したパス → 今のパス」を同じ時点で並べた写しなので、**互いにつながない**
   (`FileSystemChange.foundOutsideTheApp` / `relocationsAreSimultaneous`: パスごとにいちばん深く当たる組を 1 つだけ当てる)。
   アプリの中の操作は起きた順に届くので、これまでどおりつなぐ。2026-09-23 の 3 回目の監査まで写しもつないでいて、Finder で
   2 巻 → 3 巻、1 巻 → 2 巻と振り直すと 1 巻の保存データが今の 3 巻に付き、入れ替えでは互いのデータが残っていた。
-- 開いたときの追従でも、5 つのストアの `reconcileBookIDIfMoved` が返す元のパスから読書位置を付け替える(`BookRecordRelocator.relocateReadingStates`)。
-- **ゴミ箱の中の本では付け替えない**(2026-10-04 の監査 O-11。`BookLocationResolver.isInTrash`)。ブックマークも iノードもゴミ箱へ送った本に
+- 開いたときの追従でも、記録が返す元のパスから読書位置を付け替える(`BookRecordRelocator.relocateReadingStates`)。
+- **ゴミ箱の中の本では付け替えない**(2026-10-04 の監査 O-11。`FileIdentityChecks.isInTrash`)。ブックマークも iノードもゴミ箱へ送った本に
   付いていくので、Finder・ドロップ・編集ウインドウからゴミ箱の中の本を開くと、開いたときの追従(と識別子の補完・ページの鍵の修理)が 5 つの
   ストアと読書位置をゴミ箱の中のパスへ移し、元へ戻しても次に開くまで付いてこず、ゴミ箱を空にすると取り残された。開くこと自体は止めない
   (利用者がゴミ箱の中を名指しした)が、`AppState.open` は追従・補完を飛ばす。保存データから本の場所を引いて開く入口(ブックマークとレイアウトの
-  編集・メタデータの編集)は、ゴミ箱の中まで追った解決を「見つからない」にする(`BookLocationResolver.outsideTrash`。棚・履歴・前回の本と同じ)。
+  編集・メタデータの編集)は、ゴミ箱の中まで追った解決を「見つからない」にする(共通の判定の「ゴミ箱の中」。`StoredBookLocator`)。
 - **メタデータだけは「移った先に行がある」の例外**: 移った先の行が読みだけ(`isParsedOnly`)で、元の行がそうでなければ、元の行で置き換える
-  (`reconcileBookIDIfMoved` と `applyBookRelocation` の両方)。
-- ブックマークを持たない記録(読書位置だけの本)は追えない。
+  (`applyBookRelocation`)。
+- ブックマークも番号も持たない本(記録の無い、読書位置だけの本)は追えない。
 - **画面の側が握っている bookID も付いていく**(2026-10-04 の監査 §1-7。`BookRelocationNotice` / `.booksDidRelocate`)。付け替えは
   ストアの行を書き換えるだけで、書き出しウインドウのチェックと題の編集、ブックマークとレイアウトの編集ウインドウの選択・出している確認・
   一括リネームのシート・取り消しの控え、メタデータの編集ウインドウの一覧、インスペクタの打ちかけは古いパスのまま残り、チェックが外れる・
@@ -240,17 +300,18 @@ JSON 読み込みの重複判定も同じ識別子を使います。
   `BookRecordRelocator.apply` は計画をメインの外で作る間に増えた行も拾う(当てる直前に行を数え直し、足りなければ計画を足す)。
   **新しく bookID を握る画面を作るときは、この知らせを受ける。** ストアの知らせで裏の読み直しを始めた受け手は、この知らせで世代を進めて
   付け替えの前に集めた結果を捨てる(書き出しウインドウ)。
-- **パスだけで覚えているフォルダの設定**(シークレットフォルダ ―― 2026-10-03 より前はメタデータの除外フォルダ ―― ・スマートライブラリの対象フォルダ・コレクションの自動登録フォルダ)も
-  付いていく(2026-09-22、利用者の指示)。設定の保存形式は変えず、パス → ブックマークの控え(`FolderSettingBookmarks`、UserDefaults)を
-  別に持ち、起動時・アプリに戻ったとき・ボリュームを付けたときに解決して、動いていればアプリの中での移動と同じ `relocate(using:)` に通す
-  (その中の本の保存データも同じ組で付け替える)。控えはアプリから離れるときと確かめた後に作る(ファイル選択のパネルで選んだ場所は
-  その起動の間は読めるので、足した直後に Finder で名前を変えても間に合う)。以前の版で足した、読めない場所の設定は控えを作れず、パスだけのまま。
+- **パスで覚えているフォルダの設定**(シークレットフォルダ・スマートライブラリの対象フォルダ・コレクションの自動登録フォルダと同期フォルダ・
+  よく使う項目・自動リネームの対象)も付いていく(2026-09-22、利用者の指示)。2026-12-06(同定の共通化の段 5・6)から、設定のフォルダも
+  同定の記録として登録し(`FileRecordStore.prepareFolderSettings` / `registerFolderSettings`)、判定が見つけた移動を本と同じ知らせで受けて
+  各ストアの `relocate(using:)` が書き換える。見つからない設定は印を付けて「場所を指定…」を出す(`MissingFolderSettings`)。以前は設定ごとの
+  ブックマークの控え(`FolderSettingBookmarks`、UserDefaults)を自前で解いていた(残った控えは記録を作るときに 1 回だけ読む ――
+  `LegacyFolderSettingBookmarks`)。
 
 **フォルダの本は、ページの鍵も付け替える**(2026-09-21。`PageKeyRelocation`、Services/BookRelocation.swift)。フォルダの本の `PageRef.sortKey` は
 **絶対パス**(中の書庫・PDF のページも、その書庫の絶対パスが頭に付く)なので、本が動くと `bookID` だけでなく鍵の頭も変わる。鍵で持っている保存データ ――
 `PageLayoutOverride.pageKey`・`PageRotationOverride.pageKey`(画像の向き)・`BookLayoutSettings.coverPageKey` / `shelfCoverPageKey` / `pageOrderOverride`(ページの並べ替え)・`Bookmark.pageKey`・
 `BookReadingState.lastPageKey` ―― は、
-上の 2 つの経路(`reconcileBookIDIfMoved` と `applyBookRelocation`)で `bookID` と一緒に書き換える。それまでは `bookID` しか付け替えておらず、フォルダの本を
+付け替えの経路(`applyBookRelocation`。開いたときの追従も同じ口を通る)で `bookID` と一緒に書き換える。それまでは `bookID` しか付け替えておらず、フォルダの本を
 移す・名前を変えると、ページ単位のレイアウトと「本の中のページ」で選んだ表紙が黙って外れ、ブックマークは番号へ落ちていた(鍵が合わないので、並びが
 変わると別のページを指す)。書庫・PDF・EPUB の本の鍵は本の中で閉じている(`/` で始まらない)ので無関係。
 並べ替えは最初の版で漏れていた(同日の監査の M1): 鍵が合わないと `EffectivePageOrder` が黙って正準順へ戻し、付いてきたページ単位の見開きの指定が
@@ -262,8 +323,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 - `PageLayoutOverride.compositeKey`(`bookID` + NUL + `pageKey`)は、**保存して読み直すと NUL の手前で切れて戻ってくる**(2026-09-21 の実測)。
   もともとデバッグ表示用でどこからも読まれないので害は無いが、照合や検査に使ってはいけない。
 
-識別子は **inode + ボリューム**の組で、ボリュームの同定は `volumeUUID`
-(`.volumeUUIDStringKey`)を主、デバイス番号(`st_dev`)を控えとします。**デバイス番号は
+`FileNodeIdentifier`(本を開いたときの事実 `BookSourceFacts`・保存データの JSON に残る型)は **inode + ボリューム**の組で、ボリュームの
+同定は `volumeUUID`(`.volumeUUIDStringKey`)を主、デバイス番号(`st_dev`)を控えとします(同定の記録は UUID だけを持つ)。**デバイス番号は
 マウント順で変わります** ―― 他のボリュームを先に挿しただけで変わることをディスクイメージで
 実測しました(2026-09-10。同一ファイル・無変更で `st_dev` が 16777249 → 16777253)。
 これに気づく前は外付けの本で5つのストアの追従がすべて黙って失敗しえたので、UUID を主に変えて
@@ -272,11 +333,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 この型を `Set` に入れてよいのは重複判定の用途だけ)。経緯と実測値は
 `FileNodeIdentifier` の型コメントが正典です。
 
-識別子を持たない古い行と、**UUID を持たない行**(UUID を記録する前に保存されたもの)は、本を
-開けた(=アクセス権がある)タイミングで各ストアの `backfillFileNodeIdentifier` が書き足します
-(対象の判定は `FileNodeIdentifier.needsBackfill`)。`AppState.open` はこれを**5つのストア
-すべて**に対して呼びます ―― 1つでも漏らすと、外付けの本で追従するストアとしないストアが
-混ざります。
+行の手がかりの列と、以前の版の値の引き取りは、上の「ファイル・フォルダの同定」の節(以前は、識別子を持たない古い行・UUID を持たない行に、
+本を開けたときに各ストアの `backfillFileNodeIdentifier` が行へ書き足していた)。
 
 `CollectionItem` だけは bookID と一緒に **`title` も新しいファイル名へ書き換えます**
 (`MangaBook.title` をそのまま入れる。棚のカバー下キャプションを「ファイル名」にしていると、
@@ -293,12 +351,12 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 通知は**どの本のものかを付ける**(2026-09-25 の監査)。本を問わない通知は開いている全冊のビューアに全件のフェッチと組み直しをさせる
 (付け替えは移動・リネームのたびに起きる)ので、`LayoutStore` / `BookmarkStore` の付け替え(`applyBookRelocation`)は付け替えた本の ID を
 `BookRelocationPlan.relocatedBookIDsUserInfoKey` で付け、ビューアは `ViewerViewModel.notificationConcerns` で自分の本(新旧どちらか)の
-ものだけ受ける。本を開くときの Bookmark の全件フェッチ・ファイルの識別子(`FileNodeIdentifier`)は 1 回ずつにして、5 つのストアの
-`reconcileBookIDIfMoved(book:knownIdentifier:)` へ同じ値を渡す(以前は全件フェッチが 2〜3 回、識別子が最大 7 回)。差し替えと判断して
+ものだけ受ける。本を開くときのファイルの識別子は 1 回だけ求める(以前は 5 つのストアの `reconcileBookIDIfMoved` がそれぞれ全件フェッチと
+識別子の問い合わせをして、全件フェッチが 2〜3 回、識別子が最大 7 回だった。今は記録の番号を 1 回引くだけ)。差し替えと判断して
 ブックマークを消したときも `.bookmarksDidChange` を出す(以前は出さず、編集ウインドウの一覧が消えた行を持ち続けた)。
 `BookMetadataStore.allRecords()` は `revision` が同じ間は控えを返す。1 冊ずつの書き込み(`saveAndNotify`)・まとめての書き込みは、
 控えが今の `revision` のものなら**書いた本の項目だけを差し替えて**次の `revision` の控えにする(`advanceRevision(changing:)`、
-2026-10-05 の効率の監査 B12)。行の `bookID` を書き換える書き込みは、元の ID も差し替えの相手に渡すこと(`reconcileBookIDIfMoved` は
+2026-10-05 の効率の監査 B12)。行の `bookID` を書き換える書き込みは、元の ID も差し替えの相手に渡すこと(以前の `reconcileBookIDIfMoved` は
 渡し忘れて、控えに元のパスの項目が残った ―― 同日のコードレビュー)。`bookID` をまとめて書き換える口(`applyBookRelocation` など)は
 `revision` を進めて控えを捨てる。
 
@@ -360,7 +418,28 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 
 ### FolderAccessStore
 
-セキュリティスコープ付きブックマークの一覧を持ち、起動中ずっと `startAccessing` を維持。
+**許可は同定の記録の印**(2026-12-07、同定の共通化の段 10。作業表 `docs/plans/file-identity-stage10-worktable-2026-12-07.md` ―― 利用者が
+案 A と 4 つの決めごとを選んだ)。印(`FileRecord.keepsAccessOpen`)の付いたフォルダの記録のブックマークを開く。以前は UserDefaults に別の一覧を
+持ち、同じフォルダのブックマークが許可と記録の 2 か所にあった。開く・待つ・知らせ・`isPathCovered` の答え方は以前のまま(下の段落)。
+- 在る・動いた・見つからないは共通の判定と付け替え。付け替え(アプリの中・Finder・「場所を指定…」)の後、`handleFileSystemChange` が新しい
+  パスで開き直す(Finder での移動にも、アプリへ切り替えたときの判定で付いていく。以前は次の起動まで古いパス)。判定の回が終わるたびに
+  (`judgementFinished`)状態を作り直し、ゴミ箱の中・見つからない許可は閉じ、在ると分かった許可を開く。
+- 状態(`Grant.Status`): 開いている / 繋がっていない / 解決中 / 見つからない(「場所を指定…」。「見つからない項目…」にも並ぶ ―― 決定 3)/
+  ゴミ箱の中(開かない。印は残し、元へ戻せばまた開く ―― 決定 2。ブックマークはゴミ箱の中まで付いていくので、起動直後は解決した先の
+  パスでも止める)/ 確かめられない(開こうとするのはやめない ―― 決定 4)/ 開けない。
+- 以前の一覧(`defaultsKey`)は**受け渡しの箱**(決定 1): 起動時、許可を開く前に記録へ写して消す(同じフォルダの許可が何件もあれば、開ける
+  ものを後から足したほうから選ぶ ―― 別のアプリの入れ物から写した保存データで、解けない古い許可だけが残った)。「すべてのデータを削除」は、
+  予約したときと終了時に消す直前に許可を箱へ書き出し(`writeGrantsForReset`)、UserDefaults を消すときにも箱だけ書き戻す。開けないストアの
+  「削除して続行」では許可も消える(範囲外 ―― docs/plans/pr5-review-triage-2026-12-07.md)。**テストの中で走る
+  実物のアプリでは写さない**(開発機の Debug の許可を書き換えた ―― 2026-12-07)。
+- 許可を足すときも**登録の確かめ(`FileRegistration.inspect`)を通す**(2026-12-07、PR #5 のレビュー・利用者の判断): `add(url:)` は非同期で、
+  確かめとブックマークの作成・解決は FileIO の上(期限 5 秒)。記録のパスは実体のパスで、リンク・エイリアス・ゴミ箱の中のフォルダは断り
+  (`AddOutcome.refused` → `FolderAccessStore.report` が共通の文言で知らせる)、確かめられなければビープ。戻った時点で `isPathCovered` は
+  新しい答えを返す。自動登録フォルダの欄は、許可を断られたフォルダを自動登録フォルダにもしない。
+
+以下は記録へ移す前からの決まり(ブックマークのデータで照合していた所は、記録のパスで照合する)。
+
+起動中ずっと `startAccessing` を維持。
 差分だけを開閉する(以前は init で1回開くだけで、追加直後のフォルダを
 開かず、呼び出し側が自前で `startAccessing` して漏らしていた)。祖先が許可済みなら追加しない、
 子孫の許可は冗長として取り除く。全削除でもこのキーだけは書き戻す。
@@ -412,8 +491,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 
 ### 行に添える手がかりはメインの外で(BookSourceFacts / BookRowAnchors、2026-10-11)
 
-レイアウト・ブックマーク・メタデータの行は、移動に付いていくための**手がかり**(ファイルノード識別子と
-セキュリティスコープ付きブックマーク)を持ちます。以前は行を作るその場(メイン)で元ファイルへ問い合わせていて、
+レイアウト・ブックマーク・メタデータの行を作るときは、移動に付いていくための**手がかり**(ファイルノード識別子と
+セキュリティスコープ付きブックマーク)を同定の記録へ入れます(2026-12-06 から。それまでは行に持っていた)。以前は行を作るその場(メイン)で元ファイルへ問い合わせていて、
 応答しない共有の上の本では 1 回ごとに最長約 30 秒止まりました(EPUB/PDF を初めて開くときは、レイアウトの取り込みで最初の
 見開きの前に 3 回)。いまは:
 
@@ -435,12 +514,13 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 
 - **ウインドウ単位の `let`**(Chrome のシークレットウインドウに倣った)。通常ウインドウと並行して使える。
 - true のとき書かないもの: 履歴・最後に開いていた本・読書状態・ブックマーク/
-  レイアウト/メタデータの登録と編集・コレクションへの登録と編集(ホームの編集モードに
-  入れない。カバーの指定も変えられない)・EPUB/PDF/ComicInfo からの自動取り込み・サムネイルの
+  レイアウト/メタデータの登録と編集・コレクションへの登録と編集(作成・追加・削除・名前の変更・並べ替え・設定・左ペインへの
+  ドロップが淡色か無効。カバーの指定も変えられない。2026-12-05 までは「ホームの編集モードに入れない」という形だった ――
+  編集モードはその日に無くした)・EPUB/PDF/ComicInfo からの自動取り込み・サムネイルの
   ディスクキャッシュ・**構造キャッシュ(読みもしない**。同じ本でも開き方で挙動が変わるのを
   避けるため)・bookID の追従と識別子の補完。
 - 既存データの**読み取り**(ブックマークへのジャンプ、保存済みレイアウトでの表示)は行う。
-  書き込みを伴う UI は消さずにグレーアウトする(これがアプリ全体の約束)。**項目ごと消すのは、相手の機能(ライブラリ・スマートライブラリ・
+  書き込みを伴う UI は消さずにグレーアウトする(これがアプリ全体の約束)。**項目ごと消すのは、相手の機能(コレクション・スマートライブラリ・
   ファイルブラウザ)が OFF のときだけ**(2026-09-23、利用者の決定。それまでビューア・サイドパネルの「コレクションに登録」「スマートライブラリの
   対象に追加」、コレクションとスマートライブラリの「メタデータの編集…」「コレクションを作成/登録」はシークレットウインドウで消していた)。
   アラートの中の削除ボタン(「コレクションから削除」)は淡色にできないので出さないまま。

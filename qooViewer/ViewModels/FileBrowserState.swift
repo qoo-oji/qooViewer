@@ -36,7 +36,6 @@ final class FileBrowserState: ObservableObject {
         static let viewMode = "qooViewer.fileBrowser.viewMode"
         static let hiddenListColumns = "qooViewer.fileBrowser.hiddenListColumns"
         static let iconSize = "qooViewer.fileBrowser.iconSize"
-        static let treeWidth = "qooViewer.fileBrowser.treeWidth"
         static let lastFolderPath = "qooViewer.fileBrowser.lastFolderPath"
         static let bulkRename = "qooViewer.fileBrowser.bulkRename"
         static let showsHiddenFiles = "qooViewer.fileBrowser.showsHiddenFiles"
@@ -51,20 +50,14 @@ final class FileBrowserState: ObservableObject {
     /// (CollectionCoverStore.maxPixelSize)、アイコン表示のためだけに大きい段を足すことはしない(ユーザーの判断)。
     static let iconSizeRange: ClosedRange<CGFloat> = 48...450
     static let defaultIconSize: CGFloat = 96
-    static let treeWidthRange: ClosedRange<CGFloat> = 160...480
-    static let defaultTreeWidth: CGFloat = 220
     /// 戻る/進むの履歴の上限。古いものから捨てる。
     static let historyDepth = 100
 
-    /// いま表示しているフォルダ。nil は「コンピュータ」(ボリュームの一覧)**または「最近の項目」**(`isShowingRecents`。
-    /// FileBrowserLocation の型コメント ―― 実フォルダが無いことに頼る判断は、どちらにも同じに効く)。
+    /// いま表示しているフォルダ。nil は「コンピュータ」(ボリュームの一覧。FileBrowserLocation の型コメント)。
     @Published private(set) var currentFolder: URL?
-    /// 「最近の項目」(最近開いた本の一覧)を表示しているか(2026-09-28)。この間 `currentFolder` は nil。
-    @Published private(set) var isShowingRecents = false
-    /// 表示している場所(`currentFolder` と `isShowingRecents` を 1 つの値にしたもの)。
+    /// 表示している場所(`currentFolder` を 1 つの値にしたもの)。
     var location: FileBrowserLocation {
-        if isShowingRecents { return .recents }
-        return currentFolder.map { .folder($0) } ?? .computer
+        currentFolder.map { .folder($0) } ?? .computer
     }
     /// 並べ替え・絞り込み後の一覧。
     @Published private(set) var entries: [FileBrowserEntry] = []
@@ -90,7 +83,7 @@ final class FileBrowserState: ObservableObject {
     @Published private(set) var isLoading = false
     /// 表示中のフォルダの中身を変えられるか(`access(W_OK)` と読み取り専用のボリューム。`FileOperationPreflight.checkWritable`)。読み込むたびに
     /// 一緒に求める(FileIO の上)。**false の間、その中の項目のカット・ゴミ箱・すぐに削除・名前の変更は淡色**(`FileBrowserActions.canChange`。
-    /// 2026-10-04 の監査 FBA-11: 親に書けない項目の「すぐに削除…」が中身を全部消してから失敗していた)。「コンピュータ」「最近の項目」では true
+    /// 2026-10-04 の監査 FBA-11: 親に書けない項目の「すぐに削除…」が中身を全部消してから失敗していた)。「コンピュータ」では true
     /// (項目ごとの親は見ない ―― 断るのは入口とエンジン)。
     @Published private(set) var isCurrentFolderWritable = true
     /// 一覧に、この項目が見える位置までスクロールしてほしい(上へ移動・戻る・reveal のあと)。
@@ -132,7 +125,7 @@ final class FileBrowserState: ObservableObject {
 
     /// 一覧のその時点の姿(`FileBrowserListScrollReporting`)。
     struct ListScrollSnapshot: Equatable {
-        /// 一覧が出しているフォルダ(nil はコンピュータ・最近の項目)と、取り込んだ一覧の版(`entriesRevision`)。
+        /// 一覧が出しているフォルダ(nil はコンピュータ)と、取り込んだ一覧の版(`entriesRevision`)。
         /// 状態の今と違えば、一覧はまだ今の場所を描いていない ―― 位置は控えない。
         let folder: URL?
         let entriesRevision: Int
@@ -312,13 +305,6 @@ final class FileBrowserState: ObservableObject {
         didSet {
             guard iconSize != oldValue else { return }
             defaults.set(Double(iconSize), forKey: Keys.iconSize)
-        }
-    }
-
-    @Published var treeWidth: CGFloat {
-        didSet {
-            guard treeWidth != oldValue else { return }
-            defaults.set(Double(treeWidth), forKey: Keys.treeWidth)
         }
     }
 
@@ -565,17 +551,6 @@ final class FileBrowserState: ObservableObject {
         folderAccessRevision &+= 1
         if loadError == .needsAccess { reload() }
     }
-    /// 「最近の項目」の中身(FileBrowserLocation の型コメント)。ContentView がつなぐ。履歴が変われば読み直す。
-    weak var recentFiles: RecentFilesStore? {
-        didSet {
-            guard recentFiles !== oldValue else { return }
-            observeRecentFiles()
-        }
-    }
-    private var recentFilesObservation: AnyCancellable?
-    /// 「最近の項目」を出せるか: 環境設定「ツリーの先頭に「最近の項目」を表示」が ON で、シークレットウインドウでない
-    /// (履歴を見せない約束。AppState.isPrivateWindow)。
-    var canShowRecents: Bool { (preferences?.fileBrowserShowsRecents ?? false) && !isPrivate }
     /// シークレットウインドウか(最後に表示したフォルダ・一括リネームの前回の入力を書かない。アイコン表示の絵をディスクへ書かない)。
     /// **ContentView が `@StateObject` を作る時点で渡す**(2026-09-23 の監査): ContentView が店や環境設定をつなぐより先に
     /// ペインが出て動き始めることがあり(タブバーの「＋」のタブは、つなぐのが正当なタブと分かった後)、つないだ時点で
@@ -593,7 +568,7 @@ final class FileBrowserState: ObservableObject {
 
     var canGoBack: Bool { !backStack.isEmpty }
     var canGoForward: Bool { !forwardStack.isEmpty }
-    /// 「コンピュータ」「最近の項目」より上は無い。
+    /// 「コンピュータ」より上は無い。
     var canGoUp: Bool { currentFolder != nil }
 
     /// 読み込みの待ち合わせ口。**テストのための口**で、アプリ側は触らない(SidePanelBrowserState.
@@ -709,7 +684,7 @@ final class FileBrowserState: ObservableObject {
         }
     }
     /// `allEntries` がどのフォルダの一覧を、どの並べ方で並べたものか(`reload` が、中身が前と同じなら並べ直さずに前の並びを使うため。
-    /// 2026-10-05 の効率の監査 B13)。「最近の項目」(並べない)と空の一覧では nil。
+    /// 2026-10-05 の効率の監査 B13)。空の一覧では nil。
     private var allEntriesOrder: (folder: URL?, sort: FolderBrowserSort)?
     /// `allEntries` の名前を照合用に畳んだもの(同じ並び)。絞り込みを始めたときに 1 度だけ作る(`filteredAllEntries`)。
     private var normalizedNamesCache: [String]?
@@ -758,8 +733,6 @@ final class FileBrowserState: ObservableObject {
     /// 読み込みの最中に FSEvents が変更を知らせた。読み終えたらもう一度読む(`handleChangedPaths` のコメント)。
     private var needsReloadAfterLoad = false
     private var preferenceObservation: AnyCancellable?
-    /// 環境設定「ツリーの先頭に「最近の項目」を表示」の購読(OFF にされたら最近の項目から離れる)。
-    private var recentsPreferenceObservation: AnyCancellable?
     /// 読み取り専用モード・ファイルブラウザ機能の切り替えの購読(`nameEditingCancelSerial`)。
     private var fileChangePermissionObservation: AnyCancellable?
     private var systemObservations: [AnyCancellable] = []
@@ -793,8 +766,6 @@ final class FileBrowserState: ObservableObject {
             ?? Self.defaultHiddenListColumns
         iconSize = (defaults.object(forKey: Keys.iconSize) as? Double)
             .map { Self.clamp(CGFloat($0), to: Self.iconSizeRange) } ?? Self.defaultIconSize
-        treeWidth = (defaults.object(forKey: Keys.treeWidth) as? Double)
-            .map { Self.clamp(CGFloat($0), to: Self.treeWidthRange) } ?? Self.defaultTreeWidth
         watcher = FolderChangeWatcher(onEvents: { [weak self] events in
             // FSEvents 自身のキューから呼ばれる(FolderChangeWatcher.init のコメント)。
             Task { @MainActor [weak self] in self?.handleChangedPaths(events) }
@@ -869,18 +840,6 @@ final class FileBrowserState: ObservableObject {
         go(to: destination)
     }
 
-    /// 入っているフォルダで**この項目を選んで**見せる(フォルダの本でも中へは入らない)。ホームへ戻ったときに直前に開いていた本を
-    /// 選ぶため(`WelcomeLibraryState.revealsLastBookInFileBrowser`、2026-09-28)。`show(_:isDirectory:)` と同じく、出ていなければ
-    /// 次に出たときに。見える位置へのスクロールは `reveal` が頼む(`scrollRequest`)。
-    func show(selecting url: URL) {
-        guard isVisible else {
-            pendingDestination = .item(url)
-            return
-        }
-        hasStarted = true
-        go(to: .item(url))
-    }
-
     /// 予約・「ファイルブラウザで開く」の行き先。
     enum Destination: Equatable {
         /// このフォルダの中を見せる。
@@ -937,8 +896,6 @@ final class FileBrowserState: ObservableObject {
         cutObservation = nil
         preferenceObservation = nil
         fileChangePermissionObservation = nil
-        recentsPreferenceObservation = nil
-        recentFilesObservation = nil
         stackObservation = nil
         // 走っている操作の報告は捨てない(確認は断る側で答える。FileBrowserOperations.detachFromWindow)。
         operations.detachFromWindow()
@@ -989,12 +946,6 @@ final class FileBrowserState: ObservableObject {
         move(to: target, selecting: nil)
     }
 
-    /// 「最近の項目」へ(ツリーの先頭の行。FileBrowserLocation の型コメント)。出せない設定・シークレットウインドウでは何もしない。
-    func showRecents() {
-        guard canShowRecents else { return }
-        navigate(to: .recents)
-    }
-
     /// 1階層上へ。ボリュームのルートならコンピュータへ。元いたフォルダを選んで見える位置へ
     /// スクロールする(サイドパネルのgoUpと同じ)。
     ///
@@ -1008,48 +959,19 @@ final class FileBrowserState: ObservableObject {
         move(to: destination, selecting: Self.id(for: leaving), restoring: restoring)
     }
 
-    /// 戻る/進むの履歴から「最近の項目」を外す(設定を OFF にしたとき)。外した跡で同じ場所が続く(`[A, 最近, A]`)・いま居る場所が隣に
-    /// 来る(最近の項目に居てホームへ離れたとき、直前がホーム)と、押せる「戻る」「進む」が何もしないので、それも畳む(レビュー 2026-09-29)。
-    private func removeRecentsFromHistory() {
-        // 比べるのは `FileBrowserLocation` そのもの(`selectionKey` はコンピュータが nil で、空の履歴の `last` と区別がつかない ――
-        // 2026-09-29 のテストで空の履歴から removeLast してクラッシュした)。
-        func pruned(_ stack: [HistoryEntry]) -> [HistoryEntry] {
-            var result: [HistoryEntry] = []
-            for entry in stack where !entry.location.isRecents {
-                if result.last?.location != entry.location { result.append(entry) }
-            }
-            return result
-        }
-        let current = location
-        backStack = pruned(backStack)
-        forwardStack = pruned(forwardStack)
-        while let last = backStack.last, last.location == current { backStack.removeLast() }
-        while let last = forwardStack.last, last.location == current { forwardStack.removeLast() }
-    }
-
-    /// 戻る・進むの履歴に残った場所のうち、いまは出せない「最近の項目」はホームフォルダに読み替える(`startupLocation` の「最後に表示した
-    /// フォルダ」と同じ。2026-09-29 の監査)。設定を OFF にしたときに履歴から外す(`observePreferences`)ので、ふつうは残っていない
-    /// (シークレットウインドウでは積まれない)。念のための読み替え。
-    private func reachable(_ location: FileBrowserLocation) -> FileBrowserLocation {
-        location.isRecents && !canShowRecents ? .folder(FileBrowserListing.realHomeDirectory()) : location
-    }
-
     /// 戻る。**戻り先が直前のフォルダの親なら、そのフォルダを選ぶ**(上へ移動したのと同じ見え方にする)。一覧は、戻り先を
     /// 離れたときのスクロール位置へ戻し、選んだフォルダがそこで見えていなければ中央へ寄せる(`scrollRestoreRequest`)。
     ///
     /// 戻り先が親でなければ、戻り先で離れたときに選んでいた項目を選び直す(進むと同じ。2026-11-29)。
     func goBack() {
         guard let entry = backStack.popLast() else { return }
-        let previous = reachable(entry.location)
+        let previous = entry.location
         let leaving = currentFolder
         forwardStack.append(currentHistoryEntry())
-        let isSame = previous == entry.location
-        if let leaving, Self.id(of: Self.parent(of: leaving)) == previous.folder.map(Self.id(for:)),
-           !previous.isRecents {
-            move(to: previous, selecting: Self.id(for: leaving), restoring: isSame ? entry.scroll : nil)
+        if let leaving, Self.id(of: Self.parent(of: leaving)) == previous.folder.map(Self.id(for:)) {
+            move(to: previous, selecting: Self.id(for: leaving), restoring: entry.scroll)
         } else {
-            move(to: previous, selecting: nil, restoring: isSame ? entry.scroll : nil,
-                 reselecting: isSame ? entry.selection : [])
+            move(to: previous, selecting: nil, restoring: entry.scroll, reselecting: entry.selection)
         }
     }
 
@@ -1058,10 +980,8 @@ final class FileBrowserState: ObservableObject {
     /// いた項目が無い(・もう無い)なら位置を戻すだけ。
     func goForward() {
         guard let entry = forwardStack.popLast() else { return }
-        let next = reachable(entry.location)
         pushBack(currentHistoryEntry())
-        let isSame = next == entry.location
-        move(to: next, selecting: nil, restoring: isSame ? entry.scroll : nil, reselecting: isSame ? entry.selection : [])
+        move(to: entry.location, selecting: nil, restoring: entry.scroll, reselecting: entry.selection)
     }
 
     /// 今の場所を、履歴に積む 1 件にする(一覧の位置を添える)。
@@ -1127,8 +1047,6 @@ final class FileBrowserState: ObservableObject {
         let mine = generation
         loadTask?.cancel()
         let folder = currentFolder
-        // 「最近の項目」の中身は履歴の写し(新しい順のまま。FileBrowserLocation の型コメント)。項目の属性はここで読む(FileIO の上)。
-        let recentEntries: [RecentFilesStore.Entry]? = isShowingRecents ? (recentFiles?.entries ?? []) : nil
         // 並べ替えも読み込みと一緒に FileIO の上で(2026-09-25 の監査)。`localizedStandardCompare` の比較は数万件で数百ミリ秒に
         // なり、以前はメインで、アクティブ化・ホームへ戻る・FSEvents のたびに走っていた。読んでいる間に並びの設定が変わっていたら、
         // `apply` がメインで並べ直す。
@@ -1155,10 +1073,7 @@ final class FileBrowserState: ObservableObject {
             }
             let outcome: Result<[FileBrowserEntry], FileBrowserLoadError>
             var isWritable = true
-            if let recentEntries {
-                let mountTable = MountTable.current()
-                outcome = .success(await FileIO.perform { FileBrowserListing.recentEntries(from: recentEntries, mountTable: mountTable) })
-            } else if let folder {
+            if let folder {
                 do {
                     let listed = try await FileIO.perform { () -> ([FileBrowserEntry], Bool) in
                         let read = try FileBrowserListing.entries(in: folder, includesHidden: includesHidden)
@@ -1180,7 +1095,7 @@ final class FileBrowserState: ObservableObject {
             case .success(let list):
                 if self.isCurrentFolderWritable != isWritable { self.isCurrentFolderWritable = isWritable }
                 self.apply(list, sortedWith: sort)
-                if let folder, recentEntries == nil {
+                if let folder {
                     self.publishLoadedFolderListing(of: folder, includesHidden: includesHidden, readTicket: readTicket)
                 }
             case .failure(.notFound), .failure(.volumeUnavailable):
@@ -1339,7 +1254,7 @@ final class FileBrowserState: ObservableObject {
             // 一覧は同じでも、リンクの先は動いたかもしれない(resolveLinkTargets のコメント。監査 FBU-2)。
             resolveLinkTargets()
         }
-        allEntriesOrder = isShowingRecents || allEntries.isEmpty ? nil : (currentFolder, sort)
+        allEntriesOrder = allEntries.isEmpty ? nil : (currentFolder, sort)
         settleRenameRequest()
         // 読んでいる最中に読み直しを頼まれていたら(`reload` のコメント)、この一覧は頼まれる前の姿かもしれない。選ぶ・見せる項目の依頼は
         // 次の読み直しまで取っておく(操作で作った項目がまだ無い一覧で依頼を使い切らない)。
@@ -1494,9 +1409,8 @@ final class FileBrowserState: ObservableObject {
     }
 
     /// 並べ直す。**並びが変わらなければ一覧を差し替えない**(同じ変更を、自分で書いたときと購読の両方から受けるため)。
-    /// 「最近の項目」は新しい順のまま(FileBrowserLocation の型コメント)。
     private func resort() {
-        guard !allEntries.isEmpty, !isShowingRecents else { return }
+        guard !allEntries.isEmpty else { return }
         let sorted = sort.sorted(allEntries)
         guard sorted.map(\.id) != allEntries.map(\.id) else {
             allEntriesOrder = (currentFolder, sort)
@@ -1540,7 +1454,6 @@ final class FileBrowserState: ObservableObject {
     ) {
         let target = Self.normalized(location)
         if target.selectionKey != self.location.selectionKey {
-            isShowingRecents = target.isRecents
             currentFolder = target.folder
             // 前のフォルダの中身を新しい場所の中身として見せない。
             allEntries = []
@@ -1572,7 +1485,7 @@ final class FileBrowserState: ObservableObject {
 
     // MARK: - 起動時のフォルダ
 
-    /// 環境設定「起動時に表示するフォルダ」を解決する(実フォルダ。コンピュータ・最近の項目は nil)。`startupLocation` の
+    /// 環境設定「起動時に表示するフォルダ」を解決する(実フォルダ。コンピュータは nil)。`startupLocation` の
     /// 読み替え。
     func startupFolder() -> URL? {
         startupLocation().folder
@@ -1594,7 +1507,8 @@ final class FileBrowserState: ObservableObject {
             guard let path = defaults.string(forKey: Keys.lastFolderPath) else { return .folder(home) }
             // 空文字はコンピュータにいた、の記録。
             if path.isEmpty { return .computer }
-            if path == FileBrowserLocation.recentsSelectionKey { return canShowRecents ? .recents : .folder(home) }
+            // 2026-12-05 まであった「最近の項目」に居た記録(`<recents>`)は、ホームフォルダへ読み替える(パスは必ず `/` で始まる)。
+            guard path.hasPrefix("/") else { return .folder(home) }
             return .folder(URL(fileURLWithPath: path, isDirectory: true))
         }
     }
@@ -1620,8 +1534,8 @@ final class FileBrowserState: ObservableObject {
 
     private func rememberLastFolder() {
         guard !isPrivate else { return }
-        // 空文字はコンピュータ、`<recents>` は最近の項目(FileBrowserLocation.recentsSelectionKey)。
-        defaults.set(isShowingRecents ? FileBrowserLocation.recentsSelectionKey : currentFolder?.path ?? "", forKey: Keys.lastFolderPath)
+        // 空文字はコンピュータ。
+        defaults.set(currentFolder?.path ?? "", forKey: Keys.lastFolderPath)
     }
 
     // MARK: - 変更の追従
@@ -1805,46 +1719,13 @@ final class FileBrowserState: ObservableObject {
         refreshPasteboardState()
     }
 
-    /// 履歴が変わったら「最近の項目」を読み直す(表示している間だけ。FileBrowserLocation の型コメント)。
-    private func observeRecentFiles() {
-        guard let recentFiles else {
-            recentFilesObservation = nil
-            return
-        }
-        recentFilesObservation = recentFiles.$entries
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.isShowingRecents, self.isVisible else { return }
-                    self.reload()
-                }
-            }
-    }
-
     /// 「フォルダを上に」と、並べ替えの基準・向き(サイドパネルや他のウインドウで変わる。`sortKey`のコメント)を購読する。
     private func observePreferences() {
         guard let preferences else {
             preferenceObservation = nil
             fileChangePermissionObservation = nil
-            recentsPreferenceObservation = nil
             return
         }
-        // 「最近の項目」を OFF にされたら、戻る/進むの履歴から外し(残すと、押せる「戻る」が何もしないことになる ―― レビュー
-        // 2026-09-29)、表示していた場合はホームフォルダへ(出せない場所に居続けない。履歴には積まない: 積むと最近の項目が戻り先になる)。
-        recentsPreferenceObservation = preferences.$fileBrowserShowsRecents
-            .dropFirst()
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] enabled in
-                MainActor.assumeIsolated {
-                    guard let self, !enabled else { return }
-                    if self.isShowingRecents {
-                        self.move(to: .folder(FileBrowserListing.realHomeDirectory()), selecting: nil)
-                    }
-                    self.removeRecentsFromHistory()
-                }
-            }
         // ファイルを変えられなくなった瞬間(`FileBrowserOperations.isReadOnly` と同じ条件)に、名前の編集を取りやめてもらう。
         fileChangePermissionObservation = Publishers.CombineLatest(
             preferences.$fileBrowserReadOnly, preferences.$fileBrowserFeatureEnabled

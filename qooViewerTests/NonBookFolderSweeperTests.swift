@@ -23,7 +23,6 @@ struct NonBookFolderSweeperTests {
     func onlyFoldersConfirmedNotToBeBooksAreSwept() async throws {
         let library = try InMemoryLibrary(label: "non-book-sweep")
         defer { library.close() }
-        let suite = PreferencesSuite(label: "non-book-sweep")
         let temporary = try TemporaryDirectory("non-book-sweep")
 
         let shelf = try temporary.directory("shelf")
@@ -58,8 +57,7 @@ struct NonBookFolderSweeperTests {
 
         let swept = await NonBookFolderSweeper.sweep(
             collectionStore: library.collections, bookmarkStore: library.bookmarks,
-            layoutStore: library.layouts, metadataStore: library.metadata,
-            folderAccess: FolderAccessStore(defaults: suite.defaults), modelContext: library.context)
+            layoutStore: library.layouts, metadataStore: library.metadata, modelContext: library.context)
 
         // 空のフォルダは、画像をいったん外へ出しただけの本かもしれないので消さない(2026-09-22 の監査)。
         #expect(swept == 2)
@@ -73,7 +71,6 @@ struct NonBookFolderSweeperTests {
         guard let volume = DisposableVolume.make(.apfs, "non-book-volume") else { return }
         let library = try InMemoryLibrary(label: "non-book-volume")
         defer { library.close() }
-        let suite = PreferencesSuite(label: "non-book-volume")
         let identified = volume.url.appendingPathComponent("identified", isDirectory: true)
         let pathOnly = volume.url.appendingPathComponent("path-only", isDirectory: true)
         for folder in [identified, pathOnly] {
@@ -88,8 +85,7 @@ struct NonBookFolderSweeperTests {
 
         let swept = await NonBookFolderSweeper.sweep(
             collectionStore: library.collections, bookmarkStore: library.bookmarks,
-            layoutStore: library.layouts, metadataStore: library.metadata,
-            folderAccess: FolderAccessStore(defaults: suite.defaults), modelContext: library.context)
+            layoutStore: library.layouts, metadataStore: library.metadata, modelContext: library.context)
 
         #expect(swept == 1)
         #expect(library.metadata.registeredBookIDs.isEmpty)

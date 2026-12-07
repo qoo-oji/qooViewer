@@ -25,6 +25,8 @@ struct BookExportFormatSettingsView: View {
     let format: BookExportFormat
 
     @EnvironmentObject private var preferences: AppPreferences
+    /// 固定の保存先を同定の記録へ登録する(段 7。`LayoutStore.fileRecords` ―― 環境設定のシーンに入っている記録の表への道)。
+    @EnvironmentObject private var layoutStore: LayoutStore
 
     /// 固定の保存先フォルダの表示を描き直させるための世代番号。
     ///
@@ -93,6 +95,10 @@ struct BookExportFormatSettingsView: View {
         // 形式名は固有名詞で翻訳の対象にならないため、`SettingsPane`/`PanelSurface`の
         // タイトルと違って表示言語で引く必要がない(BookExportFormat.displayName参照)。
         .navigationTitle(format.displayName)
+        // 固定の保存先がアプリの中・外で動いたら描き直す(LastUsedFolderMemory.didRelocate のコメント)。
+        .onReceive(NotificationCenter.default.publisher(for: LastUsedFolderMemory.didRelocate)) { _ in
+            fixedFolderGeneration &+= 1
+        }
     }
 
     // MARK: - 固定の保存先
@@ -158,7 +164,22 @@ struct BookExportFormatSettingsView: View {
         panel.directoryURL = format.fixedFolder.folderPanelStartDirectory()
             ?? format.lastUsedFolder.folderPanelStartDirectory()
         guard let folder = await WindowSheet.chooseURLs(panel)?.first else { return false }
-        await format.fixedFolder.remember(folder, panelDirectory: panel.directoryURL)
+        // 書き込む先なので同定の記録へ登録して覚える(段 7。リンク・ゴミ箱の中のフォルダは覚えない)。断ったら理由を名前つきの 1 文で
+        // 知らせる(2026-12-07、同定の外の点検表 ―― 以前は音だけで、ほかの設定の断りと揃っていなかった)。
+        guard await format.fixedFolder.rememberFolder(
+            folder, panelDirectory: panel.directoryURL, records: layoutStore.fileRecords
+        ) else {
+            let outcome = await FileIO.perform { FileRegistration.inspect(folder, makesBookmark: false) }
+            guard case .refused(let refusal) = outcome else {
+                UserFeedback.beep()
+                return false
+            }
+            let alert = NSAlert()
+            alert.messageText = FileRegistration.refusalTitle(refusal, name: folder.lastPathComponent, locale: locale)
+            alert.addButton(withTitle: String(localized: "OK", language: locale))
+            _ = await WindowSheet.run(alert)
+            return false
+        }
         fixedFolderGeneration &+= 1
         return true
     }

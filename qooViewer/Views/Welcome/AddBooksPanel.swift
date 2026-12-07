@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// コレクションへ本を入れるシート(改善要望5)。「＋」で新しいコレクションを作った直後と、
-/// 編集モード中に既存のコレクションへ本を足すときの両方で出る。
+/// 既存のコレクションへ本を足すとき(コレクションの中の「＋」・右クリックの「本を追加…」)の両方で出る。
 ///
 /// ■ 「まだ行の無いコレクション」を相手にすることがある
 /// 1冊も入らないコレクションは作らない方針(CollectionStore.createCollection参照)なので、
@@ -105,7 +105,7 @@ struct AddBooksPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                // 幅はボタンではなくラベルへ(WelcomeTopBar.openButtonの同じコメント参照)。
+                // 幅はボタンではなくラベルへ(CollectionNameSheet の同じコメント参照)。
                 // 1つきりのボタンなので揃える相手はいないが、「完了」の2文字だけの
                 // 小さすぎるボタンにしないための下限として使う。
                 Button { dismiss() } label: {
@@ -259,10 +259,15 @@ struct AddBooksPanel: View {
             return into
         }
         // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
-        let pending = await CollectionStore.makePendingItems(for: books)
-        // シークレットフォルダの本は入れない(makePendingItems が外す)。入れなかったことを知らせる。
+        let (pending, refused) = await CollectionStore.makePendingItemsReportingRefusals(for: books)
+        // シークレットフォルダの本は入れない(makePendingItems が外す)。入れなかったことを知らせる。登録を断った本(リンク・
+        // エイリアス・ゴミ箱の中。仕様 docs/plans/file-identity-spec-2026-12-06.md §2)も。
         let skippedSecret = books.filter(SecretFolderStore.isSecretAppWide).count
-        if skippedSecret > 0 { notice = CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale) }
+        let notices = [
+            skippedSecret > 0 ? CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale) : nil,
+            CollectionStore.refusedRegistrationMessage(refused, locale: locale),
+        ].compactMap { $0 }
+        if !notices.isEmpty { notice = notices.joined(separator: " ") }
         guard !pending.isEmpty else { return into }
 
         // 待つ間にこのパネル(同じ対象)が別の回でコレクションを作っていれば、それへ入れる。
@@ -271,6 +276,12 @@ struct AddBooksPanel: View {
         let collection = into.collectionID.flatMap { collectionStore.collection(withID: $0) }
         let added: [CollectionItem]
         if let collection {
+            // フォルダと同期しているコレクションへは足さない(パネルを開いている間に同期フォルダを設定された場合。
+            // BookCollection.isSynced)。
+            guard !collection.isSynced else {
+                notice = CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale)
+                return into
+            }
             added = collectionStore.add(pending, to: collection)
         } else if into.collectionID != nil {
             // 入れ先のコレクションが(別のウインドウで)消えた。**新しく作らない**(監査 H-9。以前は nil を「まだ作っていない」と

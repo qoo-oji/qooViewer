@@ -27,7 +27,7 @@ struct PortDrivenFlowTests {
         let book = shelf.appendingPathComponent("book.cbz")
         try makeZipBook(at: book)
         let suite = PreferencesSuite(label: "flow-grant-access")
-        let folderAccess = FolderAccessStore(defaults: suite.defaults)
+        let folderAccess = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
         let state = AppState(isPrivateWindow: false, usesPageListCache: false)
         state.preferences = library.preferences
         state.bookmarkStore = library.bookmarks
@@ -60,7 +60,7 @@ struct PortDrivenFlowTests {
         let book = shelf.appendingPathComponent("book.cbz")
         try makeZipBook(at: book)
         let suite = PreferencesSuite(label: "flow-grant-cancel")
-        let folderAccess = FolderAccessStore(defaults: suite.defaults)
+        let folderAccess = FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults)
         let state = AppState(isPrivateWindow: false, usesPageListCache: false)
         state.preferences = library.preferences
         state.folderAccess = folderAccess

@@ -12,7 +12,7 @@ import Foundation
 /// キー割り当て(`KeyBindingStore`)だけは別の接頭辞なので、そちらは明示して足す。
 ///
 /// ■ 入れないもの
-/// - フォルダのアクセス権(`FolderAccessStore.defaultsKey` / `FolderSettingBookmarks`)と
+/// - フォルダのアクセス権(`FolderAccessStore.defaultsKey` / `LegacyFolderSettingBookmarks`)と
 ///   最近開いた本の履歴(`RecentFilesStore`)、最後に開いていた本 ―― どれもセキュリティスコープ付き
 ///   ブックマークで、**書き出した端末でしか意味を持たない**(コレクションの本で
 ///   ブックマークを書き出していないのと同じ理由)
@@ -44,6 +44,8 @@ enum SettingsBackup {
         "qooViewer.pref.usesFinderSortOrder",
         // 廃止した「初回起動時に決めた読み方向」(AppPreferences.Keys.retiredDefaultReadingDirection)。
         "qooViewer.pref.defaultReadingDirection",
+        // 廃止した「ツリーの最上部に最近の項目を表示」(2026-12-05。履歴のボタンへ一本化)。
+        "qooViewer.pref.fileBrowser.showsRecents",
         // 削除したお気に入り機能の設定は AppPreferences.retiredFavoritesKeys(起動時に消している一覧と同じもの)。
     ]).union(AppPreferences.retiredFavoritesKeys)
 
@@ -101,7 +103,17 @@ enum SettingsBackup {
 /// 登録する(繋げばそのまま使える。権限は別途「アクセスを許可」)。繋がっているネットワークのボリュームも確かめない
 /// (応答しない共有でメインが止まる)。繋がっているローカルのボリュームで、フォルダが無いものだけを落とす。
 enum BackupFolderPaths {
-    static func shouldImport(_ path: String, mounts: MountTable) -> Bool {
+    /// 取り込んでよいパス(正規化した形)を、**FileIO の上で**まとめて決める(2026-12-06、段 5。以前はスマートライブラリの対象・
+    /// よく使う項目の取り込みがメインで `fileExists` を呼んでいた)。
+    static func importable(_ paths: [String]) async -> Set<String> {
+        let normalized = paths.map(MountTable.normalized)
+        return await FileIO.perform {
+            let mounts = MountTable.current()
+            return Set(normalized.filter { shouldImport($0, mounts: mounts) })
+        }
+    }
+
+    nonisolated static func shouldImport(_ path: String, mounts: MountTable) -> Bool {
         let url = URL(fileURLWithPath: path, isDirectory: true)
         if mounts.isOnAnUnmountedVolume(url) || mounts.isRemote(url) { return true }
         var isDirectory: ObjCBool = false

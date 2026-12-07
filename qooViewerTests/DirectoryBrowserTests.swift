@@ -371,15 +371,4 @@ struct FileNodeIdentifierTests {
         // iノード番号が違えば、どう転んでも別物。
         #expect(legacy != FileNodeIdentifier(inodeNumber: 18, volumeDeviceNumber: 16777249, volumeUUID: nil))
     }
-
-    @Test("補完の対象は、識別子が無い行とUUIDを持たない行")
-    func backfillTargetsRowsWithoutAUUID() {
-        #expect(FileNodeIdentifier.needsBackfill(nil))
-        #expect(FileNodeIdentifier.needsBackfill(
-            FileNodeIdentifier(inodeNumber: 17, volumeDeviceNumber: 16777249, volumeUUID: nil)
-        ))
-        #expect(!FileNodeIdentifier.needsBackfill(
-            FileNodeIdentifier(inodeNumber: 17, volumeDeviceNumber: 16777249, volumeUUID: "VOL-A")
-        ))
-    }
 }

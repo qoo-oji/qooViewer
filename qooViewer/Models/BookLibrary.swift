@@ -34,8 +34,8 @@ final class BookLibrary {
     /// falseになり、以後その文字列だけを使う(CollectionStore.rename)。
     ///
     /// **属性の後追加なので宣言時のデフォルト値が要る**(SwiftDataの軽量マイグレーション)。
-    /// 既定値はfalse ―― 既存の行はすべて「名前がある」として入り、そのうち既定名のままの
-    /// ものだけをCollectionStore.adoptDefaultLibraryName()が拾い直す。
+    /// 既定値はfalse ―― 既存の行はすべて「名前がある」として入る(印が無かった頃の行を、既定名のままなら既定のグループとして
+    /// 拾い直す処理があったが、どの保存データにも印が付いたので 2026-12-06 に外した)。
     var usesDefaultName: Bool = false
 
     /// 表示・書き出し・重複判定に使う名前。既定のライブラリだけ、DBの文字列ではなく
@@ -49,7 +49,7 @@ final class BookLibrary {
 
     /// 既定のライブラリの見出し。
     static func defaultName(language: Locale) -> String {
-        String(localized: "Library", language: language)
+        String(localized: "Collection Group", language: language)
     }
 
     /// 表示言語ごとの既定名すべて。
@@ -57,14 +57,33 @@ final class BookLibrary {
         Set(AppLanguage.allCases.map { defaultName(language: $0.locale) })
     }
 
+    /// 2026-12-05 までの既定名(UI 名が「ライブラリ」だった頃。同じ日に「コレクショングループ」へ改めた)。
+    ///
+    /// 古い版が書き出した保存データ JSON には、既定のグループがこの文字列の名前で入っている。読み込みが合流させる名前
+    /// (`importMergeNames`)に入れてあるので、読み込みは既定のグループへ混ぜる。**この名前の行を既定のグループとして扱うことは
+    /// しない**(利用者が自分で付けた名前かもしれない)。
+    static let legacyDefaultNames: Set<String> = ["Library", "ライブラリ"]
+
     /// 名前の重複判定(CollectionStore.hasLibraryNamed)で塞ぐ名前。
     ///
     /// 既定のライブラリは**すべての言語の既定名を塞ぐ**。日本語表示で「ライブラリ」を別に
     /// 作れてしまうと、表示言語を英語へ切り替えた瞬間に同じ名前が2つ帯に並ぶため。
+    ///
+    /// 既定のグループは、**行に保存してある名前を塞がない**(8 回目のコードレビュー): 既定のグループの行には、作ったときの
+    /// 既定名(2026-12-05 までは「ライブラリ」)が保存されたままで、表示には使っていない。それを塞ぐと、画面のどこにも無い
+    /// 「ライブラリ」という名前でグループを作れない。
     var occupiedNames: Set<String> {
-        var names: Set<String> = [name.trimmingCharacters(in: .whitespacesAndNewlines)]
-        if usesDefaultName { names.formUnion(Self.allDefaultNames) }
-        return names
+        usesDefaultName ? Self.allDefaultNames : [name.trimmingCharacters(in: .whitespacesAndNewlines)]
+    }
+
+    /// 保存データの読み込みが、同じグループとして合流させる名前(LibraryImportExportService)。`occupiedNames` に、既定の
+    /// グループでは**以前の既定名(「ライブラリ」/「Library」)も足したもの**(2026-12-05): 古い保存データ JSON の既定のグループは
+    /// その名前で書き出されているので、手元の既定のグループへ混ぜる。**作成・改名の重複の判定(`occupiedNames`)には足さない**
+    /// (7 回目のコードレビュー: 足していた間、画面に無い「ライブラリ」という名前が「既にあります」と断られた)。
+    var importMergeNames: Set<String> {
+        usesDefaultName
+            ? occupiedNames.union(Self.legacyDefaultNames).union([name.trimmingCharacters(in: .whitespacesAndNewlines)])
+            : occupiedNames
     }
 
     /// このライブラリのカバーを並べるときの縦横比(ユーザー要望 2026-09-09)。

@@ -35,8 +35,21 @@ nonisolated enum TemporaryFileStore {
     private static let sessionDirectoryPrefix = "qooViewer-"
 
     /// このプロセス専用のディレクトリ。初回のmakeFileURL(extension:)で作られる。
-    static let sessionDirectory: URL = FileManager.default.temporaryDirectory
+    ///
+    /// **一時フォルダは実体のパスで持つ**(2026-12-07、PR #5 の CI)。本を開くときは実体のパスから読む(`AppState.open` の登録の
+    /// 確かめ)ので、一時フォルダがリンクの下にあると(サンドボックスの外では `/var/folders/…` = `/private/var/folders/…`)、開いた本の
+    /// パスが一時フォルダの下に見えず、一時コピーと分からなくなる(`MangaBook.isTemporaryCopy` が外れて記録に残り、窓が引き受けず
+    /// 消さない)。サンドボックスの中の一時フォルダ(入れ物の中)はリンクを含まないので、製品では同じパスのまま。`realpath` は
+    /// 起動ディスクの一時フォルダに 1 回だけ(`URL.resolvingSymlinksInPath` は `/private` を外すので使わない)。
+    static let sessionDirectory: URL = realTemporaryDirectory
         .appendingPathComponent("\(sessionDirectoryPrefix)\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+
+    private static var realTemporaryDirectory: URL {
+        let base = FileManager.default.temporaryDirectory
+        guard let resolved = realpath(base.path, nil) else { return base }
+        defer { free(resolved) }
+        return URL(filePath: String(cString: resolved), directoryHint: .isDirectory)
+    }
 
     /// 一時ファイルの置き場所を1つ払い出す(ファイル自体はまだ作らない)。
     /// セッションのディレクトリが無ければここで作る。作成に失敗した場合は、呼び出し側の

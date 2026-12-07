@@ -24,6 +24,8 @@ final class WelcomeLibraryState: ObservableObject {
     static func scrollKey(library: UUID) -> String { "library|\(library.uuidString)" }
     /// コレクションの中身の位置の鍵。
     static func scrollKey(collection: UUID) -> String { "collection|\(collection.uuidString)" }
+    /// コレクションの画面の左ペインの一覧(CollectionSidebar)。グループごと。
+    static func scrollKey(sidebarOfLibrary library: UUID) -> String { "sidebar|\(library.uuidString)" }
 
     private enum Keys {
         static let selectedLibraryID = "qooViewer.welcome.selectedLibraryID"
@@ -35,9 +37,14 @@ final class WelcomeLibraryState: ObservableObject {
         static let showsInspector = "qooViewer.welcome.showsInspector"
         static let inspectorWidth = "qooViewer.welcome.inspectorWidth"
         static let inspectorMode = "qooViewer.welcome.inspectorMode"
+        static let leftPaneWidth = "qooViewer.welcome.leftPaneWidth"
+        /// 左ペインの幅を画面ごとに持っていた頃のファイルブラウザの鍵(2026-12-05 まで)。共通の幅の最初の値として 1 度だけ読む。
+        static let legacyFileBrowserTreeWidth = "qooViewer.fileBrowser.treeWidth"
+        /// 同じく、スマートライブラリの左ペインの鍵。
+        static let legacySmartLibrarySidebarWidth = "qooViewer.smartLibrary.sidebarWidth"
     }
 
-    /// 本棚かファイルブラウザか(改善要望7 段階3、2026-09-13)。帯の左端のボタンで切り替える。
+    /// 本棚かファイルブラウザか(改善要望7 段階3、2026-09-13)。左ペインの最上部のボタン(HomeLeftPaneHeader。2026-12-05 までは画面いちばん上の帯)で切り替える。
     ///
     /// **保存する**(次に開くウインドウは前回のモードで始まる ―― Finderの代わりに使う人は
     /// いつもファイルブラウザから始めたい)。本を開いて「ウェルカム画面へ戻る」で帰ってきたときは、
@@ -63,7 +70,6 @@ final class WelcomeLibraryState: ObservableObject {
             // 戻れるように)。利用者が選んだモードは、ほかの機能が OFF の間でも保存する(3 つに増えて、全部 ON のときだけ
             // 保存するのでは、どれか 1 つを OFF にしている人の選択がずっと残らなくなった)。
             if !isForcingMode { defaults.set(mode.rawValue, forKey: Keys.mode) }
-            isEditing = false
             clearSelection()
             inspectorFocusRequest = nil
         }
@@ -77,7 +83,7 @@ final class WelcomeLibraryState: ObservableObject {
     /// **最初の値は init で保存先から読む**(写しが届くのは最初の1コマの後で、その1コマを別のモードで描かない)。
     ///
     /// OFF の機能のモードは出せない(`constrained`)。3 つとも OFF なら `.classic`(本棚を足す前のウェルカム画面)。
-    /// 切り替える手段(帯のボタン・「ホーム」メニュー)も OFF の機能のぶんは画面から消える。ON へ戻したら、保存してあるモード
+    /// 切り替える手段(左ペインの最上部のボタン・「ホーム」メニュー)も OFF の機能のぶんは画面から消える。ON へ戻したら、保存してあるモード
     /// (OFFにする前に見ていたほう)へ戻る。
     @Published var isLibraryFeatureEnabled: Bool {
         didSet {
@@ -100,16 +106,6 @@ final class WelcomeLibraryState: ObservableObject {
         }
     }
 
-    /// 帯を出すか。ライブラリかスマートライブラリがあるときだけ(ファイルブラウザだけのホームは帯なし ―― 切り替える相手が無い)。
-    var showsTopBar: Bool { isLibraryFeatureEnabled || isSmartLibraryFeatureEnabled }
-
-    /// ホームへ戻ったとき、直前に開いていた本をファイルブラウザに選ばせるか(2026-09-28、利用者の要望「ホームから前の本に戻る
-    /// ボタン」)。**帯が無く、ファイルブラウザだけのホーム**のとき。帯があればその左端に「直前の本へ戻る」のボタンを置き、
-    /// 帯もファイルブラウザも無ければ旧ウェルカム画面の左上に置く(`HomeLastBookButton`)が、この組だけはボタンの置き場が無い。
-    /// 代わりに、戻った時点でファイルブラウザがその本を表示・選択している状態にする(Finder などから開いた本も含めて、
-    /// **ビューアを開く前のフォルダへ戻すのではなく**その本の場所へ行く。`WelcomeView` の onAppear)。
-    var revealsLastBookInFileBrowser: Bool { !showsTopBar && isFileBrowserFeatureEnabled }
-
     /// 機能のON/OFFが変わった。保存してあるモードを、いま出せるモードへ読み替えて当てる。
     private func applyFeatureChange() {
         isForcingMode = true
@@ -120,7 +116,7 @@ final class WelcomeLibraryState: ObservableObject {
         isForcingMode = false
     }
 
-    /// 帯のボタン・「ホーム」メニューの切り替え。**いま出ているモードをもう一度押しても、そのまま**(2026-09-23、利用者の指示)。
+    /// 左ペインの最上部のボタン・「ホーム」メニューの切り替え。**いま出ているモードをもう一度押しても、そのまま**(2026-09-23、利用者の指示)。
     ///
     /// 以前は `toggleMode` で、もう一度押すとほかの出せるモード(本棚があれば本棚)へ戻っていた。ファイルブラウザ・
     /// スマートライブラリを見ているときに同じボタンを押すと最後に使ったライブラリへ飛ぶのは、選んだ画面が勝手に替わるだけで
@@ -139,12 +135,42 @@ final class WelcomeLibraryState: ObservableObject {
         return allowed.contains(wanted) ? wanted : fallback
     }
 
+    // MARK: - 左ペイン(2026-12-05)
+
+    /// コレクションの画面の左ペインの一覧(CollectionSidebar)がキーの行き先か。**publish しない**(一覧が自分で書き、中央の
+    /// 画面が読むだけ)。左の一覧を矢印キーで動かしている間、開いたコレクションの中の画面・戻った一覧が焦点を取らないために
+    /// 見る(どちらも「画面に出たら・選び直したら自分へ焦点を移す」ので、放っておくと 1 回押すたびに焦点が中央へ移る)。
+    var isCollectionSidebarFocused = false
+
+    /// 焦点を左の一覧 ⇄ 中央の画面へ移す頼み(Tab)。値は数えるだけ(変わったことが合図)。
+    @Published private(set) var collectionSidebarFocusSerial = 0
+    @Published private(set) var collectionContentFocusSerial = 0
+
+    func requestCollectionSidebarFocus() { collectionSidebarFocusSerial &+= 1 }
+    func requestCollectionContentFocus() { collectionContentFocusSerial &+= 1 }
+
+    /// 左ペインの幅。**ファイルブラウザ・スマートライブラリ・コレクションで共通の 1 つの値**(2026-12-05、利用者の決定)。
+    ///
+    /// それまではファイルブラウザ(`FileBrowserState.treeWidth`)とスマートライブラリ(`SmartLibraryViewState.sidebarWidth`)が
+    /// 別々に持っていたが、トップバーを無くしてモードの切り替えを左ペインの最上部(`HomeLeftPaneHeader`)へ移したので、
+    /// 別々のままだと画面を切り替えるたびにそのボタンの幅と位置が動く。最初の値はファイルブラウザの保存値を引き継ぐ。
+    @Published var leftPaneWidth: CGFloat {
+        didSet {
+            guard leftPaneWidth != oldValue else { return }
+            defaults.set(Double(leftPaneWidth), forKey: Keys.leftPaneWidth)
+        }
+    }
+
+    /// 下限は、最上部のボタン列(直前の本・履歴・本を開く + モード 3 つ)が潰れない幅。
+    static let leftPaneWidthRange: ClosedRange<CGFloat> = 200...480
+    static let defaultLeftPaneWidth: CGFloat = 220
+
     // MARK: - インスペクタ(右ペイン。2026-09-30)
 
     /// インスペクタ(ホームの右ペイン)を出しているか(2026-09-30、利用者の要望。`HomeInspectorPane`)。
     ///
     /// **ファイルブラウザ・スマートライブラリ・ライブラリで共通の 1 つの値**(利用者の指定)。表示メニューの「インスペクタを表示/隠す」
-    /// (⇧⌘P)・帯の右端のボタン・帯の無いホームではファイルブラウザの操作列の右端のボタンで切り替える。値はウインドウごとに持ち、
+    /// (⇧⌘P)・中央の操作列の右端のボタン(2026-12-05 まではトップバーの右端)で切り替える。値はウインドウごとに持ち、
     /// 最後に切り替えた値を次に開くウインドウが引き継ぐ(ファイルブラウザの表示形式・隠しファイルと同じ扱い)。
     /// 3 つとも OFF のホーム(`.classic`)には出さない(`showsInspector`)。
     @Published var isInspectorShown: Bool {
@@ -247,14 +273,13 @@ final class WelcomeLibraryState: ObservableObject {
     static let coverSizeRange: ClosedRange<CGFloat> = 80...300
     static let defaultCoverSize: CGFloat = 140
 
-    /// 帯で選択中のライブラリ。ウインドウをまたいで同じものを選んだ状態から始めたいので保存する。
+    /// 選択中のコレクショングループ(コード上はライブラリ。左ペインのボタン)。ウインドウをまたいで同じものを選んだ状態から始めたいので保存する。
     /// 実体が消えている(削除された)場合の読み替えは表示側(WelcomeView.resolvedLibrary)が行う。
     @Published var selectedLibraryID: UUID? {
         didSet {
             guard selectedLibraryID != oldValue else { return }
             defaults.set(selectedLibraryID?.uuidString, forKey: Keys.selectedLibraryID)
-            // 画面が移ったら編集モードから出て、選択も捨てる(isEditing・selectedCollectionIDsのコメント参照)。
-            isEditing = false
+            // 画面が移ったら選択を捨てる(selectedCollectionIDsのコメント参照)。
             clearSelection()
             // 別の棚を見始めたら検索も捨てる(searchTextのコメント参照)。
             searchText = ""
@@ -270,8 +295,7 @@ final class WelcomeLibraryState: ObservableObject {
             guard openedCollectionID != oldValue else { return }
             // 出たコレクションの位置の控えは捨てる(入り直したら先頭から。一覧へ戻ったときは一覧の控えから ―― HomeScrollMemory)。
             if let oldValue { scrollMemory.forget(Self.scrollKey(collection: oldValue)) }
-            // 画面が移ったら編集モードから出て、選択も捨てる(isEditing・selectedCollectionIDsのコメント参照)。
-            isEditing = false
+            // 画面が移ったら選択を捨てる(selectedCollectionIDsのコメント参照)。
             clearSelection()
             // 検索はここでは触らない。一覧へ戻るときは残し、中へ入るときに残すかどうかは
             // 入り口のopenCollection(_:keepingSearch:)が先に決めてある(searchTextのコメント参照)。
@@ -310,21 +334,9 @@ final class WelcomeLibraryState: ObservableObject {
         openedCollectionID = id
     }
 
-    /// 編集モード。**コレクションに入れる・外す操作を前に出すモード**(2026-09-27 から。ホームの操作の統一、
-    /// docs/plans/home-interaction-design.md)。効くのは、ドロップの意味(開く → 登録する)・全選択とゴミ箱・右クリックの
-    /// 「削除…」「コレクションから削除」・見出しの名前のクリックでの名前の変更・選択の丸い印。**クリックの意味は変えない**
-    /// (モードの外でも中でも「選ぶ」。以前は外で「開く」、中で選択のトグルだった)。「足す」操作はモードと無関係
-    /// (LibraryPaneControls.isEditingのコメント参照)。
-    ///
-    /// **入っても出ても選択は捨てない**(選択はモードの外でもできるようになったので、出入りで消すと、選んでから鉛筆を押した
-    /// ものが消える)。見えていないものをゴミ箱が消さない決まりは、画面が移ったときに捨てることで守る(selectedCollectionIDs)。
-    ///
-    /// **画面が移ったら必ず解除する。** 本を開いたとき(ContentViewの`currentBook`のonChange)に
-    /// 加えて、ライブラリを移ったとき・コレクションの中へ入った/出たときも解除する
-    /// (ユーザー指摘 2026-09-09)。編集モードはいま見えているものに手を入れるための状態なので、
-    /// 別のものを見始めた時点で持ち越す理由が無い ―― 持ち越すと、入った先でクリックの意味が
-    /// 変わったままなのに、なぜそうなっているのかが画面から読めない。
-    @Published var isEditing = false
+    // 編集モードは無い(2026-12-05、利用者の判断)。それまでは `isEditing` が、ドロップの意味(開く → 登録する)・全選択と
+    // ゴミ箱のボタン・右クリックの「削除…」「コレクションから削除」・選択の丸い印を出し入れしていた。左ペインができて登録する
+    // ドロップの落とし先が中央と別になり、削除は確認と ⌘Z があるので、モードごと無くした(WelcomeView の型コメント)。
 
     /// 選んだコレクション/本。規則はスマートライブラリのグリッドと同じ `GridSelection`(クリックで選ぶ、⌘ で足す/外す、
     /// ⇧ で範囲、矢印キー。2026-09-27 から。それまでは編集モードの中でだけ、クリックで選ぶ/外すができた)。
@@ -484,7 +496,7 @@ final class WelcomeLibraryState: ObservableObject {
     ///
     /// 名前を訊くシート・削除の確認・設定のポップオーバー・「本が見つかりません」は、それぞれの画面が`@State`で
     /// 持っている(右クリックから出すものと同じ)。メニューはそれを直接は開けないので、ここへ依頼を置き、出している
-    /// 画面(WelcomeTopBar / CollectionGridView / CollectionDetailView / LibraryPaneControls)が拾って
+    /// 画面(CollectionGroupDialogs / CollectionGridView / CollectionDetailView / LibraryPaneControls)が拾って
     /// **自分の右クリックと同じ経路で**開く。拾った画面が`nil`へ戻す。
     ///
     /// シートやアラートを出さずに済む操作(本の追加・別のライブラリへ移動・編集モード)はメニューが直接行う。
@@ -509,6 +521,8 @@ final class WelcomeLibraryState: ObservableObject {
             /// スマートライブラリで選んでいる本(パス。2026-09-23)。
             case showSmartBookInFinder(String)
             case showSmartBookInFileBrowser(String)
+            /// 「見つからない項目…」(2026-12-06。MissingItemsDialog が拾う)。
+            case showMissingItems
         }
     }
 
@@ -546,8 +560,8 @@ final class WelcomeLibraryState: ObservableObject {
         /// 名前を決めるときに選ばれた自動登録フォルダ(BookCollection.autoFolderPath)。
         ///
         /// 行がまだ無い状態を跨いで運ぶために持つ ―― 1冊目が入って`createCollection`が行を
-        /// 作った直後に、このパネルがコレクションへ書き込む。
-        var autoFolder: URL?
+        /// 作った直後に、このパネルがコレクションへ書き込む。実体のパスにしたもの(CollectionStore.AutoFolder)。
+        var autoFolder: CollectionStore.AutoFolder?
     }
 
     struct PendingCollectionCreation: Identifiable {
@@ -579,6 +593,9 @@ final class WelcomeLibraryState: ObservableObject {
         /// ライブラリ で選んだときだけ入る(2026-09-21、ユーザー要望 ―― ファイルブラウザの間は本棚のライブラリの選択が見えず、
         /// 選び直す手段も無かった)。idで持つのは、名前を訊いている間に別のウインドウが消しうるため(消えていれば選んでいるライブラリへ)。
         var libraryID: UUID?
+        /// ブックマークを作れなかった本について、ほかのコレクションの登録のブックマークを引き継いでよいか。**ホームから
+        /// 運んできた本で始めた作成だけ**(WelcomeView.finishCreation。運び出しの間だけ開けていた許可は落とし終えた時点で閉じる)。
+        var reusesRegisteredRows = false
     }
 
     /// 保存先。通常はアプリの`UserDefaults.standard`で、テストだけが専用のsuiteを渡す
@@ -615,16 +632,27 @@ final class WelcomeLibraryState: ObservableObject {
             .map { Self.tileSizeRange.clamping(CGFloat($0)) } ?? Self.defaultTileSize
         coverSize = (defaults.object(forKey: Keys.coverSize) as? Double)
             .map { Self.coverSizeRange.clamping(CGFloat($0)) } ?? Self.defaultCoverSize
+        // 共通の幅がまだ無ければ、画面ごとに持っていた頃の幅を引き継ぐ(ファイルブラウザとスマートライブラリの広いほう ―― 狭い
+        // ほうに合わせると、広げてあった側の長い名前が切れる。7 回目のコードレビュー: スマートライブラリの幅を読んでいなかった)。
+        let legacyWidths = [Keys.legacyFileBrowserTreeWidth, Keys.legacySmartLibrarySidebarWidth]
+            .compactMap { defaults.object(forKey: $0) as? Double }
+        leftPaneWidth = ((defaults.object(forKey: Keys.leftPaneWidth) as? Double) ?? legacyWidths.max())
+            .map { Self.leftPaneWidthRange.clamping(CGFloat($0)) } ?? Self.defaultLeftPaneWidth
         isInspectorShown = defaults.bool(forKey: Keys.showsInspector)
         inspectorMode = HomeInspectorMode(rawValue: defaults.string(forKey: Keys.inspectorMode) ?? "") ?? .info
         inspectorWidth = (defaults.object(forKey: Keys.inspectorWidth) as? Double)
             .map { Self.inspectorWidthRange.clamping(CGFloat($0)) } ?? Self.defaultInspectorWidth
     }
 
-    /// 本を開いたとき・ウェルカム画面から離れるときの後始末。編集モードと出しかけのシートを
+    /// ホームから離れた回数(`endEditing` が進める。publish しない)。落としたものの振り分けを待つ仕事が、待つ間にホームから
+    /// 離れたかを見る。
+    private(set) var creationEpoch = 0
+
+    /// 本を開いたとき・ウェルカム画面から離れるときの後始末。出しかけのシートを
     /// 畳む(コレクションの中に居ることと選択は保つ ―― openedCollectionID・selectedCollectionIDsのコメント参照)。
     func endEditing() {
-        isEditing = false
+        // 待っている最中の「落としたものからコレクションを作る」を捨てさせる(WelcomeDropHandling.createCollections)。
+        creationEpoch &+= 1
         pendingCreations = []
         addingBooks = nil
         menuRequest = nil
@@ -656,14 +684,14 @@ final class WelcomeLibraryState: ObservableObject {
         collectionSelection.select(opened)
     }
 
-    /// ライブラリを見せる(帯のチップ・ホーム ▸ ライブラリの項目。2026-10-04 の監査 H-13 で入口を 1 つにした ―― 以前メニューは
+    /// コレクショングループ(ライブラリ)を見せる(左ペインのボタン・ホーム ▸ コレクショングループの項目。2026-10-04 の監査 H-13 で入口を 1 つにした ―― 以前メニューは
     /// 見ているライブラリでも `openedCollectionID = nil` だけで、チップと違い出てきた棚を選ばなかった)。
     ///
     /// ほかのモードの間は本棚へ戻る(見ていたライブラリなら、開いていたコレクションもそのまま ―― 離れたときの棚へ戻る)。
     /// 本棚で見ているライブラリならそのコレクション一覧へ戻り、出てきた棚を選ぶ(`leaveCollection`。検索は残す)。
     /// 別のライブラリなら移る(開いていたコレクションからは出る ―― 今のライブラリには無い)。
     ///
-    /// - Parameter currentLibraryID: いま本棚が見せているライブラリ(未選択なら先頭へ落とした後の値。帯・メニューの値)。
+    /// - Parameter currentLibraryID: いま本棚が見せているライブラリ(未選択なら先頭へ落とした後の値。左ペイン・メニューの値)。
     func showLibrary(_ id: UUID, currentLibraryID: UUID?) {
         if mode != .shelf {
             mode = .shelf

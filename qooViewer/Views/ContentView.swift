@@ -246,7 +246,7 @@ struct ContentView: View {
         let titled = book?.isStackNestReference == true
             ? String(localized: "(StackNest) \(base)", language: preferences.effectiveLocale)
             : base
-        guard isPrivateWindow || book?.isInSecretFolder == true else { return titled }
+        guard isPrivateWindow || book?.showsAsPrivateBook == true else { return titled }
         return preferences.privateWindowTitle(for: titled)
     }
 
@@ -267,8 +267,7 @@ struct ContentView: View {
             mode: welcomeLibrary.mode,
             folderName: WindowTitle.locationName(
                 fileBrowser.location,
-                computerTitle: String(localized: "Computer", language: preferences.effectiveLocale),
-                recentsTitle: String(localized: "Recents", language: preferences.effectiveLocale)
+                computerTitle: String(localized: "Computer", language: preferences.effectiveLocale)
             ),
             // 既定のライブラリは DB の文字列でなく表示言語の名前(チップ・ホームメニューと同じ `displayName(language:)`。
             // 2026-10-04 の監査 M-5 = H-10 ―― `name` を直に読んでいて、既定名を作ったときの言語のまま題に出ていた)。
@@ -576,7 +575,6 @@ struct ContentView: View {
             allowsEditing: !isPrivateWindow,
             libraryID: WelcomeDropHandling.resolvedLibrary(state: welcomeLibrary, collectionStore: collectionStore)?.id,
             openedCollectionID: opened?.id,
-            isEditing: welcomeLibrary.isEditing,
             // 選択は**表示中 ∩ 選択**を表示順で渡す(2026-10-04、監査 H-1。以前は生の選択を渡し、検索で隠れた棚・別のウインドウが
             // 別のライブラリへ移した棚まで「コレクションを削除…」「別のライブラリへ移動」の相手になった)。並びは表示順で固定
             // (Setを配列にしただけだと、同じ選択でも並びが揺れて値が変わったことになる)。
@@ -607,7 +605,7 @@ struct ContentView: View {
     /// StackNest の本も同じ(2026-10-18、利用者の決定「動作を制限する以上、表示は切り替えるべき」。記録を残さない本で、
     /// シークレットフォルダの本と同じ扱い ―― MangaBook.leavesNoRecord)。
     private var showsAsPrivate: Bool {
-        isPrivateWindow || viewerHandoff.shown.map { $0.book.isInSecretFolder || $0.book.isStackNestReference } == true
+        isPrivateWindow || viewerHandoff.shown.map { $0.book.showsAsPrivateBook || $0.book.isStackNestReference } == true
     }
 
     var body: some View {
@@ -617,6 +615,8 @@ struct ContentView: View {
         windowBody.environmentObject(effectiveAppearance)
             // 削除の取り消しの積み場所(DataUndoStack)。ホーム・ビューア・サイドパネルがここから受け取る。
             .environment(\.dataUndoStack, appState.dataUndo)
+            // 取り消しで戻せなかったものの一覧(DataUndoShortfallSheet)。
+            .dataUndoShortfallSheet(appState.dataUndo)
             // ウインドウを前に出すクリックを受ける覆い(WindowActivationClickFilter の型コメント)。ほかのビューに覆われないよう、
             // いちばん外側に重ねる。ふだんは当たり判定に出てこない。
             .overlay { WindowActivationClickShield() }
@@ -974,11 +974,19 @@ struct ContentView: View {
                 // FileBrowserState などを掴む)。2026-10-25 のリークの点検。
                 MissingBooksCleanupSheet(
                     sweep: sweep,
-                    onRemove: { [collectionStore, pending = $pendingMissingBookSweep] in
-                        collectionStore.applyMissingBookSweep(sweep)
+                    onRemove: { [collectionStore, weak undo = appState.dataUndo, pending = $pendingMissingBookSweep] books, collections in
+                        // チェックしたものだけ。⌘Z で戻る(DataUndoStack.applyMissingBookSweep)。
+                        DataUndoStack.applyMissingBookSweep(
+                            sweep, books: books, collections: collections,
+                            in: collectionStore, recordingOn: undo)
                         pending.wrappedValue = nil
                     },
-                    onCancel: { [pending = $pendingMissingBookSweep] in pending.wrappedValue = nil }
+                    onCancel: { [pending = $pendingMissingBookSweep] in pending.wrappedValue = nil },
+                    onLocate: { [collectionStore, weak undo = appState.dataUndo, locale = preferences.effectiveLocale] book in
+                        await FileLocating(
+                            fileRecords: collectionStore.fileRecords, collectionStore: collectionStore, undo: undo, locale: locale
+                        ).locate(bookID: book.path, name: book.title).relocatedFromPaths
+                    }
                 )
             }
         }
@@ -1070,7 +1078,7 @@ struct ContentView: View {
         // 表示の切り替えの監査の 15。以前はホームが見えてから本に替わった)。確かめ(ブックマークの解決・存在確認・指紋)はメインの外で、
         // 期限つき(同じ監査の 11。以前はメインで行い、応答しないボリューム上の本だと起動が止まった)。
         if preferences.launchOpensLastBook, !isPrivateWindow, appState.currentBook == nil,
-           let bookmarkData = LastActiveBookStore.recordedBookmarkData() {
+           let recorded = LastActiveBookStore.recorded() {
             awaitsInitialBook = true
             // 利用者が頼んだのではない(起動時の動作)ので、開く意図は控えるだけで進めない ―― 確かめを待つ間に利用者が頼んだ本
             // (確かめを待っているものも)を捨てさせず、何か頼まれたらこちらが降りる(AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
@@ -1079,7 +1087,7 @@ struct ContentView: View {
                 // 確かめの間(最長 2 秒)も読み込み中の札を出す(地だけが続かないように。2026-10-06 の応答性の点検 R2-8)。札の「中止」は
                 // 開く意図を進めるので、下の照合で降りてホームを出す。
                 let url = await appState.waitingToOpen(intent: intent) {
-                    await resolveLastActiveBookURLIfUnchanged(bookmarkData: bookmarkData)
+                    await resolveLastActiveBookURLIfUnchanged(recorded)
                 }
                 guard let url, appState.currentBook == nil, appState.loadingProgress == nil, appState.isStillWanted(intent) else {
                     if appState.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
@@ -1170,7 +1178,6 @@ struct ContentView: View {
         // よく使う項目(起動時のフォルダ)はそれより前に要る。シークレットかどうかは作るときに渡してある(init)。
         fileBrowser.favoriteLocations = favoriteLocations
         fileBrowser.folderAccess = folderAccess
-        fileBrowser.recentFiles = recentFiles
         fileBrowser.isPrivate = isPrivateWindow
         fileBrowser.preferences = preferences
         appState.fileBrowser = fileBrowser
@@ -1459,6 +1466,14 @@ struct ContentView: View {
                     appState.postViewerNotice(String(
                         localized: "Books from StackNest leave no history or saved data.",
                         language: preferences.effectiveLocale))
+                case .trash:
+                    appState.postViewerNotice(String(
+                        localized: "Items in the Trash leave no history or saved data.",
+                        language: preferences.effectiveLocale))
+                case .link:
+                    appState.postViewerNotice(String(
+                        localized: "Links and aliases leave no history or saved data.",
+                        language: preferences.effectiveLocale))
                 }
             }))
     }
@@ -1528,19 +1543,35 @@ struct ContentView: View {
     ///   軽量なリソース情報だけで比較する)
     /// どちらかを満たさない場合は復元を断念してnilを返す(ウェルカム画面のまま。エラーは
     /// 表示しない)。
-    private func resolveLastActiveBookURLIfUnchanged(bookmarkData: Data) async -> URL? {
+    private func resolveLastActiveBookURLIfUnchanged(_ recorded: LastActiveBookStore.Recorded) async -> URL? {
         struct Probe: Sendable {
             let url: URL
             let modificationDate: Date?
             let fileSize: Int64?
         }
-        // ブックマークの解決・存在確認・更新日時とサイズの読み取りは、メインの外で期限つき(performLaunchActionsIfNeeded のコメント)。
+        // 場所の割り出し・更新日時とサイズの読み取りは、メインの外で期限つき(performLaunchActionsIfNeeded のコメント)。
         // 期限を過ぎたら開き直しをあきらめてホームのまま(後から開くと、ホームを触り始めた利用者の前で画面が替わる)。
+        // 場所は同定の記録のブックマークから共通の判定で求める(段 7。動いていれば付いていく、ゴミ箱の中・見つからない・未接続は開かない。
+        // 繋ぎに行かない)。段 7 より前の記録はブックマークを解く。
+        let material: StoredBookLocator.Material? = if case .path(let path) = recorded {
+            StoredBookLocator.material(forRecordedPath: path, records: appState.fileRecords)
+        } else { nil }
         let probe: Probe?
         do {
             probe = try await FileIO.withDeadline(Self.lastActiveBookProbeLimit) {
                 await FileIO.perform { () -> Probe? in
-                    guard let url = LastActiveBookStore.resolve(bookmarkData: bookmarkData) else { return nil }
+                    let located: URL?
+                    switch recorded {
+                    case .path:
+                        if let material, case .found(let url) = StoredBookLocator.locateNow(material, purpose: .background) {
+                            located = url
+                        } else {
+                            located = nil
+                        }
+                    case .legacyBookmark(let data):
+                        located = LastActiveBookStore.resolve(bookmarkData: data)
+                    }
+                    guard let url = located else { return nil }
                     let didStartAccessing = url.startAccessingSecurityScopedResource()
                     defer {
                         if didStartAccessing {
@@ -2331,6 +2362,8 @@ private struct NoRecordNotice: ViewModifier {
 /// あっても StackNest の本として知らせる(参照ファイルの場所は本の置き場所ではない)。
 enum NoRecordReason: Equatable {
     case secretFolder, stackNest
+    /// 登録を断った本(MangaBook.unregisteredReason。2026-12-06)。
+    case link, trash
 
     init?(shown book: MangaBook?) {
         guard let book else { return nil }
@@ -2338,6 +2371,8 @@ enum NoRecordReason: Equatable {
             self = .stackNest
         } else if book.isInSecretFolder {
             self = .secretFolder
+        } else if let refusal = book.unregisteredReason {
+            self = refusal == .inTrash ? .trash : .link
         } else {
             return nil
         }

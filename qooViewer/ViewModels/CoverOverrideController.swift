@@ -542,6 +542,21 @@ final class CoverOverrideController: ObservableObject {
 
     /// 画像をカバーにできなかったことの知らせ(setCoverFile)。テストの中では、答える役(SheetScripting)が無ければ WindowSheet が
     /// 出さずに終える(以前はここで `isRunningTests` を見て出さなかったので、知らせることをテストで確かめられなかった)。
+    /// 知らせの説明の文。共通の登録が断った画像(世代 9 ―― 外部のカバー画像は同定の記録へ登録する)は、「場所を指定…」と同じ文で
+    /// 理由を書く(FileLocating)。
+    nonisolated static func coverFileFailureReason(_ fileURL: URL, error: Error, locale: Locale) -> String {
+        switch error as? LayoutStore.ExternalCoverError {
+        case .refused(.inTrash)?:
+            return String(format: String(localized: "“%@” can’t be used because it’s in the Trash.", language: locale),
+                          fileURL.lastPathComponent)
+        case .refused(.symbolicLink)?, .refused(.alias)?:
+            return String(format: String(localized: "“%@” can’t be used because it’s a link or an alias.", language: locale),
+                          fileURL.lastPathComponent)
+        case nil:
+            return error.localizedDescription
+        }
+    }
+
     private func reportCoverFileFailure(_ fileURL: URL, error: Error) {
         let locale = preferences.effectiveLocale
         let alert = NSAlert()
@@ -549,7 +564,7 @@ final class CoverOverrideController: ObservableObject {
         alert.messageText = String(
             format: String(localized: "“%@” couldn’t be used as the cover.", language: locale), fileURL.lastPathComponent
         )
-        alert.informativeText = error.localizedDescription
+        alert.informativeText = Self.coverFileFailureReason(fileURL, error: error, locale: locale)
         // ボタンを足さないと AppKit が OS の言語の「OK」を付ける(表示言語の設定に従わない)。
         alert.addButton(withTitle: String(localized: "OK", language: locale))
         WindowSheet.begin(alert) { _ in }
@@ -615,6 +630,11 @@ final class CoverOverrideController: ObservableObject {
         guard !isAlreadyWaiting else { return }
         Task {
             let (target, anchors) = await rowAnchorsFollowingRelocation(forBookID: bookID)
+            // **範囲外(意図してこのまま)**: 付け替えの知らせが、ここで選んでからこの Task が走り始めるまでの間(メインの次の周回まで)に
+            // 届くと、待っている指定だけが新しいパスへ移り、書く先は古いパスのままなので、指定は書かれずに消える。手がかりを求めて待つ間
+            // (ふつうに起きる幅)に届いた知らせは `inFlightWriteTargets` が付いていかせる(CoverageMatrixTests
+            // `coverCropAnchorFollowsARelocationWhileWaiting`)。残る幅は 1 周回だけで、失うのは切り出し位置の指定(アプリ内の情報。選び直せる)
+            // なので、そのための控えは足さない(2026-12-07、網羅表 B9・振り分け「網羅表から」)。
             guard let latest = pendingCropAnchors.removeValue(forKey: target) else { return }
             guard allowsCoverChanges(forBookID: target) else { return }
             layoutStore.setCoverCropAnchor(forBookID: target, anchors: anchors, anchor: latest)

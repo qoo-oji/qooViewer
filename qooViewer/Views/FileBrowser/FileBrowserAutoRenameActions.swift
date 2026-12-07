@@ -56,7 +56,7 @@ extension FileBrowserActions {
 
     /// 規則にこのフォルダを入れる・外す。
     ///
-    /// 入れるほうはブックマークを作る I/O を挟むので非同期で、その Task を返す(外すほうはその場で済むので nil)。
+    /// 入れるほうは同定の記録へ登録する I/O を挟むので非同期で、その Task を返す(外すほうはその場で済むので nil)。
     /// メニューからは捨てる。返すのはテストが完了そのものを待つため ―― 以前のテストは保存されるまで
     /// 5 秒を期限に時間で見張っていて、CI の混んだ機では期限を過ぎて落ちた(2026-09-18。docs/13 の「時間で待たない」)。
     @discardableResult
@@ -71,6 +71,8 @@ extension FileBrowserActions {
         guard service.eligibility(ofFolder: folder) == .available else { return nil }
         return Task { [weak self] in
             let result = await service.addTarget(folder: folder, toRule: ruleID)
+            // リンク・エイリアスそのもの・ゴミ箱の中は対象にできない(段 6。断ったことは音で知らせる)。
+            if case .refused = result { UserFeedback.beep() }
             guard result == .added else { return }
             self?.openAutoRenameSettings(selecting: ruleID)
         }
@@ -81,8 +83,20 @@ extension FileBrowserActions {
     @discardableResult
     func createAutoRenameRule(for folder: URL) -> Task<Void, Never>? {
         guard allowsSaving, let store = autoRenameStore, let service = autoRenameService, let rule = store.addRule() else { return nil }
+        let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
         return Task { [weak self] in
-            _ = await service.addTarget(folder: folder, toRule: rule.id)
+            let result = await service.addTarget(folder: folder, toRule: rule.id)
+            // リンク・エイリアス・ゴミ箱の中は対象にできない。空の規則を残さず、理由を知らせる(2026-12-07、同定の外の点検表の G8 ――
+            // 以前は黙って空の規則を作って設定ウインドウを開いた)。
+            if case .refused(let refusal) = result {
+                store.removeRule(id: rule.id)
+                if let notice = CollectionStore.refusedRegistrationMessage([refusal], locale: locale) {
+                    self?.state?.showToast(notice)
+                } else {
+                    UserFeedback.beep()
+                }
+                return
+            }
             self?.openAutoRenameSettings(selecting: rule.id)
         }
     }

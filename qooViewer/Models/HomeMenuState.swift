@@ -29,12 +29,27 @@ struct HomeMenuDirectory: Equatable {
     struct Collection: Equatable, Identifiable {
         let id: UUID
         let name: String
+        /// フォルダと同期しているか(BookCollection.isSynced。2026-12-05)。手での本の追加・削除を受けないので、メニューの
+        /// 「本を追加…」「コレクションから削除」を淡色にする。**この写しに持つ**のは、同期の ON/OFF を変えたときにメニューが
+        /// 作り直されるようにするため(写しは名前・並び・所属・これが変わったときに publish する。ウインドウの側の値
+        /// ―― HomeMenuState ―― に持たせると、CollectionStore を購読しない ContentView が作り直さず、切り替えた直後の淡色が
+        /// 古いままだった。4 回目のコードレビュー)。
+        var isSynced = false
     }
 
     var libraries: [Library] = []
+    /// 「見つからない項目…」に並べるものがあるか(見つからないコレクションの本・同期の確認。`CollectionStore.hasItemsToReview`)。
+    /// 確かめの答えが変わったときにメニューが作り直されるよう、この写しに持つ(上の `isSynced` と同じ理由)。
+    var hasItemsToReview = false
 
     func library(withID id: UUID) -> Library? {
         libraries.first { $0.id == id }
+    }
+
+    /// そのコレクションがフォルダと同期しているか(nil・見つからなければ false)。
+    func isSynced(_ collectionID: UUID?) -> Bool {
+        guard let collectionID else { return false }
+        return libraries.contains { $0.collections.contains { $0.id == collectionID && $0.isSynced } }
     }
 
     /// そのライブラリに、この名前のコレクションがあるか(移動の可否。CollectionStore.hasCollectionNamed と同じ
@@ -68,7 +83,6 @@ struct HomeMenuState: Equatable {
     /// いま見ているライブラリ(保存されていた id の実体が無ければ先頭へ読み替えた後)。
     var libraryID: UUID?
     var openedCollectionID: UUID?
-    var isEditing = false
     /// 一覧で選んでいるコレクション(表示順)。コレクションの中にいる間は空。
     var selectedCollectionIDs: [UUID] = []
     /// コレクションの中で選んでいる本(表示順)。
@@ -143,11 +157,24 @@ struct HomeMenuState: Equatable {
         canRenameLibrary && directory.libraries.count > 1
     }
     var canCreateCollection: Bool { isShelfShown && allowsEditing && libraryID != nil }
-    var canAddBooks: Bool { allowsEditing && singleCollectionTarget != nil }
+    /// フォルダと同期しているコレクションでは、どちらも淡色(手では足せない・外せない。画面のボタン・右クリックと同じ条件 ――
+    /// 同期しているかは名前の写しから読む。HomeMenuDirectory.Collection.isSynced)。
+    func canAddBooks(in directory: HomeMenuDirectory) -> Bool {
+        guard allowsEditing, let target = singleCollectionTarget else { return false }
+        return !directory.isSynced(target)
+    }
     var canRenameCollection: Bool { allowsEditing && singleCollectionTarget != nil }
     var canDeleteCollections: Bool { allowsEditing && !collectionTargets.isEmpty }
-    var canRemoveItems: Bool { allowsEditing && !itemTargets.isEmpty }
-    var canToggleEditing: Bool { isShelfShown && allowsEditing }
+    func canRemoveItems(in directory: HomeMenuDirectory) -> Bool {
+        guard allowsEditing, !itemTargets.isEmpty else { return false }
+        return !directory.isSynced(openedCollectionID)
+    }
+    /// 「見つからない項目…」(2026-12-06、計画の段 4。仕様 §7)。並べるものが無ければ淡色。一覧は外す・場所を指定するためのもの
+    /// (保存データへの書き込み)なので、シークレットウインドウでも淡色。
+    /// - Parameter hasMissingFolderSettings: 見つからないフォルダの設定があるか(段 5。MissingFolderSettings)。
+    func canShowMissingItems(in directory: HomeMenuDirectory, hasMissingFolderSettings: Bool = false) -> Bool {
+        isShown && allowsEditing && (directory.hasItemsToReview || hasMissingFolderSettings)
+    }
     var canShowLibrarySettings: Bool { isShelfShown && allowsEditing && openedCollectionID == nil }
     var canShowCollectionSettings: Bool { isShelfShown && allowsEditing && openedCollectionID != nil }
 

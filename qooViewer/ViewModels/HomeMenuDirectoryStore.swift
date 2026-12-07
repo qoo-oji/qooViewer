@@ -41,6 +41,18 @@ final class HomeMenuDirectoryStore: ObservableObject {
         collectionStore.$libraries
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRefresh() } }
             .store(in: &subscriptions)
+        // 確かめの答え(「見つからない項目…」を押せるか ―― HomeMenuDirectory.hasItemsToReview)。保存を伴わないので revision は進まない。
+        // **押せるかが読む値はすべて購読する**(CLAUDE.md: 写しの鍵は述語が読む入力をすべて持つ)。同期フォルダの様子とゴミ箱の中の本は
+        // 本の場所を変えずに変わる(publishSyncAttention)ので、以前は同期を ON にした直後やフォルダを消した後に淡色のまま残った
+        // (2026-12-07、PR #5 のレビュー)。
+        Publishers.MergeMany(
+            collectionStore.$locationByItemID.map { _ in () }.eraseToAnyPublisher(),
+            collectionStore.$presentSyncFolderIDs.map { _ in () }.eraseToAnyPublisher(),
+            collectionStore.$missingSyncFolderCollectionIDs.map { _ in () }.eraseToAnyPublisher(),
+            collectionStore.$inTrashItemIDs.map { _ in () }.eraseToAnyPublisher()
+        )
+        .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRefresh() } }
+        .store(in: &subscriptions)
     }
 
     /// ライブラリ機能のON/OFF(`isLibraryFeatureEnabled`のコメント)。ONへ戻ったら写しを作り直す。
@@ -99,16 +111,20 @@ final class HomeMenuDirectoryStore: ObservableObject {
         struct Collection: Hashable {
             let id: UUID
             let name: String
+            /// フォルダと同期しているか(メニューの淡色に使う。HomeMenuDirectory.Collection.isSynced)。
+            let isSynced: Bool
         }
 
         let libraries: [Library]
+        let hasItemsToReview: Bool
 
         init(_ store: CollectionStore) {
+            hasItemsToReview = store.hasItemsToReview
             libraries = store.libraries.map { library in
                 Library(
                     id: library.id, name: library.name, usesDefaultName: library.usesDefaultName,
                     pinnedFirst: library.pinnedFirstCollectionID, pinnedLast: library.pinnedLastCollectionID,
-                    collections: Set(library.collections.map { Collection(id: $0.id, name: $0.name) })
+                    collections: Set(library.collections.map { Collection(id: $0.id, name: $0.name, isSynced: $0.isSynced) })
                 )
             }
         }
@@ -119,9 +135,9 @@ final class HomeMenuDirectoryStore: ObservableObject {
             HomeMenuDirectory.Library(
                 id: library.id, name: library.name, usesDefaultName: library.usesDefaultName,
                 collections: store.collections(in: library, sort: .nameAscending).map {
-                    HomeMenuDirectory.Collection(id: $0.id, name: $0.name)
+                    HomeMenuDirectory.Collection(id: $0.id, name: $0.name, isSynced: $0.isSynced)
                 }
             )
-        })
+        }, hasItemsToReview: store.hasItemsToReview)
     }
 }

@@ -55,11 +55,17 @@ struct StorePersistenceTests {
         let store = try DisposableStore("upgrade-1.54")
         // 1.54が書いたストア: 外部ファイルを指定した本と、本の中のページを指定した本、
         // それぞれがコレクションに入っている。
+        // 外部ファイルのブックマークは本物の形で(移行は中身からパスを読む)。指していたファイルは消してある(実データでは 131 冊すべての
+        // 元ファイルが失われていた)。
+        let lostCover = store.file("lost-cover.webp")
+        try Data([0]).write(to: lostCover)
+        let lostCoverBookmark = try lostCover.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        try FileManager.default.removeItem(at: lostCover)
         do {
             let container = try store.open(SchemaSnapshot_1_54.types)
             let context = container.mainContext
             let external = SchemaSnapshot_1_54.BookLayoutSettings(bookID: "/books/external")
-            external.externalCoverBookmarkData = Data([1, 2, 3])
+            external.externalCoverBookmarkData = lostCoverBookmark
             external.externalCoverFileName = "cover.webp"
             let page = SchemaSnapshot_1_54.BookLayoutSettings(bookID: "/books/page")
             page.coverPageKey = "002.jpg"
@@ -73,7 +79,9 @@ struct StorePersistenceTests {
             context.insert(SchemaSnapshot_1_54.CollectionItem(bookID: "/books/external", collection: collection))
             try context.save()
         }
-        // 1.55以降で開く(ここで軽量マイグレーションが走る)。移行の本体をアプリと同じ関数で。
+        // 1.55以降で開く(ここで軽量マイグレーションが走る)。アプリと同じ順に、先に行の手がかり・外部のカバーを写し
+        // (StoreHintMigration。世代 9 から外部のカバーは画像のパスで持つ)、移行の本体をアプリと同じ関数で。
+        #expect(StoreHintMigration.runIfNeeded(storeURL: store.url, recordedGeneration: nil).covers == 1)
         do {
             let container = try store.openCurrent()
             let layouts = LayoutStore(
@@ -90,7 +98,7 @@ struct StorePersistenceTests {
         let external = try #require(rows.first { $0.bookID == "/books/external" })
         let page = try #require(rows.first { $0.bookID == "/books/page" })
         #expect(external.shelfCoverImageFileName == "migrated.jpg")
-        #expect(external.externalCoverBookmarkData == nil)
+        #expect(external.externalCoverPath == nil)
         #expect(page.shelfCoverPageKey == "002.jpg")
         #expect(page.coverPageKey == "002.jpg")
         // 移行と無関係なデータ(コレクション)も残っている。
@@ -259,5 +267,58 @@ struct StorePersistenceTests {
         #expect(unlocked.ruleSet == "doujinshi")
         #expect(unlocked.didImportSourceMetadata)
         #expect(metadata.metadata(forBookID: "/books/locked")?.isLocked == true)
+    }
+
+    @Test("コレクションの「フォルダと同期する」は、開き直しても残る(既定は足すだけ)")
+    func collectionSyncChoiceSurvivesReopening() throws {
+        let store = try DisposableStore("collection-sync")
+        do {
+            let container = try store.openCurrent()
+            let context = container.mainContext
+            let library = BookLibrary(name: "Group", sortOrder: 0)
+            context.insert(library)
+            let synced = BookCollection(name: "Synced", library: library)
+            synced.autoFolderPath = "/books/synced"
+            synced.autoFolderSyncs = true
+            let addOnly = BookCollection(name: "AddOnly", library: library)
+            addOnly.autoFolderPath = "/books/add-only"
+            context.insert(synced)
+            context.insert(addOnly)
+            try context.save()
+        }
+        let container = try store.openCurrent()
+        let collections = try container.mainContext.fetch(FetchDescriptor<BookCollection>())
+        let synced = try #require(collections.first { $0.name == "Synced" })
+        let addOnly = try #require(collections.first { $0.name == "AddOnly" })
+        #expect(synced.autoFolderSyncs)
+        #expect(synced.isSynced)
+        #expect(!addOnly.autoFolderSyncs)
+        #expect(!addOnly.isSynced)
+    }
+
+    @Test("同定の記録(パス・ブックマーク・inode + UUID・種類・許可の印)は、開き直しても残る(2026-12-06。印は 2026-12-07)")
+    func fileRecordsSurviveReopening() throws {
+        let store = try DisposableStore("file-records")
+        do {
+            let container = try store.openCurrent()
+            container.mainContext.insert(FileRecord(path: "/books/a.cbz", bookmarkData: Data([1, 2]), inodeNumber: 42,
+                                                    volumeUUID: "volume-1", isDirectory: false))
+            let shelf = FileRecord(path: "/books/shelf", bookmarkData: nil, inodeNumber: nil, volumeUUID: nil, isDirectory: true)
+            // フォルダのアクセス許可の印(段 10、世代 10)。
+            shelf.keepsAccessOpen = true
+            container.mainContext.insert(shelf)
+            try container.mainContext.save()
+        }
+        let container = try store.openCurrent()
+        let records = try container.mainContext.fetch(FetchDescriptor<FileRecord>()).sorted { $0.path < $1.path }
+        #expect(records.map(\.path) == ["/books/a.cbz", "/books/shelf"])
+        #expect(records[0].bookmarkData == Data([1, 2]))
+        #expect(records[0].inodeNumber == 42)
+        #expect(records[0].volumeUUID == "volume-1")
+        #expect(!records[0].isDirectory)
+        #expect(records[1].bookmarkData == nil)
+        #expect(records[1].isDirectory)
+        #expect(!records[0].keepsAccessOpen)
+        #expect(records[1].keepsAccessOpen)
     }
 }

@@ -16,8 +16,8 @@ enum CollectionCoverStatus: Int, Sendable, CaseIterable {
 
 /// コレクションに入っている本1冊。
 ///
-/// 本そのものへの参照はセキュリティスコープ付き
-/// ブックマーク(bookmarkData)として保持する ―― コレクションは「本を開いていない状態から
+/// 本そのものへの参照は、本のパス(`bookID`)で引く同定の記録(`FileRecord`)のセキュリティスコープ付きブックマークで持つ
+/// (2026-12-06 から。以前は行の `bookmarkData` に持っていた ―― 世代 9 で列を外した)。コレクションは「本を開いていない状態から
 /// 後で開く」ためのものなので、パス文字列だけでは次回起動時にアクセス権が無い
 /// (RecentFilesStore/FolderAccessStore/LastActiveBookStoreと同じ。履歴などはUserDefaultsに保存しているが、
 /// コレクションは件数・並び順など扱うデータが多いため、SwiftDataのモデルとして持たせる)。
@@ -32,8 +32,9 @@ final class CollectionItem {
     var id: UUID
     /// 登録した時点でのMangaBook.id(フォルダ/アーカイブファイルのパス)。
     var bookID: String
-    /// セキュリティスコープ付きブックマーク。開くときはこれを解決してURLを得る。
-    var bookmarkData: Data
+    // 世代 9 で手がかりの列 `bookmarkData`・`inodeNumber`・`volumeDeviceNumber`・`volumeUUID` を外した(2026-12-06) ―― 本の手がかりは
+    // 同定の記録 `FileRecord` がパスごとに持つ。以前の版の値は `StoreHintMigration` が記録へ写してから消した。
+
     /// この本のファイル/フォルダ名(フォルダはそのまま、ファイルは拡張子を落とす。
     /// `CollectionStore.itemTitle(for:isDirectory:)`)。ツールチップ(`.help`)、
     /// 「本が見つかりません」のアラート、カバー下のキャプション(設定が「ファイル名」のとき)で使う。
@@ -59,46 +60,17 @@ final class CollectionItem {
     /// 所属コレクション。
     var collection: BookCollection?
 
-    /// 登録時点のファイルノード識別子。同一ボリューム内での移動・リネームに追従するために
-    /// 使う(CollectionStore.reconcileBookIDIfMoved参照)。
-    var inodeNumber: Int64?
-    var volumeDeviceNumber: Int64?
-    /// ボリュームのUUID。**デバイス番号だけではボリュームを同定できない**(マウント順で変わる)
-    /// ことが実測で分かったため後から追加した。詳細はFileNodeIdentifierの型コメント参照。
-    ///
-    /// **後追加なのでOptional**(SwiftDataの軽量マイグレーション)。既存の行はnilで入り、
-    /// その本を開いたときにストアのbackfillFileNodeIdentifierが書き足す。
-    var volumeUUID: String?
-
-    init(
-        bookID: String,
-        bookmarkData: Data,
-        title: String,
-        collection: BookCollection?,
-        sortOrder: Int = 0,
-        fileNodeIdentifier: FileNodeIdentifier? = nil
-    ) {
+    init(bookID: String, title: String, collection: BookCollection?, sortOrder: Int = 0) {
         self.id = UUID()
         self.bookID = bookID
-        self.bookmarkData = bookmarkData
         self.title = title
         self.collection = collection
         self.sortOrder = sortOrder
         self.addedAt = Date()
         self.coverStatus = CollectionCoverStatus.pending.rawValue
         self.coverAspect = 0
-        self.inodeNumber = fileNodeIdentifier?.inodeNumber
-        self.volumeDeviceNumber = fileNodeIdentifier?.volumeDeviceNumber
-        self.volumeUUID = fileNodeIdentifier?.volumeUUID
     }
 
-    /// inodeNumber/volumeDeviceNumberが両方揃っている場合のみFileNodeIdentifierとして返す。
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
 
     /// 保存済みのrawValueを列挙型として読む(未知の値は`.pending`として扱い、抽出をやり直させる)。
     var coverState: CollectionCoverStatus {

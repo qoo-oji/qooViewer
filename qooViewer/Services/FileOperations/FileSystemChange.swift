@@ -26,7 +26,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
     /// `relocations` が**同じ時点の写し**か(2026-09-23 の 3 回目の監査の高 3)。
     ///
     /// アプリの中の操作は起きた順に届くので、`relocatedPath` は前の結果へ次を当ててつなぐ。一方、アプリの外での移動を
-    /// 見つけた一覧(`ExternalMoveSweeper`・コレクションの実在確認・`FolderSettingBookmarks`・メタデータの編集ウインドウ)は、
+    /// 見つけた一覧(同定の記録の判定 `FileRecordStore` ―― コレクションの実在確認と起動後の見回りを含む ――・メタデータの編集ウインドウ)は、
     /// どの組も「記録したパス → 今のパス」で、互いに順を持たない。これをつなぐと、Finder で 2 巻 → 3 巻、1 巻 → 2 巻と振り
     /// 直したとき `[1 → 2, 2 → 3]` が `1 → 3` になり、1 巻の保存データが今の 3 巻に付いた(入れ替えは互いのデータが残った)。
     /// true なら、それぞれのパスにいちばん深く当たる組を 1 つだけ当てる(`foundOutsideTheApp`)。
@@ -62,6 +62,11 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
         change.relocationsAreSimultaneous = true
         return change
     }
+
+    /// アプリの外での移動を見つけた一覧か(`foundOutsideTheApp` で作った知らせ ―― 判定が見つけた移動と「場所を指定…」)。アプリの
+    /// 中の操作の知らせは同じ時点の写しにならないので、`relocationsAreSimultaneous` と同じ答え。受け手が「利用者が今の場所で確かめて
+    /// いない」ことを扱いたいときに読む(自動リネームの対象は確認待ちにする ―― AutoRenameStore.relocateTargets。2026-12-06、段 6)。
+    var isFoundOutsideTheApp: Bool { relocationsAreSimultaneous }
 
     mutating func merge(_ other: FileSystemChange) {
         relocations += other.relocations
@@ -210,6 +215,14 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
         return bookPaths.contains { MountTable.path($0, isAtOrUnderAnyOf: touched) }
     }
 
+    /// `paths` のうち、この変更でそれ自身か祖先が変わった(移った・消えた・できた・置き換わった)もの。アプリのファイル操作の後に
+    /// 判定し直す記録を選ぶ(仕様 §3 の契機。AppStores.handleFileSystemChange)。中身が変わっただけのフォルダは入れない(在るかは変わらない)。
+    func pathsDisplacedOrCreated(among paths: Set<String>) -> Set<String> {
+        let touched = touchedPathSet
+        guard !touched.isEmpty else { return [] }
+        return paths.filter { MountTable.path($0, isAtOrUnderAnyOf: touched) }
+    }
+
     /// `path`(またはその祖先)がその場所から無くなったか(移った・消えた)。
     func displaces(_ path: String) -> Bool {
         let path = MountTable.normalized(path)
@@ -235,6 +248,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
 ///
 /// 出す側はどのスレッドからでも `report` する(`FileOperationService` は actor)。続けて届いた知らせは**起きた順のまま 1 つにまとめ**、
 /// 少し間を置いてメインアクターで配る(一括リネームは 1 件ごとに届く)。操作を終えた側は `flush()` で待たずに配れる。
+/// アプリの外での移動を見つけた知らせ(同じ時点の写し)はまとめず、届いた順のまま 1 つずつ配る(`ordered`)。
 ///
 /// **テストは自分の箱を作って渡す**(`FileBrowserState` / `SidePanelBrowserState` は、テストの中では既定で自分だけの箱を持つ)。
 /// `shared` を使うと、並んで走る別のテストの操作で一覧が読み直される。
@@ -246,6 +260,15 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
 
     private let lock = NSLock()
     private var pending = FileSystemChange()
+    /// 配る順に並べた知らせ(`pending` の前に届いた分)。アプリの外での移動を見つけた知らせ(`isFoundOutsideTheApp`)は**まとめずに
+    /// 1 つずつ置く**(2026-12-06、段 6 で発覚): 起きた順の知らせ(`pending`)と混ぜると「同じ時点の写し」の印
+    /// (`relocationsAreSimultaneous`)が `merge` で落ち、つないで当てられる(`[1 → 2, 2 → 3]` が `1 → 3` になる ―― その印の型コメントの穴)。
+    /// 受け手も外での移動だと分からなくなる(自動リネームの対象が確認待ちにならなかった)。
+    ///
+    /// **届いた順に配る**(2026-12-06 のブランチのレビュー)。以前はアプリの中の操作をいつも先に配っていたので、外での移動 A → B を
+    /// 見つけた知らせの後、同じまとめる間に B → C の操作が届くと、B → C(B にはまだ何も無い)→ A → B の順に当たり、保存データが B に
+    /// 残った。外での移動の知らせが届いたら、それまでにまとめていたアプリの中の知らせを先に並べてから置く。
+    private var ordered: [FileSystemChange] = []
     private var isScheduled = false
     private let subject = PassthroughSubject<FileSystemChange, Never>()
 
@@ -262,7 +285,15 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
     func report(_ change: FileSystemChange) {
         guard !change.isEmpty else { return }
         lock.lock()
-        pending.merge(change)
+        if change.isFoundOutsideTheApp {
+            if !pending.isEmpty {
+                ordered.append(pending)
+                pending = FileSystemChange()
+            }
+            ordered.append(change)
+        } else {
+            pending.merge(change)
+        }
         let schedules = !isScheduled
         isScheduled = true
         lock.unlock()
@@ -277,11 +308,12 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
     @MainActor
     func flush() {
         lock.lock()
-        let change = pending
+        var changes = ordered
+        if !pending.isEmpty { changes.append(pending) }
         pending = FileSystemChange()
+        ordered = []
         isScheduled = false
         lock.unlock()
-        guard !change.isEmpty else { return }
-        subject.send(change)
+        for change in changes where !change.isEmpty { subject.send(change) }
     }
 }

@@ -380,6 +380,8 @@ nonisolated final class OpenArchive {
     /// 非nilのとき、このオブジェクトが一時ファイルの唯一の所有者
     /// (削除はTemporaryArchiveFile.deinitが行う)。
     private let temporaryFile: TemporaryArchiveFile?
+    /// 一時ファイルの場所(テストが自分の一時ファイルだけを見張るため。並行に走るほかのテストの一時ファイルと名前の差で混ざらない)。
+    var temporaryFileURL: URL? { temporaryFile?.url }
 
     fileprivate init(reader: ArchiveReading, byteCount: Int, storage: Storage, temporaryFile: TemporaryArchiveFile?) {
         self.reader = reader

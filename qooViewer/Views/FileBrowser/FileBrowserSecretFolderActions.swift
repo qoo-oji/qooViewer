@@ -32,7 +32,12 @@ extension FileBrowserActions {
         if secretFolderStore.isListed(target.url) {
             secretFolderStore.remove(target.url.standardizedFileURL.path)
         } else {
-            secretFolderStore.add(target.url)
+            // 登録の確かめを通して実体のパスで足す(段 5)。リンク・ゴミ箱の中は足さずに知らせる。
+            let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
+            Task { @MainActor [weak self] in
+                let refused = await secretFolderStore.addFolders([target.url])
+                if let notice = CollectionStore.refusedRegistrationMessage(refused, locale: locale) { self?.state?.showToast(notice) }
+            }
         }
     }
 }

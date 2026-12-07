@@ -175,15 +175,6 @@ struct HangCrashAuditTests {
         // 最後にだけ一致があるもの。
         #expect(Self.scanAnswer(String(repeating: "<img ", count: 200_000) + #"src="last.jpg""#) == "last.jpg")
     }
-
-    // MARK: - A7-3 自動登録フォルダの有無
-
-    @Test("フォルダの有無の確かめは、あるフォルダで true、無いパスで false(A7-3)")
-    func folderExistenceProbeAnswers() async throws {
-        let folder = try TemporaryDirectory("audit-folder-probe")
-        #expect(await FolderExistenceProbe.isDirectory(atPath: folder.url.path) == true)
-        #expect(await FolderExistenceProbe.isDirectory(atPath: folder.url.path + "/missing") == false)
-    }
 }
 
 /// #12: 一括の削除でコレクションの登録をまとめて外す。

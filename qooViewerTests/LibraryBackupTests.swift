@@ -119,7 +119,7 @@ struct LibraryBackupTests {
         source.favoriteLocations.add(folder)
         let rule = try #require(source.autoRename.addRule())
         source.autoRename.add(
-            target: AutoRenameTarget(path: folder.path, volumeUUID: "UUID-OF-THE-OTHER-MAC"),
+            target: AutoRenameTarget(path: folder.path),
             toRule: rule.id
         )
         // 「いまその中に何があるかを確認した」印。**別の端末へ持ち込んではいけない**(§8 の 2)。
@@ -130,20 +130,20 @@ struct LibraryBackupTests {
         // 書き出した時点で既に落ちていること(ファイルを覗かれても印が漏れない)。
         let exportedTarget = try #require(file.fileBrowser?.autoRenameRules.first?.rule.targets.first)
         #expect(exportedTarget.confirmedSignature == nil)
-        #expect(exportedTarget.volumeUUID == nil)
 
         let target = try InMemoryLibrary(label: "backup-dst")
         defer { target.close() }
         let summary = await target.apply(file, policies: .all(.merge))
         #expect(summary.fileBrowserImportedLocations == 1)
         #expect(summary.fileBrowserImportedAutoRenameRules == 1)
-        // どちらも登録するときにパスを揃える(よく使う項目は standardizedFileURL、自動リネームは canonicalPath)。TemporaryDirectory は
-        // 実体の `/private/var/…` を返し、揃えると `/var/…` になるので、期待値も同じ規則で揃える(サンドボックスの無い CI でだけ
-        // 食い違った。手元はコンテナの tmp/ で `/private` が付かない。2026-09-23)。
+        // よく使う項目はこの経路(`add(_ URL)`)で standardizedFileURL を通す。TemporaryDirectory は実体の `/private/var/…` を返し、
+        // 揃えると `/var/…` になるので、期待値も同じ規則で揃える(サンドボックスの無い CI でだけ食い違った。手元はコンテナの tmp/ で
+        // `/private` が付かない。2026-09-23)。自動リネームの対象は実体のパスのまま(段 6 から `/private` を外さない)。
         #expect(target.favoriteLocations.items.first?.path == folder.standardizedFileURL.path)
         let importedTarget = try #require(target.autoRename.rules.first?.targets.first)
         #expect(importedTarget.path == AutoRename.canonicalPath(of: folder))
         #expect(importedTarget.confirmedSignature == nil)
+        #expect(importedTarget.awaitsReview == true)
     }
 
     @Test("「起動時のフォルダ: よく使う項目」は、別の Mac へ・上書きで取り込んでも同じ項目を指す(2026-10-04 の監査 ST-12)")
@@ -265,7 +265,7 @@ struct LibraryBackupTests {
     @Test("アクセス権・履歴・そのときの状態は書き出さない")
     func excludedKeysAreNotExported() {
         #expect(!SettingsBackup.isBackupKey(FolderAccessStore.defaultsKey))
-        #expect(!SettingsBackup.isBackupKey(FolderSettingBookmarks.defaultsKey))
+        #expect(!SettingsBackup.isBackupKey(LegacyFolderSettingBookmarks.defaultsKey))
         #expect(!SettingsBackup.isBackupKey("recentBookEntries"))
         #expect(!SettingsBackup.isBackupKey("qooViewer.lastActiveBookBookmark"))
         #expect(!SettingsBackup.isBackupKey("qooViewer.mainWindowFrame"))

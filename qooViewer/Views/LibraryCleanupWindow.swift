@@ -46,6 +46,8 @@ struct LibraryCleanupWindow: View {
 
 private struct LibraryCleanupContentView: View {
     @ObservedObject var viewModel: LibraryCleanupViewModel
+    /// 「場所を指定…」で付け替えられなかった本を外したときの取り消しの積み場所(ウインドウが `ownsDataUndoStack()` で持つ ―― 2026-12-07)。
+    @Environment(\.dataUndoStack) private var dataUndo
     /// 列幅の実測に使う表示言語。環境設定で切り替わるので、OSのロケールではなくこれを見る
     /// (メタデータの編集ウインドウのactionColumnWidthと同じ理由・同じ書き方)。
     @Environment(\.locale) private var locale
@@ -289,11 +291,23 @@ private struct LibraryCleanupContentView: View {
             .disabledCustomizationBehavior(.all)
 
             TableColumn(Text(verbatim: "")) { row in
-                Button("Delete", role: .destructive) {
-                    pendingDeletion = PendingDeletion(displayName: row.fileName, bookIDs: [row.bookID])
+                HStack(spacing: 6) {
+                    Spacer(minLength: 0)
+                    // 「見つかりません」の行のうち、ゴミ箱の中ではないものだけ(2026-12-06、計画の段 4。仕様 §4 ―― 共通の扱い
+                    // `FileJudgement.Status.offersLocating`)。「不明」(未接続・確かめられない)には出さない(繋げば・許可すれば分かる)。
+                    if row.offersLocating {
+                        Button("Locate…") {
+                            viewModel.locate(row, undo: dataUndo, locale: locale)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    Button("Delete", role: .destructive) {
+                        pendingDeletion = PendingDeletion(displayName: row.fileName, bookIDs: [row.bookID])
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
             .width(actionColumnWidth)
             .disabledCustomizationBehavior(.all)
@@ -350,13 +364,18 @@ private struct LibraryCleanupContentView: View {
 
     /// 行の削除ボタンの列幅。小さいサイズのボタンの実寸を文言から見積もる
     /// (メタデータの編集ウインドウの登録/削除ボタン列と同じ部品・同じ値の使い方)。
+    /// 「場所を指定…」(見つからない行だけ)も並ぶので、2 つぶんの幅を見積もる(並ぶ行・並ばない行で「削除」の位置がそろうよう右寄せ)。
     private var actionColumnWidth: CGFloat {
-        MetadataButtonWidthEstimator.equalWidth(
+        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let delete = MetadataButtonWidthEstimator.equalWidth(
             for: [String(localized: "Delete", language: locale)],
-            minWidth: 40,
-            font: .systemFont(ofSize: NSFont.smallSystemFontSize),
-            chrome: MetadataButtonWidthEstimator.smallChrome
-        ) + 8
+            minWidth: 40, font: font, chrome: MetadataButtonWidthEstimator.smallChrome
+        )
+        let locate = MetadataButtonWidthEstimator.equalWidth(
+            for: [String(localized: "Locate…", language: locale)],
+            minWidth: 40, font: font, chrome: MetadataButtonWidthEstimator.smallChrome
+        )
+        return delete + 6 + locate + 8
     }
 
     /// 元ファイルの実在。「見つからない」と「確認できない」を明確に描き分ける

@@ -61,12 +61,18 @@ final class SecretFolderStore: ObservableObject {
     /// 以前は 1 冊ごとにフォルダの側も正規化し直し、`String` の `hasPrefix`(正準等価で比べるので遅い)で比べていたので、
     /// スマートライブラリの集め直し・メタデータ生成のたびに、メインで 5 万冊・5 フォルダあたり約 0.4 秒かかっていた。
     /// 両側とも NFC にそろえてあるので、比べるのは UTF-8 のバイト列でよい ―― 同じ条件で約 0.07 秒)。
+    ///
+    /// 両側とも綴りの対応表(`PathSpellings`)で実体の綴りへ写してから比べる(2026-12-06、§16-A1 ―― リンクのよく使う項目の下から届く
+    /// リンク越しの綴りも、実体のパスで持つシークレットフォルダに当たる)。表は作ったときの値を持つ(表が変わったらストアが作り直す ――
+    /// `refreshSpellings`)。
     nonisolated struct Matcher: Sendable, Equatable {
         /// 比べる形のフォルダの UTF-8。
         private let folders: [[UInt8]]
+        private let spellings: PathSpellings
 
-        init(_ folders: [String]) {
-            self.folders = folders.map { Array(SecretFolderStore.comparable($0).utf8) }
+        init(_ folders: [String], spellings: PathSpellings = .appWide) {
+            self.spellings = spellings
+            self.folders = folders.map { Array(spellings.comparable($0).utf8) }
         }
 
         var isEmpty: Bool { folders.isEmpty }
@@ -74,7 +80,7 @@ final class SecretFolderStore: ObservableObject {
         /// `path` がどれかのフォルダそのものか、その中にあるか(`MountTable.path(_:isAtOrUnder:)` と同じ規則を、バイト列で)。
         func contains(path: String) -> Bool {
             guard !folders.isEmpty else { return false }
-            let target = Array(SecretFolderStore.comparable(path).utf8)
+            let target = Array(spellings.comparable(path).utf8)
             return folders.contains { Self.bytes(target, areAtOrUnder: $0) }
         }
 
@@ -93,9 +99,17 @@ final class SecretFolderStore: ObservableObject {
     /// 比べるための形。**`/private/var`・`/private/tmp` と `/var`・`/tmp` を同じものとして扱う**(2026-10-03、CI で判明):
     /// `standardizedFileURL` は実在するときだけ `/private` を外す(実在依存)ので、フォルダを足した経路と本の bookID
     /// (`sourceURL.path`、外さない)とで同じ場所が別の綴りになり、手元では通るテストが CI の一時フォルダで落ちた。
-    /// 正規化の揺れ(NFD/NFC)と末尾の `/` も揃える(`BookExistenceProbe.comparablePath` と同じ規則)。
+    /// 正規化の揺れ(NFD/NFC)と末尾の `/` も揃える(共通の比べ方 `MountTable.comparable`)。リンクのよく使う項目の下の綴りは
+    /// 実体の綴りへ写す(アプリの綴りの対応表 `PathSpellings.appWide`。2026-12-06、§16-A1)。
     nonisolated static func comparable(_ path: String) -> String {
-        BookExistenceProbe.comparablePath(MountTable.normalized(path))
+        PathSpellings.appWide.comparable(path)
+    }
+
+    /// 綴りの対応表が変わった(`AppStores.refreshPathSpellings`)。比べる形を作り直す(一覧は変わらないので知らせは出さない)。
+    func refreshSpellings() {
+        let updatedMatcher = Matcher(folders)
+        matcher = updatedMatcher
+        if isAppWideStore { Self.appWideMatcher.withLock { $0 = updatedMatcher } }
     }
 
     /// `path` がシークレットフォルダそのものか、その中(サブフォルダを含む)にあるか(1 回きりの判定。続けて確かめるなら `Matcher`)。
@@ -122,6 +136,18 @@ final class SecretFolderStore: ObservableObject {
 
     func add(_ url: URL) {
         add(paths: [url.standardizedFileURL.path])
+    }
+
+    /// 設定を書く入口の確かめと登録に使う記録の表(AppStores がつなぐ)。
+    weak var fileRecords: FileRecordStore?
+
+    /// 画面の入口(段 5): 確かめて実体のパスで足す。リンク・エイリアス・ゴミ箱の中は足さずに返す(知らせは呼ぶ側 ――
+    /// `CollectionStore.refusedRegistrationMessage`)。
+    @discardableResult
+    func addFolders(_ urls: [URL]) async -> [FileRegistration.Refusal] {
+        let prepared = await FileRecordStore.prepareFolderSettings(urls, registeringIn: fileRecords)
+        add(paths: prepared.accepted.map(\.path))
+        return prepared.refused
     }
 
     func add(paths: [String]) {
@@ -163,6 +189,11 @@ final class SecretFolderStore: ObservableObject {
             if !folders.contains(where: { Self.comparable($0) == Self.comparable(path) }) { added += 1 }
         }
         if updated != folders { setFolders(updated) }
+        // 取り込んだフォルダも同定の記録に登録する(段 5)。
+        if let fileRecords, added > 0 {
+            let paths = updated
+            Task { @MainActor in await fileRecords.registerFolderSettings(paths) }
+        }
         return added
     }
 

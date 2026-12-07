@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// コレクション1つ分の設定(ユーザー要望 2026-09-09)。コレクションの中を見ているときに、
@@ -9,10 +10,11 @@ import SwiftUI
 /// (縦横比・切り出す位置・地の色)はライブラリ単位の設定のままなので、変えるときは
 /// 一覧へ戻る。
 ///
-/// いま持っているのは自動登録フォルダだけ:
+/// いま持っているのは自動登録フォルダと、そのフォルダと同期するかどうか(2026-12-05。既定は足すだけ。同期にすると、フォルダの外へ
+/// 移した本・見つからない本・フォルダは確認の一覧で選んで外す・削除し、手での追加・削除はできなくなる ―― docs/14「同期」):
 /// - **自動登録フォルダ** … ここに指定したフォルダの直下へ本が増えると、ウェルカム画面を
 ///   見にきたタイミングでこのコレクションへ自動的に足される(CollectionAutoFolderScanner)。
-///   拾う本の範囲は、そのフォルダを編集モード中にドロップしたときとまったく同じ
+///   拾う本の範囲は、そのフォルダを左ペインの一覧へドロップしてコレクションを作ったときとまったく同じ
 ///   (直下だけ。ShelfFolderResolver)。
 ///
 /// LibrarySettingsPopoverと同じく**説明文は置かない**(ユーザー指示 2026-09-09)。例外は
@@ -30,6 +32,7 @@ struct CollectionSettingsPopover: View {
 
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var autoFolderScanner: CollectionAutoFolderScanner
+    @Environment(\.locale) private var locale
 
     /// 欄で編集している最中の値。**DBへはまだ書かない**(下書き)。
     ///
@@ -37,7 +40,11 @@ struct CollectionSettingsPopover: View {
     /// save() と `.collectionsDidChange` の通知と `reload()` が走り、後ろの一覧が描き直される。
     /// 打ち終わりを待って1回だけ書く。
     @State private var draftFolder: URL?
-
+    /// 同期するか(下書き。フォルダと一緒に、閉じたとき・Return で書く)。
+    @State private var draftSyncs = false
+    /// 前の書き込み(Return と閉じたときの 2 回が続きうる)。次の書き込みはこれを待ってから決める ―― 書く順を確定した順に揃える
+    /// (2026-12-06 のコードレビュー。以前はそれぞれが別々に実体のパスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。
+    @State private var commitTask: Task<Void, Never>?
     /// いまのコレクション(消されていればnil)。
     private var collection: BookCollection? {
         collectionStore.collection(withID: collectionID)
@@ -63,10 +70,24 @@ struct CollectionSettingsPopover: View {
                 Text("Auto-Add Folder")
                     .font(.subheadline)
                     .fontWeight(.semibold)
-                CollectionAutoFolderRow(folder: $draftFolder)
+                CollectionAutoFolderRow(folder: $draftFolder, offersLocating: true)
+                // 足すだけ(既定)か、フォルダと同期するか(2026-12-05、利用者の決定。BookCollection.autoFolderSyncs)。
+                // 何が起きるかはツールチップで(この面には説明文を置かない)。フォルダが未設定の間は押せない。
+                Toggle("Sync with This Folder", isOn: $draftSyncs)
+                    .disabled(draftFolder == nil)
+                    .help("Keeps the collection identical to the folder: books that leave the folder and a folder that can’t be found are listed for you to review and remove. Books can no longer be added or removed by hand.")
+                    .padding(.top, 4)
             }
         }
-        .onAppear { draftFolder = collection?.autoFolderURL }
+        // フォルダを外したら、同期の下書きも外す(押せない間も ON のまま残ると、別のフォルダを選び直したときに、選んでいない
+        // 同期が入る)。
+        .onChange(of: draftFolder == nil) { _, isEmpty in
+            if isEmpty { draftSyncs = false }
+        }
+        .onAppear {
+            draftFolder = collection?.autoFolderURL
+            draftSyncs = collection?.autoFolderSyncs ?? false
+        }
         // 打ち終わりの合図は2つ ―― Returnと、この面が閉じたとき。`.onSubmit`は下にある
         // TextFieldの確定を拾う(SwiftUIの確定は親へ伝わる)。パネルやドロップで選んだ場合も
         // 同じく閉じたときに書かれる ―― どのみち結果が見えるのは一覧へ戻ってからなので、
@@ -87,8 +108,54 @@ struct CollectionSettingsPopover: View {
     /// LibrarySettingsPopoverのラジオは`@State`に写さず毎回DBを読んでいるが、こちらは
     /// 打っている途中という中間状態があるので下書きを持つ(draftFolderのコメント参照)。
     private func commitDraft() {
-        guard let collection, draftFolder?.path != collection.autoFolderPath else { return }
-        collectionStore.setAutoFolder(draftFolder, for: collection)
-        autoFolderScanner.scheduleScan()
+        guard collection != nil else { return }
+        // フォルダを外したら、同期も外す(フォルダの無い同期は無い)。
+        let syncs = draftSyncs && draftFolder != nil
+        // フォルダは共通の登録の確かめに通してから書く(CollectionStore.AutoFolder.prepared。メインの外で)。リンクそのもの・ゴミ箱の中は
+        // 断って知らせ、設定は変えない。同期の印は同じ回に書く ――
+        // 実体のパスになる前のフォルダで同期を始めない。待つ間にコレクションが消えたら何もしない。変わったかどうかは、前の書き込みが
+        // 済んでから比べる(commitTask)。
+        let id = collectionID
+        let folder = draftFolder
+        let store = collectionStore
+        let scanner = autoFolderScanner
+        let locale = locale
+        let previous = commitTask
+        commitTask = Task {
+            await previous?.value
+            guard let current = store.collection(withID: id),
+                  folder?.path != current.autoFolderPath || syncs != current.autoFolderSyncs
+            else { return }
+            var canonical: CollectionStore.AutoFolder?
+            if let folder {
+                let preparation = await CollectionStore.AutoFolder.prepared(folder, registeringIn: store.fileRecords)
+                // 待つ間にコレクション機能が切られたら、書かず・尋ねない(CLAUDE.md「await の後で旗を確かめ直す」。2026-12-07、
+                // 同定の外の点検表の G3)。
+                guard store.isLibraryFeatureEnabled else { return }
+                switch preparation {
+                case .accepted(let accepted):
+                    canonical = accepted
+                case .refused(let refusal):
+                    await Self.reportRefusal(refusal, name: folder.lastPathComponent, locale: locale)
+                    return
+                }
+            }
+            guard store.isLibraryFeatureEnabled, let collection = store.collection(withID: id) else { return }
+            store.setAutoFolder(canonical, for: collection)
+            store.setAutoFolderSyncs(syncs, for: collection)
+            scanner.scheduleScan()
+        }
+    }
+}
+
+extension CollectionSettingsPopover {
+    /// 自動登録フォルダを断った理由を知らせる(共通の文言 ―― `CollectionStore.refusedRegistrationMessage`。CLAUDE.md「断ったら知らせる」)。
+    @MainActor
+    static func reportRefusal(_ refusal: FileRegistration.Refusal, name: String, locale: Locale) async {
+        let alert = NSAlert()
+        // 題は項目の名前つきの 1 文(docs/09「ダイアログとシートの作法」。「場所を指定…」の断りと同じ形 ―― 2026-12-07、同定の外の点検表)。
+        alert.messageText = FileRegistration.refusalTitle(refusal, name: name, locale: locale)
+        alert.addButton(withTitle: String(localized: "OK", language: locale))
+        _ = await WindowSheet.run(alert)
     }
 }

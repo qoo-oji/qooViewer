@@ -1088,7 +1088,7 @@ struct ViewerView: View {
         let bookID = viewModel.book.id
         let usesFixedFolder = preferences.bookExportDestinationMode(for: format) == .fixedFolder
         Task {
-            if usesFixedFolder, let fixedFolder = await format.fixedFolder.lastFolder() {
+            if usesFixedFolder, let fixedFolder = await format.fixedFolder.lastFolder(records: layoutStore.fileRecords) {
                 guard openBookExport == nil, viewModel.book.id == bookID else { return }
                 openBookExport = OpenBookExportRequest(
                     format: format, viewModel: exportViewModel,
@@ -4401,6 +4401,12 @@ struct ViewerView: View {
         // StackNest の本(MangaBook.leavesNoRecord。2026-10-18、利用者の決定)。
         if book.isStackNestReference {
             return String(localized: "Nothing is saved for books from StackNest.", language: locale)
+        }
+        // 登録を断った本(MangaBook.unregisteredReason。2026-12-06)。
+        switch book.unregisteredReason {
+        case .inTrash?: return String(localized: "Nothing is saved for items in the Trash.", language: locale)
+        case .symbolicLink?, .alias?: return String(localized: "Nothing is saved for links or aliases.", language: locale)
+        case nil: break
         }
         return String(localized: "Nothing is saved for this book.", language: locale)
     }

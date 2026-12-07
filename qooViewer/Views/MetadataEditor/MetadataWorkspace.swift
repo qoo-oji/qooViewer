@@ -509,10 +509,6 @@ final class MetadataWorkspace {
 
     // MARK: - DB へ書く
 
-    /// 行に本の場所の手がかりが足りないか(ブックマークか識別子が無い)。
-    private static func needsLocator(_ row: BookMetadata) -> Bool {
-        row.bookmarkData == nil || FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier)
-    }
 
     /// 行の形を DB へ書き、メタデータ生成に読み直してもらう。値は、ロックを掛けた本(`lockValues`)なら見えている値、
     /// ほかは DB の今の値のまま(ロックしていない本の値はメタデータ生成が書く)。
@@ -540,7 +536,7 @@ final class MetadataWorkspace {
                 let url = URL(filePath: target)
                 if mounts == nil { mounts = MountTable.current() }
                 if let mounts, !mounts.isOnAnUnmountedVolume(url), !mounts.isRemote(url),
-                   store.metadata(forBookID: target).map(Self.needsLocator) ?? true {
+                   store.needsLocator(forBookID: target) {
                     deferred.append(target)
                 }
             }

@@ -989,7 +989,7 @@ extension MemoryUsageFeature {
         case .toolWindows:
             return "Books read by Edit Bookmarks & Layout and by book export, including choosing a cover page."
         case .home:
-            return "The file browser, libraries, smart library and inspector: their thumbnails and covers, and the books read to make collection covers."
+            return "The file browser, collections, smart library and inspector: their thumbnails and covers, and the books read to make collection covers."
         }
     }
 }
@@ -1108,7 +1108,7 @@ extension MemoryUsageKind {
         case .collectionCovers:
             return "Decoded collection covers for the books inside a collection, against their built-in limit."
         case .collectionTiles:
-            return "Decoded collection tiles for the library’s collection list, against their built-in limit."
+            return "Decoded collection tiles for the collection list, against their built-in limit."
         case .stackNestPages:
             return "Pages of a StackNest book received from StackNest and kept for a moment so that the same page isn’t fetched twice (up to 8 pages, against their built-in limit). They are not decoded yet. They are released when the book is closed."
         case .cellImages:
@@ -1260,7 +1260,7 @@ private struct StorageSection: View, Equatable {
         case .savedData:
             return [
                 Row(title: "Database", bytes: storage.databaseBytes,
-                    help: "Bookmarks, reading positions, page layouts, metadata, libraries and collections (the SwiftData store and its write-ahead log).",
+                    help: "Bookmarks, reading positions, page layouts, metadata, collection groups and collections (the SwiftData store and its write-ahead log).",
                     id: "database"),
                 Row(title: "Settings and History", bytes: storage.preferencesBytes,
                     help: "Settings, history, folder permissions, secret folders and the state of windows (the app’s preferences files).",
@@ -1330,7 +1330,7 @@ extension ResourceMonitorFolding.StorageGroup {
     var titleKey: LocalizedStringKey {
         switch self {
         case .viewer: return "Viewer"
-        case .library: return "Library"
+        case .library: return "Collections"
         case .fileBrowser: return "File Browser & Smart Library"
         case .metadata: return "Metadata"
         case .savedData: return "Saved Data"

@@ -171,6 +171,13 @@ struct MangaBook: Identifiable, Hashable {
     /// (`AppState.showsAsPrivate`)。
     var isInSecretFolder: Bool = false
 
+    /// 登録を断った本(リンク・エイリアスそのもの、ゴミ箱の中の本。仕様 docs/plans/file-identity-spec-2026-12-06.md §2)。**開いた時点の
+    /// 値**で、`AppState.open` が読み込む前に確かめて入れる。真の本は開けるが、シークレットフォルダの本と同じく保存データに何も残さず
+    /// (`leavesNoRecord`)、表示している間はその窓をシークレットウインドウの見た目にする(2026-12-06、利用者の決定。説明の文だけ理由別)。
+    /// Finder で開く経路では macOS がリンク・エイリアスを行き先に直して渡すので、リンクで当たるのはアプリが自分でパスを持つ経路だけ
+    /// (review §4-8)。
+    var unregisteredReason: FileRegistration.Refusal? = nil
+
     /// 本の実体について、保存データの行を作る・照らし合わせるときに要る事実(識別子・指紋・ブックマーク)。読み込んだ側が
     /// メインの外で求めて入れる(`BookSourceFacts`。`AppState.open`・レイアウトの編集ウインドウ・保存データの取り込み)。
     /// nil の本(テストが直接組んだ本)では、書き込み側がその場で求める。`==` / `hash` には入らない(下)。
@@ -186,7 +193,13 @@ struct MangaBook: Identifiable, Hashable {
     /// 中身が前回と同じ本かを qooViewer から確かめる手段が無い(本の場所も中身の指紋も届かない)。そのため履歴・読書位置・
     /// ブックマーク・レイアウト・メタデータのどれも残さず、読む位置は StackNest が渡す開始ページに任せる。読書位置を StackNest へ
     /// 書き戻すのは保存データではないので続ける(シークレットウインドウでは止める ―― `ViewerViewModel.init(writesBackToStackNest:)`)。
-    var leavesNoRecord: Bool { isTransient || isTemporaryCopy || isInSecretFolder || isStackNestReference }
+    var leavesNoRecord: Bool {
+        isTransient || isTemporaryCopy || isInSecretFolder || isStackNestReference || unregisteredReason != nil
+    }
+
+    /// シークレットウインドウの見た目で出す、記録を残さない本(シークレットフォルダの本・登録を断った本)。StackNest の本は別に見る
+    /// (題名の印が違う)。
+    var showsAsPrivateBook: Bool { isInSecretFolder || unregisteredReason != nil }
 
     /// `sourceURL`がこの本そのものを指しているかどうか。
     ///

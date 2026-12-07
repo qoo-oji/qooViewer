@@ -21,7 +21,7 @@ struct HomeMenuTests {
     ) -> HomeMenuState {
         HomeMenuState(
             isShown: true, mode: .shelf, allowsEditing: allowsEditing, libraryID: UUID(),
-            openedCollectionID: opened, isEditing: true,
+            openedCollectionID: opened,
             selectedCollectionIDs: collections, selectedItemIDs: items
         )
     }
@@ -33,8 +33,17 @@ struct HomeMenuTests {
         #expect(state.collectionTargets == [opened])
         #expect(state.singleCollectionTarget == opened)
         #expect(state.canRenameCollection)
-        #expect(state.canAddBooks)
+        #expect(state.canAddBooks(in: HomeMenuDirectory()))
+        #expect(state.canRemoveItems(in: HomeMenuDirectory()))
         #expect(state.itemTargets.count == 2)
+        // フォルダと同期しているコレクションでは、本の追加もコレクションからの削除も淡色(手では足せない・外せない)。
+        let synced = HomeMenuDirectory(libraries: [HomeMenuDirectory.Library(
+            id: UUID(), name: "Group", usesDefaultName: false,
+            collections: [HomeMenuDirectory.Collection(id: opened, name: "Synced", isSynced: true)]
+        )])
+        #expect(!state.canAddBooks(in: synced))
+        #expect(!state.canRemoveItems(in: synced))
+        #expect(state.canRenameCollection)
         #expect(state.singleItemTarget == nil)
         #expect(state.canShowCollectionSettings)
         #expect(!state.canShowLibrarySettings)
@@ -48,10 +57,10 @@ struct HomeMenuTests {
         #expect(two.collectionTargets == [first, second])
         #expect(two.canDeleteCollections)
         #expect(!two.canRenameCollection)
-        #expect(!two.canAddBooks)
+        #expect(!two.canAddBooks(in: HomeMenuDirectory()))
         // 一覧には本の選択が無い。
         #expect(two.itemTargets.isEmpty)
-        #expect(!two.canRemoveItems)
+        #expect(!two.canRemoveItems(in: HomeMenuDirectory()))
 
         let none = shelf()
         #expect(none.collectionTargets.isEmpty)
@@ -67,7 +76,6 @@ struct HomeMenuTests {
         reading.isShown = false
         #expect(reading.collectionTargets.isEmpty)
         #expect(!reading.canCreateLibrary)
-        #expect(!reading.canToggleEditing)
 
         var browsing = shelf(opened: id, items: [UUID()])
         browsing.mode = .browser
@@ -80,9 +88,8 @@ struct HomeMenuTests {
         let privateWindow = shelf(opened: id, items: [UUID()], allowsEditing: false)
         #expect(!privateWindow.canRenameCollection)
         #expect(!privateWindow.canDeleteCollections)
-        #expect(!privateWindow.canRemoveItems)
+        #expect(!privateWindow.canRemoveItems(in: HomeMenuDirectory()))
         #expect(!privateWindow.canCreateLibrary)
-        #expect(!privateWindow.canToggleEditing)
     }
 
     @Test("最後の1つのライブラリは削除できない")

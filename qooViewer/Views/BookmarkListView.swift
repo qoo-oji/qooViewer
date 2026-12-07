@@ -185,6 +185,10 @@ struct BookmarkEditorView: View {
     @EnvironmentObject private var preferences: AppPreferences
 
     @State private var selectedBookID: String?
+    #if DEBUG
+    /// 制御口の操作の中身(DebugScrollProbes.registerAction)。この一覧と一緒に消える。
+    @State private var debugActions = DebugActionHolder()
+    #endif
     /// ファイル名のダブルクリックで本を開く機能(ユーザー要望)のための、NSEventローカルモニタの
     /// トークン。なぜSwiftUIのジェスチャーではなくこの方式なのかは、installDoubleClickMonitor()の
     /// コメント参照。
@@ -1013,6 +1017,18 @@ struct BookmarkEditorView: View {
                     pendingDeleteBookmarksAndLayoutBookID = notice.current(id)
                 }
             }
+            #if DEBUG
+            // 制御口(実機で、選んだ本が付け替えに付いていくかを読む・選ぶ。2026-12-07、網羅表 B8)。読むのは選択の bookID だけ。
+            .onAppear {
+                let selection = $selectedBookID
+                DebugScrollProbes.registerReader("bookmarkEditor", in: debugActions) {
+                    ["selectedBookID": selection.wrappedValue ?? NSNull()]
+                }
+                DebugScrollProbes.registerAction("bookmarkEditor.select", in: debugActions) { value in
+                    selection.wrappedValue = (value as? String).map(MountTable.normalized)
+                }
+            }
+            #endif
         }
     }
 
@@ -2264,15 +2280,15 @@ private struct BookmarkDetailPane: View {
         // 解決はメインアクターの外で行う。セキュリティスコープ付きブックマークの解決と存在確認は、
         // 対象が未接続の外付け/ネットワークボリュームを指していると秒単位ブロックしうるため、
         // メインスレッドで行うとブックマークを1つ付けるだけで画面が固まる
-        // (LayoutStore.resolvedURL(bookmarkData:bookID:)のコメント参照)。DBを読む部分だけを
-        // ここで済ませ、Sendableな値だけを渡す。
-        let bookmarkData = layoutStore.bookLayoutSettings(forBookID: bookID)?.bookmarkData
+        // DBを読む部分だけをここで済ませ、Sendableな値だけを渡す。場所は保存データから本の場所を割り出す 1 つの口で
+        // (StoredBookLocator。2026-12-06、同定の共通化の段 3e。以前はレイアウトの行のブックマークだけを LayoutStore.resolvedURL で解いていた)。
+        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
         let targetBookID = bookID
         Task {
             // FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
             let fileNodeIdentifier = await FileIO.perform {
                 () -> FileNodeIdentifier? in
-                guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: targetBookID) else {
+                guard let url = StoredBookLocator.resolveNow(material, purpose: .background) else {
                     return nil
                 }
                 let didAccess = url.startAccessingSecurityScopedResource()

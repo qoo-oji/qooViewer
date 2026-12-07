@@ -5,45 +5,45 @@ nonisolated enum AutoRenameTargetAvailability: Equatable, Sendable {
     case available
     /// よく使う項目から外された(§6.2 の決定: 状態は変えず止め、よく使う項目に戻されたら再開)。
     case outsideFavorites
-    /// ボリュームが繋がっていない、または同じ場所に**別の**ボリュームが繋がっている(UUID が違う)。削除扱いにしない。
+    /// ボリュームが繋がっていない、または同じ場所に**別の**ボリュームが繋がっている(記録の判定の「未接続」)。削除扱いにしない。
     case volumeNotConnected
     /// ネットワーク上(§6.1。対象にできない。後から同じパスに共有がマウントされた場合)。
     case networkVolume
-    /// 読み書きの許可が無い(`FolderAccessStore` が覆っていない・`EPERM` / `EACCES`)。
+    /// 読み書きの許可が無い(`FolderAccessStore` が覆っていない・`EPERM` / `EACCES`・記録の判定の「確かめられない」)。
     case noAccess
-    /// ボリュームは繋がっているのにフォルダが無い(`ENOENT` / フォルダでない)。**これだけが自動で OFF にする理由**。
+    /// 見つからない(記録の判定の「見つからない」「ゴミ箱の中」)。**これだけが自動で OFF にする理由**。
     case missing
 }
 
 nonisolated enum AutoRenameTargetProbe {
     struct Input: Sendable {
         var path: String
-        var volumeUUID: String?
+        /// 同定の記録の判定の答え(`FileRecordStore.statusByPath`)。nil = まだ答えが無い(登録・付け替えの直後)。
+        var status: FileJudgement.Status?
         var isUnderFavorite: Bool
         var hasAccess: Bool
     }
 
-    /// **ブロッキングする**(lstat・ボリュームの UUID の問い合わせ)ので `FileIO` の上で呼ぶ。
+    /// **ブロッキングする**(マウント表・access())ので `FileIO` の上で呼ぶ。nil = まだ決められない(判定の答えが無い・動いたのが
+    /// 付け替わる前)。使わないが、状態も変えない。
     ///
-    /// 見る順番に意味がある: 消えていないのに消えたと判定しないよう、ボリュームの接続(UUID の一致まで)を確かめてから、はじめて
-    /// フォルダの有無を見る(§6.2)。
-    static func availability(_ input: Input, mounts: MountTable) -> AutoRenameTargetAvailability {
+    /// 在るか・未接続か・動いたか(同定)は記録の判定の答えを読むだけ(2026-12-06、段 6。以前はここで登録時のボリュームの UUID と
+    /// 照らし、lstat していた ―― 共通の判定と同じことを別の決まりで持っていた)。ここに残るのはこの機能の決まり: よく使う項目の配下・
+    /// ネットワークでない・読み書きの許可。見る順番は今までどおり、消えていないのに消えたと判定しないよう、未接続を先に見る(§6.2)。
+    static func availability(_ input: Input, mounts: MountTable) -> AutoRenameTargetAvailability? {
         guard input.isUnderFavorite else { return .outsideFavorites }
-        let url = URL(fileURLWithPath: input.path, isDirectory: true)
-        if mounts.isOnAnUnmountedVolume(url) { return .volumeNotConnected }
+        guard let status = input.status else { return nil }
+        switch status {
+        case .offline: return .volumeNotConnected
+        // 付け替えの知らせ(共通の付け替え → AutoRenameStore.relocateTargets)を待つ。
+        case .moved, .respelled: return nil
+        // ゴミ箱へ入れた対象も、今までどおり見つからないものとして OFF にする(仕様 §4「止める」。戻っても自動では ON にしない)。
+        case .missing, .inTrash: return .missing
+        case .present, .unverifiable: break
+        }
+        let url = URL(filePath: input.path, directoryHint: .isDirectory)
         if mounts.isRemote(url) { return .networkVolume }
-        if let expected = input.volumeUUID, let current = mounts.volumeIdentifier(url), current != expected {
-            return .volumeNotConnected
-        }
-        guard input.hasAccess else { return .noAccess }
-        var info = stat()
-        guard lstat(input.path, &info) == 0 else {
-            switch errno {
-            case ENOENT, ENOTDIR: return .missing
-            default: return .noAccess
-            }
-        }
-        guard info.st_mode & S_IFMT == S_IFDIR else { return .missing }
+        guard status == .present, input.hasAccess else { return .noAccess }
         guard access(input.path, R_OK | W_OK | X_OK) == 0 else { return .noAccess }
         return .available
     }

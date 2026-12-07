@@ -3,16 +3,9 @@ import SwiftUI
 /// ウェルカム画面の帯より下、本体の部分(改善要望5)。コレクションの一覧(タイル)と
 /// コレクションの中(カバーの一覧)を切り替えて出す。
 ///
-/// 右上の操作列は両方の画面で共通の部品(LibraryPaneControls)にしてあり、意味だけを
-/// 引数で差し替える ―― 「＋」は一覧ならコレクションを作り、中なら本を足す。並べ替えと
-/// 大きさのスライダーも、それぞれの画面の対象に効く。**位置と見た目が変わらない**ことを
-/// 優先している(中へ入るたびにボタンが動くと、続けて操作するときに目で追う必要が出る)。
-/// いちばん右の歯車も同じ ―― 一覧では**ライブラリの設定**、コレクションの中では**その
-/// コレクションの設定**を出す(ユーザー指示 2026-09-09。以前はどちらでもライブラリの設定を
-/// 出していたが、棚を開いているのにその外側の設定が出るのは筋が通らない)。そのぶん、カバーの
-/// 見せ方(ライブラリ単位)を変えるには一覧へ戻ることになる。
-/// 編集モードのときだけ増える「全選択」と「ゴミ箱」を**「＋」の左**に足すのも同じ理由 ―― 列は
-/// 右端に揃えてあるので、左へ伸びるぶんには既にあるボタンが動かない。
+/// 右上の操作列は両方の画面で共通の部品(LibraryPaneControls)にしてあり、並べ替えと大きさのスライダーは、それぞれの
+/// 画面の対象に効く。コレクションの中でだけ、本を足す「＋」とコレクションの設定の歯車が増える(コレクションを作る「＋」と
+/// コレクショングループの設定は左ペイン ―― CollectionSidebar。2026-12-05)。
 struct WelcomeLibraryPane: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     @ObservedObject var state: WelcomeLibraryState
@@ -35,20 +28,48 @@ struct WelcomeLibraryPane: View {
         state.openedCollectionID != nil && openedCollection == nil
     }
 
+    /// 左ペインの幅をドラッグしている間の幅(離したときに状態へ書く。毎フレーム保存しない)。
+    @State private var liveSidebarWidth: CGFloat?
+
+    private static let coordinateSpace = "welcome.collections"
+
     var body: some View {
-        VStack(spacing: 0) {
-            // 開いていたコレクションが別のウインドウから消された(移された)場合は、黙って一覧へ戻す。
-            if let collection = openedCollection {
-                CollectionDetailView(
-                    state: state, collection: collection, library: library,
-                    allowsEditing: allowsEditing
-                )
-            } else {
-                CollectionGridView(
-                    state: state, library: library, allowsEditing: allowsEditing
-                )
+        // 左ペインの幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
+        let sidebarWidth = liveSidebarWidth ?? state.leftPaneWidth
+        HStack(spacing: 0) {
+            // 左ペイン(2026-12-05、利用者の指示): 最上部は 3 つの画面で共通のボタン列、その下にコレクショングループの
+            // ボタンと、選んでいるグループのコレクションの一覧(CollectionSidebar)。
+            HomeLeftPane(home: state) {
+                CollectionSidebar(state: state, library: library, allowsEditing: allowsEditing)
             }
+            .frame(width: sidebarWidth)
+
+            // 左右の境目。標準の Divider はすりガラスの上で薄い(WelcomeSeparator参照)。
+            WelcomeSeparator(axis: .vertical)
+                .overlay {
+                    PaneWidthDragHandle(
+                        currentWidth: sidebarWidth, range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing,
+                        coordinateSpace: Self.coordinateSpace, liveWidth: $liveSidebarWidth,
+                        onCommit: { [state] width in state.leftPaneWidth = width }
+                    )
+                }
+
+            VStack(spacing: 0) {
+                // 開いていたコレクションが別のウインドウから消された(移された)場合は、黙って一覧へ戻す。
+                if let collection = openedCollection {
+                    CollectionDetailView(
+                        state: state, collection: collection, library: library,
+                        allowsEditing: allowsEditing
+                    )
+                } else {
+                    CollectionGridView(
+                        state: state, library: library, allowsEditing: allowsEditing
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .coordinateSpace(.named(Self.coordinateSpace))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // 一覧へ戻したら、状態の id も捨てる(監査 H-2・H-15。§1-1 の方針 (4)「表示を差し替えたら元の状態も書き換える」)。
         // 以前は id が残り、インスペクタが一覧の選択を「選択されていません」と出し、メニューの相手も食い違い、削除が別のウインドウで
@@ -80,36 +101,17 @@ struct WelcomeLibraryPane: View {
 }
 
 /// 一覧・コレクションの中に共通の、右上の操作列。
+///
+/// 2026-12-05 までは、ここに編集モードの鉛筆と、編集モードの間だけ出る「全選択」「ゴミ箱」があった。編集モードは無くした
+/// (`WelcomeLibraryState` の「編集モードは無い」): 削除は右クリック・Delete キー・メニューバーの「ホーム」から、全選択は ⌘A。
 struct LibraryPaneControls: View {
-    /// 「＋」。一覧では新しいコレクション、コレクションの中では本の追加。
-    /// **編集モードとは無関係に押せる**(ユーザー指摘 2026-09-09。下の`isEditing`のコメント参照)。
-    let addHelp: LocalizedStringKey
-    let onAdd: () -> Void
-    /// 全選択 / 全選択解除。ゴミ箱と同じく**編集モードのときだけ出し**、その左に並べる。
-    /// 押すと、いまこの画面に出ているものを全部選ぶ ―― 既に全部選ばれていれば全部外す
-    /// (ユーザー要望 2026-09-10)。**外す側も要る** ―― 選択を外す道はタイルを1枚ずつ
-    /// クリックし直すしかなく、100枚選んだあとに気が変わったときの逃げ道が無かった。
-    /// 形もアイコンも、書き出しウインドウ・履歴の整理・保存データの整理と揃えてある
-    /// (ExportWindowContent / HistoryCleanupWindow / LibraryCleanupWindow)。
-    let isAllSelected: Bool
-    /// 選べるものがあるか。空の棚では淡色にする(押しても何も起きない、を押す前に見せる)。
-    let canSelectAll: Bool
-    let onToggleSelectAll: () -> Void
-    /// ゴミ箱。一覧では選択したコレクションの削除、コレクションの中では選択した本の削除。
-    /// **編集モードのときだけ出す**(閲覧しているだけのときに削除の入り口を置かない)。
-    let deleteHelp: LocalizedStringKey
-    /// 選んだものが1つでもあるか。無いときはゴミ箱を淡色にする(押しても何も起きない、を
-    /// 押す前に見せる)。
-    let canDelete: Bool
-    let onDelete: () -> Void
-    /// 編集モード。**ゴミ箱を出すかどうかだけ**に効く。
-    ///
-    /// 当初は「＋」も編集モード中しか押せなかったが、やめた(ユーザー指摘 2026-09-09。帯の
-    /// ライブラリを編集モードから切り離したのと同じ話。WelcomeTopBar.canEditLibraries参照)。
-    /// 編集モードがあるのは、クリックの意味が変わる(開く/選ぶ)ことと、まとめて削除するための
-    /// 選択が要るからで、**足す操作にはどちらの事情も無い** ―― 棚を作る・本を入れるのは
-    /// この画面で最初にやることなのに、それがモードの奥に隠れていた。
-    @Binding var isEditing: Bool
+    /// 「＋」= いま開いているコレクションへ本を足す。**コレクションの中でだけ出す**(`collection` があるとき)。コレクションを
+    /// 作る「＋」は左ペインの見出しにある(2026-12-05、利用者の指摘: グループの「＋」が左ペインなのに、コレクションの「＋」が
+    /// 中央にあるのは不統一。左ペインの「＋」は入れ物を作り、ここの「＋」は開いているものへ中身を足す)。
+    var addHelp: LocalizedStringKey = "Add Books…"
+    var onAdd: () -> Void = {}
+    /// 「＋」を押せるか。フォルダと同期しているコレクションの中では false(手では足せない。BookCollection.isSynced)。
+    var canAdd = true
     @Binding var sort: ItemSortOption
     /// 並べ替えの基準として選ばせるもの。コレクションの中では「更新日時」を出さない
     /// (本の行には後から更新される情報が無いため。CollectionStore.items(in:sort:)参照)。
@@ -119,123 +121,59 @@ struct LibraryPaneControls: View {
     @Binding var size: CGFloat
     let sizeRange: ClosedRange<CGFloat>
     let sizeHelp: LocalizedStringKey
-    /// 歯車から設定するライブラリ(いま見ているライブラリ)。
-    let library: BookLibrary
-    /// いま中を開いているコレクション。nil(一覧)ならライブラリの設定、開いていれば
-    /// **そのコレクションの設定**が歯車から出る(ユーザー指示 2026-09-09。型コメント参照)。
+    /// いま中を開いているコレクション。開いていれば**そのコレクションの設定**の歯車を出す。nil(一覧)なら歯車は出さない
+    /// (コレクショングループの設定は左ペインのグループのボタンの右。2026-12-05)。
     var collection: BookCollection?
     /// 編集操作を許すか(シークレットウインドウではfalse)。
     let allowsEditing: Bool
+    /// ホームの表示の状態(列のいちばん右のインスペクタの出し入れのボタン。2026-12-05 から操作列の右端)。
+    let home: WelcomeLibraryState
     /// 歯車のポップオーバーを出しているか。持ち主は呼び出し側 ―― メニューバーの「ホーム」▸「ライブラリの設定…」
     /// 「コレクションの設定…」からも開くため(WelcomeLibraryState.menuRequest)。
     @Binding var isShowingSettings: Bool
 
     var body: some View {
         HStack(spacing: 6) {
-            if allowsEditing && isEditing {
-                SidePanelNavButton(
-                    systemName: "checkmark.rectangle.stack", isDisabled: !canSelectAll,
-                    help: "Select All / Deselect All"
-                ) {
-                    onToggleSelectAll()
-                }
-                SidePanelNavButton(
-                    systemName: "trash", isDisabled: !canDelete, help: deleteHelp
-                ) {
-                    onDelete()
-                }
-            }
-            SidePanelNavButton(
-                systemName: "plus", isDisabled: !allowsEditing, help: addHelp
-            ) {
-                onAdd()
-            }
-            WelcomeEditToggle(isEditing: $isEditing, isDisabled: !allowsEditing)
-            WelcomeSortMenu(option: $sort, fields: sortFields)
+            // 大きさのスライダー → 並べ替えの順(2026-12-05、利用者の指摘。ファイルブラウザ・スマートライブラリの操作列と揃えた ――
+            // それまではここだけ並べ替えが先で、画面を切り替えると 2 つの左右が入れ替わった)。3 つの画面とも、右から
+            // インスペクタ・(その画面だけの 1 つ: ここでは歯車、スマートライブラリでは束ねる)・並べ替え、その左にスライダー。
             // ネイティブのスライダーはつまみが白く、明るい面の上で見えなくなる。輪郭ではなく
             // 溝を敷く(panelControlWellのコメント参照)。
             Slider(value: $size, in: sizeRange)
                 .frame(width: 110)
                 .panelControlWell()
                 .help(sizeHelp)
-            // 設定。一覧ではライブラリ(カバーの見せ方)、コレクションの中ではそのコレクション
-            // (自動登録フォルダ)。**編集モードは条件にしない** ―― 棚の中身を変える操作では
-            // ないので、閲覧しているだけのときにも触れてよい。書き込みではあるので、
-            // シークレットウインドウでだけ塞ぐ。
-            SidePanelNavButton(
-                systemName: "gearshape", isDisabled: !allowsEditing,
-                help: collection == nil ? "Library Settings" : "Collection Settings"
-            ) {
-                isShowingSettings = true
-            }
-            .popover(isPresented: $isShowingSettings, arrowEdge: .bottom) {
-                if let collection {
-                    CollectionSettingsPopover(collectionID: collection.id)
-                } else {
-                    LibrarySettingsPopover(library: library)
+            WelcomeSortMenu(option: $sort, fields: sortFields)
+            // 本を足す「＋」は、この画面だけのボタンとして並べ替えの右へ(3 つの画面の操作列の並び ―― スライダー・表示・並べ替え・
+            // その画面だけのボタン・インスペクタ。CLAUDE.md)。それまでは列の左端にあり、画面を替えるとスライダーの位置がずれた。
+            if collection != nil {
+                SidePanelNavButton(
+                    systemName: "plus", isDisabled: !allowsEditing || !canAdd, help: addHelp
+                ) {
+                    onAdd()
                 }
             }
+            // コレクションの設定(自動登録フォルダ)。**コレクションの中でだけ出す**(2026-12-05、利用者の指示。それまでは一覧でも
+            // 同じ位置に歯車があり、コレクショングループの設定を出していた ―― そちらは左ペインのグループのボタンの右へ移した。
+            // CollectionSidebar)。書き込みなので、シークレットウインドウでだけ塞ぐ。
+            if let collection {
+                SidePanelNavButton(
+                    systemName: "gearshape", isDisabled: !allowsEditing, help: "Collection Settings"
+                ) {
+                    isShowingSettings = true
+                }
+                .popover(isPresented: $isShowingSettings, arrowEdge: .bottom) {
+                    CollectionSettingsPopover(collectionID: collection.id)
+                }
+            }
+            // いちばん右はインスペクタ(右ペイン)の出し入れ(どの画面でも操作列の右端)。
+            HomeInspectorToggleButton(state: home)
         }
-    }
-}
-
-/// 編集モードのトグル。選択中の見た目はサイドパネルのモードスイッチャと同じ
-/// (アクセント地 + 反対色の縁)。
-private struct WelcomeEditToggle: View {
-    @Binding var isEditing: Bool
-    let isDisabled: Bool
-    /// 押している間の地の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
-    @Environment(\.appearsActive) private var appearsActive
-
-    var body: some View {
-        Button {
-            isEditing.toggle()
-        } label: {
-            Image(systemName: isEditing ? "checkmark" : "pencil")
-                .font(.system(size: 15, weight: .medium))
-                // 押していないときは地がほぼ無いので輪郭を掛ける。押している間は不透明な
-                // アクセント地があるので掛けない(SidePanelModeSwitcherと同じ判断)。
-                .panelOutlinedContent(isEnabled: !isEditing)
-                .frame(width: PanelIconButtonLabel.width, height: PanelIconButtonLabel.height)
-                .background(
-                    RoundedRectangle(cornerRadius: PanelIconButtonLabel.cornerRadius, style: .continuous)
-                        .fill(isEditing ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear)
-                )
-                .panelOutlinedAccent(
-                    in: RoundedRectangle(
-                        cornerRadius: PanelIconButtonLabel.cornerRadius, style: .continuous
-                    ),
-                    isEnabled: isEditing
-                )
-                // 前景色は押している間(不透明な地の上)だけ指定する。ふだんも`Color.primary`を指定していたので、
-                // 押せないとき(シークレットウインドウ)の SwiftUI の淡色表示が打ち消され、押せそうに見えていた
-                // (PanelIconButtonLabel と同じ落とし穴。2026-09-19 の総点検)。
-                .modifier(WelcomeEditToggleForeground(isEditing: isEditing, color: SelectionEmphasis.foreground(isActive: appearsActive)))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        // 押している間はチェックマーク(=このモードを抜ける)なので、説明も入れ替える。
-        // 「編集」のままだと、編集モード中に押すと何が起きるのかが読めない。
-        .help(isEditing ? "Done" : "Edit")
     }
 }
 
 /// 並べ替えメニュー。基準と向きを区切り線で分けた2つのPickerにするのは、サイドパネルの
 /// 並べ替え(SidePanelSortMenu)と同じ理由 ―― チェックマークの位置と字下げをSwiftUIに任せる。
-private struct WelcomeEditToggleForeground: ViewModifier {
-    let isEditing: Bool
-    let color: Color
-
-    func body(content: Content) -> some View {
-        if isEditing {
-            content.foregroundStyle(color)
-        } else {
-            content
-        }
-    }
-}
-
 private struct WelcomeSortMenu: View {
     @Binding var option: ItemSortOption
     let fields: [ItemSortOption.Field]

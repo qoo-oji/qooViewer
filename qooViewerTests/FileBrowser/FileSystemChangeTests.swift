@@ -118,6 +118,22 @@ struct FileSystemChangeTests {
         #expect(received.first?.relocatedPath(for: "/v/a") == "/v/c")
     }
 
+    @Test("アプリの外での移動の知らせはまとめず、同じ時点の写しのまま配る(まとめると印が落ちてつないで当てていた。段 6)")
+    func centerKeepsFoundChangesApart() {
+        let center = FileSystemChangeCenter()
+        var received: [FileSystemChange] = []
+        let subscription = center.changes.sink { received.append($0) }
+        defer { subscription.cancel() }
+        let a = URL(fileURLWithPath: "/v/a"), b = URL(fileURLWithPath: "/v/b"), c = URL(fileURLWithPath: "/v/c")
+        center.report(FileSystemChange(created: [a]))
+        center.report(.foundOutsideTheApp([.init(from: a, to: b), .init(from: b, to: c)]))
+        center.flush()
+        #expect(received.count == 2)
+        #expect(received.first?.isFoundOutsideTheApp == false)
+        #expect(received.last?.isFoundOutsideTheApp == true)
+        #expect(received.last?.relocatedPath(for: "/v/a") == "/v/b", "同じ時点の写しなのでつながない")
+    }
+
     // MARK: エンジン
 
     @Test("エンジンは、済んだ操作を種類ごとに知らせる(作った・移した・名前を変えた・ゴミ箱へ送った・戻した)")
@@ -190,7 +206,7 @@ struct FileSystemChangeTests {
         let intoTrash = try #require(received.replacedIntoTrash.first)
         #expect(received.replacedIntoTrash.count == 1)
         #expect(intoTrash.from == destination.appendingPathComponent("a.txt"))
-        #expect(MountTable.path(BookExistenceProbe.comparablePath(intoTrash.to.path), isAtOrUnder: BookExistenceProbe.comparablePath(trash.path)))
+        #expect(MountTable.path(MountTable.comparable(intoTrash.to.path), isAtOrUnder: MountTable.comparable(trash.path)))
     }
 
     // MARK: ファイルブラウザの状態
@@ -386,5 +402,23 @@ struct FileSystemChangeTests {
         deinit {
             pasteboard.releaseGlobally()
         }
+    }
+
+    @Test("知らせは届いた順に配る(外での移動を見つけた後に届いたアプリの中の操作は、その後)")
+    func changesAreDeliveredInReportOrder() {
+        let center = FileSystemChangeCenter()
+        var delivered: [FileSystemChange] = []
+        let subscription = center.changes.sink { delivered.append($0) }
+        defer { subscription.cancel() }
+        let a = URL(filePath: "/books/a.cbz"), b = URL(filePath: "/books/b.cbz"), c = URL(filePath: "/books/c.cbz")
+        let before = URL(filePath: "/books/x.cbz"), after = URL(filePath: "/books/y.cbz")
+        center.report(FileSystemChange(relocations: [.init(from: before, to: after)]))
+        center.report(.foundOutsideTheApp([.init(from: a, to: b)]))
+        center.report(FileSystemChange(relocations: [.init(from: b, to: c)]))
+        center.flush()
+
+        #expect(delivered.count == 3)
+        #expect(delivered.map { $0.relocations.first?.from.path } == [before.path, a.path, b.path])
+        #expect(delivered.map(\.isFoundOutsideTheApp) == [false, true, false])
     }
 }

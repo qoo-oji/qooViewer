@@ -240,14 +240,15 @@ creation on 2026-10-06 — inside FileIO `Task.isCancelled` is always false, so 
 `BookLoader.checkLoadCancellation()`) — **and never runs synchronously on
 the main actor either** (decision 18 of the 2026-10-04 audit: e.g. `FolderAccessStore` matches grants by the path recorded in the
 bookmark data and resolves only the one just added, instead of resolving every grant on main). **Saved-data rows get their
-identifier, fingerprint and bookmark from `MangaBook.sourceFacts`** (`BookSourceFacts`, gathered on `FileIO` when a book is opened or
-loaded for editing/import, 2026-10-11) — code that rebuilds a `MangaBook` must carry `sourceFacts` (the viewer's `prepareBook` once
+fingerprint, and the file record gets the book's identifier and bookmark, from `MangaBook.sourceFacts`** (`BookSourceFacts`, gathered on
+`FileIO` when a book is opened or loaded for editing/import, 2026-10-11; since generation 9 the rows hold no identifier/bookmark columns) —
+code that rebuilds a `MangaBook` must carry `sourceFacts` (the viewer's `prepareBook` once
 dropped it and every layout/bookmark write queried the file on main), and book-less writes (cover choices, metadata) take
 `BookRowAnchors` built on `FileIO` (`anchors:`), never a URL to stat on main; the Debug build logs a fault when a write falls back to
 querying the file (docs/06「行に添える手がかりはメインの外で」).
 
-**SwiftData persistence**: `BookmarkStore`, `LayoutStore`, `BookMetadataStore`, and
-`CollectionStore` (ViewModels/) all share a
+**SwiftData persistence**: `BookmarkStore`, `LayoutStore`, `BookMetadataStore`,
+`CollectionStore` and `FileRecordStore` (ViewModels/) all share a
 single `ModelContext` (`QooViewerApp.modelContainer.mainContext`), constructed once in
 App/QooViewerApp.swift and injected via `.environmentObject`/`.modelContext` everywhere. Do not create
 additional/separate `ModelContext` instances for these models — a prior split-context design caused
@@ -317,28 +318,74 @@ read** (`AppPreferences.storedDouble`; a `1e30` in a backup trapped `UInt64(…)
 the two retention limits. Details in `docs/06-persistence.md` and
 `docs/08-export-and-import.md`.
 
-**Welcome screen (UI name: 「ホーム」 / "Home" since 2026-09-15; code keeps `Welcome*`, and the file browser's home directory is "Home Folder" / 「ホームフォルダ」) = the bookshelf (libraries / collections)**: `Views/Welcome/` plus `CollectionStore`,
+**Welcome screen (UI name: 「ホーム」 / "Home" since 2026-09-15; code keeps `Welcome*`, and the file browser's home directory is "Home Folder" / 「ホームフォルダ」) = the bookshelf (collection groups / collections)**: `Views/Welcome/` plus `CollectionStore`,
 `CollectionCoverStore` (covers on disk under Application Support — not a cache, never evicted),
 `CollectionCoverExtractor` (one app-wide queue) and `CollectionAutoFolderScanner` + `FolderChangeWatcher`
-(FSEvents). Covers are stored uncropped; aspect ratio / crop anchor are per-library and applied at draw
-time. The auto-add folder holds a *path only* — folder permission stays with `FolderAccessStore`. **Clicks,
+(FSEvents). **UI names since 2026-12-05 (user decision): the feature is 「コレクション」 / "Collections" and a library is a
+「コレクショングループ」 / "Collection Group"** — only the UI strings changed; code names (`BookLibrary`, `WelcomeLibraryState`,
+`libraryFeatureEnabled`, the "library" wording in this file), preference keys and saved-data JSON keys keep "library", and the
+smart library is not renamed. The default group's name follows the display language; the old default names 「ライブラリ」/"Library"
+only make an old backup merge into the default group on import (`BookLibrary.importMergeNames`); they are not blocked when
+creating or renaming a group, because the user may choose that name. A group is the default group only by its `usesDefaultName`
+flag — no row is ever "adopted" as the default by its name (`adoptDefaultLibraryName` was removed 2026-12-06: it turned a user's own
+group named like the new default into the default group). Covers are stored uncropped; aspect ratio / crop anchor
+are per-library and applied at draw time. The auto-add folder holds a *path only* — folder permission stays with `FolderAccessStore`.
+**A collection can sync with its auto-add folder (2026-12-05, user decision; `BookCollection.autoFolderSyncs`, default OFF = add
+only, as before; the Collection Settings toggle "Sync with This Folder"; docs/14)**: a synced collection (`isSynced`) mirrors the
+folder (details below; registration only, never the book's saved data; an empty folder keeps an empty collection) and takes no
+manual adds/removes (dim with `isSynced`, or refuse with
+`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`; a new entry point that adds to or removes from a collection must check
+it, saved-data import included). The scanner only adds. **Sync has no existence logic of its own** and **follows the existing spec (docs/14「同期」, agreed
+2026-12-06): it only ever adds automatically; everything it would remove goes through a review list.** After each existence refresh,
+while the sync folder exists at its path, books whose `BookLocation` is `.found` outside the folder or `.missing` (not in the Trash) are
+flagged (`syncReviewItems`), and the sync folder's situation comes from the shared file judgement of its file record
+(`CollectionStore.SyncFolderStatus`, since stage 5 of the 2026-12-06 file identity work): present → review books; missing → flagged as a
+deletion candidate; moved (the shared relocation rewrites the path), in the Trash, offline or unverifiable → nothing. A bar inside
+the collection ("Review…") and a sidebar mark open the **same sheet as the launch missing-book sweep** (`MissingBooksCleanupSheet`, one
+list for all synced collections — `syncReviewSweep`; per-row checkboxes; `DataUndoStack.applyMissingBookSweep`, one undo step).
+**Auto-add folders (both modes) are registered as real paths through the shared registration** (`CollectionStore.AutoFolder`, made only by
+`AutoFolder.prepared` — `FileRecordStore.prepareFolderSettings` → `FileRegistration.inspect`: links in the middle resolved by the OS, a link
+itself / alias / item in the Trash refused with the shared message — or, when copying a written path such as a backup, by
+`AutoFolder.recorded(path:)`, which touches no file and lets the judgement respell it). Until 2026-12-07 it had its own link walker
+(`AutoFolder.canonical`) that accepted a link itself and stopped at network shares; on a share with a link it spelled paths differently from
+secret folders, so books found by the scan could slip past the secret-folder match (user decision, coverage matrix R6/R8). The sync
+review therefore compares the folder and the books' resolved paths directly (no link resolving or case folding at refresh time).
+Out of scope for sync reviews (docs/14「範囲外」; misjudgments only add or omit a row in the review list): symlinked book files inside
+the folder, a share path typed in another case, a folder recreated at the old path after a move (the bookmark resolves to the path),
+a renamed sync folder on a volume without persistent IDs (exFAT/FAT32/NAS — it reads as missing; the user locates it). No automatic removals, no grace periods, no notices;
+misjudgments of the existing resolvers only add or omit a row in the list. The sync choice is exported (`autoFolderSyncs` in the JSON) and
+imported only into newly created collections. **Clicks,
 selection and keys are the same on every Home grid** (2026-09-27, `docs/plans/home-interaction-design.md`): click selects,
 double-click/Return/⌘↓ opens, ⌘↑/Esc leaves a collection or group, ⌘/⇧ click, marquee, arrows, type-select
 (`GridSelection`, `HomeGridInteraction`; the setting `homeOpensWithSingleClick` makes a plain click open on the shelf and the
-smart library's grid, never in the file browser or the smart library's list, which share the file browser's parts). Edit mode no longer changes clicks: it only decides what a drop means (open vs.
-create/add — and a drop on a tile adds to that collection), shows the select-all/trash buttons and the delete items, and the
-header rename; creating/adding/renaming are not gated on it (the user kept edit mode on purpose: without it, people who drop
-to open would lose drop-to-create). **「直前の本へ戻る」** (2026-09-28): the leftmost item of every Home top bar (and the top-left of the classic screen) reopens the book this
-tab last opened, and a narrow `clock.arrow.circlepath` button right next to it drops down the history (`RecentBooksPopover`; the only history button on the bar since 2026-09-28), from `AppState.lastOpenedBook` — a per-window, in-memory record (never written to disk, so private windows have it too; the button is
+smart library's grid, never in the file browser or the smart library's list, which share the file browser's parts). **There is no
+edit mode (removed 2026-12-05, user decision; it had survived 2026-09-27 only because, with no other drop target, people who drop to
+open would have lost drop-to-create)**: what a drop means is decided by where it lands — the centre always opens (collection tiles
+and the inside of a collection included), a collection row in the left pane adds to that collection (books dragged from the centre
+too; add only, never move), the left pane's Collections header / list background creates collections
+(`WelcomeDropHandling.createCollections(fromDropped:)`, dropped if Home was left meanwhile — `WelcomeLibraryState.creationEpoch`);
+Delete… / Remove from Collection are always in the context menus (dimmed in private windows), the Delete key does the same in both
+grids, ⌘A selects all. Do not reintroduce a mode for these.
+**The Home has no top bar (removed 2026-12-05, user decision)**: every non-classic Home screen has a left pane whose top is the same
+button row (`HomeLeftPaneHeader` in `HomeLeftPane`: last book, history, Open Book… only while the file browser is off, then one
+mode button per *enabled* feature — a lone enabled feature still gets its button; no special case for file-browser-only Home), the
+left pane width is one per-window value shared by the three screens (`WelcomeLibraryState.leftPaneWidth`), and the inspector toggle
+sits at the right end of each screen's control row. The control rows keep the same order on the three screens (size slider, view
+mode, sort, a screen-specific button, inspector) and put the search field in the middle (the file browser shows no folder name there —
+the window title has it). **The Collections screen's left pane (`CollectionSidebar`)** holds the collection-group buttons (click
+again = back to the collection list; gear on hover and in the context menu = `LibrarySettingsPopover`; "+" in the section header)
+and a text-only list of the selected group's collections ("All Collections" first; one click opens; same context menu as the tile;
+↑↓ move, Tab switches with the grid; "+" in the header creates a collection — the centre's "+" exists only inside a collection, for
+adding books); group create/rename/delete sheets live in `CollectionGroupDialogs` on `WelcomeView`'s background so the Home menu
+reaches them from any screen (handling such a request first switches to the Collections screen, the only place groups are visible). **「直前の本へ戻る」** (2026-09-28): the leftmost button of that row (and the top-left of the classic screen) reopens the book this
+tab last opened, and a `clock.arrow.circlepath` button right next to it drops down the history (`RecentBooksPopover`; the only history button on Home since 2026-09-28), from `AppState.lastOpenedBook` — a per-window, in-memory record (never written to disk, so private windows have it too; the button is
 also dimmed while the book cannot be reopened, 2026-09-29 — `AppState.lastBookAvailability`: a failed reopen, or not at the path it was
 opened from, rechecked on `FileIO` only while the button is on screen; `LastBookPresence` answers "absent" only for ENOENT/ENOTDIR or an
-unmounted volume, and a book that came back is enabled again);
-with no top bar and only the file browser, `WelcomeView`'s onAppear instead makes the browser select that book, but only after `closeBook`
-(`AppState.takeLastBookForHomeSelection`), never after a failed load. The welcome screen has a second mode, the **file browser** (`WelcomeLibraryState.mode`, `Views/FileBrowser/`,
-`FileBrowserState` one-per-window — its place is a `FileBrowserLocation` (computer / recents / folder; `currentFolder` stays nil for the
-first two, so everything that refuses writes for "no real folder" covers both); the tree's optional first row **「最近の項目」**
-(`fileBrowserShowsRecents`, default OFF, hidden in private windows) lists `RecentFilesStore.entries` newest-first and ignores the sort,
-2026-09-28 — its sort key/direction are the side panel's `AppPreferences.folderBrowserSortKey`/`…Direction`, shared on purpose, while "folders first" stays separate — `FavoriteLocationStore`): list, tree and icons are AppKit (`NSTableView`/`NSOutlineView`/`NSCollectionView` — the icon view was moved off SwiftUI on 2026-09-15 so all three share the same drop, menu, key and rename paths), listing runs on `FileIO` (never `Task.detached`), and new tabs/windows receive a folder through
+unmounted volume, and a book that came back is enabled again). The welcome screen has a second mode, the **file browser** (`WelcomeLibraryState.mode`, `Views/FileBrowser/`,
+`FileBrowserState` one-per-window — its place is a `FileBrowserLocation` (computer / folder; `currentFolder` is nil for the computer,
+which is what "no real folder" write refusals key on; the tree's optional 「最近の項目」 row and its `recents` location, 2026-09-28,
+were removed on 2026-12-05 once every Home got the history button — do not add another non-folder location without that weight) —
+its sort key/direction are the side panel's `AppPreferences.folderBrowserSortKey`/`…Direction`, shared on purpose, while "folders first" stays separate — `FavoriteLocationStore`): list, tree and icons are AppKit (`NSTableView`/`NSOutlineView`/`NSCollectionView` — the icon view was moved off SwiftUI on 2026-09-15 so all three share the same drop, menu, key and rename paths), listing runs on `FileIO` (never `Task.detached`), and new tabs/windows receive a folder through
 `WindowContentRequest.browse` (the value type of the book `WindowGroup`s). Every write operation (copy/cut/paste, trash, compress/extract,
 new folder, rename, bulk rename, undo/redo) goes through `FileBrowserOperations` (one per `FileBrowserState`, serial, confirmations via
 `FileBrowserOperationPresenting`), which is also the one place that refuses them while read-only mode is on — or the file browser feature is off —
@@ -374,7 +421,7 @@ each state gets a private center/clipboard and `AppStores` does not subscribe. O
 `FileOperationOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
 "restore" checks `inUsePaths` too; matching folds case through `FileOperationService.comparisonKey` — a replace target arrives in the
 source's spelling — and the engine confirms by `FileIdentity`, never raw path strings, 2026-10-04 review R3-1), and a book whose bookmark resolves into the Trash counts as missing
-(`BookLocationResolver.isInTrash`; entry points that open a book from saved data filter with `outsideTrash`, and `AppState.open` never
+(`FileIdentityChecks.isInTrash`; entry points that open a book from saved data filter with `outsideTrash`, and `AppState.open` never
 relocates saved data to a path in the Trash). Audit and rationale: `docs/plans/fs-ui-consistency-audit.md`, docs/15「アプリ自身の変更の知らせ」.
 Tab / ⇧Tab moves keyboard focus between the tree and the list/icon view through `FileBrowserState.requestFocus`
 (the AppKit lists never reached each other through the key view loop; a Tab from the right pane reveals the current folder's row through
@@ -435,19 +482,23 @@ returned picture of another aspect is resampled (2026-09-29); a change in how vi
 raises the TCC dialog or blocks for 30 s (docs/15 「サンドボックスと TCC の約束」). Design in `docs/15-file-browser.md`,
 remaining stages and the handoff in `docs/plans/file-browser-plan.md`.
 **A folder book's page keys (`PageRef.sortKey`) are absolute paths**, so everything that rekeys a moved book
-(`reconcileBookIDIfMoved`, `applyBookRelocation`, `BookRecordRelocator`) must also rewrite the page keys stored with it —
+(`applyBookRelocation` — also used when an opened book is found moved —, `BookRecordRelocator`) must also rewrite the page keys stored with it —
 `PageLayoutOverride.pageKey`, `coverPageKey` / `shelfCoverPageKey`, `Bookmark.pageKey`, `BookReadingState.lastPageKey` — through
 `PageKeyRelocation` (2026-09-21; before that only `bookID` moved and per-page layout and cover choices silently fell off). New
 page-keyed persisted data must join that list (docs/06「移動・リネームへの追従」). **Moves made outside the app are followed too**
-(2026-09-22): the collection existence check (`CollectionStore.onBooksFoundAtNewPaths`), a post-launch `ExternalMoveSweeper` and the Edit
+(2026-09-22): the collection existence check (since 2026-12-06 the shared judgement of `FileRecordStore`, whose found moves go through
+`FileSystemChangeCenter` like in-app moves — `AppStores.reportFoundRelocations`; since stage 3d it judges *every* record at launch, app
+activation and volume mount/unmount — `FileRecordStore.startAutomaticJudgement`, replacing the launch-only `ExternalMoveSweeper`) and the Edit
 Metadata window feed books whose bookmark resolves elsewhere into `BookRecordRelocator` (skipping books open in a viewer and the Trash);
-opening a moved book relocates all four stores *and* the reading position from whatever old path any store found; path-only folder settings
-(secret folders, smart library folders, auto-add folders) follow through `FolderSettingBookmarks`. Such found moves are a snapshot and go
+opening a moved book relocates all four stores *and* the reading position from the old path its file record (looked up by inode + volume
+UUID) holds; folder settings (secret folders, smart library folders, auto-add folders, favorites, auto rename targets) are file records too and
+follow through the same found-move notice. Such found moves are a snapshot and go
 through `FileSystemChange.foundOutsideTheApp` (applied simultaneously, never chained — chaining `[1→2, 2→3]` gave volume 1's data to volume 3);
 in-app changes stay chained. Which rows move is decided after the
 move (`BookRelocationPlan.moves`), a "Replace" destination's old rows move to the replaced item's Trash path (`replacedIntoTrash`) and back
 on undo (`returnedFromTrash`) — only rows of an item not trashed are erased (`FileSystemChange.replaced`), and "is it there *at this
-path*" is `BookExistenceProbe.locateAtRecordedPath` — plain `evaluate()` follows the bookmark and says "exists" for an old path. **What
+path*" is the shared judgement (`FileRecordStore.judgeForUse`, step 1 = the recorded path; a bookmark that resolves elsewhere is
+"moved", never "exists") — the per-window `BookExistenceProbe.locateAtRecordedPath` was removed in stage 3d. **What
 counts as a book** is one rule (`ShelfFolderResolver.isBookEntry`: rule 1 images inside, rule 2 chapter folders; packages never) shared by
 shelves, siblings and `SmartLibraryScanner`; non-book folders' saved data is erased at launch (`NonBookFolderSweeper`), but only for folders
 confirmed by reading every child (`BookExistenceProbe.isNonBookFolder` — "could not read" is never "not a book"). When a feature
@@ -460,12 +511,13 @@ cover extraction/existence check); the menu bar's **Home** menu (2026-09-15) rea
 items (Home menu; file-browser items in File/Edit; View menu swapped while Home is shown) read per-window values from
 `MenuCheckmarkState.homeMenu` / `.fileBrowserSelection`, and anything that needs a sheet/alert owned by a view goes
 through `WelcomeLibraryState.menuRequest` (docs/09「メニューバーのホーム画面の項目」). **The whole library feature can be
-switched off at run time** (Settings ▸ General ▸ "Enable Libraries", `AppPreferences.libraryFeatureEnabled`, default ON;
-2026-09-21): Home shows only the file browser (no top bar, `WelcomeLibraryState.mode` pinned to `.browser`), the library
+switched off at run time** (Settings ▸ General ▸ "Enable Collections" — "Enable Libraries" until 2026-12-05 —,
+`AppPreferences.libraryFeatureEnabled`, default ON; 2026-09-21): Home shows only the other enabled features (with only the file
+browser left, `WelcomeLibraryState.mode` is pinned to `.browser`), the library
 items leave the Home menu, the file browser context menu and the side panel, and the library-only background work stops —
 existence refresh, cover extraction and its launch preparation, auto-folder scanning and FSEvents, launch sweeps, the Home
 menu directory, collection reconciliation on book open. What stops and what deliberately does not (`BookRecordRelocator`,
-saved-data import/export/cleanup, following a moved book on open — `reconcileBookIDIfMoved` on all four stores together —
+saved-data import/export/cleanup, following a moved book on open — all four stores together, from the file record —
 and the "books this app knows" lookups behind Edit Metadata / Export / cleanup) is listed on `AppStores.applyLibraryFeature`;
 **new library-only work must check the flag there too**, and must not fetch `CollectionItem`s while it is off — what stays on
 is only work that keeps saved data correct or a user action from failing. Work already running when a flag goes off re-checks it after
@@ -484,10 +536,11 @@ Smart Library", `AppPreferences.smartLibraryFeatureEnabled`, 2026-09-22; see the
 together pick the Home layout in one place, `WelcomeLibraryState.constrained(_:library:fileBrowser:smart:)`: a disabled
 feature's mode is never shown (fallback order shelf → browser → smart), all three off = `WelcomeMode.classic`, the
 pre-bookshelf welcome screen restored as `ClassicWelcomeView` (and no Home menu; the side panel is shown there without a
-book, as in v1.42 — `ContentView.isSidePanelSuppressedForWelcome`). The top bar shows only with the library or the smart
-library on (`showsTopBar`); with the file browser off, the toggle's place is taken by Open Book… alone (the v1.50–v1.56 Open from History
-button was folded into the history button next to 「直前の本へ戻る」 on 2026-09-28), with the library off the chips and ＋ go. Top-bar buttons and Home-menu toggles go through `selectMode` (pressing the current mode's
-button keeps it — until 2026-09-23 it went to another enabled mode, which the user found wrong; the shelf is reached by a library chip). `.classic` is never a user choice; a mode forced by a flag change is not saved, one
+book, as in v1.42 — `ContentView.isSidePanelSuppressedForWelcome`). The left pane's button row shows a mode button only for an
+enabled feature; with the file browser off, an Open Book… button joins the last-book and history buttons (the v1.50–v1.56 Open from
+History button was folded into the history button on 2026-09-28). The mode buttons and Home-menu toggles go through `selectMode` (pressing the current mode's
+button keeps it — until 2026-09-23 it went to another enabled mode, which the user found wrong; the Collections button returns to
+the group and collection that were shown when the screen was left). `.classic` is never a user choice; a mode forced by a flag change is not saved, one
 the user picks is (even while some feature is off). The 8 combinations are tabled in docs/plans/feature-toggle-audit.md and
 run by `LibraryFeatureToggleTests.everyCombinationOfTheThreeFlags`. New file
 browser entry points must check the flag (docs/15「ファイルブラウザ機能の ON/OFF」) — including `Window` scenes, which add
@@ -598,7 +651,7 @@ readers, so a tag changed in Finder or the inspector reaches the filter only the
 (user decision), so the next normal window can open on the smart library and record — when verifying on the real app, set `qooViewer.welcome.mode` before each launch and read which window wrote.
 **Home inspector (2026-09-30; `Views/Welcome/Inspector/`, docs/14「インスペクタ」)**: a Finder-preview-like right pane next to the
 file browser / smart library / library, one per-window flag shared by all three (`WelcomeLibraryState.isInspectorShown`, View ▸ Show/Hide
-Inspector ⇧⌘P, a button at the right end of the top bar — or of the file browser's header when there is no top bar), absent in `.classic`.
+Inspector ⇧⌘P, a button at the right end of each screen's control row), absent in `.classic`.
 It shows the selection (`HomeInspectorSubject`): a book's collection cover with the old metadata sheet's cover editing
 (`BookCoverEditAreas.swift`), name, the metadata fields (written when a field loses focus or the pane goes away), and Finder's info rows;
 non-books get Finder-like previews (thumbnail provider → QuickLook → system icon, never reading unentered/remote locations). Private
@@ -760,6 +813,34 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   既存の 1 件(ルートのフォルダ名、`8adb1d9` 以降の履歴)はユーザー判断で履歴に残してある。
   詳細は `docs/02-project-and-build.md`「CI」と `docs/plans/file-browser-study.md` §1。
 
+- **No feature manages file or folder paths on its own** (2026-12-06, user decision). Recording a path / symlink-resolved path /
+  bookmark / inode / device number / volume UUID, deciding whether an item is there or what happened to it, following moves, renames,
+  deletions and the Trash, and normalizing or comparing paths must all go through one common procedure — one identity record per file or
+  folder that every feature references, never a copy per feature or per row. **The common procedure exists** (2026-12-06, stages 0–9 of
+  `docs/plans/file-identity-plan-2026-12-06.md`; how to use it: docs/06「ファイル・フォルダの同定」): the record `FileRecord` held by
+  `FileRecordStore` (keyed by the real path), registration `FileRegistration.inspect` (refuses links, aliases and Trash items), judgement
+  `FileJudgement` (path → bookmark → volume), relocation through `FileSystemChange`, `FileLocating` ("Locate…"), `StoredBookLocator` (the
+  only way from saved data to a URL), and `PathSpellings` (link spellings mapped to real paths before string comparisons). A feature keeps
+  only the path and reads everything else from the record. **New code that reads a record by path must add its paths to
+  `AppStores.pruneUnreferencedFileRecords`**, or the launch prune deletes that record (and its bookmark — the permission). Saved-data rows
+  hold no identity columns since generation 9; older stores are copied into records by `StoreHintMigration` *before* the store is opened
+  with the current schema (SwiftData drops removed columns at open) — **removing a persisted column needs the same copy-before-open step**.
+  **Folder access permissions are a mark on the folder's record** (`FileRecord.keepsAccessOpen`, generation 10, stage 10 on 2026-12-07 —
+  `docs/plans/file-identity-stage10-worktable-2026-12-07.md`): `FolderAccessStore(fileRecords:defaults:)` opens the marked records, follows
+  relocations and judgement passes (missing/in-Trash permissions are closed, unverifiable ones keep trying), and the old UserDefaults list
+  (`qooViewer.grantedFolderBookmarks`) is only a carrier — adopted into records at launch and written out before a full reset deletes the store.
+  The test host must never adopt it (it once rewrote the developer's Debug permissions, and the disposable-volume tests rely on the Debug `/` permission).
+  Propose extending the common procedure instead of adding per-feature path handling; the pre-unification inventory is
+  `docs/plans/file-identity-inventory-2026-12-06.md`.
+- **A feature spec covers every user × event cell** (2026-12-07, user decision, after PR #5's review loop passed ten rounds because the
+  file-identity spec was not exhaustive). A spec for a mechanism or feature that other features use is written as a table with a heading
+  「使う側 × 出来事」: one row per user of it (from the inventory — every feature, not a sample), one column per event, single *and*
+  sequential (Trash → undo, moving onto something already there, Replace, a change while waiting), and in every cell the result the user
+  sees, or the reason it is out of scope. Every cell is agreed before implementation and gets a test; reviews are asked cell by cell, and a
+  review loop ends when every cell is covered, not when a sampled review reports nothing. Never start implementing with part of the spec left
+  "to decide later". A cell a review finds that the spec does not cover is asked about and added to the spec before any code changes. The
+  local hooks `~/.claude/hooks/qooviewer_spec_matrix.py` (a `docs/plans/*spec*-YYYY-MM-DD.md` without that table cannot be committed) and
+  `qooviewer_review_triage.py` enforce this; the PR #5 table is `docs/plans/file-identity-coverage-matrix-2026-12-07.md`.
 - **Do not update README.md/MANUAL.md/CHANGELOG.md, and do not run `git commit`, unless explicitly
   instructed for that specific change.** Likewise, do not create release tags (e.g. `vX.YY`) unless
   explicitly instructed. **A request to "update the documentation" (ドキュメントを更新) is such an
@@ -818,7 +899,8 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   `(_:locale:report:)`, which names why (volume not connected / in the Trash / missing) the same way at every entrance.
 - **Deleting saved data the user made is undoable** (2026-09-27): bookmarks, history, collections/libraries and removal from a
   collection go through `DataUndoStack` (per book window, `\.dataUndoStack`; tool windows use `ownsDataUndoStack()`), which snapshots
-  the values before deleting and re-creates identical rows on ⌘Z. New user-facing deletions of saved data should do the same; files
+  the values before deleting and re-creates identical rows on ⌘Z — restoring what it can and listing what it could not, with the reason,
+  in a sheet (`DataUndoOutcome.shortfalls` → `DataUndoShortfallSheet`; 2026-12-06). New user-facing deletions of saved data should do the same; files
   that cannot be rebuilt (collection covers) are removed only when the step leaves the stack (docs/09「その他の小さな約束」).
 - **Private windows record nothing; their write items are dimmed, never removed** (user decision 2026-09-23 — an item
   disappears only when the feature it uses is switched off). What a private window must not write is listed on
@@ -869,7 +951,7 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   key — and, for AppKit lists, while that list is first responder — grey otherwise, as in macOS; 2026-09-19), never
   `Color.accentColor` directly; drop-target highlights and state colours stay accent (docs/15「選択の強調」).
   **In a window that is not key, Home's bars and left panes are dimmed to 50% and its content is not** (Finder's split, user
-  decision 2026-09-30): a new top bar, control row or left pane on Home gets `.dimsInInactiveWindow()` on its container
+  decision 2026-09-30): a new control row or left pane on Home gets `.dimsInInactiveWindow()` on its container
   (`unless:` while a drop target inside it is hovered); covers, captions, list rows and the path bar get nothing. Measured on
   macOS 27: only a `.sourceList` outline dims by itself (cells at 50%) — SwiftUI buttons, menus and text never do
   (docs/15「後ろのウインドウで薄くするもの」).

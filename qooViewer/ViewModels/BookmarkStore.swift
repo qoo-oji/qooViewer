@@ -140,6 +140,9 @@ final class BookmarkStore: ObservableObject {
         if bookSort != bookSortOption { bookSortOption = bookSort }
     }
 
+    /// 同定の記録(行に手がかりを書いたら、同じ値で記録を作る ―― FileRecordStore.adoptIfMissing)。AppStores が渡す。
+    weak var fileRecords: FileRecordStore?
+
     init(modelContext: ModelContext) {
         self.modelContext = modelContext
         self.sortOption = ItemSortOption(
@@ -315,53 +318,6 @@ final class BookmarkStore: ObservableObject {
         }
     }
 
-    /// ユーザー要望: ブックマークが付いている本が、同一ボリューム内で移動・リネームされた場合
-    /// でもブックマークを引き継げるようにしたい(ボリュームを跨いだ移動は諦める)。
-    ///
-    /// 現在のbookID(パス)のブックマークが1件でも見つかれば、移動していない(または既に
-    /// 追従済み)とみなして何もしない。見つからない場合、この本のファイルノード識別子
-    /// (登録済みのBookmark.inodeNumber/volumeDeviceNumber)と一致するブックマークを探し、
-    /// 見つかればそれらすべてのbookIDを現在のパスへ書き換える。AppState.open(url:)から、
-    /// 本を開くたびに呼ばれる想定。
-    /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
-    @discardableResult
-    /// - Parameter knownIdentifier: 呼び出し側が求めた本の識別子(本を開いたとき、5 つのストアへ同じ値を渡す ―― 求めるのは
-    ///   ボリュームへの問い合わせなので 1 回で済ませる。2026-09-25 の監査)。省けばここで求める。
-    func reconcileBookIDIfMoved(book: MangaBook, knownIdentifier: FileNodeIdentifier?? = nil) -> String? {
-        guard (bookmarksByBookID()[book.id] ?? []).isEmpty else { return nil }
-        guard let identifier = knownIdentifier ?? FileNodeIdentifier.current(for: book.sourceURL) else { return nil }
-        let candidates = allBookmarks().filter { $0.bookID != book.id && $0.fileNodeIdentifier == identifier }
-        guard !candidates.isEmpty else { return nil }
-        // 同じiノードを指すブックマークが、過去の複数のパスに分かれて残っていることもありうる。
-        // 書き換えでbookIDを失う前に、現在のbookIDごとに仕分けておく(キャッシュ辞書のキーは
-        // bookIDそのものなので、旧キーから正しく取り除くために必要)。
-        let candidatesByOldBookID = Dictionary(grouping: candidates, by: \.bookID)
-        // 通知に載せる「元のパス」。候補が複数ある場合にどれを載せるかは元々一意に決まらないが、
-        // 全件フェッチ結果の先頭に依存していた従来と違い、辞書化で順序が不定になったため
-        // 明示的に決め打ちする。
-        let oldBookID = candidatesByOldBookID.keys.sorted().first ?? candidates[0].bookID
-        for bookmark in candidates {
-            // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
-            if let key = bookmark.pageKey.flatMap({ PageKeyRelocation.relocated($0, fromBookID: bookmark.bookID, toBookID: book.id) }) {
-                bookmark.pageKey = key
-            }
-            bookmark.bookID = book.id
-        }
-        try? modelContext.save()
-        // bookIDはキャッシュ辞書のキーそのものなので、書き換えたぶんを旧キーから新キーへ移す
-        // (行の追加・削除と違い、ここだけはキーの引っ越しになる)。candidatesは旧bookIDの行
-        // すべてとは限らない(fileNodeIdentifierが一致するものだけ)ため、残りは旧キーに残す。
-        for (previousBookID, moved) in candidatesByOldBookID {
-            cacheRemovedBookmarks(moved, forBookID: previousBookID)
-        }
-        cacheInsertedBookmarks(candidates, forBookID: book.id)
-        rebuildGroups()
-        NotificationCenter.default.post(
-            name: .bookmarksDidChange, object: self, userInfo: ["bookID": book.id, "oldBookID": oldBookID]
-        )
-        return oldBookID
-    }
-
     /// 付け替え漏れのページの鍵を直す(`PageKeyRelocation.repairs`。LayoutStore.repairStalePageKeys と対)。
     func repairStalePageKeys(forBookID bookID: String, currentPageKeys: [String]) {
         let rows = bookmarksByBookID()[bookID] ?? []
@@ -393,12 +349,7 @@ final class BookmarkStore: ObservableObject {
                 row.bookID = new
                 // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
                 if let key = row.pageKey.flatMap({ PageKeyRelocation.relocated($0, fromBookID: old, toBookID: new) }) { row.pageKey = key }
-                if let locator = plan.locators[new] {
-                    row.inodeNumber = locator.identifier?.inodeNumber
-                    row.volumeDeviceNumber = locator.identifier?.volumeDeviceNumber
-                    row.volumeUUID = locator.identifier?.volumeUUID
-                    if let data = locator.bookmarkData { row.bookmarkData = data }
-                }
+                // 手がかり(識別子・ブックマーク)は書き直さない(段 8b。記録の付け替えがブックマークを取り直す)。
             }
             relocated += 1
         }
@@ -414,47 +365,12 @@ final class BookmarkStore: ObservableObject {
         return relocated
     }
 
-    /// ユーザー要望: JSONインポート(LibraryImportExportService)時、ファイルパスが古くなって
-    /// いても、ファイルノード識別子(iノード番号)を手がかりに、ローカルに既に保存されている
-    /// セキュリティスコープ付きブックマークから現在の実際のURLを解決できるようにしたい。
-    /// ファイルノード識別子が一致する行のブックマーク(解決はしない)。保存データの取り込みが、
-    /// 解決と存在確認をメインアクターの外でまとめて行うための材料
-    /// (LibraryImportExportService.bookLocatorHintsのコメント参照)。
-    /// - Parameter index: `fileNodeIndex()` で作った索引(多くの識別子を続けて引くとき。保存データの読み込み ―― 全行をなめ直さない。
-    ///   2026-10-05 の効率の監査 A5)。作ってから行を書き換えていない間だけ渡す。nil なら全行から。答えと順は同じ。
-    func bookmarkDataCandidates(matching identifier: FileNodeIdentifier, index: FileNodeIndex<Bookmark>? = nil) -> [Data] {
-        (index?.rows(withInode: identifier) ?? allBookmarks()).filter { $0.fileNodeIdentifier == identifier }.compactMap(\.bookmarkData)
-    }
-
-    /// 識別子で引くための索引(`bookmarkDataCandidates(matching:index:)` のコメント)。
-    func fileNodeIndex() -> FileNodeIndex<Bookmark> {
-        FileNodeIndex(allBookmarks(), inode: { $0.fileNodeIdentifier?.inodeNumber })
-    }
-
-    /// ユーザー要望(後方互換性): ファイルノード識別子を持たない古いブックマーク行(この属性を
-    /// 追加する前に作成されたもの、またはaddBookmark/addBookmarksがfileNodeIdentifierを渡されずに
-    /// 作成したもの)について、ファイルパス(bookID)なら実在が確認できている場合に、そのパスから
-    /// 改めて識別子を取得して補完する。
-    ///
-    /// LibraryImportExportService.exportBookmarksが、書き出し対象の本を実際に読み込めた
-    /// (=URLを解決できた)タイミングで、その本のブックマークにまだ識別子が無ければここを呼ぶ
-    /// (エクスポートしたJSONに毎回inodeが含まれるようにするための、地道な取りこぼし救済)。
-    /// 対象が無ければ何もしない(呼び出しコストを抑えるため、呼び出し前にidentifierが必要な
-    /// 行があるかどうかは呼び出し側で判定する)。
+    /// 本を開けたときに、その本の識別子を同定の記録へ入れる(まだ無いときだけ)。段 8b から行には書かない(以前は識別子を持たない
+    /// 古い行に補完していた)。ブックマークの無い本は何もしない。
     func backfillFileNodeIdentifier(forBookID bookID: String, identifier: FileNodeIdentifier) {
-        let targets = (bookmarksByBookID()[bookID] ?? [])
-            .filter { FileNodeIdentifier.needsBackfill($0.fileNodeIdentifier) }
-        guard !targets.isEmpty else { return }
-        for bookmark in targets {
-            bookmark.inodeNumber = identifier.inodeNumber
-            bookmark.volumeDeviceNumber = identifier.volumeDeviceNumber
-            bookmark.volumeUUID = identifier.volumeUUID
-        }
-        try? modelContext.save()
-        // キャッシュが保持しているのはこれらのBookmark自身(同じ参照)なので、フィールドを
-        // 書き換えただけのここではキャッシュ側に手を入れる必要は無い(行の増減もbookIDの変化も
-        // 無い)。表示上の並び・件数にも影響しないため、通知(bookmarksDidChange)も投げない
-        // (この変更を他のウインドウが今すぐ知る必要のある可視の変化ではないため)。
+        guard !(bookmarksByBookID()[bookID] ?? []).isEmpty, let fileRecords,
+              fileRecords.adoptIfMissing(path: bookID, bookmark: nil, identifier: identifier) else { return }
+        fileRecords.save()
     }
 
     /// ブックマークを「鍵で持つ」形へ揃え、番号を今の並びへ振り直す。
@@ -565,18 +481,6 @@ final class BookmarkStore: ObservableObject {
         }
     }
 
-    /// この本のブックマークが持つセキュリティスコープ付きブックマークデータを、並べ替えずに
-    /// すべて返す。
-    ///
-    /// bookmarks(forBookID:)は呼ばれるたびにこの本のブックマーク全件を並べ替える(既定の
-    /// 名前順ではlocalizedStandardCompareというロケール照合を使う)。実在確認のように
-    /// 順序が結果に一切影響しない用途で、登録済みの本すべてに対して回すと、その並べ替えが
-    /// 丸ごと無駄なコストになるため、こちらを使うこと(EPUB/PDF出力ウインドウの対象一覧の
-    /// 絞り込み。BookURLResolver参照)。
-    func bookmarkDataList(forBookID bookID: String) -> [Data] {
-        (bookmarksByBookID()[bookID] ?? []).compactMap(\.bookmarkData)
-    }
-
     /// 指定したbookID・ページ番号に、直接ブックマークを追加する。5節の一括リネームウインドウの
     /// 「表紙の固定割り当て」で、先頭ページにブックマークが無い場合に使う。ViewerViewModel.
     /// addBookmarkと異なり、その本を今開いているウインドウ/タブが無くても動作する
@@ -612,11 +516,10 @@ final class BookmarkStore: ObservableObject {
             return existing.pageIndex == pageIndex
         }
         guard !(bookmarksByBookID()[bookID] ?? []).contains(where: isSamePage) else { return false }
-        let bookmark = Bookmark(
-            bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name,
-            fileNodeIdentifier: fileNodeIdentifier
-        )
+        // 行には手がかりを書かず、同定の記録にだけ入れる(段 8b)。
+        let bookmark = Bookmark(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name)
         modelContext.insert(bookmark)
+        fileRecords?.adoptIfMissing(path: bookID, bookmark: nil, identifier: fileNodeIdentifier)
         try? modelContext.save()
         cacheInsertedBookmarks([bookmark], forBookID: bookID)
         rebuildGroups()
@@ -659,15 +562,14 @@ final class BookmarkStore: ObservableObject {
         var inserted: [Bookmark] = []
         for entry in entries {
             guard !existingPageIndices.contains(entry.pageIndex) else { continue }
-            let bookmark = Bookmark(
-                bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name,
-                fileNodeIdentifier: fileNodeIdentifier
-            )
+            // 行には手がかりを書かない(段 8b。記録へは下で)。
+            let bookmark = Bookmark(bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name)
             modelContext.insert(bookmark)
             existingPageIndices.insert(entry.pageIndex)
             inserted.append(bookmark)
         }
         guard !inserted.isEmpty else { return 0 }
+        fileRecords?.adoptIfMissing(path: bookID, bookmark: nil, identifier: fileNodeIdentifier)
         try? modelContext.save()
         cacheInsertedBookmarks(inserted, forBookID: bookID)
         rebuildGroups()
@@ -825,13 +727,6 @@ final class BookmarkStore: ObservableObject {
         cacheRemovedBookmarks(matched, forBookID: bookID)
         rebuildGroups()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
-    }
-
-    /// この本を指すセキュリティスコープ付きブックマークのうち、最初に見つかったもの。
-    /// ファイルの実在確認は行わずデータ自体を返す
-    /// (「本ごとの保存データを削除」ウインドウが、実在するかどうかを自分で判定するために使う)。
-    func anyBookmarkData(forBookID bookID: String) -> Data? {
-        (bookmarksByBookID()[bookID] ?? []).compactMap(\.bookmarkData).first
     }
 
     /// すべてのブックマークを削除する。環境設定「リセット」タブの「すべての

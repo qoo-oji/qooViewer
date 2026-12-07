@@ -22,8 +22,7 @@ import SwiftUI
 ///
 /// ■ クリックは「選ぶ」(2026-09-27 から。ホームの操作の統一)
 /// クリックの意味は一覧の側(CollectionGridView。`HomeGridInteraction`)が決める ―― ふつうは選び、ダブルクリックで中へ入る。
-/// 札の絵も下の名前も同じ 1 つの枠(以前は絵だけが `Button` で、名前を押しても何も起きなかった)。編集モード中は左上に
-/// 選択の印(SelectionCheckmarkBadge)が出る(選んだコレクションは右上のゴミ箱でまとめて削除できる)。
+/// 札の絵も下の名前も同じ 1 つの枠(以前は絵だけが `Button` で、名前を押しても何も起きなかった)。
 ///
 /// ■ 輪郭(すりガラス面の決まりごと)
 /// - カバー画像・自前の地を持つ冊数バッジ・選択の印 → 何も付けない
@@ -66,8 +65,6 @@ struct CollectionTile: View {
     /// 保持した画像を呼び出し側の帳簿(LazyCellImageBudget)へ伝える。第2引数は
     /// **その1枚が何セル分に相当するか** ―― 焼いた札の絵は1枚で中身のカバー全部を兼ねる。
     var onImageRetained: ((CGImage, Int) -> Void)?
-    /// 編集モードか(選択の印を出す)。
-    var isEditing: Bool = false
     var isSelected: Bool = false
     /// 一覧がキーの行き先か(選択の枠の色。検索欄へ移ると灰色 ―― SelectionEmphasisBorder)。
     var isFocused: Bool = true
@@ -204,12 +201,6 @@ struct CollectionTile: View {
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
                 isEnabled: isSelected
             )
-            // 選択の印。編集モードのときだけ出す。
-            .overlay(alignment: .topLeading) {
-                if isEditing {
-                    SelectionCheckmarkBadge(isSelected: isSelected, size: size)
-                }
-            }
             .contentShape(Rectangle())
             // 焼いた絵の読み込み。鍵が変われば(比・並び・切り出す位置・大きさが変わった)
             // 読み直す。焼いた絵を使えない札では鍵がnilで、何もしない。

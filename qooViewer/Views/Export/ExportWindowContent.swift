@@ -554,7 +554,7 @@ struct ExportWindowContent<Options: View>: View {
                 // 決めてあってもブックマークが解決できない(フォルダが消された・外付けが外れている)
                 // ことはある。その場合はパネルへ落とし、その場で選び直せるようにする
                 // (ViewerView.startOpenBookExportと同じ考え方)。解決はメインの外で。
-                let fixed = await viewModel.format.fixedFolder.lastFolder()
+                let fixed = await viewModel.format.fixedFolder.lastFolder(records: viewModel.layoutStore.fileRecords)
                 isResolvingDestination = false
                 guard viewModel.isStillPresented(token) else { return }
                 if let fixedDestination = fixed {

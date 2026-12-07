@@ -33,8 +33,9 @@ import Foundation
 /// 1. **UUIDを持たないボリュームがある。** ネットワークボリュームや一部の合成マウントでは
 ///    `.volumeUUIDStringKey`が取れない。そこではこれまで通りデバイス番号で照合する。
 /// 2. **UUIDを記録する前に保存された行がある。** 既存データはデバイス番号しか持たないので、
-///    片側でもUUIDが無ければデバイス番号で比べる(==の実装参照)。これらの行は、その本を開いた
-///    タイミングで各ストアの`backfillFileNodeIdentifier`がUUIDを書き足して昇格する。
+///    片側でもUUIDが無ければデバイス番号で比べる(==の実装参照)。(以前は本を開いたときに各ストアが行へUUIDを書き足して
+///    昇格させていた。2026-12-06 の同定の共通化から、本の識別子は同定の記録(`FileRecord`。inode + UUID だけ)が持ち、行の列は
+///    世代 9 で外した ―― この型は保存データの JSON の照合と、本を開いたときの事実 `BookSourceFacts` に残る)
 ///
 /// なお、照合が外れた場合も「移動を検知できず、従来通りファイルパスでの照合にフォールバックする」
 /// だけで、データ自体はbookID(パス)をキーとして保持され続ける。
@@ -76,17 +77,6 @@ struct FileNodeIdentifier: Hashable, Codable {
         )
     }
 
-    /// 行に記録済みの識別子を、今取れた識別子で書き足すべきか。
-    ///
-    /// 各ストアの`backfillFileNodeIdentifier`が使う。識別子そのものを持たない古い行に加えて、
-    /// **iノード + デバイス番号は持つがボリュームUUIDを持たない行**も対象にする ―― そこが
-    /// 既存データをUUIDでの照合へ昇格させる唯一の経路(型コメント参照)。判定を1箇所に置いて
-    /// おかないと、5つのストアのどれかだけ昇格しない、という取りこぼしが起きる。
-    static func needsBackfill(_ recorded: FileNodeIdentifier?) -> Bool {
-        guard let recorded else { return true }
-        return recorded.volumeUUID == nil
-    }
-
     /// 「同じファイルか」の判定。iノード番号が一致し、かつ同じボリュームだと言えることを求める。
     ///
     /// ボリュームの比較は**両方がUUIDを持つときだけUUIDで**行い、片側でも欠けていれば
@@ -108,27 +98,5 @@ struct FileNodeIdentifier: Hashable, Codable {
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(inodeNumber)
-    }
-}
-
-/// 行を iノード番号で引くための索引(保存データの読み込みが、識別子の数だけ全行をなめ直さないため。2026-10-05 の効率の監査 A5)。
-/// `==` は iノード番号の一致を求める(上の `==` のコメント)ので、同じ番号の行だけを候補にすれば答えは全行から探したときと同じ。
-/// 候補の並びは作ったときの全行の並びのまま(最初に当たった行を採る所の答えも変わらない)。**作ってから行を足した・消した・識別子を
-/// 書き換えた後は使わない**(作り直す)。
-struct FileNodeIndex<Row> {
-    private let rowsByInode: [Int64: [Row]]
-
-    init(_ rows: [Row], inode: (Row) -> Int64?) {
-        var index: [Int64: [Row]] = [:]
-        for row in rows {
-            guard let number = inode(row) else { continue }
-            index[number, default: []].append(row)
-        }
-        rowsByInode = index
-    }
-
-    /// `identifier` と同じ iノード番号の行(識別子の比べ方は呼び出し側で)。
-    func rows(withInode identifier: FileNodeIdentifier) -> [Row] {
-        rowsByInode[identifier.inodeNumber] ?? []
     }
 }

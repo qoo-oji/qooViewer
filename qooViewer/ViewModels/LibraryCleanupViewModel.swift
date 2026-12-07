@@ -46,6 +46,8 @@ final class LibraryCleanupViewModel: ObservableObject {
         let bookmarkCount: Int
         let hasLayout: Bool
         let hasMetadata: Bool
+        /// 「場所を指定…」を出すか(見つからない本で、ゴミ箱の中ではない ―― `FileJudgement.Status.offersLocating`)。
+        var offersLocating = false
 
         var id: String { bookID }
         /// ファイルパス列に表示する文字列(bookIDそのもの)。
@@ -149,7 +151,8 @@ final class LibraryCleanupViewModel: ObservableObject {
                     bookmarkCount: bookmarkStore.bookmarks(forBookID: bookID).count,
                     hasLayout: layoutStore.bookLayoutSettings(forBookID: bookID) != nil
                         || !layoutStore.pageOverrides(forBookID: bookID).isEmpty,
-                    hasMetadata: hasUserMetadata(bookID)
+                    hasMetadata: hasUserMetadata(bookID),
+                    offersLocating: locatableBookIDs.contains(bookID)
                 )
             }
             // 一覧に出すのはフルパス1列だけになったため、並び順もパス基準にする
@@ -184,6 +187,7 @@ final class LibraryCleanupViewModel: ObservableObject {
         isPresented = presented
         if presented {
             existenceByBookID.removeAll()
+            locatableBookIDs.removeAll()
             reload()
         } else {
             selectedBookIDs.removeAll()
@@ -217,6 +221,23 @@ final class LibraryCleanupViewModel: ObservableObject {
         }
     }
 
+    // MARK: - 場所を指定…
+
+    /// 「見つかりません」の行の「場所を指定…」(2026-12-06、計画の段 4。仕様 §4・§6 ―― `FileLocating`)。付け替えが当たったら一覧を
+    /// 作り直す(このウインドウは通知で作り直さない作りなので、自分の操作の結果だけは待って読み直す ―― `reload` のコメント)。
+    func locate(_ row: Row, undo: DataUndoStack?, locale: Locale) {
+        let locating = FileLocating(
+            fileRecords: collectionStore.fileRecords, collectionStore: collectionStore, undo: undo, locale: locale)
+        Task { @MainActor [weak self] in
+            guard await locating.locate(bookID: row.bookID, name: row.fileName).isRelocated else { return }
+            await FileLocating.waitForRelocation()
+            guard let self, self.isPresented else { return }
+            self.existenceByBookID[row.bookID] = nil
+            self.locatableBookIDs.remove(row.bookID)
+            self.reload()
+        }
+    }
+
     private func rebuildRows() {
         var filtered = allRows
         if filter == .missingOnly {
@@ -239,11 +260,10 @@ final class LibraryCleanupViewModel: ObservableObject {
 
     // MARK: - 実在判定(非同期)
 
-    /// メインアクターの外へ渡す判定材料(BookExistenceProbe へ切り出した。メタデータの編集ウインドウも同じ判定を使う)。
-    private typealias ExistenceProbe = BookExistenceProbe
-
     /// bookIDごとの実在判定の結果。まだ判定できていないものは入っていない。
     private var existenceByBookID: [String: FileExistence] = [:]
+    /// 「場所を指定…」を出す本(判定が「見つからない」 ―― ゴミ箱の中は含めない)。
+    private var locatableBookIDs: Set<String> = []
 
     /// 走行中のスキャンの世代番号。スキャンを開始するたびに1増やし、完了時に一致するものだけを
     /// 受け付ける。
@@ -255,49 +275,59 @@ final class LibraryCleanupViewModel: ObservableObject {
     /// 走っている実在判定(新しい判定を始めた・ウインドウを閉じたら取り消す。scheduleExistenceScan のコメント)。
     private var existenceScanTask: Task<Void, Never>?
 
-    /// 実在判定を非同期に走らせる。DBから読める材料の収集だけをメインアクターで行い、
-    /// 重いブックマーク解決と存在確認はメインアクターの外で実行する。
+    /// 実在判定を非同期に走らせる。判定は同定の記録の判定(`FileRecordStore.judgeForUse`。2026-12-06、段 3d の 2)で、メタデータの
+    /// 編集ウインドウと同じ答え: 在る(動いた物は付け替えで付いていくので「在る」)/ 見つからない(ゴミ箱の中を含む)/ 分からない
+    /// (未接続・確かめられない ―― 応答しない共有の期限切れを含む)。以前はこのウインドウが 4 つの表の行のブックマークを集めて自前で
+    /// 確かめていた(`BookExistenceProbe.evaluateAtRecordedPath`)。ファイルに触るのは FileIO の上だけ。
     ///
-    /// 判定済みの本は対象から外す。1件あたりのブックマーク解決は、未接続の外付け/ネットワーク
-    /// ボリューム上の本だと秒単位ブロックしうる。以前は削除のたびのreload()が残り全冊を
-    /// 無条件に再判定していたため、1冊消すだけで全件のスキャンをやり直していた。
+    /// 判定済みの本は対象から外す。以前は削除のたびのreload()が残り全冊を無条件に再判定していたため、1冊消すだけで全件のスキャンを
+    /// やり直していた。
     private func scheduleExistenceScan(for bookIDs: [String]) {
         let pending = bookIDs.filter { existenceByBookID[$0] == nil }
         guard !pending.isEmpty else {
             isCheckingExistence = false
             return
         }
-        let probes = pending.map { bookID in
-            BookExistenceProbe.make(
-                bookID: bookID, metadataStore: metadataStore, layoutStore: layoutStore, bookmarkStore: bookmarkStore,
-                collectionStore: collectionStore, folderAccess: folderAccess
-            )
-        }
         existenceScanGeneration &+= 1
         let generation = existenceScanGeneration
         isCheckingExistence = true
-        // 判定は FileIO の上で(2026-10-05 の監査 A4-F2。CLAUDE.md の FileIO の約束)。以前は `Task.detached` で、応答しない共有の上の本の
-        // 解決が協調スレッドを塞いだうえ、開き直すたびに全件の判定を新しく始めて前のものを止めなかった ―― 開き直すたびに 1 本ずつ塞がり、
-        // コア数ほど開き直すとアプリの async 処理が止まりえた。前の判定は取り消す(結果は世代で捨てていたので、見え方は変わらない)。
+        // 前の判定の答えは世代で捨てる(開き直すたびに新しく始める)。
         existenceScanTask?.cancel()
+        let fileRecords = collectionStore.fileRecords
         existenceScanTask = Task { [weak self] in
-            let result = await FileIO.perform(qos: .utility) { Self.evaluateAll(probes) }
+            let statuses = await fileRecords.judgeForUse(paths: pending)
             guard let self, !Task.isCancelled else { return }
-            self.applyExistence(result, generation: generation)
+            var result: [String: FileExistence] = [:]
+            var locatable: Set<String> = []
+            for bookID in pending {
+                switch statuses[bookID] {
+                case .present?, .respelled?, .moved?: result[bookID] = .exists
+                case let status? where status.isNotFoundForSavedData:
+                    result[bookID] = .missing
+                    if status.offersLocating { locatable.insert(bookID) }
+                default: result[bookID] = .unknown
+                }
+            }
+            self.applyExistence(result, locatable: locatable, among: Set(pending), generation: generation)
         }
     }
 
     /// スキャン結果を一覧へ差し込む。自分より新しいスキャンが既に始まっている場合は破棄する。
-    private func applyExistence(_ result: [String: FileExistence], generation: Int) {
+    private func applyExistence(
+        _ result: [String: FileExistence], locatable: Set<String>, among judged: Set<String>, generation: Int
+    ) {
         guard generation == existenceScanGeneration else { return }
         isCheckingExistence = false
+        locatableBookIDs = locatableBookIDs.subtracting(judged).union(locatable)
+        let locatableNow = locatableBookIDs
         // 今回判定したぶんだけを足す(前回までの判定結果は残す。この呼び出しは一部の本しか
         // 対象にしていないため、丸ごと置き換えると判定済みの本が「確認中…」へ巻き戻る)。
         existenceByBookID.merge(result) { _, new in new }
         let resolvedByBookID = existenceByBookID
         allRows = allRows.map { row in
             let resolved = resolvedByBookID[row.bookID] ?? .unknown
-            guard row.existence != resolved else { return row }
+            let offersLocating = locatableNow.contains(row.bookID)
+            guard row.existence != resolved || row.offersLocating != offersLocating else { return row }
             return Row(
                 bookID: row.bookID,
                 fileName: row.fileName,
@@ -305,7 +335,8 @@ final class LibraryCleanupViewModel: ObservableObject {
                 collectionCount: row.collectionCount,
                 bookmarkCount: row.bookmarkCount,
                 hasLayout: row.hasLayout,
-                hasMetadata: row.hasMetadata
+                hasMetadata: row.hasMetadata,
+                offersLocating: offersLocating
             )
         }
         rebuildRows()
@@ -314,23 +345,6 @@ final class LibraryCleanupViewModel: ObservableObject {
     /// 利用者が手を入れたメタデータの行があるか(ロック・直した欄・ルールセット・ファイルの書誌の取り込み)。
     private func hasUserMetadata(_ bookID: String) -> Bool {
         metadataStore.metadata(forBookID: bookID).map { !$0.isParsedOnly } ?? false
-    }
-
-    /// 判定は**記録したパスに今あるか**(`evaluateAtRecordedPath`。メタデータの編集ウインドウと同じ。2026-09-22 の監査)。
-    /// 素の `evaluate` はブックマークが改名・ゴミ箱を追って「ある」と答え、アプリの外で名前を変えた本の古いパス・ゴミ箱の本・
-    /// 本ではないフォルダを「ある」と出していた ―― 「見つからない本だけ」の絞り込みで掃除したい行そのもの。
-    private nonisolated static func evaluateAll(_ probes: [ExistenceProbe]) -> [String: FileExistence] {
-        var result: [String: FileExistence] = [:]
-        for probe in probes {
-            // 取り消された(新しい判定を始めた・閉じた)ら残りは確かめない。返す途中の結果は呼ぶ側が捨てる。
-            if Cancellation.isRequestedInCurrentScope { break }
-            switch probe.evaluateAtRecordedPath() {
-            case .exists: result[probe.bookID] = .exists
-            case .missing: result[probe.bookID] = .missing
-            case .unknown: result[probe.bookID] = .unknown
-            }
-        }
-        return result
     }
 
     // MARK: - 削除
@@ -352,6 +366,7 @@ final class LibraryCleanupViewModel: ObservableObject {
         // 現れたときに古い判定を引き継いでしまう。
         for bookID in bookIDs {
             existenceByBookID.removeValue(forKey: bookID)
+            locatableBookIDs.remove(bookID)
         }
         reload()
     }

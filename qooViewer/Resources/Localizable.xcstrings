@@ -53,6 +53,38 @@
         }
       }
     },
+    "%lld items in the Trash were not added." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld items in the Trash were not added."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱の中の項目 %lld 個は登録しませんでした。"
+          }
+        }
+      }
+    },
+    "%lld links or aliases were not added. Add the original items instead." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld links or aliases were not added. Add the original items instead."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リンク(エイリアス)%lld 個は登録しませんでした。元の項目を指定してください。"
+          }
+        }
+      }
+    },
     "%lld more waiting" : {
       "localizations" : {
         "en" : {
@@ -230,6 +262,38 @@
         }
       }
     },
+    "Auto-add folder of “%@”" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-add folder of “%@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”の自動登録フォルダ"
+          }
+        }
+      }
+    },
+    "Auto rename target of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto rename target of %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@の自動リネームの対象"
+          }
+        }
+      }
+    },
     "Book being exported" : {
       "localizations" : {
         "en" : {
@@ -278,18 +342,18 @@
         }
       }
     },
-    "Bookmarks, reading positions, page layouts, metadata, libraries and collections (the SwiftData store and its write-ahead log)." : {
+    "Bookmarks, reading positions, page layouts, metadata, collection groups and collections (the SwiftData store and its write-ahead log)." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bookmarks, reading positions, page layouts, metadata, libraries and collections (the SwiftData store and its write-ahead log)."
+            "value" : "Bookmarks, reading positions, page layouts, metadata, collection groups and collections (the SwiftData store and its write-ahead log)."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ブックマーク・読書位置・ページのレイアウト・メタデータ・ライブラリとコレクションです(SwiftData のストアと先行書き込みログ)。"
+            "value" : "ブックマーク・読書位置・ページのレイアウト・メタデータ・コレクショングループとコレクションです(SwiftData のストアと先行書き込みログ)。"
           }
         }
       }
@@ -374,6 +438,72 @@
         }
       }
     },
+    "Can’t be found" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can’t be found"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "見つかりません"
+          }
+        }
+      }
+    },
+    "Change" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更"
+          }
+        }
+      }
+    },
+    "Change the location of %lld other books to “%@” too?" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Change the location of %lld other book to “%@” too?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Change the location of %lld other books to “%@” too?"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ほかの %lld 冊の場所も“%@”に変更しますか?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Check for Updates Automatically" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -404,6 +534,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "アップデートを確認…"
+          }
+        }
+      }
+    },
+    "Choose Locate… to tell qooViewer where each folder is now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Locate… to tell qooViewer where each folder is now."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「場所を指定…」で、それぞれのフォルダの今の場所を指定してください。"
+          }
+        }
+      }
+    },
+    "Choose the new location of “%@”." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the new location of “%@”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”の新しい場所を選択してください。"
           }
         }
       }
@@ -584,18 +746,18 @@
         }
       }
     },
-    "Decoded collection tiles for the library’s collection list, against their built-in limit." : {
+    "Decoded collection tiles for the collection list, against their built-in limit." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Decoded collection tiles for the library’s collection list, against their built-in limit."
+            "value" : "Decoded collection tiles for the collection list, against their built-in limit."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリのコレクションの一覧に出す、デコード済みのコレクションのタイルです。分母は固定の上限です。"
+            "value" : "コレクションの一覧に出す、デコード済みのコレクションのタイルです。分母は固定の上限です。"
           }
         }
       }
@@ -681,6 +843,38 @@
         }
       }
     },
+    "Folder access permission" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder access permission"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダのアクセス権"
+          }
+        }
+      }
+    },
+    "Favorite location" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favorite location"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "よく使う項目"
+          }
+        }
+      }
+    },
     "File Browser & Smart Library" : {
       "localizations" : {
         "en" : {
@@ -761,6 +955,38 @@
         }
       }
     },
+    "Items in the Trash leave no history or saved data." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Items in the Trash leave no history or saved data."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱の中の項目なので、履歴と保存データを残しません。"
+          }
+        }
+      }
+    },
+    "Links and aliases leave no history or saved data." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Links and aliases leave no history or saved data."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リンク(エイリアス)なので、履歴と保存データを残しません。"
+          }
+        }
+      }
+    },
     "Local copies of books on a network volume are still in the temporary folder although nothing is reading them any more. They should be removed shortly after a book is closed." : {
       "localizations" : {
         "en" : {
@@ -773,6 +999,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "もう読んでいないのに、ネットワークボリュームの本の写しが一時フォルダに残っています。本来は本を閉じて少し経つと削除されます。"
+          }
+        }
+      }
+    },
+    "Locate…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Locate…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "場所を指定…"
           }
         }
       }
@@ -921,6 +1163,22 @@
         }
       }
     },
+    "Missing Items…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Missing Items…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "見つからない項目…"
+          }
+        }
+      }
+    },
     "Movies" : {
       "localizations" : {
         "en" : {
@@ -1034,6 +1292,22 @@
         }
       }
     },
+    "Not in the synced folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not in the synced folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期フォルダの外にあります"
+          }
+        }
+      }
+    },
     "Not in use" : {
       "localizations" : {
         "en" : {
@@ -1046,6 +1320,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未使用"
+          }
+        }
+      }
+    },
+    "Nothing is saved for items in the Trash." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing is saved for items in the Trash."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱の中の項目については何も保存しません。"
+          }
+        }
+      }
+    },
+    "Nothing is saved for links or aliases." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing is saved for links or aliases."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リンク(エイリアス)については何も保存しません。"
+          }
+        }
+      }
+    },
+    "Only the checked books and collections are removed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the checked books and collections are removed."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェックした本とコレクションだけを外す・削除します。"
           }
         }
       }
@@ -1226,6 +1548,150 @@
         }
       }
     },
+    "Remove these books from their collections?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove these books from their collections?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の本を、コレクションから削除しますか?"
+          }
+        }
+      }
+    },
+    "Secret folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secret folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シークレットフォルダ"
+          }
+        }
+      }
+    },
+    "Smart library target folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smart library target folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スマートライブラリの対象フォルダ"
+          }
+        }
+      }
+    },
+    "Some folders in your settings can’t be found." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some folders in your settings can’t be found."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定したフォルダの一部が見つかりません。"
+          }
+        }
+      }
+    },
+    "The books at the locations you chose are already in a collection." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The books at the locations you chose are already in a collection."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指定した場所の本は、すでにコレクションに入っています。"
+          }
+        }
+      }
+    },
+    "The location you chose is already in a collection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The location you chose is already in a collection"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指定した場所の本がすでにコレクションにあります"
+          }
+        }
+      }
+    },
+    "These folders in your settings can’t be found:" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These folders in your settings can’t be found:"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の設定のフォルダが見つかりません:"
+          }
+        }
+      }
+    },
+    "They were in the same folder and can’t be found." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "They were in the same folder and can’t be found."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同じフォルダにあり、見つからなくなっていた本です。"
+          }
+        }
+      }
+    },
+    "This folder can’t be found. Click to locate it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This folder can’t be found. Click to locate it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダが見つかりません。クリックすると場所を指定できます。"
+          }
+        }
+      }
+    },
     "qooViewer doesn’t have access to this item’s tags." : {
       "localizations" : {
         "en" : {
@@ -1238,6 +1704,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "この項目へのアクセス権がないため、タグを読めません。"
+          }
+        }
+      }
+    },
+    "Remove these books and delete these collections?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove these books and delete these collections?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の本を外し、コレクションを削除しますか?"
+          }
+        }
+      }
+    },
+    "Remove these books from their synced collections?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove these books from their synced collections?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の本を、同期しているコレクションから削除しますか?"
           }
         }
       }
@@ -1430,6 +1928,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "スマートライブラリの一覧"
+          }
+        }
+      }
+    },
+    "Some books or folders don’t match the synced folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some books or folders don’t match the synced folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期フォルダと食い違う本・フォルダがあります。"
           }
         }
       }
@@ -1642,6 +2156,70 @@
         }
       }
     },
+    "The collection group no longer exists" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The collection group no longer exists"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクショングループがありません"
+          }
+        }
+      }
+    },
+    "The collection is synced with a folder, so it can’t be added by hand" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The collection is synced with a folder, so it can’t be added by hand"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクションがフォルダと同期しているので、手では追加できません"
+          }
+        }
+      }
+    },
+    "The collection is synced with a folder, so it can’t be removed by hand" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The collection is synced with a folder, so it can’t be removed by hand"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクションがフォルダと同期しているので、手では外せません"
+          }
+        }
+      }
+    },
+    "The collection no longer exists" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The collection no longer exists"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクションがありません"
+          }
+        }
+      }
+    },
     "The collection tile folder is more than twice its limit. It is trimmed after every few hundred tiles, so going somewhat over is normal, but not this much." : {
       "localizations" : {
         "en" : {
@@ -1674,18 +2252,18 @@
         }
       }
     },
-    "The file browser, libraries, smart library and inspector: their thumbnails and covers, and the books read to make collection covers." : {
+    "The file browser, collections, smart library and inspector: their thumbnails and covers, and the books read to make collection covers." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The file browser, libraries, smart library and inspector: their thumbnails and covers, and the books read to make collection covers."
+            "value" : "The file browser, collections, smart library and inspector: their thumbnails and covers, and the books read to make collection covers."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ファイルブラウザ・ライブラリ・スマートライブラリ・インスペクタのサムネイルとカバー、コレクションのカバーを作るために読んでいる本です。"
+            "value" : "ファイルブラウザ・コレクション・スマートライブラリ・インスペクタのサムネイルとカバー、コレクションのカバーを作るために読んでいる本です。"
           }
         }
       }
@@ -1834,6 +2412,54 @@
         }
       }
     },
+    "These collections’ synced folders can’t be found. Checked collections are deleted:" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These collections’ synced folders can’t be found. Checked collections are deleted:"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期フォルダが見つからないコレクションです。チェックしたコレクションは削除されます:"
+          }
+        }
+      }
+    },
+    "These items couldn’t be redone." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These items couldn’t be redone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の項目はやり直せませんでした。"
+          }
+        }
+      }
+    },
+    "These items couldn’t be restored." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These items couldn’t be restored."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の項目は元に戻せませんでした。"
+          }
+        }
+      }
+    },
     "This deletes all saved data except folder access permissions and quits qooViewer. You can’t undo this action." : {
       "localizations" : {
         "en" : {
@@ -1910,6 +2536,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このページを表示できません。"
+          }
+        }
+      }
+    },
+    "This synced collection needs your attention." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This synced collection needs your attention."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この同期しているコレクションには、確認してほしいことがあります。"
           }
         }
       }
@@ -2093,6 +2735,103 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“%1$@”には %2$@個のファイルが入っていて、qooViewer が一度に展開できる数(%3$@)を超えています。"
+          }
+        }
+      }
+    },
+    "“%@” can’t be used because it’s a link or an alias." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” can’t be used because it’s a link or an alias."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”はリンク(エイリアス)のため、場所に指定できません。"
+          }
+        }
+      }
+    },
+    "“%@”" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”"
+          }
+        }
+      }
+    },
+    "%d book(s) were skipped because they’re in the Trash or are links or aliases." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d book(s) were skipped because they’re in the Trash or are links or aliases."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d 冊は、ゴミ箱の中にあるか、リンク・エイリアスだったので読み込みませんでした。"
+          }
+        }
+      }
+    },
+    "List Detail Separator" : {
+      "comment" : "Separator between details on the second line of a book row (collection name, reason).",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " · "
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "・"
+          }
+        }
+      }
+    },
+    "“%@” can’t be used because it isn’t a book." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” can’t be used because it isn’t a book."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”は本ではないため、場所に指定できません。"
+          }
+        }
+      }
+    },
+    "“%@” can’t be used because it’s in the Trash." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” can’t be used because it’s in the Trash."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”はゴミ箱の中にあるため、場所に指定できません。"
           }
         }
       }
@@ -3475,6 +4214,22 @@
         }
       }
     },
+    "%d book(s) weren't added because their collection is synced with a folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d book(s) weren't added because their collection is synced with a folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d冊は、コレクションがフォルダと同期しているため追加しませんでした。"
+          }
+        }
+      }
+    },
     "%d book(s) were skipped because their files couldn't be found." : {
       "localizations" : {
         "en" : {
@@ -4840,18 +5595,18 @@
         }
       }
     },
-    "A library with this name already exists." : {
+    "A collection group with this name already exists." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A library with this name already exists."
+            "value" : "A collection group with this name already exists."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "同じ名前のライブラリが既にあります。"
+            "value" : "同じ名前のコレクショングループが既にあります。"
           }
         }
       }
@@ -5801,22 +6556,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "追加した語"
-          }
-        }
-      }
-    },
-    "Adds “Recents” above Volumes in the tree on the left. It lists the books you have opened in qooViewer, newest first (the same list as the File menu's Open Recent), so you can get back to them from a Home that has no history button. It is not shown in private windows." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Adds “Recents” above Volumes in the tree on the left. It lists the books you have opened in qooViewer, newest first (the same list as the File menu's Open Recent), so you can get back to them from a Home that has no history button. It is not shown in private windows."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "左のツリーの「ボリューム」の上に「最近の項目」を加えます。qooViewer で開いた本が新しい順に並びます(メニューバー「ファイル」の「最近使った項目を開く」と同じ一覧)。履歴のボタンが無いホームからも、開いた本へ戻れます。シークレットウインドウでは表示しません。"
           }
         }
       }
@@ -7166,18 +7905,18 @@
         }
       }
     },
-    "Auto-Add Folder" : {
+    "Sync Folder" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Auto-Add Folder"
+            "value" : "Sync Folder"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自動登録フォルダ"
+            "value" : "同期フォルダ"
           }
         }
       }
@@ -9611,18 +10350,18 @@
         }
       }
     },
-    "Collections: %d library(ies), %d collection(s), %d book(s) imported." : {
+    "Collections: %d collection group(s), %d collection(s), %d book(s) imported." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Collections: %d library(ies), %d collection(s), %d book(s) imported."
+            "value" : "Collections: %d collection group(s), %d collection(s), %d book(s) imported."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コレクション: ライブラリ%d件、コレクション%d件、本%d件を読み込みました。"
+            "value" : "コレクション: コレクショングループ%d件、コレクション%d件、本%d件を読み込みました。"
           }
         }
       }
@@ -11605,18 +12344,18 @@
         }
       }
     },
-    "Delete Library…" : {
+    "Delete Collection Group…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete Library…"
+            "value" : "Delete Collection Group…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリを削除…"
+            "value" : "コレクショングループを削除…"
           }
         }
       }
@@ -11730,22 +12469,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保存データの削除…"
-          }
-        }
-      }
-    },
-    "Delete Selected Collections" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Delete Selected Collections"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選択したコレクションを削除"
           }
         }
       }
@@ -12670,22 +13393,6 @@
         }
       }
     },
-    "Drag books here to add them" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drag books here to add them"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ここに本をドラッグすると追加できます"
-          }
-        }
-      }
-    },
     "Drag books here, or use “Add Books…”." : {
       "localizations" : {
         "en" : {
@@ -12795,22 +13502,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "末尾の「side」「part」などを削除"
-          }
-        }
-      }
-    },
-    "Drop books or folders here to make a collection" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drop books or folders here to make a collection"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本やフォルダをここに落とすとコレクションを作れます"
           }
         }
       }
@@ -12947,22 +13638,6 @@
         }
       }
     },
-    "Edit" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edit"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "編集"
-          }
-        }
-      }
-    },
     "Edit Bookmarks & Layout" : {
       "localizations" : {
         "en" : {
@@ -13056,22 +13731,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "メタデータの編集…"
-          }
-        }
-      }
-    },
-    "Edit Mode" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edit Mode"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "編集モード"
           }
         }
       }
@@ -13241,18 +13900,18 @@
         }
       }
     },
-    "Enable Libraries" : {
+    "Enable Collections" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enable Libraries"
+            "value" : "Enable Collections"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリを有効にする"
+            "value" : "コレクションを有効にする"
           }
         }
       }
@@ -13416,18 +14075,18 @@
         }
       }
     },
-    "Enter a library name." : {
+    "Enter a collection group name." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enter a library name."
+            "value" : "Enter a collection group name."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの名前を入力してください。"
+            "value" : "コレクショングループの名前を入力してください。"
           }
         }
       }
@@ -14914,18 +15573,18 @@
         }
       }
     },
-    "Fills the space around a cover when a library’s Fit to Shape is set to Add Margins." : {
+    "Fills the space around a cover when a collection group’s Fit to Shape is set to Add Margins." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fills the space around a cover when a library’s Fit to Shape is set to Add Margins."
+            "value" : "Fills the space around a cover when a collection group’s Fit to Shape is set to Add Margins."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの設定の「形の合わせ方」が「余白を付ける」のとき、表紙の周りの余白を塗る色。"
+            "value" : "コレクショングループの設定の「形の合わせ方」が「余白を付ける」のとき、表紙の周りの余白を塗る色。"
           }
         }
       }
@@ -18580,12 +19239,18 @@
         }
       }
     },
-    "Libraries" : {
+    "Collection Groups" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collection Groups"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリ"
+            "value" : "コレクショングループ"
           }
         }
       }
@@ -18606,18 +19271,34 @@
         }
       }
     },
-    "Library Deletion" : {
+    "Collection Group" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Library Deletion"
+            "value" : "Collection Group"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの削除"
+            "value" : "コレクショングループ"
+          }
+        }
+      }
+    },
+    "Collection Group Deletion" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collection Group Deletion"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクショングループの削除"
           }
         }
       }
@@ -18638,34 +19319,34 @@
         }
       }
     },
-    "Library Settings" : {
+    "Collection Group Settings" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Library Settings"
+            "value" : "Collection Group Settings"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの設定"
+            "value" : "コレクショングループの設定"
           }
         }
       }
     },
-    "Library Settings…" : {
+    "Collection Group Settings…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Library Settings…"
+            "value" : "Collection Group Settings…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの設定…"
+            "value" : "コレクショングループの設定…"
           }
         }
       }
@@ -19941,18 +20622,18 @@
         }
       }
     },
-    "Move to Library" : {
+    "Move to Collection Group" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Move to Library"
+            "value" : "Move to Collection Group"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別のライブラリへ移動"
+            "value" : "別のコレクショングループへ移動"
           }
         }
       }
@@ -20511,34 +21192,34 @@
         }
       }
     },
-    "New Library" : {
+    "New Collection Group" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Library"
+            "value" : "New Collection Group"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新しいライブラリ"
+            "value" : "新しいコレクショングループ"
           }
         }
       }
     },
-    "New Library…" : {
+    "New Collection Group…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Library…"
+            "value" : "New Collection Group…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新しいライブラリ…"
+            "value" : "新しいコレクショングループ…"
           }
         }
       }
@@ -20830,22 +21511,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "まだブックマークがありません"
-          }
-        }
-      }
-    },
-    "No books have been opened yet." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No books have been opened yet."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "まだ本を開いていません。"
           }
         }
       }
@@ -21378,22 +22043,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "なし"
-          }
-        }
-      }
-    },
-    "None (no auto-add)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "None (no auto-add)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未設定(自動登録しない)"
           }
         }
       }
@@ -24806,22 +25455,6 @@
         }
       }
     },
-    "Recents" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recents"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近の項目"
-          }
-        }
-      }
-    },
     "Recording since %@" : {
       "localizations" : {
         "en" : {
@@ -25282,22 +25915,6 @@
         }
       }
     },
-    "Remove Selected Books" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remove Selected Books"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選択した本をコレクションから削除"
-          }
-        }
-      }
-    },
     "Remove This Condition" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -25589,34 +26206,34 @@
         }
       }
     },
-    "Rename Library" : {
+    "Rename Collection Group" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rename Library"
+            "value" : "Rename Collection Group"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの名前を変更"
+            "value" : "コレクショングループの名前を変更"
           }
         }
       }
     },
-    "Rename Library…" : {
+    "Rename Collection Group…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rename Library…"
+            "value" : "Rename Collection Group…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリの名前を変更…"
+            "value" : "コレクショングループの名前を変更…"
           }
         }
       }
@@ -26288,18 +26905,18 @@
         }
       }
     },
-    "Restores every setting on this page. Your libraries and collections are not affected." : {
+    "Restores every setting on this page. Your collection groups and collections are not affected." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Restores every setting on this page. Your libraries and collections are not affected."
+            "value" : "Restores every setting on this page. Your collection groups and collections are not affected."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この画面の設定をすべて初期設定に戻します。ライブラリとコレクションには影響しません。"
+            "value" : "この画面の設定をすべて初期設定に戻します。コレクショングループとコレクションには影響しません。"
           }
         }
       }
@@ -28163,22 +28780,6 @@
         }
       }
     },
-    "Show Recents at the Top of the Tree" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show Recents at the Top of the Tree"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ツリーの先頭に「最近の項目」を表示"
-          }
-        }
-      }
-    },
     "Show Right Page at Actual Size" : {
       "localizations" : {
         "en" : {
@@ -28325,34 +28926,18 @@
         }
       }
     },
-    "Shows the bookshelf — libraries and collections — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the library and collection items disappear from the menus, context menus and the side panel, and the background work that exists only for libraries stops: checking that registered books are still there, making covers, and watching auto-add folders. Your libraries and collections are kept and come back when you turn this on again." : {
+    "Shows the file browser on the Home screen. When off, the file browser and its items — including Show in File Browser — disappear from Home, the menus and context menus, and the background work that exists only for it stops: Auto Rename and making video thumbnails ahead of time. The top of the left pane shows an Open Book… button in its place. Your favorite locations, Auto Rename rules and thumbnail cache are kept. With Smart Library and Collections also off, Home shows the original welcome screen: an Open button and your recent books." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shows the bookshelf — libraries and collections — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the library and collection items disappear from the menus, context menus and the side panel, and the background work that exists only for libraries stops: checking that registered books are still there, making covers, and watching auto-add folders. Your libraries and collections are kept and come back when you turn this on again."
+            "value" : "Shows the file browser on the Home screen. When off, the file browser and its items — including Show in File Browser — disappear from Home, the menus and context menus, and the background work that exists only for it stops: Auto Rename and making video thumbnails ahead of time. The top of the left pane shows an Open Book… button in its place. Your favorite locations, Auto Rename rules and thumbnail cache are kept. With Smart Library and Collections also off, Home shows the original welcome screen: an Open button and your recent books."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ホームに本棚(ライブラリとコレクション)を表示します。オフにすると、ホームはほかにオンにしている機能だけになり(すべてオフなら以前のウェルカム画面)、メニュー・右クリックメニュー・サイドパネルからライブラリとコレクションの項目が消え、ライブラリのためだけの裏の処理(登録した本があるかの確認・表紙の作成・自動登録フォルダの監視)が止まります。ライブラリとコレクションは消えず、オンに戻せば元どおり表示されます。"
-          }
-        }
-      }
-    },
-    "Shows the file browser on the Home screen. When off, the file browser and its items — including Show in File Browser — disappear from Home, the menus and context menus, and the background work that exists only for it stops: Auto Rename and making video thumbnails ahead of time. The top bar shows Open Book… in its place. Your favorite locations, Auto Rename rules and thumbnail cache are kept. With Smart Library and Libraries also off, Home shows the original welcome screen: an Open button and your recent books." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Shows the file browser on the Home screen. When off, the file browser and its items — including Show in File Browser — disappear from Home, the menus and context menus, and the background work that exists only for it stops: Auto Rename and making video thumbnails ahead of time. The top bar shows Open Book… in its place. Your favorite locations, Auto Rename rules and thumbnail cache are kept. With Smart Library and Libraries also off, Home shows the original welcome screen: an Open button and your recent books."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ホームにファイルブラウザを表示します。オフにすると、ホーム・メニュー・右クリックメニューからファイルブラウザとその項目(「ファイルブラウザで表示」を含む)が消え、ファイルブラウザのためだけの裏の処理(自動リネーム・動画のサムネイルの先回り作成)が止まります。帯の左端には代わりに「本を開く…」が出ます。よく使う項目・自動リネームの規則・サムネイルのキャッシュは消えません。スマートライブラリとライブラリもオフにすると、ホームは「開く…」ボタンと最近開いた本だけの、以前のウェルカム画面になります。"
+            "value" : "ホームにファイルブラウザを表示します。オフにすると、ホーム・メニュー・右クリックメニューからファイルブラウザとその項目(「ファイルブラウザで表示」を含む)が消え、ファイルブラウザのためだけの裏の処理(自動リネーム・動画のサムネイルの先回り作成)が止まります。左ペインの最上部には代わりに「本を開く…」のボタンが出ます。よく使う項目・自動リネームの規則・サムネイルのキャッシュは消えません。スマートライブラリとコレクションもオフにすると、ホームは「開く…」ボタンと最近開いた本だけの、以前のウェルカム画面になります。"
           }
         }
       }
@@ -30180,6 +30765,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "この本のファイルまたはフォルダが見つかりませんでした。移動または削除された可能性があります。"
+          }
+        }
+      }
+    },
+    "The folder can’t be checked right now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder can’t be checked right now."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今はフォルダを確かめられません。"
+          }
+        }
+      }
+    },
+    "The folder can’t be opened." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder can’t be opened."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを開けません。"
+          }
+        }
+      }
+    },
+    "The folder is in the Trash. Access returns when you put it back." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder is in the Trash. Access returns when you put it back."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダはゴミ箱の中です。元の場所へ戻すと、ふたたび使えます。"
           }
         }
       }
@@ -35694,18 +36327,18 @@
         }
       }
     },
-    "Delete the library “%@”?" : {
+    "Delete the collection group “%@”?" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete the library “%@”?"
+            "value" : "Delete the collection group “%@”?"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリ“%@”を削除しますか?"
+            "value" : "コレクショングループ“%@”を削除しますか?"
           }
         }
       }
@@ -36874,6 +37507,230 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "作業が終わってから、もう一度試してください。"
+          }
+        }
+      }
+    },
+    "All Collections" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Collections"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのコレクション"
+          }
+        }
+      }
+    },
+    "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching auto-add folders. Your collection groups and collections are kept and come back when you turn this on again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows collections — books gathered into collections, and collections into collection groups — on the Home screen. When off, Home shows only the other features you have on (or, with all of them off, the original welcome screen), the collection items disappear from the menus, context menus and the side panel, and the background work that exists only for collections stops: checking that registered books are still there, making covers, and watching auto-add folders. Your collection groups and collections are kept and come back when you turn this on again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホームにコレクション(本をまとめたコレクションと、それを束ねるコレクショングループ)を表示します。オフにすると、ホームはほかにオンにしている機能だけになり(すべてオフなら以前のウェルカム画面)、メニュー・右クリックメニュー・サイドパネルからコレクションの項目が消え、コレクションのためだけの裏の処理(登録した本があるかの確認・表紙の作成・自動登録フォルダの監視)が止まります。コレクショングループとコレクションは消えず、オンに戻せば元どおり表示されます。"
+          }
+        }
+      }
+    },
+    "Auto-Add Folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-Add Folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動登録フォルダ"
+          }
+        }
+      }
+    },
+    "None (no auto-add)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "None (no auto-add)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未設定(自動登録しない)"
+          }
+        }
+      }
+    },
+    "Sync with This Folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync with This Folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダと同期する"
+          }
+        }
+      }
+    },
+    "Keeps the collection identical to the folder: books that leave the folder and a folder that can’t be found are listed for you to review and remove. Books can no longer be added or removed by hand." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keeps the collection identical to the folder: books that leave the folder and a folder that can’t be found are listed for you to review and remove. Books can no longer be added or removed by hand."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクションの中身をフォルダと同じに保ちます。フォルダから外れた本や見つからなくなったフォルダは一覧に出し、確認してから外す・削除します。手での本の追加・削除はできなくなります。"
+          }
+        }
+      }
+    },
+    "“%@” is synced with a folder, so books can’t be added to it by hand. Put them in that folder instead." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” is synced with a folder, so books can’t be added to it by hand. Put them in that folder instead."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」はフォルダと同期しているので、手では追加できません。本をそのフォルダへ入れてください。"
+          }
+        }
+      }
+    },
+    "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of that folder instead." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of that folder instead."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」はフォルダと同期しているので、手では外せません。本をそのフォルダの外へ移してください。"
+          }
+        }
+      }
+    },
+    "This collection is synced with a folder. Books are added by putting them in that folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This collection is synced with a folder. Books are added by putting them in that folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダと同期しています。そのフォルダへ本を入れると追加されます。"
+          }
+        }
+      }
+    },
+    "Books put in the synced folder appear here" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Books put in the synced folder appear here"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期しているフォルダへ入れた本がここに並びます"
+          }
+        }
+      }
+    },
+    "Use ＋ in the left pane, or drop books or folders on the list there, to make a collection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use ＋ in the left pane, or drop books or folders on the list there, to make a collection"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左ペインの「＋」か、左の一覧へ本やフォルダをドロップして、コレクションを作れます"
+          }
+        }
+      }
+    },
+    "Add books with ＋, or drop them on this collection in the left pane" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add books with ＋, or drop them on this collection in the left pane"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「＋」で本を追加するか、左の一覧のこのコレクションへ本をドロップしてください"
+          }
+        }
+      }
+    },
+    "Collection List" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collection List"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクションの一覧"
+          }
+        }
+      }
+    },
+    ", " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", "
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "、"
           }
         }
       }

@@ -2137,8 +2137,7 @@ final class ViewerViewModel: ObservableObject {
             }
             let copy = Bookmark(
                 bookID: bookmark.bookID, pageIndex: resolvedIndex, pageKey: bookmark.pageKey,
-                name: bookmark.name, bookmarkData: bookmark.bookmarkData,
-                isEpubDerived: bookmark.isEpubDerived, fileNodeIdentifier: bookmark.fileNodeIdentifier
+                name: bookmark.name, isEpubDerived: bookmark.isEpubDerived
             )
             copy.id = bookmark.id
             copy.createdAt = bookmark.createdAt
@@ -2460,8 +2459,7 @@ final class ViewerViewModel: ObservableObject {
             reloadBookmarks()
             return
         }
-        // 開いたときにメインの外で求めた識別子(`MangaBook.sourceFacts`。2026-10-11 の規約監査)。
-        let fileNodeIdentifier = book.recordFileNodeIdentifier
+        // 行には手がかり(識別子・ブックマーク)を書かない(段 8b。本は開いたときに同定の記録へ登録済み)。
         for entry in entries {
             guard book.pages.indices.contains(entry.pageIndex) else { continue }
             guard !bookmarks.contains(where: { $0.pageIndex == entry.pageIndex }) else { continue }
@@ -2473,8 +2471,7 @@ final class ViewerViewModel: ObservableObject {
                 Bookmark(
                     bookID: bookID, pageIndex: entry.pageIndex,
                     pageKey: book.pages[entry.pageIndex].sortKey,
-                    name: entry.title, isEpubDerived: true,
-                    fileNodeIdentifier: fileNodeIdentifier
+                    name: entry.title, isEpubDerived: true
                 )
             )
         }
@@ -2528,20 +2525,15 @@ final class ViewerViewModel: ObservableObject {
         // 変わらない「作成時点の言語」で作られる。作成時点の表示言語設定(preferences.effectiveLocale)を
         // 使ってその場で解決することで、システム言語とは独立したアプリ内表示言語にも対応する。
         let pagePrefix = String(localized: "Page", language: preferences.effectiveLocale)
-        // セキュリティスコープ付きブックマークを一緒に保存しておく(コレクションの本(CollectionItem.bookmarkData)と
-        // 同じ理由。「ブックマークの編集」ウインドウから、今開いていない本を新たに開いてジャンプ
-        // する機能(要望2〜4)のために必要。今この本を開けている=このURLへのアクセス権を
-        // 持っている、という前提で開いたときにメインの外で作ってある ―― `MangaBook.sourceFacts`。2026-10-11 の規約監査:
-        // 以前は追加のたびにここでメインで作り、識別子も問い合わせていた)。
-        let bookmarkData = book.recordBookmarkData
+        // 行には手がかり(識別子・ブックマーク)を書かない(段 8b)。「ブックマークの編集」ウインドウから今開いていない本を開いて
+        // ジャンプするときは、同定の記録のブックマークで届く(本は開いたときに記録へ登録済み ―― StoredBookLocator)。以前はここで
+        // 行に開いたときのブックマークと識別子を添えていた。
         let bookmark = Bookmark(
             bookID: book.id,
             pageIndex: index,
             // 鍵を必ず持たせる(Bookmark.pageKey参照)。並び順が変わっても同じ画像を指し続ける。
             pageKey: book.pages.indices.contains(index) ? book.pages[index].sortKey : nil,
-            name: "\(pagePrefix) \(index + 1)",
-            bookmarkData: bookmarkData,
-            fileNodeIdentifier: book.recordFileNodeIdentifier
+            name: "\(pagePrefix) \(index + 1)"
         )
         modelContext.insert(bookmark)
         try? modelContext.save()
@@ -3643,6 +3635,8 @@ final class ViewerViewModel: ObservableObject {
             stackNestReference: rawBook.stackNestReference,
             // これも引き継ぎ必須(落とすと、シークレットフォルダの本が並べ替えの後から記録の残る本に変わる)。
             isInSecretFolder: rawBook.isInSecretFolder,
+            // これも引き継ぎ必須(落とすと、登録を断った本 ―― リンク・ゴミ箱の中 ―― が並べ替えの後から記録の残る本に変わる)。
+            unregisteredReason: rawBook.unregisteredReason,
             // これも引き継ぎ必須(落とすと、レイアウト・ブックマークの行を作るたびにメインで元ファイルへ問い合わせる ――
             // MangaBook.sourceFacts。2026-10-11 の規約監査のレビュー)。
             sourceFacts: rawBook.sourceFacts

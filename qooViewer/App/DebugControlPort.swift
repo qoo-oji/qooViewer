@@ -348,10 +348,9 @@ final class DebugControlPort {
             }
             if let value = arguments["showsHiddenFiles"] as? Bool { browser.showsHiddenFiles = value }
             if let value = arguments["iconSize"] as? Double { browser.iconSize = CGFloat(value) }
-            if let value = arguments["treeWidth"] as? Double { browser.treeWidth = CGFloat(value) }
             return [
                 "sortKey": browser.sortKey.rawValue, "sortDirection": browser.sortDirection.rawValue,
-                "showsHiddenFiles": browser.showsHiddenFiles, "iconSize": browser.iconSize, "treeWidth": browser.treeWidth,
+                "showsHiddenFiles": browser.showsHiddenFiles, "iconSize": browser.iconSize,
             ] as [String: Any]
         case "probeAction":
             // 一覧の中の操作(DebugScrollProbes.registerAction。`sidePanelPages.click` {value: 行} / `bookContents.click` {value: 行} /
@@ -384,6 +383,67 @@ final class DebugControlPort {
             guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
             browser.requestFocus(arguments["pane"] as? String == "tree" ? .tree : .content)
             return [:] as [String: Any]
+        case "addBookmark":
+            // 本にブックマークを 1 つ足す(実機で「ブックマーク・レイアウトの編集」の一覧に合成の本を出すため。2026-12-07、網羅表 B8)。
+            guard let bookID = arguments["bookID"] as? String else { throw Failure("addBookmark needs bookID") }
+            let added = stores.bookmarkStore.addBookmark(bookID: MountTable.normalized(bookID), pageIndex: 0, name: "p1")
+            return ["added": added]
+        case "renameFile":
+            // アプリのファイル操作で名前を変える(ファイルブラウザの窓が前に無くても。知らせはアプリの中の移動と同じ道で届く)。
+            guard let path = arguments["path"] as? String, let name = arguments["name"] as? String else {
+                throw Failure("renameFile needs path and name")
+            }
+            let receipt = try await FileOperationService.shared.rename(URL(filePath: path), to: name)
+            return ["renamed": receipt.renamed.path]
+        case "eraseSavedData":
+            // 本の保存データをすべて消す(「本ごとの保存データを削除」と同じ。実機の確かめで作った合成の本の後片付け)。
+            guard let bookIDs = arguments["bookIDs"] as? [String] else { throw Failure("eraseSavedData needs bookIDs") }
+            let eraser = BookSavedDataEraser(
+                collectionStore: stores.collectionStore, bookmarkStore: stores.bookmarkStore, layoutStore: stores.layoutStore,
+                metadataStore: stores.metadataStore, modelContext: stores.modelContext)
+            await eraser.deleteAllData(forBookIDs: bookIDs.map(MountTable.normalized))?.value
+            return [:] as [String: Any]
+        case "moveFile":
+            // アプリのファイル操作で移す(実機で、本をシークレットフォルダの中へ移す確かめのため。2026-12-07、網羅表 B14)。
+            guard let path = arguments["path"] as? String, let folder = arguments["toFolder"] as? String else {
+                throw Failure("moveFile needs path and toFolder")
+            }
+            let outcome = try await FileOperationService.shared.move(
+                [URL(filePath: path)], to: URL(filePath: folder, directoryHint: .isDirectory))
+            return ["failures": outcome.failures.count]
+        case "bookmarkCount":
+            guard let bookID = arguments["bookID"] as? String else { throw Failure("bookmarkCount needs bookID") }
+            return ["count": stores.bookmarkStore.bookmarks(forBookID: MountTable.normalized(bookID)).count]
+        case "historyHas":
+            // 履歴にそのパスの行があるか(利用者の履歴の中身は返さない)。
+            guard let path = arguments["path"] as? String else { throw Failure("historyHas needs path") }
+            let wanted = MountTable.normalized(path)
+            return ["has": stores.recentFiles.entries.contains { MountTable.normalized($0.path) == wanted }]
+        case "addGrant":
+            guard let path = arguments["path"] as? String else { throw Failure("addGrant needs path") }
+            let outcome = await stores.folderAccess.add(url: URL(filePath: path, directoryHint: .isDirectory))
+            return ["outcome": String(describing: outcome)]
+        case "accessGrants":
+            // `under` の下の許可だけ(利用者の許可のパスは返さない ―― 実機で、合成のボリュームの許可の状況を読むため)。
+            guard let under = arguments["under"] as? String else { throw Failure("accessGrants needs under") }
+            let prefix = MountTable.normalized(under)
+            return ["grants": stores.folderAccess.grants
+                .filter { MountTable.path($0.grantPath, isAtOrUnder: prefix) }
+                .map { ["path": $0.grantPath, "status": String(describing: $0.status)] }]
+        case "removeGrant":
+            guard let path = arguments["path"] as? String else { throw Failure("removeGrant needs path") }
+            let wanted = MountTable.normalized(path)
+            for grant in stores.folderAccess.grants where grant.grantPath == wanted { stores.folderAccess.remove(grant) }
+            return [:] as [String: Any]
+        case "removeSecretFolder":
+            guard let path = arguments["path"] as? String else { throw Failure("removeSecretFolder needs path") }
+            stores.secretFolderStore.remove(MountTable.normalized(path))
+            return [:] as [String: Any]
+        case "metadataRow":
+            // その本のメタデータの行の題(実機で、インスペクタの欄が本の付け替えに付いていくかを確かめるため。2026-12-07、網羅表 B8)。
+            guard let bookID = arguments["bookID"] as? String else { throw Failure("metadataRow needs bookID") }
+            let row = stores.metadataStore.metadata(forBookID: MountTable.normalized(bookID))
+            return ["exists": row != nil, "title": row?.title ?? ""] as [String: Any]
         case "metadataReveal":
             // 「メタデータの編集」ウインドウに、その本の行を選んで見せるよう頼む(編集メニューの「メタデータの編集…」の頼みと同じ。
             // 窓が開いていれば token の変化で届く)。
@@ -455,7 +515,7 @@ final class DebugControlPort {
             guard let raw = arguments["format"] as? String, let format = BookExportFormat(rawValue: raw),
                   let path = arguments["path"] as? String
             else { throw Failure("rememberExportFolder needs format and path") }
-            await format.fixedFolder.remember(URL(filePath: path, directoryHint: .isDirectory))
+            await format.fixedFolder.rememberFolder(URL(filePath: path, directoryHint: .isDirectory), records: stores.fileRecords)
             return ["path": format.fixedFolder.lastFolderPath() ?? ""]
         case "makeGrantBookmark":
             // フォルダの許可のブックマーク(セキュリティスコープ付き)をアプリ自身に作らせ、base64 で返す(実機で「許可が 1 つだけ」の状態を
@@ -477,6 +537,91 @@ final class DebugControlPort {
                 throw Failure("could not create the collection")
             }
             return ["items": items.count]
+        case "answerNextPanels":
+            // 次に開くファイル選択のパネルたちに、出さずに答える(実機確認でパネルを画面で操作しない。WindowSheet.debugPanelAnswers)。
+            //   answers: [[パス]](空の配列はキャンセル)。答えたパネルの文言は panelMessages で読む。
+            guard let answers = arguments["answers"] as? [[String]] else { throw Failure("answerNextPanels needs answers") }
+            WindowSheet.debugPanelAnswers = answers.map { $0.map { URL(filePath: $0) } }
+            WindowSheet.debugPanelMessages = []
+            return ["queued": answers.count]
+        case "panelMessages":
+            return ["messages": WindowSheet.debugPanelMessages, "pending": WindowSheet.debugPanelAnswers.count]
+        case "seedFolderSettings":
+            // 合成名のフォルダの設定を、画面の入口と同じ確かめ(FileRecordStore.prepareFolderSettings)を通して足す(2026-12-06、同定の
+            // 共通化の実機確認 ―― 見つからない設定の印・「見つからない項目…」・自動リネームの確認待ちを出すため)。どれも省略できる。
+            //   favorites / secret / smartLibrary: [パス]、autoAdd: {"collection", "path"}、
+            //   autoRename: {"find", "replace", "scope": "name"|"fileExtension", "targets": [パス]}
+            func folders(_ key: String) -> [URL] {
+                (arguments[key] as? [String] ?? []).map { URL(filePath: $0, directoryHint: .isDirectory) }
+            }
+            var result: [String: Any] = [:]
+            result["favorites"] = await stores.favoriteLocations.addFolders(folders("favorites")).items.count
+            result["secretRefused"] = await stores.secretFolderStore.addFolders(folders("secret")).count
+            let smart = await SmartLibraryTargetAdding.add(
+                folders("smartLibrary"), store: stores.smartLibraryStore, folderAccess: stores.folderAccess,
+                isFeatureEnabled: { true })
+            result["smartLibrary"] = smart?.added.count ?? 0
+            if let autoAdd = arguments["autoAdd"] as? [String: Any], let name = autoAdd["collection"] as? String,
+               let path = autoAdd["path"] as? String {
+                guard let collection = stores.collectionStore.libraries.lazy.flatMap(\.collections).first(where: { $0.name == name })
+                else { throw Failure("no collection \(name)") }
+                guard let folder = await CollectionStore.AutoFolder.prepared(
+                    URL(filePath: path, directoryHint: .isDirectory), registeringIn: stores.fileRecords).folder
+                else { throw Failure("refused \(path)") }
+                stores.collectionStore.setAutoFolder(folder, for: collection)
+                result["autoAdd"] = folder.url.path
+            }
+            if let autoRename = arguments["autoRename"] as? [String: Any] {
+                guard var rule = stores.autoRenameStore.addRule() else { throw Failure("could not add a rule") }
+                rule.find = autoRename["find"] as? String ?? ""
+                rule.replaceWith = autoRename["replace"] as? String ?? ""
+                rule.replaceScope = AutoRenameRule.ReplaceScope(rawValue: autoRename["scope"] as? String ?? "name") ?? .name
+                stores.autoRenameStore.update(rule: rule)
+                var outcomes: [String] = []
+                for path in autoRename["targets"] as? [String] ?? [] {
+                    let outcome = await stores.autoRenameService.addTarget(
+                        folder: URL(filePath: path, directoryHint: .isDirectory), toRule: rule.id)
+                    outcomes.append(String(describing: outcome))
+                }
+                result["autoRename"] = outcomes
+            }
+            return result
+        case "collectionState":
+            // 合成名のコレクション 1 つの本と、確かめの結果(2026-12-06、同定の共通の部品の段 2 の実機確認)。利用者の蔵書の名前を
+            // 出さないよう、名前で指したコレクションだけを返す。
+            guard let name = arguments["name"] as? String else { throw Failure("collectionState needs name") }
+            let store = stores.collectionStore
+            guard let collection = store.libraries.lazy.flatMap(\.collections).first(where: { $0.name == name }) else {
+                throw Failure("no collection \(name)")
+            }
+            return collection.items.sorted { $0.sortOrder < $1.sortOrder }.map { item -> [String: Any] in
+                let location: String
+                switch store.cachedLocation(for: item) {
+                case .found?: location = "found"
+                case .missing?: location = "missing"
+                case .volumeUnavailable?: location = "volumeUnavailable"
+                case .unreachable?: location = "unreachable"
+                case nil: location = "unchecked"
+                }
+                return ["title": item.title, "bookID": item.bookID, "location": location,
+                        "foundPath": store.cachedLocation(for: item)?.url?.path ?? "",
+                        "hasRecord": stores.fileRecords.record(forPath: item.bookID) != nil]
+            }
+        case "refreshCollections":
+            // 本の実体の確かめを 1 回走らせて待つ(アプリへ切り替えたときと同じ仕事)。見つけた移動の付け替え(知らせの箱 → 付け替え役)
+            // も済むまで待ち、確かめにかかった時間を返す。
+            let store = stores.collectionStore
+            await store.settleExistenceRefresh()
+            let start = ContinuousClock.now
+            store.scheduleExistenceRefresh()
+            await store.settleExistenceRefresh()
+            let elapsed = ContinuousClock.now - start
+            // 知らせの箱はまとめる間隔(80 ms)の後に届ける。届いた後の付け替えと、それが頼んだ確かめ直しまで待つ。
+            try? await Task.sleep(for: .milliseconds(400))
+            await stores.lastFileSystemChangeHandling?.value
+            await store.settleExistenceRefresh()
+            let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+            return ["elapsedMs": ms]
         case "closeWindow":
             guard let number = arguments["windowNumber"] as? Int,
                   let window = NSApp.windows.first(where: { $0.windowNumber == number })
@@ -762,6 +907,8 @@ final class DebugControlPort {
         // 2026-11-23)、何番目(0 始まり)を押すか。省けば最初。
         let occurrence = arguments["occurrence"] as? Int ?? 0
         for (depth, title) in path.enumerated() {
+            // 開いたときと同じく中身を作り直させてから探す(menuTree のコメント)。
+            menu.delegate?.menuNeedsUpdate?(menu)
             menu.update()
             let matches = menu.items.indices.filter { menu.items[$0].title == title }
             let wanted = depth == path.count - 1 ? occurrence : 0
@@ -796,6 +943,8 @@ enum DebugStateDump {
             var entry: [String: Any] = [
                 "windowNumber": window.windowNumber,
                 "isVisible": window.isVisible,
+                // 透明度(起動の窓を隠す仕組み ―― AppDelegate.hideLaunchWindowWhenShown ―― が外れたかを実機で読むため。2026-12-07)。
+                "alpha": window.alphaValue,
                 "title": window.title,
                 "frame": frame(window.frame),
                 "isKey": window.isKeyWindow,
@@ -846,6 +995,11 @@ enum DebugStateDump {
             // 画面の下の知らせ(「本として開けません」など。実機で、開かなかった理由が出たかを読むため)。
             "viewerNotice": state.viewerNotice?.message ?? NSNull(),
             "homeMode": state.currentBook == nil ? (state.welcomeLibrary?.mode.rawValue ?? NSNull()) : NSNull(),
+            // ホームのインスペクタが出ているか(実機で、インスペクタの欄の確かめが出せたかを読むため。2026-12-07)。
+            "isInspectorShown": state.welcomeLibrary?.isInspectorShown ?? NSNull(),
+            // メニューバーへ渡すホームの値(MenuCheckmarkState.homeMenu の元)。これが true なのに「表示」メニューがビューアの項目のままなら、
+            // メニューへ値が届いていない(focusedSceneValue)。2026-12-07 の実機の診断。
+            "homeMenuIsShown": state.homeMenu.isShown,
             "fileBrowserFolder": state.fileBrowser?.currentFolder?.path ?? NSNull(),
             // ファイルブラウザのペインが出ている(FileBrowserState.activate 済み)か。
             "isFileBrowserPaneActive": state.fileBrowser?.isVisible ?? false,
@@ -879,6 +1033,9 @@ enum DebugStateDump {
     /// メニューバーの木(題・淡色・隠し・キー)。各メニューを `update()` してから読む(押せるかは利用者が開いたときと同じ判定)。
     static func menuTree(_ menu: NSMenu?) -> [[String: Any]] {
         guard let menu else { return [] }
+        // メニューを開いたときと同じく、中身を作り直させてから読む(SwiftUI のメニューは開くときに項目を入れ替える。読むだけでは
+        // 前の中身が残っていることがある ―― 2026-12-07 の実機の診断)。
+        menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
         return menu.items.map { item in
             var entry: [String: Any] = [
@@ -907,6 +1064,8 @@ enum DebugStateDump {
 @MainActor
 final class DebugActionHolder {
     var actions: [String: (Any?) -> Void] = [:]
+    /// 読む口(`DebugScrollProbes.registerReader`)。持ち主と一緒に消える。
+    var readers: [String: () -> [String: Any]] = [:]
 }
 
 /// 一覧の見え方を制御口へ答える口(実機の検証で、開いた・切り替えた直後に目印の行がどこに見えるかを測るため。2026-11-29)。
@@ -941,6 +1100,13 @@ enum DebugScrollProbes {
     }
 
     private static var actions: [String: WeakHolder] = [:]
+
+    /// 読む口を、操作と同じく一覧の持ち物に置いて登録する(閉包が一覧の状態を捕まえても、一覧が消えれば一緒に消える ―― `register` に
+    /// 直に渡すと、ここが閉じた窓の状態を持ち続ける。2026-12-07 の差分の点検)。
+    static func registerReader(_ name: String, in holder: DebugActionHolder, _ reader: @escaping () -> [String: Any]) {
+        holder.readers[name] = reader
+        providers[name] = { [weak holder] in holder?.readers[name]?() }
+    }
 
     static func registerAction(_ name: String, in holder: DebugActionHolder, _ action: @escaping (Any?) -> Void) {
         holder.actions[name] = action

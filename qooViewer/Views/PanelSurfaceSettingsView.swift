@@ -433,7 +433,7 @@ struct PanelSurfaceSettingsView: View {
             SettingsColorRow(
                 "Cover Margin Color",
                 color: appearance.effectiveCollectionCoverMargin,
-                help: "Fills the space around a cover when a library’s Fit to Shape is set to Add Margins.",
+                help: "Fills the space around a cover when a collection group’s Fit to Shape is set to Add Margins.",
                 reset: appearance.collectionCoverMarginColor == nil
                     ? nil
                     : { appearance.collectionCoverMarginColor = nil }
@@ -441,7 +441,9 @@ struct PanelSurfaceSettingsView: View {
                 colorTarget = .collectionCoverMargin
             }
         } header: {
-            Text("Library")
+            // コレクションの一覧(タイルの並ぶ画面)の見た目。2026-12-05 までの見出しは「ライブラリ」(下の「コレクション」= コレクションの
+            // 中の見た目、と対)。機能の名前を「コレクション」へ改めたとき、いったん両方が「コレクション」になっていた。
+            Text("Collection List")
         }
     }
 

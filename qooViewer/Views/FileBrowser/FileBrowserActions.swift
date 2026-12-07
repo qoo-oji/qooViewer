@@ -496,8 +496,13 @@ final class FileBrowserActions {
         // 操作されたウインドウのシート(2026-09-27。WindowSheet)。
         WindowSheet.beginChoosing(panel) { [self] urls in
             guard let granted = urls?.first else { return }
-            folderAccess?.add(url: granted)
-            state.reload()
+            let folderAccess = self.folderAccess
+            Task { @MainActor in
+                if let folderAccess {
+                    await FolderAccessStore.report(await folderAccess.add(url: granted), name: granted.lastPathComponent, locale: locale)
+                }
+                state.reload()
+            }
         }
     }
 
@@ -520,14 +525,29 @@ final class FileBrowserActions {
         WindowSheet.beginChoosing(panel) { [self] urls in
             guard let granted = urls?.first,
                   preferences?.fileBrowserFeatureEnabled ?? true else { return }
-            folderAccess?.add(url: granted)
-            favoriteLocations?.add(granted)
-            state?.navigate(to: granted)
-            // 次の「＋」は**パネルを閉じた時点で見ていた場所**から始める(2026-09-15、ユーザー判断)。FolderB の中まで入って
-            // 何も選ばずに「追加」したなら FolderB の中から。
-            // 以前の案は「足したフォルダの親」(granted.deletingLastPathComponent())で、入ってから追加しても FolderA に
-            // 戻る。要望があればそちらへ戻すかもしれないので、戻すときはこの右辺を親に替えるだけでよい。
-            state?.lastAddedFavoriteLocation = (granted, panel.directoryURL ?? granted.deletingLastPathComponent())
+            // 登録の確かめを通して実体のパスで足す(段 5)。リンク・ゴミ箱の中は足さずに知らせる(許可の追加も同じ確かめで断るので、
+            // 知らせはよく使う項目の側の 1 回だけ)。**許可を待ってからそのフォルダへ移る**(許可の追加は FileIO の上の確かめを待つ ――
+            // 先に移ると、最初の一覧が許可の無いまま読まれる。PR #5 の 10 回目のレビュー)。
+            let locale = locale
+            let folderAccess = folderAccess
+            let favoriteLocations = favoriteLocations
+            let start = panel.directoryURL ?? granted.deletingLastPathComponent()
+            Task { @MainActor [weak self] in
+                _ = await folderAccess?.add(url: granted)
+                // 待つ間にファイルブラウザ機能が切られたら、もう書かない(CLAUDE.md「await の後で旗を確かめ直す」)。
+                guard self?.preferences?.fileBrowserFeatureEnabled ?? true else { return }
+                self?.state?.navigate(to: granted)
+                // 次の「＋」は**パネルを閉じた時点で見ていた場所**から始める(2026-09-15、ユーザー判断)。FolderB の中まで入って
+                // 何も選ばずに「追加」したなら FolderB の中から。
+                // 以前の案は「足したフォルダの親」(granted.deletingLastPathComponent())で、入ってから追加しても FolderA に
+                // 戻る。要望があればそちらへ戻すかもしれないので、戻すときはこの右辺を親に替えるだけでよい。
+                self?.state?.lastAddedFavoriteLocation = (granted, start)
+                guard let favoriteLocations else { return }
+                let result = await favoriteLocations.addFolders([granted])
+                if let notice = CollectionStore.refusedRegistrationMessage(result.refused, locale: locale) {
+                    self?.state?.showToast(notice)
+                }
+            }
         }
     }
 
@@ -555,8 +575,13 @@ final class FileBrowserActions {
     /// 登録するのはパスだけ。**ここではアクセス権を足さない**: 一覧に見えている時点で読めているフォルダで、読めなくなれば
     /// 行は残って「アクセスを許可…」の案内に落ちる(FavoriteLocationStore の型コメント。「＋」とはここが違う)。
     func addToFavoriteLocations(_ entries: [FileBrowserEntry]) {
-        guard canAddToFavoriteLocations(entries) else { return }
-        for entry in entries { favoriteLocations?.add(entry.url) }
+        guard canAddToFavoriteLocations(entries), let favoriteLocations else { return }
+        // 登録の確かめを通して実体のパスで足す(段 5)。リンク・ゴミ箱の中は足さずに知らせる。
+        let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
+        Task { @MainActor [weak self] in
+            let result = await favoriteLocations.addFolders(entries.map(\.url))
+            if let notice = CollectionStore.refusedRegistrationMessage(result.refused, locale: locale) { self?.state?.showToast(notice) }
+        }
     }
 
     func removeFavoriteLocation(id: UUID) {

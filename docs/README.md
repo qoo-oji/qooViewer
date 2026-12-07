@@ -14,7 +14,7 @@
 | 03 | [03-architecture.md](03-architecture.md) | 全体構造。アプリ全体で1つのもの/ウインドウごとのもの、シーン構成、橋渡しの仕組み、並行処理の規約 |
 | 04 | [04-book-loading.md](04-book-loading.md) | 本(フォルダ・書庫・PDF・EPUB)を開いてページ一覧を作るまで。入れ子書庫、ページの識別子 |
 | 05 | [05-page-display-and-memory.md](05-page-display-and-memory.md) | ページ画像のデコード・キャッシュ・先読み・メモリ管理。ソリッド7zの扱い |
-| 06 | [06-persistence.md](06-persistence.md) | 何をどこに保存するか。SwiftData の落とし穴、シークレットウインドウ、リセット |
+| 06 | [06-persistence.md](06-persistence.md) | 何をどこに保存するか。SwiftData の落とし穴、ファイル・フォルダの同定(同定の記録・判定・付け替え・場所を指定…)、移動への追従、シークレットウインドウ、リセット |
 | 07 | [07-page-order-layout-bookmarks.md](07-page-order-layout-bookmarks.md) | ページの並び順・見開きの組み方・レイアウト設定・ブックマークの鍵 |
 | 08 | [08-export-and-import.md](08-export-and-import.md) | EPUB/PDF/CBZ の書き出し、画像の書き出し、保存データ(JSON)の書き出し・読み込み |
 | 09 | [09-ui-and-windows.md](09-ui-and-windows.md) | 画面の構成、入力の扱い、パネルの見た目、補助ウインドウの共通の形、環境設定の方針 |
@@ -22,7 +22,7 @@
 | 11 | [11-forked-dependencies.md](11-forked-dependencies.md) | 独自にフォークした依存ライブラリ(SevenZip.swift / Unrar.swift)に、何のためにどんな変更を加えたか |
 | 12 | [12-verification-and-debugging.md](12-verification-and-debugging.md) | 画面まわりをテストで押さえないこのアプリを、どうやって検証・計測・デバッグしてきたか |
 | 13 | [13-history-and-known-limitations.md](13-history-and-known-limitations.md) | 主な方針転換の履歴、既知の制限、未着手の課題、テストのパタンセットの記録と**引き継ぎ** |
-| 14 | [14-library-collections.md](14-library-collections.md) | ホームの本棚(ライブラリ/コレクション)。モデル・ストア・カバー画像・ドロップの振り分け・自動登録フォルダ・編集モードの規則 |
+| 14 | [14-library-collections.md](14-library-collections.md) | ホームの本棚(コレクショングループ/コレクション。2026-12-05 までの UI 名は「ライブラリ」)。モデル・ストア・カバー画像・ホームの構成(左ペインの最上部のボタン列・コレクションの画面の左ペイン)・ドロップの振り分け・自動登録フォルダとフォルダとの同期・インスペクタ・スマートライブラリ |
 | 15 | [15-file-browser.md](15-file-browser.md) | ホームのファイルブラウザ(改善要望7)。構成・操作エンジンと取り消し・一覧の読み込みと移動の規則・書く操作と読み取り専用モード・一括リネーム・圧縮展開・サムネイル・既存機能との接続・サンドボックスと TCC の約束・自動リネーム・保存するもの・既知の制限 |
 
 急いでいるなら 01 → 03 → 06 → 11 の順に読めば、壊しやすい場所の見当が付きます。
@@ -53,3 +53,5 @@
    (→ [11](11-forked-dependencies.md#ピンの更新手順))。
 5. すりガラスの面に文字やアイコンを載せたら、文字の輪郭の扱いを決める
    (→ [09](09-ui-and-windows.md#パネルの面と文字の輪郭))。
+6. ファイル・フォルダのパスやブックマークを機能ごとに持たない。同定の記録(`FileRecordStore`)と共通の判定・付け替えを通す
+   (→ [06](06-persistence.md#ファイルフォルダの同定同定の記録2026-12-06))。

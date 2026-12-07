@@ -313,6 +313,12 @@ struct LibraryImportWindow: View {
                 )
             )
             .font(.caption)
+            if summary.metadataRefusedBooks > 0 {
+                Text(String(format: String(localized: "%d book(s) were skipped because they’re in the Trash or are links or aliases.",
+                                           language: preferences.effectiveLocale), summary.metadataRefusedBooks))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
         }
         if summary.didImportMetadataRules {
             Text("Metadata rules were replaced with the ones in the file.")
@@ -346,7 +352,7 @@ struct LibraryImportWindow: View {
         if categories.hasCollections, policies.collections != .ignore {
             Text(
                 String(
-                    format: String(localized: "Collections: %d library(ies), %d collection(s), %d book(s) imported.", language: preferences.effectiveLocale),
+                    format: String(localized: "Collections: %d collection group(s), %d collection(s), %d book(s) imported.", language: preferences.effectiveLocale),
                     summary.collectionsImportedLibraries, summary.collectionsImportedCollections,
                     summary.collectionsImportedBooks
                 )
@@ -357,6 +363,16 @@ struct LibraryImportWindow: View {
                     String(
                         format: String(localized: "%d book(s) were skipped because their files couldn't be found.", language: preferences.effectiveLocale),
                         summary.collectionsSkippedBookIDs.count
+                    )
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+            }
+            if summary.collectionsSkippedSyncedBooks > 0 {
+                Text(
+                    String(
+                        format: String(localized: "%d book(s) weren't added because their collection is synced with a folder.", language: preferences.effectiveLocale),
+                        summary.collectionsSkippedSyncedBooks
                     )
                 )
                 .font(.caption)
@@ -418,6 +434,12 @@ struct LibraryImportWindow: View {
             Text(String(format: String(localized: "Reading Positions: %d book(s) imported.", language: locale),
                         summary.readingStatesImportedBooks))
                 .font(.caption)
+            if summary.readingStatesRefusedBooks > 0 {
+                Text(String(format: String(localized: "%d book(s) were skipped because they’re in the Trash or are links or aliases.",
+                                           language: locale), summary.readingStatesRefusedBooks))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
         }
         if categories.hasSmartLibrary, policies.smartLibrary != .ignore {
             Text(String(format: String(localized: "Smart Library: %d smart collection(s), %d target folder(s) imported.",

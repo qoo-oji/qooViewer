@@ -155,7 +155,10 @@ struct QooViewerApp: App {
         BookReadingState.self, Bookmark.self,
         // PageRotationOverride(ページごとの画像の向き)は 2026-11-23 に足した(StoreSchemaGuard の世代 6)。
         BookLayoutSettings.self, PageLayoutOverride.self, PageRotationOverride.self, BookMetadata.self,
-        BookLibrary.self, BookCollection.self, CollectionItem.self
+        BookLibrary.self, BookCollection.self, CollectionItem.self,
+        // FileRecord(ファイル・フォルダ 1 つにつき 1 つの同定の記録)は 2026-12-06 に足した(StoreSchemaGuard の世代 8。
+        // docs/plans/file-identity-plan-2026-12-06.md)。
+        FileRecord.self
     ]
 
     /// スキーマの移行に失敗した場合に、ストアファイルを削除して作り直せるよう、URLを
@@ -201,6 +204,10 @@ struct QooViewerApp: App {
         // **開く前に**、このストアが新しいqooViewerのものではないかを確かめる
         // (StoreSchemaGuardの型コメント。古いアプリで開くと、SwiftDataが黙って列を消す)。
         confirmOpeningNewerStoreIfNeeded(at: modelConfiguration.url)
+        // 行の手がかりの列(世代 8 まで)を同定の記録へ写す。いつもの定義で開くと列の値が捨てられるので、**その前に**列のある中間の
+        // 定義で開いて写す(StoreHintMigration の型コメント。番人が通す、世代 9 より前のストアだけ。失敗しても先へ進む)。
+        StoreHintMigration.runIfNeeded(
+            storeURL: modelConfiguration.url, recordedGeneration: StoreSchemaGuard.recordedGeneration(in: .standard))
         do {
             let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
             StoreSchemaGuard.recordOpened(in: .standard)
@@ -248,6 +255,10 @@ struct QooViewerApp: App {
                 exit(0)
             }
 
+            // **範囲外(許可も一緒に消える)**: フォルダのアクセス許可は同定の記録の印(段 10)なので、ストアを消すと消える。ここで
+            // ストアのファイルを直に読んで救うことはしない ―― 開けないストアの復旧はまれな経路で、許可はアプリ内の情報(付け直せる)。
+            // まれな場面のために仕組みを足さない原則による(2026-12-07、PR #5 の振り分け docs/plans/pr5-review-triage-2026-12-07.md。
+            // 一度 SQLite の直読みで救う部品を足して元に戻した)。「すべてのデータを削除」は消す前に書き出す(FolderAccessStore.writeGrantsForReset)。
             deleteStoreFiles(at: modelConfiguration.url)
             do {
                 let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
@@ -683,6 +694,7 @@ struct QooViewerApp: App {
             .environmentObject(smartLibraryCatalog)
             // シークレットフォルダ(2026-10-03。右クリックの追加・外す、インスペクタの注意書き)。
             .environmentObject(secretFolderStore)
+            .environmentObject(stores.missingFolderSettings)
             .environmentObject(bookmarkStore)
             .environmentObject(layoutStore)
             .environmentObject(metadataStore)
@@ -768,6 +780,7 @@ struct QooViewerApp: App {
                     suppressesExternalEventWindows = true
                     appDelegate.preferences = preferences
                     appDelegate.launchCoordinator = launchCoordinator
+                    appDelegate.folderAccess = folderAccess
                     // Finderから別の本を開こうとしたとき(環境設定「本を開く」の「Finderから」が
                     // 「新しいタブ/ウインドウで開く」の場合)に、AppDelegate自身は持たない
                     // openWindow環境値を使ってウインドウ/タブを作るための橋渡し。
@@ -1407,6 +1420,7 @@ struct QooViewerApp: App {
                         collectionStore: collectionStore,
                         // メニューバーの文言は起動時の言語で揃える(AppLanguage.menuBarLocale。監査 M-7)。
                         locale: AppLanguage.menuBarLocale,
+                        hasMissingFolderSettings: !stores.missingFolderSettings.entries.isEmpty,
                         openAutoRenameSettings: { [openWindow] in openWindow(id: AutoRenameSettingsWindow.windowID) }
                     )
                 }
@@ -1836,6 +1850,7 @@ struct QooViewerApp: App {
                 .environmentObject(layoutStore)
                 // 「シークレットフォルダ」(2026-10-03)。一覧と、フォルダの中に残っている保存データ・履歴の削除。
                 .environmentObject(secretFolderStore)
+                .environmentObject(stores.missingFolderSettings)
                 .environmentObject(metadataStore)
                 .environmentObject(collectionStore)
                 // 「一般」▸「アップデート」が、アップデーターが動いているか(Debug では動かない)で淡色を決める。
@@ -1920,8 +1935,6 @@ struct QooViewerApp: App {
                 .environment(metadataRulesStore)
                 // 並べる本と値はメタデータ生成から受け取る(2026-09-22。MetadataGenerator)。
                 .environment(\.metadataGenerator, stores.metadataGenerator)
-                // アプリの外で名前を変えた本の保存データの付け替え(2026-09-22)。
-                .environment(\.bookRecordRelocator, stores.bookRecordRelocator)
                 .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
                     .environmentObject(collectionStore)
@@ -2031,6 +2044,7 @@ struct QooViewerApp: App {
                 .environmentObject(autoRenameStore)
                 .environmentObject(keyBindingStore)
                 .environmentObject(secretFolderStore)
+                .environmentObject(stores.missingFolderSettings)
                 .environment(metadataRulesStore)
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)
@@ -2055,6 +2069,7 @@ struct QooViewerApp: App {
                 .environmentObject(autoRenameStore)
                 .environmentObject(keyBindingStore)
                 .environmentObject(secretFolderStore)
+                .environmentObject(stores.missingFolderSettings)
                 .environment(metadataRulesStore)
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)
@@ -2113,6 +2128,10 @@ struct QooViewerApp: App {
                 .environmentObject(folderAccess)
                 .modelContainer(QooViewerApp.modelContainer)
                 .environment(\.locale, locale)
+                // 「場所を指定…」で付け替えられずにコレクションから外した本を ⌘Z で戻せるように(CLAUDE.md「コレクションから外すのは
+                // 取り消せる。道具のウインドウは ownsDataUndoStack」。2026-12-07、同定の外の点検表の G11)。このウインドウは自分の取り消しを
+                // 持たないので、編集メニューの取り消しがこの積み場所へ向いても困らない。
+                .ownsDataUndoStack()
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2667,6 +2686,8 @@ struct QooViewerApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var preferences: AppPreferences?
     weak var launchCoordinator: LaunchCoordinator?
+    /// 「すべてのデータを削除」の予約があるとき、終了時にストアを消す前に許可を書き出す(段 10 の決定 1)。
+    weak var folderAccess: FolderAccessStore?
     /// Finderから(ダブルクリックや「このアプリケーションで開く」で)別の本を開こうとしたときの
     /// 環境設定「本を開く」の「Finderから」が「新しいタブ/ウインドウで開く」の場合に使う、実際に
     /// ウインドウ/タブを開くためのクロージャ(QooViewerApp.openInNewWindow(_:asTab:tabTarget:
@@ -3419,6 +3440,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TemporaryFileStore.removeSessionDirectory()
         // 環境設定「リセット」の「すべて削除」の予約があれば、ここで実ファイルを消す
         // (QooViewerApp.pendingStoreResetDefaultsKeyのコメント参照)。
+        // 消す前に、許可(同定の記録の印)を受け渡しの箱へ書き出す(段 10 の決定 1。ストアと一緒に消えるため ―― 次の起動で取り込み直す)。
+        if UserDefaults.standard.bool(forKey: QooViewerApp.pendingStoreResetDefaultsKey) {
+            folderAccess?.writeGrantsForReset()
+        }
         QooViewerApp.performPendingStoreResetIfNeeded()
     }
 }

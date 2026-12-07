@@ -66,6 +66,14 @@ nonisolated struct AutoRenameRule: Codable, Identifiable, Equatable, Sendable {
         self.targets = targets
     }
 
+    /// 文の中に置く名前(「見つからない項目…」の行の説明)。利用者が付けた名前は “…” で囲み(ダイアログの作法 ―― docs/09)、中身から
+    /// 作った名前(`displayName` ―― もう引用符を含む)と「名称未設定の規則」はそのまま。
+    func nameInSentence(locale: Locale) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return displayName(locale: locale) }
+        return String(format: String(localized: "“%@”", language: locale), trimmed)
+    }
+
     /// 一覧に出す名前。名前が空なら中身から(「“foo” → “bar”」「“.zip” → “.cbz”」「“[tag] ” + 名前」)、中身も空なら「名称未設定の規則」。
     func displayName(locale: Locale) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -146,50 +154,49 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
         case enabled
         /// 利用者が OFF にした。
         case disabledByUser
-        /// ボリュームは繋がっているのにフォルダが無かったので、自動で OFF にした(§6.2)。フォルダが戻っても自動では ON にしない。
+        /// 見つからなかったので、自動で OFF にした(§6.2。記録の判定が「見つからない」か「ゴミ箱の中」)。フォルダが同じ場所に戻っても
+        /// 自動では ON にしない(外で動いたのが見つかった・「場所を指定…」で指したときは、確認待ちにして元の ON/OFF へ戻す)。
         case disabledMissing
     }
 
     var id: UUID
-    /// 揃えたパス(`AutoRename.canonicalPath`)。
+    /// 実体のパス(同定の記録のパスと同じ ―― 書く入口が `FileRecordStore.prepareFolderSettings` を通す。2026-12-06、段 6)。
+    /// 在るか・未接続か・動いたかは記録の判定(`FileRecordStore.statusByPath`)が答え、動いたら共通の知らせで付け替わる
+    /// (`AutoRenameStore.relocateTargets`)。以前は対象ごとに登録時のボリュームの UUID と、移動の提案のためのスコープの無い
+    /// ブックマークを持っていた(段 6 で消した ―― 同じフォルダの情報を記録の表と二重に持たない)。
     var path: String
-    /// 登録したときのボリュームの UUID(`MountTable.volumeIdentifier`)。**「ボリュームは繋がっているのにフォルダが無い」の判定は、
-    /// パスが載っているマウントの UUID がこれと一致したときだけ行う**(同じ名前の別のディスク・起動ボリュームに残った空の
-    /// `/Volumes/X` を削除扱いにしない。§6.2)。
-    var volumeUUID: String?
-    /// 移動の提案(§6.3)のための**セキュリティスコープの無い**ブックマーク。権限の外へ移ったフォルダでもパスは得られる(§9.3)。
-    /// スコープ付きを保存すると、よく使う項目の外へ移った対象にも書けてしまうので使わない。
-    var bookmark: Data?
     var includesSubfolders: Bool
     var state: State
-    /// `disabledMissing` になる直前の状態。移動の提案で「更新」したときに戻す(§6.3)。
+    /// `disabledMissing` になる直前の状態。外で動いたのが見つかった・「場所を指定…」で指したときに戻す。
     var stateBeforeMissing: State?
-    /// 移動の提案で「この提案を表示しない」を選んだ。
-    var suppressesMoveSuggestion: Bool
     /// 今ある項目に掛けることを確認した時点の中身(規則の `confirmationSignature` + この対象の設定)。いまの中身と違う対象には、
     /// 確認し直すまで何もかけない(§8 の 2)。OFF にすると消える(ON に戻したら確認し直す)。
     var confirmedSignature: String?
-    /// 保存データの JSON から取り込んだ対象で、利用者がまだ確認していない(2026-09-23 の 3 回目の監査の中 6)。
+    /// 利用者がまだ確認していない対象で、変えるものが無くても確認を待つ(2026-09-23 の 3 回目の監査の中 6。段 6 で広げた)。
+    /// 立つのは、保存データの JSON から取り込んだ対象と、**アプリの外で動いたのが見つかった・「場所を指定…」で指した対象**
+    /// (仕様 §4: 利用者のファイルの名前を変える機能なので、場所が変わったら確かめ直してもらう)。
     ///
     /// 確認の印の無い対象は、今ある項目に変える名前が無ければ黙って確認済みにする(`AutoRenameService.refreshConfirmations` ――
-    /// 自分で足した規則なら、変えるものが無いことを確かめる手間を省いてよい)。取り込んだ規則は利用者が一度も見ていないので、
-    /// それだと「中身を確認し直すまで触らない」という取り込みの約束が破れ、以後届いたファイルの名前を黙って変え始めた。true の
+    /// 自分で足した規則なら、変えるものが無いことを確かめる手間を省いてよい)。取り込んだ規則・動いた対象は利用者が今の場所で一度も
+    /// 見ていないので、それだと「中身を確認し直すまで触らない」という約束が破れ、以後届いたファイルの名前を黙って変え始める。true の
     /// 対象は、変えるものが無くても確認を待つ。`AutoRenameStore.confirm` で外れる。Optional なのは保存済みの JSON を読めるように。
-    var awaitsReviewAfterImport: Bool?
+    /// JSON の鍵は以前の名前(`awaitsReviewAfterImport`)のまま(保存済みの規則とバックアップを読めるように)。
+    var awaitsReview: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, path, includesSubfolders, state, stateBeforeMissing, confirmedSignature
+        case awaitsReview = "awaitsReviewAfterImport"
+    }
 
     init(
-        id: UUID = UUID(), path: String, volumeUUID: String? = nil, bookmark: Data? = nil, includesSubfolders: Bool = true,
-        state: State = .enabled, stateBeforeMissing: State? = nil, suppressesMoveSuggestion: Bool = false,
-        confirmedSignature: String? = nil
+        id: UUID = UUID(), path: String, includesSubfolders: Bool = true,
+        state: State = .enabled, stateBeforeMissing: State? = nil, confirmedSignature: String? = nil
     ) {
         self.id = id
         self.path = AutoRename.canonicalPath(path)
-        self.volumeUUID = volumeUUID
-        self.bookmark = bookmark
         self.includesSubfolders = includesSubfolders
         self.state = state
         self.stateBeforeMissing = stateBeforeMissing
-        self.suppressesMoveSuggestion = suppressesMoveSuggestion
         self.confirmedSignature = confirmedSignature
     }
 
@@ -218,22 +225,20 @@ nonisolated enum AutoRename {
 
     /// 自動リネームが比べるパスの書き方を 1 つに揃える(**ファイルに触らない文字列処理**)。
     ///
-    /// 同じ場所が 3 通りに書かれて届く: よく使う項目は `standardizedFileURL` を通して `/private` を外した形(`/var/…`)、FSEvents はリンクを
-    /// 解いた実体の形(`/private/var/…`)、起動ボリュームを見張ると `/System/Volumes/Data` の付いた形。揃えずに比べると、対象が
-    /// 「よく使う項目の外」に見えて何も変わらない(サンドボックスの外で走る CI で発覚、2026-09-16。手元のテストはコンテナの中で `/private` が現れず通っていた)。
-    /// `standardizedFileURL` は `/private` を**実在するときだけ**外す(消えたパスでは外れない)ので使わず、ここで文字列として外す。
+    /// 対象・よく使う項目は実体のパス(同定の記録のパス。段 5・6 から書く入口が `FileRecordStore.prepareFolderSettings` を通す)、
+    /// FSEvents と走査の列挙も実体のパスで届く。残る違いは、起動ボリュームを見張ると FSEvents が付ける `/System/Volumes/Data` の頭だけ
+    /// なので、それを外して NFC にそろえる。
+    ///
+    /// 以前は `/private/var`・`/private/tmp`・`/private/etc` の `/private` も外していた(よく使う項目が `standardizedFileURL` で `/var/…` の
+    /// 形になっていたため。サンドボックスの外で走る CI で発覚、2026-09-16)。段 6 で外すのをやめた ―― 残すと、記録のパス `/private/var/…` と
+    /// 対象のパス `/var/…` が食い違い、記録の判定の答えを引けない。
     static func canonicalPath(_ path: String) -> String {
-        var result = MountTable.normalized(FileBrowserState.pathOutsideDataVolume(path))
-        for linked in ["/var", "/tmp", "/etc"] where MountTable.path(result, isAtOrUnder: "/private" + linked) {
-            result.removeFirst("/private".count)
-            break
-        }
-        return result
+        MountTable.normalized(FileBrowserState.pathOutsideDataVolume(path))
     }
 
-    /// URL 版。`..` などの成分は `standardizedFileURL` で畳んでから揃える。
+    /// URL 版。`..` などの成分は畳んでから揃える(`standardizedFileURL` は使わない ―― 実在する `/private/var/…` の `/private` を外す)。
     static func canonicalPath(of url: URL) -> String {
-        canonicalPath(url.standardizedFileURL.path)
+        canonicalPath(url.standardized.path)
     }
     /// 1 つの規則の対象フォルダの数の上限。
     static let maxTargetsPerRule = 20

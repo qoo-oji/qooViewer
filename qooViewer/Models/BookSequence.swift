@@ -16,7 +16,7 @@ nonisolated struct BookSequence: Codable, Hashable, Sendable {
     enum Entry: Codable, Hashable, Sendable {
         /// パスで開く本(スマートライブラリ。権限は対象フォルダの許可 ―― FolderAccessStore)。
         case file(path: String)
-        /// コレクションの本(開くときは項目のブックマークから解決する ―― `CollectionStore.existingURL(fromBookmark:)`、FileIO の上)。
+        /// コレクションの本(開くときは項目のブックマークから解決する ―― `StoredBookLocator.resolveNow`、FileIO の上)。
         /// `path` は項目が見つからなくなったとき(コレクションから外した)の予備。
         case collectionItem(id: UUID, path: String)
 
@@ -61,10 +61,10 @@ extension BookSequence {
 
         /// 開く URL。見つからなければ nil。ボリュームへ問い合わせるので、メインから呼ばない。
         func resolve() -> URL? {
-            // コレクションの本は項目のブックマークから(一覧から開くときの CollectionDetailView.open と同じ)。
-            // パスだけで在るかを確かめると、許可の無い場所の本はサンドボックスで「無い」になるので、先には見ない。
-            if let bookmark { return CollectionStore.existingURL(fromBookmark: bookmark) }
-            return FileManager.default.fileExists(atPath: path) ? URL(fileURLWithPath: path) : nil
+            // 保存データから本の場所を割り出す口で(StoredBookLocator。2026-12-06、同定の共通化の段 3e。以前はコレクションの本を
+            // CollectionStore.existingURL で、ほかを fileExists で確かめていた)。コレクションの本はブックマークが同じ場所へ解ければ
+            // 解いた URL(許可の無い場所の本を読むスコープ)。たどるときは繋ぎに行かない(飛ばす本の共有へ繋がない)。
+            StoredBookLocator.resolveNow(.init(bookID: path, bookmarks: bookmark.map { [$0] } ?? []), purpose: .background)
         }
     }
 }
