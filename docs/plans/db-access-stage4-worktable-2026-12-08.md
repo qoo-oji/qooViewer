@@ -172,3 +172,9 @@ D-24・D-27、点検表 F10(B18 の K3・K4)、§5.3 の S2 の O8(補完の条�
   `theCleanupWindowListsCorrectionOnlyBooksButNotParsedOnlyBooks`・`secretFolderDeletionCountsEveryRowAndSkipsOpenBooks`・
   `theNonBookFolderSweepAlsoRemovesCorrectionOnlyRows`・`PersistenceBookDataPinTests.aReplacedBookThatDidNotGoToTheTrashLosesEveryKind`・
   `theDebugPortErasesThroughTheWindow`。
+- **B:C2:S1**(段 4 のコミットの後に扱い漏れに気づいて埋めた) ―― 入口: ビューアを開く・付け替えの判定。
+  - 消す(E4): `PersistenceViewerPinTests.erasingSavedDataStopsTheOpenViewerWritingAndReloadsTheRest`。
+  - 上限は開いている本を消さない(本を開いた窓から): `ReadingStateEntryTests.theRetentionLimitSkipsBooksOpenInAnyWindow`。
+  - 上書き(E8): `PersistenceViewerPinTests.anOverwriteImportIsWrittenBackByTheOpenViewer`。
+  - 別の窓の差し替え(E1c・V2): `ReadingStateStoreTests.aReplacementInAnotherWindowStopsTheFirstWindow`。
+  - 付け替えは閉じるまで待つ(外の移動の判定から): `CoverageMatrixTests.openBooksAreRelocatedAfterClosing`(読書位置も見るように足した)。

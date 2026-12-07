@@ -326,6 +326,9 @@ struct CoverageMatrixTests {
         }
         stores.fileRecords.register(try #require(facts))
         #expect(stores.bookmarkStore.addBookmark(bookID: bookPath, pageIndex: 0, name: "p1"))
+        // 読書位置も同じく閉じるまで待つ(表 B の C2 の S1 ―― 2026-12-08、保存データの読み書きの共通化の段 4)。
+        _ = stores.readingStateStore.create(ReadingStateStore.Value(bookID: bookPath, lastPageIndex: 1))
+        stores.readingStateStore.flushPendingSave()
         let viewer = await viewers.open(book)
         #expect(ViewerViewModel.openBookIDs.contains(book.id))
 
@@ -335,6 +338,7 @@ struct CoverageMatrixTests {
         await stores.fileRecords.waitForJudgement()
         await stores.lastFileSystemChangeHandling?.value
         #expect(stores.bookmarkStore.bookmarks(forBookID: bookPath).count == 1, "開いている本の保存データを付け替えた")
+        #expect(stores.readingStateStore.value(forBookID: bookPath)?.lastPageIndex == 1, "開いている本の読書位置を付け替えた")
 
         viewer.releaseResources()
         #expect(!ViewerViewModel.openBookIDs.contains(book.id))
@@ -343,6 +347,8 @@ struct CoverageMatrixTests {
         }
         #expect(await eventuallyHere { stores.bookmarkStore.bookmarks(forBookID: canonical(renamed)).count == 1 })
         #expect(stores.bookmarkStore.bookmarks(forBookID: bookPath).isEmpty)
+        #expect(stores.readingStateStore.value(forBookID: canonical(renamed))?.lastPageIndex == 1)
+        #expect(stores.readingStateStore.value(forBookID: bookPath) == nil)
     }
 
     /// 表 B の B12(自動登録フォルダ・足すだけ)・B13(スマートライブラリの対象)・B14(シークレットフォルダ)の S4 と「場所を指定…」。
