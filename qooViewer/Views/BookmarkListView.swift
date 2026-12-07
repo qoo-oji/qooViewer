@@ -185,6 +185,10 @@ struct BookmarkEditorView: View {
     @EnvironmentObject private var preferences: AppPreferences
 
     @State private var selectedBookID: String?
+    #if DEBUG
+    /// 制御口の操作の中身(DebugScrollProbes.registerAction)。この一覧と一緒に消える。
+    @State private var debugActions = DebugActionHolder()
+    #endif
     /// ファイル名のダブルクリックで本を開く機能(ユーザー要望)のための、NSEventローカルモニタの
     /// トークン。なぜSwiftUIのジェスチャーではなくこの方式なのかは、installDoubleClickMonitor()の
     /// コメント参照。
@@ -1013,6 +1017,16 @@ struct BookmarkEditorView: View {
                     pendingDeleteBookmarksAndLayoutBookID = notice.current(id)
                 }
             }
+            #if DEBUG
+            // 制御口(実機で、選んだ本が付け替えに付いていくかを読む・選ぶ。2026-12-07、網羅表 B8)。読むのは選択の bookID だけ。
+            .onAppear {
+                let selection = $selectedBookID
+                DebugScrollProbes.register("bookmarkEditor") { ["selectedBookID": selection.wrappedValue ?? NSNull()] }
+                DebugScrollProbes.registerAction("bookmarkEditor.select", in: debugActions) { value in
+                    selection.wrappedValue = (value as? String).map(MountTable.normalized)
+                }
+            }
+            #endif
         }
     }
 

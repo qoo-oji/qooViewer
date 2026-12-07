@@ -51,9 +51,11 @@ struct CoverageMatrixTests {
         // フォルダの設定: シークレット・スマートライブラリの対象・よく使う項目・アクセス許可。
         let settings = try harness.temporary.directory("settings")
         let settingsPath = canonical(settings)
-        stores.secretFolderStore.add(settings)
-        _ = stores.smartLibraryStore.addFolder(settings)
-        _ = stores.favoriteLocations.add(settings)
+        // 設定は実体のパスで書く(アプリの入口は登録の確かめを通して実体のパスで足す。サンドボックスの外の CI では一時フォルダが
+        // `/var/…` と `/private/var/…` の 2 つの綴りになり、渡した URL のまま足すと比べるパスと食い違う)。
+        stores.secretFolderStore.add(paths: [settingsPath])
+        _ = stores.smartLibraryStore.addFolder(path: settingsPath)
+        _ = stores.favoriteLocations.add(path: settingsPath)
         #expect(await stores.folderAccess.add(url: settings).coversFolder)
         #expect(await eventuallyHere { stores.fileRecords.record(forPath: settingsPath) != nil })
         await stores.collectionStore.settleExistenceRefresh()

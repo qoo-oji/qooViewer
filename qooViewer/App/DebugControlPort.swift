@@ -383,6 +383,26 @@ final class DebugControlPort {
             guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
             browser.requestFocus(arguments["pane"] as? String == "tree" ? .tree : .content)
             return [:] as [String: Any]
+        case "addBookmark":
+            // 本にブックマークを 1 つ足す(実機で「ブックマーク・レイアウトの編集」の一覧に合成の本を出すため。2026-12-07、網羅表 B8)。
+            guard let bookID = arguments["bookID"] as? String else { throw Failure("addBookmark needs bookID") }
+            let added = stores.bookmarkStore.addBookmark(bookID: MountTable.normalized(bookID), pageIndex: 0, name: "p1")
+            return ["added": added]
+        case "renameFile":
+            // アプリのファイル操作で名前を変える(ファイルブラウザの窓が前に無くても。知らせはアプリの中の移動と同じ道で届く)。
+            guard let path = arguments["path"] as? String, let name = arguments["name"] as? String else {
+                throw Failure("renameFile needs path and name")
+            }
+            let receipt = try await FileOperationService.shared.rename(URL(filePath: path), to: name)
+            return ["renamed": receipt.renamed.path]
+        case "eraseSavedData":
+            // 本の保存データをすべて消す(「本ごとの保存データを削除」と同じ。実機の確かめで作った合成の本の後片付け)。
+            guard let bookIDs = arguments["bookIDs"] as? [String] else { throw Failure("eraseSavedData needs bookIDs") }
+            let eraser = BookSavedDataEraser(
+                collectionStore: stores.collectionStore, bookmarkStore: stores.bookmarkStore, layoutStore: stores.layoutStore,
+                metadataStore: stores.metadataStore, modelContext: stores.modelContext)
+            await eraser.deleteAllData(forBookIDs: bookIDs.map(MountTable.normalized))?.value
+            return [:] as [String: Any]
         case "metadataRow":
             // その本のメタデータの行の題(実機で、インスペクタの欄が本の付け替えに付いていくかを確かめるため。2026-12-07、網羅表 B8)。
             guard let bookID = arguments["bookID"] as? String else { throw Failure("metadataRow needs bookID") }
