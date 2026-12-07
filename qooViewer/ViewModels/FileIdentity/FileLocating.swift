@@ -20,7 +20,7 @@ import UniformTypeIdentifiers
 ///
 /// ■ メインの負担(書いた時点の確かめ)
 /// ファイルに触るのは FileIO の上だけ(初期位置・確かめ・ほかの本の確かめ、どれも期限つき)。メインでするのは、判定の答えの写し
-/// (`statusByPath`)を 1 回なめることと、コレクションの本の索引(`items(forBookID:)`)を本ごとに 2 回引くこと。保存は付け替えの入口で
+/// (`statusByPath`)を 1 回なめることと、コレクションの本の索引(`items(forBookID:)`)を本ごとに 2 回引くこと(コレクション機能が ON のときだけ)。保存は付け替えの入口で
 /// まとめて 1 回(アプリの中の移動と同じ)。
 @MainActor
 struct FileLocating {
@@ -165,9 +165,12 @@ struct FileLocating {
             return .refused
         }
 
-        // 5 の材料は付け替える前に集める(付け替えられない本は古いパスのまま残る)。
+        // 5 の材料は付け替える前に集める(付け替えられない本は古いパスのまま残る)。コレクション機能が OFF の間は引かない・尋ねない
+        // (2026-12-07、同定の外の点検表 ―― OFF の間は `CollectionItem` を引かない決まり。外さなかった本の行は古いパスに残るだけで、
+        // ON に戻すと起動時の見つからない本の確認に出る)。
+        let asksCollections = collectionStore?.isLibraryFeatureEnabled == true
         let blocked = moves.filter { move in
-            guard let collectionStore else { return false }
+            guard asksCollections, let collectionStore else { return false }
             return !collectionStore.items(forBookID: move.from).isEmpty
                 && !collectionStore.items(forBookID: MountTable.normalized(move.to.path)).isEmpty
         }.map(\.from)
@@ -179,7 +182,7 @@ struct FileLocating {
         }
 
         // 5. 付け替えられなかったコレクションの本を、外すか尋ねる。
-        if let collectionStore, !blocked.isEmpty {
+        if let collectionStore, collectionStore.isLibraryFeatureEnabled, !blocked.isEmpty {
             let sweep = collectionStore.alreadyInCollectionSweep(bookIDs: blocked)
             if !sweep.isEmpty { await offerRemoving(sweep, from: collectionStore) }
         }
@@ -274,6 +277,11 @@ struct FileLocating {
             )
         }
         guard response == .OK, !choice.books.isEmpty else { return }
+        // 尋ねている間にコレクション機能が切られたら外さない(待った後に旗を見直す決まり。項目の消えた機能のデータは書かない)。
+        guard store.isLibraryFeatureEnabled else {
+            UserFeedback.beep()
+            return
+        }
         DataUndoStack.applyMissingBookSweep(sweep, books: choice.books, collections: [], in: store, recordingOn: undo)
     }
 

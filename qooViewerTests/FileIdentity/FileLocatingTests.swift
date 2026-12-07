@@ -286,6 +286,33 @@ struct FileLocatingTests {
         await store.settleExistenceRefresh()
     }
 
+    @Test("コレクション機能が OFF なら、付け替えられなかったコレクションの本は尋ねず、外さない(OFF の間は CollectionItem を引かない)")
+    func blockedBooksAreNotOfferedWhileTheLibraryFeatureIsOff() async throws {
+        let fixture = try await makeFixture("locate-already-off", books: ["volume.cbz"])
+        defer { fixture.harness.close() }
+        let store = fixture.stores.collectionStore
+        let old = try #require(fixture.collection.items.first?.bookID)
+        let moved = fixture.elsewhere.appendingPathComponent("volume.cbz")
+        try moveWithoutTrail(fixture.shelf.appendingPathComponent("volume.cbz"), to: moved)
+        let group = try #require(store.libraries.first)
+        let pickedUp = try #require(CollectionStore.makePendingItem(for: moved))
+        _ = try #require(store.createCollection(name: "Picked Up", in: group, items: [pickedUp]))
+        await judge(fixture)
+        store.setLibraryFeatureEnabled(false)
+        defer { store.setLibraryFeatureEnabled(true) }
+
+        let locating = FileLocating(fileRecords: fixture.stores.fileRecords, collectionStore: store, undo: DataUndoStack(),
+                                    locale: Locale(identifier: "en"))
+        let (outcome, responder) = await locate(fixture, locating, bookID: old, name: "volume", replies: [.choose([moved])])
+
+        // 付け替え(保存データを正しく保つ側)は OFF でも流れる。尋ねるのはパネルだけ。
+        #expect(outcome.relocatedCount == 1)
+        #expect(responder.presentations.map(\.kind) == [.openPanel])
+        // 外さない: 行は古いパスのまま残る(ON に戻すと起動時の見つからない本の確認に出る)。
+        #expect(fixture.collection.items.map(\.bookID) == [old])
+        await fixture.stores.lastFileSystemChangeHandling?.value
+    }
+
     @Test("ゴミ箱へ入れた本は一覧で「見つからない」に並ぶが、「場所を指定…」は出さない")
     func trashedBooksAreNotOfferedLocating() async throws {
         let fixture = try await makeFixture("locate-trashed", books: ["volume.cbz"])

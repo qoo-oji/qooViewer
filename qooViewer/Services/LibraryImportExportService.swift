@@ -1003,10 +1003,11 @@ enum LibraryImportExportService {
         let resolved = await makePendingItems(for: materials)
         // 自動登録フォルダを実体のパスにする(外。CollectionStore.AutoFolder ―― ほかの入り口と同じく、実体のパスで書く)。
         // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
-        // マウントの一覧は MNT_NOWAIT で、応答しない共有でも止まらない。
-        let mounts = MountTable.current()
-        let folderPaths = Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }
-            .filter { !$0.isEmpty && BackupFolderPaths.shouldImport($0, mounts: mounts) })
+        // 確かめ(`fileExists`)は FileIO の上で、ほかのパスだけのフォルダの設定と同じ `importable` で(2026-12-07、同定の外の点検表 ――
+        // 以前はここだけメインで呼んでいた)。照らすのは正規化した形、残すのは JSON に書いてあるパス(`applyAutoFolder` がそれで引く)。
+        let writtenFolderPaths = Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }.filter { !$0.isEmpty })
+        let importableFolders = await BackupFolderPaths.importable(Array(writtenFolderPaths))
+        let folderPaths = writtenFolderPaths.filter { importableFolders.contains(MountTable.normalized($0)) }
         // 書いてあるパスのまま写す(ファイルに触らない。綴りが実体と違えば、記録の判定の「綴り違い」が付け替える ――
         // CollectionStore.AutoFolder.recorded。2026-12-07 に自前のリンクの解き方をやめた)。
         let autoFolders: [String: CollectionStore.AutoFolder] = Dictionary(uniqueKeysWithValues: folderPaths.map {
