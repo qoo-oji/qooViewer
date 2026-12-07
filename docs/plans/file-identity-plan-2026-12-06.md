@@ -404,7 +404,8 @@ nonisolated enum FileJudgement {
 - 「見つからない項目…」: 一覧に「見つからないフォルダの設定」の節(行は「場所を指定…」だけ)。項目はコレクションの節から出し、ホームの
   メニューがある間はいつも出す。中身は ON の機能のものだけ。外すものが無い一覧はボタンが「完了」1 つ。
 - 読み込み: `BackupFolderPaths.importable`(FileIO の上)。取り込んだフォルダは登録する。
-- 変えなかったもの: `AutoFolder.canonical`(リンクを解いて実体のパスにする今の作り。リンクそのものを断るより今の挙動の再現を取った)、
+- 変えなかったもの: `AutoFolder.canonical`(リンクを解いて実体のパスにする今の作り。リンクそのものを断るより今の挙動の再現を取った ――
+  **2026-12-07 に共通の手順 `AutoFolder.prepared` へ置き換えた**。上の「設定を書く入口 → `inspect` + `register`」のとおり。網羅表 R6・R8)、
   `SmartLibraryScanner.pathRespeller`(起点が実体のパスなら何もしない。列挙が `/private` 付きで返す件の備え)。
 
 ## 8. 段 6: 自動リネーム

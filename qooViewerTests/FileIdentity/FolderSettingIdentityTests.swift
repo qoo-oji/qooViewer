@@ -116,7 +116,7 @@ struct FolderSettingIdentityTests {
         let pending = try #require(CollectionStore.makePendingItem(for: book))
         let collection = try #require(stores.collectionStore.createCollection(name: "Shelf", in: group, items: [pending]))
         stores.collectionStore.setAutoFolder(
-            await CollectionStore.AutoFolder.canonical(try #require(folders["auto"])), for: collection)
+            await CollectionStore.AutoFolder.prepared(try #require(folders["auto"]), registeringIn: nil).folder, for: collection)
         stores.smartLibraryStore.addFolder(path: try #require(folders["smart"]).path)
         stores.secretFolderStore.add(paths: [try #require(folders["secret"]).path])
         stores.favoriteLocations.add(path: try #require(folders["favorite"]).path)

@@ -200,7 +200,7 @@ struct CollectionAutoFolderScanTests {
         let collection = try #require(
             harness.library.collections.createCollection(name: "Shelf", in: library, items: [seedItem])
         )
-        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(shelf), for: collection)
+        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
         #expect(await harness.folderAccess.add(url: shelf).coversFolder)
 
         // 更新が止まって久しいもの(同じボリューム内の移動など)と、書かれたばかりのもの。
@@ -238,7 +238,7 @@ struct CollectionAutoFolderScanTests {
         let collection = try #require(
             harness.library.collections.createCollection(name: "Shelf", in: library, items: [seedItem])
         )
-        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(shelf), for: collection)
+        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
         try writeArchive(shelf.appendingPathComponent("01.cbz"), number: 2, modifiedAgo: 60)
 
         harness.scanner.folderDidChange()
@@ -282,7 +282,7 @@ struct CollectionAutoFolderScanTests {
         let collection = try #require(
             harness.library.collections.createCollection(name: "Shelf", in: library, items: [seed])
         )
-        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(shelf), for: collection)
+        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
         harness.library.collections.setAutoFolderSyncs(true, for: collection)
         #expect(await harness.folderAccess.add(url: shelf).coversFolder)
         return (shelf, first, second, collection)
@@ -412,17 +412,13 @@ struct CollectionAutoFolderScanTests {
         #expect(!store.needsSyncAttention(collection))
     }
 
-    @Test("共有を指すリンク越しの同期フォルダは、共有に触らずに、リンクを解いたパスで登録される(2026-12-06)")
-    func aFolderThroughALinkToAShareIsRegisteredByTheSharePath() async throws {
-        let temporary = try TemporaryDirectory("auto-folder-link-to-share")
-        let share = try temporary.directory("share")
-        NetworkVolumeReading.treatAsRemoteForTesting(share)
-        defer { NetworkVolumeReading.endTreatingAsRemoteForTesting(share) }
-        let link = temporary.file("nas")
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: share)
-
-        let folder = await CollectionStore.AutoFolder.canonical(link.appendingPathComponent("Comics", isDirectory: true))
-        #expect(folder.url.path == share.appendingPathComponent("Comics").path)
+    @Test("書いてあるパスを写す自動登録フォルダ(保存データの読み込み)は、ファイルにも共有にも触らずにそのまま。綴りは記録の判定が直す(2026-12-07)")
+    func recordedAutoFoldersAreCopiedWithoutTouchingFiles() {
+        // 2026-12-06 の「共有を指すリンク越しの同期フォルダは、共有に触らずにリンクを解いたパスで登録される」は、自前のリンクの解き方
+        // (`AutoFolder.canonical`)を確かめていた。2026-12-07 に共通の手順へ移し(利用者の判断)、利用者が選んだフォルダは共通の登録の
+        // 確かめ(選んだ直後なので共有は応答する)、書いてあるパスを写すとき(読み込み)はファイルに触らない ―― `registerFolderSettings` と同じ。
+        let folder = CollectionStore.AutoFolder.recorded(path: "/nowhere/share/folder-a/")
+        #expect(folder.url.path == "/nowhere/share/folder-a")
     }
 
     @Test("同期フォルダの様子は共通の判定の答えから決まる: 在る → 尋ねる、見つからない → 削除の候補、それ以外は何もしない(段 5)")
@@ -548,7 +544,7 @@ struct CollectionAutoFolderScanTests {
         #expect(collection.items.contains { $0.bookID == folderBook.path })
     }
 
-    @Test("リンク越しに指定した同期フォルダは実体のパスで登録され、中の本も、中で名前を変えた本も確認の一覧に並ばない")
+    @Test("途中にリンクのあるパスで指定した同期フォルダは実体のパスで登録され、中の本も、中で名前を変えた本も確認の一覧に並ばない。リンクそのものは断る(仕様 §8。2026-12-07)")
     @MainActor
     func booksInASyncFolderSetThroughASymlinkStay() async throws {
         let harness = try ScannerHarness("sync-folder-symlink")
@@ -560,10 +556,17 @@ struct CollectionAutoFolderScanTests {
         await harness.settle()
         let ids = Set(collection.items.map(\.id))
         #expect(ids.count == 2)
-        // 同期フォルダをリンク越しに指定する。登録されるのは実体のパス(CollectionStore.AutoFolder)。
+        // リンクそのものは断る(共通の登録の確かめ ―― 仕様 §8。2026-12-07 に自前のリンクの解き方をやめた)。
+        let parentLink = temporary.file("parent-link")
+        try FileManager.default.createSymbolicLink(at: parentLink, withDestinationURL: shelf.deletingLastPathComponent())
         let link = temporary.file("shelf-link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: shelf)
-        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(link), for: collection)
+        guard case .refused(.symbolicLink) = await CollectionStore.AutoFolder.prepared(link, registeringIn: nil) else {
+            Issue.record("リンクそのものを自動登録フォルダとして受けた"); return
+        }
+        // 途中にリンクのあるパスで指定する。登録されるのは実体のパス(CollectionStore.AutoFolder)。
+        let throughLink = parentLink.appendingPathComponent(shelf.lastPathComponent, isDirectory: true)
+        store.setAutoFolder(await CollectionStore.AutoFolder.prepared(throughLink, registeringIn: nil).folder, for: collection)
         #expect(collection.autoFolderPath == shelf.path)
         harness.scanner.folderDidChange()
         await harness.settle()

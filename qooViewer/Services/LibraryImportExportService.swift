@@ -997,11 +997,11 @@ enum LibraryImportExportService {
         let mounts = MountTable.current()
         let folderPaths = Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }
             .filter { !$0.isEmpty && BackupFolderPaths.shouldImport($0, mounts: mounts) })
-        let autoFolders: [String: CollectionStore.AutoFolder] = await FileIO.perform {
-            Dictionary(uniqueKeysWithValues: folderPaths.map {
-                ($0, CollectionStore.AutoFolder.canonicalBlocking(URL(fileURLWithPath: $0, isDirectory: true), mounts: mounts))
-            })
-        }
+        // 書いてあるパスのまま写す(ファイルに触らない。綴りが実体と違えば、記録の判定の「綴り違い」が付け替える ――
+        // CollectionStore.AutoFolder.recorded。2026-12-07 に自前のリンクの解き方をやめた)。
+        let autoFolders: [String: CollectionStore.AutoFolder] = Dictionary(uniqueKeysWithValues: folderPaths.map {
+            ($0, CollectionStore.AutoFolder.recorded(path: $0))
+        })
 
         // (3) ここからメイン。
         if policy == .overwrite {

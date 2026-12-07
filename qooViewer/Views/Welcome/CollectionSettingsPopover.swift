@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// コレクション1つ分の設定(ユーザー要望 2026-09-09)。コレクションの中を見ているときに、
@@ -31,6 +32,7 @@ struct CollectionSettingsPopover: View {
 
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var autoFolderScanner: CollectionAutoFolderScanner
+    @Environment(\.locale) private var locale
 
     /// 欄で編集している最中の値。**DBへはまだ書かない**(下書き)。
     ///
@@ -109,13 +111,15 @@ struct CollectionSettingsPopover: View {
         guard collection != nil else { return }
         // フォルダを外したら、同期も外す(フォルダの無い同期は無い)。
         let syncs = draftSyncs && draftFolder != nil
-        // フォルダは実体のパスにしてから書く(CollectionStore.AutoFolder。リンクを解くのでメインの外で)。同期の印は同じ回に書く ――
+        // フォルダは共通の登録の確かめに通してから書く(CollectionStore.AutoFolder.prepared。メインの外で)。リンクそのもの・ゴミ箱の中は
+        // 断って知らせ、設定は変えない。同期の印は同じ回に書く ――
         // 実体のパスになる前のフォルダで同期を始めない。待つ間にコレクションが消えたら何もしない。変わったかどうかは、前の書き込みが
         // 済んでから比べる(commitTask)。
         let id = collectionID
         let folder = draftFolder
         let store = collectionStore
         let scanner = autoFolderScanner
+        let locale = locale
         let previous = commitTask
         commitTask = Task {
             await previous?.value
@@ -123,11 +127,31 @@ struct CollectionSettingsPopover: View {
                   folder?.path != current.autoFolderPath || syncs != current.autoFolderSyncs
             else { return }
             var canonical: CollectionStore.AutoFolder?
-            if let folder { canonical = await CollectionStore.AutoFolder.canonical(folder) }
+            if let folder {
+                switch await CollectionStore.AutoFolder.prepared(folder, registeringIn: store.fileRecords) {
+                case .accepted(let accepted):
+                    canonical = accepted
+                case .refused(let refusal):
+                    await Self.reportRefusal(refusal, locale: locale)
+                    return
+                }
+            }
             guard let collection = store.collection(withID: id) else { return }
             store.setAutoFolder(canonical, for: collection)
             store.setAutoFolderSyncs(syncs, for: collection)
             scanner.scheduleScan()
         }
+    }
+}
+
+extension CollectionSettingsPopover {
+    /// 自動登録フォルダを断った理由を知らせる(共通の文言 ―― `CollectionStore.refusedRegistrationMessage`。CLAUDE.md「断ったら知らせる」)。
+    @MainActor
+    static func reportRefusal(_ refusal: FileRegistration.Refusal, locale: Locale) async {
+        guard let message = CollectionStore.refusedRegistrationMessage([refusal], locale: locale) else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: String(localized: "OK", language: locale))
+        _ = await WindowSheet.run(alert)
     }
 }

@@ -343,9 +343,13 @@ flagged (`syncReviewItems`), and the sync folder's situation comes from the shar
 deletion candidate; moved (the shared relocation rewrites the path), in the Trash, offline or unverifiable → nothing. A bar inside
 the collection ("Review…") and a sidebar mark open the **same sheet as the launch missing-book sweep** (`MissingBooksCleanupSheet`, one
 list for all synced collections — `syncReviewSweep`; per-row checkboxes; `DataUndoStack.applyMissingBookSweep`, one undo step).
-**Auto-add folders (both modes) are registered as real paths** (`CollectionStore.AutoFolder`, only made by `AutoFolder.canonical` on `FileIO`:
-symlinks resolved, on-disk spelling, stopping before network volumes) — every entry point that sets one goes through it, so the sync
-review compares the folder and the books' resolved paths directly (no link resolving or case folding at refresh time).
+**Auto-add folders (both modes) are registered as real paths through the shared registration** (`CollectionStore.AutoFolder`, made only by
+`AutoFolder.prepared` — `FileRecordStore.prepareFolderSettings` → `FileRegistration.inspect`: links in the middle resolved by the OS, a link
+itself / alias / item in the Trash refused with the shared message — or, when copying a written path such as a backup, by
+`AutoFolder.recorded(path:)`, which touches no file and lets the judgement respell it). Until 2026-12-07 it had its own link walker
+(`AutoFolder.canonical`) that accepted a link itself and stopped at network shares; on a share with a link it spelled paths differently from
+secret folders, so books found by the scan could slip past the secret-folder match (user decision, coverage matrix R6/R8). The sync
+review therefore compares the folder and the books' resolved paths directly (no link resolving or case folding at refresh time).
 Out of scope for sync reviews (docs/14「範囲外」; misjudgments only add or omit a row in the review list): symlinked book files inside
 the folder, a share path typed in another case, a folder recreated at the old path after a move (the bookmark resolves to the path),
 a renamed sync folder on a volume without persistent IDs (exFAT/FAT32/NAS — it reads as missing; the user locates it). No automatic removals, no grace periods, no notices;
@@ -828,6 +832,15 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   The test host must never adopt it (it once rewrote the developer's Debug permissions, and the disposable-volume tests rely on the Debug `/` permission).
   Propose extending the common procedure instead of adding per-feature path handling; the pre-unification inventory is
   `docs/plans/file-identity-inventory-2026-12-06.md`.
+- **A feature spec covers every user × event cell** (2026-12-07, user decision, after PR #5's review loop passed ten rounds because the
+  file-identity spec was not exhaustive). A spec for a mechanism or feature that other features use is written as a table with a heading
+  「使う側 × 出来事」: one row per user of it (from the inventory — every feature, not a sample), one column per event, single *and*
+  sequential (Trash → undo, moving onto something already there, Replace, a change while waiting), and in every cell the result the user
+  sees, or the reason it is out of scope. Every cell is agreed before implementation and gets a test; reviews are asked cell by cell, and a
+  review loop ends when every cell is covered, not when a sampled review reports nothing. Never start implementing with part of the spec left
+  "to decide later". A cell a review finds that the spec does not cover is asked about and added to the spec before any code changes. The
+  local hooks `~/.claude/hooks/qooviewer_spec_matrix.py` (a `docs/plans/*spec*-YYYY-MM-DD.md` without that table cannot be committed) and
+  `qooviewer_review_triage.py` enforce this; the PR #5 table is `docs/plans/file-identity-coverage-matrix-2026-12-07.md`.
 - **Do not update README.md/MANUAL.md/CHANGELOG.md, and do not run `git commit`, unless explicitly
   instructed for that specific change.** Likewise, do not create release tags (e.g. `vX.YY`) unless
   explicitly instructed. **A request to "update the documentation" (ドキュメントを更新) is such an

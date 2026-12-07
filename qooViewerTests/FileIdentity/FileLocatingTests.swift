@@ -316,7 +316,7 @@ struct FileLocatingTests {
         let fixture = try await makeFixture("locate-synced-trash", books: ["volume.cbz"])
         defer { fixture.harness.close() }
         let store = fixture.stores.collectionStore
-        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(fixture.shelf), for: fixture.collection)
+        store.setAutoFolder(await CollectionStore.AutoFolder.prepared(fixture.shelf, registeringIn: nil).folder, for: fixture.collection)
         store.setAutoFolderSyncs(true, for: fixture.collection)
         let trash = try fixture.harness.temporary.directory(".Trash")
         try FileManager.default.moveItem(at: fixture.shelf.appendingPathComponent("volume.cbz"),
@@ -339,7 +339,7 @@ struct FileLocatingTests {
         #expect(!directory.directory.hasItemsToReview)
 
         // 空のフォルダと同期させる(棚の本はフォルダの外 = 確認の一覧に並ぶ。本の場所の答えは変わらない)。
-        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(fixture.elsewhere), for: fixture.collection)
+        store.setAutoFolder(await CollectionStore.AutoFolder.prepared(fixture.elsewhere, registeringIn: nil).folder, for: fixture.collection)
         store.setAutoFolderSyncs(true, for: fixture.collection)
         #expect(await eventuallyHere {
             store.scheduleExistenceRefresh()

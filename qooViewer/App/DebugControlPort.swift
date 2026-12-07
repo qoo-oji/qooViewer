@@ -504,7 +504,9 @@ final class DebugControlPort {
                let path = autoAdd["path"] as? String {
                 guard let collection = stores.collectionStore.libraries.lazy.flatMap(\.collections).first(where: { $0.name == name })
                 else { throw Failure("no collection \(name)") }
-                let folder = await CollectionStore.AutoFolder.canonical(URL(filePath: path, directoryHint: .isDirectory))
+                guard let folder = await CollectionStore.AutoFolder.prepared(
+                    URL(filePath: path, directoryHint: .isDirectory), registeringIn: stores.fileRecords).folder
+                else { throw Failure("refused \(path)") }
                 stores.collectionStore.setAutoFolder(folder, for: collection)
                 result["autoAdd"] = folder.url.path
             }

@@ -830,7 +830,7 @@ struct LibraryImportTests {
         // 自動登録フォルダは**パスだけ**を運ぶ(ExportedCollection.autoFolderPath 参照)。
         // 実在するフォルダでないと取り込み側が設定しないので、本の入っている場所を指す。
         let autoFolder = source.book.sourceURL.deletingLastPathComponent()
-        origin.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(autoFolder), for: created)
+        origin.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(autoFolder, registeringIn: nil).folder, for: created)
 
         let (file, _) = await origin.buildExportFile(.everything)
         let destination = try InMemoryLibrary(label: "import-collection-roundtrip-dest")

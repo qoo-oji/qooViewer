@@ -1396,34 +1396,48 @@ final class CollectionStore: ObservableObject {
 
     // MARK: - 自動登録フォルダ
 
-    /// 自動登録フォルダとして書くパス(2026-12-06、利用者の決定)。**実体のパス**: 記号リンクを(途中の段も)解き、名前の書き方
-    /// (大小文字・Unicode の正規化)をディスクのものに揃えたもの。作れるのは `canonical(_:)` だけなので、自動登録フォルダを書く
-    /// 入り口(設定の欄・コレクションの作成・本を追加のパネル・保存データの読み込み)はすべて、ここを通ってから `setAutoFolder` へ来る。
+    /// 自動登録フォルダとして書くパス。**実体のパス**で、作り方は 2 つだけ(どちらも共通の手順 ―― CLAUDE.md「各機能が個別にパスを
+    /// 管理しない」):
+    /// - 利用者が選んだ・落としたフォルダ: `prepared(_:registeringIn:)` = 共通の登録の確かめ(`FileRecordStore.prepareFolderSettings` →
+    ///   `FileRegistration.inspect`)。途中のリンクは OS の実体のパスに直し、**リンクそのもの・エイリアス・ゴミ箱の中のフォルダは断る**
+    ///   (仕様 §8。ほかのフォルダの設定・コレクションの本・許可と同じ)。
+    /// - 保存データの読み込みなど、書いてあるパスを写すとき: `recorded(path:)`(ファイルに触らない。綴りが実体と違えば、記録の判定の
+    ///   「綴り違い」が付け替える ―― `registerFolderSettings` と同じ扱いで、共有にも触らない)。
     ///
-    /// 実体のパスで持つのは、走査役が足す本のパス・本のブックマークが解ける先(どちらも実体のパスとディスクの綴り)と、同期の確認
-    /// (本がフォルダの直下か)を同じ綴りで比べるため。リンクの名前や打った綴りのまま持つと、
-    /// 比べるたびにリンクを解き、大小文字を畳む必要があった(以前の作り)。
+    /// **2026-12-07 に自前の手順をやめた**(利用者の判断。網羅表 `docs/plans/file-identity-coverage-matrix-2026-12-07.md` の R6・R8、
+    /// 振り分け `pr5-review-triage-2026-12-07.md`「網羅表から」): 以前は `AutoFolder.canonical` が自分でリンク(リンクそのものも)を辿り、
+    /// 共有の段で辿るのをやめていた。共通の手順(シークレットフォルダはこちら)と NAS の共有の中のリンクで綴りが食い違い、自動登録
+    /// フォルダの走査で見つけたシークレットフォルダの本が、文字列の照合から外れて記録されえた。
     ///
-    /// **ネットワークのボリュームの段には触らない**(リンクを辿る途中で着いたら、そこまで解いたパスにして、そこから先は打ったまま ――
-    /// 共有のボリュームを指すリンクの下は共有のボリュームのパスになり、本のブックマークが解ける先と揃う。応答しない共有で止まる ――
-    /// CLAUDE.md、`FinderTagStore` と同じ辿り方)。綴りを直すのもローカルの上だけ。辿れないリンク(ループ・読めない)は、打ったままにする。
+    /// 実体のパスで持つのは、走査役が足す本のパス・本のブックマークが解ける先と、同期の確認(本がフォルダの直下か)を同じ綴りで比べるため。
     nonisolated struct AutoFolder: Sendable, Equatable {
         let url: URL
 
         private init(url: URL) { self.url = url }
 
-        /// 実体のパスにする(**ブロッキングする**ので `FileIO` の上で)。
-        static func canonicalBlocking(_ url: URL, mounts: MountTable = .current()) -> AutoFolder {
-            let isRemote = { (candidate: URL) in NetworkVolumeReading.isOnNetworkVolume(candidate, mounts: mounts) }
-            guard let reached = FileBrowserLinkResolver.followSymbolicLinksAsFarAsAllowed(url, mayRead: { !isRemote($0) })
-            else { return AutoFolder(url: url) }
-            // 共有の上は綴りを読みに行かない(上の型コメント)。
-            return AutoFolder(url: isRemote(reached) ? reached : FileBrowserListing.onDiskSpelling(of: reached))
+        /// 選んだ結果。断られたら理由を知らせる(`CollectionStore.refusedRegistrationMessage`)。
+        enum Preparation: Sendable {
+            case accepted(AutoFolder)
+            case refused(FileRegistration.Refusal)
+
+            var folder: AutoFolder? {
+                if case .accepted(let folder) = self { return folder }
+                return nil
+            }
         }
 
-        /// 実体のパスにする(`FileIO` の上で確かめる)。
-        static func canonical(_ url: URL) async -> AutoFolder {
-            await FileIO.perform { canonicalBlocking(url) }
+        /// 利用者が選んだ・落としたフォルダを、共通の登録の確かめに通す(`FileIO` の上で確かめ、記録を登録する)。
+        /// - Parameter records: 登録する記録の表(nil なら確かめと実体のパスだけ ―― 表を持たずに組んだストアのテスト)。
+        static func prepared(_ url: URL, registeringIn records: FileRecordStore?) async -> Preparation {
+            let preparation = await FileRecordStore.prepareFolderSettings([url], registeringIn: records)
+            if let refusal = preparation.refused.first { return .refused(refusal) }
+            let path = preparation.accepted.first?.path ?? MountTable.normalized(url.path)
+            return .accepted(AutoFolder(url: URL(filePath: path, directoryHint: .isDirectory)))
+        }
+
+        /// 書いてあるパスを写す(保存データの読み込み。ファイルに触らない)。
+        static func recorded(path: String) -> AutoFolder {
+            AutoFolder(url: URL(filePath: MountTable.normalized(path), directoryHint: .isDirectory))
         }
     }
 

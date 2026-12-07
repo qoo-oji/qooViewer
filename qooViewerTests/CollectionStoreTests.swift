@@ -504,7 +504,7 @@ struct CollectionStoreTests {
         #expect(collection.autoFolderURL == nil)
         #expect(library.collections.autoFolderTargets().isEmpty)
 
-        library.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(shelf), for: collection)
+        library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
 
         #expect(collection.autoFolderURL?.path == shelf.path)
         let targets = library.collections.autoFolderTargets()
@@ -713,7 +713,7 @@ struct CollectionStoreTests {
         ))
         // 自動登録フォルダを持つコレクションも同じ扱いにする(ユーザーの指定 2026-09-10。
         // フォルダの指定も一緒に失われることは承知の上)。
-        library.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(temporary.url), for: emptied)
+        library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(temporary.url, registeringIn: nil).folder, for: emptied)
         _ = try #require(library.collections.createCollection(
             name: "Kept", in: target, items: pendingItems([other])
         ))

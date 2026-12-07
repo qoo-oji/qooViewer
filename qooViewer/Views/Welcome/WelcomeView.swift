@@ -258,9 +258,19 @@ struct WelcomeView: View {
         Task { [weak appState] in
             defer { appState?.endOpenWait(wait) }
             var books = creation.books
-            // 自動登録フォルダは実体のパスにしてから使う(CollectionStore.AutoFolder。走査で拾う本のパスも実体のパスになる)。
+            // 自動登録フォルダは共通の登録の確かめに通してから使う(CollectionStore.AutoFolder.prepared。走査で拾う本のパスも実体の
+            // パスになる)。リンクそのもの・ゴミ箱の中は断って知らせ、自動登録フォルダ無しで続ける。
             var canonicalFolder: CollectionStore.AutoFolder?
-            if let autoFolder { canonicalFolder = await CollectionStore.AutoFolder.canonical(autoFolder) }
+            if let autoFolder {
+                switch await CollectionStore.AutoFolder.prepared(autoFolder, registeringIn: collectionStore.fileRecords) {
+                case .accepted(let accepted):
+                    canonicalFolder = accepted
+                case .refused(let refusal):
+                    if let message = CollectionStore.refusedRegistrationMessage([refusal], locale: preferences.effectiveLocale) {
+                        appState?.postViewerNotice(message)
+                    }
+                }
+            }
             // 「＋」から作って自動登録フォルダだけを選んだ場合は、そのフォルダに並んでいる本で
             // 棚を作る ―― 指定した瞬間に中身が入るほうが素直で、そうしないと「空の棚は作らない」
             // 方針(CollectionStore.createCollection)に阻まれて、行が作られないまま
