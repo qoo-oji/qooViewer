@@ -320,6 +320,48 @@ struct FileLocatingTests {
         #expect(await eventuallyHere { directory.directory.hasItemsToReview })
     }
 
+    @Test("選んだ 1 冊の先へ動くことになる「ほかの本」は並べない(2 冊を 1 つのファイルへ付け替えない。PR #5 のレビュー)")
+    func otherBooksNeverShareTheChosenDestination() async throws {
+        let fixture = try await makeFixture("locate-others-same-destination", books: ["a.cbz", "b.cbz"])
+        defer { fixture.harness.close() }
+        // b は新しいフォルダへ、a は消えた。a の新しい場所として、利用者が(間違えて)b を選ぶ。
+        try moveWithoutTrail(fixture.shelf.appendingPathComponent("b.cbz"), to: fixture.elsewhere.appendingPathComponent("b.cbz"))
+        try FileManager.default.removeItem(at: fixture.shelf.appendingPathComponent("a.cbz"))
+        await judge(fixture)
+        let old = try #require(fixture.collection.items.first { $0.bookID.hasSuffix("/a.cbz") }?.bookID)
+
+        let (outcome, responder) = await locate(
+            fixture, fixture.locating(), bookID: old, name: "a", replies: [
+            .choose([fixture.elsewhere.appendingPathComponent("b.cbz")]), .response(.OK),
+        ])
+
+        // 「ほかの 1 冊も…」は尋ねない(b の先は、選んだ 1 冊の先と同じ)。
+        #expect(outcome.relocatedCount == 1)
+        #expect(!responder.presentations.contains { $0.messageText.contains("other book") }, "同じ先へ動く本を並べた")
+        await fixture.stores.lastFileSystemChangeHandling?.value
+        await fixture.stores.collectionStore.settleExistenceRefresh()
+    }
+
+    @Test("取り消しは、外したときに同期していなかったコレクションの本を、後で同期を始めたコレクションへは戻さない(本ごとに見る。PR #5 のレビュー)")
+    func undoChecksSyncPerBook() async throws {
+        let fixture = try await makeFixture("locate-undo-synced-per-book", books: ["volume.cbz"])
+        defer { fixture.harness.close() }
+        let store = fixture.stores.collectionStore
+        let item = try #require(fixture.collection.items.first)
+        // 同期している本と同期していない本が並ぶ一覧(「見つからない項目…」)から外した形: 控え全体には同期の本も含む、と渡す。
+        let record = try #require(store.removeRecording([item], includesSynced: true))
+        #expect(record.syncedItemIDs.isEmpty, "同期していないコレクションの本を、同期の本として控えた")
+        // 外した後で、そのコレクションの同期を始めた。
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(fixture.shelf), for: fixture.collection)
+        store.setAutoFolderSyncs(true, for: fixture.collection)
+
+        let outcome = store.restore(record)
+
+        #expect(!outcome.applied)
+        #expect(fixture.collection.items.isEmpty)
+        await store.settleExistenceRefresh()
+    }
+
     @Test("付け替えを止める開いている本は、付け替えの入口と同じ重なりで見る(先のフォルダの中で読んでいる本でも理由を出す。PR #5 のレビュー)")
     func openBooksBlockByOverlapNotOnlyByPath() {
         let moves = [(from: "/Volumes/X/Comics", to: "/Volumes/X/Manga")]

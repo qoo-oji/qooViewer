@@ -117,6 +117,25 @@ struct FileRecordStoreTests {
         #expect(store.probe(forPath: "/x/b.cbz")?.bookmark == Data([9]))
     }
 
+    @Test("「場所を指定…」で付け替えた記録は、選んだ物の番号を持つ(見つからない元の物の番号を残さない。PR #5 のレビュー)")
+    func locatingTakesTheChosenNode() throws {
+        let library = try InMemoryLibrary(label: "records-locate-node")
+        defer { library.close() }
+        let store = library.fileRecords
+        let oldNode = FileIdentityChecks.PersistentNode(inodeNumber: 1, volumeUUID: "A")
+        let newNode = FileIdentityChecks.PersistentNode(inodeNumber: 2, volumeUUID: "B")
+        store.register(facts("/x/a.cbz", bookmark: Data([1]), node: oldNode))
+        store.onUserRelocations = { [weak store] change in store?.relocate(change); return true }
+
+        #expect(store.relocateAtUserRequest([(from: "/x/a.cbz", to: facts("/y/a.cbz", bookmark: Data([2]), node: newNode))]))
+
+        let record = try #require(store.record(forPath: "/y/a.cbz"))
+        #expect(record.inodeNumber == 2)
+        #expect(record.volumeUUID == "B")
+        #expect(store.node(forPath: "/y/a.cbz") == newNode)
+        #expect(store.record(node: oldNode) == nil, "元の物の番号で別の物を引いた")
+    }
+
     @Test("本を開いたときに見つけた外での移動は、記録をその場で付け替え、ほかの受け手へも判定と同じ道で流す(PR #5 のレビュー)")
     func movesFoundOnOpenAreDeliveredLikeJudgedMoves() throws {
         let library = try InMemoryLibrary(label: "records-found-on-open")

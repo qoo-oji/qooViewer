@@ -106,6 +106,9 @@ final class FileRecordStore: ObservableObject {
     /// 付け替えが届いたら記録へ書く。新しいパスだけで控えると、付け替えが見送られた(開いている本・同じパスは 1 回だけ ―― AppStores)
     /// ときに残り、後で別の物が同じパスへ動いたときにその記録が他人のブックマークを受け取った(2026-12-07、PR #5 のレビュー)。
     private var refreshedBookmarks: [RelocationKey: Data] = [:]
+    /// 「場所を指定…」で選んだ物の番号(元と先の組 → 番号)。付け替えた記録に、元の(見つからない)物の番号を残さない(2026-12-07、
+    /// PR #5 のレビュー: 以前は番号を捨て、付け替えた記録が元の物の番号を持ち続け、書き出しの識別子・番号で引く照合が別の物に当たった)。
+    private var chosenNodes: [RelocationKey: FileIdentityChecks.PersistentNode] = [:]
 
     private struct RelocationKey: Hashable {
         let from: String
@@ -802,6 +805,7 @@ final class FileRecordStore: ObservableObject {
             let from = MountTable.normalized(move.from), to = MountTable.normalized(move.to.path)
             if index[from] != nil {
                 if let bookmark = move.to.bookmark { refreshedBookmarks[RelocationKey(from: from, to: to)] = bookmark }
+                if let node = move.to.node { chosenNodes[RelocationKey(from: from, to: to)] = node }
             } else {
                 unrecorded.append(move.to)
             }
@@ -811,7 +815,9 @@ final class FileRecordStore: ObservableObject {
         guard onUserRelocations(.foundOutsideTheApp(relocations)) else {
             // 流せなかった付け替えのブックマークは残さない(RelocationKey のコメント)。
             for move in moves {
-                refreshedBookmarks[RelocationKey(from: MountTable.normalized(move.from), to: MountTable.normalized(move.to.path))] = nil
+                let key = RelocationKey(from: MountTable.normalized(move.from), to: MountTable.normalized(move.to.path))
+                refreshedBookmarks[key] = nil
+                chosenNodes[key] = nil
             }
             return false
         }
@@ -919,6 +925,8 @@ final class FileRecordStore: ObservableObject {
                         // 「場所を指定…」のパネルが渡した・判定が取り直したブックマークは、移った先の記録へ書く(移った先の物のための
                         // 新しいブックマーク。移った先の記録のブックマークは無い・古いことがあり、捨てると利用者がいま選んだ許可を失った ――
                         // 2026-12-07、PR #5 のレビュー)。
+                        // 移った先の記録は自分の番号を持つ(選んだ物の番号は同じ物のもの)ので、番号は書かない。
+                        chosenNodes[RelocationKey(from: move.from, to: move.to)] = nil
                         if let refreshed = refreshedBookmarks.removeValue(forKey: RelocationKey(from: move.from, to: move.to)) {
                             destination.bookmarkData = refreshed
                             probes[move.to] = FileJudgement.Probe(
@@ -940,7 +948,14 @@ final class FileRecordStore: ObservableObject {
                     if isGrant { grantPaths.insert(move.to) }
                     touchedThisSession.insert(move.to)
                     probes[move.to] = FileJudgement.Probe(path: move.to, isDirectory: isDirectory, bookmark: bookmark)
-                    if let node = movingNodes[move.from] { setNode(node, for: move.to) }
+                    // 「場所を指定…」で選んだ物の番号があればそれ(元の見つからない物の番号は別の物のもの)。無ければ動いた物の番号のまま。
+                    if let chosen = chosenNodes.removeValue(forKey: RelocationKey(from: move.from, to: move.to)) {
+                        setNode(chosen, for: move.to)
+                        move.record.inodeNumber = chosen.inodeNumber
+                        move.record.volumeUUID = chosen.volumeUUID
+                    } else if let node = movingNodes[move.from] {
+                        setNode(node, for: move.to)
+                    }
                 }
                 cachedIndex = rebuilt
                 cachedProbes = probes

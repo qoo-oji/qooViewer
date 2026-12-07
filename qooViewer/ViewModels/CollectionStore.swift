@@ -97,6 +97,10 @@ final class CollectionStore: ObservableObject {
     /// 走っている確かめが、判定の答え(`statusByPath`)をもう読んだか(`handleJudgementFinished`)。
     private var existenceRefreshHasReadStatuses = false
     private var needsAnotherExistenceRefresh = false
+    /// もう 1 回の確かめで判定も頼むか(判定を頼む予約が来たときだけ true)。判定の回が終わったことによる組み直し
+    /// (`handleJudgementFinished`)は、出ている答えから組み直すだけでよい ―― 以前はもう 1 回のたびに全冊の判定を頼み直していた
+    /// (2026-12-07、PR #5 のレビュー)。
+    private var anotherExistenceRefreshJudges = false
     /// 走っている存在確認(settleExistenceRefreshが待つためだけに持つ)。
     private var existenceRefreshTask: Task<Void, Never>?
 
@@ -1675,6 +1679,7 @@ final class CollectionStore: ObservableObject {
         guard isLibraryFeatureEnabled, !didRelease else { return }
         guard !isRefreshingExistence else {
             needsAnotherExistenceRefresh = true
+            if judges { anotherExistenceRefreshJudges = true }
             return
         }
         isRefreshingExistence = true
@@ -1789,7 +1794,9 @@ final class CollectionStore: ObservableObject {
         existenceRefreshTask = nil
         if needsAnotherExistenceRefresh {
             needsAnotherExistenceRefresh = false
-            scheduleExistenceRefresh()
+            let judges = anotherExistenceRefreshJudges
+            anotherExistenceRefreshJudges = false
+            scheduleExistenceRefresh(judges: judges)
         }
     }
 
@@ -1810,7 +1817,9 @@ final class CollectionStore: ObservableObject {
         defer {
             if needsAnotherExistenceRefresh {
                 needsAnotherExistenceRefresh = false
-                scheduleExistenceRefresh()
+                let judges = anotherExistenceRefreshJudges
+                anotherExistenceRefreshJudges = false
+                scheduleExistenceRefresh(judges: judges)
             }
         }
         // 消えた登録の「表紙を作り直した回数」は捨てる(2026-10-25 のリークの点検。消す所が無く、起動の間ずっと増えた)。
@@ -1974,7 +1983,7 @@ final class CollectionStore: ObservableObject {
         var books: [Book] = []
         var goneFolderCollections: [GoneFolderCollection] = []
         /// 同期しているコレクションの本の一覧か(外した本を取り消しで同期しているコレクションへ戻せるように ――
-        /// ItemRemovalRecord.includesSynced)。
+        /// ItemRemovalRecord.syncedItemIDs)。
         var includesSynced = false
         /// 中の本が全部なくなるため、一緒に削除されるコレクションの名前(表示用)。
         var emptiedCollectionNames: [String] = []
@@ -2349,9 +2358,12 @@ final class CollectionStore: ObservableObject {
         let previousUpdatedAt: [UUID: Date]
         /// 外す前の「どうなっているか」(`restoreLocations`。2026-10-04 の監査 H-8)。
         var locations: [UUID: BookLocation] = [:]
-        /// 同期しているコレクションの本も戻す・外し直すか(同期の「コレクションから外す」 ―― 利用者が尋ねられて外した本。ふだんの
-        /// 「コレクションから削除」は同期しているコレクションに効かないので、取り消しも同期しているコレクションへは戻さない)。
-        var includesSynced = false
+        /// 同期しているコレクションへも戻す・外し直してよい本(同期の確認の一覧で、**外したときに同期しているコレクションの本だった**
+        /// もの ―― 利用者が尋ねられて外した本)。ほかの本は、同期しているコレクションへは戻さない・外し直さない(ふだんの「コレクション
+        /// から削除」は同期しているコレクションに効かない)。**本ごとに持つ**(2026-12-07、PR #5 のレビュー: 以前は控え全体で 1 つの旗で、
+        /// 同期している本と同期していない本が並ぶ「見つからない項目…」から外すと、外した後で同期を ON にしたコレクションへ取り消しが
+        /// 手で戻していた)。
+        var syncedItemIDs: Set<UUID> = []
 
         var itemIDs: [UUID] { items.map(\.id) }
     }
@@ -2534,7 +2546,9 @@ final class CollectionStore: ObservableObject {
         }
         var record = ItemRemovalRecord(items: items.map(ItemSnapshot.init), previousUpdatedAt: previousUpdatedAt)
         record.locations = recordedLocations(record.itemIDs)
-        record.includesSynced = includesSynced
+        if includesSynced {
+            record.syncedItemIDs = Set(items.filter { $0.collection?.isSynced == true }.map(\.id))
+        }
         performRemoval(of: items)
         return record
     }
@@ -2562,7 +2576,7 @@ final class CollectionStore: ObservableObject {
             }
             // フォルダと同期しているコレクションへは戻さない(手では足せない。外した後で同期を ON にした場合 ―― 中身はフォルダが
             // 決める。4 回目のコードレビュー)。
-            guard record.includesSynced || !collection.isSynced else {
+            guard record.syncedItemIDs.contains(snapshot.id) || !collection.isSynced else {
                 shortfalls.append(snapshot.shortfall(.collectionSynced))
                 continue
             }
@@ -2601,7 +2615,7 @@ final class CollectionStore: ObservableObject {
         for snapshot in record.items {
             guard let item = item(withID: snapshot.id) else { continue }
             // フォルダと同期しているコレクションの本は外さない(`restore` と同じ)。
-            guard record.includesSynced || item.collection?.isSynced != true else {
+            guard record.syncedItemIDs.contains(snapshot.id) || item.collection?.isSynced != true else {
                 shortfalls.append(snapshot.shortfall(.collectionSynced))
                 continue
             }

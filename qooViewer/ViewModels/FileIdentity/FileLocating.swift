@@ -211,7 +211,15 @@ struct FileLocating {
                 }
             }
         }
-        return (found ?? []).map { (from: $0.0, to: $0.1) }
+        // 選んだ 1 冊の先(`newPath`)へ動く候補と、先が重なる候補は並べない(2 冊を 1 つのファイルへ付け替えない ―― 付け替えは先に
+        // 記録がある物を消して片方だけ残すので、2 冊の保存データが 1 つのファイルに混ざるか古いパスに取り残された。2026-12-07、PR #5 の
+        // レビュー: 見つからない a を、同じフォルダに在った b の名前のファイルへ指したとき)。
+        let chosen = MountTable.normalized(newPath)
+        var destinations: Set<String> = [chosen]
+        return (found ?? []).compactMap { candidate, facts in
+            guard destinations.insert(MountTable.normalized(facts.path)).inserted else { return nil }
+            return (from: candidate, to: facts)
+        }
     }
 
     /// 「ほかの N 冊の場所も変えますか」を 1 回尋ねる(一覧つき。見つからない本の一覧と同じ部品)。
