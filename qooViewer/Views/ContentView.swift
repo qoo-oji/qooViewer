@@ -31,7 +31,6 @@ struct ContentView: View {
     /// シークレットフォルダ(2026-10-03)。ここで読むのは、以前の除外フォルダから移したことの 1 度きりの知らせだけ。
     @EnvironmentObject private var secretFolderStore: SecretFolderStore
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.modelContext) private var modelContext
     /// サイドパネル(ブックマークモード)の「編集」ボタンから、ブックマークの
     /// 編集ウインドウを開くために使う(sidePanelView参照)。
     @Environment(\.openWindow) private var openWindow
@@ -1393,8 +1392,9 @@ struct ContentView: View {
                 // ビューモデルは ViewerHandoff が先に作って最初の見開きを読ませたもの(makeViewerModel)。
                 // それが揃うまでは、この分岐は前の本のまま(またはホームのまま)になる。
                 ViewerView(
-                    book: shown.book, modelContext: modelContext, preferences: preferences,
+                    book: shown.book, preferences: preferences,
                     layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates,
+                    bookmarkStore: bookmarkStore,
                     preparedModel: shown.model,
                     // フルスクリーンのまま本を替えても、最初のフレームからフルスクリーンの配置で描く(ViewerView.isFullScreen)。
                     startsInFullScreen: appState.hostWindow?.styleMask.contains(.fullScreen) ?? false
@@ -1488,8 +1488,9 @@ struct ContentView: View {
         // 詳細はViewerViewModel.skipsPersistence / recordingRule / MangaBook.BookOrigin参照。
         let rule = ViewerViewModel.recordingRule(bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: isPrivateWindow)
         return ViewerViewModel(
-            book: book, modelContext: modelContext, preferences: preferences,
+            book: book, preferences: preferences,
             layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates,
+            bookmarkStore: bookmarkStore,
             skipsPersistence: rule.skipsPersistence,
             writesBackToStackNest: rule.writesBackToStackNest,
             // 「同じフォルダの画像をすべて開く」で着地したいページ。

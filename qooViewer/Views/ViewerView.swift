@@ -34,7 +34,6 @@ struct ViewerView: View {
     /// 同じく後始末で、書き出した本の読書位置以外の保存データを消すために使う。
     /// 読書位置(BookReadingState)だけはViewerViewModelが行(readingState)を握っているため、
     /// ここからは触らずviewModel.discardReadingState()に任せる。
-    @Environment(\.modelContext) private var modelContext
     @FocusState private var isFocused: Bool
     /// このViewerViewインスタンス自身を表す使い捨てのトークン。同じウインドウ内で本を
     /// 切り替えたとき(.id(book.id)により、このView自体が古い本のものから新しい本のものへ
@@ -274,8 +273,9 @@ struct ViewerView: View {
     /// - Parameter initialEdge: 開いた直後に着地させたい端(ViewerViewModel.init参照)。
     ///   initialPageIDと同じ理由でinitで受け取る。
     init(
-        book: MangaBook, modelContext: ModelContext, preferences: AppPreferences,
+        book: MangaBook, preferences: AppPreferences,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, readingStates: ReadingStateStore,
+        bookmarkStore: BookmarkStore,
         skipsPersistence: Bool = false, initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil,
         preparedModel: ViewerViewModel? = nil,
         startsInFullScreen: Bool = false
@@ -285,8 +285,9 @@ struct ViewerView: View {
         // 無くすため。ViewerHandoff の型コメント)。渡されたら、ほかのビューモデル用の引数は使わない。
         _viewModel = StateObject(
             wrappedValue: preparedModel ?? ViewerViewModel(
-                book: book, modelContext: modelContext, preferences: preferences,
+                book: book, preferences: preferences,
                 layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates,
+                bookmarkStore: bookmarkStore,
                 skipsPersistence: skipsPersistence, initialPageID: initialPageID,
                 initialEdge: initialEdge
             )
@@ -4307,7 +4308,7 @@ struct ViewerView: View {
             UserFeedback.beep()
             return
         }
-        // addBookmark(atIndex:)は同期的にmodelContext.save()・reloadBookmarks()まで行うため、
+        // addBookmark(atIndex:)は同期的に窓口(BookmarkStore)での保存・reloadBookmarks()まで行うため、
         // 呼び出し直後の時点でviewModel.bookmarksは既に新しいブックマークを含んでいる。
         if let added = viewModel.bookmarks.first(where: { $0.pageIndex == index }) {
             showToast(

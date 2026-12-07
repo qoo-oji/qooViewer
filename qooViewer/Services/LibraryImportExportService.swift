@@ -1197,13 +1197,33 @@ enum LibraryImportExportService {
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
         cachesPageList: Bool, summary: inout ImportSummary
     ) async {
+        // 本を読み込む待ち(W1)の間に本が動いたら、移った先でもう一度読み込んでから、移った先の本の ID へ書く(点検表 D10 の K4 ―― F7 のブックマークの部分。
+        // 2026-12-08、段 3。利用者の決定: 読書位置と同じく移った先へ書く)。読み込み直すので、ページの鍵(フォルダの本は絶対パス)・並び・除外は移った先の
+        // 本と保存データで揃い、付け替えの分岐は要らない。以前は古いパスへ書いた。
         for entry in bookmarks {
             guard !entry.bookmarks.isEmpty else { continue }
-            guard let book = await loadBook(
+            // この本の読み込みの待ちの直前から数える(その前に届いた別の本の付け替えを当てない ―― 段 3 のレビュー R3-3)。
+            let relocations = BookRelocationLog()
+            guard var book = await loadBook(
                 bookID: entry.bookID, inodeNumber: entry.inodeNumber, volumeUUID: entry.volumeUUID,
                 records: bookmarkStore.fileRecords,
                 cachesPageList: cachesPageList, makesBookmark: false, registers: true
             ) else {
+                summary.bookmarksSkippedBookIDs.append(entry.bookID)
+                continue
+            }
+            // 待つ間に動いていたら、移った先で読み込み直す(読み込み直す間にまた動いたら、もう一度。動き続ける本は 3 回で諦めて読み込めなかった本に数える)。
+            var reloads = 0
+            while relocations.current(book.id) != book.id {
+                guard reloads < 3, let reloaded = await loadBook(
+                    bookID: relocations.current(book.id), inodeNumber: entry.inodeNumber, volumeUUID: entry.volumeUUID,
+                    records: bookmarkStore.fileRecords,
+                    cachesPageList: cachesPageList, makesBookmark: false, registers: true
+                ) else { break }
+                book = reloaded
+                reloads += 1
+            }
+            guard relocations.current(book.id) == book.id else {
                 summary.bookmarksSkippedBookIDs.append(entry.bookID)
                 continue
             }

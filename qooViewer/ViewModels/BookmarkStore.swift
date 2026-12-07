@@ -49,14 +49,11 @@ struct BookmarkBookGroup: Identifiable, Equatable {
 /// (左: 本の一覧、右: 選択中の本のブックマーク一覧)にする際、すべての本を横断して編集できる
 /// 必要が生じたため、当時のお気に入りのストアと同じ考え方でこのストアを新設した。
 ///
-/// 開いている本のViewerViewModelも同じSwiftData ModelContext(modelContainer.mainContext。
-/// QooViewerApp.init()参照)を介して同じBookmarkを参照するため、一方の変更をもう一方にも
-/// 伝える必要がある。これは個別のクロージャではなくNotification.Name.bookmarksDidChangeの
-/// 送受信で行う(詳細はBookmark.swiftのコメント参照。こちらは開いているすべての本の
-/// ViewerViewModelと同期を取る必要があるため、AppState経由の個別のクロージャではなく通知の
-/// 形にしている。なお、ModelContextを単一に統一した後も、このObservableObjectが持つ
-/// キャッシュ(groups/cachedBookmarks)自体はSwiftDataが自動的に再フェッチしてくれるわけでは
-/// ないため、この通知ベースのreload()の仕組みは引き続き必要)。
+/// 2026-12-08(保存データの読み書きの共通化の段 3)から、**ブックマークを書くのはこのストアだけ**(以前は開いている本の ViewerViewModel も同じ
+/// ModelContext で直に書き、知らせ合っていた ―― 仕様の V1)。書いたらこのストアが `Notification.Name.bookmarksDidChange` を出し、開いている本の
+/// ViewerViewModel はそれで読み直す(個別のクロージャではなく知らせの形なのは、開いているすべての本と同期を取るため。Bookmark.swift のコメント)。
+/// このストアは自分の書き込みで写しを直すので、ほかの知らせで読み直す購読は持たない(ほかが出す所が無い)。窓口の外の保存で行が増減したとき
+/// (アプリの中には無く、段 7 まではテストが行を直に置く)は `ModelContext.didSave` で写しを捨てる。
 @MainActor
 final class BookmarkStore: ObservableObject {
     /// MenuBarMenuGateへ登録する「メニューが閉じたら一覧を最新化する」処理の識別子。
@@ -111,6 +108,8 @@ final class BookmarkStore: ObservableObject {
     private var modelContext: ModelContext { storage.context }
     /// 直近の保存が失敗したときの文(`SwiftDataStorage.lastSaveErrorMessage`。画面には出さない)。
     var lastSaveErrorMessage: String? { storage.lastSaveErrorMessage }
+    /// 保存した回数(**テストのための口** ―― SwiftDataStorage.saveCount)。
+    var saveCount: Int { storage.saveCount }
 
     /// Bookmarkの絞り込み無し全件フェッチ結果を、bookIDで引ける形にしたキャッシュ。
     /// bookmarks(forBookID:)等が呼ばれるたびにmodelContext.fetch()をやり直さずに済むようにする。
@@ -127,13 +126,14 @@ final class BookmarkStore: ObservableObject {
     /// ほど1回の操作が重くなっていく。書き込んだぶんだけをキャッシュへ反映し、groupsは
     /// フェッチ無しでこのキャッシュから組み直す形に変えた(rebuildGroups()参照)。
     private var cachedBookmarksByBookID: [String: [Bookmark]]?
+    /// 写しを全件から作った回数(**テストのための口**。ビューアの読み直しが全件を読まず写しを引くだけになったかを数える ―― 2026-12-08、段 3)。
+    private(set) var cacheBuildCount = 0
 
-    /// 他のウインドウ(開いている本、または別の「ブックマークの編集」ウインドウ)での変更を
-    /// 都度反映するための監視トークン。
-    private var changeObserver: NSObjectProtocol?
-    /// メニューが開かれる直前にも念のため再読み込みする(RecentFilesStoreと
-    /// 同じ理由の保険。通常はbookmarksDidChangeの送受信だけで同期が取れるはずだが、
-    /// 万一取りこぼした場合の保険として残しておく)。
+    /// 窓口の外の保存で Bookmark の行が増えた・消えたら写しを捨てる(2026-12-08、段 3。アプリの中で窓口の外から行を足す・消す所は無いが、段 7 までは
+    /// テストが行を直に置く ―― ReadingStateStore と同じ)。
+    private var didSaveObserver: NSObjectProtocol?
+    /// メニューが閉じた後にも念のため再読み込みする(RecentFilesStoreと同じ理由の保険。書き込みはすべてこのストアを通るので
+    /// 写しは常に新しいはずだが、万一の取りこぼしの保険として残しておく)。
 
     /// 並べ方を保存先から読み直す(保存データの JSON から環境設定を取り込んだ後)。
     func reloadSortOptionsFromDefaults() {
@@ -158,27 +158,9 @@ final class BookmarkStore: ObservableObject {
         ) ?? .nameAscending
         reload()
 
-        // queue: .mainを指定しているため実行時には必ずMainActor上で呼ばれるが、クロージャ自体の
-        // 型はMainActorに分離されていないため、コンパイラは静的にそれを保証できない
-        // (「main actor-isolated instance method 'reload()' ... implicitly asynchronous」という
-        // 警告になる)。Task { @MainActor in ... }で包み直すと今度はselfのキャプチャに関する
-        // 別の警告/エラーになるため、MainActor.assumeIsolatedで「実行時には既にMainActor上に
-        // いる」ことを伝える(ViewerViewModel.swiftの同種のコメント参照)。
-        changeObserver = NotificationCenter.default.addObserver(
-            forName: .bookmarksDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                // 自分自身が投げた通知は無視する。このストアの書き込みメソッドは、投げる前に
-                // 既にキャッシュとgroupsを更新し終えているため、ここで受け取って更に
-                // reload()(全件フェッチ)まで走らせると、1回の書き込みにつき2回リロードして
-                // いることになる(通知はobject: selfで投げているのに、購読側はobject: nil=
-                // 送信元を問わずすべて受け取っていたため)。他の送信元(開いている本の
-                // ViewerViewModel)からの通知は従来どおり実フェッチで取り込む必要がある。
-                guard (notification.object as AnyObject?) !== self else { return }
-                self.reload()
-            }
-        }
+        // 以前はここで `.bookmarksDidChange` を購読し、ほかが出した知らせ(開いている本のビューアが直に書いたとき)で全件を取り直していた。
+        // 2026-12-08(保存データの読み書きの共通化の段 3 ―― 仕様の V1・表 E)から、ブックマークを書いて知らせを出すのはこのストアだけになり、
+        // ほかが出す所が無くなったので外した(テストでは並んで走るほかのライブラリのストアの知らせで、関係の無い取り直しが起きていた)。
         // メニューバーのメニューの内容(ブックマーク一覧)を最新に保つための再読み込み。
         // **開いた瞬間ではなく、閉じたあとに行う**。開いている最中に@Publishedを発火させると、
         // SwiftUIがトラッキング中のメインメニューを作り直し(NSMenu setItemArray:)、macOS 26では
@@ -194,11 +176,26 @@ final class BookmarkStore: ObservableObject {
         MenuBarMenuGate.shared.onMenuBarMenuDidClose(Self.menuGateKey) { [weak self] in
             self?.reload(publishOnlyWhenChanged: true)
         }
+        didSaveObserver = NotificationCenter.default.addObserver(
+            forName: ModelContext.didSave, object: modelContext, queue: nil
+        ) { [weak self] notification in
+            let entity = Schema.entityName(for: Bookmark.self)
+            let keys = [ModelContext.NotificationKey.insertedIdentifiers, .deletedIdentifiers]
+            let touched = keys.contains { key in
+                ((notification.userInfo?[key.rawValue] as? [PersistentIdentifier]) ?? []).contains { $0.entityName == entity }
+            }
+            guard touched else { return }
+            // 保存はメインの `ModelContext` で行うので、知らせもメインで届く(queue: nil は投げた所で受ける)。自分の保存は写しを先に直してあるので捨てない。
+            MainActor.assumeIsolated {
+                guard let self, !self.storage.isSaving else { return }
+                self.discardCacheAfterOutsideChange()
+            }
+        }
     }
 
     deinit {
-        if let changeObserver {
-            NotificationCenter.default.removeObserver(changeObserver)
+        if let didSaveObserver {
+            NotificationCenter.default.removeObserver(didSaveObserver)
         }
     }
 
@@ -210,10 +207,84 @@ final class BookmarkStore: ObservableObject {
     /// フェッチしに行ってテストホストごと落ちる(2026-09-06 に実測。deinitの解除だけでは
     /// 間に合わない ―― 解放がメインスレッド以外で始まると、通知の処理と重なる)。
     func releaseResources() {
-        if let changeObserver {
-            NotificationCenter.default.removeObserver(changeObserver)
-            self.changeObserver = nil
+        if let didSaveObserver {
+            NotificationCenter.default.removeObserver(didSaveObserver)
+            self.didSaveObserver = nil
         }
+    }
+
+    /// 写しを捨てる(次に読むときに全件から作り直す)。窓口の外の保存で行が増減したときだけ(この窓口の書き込みは写しを先に直す)。
+    private func discardCacheAfterOutsideChange() {
+        cachedBookmarksByBookID = nil
+    }
+
+    // MARK: - 開いている本(ビューア)の読み書き(2026-12-08、段 3 ―― 以前はビューアが共有の `ModelContext` で直に読み書きしていた。表 D の D-1・D-3・D-5〜D-7)
+
+    /// この本の行(順不同、目次から取り込んだ分も含む)。写しから引く(以前のビューアは開くたび・知らせのたびに全件を読んだ)。
+    /// 値の型にするのは段 5(5b)。
+    func rows(forBookID bookID: String) -> [Bookmark] {
+        bookmarksByBookID()[bookID] ?? []
+    }
+
+    /// この本の行の鍵を解いて番号を今の並びへ振り直し、変わったら保存する(ビューアが本を開いたとき・レイアウトを読み直したとき)。**知らせは出さない**
+    /// (以前のビューアと同じ ―― 仕様 §5.3 の S2 の O13「出す契機は今のまま」)。並びの基準の番号が変わったら一覧を組み直す(中身が変わったときだけ知らせる)。
+    /// - Parameter extraTargets: この本の行と一緒に解く、どこにも入れない行(シークレットウインドウの `ephemeralBookmarks`)。`persists` が false なら何も書かない。
+    /// - Returns: ブックマークの ID → 今の並びでの番号(`resolveKeys` の対応表)。
+    @discardableResult
+    func resolveKeys(
+        forBookID bookID: String, extraTargets: [Bookmark] = [], legacyOrderedKeys: () -> [String], currentOrderedKeys: [String],
+        persists: Bool
+    ) -> [UUID: Int] {
+        let targets = rows(forBookID: bookID) + extraTargets
+        guard !targets.isEmpty else { return [:] }
+        let legacy = targets.contains { $0.pageKey == nil } ? legacyOrderedKeys() : []
+        let (resolved, didChange) = Self.resolveKeys(
+            for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: currentOrderedKeys, persists: persists
+        )
+        if didChange {
+            storage.save("resolveKeys()")
+            rebuildGroups(publishOnlyWhenChanged: true)
+        }
+        return resolved
+    }
+
+    /// 目次・アウトラインから取り込んだブックマーク(`isEpubDerived` の行)を、**範囲内の項目をすべて**足す(ビューアが初めて本を開いたとき ――
+    /// 呼ぶのはその本にブックマークが 1 件も無いときだけ)。同じページを指す項目が複数あっても(PDF の親子のアウトラインなど)それぞれ足す ――
+    /// 以前のビューアと同じ(2026-12-08、段 3 のレビュー R3-1。`addBookmarks` は同じページの重複を除くので使わない)。保存 1 回、足したら知らせる。
+    /// - Returns: 足した件数。
+    @discardableResult
+    func addTableOfContentsBookmarks(bookID: String, entries: [(pageIndex: Int, pageKey: String?, name: String)]) -> Int {
+        guard !entries.isEmpty else { return 0 }
+        let inserted = entries.map { entry in
+            Bookmark(bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name, isEpubDerived: true)
+        }
+        for bookmark in inserted { modelContext.insert(bookmark) }
+        storage.save("addTableOfContentsBookmarks()")
+        cacheInsertedBookmarks(inserted, forBookID: bookID)
+        rebuildGroups()
+        NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
+        return inserted.count
+    }
+
+    /// 中身が差し替わったと判断した本の、指しているページが今の中身に無いブックマークを消す(ビューアが本を開いたとき)。鍵の無い古い行も消す
+    /// (以前のビューアと同じ)。消したらその場で保存し(以前は後のまとめに任せていた)、`.bookmarksDidChange` は**次のコマで**出す(以前と同じ契機 ――
+    /// 仕様 §5.3 の S2 の O13。ビューアの初期化の途中に呼ばれるので、出す頃にはそのビューアの購読もできていて、もう一度読み直す。段 3 のレビュー R3-6)。
+    /// - Returns: 消したか。
+    @discardableResult
+    func deleteBookmarks(forBookID bookID: String, missingFrom currentKeys: Set<String>) -> Bool {
+        let removed = rows(forBookID: bookID).filter { bookmark in
+            guard let key = bookmark.pageKey else { return true }
+            return !currentKeys.contains(key)
+        }
+        guard !removed.isEmpty else { return false }
+        for bookmark in removed { modelContext.delete(bookmark) }
+        storage.save("deleteBookmarks(forBookID:missingFrom:)")
+        cacheRemovedBookmarks(removed, forBookID: bookID)
+        rebuildGroups()
+        Task { @MainActor [weak self] in
+            NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
+        }
+        return true
     }
 
     /// すべてのブックマークをbookIDごとにグループ化し直す。
@@ -227,10 +298,9 @@ final class BookmarkStore: ObservableObject {
     /// isEpubDerived属性そのものは、自動取り込みが1冊につき1回で済んでいるかの判別材料として
     /// 残してある(Bookmark.swiftのコメント参照)。
     func reload(publishOnlyWhenChanged: Bool = false) {
-        // このストアの外(開いている本のViewerViewModelが同じModelContext経由で直接書き込んだ
-        // 場合)での変更を取り込むための経路。そちらの変更はこのストアのキャッシュに反映され
-        // ようがないため、ここは必ず実フェッチでキャッシュごと作り直す(キャッシュを鵜呑みに
-        // しない)。このストア自身の書き込みは、フェッチ不要のrebuildGroups()の側を使う。
+        // 写しを全件から作り直す経路(起動時・メニューを閉じた後の保険・保存データの読み込みの後)。2026-12-08(段 3)までは、開いている本の
+        // ViewerViewModel が同じ ModelContext で直に書いた変更を取り込むためにも使っていた(今はすべての書き込みがこのストアを通る)。
+        // このストア自身の書き込みは、フェッチ不要のrebuildGroups()の側を使う。
         cachedBookmarksByBookID = nil
         _ = bookmarksByBookID()
         rebuildGroups(publishOnlyWhenChanged: publishOnlyWhenChanged)
@@ -239,6 +309,7 @@ final class BookmarkStore: ObservableObject {
     /// bookID → その本のBookmark(順不同、EPUB自動取り込み分も含む)。
     private func bookmarksByBookID() -> [String: [Bookmark]] {
         if let cachedBookmarksByBookID { return cachedBookmarksByBookID }
+        cacheBuildCount += 1
         let fetched = storage.all(Bookmark.self)
         let grouped = Dictionary(grouping: fetched, by: \.bookID)
         cachedBookmarksByBookID = grouped
@@ -560,7 +631,7 @@ final class BookmarkStore: ObservableObject {
     @discardableResult
     func addBookmarks(
         bookID: String, entries: [(pageIndex: Int, pageKey: String?, name: String)],
-        fileNodeIdentifier: FileNodeIdentifier? = nil
+        fileNodeIdentifier: FileNodeIdentifier? = nil, isEpubDerived: Bool = false
     ) -> Int {
         guard !entries.isEmpty else { return 0 }
         var existingPageIndices = Set(bookmarks(forBookID: bookID).map(\.pageIndex))
@@ -568,7 +639,9 @@ final class BookmarkStore: ObservableObject {
         for entry in entries {
             guard !existingPageIndices.contains(entry.pageIndex) else { continue }
             // 行には手がかりを書かない(段 8b。記録へは下で)。
-            let bookmark = Bookmark(bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name)
+            // isEpubDerived: 目次・アウトラインから取り込んだ行(ビューアの自動取り込み ―― 段 3 から。Bookmark.isEpubDerived のコメント)。
+            let bookmark = Bookmark(bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name,
+                                    isEpubDerived: isEpubDerived)
             modelContext.insert(bookmark)
             existingPageIndices.insert(entry.pageIndex)
             inserted.append(bookmark)

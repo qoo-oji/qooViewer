@@ -104,8 +104,8 @@ final class ViewerHarness {
         usesDiskCaches: Bool = false, initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil
     ) -> ViewerViewModel {
         let viewer = ViewerViewModel(
-            book: book, modelContext: library.context, preferences: preferences,
-            layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates,
+            book: book, preferences: preferences,
+            layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates, bookmarkStore: library.bookmarks,
             skipsPersistence: skipsPersistence, writesBackToStackNest: writesBackToStackNest,
             stackNestProgressRegistry: stackNestProgressRegistry,
             // 実物のアプリと共有するディスクキャッシュ(サムネイル・ページ寸法)には触れない。

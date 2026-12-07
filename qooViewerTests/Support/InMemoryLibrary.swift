@@ -23,8 +23,8 @@ import SwiftData
 ///   同じキーなので、テストのストアの登録がアプリのストアの登録を**置き換える**。置き換えた
 ///   処理はテストのストアが消えた時点で何もしなくなるが、影響はテストホストのメニューの
 ///   更新だけで、保存されるものは何も無い。
-/// - ブックマークの書き込みは `NotificationCenter.default` へ `.bookmarksDidChange` を投げる。
-///   アプリ側のストアはこれを受けて**自分の**保存先を読み直すだけ(読み取りのみ)。
+/// - ブックマークの書き込みは `NotificationCenter.default` へ `.bookmarksDidChange` を投げる。開いているビューア(テストのものもアプリのものも)は
+///   本の ID が合えば読み直す(自分の窓口の写しを引くだけ)。ストアはこの知らせを購読しない(2026-12-08、段 3 ―― 書くのはストアだけになった)。
 @MainActor
 final class InMemoryLibrary {
     let container: ModelContainer

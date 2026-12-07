@@ -441,18 +441,18 @@ A53:S1:O10	**直**(足す・上書き。途中で譲るたびに保存して取�
 A53:S1:O11	取り消せない(掃除のウインドウの確認文「取り消せません」) | 同じ | ―	該当しない	取り消しの手段が無い(読書位置を消す経路は DataUndoStack を使わない ―― コードの構造。今と同じ)
 A53:S1:O12	**直**: `LibraryDataPruner`(新しい行を作ったときだけ、古い順、開いている本を除く。知らせなし)。起動時の本でないフォルダの掃除(削除役から) | `ReadingStateStore`(上限)・M2(掃除) | 上限を超えたときだけ古い順に読む(今のまま)	済	ReadingStateEntryTests.swift.theRetentionLimitSkipsBooksOpenInAnyWindow; PersistenceViewerPinTests.swift.theRetentionLimitRunsOnlyForNewRowsAndSilently
 A53:S1:O13	消したとき `.bookReadingStatesDidDelete`(削除役だけ)。表示設定が変わったとき `LayoutStore.lastShownDisplaySettingsDidChange`(ビューアが出す) | `ReadingStateStore` が出す(名前と userInfo は今のまま。出す契機は §9 の V2) | ―	済	ReadingStateStoreTests.swift.displayChangesAreAnnouncedButPageTurnsAreNot; ReadingStateStoreTests.swift.aReplacementInAnotherWindowStopsTheFirstWindow; ReadingStateStoreTests.swift.discardingAfterExportPostsTheDeletion
-A53:S2:O1	`BookmarkStore.bookmarks(forBookID:)`。**直**: `ViewerViewModel.init`・`reloadBookmarks`(全件) | `BookmarkStore` | 写しから(今のビューアは開くたび・知らせのたびに全件を読む)	未	
-A53:S2:O2	`BookmarkStore.groups`・`knownBookIDs` | 同じ | 同じ	未	
-A53:S2:O3	`addBookmark`・`addBookmarks`・`rename`・`renameBookmarks`。**直**: `ViewerViewModel.addBookmark(atIndex:)`・`importAutoTOCEntries`・`resolveKeys` の保存(init・`reloadBookmarks`) | `BookmarkStore` | 1 冊ぶん、保存 1 回	未	
-A53:S2:O4	`delete`・`deleteAllBookmarks(forBookID:)`・`deleteRecording`。**直**: `ViewerViewModel.init` の差し替えの後始末(次のコマで知らせ) | `BookmarkStore` | 同じ	未	
-A53:S2:O5	`deleteAllBookmarks()` | 同じ | ―	未	
-A53:S2:O6	`applyBookRelocation` | 同じ(M2 から) | 同じ	未	
-A53:S2:O7	付け替えの中で `PageKeyRelocation`、古い鍵の直し `repairStalePageKeys`、番号の振り直し `resolveKeys`(静的。保存は呼び出し側)・`renumberBookmarks` | `resolveKeys` の保存もストアの中へ | 同じ	未	
-A53:S2:O8	`backfillFileNodeIdentifier`(行があれば) | M2 の補完の 1 つの条件 | ―	未	
-A53:S2:O9・O10	ストアの関数で | 同じ | ―	未	
-A53:S2:O11	`deleteRecording` / `restore`(`DataUndoStack`) | 同じ | ―	未	
-A53:S2:O12	自動では消えない。差し替え検知で鍵の無い分だけ(ビューア、直) | `BookmarkStore` | ―	未	
-A53:S2:O13	`.bookmarksDidChange`(ストアとビューアが出す) | ストアだけが出す(名前・userInfo・出す契機は今のまま) | ―	未	
+A53:S2:O1	`BookmarkStore.bookmarks(forBookID:)`。**直**: `ViewerViewModel.init`・`reloadBookmarks`(全件) | `BookmarkStore` | 写しから(今のビューアは開くたび・知らせのたびに全件を読む)	済	check-persistence-access.sh; BookmarkEntryTests.swift.renumberingOnReloadIsSavedByTheStoreWithoutNotice; PersistenceViewerPinTests.swift.bookmarksWrittenElsewhereReachTheOpenViewer
+A53:S2:O2	`BookmarkStore.groups`・`knownBookIDs` | 同じ | 同じ	済	BookmarkEntryTests.swift.addingFromTheViewerWritesThroughTheStore; BookmarkEntryTests.swift.theRelocatorFollowsBookmarkOnlyBooks
+A53:S2:O3	`addBookmark`・`addBookmarks`・`rename`・`renameBookmarks`。**直**: `ViewerViewModel.addBookmark(atIndex:)`・`importAutoTOCEntries`・`resolveKeys` の保存(init・`reloadBookmarks`) | `BookmarkStore` | 1 冊ぶん、保存 1 回	済	BookmarkEntryTests.swift.addingFromTheViewerWritesThroughTheStore; BookmarkEntryTests.swift.theOutlineImportWritesThroughTheStore; BookmarkEntryTests.swift.tableOfContentsKeepsEntriesThatShareAPage; BookmarkEntryTests.swift.renamingSavesAndNotifies; BookmarkEntryTests.swift.renumberingOnReloadIsSavedByTheStoreWithoutNotice; check-persistence-access.sh
+A53:S2:O4	`delete`・`deleteAllBookmarks(forBookID:)`・`deleteRecording`。**直**: `ViewerViewModel.init` の差し替えの後始末(次のコマで知らせ) | `BookmarkStore` | 同じ	済	BookmarkEntryTests.swift.aReplacementDeletesMissingBookmarksThroughTheStore; BookmarkEntryTests.swift.deletingOneOrABooksBookmarksSavesAndNotifies; DataUndoTests.swift.undoingABookmarkDeletionRestoresIt
+A53:S2:O5	`deleteAllBookmarks()` | 同じ | ―	済	BookmarkEntryTests.swift.deletingEveryBookmarkSavesAndNotifiesWithoutABook
+A53:S2:O6	`applyBookRelocation` | 同じ(M2 から) | 同じ	済	BookmarkEntryTests.swift.theRelocatorFollowsBookmarkOnlyBooks; BookRecordRelocatorTests.swift.recordsFollowARenamedParentFolder
+A53:S2:O7	付け替えの中で `PageKeyRelocation`、古い鍵の直し `repairStalePageKeys`、番号の振り直し `resolveKeys`(静的。保存は呼び出し側)・`renumberBookmarks` | `resolveKeys` の保存もストアの中へ | 同じ	済	BookmarkEntryTests.swift.renumberingOnReloadIsSavedByTheStoreWithoutNotice; BookmarkEntryTests.swift.renumberingFromTheEditorSavesAndNotifies; ViewerViewModelTests.swift.legacyBookmarksGetTheirPageKey; PageKeyRelocationTests.swift.staleKeysAreRepairedOnOpen; PageKeyRelocationTests.swift.relocationRewritesPageKeysOfFolderBooks
+A53:S2:O8	`backfillFileNodeIdentifier`(行があれば) | M2 の補完の 1 つの条件 | ―	未	(無し: 補完の条件は段 4 の M2 でまとめる ―― そのときに入口(本を開く・読み込み)から確かめる)
+A53:S2:O9・O10	ストアの関数で | 同じ | ―	済	LibraryImportTests.swift.bookmarkPolicies; LibraryImportTests.swift.bookmarksConvertKeysToIndices
+A53:S2:O11	`deleteRecording` / `restore`(`DataUndoStack`) | 同じ | ―	済	DataUndoTests.swift.undoingABookmarkDeletionRestoresIt; DataUndoTests.swift.undoingDeleteAllBookmarksOfABook
+A53:S2:O12	自動では消えない。差し替え検知で鍵の無い分だけ(ビューア、直) | `BookmarkStore` | ―	済	BookmarkEntryTests.swift.aReplacementDeletesMissingBookmarksThroughTheStore; ReadingStateReplacementTests.swift.aBookmarkOnARemovedPageIsDropped
+A53:S2:O13	`.bookmarksDidChange`(ストアとビューアが出す) | ストアだけが出す(名前・userInfo・出す契機は今のまま) | ―	済	BookmarkEntryTests.swift.addingFromTheViewerWritesThroughTheStore; BookmarkEntryTests.swift.renumberingOnReloadIsSavedByTheStoreWithoutNotice; BookmarkEntryTests.swift.aReplacementDeletesMissingBookmarksThroughTheStore; BookmarkEntryTests.swift.deletingEveryBookmarkSavesAndNotifiesWithoutABook; BookmarkEntryTests.swift.renamingSavesAndNotifies; BookmarkEntryTests.swift.renumberingFromTheEditorSavesAndNotifies; BookmarkEntryTests.swift.relocationNotifiesWithBothBookIDs
 A53:S3:消す(1 冊)	「レイアウトを削除」・差し替えの「破棄」・書き出し後・上書きの読み込みの前 = `discardPageLayout`。本ごとの保存データの削除 = `deleteLayoutRow`(行ごと)	未	
 A53:S3:JSON	入る	未	
 A53:S3:「知っている本」に数えるか(今)	数える(`layoutBookIDs`)	未	
@@ -474,12 +474,12 @@ A53:S7:JSON	入る(`rotations`)	未
 A53:S7:「知っている本」に数えるか(今)	数える	未	
 A53:S7:自動で消える	〔同上: 〔同上: 〔同上: 参照の無い元画像は起動時に隔離してから消す(`sweepOrphanedShelfCoverImages`)〕〕〕	未	
 E:`ViewerViewModel`(開いている本):S1	`.bookReadingStatesDidDelete` で書くのを止める	済	PersistenceViewerPinTests.swift.erasingSavedDataStopsTheOpenViewerWritingAndReloadsTheRest
-E:`ViewerViewModel`(開いている本):S2	`.bookmarksDidChange` で読み直す(自分の出したものは飛ばす)	未	(一部: PersistenceViewerPinTests.swift.bookmarksWrittenElsewhereReachTheOpenViewer)(足りない: 自分の出した知らせを飛ばすこと ―― V1 で変わるので段 3 で)
+E:`ViewerViewModel`(開いている本):S2	`.bookmarksDidChange` で読み直す(自分の出したものは飛ばす)	済	BookmarkEntryTests.swift.anotherWindowReloadsOnTheStoresNotice; BookmarkEntryTests.swift.theWritingWindowAlsoReloadsOnItsOwnNotice; PersistenceViewerPinTests.swift.bookmarksWrittenElsewhereReachTheOpenViewer
 E:`ViewerViewModel`(開いている本):S3〜S7	`.layoutDataDidChange` で読み直す	済	ViewerViewModelTests.swift.layoutChangesElsewhereAdvanceTheRevision; ViewerViewModelTests.swift.bookmarksOfExcludedPagesAreNotShownOnTheirNeighbors; ViewerViewModelTests.swift.inMemoryTogglesSurviveLayoutNotifications; PersistenceReviewTableAETests.swift.theOpenViewerRereadsS3S5AndS7WrittenElsewhere
 E:`ViewerViewModel`(開いている本):S8	`.bookMetadataDidChange` で題を出し直す	済	PersistenceViewerPinTests.swift.metadataChangesRebuildTheOpenViewersTitle
 E:`ViewerViewModel`(開いている本):S9	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
 E:`BookmarkStore`(自分の写し):S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
-E:`BookmarkStore`(自分の写し):S2	`.bookmarksDidChange`(ほかが出したもの)で全件を取り直す ―― **ビューアが直に書かなくなれば、ほかが出す所は無くなる**(§9 の V1)	済	ViewerViewModelTests.swift.bookmarksOfExcludedPagesAreNotShownOnTheirNeighbors
+E:`BookmarkStore`(自分の写し):S2	`.bookmarksDidChange`(ほかが出したもの)で全件を取り直す ―― **ビューアが直に書かなくなれば、ほかが出す所は無くなる**(§9 の V1)	該当しない	受け手が無くなった: 2026-12-08(段 3)から .bookmarksDidChange を出すのはストアだけで、ほかが出す所が無いので、ストアの購読を外した(仕様の V1 ―― BookmarkStore の型コメント。段 3 のレビュー R3-5)
 E:`BookmarkStore`(自分の写し):S3〜S7	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
 E:`BookmarkStore`(自分の写し):S8	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
 E:`BookmarkStore`(自分の写し):S9	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
@@ -548,7 +548,7 @@ B:E1a:S8	ファイルの書誌を、行が無いとき・ロックされてい�
 B:E1a:S9	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
 B:E1a:S10	登録する(`register`。通常の窓で、ゴミ箱の中でない本だけ ―― AppState.swift:1737-1744)	済	OpenIdentityTests.swift.openingThroughALinkUsesTheRealPath; OpenIdentityTests.swift.linksAndTrashOpenWithoutRecords; PersistenceOpenPinTests.swift.aPrivateWindowRegistersNothing
 B:E1b:S1	記録の位置から開き、指紋を記録し直す	済	ViewerViewModelTests.swift.resumeStartsFromTheStoredPage; ReadingStateReplacementTests.swift.aRecordFromBeforeTheFixIsAccepted
-B:E1b:S2	鍵を解いて番号を振り直し、変われば保存(知らせなし ―― VVM:589-595) → V1	未	(足りない: 共通化で値が変わるマス(V1)。変わった後の結果を段 3 でテストする)
+B:E1b:S2	鍵を解いて番号を振り直し、変われば保存(知らせなし ―― VVM:589-595) → V1	済	BookmarkEntryTests.swift.renumberingOnReloadIsSavedByTheStoreWithoutNotice
 B:E1b:S3〜S7	保存済みのとおり当てる。外で動いていた本は付け替える(E5)	済	ReadingStateReplacementTests.swift.excludingAPageKeepsTheReadingState; OpenIdentityTests.swift.reopeningAMovedBookFollowsEverything
 B:E1b:S8	E1a と同じ(ファイルの書誌の取り込み・メタデータ生成への知らせ)。外で動いていた本は付け替える(E5)	未	(一部: AppStateOpenTests.swift.openingAMovedBookReconcilesItsRows; ExternalMoveTests.swift.openingFollowsRowsWithoutIdentity; PersistenceOpenPinTests.swift.existingBookmarksAndLockedRowsAreLeftAlone)(足りない: 開いたことをアプリで 1 つのメタデータ生成(MetadataGenerator.appWide)へ知らせること ―― テストでは appWide が無いので段 7 で)
 B:E1b:S9	外で動いていた本の行を付け替える(E5。コレクション機能が OFF の間もする ―― AppStores.swift:505-508・AppState.swift:1695)。行への補完はしない(段 8b から、コレクションに入っている本の識別子は同定の記録へ `adoptIfMissing` ―― CollectionStore.swift:1627-1631・AppState.swift:1727)	済	OpenIdentityTests.swift.reopeningAMovedBookFollowsEverything; OpenIdentityTests.swift.aRenamedArchiveKeepsTheRegistrationTitleRule; LibraryFeatureToggleTests.swift.openingAMovedBookWhileOffReconcilesTheCollectionRow; PersistenceReviewTableBTests.swift.openingACollectedBookBackfillsTheRecordNotTheRow
@@ -662,7 +662,7 @@ B:C3:S8	表 C の各行(待つ所は機能ごと)	該当しない	表 C の各�
 B:C3:S9	表 C の各行(待つ所は機能ごと)	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
 B:C3:S10	表 C の各行(待つ所は機能ごと)	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
 B:C4:S1	写しは無い(読むたびに全件) → M1a で写しを持つ	済	ReadingStateStoreTests.swift.openingAndCrossBookReadsUseOneSnapshot
-B:C4:S2	ビューアが直に書いた分は、知らせを受けた `BookmarkStore` が全件を取り直すまで写しが古い → V1	未	(足りない: 共通化で値が変わるマス(V1)。変わった後の結果を段 3 でテストする)
+B:C4:S2	ビューアが直に書いた分は、知らせを受けた `BookmarkStore` が全件を取り直すまで写しが古い → V1	済	BookmarkEntryTests.swift.addingFromTheViewerWritesThroughTheStore
 B:C4:S3〜S7	書いたストアが写しをその場で直す	済	LayoutStoreTests.swift.discardingRemovesBothKindsOfRows; PageRotationTests.swift.storeRecordsAndClearsRotations; PersistenceBookDataPinTests.swift.theLayoutStoreUpdatesItsCopiesOnEveryWrite
 B:C4:S8	書いたストアが写しをその場で直す(控えと revision)	済	ExternalMoveTests.swift.reconcileOnOpenRefreshesAllRecordsMemo; PersistenceBookDataPinTests.swift.theMetadataStoreUpdatesItsCopiesOnEveryWrite
 B:C4:S9	書いたストアが写しをその場で直す(revision)	済	CollectionStoreTests.swift.markingEveryCoverPendingSavesOnce; PersistenceBookDataPinTests.swift.theCollectionStoreUpdatesItsCopiesOnEveryWrite; PersistenceReceiverPinTests.swift.theHomeMenuDirectoryFollowsDeletionsAndImportsButNotRelocations
@@ -1074,13 +1074,13 @@ C:U30:E8	―	該当しない	マスが「―」(この使う側にこの出来�
 C:U30:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
 C:U30:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
 C:U30:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
-D:D-1	`ViewerViewModel.init`(ViewerViewModel.swift:584-595) | ブックマークを全件読み、鍵を解いて変われば保存(知らせなし) | `BookmarkStore`(写しから読み、鍵の解決と保存をストアの中で)	未	
+D:D-1	`ViewerViewModel.init`(ViewerViewModel.swift:584-595) | ブックマークを全件読み、鍵を解いて変われば保存(知らせなし) | `BookmarkStore`(写しから読み、鍵の解決と保存をストアの中で)	済	check-persistence-access.sh; BookmarkEntryTests.swift.renumberingOnReloadIsSavedByTheStoreWithoutNotice
 D:D-2	同(:655-660) | 読書位置の取り出し(絞り込み → 全件) | `ReadingStateStore`	済	check-persistence-access.sh; ReadingStateStoreTests.swift.openingAndCrossBookReadsUseOneSnapshot
-D:D-3	同(:716-755) | 中身が差し替わった本: 鍵の無いブックマークと読書位置を消し、次のコマで `.bookmarksDidChange`。読書位置を作って insert(保存はしない) | `BookmarkStore`(鍵の無い分を消す)・`ReadingStateStore`(作り直す)	未	(一部: 読書位置の作り直しは窓口へ移した ―― ReadingStateStoreTests.swift.aReplacementInAnotherWindowStopsTheFirstWindow; check-persistence-access.sh)(足りない: 鍵の無いブックマークの削除 ―― 段 3)
+D:D-3	同(:716-755) | 中身が差し替わった本: 鍵の無いブックマークと読書位置を消し、次のコマで `.bookmarksDidChange`。読書位置を作って insert(保存はしない) | `BookmarkStore`(鍵の無い分を消す)・`ReadingStateStore`(作り直す)	済	check-persistence-access.sh; BookmarkEntryTests.swift.aReplacementDeletesMissingBookmarksThroughTheStore; ReadingStateStoreTests.swift.aReplacementInAnotherWindowStopsTheFirstWindow
 D:D-4	同(:769-771) | 指紋を行の属性へ書く | `ReadingStateStore`	済	check-persistence-access.sh; PersistenceViewerPinTests.swift.aFirstOpenRecordsTheFingerprint
-D:D-5	`ViewerViewModel.reloadBookmarks`(:2085-2150) | 全件を読み、鍵を解いて変われば保存。シークレットでは表示用の写しへ番号を当てる | `BookmarkStore`(写しから読む・解く・保存)。表示用の写しはビューアに残す	未	
-D:D-6	`ViewerViewModel.importAutoTOCEntries`(:2441-2481) | 目次・アウトラインのブックマークを insert して保存、`.bookmarksDidChange`(同期、object = self) | `BookmarkStore`	未	
-D:D-7	`ViewerViewModel.addBookmark(atIndex:)`(:2517-2543) | insert して保存、`.bookmarksDidChange`(同期、object = self) | `BookmarkStore.addBookmark`(今もある関数)	未	
+D:D-5	`ViewerViewModel.reloadBookmarks`(:2085-2150) | 全件を読み、鍵を解いて変われば保存。シークレットでは表示用の写しへ番号を当てる | `BookmarkStore`(写しから読む・解く・保存)。表示用の写しはビューアに残す	済	check-persistence-access.sh; BookmarkEntryTests.swift.renumberingOnReloadIsSavedByTheStoreWithoutNotice; BookmarkEntryTests.swift.aPrivateWindowRenumbersOnlyItsDisplayCopies
+D:D-6	`ViewerViewModel.importAutoTOCEntries`(:2441-2481) | 目次・アウトラインのブックマークを insert して保存、`.bookmarksDidChange`(同期、object = self) | `BookmarkStore`	済	check-persistence-access.sh; BookmarkEntryTests.swift.theOutlineImportWritesThroughTheStore; BookmarkEntryTests.swift.tableOfContentsKeepsEntriesThatShareAPage
+D:D-7	`ViewerViewModel.addBookmark(atIndex:)`(:2517-2543) | insert して保存、`.bookmarksDidChange`(同期、object = self) | `BookmarkStore.addBookmark`(今もある関数)	済	check-persistence-access.sh; BookmarkEntryTests.swift.addingFromTheViewerWritesThroughTheStore
 D:D-8	`ViewerViewModel.persistState`(:2890-2935) | 位置・変わった表示設定・`updatedAt` を行へ書き、まとめての保存を予約。表示設定が変われば `lastShownDisplaySettingsDidChange` | `ReadingStateStore`	済	check-persistence-access.sh; ReadingStateEntryTests.swift.turningAPageWritesThroughTheStore; ReadingStateStoreTests.swift.displayChangesAreAnnouncedButPageTurnsAreNot
 D:D-9	`ViewerViewModel.loadCurrentSpread`(:3059-3064) | 最後のページの印を書いて保存を予約 | `ReadingStateStore`	済	check-persistence-access.sh; ReadingStateEntryTests.swift.showingTheLastPageMarksItThroughTheStore
 D:D-10	`ViewerViewModel.scheduleSave` / `flushPendingSave`(:2938-2964) | 0.4 秒のまとめの保存・閉じるときの確定 | `ReadingStateStore`(まとめ方は今のまま)	済	check-persistence-access.sh; ReadingStateEntryTests.swift.closingTheViewerFlushesThePendingSave
@@ -1201,9 +1201,9 @@ D2:Views/Welcome/MissingBooksCleanupSheet.swift	― | コ: remove	未
 D2:Views/Welcome/SmartLibrary/SmartLibraryPane.swift	― | メ: metadata / レ: bookLayoutSettings / コ: items, move, remove	未	
 D2:Views/Welcome/WelcomeLibraryPane.swift	BookCollection×2 BookLibrary×1 | コ: collection, library	未	
 D2:Views/Welcome/WelcomeView.swift	BookLibrary×4 | コ: collection, items, library, move, pendingItems, setAutoFolder	未	
-V:V1	ブックマークを書くのは `BookmarkStore` だけになる(ビューアの追加・目次の取り込み・鍵の解決の保存・差し替えの削除を移す)。知らせの名前・userInfo は同じで、出すのはストアになる(ビューアは自分の書き込みの知らせも受けて読み直す ―― 自己エコーの判定 `object === self` が効かなくなる) | 無い(読み直しが 1 回増えるだけ。表示は同じ) | 目的 | 起きる | 決まりから(R2・R4)	未	
+V:V1	ブックマークを書くのは `BookmarkStore` だけになる(ビューアの追加・目次の取り込み・鍵の解決の保存・差し替えの削除を移す)。知らせの名前・userInfo は同じで、出すのはストアになる(ビューアは自分の書き込みの知らせも受けて読み直す ―― 自己エコーの判定 `object === self` が効かなくなる) | 無い(読み直しが 1 回増えるだけ。表示は同じ) | 目的 | 起きる | 決まりから(R2・R4)	済	BookmarkEntryTests.swift.addingFromTheViewerWritesThroughTheStore; BookmarkEntryTests.swift.anotherWindowReloadsOnTheStoresNotice; BookmarkEntryTests.swift.theWritingWindowAlsoReloadsOnItsOwnNotice
 V:V2	読書位置を消すときは、いつも `.bookReadingStatesDidDelete` を出す(今は削除役だけ。差し替えでの作り直し・書き出し後の片付けも出すようになる)。表示設定を書いたときの `lastShownDisplaySettingsDidChange` を、読み込みの上書きでも出す | 同じ本を別の窓でも開いているとき、片方の窓の差し替え・書き出し後の片付けで行が消えたら、もう片方の窓は消えた行へ書かなくなる(以後その窓の位置は残らない ―― E4 と同じ扱い)。読み込みで上書きした本の「最後に表示していた向き」が、開いていたブックマーク・レイアウトの編集にすぐ出る | (c) docs/06 の規約 9「削除済みの行へ書かない」、2026-10-04 の監査 BE-5「読書位置の変化を知らせる」 | まれ | 決まりから	済	ReadingStateStoreTests.swift.aReplacementInAnotherWindowStopsTheFirstWindow; ReadingStateStoreTests.swift.discardingAfterExportPostsTheDeletion; PersistenceReviewTableBTests.swift.anOverwriteImportOfReadingStatesIsSilentAndIgnoresTheLimit
-V:V3	保存の失敗を、すべての窓口が `lastSaveErrorMessage` に残して `NSLog` する | 無い(画面には出さない) | (c) docs/06 の規約 7 | まれ | 決まりから	未	(一部: 6 つの窓口(読書位置を含む)が失敗を残す ―― SwiftDataStorageTests.swift.everyStoreRecordsItsSaveFailure。成功で文を消すのは部品 ―― SwiftDataStorageTests.swift.saveRecordsFailureAndClearsOnSuccess)(足りない: 窓口の外の直の保存 ―― ViewerViewModel のブックマークの保存 4 か所は段 3。StoreHintMigration は起動前の移行でそのまま ―― D-29)
+V:V3	保存の失敗を、すべての窓口が `lastSaveErrorMessage` に残して `NSLog` する | 無い(画面には出さない) | (c) docs/06 の規約 7 | まれ | 決まりから	済	SwiftDataStorageTests.swift.everyStoreRecordsItsSaveFailure; SwiftDataStorageTests.swift.saveRecordsFailureAndClearsOnSuccess; check-persistence-access.sh
 V:V4	付け替えの道を 1 本(M2)にする。開いて見つかった移動でも表紙の抽出の控えを付け替え、5 つの窓口へ当てる順を揃える | コレクション機能が OFF の間に表紙の指定を変えた本を、Finder で動かしてから開き、その後 ON に戻したとき、古いパスの控えが残らない(今は残り、作り直しで見つからない本として 1 回試すだけ ―― 新しいパスも知らせで控えられる) | 目的(R3) | まれ | 決まりから	未	
 V:V5	「保存データを持つ本」の基の集合を 1 つにする: **どこかの窓口(読書位置・ブックマーク・レイアウト・メタデータ・コレクションの本)に行がある本。ファイル名から読んだだけのメタデータの行(`isParsedOnly`)だけを除く**(付け替え・置き換えの `BookRecordRelocator.knownBookIDs` と同じ基に、読みだけの行の除外を足したもの)。各機能の一覧(書き出しの窓・ブックマークとレイアウトの編集・メタデータの編集・掃除のウインドウの「手を入れたメタデータ」)は、この基から M2 の名前の付いた絞り込みで作る | 明るさの補正・表紙の切り出し位置・指紋・取り込み済みの印だけを持つ本が、(1) 本ごとの保存データの削除ウインドウに出て消せる (2) シークレットフォルダの設定の「このフォルダ内の保存データを削除」で消える (3) 本でないフォルダの掃除の候補に入る (4) 起動時の同定の記録の掃除で残り、Finder での移動に付いていく (5) コレクション表紙の zip の照合の相手になる | (a)(b) | 起きる | §10 の Q1 で A に決定(利用者、2026-12-07)	未	
 V:V6	同じ本の読書位置の行が 2 つあるときに使う行を、窓口の 1 つの決まりにする(ビューアと同じ「先に見つかった行」) | スマートライブラリの進み具合が、新しいほうの行ではなく先に見つかった行から出る(重複があるときだけ) | 目的 | 起こせない(R0 の (i): 行は探して無いときだけ作る ―― ViewerViewModel.swift:655-660・755、読み込みも本の ID の辞書で引いてから作る ―― LibraryImportExportService.swift:827-857。同じ本の行が 2 つになる経路が無い) | R0 の (i)(見える違いは起きない)	該当しない	起こせない(仕様 R0 の (i): 読書位置の行は探して無いときだけ作る ―― ReadingStateStore.openingHandle の後の create、読み込みも本の ID の写しで引いてから作る ―― applyImported)。窓口が本ごとに 1 つを返すことは ReadingStateStoreTests.duplicateRowsYieldOneValuePerBook
@@ -1716,7 +1716,7 @@ W:D10:待ち	W1(本の読み込み 324 など)	未
 W:D10:K1	該当しない	未	
 W:D10:K2	該当しない	未	
 W:D10:K3	済 1035-1050・1231-1236・1295	未	
-W:D10:K4	欠け	未	
+W:D10:K4	欠け	未	(一部: applyBookmarks ―― 移った先で読み込み直して書く(利用者の決定) ―― BookmarkEntryTests.swift.importFollowsABookThatMovedDuringTheWait。段 3)(足りない: applyCollections・applyLayouts・loadBook ―― 段 5 でそれぞれの窓口へ移すときに)
 W:D10:K5	該当しない	未	
 W:D10:K6	済 973-977・1231-1240・1342-1356	未	
 W:D11:待ち	W1(FileIO 315)	未	

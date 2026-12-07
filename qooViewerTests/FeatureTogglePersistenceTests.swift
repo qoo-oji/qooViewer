@@ -76,8 +76,8 @@ struct FeatureTogglePersistenceTests {
             await state.openTask?.value
             let book = try #require(state.currentBook, "\(flags) \(kind): 開けなかった")
             let viewer = ViewerViewModel(
-                book: book, modelContext: library.context, preferences: preferences,
-                layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates,
+                book: book, preferences: preferences,
+                layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates, bookmarkStore: library.bookmarks,
                 skipsPersistence: false, usesDiskCaches: false
             )
             await viewer.settle()

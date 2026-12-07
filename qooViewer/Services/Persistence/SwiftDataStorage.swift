@@ -22,6 +22,9 @@ final class SwiftDataStorage {
 
     /// 直近の保存が失敗したときの文(成功で nil に戻る)。画面には出さない ―― Console.app で「qooViewer」を検索すると同じ文が見つかる。
     private(set) var lastSaveErrorMessage: String?
+    /// 今この部品が保存している最中か(保存の知らせ `ModelContext.didSave` は保存の中で同期に届く ―― 窓口が「自分の保存」を見分けて写しを捨てないため。
+    /// 2026-12-08、段 3)。
+    private(set) var isSaving = false
     /// 保存した回数(**テストのための口**。まとめて扱う経路が保存 1 回で済んでいるか・途中で譲るたびに保存しているかを数える。2026-12-08、段 2)。
     private(set) var saveCount = 0
 
@@ -60,6 +63,8 @@ final class SwiftDataStorage {
         saveCount += 1
         do {
             try changes()
+            isSaving = true
+            defer { isSaving = false }
             try context.save()
             lastSaveErrorMessage = nil
             return true

@@ -141,8 +141,12 @@ final class ReadingStateStore: ObservableObject {
                 ((notification.userInfo?[key.rawValue] as? [PersistentIdentifier]) ?? []).contains { $0.entityName == entity }
             }
             guard touched else { return }
-            // 保存はメインの `ModelContext` で行うので、知らせもメインで届く(queue: nil は投げた所で受ける)。
-            MainActor.assumeIsolated { self?.cachedRowsByBookID = nil }
+            // 保存はメインの `ModelContext` で行うので、知らせもメインで届く(queue: nil は投げた所で受ける)。自分の保存は写しを先に直してあるので
+            // 捨てない(2026-12-08、段 3 ―― 以前は自分の保存でも捨て、次に読むときに全件を読み直していた)。
+            MainActor.assumeIsolated {
+                guard let self, !self.storage.isSaving else { return }
+                self.cachedRowsByBookID = nil
+            }
         }
     }
 
