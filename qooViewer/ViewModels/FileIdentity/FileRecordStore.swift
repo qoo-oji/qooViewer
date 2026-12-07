@@ -221,11 +221,14 @@ final class FileRecordStore: ObservableObject {
         let path = MountTable.normalized(facts.path)
         touchedThisSession.insert(path)
         if let existing = index[path] {
-            // ブックマークが作れなかった回(許可が無い)は、前のものを残す。
+            // ブックマークが作れなかった回(許可が無い)は、前のものを残す。番号も同じく、確かめずに足す経路(フォルダの許可の追加
+            // ―― `grantAccess` はパネルの URL だけで番号を求めない)では前のものを残す(2026-12-07、PR #5 のレビュー: 以前は消していた)。
             if let bookmark = facts.bookmark { existing.bookmarkData = bookmark }
-            setNode(facts.node, for: path)
-            existing.inodeNumber = facts.node?.inodeNumber
-            existing.volumeUUID = facts.node?.volumeUUID
+            if let node = facts.node {
+                setNode(node, for: path)
+                existing.inodeNumber = node.inodeNumber
+                existing.volumeUUID = node.volumeUUID
+            }
             existing.isDirectory = facts.isDirectory
             cachedProbes[path] = FileJudgement.Probe(
                 path: path, isDirectory: facts.isDirectory, bookmark: facts.bookmark ?? cachedProbes[path]?.bookmark)
@@ -421,16 +424,26 @@ final class FileRecordStore: ObservableObject {
     /// - Returns: 渡したパス(綴りはそのまま)→ 状況。答えの無いパス(確かめている間に付け替わった記録)は入らない。
     func judgeForUse(paths: some Sequence<String>) async -> [String: FileJudgement.Status] {
         let split = splitByRecord(paths)
+        var recordedPaths = split.recorded
+        var unrecordedProbes = split.unrecorded
         let recorded = Set(split.recorded.values)
         if !recorded.isEmpty {
             scheduleJudgement(paths: recorded)
             await waitForJudgement()
+            // 待つ間に記録がそのパスを離れた(判定が「動いた」と見つけて付け替えた ―― アプリへ切り替えたときの回など)パスは、答えが
+            // 残らない。記録の無いパスと同じくパスだけで確かめ直す(そのパスには無い、と答える)。以前は答えの無いまま返し、呼ぶ側が
+            // 「分からない」と読んで、Finder で名前を変えた本の「直前の本へ戻る」が押せたままになった(2026-12-07、PR #5 のレビュー)。
+            for (given, normalized) in split.recorded where statusByPath[normalized] == nil && cachedProbes[normalized] == nil {
+                recordedPaths[given] = nil
+                unrecordedProbes[given] = FileJudgement.Probe(
+                    path: normalized, isDirectory: BookFileName.bookExtension(forBookID: normalized).isEmpty, bookmark: nil)
+            }
         }
-        let unrecorded = split.unrecorded.isEmpty ? [:] : await judgeWithoutPublishing(Array(split.unrecorded.values))
+        let unrecorded = unrecordedProbes.isEmpty ? [:] : await judgeWithoutPublishing(Array(unrecordedProbes.values))
         guard !didRelease else { return [:] }
         var result: [String: FileJudgement.Status] = [:]
-        for (given, normalized) in split.recorded { result[given] = statusByPath[normalized] }
-        for (given, probe) in split.unrecorded { result[given] = unrecorded[probe.path] }
+        for (given, normalized) in recordedPaths { result[given] = statusByPath[normalized] }
+        for (given, probe) in unrecordedProbes { result[given] = unrecorded[probe.path] }
         return result
     }
 
@@ -823,6 +836,8 @@ final class FileRecordStore: ObservableObject {
     func relocate(_ change: FileSystemChange) {
         let trashed = Set(change.replacedIntoTrash.map { MountTable.normalized($0.from.path) })
         var changed = false
+        // 判定の答えは写しで書き換えて 1 回で戻す(pruneUnreferenced と同じ理由)。
+        var replacedStatuses = statusByPath
         for url in change.replaced where !trashed.contains(MountTable.normalized(url.path)) {
             let path = MountTable.normalized(url.path)
             if let record = index[path] {
@@ -830,11 +845,12 @@ final class FileRecordStore: ObservableObject {
                 cachedIndex?[path] = nil
                 cachedProbes[path] = nil
                 moveNode(from: path, to: nil)
-                statusByPath[path] = nil
+                replacedStatuses[path] = nil
                 grantPaths.remove(path)
                 changed = true
             }
         }
+        if replacedStatuses.count != statusByPath.count { statusByPath = replacedStatuses }
         // 置き換えられた物が先にゴミ箱へ出て、そこへ移してきた物が入る(BookRecordRelocator.apply と同じ並べ方)。
         let relocations = change.replacedIntoTrash + change.relocations + change.returnedFromTrash
         if !relocations.isEmpty {
@@ -956,14 +972,18 @@ final class FileRecordStore: ObservableObject {
         // 許可の印の付いた記録は残す(段 10。許可は記録そのもの ―― ほかの何にも指されていなくても消さない)。
         let keep = Set(paths.map(MountTable.normalized)).union(touchedThisSession).union(grantPaths)
         var removed = false
+        // 判定の答えは写しを書き換えて最後に 1 回だけ戻す(`@Published` の辞書を 1 件ずつ書くと、そのたびに全体を写して知らせる ――
+        // 数千件を消す起動で 2 万件の辞書を数千回。2026-12-07、PR #5 のレビュー)。
+        var statuses = statusByPath
         for (path, record) in index where !keep.contains(path) {
             modelContext.delete(record)
             cachedIndex?[path] = nil
             cachedProbes[path] = nil
             moveNode(from: path, to: nil)
-            statusByPath[path] = nil
+            statuses[path] = nil
             removed = true
         }
+        if statuses.count != statusByPath.count { statusByPath = statuses }
         if removed { save() }
     }
 

@@ -181,13 +181,17 @@ final class SmartLibraryStore: ObservableObject {
     // MARK: - 対象フォルダ
 
     /// そのフォルダがもう対象フォルダか(パスの比べ方は `addFolder` と同じ)。
-    /// 対象フォルダは実体のパスで持つ(`addFolder(path:)`)ので、渡された綴りのまま比べる。`standardizedFileURL` は在るパスの
-    /// `/private` を外すので、それだけで比べると `/private/var/…` の対象を「まだ無い」と答えた(2026-12-07、PR #5 の CI)。古い経路
-    /// (`addFolder(_ URL)`)が足した綴りにも当たるよう、整えた綴りでも比べる。
+    /// 対象フォルダは実体のパスで持つ(`addFolder(path:)`)が、ファイルブラウザからはリンクのよく使う項目の下の綴りや `/private` の
+    /// 有無の違う綴りで届くので、両側を綴りの対応表で比べる形にしてから比べる(`PathSpellings.comparable`。FavoriteLocationStore.contains
+    /// と同じ。2026-12-07、PR #5 の CI とレビュー)。古い経路(`addFolder(_ URL)`)が足した綴りにも当たるよう、整えた綴りでも比べる。
     func containsFolder(_ url: URL) -> Bool {
-        let raw = MountTable.normalized(url.path)
-        let standardized = MountTable.normalized(url.standardizedFileURL.path)
-        return folders.contains { $0.path == raw || $0.path == standardized }
+        let spellings = PathSpellings.appWide
+        let target = spellings.comparable(url.path)
+        let standardized = spellings.comparable(url.standardizedFileURL.path)
+        return folders.contains { folder in
+            let key = spellings.comparable(folder.path)
+            return key == target || key == standardized
+        }
     }
 
     /// 設定を書く入口の確かめと登録に使う記録の表(AppStores がつなぐ ―― `FileRecordStore.prepareFolderSettings`)。

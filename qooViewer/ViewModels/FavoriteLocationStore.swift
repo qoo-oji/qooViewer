@@ -122,13 +122,19 @@ final class FavoriteLocationStore: ObservableObject {
         preferences.fileBrowserStartupFavoriteID = match.id.uuidString
     }
 
-    /// そのフォルダが登録済みか。登録の入口(`addFolders` → `add(path:)`)は実体のパスで足すので、渡された綴りのままでも比べる
-    /// (`standardizedFileURL` は在るパスの `/private` を外すので、それだけでは `/private/var/…` の項目を「まだ無い」と答えた ――
-    /// 2026-12-07、PR #5 の CI。SmartLibraryStore.containsFolder と同じ)。古い経路(`add(_ URL)`)が足した綴りにも当たるよう、整えた綴りでも比べる。
+    /// そのフォルダが登録済みか。登録の入口(`addFolders` → `add(path:)`)は実体のパスで足すが、ファイルブラウザからはリンクのよく使う
+    /// 項目の下の綴りや `/private` の有無の違う綴りで届くので、**両側を綴りの対応表で比べる形にしてから**比べる
+    /// (`PathSpellings.comparable`。ファイルには触らない)。以前は渡された綴りと `standardizedFileURL` だけで比べ、登録済みのフォルダを
+    /// リンク越しに見ると「よく使う項目に追加」が押せたまま、押しても何も起きなかった(2026-12-07、PR #5 のレビュー)。大小文字の違う綴りは
+    /// 対応表の範囲外(PathSpellings の型コメント)。
     func contains(_ folder: URL) -> Bool {
-        let raw = MountTable.normalized(folder.path)
-        let standardized = Self.path(for: folder)
-        return items.contains { $0.path == raw || $0.path == standardized }
+        let spellings = PathSpellings.appWide
+        let target = spellings.comparable(folder.path)
+        let standardized = spellings.comparable(Self.path(for: folder))
+        return items.contains { item in
+            let key = spellings.comparable(item.path)
+            return key == target || key == standardized
+        }
     }
 
     private static func path(for folder: URL) -> String {

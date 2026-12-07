@@ -38,6 +38,49 @@ struct FileRecordStoreTests {
         #expect(store.record(forPath: "/books/a.cbz").map(ObjectIdentifier.init) == ObjectIdentifier(second))
     }
 
+    @Test("番号の無い登録(フォルダの許可の追加など)は、記録が持っている番号を消さない(2026-12-07、PR #5 のレビュー)")
+    func registeringWithoutANodeKeepsTheRecordedNode() throws {
+        let library = try InMemoryLibrary(label: "records-register-keeps-node")
+        defer { library.close() }
+        let store = library.fileRecords
+        let node = FileIdentityChecks.PersistentNode(inodeNumber: 7, volumeUUID: "V")
+        store.register(facts("/books/folder", isDirectory: true, node: node))
+
+        let record = store.register(facts("/books/folder", isDirectory: true, bookmark: Data([3]), node: nil))
+
+        #expect(record.inodeNumber == 7)
+        #expect(record.volumeUUID == "V")
+        #expect(store.node(forPath: "/books/folder") == node)
+        #expect(store.record(node: node).map(ObjectIdentifier.init) == ObjectIdentifier(record))
+        #expect(record.bookmarkData == Data([3]))
+    }
+
+    @Test("使うときの判定で、待つ間に記録がそのパスを離れた(動いたと見つけて付け替えた)パスは、パスだけで確かめ直して「見つからない」と答える")
+    func judgeForUseRechecksPathsWhoseRecordMovedAway() async throws {
+        let library = try InMemoryLibrary(label: "records-judge-use-moved-away")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("records-judge-use-moved-away")
+        let book = temporary.file("book.cbz")
+        try Data("x".utf8).write(to: book)
+        let store = library.fileRecords
+        store.makeJudgementContext = {
+            var context = FileJudgement.Context.current()
+            context.resolutionOptions = [.withoutUI, .withoutMounting]
+            context.refreshOptions = []
+            return context
+        }
+        let bookmark = try book.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        store.register(facts(book.path, bookmark: bookmark))
+        try FileManager.default.moveItem(at: book, to: temporary.file("renamed.cbz"))
+        // 見つけた移動を、アプリと同じくその場で付け替える(記録が古いパスを離れ、答えも消える)。
+        store.onFoundRelocations = { [weak store] change in store?.relocate(change) }
+
+        let statuses = await store.judgeForUse(paths: [book.path])
+
+        #expect(store.record(forPath: book.path) == nil)
+        #expect(statuses[book.path] == .missing, "答えが無いと、呼ぶ側は「分からない」と読む(直前の本へ戻るが押せたままになった)")
+    }
+
     @Test("まとめて登録する所は保存せず(saving: false)、判定の材料の写しは保存を待たずに引ける")
     func batchRegistrationDefersTheSave() throws {
         let library = try InMemoryLibrary(label: "records-batch")

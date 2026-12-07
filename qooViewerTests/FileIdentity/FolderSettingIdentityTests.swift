@@ -85,6 +85,20 @@ struct FolderSettingIdentityTests {
         #expect(records.statusByPath[MountTable.normalized(remote.path)] == .present)
     }
 
+    @Test("よく使う項目・スマートライブラリの対象が登録済みかは、/private の有無の違う綴りでも同じ物と答える(綴りの対応表の比べる形。PR #5 のレビュー)")
+    func registeredFoldersMatchOtherSpellings() throws {
+        let suite = PreferencesSuite(label: "folder-setting-spellings")
+        let favorites = FavoriteLocationStore(defaults: suite.defaults)
+        let smart = SmartLibraryStore(defaults: suite.defaults)
+        // 実在しないパス(standardizedFileURL は在るパスでだけ /private を外す ―― 比べる形はファイルに触らずに揃える)。
+        favorites.add(path: "/private/tmp/qv-spelling-favorite")
+        smart.addFolder(path: "/private/tmp/qv-spelling-smart")
+
+        #expect(favorites.contains(URL(filePath: "/tmp/qv-spelling-favorite", directoryHint: .isDirectory)))
+        #expect(smart.containsFolder(URL(filePath: "/tmp/qv-spelling-smart", directoryHint: .isDirectory)))
+        #expect(!favorites.contains(URL(filePath: "/tmp/qv-spelling-other", directoryHint: .isDirectory)))
+    }
+
     // MARK: - 外での移動
 
     @Test("Finder で名前を変えたフォルダに、4 つの設定とも共通の判定で付いていく(よく使う項目も)")

@@ -601,6 +601,9 @@ enum LibraryImportExportService {
         var collectionsImportedBooks = 0
         /// 実体が見つからず、コレクションへ入れられなかった本のbookID(=JSON上のパス)。
         var collectionsSkippedBookIDs: [String] = []
+        /// 読み込む先の既存のコレクションがフォルダと同期しているため、足さなかった本の数(同期しているコレクションは手で足さない ――
+        /// `CollectionStore.syncedAddRefusal`。断ったら知らせる決まり。2026-12-07、PR #5 のレビュー: 以前は黙って飛ばした)。
+        var collectionsSkippedSyncedBooks = 0
         // 2026-09-23 に足したカテゴリ。
         var readingStatesImportedBooks = 0
         var smartLibraryImportedShelves = 0
@@ -1093,9 +1096,12 @@ enum LibraryImportExportService {
                     .first(where: {
                         $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == collectionName
                     }) {
-                    // フォルダと同期している既存のコレクションへは足さない(ほかの入口と同じ。足しても、フォルダに無い本は
-                    // 同期がすぐ外す ―― 2 回目のコードレビュー: 「N 冊読み込みました」と食い違った)。数にも入れない。
-                    if !existing.isSynced, !pending.isEmpty {
+                    // フォルダと同期している既存のコレクションへは足さない(ほかの入口と同じ ―― 同期しているコレクションの中身は
+                    // フォルダで決まり、手で足さない。`CollectionStore.syncedAddRefusal`)。読み込んだ数には入れず、足さなかった数として
+                    // 結果に出す(断ったら知らせる決まり。2026-12-07、PR #5 のレビュー)。
+                    if existing.isSynced {
+                        summary.collectionsSkippedSyncedBooks += pending.count
+                    } else if !pending.isEmpty {
                         summary.collectionsImportedBooks += collectionStore.add(pending, to: existing).count
                     }
                     // 既にあるコレクションへ混ぜる場合は、**こちらの設定を上書きしない**

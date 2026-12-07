@@ -679,12 +679,14 @@ struct LibraryImportTests {
         #expect(merged.autoFolderPath == folder.path)
         #expect(!merged.isSynced)
 
-        // 既にあるコレクションがフォルダと同期していれば、読み込みでも本を足さない(数にも入れない)。
+        // 既にあるコレクションがフォルダと同期していれば、読み込みでも本を足さない(読み込んだ数には入れず、足さなかった数として
+        // 結果に出す ―― 2026-12-07、PR #5 のレビュー)。
         existing.collections.setAutoFolderSyncs(true, for: merged)
         existing.collections.remove(merged.items)
         let summary = await existing.apply(file, policies: .all(.merge))
         #expect(merged.items.isEmpty)
         #expect(summary.collectionsImportedBooks == 0)
+        #expect(summary.collectionsSkippedSyncedBooks == 1)
 
         // 本が 1 冊も無い(空のフォルダと同期していた)コレクションも、同期の設定ごと作られる。足すだけのコレクションは、
         // 今までどおり本が無ければ作られない。

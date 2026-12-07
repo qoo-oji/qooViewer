@@ -362,6 +362,16 @@ struct LibraryImportWindow: View {
                 .font(.caption)
                 .foregroundStyle(.orange)
             }
+            if summary.collectionsSkippedSyncedBooks > 0 {
+                Text(
+                    String(
+                        format: String(localized: "%d book(s) weren't added because their collection is synced with a folder.", language: preferences.effectiveLocale),
+                        summary.collectionsSkippedSyncedBooks
+                    )
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+            }
         }
         if categories.hasBookmarks, policies.bookmarks != .ignore {
             Text(

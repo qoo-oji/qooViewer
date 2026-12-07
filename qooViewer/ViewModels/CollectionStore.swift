@@ -1910,7 +1910,14 @@ final class CollectionStore: ObservableObject {
         }
         return syncAttentionCache?.contains(collection.id) ?? false
     }
-    private var syncAttentionCache: Set<UUID>?
+    private var syncAttentionCache: Set<UUID>? {
+        // 捨てるとき(本の場所・出入り・同期の様子が変わった)は、「見つからない項目…」を押せるかの控えも捨てる(同じ入力で決まる)。
+        didSet { if syncAttentionCache == nil { hasItemsToReviewCache = nil } }
+    }
+    /// `hasItemsToReview` の控え(2026-12-07、PR #5 のレビュー: メニューの写しは表紙を 1 枚作るたびに読み直すので、そのたびに同期
+    /// しているコレクションの全冊の id を読んでいた)。捨てるのは `syncAttentionCache` と同じ時(本の場所 `locationByItemID`・出入り
+    /// `invalidateLookupCaches`・同期の様子 `publishSyncAttention` / `forgetSyncAttention`)。
+    private var hasItemsToReviewCache: Bool?
 
     /// 同期フォルダが見つからないか。
     func isSyncFolderMissing(_ collection: BookCollection) -> Bool {
@@ -2066,12 +2073,17 @@ final class CollectionStore: ObservableObject {
     /// ビープだけだった(2026-12-07、PR #5 のレビュー)。読むのは確かめの答え(`locationByItemID`)と、同期しているコレクションの本の id
     /// だけ(見つからない本があるときだけ。控えが無いときは、帯の印と同じく 1 回組む)。
     var hasItemsToReview: Bool {
+        if let hasItemsToReviewCache { return hasItemsToReviewCache }
         let synced = allCollections().filter(\.isSynced)
+        var answer = false
         if locationByItemID.values.contains(.missing) {
             let syncedItemIDs = Set(synced.flatMap { $0.items.map(\.id) })
-            if locationByItemID.contains(where: { $0.value == .missing && !syncedItemIDs.contains($0.key) }) { return true }
+            answer = locationByItemID.contains { $0.value == .missing && !syncedItemIDs.contains($0.key) }
         }
-        return synced.contains { needsSyncAttention($0) }
+        if !answer { answer = synced.contains { needsSyncAttention($0) } }
+        // `needsSyncAttention` が `syncAttentionCache` を作る(didSet は nil でないので控えを捨てない)。その後で控える。
+        hasItemsToReviewCache = answer
+        return answer
     }
 
     /// 「場所を指定…」で付け替えられなかったコレクションの本(選んだ先の本がすでにコレクションに入っている)を、外すかを尋ねる一覧

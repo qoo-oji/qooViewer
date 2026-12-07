@@ -4165,6 +4165,22 @@
         }
       }
     },
+    "%d book(s) weren't added because their collection is synced with a folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d book(s) weren't added because their collection is synced with a folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d冊は、コレクションがフォルダと同期しているため追加しませんでした。"
+          }
+        }
+      }
+    },
     "%d book(s) were skipped because their files couldn't be found." : {
       "localizations" : {
         "en" : {
