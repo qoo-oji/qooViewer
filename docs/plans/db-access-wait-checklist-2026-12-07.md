@@ -1,7 +1,7 @@
 # 保存データを書く前に待つ所の点検表(2026-12-07)
 
 機能仕様 `db-access-spec-2026-12-07.md` の表 C の「C3 書く前に待つ間の変化」の列は、調査の要約から埋めただけで、関数ごとに確かめていなかった。
-§9.2 に挙げた 5 件も、調査の途中で目に入ったものだった(利用者の指摘 2026-12-07:「本当に見送って大丈夫なの?今回で DB まわりをきちんと整備しておきたい」)。
+仕様の最初の版の §9.2 に挙げた 5 件も、調査の途中で目に入ったものだった(利用者の指摘 2026-12-07:「本当に見送って大丈夫なの?今回で DB まわりをきちんと整備しておきたい」)。
 この表で、**永続化するデータを書く前に待つ所をすべて**洗い出し、待った後に今の状況で決め直しているかを 1 か所ずつ確かめる。欠けは、直すか、
 **客観的な事実**(コードの構造・既存の決まり・測った値)を根拠に見送る(利用者の指示 2026-12-07:「表の穴を見送る場合は必ず客観的な事実を論拠として」)。
 「まれ」だけを見送りの根拠にしない。
@@ -33,11 +33,11 @@
 |---|---|---|
 | 待ち | W1 `await`(関数・Task の中)/ W2 時間を置く(`Task.sleep`・`asyncAfter`・`debounce`)/ W3 利用者に尋ねる(確認・パネル・シート・入力) | 1 つの概念: 何を待つか(待つ長さの根拠になる) |
 | K1 機能の旗 | 待つ間にその機能(コレクション・スマートライブラリ・ファイルブラウザ)が OFF になったら、機能だけの書き込みをしない | CLAUDE.md「re-checks it after every await before writing or prompting」 |
-| K2 書いてよい文脈 | 待つ間に対象が記録してはいけないもの(シークレットフォルダの中など)になったら書かない | CLAUDE.md「Secret folders」「Private windows record nothing」 |
+| K2 入口の書いてよいかの判定 | 入口で書いてよいかを判定している所(シークレットフォルダの本を断るなど)は、待った後に同じ判定をもう一度する。判定の中身は機能ごとの既存の決まりのまま(§4 の P0) | CLAUDE.md「Secret folders」「Private windows record nothing」 |
 | K3 対象がまだあるか | 待つ間に対象の行・項目が消された(削除・掃除・上書きの読み込み)なら、作り直さない・消えた行へ書かない | docs/06 の規約 9、CLAUDE.md「a sheet is presented only while its target resolves」「re-intersected after a confirmation」 |
 | K4 付け替え | 待つ間に対象の本・フォルダが動いたら、新しい ID へ書く(`BookRelocationNotice`)か書かない。古い ID へ書かない | CLAUDE.md「UI that holds bookIDs follows relocations through `BookRelocationNotice`」 |
 | K5 持ち主が生きているか | 待つ間に窓・ビューア・シートが閉じた・手放されたら書かない(読めなくなった材料で書かない) | CLAUDE.md「`close()` on a window with a sheet never calls the sheet's completion handler」の周り、ViewerViewModel の `hasReleasedResources` |
-| K6 後の操作が勝つ | 待つ間に同じ対象へ新しい操作・ほかの窓の書き込みがあったら、古い材料で上書きしない | CLAUDE.md「the later request wins」(`OpenIntent`) |
+| K6 後の操作が勝つ | 待つ間に同じ対象へ別の書き込み(同じ利用者の後の操作・ほかの窓・ほかの仕事)があったら、待つ前の材料で上書きしない。誰の書き込みかは値の違いで、概念は 1 つ(待つ間の同じ対象への別の書き込み) | CLAUDE.md「the later request wins」(`OpenIntent`) |
 
 マスの値: **済**(確かめている。根拠 file:line)/ **欠け**(確かめていない)/ **該当しない**(その変化が起きない・関係ない。根拠を書く)。
 
@@ -50,12 +50,13 @@
 - 混ざった軸: 「書いてよい文脈」(K2)と「対象がまだあるか」(K3)を分けた(前者は書いてよいかの判定が変わる、後者は書く先が無くなる)。「付け替え」(K4)と
   「後の操作が勝つ」(K6)を分けた(前者は書く先の ID、後者は書く値)。
 - 同じことを 2 か所で決めていないか: 見送りの判定は §4 の振り分けの表だけで行い、§3 のマスには事実だけを書く。
+- 軸の点検(2026-12-07): K3(消えた)と K4(動いた)は「待つ間に対象に何が起きたか」の 2 つの値で、本が動くと古い ID から見て行が消えるので重なる。動いたと分かる所は K4、分からず行が無くなる所は K3 に書く。K2 は最初「書いてよい文脈」(シークレット)だったが、§4 の P0 を決めたときに「入口の判定のやり直し」へ広げたので見出しを直した。§4.1 の「データ」の列は、失うものの重さ(ユ・ア)と秘密の約束を 1 つの列に混ぜていたので、秘密は「ア(秘密の約束)」と書き分けた(仕様 §3.2 の重さと秘密の約束の分け方と同じ)。
 
 ## 3. 点検の結果(マス)
 
 144 か所の候補を 4 組に分けて点検した(組の割り振りはファイルの場所で機械的に)。各マスの根拠は、点検した者がコードを読んで付けた file:line(qooViewer/ からの
 相対)。「推測」と書いたものはコードで確かめていない(§5)。同じ流れを 2 行で拾っていたものは 1 行にまとめ、拾い違いは各組の表の最後に理由と一緒に並べた。拾い漏れは
-「(拾い漏れ)」と書いて足した。表の行は 91(まとめた後)、**欠けのマスは 79**(欠けのある行は 48)。
+「(拾い漏れ)」と書いて足した。表の行は 91(まとめた後)、**欠けのマスは 79**(欠けのある行は 49)。直すもの 76 マス(§4.1)、範囲外 3 マス(§4.2)。
 
 ### 3.1 G1: ビューア・本を開く手順・ブックマークとレイアウトの編集・表紙の指定・書き出しの窓
 
@@ -135,7 +136,7 @@ CS = CollectionStore.swift、COC = CoverOverrideController.swift、LS = LayoutSt
 | A11 | Welcome/CrossFeatureActions.swift:183 スマートライブラリの対象に追加 | W1(188・192・204) | 済 197・208 | **欠け** | 該当しない(足す) | **欠け** | 該当しない(static。窓が閉じると旗の閉包が false ―― SmartLibraryPane.swift:305) | 済 SmartLibraryStore.swift:204 |
 | A12 | Welcome/HomeBookTransfer.swift:253 コレクションに登録(ドラッグ) | W1(263) | 済 264 | 済 CS:1105 | 済 267 | 該当しない | 該当しない(static) | 済 269・CS:1180 |
 | A13 | Welcome/Inspector/HomeInspectorMetadataSection.swift:663 `fillLocatorIfNeeded` | W1(668 FileIO) | 該当しない(メタデータは機能で止まらない) | **欠け** | 済 BookMetadataStore.swift:591 | 済 同 591 | 該当しない | 済 同 592 |
-| A14 | Welcome/SmartLibrary/SmartLibraryPane.swift:123 条件のシートの保存 | W3 | 済(画面ごと消える) | 該当しない | **欠け** | 該当しない(UUID) | 済 | **欠け** |
+| A14 | Welcome/SmartLibrary/SmartLibraryPane.swift:123 条件のシートの保存 | W3 | 済(画面ごと消える) | 該当しない | **欠け** | 該当しない(UUID) | 済 | 済(後の保存が丸ごと置き換える ―― 後の操作が勝つ決まりどおり。SmartLibraryStore.swift:143-146) |
 | A15 | SmartLibraryPane.swift:134 スマートコレクションの削除の確認 | W3 | 済(画面ごと消える) | 該当しない | 済 SmartLibraryStore.swift:149-151 | 該当しない | 済 | 該当しない |
 | A16 | Welcome/WelcomeView.swift:249 `finishCreation`(名前のシートの後に作る) | W3 + W1(265・280・285・347) | **欠け**(シートを出すとき 223 だけ) | 済 CS:1105・1135-1138 | **欠け**(グループを `BookLibrary` のオブジェクトで掴む) | **欠け**(自動登録フォルダのパス) | 済 310(weak) | 済 CS:890 |
 | A17 | WelcomeView.swift:531 `add`(466 `addDropped` も) | W1(480・551) | **欠け** | 済 CS:1105 | 済 555-559 | 該当しない | 該当しない(書くのは URL と id) | 済 561・CS:1180 |
@@ -161,8 +162,7 @@ CS = CollectionStore.swift、COC = CoverOverrideController.swift、LS = LayoutSt
 - A11 K2・K4: フォルダが本かを FileIO で調べる間(194)に、シークレットフォルダにされる・移される。K2 はカタログがシークレットフォルダの本を記録しない
   (161-162)ので、足しても 1 冊も並ばないだけ。K4 は `SmartLibraryStore.relocate` がまだ一覧に無いので素通りし、古いパスが入る。アプリ内。
 - A13 K2: 確定の後の probe(668)の間にシークレットフォルダにされると、その本の同定の記録が足される。メタデータの行は待つ前に書かれている。アプリ内。
-- A14 K3・K6: 編集中に別の窓でそのスマートコレクションを削除すると、保存で作り直す(124-128 が `target.isNew` を見ない)。2 つの窓で同じものを編集すると、
-  後の保存が丸ごと置き換える(SmartLibraryStore.swift:143-146)。アプリ内。
+- A14 K3: 編集中に別の窓でそのスマートコレクションを削除すると、保存で作り直す(124-128 が `target.isNew` を見ない)。アプリ内。
 - A16 K3・K4: 走査を待つ間にグループを削除されると、掴んだ `BookLibrary` のオブジェクトへ作る(AddBooksPanel は `library(withID:)` で引き直す 287)。
   自動登録フォルダを移されると古いパスを書く(まだコレクションが無いので付け替えの相手が無い)。アプリ内。
 
@@ -268,21 +268,26 @@ CS = CollectionStore.swift、COC = CoverOverrideController.swift、LS = LayoutSt
 | # | 場所 | 待ち | K1 | K2 | K3 | K4 | K5 | K6 |
 |---|---|---|---|---|---|---|---|---|
 | E1 | Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift:358 → 752・785・815 絵を作ってディスクキャッシュへ書く | W1(絵を作る間) | 該当しない(キャッシュ) | **欠け**(シークレットの判定は仕事を作るとき 358 だけで、書く前に見直さない) | 該当しない | 該当しない(鍵) | 該当しない | 該当しない |
-| E2 | Views/MetadataRules/PresetEditorView.swift:142 「名前をつけて保存」(C17) | W3(ポップオーバー) | 該当しない | 該当しない | 該当しない | 該当しない | 該当しない | 名前の重なりを確定のときに確かめ直さず、`setPreset(original: nil)` は同じ名前のルールセットを丸ごと書く(qooMeta の PresetCatalog.swift:111-) |
+| E2 | Views/MetadataRules/PresetEditorView.swift:142 「名前をつけて保存」(C17) | W3(ポップオーバー) | 該当しない | 該当しない | 該当しない | 該当しない | 該当しない | **欠け**(名前の重なりを確定のときに確かめ直さず、`setPreset(original: nil)` は同じ名前のルールセットを丸ごと書く ―― qooMeta の PresetCatalog.swift:111-) |
 
 **読んでいない範囲**: `FileRecordStore` の判定の回(FileRecordStore.swift:450-640)は、4 組の行に入っておらず、点検していない(G3 の報告 §4)。同定の層は PR #5 の網羅表で
 「待つ間の変化」を R13 として点検済み(`file-identity-coverage-matrix-2026-12-07.md` §4・§5.2)なので、この表の範囲外とする。
 
 ## 4. 欠けの振り分け
 
-**振り分けの決まり**(メモリ `review-findings-triage-gate` の基準を、この表の列に当てたもの):
-- **P1 書いてある決まりに反する → 直す。** K1 は CLAUDE.md「re-checks it after every await before writing」、K2 は網羅表 R8「配下に入った本はそれから記録しない」と
-  CLAUDE.md「本を開かずに本のパスや中身を書く経路は `isSecretAppWide`」(コレクションへの登録・表紙の抽出・メタデータ生成の母体・スマートライブラリの一覧・ファイルブラウザの絵・
-  ページ一覧のキャッシュ)、K4 は CLAUDE.md「bookID を持つ画面は `BookRelocationNotice` で書き込み先を動かす」、K5 は CLAUDE.md「補助ウインドウは閉じたら一時の状態を捨てる」と
-  `hasReleasedResources` の決まり、K6 は「後の操作が勝つ」。
-- **P2 ユーザーデータ(ファイル・本ごとの保存データ)を誤った先・誤った値で書く・消す → 直す。**
-- **P3 範囲外にしてよいのは、次の事実のどれかがあるときだけ**(「まれ」は根拠にしない): (i) 待つ間にその出来事を起こせない(コードで)、(ii) 書いた結果が、書いてある既存の決まりで
-  許された状態と同じ(決まりを引く)、(iii) 書くのが後の操作で、後の操作が勝つ決まりどおり。範囲外にしたものは、該当するソースの箇所に「範囲外」と理由のコメントを書く。
+**振り分けの決まり**(メモリ `review-findings-triage-gate` の基準 ―― 仕様に反する (a)・現実でユーザーデータに触れる (b)・CLAUDE.md の決まりに反する (c) ―― を、
+この表の列に当てたもの。仕様 §5.5 の R0 と同じ決まり):
+- **P0 待った後は、待つ前に行った判定をすべて今の状態でやり直す。** K1〜K6 はその場合分け: 機能の旗(K1)、入口で書いてよいかを判定している所はその判定(K2 ―― 判定の
+  中身は機能ごとの既存の決まりのまま: 表紙の指定とインスペクタのメタデータはシークレットフォルダの本を断る、ブックマーク・レイアウトの編集は断らない)、対象の行・項目が
+  あるか(K3 ―― 無ければ作り直さず、書かなかったことを知らせる。前例はブックマークの名前の変更 BookmarkListView.swift:878)、書く先の ID(K4)、持ち主が生きているか
+  (K5)、後の操作が勝つか(K6 ―― CLAUDE.md の「the later request wins」は本を開く要求の決まりで、それを書き込みに広げたもの。前例のコード: `setCropAnchor` の
+  `pendingCropAnchors`・`loadGeneration`・`openToken`)。
+- **P1 書いてある決まり(CLAUDE.md・合意した仕様・網羅表)に反する欠け → 直す。** P0 は CLAUDE.md「re-checks it after every await before writing」・網羅表 R8・R13・
+  CLAUDE.md「`BookRelocationNotice` で書き込み先を動かす」「補助ウインドウは閉じたら一時の状態を捨てる」から導いたので、P0 に反する欠けはここに入る ((a)(c))。
+- **P2 ユーザーデータ(ファイル・本ごとの保存データ)を誤った先・誤った値で書く・消す欠け → 直す** ((b))。
+- **P3 範囲外にしてよいのは、P1・P2 に当たらず、次の事実のどれかがあるときだけ**(「まれ」は根拠にしない。書いてある決まりより優先しない): (i) 待つ間にその出来事を
+  起こせない(コードで)、(ii) 書いた結果が、書いてある既存の決まりで許された状態と同じ(決まりを引く)、(iii) 利用者の決定。範囲外にしたものは、該当するソースの箇所に
+  「範囲外」と理由のコメントを書く。
 
 ### 4.1 直すもの(直し方の組ごと。1 つの組は 1 か所の直しで済むようにまとめた)
 
@@ -290,12 +295,12 @@ CS = CollectionStore.swift、COC = CoverOverrideController.swift、LS = LayoutSt
 |---|---|---|---|---|---|
 | F1 ページのレイアウトを広げて書く | B5 K3・K4・K5・K6、B14 K3・K5・K6、B16 K3・K5・K6 | P1(K4・K5・K6)・P2 | ユ(レイアウト) | 待った後に、手放されていないか(`hasReleasedResources`)・本の ID が付け替わっていないか・待つ前に控えたレイアウト(`overridesByKey`・`pageLayoutStates`)が今と同じかを確かめ、違えば書かずに知らせる(同じ形の B17 `autoLayoutForBookWithoutLayoutData` は 4315 で確かめている) | `ViewerViewModel.setPageLayout`・`autoLayoutFromCurrentView`・`BookLayoutEditorViewModel.setPageLayout` の呼び出し元(範囲のシート・確認・メニュー)。決まり: await の後の旗・断ったら知らせる・メインの負担 |
 | F2 表紙の画像を選ぶ・読み込む | A2 K2・K3・K4・K6、A3 K2・K4・K6、B7 K2・K3・K4・K6、B23 K4、B9/C5 K2・K3・K4・K6 | P1・P2(B9/C5 の K3 は消した保存データの行を作り直す) | ア(表紙の指定)。ただし K3 は利用者の削除を打ち消す | 書く直前に、付け替えに付いていった今の本の ID で(待つ間ずっと `inFlightWriteTargets` で追う)、シークレットフォルダか・行が消されていないか(消されていれば作り直さない)・同じ本へ後から選んだものが無いか(本ごとの通し番号 ―― `setCropAnchor` の `pendingCropAnchors` と同じ形)を確かめる。A2 はパネルを出す前に本の ID を控える(ドロップの 89 と同じ)。zip の取り込み(B9/C5)は 1 行ごとに今の照合とシークレットを見直す | `CoverOverrideController.setCoverFile`、`LayoutStore.setExternalCover`・`setShelfCoverImage`、`ShelfCoverImportViewModel.apply`、書き出しのカバー列・インスペクタの表紙。決まり: 断ったら知らせる(書かなかった数を結果に出す) |
-| F3 フォルダの設定を足す(共通の手順) | D11 K4・D12(349)K4・D3 K4・D15 K4・D16 K4・D17 K4・A11 K4・A16 K4・D10(`loadBook`)K4 | P1(K4) | ア(設定)。D16 は秘密 | `FileRecordStore.prepareFolderSettings` が、待つ間に届いた付け替えの知らせ(`FileSystemChange`)を自分の結果にも当ててから返す(1 か所の直しで 9 か所が直る)。`registerFolderSettings` も同じ | `prepareFolderSettings` の呼び出し元すべて(自動リネーム・よく使う項目・シークレットフォルダ・スマートライブラリ・自動登録フォルダ・読み込み)。決まり: 各機能が個別にパスを管理しない |
+| F3 フォルダの設定を足す(共通の手順) | D11 K4・D12(349)K4・D3 K4・D15 K4・D16 K4・D17 K4・A11 K4・A16 K4・D10(`loadBook`)K4 | P1(K4) | ア(設定)。D16 は秘密の約束にも関わる | `FileRecordStore.prepareFolderSettings` が、待つ間に届いた付け替えの知らせ(`FileSystemChange`)を自分の結果にも当ててから返す(1 か所の直しで 9 か所が直る)。`registerFolderSettings` も同じ | `prepareFolderSettings` の呼び出し元すべて(自動リネーム・よく使う項目・シークレットフォルダ・スマートライブラリ・自動登録フォルダ・読み込み)。決まり: 各機能が個別にパスを管理しない |
 | F4 機能の旗 | A1・A16・A17・C2・C8・D3・D15 の K1 | P1 | ア | 待った後に、その機能の旗を確かめ直してから書く(同じ型の `createCollections` は WelcomeView.swift:439 で確かめている) | 各関数の呼び出し元。決まり: await の後の旗・断ったら知らせる(利用者の操作なら知らせる) |
-| F5 書く先の取り直し(本の ID・項目) | A8・B27 K4・K6(見つからない本の一覧で、見つかった本を外す)、C1 K6(自動登録フォルダを替えた後に前のフォルダの本を足す)、C3 K4(一度きりの表紙の作り直しが動いた本を漏らして済み印を立てる)、C6 K3(外した対象フォルダを母体の記録へ戻す)、D5 K4・K6(自動リネームの確認の印)、D13 K4・K6(起動時の掃除)、D22 K4(保存データの削除の確認)、A9 K6(自動登録フォルダの確定が待ちの終わる順で決まる) | P1・P2(D5 は利用者のファイルの名前の変更の関所、D13・D22 は本ごとの保存データを取り消せずに消す) | ユ(D5・D13・D22)/ ア(ほか) | 書く・消す直前に、今の状態で対象を引き直す: 一覧は「今も見つからないか」を見る(`missingBookSweepPlan`)、走査は自動登録フォルダが待つ前と同じかを見る、作り直しは項目の id で引く、記録は今の対象フォルダで絞る、自動リネームは確かめた規則の署名と書く時点の署名が同じときだけ確認の印を付け、待つ間に立った「確かめ待ち」を消さない、掃除は消す直前にそのパスを見直し付け替えで来た本・開いた本を外す、削除の確認は `BookRelocationNotice` で相手を付け替える、自動登録フォルダの確定はコレクションごとの通し番号で最後に確定したものだけを書く | `CollectionStore.missingBookSweepPlan`・`CollectionAutoFolderScanner.finishScan`・`CollectionCoverExtractor.refreshCovers*`・`SmartLibraryCatalog.rebuild`・`AutoRenameStore.confirm`・`NonBookFolderSweeper.sweep`・`LibraryCleanupViewModel`。決まり: 移動への追従・断ったら知らせる |
-| F6 シークレットフォルダ(本を開かずに書く経路) | A13 K2・C13 K2(同定の記録への補完)、C2 K2(表紙の抽出)、C7 K2(スマートライブラリの一覧のファイル)、E1 K2(ファイルブラウザの絵) | P1(CLAUDE.md が名指しする経路) | 秘 | 書く直前に `SecretFolderStore.isSecretAppWide` を見直す | 各関数。決まり: シークレットフォルダ |
+| F5 書く先の取り直し(本の ID・項目) | A8・B27 K4・K6(見つからない本の一覧で、見つかった本を外す)、C1 K6(自動登録フォルダを替えた後に前のフォルダの本を足す)、C3 K4(一度きりの表紙の作り直しが動いた本を漏らして済み印を立てる)、C6 K3(外した対象フォルダを母体の記録へ戻す)、D5 K4・K6(自動リネームの確認の印)、D13 K4・K6(起動時の掃除)、D22 K4(保存データの削除の確認)、A9 K6(自動登録フォルダの確定が待ちの終わる順で決まる)、A16 K3(コレクションの作成が、待つ間に消されたグループのオブジェクトへ作る) | P1・P2(D5 は利用者のファイルの名前の変更の関所、D13・D22 は本ごとの保存データを取り消せずに消す) | ユ(D5・D13・D22)/ ア(ほか) | 書く・消す直前に、今の状態で対象を引き直す: 一覧は「今も見つからないか」を見る(`missingBookSweepPlan`)、走査は自動登録フォルダが待つ前と同じかを見る、作り直しは項目の id で引く、記録は今の対象フォルダで絞る、自動リネームは確かめた規則の署名と書く時点の署名が同じときだけ確認の印を付け、待つ間に立った「確かめ待ち」を消さない、掃除は消す直前にそのパスを見直し付け替えで来た本・開いた本を外す、削除の確認は `BookRelocationNotice` で相手を付け替える、自動登録フォルダの確定はコレクションごとの通し番号で最後に確定したものだけを書く、作成はグループを id で引き直し、無ければ作らずに知らせる(AddBooksPanel.swift:287 と同じ) | `CollectionStore.missingBookSweepPlan`・`CollectionAutoFolderScanner.finishScan`・`CollectionCoverExtractor.refreshCovers*`・`SmartLibraryCatalog.rebuild`・`AutoRenameStore.confirm`・`NonBookFolderSweeper.sweep`・`LibraryCleanupViewModel`。決まり: 移動への追従・断ったら知らせる |
+| F6 シークレットフォルダ(入口の判定のやり直し) | A13 K2・C13 K2(同定の記録への補完)、C2 K2(表紙の抽出)、C7 K2(スマートライブラリの一覧のファイル)、E1 K2(ファイルブラウザの絵)、A11 K2(スマートライブラリの対象に追加 ―― 入口で断っている CrossFeatureActions.swift:190-191)、C9・C12 K2(メタデータの編集 ―― シークレットフォルダの本は一覧に出さない・インスペクタは書かない HomeInspectorMetadataSection.swift:131-151・592) | P1(P0。CLAUDE.md が名指しする経路と、入口の判定) | ア(秘密の約束) | 入口と同じ判定(`SecretFolderStore.isSecretAppWide`)を、書く直前にもう一度する | 各関数。決まり: シークレットフォルダ |
 | F7 保存データの読み込み | D8・D9・D10 K4、D9 K6 | P1・P2 | ユ(読書位置・ブックマーク・レイアウト・メタデータ) | 読み込みの間に届いた `BookRelocationNotice` で、書く先の本の ID を付け替える。「足す」のメタデータは区切りごとに「まだ行が無い・読みだけの行か」を見直す | `LibraryImportExportService.apply*`。決まり: 移動への追従 |
-| F8 確認の後の消し方 | D19 K6(実行ログ)、D20 K6(規則)、B24 K6(差し替えの確認) | P1(K6)・P2(D19 は利用者のファイルの名前を戻す手がかり、B24 はレイアウト) | ユ(B24)/ ア | 確認を出した時点の相手だけを消す(ログは行の id、規則は作った直後のままのときだけ)。差し替えの確認は、ほかの窓が先に答えて指紋を記録し直していれば何もしない | `AutoRenameStore`・`FileBrowserAutoRenameActions`・`ViewerViewModel.resolveLayoutReplacement` |
+| F8 確認・入力の後の書き方 | D19 K6(実行ログ)、D20 K6(規則)、B24 K6(差し替えの確認)、A14 K3(スマートコレクションの条件のシートの保存が、別の窓で消したものを作り直す)、E2(ルールセットの「名前をつけて保存」が、確定のときに名前の重なりを確かめ直さない ―― 入口ではポップオーバーが重なりを断る) | P1(K6)・P2(D19 は利用者のファイルの名前を戻す手がかり、B24 はレイアウト) | ユ(B24)/ ア | 確認を出した時点の相手だけを消す(ログは行の id、規則は作った直後のままのときだけ)。差し替えの確認は、ほかの窓が先に答えて指紋を記録し直していれば何もしない。保存は、対象が消えていれば作り直さずに知らせる。名前の重なりは確定のときにもう一度断る | `AutoRenameStore`・`FileBrowserAutoRenameActions`・`ViewerViewModel.resolveLayoutReplacement` |
 | F9 窓を閉じたら捨てる | D21 K5 | P1(CLAUDE.md「Auxiliary Window scenes … drop temporary state when it closes」) | ア | 履歴の削除の窓に `.auxiliaryWindowPresence` を付け、閉じたら確認の相手を捨てる(保存データの削除の窓 130-133 と同じ) | `HistoryCleanupWindow` |
 | F10 待ちそのものを無くす | B18 K3・K4 | P1・P2 | ユ(ブックマーク) | 行の「＋」の、本の識別子を求める待ちを消す(段 8b から行は識別子を持たず、本を開いたときに記録へ登録される。補完は M2 の 1 か所) | `BookmarkListView.addBookmark`、M2 |
 
@@ -303,11 +308,7 @@ CS = CollectionStore.swift、COC = CoverOverrideController.swift、LS = LayoutSt
 
 | 欠け | 事実 | 種類 |
 |---|---|---|
-| A11 K2(スマートライブラリの対象に、待つ間にシークレットになったフォルダを足す) | 足すのはフォルダのパスで、本の記録ではない。そのフォルダの本は一覧が記録しない(SmartLibraryCatalog.swift:161-162・395-398)ので、網羅表 R8 の「記録しない」は守られる。同じパスはシークレットフォルダの一覧も持つ | (ii) |
-| C9・C12 K2(メタデータの編集で、待つ間にシークレットになった本の既にある行のロック・直した欄を書く) | CLAUDE.md が禁じるのは登録(行を作ること ―― 「Books under a secret folder are never registered」)で、既にある行の編集は、ブックマーク・レイアウトの編集ウインドウでもシークレットフォルダの本について止めない決まり(BookLayoutEditorViewModel.swift:290-310)。待つ間に行は作らない(MetadataWorkspace.swift:1088・1406・1496) | (ii) |
 | B2 K3・D6 K3(キャッシュを消した直後に 1 枚書く) | キャッシュは作り直せるもので(docs/06 の一覧)、消した後もふつうに表示すれば同じ絵を書き足す。大きさの上限の刈り込みの対象(ThumbnailDiskCache.swift:328-375・FileBrowserThumbnailDiskCache.swift:145-180) | (ii) |
-| A14 K3・K6(スマートコレクションの条件のシートの保存が、別の窓で消したものを作り直す・2 つの窓で後の保存が置き換える) | どちらも保存を押したのが後の操作で、後の操作が勝つ決まりどおり。作り直した・置き換えたものは画面に出て、消せる・直せる | (iii) |
-| E2(ルールセットの「名前をつけて保存」が、ポップオーバーの間に読み込みで入った同じ名前のものを置き換える) | 保存を押したのが後の操作で、後の操作が勝つ決まりどおり。置き換えたルールセットは規則の編集の画面に出る | (iii) |
 | B25 K6(書き出し後の片付けが、書き出しの間にほかの窓で足したブックマーク・レイアウトも消す) | 利用者の決定(2026-12-07、仕様 §10 の Q2 で B): この設定は使う人が限られ、「保存データ: 削除」で書き出す人は DB に情報が残ること自体を望んでいない。片付けの時点にあるものをすべて消すのが仕様 | (ii) |
 | D27(Debug の制御口) | `#if DEBUG` の開発者の口で、利用者のアプリに入らない(DebugControlPort.swift:1) | (i) |
 
