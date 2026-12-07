@@ -1053,6 +1053,32 @@ struct SmartLibraryTests {
         catalog.deactivate()
     }
 
+    @Test("画面に出ている間に対象フォルダの中で本の名前をアプリが変えると、集め直して新しいパスの本を出す(網羅表 B21 の S1)")
+    func aRenameInsideATargetFolderIsPickedUp() async throws {
+        let library = try InMemoryLibrary(label: "smart-rename")
+        defer { library.close() }
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let temporary = try TemporaryDirectory("smart-rename")
+        let root = try temporary.directory("root")
+        let old = root.appendingPathComponent("vol-a.zip")
+        try Data().write(to: old)
+        let store = SmartLibraryStore(defaults: suite.defaults)
+        store.addFolder(root)
+        let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
+                                          modelContext: library.context)
+        catalog.activate()
+        #expect(await wait { catalog.hasLoaded })
+        #expect(catalog.books.map { ($0.id as NSString).lastPathComponent } == ["vol-a.zip"])
+
+        let new = root.appendingPathComponent("vol-b.zip")
+        try FileManager.default.moveItem(at: old, to: new)
+        catalog.handleFileSystemChange(FileSystemChange(relocations: [.init(from: old, to: new)]))
+
+        #expect(await wait { catalog.books.map { ($0.id as NSString).lastPathComponent } == ["vol-b.zip"] })
+        catalog.deactivate()
+    }
+
     @Test("対象フォルダのボリュームが繋がっていない回は、保存した一覧を空で上書きしない(2026-09-22 の監査)")
     func anUnmountedRootDoesNotOverwriteTheSavedList() async throws {
         let library = try InMemoryLibrary(label: "smart-unmounted")

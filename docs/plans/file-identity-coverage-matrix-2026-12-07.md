@@ -221,6 +221,11 @@ F5 配下への出入り。
 | `openBooksAreRelocatedAfterClosing` | 開いている本を外で動かす | B5 の S1・R12 | 表どおり(閉じた後の判定で付け替わる) |
 | `missingFolderSettingsAreListedAndLocatable` | フォルダの設定が見つからない →「場所を指定…」 | B12・B13・B14 の S4 | 表どおり |
 | `coverCropAnchorFollowsARelocationWhileWaiting` | 表紙の切り出し位置を書くのを待つ間に付け替え | B9 の S1(表紙の選び直し) | 表どおり(待つ間の知らせは付いていく。1 周回だけの幅は範囲外 ―― 振り分け「網羅表から」) |
+| `grantsOnAnAbsentVolumeAreNotConnected` | 許可したフォルダのボリュームが無い | B18 の S3(繋がっていない) | 表どおり |
+| AutoRenameServiceTests `itemsMovedOutAreLeftAlone` | 対象の外へ出した項目 | B16 の F5(出た物は変えない) | 表どおり |
+| AutoRenameServiceTests `restoringSkipsTrashedAndDeletedItems` | 実行ログから戻す項目がゴミ箱・削除 | B17 の S2・S4 | 表どおり(戻さずに報告) |
+| SmartLibraryTests `aRenameInsideATargetFolderIsPickedUp` | 対象フォルダの中で名前を変える | B21 の S1(スマートライブラリの一覧) | 表どおり(集め直す) |
+| 実機(Debug 版・使い捨てボリューム・制御口) | 記録のある本をシークレットフォルダの中へ移して開く | B14 の F5 | 表どおり(ブックマークは付いていき消えない、開いても履歴の行はできない) |
 | `undoingACollectionRemovalFollowsARelocation`・`undoingCollectionAndHistoryDeletionsFollowsARelocation` | 外した・消した後に名前を変えて ⌘Z | B4 の S1 | **落ちた → 直した**: コレクションから外した本・コレクションの削除・履歴の削除の控えが付け替えに付いていかず、古いパスへ戻した(CLAUDE.md の決まりに反する以前からの欠け。振り分け「網羅表から」の 2 行目)。ブックマークの控えと同じ形で知らせを受けるようにした |
 
 取り消しの控えの 1 件を除き、足したテストは表どおりに動いた(ほかに落ちたのは、テストの待ち方の誤りだけ ―― 付け替えの仕事を待たずに
@@ -233,9 +238,13 @@ F5 配下への出入り。
   **確かめる道具の問題**だった(制御口のメニューの読み取りが SwiftUI のメニューを作り直さずに読んでいた ―― 直した。System Events は SwiftUI
   の窓の子を見せず、AXUIElement を直接使えば見える)。ブックマークの一覧(B8)は、同じ形(`BookRelocationNotice.current`)で選択を移すが、
   実機では確かめていない(開くための制御口が無い)。
-- 繋ぎ直し(B18 の S3 ―― 本物のボリュームの着脱はテストホストからできず、判定の答えの差し込みでは許可の開け閉めが起きない)、
-  シークレットフォルダへ入った本(B14 の F5 ―― 照合はアプリで 1 つの写しで、ハーネスはそれに触らない決まり)、自動リネームの配下から出た物
-  (B16 の F5)、除外・実行ログの S2・S4(B17)、スマートライブラリの一覧の付け替え(B21)。
+- **残りのマスの扱い**(2026-12-07):
+  - B18 の S3 のうち「付け直すと開き直す」: テストホストからボリュームを着脱できず、実機でも Debug 版の「/」の許可(テストホストの使い捨て
+    ボリュームのテストが当てにしている)がすべてを覆って別の許可を作れないので、確かめられない。許可はアプリ内の情報(付け直せる)で、着脱の
+    知らせで開き直す作りは判定の回と同じ入口(`FolderAccessStore` の `didMount` → `reloadInBackground`)。**範囲外**(根拠: 環境で作れない・
+    アプリ内の情報)。
+  - 共通の決まり R11(記録してはいけない文脈でも付け替えは行う): 付け替えはアプリで 1 つの入口(`AppStores.handleFileSystemChange`)で、
+    窓の記録の決まりを見ない作り。構造で決まるので、個別のテストは足さない。
 
 ## 6. この後
 

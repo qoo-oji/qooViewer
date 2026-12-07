@@ -403,6 +403,42 @@ final class DebugControlPort {
                 metadataStore: stores.metadataStore, modelContext: stores.modelContext)
             await eraser.deleteAllData(forBookIDs: bookIDs.map(MountTable.normalized))?.value
             return [:] as [String: Any]
+        case "moveFile":
+            // アプリのファイル操作で移す(実機で、本をシークレットフォルダの中へ移す確かめのため。2026-12-07、網羅表 B14)。
+            guard let path = arguments["path"] as? String, let folder = arguments["toFolder"] as? String else {
+                throw Failure("moveFile needs path and toFolder")
+            }
+            let outcome = try await FileOperationService.shared.move(
+                [URL(filePath: path)], to: URL(filePath: folder, directoryHint: .isDirectory))
+            return ["failures": outcome.failures.count]
+        case "bookmarkCount":
+            guard let bookID = arguments["bookID"] as? String else { throw Failure("bookmarkCount needs bookID") }
+            return ["count": stores.bookmarkStore.bookmarks(forBookID: MountTable.normalized(bookID)).count]
+        case "historyHas":
+            // 履歴にそのパスの行があるか(利用者の履歴の中身は返さない)。
+            guard let path = arguments["path"] as? String else { throw Failure("historyHas needs path") }
+            let wanted = MountTable.normalized(path)
+            return ["has": stores.recentFiles.entries.contains { MountTable.normalized($0.path) == wanted }]
+        case "addGrant":
+            guard let path = arguments["path"] as? String else { throw Failure("addGrant needs path") }
+            let outcome = await stores.folderAccess.add(url: URL(filePath: path, directoryHint: .isDirectory))
+            return ["outcome": String(describing: outcome)]
+        case "accessGrants":
+            // `under` の下の許可だけ(利用者の許可のパスは返さない ―― 実機で、合成のボリュームの許可の状況を読むため)。
+            guard let under = arguments["under"] as? String else { throw Failure("accessGrants needs under") }
+            let prefix = MountTable.normalized(under)
+            return ["grants": stores.folderAccess.grants
+                .filter { MountTable.path($0.grantPath, isAtOrUnder: prefix) }
+                .map { ["path": $0.grantPath, "status": String(describing: $0.status)] }]
+        case "removeGrant":
+            guard let path = arguments["path"] as? String else { throw Failure("removeGrant needs path") }
+            let wanted = MountTable.normalized(path)
+            for grant in stores.folderAccess.grants where grant.grantPath == wanted { stores.folderAccess.remove(grant) }
+            return [:] as [String: Any]
+        case "removeSecretFolder":
+            guard let path = arguments["path"] as? String else { throw Failure("removeSecretFolder needs path") }
+            stores.secretFolderStore.remove(MountTable.normalized(path))
+            return [:] as [String: Any]
         case "metadataRow":
             // その本のメタデータの行の題(実機で、インスペクタの欄が本の付け替えに付いていくかを確かめるため。2026-12-07、網羅表 B8)。
             guard let bookID = arguments["bookID"] as? String else { throw Failure("metadataRow needs bookID") }

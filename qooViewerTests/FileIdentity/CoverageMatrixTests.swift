@@ -426,4 +426,24 @@ struct CoverageMatrixTests {
         #expect(await eventuallyHere { library.layouts.bookLayoutSettings(forBookID: newID)?.coverCropAnchor == .start })
         #expect(library.layouts.bookLayoutSettings(forBookID: oldID) == nil, "古いパスに行を作った")
     }
+
+    /// 表 B の B18(アクセス許可)の S3: 許可したフォルダのボリュームが付いていなければ「繋がっていない」(閉じて試し続ける)。
+    /// 付け直して開き直すのは、テストホストからボリュームを着脱できず、実機でも Debug 版の「/」の許可がすべてを覆って別の許可を作れない
+    /// ので確かめていない(網羅表 5.2)。
+    @Test("許可したフォルダのボリュームが付いていなければ、許可は「繋がっていない」で、「見つからない項目」には並ばない(網羅表 B18 の S3)")
+    func grantsOnAnAbsentVolumeAreNotConnected() async throws {
+        let harness = try AppStoresHarness(label: "matrix-grant-offline")
+        defer { harness.close() }
+        let stores = harness.stores
+        let folder = try harness.temporary.directory("granted")
+        let bookmark = try folder.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        let absent = "/Volumes/qooViewer-matrix-absent-\(UUID().uuidString)/granted"
+        stores.fileRecords.grantAccess(FileRegistration.Facts(path: absent, isDirectory: true, bookmark: bookmark, node: nil))
+        stores.fileRecords.scheduleJudgement(paths: [absent])
+        await stores.fileRecords.waitForJudgement()
+
+        #expect(await eventuallyHere { stores.folderAccess.grants.map(\.status) == [.notConnected] })
+        stores.missingFolderSettings.refresh()
+        #expect(!stores.missingFolderSettings.entries.contains { $0.kind == .folderAccess }, "繋がっていない許可を見つからないとして並べた")
+    }
 }

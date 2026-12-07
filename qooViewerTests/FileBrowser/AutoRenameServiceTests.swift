@@ -349,6 +349,28 @@ struct AutoRenameServiceTests {
         #expect(await eventually { harness.exists("shelf/series/inner.zip") })
     }
 
+    @Test("対象の外へ出した項目は、もう変えない(網羅表 B16 の F5 ―― 出た物は変えない)")
+    func itemsMovedOutAreLeftAlone() async throws {
+        let harness = try Harness("moved-out")
+        let shelf = try harness.folder("shelf")
+        _ = try harness.folder("outside")
+        try harness.file("shelf/series/plain.zip")
+        harness.favorite(shelf)
+        harness.addRule(find: " [tag]", replace: "", target: shelf)
+        harness.service.start()
+        await harness.service.waitUntilIdle()
+
+        // フォルダごと対象の外へ出し、その中に規則に当たる名前の項目を置く。
+        try FileManager.default.moveItem(
+            at: shelf.appendingPathComponent("series"), to: harness.temporary.url.appendingPathComponent("outside/series"))
+        try harness.file("outside/series/new [tag].zip")
+        // 対象の中に置いた物は変わる(サービスが動いていることの確かめ)。
+        try harness.file("shelf/inside [tag].zip")
+        #expect(await eventually { harness.exists("shelf/inside.zip") })
+        await harness.service.waitUntilIdle()
+        #expect(harness.exists("outside/series/new [tag].zip"), "対象の外へ出した項目の名前を変えた")
+    }
+
     @Test("フォルダの名前は「フォルダの名前も変える」規則だけが変え、中身を変えてから変える。サブフォルダを含めなければ直下だけ")
     func folderRulesAndSubfolderScope() async throws {
         let harness = try Harness("folders")
@@ -476,6 +498,30 @@ struct AutoRenameServiceTests {
         // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
         try await Task.sleep(for: .milliseconds(400))
         #expect(harness.exists("shelf/one [tag].zip"))
+    }
+
+    @Test("実行ログから元の名前に戻すとき、ゴミ箱へ入れた・消した項目は戻さずに報告する(網羅表 B17 の S2・S4)")
+    func restoringSkipsTrashedAndDeletedItems() async throws {
+        let harness = try Harness("restore-gone")
+        let shelf = try harness.folder("shelf")
+        try harness.file("shelf/one [tag].zip")
+        try harness.file("shelf/two [tag].zip")
+        harness.favorite(shelf)
+        harness.addRule(find: " [tag]", replace: "", target: shelf)
+        harness.service.start()
+        #expect(await eventually { harness.log.entries.filter(\.isRestorable).count == 2 })
+        let one = try #require(harness.log.entries.first { $0.originalName == "one [tag].zip" })
+        let two = try #require(harness.log.entries.first { $0.originalName == "two [tag].zip" })
+        // one はゴミ箱へ(本物のゴミ箱には触らない ―― `.Trash` の名前のフォルダへ移す)、two は消す。
+        let trash = try harness.folder(".Trash")
+        try FileManager.default.moveItem(at: shelf.appendingPathComponent("one.zip"), to: trash.appendingPathComponent("one.zip"))
+        try FileManager.default.removeItem(at: shelf.appendingPathComponent("two.zip"))
+
+        let problem = await harness.service.restore(entryIDs: [one.id, two.id])
+        #expect(problem != nil, "戻せなかったことを報告しない")
+        #expect(!harness.exists("shelf/one [tag].zip"))
+        #expect(!harness.exists("shelf/two [tag].zip"))
+        #expect(harness.exists(".Trash/one.zip"), "ゴミ箱の中の項目の名前を変えた")
     }
 
     /// 2026-10-04 の監査 TW-16。自動の改名は開いている本を飛ばすのに、「元の名前に戻す」だけが開いたまま名前を変えていた。
