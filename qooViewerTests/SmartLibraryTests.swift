@@ -1060,11 +1060,16 @@ struct SmartLibraryTests {
         let suite = TestDefaultsPool.checkout()
         defer { suite.release() }
         let temporary = try TemporaryDirectory("smart-rename")
-        let root = try temporary.directory("root")
+        // 実体のパスで扱う(アプリの知らせは実体のパスで届く。サンドボックスの外の CI では一時フォルダが `/var/…` と `/private/var/…` の
+        // 2 つの綴りになり、綴りの違う知らせは対象フォルダの下と見なされない)。
+        let made = try temporary.directory("root")
+        let root = URL(filePath: try #require(FileIdentityChecks.canonicalPath(of: made)), directoryHint: .isDirectory)
         let old = root.appendingPathComponent("vol-a.zip")
         try Data().write(to: old)
         let store = SmartLibraryStore(defaults: suite.defaults)
-        store.addFolder(root)
+        // アプリの入口と同じく、実体のパスをそのまま足す(`SmartLibraryTargetAdding` → `addFolder(path:)`)。`addFolder(_ url:)` は
+        // `standardizedFileURL` で頭の `/private` を外すので、実体のパスで届く知らせと綴りが食い違う(テストだけが使う口)。
+        _ = store.addFolder(path: root.path)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
                                           modelContext: library.context)
         catalog.activate()
