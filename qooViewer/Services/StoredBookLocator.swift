@@ -107,7 +107,7 @@ nonisolated enum StoredBookLocator {
                 return .found(scopedURL(at: path, isDirectory: isDirectory, bookmark: bookmark))
             case .respelled(let canonical):
                 return .found(scopedURL(at: canonical, isDirectory: isDirectory, bookmark: bookmark))
-            case .moved(let destination, _):
+            case .moved(let destination):
                 return .found(scopedURL(at: destination, isDirectory: isDirectory, bookmark: bookmark))
             case .inTrash:
                 return .inTrash

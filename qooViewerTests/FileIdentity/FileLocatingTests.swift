@@ -221,6 +221,35 @@ struct FileLocatingTests {
         #expect(fixture.collection.items.map(\.bookID) == [old])
     }
 
+    @Test("フォルダの本に本でないフォルダ(棚)を指すと、理由を添えて断り、何も付け替えない(次の起動の掃除で保存データが消えないように。PR #5 のレビュー)")
+    func folderBookRefusesANonBookFolder() async throws {
+        let fixture = try await makeFixture("locate-nonbook", books: ["other.cbz"])
+        defer { fixture.harness.close() }
+        let book = fixture.shelf.appendingPathComponent("folder-book", isDirectory: true)
+        try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
+        try write(book.appendingPathComponent("001.jpg"))
+        let pending = try #require(CollectionStore.makePendingItem(for: book))
+        _ = fixture.stores.collectionStore.add([pending], to: fixture.collection)
+        await fixture.stores.collectionStore.settleExistenceRefresh()
+        let old = try #require(fixture.collection.items.map(\.bookID).first { $0.hasSuffix("/folder-book") })
+        try moveWithoutTrail(book, to: fixture.elsewhere.appendingPathComponent("folder-book", isDirectory: true))
+        // 本のファイルが並んだ棚(`BookExistenceProbe.isNonBookFolder` が「本でない」と言い切る形)。
+        let rack = fixture.elsewhere.appendingPathComponent("rack", isDirectory: true)
+        try FileManager.default.createDirectory(at: rack, withIntermediateDirectories: true)
+        try write(rack.appendingPathComponent("volume.cbz"))
+        await judge(fixture)
+        #expect(fixture.stores.fileRecords.statusByPath[old] == .missing)
+
+        let (outcome, responder) = await locate(
+            fixture, fixture.locating(), bookID: old, name: "folder-book", replies: [.choose([rack]), .button(0)])
+
+        #expect(outcome == .refused)
+        #expect(responder.presentations.last?.kind == .alert)
+        #expect(responder.presentations.last?.messageText == "“rack” can’t be used because it isn’t a book.")
+        #expect(fixture.collection.items.map(\.bookID).contains(old))
+        #expect(fixture.stores.fileRecords.record(forPath: canonical(rack)) == nil)
+    }
+
     @Test("選んだ先の本がすでにコレクションにあれば、付け替えられなかった本を理由つきの一覧で尋ね、「外す」で外す(⌘Z で戻る)")
     func blockedBooksAreOfferedForRemovalWithAReason() async throws {
         let fixture = try await makeFixture("locate-already", books: ["volume.cbz"])

@@ -131,6 +131,24 @@ struct FileLocating {
             return .cancelled
         }
 
+        // フォルダの本に、本でないフォルダ(棚)を指したら断る。付け替えると、次の起動の掃除(`NonBookFolderSweeper`)がその保存データを
+        // 取り消せずに消す。パネルで何も選ばずに「選択」を押すと開いていたフォルダが返るので、現実に起きる(2026-12-07、PR #5 の振り分け
+        // docs/plans/pr5-review-triage-2026-12-07.md の 8 回目)。判定は掃除と同じ `BookExistenceProbe.isNonBookFolder`(子をすべて読めた
+        // ときだけ「本でない」)。フォルダの設定(`nonBookPaths`)はもともと本でないので確かめない。
+        if isDirectory, !(fileRecords.nonBookPaths?() ?? []).contains(old) {
+            let chosenPath = facts.path
+            guard let isNonBook = try? await FileIO.withDeadline(Self.probeLimit, {
+                await FileIO.perform { BookExistenceProbe.isNonBookFolder(at: chosenPath) }
+            }) else {
+                UserFeedback.beep()
+                return .refused
+            }
+            if isNonBook {
+                refuse(String(format: text("“%@” can’t be used because it isn’t a book."), chosenName))
+                return .refused
+            }
+        }
+
         // 3. 同じフォルダに在った、ほかの見つからない本。
         var moves: [(from: String, to: FileRegistration.Facts)] = [(old, facts)]
         let others = await otherBooks(besides: old, movedTo: facts.path)

@@ -59,21 +59,23 @@ struct NestedArchiveResolverTests {
     @Test("メモリ予算 0 なら一時ファイルへ倒れ、手放すと消える")
     func spillsToTemporaryFile() async throws {
         let resolver = NestedArchiveResolver(limits: .standard(inMemoryBytes: 0))
-        let before = temporaryArchiveFileNames()
         var opened: OpenArchive? = try resolver.open(locator("ch01.cbz"))
         #expect(opened?.storage == .temporaryFile)
         #expect(try opened?.reader.listFilePaths().count == 3)
         #expect(resolver.statistics().temporaryArchiveCount == 1)
-        // 名前で差を取る(テストは並行に走るので、他のテストの一時ファイルと数で比べない)。
-        let added = temporaryArchiveFileNames().subtracting(before)
-        #expect(!added.isEmpty, "一時ファイルが作られていない")
+        // **自分の一時ファイルだけを見る**(2026-12-07、CI で落ちた)。以前は一時フォルダの名前の差を取っていたが、並行に走るほかの
+        // テストが同じ間に作り、テストより長く残した一時ファイル(入れ子の書庫・ネットワークボリュームの写し)まで差に入り、それが消える
+        // のを期限まで待って落ちた。
+        let temporary = try #require(opened?.temporaryFileURL)
+        #expect(temporary.deletingLastPathComponent().path == TemporaryFileStore.sessionDirectory.path)
+        #expect(FileManager.default.fileExists(atPath: temporary.path), "一時ファイルが作られていない")
 
         // 一時ファイルの寿命は OpenArchive ただ 1 つに紐づく(TemporaryArchiveFile.deinit)。
-        // 削除は deinit から Task.detached へ逃がしてあるので、消えるのを少しだけ待つ。
+        // 削除は deinit から FileIO へ逃がしてあるので、消えるのを待つ。
         resolver.purgeAll()
         opened = nil
         #expect(
-            await eventually { temporaryArchiveFileNames().isDisjoint(with: added) },
+            await eventually { !FileManager.default.fileExists(atPath: temporary.path) },
             "一時ファイルが残っている"
         )
     }
@@ -145,15 +147,7 @@ struct NestedArchiveResolverTests {
 
     // MARK: - 道具
 
-    /// このプロセスの一時ファイル置き場(`TemporaryFileStore.sessionDirectory`)にあるファイル名。
-    private func temporaryArchiveFileNames() -> Set<String> {
-        let names = (try? FileManager.default.contentsOfDirectory(
-            at: TemporaryFileStore.sessionDirectory, includingPropertiesForKeys: nil
-        ).map(\.lastPathComponent)) ?? []
-        return Set(names)
-    }
-
-    /// `condition` が真になるまで少しだけ待つ(削除は `deinit` から Task.detached へ逃がしてあるため)。
+    /// `condition` が真になるまで待つ(削除は `deinit` から FileIO へ逃がしてあるため)。
     private func eventually(_ condition: @escaping @Sendable () -> Bool) async -> Bool {
         await qooViewerTests.eventually { condition() }
     }

@@ -353,6 +353,11 @@ final class FileRecordStore: ObservableObject {
         let facts = await FileIO.perform { () -> [FileRegistration.Facts] in
             let mounts = makeContext().mounts
             return pending.map { path in
+                // **範囲外(意図してこのまま)**: マウントの見分けはパスの文字列だけなので、リンクの綴り(`~/nas → /Volumes/NAS`)で保存
+                // された設定はローカル扱いになり、ここで期限なしに `inspect` する。以前の版のリンクの綴りの設定と、つながったまま応答しない
+                // 共有が重なったときだけで、最初の判定で綴り違い(`respelled`)として実体のパスへ直れば以後はネットワーク扱いになる。まれな
+                // 重なりのために、ここへリンクの解決を足さない(2026-12-07、PR #5 の振り分け docs/plans/pr5-review-triage-2026-12-07.md の 8 回目。ネットワーク
+                // の扱いの指摘の 2 回目として利用者へ報告済み)。
                 if let entry = mounts.entry(containing: path), !entry.isLocal {
                     return FileRegistration.Facts(path: path, isDirectory: true, bookmark: legacyBookmarks[path], node: nil)
                 }
@@ -669,11 +674,11 @@ final class FileRecordStore: ObservableObject {
             switch status {
             case .respelled(let canonical):
                 found.append(.init(from: URL(filePath: path), to: URL(filePath: canonical)))
-            case .moved(let destination, _):
-                // **取り直したブックマークは控えない(意図して捨てる)**: 控えると、付け替えが見送られた(開いている本・同じパスは 1 回
-                // だけ)ときに残り、後で同じパスへ動いた別の物へ渡りえた。まれな場面だが保存データに触れるので、安全側に倒して控え自体を
-                // 削った(2026-12-07、PR #5 の振り分け docs/plans/pr5-review-triage-2026-12-07.md)。付け替えた記録は今のブックマークのまま
-                // (ブックマークは動いても解ける)で、新しい場所で作り直せれば `refreshBookmarks` が書く。
+            case .moved(let destination):
+                // **判定の側でブックマークを控えない(意図して)**: 控えると、付け替えが見送られた(開いている本・同じパスは 1 回だけ)
+                // ときに残り、後で同じパスへ動いた別の物へ渡りえた。まれな場面だが保存データに触れるので、安全側に倒して控えを削り、判定も
+                // ブックマークを取り直さなくした(2026-12-07、PR #5 の振り分け docs/plans/pr5-review-triage-2026-12-07.md の 6・8 回目)。
+                // 付け替えた記録は今のブックマークのまま(ブックマークは動いても解ける)で、新しい場所で作り直せれば `refreshBookmarks` が書く。
                 found.append(.init(from: URL(filePath: path), to: URL(filePath: destination)))
             default:
                 break

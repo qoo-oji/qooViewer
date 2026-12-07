@@ -235,6 +235,10 @@ final class FolderAccessStore: ObservableObject {
             default: return false
             }
         }
+        // **範囲外(意図してこのまま)**: パスは在るのにブックマークが解けない許可(別のアプリの入れ物から写した保存データなど)が 1 つでも
+        // あると、判定の回のたび(アプリへ切り替えるたび)に `reloadInBackground` が解き直す。解き直すのはローカルの許可だけで数も少なく、
+        // まれな保存データのために「試して開けなかった許可」を覚える状態は足さない(2026-12-07、PR #5 の振り分け
+        // docs/plans/pr5-review-triage-2026-12-07.md の 8 回目。メモリの原則: まれな場面で状態・分岐を足さない)。
         if reopenable { reloadInBackground() } else { rebuildGrants() }
     }
 

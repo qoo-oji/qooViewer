@@ -430,7 +430,7 @@ struct CollectionAutoFolderScanTests {
         typealias Status = CollectionStore.SyncFolderStatus
         #expect(Status(.present) == .present)
         #expect(Status(.missing) == .missing)
-        for other: FileJudgement.Status? in [.offline, .unverifiable, .inTrash, .moved(to: "/elsewhere", bookmark: nil),
+        for other: FileJudgement.Status? in [.offline, .unverifiable, .inTrash, .moved(to: "/elsewhere"),
                                              .respelled("/Other"), nil] {
             #expect(Status(other) == .unknown)
         }

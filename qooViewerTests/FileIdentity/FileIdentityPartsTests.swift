@@ -13,7 +13,6 @@ struct FileIdentityPartsTests {
     private static let plainContext: FileJudgement.Context = {
         var context = FileJudgement.Context.current()
         context.resolutionOptions = [.withoutUI, .withoutMounting]
-        context.refreshOptions = []
         return context
     }()
 
@@ -138,7 +137,7 @@ struct FileIdentityPartsTests {
         #expect(FileJudgement.judge(probe(throughLink, bookmark: nil), context: Self.plainContext) == .respelled(file.path))
     }
 
-    @Test("名前を変えた物は、ブックマークで「動いた」(新しいパスと取り直したブックマーク)")
+    @Test("名前を変えた物は、ブックマークで「動いた」(新しいパス)")
     func renamedIsMoved() throws {
         let temporary = try TemporaryDirectory("judge-moved")
         let file = temporary.file("book.cbz")
@@ -148,11 +147,10 @@ struct FileIdentityPartsTests {
         try FileManager.default.moveItem(at: file, to: renamed)
 
         let status = FileJudgement.judge(probe(file, bookmark: bookmark), context: Self.plainContext)
-        guard case .moved(let destination, let refreshed) = status else {
+        guard case .moved(let destination) = status else {
             Issue.record("動いたと判定されなかった: \(status)"); return
         }
         #expect(destination == renamed.path)
-        #expect(refreshed != nil)
     }
 
     @Test("記録したパスがゴミ箱の中なら(「置き換える」で付け替えた行き先)、在っても「ゴミ箱の中」")
@@ -205,7 +203,7 @@ struct FileIdentityPartsTests {
 
             let status = FileJudgement.judge(probe(file, bookmark: bookmark), context: Self.plainContext)
             if followsRenames {
-                if case .moved(let destination, _) = status {
+                if case .moved(let destination) = status {
                     #expect(destination == renamed.path, "\(kind)")
                 } else {
                     Issue.record("\(kind): 動いたと判定されなかった: \(status)")

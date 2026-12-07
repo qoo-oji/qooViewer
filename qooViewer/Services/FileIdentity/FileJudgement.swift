@@ -29,8 +29,10 @@ nonisolated enum FileJudgement {
         case present
         /// 1 で、実体のパスが記録と綴りだけ違った(リンク越し・大小文字)。値は実体のパス。
         case respelled(String)
-        /// 2。ブックマークが別の場所へ解けた。取り直したブックマークを添える(取り直せなければ nil)。
-        case moved(to: String, bookmark: Data?)
+        /// 2。ブックマークが別の場所へ解けた。値は新しい実体のパス。**ブックマークは取り直さない**(2026-12-07、PR #5 の振り分け
+        /// docs/plans/pr5-review-triage-2026-12-07.md の 8 回目: 付け替えの側が控えずに捨てるようになり、誰も使わなかった。付け替えた
+        /// 記録のブックマークは、新しい場所で作り直せれば `FileRecordStore.refreshBookmarks` が作る)。
+        case moved(to: String)
         /// 2。ブックマークがゴミ箱の中へ解けた。
         case inTrash
         /// 3。記録のボリュームが付いていない。
@@ -66,8 +68,6 @@ nonisolated enum FileJudgement {
         var mountedVolumeUUIDs: Set<String>
         /// ブックマークの解決のオプション。既定は裏の解決(`.withSecurityScope` + 繋ぎに行かない・画面を出さない。BookmarkResolution)。
         var resolutionOptions: URL.BookmarkResolutionOptions = BookmarkResolution.options(for: .background)
-        /// 取り直すブックマークのオプション。
-        var refreshOptions: URL.BookmarkCreationOptions = .withSecurityScope
 
         static func current() -> Context {
             let mounts = MountTable.current()
@@ -112,7 +112,7 @@ nonisolated enum FileJudgement {
                 if FileIdentityChecks.isInTrash(path: resolvedPath) { return .inTrash }
                 // 1 で見えなかったのに同じパスへ解けた(1 と 2 の間に戻ってきた、など)。在るものとして扱う。
                 if resolvedPath == probe.path { return .present }
-                return .moved(to: resolvedPath, bookmark: refreshedBookmark(of: resolved, options: context.refreshOptions))
+                return .moved(to: resolvedPath)
             }
         }
         // 1 が許可の無さで答えられず、2 も解けなかった。
@@ -122,13 +122,5 @@ nonisolated enum FileJudgement {
             bookmark: probe.bookmark, recordedPath: probe.path, mounts: context.mounts,
             mountedVolumeUUIDs: context.mountedVolumeUUIDs
         ) ? .missing : .offline
-    }
-
-    /// 解けた URL のスコープを開けて、ブックマークを取り直す(付け替えた記録のため。古い印が立ったブックマークは解けるが、次の移動に
-    /// 備えて取り直す ―― §4-2)。スコープを開けている間は、解けた URL から作れる(§4-8)。
-    private static func refreshedBookmark(of url: URL, options: URL.BookmarkCreationOptions) -> Data? {
-        let started = url.startAccessingSecurityScopedResource()
-        defer { if started { url.stopAccessingSecurityScopedResource() } }
-        return try? url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 }

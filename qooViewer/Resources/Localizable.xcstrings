@@ -2771,6 +2771,22 @@
         }
       }
     },
+    "“%@” can’t be used because it isn’t a book." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” can’t be used because it isn’t a book."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”は本ではないため、場所に指定できません。"
+          }
+        }
+      }
+    },
     "“%@” can’t be used because it’s in the Trash." : {
       "localizations" : {
         "en" : {

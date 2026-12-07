@@ -66,7 +66,6 @@ struct FileRecordStoreTests {
         store.makeJudgementContext = {
             var context = FileJudgement.Context.current()
             context.resolutionOptions = [.withoutUI, .withoutMounting]
-            context.refreshOptions = []
             return context
         }
         let bookmark = try book.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -248,7 +247,6 @@ struct FileRecordStoreTests {
         store.makeJudgementContext = {
             var context = FileJudgement.Context.current()
             context.resolutionOptions = [.withoutUI, .withoutMounting]
-            context.refreshOptions = []
             return context
         }
         for url in [chosen, sibling, cover] { store.register(facts(url.path)) }
@@ -364,7 +362,6 @@ struct FileRecordStoreTests {
         store.makeJudgementContext = {
             var context = FileJudgement.Context.current()
             context.resolutionOptions = [.withoutUI, .withoutMounting]
-            context.refreshOptions = []
             return context
         }
         for url in [present, moving, gone] {
@@ -380,7 +377,7 @@ struct FileRecordStoreTests {
         await store.waitForJudgement()
         #expect(store.statusByPath[present.path] == .present)
         #expect(store.statusByPath[gone.path] == .missing)
-        if case .moved(let destination, _)? = store.statusByPath[moving.path] {
+        if case .moved(let destination)? = store.statusByPath[moving.path] {
             #expect(destination == renamed.path)
         } else {
             Issue.record("動いたと判定されなかった: \(String(describing: store.statusByPath[moving.path]))")
@@ -497,7 +494,6 @@ struct FileRecordStoreTests {
         store.makeJudgementContext = {
             var context = FileJudgement.Context.current()
             context.resolutionOptions = [.withoutUI, .withoutMounting]
-            context.refreshOptions = []
             return context
         }
         let bookmark = try moving.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -509,7 +505,7 @@ struct FileRecordStoreTests {
 
         let statuses = await store.judgeForUse(paths: [moving.path, plain.path, gone.path])
 
-        if case .moved(let destination, _)? = statuses[moving.path] {
+        if case .moved(let destination)? = statuses[moving.path] {
             #expect(destination == renamed.path)
         } else {
             Issue.record("動いたと判定されなかった: \(String(describing: statuses[moving.path]))")

@@ -48,7 +48,7 @@ nonisolated extension BookLocation {
         switch status {
         case .present: self = .found(URL(filePath: recordedPath, directoryHint: hint))
         case .respelled(let path): self = .found(URL(filePath: path, directoryHint: hint))
-        case .moved(let path, _): self = .found(URL(filePath: path, directoryHint: hint))
+        case .moved(let path): self = .found(URL(filePath: path, directoryHint: hint))
         case .inTrash, .missing: self = .missing
         case .offline: self = .volumeUnavailable
         case .unverifiable: self = .unreachable
