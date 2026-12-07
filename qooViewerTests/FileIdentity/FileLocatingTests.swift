@@ -82,6 +82,8 @@ struct FileLocatingTests {
         let fixture = try await makeFixture("locate-one", books: ["volume.cbz"])
         defer { fixture.harness.close() }
         let old = try #require(fixture.collection.items.first?.bookID)
+        // 本ごとの保存データも付いていく(網羅表 B3 の S4 ―― 「場所を指定…」は外での移動と同じ知らせで保存データを運ぶ)。
+        #expect(fixture.stores.bookmarkStore.addBookmark(bookID: old, pageIndex: 0, name: "p1"))
         let moved = fixture.elsewhere.appendingPathComponent("volume.cbz")
         try moveWithoutTrail(fixture.shelf.appendingPathComponent("volume.cbz"), to: moved)
         await judge(fixture)
@@ -104,6 +106,8 @@ struct FileLocatingTests {
         await fixture.stores.lastFileSystemChangeHandling?.value
         #expect(fixture.stores.fileRecords.record(forPath: destination) != nil)
         #expect(fixture.stores.fileRecords.record(forPath: old) == nil)
+        #expect(await eventuallyHere { fixture.stores.bookmarkStore.bookmarks(forBookID: destination).count == 1 })
+        #expect(fixture.stores.bookmarkStore.bookmarks(forBookID: old).isEmpty)
         await fixture.stores.collectionStore.settleExistenceRefresh()
     }
 

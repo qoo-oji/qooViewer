@@ -28,7 +28,7 @@ struct CoverageMatrixTests {
 
     /// 網羅表の表 A の O2(W1)→ O3(W1 ⌘Z): アプリの中でゴミ箱へ入れ、取り消しで戻す。表 B の S2(ゴミ箱)と S5(戻った)。
     /// 本の入ったフォルダと、フォルダの設定に使っているフォルダを、まとめてゴミ箱へ入れる。
-    @Test("アプリの中でゴミ箱へ入れると、本の記録は「ゴミ箱の中」になり、コレクションの本と保存データは元のパスに残り、履歴の行は落ち、フォルダの設定は動かず、許可は閉じる。⌘Z で戻すと元に戻り、落ちた履歴の行は戻らない(網羅表 B1・B2・B3・B6・B13〜B15・B18 の S2・S5)")
+    @Test("アプリの中でゴミ箱へ入れると、本の記録は「ゴミ箱の中」になり、コレクションの本と保存データは元のパスに残り、履歴の行は落ち、フォルダの設定・控えは動かず使われず、許可は閉じる。⌘Z で戻すと元に戻り、落ちた履歴の行は戻らない(網羅表 B1・B2・B3・B6・B7・B12〜B15・B18〜B20 の S2・S5)")
     func trashingInTheAppAndUndoing() async throws {
         let harness = try AppStoresHarness(label: "matrix-trash")
         defer { harness.close() }
@@ -58,15 +58,29 @@ struct CoverageMatrixTests {
         _ = stores.favoriteLocations.add(path: settingsPath)
         #expect(await stores.folderAccess.add(url: settings).coversFolder)
         #expect(await eventuallyHere { stores.fileRecords.record(forPath: settingsPath) != nil })
+        // 自動登録フォルダ(B12)・最後に開いていた本(B7)・書き出し先(B19)・外部のカバー画像(B20 ―― 本と同じフォルダ)。
+        let auto = try harness.temporary.directory("auto")
+        let autoPath = canonical(auto)
+        stores.collectionStore.setAutoFolder(
+            await CollectionStore.AutoFolder.prepared(auto, registeringIn: stores.fileRecords).folder, for: collection)
+        LastActiveBookStore.record(url: bookURL, defaults: harness.defaults)
+        let exports = try harness.temporary.directory("exports")
+        let fixed = LastUsedFolderMemory.fixedExportFolder(.cbz, defaults: harness.defaults)
+        #expect(await fixed.rememberFolder(exports, records: stores.fileRecords))
+        let cover = shelf.appendingPathComponent("cover.png")
+        try Data([0]).write(to: cover)
+        try await stores.layoutStore.setExternalCover(forBookID: book, anchors: nil, fileURL: cover)
+        let coverPath = canonical(cover)
+        #expect(await stores.layoutStore.resolvedExternalCoverURL(forBookID: book) != nil)
         await stores.collectionStore.settleExistenceRefresh()
         #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [book])
 
         // ゴミ箱へ。
         var receipts: [TrashReceipt] = []
         try await deliver(harness) {
-            receipts = try await service.trash([shelf, settings]).receipts
+            receipts = try await service.trash([shelf, settings, auto, exports]).receipts
         }
-        #expect(receipts.count == 2)
+        #expect(receipts.count == 4)
 
         // B1 S2: 記録は元のパスのまま「ゴミ箱の中」。
         #expect(await eventuallyHere { stores.fileRecords.statusByPath[book] == .inTrash })
@@ -84,6 +98,13 @@ struct CoverageMatrixTests {
         // B18 S2: 許可は閉じて「ゴミ箱の中」。
         #expect(await eventuallyHere { stores.folderAccess.grants.map(\.status) == [.inTrash] })
         #expect(!stores.folderAccess.isPathCovered(settings.appendingPathComponent("x")))
+        // B12・B7・B19・B20 S2: 設定・控えはパスのまま残り(付いていかない)、使えないものは使わない。
+        #expect(collection.autoFolderPath == autoPath)
+        #expect(LastActiveBookStore.recorded(defaults: harness.defaults) == .path(book))
+        #expect(fixed.lastFolderPath() == canonical(exports))
+        #expect(await fixed.lastFolder(records: stores.fileRecords) == nil, "ゴミ箱の中の書き出し先を使った")
+        #expect(stores.layoutStore.bookLayoutSettings(forBookID: book)?.externalCoverPath == coverPath)
+        #expect(await stores.layoutStore.resolvedExternalCoverURL(forBookID: book) == nil, "ゴミ箱の中のカバー画像を使った")
 
         // ⌘Z(ゴミ箱から戻す)。
         await deliver(harness) {
@@ -102,6 +123,11 @@ struct CoverageMatrixTests {
         // B18 S5: 許可は開き直す。
         #expect(await eventuallyHere { stores.folderAccess.grants.map(\.status) == [.active] })
         #expect(stores.folderAccess.isPathCovered(settings.appendingPathComponent("x")))
+        // B12・B7・B19・B20 S5: また使う。
+        #expect(collection.autoFolderPath == autoPath)
+        #expect(LastActiveBookStore.recorded(defaults: harness.defaults) == .path(book))
+        #expect(await fixed.lastFolder(records: stores.fileRecords) != nil)
+        #expect(await stores.layoutStore.resolvedExternalCoverURL(forBookID: book) != nil)
     }
 
     /// 本を 1 冊、コレクション・ブックマーク・履歴に入れる(以下のテストの共通の準備)。
@@ -122,28 +148,60 @@ struct CoverageMatrixTests {
 
     /// 網羅表の表 A の O9(外す → 付ける)。表 B の S3(未接続)→ S5。判定の答えを差し込む(テストホストからボリュームは外せない ――
     /// 表 A の写し方は FileIdentityPartsTests が確かめる)。
-    @Test("ボリュームが繋がっていない間、本の記録は「未接続」で、コレクションの本・保存データ・履歴の行は残り、掃除にも並ばない。繋ぎ直せば「在る」に戻る(網羅表 B1・B2・B3・B6 の S3・S5)")
+    @Test("ボリュームが繋がっていない間、本の記録は「未接続」で、コレクションの本・保存データ・履歴の行・フォルダの設定・控えは残り、掃除にも見つからない項目にも並ばない。繋ぎ直せば元に戻る(網羅表 B1〜B3・B6・B7・B12〜B15・B19・B20 の S3・S5)")
     func offlineThenBack() async throws {
         let harness = try AppStoresHarness(label: "matrix-offline")
         defer { harness.close() }
         let stores = harness.stores
-        let seeded = try await seedBook(harness, in: try harness.temporary.directory("shelf"))
-        let offlinePath = seeded.path
-        stores.fileRecords.judgeProbe = { probe, _ in probe.path == offlinePath ? .offline : .present }
+        let shelf = try harness.temporary.directory("shelf")
+        let seeded = try await seedBook(harness, in: shelf)
+        // フォルダの設定(B12〜B15)・控え(B7・B19)・外部のカバー画像(B20)も、同じボリュームに在るものとして並べる。
+        let settings = try harness.temporary.directory("settings")
+        let settingsPath = canonical(settings)
+        stores.secretFolderStore.add(paths: [settingsPath])
+        _ = stores.smartLibraryStore.addFolder(path: settingsPath)
+        _ = stores.favoriteLocations.add(path: settingsPath)
+        let auto = try harness.temporary.directory("auto")
+        stores.collectionStore.setAutoFolder(
+            await CollectionStore.AutoFolder.prepared(auto, registeringIn: stores.fileRecords).folder, for: seeded.collection)
+        LastActiveBookStore.record(url: seeded.url, defaults: harness.defaults)
+        let exports = try harness.temporary.directory("exports")
+        let fixed = LastUsedFolderMemory.fixedExportFolder(.cbz, defaults: harness.defaults)
+        #expect(await fixed.rememberFolder(exports, records: stores.fileRecords))
+        let cover = shelf.appendingPathComponent("cover.png")
+        try Data([0]).write(to: cover)
+        try await stores.layoutStore.setExternalCover(forBookID: seeded.path, anchors: nil, fileURL: cover)
+        await stores.registerFolderSettingsIfNeeded()
+
+        let offlinePaths = Set([seeded.path, settingsPath, canonical(auto), canonical(exports), canonical(cover)])
+        await stores.fileRecords.waitForJudgement()  // 設定の登録が頼んだ回を先に済ませる
+        stores.fileRecords.judgeProbe = { probe, _ in offlinePaths.contains(probe.path) ? .offline : .present }
         stores.fileRecords.scheduleJudgement()
+        #expect(await eventuallyHere { stores.fileRecords.statusByPath[seeded.path] == .offline })
         await stores.fileRecords.waitForJudgement()
-        #expect(stores.fileRecords.statusByPath[seeded.path] == .offline)
         #expect(seeded.collection.items.map(\.bookID) == [seeded.path])
         #expect(stores.bookmarkStore.bookmarks(forBookID: seeded.path).count == 1)
         #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [seeded.path])
         #expect(stores.collectionStore.missingBookSweep().books.isEmpty, "未接続の本を掃除の一覧に並べた")
+        // B12〜B15・B7・B19・B20 S3: 設定・控えは残り、見つからない項目にも並ばない。
+        #expect(seeded.collection.autoFolderPath == canonical(auto))
+        #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [settingsPath])
+        #expect(stores.smartLibraryStore.folders.map(\.path) == [settingsPath])
+        #expect(stores.favoriteLocations.items.map(\.path) == [settingsPath])
+        #expect(LastActiveBookStore.recorded(defaults: harness.defaults) == .path(seeded.path))
+        #expect(fixed.lastFolderPath() == canonical(exports))
+        #expect(stores.layoutStore.bookLayoutSettings(forBookID: seeded.path)?.externalCoverPath == canonical(cover))
+        stores.missingFolderSettings.refresh()
+        #expect(stores.missingFolderSettings.entries.isEmpty, "未接続の設定を見つからないとして並べた")
 
         stores.fileRecords.judgeProbe = FileJudgement.judge
         stores.fileRecords.scheduleJudgement()
+        #expect(await eventuallyHere { stores.fileRecords.statusByPath[seeded.path] == .present })
         await stores.fileRecords.waitForJudgement()
-        #expect(stores.fileRecords.statusByPath[seeded.path] == .present)
         #expect(seeded.collection.items.map(\.bookID) == [seeded.path])
         #expect(stores.recentFiles.entries.count == 1)
+        #expect(await fixed.lastFolder(records: stores.fileRecords) != nil)
+        #expect(await stores.layoutStore.resolvedExternalCoverURL(forBookID: seeded.path) != nil)
     }
 
     /// 網羅表の表 A の O5(W2): 外で元の本を動かし、同じ名前の別のファイルを置いた。表 B の F3(パスが先 ―― 仕様 §9)。
