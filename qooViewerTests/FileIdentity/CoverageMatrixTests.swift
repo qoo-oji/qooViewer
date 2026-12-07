@@ -1,0 +1,390 @@
+import AppKit
+import Combine
+import Foundation
+import Testing
+
+@testable import qooViewer
+
+/// 同定と追従の網羅表(`docs/plans/file-identity-coverage-matrix-2026-12-07.md`)の「一部・無し」のマスを、**出来事ごとに 1 本**で確かめる。
+/// 1 つの出来事を `AppStoresHarness`(アプリの配線そのまま)の上で起こし、その出来事が触れる使う側をまとめて見る。マスの番号(B1 S2 など)は
+/// 網羅表の表 B のもの。
+@MainActor
+struct CoverageMatrixTests {
+    private func canonical(_ url: URL) -> String {
+        FileIdentityChecks.canonicalPath(of: url) ?? MountTable.normalized(url.path)
+    }
+
+    /// 知らせが受け手へ届き、付け替えの仕事と、知らせが頼んだ判定の回が終わるまで待つ。
+    private func deliver(_ harness: AppStoresHarness, _ operation: () async throws -> Void) async rethrows {
+        let delivered = OneShotSignal()
+        let subscription = harness.changeCenter.changes.sink { _ in delivered.fire() }
+        defer { subscription.cancel() }
+        try await operation()
+        _ = await delivered.wait()
+        await harness.stores.lastFileSystemChangeHandling?.value
+        await harness.stores.fileRecords.waitForJudgement()
+        await harness.stores.collectionStore.settleExistenceRefresh()
+    }
+
+    /// 網羅表の表 A の O2(W1)→ O3(W1 ⌘Z): アプリの中でゴミ箱へ入れ、取り消しで戻す。表 B の S2(ゴミ箱)と S5(戻った)。
+    /// 本の入ったフォルダと、フォルダの設定に使っているフォルダを、まとめてゴミ箱へ入れる。
+    @Test("アプリの中でゴミ箱へ入れると、本の記録は「ゴミ箱の中」になり、コレクションの本と保存データは元のパスに残り、履歴の行は落ち、フォルダの設定は動かず、許可は閉じる。⌘Z で戻すと元に戻り、落ちた履歴の行は戻らない(網羅表 B1・B2・B3・B6・B13〜B15・B18 の S2・S5)")
+    func trashingInTheAppAndUndoing() async throws {
+        let harness = try AppStoresHarness(label: "matrix-trash")
+        defer { harness.close() }
+        let stores = harness.stores
+        // ゴミ箱の判定はパスの綴り(`.Trash`)で見るので、このテストの送り先は `.Trash` の名前のフォルダ(本物のゴミ箱には触らない)。
+        let trash = try harness.temporary.directory(".Trash")
+        let service = FileOperationService(
+            environment: .pseudoTrash(at: trash), changeObserver: { [center = harness.changeCenter] in center.report($0) })
+
+        // 本: コレクション・ブックマーク・履歴。
+        let shelf = try harness.temporary.directory("shelf")
+        let bookURL = shelf.appendingPathComponent("volume.cbz")
+        try Data("x".utf8).write(to: bookURL)
+        let book = canonical(bookURL)
+        let group = try #require(stores.collectionStore.libraries.first)
+        let pending = try #require(CollectionStore.makePendingItem(for: bookURL))
+        let collection = try #require(stores.collectionStore.createCollection(name: "Series", in: group, items: [pending]))
+        #expect(stores.bookmarkStore.addBookmark(bookID: book, pageIndex: 0, name: "p1"))
+        await stores.recentFiles.recordInBackground(url: bookURL).value
+        // フォルダの設定: シークレット・スマートライブラリの対象・よく使う項目・アクセス許可。
+        let settings = try harness.temporary.directory("settings")
+        let settingsPath = canonical(settings)
+        stores.secretFolderStore.add(settings)
+        _ = stores.smartLibraryStore.addFolder(settings)
+        _ = stores.favoriteLocations.add(settings)
+        #expect(await stores.folderAccess.add(url: settings).coversFolder)
+        #expect(await eventuallyHere { stores.fileRecords.record(forPath: settingsPath) != nil })
+        await stores.collectionStore.settleExistenceRefresh()
+        #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [book])
+
+        // ゴミ箱へ。
+        var receipts: [TrashReceipt] = []
+        try await deliver(harness) {
+            receipts = try await service.trash([shelf, settings]).receipts
+        }
+        #expect(receipts.count == 2)
+
+        // B1 S2: 記録は元のパスのまま「ゴミ箱の中」。
+        #expect(await eventuallyHere { stores.fileRecords.statusByPath[book] == .inTrash })
+        #expect(stores.fileRecords.statusByPath[settingsPath] == .inTrash)
+        // B2 S2: コレクションの本は元のパスに残る(淡色。外すのは利用者)。
+        #expect(collection.items.map(\.bookID) == [book])
+        // B3 S2: 保存データは元のパスに残る。
+        #expect(stores.bookmarkStore.bookmarks(forBookID: book).count == 1)
+        // B6 S2: 履歴の行は落ちる。
+        #expect(await eventuallyHere { stores.recentFiles.entries.isEmpty })
+        // B13〜B15 S2: フォルダの設定は動かない(何もしない)。
+        #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [settingsPath])
+        #expect(stores.smartLibraryStore.folders.map(\.path) == [settingsPath])
+        #expect(stores.favoriteLocations.items.map(\.path) == [settingsPath])
+        // B18 S2: 許可は閉じて「ゴミ箱の中」。
+        #expect(await eventuallyHere { stores.folderAccess.grants.map(\.status) == [.inTrash] })
+        #expect(!stores.folderAccess.isPathCovered(settings.appendingPathComponent("x")))
+
+        // ⌘Z(ゴミ箱から戻す)。
+        await deliver(harness) {
+            _ = await service.restoreFromTrash(receipts)
+        }
+
+        // B1 S5・B2 S5・B3 S5: 元に戻る。
+        #expect(await eventuallyHere { stores.fileRecords.statusByPath[book] == .present })
+        #expect(collection.items.map(\.bookID) == [book])
+        #expect(stores.bookmarkStore.bookmarks(forBookID: book).count == 1)
+        // B6 S5: 落ちた履歴の行は戻らない(開き直せば新しい行 ―― 振り分け 9)。
+        #expect(stores.recentFiles.entries.isEmpty)
+        // B13〜B15 S5: 設定はそのまま効く。
+        #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [settingsPath])
+        #expect(stores.favoriteLocations.items.map(\.path) == [settingsPath])
+        // B18 S5: 許可は開き直す。
+        #expect(await eventuallyHere { stores.folderAccess.grants.map(\.status) == [.active] })
+        #expect(stores.folderAccess.isPathCovered(settings.appendingPathComponent("x")))
+    }
+
+    /// 本を 1 冊、コレクション・ブックマーク・履歴に入れる(以下のテストの共通の準備)。
+    private func seedBook(_ harness: AppStoresHarness, in folder: URL, name: String = "volume.cbz")
+        async throws -> (url: URL, path: String, collection: BookCollection) {
+        let stores = harness.stores
+        let url = folder.appendingPathComponent(name)
+        try Data("x".utf8).write(to: url)
+        let group = try #require(stores.collectionStore.libraries.first)
+        let pending = try #require(CollectionStore.makePendingItem(for: url))
+        let collection = try #require(stores.collectionStore.createCollection(name: "Series", in: group, items: [pending]))
+        let path = canonical(url)
+        #expect(stores.bookmarkStore.addBookmark(bookID: path, pageIndex: 0, name: "p1"))
+        await stores.recentFiles.recordInBackground(url: url).value
+        await stores.collectionStore.settleExistenceRefresh()
+        return (url, path, collection)
+    }
+
+    /// 網羅表の表 A の O9(外す → 付ける)。表 B の S3(未接続)→ S5。判定の答えを差し込む(テストホストからボリュームは外せない ――
+    /// 表 A の写し方は FileIdentityPartsTests が確かめる)。
+    @Test("ボリュームが繋がっていない間、本の記録は「未接続」で、コレクションの本・保存データ・履歴の行は残り、掃除にも並ばない。繋ぎ直せば「在る」に戻る(網羅表 B1・B2・B3・B6 の S3・S5)")
+    func offlineThenBack() async throws {
+        let harness = try AppStoresHarness(label: "matrix-offline")
+        defer { harness.close() }
+        let stores = harness.stores
+        let seeded = try await seedBook(harness, in: try harness.temporary.directory("shelf"))
+        let offlinePath = seeded.path
+        stores.fileRecords.judgeProbe = { probe, _ in probe.path == offlinePath ? .offline : .present }
+        stores.fileRecords.scheduleJudgement()
+        await stores.fileRecords.waitForJudgement()
+        #expect(stores.fileRecords.statusByPath[seeded.path] == .offline)
+        #expect(seeded.collection.items.map(\.bookID) == [seeded.path])
+        #expect(stores.bookmarkStore.bookmarks(forBookID: seeded.path).count == 1)
+        #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [seeded.path])
+        #expect(stores.collectionStore.missingBookSweep().books.isEmpty, "未接続の本を掃除の一覧に並べた")
+
+        stores.fileRecords.judgeProbe = FileJudgement.judge
+        stores.fileRecords.scheduleJudgement()
+        await stores.fileRecords.waitForJudgement()
+        #expect(stores.fileRecords.statusByPath[seeded.path] == .present)
+        #expect(seeded.collection.items.map(\.bookID) == [seeded.path])
+        #expect(stores.recentFiles.entries.count == 1)
+    }
+
+    /// 網羅表の表 A の O5(W2): 外で元の本を動かし、同じ名前の別のファイルを置いた。表 B の F3(パスが先 ―― 仕様 §9)。
+    @Test("外で本を動かして同じ名前の別のファイルを置くと、パスが先: 記録・コレクションの本・保存データ・履歴は元のパスのまま新しいファイルに付き、動かした本へは付いていかない(網羅表 B1・B2・B3・B6 の F3)")
+    func outsideReplacementKeepsThePath() async throws {
+        let harness = try AppStoresHarness(label: "matrix-outside-replace")
+        defer { harness.close() }
+        let stores = harness.stores
+        let shelf = try harness.temporary.directory("shelf")
+        let seeded = try await seedBook(harness, in: shelf)
+        // 元の本を同じボリュームの別の場所へ(ブックマークはそちらへ解ける)、元のパスへ別のファイルを置く。
+        let aside = try harness.temporary.directory("aside").appendingPathComponent("volume.cbz")
+        try FileManager.default.moveItem(at: seeded.url, to: aside)
+        try Data("another".utf8).write(to: seeded.url)
+
+        stores.fileRecords.scheduleJudgement()
+        await stores.fileRecords.waitForJudgement()
+        await stores.lastFileSystemChangeHandling?.value
+
+        #expect(stores.fileRecords.statusByPath[seeded.path] == .present)
+        #expect(stores.fileRecords.record(forPath: seeded.path) != nil)
+        #expect(stores.fileRecords.record(forPath: canonical(aside)) == nil, "動かした本へ記録が付いていった")
+        #expect(seeded.collection.items.map(\.bookID) == [seeded.path])
+        #expect(stores.bookmarkStore.bookmarks(forBookID: seeded.path).count == 1)
+        #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [seeded.path])
+    }
+
+    /// 網羅表の表 A の O5(W1、ファイル): アプリの「置き換え」。表 B の F2: 置き換えられた本の記録・コレクションの本・保存データは
+    /// その本と一緒にゴミ箱の中のパスへ(R3)、履歴(アプリ内の控え)はパスに残る。知らせはエンジンが送る形(`replacedIntoTrash` +
+    /// `relocations`)を組み立てる(エンジンが送ることは FileSystemChangeTests `serviceReportsReplacedDestinations` が確かめる)。
+    @Test("アプリで本を置き換えると、置き換えられた本の記録・コレクションの本・保存データはゴミ箱の中のパスへ付いていき、履歴の行はパスに残る(網羅表 B1・B2・B3・B6 の F2)")
+    func replacingInTheApp() async throws {
+        let harness = try AppStoresHarness(label: "matrix-replace")
+        defer { harness.close() }
+        let stores = harness.stores
+        let shelf = try harness.temporary.directory("shelf")
+        let seeded = try await seedBook(harness, in: shelf)
+        let incoming = try harness.temporary.directory("incoming").appendingPathComponent("volume.cbz")
+        try Data("new".utf8).write(to: incoming)
+        let trashed = try harness.temporary.directory(".Trash").appendingPathComponent("volume.cbz")
+        let trashedPath = MountTable.normalized(trashed.path)
+        let incomingPath = canonical(incoming)
+        try FileManager.default.moveItem(at: seeded.url, to: trashed)
+        try FileManager.default.moveItem(at: incoming, to: seeded.url)
+        var change = FileSystemChange(relocations: [.init(from: URL(filePath: incomingPath), to: URL(filePath: seeded.path))])
+        change.replacedIntoTrash = [.init(from: URL(filePath: seeded.path), to: trashed)]
+        await harness.report(change)
+        await stores.lastFileSystemChangeHandling?.value
+
+        #expect(stores.fileRecords.record(forPath: trashedPath) != nil, "置き換えられた本の記録がゴミ箱へ付いていかない")
+        #expect(seeded.collection.items.map(\.bookID) == [trashedPath])
+        #expect(stores.bookmarkStore.bookmarks(forBookID: trashedPath).count == 1)
+        #expect(stores.bookmarkStore.bookmarks(forBookID: seeded.path).isEmpty)
+        #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [seeded.path])
+    }
+
+    /// 表 B の B7・B19・B20・B6 の S1(アプリの中の移動の配線)。外の移動は ExternalMoveTests `appMemoriesFollowAnOutsideRename`。
+    @Test("アプリの中で名前を変えると、履歴・最後に開いていた本・書き出し先・外部のカバー画像が付いていく(網羅表 B6・B7・B19・B20 の S1、アプリの中の配線)")
+    func appMemoriesFollowAnInAppRename() async throws {
+        let harness = try AppStoresHarness(label: "matrix-memos-in-app")
+        defer { harness.close() }
+        let stores = harness.stores
+        let shelf = try harness.temporary.directory("shelf")
+        let seeded = try await seedBook(harness, in: shelf)
+        LastActiveBookStore.record(url: seeded.url, defaults: harness.defaults)
+        let destination = try harness.temporary.directory("exports")
+        let fixed = LastUsedFolderMemory.fixedExportFolder(.cbz, defaults: harness.defaults)
+        #expect(await fixed.rememberFolder(destination, records: stores.fileRecords))
+        let image = shelf.appendingPathComponent("cover.png")
+        try Data([0]).write(to: image)
+        try await stores.layoutStore.setExternalCover(forBookID: seeded.path, anchors: nil, fileURL: image)
+
+        // フォルダごと名前を変える(本・カバー画像は配下)と、書き出し先の名前を変える。
+        // 知らせが届き、付け替えの仕事が終わるまで待つ(待たずに畳むと、付け替えの仕事が閉じた保存データを読んでテストホストが落ちる)。
+        var renamedShelf = shelf
+        try await deliver(harness) { renamedShelf = try await harness.fileOperations.rename(shelf, to: "shelf-renamed").renamed }
+        var renamedDestination = destination
+        try await deliver(harness) {
+            renamedDestination = try await harness.fileOperations.rename(destination, to: "exports-renamed").renamed
+        }
+
+        let newBook = canonical(renamedShelf.appendingPathComponent("volume.cbz"))
+        #expect(await eventuallyHere { stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [newBook] })
+        #expect(LastActiveBookStore.recorded(defaults: harness.defaults) == .path(newBook))
+        #expect(fixed.lastFolderPath() == canonical(renamedDestination))
+        #expect(stores.layoutStore.bookLayoutSettings(forBookID: newBook)?.externalCoverPath
+            == canonical(renamedShelf.appendingPathComponent("cover.png")))
+    }
+
+    /// 表 B の B11(切り取りの控え)の S2・S4・外の移動: 動いた・消えた項目を指す切り取りは捨てる(R7。別のファイルを動かさない)。
+    @Test("切り取りの控えは、アプリの中でゴミ箱へ入れた・外で動いたと分かった項目を指していれば捨てる(網羅表 B11)")
+    func cutMemoryIsDroppedWhenItsItemsAreDisplaced() {
+        let clipboard = FileCutClipboard()
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("qoo-matrix-cut-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        clipboard.set(["/nowhere/a/book.cbz"], on: pasteboard)
+        clipboard.forget(displacedBy: FileSystemChange(removed: [URL(filePath: "/nowhere/a")]))
+        #expect(clipboard.paths.isEmpty, "ゴミ箱へ入れた項目の切り取りが残った")
+
+        clipboard.set(["/nowhere/b/book.cbz"], on: pasteboard)
+        clipboard.forget(displacedBy: .foundOutsideTheApp([.init(from: URL(filePath: "/nowhere/b/book.cbz"),
+                                                                   to: URL(filePath: "/nowhere/c/book.cbz"))]))
+        #expect(clipboard.paths.isEmpty, "外で動いた項目の切り取りが残った")
+    }
+
+    /// 表 B の B5(開いている本)の S1 と決まり R12: 開いている本の外での移動は、閉じるまで付け替えず(ビューアが古いパスへ書き続ける
+    /// ため)、閉じた後の判定で付け替える。
+    @Test("ビューアで開いている本を外で動かしても、閉じるまで保存データを付け替えず、閉じた後の判定で付け替える(網羅表 B5 の S1・R12)")
+    func openBooksAreRelocatedAfterClosing() async throws {
+        let viewers = try ViewerHarness(label: "matrix-open-book")
+        defer { viewers.close() }
+        let harness = try AppStoresHarness(label: "matrix-open-book")
+        defer { harness.close() }
+        let stores = harness.stores
+        let book = try await viewers.makeBook(named: "open-book", pageCount: 2)
+        let bookPath = MountTable.normalized(book.id)
+        let facts = await FileIO.perform { () -> FileRegistration.Facts? in
+            if case .accepted(let facts) = FileRegistration.inspect(book.sourceURL, makesBookmark: true) { return facts }
+            return nil
+        }
+        stores.fileRecords.register(try #require(facts))
+        #expect(stores.bookmarkStore.addBookmark(bookID: bookPath, pageIndex: 0, name: "p1"))
+        let viewer = await viewers.open(book)
+        #expect(ViewerViewModel.openBookIDs.contains(book.id))
+
+        let renamed = book.sourceURL.deletingLastPathComponent().appendingPathComponent("open-book-renamed", isDirectory: true)
+        try FileManager.default.moveItem(at: book.sourceURL, to: renamed)
+        stores.fileRecords.scheduleJudgement()
+        await stores.fileRecords.waitForJudgement()
+        await stores.lastFileSystemChangeHandling?.value
+        #expect(stores.bookmarkStore.bookmarks(forBookID: bookPath).count == 1, "開いている本の保存データを付け替えた")
+
+        viewer.releaseResources()
+        #expect(!ViewerViewModel.openBookIDs.contains(book.id))
+        await deliver(harness) {
+            stores.fileRecords.scheduleJudgement()
+        }
+        #expect(await eventuallyHere { stores.bookmarkStore.bookmarks(forBookID: canonical(renamed)).count == 1 })
+        #expect(stores.bookmarkStore.bookmarks(forBookID: bookPath).isEmpty)
+    }
+
+    /// 表 B の B12(自動登録フォルダ・足すだけ)・B13(スマートライブラリの対象)・B14(シークレットフォルダ)の S4 と「場所を指定…」。
+    /// よく使う項目は FolderSettingIdentityTests `missingSettingsAreListedAndLocatable`。
+    @Test("見つからない自動登録フォルダ・スマートライブラリの対象・シークレットフォルダは「見つからない項目」に並び、「場所を指定…」で設定が付いていく(網羅表 B12・B13・B14 の S4)")
+    func missingFolderSettingsAreListedAndLocatable() async throws {
+        let harness = try AppStoresHarness(label: "matrix-missing-settings")
+        defer { harness.close() }
+        let stores = harness.stores
+        let seeded = try await seedBook(harness, in: try harness.temporary.directory("shelf"))
+        let autoAdd = try harness.temporary.directory("auto")
+        let smart = try harness.temporary.directory("smart")
+        let secret = try harness.temporary.directory("secret")
+        stores.collectionStore.setAutoFolder(
+            await CollectionStore.AutoFolder.prepared(autoAdd, registeringIn: nil).folder, for: seeded.collection)
+        stores.smartLibraryStore.addFolder(path: smart.path)
+        stores.secretFolderStore.add(paths: [secret.path])
+        await stores.registerFolderSettingsIfNeeded()
+        await stores.fileRecords.waitForJudgement()
+        stores.missingFolderSettings.refresh()
+        #expect(stores.missingFolderSettings.entries.isEmpty)
+
+        // 写して消す(別のボリュームへ移したのと同じ形 ―― 記録のブックマークでは追えない)。
+        var moved: [String: URL] = [:]
+        for (name, folder) in [("auto", autoAdd), ("smart", smart), ("secret", secret)] {
+            let destination = harness.temporary.file("\(name)-elsewhere")
+            try FileManager.default.copyItem(at: folder, to: destination)
+            try FileManager.default.removeItem(at: folder)
+            moved[name] = destination
+        }
+        stores.fileRecords.scheduleJudgement()
+        await stores.fileRecords.waitForJudgement()
+        stores.missingFolderSettings.refresh()
+        #expect(Set(stores.missingFolderSettings.entries.map(\.kind))
+            == [.autoAdd(collectionName: "Series"), .smartLibrary, .secret])
+
+        let locating = FileLocating(fileRecords: stores.fileRecords, collectionStore: stores.collectionStore, undo: nil,
+                                    locale: Locale(identifier: "en"))
+        for (name, folder) in [("auto", autoAdd), ("smart", smart), ("secret", secret)] {
+            let destination = try #require(moved[name])
+            let responder = ScriptedSheetResponder(replies: [.choose([destination])])
+            var outcome: FileLocating.Outcome = .cancelled
+            await deliver(harness) {
+                outcome = await SheetScripting.$responder.withValue(responder) {
+                    await locating.locate(bookID: MountTable.normalized(folder.path), name: name)
+                }
+            }
+            #expect(outcome.relocatedCount == 1, "\(name) を付け替えなかった")
+        }
+        #expect(seeded.collection.autoFolderPath == canonical(try #require(moved["auto"])))
+        #expect(stores.smartLibraryStore.folders.map(\.path) == [canonical(try #require(moved["smart"]))])
+        #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [canonical(try #require(moved["secret"]))])
+        stores.missingFolderSettings.refresh()
+        #expect(stores.missingFolderSettings.entries.isEmpty)
+    }
+
+    /// 表 B の B4(取り消しの控え)の S1 のうち、コレクションから外した控え(ブックマークの控えは DataUndoTests
+    /// `undoingABookmarkDeletionFollowsARelocation`)。
+    @Test("コレクションから外した本を、アプリの中で名前を変えた後に取り消すと、新しいパスで戻る(網羅表 B4 の S1)")
+    func undoingACollectionRemovalFollowsARelocation() async throws {
+        let harness = try AppStoresHarness(label: "matrix-undo-removal")
+        defer { harness.close() }
+        let stores = harness.stores
+        let shelf = try harness.temporary.directory("shelf")
+        let seeded = try await seedBook(harness, in: shelf)
+        let item = try #require(seeded.collection.items.first)
+        let stack = DataUndoStack()
+        DataUndoStack.removeItems([item], in: stores.collectionStore, recordingOn: stack)
+        #expect(seeded.collection.items.isEmpty)
+
+        var renamed = seeded.url
+        try await deliver(harness) {
+            renamed = try await harness.fileOperations.rename(seeded.url, to: "volume-renamed.cbz").renamed
+        }
+        stack.undo()
+
+        #expect(await eventuallyHere { seeded.collection.items.map(\.bookID) == [canonical(renamed)] },
+                "取り消しが古いパスへ戻した")
+    }
+
+    @Test("削除したコレクションと、消した履歴の行も、アプリの中で名前を変えた後に取り消すと新しいパスで戻る(網羅表 B4 の S1)")
+    func undoingCollectionAndHistoryDeletionsFollowsARelocation() async throws {
+        let harness = try AppStoresHarness(label: "matrix-undo-deletions")
+        defer { harness.close() }
+        let stores = harness.stores
+        let shelf = try harness.temporary.directory("shelf")
+        let seeded = try await seedBook(harness, in: shelf)
+        let collectionID = seeded.collection.id
+        let stack = DataUndoStack()
+        DataUndoStack.removeHistory(stores.recentFiles.entries, in: stores.recentFiles, recordingOn: stack)
+        DataUndoStack.deleteCollections([seeded.collection], in: stores.collectionStore, recordingOn: stack)
+        #expect(stores.recentFiles.entries.isEmpty)
+        #expect(stores.collectionStore.collection(withID: collectionID) == nil)
+
+        var renamed = seeded.url
+        try await deliver(harness) {
+            renamed = try await harness.fileOperations.rename(seeded.url, to: "volume-renamed.cbz").renamed
+        }
+        stack.undo()  // コレクションの削除
+        stack.undo()  // 履歴の削除
+
+        let restored = try #require(stores.collectionStore.collection(withID: collectionID))
+        #expect(restored.items.map(\.bookID) == [canonical(renamed)], "コレクションの削除の取り消しが古いパスへ戻した")
+        #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [canonical(renamed)],
+                "履歴の削除の取り消しが古いパスへ戻した")
+    }
+}

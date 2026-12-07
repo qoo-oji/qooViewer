@@ -53,13 +53,20 @@ final class BookmarkDeletionUndo: DataUndoStep {
 @MainActor
 final class HistoryRemovalUndo: DataUndoStep {
     private weak var store: RecentFilesStore?
-    private let record: RecentFilesStore.RemovalRecord
+    private var record: RecentFilesStore.RemovalRecord
+    /// 本の付け替えの知らせ(控えの bookID を書き換える ―― 網羅表 B4。`BookmarkDeletionUndo` と同じ)。
+    private var relocationSubscription: AnyCancellable?
     let title: String
 
     init(store: RecentFilesStore, record: RecentFilesStore.RemovalRecord) {
         self.store = store
         self.record = record
         title = String(localized: "History Deletion", language: AppLanguage.menuBarLocale)
+        relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
+            .sink { [weak self] notification in
+                guard let notice = BookRelocationNotice(notification) else { return }
+                MainActor.assumeIsolated { self?.record.followRelocation(notice) }
+            }
     }
 
     func undo() -> DataUndoOutcome {
@@ -81,7 +88,9 @@ final class HistoryRemovalUndo: DataUndoStep {
 @MainActor
 final class CollectionDeletionUndo: DataUndoStep {
     private weak var store: CollectionStore?
-    private let record: CollectionStore.CollectionDeletionRecord
+    private var record: CollectionStore.CollectionDeletionRecord
+    /// 本の付け替えの知らせ(控えの bookID を書き換える ―― 網羅表 B4。`BookmarkDeletionUndo` と同じ)。
+    private var relocationSubscription: AnyCancellable?
     /// いま削除した状態か(取り消した後に捨てられたなら、表紙は消さない)。
     private var isDeleted = true
     let title: String
@@ -93,6 +102,14 @@ final class CollectionDeletionUndo: DataUndoStep {
             localized: record.library == nil ? "Collection Deletion" : "Collection Group Deletion",
             language: AppLanguage.menuBarLocale
         )
+        relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
+            .sink { [weak self] notification in
+                guard let notice = BookRelocationNotice(notification) else { return }
+                MainActor.assumeIsolated {
+                    guard let self, let store = self.store else { return }
+                    self.record.followRelocation(notice) { !store.items(forBookID: $0).isEmpty }
+                }
+            }
     }
 
     func undo() -> DataUndoOutcome {
@@ -118,7 +135,9 @@ final class CollectionDeletionUndo: DataUndoStep {
 @MainActor
 final class CollectionItemRemovalUndo: DataUndoStep {
     private weak var store: CollectionStore?
-    private let record: CollectionStore.ItemRemovalRecord
+    private var record: CollectionStore.ItemRemovalRecord
+    /// 本の付け替えの知らせ(控えの bookID を書き換える ―― 網羅表 B4。`BookmarkDeletionUndo` と同じ)。
+    private var relocationSubscription: AnyCancellable?
     private var isRemoved = true
     let title: String
 
@@ -126,6 +145,14 @@ final class CollectionItemRemovalUndo: DataUndoStep {
         self.store = store
         self.record = record
         title = String(localized: "Removal from Collection", language: AppLanguage.menuBarLocale)
+        relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
+            .sink { [weak self] notification in
+                guard let notice = BookRelocationNotice(notification) else { return }
+                MainActor.assumeIsolated {
+                    guard let self, let store = self.store else { return }
+                    self.record.followRelocation(notice) { !store.items(forBookID: $0).isEmpty }
+                }
+            }
     }
 
     func undo() -> DataUndoOutcome {

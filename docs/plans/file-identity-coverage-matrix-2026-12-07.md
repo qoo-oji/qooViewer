@@ -208,6 +208,31 @@ F5 配下への出入り。
 | B21 作り直せる写し | S1(母体)・S3・F4・F5(一部) | 一覧(catalog)の S1、シークレットへ入った本を書かない所 |
 | 共通の決まり | R10・R13 | R11(記録しない文脈でも付け替えは行う)、R12(閉じた後に付け替わる) |
 
+### 5.2 足したテスト(2026-12-07、`qooViewerTests/FileIdentity/CoverageMatrixTests.swift` ―― 出来事ごとに 1 本、配線そのまま)
+
+| テスト | 出来事 | 済にしたマス | 結果 |
+|---|---|---|---|
+| `trashingInTheAppAndUndoing` | アプリの中でゴミ箱へ → ⌘Z | B1・B2・B3・B6・B13〜B15・B18 の S2・S5 | 表どおり(コードの直しは要らない) |
+| `offlineThenBack` | 未接続 → 繋ぎ直す(判定の答えを差し込む) | B1・B2・B3・B6 の S3・S5 | 表どおり |
+| `outsideReplacementKeepsThePath` | 外で動かして同じ名前を置く | B1・B2・B3・B6 の F3 | 表どおり(パスが先) |
+| `replacingInTheApp` | アプリの置き換え | B1・B2・B3・B6 の F2 | 表どおり |
+| `appMemoriesFollowAnInAppRename` | アプリの中で名前を変える | B6・B7・B19・B20 の S1(アプリの中の配線) | 表どおり |
+| `cutMemoryIsDroppedWhenItsItemsAreDisplaced` | ゴミ箱へ・外の移動 | B11 の S2・S4 | 表どおり |
+| `openBooksAreRelocatedAfterClosing` | 開いている本を外で動かす | B5 の S1・R12 | 表どおり(閉じた後の判定で付け替わる) |
+| `missingFolderSettingsAreListedAndLocatable` | フォルダの設定が見つからない →「場所を指定…」 | B12・B13・B14 の S4 | 表どおり |
+| `undoingACollectionRemovalFollowsARelocation`・`undoingCollectionAndHistoryDeletionsFollowsARelocation` | 外した・消した後に名前を変えて ⌘Z | B4 の S1 | **落ちた → 直した**: コレクションから外した本・コレクションの削除・履歴の削除の控えが付け替えに付いていかず、古いパスへ戻した(CLAUDE.md の決まりに反する以前からの欠け。振り分け「網羅表から」の 2 行目)。ブックマークの控えと同じ形で知らせを受けるようにした |
+
+取り消しの控えの 1 件を除き、足したテストは表どおりに動いた(ほかに落ちたのは、テストの待ち方の誤りだけ ―― 付け替えの仕事を待たずに
+畳んだので、テストホストが SwiftData の中で落ちた。`deliver` で待つ形にした)。
+
+**残りのマス**(5.1 の「一部・無し」のうち、上で済にしていないもの):
+- 画面の部品が受けるもの(B8 のインスペクタの欄・ブックマークの一覧、B9 の表紙の選び直し): 知らせ(`.booksDidRelocate`)を受ける側が
+  SwiftUI のビュー・AppKit の部品の中にあり、テストの口が無い。メモリ「検証は CI で網羅、実機は GUI だけ」に従い、口を作ってテストにするか、
+  実機の確認に回すかを決める。
+- 繋ぎ直し(B18 の S3 ―― 本物のボリュームの着脱はテストホストからできず、判定の答えの差し込みでは許可の開け閉めが起きない)、
+  シークレットフォルダへ入った本(B14 の F5 ―― 照合はアプリで 1 つの写しで、ハーネスはそれに触らない決まり)、自動リネームの配下から出た物
+  (B16 の F5)、除外・実行ログの S2・S4(B17)、スマートライブラリの一覧の付け替え(B21)。
+
 ## 6. この後
 
 1. この表(枠・基準との突き合わせ・表 A・方針・表 B)に合意をもらう。

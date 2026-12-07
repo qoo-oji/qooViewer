@@ -2258,7 +2258,7 @@ final class CollectionStore: ObservableObject {
     struct CollectionDeletionRecord {
         /// ライブラリごと消したときだけ入る。
         let library: LibrarySnapshot?
-        let collections: [CollectionSnapshot]
+        private(set) var collections: [CollectionSnapshot]
         /// 消す前に外した「常に先頭/末尾」の指定(`clearPins(referencing:)`)。
         let clearedPins: [ClearedPin]
         /// 消す前の「どうなっているか」(`restoreLocations`。2026-10-04 の監査 H-8)。
@@ -2310,9 +2310,9 @@ final class CollectionStore: ObservableObject {
         let libraryID: UUID?
         /// 戻せなかったときの一覧に出す、消した時点のコレクショングループの名前(DataUndoShortfall.place)。
         let libraryName: String
-        let autoFolderPath: String?
+        private(set) var autoFolderPath: String?
         let autoFolderSyncs: Bool
-        let items: [ItemSnapshot]
+        private(set) var items: [ItemSnapshot]
 
         init(_ collection: BookCollection) {
             id = collection.id
@@ -2330,7 +2330,7 @@ final class CollectionStore: ObservableObject {
     /// 本の手がかりは控えない(行に無い ―― 同定の記録がパスごとに持ち、コレクションから外しても記録は残る)。
     struct ItemSnapshot {
         let id: UUID
-        let bookID: String
+        private(set) var bookID: String
         let title: String
         let addedAt: Date
         let sortOrder: Int
@@ -2373,7 +2373,7 @@ final class CollectionStore: ObservableObject {
 
     /// コレクションからの削除の控え。
     struct ItemRemovalRecord {
-        let items: [ItemSnapshot]
+        private(set) var items: [ItemSnapshot]
         /// 削除で書き換えた `BookCollection.updatedAt` の元の値(「更新日」の並びを戻すため)。
         let previousUpdatedAt: [UUID: Date]
         /// 外す前の「どうなっているか」(`restoreLocations`。2026-10-04 の監査 H-8)。
@@ -2735,5 +2735,43 @@ final class CollectionStore: ObservableObject {
             name: .collectionsDidChange, object: nil,
             userInfo: userInfo.isEmpty ? nil : userInfo
         )
+    }
+}
+
+// MARK: - 取り消しの控えの付け替え
+
+/// 取り消しの控えが持つ bookID・自動登録フォルダのパスを、本の付け替えに付いていかせる(2026-12-07、網羅表 B4 ―― CLAUDE.md「bookID を
+/// 持つ窓・シート・取り消しの控えは `BookRelocationNotice` を受ける」。ブックマークの控え `BookmarkDeletionUndo.followRelocation` と同じ)。
+/// 以前はコレクションから外した本・削除したコレクションの控えが消した時点のパスのままで、外した後に本の名前を変えて ⌘Z すると古いパスへ戻った。
+///
+/// **移った先にコレクションの行が既にあるときは書き換えない**(`isOccupied`): 付け替えそのものと同じ決まり(`BookRelocationPlan` ――
+/// 移った先に行があるストアでは付け替えない。網羅表 R1「混ぜない」)。行が付け替わらなかった本の控えだけが新しいパスへ移ると、取り消しで
+/// 戻した行だけが付け替わったことになる(「場所を指定…」で先の本が別のコレクションにあり、付け替えられずに外した本 ―― FileLocatingTests)。
+extension CollectionStore.ItemSnapshot {
+    func relocated(by notice: BookRelocationNotice, isOccupied: (String) -> Bool) -> Self {
+        var copy = self
+        if let new = notice.newBookID(for: bookID), !isOccupied(new) { copy.bookID = new }
+        return copy
+    }
+}
+
+extension CollectionStore.CollectionSnapshot {
+    func relocated(by notice: BookRelocationNotice, isOccupied: (String) -> Bool) -> Self {
+        var copy = self
+        copy.items = items.map { $0.relocated(by: notice, isOccupied: isOccupied) }
+        if let path = autoFolderPath, let new = notice.newBookID(for: path) { copy.autoFolderPath = new }
+        return copy
+    }
+}
+
+extension CollectionStore.ItemRemovalRecord {
+    mutating func followRelocation(_ notice: BookRelocationNotice, isOccupied: (String) -> Bool) {
+        items = items.map { $0.relocated(by: notice, isOccupied: isOccupied) }
+    }
+}
+
+extension CollectionStore.CollectionDeletionRecord {
+    mutating func followRelocation(_ notice: BookRelocationNotice, isOccupied: (String) -> Bool) {
+        collections = collections.map { $0.relocated(by: notice, isOccupied: isOccupied) }
     }
 }

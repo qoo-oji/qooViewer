@@ -57,7 +57,7 @@ final class RecentFilesStore: ObservableObject {
     /// UserDefaultsへ保存する形。
     fileprivate struct StoredEntry: Codable, Equatable, Sendable {
         /// 旧形式(ブックマークデータの配列のみ)から読んだ行だけ空文字列(パスが分からないので一覧に出さず、移行で落とす)。
-        let path: String
+        var path: String
         let isDirectory: Bool
         /// 段 7 より前の版が書いた行のブックマーク(**読むだけ**。起動時の移行 `adoptLegacyBookmarks` で同定の記録へ写して消す)。
         /// 新しい行は持たない(nil は JSON に書かれない)。
@@ -417,10 +417,19 @@ final class RecentFilesStore: ObservableObject {
     struct RemovalRecord {
         fileprivate struct Removed {
             let index: Int
-            let entry: StoredEntry
+            var entry: StoredEntry
         }
 
-        fileprivate let removed: [Removed]
+        fileprivate var removed: [Removed]
+
+        /// 消した行のパスを、本の付け替えに付いていかせる(取り消しの控え。2026-12-07、網羅表 B4 ―― `HistoryDeletionUndo`)。
+        mutating func followRelocation(_ notice: BookRelocationNotice) {
+            removed = removed.map { item in
+                var item = item
+                if let new = notice.newBookID(for: item.entry.path) { item.entry.path = new }
+                return item
+            }
+        }
     }
 
     /// `remove(_:)` と同じく消し、消した行を返す(何も消えなければ nil)。
