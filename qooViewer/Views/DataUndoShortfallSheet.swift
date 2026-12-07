@@ -57,6 +57,13 @@ struct DataUndoShortfallSheet: View {
                     Text(String(localized: "OK", language: locale)).frame(minWidth: 60)
                 }
                 .keyboardShortcut(.defaultAction)
+                // Esc でも閉じる(2026-12-07、同定の外の点検表 ―― 読んで閉じるだけの一覧)。
+                .background {
+                    Button("") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
             }
         }
         .padding(20)

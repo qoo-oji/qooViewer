@@ -164,6 +164,17 @@ struct MissingBooksCleanupSheet: View {
                     }
                     .keyboardShortcut(.defaultAction)
                     .disabled(isLocating)
+                    // Esc でも閉じる(ボタンが 1 つでも、取り消しのキーで閉じられるのが Mac の作法 ―― 2026-12-07、同定の外の点検表)。
+                    .background {
+                        Button("") {
+                            onCancel()
+                            close()
+                        }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(isLocating)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                    }
                 } else {
                 Button(role: .cancel) {
                     onCancel()
@@ -283,8 +294,10 @@ struct CollectionBookListRow: View {
     let title: String
     /// 本のパス(空なら出さない ―― コレクションの行)。
     let path: String
-    /// 下の行に「 ・ 」でつなぐもの(どのコレクションの本か・なぜ並んでいるか)。空のものは出さない。
+    /// 下の行に区切りでつなぐもの(どのコレクションの本か・なぜ並んでいるか)。空のものは出さない。区切りは表示言語のもの
+    /// (日本語は「・」、英語は「 · 」。2026-12-07、同定の外の点検表 ―― 以前は「 ・ 」に決め打ちだった)。
     let details: [String]
+    @Environment(\.locale) private var locale
 
     init(title: String, path: String, details: [String]) {
         self.title = title
@@ -316,7 +329,7 @@ struct CollectionBookListRow: View {
                     .help(path)
             }
             if !details.isEmpty {
-                Text(verbatim: details.joined(separator: " ・ "))
+                Text(verbatim: details.joined(separator: String(localized: "List Detail Separator", language: locale)))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
@@ -456,7 +469,7 @@ extension MissingBooksCleanupSheet {
             // AutoRenameRule.nameInSentence)。ここで更に “…” で囲むと、中身から作った名前の引用符が二重になった
             // (“「.zip」→「.cbz」”。2026-12-07 の実機確認)。
             String(format: String(localized: "Auto rename target of %@", language: locale),
-                   ruleNames.joined(separator: ", "))
+                   ruleNames.formatted(.list(type: .and).locale(locale)))
         case .folderAccess: String(localized: "Folder access permission", language: locale)
         }
     }

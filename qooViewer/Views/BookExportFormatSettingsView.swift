@@ -164,11 +164,20 @@ struct BookExportFormatSettingsView: View {
         panel.directoryURL = format.fixedFolder.folderPanelStartDirectory()
             ?? format.lastUsedFolder.folderPanelStartDirectory()
         guard let folder = await WindowSheet.chooseURLs(panel)?.first else { return false }
-        // 書き込む先なので同定の記録へ登録して覚える(段 7。リンク・ゴミ箱の中のフォルダは覚えない ―― 断ったら音で知らせる)。
+        // 書き込む先なので同定の記録へ登録して覚える(段 7。リンク・ゴミ箱の中のフォルダは覚えない)。断ったら理由を名前つきの 1 文で
+        // 知らせる(2026-12-07、同定の外の点検表 ―― 以前は音だけで、ほかの設定の断りと揃っていなかった)。
         guard await format.fixedFolder.rememberFolder(
             folder, panelDirectory: panel.directoryURL, records: layoutStore.fileRecords
         ) else {
-            UserFeedback.beep()
+            let outcome = await FileIO.perform { FileRegistration.inspect(folder, makesBookmark: false) }
+            guard case .refused(let refusal) = outcome else {
+                UserFeedback.beep()
+                return false
+            }
+            let alert = NSAlert()
+            alert.messageText = FileRegistration.refusalTitle(refusal, name: folder.lastPathComponent, locale: locale)
+            alert.addButton(withTitle: String(localized: "OK", language: locale))
+            _ = await WindowSheet.run(alert)
             return false
         }
         fixedFolderGeneration &+= 1

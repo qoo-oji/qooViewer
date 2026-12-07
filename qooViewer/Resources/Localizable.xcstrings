@@ -2787,6 +2787,23 @@
         }
       }
     },
+    "List Detail Separator" : {
+      "comment" : "Separator between details on the second line of a book row (collection name, reason).",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " · "
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "・"
+          }
+        }
+      }
+    },
     "“%@” can’t be used because it isn’t a book." : {
       "localizations" : {
         "en" : {
