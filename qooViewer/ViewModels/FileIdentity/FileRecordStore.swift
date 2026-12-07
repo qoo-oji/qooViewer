@@ -932,48 +932,59 @@ final class FileRecordStore: ObservableObject {
                 var refreshNeeded: [(path: String, isDirectory: Bool)] = []
                 for move in moves {
                     let isGrant = movingGrants.contains(move.from)
-                    // 移った先に、動かない記録がある(または先に同じ先へ動いた記録がある)。
-                    if let destination = rebuilt[move.to] {
-                        // 許可は、移った先の記録に印を移して残す(段 10。許可したフォルダを、別の設定の記録が在る場所へ動かした)。
-                        if isGrant {
-                            destination.keepsAccessOpen = true
-                            grantPaths.insert(move.to)
-                        }
-                        modelContext.delete(move.record)
-                        // 「場所を指定…」のパネルが渡した・判定が取り直したブックマークは、移った先の記録へ書く(移った先の物のための
-                        // 新しいブックマーク。移った先の記録のブックマークは無い・古いことがあり、捨てると利用者がいま選んだ許可を失った ――
-                        // 2026-12-07、PR #5 のレビュー)。
-                        // 移った先の記録は自分の番号を持つ(選んだ物の番号は同じ物のもの)ので、番号は書かない。
-                        chosenNodes[RelocationKey(from: move.from, to: move.to)] = nil
-                        if let refreshed = refreshedBookmarks.removeValue(forKey: RelocationKey(from: move.from, to: move.to)) {
-                            destination.bookmarkData = refreshed
-                            probes[move.to] = FileJudgement.Probe(
-                                path: move.to, isDirectory: probes[move.to]?.isDirectory ?? destination.isDirectory, bookmark: refreshed)
-                        }
-                        continue
-                    }
+                    let key = RelocationKey(from: move.from, to: move.to)
                     let isDirectory = moving[move.from]?.isDirectory ?? move.record.isDirectory
-                    var bookmark = moving[move.from]?.bookmark
-                    move.record.path = move.to
-                    move.record.updatedAt = Date()
-                    if let refreshed = refreshedBookmarks.removeValue(forKey: RelocationKey(from: move.from, to: move.to)) {
-                        move.record.bookmarkData = refreshed
-                        bookmark = refreshed
+                    // 「場所を指定…」のパネルが渡したブックマークと、選んだ物の番号(どちらも移った先の物のもの)。
+                    let refreshed = refreshedBookmarks.removeValue(forKey: key)
+                    let chosen = chosenNodes.removeValue(forKey: key)
+                    if let destination = rebuilt[move.to] {
+                        // **移った先に、動かない記録がある(または先に同じ先へ動いた記録がある)**: 記録は 1 パス 1 つなので、移った先の
+                        // 記録へまとめ、**同定の値はすべて動いてきた記録のものにする**(2026-12-07、PR #5 の 9 回目のレビュー・利用者の
+                        // 判断)。付け替えの出どころのどれでも、移った先に今在るのは動いてきた物だから: アプリの操作(先は空いていた ――
+                        // 埋まっていれば「置き換え」が先に記録を外す)・判定の「動いた」(動いた記録のブックマークが先へ解けた)・綴り直し
+                        // (同じ物)・「場所を指定…」(パネルで今そこに在る物を選んだ)。移った先の記録の値は、そこから消えた前の物の
+                        // ものか、パスだけの記録の空の値。以前はブックマークと番号を移った先の記録のまま残し、消えた巻の記録が在る所へ新しい
+                        // 写しの名前を変えて置くと、写しのブックマークを捨てて開けなくなり、番号で引くと消えた巻を指した。
+                        // 残すのは移った先の記録の側の印だけ(許可は、どちらかに付いていれば付ける)。本ごとの保存データの行は
+                        // `BookRelocationPlan` の決まり(移った先に行があるストアでは付け替えない ―― 仕様 §5)のまま。
+                        let bookmark = refreshed ?? (moving[move.from].map(\.bookmark) ?? move.record.bookmarkData)
+                        let node = chosen.map(\.node) ?? movingNodes[move.from]
+                        modelContext.delete(move.record)
+                        destination.bookmarkData = bookmark
+                        destination.inodeNumber = node?.inodeNumber
+                        destination.volumeUUID = node?.volumeUUID
+                        destination.isDirectory = isDirectory
+                        destination.updatedAt = Date()
+                        if isGrant { destination.keepsAccessOpen = true }
+                        probes[move.to] = FileJudgement.Probe(path: move.to, isDirectory: isDirectory, bookmark: bookmark)
+                        setNode(node, for: move.to)
                     } else {
-                        refreshNeeded.append((move.to, isDirectory))
+                        // 記録そのものを動かす(属性は変わるものだけ書く ―― フォルダごと動かすと何千件にもなる)。
+                        move.record.path = move.to
+                        move.record.updatedAt = Date()
+                        var bookmark = moving[move.from]?.bookmark
+                        if let refreshed {
+                            move.record.bookmarkData = refreshed
+                            bookmark = refreshed
+                        }
+                        rebuilt[move.to] = move.record
+                        probes[move.to] = FileJudgement.Probe(path: move.to, isDirectory: isDirectory, bookmark: bookmark)
+                        // 「場所を指定…」で選んだ物の番号があればそれ(元の見つからない物の番号は別の物のもの)。無ければ動いた物の番号のまま。
+                        if let chosen {
+                            setNode(chosen.node, for: move.to)
+                            move.record.inodeNumber = chosen.node?.inodeNumber
+                            move.record.volumeUUID = chosen.node?.volumeUUID
+                        } else if let node = movingNodes[move.from] {
+                            setNode(node, for: move.to)
+                        }
                     }
-                    rebuilt[move.to] = move.record
+                    // ここからは、どちらの形でも同じ: 新しい場所でブックマークと番号を取り直す(パネルのブックマークがあれば要らない)。
+                    // 判定の答えは、移った先の前の物についてのものかもしれないので捨てる(次の判定で決まる ―― アプリの操作の後は
+                    // AppStores が確かめ直しを頼む)。
+                    if refreshed == nil { refreshNeeded.append((move.to, isDirectory)) }
                     if isGrant { grantPaths.insert(move.to) }
                     touchedThisSession.insert(move.to)
-                    probes[move.to] = FileJudgement.Probe(path: move.to, isDirectory: isDirectory, bookmark: bookmark)
-                    // 「場所を指定…」で選んだ物の番号があればそれ(元の見つからない物の番号は別の物のもの)。無ければ動いた物の番号のまま。
-                    if let chosen = chosenNodes.removeValue(forKey: RelocationKey(from: move.from, to: move.to)) {
-                        setNode(chosen.node, for: move.to)
-                        move.record.inodeNumber = chosen.node?.inodeNumber
-                        move.record.volumeUUID = chosen.node?.volumeUUID
-                    } else if let node = movingNodes[move.from] {
-                        setNode(node, for: move.to)
-                    }
+                    statuses[move.to] = nil
                 }
                 cachedIndex = rebuilt
                 cachedProbes = probes

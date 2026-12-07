@@ -284,7 +284,7 @@ struct FileRecordStoreTests {
         #expect(try records(library).count == 3)
     }
 
-    @Test("移った先に記録があれば、移った先の記録を残す。置き換えでゴミ箱へ行かなかった物の記録は消す")
+    @Test("移った先に記録があれば 1 つにまとめ、同定の値は動いてきた記録のものにする。置き換えでゴミ箱へ行かなかった物の記録は消す")
     func relocateIntoOccupiedPathAndReplaced() throws {
         let library = try InMemoryLibrary(label: "records-occupied")
         defer { library.close() }
@@ -299,7 +299,44 @@ struct FileRecordStoreTests {
 
         #expect(store.allPaths == ["/b.cbz"])
         #expect(store.record(forPath: "/b.cbz").map(ObjectIdentifier.init) == ObjectIdentifier(occupant))
-        #expect(occupant.bookmarkData == Data([2]))
+        // 移った先に今在るのは動いてきた物(PR #5 の 9 回目のレビュー・利用者の判断)。
+        #expect(occupant.bookmarkData == Data([1]))
+    }
+
+    @Test("""
+        まとめるときは、ブックマーク・番号・フォルダか・判定の答えのどれも移った先の前の物のものを残さない。許可の印はどちらかにあれば残す \
+        (消えた巻の記録が在る所へ、新しい写しの名前を変えて置いた。PR #5 の 9 回目のレビュー)
+        """)
+    func mergingTakesEveryIdentityValueFromTheMovingRecord() async throws {
+        let library = try InMemoryLibrary(label: "records-merge-identity")
+        defer { library.close() }
+        let store = library.fileRecords
+        let goneNode = FileIdentityChecks.PersistentNode(inodeNumber: 1, volumeUUID: "V")
+        let copyNode = FileIdentityChecks.PersistentNode(inodeNumber: 2, volumeUUID: "V")
+        // 消えた巻(見つからない)の記録と、新しい写しの記録。
+        store.register(facts("/s/vol1.zip", isDirectory: true, bookmark: Data([1]), node: goneNode))
+        store.grantAccess(facts("/s/vol1.zip", isDirectory: true, bookmark: Data([1]), node: goneNode))
+        store.register(facts("/s/vol1 new.zip", bookmark: Data([2]), node: copyNode))
+        store.judgeProbe = { _, _ in .missing }
+        store.scheduleJudgement(paths: ["/s/vol1.zip"])
+        await store.waitForJudgement()
+        #expect(store.statusByPath["/s/vol1.zip"] == .missing)
+
+        // 判定が見つけた外での移動(写しの名前を消えた巻の名前へ変えた)。
+        store.relocate(.foundOutsideTheApp([.init(from: URL(filePath: "/s/vol1 new.zip"), to: URL(filePath: "/s/vol1.zip"))]))
+
+        let merged = try #require(store.record(forPath: "/s/vol1.zip"))
+        #expect(store.allPaths == ["/s/vol1.zip"])
+        #expect(merged.bookmarkData == Data([2]))
+        #expect(store.probe(forPath: "/s/vol1.zip")?.bookmark == Data([2]))
+        #expect(merged.inodeNumber == 2)
+        #expect(store.node(forPath: "/s/vol1.zip") == copyNode)
+        #expect(store.record(node: goneNode) == nil, "消えた巻の番号で、写しの記録を引いた")
+        #expect(store.record(node: copyNode).map(ObjectIdentifier.init) == ObjectIdentifier(merged))
+        #expect(merged.isDirectory == false)
+        #expect(store.probe(forPath: "/s/vol1.zip")?.isDirectory == false)
+        #expect(store.statusByPath["/s/vol1.zip"] == nil, "消えた巻の「見つからない」が写しに残った")
+        #expect(store.isAccessGrant("/s/vol1.zip"))
     }
 
     @Test("アプリの外での移動の写し(同じ時点)はつながない")
