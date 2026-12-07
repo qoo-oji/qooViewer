@@ -258,8 +258,10 @@ struct CoverageMatrixTests {
         let stores = harness.stores
         let book = try await viewers.makeBook(named: "open-book", pageCount: 2)
         let bookPath = MountTable.normalized(book.id)
+        // 閉包の外で取り出す(`MangaBook` はメインアクターの型。CI の Xcode 26.6 は Sendable な閉包からの参照を断る)。
+        let sourceURL = book.sourceURL
         let facts = await FileIO.perform { () -> FileRegistration.Facts? in
-            if case .accepted(let facts) = FileRegistration.inspect(book.sourceURL, makesBookmark: true) { return facts }
+            if case .accepted(let facts) = FileRegistration.inspect(sourceURL, makesBookmark: true) { return facts }
             return nil
         }
         stores.fileRecords.register(try #require(facts))

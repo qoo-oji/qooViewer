@@ -383,6 +383,11 @@ final class DebugControlPort {
             guard let browser = try appState(arguments).fileBrowser else { throw Failure("the file browser is not shown") }
             browser.requestFocus(arguments["pane"] as? String == "tree" ? .tree : .content)
             return [:] as [String: Any]
+        case "metadataRow":
+            // その本のメタデータの行の題(実機で、インスペクタの欄が本の付け替えに付いていくかを確かめるため。2026-12-07、網羅表 B8)。
+            guard let bookID = arguments["bookID"] as? String else { throw Failure("metadataRow needs bookID") }
+            let row = stores.metadataStore.metadata(forBookID: MountTable.normalized(bookID))
+            return ["exists": row != nil, "title": row?.title ?? ""] as [String: Any]
         case "metadataReveal":
             // 「メタデータの編集」ウインドウに、その本の行を選んで見せるよう頼む(編集メニューの「メタデータの編集…」の頼みと同じ。
             // 窓が開いていれば token の変化で届く)。
