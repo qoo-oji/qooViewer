@@ -779,6 +779,10 @@ struct MetadataBookTableView: View {
     @EnvironmentObject private var directory: HomeMenuDirectoryStore
     @Environment(\.collectionAdding) private var collectionAdding
     /// 「場所を指定…」で付け替えられなかった本を外したときの取り消しの積み場所(無ければ取り消さずに外す)。
+    /// **範囲外(意図してこのまま)**: このウインドウは積み場所を持たないので、「場所を指定…」で付け替えられずにコレクションから外した本は
+    /// 取り消せない。積み場所を持たせると、編集メニューの取り消しが積み場所へ向き(`DataUndoRouter`)、このウインドウの編集の取り消し
+    /// (`MetadataWorkspace.undo`)が効かなくなる。起きるのは、場所を指定した先の本が既に別のコレクションにあるときだけ(まれ)で、外すのは
+    /// コレクションの行(アプリ内の情報)なので、2 つの取り消しを合わせる仕組みは足さない(2026-12-07、同定の外の点検表の G11)。
     @Environment(\.dataUndoStack) private var dataUndo
     @Environment(\.openWindow) private var openWindow
     /// 「コレクションに登録」の結果の知らせ(一覧の下に浮かべる)。

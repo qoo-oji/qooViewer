@@ -46,7 +46,7 @@ struct LibraryCleanupWindow: View {
 
 private struct LibraryCleanupContentView: View {
     @ObservedObject var viewModel: LibraryCleanupViewModel
-    /// 「場所を指定…」で付け替えられなかった本を外したときの取り消しの積み場所(このウインドウは持たないので、無ければ取り消さずに外す)。
+    /// 「場所を指定…」で付け替えられなかった本を外したときの取り消しの積み場所(ウインドウが `ownsDataUndoStack()` で持つ ―― 2026-12-07)。
     @Environment(\.dataUndoStack) private var dataUndo
     /// 列幅の実測に使う表示言語。環境設定で切り替わるので、OSのロケールではなくこれを見る
     /// (メタデータの編集ウインドウのactionColumnWidthと同じ理由・同じ書き方)。

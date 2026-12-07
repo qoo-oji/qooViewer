@@ -119,7 +119,7 @@ struct AccessPermissionsSettingsView: View {
             // 呼ぶたびにカーネルリソースを漏らしていた)。アクセスの開閉はFolderAccessStoreが
             // 一手に管理する(FolderAccessStore.accessedURLsByPathのコメント参照)。
             Task { @MainActor in
-                await FolderAccessStore.report(await folderAccess.add(url: url), locale: locale)
+                await FolderAccessStore.report(await folderAccess.add(url: url), name: url.lastPathComponent, locale: locale)
             }
         }
     }

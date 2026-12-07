@@ -660,7 +660,7 @@ final class SidePanelBrowserState: ObservableObject {
             // 漏れていた。FolderAccessStore.accessedURLsByPathのコメント参照)。
             Task { @MainActor [weak self] in
                 guard let folderAccess = self?.folderAccess else { return }
-                await FolderAccessStore.report(await folderAccess.add(url: grantedURL), locale: locale)
+                await FolderAccessStore.report(await folderAccess.add(url: grantedURL), name: grantedURL.lastPathComponent, locale: locale)
                 self?.reload()
             }
         }

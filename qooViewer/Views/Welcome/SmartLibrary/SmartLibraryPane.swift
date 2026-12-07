@@ -306,10 +306,17 @@ struct SmartLibrarySidebar: View {
                 }
             )
             if result?.added.isEmpty ?? true { UserFeedback.beep() }
+            let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
+            // 1 冊の本になるフォルダは足さない。理由を名前つきで知らせる(ファイルブラウザの右クリックと同じ文言 ―― 以前はビープだけで、
+            // 上のコメントと食い違っていた。2026-12-07、同定の外の点検表の G10)。
+            if let appState, let refusedBooks = result?.refusedBooks, !refusedBooks.isEmpty {
+                let problem = FileBrowserActions.bookFolderCannotBeSmartTarget(
+                    names: refusedBooks.map(\.lastPathComponent), locale: locale)
+                appState.postViewerNotice(problem.title + "\n" + problem.message)
+            }
             // シークレットフォルダは足さない。黙って捨てると「落としたのに並ばない」になるので知らせる(X-7)。
             // リンク・エイリアス・ゴミ箱の中も同じく知らせる(段 5)。
-            if let appState, let notice = result?.refusalNotice(
-                locale: appState.preferences?.effectiveLocale ?? AppLanguage.currentLocale) {
+            if let appState, let notice = result?.refusalNotice(locale: locale) {
                 appState.postViewerNotice(notice)
             }
         }

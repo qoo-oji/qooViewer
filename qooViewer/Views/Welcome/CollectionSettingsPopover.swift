@@ -128,15 +128,19 @@ struct CollectionSettingsPopover: View {
             else { return }
             var canonical: CollectionStore.AutoFolder?
             if let folder {
-                switch await CollectionStore.AutoFolder.prepared(folder, registeringIn: store.fileRecords) {
+                let preparation = await CollectionStore.AutoFolder.prepared(folder, registeringIn: store.fileRecords)
+                // 待つ間にコレクション機能が切られたら、書かず・尋ねない(CLAUDE.md「await の後で旗を確かめ直す」。2026-12-07、
+                // 同定の外の点検表の G3)。
+                guard store.isLibraryFeatureEnabled else { return }
+                switch preparation {
                 case .accepted(let accepted):
                     canonical = accepted
                 case .refused(let refusal):
-                    await Self.reportRefusal(refusal, locale: locale)
+                    await Self.reportRefusal(refusal, name: folder.lastPathComponent, locale: locale)
                     return
                 }
             }
-            guard let collection = store.collection(withID: id) else { return }
+            guard store.isLibraryFeatureEnabled, let collection = store.collection(withID: id) else { return }
             store.setAutoFolder(canonical, for: collection)
             store.setAutoFolderSyncs(syncs, for: collection)
             scanner.scheduleScan()
@@ -147,10 +151,10 @@ struct CollectionSettingsPopover: View {
 extension CollectionSettingsPopover {
     /// 自動登録フォルダを断った理由を知らせる(共通の文言 ―― `CollectionStore.refusedRegistrationMessage`。CLAUDE.md「断ったら知らせる」)。
     @MainActor
-    static func reportRefusal(_ refusal: FileRegistration.Refusal, locale: Locale) async {
-        guard let message = CollectionStore.refusedRegistrationMessage([refusal], locale: locale) else { return }
+    static func reportRefusal(_ refusal: FileRegistration.Refusal, name: String, locale: Locale) async {
         let alert = NSAlert()
-        alert.messageText = message
+        // 題は項目の名前つきの 1 文(docs/09「ダイアログとシートの作法」。「場所を指定…」の断りと同じ形 ―― 2026-12-07、同定の外の点検表)。
+        alert.messageText = FileRegistration.refusalTitle(refusal, name: name, locale: locale)
         alert.addButton(withTitle: String(localized: "OK", language: locale))
         _ = await WindowSheet.run(alert)
     }

@@ -282,7 +282,13 @@ struct SecretFolderSettingsView: View {
                 let refused = await secretFolders.addFolders(urls)
                 guard let message = CollectionStore.refusedRegistrationMessage(refused, locale: locale) else { return }
                 let alert = NSAlert()
-                alert.messageText = message
+                // 1 つだけ選んで断ったときは、題を項目の名前つきの 1 文にする(docs/09。2026-12-07、同定の外の点検表)。いくつも選んだときは
+                // どれを断ったかを返さない口なので、件数の文のまま。
+                if urls.count == 1, let only = refused.first {
+                    alert.messageText = FileRegistration.refusalTitle(only, name: urls[0].lastPathComponent, locale: locale)
+                } else {
+                    alert.messageText = message
+                }
                 alert.addButton(withTitle: String(localized: "OK", language: locale))
                 WindowSheet.begin(alert) { _ in }
             }

@@ -68,6 +68,9 @@ struct CollectionSidebar: View {
     @State private var scrollPosition = ScrollPosition()
     /// 一覧の実測(位置と見えている高さ)。**購読しない入れ物** ―― スクロールのたびに body を回さない。
     @State private var scrollMetrics = ScrollMetrics()
+    /// グループの欄の位置と実測(選んでいるグループの行を見える位置へ寄せる ―― `revealSelectedGroup`)。
+    @State private var groupScrollPosition = ScrollPosition()
+    @State private var groupScrollMetrics = ScrollMetrics()
     /// 自分の行を押して開いた直後か(そのときは一覧を動かさない)。
     @State private var openedFromList = false
     /// 矢印キーで隣へ移った(寄せるのは最小限 ―― CLAUDE.md「矢印キーは最小限のスクロール」)。
@@ -264,6 +267,31 @@ struct CollectionSidebar: View {
             .padding(.bottom, Self.groupPadding)
         }
         .scrollIndicators(.automatic)
+        // 選んでいるグループの行が見えていなければ、真ん中へ寄せる(CLAUDE.md「目印の行は見えていなければ真ん中へ」。2026-12-07、
+        // 同定の外の点検表の G2 ―― 以前はグループが欄に収まらないとき、本を開いて戻る・メニューから見えないグループを選ぶと、
+        // 選んでいる行が見えないままだった)。最初に高さが測れたときと、グループが替わったときに寄せる。
+        .scrollPosition($groupScrollPosition)
+        .onScrollGeometryChange(for: ScrollReading.self) { geometry in
+            ScrollReading(
+                offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
+                contentHeight: geometry.contentSize.height)
+        } action: { old, new in
+            groupScrollMetrics.offset = new.offset
+            groupScrollMetrics.viewport = new.viewport
+            if old.viewport == 0, new.viewport > 0 { revealSelectedGroup() }
+        }
+        .onChange(of: library.id) { _, _ in revealSelectedGroup() }
+    }
+
+    /// 選んでいるグループの行が全部見えていなければ、真ん中へ寄せる。
+    private func revealSelectedGroup() {
+        let libraries = collectionStore.libraries
+        guard let index = libraries.firstIndex(where: { $0.id == library.id }), groupScrollMetrics.viewport > 0 else { return }
+        let top = Self.groupTopPadding + CGFloat(index) * (Self.rowHeight + Self.groupSpacing)
+        let visible = groupScrollMetrics.offset...(groupScrollMetrics.offset + groupScrollMetrics.viewport)
+        guard top < visible.lowerBound || top + Self.rowHeight > visible.upperBound else { return }
+        let target = top + Self.rowHeight / 2 - groupScrollMetrics.viewport / 2
+        groupScrollPosition.scrollTo(y: min(max(0, target), max(0, groupsContentHeight - groupScrollMetrics.viewport)))
     }
 
     /// グループ 1 行: 選ぶボタンと、その右の設定の歯車。

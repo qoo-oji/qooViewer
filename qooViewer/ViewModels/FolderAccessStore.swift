@@ -337,20 +337,21 @@ final class FolderAccessStore: ObservableObject {
 
     /// 結果を利用者へ知らせる(断った: 理由の警告 / 確かめられなかった: ビープ。足した・もう覆われていた: 何もしない)。トーストを
     /// 持つ呼び出し側は `refusalMessage` をトーストで出してもよい。
-    static func report(_ outcome: AddOutcome, locale: Locale, window: NSWindow? = nil) async {
+    static func report(_ outcome: AddOutcome, name: String, locale: Locale, window: NSWindow? = nil) async {
         switch outcome {
         case .granted, .alreadyCovered:
             return
         case .failed:
             UserFeedback.beep()
-        case .refused:
-            guard let message = refusalMessage(outcome, locale: locale) else { return }
+        case .refused(let refusal):
+            // 題は項目の名前つきの 1 文(docs/09。2026-12-07、同定の外の点検表 ―― 以前はトーストの共通の文言を題にしていた)。
             let alert = NSAlert()
-            alert.messageText = message
+            alert.messageText = FileRegistration.refusalTitle(refusal, name: name, locale: locale)
             alert.addButton(withTitle: String(localized: "OK", language: locale))
             _ = await WindowSheet.run(alert, for: window)
         }
     }
+
 
     /// 確かめを通った許可を記録へ書き、開く(`add(url:)` の後半)。メインでは辞書の引きと開くことだけ。
     private func grant(_ facts: FileRegistration.Facts, resolved: URL) {

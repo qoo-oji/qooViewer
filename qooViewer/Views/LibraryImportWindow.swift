@@ -313,6 +313,12 @@ struct LibraryImportWindow: View {
                 )
             )
             .font(.caption)
+            if summary.metadataRefusedBooks > 0 {
+                Text(String(format: String(localized: "%d book(s) were skipped because they’re in the Trash or are links or aliases.",
+                                           language: preferences.effectiveLocale), summary.metadataRefusedBooks))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
         }
         if summary.didImportMetadataRules {
             Text("Metadata rules were replaced with the ones in the file.")
@@ -428,6 +434,12 @@ struct LibraryImportWindow: View {
             Text(String(format: String(localized: "Reading Positions: %d book(s) imported.", language: locale),
                         summary.readingStatesImportedBooks))
                 .font(.caption)
+            if summary.readingStatesRefusedBooks > 0 {
+                Text(String(format: String(localized: "%d book(s) were skipped because they’re in the Trash or are links or aliases.",
+                                           language: locale), summary.readingStatesRefusedBooks))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
         }
         if categories.hasSmartLibrary, policies.smartLibrary != .ignore {
             Text(String(format: String(localized: "Smart Library: %d smart collection(s), %d target folder(s) imported.",

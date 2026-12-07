@@ -593,6 +593,10 @@ enum LibraryImportExportService {
         var layoutsImportedBooks = 0
         var layoutsSkippedBookIDs: [String] = []
         var metadataImportedBooks = 0
+        /// 本がゴミ箱の中・リンクだったので読み込まなかったメタデータ・読書位置の本の数(登録の決まり。知らせるために数える ――
+        /// 2026-12-07、同定の外の点検表の G12。以前は数えずに落とした)。
+        var metadataRefusedBooks = 0
+        var readingStatesRefusedBooks = 0
         var didImportMetadataRules = false
         /// 規則を読めずに取り込まなかったときの理由(なければ空)。
         var metadataRuleErrors: [String] = []
@@ -812,7 +816,10 @@ enum LibraryImportExportService {
                 try? modelContext.save()
                 byBookID = fetchByBookID()
             }
-            if case .refused = located[index] { continue }
+            if case .refused = located[index] {
+                summary.readingStatesRefusedBooks += 1
+                continue
+            }
             let bookID = located[index].url.map { MountTable.normalized($0.path) } ?? entry.bookID
             // フォルダの本のページの鍵は絶対パスなので、本が別のパスで見つかったら鍵も付け替える(PageKeyRelocation。ブックマーク・
             // レイアウトの取り込みと同じ。2026-09-23 の 3 回目の監査の低 ―― 以前はそのまま写し、ページ番号へ落ちていた)。
@@ -891,7 +898,10 @@ enum LibraryImportExportService {
         register(located, in: records)
         for (index, entry) in entries.enumerated() {
             await yieldPeriodically(index)
-            if case .refused = located[index] { continue }
+            if case .refused = located[index] {
+                summary.metadataRefusedBooks += 1
+                continue
+            }
             let bookID = located[index].url.map { MountTable.normalized($0.path) } ?? entry.bookID
             // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
             // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした

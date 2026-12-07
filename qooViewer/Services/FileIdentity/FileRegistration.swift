@@ -24,6 +24,17 @@ nonisolated enum FileRegistration {
         case inTrash
     }
 
+    /// 断った 1 件を警告の題にする文(項目の名前つきの 1 文 ―― docs/09「ダイアログとシートの作法」。「場所を指定…」の断りと同じ文言)。
+    /// トーストの共通の文言(`CollectionStore.refusedRegistrationMessage` ―― 件数と 2 文)は、警告の題には使わない(2026-12-07、同定の外の点検表)。
+    static func refusalTitle(_ refusal: Refusal, name: String, locale: Locale) -> String {
+        switch refusal {
+        case .inTrash:
+            String(format: String(localized: "“%@” can’t be used because it’s in the Trash.", language: locale), name)
+        case .symbolicLink, .alias:
+            String(format: String(localized: "“%@” can’t be used because it’s a link or an alias.", language: locale), name)
+        }
+    }
+
     /// 記録を作る材料(`FileRecordStore.register` が受ける)。
     struct Facts: Sendable, Equatable {
         /// 実体のパス(得られなければ渡されたパス。末尾の `/` は持たない)。

@@ -2128,6 +2128,10 @@ struct QooViewerApp: App {
                 .environmentObject(folderAccess)
                 .modelContainer(QooViewerApp.modelContainer)
                 .environment(\.locale, locale)
+                // 「場所を指定…」で付け替えられずにコレクションから外した本を ⌘Z で戻せるように(CLAUDE.md「コレクションから外すのは
+                // 取り消せる。道具のウインドウは ownsDataUndoStack」。2026-12-07、同定の外の点検表の G11)。このウインドウは自分の取り消しを
+                // 持たないので、編集メニューの取り消しがこの積み場所へ向いても困らない。
+                .ownsDataUndoStack()
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])

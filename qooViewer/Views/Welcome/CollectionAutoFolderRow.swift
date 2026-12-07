@@ -245,7 +245,7 @@ struct CollectionAutoFolderRow: View {
             Task { @MainActor in
                 // 許可の確かめが断った物(リンク・ゴミ箱の中)は、自動登録フォルダにもしない(仕様 §8「登録すると断って知らせる」)。
                 let outcome = await folderAccess.add(url: chosen)
-                await FolderAccessStore.report(outcome, locale: locale)
+                await FolderAccessStore.report(outcome, name: chosen.lastPathComponent, locale: locale)
                 if case .refused = outcome { return }
                 folder = chosen
                 lastChoice = (chosen, start)
@@ -281,7 +281,7 @@ struct CollectionAutoFolderRow: View {
             guard let dropped else { return }
             // 許可の確かめが断った物(リンク・ゴミ箱の中)は、自動登録フォルダにもしない(仕様 §8「登録すると断って知らせる」)。
             let outcome = await folderAccess.add(url: dropped)
-            await FolderAccessStore.report(outcome, locale: locale)
+            await FolderAccessStore.report(outcome, name: dropped.lastPathComponent, locale: locale)
             if case .refused = outcome { return }
             folder = dropped
         }
@@ -316,7 +316,7 @@ struct CollectionAutoFolderRow: View {
         WindowSheet.beginChoosing(panel) { urls in
             guard let granted = urls?.first else { return }
             Task { @MainActor in
-                await FolderAccessStore.report(await folderAccess.add(url: granted), locale: locale)
+                await FolderAccessStore.report(await folderAccess.add(url: granted), name: granted.lastPathComponent, locale: locale)
             }
         }
     }

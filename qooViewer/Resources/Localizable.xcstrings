@@ -2771,6 +2771,22 @@
         }
       }
     },
+    "%d book(s) were skipped because they’re in the Trash or are links or aliases." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d book(s) were skipped because they’re in the Trash or are links or aliases."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d 冊は、ゴミ箱の中にあるか、リンク・エイリアスだったので読み込みませんでした。"
+          }
+        }
+      }
+    },
     "“%@” can’t be used because it isn’t a book." : {
       "localizations" : {
         "en" : {

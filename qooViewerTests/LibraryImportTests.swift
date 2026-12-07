@@ -322,6 +322,21 @@ struct LibraryImportTests {
 
     // MARK: - 書誌メタデータ
 
+    @Test("読み込むときゴミ箱の中に在る本のメタデータは入れず、入れなかった数を結果に出す(同定の外の点検表の G12)")
+    func metadataOfATrashedBookIsCountedAsRefused() async throws {
+        let library = try InMemoryLibrary()
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("import-refused-metadata")
+        let trashed = try temporary.directory(".Trash").appendingPathComponent("volume.cbz")
+        try Data("x".utf8).write(to: trashed)
+        let entry = ExportedBookMetadataEntry(bookID: trashed.path, author: "著者", title: "題名", series: "", seriesIndex: "")
+
+        let summary = await library.apply(QooLibraryExportFile(metadata: [entry]), policies: .all(.merge))
+
+        #expect(summary.metadataImportedBooks == 0)
+        #expect(summary.metadataRefusedBooks == 1)
+    }
+
     @Test("メタデータは実ファイルが無くても取り込める")
     func metadataDoesNotNeedTheFile() async throws {
         let library = try InMemoryLibrary()

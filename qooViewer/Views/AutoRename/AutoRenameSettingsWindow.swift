@@ -613,7 +613,7 @@ private struct AutoRenameTargetRow: View {
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
             Task { @MainActor in
-                await FolderAccessStore.report(await folderAccess.add(url: url), locale: locale)
+                await FolderAccessStore.report(await folderAccess.add(url: url), name: url.lastPathComponent, locale: locale)
                 service.refreshAvailability()
             }
         }

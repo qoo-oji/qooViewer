@@ -499,7 +499,7 @@ final class FileBrowserActions {
             let folderAccess = self.folderAccess
             Task { @MainActor in
                 if let folderAccess {
-                    await FolderAccessStore.report(await folderAccess.add(url: granted), locale: locale)
+                    await FolderAccessStore.report(await folderAccess.add(url: granted), name: granted.lastPathComponent, locale: locale)
                 }
                 state.reload()
             }

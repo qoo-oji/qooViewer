@@ -83,8 +83,20 @@ extension FileBrowserActions {
     @discardableResult
     func createAutoRenameRule(for folder: URL) -> Task<Void, Never>? {
         guard allowsSaving, let store = autoRenameStore, let service = autoRenameService, let rule = store.addRule() else { return nil }
+        let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
         return Task { [weak self] in
-            _ = await service.addTarget(folder: folder, toRule: rule.id)
+            let result = await service.addTarget(folder: folder, toRule: rule.id)
+            // リンク・エイリアス・ゴミ箱の中は対象にできない。空の規則を残さず、理由を知らせる(2026-12-07、同定の外の点検表の G8 ――
+            // 以前は黙って空の規則を作って設定ウインドウを開いた)。
+            if case .refused(let refusal) = result {
+                store.removeRule(id: rule.id)
+                if let notice = CollectionStore.refusedRegistrationMessage([refusal], locale: locale) {
+                    self?.state?.showToast(notice)
+                } else {
+                    UserFeedback.beep()
+                }
+                return
+            }
             self?.openAutoRenameSettings(selecting: rule.id)
         }
     }

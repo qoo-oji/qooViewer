@@ -344,7 +344,7 @@ struct WelcomeView: View {
                 // 旗を確かめ直さずに済むように。PR #5 の 10 回目のレビュー)。
                 if creation.fromDrop, creation.fromShelf, autoFolder == creation.autoFolder,
                    !folderAccess.isPathCovered(autoFolder) {
-                    await FolderAccessStore.report(await folderAccess.add(url: autoFolder), locale: preferences.effectiveLocale)
+                    await FolderAccessStore.report(await folderAccess.add(url: autoFolder), name: autoFolder.lastPathComponent, locale: preferences.effectiveLocale)
                 }
             }
             // **ドロップで作ったときはパネルを出さない**(ユーザー指示 2026-09-09)。

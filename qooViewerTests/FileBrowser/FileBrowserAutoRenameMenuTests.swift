@@ -154,6 +154,18 @@ struct FileBrowserAutoRenameMenuTests {
         #expect(fixture.service.requestedRuleID == fixture.store.rules.first?.id)
     }
 
+    @Test("「このフォルダの規則を作成…」で登録が断られたら(ゴミ箱の中)、空の規則を残さず知らせる(同定の外の点検表の G8)")
+    func createRuleForATrashedFolderLeavesNoRule() async throws {
+        let fixture = try Fixture()
+        let library = try fixture.temporary.directory("library")
+        fixture.favorites.add(path: library.path)
+        let trashed = try fixture.temporary.directory("library/.Trash/inside")
+        let creating = try #require(fixture.actions.createAutoRenameRule(for: trashed))
+        await creating.value
+        #expect(fixture.store.rules.isEmpty, "断られたのに空の規則を残した")
+        #expect(fixture.service.requestedRuleID == nil)
+    }
+
     @Test("規則に足せないフォルダ(よく使う項目の外)は足さない")
     func ineligibleFolderIsRefused() async throws {
         let fixture = try Fixture()
