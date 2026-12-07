@@ -41,6 +41,15 @@ nonisolated enum BookmarkResolution {
         try? resolveOrThrow(data, purpose: purpose)
     }
 
+    /// 裏の解決を、呼び出し側のオプションで(同定の判定 ―― `FileJudgement.Context.resolutionOptions`。テストはスコープを外す)。
+    /// **繋ぎに行かない・画面を出さないは必ず足す**(オプションを組み替えても、電源の切れた NAS のダイアログ・ディスクイメージの
+    /// 付け直しが起きないように。CLAUDE.md「ブックマークは `BookmarkResolution` だけで解く」)。
+    static func resolveInBackground(_ data: Data, options: URL.BookmarkResolutionOptions) -> URL? {
+        var isStale = false
+        return try? URL(resolvingBookmarkData: data, options: options.union([.withoutUI, .withoutMounting]), relativeTo: nil,
+                        bookmarkDataIsStale: &isStale)
+    }
+
     /// 失敗の理由が要る所(BookLocationResolver)向け。
     static func resolveOrThrow(_ data: Data, purpose: Purpose = .background) throws -> URL {
         var isStale = false

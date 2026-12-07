@@ -323,18 +323,20 @@ struct WelcomeView: View {
             guard let created = collectionStore.createCollection(
                 name: name, in: library, items: pending
             ) else { return }
+            coverExtractor.enqueue(collectionStore.items(in: created, sort: .dateAddedAscending))
             if let autoFolder, let canonicalFolder {
                 collectionStore.setAutoFolder(canonicalFolder, for: created)
                 // 棚のフォルダを落として作ったときは、そのフォルダの許可も預ける(2026-09-27)。落としたフォルダにはドロップの
                 // 許可が付いているが、自動登録フォルダを走査するのは FolderAccessStore が覆う場所だけなので、預けないと
                 // 「アクセスを許可」待ちのまま止まっていた(docs/14 の「フォルダをドロップ → 権限も付いてくる」はこれで本当になる)。
                 // シートで別のフォルダへ変えたときは、そのフォルダの許可は付いてこないので預けない。
+                // 許可の追加は確かめを待つ(断れば警告も待つ)ので、表紙の抽出はその前に頼んである(待ちの後でコレクション・機能の
+                // 旗を確かめ直さずに済むように。PR #5 の 10 回目のレビュー)。
                 if creation.fromDrop, creation.fromShelf, autoFolder == creation.autoFolder,
                    !folderAccess.isPathCovered(autoFolder) {
                     await FolderAccessStore.report(await folderAccess.add(url: autoFolder), locale: preferences.effectiveLocale)
                 }
             }
-            coverExtractor.enqueue(collectionStore.items(in: created, sort: .dateAddedAscending))
             // **ドロップで作ったときはパネルを出さない**(ユーザー指示 2026-09-09)。
             // 入れたい本はドロップで渡し終えているので、そのうえで空の「本を追加」パネルが
             // 出るのは、棚を1つ作るたびに閉じるだけの手間が増えるということでしかない。

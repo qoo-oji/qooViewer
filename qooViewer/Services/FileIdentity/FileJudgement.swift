@@ -105,9 +105,7 @@ nonisolated enum FileJudgement {
         }
         // 2. ブックマーク。
         if let bookmark = probe.bookmark {
-            var isStale = false
-            if let resolved = try? URL(resolvingBookmarkData: bookmark, options: context.resolutionOptions, relativeTo: nil,
-                                       bookmarkDataIsStale: &isStale) {
+            if let resolved = BookmarkResolution.resolveInBackground(bookmark, options: context.resolutionOptions) {
                 let resolvedPath = FileIdentityChecks.canonicalPath(of: resolved) ?? MountTable.normalized(resolved.path)
                 if FileIdentityChecks.isInTrash(path: resolvedPath) { return .inTrash }
                 // 1 で見えなかったのに同じパスへ解けた(1 と 2 の間に戻ってきた、など)。在るものとして扱う。
