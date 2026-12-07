@@ -105,7 +105,12 @@ final class BookmarkStore: ObservableObject {
     private static let sortOptionDefaultsKey = "qooViewer.pref.bookmarkSortOption"
     private static let bookSortOptionDefaultsKey = "qooViewer.pref.bookmarkBookSortOption"
 
-    private let modelContext: ModelContext
+    /// 保存先の部品(SwiftData ―― 全件の読み出しと、保存の失敗の記録。2026-12-07、保存データの読み書きの共通化の段 1)。
+    /// 以前はここの保存がすべて `try?` で、失敗が黙って捨てられていた(仕様の V3)。
+    private let storage: SwiftDataStorage
+    private var modelContext: ModelContext { storage.context }
+    /// 直近の保存が失敗したときの文(`SwiftDataStorage.lastSaveErrorMessage`。画面には出さない)。
+    var lastSaveErrorMessage: String? { storage.lastSaveErrorMessage }
 
     /// Bookmarkの絞り込み無し全件フェッチ結果を、bookIDで引ける形にしたキャッシュ。
     /// bookmarks(forBookID:)等が呼ばれるたびにmodelContext.fetch()をやり直さずに済むようにする。
@@ -144,7 +149,7 @@ final class BookmarkStore: ObservableObject {
     weak var fileRecords: FileRecordStore?
 
     init(modelContext: ModelContext) {
-        self.modelContext = modelContext
+        self.storage = SwiftDataStorage(context: modelContext, ownerName: "BookmarkStore")
         self.sortOption = ItemSortOption(
             rawValue: UserDefaults.standard.string(forKey: Self.sortOptionDefaultsKey) ?? ""
         ) ?? .nameAscending
@@ -234,7 +239,7 @@ final class BookmarkStore: ObservableObject {
     /// bookID → その本のBookmark(順不同、EPUB自動取り込み分も含む)。
     private func bookmarksByBookID() -> [String: [Bookmark]] {
         if let cachedBookmarksByBookID { return cachedBookmarksByBookID }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<Bookmark>())) ?? []
+        let fetched = storage.all(Bookmark.self)
         let grouped = Dictionary(grouping: fetched, by: \.bookID)
         cachedBookmarksByBookID = grouped
         return grouped
@@ -329,7 +334,7 @@ final class BookmarkStore: ObservableObject {
             if let key = row.pageKey.flatMap({ repairs[$0] }) { row.pageKey = key }
         }
         // 行の増減も bookID の変化も無く、番号は本を開くときの resolveKeys が振り直すので、通知は出さない(backfill と同じ)。
-        try? modelContext.save()
+        storage.save("repairStalePageKeys()")
     }
 
     /// 行のある本の `bookID`(アプリ自身が移した本の付け替えの材料。BookRelocationPlan)。
@@ -354,7 +359,7 @@ final class BookmarkStore: ObservableObject {
             relocated += 1
         }
         guard relocated > 0 else { return 0 }
-        try? modelContext.save()
+        storage.save("applyBookRelocation()")
         // 鍵(bookID)を書き換えたので、仕分け済みのキャッシュは捨てて読み直す。
         cachedBookmarksByBookID = nil
         rebuildGroups()
@@ -446,7 +451,7 @@ final class BookmarkStore: ObservableObject {
             for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: currentOrderedKeys, persists: true
         )
         guard didChange else { return false }
-        try? modelContext.save()
+        storage.save("renumberBookmarks()")
         // 件数も updatedAt も変えない機械的な位置補正(「更新順」の並びを乱さない)。並びの基準になる番号が変わったので組み直す。
         rebuildGroups()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
@@ -520,7 +525,7 @@ final class BookmarkStore: ObservableObject {
         let bookmark = Bookmark(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name)
         modelContext.insert(bookmark)
         fileRecords?.adoptIfMissing(path: bookID, bookmark: nil, identifier: fileNodeIdentifier)
-        try? modelContext.save()
+        storage.save("addBookmark()")
         cacheInsertedBookmarks([bookmark], forBookID: bookID)
         rebuildGroups()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
@@ -570,7 +575,7 @@ final class BookmarkStore: ObservableObject {
         }
         guard !inserted.isEmpty else { return 0 }
         fileRecords?.adoptIfMissing(path: bookID, bookmark: nil, identifier: fileNodeIdentifier)
-        try? modelContext.save()
+        storage.save("addBookmarks()")
         cacheInsertedBookmarks(inserted, forBookID: bookID)
         rebuildGroups()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
@@ -603,7 +608,7 @@ final class BookmarkStore: ObservableObject {
         let bookID = bookmark.bookID
         bookmark.name = trimmed
         bookmark.updatedAt = Date()
-        try? modelContext.save()
+        storage.save("rename()")
         // 行の増減は無いためキャッシュはそのままでよいが、groupsのlatestUpdatedAt(並び替えに
         // 使う)が変わるため組み直す。
         rebuildGroups()
@@ -635,7 +640,7 @@ final class BookmarkStore: ObservableObject {
             changedCount += 1
         }
         guard changedCount > 0 else { return 0 }
-        try? modelContext.save()
+        storage.save("renameBookmarks()")
         rebuildGroups()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
         return changedCount
@@ -646,7 +651,7 @@ final class BookmarkStore: ObservableObject {
     func delete(_ bookmark: Bookmark) {
         let bookID = bookmark.bookID
         modelContext.delete(bookmark)
-        try? modelContext.save()
+        storage.save("delete()")
         cacheRemovedBookmarks([bookmark], forBookID: bookID)
         rebuildGroups()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
@@ -663,7 +668,7 @@ final class BookmarkStore: ObservableObject {
         var byBookID: [String: [Bookmark]] = [:]
         for bookmark in bookmarks { byBookID[bookmark.bookID, default: []].append(bookmark) }
         for bookmark in bookmarks { modelContext.delete(bookmark) }
-        try? modelContext.save()
+        storage.save("deleteRecording()")
         for (bookID, removed) in byBookID { cacheRemovedBookmarks(removed, forBookID: bookID) }
         rebuildGroups()
         for bookID in byBookID.keys {
@@ -698,7 +703,7 @@ final class BookmarkStore: ObservableObject {
             restoredByBookID[snapshot.bookID, default: []].append(bookmark)
         }
         guard !restoredByBookID.isEmpty else { return [] }
-        try? modelContext.save()
+        storage.save("restore()")
         for (bookID, inserted) in restoredByBookID { cacheInsertedBookmarks(inserted, forBookID: bookID) }
         rebuildGroups()
         for bookID in restoredByBookID.keys {
@@ -723,7 +728,7 @@ final class BookmarkStore: ObservableObject {
         for bookmark in matched {
             modelContext.delete(bookmark)
         }
-        try? modelContext.save()
+        storage.save("deleteAllBookmarks(forBookID:)")
         cacheRemovedBookmarks(matched, forBookID: bookID)
         rebuildGroups()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
@@ -737,8 +742,9 @@ final class BookmarkStore: ObservableObject {
     /// あることを示す。ViewerViewModel側は、userInfoに"bookID"が無い通知を「自分の本に
     /// 関わらず読み直す」信号として扱う(詳細はViewerViewModelのbookmarksChangeObserver参照)。
     func deleteAllBookmarks() {
+        // 一括削除が投げても保存はいつも呼ぶ(段 1 の前と同じ流れ ―― 2026-12-08 のレビュー R1-3。部品の `saveAfter` は投げたら保存しないので使わない)。
         try? modelContext.delete(model: Bookmark.self)
-        try? modelContext.save()
+        storage.save("deleteAllBookmarks()")
         // delete(model:)はSwiftDataにまとめて消させるため、どの行が消えたかを個別に追えない。
         // キャッシュは「空」として作り直す(LayoutStore.deleteAllLayoutDataと同じ考え方)。
         cachedBookmarksByBookID = [:]

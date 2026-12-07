@@ -25,6 +25,9 @@ TOKENS = [
     ("FetchDescriptor", r"\bFetchDescriptor\b"),
     ("ModelContext", r"\bModelContext\b"),
     ("modelContext", r"\bmodelContext\b"),
+    # 保存(2026-12-08、段 1 のレビュー R1-1)。`modelContext` の語の数だけでは、窓口の insert・delete が増えて --write したときに紛れた
+    # 保存を見分けられず、部品から借りた `storage.context.save()` は数える語が無く素通りした。名前に関わらず「…context.save(」を数える。
+    ("context.save(", r"\b\w*[cC]ontext\.save\("),
     ("@Query", r"@Query\b"),
     (".modelContainer(", r"\.modelContainer\("),
     ("UserDefaults.standard", r"\bUserDefaults\.standard\b"),

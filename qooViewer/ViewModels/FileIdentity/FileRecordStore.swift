@@ -18,7 +18,12 @@ import SwiftData
 /// メニューバーは読まないので `AppStores.allObjectWillChangePublishers` には足さない。
 @MainActor
 final class FileRecordStore: ObservableObject {
-    private let modelContext: ModelContext
+    /// 保存先の部品(SwiftData ―― 全件の読み出しと、保存の失敗の記録。2026-12-07、保存データの読み書きの共通化の段 1)。
+    /// 以前はここの保存がすべて `try?` で、失敗が黙って捨てられていた(仕様の V3)。
+    private let storage: SwiftDataStorage
+    private var modelContext: ModelContext { storage.context }
+    /// 直近の保存が失敗したときの文(`SwiftDataStorage.lastSaveErrorMessage`。画面には出さない)。
+    var lastSaveErrorMessage: String? { storage.lastSaveErrorMessage }
     /// パス → 記録。初めて要るときに表を 1 回読み、書き換えのたびに保つ。
     private var cachedIndex: [String: FileRecord]?
     /// パス → 判定の材料(パス・種類・ブックマーク)の値の写し。**索引と必ず一緒に保つ。** SwiftData の属性の読み出しは 1 回ごとに
@@ -130,7 +135,7 @@ final class FileRecordStore: ObservableObject {
     private var didRelease = false
 
     init(modelContext: ModelContext) {
-        self.modelContext = modelContext
+        self.storage = SwiftDataStorage(context: modelContext, ownerName: "FileRecordStore")
     }
 
     /// 裏の仕事が、手放した後のコンテナを読み書きしないようにする(**テストのための口**。AppStores.releaseResources から。
@@ -152,7 +157,7 @@ final class FileRecordStore: ObservableObject {
 
     private var index: [String: FileRecord] {
         if let cachedIndex { return cachedIndex }
-        let records = (try? modelContext.fetch(FetchDescriptor<FileRecord>())) ?? []
+        let records = storage.all(FileRecord.self)
         var built: [String: FileRecord] = [:]
         for record in records {
             // 1 パス 1 行を保つ(万一重なっていたら、新しいほうを残して古いほうを消す)。消すほうが許可なら、残すほうへ印を移す。
@@ -1064,7 +1069,7 @@ final class FileRecordStore: ObservableObject {
     /// 保存する(`register(_:saving: false)` でまとめて登録した後に呼ぶ)。
     func save() {
         saveCount += 1
-        try? modelContext.save()
+        storage.save("save()")
     }
 
     /// このストアが保存した回数(**テストのための口**。何冊もまとめて扱う経路が 1 冊ごとに保存していないかを数える ――

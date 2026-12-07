@@ -17,8 +17,11 @@ import QooMetaKit
 /// もう一方に反映されず静かに失敗する)。
 @MainActor
 final class BookMetadataStore: ObservableObject {
-    /// 共有の 1 つ(CLAUDE.md「SwiftData persistence」)。AppState が本を開いたときの読書位置の付け替えにも使う。
-    let modelContext: ModelContext
+    /// 保存先の部品(SwiftData ―― 全件の読み出しと、保存の失敗の記録。2026-12-07、保存データの読み書きの共通化の段 1)。
+    private let storage: SwiftDataStorage
+    /// 共有の 1 つ(CLAUDE.md「SwiftData persistence」)。AppState が本を開いたときの読書位置の付け替えにも使う
+    /// (公開をやめるのは段 2 ―― 読書位置の窓口を作るとき。仕様の表 D の D-26)。
+    var modelContext: ModelContext { storage.context }
 
     /// この起動の間に利用者が消した行(「メタデータを削除」・保存データの削除)。スマートライブラリはこれを作り直さない
     /// (docs/07 の約束。2026-09-22 の監査: 以前は自分がこの起動中に書いた本しか覚えておらず、削除の知らせで走った集め直しが
@@ -51,7 +54,7 @@ final class BookMetadataStore: ObservableObject {
     weak var fileRecords: FileRecordStore?
 
     init(modelContext: ModelContext) {
-        self.modelContext = modelContext
+        self.storage = SwiftDataStorage(context: modelContext, ownerName: "BookMetadataStore")
         registeredBookIDs = Set(metadataByBookID().keys)
     }
 
@@ -60,7 +63,7 @@ final class BookMetadataStore: ObservableObject {
     /// 指定したbookIDの登録済みメタデータ(未登録ならnil)。
     private func metadataByBookID() -> [String: BookMetadata] {
         if let cachedByBookID { return cachedByBookID }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<BookMetadata>())) ?? []
+        let fetched = storage.all(BookMetadata.self)
         var byBookID: [String: BookMetadata] = [:]
         byBookID.reserveCapacity(fetched.count)
         // 同じbookIDの行が万一複数あった場合は、フェッチ順で最初の1件を採用する
@@ -217,12 +220,7 @@ final class BookMetadataStore: ObservableObject {
         }
         guard !changedBookIDs.isEmpty else { return 0 }
 
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("upsertAll() failed for \(changedBookIDs.count) book(s): \(error)")
-        }
+        storage.save("upsertAll() for \(changedBookIDs.count) book(s)")
         // `registeredBookIDs` は写しの上で直してから 1 度だけ差し替える(`@Published` の集合へ 1 件ずつ入れると、そのたびに
         // 知らせが飛ぶ。2,207 件の初回登録でここだけ 76 ms だった ―― 2026-09-22 の 2 回目の監査の実測)。
         let byBookID = metadataByBookID()
@@ -388,12 +386,7 @@ final class BookMetadataStore: ObservableObject {
         let rows = bookIDs.compactMap { metadata(forBookID: $0) }.filter { !$0.didImportSourceMetadata }
         guard !rows.isEmpty else { return }
         for row in rows { row.didImportSourceMetadata = true }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("markSourceMetadataImported() failed for \(rows.count) book(s): \(error)")
-        }
+        storage.save("markSourceMetadataImported() for \(rows.count) book(s)")
     }
 
     /// ほかに覚えている理由の無い、ファイル名の読みだけの行を消す(`BookMetadata.isParsedOnly`。2026-09-22 の 2 回目の監査の 3)。
@@ -424,12 +417,7 @@ final class BookMetadataStore: ObservableObject {
             cachedByBookID?[row.bookID] = nil
             modelContext.delete(row)
         }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("pruneParsedOnlyRows() failed for \(targets.count) book(s): \(error)")
-        }
+        storage.save("pruneParsedOnlyRows() for \(targets.count) book(s)")
         registeredBookIDs.subtract(targets.map(\.bookID))
         revision &+= 1
         NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
@@ -467,12 +455,7 @@ final class BookMetadataStore: ObservableObject {
             count += 1
         }
         guard count > 0 else { return 0 }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("fillMissingFields() failed for \(count) book(s): \(error)")
-        }
+        storage.save("fillMissingFields() for \(count) book(s)")
         revision &+= 1
         NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
         return count
@@ -489,13 +472,7 @@ final class BookMetadataStore: ObservableObject {
 
     /// 全件削除(環境設定「リセット」タブ、およびJSONインポートの「置き換え」用)。
     func deleteAllMetadata() {
-        do {
-            try modelContext.delete(model: BookMetadata.self)
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("deleteAllMetadata() failed: \(error)")
-        }
+        storage.saveAfter("deleteAllMetadata()") { try modelContext.delete(model: BookMetadata.self) }
         // 一括削除はどの行が消えたかを個別に追えないため、キャッシュは「空」として作り直す
         // (LayoutStore.deleteAllLayoutDataと同じ理由)。
         cachedByBookID = [:]
@@ -533,12 +510,7 @@ final class BookMetadataStore: ObservableObject {
             relocated += 1
         }
         guard relocated > 0 else { return 0 }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("applyBookRelocation() failed: \(error)")
-        }
+        storage.save("applyBookRelocation()")
         // 鍵(bookID)を書き換えたので、辞書のキャッシュは捨てて読み直す。
         cachedByBookID = nil
         registeredBookIDs = Set(metadataByBookID().keys)
@@ -563,8 +535,8 @@ final class BookMetadataStore: ObservableObject {
 
     /// 直近のsave()が失敗した場合のエラーメッセージ(デバッグ用)。
     /// LayoutStore.lastSaveErrorMessageと同じ目的(try?で握りつぶさず、Console.appから
-    /// 追えるようにしておく)。
-    private(set) var lastSaveErrorMessage: String?
+    /// 追えるようにしておく)。2026-12-07(段 1)から保存先の部品(`SwiftDataStorage`)が持つ。
+    var lastSaveErrorMessage: String? { storage.lastSaveErrorMessage }
 
     private nonisolated static func makeBookmarkData(for url: URL) -> Data? {
         try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -596,12 +568,7 @@ final class BookMetadataStore: ObservableObject {
 
     /// - Parameter alsoChanging: `bookID` のほかに行が消えた・移った本(`allRecords()` の控えの差し替えの相手。通知は `bookID` だけ)。
     private func saveAndNotify(bookID: String, alsoChanging otherBookIDs: [String] = []) {
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("save() failed for bookID=\(bookID): \(error)")
-        }
+        storage.save("save() for bookID=\(bookID)")
         if metadataByBookID()[bookID] != nil {
             registeredBookIDs.insert(bookID)
         } else {
@@ -629,14 +596,5 @@ final class BookMetadataStore: ObservableObject {
         let byBookID = metadataByBookID()
         for bookID in bookIDs { records[bookID] = byBookID[bookID]?.record }
         cachedRecords = (revision, records)
-    }
-
-    private func logSaveFailure(_ detail: String) {
-        let message = "qooViewer: BookMetadataStore.\(detail)"
-        lastSaveErrorMessage = message
-        #if DEBUG
-        print(message)
-        #endif
-        NSLog("%@", message)
     }
 }

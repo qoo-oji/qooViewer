@@ -27,7 +27,9 @@ enum LayoutContentReplacementStatus: Equatable {
 /// bookmarksDidChangeと同じ考え方)。
 @MainActor
 final class LayoutStore: ObservableObject {
-    private let modelContext: ModelContext
+    /// 保存先の部品(SwiftData ―― 全件の読み出しと、保存の失敗の記録。2026-12-07、保存データの読み書きの共通化の段 1)。
+    private let storage: SwiftDataStorage
+    private var modelContext: ModelContext { storage.context }
 
     /// 「レイアウト情報がある本」のbookID一覧(4.1節の絞り込みドロップダウン用)。
     /// 本全体設定(BookLayoutSettings)が「実質的に空」(isBookLevelSettingEmpty)で、かつ
@@ -82,7 +84,7 @@ final class LayoutStore: ObservableObject {
     weak var fileRecords: FileRecordStore?
 
     init(modelContext: ModelContext, coverSourceStore: CollectionCoverSourceStore = .init()) {
-        self.modelContext = modelContext
+        self.storage = SwiftDataStorage(context: modelContext, ownerName: "LayoutStore")
         self.coverSourceStore = coverSourceStore
         rebuildLayoutBookIDs()
     }
@@ -91,7 +93,7 @@ final class LayoutStore: ObservableObject {
     /// 従来の`first { $0.bookID == bookID }`と同じくフェッチ順で最初の1件を採用する。
     private func settingsByBookID() -> [String: BookLayoutSettings] {
         if let cachedSettingsByBookID { return cachedSettingsByBookID }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<BookLayoutSettings>())) ?? []
+        let fetched = storage.all(BookLayoutSettings.self)
         var byBookID: [String: BookLayoutSettings] = [:]
         byBookID.reserveCapacity(fetched.count)
         for settings in fetched where byBookID[settings.bookID] == nil {
@@ -104,7 +106,7 @@ final class LayoutStore: ObservableObject {
     /// bookID → その本のPageLayoutOverride行(順不同)。
     private func overridesByBookID() -> [String: [PageLayoutOverride]] {
         if let cachedOverridesByBookID { return cachedOverridesByBookID }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<PageLayoutOverride>())) ?? []
+        let fetched = storage.all(PageLayoutOverride.self)
         let grouped = Dictionary(grouping: fetched, by: \.bookID)
         cachedOverridesByBookID = grouped
         return grouped
@@ -113,7 +115,7 @@ final class LayoutStore: ObservableObject {
     /// bookID → その本のPageRotationOverride行(順不同)。
     private func rotationsByBookID() -> [String: [PageRotationOverride]] {
         if let cachedRotationsByBookID { return cachedRotationsByBookID }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<PageRotationOverride>())) ?? []
+        let fetched = storage.all(PageRotationOverride.self)
         let grouped = Dictionary(grouping: fetched, by: \.bookID)
         cachedRotationsByBookID = grouped
         return grouped
@@ -277,12 +279,7 @@ final class LayoutStore: ObservableObject {
             relocated += 1
         }
         guard relocated > 0 else { return 0 }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            lastSaveErrorMessage = "qooViewer: LayoutStore.applyBookRelocation() failed: \(error)"
-        }
+        storage.save("applyBookRelocation()")
         // 鍵(bookID)を書き換えたので、辞書のキャッシュは捨てて読み直す。
         cachedSettingsByBookID = nil
         cachedExternalCoverRows = nil
@@ -335,7 +332,7 @@ final class LayoutStore: ObservableObject {
     func lastShownDisplaySettings(forBookID bookID: String)
         -> (readingDirection: ReadingDirection, displayMode: DisplayMode)?
     {
-        let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
+        let states = storage.all(BookReadingState.self)
         guard let state = states.first(where: { $0.bookID == bookID }) else { return nil }
         return (state.readingDirection, state.displayMode)
     }
@@ -700,7 +697,7 @@ final class LayoutStore: ObservableObject {
     /// - Returns: 掃除の仕事(テストが待つための口)。
     @discardableResult
     func sweepOrphanedShelfCoverImages() -> Task<Void, Never>? {
-        guard let all = try? modelContext.fetch(FetchDescriptor<BookLayoutSettings>()) else { return nil }
+        guard let all = storage.fetchAll(BookLayoutSettings.self) else { return nil }
         let names = Set(all.compactMap(\.shelfCoverImageFileName))
         let store = coverSourceStore
         return Task { await FileIO.perform(qos: .utility) { store.sweepOrphans(keeping: names) } }
@@ -860,7 +857,7 @@ final class LayoutStore: ObservableObject {
     func migrateCoverSeparation(
         storeImage: (String) -> String?
     ) -> (images: Int, pages: Int, completed: Bool) {
-        guard let all = try? modelContext.fetch(FetchDescriptor<BookLayoutSettings>()) else {
+        guard let all = storage.fetchAll(BookLayoutSettings.self) else {
             NSLog("%@", "qooViewer: LayoutStore.migrateCoverSeparation fetch failed")
             return (0, 0, false)
         }
@@ -887,13 +884,7 @@ final class LayoutStore: ObservableObject {
         }
         guard images + pages > 0 else { return (0, 0, true) }
         // 起動直後の一度きりなので、保存も通知もまとめて1回だけ(markAllCoversPendingと同じ判断)。
-        var completed = true
-        do {
-            try modelContext.save()
-        } catch {
-            completed = false
-            NSLog("%@", "qooViewer: LayoutStore.migrateCoverSeparation save failed: \(error)")
-        }
+        let completed = storage.save("migrateCoverSeparation()")
         NotificationCenter.default.post(name: .layoutDataDidChange, object: self)
         return (images, pages, completed)
     }
@@ -927,7 +918,7 @@ final class LayoutStore: ObservableObject {
             changedBookIDs.append(settings.bookID)
         }
         guard !changedBookIDs.isEmpty else { return }
-        try? modelContext.save()
+        storage.save("relocateExternalCovers()")
         NotificationCenter.default.post(name: .layoutDataDidChange, object: self)
     }
 
@@ -1331,19 +1322,10 @@ final class LayoutStore: ObservableObject {
     /// 残ったままだった、という可能性を切り分けるため、失敗時にログを残すようにする
     /// (saveAndNotifyのlastSaveErrorMessageのコメント参照)。
     func deleteAllLayoutData() {
-        do {
+        storage.saveAfter("deleteAllLayoutData()") {
             try modelContext.delete(model: PageLayoutOverride.self)
             try modelContext.delete(model: PageRotationOverride.self)
             try modelContext.delete(model: BookLayoutSettings.self)
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            let message = "qooViewer: LayoutStore.deleteAllLayoutData() failed: \(error)"
-            lastSaveErrorMessage = message
-            #if DEBUG
-            print(message)
-            #endif
-            NSLog("%@", message)
         }
         // 一括削除はdelete(model:)でSwiftDataに直接まとめて消させるため、どの行が消えたかを
         // 個別に追えない。キャッシュは「空」として作り直す(nilにして次回フェッチさせるのでも
@@ -1378,23 +1360,16 @@ final class LayoutStore: ObservableObject {
     /// 全ストアを単一のModelContext(modelContainer.mainContext)に統一している。真因だった
     /// @Attribute(.unique)は既に外してあるため、この統一自体が本コメントの不具合を再発させる
     /// ものではない)。
-    private(set) var lastSaveErrorMessage: String?
+    ///
+    /// 2026-12-07(保存データの読み書きの共通化の段 1)から、失敗の記録は保存先の部品(`SwiftDataStorage`)が持ち、5 つの窓口が同じ形で残す
+    /// (以前は ここと BookMetadataStore だけで、ほかの窓口は `try?` で捨てていた ―― 仕様の V3・R11)。
+    var lastSaveErrorMessage: String? { storage.lastSaveErrorMessage }
 
     private func saveAndNotify(bookID: String) {
         // 以前はここで無条件にキャッシュを捨てていたが、insert/delete箇所がその都度キャッシュへ
         // 差分を反映するようになったため不要になった(捨てると、この直後のrefreshLayoutBookID()と
         // 呼び出し元の続きの読み取りで、必ず全件フェッチが走り直してしまう)。
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            let message = "qooViewer: LayoutStore.save() failed for bookID=\(bookID): \(error)"
-            lastSaveErrorMessage = message
-            #if DEBUG
-            print(message)
-            #endif
-            NSLog("%@", message)
-        }
+        storage.save("save() for bookID=\(bookID)")
         refreshLayoutBookID(bookID)
         NotificationCenter.default.post(
             name: .layoutDataDidChange, object: self, userInfo: ["bookID": bookID]

@@ -31,3 +31,20 @@
 警告=エラーの `build-for-testing` と `check-all.sh` が通る。台帳: 済 227・該当しない 236・未 1,388。
 
 段 0 のレビューの終わりの条件(計画 §5): 台帳の表 B・C・E の範囲は、済・該当しない、または未で「(一部: …)(足りない: … ―― 段 N)」を書いたものだけ。この表は閉じた。
+
+## 段 1 のレビュー(2026-12-08)
+
+見たもの: 段 1 の差分(作業表 `db-access-stage1-worktable-2026-12-07.md`)を 1 つのエージェントが読むだけで点検した。問いは台帳の D:D-28・V:V3 の根拠、HEAD と比べた振る舞いの違い、
+変えた関数 × CLAUDE.md の決まり(メインの負担・1 つの `ModelContext`・CI の Xcode 26.6)、テスト 4 本が名前どおりか。問題なしと返ったもの: 5 つのストアに直の fetch・save が残っていない、
+`migrateCoverSeparation`・`deleteAllLayoutData`・`deleteAllMetadata`・`applyBookRelocation` の流れは同じ、文の形の変化で壊れる読み手は無い(読むのは `MetadataDraftStore` の `== nil` だけ)、
+メインの読み出し・保存の回数は同じ、`ModelContext` は増えていない、Sendable の心配は無い、テストは並べても揺れない。
+
+| # | 指摘 | 表のどのマスか | ユーザーデータに触れるか | 現実(事実) | 既存の仕組み | 同じ箇所の何回目か | 判定 | 影響範囲 |
+|---|---|---|---|---|---|---|---|---|
+| R1-1 | D-28 の根拠に挙げた直のアクセスの検査は、保存を数えていない(`modelContext` の語の数だけ)。`storage.context.save()` は数える語が無く素通りし、ストアの `insert`・`delete` が増えて `--write` するときに直の保存が紛れても見分けられない | D:D-28(済の根拠) | 触れない(落ちるのは失敗の記録だけ) | 今は 5 つのストアに直の保存は 0(grep)。後の段の書き間違いを止められないのは検査の作りの事実 | 検査 `check-persistence-access.sh` は語ごとの数を固定する作り | 1 回目 | 直す: 検査に「`…context.save(`」の語を足し、許可の残りに今の直の保存を並べる(5 つのストアは 0、部品は 1)。新しい直のアクセスではなく、数える語を足すだけ | `check-persistence-access.sh` の TOKENS・許可の残り(今ある直の保存の行が増える: ストアの外の窓口へ移す前の所 ―― 段 2〜4 で減る)。アプリのコードは変えない |
+| R1-2 | V3 の「足りない」に読書位置の窓口しか書いていない。窓口の外で同じデータを `try? modelContext.save()` している所(ViewerViewModel 7・BookRecordRelocator 1・BookSavedDataEraser 1・LibraryImportExportService 2・LibraryDataPruner 1)も失敗を黙って捨てたまま | V:V3 | 触れない | grep で確認(エージェントの行番号) | それらは表 D の D-1〜D-23 で段 2〜4 で窓口へ移す | 1 回目 | 直す: 台帳の V3 の根拠の「足りない」に書き足す(コードは変えない ―― 移すのは段 2〜4) | 台帳だけ |
+| R1-3 | `BookmarkStore.deleteAllBookmarks()` の流れが変わった: HEAD は一括削除が投げても保存を呼んだ(ほかの保存の失敗で残った変更も書いた)が、今は投げたら保存しない。作業表の「結果は同じ」は厳密には誤り | 仕様 R1(作り直しで見える結果を変えない ―― 変えるマスは §9 に並べたものだけ) | 触れうる(ブックマーク)が、一括削除と前の保存の両方が失敗したときだけ | ブックマークは必須の逆の関係を持たず一括削除が投げる道は見つかっていないが、起こせないとは確かめていない | ― | 1 回目 | 直す: HEAD と同じ流れに戻す(`try? delete(model:)` の後にいつも部品の保存)。§9 に無い変化は入れない | `BookmarkStore.deleteAllBookmarks()` だけ。知らせ・控えは変わらない |
+| R1-4 | 説明の文が実際と合わない: `SwiftDataStorage` の型コメント「『…LayoutStore.save() failed …』の形を今のまま保つ」・`save` の引数の例「"save() failed for bookID=…"」、作業表 §2 の BookMetadataStore の行「文は今のまま」(§5 の「語順が少し違う」と食い違う) | ―(文書) | 触れない | 文の形は「qooViewer: <窓口>.<操作> failed: <エラー>」 | ― | 1 回目 | 直す: コメントと作業表を実際の形に合わせる | コメント・作業表だけ |
+| R1-5 | `everyStoreClearsTheMessageAfterASuccessfulSave` は「消える」を示さない(新しいストアの文は最初から nil)。作業表 §1 の 4 の「成功で消えること」と V3 の根拠に挙げるには弱い。消えることを示すのは部品のテストだけ | V:V3(一部の根拠)・作業表 §1 の 4 | 触れない | ― | 5 つのストアの文は部品の値を返すだけで、消すのは部品(`saveRecordsFailureAndClearsOnSuccess` が確かめる) | 1 回目 | 直す: 作業表と台帳の言い方を「成功の後に文が残らない(消すのは部品 ―― 部品のテスト)」にし、テストの名前を言うことに合わせる | 作業表・台帳・テストの名前 |
+| R1-6 | `everyStoreRecordsItsSaveFailure` は頭の文(窓口の名前)だけを見ていて、どの操作で失敗したかを見ない(CollectionStore は作った時点の `ensureDefaultLibrary` で失敗を残すので、`createLibrary` の保存が部品を通らなくても通りうる) | V:V3・D:D-28 の根拠 | 触れない | 失敗する保存先では初めの失敗が残り、以後どの保存も失敗する(エージェントがコードで確かめた) | ― | 1 回目 | 直す: 各窓口の文に操作の名前(`addBookmark()`・`save() for bookID=`・`save() failed`・`save()`)まで入っていることを見る | テスト 1 本 |
+| R1-7 | `fetchAllReturnsEveryRowUnfiltered` は「読めなければ nil」の側を試していない | ― | 触れない | テストの名前はそれを言っていない。nil の側は HEAD と同じ `try?` の式 | ― | 1 回目 | 該当しない(指摘ではなく記述。振る舞いの変更は無い) | ― |

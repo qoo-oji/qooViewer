@@ -53,7 +53,12 @@ final class CollectionStore: ObservableObject {
     /// (saveAndNotifyのコメント参照)。値そのものは誰も読まない。
     @Published private(set) var revision: UInt64 = 0
 
-    private let modelContext: ModelContext
+    /// 保存先の部品(SwiftData ―― 全件の読み出しと、保存の失敗の記録。2026-12-07、保存データの読み書きの共通化の段 1)。
+    /// 以前はここの保存がすべて `try?` で、失敗が黙って捨てられていた(仕様の V3)。
+    private let storage: SwiftDataStorage
+    private var modelContext: ModelContext { storage.context }
+    /// 直近の保存が失敗したときの文(`SwiftDataStorage.lastSaveErrorMessage`。画面には出さない)。
+    var lastSaveErrorMessage: String? { storage.lastSaveErrorMessage }
     /// ファイル・フォルダの同定の記録(2026-12-06、計画の段 2)。本の実体の確かめ(`scheduleExistenceRefresh`)は、この表の判定
     /// (`FileRecordStore.scheduleJudgement`)を通す。登録した本は記録を必ず持つ(`insertItems` が作り、無ければ行から写す)。
     let fileRecords: FileRecordStore
@@ -117,7 +122,7 @@ final class CollectionStore: ObservableObject {
         isLibraryFeatureEnabled: Bool = true
     ) {
         self.isLibraryFeatureEnabled = isLibraryFeatureEnabled
-        self.modelContext = modelContext
+        self.storage = SwiftDataStorage(context: modelContext, ownerName: "CollectionStore")
         self.fileRecords = fileRecords
         self.coverStore = coverStore
         self.tileStore = tileStore
@@ -211,7 +216,7 @@ final class CollectionStore: ObservableObject {
         // 閉じた後のストアは何も持たない(下の 2 つも同じ。releaseResources の後に終わった仕事が、コンテナの無い文脈を読んで落ちない
         // ように ―― テストで、閉じた後に書き終えた表紙の抽出が `item(withID:)` から読んで落ちた。2026-12-06)。
         guard !didRelease else { return [] }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<BookLibrary>())) ?? []
+        let fetched = storage.all(BookLibrary.self)
         cachedLibraries = fetched
         return fetched
     }
@@ -219,7 +224,7 @@ final class CollectionStore: ObservableObject {
     private func allCollections() -> [BookCollection] {
         if let cachedCollections { return cachedCollections }
         guard !didRelease else { return [] }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<BookCollection>())) ?? []
+        let fetched = storage.all(BookCollection.self)
         cachedCollections = fetched
         return fetched
     }
@@ -228,7 +233,7 @@ final class CollectionStore: ObservableObject {
     func allItems() -> [CollectionItem] {
         if let cachedItems { return cachedItems }
         guard !didRelease else { return [] }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<CollectionItem>())) ?? []
+        let fetched = storage.all(CollectionItem.self)
         cachedItems = fetched
         return fetched
     }
@@ -252,7 +257,7 @@ final class CollectionStore: ObservableObject {
         )
         modelContext.insert(library)
         invalidateLookupCaches()
-        try? modelContext.save()
+        storage.save("ensureDefaultLibrary()")
         libraries = [library]
     }
 
@@ -898,7 +903,7 @@ final class CollectionStore: ObservableObject {
             // 1冊も入らなかった(ブックマークが作れない等)。作りかけの行を残さない。
             modelContext.delete(collection)
             invalidateLookupCaches()
-            try? modelContext.save()
+            storage.save("createCollection()")
             return nil
         }
         saveAndNotify()
@@ -2195,11 +2200,11 @@ final class CollectionStore: ObservableObject {
     /// で全件ぶん失敗し、フォルダのカスケードぶんしか消えなかった)。行をフェッチして1件ずつ消す。
     func deleteAll() {
         // コレクションの側からまとめて外してから消す(`deleteItems` のコメント。1 件ずつだと冊数 × コレクションの冊数)。
-        deleteItems((try? modelContext.fetch(FetchDescriptor<CollectionItem>())) ?? [])
-        for collection in (try? modelContext.fetch(FetchDescriptor<BookCollection>())) ?? [] {
+        deleteItems(storage.all(CollectionItem.self))
+        for collection in storage.all(BookCollection.self) {
             modelContext.delete(collection)
         }
-        for library in (try? modelContext.fetch(FetchDescriptor<BookLibrary>())) ?? [] {
+        for library in storage.all(BookLibrary.self) {
             modelContext.delete(library)
         }
         invalidateLookupCaches()
@@ -2234,7 +2239,7 @@ final class CollectionStore: ObservableObject {
     /// 「行が1つも無い」と見なして全カバーを消してしまう(監査で指摘 2026-09-09)。ここだけは
     /// キャッシュを通さずにフェッチして、失敗を区別する。
     func sweepOrphanedCovers() {
-        guard let items = try? modelContext.fetch(FetchDescriptor<CollectionItem>()) else { return }
+        guard let items = storage.fetchAll(CollectionItem.self) else { return }
         let ids = Set(items.map(\.id))
         let store = coverStore
         Task { await store.sweepOrphans(keeping: ids) }
@@ -2244,8 +2249,7 @@ final class CollectionStore: ObservableObject {
     /// CollectionTileImageStore.sweepOrphans参照)。**フェッチに失敗したら掃除しない**理由は
     /// sweepOrphanedCovers()と同じ。
     func sweepOrphanedTileImages() {
-        guard let collections = try? modelContext.fetch(FetchDescriptor<BookCollection>())
-        else { return }
+        guard let collections = storage.fetchAll(BookCollection.self) else { return }
         let ids = Set(collections.map(\.id))
         let store = tileStore
         Task { await store.sweepOrphans(keeping: ids) }
@@ -2724,7 +2728,7 @@ final class CollectionStore: ObservableObject {
     /// - Parameter isCoverResult: 抽出の結果(`.ready` / `.failed`)を書いただけか。そうなら通知に
     ///   `Notification.Name.collectionsDidChangeIsCoverResultKey` を付ける(抽出役の積み直しが読み飛ばす)。
     private func saveAndNotify(bookID: String? = nil, isCoverResult: Bool = false) {
-        try? modelContext.save()
+        storage.save(bookID.map { "save() for bookID=\($0)" } ?? "save()")
         // 抽出の結果(状態と比だけ)は本の並びを変えない。それ以外はすべて並びを変えうるものとして札の先頭の控えを捨てる
         // (`leadingItems` のコメント)。
         if !isCoverResult { advanceItemOrderRevision() }
