@@ -1064,6 +1064,8 @@ enum DebugStateDump {
 @MainActor
 final class DebugActionHolder {
     var actions: [String: (Any?) -> Void] = [:]
+    /// 読む口(`DebugScrollProbes.registerReader`)。持ち主と一緒に消える。
+    var readers: [String: () -> [String: Any]] = [:]
 }
 
 /// 一覧の見え方を制御口へ答える口(実機の検証で、開いた・切り替えた直後に目印の行がどこに見えるかを測るため。2026-11-29)。
@@ -1098,6 +1100,13 @@ enum DebugScrollProbes {
     }
 
     private static var actions: [String: WeakHolder] = [:]
+
+    /// 読む口を、操作と同じく一覧の持ち物に置いて登録する(閉包が一覧の状態を捕まえても、一覧が消えれば一緒に消える ―― `register` に
+    /// 直に渡すと、ここが閉じた窓の状態を持ち続ける。2026-12-07 の差分の点検)。
+    static func registerReader(_ name: String, in holder: DebugActionHolder, _ reader: @escaping () -> [String: Any]) {
+        holder.readers[name] = reader
+        providers[name] = { [weak holder] in holder?.readers[name]?() }
+    }
 
     static func registerAction(_ name: String, in holder: DebugActionHolder, _ action: @escaping (Any?) -> Void) {
         holder.actions[name] = action

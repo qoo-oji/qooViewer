@@ -1021,7 +1021,9 @@ struct BookmarkEditorView: View {
             // 制御口(実機で、選んだ本が付け替えに付いていくかを読む・選ぶ。2026-12-07、網羅表 B8)。読むのは選択の bookID だけ。
             .onAppear {
                 let selection = $selectedBookID
-                DebugScrollProbes.register("bookmarkEditor") { ["selectedBookID": selection.wrappedValue ?? NSNull()] }
+                DebugScrollProbes.registerReader("bookmarkEditor", in: debugActions) {
+                    ["selectedBookID": selection.wrappedValue ?? NSNull()]
+                }
                 DebugScrollProbes.registerAction("bookmarkEditor.select", in: debugActions) { value in
                     selection.wrappedValue = (value as? String).map(MountTable.normalized)
                 }
