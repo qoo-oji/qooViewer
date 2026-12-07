@@ -167,6 +167,8 @@ final class FolderAccessStore: ObservableObject {
         if !(RuntimeEnvironment.isRunningTests && defaults === UserDefaults.standard),
            let legacy = defaults.array(forKey: Self.defaultsKey) as? [Data] {
             fileRecords.adoptLegacyAccessGrants(legacy, isUsable: Self.legacyBookmarkIsUsable(mounts: MountTable.current()))
+            // **範囲外(意図してこのまま)**: 記録の保存の成否を見ずに箱を消す。保存が失敗する(ディスクが一杯・ストアの不具合)のはまれで、
+            // 失うのは付け直せる許可(アプリ内の情報)なので、成否を返す口は足さない(2026-12-07、PR #5 の振り分けの 11 回目)。
             defaults.removeObject(forKey: Self.defaultsKey)
         }
         // 判定が終わったら、状態を作り直し、ゴミ箱へ入った許可を閉じ、在ると分かった許可を開く(段 10)。

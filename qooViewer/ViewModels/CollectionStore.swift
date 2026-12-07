@@ -1097,6 +1097,11 @@ final class CollectionStore: ObservableObject {
         await FileIO.perform {
             var items: [PendingItem] = []
             var refused: [FileRegistration.Refusal] = []
+            // **範囲外(意図してこのまま)**: シークレットフォルダの照合は渡された綴りで行う(実体のパスで持つシークレットフォルダとは
+            // `PathSpellings` が写す)。写すのはよく使う項目の根のリンクだけで、それ以外のリンク越しの綴り(「フォルダへ移動」で打った
+            // パス)は照合から外れうる ―― 計画 §16-A1 で利用者と合意した範囲外。ファイルブラウザでリンクのフォルダを開くと実体のパスへ
+            // 移る(`FileBrowserActions.openLink`)ので、ふつうの操作ではリンク越しの綴りの本はここへ来ない(2026-12-07、PR #5 の振り分け
+            // docs/plans/pr5-review-triage-2026-12-07.md の 11 回目)。
             for url in urls where decidedNotSecret.contains(url.path) || !SecretFolderStore.isSecretAppWide(url) {
                 switch inspectForRegistration(url) {
                 case .made(let item): items.append(item)
