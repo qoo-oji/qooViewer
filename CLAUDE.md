@@ -516,7 +516,9 @@ switched off at run time** (Settings ▸ General ▸ "Enable Collections" — "E
 browser left, `WelcomeLibraryState.mode` is pinned to `.browser`), the library
 items leave the Home menu, the file browser context menu and the side panel, and the library-only background work stops —
 existence refresh, cover extraction and its launch preparation, auto-folder scanning and FSEvents, launch sweeps, the Home
-menu directory, collection reconciliation on book open. What stops and what deliberately does not (`BookRecordRelocator`,
+menu directory, the file browser's cover lookups and the launch missing-book check. Following moves is not library work but the
+shared identity procedure, so it keeps rewriting collection rows while off (2026-12-07, user decision: a feature switched off stops
+everything specific to it, and path following is not specific to any feature). What stops and what deliberately does not (`BookRecordRelocator`,
 saved-data import/export/cleanup, following a moved book on open — all four stores together, from the file record —
 and the "books this app knows" lookups behind Edit Metadata / Export / cleanup) is listed on `AppStores.applyLibraryFeature`;
 **new library-only work must check the flag there too**, and must not fetch `CollectionItem`s while it is off — what stays on

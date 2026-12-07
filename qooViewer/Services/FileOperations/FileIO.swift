@@ -45,10 +45,10 @@ nonisolated enum FileIO {
         _ body: @escaping @Sendable () throws -> T
     ) async throws -> T {
         let scope = Cancellation(parent: cancellation)
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
+        let result: Result<T, any Error> = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
                 submit {
-                    continuation.resume(with: Result { try Cancellation.withScope(scope) { try body() } })
+                    continuation.resume(returning: Result { try Cancellation.withScope(scope) { try body() } })
                 }
             }
         } onCancel: {
@@ -56,6 +56,9 @@ nonisolated enum FileIO {
             // body が走り出す前に旗が立つ経路も塞がっている。
             scope.request()
         }
+        // 待ちの口(テストのための口。差し込まれていなければ素通り ―― WaitGate の型コメント)。
+        await WaitGate.pass(.fileIO)
+        return try result.get()
     }
 
     /// 失敗しない処理向け。
@@ -77,7 +80,7 @@ nonisolated enum FileIO {
         _ body: @escaping @Sendable () -> T
     ) async -> T {
         let scope = Cancellation(parent: cancellation)
-        return await withTaskCancellationHandler {
+        let value = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 submit(qos: qos) {
                     continuation.resume(returning: Cancellation.withScope(scope) { body() })
@@ -86,6 +89,9 @@ nonisolated enum FileIO {
         } onCancel: {
             scope.request()
         }
+        // 待ちの口(テストのための口。差し込まれていなければ素通り ―― WaitGate の型コメント)。
+        await WaitGate.pass(.fileIO)
+        return value
     }
 
     /// 期限付きで待つ。**時間が来たら待つのをやめるだけで、I/O 自体は止まらない。**

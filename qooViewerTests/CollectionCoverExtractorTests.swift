@@ -55,7 +55,13 @@ struct CollectionCoverExtractorTests {
     }
 
     private func coverNumber(of item: CollectionItem, in library: InMemoryLibrary) async -> Int? {
-        guard let image = await library.collectionCovers.image(for: item.id) else { return nil }
+        await coverNumber(ofItemID: item.id, in: library)
+    }
+
+    /// `eventually` の閉包は Sendable なので、`CollectionItem`(`@Model`)ではなく id を捕まえる(2026-12-07、段 0 のレビュー ――
+    /// 警告=エラーのビルドで落ちた)。
+    private func coverNumber(ofItemID itemID: UUID, in library: InMemoryLibrary) async -> Int? {
+        guard let image = await library.collectionCovers.image(for: itemID) else { return nil }
         return PageColorReader.number(in: image)
     }
 
@@ -228,6 +234,26 @@ struct CollectionCoverExtractorTests {
         #expect(extractor.extractionAttemptCount == attemptsAfterFirst + 1)
         #expect(item.coverState == .ready)
         #expect(await coverNumber(of: item, in: library) == 2)
+    }
+
+    @Test("コレクション表紙を画像で指定すると(表紙の元画像の保管 → .layoutDataDidChange)、その画像で表紙を作り直す(db-access の表 E の F10。2026-12-07 段 0)")
+    func choosingAnImageCoverRedoesTheCover() async throws {
+        let library = try InMemoryLibrary(label: "cover-extractor-image")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "cover-extractor-image")
+        defer { withExtendedLifetime(suite) {} }
+        let temporary = try TemporaryDirectory("cover-extractor-image")
+        let url = try makeFolderBook(temporary)
+        let item = try register(url, in: library)
+        let extractor = makeExtractor(library, suite: suite)
+        defer { extractor.releaseResources() }
+        extractor.enqueue([item])
+        await extractor.waitUntilIdle()
+        #expect(await coverNumber(of: item, in: library) == 1)
+
+        _ = try await library.layouts.setShelfCoverImage(forBookID: item.bookID, anchors: .probe(url), data: PageImageFactory.jpeg(number: 5))
+        let itemID = item.id
+        #expect(await eventually { await self.coverNumber(ofItemID: itemID, in: library) == 5 })
     }
 
     @Test("表紙を指定していない本で 1 ページ目を除外すると、表紙を作り直す(2026-09-22 の監査)")

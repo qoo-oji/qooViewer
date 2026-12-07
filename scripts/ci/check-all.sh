@@ -34,6 +34,9 @@ run check-docs-links.sh
 run check-test-waits.sh
 run check-test-windows.sh
 run check-workflows.sh
+run check-persistence-access.sh
+# 段の途中は「未」のマスを数えるだけ。段 10(計画 docs/plans/db-access-plan-2026-12-07.md)で --allow-pending を外す。
+run check-db-access-ledger.py --allow-pending
 
 printf '\n'
 if [ "${#failed[@]}" -eq 0 ]; then

@@ -71,11 +71,29 @@ final class InMemoryLibrary {
     /// 上の 5 つの保存先。
     let backupDefaults: UserDefaults
     private let backupSuite: TestDefaultsPool.Lease
+    /// 失敗する保存先の作り物の置き場所(`allowsSave: false` のときだけ。手放すと消える)。
+    private let failingStoreDirectory: TemporaryDirectory?
 
-    init(label: String = "library") throws {
-        let configuration = ModelConfiguration(
-            schema: QooViewerApp.modelSchema, isStoredInMemoryOnly: true
-        )
+    /// - Parameter allowsSave: false なら、保存(`ModelContext.save()`)がいつも失敗する保存先にする(失敗する保存先の作り物 ――
+    ///   保存の失敗を窓口が記録するかを確かめる。計画 docs/plans/db-access-plan-2026-12-07.md の段 1・仕様 §9 の V3)。
+    init(label: String = "library", allowsSave: Bool = true) throws {
+        let configuration: ModelConfiguration
+        if allowsSave {
+            configuration = ModelConfiguration(schema: QooViewerApp.modelSchema, isStoredInMemoryOnly: true)
+            failingStoreDirectory = nil
+        } else {
+            // メモリの上のストアは allowsSave: false では開けない(読み取り専用で /dev/null を開こうとして失敗する ―― 2026-12-07 に実測)。
+            // 一時フォルダにストアを作ってから、読み取り専用で開き直す。
+            let directory = try TemporaryDirectory("failing-store-\(label)")
+            let url = directory.file("default.store")
+            do {
+                _ = try ModelContainer(
+                    for: QooViewerApp.modelSchema,
+                    configurations: [ModelConfiguration(schema: QooViewerApp.modelSchema, url: url)])
+            }
+            configuration = ModelConfiguration(schema: QooViewerApp.modelSchema, url: url, allowsSave: false)
+            failingStoreDirectory = directory
+        }
         container = try ModelContainer(for: QooViewerApp.modelSchema, configurations: [configuration])
         context = container.mainContext
         fileRecords = FileRecordStore(modelContext: context)

@@ -487,6 +487,84 @@ struct BookExportViewModelTests {
         #expect(viewModel.authorOverrides[book.id] == "架空の一")
     }
 
+    // MARK: - 保存データの読み書きの共通化の段 0 で固めたマス(db-access の台帳 C:U8・E の移動に付いていく画面。2026-12-07)
+
+    private func makeListingViewModel(_ env: Environment) -> StubExportViewModel {
+        let viewModel = StubExportViewModel(
+            bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts,
+            metadataStore: env.library.metadata, preferences: env.preferences)
+        viewModel.fileOperations = FileOperationService()
+        return viewModel
+    }
+
+    @Test("書き出しウインドウは、ほかの所の削除・読み込みの知らせで一覧を読み直し、消えた本のチェックを外す(C:U8 の E4・E8)")
+    func theListFollowsDeletionsAndImportsElsewhere() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let kept = try env.temporary.directory("kept")
+        try FixtureFolder.make(at: kept, pages: [.init("001.png", number: 1)])
+        let erased = try env.temporary.directory("erased")
+        try FixtureFolder.make(at: erased, pages: [.init("001.png", number: 1)])
+        #expect(env.library.bookmarks.addBookmark(bookID: kept.path, pageIndex: 0, name: "p"))
+        #expect(env.library.bookmarks.addBookmark(bookID: erased.path, pageIndex: 0, name: "p"))
+        let viewModel = makeListingViewModel(env)
+        viewModel.setPresented(true)
+        #expect(await eventuallyHere { Set(viewModel.rows.map(\.bookID)) == [kept.path, erased.path] })
+        viewModel.selectedBookIDs = [kept.path, erased.path]
+
+        // ほかの所(保存データの削除・ブックマークの編集)が消す。
+        env.library.bookmarks.delete(ids: Set(env.library.bookmarks.bookmarks(forBookID: erased.path).map(\.id)), bookIDs: [erased.path])
+        #expect(await eventuallyHere { viewModel.rows.map(\.bookID) == [kept.path] })
+        #expect(viewModel.selectedBookIDs == [kept.path])
+
+        // 読み込みが同じ知らせで足す。
+        let imported = try env.temporary.directory("imported")
+        try FixtureFolder.make(at: imported, pages: [.init("001.png", number: 1)])
+        await env.library.apply(
+            QooLibraryExportFile(metadata: [ExportedBookMetadataEntry(
+                bookID: imported.path, author: "架空の作者", title: "架空の題", series: "", seriesIndex: "")]),
+            policies: .all(.merge))
+        #expect(await eventuallyHere { viewModel.rows.map(\.bookID).contains(imported.path) })
+    }
+
+    @Test("書き出しウインドウは、付け替えの知らせ(.booksDidRelocate)を自分で受けてチェックと編集を付け替える(E の移動に付いていく画面の S3〜S7)")
+    func theWindowReceivesRelocationNotices() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let book = try env.temporary.directory("book-a")
+        try FixtureFolder.make(at: book, pages: [.init("001.png", number: 1)])
+        env.library.layouts.setReadingDirectionOverride(
+            for: MangaBook(id: book.path, title: "a", sourceURL: book, pages: []), .rightToLeft)
+        let viewModel = makeListingViewModel(env)
+        viewModel.setPresented(true)
+        #expect(await eventuallyHere { viewModel.rows.map(\.bookID) == [book.path] })
+        viewModel.selectedBookIDs = [book.path]
+        viewModel.titleOverrides[book.path] = "書き出し用の題"
+        let moved = env.temporary.file("book-b")
+
+        BookRelocationNotice.post(FileSystemChange(relocations: [.init(from: book, to: moved)]))
+
+        #expect(await eventuallyHere { viewModel.selectedBookIDs == [moved.path] })
+        #expect(viewModel.titleOverrides[moved.path] == "書き出し用の題")
+    }
+
+    @Test("書き出しウインドウで直した題・著者はメモリの上だけで、メタデータには書かない(C:U8 の E2)")
+    func editedTitlesAreNotWrittenToMetadata() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let viewModel = env.makeViewModel()
+        let book = env.book("book")
+        env.library.metadata.upsert(bookID: book.id, author: "架空の一", title: "架空の題", series: "", seriesIndex: "")
+        viewModel.prepareOpenBook(book)
+        viewModel.titleOverrides[book.id] = "書き出し用の題"
+        viewModel.authorOverrides[book.id] = "書き出し用の著者"
+        _ = await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
+
+        let record = try #require(env.library.metadata.record(forBookID: book.id))
+        #expect(record.values.title == "架空の題")
+        #expect(record.values.authors == ["架空の一"])
+    }
+
     @Test("書き出しウインドウのチェックと題・著者の編集は、本が付け替えられたら新しい bookID へ付いていく(TW-5)")
     func checksAndEditsFollowARelocatedBook() async throws {
         let env = try Environment()
@@ -527,5 +605,76 @@ struct BookExportViewModelTests {
         #expect(controller.resolvedCoverNames[book.id] == nil)
         await controller.refreshCoverName(forBookID: book.id)
         #expect(controller.coverDisplayName(forBookID: book.id) == "p3.jpg")
+    }
+
+    @Test("表紙の指定の窓口(CoverOverrideController)は、書き出し用のカバーのページ・外部の画像・切り出し位置を書く(db-access の台帳 C:U7:E2。2026-12-07 段 0)")
+    func theCoverControllerWritesPagesImagesAndAnchors() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let viewModel = env.makeViewModel()
+        let controller = viewModel.coverController
+        let book = env.book("book")
+
+        controller.setCover(forBookID: book.id, book: book, page: book.pages[1])
+        #expect(controller.coverPageKey(forBookID: book.id) == book.pages[1].sortKey)
+        #expect(env.library.layouts.coverOverrideBookIDs().contains(book.id))
+
+        let image = env.temporary.file("cover.png")
+        try PageImageFactory.png(number: 3).write(to: image)
+        #expect(await controller.setCoverFile(forBookID: book.id, fileURL: image))
+        #expect(env.library.layouts.bookLayoutSettings(forBookID: book.id)?.externalCoverPath != nil)
+
+        controller.setCropAnchor(forBookID: book.id, .end)
+        #expect(await eventuallyHere { env.library.layouts.bookLayoutSettings(forBookID: book.id)?.coverCropAnchor == .end })
+    }
+
+    @Test("ほかの所が本ごとの保存データを消すと(レイアウトの行ごと)、表紙の名前の控えを捨てる(db-access の台帳 C:U7:E4。2026-12-07 段 0)")
+    func coverNamesAreDroppedWhenTheRowIsDeletedElsewhere() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let viewModel = env.makeViewModel()
+        let controller = viewModel.coverController
+        let book = env.book("book")
+        env.library.layouts.setCoverPageKey(for: book, pageKey: "p1", displayName: "p1.jpg")
+        await controller.refreshCoverName(forBookID: book.id)
+        #expect(controller.coverDisplayName(forBookID: book.id) == "p1.jpg")
+
+        let eraser = BookSavedDataEraser(
+            collectionStore: env.library.collections, bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts,
+            metadataStore: env.library.metadata, modelContext: env.library.context,
+            pageListCache: BookPageListCache(directory: env.temporary.file("page-lists")))
+        await eraser.deleteAllData(forBookIDs: [book.id])?.value
+
+        #expect(controller.resolvedCoverNames[book.id] == nil)
+        await controller.refreshCoverName(forBookID: book.id)
+        #expect(controller.coverPageKey(forBookID: book.id) == nil)
+    }
+
+    @Test("書き出しの最中に届いた付け替えは控えておき、その本を書く直前に今の bookID で引き直す(db-access の台帳 C:U8:E5。2026-12-07 段 0)")
+    func relocationsDuringAnExportAreAppliedBeforeWriting() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let book = try env.temporary.directory("book-a")
+        try FixtureFolder.make(at: book, pages: [.init("001.png", number: 1)])
+        env.library.layouts.setReadingDirectionOverride(
+            for: MangaBook(id: book.path, title: "a", sourceURL: book, pages: []), .rightToLeft)
+        let viewModel = makeListingViewModel(env)
+        viewModel.setPresented(true)
+        #expect(await eventuallyHere { viewModel.rows.map(\.bookID) == [book.path] })
+        viewModel.selectedBookIDs = [book.path]
+        let destination = try env.temporary.directory("out")
+
+        // 書き出しの最初の待ち(出力先の片付け)で止め、その間に本を動かして付け替えを知らせる。
+        let gate = WaitGate()
+        let run = WaitGate.$current.withValue(gate) { Task { await viewModel.startExport(destinationFolder: destination) } }
+        #expect(await eventuallyHere { gate.heldCount == 1 })
+        let moved = env.temporary.file("book-b")
+        try FileManager.default.moveItem(at: book, to: moved)
+        BookRelocationNotice.post(FileSystemChange(relocations: [.init(from: book, to: moved)]))
+        gate.release()
+        await run.value
+
+        #expect(viewModel.failures.isEmpty, "\(viewModel.failures.map(\.message))")
+        #expect(viewModel.writtenTo.count == 1)
     }
 }

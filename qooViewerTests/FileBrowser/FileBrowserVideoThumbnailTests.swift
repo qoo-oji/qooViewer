@@ -242,6 +242,25 @@ struct FileBrowserVideoThumbnailTests {
         return warmer.lastReport
     }
 
+    @Test("先に作る役は、よく使う項目の変化(FavoriteLocationStore.$items)を受けて回り直す(db-access の表 E の K10。2026-12-07 段 0)")
+    func warmerFollowsFavoriteChanges() async throws {
+        let fixture = try warmerFixture("warm-favorites")
+        try fixture.video("a.mp4")
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let favorites = FavoriteLocationStore(defaults: suite.defaults)
+        let preferences = AppPreferences(defaults: suite.defaults)
+        preferences.fileBrowserFeatureEnabled = true
+        preferences.fileBrowserVideoThumbnailsEnabled = true
+        preferences.fileBrowserThumbnailCacheEnabled = true
+        let warmer = fixture.warmer()
+        warmer.connect(favorites: favorites, preferences: preferences)
+        #expect(warmer.lastReport == nil)
+
+        favorites.add(fixture.root)
+        #expect(await eventuallyHere { warmer.lastReport?.generated.map(\.lastPathComponent) == ["a.mp4"] })
+    }
+
     @Test("先に作る役: サブフォルダの動画まで作ってディスクに入れる。作り済みは次の掃引で飛ばす")
     func warmerGeneratesAndSkipsCached() async throws {
         let fixture = try warmerFixture("warm-basic")

@@ -260,6 +260,29 @@ struct FileSystemChangeTests {
         #expect(b.currentFolder?.path == fixture.root.appendingPathComponent("renamed").path, "戻るの履歴が古いパスのまま")
     }
 
+    @Test("ファイルブラウザの最後のフォルダ(K17)は、そのフォルダを出している窓が付いていったときだけ新しいパスに書き換わる(db-access の台帳 B:E5 の画面の状態。2026-12-07 段 0)")
+    func theLastFolderFollowsOnlyThroughAnOpenWindow() async throws {
+        let fixture = try Fixture("fs-change-last-folder")
+        let a = fixture.makeState()
+        a.navigate(to: fixture.leaf)
+        await a.settle()
+        a.makeVisibleWithoutWatching()
+        #expect(fixture.suite.defaults.string(forKey: "qooViewer.fileBrowser.lastFolderPath") == fixture.leaf.path)
+
+        let operator_ = fixture.makeState()
+        operator_.navigate(to: fixture.root)
+        await operator_.settle()
+        let target = try #require(operator_.entries.first { $0.url.lastPathComponent == "inner" })
+        await operator_.operations.rename(target, to: "renamed").value
+        await a.settle()
+        // 名前を変えた窓は root を出しているので最後に書いたのは root。leaf を出していた窓が付いていくと、その窓が書き直す。
+        let renamedLeaf = fixture.root.appendingPathComponent("renamed/leaf").path
+        #expect(a.currentFolder?.path == renamedLeaf)
+        #expect(await eventuallyHere {
+            fixture.suite.defaults.string(forKey: "qooViewer.fileBrowser.lastFolderPath") == renamedLeaf
+        })
+    }
+
     @Test("カットの記憶はアプリで 1 つ: 別のウインドウでペーストしても移動になり、どちらの一覧の淡色も下りる")
     func cutInOneWindowMovesWhenPastedInAnother() async throws {
         // 監査の M2: 以前はウインドウごとの記憶だったので、コピーになって元も先も残り、カットした側は淡色のままだった。

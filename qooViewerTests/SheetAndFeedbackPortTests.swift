@@ -122,6 +122,34 @@ struct SheetAndFeedbackPortTests {
         #expect(stack.undoTop == nil)
     }
 
+    private final class ShortfallOnlyStep: DataUndoStep {
+        var title: String { "step" }
+        func undo() -> DataUndoOutcome {
+            DataUndoOutcome(applied: false, shortfalls: [DataUndoShortfall(
+                id: UUID(), title: "Synthetic", path: "/tmp/synthetic.cbz", place: "Shelf", collectionID: UUID(), reason: .collectionGone)])
+        }
+        func redo() -> DataUndoOutcome { .failed }
+        func discard() {}
+    }
+
+    /// 段 0 のレビュー(docs/plans/db-access-review-triage-2026-12-07.md の R0-2 (g)、仕様の表 C-1 の U14 の E10)。1 件も戻せなくても、
+    /// 理由のある不足があれば鳴らさずに一覧で知らせる(`DataUndoStack.report`)。
+    @Test("1 件も戻せなくても理由のある不足があれば、ビープせずに一覧で知らせる")
+    func shortfallsWithNothingAppliedAreListedWithoutABeep() {
+        let stack = DataUndoStack()
+        stack.push(ShortfallOnlyStep())
+        let recorder = FeedbackRecorder()
+
+        UserFeedback.$recorder.withValue(recorder) {
+            stack.undo()
+        }
+
+        #expect(recorder.beeps.isEmpty)
+        let listed = stack.shortfallReport?.shortfalls.count
+        #expect(listed == 1)
+        #expect(stack.undoTop == nil)
+    }
+
     @Test("同じウインドウにシートが出ている間のパネルは、ビープしてキャンセルになる")
     func panelOverABusyWindowBeepsAndCancels() async throws {
         let window = TestWindows.window(size: NSSize(width: 320, height: 200), isShown: true)

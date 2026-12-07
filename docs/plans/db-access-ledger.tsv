@@ -1,0 +1,1854 @@
+# 保存データの読み書きの共通化の台帳(1 マス 1 行)。計画 docs/plans/db-access-plan-2026-12-07.md §2。
+# マスの一覧と「今の値」は scripts/ci/check-db-access-ledger.py --write が表から作る。手で書くのは「状態」と「根拠」だけ。
+マス	今の値	状態	根拠
+T01:通常の窓 × 通常の本:読む	する	未	
+T01:通常の窓 × 通常の本:書く・作る(利用者の操作・アプリの仕事とも)	する	未	
+T01:通常の窓 × 通常の本:消す(利用者の操作)	する	未	
+T01:通常の窓 × 通常の本:消す(アプリの仕事: 上限・掃除)	する	未	
+T01:通常の窓 × 通常の本:付け替え(本が動いた)	する	未	
+T01:シークレットウインドウ × どの本でも:読む	する(ジャンプ・保存済みのレイアウトで表示)	未	
+T01:シークレットウインドウ × どの本でも:書く・作る(利用者の操作・アプリの仕事とも)	本ごとの保存データ・コレクション・履歴・前回の本・ファイルブラウザの最後のフォルダと一括リネームの入力・よく使う項目・スマートライブラリの対象・シークレットフォルダの追加・ページ一覧とサムネイルのディスクキャッシュ(絵のキャッシュは読むのは許す)・母体の記録とスマートライブラリの一覧(シークレットウインドウだけで出している間): しない。書き込みの項目は淡色、淡色にできないキー・マウスはトーストで理由。**設定・画面の状態(K1・K2・K18 など)は書く**(本の記録ではない ―― 利用者の決定 2026-11-03)。許可は例外で書く	未	
+T01:シークレットウインドウ × どの本でも:消す(利用者の操作)	しない(淡色)	未	
+T01:シークレットウインドウ × どの本でも:消す(アプリの仕事: 上限・掃除)	開いた本の上限の整理はしない(ViewerViewModel.swift:696-710)	未	
+T01:シークレットウインドウ × どの本でも:付け替え(本が動いた)	アプリの中の移動・外で見つかった移動はする(窓に関わらない共通の層)。**本を開いたときの付け替え・鍵の直し・補完・記録の登録はしない**(AppState.swift:1659・1678-1679)	未	
+T01:通常の窓 × シークレットフォルダの本:読む	する	未	
+T01:通常の窓 × シークレットフォルダの本:書く・作る(利用者の操作・アプリの仕事とも)	開いた本: しない(上と同じ)。本を開かずに書く経路(コレクションへの登録・表紙の抽出・メタデータ生成の母体・スマートライブラリの一覧・ページ一覧のキャッシュ・ファイルブラウザの絵): しない	未	
+T01:通常の窓 × シークレットフォルダの本:消す(利用者の操作)	する(シークレットフォルダの設定の「既存の保存データの削除」)	未	
+T01:通常の窓 × シークレットフォルダの本:消す(アプリの仕事: 上限・掃除)	する	未	
+T01:通常の窓 × シークレットフォルダの本:付け替え(本が動いた)	する(付け替えは記録ではない ―― 網羅表 R11)	未	
+T01:通常の窓 × StackNest の本:読む	する	未	
+T01:通常の窓 × StackNest の本:書く・作る(利用者の操作・アプリの仕事とも)	しない(上と同じ)。保存データの読み込みでも外す	未	
+T01:通常の窓 × StackNest の本:消す(利用者の操作)	―	未	
+T01:通常の窓 × StackNest の本:消す(アプリの仕事: 上限・掃除)	―	未	
+T01:通常の窓 × StackNest の本:付け替え(本が動いた)	置き場所が無い本(`hasBrowsableLocation` = false)なので起きない	未	
+T01:通常の窓 × その場限りの本:読む	する	未	
+T01:通常の窓 × その場限りの本:書く・作る(利用者の操作・アプリの仕事とも)	しない	未	
+T01:通常の窓 × その場限りの本:消す(利用者の操作)	―	未	
+T01:通常の窓 × その場限りの本:消す(アプリの仕事: 上限・掃除)	―	未	
+T01:通常の窓 × その場限りの本:付け替え(本が動いた)	―	未	
+T02:ON:機能だけの仕事(画面・走査・抽出・機能だけの掃除)	走る	未	
+T02:ON:保存データを正しく保つ仕事(付け替え・削除・保存データを持つ本・JSON の書き出しと読み込み・すべてのデータの削除・掃除のウインドウ)	走る	未	
+T02:OFF(コレクション・スマートライブラリ・ファイルブラウザのそれぞれ):機能だけの仕事(画面・走査・抽出・機能だけの掃除)	止まる(画面が無いので書かない。コレクション OFF の間は `CollectionItem` を読まない)	未	
+T02:OFF(コレクション・スマートライブラリ・ファイルブラウザのそれぞれ):保存データを正しく保つ仕事(付け替え・削除・保存データを持つ本・JSON の書き出しと読み込み・すべてのデータの削除・掃除のウインドウ)	走る(コレクションの登録も外す・付け替える)	未	
+T03:アプリ:読む・書く保存先	実物の保存先	未	
+T03:アプリ:起動時の仕事	走る	未	
+T03:テストホスト:読む・書く保存先	テストが組み立てた保存先(`InMemoryLibrary`・専用の suite・一時フォルダ)。実物の保存先へ書かない。**今は例外がある**: 既定のグループを作る・表紙の移行と掃除、実物の置き場所のコレクション表紙・元画像・札・`.shared` のキャッシュ、`ContentView` が既定の `.standard` で作る窓ごとの状態(K17・K19)と前回の本(K9)、`.standard` を直に使う K3〜K5・K24〜K26 → §9 の V9	未	
+T03:テストホスト:起動時の仕事	走らない(`runsLaunchSweeps` = false。付け替えの配線もしない ―― `changeCenter` = nil)	未	
+A:S1:全	消える	未	
+A:S1:初	触れない	未	
+A:S1:JSON	入る	未	
+A:S1:追	付いていく(M2)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+A:S1:秘	書かない(開いた本 ―― `skipsPersistence`)	未	
+A:S1:試	メモリの上の SwiftData(`InMemoryLibrary`)	未	
+A:S1:版	`StoreSchemaGuard` の世代(全モデル共通)	未	
+A:S1:上限	保持冊数(既定 500、最大 2,000)を超えたら古い順	未	
+A:S2:全	消える	未	
+A:S2:初	触れない	未	
+A:S2:JSON	入る	未	
+A:S2:追	付いていく(ページの鍵も)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; PageKeyRelocationTests.swift.relocationRewritesPageKeysOfFolderBooks
+A:S2:秘	書かない	未	
+A:S2:試	〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕	未	
+A:S2:版	〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕	未	
+A:S2:上限	なし	未	
+A:S3:全	消える	未	
+A:S3:初	触れない	未	
+A:S3:JSON	入る	未	
+A:S3:追	付いていく	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+A:S3:秘	書かない	未	
+A:S3:試	〔同上: 〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕〕	未	
+A:S3:版	〔同上: 〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕〕	未	
+A:S3:上限	なし	未	
+A:S4:全	消える	未	
+A:S4:初	触れない	未	
+A:S4:JSON	入らない(コレクション表紙は別の zip)	未	
+A:S4:追	付いていく(外部のカバー画像のパスも ―― `relocateExternalCovers`)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+A:S4:秘	書かない(シークレットフォルダの本は `allowsCoverChanges`)	未	
+A:S4:試	〔同上: 〔同上: 〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕〕〕	未	
+A:S4:版	〔同上: 〔同上: 〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕〕〕	未	
+A:S4:上限	なし	未	
+A:S5a:全	消える	未	
+A:S5a:初	触れない	未	
+A:S5a:JSON	入らない	未	
+A:S5a:追	付いていく	未	
+A:S5a:秘	書かない	未	
+A:S5a:試	〔同上: 〔同上: 〔同上: 〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕〕〕〕	未	
+A:S5a:版	〔同上: 〔同上: 〔同上: 〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕〕〕〕	未	
+A:S5a:上限	なし	未	
+A:S5b:全	消える	未	
+A:S5b:初	触れない	未	
+A:S5b:JSON	入らない	未	
+A:S5b:追	付いていく	未	
+A:S5b:秘	書かない	未	
+A:S5b:試	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕〕〕〕〕	未	
+A:S5b:版	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕〕〕〕〕	未	
+A:S5b:上限	なし	未	
+A:S6:全	消える	未	
+A:S6:初	触れない	未	
+A:S6:JSON	入る	未	
+A:S6:追	付いていく	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+A:S6:秘	書かない	未	
+A:S6:試	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕〕〕〕〕〕	未	
+A:S6:版	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕〕〕〕〕〕	未	
+A:S6:上限	なし	未	
+A:S7:全	消える	未	
+A:S7:初	触れない	未	
+A:S7:JSON	入る	未	
+A:S7:追	付いていく	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+A:S7:秘	書かない	未	
+A:S7:試	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕〕〕〕〕〕〕	未	
+A:S7:版	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕〕〕〕〕〕〕	未	
+A:S7:上限	なし	未	
+A:S8a:全	消える	未	
+A:S8a:初	触れない	未	
+A:S8a:JSON	入る	未	
+A:S8a:追	付いていく	未	
+A:S8a:秘	書かない(シークレットフォルダの本は登録しない)	未	
+A:S8a:試	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕〕〕〕〕〕〕〕	未	
+A:S8a:版	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕〕〕〕〕〕〕〕	未	
+A:S8a:上限	なし	未	
+A:S8b:全	消える	未	
+A:S8b:初	触れない	未	
+A:S8b:JSON	入る	未	
+A:S8b:追	付いていく	未	
+A:S8b:秘	書かない	未	
+A:S8b:試	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕〕〕〕〕〕〕〕〕	未	
+A:S8b:版	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕〕〕〕〕〕〕〕〕	未	
+A:S8b:上限	母体に無いものを起動時に消す	未	
+A:S9:全	消える(表紙の F9 も)	未	
+A:S9:初	触れない	未	
+A:S9:JSON	入る	未	
+A:S9:追	付いていく(自動登録フォルダのパスも)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+A:S9:秘	書かない(淡色)	未	
+A:S9:試	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕〕〕〕〕〕〕〕〕〕	未	
+A:S9:版	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕〕〕〕〕〕〕〕〕〕	未	
+A:S9:上限	なし(見つからない本は尋ねる)	未	
+A:S10:全	消える(許可の印は箱で持ち越す)	未	
+A:S10:初	触れない	未	
+A:S10:JSON	入らない	未	
+A:S10:追	記録そのものが付いていく	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+A:S10:秘	開いた本の登録はしない	未	
+A:S10:試	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: メモリの上の SwiftData(`InMemoryLibrary`)〕〕〕〕〕〕〕〕〕〕〕	未	
+A:S10:版	〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: 〔同上: `StoreSchemaGuard` の世代(全モデル共通)〕〕〕〕〕〕〕〕〕〕〕	未	
+A:S10:上限	どこからも指されていない記録を起動時に消す	未	
+A:F1:全	消える	済	PersistenceCurrentListsTests.swift.fullResetDirectoriesToday; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:F1:初	触れない	未	
+A:F1:JSON	規則の差分だけ入る(スタンプ・以前の除外フォルダは入らない)	未	
+A:F1:追	持たない(以前の除外フォルダのパスは読むだけ)	未	
+A:F1:秘	―	未	
+A:F1:試	置き場所を注入(テストホストは一時フォルダ)	未	
+A:F1:版	版の欄なし。読めないときは隣へ写して既定から	未	
+A:F1:上限	なし	未	
+A:F2:全	消える	済	PersistenceCurrentListsTests.swift.fullResetDirectoriesToday; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:F2:初	―	未	
+A:F2:JSON	入らない	未	
+A:F2:追	―	未	
+A:F2:秘	―	未	
+A:F2:試	テストでは作らない	未	
+A:F2:版	―	未	
+A:F2:上限	―	未	
+A:F3:全	消える	済	PersistenceCurrentListsTests.swift.fullResetDirectoriesToday; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:F3:初	―	未	
+A:F3:JSON	入らない	未	
+A:F3:追	付いていく(`relocate(using:)`)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+A:F3:秘	シークレットフォルダの本を記録しない。シークレットウインドウだけで出ている間は書かない	未	
+A:F3:試	置き場所を注入(テストは保存しない)	未	
+A:F3:版	`version` 1。違えば空から	未	
+A:F3:上限	なし	未	
+A:F4:全	消える	済	PersistenceCurrentListsTests.swift.fullResetDirectoriesToday; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:F4:初	―	未	
+A:F4:JSON	入らない	未	
+A:F4:追	付け替えず、探し直す(次の保存で直る)	未	
+A:F4:秘	〔同上: シークレットフォルダの本を記録しない。シークレットウインドウだけで出ている間は書かない〕	未	
+A:F4:試	〔同上: 置き場所を注入(テストは保存しない)〕	未	
+A:F4:版	`version` 2。違えば使わない	未	
+A:F4:上限	なし	未	
+A:F5:全	消える	済	PersistenceCurrentListsTests.swift.fullResetDirectoriesToday; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:F5:初	―	未	
+A:F5:JSON	入らない	未	
+A:F5:追	付いていかない(鍵は本のパスの hash。古いものは容量の刈り込みで消える)	未	
+A:F5:秘	書きも読みもしない	未	
+A:F5:試	注入できる(`BookDiskCaches`)。**テストホストのアプリは実物の場所**	未	
+A:F5:版	`schemaVersion` 5	未	
+A:F5:上限	50MB	未	
+A:F6:全	消える	済	PersistenceCurrentListsTests.swift.fullResetDirectoriesToday; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:F6:初	―	未	
+A:F6:JSON	入らない	未	
+A:F6:追	付いていかない	未	
+A:F6:秘	書かない	未	
+A:F6:試	〔同上: 注入できる(`BookDiskCaches`)。**テストホストのアプリは実物の場所**〕	未	
+A:F6:版	鍵に世代	未	
+A:F6:上限	既定 OFF、200MB	未	
+A:F7:全	消える	済	PersistenceCurrentListsTests.swift.fullResetDirectoriesToday; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:F7:初	―	未	
+A:F7:JSON	入らない	未	
+A:F7:追	鍵が inode なので同じボリュームの中ではそのまま当たる	未	
+A:F7:秘	書かない(読むのは許す)	未	
+A:F7:試	〔同上: 〔同上: 注入できる(`BookDiskCaches`)。**テストホストのアプリは実物の場所**〕〕	未	
+A:F7:版	鍵に世代	未	
+A:F7:上限	既定 ON、200MB	未	
+A:F8:全	消える	済	PersistenceCurrentListsTests.swift.fullResetDirectoriesToday; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:F8:初	―	未	
+A:F8:JSON	入らない	未	
+A:F8:追	持たない(コレクションの id)	未	
+A:F8:秘	―	未	
+A:F8:試	注入できる。**テストホストのアプリは実物の場所**	未	
+A:F8:版	署名でファイル名が変わる	未	
+A:F8:上限	128MB、1 コレクション 2 枚	未	
+A:F9:全	消える	済	PersistenceCurrentListsTests.swift.fullResetDirectoriesToday; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:F9:初	―	未	
+A:F9:JSON	入らない	未	
+A:F9:追	持たない(本の行の id)	未	
+A:F9:秘	シークレットフォルダの本は取り出さない	未	
+A:F9:試	〔同上: 注入できる。**テストホストのアプリは実物の場所**〕	未	
+A:F9:版	分離の移行	未	
+A:F9:上限	上限なし。行の無いものを起動時に消す	未	
+A:F10:全	消える	済	PersistenceCurrentListsTests.swift.fullResetDirectoriesToday; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:F10:初	―	未	
+A:F10:JSON	入らない(別の zip)	未	
+A:F10:追	持たない(UUID)	未	
+A:F10:秘	表紙の指定(S4)と同じ	未	
+A:F10:試	〔同上: 〔同上: 注入できる。**テストホストのアプリは実物の場所**〕〕	未	
+A:F10:版	―	未	
+A:F10:上限	参照の無いものは隔離して 30 日後に消す	未	
+A:F11:全	終了時だけ消える(予約時は消さない ―― 終了までの置き換えが要る)	未	
+A:F11:初	―	未	
+A:F11:JSON	入らない	未	
+A:F11:追	持つが付いていかない(置き換えの最中だけの記録)	未	
+A:F11:秘	―	未	
+A:F11:試	注入できる。テストは別の場所	未	
+A:F11:版	―	未	
+A:F11:上限	空になったらファイルごと消す	未	
+A:F12:全	**範囲外**(次の起動で読み戻さない ―― §2)	未	
+A:F12:初	**範囲外**(次の起動で読み戻さない ―― §2)	未	
+A:F12:JSON	**範囲外**(次の起動で読み戻さない ―― §2)	未	
+A:F12:追	**範囲外**(次の起動で読み戻さない ―― §2)	未	
+A:F12:秘	**範囲外**(次の起動で読み戻さない ―― §2)	未	
+A:F12:試	**範囲外**(次の起動で読み戻さない ―― §2)	未	
+A:F12:版	**範囲外**(次の起動で読み戻さない ―― §2)	未	
+A:F12:上限	**範囲外**(次の起動で読み戻さない ―― §2)	未	
+A:―SwiftData のストアのファイル(`default.store` と `-wal`・`-shm`):全	ファイルごと消える	済	StoreRecoveryTests.swift.deletingTheStoreRemovesAllThreeFiles; StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders
+A:―SwiftData のストアのファイル(`default.store` と `-wal`・`-shm`):初	―	未	
+A:―SwiftData のストアのファイル(`default.store` と `-wal`・`-shm`):JSON	―	未	
+A:―SwiftData のストアのファイル(`default.store` と `-wal`・`-shm`):追	―	未	
+A:―SwiftData のストアのファイル(`default.store` と `-wal`・`-shm`):秘	―	未	
+A:―SwiftData のストアのファイル(`default.store` と `-wal`・`-shm`):試	テストはメモリの上	未	
+A:―SwiftData のストアのファイル(`default.store` と `-wal`・`-shm`):版	―	未	
+A:―SwiftData のストアのファイル(`default.store` と `-wal`・`-shm`):上限	―	未	
+A:―以前のスマートライブラリの一覧の置き場所(`Caches/SmartLibrary`):全	―	未	
+A:―以前のスマートライブラリの一覧の置き場所(`Caches/SmartLibrary`):初	―	未	
+A:―以前のスマートライブラリの一覧の置き場所(`Caches/SmartLibrary`):JSON	―	未	
+A:―以前のスマートライブラリの一覧の置き場所(`Caches/SmartLibrary`):追	―	未	
+A:―以前のスマートライブラリの一覧の置き場所(`Caches/SmartLibrary`):秘	―	未	
+A:―以前のスマートライブラリの一覧の置き場所(`Caches/SmartLibrary`):試	―	未	
+A:―以前のスマートライブラリの一覧の置き場所(`Caches/SmartLibrary`):版	―	未	
+A:―以前のスマートライブラリの一覧の置き場所(`Caches/SmartLibrary`):上限	―	未	
+A:K1:初	画面ごとの `keys(for:)` だけ消す。保存件数 2 つ・隠す 3 つ・サイドパネルの幅とモード・並べ替えなどは対象外(AP:1599-1626)	未	
+A:K1:JSON	入る(接頭辞)。読み込みは書いてあるキーだけ上書きし、保存件数 2 つは今より大きいときだけ(AP:1784-1785)	未	
+A:K1:追	持たない	未	
+A:K1:秘	判定なし(設定は窓に関わらず書く ―― シークレットウインドウの隠す 3 つ・並べ替えも書く)	未	
+A:K1:試	注入できる	未	
+A:K1:版・上限	数値は読むところで丸める(`storedDouble`)	未	
+A:K2:初	揃いごとに `allKeys` を消す	未	
+A:K2:JSON	入る(接頭辞)	未	
+A:K2:追	持たない	未	
+A:K2:秘	揃いを分ける(書かないのではなく別のキー)	未	
+A:K2:試	注入できる	未	
+A:K2:版・上限	丸めて読む	未	
+A:K3:初	表示言語を戻すと書き直す	未	
+A:K3:JSON	`AppleLanguages` は入らない、印は除外(表示言語そのものは K1 で入る)	未	
+A:K3:追	―	未	
+A:K3:秘	―	未	
+A:K3:試	一部(`defaults:` を受け取る関数と受け取らない読み口)	未	
+A:K3:版・上限	―	未	
+A:K4:初	対象外	未	
+A:K4:JSON	入る(接頭辞)	未	
+A:K4:追	―	未	
+A:K4:秘	―	未	
+A:K4:試	フォルダ単位の見立てで代える	未	
+A:K4:版・上限	―	未	
+A:K5:初	対象外	未	
+A:K5:JSON	入る(接頭辞)。読み込み後の読み直しは保存先が `.standard` のときだけ(LIES:744-746)	未	
+A:K5:追	―	未	
+A:K5:秘	―	未	
+A:K5:試	できない	未	
+A:K5:版・上限	―	未	
+A:K6a:初	対象外	未	
+A:K6a:JSON	入らない(`FolderBookmark` の印)	未	
+A:K6a:追	付いていく(`relocateAll`)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; PersistenceReviewTableAETests.swift.thePanelDirectoryFollowsAnInAppRename
+A:K6a:秘	判定なし	未	
+A:K6a:試	一部	未	
+A:K6a:版・上限	段 7 より前のブックマークは記録へ写さずに消す(`LastUsedFolderMemory.removeLegacyBookmarks` ―― AppStores.adoptLegacyAppBookmarks)	未	
+A:K6b:初	「レイアウト」で消える	未	
+A:K6b:JSON	入らない(`FolderBookmark` の印)	未	
+A:K6b:追	付いていく。同定の記録に登録	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; PersistenceReviewTableAETests.swift.theFixedExportFolderRegistersItsOwnRecordAndFollows
+A:K6b:秘	判定なし	未	
+A:K6b:試	一部	未	
+A:K6b:版・上限	段 7 より前のブックマークは、起動時の登録が作り直せないとき(許可の外)の予備に使ってから消す(`legacyFixedExportFolderBookmarks` ―― AppStores.registerFolderSettingsIfNeeded、`removeLegacyBookmarks`)	未	
+A:K7:初	モードごとに既定で上書き保存(消さない)	未	
+A:K7:JSON	入る(名指し)。読み込みはファイルに書いてあるキーだけを上書きする(ファイルに無いキーは今の値のまま ―― SettingsBackup.apply の説明)。読み直しで、保存先に無いキーは出荷時の割り当てになる	未	
+A:K7:追	―	未	
+A:K7:秘	―	未	
+A:K7:試	注入できる	未	
+A:K7:版・上限	スクロール量は丸めて読む	未	
+A:K8:初	―	未	
+A:K8:JSON	入らない	未	
+A:K8:追	付いていく(`relocate(using:)`)、判定で見つからない・ゴミ箱の中の行を落とす	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; CoverageMatrixTests.swift.trashingInTheAppAndUndoing; PersistenceReviewTableAETests.swift.historyDropsRowsTheJudgementFindsMissing
+A:K8:秘	書かない(`skipsPersistence`)、シークレットウインドウでは表示もしない	未	
+A:K8:試	注入できる	未	
+A:K8:版・上限	10〜200 件(既定 30)。旧ブックマークは記録へ写して消す	未	
+A:K9:初	―	未	
+A:K9:JSON	入らない	未	
+A:K9:追	付いていく	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+A:K9:秘	書かない・消さない	未	
+A:K9:試	一部	未	
+A:K9:版・上限	旧ブックマークは記録・削除のときに消す	未	
+A:K10:初	対象外	未	
+A:K10:JSON	入る(「ファイルブラウザ」カテゴリ。足す・上書き)	未	
+A:K10:追	付いていく。同定の記録に登録	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; PersistenceReviewTableAETests.swift.favoriteLocationsRegisterTheirOwnRecordAndFollow
+A:K10:秘	画面の `allowsSaving` で淡色	未	
+A:K10:試	注入できる	未	
+A:K10:版・上限	―	未	
+A:K11:初	対象外	未	
+A:K11:JSON	規則だけ入る(除外は入らない)	未	
+A:K11:追	規則の対象・除外とも付いていく(除外は記録を使わない)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+A:K11:秘	確認できず(画面側)	未	
+A:K11:試	注入できる	未	
+A:K11:版・上限	規則 20・対象 20・除外 2,000	未	
+A:K12:初	―	未	
+A:K12:JSON	入らない	未	
+A:K12:追	持つが付いていかない	未	
+A:K12:秘	判定なし	未	
+A:K12:試	注入できる	未	
+A:K12:版・上限	500 件	未	
+A:K13:初	対象外	未	
+A:K13:JSON	入る(足す・上書き)	未	
+A:K13:追	付いていく。同定の記録に登録	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; PersistenceReviewTableAETests.swift.smartLibraryTargetsRegisterTheirOwnRecordAndFollow
+A:K13:秘	サイドパネルの追加は断る。ほかの入口は確認できず	未	
+A:K13:試	注入できる	未	
+A:K13:版・上限	読める所だけ読む	未	
+A:K14:初	対象外(初期設定に戻しても記録が再開しないように接頭辞の外)	未	
+A:K14:JSON	「環境設定」カテゴリと一緒に入る。読み込みは足すだけ(上書きでも外さない)	未	
+A:K14:追	付いていく。同定の記録に登録	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; PersistenceReviewTableAETests.swift.secretFoldersRegisterTheirOwnRecordAndFollow
+A:K14:秘	画面で淡色。**秘密を守る約束そのもの**(失うと、その中の本を記録し始める)	未	
+A:K14:試	注入できる(テストホストは nil)	未	
+A:K14:版・上限	以前の除外フォルダを一度だけ移す	未	
+A:K15:初	―	未	
+A:K15:JSON	入らない	未	
+A:K15:追	中身は記録へ写して空にする	未	
+A:K15:秘	例外(書いてよい)	未	
+A:K15:試	テストホストは写さない	未	
+A:K15:版・上限	―	未	
+A:K16:初	―	未	
+A:K16:JSON	入らない	未	
+A:K16:追	―	未	
+A:K16:秘	―	未	
+A:K16:試	`defaults` を受け取る	未	
+A:K16:版・上限	消す所は無い	未	
+A:K17a:初	対象外	未	
+A:K17a:JSON	入らない	未	
+A:K17a:追	`lastFolderPath` は開いている窓が付いていったときだけ書き換わる(付け替えの並びに入っていない)	未	
+A:K17a:秘	書かない(FileBrowserState.swift:1530・1536)	未	
+A:K17a:試	一部	未	
+A:K17a:版・上限	―	未	
+A:K17b:初	対象外	未	
+A:K17b:JSON	入らない	未	
+A:K17b:追	持たない	未	
+A:K17b:秘	判定なし(書く)	未	
+A:K17b:試	一部	未	
+A:K17b:版・上限	大きさは丸める	未	
+A:K18:初	対象外	未	
+A:K18:JSON	入らない	未	
+A:K18:追	―	未	
+A:K18:秘	判定なし(ホームのモードもシークレットウインドウから書く ―― 利用者の決定 2026-11-03)	未	
+A:K18:試	注入できる	未	
+A:K18:版・上限	幅・大きさは丸める	未	
+A:K19:初	―	未	
+A:K19:JSON	入らない	未	
+A:K19:追	―	未	
+A:K19:秘	判定なし	未	
+A:K19:試	一部	未	
+A:K19:版・上限	丸める	未	
+A:K20a:初	対象外(接頭辞の外)	未	
+A:K20a:JSON	入らない	未	
+A:K20a:追	付いていく(`relocateBooksChangedWhileDisabled`)	未	
+A:K20a:秘	―	未	
+A:K20a:試	注入できる(テストホストは書かない)	未	
+A:K20a:版・上限	500 冊を超えたら全冊の作り直しの印	未	
+A:K20b:初	対象外	未	
+A:K20b:JSON	入らない	未	
+A:K20b:追	持たない	未	
+A:K20b:秘	―	未	
+A:K20b:試	一部(テストホストでも立つ ―― V9)	未	
+A:K20b:版・上限	済み印そのものが移行の仕組み	未	
+A:K21:初	―	未	
+A:K21:JSON	入らない	未	
+A:K21:追	―	未	
+A:K21:秘	―	未	
+A:K21:試	テストホストは nil	未	
+A:K21:版・上限	―	未	
+A:K22:初	―	未	
+A:K22:JSON	入らない	未	
+A:K22:追	―	未	
+A:K22:秘	―	未	
+A:K22:試	関数は保存先を受け取る	未	
+A:K22:版・上限	大きいほうを残す	未	
+A:K23:初	―	未	
+A:K23:JSON	入らない	未	
+A:K23:追	―	未	
+A:K23:秘	―	未	
+A:K23:試	実行の関数は保存先を受け取る	未	
+A:K23:版・上限	―	未	
+A:K24:初	―	未	
+A:K24:JSON	入らない	未	
+A:K24:追	―	未	
+A:K24:秘	主ウインドウだけが書く	未	
+A:K24:試	できない	未	
+A:K24:版・上限	―	未	
+A:K25:初	―	未	
+A:K25:JSON	入らない	未	
+A:K25:追	―	未	
+A:K25:秘	―	未	
+A:K25:試	できない	未	
+A:K25:版・上限	―	未	
+A:K26:初	―	未	
+A:K26:JSON	入らない	未	
+A:K26:追	―	未	
+A:K26:秘	―	未	
+A:K26:試	できない	未	
+A:K26:版・上限	―	未	
+A:K27:初	**範囲外**(AppKit が形と時期を決める ―― §2)	未	
+A:K27:JSON	**範囲外**(AppKit が形と時期を決める ―― §2)	未	
+A:K27:追	**範囲外**(AppKit が形と時期を決める ―― §2)	未	
+A:K27:秘	**範囲外**(AppKit が形と時期を決める ―― §2)	未	
+A:K27:試	**範囲外**(AppKit が形と時期を決める ―― §2)	未	
+A:K27:版・上限	**範囲外**(AppKit が形と時期を決める ―― §2)	未	
+A:K28:初	**範囲外**(アプリが永続化するものではない。Sparkle は外の部品で、保存の仕方を持つのは Sparkle ―― `SUFeedURL` を起動のたびに消すのは `AppUpdater` の設定の検査で、保存の窓口ではない)	未	
+A:K28:JSON	**範囲外**(アプリが永続化するものではない。Sparkle は外の部品で、保存の仕方を持つのは Sparkle ―― `SUFeedURL` を起動のたびに消すのは `AppUpdater` の設定の検査で、保存の窓口ではない)	未	
+A:K28:追	**範囲外**(アプリが永続化するものではない。Sparkle は外の部品で、保存の仕方を持つのは Sparkle ―― `SUFeedURL` を起動のたびに消すのは `AppUpdater` の設定の検査で、保存の窓口ではない)	未	
+A:K28:秘	**範囲外**(アプリが永続化するものではない。Sparkle は外の部品で、保存の仕方を持つのは Sparkle ―― `SUFeedURL` を起動のたびに消すのは `AppUpdater` の設定の検査で、保存の窓口ではない)	未	
+A:K28:試	**範囲外**(アプリが永続化するものではない。Sparkle は外の部品で、保存の仕方を持つのは Sparkle ―― `SUFeedURL` を起動のたびに消すのは `AppUpdater` の設定の検査で、保存の窓口ではない)	未	
+A:K28:版・上限	**範囲外**(アプリが永続化するものではない。Sparkle は外の部品で、保存の仕方を持つのは Sparkle ―― `SUFeedURL` を起動のたびに消すのは `AppUpdater` の設定の検査で、保存の窓口ではない)	未	
+A53:S1:O1	**直**: `ViewerViewModel.init`(絞り込み → 全件)・`ContentView.resolveLastActiveBookURLIfUnchanged`(全件)・`LayoutStore.lastShownDisplaySettings`(全件。書き出しのウインドウは本ごとに呼ぶ) | `ReadingStateStore` | 写し(辞書)を 1 回作り、以後は辞書を引くだけ。開くときの取り出しは今のまま(絞り込み → 見つからなければ写し)	未	
+A53:S1:O2	**直**: `KnownBooks.collect`・`collectWithoutFeatures`・`BookRecordRelocator.allReadingStates`(ファイルの変化の知らせのたび)・`SmartLibraryCatalog.gatherOnMain`・保存データの書き出し | `ReadingStateStore`(本の ID の集合・進み具合の値の写し) | 写しから。全件の読み出しは写しを作るときの 1 回	未	
+A53:S1:O3	**直**: `ViewerViewModel.init`(作る・指紋)・`persistState`(位置・表示設定)・`loadCurrentSpread`(最後のページの印)・保存データの読み込み | `ReadingStateStore` | 1 冊ぶん。保存は 0.4 秒のまとめ(今のまま)	未	
+A53:S1:O4	**直**: `BookSavedDataEraser`(まとめて。`.bookReadingStatesDidDelete` を出す)・`ViewerViewModel` の差し替え(知らせなし)・`discardReadingState`(知らせなし) | `ReadingStateStore`(M2 の削除から) | まとめて消して保存 1 回	未	
+A53:S1:O5	無い(すべてのデータの削除はストアのファイルごと) | 同じ | ―	未	
+A53:S1:O6	**直**: `BookRecordRelocator.relocateReadingStates`(アプリの中・外の移動と、`AppState` の開くとき) | `ReadingStateStore`(M2 から) | 写しから。保存 1 回	未	
+A53:S1:O7	付け替え: 上の O6 の中で `PageKeyRelocation`。古い鍵の直し: **しない**(レイアウト・ブックマークだけ) | 付け替えは同じ。直しは今のまま**しない**(R0 の (ii): 直すのは 2026-09-21 より前に移したフォルダの本の行だけで ―― PageKeyRelocation.repairs のコメント、鍵が合わない行は番号で開く既存の落ち方 ―― ViewerViewModel.swift:794-809) | ―	未	
+A53:S1:O8	補完の条件に入らない(読書位置だけの本は補完しない) | 同じ | ―	未	
+A53:S1:O9	**直**(全件) | `ReadingStateStore` | 写しから	未	
+A53:S1:O10	**直**(足す・上書き。途中で譲るたびに保存して取り直す) | `ReadingStateStore` | 譲るたびの保存は今のまま	未	
+A53:S1:O11	取り消せない(掃除のウインドウの確認文「取り消せません」) | 同じ | ―	未	
+A53:S1:O12	**直**: `LibraryDataPruner`(新しい行を作ったときだけ、古い順、開いている本を除く。知らせなし)。起動時の本でないフォルダの掃除(削除役から) | `ReadingStateStore`(上限)・M2(掃除) | 上限を超えたときだけ古い順に読む(今のまま)	未	
+A53:S1:O13	消したとき `.bookReadingStatesDidDelete`(削除役だけ)。表示設定が変わったとき `LayoutStore.lastShownDisplaySettingsDidChange`(ビューアが出す) | `ReadingStateStore` が出す(名前と userInfo は今のまま。出す契機は §9 の V2) | ―	未	
+A53:S2:O1	`BookmarkStore.bookmarks(forBookID:)`。**直**: `ViewerViewModel.init`・`reloadBookmarks`(全件) | `BookmarkStore` | 写しから(今のビューアは開くたび・知らせのたびに全件を読む)	未	
+A53:S2:O2	`BookmarkStore.groups`・`knownBookIDs` | 同じ | 同じ	未	
+A53:S2:O3	`addBookmark`・`addBookmarks`・`rename`・`renameBookmarks`。**直**: `ViewerViewModel.addBookmark(atIndex:)`・`importAutoTOCEntries`・`resolveKeys` の保存(init・`reloadBookmarks`) | `BookmarkStore` | 1 冊ぶん、保存 1 回	未	
+A53:S2:O4	`delete`・`deleteAllBookmarks(forBookID:)`・`deleteRecording`。**直**: `ViewerViewModel.init` の差し替えの後始末(次のコマで知らせ) | `BookmarkStore` | 同じ	未	
+A53:S2:O5	`deleteAllBookmarks()` | 同じ | ―	未	
+A53:S2:O6	`applyBookRelocation` | 同じ(M2 から) | 同じ	未	
+A53:S2:O7	付け替えの中で `PageKeyRelocation`、古い鍵の直し `repairStalePageKeys`、番号の振り直し `resolveKeys`(静的。保存は呼び出し側)・`renumberBookmarks` | `resolveKeys` の保存もストアの中へ | 同じ	未	
+A53:S2:O8	`backfillFileNodeIdentifier`(行があれば) | M2 の補完の 1 つの条件 | ―	未	
+A53:S2:O9・O10	ストアの関数で | 同じ | ―	未	
+A53:S2:O11	`deleteRecording` / `restore`(`DataUndoStack`) | 同じ | ―	未	
+A53:S2:O12	自動では消えない。差し替え検知で鍵の無い分だけ(ビューア、直) | `BookmarkStore` | ―	未	
+A53:S2:O13	`.bookmarksDidChange`(ストアとビューアが出す) | ストアだけが出す(名前・userInfo・出す契機は今のまま) | ―	未	
+A53:S3:消す(1 冊)	「レイアウトを削除」・差し替えの「破棄」・書き出し後・上書きの読み込みの前 = `discardPageLayout`。本ごとの保存データの削除 = `deleteLayoutRow`(行ごと)	未	
+A53:S3:JSON	入る	未	
+A53:S3:「知っている本」に数えるか(今)	数える(`layoutBookIDs`)	未	
+A53:S3:自動で消える	本でないフォルダの掃除	未	
+A53:S4:消す(1 冊)	`discardPageLayout` では残る。`deleteLayoutRow` で消える	未	
+A53:S4:JSON	入らない(`holdsNonExportedData`。コレクション表紙は別の zip)	未	
+A53:S4:「知っている本」に数えるか(今)	書き出し用のカバー・コレクション表紙は数える(`coverOverrideBookIDs`・`shelfCoverBookIDs`)。**切り出し位置だけの行は数えない**	未	
+A53:S4:自動で消える	参照の無い元画像は起動時に隔離してから消す(`sweepOrphanedShelfCoverImages`)	未	
+A53:S5:消す(1 冊)	`discardPageLayout` では補正は残り、印(取り込み済み)は消える	未	
+A53:S5:JSON	補正は入らない	未	
+A53:S5:「知っている本」に数えるか(今)	**数えない**(`isBookLevelSettingEmpty` は狭義の 3 項目だけを見る)	未	
+A53:S5:自動で消える	〔同上: 参照の無い元画像は起動時に隔離してから消す(`sweepOrphanedShelfCoverImages`)〕	未	
+A53:S6:消す(1 冊)	`discardPageLayout`・`deleteLayoutRow`	未	
+A53:S6:JSON	入る	未	
+A53:S6:「知っている本」に数えるか(今)	数える	未	
+A53:S6:自動で消える	〔同上: 〔同上: 参照の無い元画像は起動時に隔離してから消す(`sweepOrphanedShelfCoverImages`)〕〕	未	
+A53:S7:消す(1 冊)	〔同上: `discardPageLayout`・`deleteLayoutRow`〕	未	
+A53:S7:JSON	入る(`rotations`)	未	
+A53:S7:「知っている本」に数えるか(今)	数える	未	
+A53:S7:自動で消える	〔同上: 〔同上: 〔同上: 参照の無い元画像は起動時に隔離してから消す(`sweepOrphanedShelfCoverImages`)〕〕〕	未	
+E:`ViewerViewModel`(開いている本):S1	`.bookReadingStatesDidDelete` で書くのを止める	済	PersistenceViewerPinTests.swift.erasingSavedDataStopsTheOpenViewerWritingAndReloadsTheRest
+E:`ViewerViewModel`(開いている本):S2	`.bookmarksDidChange` で読み直す(自分の出したものは飛ばす)	未	(一部: PersistenceViewerPinTests.swift.bookmarksWrittenElsewhereReachTheOpenViewer)(足りない: 自分の出した知らせを飛ばすこと ―― V1 で変わるので段 3 で)
+E:`ViewerViewModel`(開いている本):S3〜S7	`.layoutDataDidChange` で読み直す	済	ViewerViewModelTests.swift.layoutChangesElsewhereAdvanceTheRevision; ViewerViewModelTests.swift.bookmarksOfExcludedPagesAreNotShownOnTheirNeighbors; ViewerViewModelTests.swift.inMemoryTogglesSurviveLayoutNotifications; PersistenceReviewTableAETests.swift.theOpenViewerRereadsS3S5AndS7WrittenElsewhere
+E:`ViewerViewModel`(開いている本):S8	`.bookMetadataDidChange` で題を出し直す	済	PersistenceViewerPinTests.swift.metadataChangesRebuildTheOpenViewersTitle
+E:`ViewerViewModel`(開いている本):S9	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:`BookmarkStore`(自分の写し):S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:`BookmarkStore`(自分の写し):S2	`.bookmarksDidChange`(ほかが出したもの)で全件を取り直す ―― **ビューアが直に書かなくなれば、ほかが出す所は無くなる**(§9 の V1)	済	ViewerViewModelTests.swift.bookmarksOfExcludedPagesAreNotShownOnTheirNeighbors
+E:`BookmarkStore`(自分の写し):S3〜S7	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:`BookmarkStore`(自分の写し):S8	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:`BookmarkStore`(自分の写し):S9	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:ブックマーク・レイアウトの編集(`BookmarkListView`・`BookLayoutEditorViewModel`・`BulkRenameBookmarksSheet`):S1	`lastShownDisplaySettingsDidChange` で最後の向きを読み直す(受けるのは `BookLayoutEditorViewModel` だけ ―― BookLayoutEditorViewModel.swift:197)	済	BookLayoutEditorTests.swift.anOpenEditorFollowsTheViewersReadingDirection
+E:ブックマーク・レイアウトの編集(`BookmarkListView`・`BookLayoutEditorViewModel`・`BulkRenameBookmarksSheet`):S2	ストアの `groups` / `bookmarks` を読む	未	(一部: BookLayoutEditorTests.swift.bookmarksAreMatchedByKeyAndRenumbered)(足りない: BookLayoutEditorTests.swift:265 matches the store's bookmarks(forBookID:) to editor rows, but only after the store's own renumber. Missing: BookmarkStore.groups (what BookmarkListView draws) is never asserted, and no test has another writer's change reach the list (views GUI only).)
+E:ブックマーク・レイアウトの編集(`BookmarkListView`・`BookLayoutEditorViewModel`・`BulkRenameBookmarksSheet`):S3〜S7	`.layoutDataDidChange`	済	BookLayoutEditorTests.swift.rowsFollowAPageOrderChangedElsewhere; PersistenceReviewTableAETests.swift.theLayoutEditorRereadsS4S6AndS7WrittenElsewhere
+E:ブックマーク・レイアウトの編集(`BookmarkListView`・`BookLayoutEditorViewModel`・`BulkRenameBookmarksSheet`):S8	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:ブックマーク・レイアウトの編集(`BookmarkListView`・`BookLayoutEditorViewModel`・`BulkRenameBookmarksSheet`):S9	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面:S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面:S2	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面:S3〜S7	`.layoutDataDidChange`	未	(一部: BookExportViewModelTests.swift.coverNamesAreDroppedWhenAnotherWindowChangesTheCover)(足りない: CoverOverrideController only: BookExportViewModelTests.swift:526 `#expect(controller.coverNameTaskID(forBookID: book.id) != taskID, ...)` after another writer's setCoverPageKey. CollectionDetailView:234 / CollectionGridView:171 / HomeInspectorBookView:111 / SmartLibraryPane:1162 `.onReceive(.layoutDataDidChange)` are views: GUI only.)
+E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面:S8	インスペクタ・スマートライブラリはストアを読む	未	(無し: GUI only: HomeInspectorBookView and SmartLibraryPane read BookMetadataStore in their bodies; no test. (The catalog's metadata path is the separate SmartLibraryCatalog:S8 cell.))
+E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面:S9	コレクションの画面が `revision` で描き直す(`CoverOverrideController` は `CollectionStore` を見ない)	未	(無し: GUI only: CollectionDetailView/CollectionGridView observe CollectionStore through @EnvironmentObject. CoverOverrideController does not observe CollectionStore at all (its own `revision`, CoverOverrideController.swift:73, is unrelated).)
+E:コレクション表紙の抽出(`CollectionCoverExtractor`):S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:コレクション表紙の抽出(`CollectionCoverExtractor`):S2	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:コレクション表紙の抽出(`CollectionCoverExtractor`):S3〜S7	`.layoutDataDidChange`(作り直すのは、表紙の列・表紙の指定の無い本のページ順と除外・向きが変わったときだけ。補正と書き出し用のカバーでは作り直さない ―― CollectionCoverExtractor.swift:98-108・676-700)	済	CollectionCoverExtractorTests.swift.changingTheCoverPageReExtractsButTheCropAnchorDoesNot; CollectionCoverExtractorTests.swift.excludingTheFirstPageRedoesTheCover; PersistenceReviewTableAETests.swift.theCoverExtractorRedoesOnPageOrderAndRotation
+E:コレクション表紙の抽出(`CollectionCoverExtractor`):S8	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:コレクション表紙の抽出(`CollectionCoverExtractor`):S9	`.collectionsDidChange`	済	PersistenceReceiverPinTests.swift.theCoverExtractorRefillsOnCollectionChanges
+E:ファイルブラウザのサムネイル(`FileBrowserThumbnailProvider`):S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:ファイルブラウザのサムネイル(`FileBrowserThumbnailProvider`):S2	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:ファイルブラウザのサムネイル(`FileBrowserThumbnailProvider`):S3〜S7	`.layoutDataDidChange`(作り直すのは表紙の列と表紙ページの向きが変わったときだけ。ほかは比べて捨てる ―― FileBrowserThumbnailProvider.swift:235-257)	済	FileBrowserThumbnailTests.swift.providerUsesShelfCoverOverrideForUnregisteredBooks; PersistenceReviewTableAETests.swift.theThumbnailProviderFollowsOnlyTheCoverPageRotation
+E:ファイルブラウザのサムネイル(`FileBrowserThumbnailProvider`):S8	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:ファイルブラウザのサムネイル(`FileBrowserThumbnailProvider`):S9	`$revision`	済	PersistenceReceiverPinTests.swift.theFileBrowserThumbnailProviderFollowsCollectionRevisions
+E:メタデータ生成(`MetadataGenerator`)・メタデータの編集(`MetadataEditorView`)・本の題名(`BookTitleResolver`)・サイドパネルの木(`SidePanelLibraryTreeModel`):S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:メタデータ生成(`MetadataGenerator`)・メタデータの編集(`MetadataEditorView`)・本の題名(`BookTitleResolver`)・サイドパネルの木(`SidePanelLibraryTreeModel`):S2	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:メタデータ生成(`MetadataGenerator`)・メタデータの編集(`MetadataEditorView`)・本の題名(`BookTitleResolver`)・サイドパネルの木(`SidePanelLibraryTreeModel`):S3〜S7	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:メタデータ生成(`MetadataGenerator`)・メタデータの編集(`MetadataEditorView`)・本の題名(`BookTitleResolver`)・サイドパネルの木(`SidePanelLibraryTreeModel`):S8	生成・編集・サイドパネルの木は `.bookMetadataDidChange`(生成は `metadataStore` が出したものだけ、`.bookMetadataUnlockedRowsRelocated` も ―― MetadataGenerator.swift:104・111)。本の題名は知らせを受けず、読むときに `revision` を鍵にする(BookTitleResolver.swift:44-51)	未	(一部: ExternalMoveTests.swift.relocatedUnlockedRowsAreReparsed; MetadataWorkspaceTests.swift.externalChangesAreApplied; MetadataWorkspaceTests.swift.pendingEditSurvivesUnrelatedNotifications)(足りない: Writer side only. ExternalMoveTests.swift:119 asserts .bookMetadataUnlockedRowsRelocated is posted, then calls generator.update() directly. The handler logic of MetadataEditorModel's .bookMetadataDidChange observer is reached by calling workspace.applyExternalChanges directly (MetadataWorkspaceTests.swift:451), not through the notice. Untested: MetadataGenerator's .bookMetadataDidChange subscription (MetadataGenerator.swift:104), BookTitleResolver's revision-keyed cache, and SidePanelLibraryTreeModel's .bookMetadataDidChange rebuild (:87). ―― メタデータの編集の受け口(MetadataEditorView)は画面の中(GUI だけ)。段 5 で)
+E:メタデータ生成(`MetadataGenerator`)・メタデータの編集(`MetadataEditorView`)・本の題名(`BookTitleResolver`)・サイドパネルの木(`SidePanelLibraryTreeModel`):S9	サイドパネルの木は `$revision`・`$libraries`(ほかに保存データでない `$locationByItemID`・`$fileDatesByItemID` も ―― SidePanelLibraryTreeModel.swift:76-83)	済	SidePanelLibraryTreeModelTests.swift.theTreeIsAValueCopyThatIgnoresCoverChanges; PersistenceReceiverPinTests.swift.theSidePanelTreeFollowsGroupChanges; PersistenceReviewTableAETests.swift.theSidePanelTreeRebuildsOnLibrariesAlone
+E:スマートライブラリの一覧(`SmartLibraryCatalog`):S1	知らせは無い。組み直すたびに全件を読む	済	SmartLibraryTests.swift.assembleUsesMetadataAndReading; PersistenceReceiverPinTests.swift.theSmartLibraryCatalogRebuildsOnMetadataReadingAndFolderChanges
+E:スマートライブラリの一覧(`SmartLibraryCatalog`):S2	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:スマートライブラリの一覧(`SmartLibraryCatalog`):S3〜S7	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:スマートライブラリの一覧(`SmartLibraryCatalog`):S8	`$revision`	済	PersistenceReceiverPinTests.swift.theSmartLibraryCatalogRebuildsOnMetadataReadingAndFolderChanges
+E:スマートライブラリの一覧(`SmartLibraryCatalog`):S9	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:シークレットフォルダの設定(`SecretFolderSettingsView`):S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:シークレットフォルダの設定(`SecretFolderSettingsView`):S2	`.bookmarksDidChange`	未	(無し: GUI only: view `.onReceive(.bookmarksDidChange)` → scheduleRecount (SecretFolderSettingsView.swift:107).)
+E:シークレットフォルダの設定(`SecretFolderSettingsView`):S3〜S7	`.layoutDataDidChange`	未	(無し: GUI only (SecretFolderSettingsView.swift:108).)
+E:シークレットフォルダの設定(`SecretFolderSettingsView`):S8	`.bookMetadataDidChange`	未	(無し: GUI only (SecretFolderSettingsView.swift:109).)
+E:シークレットフォルダの設定(`SecretFolderSettingsView`):S9	`.collectionsDidChange`(どれも「消せる保存データがあるか」を数え直す)	未	(無し: GUI only (SecretFolderSettingsView.swift:110-112, which also skips cover-result notices).)
+E:ホームメニュー(`HomeMenuDirectoryStore`)・メタデータの母体の記録(`AppStores`):S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:ホームメニュー(`HomeMenuDirectoryStore`)・メタデータの母体の記録(`AppStores`):S2	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:ホームメニュー(`HomeMenuDirectoryStore`)・メタデータの母体の記録(`AppStores`):S3〜S7	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:ホームメニュー(`HomeMenuDirectoryStore`)・メタデータの母体の記録(`AppStores`):S8	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:ホームメニュー(`HomeMenuDirectoryStore`)・メタデータの母体の記録(`AppStores`):S9	ホームメニューは `$revision`・`$libraries`(HomeMenuDirectoryStore.swift:38・41)、母体の記録は `$revision` だけ(AppStores.swift:703)	済	HomeMenuTests.swift.theDirectoryPublishesOnlyWhenNamesChange; AppStoresWiringTests.swift.metadataGenerationRecordsCollectionBooks; PersistenceReviewTableAETests.swift.theHomeMenuFollowsLibrariesAloneAndTheCorpusFollowsRevision
+E:移動に付いていく画面(書き出し・表紙の指定・取り消しの控え・「場所を指定…」・ブックマークの一覧・一括の名前の変更・メタデータの編集・インスペクタの欄):S1	`.booksDidRelocate`(`BookRelocationNotice`。付け替えが済んだ後に M2 が出す ―― 今の `BookRecordRelocator` と同じ)	未	(一部: BookRecordRelocatorTests.swift.relocatingPostsTheOldToNewNotice)(足りない: Writer side only. BookRecordRelocatorTests.swift:227 checks the notice arrives after the stores are rewritten, but only by reading bookmark rows. No receiver that holds reading-state bookIDs is tested. FileLocating.waitForRelocation (FileLocating.swift:293) is untested, and export's followRelocation is called directly. ―― 残りの受け手(「場所を指定…」・ブックマークの一覧・インスペクタの欄)は画面の中(GUI だけ)。段 5 で)
+E:移動に付いていく画面(書き出し・表紙の指定・取り消しの控え・「場所を指定…」・ブックマークの一覧・一括の名前の変更・メタデータの編集・インスペクタの欄):S2	`.booksDidRelocate`(`BookRelocationNotice`。付け替えが済んだ後に M2 が出す ―― 今の `BookRecordRelocator` と同じ)	未	(一部: BookRecordRelocatorTests.swift.relocatingPostsTheOldToNewNotice; DataUndoTests.swift.undoingABookmarkDeletionFollowsARelocation)(足りない: Writer timing is checked with bookmark rows (BookRecordRelocatorTests.swift:227). The DataUndo snapshot follows a posted BookRelocationNotice (DataUndoTests.swift:440). BookmarkListView:1011 / BulkRenameBookmarksSheet:107 `.onReceive(.booksDidRelocate)` are views: GUI only.)
+E:移動に付いていく画面(書き出し・表紙の指定・取り消しの控え・「場所を指定…」・ブックマークの一覧・一括の名前の変更・メタデータの編集・インスペクタの欄):S3〜S7	`.booksDidRelocate`(`BookRelocationNotice`。付け替えが済んだ後に M2 が出す ―― 今の `BookRecordRelocator` と同じ)	未	(一部: CoverageMatrixTests.swift.coverCropAnchorFollowsARelocationWhileWaiting; BookExportViewModelTests.swift.checksAndEditsFollowARelocatedBook; BookExportViewModelTests.swift.theWindowReceivesRelocationNotices)(足りない: 行のほかの受け手(「場所を指定…」・ブックマークの一覧・インスペクタの欄)は画面の中(GUI だけ)。段 5 で)
+E:移動に付いていく画面(書き出し・表紙の指定・取り消しの控え・「場所を指定…」・ブックマークの一覧・一括の名前の変更・メタデータの編集・インスペクタの欄):S8	`.booksDidRelocate`(`BookRelocationNotice`。付け替えが済んだ後に M2 が出す ―― 今の `BookRecordRelocator` と同じ)	未	(一部: MetadataWorkspaceTests.swift.aRelocatedBookKeepsItsSelectionAndUndo; MetadataWorkspaceTests.swift.writesBeforeTheListCatchesUpGoToTheNewBookID; BookExportViewModelTests.swift.checksAndEditsFollowARelocatedBook)(足りない: All of these call followRelocation directly (MetadataWorkspaceTests.swift:525). MetadataEditorModel's subscription (MetadataEditorView.swift:344) is untested; HomeInspectorMetadataSection.swift:191 is a view: GUI only.)
+E:移動に付いていく画面(書き出し・表紙の指定・取り消しの控え・「場所を指定…」・ブックマークの一覧・一括の名前の変更・メタデータの編集・インスペクタの欄):S9	`.booksDidRelocate`(`BookRelocationNotice`。付け替えが済んだ後に M2 が出す ―― 今の `BookRecordRelocator` と同じ)	未	(一部: CoverageMatrixTests.swift.undoingACollectionRemovalFollowsARelocation; CoverageMatrixTests.swift.undoingCollectionAndHistoryDeletionsFollowsARelocation)(足りない: Undo snapshots are covered end to end (real rename → relocator → notice → DataUndo; CoverageMatrixTests.swift:423, :448). The other receivers in the row (FileLocating.waitForRelocation, views) are untested. ―― 残りの受け手(「場所を指定…」・ブックマークの一覧・インスペクタの欄)は画面の中(GUI だけ)。段 5 で)
+E:K1	`@Published`・`objectWillChange`、`recentFilesLimitDidChange`(`.standard` のときだけ) | 画面全般、メニューバー(`AppStores`)、`MissingFolderSettings`、`RecentFilesStore.applyLimit`	未	(無し: MissingFolderSettings is tested only by calling refresh() directly (FolderSettingIdentityTests). recentFilesLimitDidChange is posted only when sharesGlobalState (AppPreferences.swift:687), so tests cannot reach it. The menu bar refresh (AppStores.allObjectWillChangePublishers) is untested, and the screens are GUI only.)
+E:K6	`LastUsedFolderMemory.didRelocate` | `LayoutSettingsView`・`BookExportFormatSettingsView`	未	(一部: FolderMemoryTests.swift.aMovedDestinationIsFollowed)(足りない: Writer side only: FolderMemoryTests.swift:111 counts LastUsedFolderMemory.didRelocate. The receivers LayoutSettingsView:60 and BookExportFormatSettingsView:99 are views: GUI only.)
+E:K7	`@Published`・`objectWillChange` | メニューバー(`AppStores`)	未	(無し: No test of the menu bar re-render (MenuBarMenuRefresher over AppStores.allObjectWillChangePublishers) on KeyBindingStore/RecentFilesStore changes. ―― 画面の中(GUI だけ)。段 5 で口を作ってから)
+E:K10	`@Published items` | `AutoRenameService`・`FileBrowserVideoThumbnailWarmer`・`AppStores`	未	(一部: AutoRenameServiceTests.swift.outsideFavoritesPausesUntilReAdded; FileBrowserVideoThumbnailTests.swift.warmerFollowsFavoriteChanges; PersistenceReceiverPinTests.swift.appStoresFollowFolderSettingChanges)(足りない: 綴りの対応表(PathSpellings)の受け口は、アプリで 1 つの表のとき(isAppWide)だけ張る ―― 段 7 で注入できるようにしてから)
+E:K11	`@Published`(受け手が購読するのは `$rules` だけ。`$excludedPaths` を購読する受け手は無い ―― AutoRenameService.swift:150・AppStores.swift:313) | `AutoRenameService`・`AppStores`	済	AutoRenameServiceTests.swift.ruleChangesReachTheRunningService; PersistenceReceiverPinTests.swift.appStoresFollowFolderSettingChanges; PersistenceReviewTableAETests.swift.missingFolderSettingsFollowRuleChangesAlone
+E:K13	`@Published` | `SmartLibraryCatalog`・`AppStores`	済	PersistenceReceiverPinTests.swift.theSmartLibraryCatalogRebuildsOnMetadataReadingAndFolderChanges; PersistenceReceiverPinTests.swift.appStoresFollowFolderSettingChanges
+E:K14	`@Published`・`SecretFolderStore.didChange` | `MetadataGenerator`・`SmartLibraryCatalog`・`MetadataEditorView`・`AppStores`	未	(一部: PersistenceReceiverPinTests.swift.theGeneratorRerunsOnSecretFolderChanges; SecretFolderTests.swift.persistsAndFollowsRenames)(足りない: SmartLibraryCatalog・MetadataEditorView・AppStores の受け手 ―― 画面の受け手は段 5 で口を作ってから)
+E:K25・K26(`@AppStorage`)	SwiftUI が外からの変更も拾う | 環境設定・リソースモニタ	未	(無し: GUI only (@AppStorage in SettingsView / ResourceMonitorView).)
+E:F1	`rulesDidChange`(規則の hash が変わったとき) | `MetadataGenerator`	済	PersistenceReceiverPinTests.swift.theGeneratorRerunsOnRuleChanges
+E:F3	`changes`(ファイルを書き終える前に出る) | `MetadataGenerator`	済	PersistenceReceiverPinTests.swift.theGeneratorRunsOnCorpusChanges
+E:F4	`@Published books`・`revision` | スマートライブラリの画面	未	(一部: SmartLibraryTests.swift.aRenameInsideATargetFolderIsPickedUp; SmartLibraryTests.swift.featureSwitchStopsAndRestarts)(足りない: Writer side only: catalog.books updates (SmartLibraryTests.swift:1083). The screen's `.onChange(of: catalog.revision)` → state.update(books:) (SmartLibraryPane.swift:70) is GUI only; SmartLibraryViewState.update itself is tested directly.)
+E:F9	持ち主は知らせない(抽出役が `collectionStore.setCoverReady` を呼ぶ) | `CollectionStore` の `revision`	済	CollectionCoverExtractorTests.swift.aReadableBookGetsItsCoverExtracted; HomeMenuTests.swift.theDirectoryPublishesOnlyWhenNamesChange; PersistenceReceiverPinTests.swift.theCoverExtractorRefillsOnCollectionChanges
+E:F10	持ち主は知らせない(`LayoutStore` が `.layoutDataDidChange`) | 表 E の上の受け手	未	(一部: CollectionCoverExtractorTests.swift.choosingAnImageCoverRedoesTheCover)(足りない: ほかの受け手(表紙の指定の名前の控え・ファイルブラウザの絵・画面)は、画面の中のものが GUI だけ ―― 段 5 で)
+B:E1a:S1	作る(表示設定は環境設定の既定、指紋を記録。保存は 0.4 秒のまとめか自動保存 ―― VVM:749-771)。最初の見開きの後で保持冊数の上限を見る(VVM:1303-1312)	未	(一部: FirstOpenDefaultsTests.swift.aNewBookOpensWithTheDefaults; PersistenceViewerPinTests.swift.aFirstOpenRecordsTheFingerprint; PersistenceViewerPinTests.swift.theRetentionLimitRunsOnlyForNewRowsAndSilently)(足りない: 0.4 秒のまとめの保存 ―― 段 2 で読書位置の窓口へ移すときにテストする)
+B:E1a:S2	EPUB の目次・PDF のアウトラインを、ブックマークが無いときだけ取り込む(VVM:2441-2481)	済	PersistenceOpenPinTests.swift.aFirstOpenImportsTheFilesTocMetadataAndDirection; PersistenceOpenPinTests.swift.aFirstOpenImportsThePDFOutline; PersistenceOpenPinTests.swift.existingBookmarksAndLockedRowsAreLeftAlone
+B:E1a:S3〜S7	EPUB・PDF の向き・見開きを一度だけ取り込む(`importSourceLayoutIfNeeded`、印 `didImportSourceLayout`)。ComicInfo の向きも(利用者が向きを変えていればそちらを記録)	済	SourceLayoutImportTests.swift.epubLayoutLandsInTheDatabase; SourceLayoutImportTests.swift.theSecondImportIsANoOp; SourceLayoutImportTests.swift.pdfCatalogLayoutLandsInTheDatabase; ReadingStateReplacementTests.swift.aToggleBeforeTheComicInfoImportWins; PersistenceOpenPinTests.swift.aFirstOpenImportsTheFilesTocMetadataAndDirection; PersistenceOpenPinTests.swift.comicInfoDirectionIsImportedWhenUntouched
+B:E1a:S8	ファイルの書誌を、行が無いとき・ロックされていないときだけ取り込む(`importSourceMetadata`)。メタデータ生成へ開いたことを知らせる	未	(一部: MetadataWorkspaceTests.swift.sourceMetadataRespectsEditsAndLocks; MetadataWorkspaceTests.swift.openedBooksAreRegisteredByTheGenerator; PersistenceOpenPinTests.swift.aFirstOpenImportsTheFilesTocMetadataAndDirection; PersistenceOpenPinTests.swift.existingBookmarksAndLockedRowsAreLeftAlone)(足りない: 開いたことをアプリで 1 つのメタデータ生成(MetadataGenerator.appWide)へ知らせること ―― テストでは appWide が無いので段 7 で)
+B:E1a:S9	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E1a:S10	登録する(`register`。通常の窓で、ゴミ箱の中でない本だけ ―― AppState.swift:1737-1744)	済	OpenIdentityTests.swift.openingThroughALinkUsesTheRealPath; OpenIdentityTests.swift.linksAndTrashOpenWithoutRecords; PersistenceOpenPinTests.swift.aPrivateWindowRegistersNothing
+B:E1b:S1	記録の位置から開き、指紋を記録し直す	済	ViewerViewModelTests.swift.resumeStartsFromTheStoredPage; ReadingStateReplacementTests.swift.aRecordFromBeforeTheFixIsAccepted
+B:E1b:S2	鍵を解いて番号を振り直し、変われば保存(知らせなし ―― VVM:589-595) → V1	未	(足りない: 共通化で値が変わるマス(V1)。変わった後の結果を段 3 でテストする)
+B:E1b:S3〜S7	保存済みのとおり当てる。外で動いていた本は付け替える(E5)	済	ReadingStateReplacementTests.swift.excludingAPageKeepsTheReadingState; OpenIdentityTests.swift.reopeningAMovedBookFollowsEverything
+B:E1b:S8	E1a と同じ(ファイルの書誌の取り込み・メタデータ生成への知らせ)。外で動いていた本は付け替える(E5)	未	(一部: AppStateOpenTests.swift.openingAMovedBookReconcilesItsRows; ExternalMoveTests.swift.openingFollowsRowsWithoutIdentity; PersistenceOpenPinTests.swift.existingBookmarksAndLockedRowsAreLeftAlone)(足りない: 開いたことをアプリで 1 つのメタデータ生成(MetadataGenerator.appWide)へ知らせること ―― テストでは appWide が無いので段 7 で)
+B:E1b:S9	外で動いていた本の行を付け替える(E5。コレクション機能が OFF の間もする ―― AppStores.swift:505-508・AppState.swift:1695)。行への補完はしない(段 8b から、コレクションに入っている本の識別子は同定の記録へ `adoptIfMissing` ―― CollectionStore.swift:1627-1631・AppState.swift:1727)	済	OpenIdentityTests.swift.reopeningAMovedBookFollowsEverything; OpenIdentityTests.swift.aRenamedArchiveKeepsTheRegistrationTitleRule; LibraryFeatureToggleTests.swift.openingAMovedBookWhileOffReconcilesTheCollectionRow; PersistenceReviewTableBTests.swift.openingACollectedBookBackfillsTheRecordNotTheRow
+B:E1b:S10	登録し直す(`register` で、ブックマーク・番号・種類を今の値に書き直す。通常の窓で、ゴミ箱の中でない本だけ。動いたかどうかに関わらず毎回 ―― AppState.swift:1737-1744。2026-12-07 の段 0 のレビューで直した)。外で動いていれば先に付け替える(E5)。行を持つ本の識別子は、無ければ足す(`adoptIfMissing` ―― CollectionStore.swift:1627-1631 ほか)	済	OpenIdentityTests.swift.reopeningAMovedBookFollowsEverything; PersistenceOpenPinTests.swift.reopeningAKnownBookBackfillsTheRecord; PersistenceReviewTableBTests.swift.openingACollectedBookBackfillsTheRecordNotTheRow
+B:E1c:S1	消して作り直す。先頭から開き、表示モード・読み方向・拡大縮小は引き継ぐ。確認は出さない(VVM:716-755)。**知らせを出さない**(同じ本を別の窓が開いていれば、その窓は消えた行へ書く) → V2	未	(足りない: 共通化で値が変わるマス(V2)。変わった後の結果を段 2 でテストする)
+B:E1c:S2	今の中身に鍵が無いものだけ消す。次のコマで知らせ(VVM:729-744)	済	ReadingStateReplacementTests.swift.aBookmarkOnARemovedPageIsDropped; ReadingStateReplacementTests.swift.anAddedPageResetsOnlyThePosition; PersistenceOpenPinTests.swift.openingAReplacedBookTouchesOnlyBookmarksAndReadingState
+B:E1c:S3〜S7	レイアウト側の指紋で判定し、確認ダイアログ(そのまま使う = 指紋を記録し直す / 破棄 = 狭義のレイアウト・ページ単位・向き・取り込みの印を消し、表紙の指定・補正は残す ―― `discardPageLayout`)。答えるまでレイアウトは当てない(VVM:3604-3606・3681-3703)	済	LayoutStoreTests.swift.addingAPageRaisesTheSuspicionWithADifferentPageCount; LayoutStoreTests.swift.acceptingTheCurrentContentUpdatesTheBaseline; ReadingStateReplacementTests.swift.discardingAfterAReplacementKeepsTheCoversAndStopsAsking; LayoutStoreTests.swift.discardingTheLayoutKeepsCoversAndCorrection; PageRotationTests.swift.storeRecordsAndClearsRotations; ReadingStateReplacementTests.swift.aPendingReplacementKeepsTheDatabaseLayoutOffTheScreen
+B:E1c:S8	変えない	済	PersistenceOpenPinTests.swift.openingAReplacedBookTouchesOnlyBookmarksAndReadingState
+B:E1c:S9	変えない	済	PersistenceOpenPinTests.swift.openingAReplacedBookTouchesOnlyBookmarksAndReadingState
+B:E1c:S10	E1b と同じ(開くたびに `register` で今の値に登録し直す。差し替わった書庫なら番号も新しくなる ―― AppState.swift:1737-1744。2026-12-07 の段 0 のレビューで直した)	済	PersistenceReviewTableBTests.swift.openingAReplacedBookRewritesTheRecord
+B:E2・E3:S1	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:S2	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:S3〜S7	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:S8	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:S9	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:S10	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E4:S1	消す。`.bookReadingStatesDidDelete` を出し、開いているビューアは以後書かない(BookSavedDataEraser.swift:140-156)。シークレットフォルダの設定からの削除は、ビューアで開いている本を除く(SecretFolderSettingsView.swift:257-258)	未	(一部: PersistenceViewerPinTests.swift.erasingSavedDataStopsTheOpenViewerWritingAndReloadsTheRest; LibraryCleanupTests.swift.deletingRemovesTheBookFromEveryStore)(足りない: シークレットフォルダの設定からの削除が開いている本を除くこと ―― GUI だけ、SecretFolderSettingsView)
+B:E4:S2	全部消す(`deleteAllBookmarks(forBookID:)`)	済	LibraryCleanupTests.swift.deletingRemovesTheBookFromEveryStore; DataUndoTests.swift.undoingDeleteAllBookmarksOfABook
+B:E4:S3〜S7	行ごと消す(`deleteLayoutRow` ―― 表紙の指定・補正も。表紙の元画像のファイルは次の起動で参照の無いものとして隔離)	済	LibraryCleanupTests.swift.deletingRemovesTheBookFromEveryStore; PageRotationTests.swift.storeRecordsAndClearsRotations; CollectionCoverSourceStoreTests.swift.orphansAreQuarantinedNotDeleted; PersistenceBookDataPinTests.swift.erasingTheLayoutRowOrphansItsCoverSource
+B:E4:S8	消す	済	LibraryCleanupTests.swift.deletingRemovesTheBookFromEveryStore
+B:E4:S9	登録を外す(表紙の JPEG も)	済	LibraryCleanupTests.swift.deletingRemovesTheBookFromEveryStore; CollectionStoreTests.swift.removingABookLeavesTheOtherBooksAlone; PersistenceBookDataPinTests.swift.erasingRemovesCollectionItemsAndTheirCoverFiles
+B:E4:S10	消さない(次の起動の掃除で、どこからも指されていなければ消える)	未	(一部: 保存データを消しても記録は残る ―― PersistenceBookDataPinTests.swift.erasingSavedDataKeepsTheFileRecord)(足りない: 次の起動の掃除で、どこからも指されていなければ記録が消える流れ ―― 段 7、起動時の仕事(AppStores.init の runsLaunchSweeps が積む Task)を終わるまで待つ口が無い ―― テストで立てると、本でないフォルダの掃除の Task がテストの終わりより生き残り、閉じた保存先を読んでテストのホストごと落ちた(2026-12-07、段 0 のレビューの直しの全体のテスト))
+B:(E4 の続き):S1	ページ一覧のキャッシュも消す(BookSavedDataEraser.swift:124-127)。**取り消せない**(確認文「取り消せません」)	未	(一部: DiskCacheInjectionTests.swift.eraserRemovesPageListFromInjectedCache)(足りない: DiskCacheInjectionTests.swift:239 ページ一覧のキャッシュが消える。欠け: 確認文「取り消せません」(取り消せないこと) ―― 確認文は画面の中(GUI だけ)。段 5 で口を作ってから)
+B:(E4 の続き):S2	ページ一覧のキャッシュも消す(BookSavedDataEraser.swift:124-127)。**取り消せない**(確認文「取り消せません」)	未	(一部: DiskCacheInjectionTests.swift.eraserRemovesPageListFromInjectedCache)(足りない: DiskCacheInjectionTests.swift:239 ページ一覧のキャッシュが消える。欠け: 確認文「取り消せません」(取り消せないこと) ―― 確認文は画面の中(GUI だけ)。段 5 で口を作ってから)
+B:(E4 の続き):S3〜S7	ページ一覧のキャッシュも消す(BookSavedDataEraser.swift:124-127)。**取り消せない**(確認文「取り消せません」)	未	(一部: DiskCacheInjectionTests.swift.eraserRemovesPageListFromInjectedCache)(足りない: DiskCacheInjectionTests.swift:239 ページ一覧のキャッシュが消える。欠け: 確認文「取り消せません」(取り消せないこと) ―― 確認文は画面の中(GUI だけ)。段 5 で口を作ってから)
+B:(E4 の続き):S8	ページ一覧のキャッシュも消す(BookSavedDataEraser.swift:124-127)。**取り消せない**(確認文「取り消せません」)	未	(一部: DiskCacheInjectionTests.swift.eraserRemovesPageListFromInjectedCache)(足りない: DiskCacheInjectionTests.swift:239 ページ一覧のキャッシュが消える。欠け: 確認文「取り消せません」(取り消せないこと) ―― 確認文は画面の中(GUI だけ)。段 5 で口を作ってから)
+B:(E4 の続き):S9	ページ一覧のキャッシュも消す(BookSavedDataEraser.swift:124-127)。**取り消せない**(確認文「取り消せません」)	未	(一部: DiskCacheInjectionTests.swift.eraserRemovesPageListFromInjectedCache)(足りない: DiskCacheInjectionTests.swift:239 ページ一覧のキャッシュが消える。欠け: 確認文「取り消せません」(取り消せないこと) ―― 確認文は画面の中(GUI だけ)。段 5 で口を作ってから)
+B:(E4 の続き):S10	ページ一覧のキャッシュも消す(BookSavedDataEraser.swift:124-127)。**取り消せない**(確認文「取り消せません」)	未	(一部: DiskCacheInjectionTests.swift.eraserRemovesPageListFromInjectedCache)(足りない: DiskCacheInjectionTests.swift:239 ページ一覧のキャッシュが消える。欠け: 確認文「取り消せません」(取り消せないこと) ―― 確認文は画面の中(GUI だけ)。段 5 で口を作ってから)
+B:E5:S1	付け替える。移った先に行があれば付け替えない(`BookRelocationPlan.moves`)。フォルダの本は `lastPageKey` も(BookRecordRelocator.swift:160-177)	済	BookRecordRelocatorTests.swift.recordsFollowARenamedParentFolder; ExternalMoveTests.swift.readingStatesFollow; PageKeyRelocationTests.swift.relocationRewritesPageKeysOfFolderBooks
+B:E5:S2	付け替える(ページの鍵も)	済	BookRecordRelocatorTests.swift.recordsFollowARenamedParentFolder; PageKeyRelocationTests.swift.relocationRewritesPageKeysOfFolderBooks; BookRecordRelocatorTests.swift.anOccupiedDestinationIsLeftAlone
+B:E5:S3〜S7	付け替える(表紙の鍵・ページ順の鍵・ページ単位・向きの鍵も ―― `relocatePageKeys`)	済	PageKeyRelocationTests.swift.relocationRewritesPageKeysOfFolderBooks; PageRotationTests.swift.rotationsFollowARelocatedFolderBook; PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+B:E5:S8	付け替える	済	BookRecordRelocatorTests.swift.recordsFollowARenamedParentFolder; ExternalMoveTests.swift.relocationReplacesAParsedOnlyRow
+B:E5:S9	付け替える(ファイル名から決まるキャプションも)	済	BookRecordRelocatorTests.swift.theShelfCaptionFollowsTheBooksOwnRename
+B:E5:S10	付け替える(網羅表のとおり)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; FileRecordStoreTests.swift.relocateMovesDescendants; FileRecordStoreTests.swift.appStoresRelocatesRecords
+B:(E5 の続き):S1	**付け替えの道が 2 本ある**: アプリの中・外で見つかった移動は `BookRecordRelocator.apply`(順: ブックマーク → レイアウト → メタデータ → コレクション → 読書位置 → 表紙の抽出の控え)、開いて見つかった移動は `AppState`(順: レイアウト → ブックマーク → メタデータ → コレクション → 読書位置。表紙の抽出の控えは付け替えない)→ V4。開いている本は外の移動を閉じるまで待ち、アプリの中の操作は断る(網羅表 R12)。シークレットウインドウでは開いて見つかった移動を付け替えない(表 0)	未	(足りない: 共通化で値が変わるマス(V4)。変わった後の結果を段 4 でテストする)
+B:(E5 の続き):S2	**付け替えの道が 2 本ある**: アプリの中・外で見つかった移動は `BookRecordRelocator.apply`(順: ブックマーク → レイアウト → メタデータ → コレクション → 読書位置 → 表紙の抽出の控え)、開いて見つかった移動は `AppState`(順: レイアウト → ブックマーク → メタデータ → コレクション → 読書位置。表紙の抽出の控えは付け替えない)→ V4。開いている本は外の移動を閉じるまで待ち、アプリの中の操作は断る(網羅表 R12)。シークレットウインドウでは開いて見つかった移動を付け替えない(表 0)	未	(足りない: 共通化で値が変わるマス(V4)。変わった後の結果を段 4 でテストする)
+B:(E5 の続き):S3〜S7	**付け替えの道が 2 本ある**: アプリの中・外で見つかった移動は `BookRecordRelocator.apply`(順: ブックマーク → レイアウト → メタデータ → コレクション → 読書位置 → 表紙の抽出の控え)、開いて見つかった移動は `AppState`(順: レイアウト → ブックマーク → メタデータ → コレクション → 読書位置。表紙の抽出の控えは付け替えない)→ V4。開いている本は外の移動を閉じるまで待ち、アプリの中の操作は断る(網羅表 R12)。シークレットウインドウでは開いて見つかった移動を付け替えない(表 0)	未	(足りない: 共通化で値が変わるマス(V4)。変わった後の結果を段 4 でテストする)
+B:(E5 の続き):S8	**付け替えの道が 2 本ある**: アプリの中・外で見つかった移動は `BookRecordRelocator.apply`(順: ブックマーク → レイアウト → メタデータ → コレクション → 読書位置 → 表紙の抽出の控え)、開いて見つかった移動は `AppState`(順: レイアウト → ブックマーク → メタデータ → コレクション → 読書位置。表紙の抽出の控えは付け替えない)→ V4。開いている本は外の移動を閉じるまで待ち、アプリの中の操作は断る(網羅表 R12)。シークレットウインドウでは開いて見つかった移動を付け替えない(表 0)	未	(足りない: 共通化で値が変わるマス(V4)。変わった後の結果を段 4 でテストする)
+B:(E5 の続き):S9	**付け替えの道が 2 本ある**: アプリの中・外で見つかった移動は `BookRecordRelocator.apply`(順: ブックマーク → レイアウト → メタデータ → コレクション → 読書位置 → 表紙の抽出の控え)、開いて見つかった移動は `AppState`(順: レイアウト → ブックマーク → メタデータ → コレクション → 読書位置。表紙の抽出の控えは付け替えない)→ V4。開いている本は外の移動を閉じるまで待ち、アプリの中の操作は断る(網羅表 R12)。シークレットウインドウでは開いて見つかった移動を付け替えない(表 0)	未	(足りない: 共通化で値が変わるマス(V4)。変わった後の結果を段 4 でテストする)
+B:(E5 の続き):S10	**付け替えの道が 2 本ある**: アプリの中・外で見つかった移動は `BookRecordRelocator.apply`(順: ブックマーク → レイアウト → メタデータ → コレクション → 読書位置 → 表紙の抽出の控え)、開いて見つかった移動は `AppState`(順: レイアウト → ブックマーク → メタデータ → コレクション → 読書位置。表紙の抽出の控えは付け替えない)→ V4。開いている本は外の移動を閉じるまで待ち、アプリの中の操作は断る(網羅表 R12)。シークレットウインドウでは開いて見つかった移動を付け替えない(表 0)	未	(足りない: 共通化で値が変わるマス(V4)。変わった後の結果を段 4 でテストする)
+B:E6:S1	置き換えられた本の保存データは、元の本と一緒にゴミ箱の中のパスへ付け替わり、⌘Z で戻る。ゴミ箱へ行かなかった物は E4 と同じに消す(BookRecordRelocator.swift:71-80・121-134)	済	BookRecordRelocatorTests.swift.aReplacedBookThatWentToTheTrashKeepsItsData; BookRecordRelocatorTests.swift.aReplacedDestinationGivesWayToTheMovedBook
+B:E6:S2	置き換えられた本の保存データは、元の本と一緒にゴミ箱の中のパスへ付け替わり、⌘Z で戻る。ゴミ箱へ行かなかった物は E4 と同じに消す(BookRecordRelocator.swift:71-80・121-134)	済	BookRecordRelocatorTests.swift.aReplacedBookThatWentToTheTrashKeepsItsData; BookRecordRelocatorTests.swift.aReplacedDestinationGivesWayToTheMovedBook; CoverageMatrixTests.swift.replacingInTheApp
+B:E6:S3〜S7	置き換えられた本の保存データは、元の本と一緒にゴミ箱の中のパスへ付け替わり、⌘Z で戻る。ゴミ箱へ行かなかった物は E4 と同じに消す(BookRecordRelocator.swift:71-80・121-134)	済	PersistenceBookDataPinTests.swift.aReplacedBookCarriesEveryKindIntoTheTrashAndBack; PersistenceBookDataPinTests.swift.aReplacedBookThatDidNotGoToTheTrashLosesEveryKind
+B:E6:S8	置き換えられた本の保存データは、元の本と一緒にゴミ箱の中のパスへ付け替わり、⌘Z で戻る。ゴミ箱へ行かなかった物は E4 と同じに消す(BookRecordRelocator.swift:71-80・121-134)	済	PersistenceBookDataPinTests.swift.aReplacedBookCarriesEveryKindIntoTheTrashAndBack; PersistenceBookDataPinTests.swift.aReplacedBookThatDidNotGoToTheTrashLosesEveryKind
+B:E6:S9	置き換えられた本の保存データは、元の本と一緒にゴミ箱の中のパスへ付け替わり、⌘Z で戻る。ゴミ箱へ行かなかった物は E4 と同じに消す(BookRecordRelocator.swift:71-80・121-134)	済	CoverageMatrixTests.swift.replacingInTheApp; PersistenceBookDataPinTests.swift.aReplacedBookCarriesEveryKindIntoTheTrashAndBack; PersistenceBookDataPinTests.swift.aReplacedBookThatDidNotGoToTheTrashLosesEveryKind
+B:E6:S10	置き換えられた本の保存データは、元の本と一緒にゴミ箱の中のパスへ付け替わり、⌘Z で戻る。ゴミ箱へ行かなかった物は E4 と同じに消す(BookRecordRelocator.swift:71-80・121-134)	済	CoverageMatrixTests.swift.replacingInTheApp; FileRecordStoreTests.swift.relocateIntoOccupiedPathAndReplaced; PersistenceBookDataPinTests.swift.aReplacedBookCarriesEveryKindIntoTheTrashAndBack; PersistenceBookDataPinTests.swift.aReplacedBookThatDidNotGoToTheTrashLosesEveryKind
+B:E7:S1	保持冊数の上限: 新しい行を作ったときだけ、古い順、開いている本を除く。知らせなし(LibraryDataPruner)	済	LibraryDataPrunerTests.swift.theOldestBooksAreRemovedDownToTheLimit; LibraryDataPrunerTests.swift.anOpenBookIsSkippedAndTheNextOldestGoesInstead; PersistenceViewerPinTests.swift.theRetentionLimitRunsOnlyForNewRowsAndSilently; PersistenceReviewTableBTests.swift.theRetentionLimitSkipsBooksOpenInAViewer
+B:E7:S2	上限なし	済	PersistenceBookDataPinTests.swift.onlyReadingStatesHaveACountLimit
+B:E7:S3〜S7	上限なし	済	PersistenceBookDataPinTests.swift.onlyReadingStatesHaveACountLimit
+B:E7:S8	上限なし	済	PersistenceBookDataPinTests.swift.onlyReadingStatesHaveACountLimit
+B:E7:S9	上限なし	済	PersistenceBookDataPinTests.swift.onlyReadingStatesHaveACountLimit
+B:E7:S10	上限なし	済	PersistenceBookDataPinTests.swift.onlyReadingStatesHaveACountLimit
+B:E8 保存データの JSON の読み込み(足す):S1	行が無い本だけ入れる(LIES:833・844-857)。リンク・ゴミ箱の中の本は入れず数える	済	LibraryBackupTests.swift.readingStatePolicies; LibraryBackupTests.swift.readingStatesRoundTrip; BackupIdentityTests.swift.importFallsBackToPathsRegistersAndRefusesTrash; PersistenceImportPinTests.swift.mergeRefusesLinksAndTrashAndCountsThem
+B:E8 保存データの JSON の読み込み(足す):S2	同じページ番号のものは入れない。既存の行に同定の補完	済	LibraryImportTests.swift.bookmarkPolicies; PersistenceImportPinTests.swift.mergeKeepsExistingBookmarksAndBackfillsTheRecord
+B:E8 保存データの JSON の読み込み(足す):S3〜S7	本全体の設定は空のときだけ、ページ単位・向きはまだ無い鍵だけ(LIES:1325-1369)	済	LibraryImportTests.swift.mergeKeepsExistingBookLevelSettings; LibraryImportTests.swift.mergeKeepsExistingPageStates; PageRotationTests.swift.rotationsRoundTripThroughTheSavedDataJSON
+B:E8 保存データの JSON の読み込み(足す):S8	行が無い本・読みだけの行の本だけ(LIES:909・918-920)	済	LibraryImportTests.swift.metadataPolicies; LibraryImportTests.swift.metadataLockRoundTrips; LibraryImportTests.swift.mergeKeepsAnUnlockedEditedRow
+B:E8 保存データの JSON の読み込み(足す):S9	同じ名前のグループ・コレクションへ合流。同期しているコレクションへは足さず数える(LIES:1034-1131)	済	LibraryImportTests.swift.mergingCollectionsTwiceDoesNotDuplicate; LibraryImportTests.swift.anOldDefaultGroupMergesIntoTheDefaultGroup; LibraryImportTests.swift.theSyncChoiceIsImportedOnlyIntoNewCollections
+B:E8 保存データの JSON の読み込み(足す):S10	見つかった本を登録する	済	BackupIdentityTests.swift.importFallsBackToPathsRegistersAndRefusesTrash
+B:E8 保存データの JSON の読み込み(上書き):S1	既存の行の欄をその場で書き換える(消さない ―― LIES:832-843)。**開いているビューアは気づかず、次のページ送りで位置を書き戻す**。知らせなし。保持冊数の上限は見ない	済	PersistenceViewerPinTests.swift.anOverwriteImportIsWrittenBackByTheOpenViewer; PersistenceReviewTableBTests.swift.anOverwriteImportOfReadingStatesIsSilentAndIgnoresTheLimit
+B:E8 保存データの JSON の読み込み(上書き):S2	その本の分を消してから入れる(LIES:1243-1244)	済	LibraryImportTests.swift.bookmarkPolicies; PersistenceReviewTableBTests.swift.anOverwriteImportReplacesEveryBookmarkOfTheBook
+B:E8 保存データの JSON の読み込み(上書き):S3〜S7	狭義のレイアウトを消してから入れる(`discardPageLayout`。表紙の指定・補正は残す)	済	LibraryImportTests.swift.overwriteReplacesLayoutData; LibraryImportTests.swift.layoutOverwriteKeepsColumnsTheFileDoesNotCarry; PageRotationTests.swift.rotationsRoundTripThroughTheSavedDataJSON; PersistenceImportPinTests.swift.anOverwriteImportKeepsTheCorrection
+B:E8 保存データの JSON の読み込み(上書き):S8	書き換える(ロックした行も ―― `onlyIfUnlocked` は false)	済	LibraryImportTests.swift.metadataPolicies; PersistenceImportPinTests.swift.anOverwriteImportRewritesALockedRow
+B:E8 保存データの JSON の読み込み(上書き):S9	すべて消してから作る(`deleteAll`、表紙のファイルも ―― LIES:1018-1020)。ただしファイルのコレクショングループが空なら何も消さない(LIES:984)	済	LibraryImportTests.swift.overwriteReplacesEveryCollection; LibraryImportTests.swift.emptyLibrariesDoNotWipeCollections; PersistenceImportPinTests.swift.anOverwriteImportDeletesCollectionCoversAndRegistersFoundBooks
+B:E8 保存データの JSON の読み込み(上書き):S10	見つかった本を登録する(足すと同じ)	済	PersistenceImportPinTests.swift.anOverwriteImportDeletesCollectionCoversAndRegistersFoundBooks
+B:(E8 の続き):S1	StackNest の本は全カテゴリで外す(LIES:563-585)。**シークレットフォルダの本は外さない**(CollectionStore.swift:1075-1077「読み込みは特別扱いしない ―― 決定 13」)。途中で譲る(200 件ごと)とき、読書位置は保存して取り直す	未	(一部: PersistenceImportPinTests.swift.stackNestBooksAreDroppedFromEveryCategory; StackNestOpeningTests.swift.importSkipsReferenceBooks)(足りない: シークレットフォルダの本を外さないこと ―― アプリで 1 つの写しを使うので段 7 の口の後・200 件ごとに譲る間の変化 ―― 時間を置く待ちの口(W2)が要るので段 8)
+B:(E8 の続き):S2	StackNest の本は全カテゴリで外す(LIES:563-585)。**シークレットフォルダの本は外さない**(CollectionStore.swift:1075-1077「読み込みは特別扱いしない ―― 決定 13」)。途中で譲る(200 件ごと)とき、読書位置は保存して取り直す	未	(一部: PersistenceImportPinTests.swift.stackNestBooksAreDroppedFromEveryCategory; StackNestOpeningTests.swift.importSkipsReferenceBooks)(足りない: シークレットフォルダの本を外さないこと ―― アプリで 1 つの写しを使うので段 7 の口の後・200 件ごとに譲る間の変化 ―― 時間を置く待ちの口(W2)が要るので段 8)
+B:(E8 の続き):S3〜S7	StackNest の本は全カテゴリで外す(LIES:563-585)。**シークレットフォルダの本は外さない**(CollectionStore.swift:1075-1077「読み込みは特別扱いしない ―― 決定 13」)。途中で譲る(200 件ごと)とき、読書位置は保存して取り直す	未	(一部: PersistenceImportPinTests.swift.stackNestBooksAreDroppedFromEveryCategory; StackNestOpeningTests.swift.importSkipsReferenceBooks)(足りない: シークレットフォルダの本を外さないこと ―― アプリで 1 つの写しを使うので段 7 の口の後・200 件ごとに譲る間の変化 ―― 時間を置く待ちの口(W2)が要るので段 8)
+B:(E8 の続き):S8	StackNest の本は全カテゴリで外す(LIES:563-585)。**シークレットフォルダの本は外さない**(CollectionStore.swift:1075-1077「読み込みは特別扱いしない ―― 決定 13」)。途中で譲る(200 件ごと)とき、読書位置は保存して取り直す	未	(一部: PersistenceImportPinTests.swift.stackNestBooksAreDroppedFromEveryCategory; StackNestOpeningTests.swift.importSkipsReferenceBooks)(足りない: シークレットフォルダの本を外さないこと ―― アプリで 1 つの写しを使うので段 7 の口の後・200 件ごとに譲る間の変化 ―― 時間を置く待ちの口(W2)が要るので段 8)
+B:(E8 の続き):S9	StackNest の本は全カテゴリで外す(LIES:563-585)。**シークレットフォルダの本は外さない**(CollectionStore.swift:1075-1077「読み込みは特別扱いしない ―― 決定 13」)。途中で譲る(200 件ごと)とき、読書位置は保存して取り直す	未	(一部: PersistenceImportPinTests.swift.stackNestBooksAreDroppedFromEveryCategory; StackNestOpeningTests.swift.importSkipsReferenceBooks)(足りない: シークレットフォルダの本を外さないこと ―― アプリで 1 つの写しを使うので段 7 の口の後・200 件ごとに譲る間の変化 ―― 時間を置く待ちの口(W2)が要るので段 8)
+B:(E8 の続き):S10	StackNest の本は全カテゴリで外す(LIES:563-585)。**シークレットフォルダの本は外さない**(CollectionStore.swift:1075-1077「読み込みは特別扱いしない ―― 決定 13」)。途中で譲る(200 件ごと)とき、読書位置は保存して取り直す	未	(一部: PersistenceImportPinTests.swift.stackNestBooksAreDroppedFromEveryCategory; StackNestOpeningTests.swift.importSkipsReferenceBooks)(足りない: シークレットフォルダの本を外さないこと ―― アプリで 1 つの写しを使うので段 7 の口の後・200 件ごとに譲る間の変化 ―― 時間を置く待ちの口(W2)が要るので段 8)
+B:E10:S1	取り消せる削除は無い	該当しない	取り消しの手段が無い: 読書位置を消す経路(BookSavedDataEraser・BookDataDeletion・LibraryDataPruner)は DataUndoStack を使わない(コードの構造)
+B:E10:S2	削除を取り消せる(`deleteRecording`/`restore`。同じページにあれば黙って飛ばす)	済	DataUndoTests.swift.undoingABookmarkDeletionRestoresIt; DataUndoTests.swift.undoingDeleteAllBookmarksOfABook
+B:E10:S3〜S7	取り消せない(確認文で言う)	未	(無し: レイアウトの削除が取り消しの積み場所に積まれず、確認文で取り消せないと言うことを確かめる ―― 確認文は画面の中(GUI だけ)。段 5 で口を作ってから。レイアウトを消す経路(BookDataDeletion・LayoutStore)は DataUndoStack を使わない(構造))
+B:E10:S8	窓の中だけの取り消し(メタデータの編集の欄の直し・作り直し)。削除は取り消せない	済	MetadataWorkspaceTests.swift.editsAreStoredAndLockingFreezes; MetadataWorkspaceTests.swift.regeneratingIsUndoableAndDeletingIsNot
+B:E10:S9	削除・外す・見つからない本の掃除を取り消せる(戻せなかったものは一覧)	済	DataUndoTests.swift.undoingACollectionDeletionRestoresItExactly; DataUndoTests.swift.undoingARemovalRestoresTheItems; CollectionStoreTests.swift.theSweepRemovesOnlyCheckedBooksAndIsUndoable; DataUndoTests.swift.undoingARemovalRestoresWhatItCanAndReportsTheRest
+B:E10:S10	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E13:S1	本でないフォルダの掃除(E4 と同じに消す)	済	NonBookFolderSweeperTests.swift.onlyFoldersConfirmedNotToBeBooksAreSwept
+B:E13:S2	本でないフォルダの掃除(E4 と同じに消す)	済	PersistenceBookDataPinTests.swift.theNonBookFolderSweepAlsoRemovesBookmarksAndLayouts
+B:E13:S3〜S7	本でないフォルダの掃除(E4 と同じに消す)。表紙の元画像の孤児の隔離・表紙の分離の移行(`migrateCoverSeparation`。コレクション機能が ON のとき)	未	(一部: 本でないフォルダの掃除がブックマーク・レイアウトを消す(関数を直に呼ぶ)・表紙の移行は ON のときだけ ―― PersistenceBookDataPinTests.swift.theNonBookFolderSweepAlsoRemovesBookmarksAndLayouts; PersistenceBookDataPinTests.swift.launchQuarantinesOrphanedCoverSourcesOnlyWhileCollectionsAreOn; ShelfCoverSeparationTests.swift.migrationRunsOnlyOnce; PersistenceBookDataPinTests.swift.coverMigrationsRunOnlyWhileCollectionsAreOn)(足りない: ページの向き(S7)も消えること・起動時の呼び出しを通すこと ―― 段 7、起動時の仕事(AppStores.init の runsLaunchSweeps が積む Task)を終わるまで待つ口が無い ―― テストで立てると、本でないフォルダの掃除の Task がテストの終わりより生き残り、閉じた保存先を読んでテストのホストごと落ちた(2026-12-07、段 0 のレビューの直しの全体のテスト))
+B:E13:S8	本でないフォルダの掃除(E4 と同じに消す)。下書きの移行、読みだけの行(S8b)で母体に無いものを消す(`pruneParsedOnlyRows`)	済	NonBookFolderSweeperTests.swift.onlyFoldersConfirmedNotToBeBooksAreSwept; MetadataDraftStoreTests.swift.draftsMoveIntoTheDatabase; MetadataWorkspaceTests.swift.parsedOnlyRowsArePruned
+B:E13:S9	既定のグループを作る・既定の名前と重なるグループの名前を変える・表紙の保存の移行と孤児の掃除(ON のとき)。見つからない本は消さずに尋ねる(`MissingBooksCleanupSheet`)	未	(一部: 既定のグループ・名前の重なり・表紙の保存の移行の ON 限定・札の孤児の掃除・コレクション表紙(F9)の孤児の掃除の ON 限定・チェックした本だけ外れて ⌘Z で戻る ―― CollectionStoreTests.swift.aDefaultLibraryAlwaysExists; CollectionStoreTests.swift.aGroupNamedLikeTheDefaultStaysAnOrdinaryGroup; CollectionStoreTests.swift.sweepingOrphanedCoversKeepsTheLivingOnes; CollectionStoreTests.swift.theSweepRemovesOnlyCheckedBooksAndIsUndoable; PersistenceBookDataPinTests.swift.coverMigrationsRunOnlyWhileCollectionsAreOn; PersistenceSettingsPinTests.swift.launchSweepsOrphanedTilesOnlyWhileCollectionsAreOn; PersistenceReviewTableBTests.swift.launchSweepsOrphanedCollectionCoversOnlyWhileCollectionsAreOn; 見つからない本を起動時に消さないこと ―― 起動時の呼び出しは未(下))(足りない: 起動の仕事が見つからない本を消さないこと ―― 段 7、起動時の仕事(AppStores.init の runsLaunchSweeps が積む Task)を終わるまで待つ口が無い ―― テストで立てると、本でないフォルダの掃除の Task がテストの終わりより生き残り、閉じた保存先を読んでテストのホストごと落ちた(2026-12-07、段 0 のレビューの直しの全体のテスト)。起動時にシートで尋ねること(ContentView.performLaunchActionsIfNeeded の missingBookSweep → pendingMissingBookSweep → MissingBooksCleanupSheet、ContentView.swift:1136-1141・962-985)―― 段 5、振る舞いがビューのコードの中だけにある)
+B:E13:S10	世代 9 より前のストアの手がかりを写す(`StoreHintMigration`)・判定を始める・どこからも指されていない記録を消す(`pruneUnreferenced`。残す本は「保存データを持つ本」→ V5)	未	(足りない: 共通化で値が変わるマス(V5)。変わった後の結果を段 4 でテストする)
+B:(E13 の続き):S1	本でないフォルダの掃除は、許可の解決を最大 10 秒待ってから(AS:428-443)。記録の掃除とは別の仕事で、どちらが先に終わるかは決まっていない。テストホストではどれも走らない(`runsLaunchSweeps` = false)。**ただし `ensureDefaultLibrary`・表紙の分離と保存の移行・孤児の掃除はテストホストでも走る**(実物のアプリのストアに対して) → 点検表	未	(一部: AppStoresWiringTests.swift.liveDependenciesUnderTestsStayOffSharedState)(足りない: AppStoresWiringTests.swift:23 テストホストでは runsLaunchSweeps = false。欠け: 許可の解決を最大 10 秒待つこと・記録の掃除と別の仕事であること・ensureDefaultLibrary などがテストホストでも走ること ―― テストホストで走る起動時の仕事と許可の解決の待ちは段 7(テストの口とテストホスト)で)
+B:(E13 の続き):S2	本でないフォルダの掃除は、許可の解決を最大 10 秒待ってから(AS:428-443)。記録の掃除とは別の仕事で、どちらが先に終わるかは決まっていない。テストホストではどれも走らない(`runsLaunchSweeps` = false)。**ただし `ensureDefaultLibrary`・表紙の分離と保存の移行・孤児の掃除はテストホストでも走る**(実物のアプリのストアに対して) → 点検表	未	(一部: AppStoresWiringTests.swift.liveDependenciesUnderTestsStayOffSharedState)(足りない: AppStoresWiringTests.swift:23 テストホストでは runsLaunchSweeps = false。欠け: 許可の解決を最大 10 秒待つこと・記録の掃除と別の仕事であること・ensureDefaultLibrary などがテストホストでも走ること ―― テストホストで走る起動時の仕事と許可の解決の待ちは段 7(テストの口とテストホスト)で)
+B:(E13 の続き):S3〜S7	本でないフォルダの掃除は、許可の解決を最大 10 秒待ってから(AS:428-443)。記録の掃除とは別の仕事で、どちらが先に終わるかは決まっていない。テストホストではどれも走らない(`runsLaunchSweeps` = false)。**ただし `ensureDefaultLibrary`・表紙の分離と保存の移行・孤児の掃除はテストホストでも走る**(実物のアプリのストアに対して) → 点検表	未	(一部: AppStoresWiringTests.swift.liveDependenciesUnderTestsStayOffSharedState)(足りない: AppStoresWiringTests.swift:23 テストホストでは runsLaunchSweeps = false。欠け: 許可の解決を最大 10 秒待つこと・記録の掃除と別の仕事であること・ensureDefaultLibrary などがテストホストでも走ること ―― テストホストで走る起動時の仕事と許可の解決の待ちは段 7(テストの口とテストホスト)で)
+B:(E13 の続き):S8	本でないフォルダの掃除は、許可の解決を最大 10 秒待ってから(AS:428-443)。記録の掃除とは別の仕事で、どちらが先に終わるかは決まっていない。テストホストではどれも走らない(`runsLaunchSweeps` = false)。**ただし `ensureDefaultLibrary`・表紙の分離と保存の移行・孤児の掃除はテストホストでも走る**(実物のアプリのストアに対して) → 点検表	未	(一部: AppStoresWiringTests.swift.liveDependenciesUnderTestsStayOffSharedState)(足りない: AppStoresWiringTests.swift:23 テストホストでは runsLaunchSweeps = false。欠け: 許可の解決を最大 10 秒待つこと・記録の掃除と別の仕事であること・ensureDefaultLibrary などがテストホストでも走ること ―― テストホストで走る起動時の仕事と許可の解決の待ちは段 7(テストの口とテストホスト)で)
+B:(E13 の続き):S9	本でないフォルダの掃除は、許可の解決を最大 10 秒待ってから(AS:428-443)。記録の掃除とは別の仕事で、どちらが先に終わるかは決まっていない。テストホストではどれも走らない(`runsLaunchSweeps` = false)。**ただし `ensureDefaultLibrary`・表紙の分離と保存の移行・孤児の掃除はテストホストでも走る**(実物のアプリのストアに対して) → 点検表	未	(一部: AppStoresWiringTests.swift.liveDependenciesUnderTestsStayOffSharedState)(足りない: AppStoresWiringTests.swift:23 テストホストでは runsLaunchSweeps = false。欠け: 許可の解決を最大 10 秒待つこと・記録の掃除と別の仕事であること・ensureDefaultLibrary などがテストホストでも走ること ―― テストホストで走る起動時の仕事と許可の解決の待ちは段 7(テストの口とテストホスト)で)
+B:(E13 の続き):S10	本でないフォルダの掃除は、許可の解決を最大 10 秒待ってから(AS:428-443)。記録の掃除とは別の仕事で、どちらが先に終わるかは決まっていない。テストホストではどれも走らない(`runsLaunchSweeps` = false)。**ただし `ensureDefaultLibrary`・表紙の分離と保存の移行・孤児の掃除はテストホストでも走る**(実物のアプリのストアに対して) → 点検表	未	(一部: AppStoresWiringTests.swift.liveDependenciesUnderTestsStayOffSharedState)(足りない: AppStoresWiringTests.swift:23 テストホストでは runsLaunchSweeps = false。欠け: 許可の解決を最大 10 秒待つこと・記録の掃除と別の仕事であること・ensureDefaultLibrary などがテストホストでも走ること ―― テストホストで走る起動時の仕事と許可の解決の待ちは段 7(テストの口とテストホスト)で)
+B:E14:S1	触れない	済	PersistenceBookDataPinTests.swift.clearingTheCachesLeavesSavedData
+B:E14:S2	触れない	済	PersistenceBookDataPinTests.swift.clearingTheCachesLeavesSavedData
+B:E14:S3〜S7	触れない	済	PersistenceBookDataPinTests.swift.clearingTheCachesLeavesSavedData
+B:E14:S8	触れない	済	PersistenceBookDataPinTests.swift.clearingTheCachesLeavesSavedData
+B:E14:S9	触れない	済	PersistenceBookDataPinTests.swift.clearingTheCachesLeavesSavedData
+B:E14:S10	触れない	済	PersistenceBookDataPinTests.swift.clearingTheCachesLeavesSavedData
+B:C1:S1	位置は最後に書いた窓のもの。表示設定は変えた窓だけが書く。ほかの窓の変更は読み直さない(VVM:2906-2921)	済	ReadingStateReplacementTests.swift.anotherWindowDoesNotWriteBackTheOldDirection; PersistenceViewerPinTests.swift.anotherWindowsReadingStateChangesAreNotReloaded
+B:C1:S2	知らせで両方が読み直す	済	PersistenceViewerPinTests.swift.bookmarksWrittenElsewhereReachTheOpenViewer
+B:C1:S3〜S7	知らせで両方が読み直す	済	ViewerViewModelTests.swift.layoutChangesElsewhereAdvanceTheRevision; PersistenceReviewTableBTests.swift.layoutChangesInOneWindowReachTheOther
+B:C1:S8	知らせで題を出し直す	済	PersistenceViewerPinTests.swift.metadataChangesRebuildTheOpenViewersTitle
+B:C1:S9	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C1:S10	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C2:S1	消す(E4): 書くのを止める。上限: 開いている本は消さない。上書き(E8): 気づかず書き戻す(今のまま ―― R0 の (ii): 読書位置は最後に読んだビューアのものを残す決まり ―― docs/06「読書位置の行への書き込み」。開いているビューアの位置は、読み込んだ値より新しい読書の結果)。別の窓の差し替え(E1c): 知らせが無い → V2。付け替え: 閉じるまで待つ	未	(足りない: 共通化で値が変わるマス(V2)。変わった後の結果を段 2 でテストする)
+B:C2:S2	知らせで読み直す	済	PersistenceViewerPinTests.swift.bookmarksWrittenElsewhereReachTheOpenViewer
+B:C2:S3〜S7	知らせで読み直す(差し替えの確認中は当てない)	済	PersistenceViewerPinTests.swift.erasingSavedDataStopsTheOpenViewerWritingAndReloadsTheRest; PersistenceViewerPinTests.swift.importedLayoutsAndMetadataReachTheOpenViewer; ReadingStateReplacementTests.swift.aPendingReplacementKeepsTheDatabaseLayoutOffTheScreen; PersistenceReviewTableBTests.swift.anOpenBooksLayoutRowsWaitUntilItIsClosed
+B:C2:S8	知らせで題を出し直す	済	PersistenceViewerPinTests.swift.metadataChangesRebuildTheOpenViewersTitle
+B:C2:S9	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C2:S10	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C3:S1	表 C の各行(待つ所は機能ごと)	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:C3:S2	表 C の各行(待つ所は機能ごと)	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:C3:S3〜S7	表 C の各行(待つ所は機能ごと)	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:C3:S8	表 C の各行(待つ所は機能ごと)	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:C3:S9	表 C の各行(待つ所は機能ごと)	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:C3:S10	表 C の各行(待つ所は機能ごと)	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:C4:S1	写しは無い(読むたびに全件) → M1a で写しを持つ	未	(無し: (今は写しが無い ―― 検証の対象なし)。M1a の後に写しを確かめるテストが要る ―― 読書位置の写しは段 2(M1a)で作るので、そのときにテストする)
+B:C4:S2	ビューアが直に書いた分は、知らせを受けた `BookmarkStore` が全件を取り直すまで写しが古い → V1	未	(足りない: 共通化で値が変わるマス(V1)。変わった後の結果を段 3 でテストする)
+B:C4:S3〜S7	書いたストアが写しをその場で直す	済	LayoutStoreTests.swift.discardingRemovesBothKindsOfRows; PageRotationTests.swift.storeRecordsAndClearsRotations; PersistenceBookDataPinTests.swift.theLayoutStoreUpdatesItsCopiesOnEveryWrite
+B:C4:S8	書いたストアが写しをその場で直す(控えと revision)	済	ExternalMoveTests.swift.reconcileOnOpenRefreshesAllRecordsMemo; PersistenceBookDataPinTests.swift.theMetadataStoreUpdatesItsCopiesOnEveryWrite
+B:C4:S9	書いたストアが写しをその場で直す(revision)	済	CollectionStoreTests.swift.markingEveryCoverPendingSavesOnce; PersistenceBookDataPinTests.swift.theCollectionStoreUpdatesItsCopiesOnEveryWrite; PersistenceReceiverPinTests.swift.theHomeMenuDirectoryFollowsDeletionsAndImportsButNotRelocations
+B:C4:S10	書いたストアが写しをその場で直す	済	FileRecordStoreTests.swift.batchRegistrationDefersTheSave; PersistenceBookDataPinTests.swift.theFileRecordStoreUpdatesItsCopiesOnRelocationsAndRemovals
+B:C5:S1	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C5:S2	控えが付け替えに付いていく(網羅表 B4)	済	DataUndoTests.swift.undoingABookmarkDeletionFollowsARelocation
+B:C5:S3〜S7	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C5:S8	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C5:S9	控えが付いていく(移った先に行があれば書き換えない)	済	CoverageMatrixTests.swift.undoingACollectionRemovalFollowsARelocation; CoverageMatrixTests.swift.undoingCollectionAndHistoryDeletionsFollowsARelocation; PersistenceReviewTableBTests.swift.undoSnapshotsDoNotFollowOntoAnOccupiedPath
+B:C5:S10	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C6:S1	ストアのファイルは終了時に消えるので、その間の書き込みも消える(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:110 予約を実行するとストアのファイルが消える。欠け: 予約したとき・終了時・次の起動の 3 回の確かめと、予約後の書き込みが残らないこと ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:S2	ストアのファイルは終了時に消えるので、その間の書き込みも消える(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:110 予約を実行するとストアのファイルが消える。欠け: 予約したとき・終了時・次の起動の 3 回の確かめと、予約後の書き込みが残らないこと ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:S3〜S7	ストアのファイルは終了時に消えるので、その間の書き込みも消える(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:110 予約を実行するとストアのファイルが消える。欠け: 予約したとき・終了時・次の起動の 3 回の確かめと、予約後の書き込みが残らないこと ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:S8	ストアのファイルは終了時に消えるので、その間の書き込みも消える(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:110 予約を実行するとストアのファイルが消える。欠け: 予約したとき・終了時・次の起動の 3 回の確かめと、予約後の書き込みが残らないこと ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:S9	ストアのファイルは終了時に消えるので、その間の書き込みも消える(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:110 予約を実行するとストアのファイルが消える。欠け: 予約したとき・終了時・次の起動の 3 回の確かめと、予約後の書き込みが残らないこと ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:S10	ストアのファイルは終了時に消えるので、その間の書き込みも消える(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:110 予約を実行するとストアのファイルが消える。欠け: 予約したとき・終了時・次の起動の 3 回の確かめと、予約後の書き込みが残らないこと ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:E2・E3:設定	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:控え	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:画面の状態	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:印と以前の形	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:写し	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:キャッシュ	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E2・E3:表紙の元画像	表 C の各行	該当しない	表 C の各行のマスで確かめる(このマスは表 C を指すだけ)
+B:E4:設定	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E4:控え	履歴は、シークレットフォルダの設定の削除で一緒に消す(SFS:263)	未	(無し: シークレットフォルダの設定の「保存データの削除」で、そのフォルダの本の履歴も消えることを確かめる ―― 履歴を一緒に消すのは SecretFolderSettingsView の中(GUI だけ)。段 5 で口を作ってから)
+B:E4:画面の状態	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E4:印と以前の形	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E4:写し	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E4:キャッシュ	その本のページ一覧のキャッシュ(F5)を消す	済	DiskCacheInjectionTests.swift.eraserRemovesPageListFromInjectedCache
+B:E4:表紙の元画像	行ごと消えた表紙の指定の画像は、次の起動で参照の無いものとして隔離	済	PersistenceBookDataPinTests.swift.erasingTheLayoutRowOrphansItsCoverSource; PersistenceBookDataPinTests.swift.launchQuarantinesOrphanedCoverSourcesOnlyWhileCollectionsAreOn; CollectionCoverSourceStoreTests.swift.orphansAreQuarantinedNotDeleted
+B:E5:設定	K10・K11・K13・K14 は付け替える(同定の記録に登録)。K1・K2・K7 はパスを持たない	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; AppStoresWiringTests.swift.fileSystemChangeReachesEveryConsumer
+B:E5:控え	K6・K8・K9 は付け替える。K12(実行ログ)・F11 は付け替えない	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; PersistenceSettingsPinTests.swift.renamesMoveTheDisabledLibraryMemoButNotTheActivityLog; PersistenceReviewTableBTests.swift.renamesDoNotRewriteTheReplaceBackupJournal
+B:E5:画面の状態	K17 の最後のフォルダは開いている窓が付いていったときだけ	済	FileSystemChangeTests.swift.theDisplayedFolderFollowsARenamedAncestor; FileSystemChangeTests.swift.theLastFolderFollowsOnlyThroughAnOpenWindow; PersistenceReviewTableBTests.swift.theLastFolderStaysWhenNoWindowShowsIt
+B:E5:印と以前の形	K20 の控え(本のパス)は付け替える(M2 から)	済	PersistenceSettingsPinTests.swift.renamesMoveTheDisabledLibraryMemoButNotTheActivityLog
+B:E5:写し	F3 は付け替える。F4 は探し直す(次の保存で直る)。F9 は持たない	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; SmartLibraryTests.swift.aRenameInsideATargetFolderIsPickedUp; SmartLibraryTests.swift.theSavedCatalogIsFixedByTheNextSave
+B:E5:キャッシュ	F5・F6 は付いていかない(鍵が本のパスの hash。古いものは刈り込みで消える)。F7 は同じボリュームではそのまま当たる	済	FileBrowserThumbnailTests.swift.keyFollowsContentNotName; DiskCacheTests.swift.aStoredPageListComesBack; DiskCacheTests.swift.theKeyCoversEverythingThatChangesTheImage
+B:E5:表紙の元画像	持たない	該当しない	表紙の元画像はパスを持たない(ファイル名は UUID ―― 仕様の表 A の F10「追」)
+B:(E5 の続き):設定	付け替えは `AppStores.handleFileSystemChange` が種類を名指しで並べて呼ぶ(AS:752-774)→ 後は登録表(M4)を回す(V7)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; AppStoresWiringTests.swift.fileSystemChangeReachesEveryConsumer
+B:(E5 の続き):控え	付け替えは `AppStores.handleFileSystemChange` が種類を名指しで並べて呼ぶ(AS:752-774)→ 後は登録表(M4)を回す(V7)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+B:(E5 の続き):画面の状態	付け替えは `AppStores.handleFileSystemChange` が種類を名指しで並べて呼ぶ(AS:752-774)→ 後は登録表(M4)を回す(V7)	未	(無し: handleFileSystemChange の配線で K17 が付け替わる(付いていった窓だけ)ことを確かめる ―― 登録表から回す形に変わる(V7)ので段 6 で)
+B:(E5 の続き):印と以前の形	付け替えは `AppStores.handleFileSystemChange` が種類を名指しで並べて呼ぶ(AS:752-774)→ 後は登録表(M4)を回す(V7)	未	(無し: handleFileSystemChange の配線で K20 の控えが付け替わることを確かめる ―― 登録表から回す形に変わる(V7)ので段 6 で)
+B:(E5 の続き):写し	付け替えは `AppStores.handleFileSystemChange` が種類を名指しで並べて呼ぶ(AS:752-774)→ 後は登録表(M4)を回す(V7)	済	PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; PersistenceReviewTableBTests.swift.anInAppRenameReachesTheSmartLibraryCatalog
+B:(E5 の続き):キャッシュ	付け替えは `AppStores.handleFileSystemChange` が種類を名指しで並べて呼ぶ(AS:752-774)→ 後は登録表(M4)を回す(V7)	未	(無し: (キャッシュは付け替えない ―― 配線が触らないことを確かめるテストなし) ―― 登録表から回す形に変わる(V7)ので段 6 で)
+B:(E5 の続き):表紙の元画像	付け替えは `AppStores.handleFileSystemChange` が種類を名指しで並べて呼ぶ(AS:752-774)→ 後は登録表(M4)を回す(V7)	未	(無し: (表紙の元画像はパスを持たない ―― 検証の対象なし) ―― 登録表から回す形に変わる(V7)ので段 6 で)
+B:E7:設定	K11: 規則 20・対象 20・除外 2,000	済	AutoRenameServiceTests.swift.storePersistsAndClearsConfirmation; PersistenceSettingsPinTests.swift.autoRenameLimits
+B:E7:控え	K8: 件数の上限で古い行から。K12: 500 件	済	RecentFilesAndAccessTests.swift.historyIsCappedAtTheConfiguredLimit; PersistenceSettingsPinTests.swift.autoRenameLimits
+B:E7:画面の状態	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E7:印と以前の形	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E7:写し	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E7:キャッシュ	F5: 50MB、F6・F7: 200MB、F8: 128MB(古いものから 8 割まで)	未	(一部: DiskCacheTests.swift.trimmingDropsTheOldestFilesFirst; PersistenceSettingsPinTests.swift.cacheLimitsAndTheFileBrowserTrim)(足りない: F5・F8 の刈り込み ―― 上限が定数(50MB・128MB)で、確かめるには上限を注入できるようにしてから(段 6 の保存先の部品))
+B:E7:表紙の元画像	上限なし	該当しない	上限の仕組みが無い(CollectionCoverSourceStore に件数・大きさの上限の設定が無く、参照の無いものを隔離して消すだけ ―― 起動時の掃除は B:E13 の表紙の元画像)
+B:E8:設定	K1・K2: 書いてあるキーだけ上書き(数値は読むところで丸める。保存件数 2 つは下げない)。K7: ファイルに書いてあるキーだけ上書き(ファイルに無いキーは今の値のまま)、読み直しで保存先に無いキーは出荷時の割り当てになる。K10・K11・K13: 足す・上書き。K14: 足すだけ。F1: 規則の差分を置き換える。「環境設定」は書き出しの既定が OFF、読み込みの既定が「無視」	未	(一部: LibraryBackupTests.swift.settingsRoundTrip; LibraryBackupTests.swift.importedSettingsAreKeptInRange; LibraryBackupTests.swift.importDoesNotLowerRetentionLimits; LibraryBackupTests.swift.fileBrowserRoundTrip; LibraryBackupTests.swift.smartLibraryRoundTrip; SecretFolderTests.swift.importOnlyAdds; LibraryImportTests.swift.metadataRulesRoundTrip; PersistenceSettingsPinTests.swift.settingsImportRules)(足りない: 「環境設定」の書き出しの既定が OFF であること ―― LibraryExportWindow の画面の状態(GUI だけ)。段 5 で)
+B:E8:控え	入らない	済	PersistenceSettingsPinTests.swift.theSettingsBackupLeavesOutMemosStateAndMarks; PersistenceCurrentListsTests.swift.exportFileSectionsToday
+B:E8:画面の状態	入らない	済	PersistenceSettingsPinTests.swift.theSettingsBackupLeavesOutMemosStateAndMarks; PersistenceReviewTableBTests.swift.theSettingsBackupLeavesOutTheSettingsPaneAndMonitorGroups
+B:E8:印と以前の形	入らない	済	PersistenceSettingsPinTests.swift.theSettingsBackupLeavesOutMemosStateAndMarks; PersistenceCurrentListsTests.swift.exportFileSectionsToday
+B:E8:写し	入らない	済	PersistenceCurrentListsTests.swift.exportFileSectionsToday
+B:E8:キャッシュ	入らない	済	PersistenceCurrentListsTests.swift.exportFileSectionsToday
+B:E8:表紙の元画像	入らない	済	PersistenceCurrentListsTests.swift.exportFileSectionsToday
+B:E10:設定	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E10:控え	K8 の履歴の削除を取り消せる	済	DataUndoTests.swift.undoingAHistoryRemovalRestoresThePosition
+B:E10:画面の状態	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E10:印と以前の形	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E10:写し	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E10:キャッシュ	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E10:表紙の元画像	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E13:設定	K14: 以前の除外フォルダを一度だけ移す。K21 → F1: 以前のキーを引き継いで消す	済	MetadataWorkspaceTests.swift.legacyExcludedFoldersMoveToSecretFolders; MetadataWorkspaceTests.swift.legacyFormatsAreMigratedOnce
+B:E13:控え	K8・K6b: 以前のブックマークを記録へ写して消す(K6b は起動時の登録が作り直せないときの予備として ―― `legacyFixedExportFolderBookmarks`)。K6a: 以前のブックマークは写さずに消す(`removeLegacyBookmarks`)。K9: 以前のブックマークは起動時には写さず、開き直すときに直に解き、記録・消去のときに消す(LastActiveBookStore.swift:24-41・ContentView.swift:1571)。K15: 箱を記録へ写して空にする。F11: 退避を戻す(`ReplaceBackupRecovery`)	未	(一部: K8 を記録へ写して消す ―― RecentFilesAndAccessTests.swift.legacyBookmarksMoveIntoTheIdentityRecords; K15 を起動時に記録へ写して空にする ―― FolderAccessIdentityTests.swift.legacyGrantsAreAdoptedAtLaunch; K6b の以前のブックマークを登録の予備に渡して控えの鍵から消す(関数を直に呼ぶ)―― FolderMemoryTests.swift.legacyFixedFolderBookmarksAreHandedOverAndRemoved; K9 は起動時に写さず読め、記録・消去で消える ―― PersistenceSettingsPinTests.swift.theLegacyLastBookBookmarkIsReadUntilReplaced; F11 の退避を戻す ―― ReplaceBackupJournalTests.swift.putsBackAnItemLeftBehind)(足りない: K9 の「開き直すときに以前のブックマークを直に解く」(ContentView.swift:1571)―― 段 5、ビューのコードの中だけにある。F11 の起動時の ReplaceBackupRecovery.runAtLaunch(ReplaceBackupRecovery.swift:16-18。テストの中では isRunningTests で動かず、記録はアプリで 1 つの ReplaceBackupJournal.shared)―― 段 7。起動時に K6b を記録へ写し、K6a を写さずに消す呼び出し(registerFolderSettingsIfNeeded・adoptLegacyAppBookmarks)を通すこと ―― 段 7、起動時の仕事(AppStores.init の runsLaunchSweeps が積む Task)を終わるまで待つ口が無い ―― テストで立てると、本でないフォルダの掃除の Task がテストの終わりより生き残り、閉じた保存先を読んでテストのホストごと落ちた(2026-12-07、段 0 のレビューの直しの全体のテスト))
+B:E13:画面の状態	K18・K19: 以前のキーを読むだけ	済	LibraryFeatureToggleTests.swift.leftPaneWidthIsSharedAndPersists; PersistenceSettingsPinTests.swift.legacyViewStateKeysAreReadButKept
+B:E13:印と以前の形	K22: 世代を記録。K23: 予約があれば実行。F2: DB へ移して消す	済	StoreSchemaGuardTests.swift.recordKeepsTheHighestGeneration; StoreRecoveryTests.swift.aStoreOnlyResetKeepsThePreferences; MetadataDraftStoreTests.swift.draftsMoveIntoTheDatabase
+B:E13:写し	F4: 以前の置き場所(Caches)を消す	未	(足りない: 起動時に SmartLibraryCatalog.removeLegacyCache が以前の Caches/SmartLibrary を消すこと ―― 実物の Caches を直に指すので、段 7 で置き場所を注入できるようにしてから)
+B:E13:キャッシュ	F6・F7: 最初の設定で OFF なら消し、ON なら刈り込む。F8: 孤児の掃除(コレクション機能が ON のとき)	済	DiskCacheTests.swift.trimmingDropsTheOldestFilesFirst; FileBrowserThumbnailTests.swift.diskCacheRoundTripAndDisable; CollectionTileImageStoreTests.swift.sweepOrphansKeepsOnlyTheLivingCollections; PersistenceSettingsPinTests.swift.theFirstConfigurationDeletesADisabledPageThumbnailCache; PersistenceSettingsPinTests.swift.theFirstConfigurationTrimsTheFileBrowserCache; PersistenceSettingsPinTests.swift.launchSweepsOrphanedTilesOnlyWhileCollectionsAreOn; PersistenceReviewTableBTests.swift.theFirstConfigurationTrimsAnEnabledPageThumbnailCache
+B:E13:表紙の元画像	参照の無いものを隔離して 30 日後に消す(ON のとき)	済	PersistenceBookDataPinTests.swift.launchQuarantinesOrphanedCoverSourcesOnlyWhileCollectionsAreOn; CollectionCoverSourceStoreTests.swift.quarantineIsPurgedAfterTheRetention; PersistenceReviewTableBTests.swift.quarantinedCoverSourcesArePurgedAfterThirtyDays
+B:E14:設定	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E14:控え	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E14:画面の状態	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E14:印と以前の形	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E14:写し	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:E14:キャッシュ	F5・F6・F7 を消せる(F6・F7 は OFF にするとその場で消える)。F8 は対象外	未	(一部: DiskCacheTests.swift.removingEverythingClearsTheDirectory; FileBrowserThumbnailTests.swift.diskCacheRoundTripAndDisable; PersistenceSettingsPinTests.swift.turningThePageThumbnailCacheOffDeletesIt)(足りない: F8 が環境設定「キャッシュ」の対象外であること ―― 画面の項目なので GUI だけ、段 5)
+B:E14:表紙の元画像	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C1:設定	1 つの持ち主(アプリで 1 つ)なので同じ値	該当しない	持ち主がアプリで 1 つ(AppStores が AppPreferences などを 1 つ作り、すべての窓へ同じものを渡す ―― AppStores.swift:169)なので、窓ごとに値が分かれる場面が無い
+B:C1:控え	1 つの持ち主(アプリで 1 つ)なので同じ値	該当しない	持ち主がアプリで 1 つ(AppStores が RecentFilesStore などを 1 つ作り、すべての窓へ同じものを渡す ―― AppStores.swift:171)なので、窓ごとに値が分かれる場面が無い
+B:C1:画面の状態	窓ごとの状態(K17〜K19)は最後に書いた窓の値が残る	済	HomeInspectorTests.swift.visibilityAndWidthArePersisted; PersistenceSettingsPinTests.swift.perWindowStateKeepsTheLastWriter
+B:C1:印と以前の形	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C1:写し	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C1:キャッシュ	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C1:表紙の元画像	―	該当しない	マスが「―」(この出来事はこの区画に触れない)
+B:C6:設定	終了時にドメインごと消えるので残らない(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:115 ドメインごと消える(:118 許可の箱だけ戻す)。欠け: 予約したとき・終了時・次の起動の 3 回の確かめと、予約後の書き込みが残らないこと ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:控え	終了時にドメインごと消えるので残らない(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:115 ドメインごと消える(:118 許可の箱だけ戻す)。欠け: 予約したとき・終了時・次の起動の 3 回の確かめと、予約後の書き込みが残らないこと ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:画面の状態	終了時にドメインごと消えるので残らない(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:115 ドメインごと消える(:118 許可の箱だけ戻す)。欠け: 予約したとき・終了時・次の起動の 3 回の確かめと、予約後の書き込みが残らないこと ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:印と以前の形	終了時にドメインごと消えるので残らない(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:115 ドメインごと消える(:118 許可の箱だけ戻す)。欠け: 予約したとき・終了時・次の起動の 3 回の確かめと、予約後の書き込みが残らないこと ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:写し	終了時にドメインごと消えるので残らない(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders; PersistenceCurrentListsTests.swift.fullResetDirectoriesToday)(足りない: StoreRecoveryTests.swift:111 キャッシュの置き場所が消える / PersistenceCurrentListsTests の一覧。欠け: 3 回の確かめと予約後の書き込み ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:キャッシュ	終了時にドメインごと消えるので残らない(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders; PersistenceCurrentListsTests.swift.fullResetDirectoriesToday)(足りない: StoreRecoveryTests.swift:111 キャッシュの置き場所が消える / PersistenceCurrentListsTests の一覧。欠け: 3 回の確かめと予約後の書き込み ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+B:C6:表紙の元画像	終了時にドメインごと消えるので残らない(予約したとき・終了時・次の起動の 3 回確かめる)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders; PersistenceCurrentListsTests.swift.fullResetDirectoriesToday)(足りない: StoreRecoveryTests.swift:111 キャッシュの置き場所が消える / PersistenceCurrentListsTests の一覧。欠け: 3 回の確かめと予約後の書き込み ―― 予約は QooViewerApp.scheduleFullReset が UserDefaults.standard へ直に書き(K の直のアクセス)、予約したときの削除は画面の中(ResetDataSettingsView)なので、段 7 で注入できるようにしてから)
+C:U1:E1	表 B の E1a〜E1c。レイアウトの差し替えの疑いは確認ダイアログ(VV:1857-1882)	未	(一部: FirstOpenDefaultsTests.swift.aNewBookOpensWithTheDefaults; ReadingStateReplacementTests.swift.anAddedPageResetsOnlyThePosition; ReadingStateReplacementTests.swift.aBookmarkOnARemovedPageIsDropped; ReadingStateReplacementTests.swift.discardingAfterAReplacementKeepsTheCoversAndStopsAsking; ReadingStateReplacementTests.swift.aPendingReplacementKeepsTheDatabaseLayoutOffTheScreen; SourceLayoutImportTests.swift.epubLayoutLandsInTheDatabase; ViewerViewModelTests.swift.legacyBookmarksGetTheirPageKey)(足りない: FirstOpenDefaultsTests.swift:25, ReadingStateReplacementTests.swift:77・198-199・253, SourceLayoutImportTests.swift:46; missing: the confirmation dialog itself (VV:1857-1882, GUI only), TOC/outline import into bookmarks on first open, prune-after-first-spread)
+C:U1:E2	位置・表示設定(0.4 秒のまとめ、閉じるときに確定)。ブックマークの追加(同じページにあれば足さずに鳴らす ―― VVM:2517-2543)、目次・アウトラインの取り込み、レイアウトの切り替え・回転・補正は `LayoutStore`	未	(一部: ViewerViewModelTests.swift.resumeStartsFromTheStoredPage; FeatureTogglePersistenceTests.swift.readingStateSurvivesEveryFeatureCombination; ViewerViewModelTests.swift.addingABookmarkTwiceOnTheSamePageDoesNothing; ViewerViewModelTests.swift.togglingTheDisplayModeWritesBackToTheRightRow; PageRotationTests.swift.viewerRotatesAndRecords)(足りない: ViewerViewModelTests.swift:32・359・538, FeatureTogglePersistenceTests.swift:97-99, PageRotationTests.swift:205; missing: 0.4 s coalescing / commit-on-close timing (tests flush or close by hand), the beep (only the false return is checked), TOC/outline import, correction toggle ―― 0.4 秒のまとめと閉じるときの確定は段 2 で読書位置の窓口へ移すときにテストする。同じページのビープは画面の中(GUI だけ))
+C:U1:E3	ブックマークの削除は `BookmarkStore` + `DataUndoStack`(VV:4258-4267)	済	DataUndoTests.swift.undoingABookmarkDeletionRestoresIt; DataUndoTests.swift.undoingDeleteAllBookmarksOfABook; ViewerViewModelTests.swift.bookmarksOfExcludedPagesAreNotShownOnTheirNeighbors
+C:U1:E10	ブックマークの削除を取り消せる	済	DataUndoTests.swift.undoingABookmarkDeletionRestoresIt
+C:U1:文脈(表 0 との差だけ)	表 0 のまま	未	(一部: ViewerViewModelTests.swift.aPrivateWindowWritesNothing; ViewerViewModelTests.swift.aPrivateWindowStillResumesFromWhatWasSaved; PageRotationTests.swift.privateWindowRotatesInMemoryOnly; SecretFolderTests.swift.secretBooksLeaveNoRecord; StackNestOpeningTests.swift.leavesNoRecordButWritesBack)(足りない: ViewerViewModelTests.swift:556-558, SecretFolderTests.swift:135, StackNestOpeningTests.swift:218-222; missing: private window skips the retention prune, dimmed items / toasts (GUI only))
+C:U2:E1	外で動いていた本の付け替え → 古い鍵の直し(レイアウト・ブックマーク)→ 同定の補完 → 記録の登録 → 本を見せる(AppState.swift:1678-1745)	済	OpenIdentityTests.swift.reopeningAMovedBookFollowsEverything; AppStateOpenTests.swift.openingAMovedBookReconcilesItsRows; PersistenceOpenPinTests.swift.reopeningAKnownBookBackfillsTheRecord; OpenIdentityTests.swift.openingThroughALinkUsesTheRealPath; AppStateOpenTests.swift.relocationFinishesBeforeTheBookIsShown; PersistenceReviewTableC1Tests.swift.openingAMovedBookRelocatesThenRepairsKeysThenRegistersBeforeShowing
+C:U2:E2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U2:E3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U2:E10	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U2:文脈(表 0 との差だけ)	シークレットウインドウ・記録を残さない本・ゴミ箱の中の本では、付け替え・鍵の直し・補完・登録をどれもしない(AppState.swift:1659・1678-1679)	済	AppStateOpenTests.swift.aPrivateWindowWritesNothing; AppStateOpenTests.swift.openingABookInTheTrashKeepsItsRowsWhereTheyWere; OpenIdentityTests.swift.linksAndTrashOpenWithoutRecords; PersistenceReviewTableC1Tests.swift.aPrivateWindowNeitherRelocatesRepairsBackfillsNorRegisters; PersistenceReviewTableC1Tests.swift.aBookInTheTrashIsNeitherRelocatedRepairedBackfilledNorRegistered; PersistenceReviewTableC1Tests.swift.aBookOpenedThroughALinkItselfIsNeitherRelocatedRepairedBackfilledNorRegistered
+C:U3:E1	前回の本の更新日時・大きさを読書位置の指紋と比べ、違えば開かない。指紋が無ければ開く。ページ数は比べない(ContentView.swift:1546-1610)	未	(無し: fingerprint compare in ContentView.resolveLastActiveBookURLIfUnchanged (private, untested): differing mtime/size → nil, no fingerprint → URL ―― 画面の中(GUI だけ)。段 5 で口を作ってから)
+C:U3:E2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U3:E3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U3:E10	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U3:文脈(表 0 との差だけ)	シークレットウインドウでは呼ばない(ContentView.swift:1080)	未	(無し: launch reopen skipped in a private window (ContentView, view code) ―― 画面の中(GUI だけ)。段 5 で口を作ってから)
+C:U4:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U4:E2	追加・名前の変更・一括の名前の変更、レイアウト(ページ単位・ページ順・読み方向)。最後に表示していた向き(読書位置)を読む	未	(一部: BookLayoutEditorTests.swift.theEffectiveReadingDirectionMatchesTheViewer; BookLayoutEditorTests.swift.onlyTheSpreadSidesWhoseNeighborChangedAreCleared; BookLayoutEditorTests.swift.resettingTheOrderGoesBackToTheNaturalOrder; BookLayoutEditorTests.swift.thisPageOnlyLeavesThePartnerAlone; BookmarkKeyResolutionTests.swift.renamingReportsHowManyRowsChanged; BulkBookmarkRenamingTests.swift.theDefaultIsPlainNumbering)(足りない: BookLayoutEditorTests.swift:49・137・175・197; missing: bookmark add/rename/bulk rename driven through the editor (only store-level rename and the pure naming function), editor writing reading direction ―― ブックマークの追加・名前の変更・一括の名前の変更は BookmarkListView・BulkRenameBookmarksSheet(画面の中、GUI だけ)。段 5 で)
+C:U4:E3	ブックマーク 1 件・すべて: `DataUndoStack`。レイアウトをすべて・ブックマークとレイアウトをすべて: `BookDataDeletion`(狭義のレイアウトだけ)	済	LayoutStoreTests.swift.discardingTheLayoutKeepsCoversAndCorrection; DataUndoTests.swift.undoingABookmarkDeletionRestoresIt; DataUndoTests.swift.undoingDeleteAllBookmarksOfABook
+C:U4:E10	ブックマークは取り消せる。レイアウトの 2 つは取り消せない(確認文で言う ―― BLV:937・964)	未	(一部: DataUndoTests.swift.undoingABookmarkDeletionRestoresIt; DataUndoTests.swift.undoingDeleteAllBookmarksOfABook)(足りない: DataUndoTests.swift:399・418; missing: layout deletions not undoable / said in confirmation (BLV:937・964, GUI only))
+C:U4:文脈(表 0 との差だけ)	左の一覧に足す「今読んでいる本」は `activeRecordableBookAppState`(シークレットウインドウの本は入らない)。シークレットフォルダの本も編集は止めない(ページ一覧・サムネイルのキャッシュを書かないだけ ―― BLE:290-310)	未	(一部: LaunchCoordinatorTests.swift.theRecordableActiveBookExcludesPrivateWindowsAndTransientBooks)(足りない: LaunchCoordinatorTests.swift:234-238; missing: secret-folder book in the editor still edits but writes no page-list/thumbnail cache (BLE:290-310) ―― シークレットフォルダの本の判定はアプリで 1 つの写し(isSecretAppWide)を使うので、段 7 で注入できるようにしてから)
+C:U5:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U5:E2	確定・ロック・ルールセット(`upsertAll`)、表紙の列(U7)	済	MetadataWorkspaceTests.swift.editsAreStoredAndLockingFreezes; MetadataWorkspaceTests.swift.switchingTheRuleSetKeepsEdits; MetadataWorkspaceTests.swift.linesOfAFieldReachTheStoreAndSurviveLocking; PersistenceReviewTableC1Tests.swift.theEditorWindowsCoverColumnWritesShelfCoverPagesImagesAndAnchors
+C:U5:E3	「メタデータを削除…」(行を消して一覧から外す。覚えない ―― MWS:1172-1181)	済	MetadataWorkspaceTests.swift.deletingMetadataRemovesTheBooks
+C:U5:E10	欄の直し・作り直しは窓の中で取り消せる。削除は取り消せない(MEV:853-866)	済	MetadataWorkspaceTests.swift.editsAreStoredAndLockingFreezes; MetadataWorkspaceTests.swift.volumeSortCanBeEdited; MetadataWorkspaceTests.swift.regeneratingIsUndoableAndDeletingIsNot
+C:U5:文脈(表 0 との差だけ)	窓はアプリで 1 つ。シークレットフォルダの本・StackNest の本は一覧に出さない(母体から外す)	未	(一部: MetadataGeneratorTests.swift.excludedAndDeletedBooks; StackNestOpeningTests.swift.metadataGeneratorSkipsReferenceBooks)(足りない: MetadataGeneratorTests.swift:119, StackNestOpeningTests.swift:322-323; missing: one window per app (GUI only))
+C:U6:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U6:E2	欄が焦点を失う・窓が閉じる・欄が消えるときに書く(`upsertAll`。全部空なら行が消える ―― HMS:583)。表紙は U7	未	(無し: inspector field commit on blur/close/disappear via upsertAll (HomeInspectorMetadataSection view code; GUI only))
+C:U6:E3	欄を全部空にすると行が消える(確認なし)	未	(無し: all-empty fields delete the row without confirmation (inspector view code; GUI only))
+C:U6:E10	取り消せない	該当しない	取り消しの手段が無い: HomeInspectorMetadataSection は DataUndoStack・UndoManager を使わない(コードの構造。2026-12-07 に grep で確かめた)
+C:U6:文脈(表 0 との差だけ)	シークレットウインドウ: 淡色・書かない(HMS:151・592)。シークレットフォルダの本: 注意書き・淡色・書かない(HMS:131-151)	未	(無し: private window / secret-folder book: fields dimmed, notice shown, nothing written (HMS view code; GUI only))
+C:U7:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U7:E2	コレクション表紙(ページ・画像)・書き出し用のカバー(ページ・外部の画像)・切り出し位置(COC)	済	LayoutStoreTests.swift.choosingAFileThatIsNotAnImageReportsFailure; ExportFormatViewModelTests.swift.aCoverChosenThroughTheControllerReachesTheExport; ShelfCoverSeparationTests.swift.aChosenImageIsCopiedIntoTheApp; LayoutStoreTests.swift.settingTheInheritedAnchorDoesNotCreateARow; BookExportViewModelTests.swift.theCoverControllerWritesPagesImagesAndAnchors; PersistenceReviewTableC1Tests.swift.theEditorWindowsCoverColumnWritesShelfCoverPagesImagesAndAnchors
+C:U7:E3	既定に戻す(確認なし)	未	(一部: LayoutStoreTests.swift.resettingTheCoverKeepsTheCropAnchor; ExportFormatViewModelTests.swift.aCoverChosenThroughTheControllerReachesTheExport)(足りない: LayoutStoreTests.swift:383 (store clearCoverOverride); missing: CoverOverrideController.resetCover itself, no-confirmation (GUI only))
+C:U7:E10	取り消せない	該当しない	取り消しの手段が無い: CoverOverrideController は DataUndoStack・UndoManager を使わない(コードの構造。2026-12-07 に grep で確かめた)
+C:U7:文脈(表 0 との差だけ)	シークレットフォルダの本は断る(`allowsCoverChanges`)	未	(無し: CoverOverrideController refuses setCover/setCoverFile/resetCover/setCropAnchor for a book under a secret folder (allowsCoverChanges) ―― アプリで 1 つの写し・UserDefaults.standard・実物の置き場所に触るので、段 7 で注入できるようにしてから)
+C:U8:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U8:E2	書き出し用のカバーだけ(U7)。題・著者の欄はメモリの上だけ(BEV:191-196)	済	ExportFormatViewModelTests.swift.aCoverChosenThroughTheControllerReachesTheExport; BookExportViewModelTests.swift.seededTitlesFollowTheMetadataUntilEdited; BookExportViewModelTests.swift.editedTitlesAreNotWrittenToMetadata
+C:U8:E3	書き出し後の片付け(環境設定「保存データ: 削除」): ブックマーク・狭義のレイアウト・メタデータ・読書位置を消す。コレクション・表紙の指定・補正は残す(BookDataDeletion.swift:28-35、ViewerView.swift:1144-1171)	未	(一部: LayoutStoreTests.swift.discardingTheLayoutKeepsCoversAndCorrection)(足りない: LayoutStoreTests.swift:251・256-260 (.cleanUpAfterExport keeps covers/correction, drops bookmarks); missing: metadata deleted, reading state discarded (discardReadingState), collection kept, ViewerView.cleanUpExportedBook path ―― 片付けは ViewerView.cleanUpExportedBook の中(GUI だけ)。段 5 で口を作ってから)
+C:U8:E10	取り消せない	該当しない	取り消しの手段が無い: 書き出し後の片付け(ViewerView.cleanUpExportedBook)は DataUndoStack を使わない(コードの構造。2026-12-07 に確かめた)
+C:U8:文脈(表 0 との差だけ)	片付けはシークレットウインドウ・記録を残さない本では何もしない。シークレットフォルダの本も一覧に出す(カバーの欄は淡色、キャッシュは書かない ―― EWC:682-689)。StackNest の本は出さない・断る	未	(一部: StackNestOpeningTests.swift.exportExcludesReferenceBooks)(足りない: StackNestOpeningTests.swift:340・343; missing: cleanup no-op in private window/no-record book (ViewerView guard), secret-folder books listed with dimmed cover column and no cache writes (EWC:682-689) ―― 片付けの判定とカバーの欄の淡色は画面の中(GUI だけ)。段 5 で口を作ってから)
+C:U9:E1	開いた本を母体へ足す	未	(一部: メタデータ生成の noteBookOpened が母体へ足して行を作る ―― MetadataWorkspaceTests.swift.openedBooksAreRegisteredByTheGenerator; 開いた本を知らせるかの判定(シークレット・StackNest の本は知らせない)―― StackNestOpeningTests.swift.libraryActionsAreDisabled)(足りない: ViewerViewModel が本を開いたときに MetadataGenerator.appWide へ知らせる配線(ViewerViewModel.swift:984-986)―― 段 7、知らせる先がアプリで 1 つの共有の写し appWide で、テストでは nil(差し込む口が無い))
+C:U9:E2	ロックしていない行を作り直す。ロック・直した欄・ルールセットは書かない(CLAUDE.md)	済	MetadataGeneratorTests.swift.writesOnlyUnlockedValues; MetadataWorkspaceTests.swift.generatorRewritesOnlyUnlockedRows
+C:U9:E3	消さない(読みだけの行の掃除は U24)	済	PersistenceSettingsPinTests.swift.theGeneratorNeverDeletesRows
+C:U9:E10	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U9:文脈(表 0 との差だけ)	シークレットフォルダの本は母体に入れない	済	MetadataGeneratorTests.swift.excludedAndDeletedBooks; AppStoresWiringTests.swift.metadataGenerationRecordsCollectionBooks; SecretFolderTests.swift.corpusDropsSecretBooks
+C:U10:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U10:E2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U10:E3	一覧は「保存データを持つ本」(→ V5: 補正・切り出し位置・指紋・印だけの本も出る)。選んだ本の保存データ一式(表 B の E4)。確認「本のファイルは削除されません。この操作は取り消せません。」(LibraryCleanupWindow.swift:134-148)	未	(足りない: 共通化で値が変わるマス(V5)。変わった後の結果を段 4 でテストする)
+C:U10:E10	取り消せない	該当しない	取り消しの手段が無い: LibraryCleanupWindow の削除は DataUndoStack を使わない(積み場所は「場所を指定…」で付け替えられなかった本を外すときだけ ―― LibraryCleanupWindow.swift:49)
+C:U10:文脈(表 0 との差だけ)	分岐なし	該当しない	分岐が無い(LibraryCleanupWindow は窓の性質・本の性質を見ない ―― コードの構造)
+C:U11:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U11:E2	フォルダの一覧(K14)	済	SecretFolderTests.swift.persistsAndFollowsRenames; PersistenceReviewTableC1Tests.swift.secretFoldersAddedThroughTheSettingsEntryAndRemovedPersist
+C:U11:E3	「このフォルダ内の保存データを削除」: 「保存データを持つ本」(→ V5)の保存データ一式と履歴。開いている本は残し、確認文で冊数と「閉じてから」を言う(SFS:127-159・256-265)	未	(足りない: 共通化で値が変わるマス(V5)。変わった後の結果を段 4 でテストする)
+C:U11:E10	取り消せない	該当しない	取り消しの手段が無い: SecretFolderSettingsView は DataUndoStack・UndoManager を使わない(コードの構造。2026-12-07 に grep で確かめた)
+C:U11:文脈(表 0 との差だけ)	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U12:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U12:E2	読み込み(表 B の E8)	未	(一部: S1・S2・S3/S6・S8・S9・S10 ―― LibraryImportTests.swift.bookmarkPolicies; LibraryImportTests.swift.mergeKeepsExistingBookLevelSettings; LibraryImportTests.swift.mergeKeepsExistingPageStates; LibraryImportTests.swift.metadataPolicies; LibraryImportTests.swift.mergingCollectionsTwiceDoesNotDuplicate; LibraryImportTests.swift.theSyncChoiceIsImportedOnlyIntoNewCollections; LibraryBackupTests.swift.readingStatePolicies; BackupIdentityTests.swift.importFallsBackToPathsRegistersAndRefusesTrash; PersistenceImportPinTests.swift.mergeRefusesLinksAndTrashAndCountsThem; PersistenceImportPinTests.swift.mergeKeepsExistingBookmarksAndBackfillsTheRecord; 設定 K1・K2・K7・K10・K11・K13・K14・F1 と保存件数を下げないこと ―― PersistenceReviewTableC1Tests.swift.aMergeImportCarriesTheSettingsCategories; PersistenceSettingsPinTests.swift.settingsImportRules; StackNest の本を外す ―― PersistenceReviewTableC1Tests.swift.applyingAFileDropsStackNestBooks; PersistenceImportPinTests.swift.stackNestBooksAreDroppedFromEveryCategory; S8 の読みだけの行へ足す ―― PersistenceReviewTableC1Tests.swift.aMergeImportFillsParsedOnlyRowsButNotLockedOnes; 上書きでロックした行も書き換える ―― PersistenceImportPinTests.swift.anOverwriteImportRewritesALockedRow; S9 のファイルのグループが空なら消さない ―― PersistenceReviewTableC1Tests.swift.anEmptyGroupListDeletesNothingEvenOnOverwrite)(足りない: シークレットフォルダの本を外さないこと(CollectionStore.swift:1075-1077)―― 段 7、シークレットフォルダの判定はアプリで 1 つの写し SecretFolderStore.appWideMatcher で、テストからそこへフォルダを足すと共有の状態に触る(読み込みが渡されたストアを見ないことしか確かめられない))
+C:U12:E3	上書きの読み込みは、カテゴリごとに既存を消す・置き換える(表 B)	済	LibraryImportTests.swift.bookmarkPolicies; LibraryImportTests.swift.overwriteReplacesLayoutData; LibraryImportTests.swift.metadataPolicies; LibraryImportTests.swift.overwriteReplacesEveryCollection; LibraryBackupTests.swift.readingStatePolicies; PersistenceImportPinTests.swift.anOverwriteImportKeepsTheCorrection; PersistenceImportPinTests.swift.anOverwriteImportRewritesALockedRow; PersistenceImportPinTests.swift.anOverwriteImportDeletesCollectionCoversAndRegistersFoundBooks; PersistenceSettingsPinTests.swift.settingsImportRules; PersistenceReviewTableC1Tests.swift.anOverwriteImportDeletesTheBooksBookmarksFirst; PersistenceReviewTableC1Tests.swift.anOverwriteImportKeepsTheCoverSettings; PersistenceReviewTableC1Tests.swift.anEmptyGroupListDeletesNothingEvenOnOverwrite; PersistenceReviewTableC1Tests.swift.aMergeImportCarriesTheSettingsCategories
+C:U12:E10	取り消せない	該当しない	取り消しの手段が無い: LibraryImportExportService は DataUndoStack・UndoManager を使わない(コードの構造。2026-12-07 に grep で確かめた)
+C:U12:文脈(表 0 との差だけ)	StackNest の本は外す。シークレットフォルダの本は外さない(決定 13)	未	(一部: StackNestOpeningTests.swift.importSkipsReferenceBooks)(足りない: StackNestOpeningTests.swift:611; missing: secret-folder books are imported (not dropped, decision 13) ―― アプリで 1 つの写し・UserDefaults.standard・実物の置き場所に触るので、段 7 で注入できるようにしてから)
+C:U13:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U13:E2	読み込み: 「保存データを持つ本」(→ V5)と照合した本のコレクション表紙を書く(`setShelfCoverImage`)	未	(足りない: 共通化で値が変わるマス(V5)。変わった後の結果を段 4 でテストする)
+C:U13:E3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U13:E10	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U13:文脈(表 0 との差だけ)	読み込みはシークレットフォルダの本を候補から外し、取り込む直前にも見直す(SCI:76-87・241-245)	済	ShelfCoverImportTests.swift.secretFolderBooksGetNoCover
+C:U14:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U14:E2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U14:E3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U14:E10	ブックマーク・履歴・コレクションの削除・外す・掃除を戻す。戻せなかったものの一覧(理由つき)はコレクションだけ。ブックマークは同じページに既にあるものを飛ばして戻し(BookmarkStore.restore ―― そのページには印がある)、1 件も戻せなければ鳴らす。履歴はいつも戻る。理由のある不足があれば、1 件も戻せなくても鳴らさずに一覧を出す(DataUndoStack.report)	済	DataUndoTests.swift.undoingABookmarkDeletionRestoresIt; DataUndoTests.swift.undoingAHistoryRemovalRestoresThePosition; DataUndoTests.swift.undoingACollectionDeletionRestoresItExactly; DataUndoTests.swift.undoingARemovalRestoresTheItems; CollectionStoreTests.swift.theSweepRemovesOnlyCheckedBooksAndIsUndoable; DataUndoTests.swift.undoingARemovalRestoresWhatItCanAndReportsTheRest; SheetAndFeedbackPortTests.swift.failedUndoBeeps; SheetAndFeedbackPortTests.swift.shortfallsWithNothingAppliedAreListedWithoutABeep
+C:U14:文脈(表 0 との差だけ)	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U15:E1	開いた本の行の付け替え・識別子の補完(コレクション機能が OFF の間もする ―― AppStores.swift:505-508)	済	OpenIdentityTests.swift.reopeningAMovedBookFollowsEverything; LibraryFeatureToggleTests.swift.openingAMovedBookWhileOffReconcilesTheCollectionRow; PersistenceReviewTableC1Tests.swift.openingACollectionBookBackfillsItsRecordWhetherCollectionsAreOnOrOff
+C:U15:E2	作る・名前の変更・並べ替え・登録・設定	済	CollectionStoreTests.swift.collectionNamesAreUniqueWithinTheirLibrary; HomeMenuTests.swift.theDirectoryPublishesOnlyWhenNamesChange; CollectionStoreTests.swift.reorderingLibrariesFollowsTheGivenOrder; CollectionStoreTests.swift.aBookIsAddedToACollectionOnlyOnce; CollectionStoreTests.swift.thecoverAppearanceIsPerLibrary; CollectionStoreTests.swift.theAutoAddFolderIsStoredAndClearedWithoutTouchingTheBooks
+C:U15:E3	削除・外す(`DataUndoStack`)	済	DataUndoTests.swift.undoingACollectionDeletionRestoresItExactly; DataUndoTests.swift.undoingARemovalRestoresTheItems; CollectionStoreTests.swift.deletingSeveralCollectionsAtOnceLeavesTheRestAlone
+C:U15:E10	取り消せる	済	DataUndoTests.swift.undoingACollectionDeletionRestoresItExactly; DataUndoTests.swift.undoingALibraryDeletionRestoresItsCollections; DataUndoTests.swift.undoingARemovalRestoresTheItems
+C:U15:文脈(表 0 との差だけ)	シークレットウインドウ: 書き込みの項目は淡色。コレクション機能 OFF: 項目が消える。同期しているコレクションは手で足す・外すを断る	未	(一部: CollectionAutoFolderScanTests.swift.syncedCollectionsRefuseManualAdds; HomeMenuTests.swift.nothingIsTargetedOutsideTheShelf; LibraryFeatureToggleTests.swift.collectionItemsLeaveTheContextMenu)(足りない: CollectionAutoFolderScanTests.swift:675-676, HomeMenuTests.swift:77; missing: synced collection refuses manual removal (syncedRemoveRefusal), private-window dimming in grid/side panel (GUI only))
+C:U16:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U16:E2	走査で足す	済	CollectionAutoFolderScanTests.swift.booksPlacedInTheAutoFolderAreAdded
+C:U16:E3	自動では外さない(確認の一覧で尋ねる)	済	CollectionAutoFolderScanTests.swift.movedOutBooksLeaveAndDeletedBooksAreAskedAbout; CollectionAutoFolderScanTests.swift.addOnlyKeepsEverythingUntilSyncIsTurnedOn
+C:U16:E10	掃除を取り消せる	済	CollectionAutoFolderScanTests.swift.movedOutBooksLeaveAndDeletedBooksAreAskedAbout; CollectionAutoFolderScanTests.swift.theHomeMenuListMixesSyncedAndUnsyncedBooks
+C:U16:文脈(表 0 との差だけ)	コレクション機能 OFF の間は走査しない	済	AppStoresWiringTests.swift.libraryFeatureToggleReachesLibraryWork; AppStoresWiringTests.swift.libraryWorkStartsStoppedWhenTheFeatureIsOff; CollectionAutoFolderScanTests.swift.noScanWhileCollectionsAreOff
+C:U17:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U17:E2	抽出の結果(状態と縦横比)	済	CollectionCoverExtractorTests.swift.aReadableBookGetsItsCoverExtracted; CollectionCoverExtractorTests.swift.aBrokenBookIsMarkedFailed
+C:U17:E3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U17:E10	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U17:文脈(表 0 との差だけ)	コレクション機能 OFF の間は止まり、レイアウトが変わった本を控える(K12)。シークレットフォルダの本は抽出しない	未	(一部: LibraryFeatureToggleTests.swift.coversAreNotExtractedWhileOff; LibraryFeatureToggleTests.swift.changesWhileOffAreRememberedOnlyForCollectionBooks; LibraryFeatureToggleTests.swift.coversChangedWhileOffAreRedone)(足りない: LibraryFeatureToggleTests.swift:246・370; missing: secret-folder books are not extracted ―― アプリで 1 つの写し・UserDefaults.standard・実物の置き場所に触るので、段 7 で注入できるようにしてから)
+C:U18:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U18:E2	設定(対象フォルダ・スマートコレクション・ピン)、窓ごとの表示の状態。一覧(F4)と母体(F3)は集めたときに写す	済	SmartLibraryTests.swift.storePersistsAndRelocates; SmartLibraryTests.swift.aPrivateWindowAloneLeavesNoRecord; MetadataGeneratorTests.swift.smartLibraryRecords; SmartLibraryTests.swift.cachedCatalogRoundTrips; PersistenceSettingsPinTests.swift.perWindowStateKeepsTheLastWriter
+C:U18:E3	対象フォルダ・スマートコレクションを外す	済	PersistenceSettingsPinTests.swift.smartLibraryRemovalsPersist
+C:U18:E10	取り消せない	該当しない	取り消しの手段が無い: SmartLibraryStore は DataUndoStack・UndoManager を使わない(コードの構造。2026-12-07 に grep で確かめた)
+C:U18:文脈(表 0 との差だけ)	シークレットウインドウだけで出している間は F3・F4 を書かない。シークレットフォルダの本は記録しない。機能 OFF の間は集めない	未	(一部: シークレットウインドウだけの間 F3・F4 を書かない ―― SmartLibraryTests.swift.aPrivateWindowAloneLeavesNoRecord; 機能 OFF の間集めない ―― SmartLibraryTests.swift.featureSwitchStopsAndRestarts; 母体の記録がシークレットの本を落とす(条件は手で渡す)―― SecretFolderTests.swift.corpusDropsSecretBooks)(足りない: スマートライブラリの走査の絞り込みと catalog.json がシークレットフォルダの本を記録しないこと(SmartLibraryCatalog.swift:396-398・484-486)―― 段 7、絞り込みがアプリで 1 つの写し SecretFolderStore.currentAppWideMatcher を読み、差し込む口が無い)
+C:U19:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U19:E2	よく使う項目・自動リネームの規則・表示の状態・最後のフォルダ。置き換えの退避の記録(F11)は置き換えの最中だけ	済	FileBrowserModelTests.swift.favoriteLocationsPersist; AutoRenameServiceTests.swift.storePersistsAndClearsConfirmation; FileBrowserStateTests.swift.viewSettingsPersist; FileBrowserStateTests.swift.startupFolderResolution; ReplaceBackupJournalTests.swift.theBackupIsRecordedWhileTheCopyIsInFlight
+C:U19:E3	よく使う項目・規則を外す	済	PersistenceSettingsPinTests.swift.favoriteAndAutoRenameRemovalsPersist; FileBrowserStateTests.swift.startupFolderResolution
+C:U19:E10	自動リネームの「元に戻す」は実行ログから(ファイル操作)	済	AutoRenameServiceTests.swift.restoringFromTheLogExcludesTheItem; AutoRenameServiceTests.swift.restoringSkipsTrashedAndDeletedItems
+C:U19:文脈(表 0 との差だけ)	シークレットウインドウ: よく使う項目は淡色、最後のフォルダ・一括リネームの入力・絵のキャッシュは書かない。機能 OFF: 項目が消え、自動リネームが止まる	未	(一部: FileBrowserIntegrationTests.swift.addToFavoriteLocationsInPrivateWindow; FileBrowserStateTests.swift.privateWindowDoesNotRememberTheFolder; FileBrowserOperationsTests.swift.bulkRenameSettingsAreNotSavedInPrivateWindows; FileBrowserThumbnailTests.swift.providerDoesNotWriteToDiskForPrivateWindows; FileBrowserIntegrationTests.swift.revealDoesNothingWhileTheFileBrowserIsOff)(足りない: FileBrowserIntegrationTests.swift:908, FileBrowserStateTests.swift:966, FileBrowserOperationsTests.swift:1378, FileBrowserThumbnailTests.swift:752-753; missing: feature OFF stops AutoRenameService via AppStores.applyFileBrowserFeature, menu items removed (GUI))
+C:U20:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U20:E2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U20:E3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U20:E10	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U20:文脈(表 0 との差だけ)	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U21:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U21:E2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U21:E3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U21:E10	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U21:文脈(表 0 との差だけ)	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U22:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U22:E2	コレクションの操作(ホームメニュー)	未	(一部: HomeMenuTests.swift.theSelectionIsTheTargetInTheList; HomeMenuTests.swift.movingIsRefusedWhenANameClashes; HomeMenuTests.swift.requestsAreLeftForTheViewThatHandlesThem)(足りない: HomeMenuTests.swift:57・206; missing: the write performed after the menu request (view-side, GUI only))
+C:U22:E3	コレクションの削除・外す(ホームメニューから。U15 と同じ `DataUndoStack`)	未	(一部: HomeMenuTests.swift.theLastLibraryCannotBeDeletedFromTheMenu; HomeMenuTests.swift.theSelectionIsTheTargetInTheList)(足りない: HomeMenuTests.swift:58・99; missing: the delete executed from the Home menu (view-side) ―― 画面の中(GUI だけ)。段 5 で口を作ってから)
+C:U22:E10	取り消せる(U15 と同じ)	未	(一部: DataUndoTests.swift.theEditMenuRoutesByTheScreenThatRecorded; MenuBarStateTests.swift.dataUndoStepsRememberTheFileBrowserScreen)(足りない: DataUndoTests.swift:69; missing: undo of a Home-menu collection operation end to end ―― 画面の中(GUI だけ)。段 5 で口を作ってから)
+C:U22:文脈(表 0 との差だけ)	メニューの淡色は窓の値の写し(`MenuCheckmarkState`)から	未	(一部: HomeMenuTests.swift.nothingIsTargetedOutsideTheShelf; MenuBarStateTests.swift.bookmarkListRevisionAdvancesOnEveryUpdate; MenuBarStateTests.swift.menuShownBookFollowsTheShownBook)(足りない: HomeMenuTests.swift:77-82; missing: the menu items' dimming bound to MenuCheckmarkState (GUI only))
+C:U23:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U23:E2	付け替え(表 B の E5)。同じフォルダのほかの見つからない本も一覧で尋ねる	済	FileLocatingTests.swift.locatingMovesTheRowAndTheRecord; FileLocatingTests.swift.otherMissingBooksAreOfferedOnce; FileLocatingTests.swift.decliningOthersMovesOnlyTheChosenBook
+C:U23:E3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U23:E10	掃除と同じ一覧で取り消せる	済	FileLocatingTests.swift.blockedBooksAreOfferedForRemovalWithAReason
+C:U23:文脈(表 0 との差だけ)	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U24:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U24:E2	移行(表 B の E13)	未	(一部: S10 の手がかり・表紙の分離・下書き F2・表紙の保存の世代・以前の除外フォルダ K14・許可の箱 K15 ―― StoreHintMigrationTests.swift.copiesHintsThenDropsTheColumns; ShelfCoverSeparationTests.swift.migrationRunsOnlyOnce; MetadataDraftStoreTests.swift.draftsMoveIntoTheDatabase; CollectionCoverExtractorTests.swift.theStorageGenerationMigrationRunsOnceInOneSave; MetadataWorkspaceTests.swift.legacyExcludedFoldersMoveToSecretFolders; FolderAccessIdentityTests.swift.legacyGrantsAreAdoptedAtLaunch; K21 → F1 ―― PersistenceReviewTableC1Tests.swift.launchCarriesTheLegacyRuleKeysIntoTheRulesFile; MetadataWorkspaceTests.swift.legacyFormatsAreMigratedOnce; F11 の退避を戻す(recoverAll)―― ReplaceBackupJournalTests.swift.putsBackAnItemLeftBehind; K23 の予約の実行 ―― StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: 起動時に既定のグループを作り重なる名前に番号を足す・K8 と K6b を記録へ写し K6a を写さずに消す、を起動時の呼び出しで通すこと ―― 段 7、起動時の仕事(AppStores.init の runsLaunchSweeps が積む Task)を終わるまで待つ口が無い ―― テストで立てると、本でないフォルダの掃除の Task がテストの終わりより生き残り、閉じた保存先を読んでテストのホストごと落ちた(2026-12-07、段 0 のレビューの直しの全体のテスト); F4 の以前の置き場所(Caches/SmartLibrary)の削除 ―― 段 7、SmartLibraryCatalog.removeLegacyCache は実物の Caches を消し、場所を差し込む口が無い; F11 を起動時に戻す呼び出し(ReplaceBackupRecovery.runAtLaunch)―― 段 7、テストの中では動かない(isRunningTests))
+C:U24:E3	掃除(表 B の E7・E13)	未	(一部: 本でないフォルダの掃除(ブックマーク・レイアウト・メタデータ・読書位置・コレクション)―― NonBookFolderSweeperTests.swift.onlyFoldersConfirmedNotToBeBooksAreSwept; PersistenceBookDataPinTests.swift.theNonBookFolderSweepAlsoRemovesBookmarksAndLayouts; PersistenceReviewTableC1Tests.swift.theNonBookFolderSweepAlsoRemovesMetadataReadingStateAndCollectionItems; 上限での間引き・読みだけの行・表紙の孤児・元画像の隔離 ―― LibraryDataPrunerTests.swift.theOldestBooksAreRemovedDownToTheLimit; MetadataWorkspaceTests.swift.parsedOnlyRowsArePruned; CollectionStoreTests.swift.sweepingOrphanedCoversKeepsTheLivingOnes; CollectionCoverSourceStoreTests.swift.orphansAreQuarantinedNotDeleted; 記録の掃除と残す一覧 ―― FileRecordStoreTests.swift.pruningKeepsReferencedAndFreshRecords; PersistenceRelocationListTests.swift.pruneKeepsEveryReferencedPath; F6・F7 の最初の設定(OFF なら消す・ON なら刈り込む)―― PersistenceSettingsPinTests.swift.theFirstConfigurationDeletesADisabledPageThumbnailCache; PersistenceReviewTableC1Tests.swift.theFirstConfigurationTrimsAnEnabledPageThumbnailCache; PersistenceReviewTableC1Tests.swift.theFirstConfigurationDeletesADisabledFileBrowserCache; PersistenceSettingsPinTests.swift.theFirstConfigurationTrimsTheFileBrowserCache; F8 の孤児 ―― PersistenceSettingsPinTests.swift.launchSweepsOrphanedTilesOnlyWhileCollectionsAreOn)(足りない: 見つからない本を消さずに尋ねること(起動時の確認と MissingBooksCleanupSheet)―― 段 5、起動時の確かめと尋ねるシートが ContentView・ビューのコードの中だけにある)
+C:U24:E10	起動時の仕事そのものは取り消せない。起動時の「見つからない本」の一覧で外したものは DataUndoStack に積まれ ⌘Z で戻る(ContentView.swift:978-979 ―― U14)	済	CollectionStoreTests.swift.theSweepRemovesOnlyCheckedBooksAndIsUndoable(起動時の仕事そのものに取り消しが無いことはコードの構造: AppStores は DataUndoStack・UndoManager を使わない)
+C:U24:文脈(表 0 との差だけ)	テストホストでは走らない(一部を除く ―― §9 の V9)	未	(一部: AppStoresWiringTests.swift.liveDependenciesUnderTestsStayOffSharedState)(足りない: AppStoresWiringTests.swift:22 (runsLaunchSweeps false); missing: the exceptions that still run in the test host (ensureDefaultLibrary, cover migrations, orphan sweeps — V9) ―― アプリで 1 つの写し・UserDefaults.standard・実物の置き場所に触るので、段 7 で注入できるようにしてから)
+C:U25:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U25:E2	すべてのデータを削除: 予約し(K23)、許可を箱へ書き出し(K15)、キャッシュ・表紙・規則・母体・一覧のフォルダと履歴・前回の本をその場で消し、完了の後に必ず終了(10 秒で自動)。ストアのファイルと UserDefaults のドメインは終了時に消す(ResetDataSettingsView.swift:260-317、QooViewerApp.swift:552-591・3439-3448)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders; StoreRecoveryTests.swift.nothingHappensWithoutAReservation; FolderAccessIdentityTests.swift.grantsWrittenForResetAreAdoptedAgain)(足りない: StoreRecoveryTests.swift:110-116, :65; missing: immediate deletion of caches/covers/rules/corpus/history/last book and forced quit (ResetDataSettingsView, GUI))
+C:U25:E3	〔同左: すべてのデータを削除: 予約し(K23)、許可を箱へ書き出し(K15)、キャッシュ・表紙・規則・母体・一覧のフォルダと履歴・前回の本をその場で消し、完了の後に必ず終了(10 秒で自動)。ストアのファイルと UserDefaults のドメインは終了時に消す(ResetDataSettingsView.swift:260-317、QooViewerApp.swift:552-591・3439-3448)〕	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders; StoreRecoveryTests.swift.deletingTheStoreRemovesAllThreeFiles)(足りない: StoreRecoveryTests.swift:110-116; missing: same as E2 (in-place deletions, forced quit) ―― アプリで 1 つの写し・UserDefaults.standard・実物の置き場所に触るので、段 7 で注入できるようにしてから)
+C:U25:E10	取り消せない(確認文で言う)	未	(無し: reset confirmation text says it cannot be undone (GUI only))
+C:U25:文脈(表 0 との差だけ)	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U26:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U26:E2	設定・割り当てを書く。「初期設定に戻す」(表 A の「初」の列)。キャッシュの削除(E14)	未	(一部: 設定・割り当ての保存 ―― AppPreferencesTests.swift.everySettingSurvivesReopening; KeyBindingStoreTests.swift.bindingsSurviveReopening; 画面ごとの初期設定に戻す・表 A の「初」の列 ―― AppPreferencesTests.swift.eachPaneResetsExactlyTheSettingsItOwns; PersistenceReviewTableC1Tests.swift.paneResetsFollowTheResetColumnOfTableA; PersistenceReviewTableC1Tests.swift.resettingBindingsOverwritesWithDefaultsInsteadOfRemovingTheKey; キャッシュの削除 F5・F6・F7(OFF でその場で消える)―― DiskCacheTests.swift.removingEverythingClearsTheDirectory; PersistenceReviewTableC1Tests.swift.removingEverythingClearsThePageThumbnailAndFileBrowserCaches; PersistenceSettingsPinTests.swift.turningThePageThumbnailCacheOffDeletesIt; PersistenceReviewTableC1Tests.swift.turningTheFileBrowserCacheOffDeletesIt)(足りない: K25(環境設定で開いていた画面)の書き込み ―― 段 7、SettingsNavigator が UserDefaults.standard に直に書く(@AppStorage と .standard、差し込む口が無い); K26(リソースモニタの畳み)の書き込み ―― 段 5、ResourceMonitorView の @AppStorage でビューのコードの中だけにある)
+C:U26:E3	〔同左: 設定・割り当てを書く。「初期設定に戻す」(表 A の「初」の列)。キャッシュの削除(E14)〕	済	AppPreferencesTests.swift.eachPaneResetsExactlyTheSettingsItOwns; KeyBindingStoreTests.swift.resettingOneModeLeavesTheOthersAlone; DiskCacheTests.swift.removingEverythingClearsTheDirectory; PersistenceReviewTableC1Tests.swift.paneResetsFollowTheResetColumnOfTableA; PersistenceReviewTableC1Tests.swift.resettingBindingsOverwritesWithDefaultsInsteadOfRemovingTheKey; PersistenceReviewTableC1Tests.swift.removingEverythingClearsThePageThumbnailAndFileBrowserCaches; PersistenceSettingsPinTests.swift.turningThePageThumbnailCacheOffDeletesIt; PersistenceReviewTableC1Tests.swift.turningTheFileBrowserCacheOffDeletesIt
+C:U26:E10	取り消せない	該当しない	取り消しの手段が無い: 環境設定の初期化・キャッシュの削除(AppPreferences・CacheSettingsView)は DataUndoStack を使わない(コードの構造。2026-12-07 に確かめた)
+C:U26:文脈(表 0 との差だけ)	表 0 のまま(設定は窓に関わらず書く)	該当しない	窓の判定が無い(AppPreferences は窓を知らず、どの窓からでも同じ持ち主へ書く ―― コードの構造)
+C:U27:E1	開いた本を履歴・前回の本に書く	未	(一部: AppStateOpenTests.swift.openingABookRecordsIt)(足りない: 前回の本を書くのは ContentView(画面の中)で、UserDefaults.standard へ直に書く ―― 段 5・段 7 で)
+C:U27:E2	パネルで選んだフォルダを覚える	済	FolderMemoryTests.swift.theFolderPanelStartsWhereThePanelWasClosed; FolderMemoryTests.swift.rememberingAgainReplacesIt
+C:U27:E3	履歴の削除(`DataUndoStack`)。書き出し後の片付けの「履歴: 削除」	未	(一部: DataUndoTests.swift.undoingAHistoryRemovalRestoresThePosition; RecentFilesAndAccessTests.swift.removingOneEntryClearsItFromStorage)(足りない: DataUndoTests.swift:488; missing: export cleanup 'History: Delete' (ViewerView.cleanUpExportedBook) ―― 画面の中(GUI だけ)。段 5 で口を作ってから)
+C:U27:E10	履歴の削除は取り消せる	済	DataUndoTests.swift.undoingAHistoryRemovalRestoresThePosition; DataUndoTests.swift.undoingAHistoryRemovalDoesNotDuplicateAReopenedBook
+C:U27:文脈(表 0 との差だけ)	シークレットウインドウ・記録を残さない本は書かない。シークレットウインドウでは履歴を表示しない	未	(一部: AppStateOpenTests.swift.aPrivateWindowWritesNothing; OpenIdentityTests.swift.linksAndTrashOpenWithoutRecords)(足りない: AppStateOpenTests.swift:324, OpenIdentityTests.swift:93; missing: last book not written, history hidden in private windows (GUI only))
+C:U28:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U28:E2	許可を足す(同定の記録の印)	済	RecentFilesAndAccessTests.swift.grantedFoldersArePersisted; FolderAccessIdentityTests.swift.addingAGrantGoesThroughTheRegistrationCheck
+C:U28:E3	外す	済	RecentFilesAndAccessTests.swift.unresolvableGrantsAreListedAndRemovable
+C:U28:E10	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U28:文脈(表 0 との差だけ)	例外(シークレットウインドウでも書く)	該当しない	窓の判定が無い(FolderAccessStore.add は窓を知らず、どの窓からでも書く ―― コードの構造)
+C:U29:E1	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U29:E2	窓ごとの状態・メインウインドウの枠	未	(一部: FileBrowserModelTests.swift.welcomeModePersists; HomeInspectorTests.swift.visibilityAndWidthArePersisted; LibraryFeatureToggleTests.swift.leftPaneWidthIsSharedAndPersists)(足りない: FileBrowserModelTests.swift:107, LibraryFeatureToggleTests.swift:112; missing: main window frame (qooViewer.mainWindowFrame) ―― メインウインドウの枠は AppKit の窓の保存(GUI だけ)。段 5 で)
+C:U29:E3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U29:E10	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U29:文脈(表 0 との差だけ)	判定なし(ホームのモードもシークレットウインドウから書く)。メインウインドウの枠は主ウインドウだけが書く	未	(無し: Home mode written from a private window; main window frame written only by the main window ―― ホームのモードを書く WelcomeLibraryState は窓の判定を持たない(構造)。メインウインドウの枠は AppKit の窓(GUI だけ、段 5))
+C:U30:E1	制御口の「開く」は本を開く手順(U2)を通る	未	(無し: control port 'open' goes through AppState.open (U2) ―― 制御口の「開く」はアプリの窓(AppState)を探すので、テストホストの窓を使わない口が要る ―― 段 7 で)
+C:U30:E2	制御口は窓口の関数を通す(今も ―― DebugControlPort.swift:401-404 の削除は削除役を組み立てる → M2)	未	(一部: DebugControlPortTests.swift.setPreferenceReachesTheStores)(足りない: DebugControlPortTests.swift:23; missing: other control-port writes, e.g. eraseSavedData building BookSavedDataEraser ―― 制御口の削除は BookSavedDataEraser の既定(共有のページ一覧のキャッシュ)を使うので、段 7 で注入できるようにしてから)
+C:U30:E3	〔同左: 制御口は窓口の関数を通す(今も ―― DebugControlPort.swift:401-404 の削除は削除役を組み立てる → M2)〕	未	(無し: control port eraseSavedData deletes through BookSavedDataEraser ―― 制御口の削除は BookSavedDataEraser の既定(共有のページ一覧のキャッシュ)を使うので、段 7 で注入できるようにしてから)
+C:U30:E10	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U30:文脈(表 0 との差だけ)	Debug 版だけ。テストは M7 の口	該当しない	ビルドの構成(`#if DEBUG` の中 ―― DebugControlPort.swift の頭)で決まり、振る舞いとしての場面が無い
+C:U1:E4	読書位置: 以後書かない(そのまま開いていても位置は残らない)。ブックマーク・レイアウト: 知らせで読み直す	済	PersistenceViewerPinTests.swift.erasingSavedDataStopsTheOpenViewerWritingAndReloadsTheRest
+C:U1:E5	アプリの中の操作は断る。外の移動は閉じた後に付け替わる	済	FileBrowserOpenBookGuardTests.swift.operationsOnAnOpenBookAreRefused; CoverageMatrixTests.swift.openBooksAreRelocatedAfterClosing; ExternalMoveTests.swift.openBooksAreNotRelocated
+C:U1:E8	読書位置の上書きに気づかず、次のページ送りで書き戻す(今のまま ―― R0 の (ii)、表 B の C2)。ブックマーク・レイアウト・メタデータは知らせで読み直す	済	PersistenceViewerPinTests.swift.anOverwriteImportIsWrittenBackByTheOpenViewer; PersistenceViewerPinTests.swift.bookmarksWrittenElsewhereReachTheOpenViewer; PersistenceViewerPinTests.swift.importedLayoutsAndMetadataReachTheOpenViewer
+C:U1:C1・C2	表 B の C1・C2。別の窓が差し替えで行を消すと知らせが無い → V2	未	(足りない: 共通化で値が変わるマス(V2)。変わった後の結果を段 2 でテストする)
+C:U1:C3	取り込みの待ちの後に `hasReleasedResources`、ComicInfo は差し替えの確認中か・利用者が向きを変えたか、目次は「ブックマークが無いか」を書く直前に(VVM:2178-2434)。機能の旗は見ない(取り込みはどの機能にも属さない)	未	(一部: ReadingStateReplacementTests.swift.aToggleBeforeTheComicInfoImportWins; PersistenceOpenPinTests.swift.tocImportRechecksAfterItsWait)(足りない: 差し替えの確認中は ComicInfo の取り込みを待たせること ―― 確認ダイアログ(画面の中)と組む流れで、段 5 で)
+C:U1:C4	ブックマークの写し → V1	未	(足りない: 共通化で値が変わるマス(V1)。変わった後の結果を段 3 でテストする)
+C:U2:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U2:E5	(これが開いて見つかった移動の付け替えの道)→ V4	未	(足りない: 共通化で値が変わるマス(V4)。変わった後の結果を段 4 でテストする)
+C:U2:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U2:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U2:C3	付け替えまで済ませてから本を見せる(`currentBook` の前)。開く要求は `OpenIntent` で後の要求が勝つ	済	AppStateOpenTests.swift.theLaterRequestWinsWhenTwoWaitsOverlap; PendingBookOpensTests.swift.aLaterReplacingOpenCancelsTheEarlierOne; AppStateOpenTests.swift.openingAMovedBookReconcilesItsRows; AppStateOpenTests.swift.relocationFinishesBeforeTheBookIsShown
+C:U2:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U3:E4	指紋が無くなれば開く	未	(無し: GUI only (private ContentView.resolveLastActiveBookURLIfUnchanged): no fingerprint in the reading state -> reopens)
+C:U3:E5	前回の本のパスは付いていく(K9)	済	FolderMemoryTests.swift.theLastActiveBookFollowsRelocations; FolderMemoryTests.swift.theLaunchLocationComesFromTheIdentityRecord; PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+C:U3:E8	上書きされた指紋で判定する(読み込みで入った値が今の記録 ―― 判定の決まりは変わらない)	未	(無し: GUI only (ContentView); import overwrites the fingerprint, then the launch reopen decides with it)
+C:U3:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U3:C3	2 秒の期限	未	(無し: GUI only (ContentView.lastActiveBookProbeLimit = 2 s); a probe past the deadline keeps Home)
+C:U3:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U4:E4	選んでいた本が一覧から消えたら選択を移す。確認の「削除」の時点で一覧に無ければ鳴らして何もしない(BLV:795-801・1037-1043)	未	(無し: GUI only (BookmarkListView): selection moves when the book leaves the list; Delete confirm beeps if the book is gone)
+C:U4:E5	選択と確認の相手を付け替える。右ペインは作り直す(BLV:1011-1019)。**行の「＋」の追加は待つ前の本の ID のまま書く**(BLV:2286-2302)→ 点検表	未	(無し: GUI only (BookmarkListView): selection/confirm target follow, right pane rebuilt; row "+" writes the pre-wait ID)
+C:U4:E8	知らせ・ストアの描き直しで反映	未	(一部: BookLayoutEditorTests.swift.rowsFollowAPageOrderChangedElsewhere)(足りない: BookLayoutEditorTests.swift:287 right pane re-reads on .layoutDataDidChange (from discardPageLayout). Import itself not set up; left list redraw is GUI)
+C:U4:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U4:C3	`setPageLayout` は待ち(`wideImageAspectRatios`)の後に確かめ直さない(BLE:804-840)→ 点検表	未	(無し: setPageLayout range sheet: row/book changes during the pageSize wait (gap, checklist B5) ―― 点検表の欠け。段 8 で直すときに待ちの口で確かめる)
+C:U4:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U5:E4	知らせで行の形を合わせ、消えた行を外し、窓の取り消しを捨てる(MWS:586-608)	済	MetadataWorkspaceTests.swift.externalChangesAreApplied; MetadataWorkspaceTests.swift.onlyBooksWithRowsLeaveTheList; MetadataWorkspaceTests.swift.removedBooksLeaveTheList; PersistenceReviewTableC2Tests.swift.theEditorWindowFollowsOneBookWrittenElsewhere; PersistenceReviewTableC2Tests.swift.theEditorWindowReopensWhenRowsVanishWithoutARelocationNotice
+C:U5:E5	書き込み先を付け替える(MWS:625-677)	済	MetadataWorkspaceTests.swift.aRelocatedBookKeepsItsSelectionAndUndo; MetadataWorkspaceTests.swift.writesBeforeTheListCatchesUpGoToTheNewBookID
+C:U5:E8	知らせ・生成の更新で組み直す	済	MetadataWorkspaceTests.swift.importedMetadataReachesTheWindow; MetadataWorkspaceTests.swift.pendingEditSurvivesUnrelatedNotifications; PersistenceReviewTableC2Tests.swift.theEditorWindowFollowsBatchWritesElsewhere; PersistenceReviewTableC2Tests.swift.theEditorWindowFollowsOneBookWrittenElsewhere
+C:U5:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U5:C3	ロック・解除・絞り込みの待ちの後に行の形を確かめ直す(MWS:1083-1153・1496-1503)	未	(一部: MetadataWorkspaceTests.swift.lockingRightAfterAnEditInThisWindowLocks)(足りない: MetadataWorkspaceTests.swift:431 lock lands after the row is re-shaped during the wait. Missing: unlock (MWS:1110-1153) and narrowEditsAfterUnlock waits ―― 解除・絞り込みの待ちはメタデータ生成の 1 回(FileIO ではない)で、今の待ちの口が届かない ―― 段 8 で待ちの口を広げてから)
+C:U5:C4	自分の書き込み中の知らせは飛ばす	未	(無し: GUI only (MetadataEditorView.swift:376 skips notifications while workspace.isWritingBack))
+C:U6:E4	打ちかけが無ければ読み直す。書くときに開いた後で鍵が変わっていれば書かずに読み直す(HMS:169-172・602-605)	未	(無し: GUI only (HomeInspectorMetadataSection onChange(revision) reload when not dirty; key-changed check on write))
+C:U6:E5	書き込み先を付け替える(HMS:191-202)	未	(無し: GUI only (HMS .booksDidRelocate -> followMove))
+C:U6:E8	E4 と同じ(読み込みが出す同じ知らせで)	未	(無し: GUI only ("同左" read as E4: reload after import when not dirty))
+C:U6:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U6:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U6:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U7:E4	知らせで名前の控えを捨てる	済	BookExportViewModelTests.swift.coverNamesAreDroppedWhenAnotherWindowChangesTheCover; BookExportViewModelTests.swift.coverNamesAreDroppedWhenTheRowIsDeletedElsewhere
+C:U7:E5	待っている書き込みの相手・切り出し位置を付け替える(COC:192-199)	済	CoverageMatrixTests.swift.coverCropAnchorFollowsARelocationWhileWaiting; PersistenceReviewTableC2Tests.swift.coverFileFollowsARelocationWhileWaiting
+C:U7:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U7:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U7:C3	切り出し位置は待った後にシークレットフォルダを確かめ直す。**画像のファイルの指定は確かめ直さない**(COC:519-530)→ 点検表	未	(無し: secret-folder recheck after the wait in setCropAnchor (COC:638); setCoverFile does not recheck (gap) ―― 点検表の欠け。段 8 で直すときに待ちの口で確かめる)
+C:U7:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U8:E4	知らせで読み直し、消えた本の印を外す(BEV:335-345・572)	済	BookExportViewModelTests.swift.theListFollowsDeletionsAndImportsElsewhere
+C:U8:E5	選択・題・著者・行を付け替える。書き出しの最中は控えて、書く直前に当てる(BEV:347-403)	済	BookExportViewModelTests.swift.checksAndEditsFollowARelocatedBook; BookExportViewModelTests.swift.relocationsDuringAnExportAreAppliedBeforeWriting; PersistenceReviewTableC2Tests.swift.exportWindowRowsAndAuthorsFollowARelocation
+C:U8:E8	E4 と同じ(読み込みが出す同じ知らせで)	済	BookExportViewModelTests.swift.theListFollowsDeletionsAndImportsElsewhere
+C:U8:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U8:C3	ディスクの空きの待ちの後に「まだ出ているか・同じ回か」を見る(BEV:797-803)	済	BookExportViewModelTests.swift.closingTheWindowDuringTheDiskCheckAbandonsTheExport
+C:U8:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U9:E4	行が無くなった本は、同じ起動の間は作り直さない(削除をその回だけ覚える ―― `deletedThisSession`、MetadataGenerator.swift:165・311)。本か「メタデータの編集」を開き直したとき・次の起動で、母体にあれば作り直す	未	(一部: 同じ起動の間は作り直さず、noteBookOpened で作り直す・次の起動で母体の本を作り直す ―― MetadataGeneratorTests.swift.excludedAndDeletedBooks・ExternalMoveTests.swift.deletedRowsAreRememberedForTheSession・PersistenceSettingsPinTests.swift.deletedMetadataComesBackOnTheNextLaunch・PersistenceReviewTableC2Tests.swift.deletedMetadataComesBackWhenTheBookIsOpenedAgain・PersistenceReviewTableC2Tests.swift.deletedMetadataOfCorpusBooksComesBackOnTheNextLaunchWithoutOpening)(足りない: 本を開いたときに noteBookOpened が呼ばれる配線(ViewerViewModel.swift:985 の MetadataGenerator.appWide)―― 段 7、アプリで 1 つのメタデータ生成を差し替えられるようにしてから)
+C:U9:E5	パスを付け替える(`MetadataGenerator.relocate`)	未	(一部: MetadataGeneratorTests.swift.relocatesAndPersists; PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename)(足りない: MetadataGeneratorTests.swift:232, PersistenceRelocationListTests.swift:150 (corpus record F3 follows). MetadataGenerator.relocate's own sets (verified/absent/reregistering/anchors) unasserted ―― メタデータ生成の付け替えの内部の集合は外から見えない。段 4 で付け替えを 1 か所(M2)にまとめるときに、付け替えた後の振る舞いで確かめる)
+C:U9:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U9:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U9:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U9:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U10:E4	知らせは受けない。開き直したとき・自分の削除の後に読み直す(LCV:122-128)	済	LibraryCleanupTests.swift.reopeningRebuildsTheListAndTheExistenceVerdicts; LibraryCleanupTests.swift.theSelectionDropsBooksThatNoLongerHaveData; LibraryCleanupTests.swift.theWindowIgnoresChangesWhileOpenAndRereadsOnReopen
+C:U10:E5	受けない。「場所を指定…」の後は付け替えを待って読み直す(LCV:228-239)	未	(一部: LibraryCleanupTests.swift.theWindowIgnoresChangesWhileOpenAndRereadsOnReopen)(足りない: 「場所を指定…」の後に付け替えを待って読み直すこと ―― パネルの答えと付け替えの待ちを組む流れで、段 4 で付け替えを M2 にまとめるときに確かめる)
+C:U10:E8	開き直したときに読み直す	済	LibraryCleanupTests.swift.reopeningRebuildsTheListAndTheExistenceVerdicts; LibraryCleanupTests.swift.theWindowIgnoresChangesWhileOpenAndRereadsOnReopen
+C:U10:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U10:C3	実在の判定は世代を見る	済	LibraryCleanupTests.swift.anOlderExistenceScanIsDropped
+C:U10:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U11:E4	4 つの知らせで 250ms まとめて数え直す(SFS:107-114)	未	(無し: GUI only (SecretFolderSettingsView: 4 notifications, 250 ms coalesced recount))
+C:U11:E5	受けない(数え直しのときに今の一覧で数える)	未	(無し: GUI only (recount reads the current list))
+C:U11:E8	E4 と同じ(読み込みが出す同じ知らせで)	未	(無し: GUI only)
+C:U11:C1・C2	開いている本は消さない	未	(無し: GUI only (SFS deleteData filters ViewerViewModel.openBookIDs))
+C:U11:C3	削除の相手は「削除」を押した時点の一覧(SFS:256-258)	未	(無し: GUI only (target = list at the moment Delete is pressed))
+C:U11:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U12:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U12:E5	見つかった場所へ書く(番号で引く)	済	BackupIdentityTests.swift.importFindsRenamedBooksByTheRecordNumber
+C:U12:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U12:C1・C2	開いている本の読書位置を上書きしても知らせない(U1 の E8)	済	PersistenceViewerPinTests.swift.anOverwriteImportIsWrittenBackByTheOpenViewer
+C:U12:C3	途中で譲る。読書位置は譲るたびに保存して取り直す。メタデータの「足す」は書く直前に確かめ直す	未	(無し: yields mid-import; reading states saved and refetched per yield; metadata merge rechecked right before writing ―― 譲る間の変化は時間を置く待ちの口(W2)が要るので段 8)
+C:U12:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U13:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U13:E5	取り込む直前に照合し直し、外れた本は取り込まずに知らせる(SCI:238-246)	済	ShelfCoverImportTests.swift.staleTargetsAreSkippedAndClosingForgetsTheZip; PersistenceReviewTableC2Tests.swift.staleTargetsAreReportedInTheResultMessage
+C:U13:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U13:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U13:C3	行ごとの待ちの後に照合・シークレットフォルダを見直さない(SCI:259-287)→ 点検表	未	(無し: gap: no recheck of match/secret folder after the per-row wait (SCI:259-287) ―― 点検表の欠け。段 8 で直すときに待ちの口で確かめる)
+C:U13:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U14:E4	戻すとき、戻せなかったものを一覧	済	DataUndoTests.swift.undoingARemovalRestoresWhatItCanAndReportsTheRest
+C:U14:E5	控えが付いていく(網羅表 B4)	済	DataUndoTests.swift.undoingABookmarkDeletionFollowsARelocation; CoverageMatrixTests.swift.undoingACollectionRemovalFollowsARelocation; CoverageMatrixTests.swift.undoingCollectionAndHistoryDeletionsFollowsARelocation
+C:U14:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U14:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U14:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U14:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U15〜U17:E4	表 B(登録が外れる)	該当しない	表 B のマスで確かめる(このマスは表 B を指すだけ)
+C:U15〜U17:E5	表 B(付け替え)	該当しない	表 B のマスで確かめる(このマスは表 B を指すだけ)
+C:U15〜U17:E8	表 B	該当しない	表 B のマスで確かめる(このマスは表 B を指すだけ)
+C:U15〜U17:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U15〜U17:C3	機能の旗・同期を待った後に確かめ直す(CLAUDE.md「re-checks it after every await」、`CollectionAutoFolderScanner.finishScan`)	済	LibraryFeatureToggleTests.swift.extractionInterruptedByTurningOffStaysPending; WelcomeDropHandlingTests.swift.creationsAreNotQueuedAfterTheFeatureWentAway; CollectionAutoFolderScanTests.swift.booksWhoseSyncChangedAreNotRemoved; CollectionAutoFolderScanTests.swift.turningCollectionsOffDuringAScanAddsNothing
+C:U15〜U17:C4	`revision` で描き直す	未	(一部: CollectionStoreTests.swift.markingEveryCoverPendingSavesOnce)(足りない: CollectionStoreTests.swift:332 revision advances per save; the redraw itself is GUI)
+C:U20:E4	題を作り直す(`revision`)	済	CollectionStoreTests.swift.sortingByTitleFollowsTheBookMetadata; PersistenceReceiverPinTests.swift.bookTitlesFollowMetadataAndRules
+C:U20:E5	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U20:E8	E4 と同じ(読み込みが出す同じ知らせで)	済	CollectionStoreTests.swift.sortingByTitleFollowsTheBookMetadata; PersistenceReceiverPinTests.swift.bookTitlesFollowMetadataAndRules
+C:U20:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U20:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U20:C4	`revision` と規則の hash の控え	済	CollectionStoreTests.swift.sortingByTitleFollowsTheBookMetadata; PersistenceReceiverPinTests.swift.bookTitlesFollowMetadataAndRules; PersistenceReviewTableC2Tests.swift.bookTitlesAreReparsedWhenTheRulesChange
+C:U21:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U21:E5	記録から引く(網羅表)	済	BookLocationTests.swift.storedBookLocatorFollowsTheBookmarks; OpenIdentityTests.swift.reachingABookUsesTheRecordFirst
+C:U21:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U21:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U21:C3	FileIO の上。1 冊ずつの `resolve` は期限つき、まとめての `resolveAll` は期限なし(StoredBookLocator.swift:161-178。点検表 C15)	未	(足りない: 1 冊ずつの解決の期限は 45 秒(CollectionItemOpenProbe.limit)で、テストで待つには長すぎる ―― 期限を注入できるようにしてから(段 7)。まとめての解決に期限が無いことはコードの構造)
+C:U21:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U22:E4	写し(`HomeMenuDirectoryStore`)が変わったときだけ作り直す	済	HomeMenuTests.swift.theDirectoryPublishesOnlyWhenNamesChange; PersistenceReceiverPinTests.swift.theHomeMenuDirectoryFollowsDeletionsAndImportsButNotRelocations
+C:U22:E5	〔同左: 写し(`HomeMenuDirectoryStore`)が変わったときだけ作り直す〕	済	HomeMenuTests.swift.theDirectoryPublishesOnlyWhenNamesChange; PersistenceReceiverPinTests.swift.theHomeMenuDirectoryFollowsDeletionsAndImportsButNotRelocations
+C:U22:E8	〔同左: 〔同左: 写し(`HomeMenuDirectoryStore`)が変わったときだけ作り直す〕〕	済	HomeMenuTests.swift.theDirectoryPublishesOnlyWhenNamesChange; PersistenceReceiverPinTests.swift.theHomeMenuDirectoryFollowsDeletionsAndImportsButNotRelocations
+C:U22:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U22:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U22:C4	値の写し	済	HomeMenuTests.swift.theDirectoryPublishesOnlyWhenNamesChange
+C:U23:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U23:E5	網羅表のとおり	済	FileLocatingTests.swift.locatingMovesTheRowAndTheRecord; CoverageMatrixTests.swift.missingFolderSettingsAreListedAndLocatable
+C:U23:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U23:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U23:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U23:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U18:E4	一覧を組み直す(メタデータの `revision`)	済	PersistenceReceiverPinTests.swift.theSmartLibraryCatalogRebuildsOnMetadataReadingAndFolderChanges
+C:U18:E5	一覧は付け替えず探し直す。対象フォルダは付け替える	済	SmartLibraryTests.swift.aRenameInsideATargetFolderIsPickedUp; SmartLibraryTests.swift.storePersistsAndRelocates; PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+C:U18:E8	設定の変化で組み直す	済	PersistenceReceiverPinTests.swift.theSmartLibraryCatalogRebuildsOnMetadataReadingAndFolderChanges; LibraryBackupTests.swift.smartLibraryRoundTrip; PersistenceReviewTableC2Tests.swift.theSmartLibraryCatalogRebuildsAfterAnImportAddsFolders
+C:U18:C1・C2	窓ごとの表示の状態は最後に書いた窓の値	済	SmartLibraryTests.swift.facetSelectionsCombine; PersistenceSettingsPinTests.swift.perWindowStateKeepsTheLastWriter
+C:U18:C3	組み直しは 1 つずつ(次が前を取り消して待つ)。探す仕事は組み直しと別で、取り消されない	未	(一部: 探す仕事は組み直しと別で取り消されず、重なった組み直しが 1 回の探索を共有すること ―― PersistenceReviewTableC2Tests.swift.overlappingCatalogRebuildsScanOnlyOnce、重なっても最後の一覧が揃うこと ―― PersistenceReceiverPinTests.swift.overlappingCatalogRebuildsShareTheScan)(足りない: 組み直しは 1 つずつで、次が前を取り消して終わりを待つこと ―― 段 8、前の組み直しの取り消しと待ちは外から見える結果(最後の一覧・revision・探索の回数)を変えず、今の待ちの口(WaitGate は FileIO だけ)が組み直しと組み直しの間の待ち(SmartLibraryCatalog.rebuild の await previous?.value)に届かない)
+C:U18:C4	前回の一覧を先に出す	済	SmartLibraryTests.swift.theSavedListIsShownBeforeTheRebuild
+C:U19:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U19:E5	今の場所・よく使う項目・規則・除外が付いていく(網羅表 B10・B15〜B17)	済	FileSystemChangeTests.swift.theDisplayedFolderFollowsARenamedAncestor; PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename; FolderSettingIdentityTests.swift.allFolderSettingsFollowOutsideRenames; FolderSettingIdentityTests.swift.autoRenameTargetsJoinTheSharedIdentity
+C:U19:E8	規則・よく使う項目の読み込みで画面が変わる	未	(一部: LibraryBackupTests.swift.fileBrowserRoundTrip)(足りない: LibraryBackupTests.swift:137-138 favorites/rules restored into the stores; the screen change is GUI)
+C:U19:C1・C2	窓ごとの表示の状態は最後に書いた窓の値	済	FileBrowserStateTests.swift.viewSettingsPersist; PersistenceSettingsPinTests.swift.perWindowStateKeepsTheLastWriter
+C:U19:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U19:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U24:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U24:E5	判定が見つけた移動を付け替えへ流す	未	(一部: 起動時の最初の判定が、閉じている間の移動を見つけて付け替える ―― ExternalMoveTests.swift.readingStateFollowsAnOutsideRenameOnActivation・CoverageMatrixTests.swift.openBooksAreRelocatedAfterClosing・PersistenceReviewTableC2Tests.swift.theLaunchJudgementFollowsAMoveMadeWhileTheAppWasClosed)(足りない: 起動時の仕事(AppStores.swift:426 の runsLaunchSweeps)から startAutomaticJudgement が呼ばれる配線 ―― 段 7、起動時の仕事をテストで起こせるようにしてから)
+C:U24:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U24:C1・C2	本でないフォルダの掃除は開いている本を除かない(起動直後で開いている本はまだ無い ―― 前回の本を開き直す前に走るかは決まっていない)(点検表 F5)	未	(無し: non-book folder sweep with an open viewer (checklist F5) ―― 点検表の欠け。段 8 で直すときに待ちの口で確かめる)
+C:U24:C3	許可の解決を最大 10 秒待つ	未	(無し: launch waits up to AppStores.launchFolderAccessWaitLimit (10 s) for grants ―― アプリで 1 つの写し・UserDefaults.standard・実物の置き場所に触るので、段 7 で注入できるようにしてから)
+C:U24:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U25:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U25:E5	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U25:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U25:C1・C2	予約から終了までの書き込みは終了時に消える(C6)	未	(一部: StoreRecoveryTests.swift.aFullResetKeepsOnlyTheGrantedFolders)(足りない: StoreRecoveryTests.swift:115 store and domain erased when the reservation runs. A write made after reserving and the quit-time path (QooViewerApp.swift:3439-3448) not modeled ―― アプリで 1 つの写し・UserDefaults.standard・実物の置き場所に触るので、段 7 で注入できるようにしてから)
+C:U25:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U25:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U26:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U26:E5	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U26:E8	読み込みの後に持ち主が読み直す(`reloadFromDefaults`・`copyValues`。並べ方は保存先が `.standard` のときだけ)	未	(一部: LibraryBackupTests.swift.settingsRoundTrip)(足りない: LibraryBackupTests.swift:213 owners re-read after import. Missing: bookmark sort option reload only when the store is .standard ―― アプリで 1 つの写し・UserDefaults.standard・実物の置き場所に触るので、段 7 で注入できるようにしてから)
+C:U26:C1・C2	アプリで 1 つの持ち主なので同じ値	該当しない	持ち主がアプリで 1 つ(AppStores が AppPreferences を 1 つ作り、すべての窓へ同じものを渡す ―― AppStores.swift:169)なので、窓ごとに値が分かれる場面が無い
+C:U26:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U26:C4	`@Published`	済	PersistenceReceiverPinTests.swift.settingsAndHistoryPublishOnWrite
+C:U27:E4	シークレットフォルダの設定の「既存の保存データの削除」で、その中の本の履歴の行も消す(SFS:263)。判定で見つからない・ゴミ箱の中になった行を落とすのは判定の働き(網羅表 B6)	未	(一部: RecentFilesAndAccessTests.swift.theSharedJudgementPrunesRows; CoverageMatrixTests.swift.trashingInTheAppAndUndoing)(足りない: 判定の部分は確かめている。シークレットフォルダの設定の削除で履歴の行も消えること(SFS:263)が無い ―― 履歴を一緒に消すのは SecretFolderSettingsView の中(GUI だけ)。段 5 で口を作ってから)
+C:U27:E5	付いていく(網羅表 B6・B7・B19)	済	CoverageMatrixTests.swift.appMemoriesFollowAnInAppRename; RecentFilesAndAccessTests.swift.rowsFollowRelocations; FolderMemoryTests.swift.theLastActiveBookFollowsRelocations; PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+C:U27:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U27:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U27:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U27:C4	`@Published entries`	済	PersistenceReceiverPinTests.swift.settingsAndHistoryPublishOnWrite
+C:U28:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U28:E5	網羅表 B18	済	FolderAccessIdentityTests.swift.grantsFollowOutsideRenamesThroughTheJudgement; FolderAccessIdentityTests.swift.missingGrantsAreListedAndLocatable; FolderAccessIdentityTests.swift.trashedGrantsCloseAndReopenWhenPutBack; PersistenceRelocationListTests.swift.everyPathHoldingKindFollowsAnInAppRename
+C:U28:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U28:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U28:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U28:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U29:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U29:E5	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U29:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U29:C1・C2	最後に書いた窓の値	済	HomeInspectorTests.swift.visibilityAndWidthArePersisted; LibraryFeatureToggleTests.swift.leftPaneWidthIsSharedAndPersists; PersistenceSettingsPinTests.swift.perWindowStateKeepsTheLastWriter
+C:U29:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U29:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U30:E4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U30:E5	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U30:E8	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U30:C1・C2	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U30:C3	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+C:U30:C4	―	該当しない	マスが「―」(この使う側にこの出来事は無い)
+D:D-1	`ViewerViewModel.init`(ViewerViewModel.swift:584-595) | ブックマークを全件読み、鍵を解いて変われば保存(知らせなし) | `BookmarkStore`(写しから読み、鍵の解決と保存をストアの中で)	未	
+D:D-2	同(:655-660) | 読書位置の取り出し(絞り込み → 全件) | `ReadingStateStore`	未	
+D:D-3	同(:716-755) | 中身が差し替わった本: 鍵の無いブックマークと読書位置を消し、次のコマで `.bookmarksDidChange`。読書位置を作って insert(保存はしない) | `BookmarkStore`(鍵の無い分を消す)・`ReadingStateStore`(作り直す)	未	
+D:D-4	同(:769-771) | 指紋を行の属性へ書く | `ReadingStateStore`	未	
+D:D-5	`ViewerViewModel.reloadBookmarks`(:2085-2150) | 全件を読み、鍵を解いて変われば保存。シークレットでは表示用の写しへ番号を当てる | `BookmarkStore`(写しから読む・解く・保存)。表示用の写しはビューアに残す	未	
+D:D-6	`ViewerViewModel.importAutoTOCEntries`(:2441-2481) | 目次・アウトラインのブックマークを insert して保存、`.bookmarksDidChange`(同期、object = self) | `BookmarkStore`	未	
+D:D-7	`ViewerViewModel.addBookmark(atIndex:)`(:2517-2543) | insert して保存、`.bookmarksDidChange`(同期、object = self) | `BookmarkStore.addBookmark`(今もある関数)	未	
+D:D-8	`ViewerViewModel.persistState`(:2890-2935) | 位置・変わった表示設定・`updatedAt` を行へ書き、まとめての保存を予約。表示設定が変われば `lastShownDisplaySettingsDidChange` | `ReadingStateStore`	未	
+D:D-9	`ViewerViewModel.loadCurrentSpread`(:3059-3064) | 最後のページの印を書いて保存を予約 | `ReadingStateStore`	未	
+D:D-10	`ViewerViewModel.scheduleSave` / `flushPendingSave`(:2938-2964) | 0.4 秒のまとめの保存・閉じるときの確定 | `ReadingStateStore`(まとめ方は今のまま)	未	
+D:D-11	`ViewerViewModel.discardReadingState` / `stopWritingReadingState`(:4334-4348) | 書き出し後に行を消して保存(知らせなし) | `ReadingStateStore`(M2 の書き出し後の片付けから)	未	
+D:D-12	`ViewerViewModel.pruneTrackedBooksIfPending`(:1303-1312)と `LibraryDataPruner`(全体) | 保持冊数の上限で古い順に消す | `ReadingStateStore`	未	
+D:D-13	`ContentView.resolveLastActiveBookURLIfUnchanged`(ContentView.swift:1598) | 前回の本の指紋(更新日時・大きさ)を読む | `ReadingStateStore`	未	
+D:D-14	`SmartLibraryCatalog.gatherOnMain`(SmartLibraryCatalog.swift:569)と `init` の `modelContext` | 進み具合・読み終えたかを全件から作る | `ReadingStateStore`(値の写し)	未	
+D:D-15	`KnownBooks.collect` / `collectWithoutFeatures`(KnownBooks.swift:37・51) | 読書位置を全件読んで本の ID を足す | M2(V5 ―― 2026-12-07 に決定)	未	
+D:D-16	`LayoutStore.lastShownDisplaySettings`(LayoutStore.swift:335-341) | ほかのストアのモデル(読書位置)を全件読む | `ReadingStateStore`	未	
+D:D-17	`BookRecordRelocator.knownBookIDs` / `allReadingStates` / `relocateReadingStates`(BookRecordRelocator.swift:136-177) | 読書位置を全件読み、付け替えて保存 | M2 + `ReadingStateStore`	未	
+D:D-18	`BookRecordRelocator.apply`(:97-103) | 4 つのストア + 読書位置 + 表紙の抽出の控えを名指しで付け替える | M2 の付け替え	未	
+D:D-19	`BookRecordRelocator.eraseReplaced`(:125-134) | 削除役を組み立てて消す | M2 の削除	未	
+D:D-20	`AppState` の開く流れ(AppState.swift:1686-1739) | 4 つのストアを名指しで付け替え、`metadataStore.modelContext` を借りて読書位置を付け替え、2 つのストアの鍵を直し、4 つの補完を呼ぶ | M2 の付け替え・鍵の直し・補完	未	
+D:D-21	`BookSavedDataEraser`(BookSavedDataEraser.swift:98-157)と組み立てる 5 か所(`LibraryCleanupViewModel`・`SecretFolderSettingsView`・`NonBookFolderSweeper`・`BookRecordRelocator`・`DebugControlPort`) | 4 つのストア + 読書位置(直)を消す | M2 の削除	未	
+D:D-22	`BookDataDeletion`(BookDataDeletion.swift)と `ViewerView.cleanUpExportedBook`(ViewerView.swift:1144-1171) | 何を消すかの 3 つの決まり。書き出し後の読書位置だけ呼び出し側が `discardReadingState` を別に呼ぶ | M2 の名前の付いた削除(書き出し後の片付けは読書位置まで M2 の中で)	未	
+D:D-23	`LibraryImportExportService` の読書位置の書き出し(:147-165)・読み込み(:797-861)・`BackupStores.modelContext`(:47) | 全件を読む・insert・属性を書く・保存 | `ReadingStateStore`	未	
+D:D-24	画面の `@Environment(\.modelContext)`: `ViewerView`(:36)・`ContentView`(:33)・`LibraryImportWindow`(:29)・`LibraryExportWindow`(:24)・`SecretFolderSettingsView`(:26)・`MetadataEditorView`(:35)・`ShelfCoverImportWindow`(:22)・`LibraryCleanupWindow`(:21) | どれも読書位置のため(`ViewerViewModel`・`KnownBooks`・削除役・`BackupStores` へ渡す) | 消す。ストア・M2 を受け取る	未	
+D:D-25	シーンの `.modelContext(...)`(QooViewerApp.swift:2054・2078・2113)と `.modelContainer(...)`(:850・1769・1802・1831・1858・1947・2129)、古いコメント(:620-621・1846・1929) | 上の画面のために環境へ置く(渡し忘れで読書位置が黙って 0 件になった事故 ―― 2026-09-23 の監査の高 2) | 消す(環境から `ModelContext` を読む画面が無くなる)。M6 の検査が戻さない	未	
+D:D-26	`BookMetadataStore.modelContext` が公開(BookMetadataStore.swift:21) | `AppState` が借りる | 非公開にする	未	
+D:D-27	本ごとの行を持つストアのまとまりを受け取る入れ物: `KnownBooks.Sources`・`MetadataEditorModel.Stores`(MetadataEditorView.swift:105-112)・`LibraryCleanupViewModel` の init・`NonBookFolderSweeper` の引数・`StoredBookLocator`(どれかのストアから `fileRecords` を借りる、StoredBookLocator.swift:55) | 呼ぶ側ごとにストアの組と `ModelContext` を並べる | M2 を 1 つ受け取る	未	
+D:D-28	ストアの中の全件の読み出し(約 25 か所)と保存(`try?` の約 20 か所・`do/catch` の 11 か所) | 同じ 1 行を各ストアで書く。失敗の記録は 2 つのストアだけ | 保存先の部品(M5 の a)	未	
+D:D-31	`FileBrowserThumbnailProvider`(FileBrowserThumbnailProvider.swift:634・640・704-706) | コレクション表紙(F9)・表紙の元画像(F10)のファイルのパスを持ち主から受け取り、自分で読む | 持ち主の窓口の読み出しの関数(画像の保管の部品 ―― M5)	未	
+D:D-32	`CoverImageResolver`(CoverImageResolver.swift:228-229、`LayoutStore.shelfCoverSnapshot` から) | 表紙の元画像のファイルを自分で読む | 同上	未	
+D:D-33	`ShelfCoverArchive`(ShelfCoverArchive.swift:87、`LayoutStore.shelfCoverArchiveEntries` から) | 表紙の元画像のファイルを zip へ読み込む | 同上	未	
+D:D-34	`CollectionCoverExtractor` の表紙の保存の移行(CollectionCoverExtractor.swift:941-943) | コレクション表紙のファイルを自分で読む | 同上	未	
+D:D-35	`LayoutStore` から `CollectionCoverSourceStore.remove`(LayoutStore.swift:717・736・775・789) | 表紙の元画像のファイルを**メインで同期に**消す | 画像の保管の部品(メインの外 ―― §9 の V11)	未	
+D:D-36	すべてのデータの削除の一覧: `ResetDataSettingsView.performReset`(ResetDataSettingsView.swift:283-302)と `QooViewerApp.performPendingStoreResetIfNeeded`(QooViewerApp.swift:564-580)・`metadataAndSmartLibraryDirectories` | 消すフォルダ・ファイルを 2 か所に手で並べる(以前は片方に入っていなかった ―― :564-566 のコメント) | 登録表(M4)	未	
+D:D-37	`StorageUsageScanner`(StorageUsageScanner.swift:75-86・384) | 保存先のフォルダ・ストアのファイルの場所を自分で知って大きさを数える | 登録表(M4)から場所を受け取る	未	
+D:D-38	`AppStores.Dependencies.live()`(AppStoresDependencies.swift:72-76) | テストホストのアプリにも、コレクション表紙・元画像・札の実物の場所と、`.shared` のキャッシュを渡す | 保存先の部品の差し替え(M7 ―― §9 の V9)	未	
+D:D-39	`MetadataDraftStore.defaultURL`(MetadataDraftStore.swift:25) | 規則のファイル(F1)の場所から自分の場所を決める | 登録表(M4)	未	
+D:D-40	メインウインドウの枠のキー(QooViewerApp.swift:130・2258・2486・2539-2541・2613-2615) | 持ち主(`ContentView`、:1240-1282)の外で、同じ文字列のキーを 5 か所で読み書きする | 1 つの窓口	未	
+D:D-41	`RecentFilesStore`(RecentFilesStore.swift:73-80)・`AppLanguage`(AppLanguage.swift:44・61-62)・`CollectionCoverExtractor`(:767 の `PageOrder.retiredSettingKey`) | ほかの持ち主のキーを直に読む | 持ち主(`AppPreferences`・`PageOrder`)の窓口	未	
+D:D-42	`AppPreferences` の static の読み口(AP:1187・1194・1199・1227) | 注入された保存先ではなく `.standard` を読む | 注入された保存先(キーと値の部品 ―― M5)	未	
+D:D-43	`BookmarkStore` の並べ方(BookmarkStore.swift:80・92・135-152)と、それを読み直させる `LibraryImportExportService`(:744-746 の `.standard` かどうかの分岐) | `.standard` を直に使う | 同上	未	
+D:D-44	`ContentView` が窓ごとの状態(`FileBrowserState` :195・`SmartLibraryViewState` :166)と `LastActiveBookStore`(:1081・1530・1532)を既定の `.standard` で作る・呼ぶ | 注入されない | `AppStores.Dependencies` の保存先	未	
+D:D-45	`SettingsBackup`(SB:27-60) | `KeyBindingStore` のキー名 6 つ・言語の印・廃止キーを文字列で重ねて持ち、接頭辞 + 名指し + 除外の印で書き出すキーを決める | 登録表(M4)の「JSON に入る」	未	
+D:D-46	`QooViewerApp.performPendingStoreResetIfNeeded`(QooViewerApp.swift:584-590) | 許可の受け渡しの箱のキーを直に控えて書き戻す | 登録表(M4)の「全削除をまたいで持ち越す」	未	
+D:D-47	`@AppStorage`: `SettingsView`(:37)・`ResourceMonitorView`(:71)と `SettingsNavigator` の `.standard`(:97・105) | 画面が直にキーを持つ | 窓口	未	
+D:D-48	`StoreSchemaGuard` の世代の読み書き(呼び出しは QooViewerApp.swift:210・213・265・461 で `.standard`) | ストアを開く前の番人 | **そのまま**(コンテナを作る所 ―― 許した所。§2)	未	
+D:D-49	`AppPreferences.keys(.layout)` が固定の保存先のキーを `BookExportFormat.fixedFolder.defaultsKeys` で取る(BookExportFormat.swift:85) | 初期設定に戻すとき、ほかの持ち主(`LastUsedFolderMemory`)のキーを消す | 登録表(M4)の「初期設定に戻す」	未	
+D:D-29	`StoreHintMigration`(StoreHintMigration.swift:94-95) | 起動前に別のコンテナで開いて写す | **そのまま**(範囲外 ―― §2)	未	
+D:D-30	`QooViewerApp` のコンテナの作成・復旧(:212・264)と `ResetDataSettingsView` | ストアを作る・ファイルごと消す | **そのまま**(範囲外 ―― §2)	未	
+D2:App/AppStores.swift	― | コ: collection, items / 記: record	未	
+D2:App/DebugControlPort.swift	― | ブ: bookmarks, rename / メ: metadata / コ: bookmarkData, cachedLocation, createLibrary, item, items, move, remove, rename, setAutoFolder / 記: record	未	
+D2:App/HomeMenuCommands.swift	― | コ: collection, createLibrary, delete, library, move, remove	未	
+D2:App/QooViewerApp.swift	BookCollection×1 BookLayoutSettings×1 BookLibrary×1 BookMetadata×1 BookReadingState×1 Bookmark×2 CollectionItem×1 FileRecord×1 PageLayoutOverride×1 PageRotationOverride×1 | ブ: bookmarks / コ: item, items	未	
+D2:Models/BookLibrary.swift	― | コ: library	未	
+D2:Models/BookSequence.swift	CollectionItem×2 | ―	未	
+D2:Models/HomeMenuState.swift	BookLibrary×1 | コ: library	未	
+D2:Models/ViewerAction.swift	Bookmark×3 | ―	未	
+D2:Services/CollectionAutoFolderScanner.swift	― | コ: collection, items, unregisteredURLs	未	
+D2:Services/CollectionCoverExtractor.swift	CollectionItem×4 | レ: bookLayoutSettings, pageOverrides / コ: allItems, item, items, itemsAwaitingCover, locatorMaterial, markFailedCoversPending, remove, setCoverReady	未	
+D2:Services/ComicInfoXML.swift	Bookmark×2 | ―	未	
+D2:Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	― | レ: bookLayoutSettings / コ: coverRevision, item, items, remove	未	
+D2:Services/LibraryDataPruner.swift	BookReadingState×2 | ―	未	
+D2:Services/LibraryImportExportService.swift	BookCollection×2 BookLibrary×3 BookReadingState×4 | ブ: bookmarks, delete / メ: allMetadata, metadata / レ: bookLayoutSettings, pageOverrides / コ: createLibrary, delete, item, items, pinnedFirstCollection, pinnedLastCollection, setAutoFolder, setAutoFolderSyncs / 記: register	未	
+D2:Services/LibraryJSONSchema.swift	BookMetadata×2 | ―	未	
+D2:Services/QooMeta/BookMetadataRecord.swift	BookMetadata×4 | ―	未	
+D2:Services/QooMeta/MetadataDraftStore.swift	― | メ: metadata	未	
+D2:Services/QooMeta/MetadataRulesStore.swift	BookMetadata×3 | ―	未	
+D2:Services/QooMeta/QooMetaLocalization.swift	BookMetadata×1 | ―	未	
+D2:Services/StoredBookLocator.swift	― | ブ: bookmarks	未	
+D2:ViewModels/AppState.swift	Bookmark×4 | コ: bookmarkData, item, remove / 記: record, register	未	
+D2:ViewModels/BookDataDeletion.swift	― | ブ: delete	未	
+D2:ViewModels/BookExportViewModel.swift	BookLayoutSettings×1 BookMetadata×1 | ブ: bookmarks / メ: metadata / レ: bookLayoutSettings, pageOverrides	未	
+D2:ViewModels/BookLayoutEditorViewModel.swift	Bookmark×3 | レ: bookLayoutSettings, pageOverrides	未	
+D2:ViewModels/BookRecordRelocator.swift	BookReadingState×3 | ―	未	
+D2:ViewModels/BookSavedDataEraser.swift	BookReadingState×1 | ブ: delete / コ: delete, remove	未	
+D2:ViewModels/BookTitleResolver.swift	― | メ: metadata	未	
+D2:ViewModels/CbzExportViewModel.swift	BookMetadata×1 | ブ: bookmarks / メ: metadata / レ: pageOverrides	未	
+D2:ViewModels/CoverOverrideController.swift	― | レ: bookLayoutSettings, pageOverrides	未	
+D2:ViewModels/DataUndo/DataUndoSteps.swift	BookCollection×1 BookLibrary×1 Bookmark×4 CollectionItem×1 | ブ: delete, deleteRecording / コ: collection, delete, deleteRecording, items, library, remove, removeRecording	未	
+D2:ViewModels/FileIdentity/FileLocating.swift	― | コ: items	未	
+D2:ViewModels/FolderAccessStore.swift	― | コ: remove	未	
+D2:ViewModels/KnownBooks.swift	BookReadingState×2 | ―	未	
+D2:ViewModels/LibraryCleanupViewModel.swift	― | ブ: bookmarks / メ: metadata / レ: bookLayoutSettings, pageOverrides / コ: remove	未	
+D2:ViewModels/MetadataGenerator.swift	― | メ: metadata	未	
+D2:ViewModels/ShelfCoverImportViewModel.swift	― | レ: bookLayoutSettings	未	
+D2:ViewModels/SidePanelLibraryTreeModel.swift	― | コ: cachedFileExists, collection, items, leadingItems, library	未	
+D2:ViewModels/SmartLibraryCatalog.swift	BookReadingState×1 | メ: metadata	未	
+D2:ViewModels/ViewerViewModel.swift	BookLayoutSettings×2 BookReadingState×7 Bookmark×13 | ブ: bookmarks, delete / メ: metadata / レ: bookLayoutSettings, pageOverrides	未	
+D2:ViewModels/WelcomeLibraryState.swift	― | コ: remove	未	
+D2:Views/AccessPermissionsSettingsView.swift	― | コ: remove	未	
+D2:Views/AutoRename/AutoRenameSettingsWindow.swift	― | コ: items	未	
+D2:Views/BookmarkListView.swift	Bookmark×10 | ブ: bookmarks, rename / レ: bookLayoutSettings	未	
+D2:Views/BulkRenameBookmarksSheet.swift	Bookmark×12 | ブ: bookmarks, rename, renameBookmarks / レ: bookLayoutSettings, pageOverrides	未	
+D2:Views/ContentView.swift	BookReadingState×1 Bookmark×4 | ブ: bookmarks, rename / コ: collection, items, location, move, remove, rename / 記: record	未	
+D2:Views/FileBrowser/FileBrowserActions.swift	― | ブ: rename / コ: item, items, location, move, remove, rename	未	
+D2:Views/FileBrowser/FileBrowserAutoRenameActions.swift	― | コ: item	未	
+D2:Views/FileBrowser/FileBrowserLibraryActions.swift	― | コ: item	未	
+D2:Views/FileBrowser/FileBrowserPane.swift	― | コ: move	未	
+D2:Views/FileBrowser/FileBrowserSecretFolderActions.swift	― | コ: remove	未	
+D2:Views/FileBrowser/FileBrowserTreeView.swift	― | 記: register	未	
+D2:Views/LibraryCleanupWindow.swift	― | コ: remove	未	
+D2:Views/LibraryImportWindow.swift	― | ブ: bookmarks / メ: metadata	未	
+D2:Views/MetadataEditor/MetadataEditorView.swift	― | ブ: delete / メ: metadata / コ: delete, items, locatorMaterial, move / 記: record	未	
+D2:Views/MetadataEditor/MetadataWorkspace.swift	BookMetadata×1 | メ: metadata / 記: record	未	
+D2:Views/SecretFolderSettingsView.swift	― | コ: remove	未	
+D2:Views/SidePanelLibraryTreeSection.swift	CollectionItem×2 | コ: collection, item, leadingItems, library, remove	未	
+D2:Views/SidePanelView.swift	Bookmark×10 | コ: location, move, remove	未	
+D2:Views/ViewerView.swift	Bookmark×1 | ブ: bookmarks, delete	未	
+D2:Views/Welcome/AddBooksPanel.swift	BookCollection×1 BookLibrary×1 CollectionItem×3 | コ: cachedFileExists, collection, item, items, library, setAutoFolder	未	
+D2:Views/Welcome/BookCoverEditAreas.swift	BookLibrary×1 CollectionItem×1 | ―	未	
+D2:Views/Welcome/CollectionCoverThumbnail.swift	CollectionItem×1 | ―	未	
+D2:Views/Welcome/CollectionDetailView.swift	BookCollection×1 BookLibrary×1 CollectionItem×16 | ブ: delete, rename / レ: bookLayoutSettings / コ: cachedFileExists, cachedLocation, collection, coverRevision, delete, item, itemCount, items, library, location, locatorMaterial, move, needsSyncAttention, rename	未	
+D2:Views/Welcome/CollectionGridView.swift	BookCollection×9 BookLibrary×1 CollectionItem×1 | レ: bookLayoutSettings / コ: cachedFileExists, canMove, collection, containsItem, coverRevision, delete, itemCount, leadingItems, library, move, rename	未	
+D2:Views/Welcome/CollectionItemOpening.swift	CollectionItem×1 | コ: bookmarkData	未	
+D2:Views/Welcome/CollectionSettingsPopover.swift	BookCollection×1 | コ: collection, setAutoFolder, setAutoFolderSyncs	未	
+D2:Views/Welcome/CollectionSidebar.swift	BookCollection×8 BookLibrary×6 | コ: canMove, collection, createLibrary, hasLibraryNamed, itemCount, library, move, needsSyncAttention, remove, rename	未	
+D2:Views/Welcome/CollectionTile.swift	BookCollection×1 CollectionItem×5 | ―	未	
+D2:Views/Welcome/CrossFeatureActions.swift	― | コ: item	未	
+D2:Views/Welcome/HomeBookTransfer.swift	― | コ: collection, item	未	
+D2:Views/Welcome/Inspector/HomeInspectorBookView.swift	BookLibrary×2 CollectionItem×3 | コ: bookmarkData, collection, item, items, library	未	
+D2:Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	BookMetadata×1 | メ: metadata	未	
+D2:Views/Welcome/Inspector/HomeInspectorPane.swift	BookCollection×1 BookLibrary×1 | レ: bookLayoutSettings / コ: cachedFileExists, collection, coverRevision, item, itemCount, leadingItems, library	未	
+D2:Views/Welcome/LibrarySettingsPopover.swift	BookCollection×1 BookLibrary×1 | コ: collection, pinnedFirstCollection, pinnedLastCollection	未	
+D2:Views/Welcome/MissingBooksCleanupSheet.swift	― | コ: remove	未	
+D2:Views/Welcome/SmartLibrary/SmartLibraryPane.swift	― | メ: metadata / レ: bookLayoutSettings / コ: items, move, remove	未	
+D2:Views/Welcome/WelcomeLibraryPane.swift	BookCollection×2 BookLibrary×1 | コ: collection, library	未	
+D2:Views/Welcome/WelcomeView.swift	BookLibrary×4 | コ: collection, items, library, move, pendingItems, setAutoFolder	未	
+V:V1	ブックマークを書くのは `BookmarkStore` だけになる(ビューアの追加・目次の取り込み・鍵の解決の保存・差し替えの削除を移す)。知らせの名前・userInfo は同じで、出すのはストアになる(ビューアは自分の書き込みの知らせも受けて読み直す ―― 自己エコーの判定 `object === self` が効かなくなる) | 無い(読み直しが 1 回増えるだけ。表示は同じ) | 目的 | 起きる | 決まりから(R2・R4)	未	
+V:V2	読書位置を消すときは、いつも `.bookReadingStatesDidDelete` を出す(今は削除役だけ。差し替えでの作り直し・書き出し後の片付けも出すようになる)。表示設定を書いたときの `lastShownDisplaySettingsDidChange` を、読み込みの上書きでも出す | 同じ本を別の窓でも開いているとき、片方の窓の差し替え・書き出し後の片付けで行が消えたら、もう片方の窓は消えた行へ書かなくなる(以後その窓の位置は残らない ―― E4 と同じ扱い)。読み込みで上書きした本の「最後に表示していた向き」が、開いていたブックマーク・レイアウトの編集にすぐ出る | (c) docs/06 の規約 9「削除済みの行へ書かない」、2026-10-04 の監査 BE-5「読書位置の変化を知らせる」 | まれ | 決まりから	未	
+V:V3	保存の失敗を、すべての窓口が `lastSaveErrorMessage` に残して `NSLog` する | 無い(画面には出さない) | (c) docs/06 の規約 7 | まれ | 決まりから	未	
+V:V4	付け替えの道を 1 本(M2)にする。開いて見つかった移動でも表紙の抽出の控えを付け替え、5 つの窓口へ当てる順を揃える | コレクション機能が OFF の間に表紙の指定を変えた本を、Finder で動かしてから開き、その後 ON に戻したとき、古いパスの控えが残らない(今は残り、作り直しで見つからない本として 1 回試すだけ ―― 新しいパスも知らせで控えられる) | 目的(R3) | まれ | 決まりから	未	
+V:V5	「保存データを持つ本」の基の集合を 1 つにする: **どこかの窓口(読書位置・ブックマーク・レイアウト・メタデータ・コレクションの本)に行がある本。ファイル名から読んだだけのメタデータの行(`isParsedOnly`)だけを除く**(付け替え・置き換えの `BookRecordRelocator.knownBookIDs` と同じ基に、読みだけの行の除外を足したもの)。各機能の一覧(書き出しの窓・ブックマークとレイアウトの編集・メタデータの編集・掃除のウインドウの「手を入れたメタデータ」)は、この基から M2 の名前の付いた絞り込みで作る | 明るさの補正・表紙の切り出し位置・指紋・取り込み済みの印だけを持つ本が、(1) 本ごとの保存データの削除ウインドウに出て消せる (2) シークレットフォルダの設定の「このフォルダ内の保存データを削除」で消える (3) 本でないフォルダの掃除の候補に入る (4) 起動時の同定の記録の掃除で残り、Finder での移動に付いていく (5) コレクション表紙の zip の照合の相手になる | (a)(b) | 起きる | §10 の Q1 で A に決定(利用者、2026-12-07)	未	
+V:V6	同じ本の読書位置の行が 2 つあるときに使う行を、窓口の 1 つの決まりにする(ビューアと同じ「先に見つかった行」) | スマートライブラリの進み具合が、新しいほうの行ではなく先に見つかった行から出る(重複があるときだけ) | 目的 | 起こせない(R0 の (i): 行は探して無いときだけ作る ―― ViewerViewModel.swift:655-660・755、読み込みも本の ID の辞書で引いてから作る ―― LibraryImportExportService.swift:827-857。同じ本の行が 2 つになる経路が無い) | R0 の (i)(見える違いは起きない)	未	
+V:V7	表 A の保存先をまたぐ操作(すべてのデータの削除・書き出しへの参加・移動への追従・記録の掃除で残すパス)を、登録表(M4)から作る | 無い(今の一覧と同じ結果になることをテストで確かめる。§5 の表 A で今の一覧と食い違う行は V に足す) | 目的 | ― | 決まりから	未	
+V:V8	画面が保存先へ直に触る所をなくす(`@Environment(\.modelContext)` と、シーンの `.modelContext`・`.modelContainer`、`@AppStorage`) | 無い | 目的 | ― | 決まりから	未	
+V:V9	テストホストで、実物のアプリの保存先へ書く仕事を止める: 起動時の仕事(既定のグループを作る・表紙の分離と保存の移行・孤児の掃除)と、テストホストのアプリに渡している実物の置き場所(コレクション表紙・元画像・札・`.shared` のキャッシュ ―― AppStoresDependencies.swift:72-76) | 無い(開発者の Debug の保存データとキャッシュが、テストの実行で書き換わらなくなる) | (c) CLAUDE.md「anything the app would do on its own that touches shared state … is switched off under `RuntimeEnvironment.isRunningTests`」、メモリ `launch-work-runs-in-test-host` | 起きる(テストのたび) | 決まりから(CLAUDE.md で決まっているので問わない ―― `verify-existing-spec-before-implementing` の 7)	未	
+V:V10	**機能は窓口の値の型と ID だけを受け取る**(M1d)。窓口の約 60 の関数の引数・戻り値を `@Model` から値の型へ変え、受け取る78 のファイル(§8.2)を直す。SwiftData の行を画面どうしで共有していることで書いた値がすぐ見えていた所は、今ある知らせ・`revision` で取り直す(R14) | 無い(表示・動きは同じ。値を取り直す回数が増える所は、メインの負担を窓口の関数ごとに数える ―― R9) | 目的(利用者の指示 2026-12-07「載せ替えても機能に影響が無いように」) | ― | 目的	未	
+V:V11	表紙の元画像のファイルを消すのを、メインの外(画像の保管の部品)で行う(今は `LayoutStore` がメインで同期に消す ―― 表 D の D-35) | 無い | (c) CLAUDE.md「Blocking file I/O … never runs synchronously on the main actor」 | 起きる(コレクション表紙を既定に戻す・置き換えるたび) | 決まりから	未	
+V:V12	古いコメントを直す: `BookSavedDataEraser` の型コメント(「メタデータの編集ウインドウの右クリックが使う」―― 今は使っていない)、`CollectionCoverExtractor.relocateBooksChangedWhileDisabled` のコメント(消えた `LayoutStore.reconcileBookIDIfMoved` を指す)、`QooViewerApp` の環境設定のシーンのコメント(リセット画面が `modelContext` を使うとある ―― 今は使っていない)、`BookmarkStore` の「ビューアが直接書く」の説明 | 無い | ― | ― | 決まりから	未	
+V:V13	点検表 §4.1 の F1〜F10 を直す(76 マス)(待った後に今の状況で決め直す。1 つの組は 1 か所の直し ―― 例: フォルダの設定を足す 9 か所は `FileRecordStore.prepareFolderSettings` の 1 か所) | 待つ間に状況が変わったとき(窓を閉じた・本が動いた・保存データを消した・機能を OFF にした・シークレットフォルダにした・後から別の値を選んだ)に、誤った先・古い値で書かない・消さない。書かなかったときは知らせる | 点検表 §4 の P1(CLAUDE.md・網羅表の決まり)・P2(ユーザーデータ) | 決まりから	未	
+V:V14	書き出し後の片付けの範囲 | **変えない**(片付けの時点にあるものをすべて消す。書き出しの間に足されたものも) | ― | **§10 の Q2 で B に決定(利用者、2026-12-07)**: この設定は使う人が限られ、「保存データ: 削除」で書き出す人は DB に情報が残ること自体を望んでいない	未	
+W:B1:待ち	W1(FileIO で stat 361)	未	
+W:B1:K1	該当しない(キャッシュ)	未	
+W:B1:K2	該当しない(呼ぶ側 VVM:2210 が `skipsPersistence` を見る。書くのは既にある項目だけ 362-366)	未	
+W:B1:K3	済 362-364(読み直し、消えていれば書かない)	未	
+W:B1:K4	済 361・366(古いパスの指紋が合わなければ書かない)	未	
+W:B1:K5	該当しない	未	
+W:B1:K6	済 367-369	未	
+W:B2:待ち	W1(アクターの乗り換え 231)	未	
+W:B2:K1	該当しない	未	
+W:B2:K2	該当しない(開いた時点の `usesThumbnailDiskCache` ―― PageLoader.swift:282・630)	未	
+W:B2:K3	欠け	未	
+W:B2:K4	該当しない(キャッシュの鍵)	未	
+W:B2:K5	該当しない	未	
+W:B2:K6	該当しない	未	
+W:B3:待ち	W1(1623 FileIO)+ メニューを閉じるまで(1650)	未	
+W:B3:K1	該当しない(旗が OFF でも付け替えるのは意図 1683)	未	
+W:B3:K2	済 1608	未	
+W:B3:K3	済(書く時点で行を引く ―― BookmarkStore.swift:342-347。ゴミ箱は 1678)	未	
+W:B3:K4	済 1686	未	
+W:B3:K5	済 1463・1633・1651(weak)	未	
+W:B3:K6	済 1651	未	
+W:B4:待ち	W1 + W3(パネル)	未	
+W:B4:K1	該当しない	未	
+W:B4:K2	該当しない(許可)	未	
+W:B4:K3	該当しない(今選んだフォルダ)	未	
+W:B4:K4	該当しない(FolderAccessStore.swift:312-318 で実体のパス)	未	
+W:B4:K5	済(窓を閉じると WindowSheet が Cancel)	未	
+W:B4:K6	該当しない(FolderAccessStore.swift:305-309・327)	未	
+W:B5:待ち	W1(804 → 757 ページごとの `pageSize`。範囲が「このページだけ」でないとき)	未	
+W:B5:K1	該当しない	未	
+W:B5:K2	該当しない(編集ウインドウはシークレットフォルダの本も編集する設計 290-291)	未	
+W:B5:K3	欠け	未	
+W:B5:K4	欠け	未	
+W:B5:K5	欠け	未	
+W:B5:K6	欠け	未	
+W:B6:待ち	W1(60・82・96-101)	未	
+W:B6:K1	該当しない(OFF でも動かす ―― CLAUDE.md)	未	
+W:B6:K2	該当しない(シークレットフォルダへ入った本の記録も付いていく ―― 網羅表 181・242)	未	
+W:B6:K3	済(書く時点で行を引く)	未	
+W:B6:K4	該当しない(付け替えそのもの。tail でつなぐ 59-60)	未	
+W:B6:K5	該当しない(アプリで 1 つ)	未	
+W:B6:K6	済 82-89(計画中に古い ID へ書かれた行も運ぶ)	未	
+W:B7:待ち	W1(529・652-662 手がかり、633 FileIO、765 復号と再符号化)	未	
+W:B7:K1	該当しない(本ごとの値)	未	
+W:B7:K2	**欠け**(519 だけ)	未	
+W:B7:K3	**欠け**(`existingOrNewSettings` が作り直す LS:397-403)	未	
+W:B7:K4	手がかりの待ちは済 652-654・196 / 中の待ちは **欠け**	未	
+W:B7:K5	該当しない(確定した選択)	未	
+W:B7:K6	欠け	未	
+W:B8:待ち	W1(632。行が無い本だけ)	未	
+W:B8:K1	該当しない	未	
+W:B8:K2	済 638	未	
+W:B8:K3	該当しない(待つのは行が無いとき 621-623)	未	
+W:B8:K4	済 632・652-654(1 周回ぶんの幅は範囲外と決めてある 633-636)	未	
+W:B8:K5	該当しない	未	
+W:B8:K6	済 637	未	
+W:B9:待ち	W1(735・740)	未	
+W:B9:K1	該当しない	未	
+W:B9:K2	欠け	未	
+W:B9:K3	欠け	未	
+W:B9:K4	欠け	未	
+W:B9:K5	該当しない(取り込みは最後まで走る設計 ―― ShelfCoverImportViewModel.swift:228)	未	
+W:B9:K6	済 732-737	未	
+W:B10:待ち	W1	未	
+W:B10:K1	該当しない	未	
+W:B10:K2	済(init で決まる値)	未	
+W:B10:K3	済 2898	未	
+W:B10:K4	該当しない(開いている本はアプリの中で動かせず ―― FileBrowserOperations.swift:130、外の移動も付け替えない ―― AppStores.swift:389・664)	未	
+W:B10:K5	済 1641・1275-1278	未	
+W:B10:K6	済 1641	未	
+W:B11:待ち	W1(FileIO)	未	
+W:B11:K1	該当しない	未	
+W:B11:K2	済(書く関数が `skipsPersistence` でメモリへ)	未	
+W:B11:K3	該当しない(メタデータ・レイアウトの行を作り直すのは設計 ―― CLAUDE.md の Metadata、VVM:3690-3692)	未	
+W:B11:K4	該当しない(開いている本)	未	
+W:B11:K5	済 2309・2334・2194・2246・2431	未	
+W:B11:K6	済 2348-2349・2363・2367-2371、目次は書く時点に 0 件か	未	
+W:B12:待ち	W2(0.4 秒)	未	
+W:B12:K1	該当しない	未	
+W:B12:K2	済 2940	未	
+W:B12:K3	該当しない	未	
+W:B12:K4	該当しない	未	
+W:B12:K5	済 2940・2947・1249	未	
+W:B12:K6	該当しない(今の値を書く)	未	
+W:B13:待ち	W1	未	
+W:B13:K1	該当しない	未	
+W:B13:K2	済 2918-2920・2940	未	
+W:B13:K3	済 3062	未	
+W:B13:K4	該当しない	未	
+W:B13:K5	済 3041・1270-1281	未	
+W:B13:K6	済 3041	未	
+W:B14:待ち	W1(4132 → 4015。キャッシュに無いページだけ `pageSize`)	未	
+W:B14:K1	該当しない	未	
+W:B14:K2	済 4100	未	
+W:B14:K3	欠け	未	
+W:B14:K4	該当しない(開いている本)	未	
+W:B14:K5	欠け	未	
+W:B14:K6	欠け	未	
+W:B15:待ち	W1(4234)	未	
+W:B15:K1	該当しない	未	
+W:B15:K2	済 4240	未	
+W:B15:K3	該当しない(推測: 表示中のページ、ヘッダー 1 つの読み)	未	
+W:B15:K4	該当しない	未	
+W:B15:K5	済 4235・4206	未	
+W:B15:K6	済 4235-4236	未	
+W:B16:待ち	W1(4265)	未	
+W:B16:K1	該当しない	未	
+W:B16:K2	済 4260	未	
+W:B16:K3	欠け	未	
+W:B16:K4	該当しない	未	
+W:B16:K5	欠け	未	
+W:B16:K6	欠け	未	
+W:B17:待ち	W1(4311)	未	
+W:B17:K1	該当しない	未	
+W:B17:K2	済 4302	未	
+W:B17:K3	該当しない(空のときだけ書き、4315 で見直す)	未	
+W:B17:K4	該当しない	未	
+W:B17:K5	済 4315	未	
+W:B17:K6	済 4315	未	
+W:B18:待ち	W1(2289 FileIO で本の場所を解く。期限なし)	未	
+W:B18:K1	該当しない	未	
+W:B18:K2	該当しない(待つ間に変わる判定が無い)	未	
+W:B18:K3	欠け	未	
+W:B18:K4	欠け	未	
+W:B18:K5	該当しない	未	
+W:B18:K6	済 BookmarkStore.swift:514-518	未	
+W:B19:待ち	W3	未	
+W:B19:K1	該当しない	未	
+W:B19:K2	該当しない	未	
+W:B19:K3	済 878・2240(id で引き直し、消えていれば知らせる)	未	
+W:B19:K4	済(id)	未	
+W:B19:K5	該当しない(窓を閉じても・ビューが消えても、シートのボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5)	未	
+W:B19:K6	該当しない	未	
+W:B20:待ち	W3	未	
+W:B20:K1	該当しない	未	
+W:B20:K2	該当しない	未	
+W:B20:K3	済 903・929・954(`stillListed`)	未	
+W:B20:K4	済 1014-1017	未	
+W:B20:K5	該当しない(窓を閉じても・ビューが消えても、アラートのボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5)	未	
+W:B20:K6	該当しない(押した時点の行)	未	
+W:B21:待ち	W1(期限つき 460-467)	未	
+W:B21:K1	該当しない	未	
+W:B21:K2	該当しない	未	
+W:B21:K3	該当しない(書く時点に読み直す 476)	未	
+W:B21:K4	済 461・469(`BookIDFollower`)	未	
+W:B21:K5	該当しない(閉じた後に走る設計 435)	未	
+W:B21:K6	済 476	未	
+W:B22:待ち	W2(1 秒)+ W3	未	
+W:B22:K1	該当しない	未	
+W:B22:K2	該当しない(アプリ全体の印)	未	
+W:B22:K3	済 2323	未	
+W:B22:K4	該当しない	未	
+W:B22:K5	済 2334・2324	未	
+W:B22:K6	済 2323・2325	未	
+W:B23:待ち	W3(ポップオーバーの中のパネル = アプリモーダル)	未	
+W:B23:K1	該当しない	未	
+W:B23:K2	済(`setCoverFile` 519)	未	
+W:B23:K3	該当しない(アプリモーダル)	未	
+W:B23:K4	欠け	未	
+W:B23:K5	該当しない(アプリモーダル)	未	
+W:B23:K6	該当しない	未	
+W:B24:待ち	W3	未	
+W:B24:K1	該当しない	未	
+W:B24:K2	済 3693	未	
+W:B24:K3	該当しない	未	
+W:B24:K4	該当しない	未	
+W:B24:K5	済(relay)	未	
+W:B24:K6	欠け	未	
+W:B25:待ち	W1 + メニューを閉じるまで	未	
+W:B25:K1	該当しない	未	
+W:B25:K2	済 1146	未	
+W:B25:K3	該当しない	未	
+W:B25:K4	該当しない	未	
+W:B25:K5	済 1121-1125	未	
+W:B25:K6	欠け	未	
+W:B26:待ち	W3	未	
+W:B26:K1	該当しない	未	
+W:B26:K2	済	未	
+W:B26:K3	済 2898	未	
+W:B26:K4	該当しない	未	
+W:B26:K5	済(relay)	未	
+W:B26:K6	該当しない	未	
+W:B27:待ち	W3	未	
+W:B27:K1	済 413	未	
+W:B27:K2	該当しない	未	
+W:B27:K3	済 CS:2155-2158	未	
+W:B27:K4	済(UUID)	未	
+W:B27:K5	該当しない(窓を閉じても・ビューが消えても、シートのボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5)	未	
+W:B27:K6	一部済 CS:2152-2173 / **欠け**	未	
+W:A1:待ち	W1(254・262 FileIO)、パネル経由は W3 も	未	
+W:A1:K1	欠け	未	
+W:A1:K2	済 CS:1105	未	
+W:A1:K3	済 274・287-291(id で引き直す)	未	
+W:A1:K4	該当しない(書く先はコレクションの id)	未	
+W:A1:K5	該当しない(パネルが閉じても落とした先へ足すのは意図 228-231)	未	
+W:A1:K6	済 275・CS:1180・234-237	未	
+W:A2:待ち	W3 + W1(COC:529・LS:733)	未	
+W:A2:K1	該当しない(表紙の指定は本ごとの行で機能に属さない ―― BookCoverEditAreas.swift:8-12)	未	
+W:A2:K2	**欠け**(COC:519 で入口に 1 回)	未	
+W:A2:K3	**欠け**(パネルの後で `item.bookID` を読む 128。ドロップ 89 は待つ前に読むので該当しない)	未	
+W:A2:K4	一部済 COC:650-656(手がかりを待つ間)/ **欠け**(画像を待つ間)	未	
+W:A2:K5	該当しない	未	
+W:A2:K6	欠け	未	
+W:A3:待ち	W3 + W1	未	
+W:A3:K1	該当しない	未	
+W:A3:K2	欠け	未	
+W:A3:K3	該当しない(行が無ければ作るのが仕様 ―― COC:512-514)	未	
+W:A3:K4	一部済 / **欠け**(A2 と同じ)	未	
+W:A3:K5	該当しない	未	
+W:A3:K6	欠け	未	
+W:A4:待ち	W3・W1	未	
+W:A4:K1	該当しない(許可・下書き)	未	
+W:A4:K2	該当しない	未	
+W:A4:K3	該当しない	未	
+W:A4:K4	該当しない	未	
+W:A4:K5	該当しない	未	
+W:A4:K6	該当しない(同じ許可を足しても同じ)	未	
+W:A5:待ち	W3(`runAsFinderDialog` = アプリモーダル ―― WindowSheet.swift:257)	未	
+W:A5:K1	該当しない(アプリモーダルの間は環境設定を操作できない)	未	
+W:A5:K2	該当しない	未	
+W:A5:K3	済 167・172	未	
+W:A5:K4	該当しない(id)	未	
+W:A5:K5	該当しない(モーダル)	未	
+W:A5:K6	済 176	未	
+W:A6:待ち	W3	未	
+W:A6:K1	済(画面ごと消える)	未	
+W:A6:K2	該当しない	未	
+W:A6:K3	済 WelcomeLibraryPane.swift:59・77 / CollectionGridView.swift:217-221 / CollectionSidebar.swift:240-244	未	
+W:A6:K4	該当しない	未	
+W:A6:K5	済	未	
+W:A6:K6	済 CS:911	未	
+W:A7:待ち	W3	未	
+W:A7:K1	済(画面ごと消える)	未	
+W:A7:K2	該当しない	未	
+W:A7:K3	済 390 / 177 / 228	未	
+W:A7:K4	該当しない	未	
+W:A7:K5	済	未	
+W:A7:K6	該当しない(取り消せる)	未	
+W:A8:待ち	W3(シート、上限なし)	未	
+W:A8:K1	済(画面ごと消える / MissingItemsDialog は 31・50-52)	未	
+W:A8:K2	該当しない	未	
+W:A8:K3	済 CS:2156	未	
+W:A8:K4	欠け	未	
+W:A8:K5	済(weak 586)	未	
+W:A8:K6	済 CS:2156・2173	未	
+W:A9:待ち	W1(125・131 FileIO)	未	
+W:A9:K1	済 134・143	未	
+W:A9:K2	該当しない	未	
+W:A9:K3	済 143	未	
+W:A9:K4	該当しない(答えと書き込みの間に待ちが無い)	未	
+W:A9:K5	該当しない(閉じたときに書くのが仕様 105)	未	
+W:A9:K6	同じ窓は済 124-128 / 他の窓は **欠け**	未	
+W:A10:待ち	W3	未	
+W:A10:K1	済 829-832・918・935	未	
+W:A10:K2	該当しない	未	
+W:A10:K3	済 848・876-881	未	
+W:A10:K4	該当しない	未	
+W:A10:K5	済	未	
+W:A10:K6	済 CS:2438・779・791	未	
+W:A11:待ち	W1(188・192・204)	未	
+W:A11:K1	済 197・208	未	
+W:A11:K2	欠け	未	
+W:A11:K3	該当しない(足す)	未	
+W:A11:K4	欠け	未	
+W:A11:K5	該当しない(static。窓が閉じると旗の閉包が false ―― SmartLibraryPane.swift:305)	未	
+W:A11:K6	済 SmartLibraryStore.swift:204	未	
+W:A12:待ち	W1(263)	未	
+W:A12:K1	済 264	未	
+W:A12:K2	済 CS:1105	未	
+W:A12:K3	済 267	未	
+W:A12:K4	該当しない	未	
+W:A12:K5	該当しない(static)	未	
+W:A12:K6	済 269・CS:1180	未	
+W:A13:待ち	W1(668 FileIO)	未	
+W:A13:K1	該当しない(メタデータは機能で止まらない)	未	
+W:A13:K2	欠け	未	
+W:A13:K3	済 BookMetadataStore.swift:591	未	
+W:A13:K4	済 同 591	未	
+W:A13:K5	該当しない	未	
+W:A13:K6	済 同 592	未	
+W:A14:待ち	W3	未	
+W:A14:K1	済(画面ごと消える)	未	
+W:A14:K2	該当しない	未	
+W:A14:K3	欠け	未	
+W:A14:K4	該当しない(UUID)	未	
+W:A14:K5	済	未	
+W:A14:K6	済(後の保存が丸ごと置き換える ―― 後の操作が勝つ決まりどおり。SmartLibraryStore.swift:143-146)	未	
+W:A15:待ち	W3	未	
+W:A15:K1	済(画面ごと消える)	未	
+W:A15:K2	該当しない	未	
+W:A15:K3	済 SmartLibraryStore.swift:149-151	未	
+W:A15:K4	該当しない	未	
+W:A15:K5	済	未	
+W:A15:K6	該当しない	未	
+W:A16:待ち	W3 + W1(265・280・285・347)	未	
+W:A16:K1	**欠け**(シートを出すとき 223 だけ)	未	
+W:A16:K2	済 CS:1105・1135-1138	未	
+W:A16:K3	**欠け**(グループを `BookLibrary` のオブジェクトで掴む)	未	
+W:A16:K4	**欠け**(自動登録フォルダのパス)	未	
+W:A16:K5	済 310(weak)	未	
+W:A16:K6	済 CS:890	未	
+W:A17:待ち	W1(480・551)	未	
+W:A17:K1	欠け	未	
+W:A17:K2	済 CS:1105	未	
+W:A17:K3	済 555-559	未	
+W:A17:K4	該当しない	未	
+W:A17:K5	該当しない(書くのは URL と id)	未	
+W:A17:K6	済 561・CS:1180	未	
+W:C1:待ち	W1(列挙は 1 回最大 30 秒で打ち切る 68・249、FileIO 373)	未	
+W:C1:K1	済 343・371	未	
+W:C1:K2	済 375	未	
+W:C1:K3	済 349・382	未	
+W:C1:K4	済(動いた本は登録の確かめで落とす ―― CollectionStore.swift:1023-1024・1044)	未	
+W:C1:K5	済 343・371	未	
+W:C1:K6	**欠け**(待つ間の自動登録フォルダの付け替え・解除)	未	
+W:C2:待ち	W1(解決 最大 15 秒 136・586、読み込み 616、JPEG 653、札 664)	未	
+W:C2:K1	済 595・626・639 / **欠け**(653・664 の後)	未	
+W:C2:K2	欠け	未	
+W:C2:K3	済 629・640・665	未	
+W:C2:K4	該当しない(書く先は item の UUID)	未	
+W:C2:K5	済 595・626・393	未	
+W:C2:K6	済 543-547・734-736	未	
+W:C3:待ち	W1(Task.detached 796-818・860-881)	未	
+W:C3:K1	済 507-510・819・882	未	
+W:C3:K2	該当しない(書くのは済み印と待ち行列)	未	
+W:C3:K3	済 897	未	
+W:C3:K4	欠け	未	
+W:C3:K5	済 818・881・393	未	
+W:C3:K6	該当しない(積むだけ)	未	
+W:C4:待ち	W1(FileIO 150)	未	
+W:C4:K1	該当しない(OFF でも記録は残す設計 6-8)	未	
+W:C4:K2	済 172-176(書くのは最新の記録。シークレットの本は先に外す 84-91)	未	
+W:C4:K3	該当しない(アプリで 1 つのファイル)	未	
+W:C4:K4	済 95-117・172-176	未	
+W:C4:K5	済 153	未	
+W:C4:K6	済 145-147・172-176	未	
+W:C5:待ち	W1(zip の読み 266 期限なし、行ごとの解決 最大 45 秒)	未	
+W:C5:K1	該当しない(OFF でも動かす側 ―― DataTransferSettingsView.swift:57。OFF の間の変化は抽出役が覚える CollectionCoverExtractor.swift:717-719)	未	
+W:C5:K2	欠け	未	
+W:C5:K3	欠け	未	
+W:C5:K4	欠け	未	
+W:C5:K5	該当しない(最後まで続ける設計 120-121・228)	未	
+W:C5:K6	欠け	未	
+W:C6:待ち	W1(375・384)	未	
+W:C6:K1	済 387	未	
+W:C6:K2	済 395-398	未	
+W:C6:K3	欠け	未	
+W:C6:K4	済(99-104・126・384)	未	
+W:C6:K5	済 402	未	
+W:C6:K6	済 387	未	
+W:C7:待ち	W1(408)	未	
+W:C7:K1	済 410	未	
+W:C7:K2	欠け	未	
+W:C7:K3	済 472・480	未	
+W:C7:K4	済 326・529-537	未	
+W:C7:K5	済 437	未	
+W:C7:K6	済 410・537	未	
+W:C8:待ち	W1(533・536)	未	
+W:C8:K1	欠け	未	
+W:C8:K2	済 537	未	
+W:C8:K3	該当しない(アプリで 1 つのファイル)	未	
+W:C8:K4	該当しない	未	
+W:C8:K5	該当しない	未	
+W:C8:K6	済 529-537	未	
+W:C9:待ち	W3 → W1 → W3	未	
+W:C9:K1	該当しない(メタデータは機能に依らない)	未	
+W:C9:K2	欠け	未	
+W:C9:K3	済 MetadataWorkspace.swift:1406	未	
+W:C9:K4	済 1405・525	未	
+W:C9:K5	済 WindowSheet.swift:229	未	
+W:C9:K6	済 731-732・1407-1408	未	
+W:C10:待ち	W3	未	
+W:C10:K1	該当しない	未	
+W:C10:K2	該当しない(消すだけ)	未	
+W:C10:K3	済 MetadataWorkspace.swift:1173	未	
+W:C10:K4	済 1176	未	
+W:C10:K5	該当しない(窓ごと消え、アラートのボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5)	未	
+W:C10:K6	該当しない	未	
+W:C11:待ち	W3	未	
+W:C11:K1	該当しない	未	
+W:C11:K2	済(推測: 窓を作り直すと表ごと外れる 51・438、無い本は 1406 で落ちる)	未	
+W:C11:K3	済 1406	未	
+W:C11:K4	済 1405	未	
+W:C11:K5	該当しない	未	
+W:C11:K6	済 864・530・1408	未	
+W:C12:待ち	W1(メタデータ生成の 1 回分)	未	
+W:C12:K1	該当しない	未	
+W:C12:K2	欠け	未	
+W:C12:K3	済 1088・1140・1150・1496・1504	未	
+W:C12:K4	済 1087・1136・1496・1504	未	
+W:C12:K5	該当しない	未	
+W:C12:K6	済 1088-1091・1140・1150・1496・1504	未	
+W:C13:待ち	W1(FileIO 554)	未	
+W:C13:K1	該当しない	未	
+W:C13:K2	欠け	未	
+W:C13:K3	済 BookMetadataStore.swift:590	未	
+W:C13:K4	済 590	未	
+W:C13:K5	該当しない	未	
+W:C13:K6	該当しない(無いときだけ書く 586-593)	未	
+W:C14:待ち	W3	未	
+W:C14:K1	該当しない	未	
+W:C14:K2	済 202	未	
+W:C14:K3	済 BookMetadataStore.swift:451	未	
+W:C14:K4	済 451	未	
+W:C14:K5	該当しない	未	
+W:C14:K6	済 451-453	未	
+W:C15:待ち	W1(期限なし ―― StoredBookLocator.swift:158-166)	未	
+W:C15:K1	済 CrossFeatureActions.swift:63・HomeBookTransfer.swift:265	未	
+W:C15:K2	済 HomeBookTransfer.swift:263-266	未	
+W:C15:K3	済 268・270	未	
+W:C15:K4	済(今の URL から登録)	未	
+W:C15:K5	該当しない	未	
+W:C15:K6	済 CollectionStore.swift:1186-1188	未	
+W:C16:待ち	W3	未	
+W:C16:K1	該当しない	未	
+W:C16:K2	該当しない(規則)	未	
+W:C16:K3	該当しない(消えていれば何もしない)	未	
+W:C16:K4	該当しない	未	
+W:C16:K5	該当しない	未	
+W:C16:K6	済 MetadataRulesStore.swift:161・170	未	
+W:C17:待ち	W3	未	
+W:C17:K1	該当しない	未	
+W:C17:K2	該当しない	未	
+W:C17:K3	該当しない	未	
+W:C17:K4	該当しない	未	
+W:C17:K5	該当しない	未	
+W:C17:K6	**確かめられず**(確定のときに名前の重なりを確かめ直さない ―― 148。§5)	未	
+W:C18:待ち	W3	未	
+W:C18:K1	該当しない	未	
+W:C18:K2	該当しない(本ではない)	未	
+W:C18:K3	該当しない	未	
+W:C18:K4	該当しない	未	
+W:C18:K5	済 WindowSheet.swift:135	未	
+W:C18:K6	該当しない	未	
+W:D1:待ち	W2	未	
+W:D1:K1	済 739	未	
+W:D1:K2	済 740-742	未	
+W:D1:K3	済 741-742	未	
+W:D1:K4	済(書く時点のパス)	未	
+W:D1:K5	済 701	未	
+W:D1:K6	済 702-703・740	未	
+W:D2:待ち	W1 + W2	未	
+W:D2:K1	該当しない(アプリ全体の値)	未	
+W:D2:K2	該当しない(窓の位置)	未	
+W:D2:K3	該当しない(キー 1 つ)	未	
+W:D2:K4	該当しない	未	
+W:D2:K5	済 2578・2597-2602・2609-2610・2561-2567	未	
+W:D2:K6	済 2609-2610	未	
+W:D3:待ち	W1(FileRecordStore.swift:315 の FileIO 1 回。ネットワークは先に断る 400・413-418)	未	
+W:D3:K1	欠け	未	
+W:D3:K2	該当しない	未	
+W:D3:K3	済 AutoRenameStore.swift:224	未	
+W:D3:K4	**欠け**(D11 と同じ根)	未	
+W:D3:K5	該当しない	未	
+W:D3:K6	済 AutoRenameStore.swift:225-226	未	
+W:D4:待ち	W1	未	
+W:D4:K1	済 509	未	
+W:D4:K2	該当しない	未	
+W:D4:K3	済 AutoRenameStore.swift:277	未	
+W:D4:K4	該当しない(OFF にするのは 2 回続けて見つからない対象だけ 518-524)	未	
+W:D4:K5	済 509	未	
+W:D4:K6	済 AutoRenameStore.swift:278-279	未	
+W:D5:待ち	W1(preview の FileIO 586・265)	未	
+W:D5:K1	済 590	未	
+W:D5:K2	該当しない	未	
+W:D5:K3	済 AutoRenameStore.swift:293	未	
+W:D5:K4	欠け	未	
+W:D5:K5	済 590	未	
+W:D5:K6	欠け	未	
+W:D6:待ち	W1	未	
+W:D6:K1	済 125・135-138	未	
+W:D6:K2	該当しない(判定は仕事を作るとき ―― FileBrowserThumbnailProvider.swift:358。§5)	未	
+W:D6:K3	欠け	未	
+W:D6:K4	該当しない(鍵)	未	
+W:D6:K5	該当しない	未	
+W:D6:K6	該当しない	未	
+W:D7:待ち	W1	未	
+W:D7:K1	該当しない(読み込みは旗で止めない ―― AppStores.swift:508)	未	
+W:D7:K2	該当しない(読み込みは特別扱いしない ―― docs/06:586-590)	未	
+W:D7:K3	該当しない(アプリ全体の一覧へ書く)	未	
+W:D7:K4	該当しない(JSON に書いてあるパス)	未	
+W:D7:K5	該当しない(最後まで続ける設計 ―― LibraryImportWindow.swift:530-531)	未	
+W:D7:K6	該当しない(上書きは書き出したときの値へ戻す操作。足すは書く時点で突き合わせる)	未	
+W:D8:待ち	W1(808)+ W2(200 件ごと 757-761)	未	
+W:D8:K1	該当しない	未	
+W:D8:K2	該当しない	未	
+W:D8:K3	済 813・815-817	未	
+W:D8:K4	欠け	未	
+W:D8:K5	該当しない	未	
+W:D8:K6	済(足す 827-828)	未	
+W:D9:待ち	W1 + W2	未	
+W:D9:K1	該当しない	未	
+W:D9:K2	該当しない	未	
+W:D9:K3	済(bookID で upsert)	未	
+W:D9:K4	欠け	未	
+W:D9:K5	該当しない	未	
+W:D9:K6	**欠け**(足すの区切りの間)	未	
+W:D10:待ち	W1(本の読み込み 324 など)	未	
+W:D10:K1	該当しない	未	
+W:D10:K2	該当しない	未	
+W:D10:K3	済 1035-1050・1231-1236・1295	未	
+W:D10:K4	欠け	未	
+W:D10:K5	該当しない	未	
+W:D10:K6	済 973-977・1231-1240・1342-1356	未	
+W:D11:待ち	W1(FileIO 315)	未	
+W:D11:K1	該当しない(共通の記録)	未	
+W:D11:K2	該当しない	未	
+W:D11:K3	該当しない(新しく登録)	未	
+W:D11:K4	欠け	未	
+W:D11:K5	済 319	未	
+W:D11:K6	該当しない	未	
+W:D12:待ち	W1	未	
+W:D12:K1	該当しない	未	
+W:D12:K2	該当しない	未	
+W:D12:K3	済 1023	未	
+W:D12:K4	349 は **欠け**(軽い)/ 1001 は済 1022-1023	未	
+W:D12:K5	済 371・1020	未	
+W:D12:K6	済 373・1023	未	
+W:D13:待ち	W1(許可の解決 最大 10 秒 ―― AppStores.swift:132・436 + FileIO 49)	未	
+W:D13:K1	該当しない(OFF でも走る設計 19)	未	
+W:D13:K2	該当しない(消す側)	未	
+W:D13:K3	該当しない	未	
+W:D13:K4	欠け	未	
+W:D13:K5	該当しない	未	
+W:D13:K6	欠け	未	
+W:D14:待ち	W3 + W1	未	
+W:D14:K1	該当しない(許可は共通)	未	
+W:D14:K2	該当しない	未	
+W:D14:K3	該当しない	未	
+W:D14:K4	該当しない(FolderAccessStore.swift:310-327 が FileIO で確かめ直す)	未	
+W:D14:K5	済 WindowSheet.swift:135・168-170	未	
+W:D14:K6	済 FolderAccessStore.swift:305・326	未	
+W:D15:待ち	W3 + W1	未	
+W:D15:K1	**欠け**(524・538 で見るが、`addFolders` の中の待ちの後は見ない ―― FavoriteLocationStore.swift:51-52)	未	
+W:D15:K2	該当しない	未	
+W:D15:K3	該当しない	未	
+W:D15:K4	**欠け**(D11)	未	
+W:D15:K5	済 533	未	
+W:D15:K6	済 FavoriteLocationStore.swift:58	未	
+W:D16:待ち	W3 + W1	未	
+W:D16:K1	該当しない	未	
+W:D16:K2	該当しない	未	
+W:D16:K3	該当しない	未	
+W:D16:K4	**欠け**(D11。影響は秘密)	未	
+W:D16:K5	済 WindowSheet.swift:135・168	未	
+W:D16:K6	済 SecretFolderStore.swift:154-156	未	
+W:D17:待ち	W1	未	
+W:D17:K1	済 CrossFeatureActions.swift:195・206	未	
+W:D17:K2	該当しない	未	
+W:D17:K3	該当しない	未	
+W:D17:K4	**欠け**(D11)	未	
+W:D17:K5	該当しない	未	
+W:D17:K6	確かめられず(§5)	未	
+W:D18:待ち	W3	未	
+W:D18:K1	該当しない(アプリ全体の値)	未	
+W:D18:K2	該当しない	未	
+W:D18:K3	該当しない	未	
+W:D18:K4	該当しない	未	
+W:D18:K5	該当しない(窓を閉じれば `.sheet(item:)` のボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5)	未	
+W:D18:K6	該当しない(シートが窓を塞ぐ)/ 済 622	未	
+W:D19:待ち	W3	未	
+W:D19:K1	済 AutoRenameSettingsWindow.swift:110-111	未	
+W:D19:K2	該当しない	未	
+W:D19:K3	該当しない	未	
+W:D19:K4	該当しない	未	
+W:D19:K5	該当しない(窓を閉じても・ビューが消えても、確認のボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5)	未	
+W:D19:K6	欠け	未	
+W:D20:待ち	W1	未	
+W:D20:K1	該当しない	未	
+W:D20:K2	該当しない	未	
+W:D20:K3	済 AutoRenameStore.swift:191	未	
+W:D20:K4	該当しない	未	
+W:D20:K5	該当しない	未	
+W:D20:K6	欠け	未	
+W:D21:待ち	W3	未	
+W:D21:K1	該当しない	未	
+W:D21:K2	該当しない	未	
+W:D21:K3	済 129-131	未	
+W:D21:K4	済(id = パス)	未	
+W:D21:K5	**欠け**(閉じても確認の相手が残る ―― `.auxiliaryWindowPresence` が無い)	未	
+W:D21:K6	済 129-131	未	
+W:D22:待ち	W3	未	
+W:D22:K1	該当しない	未	
+W:D22:K2	該当しない	未	
+W:D22:K3	該当しない(消えた行を消しても何も起きない)	未	
+W:D22:K4	欠け	未	
+W:D22:K5	済 130-133	未	
+W:D22:K6	該当しない(求めは「その本の保存データをすべて」)	未	
+W:D23:待ち	W3	未	
+W:D23:K1	該当しない	未	
+W:D23:K2	該当しない	未	
+W:D23:K3	該当しない	未	
+W:D23:K4	該当しない	未	
+W:D23:K5	該当しない(窓を閉じても・ビューが消えても、アラートのボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5)	未	
+W:D23:K6	該当しない(待つ間の書き込みも終了時に消える 279)	未	
+W:D24:待ち	W3	未	
+W:D24:K1	該当しない	未	
+W:D24:K2	該当しない	未	
+W:D24:K3	該当しない	未	
+W:D24:K4	済(消す相手はフォルダの中のパス。押した時点にも数え直す 185)	未	
+W:D24:K5	確かめられず(§5)	未	
+W:D24:K6	済 257-258	未	
+W:D25:待ち	W1	未	
+W:D25:K1	該当しない	未	
+W:D25:K2	該当しない	未	
+W:D25:K3	該当しない	未	
+W:D25:K4	該当しない	未	
+W:D25:K5	該当しない	未	
+W:D25:K6	済 ThumbnailDiskCache.swift:283・FileBrowserThumbnailDiskCache.swift:160	未	
+W:D26:待ち	W1 + W3	未	
+W:D26:K1	済 162・184・284	未	
+W:D26:K2	該当しない	未	
+W:D26:K3	済 FileRecordStore.swift:823-827・DataUndoSteps.swift:229-235	未	
+W:D26:K4	済 153・826-827	未	
+W:D26:K5	済 WindowSheet.swift:135・282-283	未	
+W:D26:K6	済 826-827・DataUndoSteps.swift:229-235	未	
+W:D27:待ち	W1	未	
+W:D27:K1	該当しない(Debug 版だけ ―― `#if DEBUG`)	未	
+W:D27:K2	該当しない(Debug 版だけ ―― `#if DEBUG`)	未	
+W:D27:K3	該当しない(Debug 版だけ ―― `#if DEBUG`)	未	
+W:D27:K4	該当しない(Debug 版だけ ―― `#if DEBUG`)	未	
+W:D27:K5	該当しない(Debug 版だけ ―― `#if DEBUG`)	未	
+W:D27:K6	該当しない(Debug 版だけ ―― `#if DEBUG`)	未	
+W:E1:待ち	W1(絵を作る間)	未	
+W:E1:K1	該当しない(キャッシュ)	未	
+W:E1:K2	**欠け**(シークレットの判定は仕事を作るとき 358 だけで、書く前に見直さない)	未	
+W:E1:K3	該当しない	未	
+W:E1:K4	該当しない(鍵)	未	
+W:E1:K5	該当しない	未	
+W:E1:K6	該当しない	未	
+W:E2:待ち	W3(ポップオーバー)	未	
+W:E2:K1	該当しない	未	
+W:E2:K2	該当しない	未	
+W:E2:K3	該当しない	未	
+W:E2:K4	該当しない	未	
+W:E2:K5	該当しない	未	
+W:E2:K6	**欠け**(名前の重なりを確定のときに確かめ直さず、`setPreset(original: nil)` は同じ名前のルールセットを丸ごと書く ―― qooMeta の PresetCatalog.swift:111-)	未	

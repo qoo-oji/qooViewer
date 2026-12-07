@@ -626,6 +626,12 @@ final class AppStores: ObservableObject {
     /// ここにも足す**(足し忘れると、その記録のブックマーク ―― 許可 ―― が次の起動で消える)。メインで値を集めるだけ(KnownBooks は
     /// 起動時の `pruneParsedOnlyMetadata` と同じ量)。
     func pruneUnreferencedFileRecords() {
+        fileRecords.pruneUnreferenced(keeping: referencedFileRecordPaths())
+    }
+
+    /// 記録の掃除で残すパス(どこかの機能が持っているパス)。2026-12-07 に `pruneUnreferencedFileRecords` から取り出した(中身は同じ)。
+    /// 段 0 のテストが今の一覧として写す(docs/plans/db-access-plan-2026-12-07.md の段 6 で、保存の登録表から作る一覧と比べる)。
+    func referencedFileRecordPaths() -> Set<String> {
         var keep = KnownBooks.collect(from: KnownBooks.Sources(
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
             collectionStore: collectionStore, modelContext: modelContext))
@@ -635,7 +641,7 @@ final class AppStores: ObservableObject {
         keep.formUnion(LastUsedFolderMemory.all(defaults: dependencies.defaults).compactMap { $0.lastFolderPath() })
         keep.formUnion(layoutStore.externalCoverPaths())
         keep.formUnion(ViewerViewModel.openBookIDs)
-        fileRecords.pruneUnreferenced(keeping: keep)
+        return keep
     }
 
     /// アプリの控えが段 7 より前に持っていたブックマークを同定の記録へ写して消す(起動時に 1 回。写し取りと設定の登録の後)。

@@ -33,6 +33,13 @@ struct ViewerNotice: Equatable {
     /// 出したばかりの知らせを拾えるようにする(`isFresh`)。
     let postedAt = Date()
 
+    /// 作った知らせは、テストの記録先(`UserFeedback.recorder`)があればそこへも残す(2026-12-07、知らせの記録の口 ――
+    /// docs/plans/db-access-plan-2026-12-07.md §3。トーストはビューが出すので、テストからは「出したか」が見えなかった)。
+    init(message: String) {
+        self.message = message
+        UserFeedback.recorder?.record(notice: message)
+    }
+
     /// 後から現れた画面が拾ってよい新しさか。
     var isFresh: Bool { Date().timeIntervalSince(postedAt) < 5 }
 }

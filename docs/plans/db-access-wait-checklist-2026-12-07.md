@@ -82,15 +82,15 @@ VVM = ViewerViewModel.swift、VV = ViewerView.swift、COC = CoverOverrideControl
 | B16 | VVM:4259 `autoLayoutFromCurrentView`(VV:1885-1896 の確認から) | W1(4265) | 該当しない | 済 4260 | **欠け** | 該当しない | **欠け** | **欠け** |
 | B17 | VVM:4293 `autoLayoutForBookWithoutLayoutData` | W1(4311) | 該当しない | 済 4302 | 該当しない(空のときだけ書き、4315 で見直す) | 該当しない | 済 4315 | 済 4315 |
 | B18 | BLV:2272 行の「＋」`addBookmark` | W1(2289 FileIO で本の場所を解く。期限なし) | 該当しない | 該当しない(待つ間に変わる判定が無い) | **欠け** | **欠け** | 該当しない | 済 BookmarkStore.swift:514-518 |
-| B19 | BLV:865・ContentView.swift:2228 ブックマークの名前の変更 | W3 | 該当しない | 該当しない | 済 878・2240(id で引き直し、消えていれば知らせる) | 済(id) | 推測(窓を閉じたときシートの閉包が呼ばれないか未確認 ―― §5) | 該当しない |
-| B20 | BLV:894・918・944 すべて削除の 3 つの確認 | W3 | 該当しない | 該当しない | 済 903・929・954(`stillListed`) | 済 1014-1017 | 推測(§5) | 該当しない(押した時点の行) |
+| B19 | BLV:865・ContentView.swift:2228 ブックマークの名前の変更 | W3 | 該当しない | 該当しない | 済 878・2240(id で引き直し、消えていれば知らせる) | 済(id) | 該当しない(窓を閉じても・ビューが消えても、シートのボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5) | 該当しない |
+| B20 | BLV:894・918・944 すべて削除の 3 つの確認 | W3 | 該当しない | 該当しない | 済 903・929・954(`stillListed`) | 済 1014-1017 | 該当しない(窓を閉じても・ビューが消えても、アラートのボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5) | 該当しない(押した時点の行) |
 | B21 | Views/BulkRenameBookmarksSheet.swift:434 `applyRenaming` | W1(期限つき 460-467) | 該当しない | 該当しない | 該当しない(書く時点に読み直す 476) | 済 461・469(`BookIDFollower`) | 該当しない(閉じた後に走る設計 435) | 済 476 |
 | B22 | ContentView.swift:2317 シークレットフォルダの移行の知らせ | W2(1 秒)+ W3 | 該当しない | 該当しない(アプリ全体の印) | 済 2323 | 該当しない | 済 2334・2324 | 済 2323・2325 |
 | B23 | Views/Export/ExportWindowContent.swift:996 書き出し用のカバーの画像を選ぶ | W3(ポップオーバーの中のパネル = アプリモーダル) | 該当しない | 済(`setCoverFile` 519) | 該当しない(アプリモーダル) | **欠け** | 該当しない(アプリモーダル) | 該当しない |
 | B24 | VV:1857-1880 差し替えの確認 → VVM:3681 `resolveLayoutReplacement`(拾い漏れ) | W3 | 該当しない | 済 3693 | 該当しない | 該当しない | 済(relay) | **欠け** |
 | B25 | VV:1729-1746 書き出しの後 → 1146 `cleanUpExportedBook`(拾い漏れ) | W1 + メニューを閉じるまで | 該当しない | 済 1146 | 該当しない | 該当しない | 済 1121-1125 | **欠け** |
 | B26 | VV:1779-1795 再開の確認 → `persistState`(拾い漏れ) | W3 | 該当しない | 済 | 済 2898 | 該当しない | 済(relay) | 該当しない |
-| B27 | ContentView.swift:964-990 起動時の見つからない本の一覧(拾い漏れ) | W3 | 済 413 | 該当しない | 済 CS:2155-2158 | 済(UUID) | 推測 | 一部済 CS:2152-2173 / **欠け** |
+| B27 | ContentView.swift:964-990 起動時の見つからない本の一覧(拾い漏れ) | W3 | 済 413 | 該当しない | 済 CS:2155-2158 | 済(UUID) | 該当しない(窓を閉じても・ビューが消えても、シートのボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5) | 一部済 CS:2152-2173 / **欠け** |
 | ― | 非該当(拾い違い): COC:570(OK だけのアラート)、VVM:102(メモリの上のフラグ)、BLV:887(OK だけ)、ContentView.swift:1684(読み取りの閉包)、ExportWindowContent.swift:733(表示を下ろすだけ。856・992・923 は待たずに書く ―― 923 は K2 済 482)、VV:299(クリックの受け付けまでの時間)、BLV:1310(B5 の入口) |||||||
 
 欠けの事実(点検の報告から。§4 で振り分け):
@@ -179,7 +179,7 @@ CS = CollectionStore.swift、COC = CoverOverrideController.swift、LS = LayoutSt
 | C7 | SmartLibraryCatalog.swift:367 `rebuild` → `saveCache` 439 | W1(408) | 済 410 | **欠け** | 済 472・480 | 済 326・529-537 | 済 437 | 済 410・537 |
 | C8 | SmartLibraryCatalog.swift:513 `saveCache` | W1(533・536) | **欠け** | 済 537 | 該当しない(アプリで 1 つのファイル) | 該当しない | 該当しない | 済 529-537 |
 | C9 | Views/MetadataEditor/MetadataEditorView.swift:844+979+990 シリーズ名の一括の付け替え | W3 → W1 → W3 | 該当しない(メタデータは機能に依らない) | **欠け** | 済 MetadataWorkspace.swift:1406 | 済 1405・525 | 済 WindowSheet.swift:229 | 済 731-732・1407-1408 |
-| C10 | MetadataEditorView.swift:850+855 「メタデータを削除」の確認 | W3 | 該当しない | 該当しない(消すだけ) | 済 MetadataWorkspace.swift:1173 | 済 1176 | 該当しない(推測: 窓ごと消える) | 該当しない |
+| C10 | MetadataEditorView.swift:850+855 「メタデータを削除」の確認 | W3 | 該当しない | 該当しない(消すだけ) | 済 MetadataWorkspace.swift:1173 | 済 1176 | 該当しない(窓ごと消え、アラートのボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5) | 該当しない |
 | C11 | MetadataEditorView.swift:859・528-530 作り直しの確認 | W3 | 該当しない | 済(推測: 窓を作り直すと表ごと外れる 51・438、無い本は 1406 で落ちる) | 済 1406 | 済 1405 | 該当しない | 済 864・530・1408 |
 | C12 | MetadataWorkspace.swift:1049 `setLocked`・1121 `unlock`(拾い漏れ)・1490 `narrowEditsAfterUnlock` | W1(メタデータ生成の 1 回分) | 該当しない | **欠け** | 済 1088・1140・1150・1496・1504 | 済 1087・1136・1496・1504 | 該当しない | 済 1088-1091・1140・1150・1496・1504 |
 | C13 | MetadataWorkspace.swift:515 `commit` の手がかり(552-559) | W1(FileIO 554) | 該当しない | **欠け** | 済 BookMetadataStore.swift:590 | 済 590 | 該当しない | 該当しない(無いときだけ書く 586-593) |
@@ -227,12 +227,12 @@ CS = CollectionStore.swift、COC = CoverOverrideController.swift、LS = LayoutSt
 | D15 | Views/FileBrowser/FileBrowserActions.swift:511 `addFavoriteLocation`・576 `addToFavoriteLocations`(拾い漏れ) | W3 + W1 | **欠け**(524・538 で見るが、`addFolders` の中の待ちの後は見ない ―― FavoriteLocationStore.swift:51-52) | 該当しない | 該当しない | **欠け**(D11) | 済 533 | 済 FavoriteLocationStore.swift:58 |
 | D16 | Views/SecretFolderSettingsView.swift:267 `addFolders`・SidePanelView.swift:938「シークレットフォルダに追加」(拾い漏れ) | W3 + W1 | 該当しない | 該当しない | 該当しない | **欠け**(D11。影響は秘密) | 済 WindowSheet.swift:135・168 | 済 SecretFolderStore.swift:154-156 |
 | D17 | SidePanelView.swift:951 スマートライブラリの対象に追加(拾い漏れ ―― A11 と同じ関数) | W1 | 済 CrossFeatureActions.swift:195・206 | 該当しない | 該当しない | **欠け**(D11) | 該当しない | 確かめられず(§5) |
-| D18 | Views/AppearanceSettingsView.swift:159・PanelSurfaceSettingsView.swift:92 色のシート | W3 | 該当しない(アプリ全体の値) | 該当しない | 該当しない | 該当しない | 該当しない(推測: 窓を閉じれば呼ばれない) | 該当しない(シートが窓を塞ぐ)/ 済 622 |
-| D19 | Views/AutoRename/AutoRenameSheets.swift:193 実行ログの削除の確認 | W3 | 済 AutoRenameSettingsWindow.swift:110-111 | 該当しない | 該当しない | 該当しない | 該当しない(推測) | **欠け** |
+| D18 | Views/AppearanceSettingsView.swift:159・PanelSurfaceSettingsView.swift:92 色のシート | W3 | 該当しない(アプリ全体の値) | 該当しない | 該当しない | 該当しない | 該当しない(窓を閉じれば `.sheet(item:)` のボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5) | 該当しない(シートが窓を塞ぐ)/ 済 622 |
+| D19 | Views/AutoRename/AutoRenameSheets.swift:193 実行ログの削除の確認 | W3 | 済 AutoRenameSettingsWindow.swift:110-111 | 該当しない | 該当しない | 該当しない | 該当しない(窓を閉じても・ビューが消えても、確認のボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5) | **欠け** |
 | D20 | Views/FileBrowser/FileBrowserAutoRenameActions.swift:84 `createAutoRenameRule`(対象が断られたら規則を消す) | W1 | 該当しない | 該当しない | 済 AutoRenameStore.swift:191 | 該当しない | 該当しない | **欠け** |
 | D21 | Views/HistoryCleanupWindow.swift:119 履歴の削除の確認 | W3 | 該当しない | 該当しない | 済 129-131 | 済(id = パス) | **欠け**(閉じても確認の相手が残る ―― `.auxiliaryWindowPresence` が無い) | 済 129-131 |
 | D22 | Views/LibraryCleanupWindow.swift:134 保存データの削除の確認 | W3 | 該当しない | 該当しない | 該当しない(消えた行を消しても何も起きない) | **欠け** | 済 130-133 | 該当しない(求めは「その本の保存データをすべて」) |
-| D23 | Views/ResetDataSettingsView.swift:180・260 すべてのデータを削除 | W3 | 該当しない | 該当しない | 該当しない | 該当しない | 該当しない(推測) | 該当しない(待つ間の書き込みも終了時に消える 279) |
+| D23 | Views/ResetDataSettingsView.swift:180・260 すべてのデータを削除 | W3 | 該当しない | 該当しない | 該当しない | 該当しない | 該当しない(窓を閉じても・ビューが消えても、アラートのボタンの閉包は呼ばれない ―― SheetDisappearanceTests、§5) | 該当しない(待つ間の書き込みも終了時に消える 279) |
 | D24 | Views/SecretFolderSettingsView.swift:127 フォルダの保存データの削除の確認 | W3 | 該当しない | 該当しない | 該当しない | 済(消す相手はフォルダの中のパス。押した時点にも数え直す 185) | 確かめられず(§5) | 済 257-258 |
 | D25 | AppPreferences.swift:822・863 キャッシュの設定 → `configure` | W1 | 該当しない | 該当しない | 該当しない | 該当しない | 該当しない | 済 ThumbnailDiskCache.swift:283・FileBrowserThumbnailDiskCache.swift:160 |
 | D26 | FileIdentity/FileLocating.swift:75 `locate`・261 `offerRemoving` | W1 + W3 | 済 162・184・284 | 該当しない | 済 FileRecordStore.swift:823-827・DataUndoSteps.swift:229-235 | 済 153・826-827 | 済 WindowSheet.swift:135・282-283 | 済 826-827・DataUndoSteps.swift:229-235 |
@@ -316,9 +316,13 @@ A9 K6(2 つの窓で同じコレクションの自動登録フォルダを確定
 
 ## 5. 確かめられなかったこと(点検の報告から)
 
-- SwiftUI の `.sheet`・`.alert`・`.confirmationDialog` を出しているビューが消えたとき(窓を閉じる・`.id` で作り直す・機能の OFF でホームのモードが変わる)、ボタンの閉包が
-  呼ばれないか。§3 で「済(画面ごと消える)」「推測」と書いたマスはこれを前提にしている。**直す前に、テストの口(`ViewerHarness`・`TestWindows`)か Debug の制御口で
-  確かめ、呼ばれるならそのマスを欠けに書き換えて §4 で振り分け直す。**
+- ~~SwiftUI の `.sheet`・`.alert`・`.confirmationDialog` を出しているビューが消えたとき、ボタンの閉包が呼ばれないか~~ → **確かめた(2026-12-07、段 0)**:
+  `qooViewerTests/Persistence/SheetDisappearanceTests.swift`(`.alert`・`.confirmationDialog`・`.sheet(isPresented:)`・`.sheet(item:)` × 窓を閉じる
+  (`NSWindow.close()`)・`.id` で作り直す・条件で外れる)。**どの組でもボタンの閉包は呼ばれない**。作り直す・条件で外れるではシートが外れ、窓を閉じたときは
+  シートが付いたまま窓ごと見えなくなる。違いは 1 つ: **`.sheet` の `onDismiss` は、作り直す・条件で外れるときに呼ばれる**(窓を閉じたときは呼ばれない)。
+  アプリのコードに SwiftUI の `.sheet(onDismiss:)` は無い(2026-12-07 に grep。`onDismiss` はルーペの自前の閉包だけ)ので、どのマスも変わらない。シートの中身の
+  `.onDisappear` は、0.5 秒の間には呼ばれなかった。§3 の「推測」の 7 マス(B19・B20・B27・C10・D18・D19・D23 の K5)は、この結果で「該当しない」と書き直した
+  (欠けにしたマスは無い)。B15 の K3 と C11 の K2 の「推測」は別の前提(ヘッダーの読み・窓の作り直し)で、この確かめの外。
 - 削除済みの SwiftData の行の属性を読むと落ちるか(A2 K3、A16 K3)。F2・F4 の直しで読まなくなるので、結果は変わらない。
 - 待ちの実際の長さ(ネットワークの上の本の `pageSize`、メタデータ生成の 1 回)。振り分けは長さに頼らない決まり(P1・P2)で行ったので、結果は変わらない。
 - `FileRecordStore` の判定の回(§3.5)。

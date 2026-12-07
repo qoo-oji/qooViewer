@@ -1084,6 +1084,38 @@ struct SmartLibraryTests {
         catalog.deactivate()
     }
 
+    @Test("対象フォルダの中の本の名前が変わると、前回の一覧(catalog.json)は付け替えず、集め直した次の保存で新しいパスになる(db-access の台帳 B:E5 の写し。2026-12-07 段 0)")
+    func theSavedCatalogIsFixedByTheNextSave() async throws {
+        let library = try InMemoryLibrary(label: "smart-rename-cache")
+        defer { library.close() }
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let temporary = try TemporaryDirectory("smart-rename-cache")
+        let made = try temporary.directory("root")
+        let root = URL(filePath: try #require(FileIdentityChecks.canonicalPath(of: made)), directoryHint: .isDirectory)
+        let old = root.appendingPathComponent("vol-a.zip")
+        try Data().write(to: old)
+        let cacheURL = temporary.file("catalog.json")
+        let store = SmartLibraryStore(defaults: suite.defaults)
+        _ = store.addFolder(path: root.path)
+        let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
+                                          modelContext: library.context, cacheURL: cacheURL)
+        catalog.activate()
+        #expect(await wait { catalog.hasLoaded })
+        #expect(await wait { (try? String(contentsOf: cacheURL, encoding: .utf8))?.contains("vol-a.zip") == true })
+
+        let new = root.appendingPathComponent("vol-b.zip")
+        try FileManager.default.moveItem(at: old, to: new)
+        catalog.handleFileSystemChange(FileSystemChange(relocations: [.init(from: old, to: new)]))
+
+        #expect(await wait {
+            let saved = (try? String(contentsOf: cacheURL, encoding: .utf8)) ?? ""
+            return saved.contains("vol-b.zip") && !saved.contains("vol-a.zip")
+        })
+        await catalog.waitForPendingSaves()
+        catalog.deactivate()
+    }
+
     @Test("対象フォルダのボリュームが繋がっていない回は、保存した一覧を空で上書きしない(2026-09-22 の監査)")
     func anUnmountedRootDoesNotOverwriteTheSavedList() async throws {
         let library = try InMemoryLibrary(label: "smart-unmounted")

@@ -52,8 +52,25 @@ enum TestWindows {
         return alert
     }
 
+    /// `window` に付くシートを、付いた時点で透明にする(SwiftUI の `.alert`・`.confirmationDialog`・`.sheet` のように、テストが窓を作らない
+    /// シート ―― 2026-12-07、点検表 §5 の確かめ)。返した印を `removeObserver` に渡して外す。
     @MainActor
-    private static func makeInvisible(_ window: NSWindow) {
+    static func keepSheetsInvisible(on window: NSWindow) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willBeginSheetNotification, object: window, queue: nil
+        ) { [weak window] _ in
+            MainActor.assumeIsolated {
+                if let sheet = window?.attachedSheet { makeInvisible(sheet) }
+                // 知らせの時点でまだ付いていない形に備え、次の周回でもう一度。
+                DispatchQueue.main.async { [weak window] in
+                    if let sheet = window?.attachedSheet { makeInvisible(sheet) }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    static func makeInvisible(_ window: NSWindow) {
         window.isReleasedWhenClosed = false
         window.alphaValue = 0
         window.ignoresMouseEvents = true

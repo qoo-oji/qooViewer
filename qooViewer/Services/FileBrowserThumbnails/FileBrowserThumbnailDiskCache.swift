@@ -82,7 +82,12 @@ actor FileBrowserThumbnailDiskCache {
     nonisolated let directory: URL?
 
     private init() {
-        directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        directory = Self.defaultDirectoryURL()
+    }
+
+    /// 既定の置き場所。すべてのデータの削除の一覧(`QooViewerApp.fullResetDirectories`)も読む。
+    nonisolated static func defaultDirectoryURL() -> URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             .map { base in
                 base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "qooViewer", isDirectory: true)
                     .appendingPathComponent("FileBrowserThumbnails", isDirectory: true)

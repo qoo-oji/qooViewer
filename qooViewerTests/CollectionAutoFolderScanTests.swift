@@ -223,6 +223,62 @@ struct CollectionAutoFolderScanTests {
         #expect(collection.items.count == 3)
     }
 
+    @Test("走査の待ちの間にコレクション機能が OFF になったら、待ちの後で確かめ直して本を足さない(db-access の台帳 C:U15〜U17 の C3。2026-12-07 段 0)")
+    @MainActor
+    func turningCollectionsOffDuringAScanAddsNothing() async throws {
+        let harness = try ScannerHarness("auto-folder-scanner-off-midway")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("auto-folder-scanner-off-midway")
+        let shelf = try temporary.directory("shelf")
+        let seed = shelf.appendingPathComponent("00.cbz")
+        try writeArchive(seed, number: 1, modifiedAgo: 60)
+        let library = try #require(harness.library.collections.libraries.first)
+        let seedItem = try #require(CollectionStore.makePendingItem(for: seed))
+        let collection = try #require(
+            harness.library.collections.createCollection(name: "Shelf", in: library, items: [seedItem])
+        )
+        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
+        #expect(await harness.folderAccess.add(url: shelf).coversFolder)
+        await harness.settle()
+        try writeArchive(shelf.appendingPathComponent("01.cbz"), number: 2, modifiedAgo: 60)
+
+        // 走査の I/O の終わりで止め、その間に機能を OFF にしてから進める。
+        let gate = WaitGate(holding: Set(0..<50))
+        WaitGate.$current.withValue(gate) { harness.scanner.folderDidChange() }
+        #expect(await eventuallyHere { gate.heldCount >= 1 })
+        harness.scanner.setLibraryFeatureEnabled(false)
+        gate.release()
+        await harness.settle()
+
+        #expect(collection.items.map(\.bookID) == [seed.path])
+    }
+
+    @Test("コレクション機能が OFF の間は走査しない(フォルダの変化の契機が来ても本を足さない ―― db-access の台帳 C:U16 の文脈。2026-12-07 段 0)")
+    @MainActor
+    func noScanWhileCollectionsAreOff() async throws {
+        let harness = try ScannerHarness("auto-folder-scanner-off")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("auto-folder-scanner-off")
+        let shelf = try temporary.directory("shelf")
+        let seed = shelf.appendingPathComponent("00.cbz")
+        try writeArchive(seed, number: 1, modifiedAgo: 60)
+        let library = try #require(harness.library.collections.libraries.first)
+        let seedItem = try #require(CollectionStore.makePendingItem(for: seed))
+        let collection = try #require(
+            harness.library.collections.createCollection(name: "Shelf", in: library, items: [seedItem])
+        )
+        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
+        #expect(await harness.folderAccess.add(url: shelf).coversFolder)
+        harness.scanner.setLibraryFeatureEnabled(false)
+        try writeArchive(shelf.appendingPathComponent("01.cbz"), number: 2, modifiedAgo: 60)
+
+        harness.scanner.folderDidChange()
+        harness.scanner.scheduleScan()
+        await harness.settle()
+
+        #expect(collection.items.map(\.bookID) == [seed.path])
+    }
+
     @Test("列挙する権限の無いフォルダは黙って見送る")
     @MainActor
     func foldersWithoutAccessAreSkipped() async throws {

@@ -35,6 +35,7 @@ nonisolated final class FeedbackRecorder: @unchecked Sendable {
 
     private let lock = NSLock()
     private var recorded: [Beep] = []
+    private var recordedNotices: [String] = []
 
     init() {}
 
@@ -46,5 +47,17 @@ nonisolated final class FeedbackRecorder: @unchecked Sendable {
     var beeps: [Beep] {
         lock.lock(); defer { lock.unlock() }
         return recorded
+    }
+
+    /// トーストの知らせ(`ViewerNotice` を作ったとき。2026-12-07 ―― 断った・書かなかったことを知らせたかを、テストが窓を出さずに確かめる)。
+    /// アラート・パネルは `SheetScripting.responder` の `presentations` に残る。
+    func record(notice message: String) {
+        lock.lock(); defer { lock.unlock() }
+        recordedNotices.append(message)
+    }
+
+    var notices: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return recordedNotices
     }
 }

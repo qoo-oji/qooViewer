@@ -179,6 +179,22 @@ struct AutoRenameServiceTests {
 
     // MARK: - 名前の変更
 
+    @Test("規則を書き換えると(AutoRenameStore.$rules)、動いている自動リネームは revision を進めて見直す(db-access の表 E の K11。2026-12-07 段 0)")
+    func ruleChangesReachTheRunningService() async throws {
+        let harness = try Harness("rules-change")
+        let shelf = try harness.folder("shelf")
+        harness.favorite(shelf)
+        harness.addRule(find: " [tag]", replace: "", target: shelf)
+        harness.service.start()
+        let before = harness.service.revision
+
+        var rule = try #require(harness.store.rules.first)
+        rule.find = " [other]"
+        harness.store.update(rule: rule)
+
+        #expect(await eventuallyHere { harness.service.revision != before })
+    }
+
     @Test("確認済みの対象では、今ある項目の名前をサブフォルダまで変え、実行ログに残す")
     func renamesExistingItemsOfConfirmedTargets() async throws {
         let harness = try Harness("existing")

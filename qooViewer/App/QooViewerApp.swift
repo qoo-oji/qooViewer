@@ -525,6 +525,18 @@ struct QooViewerApp: App {
         UserDefaults.standard.set(true, forKey: pendingFullResetDefaultsKey)
     }
 
+    /// すべてのデータの削除で、終了時(と次の起動の再確認)に消すフォルダ(ストアのファイルと UserDefaults のドメイン、「置き換える」の
+    /// 退避の記録は別に消す ―― performPendingStoreResetIfNeeded)。2026-12-07 に式から取り出した(値は同じ。以前は共有のキャッシュの
+    /// `directory` を読んでいたが、場所は同じで、作れなかったときに消す相手が無いだけ)。段 0 のテストが今の一覧として写す
+    /// (docs/plans/db-access-plan-2026-12-07.md の段 6 で、保存の登録表から作る一覧と比べる)。
+    static var fullResetDirectories: [URL] {
+        [ThumbnailDiskCache.defaultDirectoryURL(), BookPageListCache.defaultDirectoryURL(),
+         CollectionTileImageStore.defaultDirectory(), FileBrowserThumbnailDiskCache.defaultDirectoryURL()]
+            .compactMap { $0 }
+            + [CollectionCoverStore.defaultDirectory(), CollectionCoverSourceStore.defaultDirectory()]
+            + metadataAndSmartLibraryDirectories
+    }
+
     /// 全削除で消す、qooMeta の設定(読み方の規則・除外フォルダ・以前の下書き)とスマートライブラリの一覧のフォルダ
     /// (2026-09-22 の監査。画面は「フォルダのアクセス権を除き、保存したすべてのデータを削除」と約束しているのに、以前は残っていた ――
     /// スマートライブラリの一覧は全冊のパス・書誌・読書の進みを持つ)。
@@ -564,12 +576,7 @@ struct QooViewerApp: App {
         // コレクション表紙の元画像と焼いた札の絵も入れる(ResetDataSettingsView.performResetと
         // 同じ範囲)。以前はこの経路にだけ入っておらず、終了前に落ちた場合の全削除では残っていた
         // (元画像は参照を失って隔離されるだけで、30日間ディスクに残る)。
-        let directories = cacheDirectories
-            ?? ([ThumbnailDiskCache.shared.directory, BookPageListCache.shared.directoryURL,
-                 CollectionTileImageStore.defaultDirectory(), FileBrowserThumbnailDiskCache.shared.directory]
-                .compactMap { $0 }
-                + [CollectionCoverStore.defaultDirectory(), CollectionCoverSourceStore.defaultDirectory()]
-                + Self.metadataAndSmartLibraryDirectories)
+        let directories = cacheDirectories ?? Self.fullResetDirectories
         for directory in directories {
             try? FileManager.default.removeItem(at: directory)
         }

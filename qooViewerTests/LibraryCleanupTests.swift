@@ -240,6 +240,63 @@ struct LibraryCleanupTests {
         #expect(viewModel.missingCount == 1)
     }
 
+    @Test("開いている間は、ほかの所の削除・付け替えを受けず一覧を変えない。閉じている間の読み込みは、開き直したときに読み直す(db-access の台帳 C:U10 の E4・E5・E8。2026-12-07 段 0)")
+    func theWindowIgnoresChangesWhileOpenAndRereadsOnReopen() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let first = env.id("first.cbz"), second = env.id("second.cbz")
+        env.library.bookmarks.addBookmark(bookID: first, pageIndex: 0, name: "a")
+        env.library.bookmarks.addBookmark(bookID: second, pageIndex: 0, name: "b")
+        let viewModel = env.makeViewModel()
+        #expect(Set(viewModel.rows.map(\.bookID)) == [first, second])
+
+        // ほかの所が消す・付け替える(知らせは受けない)。
+        env.library.bookmarks.delete(ids: Set(env.library.bookmarks.bookmarks(forBookID: second).map(\.id)), bookIDs: [second])
+        let moved = env.id("first-moved.cbz")
+        await BookRecordRelocator(
+            bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts, metadataStore: env.library.metadata,
+            collectionStore: env.library.collections, modelContext: env.library.context
+        ).apply(FileSystemChange(relocations: [.init(from: URL(filePath: first), to: URL(filePath: moved))])).value
+        // 待ち: 起きないこと(知らせで読み直さないのを確かめる間)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(Set(viewModel.rows.map(\.bookID)) == [first, second])
+
+        // 閉じている間に読み込んだ分は、開き直すと出る。
+        viewModel.setPresented(false)
+        let imported = env.id("imported.cbz")
+        await env.library.apply(
+            QooLibraryExportFile(metadata: [ExportedBookMetadataEntry(
+                bookID: imported, author: "架空の作者", title: "架空の題", series: "", seriesIndex: "")]),
+            policies: .all(.merge))
+        viewModel.setPresented(true)
+        #expect(Set(viewModel.rows.map(\.bookID)) == [moved, imported])
+    }
+
+    @Test("在るかの確かめが重なったら、後から始めた回の答えを使い、遅れて終わった前の回の答えは捨てる(db-access の台帳 C:U10 の C3。2026-12-07 段 0)")
+    func anOlderExistenceScanIsDropped() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        #expect(await env.folderAccess.add(url: env.temporary.url).coversFolder)
+        let bookID = env.id("away.cbz")
+        env.library.bookmarks.addBookmark(bookID: bookID, pageIndex: 0, name: "b")
+
+        // 最初の回(本が無い)を、確かめの I/O の終わりで止める。
+        let gate = WaitGate()
+        let viewModel = WaitGate.$current.withValue(gate) { env.makeViewModel() }
+        #expect(await eventuallyHere { gate.heldCount == 1 })
+        // 止めている間に本が戻り、次の回(開き直し)が「ある」と答える。
+        try Data().write(to: env.temporary.file("away.cbz"))
+        viewModel.setPresented(false)
+        viewModel.setPresented(true)
+        #expect(await waitForExistence(of: bookID, in: viewModel, toBe: .exists))
+
+        // 前の回(「見つからない」を持っている)を進めても、答えは変わらない。
+        gate.release()
+        // 待ち: 起きないこと(前の回の答えで書き換えないのを確かめる間)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(viewModel.rows.first { $0.bookID == bookID }?.existence == .exists)
+    }
+
     // MARK: - 共通の判定の答え(段 3d の 2。実機の確認の一覧から CI へ移した ―― 2026-12-06、利用者の指示)
 
     @Test("在るかは共通の判定の答え: 在る・本でないフォルダは「ある」、消えた・ゴミ箱の中は「見つからない」、未接続は「不明」。「場所を指定…」は見つからない物だけ")

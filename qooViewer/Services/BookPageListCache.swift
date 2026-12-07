@@ -217,12 +217,17 @@ actor BookPageListCache {
         self.directory = directory
     }
 
-    private static func makeDefaultDirectory() -> URL? {
+    /// 既定の置き場所(作らずに場所だけ)。すべてのデータの削除の一覧(`QooViewerApp.fullResetDirectories`)も読む。
+    nonisolated static func defaultDirectoryURL() -> URL? {
         guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
         else { return nil }
         let bundleID = Bundle.main.bundleIdentifier ?? "qooViewer"
-        let url = base.appendingPathComponent(bundleID, isDirectory: true)
+        return base.appendingPathComponent(bundleID, isDirectory: true)
             .appendingPathComponent("BookPageLists", isDirectory: true)
+    }
+
+    private static func makeDefaultDirectory() -> URL? {
+        guard let url = defaultDirectoryURL() else { return nil }
         do {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             return url

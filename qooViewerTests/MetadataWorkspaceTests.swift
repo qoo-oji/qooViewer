@@ -22,6 +22,47 @@ struct MetadataWorkspaceTests {
     private let first = "/書庫/[架空工房] 月の庭 1.zip"
     private let second = "/書庫/[架空工房] 月の庭 2.zip"
 
+    @Test("ファイル名からの作り直しは窓の中で取り消せ、メタデータの削除は取り消せない(db-access の台帳 C:U5:E10・B:E10:S8。2026-12-07 段 0)")
+    func regeneratingIsUndoableAndDeletingIsNot() async throws {
+        let library = try InMemoryLibrary()
+        defer { library.close() }
+        let workspace = await open(library, [first, second])
+        workspace.set(.info, to: ["架空の付記"], for: [first])
+        await workspace.settle()
+        #expect(library.metadata.record(forBookID: first)?.values.info == "架空の付記")
+
+        workspace.reparseFromFileNames([first])
+        await workspace.settle()
+        #expect(library.metadata.record(forBookID: first)?.values.info == "")
+        workspace.undo()
+        await workspace.settle()
+        #expect(library.metadata.record(forBookID: first)?.values.info == "架空の付記")
+
+        workspace.deleteBooks([second])
+        await workspace.settle()
+        #expect(library.metadata.record(forBookID: second) == nil)
+        while workspace.canUndo {
+            workspace.undo()
+            await workspace.settle()
+        }
+        #expect(library.metadata.record(forBookID: second) == nil, "削除を取り消した")
+        #expect(workspace.row(second) == nil)
+    }
+
+    @Test("メタデータの編集ウインドウは、読み込みが書いたメタデータを知らせで受けて行を組み直す(db-access の台帳 C:U5:E8。2026-12-07 段 0)")
+    func importedMetadataReachesTheWindow() async throws {
+        let library = try InMemoryLibrary()
+        defer { library.close() }
+        let workspace = await open(library, [first, second])
+        await workspace.settle()
+
+        await library.apply(
+            QooLibraryExportFile(metadata: [ExportedBookMetadataEntry(
+                bookID: first, author: "読み込んだ作者", title: "読み込んだ題", series: "", seriesIndex: "")]),
+            policies: LibraryImportExportService.ImportPolicies(metadata: .overwrite))
+        #expect(await eventuallyHere { workspace.row(first)?.metadata.title == "読み込んだ題" })
+    }
+
     @Test("行の無い本は、ファイル名を qooMeta で読んだ値(シリーズと巻つき)で、ロックせずに DB へ登録される")
     func booksWithoutRowsAreRegisteredUnlocked() async throws {
         let library = try InMemoryLibrary()
