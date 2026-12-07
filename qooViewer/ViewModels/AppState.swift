@@ -1701,8 +1701,9 @@ final class AppState: ObservableObject {
                                 .init(from: URL(filePath: oldBookID, directoryHint: isDirectory ? .isDirectory : .notDirectory),
                                       to: URL(filePath: book.id, directoryHint: isDirectory ? .isDirectory : .notDirectory)),
                             ])
-                            // 同定の記録も同じ付け替えで動かす(仕様 §5)。
-                            self.fileRecords?.relocate(found)
+                            // 同定の記録も同じ付け替えで動かし、ほかの受け手(履歴など)へは共通の知らせの道で流す(仕様 §5 ――
+                            // FileRecordStore.relocateFoundOnOpen。上の 4 つのストアは、本を表示する前に揃っている必要があるのでここで動かす)。
+                            self.fileRecords?.relocateFoundOnOpen(found)
                             // メタデータ生成が古いパスを「確かめ済み」のまま持たないように(MetadataGenerator.relocate)。
                             MetadataGenerator.appWide?.relocate(using: found)
                             // 画面の側が握っている bookID も付いていかせる(BookRelocationNotice。2026-10-04 の監査 §1-7 ――

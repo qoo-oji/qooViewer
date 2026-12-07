@@ -29,6 +29,10 @@ nonisolated enum StoredBookLocator {
         let bookID: String
         /// 試す順のブックマーク(同定の記録のもの。記録が無い・ブックマークを持たない本は空)。
         let bookmarks: [Data]
+        /// フォルダか(同定の記録の値。記録が無ければ nil で、拡張子から推す ―― 本の拡張子が無ければフォルダ)。拡張子だけで推すと、
+        /// 外部のカバー画像・画像 1 枚の履歴(`.jpg` など)をフォルダとして確かめ、末尾が `/` の URL を返した(2026-12-07、PR #5 の
+        /// レビュー: カバーの画像が読めず、書き出しが黙って既定の表紙になった)。
+        var isDirectory: Bool? = nil
     }
 
     enum Outcome: Sendable {
@@ -49,14 +53,16 @@ nonisolated enum StoredBookLocator {
         // 同定の記録のブックマークだけ(2026-12-06、計画の段 3・段 9)。以前の版の行の値は、ストアを開く前に StoreHintMigration が
         // 記録へ写してある。ストアはどれも同じ記録の表を持つので、渡されたどれからでも引ける。
         let records = bookmarkStore?.fileRecords ?? layoutStore?.fileRecords ?? metadataStore?.fileRecords ?? collectionStore?.fileRecords
-        return Material(bookID: bookID, bookmarks: records?.probe(forPath: bookID)?.bookmark.map { [$0] } ?? [])
+        let probe = records?.probe(forPath: bookID)
+        return Material(bookID: bookID, bookmarks: probe?.bookmark.map { [$0] } ?? [], isDirectory: probe?.isDirectory)
     }
 
     /// アプリの控え(履歴・最後に開いていた本・書き出し先)のように、パスだけを持つ物の材料。手がかりは同定の記録のブックマークだけ
     /// (2026-12-06、段 7 ―― 控えごとのブックマークは持たない)。記録が無ければパスだけで判定する。
     @MainActor
     static func material(forRecordedPath path: String, records: FileRecordStore?) -> Material {
-        Material(bookID: path, bookmarks: records?.probe(forPath: path)?.bookmark.map { [$0] } ?? [])
+        let probe = records?.probe(forPath: path)
+        return Material(bookID: path, bookmarks: probe?.bookmark.map { [$0] } ?? [], isDirectory: probe?.isDirectory)
     }
 
     /// 解決の本体。**ブロッキングする**(ボリュームへの問い合わせ)ので、メインから呼ばない。見つからない理由は捨てて URL だけを返す
@@ -91,7 +97,7 @@ nonisolated enum StoredBookLocator {
                           context: FileJudgement.Context? = nil) -> Located {
         let context = context ?? FileJudgement.Context.current()
         let path = MountTable.normalized(material.bookID)
-        let isDirectory = BookFileName.bookExtension(forBookID: path).isEmpty
+        let isDirectory = material.isDirectory ?? BookFileName.bookExtension(forBookID: path).isEmpty
         let candidates: [Data?] = material.bookmarks.isEmpty ? [nil] : material.bookmarks.map { $0 }
         var sawOffline = false, sawUnverifiable = false
         for bookmark in candidates {

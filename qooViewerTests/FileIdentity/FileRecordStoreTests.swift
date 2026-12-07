@@ -81,6 +81,67 @@ struct FileRecordStoreTests {
         #expect(statuses[book.path] == .missing, "答えが無いと、呼ぶ側は「分からない」と読む(直前の本へ戻るが押せたままになった)")
     }
 
+    @Test("流せなかった付け替えのブックマークは、後で同じ先へ動いた別の記録へ渡さない(元と先の組で控える。PR #5 のレビュー)")
+    func keptBookmarksBelongToTheirOwnMove() throws {
+        let library = try InMemoryLibrary(label: "records-kept-bookmark-pair")
+        defer { library.close() }
+        let store = library.fileRecords
+        store.register(facts("/x/a.cbz", bookmark: Data([1])))
+        store.register(facts("/y/c.cbz", bookmark: Data([3])))
+        // 「場所を指定…」が a → b を流せなかった(開いている本だけだった、など)。
+        store.onUserRelocations = { _ in false }
+        #expect(!store.relocateAtUserRequest([(from: "/x/a.cbz", to: facts("/x/b.cbz", bookmark: Data([9])))]))
+
+        // 後で別の本 c がアプリの中で b へ動いた。
+        store.relocate(FileSystemChange(relocations: [
+            .init(from: URL(filePath: "/y/c.cbz", directoryHint: .notDirectory), to: URL(filePath: "/x/b.cbz", directoryHint: .notDirectory)),
+        ]))
+
+        #expect(store.record(forPath: "/x/b.cbz")?.bookmarkData != Data([9]), "a のためのブックマークを c が受け取った")
+        #expect(store.probe(forPath: "/x/b.cbz")?.bookmark != Data([9]))
+    }
+
+    @Test("本を開いたときに見つけた外での移動は、記録をその場で付け替え、ほかの受け手へも判定と同じ道で流す(PR #5 のレビュー)")
+    func movesFoundOnOpenAreDeliveredLikeJudgedMoves() throws {
+        let library = try InMemoryLibrary(label: "records-found-on-open")
+        defer { library.close() }
+        let store = library.fileRecords
+        store.register(facts("/x/old.cbz", bookmark: Data([1])))
+        var delivered: [FileSystemChange] = []
+        store.onFoundRelocations = { delivered.append($0) }
+        let change = FileSystemChange.foundOutsideTheApp([
+            .init(from: URL(filePath: "/x/old.cbz", directoryHint: .notDirectory), to: URL(filePath: "/x/new.cbz", directoryHint: .notDirectory)),
+        ])
+
+        store.relocateFoundOnOpen(change)
+
+        #expect(store.record(forPath: "/x/new.cbz") != nil)
+        #expect(store.record(forPath: "/x/old.cbz") == nil)
+        #expect(delivered.count == 1)
+        #expect(delivered.first?.relocations.map(\.to.path) == ["/x/new.cbz"])
+    }
+
+    @Test("保存データから場所を割り出すとき、フォルダかは記録の値を使う(画像のファイルをフォルダとして確かめない。PR #5 のレビュー)")
+    func locatorUsesTheRecordedKind() async throws {
+        let library = try InMemoryLibrary(label: "records-locator-kind")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("records-locator-kind")
+        let cover = temporary.file("cover.jpg")
+        try Data("x".utf8).write(to: cover)
+        let store = library.fileRecords
+        store.register(facts(cover.path, isDirectory: false, bookmark: nil))
+        let material = StoredBookLocator.material(forRecordedPath: cover.path, records: store)
+        #expect(material.isDirectory == false)
+
+        let located = await FileIO.perform { StoredBookLocator.locateNow(material, purpose: .background) }
+
+        guard case .found(let url) = located else {
+            Issue.record("見つからなかった: \(located)")
+            return
+        }
+        #expect(!url.hasDirectoryPath, "画像のファイルを末尾が / の URL で返した")
+    }
+
     @Test("まとめて登録する所は保存せず(saving: false)、判定の材料の写しは保存を待たずに引ける")
     func batchRegistrationDefersTheSave() throws {
         let library = try InMemoryLibrary(label: "records-batch")

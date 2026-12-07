@@ -102,8 +102,15 @@ final class FileRecordStore: ObservableObject {
     /// (2026-12-06。メインの負担は見積もりでなくテストで上限を見る ―― FileIdentityScaleTests)。付け替えの知らせを流した先の仕事
     /// (`onFoundRelocations` の受け手)は入らない。
     private(set) var lastJudgementMainCost: Duration = .zero
-    /// 判定が取り直したブックマーク(新しいパス → データ)。付け替えが届いたら記録へ書く。
-    private var refreshedBookmarks: [String: Data] = [:]
+    /// 判定が取り直したブックマーク・「場所を指定…」のパネルが渡したブックマーク(**元のパスと新しいパスの組** → データ)。その組の
+    /// 付け替えが届いたら記録へ書く。新しいパスだけで控えると、付け替えが見送られた(開いている本・同じパスは 1 回だけ ―― AppStores)
+    /// ときに残り、後で別の物が同じパスへ動いたときにその記録が他人のブックマークを受け取った(2026-12-07、PR #5 のレビュー)。
+    private var refreshedBookmarks: [RelocationKey: Data] = [:]
+
+    private struct RelocationKey: Hashable {
+        let from: String
+        let to: String
+    }
 
     /// 許可の印(`FileRecord.keepsAccessOpen`)の付いた記録のパスの写し(段 10)。索引を作るときに属性から作り、印・付け替え・削除の
     /// たびに書き換える(許可の一覧のために全記録の属性を読み直さない)。
@@ -654,7 +661,7 @@ final class FileRecordStore: ObservableObject {
                 found.append(.init(from: URL(filePath: path), to: URL(filePath: canonical)))
             case .moved(let destination, let bookmark):
                 found.append(.init(from: URL(filePath: path), to: URL(filePath: destination)))
-                if let bookmark { refreshedBookmarks[destination] = bookmark }
+                if let bookmark { refreshedBookmarks[RelocationKey(from: path, to: MountTable.normalized(destination))] = bookmark }
             default:
                 break
             }
@@ -671,6 +678,16 @@ final class FileRecordStore: ObservableObject {
             // 流す先がまだ無い(段 1)。取り直したブックマークは、付け替えが届かないので持たない。
             refreshedBookmarks.removeAll()
         }
+    }
+
+    /// 本を開いたときに見つけた外での移動(`AppState.open`。目の前の本の番号で記録を引き、記録が別のパスにあった)。記録はその場で
+    /// 付け替え(続く登録・開く処理が新しいパスで記録を引く)、ほかの受け手(履歴・アプリの控え・自動登録フォルダ・メタデータ生成の母体・
+    /// 外部のカバー画像…)へは、判定が見つけた移動と同じ道で流す(`onFoundRelocations` → `AppStores.handleFileSystemChange`)。以前は
+    /// 記録だけを付け替え、知らせを流さなかったので、古いパスの履歴の行は記録もブックマークも失って開けなくなった(2026-12-07、PR #5 の
+    /// レビュー)。届いた知らせで記録をもう一度付け替えても、もう動いた後なので何もしない。
+    func relocateFoundOnOpen(_ change: FileSystemChange) {
+        relocate(change)
+        onFoundRelocations?(change)
     }
 
     // MARK: - フォルダのアクセス許可(段 10)
@@ -784,14 +801,20 @@ final class FileRecordStore: ObservableObject {
         for move in moves {
             let from = MountTable.normalized(move.from), to = MountTable.normalized(move.to.path)
             if index[from] != nil {
-                if let bookmark = move.to.bookmark { refreshedBookmarks[to] = bookmark }
+                if let bookmark = move.to.bookmark { refreshedBookmarks[RelocationKey(from: from, to: to)] = bookmark }
             } else {
                 unrecorded.append(move.to)
             }
             let hint: URL.DirectoryHint = move.to.isDirectory ? .isDirectory : .notDirectory
             relocations.append(.init(from: URL(filePath: from, directoryHint: hint), to: URL(filePath: to, directoryHint: hint)))
         }
-        guard onUserRelocations(.foundOutsideTheApp(relocations)) else { return false }
+        guard onUserRelocations(.foundOutsideTheApp(relocations)) else {
+            // 流せなかった付け替えのブックマークは残さない(RelocationKey のコメント)。
+            for move in moves {
+                refreshedBookmarks[RelocationKey(from: MountTable.normalized(move.from), to: MountTable.normalized(move.to.path))] = nil
+            }
+            return false
+        }
         // 付け替えの後で登録する(先に登録すると、移った先に記録が在るものとして付け替えの側が扱う ―― `relocate` の「移った先に既に
         // 記録があれば」)。同じパスに記録が在れば `register` は今の値で更新するだけ。
         guard !didRelease, !unrecorded.isEmpty else { return true }
@@ -894,14 +917,14 @@ final class FileRecordStore: ObservableObject {
                         }
                         modelContext.delete(move.record)
                         // 「場所を指定…」が置いた、この記録のためのブックマークも捨てる(移った先の記録は自分のものを持つ)。
-                        refreshedBookmarks[move.to] = nil
+                        refreshedBookmarks[RelocationKey(from: move.from, to: move.to)] = nil
                         continue
                     }
                     let isDirectory = moving[move.from]?.isDirectory ?? move.record.isDirectory
                     var bookmark = moving[move.from]?.bookmark
                     move.record.path = move.to
                     move.record.updatedAt = Date()
-                    if let refreshed = refreshedBookmarks.removeValue(forKey: move.to) {
+                    if let refreshed = refreshedBookmarks.removeValue(forKey: RelocationKey(from: move.from, to: move.to)) {
                         move.record.bookmarkData = refreshed
                         bookmark = refreshed
                     } else {
