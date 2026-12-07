@@ -138,12 +138,12 @@ struct FileLocating {
             moves += others
         }
 
-        // 開いている本は付け替えない(そのビューアが古いパスへ書き続ける。付け替えの入口も見送る ―― AppStores)。
-        let openBookIDs = ViewerViewModel.openBookIDs
-        if let open = moves.first(where: { openBookIDs.contains($0.from) || openBookIDs.contains($0.to.path) }) {
-            let openName = openBookIDs.contains(open.to.path)
-                ? (open.to.path as NSString).lastPathComponent : (open.from as NSString).lastPathComponent
-            refuse(String(format: text("“%@” is open in qooViewer."), openName))
+        // 開いている本は付け替えない(そのビューアが古いパスへ書き続ける。付け替えの入口も見送る ―― AppStores)。**付け替えの入口と
+        // 同じ重なりの決まり**(`BookRecordRelocator.excludingOpenBooks`: 元か先と、開いている本のどちらかがもう一方の中)で確かめる。
+        // 以前はパスが同じときだけ見ていて、フォルダの設定の先の中で本を読んでいると、ここを通り抜けて入口に断られ、理由の無いビープ
+        // だけになった(2026-12-07、PR #5 のレビュー)。
+        if let openPath = Self.openBookBlocking(moves.map { ($0.from, $0.to.path) }, openBookIDs: ViewerViewModel.openBookIDs) {
+            refuse(String(format: text("“%@” is open in qooViewer."), (openPath as NSString).lastPathComponent))
             return .refused
         }
 
@@ -166,6 +166,21 @@ struct FileLocating {
             if !sweep.isEmpty { await offerRemoving(sweep, from: collectionStore) }
         }
         return .relocated(count: moves.count, destination: MountTable.normalized(facts.path), from: moves.map(\.from))
+    }
+
+    /// 付け替えを止める、開いている本のパス(無ければ nil)。元か先と開いている本のどちらかがもう一方の中なら止める(付け替えの入口
+    /// `BookRecordRelocator.excludingOpenBooks` と同じ決まり)。**テストの口**(開いている本の表はプロセスで 1 つなので、値を渡す)。
+    nonisolated static func openBookBlocking(_ moves: [(from: String, to: String)], openBookIDs: Set<String>) -> String? {
+        guard !openBookIDs.isEmpty else { return nil }
+        let openPaths = openBookIDs.map { URL(filePath: $0).path }.sorted()
+        for move in moves {
+            let urls = [URL(filePath: move.from), URL(filePath: move.to)]
+            guard FileBrowserOperations.openBookConflict(among: urls, openBookPaths: openPaths) != nil else { continue }
+            let keys = urls.map { FileOperationService.comparisonKey($0.path) }
+            return openPaths.first { FileOperationService.overlaps(key: FileOperationService.comparisonKey($0), anyOfKeys: keys) }
+                ?? move.to
+        }
+        return nil
     }
 
     // MARK: - ほかの本

@@ -320,6 +320,19 @@ struct FileLocatingTests {
         #expect(await eventuallyHere { directory.directory.hasItemsToReview })
     }
 
+    @Test("付け替えを止める開いている本は、付け替えの入口と同じ重なりで見る(先のフォルダの中で読んでいる本でも理由を出す。PR #5 のレビュー)")
+    func openBooksBlockByOverlapNotOnlyByPath() {
+        let moves = [(from: "/Volumes/X/Comics", to: "/Volumes/X/Manga")]
+        #expect(FileLocating.openBookBlocking(moves, openBookIDs: ["/Volumes/X/Manga/book.cbz"]) == "/Volumes/X/Manga/book.cbz")
+        #expect(FileLocating.openBookBlocking(moves, openBookIDs: ["/Volumes/X/Comics/old.cbz"]) == "/Volumes/X/Comics/old.cbz")
+        #expect(FileLocating.openBookBlocking([(from: "/a/01.cbz", to: "/b/01.cbz")], openBookIDs: ["/b/01.cbz"]) == "/b/01.cbz")
+        #expect(FileLocating.openBookBlocking(moves, openBookIDs: ["/Volumes/X/Other/book.cbz"]) == nil)
+        #expect(FileLocating.openBookBlocking(moves, openBookIDs: []) == nil)
+        // 付け替えの入口と答えが揃う。
+        let relocations = moves.map { FileSystemChange.Relocation(from: URL(filePath: $0.from), to: URL(filePath: $0.to)) }
+        #expect(BookRecordRelocator.excludingOpenBooks(relocations, openBookIDs: ["/Volumes/X/Manga/book.cbz"]).isEmpty)
+    }
+
     @Test("ホームのメニューの「見つからない項目…」は、並べるものがあり、書き込める窓のホームでだけ押せる")
     func missingItemsMenuEnabling() {
         var directory = HomeMenuDirectory()

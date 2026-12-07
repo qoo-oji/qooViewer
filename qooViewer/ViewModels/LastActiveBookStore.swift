@@ -40,6 +40,15 @@ enum LastActiveBookStore {
         defaults.removeObject(forKey: legacyBookmarkKey)
     }
 
+    /// 共通の付け替えの知らせで、記録しているパスを書き換える(AppStores.handleFileSystemChange。LastUsedFolderMemory.relocateAll と
+    /// 同じ形)。以前のブックマークは移動を追ったが、パスだけになってから付け替えが無く、Finder で名前を変えた本は、起動時の判定が先に
+    /// 記録を付け替えると開き直されなかった(2026-12-07、PR #5 のレビュー)。
+    static func relocate(using change: FileSystemChange, defaults: UserDefaults = .standard) {
+        guard !change.relocations.isEmpty, let path = defaults.string(forKey: defaultsKey),
+              let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path else { return }
+        defaults.set(moved, forKey: defaultsKey)
+    }
+
     /// 起動時に開き直す候補。起動時の確かめは、これをメインで先に読んでから解決だけをメインの外で行う ―― 確かめている間に
     /// ウインドウがキーになると、本を開いていない状態として記録が消される(`clear`)ため。
     enum Recorded: Sendable, Equatable {

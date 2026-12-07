@@ -255,6 +255,8 @@ struct QooViewerApp: App {
                 exit(0)
             }
 
+            // 消す前に、許可(同定の記録の印)を受け渡しの箱へ移す(段 10。AccessGrantRescue)。
+            AccessGrantRescue.rescue(fromStoreAt: modelConfiguration.url, into: .standard)
             deleteStoreFiles(at: modelConfiguration.url)
             do {
                 let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
@@ -550,6 +552,8 @@ struct QooViewerApp: App {
         cacheDirectories: [URL]? = nil, replaceBackupJournalURL: URL? = nil
     ) {
         guard defaults.bool(forKey: pendingStoreResetDefaultsKey) else { return }
+        // 消す前に、許可(同定の記録の印)を受け渡しの箱へ移す(段 10。終了前に落ちて次の起動で消すときも残るように ―― AccessGrantRescue)。
+        AccessGrantRescue.rescue(fromStoreAt: storeURL ?? modelConfiguration.url, into: defaults)
         deleteStoreFiles(at: storeURL ?? modelConfiguration.url)
         defaults.removeObject(forKey: pendingStoreResetDefaultsKey)
         guard defaults.bool(forKey: pendingFullResetDefaultsKey) else { return }

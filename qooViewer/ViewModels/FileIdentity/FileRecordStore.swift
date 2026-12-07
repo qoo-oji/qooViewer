@@ -916,8 +916,14 @@ final class FileRecordStore: ObservableObject {
                             grantPaths.insert(move.to)
                         }
                         modelContext.delete(move.record)
-                        // 「場所を指定…」が置いた、この記録のためのブックマークも捨てる(移った先の記録は自分のものを持つ)。
-                        refreshedBookmarks[RelocationKey(from: move.from, to: move.to)] = nil
+                        // 「場所を指定…」のパネルが渡した・判定が取り直したブックマークは、移った先の記録へ書く(移った先の物のための
+                        // 新しいブックマーク。移った先の記録のブックマークは無い・古いことがあり、捨てると利用者がいま選んだ許可を失った ――
+                        // 2026-12-07、PR #5 のレビュー)。
+                        if let refreshed = refreshedBookmarks.removeValue(forKey: RelocationKey(from: move.from, to: move.to)) {
+                            destination.bookmarkData = refreshed
+                            probes[move.to] = FileJudgement.Probe(
+                                path: move.to, isDirectory: probes[move.to]?.isDirectory ?? destination.isDirectory, bookmark: refreshed)
+                        }
                         continue
                     }
                     let isDirectory = moving[move.from]?.isDirectory ?? move.record.isDirectory

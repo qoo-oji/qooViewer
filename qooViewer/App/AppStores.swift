@@ -763,6 +763,7 @@ final class AppStores: ObservableObject {
         autoRenameStore.relocateExcludedPaths(using: change)
         recentFiles.relocate(using: change)
         LastUsedFolderMemory.relocateAll(using: change, defaults: dependencies.defaults)
+        LastActiveBookStore.relocate(using: change, defaults: dependencies.defaults)
         folderAccess.handleFileSystemChange(change)
         autoRenameStore.relocateTargets(using: change)
         // 書き出し用の外部のカバー画像(行は画像のパスで同定の記録を引く。世代 9)。

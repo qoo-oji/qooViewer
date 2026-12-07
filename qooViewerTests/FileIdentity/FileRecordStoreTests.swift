@@ -101,6 +101,22 @@ struct FileRecordStoreTests {
         #expect(store.probe(forPath: "/x/b.cbz")?.bookmark != Data([9]))
     }
 
+    @Test("「場所を指定…」の先に記録が在れば、パネルが渡したブックマークはその記録へ書く(利用者がいま選んだ許可を捨てない。PR #5 のレビュー)")
+    func locatingOntoAnExistingRecordKeepsThePanelBookmark() throws {
+        let library = try InMemoryLibrary(label: "records-locate-onto-existing")
+        defer { library.close() }
+        let store = library.fileRecords
+        store.register(facts("/x/a.cbz", bookmark: Data([1])))
+        store.register(facts("/x/b.cbz", bookmark: nil))
+        store.onUserRelocations = { [weak store] change in store?.relocate(change); return true }
+
+        #expect(store.relocateAtUserRequest([(from: "/x/a.cbz", to: facts("/x/b.cbz", bookmark: Data([9])))]))
+
+        #expect(store.record(forPath: "/x/a.cbz") == nil)
+        #expect(store.record(forPath: "/x/b.cbz")?.bookmarkData == Data([9]))
+        #expect(store.probe(forPath: "/x/b.cbz")?.bookmark == Data([9]))
+    }
+
     @Test("本を開いたときに見つけた外での移動は、記録をその場で付け替え、ほかの受け手へも判定と同じ道で流す(PR #5 のレビュー)")
     func movesFoundOnOpenAreDeliveredLikeJudgedMoves() throws {
         let library = try InMemoryLibrary(label: "records-found-on-open")

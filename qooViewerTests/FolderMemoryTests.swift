@@ -115,6 +115,21 @@ struct FolderMemoryTests {
         #expect(notices.withLock { $0 } == 1)
     }
 
+    @Test("前回開いていた本のパスも、付け替えの知らせで今の場所になる(PR #5 のレビュー)")
+    func theLastActiveBookFollowsRelocations() {
+        let suite = PreferencesSuite(label: "last-active-relocate")
+        LastActiveBookStore.record(url: URL(filePath: "/x/shelf/book.cbz"), defaults: suite.defaults)
+        LastActiveBookStore.relocate(using: .foundOutsideTheApp([
+            .init(from: URL(filePath: "/x/shelf", directoryHint: .isDirectory), to: URL(filePath: "/x/renamed", directoryHint: .isDirectory)),
+        ]), defaults: suite.defaults)
+        #expect(LastActiveBookStore.recorded(defaults: suite.defaults) == .path("/x/renamed/book.cbz"))
+        // 関わらない知らせでは変えない。
+        LastActiveBookStore.relocate(using: .foundOutsideTheApp([
+            .init(from: URL(filePath: "/y/a.cbz"), to: URL(filePath: "/y/b.cbz")),
+        ]), defaults: suite.defaults)
+        #expect(LastActiveBookStore.recorded(defaults: suite.defaults) == .path("/x/renamed/book.cbz"))
+    }
+
     @Test("見つからない書き込み先は nil(パネルへ落ちる)")
     func aMissingDestinationIsNil() async throws {
         let fixture = try Fixture("folder-memory-missing")
