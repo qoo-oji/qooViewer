@@ -66,7 +66,7 @@ struct BookExportViewModelTests {
         func makeViewModel() -> StubExportViewModel {
             let viewModel = StubExportViewModel(
                 bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-                metadataStore: library.metadata, preferences: preferences,
+                metadataStore: library.metadata, readingStates: library.readingStates, preferences: preferences,
                 // 対象一覧は組み立てない(登録済みの全本の実在確認が走るため)。
                 loadsEligibleRows: false
             )
@@ -492,7 +492,7 @@ struct BookExportViewModelTests {
     private func makeListingViewModel(_ env: Environment) -> StubExportViewModel {
         let viewModel = StubExportViewModel(
             bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts,
-            metadataStore: env.library.metadata, preferences: env.preferences)
+            metadataStore: env.library.metadata, readingStates: env.library.readingStates, preferences: env.preferences)
         viewModel.fileOperations = FileOperationService()
         return viewModel
     }
@@ -641,7 +641,7 @@ struct BookExportViewModelTests {
 
         let eraser = BookSavedDataEraser(
             collectionStore: env.library.collections, bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts,
-            metadataStore: env.library.metadata, modelContext: env.library.context,
+            metadataStore: env.library.metadata, readingStates: env.library.readingStates,
             pageListCache: BookPageListCache(directory: env.temporary.file("page-lists")))
         await eraser.deleteAllData(forBookIDs: [book.id])?.value
 

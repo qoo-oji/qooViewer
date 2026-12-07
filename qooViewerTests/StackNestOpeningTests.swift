@@ -331,7 +331,7 @@ struct StackNestOpeningTests {
         defer { harness.close() }
         let viewModel = ExportListViewModel(
             bookmarkStore: harness.library.bookmarks, layoutStore: harness.library.layouts,
-            metadataStore: harness.library.metadata, preferences: harness.preferences, loadsEligibleRows: false
+            metadataStore: harness.library.metadata, readingStates: harness.library.readingStates, preferences: harness.preferences, loadsEligibleRows: false
         )
         let plain = harness.temporary.file("plain.cbz").path
         viewModel.applyEligibleBookIDs(
@@ -431,6 +431,7 @@ struct StackNestOpeningTests {
         state.bookmarkStore = library.bookmarks
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
+        state.readingStates = library.readingStates
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
         state.open(request: request)
@@ -498,6 +499,7 @@ struct StackNestOpeningTests {
         state.bookmarkStore = library.bookmarks
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
+        state.readingStates = library.readingStates
         let recentFiles = RecentFilesStore(defaults: suite.defaults)
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
@@ -539,6 +541,7 @@ struct StackNestOpeningTests {
         state.bookmarkStore = library.bookmarks
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
+        state.readingStates = library.readingStates
         let recentFiles = RecentFilesStore(defaults: suite.defaults)
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
@@ -567,6 +570,7 @@ struct StackNestOpeningTests {
         state.bookmarkStore = library.bookmarks
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
+        state.readingStates = library.readingStates
         let recentFiles = RecentFilesStore(defaults: suite.defaults)
         state.recentFiles = recentFiles
         state.open(request: BookOpenRequest(fixture.referenceURL))

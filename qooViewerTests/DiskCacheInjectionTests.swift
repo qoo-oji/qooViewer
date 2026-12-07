@@ -230,7 +230,7 @@ struct DiskCacheInjectionTests {
         let eraser = BookSavedDataEraser(
             collectionStore: library.collections,
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, modelContext: library.context,
+            metadataStore: library.metadata, readingStates: library.readingStates,
             pageListCache: caches.pageLists
         )
         let purge = try #require(eraser.deleteAllData(forBookIDs: [erase.id]))

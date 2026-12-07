@@ -143,7 +143,7 @@ struct SmartLibraryTagsTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(folder.url)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context, cacheURL: temporary.file("catalog.json"))
+                                          readingStates: library.readingStates, cacheURL: temporary.file("catalog.json"))
         catalog.activate()
         #expect(await eventuallyHere { catalog.hasLoaded && catalog.books.count == 1 })
         #expect(catalog.books.first?.tags == ["A"])
@@ -219,7 +219,7 @@ struct SmartLibraryTagsTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(folder.url)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context, cacheURL: temporary.file("catalog.json"))
+                                          readingStates: library.readingStates, cacheURL: temporary.file("catalog.json"))
         let stuck = StuckReads()
         catalog.tagRefreshReader = { _ in stuck.read() }
         catalog.activate()
@@ -264,7 +264,7 @@ struct SmartLibraryTagsTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(folder.url)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context, cacheURL: temporary.file("catalog.json"))
+                                          readingStates: library.readingStates, cacheURL: temporary.file("catalog.json"))
         #expect(catalog.refreshTags() == nil)
         #expect(await eventuallyHere { catalog.hasLoaded && catalog.books.first?.tags == ["A"] })
 

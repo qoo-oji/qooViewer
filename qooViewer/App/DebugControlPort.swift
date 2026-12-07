@@ -400,7 +400,7 @@ final class DebugControlPort {
             guard let bookIDs = arguments["bookIDs"] as? [String] else { throw Failure("eraseSavedData needs bookIDs") }
             let eraser = BookSavedDataEraser(
                 collectionStore: stores.collectionStore, bookmarkStore: stores.bookmarkStore, layoutStore: stores.layoutStore,
-                metadataStore: stores.metadataStore, modelContext: stores.modelContext)
+                metadataStore: stores.metadataStore, readingStates: stores.readingStateStore)
             await eraser.deleteAllData(forBookIDs: bookIDs.map(MountTable.normalized))?.value
             return [:] as [String: Any]
         case "moveFile":

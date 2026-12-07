@@ -1043,6 +1043,10 @@ final class AppState: ObservableObject {
     /// 他のストアと同じくweakにしか保持しない。(QooViewerAppのonAppearで設定される)
     weak var metadataStore: BookMetadataStore?
 
+    /// 読書位置の窓口(本を開いたときの付け替え。2026-12-08、段 2 ―― 以前は metadataStore が公開していた `ModelContext` を借りて直に付け替えていた。
+    /// 表 D の D-26)。ほかのストアと同じく weak。
+    weak var readingStates: ReadingStateStore?
+
     /// コレクション(ライブラリ → コレクション → 本)の管理。他のストアと同じく、
     /// open(url:)で本を開くたびにreconcileBookIDIfMoved(ファイルノード識別子による自動追従)と
     /// 識別子の補完を行うために参照する。weakにしか保持しない。
@@ -1693,9 +1697,7 @@ final class AppState: ObservableObject {
                             self.bookmarkStore?.applyBookRelocation(plan)
                             self.metadataStore?.applyBookRelocation(plan)
                             self.collectionStore?.applyBookRelocation(plan)
-                            if let context = self.metadataStore?.modelContext {
-                                BookRecordRelocator.relocateReadingStates([oldBookID: book.id], in: context)
-                            }
+                            self.readingStates?.relocate([oldBookID: book.id])
                             let found = FileSystemChange.foundOutsideTheApp([
                                 // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは上でメインの外で求めたもの。
                                 .init(from: URL(filePath: oldBookID, directoryHint: isDirectory ? .isDirectory : .notDirectory),

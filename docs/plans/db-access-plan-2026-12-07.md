@@ -292,13 +292,18 @@ F4・F5・F6・F8・F9)は段 8。
     積む Task がテストの終わりより生き残りテストのホストごと落ちる ―― 段 7 で、起動時の仕事を終わるまで待つ口を作ってから確かめる(台帳の 5 マス)。
     (3) テストが組んだ `MangaBook`(`sourceFacts` なし)で行を書くと、その場でディスクから番号とブックマークを作って記録へ足す ―― 記録の補完を確かめるテストは、
     そのパスに物が無いうちに行を置く。(4) 保存前の行の `persistentModelID` は保存の前後で形が変わる ―― 同じ行かは行そのもので比べる。
-- **次にやること: 段 1(§4)**。SwiftData の保存先の部品(仕様 M5(a)・V3、表 D の D-28): 全件の読み出しと、保存して失敗を記録する手順を 1 つ作り、
-  6 つの窓口(見込み: `BookmarkStore`・`LayoutStore`・`BookMetadataStore`・`CollectionStore`・`FileRecordStore` と、段 2 で作る読書位置の窓口。顔ぶれは段 1 の
-  作業表で仕様 §5.2 の表 A の SwiftData の行から確かめる)へ通す。手順:
-  (1) 段 1 の作業表 `db-access-stage1-worktable-<日付>.md` に、変える関数・型と、触れる決まり、関数ごとのメインの負担(スレッド・ファイル I/O・1 万件での
-  読み出しと保存の回数)を書く (2) 実装 (3) 失敗する保存先(`InMemoryLibrary(allowsSave: false)`)で 6 つの窓口が失敗を記録するテスト(V3)と、台帳の表 A の
-  SwiftData の行の「窓口」の列・E15 → R11 のマス (4) 手元で `QOO_CI_WARNINGS_AS_ERRORS=YES build-for-testing`・全体のテスト・`check-all.sh`(直のアクセスを
-  減らしたら `check-persistence-access.sh --write`)(5) 段のレビュー(§5。台帳の行ごと + 変えた関数 × 決まりの点検) (6) 結果を見せてコミットの許可をもらう。
+- **段 1 は済んだ**(`f3f35242`。作業表 `db-access-stage1-worktable-2026-12-07.md`、レビュー R1-1〜R1-7): SwiftData の保存先の部品 `SwiftDataStorage`
+  (全件の読み出しと、保存の失敗を `lastSaveErrorMessage`・`NSLog` に残す)。5 つのストアの中の全件の読み出し・保存はすべてこれを通る。直のアクセスの検査は保存
+  (`…context.save(`)も数える。
+- **段 2 は済んだ**(作業表 `db-access-stage2-worktable-2026-12-08.md`、レビュー R2-1〜R2-7): 読書位置の窓口 `ReadingStateStore`。アプリのコードで `BookReadingState` を
+  名指しするのは窓口・モデルの一覧・起動前の移行だけ。変わったマスは V2・V3(読書位置の分)・V6・点検表 D8 の K4(共通の部品 `BookRelocationLog`)。入口のテスト
+  `ReadingStateEntryTests`、テストの口 `WaitGate.Kind.importYield`・`SwiftDataStorage.saveCount`、起動時の前回の本の確かめを `LastActiveBookStore.resolveIfUnchanged` へ取り出した。
+  全体のテスト 2,644 本が通る(既知の問題 1 = D11 の K4)。台帳: 済 256・該当しない 240・未 1,355。
+- **次にやること: 段 3(§4)**。ブックマークの書き込みを `BookmarkStore` へ(M1b・V1、表 D の D-1・D-3 のブックマーク・D-5〜D-7)。ビューアの直の保存 4 か所が残っている
+  (V3 の残り)。読み込みの待ちの間の付け替え(F7 のブックマークの部分)は段 2 の `BookRelocationLog` を使う。手順は段 1・段 2 と同じ(作業表 → 実装 → **入口から**確かめる
+  テスト → 警告=エラーのビルド・全体のテスト・`check-all.sh` → 段のレビュー → コミットの許可)。
+- 段 1・段 2 のレビューで分かったこと: 台帳の「済」を付けるとき、根拠のテストが**マスの言う入口**を通るかを、書いたその場で確かめる(段 0 の R0-3 と段 2 の R2-4 で 2 回、
+  窓口の関数を直に呼ぶテストを根拠にした)。
 
 ### 9.2 この作業で決まったこと(経緯は各文書。ここは要点だけ)
 

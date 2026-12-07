@@ -322,28 +322,8 @@ final class LayoutStore: ObservableObject {
         settingsByBookID()[bookID]
     }
 
-    /// この本を最後にビューアでどう表示していたか(`BookReadingState` の読み方向・見開き/単ページ)。行が無ければ nil。
-    ///
-    /// ビューアの読み方向・見開きの切り替えは、本ごとの上書き(`BookLayoutSettings`)が**既にある本にしか**書き戻さず、
-    /// 無い本では `BookReadingState` にだけ保存する(`ViewerViewModel.toggleReadingDirection()`)。本を開いていない場所
-    /// ―― 書き出しウインドウ・ブックマークとレイアウトの編集ウインドウ ―― が「上書きが無ければ環境設定の既定」で済ませると、
-    /// r キーで左開きに直して読んでいた本が既定の右開きとして扱われる(2026-09-26 の点検で見つけた)。その間に挟むための値。
-    /// 絞り込みは全件フェッチの後に Swift 側で行う(`#Predicate` が 0 件を返すことがある。上のコメント参照)。
-    func lastShownDisplaySettings(forBookID bookID: String)
-        -> (readingDirection: ReadingDirection, displayMode: DisplayMode)?
-    {
-        let states = storage.all(BookReadingState.self)
-        guard let state = states.first(where: { $0.bookID == bookID }) else { return nil }
-        return (state.readingDirection, state.displayMode)
-    }
-
-    /// `lastShownDisplaySettings` の値(`BookReadingState` の読み方向・見開き/単ページ)が変わった、という知らせ。userInfo の
-    /// "bookID" はその本。出すのはビューア(`ViewerViewModel.persistState`)で、受けるのは本を開いていない画面(ブックマークと
-    /// レイアウトの編集ウインドウの右ペイン)。2026-10-04 の監査 BE-5: `BookReadingState` には変更の知らせが無く、上書きの無い本を
-    /// r キーで左開きに直しても、開いていた右ペインは「右開き」のまま、見開き右/左を右開きとして計算して書いた。
-    /// `.layoutDataDidChange` は使わない ―― あちらを受けるもの(開いている全冊のビューア・書き出しウインドウの読み直し・カバー名の
-    /// 控え)は、ページをめくるたびに出るこの値に関わらない。
-    static let lastShownDisplaySettingsDidChange = Notification.Name("qooViewer.lastShownDisplaySettingsDidChange")
+    // 「最後に表示していた向き」(`lastShownDisplaySettings`)とその知らせは、2026-12-08(保存データの読み書きの共通化の段 2)から読書位置の窓口
+    // (ReadingStateStore)が持つ(以前はここがほかの種類のモデル ―― 読書位置 ―― を全件読んでいた。表 D の D-16)。
 
     /// bookIDに対応するBookLayoutSettingsを取得し、無ければ新規作成して返す(挿入済み、
     /// 未保存)。新規作成時は、現在のbookの指紋を記録しておく(以後の差し替え検知の基準になる)。

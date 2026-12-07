@@ -14,7 +14,7 @@ struct ExternalMoveTests {
     private func makeRelocator(_ library: InMemoryLibrary) -> BookRecordRelocator {
         BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context
+            metadataStore: library.metadata, collectionStore: library.collections, readingStates: library.readingStates
         )
     }
 
@@ -231,7 +231,7 @@ struct ExternalMoveTests {
         library.context.insert(BookReadingState(bookID: "/x/b.cbz"))
         try library.context.save()
 
-        BookRecordRelocator.relocateReadingStates(["/x/old.cbz": "/x/new.cbz", "/x/a.cbz": "/x/b.cbz"], in: library.context)
+        library.readingStates.relocate(["/x/old.cbz": "/x/new.cbz", "/x/a.cbz": "/x/b.cbz"])
 
         let states = try library.context.fetch(FetchDescriptor<BookReadingState>())
         #expect(Set(states.map(\.bookID)) == ["/x/new.cbz", "/x/a.cbz", "/x/b.cbz"])

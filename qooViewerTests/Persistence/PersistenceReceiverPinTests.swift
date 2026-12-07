@@ -148,7 +148,7 @@ struct PersistenceReceiverPinTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(root)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context)
+                                          readingStates: library.readingStates)
         catalog.activate()
         defer { catalog.deactivate() }
         #expect(await eventuallyHere(timeout: .seconds(60)) { catalog.hasLoaded && catalog.books.count == 1 })
@@ -218,7 +218,7 @@ struct PersistenceReceiverPinTests {
         let countBeforeRelocation = publishCount
         let relocator = BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
-            collectionStore: library.collections, modelContext: library.context)
+            collectionStore: library.collections, readingStates: library.readingStates)
         let moved = temporary.file("book-a-moved")
         try FileManager.default.moveItem(at: first, to: moved)
         await relocator.apply(FileSystemChange(relocations: [.init(from: first, to: moved)])).value
@@ -272,7 +272,7 @@ struct PersistenceReceiverPinTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(root)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context)
+                                          readingStates: library.readingStates)
         defer { catalog.deactivate() }
 
         // 最初の組み直しの、探す仕事の I/O で止める。

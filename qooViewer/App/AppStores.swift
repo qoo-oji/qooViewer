@@ -51,6 +51,9 @@ final class AppStores: ObservableObject {
     let layoutStore: LayoutStore
     /// 書誌メタデータ(著者・タイトル・シリーズ・巻数。すべての本を横断)。
     let metadataStore: BookMetadataStore
+    /// 読書位置の窓口(2026-12-08、保存データの読み書きの共通化の段 2。以前は窓口が無く、7 か所が `ModelContext` から直に読み書きしていた)。
+    /// 何も publish しないので `allObjectWillChangePublishers` には足さない。
+    let readingStateStore: ReadingStateStore
     /// 本のタイトルを求める役(登録済みならDBの値、未登録ならファイル名からの推測値)。
     /// コレクションの並び順「タイトル」とカバー下のキャプションが**同じ1つ**を見る必要が
     /// あるため、ここで作って配る(BookTitleResolverの型コメント参照)。
@@ -194,6 +197,7 @@ final class AppStores: ObservableObject {
             modelContext: context, coverSourceStore: CollectionCoverSourceStore(directory: dependencies.coverSourceDirectory)
         )
         metadataStore = BookMetadataStore(modelContext: context)
+        readingStateStore = ReadingStateStore(modelContext: context)
         // 行に手がかりを書いたら同じ値で同定の記録を作る(FileRecordStore.adoptIfMissing。計画の段 3)。
         bookmarkStore.fileRecords = fileRecords
         // 履歴の開く手がかりと在る・無いは同定の記録から(段 7。RecentFilesStore の型コメント)。
@@ -327,8 +331,8 @@ final class AppStores: ObservableObject {
         metadataGenerator = MetadataGenerator(
             metadataStore: metadataStore, rulesStore: metadataRulesStore, corpusStore: metadataCorpusStore,
             secretFolders: secretFolderStore,
-            knownBooks: { [bookmarkStore, layoutStore] in
-                KnownBooks.collectWithoutFeatures(bookmarkStore: bookmarkStore, layoutStore: layoutStore, modelContext: context)
+            knownBooks: { [bookmarkStore, layoutStore, readingStateStore] in
+                KnownBooks.collectWithoutFeatures(bookmarkStore: bookmarkStore, layoutStore: layoutStore, readingStates: readingStateStore)
             },
             probe: { [weak recordsForProbe] bookIDs in
                 // 行の無い本は記録どおりの場所に在るか。同定の記録の使うときの判定で確かめる(2026-12-06、段 3d の 2。以前はここで
@@ -345,7 +349,7 @@ final class AppStores: ObservableObject {
                 })
             })
         smartLibraryCatalog = SmartLibraryCatalog(
-            metadataStore: metadataStore, store: smartLibraryStore, rulesStore: metadataRulesStore, modelContext: context,
+            metadataStore: metadataStore, store: smartLibraryStore, rulesStore: metadataRulesStore, readingStates: readingStateStore,
             // 前回の一覧を保存して次の起動で先に出す。テストの中では保存しない(共有の状態に触らない。Dependencies.live())。
             cacheURL: dependencies.smartLibraryCatalogURL,
             corpusStore: metadataCorpusStore, generator: metadataGenerator
@@ -370,7 +374,7 @@ final class AppStores: ObservableObject {
 
         bookRecordRelocator = BookRecordRelocator(
             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, collectionStore: collectionStore, modelContext: context,
+            metadataStore: metadataStore, collectionStore: collectionStore, readingStates: readingStateStore,
             coverExtractor: collectionCoverExtractor
         )
         // テストの中で走る実物のアプリでは繋がない(テストの操作で、開発機の本物の保存データとよく使う項目を書き換えない。
@@ -439,7 +443,7 @@ final class AppStores: ObservableObject {
                 await NonBookFolderSweeper.sweep(
                     collectionStore: self.collectionStore,
                     bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore, metadataStore: self.metadataStore,
-                    modelContext: context)
+                    readingStates: self.readingStateStore)
             }
             // 記録の無いフォルダの設定を登録する(段 5。FileRecordStore.registerFolderSettings ―― 外での移動・「見つからない」の
             // 判定は共通の部品が受け持つ。以前は FolderSettingBookmarks が設定ごとの控えで追っていた)。
@@ -634,7 +638,7 @@ final class AppStores: ObservableObject {
     func referencedFileRecordPaths() -> Set<String> {
         var keep = KnownBooks.collect(from: KnownBooks.Sources(
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, modelContext: modelContext))
+            collectionStore: collectionStore, readingStates: readingStateStore))
         keep.formUnion(folderSettingPaths())
         keep.formUnion(recentFiles.entries.map(\.path))
         if case .path(let path)? = LastActiveBookStore.recorded(defaults: dependencies.defaults) { keep.insert(path) }
@@ -682,7 +686,7 @@ final class AppStores: ObservableObject {
         var known = KnownBooks.collect(from: KnownBooks.Sources(
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
             collectionStore: collectionStore,
-            modelContext: modelContext
+            readingStates: readingStateStore
         ), includingMetadata: false)
         known.formUnion(metadataCorpusStore.collectionBookIDs)
         known.formUnion(metadataCorpusStore.smartLibraryBookIDs)
@@ -818,6 +822,7 @@ final class AppStores: ObservableObject {
         collectionCoverExtractor.releaseResources()
         collectionStore.releaseResources()
         bookmarkStore.releaseResources()
+        readingStateStore.releaseResources()
     }
 
     /// 最後に受けたファイルの変化の後始末(付け替えの完了 → 実体の確かめ直しの予約)。**テストのための口**で、テストは知らせを

@@ -238,7 +238,7 @@ struct PersistenceReviewTableAETests {
         let keys = book.pages.map(\.sortKey)
         let layouts = harness.library.layouts
         let editor = BookLayoutEditorViewModel(
-            bookID: book.id, layoutStore: layouts, preferences: harness.preferences, bookmarkStore: harness.library.bookmarks)
+            bookID: book.id, layoutStore: layouts, readingStates: harness.library.readingStates, preferences: harness.preferences, bookmarkStore: harness.library.bookmarks)
         editor.load(book: book, usesDiskCaches: false)
         #expect(editor.pageLayoutStates.isEmpty)
 

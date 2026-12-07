@@ -100,7 +100,8 @@ struct BookSavedDataEraser {
     let bookmarkStore: BookmarkStore
     let layoutStore: LayoutStore
     let metadataStore: BookMetadataStore
-    let modelContext: ModelContext
+    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は共有の `ModelContext` から直に消していた)。
+    let readingStates: ReadingStateStore
     /// 消す本のページ一覧を一緒に消すキャッシュ。既定はアプリのもの、テストの中では nil(共有のキャッシュに触らない)。
     /// 消えることを確かめるテストは一時フォルダのもの(BookDiskCaches(directory:))を渡す。
     var pageListCache: BookPageListCache? = Self.defaultPageListCache
@@ -128,30 +129,9 @@ struct BookSavedDataEraser {
         return Task { await pageListCache.remove(forBookIDs: bookIDs) }
     }
 
-    /// 読書履歴の削除。BookReadingStateは専用のストアクラスを持たず(ViewerViewModelが直接
-    /// ModelContextを操作している)、ここでも同じくModelContext経由で削除する。
-    ///
-    /// #Predicateによる絞り込みフェッチは使わず、全件フェッチしてSwift側で選別する
-    /// (LayoutStore.bookLayoutSettings(forBookID:)のコメントと同じ理由: 絞り込みフェッチが
-    /// 誤って0件を返す事象を踏んでいるため、このプロジェクトでは一貫して避けている)。
-    ///
-    /// 全件フェッチが必要という制約があるからこそ、本1冊ごとではなく**まとめて**受け取る
-    /// (1冊ごとに呼ぶと、N冊消すと全件フェッチとsave()がN回ずつ走る)。
+    /// 読書履歴の削除は窓口(ReadingStateStore.delete ―― まとめて消して保存 1 回、`.bookReadingStatesDidDelete` を出す。開いているビューアは
+    /// 以後その行へ書かない)。本 1 冊ごとではなく**まとめて**渡す(1 冊ずつだと N 冊で全件の読み出しと保存が N 回ずつ走る)。
     private func deleteReadingStates(forBookIDs bookIDs: Set<String>) {
-        guard !bookIDs.isEmpty else { return }
-        let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        let matched = states.filter { bookIDs.contains($0.bookID) }
-        guard !matched.isEmpty else { return }
-        for state in matched {
-            modelContext.delete(state)
-        }
-        try? modelContext.save()
-        // 消した本を今開いているウインドウがあれば、そのViewerViewModelは削除済みの行を
-        // 握ったまま(同じModelContextなので同じオブジェクト)。以後そこへ書かせない
-        // (Notification.Name.bookReadingStatesDidDeleteのコメント参照。監査で指摘)。
-        NotificationCenter.default.post(
-            name: .bookReadingStatesDidDelete, object: nil,
-            userInfo: [BookReadingStateDeletionNotification.bookIDsUserInfoKey: Set(matched.map(\.bookID))]
-        )
+        readingStates.delete(forBookIDs: bookIDs)
     }
 }

@@ -35,6 +35,7 @@ struct CollectionDetailView: View {
     /// メタデータ/フォーマットが変わったときに描き直すための購読としてここに残す
     /// (外すと、別のウインドウでタイトルを登録してもこの画面の文字と並びが古いまま残る)。
     @EnvironmentObject private var metadataStore: BookMetadataStore
+    @EnvironmentObject private var readingStates: ReadingStateStore
     /// 規則(qooMeta)も同じ理由で読む(`body` で中身の印を読んで、変わったら描き直させる)。
     @Environment(MetadataRulesStore.self) private var rulesStore
     @EnvironmentObject private var preferences: AppPreferences
@@ -813,7 +814,8 @@ struct CollectionDetailView: View {
             guard let export = await FileBrowserBookSheet.Export.make(
                 url: url, bookID: bookID, isDirectory: !(isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)),
                 format: format, preferences: preferences, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                metadataStore: metadataStore, collectionStore: collectionStore, usesPageListCache: allowsEditing
+                metadataStore: metadataStore, readingStates: readingStates, collectionStore: collectionStore,
+                usesPageListCache: allowsEditing
             ), exportRequest == nil else { return }
             // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
             appState.trackHomeBookExport(export.viewModel)

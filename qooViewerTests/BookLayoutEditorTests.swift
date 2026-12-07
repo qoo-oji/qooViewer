@@ -15,7 +15,7 @@ struct BookLayoutEditorTests {
         _ harness: ViewerHarness, _ book: MangaBook
     ) -> BookLayoutEditorViewModel {
         let editor = BookLayoutEditorViewModel(
-            bookID: book.id, layoutStore: harness.library.layouts,
+            bookID: book.id, layoutStore: harness.library.layouts, readingStates: harness.library.readingStates,
             preferences: harness.preferences, bookmarkStore: harness.library.bookmarks
         )
         editor.load(book: book, usesDiskCaches: false)

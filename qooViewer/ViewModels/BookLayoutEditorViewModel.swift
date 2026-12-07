@@ -63,6 +63,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
     let bookID: String
     private let layoutStore: LayoutStore
+    /// 読書位置の窓口(最後にビューアで表示していた向き。2026-12-08、段 2 で LayoutStore から移った)。
+    private let readingStates: ReadingStateStore
     private let preferences: AppPreferences
     /// ページの並びを変えたとき、既存のブックマークの番号を鍵から振り直す(ページ番号(スロット)ではなくファイルに
     /// 追従させる。renumberBookmarks参照。ユーザー報告・監査 BE-1)。
@@ -168,15 +170,16 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private let diskCaches: BookDiskCaches
 
     init(
-        bookID: String, layoutStore: LayoutStore, preferences: AppPreferences, bookmarkStore: BookmarkStore,
-        diskCaches: BookDiskCaches = .shared
+        bookID: String, layoutStore: LayoutStore, readingStates: ReadingStateStore, preferences: AppPreferences,
+        bookmarkStore: BookmarkStore, diskCaches: BookDiskCaches = .shared
     ) {
         self.bookID = bookID
         self.diskCaches = diskCaches
         self.layoutStore = layoutStore
+        self.readingStates = readingStates
         self.preferences = preferences
         self.bookmarkStore = bookmarkStore
-        self.lastShownReadingDirection = layoutStore.lastShownDisplaySettings(forBookID: bookID)?.readingDirection
+        self.lastShownReadingDirection = readingStates.lastShownDisplaySettings(forBookID: bookID)?.readingDirection
 
         let ownBookID = bookID
         layoutDataChangeObserver = NotificationCenter.default.addObserver(
@@ -194,7 +197,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
             }
         }
         lastShownDisplayObserver = NotificationCenter.default.addObserver(
-            forName: LayoutStore.lastShownDisplaySettingsDidChange, object: nil, queue: .main
+            forName: ReadingStateStore.lastShownDisplaySettingsDidChange, object: nil, queue: .main
         ) { [weak self] notification in
             MainActor.assumeIsolated {
                 guard notification.userInfo?["bookID"] as? String == ownBookID else { return }
@@ -235,7 +238,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     }
 
     private func reloadLastShownReadingDirection() {
-        lastShownReadingDirection = layoutStore.lastShownDisplaySettings(forBookID: bookID)?.readingDirection
+        lastShownReadingDirection = readingStates.lastShownDisplaySettings(forBookID: bookID)?.readingDirection
     }
 
     /// releaseResources()が既に走ったか(二重の後始末を避ける。ViewerViewModelと同じ形)。

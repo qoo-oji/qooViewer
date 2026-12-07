@@ -58,7 +58,7 @@ struct ExportFormatViewModelTests {
         func cbz() -> CbzExportViewModel {
             let viewModel = CbzExportViewModel(
                 bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-                metadataStore: library.metadata, preferences: preferences, loadsEligibleRows: false
+                metadataStore: library.metadata, readingStates: library.readingStates, preferences: preferences, loadsEligibleRows: false
             )
             // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileOperationService.shared に触れない)。
             viewModel.fileOperations = FileOperationService()
@@ -68,7 +68,7 @@ struct ExportFormatViewModelTests {
         func epub() -> EpubExportViewModel {
             let viewModel = EpubExportViewModel(
                 bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-                metadataStore: library.metadata, preferences: preferences, loadsEligibleRows: false
+                metadataStore: library.metadata, readingStates: library.readingStates, preferences: preferences, loadsEligibleRows: false
             )
             // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileOperationService.shared に触れない)。
             viewModel.fileOperations = FileOperationService()
@@ -78,7 +78,7 @@ struct ExportFormatViewModelTests {
         func pdf() -> PDFExportViewModel {
             let viewModel = PDFExportViewModel(
                 bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-                metadataStore: library.metadata, preferences: preferences, loadsEligibleRows: false
+                metadataStore: library.metadata, readingStates: library.readingStates, preferences: preferences, loadsEligibleRows: false
             )
             // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileOperationService.shared に触れない)。
             viewModel.fileOperations = FileOperationService()

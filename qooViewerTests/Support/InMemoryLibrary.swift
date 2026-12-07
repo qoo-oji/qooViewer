@@ -32,6 +32,8 @@ final class InMemoryLibrary {
     let bookmarks: BookmarkStore
     let layouts: LayoutStore
     let metadata: BookMetadataStore
+    /// 読書位置の窓口(2026-12-08、保存データの読み書きの共通化の段 2)。
+    let readingStates: ReadingStateStore
     /// コレクション(ライブラリ → コレクション → 本)。カバー画像の保管庫だけは
     /// SwiftData の外(ディスク上の JPEG)なので、**このライブラリ専用の一時フォルダ**を渡す
     /// ―― 既定のままだと利用者の `Application Support` へテスト用のカバーが残る。
@@ -108,6 +110,7 @@ final class InMemoryLibrary {
             coverSourceStore: CollectionCoverSourceStore(directory: coverSourcesDirectory)
         )
         metadata = BookMetadataStore(modelContext: context)
+        readingStates = ReadingStateStore(modelContext: context)
         bookmarks.fileRecords = fileRecords
         layouts.fileRecords = fileRecords
         metadata.fileRecords = fileRecords
@@ -147,7 +150,7 @@ final class InMemoryLibrary {
     /// `LibraryImportExportService` の 2026-09-23 に足したカテゴリの持ち主。
     var backupStores: LibraryImportExportService.BackupStores {
         LibraryImportExportService.BackupStores(
-            modelContext: context, smartLibrary: smartLibrary, favoriteLocations: favoriteLocations,
+            readingStates: readingStates, smartLibrary: smartLibrary, favoriteLocations: favoriteLocations,
             autoRename: autoRename, preferences: preferences, keyBindings: keyBindings,
             defaults: backupDefaults, secretFolders: secretFolders
         )
@@ -162,6 +165,7 @@ final class InMemoryLibrary {
     /// deinit に任せられないのは、解放がメインスレッド以外で始まると通知の処理と重なるため。
     func close() {
         bookmarks.releaseResources()
+        readingStates.releaseResources()
         collections.releaseResources()
         fileRecords.releaseResources()
         metadataRulesSuite.release()
@@ -188,7 +192,7 @@ final class InMemoryLibrary {
     var knownBookSources: KnownBooks.Sources {
         KnownBooks.Sources(
             metadataStore: metadata, bookmarkStore: bookmarks, layoutStore: layouts,
-            collectionStore: collections, modelContext: context
+            collectionStore: collections, readingStates: readingStates
         )
     }
 

@@ -24,6 +24,8 @@ nonisolated final class WaitGate: @unchecked Sendable {
     enum Kind: Sendable, Equatable {
         /// `FileIO.perform` の I/O(W1)。
         case fileIO
+        /// 保存データの読み込みが途中で譲る間(W2 ―― `LibraryImportExportService.yieldPeriodically`。2026-12-08、段 2 のレビュー R2-4 で足した)。
+        case importYield
     }
 
     private let lock = NSLock()

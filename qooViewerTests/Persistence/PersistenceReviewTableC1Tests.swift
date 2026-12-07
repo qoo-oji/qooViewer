@@ -46,6 +46,7 @@ struct PersistenceReviewTableC1Tests {
             state.bookmarkStore = library.bookmarks
             state.layoutStore = library.layouts
             state.metadataStore = library.metadata
+        state.readingStates = library.readingStates
             state.collectionStore = library.collections
             state.recentFiles = recentFiles
             return state
@@ -277,7 +278,7 @@ struct PersistenceReviewTableC1Tests {
             metadataStore: library.metadata, rulesStore: library.metadataRules,
             stores: .init(collectionStore: library.collections, bookmarkStore: library.bookmarks,
                           layoutStore: library.layouts, metadataStore: library.metadata, folderAccess: access,
-                          generator: library.makeMetadataGenerator(books: [book.id]), modelContext: library.context),
+                          generator: library.makeMetadataGenerator(books: [book.id]), readingStates: library.readingStates),
             preferences: library.preferences, fileSystemChanges: FileSystemChangeCenter(),
             rulesPicked: MetadataRulesPicked())
         defer { model.close() }
@@ -524,7 +525,7 @@ struct PersistenceReviewTableC1Tests {
 
         let swept = await NonBookFolderSweeper.sweep(
             collectionStore: library.collections, bookmarkStore: library.bookmarks,
-            layoutStore: library.layouts, metadataStore: library.metadata, modelContext: library.context)
+            layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates)
 
         #expect(swept == 1)
         let readingStates = { (try? library.context.fetch(FetchDescriptor<BookReadingState>()))?.map(\.bookID) ?? [] }

@@ -6,6 +6,7 @@ import SwiftUI
 struct CbzExportWindow: View {
     @EnvironmentObject private var bookmarkStore: BookmarkStore
     @EnvironmentObject private var layoutStore: LayoutStore
+    @EnvironmentObject private var readingStates: ReadingStateStore
     @EnvironmentObject private var metadataStore: BookMetadataStore
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var preferences: AppPreferences
@@ -37,7 +38,7 @@ struct CbzExportWindow: View {
                     .onAppear {
                         viewModel = CbzExportViewModel(
                             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                            metadataStore: metadataStore, preferences: preferences,
+                            metadataStore: metadataStore, readingStates: readingStates, preferences: preferences,
                             collectionStore: collectionStore
                         )
                     }

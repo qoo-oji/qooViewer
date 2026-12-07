@@ -19,7 +19,8 @@ struct ShelfCoverImportWindow: View {
     @EnvironmentObject private var layoutStore: LayoutStore
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var preferences: AppPreferences
-    @Environment(\.modelContext) private var modelContext
+    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は読書位置のためだけに `@Environment(\.modelContext)` を読んでいた)。
+    @EnvironmentObject private var readingStates: ReadingStateStore
 
     @State private var viewModel: ShelfCoverImportViewModel?
 
@@ -34,7 +35,7 @@ struct ShelfCoverImportWindow: View {
                             sources: KnownBooks.Sources(
                                 metadataStore: metadataStore, bookmarkStore: bookmarkStore,
                                 layoutStore: layoutStore,
-                                collectionStore: collectionStore, modelContext: modelContext
+                                collectionStore: collectionStore, readingStates: readingStates
                             ),
                             preferences: preferences
                         )

@@ -54,7 +54,7 @@ struct SwiftDataStorageTests {
 
     // MARK: - 5 つの窓口(V3)
 
-    @Test("失敗する保存先で、5 つの窓口がそれぞれ保存の失敗を残す(V3。以前はブックマーク・コレクション・同定の記録が黙って捨てていた)")
+    @Test("失敗する保存先で、6 つの窓口がそれぞれ保存の失敗を残す(V3。以前はブックマーク・コレクション・同定の記録が黙って捨て、読書位置は窓口が無かった)")
     func everyStoreRecordsItsSaveFailure() throws {
         let library = try InMemoryLibrary(label: "storage-v3", allowsSave: false)
         defer { library.close() }
@@ -67,6 +67,10 @@ struct SwiftDataStorageTests {
         library.fileRecords.register(
             FileRegistration.Facts(path: "/架空/storage-v3/book.zip", isDirectory: false, bookmark: nil, node: nil),
             saving: true)
+        // 読書位置の窓口(段 2)。保存は 0.4 秒のまとめを閉じるときに確定させる経路で。
+        _ = library.readingStates.create(ReadingStateStore.Value(bookID: "/架空/storage-v3/reading.zip"))
+        library.readingStates.scheduleSave()
+        library.readingStates.flushPendingSave()
 
         // 窓口の名前に加えて、今の操作の名前まで見る(失敗する保存先では初めの失敗 ―― CollectionStore を作ったときの既定のグループ ―― の
         // 変更が残り、以後の保存がすべて失敗する。窓口の名前だけだと、作ったときの文が残っているだけでも通ってしまう ―― 2026-12-08 のレビュー R1-6)。
@@ -76,6 +80,7 @@ struct SwiftDataStorageTests {
             ("qooViewer: BookMetadataStore.save() for bookID=\(book.id) failed: ", library.metadata.lastSaveErrorMessage),
             ("qooViewer: CollectionStore.save() failed: ", library.collections.lastSaveErrorMessage),
             ("qooViewer: FileRecordStore.save() failed: ", library.fileRecords.lastSaveErrorMessage),
+            ("qooViewer: ReadingStateStore.save() failed: ", library.readingStates.lastSaveErrorMessage),
         ]
         for (prefix, message) in expected {
             let recorded = message ?? ""
@@ -85,7 +90,7 @@ struct SwiftDataStorageTests {
 
     /// 失敗の文を消すのは部品(`saveRecordsFailureAndClearsOnSuccess` が確かめる)。ここは 5 つの窓口が成功の後に文を持たないことだけを見る
     /// (新しいストアの文は初めから nil なので「消える」ことは示さない ―― 2026-12-08 のレビュー R1-5)。
-    @Test("保存できる保存先では、5 つの窓口の書き込みの後に失敗の文が残らない")
+    @Test("保存できる保存先では、6 つの窓口の書き込みの後に失敗の文が残らない")
     func everyStoreHasNoMessageAfterASuccessfulSave() throws {
         let library = try InMemoryLibrary(label: "storage-v3-ok")
         defer { library.close() }
@@ -98,8 +103,12 @@ struct SwiftDataStorageTests {
         library.fileRecords.register(
             FileRegistration.Facts(path: "/架空/storage-v3-ok/book.zip", isDirectory: false, bookmark: nil, node: nil),
             saving: true)
+        _ = library.readingStates.create(ReadingStateStore.Value(bookID: "/架空/storage-v3-ok/reading.zip"))
+        library.readingStates.scheduleSave()
+        library.readingStates.flushPendingSave()
 
         #expect(library.bookmarks.lastSaveErrorMessage == nil)
+        #expect(library.readingStates.lastSaveErrorMessage == nil)
         #expect(library.layouts.lastSaveErrorMessage == nil)
         #expect(library.metadata.lastSaveErrorMessage == nil)
         #expect(library.collections.lastSaveErrorMessage == nil)

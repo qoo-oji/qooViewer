@@ -31,6 +31,8 @@ final class FileBrowserActions {
     weak var bookmarkStore: BookmarkStore?
     weak var layoutStore: LayoutStore?
     weak var metadataStore: BookMetadataStore?
+    /// 読書位置の窓口(本を開かずに書き出すときの「最後に表示していた向き」。2026-12-08、段 2)。
+    weak var readingStates: ReadingStateStore?
     /// 「コレクションに登録」のサブメニューの中身(FileBrowserActions.collectionMenuLibraries)。
     var collectionMenuCache: CollectionMenuCache?
     /// 自動リネーム(2026-09-15。FileBrowserAutoRenameActions.swift)。

@@ -37,9 +37,9 @@ struct LibraryDataPrunerTests {
         defer { library.close() }
         seed(library, count: 5)
 
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 5, excludedBookIDs: [])
+        library.readingStates.pruneIfNeeded(maxTrackedBooks: 5, excludingBookIDs: [])
         #expect(bookIDs(library).count == 5)
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 10, excludedBookIDs: [])
+        library.readingStates.pruneIfNeeded(maxTrackedBooks: 10, excludingBookIDs: [])
         #expect(bookIDs(library).count == 5)
     }
 
@@ -49,8 +49,8 @@ struct LibraryDataPrunerTests {
         defer { library.close() }
         seed(library, count: 5)
 
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 0, excludedBookIDs: [])
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: -1, excludedBookIDs: [])
+        library.readingStates.pruneIfNeeded(maxTrackedBooks: 0, excludingBookIDs: [])
+        library.readingStates.pruneIfNeeded(maxTrackedBooks: -1, excludingBookIDs: [])
         #expect(bookIDs(library).count == 5)
     }
 
@@ -60,7 +60,7 @@ struct LibraryDataPrunerTests {
         defer { library.close() }
         seed(library, count: 10)
 
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 6, excludedBookIDs: [])
+        library.readingStates.pruneIfNeeded(maxTrackedBooks: 6, excludingBookIDs: [])
         #expect(bookIDs(library) == (4..<10).map { "/books/book\($0)" })
     }
 
@@ -71,9 +71,8 @@ struct LibraryDataPrunerTests {
         seed(library, count: 10)
 
         // 最も古い book0 と book1 が開きっぱなし。消えるのは book2〜book5。
-        LibraryDataPruner.pruneIfNeeded(
-            modelContext: library.context, maxTrackedBooks: 6,
-            excludedBookIDs: ["/books/book0", "/books/book1"]
+        library.readingStates.pruneIfNeeded(maxTrackedBooks: 6,
+            excludingBookIDs: ["/books/book0", "/books/book1"]
         )
         #expect(bookIDs(library) == ["/books/book0", "/books/book1"] + (6..<10).map { "/books/book\($0)" })
     }
@@ -86,8 +85,7 @@ struct LibraryDataPrunerTests {
 
         // 全部開いている ―― 削除済みのオブジェクトへ書き込ませないことを、上限より優先する。
         let allIDs = Set((0..<8).map { "/books/book\($0)" })
-        LibraryDataPruner.pruneIfNeeded(
-            modelContext: library.context, maxTrackedBooks: 3, excludedBookIDs: allIDs)
+        library.readingStates.pruneIfNeeded(maxTrackedBooks: 3, excludingBookIDs: allIDs)
         #expect(bookIDs(library).count == 8)
     }
 
@@ -113,7 +111,7 @@ struct LibraryDataPrunerTests {
         _ = library.metadata.upsert(
             bookID: book.id, author: "山田太郎", title: "第 1 巻", series: "", seriesIndex: "")
 
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 3, excludedBookIDs: [])
+        library.readingStates.pruneIfNeeded(maxTrackedBooks: 3, excludingBookIDs: [])
 
         #expect(!bookIDs(library).contains(book.id))
         #expect(library.bookmarkRows(forBookID: book.id).count == 1)

@@ -464,7 +464,7 @@ struct LibraryFeatureToggleTests {
         try FileManager.default.moveItem(at: url, to: moved)
         let relocator = BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context,
+            metadataStore: library.metadata, collectionStore: library.collections, readingStates: library.readingStates,
             coverExtractor: extractor
         )
         await relocator.apply(FileSystemChange(relocations: [.init(from: url, to: moved)])).value
@@ -503,6 +503,7 @@ struct LibraryFeatureToggleTests {
         state.bookmarkStore = library.bookmarks
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
+        state.readingStates = library.readingStates
         state.collectionStore = library.collections
         let recentFiles = RecentFilesStore(defaults: suite.defaults)
         state.recentFiles = recentFiles

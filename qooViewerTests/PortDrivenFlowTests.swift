@@ -33,6 +33,7 @@ struct PortDrivenFlowTests {
         state.bookmarkStore = library.bookmarks
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
+        state.readingStates = library.readingStates
         state.folderAccess = folderAccess
         state.open(request: BookOpenRequest(book))
         await state.openTask?.value
@@ -88,7 +89,7 @@ struct PortDrivenFlowTests {
         try makeZipBook(at: url, pageCount: 4)
         let book = try await harness.loadBookCachingPageList(url)
         let editor = BookLayoutEditorViewModel(
-            bookID: book.id, layoutStore: harness.library.layouts, preferences: harness.preferences,
+            bookID: book.id, layoutStore: harness.library.layouts, readingStates: harness.library.readingStates, preferences: harness.preferences,
             bookmarkStore: harness.library.bookmarks, diskCaches: harness.diskCaches
         )
 
@@ -109,7 +110,7 @@ struct PortDrivenFlowTests {
         let book = try await harness.loadBookCachingPageList(url)
         try FileManager.default.removeItem(at: url)
         let editor = BookLayoutEditorViewModel(
-            bookID: book.id, layoutStore: harness.library.layouts, preferences: harness.preferences,
+            bookID: book.id, layoutStore: harness.library.layouts, readingStates: harness.library.readingStates, preferences: harness.preferences,
             bookmarkStore: harness.library.bookmarks, diskCaches: harness.diskCaches
         )
 
@@ -138,7 +139,7 @@ struct PortDrivenFlowTests {
                 at: temporary.file("book-\(records)"), pages: [.init("p01.png", number: 1), .init("p02.png", number: 2)]
             )
             let viewModel = CbzExportViewModel(
-                bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+                bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates,
                 preferences: preferences, loadsEligibleRows: false
             )
             viewModel.diskCaches = caches

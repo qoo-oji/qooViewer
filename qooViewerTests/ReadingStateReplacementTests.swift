@@ -136,7 +136,7 @@ struct ReadingStateReplacementTests {
         // ViewerHarness.open は起動時の Task を待つので、その前に切り替えるために直接作る。
         let viewer = ViewerViewModel(
             book: book, modelContext: harness.library.context, preferences: harness.preferences,
-            layoutStore: harness.library.layouts, metadataStore: harness.library.metadata,
+            layoutStore: harness.library.layouts, metadataStore: harness.library.metadata, readingStates: harness.library.readingStates,
             skipsPersistence: false, usesDiskCaches: false
         )
         if viewer.readingDirection == .leftToRight { viewer.toggleReadingDirection() }   // ファイルと逆の向きから始める

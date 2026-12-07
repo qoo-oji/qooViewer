@@ -54,7 +54,8 @@ final class SmartLibraryCatalog: ObservableObject {
     private let metadataStore: BookMetadataStore
     private let store: SmartLibraryStore
     private let rulesStore: MetadataRulesStore
-    private let modelContext: ModelContext
+    /// 読書位置の窓口(進み具合・読み終えたか。2026-12-08、段 2 ―― 以前は共有の `ModelContext` から全件を直に読んでいた。表 D の D-14)。
+    private let readingStates: ReadingStateStore
     /// 前回の一覧の保存先(型コメント「速さ」の 1)。nil なら保存しない(テスト)。
     private let cacheURL: URL?
 
@@ -142,14 +143,14 @@ final class SmartLibraryCatalog: ObservableObject {
     private var restoreEpoch = 0
 
     init(metadataStore: BookMetadataStore, store: SmartLibraryStore, rulesStore: MetadataRulesStore,
-         modelContext: ModelContext, cacheURL: URL? = nil, corpusStore: MetadataCorpusStore? = nil,
+         readingStates: ReadingStateStore, cacheURL: URL? = nil, corpusStore: MetadataCorpusStore? = nil,
          generator: MetadataGenerator? = nil) {
         self.corpusStore = corpusStore
         self.generator = generator
         self.metadataStore = metadataStore
         self.store = store
         self.rulesStore = rulesStore
-        self.modelContext = modelContext
+        self.readingStates = readingStates
         self.cacheURL = cacheURL
         // ボリュームを付けた・外したら、前に探した結果は捨てる(2026-09-22 の監査。以前は捨てず、外付けが無いときに探した空の結果が
         // 付けた後も残った)。画面が出ていなくても捨てる。
@@ -566,8 +567,9 @@ final class SmartLibraryCatalog: ObservableObject {
     private func gatherOnMain() -> Snapshot {
         var snapshot = Snapshot()
         snapshot.records = metadataStore.allRecords()
-        let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        for state in states {
+        // 本ごとに 1 つ(同じ本の行が 2 つあれば先に見つかった行 ―― 窓口の 1 つの決まり、V6。以前はここだけ新しいほうを選んでいたが、
+        // 行は探して無いときだけ作るので 2 つにはならない ―― 仕様 R0 の (i))。
+        for state in readingStates.values() {
             let progress = state.recordedPageCount.flatMap { count -> Double? in
                 // `lastPageIndex + 1` は整数で足さない: 保存データの JSON から Int.max が入ると、スマートライブラリを出すたびに
                 // 溢れて落ちた(2026-10-25 のハング・クラッシュの監査 #7。取り込みでも丸めるようにした)。負の値は 0 に。

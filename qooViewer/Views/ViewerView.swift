@@ -27,6 +27,7 @@ struct ViewerView: View {
     private var bookmarkStore: BookmarkStore { UnobservedStores.required(unobservedStores.bookmarkStore) }
     private var layoutStore: LayoutStore { UnobservedStores.required(unobservedStores.layoutStore) }
     private var metadataStore: BookMetadataStore { UnobservedStores.required(unobservedStores.metadataStore) }
+    private var readingStates: ReadingStateStore { UnobservedStores.required(unobservedStores.readingStates) }
     /// 書き出し後の後始末で、書き出した本を履歴から取り除くために使う
     /// (環境設定「レイアウト」の「履歴: 削除」)。
     private var recentFilesStore: RecentFilesStore { UnobservedStores.required(unobservedStores.recentFiles) }
@@ -274,8 +275,8 @@ struct ViewerView: View {
     ///   initialPageIDと同じ理由でinitで受け取る。
     init(
         book: MangaBook, modelContext: ModelContext, preferences: AppPreferences,
-        layoutStore: LayoutStore, metadataStore: BookMetadataStore, skipsPersistence: Bool = false,
-        initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil,
+        layoutStore: LayoutStore, metadataStore: BookMetadataStore, readingStates: ReadingStateStore,
+        skipsPersistence: Bool = false, initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil,
         preparedModel: ViewerViewModel? = nil,
         startsInFullScreen: Bool = false
     ) {
@@ -285,7 +286,7 @@ struct ViewerView: View {
         _viewModel = StateObject(
             wrappedValue: preparedModel ?? ViewerViewModel(
                 book: book, modelContext: modelContext, preferences: preferences,
-                layoutStore: layoutStore, metadataStore: metadataStore,
+                layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates,
                 skipsPersistence: skipsPersistence, initialPageID: initialPageID,
                 initialEdge: initialEdge
             )
@@ -1074,7 +1075,7 @@ struct ViewerView: View {
         guard openBookExport == nil else { return }
         let exportViewModel = format.makeExportViewModel(
             bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-            preferences: preferences, loadsEligibleRows: false
+            readingStates: readingStates, preferences: preferences, loadsEligibleRows: false
         )
         // シークレットウインドウ・記録を残さない本では、ページ一覧のディスクキャッシュを読み書きしない(BookExportViewModel.usesPageListCache)。
         exportViewModel.usesPageListCache = !viewModel.skipsPersistence

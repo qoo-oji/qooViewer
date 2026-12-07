@@ -15,7 +15,7 @@ struct PersistenceBookDataPinTests {
     private func makeRelocator(_ library: InMemoryLibrary) -> BookRecordRelocator {
         BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context
+            metadataStore: library.metadata, collectionStore: library.collections, readingStates: library.readingStates
         )
     }
 
@@ -111,7 +111,7 @@ struct PersistenceBookDataPinTests {
         _ = try seedLayoutMetadataCollectionAndRecord(url, in: library)
         let eraser = BookSavedDataEraser(
             collectionStore: library.collections, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, modelContext: library.context,
+            metadataStore: library.metadata, readingStates: library.readingStates,
             pageListCache: BookPageListCache(directory: temporary.file("page-lists")))
 
         await eraser.deleteAllData(forBookIDs: [url.path])?.value
@@ -148,7 +148,7 @@ struct PersistenceBookDataPinTests {
         try library.context.save()
         let collection = try #require(library.collections.createCollection(name: "All", in: group, items: pendings))
 
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 2, excludedBookIDs: [])
+        library.readingStates.pruneIfNeeded(maxTrackedBooks: 2, excludingBookIDs: [])
 
         let remainingStates = try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID)
         #expect(Set(remainingStates) == Set(ids.suffix(2)))
@@ -204,7 +204,7 @@ struct PersistenceBookDataPinTests {
 
         let swept = await NonBookFolderSweeper.sweep(
             collectionStore: library.collections, bookmarkStore: library.bookmarks,
-            layoutStore: library.layouts, metadataStore: library.metadata, modelContext: library.context)
+            layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates)
 
         #expect(swept == 1)
         #expect(library.bookmarks.bookmarks(forBookID: shelf.path).isEmpty)
@@ -287,7 +287,7 @@ struct PersistenceBookDataPinTests {
         let stored = try #require(sources.url(forFileName: name))
         let eraser = BookSavedDataEraser(
             collectionStore: library.collections, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, modelContext: library.context,
+            metadataStore: library.metadata, readingStates: library.readingStates,
             pageListCache: BookPageListCache(directory: temporary.file("page-lists")))
 
         await eraser.deleteAllData(forBookIDs: [url.path])?.value

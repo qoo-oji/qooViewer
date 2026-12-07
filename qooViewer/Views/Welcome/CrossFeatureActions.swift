@@ -291,7 +291,7 @@ extension FileBrowserBookSheet.Export {
     static func make(
         url: URL, bookID: String, isDirectory: Bool, format: BookExportFormat, preferences: AppPreferences,
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore,
-        collectionStore: CollectionStore? = nil, usesPageListCache: Bool
+        readingStates: ReadingStateStore, collectionStore: CollectionStore? = nil, usesPageListCache: Bool
     ) async -> FileBrowserBookSheet.Export? {
         let destination: OpenBookExportSheet.Destination
         let asks: Bool
@@ -307,7 +307,7 @@ extension FileBrowserBookSheet.Export {
         }
         let viewModel = format.makeExportViewModel(
             bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-            preferences: preferences, collectionStore: collectionStore, loadsEligibleRows: false
+            readingStates: readingStates, preferences: preferences, collectionStore: collectionStore, loadsEligibleRows: false
         )
         viewModel.usesPageListCache = usesPageListCache
         let book = MangaBook(

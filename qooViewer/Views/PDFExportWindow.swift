@@ -6,6 +6,7 @@ import SwiftUI
 struct PDFExportWindow: View {
     @EnvironmentObject private var bookmarkStore: BookmarkStore
     @EnvironmentObject private var layoutStore: LayoutStore
+    @EnvironmentObject private var readingStates: ReadingStateStore
     @EnvironmentObject private var metadataStore: BookMetadataStore
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var preferences: AppPreferences
@@ -47,7 +48,7 @@ struct PDFExportWindow: View {
                     .onAppear {
                         viewModel = PDFExportViewModel(
                             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                            metadataStore: metadataStore, preferences: preferences,
+                            metadataStore: metadataStore, readingStates: readingStates, preferences: preferences,
                             collectionStore: collectionStore
                         )
                     }

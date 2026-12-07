@@ -21,6 +21,7 @@ struct ContentView: View {
     /// 書誌メタデータ。ツールバーのファイル名表示を登録済みのタイトル・著者に差し替えるため、
     /// ViewerView経由でViewerViewModelへ渡す。
     private var metadataStore: BookMetadataStore { UnobservedStores.required(unobservedStores.metadataStore) }
+    private var readingStates: ReadingStateStore { UnobservedStores.required(unobservedStores.readingStates) }
     private var collectionStore: CollectionStore { UnobservedStores.required(unobservedStores.collectionStore) }
     @EnvironmentObject private var favoriteLocations: FavoriteLocationStore
     /// 起動の調整役は購読のまま(2026-10-05 のコードレビュー)。ほかのウインドウで本を開く・閉じると知らせ(手前の本のウインドウと
@@ -1168,6 +1169,7 @@ struct ContentView: View {
         appState.bookmarkStore = bookmarkStore
         appState.layoutStore = layoutStore
         appState.metadataStore = metadataStore
+        appState.readingStates = readingStates
         appState.collectionStore = collectionStore
         // 「同じ本を二重に開かない」判定のため
         // (AppState.open(request:reusesExistingWindow:)参照)。
@@ -1392,7 +1394,7 @@ struct ContentView: View {
                 // それが揃うまでは、この分岐は前の本のまま(またはホームのまま)になる。
                 ViewerView(
                     book: shown.book, modelContext: modelContext, preferences: preferences,
-                    layoutStore: layoutStore, metadataStore: metadataStore,
+                    layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates,
                     preparedModel: shown.model,
                     // フルスクリーンのまま本を替えても、最初のフレームからフルスクリーンの配置で描く(ViewerView.isFullScreen)。
                     startsInFullScreen: appState.hostWindow?.styleMask.contains(.fullScreen) ?? false
@@ -1487,7 +1489,7 @@ struct ContentView: View {
         let rule = ViewerViewModel.recordingRule(bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: isPrivateWindow)
         return ViewerViewModel(
             book: book, modelContext: modelContext, preferences: preferences,
-            layoutStore: layoutStore, metadataStore: metadataStore,
+            layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates,
             skipsPersistence: rule.skipsPersistence,
             writesBackToStackNest: rule.writesBackToStackNest,
             // 「同じフォルダの画像をすべて開く」で着地したいページ。
@@ -1533,80 +1535,12 @@ struct ContentView: View {
         }
     }
 
-    /// 「起動時に前回開いていた本を自動的に開く」の実際の判定(performLaunchActionsIfNeeded
-    /// から呼ぶ)。前回終了時にアクティブだった画面/タブが表示していたファイルのURLを
-    /// LastActiveBookStoreから取得し、次の両方を満たす場合にだけそのURLを返す。
-    /// - まだ存在している(削除・移動されていない。LastActiveBookStore.resolve内で確認済み)
-    /// - 前回開いたときと中身が変わっていなさそう(BookReadingStateに記録済みの、更新日時・
-    ///   ファイルサイズの「指紋」と一致する。本の内容差し替え検知(ViewerViewModel.init参照)
-    ///   と同じ考え方だが、実際に本を読み込む前に判定したいため、ここでは読み込みを伴わない
-    ///   軽量なリソース情報だけで比較する)
-    /// どちらかを満たさない場合は復元を断念してnilを返す(ウェルカム画面のまま。エラーは
-    /// 表示しない)。
+    /// 「起動時に前回開いていた本を自動的に開く」の実際の判定(performLaunchActionsIfNeeded から呼ぶ)。中身は
+    /// `LastActiveBookStore.resolveIfUnchanged`(2026-12-08、保存データの読み書きの共通化の段 2 で、テストから入口を通して確かめられるよう取り出した。
+    /// 判定はそのまま)。
     private func resolveLastActiveBookURLIfUnchanged(_ recorded: LastActiveBookStore.Recorded) async -> URL? {
-        struct Probe: Sendable {
-            let url: URL
-            let modificationDate: Date?
-            let fileSize: Int64?
-        }
-        // 場所の割り出し・更新日時とサイズの読み取りは、メインの外で期限つき(performLaunchActionsIfNeeded のコメント)。
-        // 期限を過ぎたら開き直しをあきらめてホームのまま(後から開くと、ホームを触り始めた利用者の前で画面が替わる)。
-        // 場所は同定の記録のブックマークから共通の判定で求める(段 7。動いていれば付いていく、ゴミ箱の中・見つからない・未接続は開かない。
-        // 繋ぎに行かない)。段 7 より前の記録はブックマークを解く。
-        let material: StoredBookLocator.Material? = if case .path(let path) = recorded {
-            StoredBookLocator.material(forRecordedPath: path, records: appState.fileRecords)
-        } else { nil }
-        let probe: Probe?
-        do {
-            probe = try await FileIO.withDeadline(Self.lastActiveBookProbeLimit) {
-                await FileIO.perform { () -> Probe? in
-                    let located: URL?
-                    switch recorded {
-                    case .path:
-                        if let material, case .found(let url) = StoredBookLocator.locateNow(material, purpose: .background) {
-                            located = url
-                        } else {
-                            located = nil
-                        }
-                    case .legacyBookmark(let data):
-                        located = LastActiveBookStore.resolve(bookmarkData: data)
-                    }
-                    guard let url = located else { return nil }
-                    let didStartAccessing = url.startAccessingSecurityScopedResource()
-                    defer {
-                        if didStartAccessing {
-                            url.stopAccessingSecurityScopedResource()
-                        }
-                    }
-                    let resourceValues = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-                    return Probe(
-                        url: url,
-                        modificationDate: resourceValues?.contentModificationDate,
-                        fileSize: resourceValues?.fileSize.map(Int64.init)
-                    )
-                }
-            }
-        } catch {
-            return nil
-        }
-        guard let probe else { return nil }
-
-        let bookID = probe.url.path
-        // #Predicateでの絞り込みフェッチが、レイアウト変更直後などに0件を誤って返すことがある
-        // 不具合が実機で確認された(LayoutStore.pageOverrides(forBookID:)のコメント参照)ため、
-        // 絞り込み無しで全件取得してからSwift側でfilterする。
-        let allReadingStates = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        guard let state = allReadingStates.first(where: { $0.bookID == bookID }),
-              let recordedModificationDate = state.recordedSourceModificationDate else {
-            // 指紋の記録がまだない(初めて記録される、またはこの仕組みを導入する前の
-            // データ)場合は、比較のしようがないので復元してよいものとして扱う。
-            return probe.url
-        }
-        guard recordedModificationDate == probe.modificationDate,
-              state.recordedSourceFileSize == probe.fileSize else {
-            return nil
-        }
-        return probe.url
+        await LastActiveBookStore.resolveIfUnchanged(
+            recorded, fileRecords: appState.fileRecords, readingStates: readingStates, deadline: Self.lastActiveBookProbeLimit)
     }
 
     /// 起動時に「前回の本」を確かめるのを待つ長さ(resolveLastActiveBookURLIfUnchanged)。

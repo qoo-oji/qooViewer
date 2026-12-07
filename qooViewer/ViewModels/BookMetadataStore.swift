@@ -19,9 +19,9 @@ import QooMetaKit
 final class BookMetadataStore: ObservableObject {
     /// 保存先の部品(SwiftData ―― 全件の読み出しと、保存の失敗の記録。2026-12-07、保存データの読み書きの共通化の段 1)。
     private let storage: SwiftDataStorage
-    /// 共有の 1 つ(CLAUDE.md「SwiftData persistence」)。AppState が本を開いたときの読書位置の付け替えにも使う
-    /// (公開をやめるのは段 2 ―― 読書位置の窓口を作るとき。仕様の表 D の D-26)。
-    var modelContext: ModelContext { storage.context }
+    /// 共有の 1 つ(CLAUDE.md「SwiftData persistence」)。2026-12-08(段 2)まで公開していて、AppState が本を開いたときの読書位置の付け替えに
+    /// 借りていた(表 D の D-26)。今は読書位置の窓口(ReadingStateStore.relocate)。
+    private var modelContext: ModelContext { storage.context }
 
     /// この起動の間に利用者が消した行(「メタデータを削除」・保存データの削除)。スマートライブラリはこれを作り直さない
     /// (docs/07 の約束。2026-09-22 の監査: 以前は自分がこの起動中に書いた本しか覚えておらず、削除の知らせで走った集め直しが

@@ -66,6 +66,7 @@ struct FeatureTogglePersistenceTests {
             state.bookmarkStore = library.bookmarks
             state.layoutStore = library.layouts
             state.metadataStore = library.metadata
+        state.readingStates = library.readingStates
             // AppStores と同じく、コレクションのストアはライブラリ機能の ON/OFF に関わらず渡す(付け替えは止めない約束)。
             state.collectionStore = library.collections
             return state
@@ -76,7 +77,7 @@ struct FeatureTogglePersistenceTests {
             let book = try #require(state.currentBook, "\(flags) \(kind): 開けなかった")
             let viewer = ViewerViewModel(
                 book: book, modelContext: library.context, preferences: preferences,
-                layoutStore: library.layouts, metadataStore: library.metadata,
+                layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates,
                 skipsPersistence: false, usesDiskCaches: false
             )
             await viewer.settle()

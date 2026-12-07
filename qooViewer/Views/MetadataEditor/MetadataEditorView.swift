@@ -32,7 +32,8 @@ struct MetadataEditorWindow: View {
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.metadataGenerator) private var metadataGenerator
     @Environment(MetadataRulesStore.self) private var rulesStore
-    @Environment(\.modelContext) private var modelContext
+    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は読書位置のためだけに `@Environment(\.modelContext)` を読んでいた)。
+    @EnvironmentObject private var readingStates: ReadingStateStore
 
     @State private var model: MetadataEditorModel?
     /// ツールバーのボタンから、中身(MetadataEditorContent)が持つ確かめの窓・シートを出す頼み。
@@ -72,12 +73,12 @@ struct MetadataEditorWindow: View {
             .disabled(workspace == nil)
         }
         .frame(minWidth: 900, minHeight: 480)
-        .task { [metadataStore, bookmarkStore, layoutStore, collectionStore, folderAccess, metadataGenerator] in
+        .task { [metadataStore, bookmarkStore, layoutStore, collectionStore, folderAccess, metadataGenerator, readingStates] in
             let model = MetadataEditorModel(
                 metadataStore: metadataStore, rulesStore: rulesStore,
                 stores: .init(collectionStore: collectionStore, bookmarkStore: bookmarkStore,
                               layoutStore: layoutStore, metadataStore: metadataStore, folderAccess: folderAccess,
-                              generator: metadataGenerator, modelContext: modelContext),
+                              generator: metadataGenerator, readingStates: readingStates),
                 preferences: preferences)
             self.model = model
             await model.open()
@@ -108,7 +109,8 @@ final class MetadataEditorModel {
         let folderAccess: FolderAccessStore
         /// 並べる本と値の出どころ(メタデータ生成)。
         let generator: MetadataGenerator?
-        let modelContext: ModelContext
+        /// 読書位置の窓口(一覧の母体・保存データの削除。2026-12-08、段 2 ―― 以前は `ModelContext` を持っていた)。
+        let readingStates: ReadingStateStore
     }
 
     private(set) var workspace: MetadataWorkspace?

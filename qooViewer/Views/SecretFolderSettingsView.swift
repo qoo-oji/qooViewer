@@ -23,7 +23,8 @@ struct SecretFolderSettingsView: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     /// 見つからないシークレットフォルダ(段 5。印と「場所を指定…」)。
     @EnvironmentObject private var missingFolders: MissingFolderSettings
-    @Environment(\.modelContext) private var modelContext
+    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は読書位置のためだけに `@Environment(\.modelContext)` を読んでいた)。
+    @EnvironmentObject private var readingStates: ReadingStateStore
     @Environment(\.locale) private var locale
 
     /// フォルダごとの、保存データのある本(数え直すのは画面が出たとき・一覧が変わったとき・消したとき。描くたびには数えない)。
@@ -241,7 +242,7 @@ struct SecretFolderSettingsView: View {
         }
         let known = KnownBooks.collect(from: KnownBooks.Sources(
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, modelContext: modelContext
+            collectionStore: collectionStore, readingStates: readingStates
         ))
         var result: [String: [String]] = [:]
         for folder in folders {
@@ -258,7 +259,7 @@ struct SecretFolderSettingsView: View {
         let bookIDs = (savedBookIDsByFolder[folder] ?? []).filter { !openBookIDs.contains($0) }
         BookSavedDataEraser(
             collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, modelContext: modelContext
+            layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates
         ).deleteAllData(forBookIDs: bookIDs)
         recentFiles.remove(historyEntries(in: folder))
         recount()

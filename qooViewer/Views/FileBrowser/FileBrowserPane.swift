@@ -34,6 +34,7 @@ struct FileBrowserPane: View {
     private var bookmarkStore: BookmarkStore { UnobservedStores.required(unobservedStores.bookmarkStore) }
     private var layoutStore: LayoutStore { UnobservedStores.required(unobservedStores.layoutStore) }
     private var metadataStore: BookMetadataStore { UnobservedStores.required(unobservedStores.metadataStore) }
+    private var readingStates: ReadingStateStore { UnobservedStores.required(unobservedStores.readingStates) }
     /// アイコン表示の絵(`revision` と `includesVideo` を値でアイコン表示へ渡す。FileBrowserIconView のコメント)。
     @EnvironmentObject private var thumbnails: FileBrowserThumbnailProvider
     private var autoRenameStore: AutoRenameStore { UnobservedStores.required(unobservedStores.autoRenameStore) }
@@ -210,6 +211,7 @@ struct FileBrowserPane: View {
         actions.bookmarkStore = bookmarkStore
         actions.layoutStore = layoutStore
         actions.metadataStore = metadataStore
+        actions.readingStates = readingStates
         actions.autoRenameStore = autoRenameStore
         actions.autoRenameService = autoRenameService
         actions.smartLibraryStore = smartLibraryStore

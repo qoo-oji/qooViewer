@@ -73,3 +73,81 @@ enum LastActiveBookStore {
         return url
     }
 }
+
+extension LastActiveBookStore {
+    /// 「起動時に前回開いていた本を自動的に開く」の実際の判定(ContentView.performLaunchActionsIfNeeded から呼ぶ ――
+    /// 2026-12-08、段 2 で ContentView から取り出した)。前回終了時にアクティブだった画面/タブが表示していたファイルのURLを
+    /// LastActiveBookStoreから取得し、次の両方を満たす場合にだけそのURLを返す。
+    /// - まだ存在している(削除・移動されていない。LastActiveBookStore.resolve内で確認済み)
+    /// - 前回開いたときと中身が変わっていなさそう(BookReadingStateに記録済みの、更新日時・
+    ///   ファイルサイズの「指紋」と一致する。本の内容差し替え検知(ViewerViewModel.init参照)
+    ///   と同じ考え方だが、実際に本を読み込む前に判定したいため、ここでは読み込みを伴わない
+    ///   軽量なリソース情報だけで比較する)
+    /// どちらかを満たさない場合は復元を断念してnilを返す(ウェルカム画面のまま。エラーは
+    /// 表示しない)。
+    @MainActor
+    static func resolveIfUnchanged(
+        _ recorded: Recorded, fileRecords: FileRecordStore?, readingStates: ReadingStateStore, deadline: Duration
+    ) async -> URL? {
+        struct Probe: Sendable {
+            let url: URL
+            let modificationDate: Date?
+            let fileSize: Int64?
+        }
+        // 場所の割り出し・更新日時とサイズの読み取りは、メインの外で期限つき(performLaunchActionsIfNeeded のコメント)。
+        // 期限を過ぎたら開き直しをあきらめてホームのまま(後から開くと、ホームを触り始めた利用者の前で画面が替わる)。
+        // 場所は同定の記録のブックマークから共通の判定で求める(段 7。動いていれば付いていく、ゴミ箱の中・見つからない・未接続は開かない。
+        // 繋ぎに行かない)。段 7 より前の記録はブックマークを解く。
+        let material: StoredBookLocator.Material? = if case .path(let path) = recorded {
+            StoredBookLocator.material(forRecordedPath: path, records: fileRecords)
+        } else { nil }
+        let probe: Probe?
+        do {
+            probe = try await FileIO.withDeadline(deadline) {
+                await FileIO.perform { () -> Probe? in
+                    let located: URL?
+                    switch recorded {
+                    case .path:
+                        if let material, case .found(let url) = StoredBookLocator.locateNow(material, purpose: .background) {
+                            located = url
+                        } else {
+                            located = nil
+                        }
+                    case .legacyBookmark(let data):
+                        located = resolve(bookmarkData: data)
+                    }
+                    guard let url = located else { return nil }
+                    let didStartAccessing = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if didStartAccessing {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    let resourceValues = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                    return Probe(
+                        url: url,
+                        modificationDate: resourceValues?.contentModificationDate,
+                        fileSize: resourceValues?.fileSize.map(Int64.init)
+                    )
+                }
+            }
+        } catch {
+            return nil
+        }
+        guard let probe else { return nil }
+
+        let bookID = probe.url.path
+        // 読書位置の窓口の写しから(全件を読んで Swift の側で選ぶのは窓口の中 ―― 2026-12-08、段 2。表 D の D-13)。
+        guard let state = readingStates.value(forBookID: bookID),
+              let recordedModificationDate = state.recordedSourceModificationDate else {
+            // 指紋の記録がまだない(初めて記録される、またはこの仕組みを導入する前の
+            // データ)場合は、比較のしようがないので復元してよいものとして扱う。
+            return probe.url
+        }
+        guard recordedModificationDate == probe.modificationDate,
+              state.recordedSourceFileSize == probe.fileSize else {
+            return nil
+        }
+        return probe.url
+    }
+}

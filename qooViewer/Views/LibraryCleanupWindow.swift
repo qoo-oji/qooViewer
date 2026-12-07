@@ -18,7 +18,8 @@ struct LibraryCleanupWindow: View {
     @EnvironmentObject private var metadataStore: BookMetadataStore
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var folderAccess: FolderAccessStore
-    @Environment(\.modelContext) private var modelContext
+    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は読書位置のためだけに `@Environment(\.modelContext)` を読んでいた)。
+    @EnvironmentObject private var readingStates: ReadingStateStore
 
     @State private var viewModel: LibraryCleanupViewModel?
 
@@ -36,7 +37,7 @@ struct LibraryCleanupWindow: View {
                             layoutStore: layoutStore,
                             metadataStore: metadataStore,
                             folderAccess: folderAccess,
-                            modelContext: modelContext
+                            readingStates: readingStates
                         )
                     }
             }

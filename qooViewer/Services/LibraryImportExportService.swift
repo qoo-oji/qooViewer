@@ -42,9 +42,9 @@ enum LibraryImportExportService {
     /// レイアウトの編集」など、これらに用の無い画面の呼び出しをそのままにしておくため。
     @MainActor
     struct BackupStores {
-        /// 読書位置(`BookReadingState`)は専用のストアを持たず、共有の `ModelContext` から直に読む
-        /// (`QooViewerApp.modelContainer.mainContext`。CLAUDE.md: 別の `ModelContext` を作らないこと)。
-        var modelContext: ModelContext
+        /// 読書位置の窓口(2026-12-08、保存データの読み書きの共通化の段 2 ―― 以前は窓口が無く、共有の `ModelContext` から直に読み書きしていた。
+        /// 表 D の D-23)。
+        var readingStates: ReadingStateStore
         var smartLibrary: SmartLibraryStore
         var favoriteLocations: FavoriteLocationStore
         var autoRename: AutoRenameStore
@@ -117,7 +117,7 @@ enum LibraryImportExportService {
         if let backupStores {
             if selection.includeReadingStates {
                 file.readingStates = exportReadingStates(
-                    modelContext: backupStores.modelContext, records: layoutStore.fileRecords
+                    readingStates: backupStores.readingStates, records: layoutStore.fileRecords
                 )
             }
             if selection.includeSmartLibrary {
@@ -145,10 +145,9 @@ enum LibraryImportExportService {
     /// 行が覚えている値を使い、無ければその場で実ファイルから取っていた)。識別子が無くても bookID(パス)で書き出す ――
     /// メタデータと同じで、実ファイルが今そこに無くても書き出せることに意味がある。
     private static func exportReadingStates(
-        modelContext: ModelContext, records: FileRecordStore?
+        readingStates: ReadingStateStore, records: FileRecordStore?
     ) -> [ExportedBookReadingState] {
-        let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        return states.map { state in
+        return readingStates.exportValues().map { state in
             let identifier = exportIdentifier(forBookID: state.bookID, records: records)
             return ExportedBookReadingState(
                 bookID: state.bookID,
@@ -697,7 +696,7 @@ enum LibraryImportExportService {
         if let backupStores {
             if let states = file.readingStates, policies.readingStates != .ignore {
                 await applyReadingStates(
-                    states, policy: policies.readingStates, modelContext: backupStores.modelContext,
+                    states, policy: policies.readingStates, readingStates: backupStores.readingStates,
                     bookmarkStore: bookmarkStore, layoutStore: layoutStore,
                     summary: &summary
                 )
@@ -766,6 +765,8 @@ enum LibraryImportExportService {
     private static func yieldPeriodically(_ index: Int) async -> Bool {
         guard index > 0, index.isMultiple(of: 200) else { return false }
         try? await Task.sleep(for: .milliseconds(1))
+        // 待ちの口(テストのための口。差し込まれていなければ素通り ―― WaitGate の型コメント)。
+        await WaitGate.pass(.importYield)
         return true
     }
 
@@ -794,33 +795,32 @@ enum LibraryImportExportService {
     /// - overwrite: 同じ本の既存の行を書き替える。
     /// - merge: まだ読書位置を持っていない本にだけ入れる。
     private static func applyReadingStates(
-        _ entries: [ExportedBookReadingState], policy: ImportPolicy, modelContext: ModelContext,
+        _ entries: [ExportedBookReadingState], policy: ImportPolicy, readingStates: ReadingStateStore,
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
         summary: inout ImportSummary
     ) async {
-        func fetchByBookID() -> [String: BookReadingState] {
-            let existing = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-            return Dictionary(existing.map { ($0.bookID, $0) }, uniquingKeysWith: { first, _ in first })
-        }
         // 他のカテゴリと同じく、同定の記録の番号での照合を優先する(移動後でパスが変わっていても引き継げる)。場所はまとめて
         // FileIO の上で(`locateAll`)、見つけた本は記録へ登録する。リンク・ゴミ箱の中の本の読書位置は読み込まない(段 8)。
         let records = layoutStore.fileRecords
+        // 場所を探す間(W1)と途中で譲る間(W2)に本が動いたら、移った先の本の ID へ書く(点検表 D8 の K4 ―― F7。2026-12-08、段 2。以前は待つ前に
+        // 見つけたパスへ書き、付け替えの後に古いパスへ読書位置の行を作った)。
+        let relocations = BookRelocationLog()
         let located = await locateAll(entries.map {
             locatorMaterial(bookID: $0.bookID, inodeNumber: $0.inodeNumber, volumeUUID: $0.volumeUUID, records: records)
         }, registers: true)
         register(located, in: records)
-        var byBookID = fetchByBookID()
+        /// 上書きで表示設定(読み方向・見開き)が変わった本(保存の後に「最後に表示していた向き」の知らせを出す ―― V2)。
+        var displayChangedBookIDs: [String] = []
         for (index, entry) in entries.enumerated() {
             if await yieldPeriodically(index) {
-                // 譲っている間の書き込みを残すため、ここまでの分を保存してから取り直す。
-                try? modelContext.save()
-                byBookID = fetchByBookID()
+                // 譲っている間の書き込みを残すため、ここまでの分を保存する(窓口の写しは譲っている間の窓口の書き込みも持つので、取り直しは要らない)。
+                readingStates.saveImported()
             }
             if case .refused = located[index] {
                 summary.readingStatesRefusedBooks += 1
                 continue
             }
-            let bookID = located[index].url.map { MountTable.normalized($0.path) } ?? entry.bookID
+            let bookID = relocations.current(located[index].url.map { MountTable.normalized($0.path) } ?? entry.bookID)
             // フォルダの本のページの鍵は絶対パスなので、本が別のパスで見つかったら鍵も付け替える(PageKeyRelocation。ブックマーク・
             // レイアウトの取り込みと同じ。2026-09-23 の 3 回目の監査の低 ―― 以前はそのまま写し、ページ番号へ落ちていた)。
             let lastPageKey = entry.lastPageKey.map {
@@ -829,36 +829,24 @@ enum LibraryImportExportService {
             // ページ番号は書かれた値をそのまま信じない(手で直した・壊れた JSON。Int.max がスマートライブラリの進み具合の計算で
             // 溢れた ―― 2026-10-25 のハング・クラッシュの監査 #7)。0 以上、ページ数が分かればその範囲へ丸める。
             let lastPageIndex = Self.clampedPageIndex(entry.lastPageIndex, pageCount: entry.recordedPageCount)
-            if let row = byBookID[bookID] {
-                guard policy == .overwrite else { continue }
-                row.lastPageIndex = lastPageIndex
-                row.lastPageKey = lastPageKey
-                row.displayModeRaw = entry.displayMode
-                row.readingDirectionRaw = entry.readingDirection
-                row.scalingModeRaw = entry.scalingMode
-                row.updatedAt = entry.updatedAt
-                row.recordedPageCount = entry.recordedPageCount
-                row.recordedSourceModificationDate = entry.recordedSourceModificationDate
-                row.recordedSourceFileSize = entry.recordedSourceFileSize
-                row.isAtLastPage = entry.isAtLastPage ?? false
-            } else {
-                let row = BookReadingState(bookID: bookID, lastPageIndex: lastPageIndex,
-                                           lastPageKey: lastPageKey)
-                // 生の rawValue で写す(知らない値でも落とさない。読む側が既定へ落とす)。
-                row.displayModeRaw = entry.displayMode
-                row.readingDirectionRaw = entry.readingDirection
-                row.scalingModeRaw = entry.scalingMode
-                row.updatedAt = entry.updatedAt
-                row.recordedPageCount = entry.recordedPageCount
-                row.recordedSourceModificationDate = entry.recordedSourceModificationDate
-                row.recordedSourceFileSize = entry.recordedSourceFileSize
-                row.isAtLastPage = entry.isAtLastPage ?? false
-                modelContext.insert(row)
-                byBookID[bookID] = row
-            }
+            // 生の rawValue で写す(知らない値でも落とさない。読む側が既定へ落とす)。
+            var value = ReadingStateStore.Value(bookID: bookID, lastPageIndex: lastPageIndex, lastPageKey: lastPageKey,
+                                                updatedAt: entry.updatedAt)
+            value.displayModeRaw = entry.displayMode
+            value.readingDirectionRaw = entry.readingDirection
+            value.scalingModeRaw = entry.scalingMode
+            value.recordedPageCount = entry.recordedPageCount
+            value.recordedSourceModificationDate = entry.recordedSourceModificationDate
+            value.recordedSourceFileSize = entry.recordedSourceFileSize
+            value.isAtLastPage = entry.isAtLastPage ?? false
+            // 行があれば上書きのときだけその場で書き換え(開いているビューアは気づかず次のページ送りで位置を書き戻す ―― 表 B の E8 上書き)、無ければ作る。
+            let applied = readingStates.applyImported(value, overwrite: policy == .overwrite)
+            guard applied.written else { continue }
+            if applied.displayChanged { displayChangedBookIDs.append(bookID) }
             summary.readingStatesImportedBooks += 1
         }
-        try? modelContext.save()
+        readingStates.saveImported()
+        for bookID in displayChangedBookIDs { readingStates.noteDisplaySettingsChanged(forBookID: bookID) }
     }
 
     // MARK: - 書誌メタデータの取り込み

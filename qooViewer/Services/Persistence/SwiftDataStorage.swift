@@ -22,6 +22,8 @@ final class SwiftDataStorage {
 
     /// 直近の保存が失敗したときの文(成功で nil に戻る)。画面には出さない ―― Console.app で「qooViewer」を検索すると同じ文が見つかる。
     private(set) var lastSaveErrorMessage: String?
+    /// 保存した回数(**テストのための口**。まとめて扱う経路が保存 1 回で済んでいるか・途中で譲るたびに保存しているかを数える。2026-12-08、段 2)。
+    private(set) var saveCount = 0
 
     init(context: ModelContext, ownerName: String) {
         self.context = context
@@ -55,6 +57,7 @@ final class SwiftDataStorage {
     /// (一括削除の 1 つ目が失敗したら残りも消さない ―― 今の `LayoutStore.deleteAllLayoutData` の形)。
     @discardableResult
     func saveAfter(_ operation: @autoclosure () -> String, _ changes: () throws -> Void) -> Bool {
+        saveCount += 1
         do {
             try changes()
             try context.save()

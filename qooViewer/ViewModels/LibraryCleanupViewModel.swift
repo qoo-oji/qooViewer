@@ -95,7 +95,8 @@ final class LibraryCleanupViewModel: ObservableObject {
     private let layoutStore: LayoutStore
     private let metadataStore: BookMetadataStore
     private let folderAccess: FolderAccessStore
-    private let modelContext: ModelContext
+    /// 読書位置の窓口(2026-12-08、段 2 ―― 以前は共有の `ModelContext` を受け取って数え上げ・削除役へ渡していた)。
+    private let readingStates: ReadingStateStore
 
     /// 絞り込み前の全行。
     private var allRows: [Row] = []
@@ -106,14 +107,14 @@ final class LibraryCleanupViewModel: ObservableObject {
         layoutStore: LayoutStore,
         metadataStore: BookMetadataStore,
         folderAccess: FolderAccessStore,
-        modelContext: ModelContext
+        readingStates: ReadingStateStore
     ) {
         self.collectionStore = collectionStore
         self.bookmarkStore = bookmarkStore
         self.layoutStore = layoutStore
         self.metadataStore = metadataStore
         self.folderAccess = folderAccess
-        self.modelContext = modelContext
+        self.readingStates = readingStates
         reload()
     }
 
@@ -134,7 +135,7 @@ final class LibraryCleanupViewModel: ObservableObject {
     func reload() {
         var bookIDs = KnownBooks.collect(from: KnownBooks.Sources(
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, modelContext: modelContext
+            collectionStore: collectionStore, readingStates: readingStates
         ), includingMetadata: false)
         bookIDs.formUnion(metadataStore.registeredBookIDs.filter(hasUserMetadata))
 
@@ -360,7 +361,7 @@ final class LibraryCleanupViewModel: ObservableObject {
     func deleteAllData(forBookIDs bookIDs: [String]) {
         BookSavedDataEraser(
             collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, modelContext: modelContext
+            layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStates
         ).deleteAllData(forBookIDs: bookIDs)
         // 消した本の実在判定の結果は用済み。残しておくと、同じパスの本が後からまた
         // 現れたときに古い判定を引き継いでしまう。

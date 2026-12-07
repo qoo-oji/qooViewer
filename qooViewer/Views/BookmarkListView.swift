@@ -181,6 +181,8 @@ struct BookmarkEditorView: View {
     @Environment(\.dataUndoStack) private var dataUndo
     @ObservedObject var bookmarkStore: BookmarkStore
     @ObservedObject var layoutStore: LayoutStore
+    /// 読書位置の窓口(右ペインの「最後に表示していた向き」へ渡すだけ。何も publish しない。2026-12-08、段 2)。
+    @EnvironmentObject private var readingStates: ReadingStateStore
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
     @EnvironmentObject private var preferences: AppPreferences
 
@@ -817,6 +819,7 @@ struct BookmarkEditorView: View {
                         bookID: bookID,
                         bookmarkStore: bookmarkStore,
                         layoutStore: layoutStore,
+                        readingStates: readingStates,
                         preferences: preferences,
                         // 左ペインの絞り込み(bookFilter)と一致させる(applyInitialFocus参照。
                         // ユーザー報告: お気に入りメニューから「ブックマークの編集」を呼び出すと
@@ -1496,6 +1499,7 @@ private struct BookmarkDetailPane: View {
         bookID: String,
         bookmarkStore: BookmarkStore,
         layoutStore: LayoutStore,
+        readingStates: ReadingStateStore,
         preferences: AppPreferences,
         initialPageFilter: EditorPageFilter,
         renamingBookmark: Binding<Bookmark?>,
@@ -1524,7 +1528,8 @@ private struct BookmarkDetailPane: View {
         _pageFilter = State(initialValue: initialPageFilter)
         _viewModel = StateObject(
             wrappedValue: BookLayoutEditorViewModel(
-                bookID: bookID, layoutStore: layoutStore, preferences: preferences, bookmarkStore: bookmarkStore
+                bookID: bookID, layoutStore: layoutStore, readingStates: readingStates, preferences: preferences,
+                bookmarkStore: bookmarkStore
             )
         )
     }

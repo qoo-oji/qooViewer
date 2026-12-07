@@ -41,6 +41,7 @@ struct QooViewerApp: App {
     private var bookmarkStore: BookmarkStore { stores.bookmarkStore }
     private var layoutStore: LayoutStore { stores.layoutStore }
     private var metadataStore: BookMetadataStore { stores.metadataStore }
+    private var readingStateStore: ReadingStateStore { stores.readingStateStore }
     private var metadataRulesStore: MetadataRulesStore { stores.metadataRulesStore }
     private var secretFolderStore: SecretFolderStore { stores.secretFolderStore }
     private var collectionStore: CollectionStore { stores.collectionStore }
@@ -704,6 +705,7 @@ struct QooViewerApp: App {
             .environmentObject(stores.missingFolderSettings)
             .environmentObject(bookmarkStore)
             .environmentObject(layoutStore)
+            .environmentObject(readingStateStore)
             .environmentObject(metadataStore)
             .environmentObject(collectionStore)
             .environmentObject(collectionCoverExtractor)
@@ -728,7 +730,8 @@ struct QooViewerApp: App {
     private var unobservedStores: UnobservedStores {
         UnobservedStores(
             collectionStore: collectionStore, coverExtractor: collectionCoverExtractor, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, recentFiles: recentFiles, folderAccess: folderAccess,
+            layoutStore: layoutStore, metadataStore: metadataStore, readingStates: readingStateStore,
+            recentFiles: recentFiles, folderAccess: folderAccess,
             launchCoordinator: launchCoordinator, autoRenameStore: autoRenameStore, autoRenameService: autoRenameService,
             smartLibraryStore: smartLibraryStore, secretFolderStore: secretFolderStore,
             networkServers: stores.networkServers
@@ -1855,6 +1858,7 @@ struct QooViewerApp: App {
                 // bookmarkStore/modelContainerを渡す。
                     .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                 // 「シークレットフォルダ」(2026-10-03)。一覧と、フォルダの中に残っている保存データ・履歴の削除。
                 .environmentObject(secretFolderStore)
                 .environmentObject(stores.missingFolderSettings)
@@ -1914,6 +1918,7 @@ struct QooViewerApp: App {
                 .ownsDataUndoStack()
                 .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                 .environmentObject(launchCoordinator)
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)
@@ -1944,6 +1949,7 @@ struct QooViewerApp: App {
                 .environment(\.metadataGenerator, stores.metadataGenerator)
                 .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                     .environmentObject(collectionStore)
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)
@@ -1988,6 +1994,7 @@ struct QooViewerApp: App {
             EpubExportWindow()
                 .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                 .environmentObject(metadataStore)
                 .environmentObject(collectionStore)
                 .environmentObject(preferences)
@@ -2006,6 +2013,7 @@ struct QooViewerApp: App {
             PDFExportWindow()
                 .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                 .environmentObject(metadataStore)
                 .environmentObject(collectionStore)
                 .environmentObject(preferences)
@@ -2024,6 +2032,7 @@ struct QooViewerApp: App {
             CbzExportWindow()
                 .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                 .environmentObject(metadataStore)
                 .environmentObject(collectionStore)
                 .environmentObject(preferences)
@@ -2044,6 +2053,7 @@ struct QooViewerApp: App {
             LibraryExportWindow()
                     .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                 .environmentObject(metadataStore)
                 .environmentObject(collectionStore)
                 .environmentObject(smartLibraryStore)
@@ -2068,6 +2078,7 @@ struct QooViewerApp: App {
             LibraryImportWindow()
                     .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                 .environmentObject(metadataStore)
                 .environmentObject(collectionStore)
                 .environmentObject(collectionCoverExtractor)
@@ -2095,6 +2106,7 @@ struct QooViewerApp: App {
         ) {
             ShelfCoverExportWindow()
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)
                 .environment(\.locale, locale)
@@ -2113,6 +2125,7 @@ struct QooViewerApp: App {
                 .environmentObject(metadataStore)
                 .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                     .environmentObject(collectionStore)
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)
@@ -2130,6 +2143,7 @@ struct QooViewerApp: App {
             LibraryCleanupWindow()
                     .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
+                .environmentObject(readingStateStore)
                 .environmentObject(metadataStore)
                 .environmentObject(collectionStore)
                 .environmentObject(folderAccess)

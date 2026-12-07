@@ -100,7 +100,7 @@ struct PageKeyRelocationTests {
 
         let relocator = BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context
+            metadataStore: library.metadata, collectionStore: library.collections, readingStates: library.readingStates
         )
         let moved = temporary.file("book-b")
         try FileManager.default.moveItem(at: original, to: moved)

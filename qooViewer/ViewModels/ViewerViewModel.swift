@@ -213,15 +213,20 @@ final class ViewerViewModel: ObservableObject {
     /// この本のbookID(book.idと同じ値)。`book`は@Published(MainActor隔離)のため
     /// nonisolatedなdeinitから読めない。開いている本の一覧(openBookIDs)から外すためだけの控え。
     private let openBookRegistryID: String
-    /// この本の読書状態。通常はSwiftDataに挿入済みの行(変更は自動保存の対象)だが、
-    /// skipsPersistenceのときは**どのModelContextにも挿入しない**独立した
-    /// インスタンス。ModelContextの自動保存はコンテキストに属するオブジェクトだけを書くので、
-    /// 挿入しなければ好きに書き換えても何も残らない(persistStateのガードと二重の安全策)。
-    private let readingState: BookReadingState
+    /// 読書位置の窓口(2026-12-08、保存データの読み書きの共通化の段 2。以前はこのクラスが `BookReadingState` の行を直に読み書きしていた ―― 表 D の D-2〜D-12)。
+    private let readingStates: ReadingStateStore
+    /// この本の読書位置の書き口(窓口が握る行)。**skipsPersistence のときは nil**(シークレットウインドウ・記録を残さない本は行に触れない)。
+    private let readingStateHandle: ReadingStateStore.Handle?
+    /// skipsPersistence のときの読書位置(どこにも入れない値の写し。保存済みの値があればそれを初期値に写したもの)。書いても何も残らない。
+    private var ephemeralReadingState: ReadingStateStore.Value
+    /// 今の読書位置の値(書き口があれば窓口の行から、無ければ写しから)。**readingStateDiscarded の後は読まない**(消した行を読むと落ちうる)。
+    private var readingStateValue: ReadingStateStore.Value {
+        readingStateHandle?.value ?? ephemeralReadingState
+    }
     /// 書き出し後の後始末(環境設定「レイアウト」の「保存データ: 削除」)で、この本の
     /// 読書位置(BookReadingState)をDBから削除したかどうか。
     ///
-    /// 削除した行を`readingState`はまだ参照し続けているため、以後そこへ書き込んではいけない
+    /// 削除した行を書き口(`readingStateHandle`)はまだ握り続けているため、以後そこへ書き込んではいけない
     /// (SwiftDataでは削除済みのオブジェクトへの書き込みは未定義で、実行時に落ちうる)。
     /// この本を開いたまま「保存データを削除」した場合、ページを送るたびに`persistState()`が
     /// 走るので、そこを止めるための番人。`skipsPersistence`と実質同じ意味になるが、あちらは
@@ -424,8 +429,9 @@ final class ViewerViewModel: ObservableObject {
     /// 通過ページを一瞬だけ表示する間隔。短すぎると目に映らず、長すぎるとページ数が
     /// 多いときにもたついて見えるため、この程度が体感上ちょうどよい値。
     private let pageFlipFrameDuration: UInt64 = 10_000_000 // 0.01秒
-    /// SwiftDataへの実際の保存(ディスクI/O)をまとめて行うためのデバウンス用タスク。
-    private var saveDebounceTask: Task<Void, Never>?
+    /// この窓が読書位置の保存のまとめを予約したか(まとめの保存そのものは窓口が持つ ―― ReadingStateStore.scheduleSave。閉じるときの確定
+    /// `flushPendingSave` は、この窓が予約していたときだけ窓口に確定させる。以前はこの窓のデバウンスのタスクの有無で決めていた)。
+    private var hasScheduledSave = false
     /// layoutDataDidChange通知によるreloadLayoutDataをまとめるためのデバウンス用タスク。
     ///
     /// 経緯: 1回のレイアウト操作(setPageLayout等)は、LayoutStoreの書き込みによる通知と、
@@ -474,8 +480,8 @@ final class ViewerViewModel: ObservableObject {
     ///   プロセスで 1 つの登録簿に試験の役を残さない ―― 部品 0.2.0 で渡せるようになった)。
     init(
         book incomingBook: MangaBook, modelContext: ModelContext, preferences: AppPreferences,
-        layoutStore: LayoutStore, metadataStore: BookMetadataStore, skipsPersistence: Bool = false,
-        writesBackToStackNest: Bool = false, stackNestProgressRegistry: StackNestProgressRegistry? = nil,
+        layoutStore: LayoutStore, metadataStore: BookMetadataStore, readingStates: ReadingStateStore,
+        skipsPersistence: Bool = false, writesBackToStackNest: Bool = false, stackNestProgressRegistry: StackNestProgressRegistry? = nil,
         usesDiskCaches: Bool? = nil, diskCaches: BookDiskCaches = .shared,
         initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil
     ) {
@@ -483,6 +489,7 @@ final class ViewerViewModel: ObservableObject {
         self.preferences = preferences
         self.layoutStore = layoutStore
         self.metadataStore = metadataStore
+        self.readingStates = readingStates
         #if DEBUG
         DebugLiveInstances.didCreate("ViewerViewModel")
         #endif
@@ -641,33 +648,14 @@ final class ViewerViewModel: ObservableObject {
         // レイアウト側の判定(LayoutStore.checkContentReplacement)も除外前の本で数えている。
         // 指紋そのもの(currentFingerprint)は init の冒頭で取ったもの(レイアウト側と共有。そちらのコメント)。
 
-        // #Predicate<BookReadingState> { $0.bookID == bookID }による絞り込みフェッチが、
-        // レイアウト変更直後などに0件を誤って返すことがある不具合が実機で確認された
-        // (LayoutStore.pageOverrides(forBookID:)のコメント参照。キャプチャしたローカル変数名が
-        // モデル側プロパティ名と同名であることが関係している可能性が高い)。同じ問題を避けるため、
-        // 絞り込み無しで全件取得してからSwift側でfilterする。
-        //
-        // 表示の切り替えの監査の 13(2026-09-27): 全件(上限は環境設定の保持冊数、最大 2,000)を毎回読むのをやめ、まず絞り込み
-        // フェッチで引き、**見つからなかったときだけ**従来どおり全件から探す。記録されている不具合は「0 件を誤って返す」なので、
-        // 0 件なら全件で確かめ直せば結果は以前と変わらない。見つかった行も Swift 側で bookID を確かめ直す(別の行が当たった報告も
-        // ある ―― LayoutStore.pageOverride(forBookID:pageKey:) のコメント)。キャプチャする変数はモデルのプロパティと同じ名前に
-        // しない(上の疑いのとおり)。読み直す本(2 度目以降)はほぼこの 1 件で済み、初めて開く本だけが以前と同じ全件になる。
-        let readingStateBookID = bookID
-        let narrowedReadingStates = (try? modelContext.fetch(FetchDescriptor<BookReadingState>(
-            predicate: #Predicate { $0.bookID == readingStateBookID }
-        ))) ?? []
-        let fetchedState = narrowedReadingStates.first { $0.bookID == bookID }
-            ?? ((try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []).first { $0.bookID == bookID }
+        // 読書位置の取り出しは窓口の開くときの取り出し(絞り込み → 見つからなければ全件 ―― ReadingStateStore.openingHandle のコメント。表示の切り替えの
+        // 監査の 13、2026-09-27)。
+        let fetchedHandle = readingStates.openingHandle(forBookID: bookID)
+        let fetchedState = fetchedHandle?.value
         // recordedPageCountがnilなのは、この指紋の仕組みを導入する前に保存された古いデータ
         // (まだ比較のしようがない)ということなので、その場合は「差し替えなし」として扱う
         // (ContentFingerprint.looksReplaced内で判定)。
-        let recordedFingerprint = fetchedState.map {
-            ContentFingerprint.Recorded(
-                pageCount: $0.recordedPageCount,
-                modificationDate: $0.recordedSourceModificationDate,
-                fileSize: $0.recordedSourceFileSize
-            )
-        }
+        let recordedFingerprint = fetchedState?.recordedFingerprint
         // 1.71 までに記録された行は除外を当てた後の枚数を持っている。その枚数とも一致すれば同じ本とみなす(下で除外前の
         // 枚数に記録し直す)。これが無いと、除外のある本はこの版へ上げた直後に一度だけ同じ誤判定で消えてしまう。
         var comparableFingerprint = currentFingerprint
@@ -680,7 +668,7 @@ final class ViewerViewModel: ObservableObject {
         // 「以前から読んでいる本」として扱ってよいのは、データが見つかり、かつ中身が
         // 差し替えられていないと判断できた場合だけ。差し替えられていた場合は、古い読書状態と
         // ブックマークを削除し、初めて開く本として扱う(以下のisReturningToKnownBook参照)。
-        let existingState: BookReadingState? = (fetchedState != nil && !contentLooksReplaced) ? fetchedState : nil
+        let existingState: ReadingStateStore.Value? = (fetchedState != nil && !contentLooksReplaced) ? fetchedState : nil
         let isReturningToKnownBook = existingState != nil
         // StackNest の参照ファイルの本は、StackNest で読んでいたページ(参照ファイルの startPage)から開く(形式の文書「What we ask
         // of viewers」)。initialPageID と同じく再開の確認は出さない。呼び出し側の指定(「同じフォルダの画像をすべて開く」)・隣の本の
@@ -690,15 +678,16 @@ final class ViewerViewModel: ObservableObject {
         let initialPageID = initialPageID
             ?? (initialEdge == nil ? Self.stackNestStartPageID(for: incomingBook) : nil)
 
-        let state: BookReadingState
+        var state: ReadingStateStore.Value
+        /// 書き口(シークレットウインドウ・記録を残さない本は nil)。
+        var handle: ReadingStateStore.Handle?
         /// 読書状態を新しく作った(件数が増えた)ので、保持冊数の上限による整理が要るか(下の else のコメント)。
         var prunesTrackedBooksAfterFirstSpread = false
         if skipsPersistence {
             // シークレットウインドウ: DBの行には一切触れない。保存済みの読書位置・表示設定が
-            // あればそれを初期値として**コピー**した、どのコンテキストにも属さないインスタンスを
-            // 使う(readingStateのコメント参照)。差し替えの疑いがある行の削除も、件数上限による
-            // 古い本の整理(LibraryDataPruner)も行わない。
-            state = BookReadingState(
+            // あればそれを初期値として**写した**値(ephemeralReadingState)を使う。差し替えの疑いがある行の削除も、
+            // 件数上限による古い本の整理も行わない。
+            state = ReadingStateStore.Value(
                 bookID: bookID,
                 lastPageIndex: existingState?.lastPageIndex ?? 0,
                 // 鍵も一緒に写す。落とすと、実効順で記録されたlastPageIndexが下の鍵変換で
@@ -708,8 +697,9 @@ final class ViewerViewModel: ObservableObject {
                 readingDirection: existingState?.readingDirection ?? preferences.defaultReadingDirection,
                 scalingMode: existingState?.scalingMode ?? preferences.defaultScalingMode
             )
-        } else if let existingState {
-            state = existingState
+        } else if existingState != nil, let fetchedHandle {
+            handle = fetchedHandle
+            state = fetchedHandle.value
         } else {
             // 中身が差し替わっていると判断した本から引き継ぐ表示の設定(読み方向・見開き/単ページ・拡大縮小)。
             var carriedOver: (displayMode: DisplayMode, readingDirection: ReadingDirection, scalingMode: ScalingMode)?
@@ -732,7 +722,6 @@ final class ViewerViewModel: ObservableObject {
                     deletedBookmarkBookID = bookmark.bookID
                     didDeleteBookmarksOnOpen = true
                 }
-                modelContext.delete(fetchedState)
                 // 消したことを知らせる(2026-09-25 の監査で見つけた漏れ)。ブックマークの編集ウインドウの一覧(BookmarkStore)は
                 // 知らせで読み直すので、知らせないと消した行を持ち続けた(SwiftData の消した行を読むと落ちうる)。初期化の途中なので
                 // 自分(object)は渡さず、次のコマで出す(このビューアの購読はまだ無く、出す頃には行の削除も確定している)。
@@ -743,16 +732,25 @@ final class ViewerViewModel: ObservableObject {
                     }
                 }
             }
-            // readingDirectionは、BookReadingState.initのデフォルト引数(右開き固定)に頼らず、
+            // readingDirectionは、値の既定(右開き固定)に頼らず、
             // 環境設定の既定読み方向(「本を開く」の「読み方向の既定」。既定は表示言語に合わせる。
             // 設計コンセプト11.1節、AppPreferences.defaultReadingDirectionSetting参照)を明示的に渡す。
-            state = BookReadingState(
+            let initial = ReadingStateStore.Value(
                 bookID: bookID,
                 displayMode: carriedOver?.displayMode ?? preferences.defaultDisplayMode,
                 readingDirection: carriedOver?.readingDirection ?? preferences.defaultReadingDirection,
                 scalingMode: carriedOver?.scalingMode ?? preferences.defaultScalingMode
             )
-            modelContext.insert(state)
+            // 差し替わった本は古い行を消して作り直す(窓口が `.bookReadingStatesDidDelete` を出す ―― 同じ本を開いているほかの窓は以後書かない。
+            // V2。このビューアの購読はまだ無いので、自分の新しい行は止まらない)。初めての本は作るだけ。どちらも保存はしない(0.4 秒のまとめか自動保存)。
+            let created: ReadingStateStore.Handle
+            if let fetchedHandle, contentLooksReplaced {
+                created = readingStates.replace(fetchedHandle, with: initial)
+            } else {
+                created = readingStates.create(initial)
+            }
+            handle = created
+            state = created.value
             // 新しい本を開いたとき(初めて開く本、または中身が差し替わったと判断した本)だけ、
             // 本ごとのデータ(読書状態・ブックマーク)が環境設定の上限を超えていないか確認し、
             // 超えていれば最後に読んだ時刻が古い本から削除する(LibraryDataPruner.swift参照)。
@@ -766,10 +764,16 @@ final class ViewerViewModel: ObservableObject {
             prunesTrackedBooksAfterFirstSpread = true
         }
         // 今回の指紋を常に記録しておく(次回開いたときの比較対象になる)。
-        state.recordedPageCount = currentFingerprint.pageCount
-        state.recordedSourceModificationDate = currentFingerprint.modificationDate
-        state.recordedSourceFileSize = currentFingerprint.fileSize
-        self.readingState = state
+        if let handle {
+            readingStates.recordFingerprint(handle, currentFingerprint)
+            state = handle.value
+        } else {
+            state.recordedPageCount = currentFingerprint.pageCount
+            state.recordedSourceModificationDate = currentFingerprint.modificationDate
+            state.recordedSourceFileSize = currentFingerprint.fileSize
+        }
+        self.readingStateHandle = handle
+        self.ephemeralReadingState = state
         // 行から読んだ値を「書いた値」の起点にする(persistState はこれと違う項目だけを書く)。
         self.persistedDisplaySettings = (state.displayMode, state.readingDirection, state.scalingMode)
 
@@ -1303,11 +1307,10 @@ final class ViewerViewModel: ObservableObject {
     private func pruneTrackedBooksIfPending() {
         guard pendingTrackedBooksPrune else { return }
         pendingTrackedBooksPrune = false
-        LibraryDataPruner.pruneIfNeeded(
-            modelContext: modelContext,
+        readingStates.pruneIfNeeded(
             maxTrackedBooks: max(Int(preferences.maxTrackedBooksCount), 1),
             // この本は開いている本の一覧に載っているはずだが、外れた後に呼ばれても消さないよう明示的に足す。
-            excludedBookIDs: Self.openBookIDs.union([openBookRegistryID])
+            excludingBookIDs: Self.openBookIDs.union([openBookRegistryID])
         )
     }
 
@@ -2897,40 +2900,38 @@ final class ViewerViewModel: ObservableObject {
         }
         // 削除済みの行へは何も書かない(readingStateDiscardedのコメント参照)。
         guard !readingStateDiscarded else { return }
-        // メモリ上のreadingStateは即座に更新する(他のコードから参照されても常に最新の状態になるように)。
-        readingState.lastPageIndex = currentIndex
         // 鍵も一緒に保存する。並び順が変わっても同じページに戻れるようにするため
         // (Bookmark.pageKey / BookReadingState.lastPageKeyのコメント参照)。
-        readingState.lastPageKey = book.pages.indices.contains(currentIndex)
-            ? book.pages[currentIndex].sortKey : nil
+        let pageKey = book.pages.indices.contains(currentIndex) ? book.pages[currentIndex].sortKey : nil
         // 読み方向・見開き/単ページ・拡大縮小は、**このウインドウで変わったときだけ書く**(2026-09-25)。同じ本を 2 つの
         // ウインドウで開いていると(「次の本へ」などは、その本が別のウインドウで開いていても自分のウインドウで開く)、両方が同じ
         // 行を握る。以前は毎回すべての項目を書いていたので、片方で向きを変えても、もう片方がページを送るたびに古い向きで
         // 書き戻していた。読書位置は、最後に読んだウインドウのものを残す(従来どおり)。
         let displayChanged = displayMode != persistedDisplaySettings.displayMode
             || readingDirection != persistedDisplaySettings.readingDirection
-        if displayMode != persistedDisplaySettings.displayMode {
-            readingState.displayMode = displayMode
-        }
-        if readingDirection != persistedDisplaySettings.readingDirection {
-            readingState.readingDirection = readingDirection
-        }
-        if scalingMode != persistedDisplaySettings.scalingMode {
-            readingState.scalingMode = scalingMode
-        }
+        let changedDisplayMode = displayMode != persistedDisplaySettings.displayMode ? displayMode : nil
+        let changedReadingDirection = readingDirection != persistedDisplaySettings.readingDirection ? readingDirection : nil
+        let changedScalingMode = scalingMode != persistedDisplaySettings.scalingMode ? scalingMode : nil
         persistedDisplaySettings = (displayMode, readingDirection, scalingMode)
-        readingState.updatedAt = Date()
 
-        // シークレットウインドウ: readingStateはコンテキスト外のインスタンスなので上の代入は
-        // どこにも残らないが、save()自体も呼ばない(他の保留中の変更まで巻き込んで書かないため)。
-        guard !skipsPersistence else { return }
+        // シークレットウインドウ・記録を残さない本: 値の写しだけを直し、窓口には書かない(保存もしない ―― 他の保留中の変更まで巻き込んで書かないため)。
+        guard !skipsPersistence, let readingStateHandle else {
+            ephemeralReadingState.lastPageIndex = currentIndex
+            ephemeralReadingState.lastPageKey = pageKey
+            if let changedDisplayMode { ephemeralReadingState.displayMode = changedDisplayMode }
+            if let changedReadingDirection { ephemeralReadingState.readingDirection = changedReadingDirection }
+            if let changedScalingMode { ephemeralReadingState.scalingMode = changedScalingMode }
+            ephemeralReadingState.updatedAt = Date()
+            return
+        }
+        readingStates.recordPosition(readingStateHandle, pageIndex: currentIndex, pageKey: pageKey,
+                                     displayMode: changedDisplayMode, readingDirection: changedReadingDirection,
+                                     scalingMode: changedScalingMode)
         scheduleSave()
         // 本を開いていない画面(編集ウインドウの右ペイン)の「最後に表示していた向き」を読み直させる(2026-10-04 の監査 BE-5。
-        // LayoutStore.lastShownDisplaySettingsDidChange)。ページ送りだけでは出さない。
+        // ReadingStateStore.lastShownDisplaySettingsDidChange)。ページ送りだけでは出さない。
         if displayChanged {
-            NotificationCenter.default.post(
-                name: LayoutStore.lastShownDisplaySettingsDidChange, object: nil, userInfo: ["bookID": book.id]
-            )
+            readingStates.noteDisplaySettingsChanged(forBookID: book.id)
         }
     }
 
@@ -2938,15 +2939,10 @@ final class ViewerViewModel: ObservableObject {
     private func scheduleSave() {
         // 手放した後は保存しない(releaseResources のコメント。取り消した描き直しの残りがここへ来ることがある)。
         guard !skipsPersistence, !hasReleasedResources else { return }
-        // 実際のディスクへの保存(modelContext.save())は、ホイール操作などで素早く連続して
-        // ページ送りされるたびに毎回行うとメインスレッドの処理が詰まり、画像の更新が
-        // 遅れる原因になる。そのため保存だけは少し間隔を空けてまとめて行う(デバウンス)。
-        saveDebounceTask?.cancel()
-        saveDebounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            guard !Task.isCancelled, let self else { return }
-            try? self.modelContext.save()
-        }
+        // 実際のディスクへの保存は、ホイール操作などで素早く連続してページ送りされるたびに毎回行うとメインスレッドの処理が詰まり、
+        // 画像の更新が遅れる原因になる。そのため保存だけは少し間隔を空けてまとめて行う(デバウンス。2026-12-08 から窓口が持つ ―― 表 D の D-10)。
+        hasScheduledSave = true
+        readingStates.scheduleSave()
     }
 
     /// デバウンス待ちの保存が残っている状態で本を閉じたり切り替えたりしても
@@ -2957,10 +2953,9 @@ final class ViewerViewModel: ObservableObject {
         // ここへ来るのは本を閉じるとき(onDisappear・ホームへ戻る・releaseResources)だけなので、閉じる扱いで送る: 飛んでいた
         // 送信が失敗したら止まっていた新しいページを 1 度だけ試し、以後のページの合図は受け付けない(部品の close())。
         stackNestProgress?.close()
-        guard !skipsPersistence, !readingStateDiscarded, saveDebounceTask != nil else { return }
-        saveDebounceTask?.cancel()
-        saveDebounceTask = nil
-        try? modelContext.save()
+        guard !skipsPersistence, !readingStateDiscarded, hasScheduledSave else { return }
+        hasScheduledSave = false
+        readingStates.flushPendingSave()
     }
 
     /// - Parameter ignorePreviousDisplayedRange: trueの場合、lastDisplayedPageRangeによる
@@ -3058,9 +3053,16 @@ final class ViewerViewModel: ObservableObject {
         // 読書位置を先頭で上書きしてしまう(ViewerViewModelTests「いつも最初から」が捕まえた。2026-09-22)。
         let isAtLastPage = !book.pages.isEmpty && targetIndex + images.count >= book.pages.count
         // 削除済みの行は読まない(readingStateDiscarded を先に見る。SwiftData の消した行を読むと落ちうる。2026-09-27 の監査)。
-        if !readingStateDiscarded, readingState.lastPageIndex == targetIndex, readingState.isAtLastPage != isAtLastPage {
-            readingState.isAtLastPage = isAtLastPage
-            scheduleSave()
+        if !readingStateDiscarded {
+            let stored = readingStateValue
+            if stored.lastPageIndex == targetIndex, stored.isAtLastPage != isAtLastPage {
+                if let readingStateHandle, !skipsPersistence {
+                    readingStates.recordAtLastPage(readingStateHandle, isAtLastPage)
+                } else {
+                    ephemeralReadingState.isAtLastPage = isAtLastPage
+                }
+                scheduleSave()
+            }
         }
 
         // コンテキストメニュー「情報を見る」(ユーザー要望)向けに、実際に表示するページの
@@ -4332,18 +4334,18 @@ final class ViewerViewModel: ObservableObject {
     /// してしまうため、保留中の保存を捨て、以後の保存を止めるところまでを1つの操作にする
     /// (readingStateDiscardedのコメント参照)。
     func discardReadingState() {
-        guard !skipsPersistence, !readingStateDiscarded else { return }
+        guard !skipsPersistence, !readingStateDiscarded, let readingStateHandle else { return }
         stopWritingReadingState()
-        modelContext.delete(readingState)
-        try? modelContext.save()
+        // 窓口が消して保存し、`.bookReadingStatesDidDelete` を出す(同じ本を開いているほかの窓も以後書かない ―― V2)。
+        readingStates.discard(readingStateHandle)
     }
 
     /// 以後readingStateへ書かない(保留中の保存も捨てる)。行そのものは消さない ―― 他所
     /// (LibraryCleanupViewModel)が既に消した行に対して使う(readingStatesDeleteObserver参照)。
     /// discardReadingStateはこれに削除を足したもの。
     private func stopWritingReadingState() {
-        saveDebounceTask?.cancel()
-        saveDebounceTask = nil
+        // まとめ待ちの保存は窓口のもの(共有の `ModelContext` 全体を保存するだけで、消した行へは書かない)なので取り消さない。この窓からは以後予約しない。
+        hasScheduledSave = false
         readingStateDiscarded = true
     }
 }

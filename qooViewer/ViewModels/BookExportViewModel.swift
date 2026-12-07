@@ -263,6 +263,8 @@ class BookExportViewModel: ObservableObject {
 
     let bookmarkStore: BookmarkStore
     let layoutStore: LayoutStore
+    /// 読書位置の窓口(最後にビューアで表示していた向き ―― `prepare` の lastShown。2026-12-08、段 2 で LayoutStore から移った)。
+    let readingStates: ReadingStateStore
     let metadataStore: BookMetadataStore
     let preferences: AppPreferences
 
@@ -310,12 +312,13 @@ class BookExportViewModel: ObservableObject {
     ///   コレクションを持たない経路(単体テスト、ビューアからの1冊書き出し)はnilのままでよい。
     init(
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore,
-        preferences: AppPreferences, collectionStore: CollectionStore? = nil,
+        readingStates: ReadingStateStore, preferences: AppPreferences, collectionStore: CollectionStore? = nil,
         loadsEligibleRows: Bool = true
     ) {
         self.bookmarkStore = bookmarkStore
         self.layoutStore = layoutStore
         self.metadataStore = metadataStore
+        self.readingStates = readingStates
         self.preferences = preferences
         self.collectionStore = collectionStore
         // 書き出しオプションの初期値は、環境設定「レイアウト」の形式ごとの既定値から取る
@@ -1088,7 +1091,7 @@ class BookExportViewModel: ObservableObject {
         // 一度も開いていない EPUB/PDF も、ファイル自身の向きではなく既定値で書き出されていた(2026-09-26 の点検)。
         // 順序はビューアで開いたときと同じ(ファイルの指定は初めて開いたときに上書きとして取り込まれ、以後は見ない)。
         let unimportedHint = settings?.didImportSourceLayout == true ? nil : book.sourceLayoutHint
-        let lastShown = displayState == nil ? layoutStore.lastShownDisplaySettings(forBookID: row.bookID) : nil
+        let lastShown = displayState == nil ? readingStates.lastShownDisplaySettings(forBookID: row.bookID) : nil
         var prepared = PreparedBook(
             row: row,
             book: book,

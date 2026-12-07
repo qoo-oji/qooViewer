@@ -255,6 +255,36 @@ final class BookIDFollower {
     }
 }
 
+/// 待っている間に届いた付け替えの知らせを控え、**いくつもの** bookID を移った先へ引き直す(2026-12-08、保存データの読み書きの共通化の段 2 ――
+/// 点検表 docs/plans/db-access-wait-checklist-2026-12-07.md の F7・P0「待った後は、待つ前に行った判定をすべて今の状態でやり直す」)。
+///
+/// `BookIDFollower` が 1 冊ぶんなのに対し、こちらは保存データの読み込みのように多くの本を待ってから書く所が使う(読み込む本の数だけ購読を作らない)。
+/// 知らせは届いた順に当てる(連なる改名 a → b → c も c になる)。作ってから使い終わるまでの間に届いた知らせだけを当てる。
+@MainActor
+final class BookRelocationLog {
+    private var notices: [BookRelocationNotice] = []
+    private var observer: NSObjectProtocol?
+
+    init() {
+        // queue: nil ―― 知らせはメインで出る(`BookRelocationNotice.post` は @MainActor)ので、出したその場で控える(次の書き込みの前に間に合わせる)。
+        observer = NotificationCenter.default.addObserver(forName: .booksDidRelocate, object: nil, queue: nil) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let notice = BookRelocationNotice(note) else { return }
+                self?.notices.append(notice)
+            }
+        }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    /// `bookID` の今の bookID(控えた知らせを届いた順に当てる。移っていなければそのまま)。
+    func current(_ bookID: String) -> String {
+        notices.reduce(bookID) { $1.current($0) }
+    }
+}
+
 extension Notification.Name {
     /// 本の保存データを新しいパスへ付け替えた(`BookRelocationNotice`)。
     static let booksDidRelocate = Notification.Name("qooViewer.booksDidRelocate")

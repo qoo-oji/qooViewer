@@ -1049,6 +1049,7 @@ struct SmartLibraryContent: View {
     @EnvironmentObject private var bookmarkStore: BookmarkStore
     @EnvironmentObject private var layoutStore: LayoutStore
     @EnvironmentObject private var metadataStore: BookMetadataStore
+    @EnvironmentObject private var readingStates: ReadingStateStore
     /// 表紙の下の文字の大きさ(行の高さの見積もり)と、ホイール1ノッチのスクロール量。
     @EnvironmentObject private var appearance: AppearanceSettings
     @Environment(\.openWindow) private var openWindow
@@ -1785,7 +1786,7 @@ struct SmartLibraryContent: View {
                 guard let export = await FileBrowserBookSheet.Export.make(
                     url: url, bookID: book.id, isDirectory: book.kind == .folder, format: format, preferences: preferences,
                     bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-                    usesPageListCache: !appState.isPrivateWindow
+                    readingStates: readingStates, usesPageListCache: !appState.isPrivateWindow
                 ), exportRequest == nil else { return }
                 // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
                 appState.trackHomeBookExport(export.viewModel)

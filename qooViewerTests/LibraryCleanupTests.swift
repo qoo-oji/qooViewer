@@ -36,7 +36,7 @@ struct LibraryCleanupTests {
                 collectionStore: library.collections,
                 bookmarkStore: library.bookmarks, layoutStore: library.layouts,
                 metadataStore: library.metadata, folderAccess: folderAccess,
-                modelContext: library.context
+                readingStates: library.readingStates
             )
         }
 
@@ -255,7 +255,7 @@ struct LibraryCleanupTests {
         let moved = env.id("first-moved.cbz")
         await BookRecordRelocator(
             bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts, metadataStore: env.library.metadata,
-            collectionStore: env.library.collections, modelContext: env.library.context
+            collectionStore: env.library.collections, readingStates: env.library.readingStates
         ).apply(FileSystemChange(relocations: [.init(from: URL(filePath: first), to: URL(filePath: moved))])).value
         // 待ち: 起きないこと(知らせで読み直さないのを確かめる間)
         try await Task.sleep(for: .milliseconds(100))

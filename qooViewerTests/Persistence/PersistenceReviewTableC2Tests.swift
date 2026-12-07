@@ -37,7 +37,7 @@ struct PersistenceReviewTableC2Tests {
             stores: .init(collectionStore: library.collections, bookmarkStore: library.bookmarks,
                           layoutStore: library.layouts, metadataStore: library.metadata,
                           folderAccess: FolderAccessStore(fileRecords: library.fileRecords, defaults: suite.defaults),
-                          generator: generator, modelContext: library.context),
+                          generator: generator, readingStates: library.readingStates),
             preferences: library.preferences, fileSystemChanges: FileSystemChangeCenter(),
             rulesPicked: MetadataRulesPicked())
         return (model, generator)
@@ -193,7 +193,7 @@ struct PersistenceReviewTableC2Tests {
             for: MangaBook(id: book.path, title: "a", sourceURL: book, pages: []), .rightToLeft)
         let viewModel = QuietExportViewModel(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, preferences: suite.makePreferences())
+            metadataStore: library.metadata, readingStates: library.readingStates, preferences: suite.makePreferences())
         viewModel.fileOperations = FileOperationService()
         #expect(await eventuallyHere { viewModel.rows.map(\.bookID) == [book.path] })
         viewModel.selectedBookIDs = [book.path]
@@ -205,7 +205,7 @@ struct PersistenceReviewTableC2Tests {
         try FileManager.default.moveItem(at: book, to: moved)
         let relocator = BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
-            collectionStore: library.collections, modelContext: library.context)
+            collectionStore: library.collections, readingStates: library.readingStates)
         await relocator.apply(FileSystemChange(relocations: [.init(from: book, to: moved)])).value
 
         #expect(await eventuallyHere { viewModel.rows.map(\.bookID) == [moved.path] })
@@ -319,7 +319,7 @@ struct PersistenceReviewTableC2Tests {
         // 読み込みが書くのと同じ対象フォルダの持ち主(InMemoryLibrary.smartLibrary)を一覧に渡す。
         library.smartLibrary.addFolder(root)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: library.smartLibrary,
-                                          rulesStore: library.metadataRules, modelContext: library.context)
+                                          rulesStore: library.metadataRules, readingStates: library.readingStates)
         catalog.activate()
         defer { catalog.deactivate() }
         #expect(await eventuallyHere { catalog.hasLoaded && catalog.books.count == 1 })
@@ -342,7 +342,7 @@ struct PersistenceReviewTableC2Tests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(root)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context)
+                                          readingStates: library.readingStates)
         defer {
             catalog.deactivate(persistsMetadata: true)
             catalog.deactivate(persistsMetadata: false)

@@ -376,14 +376,15 @@ extension FileBrowserActions {
     }
 
     private func presentExport(of url: URL, isDirectory: Bool, format: BookExportFormat) {
-        guard let state, state.bookSheet == nil, let preferences, let bookmarkStore, let layoutStore, let metadataStore
-        else { return }
+        // ストアが無ければ戻る ―― 範囲外(2026-12-08、段 2 のレビュー R2-6): アプリでは FileBrowserPane がいつも入れる(ほかのストアと同じ組み立ての決まり)。
+        guard let state, state.bookSheet == nil, let preferences, let bookmarkStore, let layoutStore, let metadataStore,
+              let readingStates else { return }
         let usesPageListCache = allowsSaving
         Task { @MainActor [weak state] in
             guard let export = await FileBrowserBookSheet.Export.make(
                 url: url, bookID: url.path, isDirectory: isDirectory, format: format, preferences: preferences,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-                usesPageListCache: usesPageListCache
+                readingStates: readingStates, usesPageListCache: usesPageListCache
             ) else { return }
             // フォルダを選んでいる間(シート)に別の頼みが入っていれば、そちらを残す。
             guard let state, state.bookSheet == nil else { return }

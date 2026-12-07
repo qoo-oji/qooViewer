@@ -66,6 +66,7 @@ struct PersistenceReviewTableBTests {
             state.bookmarkStore = library.bookmarks
             state.layoutStore = library.layouts
             state.metadataStore = library.metadata
+        state.readingStates = library.readingStates
             state.collectionStore = library.collections
             state.recentFiles = recentFiles
             return state
@@ -172,7 +173,9 @@ struct PersistenceReviewTableBTests {
 
     // MARK: - E8 保存データの JSON の読み込み(上書き)
 
-    @Test("読書位置の上書きの読み込みは、既存の行をその場で書き換え(同じ行)、読書位置の知らせを出さず、保持冊数の上限を超えても間引かない(B:E8 上書きの S1)")
+    /// 2026-12-08(段 2)から、表示設定が変わった本だけ「最後に表示していた向き」の知らせを出す(V2 ―― 開いていたブックマーク・レイアウトの編集にすぐ出す)。
+    /// 削除の知らせは出さない(消さない)。
+    @Test("読書位置の上書きの読み込みは、既存の行をその場で書き換え(同じ行)、削除の知らせは出さず、表示設定が変わった本だけ向きの知らせを出し、保持冊数の上限を超えても間引かない(B:E8 上書きの S1・V2)")
     func anOverwriteImportOfReadingStatesIsSilentAndIgnoresTheLimit() async throws {
         let harness = try ViewerHarness(label: "review-b-overwrite-states")
         defer { harness.close() }
@@ -197,7 +200,7 @@ struct PersistenceReviewTableBTests {
             let ids = note.userInfo?[BookReadingStateDeletionNotification.bookIDsUserInfoKey] as? Set<String> ?? []
             MainActor.assumeIsolated { notices.append(contentsOf: ids.filter { $0.hasPrefix(root) }) }
         }
-        let displayObserver = center.addObserver(forName: LayoutStore.lastShownDisplaySettingsDidChange, object: nil, queue: nil) { note in
+        let displayObserver = center.addObserver(forName: ReadingStateStore.lastShownDisplaySettingsDidChange, object: nil, queue: nil) { note in
             let id = note.userInfo?["bookID"] as? String
             MainActor.assumeIsolated { if let id, id.hasPrefix(root) { notices.append(id) } }
         }
@@ -226,7 +229,8 @@ struct PersistenceReviewTableBTests {
         #expect(viewer.currentIndex == 4)
         // 待ち: 起きないこと(読み込みの後に知らせ・間引きが遅れて来ないかを見る間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
         try await Task.sleep(for: .milliseconds(300))
-        #expect(notices.isEmpty, "読み込みが読書位置の知らせを出した: \(notices)")
+        // 上書きした本(表示設定を右開き・見開きから左開き・単ページへ変えた)の向きの知らせだけ。新しく作った 3 冊は上書きではないので出ない。
+        #expect(notices == [book.id], "読み込みの知らせが違う: \(notices)")
         #expect(try harness.library.context.fetch(FetchDescriptor<BookReadingState>()).count == 4)
     }
 
@@ -418,7 +422,7 @@ struct PersistenceReviewTableBTests {
         DataUndoStack.deleteCollections([deletedCollection], in: store, recordingOn: stack)
         let relocator = BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: store, modelContext: library.context)
+            metadataStore: library.metadata, collectionStore: store, readingStates: library.readingStates)
 
         // 外した本・削除したコレクションの本を、コレクション B の本のパスへ付け替える(「場所を指定…」で、先が別のコレクションの本だった形)。
         await relocator.apply(.foundOutsideTheApp([.init(from: URL(filePath: removedPath), to: URL(filePath: occupantPath))])).value
