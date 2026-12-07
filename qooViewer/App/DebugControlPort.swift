@@ -851,6 +851,8 @@ final class DebugControlPort {
         // 2026-11-23)、何番目(0 始まり)を押すか。省けば最初。
         let occurrence = arguments["occurrence"] as? Int ?? 0
         for (depth, title) in path.enumerated() {
+            // 開いたときと同じく中身を作り直させてから探す(menuTree のコメント)。
+            menu.delegate?.menuNeedsUpdate?(menu)
             menu.update()
             let matches = menu.items.indices.filter { menu.items[$0].title == title }
             let wanted = depth == path.count - 1 ? occurrence : 0
@@ -885,6 +887,8 @@ enum DebugStateDump {
             var entry: [String: Any] = [
                 "windowNumber": window.windowNumber,
                 "isVisible": window.isVisible,
+                // 透明度(起動の窓を隠す仕組み ―― AppDelegate.hideLaunchWindowWhenShown ―― が外れたかを実機で読むため。2026-12-07)。
+                "alpha": window.alphaValue,
                 "title": window.title,
                 "frame": frame(window.frame),
                 "isKey": window.isKeyWindow,
@@ -935,6 +939,11 @@ enum DebugStateDump {
             // 画面の下の知らせ(「本として開けません」など。実機で、開かなかった理由が出たかを読むため)。
             "viewerNotice": state.viewerNotice?.message ?? NSNull(),
             "homeMode": state.currentBook == nil ? (state.welcomeLibrary?.mode.rawValue ?? NSNull()) : NSNull(),
+            // ホームのインスペクタが出ているか(実機で、インスペクタの欄の確かめが出せたかを読むため。2026-12-07)。
+            "isInspectorShown": state.welcomeLibrary?.isInspectorShown ?? NSNull(),
+            // メニューバーへ渡すホームの値(MenuCheckmarkState.homeMenu の元)。これが true なのに「表示」メニューがビューアの項目のままなら、
+            // メニューへ値が届いていない(focusedSceneValue)。2026-12-07 の実機の診断。
+            "homeMenuIsShown": state.homeMenu.isShown,
             "fileBrowserFolder": state.fileBrowser?.currentFolder?.path ?? NSNull(),
             // ファイルブラウザのペインが出ている(FileBrowserState.activate 済み)か。
             "isFileBrowserPaneActive": state.fileBrowser?.isVisible ?? false,
@@ -968,6 +977,9 @@ enum DebugStateDump {
     /// メニューバーの木(題・淡色・隠し・キー)。各メニューを `update()` してから読む(押せるかは利用者が開いたときと同じ判定)。
     static func menuTree(_ menu: NSMenu?) -> [[String: Any]] {
         guard let menu else { return [] }
+        // メニューを開いたときと同じく、中身を作り直させてから読む(SwiftUI のメニューは開くときに項目を入れ替える。読むだけでは
+        // 前の中身が残っていることがある ―― 2026-12-07 の実機の診断)。
+        menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
         return menu.items.map { item in
             var entry: [String: Any] = [
