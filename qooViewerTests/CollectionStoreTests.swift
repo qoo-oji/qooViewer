@@ -315,14 +315,14 @@ struct CollectionStoreTests {
             name: "Shelf", inLibraryID: target.id, items: pendingItems([book])
         ))
         let item = try #require(library.collections.items(inCollectionID: collection.id).first)
-        library.collections.setCoverStatus(.ready, aspect: 1.6, for: item)
+        library.collections.setCoverStatus(.ready, aspect: 1.6, forItemID: item.id)
 
         library.collections.setCoverAppearance(libraryID: target.id, aspectRatio: .square, anchor: .end, fit: .pad)
 
         // 保存してあるのは切っていない画像なので、比を変えても抽出待ちには戻らない
         // (CoverImageResolver.cropped(_:to:anchor:) のコメント)。
-        #expect(item.coverState == .ready)
-        #expect(item.coverAspect == 1.6)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverAspect == 1.6)
         #expect(library.collections.itemsAwaitingCover().isEmpty)
     }
 
@@ -341,7 +341,7 @@ struct CollectionStoreTests {
             library.collections.createCollection(name: "Shelf", inLibraryID: shelf.id, items: items)
         )
         for item in library.collections.items(inCollectionID: collection.id) {
-            library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
+            library.collections.setCoverStatus(.ready, aspect: 1.5, forItemID: item.id)
         }
         let revisionBefore = library.collections.revision
 
@@ -646,7 +646,7 @@ struct CollectionStoreTests {
             try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
         }
 
-        library.collections.remove(removed)
+        library.collections.remove(itemIDs: removed.map(\.id))
 
         #expect(library.collections.items(inCollectionID: collection.id, sort: .nameAscending).map(\.title) == ["book-c"])
         await waitUntil { coverURLs.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) } }
@@ -800,7 +800,7 @@ struct CollectionStoreTests {
         library.collections.scheduleExistenceRefresh()
         await library.collections.settleExistenceRefresh()
 
-        #expect(library.collections.cachedLocation(for: item) == .volumeUnavailable)
+        #expect(library.collections.cachedLocation(forItemID: item.id) == .volumeUnavailable)
         #expect(library.collections.missingBookSweep().isEmpty)
     }
 
@@ -822,7 +822,7 @@ struct CollectionStoreTests {
 
         // 確認シートを開いている間に、その本が別のウインドウで外された。
         let goneItem = try #require(library.collections.items(inCollectionID: collection.id).first { $0.title == "gone" })
-        library.collections.remove(goneItem)
+        library.collections.remove(itemIDs: [goneItem.id])
 
         // 残っている本を巻き込まない(数え直さず、idで引けたものだけを消す)。
         library.collections.applyMissingBookSweep(sweep)
@@ -849,7 +849,7 @@ struct CollectionStoreTests {
 
         // 確認シートを開いている間に、残りの本が別のウインドウで外された。
         let aliveItem = try #require(library.collections.items(inCollectionID: collection.id).first { $0.title == "alive" })
-        library.collections.remove(aliveItem)
+        library.collections.remove(itemIDs: [aliveItem.id])
 
         library.collections.applyMissingBookSweep(sweep)
         #expect(library.collections.items(inCollectionID: collection.id).isEmpty)

@@ -87,7 +87,7 @@ struct PersistenceReceiverPinTests {
         let item = try #require(library.collections.items(inCollectionID: collection.id).first)
         let revisionBeforeCover = library.collections.revision
 
-        #expect(await eventuallyHere { item.coverState == .ready })
+        #expect(await eventuallyHere { library.collections.item(withID: item.id)?.coverState == .ready })
         #expect(library.collections.revision != revisionBeforeCover)
     }
 

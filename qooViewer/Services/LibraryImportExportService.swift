@@ -1104,7 +1104,7 @@ enum LibraryImportExportService {
                     if existing.isSynced {
                         // 数えるのは、コレクションにまだ無い本だけ(既にある本は断ったのではない。同じ本かはパスで見る ―― 読み込みの
                         // 解決は今の場所のパスを返す。2026-12-07、PR #5 のレビュー)。
-                        let present = Set(collectionStore.items(inCollectionID: existing.id).map { MountTable.normalized($0.bookID) })
+                        let present = Set(collectionStore.bookIDs(inCollectionID: existing.id).map { MountTable.normalized($0) })
                         summary.collectionsSkippedSyncedBooks += pending.filter {
                             !present.contains(MountTable.normalized($0.url.path))
                         }.count

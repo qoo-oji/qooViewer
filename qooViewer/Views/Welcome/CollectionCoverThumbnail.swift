@@ -41,7 +41,7 @@ struct CollectionCoverThumbnail: View {
         max(2, width * 0.03)
     }
 
-    let item: CollectionItem
+    let item: CollectionItemValue
     let coverStore: CollectionCoverStore
     /// 枠の縦横比(このカバーが属するライブラリの設定)。
     let aspectRatio: CoverAspectRatio
@@ -58,7 +58,7 @@ struct CollectionCoverThumbnail: View {
     var exists: Bool = true
     /// いまカバーを抽出中か(CollectionCoverExtractor.inFlightItemIDs)。
     var isExtracting: Bool = false
-    /// カバーの絵が差し替わった回数(CollectionStore.coverRevision(for:))。状態が`.ready`のまま
+    /// カバーの絵が差し替わった回数(CollectionStore.coverRevision(forItemID:))。状態が`.ready`のまま
     /// 絵だけが変わったときに読み直すための鍵。
     var coverRevision: Int = 0
     /// 保持した画像の大きさを呼び出し側の帳簿(LazyCellImageBudget)へ伝える。

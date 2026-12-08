@@ -443,7 +443,7 @@ struct CollectionAutoFolderScanTests {
         #expect(sweep.books.contains { $0.wasSynced })
 
         store.setAutoFolderSyncs(false, forCollectionID: synced.id)
-        #expect(store.missingBookSweepPlan(sweep).items.isEmpty)
+        #expect(store.missingBookSweepPlan(sweep).itemIDs.isEmpty)
     }
 
     @Test("アプリの中で同期フォルダの名前を変えると、覚えている本の場所も同時に付いていき、確かめ直す前から何も尋ねない(2026-12-06)")

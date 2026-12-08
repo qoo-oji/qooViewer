@@ -62,7 +62,7 @@ struct AddBooksPanel: View {
     @State private var addedItemIDs: [UUID] = []
 
     /// 一覧に並べる本 = この面で入れたぶんだけ(型コメント参照)。外された本は黙って落ちる。
-    private var items: [CollectionItem] {
+    private var items: [CollectionItemValue] {
         addedItemIDs.compactMap { collectionStore.item(withID: $0) }
     }
 
@@ -167,7 +167,7 @@ struct AddBooksPanel: View {
         }
     }
 
-    private func row(for item: CollectionItem) -> some View {
+    private func row(for item: CollectionItemValue) -> some View {
         HStack(spacing: 8) {
             CollectionCoverThumbnail(
                 item: item,
@@ -176,7 +176,7 @@ struct AddBooksPanel: View {
                 anchor: library?.coverCropAnchor ?? .center,
                 fit: library?.coverFit ?? .crop,
                 displayWidth: 22,
-                exists: collectionStore.cachedFileExists(for: item),
+                exists: collectionStore.cachedFileExists(forItemID: item.id),
                 isExtracting: coverExtractor.inFlightItemIDs.contains(item.id)
             )
             .frame(width: 22)
@@ -274,7 +274,7 @@ struct AddBooksPanel: View {
         let isPanelTarget = target.id == into.id
         if isPanelTarget, into.collectionID == nil, let created = target.collectionID { into.collectionID = created }
         let collection = into.collectionID.flatMap { collectionStore.collection(withID: $0) }
-        let added: [CollectionItem]
+        let added: [CollectionItemValue]
         if let collection {
             // フォルダと同期しているコレクションへは足さない(パネルを開いている間に同期フォルダを設定された場合。
             // BookCollection.isSynced)。

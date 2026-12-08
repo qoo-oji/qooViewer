@@ -389,12 +389,12 @@ private struct HomeInspectorCollectionView: View {
                 items: collectionStore.leadingItems(
                     inCollectionID: collection.id, sort: home.itemSort, limit: library.coverAspectRatio.tileCellCount
                 ),
-                exists: { collectionStore.cachedFileExists(for: $0) },
+                exists: { collectionStore.cachedFileExists(forItemID: $0.id) },
                 isExtracting: { coverExtractor.inFlightItemIDs.contains($0.id) },
                 cropAnchor: { item in
                     layoutStore.coverCropAnchor(forBookID: item.bookID) ?? library.coverCropAnchor
                 },
-                coverRevision: { collectionStore.coverRevision(for: $0) },
+                coverRevision: { collectionStore.coverRevision(forItemID: $0.id) },
                 coverStore: collectionStore.coverStore,
                 tileStore: collectionStore.tileStore,
                 aspectRatio: library.coverAspectRatio,

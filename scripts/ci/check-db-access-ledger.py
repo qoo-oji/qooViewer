@@ -17,6 +17,8 @@
   4. 済の根拠: 「ファイル名.swift.関数名」なら qooViewerTests の中のそのファイルに、その名前の関数が @Test として在ること。
      「check-….sh」「check-….py」なら scripts/ci/ に在って check-all.sh から呼ばれていること。根拠は「; 」で区切って複数書ける
   5. 未が残っている(--allow-pending の無いとき)
+  6. 点検表 D2(ファイルごとのマス)を済にしたのに、そのファイルがもう無い ―― 落ちる(無いファイルは「該当しない」と理由。2026-12-08、
+     段 5e-I のレビュー R5eI-4 ―― 消えたファイルの行を済にしていた)
 
 --write で値の変わったマスは、状態が「未」でなければ「未」へ戻し、根拠の頭に「(値が変わった)」を付けて前の根拠を残す
 (表の言うことが変わったのだから、根拠のテストが今もそれを確かめているかを見直させる)。
@@ -453,6 +455,8 @@ def main() -> int:
         if status == "済":
             if not evidence.strip():
                 fail(f"{name}: 済の根拠(テストか検査の名前)が空")
+            if name.startswith("D2:") and not (ROOT / "qooViewer" / name[3:]).exists():
+                fail(f"{name}: 済だがファイルが無い(無いファイルは「該当しない」と理由を書く)")
             for e in check_evidence(evidence, files, check_all):
                 fail(f"{name}: {e}")
 

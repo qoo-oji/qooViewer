@@ -106,7 +106,7 @@ struct BookSavedDataEntryTests {
         #expect(library.layouts.pageRotations(forBookID: url.path).isEmpty)
         #expect(library.metadata.isRegistered(bookID: moved.path))
         #expect(!library.metadata.isRegistered(bookID: url.path))
-        #expect(item.bookID == moved.path)
+        #expect(library.collections.item(withID: item.id)?.bookID == moved.path)
         #expect(library.readingStates.value(forBookID: moved.path)?.lastPageIndex == 1)
         #expect(library.readingStates.value(forBookID: url.path) == nil)
         #expect(library.fileRecords.record(forPath: moved.path) != nil)
@@ -158,7 +158,7 @@ struct BookSavedDataEntryTests {
         #expect(state.currentBook?.id == moved.path)
         #expect(library.bookmarks.rows(forBookID: url.path).count == 1)
         #expect(library.bookmarks.rows(forBookID: moved.path).isEmpty)
-        #expect(item.bookID == url.path)
+        #expect(library.collections.item(withID: item.id)?.bookID == url.path)
         withExtendedLifetime(recentFiles) {}
     }
 

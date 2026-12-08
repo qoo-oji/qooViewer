@@ -108,7 +108,7 @@ struct CollectionDetailView: View {
 
     /// 「本が見つかりません」の対象(missingBookのコメント参照)。
     ///
-    /// `reason`は開こうとして失敗した時点で割り出したもの(CollectionItemOpenProbe。中身は CollectionStore.location(for:) と同じ
+    /// `reason`は開こうとして失敗した時点で割り出したもの(CollectionItemOpenProbe。中身は CollectionStore.location(forItemID:) と同じ
     /// 割り出しを、2026-09-27 からメインの外で)。
     /// **「見つからない」の理由は1つではない**ので、文言を分けるために持つ ―― 外付けを
     /// 外しているだけなら「削除」を勧めるべきではないし、ブックマークが使えなくなっただけなら
@@ -172,9 +172,10 @@ struct CollectionDetailView: View {
            let item = collectionStore.item(withID: missing.id) {
             // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。その間に同期を始めたコレクションからは
             // 外さない(手では外せない ―― 理由を知らせる)。
-            if item.collection?.isSynced == true {
+            let owner = item.collectionID.flatMap { collectionStore.collection(withID: $0) }
+            if owner?.isSynced == true {
                 appState.postViewerNotice(
-                    CollectionStore.syncedRemoveRefusal(collectionName: item.collection?.name ?? "", locale: locale))
+                    CollectionStore.syncedRemoveRefusal(collectionName: owner?.name ?? "", locale: locale))
             } else {
                 DataUndoStack.removeItems([item], in: collectionStore, recordingOn: dataUndo)
             }
@@ -191,7 +192,7 @@ struct CollectionDetailView: View {
     /// (見えていないものに手を出さない決まり。WelcomeLibraryState.searchText参照)。
     /// インスペクタで直している本は、検索から外れても欄に焦点がある間は残す(`WelcomeLibraryState.bookKeptWhileEditing`。
     /// 2026-10-04 のレビューの R2-2)。
-    private var items: [CollectionItem] {
+    private var items: [CollectionItemValue] {
         collectionStore.items(inCollectionID: collection.id, sort: state.itemSort, matching: searchQuery,
                               keeping: state.bookKeptWhileEditing)
     }
@@ -199,7 +200,7 @@ struct CollectionDetailView: View {
     /// このカバーで残す位置(本ごとの上書き ?? ライブラリの既定。CollectionGridViewと同じ)。
     /// `layoutRevision` を読んで、指定が変わったら描き直させる(2026-12-08、段 5c。以前は増やすだけで読んでいなかった。スマートライブラリの画面と同じ形)。
     /// 今は窓口の口も本体の評価の中で行の属性を読むので SwiftData の行の観測でも描き直されるが、保存先を載せ替えた後も描き直すための契機(段 5c のレビュー R5c-2)。
-    private func cropAnchor(for item: CollectionItem) -> CoverCropAnchor {
+    private func cropAnchor(for item: CollectionItemValue) -> CoverCropAnchor {
         _ = layoutRevision
         return layoutStore.coverCropAnchor(forBookID: item.bookID) ?? library.coverCropAnchor
     }
@@ -290,7 +291,7 @@ struct CollectionDetailView: View {
     /// 本の実体のURLを解決して渡す。見つからなければ「本が見つかりません」を出す(開く・右クリックの各項目の共通の入口)。
     ///
     /// **解決と在るかの確かめはメインの外で**(2026-09-27、表示の切り替えの監査の 11)。以前はここで
-    /// `CollectionStore.resolvedExistingURL(for:purpose: .userOpen)` と `location(for:)` をメインで呼んでいて、眠っている・
+    /// `CollectionStore.resolvedExistingURL(for:purpose: .userOpen)` と `location(for:)`(今の `location(forItemID:)`)をメインで呼んでいて、眠っている・
     /// 応答しない NAS の本を開こうとすると、SMB のタイムアウト(約 30 秒)まで何も出ないまま固まった
     /// (CollectionItemOpenProbe の型コメント)。いまは待つ間もアプリは動き、長引けばカバーに回転表示が出る。
     /// `perform` は待った後に呼ばれるので、**モデル(`CollectionItem`)をそこで読まない** ―― 必要な値は呼ぶ前に写し取る
@@ -298,7 +299,7 @@ struct CollectionDetailView: View {
     ///
     /// 待った後は、ライブラリ機能が ON のままか(と、`stillWanted` があればそれ)を確かめる(2026-10-04 の監査 O-8 = SP-10)。
     private func withExistingURL(
-        of item: CollectionItem, stillWanted: (@MainActor () -> Bool)? = nil,
+        of item: CollectionItemValue, stillWanted: (@MainActor () -> Bool)? = nil,
         perform: @escaping @MainActor (URL) -> Void
     ) {
         let material = CollectionItemOpenProbe.Material(item, store: collectionStore)
@@ -607,7 +608,7 @@ struct CollectionDetailView: View {
         }
     }
 
-    private func cell(for item: CollectionItem) -> some View {
+    private func cell(for item: CollectionItemValue) -> some View {
         let isSelected = state.selectedItemIDs.contains(item.id)
         let shape = RoundedRectangle(
             cornerRadius: CollectionCoverThumbnail.cornerRadius(forWidth: state.coverSize),
@@ -621,9 +622,9 @@ struct CollectionDetailView: View {
                 anchor: cropAnchor(for: item),
                 fit: library.coverFit,
                 displayWidth: state.coverSize,
-                exists: collectionStore.cachedFileExists(for: item),
+                exists: collectionStore.cachedFileExists(forItemID: item.id),
                 isExtracting: coverExtractor.inFlightItemIDs.contains(item.id),
-                coverRevision: collectionStore.coverRevision(for: item),
+                coverRevision: collectionStore.coverRevision(forItemID: item.id),
                 onImageRetained: { image in
                     cellImageBudget.note(retaining: image, minimumCellCount: minimumCellCount)
                 }
@@ -762,7 +763,7 @@ struct CollectionDetailView: View {
     /// 複数選んでいる間は押せない(ほかの 1 冊向けの項目と同じ)。`.contextMenu` の中の `Menu` には `.disabled` が
     /// 効かないので、押せない `Button` で描く(FileBrowserDisabledSubmenu の型コメント)。
     @ViewBuilder
-    private func openWithMenu(for item: CollectionItem, isEnabled: Bool) -> some View {
+    private func openWithMenu(for item: CollectionItemValue, isEnabled: Bool) -> some View {
         let title = String(localized: "Open With", language: locale)
         if isEnabled {
             let path = item.bookID
@@ -841,9 +842,10 @@ struct CollectionDetailView: View {
     /// 本の実体をペーストボードへ(HomeBookPasteboard)。ブックマークの解決と在るかの確かめは FileIO の上で(何冊もあり、
     /// ボリュームへの問い合わせになる。StoredBookLocator)。見つかった本だけを載せ、1冊も無ければ
     /// 「本が見つかりません」。
-    private func copy(_ targets: [CollectionItem]) {
+    private func copy(_ targets: [CollectionItemValue]) {
         let requests = targets.map {
-            (id: $0.id, material: collectionStore.locatorMaterial(for: $0))
+            (id: $0.id, material: collectionStore.locatorMaterial(forItemID: $0.id)
+                ?? StoredBookLocator.Material(bookID: $0.bookID, bookmarks: []))
         }
         Task { @MainActor in
             let resolved = await FileIO.perform {
@@ -874,12 +876,12 @@ struct CollectionDetailView: View {
     /// 本を選んで引きずると固まった)。いまは実在確認(`CollectionStore.scheduleExistenceRefresh`。メインの外)が控えた場所を使う:
     /// 見つかっている本はその URL(ブックマークを解いた URL なので、スコープを開ける)、まだ確かめていない本は記録したパス、
     /// 見つからない・繋がっていないボリュームの本は運ばない。
-    private func beginDrag(from item: CollectionItem) {
+    private func beginDrag(from item: CollectionItemValue) {
         guard !HomeBookDragSource.isDragging else { return }
         let urls = contextTargets(for: item).compactMap { target -> URL? in
             // まだ確かめていない本は記録したパスから作るだけ ―― `URL(fileURLWithPath:)`(isDirectory 無し)はここで lstat していた
             // (2026-10-06 の応答性の点検 R3-13)。
-            guard let location = collectionStore.cachedLocation(for: target) else { return URL(filePath: target.bookID) }
+            guard let location = collectionStore.cachedLocation(forItemID: target.id) else { return URL(filePath: target.bookID) }
             return location.url
         }
         HomeBookDragSource.begin(
@@ -892,7 +894,7 @@ struct CollectionDetailView: View {
     }
 
     /// カバーの下に出す文字。設定が「表示しない」(既定)ならnilで、行そのものを出さない。
-    private func caption(for item: CollectionItem) -> String? {
+    private func caption(for item: CollectionItemValue) -> String? {
         switch appearance.collectionCoverCaptionStyle {
         case .none: return nil
         case .fileName: return item.title
@@ -902,7 +904,7 @@ struct CollectionDetailView: View {
 
     /// セルを指したときの説明。ファイル名に加え、カバーの下にタイトルを出していればその全体も(1 行で中間を省略しているので、
     /// 省略されたタイトルの全体を見る手段がほかに無い。2026-10-12 ―― 以前はファイル名だけだった)。
-    private func help(for item: CollectionItem) -> String {
+    private func help(for item: CollectionItemValue) -> String {
         guard let caption = caption(for: item), caption != item.title else { return item.title }
         return caption + "\n" + item.title
     }
@@ -914,7 +916,7 @@ struct CollectionDetailView: View {
     /// LazyVGridが組み立てるのは見えているセルだけだったため。並び順に「タイトル」が増えて
     /// (ユーザー要望 2026-09-10)、見えていない本ぶんも要るようになったので、覚えておく役を
     /// BookTitleResolverへ移した。**表示と並べ替えが同じ関数を通る**ようにもなる。
-    private func metadataTitle(for item: CollectionItem) -> String {
+    private func metadataTitle(for item: CollectionItemValue) -> String {
         collectionStore.titleResolver.title(forBookID: item.bookID)
     }
 
@@ -924,7 +926,7 @@ struct CollectionDetailView: View {
     /// その1冊だけ**(選択は変えない)。これでゴミ箱と右クリックの「コレクションから削除」が
     /// 同じものを相手にする ―― 以前は右クリックだけが常に1冊きりだった。
     /// `contextTargets(for:)` がちょうど 1 冊か。選んだ本を 2 冊見つけたところで止める(全冊を絞らない)。
-    private func isSingleContextTarget(_ item: CollectionItem) -> Bool {
+    private func isSingleContextTarget(_ item: CollectionItemValue) -> Bool {
         let selected = state.selectedItemIDs
         guard selected.count > 1, selected.contains(item.id) else { return true }
         var found = 0
@@ -935,7 +937,7 @@ struct CollectionDetailView: View {
         return found == 1
     }
 
-    private func contextTargets(for item: CollectionItem) -> [CollectionItem] {
+    private func contextTargets(for item: CollectionItemValue) -> [CollectionItemValue] {
         guard state.selectedItemIDs.count > 1,
               state.selectedItemIDs.contains(item.id)
         else { return [item] }
@@ -993,7 +995,7 @@ struct CollectionDetailView: View {
     }
 
     /// カバーのクリック。ふつうは選び、ダブルクリックで開く(環境設定「クリック 1 回で開く」なら 1 回で開く)。
-    private func clicked(_ item: CollectionItem) {
+    private func clicked(_ item: CollectionItemValue) {
         isGridFocused = true
         switch HomeGridInteraction.currentClickAction(opensWithSingleClick: preferences.homeOpensWithSingleClick) {
         case .open:
@@ -1065,7 +1067,7 @@ struct CollectionDetailView: View {
     }
 
     /// この本が右クリックの相手か(枠を描く)。右クリックした本が選択の中なら選んだ本の全部(contextTargets と同じ規則)。
-    private func isContextTarget(_ item: CollectionItem) -> Bool {
+    private func isContextTarget(_ item: CollectionItemValue) -> Bool {
         guard let highlighted = contextHighlight.highlightedRowID else { return false }
         if highlighted == item.id.uuidString { return true }
         let selection = state.selectedItemIDs
@@ -1073,7 +1075,7 @@ struct CollectionDetailView: View {
             && selection.contains(where: { $0.uuidString == highlighted })
     }
 
-    private func open(_ item: CollectionItem) {
+    private func open(_ item: CollectionItemValue) {
         // 見えている並び(検索・並べ替えの後)を渡す ―― 「次の本へ」「前の本へ」がこの並びをたどる(BookSequence)。
         // 押した時点の並びを写しておく(確かめを待つ間に並びが変わっても、見ていた並びをたどる)。
         let sequence = BookSequence.collection(items, opening: item)

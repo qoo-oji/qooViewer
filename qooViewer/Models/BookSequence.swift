@@ -72,7 +72,7 @@ extension BookSequence {
 extension BookSequence {
     /// コレクションの本の並び(`opening` の位置つき)。見えている並び(検索・並べ替えの後)を渡すこと。
     @MainActor
-    static func collection(_ items: [CollectionItem], opening item: CollectionItem) -> BookSequence? {
+    static func collection(_ items: [CollectionItemValue], opening item: CollectionItemValue) -> BookSequence? {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return nil }
         return BookSequence(entries: items.map { .collectionItem(id: $0.id, path: $0.bookID) }, position: index)
     }

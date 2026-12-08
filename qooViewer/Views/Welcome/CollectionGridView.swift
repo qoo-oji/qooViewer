@@ -461,10 +461,10 @@ struct CollectionGridView: View {
             items: collectionStore.leadingItems(
                 inCollectionID: collection.id, sort: state.itemSort, limit: library.coverAspectRatio.tileCellCount
             ),
-            exists: { collectionStore.cachedFileExists(for: $0) },
+            exists: { collectionStore.cachedFileExists(forItemID: $0.id) },
             isExtracting: { coverExtractor.inFlightItemIDs.contains($0.id) },
             cropAnchor: { cropAnchor(for: $0) },
-            coverRevision: { collectionStore.coverRevision(for: $0) },
+            coverRevision: { collectionStore.coverRevision(forItemID: $0.id) },
             coverStore: collectionStore.coverStore,
             tileStore: collectionStore.tileStore,
             aspectRatio: library.coverAspectRatio,
@@ -590,7 +590,7 @@ struct CollectionGridView: View {
     /// このカバーで残す位置。本ごとの上書き(BookLayoutSettings)があればそれ、無ければ
     /// ライブラリの既定。`coverCropAnchor(forBookID:)`はbookIDの辞書引きで 1 属性だけ読むのでセル単位で呼んでよい
     /// (LayoutStore.settingsByBookID参照)。
-    private func cropAnchor(for item: CollectionItem) -> CoverCropAnchor {
+    private func cropAnchor(for item: CollectionItemValue) -> CoverCropAnchor {
         layoutStore.coverCropAnchor(forBookID: item.bookID) ?? library.coverCropAnchor
     }
 

@@ -292,8 +292,8 @@ final class CollectionCoverExtractor: ObservableObject {
         redoRemainingByBookID = [:]
         // 表紙を出している本を先に、まだ表紙の無い本(失敗から戻すぶんを含む)を後に積む。`.pending`の本は refill も拾うが、
         // 控えを外すのはここで数えたぶんの抽出が終わったときなので、同じく数に入れる。
-        var ready: [CollectionItem] = []
-        var others: [CollectionItem] = []
+        var ready: [CollectionItemValue] = []
+        var others: [CollectionItemValue] = []
         for bookID in targets {
             for item in collectionStore.items(forBookID: bookID) {
                 if item.coverState == .ready { ready.append(item) } else { others.append(item) }
@@ -405,7 +405,7 @@ final class CollectionCoverExtractor: ObservableObject {
     /// - Parameter atFront: 列の先頭へ入れる(既に並んでいれば先頭へ移す)。利用者が表紙を選び直した本(`handleLayoutChange`)は、
     ///   大量の登録・保存データの読み込みの直後でも列の末尾で数分〜数十分待たせない(2026-10-06 の応答性の点検 R6-5。以前は
     ///   今の表紙を下地へ戻したまま末尾に並び、既に並んでいた本も前へ出なかった)。
-    func enqueue(_ items: [CollectionItem], atFront: Bool = false) {
+    func enqueue(_ items: [CollectionItemValue], atFront: Bool = false) {
         // ライブラリ機能がOFFの間は積まない(本は`.pending`のまま残り、ONへ戻ったときのrefill()が拾う)。
         guard isLibraryFeatureEnabled else { return }
         var didAppend = false
@@ -572,8 +572,8 @@ final class CollectionCoverExtractor: ObservableObject {
         // ブックマークの解決と存在確認はボリュームへの問い合わせなので、メインスレッドでは行わない(2026-09-25 の監査。応答しない
         // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。場所は保存データから本の場所を割り出す口
         // (StoredBookLocator。2026-12-06、同定の共通化の段 3e。以前は CollectionStore.existingURL)で、FileIO の上から。
-        // 本へ届くブックマークは同定の記録のもの(CollectionStore.bookmarkData(for:)。2026-12-06、計画の段 3)。
-        let material = collectionStore.locatorMaterial(for: item)
+        // 本へ届くブックマークは同定の記録のもの(CollectionStore.bookmarkData(forItemID:)。2026-12-06、計画の段 3)。
+        guard let material = collectionStore.locatorMaterial(forItemID: item.id) else { return }
         let generationBeforeResolving = runGeneration
         // 解決を待つ間も「抽出の最中」として積み直させない(`resolvingItemIDs` のコメント)。
         resolvingItemIDs.insert(itemID)
@@ -631,14 +631,15 @@ final class CollectionCoverExtractor: ObservableObject {
             // 読んでいる途中で本が見えなくなった(外付けを抜いた・共有が落ちた)なら、本が壊れて
             // いるとは言えない。`.pending`のまま置き、実体確認の結果が変われば積み直される
             // (deferredItemIDsのコメント・型コメント「実体が見つからない本」参照)。
-            let currentMaterial = collectionStore.locatorMaterial(for: current)
+            let currentMaterial = collectionStore.locatorMaterial(forItemID: current.id)
+                ?? StoredBookLocator.Material(bookID: current.bookID, bookmarks: [])
             if url != nil, snapshot.imageFileURL == nil,
                await FileIO.perform({ StoredBookLocator.resolveNow(currentMaterial, purpose: .background) }) == nil {
                 return
             }
             guard !Task.isCancelled, runGeneration == generation, isLibraryFeatureEnabled,
                   let latest = collectionStore.item(withID: itemID) else { return }
-            collectionStore.setCoverStatus(.failed, aspect: 0, for: latest)
+            collectionStore.setCoverStatus(.failed, aspect: 0, forItemID: latest.id)
             return
         }
         // **切らずに**そのまま保存する。枠の比(ライブラリごと)へ合わせるのは表示側の仕事
@@ -658,7 +659,7 @@ final class CollectionCoverExtractor: ObservableObject {
         await collectionStore.invalidateTileImages(forItemID: itemID)
         guard let stored = collectionStore.item(withID: itemID) else { return }
         collectionStore.setCoverReady(
-            aspect: Double(image.width) / Double(image.height), for: stored
+            aspect: Double(image.width) / Double(image.height), forItemID: stored.id
         )
     }
 
@@ -890,7 +891,7 @@ final class CollectionCoverExtractor: ObservableObject {
 
     /// 表紙を出したまま、これらの本のカバーを作り直す(refreshCoversForRetiredOrderSettingIfNeededのコメント)。
     private func refreshCovers(forBookIDs bookIDs: [String]) {
-        var items: [CollectionItem] = []
+        var items: [CollectionItemValue] = []
         for bookID in bookIDs {
             for item in collectionStore.items(forBookID: bookID) where item.coverState == .ready {
                 if inFlightItemIDs.contains(item.id) || resolvingItemIDs.contains(item.id) {

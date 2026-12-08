@@ -6,7 +6,7 @@ import Observation
 /// ■ なぜメインの外か
 /// 以前は `CollectionDetailView` がクリックの中で `CollectionStore.resolvedExistingURL(for:purpose: .userOpen)` を呼び、
 /// ブックマークの解決(繋がっていない共有へは繋ぎに行く)と `fileExists` をメインで行い、見つからなければ
-/// `CollectionStore.location(for:)` でもう一度解決していた。眠っている・応答しない NAS の本をダブルクリックすると、
+/// `CollectionStore.location(for:)`(今の `location(forItemID:)`)でもう一度解決していた。眠っている・応答しない NAS の本をダブルクリックすると、
 /// SMB のタイムアウト(約 30 秒)まで回転カーソルのままアプリ全体が固まり、そのあいだ何の表示も無かった。
 /// スマートライブラリ(`SmartLibraryPane.withResolvedURL`)と一覧の並びの「次の本へ」(`AppState.openInSequence`)は
 /// すでに `FileIO` の上で確かめているので、同じ形にそろえる。
@@ -26,12 +26,12 @@ nonisolated enum CollectionItemOpenProbe {
         let bookmark: Data?
         let recordedPath: String
 
-        /// - Parameter store: 本へ届くブックマークを同定の記録から読む(`CollectionStore.bookmarkData(for:)`)。
+        /// - Parameter store: 本へ届くブックマークを同定の記録から読む(`CollectionStore.bookmarkData(forItemID:)`)。
         @MainActor
-        init(_ item: CollectionItem, store: CollectionStore?) {
+        init(_ item: CollectionItemValue, store: CollectionStore?) {
             itemID = item.id
             title = item.title
-            bookmark = store?.bookmarkData(for: item)
+            bookmark = store?.bookmarkData(forItemID: item.id)
             recordedPath = item.bookID
         }
     }
@@ -39,7 +39,7 @@ nonisolated enum CollectionItemOpenProbe {
     enum Outcome: Sendable {
         /// 解決でき、実体もある(スコープはもう閉じてある。`StoredBookLocator.resolveNow` と同じ)。
         case found(URL)
-        /// 見つからなかった。理由は `CollectionStore.location(for:)` と同じ割り出し(裏の解決。繋ぎに行かない)。
+        /// 見つからなかった。理由は `CollectionStore.location(forItemID:)` と同じ割り出し(裏の解決。繋ぎに行かない)。
         case notFound(BookLocation)
         /// 期限までに返ってこなかった(上の型コメント「期限」)。
         case timedOut

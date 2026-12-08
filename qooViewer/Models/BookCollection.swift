@@ -21,7 +21,7 @@ final class BookCollection: BookCollectionFields {
     /// ため実質非nilだが、SwiftDataの逆リレーションはOptionalで持つ必要がある。
     var library: BookLibrary?
 
-    /// 属するグループの id(段 5e ―― 画面が行の関係 `library` を辿らずに済むように。5e-C で値の型の欄になる)。
+    /// 属するグループの id(段 5e ―― 行の関係 `library` から読む。値の型 `BookCollectionValue` は欄として持つ ―― 約束 `BookCollectionFields`)。
     var libraryID: UUID? { library?.id }
 
     /// このコレクションに入っている本。コレクションを削除したら中身も連鎖して削除する。

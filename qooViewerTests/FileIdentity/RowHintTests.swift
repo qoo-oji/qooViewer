@@ -41,12 +41,16 @@ struct RowHintTests {
     func adoptingARecordMakesAPathOnlyRecord() throws {
         let library = try InMemoryLibrary(label: "row-hints-adopt")
         defer { library.close() }
+        // 以前の版が残した行の形(記録の無い行)は窓口の書く口では作れないので、保存先へ直に入れる(仕様 M7 の許した形 ―― 段 5e の決定 4)。
+        // 窓口の控えを捨ててから、窓口の id の口で引く(2026-12-08、段 5e-I ―― 窓口は行を受け取らなくなった)。
         let item = CollectionItem(bookID: "/legacy/shelved.cbz", title: "shelved", collection: nil)
         library.context.insert(item)
+        library.collections.reload()
 
-        #expect(library.collections.bookmarkData(for: item) == nil)
-        #expect(library.collections.locatorMaterial(for: item).bookmarks.isEmpty)
-        library.collections.adoptRecord(for: item)
+        #expect(library.collections.item(withID: item.id) != nil, "前提: 窓口が行を引ける")
+        #expect(library.collections.bookmarkData(forItemID: item.id) == nil)
+        #expect(library.collections.locatorMaterial(forItemID: item.id)?.bookmarks.isEmpty == true)
+        library.collections.adoptRecord(forItemID: item.id)
         #expect(library.fileRecords.record(forPath: "/legacy/shelved.cbz") != nil)
         #expect(library.fileRecords.probe(forPath: "/legacy/shelved.cbz")?.bookmark == nil)
         #expect(library.fileRecords.node(forPath: "/legacy/shelved.cbz") == nil)

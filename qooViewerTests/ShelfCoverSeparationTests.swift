@@ -46,7 +46,7 @@ struct ShelfCoverSeparationTests {
         return directory
     }
 
-    private func register(_ url: URL, in library: InMemoryLibrary) throws -> CollectionItem {
+    private func register(_ url: URL, in library: InMemoryLibrary) throws -> CollectionItemValue {
         let shelf = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
         let collection = try #require(
@@ -93,7 +93,7 @@ struct ShelfCoverSeparationTests {
 
         // 棚に出ている絵(= 分離前から見えていたもの)。これがその絵の最後の1枚。
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 7), for: item.id)
-        library.collections.setCoverStatus(.ready, aspect: 1, for: item)
+        library.collections.setCoverStatus(.ready, aspect: 1, forItemID: item.id)
         let coverURL = library.collectionCovers.url(for: item.id)
         let before = try Data(contentsOf: coverURL)
 
@@ -118,7 +118,7 @@ struct ShelfCoverSeparationTests {
         #expect(try Data(contentsOf: storedURL) == before)
         // そして `CollectionCovers` 側には触れていない。
         #expect(try Data(contentsOf: coverURL) == before)
-        #expect(item.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
     }
 
     @Test("本の中のページ指定は、両側に残る(どちらの見え方も変えない)")
@@ -291,7 +291,7 @@ struct ShelfCoverSeparationTests {
         extractor.enqueue([item])
         await extractor.waitUntilIdle()
 
-        #expect(item.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
         // 表紙の元画像は保管庫へ入れる時点で JPEG へ焼き直されるので、色は ±2 ずれる
         // (PageColorReader.matches と同じ基準)。
         let image = try #require(await library.collectionCovers.image(for: item.id))

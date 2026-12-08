@@ -341,7 +341,7 @@ struct DataUndoTests {
         let stack = DataUndoStack()
         // 見つからない本の一覧と同じ形: 本を外し、空になったコレクションを削除して 1 回の取り消しに積む。
         var steps: [any DataUndoStep] = []
-        steps.append(CollectionItemRemovalUndo(store: store, record: try #require(store.removeRecording(removedItems))))
+        steps.append(CollectionItemRemovalUndo(store: store, record: try #require(store.removeRecording(itemIDs: removedItems.map(\.id)))))
         steps.append(CollectionDeletionUndo(store: store, record: try #require(store.deleteRecording(collectionIDs: [doomed.id]))))
         stack.push(CompositeDataUndo(steps: steps))
         // その後で、削除したコレクションのグループも消す(取り消しの積み場所の外で)。
@@ -460,7 +460,7 @@ struct DataUndoTests {
         await store.settleExistenceRefresh()
         let item = try #require(store.items(inCollectionID: collection.id, sort: .nameAscending).first)
         let itemID = item.id
-        #expect(!store.cachedFileExists(for: item))
+        #expect(!store.cachedFileExists(forItemID: item.id))
         let stack = DataUndoStack()
 
         DataUndoStack.removeItems([item], in: store, recordingOn: stack)
@@ -468,9 +468,9 @@ struct DataUndoTests {
 
         // 以前は確かめ直すまで「未確認 = ある」として描かれた。
         let restored = try #require(store.item(withID: itemID))
-        #expect(!store.cachedFileExists(for: restored))
+        #expect(!store.cachedFileExists(forItemID: restored.id))
         await store.settleExistenceRefresh()
-        #expect(!store.cachedFileExists(for: restored))
+        #expect(!store.cachedFileExists(forItemID: restored.id))
     }
 
     // MARK: - 履歴

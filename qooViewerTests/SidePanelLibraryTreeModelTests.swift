@@ -64,14 +64,14 @@ struct SidePanelLibraryTreeModelTests {
         let subscription = model.objectWillChange.sink { publishCount += 1 }
         defer { subscription.cancel() }
         let item = try #require(library.collections.items(inCollectionID: collection.id).first)
-        library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
+        library.collections.setCoverStatus(.ready, aspect: 1.5, forItemID: item.id)
         await settle()
         #expect(publishCount == 0, "表紙の状態だけで行を作り直して知らせた")
 
         // 続けて来る知らせは間を空けてまとめて作り直す(2026-10-05 の監査 A7-1。以前は知らせの数だけ作り直した)。
         let rebuildsBefore = model.rebuildCount
         for _ in 0..<20 {
-            library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
+            library.collections.setCoverStatus(.ready, aspect: 1.5, forItemID: item.id)
             // 待ち: 間隔(刺激を間を空けて与える)
             try? await Task.sleep(for: .milliseconds(5))
         }

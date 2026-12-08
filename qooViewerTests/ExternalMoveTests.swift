@@ -261,7 +261,7 @@ struct ExternalMoveTests {
         #expect(!reported.contains { !$0.relocationsAreSimultaneous })
         // 付け替えが届くまでは、行は古いパスのままで、場所は新しいパス(淡く出さない)。
         let item = try #require(library.collections.allItems().first)
-        #expect(library.collections.cachedLocation(for: item)?.url?.path == new.path)
+        #expect(library.collections.cachedLocation(forItemID: item.id)?.url?.path == new.path)
     }
 
     @Test("全部の記録の判定は、保存データだけの本の新しい名前を見つける(記録の無い本と、動いていない本は挙げない)")
@@ -313,7 +313,7 @@ struct ExternalMoveTests {
         await library.collections.settleExistenceRefresh()
 
         let item = try #require(library.collections.allItems().first)
-        #expect(library.collections.cachedLocation(for: item)?.url?.path == new.path)
+        #expect(library.collections.cachedLocation(forItemID: item.id)?.url?.path == new.path)
         // 組み直しは判定の答えを読むだけで、もう 1 回なめない。
         #expect(library.fileRecords.judgementPassCount == passes + 1)
     }

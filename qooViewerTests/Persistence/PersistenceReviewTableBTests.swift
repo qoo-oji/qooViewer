@@ -100,8 +100,8 @@ struct PersistenceReviewTableBTests {
         #expect(state.currentBook?.id == book.path)
         #expect(env.library.fileRecords.node(forPath: book.path) != nil, "記録へ番号を補っていない")
         #expect(env.library.fileRecords.probe(forPath: book.path)?.bookmark != nil, "記録へブックマークを補っていない")
-        #expect(item.bookID == book.path)
-        #expect(item.title == "book")
+        #expect(env.library.collections.item(withID: item.id)?.bookID == book.path)
+        #expect(env.library.collections.item(withID: item.id)?.title == "book")
         #expect(env.library.collections.itemCount(inCollectionID: collection.id) == 1)
         withExtendedLifetime(state) {}
     }

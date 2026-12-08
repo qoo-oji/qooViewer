@@ -170,7 +170,7 @@ struct BookRecordRelocatorTests {
         #expect(after.inodeNumber != before.inodeNumber || after.volumeUUID != before.volumeUUID)
         #expect(await eventuallyHere { library.fileRecords.node(forPath: moved.path)?.volumeUUID == after.volumeUUID })
         #expect(library.fileRecords.node(forPath: moved.path)?.inodeNumber == after.inodeNumber)
-        #expect(await library.collections.location(for: item).exists, "移した先の本が棚で見つからない扱いになった")
+        #expect(await library.collections.location(forItemID: item.id).exists, "移した先の本が棚で見つからない扱いになった")
     }
 
     // MARK: - 付け替えの知らせ(2026-10-04 の監査 §1-7。BookRelocationNotice)

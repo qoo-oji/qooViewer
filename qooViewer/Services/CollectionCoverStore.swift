@@ -117,7 +117,7 @@ actor CollectionCoverStore {
     }
 
     /// `image(for:maxPixelSize:)` の、メモリキャッシュ(`memoryCache`)を通す版。コレクションの中の一覧のセルが使う。
-    /// - Parameter revision: 絵の差し替え回数(CollectionStore.coverRevision(for:))。
+    /// - Parameter revision: 絵の差し替え回数(CollectionStore.coverRevision(forItemID:))。
     @concurrent nonisolated func cachedImage(for itemID: UUID, revision: Int, maxPixelSize: CGFloat) async -> CGImage? {
         let key = Self.memoryKey(for: itemID, revision: revision, maxPixelSize: maxPixelSize)
         if let cached = memoryCache.image(forKey: key) { return cached }

@@ -296,7 +296,7 @@ struct WelcomeView: View {
             let missed = creation.reusesRegisteredRows
                 ? books.filter { !made.contains($0.path) }.compactMap { collectionStore.items(forBookID: $0.path).first }
                 : []
-            pending.append(contentsOf: collectionStore.pendingItems(reusing: missed))
+            pending.append(contentsOf: collectionStore.pendingItems(reusingItemIDs: missed.map(\.id)))
             // シークレットフォルダの本は入れない(makePendingItems が外す)。入れなかったことを知らせる。
             let skippedSecret = books.filter(SecretFolderStore.isSecretAppWide).count
             // 登録を断った本(リンク・エイリアス・ゴミ箱の中。仕様 docs/plans/file-identity-spec-2026-12-06.md §2)も知らせる。
@@ -518,7 +518,7 @@ enum WelcomeDropHandling {
         }
         // シークレットフォルダの本は入れない(登録した後でそのフォルダをシークレットフォルダにした本。ほかの入口の
         // makePendingItems と同じ ―― 9 回目のコードレビュー)。
-        let pending = collectionStore.pendingItems(reusing: sources)
+        let pending = collectionStore.pendingItems(reusingItemIDs: sources.map(\.id))
         let skippedSecret = sources.count - pending.count
         guard !pending.isEmpty else {
             if skippedSecret > 0 { notify(CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale)) }

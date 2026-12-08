@@ -219,6 +219,6 @@ struct OpenIdentityTests {
         let target = try #require(env.library.collections.libraries.first)
         let collection = try #require(env.library.collections.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
         let item = try #require(env.library.collections.items(inCollectionID: collection.id).first)
-        #expect(env.library.collections.bookmarkData(for: item) == bookmark)
+        #expect(env.library.collections.bookmarkData(forItemID: item.id) == bookmark)
     }
 }

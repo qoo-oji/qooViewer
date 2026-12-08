@@ -697,7 +697,7 @@ struct LibraryImportTests {
         // 既にあるコレクションがフォルダと同期していれば、読み込みでも本を足さない(読み込んだ数には入れず、足さなかった数として
         // 結果に出す ―― 2026-12-07、PR #5 のレビュー)。
         existing.collections.setAutoFolderSyncs(true, forCollectionID: merged.id)
-        existing.collections.remove(existing.collections.items(inCollectionID: merged.id))
+        existing.collections.remove(itemIDs: existing.collections.items(inCollectionID: merged.id).map(\.id))
         let summary = await existing.apply(file, policies: .all(.merge))
         #expect(existing.collections.items(inCollectionID: merged.id).isEmpty)
         #expect(summary.collectionsImportedBooks == 0)

@@ -158,5 +158,72 @@ struct CollectionValueEntryTests {
         #expect(store.move(collectionIDs: [kept.id], toLibraryID: away.id))
         #expect(store.collection(withID: kept.id)?.libraryID == away.id)
     }
+
+    @Test("段 5e-I: 表紙の結果を書くと、並べた一覧は同じ並びのまま、その 1 冊の値が新しくなる(決定 1)。ほかの書き込みの後も取り直すと新しい値")
+    func coverResultsRefreshOneValueInTheSameOrder() throws {
+        let library = try InMemoryLibrary(label: "collection-value-item-cover")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collection-value-item-cover")
+        let store = library.collections
+        let group = try #require(store.libraries.first)
+        let books = try ["a", "b"].map { name -> URL in
+            let url = temporary.file("book-\(name)")
+            try FixtureFolder.make(at: url, pages: [.init("001.png", number: 1)])
+            return url
+        }
+        let pending = books.compactMap { CollectionStore.makePendingItem(for: $0) }
+        let collection = try #require(store.createCollection(name: "棚", inLibraryID: group.id, items: pending))
+        let before = store.leadingItems(inCollectionID: collection.id, sort: .nameAscending, limit: 6)
+        let first = try #require(before.first)
+        #expect(first.coverState == .pending)
+        // 表紙の結果を書く。並べた一覧は同じ並びのまま、その 1 冊の値が新しい(窓口は控えを捨てずに索引と控えのその 1 冊を差し替える ――
+        // 差し替えを外すと古い値が返ることを確かめた。控えを捨てていないことそのものは `CollectionValueScaleTests` が値を作った回数で見る)。
+        store.setCoverReady(aspect: 1.5, forItemID: first.id)
+        let after = store.leadingItems(inCollectionID: collection.id, sort: .nameAscending, limit: 6)
+        #expect(after.map(\.id) == before.map(\.id))
+        #expect(after.first?.coverState == .ready)
+        #expect(after.first?.coverAspect == 1.5)
+        #expect(store.items(inCollectionID: collection.id, sort: .nameAscending).first?.coverState == .ready)
+        #expect(store.item(withID: first.id)?.coverState == .ready)
+        #expect(first.coverState == .pending, "取った値は写し")
+        // 状態の失敗の結果も同じ。
+        let second = try #require(before.last)
+        store.setCoverStatus(.failed, aspect: 0, forItemID: second.id)
+        #expect(store.leadingItems(inCollectionID: collection.id, sort: .nameAscending, limit: 6).last?.coverState == .failed)
+        // 抽出待ちへ戻すのは結果ではない(並びの番号を進める)が、取り直すと新しい値。
+        store.markCoversPending(forBookID: first.bookID)
+        #expect(store.item(withID: first.id)?.coverState == .pending)
+    }
+
+    @Test("段 5e-I: 本の書く口は id で受け、消した本の id は飛ばす")
+    func itemWritesTakeIDs() throws {
+        let library = try InMemoryLibrary(label: "collection-value-item-by-id")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collection-value-item-by-id")
+        let store = library.collections
+        let group = try #require(store.libraries.first)
+        let books = try ["a", "b"].map { name -> URL in
+            let url = temporary.file("book-\(name)")
+            try FixtureFolder.make(at: url, pages: [.init("001.png", number: 1)])
+            return url
+        }
+        let collection = try #require(store.createCollection(
+            name: "棚", inLibraryID: group.id, items: books.compactMap { CollectionStore.makePendingItem(for: $0) }))
+        let items = store.items(inCollectionID: collection.id, sort: .nameAscending)
+        let gone = try #require(items.first)
+        let kept = try #require(items.last)
+        store.remove(itemIDs: [gone.id])
+        #expect(store.item(withID: gone.id) == nil)
+        // 消した本の id へ書いても何も起きない(描き直しの番号も表紙の差し替えの数も進まない)。混ざっていても、残りは外す。
+        let revisionBefore = store.revision
+        store.setCoverReady(aspect: 1, forItemID: gone.id)
+        #expect(store.revision == revisionBefore, "消した本へ書いて描き直させた")
+        #expect(store.coverRevision(forItemID: gone.id) == 0)
+        #expect(store.bookmarkData(forItemID: gone.id) == nil)
+        #expect(store.locatorMaterial(forItemID: gone.id) == nil)
+        #expect(store.pendingItems(reusingItemIDs: [gone.id]).isEmpty)
+        store.remove(itemIDs: [gone.id, kept.id])
+        #expect(store.itemCount(inCollectionID: collection.id) == 0)
+    }
 }
 

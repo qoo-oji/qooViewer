@@ -630,7 +630,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         guard kind != .image, kind != .video, kind != .application, kind != .alias else { return (itemKey, .item(entry.url, kind)) }
         let items = isLibraryFeatureEnabled ? (collectionStore?.items(forBookID: entry.id) ?? []) : []
         if let collectionStore, let coverStore, let item = items.first(where: { $0.coverState == .ready }) {
-            let revision = collectionStore.coverRevision(for: item)
+            let revision = collectionStore.coverRevision(forItemID: item.id)
             return ("cover|\(item.id.uuidString)|\(revision)", .cover(coverStore.url(for: item.id)))
         }
         if let layoutStore {

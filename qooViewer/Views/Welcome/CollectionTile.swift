@@ -32,15 +32,15 @@ import SwiftUI
 struct CollectionTile: View {
     let collection: BookCollectionValue
     /// 表示する本(並び替え済み)。先頭`aspectRatio.tileCellCount`冊だけを描く。
-    let items: [CollectionItem]
+    let items: [CollectionItemValue]
     /// この本の実体が見つかっているか。
-    let exists: (CollectionItem) -> Bool
+    let exists: (CollectionItemValue) -> Bool
     /// いま抽出中か。
-    let isExtracting: (CollectionItem) -> Bool
+    let isExtracting: (CollectionItemValue) -> Bool
     /// この本のカバーで残す位置(本ごとの上書き ?? ライブラリの既定)。
-    let cropAnchor: (CollectionItem) -> CoverCropAnchor
-    /// この本のカバーの絵が差し替わった回数(CollectionStore.coverRevision(for:))。
-    var coverRevision: (CollectionItem) -> Int = { _ in 0 }
+    let cropAnchor: (CollectionItemValue) -> CoverCropAnchor
+    /// この本のカバーの絵が差し替わった回数(CollectionStore.coverRevision(forItemID:))。
+    var coverRevision: (CollectionItemValue) -> Int = { _ in 0 }
     let coverStore: CollectionCoverStore
     /// 焼いた札の絵の保管庫。
     let tileStore: CollectionTileImageStore

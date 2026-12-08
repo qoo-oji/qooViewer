@@ -10,7 +10,7 @@
 | 5b | ブックマーク | 実装した(下の §2) |
 | 5c | レイアウト | 実装した(下の §3) |
 | 5d | メタデータ | 実装した(下の §4) |
-| 5e | コレクション | 5e-0・5e-L・5e-C を実装した(下の §5)。5e-I はこれから |
+| 5e | コレクション | 実装した(下の §5) |
 | 5f | 同定の記録 | ― |
 
 ## 1. 5a 読書位置(確かめだけ)
@@ -449,3 +449,95 @@
 
 - 確かめ(5e-C、レビューの直しの後): 警告=エラーの `build-for-testing` が通る。全体のテスト(`SheetDisappearanceTests` を除く)通過 2,694・失敗 0・既知の問題 1。
   `check-all.sh` が通る。`check-moved-doc-comments.py` は 0 件。直のアクセスの検査: 許可の残り 267 → 248 行。
+
+### 5.12 5e-I の窓口の形(今 → 後)
+
+| 窓口の関数 | 今 | 後 |
+|---|---|---|
+| `item(withID:)`・`items(forBookID:)`・`allItems()`・`items(inCollectionID:…)`(3 つ)・`leadingItems(inCollectionID:…)`・`itemsAwaitingCover()`・`markFailedCoversPending(…)`・`add(_:toCollectionID:)`・`syncReviewItems(inCollectionID:)` | `CollectionItem` | `CollectionItemValue`(行は窓口の中の `itemRow(withID:)`・`itemRows(forBookID:)`・`allItemRows()`) |
+| `remove(_:)`(1 つ・配列)・`removeRecording(_:includesSynced:)`・`pendingItems(reusing:)` | 行 | `remove(itemIDs:)`・`removeRecording(itemIDs:includesSynced:)`・`pendingItems(reusingItemIDs:)`(引けない id は飛ばす) |
+| `setCoverReady(aspect:for:)`・`setCoverStatus(_:aspect:for:)`・`coverRevision(for:)` | 行 | `…forItemID:` |
+| `cachedFileExists(for:)`・`cachedLocation(for:)`・`location(for:)`・`bookmarkData(for:)`・`locatorMaterial(for:)`・`adoptRecord(for:)` | 行 | `…(forItemID:)`(`locatorMaterial`・`adoptRecord` は引けなければ nil) |
+| `missingBookSweepPlan(…)` | `(items: [CollectionItem], …)` | `(itemIDs: [UUID], collectionIDs: [UUID])` |
+
+値の型(Models/CollectionItem.swift): `CollectionItemValue`(属するコレクションの id を持つ)。表紙の状態は行と値が同じ約束(`CollectionItemFields`)と手順
+(`CollectionItemCoding`)を使う。
+
+**決定 1 の実装**: 並べた一覧の控え(`itemsMemo`・`leadingItemsMemo`)は**値の並び**を持つ(作るときに窓口の中の「id → 値」の索引 `itemValueIndex` から
+引く。行から値を作るのは 1 冊につき 1 回)。表紙の結果(`setCoverReady`・`setCoverStatus`)は、索引と控えのその 1 冊を差し替える(`replaceInMemos`。控えは
+捨てない ―― 監査 B8 のまま)。ほかの書き込みは並びの番号を進めるとき(`advanceItemOrderRevision`)に索引も控えも捨てる。初めは控えを行の並びのまま持ち、
+返すたびに値へ写していた(本体が 1 回の評価で 3〜4 回引くので、そのたびに全冊の行の id を読んで値の配列を作っていた ―― レビュー R5eI-1)。
+
+### 5.13 5e-I の変えた関数(触れる決まり・メインの負担)
+
+| 関数・型 | 触れる決まり | スレッド | ファイル I/O | 1 万件での読み出し・保存 |
+|---|---|---|---|---|
+| 並べた一覧を返す口(`items(inCollectionID:sort:matching:keeping:)`・`leadingItems`) | R14・決定 1・(g) | メイン | なし | 控えを返すだけ。**測った**(`CollectionValueScaleTests`、3000 冊): 表紙の結果の後に一覧を 4 回・札の先頭・サイドパネルの木の並びを引いて、本の値を作った回数は 0、0 ms。最初の 1 回は冊数ぶん作る(104 ms ―― 並べ替えを含む) |
+| 本のパスだけを見る口(`bookIDs(inCollectionID:)` ―― 自動登録の走査・保存データの読み込み) | R9・(g) | メイン | なし | 値を作らない(測った: 作った回数 0、3000 冊で 42 ms ―― 1 属性ずつ) |
+| 取り消しの積み場所の無い「外す」の絞り込み | R9・(g) | メイン | なし | コレクションごとに 1 回だけ値を引く(3000 冊を外して 164 ms ―― 外す仕事を含む) |
+| そのほかの値を返す口(`items(inCollectionID:)`・`items(inCollectionID:sort:)`・`allItems` など) | R14 | メイン | なし | 返す本の数だけ索引を引く(索引に無い本だけ行の 8 属性を読む)。どれも利用者の操作か起動時の一度きり(移行)で、描き直しのたびには呼ばれない |
+| id で受ける口(`…forItemID:`・`remove(itemIDs:)` など) | 決定 2 ・(d) | メイン | なし | id から行を引くのは既存の控え `cachedItemsByID` で 1 回。行ごとに呼ぶ所(札・セルの `cachedFileExists`・`coverRevision`)も O(1) |
+| 表紙の結果 | 決定 1 | メイン | なし | 索引の 1 冊を差し替えるだけ(並べ直さない) |
+| 索引の作り直し | R9 | メイン | なし | 並びの番号を進める書き込みの後、次に引いた本から 1 冊ずつ(全件を一度に作らない) |
+
+見え方の違い: 無い(表紙の結果がその場で出ること・並びは以前と同じ。テスト `coverResultsRefreshOneValueInTheSameOrder`)。`remove(itemIDs:)` に id が 1 つ
+だと 1 冊の経路を通る(知らせにその本の bookID が付く ―― 以前は取り消しの積み場所の無い「外す」が 1 冊でも配列の口を使った。bookID を読む受け手は今は無い。
+レビュー R5eI-5)。
+
+### 5.14 5e-I で済にした行の対応表
+
+コレクションの窓口は、5e-I で `@Model` の行を外へ出す口・受け取る口が無くなった(関数の型で決まる ―― 構造)。台帳の D2 で、残っていた「コ: …」が
+窓口の関数の名前(または名前の一致の拾い過ぎ ―― `FolderAccessStore.remove` などほかの型の同じ名前)だけで、ほかの窓口も済み、許可の残りにそのファイルの
+`@Model` の名前が無い行を済にした。初めは 43 行を手でまとめて済にしたが、レビュー(R5eI-3・4)で 2 行の誤りが見つかった: `LibraryImportExportService` には
+「記: register」(5f)が残っていた(判断に使った一覧を行末で切っていた)ので未に戻し、`LibraryDataPruner` はファイルが無い(段 2 で消えた)ので「該当しない」に
+した。検査に「無いファイルの行を済にすると落ちる」を足したら、段 4 の `BookDataDeletion`(段 4 で消えた)も同じだったので「該当しない」にした。そのうえで
+`scripts/dev/db-access-d2-rows.py --done ブ,レ,メ,コ` で全行を機械で読み直した(済にしてよい候補 0、済なのに残りがある行は `Models/BookLibrary`(行の型の
+ファイル自身の型)と `MetadataRulesStore`(qooMeta の型の別名)の 2 つ ―― どちらも §4.5・この表の理由どおり)。
+
+| マス(D2) | 何が保証するか | 通る入口 | 根拠 |
+|---|---|---|---|
+| `CollectionCoverExtractor` | 構造(本は値、表紙の結果は id で) | 表紙の抽出 | 検査、`CollectionCoverExtractorTests.aReadableBookGetsItsCoverExtracted`、`CollectionValueEntryTests.coverResultsRefreshOneValueInTheSameOrder` |
+| `CollectionAutoFolderScanner` | 構造 | 自動登録の走査 | 検査、`CollectionAutoFolderScanTests.picksUpOnlyTheBooksDirectlyInTheShelf` |
+| `DataUndoSteps` | 構造(取り消しの控えは前から値。外す・消すのは id で) | 外す・消すの取り消し | 検査、`DataUndoTests.undoingARemovalRestoresTheItems` |
+| `SidePanelLibraryTreeModel` | 構造 | サイドパネルの木 | 検査、`SidePanelLibraryTreeModelTests.theTreeIsAValueCopyThatIgnoresCoverChanges` |
+| `FileLocating` | 構造 | 「場所を指定…」 | 検査、`FileLocatingTests.locatingMovesTheRowAndTheRecord` |
+| `BookSequence` | 構造(本の並びは値) | 隣の本 | 検査、`StackNestOpeningTests.reloadKeepsThisWindowsSequence` |
+| ホームの画面・サイドパネル・ファイルブラウザの画面・設定の画面・`HomeMenuCommands`・`WelcomeLibraryState`・`HomeBookTransfer`・`CrossFeatureActions`・`MissingBooksCleanupSheet`・`SmartLibraryPane`・`LibraryCleanupViewModel`・`LibraryCleanupWindow` | 構造(または名前の一致の拾い過ぎ) | 画面の中 | 検査(見た目は段 10) |
+| `FolderAccessStore`・`Models/BookLibrary` | 名前の一致の拾い過ぎ(自分の `remove`・自分の `library`)。許可の残りの `UserDefaults.standard`(段 7)・行の型のファイルの自分の型は D2 のマスの値に入らない | ― | 検査 |
+| `BookRecordRelocator`・`KnownBooks`・`BookSavedDataEraser` | 構造(読書位置の窓口は 5a で値。`BookReadingState` の名前は許可の残りに無い) | ― | 検査 |
+
+残したもの: 同定の記録(記: record・register)を使う `AppStores`・`DebugControlPort`・`AppState`・`ContentView`・`FileBrowserTreeView`・`MetadataEditorView`・
+`MetadataWorkspace`・`LibraryImportExportService` は 5f で、モデルの組み立て(`QooViewerApp`)は段 9 で済にする。
+
+テストが以前の形を見分けるか:
+
+| テスト | 戻した形 | 結果 |
+|---|---|---|
+| `CollectionValueEntryTests.coverResultsRefreshOneValueInTheSameOrder` | 表紙の結果で索引の 1 冊を差し替えない形 | 落ちた |
+| `CollectionValueEntryTests.itemWritesTakeIDs` | ― | 答えが同じことを見るテスト(消した本へ書いても描き直しの番号・表紙の差し替えの数が進まないことも見る ―― レビュー R5eI-7) |
+| `CollectionValueScaleTests.redrawingAfterACoverResultBuildsNoValues` | 控えのその 1 冊を差し替えない形 | 落ちた(値が古い)。値を作った回数は、控えを値で持つ形にする前の形では本体の 1 回の評価ごとに冊数ぶんだった |
+
+既存のテストのうち、待った後・書いた後に前に取った本の欄(表紙の状態・比・パス・題)を読んでいた所は取り直す形にした ―― 全体のテストで落ちた 30 か所と、
+落ちなかったが写しの古い値で必ず通ってしまう形だった 7 か所(抽出待ちのまま・比が 0 のまま・比が 1 未満 ―― 初めの値と同じ答えを確かめていた)、念のための 3 か所
+(開いた後のパスと題)。窓口の書く口では作れない
+行の形(記録の無い以前の行)を作るテスト 1 か所(`RowHintTests`)は、保存先へ直に入れてから窓口の控えを捨て、窓口の id の口で引く形にした(決定 4 の形)。
+
+### 5.15 記述とコメントの突き合わせ(5e-I の実装の後)
+
+- 名前を変えた口(旧 → 新、上の §5.12 の表)を、コード・docs/14 で grep し、外向きの名前を指すコメントを直した(`cachedFileExists`・`pendingItems`・`remove`・
+  `location`・`bookmarkData`・`coverRevision`)。以前の点検・計画の記録は当時の名前のまま。
+- `check-moved-doc-comments.py` は 1 件拾った(本の値の口を足した所で、全件の説明が値の索引の関数に付いた ―― 差し込みの目印に既存の説明の下の行を使った。
+  説明を行の口へ戻して 0 件)。
+- テストの中のコメント: `coverResultsRefreshOneValueInTheSameOrder` の名前と説明を、確かめている中身(並びは同じで値が新しい)に合わせた(初めは「控えを捨てずに」と
+  書いていたが、それはこのテストでは見ていない)。
+- 決定 1〜5 の行と実装を照合した(5e-I で触れるのは 1 と 2)。移行の間に足した `BookCollection.libraryID`・`CollectionItem.collectionID` のコメント(「値の型の欄に
+  なる」)を、約束の要件になった今の形に直した。
+- レビュー(R5eI-1〜8)の後に足した手順(計画 §9.1 の (g)〜(i))で見直した: 重さは `CollectionValueScaleTests` で数えて測り(上の表)、台帳の D2 は
+  `db-access-d2-rows.py` で機械で読み直し、一括の置き換えの道具 `swift_code_subst.py` を作った(今回の型の名前の置き換えがテストの名前の文字列に入った 1 か所を
+  直した ―― 文字列の中に値の型の名前が残っていないことを grep で確かめた)。この差分で足したコメント・テストの名前を全部読み、古くなっていた 3 つ(索引の説明・
+  値の型の説明・テストの説明 ―― 控えが値を持つ形に替えた後の言い回し)を直した。
+- 直しの中でも `check-moved-doc-comments.py` が 1 件拾った(本のパスの口を、並べ替える口の宣言の行を目印に差し込んだ ―― (c) の目印の決まりに反していた。直して 0 件)。
+- 確かめ(5e-I、レビューの直しの後): 警告=エラーの `build-for-testing` が通る。全体のテスト(`SheetDisappearanceTests` を除く)通過 2,698・失敗 0・既知の問題 1。
+  `check-all.sh` が通る。`check-moved-doc-comments.py` は 0 件。直のアクセスの検査: 許可の残り 248 → 232 行。台帳は済 369・該当しない 250・未 1,237。
+- 規模のテストは、利用者へは「時間に上限を付ける」と伝えたが、値を作った回数(行の属性を読む仕事)を数えて落とす形にした ―― 時間は CI の速さで揺れるので
+  落とす基準にしない(`FileIdentityScaleTests` の決まり。時間は記録に残す)。

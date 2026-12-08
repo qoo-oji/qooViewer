@@ -190,7 +190,7 @@ final class SidePanelLibraryTreeModel: ObservableObject {
                     rows.append(Row(
                         id: "book:\(item.id.uuidString)", objectID: item.id, depth: 2,
                         title: showsTitle ? store.titleResolver.title(forBookID: item.bookID) : item.title,
-                        kind: .book(bookID: item.bookID, collectionID: collection.id, exists: store.cachedFileExists(for: item))
+                        kind: .book(bookID: item.bookID, collectionID: collection.id, exists: store.cachedFileExists(forItemID: item.id))
                     ))
                 }
             }

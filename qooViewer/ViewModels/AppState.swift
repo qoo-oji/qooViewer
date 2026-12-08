@@ -2347,7 +2347,7 @@ final class AppState: ObservableObject {
     /// 一覧の並びの 1 冊を確かめる材料(コレクションの項目が見つからなくなっていれば、パスで確かめる)。
     private func sequenceProbe(for entry: BookSequence.Entry) -> BookSequence.Probe {
         if case .collectionItem(let id, _) = entry, let item = collectionStore?.item(withID: id) {
-            return BookSequence.Probe(path: item.bookID, bookmark: collectionStore?.bookmarkData(for: item))
+            return BookSequence.Probe(path: item.bookID, bookmark: collectionStore?.bookmarkData(forItemID: item.id))
         }
         return BookSequence.Probe(path: entry.path, bookmark: nil)
     }

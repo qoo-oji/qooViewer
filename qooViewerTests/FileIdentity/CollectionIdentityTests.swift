@@ -38,7 +38,7 @@ struct CollectionIdentityTests {
 
         #expect(reported.isEmpty)
         let item = try #require(library.collections.items(inCollectionID: collection.id).first)
-        #expect(library.collections.cachedLocation(for: item)?.url?.path == book.path)
+        #expect(library.collections.cachedLocation(forItemID: item.id)?.url?.path == book.path)
     }
 
     @Test("リンク・エイリアスそのもの、ゴミ箱の中の本は登録を断り、数を返す")
@@ -84,7 +84,7 @@ struct CollectionIdentityTests {
 
         library.collections.scheduleExistenceRefresh()
         await library.collections.settleExistenceRefresh()
-        #expect(library.collections.cachedFileExists(for: try #require(library.collections.items(inCollectionID: collection.id).first)))
+        #expect(library.collections.cachedFileExists(forItemID: try #require(library.collections.items(inCollectionID: collection.id).first).id))
     }
 
     // MARK: - 見つけた移動の付け替え(配線)

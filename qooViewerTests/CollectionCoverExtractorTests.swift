@@ -45,7 +45,7 @@ struct CollectionCoverExtractorTests {
     }
 
     /// 本をコレクションへ登録して、その行を返す。
-    private func register(_ url: URL, in library: InMemoryLibrary) throws -> CollectionItem {
+    private func register(_ url: URL, in library: InMemoryLibrary) throws -> CollectionItemValue {
         let shelf = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
         let collection = try #require(
@@ -54,7 +54,7 @@ struct CollectionCoverExtractorTests {
         return try #require(library.collections.items(inCollectionID: collection.id).first)
     }
 
-    private func coverNumber(of item: CollectionItem, in library: InMemoryLibrary) async -> Int? {
+    private func coverNumber(of item: CollectionItemValue, in library: InMemoryLibrary) async -> Int? {
         await coverNumber(ofItemID: item.id, in: library)
     }
 
@@ -81,8 +81,8 @@ struct CollectionCoverExtractorTests {
         extractor.enqueue([item])
         await extractor.waitUntilIdle()
 
-        #expect(item.coverState == .ready)
-        #expect(item.coverAspect > 0)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
+        #expect((library.collections.item(withID: item.id)?.coverAspect ?? 0) > 0)
         #expect(extractor.inFlightItemIDs.isEmpty)
         #expect(await coverNumber(of: item, in: library) == 1)
     }
@@ -105,7 +105,7 @@ struct CollectionCoverExtractorTests {
 
         // 解決しにはいった(存在確認がまだなので「ある」として扱われる)が、失敗にはしない。
         #expect(extractor.extractionAttemptCount >= 1)
-        #expect(item.coverState == .pending)
+        #expect(library.collections.item(withID: item.id)?.coverState == .pending)
         #expect(await library.collectionCovers.image(for: item.id) == nil)
     }
 
@@ -125,8 +125,8 @@ struct CollectionCoverExtractorTests {
         extractor.enqueue([item])
         await extractor.waitUntilIdle()
 
-        #expect(item.coverState == .failed)
-        #expect(item.coverAspect == 0)
+        #expect(library.collections.item(withID: item.id)?.coverState == .failed)
+        #expect(library.collections.item(withID: item.id)?.coverAspect == 0)
     }
 
     // MARK: - 存在確認との連携
@@ -143,7 +143,7 @@ struct CollectionCoverExtractorTests {
         try FileManager.default.removeItem(at: url)
         library.collections.scheduleExistenceRefresh()
         await library.collections.settleExistenceRefresh()
-        #expect(library.collections.cachedFileExists(for: item) == false)
+        #expect(library.collections.cachedFileExists(forItemID: item.id) == false)
 
         let extractor = makeExtractor(library, suite: suite)
         defer { extractor.releaseResources() }
@@ -151,7 +151,7 @@ struct CollectionCoverExtractorTests {
         await extractor.waitUntilIdle()
 
         #expect(extractor.extractionAttemptCount == 0)
-        #expect(item.coverState == .pending)
+        #expect(library.collections.item(withID: item.id)?.coverState == .pending)
     }
 
     @Test("戻ってきた本は、存在確認の結果が変わった時点で抽出される")
@@ -170,7 +170,7 @@ struct CollectionCoverExtractorTests {
         try FileManager.default.removeItem(at: url)
         library.collections.scheduleExistenceRefresh()
         await library.collections.settleExistenceRefresh()
-        #expect(library.collections.cachedFileExists(for: item) == false)
+        #expect(library.collections.cachedFileExists(forItemID: item.id) == false)
 
         let extractor = makeExtractor(library, suite: suite)
         defer { extractor.releaseResources() }
@@ -182,11 +182,11 @@ struct CollectionCoverExtractorTests {
         _ = try makeArchiveBook(temporary, named: "01.cbz", number: 5)
         library.collections.scheduleExistenceRefresh()
         await library.collections.settleExistenceRefresh()
-        #expect(library.collections.cachedFileExists(for: item))
+        #expect(library.collections.cachedFileExists(forItemID: item.id))
         await extractor.waitUntilIdle()
 
         #expect(extractor.extractionAttemptCount == 1)
-        #expect(item.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
         #expect(await coverNumber(of: item, in: library) == 5)
     }
 
@@ -212,7 +212,7 @@ struct CollectionCoverExtractorTests {
         library.layouts.setCoverCropAnchor(forBookID: item.bookID, anchors: .probe(url), anchor: .start)
         await extractor.waitUntilIdle()
         #expect(extractor.extractionAttemptCount == attemptsAfterFirst)
-        #expect(item.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
 
         // 書き出し用のカバー画像は棚の絵とは別物なので、こちらを変えても作り直さない
         // (2026-09-11の分離。ShelfCoverSeparationTests 参照)。
@@ -232,7 +232,7 @@ struct CollectionCoverExtractorTests {
         )
         await extractor.waitUntilIdle()
         #expect(extractor.extractionAttemptCount == attemptsAfterFirst + 1)
-        #expect(item.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
         #expect(await coverNumber(of: item, in: library) == 2)
     }
 
@@ -274,7 +274,7 @@ struct CollectionCoverExtractorTests {
         let book = MangaBook(id: url.path, title: "book", sourceURL: url, pages: [])
         library.layouts.setPageLayoutState(for: book, pageKey: url.appendingPathComponent("001.png").path, state: .excluded)
         await extractor.waitUntilIdle()
-        #expect(item.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
         #expect(await coverNumber(of: item, in: library) == 2)
     }
 
@@ -319,21 +319,21 @@ struct CollectionCoverExtractorTests {
         await first.settlePageOrderEvaluation()
         first.releaseResources()
         #expect(await coverNumber(of: mixedItem, in: library) == 1)
-        let revision = library.collections.coverRevision(for: mixedItem)
+        let revision = library.collections.coverRevision(forItemID: mixedItem.id)
 
         suite.defaults.set(false, forKey: PageOrder.retiredSettingKey)
         let second = makeExtractor()
         // 作り直しを待つ間も表紙は出たまま(pending へ戻さない)。
-        #expect(mixedItem.coverState == .ready)
+        #expect(library.collections.item(withID: mixedItem.id)?.coverState == .ready)
         await second.settlePageOrderEvaluation()
         await second.waitUntilIdle()
         second.releaseResources()
         #expect(second.extractionAttemptCount == 1)
         #expect(await coverNumber(of: mixedItem, in: library) == 1)
         #expect(await coverNumber(of: plainItem, in: library) == 1)
-        #expect(mixedItem.coverState == .ready)
+        #expect(library.collections.item(withID: mixedItem.id)?.coverState == .ready)
         // 状態が変わらなくても、画面が読み直す合図は進む。
-        #expect(library.collections.coverRevision(for: mixedItem) == revision + 1)
+        #expect(library.collections.coverRevision(forItemID: mixedItem.id) == revision + 1)
 
         // 一度きり。次の起動では何もしない。
         let third = makeExtractor()
@@ -422,13 +422,13 @@ struct CollectionCoverExtractorTests {
         suite.defaults.removeObject(forKey: CollectionCoverExtractor.pdfCoverRenderingFixDoneKey)
         let second = makeExtractor()
         // 作り直しを待つ間も表紙は出たまま(pending へ戻さない)。
-        #expect(pdfItem.coverState == .ready)
+        #expect(library.collections.item(withID: pdfItem.id)?.coverState == .ready)
         await second.settlePDFCoverEvaluation()
         await second.waitUntilIdle()
         second.releaseResources()
         // PDF の本と、PDF のページを含むフォルダの本の 2 冊だけ。
         #expect(second.extractionAttemptCount == 2)
-        #expect(pdfItem.coverState == .ready)
+        #expect(library.collections.item(withID: pdfItem.id)?.coverState == .ready)
         #expect(suite.defaults.bool(forKey: CollectionCoverExtractor.pdfCoverRenderingFixDoneKey))
 
         // 一度きり。
@@ -452,12 +452,12 @@ struct CollectionCoverExtractorTests {
         let url = try makeArchiveBook(temporary, named: "01.cbz", number: 1)
         let item = try register(url, in: library)
         try FileManager.default.removeItem(at: url)
-        library.collections.setCoverStatus(.ready, aspect: 1, for: item)
+        library.collections.setCoverStatus(.ready, aspect: 1, forItemID: item.id)
         let revisionBefore = library.collections.revision
 
         // まだ世代を記録していない保存先 = 古い作り方で保存してあった、と見なす。
         let first = makeExtractor(library, suite: suite)
-        #expect(item.coverState == .pending)
+        #expect(library.collections.item(withID: item.id)?.coverState == .pending)
         #expect(library.collections.revision == revisionBefore + 1)
         #expect(suite.defaults.integer(forKey: "qooViewer.collections.coverStorageGeneration")
             == CollectionCoverExtractor.coverStorageGeneration)
@@ -465,11 +465,11 @@ struct CollectionCoverExtractorTests {
         first.releaseResources()
 
         // 記録済みの保存先で作り直しても、二度目は何もしない。
-        library.collections.setCoverStatus(.ready, aspect: 1, for: item)
+        library.collections.setCoverStatus(.ready, aspect: 1, forItemID: item.id)
         let revisionBetween = library.collections.revision
         let second = makeExtractor(library, suite: suite)
         defer { second.releaseResources() }
-        #expect(item.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
         #expect(library.collections.revision == revisionBetween)
     }
 }

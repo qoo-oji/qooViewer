@@ -229,7 +229,7 @@ extension DataUndoStack {
         let plan = store.missingBookSweepPlan(sweep, books: books, collections: collections)
         // 一覧を出している間に、外すものが無くなった(別のウインドウで同期を外した・本が外れた・フォルダが戻った)。黙って終わらずに
         // 鳴らす(CLAUDE.md「断る・失敗する入口は知らせる」。2026-12-06 のコードレビュー)。
-        guard !plan.items.isEmpty || !plan.collectionIDs.isEmpty else {
+        guard !plan.itemIDs.isEmpty || !plan.collectionIDs.isEmpty else {
             UserFeedback.beep()
             return
         }
@@ -239,7 +239,7 @@ extension DataUndoStack {
         }
         // 外してから削除する(空になるコレクションの中の本は、外す側の控えに入る)。取り消しは逆順(コレクションを戻してから本を戻す)。
         var steps: [any DataUndoStep] = []
-        if let record = store.removeRecording(plan.items, includesSynced: sweep.includesSynced) {
+        if let record = store.removeRecording(itemIDs: plan.itemIDs, includesSynced: sweep.includesSynced) {
             steps.append(CollectionItemRemovalUndo(store: store, record: record))
         }
         if let record = store.deleteRecording(collectionIDs: plan.collectionIDs) {
@@ -252,17 +252,26 @@ extension DataUndoStack {
 
     /// - Parameter includesSynced: 同期しているコレクションの本(同期の「コレクションから外す」)。取り消しで戻せるようにする。
     static func removeItems(
-        _ items: [CollectionItem], in store: CollectionStore, recordingOn stack: DataUndoStack?, includesSynced: Bool = false
+        _ items: [CollectionItemValue], in store: CollectionStore, recordingOn stack: DataUndoStack?, includesSynced: Bool = false
     ) {
         // 同期しているコレクションの本は、手では外さない(入口は淡色にするか理由を知らせて断る ―― ここは、入口が確かめた後で同期を
         // 始めた場合の受け止め。同期の確認の一覧からだけ `includesSynced` で外す)。
-        let items = includesSynced ? items : items.filter { $0.collection?.isSynced != true }
+        // 同期しているかは今の値で見る(窓口から引き直す ―― 2026-12-08、段 5e-I。以前は行の関係 `collection` から読んでいた)。コレクションごとに
+        // 1 回だけ引く(本ごとに引くと、1 万冊を外すときにコレクションの値を 1 万回作る ―― 段 5e-I のレビュー R5eI-2)。
+        var syncedByCollection: [UUID: Bool] = [:]
+        let items = includesSynced ? items : items.filter { item in
+            guard let collectionID = item.collectionID else { return true }
+            if let synced = syncedByCollection[collectionID] { return !synced }
+            let synced = store.collection(withID: collectionID)?.isSynced == true
+            syncedByCollection[collectionID] = synced
+            return !synced
+        }
         guard !items.isEmpty else { return }
         guard let stack else {
-            store.remove(items)
+            store.remove(itemIDs: items.map(\.id))
             return
         }
-        guard let record = store.removeRecording(items, includesSynced: includesSynced) else { return }
+        guard let record = store.removeRecording(itemIDs: items.map(\.id), includesSynced: includesSynced) else { return }
         stack.push(CollectionItemRemovalUndo(store: store, record: record))
     }
 }

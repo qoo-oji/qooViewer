@@ -595,7 +595,7 @@ final class DebugControlPort {
             }
             return store.items(inCollectionID: collection.id).sorted { $0.sortOrder < $1.sortOrder }.map { item -> [String: Any] in
                 let location: String
-                switch store.cachedLocation(for: item) {
+                switch store.cachedLocation(forItemID: item.id) {
                 case .found?: location = "found"
                 case .missing?: location = "missing"
                 case .volumeUnavailable?: location = "volumeUnavailable"
@@ -603,7 +603,7 @@ final class DebugControlPort {
                 case nil: location = "unchecked"
                 }
                 return ["title": item.title, "bookID": item.bookID, "location": location,
-                        "foundPath": store.cachedLocation(for: item)?.url?.path ?? "",
+                        "foundPath": store.cachedLocation(forItemID: item.id)?.url?.path ?? "",
                         "hasRecord": stores.fileRecords.record(forPath: item.bookID) != nil]
             }
         case "refreshCollections":

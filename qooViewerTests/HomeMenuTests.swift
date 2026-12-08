@@ -170,13 +170,13 @@ struct HomeMenuTests {
         await settle()
         let countBefore = publishCount
         let item = try #require(library.collections.items(inCollectionID: collection.id).first)
-        library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
+        library.collections.setCoverStatus(.ready, aspect: 1.5, forItemID: item.id)
         await settle()
         #expect(publishCount == countBefore)
         // 表紙の抽出の合図(保存しない `revision` だけの変化)では、並べ替えもしない(4 回目の監査)。
         let rebuildsBefore = store.rebuildCount
         for _ in 0..<5 {
-            library.collections.setCoverReady(aspect: 1.5, for: item)
+            library.collections.setCoverReady(aspect: 1.5, forItemID: item.id)
             await settle()
         }
         #expect(store.rebuildCount == rebuildsBefore)

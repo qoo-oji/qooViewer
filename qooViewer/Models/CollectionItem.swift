@@ -25,7 +25,7 @@ enum CollectionCoverStatus: Int, Sendable, CaseIterable {
 /// `@Attribute(.unique)`を付けない理由はBookmarkと同じ(詳細はBookmark.swiftのコメント)。同じコレクションの中での本の
 /// 重複はCollectionStore.add(_:toCollectionID:)がパス/iノードの両方で弾く。
 @Model
-final class CollectionItem {
+final class CollectionItem: CollectionItemFields {
     /// この行のid。**カバー画像のファイル名にもそのまま使う**
     /// (~/Library/Application Support/<bundleID>/CollectionCovers/<id>.jpg。
     /// CollectionCoverStore参照)。
@@ -60,7 +60,7 @@ final class CollectionItem {
     /// 所属コレクション。
     var collection: BookCollection?
 
-    /// 属するコレクションの id(段 5e-C ―― 画面が行の関係 `collection` を辿らずに済むように。5e-I で値の型の欄になる)。
+    /// 属するコレクションの id(段 5e-C ―― 行の関係 `collection` から読む。値の型 `CollectionItemValue` は欄として持つ ―― 約束 `CollectionItemFields`)。
     var collectionID: UUID? { collection?.id }
 
     init(bookID: String, title: String, collection: BookCollection?, sortOrder: Int = 0) {
@@ -77,9 +77,57 @@ final class CollectionItem {
 
     /// 保存済みのrawValueを列挙型として読む(未知の値は`.pending`として扱い、抽出をやり直させる)。
     var coverState: CollectionCoverStatus {
-        get { CollectionCoverStatus(rawValue: coverStatus) ?? .pending }
+        get { CollectionItemCoding.coverState(coverStatus) }
         set { coverStatus = newValue.rawValue }
     }
 }
 
 // Identifiableへの明示的な適合は付けていない(SwiftUI側では`ForEach(..., id: \.id)`のように明示的にidを指定して使う)。
+
+/// コレクションの中の本の保存する欄(行 `CollectionItem` と値 `CollectionItemValue` が同じ約束に適合する ―― 2026-12-08、保存データの読み書きの
+/// 共通化の段 5e-I。値の型は窓口が外へ渡す形で、行は窓口の中だけ)。隔離は既定(メイン)のまま(5c〜5e-C と同じ)。
+protocol CollectionItemFields {
+    var id: UUID { get }
+    var bookID: String { get }
+    var title: String { get }
+    var addedAt: Date { get }
+    var sortOrder: Int { get }
+    var coverStatus: Int { get }
+    var coverAspect: Double { get }
+    /// 属するコレクションの id(行は関係 `collection` から読む)。
+    var collectionID: UUID? { get }
+    /// 表紙の状態(行は書けもする。読み方は `CollectionItemCoding`)。
+    var coverState: CollectionCoverStatus { get }
+}
+
+/// 行と値が共有する読み方(段 5e-I)。
+enum CollectionItemCoding {
+    /// 保存済みのrawValueを列挙型として読む(未知の値は`.pending`として扱い、抽出をやり直させる)。
+    nonisolated static func coverState(_ raw: Int) -> CollectionCoverStatus { CollectionCoverStatus(rawValue: raw) ?? .pending }
+}
+
+/// コレクションの中の本の値(窓口が外へ渡す形 ―― 段 5e-I)。保存する欄をすべて写す。**写し**なので、書いた後は窓口から取り直す(仕様 R14)。
+/// 表紙の結果(状態・比)は、窓口が「id → 値」の索引と並べた一覧の控えのその 1 冊を差し替える(段 5e の決定 1 ―― 並べ直さない)。
+struct CollectionItemValue: CollectionItemFields, Hashable, Identifiable, Sendable {
+    let id: UUID
+    let bookID: String
+    let title: String
+    let addedAt: Date
+    let sortOrder: Int
+    let coverStatus: Int
+    let coverAspect: Double
+    let collectionID: UUID?
+
+    var coverState: CollectionCoverStatus { CollectionItemCoding.coverState(coverStatus) }
+}
+
+extension CollectionItem {
+    /// 行の値(窓口が外へ渡す形 ―― 段 5e-I)。
+    var value: CollectionItemValue {
+        CollectionItemValue(
+            id: id, bookID: bookID, title: title, addedAt: addedAt, sortOrder: sortOrder,
+            coverStatus: coverStatus, coverAspect: coverAspect, collectionID: collectionID
+        )
+    }
+}
+

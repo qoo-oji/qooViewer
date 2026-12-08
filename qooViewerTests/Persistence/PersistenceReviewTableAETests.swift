@@ -269,7 +269,7 @@ struct PersistenceReviewTableAETests {
         return directory
     }
 
-    private func coverNumber(of item: CollectionItem, in library: InMemoryLibrary) async -> Int? {
+    private func coverNumber(of item: CollectionItemValue, in library: InMemoryLibrary) async -> Int? {
         guard let image = await library.collectionCovers.image(for: item.id) else { return nil }
         return PageColorReader.number(in: image)
     }
@@ -293,7 +293,7 @@ struct PersistenceReviewTableAETests {
         extractor.enqueue([item])
         await extractor.waitUntilIdle()
         #expect(await coverNumber(of: item, in: library) == 1)
-        #expect(item.coverAspect < 1)
+        #expect((library.collections.item(withID: item.id)?.coverAspect ?? .infinity) < 1)
         let book = MangaBook(id: url.path, title: "book", sourceURL: url, pages: [])
         let first = url.appendingPathComponent("001.png").path
         let second = url.appendingPathComponent("002.png").path
@@ -303,7 +303,7 @@ struct PersistenceReviewTableAETests {
         library.layouts.setPageOrderOverride(for: book, [second, first])
         #expect(await eventuallyHere { extractor.extractionAttemptCount == attemptsBeforeOrder + 1 })
         await extractor.waitUntilIdle()
-        #expect(item.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
         #expect(await coverNumber(of: item, in: library) == 2)
 
         // S7: 表紙のページを回すと作り直し、横長の表紙になる。
@@ -311,8 +311,8 @@ struct PersistenceReviewTableAETests {
         library.layouts.setPageRotation(for: book, pageKey: second, rotation: 90)
         #expect(await eventuallyHere { extractor.extractionAttemptCount == attemptsBeforeRotation + 1 })
         await extractor.waitUntilIdle()
-        #expect(item.coverState == .ready)
-        #expect(item.coverAspect > 1)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
+        #expect((library.collections.item(withID: item.id)?.coverAspect ?? 0) > 1)
         #expect(await coverNumber(of: item, in: library) == 2)
     }
 

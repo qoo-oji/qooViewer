@@ -23,14 +23,14 @@ struct LibraryFeatureToggleTests {
         return directory
     }
 
-    private func register(_ url: URL, in library: InMemoryLibrary, collection name: String = "Shelf") throws -> CollectionItem {
+    private func register(_ url: URL, in library: InMemoryLibrary, collection name: String = "Shelf") throws -> CollectionItemValue {
         let shelf = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
         let collection = try #require(library.collections.createCollection(name: name, inLibraryID: shelf.id, items: [pending]))
         return try #require(library.collections.items(inCollectionID: collection.id).first)
     }
 
-    private func coverNumber(of item: CollectionItem, in library: InMemoryLibrary) async -> Int? {
+    private func coverNumber(of item: CollectionItemValue, in library: InMemoryLibrary) async -> Int? {
         guard let image = await library.collectionCovers.image(for: item.id) else { return nil }
         return PageColorReader.number(in: image)
     }
@@ -244,11 +244,11 @@ struct LibraryFeatureToggleTests {
         extractor.refill()
         await extractor.waitUntilIdle()
         #expect(extractor.extractionAttemptCount == 0)
-        #expect(item.coverState == .pending)
+        #expect(library.collections.item(withID: item.id)?.coverState == .pending)
 
         extractor.setLibraryFeatureEnabled(true)
         await extractor.waitUntilIdle()
-        #expect(item.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
         #expect(await coverNumber(of: item, in: library) == 1)
 
         // OFFにすると、積んであるぶんも捨てる。
@@ -279,14 +279,14 @@ struct LibraryFeatureToggleTests {
         extractor.enqueue([item])
         await extractor.waitUntilIdle()
         #expect(extractor.extractionAttemptCount == 1)
-        #expect(item.coverState == .pending)
+        #expect(library.collections.item(withID: item.id)?.coverState == .pending)
         #expect(extractor.inFlightItemIDs.isEmpty)
         #expect(await library.collectionCovers.image(for: item.id) == nil)
 
         extractor.willLoadCoverImageForTesting = nil
         extractor.setLibraryFeatureEnabled(true)
         await extractor.waitUntilIdle()
-        #expect(item.coverState == .ready)
+        #expect(library.collections.item(withID: item.id)?.coverState == .ready)
         #expect(await coverNumber(of: item, in: library) == 1)
     }
 
@@ -332,7 +332,7 @@ struct LibraryFeatureToggleTests {
         #expect(await coverNumber(of: item, in: library) == 2)
         // 変えていない本は作り直さない。覚えは消えている。
         #expect(second.extractionAttemptCount == 1)
-        #expect(untouched.coverState == .ready)
+        #expect(library.collections.item(withID: untouched.id)?.coverState == .ready)
         #expect(suite.defaults.stringArray(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) == nil)
     }
 
@@ -393,9 +393,9 @@ struct LibraryFeatureToggleTests {
         defer { extractor.releaseResources() }
         extractor.refill()
         await extractor.waitUntilIdle()
-        #expect(first.coverState == .ready)
-        #expect(second.coverState == .ready)
-        library.collections.setCoverStatus(.failed, aspect: 0, for: failed)
+        #expect(library.collections.item(withID: first.id)?.coverState == .ready)
+        #expect(library.collections.item(withID: second.id)?.coverState == .ready)
+        library.collections.setCoverStatus(.failed, aspect: 0, forItemID: failed.id)
 
         extractor.setLibraryFeatureEnabled(false)
         for url in [firstURL, secondURL, failedURL] {
@@ -426,7 +426,7 @@ struct LibraryFeatureToggleTests {
         extractor.setLibraryFeatureEnabled(true)
         await extractor.waitUntilIdle()
         #expect(await coverNumber(of: second, in: library) == 2)
-        #expect(failed.coverState == .ready)
+        #expect(library.collections.item(withID: failed.id)?.coverState == .ready)
         #expect(await coverNumber(of: failed, in: library) == 2)
         #expect(suite.defaults.stringArray(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) == nil)
     }
@@ -466,7 +466,7 @@ struct LibraryFeatureToggleTests {
             bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
             collectionStore: library.collections, readingStates: library.readingStates, coverExtractor: extractor, pageListCache: nil))
         await relocator.apply(FileSystemChange(relocations: [.init(from: url, to: moved)])).value
-        #expect(item.bookID == moved.path)
+        #expect(library.collections.item(withID: item.id)?.bookID == moved.path)
         let remembered = suite.defaults.stringArray(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) ?? []
         #expect(remembered.contains(moved.path))
         #expect(!remembered.contains(url.path))
@@ -510,8 +510,8 @@ struct LibraryFeatureToggleTests {
         await state.openTask?.value
 
         #expect(library.metadata.isRegistered(bookID: moved.path))
-        #expect(item.bookID == moved.path)
-        #expect(item.title == "after")
+        #expect(library.collections.item(withID: item.id)?.bookID == moved.path)
+        #expect(library.collections.item(withID: item.id)?.title == "after")
         withExtendedLifetime(recentFiles) {}
     }
 
