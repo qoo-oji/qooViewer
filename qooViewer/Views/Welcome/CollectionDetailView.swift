@@ -49,8 +49,8 @@ struct CollectionDetailView: View {
     @Environment(\.revealInFileBrowser) private var revealInFileBrowser
     @Environment(\.locale) private var locale
     @ObservedObject var state: WelcomeLibraryState
-    let collection: BookCollection
-    /// このコレクションが属するライブラリ。`collection.library`からも辿れるが、カバーの
+    let collection: BookCollectionValue
+    /// このコレクションが属するライブラリ。`collection.libraryID`から窓口で引けもするが(2026-12-08、段 5e-C まで `collection.library`)、カバーの
     /// 縦横比のように**必ず要る**値の出どころがOptionalだと描き分けが増えるため、
     /// 帯で選択中のものを呼び出し側(WelcomeLibraryPane)から渡してもらう。
     let library: BookLibraryValue
@@ -192,7 +192,7 @@ struct CollectionDetailView: View {
     /// インスペクタで直している本は、検索から外れても欄に焦点がある間は残す(`WelcomeLibraryState.bookKeptWhileEditing`。
     /// 2026-10-04 のレビューの R2-2)。
     private var items: [CollectionItem] {
-        collectionStore.items(in: collection, sort: state.itemSort, matching: searchQuery,
+        collectionStore.items(inCollectionID: collection.id, sort: state.itemSort, matching: searchQuery,
                               keeping: state.bookKeptWhileEditing)
     }
 
@@ -211,7 +211,7 @@ struct CollectionDetailView: View {
             header
             syncAttention
             if items.isEmpty {
-                if searchQuery != nil, collectionStore.itemCount(in: collection) > 0 {
+                if searchQuery != nil, collectionStore.itemCount(inCollectionID: collection.id) > 0 {
                     WelcomeNoMatchesMessage(textKey: "No books match the search.")
                 } else {
                     emptyMessage
@@ -221,14 +221,14 @@ struct CollectionDetailView: View {
             }
         }
         .sheet(isPresented: $isRenaming) {
-            if let library = collection.library {
+            if let library = collection.libraryID.flatMap({ collectionStore.library(withID: $0) }) {
                 CollectionNameSheet(
                     kind: .renameCollection,
                     initialName: collection.name,
                     isDuplicate: { name in
-                        collectionStore.hasCollectionNamed(name, inLibraryID: library.id, excluding: collection)
+                        collectionStore.hasCollectionNamed(name, inLibraryID: library.id, excludingID: collection.id)
                     },
-                    onCommit: { name, _ in collectionStore.rename(collection, to: name) }
+                    onCommit: { name, _ in collectionStore.rename(collectionID: collection.id, to: name) }
                 )
             }
         }
@@ -337,7 +337,7 @@ struct CollectionDetailView: View {
                 },
                 canAdd: !collection.isSynced,
                 sort: $state.itemSort,
-                // 本の行には「更新日時」に相当する情報が無い(CollectionStore.items(in:sort:))。
+                // 本の行には「更新日時」に相当する情報が無い(CollectionStore.items(inCollectionID:sort:))。
                 // 「タイトル」を出すのはこの画面だけ(ユーザー要望 2026-09-10。
                 // ItemSortOptionの型コメント参照)。ファイル名と並べて見せるため、
                 // 同じ文字の基準どうしを隣に置く。本のファイルの「作成日」「変更日」
@@ -373,7 +373,7 @@ struct CollectionDetailView: View {
             // いるかが見出しだけで読める。絞り込んでいない間の冊数は左ペインの行の右端に出ているので、名前と一緒に外した
             // (戻るボタンの隣に数字だけが残ると、何の数か読めない)。
             if searchQuery != nil {
-                Text("\(items.count) / \(collectionStore.itemCount(in: collection))")
+                Text("\(items.count) / \(collectionStore.itemCount(inCollectionID: collection.id))")
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -392,7 +392,7 @@ struct CollectionDetailView: View {
                 state.openedCollectionID = nil
                 // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。
                 if let target = collectionStore.collection(withID: id) {
-                    DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
+                    DataUndoStack.deleteCollections(collectionIDs: [target.id], in: collectionStore, recordingOn: dataUndo)
                 }
             }
         } message: {
@@ -590,7 +590,7 @@ struct CollectionDetailView: View {
                             // 削除が決まったもの(今も同期フォルダが見つからないもの)だけを見る ―― 一覧を出している間にフォルダが
                             // 戻ったコレクションは削除されない。
                             let deleting = collectionStore.missingBookSweepPlan(sweep, books: [], collections: collections)
-                                .collections.map(\.id)
+                                .collectionIDs
                             if deleting.contains(openedID) { home?.leaveCollection() }
                             DataUndoStack.applyMissingBookSweep(
                                 sweep, books: books, collections: collections,
@@ -947,7 +947,7 @@ struct CollectionDetailView: View {
     /// 全コレクションのフォルダの外の本・見つからない本・フォルダの一覧(既存の「見つからない本の掃除」と同じ部品)を出す。シークレットウインドウでは書き込めないので、ボタンは淡色。
     @ViewBuilder
     private var syncAttention: some View {
-        if collectionStore.needsSyncAttention(collection) {
+        if collectionStore.needsSyncAttention(collectionID: collection.id) {
             SyncAttentionBar(
                 message: String(localized: "Some books or folders don’t match the synced folder.", language: locale),
                 actionTitle: String(localized: "Review…", language: locale),

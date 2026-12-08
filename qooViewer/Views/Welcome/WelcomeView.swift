@@ -338,9 +338,9 @@ struct WelcomeView: View {
                 items: pending, store: collectionStore, locale: preferences.effectiveLocale)
             if let notice = outcome.notice { appState?.postViewerNotice(notice) }
             guard let created = outcome.collection else { return }
-            coverExtractor.enqueue(collectionStore.items(in: created, sort: .dateAddedAscending))
+            coverExtractor.enqueue(collectionStore.items(inCollectionID: created.id, sort: .dateAddedAscending))
             if let autoFolder, let canonicalFolder {
-                collectionStore.setAutoFolder(canonicalFolder, for: created)
+                collectionStore.setAutoFolder(canonicalFolder, forCollectionID: created.id)
                 // 棚のフォルダを落として作ったときは、そのフォルダの許可も預ける(2026-09-27)。落としたフォルダにはドロップの
                 // 許可が付いているが、自動登録フォルダを走査するのは FolderAccessStore が覆う場所だけなので、預けないと
                 // 「アクセスを許可」待ちのまま止まっていた(docs/14 の「フォルダをドロップ → 権限も付いてくる」はこれで本当になる)。
@@ -524,7 +524,7 @@ enum WelcomeDropHandling {
             if skippedSecret > 0 { notify(CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale)) }
             return true
         }
-        let added = collectionStore.add(pending, to: collection)
+        let added = collectionStore.add(pending, toCollectionID: collection.id)
         coverExtractor.enqueue(added)
         notify(FileBrowserActions.addedToCollectionMessage(
             addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name, locale: locale,
@@ -576,7 +576,7 @@ enum WelcomeDropHandling {
             if !notices.isEmpty { notify(notices.joined(separator: " ")) }
             return
         }
-        let added = collectionStore.add(pending, to: collection)
+        let added = collectionStore.add(pending, toCollectionID: collection.id)
         coverExtractor.enqueue(added)
         var message = FileBrowserActions.addedToCollectionMessage(
             addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name, locale: locale,
@@ -602,7 +602,7 @@ enum WelcomeDropHandling {
     static func createCollection(
         named name: String, inLibraryID libraryID: UUID, libraryName: String, items: [CollectionStore.PendingItem],
         store: CollectionStore, locale: Locale
-    ) -> (collection: BookCollection?, notice: String?) {
+    ) -> (collection: BookCollectionValue?, notice: String?) {
         if let created = store.createCollection(name: name, inLibraryID: libraryID, items: items) { return (created, nil) }
         guard store.library(withID: libraryID) == nil else { return (nil, nil) }
         return (nil, CollectionStore.libraryMissingForCreationMessage(libraryName: libraryName, locale: locale))

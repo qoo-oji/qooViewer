@@ -63,7 +63,7 @@ struct SidePanelLibraryTreeModelTests {
         var publishCount = 0
         let subscription = model.objectWillChange.sink { publishCount += 1 }
         defer { subscription.cancel() }
-        let item = try #require(collection.items.first)
+        let item = try #require(library.collections.items(inCollectionID: collection.id).first)
         library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
         await settle()
         #expect(publishCount == 0, "表紙の状態だけで行を作り直して知らせた")
@@ -79,7 +79,7 @@ struct SidePanelLibraryTreeModelTests {
         #expect(model.rebuildCount - rebuildsBefore <= 5, "知らせのたびに作り直した")
 
         let third = try #require(CollectionStore.makePendingItem(for: try makeBookFolder(temporary, named: "c-book")))
-        _ = library.collections.add([third], to: collection)
+        _ = library.collections.add([third], toCollectionID: collection.id)
         await waitUntil { model.rows.count == 5 }
         #expect(model.rows.last?.title == "c-book")
     }

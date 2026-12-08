@@ -40,7 +40,7 @@ struct PersistenceOpenPinTests {
         #expect(reopened.bookmarks.isEmpty)
         #expect(await eventuallyHere { changedBookIDs.contains(book.id) })
         #expect(harness.library.metadata.record(forBookID: book.id)?.values.title == "架空の題")
-        #expect(collection.items.map(\.bookID) == [book.id])
+        #expect(harness.library.collections.items(inCollectionID: collection.id).map(\.bookID) == [book.id])
         #expect(harness.library.fileRecords.record(forPath: book.id)?.persistentModelID == recordBefore)
     }
 

@@ -46,7 +46,7 @@ struct CollectionSettingsPopover: View {
     /// (2026-12-06 のコードレビュー。以前はそれぞれが別々に実体のパスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。
     @State private var commitTask: Task<Void, Never>?
     /// いまのコレクション(消されていればnil)。
-    private var collection: BookCollection? {
+    private var collection: BookCollectionValue? {
         collectionStore.collection(withID: collectionID)
     }
 
@@ -141,8 +141,8 @@ struct CollectionSettingsPopover: View {
                 }
             }
             guard store.isLibraryFeatureEnabled, let collection = store.collection(withID: id) else { return }
-            store.setAutoFolder(canonical, for: collection)
-            store.setAutoFolderSyncs(syncs, for: collection)
+            store.setAutoFolder(canonical, forCollectionID: collection.id)
+            store.setAutoFolderSyncs(syncs, forCollectionID: collection.id)
             scanner.scheduleScan()
         }
     }

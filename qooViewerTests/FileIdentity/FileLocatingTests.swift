@@ -27,7 +27,7 @@ struct FileLocatingTests {
         let harness: AppStoresHarness
         let shelf: URL
         let elsewhere: URL
-        let collection: BookCollection
+        let collection: BookCollectionValue
         var stores: AppStores { harness.stores }
 
         func locating() -> FileLocating {
@@ -81,7 +81,7 @@ struct FileLocatingTests {
     func locatingMovesTheRowAndTheRecord() async throws {
         let fixture = try await makeFixture("locate-one", books: ["volume.cbz"])
         defer { fixture.harness.close() }
-        let old = try #require(fixture.collection.items.first?.bookID)
+        let old = try #require(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).first?.bookID)
         // 本ごとの保存データも付いていく(網羅表 B3 の S4 ―― 「場所を指定…」は外での移動と同じ知らせで保存データを運ぶ)。
         #expect(fixture.stores.bookmarkStore.addBookmark(bookID: old, pageIndex: 0, name: "p1"))
         let moved = fixture.elsewhere.appendingPathComponent("volume.cbz")
@@ -102,7 +102,7 @@ struct FileLocatingTests {
         #expect(panel.messageText == "Choose the new location of “volume”.")
         #expect(panel.directoryURL.map(canonical) == canonical(fixture.shelf))
         let destination = canonical(moved)
-        #expect(await eventuallyHere { fixture.collection.items.map(\.bookID) == [destination] })
+        #expect(await eventuallyHere { fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).map(\.bookID) == [destination] })
         await fixture.stores.lastFileSystemChangeHandling?.value
         #expect(fixture.stores.fileRecords.record(forPath: destination) != nil)
         #expect(fixture.stores.fileRecords.record(forPath: old) == nil)
@@ -121,7 +121,7 @@ struct FileLocatingTests {
         }
         try FileManager.default.removeItem(at: fixture.shelf.appendingPathComponent("03.cbz"))
         await judge(fixture)
-        let old = try #require(fixture.collection.items.first { $0.bookID.hasSuffix("01.cbz") }?.bookID)
+        let old = try #require(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).first { $0.bookID.hasSuffix("01.cbz") }?.bookID)
 
         let (outcome, responder) = await locate(
             fixture, fixture.locating(), bookID: old, name: "01", replies: [
@@ -136,10 +136,10 @@ struct FileLocatingTests {
         #expect(responder.presentations.last?.messageText == "Change the location of 1 other book to “elsewhere” too?")
         let elsewhere = canonical(fixture.elsewhere)
         #expect(await eventuallyHere {
-            fixture.collection.items.filter { $0.bookID.hasPrefix(elsewhere + "/") }.count == 2
+            fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).filter { $0.bookID.hasPrefix(elsewhere + "/") }.count == 2
         })
         // 新しいフォルダに無い本は付け替えない。
-        #expect(fixture.collection.items.contains { $0.bookID.hasSuffix("/shelf/03.cbz") })
+        #expect(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).contains { $0.bookID.hasSuffix("/shelf/03.cbz") })
         await fixture.stores.lastFileSystemChangeHandling?.value
         await fixture.stores.collectionStore.settleExistenceRefresh()
     }
@@ -152,7 +152,7 @@ struct FileLocatingTests {
             try moveWithoutTrail(fixture.shelf.appendingPathComponent(name), to: fixture.elsewhere.appendingPathComponent(name))
         }
         await judge(fixture)
-        let old = try #require(fixture.collection.items.first { $0.bookID.hasSuffix("01.cbz") }?.bookID)
+        let old = try #require(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).first { $0.bookID.hasSuffix("01.cbz") }?.bookID)
         // 03 は許可の外にある(ブックマークを作れない)ものとして確かめる。
         var locating = fixture.locating()
         locating.inspectOther = { url in
@@ -169,7 +169,7 @@ struct FileLocatingTests {
         #expect(outcome.relocatedCount == 2)
         #expect(responder.presentations.last?.messageText == "Change the location of 1 other book to “elsewhere” too?")
         await fixture.stores.lastFileSystemChangeHandling?.value
-        #expect(fixture.collection.items.contains { $0.bookID.hasSuffix("/shelf/03.cbz") }, "開けない本を付け替えた")
+        #expect(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).contains { $0.bookID.hasSuffix("/shelf/03.cbz") }, "開けない本を付け替えた")
         await fixture.stores.collectionStore.settleExistenceRefresh()
     }
 
@@ -181,7 +181,7 @@ struct FileLocatingTests {
             try moveWithoutTrail(fixture.shelf.appendingPathComponent(name), to: fixture.elsewhere.appendingPathComponent(name))
         }
         await judge(fixture)
-        let old = try #require(fixture.collection.items.first { $0.bookID.hasSuffix("01.cbz") }?.bookID)
+        let old = try #require(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).first { $0.bookID.hasSuffix("01.cbz") }?.bookID)
 
         let (outcome, _) = await locate(
             fixture, fixture.locating(), bookID: old, name: "01", replies: [
@@ -190,8 +190,8 @@ struct FileLocatingTests {
 
         #expect(outcome.relocatedCount == 1)
         let destination = canonical(fixture.elsewhere.appendingPathComponent("01.cbz"))
-        #expect(await eventuallyHere { fixture.collection.items.contains { $0.bookID == destination } })
-        #expect(fixture.collection.items.contains { $0.bookID.hasSuffix("/shelf/02.cbz") })
+        #expect(await eventuallyHere { fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).contains { $0.bookID == destination } })
+        #expect(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).contains { $0.bookID.hasSuffix("/shelf/02.cbz") })
         await fixture.stores.lastFileSystemChangeHandling?.value
         await fixture.stores.collectionStore.settleExistenceRefresh()
     }
@@ -200,7 +200,7 @@ struct FileLocatingTests {
     func trashAndCancelChangeNothing() async throws {
         let fixture = try await makeFixture("locate-refuse", books: ["volume.cbz"])
         defer { fixture.harness.close() }
-        let old = try #require(fixture.collection.items.first?.bookID)
+        let old = try #require(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).first?.bookID)
         let trashed = try fixture.harness.temporary.directory(".Trashes/501").appendingPathComponent("volume.cbz")
         try moveWithoutTrail(fixture.shelf.appendingPathComponent("volume.cbz"), to: trashed)
         await judge(fixture)
@@ -222,7 +222,7 @@ struct FileLocatingTests {
             await locating.locate(bookID: old, name: "volume")
         }
         #expect(cancelled == .cancelled)
-        #expect(fixture.collection.items.map(\.bookID) == [old])
+        #expect(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).map(\.bookID) == [old])
     }
 
     @Test("フォルダの本に本でないフォルダ(棚)を指すと、理由を添えて断り、何も付け替えない(次の起動の掃除で保存データが消えないように。PR #5 のレビュー)")
@@ -233,9 +233,9 @@ struct FileLocatingTests {
         try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
         try write(book.appendingPathComponent("001.jpg"))
         let pending = try #require(CollectionStore.makePendingItem(for: book))
-        _ = fixture.stores.collectionStore.add([pending], to: fixture.collection)
+        _ = fixture.stores.collectionStore.add([pending], toCollectionID: fixture.collection.id)
         await fixture.stores.collectionStore.settleExistenceRefresh()
-        let old = try #require(fixture.collection.items.map(\.bookID).first { $0.hasSuffix("/folder-book") })
+        let old = try #require(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).map(\.bookID).first { $0.hasSuffix("/folder-book") })
         try moveWithoutTrail(book, to: fixture.elsewhere.appendingPathComponent("folder-book", isDirectory: true))
         // 本のファイルが並んだ棚(`BookExistenceProbe.isNonBookFolder` が「本でない」と言い切る形)。
         let rack = fixture.elsewhere.appendingPathComponent("rack", isDirectory: true)
@@ -250,7 +250,7 @@ struct FileLocatingTests {
         #expect(outcome == .refused)
         #expect(responder.presentations.last?.kind == .alert)
         #expect(responder.presentations.last?.messageText == "“rack” can’t be used because it isn’t a book.")
-        #expect(fixture.collection.items.map(\.bookID).contains(old))
+        #expect(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).map(\.bookID).contains(old))
         #expect(fixture.stores.fileRecords.record(forPath: canonical(rack)) == nil)
     }
 
@@ -259,7 +259,7 @@ struct FileLocatingTests {
         let fixture = try await makeFixture("locate-already", books: ["volume.cbz"])
         defer { fixture.harness.close() }
         let store = fixture.stores.collectionStore
-        let old = try #require(fixture.collection.items.first?.bookID)
+        let old = try #require(store.items(inCollectionID: fixture.collection.id).first?.bookID)
         let moved = fixture.elsewhere.appendingPathComponent("volume.cbz")
         try moveWithoutTrail(fixture.shelf.appendingPathComponent("volume.cbz"), to: moved)
         // 新しい場所の本は、別にコレクションへ足してある(自動登録フォルダが拾った、など)。
@@ -277,11 +277,11 @@ struct FileLocatingTests {
         #expect(outcome.relocatedCount == 1)
         #expect(responder.presentations.map(\.kind) == [.openPanel, .sheetWindow])
         #expect(responder.presentations.last?.messageText == "Remove these books from their collections?")
-        #expect(fixture.collection.items.isEmpty)
+        #expect(store.items(inCollectionID: fixture.collection.id).isEmpty)
         // 外しても、コレクションは削除しない(名指ししていない)。
         #expect(store.collection(withID: fixture.collection.id) != nil)
         undo.undo()
-        #expect(fixture.collection.items.map(\.bookID) == [old])
+        #expect(store.items(inCollectionID: fixture.collection.id).map(\.bookID) == [old])
         await fixture.stores.lastFileSystemChangeHandling?.value
         await store.settleExistenceRefresh()
     }
@@ -291,7 +291,7 @@ struct FileLocatingTests {
         let fixture = try await makeFixture("locate-already-off", books: ["volume.cbz"])
         defer { fixture.harness.close() }
         let store = fixture.stores.collectionStore
-        let old = try #require(fixture.collection.items.first?.bookID)
+        let old = try #require(store.items(inCollectionID: fixture.collection.id).first?.bookID)
         let moved = fixture.elsewhere.appendingPathComponent("volume.cbz")
         try moveWithoutTrail(fixture.shelf.appendingPathComponent("volume.cbz"), to: moved)
         let group = try #require(store.libraries.first)
@@ -309,7 +309,7 @@ struct FileLocatingTests {
         #expect(outcome.relocatedCount == 1)
         #expect(responder.presentations.map(\.kind) == [.openPanel])
         // 外さない: 行は古いパスのまま残る(ON に戻すと起動時の見つからない本の確認に出る)。
-        #expect(fixture.collection.items.map(\.bookID) == [old])
+        #expect(store.items(inCollectionID: fixture.collection.id).map(\.bookID) == [old])
         await fixture.stores.lastFileSystemChangeHandling?.value
     }
 
@@ -317,7 +317,7 @@ struct FileLocatingTests {
     func trashedBooksAreNotOfferedLocating() async throws {
         let fixture = try await makeFixture("locate-trashed", books: ["volume.cbz"])
         defer { fixture.harness.close() }
-        let old = try #require(fixture.collection.items.first?.bookID)
+        let old = try #require(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).first?.bookID)
         // ブックマークが追える形でゴミ箱へ(名前を変えずに移す)。
         let trash = try fixture.harness.temporary.directory(".Trash")
         try FileManager.default.moveItem(at: fixture.shelf.appendingPathComponent("volume.cbz"),
@@ -332,7 +332,7 @@ struct FileLocatingTests {
     func alreadyInCollectionSweepCarriesTheReason() async throws {
         let fixture = try await makeFixture("locate-already-sweep", books: ["volume.cbz"])
         defer { fixture.harness.close() }
-        let old = try #require(fixture.collection.items.first?.bookID)
+        let old = try #require(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).first?.bookID)
         let sweep = fixture.stores.collectionStore.alreadyInCollectionSweep(bookIDs: [old])
         #expect(sweep.books.map(\.reason) == [.alreadyInCollection])
         #expect(sweep.books.map(\.collectionName) == ["Series"])
@@ -347,12 +347,12 @@ struct FileLocatingTests {
         let fixture = try await makeFixture("locate-synced-trash", books: ["volume.cbz"])
         defer { fixture.harness.close() }
         let store = fixture.stores.collectionStore
-        store.setAutoFolder(await CollectionStore.AutoFolder.prepared(fixture.shelf, registeringIn: nil).folder, for: fixture.collection)
-        store.setAutoFolderSyncs(true, for: fixture.collection)
+        store.setAutoFolder(await CollectionStore.AutoFolder.prepared(fixture.shelf, registeringIn: nil).folder, forCollectionID: fixture.collection.id)
+        store.setAutoFolderSyncs(true, forCollectionID: fixture.collection.id)
         let trash = try fixture.harness.temporary.directory(".Trash")
         try FileManager.default.moveItem(at: fixture.shelf.appendingPathComponent("volume.cbz"),
                                          to: trash.appendingPathComponent("volume.cbz"))
-        let old = try #require(fixture.collection.items.first?.bookID)
+        let old = try #require(store.items(inCollectionID: fixture.collection.id).first?.bookID)
         await judge(fixture)
         #expect(await eventuallyHere { fixture.stores.fileRecords.statusByPath[old] == .inTrash })
         await judge(fixture)
@@ -370,11 +370,11 @@ struct FileLocatingTests {
         #expect(!directory.directory.hasItemsToReview)
 
         // 空のフォルダと同期させる(棚の本はフォルダの外 = 確認の一覧に並ぶ。本の場所の答えは変わらない)。
-        store.setAutoFolder(await CollectionStore.AutoFolder.prepared(fixture.elsewhere, registeringIn: nil).folder, for: fixture.collection)
-        store.setAutoFolderSyncs(true, for: fixture.collection)
+        store.setAutoFolder(await CollectionStore.AutoFolder.prepared(fixture.elsewhere, registeringIn: nil).folder, forCollectionID: fixture.collection.id)
+        store.setAutoFolderSyncs(true, forCollectionID: fixture.collection.id)
         #expect(await eventuallyHere {
             store.scheduleExistenceRefresh()
-            return store.needsSyncAttention(fixture.collection)
+            return store.needsSyncAttention(collectionID: fixture.collection.id)
         })
         await store.settleExistenceRefresh()
         #expect(await eventuallyHere { directory.directory.hasItemsToReview })
@@ -388,7 +388,7 @@ struct FileLocatingTests {
         try moveWithoutTrail(fixture.shelf.appendingPathComponent("b.cbz"), to: fixture.elsewhere.appendingPathComponent("b.cbz"))
         try FileManager.default.removeItem(at: fixture.shelf.appendingPathComponent("a.cbz"))
         await judge(fixture)
-        let old = try #require(fixture.collection.items.first { $0.bookID.hasSuffix("/a.cbz") }?.bookID)
+        let old = try #require(fixture.stores.collectionStore.items(inCollectionID: fixture.collection.id).first { $0.bookID.hasSuffix("/a.cbz") }?.bookID)
 
         let (outcome, responder) = await locate(
             fixture, fixture.locating(), bookID: old, name: "a", replies: [

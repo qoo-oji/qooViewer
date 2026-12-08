@@ -116,7 +116,7 @@ struct FolderSettingIdentityTests {
         let pending = try #require(CollectionStore.makePendingItem(for: book))
         let collection = try #require(stores.collectionStore.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
         stores.collectionStore.setAutoFolder(
-            await CollectionStore.AutoFolder.prepared(try #require(folders["auto"]), registeringIn: nil).folder, for: collection)
+            await CollectionStore.AutoFolder.prepared(try #require(folders["auto"]), registeringIn: nil).folder, forCollectionID: collection.id)
         stores.smartLibraryStore.addFolder(path: try #require(folders["smart"]).path)
         stores.secretFolderStore.add(paths: [try #require(folders["secret"]).path])
         stores.favoriteLocations.add(path: try #require(folders["favorite"]).path)
@@ -137,12 +137,12 @@ struct FolderSettingIdentityTests {
         await stores.lastFileSystemChangeHandling?.value
 
         let path = { (name: String) in MountTable.normalized(renamed[name]?.path ?? "") }
-        #expect(await eventuallyHere { collection.autoFolderPath.map(MountTable.normalized) == path("auto") })
+        #expect(await eventuallyHere { stores.collectionStore.collection(withID: collection.id)?.autoFolderPath.map(MountTable.normalized) == path("auto") })
         #expect(stores.smartLibraryStore.folders.map(\.path) == [path("smart")])
         #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [path("secret")])
         #expect(stores.favoriteLocations.items.map { MountTable.normalized($0.path) } == [path("favorite")])
         // フォルダの中の本の保存データも同じ付け替えで付いていく(以前の relocateBooksMovedOutsideTheApp の役)。
-        #expect(collection.items.map(\.bookID) == [path("auto") + "/01.cbz"])
+        #expect(stores.collectionStore.items(inCollectionID: collection.id).map(\.bookID) == [path("auto") + "/01.cbz"])
         await stores.collectionStore.settleExistenceRefresh()
     }
 

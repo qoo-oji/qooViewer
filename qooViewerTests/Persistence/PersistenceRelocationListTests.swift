@@ -36,7 +36,7 @@ struct PersistenceRelocationListTests {
         let book: String
         let settings: URL
         let settingsPath: String
-        let collection: BookCollection
+        let collection: BookCollectionValue
         let ruleID: UUID
         let fixedExport: LastUsedFolderMemory
         let panelMemory: LastUsedFolderMemory
@@ -74,7 +74,7 @@ struct PersistenceRelocationListTests {
         _ = stores.favoriteLocations.add(path: settingsPath)
         #expect(await stores.folderAccess.add(url: settings).coversFolder)
         stores.collectionStore.setAutoFolder(
-            await CollectionStore.AutoFolder.prepared(settings, registeringIn: stores.fileRecords).folder, for: collection)
+            await CollectionStore.AutoFolder.prepared(settings, registeringIn: stores.fileRecords).folder, forCollectionID: collection.id)
         var rule = try #require(stores.autoRenameStore.addRule())
         rule.name = "Tags"
         rule.find = "x"
@@ -129,8 +129,9 @@ struct PersistenceRelocationListTests {
         // S8 メタデータ。
         #expect(stores.metadataStore.metadata(forBookID: book)?.author == "A")
         // S9 コレクションの本と自動登録フォルダ。
-        #expect(seeded.collection.items.map(\.bookID) == [book])
-        #expect(seeded.collection.autoFolderPath == settingsPath)
+        // 窓口が返すのは値の写しなので、付け替えの後は取り直す(2026-12-08、段 5e-C)。
+        #expect(stores.collectionStore.items(inCollectionID: seeded.collection.id).map(\.bookID) == [book])
+        #expect(stores.collectionStore.collection(withID: seeded.collection.id)?.autoFolderPath == settingsPath)
         // K10 よく使う項目・K13 スマートライブラリの対象・K14 シークレットフォルダ。
         #expect(stores.favoriteLocations.items.map(\.path) == [settingsPath])
         #expect(stores.smartLibraryStore.folders.map(\.path) == [settingsPath])
@@ -190,7 +191,7 @@ struct PersistenceRelocationListTests {
         _ = stores.favoriteLocations.add(path: favorite.path)
         let auto = try folder("auto")
         stores.collectionStore.setAutoFolder(
-            await CollectionStore.AutoFolder.prepared(auto, registeringIn: stores.fileRecords).folder, for: collection)
+            await CollectionStore.AutoFolder.prepared(auto, registeringIn: stores.fileRecords).folder, forCollectionID: collection.id)
         let renameTarget = try folder("rename-target")
         var rule = try #require(stores.autoRenameStore.addRule())
         rule.name = "Tags"

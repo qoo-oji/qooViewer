@@ -204,7 +204,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
         // (finishScanのコメント参照)。
         let knownPathsByID: [UUID: Set<String>] = targets.reduce(into: [:]) { result, target in
             result[target.id] = Set(
-                collectionStore.collection(withID: target.id)?.items.map(\.bookID) ?? []
+                collectionStore.items(inCollectionID: target.id).map(\.bookID)
             )
         }
         // [weak self]で受けたselfをawaitをまたぐ前に強参照へ変換する
@@ -335,7 +335,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
             guard let collection = collectionStore.collection(withID: entry.id) else { continue }
             // 走査の側でも既知の本は落としているが、走査中に手で足された本がありうるので
             // ここでもう一度落とす(unregisteredURLsのコメント参照)。
-            let fresh = Set(collectionStore.unregisteredURLs(entry.books.map(\.url), in: collection))
+            let fresh = Set(collectionStore.unregisteredURLs(entry.books.map(\.url), inCollectionID: collection.id))
             guard !fresh.isEmpty else { continue }
 
             var settled: [URL] = []
@@ -377,7 +377,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
             for registration in registrations where !registration.pending.isEmpty {
                 // 待っている間に消されたコレクションには足さない。
                 guard let collection = collectionStore.collection(withID: registration.id) else { continue }
-                coverExtractor.enqueue(collectionStore.add(registration.pending, to: collection))
+                coverExtractor.enqueue(collectionStore.add(registration.pending, toCollectionID: collection.id))
             }
         }
 

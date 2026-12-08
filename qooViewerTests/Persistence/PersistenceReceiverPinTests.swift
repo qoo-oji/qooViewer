@@ -84,7 +84,7 @@ struct PersistenceReceiverPinTests {
         let group = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: try makeFolderBook(temporary, named: "book")))
         let collection = try #require(library.collections.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
-        let item = try #require(collection.items.first)
+        let item = try #require(library.collections.items(inCollectionID: collection.id).first)
         let revisionBeforeCover = library.collections.revision
 
         #expect(await eventuallyHere { item.coverState == .ready })
@@ -220,13 +220,13 @@ struct PersistenceReceiverPinTests {
         let moved = temporary.file("book-a-moved")
         try FileManager.default.moveItem(at: first, to: moved)
         await relocator.apply(FileSystemChange(relocations: [.init(from: first, to: moved)])).value
-        #expect(kept.items.map(\.bookID) == [moved.path])
+        #expect(library.collections.items(inCollectionID: kept.id).map(\.bookID) == [moved.path])
         // 待ち: 起きないこと(付け替えで写しが作り直されないのを確かめる間)
         try await Task.sleep(for: .milliseconds(100))
         #expect(publishCount == countBeforeRelocation)
 
         // ほかの所が消す。
-        library.collections.delete(erased)
+        library.collections.delete(collectionID: erased.id)
         #expect(await eventuallyHere { store.directory.libraries.first?.collections.map(\.name) == ["Shelf A"] })
         // 読み込みが足す。
         let imported = try makeFolderBook(temporary, named: "book-c")

@@ -143,7 +143,7 @@ struct LibrarySettingsPopover: View {
     /// 候補に出すコレクション(名前順)。**CollectionStore.collections(inLibraryID:sort:)は通さない**
     /// ―― あちらは指定したコレクションを端へ出す(それがこの設定の効果そのもの)ので、
     /// 選ぶための一覧としては読みにくくなる。ここは常に名前順のまま。
-    private var sortedCollections: [BookCollection] {
+    private var sortedCollections: [BookCollectionValue] {
         collectionStore.collections(inLibraryID: library.id).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 

@@ -387,7 +387,7 @@ struct StackNestOpeningTests {
             [fixture.referenceURL], to: collection.id, collectionStore: library.collections, coverExtractor: nil
         )
         #expect(result == nil)
-        #expect(collection.items.count == 1)
+        #expect(library.collections.itemCount(inCollectionID: collection.id) == 1)
         // 対照: 参照ファイルと普通の本が混ざっていても、普通の本だけが数えられる。
         let other = fixture.temporary.file("Other Book")
         try FixtureFolder.make(at: other, pages: [.init("001.png", number: 1)])
@@ -395,7 +395,7 @@ struct StackNestOpeningTests {
             [fixture.referenceURL, other], to: collection.id, collectionStore: library.collections, coverExtractor: nil
         )
         #expect(mixed?.requestedCount == 1)
-        #expect(collection.items.count == 2)
+        #expect(library.collections.itemCount(inCollectionID: collection.id) == 2)
     }
 
     // MARK: - 同じ本を表示しているウインドウを前へ出すとき

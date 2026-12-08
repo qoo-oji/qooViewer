@@ -210,7 +210,7 @@ struct WelcomeDropHandlingTests {
         await harness.extractor.waitUntilIdle()
 
         // 棚の中の本が足され、既に入っている本は二重にならない。作成待ちには積まない。
-        #expect(Set(collection.items.map(\.bookID)) == [seed.path, shelfBook.path])
+        #expect(Set(harness.library.collections.items(inCollectionID: collection.id).map(\.bookID)) == [seed.path, shelfBook.path])
         #expect(harness.state.pendingCreations.isEmpty)
     }
 }
@@ -276,8 +276,8 @@ extension WelcomeDropHandlingTests {
             [book], toCollection: target.id, collectionStore: store, coverExtractor: harness.extractor,
             locale: locale, notify: { _ in })
         #expect(tookKnown)
-        #expect(Set(target.items.map(\.bookID)) == [book.path, other.path])
-        #expect(source.items.map(\.bookID) == [book.path])
+        #expect(Set(store.items(inCollectionID: target.id).map(\.bookID)) == [book.path, other.path])
+        #expect(store.items(inCollectionID: source.id).map(\.bookID) == [book.path])
 
         // 登録の無いファイルが混ざっていれば引き受けない(外から運んできたファイルとして、ふつうの経路へ)。
         let stranger = temporary.file("03.cbz")
@@ -307,7 +307,7 @@ extension WelcomeDropHandlingTests {
         let collectionID = collection.id
 
         await harness.drop([book], onto: collectionID, meanwhile: {
-            harness.library.collections.delete([collection])
+            harness.library.collections.delete(collectionIDs: [collection.id])
         }, notify: { received.messages.append($0) })
 
         // 以前は一覧へのドロップと同じく、名前を訊く作成待ちへ回っていた。

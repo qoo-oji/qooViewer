@@ -10,7 +10,7 @@
 | 5b | ブックマーク | 実装した(下の §2) |
 | 5c | レイアウト | 実装した(下の §3) |
 | 5d | メタデータ | 実装した(下の §4) |
-| 5e | コレクション | 5e-0・5e-L を実装した(下の §5)。5e-C・5e-I はこれから |
+| 5e | コレクション | 5e-0・5e-L・5e-C を実装した(下の §5)。5e-I はこれから |
 | 5f | 同定の記録 | ― |
 
 ## 1. 5a 読書位置(確かめだけ)
@@ -371,3 +371,81 @@
 
 - 確かめ: 警告=エラーの `build-for-testing` が通る。全体のテスト(`SheetDisappearanceTests` を除く)通過 2,692・失敗 0・既知の問題 1(レビューの直しの後)。
   `check-all.sh` が通る。`scripts/dev/check-moved-doc-comments.py` は 0 件。直のアクセスの検査: 許可の残り 276 → 267 行(テストの口のぶん 3 行増えた)。
+
+### 5.8 5e-C の窓口の形(今 → 後)
+
+| 窓口の関数 | 今 | 後 |
+|---|---|---|
+| `collection(withID:)`・`collections(inLibraryID:…)`(3 つ)・`pinnedFirst/LastCollection(inLibraryID:)`・`createCollection(…)` | `BookCollection` | `BookCollectionValue`(行は窓口の中の `collectionRow(withID:)`) |
+| `rename(_:to:)`・`delete(_:)`(1 つ・配列)・`move(_:toLibraryID:)`(1 つ・配列)・`canMove(_:toLibraryID:)` | 行 | `…(collectionID:…)`・`…(collectionIDs:…)`(決定 2。まとめて移すのは、引けない id が 1 つでもあれば移さない ―― 移せるかの確かめと同じ全部か無しか) |
+| `add(_:to:)`・`setAutoFolder(_:for:)`・`setAutoFolderSyncs(_:for:)`・`deleteRecording(_:)` | 行 | `…toCollectionID:`・`…forCollectionID:`・`deleteRecording(collectionIDs:)` |
+| `items(in:sort:)`・`items(in:sort:matching:keeping:)`・`leadingItems(in:…)`・`itemCount(in:)`・`containsItem(in:…)`・`unregisteredURLs(_:in:)`・`syncReviewItems(in:)`・`needsSyncAttention(_:)`・`isSyncFolderMissing(_:)` | コレクションの行 | `…inCollectionID:`・`(collectionID:)`(本は 5e-I まで行のまま) |
+| `hasCollectionNamed(_:inLibraryID:excluding:)` | 行 | `excludingID:` |
+| `missingBookSweepPlan(…)` | `(items:, collections: [BookCollection])` | `(items:, collectionIDs: [UUID])` |
+| (新)`items(inCollectionID:)` | ― | 順不同の本の一覧(画面・走査・読み込みが行の対多 `items` を辿らずに済むように) |
+| `DataUndoStack.deleteCollections(_:…)` | 行 | `deleteCollections(collectionIDs:…)` |
+| (行)`CollectionItem.collectionID` | ― | 行の関係 `collection` を辿らずに id を読む(5e-I で値の欄になる) |
+| `CollectionTile.itemCount` | `Int?`(nil なら対多を数える) | `Int`(呼び出し側はどれも渡していた) |
+
+値の型(Models/BookCollection.swift): `BookCollectionValue`(属するグループの id を持つ)。同期しているか・自動登録フォルダは、行と値が同じ約束
+(`BookCollectionFields`)を使う。並べた一覧の控え(`collectionsMemo`)は行のまま持ち、外へ渡すときに値にする ―― コレクションの欄を変える書き込みは
+どれも並びの番号を進めて控えを捨てる(表紙の結果だけが捨てないが、コレクションの欄は変えない)ので、古い値を返さない。
+
+### 5.9 5e-C の変えた関数(触れる決まり・メインの負担)
+
+| 関数・型 | 触れる決まり | スレッド | ファイル I/O | 1 万件での読み出し・保存 |
+|---|---|---|---|---|
+| 値を返す口 | R14(値は写し) | メイン | なし | コレクションの数 × 7 属性(数十〜数百。本棚の本体で 7 回前後呼ばれるが、控えから写すだけ) |
+| 書く口(id で受ける) | 決定 2 | メイン | なし | コレクションの全件から 1 つ引く(以前の画面の `collection(withID:)` と同じ) |
+| id で受ける読み出しの口(`items`・`itemCount`・`leadingItems`・`containsItem`・`needsSyncAttention` など `inCollectionID:`) | R9 | メイン | なし | id から行を引くのは控え `cachedCollectionsByID` で 1 回(レビュー R5eC-1 ―― 初めは全件をたどっていて、サイドバー・札・サイドパネルの木が行ごとに呼ぶので本体を組むたびにコレクションの数の 2 乗になっていた)。数は控えから |
+| 自動登録の走査・読み込み・サイドパネルの木・デバッグの口 | R9 | メイン | なし | 以前と同じ回数(サイドパネルの木のコレクションごとの数は、対多を丸ごと読む `items.count` から控えのある `itemCount` に替わって軽くなった) |
+
+見え方の違い: まとめて移すときに、引けないコレクションが混ざると何も移さない(以前は行を渡していたので、消えた行を移そうとした ―― 呼び出し側はどれも
+今の一覧から id を取るので、消えた id が混ざるのは別の窓で消した直後に移す場面だけ。仕様を増やさず、範囲外として書く)。
+
+### 5.10 5e-C で済にした行の対応表
+
+| マス(D2) | 何が保証するか | 通る入口 | 根拠 |
+|---|---|---|---|
+| `CollectionSettingsPopover` | 構造(コレクションは値、自動登録・同期の書き込みは id で) | 画面の中 | 検査(見た目は段 10) |
+| `LibrarySettingsPopover` | 構造(グループ・コレクションとも値、固定の指定は id で) | 画面の中 | 検査 |
+| `WelcomeLibraryPane` | 構造(グループ・コレクションとも値) | 画面の中 | 検査 |
+
+ほかの 5e-C で触ったファイルは、本の行(`item`・`items`・`cachedFileExists`・`remove` など)がまだ残るので 5e-I で済にする。
+
+テストが以前の形を見分けるか:
+
+| テスト | 戻した形 | 結果 |
+|---|---|---|
+| `CollectionValueEntryTests.collectionWritesTakeIDs` | まとめて移すとき、引けない id を飛ばして残りを移す形 | 落ちた |
+| `CollectionValueEntryTests.collectionsAreSnapshots` | 名前を変えても並べた一覧の控えを捨てない形 | 落ちた(並びが入れ替わる名前にした ―― レビュー R5eC-4。生きた行を返す形は戻すと型が変わりコンパイルできないので試していない) |
+
+既存のテストのうち、書いた後に前に取ったコレクションの欄を読んでいた所(自動登録フォルダ・同期・属するグループ・更新日時)は取り直す形にした。そのうち
+写しの古い値で必ず通ってしまう形だった 6 か所(`CollectionStoreTests` の移せなかったときのグループ 3・フォルダを外した後 1、`CollectionAutoFolderScanTests` の
+同期を外した後 1、`DataUndoTests` の更新日時 1)は、取り直す形にし、同期を外す前には同期していることを確かめる前提を足した。テストが行を直に書き換えていた
+1 か所(`DataUndoTests` の同期にする所)は、窓口の書く口(`setAutoFolder(.recorded(path:))`・`setAutoFolderSyncs`)に替えた。
+
+### 5.11 記述とコメントの突き合わせ(5e-C の実装の後)
+
+§5.8〜5.10 と、この差分で書いたコメントを最終の差分と突き合わせた。`scripts/dev/check-moved-doc-comments.py` は 1 件拾った(値の型を足した所で、
+通知名の説明が約束に付いた ―― 差し込みの目印に通知名の宣言の行を使った。直して 0 件)。決定 1〜5 の行と実装を照合した(5e-C で触れる決定は 2 だけ)。
+
+レビュー(R5eC-1〜4)の後に足した手順(計画 §9.1 の (d)〜(f))で見直した:
+
+- id で受ける口の呼び出し側: サイドバーの行(`itemCount`・`needsSyncAttention`)、札(`leadingItems`・`itemCount`)、インスペクタの札、サイドパネルの木
+  (`itemCount`・`leadingItems`)、本棚の検索(`containsItem`)が行ごとに呼ぶ。id から行を引くのを控え(`cachedCollectionsByID`、`cachedCollections` と同じ寿命)に
+  して 1 回にした。グループの口(`libraryRow(withID:)`)は全件をたどるが、グループは数個〜数十。
+- 名前を変えた口(旧 → 新): `collection(withID:)`(行 → 値)、`collections(in:…)` → `collections(inLibraryID:…)`、`items(in:sort:)` → `items(inCollectionID:sort:)`、
+  `items(in:sort:matching:keeping:)` → `items(inCollectionID:…)`、`leadingItems(in:…)` → `leadingItems(inCollectionID:…)`、`itemCount(in:)` → `itemCount(inCollectionID:)`、
+  `containsItem(in:…)` → `containsItem(inCollectionID:…)`、`add(_:to:)` → `add(_:toCollectionID:)`、`setAutoFolder(_:for:)`・`setAutoFolderSyncs(_:for:)` →
+  `…forCollectionID:`、`unregisteredURLs(_:in:)` → `…inCollectionID:`、`syncReviewItems(in:)` → `…inCollectionID:`、`needsSyncAttention(_:)`・`isSyncFolderMissing(_:)` →
+  `(collectionID:)`、`rename(_:to:)` → `rename(collectionID:to:)`、`delete(_:)` → `delete(collectionID:)`・`delete(collectionIDs:)`、`move(_:toLibraryID:)` →
+  `move(collectionID:…)`・`move(collectionIDs:…)`、`canMove(_:toLibraryID:)` → `canMove(collectionID:toLibraryID:)`、`deleteRecording(_:)` → `deleteRecording(collectionIDs:)`、
+  `hasCollectionNamed(…excluding:)` → `…excludingID:`、`missingBookSweepPlan` の戻り値、`DataUndoStack.deleteCollections(_:…)` → `(collectionIDs:…)`。それぞれをコード・
+  docs/14 で grep し、外向きの名前を指すコメントを直した(過去の記録 ―― docs/plans の以前の点検・計画 ―― は当時の名前のまま)。
+- テストの中のコメント: `collectionsAreSnapshots` の「作り直されること」は並びの入れ替わりで確かめる形にした(戻すと落ちることを確かめた)。
+- 検査 `check-moved-doc-comments.py` を強めた(元からあった宣言が説明を失っていないか)。今回の R5eC-2 の形を戻すと拾い、直した今は 0 件。5e-L のコミット
+  (HEAD~1・HEAD~2 との比較)でも 0 件(誤って拾わない)。
+
+- 確かめ(5e-C、レビューの直しの後): 警告=エラーの `build-for-testing` が通る。全体のテスト(`SheetDisappearanceTests` を除く)通過 2,694・失敗 0・既知の問題 1。
+  `check-all.sh` が通る。`check-moved-doc-comments.py` は 0 件。直のアクセスの検査: 許可の残り 267 → 248 行。

@@ -91,7 +91,7 @@ struct PersistenceReviewTableBTests {
         let pending = CollectionStore.PendingItem(url: book, bookmarkData: Data(), title: "book", identifier: nil)
         let group = try #require(env.library.collections.libraries.first)
         let collection = try #require(env.library.collections.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
-        let item = try #require(collection.items.first)
+        let item = try #require(env.library.collections.items(inCollectionID: collection.id).first)
         #expect(env.library.fileRecords.node(forPath: book.path) == nil)
         #expect(env.library.fileRecords.probe(forPath: book.path)?.bookmark == nil)
 
@@ -102,7 +102,7 @@ struct PersistenceReviewTableBTests {
         #expect(env.library.fileRecords.probe(forPath: book.path)?.bookmark != nil, "記録へブックマークを補っていない")
         #expect(item.bookID == book.path)
         #expect(item.title == "book")
-        #expect(collection.items.count == 1)
+        #expect(env.library.collections.itemCount(inCollectionID: collection.id) == 1)
         withExtendedLifetime(state) {}
     }
 
@@ -415,12 +415,12 @@ struct PersistenceReviewTableBTests {
         let holder = try #require(store.createCollection(name: "B", inLibraryID: group.id, items: [occupantItem]))
         let deletedCollection = try #require(store.createCollection(name: "D", inLibraryID: group.id, items: [deletedItem]))
         let deletedID = deletedCollection.id
-        let removedPath = try #require(removedFrom.items.first?.bookID)
-        let occupantPath = try #require(holder.items.first?.bookID)
-        let deletedPath = try #require(deletedCollection.items.first?.bookID)
+        let removedPath = try #require(store.items(inCollectionID: removedFrom.id).first?.bookID)
+        let occupantPath = try #require(store.items(inCollectionID: holder.id).first?.bookID)
+        let deletedPath = try #require(store.items(inCollectionID: deletedCollection.id).first?.bookID)
         let stack = DataUndoStack()
-        DataUndoStack.removeItems(removedFrom.items, in: store, recordingOn: stack)
-        DataUndoStack.deleteCollections([deletedCollection], in: store, recordingOn: stack)
+        DataUndoStack.removeItems(store.items(inCollectionID: removedFrom.id), in: store, recordingOn: stack)
+        DataUndoStack.deleteCollections(collectionIDs: [deletedCollection.id], in: store, recordingOn: stack)
         let relocator = BookRecordRelocator(bookSavedData: BookSavedData(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
             collectionStore: store, readingStates: library.readingStates, pageListCache: nil))
@@ -431,10 +431,10 @@ struct PersistenceReviewTableBTests {
         stack.undo()  // コレクションの削除
         stack.undo()  // コレクションから外した本
 
-        #expect(removedFrom.items.map(\.bookID) == [removedPath], "外した本の控えが、行のある先へ付いていった")
+        #expect(store.items(inCollectionID: removedFrom.id).map(\.bookID) == [removedPath], "外した本の控えが、行のある先へ付いていった")
         let restored = try #require(store.collection(withID: deletedID))
-        #expect(restored.items.map(\.bookID) == [deletedPath], "削除したコレクションの控えが、行のある先へ付いていった")
-        #expect(holder.items.map(\.bookID) == [occupantPath])
+        #expect(store.items(inCollectionID: restored.id).map(\.bookID) == [deletedPath], "削除したコレクションの控えが、行のある先へ付いていった")
+        #expect(store.items(inCollectionID: holder.id).map(\.bookID) == [occupantPath])
     }
 
     // MARK: - E5 本・フォルダが動く(控え・画面の状態・写し)

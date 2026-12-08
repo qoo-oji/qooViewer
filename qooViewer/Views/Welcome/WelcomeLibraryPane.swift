@@ -16,7 +16,7 @@ struct WelcomeLibraryPane: View {
     /// 中を開いているコレクション。**このライブラリにあるものだけ**(別のウインドウが別のライブラリへ移した棚は、ここでは
     /// 「無い」。以前は引けるので中を出し続け、チップは元のライブラリのまま、表紙の比・位置も元のライブラリのもので描いていた。
     /// 2026-10-04、監査 H-15)。
-    private var openedCollection: BookCollection? {
+    private var openedCollection: BookCollectionValue? {
         guard let collection = state.openedCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
               collection.libraryID == library.id
         else { return nil }
@@ -114,7 +114,7 @@ struct LibraryPaneControls: View {
     var canAdd = true
     @Binding var sort: ItemSortOption
     /// 並べ替えの基準として選ばせるもの。コレクションの中では「更新日時」を出さない
-    /// (本の行には後から更新される情報が無いため。CollectionStore.items(in:sort:)参照)。
+    /// (本の行には後から更新される情報が無いため。CollectionStore.items(inCollectionID:sort:)参照)。
     /// 逆に「タイトル」はコレクションの中だけに出す(書誌のタイトルを持つのは本だけ。
     /// ItemSortOptionの型コメント参照)。
     let sortFields: [ItemSortOption.Field]
@@ -123,7 +123,7 @@ struct LibraryPaneControls: View {
     let sizeHelp: LocalizedStringKey
     /// いま中を開いているコレクション。開いていれば**そのコレクションの設定**の歯車を出す。nil(一覧)なら歯車は出さない
     /// (コレクショングループの設定は左ペインのグループのボタンの右。2026-12-05)。
-    var collection: BookCollection?
+    var collection: BookCollectionValue?
     /// 編集操作を許すか(シークレットウインドウではfalse)。
     let allowsEditing: Bool
     /// ホームの表示の状態(列のいちばん右のインスペクタの出し入れのボタン。2026-12-05 から操作列の右端)。

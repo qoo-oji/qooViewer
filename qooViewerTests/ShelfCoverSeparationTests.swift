@@ -52,7 +52,7 @@ struct ShelfCoverSeparationTests {
         let collection = try #require(
             library.collections.createCollection(name: "Shelf", inLibraryID: shelf.id, items: [pending])
         )
-        return try #require(collection.items.first)
+        return try #require(library.collections.items(inCollectionID: collection.id).first)
     }
 
     /// 分離前の姿を作る: 「本に含まれない画像ファイル」をカバーに指定してあり、そのファイルは

@@ -21,7 +21,7 @@ struct PersistenceBookDataPinTests {
     }
 
     /// 1 冊にレイアウト(狭義・ページ単位・向き)・メタデータ・コレクションの本・同定の記録を付ける。
-    private func seedLayoutMetadataCollectionAndRecord(_ url: URL, in library: InMemoryLibrary) throws -> BookCollection {
+    private func seedLayoutMetadataCollectionAndRecord(_ url: URL, in library: InMemoryLibrary) throws -> BookCollectionValue {
         library.layouts.setReadingDirectionOverride(for: book(url), .rightToLeft)
         library.layouts.setPageLayoutState(for: book(url), pageKey: "001.jpg", state: .single)
         library.layouts.setPageRotation(for: book(url), pageKey: "001.jpg", rotation: 90)
@@ -34,14 +34,14 @@ struct PersistenceBookDataPinTests {
     }
 
     private func expectLayoutMetadataCollectionAndRecord(
-        at path: String, in library: InMemoryLibrary, collection: BookCollection, sourceLocation: SourceLocation = #_sourceLocation
+        at path: String, in library: InMemoryLibrary, collection: BookCollectionValue, sourceLocation: SourceLocation = #_sourceLocation
     ) {
         #expect(library.layouts.bookLayoutSettings(forBookID: path)?.readingDirectionOverride == .rightToLeft,
                 sourceLocation: sourceLocation)
         #expect(library.layouts.pageOverrides(forBookID: path).count == 1, sourceLocation: sourceLocation)
         #expect(library.layouts.pageRotations(forBookID: path) == ["001.jpg": 90], sourceLocation: sourceLocation)
         #expect(library.metadata.metadata(forBookID: path)?.author == "A", sourceLocation: sourceLocation)
-        #expect(collection.items.map(\.bookID) == [path], sourceLocation: sourceLocation)
+        #expect(library.collections.items(inCollectionID: collection.id).map(\.bookID) == [path], sourceLocation: sourceLocation)
         #expect(library.fileRecords.record(forPath: path) != nil, sourceLocation: sourceLocation)
     }
 
@@ -92,7 +92,7 @@ struct PersistenceBookDataPinTests {
         #expect(library.layouts.pageOverrides(forBookID: to.path).isEmpty)
         #expect(library.layouts.pageRotations(forBookID: to.path).isEmpty)
         #expect(library.metadata.metadata(forBookID: to.path) == nil)
-        #expect(collection.items.isEmpty)
+        #expect(library.collections.items(inCollectionID: collection.id).isEmpty)
         #expect(library.fileRecords.record(forPath: to.path) == nil)
     }
 
@@ -155,7 +155,7 @@ struct PersistenceBookDataPinTests {
             #expect(library.metadata.metadata(forBookID: id) != nil)
             #expect(library.fileRecords.record(forPath: id) != nil)
         }
-        #expect(collection.items.count == ids.count)
+        #expect(library.collections.itemCount(inCollectionID: collection.id) == ids.count)
     }
 
     // MARK: - E14 キャッシュの削除
@@ -257,14 +257,14 @@ struct PersistenceBookDataPinTests {
         let url = temporary.file("book")
         try makeBookFolder(at: url)
         let collection = try seedLayoutMetadataCollectionAndRecord(url, in: library)
-        let itemID = try #require(collection.items.first?.id)
+        let itemID = try #require(library.collections.items(inCollectionID: collection.id).first?.id)
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: itemID)
         let cover = library.collectionCovers.url(for: itemID)
         #expect(FileManager.default.fileExists(atPath: cover.path))
 
         library.collections.removeItems(forBookIDs: [url.path])
 
-        #expect(collection.items.isEmpty)
+        #expect(library.collections.items(inCollectionID: collection.id).isEmpty)
         #expect(await eventually { !FileManager.default.fileExists(atPath: cover.path) })
     }
 

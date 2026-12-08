@@ -200,7 +200,7 @@ struct CollectionAutoFolderScanTests {
         let collection = try #require(
             harness.library.collections.createCollection(name: "Shelf", inLibraryID: library.id, items: [seedItem])
         )
-        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
+        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, forCollectionID: collection.id)
         #expect(await harness.folderAccess.add(url: shelf).coversFolder)
 
         // 更新が止まって久しいもの(同じボリューム内の移動など)と、書かれたばかりのもの。
@@ -213,14 +213,14 @@ struct CollectionAutoFolderScanTests {
         await harness.settle()
 
         // 書かれたばかりのものも、見直し(recheckDelay 後)で「書き込みが止まった」と分かれば入る。
-        #expect(Set(collection.items.map(\.bookID)) == [seed.path, settled.path, fresh.path])
+        #expect(Set(harness.library.collections.items(inCollectionID: collection.id).map(\.bookID)) == [seed.path, settled.path, fresh.path])
         // 入った本のカバーはそのまま抽出される。
-        #expect(collection.items.allSatisfy { $0.coverState == .ready })
+        #expect(harness.library.collections.items(inCollectionID: collection.id).allSatisfy { $0.coverState == .ready })
 
         // もう一度走らせても増えない。
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(collection.items.count == 3)
+        #expect(harness.library.collections.itemCount(inCollectionID: collection.id) == 3)
     }
 
     @Test("走査の待ちの間にコレクション機能が OFF になったら、待ちの後で確かめ直して本を足さない(db-access の台帳 C:U15〜U17 の C3。2026-12-07 段 0)")
@@ -237,7 +237,7 @@ struct CollectionAutoFolderScanTests {
         let collection = try #require(
             harness.library.collections.createCollection(name: "Shelf", inLibraryID: library.id, items: [seedItem])
         )
-        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
+        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, forCollectionID: collection.id)
         #expect(await harness.folderAccess.add(url: shelf).coversFolder)
         await harness.settle()
         try writeArchive(shelf.appendingPathComponent("01.cbz"), number: 2, modifiedAgo: 60)
@@ -250,7 +250,7 @@ struct CollectionAutoFolderScanTests {
         gate.release()
         await harness.settle()
 
-        #expect(collection.items.map(\.bookID) == [seed.path])
+        #expect(harness.library.collections.items(inCollectionID: collection.id).map(\.bookID) == [seed.path])
     }
 
     @Test("コレクション機能が OFF の間は走査しない(フォルダの変化の契機が来ても本を足さない ―― db-access の台帳 C:U16 の文脈。2026-12-07 段 0)")
@@ -267,7 +267,7 @@ struct CollectionAutoFolderScanTests {
         let collection = try #require(
             harness.library.collections.createCollection(name: "Shelf", inLibraryID: library.id, items: [seedItem])
         )
-        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
+        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, forCollectionID: collection.id)
         #expect(await harness.folderAccess.add(url: shelf).coversFolder)
         harness.scanner.setLibraryFeatureEnabled(false)
         try writeArchive(shelf.appendingPathComponent("01.cbz"), number: 2, modifiedAgo: 60)
@@ -276,7 +276,7 @@ struct CollectionAutoFolderScanTests {
         harness.scanner.scheduleScan()
         await harness.settle()
 
-        #expect(collection.items.map(\.bookID) == [seed.path])
+        #expect(harness.library.collections.items(inCollectionID: collection.id).map(\.bookID) == [seed.path])
     }
 
     @Test("列挙する権限の無いフォルダは黙って見送る")
@@ -294,13 +294,13 @@ struct CollectionAutoFolderScanTests {
         let collection = try #require(
             harness.library.collections.createCollection(name: "Shelf", inLibraryID: library.id, items: [seedItem])
         )
-        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
+        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, forCollectionID: collection.id)
         try writeArchive(shelf.appendingPathComponent("01.cbz"), number: 2, modifiedAgo: 60)
 
         harness.scanner.folderDidChange()
         await harness.settle()
 
-        #expect(collection.items.count == 1)
+        #expect(harness.library.collections.itemCount(inCollectionID: collection.id) == 1)
     }
 
     @Test("大きさと更新時刻を実ファイルから読める")
@@ -327,7 +327,7 @@ struct CollectionAutoFolderScanTests {
     @MainActor
     private func makeSyncedCollection(
         _ harness: ScannerHarness, _ temporary: TemporaryDirectory
-    ) async throws -> (shelf: URL, first: URL, second: URL, collection: BookCollection) {
+    ) async throws -> (shelf: URL, first: URL, second: URL, collection: BookCollectionValue) {
         let shelf = try temporary.directory("shelf")
         let first = shelf.appendingPathComponent("01.cbz")
         let second = shelf.appendingPathComponent("02.cbz")
@@ -338,8 +338,8 @@ struct CollectionAutoFolderScanTests {
         let collection = try #require(
             harness.library.collections.createCollection(name: "Shelf", inLibraryID: library.id, items: [seed])
         )
-        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
-        harness.library.collections.setAutoFolderSyncs(true, for: collection)
+        harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, forCollectionID: collection.id)
+        harness.library.collections.setAutoFolderSyncs(true, forCollectionID: collection.id)
         #expect(await harness.folderAccess.add(url: shelf).coversFolder)
         return (shelf, first, second, collection)
     }
@@ -354,15 +354,15 @@ struct CollectionAutoFolderScanTests {
         let store = harness.library.collections
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(Set(collection.items.map(\.bookID)) == [first.path, second.path])
+        #expect(Set(store.items(inCollectionID: collection.id).map(\.bookID)) == [first.path, second.path])
 
         // フォルダの外へ移した本も、削除した本も、自動では外さない(外すものはすべて確認の一覧を通す)。帯の印が立つ。
         try FileManager.default.moveItem(at: second, to: temporary.file("moved-out.cbz"))
         try FileManager.default.removeItem(at: first)
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(collection.items.count == 2)
-        #expect(store.needsSyncAttention(collection))
+        #expect(store.itemCount(inCollectionID: collection.id) == 2)
+        #expect(store.needsSyncAttention(collectionID: collection.id))
         let sweep = store.syncReviewSweep(first: collection.id)
         #expect(Set(sweep.books.map(\.reason)) == [.outsideFolder, .missing])
         #expect(sweep.books.allSatisfy { $0.collectionName == "Shelf" })
@@ -372,12 +372,12 @@ struct CollectionAutoFolderScanTests {
         let undo = DataUndoStack()
         let checked = Set(sweep.books.filter { $0.reason == .missing }.map(\.id))
         DataUndoStack.applyMissingBookSweep(sweep, books: checked, collections: [], in: store, recordingOn: undo)
-        #expect(collection.items.count == 1)
+        #expect(store.itemCount(inCollectionID: collection.id) == 1)
         undo.undo()
-        #expect(collection.items.count == 2)
+        #expect(store.itemCount(inCollectionID: collection.id) == 2)
         DataUndoStack.applyMissingBookSweep(
             sweep, books: Set(sweep.books.map(\.id)), collections: [], in: store, recordingOn: undo)
-        #expect(collection.items.isEmpty)
+        #expect(store.items(inCollectionID: collection.id).isEmpty)
         #expect(store.collection(withID: collection.id)?.isSynced == true)
     }
 
@@ -419,11 +419,11 @@ struct CollectionAutoFolderScanTests {
         let undo = DataUndoStack()
         DataUndoStack.applyMissingBookSweep(
             sweep, books: Set(sweep.books.map(\.id)), collections: [], in: store, recordingOn: undo)
-        #expect(synced.items.count == 1)
-        #expect(plain.items.map(\.title) == ["kept"])
+        #expect(store.itemCount(inCollectionID: synced.id) == 1)
+        #expect(store.items(inCollectionID: plain.id).map(\.title) == ["kept"])
         undo.undo()
-        #expect(synced.items.count == 2)
-        #expect(plain.items.count == 2)
+        #expect(store.itemCount(inCollectionID: synced.id) == 2)
+        #expect(store.itemCount(inCollectionID: plain.id) == 2)
     }
 
     @Test("一覧を出した後に同期を始めた・やめた本は外さない(本ごとの wasSynced と今の状態を比べる)")
@@ -442,7 +442,7 @@ struct CollectionAutoFolderScanTests {
         let sweep = store.homeMenuReviewSweep()
         #expect(sweep.books.contains { $0.wasSynced })
 
-        store.setAutoFolderSyncs(false, for: synced)
+        store.setAutoFolderSyncs(false, forCollectionID: synced.id)
         #expect(store.missingBookSweepPlan(sweep).items.isEmpty)
     }
 
@@ -456,16 +456,16 @@ struct CollectionAutoFolderScanTests {
         let store = harness.library.collections
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(collection.items.count == 2)
-        #expect(!store.needsSyncAttention(collection))
+        #expect(store.itemCount(inCollectionID: collection.id) == 2)
+        #expect(!store.needsSyncAttention(collectionID: collection.id))
 
         // ファイルブラウザで名前を変えたときと同じ知らせ(実体の確認はまだ走らせない)。
         let renamed = temporary.file("shelf-renamed")
         try FileManager.default.moveItem(at: shelf, to: renamed)
         #expect(store.relocateAutoFolders(using: FileSystemChange(relocations: [.init(from: shelf, to: renamed)])))
-        #expect(collection.autoFolderPath == renamed.path)
-        #expect(store.syncReviewItems(in: collection).isEmpty)
-        #expect(!store.needsSyncAttention(collection))
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == renamed.path)
+        #expect(store.syncReviewItems(inCollectionID: collection.id).isEmpty)
+        #expect(!store.needsSyncAttention(collectionID: collection.id))
     }
 
     @Test("書いてあるパスを写す自動登録フォルダ(保存データの読み込み)は、ファイルにも共有にも触らずにそのまま。綴りは記録の判定が直す(2026-12-07)")
@@ -504,7 +504,7 @@ struct CollectionAutoFolderScanTests {
         let sweep = store.syncReviewSweep(first: collection.id)
         #expect(sweep.books.count == 1)
         // 一覧を出している間に、別のウインドウで同期を外した。
-        store.setAutoFolderSyncs(false, for: collection)
+        store.setAutoFolderSyncs(false, forCollectionID: collection.id)
         let recorder = FeedbackRecorder()
         let undo = DataUndoStack()
 
@@ -514,7 +514,7 @@ struct CollectionAutoFolderScanTests {
         }
 
         #expect(recorder.beeps.count == 1)
-        #expect(collection.items.count == 2)
+        #expect(store.itemCount(inCollectionID: collection.id) == 2)
         #expect(undo.undoTop == nil)
     }
 
@@ -532,8 +532,8 @@ struct CollectionAutoFolderScanTests {
         try FileManager.default.moveItem(at: first, to: trash.appendingPathComponent(first.lastPathComponent))
         store.scheduleExistenceRefresh()
         await harness.settle()
-        #expect(collection.items.contains { $0.bookID == first.path })
-        #expect(store.syncReviewItems(in: collection).isEmpty)
+        #expect(store.items(inCollectionID: collection.id).contains { $0.bookID == first.path })
+        #expect(store.syncReviewItems(inCollectionID: collection.id).isEmpty)
     }
 
     @Test("同期フォルダが見つからなければ尋ね、ゴミ箱の中なら尋ねない(フォルダの設定も同定の記録 ―― 段 5)")
@@ -556,14 +556,14 @@ struct CollectionAutoFolderScanTests {
         try FileManager.default.moveItem(at: shelf, to: trashed)
         store.scheduleExistenceRefresh()
         await harness.settle()
-        #expect(!store.isSyncFolderMissing(collection))
-        #expect(collection.items.count == 2)
+        #expect(!store.isSyncFolderMissing(collectionID: collection.id))
+        #expect(store.itemCount(inCollectionID: collection.id) == 2)
 
         // ゴミ箱を空にした: 見つからないので尋ねる(コレクションは自動では消えない)。一覧に削除の候補として並ぶ。
         try FileManager.default.removeItem(at: trashed)
         store.scheduleExistenceRefresh()
         await harness.settle()
-        #expect(store.isSyncFolderMissing(collection))
+        #expect(store.isSyncFolderMissing(collectionID: collection.id))
         #expect(store.collection(withID: collection.id) != nil)
         let sweep = store.syncReviewSweep()
         #expect(sweep.goneFolderCollections.map(\.id) == [collection.id])
@@ -588,7 +588,7 @@ struct CollectionAutoFolderScanTests {
         try FixtureFolder.make(at: folderBook, pages: [.init("001.png", number: 3)])
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(collection.items.count == 3)
+        #expect(harness.library.collections.itemCount(inCollectionID: collection.id) == 3)
 
         // 中身を読めなくする(本と判定できなくなるが、実体は在る)。
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folderBook.path)
@@ -597,7 +597,7 @@ struct CollectionAutoFolderScanTests {
         await harness.settle()
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(collection.items.contains { $0.bookID == folderBook.path })
+        #expect(harness.library.collections.items(inCollectionID: collection.id).contains { $0.bookID == folderBook.path })
     }
 
     @Test("途中にリンクのあるパスで指定した同期フォルダは実体のパスで登録され、中の本も、中で名前を変えた本も確認の一覧に並ばない。リンクそのものは断る(仕様 §8。2026-12-07)")
@@ -610,7 +610,7 @@ struct CollectionAutoFolderScanTests {
         let store = harness.library.collections
         harness.scanner.folderDidChange()
         await harness.settle()
-        let ids = Set(collection.items.map(\.id))
+        let ids = Set(store.items(inCollectionID: collection.id).map(\.id))
         #expect(ids.count == 2)
         // リンクそのものは断る(共通の登録の確かめ ―― 仕様 §8。2026-12-07 に自前のリンクの解き方をやめた)。
         let parentLink = temporary.file("parent-link")
@@ -622,19 +622,19 @@ struct CollectionAutoFolderScanTests {
         }
         // 途中にリンクのあるパスで指定する。登録されるのは実体のパス(CollectionStore.AutoFolder)。
         let throughLink = parentLink.appendingPathComponent(shelf.lastPathComponent, isDirectory: true)
-        store.setAutoFolder(await CollectionStore.AutoFolder.prepared(throughLink, registeringIn: nil).folder, for: collection)
-        #expect(collection.autoFolderPath == shelf.path)
+        store.setAutoFolder(await CollectionStore.AutoFolder.prepared(throughLink, registeringIn: nil).folder, forCollectionID: collection.id)
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == shelf.path)
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(Set(collection.items.map(\.id)) == ids)
-        #expect(store.syncReviewItems(in: collection).isEmpty)
+        #expect(Set(store.items(inCollectionID: collection.id).map(\.id)) == ids)
+        #expect(store.syncReviewItems(inCollectionID: collection.id).isEmpty)
 
         // 中で名前を変えた本も、ブックマークが実体のパスへ解けて、直下の本のまま。
         try FileManager.default.moveItem(at: first, to: shelf.appendingPathComponent("01-renamed.cbz"))
         store.scheduleExistenceRefresh()
         await harness.settle()
-        #expect(Set(collection.items.map(\.id)) == ids)
-        #expect(store.syncReviewItems(in: collection).isEmpty)
+        #expect(Set(store.items(inCollectionID: collection.id).map(\.id)) == ids)
+        #expect(store.syncReviewItems(inCollectionID: collection.id).isEmpty)
     }
 
     @Test("同期フォルダがそのパスに無い間は、本を外さない(アプリの外で名前を変えた・取り外した)")
@@ -646,12 +646,12 @@ struct CollectionAutoFolderScanTests {
         let (shelf, _, _, collection) = try await makeSyncedCollection(harness, temporary)
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(collection.items.count == 2)
+        #expect(harness.library.collections.itemCount(inCollectionID: collection.id) == 2)
         // 名前を変えた(本のブックマークは新しい場所に解け、「フォルダの外に在る」に見える)。設定の付け替えが済むまで外さない。
         try FileManager.default.moveItem(at: shelf, to: shelf.deletingLastPathComponent().appendingPathComponent("renamed"))
         harness.library.collections.scheduleExistenceRefresh()
         await harness.settle()
-        #expect(collection.items.count == 2)
+        #expect(harness.library.collections.itemCount(inCollectionID: collection.id) == 2)
     }
 
     @Test("既定の足すだけでは何も外れず、同期へ切り替えると、フォルダに無い本(外の本も)が外れる")
@@ -664,35 +664,37 @@ struct CollectionAutoFolderScanTests {
         let store = harness.library.collections
         let collectionID = collection.id
         // 既定(足すだけ)へ戻す。新しく作ったコレクションの既定も足すだけ。
-        store.setAutoFolderSyncs(false, for: collection)
-        #expect(!collection.isSynced)
+        // 前提: 同期している(写しの古い値で通らないように、取り直して確かめる ―― 2026-12-08、段 5e-C)。
+        #expect(store.collection(withID: collection.id)?.isSynced == true)
+        store.setAutoFolderSyncs(false, forCollectionID: collection.id)
+        #expect(store.collection(withID: collection.id)?.isSynced == false)
         // 手で足した、フォルダの外の本。
         let outside = temporary.file("elsewhere.cbz")
         try writeArchive(outside, number: 9, modifiedAgo: 60)
         let pending = try #require(CollectionStore.makePendingItem(for: outside))
-        store.add([pending], to: collection)
+        store.add([pending], toCollectionID: collection.id)
 
         // 足すだけ: フォルダから消した本も、外の本も残る(今までの動き)。
         try FileManager.default.removeItem(at: first)
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(Set(collection.items.map(\.bookID)) == [first.path, second.path, outside.path])
+        #expect(Set(store.items(inCollectionID: collection.id).map(\.bookID)) == [first.path, second.path, outside.path])
 
         // 同期へ切り替えても何も外れない。フォルダの外の本と消した本が、確認の一覧に理由つきで並ぶ。
-        store.setAutoFolderSyncs(true, for: collection)
+        store.setAutoFolderSyncs(true, forCollectionID: collection.id)
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(Set(collection.items.map(\.bookID)) == [first.path, second.path, outside.path])
-        let review = Dictionary(uniqueKeysWithValues: store.syncReviewItems(in: collection).map { ($0.item.bookID, $0.reason) })
+        #expect(Set(store.items(inCollectionID: collection.id).map(\.bookID)) == [first.path, second.path, outside.path])
+        let review = Dictionary(uniqueKeysWithValues: store.syncReviewItems(inCollectionID: collection.id).map { ($0.item.bookID, $0.reason) })
         #expect(review == [outside.path: .outsideFolder, first.path: .missing])
 
         // 足すだけへ戻せば、尋ねることも無い。
-        store.setAutoFolderSyncs(false, for: collection)
+        store.setAutoFolderSyncs(false, forCollectionID: collection.id)
         try FileManager.default.removeItem(at: shelf)
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(store.collection(withID: collectionID)?.items.count == 3)
-        #expect(store.syncReviewItems(in: collection).isEmpty)
+        #expect(store.itemCount(inCollectionID: collectionID) == 3)
+        #expect(store.syncReviewItems(inCollectionID: collection.id).isEmpty)
     }
 
     @Test("フォルダの中で名前を変えただけの本は、無くなった本として外さない")
@@ -704,7 +706,7 @@ struct CollectionAutoFolderScanTests {
         let (shelf, first, second, collection) = try await makeSyncedCollection(harness, temporary)
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(collection.items.count == 2)
+        #expect(harness.library.collections.itemCount(inCollectionID: collection.id) == 2)
 
         // 本のブックマークが新しい名前を指す = 同じ本がフォルダの直下に在る。外さず、新しい名前を別の本として足しもしない
         // (パスの付け替えは存在の確認の知らせを受けた側の仕事で、ここでは繋いでいない)。
@@ -712,7 +714,7 @@ struct CollectionAutoFolderScanTests {
         try FileManager.default.moveItem(at: first, to: renamed)
         harness.scanner.folderDidChange()
         await harness.settle()
-        #expect(Set(collection.items.map(\.bookID)) == [first.path, second.path])
+        #expect(Set(harness.library.collections.items(inCollectionID: collection.id).map(\.bookID)) == [first.path, second.path])
     }
 
     @Test("同期しているコレクションへは手で足せず、足すだけのコレクションへは足せる")
@@ -729,12 +731,12 @@ struct CollectionAutoFolderScanTests {
         let refused = try #require(await CollectionBookAdding.add(
             [book], to: collection.id, collectionStore: store, coverExtractor: harness.extractor))
         #expect(refused.refusedAsSynced)
-        #expect(collection.items.count == 1)
+        #expect(store.itemCount(inCollectionID: collection.id) == 1)
 
-        store.setAutoFolderSyncs(false, for: collection)
+        store.setAutoFolderSyncs(false, forCollectionID: collection.id)
         let added = try #require(await CollectionBookAdding.add(
             [book], to: collection.id, collectionStore: store, coverExtractor: harness.extractor))
         #expect(!added.refusedAsSynced)
-        #expect(collection.items.count == 2)
+        #expect(store.itemCount(inCollectionID: collection.id) == 2)
     }
 }

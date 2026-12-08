@@ -62,7 +62,7 @@ struct CoverageMatrixTests {
         let auto = try harness.temporary.directory("auto")
         let autoPath = canonical(auto)
         stores.collectionStore.setAutoFolder(
-            await CollectionStore.AutoFolder.prepared(auto, registeringIn: stores.fileRecords).folder, for: collection)
+            await CollectionStore.AutoFolder.prepared(auto, registeringIn: stores.fileRecords).folder, forCollectionID: collection.id)
         LastActiveBookStore.record(url: bookURL, defaults: harness.defaults)
         let exports = try harness.temporary.directory("exports")
         let fixed = LastUsedFolderMemory.fixedExportFolder(.cbz, defaults: harness.defaults)
@@ -86,7 +86,7 @@ struct CoverageMatrixTests {
         #expect(await eventuallyHere { stores.fileRecords.statusByPath[book] == .inTrash })
         #expect(stores.fileRecords.statusByPath[settingsPath] == .inTrash)
         // B2 S2: コレクションの本は元のパスに残る(淡色。外すのは利用者)。
-        #expect(collection.items.map(\.bookID) == [book])
+        #expect(stores.collectionStore.items(inCollectionID: collection.id).map(\.bookID) == [book])
         // B3 S2: 保存データは元のパスに残る。
         #expect(stores.bookmarkStore.bookmarks(forBookID: book).count == 1)
         // B6 S2: 履歴の行は落ちる。
@@ -99,7 +99,7 @@ struct CoverageMatrixTests {
         #expect(await eventuallyHere { stores.folderAccess.grants.map(\.status) == [.inTrash] })
         #expect(!stores.folderAccess.isPathCovered(settings.appendingPathComponent("x")))
         // B12・B7・B19・B20 S2: 設定・控えはパスのまま残り(付いていかない)、使えないものは使わない。
-        #expect(collection.autoFolderPath == autoPath)
+        #expect(stores.collectionStore.collection(withID: collection.id)?.autoFolderPath == autoPath)
         #expect(LastActiveBookStore.recorded(defaults: harness.defaults) == .path(book))
         #expect(fixed.lastFolderPath() == canonical(exports))
         #expect(await fixed.lastFolder(records: stores.fileRecords) == nil, "ゴミ箱の中の書き出し先を使った")
@@ -113,7 +113,7 @@ struct CoverageMatrixTests {
 
         // B1 S5・B2 S5・B3 S5: 元に戻る。
         #expect(await eventuallyHere { stores.fileRecords.statusByPath[book] == .present })
-        #expect(collection.items.map(\.bookID) == [book])
+        #expect(stores.collectionStore.items(inCollectionID: collection.id).map(\.bookID) == [book])
         #expect(stores.bookmarkStore.bookmarks(forBookID: book).count == 1)
         // B6 S5: 落ちた履歴の行は戻らない(開き直せば新しい行 ―― 振り分け 9)。
         #expect(stores.recentFiles.entries.isEmpty)
@@ -124,7 +124,7 @@ struct CoverageMatrixTests {
         #expect(await eventuallyHere { stores.folderAccess.grants.map(\.status) == [.active] })
         #expect(stores.folderAccess.isPathCovered(settings.appendingPathComponent("x")))
         // B12・B7・B19・B20 S5: また使う。
-        #expect(collection.autoFolderPath == autoPath)
+        #expect(stores.collectionStore.collection(withID: collection.id)?.autoFolderPath == autoPath)
         #expect(LastActiveBookStore.recorded(defaults: harness.defaults) == .path(book))
         #expect(await fixed.lastFolder(records: stores.fileRecords) != nil)
         #expect(await stores.layoutStore.resolvedExternalCoverURL(forBookID: book) != nil)
@@ -132,7 +132,7 @@ struct CoverageMatrixTests {
 
     /// 本を 1 冊、コレクション・ブックマーク・履歴に入れる(以下のテストの共通の準備)。
     private func seedBook(_ harness: AppStoresHarness, in folder: URL, name: String = "volume.cbz")
-        async throws -> (url: URL, path: String, collection: BookCollection) {
+        async throws -> (url: URL, path: String, collection: BookCollectionValue) {
         let stores = harness.stores
         let url = folder.appendingPathComponent(name)
         try Data("x".utf8).write(to: url)
@@ -163,7 +163,7 @@ struct CoverageMatrixTests {
         _ = stores.favoriteLocations.add(path: settingsPath)
         let auto = try harness.temporary.directory("auto")
         stores.collectionStore.setAutoFolder(
-            await CollectionStore.AutoFolder.prepared(auto, registeringIn: stores.fileRecords).folder, for: seeded.collection)
+            await CollectionStore.AutoFolder.prepared(auto, registeringIn: stores.fileRecords).folder, forCollectionID: seeded.collection.id)
         LastActiveBookStore.record(url: seeded.url, defaults: harness.defaults)
         let exports = try harness.temporary.directory("exports")
         let fixed = LastUsedFolderMemory.fixedExportFolder(.cbz, defaults: harness.defaults)
@@ -179,12 +179,12 @@ struct CoverageMatrixTests {
         stores.fileRecords.scheduleJudgement()
         #expect(await eventuallyHere { stores.fileRecords.statusByPath[seeded.path] == .offline })
         await stores.fileRecords.waitForJudgement()
-        #expect(seeded.collection.items.map(\.bookID) == [seeded.path])
+        #expect(stores.collectionStore.items(inCollectionID: seeded.collection.id).map(\.bookID) == [seeded.path])
         #expect(stores.bookmarkStore.bookmarks(forBookID: seeded.path).count == 1)
         #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [seeded.path])
         #expect(stores.collectionStore.missingBookSweep().books.isEmpty, "未接続の本を掃除の一覧に並べた")
         // B12〜B15・B7・B19・B20 S3: 設定・控えは残り、見つからない項目にも並ばない。
-        #expect(seeded.collection.autoFolderPath == canonical(auto))
+        #expect(stores.collectionStore.collection(withID: seeded.collection.id)?.autoFolderPath == canonical(auto))
         #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [settingsPath])
         #expect(stores.smartLibraryStore.folders.map(\.path) == [settingsPath])
         #expect(stores.favoriteLocations.items.map(\.path) == [settingsPath])
@@ -198,7 +198,7 @@ struct CoverageMatrixTests {
         stores.fileRecords.scheduleJudgement()
         #expect(await eventuallyHere { stores.fileRecords.statusByPath[seeded.path] == .present })
         await stores.fileRecords.waitForJudgement()
-        #expect(seeded.collection.items.map(\.bookID) == [seeded.path])
+        #expect(stores.collectionStore.items(inCollectionID: seeded.collection.id).map(\.bookID) == [seeded.path])
         #expect(stores.recentFiles.entries.count == 1)
         #expect(await fixed.lastFolder(records: stores.fileRecords) != nil)
         #expect(await stores.layoutStore.resolvedExternalCoverURL(forBookID: seeded.path) != nil)
@@ -224,7 +224,7 @@ struct CoverageMatrixTests {
         #expect(stores.fileRecords.statusByPath[seeded.path] == .present)
         #expect(stores.fileRecords.record(forPath: seeded.path) != nil)
         #expect(stores.fileRecords.record(forPath: canonical(aside)) == nil, "動かした本へ記録が付いていった")
-        #expect(seeded.collection.items.map(\.bookID) == [seeded.path])
+        #expect(harness.stores.collectionStore.items(inCollectionID: seeded.collection.id).map(\.bookID) == [seeded.path])
         #expect(stores.bookmarkStore.bookmarks(forBookID: seeded.path).count == 1)
         #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [seeded.path])
     }
@@ -252,7 +252,7 @@ struct CoverageMatrixTests {
         await stores.lastFileSystemChangeHandling?.value
 
         #expect(stores.fileRecords.record(forPath: trashedPath) != nil, "置き換えられた本の記録がゴミ箱へ付いていかない")
-        #expect(seeded.collection.items.map(\.bookID) == [trashedPath])
+        #expect(harness.stores.collectionStore.items(inCollectionID: seeded.collection.id).map(\.bookID) == [trashedPath])
         #expect(stores.bookmarkStore.bookmarks(forBookID: trashedPath).count == 1)
         #expect(stores.bookmarkStore.bookmarks(forBookID: seeded.path).isEmpty)
         #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [seeded.path])
@@ -363,7 +363,7 @@ struct CoverageMatrixTests {
         let smart = try harness.temporary.directory("smart")
         let secret = try harness.temporary.directory("secret")
         stores.collectionStore.setAutoFolder(
-            await CollectionStore.AutoFolder.prepared(autoAdd, registeringIn: nil).folder, for: seeded.collection)
+            await CollectionStore.AutoFolder.prepared(autoAdd, registeringIn: nil).folder, forCollectionID: seeded.collection.id)
         stores.smartLibraryStore.addFolder(path: smart.path)
         stores.secretFolderStore.add(paths: [secret.path])
         await stores.registerFolderSettingsIfNeeded()
@@ -398,7 +398,7 @@ struct CoverageMatrixTests {
             }
             #expect(outcome.relocatedCount == 1, "\(name) を付け替えなかった")
         }
-        #expect(seeded.collection.autoFolderPath == canonical(try #require(moved["auto"])))
+        #expect(stores.collectionStore.collection(withID: seeded.collection.id)?.autoFolderPath == canonical(try #require(moved["auto"])))
         #expect(stores.smartLibraryStore.folders.map(\.path) == [canonical(try #require(moved["smart"]))])
         #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [canonical(try #require(moved["secret"]))])
         stores.missingFolderSettings.refresh()
@@ -414,10 +414,10 @@ struct CoverageMatrixTests {
         let stores = harness.stores
         let shelf = try harness.temporary.directory("shelf")
         let seeded = try await seedBook(harness, in: shelf)
-        let item = try #require(seeded.collection.items.first)
+        let item = try #require(harness.stores.collectionStore.items(inCollectionID: seeded.collection.id).first)
         let stack = DataUndoStack()
         DataUndoStack.removeItems([item], in: stores.collectionStore, recordingOn: stack)
-        #expect(seeded.collection.items.isEmpty)
+        #expect(stores.collectionStore.items(inCollectionID: seeded.collection.id).isEmpty)
 
         var renamed = seeded.url
         try await deliver(harness) {
@@ -425,7 +425,7 @@ struct CoverageMatrixTests {
         }
         stack.undo()
 
-        #expect(await eventuallyHere { seeded.collection.items.map(\.bookID) == [canonical(renamed)] },
+        #expect(await eventuallyHere { stores.collectionStore.items(inCollectionID: seeded.collection.id).map(\.bookID) == [canonical(renamed)] },
                 "取り消しが古いパスへ戻した")
     }
 
@@ -439,7 +439,7 @@ struct CoverageMatrixTests {
         let collectionID = seeded.collection.id
         let stack = DataUndoStack()
         DataUndoStack.removeHistory(stores.recentFiles.entries, in: stores.recentFiles, recordingOn: stack)
-        DataUndoStack.deleteCollections([seeded.collection], in: stores.collectionStore, recordingOn: stack)
+        DataUndoStack.deleteCollections(collectionIDs: [seeded.collection.id], in: stores.collectionStore, recordingOn: stack)
         #expect(stores.recentFiles.entries.isEmpty)
         #expect(stores.collectionStore.collection(withID: collectionID) == nil)
 
@@ -451,7 +451,7 @@ struct CoverageMatrixTests {
         stack.undo()  // 履歴の削除
 
         let restored = try #require(stores.collectionStore.collection(withID: collectionID))
-        #expect(restored.items.map(\.bookID) == [canonical(renamed)], "コレクションの削除の取り消しが古いパスへ戻した")
+        #expect(stores.collectionStore.items(inCollectionID: restored.id).map(\.bookID) == [canonical(renamed)], "コレクションの削除の取り消しが古いパスへ戻した")
         #expect(stores.recentFiles.entries.map { MountTable.normalized($0.path) } == [canonical(renamed)],
                 "履歴の削除の取り消しが古いパスへ戻した")
     }

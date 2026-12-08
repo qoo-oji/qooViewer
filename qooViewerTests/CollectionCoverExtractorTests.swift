@@ -51,7 +51,7 @@ struct CollectionCoverExtractorTests {
         let collection = try #require(
             library.collections.createCollection(name: "Shelf", inLibraryID: shelf.id, items: [pending])
         )
-        return try #require(collection.items.first)
+        return try #require(library.collections.items(inCollectionID: collection.id).first)
     }
 
     private func coverNumber(of item: CollectionItem, in library: InMemoryLibrary) async -> Int? {
@@ -295,8 +295,8 @@ struct CollectionCoverExtractorTests {
             name: "Shelf", inLibraryID: shelf.id,
             items: [mixed, plain].compactMap(CollectionStore.makePendingItem(for:))
         ))
-        let mixedItem = try #require(collection.items.first { $0.bookID == mixed.path })
-        let plainItem = try #require(collection.items.first { $0.bookID == plain.path })
+        let mixedItem = try #require(library.collections.items(inCollectionID: collection.id).first { $0.bookID == mixed.path })
+        let plainItem = try #require(library.collections.items(inCollectionID: collection.id).first { $0.bookID == plain.path })
 
         // mixed はキャッシュが無い(= 判定できないので作り直す)、plain はキャッシュで判定できる。
         let plainPages = [
@@ -398,7 +398,7 @@ struct CollectionCoverExtractorTests {
         let collection = try #require(library.collections.createCollection(
             name: "Shelf", inLibraryID: shelf.id, items: [pdf, folder, mixed].compactMap(CollectionStore.makePendingItem(for:))
         ))
-        let pdfItem = try #require(collection.items.first { $0.bookID == pdf.path })
+        let pdfItem = try #require(library.collections.items(inCollectionID: collection.id).first { $0.bookID == pdf.path })
         let mixedPages = [
             BookPageListCache.Entry.Page(sortKey: mixed.path + "/chapter.pdf/000000", displayName: "000000", idSuffix: "/chapter.pdf#pdf#0"),
         ]
@@ -414,10 +414,10 @@ struct CollectionCoverExtractorTests {
         // 直す前に作られた表紙があるところから(済み印を立てて、最初の抽出では作り直しが走らないようにする)。
         suite.defaults.set(true, forKey: CollectionCoverExtractor.pdfCoverRenderingFixDoneKey)
         let first = makeExtractor()
-        first.enqueue(Array(collection.items))
+        first.enqueue(Array(library.collections.items(inCollectionID: collection.id)))
         await first.waitUntilIdle()
         first.releaseResources()
-        #expect(collection.items.allSatisfy { $0.coverState == .ready })
+        #expect(library.collections.items(inCollectionID: collection.id).allSatisfy { $0.coverState == .ready })
 
         suite.defaults.removeObject(forKey: CollectionCoverExtractor.pdfCoverRenderingFixDoneKey)
         let second = makeExtractor()

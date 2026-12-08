@@ -28,7 +28,7 @@ struct CollectionIdentityTests {
         let pending = try #require(CollectionStore.makePendingItem(for: link.appendingPathComponent("book.cbz")))
         let target = try #require(library.collections.libraries.first)
         let collection = try #require(library.collections.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
-        #expect(collection.items.map(\.bookID) == [book.path])
+        #expect(library.collections.items(inCollectionID: collection.id).map(\.bookID) == [book.path])
         #expect(library.fileRecords.record(forPath: book.path) != nil)
 
         var reported: [FileSystemChange] = []
@@ -37,7 +37,7 @@ struct CollectionIdentityTests {
         await library.collections.settleExistenceRefresh()
 
         #expect(reported.isEmpty)
-        let item = try #require(collection.items.first)
+        let item = try #require(library.collections.items(inCollectionID: collection.id).first)
         #expect(library.collections.cachedLocation(for: item)?.url?.path == book.path)
     }
 
@@ -84,7 +84,7 @@ struct CollectionIdentityTests {
 
         library.collections.scheduleExistenceRefresh()
         await library.collections.settleExistenceRefresh()
-        #expect(library.collections.cachedFileExists(for: try #require(collection.items.first)))
+        #expect(library.collections.cachedFileExists(for: try #require(library.collections.items(inCollectionID: collection.id).first)))
     }
 
     // MARK: - 見つけた移動の付け替え(配線)
@@ -108,7 +108,7 @@ struct CollectionIdentityTests {
         await stores.collectionStore.settleExistenceRefresh()
 
         // 判定 → 知らせの箱(まとめる間隔の後)→ AppStores.handleFileSystemChange → BookRecordRelocator。
-        let followed = await eventuallyHere { collection.items.map(\.bookID) == [renamed.path] }
+        let followed = await eventuallyHere { stores.collectionStore.items(inCollectionID: collection.id).map(\.bookID) == [renamed.path] }
         #expect(followed)
         await stores.lastFileSystemChangeHandling?.value
         #expect(stores.fileRecords.record(forPath: renamed.path) != nil)

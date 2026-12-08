@@ -82,10 +82,10 @@ struct LibrarySearchTests {
         #expect(names("nothing").isEmpty)
 
         let query = try #require(LibrarySearchQuery("yamada"))
-        #expect(library.collections.items(in: novels, sort: .nameAscending, matching: query).count == 1)
-        #expect(library.collections.items(in: comics, sort: .nameAscending, matching: query).isEmpty)
-        #expect(library.collections.containsItem(in: novels, matching: query))
-        #expect(!library.collections.containsItem(in: comics, matching: query))
+        #expect(library.collections.items(inCollectionID: novels.id, sort: .nameAscending, matching: query).count == 1)
+        #expect(library.collections.items(inCollectionID: comics.id, sort: .nameAscending, matching: query).isEmpty)
+        #expect(library.collections.containsItem(inCollectionID: novels.id, matching: query))
+        #expect(!library.collections.containsItem(inCollectionID: comics.id, matching: query))
     }
 
     @Test("メタデータを登録し直すと、その場で検索結果が変わる(照合の文字列を覚えたままにしない)")
@@ -99,10 +99,10 @@ struct LibrarySearchTests {
             name: "Shelf", inLibraryID: shelf.id, items: pendingItems([book])
         ))
         let query = try #require(LibrarySearchQuery("moon"))
-        #expect(!library.collections.containsItem(in: collection, matching: query))
+        #expect(!library.collections.containsItem(inCollectionID: collection.id, matching: query))
 
         library.metadata.upsert(bookID: book.path, author: "", title: "Moon", series: "", seriesIndex: "")
-        #expect(library.collections.containsItem(in: collection, matching: query))
+        #expect(library.collections.containsItem(inCollectionID: collection.id, matching: query))
     }
 
     @Test("インスペクタで直している本は、直した題で検索から外れても一覧と選択に残り、焦点が離れたら絞られる(2026-10-04 のレビューの R2-2)")
@@ -124,7 +124,7 @@ struct LibrarySearchTests {
         let query = try #require(LibrarySearchQuery("moon"))
         // CollectionDetailView.items と同じ引き方。
         let shown = {
-            library.collections.items(in: collection, sort: .nameAscending, matching: query,
+            library.collections.items(inCollectionID: collection.id, sort: .nameAscending, matching: query,
                                       keeping: state.bookKeptWhileEditing)
         }
         state.showItems(shown().map(\.id))
@@ -221,7 +221,7 @@ struct LibrarySearchTests {
             name: "Shelf", inLibraryID: shelf.id, items: pending
         ))
         let titles = { (sort: ItemSortOption) in
-            library.collections.items(in: collection, sort: sort).map(\.title)
+            library.collections.items(inCollectionID: collection.id, sort: sort).map(\.title)
         }
 
         #expect(titles(.dateCreatedAscending) == ["a-old", "b-new", "c-unknown"])

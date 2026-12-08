@@ -169,7 +169,7 @@ struct HomeMenuTests {
 
         await settle()
         let countBefore = publishCount
-        let item = try #require(collection.items.first)
+        let item = try #require(library.collections.items(inCollectionID: collection.id).first)
         library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
         await settle()
         #expect(publishCount == countBefore)
@@ -182,12 +182,12 @@ struct HomeMenuTests {
         #expect(store.rebuildCount == rebuildsBefore)
         #expect(publishCount == countBefore)
 
-        library.collections.rename(collection, to: "Shelf C")
+        library.collections.rename(collectionID: collection.id, to: "Shelf C")
         await waitUntil { store.directory.libraries.first?.collections.last?.name == "Shelf C" }
         #expect(publishCount > countBefore)
 
         let other = try #require(library.collections.createLibrary(name: "Second"))
-        #expect(library.collections.move(collection, toLibraryID: other.id))
+        #expect(library.collections.move(collectionID: collection.id, toLibraryID: other.id))
         await waitUntil { store.directory.library(withID: other.id)?.collections.map(\.id) == [collection.id] }
     }
 

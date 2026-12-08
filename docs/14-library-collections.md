@@ -60,7 +60,7 @@
   以前は受け口が強調して受け取ったうえで黙って捨てていた)。入れ先は落とされた時点の対象を控えて使い、積んだ分も同じ入れ先へ
   (2026-10-05 の監査 A6-F1。以前は待った後でバインディングから読み直したので、パネルを閉じて別のコレクションで開き直すとそちらへ入った)。
   パネルへの書き戻し(作ったコレクションの id)は対象の `AddBooksTarget.id` が同じときだけ。
-- 同じコレクションに同じ本は入らない(`add(_:to:)` がパスと inode の両方で弾く)。
+- 同じコレクションに同じ本は入らない(`add(_:toCollectionID:)` がパスと inode の両方で弾く)。
 - **フォルダと同期しているコレクション**(`BookCollection.isSynced` = 自動登録フォルダがあり `autoFolderSyncs` が ON。2026-12-05)は、
   手での本の追加・削除を受けない(→「自動登録フォルダ」の「同期」)。
 - Finder で名前を変えた・移した本には、同定の記録が付いていく(判定が見つけた移動と、本を開いたときの記録の番号での追従。
@@ -98,7 +98,7 @@ bookID を書き換える付け替え `applyBookRelocation` でも捨てる)か�
   `HomeMenuDirectoryStore` が受け持ち、名前・並び・所属が変わったときだけ知らせる
   (→ [09](09-ui-and-windows.md#メニューバーのホーム画面の項目))。
 - 並び順はストアが持たない。ウインドウごとの `WelcomeLibraryState` が持ち、
-  `collections(in:sort:)` / `items(in:sort:)` へ都度渡す(同じデータを別のウインドウが別の並びで
+  `collections(inLibraryID:sort:)` / `items(inCollectionID:sort:)` へ都度渡す(同じデータを別のウインドウが別の並びで
   見られる)。**例外が「常に先頭/末尾に表示するコレクション」**(ユーザー要望 2026-09-10)で、
   これはウインドウごとの見え方ではなく棚そのものの決めごとなので、
   DB(`BookLibrary` の `pinnedFirstCollectionID` / `pinnedLastCollectionID`)に持ち、
@@ -124,7 +124,7 @@ bookID を書き換える付け替え `applyBookRelocation` でも捨てる)か�
   - タイトルを求めるのは `BookTitleResolver`(アプリ全体で1つ。`AppStores` が持ち、
     `CollectionStore` とカバーのキャプションが**同じ1つ**を見る ―― 並びと見えている文字が
     食い違わないため)。**キャッシュを持つ**: 並べるにはコレクションの全冊ぶんのタイトルが要り、
-    `items(in:sort:)` は描き直しのたびに呼ばれるが、推測はルールの数だけ `NSRegularExpression` を
+    `items(inCollectionID:sort:)` は描き直しのたびに呼ばれるが、推測はルールの数だけ `NSRegularExpression` を
     回すため。捨てる契機は通知ではなく**読むその場での通し番号の照合**
     (`BookMetadataStore.revision` / `MetadataRulesStore.rules.contentHash`) ―― メインキューへ積まれる
     `.bookMetadataDidChange` では描き直しとの前後が保証されず、このクラスは何も publish しないので
@@ -154,7 +154,7 @@ bookID を書き換える付け替え `applyBookRelocation` でも捨てる)か�
   `bookID` を付けない。
 - コレクションのコレクショングループ間の移動は、**移す先に同名があれば動かさない**(まとめて動かすときは
   1つでも衝突したらその行き先ごと選べない ―― 選んだうちのどれが動いてどれが残ったか読めない
-  状態を作らない)。UI は `canMove(_:to:)` で先に見て、理由を項目名に添える。
+  状態を作らない)。UI は `canMove(collectionID:toLibraryID:)` で先に見て、理由を項目名に添える。
 - **「本を別のコレクションへ移す」は無い。** 一度入れて同日に撤回した ―― 自動登録フォルダを
   持つコレクションから移しても次の走査で戻ってくるので、成立したりしなかったりする操作になる。
   移したいときは移す先へ足してから元から外す。

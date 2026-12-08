@@ -246,8 +246,8 @@ struct SidePanelLibraryTreeSection: View {
     /// そのコレクションの本の並び(ツリーに見えている並び。ホームのコレクションと同じ並べ替え)を載せた要求を作る。
     /// 並びは押した時点で写し取る(確かめを待った後にモデルを読まない ―― その間に消えていることがある)。
     private func requestMaker(opening item: CollectionItem) -> (URL) -> BookOpenRequest {
-        let items = item.collection.flatMap { collection in
-            collectionStore?.leadingItems(in: collection, sort: itemSort, limit: .max)
+        let items = item.collectionID.flatMap { collectionID in
+            collectionStore?.leadingItems(inCollectionID: collectionID, sort: itemSort, limit: .max)
         } ?? []
         let sequence = BookSequence.collection(items, opening: item)
         return { url in BookOpenRequest(url, sequence: sequence) }

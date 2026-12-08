@@ -17,7 +17,7 @@ struct BookRecordRelocatorTests {
     }
 
     /// 1 冊ぶんの保存データ(棚・ブックマーク・メタデータ・読書位置)を付ける。
-    private func register(_ book: URL, in library: InMemoryLibrary) throws -> BookCollection {
+    private func register(_ book: URL, in library: InMemoryLibrary) throws -> BookCollectionValue {
         let target = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: book))
         let collection = try #require(library.collections.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
@@ -46,7 +46,7 @@ struct BookRecordRelocatorTests {
         await makeRelocator(library).apply(FileSystemChange(relocations: [.init(from: shelf, to: renamedShelf)])).value
 
         #expect(library.collections.allRegisteredBookIDs() == [newPath])
-        #expect(collection.items.map(\.title) == ["book-a"], "本の名前は変わっていないのでキャプションはそのまま")
+        #expect(library.collections.items(inCollectionID: collection.id).map(\.title) == ["book-a"], "本の名前は変わっていないのでキャプションはそのまま")
         #expect(library.bookmarks.bookmarks(forBookID: newPath).count == 1)
         #expect(library.bookmarks.bookmarks(forBookID: book.path).isEmpty)
         #expect(library.metadata.metadata(forBookID: newPath)?.author == "A")
@@ -68,12 +68,12 @@ struct BookRecordRelocatorTests {
         try FileManager.default.moveItem(at: book, to: renamed)
         await relocator.apply(FileSystemChange(relocations: [.init(from: book, to: renamed)])).value
         #expect(library.collections.allRegisteredBookIDs() == [renamed.path])
-        #expect(collection.items.map(\.title) == ["book-b"])
+        #expect(library.collections.items(inCollectionID: collection.id).map(\.title) == ["book-b"])
 
         try FileManager.default.moveItem(at: renamed, to: book)
         await relocator.apply(FileSystemChange(relocations: [.init(from: renamed, to: book)])).value
         #expect(library.collections.allRegisteredBookIDs() == [book.path])
-        #expect(collection.items.map(\.title) == ["book-a"])
+        #expect(library.collections.items(inCollectionID: collection.id).map(\.title) == ["book-a"])
         #expect(library.bookmarks.bookmarks(forBookID: book.path).count == 1)
     }
 

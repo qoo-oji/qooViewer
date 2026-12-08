@@ -127,7 +127,7 @@ struct HomeBookTransferTests {
 
         preferences.libraryFeatureEnabled = true
         await context.add([second], to: collection.id) { messages.append($0) }?.value
-        #expect(collection.items.count == 2)
+        #expect(library.collections.itemCount(inCollectionID: collection.id) == 2)
         #expect(messages.count == 1)
     }
 

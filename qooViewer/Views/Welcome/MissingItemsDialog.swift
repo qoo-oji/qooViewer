@@ -31,7 +31,7 @@ struct MissingItemsDialog: View {
                         guard home?.isLibraryFeatureEnabled == true else { return UserFeedback.beep() }
                         // 開いているコレクションを削除するなら、先に一覧へ戻す(CollectionDetailView の同期の一覧と同じ順番)。
                         let deleting = collectionStore.missingBookSweepPlan(sweep, books: [], collections: collections)
-                            .collections.map(\.id)
+                            .collectionIDs
                         if let opened = home?.openedCollectionID, deleting.contains(opened) { home?.leaveCollection() }
                         DataUndoStack.applyMissingBookSweep(
                             sweep, books: books, collections: collections, in: collectionStore, recordingOn: undo)

@@ -364,7 +364,7 @@ private struct HomeInspectorPlainItemView: View {
 
 /// ライブラリの一覧で選んだコレクション 1 つ(札の絵・名前・冊数・情報)。
 private struct HomeInspectorCollectionView: View {
-    let collection: BookCollection
+    let collection: BookCollectionValue
     let library: BookLibraryValue
     let width: CGFloat
     let home: WelcomeLibraryState
@@ -387,7 +387,7 @@ private struct HomeInspectorCollectionView: View {
             CollectionTile(
                 collection: collection,
                 items: collectionStore.leadingItems(
-                    in: collection, sort: home.itemSort, limit: library.coverAspectRatio.tileCellCount
+                    inCollectionID: collection.id, sort: home.itemSort, limit: library.coverAspectRatio.tileCellCount
                 ),
                 exists: { collectionStore.cachedFileExists(for: $0) },
                 isExtracting: { coverExtractor.inFlightItemIDs.contains($0.id) },
@@ -403,14 +403,14 @@ private struct HomeInspectorCollectionView: View {
                 size: side,
                 badgeSize: appearance.collectionTileBadgeSize,
                 showsName: false,
-                itemCount: collectionStore.itemCount(in: collection),
+                itemCount: collectionStore.itemCount(inCollectionID: collection.id),
                 onClick: {}
             )
             .frame(width: side)
             .allowsHitTesting(false)
             HomeInspectorTitle(
                 name: collection.name,
-                subtitle: String(format: String(localized: "%lld books", language: locale), collectionStore.itemCount(in: collection))
+                subtitle: String(format: String(localized: "%lld books", language: locale), collectionStore.itemCount(inCollectionID: collection.id))
             )
             HomeInspectorInfoSection(rows: rows)
                 .frame(maxWidth: .infinity, alignment: .leading)

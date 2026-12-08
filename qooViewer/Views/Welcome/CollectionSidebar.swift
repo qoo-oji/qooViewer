@@ -106,7 +106,7 @@ struct CollectionSidebar: View {
     }
 
     /// このグループのコレクション(中央の一覧と同じ並び。検索では絞らない)。
-    private var collections: [BookCollection] {
+    private var collections: [BookCollectionValue] {
         collectionStore.collections(inLibraryID: library.id, sort: state.collectionSort, matching: nil)
     }
 
@@ -153,9 +153,9 @@ struct CollectionSidebar: View {
                     kind: .renameCollection,
                     initialName: collection.name,
                     isDuplicate: { name in
-                        collectionStore.hasCollectionNamed(name, inLibraryID: library.id, excluding: collection)
+                        collectionStore.hasCollectionNamed(name, inLibraryID: library.id, excludingID: collection.id)
                     },
-                    onCommit: { name, _ in collectionStore.rename(collection, to: name) }
+                    onCommit: { name, _ in collectionStore.rename(collectionID: collection.id, to: name) }
                 )
             }
         }
@@ -176,7 +176,7 @@ struct CollectionSidebar: View {
                 if let target = deletingCollection {
                     // 中を開いているコレクションなら、先に一覧へ戻す(消した行を中央の画面が描き直しで読まないように)。
                     if state.openedCollectionID == target.id { state.openedCollectionID = nil }
-                    DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
+                    DataUndoStack.deleteCollections(collectionIDs: [target.id], in: collectionStore, recordingOn: dataUndo)
                 }
                 deletingCollectionID = nil
             }
@@ -199,7 +199,7 @@ struct CollectionSidebar: View {
     /// 「コレクション」の節: 見出し(右端に「＋」)と一覧。節の全体が、新しいコレクションを作るドロップの受け口。
     /// (body の GeometryReader の閉包の中に書くと、受け口の閉包の弱い捕まえ方が外側の暗黙の強い捕まえ方と食い違う ――
     /// #ImplicitStrongCapture。メソッドに出してある。)
-    private func collectionsSection(_ collections: [BookCollection]) -> some View {
+    private func collectionsSection(_ collections: [BookCollectionValue]) -> some View {
         // コレクションを作る「＋」も、見出しの右端(2026-12-05、利用者の指摘: グループの「＋」が左ペインなのに、コレクションの
         // 「＋」が中央の操作列にあるのは不統一)。見出しと一覧は、落とした本から新しいコレクションを作る受け口でもある。
         VStack(spacing: 0) {
@@ -237,7 +237,7 @@ struct CollectionSidebar: View {
         }
     }
 
-    private var renamingCollection: BookCollection? {
+    private var renamingCollection: BookCollectionValue? {
         guard let collection = renamingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
               collection.libraryID == library.id
         else { return nil }
@@ -460,7 +460,7 @@ struct CollectionSidebar: View {
 
     // MARK: - コレクションの一覧
 
-    private func collectionList(_ collections: [BookCollection]) -> some View {
+    private func collectionList(_ collections: [BookCollectionValue]) -> some View {
         let ids = collections.map(\.id)
         return ScrollView {
             // 文字だけの行なので Lazy にしない(行の位置を数えられる。LazyVStack では scrollTo の位置がずれる)。
@@ -590,16 +590,16 @@ struct CollectionSidebar: View {
     }
 
     @ViewBuilder
-    private func row(for collection: BookCollection) -> some View {
+    private func row(for collection: BookCollectionValue) -> some View {
         let isOpened = collection.id == openedCollectionID
         let isTarget = dropTargetCollectionID == collection.id
             || contextHighlight.highlightedRowID == collection.id.uuidString
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         // 決めてほしいことがあるコレクション(同期フォルダが見つからない・フォルダから無くなった本がある)には印を付ける
         // (中の上部の 1 行と同じ判定。docs/14「同期」)。
-        let needsAttention = collectionStore.needsSyncAttention(collection)
+        let needsAttention = collectionStore.needsSyncAttention(collectionID: collection.id)
         listRowButton(
-            title: collection.name, count: collectionStore.itemCount(in: collection), isSelected: isOpened,
+            title: collection.name, count: collectionStore.itemCount(inCollectionID: collection.id), isSelected: isOpened,
             needsAttention: needsAttention
         ) {
             open(collection)
@@ -733,14 +733,14 @@ struct CollectionSidebar: View {
     /// 別のコレクショングループへ移す(中央の札の右クリックと同じ。CollectionGridView.moveMenu)。グループが 1 つなら項目ごと
     /// 出さない。移す先に同じ名前のコレクションがあるグループは選べないようにし、理由を名前に添える(CollectionStore.canMove)。
     @ViewBuilder
-    private func moveMenu(for collection: BookCollection) -> some View {
+    private func moveMenu(for collection: BookCollectionValue) -> some View {
         let others = collectionStore.libraries.filter { $0.id != library.id }
         if !others.isEmpty {
             Menu("Move to Collection Group") {
                 ForEach(others, id: \.id) { target in
-                    let canMove = collectionStore.canMove(collection, toLibraryID: target.id)
+                    let canMove = collectionStore.canMove(collectionID: collection.id, toLibraryID: target.id)
                     Button {
-                        guard collectionStore.move([collection], toLibraryID: target.id) else { return }
+                        guard collectionStore.move(collectionID: collection.id, toLibraryID: target.id) else { return }
                         // 移したものは今見えていないので選択から外し、開いていたなら一覧へ戻る(WelcomeLibraryState.collectionsMovedAway)。
                         state.collectionsMovedAway([collection.id])
                     } label: {
@@ -757,7 +757,7 @@ struct CollectionSidebar: View {
     }
 
     /// 削除の確認の相手。このグループにあるものだけ(確認の間に別のウインドウが消した・移したら nil ―― 確認を下ろす)。
-    private var deletingCollection: BookCollection? {
+    private var deletingCollection: BookCollectionValue? {
         guard let collection = deletingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
               collection.libraryID == library.id
         else { return nil }
@@ -777,7 +777,7 @@ struct CollectionSidebar: View {
 
     /// 行を押した: そのコレクションの中へ。開いているコレクションの行なら何もしない。
     /// 検索は捨てる(前のコレクション・一覧向けの絞り込みを、移った先へ持ち越さない)。
-    private func open(_ collection: BookCollection) {
+    private func open(_ collection: BookCollectionValue) {
         // 押した一覧をキーの行き先にする(続けて ↑↓ で隣へ移れる)。
         takeListFocus()
         guard collection.id != openedCollectionID else { return }

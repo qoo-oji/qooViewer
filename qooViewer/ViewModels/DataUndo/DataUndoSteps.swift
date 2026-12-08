@@ -202,12 +202,12 @@ extension DataUndoStack {
     }
 
     /// 積み場所が無いときは、今までどおり表紙のファイルまで消す(取り消せないので残す理由が無い)。
-    static func deleteCollections(_ collections: [BookCollection], in store: CollectionStore, recordingOn stack: DataUndoStack?) {
+    static func deleteCollections(collectionIDs: [UUID], in store: CollectionStore, recordingOn stack: DataUndoStack?) {
         guard let stack else {
-            store.delete(collections)
+            store.delete(collectionIDs: collectionIDs)
             return
         }
-        guard let record = store.deleteRecording(collections) else { return }
+        guard let record = store.deleteRecording(collectionIDs: collectionIDs) else { return }
         stack.push(CollectionDeletionUndo(store: store, record: record))
     }
 
@@ -229,7 +229,7 @@ extension DataUndoStack {
         let plan = store.missingBookSweepPlan(sweep, books: books, collections: collections)
         // 一覧を出している間に、外すものが無くなった(別のウインドウで同期を外した・本が外れた・フォルダが戻った)。黙って終わらずに
         // 鳴らす(CLAUDE.md「断る・失敗する入口は知らせる」。2026-12-06 のコードレビュー)。
-        guard !plan.items.isEmpty || !plan.collections.isEmpty else {
+        guard !plan.items.isEmpty || !plan.collectionIDs.isEmpty else {
             UserFeedback.beep()
             return
         }
@@ -242,7 +242,7 @@ extension DataUndoStack {
         if let record = store.removeRecording(plan.items, includesSynced: sweep.includesSynced) {
             steps.append(CollectionItemRemovalUndo(store: store, record: record))
         }
-        if let record = store.deleteRecording(plan.collections) {
+        if let record = store.deleteRecording(collectionIDs: plan.collectionIDs) {
             steps.append(CollectionDeletionUndo(store: store, record: record))
         }
         guard !steps.isEmpty else { return }

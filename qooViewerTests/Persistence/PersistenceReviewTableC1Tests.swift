@@ -260,7 +260,7 @@ struct PersistenceReviewTableC1Tests {
         #expect(state.currentBook?.id == book.path)
         // 補完はコレクションのストアの backfill と、続く記録の登録の両方が同じ記録へ書く(どちらも利用者に見える結果は同じ)。
         #expect(env.library.fileRecords.node(forPath: book.path) != nil)
-        #expect(collection.items.map(\.bookID) == [book.path])
+        #expect(env.library.collections.items(inCollectionID: collection.id).map(\.bookID) == [book.path])
     }
 
     // MARK: - C:U5:E2・C:U7:E2 メタデータの編集ウインドウの表紙の列
@@ -473,7 +473,7 @@ struct PersistenceReviewTableC1Tests {
         }
 
         #expect(library.collections.libraries.map(\.id) == groupsBefore)
-        #expect(collection.items.map(\.bookID) == [MountTable.normalized(pending.url.path)])
+        #expect(library.collections.items(inCollectionID: collection.id).map(\.bookID) == [MountTable.normalized(pending.url.path)])
     }
 
     // MARK: - C:U24:E2 起動時の移行
@@ -528,7 +528,7 @@ struct PersistenceReviewTableC1Tests {
         #expect(swept == 1)
         let readingStates = { (try? library.context.fetch(FetchDescriptor<BookReadingState>()))?.map(\.bookID) ?? [] }
         #expect(await eventuallyHere {
-            collection.items.map(\.bookID) == [imageFolder.path] && readingStates() == [imageFolder.path]
+            library.collections.items(inCollectionID: collection.id).map(\.bookID) == [imageFolder.path] && readingStates() == [imageFolder.path]
                 && !library.metadata.isRegistered(bookID: shelf.path)
         })
         #expect(library.metadata.isRegistered(bookID: imageFolder.path))

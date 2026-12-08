@@ -281,7 +281,7 @@ enum CollectionBookAdding {
         }
         // 足してから表紙の抽出を頼む。`coverExtractor?.enqueue(store.add(...))` と 1 行で書くと、抽出役が居ないときに
         // 引数ごと評価されず、本が足されない(テストで踏んだ)。
-        let added = collectionStore.add(pending, to: collection)
+        let added = collectionStore.add(pending, toCollectionID: collection.id)
         coverExtractor?.enqueue(added)
         return Result(addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name,
                       skippedSecretCount: skippedSecret, refusedRegistrations: refused)

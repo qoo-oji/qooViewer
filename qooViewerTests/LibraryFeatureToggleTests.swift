@@ -27,7 +27,7 @@ struct LibraryFeatureToggleTests {
         let shelf = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
         let collection = try #require(library.collections.createCollection(name: name, inLibraryID: shelf.id, items: [pending]))
-        return try #require(collection.items.first)
+        return try #require(library.collections.items(inCollectionID: collection.id).first)
     }
 
     private func coverNumber(of item: CollectionItem, in library: InMemoryLibrary) async -> Int? {

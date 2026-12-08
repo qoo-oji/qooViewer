@@ -8,9 +8,12 @@
     scripts/dev/check-moved-doc-comments.py            # 作業ツリーと HEAD の差分
     scripts/dev/check-moved-doc-comments.py <rev>      # 作業ツリーと <rev> の差分
 
-足した行(+)のうち宣言(func・init・var・let・case・struct・class・enum・protocol・extension・subscript・typealias)の
+(1) 足した行(+)のうち宣言(func・init・var・let・case・struct・class・enum・protocol・extension・subscript・typealias)の
 すぐ上の /// の塊を見る。属性(@…)の行は飛ばす。塊に前からある行があり、比べる版でその行のすぐ下にあった宣言と**名前が違う**なら
 知らせる(終了コード 1)。名前が同じなら、宣言の書き換え(型・引数の変更)か、同じ名前の口を包んだもので、説明はその名前の口に付いたまま。
+(2) 比べる版で doc コメントを持っていた宣言が、今の版で(アクセス修飾子の付け外しを除いて同じ宣言のまま)説明を失っていないか。
+2026-12-08、段 5e-C のレビュー R5eC-2: 新旧の関数が同じ名前(`items`)だと (1) は見分けられず、元の説明の下に新しい説明を書き足した形が
+素通りした。(2) は、元の関数(`private` を付けただけ)から説明が離れたことで拾う。
 """
 import re
 import subprocess
@@ -67,6 +70,109 @@ def old_following_decls(old_lines, line_text):
     return names
 
 
+MODIFIERS = re.compile(r'^\s*(?:(?:public|private|fileprivate|internal|open|@discardableResult)\s+)*')
+
+
+def normalized_decl(text):
+    """宣言の行から、アクセス修飾子と前後の空白を除いたもの(`private` を付けただけの同じ宣言を同じと見る)。"""
+    return MODIFIERS.sub('', text).strip()
+
+
+def has_doc_above(lines, index):
+    """lines[index] の宣言のすぐ上(属性を飛ばした所)に /// があるか。"""
+    i = index - 1
+    while i >= 0 and ATTR.match(lines[i]) and not DECL.match(lines[i]):
+        i -= 1
+    return i >= 0 and DOC.match(lines[i]) is not None
+
+
+LABELS = re.compile(r'\(([^)]*)\)')
+
+
+def trailing_labels(text):
+    """宣言の引数のうち、2 つ目からの引数の外向きの名前(`items(in collection: X, sort: Y)` なら ['sort'])。"""
+    m = LABELS.search(text)
+    if not m:
+        return []
+    labels = []
+    for part in m.group(1).split(',')[1:]:
+        part = part.strip()
+        if not part:
+            continue
+        labels.append(part.split(':')[0].split()[0])
+    return labels
+
+
+def full_decl(lines, index):
+    """宣言を、引数の閉じ括弧か本体の `{` の行までつないだもの(引数を次の行に書く宣言も数えられるように)。"""
+    parts = []
+    for line in lines[index:index + 8]:
+        parts.append(line.strip())
+        if ')' in line or '{' in line:
+            break
+    return ' '.join(parts)
+
+
+def doc_block_end(lines, index):
+    """lines[index] の宣言の上の doc の塊の最後の行(無ければ None)。"""
+    i = index - 1
+    while i >= 0 and ATTR.match(lines[i]) and not DECL.match(lines[i]):
+        i -= 1
+    return i if i >= 0 and DOC.match(lines[i]) else None
+
+
+def following_decl(lines, index):
+    """lines[index](/// の行)の下の宣言の行番号(続く /// と属性を飛ばす)。"""
+    j = index + 1
+    while j < len(lines) and (DOC.match(lines[j]) or (ATTR.match(lines[j]) and not DECL.match(lines[j]))):
+        j += 1
+    return j if j < len(lines) and DECL.match(lines[j]) else None
+
+
+def lost_docs(path, old_lines, new_lines):
+    """比べる版で doc を持っていた宣言のうち、今の版で同じ宣言(修飾子を除いて)が doc を持たなくなったもの。
+
+    元の説明が、同じ名前で引数の数も同じ口(窓口の外向きの包み ―― `items(in:sort:)` → `items(inCollectionID:sort:)`、
+    `add(_:to:)` → `add(_:toCollectionID:)`)の上へ移っただけなら知らせない。違う口の上へ移った(`items(inCollectionID:)` ―― 並べ替えない口)・
+    どこにも無いなら知らせる。"""
+    found = []
+    old_count, new_index = {}, {}
+    for text in old_lines:
+        if DECL.match(text):
+            old_count[normalized_decl(text)] = old_count.get(normalized_decl(text), 0) + 1
+    for j, text in enumerate(new_lines):
+        if DECL.match(text):
+            new_index.setdefault(normalized_decl(text), []).append(j)
+    for i, text in enumerate(old_lines):
+        key = normalized_decl(text)
+        if not DECL.match(text) or old_count.get(key) != 1 or len(new_index.get(key, [])) != 1:
+            continue
+        end = doc_block_end(old_lines, i)
+        if end is None:
+            continue
+        j = new_index[key][0]
+        if has_doc_above(new_lines, j):
+            continue
+        # 元の説明が、今の版でどの宣言の上にあるか(説明の中の行を直していることがあるので、最後の行から順に、今の版にもある行で探す)。
+        start = end
+        while start > 0 and DOC.match(old_lines[start - 1]):
+            start -= 1
+        moved_to = None
+        for old_line in reversed(old_lines[start:end + 1]):
+            # 中身のある行で、今の版に 1 度だけある行(空の `///` やよくある行で、別の宣言を拾わないように)。
+            if len(old_line.strip()) <= 8:
+                continue
+            hits = [n for n, line in enumerate(new_lines) if line == old_line]
+            if len(hits) == 1:
+                moved_to = following_decl(new_lines, hits[0])
+                break
+        if moved_to is not None and decl_name(new_lines[moved_to]) == decl_name(text) \
+                and len(trailing_labels(full_decl(new_lines, moved_to))) == len(trailing_labels(full_decl(old_lines, i))):
+            continue
+        found.append(f'{path}:{j + 1}: 前からの宣言が doc コメントを失った(比べる版の {i + 1} 行には付いていた)')
+    return found
+
+
 def main():
     base = sys.argv[1] if len(sys.argv) > 1 else 'HEAD'
     problems = []
@@ -77,6 +183,7 @@ def main():
             continue
         old = subprocess.run(['git', 'show', f'{base}:{path}'], capture_output=True, text=True)
         old_lines = old.stdout.split('\n') if old.returncode == 0 else []
+        problems.extend(lost_docs(path, old_lines, lines))
         for number in sorted(added):
             text = lines[number - 1] if number - 1 < len(lines) else ''
             if not DECL.match(text):

@@ -1469,7 +1469,7 @@ struct FileBrowserIntegrationTests {
         let locale = fixture.preferences.effectiveLocale
         await fixture.actions.addToCollection([fixture.entry(shelf)], collectionID: collection.id)?.value
         #expect(fixture.presenter.problems.isEmpty)
-        let items = { fixture.library.collections.items(in: collection, sort: .nameAscending) }
+        let items = { fixture.library.collections.items(inCollectionID: collection.id, sort: .nameAscending) }
         #expect(Set(items().map(\.bookID)) == [first.path, second.path])
         // 登録の後に知らせが出る(棚の 2 冊のうち 1 冊は入っていた)。
         #expect(fixture.state.toastMessage == FileBrowserActions.addedToCollectionMessage(

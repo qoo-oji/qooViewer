@@ -142,9 +142,9 @@ struct OpenIdentityTests {
         let states = try env.library.context.fetch(FetchDescriptor<BookReadingState>())
         #expect(states.map(\.bookID) == [moved.path])
         #expect(states.map(\.lastPageKey) == ["\(moved.path)/002.png"])
-        #expect(collection.items.map(\.bookID) == [moved.path])
+        #expect(env.library.collections.items(inCollectionID: collection.id).map(\.bookID) == [moved.path])
         // 表示名も新しいフォルダ名へ追従する(カバー下のキャプションに古い名前が残らない)。
-        #expect(collection.items.map(\.title) == ["book-a-renamed"])
+        #expect(env.library.collections.items(inCollectionID: collection.id).map(\.title) == ["book-a-renamed"])
         #expect(env.library.fileRecords.record(forPath: moved.path) != nil)
         #expect(env.library.fileRecords.record(forPath: original.path) == nil)
     }
@@ -161,15 +161,15 @@ struct OpenIdentityTests {
         let pending = try #require(CollectionStore.makePendingItem(for: original))
         let collection = try #require(env.library.collections.createCollection(
             name: "Series", inLibraryID: target.id, items: [pending]))
-        #expect(collection.items.map(\.title) == ["volume-01"])
+        #expect(env.library.collections.items(inCollectionID: collection.id).map(\.title) == ["volume-01"])
 
         let renamed = env.temporary.file("volume-02.cbz")
         try FileManager.default.moveItem(at: original, to: renamed)
         let state = env.makeAppState()
         await env.open(renamed, in: state)
 
-        #expect(collection.items.map(\.bookID) == [renamed.path])
-        #expect(collection.items.map(\.title) == ["volume-02"])
+        #expect(env.library.collections.items(inCollectionID: collection.id).map(\.bookID) == [renamed.path])
+        #expect(env.library.collections.items(inCollectionID: collection.id).map(\.title) == ["volume-02"])
     }
 
     @Test("inode の合わない別の本を開いても、登録も表示名も書き換えない")
@@ -188,8 +188,8 @@ struct OpenIdentityTests {
         let state = env.makeAppState()
         await env.open(other, in: state)
 
-        #expect(collection.items.map(\.bookID) == [registered.path])
-        #expect(collection.items.map(\.title) == ["book-a"])
+        #expect(env.library.collections.items(inCollectionID: collection.id).map(\.bookID) == [registered.path])
+        #expect(env.library.collections.items(inCollectionID: collection.id).map(\.title) == ["book-a"])
         #expect(env.library.fileRecords.allPaths == [registered.path, other.path])
     }
 
@@ -218,7 +218,7 @@ struct OpenIdentityTests {
         let pending = CollectionStore.PendingItem(url: original, bookmarkData: Data([1, 2, 3]), title: "before", identifier: nil)
         let target = try #require(env.library.collections.libraries.first)
         let collection = try #require(env.library.collections.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
-        let item = try #require(collection.items.first)
+        let item = try #require(env.library.collections.items(inCollectionID: collection.id).first)
         #expect(env.library.collections.bookmarkData(for: item) == bookmark)
     }
 }

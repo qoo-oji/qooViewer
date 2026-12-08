@@ -659,9 +659,9 @@ struct LibraryImportTests {
             library.collections.collections(inLibraryID: target.id, sort: .nameAscending).first
         )
         #expect(collection.name == "シリーズ")
-        #expect(collection.items.map(\.bookID) == [source.book.id])
+        #expect(library.collections.items(inCollectionID: collection.id).map(\.bookID) == [source.book.id])
         // カバーはまだ抽出していない(ウェルカム画面の refill が拾う)。
-        #expect(collection.items.first?.coverState == .pending)
+        #expect(library.collections.items(inCollectionID: collection.id).first?.coverState == .pending)
     }
 
     @Test("同期の印は新しく作ったコレクションにだけ入り、既にあるコレクションへ混ぜるときは足すだけのまま")
@@ -696,10 +696,10 @@ struct LibraryImportTests {
 
         // 既にあるコレクションがフォルダと同期していれば、読み込みでも本を足さない(読み込んだ数には入れず、足さなかった数として
         // 結果に出す ―― 2026-12-07、PR #5 のレビュー)。
-        existing.collections.setAutoFolderSyncs(true, for: merged)
-        existing.collections.remove(merged.items)
+        existing.collections.setAutoFolderSyncs(true, forCollectionID: merged.id)
+        existing.collections.remove(existing.collections.items(inCollectionID: merged.id))
         let summary = await existing.apply(file, policies: .all(.merge))
-        #expect(merged.items.isEmpty)
+        #expect(existing.collections.items(inCollectionID: merged.id).isEmpty)
         #expect(summary.collectionsImportedBooks == 0)
         #expect(summary.collectionsSkippedSyncedBooks == 1)
 
@@ -711,7 +711,7 @@ struct LibraryImportTests {
         defer { restored.close() }
         await restored.apply(emptyFile, policies: .all(.merge))
         let empty = try #require(restored.collections.libraries.first { $0.name == "Manga" }.map { restored.collections.collections(inLibraryID: $0.id) }?.first)
-        #expect(empty.items.isEmpty)
+        #expect(restored.collections.items(inCollectionID: empty.id).isEmpty)
         #expect(empty.isSynced)
         emptyFile.libraries?[0].collections[0].autoFolderSyncs = nil
         let addOnly = try InMemoryLibrary(label: "import-collection-add-only-empty")
@@ -845,7 +845,7 @@ struct LibraryImportTests {
         // 自動登録フォルダは**パスだけ**を運ぶ(ExportedCollection.autoFolderPath 参照)。
         // 実在するフォルダでないと取り込み側が設定しないので、本の入っている場所を指す。
         let autoFolder = source.book.sourceURL.deletingLastPathComponent()
-        origin.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(autoFolder, registeringIn: nil).folder, for: created)
+        origin.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(autoFolder, registeringIn: nil).folder, forCollectionID: created.id)
 
         let (file, _) = await origin.buildExportFile(.everything)
         let destination = try InMemoryLibrary(label: "import-collection-roundtrip-dest")
@@ -857,7 +857,7 @@ struct LibraryImportTests {
             destination.collections.collections(inLibraryID: copied.id, sort: .nameAscending).first
         )
         #expect(collection.name == "シリーズ")
-        #expect(collection.items.map(\.bookID) == [source.book.id])
+        #expect(destination.collections.items(inCollectionID: collection.id).map(\.bookID) == [source.book.id])
         // カバーの見せ方もライブラリの属性なので一緒に運ぶ。
         #expect(copied.coverAspectRatio == .square)
         #expect(copied.coverCropAnchor == .end)

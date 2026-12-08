@@ -456,7 +456,7 @@ enum LibraryImportExportService {
             // するための固定の並びで、画面の見え方とは別物。
             for collection in collectionStore.collections(inLibraryID: library.id, sort: .dateAddedAscending, applyingPins: false) {
                 var books: [ExportedCollectionBook] = []
-                for item in collectionStore.items(in: collection, sort: .dateAddedAscending) {
+                for item in collectionStore.items(inCollectionID: collection.id, sort: .dateAddedAscending) {
                     let identifier = exportIdentifier(forBookID: item.bookID, records: records)
                     books.append(ExportedCollectionBook(
                         bookID: item.bookID,
@@ -1104,12 +1104,12 @@ enum LibraryImportExportService {
                     if existing.isSynced {
                         // 数えるのは、コレクションにまだ無い本だけ(既にある本は断ったのではない。同じ本かはパスで見る ―― 読み込みの
                         // 解決は今の場所のパスを返す。2026-12-07、PR #5 のレビュー)。
-                        let present = Set(existing.items.map { MountTable.normalized($0.bookID) })
+                        let present = Set(collectionStore.items(inCollectionID: existing.id).map { MountTable.normalized($0.bookID) })
                         summary.collectionsSkippedSyncedBooks += pending.filter {
                             !present.contains(MountTable.normalized($0.url.path))
                         }.count
                     } else if !pending.isEmpty {
-                        summary.collectionsImportedBooks += collectionStore.add(pending, to: existing).count
+                        summary.collectionsImportedBooks += collectionStore.add(pending, toCollectionID: existing.id).count
                     }
                     // 既にあるコレクションへ混ぜる場合は、**こちらの設定を上書きしない**
                     // (まだ設定されていないときだけ入れる)。JSONを追加で取り込んだだけで、
@@ -1127,7 +1127,7 @@ enum LibraryImportExportService {
                     allowsEmpty: restoresEmptySynced
                 ) {
                     summary.collectionsImportedCollections += 1
-                    summary.collectionsImportedBooks += created.items.count
+                    summary.collectionsImportedBooks += collectionStore.itemCount(inCollectionID: created.id)
                     applyAutoFolder(
                         exportedCollection, to: created, collectionStore: collectionStore, autoFolders: autoFolders, allowsSync: true)
                 }
@@ -1156,15 +1156,15 @@ enum LibraryImportExportService {
     /// 以前は `fileExists` をメインでコレクションごとに呼んでいて、応答しない共有では 1 つあたり 30 秒〜無期限止まった
     /// (2026-10-25 のハング・クラッシュの監査 #10)。
     private static func applyAutoFolder(
-        _ exported: ExportedCollection, to collection: BookCollection,
+        _ exported: ExportedCollection, to collection: BookCollectionValue,
         collectionStore: CollectionStore, autoFolders: [String: CollectionStore.AutoFolder], allowsSync: Bool
     ) {
         // 入れるフォルダだけが、実体のパスにして `autoFolders` に入っている(applyCollections の (2))。
         guard let path = exported.autoFolderPath, let folder = autoFolders[path] else { return }
-        collectionStore.setAutoFolder(folder, for: collection)
+        collectionStore.setAutoFolder(folder, forCollectionID: collection.id)
         // 同期するかも、**新しく作ったコレクションに**フォルダを入れたときだけ一緒に入れる(BookCollection.autoFolderSyncs。
         // 書かれていなければ足すだけ)。繋がっているローカルのボリュームに無いフォルダは、上の shouldImport が落としている。
-        if allowsSync, exported.autoFolderSyncs == true { collectionStore.setAutoFolderSyncs(true, for: collection) }
+        if allowsSync, exported.autoFolderSyncs == true { collectionStore.setAutoFolderSyncs(true, forCollectionID: collection.id) }
     }
 
     /// JSONに書かれていた「常に先頭/末尾に表示するコレクション」を設定する
@@ -1177,7 +1177,7 @@ enum LibraryImportExportService {
     private static func applyPinnedCollections(
         _ exported: ExportedLibrary, to library: BookLibraryValue, collectionStore: CollectionStore
     ) {
-        func resolve(_ name: String?) -> BookCollection? {
+        func resolve(_ name: String?) -> BookCollectionValue? {
             guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !trimmed.isEmpty
             else { return nil }

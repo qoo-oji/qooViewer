@@ -19,7 +19,8 @@ struct RowHintTests {
 
         let pending = try #require(await CollectionStore.makePendingItems(for: [shelved]).first)
         let target = try #require(library.collections.libraries.first)
-        #expect(library.collections.createCollection(name: "Shelf", inLibraryID: target.id, items: [pending])?.items.count == 1)
+        let created = try #require(library.collections.createCollection(name: "Shelf", inLibraryID: target.id, items: [pending]))
+        #expect(library.collections.itemCount(inCollectionID: created.id) == 1)
 
         let anchors = await FileIO.perform { BookRowAnchors.probe(described) }
         library.metadata.upsert(bookID: described.path, values: BookMetadataValues(title: "題"), anchors: anchors)

@@ -567,7 +567,7 @@ final class DebugControlPort {
                 guard let folder = await CollectionStore.AutoFolder.prepared(
                     URL(filePath: path, directoryHint: .isDirectory), registeringIn: stores.fileRecords).folder
                 else { throw Failure("refused \(path)") }
-                stores.collectionStore.setAutoFolder(folder, for: collection)
+                stores.collectionStore.setAutoFolder(folder, forCollectionID: collection.id)
                 result["autoAdd"] = folder.url.path
             }
             if let autoRename = arguments["autoRename"] as? [String: Any] {
@@ -593,7 +593,7 @@ final class DebugControlPort {
             guard let collection = store.libraries.lazy.flatMap({ store.collections(inLibraryID: $0.id) }).first(where: { $0.name == name }) else {
                 throw Failure("no collection \(name)")
             }
-            return collection.items.sorted { $0.sortOrder < $1.sortOrder }.map { item -> [String: Any] in
+            return store.items(inCollectionID: collection.id).sorted { $0.sortOrder < $1.sortOrder }.map { item -> [String: Any] in
                 let location: String
                 switch store.cachedLocation(for: item) {
                 case .found?: location = "found"

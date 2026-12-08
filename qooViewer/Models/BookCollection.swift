@@ -8,7 +8,7 @@ import SwiftData
 /// CollectionStore.hasCollectionNamed(_:in:excluding:)がアプリ側で防ぐ(別のライブラリなら
 /// 同名でよい)。
 @Model
-final class BookCollection {
+final class BookCollection: BookCollectionFields {
     var id: UUID
     var name: String
     var createdAt: Date
@@ -63,16 +63,8 @@ final class BookCollection {
     // 世代 9 で `autoFolderVolume`(同期フォルダが載っているボリューム)を外した(2026-12-06) ―― 段 5 から、同期フォルダの在る・無い・
     // 未接続は同定の記録の共通の判定が決めている。
 
-    /// フォルダと同期しているか(自動登録フォルダがあり、同期が ON)。同期しているコレクションの中身はそのフォルダの直下の本と
-    /// 一致し続けるので、**手での本の追加・削除は受けない** ―― 入口はこれを見て淡色にするか、理由を知らせて断る
-    /// (`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`)。
-    var isSynced: Bool { autoFolderSyncs && autoFolderPath?.isEmpty == false }
-
-    /// 自動登録フォルダ(nil = 自動登録なし)。
-    var autoFolderURL: URL? {
-        get { autoFolderPath.map { URL(fileURLWithPath: $0, isDirectory: true) } }
-        set { autoFolderPath = newValue?.path }
-    }
+    // 同期しているか(`isSynced`)と自動登録フォルダ(`autoFolderURL`)は、行と値が共有する約束の拡張(下の `BookCollectionFields`)に移した
+    // (2026-12-08、保存データの読み書きの共通化の段 5e-C。行はフォルダを窓口の中で `autoFolderPath` に書く)。
 
     init(name: String, library: BookLibrary?) {
         self.id = UUID()
@@ -81,6 +73,51 @@ final class BookCollection {
         let now = Date()
         self.createdAt = now
         self.updatedAt = now
+    }
+}
+
+/// コレクションの保存する欄(行 `BookCollection` と値 `BookCollectionValue` が同じ約束に適合する ―― 2026-12-08、保存データの読み書きの共通化の
+/// 段 5e-C。計算の属性を 2 か所に書かない。値の型は窓口が外へ渡す形で、行は窓口の中だけ)。隔離は既定(メイン)のまま(5c〜5e-L と同じ)。
+protocol BookCollectionFields {
+    var id: UUID { get }
+    var name: String { get }
+    var createdAt: Date { get }
+    var updatedAt: Date { get }
+    /// 属するグループの id(行は関係 `library` から読む)。
+    var libraryID: UUID? { get }
+    var autoFolderPath: String? { get }
+    var autoFolderSyncs: Bool { get }
+}
+
+extension BookCollectionFields {
+    /// フォルダと同期しているか(自動登録フォルダがあり、同期が ON)。同期しているコレクションの中身はそのフォルダの直下の本と
+    /// 一致し続けるので、**手での本の追加・削除は受けない** ―― 入口はこれを見て淡色にするか、理由を知らせて断る
+    /// (`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`)。
+    var isSynced: Bool { autoFolderSyncs && autoFolderPath?.isEmpty == false }
+
+    /// 自動登録フォルダ(nil = 自動登録なし)。
+    var autoFolderURL: URL? { autoFolderPath.map { URL(fileURLWithPath: $0, isDirectory: true) } }
+}
+
+/// コレクションの値(窓口が外へ渡す形 ―― 段 5e-C)。保存する欄をすべて写す(中の本は持たない ―― 窓口の口で引く)。
+/// **写し**なので、書いた後は窓口から取り直す(仕様 R14)。
+struct BookCollectionValue: BookCollectionFields, Hashable, Identifiable, Sendable {
+    let id: UUID
+    let name: String
+    let createdAt: Date
+    let updatedAt: Date
+    let libraryID: UUID?
+    let autoFolderPath: String?
+    let autoFolderSyncs: Bool
+}
+
+extension BookCollection {
+    /// 行の値(窓口が外へ渡す形 ―― 段 5e-C)。
+    var value: BookCollectionValue {
+        BookCollectionValue(
+            id: id, name: name, createdAt: createdAt, updatedAt: updatedAt, libraryID: libraryID,
+            autoFolderPath: autoFolderPath, autoFolderSyncs: autoFolderSyncs
+        )
     }
 }
 

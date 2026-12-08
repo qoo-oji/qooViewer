@@ -1193,7 +1193,7 @@ D2:Views/Welcome/CollectionCoverThumbnail.swift	CollectionItem×1 | ―	未
 D2:Views/Welcome/CollectionDetailView.swift	BookCollection×1 BookLibrary×1 CollectionItem×16 | ブ: delete, rename / レ: bookLayoutSettings / コ: cachedFileExists, cachedLocation, collection, coverRevision, delete, item, itemCount, items, library, location, locatorMaterial, move, needsSyncAttention, rename	未	
 D2:Views/Welcome/CollectionGridView.swift	BookCollection×9 BookLibrary×1 CollectionItem×1 | レ: bookLayoutSettings / コ: cachedFileExists, canMove, collection, containsItem, coverRevision, delete, itemCount, leadingItems, library, move, rename	未	
 D2:Views/Welcome/CollectionItemOpening.swift	CollectionItem×1 | コ: bookmarkData	未	
-D2:Views/Welcome/CollectionSettingsPopover.swift	BookCollection×1 | コ: collection, setAutoFolder, setAutoFolderSyncs	未	
+D2:Views/Welcome/CollectionSettingsPopover.swift	BookCollection×1 | コ: collection, setAutoFolder, setAutoFolderSyncs	済	check-persistence-access.sh
 D2:Views/Welcome/CollectionSidebar.swift	BookCollection×8 BookLibrary×6 | コ: canMove, collection, createLibrary, hasLibraryNamed, itemCount, library, move, needsSyncAttention, remove, rename	未	
 D2:Views/Welcome/CollectionTile.swift	BookCollection×1 CollectionItem×5 | ―	未	
 D2:Views/Welcome/CrossFeatureActions.swift	― | コ: item	未	
@@ -1201,10 +1201,10 @@ D2:Views/Welcome/HomeBookTransfer.swift	― | コ: collection, item	未
 D2:Views/Welcome/Inspector/HomeInspectorBookView.swift	BookLibrary×2 CollectionItem×3 | コ: bookmarkData, collection, item, items, library	未	
 D2:Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	BookMetadata×1 | メ: metadata	済	check-persistence-access.sh
 D2:Views/Welcome/Inspector/HomeInspectorPane.swift	BookCollection×1 BookLibrary×1 | レ: bookLayoutSettings / コ: cachedFileExists, collection, coverRevision, item, itemCount, leadingItems, library	未	
-D2:Views/Welcome/LibrarySettingsPopover.swift	BookCollection×1 BookLibrary×1 | コ: collection, pinnedFirstCollection, pinnedLastCollection	未	
+D2:Views/Welcome/LibrarySettingsPopover.swift	BookCollection×1 BookLibrary×1 | コ: collection, pinnedFirstCollection, pinnedLastCollection	済	check-persistence-access.sh
 D2:Views/Welcome/MissingBooksCleanupSheet.swift	― | コ: remove	未	
 D2:Views/Welcome/SmartLibrary/SmartLibraryPane.swift	― | メ: metadata / レ: bookLayoutSettings / コ: items, move, remove	未	
-D2:Views/Welcome/WelcomeLibraryPane.swift	BookCollection×2 BookLibrary×1 | コ: collection, library	未	
+D2:Views/Welcome/WelcomeLibraryPane.swift	BookCollection×2 BookLibrary×1 | コ: collection, library	済	check-persistence-access.sh
 D2:Views/Welcome/WelcomeView.swift	BookLibrary×4 | コ: collection, items, library, move, pendingItems, setAutoFolder	未	
 V:V1	ブックマークを書くのは `BookmarkStore` だけになる(ビューアの追加・目次の取り込み・鍵の解決の保存・差し替えの削除を移す)。知らせの名前・userInfo は同じで、出すのはストアになる(ビューアは自分の書き込みの知らせも受けて読み直す ―― 自己エコーの判定 `object === self` が効かなくなる) | 無い(読み直しが 1 回増えるだけ。表示は同じ) | 目的 | 起きる | 決まりから(R2・R4)	済	BookmarkEntryTests.swift.addingFromTheViewerWritesThroughTheStore; BookmarkEntryTests.swift.anotherWindowReloadsOnTheStoresNotice; BookmarkEntryTests.swift.theWritingWindowAlsoReloadsOnItsOwnNotice
 V:V2	読書位置を消すときは、いつも `.bookReadingStatesDidDelete` を出す(今は削除役だけ。差し替えでの作り直し・書き出し後の片付けも出すようになる)。表示設定を書いたときの `lastShownDisplaySettingsDidChange` を、読み込みの上書きでも出す | 同じ本を別の窓でも開いているとき、片方の窓の差し替え・書き出し後の片付けで行が消えたら、もう片方の窓は消えた行へ書かなくなる(以後その窓の位置は残らない ―― E4 と同じ扱い)。読み込みで上書きした本の「最後に表示していた向き」が、開いていたブックマーク・レイアウトの編集にすぐ出る | (c) docs/06 の規約 9「削除済みの行へ書かない」、2026-10-04 の監査 BE-5「読書位置の変化を知らせる」 | まれ | 決まりから	済	ReadingStateStoreTests.swift.aReplacementInAnotherWindowStopsTheFirstWindow; ReadingStateStoreTests.swift.discardingAfterExportPostsTheDeletion; PersistenceReviewTableBTests.swift.anOverwriteImportOfReadingStatesIsSilentAndIgnoresTheLimit

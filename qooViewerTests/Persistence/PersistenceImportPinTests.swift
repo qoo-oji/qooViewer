@@ -69,7 +69,7 @@ struct PersistenceImportPinTests {
         let group = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: old))
         let collection = try #require(library.collections.createCollection(name: "古い棚", inLibraryID: group.id, items: [pending]))
-        let itemID = try #require(collection.items.first?.id)
+        let itemID = try #require(library.collections.items(inCollectionID: collection.id).first?.id)
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: itemID)
         let cover = library.collectionCovers.url(for: itemID)
         #expect(FileManager.default.fileExists(atPath: cover.path))

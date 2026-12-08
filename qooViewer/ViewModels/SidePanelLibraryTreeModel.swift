@@ -12,7 +12,7 @@ import Foundation
 ///
 /// そこで、ここがストアを**購読せずに**持ち(`CollectionAddingContext` から受け取る弱い参照)、変化の知らせ(`revision`・
 /// `libraries`・存在・日付・メタデータ)を受けたら 1 ランループ待って**いま見えている行だけ**を値で作り直し、前と違うときだけ
-/// publish する。並べ替えは `CollectionStore.leadingItems(in:sort:limit:)` の控え(並びを変えうる変化が無ければ並べ直さない)を通す。
+/// publish する。並べ替えは `CollectionStore.leadingItems(inCollectionID:sort:limit:)` の控え(並びを変えうる変化が無ければ並べ直さない)を通す。
 ///
 /// ■ 名前(監査 SP-9)
 /// 本の行の名前は、ホームのカバーの下の文字と同じ設定(外観「カバーの下に出す文字」)に従う ―― タイトルならタイトル、
@@ -176,11 +176,11 @@ final class SidePanelLibraryTreeModel: ObservableObject {
                 let isCollectionExpanded = inputs.expandedCollectionIDs.contains(collection.id)
                 rows.append(Row(
                     id: "collection:\(collection.id.uuidString)", objectID: collection.id, depth: 1, title: collection.name,
-                    kind: .collection(isExpanded: isCollectionExpanded, count: collection.items.count)
+                    kind: .collection(isExpanded: isCollectionExpanded, count: store.itemCount(inCollectionID: collection.id))
                 ))
                 guard isCollectionExpanded else { continue }
-                // 控えを通す並べ替え(型コメント)。答えは `items(in:sort:)` と同じ。
-                let items = store.leadingItems(in: collection, sort: inputs.itemSort, limit: .max)
+                // 控えを通す並べ替え(型コメント)。答えは `items(inCollectionID:sort:)` と同じ。
+                let items = store.leadingItems(inCollectionID: collection.id, sort: inputs.itemSort, limit: .max)
                 if items.isEmpty {
                     rows.append(Row(
                         id: "empty:\(collection.id.uuidString)", objectID: collection.id, depth: 2, title: "", kind: .empty

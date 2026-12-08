@@ -23,7 +23,7 @@ enum CollectionCoverStatus: Int, Sendable, CaseIterable {
 /// コレクションは件数・並び順など扱うデータが多いため、SwiftDataのモデルとして持たせる)。
 ///
 /// `@Attribute(.unique)`を付けない理由はBookmarkと同じ(詳細はBookmark.swiftのコメント)。同じコレクションの中での本の
-/// 重複はCollectionStore.add(_:to:)がパス/iノードの両方で弾く。
+/// 重複はCollectionStore.add(_:toCollectionID:)がパス/iノードの両方で弾く。
 @Model
 final class CollectionItem {
     /// この行のid。**カバー画像のファイル名にもそのまま使う**
@@ -59,6 +59,9 @@ final class CollectionItem {
 
     /// 所属コレクション。
     var collection: BookCollection?
+
+    /// 属するコレクションの id(段 5e-C ―― 画面が行の関係 `collection` を辿らずに済むように。5e-I で値の型の欄になる)。
+    var collectionID: UUID? { collection?.id }
 
     init(bookID: String, title: String, collection: BookCollection?, sortOrder: Int = 0) {
         self.id = UUID()

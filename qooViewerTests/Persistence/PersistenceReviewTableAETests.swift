@@ -285,7 +285,7 @@ struct PersistenceReviewTableAETests {
         let group = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
         let collection = try #require(library.collections.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
-        let item = try #require(collection.items.first)
+        let item = try #require(library.collections.items(inCollectionID: collection.id).first)
         let extractor = CollectionCoverExtractor(
             collectionStore: library.collections, coverStore: library.collectionCovers,
             layoutStore: library.layouts, cachesPageList: false, defaults: suite.defaults)
@@ -405,9 +405,9 @@ struct PersistenceReviewTableAETests {
         try FixtureFolder.make(at: bookURL, pages: [.init("001.png", number: 1)])
         let pending = try #require(CollectionStore.makePendingItem(for: bookURL))
         let collection = try #require(stores.collectionStore.createCollection(name: "Shelf", inLibraryID: created.id, items: [pending]))
-        let bookID = try #require(collection.items.first?.bookID)
+        let bookID = try #require(stores.collectionStore.items(inCollectionID: collection.id).first?.bookID)
         #expect(await eventuallyHere { stores.metadataCorpusStore.collectionBookIDs == [bookID] })
-        stores.collectionStore.delete(collection)
+        stores.collectionStore.delete(collectionID: collection.id)
         #expect(await eventuallyHere { stores.metadataCorpusStore.collectionBookIDs.isEmpty })
     }
 

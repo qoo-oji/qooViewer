@@ -7,7 +7,7 @@ import SwiftUI
 /// ■ 「まだ行の無いコレクション」を相手にすることがある
 /// 1冊も入らないコレクションは作らない方針(CollectionStore.createCollection参照)なので、
 /// 「＋」で名前を決めた直後はまだ行が無い。1冊目が入った時点で`createCollection`が行を作り、
-/// 2冊目以降は`add(_:to:)`。1冊も入れずに閉じれば何も残らない ―― つまり空のまま閉じる操作が
+/// 2冊目以降は`add(_:toCollectionID:)`。1冊も入れずに閉じれば何も残らない ―― つまり空のまま閉じる操作が
 /// そのまま取り消しになる。
 ///
 /// ■ 一覧に出るのは**この面で入れたぶんだけ**
@@ -16,7 +16,7 @@ import SwiftUI
 /// 表示しないでほしい。まぎらわしい」)。この面を開いてから入った本だけを、入った順に積む。
 /// 棚全体の冊数は見出しのコレクション名の隣に出ているので、そちらで分かる。
 ///
-/// 既に入っている本を落としたときは、`CollectionStore.add(_:to:)`がパス/iノードで弾くため
+/// 既に入っている本を落としたときは、`CollectionStore.add(_:toCollectionID:)`がパス/iノードで弾くため
 /// 行は増えない ―― 「追加済みは出さない」がそのまま成り立つ。
 ///
 /// ■ ドロップを自前で受ける理由
@@ -44,7 +44,7 @@ struct AddBooksPanel: View {
     /// 最後の追加で入れなかったもの(本でない・既に入っていた)の知らせ。無ければ nil(2026-09-27。以前は黙っていた)。
     @State private var notice: String?
 
-    private var collection: BookCollection? {
+    private var collection: BookCollectionValue? {
         target.collectionID.flatMap { collectionStore.collection(withID: $0) }
     }
 
@@ -68,7 +68,7 @@ struct AddBooksPanel: View {
 
     /// 見出しに出す冊数。こちらは**棚全体**の冊数(一覧と違い、入れ先が今どれだけ持っているか)。
     private var collectionCount: Int {
-        collection?.items.count ?? 0
+        collection.map { collectionStore.itemCount(inCollectionID: $0.id) } ?? 0
     }
 
     var body: some View {
@@ -282,7 +282,7 @@ struct AddBooksPanel: View {
                 notice = CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale)
                 return into
             }
-            added = collectionStore.add(pending, to: collection)
+            added = collectionStore.add(pending, toCollectionID: collection.id)
         } else if into.collectionID != nil {
             // 入れ先のコレクションが(別のウインドウで)消えた。**新しく作らない**(監査 H-9。以前は nil を「まだ作っていない」と
             // 区別せず、同じ名前で作り直していた ―― 後で ⌘Z で戻すと「C 2」が並んだ)。足さずに知らせる。
@@ -304,14 +304,14 @@ struct AddBooksPanel: View {
                 // 名前を決めるときに選ばれていた自動登録フォルダを、行ができたこの時点で
                 // 書き込む(AddBooksTarget.autoFolderのコメント参照)。
                 if let autoFolder = into.autoFolder {
-                    collectionStore.setAutoFolder(autoFolder, for: created)
+                    collectionStore.setAutoFolder(autoFolder, forCollectionID: created.id)
                 }
-                added = collectionStore.items(in: created, sort: .dateAddedAscending)
+                added = collectionStore.items(inCollectionID: created.id, sort: .dateAddedAscending)
             } else {
                 added = []
             }
         }
-        // 入った順に積む。既に入っていた本はadd(_:to:)が弾いて返さないので、ここには来ない。
+        // 入った順に積む。既に入っていた本はadd(_:toCollectionID:)が弾いて返さないので、ここには来ない。
         addedItemIDs.append(contentsOf: added.map(\.id))
         coverExtractor.enqueue(added)
         // 入れなかったものを知らせる(本でない・既に入っていた)。全部入ったら消す。

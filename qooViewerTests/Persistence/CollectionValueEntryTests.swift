@@ -99,4 +99,64 @@ struct CollectionValueEntryTests {
         #expect(outcome.notice == CollectionStore.libraryMissingForCreationMessage(libraryName: "架空のグループ", locale: locale))
         #expect(outcome.notice?.contains("「架空のグループ」") == true, "トーストの日本語の括りは「」")
     }
+
+    @Test("段 5e-C: 窓口が返すコレクションは値の写し。書いた後は取り直すと新しい値で、並べた一覧は名前を変えると並べ直して新しい値を返す")
+    func collectionsAreSnapshots() throws {
+        let library = try InMemoryLibrary(label: "collection-value-collection-snapshot")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collection-value-collection-snapshot")
+        let store = library.collections
+        let group = try #require(store.libraries.first)
+        let book = temporary.file("book")
+        try FixtureFolder.make(at: book, pages: [.init("001.png", number: 1)])
+        let pending = try #require(CollectionStore.makePendingItem(for: book))
+        let created = try #require(store.createCollection(name: "B 架空の棚", inLibraryID: group.id, items: [pending]))
+        let other = try #require(store.createCollection(name: "C 架空の棚", inLibraryID: group.id, items: [pending]))
+        // 並べた一覧の控えを作っておく。名前を変えたら作り直されること ―― 並びが入れ替わる名前にして確かめる(控えが捨てられなければ、値は
+        // 新しくても並びは古いまま。レビュー R5eC-4)。
+        #expect(store.collections(inLibraryID: group.id, sort: .nameAscending, matching: nil).map(\.id) == [created.id, other.id])
+        store.rename(collectionID: created.id, to: "D 架空の棚")
+        #expect(store.collections(inLibraryID: group.id, sort: .nameAscending, matching: nil).map(\.id) == [other.id, created.id])
+        store.setAutoFolder(.recorded(path: temporary.url.path), forCollectionID: created.id)
+        store.setAutoFolderSyncs(true, forCollectionID: created.id)
+        #expect(created.name == "B 架空の棚")
+        #expect(!created.isSynced)
+        let after = try #require(store.collection(withID: created.id))
+        #expect(after.name == "D 架空の棚")
+        #expect(after.autoFolderPath == temporary.url.path)
+        #expect(after.isSynced)
+        #expect(after.libraryID == group.id)
+        #expect(store.collections(inLibraryID: group.id, sort: .nameAscending, matching: nil).last == after)
+        #expect(Set(store.collections(inLibraryID: group.id).map(\.id)) == [created.id, other.id])
+        #expect(store.itemCount(inCollectionID: created.id) == 1)
+        #expect(store.items(inCollectionID: created.id).map(\.bookID) == [book.path])
+    }
+
+    @Test("段 5e-C: 書く口は id で受け、消したコレクションの id へ書いても何も起きない。まとめて移すのは全部か無しか")
+    func collectionWritesTakeIDs() throws {
+        let library = try InMemoryLibrary(label: "collection-value-collection-by-id")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collection-value-collection-by-id")
+        let store = library.collections
+        let home = try #require(store.libraries.first)
+        let away = try #require(store.createLibrary(name: "別のグループ"))
+        let book = temporary.file("book")
+        try FixtureFolder.make(at: book, pages: [.init("001.png", number: 1)])
+        let pending = try #require(CollectionStore.makePendingItem(for: book))
+        let kept = try #require(store.createCollection(name: "残す棚", inLibraryID: home.id, items: [pending]))
+        let gone = try #require(store.createCollection(name: "消す棚", inLibraryID: home.id, items: [pending]))
+        store.delete(collectionID: gone.id)
+        store.rename(collectionID: gone.id, to: "何か")
+        store.setAutoFolderSyncs(true, forCollectionID: gone.id)
+        #expect(store.collection(withID: gone.id) == nil)
+        #expect(store.add([pending], toCollectionID: gone.id).isEmpty)
+        #expect(store.itemCount(inCollectionID: gone.id) == 0)
+        #expect(!store.needsSyncAttention(collectionID: gone.id))
+        // 消えた id が混ざっていれば、まとめて移すのは何もしない(移せるかの確かめと同じく全部か無しか)。
+        #expect(!store.move(collectionIDs: [kept.id, gone.id], toLibraryID: away.id))
+        #expect(store.collection(withID: kept.id)?.libraryID == home.id)
+        #expect(store.move(collectionIDs: [kept.id], toLibraryID: away.id))
+        #expect(store.collection(withID: kept.id)?.libraryID == away.id)
+    }
 }
+
