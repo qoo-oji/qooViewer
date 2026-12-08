@@ -24,6 +24,9 @@ final class ViewerHarness {
     /// StackNest の本の書き戻しの役を載せる登録簿(プロセスで 1 つの `StackNestProgressRegistry.shared` に試験の役を残さない)。
     /// 終了のときの送り切りの試験は、これの `flushAllBlocking` を呼ぶ。
     let stackNestProgressRegistry = StackNestProgressRegistry()
+    /// 書き戻しのまとめの時間(既定は部品の既定)。「閉じたから送った」を確かめる試験は、まとめを `TestPatience.condition` より
+    /// 長くする ―― まとめの終わりで送られることが無くなるので、時計で測らずに「送られた」という条件を待てる。
+    var stackNestProgressTiming = StackNestProgressReporter.Timing()
     /// 作業フォルダの中のディスクキャッシュ(BookDiskCaches)。`open(_:usesDiskCaches: true)` と `loadBookCachingPageList` が使う。
     private(set) lazy var diskCaches = BookDiskCaches(directory: temporary.file("caches"))
 
@@ -108,6 +111,7 @@ final class ViewerHarness {
             layoutStore: library.layouts, metadataStore: library.metadata, readingStates: library.readingStates, bookmarkStore: library.bookmarks,
             skipsPersistence: skipsPersistence, writesBackToStackNest: writesBackToStackNest,
             stackNestProgressRegistry: stackNestProgressRegistry,
+            stackNestProgressTiming: stackNestProgressTiming,
             // 実物のアプリと共有するディスクキャッシュ(サムネイル・ページ寸法)には触れない。
             // DB(メモリ内のコンテナ)へは書く ―― この組み合わせを表すための引数。キャッシュを使うときも作業フォルダのもの。
             usesDiskCaches: usesDiskCaches, diskCaches: diskCaches,

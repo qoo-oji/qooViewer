@@ -479,10 +479,14 @@ final class ViewerViewModel: ObservableObject {
     /// - Parameter stackNestProgressRegistry: 書き戻しの役を載せる部品の登録簿。終了のときに送り切るのは
     ///   `StackNestProgressRegistry.shared`(AppDelegate)なので、アプリは既定(nil = `shared`)のまま。試験は自分の登録簿を渡す(ViewerHarness。
     ///   プロセスで 1 つの登録簿に試験の役を残さない ―― 部品 0.2.0 で渡せるようになった)。
+    /// - Parameter stackNestProgressTiming: 書き戻しのまとめの時間。アプリは既定(部品の既定: 3 秒・最長 10 秒)のまま。
+    ///   「閉じたから送った」を確かめる試験は、まとめを試験の待ちより長くして、時計で測らずに条件で待つ(2026-12-08 ――
+    ///   時計の上限で測っていた試験が、並行実行の重さで外れた)。
     init(
         book incomingBook: MangaBook, preferences: AppPreferences,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, readingStates: ReadingStateStore,
         bookmarkStore: BookmarkStore, skipsPersistence: Bool = false, writesBackToStackNest: Bool = false, stackNestProgressRegistry: StackNestProgressRegistry? = nil,
+        stackNestProgressTiming: StackNestProgressReporter.Timing = .init(),
         usesDiskCaches: Bool? = nil, diskCaches: BookDiskCaches = .shared,
         initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil
     ) {
@@ -888,7 +892,8 @@ final class ViewerViewModel: ObservableObject {
             stackNestBook = try? StackNestSessions.shared.book(for: reference, at: incomingBook.sourceURL)
             if let session = stackNestBook?.session, writesBackToStackNest {
                 stackNestProgress = StackNestProgressReporter(
-                    session: session, startPage: reference.startPage, registry: stackNestProgressRegistry ?? .shared
+                    session: session, startPage: reference.startPage, timing: stackNestProgressTiming,
+                    registry: stackNestProgressRegistry ?? .shared
                 ) { [weak self] failure in
                     // 書き戻しだけが見た恒久的な失敗(キャッシュにあるページを読んでいる間に施錠が変わった など)も本に記録する。
                     // 記録しないと、ページの要求がもう 1 度失敗して記録するまで問い合わせが続く(Book.record は恒久的な失敗の

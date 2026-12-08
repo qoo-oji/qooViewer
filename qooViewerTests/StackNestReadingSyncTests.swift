@@ -38,20 +38,23 @@ struct StackNestReadingSyncTests {
         defer { fixture.close() }
         let harness = try ViewerHarness()
         defer { harness.close() }
+        // まとめ待ちを試験の待ちの上限より長くする: 閉じたことが送らせていなければ、待つ間に送られることは無い。
+        // 以前はページを動かしてから送り終わるまでを時計で測り(2 秒未満)、並行実行の重さで描画の待ちが延びて外れた
+        // (2026-12-08、3.9 秒。CLAUDE.md「テストは時間ではなく条件を待つ」)。
+        var timing = StackNestProgressReporter.Timing()
+        timing.debounce = TestPatience.condition * 4
+        timing.maxWait = TestPatience.condition * 4
+        harness.stackNestProgressTiming = timing
         let viewer = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
-        // まとめ待ち(3 秒)はページが動いた時に始まる。動かす前から測る: 閉じる前の待ち(settle)が長くても、閉じたことが
-        // 送らせていなければ、ここから送り終わるまでに必ず 3 秒かかる。
-        let movedAt = ContinuousClock.now
         viewer.jump(toPageIndex: 2)
         await viewer.settle()
         let progress = try #require(viewer.stackNestProgress)
-        // まとめ待ち(3 秒)の間に閉じる。
+        // まとめ待ちの間に閉じる。
         #expect(fixture.progressPages.isEmpty)
         #expect(progress.hasUnsentWork)
         viewer.releaseResources()
-        await progress.waitUntilIdle()
-        // 閉じたこと自体が送った(まとめ待ちの 3 秒を待っていれば、ページを動かしてからここまでに 3 秒かかる)。
-        #expect(ContinuousClock.now - movedAt < .seconds(2))
+        // 閉じたこと自体が送った(まとめ待ちは試験の待ちより長いので、閉じたのでなければここで送られていない)。
+        #expect(await eventuallyHere { fixture.progressPages == [2] && !progress.hasUnsentWork }, "閉じても送らなかった")
         #expect(fixture.progressPages == [2])
         #expect(!progress.hasUnsentWork)
     }
@@ -134,6 +137,11 @@ struct StackNestQuitFlushTests {
         defer { fixture.close() }
         let harness = try ViewerHarness()
         defer { harness.close() }
+        // まとめ待ちを試験の待ちより長くする(既定の 3 秒だと、重いときは settle の間にまとめの終わりで送られ、前提が崩れる)。
+        var timing = StackNestProgressReporter.Timing()
+        timing.debounce = TestPatience.condition * 4
+        timing.maxWait = TestPatience.condition * 4
+        harness.stackNestProgressTiming = timing
         let viewer = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
         let progress = try #require(viewer.stackNestProgress)
         viewer.jump(toPageIndex: 3)
@@ -141,14 +149,12 @@ struct StackNestQuitFlushTests {
         #expect(progress.hasUnsentWork)
         #expect(fixture.progressPages.isEmpty)
         // このテストはメインアクター(= メインキューの仕事)の上: ここで待つ作りなら、送りがメインを要るときに止まる。
-        let started = ContinuousClock.now
+        // 時計では測らない(2026-12-08 ―― 並行実行の重さで外れる形だった)。送りがメインを要る作りなら、待ちが上限で切れて戻った
+        // 時点ではまだ送られていない(メインはここで塞がっている)ので、戻った直後に送り終わっていることがメインを使わない証拠になる。
         #expect(harness.stackNestProgressRegistry.flushAllBlocking(timeout: TestPatience.condition) == 1)
-        #expect(ContinuousClock.now - started < .seconds(2))
         #expect(fixture.progressPages == [3])
-        // 送り切りへ渡した役は、以後は送らない(送るものが無いので待たない)。
+        // 送り切りへ渡した役は、以後は送らない(送るものが無いので待たずに 0 を返す)。
         #expect(!progress.hasUnsentWork)
-        let idleStarted = ContinuousClock.now
         #expect(harness.stackNestProgressRegistry.flushAllBlocking(timeout: TestPatience.condition) == 0)
-        #expect(ContinuousClock.now - idleStarted < .seconds(1))
     }
 }
