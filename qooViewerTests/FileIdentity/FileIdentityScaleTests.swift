@@ -32,7 +32,7 @@ struct FileIdentityScaleTests {
         let target = try #require(library.collections.libraries.first)
         let saves = library.fileRecords.saveCount
         var start = ContinuousClock.now
-        let collection = try #require(library.collections.createCollection(name: "Many", in: target, items: pending))
+        let collection = try #require(library.collections.createCollection(name: "Many", inLibraryID: target.id, items: pending))
         record("createCollection (main)", start)
         #expect(collection.items.count == Self.count)
         #expect(library.fileRecords.saveCount == saves)

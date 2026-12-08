@@ -47,7 +47,7 @@ struct BookSavedDataEntryTests {
         // 5 つの窓口に行を置く(コレクションへの登録が同定の記録に識別子を残す ―― 開いたときに元のパスを引く手がかり)。
         let shelf = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
-        let collection = try #require(library.collections.createCollection(name: "Shelf", in: shelf, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: "Shelf", inLibraryID: shelf.id, items: [pending]))
         let item = try #require(collection.items.first)
         #expect(library.bookmarks.addBookmark(bookID: url.path, pageIndex: 1, pageKey: "002.png", name: "p2"))
         library.layouts.setReadingDirectionOverride(for: book(url), .leftToRight)
@@ -136,7 +136,7 @@ struct BookSavedDataEntryTests {
         try zip.write(to: url)
         let shelf = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
-        let collection = try #require(library.collections.createCollection(name: "Shelf", in: shelf, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: "Shelf", inLibraryID: shelf.id, items: [pending]))
         let item = try #require(collection.items.first)
         #expect(library.bookmarks.addBookmark(bookID: url.path, pageIndex: 0, name: "p1"))
         let moved = temporary.file("after.zip")
@@ -203,7 +203,7 @@ struct BookSavedDataEntryTests {
         try Data("x".utf8).write(to: original)
         let pending = try #require(CollectionStore.makePendingItem(for: original))
         let group = try #require(stores.collectionStore.libraries.first)
-        let collection = try #require(stores.collectionStore.createCollection(name: "Series", in: group, items: [pending]))
+        let collection = try #require(stores.collectionStore.createCollection(name: "Series", inLibraryID: group.id, items: [pending]))
         let old = try #require(collection.items.first?.bookID)
         #expect(stores.bookmarkStore.addBookmark(bookID: old, pageIndex: 0, name: "p1"))
         // 写して消す(番号が変わるので記録のブックマークでは追えない ―― FileLocatingTests と同じ形)。
@@ -635,7 +635,7 @@ struct BookSavedDataEntryTests {
         let collected = try file("コレクション.cbz")
         let pending = try #require(CollectionStore.makePendingItem(for: collected))
         let group = try #require(stores.collectionStore.libraries.first)
-        #expect(stores.collectionStore.createCollection(name: "Series", in: group, items: [pending]) != nil)
+        #expect(stores.collectionStore.createCollection(name: "Series", inLibraryID: group.id, items: [pending]) != nil)
         let orphan = try file("どこにも無い.cbz")
         let parsedOnlyState = BookMetadataRowState(isLocked: false)
         stores.metadataStore.upsertAll([narrow, corrected, collected, orphan].map {

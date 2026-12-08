@@ -21,7 +21,7 @@ struct PersistenceOpenPinTests {
         _ = harness.library.metadata.upsert(bookID: book.id, author: "架空の作者", title: "架空の題", series: "", seriesIndex: "")
         let group = try #require(harness.library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: book.sourceURL))
-        let collection = try #require(harness.library.collections.createCollection(name: "Shelf", in: group, items: [pending]))
+        let collection = try #require(harness.library.collections.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
         harness.library.fileRecords.register(
             FileRegistration.Facts(path: book.id, isDirectory: true, bookmark: nil, node: nil))
         let recordBefore = harness.library.fileRecords.record(forPath: book.id)?.persistentModelID

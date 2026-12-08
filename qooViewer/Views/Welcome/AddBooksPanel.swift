@@ -50,7 +50,7 @@ struct AddBooksPanel: View {
 
     /// 入れ先のライブラリ。カバーの縦横比だけのために引く(この一覧の22ptのセルも、
     /// 一覧に並んだときと同じ形で出したい)。
-    private var library: BookLibrary? {
+    private var library: BookLibraryValue? {
         collectionStore.library(withID: target.libraryID)
     }
 
@@ -288,20 +288,28 @@ struct AddBooksPanel: View {
             // 区別せず、同じ名前で作り直していた ―― 後で ⌘Z で戻すと「C 2」が並んだ)。足さずに知らせる。
             notice = WelcomeDropHandling.collectionGoneMessage(locale: locale)
             return into
-        } else if let library = collectionStore.library(withID: into.libraryID),
-                  let created = collectionStore.createCollection(
-                      name: into.name, in: library, items: pending
-                  ) {
-            into.collectionID = created.id
-            if isPanelTarget { target.collectionID = created.id }
-            // 名前を決めるときに選ばれていた自動登録フォルダを、行ができたこの時点で
-            // 書き込む(AddBooksTarget.autoFolderのコメント参照)。
-            if let autoFolder = into.autoFolder {
-                collectionStore.setAutoFolder(autoFolder, for: created)
-            }
-            added = collectionStore.items(in: created, sort: .dateAddedAscending)
         } else {
-            added = []
+            // 作る先のグループは id で今の行を引く。パネルを開いている間に消えていたら、作らずに知らせる(2026-12-08、段 5e のレビュー R5eL-6、
+            // 利用者の決定 ―― 以前は作れずに「N 冊は既にコレクションにありました」と事実と違う知らせが出た。ホームの作成の決定 3 と同じ文)。
+            let outcome = WelcomeDropHandling.createCollection(
+                named: into.name, inLibraryID: into.libraryID, libraryName: into.libraryName, items: pending,
+                store: collectionStore, locale: locale)
+            if let refusal = outcome.notice {
+                notice = refusal
+                return into
+            }
+            if let created = outcome.collection {
+                into.collectionID = created.id
+                if isPanelTarget { target.collectionID = created.id }
+                // 名前を決めるときに選ばれていた自動登録フォルダを、行ができたこの時点で
+                // 書き込む(AddBooksTarget.autoFolderのコメント参照)。
+                if let autoFolder = into.autoFolder {
+                    collectionStore.setAutoFolder(autoFolder, for: created)
+                }
+                added = collectionStore.items(in: created, sort: .dateAddedAscending)
+            } else {
+                added = []
+            }
         }
         // 入った順に積む。既に入っていた本はadd(_:to:)が弾いて返さないので、ここには来ない。
         addedItemIDs.append(contentsOf: added.map(\.id))

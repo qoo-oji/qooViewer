@@ -177,11 +177,13 @@ extension CollectionMenuLibrary {
             return cached.libraries
         }
         let libraries = collectionStore.libraries.map { library in
-            CollectionMenuLibrary(
+            // 並べた一覧を 1 回だけ引く(段 5e ―― 以前は行の対多 `collections` も別に読んだ)。
+            let collections = collectionStore.collections(inLibraryID: library.id, sort: sort)
+            return CollectionMenuLibrary(
                 // 本棚の帯と同じ名前(既定のライブラリは表示言語の訳)。
                 id: library.id, name: library.displayName(language: locale),
-                collections: collectionStore.collections(in: library, sort: sort).map { ($0.id, $0.name) },
-                syncedCollectionIDs: Set(library.collections.filter(\.isSynced).map(\.id))
+                collections: collections.map { ($0.id, $0.name) },
+                syncedCollectionIDs: Set(collections.filter(\.isSynced).map(\.id))
             )
         }
         cache = CollectionMenuCache(

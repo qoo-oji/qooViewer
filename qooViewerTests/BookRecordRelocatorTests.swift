@@ -20,7 +20,7 @@ struct BookRecordRelocatorTests {
     private func register(_ book: URL, in library: InMemoryLibrary) throws -> BookCollection {
         let target = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: book))
-        let collection = try #require(library.collections.createCollection(name: "Series", in: target, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
         #expect(library.bookmarks.addBookmark(
             bookID: book.path, pageIndex: 0, name: "p1", fileNodeIdentifier: FileNodeIdentifier.current(for: book)
         ))

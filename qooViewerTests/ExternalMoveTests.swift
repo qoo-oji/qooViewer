@@ -244,7 +244,7 @@ struct ExternalMoveTests {
         try Data("a".utf8).write(to: old)
         let target = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: old))
-        _ = try #require(library.collections.createCollection(name: "Series", in: target, items: [pending]))
+        _ = try #require(library.collections.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
         await library.collections.settleExistenceRefresh()
         // 2026-12-06(計画の段 2)から、見つけた移動は判定(FileRecordStore)がアプリの中の移動と同じ知らせへ流す
         // (以前は CollectionStore.onBooksFoundAtNewPaths)。
@@ -301,7 +301,7 @@ struct ExternalMoveTests {
         try Data("a".utf8).write(to: old)
         let target = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: old))
-        _ = try #require(library.collections.createCollection(name: "Series", in: target, items: [pending]))
+        _ = try #require(library.collections.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
         await library.collections.settleExistenceRefresh()
         library.fileRecords.onFoundRelocations = { _ in }
         let passes = library.fileRecords.judgementPassCount

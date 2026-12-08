@@ -50,7 +50,7 @@ struct ShelfCoverSeparationTests {
         let shelf = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
         let collection = try #require(
-            library.collections.createCollection(name: "Shelf", in: shelf, items: [pending])
+            library.collections.createCollection(name: "Shelf", inLibraryID: shelf.id, items: [pending])
         )
         return try #require(collection.items.first)
     }

@@ -530,7 +530,7 @@ final class DebugControlPort {
             guard let library = store.libraries.first(where: { $0.name == libraryName }) ?? store.createLibrary(name: libraryName)
             else { throw Failure("could not create the library") }
             let items = await CollectionStore.makePendingItems(for: paths.map { URL(filePath: $0) })
-            guard store.createCollection(name: name, in: library, items: items) != nil else {
+            guard store.createCollection(name: name, inLibraryID: library.id, items: items) != nil else {
                 throw Failure("could not create the collection")
             }
             return ["items": items.count]
@@ -560,7 +560,9 @@ final class DebugControlPort {
             result["smartLibrary"] = smart?.added.count ?? 0
             if let autoAdd = arguments["autoAdd"] as? [String: Any], let name = autoAdd["collection"] as? String,
                let path = autoAdd["path"] as? String {
-                guard let collection = stores.collectionStore.libraries.lazy.flatMap(\.collections).first(where: { $0.name == name })
+                let collectionStore = stores.collectionStore
+                guard let collection = collectionStore.libraries.lazy.flatMap({ collectionStore.collections(inLibraryID: $0.id) })
+                    .first(where: { $0.name == name })
                 else { throw Failure("no collection \(name)") }
                 guard let folder = await CollectionStore.AutoFolder.prepared(
                     URL(filePath: path, directoryHint: .isDirectory), registeringIn: stores.fileRecords).folder
@@ -588,7 +590,7 @@ final class DebugControlPort {
             // 出さないよう、名前で指したコレクションだけを返す。
             guard let name = arguments["name"] as? String else { throw Failure("collectionState needs name") }
             let store = stores.collectionStore
-            guard let collection = store.libraries.lazy.flatMap(\.collections).first(where: { $0.name == name }) else {
+            guard let collection = store.libraries.lazy.flatMap({ store.collections(inLibraryID: $0.id) }).first(where: { $0.name == name }) else {
                 throw Failure("no collection \(name)")
             }
             return collection.items.sorted { $0.sortOrder < $1.sortOrder }.map { item -> [String: Any] in

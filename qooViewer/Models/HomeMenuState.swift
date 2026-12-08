@@ -22,7 +22,7 @@ struct HomeMenuDirectory: Equatable {
         let collections: [Collection]
 
         func displayName(language: Locale) -> String {
-            usesDefaultName ? BookLibrary.defaultName(language: language) : name
+            usesDefaultName ? BookLibraryNames.defaultName(language: language) : name
         }
     }
 

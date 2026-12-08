@@ -134,7 +134,7 @@ struct HomeInspectorBookView: View {
         if let coverController {
             switch book {
             case .collectionItem:
-                if let item = collectionItem, let library = item.collection?.library {
+                if let item = collectionItem, let library = item.collection?.libraryID.flatMap({ collectionStore.library(withID: $0) }) {
                     collectionCover(controller: coverController, item: item, library: library)
                 }
             case .fileBrowser(let entry, _, _):
@@ -164,7 +164,7 @@ struct HomeInspectorBookView: View {
     }
 
     private func collectionCover(
-        controller: CoverOverrideController, item: CollectionItem, library: BookLibrary
+        controller: CoverOverrideController, item: CollectionItem, library: BookLibraryValue
     ) -> some View {
         // ライブラリの比の枠(幅 ÷ 高さ = coverAspectRatio.value)。高さが上限を超えるぶん幅を縮める。
         CollectionCoverEditArea(
@@ -175,10 +175,10 @@ struct HomeInspectorBookView: View {
     }
 
     /// ファイルブラウザの本が入っているコレクションの行とそのライブラリ(入っていなければ nil)。ライブラリ機能が OFF の間は引かない。
-    private var registeredCollectionItem: (item: CollectionItem, library: BookLibrary)? {
+    private var registeredCollectionItem: (item: CollectionItem, library: BookLibraryValue)? {
         guard preferences.libraryFeatureEnabled else { return nil }
         return collectionStore.items(forBookID: bookID).lazy
-            .compactMap { item in item.collection?.library.map { (item, $0) } }
+            .compactMap { item in item.collection?.libraryID.flatMap { collectionStore.library(withID: $0) }.map { (item, $0) } }
             .first
     }
 

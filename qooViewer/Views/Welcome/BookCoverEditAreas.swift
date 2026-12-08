@@ -34,7 +34,7 @@ import UniformTypeIdentifiers
 struct CollectionCoverEditArea: View {
     @ObservedObject var controller: CoverOverrideController
     let item: CollectionItem
-    let library: BookLibrary
+    let library: BookLibraryValue
     let width: CGFloat
     let coverStore: CollectionCoverStore
     let locale: Locale

@@ -193,7 +193,7 @@ struct HangCrashAuditCollectionTests {
             books.append(directory)
         }
         let items = books.compactMap { CollectionStore.makePendingItem(for: $0) }
-        let collection = try #require(library.collections.createCollection(name: "Shelf", in: target, items: items))
+        let collection = try #require(library.collections.createCollection(name: "Shelf", inLibraryID: target.id, items: items))
         #expect(collection.items.count == 3)
         let ids = collection.items.map(\.bookID)
 

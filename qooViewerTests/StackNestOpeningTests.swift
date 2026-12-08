@@ -381,7 +381,7 @@ struct StackNestOpeningTests {
         try FixtureFolder.make(at: folder, pages: [.init("001.png", number: 1)])
         let target = try #require(library.collections.libraries.first)
         let collection = try #require(library.collections.createCollection(
-            name: "Shelf", in: target, items: await CollectionStore.makePendingItems(for: [folder])
+            name: "Shelf", inLibraryID: target.id, items: await CollectionStore.makePendingItems(for: [folder])
         ))
         let result = await CollectionBookAdding.add(
             [fixture.referenceURL], to: collection.id, collectionStore: library.collections, coverExtractor: nil

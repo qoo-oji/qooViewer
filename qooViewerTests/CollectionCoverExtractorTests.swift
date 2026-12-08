@@ -49,7 +49,7 @@ struct CollectionCoverExtractorTests {
         let shelf = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
         let collection = try #require(
-            library.collections.createCollection(name: "Shelf", in: shelf, items: [pending])
+            library.collections.createCollection(name: "Shelf", inLibraryID: shelf.id, items: [pending])
         )
         return try #require(collection.items.first)
     }
@@ -292,7 +292,7 @@ struct CollectionCoverExtractorTests {
         let plain = try makeFolderBook(temporary, named: "plain")
         let shelf = try #require(library.collections.libraries.first)
         let collection = try #require(library.collections.createCollection(
-            name: "Shelf", in: shelf,
+            name: "Shelf", inLibraryID: shelf.id,
             items: [mixed, plain].compactMap(CollectionStore.makePendingItem(for:))
         ))
         let mixedItem = try #require(collection.items.first { $0.bookID == mixed.path })
@@ -396,7 +396,7 @@ struct CollectionCoverExtractorTests {
         let mixed = try makeFolderBook(temporary, named: "mixed")
         let shelf = try #require(library.collections.libraries.first)
         let collection = try #require(library.collections.createCollection(
-            name: "Shelf", in: shelf, items: [pdf, folder, mixed].compactMap(CollectionStore.makePendingItem(for:))
+            name: "Shelf", inLibraryID: shelf.id, items: [pdf, folder, mixed].compactMap(CollectionStore.makePendingItem(for:))
         ))
         let pdfItem = try #require(collection.items.first { $0.bookID == pdf.path })
         let mixedPages = [

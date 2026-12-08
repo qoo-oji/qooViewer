@@ -161,8 +161,8 @@ struct HomeMenuTests {
         // `#require` は入れ子にしない(マクロの展開が再帰になってビルドが通らない)。
         let book = try #require(CollectionStore.makePendingItem(for: try makeBookFolder(temporary, named: "book")))
         let otherBook = try #require(CollectionStore.makePendingItem(for: try makeBookFolder(temporary, named: "other")))
-        let collection = try #require(library.collections.createCollection(name: "Shelf B", in: shelf, items: [book]))
-        _ = library.collections.createCollection(name: "Shelf A", in: shelf, items: [otherBook])
+        let collection = try #require(library.collections.createCollection(name: "Shelf B", inLibraryID: shelf.id, items: [book]))
+        _ = library.collections.createCollection(name: "Shelf A", inLibraryID: shelf.id, items: [otherBook])
         await waitUntil { store.directory.libraries.first?.collections.count == 2 }
         // 並びは名前の昇順。
         #expect(store.directory.libraries.first?.collections.map(\.name) == ["Shelf A", "Shelf B"])
@@ -187,7 +187,7 @@ struct HomeMenuTests {
         #expect(publishCount > countBefore)
 
         let other = try #require(library.collections.createLibrary(name: "Second"))
-        #expect(library.collections.move(collection, to: other))
+        #expect(library.collections.move(collection, toLibraryID: other.id))
         await waitUntil { store.directory.library(withID: other.id)?.collections.map(\.id) == [collection.id] }
     }
 

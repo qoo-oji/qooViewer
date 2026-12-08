@@ -118,7 +118,7 @@ struct HomeBookTransferTests {
         try Data().write(to: second)
         let target = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: first))
-        let collection = try #require(library.collections.createCollection(name: "Shelf", in: target, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: "Shelf", inLibraryID: target.id, items: [pending]))
         let context = CollectionAddingContext(collectionStore: library.collections, coverExtractor: nil, preferences: preferences)
         var messages: [String] = []
 

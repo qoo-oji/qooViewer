@@ -61,16 +61,16 @@ struct LibrarySearchTests {
         let alpha = try makeBookFolder(temporary, named: "alpha-book")
         let beta = try makeBookFolder(temporary, named: "beta-book")
         let comics = try #require(library.collections.createCollection(
-            name: "Comics", in: shelf, items: pendingItems([alpha])
+            name: "Comics", inLibraryID: shelf.id, items: pendingItems([alpha])
         ))
         let novels = try #require(library.collections.createCollection(
-            name: "Novels", in: shelf, items: pendingItems([beta])
+            name: "Novels", inLibraryID: shelf.id, items: pendingItems([beta])
         ))
         library.metadata.upsert(
             bookID: beta.path, author: "Yamada", title: "Sky", series: "", seriesIndex: ""
         )
         let names = { (text: String) in
-            library.collections.collections(in: shelf, sort: .nameAscending, matching: LibrarySearchQuery(text))
+            library.collections.collections(inLibraryID: shelf.id, sort: .nameAscending, matching: LibrarySearchQuery(text))
                 .map(\.name)
         }
 
@@ -96,7 +96,7 @@ struct LibrarySearchTests {
         let shelf = try #require(library.collections.libraries.first)
         let book = try makeBookFolder(temporary, named: "book")
         let collection = try #require(library.collections.createCollection(
-            name: "Shelf", in: shelf, items: pendingItems([book])
+            name: "Shelf", inLibraryID: shelf.id, items: pendingItems([book])
         ))
         let query = try #require(LibrarySearchQuery("moon"))
         #expect(!library.collections.containsItem(in: collection, matching: query))
@@ -114,7 +114,7 @@ struct LibrarySearchTests {
         let first = try makeBookFolder(temporary, named: "first")
         let second = try makeBookFolder(temporary, named: "second")
         let collection = try #require(library.collections.createCollection(
-            name: "Shelf", in: shelf, items: pendingItems([first, second])
+            name: "Shelf", inLibraryID: shelf.id, items: pendingItems([first, second])
         ))
         library.metadata.upsert(bookID: first.path, author: "", title: "Moon", series: "", seriesIndex: "")
         library.metadata.upsert(bookID: second.path, author: "", title: "Moon Two", series: "", seriesIndex: "")
@@ -218,7 +218,7 @@ struct LibrarySearchTests {
         unknownPending.fileDates = nil
         pending.append(unknownPending)
         let collection = try #require(library.collections.createCollection(
-            name: "Shelf", in: shelf, items: pending
+            name: "Shelf", inLibraryID: shelf.id, items: pending
         ))
         let titles = { (sort: ItemSortOption) in
             library.collections.items(in: collection, sort: sort).map(\.title)
@@ -229,7 +229,7 @@ struct LibrarySearchTests {
         #expect(titles(.dateModifiedAscending) == ["b-new", "a-old", "c-unknown"])
         #expect(titles(.dateModifiedDescending) == ["a-old", "b-new", "c-unknown"])
         // コレクションそのものには日付が無いので、名前として並ぶ。
-        #expect(library.collections.collections(in: shelf, sort: .dateCreatedDescending).map(\.name) == ["Shelf"])
+        #expect(library.collections.collections(inLibraryID: shelf.id, sort: .dateCreatedDescending).map(\.name) == ["Shelf"])
     }
 
     @Test("基準と向きの分解・組み立ては、作成日・変更日でも往復する")

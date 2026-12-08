@@ -9,7 +9,7 @@ import SwiftUI
 struct WelcomeLibraryPane: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     @ObservedObject var state: WelcomeLibraryState
-    let library: BookLibrary
+    let library: BookLibraryValue
     /// 編集操作を許すか(シークレットウインドウでは常にfalse。AppState.isPrivateWindow参照)。
     let allowsEditing: Bool
 
@@ -18,7 +18,7 @@ struct WelcomeLibraryPane: View {
     /// 2026-10-04、監査 H-15)。
     private var openedCollection: BookCollection? {
         guard let collection = state.openedCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.library?.id == library.id
+              collection.libraryID == library.id
         else { return nil }
         return collection
     }

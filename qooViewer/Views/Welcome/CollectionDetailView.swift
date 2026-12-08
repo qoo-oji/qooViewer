@@ -53,7 +53,7 @@ struct CollectionDetailView: View {
     /// このコレクションが属するライブラリ。`collection.library`からも辿れるが、カバーの
     /// 縦横比のように**必ず要る**値の出どころがOptionalだと描き分けが増えるため、
     /// 帯で選択中のものを呼び出し側(WelcomeLibraryPane)から渡してもらう。
-    let library: BookLibrary
+    let library: BookLibraryValue
     let allowsEditing: Bool
 
     private static let spacing: CGFloat = 16
@@ -226,7 +226,7 @@ struct CollectionDetailView: View {
                     kind: .renameCollection,
                     initialName: collection.name,
                     isDuplicate: { name in
-                        collectionStore.hasCollectionNamed(name, in: library, excluding: collection)
+                        collectionStore.hasCollectionNamed(name, inLibraryID: library.id, excluding: collection)
                     },
                     onCommit: { name, _ in collectionStore.rename(collection, to: name) }
                 )
@@ -332,7 +332,7 @@ struct CollectionDetailView: View {
                 onAdd: {
                     state.addingBooks = .init(
                         collectionID: collection.id, name: collection.name,
-                        libraryID: collection.library?.id ?? UUID()
+                        libraryID: collection.libraryID ?? UUID()
                     )
                 },
                 canAdd: !collection.isSynced,

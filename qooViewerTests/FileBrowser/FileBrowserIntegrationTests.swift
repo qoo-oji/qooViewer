@@ -931,8 +931,8 @@ struct FileBrowserIntegrationTests {
         // ライブラリが 1 つの間、「コレクションを作成」はサブメニューにしない(選ぶものが無い)。
         #expect(FileBrowserMenuCommand.createCollection.dynamicChildren(in: context, actions: fixture.actions, locale: english) == nil)
         let pending = CollectionStore.makePendingItem(for: book).map { [$0] } ?? []
-        #expect(fixture.library.collections.createCollection(name: "Shelf B", in: target, items: pending) != nil)
-        #expect(fixture.library.collections.createCollection(name: "Shelf A", in: target, items: pending) != nil)
+        #expect(fixture.library.collections.createCollection(name: "Shelf B", inLibraryID: target.id, items: pending) != nil)
+        #expect(fixture.library.collections.createCollection(name: "Shelf A", inLibraryID: target.id, items: pending) != nil)
         #expect(titles(.addToCollection) == ["Shelf A", "Shelf B"])
         #expect(titles(.exportBook) == ["Export This Book as EPUB", "Export This Book as PDF", "Export This Book as CBZ"])
         #expect(FileBrowserMenuCommand.copy.dynamicChildren(in: context, actions: fixture.actions, locale: english) == nil)
@@ -1463,7 +1463,7 @@ struct FileBrowserIntegrationTests {
         let target = try #require(fixture.library.collections.libraries.first)
         let firstItem = try #require(CollectionStore.makePendingItem(for: first))
         let collection = try #require(fixture.library.collections.createCollection(
-            name: "Shelf", in: target, items: [firstItem]
+            name: "Shelf", inLibraryID: target.id, items: [firstItem]
         ))
 
         let locale = fixture.preferences.effectiveLocale

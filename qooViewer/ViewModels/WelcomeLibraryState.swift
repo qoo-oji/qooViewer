@@ -557,6 +557,9 @@ final class WelcomeLibraryState: ObservableObject {
         /// まだ作っていないときの名前。
         var name: String
         var libraryID: UUID
+        /// 作る先のグループの表示名(まだ作っていないとき、パネルを開いている間にグループが消えたら、作らずにこの名前を添えて知らせる ――
+        /// 2026-12-08、保存データの読み書きの共通化の段 5e のレビュー R5eL-6、利用者の決定。既にあるコレクションへ足すときは使わない)。
+        var libraryName: String = ""
         /// 名前を決めるときに選ばれた自動登録フォルダ(BookCollection.autoFolderPath)。
         ///
         /// 行がまだ無い状態を跨いで運ぶために持つ ―― 1冊目が入って`createCollection`が行を

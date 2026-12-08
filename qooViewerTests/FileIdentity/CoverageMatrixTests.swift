@@ -45,7 +45,7 @@ struct CoverageMatrixTests {
         let book = canonical(bookURL)
         let group = try #require(stores.collectionStore.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: bookURL))
-        let collection = try #require(stores.collectionStore.createCollection(name: "Series", in: group, items: [pending]))
+        let collection = try #require(stores.collectionStore.createCollection(name: "Series", inLibraryID: group.id, items: [pending]))
         #expect(stores.bookmarkStore.addBookmark(bookID: book, pageIndex: 0, name: "p1"))
         await stores.recentFiles.recordInBackground(url: bookURL).value
         // フォルダの設定: シークレット・スマートライブラリの対象・よく使う項目・アクセス許可。
@@ -138,7 +138,7 @@ struct CoverageMatrixTests {
         try Data("x".utf8).write(to: url)
         let group = try #require(stores.collectionStore.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
-        let collection = try #require(stores.collectionStore.createCollection(name: "Series", in: group, items: [pending]))
+        let collection = try #require(stores.collectionStore.createCollection(name: "Series", inLibraryID: group.id, items: [pending]))
         let path = canonical(url)
         #expect(stores.bookmarkStore.addBookmark(bookID: path, pageIndex: 0, name: "p1"))
         await stores.recentFiles.recordInBackground(url: url).value

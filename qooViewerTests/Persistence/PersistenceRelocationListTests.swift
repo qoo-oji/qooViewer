@@ -62,7 +62,7 @@ struct PersistenceRelocationListTests {
         _ = stores.metadataStore.upsert(bookID: book, author: "A", title: "T", series: "", seriesIndex: "", anchors: .probe(bookURL))
         let group = try #require(stores.collectionStore.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: bookURL))
-        let collection = try #require(stores.collectionStore.createCollection(name: "Series", in: group, items: [pending]))
+        let collection = try #require(stores.collectionStore.createCollection(name: "Series", inLibraryID: group.id, items: [pending]))
         // 書き出し用のカバー画像(K・F ではなく S4 の行が画像のパスを持つ)。
         let cover = shelf.appendingPathComponent("cover.png")
         try Data([0]).write(to: cover)
@@ -180,7 +180,7 @@ struct PersistenceRelocationListTests {
         let collected = try file("collected.cbz")
         let group = try #require(stores.collectionStore.libraries.first)
         let collectedItem = try #require(CollectionStore.makePendingItem(for: collected))
-        let collection = try #require(stores.collectionStore.createCollection(name: "Series", in: group, items: [collectedItem]))
+        let collection = try #require(stores.collectionStore.createCollection(name: "Series", inLibraryID: group.id, items: [collectedItem]))
         // フォルダの設定。
         let secret = try folder("secret")
         stores.secretFolderStore.add(paths: [secret.path])

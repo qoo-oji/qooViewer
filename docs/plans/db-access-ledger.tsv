@@ -1134,7 +1134,7 @@ D2:App/HomeMenuCommands.swift	― | コ: collection, createLibrary, delete, libr
 D2:App/QooViewerApp.swift	BookCollection×1 BookLayoutSettings×1 BookLibrary×1 BookMetadata×1 BookReadingState×1 Bookmark×2 CollectionItem×1 FileRecord×1 PageLayoutOverride×1 PageRotationOverride×1 | ブ: bookmarks / コ: item, items	未	
 D2:Models/BookLibrary.swift	― | コ: library	未	
 D2:Models/BookSequence.swift	CollectionItem×2 | ―	未	
-D2:Models/HomeMenuState.swift	BookLibrary×1 | コ: library	未	
+D2:Models/HomeMenuState.swift	BookLibrary×1 | コ: library	済	check-persistence-access.sh
 D2:Models/ViewerAction.swift	Bookmark×3 | ―	済	check-persistence-access.sh
 D2:Services/CollectionAutoFolderScanner.swift	― | コ: collection, items, unregisteredURLs	未	
 D2:Services/CollectionCoverExtractor.swift	CollectionItem×4 | レ: bookLayoutSettings, pageOverrides / コ: allItems, item, items, itemsAwaitingCover, locatorMaterial, markFailedCoversPending, remove, setCoverReady	未	

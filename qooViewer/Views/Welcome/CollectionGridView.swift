@@ -29,7 +29,7 @@ struct CollectionGridView: View {
     @EnvironmentObject private var appearance: AppearanceSettings
     @Environment(\.locale) private var locale
     @ObservedObject var state: WelcomeLibraryState
-    let library: BookLibrary
+    let library: BookLibraryValue
     let allowsEditing: Bool
 
     /// タイルの間隔。
@@ -83,7 +83,7 @@ struct CollectionGridView: View {
     /// いま出ているコレクション(検索で絞り込んだ後)。全選択・マーキー・右クリックの対象は
     /// すべてこれ ―― 見えていないものに手を出さない決まり(WelcomeLibraryState.searchText参照)。
     private var collections: [BookCollection] {
-        collectionStore.collections(in: library, sort: state.collectionSort, matching: searchQuery)
+        collectionStore.collections(inLibraryID: library.id, sort: state.collectionSort, matching: searchQuery)
     }
 
     var body: some View {
@@ -112,7 +112,7 @@ struct CollectionGridView: View {
             .dimsInInactiveWindow()
 
             if collections.isEmpty {
-                if searchQuery != nil, !library.collections.isEmpty {
+                if searchQuery != nil, collectionStore.collectionCount(inLibraryID: library.id) > 0 {
                     WelcomeNoMatchesMessage(textKey: "No collections match the search.")
                 } else {
                     emptyMessage
@@ -148,7 +148,7 @@ struct CollectionGridView: View {
                     kind: .renameCollection,
                     initialName: collection.name,
                     isDuplicate: { name in
-                        collectionStore.hasCollectionNamed(name, in: library, excluding: collection)
+                        collectionStore.hasCollectionNamed(name, inLibraryID: library.id, excluding: collection)
                     },
                     onCommit: { name, _ in collectionStore.rename(collection, to: name) }
                 )
@@ -217,7 +217,7 @@ struct CollectionGridView: View {
     /// 名前を変えるシートの相手。この一覧のライブラリにある棚だけ(別のウインドウが消した・移したら nil ―― シートを閉じる)。
     private var renamingCollection: BookCollection? {
         guard let collection = renamingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.library?.id == library.id
+              collection.libraryID == library.id
         else { return nil }
         return collection
     }
@@ -567,9 +567,9 @@ struct CollectionGridView: View {
         if !others.isEmpty {
             Menu("Move to Collection Group") {
                 ForEach(others, id: \.id) { target in
-                    let canMove = targets.allSatisfy { collectionStore.canMove($0, to: target) }
+                    let canMove = targets.allSatisfy { collectionStore.canMove($0, toLibraryID: target.id) }
                     Button {
-                        guard collectionStore.move(targets, to: target) else { return }
+                        guard collectionStore.move(targets, toLibraryID: target.id) else { return }
                         // 移したものは今見えていないので選択から外す(見えていないものをゴミ箱が消さないための決まり)。
                         // 選択の外のタイルを右クリックして移したときは、関係ない選択を残す(2026-10-04 の監査 H-13。以前は
                         // 選択を丸ごと捨てていた。ホーム ▸ 別のライブラリへ移動と共通の WelcomeLibraryState.collectionsMovedAway)。

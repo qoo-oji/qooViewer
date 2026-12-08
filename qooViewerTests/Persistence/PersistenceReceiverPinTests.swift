@@ -83,7 +83,7 @@ struct PersistenceReceiverPinTests {
         // 抽出役へは直に渡さず、ストアへ登録するだけ(ストアが .collectionsDidChange を出す)。
         let group = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: try makeFolderBook(temporary, named: "book")))
-        let collection = try #require(library.collections.createCollection(name: "Shelf", in: group, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
         let item = try #require(collection.items.first)
         let revisionBeforeCover = library.collections.revision
 
@@ -103,7 +103,7 @@ struct PersistenceReceiverPinTests {
 
         let group = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: try makeFolderBook(temporary, named: "book")))
-        _ = library.collections.createCollection(name: "Shelf", in: group, items: [pending])
+        _ = library.collections.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending])
 
         #expect(await eventuallyHere { provider.revision != before })
     }
@@ -121,7 +121,7 @@ struct PersistenceReceiverPinTests {
 
         let created = try #require(library.collections.createLibrary(name: "架空のグループ"))
         #expect(await eventuallyHere { model.rows.count == before + 1 })
-        library.collections.rename(created, to: "架空のグループ 2")
+        library.collections.rename(libraryID: created.id, to: "架空のグループ 2")
         #expect(await eventuallyHere { model.rows.contains { $0.title == "架空のグループ 2" } })
     }
 
@@ -210,8 +210,8 @@ struct PersistenceReceiverPinTests {
         let firstItem = try #require(CollectionStore.makePendingItem(for: first))
         let second = try makeFolderBook(temporary, named: "book-b")
         let secondItem = try #require(CollectionStore.makePendingItem(for: second))
-        let kept = try #require(library.collections.createCollection(name: "Shelf A", in: group, items: [firstItem]))
-        let erased = try #require(library.collections.createCollection(name: "Shelf B", in: group, items: [secondItem]))
+        let kept = try #require(library.collections.createCollection(name: "Shelf A", inLibraryID: group.id, items: [firstItem]))
+        let erased = try #require(library.collections.createCollection(name: "Shelf B", inLibraryID: group.id, items: [secondItem]))
         #expect(await eventuallyHere { store.directory.libraries.first?.collections.count == 2 })
 
         // 付け替え(本のパスが変わるだけ)では作り直さない。

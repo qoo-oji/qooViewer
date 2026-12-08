@@ -61,7 +61,7 @@ struct LibraryCleanupTests {
                 CollectionStore.makePendingItem(for: temporary.file(name))
             )
             _ = library.collections.createCollection(
-                name: "Collection \(name)", in: target, items: [pending]
+                name: "Collection \(name)", inLibraryID: target.id, items: [pending]
             )
         }
     }

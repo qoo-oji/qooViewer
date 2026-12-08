@@ -165,10 +165,10 @@ final class SidePanelLibraryTreeModel: ObservableObject {
             rows.append(Row(
                 id: "library:\(library.id.uuidString)", objectID: library.id, depth: 0,
                 title: library.displayName(language: inputs.language),
-                kind: .library(isExpanded: isLibraryExpanded, count: library.collections.count)
+                kind: .library(isExpanded: isLibraryExpanded, count: store.collectionCount(inLibraryID: library.id))
             ))
             guard isLibraryExpanded else { continue }
-            let collections = store.collections(in: library, sort: inputs.collectionSort)
+            let collections = store.collections(inLibraryID: library.id, sort: inputs.collectionSort)
             if collections.isEmpty {
                 rows.append(Row(id: "empty:\(library.id.uuidString)", objectID: library.id, depth: 1, title: "", kind: .empty))
             }

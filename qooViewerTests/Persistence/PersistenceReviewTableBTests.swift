@@ -90,7 +90,7 @@ struct PersistenceReviewTableBTests {
         // 手がかりの無い登録(以前の版・保存データの読み込みで作られた形 ―― 記録に番号もブックマークも無い)。
         let pending = CollectionStore.PendingItem(url: book, bookmarkData: Data(), title: "book", identifier: nil)
         let group = try #require(env.library.collections.libraries.first)
-        let collection = try #require(env.library.collections.createCollection(name: "Shelf", in: group, items: [pending]))
+        let collection = try #require(env.library.collections.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
         let item = try #require(collection.items.first)
         #expect(env.library.fileRecords.node(forPath: book.path) == nil)
         #expect(env.library.fileRecords.probe(forPath: book.path)?.bookmark == nil)
@@ -411,9 +411,9 @@ struct PersistenceReviewTableBTests {
         let removedItem = try #require(CollectionStore.makePendingItem(for: removed))
         let occupantItem = try #require(CollectionStore.makePendingItem(for: occupant))
         let deletedItem = try #require(CollectionStore.makePendingItem(for: deleted))
-        let removedFrom = try #require(store.createCollection(name: "A", in: group, items: [removedItem]))
-        let holder = try #require(store.createCollection(name: "B", in: group, items: [occupantItem]))
-        let deletedCollection = try #require(store.createCollection(name: "D", in: group, items: [deletedItem]))
+        let removedFrom = try #require(store.createCollection(name: "A", inLibraryID: group.id, items: [removedItem]))
+        let holder = try #require(store.createCollection(name: "B", inLibraryID: group.id, items: [occupantItem]))
+        let deletedCollection = try #require(store.createCollection(name: "D", inLibraryID: group.id, items: [deletedItem]))
         let deletedID = deletedCollection.id
         let removedPath = try #require(removedFrom.items.first?.bookID)
         let occupantPath = try #require(holder.items.first?.bookID)

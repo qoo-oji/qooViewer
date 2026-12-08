@@ -211,12 +211,12 @@ extension DataUndoStack {
         stack.push(CollectionDeletionUndo(store: store, record: record))
     }
 
-    static func deleteLibrary(_ library: BookLibrary, in store: CollectionStore, recordingOn stack: DataUndoStack?) {
+    static func deleteLibrary(libraryID: UUID, in store: CollectionStore, recordingOn stack: DataUndoStack?) {
         guard let stack else {
-            store.delete(library)
+            store.delete(libraryID: libraryID)
             return
         }
-        guard let record = store.deleteRecording(library) else { return }
+        guard let record = store.deleteRecording(libraryID: libraryID) else { return }
         stack.push(CollectionDeletionUndo(store: store, record: record))
     }
 

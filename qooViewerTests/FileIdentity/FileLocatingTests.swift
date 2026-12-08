@@ -48,7 +48,7 @@ struct FileLocatingTests {
             pending.append(try #require(CollectionStore.makePendingItem(for: url)))
         }
         let group = try #require(harness.stores.collectionStore.libraries.first)
-        let collection = try #require(harness.stores.collectionStore.createCollection(name: "Series", in: group, items: pending))
+        let collection = try #require(harness.stores.collectionStore.createCollection(name: "Series", inLibraryID: group.id, items: pending))
         await harness.stores.collectionStore.settleExistenceRefresh()
         return Fixture(harness: harness, shelf: shelf, elsewhere: elsewhere, collection: collection)
     }
@@ -265,7 +265,7 @@ struct FileLocatingTests {
         // 新しい場所の本は、別にコレクションへ足してある(自動登録フォルダが拾った、など)。
         let group = try #require(store.libraries.first)
         let pickedUp = try #require(CollectionStore.makePendingItem(for: moved))
-        _ = try #require(store.createCollection(name: "Picked Up", in: group, items: [pickedUp]))
+        _ = try #require(store.createCollection(name: "Picked Up", inLibraryID: group.id, items: [pickedUp]))
         await judge(fixture)
 
         let undo = DataUndoStack()
@@ -296,7 +296,7 @@ struct FileLocatingTests {
         try moveWithoutTrail(fixture.shelf.appendingPathComponent("volume.cbz"), to: moved)
         let group = try #require(store.libraries.first)
         let pickedUp = try #require(CollectionStore.makePendingItem(for: moved))
-        _ = try #require(store.createCollection(name: "Picked Up", in: group, items: [pickedUp]))
+        _ = try #require(store.createCollection(name: "Picked Up", inLibraryID: group.id, items: [pickedUp]))
         await judge(fixture)
         store.setLibraryFeatureEnabled(false)
         defer { store.setLibraryFeatureEnabled(true) }

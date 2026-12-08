@@ -42,7 +42,7 @@ struct CollectionSidebar: View {
     @Environment(\.dataUndoStack) private var dataUndo
     @ObservedObject var state: WelcomeLibraryState
     /// いま見ているグループ(未選択・消えたときは先頭へ読み替えた後の値)。
-    let library: BookLibrary
+    let library: BookLibraryValue
     /// 編集操作を許すか(シークレットウインドウでは false)。
     let allowsEditing: Bool
 
@@ -107,13 +107,13 @@ struct CollectionSidebar: View {
 
     /// このグループのコレクション(中央の一覧と同じ並び。検索では絞らない)。
     private var collections: [BookCollection] {
-        collectionStore.collections(in: library, sort: state.collectionSort, matching: nil)
+        collectionStore.collections(inLibraryID: library.id, sort: state.collectionSort, matching: nil)
     }
 
     /// 中を開いているコレクション(このグループにあるものだけ)。
     private var openedCollectionID: UUID? {
         guard let id = state.openedCollectionID,
-              collectionStore.collection(withID: id)?.library?.id == library.id
+              collectionStore.collection(withID: id)?.libraryID == library.id
         else { return nil }
         return id
     }
@@ -153,7 +153,7 @@ struct CollectionSidebar: View {
                     kind: .renameCollection,
                     initialName: collection.name,
                     isDuplicate: { name in
-                        collectionStore.hasCollectionNamed(name, in: library, excluding: collection)
+                        collectionStore.hasCollectionNamed(name, inLibraryID: library.id, excluding: collection)
                     },
                     onCommit: { name, _ in collectionStore.rename(collection, to: name) }
                 )
@@ -239,7 +239,7 @@ struct CollectionSidebar: View {
 
     private var renamingCollection: BookCollection? {
         guard let collection = renamingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.library?.id == library.id
+              collection.libraryID == library.id
         else { return nil }
         return collection
     }
@@ -295,7 +295,7 @@ struct CollectionSidebar: View {
     }
 
     /// グループ 1 行: 選ぶボタンと、その右の設定の歯車。
-    private func groupRow(for group: BookLibrary) -> some View {
+    private func groupRow(for group: BookLibraryValue) -> some View {
         // 歯車は、マウスが乗っている行と、設定を出している行にだけ見せる(2026-12-05 のレビュー ―― 全部の行に出すとうるさい。
         // Mac の定石。選んでいるグループの行に出しっぱなしにするのも、うるさいので止めた ―― 利用者の指摘)。
         // 同じ設定は右クリックの「コレクショングループの設定…」からも出せる。
@@ -326,7 +326,7 @@ struct CollectionSidebar: View {
     /// 中央の操作列の右の歯車で、見ているグループの設定だけを出していた(利用者の指示で、グループのボタンの右へ移した)。
     /// **編集モードは条件にしない**(閲覧しているだけのときにも触れてよい)。書き込みなので、シークレットウインドウでは淡色。
     /// - Parameter isOnSelection: 選んでいるグループのボタン(不透明な選択の地)の上か。文字と同じ色にし、輪郭は掛けない。
-    private func groupSettingsButton(for group: BookLibrary, isOnSelection: Bool) -> some View {
+    private func groupSettingsButton(for group: BookLibraryValue, isOnSelection: Bool) -> some View {
         Button {
             settingsGroupID = group.id
         } label: {
@@ -353,7 +353,7 @@ struct CollectionSidebar: View {
     }
 
     @ViewBuilder
-    private func groupButton(for group: BookLibrary) -> some View {
+    private func groupButton(for group: BookLibraryValue) -> some View {
         let isSelected = group.id == library.id
         // コレクションの中に居る間も、選んでいるグループの色は変えない(2026-12-05、利用者の判断)。レビューで一度、中に居る間は
         // 灰色の選択に落とした(現在地はコレクションの行、という読み)が、選んでいる事実は変わらないのに色が変わるほうが
@@ -446,7 +446,7 @@ struct CollectionSidebar: View {
     }
 
     /// 落としたグループを、落とし先のグループが居た位置へ入れる。番号の振り直しだけを CollectionStore へ渡す。
-    private func move(groupWithID draggedID: UUID, onto target: BookLibrary) -> Bool {
+    private func move(groupWithID draggedID: UUID, onto target: BookLibraryValue) -> Bool {
         guard draggedID != target.id else { return false }
         var ids = collectionStore.libraries.map(\.id)
         guard let from = ids.firstIndex(of: draggedID),
@@ -738,9 +738,9 @@ struct CollectionSidebar: View {
         if !others.isEmpty {
             Menu("Move to Collection Group") {
                 ForEach(others, id: \.id) { target in
-                    let canMove = collectionStore.canMove(collection, to: target)
+                    let canMove = collectionStore.canMove(collection, toLibraryID: target.id)
                     Button {
-                        guard collectionStore.move([collection], to: target) else { return }
+                        guard collectionStore.move([collection], toLibraryID: target.id) else { return }
                         // 移したものは今見えていないので選択から外し、開いていたなら一覧へ戻る(WelcomeLibraryState.collectionsMovedAway)。
                         state.collectionsMovedAway([collection.id])
                     } label: {
@@ -759,7 +759,7 @@ struct CollectionSidebar: View {
     /// 削除の確認の相手。このグループにあるものだけ(確認の間に別のウインドウが消した・移したら nil ―― 確認を下ろす)。
     private var deletingCollection: BookCollection? {
         guard let collection = deletingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.library?.id == library.id
+              collection.libraryID == library.id
         else { return nil }
         return collection
     }
@@ -846,7 +846,7 @@ struct CollectionGroupDialogs: View {
                     // 押した時点でも確かめる(X-3。アラートが下りる前の一瞬に OFF になった場合)。
                     if state.isLibraryFeatureEnabled,
                        let group = deletingID.flatMap({ collectionStore.library(withID: $0) }) {
-                        DataUndoStack.deleteLibrary(group, in: collectionStore, recordingOn: dataUndo)
+                        DataUndoStack.deleteLibrary(libraryID: group.id, in: collectionStore, recordingOn: dataUndo)
                     }
                     deletingID = nil
                 }
@@ -929,11 +929,11 @@ struct CollectionGroupDialogs: View {
                     kind: .renameLibrary,
                     // 既定のグループは表示している見出しを初期値にする(BookLibrary.displayName参照)。
                     initialName: group.displayName(language: locale),
-                    isDuplicate: { collectionStore.hasLibraryNamed($0, excluding: group) },
+                    isDuplicate: { collectionStore.hasLibraryNamed($0, excludingID: group.id) },
                     onCommit: { name, _ in
                         // シートの間に OFF になっていたら変えない(X-3)。
                         guard state.isLibraryFeatureEnabled else { return }
-                        collectionStore.rename(group, to: name)
+                        collectionStore.rename(libraryID: group.id, to: name)
                     }
                 )
             }
@@ -953,7 +953,7 @@ struct CollectionGroupDialogs: View {
 /// 外のアプリへ落としても何も起きないほうがよい(文字列なら受け取り側が無視するだけで済む)。
 private struct CollectionGroupReorder: ViewModifier {
     let isEnabled: Bool
-    let group: BookLibrary
+    let group: BookLibraryValue
     /// ドラッグ中に出す絵の文字。既定のグループは DB の文字列を表示に使わないので、呼び出し側が解決して渡す。
     let title: String
     @Binding var draggingID: UUID?

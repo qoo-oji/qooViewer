@@ -656,7 +656,7 @@ struct LibraryImportTests {
         #expect(summary.collectionsImportedBooks == 1)
         let target = try #require(library.collections.libraries.first { $0.name == "Manga" })
         let collection = try #require(
-            library.collections.collections(in: target, sort: .nameAscending).first
+            library.collections.collections(inLibraryID: target.id, sort: .nameAscending).first
         )
         #expect(collection.name == "シリーズ")
         #expect(collection.items.map(\.bookID) == [source.book.id])
@@ -677,7 +677,7 @@ struct LibraryImportTests {
         let fresh = try InMemoryLibrary(label: "import-collection-sync-new")
         defer { fresh.close() }
         await fresh.apply(file, policies: .all(.merge))
-        let created = try #require(fresh.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        let created = try #require(fresh.collections.libraries.first { $0.name == "Manga" }.map { fresh.collections.collections(inLibraryID: $0.id) }?.first)
         #expect(created.autoFolderPath == folder.path)
         #expect(created.isSynced)
 
@@ -690,7 +690,7 @@ struct LibraryImportTests {
         plain.libraries?[0].collections[0].autoFolderSyncs = nil
         await existing.apply(plain, policies: .all(.merge))
         await existing.apply(file, policies: .all(.merge))
-        let merged = try #require(existing.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        let merged = try #require(existing.collections.libraries.first { $0.name == "Manga" }.map { existing.collections.collections(inLibraryID: $0.id) }?.first)
         #expect(merged.autoFolderPath == folder.path)
         #expect(!merged.isSynced)
 
@@ -710,14 +710,14 @@ struct LibraryImportTests {
         let restored = try InMemoryLibrary(label: "import-collection-sync-empty")
         defer { restored.close() }
         await restored.apply(emptyFile, policies: .all(.merge))
-        let empty = try #require(restored.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        let empty = try #require(restored.collections.libraries.first { $0.name == "Manga" }.map { restored.collections.collections(inLibraryID: $0.id) }?.first)
         #expect(empty.items.isEmpty)
         #expect(empty.isSynced)
         emptyFile.libraries?[0].collections[0].autoFolderSyncs = nil
         let addOnly = try InMemoryLibrary(label: "import-collection-add-only-empty")
         defer { addOnly.close() }
         await addOnly.apply(emptyFile, policies: .all(.merge))
-        #expect(addOnly.collections.libraries.first { $0.name == "Manga" }?.collections.isEmpty != false)
+        #expect(addOnly.collections.libraries.first { $0.name == "Manga" }.map { addOnly.collections.collections(inLibraryID: $0.id) }?.isEmpty != false)
     }
 
     @Test("以前の既定名(「ライブラリ」)で書き出された既定のグループは、手元の既定のグループへ合流する")
@@ -729,7 +729,7 @@ struct LibraryImportTests {
         await library.apply(collectionsFile([source], library: "ライブラリ", collection: "シリーズ"), policies: .all(.merge))
         #expect(library.collections.libraries.count == 1)
         #expect(library.collections.libraries.first?.usesDefaultName == true)
-        #expect(library.collections.libraries.first?.collections.count == 1)
+        #expect(library.collections.libraries.first.map { library.collections.collectionCount(inLibraryID: $0.id) } == 1)
 
         // 「既定のグループではない」と書いてある「ライブラリ」(利用者が付けた名前)は、既定のグループへ混ぜずに別のグループとして作る。
         var named = collectionsFile([source], library: "ライブラリ", collection: "別の棚")
@@ -743,14 +743,14 @@ struct LibraryImportTests {
         flagged.libraries?[0].usesDefaultName = true
         await library.apply(flagged, policies: .all(.merge))
         #expect(library.collections.libraries.count == 2)
-        #expect(library.collections.libraries.first { $0.usesDefaultName }?.collections.count == 2)
+        #expect(library.collections.libraries.first { $0.usesDefaultName }.map { library.collections.collections(inLibraryID: $0.id) }?.count == 2)
         // 既定のグループが塞いでいる名前(今の既定名)を利用者が付けていたグループは、作れないので、塞いでいるグループへ入る
         // (読み飛ばして、そのグループのコレクションを落とさない)。
         var occupied = collectionsFile([source], library: "Collection Group", collection: "四つ目")
         occupied.libraries?[0].usesDefaultName = false
         await library.apply(occupied, policies: .all(.merge))
         #expect(library.collections.libraries.count == 2)
-        #expect(library.collections.libraries.first { $0.usesDefaultName }?.collections.count == 3)
+        #expect(library.collections.libraries.first { $0.usesDefaultName }.map { library.collections.collections(inLibraryID: $0.id) }?.count == 3)
     }
 
     @Test("同じファイルを 2 回 merge しても、ライブラリもコレクションも本も増えない")
@@ -767,7 +767,7 @@ struct LibraryImportTests {
         #expect(second.collectionsImportedCollections == 0)
         #expect(second.collectionsImportedBooks == 0)
         let target = try #require(library.collections.libraries.first { $0.name == "Manga" })
-        #expect(library.collections.collections(in: target, sort: .nameAscending).count == 1)
+        #expect(library.collections.collections(inLibraryID: target.id, sort: .nameAscending).count == 1)
         #expect(library.collections.membershipCount(forBookID: source.book.id) == 1)
     }
 
@@ -787,7 +787,7 @@ struct LibraryImportTests {
 
         #expect(library.collections.libraries.map(\.name) == ["New"])
         let target = try #require(library.collections.libraries.first)
-        #expect(library.collections.collections(in: target, sort: .nameAscending).map(\.name)
+        #expect(library.collections.collections(inLibraryID: target.id, sort: .nameAscending).map(\.name)
             == ["新しい棚"])
     }
 
@@ -827,7 +827,7 @@ struct LibraryImportTests {
         #expect(summary.collectionsSkippedBookIDs == ["/nowhere/missing.cbz"])
         #expect(summary.collectionsImportedCollections == 0)
         let target = try #require(library.collections.libraries.first { $0.name == "Manga" })
-        #expect(library.collections.collections(in: target, sort: .nameAscending).isEmpty)
+        #expect(library.collections.collections(inLibraryID: target.id, sort: .nameAscending).isEmpty)
     }
 
     @Test("書き出して取り込み直すと、同じライブラリ・コレクション・本になる")
@@ -836,11 +836,11 @@ struct LibraryImportTests {
         let origin = try InMemoryLibrary(label: "import-collection-roundtrip-origin")
         defer { origin.close() }
         let target = try #require(origin.collections.libraries.first)
-        origin.collections.rename(target, to: "Manga")
-        origin.collections.setCoverAppearance(target, aspectRatio: .square, anchor: .end, fit: .pad)
+        origin.collections.rename(libraryID: target.id, to: "Manga")
+        origin.collections.setCoverAppearance(libraryID: target.id, aspectRatio: .square, anchor: .end, fit: .pad)
         let pending = try #require(CollectionStore.makePendingItem(for: source.book.sourceURL))
         let created = try #require(
-            origin.collections.createCollection(name: "シリーズ", in: target, items: [pending])
+            origin.collections.createCollection(name: "シリーズ", inLibraryID: target.id, items: [pending])
         )
         // 自動登録フォルダは**パスだけ**を運ぶ(ExportedCollection.autoFolderPath 参照)。
         // 実在するフォルダでないと取り込み側が設定しないので、本の入っている場所を指す。
@@ -854,7 +854,7 @@ struct LibraryImportTests {
 
         let copied = try #require(destination.collections.libraries.first { $0.name == "Manga" })
         let collection = try #require(
-            destination.collections.collections(in: copied, sort: .nameAscending).first
+            destination.collections.collections(inLibraryID: copied.id, sort: .nameAscending).first
         )
         #expect(collection.name == "シリーズ")
         #expect(collection.items.map(\.bookID) == [source.book.id])
@@ -878,7 +878,7 @@ struct LibraryImportTests {
 
         let target = try #require(library.collections.libraries.first { $0.name == "Manga" })
         let collection = try #require(
-            library.collections.collections(in: target, sort: .nameAscending).first
+            library.collections.collections(inLibraryID: target.id, sort: .nameAscending).first
         )
         #expect(collection.autoFolderPath == nil)
     }
@@ -890,18 +890,18 @@ struct LibraryImportTests {
         let origin = try InMemoryLibrary(label: "import-collection-pin-origin")
         defer { origin.close() }
         let target = try #require(origin.collections.libraries.first)
-        origin.collections.rename(target, to: "Manga")
+        origin.collections.rename(libraryID: target.id, to: "Manga")
         // #require の入れ子は展開が再帰してビルドが通らないので、先に取り出しておく。
         let alphaItem = try #require(CollectionStore.makePendingItem(for: alphaSource.book.sourceURL))
         let miscItem = try #require(CollectionStore.makePendingItem(for: miscSource.book.sourceURL))
         let alpha = try #require(origin.collections.createCollection(
-            name: "Alpha", in: target, items: [alphaItem]
+            name: "Alpha", inLibraryID: target.id, items: [alphaItem]
         ))
         let misc = try #require(origin.collections.createCollection(
-            name: "未分類", in: target, items: [miscItem]
+            name: "未分類", inLibraryID: target.id, items: [miscItem]
         ))
-        origin.collections.setPinnedCollection(misc, atStart: true, in: target)
-        origin.collections.setPinnedCollection(alpha, atStart: false, in: target)
+        origin.collections.setPinnedCollection(collectionID: misc.id, atStart: true, inLibraryID: target.id)
+        origin.collections.setPinnedCollection(collectionID: alpha.id, atStart: false, inLibraryID: target.id)
 
         let (file, _) = await origin.buildExportFile(.everything)
         // JSON には**名前**で入る(取り込み側では id を作り直すため。
@@ -914,10 +914,10 @@ struct LibraryImportTests {
         await destination.apply(file, policies: .all(.merge))
 
         let copied = try #require(destination.collections.libraries.first { $0.name == "Manga" })
-        #expect(destination.collections.pinnedFirstCollection(in: copied)?.name == "未分類")
-        #expect(destination.collections.pinnedLastCollection(in: copied)?.name == "Alpha")
+        #expect(destination.collections.pinnedFirstCollection(inLibraryID: copied.id)?.name == "未分類")
+        #expect(destination.collections.pinnedLastCollection(inLibraryID: copied.id)?.name == "Alpha")
         // 名前順なら Alpha が先に来るところを、指定が勝つ。
-        #expect(destination.collections.collections(in: copied, sort: .nameAscending).map(\.name)
+        #expect(destination.collections.collections(inLibraryID: copied.id, sort: .nameAscending).map(\.name)
             == ["未分類", "Alpha"])
     }
 
@@ -933,14 +933,14 @@ struct LibraryImportTests {
 
         let target = try #require(library.collections.libraries.first { $0.name == "Manga" })
         let collection = try #require(
-            library.collections.collections(in: target, sort: .nameAscending).first
+            library.collections.collections(inLibraryID: target.id, sort: .nameAscending).first
         )
-        library.collections.setPinnedCollection(collection, atStart: true, in: target)
+        library.collections.setPinnedCollection(collectionID: collection.id, atStart: true, inLibraryID: target.id)
 
         // 同じ JSON をもう一度読んでも、手元で決めた指定はそのまま。
         await library.apply(file, policies: .all(.merge))
 
-        #expect(library.collections.pinnedFirstCollection(in: target)?.name == "シリーズ")
+        #expect(library.collections.pinnedFirstCollection(inLibraryID: target.id)?.name == "シリーズ")
     }
 
     @Test("カバーの見せ方が入っていない古い JSON を読んでも、既定(2:3・中央・切り取る)のまま")

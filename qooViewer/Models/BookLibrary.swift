@@ -13,9 +13,9 @@ import SwiftData
 /// 同じModelContextへ短時間に連続してinsert()+save()すると既存の無関係な行が消えて見える
 /// 不具合を踏んでいる(詳細はBookmark.swiftのコメント参照)。idはinit時に毎回`UUID()`で
 /// 新規生成するだけなので、SwiftData側の一意制約に頼る必要は元々無い。
-/// 名前の重複はCollectionStore.hasLibraryNamed(_:excluding:)がアプリ側で防ぐ。
+/// 名前の重複はCollectionStore.hasLibraryNamed(_:excludingID:)がアプリ側で防ぐ。
 @Model
-final class BookLibrary {
+final class BookLibrary: BookLibraryFields {
     var id: UUID
     /// ユーザーが付けた名前。**既定のライブラリでは読まない**(`displayName(language:)`参照)。
     var name: String
@@ -38,53 +38,8 @@ final class BookLibrary {
     /// 拾い直す処理があったが、どの保存データにも印が付いたので 2026-12-06 に外した)。
     var usesDefaultName: Bool = false
 
-    /// 表示・書き出し・重複判定に使う名前。既定のライブラリだけ、DBの文字列ではなく
-    /// 表示言語の訳を返す(型コメント参照)。
-    ///
-    /// - Parameter language: 表示言語のLocale。ビューは`@Environment(\.locale)`、
-    ///   それ以外は`AppLanguage.currentLocale`(Localization の決まりごと。CLAUDE.md)。
-    func displayName(language: Locale) -> String {
-        usesDefaultName ? Self.defaultName(language: language) : name
-    }
-
-    /// 既定のライブラリの見出し。
-    static func defaultName(language: Locale) -> String {
-        String(localized: "Collection Group", language: language)
-    }
-
-    /// 表示言語ごとの既定名すべて。
-    static var allDefaultNames: Set<String> {
-        Set(AppLanguage.allCases.map { defaultName(language: $0.locale) })
-    }
-
-    /// 2026-12-05 までの既定名(UI 名が「ライブラリ」だった頃。同じ日に「コレクショングループ」へ改めた)。
-    ///
-    /// 古い版が書き出した保存データ JSON には、既定のグループがこの文字列の名前で入っている。読み込みが合流させる名前
-    /// (`importMergeNames`)に入れてあるので、読み込みは既定のグループへ混ぜる。**この名前の行を既定のグループとして扱うことは
-    /// しない**(利用者が自分で付けた名前かもしれない)。
-    static let legacyDefaultNames: Set<String> = ["Library", "ライブラリ"]
-
-    /// 名前の重複判定(CollectionStore.hasLibraryNamed)で塞ぐ名前。
-    ///
-    /// 既定のライブラリは**すべての言語の既定名を塞ぐ**。日本語表示で「ライブラリ」を別に
-    /// 作れてしまうと、表示言語を英語へ切り替えた瞬間に同じ名前が2つ帯に並ぶため。
-    ///
-    /// 既定のグループは、**行に保存してある名前を塞がない**(8 回目のコードレビュー): 既定のグループの行には、作ったときの
-    /// 既定名(2026-12-05 までは「ライブラリ」)が保存されたままで、表示には使っていない。それを塞ぐと、画面のどこにも無い
-    /// 「ライブラリ」という名前でグループを作れない。
-    var occupiedNames: Set<String> {
-        usesDefaultName ? Self.allDefaultNames : [name.trimmingCharacters(in: .whitespacesAndNewlines)]
-    }
-
-    /// 保存データの読み込みが、同じグループとして合流させる名前(LibraryImportExportService)。`occupiedNames` に、既定の
-    /// グループでは**以前の既定名(「ライブラリ」/「Library」)も足したもの**(2026-12-05): 古い保存データ JSON の既定のグループは
-    /// その名前で書き出されているので、手元の既定のグループへ混ぜる。**作成・改名の重複の判定(`occupiedNames`)には足さない**
-    /// (7 回目のコードレビュー: 足していた間、画面に無い「ライブラリ」という名前が「既にあります」と断られた)。
-    var importMergeNames: Set<String> {
-        usesDefaultName
-            ? occupiedNames.union(Self.legacyDefaultNames).union([name.trimmingCharacters(in: .whitespacesAndNewlines)])
-            : occupiedNames
-    }
+    // 表示名・既定名・塞ぐ名前・合流させる名前は、行と値が共有する約束の拡張(下の `BookLibraryFields`)と `BookLibraryNames` に移した
+    // (2026-12-08、保存データの読み書きの共通化の段 5e)。
 
     /// このライブラリのカバーを並べるときの縦横比(ユーザー要望 2026-09-09)。
     /// CoverAspectRatio.rawValue("portrait" = 2:3 / "square" = 1:1)を保存する。
@@ -146,20 +101,20 @@ final class BookLibrary {
 
     /// カバーの縦横比。保存済みの値が読めない(将来caseを消した等)ときは既定の2:3。
     var coverAspectRatio: CoverAspectRatio {
-        get { CoverAspectRatio(rawValue: coverAspectRatioRaw) ?? .portrait }
+        get { BookLibraryCoding.coverAspectRatio(coverAspectRatioRaw) }
         set { coverAspectRatioRaw = newValue.rawValue }
     }
 
     /// 画像の比が枠と違うときに残す位置(既定は中央)。旧「自動」時代の値の読み替えは
     /// CoverCropAnchor.stored(_:)が行う。
     var coverCropAnchor: CoverCropAnchor {
-        get { CoverCropAnchor.stored(coverCropAnchorRaw) ?? .center }
+        get { BookLibraryCoding.coverCropAnchor(coverCropAnchorRaw) }
         set { coverCropAnchorRaw = newValue.rawValue }
     }
 
     /// 切るか余白を付けるか(既定は切る)。保存済みの値が読めないときも切る。
     var coverFit: CoverFit {
-        get { CoverFit(rawValue: coverFitRaw) ?? .crop }
+        get { BookLibraryCoding.coverFit(coverFitRaw) }
         set { coverFitRaw = newValue.rawValue }
     }
 
@@ -178,3 +133,118 @@ final class BookLibrary {
 }
 
 // Identifiableへの明示的な適合は付けていない(SwiftUI側では`ForEach(..., id: \.id)`のように明示的にidを指定して使う)。
+
+/// コレクショングループの保存する欄(行 `BookLibrary` と値 `BookLibraryValue` が同じ約束に適合する ―― 2026-12-08、保存データの読み書きの共通化の
+/// 段 5e。計算の属性を 2 か所に書かない。値の型は窓口が外へ渡す形で、行は窓口の中だけ)。隔離は既定(メイン)のまま(5c・5d と同じ)。
+protocol BookLibraryFields {
+    var id: UUID { get }
+    var name: String { get }
+    var sortOrder: Int { get }
+    var createdAt: Date { get }
+    var usesDefaultName: Bool { get }
+    var coverAspectRatioRaw: String { get }
+    var coverCropAnchorRaw: String { get }
+    var coverFitRaw: String { get }
+    var pinnedFirstCollectionID: UUID? { get }
+    var pinnedLastCollectionID: UUID? { get }
+    var coverBackgroundColorRaw: String? { get }
+    /// 表紙の見た目(行は書けもする。読み方は `BookLibraryCoding`)。
+    var coverAspectRatio: CoverAspectRatio { get }
+    var coverCropAnchor: CoverCropAnchor { get }
+    var coverFit: CoverFit { get }
+}
+
+extension BookLibraryFields {
+    /// 表示・書き出し・重複判定に使う名前。既定のライブラリだけ、DBの文字列ではなく
+    /// 表示言語の訳を返す(型コメント参照)。
+    ///
+    /// - Parameter language: 表示言語のLocale。ビューは`@Environment(\.locale)`、
+    ///   それ以外は`AppLanguage.currentLocale`(Localization の決まりごと。CLAUDE.md)。
+    func displayName(language: Locale) -> String {
+        usesDefaultName ? BookLibraryNames.defaultName(language: language) : name
+    }
+
+    /// 名前の重複判定(CollectionStore.hasLibraryNamed)で塞ぐ名前。
+    ///
+    /// 既定のライブラリは**すべての言語の既定名を塞ぐ**。日本語表示で「ライブラリ」を別に
+    /// 作れてしまうと、表示言語を英語へ切り替えた瞬間に同じ名前が2つ帯に並ぶため。
+    ///
+    /// 既定のグループは、**行に保存してある名前を塞がない**(8 回目のコードレビュー): 既定のグループの行には、作ったときの
+    /// 既定名(2026-12-05 までは「ライブラリ」)が保存されたままで、表示には使っていない。それを塞ぐと、画面のどこにも無い
+    /// 「ライブラリ」という名前でグループを作れない。
+    var occupiedNames: Set<String> {
+        usesDefaultName ? BookLibraryNames.allDefaultNames : [name.trimmingCharacters(in: .whitespacesAndNewlines)]
+    }
+
+    /// 保存データの読み込みが、同じグループとして合流させる名前(LibraryImportExportService)。`occupiedNames` に、既定の
+    /// グループでは**以前の既定名(「ライブラリ」/「Library」)も足したもの**(2026-12-05): 古い保存データ JSON の既定のグループは
+    /// その名前で書き出されているので、手元の既定のグループへ混ぜる。**作成・改名の重複の判定(`occupiedNames`)には足さない**
+    /// (7 回目のコードレビュー: 足していた間、画面に無い「ライブラリ」という名前が「既にあります」と断られた)。
+    var importMergeNames: Set<String> {
+        usesDefaultName
+            ? occupiedNames.union(BookLibraryNames.legacyDefaultNames).union([name.trimmingCharacters(in: .whitespacesAndNewlines)])
+            : occupiedNames
+    }
+}
+
+/// 既定のグループの名前(行の型から移した ―― 段 5e。窓口の外が行の型の名前を書かずに使えるように)。
+enum BookLibraryNames {
+    /// 既定のライブラリの見出し。
+    nonisolated static func defaultName(language: Locale) -> String {
+        String(localized: "Collection Group", language: language)
+    }
+
+    /// 表示言語ごとの既定名すべて。
+    nonisolated static var allDefaultNames: Set<String> {
+        Set(AppLanguage.allCases.map { defaultName(language: $0.locale) })
+    }
+
+    /// 2026-12-05 までの既定名(UI 名が「ライブラリ」だった頃。同じ日に「コレクショングループ」へ改めた)。
+    ///
+    /// 古い版が書き出した保存データ JSON には、既定のグループがこの文字列の名前で入っている。読み込みが合流させる名前
+    /// (`importMergeNames`)に入れてあるので、読み込みは既定のグループへ混ぜる。**この名前の行を既定のグループとして扱うことは
+    /// しない**(利用者が自分で付けた名前かもしれない)。
+    nonisolated static let legacyDefaultNames: Set<String> = ["Library", "ライブラリ"]
+}
+
+/// 行と値が共有する読み方(段 5e)。
+enum BookLibraryCoding {
+    /// カバーの縦横比。保存済みの値が読めない(将来caseを消した等)ときは既定の2:3。
+    nonisolated static func coverAspectRatio(_ raw: String) -> CoverAspectRatio { CoverAspectRatio(rawValue: raw) ?? .portrait }
+    /// 旧「自動」時代の値の読み替えは CoverCropAnchor.stored(_:) が行う。既定は中央。
+    nonisolated static func coverCropAnchor(_ raw: String) -> CoverCropAnchor { CoverCropAnchor.stored(raw) ?? .center }
+    /// 保存済みの値が読めないときも切る。
+    nonisolated static func coverFit(_ raw: String) -> CoverFit { CoverFit(rawValue: raw) ?? .crop }
+}
+
+/// コレクショングループの値(窓口が外へ渡す形 ―― 段 5e)。保存する欄をすべて写す(コレクションの並びは持たない ―― 窓口の口で引く)。
+/// **写し**なので、書いた後は窓口から取り直す(仕様 R14)。
+struct BookLibraryValue: BookLibraryFields, Hashable, Identifiable, Sendable {
+    let id: UUID
+    let name: String
+    let sortOrder: Int
+    let createdAt: Date
+    let usesDefaultName: Bool
+    let coverAspectRatioRaw: String
+    let coverCropAnchorRaw: String
+    let coverFitRaw: String
+    let pinnedFirstCollectionID: UUID?
+    let pinnedLastCollectionID: UUID?
+    let coverBackgroundColorRaw: String?
+
+    var coverAspectRatio: CoverAspectRatio { BookLibraryCoding.coverAspectRatio(coverAspectRatioRaw) }
+    var coverCropAnchor: CoverCropAnchor { BookLibraryCoding.coverCropAnchor(coverCropAnchorRaw) }
+    var coverFit: CoverFit { BookLibraryCoding.coverFit(coverFitRaw) }
+}
+
+extension BookLibrary {
+    /// 行の値(窓口が外へ渡す形 ―― 段 5e)。
+    var value: BookLibraryValue {
+        BookLibraryValue(
+            id: id, name: name, sortOrder: sortOrder, createdAt: createdAt, usesDefaultName: usesDefaultName,
+            coverAspectRatioRaw: coverAspectRatioRaw, coverCropAnchorRaw: coverCropAnchorRaw, coverFitRaw: coverFitRaw,
+            pinnedFirstCollectionID: pinnedFirstCollectionID, pinnedLastCollectionID: pinnedLastCollectionID,
+            coverBackgroundColorRaw: coverBackgroundColorRaw
+        )
+    }
+}

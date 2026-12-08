@@ -454,7 +454,7 @@ enum LibraryImportExportService {
             var collections: [ExportedCollection] = []
             // 並びそのものには指定を効かせない(applyingPins: false)。ここは差分を取りやすく
             // するための固定の並びで、画面の見え方とは別物。
-            for collection in collectionStore.collections(in: library, sort: .dateAddedAscending, applyingPins: false) {
+            for collection in collectionStore.collections(inLibraryID: library.id, sort: .dateAddedAscending, applyingPins: false) {
                 var books: [ExportedCollectionBook] = []
                 for item in collectionStore.items(in: collection, sort: .dateAddedAscending) {
                     let identifier = exportIdentifier(forBookID: item.bookID, records: records)
@@ -484,8 +484,8 @@ enum LibraryImportExportService {
                 coverCropAnchor: library.coverCropAnchor.rawValue,
                 coverFit: library.coverFit.rawValue,
                 // 常に先頭/末尾の指定は**名前で**書き出す(ExportedLibrary.pinnedFirstCollection)。
-                pinnedFirstCollection: collectionStore.pinnedFirstCollection(in: library)?.name,
-                pinnedLastCollection: collectionStore.pinnedLastCollection(in: library)?.name,
+                pinnedFirstCollection: collectionStore.pinnedFirstCollection(inLibraryID: library.id)?.name,
+                pinnedLastCollection: collectionStore.pinnedLastCollection(inLibraryID: library.id)?.name,
                 collections: collections
             ))
         }
@@ -1016,7 +1016,7 @@ enum LibraryImportExportService {
             guard !name.isEmpty else { continue }
             // 同名のライブラリがあれば合流する。JSON側に同名のライブラリが2つあった場合も、
             // 2つ目は1つ目へ合流する(createLibraryが重複を作らないため)。
-            let library: BookLibrary
+            let library: BookLibraryValue
             // その名前そのもののグループがあれば、そちらへ(利用者が「ライブラリ」と名付けたグループがあるなら、古い JSON の
             // 「ライブラリ」は既定のグループではなくそこへ入る)。無ければ、既定のグループは全言語の既定名と以前の既定名で
             // 合流させる ―― 英語環境で書き出した既定のグループが、日本語環境の既定のグループへ入るように
@@ -1027,7 +1027,7 @@ enum LibraryImportExportService {
             // 既定のグループかどうかが JSON に書いてあれば(2026-12-05 から。ExportedLibrary.usesDefaultName)、それで決める:
             // 既定のグループなら手元の既定のグループへ、そうでなければ名前そのもののグループにだけ合流する。書いていない
             // 古い JSON は、名前で決める。
-            let merged: BookLibrary? = switch exportedLibrary.usesDefaultName {
+            let merged: BookLibraryValue? = switch exportedLibrary.usesDefaultName {
             case true?: collectionStore.libraries.first(where: \.usesDefaultName) ?? exact
             case false?: exact
             case nil: exact ?? collectionStore.libraries.first(where: { $0.importMergeNames.contains(name) })
@@ -1053,8 +1053,9 @@ enum LibraryImportExportService {
             let importedAnchor = CoverCropAnchor.stored(exportedLibrary.coverCropAnchor)
             let importedFit = exportedLibrary.coverFit.flatMap(CoverFit.init(rawValue:))
             if importedAspect != nil || importedAnchor != nil || importedFit != nil {
+                // 書く口は id で受ける(段 5e)。続けて読む欄は書く前の `library` の値(書いた後は読まない)。
                 collectionStore.setCoverAppearance(
-                    library,
+                    libraryID: library.id,
                     aspectRatio: importedAspect ?? library.coverAspectRatio,
                     anchor: importedAnchor ?? library.coverCropAnchor,
                     fit: importedFit ?? library.coverFit
@@ -1093,7 +1094,7 @@ enum LibraryImportExportService {
                     && exportedCollection.autoFolderPath.map { autoFolders[$0] != nil } == true
                 guard !pending.isEmpty || restoresEmptySynced else { continue }
 
-                if let existing = collectionStore.collections(in: library, sort: .nameAscending)
+                if let existing = collectionStore.collections(inLibraryID: library.id, sort: .nameAscending)
                     .first(where: {
                         $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == collectionName
                     }) {
@@ -1122,7 +1123,7 @@ enum LibraryImportExportService {
                 } else if let created = collectionStore.createCollection(
                     // 同期するコレクションにも、見つかった本はそのまま入れる(フォルダの外の本は、同期の確認の一覧で尋ねる ――
                     // ここで絞ると、リンク越しのフォルダ・読み込まれなかったフォルダで本が落ちる。docs/08)。
-                    name: collectionName, in: library, items: pending,
+                    name: collectionName, inLibraryID: library.id, items: pending,
                     allowsEmpty: restoresEmptySynced
                 ) {
                     summary.collectionsImportedCollections += 1
@@ -1142,8 +1143,8 @@ enum LibraryImportExportService {
         // 既定の「Library」を作り直しており、JSON側にその名前が無いと空のまま残ってしまう。
         if policy == .overwrite {
             for library in collectionStore.libraries
-            where !touchedLibraryIDs.contains(library.id) && library.collections.isEmpty {
-                collectionStore.delete(library)
+            where !touchedLibraryIDs.contains(library.id) && collectionStore.collectionCount(inLibraryID: library.id) == 0 {
+                collectionStore.delete(libraryID: library.id)
             }
         }
     }
@@ -1174,21 +1175,21 @@ enum LibraryImportExportService {
     /// ときは何もしない。「JSONにあるときだけ上書きする」というライブラリの設定の扱いに揃えて
     /// あり(カバーの見せ方と同じ)、手元の指定を黙って消すことはない。
     private static func applyPinnedCollections(
-        _ exported: ExportedLibrary, to library: BookLibrary, collectionStore: CollectionStore
+        _ exported: ExportedLibrary, to library: BookLibraryValue, collectionStore: CollectionStore
     ) {
         func resolve(_ name: String?) -> BookCollection? {
             guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !trimmed.isEmpty
             else { return nil }
-            return library.collections.first {
+            return collectionStore.collections(inLibraryID: library.id).first {
                 $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
             }
         }
         if let first = resolve(exported.pinnedFirstCollection) {
-            collectionStore.setPinnedCollection(first, atStart: true, in: library)
+            collectionStore.setPinnedCollection(collectionID: first.id, atStart: true, inLibraryID: library.id)
         }
         if let last = resolve(exported.pinnedLastCollection) {
-            collectionStore.setPinnedCollection(last, atStart: false, in: library)
+            collectionStore.setPinnedCollection(collectionID: last.id, atStart: false, inLibraryID: library.id)
         }
     }
 

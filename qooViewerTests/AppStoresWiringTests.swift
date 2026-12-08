@@ -180,7 +180,7 @@ struct AppStoresWiringTests {
         let library = try #require(stores.collectionStore.libraries.first)
         let pending = [visible, hidden].compactMap { CollectionStore.makePendingItem(for: $0) }
         #expect(pending.count == 2)
-        _ = try #require(stores.collectionStore.createCollection(name: "Series", in: library, items: pending))
+        _ = try #require(stores.collectionStore.createCollection(name: "Series", inLibraryID: library.id, items: pending))
         stores.secretFolderStore.add(secretRoot)
 
         #expect(await eventually { @MainActor in stores.metadataCorpusStore.collectionBookIDs == [visible.path] })

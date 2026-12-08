@@ -129,7 +129,7 @@ struct OpenIdentityTests {
         let target = try #require(env.library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: original))
         let collection = try #require(env.library.collections.createCollection(
-            name: "Series", in: target, items: [pending]))
+            name: "Series", inLibraryID: target.id, items: [pending]))
         state.closeBook()
 
         let moved = env.temporary.file("book-a-renamed")
@@ -160,7 +160,7 @@ struct OpenIdentityTests {
         let target = try #require(env.library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: original))
         let collection = try #require(env.library.collections.createCollection(
-            name: "Series", in: target, items: [pending]))
+            name: "Series", inLibraryID: target.id, items: [pending]))
         #expect(collection.items.map(\.title) == ["volume-01"])
 
         let renamed = env.temporary.file("volume-02.cbz")
@@ -183,7 +183,7 @@ struct OpenIdentityTests {
         let target = try #require(env.library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: registered))
         let collection = try #require(env.library.collections.createCollection(
-            name: "Series", in: target, items: [pending]))
+            name: "Series", inLibraryID: target.id, items: [pending]))
 
         let state = env.makeAppState()
         await env.open(other, in: state)
@@ -217,7 +217,7 @@ struct OpenIdentityTests {
 
         let pending = CollectionStore.PendingItem(url: original, bookmarkData: Data([1, 2, 3]), title: "before", identifier: nil)
         let target = try #require(env.library.collections.libraries.first)
-        let collection = try #require(env.library.collections.createCollection(name: "Series", in: target, items: [pending]))
+        let collection = try #require(env.library.collections.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
         let item = try #require(collection.items.first)
         #expect(env.library.collections.bookmarkData(for: item) == bookmark)
     }

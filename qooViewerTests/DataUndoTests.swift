@@ -143,8 +143,9 @@ struct DataUndoTests {
         let store = library.collections
         let home = try #require(store.libraries.first)
         let books = try ["a", "b"].map { try makeBookFolder(temporary, named: "book-\($0)") }
-        let collection = try #require(store.createCollection(name: "シリーズ", in: home, items: pendingItems(books)))
-        store.setPinnedCollection(collection, atStart: true, in: home)
+        let collection = try #require(store.createCollection(name: "シリーズ", inLibraryID: home.id, items: pendingItems(books)))
+        store.setPinnedCollection(collectionID: collection.id, atStart: true, inLibraryID: home.id)
+        #expect(store.library(withID: home.id)?.pinnedFirstCollectionID == collection.id, "前提: 指定が入った")
         let before = collection.items.map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
         let createdAt = collection.createdAt
         let coverURLs = collection.items.map { store.coverStore.url(for: $0.id) }
@@ -156,7 +157,8 @@ struct DataUndoTests {
 
         DataUndoStack.deleteCollections([collection], in: store, recordingOn: stack)
         #expect(store.collection(withID: collectionID) == nil)
-        #expect(home.pinnedFirstCollectionID == nil)
+        // 窓口が返すのは値の写しなので、書いた後は取り直す(2026-12-08、段 5e)。
+        #expect(store.library(withID: home.id)?.pinnedFirstCollectionID == nil)
         await settle()
         #expect(coverURLs.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
 
@@ -165,7 +167,7 @@ struct DataUndoTests {
         #expect(restored.name == "シリーズ")
         #expect(restored.createdAt == createdAt)
         #expect(restored.library?.id == home.id)
-        #expect(home.pinnedFirstCollectionID == collectionID)
+        #expect(store.library(withID: home.id)?.pinnedFirstCollectionID == collectionID)
         let after = restored.items.map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
         #expect(after.map(\.0) == before.map(\.0))
         #expect(after.map(\.1) == before.map(\.1))
@@ -189,7 +191,7 @@ struct DataUndoTests {
         let store = library.collections
         let home = try #require(store.libraries.first)
         let book = try makeBookFolder(temporary, named: "book")
-        let collection = try #require(store.createCollection(name: "A", in: home, items: pendingItems([book])))
+        let collection = try #require(store.createCollection(name: "A", inLibraryID: home.id, items: pendingItems([book])))
         let item = try #require(collection.items.first)
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
         let coverURL = store.coverStore.url(for: item.id)
@@ -211,12 +213,12 @@ struct DataUndoTests {
         let store = library.collections
         let target = try #require(store.createLibrary(name: "棚"))
         let book = try makeBookFolder(temporary, named: "book")
-        let collection = try #require(store.createCollection(name: "A", in: target, items: pendingItems([book])))
+        let collection = try #require(store.createCollection(name: "A", inLibraryID: target.id, items: pendingItems([book])))
         let libraryID = target.id
         let collectionID = collection.id
         let stack = DataUndoStack()
 
-        DataUndoStack.deleteLibrary(target, in: store, recordingOn: stack)
+        DataUndoStack.deleteLibrary(libraryID: target.id, in: store, recordingOn: stack)
         #expect(store.library(withID: libraryID) == nil)
         #expect(store.collection(withID: collectionID) == nil)
         // 消した後に、同じ名前のライブラリを作った。
@@ -238,7 +240,7 @@ struct DataUndoTests {
         let store = library.collections
         let home = try #require(store.libraries.first)
         let books = try ["a", "b", "c"].map { try makeBookFolder(temporary, named: "book-\($0)") }
-        let collection = try #require(store.createCollection(name: "S", in: home, items: pendingItems(books)))
+        let collection = try #require(store.createCollection(name: "S", inLibraryID: home.id, items: pendingItems(books)))
         let updatedAt = collection.updatedAt
         let removed = Array(store.items(in: collection, sort: .nameAscending).prefix(2))
         let removedIDs = removed.map(\.id)
@@ -273,7 +275,7 @@ struct DataUndoTests {
         let store = library.collections
         let home = try #require(store.libraries.first)
         let books = try ["a", "b"].map { try makeBookFolder(temporary, named: "book-\($0)") }
-        let collection = try #require(store.createCollection(name: "S", in: home, items: pendingItems(books)))
+        let collection = try #require(store.createCollection(name: "S", inLibraryID: home.id, items: pendingItems(books)))
         let removed = try #require(store.items(in: collection, sort: .nameAscending).first)
         let removedURL = URL(fileURLWithPath: removed.bookID)
         let stack = DataUndoStack()
@@ -294,9 +296,9 @@ struct DataUndoTests {
         let store = library.collections
         let home = try #require(store.libraries.first)
         let books = try ["a", "b", "c"].map { try makeBookFolder(temporary, named: "book-\($0)") }
-        let kept = try #require(store.createCollection(name: "Kept", in: home, items: pendingItems([books[0]])))
-        let gone = try #require(store.createCollection(name: "Gone", in: home, items: pendingItems([books[1]])))
-        let synced = try #require(store.createCollection(name: "Synced", in: home, items: pendingItems([books[2]])))
+        let kept = try #require(store.createCollection(name: "Kept", inLibraryID: home.id, items: pendingItems([books[0]])))
+        let gone = try #require(store.createCollection(name: "Gone", inLibraryID: home.id, items: pendingItems([books[1]])))
+        let synced = try #require(store.createCollection(name: "Synced", inLibraryID: home.id, items: pendingItems([books[2]])))
         let removed = [kept, gone, synced].flatMap { store.items(in: $0, sort: .nameAscending) }
         let stack = DataUndoStack()
 
@@ -327,8 +329,8 @@ struct DataUndoTests {
         let home = try #require(store.libraries.first)
         let other = try #require(store.createLibrary(name: "Other"))
         let books = try ["a", "b", "c"].map { try makeBookFolder(temporary, named: "book-\($0)") }
-        let kept = try #require(store.createCollection(name: "Kept", in: home, items: pendingItems([books[0], books[1]])))
-        let doomed = try #require(store.createCollection(name: "Doomed", in: other, items: pendingItems([books[2]])))
+        let kept = try #require(store.createCollection(name: "Kept", inLibraryID: home.id, items: pendingItems([books[0], books[1]])))
+        let doomed = try #require(store.createCollection(name: "Doomed", inLibraryID: other.id, items: pendingItems([books[2]])))
         let doomedID = doomed.id
         let removedItems = [
             try #require(store.items(in: kept, sort: .nameAscending).first),
@@ -341,7 +343,7 @@ struct DataUndoTests {
         steps.append(CollectionDeletionUndo(store: store, record: try #require(store.deleteRecording([doomed]))))
         stack.push(CompositeDataUndo(steps: steps))
         // その後で、削除したコレクションのグループも消す(取り消しの積み場所の外で)。
-        store.delete(other)
+        store.delete(libraryID: other.id)
 
         stack.undo()
         // 本は戻り(以前は全部戻せないと何も戻さなかった)、コレクションは理由つきで一覧に出る。
@@ -450,7 +452,7 @@ struct DataUndoTests {
         let store = library.collections
         let home = try #require(store.libraries.first)
         let gone = try makeBookFolder(temporary, named: "book-gone")
-        let collection = try #require(store.createCollection(name: "S", in: home, items: pendingItems([gone])))
+        let collection = try #require(store.createCollection(name: "S", inLibraryID: home.id, items: pendingItems([gone])))
         try FileManager.default.removeItem(at: gone)
         store.scheduleExistenceRefresh()
         await store.settleExistenceRefresh()

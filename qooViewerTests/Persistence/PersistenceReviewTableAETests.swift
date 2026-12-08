@@ -284,7 +284,7 @@ struct PersistenceReviewTableAETests {
         let url = try makeTwoPageFolderBook(temporary)
         let group = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
-        let collection = try #require(library.collections.createCollection(name: "Shelf", in: group, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
         let item = try #require(collection.items.first)
         let extractor = CollectionCoverExtractor(
             collectionStore: library.collections, coverStore: library.collectionCovers,
@@ -372,10 +372,11 @@ struct PersistenceReviewTableAETests {
         let created = try #require(library.collections.createLibrary(name: "架空のグループ"))
         #expect(await eventuallyHere { model.rows.contains { $0.title == "架空のグループ" } })
 
-        // 書く関数はすべて saveAndNotify(revision)と reload($libraries)を組で呼ぶ(CollectionStore.swift:784-785 ほか)ので、
+        // 書く関数はすべて saveAndNotify(revision)と reload($libraries)を組で呼ぶ(CollectionStore.createLibrary ほか)ので、
         // $libraries だけを出せるのは reload() を直に呼ぶときだけ。行の名前を保存も知らせもせずに変え、reload() で $libraries だけを出す。
         let revisionBefore = library.collections.revision
-        created.name = "架空のグループ 改"
+        // 窓口が返すのは値の写しなので、テストが自分の DB から行を引いて書く(2026-12-08、段 5e の決定 4 ―― 仕様 M7 の許した形)。
+        try library.context.libraryRowForTesting(created.id).name = "架空のグループ 改"
         library.collections.reload()
         #expect(library.collections.revision == revisionBefore)
         #expect(await eventuallyHere { model.rows.contains { $0.title == "架空のグループ 改" } })
@@ -392,7 +393,8 @@ struct PersistenceReviewTableAETests {
         let created = try #require(stores.collectionStore.createLibrary(name: "架空のグループ"))
         #expect(await eventuallyHere { homeMenu.directory.libraries.contains { $0.name == "架空のグループ" } })
         let revisionBefore = stores.collectionStore.revision
-        created.name = "架空のグループ 改"
+        // 上のテストと同じ(段 5e の決定 4)。
+        try harness.context.libraryRowForTesting(created.id).name = "架空のグループ 改"
         stores.collectionStore.reload()
         #expect(stores.collectionStore.revision == revisionBefore)
         #expect(await eventuallyHere { homeMenu.directory.libraries.contains { $0.name == "架空のグループ 改" } })
@@ -402,7 +404,7 @@ struct PersistenceReviewTableAETests {
         let bookURL = harness.temporary.file("book")
         try FixtureFolder.make(at: bookURL, pages: [.init("001.png", number: 1)])
         let pending = try #require(CollectionStore.makePendingItem(for: bookURL))
-        let collection = try #require(stores.collectionStore.createCollection(name: "Shelf", in: created, items: [pending]))
+        let collection = try #require(stores.collectionStore.createCollection(name: "Shelf", inLibraryID: created.id, items: [pending]))
         let bookID = try #require(collection.items.first?.bookID)
         #expect(await eventuallyHere { stores.metadataCorpusStore.collectionBookIDs == [bookID] })
         stores.collectionStore.delete(collection)

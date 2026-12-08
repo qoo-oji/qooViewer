@@ -26,7 +26,7 @@ struct LibraryFeatureToggleTests {
     private func register(_ url: URL, in library: InMemoryLibrary, collection name: String = "Shelf") throws -> CollectionItem {
         let shelf = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
-        let collection = try #require(library.collections.createCollection(name: name, in: shelf, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: name, inLibraryID: shelf.id, items: [pending]))
         return try #require(collection.items.first)
     }
 

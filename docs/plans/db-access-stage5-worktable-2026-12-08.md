@@ -10,7 +10,7 @@
 | 5b | ブックマーク | 実装した(下の §2) |
 | 5c | レイアウト | 実装した(下の §3) |
 | 5d | メタデータ | 実装した(下の §4) |
-| 5e | コレクション | ― |
+| 5e | コレクション | 5e-0・5e-L を実装した(下の §5)。5e-C・5e-I はこれから |
 | 5f | 同定の記録 | ― |
 
 ## 1. 5a 読書位置(確かめだけ)
@@ -252,3 +252,122 @@
   手放したメモリ内の DB へ書いたもの(5d の変更ではない)。利用者の判断で 5d の前の別のコミットで直した: `MetadataGenerator.stop()` が番号を進め、回は待ちから戻る
   たびに比べて止めた後は書かない。テストの `InMemoryLibrary.close()` が自分の上に作った生成を止める。もう 1 回は 1 本だけ外れた(`ReadingStateEntryTests` ――
   0.4 秒のまとめの保存を、重いときにテストが待つ間に過ぎる。時間に頼る形の既存のテスト。単独では通る)。利用者へ別に報告する。
+
+## 5. 5e コレクション
+
+### 5.1 洗い出し(読むだけのエージェント、2026-12-08)
+
+窓口(`CollectionStore`)の外へ `@Model`(`BookLibrary`・`BookCollection`・`CollectionItem`)を出す・受け取る口は、`@Published libraries` と約 55 の関数
+(読む口 18、書く口 4、行を受け取って読む口 16、行を受け取って書く口 17)。アプリで使われていない口が 4 つ(`syncReviewItems`・`isSyncFolderMissing`・
+`location(for:)`・`adoptRecord(for:)`)。窓口の外で行を受け取るアプリのファイルは約 30。
+
+- **窓口の外で行を直に書き換える所: アプリ 0**。テスト 2 か所(`PersistenceReviewTableAETests` ―― `$libraries` だけで作り直すことを固めるため名前を直に書く)。
+- **行の同一性に頼る所: 窓口の外に無い**(`ForEach` はすべて `id: \.id`、選択・ドラッグは UUID か URL。`ObjectIdentifier` は窓口の中だけ)。
+- **描き直しの契機**: ほぼすべての画面は `CollectionStore` を観測していて、窓口が書くたびに `revision` などの publish で描き直す。**例外が 1 種類**:
+  表紙の結果(`setCoverReady`・`setCoverStatus` の `isCoverResult`)では、並びの控え(`leadingItemsMemo`・`itemsMemo`・`collectionsMemo`・`itemCountMemo`)と
+  `cachedItemsByID` を捨てない(2026-10-05 の監査 B8 ―― 抽出 1 冊ごとに全冊を並べ直さない)。今は控えが生きた行なので、表紙の状態・比の変化はそのまま見える。
+  値の控えにすると、表紙ができても札(`CollectionTile`)と本のセル(`CollectionCoverThumbnail`)が「抽出中」のまま残る(R1 が壊れる)。**5e の設計の要**。
+- **同じ写しを続けて渡す所**: `setAutoFolder` → `setAutoFolderSyncs`(コレクションの設定・読み込み・ホームの作成と本の追加)、`setCoverAppearance` の後に同じ
+  ライブラリを読む(読み込み)、`createCollection` の戻りを続けて読む。値にすると 2 回目は古い写しになる → 書く口は渡された値の id 以外を読まない形にする。
+- **待ちの間に行を持ち続ける所**: ホームの作成(`WelcomeView.finishCreation` ―― 待つ間にライブラリが消えたときの振る舞いが決まっていない)、デバッグの口。
+  ほかの所は待った後に id で引き直している。
+- **全件を回る所(R9)**: 表紙の抽出の積み直し(`itemsAwaitingCover` ―― 全冊 × 状態 1 属性)、サイドパネルの木(表紙の 1 冊ごとに開いたコレクションの全冊、
+  コレクションごとに `items.count` で対多を丸ごと読む ―― 今からある負担)、コレクションの中の本体(`items.map(\.id)` を本体ごとに数回)、ホームメニューの写しの指紋、
+  見つからない本の確認、自動登録の走査。値を作り直すと 1 冊あたりの読み出しが 1〜3 回から約 8 回に増える → 窓口の中に「id → 値」の索引を 1 つ持ち、
+  全件を回る所には目的に絞った口を置く。
+- 窓口の中には値の控えの型が既にある(`LibrarySnapshot`・`CollectionSnapshot`・`ItemSnapshot` ―― 取り消し用)。行の型の静的な口(`BookLibrary.defaultName` など)は
+  窓口の外の `HomeMenuState` が使う。
+
+### 5.2 小段の分け方(依存の順)
+
+値の型はそれぞれ親の id を持つので、親を id で引く口が先に値を返している必要がある(画面の `collection.library`・`item.collection?.library` を置き換えるため)。
+
+| 小段 | 中身 | 大きさ |
+|---|---|---|
+| 5e-0 | 値の型 3 つと、行と値が共有する約束(表示名・表紙の見た目・同期・自動登録・表紙の状態)・静的な口の置き場所 | 小 |
+| 5e-L | ライブラリの口(`libraries`・引く・作る・名前・消す・表紙の見た目・固定) | アプリ約 18 ファイル |
+| 5e-C | コレクションの口(引く・並べる・作る・名前・消す・移す・同期・自動登録・見つからない本の確認)。`collection.items`・`.library` を口へ | アプリ約 20 ファイル、テストの関連を辿る所 約 145 行 |
+| 5e-I | 本の口(引く・並べる・先頭・本ごと・全件・追加・表紙・存在・ブックマーク・取り除く)と、控え・索引の作り直し | アプリ約 22 ファイル、生きた行に頼るテスト 約 38 |
+
+各小段は、残りの型が行のままでもコンパイルが通る。小段ごとにコミットの許可をもらう。
+
+### 5.3 決めてもらうこと(1 つずつ)
+
+1. 表紙の結果の新しさ(上の「設計の要」)。→ **決まった(2026-12-08、利用者 ―― A)**: 控えは並んだ本の id の列だけを持ち、値は窓口の中の「id → 値」の索引から引く。
+   表紙を書いたときは索引のその 1 冊だけを差し替える(並べ直さない ―― 監査 B8 のまま)。B(表紙の欄だけ別の辞書)・C(表紙のたびに控えを捨てる)は採らない。
+2. 書く口の引数(値で受けて窓口が id で引き直すか、`…ID:` で受けるか)。→ **決まった(2026-12-08、利用者 ―― A)**: 書く口は id で受け、窓口が毎回その id から今の行を引く
+   (5b の `delete(bookmarkID:)` と同じ形。古い写しの欄を読む余地を形の上で無くす)。
+3. ホームの作成で、待つ間にライブラリが消えたとき(仕様の表のマスとして)。→ **決まった(2026-12-08、利用者 ―― A)**: 作らずに、ビューアのお知らせで
+   「コレクショングループ“名前”が見つからないため、コレクションを作りませんでした」と知らせる(CLAUDE.md「断る入口は知らせる」)。テストを付ける。
+   実装の文言(レビュー R5eL-5 で照合): 既存の「コレクションがもう無いため、何も登録しませんでした」に揃えて「コレクショングループ「名前」がもう無いため、
+   コレクションを作りませんでした。」(英語 "The collection was not created because the collection group “%@” no longer exists.")。トーストなので日本語の
+   括りは「」(docs/09)。意味は決定どおり(作らずに、どのグループかを添えて知らせる)で、言い回しだけ既存の文に合わせた。
+4. 直の書き換えで `$libraries` だけを起こすテスト 2 つの固め直し。→ **決まった(2026-12-08、利用者 ―― A)**: テストが自分のメモリ内の DB からその行を id で直に
+   取り出して名前を書き換え、`reload()` を呼ぶ(仕様 M7 の許した形。5c の `ShelfCoverSeparationTests` と同じ。許可の残りはテストのぶん増える)。
+5. (レビュー R5eL-6 で見つかったマス)本を追加するパネルを開いている間に、作る先のグループが消えたとき。→ **決まった(2026-12-08、利用者 ―― A)**:
+   決定 3 と同じく、作らずに「コレクショングループ「名前」がもう無いため、コレクションを作りませんでした。」と知らせる(以前は作れずに「N 冊は既に
+   コレクションにありました」と事実と違う知らせが出た)。名前はパネルを開いたときの表示名(`AddBooksTarget.libraryName`)。テスト
+   `CollectionValueEntryTests.theAddBooksPanelRefusesAVanishedGroupWithANotice`(判断の部分 `WelcomeDropHandling.createCollection`。パネルの中の配線は段 10 の実機)。
+
+### 5.4 5e-0・5e-L の窓口の形(今 → 後)
+
+| 窓口の関数 | 今 | 後 |
+|---|---|---|
+| `libraries`(publish) | `[BookLibrary]` | `[BookLibraryValue]`(`reload()` が写し直す) |
+| `library(withID:)` | `BookLibrary?` | `BookLibraryValue?`(行は窓口の中の `libraryRow(withID:)`) |
+| `createLibrary(name:)` | `BookLibrary?` | `BookLibraryValue?` |
+| `rename(_ library:to:)`・`setCoverAppearance(_ library:…)`・`delete(_ library:)`・`deleteRecording(_ library:)` | 行 | `…(libraryID:…)`(決定 2。行を受ける形は窓口の中だけ) |
+| `setPinnedCollection(_:atStart:in:)` | 行 2 つ | `setPinnedCollection(collectionID:atStart:inLibraryID:)` |
+| `collections(in:sort:applyingPins:)`・`collections(in:sort:matching:)`・`pinnedFirst/LastCollection(in:)`・`hasCollectionNamed(_:in:excluding:)` | グループの行 | `…inLibraryID:`(コレクションは 5e-C まで行のまま) |
+| `createCollection(name:in:items:allowsEmpty:)`・`move(_:to:)`(1 つ・配列)・`canMove(_:to:)` | グループの行 | `…inLibraryID:`・`toLibraryID:`(引けなければ作らない・移さない) |
+| `hasLibraryNamed(_:excluding:)` | 行 | `hasLibraryNamed(_:excludingID:)` |
+| (新)`collections(inLibraryID:)`・`collectionCount(inLibraryID:)` | ― | 順不同の一覧・数(画面が行の対多 `collections` を辿らずに済むように) |
+| `BookLibrary.defaultName`・`allDefaultNames`・`legacyDefaultNames` | 行の型の静的な口 | `BookLibraryNames`(ホームメニューの写しが使う) |
+| (行)`BookCollection.libraryID` | ― | 行の関係 `library` を辿らずに id を読む(5e-C で値の欄になる) |
+
+値の型(Models/BookLibrary.swift): `BookLibraryValue`。表示名・塞ぐ名前・合流させる名前・表紙の見た目は、行と値が同じ約束(`BookLibraryFields`)と手順
+(`BookLibraryCoding`)を使う。
+
+### 5.5 5e-0・5e-L の変えた関数(触れる決まり・メインの負担)
+
+| 関数・型 | 触れる決まり | スレッド | ファイル I/O | 1 万件での読み出し・保存 |
+|---|---|---|---|---|
+| `libraries`・`library(withID:)`・`createLibrary`(値) | R14(値は写し) | メイン | なし | グループの数 × 11 属性(グループは数個〜数十。`reload()` のたび) |
+| 書く口(id で受ける) | 決定 2(今の行を引く) | メイン | なし | グループの全件から 1 つ引く(以前と同じ) |
+| `collections(inLibraryID:)`・`collectionCount(inLibraryID:)` | R9 | メイン | なし | 対多を 1 回読む(以前の画面の `library.collections` と同じ) |
+| ホームメニューの写しの指紋・サイドパネルの木・コレクションの一覧のメニュー | R9 | メイン | なし | 以前と同じ回数(並べた一覧を 1 回だけ引くように直した所がある) |
+| グループの設定の吹き出し | 決定 2・R14 | メイン | なし | 欄を組んで書くたびに今の値を 1 回引く(`current`) |
+| ホームの作成(`WelcomeDropHandling.createCollection`) | 決定 3(作る先が消えていたら作らずに知らせる) | メイン | なし | 1 回 |
+
+### 5.6 5e-L で済にした行の対応表
+
+| マス(D2) | 何が保証するか | 通る入口 | 根拠 |
+|---|---|---|---|
+| `HomeMenuState` | 構造(既定名は `BookLibraryNames`)。`コ: library` はホームメニューの写しの自分の関数 `library(withID:)` との名前の一致 | ― | 検査 |
+
+ほかの 5e-L で触ったファイルは、コレクション・本の行がまだ残るので 5e-C・5e-I で済にする。
+
+テストが以前の形を見分けるか:
+
+| テスト | 戻した形 | 結果 |
+|---|---|---|
+| `CollectionValueEntryTests.creatingIntoAVanishedGroupIsRefusedWithANotice` | 消えていても知らせない形 | 落ちた |
+| `CollectionValueEntryTests.librariesAreSnapshots` | 生きた行を返す形 | 試していない(戻すと型が変わりコンパイルできない) |
+| `CollectionValueEntryTests.writesTakeIDsAndActOnTheCurrentRow` | ― | 答えが同じことを見るテスト(名前もそう付けた) |
+
+既存のテストのうち、書いた後に前に取ったグループの欄を読んでいた所(既定名・並び・表紙の見た目・固定の指定 ―― `CollectionStoreTests`・`DataUndoTests`)は
+取り直す形にした。そのうち 2 か所(固定の指定が外れたことの確かめ)は、写しの古い値(もともと nil)で通ってしまうので、書いた直後に指定が入ったことを確かめる前提を
+足した。窓口の書く口では作れない行の形を作るテスト 5 か所(`CollectionStoreTests` 3・`PersistenceReviewTableAETests` 2)は、決定 4 の形
+(`ModelContext.libraryRowForTesting`)にした ―― 洗い出しが挙げたのは `PersistenceReviewTableAETests` の 2 か所で、`CollectionStoreTests` の 3 か所は
+コンパイルで見つかった同じ種類のもの。
+
+### 5.7 記述とコメントの突き合わせ(5e-L の実装の後)
+
+§5.4〜5.6 と、この差分で書いたコメント(`BookLibrary.swift`・`CollectionStore.swift` の id で受ける口・`LibrarySettingsPopover.current`・
+`WelcomeDropHandling.createCollection`・テストの口 `StoredRowsForTesting.swift`)を最終の差分と突き合わせた。
+レビュー(R5eL-3・5・7)で、この突き合わせが漏らしたもの ―― 差し込んだ関数の上に前からの doc コメントが残った 2 か所、もう無い引数の説明、決定 3 の文言の
+食い違い ―― が見つかった(古い関数名を grep しただけで、差し込んだ所の前後と決定の行を読み直していなかった)。手順を足し(計画 §9.1)、
+`scripts/dev/check-moved-doc-comments.py` を通して 0 件、決定 1〜4 の行と実装を並べて照合した(決定 3 の言い回しを §5.3 に書き足した)。
+
+- 確かめ: 警告=エラーの `build-for-testing` が通る。全体のテスト(`SheetDisappearanceTests` を除く)通過 2,692・失敗 0・既知の問題 1(レビューの直しの後)。
+  `check-all.sh` が通る。`scripts/dev/check-moved-doc-comments.py` は 0 件。直のアクセスの検査: 許可の残り 276 → 267 行(テストの口のぶん 3 行増えた)。

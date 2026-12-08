@@ -198,7 +198,7 @@ struct CollectionAutoFolderScanTests {
         // `#require` の中に `#require` を入れると、マクロが再帰的に展開されて通らない。
         let seedItem = try #require(CollectionStore.makePendingItem(for: seed))
         let collection = try #require(
-            harness.library.collections.createCollection(name: "Shelf", in: library, items: [seedItem])
+            harness.library.collections.createCollection(name: "Shelf", inLibraryID: library.id, items: [seedItem])
         )
         harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
         #expect(await harness.folderAccess.add(url: shelf).coversFolder)
@@ -235,7 +235,7 @@ struct CollectionAutoFolderScanTests {
         let library = try #require(harness.library.collections.libraries.first)
         let seedItem = try #require(CollectionStore.makePendingItem(for: seed))
         let collection = try #require(
-            harness.library.collections.createCollection(name: "Shelf", in: library, items: [seedItem])
+            harness.library.collections.createCollection(name: "Shelf", inLibraryID: library.id, items: [seedItem])
         )
         harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
         #expect(await harness.folderAccess.add(url: shelf).coversFolder)
@@ -265,7 +265,7 @@ struct CollectionAutoFolderScanTests {
         let library = try #require(harness.library.collections.libraries.first)
         let seedItem = try #require(CollectionStore.makePendingItem(for: seed))
         let collection = try #require(
-            harness.library.collections.createCollection(name: "Shelf", in: library, items: [seedItem])
+            harness.library.collections.createCollection(name: "Shelf", inLibraryID: library.id, items: [seedItem])
         )
         harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
         #expect(await harness.folderAccess.add(url: shelf).coversFolder)
@@ -292,7 +292,7 @@ struct CollectionAutoFolderScanTests {
         // `#require` の中に `#require` を入れると、マクロが再帰的に展開されて通らない。
         let seedItem = try #require(CollectionStore.makePendingItem(for: seed))
         let collection = try #require(
-            harness.library.collections.createCollection(name: "Shelf", in: library, items: [seedItem])
+            harness.library.collections.createCollection(name: "Shelf", inLibraryID: library.id, items: [seedItem])
         )
         harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
         try writeArchive(shelf.appendingPathComponent("01.cbz"), number: 2, modifiedAgo: 60)
@@ -336,7 +336,7 @@ struct CollectionAutoFolderScanTests {
         let library = try #require(harness.library.collections.libraries.first)
         let seed = try #require(CollectionStore.makePendingItem(for: first))
         let collection = try #require(
-            harness.library.collections.createCollection(name: "Shelf", in: library, items: [seed])
+            harness.library.collections.createCollection(name: "Shelf", inLibraryID: library.id, items: [seed])
         )
         harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.prepared(shelf, registeringIn: nil).folder, for: collection)
         harness.library.collections.setAutoFolderSyncs(true, for: collection)
@@ -399,7 +399,7 @@ struct CollectionAutoFolderScanTests {
         let group = try #require(store.libraries.first)
         let loosePending = try #require(CollectionStore.makePendingItem(for: loose))
         let keptPending = try #require(CollectionStore.makePendingItem(for: kept))
-        let plain = try #require(store.createCollection(name: "Plain", in: group, items: [loosePending, keptPending]))
+        let plain = try #require(store.createCollection(name: "Plain", inLibraryID: group.id, items: [loosePending, keptPending]))
         #expect(!store.hasItemsToReview)
 
         try FileManager.default.removeItem(at: first)

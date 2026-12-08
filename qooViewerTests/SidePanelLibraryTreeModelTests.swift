@@ -49,7 +49,7 @@ struct SidePanelLibraryTreeModelTests {
         let shelf = try #require(library.collections.libraries.first)
         let first = try #require(CollectionStore.makePendingItem(for: try makeBookFolder(temporary, named: "b-book")))
         let second = try #require(CollectionStore.makePendingItem(for: try makeBookFolder(temporary, named: "a-book")))
-        let collection = try #require(library.collections.createCollection(name: "Shelf", in: shelf, items: [first, second]))
+        let collection = try #require(library.collections.createCollection(name: "Shelf", inLibraryID: shelf.id, items: [first, second]))
 
         let model = SidePanelLibraryTreeModel()
         model.attach(to: library.collections, inputs: inputs())

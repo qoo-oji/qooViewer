@@ -249,7 +249,7 @@ struct PersistenceReviewTableC1Tests {
         // 識別子を持たずに登録した本(以前の版の登録・保存データの読み込みで作られた形)。
         let group = try #require(env.library.collections.libraries.first)
         let pending = CollectionStore.PendingItem(url: book, bookmarkData: Data([1, 2, 3]), title: "book", identifier: nil)
-        let collection = try #require(env.library.collections.createCollection(name: "Shelf", in: group, items: [pending]))
+        let collection = try #require(env.library.collections.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
         #expect(env.library.fileRecords.node(forPath: book.path) == nil)
         env.preferences.libraryFeatureEnabled = enabled
         env.library.collections.setLibraryFeatureEnabled(enabled)
@@ -464,7 +464,7 @@ struct PersistenceReviewTableC1Tests {
         try Data("x".utf8).write(to: book)
         let group = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: book))
-        let collection = try #require(library.collections.createCollection(name: "手元の棚", in: group, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: "手元の棚", inLibraryID: group.id, items: [pending]))
         let groupsBefore = library.collections.libraries.map(\.id)
 
         for policy in [LibraryImportExportService.ImportPolicy.merge, .overwrite] {
@@ -521,7 +521,7 @@ struct PersistenceReviewTableC1Tests {
             pendings.append(try #require(CollectionStore.makePendingItem(for: folder)))
         }
         try library.context.save()
-        let collection = try #require(library.collections.createCollection(name: "棚", in: group, items: pendings))
+        let collection = try #require(library.collections.createCollection(name: "棚", inLibraryID: group.id, items: pendings))
 
         let swept = await NonBookFolderSweeper.sweep(savedData: library.savedData)
 

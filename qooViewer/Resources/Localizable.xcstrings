@@ -2156,6 +2156,16 @@
         }
       }
     },
+    "The collection was not created because the collection group “%@” no longer exists." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクショングループ「%@」がもう無いため、コレクションを作りませんでした。"
+          }
+        }
+      }
+    },
     "The collection group no longer exists" : {
       "localizations" : {
         "en" : {

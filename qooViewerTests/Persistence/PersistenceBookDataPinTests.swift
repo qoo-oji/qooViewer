@@ -28,7 +28,7 @@ struct PersistenceBookDataPinTests {
         _ = library.metadata.upsert(bookID: url.path, author: "A", title: "T", series: "", seriesIndex: "", anchors: .probe(url))
         let group = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
-        let collection = try #require(library.collections.createCollection(name: "Series", in: group, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: "Series", inLibraryID: group.id, items: [pending]))
         library.fileRecords.register(FileRegistration.Facts(path: url.path, isDirectory: true, bookmark: nil, node: nil))
         return collection
     }
@@ -143,7 +143,7 @@ struct PersistenceBookDataPinTests {
             pendings.append(try #require(CollectionStore.makePendingItem(for: url)))
         }
         try library.context.save()
-        let collection = try #require(library.collections.createCollection(name: "All", in: group, items: pendings))
+        let collection = try #require(library.collections.createCollection(name: "All", inLibraryID: group.id, items: pendings))
 
         library.readingStates.pruneIfNeeded(maxTrackedBooks: 2, excludingBookIDs: [])
 
@@ -376,8 +376,8 @@ struct PersistenceBookDataPinTests {
         let start = store.revision
 
         let pending = try #require(CollectionStore.makePendingItem(for: url))
-        let collection = try #require(store.createCollection(name: "Shelf", in: group, items: [pending]))
-        #expect(store.collections(in: group, sort: .nameAscending).map(\.id) == [collection.id])
+        let collection = try #require(store.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
+        #expect(store.collections(inLibraryID: group.id, sort: .nameAscending).map(\.id) == [collection.id])
         #expect(store.allRegisteredBookIDs().contains(url.path))
         #expect(store.revision != start)
         let afterCreate = store.revision

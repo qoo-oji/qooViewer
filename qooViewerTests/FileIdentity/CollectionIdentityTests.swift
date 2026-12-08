@@ -27,7 +27,7 @@ struct CollectionIdentityTests {
 
         let pending = try #require(CollectionStore.makePendingItem(for: link.appendingPathComponent("book.cbz")))
         let target = try #require(library.collections.libraries.first)
-        let collection = try #require(library.collections.createCollection(name: "Series", in: target, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
         #expect(collection.items.map(\.bookID) == [book.path])
         #expect(library.fileRecords.record(forPath: book.path) != nil)
 
@@ -77,7 +77,7 @@ struct CollectionIdentityTests {
         // 確かめた材料を持たない材料(保存データの読み込み・登録済みの行の引き継ぎと同じ形)。
         let pending = CollectionStore.PendingItem(url: book, bookmarkData: bookmark, title: "book", identifier: nil)
         let target = try #require(library.collections.libraries.first)
-        let collection = try #require(library.collections.createCollection(name: "Series", in: target, items: [pending]))
+        let collection = try #require(library.collections.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
         let record = try #require(library.fileRecords.record(forPath: book.path))
         #expect(record.bookmarkData == bookmark)
         #expect(!record.isDirectory)
@@ -99,7 +99,7 @@ struct CollectionIdentityTests {
         try write(book)
         let pending = try #require(CollectionStore.makePendingItem(for: book))
         let target = try #require(stores.collectionStore.libraries.first)
-        let collection = try #require(stores.collectionStore.createCollection(name: "Series", in: target, items: [pending]))
+        let collection = try #require(stores.collectionStore.createCollection(name: "Series", inLibraryID: target.id, items: [pending]))
         await stores.collectionStore.settleExistenceRefresh()
 
         let renamed = shelf.appendingPathComponent("after.cbz")

@@ -201,7 +201,7 @@ struct WelcomeDropHandlingTests {
         let shelfLibrary = try #require(harness.library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: seed))
         let collection = try #require(
-            harness.library.collections.createCollection(name: "Shelf", in: shelfLibrary, items: [pending])
+            harness.library.collections.createCollection(name: "Shelf", inLibraryID: shelfLibrary.id, items: [pending])
         )
         let shelf = try temporary.directory("more")
         let shelfBook = shelf.appendingPathComponent("02.cbz")
@@ -267,8 +267,8 @@ extension WelcomeDropHandlingTests {
         // `#require` の中に `#require` を入れると、マクロが再帰的に展開されて通らない。
         let bookItem = try #require(CollectionStore.makePendingItem(for: book))
         let otherItem = try #require(CollectionStore.makePendingItem(for: other))
-        let source = try #require(store.createCollection(name: "A", in: group, items: [bookItem]))
-        let target = try #require(store.createCollection(name: "B", in: group, items: [otherItem]))
+        let source = try #require(store.createCollection(name: "A", inLibraryID: group.id, items: [bookItem]))
+        let target = try #require(store.createCollection(name: "B", inLibraryID: group.id, items: [otherItem]))
         let locale = harness.preferences.effectiveLocale
 
         // 呼び出しは #expect の外で: 中に置くと、マクロが閉包を Sendable でない引数として渡し直して警告になる。
@@ -300,7 +300,7 @@ extension WelcomeDropHandlingTests {
         let shelfLibrary = try #require(harness.library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: seed))
         let collection = try #require(
-            harness.library.collections.createCollection(name: "Shelf", in: shelfLibrary, items: [pending])
+            harness.library.collections.createCollection(name: "Shelf", inLibraryID: shelfLibrary.id, items: [pending])
         )
         let locale = harness.preferences.effectiveLocale
         let received = MessageBox()
@@ -312,7 +312,7 @@ extension WelcomeDropHandlingTests {
 
         // 以前は一覧へのドロップと同じく、名前を訊く作成待ちへ回っていた。
         #expect(harness.state.pendingCreations.isEmpty)
-        #expect(harness.library.collections.collections(in: shelfLibrary, sort: .nameAscending, matching: nil).isEmpty)
+        #expect(harness.library.collections.collections(inLibraryID: shelfLibrary.id, sort: .nameAscending, matching: nil).isEmpty)
         #expect(received.messages == [WelcomeDropHandling.collectionGoneMessage(locale: locale)])
     }
 }

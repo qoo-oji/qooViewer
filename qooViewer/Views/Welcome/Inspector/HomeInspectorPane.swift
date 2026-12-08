@@ -181,7 +181,8 @@ struct HomeInspectorPane: View {
                 HomeInspectorMessage(systemImage: nil, text: String(localized: "No Selection", language: locale))
             }
         case .collection(let id):
-            if let collection = collectionStore.collection(withID: id), let library = collection.library {
+            if let collection = collectionStore.collection(withID: id),
+               let library = collection.libraryID.flatMap({ collectionStore.library(withID: $0) }) {
                 HomeInspectorScroll {
                     HomeInspectorCollectionView(collection: collection, library: library, width: width, home: home)
                 }
@@ -364,7 +365,7 @@ private struct HomeInspectorPlainItemView: View {
 /// ライブラリの一覧で選んだコレクション 1 つ(札の絵・名前・冊数・情報)。
 private struct HomeInspectorCollectionView: View {
     let collection: BookCollection
-    let library: BookLibrary
+    let library: BookLibraryValue
     let width: CGFloat
     let home: WelcomeLibraryState
 

@@ -49,7 +49,7 @@ struct WelcomeView: View {
     /// いま見ているライブラリ。保存されていたidの実体が無ければ先頭へ読み替える
     /// (別のウインドウで削除された場合。ライブラリは必ず1つ以上ある ――
     /// CollectionStore.ensureDefaultLibrary)。
-    private var library: BookLibrary? {
+    private var library: BookLibraryValue? {
         // ライブラリ機能がOFFの間は引かない(名前を訊くシートも出さない)。
         guard state.isLibraryFeatureEnabled else { return nil }
         return WelcomeDropHandling.resolvedLibrary(state: state, collectionStore: collectionStore)
@@ -219,7 +219,7 @@ struct WelcomeView: View {
 
     /// 名前を訊くシートの先頭の作成が作る先のライブラリ: ファイルブラウザのサブメニューで選んだライブラリ
     /// (PendingCollectionCreation.libraryID)、無ければ選んでいるライブラリ。ライブラリ機能が OFF なら無い(`library` が nil)。
-    private var pendingCreationLibrary: BookLibrary? {
+    private var pendingCreationLibrary: BookLibraryValue? {
         guard let creation = state.pendingCreations.first, state.isLibraryFeatureEnabled else { return nil }
         return creation.libraryID.flatMap { collectionStore.library(withID: $0) } ?? library
     }
@@ -230,7 +230,7 @@ struct WelcomeView: View {
             CollectionNameSheet(
                 kind: .newCollection,
                 initialName: creation.defaultName,
-                isDuplicate: { collectionStore.hasCollectionNamed($0, in: library) },
+                isDuplicate: { collectionStore.hasCollectionNamed($0, inLibraryID: library.id) },
                 autoFolder: .init(initial: creation.autoFolder),
                 onCommit: { name, autoFolder in
                     finishCreation(creation, name: name, autoFolder: autoFolder, in: library)
@@ -248,7 +248,7 @@ struct WelcomeView: View {
     /// - Parameter autoFolder: シートで選ばれた自動登録フォルダ(未選択ならnil)。
     private func finishCreation(
         _ creation: WelcomeLibraryState.PendingCollectionCreation, name: String,
-        autoFolder: URL?, in library: BookLibrary
+        autoFolder: URL?, in library: BookLibraryValue
     ) {
         dropFirstPendingCreation()
         let order = preferences.siblingBookOrder
@@ -325,14 +325,19 @@ struct WelcomeView: View {
                 presentAddBooks(
                     .init(
                         collectionID: nil, name: name, libraryID: library.id,
+                        libraryName: library.displayName(language: preferences.effectiveLocale),
                         autoFolder: canonicalFolder
                     )
                 )
                 return
             }
-            guard let created = collectionStore.createCollection(
-                name: name, in: library, items: pending
-            ) else { return }
+            // 作る先のグループは id で今の行を引く(2026-12-08、段 5e)。名前を確定してから作るまでの待ち(走査・ブックマーク作り)の間に
+            // 消えていたら、作らずに知らせる(段 5e の決定 3 ―― CLAUDE.md「断る入口は知らせる」。以前は待つ前に取った行に作っていた)。
+            let outcome = WelcomeDropHandling.createCollection(
+                named: name, inLibraryID: library.id, libraryName: library.displayName(language: preferences.effectiveLocale),
+                items: pending, store: collectionStore, locale: preferences.effectiveLocale)
+            if let notice = outcome.notice { appState?.postViewerNotice(notice) }
+            guard let created = outcome.collection else { return }
             coverExtractor.enqueue(collectionStore.items(in: created, sort: .dateAddedAscending))
             if let autoFolder, let canonicalFolder {
                 collectionStore.setAutoFolder(canonicalFolder, for: created)
@@ -385,7 +390,7 @@ enum WelcomeDropHandling {
     /// CollectionStore.ensureDefaultLibrary)。
     static func resolvedLibrary(
         state: WelcomeLibraryState, collectionStore: CollectionStore
-    ) -> BookLibrary? {
+    ) -> BookLibraryValue? {
         state.selectedLibraryID.flatMap { collectionStore.library(withID: $0) }
             ?? collectionStore.libraries.first
     }
@@ -587,6 +592,20 @@ enum WelcomeDropHandling {
             localized: "Nothing was added. Archives, PDF and EPUB files, and folders of images can be used as books.",
             language: locale
         )
+    }
+
+    /// 名前を確定したコレクションを作る(ホームの「＋」・ドロップからの作成 ―― `WelcomeView.finishCreation` の待ちの後)。作る先のグループは
+    /// id で今の行を引き、名前を確定してから作るまでの待ち(走査・ブックマーク作り)の間に消えていたら、作らずに知らせの文を返す
+    /// (2026-12-08、保存データの読み書きの共通化の段 5e の決定 3 ―― CLAUDE.md「断る入口は知らせる」。以前は待つ前に取った行に作っていた)。
+    /// 名前の重なりなど、ほかの理由で作れなかったときは今までどおり何も返さない。
+    /// グループは id と表示名で受ける(本を追加するパネルは、開いたときのグループの id と表示名しか持たない ―― レビュー R5eL-6)。
+    static func createCollection(
+        named name: String, inLibraryID libraryID: UUID, libraryName: String, items: [CollectionStore.PendingItem],
+        store: CollectionStore, locale: Locale
+    ) -> (collection: BookCollection?, notice: String?) {
+        if let created = store.createCollection(name: name, inLibraryID: libraryID, items: items) { return (created, nil) }
+        guard store.library(withID: libraryID) == nil else { return (nil, nil) }
+        return (nil, CollectionStore.libraryMissingForCreationMessage(libraryName: libraryName, locale: locale))
     }
 
     /// 足す先のコレクションがもう無い(別のウインドウで消された。監査 H-9)。

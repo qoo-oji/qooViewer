@@ -33,7 +33,7 @@ import SwiftUI
 ///
 /// ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md)。
 struct LibrarySettingsPopover: View {
-    let library: BookLibrary
+    let library: BookLibraryValue
 
     @EnvironmentObject private var collectionStore: CollectionStore
     @Environment(\.locale) private var locale
@@ -43,12 +43,12 @@ struct LibrarySettingsPopover: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Collection Group Settings")
                     .font(.headline)
-                Text(library.displayName(language: locale))
+                Text(current.displayName(language: locale))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(library.displayName(language: locale))
+                    .help(current.displayName(language: locale))
                     .frame(maxWidth: 240, alignment: .leading)
             }
 
@@ -70,7 +70,7 @@ struct LibrarySettingsPopover: View {
                     Text("Add Margins").tag(CoverFit.pad)
                     // 正方形の枠では選べないので出さない(CoverFit.byOrientation)。淡色にしたかったが、`.radioGroup` の
                     // 選択肢 1 つだけに付けた `.disabled` は効かない(描画を画素で比べて確かめた、2026-09-24)。
-                    if CoverFit.allowsByOrientation(frameAspect: library.coverAspectRatio.value) {
+                    if CoverFit.allowsByOrientation(frameAspect: current.coverAspectRatio.value) {
                         Text("By Orientation").tag(CoverFit.byOrientation)
                     }
                 } label: {
@@ -88,7 +88,7 @@ struct LibrarySettingsPopover: View {
                 }
             }
             // 余白を付けて収める間は何も切らない(CoverFit)。
-            .disabled(library.coverFit == .pad)
+            .disabled(current.coverFit == .pad)
 
             // コレクションが1つも無いライブラリでは、選ぶ先が「指定なし」しか無いので節ごと
             // 出さない(空のメニューを開けても意味が無い)。
@@ -96,11 +96,11 @@ struct LibrarySettingsPopover: View {
                 Divider()
                 pinGroup(
                     "Always First", selection: pinnedSelection(atStart: true),
-                    excluding: library.pinnedLastCollectionID
+                    excluding: current.pinnedLastCollectionID
                 )
                 pinGroup(
                     "Always Last", selection: pinnedSelection(atStart: false),
-                    excluding: library.pinnedFirstCollectionID
+                    excluding: current.pinnedFirstCollectionID
                 )
             }
         }
@@ -140,11 +140,11 @@ struct LibrarySettingsPopover: View {
         }
     }
 
-    /// 候補に出すコレクション(名前順)。**CollectionStore.collections(in:sort:)は通さない**
+    /// 候補に出すコレクション(名前順)。**CollectionStore.collections(inLibraryID:sort:)は通さない**
     /// ―― あちらは指定したコレクションを端へ出す(それがこの設定の効果そのもの)ので、
     /// 選ぶための一覧としては読みにくくなる。ここは常に名前順のまま。
     private var sortedCollections: [BookCollection] {
-        library.collections.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        collectionStore.collections(inLibraryID: library.id).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// 見出しを**上に**置いた設定1つぶん。
@@ -165,14 +165,19 @@ struct LibrarySettingsPopover: View {
         }
     }
 
+    /// 今のグループの値(段 5e ―― 受け取った `library` は親が組んだ時点の写しなので、欄を読むときは毎回窓口から引き直す。古い写しの欄を
+    /// 混ぜて書くと直前に変えたほかの欄を戻し、古い写しで描くと選んだ形がすぐ表示に出ない ―― 以前は行そのものだったので、どちらも
+    /// その場で新しかった。本体の表示もこれを読む ―― レビュー R5eL-4)。引けなければ受け取った写し。`library` からは id だけを使う。
+    private var current: BookLibraryValue { collectionStore.library(withID: library.id) ?? library }
+
     /// DBが唯一の持ち主なので`@State`には写さず毎回読む(ExportCoverPickerContentの
     /// cropAnchorSelectionと同じ形)。別のウインドウが変えても次の描画で揃う。
     private var aspectRatioSelection: Binding<CoverAspectRatio> {
         Binding(
-            get: { library.coverAspectRatio },
+            get: { current.coverAspectRatio },
             set: {
                 collectionStore.setCoverAppearance(
-                    library, aspectRatio: $0, anchor: library.coverCropAnchor, fit: library.coverFit
+                    libraryID: library.id, aspectRatio: $0, anchor: current.coverCropAnchor, fit: current.coverFit
                 )
             }
         )
@@ -184,22 +189,22 @@ struct LibrarySettingsPopover: View {
         Binding(
             get: {
                 atStart
-                    ? collectionStore.pinnedFirstCollection(in: library)?.id
-                    : collectionStore.pinnedLastCollection(in: library)?.id
+                    ? collectionStore.pinnedFirstCollection(inLibraryID: library.id)?.id
+                    : collectionStore.pinnedLastCollection(inLibraryID: library.id)?.id
             },
             set: { id in
                 let collection = id.flatMap { collectionStore.collection(withID: $0) }
-                collectionStore.setPinnedCollection(collection, atStart: atStart, in: library)
+                collectionStore.setPinnedCollection(collectionID: collection?.id, atStart: atStart, inLibraryID: library.id)
             }
         )
     }
 
     private var cropAnchorSelection: Binding<CoverCropAnchor> {
         Binding(
-            get: { library.coverCropAnchor },
+            get: { current.coverCropAnchor },
             set: {
                 collectionStore.setCoverAppearance(
-                    library, aspectRatio: library.coverAspectRatio, anchor: $0, fit: library.coverFit
+                    libraryID: library.id, aspectRatio: current.coverAspectRatio, anchor: $0, fit: current.coverFit
                 )
             }
         )
@@ -207,10 +212,10 @@ struct LibrarySettingsPopover: View {
 
     private var fitSelection: Binding<CoverFit> {
         Binding(
-            get: { library.coverFit },
+            get: { current.coverFit },
             set: {
                 collectionStore.setCoverAppearance(
-                    library, aspectRatio: library.coverAspectRatio, anchor: library.coverCropAnchor, fit: $0
+                    libraryID: library.id, aspectRatio: current.coverAspectRatio, anchor: current.coverCropAnchor, fit: $0
                 )
             }
         )
