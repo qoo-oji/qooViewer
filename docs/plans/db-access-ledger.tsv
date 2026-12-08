@@ -1128,8 +1128,8 @@ D:D-48	`StoreSchemaGuard` の世代の読み書き(呼び出しは QooViewerApp.
 D:D-49	`AppPreferences.keys(.layout)` が固定の保存先のキーを `BookExportFormat.fixedFolder.defaultsKeys` で取る(BookExportFormat.swift:85) | 初期設定に戻すとき、ほかの持ち主(`LastUsedFolderMemory`)のキーを消す | 登録表(M4)の「初期設定に戻す」	未	
 D:D-29	`StoreHintMigration`(StoreHintMigration.swift:94-95) | 起動前に別のコンテナで開いて写す | **そのまま**(範囲外 ―― §2)	未	
 D:D-30	`QooViewerApp` のコンテナの作成・復旧(:212・264)と `ResetDataSettingsView` | ストアを作る・ファイルごと消す | **そのまま**(範囲外 ―― §2)	未	
-D2:App/AppStores.swift	― | コ: collection, items / 記: record	未	
-D2:App/DebugControlPort.swift	― | ブ: bookmarks, rename / メ: metadata / コ: bookmarkData, cachedLocation, createLibrary, item, items, move, remove, rename, setAutoFolder / 記: record	未	
+D2:App/AppStores.swift	― | コ: collection, items / 記: record	済	check-persistence-access.sh
+D2:App/DebugControlPort.swift	― | ブ: bookmarks, rename / メ: metadata / コ: bookmarkData, cachedLocation, createLibrary, item, items, move, remove, rename, setAutoFolder / 記: record	済	check-persistence-access.sh
 D2:App/HomeMenuCommands.swift	― | コ: collection, createLibrary, delete, library, move, remove	済	check-persistence-access.sh
 D2:App/QooViewerApp.swift	BookCollection×1 BookLayoutSettings×1 BookLibrary×1 BookMetadata×1 BookReadingState×1 Bookmark×2 CollectionItem×1 FileRecord×1 PageLayoutOverride×1 PageRotationOverride×1 | ブ: bookmarks / コ: item, items	未	
 D2:Models/BookLibrary.swift	― | コ: library	済	check-persistence-access.sh
@@ -1141,14 +1141,14 @@ D2:Services/CollectionCoverExtractor.swift	CollectionItem×4 | レ: bookLayoutSe
 D2:Services/ComicInfoXML.swift	Bookmark×2 | ―	済	check-persistence-access.sh
 D2:Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	― | レ: bookLayoutSettings / コ: coverRevision, item, items, remove	済	check-persistence-access.sh
 D2:Services/LibraryDataPruner.swift	BookReadingState×2 | ―	該当しない	ファイルが無い(段 2 で読書位置の窓口 ReadingStateStore へ移して消した。2026-12-08、段 5e-I のレビュー R5eI-4 で済から直した)
-D2:Services/LibraryImportExportService.swift	BookCollection×2 BookLibrary×3 BookReadingState×4 | ブ: bookmarks, delete / メ: allMetadata, metadata / レ: bookLayoutSettings, pageOverrides / コ: createLibrary, delete, item, items, pinnedFirstCollection, pinnedLastCollection, setAutoFolder, setAutoFolderSyncs / 記: register	未	(一部: 済の部分はコレクション・ブックマーク・レイアウト・メタデータ・読書位置の窓口 ―― check-persistence-access.sh, LibraryImportTests.swift.collectionsAreImportedWholesale)(足りない: 記: register ―― 同定の記録の窓口は 5f。2026-12-08、段 5e-I のレビュー R5eI-3 で済から戻した)
+D2:Services/LibraryImportExportService.swift	BookCollection×2 BookLibrary×3 BookReadingState×4 | ブ: bookmarks, delete / メ: allMetadata, metadata / レ: bookLayoutSettings, pageOverrides / コ: createLibrary, delete, item, items, pinnedFirstCollection, pinnedLastCollection, setAutoFolder, setAutoFolderSyncs / 記: register	済	check-persistence-access.sh; LibraryImportTests.swift.collectionsAreImportedWholesale
 D2:Services/LibraryJSONSchema.swift	BookMetadata×2 | ―	済	check-persistence-access.sh; LibraryImportTests.swift.metadataLockRoundTrips
 D2:Services/QooMeta/BookMetadataRecord.swift	BookMetadata×4 | ―	済	check-persistence-access.sh; MetadataValueEntryTests.swift.narrowAccessorsAgreeWithTheValue
 D2:Services/QooMeta/MetadataDraftStore.swift	― | メ: metadata	済	check-persistence-access.sh; MetadataDraftStoreTests.swift.draftsMoveIntoTheDatabase
 D2:Services/QooMeta/MetadataRulesStore.swift	BookMetadata×3 | ―	済	check-persistence-access.sh
 D2:Services/QooMeta/QooMetaLocalization.swift	BookMetadata×1 | ―	済	check-persistence-access.sh
 D2:Services/StoredBookLocator.swift	― | ブ: bookmarks	済	check-persistence-access.sh
-D2:ViewModels/AppState.swift	Bookmark×4 | コ: bookmarkData, item, remove / 記: record, register	未	
+D2:ViewModels/AppState.swift	Bookmark×4 | コ: bookmarkData, item, remove / 記: record, register	済	check-persistence-access.sh; PersistenceReviewTableBTests.swift.openingACollectedBookBackfillsTheRecordNotTheRow; PersistenceReviewTableBTests.swift.openingAReplacedBookRewritesTheRecord
 D2:ViewModels/BookDataDeletion.swift	― | ブ: delete	該当しない	ファイルが無い(段 4 で本ごとの保存データの窓口 BookSavedData へ移して消した。2026-12-08、段 5e-I のレビュー R5eI-4 の検査で見つけて済から直した)
 D2:ViewModels/BookExportViewModel.swift	BookLayoutSettings×1 BookMetadata×1 | ブ: bookmarks / メ: metadata / レ: bookLayoutSettings, pageOverrides	済	check-persistence-access.sh; MetadataValueEntryTests.swift.exportRowsAndTitlesGiveTheSameAnswers; BookExportViewModelTests.swift.seededTitlesFollowTheMetadataUntilEdited
 D2:ViewModels/BookLayoutEditorViewModel.swift	Bookmark×3 | レ: bookLayoutSettings, pageOverrides	済	check-persistence-access.sh; LayoutValueEntryTests.swift.valuesAreSnapshots; BookmarkEntryTests.swift.aRenameReachesTheViewerAndTheMenuListAsNewValues
@@ -1172,17 +1172,17 @@ D2:Views/AccessPermissionsSettingsView.swift	― | コ: remove	済	check-persist
 D2:Views/AutoRename/AutoRenameSettingsWindow.swift	― | コ: items	済	check-persistence-access.sh
 D2:Views/BookmarkListView.swift	Bookmark×10 | ブ: bookmarks, rename / レ: bookLayoutSettings	済	check-persistence-access.sh; LayoutValueEntryTests.swift.valuesAreSnapshots; BookmarkEntryTests.swift.aRenameReachesTheViewerAndTheMenuListAsNewValues
 D2:Views/BulkRenameBookmarksSheet.swift	Bookmark×12 | ブ: bookmarks, rename, renameBookmarks / レ: bookLayoutSettings, pageOverrides	済	check-persistence-access.sh; LayoutValueEntryTests.swift.valuesAreSnapshots; BookmarkEntryTests.swift.aRenameReachesTheViewerAndTheMenuListAsNewValues
-D2:Views/ContentView.swift	BookReadingState×1 Bookmark×4 | ブ: bookmarks, rename / コ: collection, items, location, move, remove, rename / 記: record	未	
+D2:Views/ContentView.swift	BookReadingState×1 Bookmark×4 | ブ: bookmarks, rename / コ: collection, items, location, move, remove, rename / 記: record	済	check-persistence-access.sh
 D2:Views/FileBrowser/FileBrowserActions.swift	― | ブ: rename / コ: item, items, location, move, remove, rename	済	check-persistence-access.sh
 D2:Views/FileBrowser/FileBrowserAutoRenameActions.swift	― | コ: item	済	check-persistence-access.sh
 D2:Views/FileBrowser/FileBrowserLibraryActions.swift	― | コ: item	済	check-persistence-access.sh
 D2:Views/FileBrowser/FileBrowserPane.swift	― | コ: move	済	check-persistence-access.sh
 D2:Views/FileBrowser/FileBrowserSecretFolderActions.swift	― | コ: remove	済	check-persistence-access.sh
-D2:Views/FileBrowser/FileBrowserTreeView.swift	― | 記: register	未	
+D2:Views/FileBrowser/FileBrowserTreeView.swift	― | 記: register	済	check-persistence-access.sh
 D2:Views/LibraryCleanupWindow.swift	― | コ: remove	済	check-persistence-access.sh
 D2:Views/LibraryImportWindow.swift	― | ブ: bookmarks / メ: metadata	済	check-persistence-access.sh
-D2:Views/MetadataEditor/MetadataEditorView.swift	― | ブ: delete / メ: metadata / コ: delete, items, locatorMaterial, move / 記: record	未	
-D2:Views/MetadataEditor/MetadataWorkspace.swift	BookMetadata×1 | メ: metadata / 記: record	未	
+D2:Views/MetadataEditor/MetadataEditorView.swift	― | ブ: delete / メ: metadata / コ: delete, items, locatorMaterial, move / 記: record	済	check-persistence-access.sh
+D2:Views/MetadataEditor/MetadataWorkspace.swift	BookMetadata×1 | メ: metadata / 記: record	済	check-persistence-access.sh
 D2:Views/SecretFolderSettingsView.swift	― | コ: remove	済	check-persistence-access.sh
 D2:Views/SidePanelLibraryTreeSection.swift	CollectionItem×2 | コ: collection, item, leadingItems, library, remove	済	check-persistence-access.sh
 D2:Views/SidePanelView.swift	Bookmark×10 | コ: location, move, remove	済	check-persistence-access.sh

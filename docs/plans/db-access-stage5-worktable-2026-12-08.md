@@ -11,7 +11,7 @@
 | 5c | レイアウト | 実装した(下の §3) |
 | 5d | メタデータ | 実装した(下の §4) |
 | 5e | コレクション | 実装した(下の §5) |
-| 5f | 同定の記録 | ― |
+| 5f | 同定の記録 | 実装した(下の §6) |
 
 ## 1. 5a 読書位置(確かめだけ)
 
@@ -541,3 +541,90 @@
   `check-all.sh` が通る。`check-moved-doc-comments.py` は 0 件。直のアクセスの検査: 許可の残り 248 → 232 行。台帳は済 369・該当しない 250・未 1,237。
 - 規模のテストは、利用者へは「時間に上限を付ける」と伝えたが、値を作った回数(行の属性を読む仕事)を数えて落とす形にした ―― 時間は CI の速さで揺れるので
   落とす基準にしない(`FileIdentityScaleTests` の決まり。時間は記録に残す)。
+
+## 6. 5f 同定の記録
+
+### 6.1 洗い出し(2026-12-08)
+
+窓口(`FileRecordStore`)の外へ `@Model FileRecord` を出す口は 3 つ: `record(forPath:)`・`record(node:)`・`register(_:saving:)`(戻り値)。ほかの口(`probe`・
+`node`・`path(forNode:)`・判定・付け替え)は前から値を返す。アプリの呼び出し: `AppState`(`record(node:)?.path`、`register` の戻りは使わない)・`AppStores`
+(`record(forPath:) != nil`)・`DebugControlPort`(同じ)・`LayoutStore`・`CollectionStore`・`LibraryImportExportService`(`register` を書くためだけに)。
+`CollectionStore.adoptRecord(forItemID:)` が行を外へ返す(5e-I のレビュー R5eI-9 ―― テストだけが使う)。窓口の外で行を書き換える所はアプリに無い。
+テストは約 100 か所で記録を引く(欄を読むだけ。待った後・書いた後に前に取った値を読む所は取り直す ―― 5e と同じ確かめ)。
+
+- 重さ: どれも 1 件を引くだけ(索引の辞書)。値は 7 欄。全件を回る所は無い(`AppStores` の外の移動の控えの絞り込みは、控えの件数ぶん引くが存在だけを見る ―― 存在の口にする)。
+- 描き直しの契機: 記録を観測して描く画面は無い(判定の結果 `statusByPath` などは前から値)。
+
+### 6.2 窓口の形(今 → 後)
+
+| 窓口の関数 | 今 | 後 |
+|---|---|---|
+| `record(forPath:)`・`record(node:)` | `FileRecord?` | `FileRecordValue?`(行は窓口の中の `recordRow(forPath:)`) |
+| `register(_:saving:)` | `FileRecord`(戻り値) | 値を返さない(行は窓口の中の `registerRow`。レビュー R5f-1) |
+| (新)`hasRecord(forPath:)` | ― | 在るかだけ(`AppStores`・デバッグの口) |
+| `CollectionStore.adoptRecord(forItemID:)` | `FileRecord?` | `FileRecordValue?` |
+
+### 6.3 変えた関数(触れる決まり・メインの負担)
+
+| 関数・型 | 触れる決まり | スレッド | ファイル I/O | 1 万件での読み出し・保存 |
+|---|---|---|---|---|
+| `record(forPath:)`・`record(node:)`(値) | R14 | メイン | なし | 1 件を引いて 7 欄を写す。呼び出しは下の証拠の表のとおり、ループの中には無い |
+| `register`(値を返さない) | R9・(g) | メイン | なし | 値を作らない。初めは値を返していて、何冊もまとめて登録するループで 1 冊ごとに 7 欄を読んでいた(レビュー R5f-1 ―― 「全件を回る呼び出しは無い」と呼び出し側を調べずに書いていた)。**測った**: 3000 冊のコレクションを作り実体を確かめて、記録の値を作った回数 0(`CollectionValueScaleTests.registeringManyBooksBuildsNoRecordValues`) |
+| `hasRecord(forPath:)` | R9 | メイン | なし | 辞書を引くだけ(値を作らない)。外の移動の控えの絞り込み(控えの件数ぶん)とデバッグの口 |
+
+見え方の違い: 無い。
+
+### 6.4 済にした行の対応表
+
+`scripts/dev/db-access-d2-rows.py --done ブ,レ,メ,コ,記` で全行を機械で読み、「済にしてよい候補」に出た 8 行を済にした(未のまま残るのはモデルの組み立て
+`QooViewerApp` ―― 段 9)。
+
+| マス(D2) | 何が保証するか | 通る入口 | 根拠 |
+|---|---|---|---|
+| `AppState` | 構造(記録は値。本を開いたときの付け替えは `record(node:)?.path` の値を読むだけ) | 本を開く | 検査、`PersistenceReviewTableBTests.openingACollectedBookBackfillsTheRecordNotTheRow`・`openingAReplacedBookRewritesTheRecord` |
+| `LibraryImportExportService` | 構造(登録の戻りは使わない) | 保存データの読み込み | 検査、`LibraryImportTests.collectionsAreImportedWholesale` |
+| `AppStores`・`DebugControlPort` | 構造(在るかの口) | ― | 検査 |
+| `ContentView`・`FileBrowserTreeView`・`MetadataEditorView`・`MetadataWorkspace` | 名前の一致の拾い過ぎ(`DebugScrollProbes.register`・`BookMetadataStore.record` など)と、ほかの窓口が済んだこと | 画面の中 | 検査 |
+
+テストが以前の形を見分けるか: `FileRecordValueEntryTests` の 2 本は値が写しであること・取り直すと新しい値を見る(生きた行を返す形は戻すと型が変わりコンパイルできないので
+試していない)。既存のテストで行の同一性(`ObjectIdentifier`・`persistentModelID`)を比べていた所は、値の比べと、保存先から行を引いて比べる形
+(`ModelContext.fileRecordRowIDForTesting` ―― 決定 4 の形)にした。書いた後に前に取った行の欄を読んでいた 1 か所(付け替えの後の `occupant.bookmarkData`)は
+取り直す形にした。記録の値を待ち・書き込みをまたいで持つテストはほかに無い(取った直後に読むだけ ―― grep で確かめた)。
+
+### 6.5 記述とコメントの突き合わせ(5f の実装の後)
+
+名前を変えた口は無い(戻り値の型だけ)。この差分で足したコメント・テストの名前を全部読み、テストの口の説明 1 つを使い方に合わせて直した。
+`check-moved-doc-comments.py` は 0 件。一括の置き換えは `swift_code_subst.py` で行った(窓口の中の行の口の名前)。
+
+### 6.6 確かめた証拠(レビューへ出す前に埋める欄 ―― 2026-12-08、段 5f のレビュー R5f-1〜6 の後の利用者の決定)
+
+**重さ ―― 変えた関数の呼び出し側(アプリ、grep の全件)**:
+
+| 呼び出し | ループの中か | 手間 |
+|---|---|---|
+| `AppState.swift:1695` `path(forNode:)`(初めは `record(node:)?.path` ―― R5f-5 で目的の口へ) | いいえ(本を開くとき 1 回) | 辞書を引くだけ |
+| `AppState.swift:1736` `register` | いいえ(本を開くとき 1 回) | 値を作らない |
+| `CollectionStore.swift:1443` `register` | **はい**(本を足すループ ―― 1 万冊) | 値を作らない(測った: 0 回) |
+| `CollectionStore.swift:1975` `record(forPath:)`(`adoptRecord(forItemID:)` ―― テストだけ) | いいえ | 1 件 |
+| `CollectionStore.swift:1980-1981` `hasRecord`・`register`(`adoptRecord(for:)`) | **はい**(実体の確かめで記録の無い行ごと) | 値を作らない(測った: 0 回) |
+| `LayoutStore.swift:670` `register` | いいえ(レイアウトを書くとき 1 冊) | 値を作らない |
+| `LibraryImportExportService.swift:295` `register` | **はい**(読み込みで見つかった全冊) | 値を作らない(コレクションを作るときと同じ道 ―― 測った道と同じ口) |
+| `AppStores.swift:765` `hasRecord` | **はい**(外の移動の控えの件数) | 辞書を引くだけ |
+| `DebugControlPort.swift:607` `hasRecord` | はい(デバッグの口、1 コレクションの本) | 辞書を引くだけ |
+
+**テスト ―― 新しく書いた・書き換えたテストの主張と確かめている所**:
+
+| テスト | 名前・説明の主張 | 確かめている行 | 戻して落ちるか |
+|---|---|---|---|
+| `FileRecordValueEntryTests.recordsAreSnapshots` | 値は写し・取り直すと新しい・在るかの口は記録と同じ答え | 書き足した後の `registered` の欄が前のまま、`after` の欄が新しい、`hasRecord` と `record` の有無 | 写しの形は戻せない(型が変わる) |
+| `FileRecordValueEntryTests.adoptingARecordReturnsAValue` | 記録が在ればそれを、無ければパスだけの記録を作って返す | 在る枝: `adoptRecord == existing`。無い枝: 前提「記録が無い」、返った値の `bookmarkData == nil`、引き直しと同じ | 作る枝の登録を外すと落ちることを確かめた(R5f-2 の直し ―― 初めは作る枝を通っていなかった) |
+| `CollectionValueScaleTests.registeringManyBooksBuildsNoRecordValues` | 何千冊を作り確かめても記録の値を作らない | `recordValueBuildCount` が変わらない(作成の後・確かめの後) | 登録で値を作る形に戻すと 2 か所とも落ちた |
+| `FileRecordStoreTests` の行の同一性の書き換え(4 本) | 同じ行・作り直さない・移った先の行 | 行の数、保存先の行の id(`#require` で nil を弾いてから比べる ―― R5f-3 の直し) | ― |
+| `PersistenceOpenPinTests`・`PersistenceReviewTableBTests` | 記録は同じ行のまま | 保存先の行の id(前の id は `#require`) | ― |
+
+必ず通ってしまう比べを grep で探した: `== nil` の両辺が同じ口の比べ・同じ値どうしの比べ(`first.path == second.path` を消した ―― R5f-4)、前後とも nil で通る id の比べ(`#require` にした)。
+
+**説明コメント**: `check-moved-doc-comments.py` に (3)「前からの説明の下に新しい説明を書き足して新しい宣言に付けた形」を足した。今回の `record(node:)` と、5e-I で見逃していた
+`items(forBookID:)` の重なりを拾い、直した後の流し直しでさらに 2 つ(`recordRow(node:)` の説明の重なりと、`register` の説明に残っていた「記録を返す」
+―― 値を返さない形にした後で古くなっていた)を拾った(直して 0 件)。5e-C の R5eC-2 の形も同じ規則に当たる。型の宣言は対象にしない(適合を足して宣言の行が変わる形と見分けられない)。
+比べる版を HEAD〜HEAD~6 に替えて流し、ほかに拾わないことを確かめた。

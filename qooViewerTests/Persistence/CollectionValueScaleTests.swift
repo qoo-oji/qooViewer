@@ -78,4 +78,23 @@ struct CollectionValueScaleTests {
         record("removeItems (filter + remove)", start)
         #expect(store.itemCount(inCollectionID: collection.id) == 0)
     }
+
+    @Test("段 5f: 何千冊のコレクションを作り、実体を確かめても、同定の記録の値を作らない(登録は値を返さない)")
+    func registeringManyBooksBuildsNoRecordValues() async throws {
+        let library = try InMemoryLibrary(label: "collection-value-scale-records")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collection-value-scale-records")
+        let built = library.fileRecords.recordValueBuildCount
+        var start = ContinuousClock.now
+        let collection = try await makeCollection(library, temporary)
+        record("makeCollection (files, pending items, create ― registers each book)", start)
+        #expect(library.collections.itemCount(inCollectionID: collection.id) == Self.count)
+        #expect(library.fileRecords.recordValueBuildCount == built, "登録のたびに記録の値を作った")
+        start = ContinuousClock.now
+        library.collections.scheduleExistenceRefresh()
+        await library.collections.settleExistenceRefresh()
+        record("existence refresh", start)
+        #expect(library.fileRecords.recordValueBuildCount == built, "確かめで記録の値を作った")
+    }
 }
+

@@ -1692,7 +1692,7 @@ final class AppState: ObservableObject {
                         // **ライブラリ機能がOFFの間もコレクションの行を付け替える**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の
                         // D2): 下の付け替えは本ごとの保存データの 5 つの窓口を必ず揃えて動かす(コレクションの行だけ古いパスに残すと、その行から
                         // `bookID` で引く表紙の指定とメタデータが外れた)。
-                        if let oldBookID = node.flatMap({ self.fileRecords?.record(node: $0)?.path }), oldBookID != book.id {
+                        if let oldBookID = node.flatMap({ self.fileRecords?.path(forNode: $0) }), oldBookID != book.id {
                             // フォルダの本は棚のキャプションの決め方が違う(BookRelocationPlan.derivedTitle)。種別は上でメインの外で
                             // 求めてある(2026-09-27)。
                             let isDirectory = probedLocation?.isDirectory == true

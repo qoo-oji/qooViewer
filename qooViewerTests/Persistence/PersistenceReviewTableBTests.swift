@@ -114,7 +114,8 @@ struct PersistenceReviewTableBTests {
         try FixtureFolder.make(at: book, pages: [.init("p01.png", number: 1), .init("p02.png", number: 2), .init("p03.png", number: 3)])
         let first = await env.open(book)
         withExtendedLifetime(first) {}
-        let record = try #require(env.library.fileRecords.record(forPath: book.path))
+        // 窓口は値の写しを返すので、同じ行か・更新日を戻すのは保存先の行で(2026-12-08、段 5f ―― 仕様 M7 の許した形)。
+        let record = try env.library.context.fileRecordRowForTesting(path: book.path)
         let recordID = record.persistentModelID
         let node = env.library.fileRecords.node(forPath: book.path)
         #expect(node != nil)
@@ -131,7 +132,7 @@ struct PersistenceReviewTableBTests {
 
         #expect(reopened.currentBook?.pages.count == 2)
         let after = try #require(env.library.fileRecords.record(forPath: book.path))
-        #expect(after.persistentModelID == recordID)
+        #expect(try env.library.context.fileRecordRowIDForTesting(path: book.path) == recordID)
         #expect(after.updatedAt > Date(timeIntervalSince1970: 0), "開いたときの登録で記録を書き直していない")
         #expect(env.library.fileRecords.node(forPath: book.path) == node)
         #expect(env.library.fileRecords.probe(forPath: book.path)?.bookmark != nil)

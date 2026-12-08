@@ -11,6 +11,7 @@
 (1) 足した行(+)のうち宣言(func・init・var・let・case・struct・class・enum・protocol・extension・subscript・typealias)の
 すぐ上の /// の塊を見る。属性(@…)の行は飛ばす。塊に前からある行があり、比べる版でその行のすぐ下にあった宣言と**名前が違う**なら
 知らせる(終了コード 1)。名前が同じなら、宣言の書き換え(型・引数の変更)か、同じ名前の口を包んだもので、説明はその名前の口に付いたまま。
+(3) 新しい宣言の上の説明が「前からの説明 + 書き足した説明」になっていないか(前からの行が比べる版でほかの宣言の説明として完結していたとき)。
 (2) 比べる版で doc コメントを持っていた宣言が、今の版で(アクセス修飾子の付け外しを除いて同じ宣言のまま)説明を失っていないか。
 2026-12-08、段 5e-C のレビュー R5eC-2: 新旧の関数が同じ名前(`items`)だと (1) は見分けられず、元の説明の下に新しい説明を書き足した形が
 素通りした。(2) は、元の関数(`private` を付けただけ)から説明が離れたことで拾う。
@@ -184,6 +185,7 @@ def main():
         old = subprocess.run(['git', 'show', f'{base}:{path}'], capture_output=True, text=True)
         old_lines = old.stdout.split('\n') if old.returncode == 0 else []
         problems.extend(lost_docs(path, old_lines, lines))
+        old_decls = {normalized_decl(t) for t in old_lines if DECL.match(t)}
         for number in sorted(added):
             text = lines[number - 1] if number - 1 < len(lines) else ''
             if not DECL.match(text):
@@ -198,6 +200,21 @@ def main():
             # 塊のうち前からある行(新しく書いた /// の上に前からの /// が続く形も ―― 差し込んだ関数に自分の説明を書いても、その上の
             # 前からの説明は新しい関数に付いてしまう)。
             kept = sorted(n for n in block if n not in added)
+            # (3) 前からの説明の下に新しい説明を書き足した形(新しい宣言の上の塊が「前からの行の続き + この差分の行の続き」で、前からの行は比べる版で
+            # ほかの宣言の説明として完結していた)。同じ名前・同じ引数の数の口でも知らせる ―― 2026-12-08、段 5f のレビュー R5f-6(段 5e-C の R5eC-2 も
+            # この形): 元の説明と新しい説明が 1 つの説明として新しい口に付き、元の口は説明を失う。
+            ordered = sorted(block)
+            # 型の宣言(class・struct・enum・protocol・extension)は対象にしない ―― 適合を足して宣言の行が変わり、説明の行を 1 つ直しただけの形と
+            # 見分けられない。この形の誤りは関数・プロパティで起きた。
+            is_type_decl = re.search(r'\b(class|struct|enum|protocol|extension|actor)\b', text) is not None
+            if kept and not is_type_decl and normalized_decl(text) not in old_decls:
+                first_added = next((k for k, n in enumerate(ordered) if n in added), None)
+                if first_added is not None and first_added > 0 and all(n in added for n in ordered[first_added:]) \
+                        and all(n not in added for n in ordered[:first_added]):
+                    upper = ordered[first_added - 1]
+                    if old_following_decls(old_lines, lines[upper - 1]):
+                        problems.append(f'{path}:{number}: 前からの説明({ordered[0]}〜{upper} 行)の下に新しい説明を書き足して、新しい宣言に付けている')
+                        continue
             if kept:
                 # 前からある行のうち宣言にいちばん近い行で探す。
                 if decl_name(text) in old_following_decls(old_lines, lines[kept[-1] - 1]):

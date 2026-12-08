@@ -24,7 +24,8 @@ struct PersistenceOpenPinTests {
         let collection = try #require(harness.library.collections.createCollection(name: "Shelf", inLibraryID: group.id, items: [pending]))
         harness.library.fileRecords.register(
             FileRegistration.Facts(path: book.id, isDirectory: true, bookmark: nil, node: nil))
-        let recordBefore = harness.library.fileRecords.record(forPath: book.id)?.persistentModelID
+        // 窓口は値の写しを返すので、同じ行かは保存先から行を引いて比べる(2026-12-08、段 5f)。
+        let recordBefore = try #require(try harness.library.context.fileRecordRowIDForTesting(path: book.id))
         first.releaseResources()
 
         var changedBookIDs: [String] = []
@@ -41,7 +42,7 @@ struct PersistenceOpenPinTests {
         #expect(await eventuallyHere { changedBookIDs.contains(book.id) })
         #expect(harness.library.metadata.record(forBookID: book.id)?.values.title == "架空の題")
         #expect(harness.library.collections.items(inCollectionID: collection.id).map(\.bookID) == [book.id])
-        #expect(harness.library.fileRecords.record(forPath: book.id)?.persistentModelID == recordBefore)
+        #expect(try harness.library.context.fileRecordRowIDForTesting(path: book.id) == recordBefore)
     }
 
     // MARK: - 本を開く手順(AppState)

@@ -45,3 +45,23 @@ final class FileRecord {
         self.updatedAt = updatedAt
     }
 }
+
+/// 同定の記録の値(窓口が外へ渡す形 ―― 2026-12-08、保存データの読み書きの共通化の段 5f)。保存する欄をすべて写す。**写し**なので、書いた後は窓口から
+/// 取り直す(仕様 R14)。行は窓口(`FileRecordStore`)の中だけ。
+struct FileRecordValue: Hashable, Sendable {
+    let path: String
+    let bookmarkData: Data?
+    let inodeNumber: Int64?
+    let volumeUUID: String?
+    let isDirectory: Bool
+    let updatedAt: Date
+    let keepsAccessOpen: Bool
+}
+
+extension FileRecord {
+    /// 行の値(窓口が外へ渡す形 ―― 段 5f)。
+    var value: FileRecordValue {
+        FileRecordValue(path: path, bookmarkData: bookmarkData, inodeNumber: inodeNumber, volumeUUID: volumeUUID,
+                        isDirectory: isDirectory, updatedAt: updatedAt, keepsAccessOpen: keepsAccessOpen)
+    }
+}

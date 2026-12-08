@@ -187,7 +187,26 @@ final class FileRecordStore: ObservableObject {
     var isEmpty: Bool { index.isEmpty }
     var allPaths: Set<String> { Set(index.keys) }
 
-    func record(forPath path: String) -> FileRecord? {
+    /// その場所の記録の値(写し ―― 2026-12-08、段 5f)。
+    func record(forPath path: String) -> FileRecordValue? {
+        recordRow(forPath: path).map(recordValue)
+    }
+
+    /// 記録の値を作った回数(**テストのための口** ―― 段 5f のレビュー R5f-1。何冊もまとめて登録する道が値を作らないことを数で確かめる)。
+    private(set) var recordValueBuildCount = 0
+
+    private func recordValue(_ row: FileRecord) -> FileRecordValue {
+        recordValueBuildCount += 1
+        return row.value
+    }
+
+    /// その場所に記録が在るか(値を作らない ―― 段 5f)。
+    func hasRecord(forPath path: String) -> Bool {
+        recordRow(forPath: path) != nil
+    }
+
+    /// その場所の記録の行(窓口の中だけ ―― 段 5f)。
+    private func recordRow(forPath path: String) -> FileRecord? {
         index[MountTable.normalized(path)]
     }
 
@@ -210,8 +229,14 @@ final class FileRecordStore: ObservableObject {
         return pathByNode[node]
     }
 
-    /// 目の前の物(inode + ボリューム UUID)から記録を引く。番号が永続するボリュームの記録だけが持つ値なので、ほかでは当たらない。
-    func record(node: FileIdentityChecks.PersistentNode) -> FileRecord? {
+    /// そのファイルノードの記録の値(写し ―― 2026-12-08、段 5f)。
+    func record(node: FileIdentityChecks.PersistentNode) -> FileRecordValue? {
+        recordRow(node: node).map(recordValue)
+    }
+
+    /// 目の前の物(inode + ボリューム UUID)から記録の行を引く(窓口の中だけ ―― 段 5f。外へは上の値の口)。番号が永続するボリュームの記録だけが
+    /// 持つ値なので、ほかでは当たらない。
+    private func recordRow(node: FileIdentityChecks.PersistentNode) -> FileRecord? {
         _ = index
         return pathByNode[node].flatMap { cachedIndex?[$0] }
     }
@@ -233,13 +258,21 @@ final class FileRecordStore: ObservableObject {
 
     // MARK: - 登録
 
-    /// 登録(仕様 §2 の 4)。`FileIO` の上で `FileRegistration.inspect` した結果を受け、記録を返す(在ればそれを今の値で更新する)。
+    /// 登録(仕様 §2 の 4)。`FileIO` の上で `FileRegistration.inspect` した結果を受け、記録を作る(在ればそれを今の値で更新する)。
     ///
     /// - Parameter saving: 保存するか。**何冊もまとめて登録する所は false を渡し、最後に 1 回だけ保存する**(呼び出し側の保存か
     ///   `save()`)。1 冊ごとに保存すると、同じ文脈に溜まった行ごと書き直すので冊数の 2 乗になる ―― 実機で 1 万冊のコレクションを
     ///   作ったら 10 分を超えた(2026-12-06、段 2 の実機確認。以前の登録の保存は 1 回だった)。
+    ///
+    /// 値は返さない(2026-12-08、段 5f のレビュー R5f-1 ―― 何冊もまとめて登録するループ(コレクションを作る・足す、保存データの読み込み)が戻り値を
+    /// 捨てるのに、1 冊ごとに値を作って 7 欄を読んでいた)。登録した記録が要るときは `record(forPath:)` で引く。
+    func register(_ facts: FileRegistration.Facts, saving: Bool = true) {
+        registerRow(facts, saving: saving)
+    }
+
+    /// 登録して行を返す(窓口の中だけ ―― 段 5f。上の `register` の説明)。
     @discardableResult
-    func register(_ facts: FileRegistration.Facts, saving: Bool = true) -> FileRecord {
+    private func registerRow(_ facts: FileRegistration.Facts, saving: Bool = true) -> FileRecord {
         let path = MountTable.normalized(facts.path)
         touchedThisSession.insert(path)
         if let existing = index[path] {
@@ -280,7 +313,7 @@ final class FileRecordStore: ObservableObject {
         let node = identifier.flatMap { id in
             id.volumeUUID.map { FileIdentityChecks.PersistentNode(inodeNumber: id.inodeNumber, volumeUUID: $0) }
         }
-        if let existing = record(forPath: path) {
+        if let existing = recordRow(forPath: path) {
             var changed = false
             if nodeByPath[path] == nil, let node {
                 existing.inodeNumber = node.inodeNumber
@@ -296,7 +329,7 @@ final class FileRecordStore: ObservableObject {
             return changed
         }
         guard bookmark != nil || node != nil else { return false }
-        register(FileRegistration.Facts(
+        registerRow(FileRegistration.Facts(
             path: path, isDirectory: BookFileName.bookExtension(forBookID: path).isEmpty, bookmark: bookmark, node: node),
                  saving: false)
         return true
@@ -377,7 +410,7 @@ final class FileRecordStore: ObservableObject {
         guard !didRelease else { return }
         var registered: Set<String> = []
         for fact in facts where index[fact.path] == nil {
-            register(fact, saving: false)
+            registerRow(fact, saving: false)
             registered.insert(fact.path)
         }
         guard !registered.isEmpty else { return }
@@ -732,7 +765,7 @@ final class FileRecordStore: ObservableObject {
     /// 許可する(`FolderAccessStore.add`)。記録を登録し(在れば今の値で更新)、印を付けて保存する。
     func grantAccess(_ facts: FileRegistration.Facts) {
         guard !didRelease else { return }
-        let record = register(facts, saving: false)
+        let record = registerRow(facts, saving: false)
         record.keepsAccessOpen = true
         grantPaths.insert(record.path)
         save()
@@ -792,7 +825,7 @@ final class FileRecordStore: ObservableObject {
                     cachedProbes[path] = FileJudgement.Probe(path: path, isDirectory: record.isDirectory, bookmark: chosen)
                 }
             } else {
-                record = register(FileRegistration.Facts(path: path, isDirectory: true, bookmark: chosen, node: nil), saving: false)
+                record = registerRow(FileRegistration.Facts(path: path, isDirectory: true, bookmark: chosen, node: nil), saving: false)
             }
             record.keepsAccessOpen = true
             grantPaths.insert(path)
@@ -845,9 +878,9 @@ final class FileRecordStore: ObservableObject {
         }
         // 記録の無い物の選んだ先を登録する。付け替えの知らせは少し後(FileSystemChangeCenter のまとめる間隔の後)に届くので、登録が先に
         // なる。古いパスに記録が無いので、付け替えで動く記録は無く、先に登録しても困らない(先に在る記録は、移った先の記録として残る ――
-        // `relocate` の「移った先に既に記録があれば」)。同じパスに記録が在れば `register` は今の値で更新するだけ。
+        // `relocate` の「移った先に既に記録があれば」)。同じパスに記録が在れば `registerRow` は今の値で更新するだけ。
         guard !didRelease, !unrecorded.isEmpty else { return true }
-        for facts in unrecorded { register(facts, saving: false) }
+        for facts in unrecorded { registerRow(facts, saving: false) }
         save()
         return true
     }

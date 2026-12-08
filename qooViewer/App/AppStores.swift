@@ -762,7 +762,7 @@ final class AppStores: ObservableObject {
         fileRecords.relocate(change)
         // 記録が古いパスを離れた外での移動は、試した印を外す(同じパスへ戻って、また動いたときに流せるように ―― reportFoundRelocations)。
         if !outsideMoveAttempted.isEmpty {
-            outsideMoveAttempted = outsideMoveAttempted.filter { fileRecords.record(forPath: $0) != nil }
+            outsideMoveAttempted = outsideMoveAttempted.filter { fileRecords.hasRecord(forPath: $0) }
         }
         metadataCorpusStore.relocate(using: change)
         favoriteLocations.relocate(using: change)

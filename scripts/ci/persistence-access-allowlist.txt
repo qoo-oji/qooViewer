@@ -43,7 +43,7 @@ qooViewer/Models/BookReadingState.swift	BookReadingState	1
 qooViewer/Models/Bookmark.swift	Bookmark	2
 qooViewer/Models/CollectionItem.swift	BookCollection	2
 qooViewer/Models/CollectionItem.swift	CollectionItem	2
-qooViewer/Models/FileRecord.swift	FileRecord	1
+qooViewer/Models/FileRecord.swift	FileRecord	2
 qooViewer/Models/PageLayoutOverride.swift	PageLayoutOverride	1
 qooViewer/Models/PageRotationOverride.swift	PageRotationOverride	1
 qooViewer/Services/BookPageListCache.swift	cachesDirectory	1
@@ -73,10 +73,9 @@ qooViewer/ViewModels/BookmarkStore.swift	modelContext	13
 qooViewer/ViewModels/CollectionStore.swift	BookCollection	55
 qooViewer/ViewModels/CollectionStore.swift	BookLibrary	30
 qooViewer/ViewModels/CollectionStore.swift	CollectionItem	43
-qooViewer/ViewModels/CollectionStore.swift	FileRecord	2
 qooViewer/ViewModels/CollectionStore.swift	ModelContext	2
 qooViewer/ViewModels/CollectionStore.swift	modelContext	20
-qooViewer/ViewModels/FileIdentity/FileRecordStore.swift	FileRecord	10
+qooViewer/ViewModels/FileIdentity/FileRecordStore.swift	FileRecord	11
 qooViewer/ViewModels/FileIdentity/FileRecordStore.swift	ModelContext	2
 qooViewer/ViewModels/FileIdentity/FileRecordStore.swift	modelContext	8
 qooViewer/ViewModels/FolderAccessStore.swift	UserDefaults.standard	1
@@ -144,6 +143,7 @@ qooViewerTests/PageKeyRelocationTests.swift	context.save(	1
 qooViewerTests/PageRotationTests.swift	modelContext	2
 qooViewerTests/Persistence/BookmarkEntryTests.swift	Bookmark	2
 qooViewerTests/Persistence/BookmarkEntryTests.swift	FetchDescriptor	2
+qooViewerTests/Persistence/FileRecordValueEntryTests.swift	CollectionItem	1
 qooViewerTests/Persistence/PersistenceBookDataPinTests.swift	BookReadingState	4
 qooViewerTests/Persistence/PersistenceBookDataPinTests.swift	FetchDescriptor	2
 qooViewerTests/Persistence/PersistenceBookDataPinTests.swift	context.save(	2
@@ -225,7 +225,8 @@ qooViewerTests/Support/SchemaSnapshot_1_54.swift	Bookmark	2
 qooViewerTests/Support/SchemaSnapshot_1_54.swift	CollectionItem	4
 qooViewerTests/Support/SchemaSnapshot_1_54.swift	PageLayoutOverride	2
 qooViewerTests/Support/StoredRowsForTesting.swift	BookLibrary	2
-qooViewerTests/Support/StoredRowsForTesting.swift	FetchDescriptor	1
+qooViewerTests/Support/StoredRowsForTesting.swift	FetchDescriptor	3
+qooViewerTests/Support/StoredRowsForTesting.swift	FileRecord	3
 qooViewerTests/Support/StoredRowsForTesting.swift	ModelContext	1
 qooViewerTests/Support/TestDefaultsPool.swift	UserDefaults(suiteName:	2
 qooViewerTests/Support/ViewerHarness.swift	BookReadingState	2

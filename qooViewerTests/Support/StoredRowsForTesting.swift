@@ -18,6 +18,19 @@ extension ModelContext {
         }
         return row
     }
+
+    /// その場所の同定の記録の行の同一性(段 5f ―― 記録が作り直されずに同じ行のままかを見るテスト)。無ければ nil。
+    func fileRecordRowIDForTesting(path: String) throws -> PersistentIdentifier? {
+        try fetch(FetchDescriptor<FileRecord>()).first { $0.path == MountTable.normalized(path) }?.persistentModelID
+    }
+
+    /// その場所の同定の記録の行(窓口の書く口では作れない形を作るテスト ―― 更新日を昔へ戻すなど。無ければ落ちる)。
+    func fileRecordRowForTesting(path: String) throws -> FileRecord {
+        guard let row = try fetch(FetchDescriptor<FileRecord>()).first(where: { $0.path == MountTable.normalized(path) }) else {
+            throw StoredRowMissing(id: UUID())
+        }
+        return row
+    }
 }
 
 struct StoredRowMissing: Error {

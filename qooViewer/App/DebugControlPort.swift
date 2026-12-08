@@ -604,7 +604,7 @@ final class DebugControlPort {
                 }
                 return ["title": item.title, "bookID": item.bookID, "location": location,
                         "foundPath": store.cachedLocation(forItemID: item.id)?.url?.path ?? "",
-                        "hasRecord": stores.fileRecords.record(forPath: item.bookID) != nil]
+                        "hasRecord": stores.fileRecords.hasRecord(forPath: item.bookID)]
             }
         case "refreshCollections":
             // 本の実体の確かめを 1 回走らせて待つ(アプリへ切り替えたときと同じ仕事)。見つけた移動の付け替え(知らせの箱 → 付け替え役)

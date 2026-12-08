@@ -19,6 +19,12 @@ struct FileRecordStoreTests {
         try library.context.fetch(FetchDescriptor<FileRecord>())
     }
 
+    /// その場所の記録の行の同一性(窓口は値の写しを返すので、同じ行かはテストが保存先から行を引いて比べる ―― 2026-12-08、段 5f。仕様 M7 の許した形)。
+    private func rowID(_ library: InMemoryLibrary, _ path: String?) throws -> PersistentIdentifier? {
+        guard let path else { return nil }
+        return try records(library).first { $0.path == MountTable.normalized(path) }?.persistentModelID
+    }
+
     // MARK: - 登録
 
     @Test("同じパスの登録は 1 行にまとまり、作れなかったブックマークは前のものを残す")
@@ -26,16 +32,16 @@ struct FileRecordStoreTests {
         let library = try InMemoryLibrary(label: "records-register")
         defer { library.close() }
         let store = library.fileRecords
-        let first = store.register(facts("/books/a.cbz", bookmark: Data([1])))
-        let second = store.register(facts("/books/a.cbz/", bookmark: nil,
-                                          node: .init(inodeNumber: 42, volumeUUID: "V")))
+        store.register(facts("/books/a.cbz", bookmark: Data([1])))
+        store.register(facts("/books/a.cbz/", bookmark: nil, node: .init(inodeNumber: 42, volumeUUID: "V")))
+        // 登録は値を返さない(段 5f のレビュー R5f-1)ので、登録の後に引く。
+        let second = try #require(store.record(forPath: "/books/a.cbz"))
 
-        #expect(ObjectIdentifier(first) == ObjectIdentifier(second))
+        // 同じ行(行は 1 つ ―― 窓口が返すのは値なので、行の数で見る。2026-12-08、段 5f)。
         #expect(try records(library).count == 1)
         #expect(second.bookmarkData == Data([1]))
-        #expect(store.record(node: .init(inodeNumber: 42, volumeUUID: "V")).map(ObjectIdentifier.init) == ObjectIdentifier(second))
+        #expect(store.record(node: .init(inodeNumber: 42, volumeUUID: "V"))?.path == second.path)
         #expect(store.record(node: .init(inodeNumber: 42, volumeUUID: "other")) == nil)
-        #expect(store.record(forPath: "/books/a.cbz").map(ObjectIdentifier.init) == ObjectIdentifier(second))
     }
 
     @Test("番号の無い登録(フォルダの許可の追加など)は、記録が持っている番号を消さない(2026-12-07、PR #5 のレビュー)")
@@ -46,12 +52,13 @@ struct FileRecordStoreTests {
         let node = FileIdentityChecks.PersistentNode(inodeNumber: 7, volumeUUID: "V")
         store.register(facts("/books/folder", isDirectory: true, node: node))
 
-        let record = store.register(facts("/books/folder", isDirectory: true, bookmark: Data([3]), node: nil))
+        store.register(facts("/books/folder", isDirectory: true, bookmark: Data([3]), node: nil))
+        let record = try #require(store.record(forPath: "/books/folder"))
 
         #expect(record.inodeNumber == 7)
         #expect(record.volumeUUID == "V")
         #expect(store.node(forPath: "/books/folder") == node)
-        #expect(store.record(node: node).map(ObjectIdentifier.init) == ObjectIdentifier(record))
+        #expect(store.record(node: node) == record)
         #expect(record.bookmarkData == Data([3]))
     }
 
@@ -290,7 +297,8 @@ struct FileRecordStoreTests {
         defer { library.close() }
         let store = library.fileRecords
         store.register(facts("/a.cbz", bookmark: Data([1])))
-        let occupant = store.register(facts("/b.cbz", bookmark: Data([2])))
+        store.register(facts("/b.cbz", bookmark: Data([2])))
+        let occupantID = try #require(try rowID(library, "/b.cbz"))
         store.register(facts("/c.cbz"))
 
         var change = FileSystemChange(relocations: [.init(from: URL(filePath: "/a.cbz"), to: URL(filePath: "/b.cbz"))])
@@ -298,9 +306,9 @@ struct FileRecordStoreTests {
         store.relocate(change)
 
         #expect(store.allPaths == ["/b.cbz"])
-        #expect(store.record(forPath: "/b.cbz").map(ObjectIdentifier.init) == ObjectIdentifier(occupant))
+        #expect(try rowID(library, store.record(forPath: "/b.cbz")?.path) == occupantID)
         // 移った先に今在るのは動いてきた物(PR #5 の 9 回目のレビュー・利用者の判断)。
-        #expect(occupant.bookmarkData == Data([1]))
+        #expect(store.record(forPath: "/b.cbz")?.bookmarkData == Data([1]))
     }
 
     @Test("""
@@ -332,7 +340,7 @@ struct FileRecordStoreTests {
         #expect(merged.inodeNumber == 2)
         #expect(store.node(forPath: "/s/vol1.zip") == copyNode)
         #expect(store.record(node: goneNode) == nil, "消えた巻の番号で、写しの記録を引いた")
-        #expect(store.record(node: copyNode).map(ObjectIdentifier.init) == ObjectIdentifier(merged))
+        #expect(store.record(node: copyNode) == merged)
         #expect(merged.isDirectory == false)
         #expect(store.probe(forPath: "/s/vol1.zip")?.isDirectory == false)
         #expect(store.statusByPath["/s/vol1.zip"] == nil, "消えた巻の「見つからない」が写しに残った")
@@ -344,8 +352,10 @@ struct FileRecordStoreTests {
         let library = try InMemoryLibrary(label: "records-simultaneous")
         defer { library.close() }
         let store = library.fileRecords
-        let one = store.register(facts("/v1.cbz", node: .init(inodeNumber: 1, volumeUUID: "V")))
-        let two = store.register(facts("/v2.cbz", node: .init(inodeNumber: 2, volumeUUID: "V")))
+        store.register(facts("/v1.cbz", node: .init(inodeNumber: 1, volumeUUID: "V")))
+        store.register(facts("/v2.cbz", node: .init(inodeNumber: 2, volumeUUID: "V")))
+        let one = try #require(try rowID(library, "/v1.cbz"))
+        let two = try #require(try rowID(library, "/v2.cbz"))
 
         store.relocate(.foundOutsideTheApp([
             .init(from: URL(filePath: "/v1.cbz"), to: URL(filePath: "/v2.cbz")),
@@ -353,11 +363,11 @@ struct FileRecordStoreTests {
         ]))
 
         #expect(store.allPaths == ["/v2.cbz", "/v3.cbz"])
-        #expect(store.record(forPath: "/v2.cbz").map(ObjectIdentifier.init) == ObjectIdentifier(one))
-        #expect(store.record(forPath: "/v3.cbz").map(ObjectIdentifier.init) == ObjectIdentifier(two))
+        #expect(try rowID(library, store.record(forPath: "/v2.cbz")?.path) == one)
+        #expect(try rowID(library, store.record(forPath: "/v3.cbz")?.path) == two)
         // 番号の写しも入れ替わりについていく(本を開いたときの追従は番号で引く)。
-        #expect(store.record(node: .init(inodeNumber: 1, volumeUUID: "V")).map(ObjectIdentifier.init) == ObjectIdentifier(one))
-        #expect(store.record(node: .init(inodeNumber: 2, volumeUUID: "V")).map(ObjectIdentifier.init) == ObjectIdentifier(two))
+        #expect(try rowID(library, store.record(node: .init(inodeNumber: 1, volumeUUID: "V"))?.path) == one)
+        #expect(try rowID(library, store.record(node: .init(inodeNumber: 2, volumeUUID: "V"))?.path) == two)
     }
 
     // MARK: - 掃除

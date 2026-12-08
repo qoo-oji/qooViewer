@@ -1660,12 +1660,12 @@ final class CollectionStore: ObservableObject {
         allItemRows().filter { $0.coverState == .pending }.map(itemValue)
     }
 
-    /// 指定したbookIDの登録(全コレクション横断)。
-    /// その本の登録の値(どのコレクションに入っているか ―― 段 5e-I)。
+    /// 指定したbookIDの登録の値(全コレクション横断。どのコレクションに入っているか ―― 段 5e-I)。
     func items(forBookID bookID: String) -> [CollectionItemValue] {
         itemRows(forBookID: bookID).map(itemValue)
     }
 
+    /// 指定したbookIDの登録の行(窓口の中だけ ―― 段 5e-I)。
     private func itemRows(forBookID bookID: String) -> [CollectionItem] {
         itemsByBookID()[bookID] ?? []
     }
@@ -1969,14 +1969,16 @@ final class CollectionStore: ObservableObject {
     /// 行の同定の記録。無ければパスだけの記録を作る(保存データの読み込みで手がかりの無い行を足したとき・写し取りの走らないテスト。
     /// ファイルには触らない)。種類は、書庫・PDF・EPUB の拡張子でなければフォルダ(BookFileName の決まり)。
     @discardableResult
-    func adoptRecord(forItemID itemID: UUID, saving: Bool = true) -> FileRecord? {
-        itemRow(withID: itemID).map { adoptRecord(for: $0, saving: saving) }
+    func adoptRecord(forItemID itemID: UUID, saving: Bool = true) -> FileRecordValue? {
+        guard let item = itemRow(withID: itemID) else { return nil }
+        adoptRecord(for: item, saving: saving)
+        return fileRecords.record(forPath: item.bookID)
     }
 
-    @discardableResult
-    private func adoptRecord(for item: CollectionItem, saving: Bool = true) -> FileRecord {
-        if let record = fileRecords.record(forPath: item.bookID) { return record }
-        return fileRecords.register(FileRegistration.Facts(
+    /// 値は作らない(確かめで記録の無い行ごとに呼ぶ ―― 2026-12-08、段 5f のレビュー R5f-1)。
+    private func adoptRecord(for item: CollectionItem, saving: Bool = true) {
+        guard !fileRecords.hasRecord(forPath: item.bookID) else { return }
+        fileRecords.register(FileRegistration.Facts(
             path: item.bookID, isDirectory: BookFileName.bookExtension(forBookID: item.bookID).isEmpty,
             bookmark: nil, node: nil), saving: saving)
     }
