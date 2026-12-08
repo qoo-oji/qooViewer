@@ -129,6 +129,9 @@ final class ReadingStateStore: ObservableObject {
     private var didSaveObserver: NSObjectProtocol?
     /// 0.4 秒のまとめの保存(以前はビューアごと。ビューアが予約し、閉じるときに確定する ―― `scheduleSave` のコメント)。
     private var saveDebounceTask: Task<Void, Never>?
+    /// まとめの保存の待ち(アプリは 0.4 秒のまま)。「予約したまま」を確かめるテストは、テストの待ちより長くする(2026-12-08 ―― 0.4 秒のままだと、
+    /// 重いときにビューアの描画を待つ間に保存が済み、予約が消えて外れた。CLAUDE.md「テストは時間ではなく条件を待つ」)。
+    var saveDelay: Duration = .milliseconds(400)
 
     init(modelContext: ModelContext) {
         storage = SwiftDataStorage(context: modelContext, ownerName: "ReadingStateStore")
@@ -276,9 +279,10 @@ final class ReadingStateStore: ObservableObject {
     /// (以前はビューアごとに同じ形で持っていた。保存は共有の `ModelContext` 全体なので、まとめる持ち主が窓口になっても書かれる中身は同じ)。
     func scheduleSave() {
         saveDebounceTask?.cancel()
+        let delay = saveDelay
         saveDebounceTask = Task { [weak self] in
-            // 待ち: 続けてのページ送りをまとめるための 0.4 秒(以前のビューアの値)。
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            // 待ち: 続けてのページ送りをまとめるための 0.4 秒(以前のビューアの値。`saveDelay`)。
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
             self.saveDebounceTask = nil
             self.storage.save("save()")

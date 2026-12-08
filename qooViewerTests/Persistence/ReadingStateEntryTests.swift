@@ -23,6 +23,8 @@ struct ReadingStateEntryTests {
         let book = try await harness.makeBook(pageCount: 6)
         let viewer = await harness.open(book)
         let store = harness.library.readingStates
+        // まとめの保存の待ちを、テストの待ちより長くする(重いときに描画を待つ間に保存が済み、予約が消えて外れた ―― 2026-12-08)。
+        store.saveDelay = TestPatience.condition * 4
         store.flushPendingSave()
         let before = try #require(store.value(forBookID: book.id))
         viewer.jump(toPageIndex: 3)
@@ -46,6 +48,8 @@ struct ReadingStateEntryTests {
         let book = try await harness.makeBook(pageCount: 4)
         let viewer = await harness.open(book)
         let store = harness.library.readingStates
+        // まとめの保存の待ちを、テストの待ちより長くする(重いときに描画を待つ間に保存が済み、予約が消えて外れた ―― 2026-12-08)。
+        store.saveDelay = TestPatience.condition * 4
         #expect(store.value(forBookID: book.id)?.isAtLastPage == false)
         viewer.jump(toPageIndex: 3)
         await viewer.settle()
@@ -63,6 +67,8 @@ struct ReadingStateEntryTests {
         let book = try await harness.makeBook(pageCount: 6)
         let reader = await harness.open(book)
         let store = harness.library.readingStates
+        // まとめの保存の待ちを、テストの待ちより長くする(重いときに描画を待つ間に保存が済み、予約が消えて外れた ―― 2026-12-08)。
+        store.saveDelay = TestPatience.condition * 4
         store.flushPendingSave()
         reader.jump(toPageIndex: 4)
         await reader.settle()
