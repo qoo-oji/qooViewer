@@ -282,7 +282,7 @@ final class ViewerViewModel: ObservableObject {
     @Published private(set) var displayTitle: String = ""
     /// この本のBookLayoutSettings(本全体の読み方向上書き・見開き強制・ページ順補正)。
     /// 差し替えの疑いがあり未解決の間はnil(pendingLayoutReplacementStatus参照)。
-    private var bookLayoutSettings: BookLayoutSettings?
+    private var bookLayoutSettings: BookLayoutValue?
     /// この本のPageLayoutOverride(ページ単位の設定)を、pageKey(PageRef.sortKey)をキーにした
     /// 辞書として保持する。差し替えの疑いがあり未解決の間は空のまま。
     private var pageLayoutStates: [String: PageLayoutState] = [:]
@@ -1845,7 +1845,11 @@ final class ViewerViewModel: ObservableObject {
         cancelPendingPageFlip()
         displayMode = (displayMode == .spread) ? .single : .spread
         if skipsPersistence { hasUserChangedDisplayModeInMemory = true }
-        if bookLayoutSettings?.forcedDisplayMode != nil, !skipsPersistence {
+        // 上書きがあるかは使う時に窓口から読む(2026-12-08、段 5c ―― 持っている値は写しで、窓口が書いてから読み直すまでの間は古い。以前は行そのものを
+        // 持っていたので、書いた値がその場で見えた)。**中身の差し替えを確かめている間は書かない**(段 5c のレビュー R5c-1 ―― 以前は確認中に持つ値が
+        // 空なので書かなかった。確認中は DB のレイアウトに手を出さない約束 ―― 監査 V-13、pendingLayoutReplacementStatus)。
+        if !skipsPersistence, pendingLayoutReplacementStatus == nil,
+           layoutStore.bookLayoutSettings(forBookID: book.id)?.forcedDisplayMode != nil {
             layoutStore.setForcedDisplayMode(for: book, displayMode)
         }
         currentIndex = normalizedAnchorIndex(currentIndex, honorsPredecessorClaim: false)
@@ -1905,7 +1909,9 @@ final class ViewerViewModel: ObservableObject {
         hasUserChangedReadingDirection = true
         resetPinchZoom()
         readingDirection = (readingDirection == .rightToLeft) ? .leftToRight : .rightToLeft
-        if bookLayoutSettings?.readingDirectionOverride != nil, !skipsPersistence {
+        // 上書きがあるかは使う時に窓口から読む。差し替えの確認中は書かない(toggleDisplayMode と同じ ―― 段 5c、R5c-1)。
+        if !skipsPersistence, pendingLayoutReplacementStatus == nil,
+           layoutStore.bookLayoutSettings(forBookID: book.id)?.readingDirectionOverride != nil {
             layoutStore.setReadingDirectionOverride(for: book, readingDirection)
         }
         // 明示指定の無い本では、表示中の画像は変わらず並びだけがViewer側で反転するので読み直しは要らない。
@@ -3533,7 +3539,7 @@ final class ViewerViewModel: ObservableObject {
     ) -> (
         book: MangaBook,
         replacementStatus: LayoutContentReplacementStatus,
-        settings: BookLayoutSettings?,
+        settings: BookLayoutValue?,
         overrides: [String: PageLayoutState],
         rotations: [String: Int]
     ) {
@@ -3698,9 +3704,9 @@ final class ViewerViewModel: ObservableObject {
         // そこで最新を読むので落ちない)。
         guard pendingLayoutReplacementStatus == nil else { return }
         // isContrastCorrectionEnabled(このインスタンスがpageLoaderへ最後に反映した値)を基準に
-        // 差分を取る。bookLayoutSettings(SwiftDataのマネージドオブジェクト)を直接比較しないのは、
-        // toggleContrastCorrectionが同じModelContext上のこのオブジェクトを直接書き換えるため、
-        // 「変更前」を読みたいこの時点で既に新しい値になっており、差分が取れなくなるため。
+        // 差分を取る。bookLayoutSettings を比べないのは、以前は SwiftData の行そのもので、toggleContrastCorrection が同じ行を書き換えるため
+        // 「変更前」を読みたいこの時点で既に新しい値になっていたから(2026-12-08、段 5c から値の写しだが、基準はこのインスタンスが
+        // pageLoader へ最後に反映した値のほうが正しいので、この形のまま)。
         let previousContrastCorrectionEnabled = isContrastCorrectionEnabled
         bookLayoutSettings = layoutStore.bookLayoutSettings(forBookID: book.id)
         // DB へ書かない本でメモリの上だけ切り替えた項目(補正・見開き・読み方向)は、DB の値で戻さない(2026-10-04 の監査 V-14。
@@ -3721,7 +3727,8 @@ final class ViewerViewModel: ObservableObject {
         // 値そのものだから、nilへ戻ったからといって表示を変える理由は無い。
         //
         // 差分はビューアの現在値(readingDirection/displayMode)との比較で取る(上のコントラスト
-        // 補正と同じ理由: マネージドオブジェクトは既に新しい値になっていて「変更前」を読めない)。
+        // 補正と同じ理由: 以前は SwiftData の行そのものを持っていて、この時点で既に新しい値になっていて「変更前」を読めなかった。
+        // 段 5c から値の写しだが、基準は表示に当てている値のほうが正しいのでこの形のまま)。
         // ビューア自身のトグル操作(toggleReadingDirection/toggleDisplayMode)が書き込んだ場合の
         // 通知エコーは、この比較が同値になるため自然に無視され、ループしない。
         //

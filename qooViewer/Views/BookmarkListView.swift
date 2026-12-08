@@ -189,6 +189,9 @@ struct BookmarkEditorView: View {
     @EnvironmentObject private var preferences: AppPreferences
 
     @State private var selectedBookID: String?
+    /// レイアウトの知らせで進める数(左ペインのレイアウトだけの本の日付の描き直し ―― 2026-12-08、段 5c のレビュー R5c-3。今は行の観測でも描き直されるが、
+    /// 保存先を載せ替えた後も描き直すための契機)。
+    @State private var layoutRevision = 0
     #if DEBUG
     /// 制御口の操作の中身(DebugScrollProbes.registerAction)。この一覧と一緒に消える。
     @State private var debugActions = DebugActionHolder()
@@ -292,6 +295,7 @@ struct BookmarkEditorView: View {
     /// 一覧にそもそも現れず(選ぶことも編集することもできず)、押した意味が無いという不具合が
     /// あった(ユーザー要望)。
     private var mergedRows: [EditorBookRow] {
+        _ = layoutRevision
         var byID: [String: EditorBookRow] = [:]
         for group in bookmarkStore.groups {
             byID[group.bookID] = EditorBookRow(
@@ -303,7 +307,8 @@ struct BookmarkEditorView: View {
             )
         }
         for bookID in layoutStore.layoutBookIDs where byID[bookID] == nil {
-            let updatedAt = layoutStore.bookLayoutSettings(forBookID: bookID)?.updatedAt ?? Date()
+            // 本体の評価のたびに回るので、日付の 1 属性だけ読む(2026-12-08、段 5c)。
+            let updatedAt = layoutStore.layoutUpdatedAt(forBookID: bookID) ?? Date()
             byID[bookID] = EditorBookRow(
                 bookID: bookID,
                 bookmarkCount: 0,
@@ -1012,6 +1017,9 @@ struct BookmarkEditorView: View {
             // 相手を新しい bookID へ移す(2026-10-04 の監査 BE-7。BookRelocationNotice)。以前は選択が古いパスのまま行を失い、今の本か
             // 先頭の本へ飛んだ。「ブックマークをすべて削除?」を出していれば「削除」で何も消さずに閉じた。一括リネームのシートは自分で
             // 付いていく(BulkRenameBookmarksSheet.movedBookID ―― ここで書き換えると `.sheet(item:)` が出し直しになる)。
+            .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in
+                layoutRevision &+= 1
+            }
             .onReceive(NotificationCenter.default.publisher(for: .booksDidRelocate)) { note in
                 guard let notice = BookRelocationNotice(note) else { return }
                 if let id = selectedBookID { selectedBookID = notice.current(id) }

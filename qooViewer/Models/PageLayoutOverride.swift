@@ -23,7 +23,7 @@ import SwiftData
 /// 行をinsert()+save()する」というパターンが疑わしいと判断した(SwiftDataの一意制約付き
 /// upsert処理に起因すると思われる、既知のフレームワーク側の不具合カテゴリと一致する)。
 /// 一意性自体は元々アプリ側でも保証している(setPageLayoutState/setPageLayoutStatesが、
-/// insertする前に必ずpageOverride(forBookID:pageKey:)/pageOverrides(forBookID:)で
+/// insertする前に必ずoverrideRow(forBookID:pageKey:)/overrideRows(forBookID:)(窓口の中 ―― 段 5c まではpageOverride/pageOverrides)で
 /// 既存行の有無を確認してから分岐しているため、同じ(bookID, pageKey)の組み合わせで重複行が
 /// 作られることは無い)ため、SwiftData側の一意制約に頼る必要が無い。
 @Model
@@ -54,6 +54,9 @@ final class PageLayoutOverride {
         }
     }
 
+    /// 行の値(窓口が外へ渡す形 ―― 段 5c)。
+    var value: PageLayoutValue { PageLayoutValue(pageKey: pageKey, state: state) }
+
     /// bookIDとpageKeyはどちらも任意のファイルパス/エントリパス由来の文字列で、区切りに
     /// 使えそうな"/"や"#"は普通に出現しうる。ファイルパスに現れることのないNUL文字(\u{0})を
     /// 区切りに使うことで、異なる(bookID, pageKey)の組み合わせが同じcompositeKeyに
@@ -61,4 +64,10 @@ final class PageLayoutOverride {
     static func makeCompositeKey(bookID: String, pageKey: String) -> String {
         "\(bookID)\u{0}\(pageKey)"
     }
+}
+
+/// ページ単位のレイアウト指定の値(窓口 `LayoutStore` が返す形 ―― 2026-12-08、保存データの読み書きの共通化の段 5c)。
+struct PageLayoutValue: Equatable, Sendable {
+    let pageKey: String
+    let state: PageLayoutState
 }

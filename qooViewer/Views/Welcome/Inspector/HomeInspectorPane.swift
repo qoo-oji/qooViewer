@@ -373,10 +373,15 @@ private struct HomeInspectorCollectionView: View {
     @EnvironmentObject private var layoutStore: LayoutStore
     @EnvironmentObject private var appearance: AppearanceSettings
     @Environment(\.locale) private var locale
+    /// レイアウトの知らせで進める数(表紙の切り出し位置の描き直し ―― 段 5c)。
+    @State private var layoutRevision = 0
 
     var body: some View {
         // 札はほぼ正方形(CollectionTile の型コメント)。表紙と同じ高さの上限で抑える。
         let side = min(width, HomeInspectorBookView.maxCoverHeight)
+        // `layoutRevision` を読んで、表紙の切り出し位置が変わったら札を組み直させる(2026-12-08、段 5c。コレクションの画面と同じく知らせで
+        // 数を進める)。今は窓口の口も本体の評価の中で行の属性を読むので SwiftData の行の観測でも描き直されるが、保存先を載せ替えた後も描き直すための契機(段 5c のレビュー R5c-2)。
+        let _ = layoutRevision
         VStack(spacing: 14) {
             CollectionTile(
                 collection: collection,
@@ -386,7 +391,7 @@ private struct HomeInspectorCollectionView: View {
                 exists: { collectionStore.cachedFileExists(for: $0) },
                 isExtracting: { coverExtractor.inFlightItemIDs.contains($0.id) },
                 cropAnchor: { item in
-                    layoutStore.bookLayoutSettings(forBookID: item.bookID)?.coverCropAnchor ?? library.coverCropAnchor
+                    layoutStore.coverCropAnchor(forBookID: item.bookID) ?? library.coverCropAnchor
                 },
                 coverRevision: { collectionStore.coverRevision(for: $0) },
                 coverStore: collectionStore.coverStore,
@@ -408,6 +413,9 @@ private struct HomeInspectorCollectionView: View {
             )
             HomeInspectorInfoSection(rows: rows)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in
+            layoutRevision &+= 1
         }
     }
 

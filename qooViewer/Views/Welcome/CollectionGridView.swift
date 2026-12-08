@@ -51,7 +51,8 @@ struct CollectionGridView: View {
     /// 2つ重ねると片方しか出ないことがあるため(WelcomeLibraryPaneの`.sheet`と同じ癖)。
     @State private var deletingCollectionIDs: [UUID] = []
 
-    /// `.layoutDataDidChange` が届くたびに増やすだけの数。**この値自体は読まない。**
+    /// `.layoutDataDidChange` が届くたびに増やす数。本体の評価の中で読む(2026-12-08、段 5c ―― それまでは「増やすだけで読まない」と書いて
+    /// 実際に読んでいなかった。読まない `@State` は変わっても描き直しの契機にならない。切り出し位置の描き直しは SwiftData の行の観測に頼っていた)。
     ///
     /// カバーの切り出し位置は本ごとの上書き(BookLayoutSettings)から読んでいるが、LayoutStoreは
     /// その変更で`objectWillChange`を出さない ―― レイアウトの読み取りは頻繁なので、published を
@@ -450,6 +451,9 @@ struct CollectionGridView: View {
 
     @ViewBuilder
     private func tile(for collection: BookCollection) -> some View {
+        // `layoutRevision` を札を組む所で読んで、表紙の切り出し位置が変わったら札を組み直させる(2026-12-08、段 5c。以前は増やすだけで
+        // 読んでいなかった。スマートライブラリの画面と同じ形)。今は窓口の口も本体の評価の中で行の属性を読むので SwiftData の行の観測でも描き直されるが、保存先を載せ替えた後も描き直すための契機(段 5c のレビュー R5c-2)。
+        let _ = layoutRevision
         let tile = CollectionTile(
             collection: collection,
             // 先頭の数冊だけを控えから引く(札ごとに全冊を並べ直さない。2026-09-27、表示の切り替えの監査。
@@ -584,11 +588,10 @@ struct CollectionGridView: View {
     }
 
     /// このカバーで残す位置。本ごとの上書き(BookLayoutSettings)があればそれ、無ければ
-    /// ライブラリの既定。`bookLayoutSettings`はbookIDの辞書引きなのでセル単位で呼んでよい
+    /// ライブラリの既定。`coverCropAnchor(forBookID:)`はbookIDの辞書引きで 1 属性だけ読むのでセル単位で呼んでよい
     /// (LayoutStore.settingsByBookID参照)。
     private func cropAnchor(for item: CollectionItem) -> CoverCropAnchor {
-        layoutStore.bookLayoutSettings(forBookID: item.bookID)?.coverCropAnchor
-            ?? library.coverCropAnchor
+        layoutStore.coverCropAnchor(forBookID: item.bookID) ?? library.coverCropAnchor
     }
 
     private var emptyMessage: some View {

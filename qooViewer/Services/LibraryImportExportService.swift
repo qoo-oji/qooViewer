@@ -398,7 +398,8 @@ enum LibraryImportExportService {
         var materials: [StoredBookLocator.Material] = []
         let records = layoutStore.fileRecords
         for bookID in layoutStore.layoutBookIDs {
-            let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
+            // 全冊を回るので、本全体は 3 つの欄だけ読む(値を丸ごと写さない ―― 段 5c のレビュー R5c-4)。
+            let settings = layoutStore.bookLevelLayout(forBookID: bookID)
             let overrides = layoutStore.pageOverrides(forBookID: bookID)
             let rotations = layoutStore.pageRotations(forBookID: bookID)
             guard settings != nil || !overrides.isEmpty || !rotations.isEmpty else { continue }
@@ -417,9 +418,9 @@ enum LibraryImportExportService {
                     volumeDeviceNumber: identifier.volumeDeviceNumber,
                     volumeUUID: identifier.volumeUUID,
                     layout: ExportedBookLayout(
-                        readingDirection: settings?.readingDirectionOverride?.stableID,
-                        forcedDisplayMode: settings?.forcedDisplayMode?.stableID,
-                        pageOrder: settings?.pageOrderOverride,
+                        readingDirection: settings?.readingDirection?.stableID,
+                        forcedDisplayMode: settings?.displayMode?.stableID,
+                        pageOrder: settings?.pageOrder,
                         pages: pages.isEmpty ? nil : pages,
                         rotations: rotations.isEmpty ? nil : rotations
                     )

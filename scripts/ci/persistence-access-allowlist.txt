@@ -71,7 +71,6 @@ qooViewer/Services/QooMeta/QooMetaLocalization.swift	BookMetadata	1
 qooViewer/Services/ThumbnailDiskCache.swift	cachesDirectory	1
 qooViewer/ViewModels/AppPreferences.swift	UserDefaults.standard	7
 qooViewer/ViewModels/AppearanceSettings.swift	UserDefaults.standard	1
-qooViewer/ViewModels/BookExportViewModel.swift	BookLayoutSettings	1
 qooViewer/ViewModels/BookExportViewModel.swift	BookMetadata	1
 qooViewer/ViewModels/BookMetadataStore.swift	BookMetadata	17
 qooViewer/ViewModels/BookMetadataStore.swift	ModelContext	2
@@ -106,7 +105,6 @@ qooViewer/ViewModels/ReadingStateStore.swift	ModelContext	4
 qooViewer/ViewModels/ReadingStateStore.swift	modelContext	11
 qooViewer/ViewModels/SmartLibraryCatalog.swift	applicationSupportDirectory	1
 qooViewer/ViewModels/SmartLibraryCatalog.swift	cachesDirectory	1
-qooViewer/ViewModels/ViewerViewModel.swift	BookLayoutSettings	2
 qooViewer/Views/ContentView.swift	UserDefaults.standard	2
 qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	BookMetadata	1
 qooViewer/Views/ResourceMonitorView.swift	@AppStorage	1
@@ -178,7 +176,6 @@ qooViewerTests/FileIdentity/OpenIdentityTests.swift	FetchDescriptor	1
 qooViewerTests/FileIdentity/OpenIdentityTests.swift	context.save(	1
 qooViewerTests/FileIdentity/RowHintTests.swift	CollectionItem	1
 qooViewerTests/KeyBindingStoreTests.swift	UserDefaults.standard	2
-qooViewerTests/LayoutStoreTests.swift	BookLayoutSettings	1
 qooViewerTests/LibraryBackupTests.swift	BookReadingState	5
 qooViewerTests/LibraryBackupTests.swift	FetchDescriptor	2
 qooViewerTests/LibraryBackupTests.swift	context.save(	3
@@ -237,7 +234,9 @@ qooViewerTests/Persistence/SwiftDataStorageTests.swift	Bookmark	5
 qooViewerTests/ReadingStateReplacementTests.swift	BookReadingState	2
 qooViewerTests/ReadingStateReplacementTests.swift	FetchDescriptor	2
 qooViewerTests/ReadingStateReplacementTests.swift	context.save(	1
+qooViewerTests/ShelfCoverSeparationTests.swift	BookLayoutSettings	1
 qooViewerTests/ShelfCoverSeparationTests.swift	CollectionItem	1
+qooViewerTests/ShelfCoverSeparationTests.swift	FetchDescriptor	1
 qooViewerTests/ShelfCoverSeparationTests.swift	context.save(	1
 qooViewerTests/StackNestOpeningTests.swift	BookLayoutSettings	1
 qooViewerTests/StackNestOpeningTests.swift	BookMetadata	1

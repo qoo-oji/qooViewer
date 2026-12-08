@@ -213,7 +213,8 @@ struct StoreHintMigrationTests {
         let change = FileSystemChange.foundOutsideTheApp([.init(from: URL(filePath: canonical), to: URL(filePath: movedPath))])
         library.fileRecords.relocate(change)
         library.layouts.relocateExternalCovers(using: change)
-        #expect(settings.externalCoverPath == movedPath)
+        // 値は写しなので窓口から取り直す(2026-12-08、段 5c ―― 以前は行そのもので、付け替えの後も同じ変数で新しい値が見えた)。
+        #expect(library.layouts.bookLayoutSettings(forBookID: "/books/a.cbz")?.externalCoverPath == movedPath)
         #expect(await library.layouts.resolvedExternalCoverURL(forBookID: "/books/a.cbz")?.lastPathComponent == "moved.png")
 
         // 見つからなければ nil(書き出しは既定の表紙へ落ちる)。

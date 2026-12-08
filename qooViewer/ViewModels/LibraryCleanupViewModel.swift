@@ -137,8 +137,7 @@ final class LibraryCleanupViewModel: ObservableObject {
                     existence: existenceByBookID[bookID] ?? .checking,
                     collectionCount: collectionStore.membershipCount(forBookID: bookID),
                     bookmarkCount: bookmarkStore.bookmarks(forBookID: bookID).count,
-                    hasLayout: layoutStore.bookLayoutSettings(forBookID: bookID) != nil
-                        || !layoutStore.pageOverrides(forBookID: bookID).isEmpty,
+                    hasLayout: layoutStore.hasSettingsRow(forBookID: bookID) || layoutStore.hasPageOverrides(forBookID: bookID),
                     hasMetadata: hasUserMetadata(bookID),
                     offersLocating: locatableBookIDs.contains(bookID)
                 )

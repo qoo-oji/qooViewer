@@ -1339,7 +1339,7 @@ struct SmartLibraryContent: View {
     /// `layoutRevision` を読んで、指定が変わったら描き直させる。
     private func cropAnchor(for book: SmartBook) -> CoverCropAnchor {
         _ = layoutRevision
-        return layoutStore.bookLayoutSettings(forBookID: book.id)?.coverCropAnchor ?? preferences.smartLibraryCoverCropAnchor
+        return layoutStore.coverCropAnchor(forBookID: book.id) ?? preferences.smartLibraryCoverCropAnchor
     }
 
     /// 帳簿の下限セル数(CollectionGridView.minimumCellCount と同じ見積もり。表紙 + 下の 2 行)。

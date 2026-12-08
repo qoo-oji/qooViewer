@@ -249,10 +249,10 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     }
 
     private func shelfSignature(forBookID bookID: String) -> ShelfSignature {
-        let settings = layoutStore?.bookLayoutSettings(forBookID: bookID)
-        let pageKey = settings?.shelfCoverPageKey
+        // 項目ごと・知らせのたびに回るので、値を丸ごと写さず目的の欄だけ読む(2026-12-08、段 5c)。
+        let pageKey = layoutStore?.shelfCoverPageKey(forBookID: bookID)
         return ShelfSignature(
-            pageKey: pageKey, imageFileName: settings?.shelfCoverImageFileName,
+            pageKey: pageKey, imageFileName: layoutStore?.shelfCoverImageFileName(forBookID: bookID),
             pageRotation: pageKey.flatMap { layoutStore?.pageRotations(forBookID: bookID)[$0] }
         )
     }

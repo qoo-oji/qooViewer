@@ -606,7 +606,7 @@ final class CoverOverrideController: ObservableObject {
     /// 本ごとの切り出し位置の上書き(nil = そのライブラリの設定に従う)。書き込みを待っている指定があればそれ(`setCropAnchor`)。
     func cropAnchor(forBookID bookID: String) -> CoverCropAnchor? {
         if let pending = pendingCropAnchors[bookID] { return pending }
-        return layoutStore.bookLayoutSettings(forBookID: bookID)?.coverCropAnchor
+        return layoutStore.coverCropAnchor(forBookID: bookID)
     }
 
     /// 行がまだ無い本で、行を作る手がかりを求めている間の指定(本 → 最後に選ばれた位置)。
@@ -617,7 +617,7 @@ final class CoverOverrideController: ObservableObject {
     /// 最後に選ばれた位置を書く(メニューのチェックもその値を出す ―― `cropAnchor`)。
     func setCropAnchor(forBookID bookID: String, _ anchor: CoverCropAnchor?) {
         guard allowsCoverChanges(forBookID: bookID) else { return }
-        if layoutStore.bookLayoutSettings(forBookID: bookID) != nil, pendingCropAnchors[bookID] == nil {
+        if layoutStore.hasSettingsRow(forBookID: bookID), pendingCropAnchors[bookID] == nil {
             layoutStore.setCoverCropAnchor(forBookID: bookID, anchors: nil, anchor: anchor)
             noteCoverDidChange()
             return
@@ -652,13 +652,13 @@ final class CoverOverrideController: ObservableObject {
         inFlightWriteTargets[token] = bookID
         let anchors = await rowAnchors(forBookID: bookID)
         let target = inFlightWriteTargets.removeValue(forKey: token) ?? bookID
-        guard target == bookID, layoutStore.bookLayoutSettings(forBookID: target) == nil else { return (target, nil) }
+        guard target == bookID, !layoutStore.hasSettingsRow(forBookID: target) else { return (target, nil) }
         return (target, anchors)
     }
 
     /// 行がまだ無い本に添える手がかり。本の場所を解いて(`resolveURL`)、`FileIO` の上で作る。行が既にあれば要らない(nil)。
     private func rowAnchors(forBookID bookID: String) async -> BookRowAnchors? {
-        guard layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return nil }
+        guard !layoutStore.hasSettingsRow(forBookID: bookID) else { return nil }
         return await BookRowAnchors.gather(await resolveURL(bookID))
     }
 }

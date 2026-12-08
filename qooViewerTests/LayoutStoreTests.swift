@@ -31,7 +31,7 @@ struct LayoutStoreTests {
         return Source(temporary: temporary, book: try await FixtureBook.load(directory))
     }
 
-    private func settings(_ library: InMemoryLibrary, _ book: MangaBook) -> BookLayoutSettings? {
+    private func settings(_ library: InMemoryLibrary, _ book: MangaBook) -> BookLayoutValue? {
         library.layouts.bookLayoutSettings(forBookID: book.id)
     }
 

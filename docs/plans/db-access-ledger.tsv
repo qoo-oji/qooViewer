@@ -493,11 +493,11 @@ E:ブックマーク・レイアウトの編集(`BookmarkListView`・`BookLayout
 E:ブックマーク・レイアウトの編集(`BookmarkListView`・`BookLayoutEditorViewModel`・`BulkRenameBookmarksSheet`):S3〜S7	`.layoutDataDidChange`	済	BookLayoutEditorTests.swift.rowsFollowAPageOrderChangedElsewhere; PersistenceReviewTableAETests.swift.theLayoutEditorRereadsS4S6AndS7WrittenElsewhere
 E:ブックマーク・レイアウトの編集(`BookmarkListView`・`BookLayoutEditorViewModel`・`BulkRenameBookmarksSheet`):S8	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
 E:ブックマーク・レイアウトの編集(`BookmarkListView`・`BookLayoutEditorViewModel`・`BulkRenameBookmarksSheet`):S9	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
-E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面:S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
-E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面:S2	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
-E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面:S3〜S7	`.layoutDataDidChange`	未	(一部: BookExportViewModelTests.swift.coverNamesAreDroppedWhenAnotherWindowChangesTheCover)(足りない: CoverOverrideController only: BookExportViewModelTests.swift:526 `#expect(controller.coverNameTaskID(forBookID: book.id) != taskID, ...)` after another writer's setCoverPageKey. CollectionDetailView:234 / CollectionGridView:171 / HomeInspectorBookView:111 / SmartLibraryPane:1162 `.onReceive(.layoutDataDidChange)` are views: GUI only.)
-E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面:S8	インスペクタ・スマートライブラリはストアを読む	未	(無し: GUI only: HomeInspectorBookView and SmartLibraryPane read BookMetadataStore in their bodies; no test. (The catalog's metadata path is the separate SmartLibraryCatalog:S8 cell.))
-E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面:S9	コレクションの画面が `revision` で描き直す(`CoverOverrideController` は `CollectionStore` を見ない)	未	(無し: GUI only: CollectionDetailView/CollectionGridView observe CollectionStore through @EnvironmentObject. CoverOverrideController does not observe CollectionStore at all (its own `revision`, CoverOverrideController.swift:73, is unrelated).)
+E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`・`HomeInspectorCollectionView`)・スマートライブラリの画面:S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`・`HomeInspectorCollectionView`)・スマートライブラリの画面:S2	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`・`HomeInspectorCollectionView`)・スマートライブラリの画面:S3〜S7	`.layoutDataDidChange`	未	(一部: BookExportViewModelTests.swift.coverNamesAreDroppedWhenAnotherWindowChangesTheCover)(足りない: CoverOverrideController only: BookExportViewModelTests.swift:604 `#expect(controller.coverNameTaskID(forBookID: book.id) != taskID, ...)` after another writer's setCoverPageKey. CollectionDetailView:237 / CollectionGridView:171 / HomeInspectorBookView:111 / HomeInspectorPane:417 (HomeInspectorCollectionView, added in stage 5c, R5c-8) / SmartLibraryPane:1163 `.onReceive(.layoutDataDidChange)` are views: GUI only.)
+E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`・`HomeInspectorCollectionView`)・スマートライブラリの画面:S8	インスペクタ・スマートライブラリはストアを読む	未	(無し: GUI only: HomeInspectorBookView and SmartLibraryPane read BookMetadataStore in their bodies; no test. HomeInspectorCollectionView shows no metadata. (The catalog's metadata path is the separate SmartLibraryCatalog:S8 cell.))
+E:表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`・`HomeInspectorCollectionView`)・スマートライブラリの画面:S9	コレクションの画面が `revision` で描き直す(`CoverOverrideController` は `CollectionStore` を見ない)	未	(無し: GUI only: CollectionDetailView/CollectionGridView/HomeInspectorCollectionView observe CollectionStore through @EnvironmentObject. CoverOverrideController does not observe CollectionStore at all (its own `revision`, CoverOverrideController.swift:73, is unrelated).)
 E:コレクション表紙の抽出(`CollectionCoverExtractor`):S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
 E:コレクション表紙の抽出(`CollectionCoverExtractor`):S2	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
 E:コレクション表紙の抽出(`CollectionCoverExtractor`):S3〜S7	`.layoutDataDidChange`(作り直すのは、表紙の列・表紙の指定の無い本のページ順と除外・向きが変わったときだけ。補正と書き出し用のカバーでは作り直さない ―― CollectionCoverExtractor.swift:98-108・676-700)	済	CollectionCoverExtractorTests.swift.changingTheCoverPageReExtractsButTheCropAnchorDoesNot; CollectionCoverExtractorTests.swift.excludingTheFirstPageRedoesTheCover; PersistenceReviewTableAETests.swift.theCoverExtractorRedoesOnPageOrderAndRotation
@@ -1151,27 +1151,27 @@ D2:Services/StoredBookLocator.swift	― | ブ: bookmarks	済	check-persistence-a
 D2:ViewModels/AppState.swift	Bookmark×4 | コ: bookmarkData, item, remove / 記: record, register	未	
 D2:ViewModels/BookDataDeletion.swift	― | ブ: delete	済	check-persistence-access.sh
 D2:ViewModels/BookExportViewModel.swift	BookLayoutSettings×1 BookMetadata×1 | ブ: bookmarks / メ: metadata / レ: bookLayoutSettings, pageOverrides	未	
-D2:ViewModels/BookLayoutEditorViewModel.swift	Bookmark×3 | レ: bookLayoutSettings, pageOverrides	未	
+D2:ViewModels/BookLayoutEditorViewModel.swift	Bookmark×3 | レ: bookLayoutSettings, pageOverrides	済	check-persistence-access.sh; LayoutValueEntryTests.swift.valuesAreSnapshots; BookmarkEntryTests.swift.aRenameReachesTheViewerAndTheMenuListAsNewValues
 D2:ViewModels/BookRecordRelocator.swift	BookReadingState×3 | ―	未	
 D2:ViewModels/BookSavedDataEraser.swift	BookReadingState×1 | ブ: delete / コ: delete, remove	未	
 D2:ViewModels/BookTitleResolver.swift	― | メ: metadata	未	
 D2:ViewModels/CbzExportViewModel.swift	BookMetadata×1 | ブ: bookmarks / メ: metadata / レ: pageOverrides	未	
-D2:ViewModels/CoverOverrideController.swift	― | レ: bookLayoutSettings, pageOverrides	未	
+D2:ViewModels/CoverOverrideController.swift	― | レ: bookLayoutSettings, pageOverrides	済	check-persistence-access.sh; LayoutValueEntryTests.swift.valuesAreSnapshots
 D2:ViewModels/DataUndo/DataUndoSteps.swift	BookCollection×1 BookLibrary×1 Bookmark×4 CollectionItem×1 | ブ: delete, deleteRecording / コ: collection, delete, deleteRecording, items, library, remove, removeRecording	未	
 D2:ViewModels/FileIdentity/FileLocating.swift	― | コ: items	未	
 D2:ViewModels/FolderAccessStore.swift	― | コ: remove	未	
 D2:ViewModels/KnownBooks.swift	BookReadingState×2 | ―	未	
 D2:ViewModels/LibraryCleanupViewModel.swift	― | ブ: bookmarks / メ: metadata / レ: bookLayoutSettings, pageOverrides / コ: remove	未	
 D2:ViewModels/MetadataGenerator.swift	― | メ: metadata	未	
-D2:ViewModels/ShelfCoverImportViewModel.swift	― | レ: bookLayoutSettings	未	
+D2:ViewModels/ShelfCoverImportViewModel.swift	― | レ: bookLayoutSettings	済	check-persistence-access.sh; LayoutValueEntryTests.swift.valuesAreSnapshots
 D2:ViewModels/SidePanelLibraryTreeModel.swift	― | コ: cachedFileExists, collection, items, leadingItems, library	未	
 D2:ViewModels/SmartLibraryCatalog.swift	BookReadingState×1 | メ: metadata	未	
 D2:ViewModels/ViewerViewModel.swift	BookLayoutSettings×2 BookReadingState×7 Bookmark×13 | ブ: bookmarks, delete / メ: metadata / レ: bookLayoutSettings, pageOverrides	未	
 D2:ViewModels/WelcomeLibraryState.swift	― | コ: remove	未	
 D2:Views/AccessPermissionsSettingsView.swift	― | コ: remove	未	
 D2:Views/AutoRename/AutoRenameSettingsWindow.swift	― | コ: items	未	
-D2:Views/BookmarkListView.swift	Bookmark×10 | ブ: bookmarks, rename / レ: bookLayoutSettings	未	
-D2:Views/BulkRenameBookmarksSheet.swift	Bookmark×12 | ブ: bookmarks, rename, renameBookmarks / レ: bookLayoutSettings, pageOverrides	未	
+D2:Views/BookmarkListView.swift	Bookmark×10 | ブ: bookmarks, rename / レ: bookLayoutSettings	済	check-persistence-access.sh; LayoutValueEntryTests.swift.valuesAreSnapshots; BookmarkEntryTests.swift.aRenameReachesTheViewerAndTheMenuListAsNewValues
+D2:Views/BulkRenameBookmarksSheet.swift	Bookmark×12 | ブ: bookmarks, rename, renameBookmarks / レ: bookLayoutSettings, pageOverrides	済	check-persistence-access.sh; LayoutValueEntryTests.swift.valuesAreSnapshots; BookmarkEntryTests.swift.aRenameReachesTheViewerAndTheMenuListAsNewValues
 D2:Views/ContentView.swift	BookReadingState×1 Bookmark×4 | ブ: bookmarks, rename / コ: collection, items, location, move, remove, rename / 記: record	未	
 D2:Views/FileBrowser/FileBrowserActions.swift	― | ブ: rename / コ: item, items, location, move, remove, rename	未	
 D2:Views/FileBrowser/FileBrowserAutoRenameActions.swift	― | コ: item	未	

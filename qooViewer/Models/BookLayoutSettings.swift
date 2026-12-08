@@ -17,10 +17,10 @@ import SwiftData
 /// 同じ理由(コメント参照)で外した。同じModelContextに対して短時間に連続してinsert()+save()する
 /// 際、一意制約を持つエンティティのupsert処理が原因と思われる不具合(既存の無関係な行が
 /// 消えて見える)を避けるための対策。一意性自体は元々existingOrNewSettings(for:)/
-/// bookLayoutSettings(forBookID:)がinsertする前に必ず既存行の有無を確認しているため
+/// settingsRow(forBookID:)(窓口の中 ―― 段 5c までは bookLayoutSettings(forBookID:))がinsertする前に必ず既存行の有無を確認しているため
 /// アプリ側で保証されており、SwiftData側の一意制約に頼る必要が無い。
 @Model
-final class BookLayoutSettings {
+final class BookLayoutSettings: BookLayoutFields {
     var bookID: String
 
     /// 読み方向の上書き(未設定ならnil。その場合は環境設定の既定値/本ごとのBookReadingStateに従う)。
@@ -162,23 +162,18 @@ final class BookLayoutSettings {
     }
 
     var readingDirectionOverride: ReadingDirection? {
-        get { readingDirectionOverrideRaw.flatMap(ReadingDirection.init(rawValue:)) }
+        get { BookLayoutCoding.readingDirection(readingDirectionOverrideRaw) }
         set { readingDirectionOverrideRaw = newValue?.rawValue }
     }
 
     var forcedDisplayMode: DisplayMode? {
-        get { forcedDisplayModeRaw.flatMap(DisplayMode.init(rawValue:)) }
+        get { BookLayoutCoding.displayMode(forcedDisplayModeRaw) }
         set { forcedDisplayModeRaw = newValue?.rawValue }
     }
 
     /// 補正後のページキーの並び。未設定(nil)の間は自然順ソートのまま(BookLoader側の解釈)。
     var pageOrderOverride: [String]? {
-        get {
-            guard let pageOrderOverrideJSON, let data = pageOrderOverrideJSON.data(using: .utf8) else {
-                return nil
-            }
-            return try? JSONDecoder().decode([String].self, from: data)
-        }
+        get { BookLayoutCoding.pageOrder(pageOrderOverrideJSON) }
         set {
             guard let newValue else {
                 pageOrderOverrideJSON = nil
@@ -189,19 +184,49 @@ final class BookLayoutSettings {
         }
     }
 
+    /// カバーの切り出し位置の本ごとの上書き(nil = ライブラリの設定に従う)。
+    /// coverCropAnchorRawのコメント参照。
+    var coverCropAnchor: CoverCropAnchor? {
+        get { BookLayoutCoding.cropAnchor(coverCropAnchorRaw) }
+        set { coverCropAnchorRaw = newValue?.rawValue }
+    }
+
+    /// 行の値(窓口が外へ渡す形 ―― 2026-12-08、保存データの読み書きの共通化の段 5c)。
+    var value: BookLayoutValue {
+        BookLayoutValue(
+            bookID: bookID, readingDirectionOverrideRaw: readingDirectionOverrideRaw, forcedDisplayModeRaw: forcedDisplayModeRaw,
+            pageOrderOverrideJSON: pageOrderOverrideJSON, didImportSourceLayout: didImportSourceLayout,
+            recordedPageCount: recordedPageCount, recordedSourceModificationDate: recordedSourceModificationDate,
+            recordedSourceFileSize: recordedSourceFileSize, coverPageKey: coverPageKey, coverPageDisplayName: coverPageDisplayName,
+            externalCoverPath: externalCoverPath, externalCoverFileName: externalCoverFileName, shelfCoverPageKey: shelfCoverPageKey,
+            shelfCoverPageDisplayName: shelfCoverPageDisplayName, shelfCoverImageFileName: shelfCoverImageFileName,
+            coverCropAnchorRaw: coverCropAnchorRaw, contrastCorrectionEnabled: contrastCorrectionEnabled, updatedAt: updatedAt
+        )
+    }
+}
+
+/// 本ごとのレイアウトの保存する欄(行 `BookLayoutSettings` と値 `BookLayoutValue` が同じ約束に適合する ―― 計算の属性を 1 か所で書くため。
+/// 2026-12-08、保存データの読み書きの共通化の段 5c)。
+/// 隔離は既定(メイン)のまま。今はメインからしか使わない(段 5c のレビュー R5c-6 ―― 範囲外: メインの外で使う所ができたら `nonisolated` に揃える)。
+protocol BookLayoutFields {
+    var readingDirectionOverrideRaw: String? { get }
+    var forcedDisplayModeRaw: String? { get }
+    var pageOrderOverrideJSON: String? { get }
+    var coverPageKey: String? { get }
+    var externalCoverPath: String? { get }
+    var shelfCoverPageKey: String? { get }
+    var shelfCoverImageFileName: String? { get }
+    var coverCropAnchorRaw: String? { get }
+    var contrastCorrectionEnabled: Bool { get }
+}
+
+extension BookLayoutFields {
     /// この行が「実質的に空」(読み方向・見開き強制・ページ順補正のいずれも設定されていない)かどうか。
     /// ページ単位の設定(PageLayoutOverride)はこの本に紐づく別モデルのため、この判定には含まれない
     /// (LayoutStore側で、本全体設定とページ単位設定の両方を見て「レイアウト情報がある本」かどうかを
     /// 判定する。4.1節の絞り込みドロップダウン参照)。
     var isBookLevelSettingEmpty: Bool {
         readingDirectionOverrideRaw == nil && forcedDisplayModeRaw == nil && pageOrderOverrideJSON == nil
-    }
-
-    /// カバーの切り出し位置の本ごとの上書き(nil = ライブラリの設定に従う)。
-    /// coverCropAnchorRawのコメント参照。
-    var coverCropAnchor: CoverCropAnchor? {
-        get { CoverCropAnchor.stored(coverCropAnchorRaw) }
-        set { coverCropAnchorRaw = newValue?.rawValue }
     }
 
     /// カバー画像が上書き設定されているかどうか(LayoutStore.coverOverrideBookIDs参照)。
@@ -225,6 +250,47 @@ final class BookLayoutSettings {
         hasCoverOverride || hasShelfCoverOverride || coverCropAnchorRaw != nil
             || contrastCorrectionEnabled
     }
+}
+
+/// 生の欄から計算の属性を解く手順(行の読み書きの属性と値の型の両方が使う ―― 計算を 2 か所に書かない)。
+enum BookLayoutCoding {
+    static func readingDirection(_ raw: String?) -> ReadingDirection? { raw.flatMap(ReadingDirection.init(rawValue:)) }
+    static func displayMode(_ raw: String?) -> DisplayMode? { raw.flatMap(DisplayMode.init(rawValue:)) }
+    /// ページ順の JSON を解く(読むたびに解く ―― 値を作るときには解かない。1 万冊を回る所で JSON を前もって解くと重い)。
+    static func pageOrder(_ json: String?) -> [String]? {
+        guard let json, let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode([String].self, from: data)
+    }
+    static func cropAnchor(_ raw: String?) -> CoverCropAnchor? { CoverCropAnchor.stored(raw) }
+}
+
+/// 本ごとのレイアウトの値(窓口 `LayoutStore` が返す形 ―― `@Model` の行は窓口の外へ出さない。2026-12-08、段 5c、仕様 M1d)。値は写しなので、新しい値は
+/// `.layoutDataDidChange` やストアの publish を受けて窓口から取り直す(仕様 R14)。保存する欄をすべて写す(`hasEpubLayoutLock` は読みも書きもしない残りの列なので除く)。
+struct BookLayoutValue: BookLayoutFields, Equatable, Sendable {
+    let bookID: String
+    let readingDirectionOverrideRaw: String?
+    let forcedDisplayModeRaw: String?
+    let pageOrderOverrideJSON: String?
+    let didImportSourceLayout: Bool
+    let recordedPageCount: Int?
+    let recordedSourceModificationDate: Date?
+    let recordedSourceFileSize: Int64?
+    let coverPageKey: String?
+    let coverPageDisplayName: String?
+    let externalCoverPath: String?
+    let externalCoverFileName: String?
+    let shelfCoverPageKey: String?
+    let shelfCoverPageDisplayName: String?
+    let shelfCoverImageFileName: String?
+    let coverCropAnchorRaw: String?
+    let contrastCorrectionEnabled: Bool
+    let updatedAt: Date
+
+    var readingDirectionOverride: ReadingDirection? { BookLayoutCoding.readingDirection(readingDirectionOverrideRaw) }
+    var forcedDisplayMode: DisplayMode? { BookLayoutCoding.displayMode(forcedDisplayModeRaw) }
+    /// 補正後のページキーの並び(読むたびに JSON を解く ―― 行の属性と同じ)。
+    var pageOrderOverride: [String]? { BookLayoutCoding.pageOrder(pageOrderOverrideJSON) }
+    var coverCropAnchor: CoverCropAnchor? { BookLayoutCoding.cropAnchor(coverCropAnchorRaw) }
 }
 
 /// レイアウト設定(BookLayoutSettings/PageLayoutOverride)の追加・変更・削除が、変更した側

@@ -674,10 +674,10 @@ final class CollectionCoverExtractor: ObservableObject {
     /// 2026-09-11の分離以降、見るのは**コレクション表紙の列だけ**。書き出し用のカバー画像を
     /// 変えても棚の絵は変わらないので、あちらの変更でここが反応してはいけない。
     private func signature(forBookID bookID: String) -> CoverSignature {
-        let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
+        // 全冊を回る所なので、値を丸ごと写さず目的の欄だけ読む(2026-12-08、段 5c)。
         var signature = CoverSignature(
-            shelfCoverPageKey: settings?.shelfCoverPageKey,
-            shelfCoverImageFileName: settings?.shelfCoverImageFileName
+            shelfCoverPageKey: layoutStore.shelfCoverPageKey(forBookID: bookID),
+            shelfCoverImageFileName: layoutStore.shelfCoverImageFileName(forBookID: bookID)
         )
         if signature.shelfCoverImageFileName == nil {
             let rotations = layoutStore.pageRotations(forBookID: bookID)
@@ -691,10 +691,8 @@ final class CollectionCoverExtractor: ObservableObject {
             }
         }
         if signature.shelfCoverPageKey == nil, signature.shelfCoverImageFileName == nil {
-            signature.pageOrderOverride = settings?.pageOrderOverride
-            signature.excludedKeys = Set(
-                layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-            )
+            signature.pageOrderOverride = layoutStore.pageOrderOverride(forBookID: bookID)
+            signature.excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
         }
         return signature
     }

@@ -8,7 +8,7 @@
 |---|---|---|
 | 5a | 読書位置 | 確かめた(下の §1) |
 | 5b | ブックマーク | 実装した(下の §2) |
-| 5c | レイアウト | ― |
+| 5c | レイアウト | 実装した(下の §3) |
 | 5d | メタデータ | ― |
 | 5e | コレクション | ― |
 | 5f | 同定の記録 | ― |
@@ -77,3 +77,71 @@
   本の ID ごとに引く `deleteRecording(_: [BookmarkValue])`・`delete(bookmarkID:bookID:)`)、不要な別名・古いコメント(R5b-3)、作業表の書き添え(R5b-4)、
   台帳の `BookDataDeletion`(R5b-5)、テストの名前と足りない場面(R5b-7)。止まって報告: R5b-6(表 E に `AppState.currentBookmarks` の受け手の行が無い)→ 利用者の決定 A で行を足した(S2 は未・一部 ―― 画面の中の `.onChange` の 1 行は段 10 の実機の目視)。
 - 確かめ: 警告=エラーの `build-for-testing` が通る。全体のテスト(`SheetDisappearanceTests` を除く)通過 2,678・失敗 0・既知の問題 1(レビューの直しの後)。`check-all.sh` が通る。
+
+## 3. 5c レイアウト
+
+### 3.1 洗い出し(読むだけのエージェント、2026-12-08)
+
+- 窓口の外へ `@Model` を出す関数は 3 つだけ: `bookLayoutSettings(forBookID:)`(アプリ 35 か所)・`pageOverrides(forBookID:)`(17 か所)・
+  `pageOverride(forBookID:pageKey:)`(アプリ 0、テストだけ)。`PageRotationOverride` は外へ出ていない(`pageRotations` は辞書)。引数に取る関数は無い。
+- 呼び出し側はほぼすべて属性を読むだけ。窓口の外で行を書き換えるのはテスト 1 か所(`ShelfCoverSeparationTests` ―― 移行の前の形を作る)だけ。
+- **行の観測で描き直していた所**: コレクションの中・コレクションの一覧の札(`CollectionDetailView`・`CollectionGridView`)とインスペクタのコレクションの札
+  (`HomeInspectorPane`)の表紙の切り出し位置。2 画面は `.layoutDataDidChange` で `layoutRevision` を増やすが本体で読んでいない(SwiftUI は読まれない
+  `@State` の変化では描き直さない ―― 2026-12-08 に確かめた)。インスペクタは購読も無い。→ スマートライブラリの画面と同じく、本体で `layoutRevision` を
+  読む形にする(インスペクタには購読も足す)。
+- **ビューアが本の設定を持ち続ける**(`ViewerViewModel.bookLayoutSettings`): 以前は行そのものなので、窓口が書くと取り直す前から新しい値が見えた。
+  値にすると、書いてから読み直す(約 16 ms まとめる)までの間は古い。その間に読む「上書きがあるか」の判定(表示モード・読み方向の切り替え)は、
+  使う時に窓口から読む形にする(見え方を変えない ―― R1)。
+- **メインの負担**: 起動時のコレクション表紙の控え(1 万冊)、本を名指ししない知らせのたびの表紙の控え・ファイルブラウザの絵の鍵の取り直し、
+  編集ウインドウの左ペインの本体の評価のたび、掃除のウインドウ。読むたびに値を丸ごと写すと、1 冊あたりの属性の読み出しが 2〜3 回から 17 回に増える。
+  → それらの所には、目的に絞った軽い口を置く(下の表)。
+
+### 3.2 窓口の形(今 → 後)
+
+| 窓口の関数 | 今 | 後 |
+|---|---|---|
+| `bookLayoutSettings(forBookID:)` | `BookLayoutSettings?` | `BookLayoutValue?`(行は窓口の中の `settingsRow(forBookID:)`) |
+| `pageOverrides(forBookID:)` | `[PageLayoutOverride]` | `[PageLayoutValue]`(行は `overrideRows(forBookID:)`) |
+| `pageOverride(forBookID:pageKey:)` | `PageLayoutOverride?` | `PageLayoutValue?`(行は `overrideRow(forBookID:pageKey:)`) |
+| (新)`coverCropAnchor(forBookID:)` | ― | 表紙の札・スマートライブラリ・表紙の指定(1 属性だけ読む) |
+| (既存)`shelfCoverPageKey(forBookID:)`・`shelfCoverImageFileName(forBookID:)` | 1 属性 | そのまま(表紙の抽出の控え・ファイルブラウザの絵の鍵が使う ―― レビュー R5c-5) |
+| (新)`excludedPageKeys(forBookID:)` | ― | 除外したページの鍵だけ(表紙の抽出の控え ―― R5c-5) |
+| (新)`bookLevelLayout(forBookID:)` | ― | 読み方向・見開き・ページ順の 3 属性(保存データの書き出し ―― R5c-4) |
+| (新)`pageOrderOverride(forBookID:)` | ― | 表紙の指定の無い本のページ順(表紙の抽出の控え) |
+| (新)`layoutUpdatedAt(forBookID:)`・`hasSettingsRow(forBookID:)`・`hasPageOverrides(forBookID:)` | ― | 編集ウインドウの左ペインの日付・掃除のウインドウの有無 |
+
+値の型(Models/BookLayoutSettings.swift・PageLayoutOverride.swift): `BookLayoutValue`(保存する欄をすべて写す)と `PageLayoutValue`(ページの鍵と状態)。
+計算の属性(`readingDirectionOverride`・`forcedDisplayMode`・`pageOrderOverride`・`coverCropAnchor`・`isBookLevelSettingEmpty`・`hasCoverOverride`・
+`hasShelfCoverOverride`・`holdsNonExportedData`)は、行と値が同じ約束(`BookLayoutFields`)に適合して 1 か所で書く(計算を 2 か所に書かない)。
+`pageOrderOverride` の JSON は今と同じく読んだ時に解く(値を作る時には解かない)。
+
+### 3.3 変えた関数(触れる決まり・メインの負担)
+
+| 関数・型 | 触れる決まり | スレッド | ファイル I/O | 1 万件での読み出し・保存 |
+|---|---|---|---|---|
+| `bookLayoutSettings`・`pageOverrides`・`pageOverride`(値) | R14(値は写し) | メイン | なし | 1 冊ぶん(本の設定は 17 属性を写す ―― 全冊を回る所では使わない) |
+| `coverCropAnchor`・`excludedPageKeys`・`bookLevelLayout`・`pageOrderOverride`・`layoutUpdatedAt`・`hasSettingsRow`・`hasPageOverrides` | R9 | メイン | なし | 以前と同じ属性の数だけ読む(1〜3。除外は除外の行の鍵だけ) |
+| 表紙の抽出の控え・ファイルブラウザの絵の鍵・札とスマートライブラリのセル・編集ウインドウの左ペイン・掃除のウインドウ | R9 | メイン | なし | 目的に絞った口へ替えた(以前と同じ回数) |
+| ビューアの表示モード・読み方向の切り替え | R1(見え方を変えない)・監査 V-13(差し替えの確認中は書かない ―― R5c-1) | メイン | なし | 切り替え 1 回に 1 冊ぶんの値を 1 回 |
+| コレクションの中・一覧の札、インスペクタの札 | R14(描き直しの契機) | メイン | なし | 本体で数を読むだけ |
+
+### 3.4 結果
+
+- 窓口の外へ `BookLayoutSettings`・`PageLayoutOverride` の行を出さなくなった(直のアクセスの検査: 許可の残り 287 → 286 行。ビューア・書き出し・テストの
+  型名が消え、移行を確かめるテストが保存先の行を直に書き換える 1 か所が増えた ―― 仕様 M7 の許した形)。
+- 計算の属性は行と値が同じ約束(`BookLayoutFields`)と手順(`BookLayoutCoding`)を使う(2 か所に書かない)。
+- 描き直し: コレクションの中・一覧の札は本体で `layoutRevision` を読む形に、インスペクタの札は知らせの購読と数を足した(どれも以前は行の観測)。
+  画面の中なので、見た目の確かめは段 10 の実機の目視へ回す。
+- ビューアの切り替えは、上書きがあるかを使う時に窓口から読む。入口のテスト `LayoutValueEntryTests.togglesSeeOverridesWrittenElsewhereBeforeTheReload`
+  (持っている値で判定する以前の形に戻すと落ちることを確かめた。上書きはビューアの今の値にしてから切り替える ―― R5c-10)、
+  `togglesDuringAPendingReplacementLeaveTheRowAlone`(差し替えの確認中は書かない ―― R5c-1)と `valuesAreSnapshots`(値は写し・目的に絞った口はすべて値と同じ答え)。
+- 既存のテスト: 付け替えの前に取った値を付け替えの後に見ていた 1 か所(`StoreHintMigrationTests` の外部のカバー画像)を取り直す形にした。
+- **§8.2 の 5 行が済である理由は構造**(レビュー R5c-9): 窓口の関数の署名が値(`BookLayoutValue`・`PageLayoutValue`・`BookmarkValue`)を返すので、
+  窓口の外のコードは行を受け取れない(コンパイラが決める)。台帳の根拠の `check-persistence-access.sh` は型名が窓口の外に残っていないことを、
+  `LayoutValueEntryTests.valuesAreSnapshots` は値が写しであることを確かめる。ブックマークも使う 3 ファイルだけ `BookmarkEntryTests` の名前の変更のテストを添える。
+- §8.2 の行のうち、ブックマークとレイアウトだけが対象だった 5 ファイル(`CoverOverrideController`・`ShelfCoverImportViewModel`・`BookLayoutEditorViewModel`・
+  `BookmarkListView`・`BulkRenameBookmarksSheet`)を済にした。
+- 全体のテストの 1 回目で、5c と関係の無い `StackNestReadingSyncTests`(閉じてから 2 秒以内に位置を送ったかを時計で確かめる)が 1 回だけ外れた(3.9 秒)。
+  単独・2 回目の全体では通る。時計の上限で確かめる形が重いときに外れるもので、既存の形(CLAUDE.md の「時間ではなく条件で待つ」に合っていない)。
+  利用者へ報告する。
+- 確かめ: 警告=エラーの `build-for-testing` が通る。全体のテスト(`SheetDisappearanceTests` を除く)通過 2,683・失敗 0・既知の問題 1(レビューの直しの後)。`check-all.sh` が通る。

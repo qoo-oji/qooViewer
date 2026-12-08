@@ -572,7 +572,7 @@ final class BookmarkStore: ObservableObject {
     /// #Predicateで直接bookIDを絞り込むのではなく、reload()と同じく絞り込み無しで全件取得して
     /// からSwift側でfilterしている。SwiftDataの#Predicateクロージャ内でキャプチャしたローカル
     /// 変数名が、比較対象のモデル側プロパティ名($0.bookID)と同名(bookID)だと、絞り込みフェッチが
-    /// 正しく機能しないことがある不具合が実機で確認された(LayoutStore.pageOverrides(forBookID:)の
+    /// 正しく機能しないことがある不具合が実機で確認された(LayoutStore.overrideRows(forBookID:)の
     /// コメント参照)ため、同じ理由でここも合わせて統一しておく。
     func bookmarks(forBookID bookID: String) -> [BookmarkValue] {
         let fetched = rows(forBookID: bookID)

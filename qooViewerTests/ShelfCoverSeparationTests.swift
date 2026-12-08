@@ -68,7 +68,10 @@ struct ShelfCoverSeparationTests {
         library.layouts.setCoverPageKey(
             forBookID: bookID, anchors: .probe(sourceURL), pageKey: "001.png", displayName: "001.png"
         )
-        let settings = try #require(library.layouts.bookLayoutSettings(forBookID: bookID))
+        // 窓口は値しか返さない(2026-12-08、段 5c)ので、移行の前の形(外部のカバーの指定だけが残った行)は保存先の行を直に書き換えて作る
+        // (移行を確かめるテストなので保存先に触ってよい ―― 仕様 M7)。
+        let rows = try library.context.fetch(FetchDescriptor<BookLayoutSettings>())
+        let settings = try #require(rows.first { $0.bookID == bookID })
         settings.coverPageKey = nil
         settings.coverPageDisplayName = nil
         settings.externalCoverPath = "/nowhere/lost-cover.webp"

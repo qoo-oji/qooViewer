@@ -76,7 +76,8 @@ struct CollectionDetailView: View {
     /// 2026-09-27、表示の切り替えの監査の 11)。確かめている本のカバーに回転表示を出す。
     @State private var openTracker = CollectionItemOpenTracker()
 
-    /// `.layoutDataDidChange` が届くたびに増やすだけの数。**この値自体は読まない。**
+    /// `.layoutDataDidChange` が届くたびに増やす数。本体の評価の中で読む(2026-12-08、段 5c ―― それまでは「増やすだけで読まない」と書いて
+    /// 実際に読んでいなかった。読まない `@State` は変わっても描き直しの契機にならない。切り出し位置の描き直しは SwiftData の行の観測に頼っていた)。
     ///
     /// カバーの切り出し位置は本ごとの上書き(BookLayoutSettings)から読んでいるが、LayoutStoreは
     /// その変更で`objectWillChange`を出さない ―― レイアウトの読み取りは頻繁なので、published を
@@ -196,9 +197,11 @@ struct CollectionDetailView: View {
     }
 
     /// このカバーで残す位置(本ごとの上書き ?? ライブラリの既定。CollectionGridViewと同じ)。
+    /// `layoutRevision` を読んで、指定が変わったら描き直させる(2026-12-08、段 5c。以前は増やすだけで読んでいなかった。スマートライブラリの画面と同じ形)。
+    /// 今は窓口の口も本体の評価の中で行の属性を読むので SwiftData の行の観測でも描き直されるが、保存先を載せ替えた後も描き直すための契機(段 5c のレビュー R5c-2)。
     private func cropAnchor(for item: CollectionItem) -> CoverCropAnchor {
-        layoutStore.bookLayoutSettings(forBookID: item.bookID)?.coverCropAnchor
-            ?? library.coverCropAnchor
+        _ = layoutRevision
+        return layoutStore.coverCropAnchor(forBookID: item.bookID) ?? library.coverCropAnchor
     }
 
     var body: some View {

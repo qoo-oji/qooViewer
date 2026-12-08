@@ -663,7 +663,7 @@ class BookExportViewModel: ObservableObject {
     /// (未設定ならnil=既定の先頭ページ)。
     ///
     /// 外部の画像の解決と読み込みはメインの外で(2026-10-11 の規約監査。以前は書き出す本ごとに、利用者の画像を丸ごとメインで読んでいた)。
-    private func resolveCoverOverride(settings: BookLayoutSettings?) async -> ExportCoverOverride? {
+    private func resolveCoverOverride(settings: BookLayoutValue?) async -> ExportCoverOverride? {
         guard supportsCoverSelection, let settings else { return nil }
         if let pageKey = settings.coverPageKey {
             return .existingPage(pageKey: pageKey)

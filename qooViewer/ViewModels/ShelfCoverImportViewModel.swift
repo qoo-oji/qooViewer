@@ -331,7 +331,7 @@ final class ShelfCoverImportViewModel: ObservableObject {
     /// 上の本が多いと読み込みの間メインが止まった)。解けた場所から作る行の手がかり(ブックマークと識別子)も FileIO の上で
     /// (`BookRowAnchors`。2026-10-11 の規約監査 ―― 以前はストアがメインで作っていた)。解けなければ nil(行は手がかり無しで作る)。
     private func anchorsForNewRow(forBookID bookID: String) async -> BookRowAnchors? {
-        guard savedData.layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return nil }
+        guard !savedData.layoutStore.hasSettingsRow(forBookID: bookID) else { return nil }
         let material = StoredBookLocator.material(forBookID: bookID, savedData: savedData)
         guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
         return await BookRowAnchors.gather(url)

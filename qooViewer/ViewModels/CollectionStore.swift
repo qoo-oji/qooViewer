@@ -19,7 +19,7 @@ import Combine
 ///
 /// ■ SwiftDataの約束事(docs/06・CLAUDE.md)
 /// - `#Predicate`での絞り込みフェッチは使わない。絞り込み無しで全件取得してSwift側で振り分ける
-///   (LayoutStore.bookLayoutSettings(forBookID:)のコメント参照。絞り込みフェッチが誤って
+///   (LayoutStore.settingsRow(forBookID:)のコメント参照。絞り込みフェッチが誤って
 ///   0件を返す事象を踏んでいる)。
 /// - `@Attribute(.unique)`は付けない。一意性はこのストアが登録前に確認して保証する。
 /// - insert/deleteのたびに全件フェッチのキャッシュを捨てる(invalidateLookupCaches)。
