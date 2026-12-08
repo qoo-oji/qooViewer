@@ -478,6 +478,11 @@ E:`ViewerViewModel`(開いている本):S2	`.bookmarksDidChange` で読み直す
 E:`ViewerViewModel`(開いている本):S3〜S7	`.layoutDataDidChange` で読み直す	済	ViewerViewModelTests.swift.layoutChangesElsewhereAdvanceTheRevision; ViewerViewModelTests.swift.bookmarksOfExcludedPagesAreNotShownOnTheirNeighbors; ViewerViewModelTests.swift.inMemoryTogglesSurviveLayoutNotifications; PersistenceReviewTableAETests.swift.theOpenViewerRereadsS3S5AndS7WrittenElsewhere
 E:`ViewerViewModel`(開いている本):S8	`.bookMetadataDidChange` で題を出し直す	済	PersistenceViewerPinTests.swift.metadataChangesRebuildTheOpenViewersTitle
 E:`ViewerViewModel`(開いている本):S9	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:`AppState.currentBookmarks`(サイドパネル・メニューバー・右クリックの一覧 ―― 2026-12-08、段 5b のレビュー R5b-6 で足した。利用者の決定):S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:`AppState.currentBookmarks`(サイドパネル・メニューバー・右クリックの一覧 ―― 2026-12-08、段 5b のレビュー R5b-6 で足した。利用者の決定):S2	ビューアの一覧(`ViewerViewModel.bookmarks` ―― 値の写し。全部の欄で比べる)が変わると、`ViewerView` の `.onChange` から受け取る(段 5b から。以前は SwiftData の行を画面が持ち、改名は行の観測で描き直されていた)	未	(一部: ビューアの一覧が改名で新しい値になり変わったと見分けられること・AppState が受け取った値を持つこと ―― BookmarkEntryTests.swift.aRenameReachesTheViewerAndTheMenuListAsNewValues)(足りない: 画面の中の `ViewerView` の `.onChange` から AppState へ渡す 1 行 ―― 段 10 の実機の目視で(利用者の決定 2026-12-08))
+E:`AppState.currentBookmarks`(サイドパネル・メニューバー・右クリックの一覧 ―― 2026-12-08、段 5b のレビュー R5b-6 で足した。利用者の決定):S3〜S7	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:`AppState.currentBookmarks`(サイドパネル・メニューバー・右クリックの一覧 ―― 2026-12-08、段 5b のレビュー R5b-6 で足した。利用者の決定):S8	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
+E:`AppState.currentBookmarks`(サイドパネル・メニューバー・右クリックの一覧 ―― 2026-12-08、段 5b のレビュー R5b-6 で足した。利用者の決定):S9	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
 E:`BookmarkStore`(自分の写し):S1	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
 E:`BookmarkStore`(自分の写し):S2	`.bookmarksDidChange`(ほかが出したもの)で全件を取り直す ―― **ビューアが直に書かなくなれば、ほかが出す所は無くなる**(§9 の V1)	該当しない	受け手が無くなった: 2026-12-08(段 3)から .bookmarksDidChange を出すのはストアだけで、ほかが出す所が無いので、ストアの購読を外した(仕様の V1 ―― BookmarkStore の型コメント。段 3 のレビュー R3-5)
 E:`BookmarkStore`(自分の写し):S3〜S7	―	該当しない	マスが「―」(この受け手はこの種類の知らせを受けない)
@@ -1130,10 +1135,10 @@ D2:App/QooViewerApp.swift	BookCollection×1 BookLayoutSettings×1 BookLibrary×1
 D2:Models/BookLibrary.swift	― | コ: library	未	
 D2:Models/BookSequence.swift	CollectionItem×2 | ―	未	
 D2:Models/HomeMenuState.swift	BookLibrary×1 | コ: library	未	
-D2:Models/ViewerAction.swift	Bookmark×3 | ―	未	
+D2:Models/ViewerAction.swift	Bookmark×3 | ―	済	check-persistence-access.sh
 D2:Services/CollectionAutoFolderScanner.swift	― | コ: collection, items, unregisteredURLs	未	
 D2:Services/CollectionCoverExtractor.swift	CollectionItem×4 | レ: bookLayoutSettings, pageOverrides / コ: allItems, item, items, itemsAwaitingCover, locatorMaterial, markFailedCoversPending, remove, setCoverReady	未	
-D2:Services/ComicInfoXML.swift	Bookmark×2 | ―	未	
+D2:Services/ComicInfoXML.swift	Bookmark×2 | ―	済	check-persistence-access.sh
 D2:Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	― | レ: bookLayoutSettings / コ: coverRevision, item, items, remove	未	
 D2:Services/LibraryDataPruner.swift	BookReadingState×2 | ―	未	
 D2:Services/LibraryImportExportService.swift	BookCollection×2 BookLibrary×3 BookReadingState×4 | ブ: bookmarks, delete / メ: allMetadata, metadata / レ: bookLayoutSettings, pageOverrides / コ: createLibrary, delete, item, items, pinnedFirstCollection, pinnedLastCollection, setAutoFolder, setAutoFolderSyncs / 記: register	未	
@@ -1142,9 +1147,9 @@ D2:Services/QooMeta/BookMetadataRecord.swift	BookMetadata×4 | ―	未
 D2:Services/QooMeta/MetadataDraftStore.swift	― | メ: metadata	未	
 D2:Services/QooMeta/MetadataRulesStore.swift	BookMetadata×3 | ―	未	
 D2:Services/QooMeta/QooMetaLocalization.swift	BookMetadata×1 | ―	未	
-D2:Services/StoredBookLocator.swift	― | ブ: bookmarks	未	
+D2:Services/StoredBookLocator.swift	― | ブ: bookmarks	済	check-persistence-access.sh
 D2:ViewModels/AppState.swift	Bookmark×4 | コ: bookmarkData, item, remove / 記: record, register	未	
-D2:ViewModels/BookDataDeletion.swift	― | ブ: delete	未	
+D2:ViewModels/BookDataDeletion.swift	― | ブ: delete	済	check-persistence-access.sh
 D2:ViewModels/BookExportViewModel.swift	BookLayoutSettings×1 BookMetadata×1 | ブ: bookmarks / メ: metadata / レ: bookLayoutSettings, pageOverrides	未	
 D2:ViewModels/BookLayoutEditorViewModel.swift	Bookmark×3 | レ: bookLayoutSettings, pageOverrides	未	
 D2:ViewModels/BookRecordRelocator.swift	BookReadingState×3 | ―	未	
@@ -1181,7 +1186,7 @@ D2:Views/MetadataEditor/MetadataWorkspace.swift	BookMetadata×1 | メ: metadata 
 D2:Views/SecretFolderSettingsView.swift	― | コ: remove	未	
 D2:Views/SidePanelLibraryTreeSection.swift	CollectionItem×2 | コ: collection, item, leadingItems, library, remove	未	
 D2:Views/SidePanelView.swift	Bookmark×10 | コ: location, move, remove	未	
-D2:Views/ViewerView.swift	Bookmark×1 | ブ: bookmarks, delete	未	
+D2:Views/ViewerView.swift	Bookmark×1 | ブ: bookmarks, delete	済	check-persistence-access.sh
 D2:Views/Welcome/AddBooksPanel.swift	BookCollection×1 BookLibrary×1 CollectionItem×3 | コ: cachedFileExists, collection, item, items, library, setAutoFolder	未	
 D2:Views/Welcome/BookCoverEditAreas.swift	BookLibrary×1 CollectionItem×1 | ―	未	
 D2:Views/Welcome/CollectionCoverThumbnail.swift	CollectionItem×1 | ―	未	

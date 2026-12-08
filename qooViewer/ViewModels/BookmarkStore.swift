@@ -221,8 +221,13 @@ final class BookmarkStore: ObservableObject {
     // MARK: - 開いている本(ビューア)の読み書き(2026-12-08、段 3 ―― 以前はビューアが共有の `ModelContext` で直に読み書きしていた。表 D の D-1・D-3・D-5〜D-7)
 
     /// この本の行(順不同、目次から取り込んだ分も含む)。写しから引く(以前のビューアは開くたび・知らせのたびに全件を読んだ)。
-    /// 値の型にするのは段 5(5b)。
-    func rows(forBookID bookID: String) -> [Bookmark] {
+    /// 値の型(段 5b ―― 窓口の外へ行を出さない)。
+    func rows(forBookID bookID: String) -> [BookmarkValue] {
+        rowObjects(forBookID: bookID).map(\.value)
+    }
+
+    /// この本の行そのもの(窓口の中だけ)。
+    private func rowObjects(forBookID bookID: String) -> [Bookmark] {
         bookmarksByBookID()[bookID] ?? []
     }
 
@@ -232,20 +237,40 @@ final class BookmarkStore: ObservableObject {
     /// - Returns: ブックマークの ID → 今の並びでの番号(`resolveKeys` の対応表)。
     @discardableResult
     func resolveKeys(
-        forBookID bookID: String, extraTargets: [Bookmark] = [], legacyOrderedKeys: () -> [String], currentOrderedKeys: [String],
+        forBookID bookID: String, extraTargets: [BookmarkValue] = [], legacyOrderedKeys: () -> [String], currentOrderedKeys: [String],
         persists: Bool
     ) -> [UUID: Int] {
-        let targets = rows(forBookID: bookID) + extraTargets
+        let rows = rowObjects(forBookID: bookID)
+        let targets = rows.map(\.value) + extraTargets
         guard !targets.isEmpty else { return [:] }
         let legacy = targets.contains { $0.pageKey == nil } ? legacyOrderedKeys() : []
-        let (resolved, didChange) = Self.resolveKeys(
+        let outcome = Self.resolveKeys(
             for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: currentOrderedKeys, persists: persists
         )
-        if didChange {
+        // 書き換えるのはこの本の行だけ(どこにも入れない行 ―― `extraTargets` ―― は呼び出し側が対応表で作り直す)。
+        if outcome.didChange, applyRewritten(outcome.rewritten, to: rows) {
             storage.save("resolveKeys()")
             rebuildGroups(publishOnlyWhenChanged: true)
         }
-        return resolved
+        return outcome.resolved
+    }
+
+    /// 鍵の解き直しで変わった値を行へ書く(番号と、鍵の無い古い行の鍵)。書いたら true。
+    private func applyRewritten(_ rewritten: [BookmarkValue], to rows: [Bookmark]) -> Bool {
+        let byID = Dictionary(rewritten.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var changed = false
+        for row in rows {
+            guard let value = byID[row.id] else { continue }
+            if row.pageKey == nil, let key = value.pageKey {
+                row.pageKey = key
+                changed = true
+            }
+            if row.pageIndex != value.pageIndex {
+                row.pageIndex = value.pageIndex
+                changed = true
+            }
+        }
+        return changed
     }
 
     /// 目次・アウトラインから取り込んだブックマーク(`isEpubDerived` の行)を、**範囲内の項目をすべて**足す(ビューアが初めて本を開いたとき ――
@@ -272,7 +297,7 @@ final class BookmarkStore: ObservableObject {
     /// - Returns: 消したか。
     @discardableResult
     func deleteBookmarks(forBookID bookID: String, missingFrom currentKeys: Set<String>) -> Bool {
-        let removed = rows(forBookID: bookID).filter { bookmark in
+        let removed = rowObjects(forBookID: bookID).filter { bookmark in
             guard let key = bookmark.pageKey else { return true }
             return !currentKeys.contains(key)
         }
@@ -466,11 +491,14 @@ final class BookmarkStore: ObservableObject {
     ///   本)。その場合も戻り値の対応表は正しく、呼び出し元が表示・ジャンプへ反映する
     ///   (ViewerViewModel.reloadBookmarksのコピー差し替え参照)。
     /// - Returns: (ブックマークのID → 今の並びでの番号, DBに変更を加えたか)
-    static func resolveKeys(
-        for targets: [Bookmark], legacyOrderedKeys: [String], currentOrderedKeys: [String],
+    /// - Returns: `resolved` は id → 今の並びでの番号、`rewritten` は `persists` のときに行へ書くべき値(鍵の無い古い行の鍵と、振り直した番号。
+    ///   `persists` が false なら渡した値のまま)、`didChange` は `rewritten` が渡した値と違うか。計算だけで、行には触れない(段 5b ―― 以前は
+    ///   `Bookmark` の行を受け取ってその場で書き換えていた。書くのは窓口の `applyRewritten`)。
+    nonisolated static func resolveKeys(
+        for targets: [BookmarkValue], legacyOrderedKeys: [String], currentOrderedKeys: [String],
         persists: Bool
-    ) -> (resolved: [UUID: Int], didChange: Bool) {
-        guard !targets.isEmpty else { return ([:], false) }
+    ) -> (resolved: [UUID: Int], didChange: Bool, rewritten: [BookmarkValue]) {
+        guard !targets.isEmpty else { return ([:], false, []) }
         var indexByKey: [String: Int] = [:]
         indexByKey.reserveCapacity(currentOrderedKeys.count)
         for (index, key) in currentOrderedKeys.enumerated() where indexByKey[key] == nil {
@@ -479,30 +507,38 @@ final class BookmarkStore: ObservableObject {
 
         var resolved: [UUID: Int] = [:]
         var didChange = false
+        var rewritten: [BookmarkValue] = []
+        rewritten.reserveCapacity(targets.count)
         for bookmark in targets {
+            var writtenKey = bookmark.pageKey
+            var writtenIndex = bookmark.pageIndex
             let key: String?
             if let existing = bookmark.pageKey {
                 key = existing
             } else if legacyOrderedKeys.indices.contains(bookmark.pageIndex) {
                 key = legacyOrderedKeys[bookmark.pageIndex]
                 if persists {
-                    bookmark.pageKey = key
+                    writtenKey = key
                     didChange = true
                 }
             } else {
                 key = nil
             }
-            guard let key, let newIndex = indexByKey[key] else {
+            if let key, let newIndex = indexByKey[key] {
+                resolved[bookmark.id] = newIndex
+                if bookmark.pageIndex != newIndex, persists {
+                    writtenIndex = newIndex
+                    didChange = true
+                }
+            } else {
                 resolved[bookmark.id] = bookmark.pageIndex
-                continue
             }
-            resolved[bookmark.id] = newIndex
-            if bookmark.pageIndex != newIndex, persists {
-                bookmark.pageIndex = newIndex
-                didChange = true
-            }
+            rewritten.append(BookmarkValue(
+                id: bookmark.id, bookID: bookmark.bookID, pageIndex: writtenIndex, pageKey: writtenKey, name: bookmark.name,
+                createdAt: bookmark.createdAt, updatedAt: bookmark.updatedAt, isEpubDerived: bookmark.isEpubDerived
+            ))
         }
-        return (resolved, didChange)
+        return (resolved, didChange, rewritten)
     }
 
     /// 本を開いていない経路(「ブックマーク・レイアウトの編集」ウインドウ)から、この本のブックマークの番号を今の並びへ振り直して
@@ -515,13 +551,13 @@ final class BookmarkStore: ObservableObject {
     func renumberBookmarks(
         forBookID bookID: String, currentOrderedKeys: [String], legacyOrderedKeys: () -> [String]
     ) -> Bool {
-        let targets = bookmarksByBookID()[bookID] ?? []
-        guard !targets.isEmpty else { return false }
-        let legacy = targets.contains { $0.pageKey == nil } ? legacyOrderedKeys() : []
-        let (_, didChange) = Self.resolveKeys(
-            for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: currentOrderedKeys, persists: true
+        let rows = rowObjects(forBookID: bookID)
+        guard !rows.isEmpty else { return false }
+        let legacy = rows.contains { $0.pageKey == nil } ? legacyOrderedKeys() : []
+        let outcome = Self.resolveKeys(
+            for: rows.map(\.value), legacyOrderedKeys: legacy, currentOrderedKeys: currentOrderedKeys, persists: true
         )
-        guard didChange else { return false }
+        guard outcome.didChange, applyRewritten(outcome.rewritten, to: rows) else { return false }
         storage.save("renumberBookmarks()")
         // 件数も updatedAt も変えない機械的な位置補正(「更新順」の並びを乱さない)。並びの基準になる番号が変わったので組み直す。
         rebuildGroups()
@@ -538,8 +574,8 @@ final class BookmarkStore: ObservableObject {
     /// 変数名が、比較対象のモデル側プロパティ名($0.bookID)と同名(bookID)だと、絞り込みフェッチが
     /// 正しく機能しないことがある不具合が実機で確認された(LayoutStore.pageOverrides(forBookID:)の
     /// コメント参照)ため、同じ理由でここも合わせて統一しておく。
-    func bookmarks(forBookID bookID: String) -> [Bookmark] {
-        let fetched = bookmarksByBookID()[bookID] ?? []
+    func bookmarks(forBookID bookID: String) -> [BookmarkValue] {
+        let fetched = rows(forBookID: bookID)
         switch sortOption {
         // 「タイトル」を名前として扱う理由はsortedGroups(_:by:)と同じ。
         case .nameAscending, .titleAscending, .dateCreatedAscending, .dateModifiedAscending:
@@ -678,7 +714,7 @@ final class BookmarkStore: ObservableObject {
     @discardableResult
     func rename(bookmarkID: UUID, to newName: String) -> Bool {
         guard let current = allBookmarks().first(where: { $0.id == bookmarkID && !$0.isDeleted }) else { return false }
-        rename(current, to: newName)
+        renameRow(current, to: newName)
         return true
     }
 
@@ -687,7 +723,7 @@ final class BookmarkStore: ObservableObject {
         String(localized: "The bookmark was deleted before the new name was saved.", language: locale)
     }
 
-    func rename(_ bookmark: Bookmark, to newName: String) {
+    private func renameRow(_ bookmark: Bookmark, to newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let bookID = bookmark.bookID
@@ -710,16 +746,18 @@ final class BookmarkStore: ObservableObject {
     /// 実行すると、それだけの回数SQLiteへコミットしていたことになる。
     ///
     /// 対応: 対象の本1冊分のリネームをまとめて受け取り、保存・再フェッチ・通知をこの本1冊に
-    /// つき1回にまとめる(空文字列だけのnewNameは無視する。rename(_:to:)と同じ挙動)。
+    /// つき1回にまとめる(空文字列だけのnewNameは無視する。rename(bookmarkID:to:)と同じ挙動)。
     /// 戻り値: 実際にリネームできた件数。
     @discardableResult
-    func renameBookmarks(bookID: String, renames: [(bookmark: Bookmark, newName: String)]) -> Int {
+    func renameBookmarks(bookID: String, renames: [(bookmarkID: UUID, newName: String)]) -> Int {
         guard !renames.isEmpty else { return 0 }
+        // id で引き直す(段 5b ―― 以前は行そのものを受け取っていた)。もう無い行は飛ばす。
+        let rowsByID = Dictionary(rowObjects(forBookID: bookID).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let now = Date()
         var changedCount = 0
-        for (bookmark, newName) in renames {
+        for (bookmarkID, newName) in renames {
             let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
+            guard !trimmed.isEmpty, let bookmark = rowsByID[bookmarkID], !bookmark.isDeleted else { continue }
             bookmark.name = trimmed
             bookmark.updatedAt = now
             changedCount += 1
@@ -731,9 +769,10 @@ final class BookmarkStore: ObservableObject {
         return changedCount
     }
 
-    /// ブックマークを削除する。rename(_:to:)と同じく、本が今開いているかどうかに関わらず
-    /// 直接SwiftDataを操作する。
-    func delete(_ bookmark: Bookmark) {
+    /// ブックマークを削除する(id で引く ―― 段 5b。もう無ければ何もしない)。本が今開いているかどうかに関わらず消す。
+    /// 本の ID を添える(その本の行だけを引く ―― 全件をなめない。段 5b のレビュー R5b-2)。
+    func delete(bookmarkID: UUID, bookID: String) {
+        guard let bookmark = rowObjects(forBookID: bookID).first(where: { $0.id == bookmarkID && !$0.isDeleted }) else { return }
         let bookID = bookmark.bookID
         modelContext.delete(bookmark)
         storage.save("delete()")
@@ -747,9 +786,22 @@ final class BookmarkStore: ObservableObject {
     /// ブックマークを消し、消す前の値を返す(取り消しで書き戻すため。**消した行はその後読まない** ―― SwiftData の消した行を
     /// 読むと落ちうる)。本ごとに保存と通知を 1 回にまとめる。
     @discardableResult
-    func deleteRecording(_ bookmarks: [Bookmark]) -> [Bookmark.Snapshot] {
+    /// 値(`bookID` と `id`)で頼む。その本ごとの行だけを引く(全件をなめない ―― 段 5b のレビュー R5b-2。以前は行そのものを受け取っていた)。
+    func deleteRecording(_ values: [BookmarkValue]) -> [BookmarkValue] {
+        guard !values.isEmpty else { return [] }
+        var wantedByBookID: [String: Set<UUID>] = [:]
+        for value in values { wantedByBookID[value.bookID, default: []].insert(value.id) }
+        let targets = wantedByBookID.flatMap { bookID, ids in
+            rowObjects(forBookID: bookID).filter { ids.contains($0.id) && !$0.isDeleted }
+        }
+        return deleteRecording(targets)
+    }
+
+    /// `deleteRecording(_: [BookmarkValue])` の本体(窓口の中だけ)。
+    @discardableResult
+    private func deleteRecording(_ bookmarks: [Bookmark]) -> [BookmarkValue] {
         guard !bookmarks.isEmpty else { return [] }
-        let snapshots = bookmarks.map(\.snapshot)
+        let snapshots = bookmarks.map(\.value)
         var byBookID: [String: [Bookmark]] = [:]
         for bookmark in bookmarks { byBookID[bookmark.bookID, default: []].append(bookmark) }
         for bookmark in bookmarks { modelContext.delete(bookmark) }
@@ -764,14 +816,14 @@ final class BookmarkStore: ObservableObject {
 
     /// 1 冊分のブックマークをすべて消し、消す前の値を返す(`deleteAllBookmarks(forBookID:)` の取り消せる版)。
     @discardableResult
-    func deleteAllBookmarksRecording(forBookID bookID: String) -> [Bookmark.Snapshot] {
+    func deleteAllBookmarksRecording(forBookID bookID: String) -> [BookmarkValue] {
         deleteRecording(bookmarksByBookID()[bookID] ?? [])
     }
 
     /// 控えた値でブックマークを書き戻す。**同じページに今あるもの(消した後に足された・本を開いて目次から取り込み直された)は
     /// 足さない**(`addBookmark` の重複防止と同じ。ページの鍵があれば鍵で、無ければ番号で比べる)。書き戻した id を返す。
     @discardableResult
-    func restore(_ snapshots: [Bookmark.Snapshot]) -> [UUID] {
+    func restore(_ snapshots: [BookmarkValue]) -> [UUID] {
         guard !snapshots.isEmpty else { return [] }
         let current = bookmarksByBookID()
         var restoredByBookID: [String: [Bookmark]] = [:]
@@ -783,7 +835,7 @@ final class BookmarkStore: ObservableObject {
                     || (snapshot.pageKey == nil && bookmark.pageIndex == snapshot.pageIndex)
             } || (restoredByBookID[snapshot.bookID] ?? []).contains { $0.pageIndex == snapshot.pageIndex }
             guard !taken else { continue }
-            let bookmark = snapshot.makeBookmark()
+            let bookmark = Bookmark(value: snapshot)
             modelContext.insert(bookmark)
             restoredByBookID[snapshot.bookID, default: []].append(bookmark)
         }

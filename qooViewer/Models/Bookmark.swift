@@ -102,44 +102,70 @@ extension Notification.Name {
     static let bookmarksDidChange = Notification.Name("qooViewer.bookmarksDidChange")
 }
 
-extension Bookmark {
-    /// 取り消しのための控え(2026-09-27、監査 34。`BookmarkStore.deleteRecording`)。id・日付まで写すので、書き戻した行は元の行と
-    /// 見分けが付かない(id を鍵に引く所 ―― `resolveKeys` やサイドパネルの一覧 ―― も元どおりに働く)。本の手がかり(セキュリティ
-    /// スコープ付きのブックマーク・識別子)は行に無い(同定の記録がパスごとに持つ。世代 9)。
-    struct Snapshot: Equatable, Sendable {
-        let id: UUID
-        let bookID: String
-        let pageIndex: Int
-        let pageKey: String?
-        let name: String
-        let createdAt: Date
-        let updatedAt: Date
-        let isEpubDerived: Bool
+/// ブックマークの値(2026-12-08、保存データの読み書きの共通化の段 5b ―― 仕様 M1d)。窓口(`BookmarkStore`)が返す・受け取るのはこの値と id だけで、
+/// `@Model` の `Bookmark` は窓口の外へ出さない。値は写しなので、新しい値は `.bookmarksDidChange` を受けて窓口から取り直す(仕様 R14)。
+///
+/// 以前の取り消しの控え `Bookmark.Snapshot`(2026-09-27、監査 34。`BookmarkStore.deleteRecording`)をそのまま値の型にした。id・日付まで写すので、
+/// 書き戻した行は元の行と見分けが付かない(id を鍵に引く所 ―― `resolveKeys` やサイドパネルの一覧 ―― も元どおりに働く)。本の手がかり(セキュリティ
+/// スコープ付きのブックマーク・識別子)は行に無い(同定の記録がパスごとに持つ。世代 9)。
+///
+/// **比べるのは全部の欄**(`Equatable`)。ビューアの一覧(`ViewerViewModel.bookmarks`)の変化で、サイドパネル・メニューの一覧が描き直される
+/// (`ViewerView` の `.onChange` → `AppState.updateCurrentBookmarks`)ので、id だけで比べると改名に付いてこなくなる。以前は SwiftData の行を
+/// 画面が直に持ち、改名は行の観測で描き直されていた。
+nonisolated struct BookmarkValue: Equatable, Hashable, Identifiable, Sendable {
+    let id: UUID
+    let bookID: String
+    let pageIndex: Int
+    let pageKey: String?
+    let name: String
+    let createdAt: Date
+    let updatedAt: Date
+    let isEpubDerived: Bool
 
-        /// 本が付け替えられた後の控え(bookID と、フォルダの本ならページの鍵も。`PageKeyRelocation`)。2026-10-04 の監査 BE-13:
-        /// 消した時点の値のまま書き戻すと、その間に改名・移動された本では古いパスに行ができた。
-        func relocated(to newBookID: String) -> Snapshot {
-            Snapshot(
-                id: id, bookID: newBookID, pageIndex: pageIndex,
-                pageKey: pageKey.map { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: newBookID) ?? $0 },
-                name: name, createdAt: createdAt, updatedAt: updatedAt, isEpubDerived: isEpubDerived
-            )
-        }
-
-        func makeBookmark() -> Bookmark {
-            let bookmark = Bookmark(
-                bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name,
-                isEpubDerived: isEpubDerived
-            )
-            bookmark.id = id
-            bookmark.createdAt = createdAt
-            bookmark.updatedAt = updatedAt
-            return bookmark
-        }
+    init(id: UUID = UUID(), bookID: String, pageIndex: Int, pageKey: String? = nil, name: String,
+         createdAt: Date = Date(), updatedAt: Date? = nil, isEpubDerived: Bool = false) {
+        self.id = id
+        self.bookID = bookID
+        self.pageIndex = pageIndex
+        self.pageKey = pageKey
+        self.name = name
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt ?? createdAt
+        self.isEpubDerived = isEpubDerived
     }
 
-    var snapshot: Snapshot {
-        Snapshot(
+    /// 本が付け替えられた後の控え(bookID と、フォルダの本ならページの鍵も。`PageKeyRelocation`)。2026-10-04 の監査 BE-13:
+    /// 消した時点の値のまま書き戻すと、その間に改名・移動された本では古いパスに行ができた。
+    func relocated(to newBookID: String) -> BookmarkValue {
+        BookmarkValue(
+            id: id, bookID: newBookID, pageIndex: pageIndex,
+            pageKey: pageKey.map { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: newBookID) ?? $0 },
+            name: name, createdAt: createdAt, updatedAt: updatedAt, isEpubDerived: isEpubDerived
+        )
+    }
+
+    /// 番号だけを替えた値(表示用の写し。シークレットウインドウ・その場限りの本で番号のずれた行と、目次から作ったどこにも入れない行 ―― 窓口へは書かない)。
+    func withPageIndex(_ newIndex: Int) -> BookmarkValue {
+        BookmarkValue(
+            id: id, bookID: bookID, pageIndex: newIndex, pageKey: pageKey, name: name,
+            createdAt: createdAt, updatedAt: updatedAt, isEpubDerived: isEpubDerived
+        )
+    }
+}
+
+extension Bookmark {
+    /// 値から行を作る(取り消しの書き戻し。窓口の中だけ)。
+    convenience init(value: BookmarkValue) {
+        self.init(bookID: value.bookID, pageIndex: value.pageIndex, pageKey: value.pageKey, name: value.name,
+                  isEpubDerived: value.isEpubDerived)
+        id = value.id
+        createdAt = value.createdAt
+        updatedAt = value.updatedAt
+    }
+
+    /// 行の値(窓口が外へ渡す形)。
+    var value: BookmarkValue {
+        BookmarkValue(
             id: id, bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name,
             createdAt: createdAt, updatedAt: updatedAt, isEpubDerived: isEpubDerived
         )

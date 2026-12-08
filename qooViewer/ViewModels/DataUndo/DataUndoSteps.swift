@@ -9,12 +9,12 @@ import Foundation
 @MainActor
 final class BookmarkDeletionUndo: DataUndoStep {
     private weak var store: BookmarkStore?
-    private var snapshots: [Bookmark.Snapshot]
+    private var snapshots: [BookmarkValue]
     let title: String
     /// 本の付け替えの知らせ(`followRelocation`)。
     private var relocationSubscription: AnyCancellable?
 
-    init(store: BookmarkStore, snapshots: [Bookmark.Snapshot]) {
+    init(store: BookmarkStore, snapshots: [BookmarkValue]) {
         self.store = store
         self.snapshots = snapshots
         title = String(localized: "Bookmark Deletion", language: AppLanguage.menuBarLocale)
@@ -179,7 +179,7 @@ final class CollectionItemRemovalUndo: DataUndoStep {
 
 extension DataUndoStack {
     /// ブックマークを消して積む(積み場所が無ければ消すだけ)。
-    static func deleteBookmarks(_ bookmarks: [Bookmark], in store: BookmarkStore, recordingOn stack: DataUndoStack?) {
+    static func deleteBookmarks(_ bookmarks: [BookmarkValue], in store: BookmarkStore, recordingOn stack: DataUndoStack?) {
         let snapshots = store.deleteRecording(bookmarks)
         guard let stack, !snapshots.isEmpty else { return }
         stack.push(BookmarkDeletionUndo(store: store, snapshots: snapshots))

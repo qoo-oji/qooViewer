@@ -389,6 +389,7 @@ M2 から受け取る形にすることだけ。
 | 受け手 | S1 読書位置 | S2 ブックマーク | S3〜S7 レイアウト | S8 メタデータ | S9 コレクション |
 |---|---|---|---|---|---|
 | `ViewerViewModel`(開いている本) | `.bookReadingStatesDidDelete` で書くのを止める | `.bookmarksDidChange` で読み直す(自分の出したものは飛ばす) | `.layoutDataDidChange` で読み直す | `.bookMetadataDidChange` で題を出し直す | ― |
+| `AppState.currentBookmarks`(サイドパネル・メニューバー・右クリックの一覧 ―― 2026-12-08、段 5b のレビュー R5b-6 で足した。利用者の決定) | ― | ビューアの一覧(`ViewerViewModel.bookmarks` ―― 値の写し。全部の欄で比べる)が変わると、`ViewerView` の `.onChange` から受け取る(段 5b から。以前は SwiftData の行を画面が持ち、改名は行の観測で描き直されていた) | ― | ― | ― |
 | `BookmarkStore`(自分の写し) | ― | `.bookmarksDidChange`(ほかが出したもの)で全件を取り直す ―― **ビューアが直に書かなくなれば、ほかが出す所は無くなる**(§9 の V1) | ― | ― | ― |
 | ブックマーク・レイアウトの編集(`BookmarkListView`・`BookLayoutEditorViewModel`・`BulkRenameBookmarksSheet`) | `lastShownDisplaySettingsDidChange` で最後の向きを読み直す(受けるのは `BookLayoutEditorViewModel` だけ ―― BookLayoutEditorViewModel.swift:197) | ストアの `groups` / `bookmarks` を読む | `.layoutDataDidChange` | ― | ― |
 | 表紙の指定(`CoverOverrideController`)・コレクションの画面(`CollectionDetailView`・`CollectionGridView`)・インスペクタ(`HomeInspectorBookView`)・スマートライブラリの画面 | ― | ― | `.layoutDataDidChange` | インスペクタ・スマートライブラリはストアを読む | コレクションの画面が `revision` で描き直す(`CoverOverrideController` は `CollectionStore` を見ない) |

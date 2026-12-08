@@ -69,7 +69,8 @@ struct PersistenceViewerPinTests {
         #expect(viewer.bookmarks.count == 2)
         // ストアが消す。
         let stored = harness.library.bookmarks.bookmarks(forBookID: book.id)
-        harness.library.bookmarks.delete(try #require(stored.first { $0.name == "from-store" }))
+        let fromStore = try #require(stored.first { $0.name == "from-store" })
+        harness.library.bookmarks.delete(bookmarkID: fromStore.id, bookID: book.id)
         await viewer.settle()
         #expect(viewer.bookmarks.map(\.pageIndex) == [3])
         // 保存データの読み込みで上書きする。

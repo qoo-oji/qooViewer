@@ -81,7 +81,7 @@ struct BulkRenameBookmarksSheet: View {
     private var currentBookID: String { movedBookID ?? bookID }
 
     /// このシートが対象にするブックマーク(ページ順)。
-    private var sortedBookmarks: [Bookmark] {
+    private var sortedBookmarks: [BookmarkValue] {
         bookmarkStore.bookmarks(forBookID: currentBookID).sorted { $0.pageIndex < $1.pageIndex }
     }
 
@@ -379,13 +379,13 @@ struct BulkRenameBookmarksSheet: View {
     /// 実際のApply処理と同じロジックで、プレビュー表示用の「旧名 → 新名」一覧を組み立てる。
     /// 表紙をまだ追加していない状態(assignFixedCover ON、かつ先頭ページにブックマークが
     /// 無い)の場合は、追加される表紙自体はまだ存在しないためプレビューには含めない。
-    private func previewNames(bookID: String, bookmarks: [Bookmark]) -> [PreviewItem] {
+    private func previewNames(bookID: String, bookmarks: [BookmarkValue]) -> [PreviewItem] {
         BulkBookmarkRenaming.renames(for: renameTargets(bookmarks), options: renameOptions)
             .map { PreviewItem(id: $0.id, originalName: $0.currentName, newName: $0.newName) }
     }
 
     /// 命名規則へ渡す形。ページ順であることが前提(sortedBookmarks を渡すこと)。
-    private func renameTargets(_ bookmarks: [Bookmark]) -> [BulkBookmarkRenaming.Target] {
+    private func renameTargets(_ bookmarks: [BookmarkValue]) -> [BulkBookmarkRenaming.Target] {
         bookmarks.map {
             BulkBookmarkRenaming.Target(
                 id: $0.id, pageIndex: $0.pageIndex, currentName: $0.name, isOnFirstPage: isOnCoverPage($0)
@@ -396,11 +396,11 @@ struct BulkRenameBookmarksSheet: View {
     /// 実質的な先頭ページ(表紙)のブックマークか。**鍵で**見る(鍵が分からないときと、鍵の無い古い行だけ番号 0 で)。
     /// 除外したページのブックマークは番号を据え置くので、番号 0 だけで見ると、除外した元の先頭ページのブックマークを
     /// 表紙と取り違えた(2026-10-04、監査 BE-1)。
-    private func isOnCoverPage(_ bookmark: Bookmark) -> Bool {
+    private func isOnCoverPage(_ bookmark: BookmarkValue) -> Bool {
         Self.isOnCoverPage(bookmark, coverPageKey: coverPageKey)
     }
 
-    private static func isOnCoverPage(_ bookmark: Bookmark, coverPageKey: String?) -> Bool {
+    private static func isOnCoverPage(_ bookmark: BookmarkValue, coverPageKey: String?) -> Bool {
         if let coverPageKey, let key = bookmark.pageKey { return key == coverPageKey }
         return bookmark.pageIndex == 0
     }
@@ -433,7 +433,7 @@ struct BulkRenameBookmarksSheet: View {
     /// 珍しくない)。実際のリネームはpendingRenamesへ集計するだけにとどめ、最後に
     /// bookmarkStore.renameBookmarks(bookID:renames:)へまとめて渡すことで、この「一括
     /// リネーム」の実行1回につき保存・再フェッチ・通知を1回にまとめる。
-    private func applyRenaming(bookID: String, bookmarks: [Bookmark]) {
+    private func applyRenaming(bookID: String, bookmarks: [BookmarkValue]) {
         // 画面の設定は今のうちに値へ写し取る(下の Task はシートを閉じた後に走る)。
         let options = renameOptions
         let coverPageKey = coverPageKey
@@ -487,7 +487,7 @@ struct BulkRenameBookmarksSheet: View {
 
     /// 名前を決めて書く(`applyRenaming`)。ページ順のブックマークを渡す。
     private static func rename(
-        _ sorted: [Bookmark], bookID: String, coverPageKey: String?,
+        _ sorted: [BookmarkValue], bookID: String, coverPageKey: String?,
         options: BulkBookmarkRenaming.Options, store: BookmarkStore
     ) {
         // 経緯(ユーザー報告): 他にも「一括で処理できるはずのSQLite書き込みを個別に行っている
@@ -496,7 +496,6 @@ struct BulkRenameBookmarksSheet: View {
         // そのたびに同期save()+reload()+通知が走っていた(本によっては数百件になることも
         // 珍しくない)。まとめて1回で渡すことで、この「一括リネーム」の実行1回につき
         // 保存・再フェッチ・通知を1回にまとめる。
-        let bookmarkByID = Dictionary(uniqueKeysWithValues: sorted.map { ($0.id, $0) })
         let targets = sorted.map {
             BulkBookmarkRenaming.Target(
                 id: $0.id, pageIndex: $0.pageIndex, currentName: $0.name,
@@ -505,10 +504,8 @@ struct BulkRenameBookmarksSheet: View {
         }
         let pendingRenames = BulkBookmarkRenaming
             .renames(for: targets, options: options)
-            .compactMap { rename -> (bookmark: Bookmark, newName: String)? in
-                guard let bookmark = bookmarkByID[rename.id] else { return nil }
-                return (bookmark, rename.newName)
-            }
+            // 窓口は id で引き直す(段 5b ―― 以前は行そのものを渡していた)。
+            .map { (bookmarkID: $0.id, newName: $0.newName) }
         store.renameBookmarks(bookID: bookID, renames: pendingRenames)
     }
 }

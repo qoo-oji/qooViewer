@@ -350,7 +350,7 @@ final class AppState: ObservableObject {
     /// 現在開いている本のブックマーク一覧。メニューバーの「ブックマーク」メニュー下部に
     /// 一覧表示するために、ViewerViewが自分自身のViewerViewModelの内容をここへ反映する
     /// (performViewerActionと同じ、本を表示している間だけ登録する仕組み)。
-    @Published private(set) var currentBookmarks: [Bookmark] = []
+    @Published private(set) var currentBookmarks: [BookmarkValue] = []
     /// `currentBookmarks` が変わるたびに進む番号(メニューバーの「ブックマーク一覧」の作り直しの契機。`siblingBooksRevision` と同じ理由。
     /// 2026-10-04 の監査 M-1)。
     @Published private(set) var currentBookmarksRevision = 0
@@ -360,7 +360,7 @@ final class AppState: ObservableObject {
     @Published private(set) var currentPageIndex = 0
     /// メニューバーの「ブックマーク」メニューの一覧から、特定のブックマークへジャンプするための
     /// 橋渡し。ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
-    var jumpToBookmark: ((Bookmark) -> Void)?
+    var jumpToBookmark: ((BookmarkValue) -> Void)?
 
     /// サイドパネルのリソースモニタが、このウインドウで開いている本のメモリキャッシュと
     /// 先読みの状態(ResourceMonitorSnapshot)を1秒ごとに取りに来るための橋渡し。
@@ -496,7 +496,7 @@ final class AppState: ObservableObject {
     /// 以前はここに削除・リネーム用の同様のクロージャ(removeBookmarkAction/
     /// renameBookmarkAction)もあったが、ブックマークの編集がすべての本を横断する構成になり、
     /// 「今開いている本かどうかに関わらず削除・リネームできる」必要が生じたため、
-    /// BookmarkStore.delete(_:)/rename(_:to:)がSwiftDataを直接操作する形に変更し、
+    /// BookmarkStore の削除・rename(bookmarkID:to:)(どちらも id で頼む)がSwiftDataを直接操作する形に変更し、
     /// これらは廃止した(削除・リネームされた内容は、Notification.Name.bookmarksDidChange経由で
     /// このAppStateが指すViewerViewModelにも反映される。詳細はBookmark.swift参照)。
     var addBookmarkAction: (() -> Void)?
@@ -551,10 +551,11 @@ final class AppState: ObservableObject {
     /// siblingBooksと同じ理由で、メニューバーのメニューが開いている間は保留する
     /// (この一覧はそのまま「ブックマーク一覧」メニューの項目数になり、本を開いた直後の
     /// 反映など非同期に変わりうる。詳細はMenuBarMenuGateの型コメント参照)。
-    func updateCurrentBookmarks(_ bookmarks: [Bookmark]) {
+    func updateCurrentBookmarks(_ bookmarks: [BookmarkValue]) {
         liveCurrentBookmarks = bookmarks
         MenuBarMenuGate.shared.run(menuGateKey("currentBookmarks")) { [weak self] in
-            // 同じ行の名前の変更は配列の比較では見分けられない(モデルは参照で比べる)ので、比べずに毎回進める。
+            // 比べずに毎回進める。以前は SwiftData の行を持っていて、同じ行の名前の変更は配列の比較で見分けられなかった(モデルは参照で比べる)。
+            // 2026-12-08(段 5b)から値の写し(`BookmarkValue` ―― 全部の欄で比べる)なので見分けられるが、メニューの作り直しの契機は今のまま残す。
             guard let self else { return }
             self.currentBookmarks = bookmarks
             self.currentBookmarksRevision &+= 1
@@ -575,7 +576,7 @@ final class AppState: ObservableObject {
     /// 保留を通さない、常に最新のブックマーク一覧。isCurrentSpreadBookmarkedの再計算にだけ使う
     /// (メニューが読むcurrentBookmarksは保留されるため、そちらを基準にすると保留中の再計算が
     /// 古い一覧を見てしまう)。
-    private var liveCurrentBookmarks: [Bookmark] = []
+    private var liveCurrentBookmarks: [BookmarkValue] = []
 
     /// 表示中の見開き(起点のページと相方のページ)のどちらかにブックマークがあるか。編集メニューの「このページをブックマークに
     /// 追加/から削除」の文言はこちら ―― 押したときの動き(`ViewerView.toggleCurrentPageBookmark`)とツールバー・右クリックは
@@ -1025,7 +1026,7 @@ final class AppState: ObservableObject {
 
     /// ブックマーク(すべての本を横断)の管理。ツールバー・メニューバー・コンテキストメニュー・
     /// キーボードショートカットの「現在のページをブックマークから削除」から、
-    /// BookmarkStore.delete(_:)を直接呼ぶために使う(削除・リネームはBookmarkStoreが
+    /// BookmarkStore の削除(id で頼む)を直接呼ぶために使う(削除・リネームはBookmarkStoreが
     /// SwiftDataを直接操作する設計のため。ViewerViewModel.swift:467あたりのコメント参照)。
     /// weakにしか保持しない。(QooViewerAppのonAppearで設定される)
     weak var bookmarkStore: BookmarkStore?

@@ -15,8 +15,14 @@ import Testing
 @MainActor
 struct BookmarkKeyResolutionTests {
     private func bookmark(_ pageIndex: Int, key: String? = nil, name: String = "しおり",
-                          bookID: String = "/books/a.cbz") -> Bookmark {
-        Bookmark(bookID: bookID, pageIndex: pageIndex, pageKey: key, name: name)
+                          bookID: String = "/books/a.cbz") -> BookmarkValue {
+        BookmarkValue(bookID: bookID, pageIndex: pageIndex, pageKey: key, name: name)
+    }
+
+    /// 計算が「行へ書くべき」とした値(段 5b ―― 以前は渡した行をその場で書き換えていた)。
+    private func written(_ result: (resolved: [UUID: Int], didChange: Bool, rewritten: [BookmarkValue]),
+                         _ target: BookmarkValue) -> BookmarkValue? {
+        result.rewritten.first { $0.id == target.id }
     }
 
     // MARK: - resolveKeys
@@ -38,7 +44,7 @@ struct BookmarkKeyResolutionTests {
             currentOrderedKeys: ["a.jpg", "b.jpg", "c.jpg"],
             persists: true)
         #expect(result.resolved[target.id] == 2)
-        #expect(target.pageIndex == 2)
+        #expect(written(result, target)?.pageIndex == 2)
         #expect(result.didChange)
     }
 
@@ -61,9 +67,9 @@ struct BookmarkKeyResolutionTests {
             legacyOrderedKeys: ["a.jpg", "b.jpg", "c.jpg"],
             currentOrderedKeys: ["c.jpg", "b.jpg", "a.jpg"],  // 利用者が並べ替えた今の順
             persists: true)
-        #expect(target.pageKey == "c.jpg")
+        #expect(written(result, target)?.pageKey == "c.jpg")
         #expect(result.resolved[target.id] == 0)   // 今の並びでは先頭
-        #expect(target.pageIndex == 0)
+        #expect(written(result, target)?.pageIndex == 0)
         #expect(result.didChange)
     }
 
@@ -73,8 +79,8 @@ struct BookmarkKeyResolutionTests {
         let result = BookmarkStore.resolveKeys(
             for: [target], legacyOrderedKeys: ["a.jpg"], currentOrderedKeys: ["a.jpg"], persists: true)
         #expect(result.resolved[target.id] == 5)
-        #expect(target.pageIndex == 5)
-        #expect(target.pageKey == "removed.jpg")
+        #expect(written(result, target)?.pageIndex == 5)
+        #expect(written(result, target)?.pageKey == "removed.jpg")
         #expect(!result.didChange)
     }
 
@@ -84,7 +90,7 @@ struct BookmarkKeyResolutionTests {
         let result = BookmarkStore.resolveKeys(
             for: [target], legacyOrderedKeys: ["a.jpg", "b.jpg"], currentOrderedKeys: ["a.jpg", "b.jpg"],
             persists: true)
-        #expect(target.pageKey == nil)
+        #expect(written(result, target)?.pageKey == nil)
         #expect(result.resolved[target.id] == 9)
         #expect(!result.didChange)
     }
@@ -101,10 +107,8 @@ struct BookmarkKeyResolutionTests {
         #expect(result.resolved[keyed.id] == 0)
         #expect(result.resolved[legacy.id] == 0)
         #expect(!result.didChange)
-        // DB の行は 1 つも書き換わっていない。
-        #expect(keyed.pageIndex == 0)
-        #expect(legacy.pageIndex == 2)
-        #expect(legacy.pageKey == nil)
+        // 行へ書くべき値は渡した値のまま(書き換えない)。
+        #expect(result.rewritten == [keyed, legacy])
     }
 
     @Test("同じ鍵が今の並びに 2 度出てきたら、先に出てきた方を指す")
@@ -129,7 +133,7 @@ struct BookmarkKeyResolutionTests {
         #expect(result.resolved[first.id] == 2)
         #expect(result.resolved[second.id] == 1)
         #expect(result.resolved[third.id] == 0)
-        #expect(third.pageKey == "c.jpg")
+        #expect(written(result, third)?.pageKey == "c.jpg")
         #expect(result.didChange)
     }
 
@@ -207,7 +211,8 @@ struct BookmarkKeyResolutionTests {
             forBookID: "/books/a.cbz", currentOrderedKeys: Self.keys([3]), legacyOrderedKeys: { [] })
         #expect(library.bookmarkRows(forBookID: "/books/a.cbz").map(\.pageIndex) == [0])
         #expect(library.bookmarkRows(forBookID: "/books/b.cbz").map(\.pageIndex) == [3])
-        #expect(target.updatedAt == before)
+        let after = try #require(library.bookmarks.bookmarks(forBookID: "/books/a.cbz").first)
+        #expect(after.updatedAt == before)
     }
 
     @Test("同じページかは鍵で見る ―― 別のページの古い番号と重なっても足せ、同じ鍵には 2 件目を作らない")
@@ -236,7 +241,7 @@ struct BookmarkKeyResolutionTests {
 
         let changed = library.bookmarks.renameBookmarks(
             bookID: bookID,
-            renames: [(rows[0], "表紙"), (rows[1], "第 1 話"), (rows[2], "第 2 話")])
+            renames: [(rows[0].id, "表紙"), (rows[1].id, "第 1 話"), (rows[2].id, "第 2 話")])
         #expect(changed == 3)
         #expect(library.bookmarkRows(forBookID: bookID).map(\.name) == ["表紙", "第 1 話", "第 2 話"])
     }
@@ -250,10 +255,12 @@ struct BookmarkKeyResolutionTests {
         let rows = library.bookmarks.bookmarks(forBookID: bookID).sorted { $0.pageIndex < $1.pageIndex }
 
         let changed = library.bookmarks.renameBookmarks(
-            bookID: bookID, renames: [(rows[0], "  表紙  "), (rows[1], "   ")])
+            bookID: bookID, renames: [(rows[0].id, "  表紙  "), (rows[1].id, "   ")])
         #expect(changed == 1)
-        #expect(rows[0].name == "表紙")
-        #expect(rows[1].name == "しおり1")
+        // 値は写しなので、窓口から読み直して確かめる(段 5b)。
+        let after = library.bookmarks.bookmarks(forBookID: bookID).sorted { $0.pageIndex < $1.pageIndex }
+        #expect(after[0].name == "表紙")
+        #expect(after[1].name == "しおり1")
     }
 
     @Test("1 件も変えなければ 0 を返す")
@@ -265,8 +272,8 @@ struct BookmarkKeyResolutionTests {
         let rows = library.bookmarks.bookmarks(forBookID: bookID)
 
         #expect(library.bookmarks.renameBookmarks(bookID: bookID, renames: []) == 0)
-        #expect(library.bookmarks.renameBookmarks(bookID: bookID, renames: [(rows[0], "")]) == 0)
-        #expect(rows[0].name == "しおり0")
+        #expect(library.bookmarks.renameBookmarks(bookID: bookID, renames: [(rows[0].id, "")]) == 0)
+        #expect(library.bookmarks.bookmarks(forBookID: bookID)[0].name == "しおり0")
     }
 
     @Test("改名は updatedAt を進める(位置の補正との違い)")
@@ -278,7 +285,8 @@ struct BookmarkKeyResolutionTests {
         let target = try #require(library.bookmarks.bookmarks(forBookID: bookID).first)
         let before = target.updatedAt
 
-        library.bookmarks.renameBookmarks(bookID: bookID, renames: [(target, "表紙")])
-        #expect(target.updatedAt > before)
+        library.bookmarks.renameBookmarks(bookID: bookID, renames: [(target.id, "表紙")])
+        let after = try #require(library.bookmarks.bookmarks(forBookID: bookID).first)
+        #expect(after.updatedAt > before)
     }
 }

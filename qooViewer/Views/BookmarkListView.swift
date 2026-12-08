@@ -203,7 +203,7 @@ struct BookmarkEditorView: View {
     @State private var windowCloseTokens = NotificationObserverTokens()
     /// その購読を張ったウインドウ(同じウインドウに二重に張らないため)。
     @State private var closeObservedWindowBox = WeakWindowBox()
-    @State private var renamingBookmark: Bookmark?
+    @State private var renamingBookmark: BookmarkValue?
     /// 名前を変えようとしたブックマークが、保存の時点でもう無かった(BE-10)。
     @State private var isShowingRenamedBookmarkGone = false
     @State private var renameText = ""
@@ -1415,7 +1415,7 @@ private struct BookmarkDetailPane: View {
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
     @Environment(\.openWindow) private var openWindow
 
-    @Binding var renamingBookmark: Bookmark?
+    @Binding var renamingBookmark: BookmarkValue?
     @Binding var renameText: String
     @Binding var pendingBulkRenameBookID: String?
     @Binding var pendingDeleteBookmarksBookID: String?
@@ -1505,7 +1505,7 @@ private struct BookmarkDetailPane: View {
         readingStates: ReadingStateStore,
         preferences: AppPreferences,
         initialPageFilter: EditorPageFilter,
-        renamingBookmark: Binding<Bookmark?>,
+        renamingBookmark: Binding<BookmarkValue?>,
         renameText: Binding<String>,
         pendingBulkRenameBookID: Binding<String?>,
         pendingDeleteBookmarksBookID: Binding<String?>,
@@ -2518,7 +2518,7 @@ private struct PageRowView: View {
     let row: BookLayoutEditorViewModel.Row
     @ObservedObject var viewModel: BookLayoutEditorViewModel
     let bookID: String
-    let bookmark: Bookmark?
+    let bookmark: BookmarkValue?
     /// 列ヘッダー行(columnHeaderRow)と共有する列幅。ヘッダー側でドラッグして幅を変えると、
     /// 同じBindingを通じてすべての行に即座に反映される(PageListColumnWidths参照)。
     let columnWidths: PageListColumnWidths
@@ -2534,8 +2534,8 @@ private struct PageRowView: View {
     let onAddBookmark: () -> Void
     /// この行がクリックの前から選ばれていたかを答える(ブックマーク名のクリックで名前の変更を始めるか)。
     let selectionClock: PageSelectionClock
-    let onRenameBookmark: (Bookmark) -> Void
-    let onDeleteBookmark: (Bookmark) -> Void
+    let onRenameBookmark: (BookmarkValue) -> Void
+    let onDeleteBookmark: (BookmarkValue) -> Void
     /// nilを渡すと「レイアウトなし」(=削除)、値を渡すと3.3節の伝播範囲ダイアログを呼び出す
     /// (呼び出し元のBookmarkDetailPaneが実際の分岐を行う)。
     let onLayoutStateChange: (PageLayoutState?) -> Void

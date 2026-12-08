@@ -125,7 +125,7 @@ struct ContentView: View {
     /// 使っている場合、ダイアログが出ている間はホバーによる自動非表示を止める必要がある
     /// (止めないと、カーソルをダイアログへ動かした拍子にパネルが引っ込み、閉じたときには
     /// 一覧が消えている)。その判断はホバーの監視を持っているこちらにしか書けない。
-    @State private var renamingBookmark: Bookmark?
+    @State private var renamingBookmark: BookmarkValue?
     @State private var sidePanelRenameText = ""
     /// サイドパネル由来のリネームのダイアログが出ているかどうか。
     /// 出ている間は、ホバーによるパネルの自動非表示を止める(isMenuTrackingと同じ扱い)。
@@ -2155,7 +2155,7 @@ struct ContentView: View {
 private struct SidePanelEditingDialogs: ViewModifier {
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var bookmarkStore: BookmarkStore
-    @Binding var renamingBookmark: Bookmark?
+    @Binding var renamingBookmark: BookmarkValue?
     @Binding var renameText: String
     /// 名前を変えようとしたブックマークがもう無かったときの知らせ(AppState.postViewerNotice。BE-10)。
     var onNotice: (String) -> Void
@@ -2230,7 +2230,7 @@ private final class FileBrowserMenuSelectionMemo {
 
 private extension View {
     func sidePanelEditingDialogs(
-        renamingBookmark: Binding<Bookmark?>,
+        renamingBookmark: Binding<BookmarkValue?>,
         renameText: Binding<String>,
         onNotice: @escaping (String) -> Void
     ) -> some View {

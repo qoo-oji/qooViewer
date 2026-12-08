@@ -41,7 +41,7 @@ qooViewer/Models/BookLibrary.swift	BookLibrary	1
 qooViewer/Models/BookMetadata.swift	BookMetadata	1
 qooViewer/Models/BookReadingState.swift	BookReadingState	1
 qooViewer/Models/BookSequence.swift	CollectionItem	2
-qooViewer/Models/Bookmark.swift	Bookmark	4
+qooViewer/Models/Bookmark.swift	Bookmark	2
 qooViewer/Models/CollectionItem.swift	BookCollection	2
 qooViewer/Models/CollectionItem.swift	CollectionItem	1
 qooViewer/Models/FileRecord.swift	FileRecord	1
@@ -70,15 +70,13 @@ qooViewer/Services/QooMeta/MetadataRulesStore.swift	applicationSupportDirectory	
 qooViewer/Services/QooMeta/QooMetaLocalization.swift	BookMetadata	1
 qooViewer/Services/ThumbnailDiskCache.swift	cachesDirectory	1
 qooViewer/ViewModels/AppPreferences.swift	UserDefaults.standard	7
-qooViewer/ViewModels/AppState.swift	Bookmark	4
 qooViewer/ViewModels/AppearanceSettings.swift	UserDefaults.standard	1
 qooViewer/ViewModels/BookExportViewModel.swift	BookLayoutSettings	1
 qooViewer/ViewModels/BookExportViewModel.swift	BookMetadata	1
-qooViewer/ViewModels/BookLayoutEditorViewModel.swift	Bookmark	3
 qooViewer/ViewModels/BookMetadataStore.swift	BookMetadata	17
 qooViewer/ViewModels/BookMetadataStore.swift	ModelContext	2
 qooViewer/ViewModels/BookMetadataStore.swift	modelContext	10
-qooViewer/ViewModels/BookmarkStore.swift	Bookmark	26
+qooViewer/ViewModels/BookmarkStore.swift	Bookmark	20
 qooViewer/ViewModels/BookmarkStore.swift	ModelContext	4
 qooViewer/ViewModels/BookmarkStore.swift	UserDefaults.standard	6
 qooViewer/ViewModels/BookmarkStore.swift	modelContext	13
@@ -91,7 +89,6 @@ qooViewer/ViewModels/CollectionStore.swift	ModelContext	2
 qooViewer/ViewModels/CollectionStore.swift	modelContext	20
 qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	BookCollection	1
 qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	BookLibrary	1
-qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	Bookmark	3
 qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	CollectionItem	1
 qooViewer/ViewModels/FileIdentity/FileRecordStore.swift	FileRecord	10
 qooViewer/ViewModels/FileIdentity/FileRecordStore.swift	ModelContext	2
@@ -110,17 +107,12 @@ qooViewer/ViewModels/ReadingStateStore.swift	modelContext	11
 qooViewer/ViewModels/SmartLibraryCatalog.swift	applicationSupportDirectory	1
 qooViewer/ViewModels/SmartLibraryCatalog.swift	cachesDirectory	1
 qooViewer/ViewModels/ViewerViewModel.swift	BookLayoutSettings	2
-qooViewer/ViewModels/ViewerViewModel.swift	Bookmark	8
-qooViewer/Views/BookmarkListView.swift	Bookmark	6
-qooViewer/Views/BulkRenameBookmarksSheet.swift	Bookmark	8
-qooViewer/Views/ContentView.swift	Bookmark	3
 qooViewer/Views/ContentView.swift	UserDefaults.standard	2
 qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	BookMetadata	1
 qooViewer/Views/ResourceMonitorView.swift	@AppStorage	1
 qooViewer/Views/Settings/SettingsNavigator.swift	UserDefaults.standard	2
 qooViewer/Views/SettingsView.swift	@AppStorage	1
 qooViewer/Views/SidePanelLibraryTreeSection.swift	CollectionItem	2
-qooViewer/Views/SidePanelView.swift	Bookmark	9
 qooViewer/Views/Welcome/AddBooksPanel.swift	BookCollection	1
 qooViewer/Views/Welcome/AddBooksPanel.swift	BookLibrary	1
 qooViewer/Views/Welcome/AddBooksPanel.swift	CollectionItem	3
@@ -156,7 +148,6 @@ qooViewerTests/BookRecordRelocatorTests.swift	BookCollection	1
 qooViewerTests/BookRecordRelocatorTests.swift	BookReadingState	7
 qooViewerTests/BookRecordRelocatorTests.swift	FetchDescriptor	4
 qooViewerTests/BookRecordRelocatorTests.swift	context.save(	3
-qooViewerTests/BookmarkKeyResolutionTests.swift	Bookmark	2
 qooViewerTests/CollectionAutoFolderScanTests.swift	BookCollection	1
 qooViewerTests/CollectionCoverExtractorTests.swift	CollectionItem	2
 qooViewerTests/CollectionStoreTests.swift	BookCollection	2
@@ -199,7 +190,6 @@ qooViewerTests/LibraryDataPrunerTests.swift	FetchDescriptor	1
 qooViewerTests/LibraryDataPrunerTests.swift	context.save(	1
 qooViewerTests/LibraryFeatureToggleTests.swift	CollectionItem	2
 qooViewerTests/LibraryImportTests.swift	BookMetadata	2
-qooViewerTests/MenuBarStateTests.swift	Bookmark	2
 qooViewerTests/MetadataGeneratorTests.swift	BookMetadata	3
 qooViewerTests/NonBookFolderSweeperTests.swift	BookReadingState	3
 qooViewerTests/NonBookFolderSweeperTests.swift	FetchDescriptor	1
@@ -296,5 +286,5 @@ qooViewerTests/Support/TestDefaultsPool.swift	UserDefaults(suiteName:	2
 qooViewerTests/Support/ViewerHarness.swift	BookReadingState	2
 qooViewerTests/Support/ViewerHarness.swift	Bookmark	2
 qooViewerTests/Support/ViewerHarness.swift	FetchDescriptor	2
-qooViewerTests/ViewerViewModelTests.swift	Bookmark	3
+qooViewerTests/ViewerViewModelTests.swift	Bookmark	1
 qooViewerTests/ViewerViewModelTests.swift	context.save(	1

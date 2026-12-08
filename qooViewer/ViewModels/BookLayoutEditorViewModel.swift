@@ -995,8 +995,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 詰まると、ブックマークが別のページの行に出て、本当のページの行の ＋ は同じページに 2 件目を作り、出ている行の ＋ は番号の
     /// 重複で黙って何もしなかった(2026-10-04、監査 BE-1)。鍵を持たない古い行(1.36 以前。本体を読み込めば `renumberBookmarks` が
     /// 鍵を埋める)だけは番号で読める行に結ぶ。同じページに複数あれば、渡した並び(画面の並べ方)の先のもの。
-    static func bookmarksByRowKey(_ bookmarks: [Bookmark], rows: [Row]) -> [String: Bookmark] {
-        var result: [String: Bookmark] = [:]
+    static func bookmarksByRowKey(_ bookmarks: [BookmarkValue], rows: [Row]) -> [String: BookmarkValue] {
+        var result: [String: BookmarkValue] = [:]
         let rowKeys = Set(rows.map(\.pageKey))
         for bookmark in bookmarks {
             guard let key = bookmark.pageKey, rowKeys.contains(key), result[key] == nil else { continue }

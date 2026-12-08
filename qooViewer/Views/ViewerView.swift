@@ -4209,26 +4209,16 @@ struct ViewerView: View {
     /// 探し、付いているものをすべて削除する(両方に付いていれば両方削除する。ユーザー要望)。
     /// 追加はViewerViewModel.addBookmark()(重複チェック込み)で常にcurrentIndex側に1件だけ
     /// 追加する(相方ページへは追加しない。追加の対象を2ページに広げてほしいという要望では
-    /// なかったため)。削除はすべての本を横断するBookmarkStore.delete(_:)を直接呼ぶ
+    /// なかったため)。削除はすべての本を横断するBookmarkStore の削除(id で頼む ―― DataUndoStack.deleteBookmarks)を直接呼ぶ
     /// (ViewerViewModelは削除処理自体を持たない。理由はViewerViewModel.addBookmark()直後の
     /// コメント参照)。削除後はNotification.Name.bookmarksDidChange経由でviewModel.bookmarksが
     /// 自動的に読み直される(ViewerViewModelのbookmarksChangeObserver参照)。
     ///
-    /// 【重要】削除は必ずbookmarkStore.bookmarks(forBookID:)で取得し直したBookmarkに対して
-    /// bookmarkStore.delete(_:)を呼ぶ形にする(viewModel.bookmarksの要素をそのまま渡す実装には
-    /// しない)。
-    ///
-    /// 以前はBookmarkStoreがViewerViewModelとは別のModelContextインスタンスを持っており
-    /// (本を開いていなくても操作できるようにするため)、SwiftDataのモデルはフェッチ元の
-    /// ModelContextに紐づく関係で、別コンテキストのオブジェクトをdelete(_:)へ渡しても実際には
-    /// 削除されない(エラーにもならず、静かに何も起きない)という制約があった。現在は
-    /// QooViewerApp.init()の通りBookmarkStore/ViewerViewModelとも同じmodelContainer.mainContextを
-    /// 共有しているため、この制約自体はもう無く、viewModel.bookmarksの要素を直接渡しても
-    /// 削除できる。それでもbookmarkStore.bookmarks(forBookID:)経由で取得し直す形を維持している
-    /// のは、bookmarkStore.delete(_:)がこのストア自身のキャッシュ無効化・bookmarksDidChange通知
-    /// までまとめて行う唯一の削除口だからで(ViewerViewModel側に独自の削除処理を重複して持たせ
-    /// ない設計。ViewerViewModel.addBookmark()直後のコメント参照)、コンテキストの分裂とは無関係に
-    /// 引き続きこの経路を使う。
+    /// 削除は窓口へ id で頼む(2026-12-08、保存データの読み書きの共通化の段 5b ―― 窓口は `@Model` の行を外へ出さず、値の写しと id だけを
+    /// 渡す)。消す相手は、表示している一覧のうちストアにある行(`storedBookmarksShown` ―― シークレットの窓の写しや目次の写しは含まない)。
+    /// 窓口の削除がキャッシュの無効化と `.bookmarksDidChange` までまとめて行う唯一の削除口で、ViewerViewModel に削除を重複して持たせない
+    /// (ViewerViewModel.addBookmark()直後のコメント参照)。以前は行そのものを取り直して渡していた(別の `ModelContext` の行を渡すと黙って
+    /// 消えなかった頃の名残)。
     private func toggleCurrentPageBookmark() {
         guard let bookmarkStore = appState.bookmarkStore else { return }
         let candidateIndices = [viewModel.currentIndex, partnerPageIndex].compactMap { $0 }

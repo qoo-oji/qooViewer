@@ -241,11 +241,49 @@ struct BookmarkEntryTests {
         #expect(notices.senders == [ObjectIdentifier(store)])
 
         saves = store.saveCount
-        let renames = store.rows(forBookID: bookID).map { (bookmark: $0, newName: "一括-\($0.pageIndex)") }
+        let renames = store.rows(forBookID: bookID).map { (bookmarkID: $0.id, newName: "一括-\($0.pageIndex)") }
         #expect(store.renameBookmarks(bookID: bookID, renames: renames) == 2)
         #expect(Set(store.rows(forBookID: bookID).map(\.name)) == ["一括-0", "一括-1"])
         #expect(store.saveCount == saves + 1, "一括の名前の変更の保存が 1 回でない")
         #expect(notices.senders == [ObjectIdentifier(store), ObjectIdentifier(store)])
+    }
+
+    @Test("R14・V10(段 5b): 名前の変更は、開いているビューアの一覧(値の写し)に新しい値として届き、一覧が変わったと見分けられる(ViewerView が AppState へ渡す契機)。AppState は受け取った新しい名前を持つ。以前は行の観測に頼っていた")
+    func aRenameReachesTheViewerAndTheMenuListAsNewValues() async throws {
+        let harness = try ViewerHarness(label: "bookmark-entry-rename-values")
+        defer { harness.close() }
+        let book = try await harness.makeBook(pageCount: 3)
+        let viewer = await harness.open(book)
+        #expect(viewer.addBookmark(atIndex: 1))
+        await viewer.settle()
+        let before = try #require(viewer.bookmarks.first)
+        let state = AppState(usesPageListCache: false)
+        state.updateCurrentBookmarks(viewer.bookmarks)
+
+        #expect(harness.library.bookmarks.rename(bookmarkID: before.id, to: "改名"))
+        await viewer.settle()
+        let after = try #require(viewer.bookmarks.first)
+        #expect(after.id == before.id)
+        #expect(after.name == "改名")
+        // 値の比較は全部の欄 ―― 一覧が変わったと見分けられる(ViewerView の `.onChange(of: viewModel.bookmarks)` が AppState へ渡す契機)。
+        #expect(viewer.bookmarks != [before])
+        let revision = state.currentBookmarksRevision
+        state.updateCurrentBookmarks(viewer.bookmarks)
+        #expect(state.currentBookmarks.map(\.name) == ["改名"])
+        #expect(state.currentBookmarksRevision == revision &+ 1)
+    }
+
+    @Test("段 5b のレビュー R5b-1: 開いている最中に鍵の無い古い行が来たら、通常の窓の一覧では窓口が埋めた鍵を持つ(除外ページの判定に使える)")
+    func aLegacyRowAddedWhileOpenShowsWithItsResolvedKey() async throws {
+        let harness = try ViewerHarness(label: "bookmark-entry-legacy-while-open")
+        defer { harness.close() }
+        let book = try await harness.makeBook(pageCount: 3)
+        let viewer = await harness.open(book)
+        // 鍵を渡さずに足す(一括リネームの表紙の追加で鍵が無いとき・制御口と同じ形)。窓口の知らせでビューアが読み直す。
+        #expect(harness.library.bookmarks.addBookmark(bookID: book.id, pageIndex: 1, name: "古い"))
+        await viewer.settle()
+        let shown = try #require(viewer.bookmarks.first { $0.name == "古い" })
+        #expect(shown.pageKey == book.pages[1].sortKey, "鍵の解決の前の値を表示に使った")
     }
 
     @Test("O4: 1 件の削除と 1 冊ぶんの削除は窓口が消して保存し、知らせを出す")
@@ -259,7 +297,7 @@ struct BookmarkEntryTests {
         defer { notices.stop() }
         var saves = store.saveCount
         let one = try #require(store.rows(forBookID: bookID).first { $0.pageIndex == 1 })
-        store.delete(one)
+        store.delete(bookmarkID: one.id, bookID: bookID)
         #expect(store.rows(forBookID: bookID).count == 2)
         #expect(store.saveCount == saves + 1)
         saves = store.saveCount
