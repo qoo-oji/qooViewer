@@ -805,6 +805,28 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   既存の 1 件(ルートのフォルダ名、`8adb1d9` 以降の履歴)はユーザー判断で履歴に残してある。
   詳細は `docs/02-project-and-build.md`「CI」と `docs/plans/file-browser-study.md` §1。
 
+- **No feature manages file or folder paths on its own** (2026-12-06, user decision). A path, its symlink-resolved form, a
+  bookmark, an inode, a device number or a volume UUID, and deciding whether an item is there or what happened to it (moved,
+  renamed, deleted, in the Trash, volume not connected), following those changes, and normalizing or comparing paths all go
+  through one common procedure. **One identity record per file or folder** that every feature refers to — sharing the code but
+  keeping a copy of the record per feature or per row is not commonization. Where the common procedure lacks something a feature
+  needs, propose extending it; never add per-feature handling. (A first attempt, PR #5, was discarded on 2026-12-08 and main
+  was rebuilt from v1.90 + the Home UI and collection sync commits; the sync still carries its own path handling —
+  `autoFolderVolume`, `AutoFolder.canonical`, `syncFolderStatus`, `relocateFoundLocations` — and is the first thing the redo absorbs.)
+- **Commonizing parts always comes with an abstract window** (2026-12-08, user decision). Design the window — one entry point per
+  operation and the value types features see — together with the shared parts, and agree on it before implementing. Where things
+  are stored and how (SwiftData, GRDB, JSON, UserDefaults, files; internal caches) stays inside the window. An implementation in
+  which features reach through different, per-feature entry points is not a shared part. The purpose of commonization is lower
+  implementation and maintenance cost: it absorbs the existing handling into one place without changing what the user sees and
+  without inventing new behaviour, states or features; if the result needs more entry points, states or rules a next feature must
+  know than before, stop and rethink the shape.
+- **Never build something whose review cannot converge** (2026-12-07/08, user decision; PR #5's review went past ten rounds). The
+  causes were the implementation, not the lack of a table: new behaviour invented inside a refactor, rare-case branches added per
+  finding, several entry points that invited bypasses, and one 39-commit PR. Keep such work in small stages, add no behaviour,
+  states or rare-case branches the existing app did not have, and when a finding comes from something you invented, remove the
+  invention instead of patching it. A "user × event" table is one tool for a mechanism other features use — not mandatory; if
+  used, it covers only what the change touches.
+
 - **Do not update README.md/MANUAL.md/CHANGELOG.md, and do not run `git commit`, unless explicitly
   instructed for that specific change.** Likewise, do not create release tags (e.g. `vX.YY`) unless
   explicitly instructed. **A request to "update the documentation" (ドキュメントを更新) is such an
