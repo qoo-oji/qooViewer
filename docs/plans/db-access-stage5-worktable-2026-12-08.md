@@ -9,7 +9,7 @@
 | 5a | 読書位置 | 確かめた(下の §1) |
 | 5b | ブックマーク | 実装した(下の §2) |
 | 5c | レイアウト | 実装した(下の §3) |
-| 5d | メタデータ | ― |
+| 5d | メタデータ | 実装した(下の §4) |
 | 5e | コレクション | ― |
 | 5f | 同定の記録 | ― |
 
@@ -145,3 +145,110 @@
   単独・2 回目の全体では通る。時計の上限で確かめる形が重いときに外れるもので、既存の形(CLAUDE.md の「時間ではなく条件で待つ」に合っていない)。
   利用者へ報告する。
 - 確かめ: 警告=エラーの `build-for-testing` が通る。全体のテスト(`SheetDisappearanceTests` を除く)通過 2,683・失敗 0・既知の問題 1(レビューの直しの後)。`check-all.sh` が通る。
+
+## 4. 5d メタデータ
+
+### 4.1 洗い出し(2026-12-08)
+
+窓口の外へ `@Model BookMetadata` を出す関数は 4 つ:
+`metadata(forBookID:)`(アプリ 22 か所・テスト約 60 か所)、`allMetadata()`(書き出し 1 か所・テスト 1 か所)、
+2 つの `upsert`(戻り値。使う所は無い ―― テストが `_ =` で捨てるだけ)。
+受け渡しの値の型 `BookMetadataRecord`(`record(forBookID:)`・`allRecords()`)は前からある。
+
+- 属性を読むだけ: すべて。窓口の外で行を書き換えるのはテスト 1 か所だけ
+  (`StorePersistenceTests` ―― 取り込みの印を立てて保存し、開き直す)。
+- 名前の一致の拾い過ぎ: `MetadataRulesStore`・`QooMetaLocalization`・`MetadataWorkspace`・`BookMetadataRecord` の
+  `QooMetaKit.BookMetadata`(qooMeta の型)。CLAUDE.md の約束どおり別名 `QMBookMetadata` で書く
+  (別名を決める 1 行だけが残る)。
+- 型の名前の静的な口: `currentFieldsVersion`・`numericVolume`・`exportableVolumeText`(書き出し・保存データの JSON・テスト)。
+  → 行と値が共有する読み方 `BookMetadataCoding` へ移す(行も値もそれを使う)。
+- 描き直しの契機: メタデータの窓口は書くたびに `@Published` の `revision` を進める。ストアを観測する画面
+  (インスペクタ・スマートライブラリ・編集ウインドウ)は値でも同じ契機で描き直される(5c の札とは違い、行の観測に頼っていない)。
+- **メインの負担**(全冊・全行を回る所。値を丸ごと写すと 1 冊あたりの読み出しが 1〜4 回から 19 回に増える):
+  - 書き出しの窓の対象の本(登録済みの全冊の `isParsedOnly`)と行ごとの「メタデータあり」、題と著者の種(行ごと)
+  - 掃除のウインドウの「メタデータあり」(行ごと)
+  - 保存データの読み込みの「上書きしない行か」(項目ごと)
+  - 題の解決(`BookTitleResolver` ―― 書き込みのたびに控えを捨てて、棚の全冊を引き直す)
+  - 鍵を外した後の直した欄の絞り込み(書いた本ごとに、待った後の確かめ ―― 1 冊を 1 回の読み直しは値のまま)
+  → それらの所には、目的に絞った軽い口を置く(下の表)。
+
+### 4.2 窓口の形(今 → 後)
+
+| 窓口の関数 | 今 | 後 |
+|---|---|---|
+| `metadata(forBookID:)` | `BookMetadata?` | `BookMetadataValue?`(行は窓口の中の `row(forBookID:)`) |
+| `allMetadata()` | `[BookMetadata]` | `[BookMetadataValue]` |
+| `upsert(…)` の 2 つ | `BookMetadata?` | `BookMetadataValue?` |
+| (新)`hasUserMetadata(forBookID:)` | ― | 読みだけの行でない行があるか(4 属性。書き出し・掃除・読み込み) |
+| (新)`title(forBookID:)` | ― | 題だけ(題の解決) |
+| (新)`titleAndAuthor(forBookID:)` | ― | 題と先頭の著者(書き出しの種) |
+| (新)`values(forBookID:)` | ― | 欄の値(題の解決の検索の文字列 ―― 以前と同じ読み出し) |
+| (新)`rowState(forBookID:)` | ― | ロック・直した欄・ルールセット(鍵を外した後の絞り込み・インスペクタ) |
+| (新)`isLocked(forBookID:)` | ― | ロックだけ(下書きの移行・インスペクタ) |
+| (既存)`bookIDsWithUserMetadata` | ― | そのまま(書き出しの窓の対象 ―― 登録済みの全冊を値にして絞らない) |
+
+値の型(Models/BookMetadata.swift): `BookMetadataValue`(保存する欄をすべて写す)。計算の属性
+(`authors`・`values`・`edits`・`isParsedOnly`・`rowState`・`record`・`sortableVolume`・`isEmpty`・`numericSeriesIndex`・`exportableVolumeSort`)は、
+行と値が同じ約束(`BookMetadataFields`)と手順(`BookMetadataCoding`)を使う(計算を 2 か所に書かない)。
+
+### 4.3 変えた関数(触れる決まり・メインの負担)
+
+| 関数・型 | 触れる決まり | スレッド | ファイル I/O | 1 万件での読み出し・保存 |
+|---|---|---|---|---|
+| `metadata(forBookID:)`・`allMetadata()`(値) | R14(値は写し) | メイン | なし | 1 冊ぶん 19 属性(全冊を回る所では使わない)。書き出しは全欄を読むので以前と同じ |
+| 目的に絞った口(上の表の新) | R9 | メイン | なし | 以前と同じ属性の数(1〜4。`values` は以前と同じ欄) |
+| 書き出しの窓・掃除・読み込み・題の解決・ビューアの題・鍵を外した後の確かめ(1496 行) | R9 | メイン | なし | 目的に絞った口へ替えた(以前と同じ回数。書き出しの窓の対象は既存の集合 1 回) |
+| ビューアの取り込みの要否・インスペクタ・編集ウインドウ(675・1503 行)・デバッグの口 | R14 | メイン | なし | 1 冊ぶんの値を 1 回 |
+
+### 4.4 見え方の違い
+
+- 書き出しは、本を準備した時点のメタデータの値を書く(レビュー R5d-1)。以前は `PreparedBook` が生きた行を持ち、上書きの確認を待つ間に別の窓で直した値や、
+  消した行を読みえた。題・著者の上書き(`titleOverrides`・`authorOverrides`)と同じ時点に揃い、消した行を読む危うさも無くなる。仕様 R14(値は写し)のとおり。
+
+### 4.5 済にした行の対応表(マス / 何が保証するか / 入口 / 根拠)
+
+段 5 の手順(2026-12-08、利用者の決定 ―― 5c・5d のレビューで同じ種類の指摘が 2 回出たため): 済にする行ごとにこの表を書いてから台帳へ写す。
+「構造」は窓口の関数の型が値を返すことで決まる(コンパイラが確かめる。窓口の外のコードは行を受け取れない)。検査 `check-persistence-access.sh` は、
+そのファイルに `@Model` の型の名前が残っていないことを確かめる。テストは、そのファイルの入口を通るものだけを挙げる。
+
+| マス(D2) | 何が保証するか | 通る入口 | 根拠 |
+|---|---|---|---|
+| `LibraryJSONSchema` | 構造(書き出しの形は値から作る) | 保存データの書き出し → 読み込み | 検査、`LibraryImportTests.metadataLockRoundTrips` |
+| `BookMetadataRecord` | 構造(受け渡しの形は約束の拡張で作る) | 窓口の `record(forBookID:)` | 検査、`MetadataValueEntryTests.narrowAccessorsAgreeWithTheValue` |
+| `MetadataDraftStore` | 構造(`isLocked(forBookID:)`) | 下書きの移行 | 検査、`MetadataDraftStoreTests.draftsMoveIntoTheDatabase`(ロックした行を飛ばす道を通る) |
+| `MetadataRulesStore` | 名前の一致の拾い過ぎ。許可の残りの 1 つは別名 `QMBookMetadata` を決める行(qooMeta の型) | ― | 検査 |
+| `QooMetaLocalization` | 名前の一致の拾い過ぎ(qooMeta の型を別名で書いた) | ― | 検査 |
+| `BookExportViewModel` | 構造(`PreparedBook.metadata` は値、行ごとの「メタデータあり」と種は絞った口) | 一覧の組み立て(`applyEligibleBookIDs`)・種 | 検査、`MetadataValueEntryTests.exportRowsAndTitlesGiveTheSameAnswers`、`BookExportViewModelTests.seededTitlesFollowTheMetadataUntilEdited` |
+| `BookTitleResolver` | 構造(絞った口 `title`・`values`) | 題・検索の文字列 | 検査、`MetadataValueEntryTests.exportRowsAndTitlesGiveTheSameAnswers` |
+| `CbzExportViewModel` | 構造(値と `BookMetadataCoding`) | CBZ の書き出し | 検査、`ExportFormatViewModelTests.theVolumeToggleReachesComicInfo` |
+| `MetadataGenerator`・`SmartLibraryCatalog`・`LibraryImportWindow` | 名前の一致の拾い過ぎ(HEAD の時点で `metadata(` を呼んでいない。`allRecords`・`isRegistered`・JSON の欄) | ― | 検査 |
+| `ViewerViewModel` | 構造(題は `titleAndAuthor`、取り込みの要否は値) | 開いているビューアの題 | 検査、`PersistenceViewerPinTests.metadataChangesRebuildTheOpenViewersTitle`、`MetadataValueEntryTests.viewerTitleGivesTheSameAnswer`(ブックマーク・レイアウトは 5b・5c の根拠) |
+| `HomeInspectorMetadataSection` | 構造(`LoadedRow` は値から、鍵・行の形は絞った口) | 画面の中(テストの口が無い) | 検査(見た目は段 10 の実機) |
+
+テストが以前の形を見分けるか(戻して落ちることを確かめた結果):
+
+| テスト | 戻した形 | 結果 |
+|---|---|---|
+| `narrowAccessorsAgreeWithTheValue`・`exportRowsAndTitlesGiveTheSameAnswers` | `hasUserMetadata` を「行があれば真」に | 落ちた(`LibraryImportTests.metadataLockRoundTrips` も落ちた) |
+| `narrowAccessorsAgreeWithTheValue`・`exportRowsAndTitlesGiveTheSameAnswers`・`viewerTitleGivesTheSameAnswer` | `titleAndAuthor` の題と著者を入れ替えて | 落ちた(`PersistenceViewerPinTests.metadataChangesRebuildTheOpenViewersTitle` は題を含むかだけ見るので落ちない ―― 足した `viewerTitleGivesTheSameAnswer` で見分ける) |
+| `valuesAreSnapshots` | 生きた行を返す形 | 試していない(戻すと戻り値の型が変わり、テストがコンパイルできない)。レビューが読みで「書いた後に前の値を読む所で落ちる」と確かめた |
+
+### 4.6 記述とコメントの突き合わせ(実装の後)
+
+この差分で書いた作業表の記述(§4.1〜4.5)とコメント(`BookMetadata.swift`・`BookMetadataRecord.swift`・`BookMetadataStore.swift` の絞った口・
+呼び出し側 7 ファイル)を、最終の差分と一つずつ突き合わせた(レビュー R5d-4 の後、2026-12-08)。直したもの: 約束の型コメントの `edits` の置き場所の理由、
+`bookIDsWithUserMetadata` の読む属性の数、§4.1 の静的な口の移し先、§4.1・§4.3 の「鍵を外した後」(1496 行は絞った口、1503 行は 1 冊ぶんの値を 1 回)、
+`ExportFormatViewModelTests` の取り込みの説明。
+
+### 4.7 結果
+
+- 窓口の外へ `BookMetadata` の行を出さなくなった(直のアクセスの検査: 許可の残り 286 → 276 行)。残るのは窓口・行の型のファイル(行の宣言と、窓口の中で使う
+  直した欄の読み書き・外へ渡す値)・別名 `QMBookMetadata` を決める 1 行・組み立て・起動前の移行・許したテスト。
+- 窓口の外で行を書き換えていたテスト 1 か所(`StorePersistenceTests`)は、窓口の口 `markSourceMetadataImported` に替えた。
+- 台帳: §8.2 の 13 行を済にした(§4.5)。全体は済 325・該当しない 248・未 1,283。
+- 確かめ: 警告=エラーの `build-for-testing` が通る。全体のテスト(`SheetDisappearanceTests` を除く)通過 2,688・失敗 0・既知の問題 1 を 2 回続けて(レビューの直しの後)。
+  `check-all.sh` が通る。
+- 途中の全体のテストで、テストのホストが 1 回落ちた(SwiftData の insert で `EXC_BREAKPOINT`)。テストが作ったメタデータ生成の走りかけの回が、テストの後で
+  手放したメモリ内の DB へ書いたもの(5d の変更ではない)。利用者の判断で 5d の前の別のコミットで直した: `MetadataGenerator.stop()` が番号を進め、回は待ちから戻る
+  たびに比べて止めた後は書かない。テストの `InMemoryLibrary.close()` が自分の上に作った生成を止める。もう 1 回は 1 本だけ外れた(`ReadingStateEntryTests` ――
+  0.4 秒のまとめの保存を、重いときにテストが待つ間に過ぎる。時間に頼る形の既存のテスト。単独では通る)。利用者へ別に報告する。

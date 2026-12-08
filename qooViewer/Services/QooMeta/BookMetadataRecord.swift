@@ -36,17 +36,19 @@ nonisolated struct BookMetadataRowState: Hashable, Sendable {
     }
 }
 
-extension BookMetadata {
+extension BookMetadataCoding {
+    /// 直した欄(`editsData` を読んだもの。読めなければ無し)。
+    nonisolated static func edits(_ editsData: Data?) -> Confirmation {
+        editsData.flatMap { try? JSONDecoder().decode(Confirmation.self, from: $0) }?.restrictedToQooViewerFields ?? .none
+    }
+}
+
+extension BookMetadataFields {
+    /// 直した欄(行は自分の getter と setter を持つ ―― 読み方は同じ)。
+    var edits: Confirmation { BookMetadataCoding.edits(editsData) }
+
     var record: BookMetadataRecord {
         BookMetadataRecord(values: values, isLocked: isLocked, edits: isLocked ? .none : edits, ruleSet: ruleSet)
-    }
-
-    /// 直した欄(`editsData` を読んだもの。読めなければ無し)。
-    var edits: Confirmation {
-        get {
-            editsData.flatMap { try? JSONDecoder().decode(Confirmation.self, from: $0) }?.restrictedToQooViewerFields ?? .none
-        }
-        set { editsData = newValue == .none ? nil : try? JSONEncoder().encode(newValue) }
     }
 
     /// ファイル名の読みだけから作った行か(ロックも直した欄も利用者のルールセットも無く、ファイルの書誌も取り込んでいない)。
@@ -57,13 +59,6 @@ extension BookMetadata {
 
     var rowState: BookMetadataRowState {
         BookMetadataRowState(isLocked: isLocked, edits: isLocked ? .none : edits, ruleSet: ruleSet)
-    }
-
-    /// ロックと直した欄を書く(ロックした行は直した欄を持たない ―― 値そのものが確定しているので)。
-    func apply(_ state: BookMetadataRowState) {
-        isLocked = state.isLocked
-        edits = state.isLocked ? .none : state.edits
-        ruleSet = state.ruleSet
     }
 }
 
@@ -84,11 +79,11 @@ nonisolated enum MetadataParsing {
     /// 1 冊ぶんのシートで変えた欄を、直した欄に足す(変えていない欄は今の直した欄のまま)。
     static func edits(changing old: BookMetadataValues, to new: BookMetadataValues, in edits: Confirmation) -> Confirmation {
         var fields = edits.fields
-        func single(_ field: QooMetaKit.BookMetadata.Field, _ old: String, _ new: String) {
+        func single(_ field: QMBookMetadata.Field, _ old: String, _ new: String) {
             if old != new { fields[field] = new.isEmpty ? [] : [new] }
         }
         // 値をいくつも持てる欄は並びごと比べる(2 つ目からの値も残る。qooMeta 0.3.0)。
-        for field in QooMetaKit.BookMetadata.Field.allCases where field.holdsSeveral {
+        for field in QMBookMetadata.Field.allCases where field.holdsSeveral {
             let newValues = new.values(field)
             if old.values(field) != newValues { fields[field] = newValues }
         }
@@ -163,7 +158,7 @@ nonisolated struct MetadataEdits: Codable, Hashable, Sendable {
 
 extension MetadataEdits {
     /// 書き出す直した欄(ロックした行・直した欄の無い行は nil)。
-    static func exporting(_ metadata: BookMetadata) -> MetadataEdits? {
+    static func exporting(_ metadata: some BookMetadataFields) -> MetadataEdits? {
         metadata.isLocked || metadata.edits == .none ? nil : MetadataEdits(metadata.edits)
     }
 }

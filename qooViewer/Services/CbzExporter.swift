@@ -53,7 +53,7 @@ struct CbzExportInput {
     /// 情報(名前の中の付記。`Notes`)。空なら引き継いだ値に触れない。原作とイベントは ComicInfo v2.0 に
     /// 合う要素が無い(`Tags` は v2.1 草案)ので書かない。
     var notes: String? = nil
-    /// 巻数(並べ替え用。qooMeta の `volumeSort`)を書き出す文字列にしたもの(BookMetadata.exportableVolumeText)。
+    /// 巻数(並べ替え用。qooMeta の `volumeSort`)を書き出す文字列にしたもの(BookMetadataCoding.exportableVolumeText)。
     /// あれば `seriesIndex` の代わりに `Number` へ書く(applyMetadataのコメント参照)。
     var volumeSort: String? = nil
     /// ページごとの画像の向き(PageRotationOverride。pageKey → 元の画素から見た時計回りの回転。2026-11-23)。書き出す画像はこの向きの

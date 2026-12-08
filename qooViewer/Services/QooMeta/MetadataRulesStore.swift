@@ -627,7 +627,7 @@ nonisolated extension BookMetadataValues {
     }
 }
 
-nonisolated extension QooMetaKit.BookMetadata.Field {
+nonisolated extension QMBookMetadata.Field {
     /// qooViewer で値をいくつも持てる欄(著者・原作・情報)。qooMeta 0.3.0 はシリーズと巻数のほか全部に許す(`holdsSeveral`)が、
     /// qooViewer ではタイトル・ジャンル・イベントを 1 つに固定する(利用者の判断 2026-10-01: 複数必要とする状況が思い浮かばない。
     /// 原作は「よろず」と書かれた本に複数の原作が混ざっていることがあるので複数)。
@@ -641,7 +641,7 @@ nonisolated extension Confirmation {
     var restrictedToQooViewerFields: Confirmation {
         var fields = self.fields
         var changed = false
-        for field in QooMetaKit.BookMetadata.Field.allCases where field.holdsSeveral && !field.holdsSeveralInQooViewer {
+        for field in QMBookMetadata.Field.allCases where field.holdsSeveral && !field.holdsSeveralInQooViewer {
             if let values = fields[field], values.count > 1 {
                 fields[field] = Array(values.prefix(1))
                 changed = true

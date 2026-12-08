@@ -57,7 +57,8 @@ final class BookTitleResolver {
         if let cached = cache[bookID] { return cached }
 
         let baseName = MetadataRulesStore.baseName(forBookID: bookID)
-        let title = (metadataStore.metadata(forBookID: bookID)?.title
+        // 題の 1 属性だけ読む(2026-12-08、段 5d ―― 全冊を回る所なので、値を丸ごと写さず目的の欄だけ読む)。
+        let title = (metadataStore.title(forBookID: bookID)
             ?? MetadataRulesStore.reading(forBookID: bookID, rules: rulesStore.rules).metadata.title)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = title.isEmpty ? baseName : title
@@ -86,8 +87,8 @@ final class BookTitleResolver {
         invalidateIfStale()
         if let cached = searchableCache[bookID] { return cached }
         var fields = [URL(fileURLWithPath: bookID, isDirectory: false).lastPathComponent]
-        if let metadata = metadataStore.metadata(forBookID: bookID) {
-            let values = metadata.values
+        // 欄の値だけ読む(以前と同じ欄 ―― 段 5d)。
+        if let values = metadataStore.values(forBookID: bookID) {
             // 原作・情報は 2 つ目からの値(`moreValues`)も入れる(2026-10-04 の監査 MD-15(b) ―― 以前は先頭だけで、メタデータの
             // 編集ウインドウの検索は全部の値を見るのに、ホームの検索は 2 つ目からの値で見つからなかった)。
             fields += ([values.title] + values.authors + [values.genre, values.event]

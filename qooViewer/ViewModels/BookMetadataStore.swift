@@ -75,18 +75,56 @@ final class BookMetadataStore: ObservableObject {
         return byBookID
     }
 
-    func metadata(forBookID bookID: String) -> BookMetadata? {
+    /// その本の行(窓口の中だけ ―― 2026-12-08、段 5d。外へは値 `metadata(forBookID:)` か目的に絞った口を渡す)。
+    private func row(forBookID bookID: String) -> BookMetadata? {
         metadataByBookID()[bookID]
     }
 
-    /// 登録済みのメタデータ全件(順不同)。JSONエクスポートなど、横断的に扱う経路でのみ使う。
-    func allMetadata() -> [BookMetadata] {
-        Array(metadataByBookID().values)
+    /// その本の行の値(写し ―― 段 5d。書いた後は取り直す)。1 冊ぶんの 19 属性を写すので、全冊を回る所では目的に絞った口を使う。
+    func metadata(forBookID bookID: String) -> BookMetadataValue? {
+        row(forBookID: bookID)?.value
+    }
+
+    /// 登録済みのメタデータ全件の値(順不同)。JSONエクスポートなど、全欄を読む横断的な経路でのみ使う。
+    func allMetadata() -> [BookMetadataValue] {
+        metadataByBookID().values.map(\.value)
+    }
+
+    // MARK: 目的に絞った口(段 5d ―― 全冊・全行を回る所が、値を丸ごと写さずに以前と同じ属性だけ読む)
+
+    /// 利用者が手を入れた行(読みだけの行 `isParsedOnly` でない行)があるか。4 属性だけ読む。
+    func hasUserMetadata(forBookID bookID: String) -> Bool {
+        row(forBookID: bookID).map { !$0.isParsedOnly } ?? false
+    }
+
+    /// 題(行が無ければ nil)。1 属性だけ読む(題の解決が棚の全冊を引き直す)。
+    func title(forBookID bookID: String) -> String? {
+        row(forBookID: bookID)?.title
+    }
+
+    /// 題と先頭の著者(行が無ければ nil。書き出しの窓の種が行ごとに読む)。
+    func titleAndAuthor(forBookID bookID: String) -> (title: String, author: String)? {
+        row(forBookID: bookID).map { ($0.title, $0.author) }
+    }
+
+    /// 欄の値(行が無ければ nil。題の解決の検索の文字列 ―― 以前と同じ欄を読む)。
+    func values(forBookID bookID: String) -> BookMetadataValues? {
+        row(forBookID: bookID)?.values
+    }
+
+    /// ロック・直した欄・ルールセット(行が無ければ nil)。
+    func rowState(forBookID bookID: String) -> BookMetadataRowState? {
+        row(forBookID: bookID)?.rowState
+    }
+
+    /// ロックしているか(行が無ければ偽)。
+    func isLocked(forBookID bookID: String) -> Bool {
+        row(forBookID: bookID)?.isLocked == true
     }
 
     /// その本の行を、qooMeta との受け渡しの形で(ロックと直した欄つき)。
     func record(forBookID bookID: String) -> BookMetadataRecord? {
-        metadata(forBookID: bookID)?.record
+        row(forBookID: bookID)?.record
     }
 
     /// すべての行を、qooMeta との受け渡しの形で。
@@ -123,11 +161,11 @@ final class BookMetadataStore: ObservableObject {
     ///   本の URL を受け取り、ここでメインで作っていた)。一覧から登録する場合など、手元に無い場合はnilでよい。
     @discardableResult
     func upsert(bookID: String, values: BookMetadataValues, anchors: BookRowAnchors? = nil,
-                fieldsVersion: Int = BookMetadata.currentFieldsVersion) -> BookMetadata? {
+                fieldsVersion: Int = BookMetadataCoding.currentFieldsVersion) -> BookMetadataValue? {
         switch applyUpsert(bookID: bookID, values: values, anchors: anchors, fieldsVersion: fieldsVersion) {
         case .updated(let metadata):
             saveAndNotify(bookID: bookID)
-            return metadata
+            return metadata.value
         case .removed:
             saveAndNotify(bookID: bookID)
             return nil
@@ -152,19 +190,19 @@ final class BookMetadataStore: ObservableObject {
         seriesIndex: String,
         volumeSort: Double? = nil,
         anchors: BookRowAnchors? = nil
-    ) -> BookMetadata? {
+    ) -> BookMetadataValue? {
         // 4 つの欄だけの登録は、以前の版の欄の登録と同じ扱い(空の欄を埋めるかを、メタデータの編集ウインドウで尋ねる)。
         // 既にいまの版の行なら、その版のまま。
         upsert(bookID: bookID, values: mergedLegacyValues(bookID: bookID, author: author, title: title,
                                                          series: series, seriesIndex: seriesIndex,
                                                          volumeSort: volumeSort),
-               anchors: anchors, fieldsVersion: metadata(forBookID: bookID)?.fieldsVersion ?? 0)
+               anchors: anchors, fieldsVersion: row(forBookID: bookID)?.fieldsVersion ?? 0)
     }
 
     /// 4 つの欄を、既にある行のほかの欄に重ねたもの。
     private func mergedLegacyValues(bookID: String, author: String, title: String, series: String,
                                     seriesIndex: String, volumeSort: Double?) -> BookMetadataValues {
-        var values = metadata(forBookID: bookID)?.values ?? BookMetadataValues()
+        var values = row(forBookID: bookID)?.values ?? BookMetadataValues()
         var authors = values.authors
         let trimmedAuthor = author.trimmingCharacters(in: .whitespaces)
         if trimmedAuthor.isEmpty {
@@ -200,7 +238,7 @@ final class BookMetadataStore: ObservableObject {
                 outcome = applyUpsert(bookID: entry.bookID, values: values, anchors: entry.anchors,
                                       fieldsVersion: entry.fieldsVersion, state: entry.state,
                                       onlyIfUnlocked: entry.onlyIfUnlocked)
-            } else if let existing = metadata(forBookID: entry.bookID) {
+            } else if let existing = row(forBookID: entry.bookID) {
                 modelContext.delete(existing)
                 cachedByBookID?[entry.bookID] = nil
                 deletedThisSession.insert(entry.bookID)
@@ -288,7 +326,7 @@ final class BookMetadataStore: ObservableObject {
         var onlyIfUnlocked = false
 
         init(bookID: String, values: BookMetadataValues?, anchors: BookRowAnchors? = nil,
-             fieldsVersion: Int = BookMetadata.currentFieldsVersion, state: BookMetadataRowState? = nil,
+             fieldsVersion: Int = BookMetadataCoding.currentFieldsVersion, state: BookMetadataRowState? = nil,
              onlyIfUnlocked: Bool = false) {
             self.bookID = bookID
             self.values = values
@@ -312,16 +350,16 @@ final class BookMetadataStore: ObservableObject {
                              fieldsVersion: Int, state: BookMetadataRowState? = nil,
                              onlyIfUnlocked: Bool = false) -> UpsertOutcome {
         let values = values.trimmed
-        if onlyIfUnlocked, metadata(forBookID: bookID)?.isLocked == true { return .noChange }
+        if onlyIfUnlocked, row(forBookID: bookID)?.isLocked == true { return .noChange }
 
         guard !values.isEmpty else {
-            guard let existing = metadata(forBookID: bookID) else { return .noChange }
+            guard let existing = row(forBookID: bookID) else { return .noChange }
             modelContext.delete(existing)
             cachedByBookID?[bookID] = nil
             return .removed
         }
 
-        if let existing = metadata(forBookID: bookID) {
+        if let existing = row(forBookID: bookID) {
             // 同じ値なら書かない(メタデータの編集ウインドウは、行が変わるたびに登録済みの本を書き直す)。
             let unchanged = existing.values == values && existing.fieldsVersion == fieldsVersion
                 && (state == nil || existing.rowState == state)
@@ -363,15 +401,15 @@ final class BookMetadataStore: ObservableObject {
     @discardableResult
     func importSourceMetadata(bookID: String, source: SourceBookMetadata, rules: CompiledRules,
                               anchors: BookRowAnchors? = nil) -> Bool {
-        let row = metadata(forBookID: bookID)
-        guard row?.isLocked != true, row?.didImportSourceMetadata != true else { return false }
-        let current = row?.rowState ?? BookMetadataRowState(isLocked: false)
+        let existing = row(forBookID: bookID)
+        guard existing?.isLocked != true, existing?.didImportSourceMetadata != true else { return false }
+        let current = existing?.rowState ?? BookMetadataRowState(isLocked: false)
         var state = current
         state.edits = MetadataParsing.merging(source, into: current.edits)
         let values = MetadataParsing.values(forBookID: bookID, edits: state.edits, ruleSet: state.ruleSet, rules: rules)
         let outcome = applyUpsert(bookID: bookID, values: values, anchors: anchors,
-                                  fieldsVersion: BookMetadata.currentFieldsVersion, state: state)
-        guard let imported = metadata(forBookID: bookID) else {
+                                  fieldsVersion: BookMetadataCoding.currentFieldsVersion, state: state)
+        guard let imported = row(forBookID: bookID) else {
             if case .removed = outcome { saveAndNotify(bookID: bookID) }
             return false
         }
@@ -383,7 +421,7 @@ final class BookMetadataStore: ObservableObject {
     /// ファイルの書誌情報を取り込み済みの印を立てる(保存データの JSON の読み込み。`ExportedBookMetadataEntry.importedSourceMetadata`)。
     /// ロックした行にも立てる(外したときに取り込み直さないように)。
     func markSourceMetadataImported(_ bookIDs: Set<String>) {
-        let rows = bookIDs.compactMap { metadata(forBookID: $0) }.filter { !$0.didImportSourceMetadata }
+        let rows = bookIDs.compactMap { row(forBookID: $0) }.filter { !$0.didImportSourceMetadata }
         guard !rows.isEmpty else { return }
         for row in rows { row.didImportSourceMetadata = true }
         storage.save("markSourceMetadataImported() for \(rows.count) book(s)")
@@ -426,7 +464,7 @@ final class BookMetadataStore: ObservableObject {
 
     /// 以前の版の欄で登録した行(`fieldsVersion` がいまより古い)の bookID。
     var outdatedFieldBookIDs: Set<String> {
-        Set(metadataByBookID().values.filter { $0.fieldsVersion < BookMetadata.currentFieldsVersion }.map(\.bookID))
+        Set(metadataByBookID().values.filter { $0.fieldsVersion < BookMetadataCoding.currentFieldsVersion }.map(\.bookID))
     }
 
     /// 以前の版の欄で登録した行の、**空の欄だけ**をファイル名から読んだ値で埋める(登録した値はそのまま)。
@@ -436,9 +474,9 @@ final class BookMetadataStore: ObservableObject {
     func fillMissingFields(of bookIDs: some Sequence<String>, reading: (String) -> BookMetadataValues) -> Int {
         var count = 0
         for bookID in bookIDs {
-            guard let row = metadata(forBookID: bookID), row.fieldsVersion < BookMetadata.currentFieldsVersion else { continue }
+            guard let existing = row(forBookID: bookID), existing.fieldsVersion < BookMetadataCoding.currentFieldsVersion else { continue }
             let read = reading(bookID)
-            var values = row.values
+            var values = existing.values
             if values.genre.isEmpty { values.genre = read.genre }
             if values.event.isEmpty { values.event = read.event }
             // 原作・情報は値をいくつも持てるので、2 つ目からの値(`moreValues`)ごと埋める(2026-10-01 のレビュー: 先頭だけを写して
@@ -449,9 +487,9 @@ final class BookMetadataStore: ObservableObject {
             if values.authors.count <= 1, read.authors.count > 1, read.authors.first == values.authors.first ?? read.authors.first {
                 values.authors = read.authors
             }
-            row.values = values
-            row.fieldsVersion = BookMetadata.currentFieldsVersion
-            row.updatedAt = Date()
+            existing.values = values
+            existing.fieldsVersion = BookMetadataCoding.currentFieldsVersion
+            existing.updatedAt = Date()
             count += 1
         }
         guard count > 0 else { return 0 }
@@ -463,7 +501,7 @@ final class BookMetadataStore: ObservableObject {
 
     /// 登録を解除する(未登録なら何もしない)。
     func delete(forBookID bookID: String) {
-        guard let existing = metadata(forBookID: bookID) else { return }
+        guard let existing = row(forBookID: bookID) else { return }
         modelContext.delete(existing)
         cachedByBookID?[bookID] = nil
         deletedThisSession.insert(bookID)
@@ -487,7 +525,8 @@ final class BookMetadataStore: ObservableObject {
     var knownBookIDs: Set<String> { Set(metadataByBookID().keys) }
 
     /// 利用者が手を入れたメタデータの行(ロック・直した欄・ルールセット・ファイルの書誌の取り込み ―― 読みだけの行 `isParsedOnly` でないもの)の
-    /// ある本(本ごとの保存データの窓口の「保存データを持つ本」―― BookSavedData.bookIDsWithSavedData)。写しの値の 1 属性を読むだけ。
+    /// ある本(本ごとの保存データの窓口の「保存データを持つ本」―― BookSavedData.bookIDsWithSavedData)。行ごとに `isParsedOnly` の 4 属性を読む(2026-12-08、段 5d のレビュー R5d-4 ―― 以前は
+    /// 「写しの値の 1 属性を読むだけ」と書いていたが誤り)。書き出しの窓の対象の本もこれを 1 回使う。
     var bookIDsWithUserMetadata: Set<String> {
         Set(metadataByBookID().filter { !$0.value.isParsedOnly }.keys)
     }
@@ -531,7 +570,7 @@ final class BookMetadataStore: ObservableObject {
     /// - Parameter anchors: 本を開いたときにメインの外で求めた手がかり(`MangaBook.recordAnchors`。2026-10-11 の規約監査 ――
     ///   以前は本の URL を受け取り、ここでメインでブックマークを作っていた)。
     func backfillIdentifiers(forBookID bookID: String, anchors: BookRowAnchors) {
-        guard metadata(forBookID: bookID) != nil, let fileRecords,
+        guard row(forBookID: bookID) != nil, let fileRecords,
               fileRecords.adoptIfMissing(path: bookID, bookmark: anchors.bookmarkData, identifier: anchors.fileNodeIdentifier)
         else { return }
         fileRecords.save()

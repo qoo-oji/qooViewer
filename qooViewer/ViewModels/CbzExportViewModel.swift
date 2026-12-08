@@ -59,7 +59,7 @@ final class CbzExportViewModel: BookExportViewModel {
             genre: prepared.metadata?.genre,
             notes: prepared.metadata?.info,
             // 並べ替え用の数があれば、表示用の巻数に代わって Number へ入る(CbzExporter.applyMetadata参照)。
-            volumeSort: prepared.metadata?.volumeSort.flatMap(BookMetadata.exportableVolumeText)
+            volumeSort: prepared.metadata?.volumeSort.flatMap(BookMetadataCoding.exportableVolumeText)
         )
         let options = CbzExportOptions(
             renumberImagesSequentially: renumberImagesSequentially,

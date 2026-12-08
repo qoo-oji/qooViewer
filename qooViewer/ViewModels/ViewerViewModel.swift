@@ -1393,7 +1393,8 @@ final class ViewerViewModel: ObservableObject {
         // メタデータ(ephemeralMetadata)を使う。
         let rawTitle: String
         let rawAuthor: String
-        if let metadata = metadataStore.metadata(forBookID: book.id) {
+        // 題と先頭の著者だけ読む(メタデータの知らせのたびに開いている窓ごとに回る ―― 2026-12-08、段 5d のレビュー R5d-5)。
+        if let metadata = metadataStore.titleAndAuthor(forBookID: book.id) {
             rawTitle = metadata.title
             rawAuthor = metadata.author
         } else if let metadata = ephemeralMetadata {

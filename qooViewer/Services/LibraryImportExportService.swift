@@ -895,7 +895,8 @@ enum LibraryImportExportService {
             // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
             // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
             // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
-            if policy == .merge, let existing = metadataStore.metadata(forBookID: bookID), !existing.isParsedOnly { continue }
+            // 項目ごとに回るので、4 属性だけ読む(2026-12-08、段 5d ―― 全冊を回る所なので、値を丸ごと写さず目的の欄だけ読む)。
+            if policy == .merge, metadataStore.hasUserMetadata(forBookID: bookID) { continue }
             // 書き出した版の欄の版のまま入れる。版の無い以前のファイル(formatVersion 4 以前・qooMeta の書き出し)の行は、
             // qooMeta の欄が無ければ以前の版の欄の登録として入れる(空の欄を埋めるかを尋ねる。importedFieldsVersion)。
             batch.append(BookMetadataStore.BatchEntry(bookID: bookID, values: entry.values,
@@ -905,7 +906,7 @@ enum LibraryImportExportService {
         }
         // 「足す」は、照合の間(メインを譲っている間)に利用者が手を入れた行を変えない ―― 書く直前に確かめ直す(コードレビュー)。
         if policy == .merge {
-            batch.removeAll { metadataStore.metadata(forBookID: $0.bookID).map { !$0.isParsedOnly } ?? false }
+            batch.removeAll { metadataStore.hasUserMetadata(forBookID: $0.bookID) }
         }
         // ファイルの書誌を取り込み済みの印(行の値とは別に持つので、書いた後で立てる)は、区切りごとに立てる ―― 最後にまとめて立てると、
         // 区切りの間にその本を開いたとき、ファイルの書誌を取り込み直してしまう(コードレビュー)。

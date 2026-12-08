@@ -505,7 +505,7 @@ struct LibraryImportTests {
         await destination.apply(file, policies: .all(.merge))
 
         #expect(destination.metadata.metadata(forBookID: "/nowhere/current.cbz")?.fieldsVersion
-            == BookMetadata.currentFieldsVersion)
+            == BookMetadataCoding.currentFieldsVersion)
         #expect(destination.metadata.metadata(forBookID: "/nowhere/old.cbz")?.fieldsVersion == 0)
         #expect(destination.metadata.outdatedFieldBookIDs == ["/nowhere/old.cbz"])
     }
@@ -517,7 +517,7 @@ struct LibraryImportTests {
                                       authors: authors)
         }
         #expect(entry(authors: nil).importedFieldsVersion == 0)
-        #expect(entry(authors: ["著者", "二人目"]).importedFieldsVersion == BookMetadata.currentFieldsVersion)
+        #expect(entry(authors: ["著者", "二人目"]).importedFieldsVersion == BookMetadataCoding.currentFieldsVersion)
     }
 
     @Test("情報の 2 つ目からの値は、書き出して読み込んでも残る(2026-10-01、qooMeta 0.3.0)")

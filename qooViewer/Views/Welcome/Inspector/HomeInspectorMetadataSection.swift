@@ -120,7 +120,7 @@ struct HomeInspectorMetadataSection: View {
         let values: BookMetadataValues
         let isLocked: Bool
 
-        init?(_ row: BookMetadata?) {
+        init?(_ row: BookMetadataValue?) {
             guard let row else { return nil }
             values = row.values
             isLocked = row.isLocked
@@ -599,7 +599,7 @@ struct HomeInspectorMetadataSection: View {
         // 入力欄・入れ替えて戻しただけの並びも「変えていない」(値の並びで比べる)。その片付けだけをする。
         guard values.trimmed != openedValues.trimmed || volumeSortText != openedVolumeSortText
                 || isLocked != openedIsLocked else { return pruneEmptyLines() }
-        let storedLocked = metadataStore.metadata(forBookID: bookID)?.isLocked == true
+        let storedLocked = metadataStore.isLocked(forBookID: bookID)
         // 読み込んだあとにほかの画面で鍵が変わっていたら書かない(その画面の操作を上書きしない)。読み直して合わせる。
         guard storedLocked == openedIsLocked else { return load() }
         guard !(storedLocked && isLocked) else { return }
@@ -622,7 +622,7 @@ struct HomeInspectorMetadataSection: View {
             values.volumeSort = nil
         }
         values = values.trimmed
-        let current = metadataStore.metadata(forBookID: bookID)?.rowState ?? BookMetadataRowState(isLocked: false)
+        let current = metadataStore.rowState(forBookID: bookID) ?? BookMetadataRowState(isLocked: false)
         var state = current
         var narrowsEditsAfterUnlock = false
         if isLocked {

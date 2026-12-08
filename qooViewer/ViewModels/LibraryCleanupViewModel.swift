@@ -345,7 +345,8 @@ final class LibraryCleanupViewModel: ObservableObject {
 
     /// 利用者が手を入れたメタデータの行があるか(ロック・直した欄・ルールセット・ファイルの書誌の取り込み)。
     private func hasUserMetadata(_ bookID: String) -> Bool {
-        metadataStore.metadata(forBookID: bookID).map { !$0.isParsedOnly } ?? false
+        // 4 属性だけ読む(2026-12-08、段 5d ―― 全冊を回る所なので、値を丸ごと写さず目的の欄だけ読む)。
+        metadataStore.hasUserMetadata(forBookID: bookID)
     }
 
     // MARK: - 削除

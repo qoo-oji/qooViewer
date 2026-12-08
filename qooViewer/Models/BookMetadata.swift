@@ -1,4 +1,5 @@
 import Foundation
+import QooMetaKit
 import SwiftData
 
 /// 本ごとの書誌メタデータ(著者・タイトル・シリーズ・巻数)。SwiftDataで永続化する。
@@ -26,7 +27,7 @@ import SwiftData
 /// 一意性自体はBookMetadataStoreがinsertの前に必ず既存行の有無を確認しているためアプリ側で
 /// 保証されており、SwiftData側の一意制約に頼る必要が無い。
 @Model
-final class BookMetadata {
+final class BookMetadata: BookMetadataFields {
     var bookID: String
 
     /// 著者名。未登録の欄は空文字(nilではなく空文字で統一する。SwiftDataの
@@ -65,8 +66,7 @@ final class BookMetadata {
     /// 「空の欄だけファイル名から埋める / ロックを外して解析し直す」を尋ねる(利用者の指示 2026-09-21)。
     var fieldsVersion: Int = 0
 
-    /// いまの欄の版。
-    static let currentFieldsVersion = 1
+    // いまの欄の版は `BookMetadataCoding.currentFieldsVersion`(2026-12-08、段 5d ―― 窓口の外が行の型の名前を書かずに読めるように)。
 
     /// 原作・情報の 2 つ目からの値(`BookMetadataExtraValues` の JSON。無ければ nil)。
     ///
@@ -112,12 +112,9 @@ final class BookMetadata {
         self.updatedAt = now
     }
 
-    /// 著者の並び(先頭が `author`、続きが `additionalAuthorsRaw`)。空の著者は含めない。
+    /// 著者の並び(先頭が `author`、続きが `additionalAuthorsRaw`)。空の著者は含めない。読み方は値と同じ(`BookMetadataCoding`)。
     var authors: [String] {
-        get {
-            let rest = additionalAuthorsRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
-            return author.isEmpty ? rest : [author] + rest
-        }
+        get { BookMetadataCoding.authors(author: author, additionalAuthorsRaw: additionalAuthorsRaw) }
         set {
             let cleaned = newValue.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             author = cleaned.first ?? ""
@@ -127,12 +124,7 @@ final class BookMetadata {
 
     /// すべての欄を値の形で読む・書く(qooMeta との受け渡し、JSON、編集の画面)。書くときは空白を落とす。
     var values: BookMetadataValues {
-        get {
-            let extras = extraValuesData.flatMap { try? JSONDecoder().decode(BookMetadataExtraValues.self, from: $0) }
-            return BookMetadataValues(title: title, authors: authors, genre: genre, event: event, source: source, info: info,
-                                      series: series, volume: seriesIndex, volumeSort: volumeSort,
-                                      moreValues: extras?.moreValues ?? [:])
-        }
+        get { BookMetadataCoding.values(of: self) }
         set {
             let v = newValue.trimmed
             let extras = BookMetadataExtraValues(moreValues: v.moreValues)
@@ -148,10 +140,41 @@ final class BookMetadata {
             volumeSort = v.volumeSort
         }
     }
+}
 
+/// メタデータの保存する欄(行 `BookMetadata` と値 `BookMetadataValue` が同じ約束に適合する ―― 2026-12-08、保存データの読み書きの共通化の段 5d。
+/// 計算の属性を 2 か所に書かない。値の型は窓口が外へ渡す形で、行は窓口の中だけ)。
+/// 隔離は既定(メイン)のまま(段 5c の `BookLayoutFields` と同じ。行がメインの型なので)。
+protocol BookMetadataFields {
+    var bookID: String { get }
+    var author: String { get }
+    var title: String { get }
+    var series: String { get }
+    var seriesIndex: String { get }
+    var additionalAuthorsRaw: String { get }
+    var genre: String { get }
+    var event: String { get }
+    var source: String { get }
+    var info: String { get }
+    var volumeSort: Double? { get }
+    var fieldsVersion: Int { get }
+    var extraValuesData: Data? { get }
+    var isLocked: Bool { get }
+    var editsData: Data? { get }
+    var ruleSet: String? { get }
+    var didImportSourceMetadata: Bool { get }
+    var createdAt: Date { get }
+    var updatedAt: Date { get }
+    /// 著者の並び・すべての欄の値(行は書けもする。読み方は `BookMetadataCoding`)。直した欄 `edits` は要件にしない: 行は自分の getter と
+    /// setter(下の `extension BookMetadata`)を持ち、値は約束の拡張(BookMetadataRecord.swift)の getter を使う。どちらも
+    /// `BookMetadataCoding.edits` で読むので答えは同じ。
+    var authors: [String] { get }
+    var values: BookMetadataValues { get }
+}
+
+extension BookMetadataFields {
     /// 並べ替えに使う巻の数(qooMeta の並べ替え用の数、無ければ表示用の巻を数として読んだもの)。
     var sortableVolume: Double? { volumeSort ?? numericSeriesIndex }
-
 
     /// すべての欄が空かどうか。「登録はされているが中身が何も無い」行を作らないための
     /// 判定に使う(BookMetadataStore.upsertは、すべて空の内容で登録しようとした場合は
@@ -162,20 +185,7 @@ final class BookMetadata {
     ///
     /// **書き出しの数の欄には使わない**(`exportableVolumeSort` を使う)。並べ替え用の数(`volumeSort`)を持たない
     /// 行 ―― 手で入れた巻・qooMeta へ置き換える前の行 ―― の代わりの数として `sortableVolume` から使う。
-    var numericSeriesIndex: Double? { Self.numericVolume(seriesIndex) }
-
-    /// 巻数の文字列を数として読む。数値として解釈できない場合はnil。
-    ///
-    /// NaN・無限大を弾いているのは、Double(_: String)が"nan"/"inf"という綴りを受け付けるため
-    /// (seriesIndexはユーザーが自由に入力できる欄なので、実際に書かれうる)。
-    static func numericVolume(_ text: String) -> Double? {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-        // 小数点はロケールに依らず"."のみを受け付ける(Calibre/EPUBの仕様に合わせるため、
-        // ユーザーのロケールで","が小数点になっている環境でも解釈を変えない)。
-        guard let value = Double(trimmed), value.isFinite else { return nil }
-        return value
-    }
+    var numericSeriesIndex: Double? { BookMetadataCoding.numericVolume(seriesIndex) }
 
     /// EPUBのgroup-position / calibre:series_index、PDFのXMPのcalibreSI:series_indexへ書き出す巻数
     /// (**シリーズの中の位置**)。並べ替え用の数(`volumeSort`)があればそれ、無ければ表示用の巻数を数として
@@ -191,19 +201,104 @@ final class BookMetadata {
     ///   (dc:languageを"und"で出していてKindle Previewerに弾かれたのと同じ種類の問題)。
     /// - PDFのXMPのcalibreSI:series_indexはCalibreがfloatとして読むため、非数値を書くと
     ///   往復できない(当時はPDFのKeywordsへ独自形式で書いており、事情は同じだった)。
-    var exportableVolumeSort: String? { sortableVolume.flatMap(Self.exportableVolumeText) }
+    var exportableVolumeSort: String? { sortableVolume.flatMap(BookMetadataCoding.exportableVolumeText) }
+}
+
+/// 行と値が共有する読み方(段 5d。行の getter と値の両方がこれを使う)。
+enum BookMetadataCoding {
+    /// いまの欄の版(以前は `BookMetadata.currentFieldsVersion`)。
+    nonisolated static let currentFieldsVersion = 1
+
+    nonisolated static func authors(author: String, additionalAuthorsRaw: String) -> [String] {
+        let rest = additionalAuthorsRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+        return author.isEmpty ? rest : [author] + rest
+    }
+
+    static func values(of row: some BookMetadataFields) -> BookMetadataValues {
+        let extras = row.extraValuesData.flatMap { try? JSONDecoder().decode(BookMetadataExtraValues.self, from: $0) }
+        return BookMetadataValues(title: row.title, authors: row.authors, genre: row.genre, event: row.event, source: row.source,
+                                  info: row.info, series: row.series, volume: row.seriesIndex, volumeSort: row.volumeSort,
+                                  moreValues: extras?.moreValues ?? [:])
+    }
+
+    /// 巻数の文字列を数として読む。数値として解釈できない場合はnil。
+    ///
+    /// NaN・無限大を弾いているのは、Double(_: String)が"nan"/"inf"という綴りを受け付けるため
+    /// (seriesIndexはユーザーが自由に入力できる欄なので、実際に書かれうる)。
+    nonisolated static func numericVolume(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        // 小数点はロケールに依らず"."のみを受け付ける(Calibre/EPUBの仕様に合わせるため、
+        // ユーザーのロケールで","が小数点になっている環境でも解釈を変えない)。
+        guard let value = Double(trimmed), value.isFinite else { return nil }
+        return value
+    }
 
     /// 巻数の数を、書き出す文字列にする。書き出せない値ならnil。
     ///
     /// 整数で表せる値は整数の文字列にする(Calibreが書き出す"3.0"を"3"として読み込む
     /// EpubStructureResolver.normalizedSeriesIndexと表記を合わせるため)。
-    static func exportableVolumeText(_ value: Double) -> String? {
+    nonisolated static func exportableVolumeText(_ value: Double) -> String? {
         guard value.isFinite else { return nil }
         // Intへ変換して安全な範囲かどうか。1e15を超える巻数は現実に存在しないため、
         // ここに来る時点で入力が壊れているとみなし、書き出さない側に倒す。
         guard abs(value) < 1e15 else { return nil }
         if value == value.rounded() { return String(Int(value)) }
         return String(value)
+    }
+}
+
+/// メタデータの行の値(窓口が外へ渡す形 ―― 段 5d)。保存する欄をすべて写す。**写し**なので、書いた後は窓口から取り直す(仕様 R14)。
+struct BookMetadataValue: BookMetadataFields, Hashable, Sendable {
+    let bookID: String
+    let author: String
+    let title: String
+    let series: String
+    let seriesIndex: String
+    let additionalAuthorsRaw: String
+    let genre: String
+    let event: String
+    let source: String
+    let info: String
+    let volumeSort: Double?
+    let fieldsVersion: Int
+    let extraValuesData: Data?
+    let isLocked: Bool
+    let editsData: Data?
+    let ruleSet: String?
+    let didImportSourceMetadata: Bool
+    let createdAt: Date
+    let updatedAt: Date
+
+    var authors: [String] { BookMetadataCoding.authors(author: author, additionalAuthorsRaw: additionalAuthorsRaw) }
+    var values: BookMetadataValues { BookMetadataCoding.values(of: self) }
+}
+
+/// 行の直した欄の読み書きと、外へ渡す値(窓口の中で使う。2026-12-08 の段 5d ―― 直した欄の読み書きは BookMetadataRecord.swift から、
+/// 行の型を書くのを保存先の型のファイルに寄せた)。
+extension BookMetadata {
+    /// 直した欄(`editsData` を読んだもの。読めなければ無し ―― 読み方は `BookMetadataCoding.edits`)。
+    var edits: Confirmation {
+        get { BookMetadataCoding.edits(editsData) }
+        set { editsData = newValue == .none ? nil : try? JSONEncoder().encode(newValue) }
+    }
+
+    /// ロックと直した欄を書く(ロックした行は直した欄を持たない ―― 値そのものが確定しているので)。
+    func apply(_ state: BookMetadataRowState) {
+        isLocked = state.isLocked
+        edits = state.isLocked ? .none : state.edits
+        ruleSet = state.ruleSet
+    }
+
+    /// 行の値(窓口が外へ渡す形 ―― 段 5d)。
+    var value: BookMetadataValue {
+        BookMetadataValue(
+            bookID: bookID, author: author, title: title, series: series, seriesIndex: seriesIndex,
+            additionalAuthorsRaw: additionalAuthorsRaw, genre: genre, event: event, source: source, info: info,
+            volumeSort: volumeSort, fieldsVersion: fieldsVersion, extraValuesData: extraValuesData, isLocked: isLocked,
+            editsData: editsData, ruleSet: ruleSet, didImportSourceMetadata: didImportSourceMetadata,
+            createdAt: createdAt, updatedAt: updatedAt
+        )
     }
 }
 

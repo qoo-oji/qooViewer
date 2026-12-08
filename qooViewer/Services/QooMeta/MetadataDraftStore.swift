@@ -60,7 +60,7 @@ final class MetadataDraftStore {
         guard !drafts.isEmpty else { return 0 }
         var entries: [BookMetadataStore.BatchEntry] = []
         for (bookID, draft) in drafts.sorted(by: { $0.key < $1.key }) {
-            guard metadataStore.metadata(forBookID: bookID)?.isLocked != true else { continue }
+            guard !metadataStore.isLocked(forBookID: bookID) else { continue }
             let values = MetadataParsing.values(forBookID: bookID, edits: draft.confirmation, ruleSet: draft.preset,
                                                 rules: rules)
             entries.append(BookMetadataStore.BatchEntry(

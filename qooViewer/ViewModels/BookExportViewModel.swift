@@ -112,7 +112,7 @@ class BookExportViewModel: ObservableObject {
         /// この画面で編集された著者名。空文字/nilなら未編集扱い。
         let author: String?
         /// メタデータDBの登録内容(シリーズ名・巻数を読むために渡す)。未登録ならnil。
-        let metadata: BookMetadata?
+        let metadata: BookMetadataValue?
 
         /// 2 人目以降の著者(qooMeta の欄)。**この画面の著者欄が DB の先頭の著者のままのときだけ**続ける
         /// ―― 著者を書き換えたなら、それは別の人なので、DB の 2 人目以降を付けると混ざる。
@@ -514,7 +514,8 @@ class BookExportViewModel: ObservableObject {
         }
         // メタデータは、利用者が手を入れた行の本だけ(2026-09-22 の監査。解析した本はすべてファイル名の読みの行を持つので、
         // 全部数えるとスマートライブラリの全冊が並び、メタデータの知らせのたびに全冊のブックマークを解決し直した)。
-        bookIDs.formUnion(metadataStore.registeredBookIDs.filter { metadataStore.metadata(forBookID: $0).map { !$0.isParsedOnly } ?? false })
+        // 既存の集合を 1 回(登録済みの全冊を値にしてから絞らない ―― 段 5d)。
+        bookIDs.formUnion(metadataStore.bookIDsWithUserMetadata)
 
         // StackNest の参照ファイルの本は書き出さない: 全ページを鍵付きで取り直すことになる。StackNest の本は記録を残さない
         // (MangaBook.leavesNoRecord)ので行は作られないが、以前のビルドや手で作った保存データに行が残っていても、一覧に並べない。
@@ -568,7 +569,7 @@ class BookExportViewModel: ObservableObject {
                     bookID: bookID,
                     hasLayout: layoutStore.layoutBookIDs.contains(bookID),
                     hasBookmarks: bookIDsWithBookmarks.contains(bookID),
-                    hasMetadata: metadataStore.metadata(forBookID: bookID).map { !$0.isParsedOnly } ?? false
+                    hasMetadata: metadataStore.hasUserMetadata(forBookID: bookID)
                 )
             }
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
@@ -609,7 +610,8 @@ class BookExportViewModel: ObservableObject {
     /// (2026-10-04 の監査 MD-15(a) ―― 以前はファイル名を自動のルールセットで読み直した題と著者にして、行の著者も行で選んだ
     /// ルールセットも見なかった)。
     private func titleAndAuthorSeed(for row: Row) -> (title: String, author: String) {
-        if let metadata = metadataStore.metadata(forBookID: row.bookID) {
+        // 行ごとに回るので、題と先頭の著者だけ読む(2026-12-08、段 5d ―― 全冊を回る所なので、値を丸ごと写さず目的の欄だけ読む)。
+        if let metadata = metadataStore.titleAndAuthor(forBookID: row.bookID) {
             return (metadata.title.isEmpty ? row.displayName : metadata.title, metadata.author)
         }
         // ファイル名を qooMeta で読む(メタデータの編集と同じ規則・同じルールセットの選び方。2026-09-21 までは

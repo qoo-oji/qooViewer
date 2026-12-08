@@ -1464,7 +1464,7 @@ nonisolated extension Confirmation {
 
     /// すべての欄とシリーズ・巻が確定しているか(登録済みの本を開いたときの形)。
     var isFullyConfirmed: Bool {
-        let editable: [QooMetaKit.BookMetadata.Field] = [.title, .authors, .genre, .event, .source, .info]
+        let editable: [QMBookMetadata.Field] = [.title, .authors, .genre, .event, .source, .info]
         switch self {
         case .none, .fields: return false
         case .series(_, let volume, let fields):
@@ -1493,7 +1493,7 @@ extension MetadataWorkspace {
         guard let generator = MetadataGenerator.appWide else { return }
         Task { @MainActor in
             await generator.settle()
-            guard store.metadata(forBookID: bookID)?.rowState == written.normalized,
+            guard store.rowState(forBookID: bookID) == written.normalized,
                   var input = generator.input(for: bookID) else { return }
             input.confirmation = .none
             guard let delta = await generator.preview([.upsert(input)]) else { return }

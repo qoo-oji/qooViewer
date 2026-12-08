@@ -256,7 +256,8 @@ struct StorePersistenceTests {
                       state: BookMetadataRowState(isLocked: false, edits: edits, ruleSet: "doujinshi")),
                 .init(bookID: "/books/locked", values: BookMetadataValues(title: "ロックした題"), state: .locked),
             ])
-            metadata.metadata(forBookID: "/books/unlocked")?.didImportSourceMetadata = true
+            // 取り込みの印は窓口の口で立てる(2026-12-08、段 5d ―― 窓口が返すのは値の写しなので、外から行を書き換えない)。
+            metadata.markSourceMetadataImported(["/books/unlocked"])
             try container.mainContext.save()
         }
         let container = try store.openCurrent()

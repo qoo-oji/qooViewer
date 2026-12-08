@@ -31,7 +31,7 @@ extension Label where Title == Text, Icon == Image {
     init(key: String, systemImage: String) { self.init { Text(key: key) } icon: { Image(systemName: systemImage) } }
 }
 
-extension QooMetaKit.BookMetadata.Field {
+extension QMBookMetadata.Field {
     /// 画面に出す言葉の鍵(英語)。訳は Localizable.xcstrings。
     nonisolated var labelKey: String {
         switch self {
