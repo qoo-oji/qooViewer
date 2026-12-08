@@ -16,6 +16,9 @@ extension InMemoryLibrary {
             metadataStore: metadata, rulesStore: metadataRules, corpusStore: corpus, secretFolders: secretFolders,
             knownBooks: { knownBooks }, probe: { Set($0) })
         for book in books { generator.noteBookOpened(book) }
+        // `close()` で止める(2026-12-08 ―― 本を開いた知らせで頼んだ回が、テストが終わってメモリ内の DB を手放した後に走り出して書き、
+        // テストのホストが落ちた)。
+        adoptMetadataGenerator(generator)
         return generator
     }
 }

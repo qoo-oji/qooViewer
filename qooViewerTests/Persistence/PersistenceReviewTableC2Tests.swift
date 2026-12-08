@@ -251,6 +251,7 @@ struct PersistenceReviewTableC2Tests {
         let nextGenerator = MetadataGenerator(
             metadataStore: nextStore, rulesStore: library.metadataRules, corpusStore: MetadataCorpusStore(url: nil),
             secretFolders: library.secretFolders, knownBooks: { [first] }, probe: { Set($0) })
+        library.adoptMetadataGenerator(nextGenerator)
         await nextGenerator.update()
         #expect(nextStore.record(forBookID: first) != nil, "開いていない母体の本を、次の起動で作り直さない")
         #expect(nextStore.record(forBookID: second) == nil, "母体に無い本を作り直した")

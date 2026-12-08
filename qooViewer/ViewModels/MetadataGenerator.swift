@@ -82,6 +82,10 @@ final class MetadataGenerator {
     /// まだ始まっていない回が並んでいる(続けて頼まれても 1 回)。
     private var isQueued = false
     private var scheduled: Task<Void, Never>?
+    /// `stop()` のたびに進める番号。回は始めた時の番号を持ち、待ちから戻るたびに比べて、止めた後は読みも書きもしない
+    /// (2026-12-08 ―― 以前は止めても走りかけの回が最後まで走り、テストが片付けたメモリ内の DB へ書いてテストのホストが落ちた
+    /// (SwiftData の insert で `EXC_BREAKPOINT`)。CLAUDE.md「止められるものは、待ちのたびに取り消しと番号を確かめる」)。
+    private var lifeGeneration = 0
     private var subscriptions: Set<AnyCancellable> = []
     private var observers: [NSObjectProtocol] = []
 
@@ -144,6 +148,8 @@ final class MetadataGenerator {
         subscriptions = []
         scheduled?.cancel()
         scheduled = nil
+        // 走りかけ・並んでいる回は、次の待ちから戻ったところで終わる(`run` が番号を比べる)。`start()` し直せば新しい番号で走る。
+        lifeGeneration &+= 1
     }
 
     /// 本を開いた(記録の残るウインドウで)。その本は記録どおりの場所にある。行を作るときは、その URL から本の場所の手がかり
@@ -269,17 +275,21 @@ final class MetadataGenerator {
         guard !isQueued else { return }
         isQueued = true
         let previous = tail
+        let generation = lifeGeneration
         tail = Task { [weak self] in
             await previous?.value
             guard let self else { return }
             self.isQueued = false
-            await self.run()
+            guard generation == self.lifeGeneration else { return }
+            await self.run(generation: generation)
         }
     }
 
     // MARK: - 1 回ぶん
 
-    private func run() async {
+    private func run(generation: Int) async {
+        /// 止められていないか(待ちから戻るたびに確かめる ―― `lifeGeneration`)。
+        func isCurrent() -> Bool { generation == lifeGeneration }
         let rules = rulesStore.rules
         let sameRules = index != nil && indexRulesHash == rules.contentHash
         var records = metadataStore.allRecords()
@@ -301,6 +311,7 @@ final class MetadataGenerator {
         }
         if !toProbe.isEmpty {
             let existing = await probe(toProbe.sorted())
+            guard isCurrent() else { return }
             verified.formUnion(existing)
             absent.formUnion(toProbe.subtracting(existing))
             records = metadataStore.allRecords()
@@ -319,6 +330,7 @@ final class MetadataGenerator {
             Self.inputs(for: listed, records: records, reusing: previousInputs,
                         previouslyOverridden: previousOverridden, rules: rules)
         }.value
+        guard isCurrent() else { return }
 
         var nextProposals = sameRules ? proposals : [:]
         var changed = Set<String>()
@@ -349,6 +361,8 @@ final class MetadataGenerator {
         } catch {
             return
         }
+        // 索引の読み込み・差分の適用の待ちの後(止めた後は覚えも書きもしない)。
+        guard isCurrent() else { return }
         let previousListed = listedBookIDSet
         let listedSet = Set(listed)
         changed.formUnion(listedSet.symmetricDifference(previousListed))
@@ -363,7 +377,8 @@ final class MetadataGenerator {
         listedBookIDs = listed
         listedBookIDSet = listedSet
 
-        await write(listed: listed, snapshot: records, deleted: deleted)
+        await write(listed: listed, snapshot: records, deleted: deleted, generation: generation)
+        guard isCurrent() else { return }
         reregistering.subtract(reregisteringNow)
         hasCompletedRun = true
         if isFull || !changed.isEmpty { updates.send(Update(changedIDs: changed, isFull: isFull)) }
@@ -371,7 +386,7 @@ final class MetadataGenerator {
 
     /// 読みを DB へ書く。行の無い本は作り、ロックしていない行は値が違えば書き直す。**読んでいる間に行の形(ロック・直した欄・
     /// ルールセット)が変わった本は書かない**(その変化で次の回が走り、新しい形で読み直す)。
-    private func write(listed: [String], snapshot: [String: BookMetadataRecord], deleted: Set<String>) async {
+    private func write(listed: [String], snapshot: [String: BookMetadataRecord], deleted: Set<String>, generation: Int) async {
         let current = metadataStore.allRecords()
         var entries: [BookMetadataStore.BatchEntry] = []
         for id in listed {
@@ -398,7 +413,8 @@ final class MetadataGenerator {
             }
         }
         var start = 0
-        while start < entries.count {
+        // 区切りの間の待ちから戻ったら、止められていないか確かめる(`lifeGeneration`)。
+        while start < entries.count, generation == lifeGeneration {
             let end = min(start + BookMetadataStore.registrationBatchSize, entries.count)
             isWriting = true
             metadataStore.upsertAll(Array(entries[start..<end]))

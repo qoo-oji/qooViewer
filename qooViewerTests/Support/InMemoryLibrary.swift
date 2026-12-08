@@ -61,6 +61,13 @@ final class InMemoryLibrary {
     let secretFolders = SecretFolderStore(defaults: nil)
     /// ファイル・フォルダの同定の記録(2026-12-06。ほかのストアと同じコンテナ)。
     let fileRecords: FileRecordStore
+    /// このライブラリの上に作ったメタデータ生成(`close()` で止める ―― `adoptMetadataGenerator`)。
+    private var metadataGenerators: [MetadataGenerator] = []
+
+    /// メタデータ生成を `close()` で止める対象に加える(`makeMetadataGenerator` が呼ぶ。テストが直に作った生成も渡す)。
+    func adoptMetadataGenerator(_ generator: MetadataGenerator) {
+        metadataGenerators.append(generator)
+    }
 
     // MARK: - 本ごとのデータ以外(2026-09-23 に保存データへ足したカテゴリ)
     //
@@ -170,6 +177,10 @@ final class InMemoryLibrary {
     /// (2026-09-06 に実測。`BookmarkStore.releaseResources` のコメント参照)。
     /// deinit に任せられないのは、解放がメインスレッド以外で始まると通知の処理と重なるため。
     func close() {
+        // このライブラリの上に作ったメタデータ生成を止める(走りかけの回は、次の待ちから戻ったところで書かずに終わる ――
+        // MetadataGenerator.lifeGeneration。2026-12-08、手放した DB へ書いてテストのホストが落ちた)。
+        for generator in metadataGenerators { generator.stop() }
+        metadataGenerators = []
         bookmarks.releaseResources()
         readingStates.releaseResources()
         collections.releaseResources()

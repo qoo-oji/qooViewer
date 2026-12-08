@@ -380,6 +380,7 @@ struct PersistenceSettingsPinTests {
         let nextGenerator = MetadataGenerator(
             metadataStore: nextStore, rulesStore: library.metadataRules, corpusStore: MetadataCorpusStore(url: nil),
             secretFolders: library.secretFolders, knownBooks: { [] }, probe: { Set($0) })
+        library.adoptMetadataGenerator(nextGenerator)
         nextGenerator.noteBookOpened(bookID)
         await nextGenerator.update()
         #expect(nextStore.record(forBookID: bookID) != nil)

@@ -58,6 +58,7 @@ struct MetadataGeneratorTests {
         let generator = MetadataGenerator(metadataStore: library.metadata, rulesStore: library.metadataRules,
                                           corpusStore: corpus, knownBooks: { [] },
                                           probe: { ids in probed.value += ids; return Set(ids) })
+        library.adoptMetadataGenerator(generator)
         await generator.update()
 
         #expect(generator.listedBookIDs == [first, second, third])
@@ -66,6 +67,32 @@ struct MetadataGeneratorTests {
         #expect(library.metadata.record(forBookID: second)?.isLocked == false)
         // スマートライブラリの本は探したときに確かめ済み。コレクションの本は確かめる。
         #expect(probed.value == [third])
+    }
+
+    @Test("止めたメタデータ生成は、走りかけの回が待ちから戻っても書かない(テストが手放した DB へ書いてホストが落ちた ―― 2026-12-08)")
+    func aStoppedGeneratorDoesNotWriteAfterItsWait() async throws {
+        let library = try InMemoryLibrary()
+        defer { library.close() }
+        let first = first
+        let entered = OneShotSignal()
+        let release = OneShotSignal()
+        let generator = MetadataGenerator(metadataStore: library.metadata, rulesStore: library.metadataRules,
+                                          corpusStore: MetadataCorpusStore(url: nil), knownBooks: { [first] },
+                                          probe: { ids in entered.fire(); _ = await release.wait(); return Set(ids) })
+        library.adoptMetadataGenerator(generator)
+        let running = Task { await generator.update() }
+        // 回が実体の確かめで待っている間に止める。
+        #expect(await entered.wait())
+        generator.stop()
+        release.fire()
+        await running.value
+        #expect(library.metadata.registeredBookIDs.isEmpty, "止めた後に書いた")
+        #expect(generator.listedBookIDs.isEmpty)
+
+        // 始め直せば、また読んで書く(止めたのは番号で、生成そのものは使える)。
+        generator.start()
+        await generator.update()
+        #expect(library.metadata.registeredBookIDs == [first])
     }
 
     @Test("行の無い知っている本は、記録どおりの場所にあると確かめられた本だけを並べる(1 冊につき 1 度だけ確かめる)")
@@ -77,6 +104,7 @@ struct MetadataGeneratorTests {
         let generator = MetadataGenerator(metadataStore: library.metadata, rulesStore: library.metadataRules,
                                           corpusStore: MetadataCorpusStore(url: nil), knownBooks: { [first, second] },
                                           probe: { ids in probes.value += 1; return Set(ids.filter { $0 == first }) })
+        library.adoptMetadataGenerator(generator)
         await generator.update()
         #expect(generator.listedBookIDs == [first])
         #expect(library.metadata.registeredBookIDs == [first])
