@@ -291,27 +291,35 @@ final class BookMetadataStore: ObservableObject {
     /// `registeredBookIDs` 76)、その間メインが止まった(最大 506 ms)。区切れば 1 回の止まりは 1 区切りぶんになる。
     /// 知らせは区切りごとに出る(受け手は bookID の無い知らせとして読み直す)。取り消されたら残りは書かない(次に解析された
     /// ときに書かれる ―― 登録は何度やっても同じ結果になる)。
-    /// - Parameter didWrite: 1 区切りを書き終えるたびに、その区切りの件を渡す(どこまで書けたかを控える側のため)。
+    /// - Parameter prepare: 1 区切りを書く直前に、その区切りの件を今の状態で決め直す(譲っている間に本が動いた・利用者が行に手を入れた ――
+    ///   点検表 D9 の K4・K6、F7。2026-12-08、段 5g。保存データの読み込みが使う)。既定はそのまま。
+    /// - Parameter didWrite: 1 区切りを書き終えるたびに、その区切りの件を渡す(どこまで書けたかを控える側のため)。`prepare` の後の件。
     @discardableResult
     func upsertAllInBatches(_ entries: [BatchEntry], batchSize: Int = registrationBatchSize,
+                            prepare: ([BatchEntry]) -> [BatchEntry] = { $0 },
                             didWrite: ([BatchEntry]) -> Void = { _ in }) async -> Int {
         var total = 0
         var start = 0
         while start < entries.count, !Task.isCancelled {
             let end = min(start + max(1, batchSize), entries.count)
-            let batch = Array(entries[start..<end])
+            let batch = prepare(Array(entries[start..<end]))
             total += upsertAll(batch)
             didWrite(batch)
             start = end
             // `Task.yield()` ではなく眠る: 譲った先がメインキューの同じ汲み出しの中で戻ってくると、入力の処理が挟まらない。
-            if start < entries.count { try? await Task.sleep(for: .milliseconds(1)) }
+            if start < entries.count {
+                try? await Task.sleep(for: .milliseconds(1))
+                // 待ちの口(テストのための口。差し込まれていなければ素通り ―― WaitGate の型コメント)。
+                await WaitGate.pass(.batchYield)
+            }
         }
         return total
     }
 
     /// upsertAll(_:)へ渡す1件分。
     struct BatchEntry {
-        let bookID: String
+        /// 書く本(読み込みは区切りごとに、譲っている間の付け替えを当てて書き直す ―― `upsertAllInBatches` の `prepare`)。
+        var bookID: String
         /// 登録する値。nil なら登録を外す。
         let values: BookMetadataValues?
         /// 分かる場合は本の場所の手がかり(upsert(...)のanchorsと同じ意味。メインの外で作ったもの)。

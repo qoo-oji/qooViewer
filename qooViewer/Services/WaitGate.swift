@@ -26,6 +26,9 @@ nonisolated final class WaitGate: @unchecked Sendable {
         case fileIO
         /// 保存データの読み込みが途中で譲る間(W2 ―― `LibraryImportExportService.yieldPeriodically`。2026-12-08、段 2 のレビュー R2-4 で足した)。
         case importYield
+        /// 区切って書く間に譲るところ(`BookMetadataStore.upsertAllInBatches` の区切りの間。2026-12-08、段 5g ―― 保存データの読み込みの
+        /// メタデータの区切りの間の付け替え・利用者の書き込み(点検表 D9 の K4・K6)をテストで起こすため)。
+        case batchYield
     }
 
     private let lock = NSLock()

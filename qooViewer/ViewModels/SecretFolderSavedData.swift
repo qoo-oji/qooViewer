@@ -5,6 +5,29 @@ import Foundation
 /// 入口のテストのため)。数え直しをまとめる時間(250 ms)と、いつ数え直すか(知らせ・窓の表示)は画面に残す。
 @MainActor
 enum SecretFolderSavedData {
+    /// 「既存の保存データの削除」の確認の文(2026-12-08、保存データの読み書きの共通化の段 5g でシークレットフォルダの設定の画面から移した ――
+    /// 確認の文が「取り消せない」と言うことをテストから確かめるため。台帳 B:(E4 の続き))。鍵は画面にあったものと同じ。
+    ///
+    /// **開いている本は消さない**(deleteData)ので、消す冊数からは外し、外した冊数を添えて「閉じてから」と言う
+    /// (2026-10-04 の監査 ST-8。以前は開いている本も数えた冊数を出し、実際にはそれより少なく消して何も言わなかった)。
+    /// - Parameters:
+    ///   - saved: フォルダの中の、保存データを持つ本の冊数(開いている本も含む)。
+    ///   - history: フォルダの中の、履歴の本の冊数。
+    ///   - open: そのうちビューアで開いている冊数(消さない)。
+    nonisolated static func deletionMessage(saved: Int, history: Int, open: Int, locale: Locale) -> String {
+        let bundle = locale.displayLanguageBundle
+        func localized(_ key: String, _ arguments: any CVarArg...) -> String {
+            String(format: bundle.localizedString(forKey: key, value: nil, table: nil), locale: locale, arguments: arguments)
+        }
+        let message = localized(
+            "The saved data of %1$lld books and %2$lld books in the history are deleted. The books themselves are not deleted. This can't be undone.",
+            saved - open, history)
+        guard open > 0 else { return message }
+        return message + "\n\n" + (open == 1
+            ? localized("1 book is open in a viewer, so its saved data is kept. Close it first to delete it.")
+            : localized("%lld books are open in a viewer, so their saved data is kept. Close them first to delete it.", open))
+    }
+
     /// フォルダごとの、保存データを持つ本(行のある本すべて ―― 読みだけのメタデータの行の本も、補正などだけの本も。仕様 §10 の Q1・Q3)。
     static func savedBookIDsByFolder(_ folders: [String], savedData: BookSavedData) -> [String: [String]] {
         guard !folders.isEmpty else { return [:] }

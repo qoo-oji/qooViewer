@@ -12,6 +12,7 @@
 | 5d | メタデータ | 実装した(下の §4) |
 | 5e | コレクション | 実装した(下の §5) |
 | 5f | 同定の記録 | 実装した(下の §6) |
+| 5g | 段 5 に回した残りのマス | 実装した(下の §7。レビュー前) |
 
 ## 1. 5a 読書位置(確かめだけ)
 
@@ -628,3 +629,161 @@
 `items(forBookID:)` の重なりを拾い、直した後の流し直しでさらに 2 つ(`recordRow(node:)` の説明の重なりと、`register` の説明に残っていた「記録を返す」
 ―― 値を返さない形にした後で古くなっていた)を拾った(直して 0 件)。5e-C の R5eC-2 の形も同じ規則に当たる。型の宣言は対象にしない(適合を足して宣言の行が変わる形と見分けられない)。
 比べる版を HEAD〜HEAD~6 に替えて流し、ほかに拾わないことを確かめた。
+
+## 7. 5g 段 5 に回した残りのマス(2026-12-08、利用者の決定「推奨で」)
+
+### 7.1 範囲と目的
+
+**目的**: 台帳の根拠の欄で段 5 に回した未のマス 34 行と、計画で段 5 に置いたのに根拠の欄が空だった 2 マス(点検表 F7 のメタデータの部分 ――
+W:D9:K4・W:D9:K6。計画 §1 で F7 は段 2・3・5 の受け持ち。5d で扱い漏れた)、合わせて 36 マスを、5g で済にするか、どの段のどの口を待つかに振り分ける。
+済にするものは、画面の中にある処理をビューモデル・ストア側へ取り出し、入口から確かめるテストで固める(計画 §9.3「画面の中だけにある処理は、触る段で先に取り出して固めてから変える」)。
+
+**洗い出し**: 読むだけのエージェント 4 本(受け手・確認文と環境設定・起動時の処理・ビューアと読み込み)。根拠にした事実は自分でも確かめた:
+`ExportedBookCleanup.swift` と `BookSavedDataEntryTests.exportCleanupFollowsThePreferences` の在ること、`BookSavedDataEraser` の型が無いこと、
+`BookSavedDataEntryTests.secretFolderDeletionCountsEveryRowAndSkipsOpenBooks` が履歴の削除を見ていること(:319)、W:D9 の台帳の状態。
+
+**台帳の根拠が古かった行**(段 4 の取り出しの後に書き直していなかった): #18(前回の本の以前のブックマークは `LastActiveBookStore.resolveIfUnchanged` へ取り出し済み)、
+#16・#33(シークレットフォルダの削除は `SecretFolderSavedData.deleteData` へ取り出し済み、テストあり)、#22・#23・#29(書き出し後の片付けは `ExportedBookCleanup` へ取り出し済み、
+テストあり)、#1〜#4 の `MetadataEditorView` の受け手(型 `MetadataEditorModel` の中にある)、`FileLocating.waitForRelocation`(今は `FileLocating.RelocationWatch`、テストあり)、
+#8〜#13 の `BookSavedDataEraser`(今は `BookSavedData.deleteAllData`)。これらは取り出しをせず、テストが覆う部分をマスの文と突き合わせてから根拠を書き直す。
+
+### 7.2 取り出す単位とマス
+
+「済」の基準は計画 §9.3 のまま(入口から出来事を起こし、マスの文の全部の部分を assert する)。済にする行は、実装の後に §7.6 で「マス / 文の部分 / 入口 / 根拠」を書いてから台帳へ写す。
+
+| 単位 | マス | 足りない部分 | 今の場所 | 取り出す先 | 入口とテスト | 5g で |
+|---|---|---|---|---|---|---|
+| g1 知らせの受け手のテスト | #1 E:…:S8 | 生成の購読(:108・:115)とサイドパネルの木(:87)を知らせから通すテストが無い | 型(取り出し不要) | ― | `.bookMetadataDidChange` を出し、生成の回が走ること(条件で待つ)、`SidePanelLibraryTreeModel.rebuildCount` が増えること(並ぶテストの知らせで増えるので「増えた」で見る)。編集の窓は `PersistenceReviewTableC2Tests` の 3 本、題名は `PersistenceReceiverPinTests.bookTitlesFollowMetadataAndRules` | 済 |
+| g1 | #5 E:K7 | メニューバーの描き直しのテストが無い | 型(`MenuBarMenuRefresher`、AppStores.swift:883) | ― | `AppStoresHarness` で作り、`KeyBindingStore`・`RecentFilesStore` を書くと `revision` が進む(メニューを開いていなければ `MenuBarMenuGate` はすぐ流す) | 済 |
+| g2 ブックマークの一覧の付け替え | #2・#3・#4 E:移動に付いていく画面:S1・S3〜S7・S9 | `BookmarkEditorView` が `@State` の本の ID 4 つを `notice.current` で移す(BookmarkListView.swift:1023-1031) | ビュー | ID 4 つを値の型にまとめ `mutating func followRelocation(_:)`(`RecentFilesStore.RemovalRecord` と同じ形)。購読はそれを持つ小さな観測できるクラスへ(`BookIDFollower` に倣う) | `BookRelocationNotice` を出し、選んだ本・確認待ちの ID が移った先になる | 済(g3・g4・g5 と合わせて) |
+| g3 一括の名前の変更 | #2・#3・#4 と #21 C:U4:E2 | 書く処理(表紙のページの補い・移動の追従・鍵の付け替え・名前の付け替え)がシートの中(BulkRenameBookmarksSheet.swift:436)。移動の追従(:109-116)もシートの中 | ビュー | `BulkBookmarkRenaming` に `static func apply(…) async`。`movedBookID`・`coverPageKey` の追従は g2 と同じ形の値へ。シートは入力と結果の表示だけ | `apply` を呼んで名前が付け替わる・待つ間に本が動けば移った先へ書く(`WaitGate`)。知らせで ID と表紙の鍵が移る | 済 |
+| g4 インスペクタの欄 | #2・#3・#4 | 移動の追従と、打ちかけが無ければ読み直す処理(HomeInspectorMetadataSection.swift:191-202)がビューの中。読み直し・打ちかけの判定は `@State` の下書き十数個に依る | ビュー | 下書き・読み直し・確定をモデルへ(§7.4 の A) | 知らせを出し、打ちかけが無ければ移った先の値を読み直す・打ちかけは打っていた本へ確定する | 済 |
+| g5 メタデータの編集 | #2・#3・#4 | 付け替えの知らせを通すテストが無い(`workspace.followRelocation` を直に呼ぶだけ) | 型(`MetadataEditorModel`、MetadataEditorView.swift:336-348) | ― | 知らせを出し、窓の行が移った先になる | 済 |
+| g5 | #6 E:K14 | `MetadataEditorContent`(ビュー)が `SecretFolderStore.didChange` を受ける(:528-531)。`SmartLibraryCatalog` と編集の窓は `isAppWideStore` の知らせだけを受けるので、テストのストアでは届かない | ビュー + 共有の状態 | **移さない**(実装で移したが、窓を開く・作り直す待ちの間に受けない違いが出たので戻した ―― レビュー R5g-3、利用者の決定「推奨で」。段 7 で受ける間も含めて扱う)。AppStores の受け手は `$folders`(:726-735) | AppStores の受け手は 5g でテスト(シークレットフォルダを足すと母体から外れ記録し直す)。ほかの 2 つは段 7(アプリで 1 つのストアを差し込む口) | 段 7 |
+| g6 表紙の選び直しの受け手 | #7 E:F10 | 表紙の指定の名前の控え(画像の指定)・インスペクタの表紙(HomeInspectorBookView:111 の `noteCoverDidChange`)・画面の描き直し | 型とビュー | **移さない**(実装で変えた ―― `noteCoverDidChange` を `CoverOverrideController` の購読へ移すと、書き出しの窓の同じ型も知らせのたびに publish するようになり、仕様 §9 に無い変化になる。R1)。インスペクタの 1 行の受け渡しは、画面 5 つの `layoutRevision &+= 1` と同じ「描き直しの契機」として扱う | 画像の指定で名前の控えが捨てられる(`BookExportViewModelTests.coverNamesAreDroppedWhenAnotherWindowChoosesAnImageCover`) | 描き直しの契機 6 つは段 10 の実機(表紙を選び直して画面を見る) |
+| g7 削除の確認文 | #8〜#13 B:(E4 の続き):S1〜S10 | 確認文「取り消せません」と、取り消しの積み場所に積まないこと | 確認はビュー(LibraryCleanupWindow.swift:124-137、`@State pendingDeletion`)、削除は型 | 確認の相手と文を `LibraryCleanupViewModel` へ(`requestDeletion`・`confirmDeletion`・`static func deletionMessage(locale:)`)。文の前例は `WelcomeDropHandling.noBooksMessage(locale:)` | VM で削除を頼み → 文が日本語で「この操作は取り消せません。」を含む → 確かめて消す → `DataUndoStack` が空のまま、ページ一覧のキャッシュ(差し込んだもの)が消える | 済 |
+| g7 | #14 B:E10:S3〜S7 | レイアウトの削除の確認文と、積まないこと | 確認はビュー(BookmarkListView.swift:928-971)、削除は `BookSavedData` | 確認の相手を `BookLayoutEditorViewModel` へ、文を `static func` へ | 同上(「ブックマークをすべて削除」だけは積む ―― 今のまま、テストで違いを見る) | 済 |
+| g7 | #16 B:E4:控え・#33 C:U27:E4 | (取り出し済み) | 型 `SecretFolderSavedData.deleteData` | ― | `BookSavedDataEntryTests.secretFolderDeletionCountsEveryRowAndSkipsOpenBooks` がマスの文の全部を覆うかを突き合わせる。足りなければ足す | 済 |
+| g8 書き出し・読み込みの窓の既定 | #17 B:E8:設定 | 「環境設定」の書き出しの既定 OFF(LibraryExportWindow.swift:42 の `@State`)と読み込みの「無視」(LibraryImportWindow.swift:55-60) | ビュー | `ExportSelection.windowDefault`・`ImportPolicies.windowDefault` を置き、窓はそれで始める(サービスの既定と別に持っていたものを 1 つに) | 窓が使う既定の値を見る | 済 |
+| g9 キャッシュの画面の一覧 | #19 B:E14:キャッシュ | F8 が対象外であること(画面に行が無いだけで、コードにどこにも書いていない) | ビュー(CacheSettingsView.swift:149-191) | 画面の行を `enum CacheSettingsEntry: CaseIterable`(F5・F6・F7)から作る。F8 を入れない理由をコメントに | `allCases` に F8 が無い。消す処理の `.shared` は今のまま(段 7) | 済 |
+| g10 リソースモニタの畳み | #27 C:U26:E2 | K26 を書くのがビューの `@AppStorage`(ResourceMonitorView.swift:71)。K25 は `SettingsNavigator.shared` が `.standard` へ直に | ビューとアプリで 1 つの型 | **5g では移さない**(実装で変えた ―― `@AppStorage` は `.standard` を読み書きするので、確かめるには保存先を差し込む口が要る。K25 と同じ口) | ― | 段 7(K25・K26 とも) |
+| g11 起動時の見つからない本 | #15 B:E13:S9・#26 C:U24:E3 | 起動時に尋ねる流れ(判定 3 つ・待った後の見直し・空なら出さない・機能の OFF で取り下げ)が ContentView の中(:1132-1144・:966-993・:414) | ビュー | `AppState` に、尋ねる中身を決める `async` の関数と、出している中身(機能の OFF で取り下げる)を移す。シートはそのまま | シークレットウインドウ・設定 OFF・待つ間に機能が OFF なら尋ねない、見つからない本があれば尋ねる、外すと ⌘Z で戻る | #26 は済。#15 は「起動の仕事が見つからない本を消さないこと」が残る ―― 段 7(起動の Task を待つ口) |
+| g12 前回の本 | #20 C:U3:文脈・#28 C:U27:E1・#18 B:E13:控え | 開き直す流れ(ContentView.swift:1068-1100)と書く流れ(:1523-1539)がビューの中。K9 の以前のブックマークを解く分岐のテストが無い | ビュー(書く・開き直す)、型(解く) | `AppState` に、開き直す関数と書く関数(キーウインドウかはビューが渡す)。`defaults` を引数で受け取る(アプリは今のまま `.standard` を渡す ―― 差し替えは段 7) | シークレットウインドウでは開き直さない・開いた本を書く(シークレット・記録を残さない本では書かない)。`resolveIfUnchanged(.legacyBookmark)` を通す | #20・#28 は済。#18 は F11 と K6a・K6b の起動時の呼び出しが残る ―― 段 7 |
+| g13 窓の状態 | #30 C:U29:E2・#31 C:U29:文脈 | メインウインドウの枠のキーが 4 か所に直書き、書くのは NSWindow の通知(ContentView.swift:1250-1293・QooViewerApp.swift:2520-2650)。ホームのモードをシークレットウインドウからも書くこと(利用者の決定、CLAUDE.md) | ビューと AppDelegate | **移さない**(実装で変えた ―― 枠を型へまとめても、マスの残り(NSWindow の通知で書く・主ウインドウだけが書く)は実機でしか確かめられず、マスは段 10 まで済にならない。モードは `WelcomeLibraryState` が窓の判定を持たない構造と `FileBrowserModelTests.welcomeModePersists`) | ― | 枠は段 10 の実機 |
+| g14 ホームメニューの削除・外す | #24 C:U22:E3・#25 C:U22:E10 | 出ているものへの絞り込み・同期の断り・取り消しへ積む・選択を外すが、ビューの中(CollectionGridView.swift:176-234、CollectionDetailView.swift:256-280・439-456) | ビュー | `WelcomeLibraryState`(もう依頼を持っている)へ。出ている id はビューが渡す。断りは `UserFeedback.beep()` と今の知らせの口 | ホームメニューの依頼 → 削除・外す → ⌘Z で戻る。同期中は断って知らせる。出ていない選択は対象にしない | 済 |
+| g15 ビューアの ComicInfo | #32 C:U1:C3 | 差し替えの確認中は向きを取り込まず、決めた後に取り込み直すことのテストが無い | 型(VVM:2262-・3629-3651。確認の窓は VM の値を見るだけ) | ― | ComicInfo 入りの差し替えた本を開き、確認中は向きを書かない → `resolveLayoutReplacement` の後に取り込む | 済 |
+| g16 書き出し後の片付け | #22 C:U8:E3・#29 C:U27:E3 | (取り出し済み)コレクションの所属が残ることを見ていない | 型 `ExportedBookCleanup` | ― | `exportCleanupFollowsThePreferences` にコレクションの所属の確かめを足す | 済 |
+| g16 | #23 C:U8:文脈 | シークレットフォルダの本のカバーの欄を淡色にし、キャッシュを書かないこと。判定はアプリで 1 つの `SecretFolderStore.isSecretAppWide`。カバーを選ぶ `PageLoader` はビューの `.task` で作る(ExportWindowContent.swift:939-944) | 型とビュー | `PageLoader` を作る所を `CoverOverrideController` へ | 片付けをしないこと(シークレット・記録を残さない本)は今のテストで済。シークレットフォルダの判定を通すのは段 7(アプリで 1 つの判定を差し込む口) | 段 7 |
+| g17 編集ウインドウ | #21 C:U4:E2 | 編集の窓から読み方向を書くテストが無い。一括の名前の変更は g3 | 型(`BookLayoutEditorViewModel.setReadingDirectionOverride`)。追加・1 件の名前の変更はビューからストアへ 1 行 | ― | 編集の VM で向きを書く → 保存先とビューアが同じ向きを読む。追加・1 件の変更はストアの口(ビューは 1 行で渡すだけ ―― 段 4 の `theEditorPlusAddsAtOnce` と同じ扱い) | 済 |
+| g18 読み込みの間の移動 | #34 W:D10:K4・W:D9:K4・W:D9:K6 | `applyCollections`・`applyLayouts`・`applyMetadata` が待つ間の付け替えを当てない。「足す」のメタデータが区切りごとに「まだ行が無い・読みだけの行か」を見直さない | 型(LibraryImportExportService) | 点検表 F7 のとおり。`applyBookmarks` と同じく待つ直前に `BookRelocationLog` を作り、待った後に移った先で書く(コレクションは材料を作り直す) | `WaitGate` で最後の待ちに止め、`BookRelocationNotice` を出してから進める(`BookmarkEntryTests.importFollowsABookThatMovedDuringTheWait` の形)。直す前の形に戻して落ちることを確かめる | W:D9:K4・K6 は済。W:D10:K4 は `loadBook` の部分が点検表で F3 と同じ根(D11)なので段 6 |
+
+### 7.3 5g で済にしないもの(待つ口と段)
+
+| マス | 残る部分 | 段 | 理由 |
+|---|---|---|---|
+| #6 E:K14 | `SmartLibraryCatalog`・編集の窓がアプリで 1 つのストアの知らせだけを受ける | 7 | アプリで 1 つのストアを差し込む口が要る |
+| #7 E:F10 | 画面 5 つの描き直しと、インスペクタの表紙の 1 行の受け渡し | 10(実機) | 描き直しの契機だけで、取り出す処理が無い |
+| #27 の K25 | `SettingsNavigator.shared` が `.standard` へ直に | 7 | `.shared` へ差し込む口 |
+| #15 | 起動の仕事が見つからない本を消さないこと | 7 | 起動の Task を待つ口(`AppStores.lastFileSystemChangeHandling` と同じ形) |
+| #18 | F11 と K6a・K6b の起動時の呼び出し | 7 | 同上 |
+| #23 | シークレットフォルダの判定 | 7 | アプリで 1 つの判定を差し込む口 |
+| #30・#31 | 枠を NSWindow の通知で書くこと、主ウインドウだけが書くこと | 10(実機) | AppKit の窓 |
+| #27 の K26 | リソースモニタの畳み(`@AppStorage`) | 7 | K25 と同じ口 |
+| #34 W:D10:K4 | `loadBook` | 6 | 点検表で F3 と同じ根 |
+
+### 7.4 決めてもらうこと
+
+インスペクタの欄(g4)の取り出しの範囲 ―― **A**(2026-12-08、利用者の決定「推奨で」): 下書き・読み直し・確定をまとめてモデルへ取り出し、移動の追従を CI で確かめる。
+取り出す前に、今の欄の決まり(欄から外れたら確定・アプリの終了で確定・打ちかけは打っていた本へ確定・編集中の本は一覧から外さない)をテストで固める。
+
+### 7.5 変えた関数(触れる決まり・メインの負担)
+
+実装のときに埋める(段 5 の各小段と同じ形。呼び出し側の grep の全件・ループの中か・手間)。見込み: 全件を回る処理は増えない。読み込みの追従は本ごとに辞書を引くだけ。
+ホームメニューの絞り込みは今と同じ「出ている ∩ 選んでいる」。
+
+### 7.6 済にした行の対応表(マス / 文の部分 / 何が保証するか / 入口 / 根拠)
+
+台帳の 36 マスのうち 27 を済にした(済 377 → 404、未 1,229 → 1,202)。残る 9 マスは根拠の欄に待つ段と理由を書いた(§7.3)。
+**順の誤り**: 台帳へ写した後にこの表を書いた(段 4 の §5.1 の決まりは「表を書いてから台帳へ」)。写した後に表とマスの文を突き合わせ、足りなかった 2 部分
+(#1 の「生成は metadataStore が出した知らせだけ」、#8〜#13 のシークレットフォルダの設定の確認文)を見つけてテストと取り出しを足してから、台帳を確定した。
+
+| マス | 文の部分 | 保証 | 入口 | 根拠 |
+|---|---|---|---|---|
+| E:…:S8 | 生成は窓口の知らせで回る / 窓口が出したものだけ / Unlocked でも回る / 編集の窓・サイドパネルの木は知らせで読み直す / 題名は revision で引き直す | テスト | 窓口の書き込み(`upsertAll`)と知らせ | ReceiverEntryTests 2 本・PersistenceReviewTableC2Tests 2 本・PersistenceReceiverPinTests.bookTitlesFollowMetadataAndRules |
+| E:移動に付いていく画面:S1・S3〜S7・S9 | 8 つの受け手が付け替えの知らせで移る(書き出し・表紙の指定・取り消しの控え・場所を指定…・ブックマークの一覧・一括の名前の変更・メタデータの編集・インスペクタの欄) | テスト | `BookRelocationNotice.post`(付け替え役が出すもの)。編集の窓・インスペクタ・一括は保存先を付け替えてから出す順 | 台帳の根拠の 11 本(受け手ごとに 1 本以上) |
+| E:K7 | 割り当て・履歴の変化でメニューバーを描き直す | テスト | `KeyBindingStore.setScrollStep`・`RecentFilesStore.recordInBackground` | ReceiverEntryTests.theMenuBarRefreshesOnBindingAndHistoryChanges |
+| B:(E4 の続き):S1〜S10 | ページ一覧のキャッシュも消す / 取り消せない(確認文) | テスト + 型(削除の口は積み場所を受け取らない) | 掃除のウインドウの VM(`requestDeletion` → `confirmDeletion`)、シークレットフォルダの設定の確認文 | DiskCacheInjectionTests.eraserRemovesPageListFromInjectedCache・ScreenExtractionEntryTests 2 本。シークレットフォルダの設定の確認文は手で渡した冊数で確かめる ―― 冊数の数え方はマスの外。キャッシュの削除は同じ `BookSavedData.deleteAllData` を通る(レビュー R5g-8、直さない) |
+| B:E10:S3〜S7 | 取り消せない(確認文で言う) | テスト + 型 | 編集ウインドウの `BookmarkEditorTargets.confirmDeleteLayout`・`confirmDeleteBookmarksAndLayout` | ScreenExtractionEntryTests.theEditorSaysLayoutDeletionCannotBeUndone |
+| B:E4:控え・C:U27:E4 | シークレットフォルダの設定の削除で履歴も消す | テスト | `SecretFolderSavedData.deleteData`(設定の画面が呼ぶ口、段 4 で取り出し済み) | BookSavedDataEntryTests.secretFolderDeletionCountsEveryRowAndSkipsOpenBooks(:319) |
+| B:E8:設定 | (前からの部分)+ 書き出しの既定 OFF・読み込みの既定「無視」 | テスト | 窓が開くときの値(`ExportSelection.windowDefault`・`ImportPolicies.windowDefault`) | 前からの 8 本 + ScreenExtractionEntryTests.theBackupWindowsLeaveSettingsOutByDefault |
+| B:E14:キャッシュ | (前からの部分)+ F8 は対象外 | テスト(画面は `allCases` から行を作る) | `CacheSettingsEntry` | 前からの 3 本 + theCachePaneListsOnlyTheThreeCaches |
+| C:U3:文脈 | シークレットウインドウでは開き直さない | テスト | `AppState.reopenLastActiveBookAtLaunch`(ContentView が呼ぶ) | LaunchAndHomeEntryTests.theLastBookIsReopenedOnlyInARegularWindow |
+| C:U4:E2 | 追加・名前の変更・一括の名前の変更・レイアウト(ページ単位・ページ順・読み方向)・最後に表示していた向きを読む | テスト | 編集の窓の VM・ストアの口(追加と 1 件の名前の変更はビューから 1 行 ―― 段 4 の theEditorPlusAddsAtOnce と同じ扱い)・`BulkRenameTarget.apply` | 前からの 6 本 + 5 本 |
+| C:U8:E3 | ブックマーク・狭義のレイアウト・メタデータ・読書位置を消す / コレクション・表紙の指定・補正は残す | テスト | `ExportedBookCleanup.perform`(段 4 で取り出し済み) | exportCleanupFollowsThePreferences(所属・カバー・切り出し位置・補正を足した)・LayoutStoreTests |
+| C:U22:E3・E10 | ホームメニューの削除・外す(出ているものだけ・同期は断る)/ 取り消せる | テスト | ホームメニューの頼み(`request` → `takeMenuRequest`)→ `WelcomeLibraryState` の口 | LaunchAndHomeEntryTests 3 本(3 本目はレビュー R5g-7 で足した ―― 下の呼び出し元の表) |
+
+C:U22 の呼び出し元(計画 §9.1 の (l)、レビュー R5g-7 の後に書いた): `DataUndoStack.deleteCollections` は `WelcomeLibraryState.swift:685`(一覧の確認 ―― このマス、
+`theHomeMenuDeletesShownCollectionsUndoably`)・`:695`(コレクションの中の画面 ―― このマス、`deletingTheOpenedCollectionReturnsToTheListUndoably`)・`CollectionSidebar.swift:179`
+(左の一覧の右クリック ―― このマスではない。表 C の U15 の行)。`DataUndoStack.removeItems` は `WelcomeLibraryState.swift:721`(このマス、`theHomeMenuRemovesShownItemsUndoably`)・
+`CollectionDetailView.swift:180`(「本が見つかりません」の「外す」―― このマスではない)。`deletingTheOpenedCollection…` の「消えていたら積まない」は、`DataUndoStack.deleteCollections`
+自身の確かめでも守られる(id の引き直しを外した形でも、この部分は通った ―― 一覧へ戻す部分で落ちた)。
+| C:U24:E3 | (前からの部分)+ 見つからない本を消さずに尋ねる | テスト | `AppState.offerMissingBookSweepAtLaunch` | missingBooksAreOfferedNotRemovedAtLaunch・CollectionStoreTests.theSweepRemovesOnlyCheckedBooksAndIsUndoable |
+| C:U27:E1 | 履歴・前回の本に書く | テスト | `AppState.open`・`AppState.recordLastActiveBook`(キーウインドウかは画面が渡す) | AppStateOpenTests.openingABookRecordsIt・theOpenBookIsRecordedAsTheLastBook |
+| C:U27:E3 | 履歴の削除(取り消せる)/ 書き出し後の片付けの「履歴: 削除」 | テスト | DataUndo・`ExportedBookCleanup.perform` | 前からの 2 本 + exportCleanupFollowsThePreferences |
+| C:U1:C3 | (前からの部分)+ 差し替えの確認中は ComicInfo の向きを取り込まず、答えた後に取り込む | テスト | ビューアを開く(`ViewerHarness.open`)・`resolveLayoutReplacement` | theComicInfoDirectionWaitsForTheReplacementAnswer |
+| W:D9:K4・K6 | 待つ間・区切りの間に本が動いたら移った先へ / 「足す」は区切りごとに見直す | テスト | `InMemoryLibrary.apply`(読み込みの窓が呼ぶ `apply`)を待ちの口で止める | ImportRelocationEntryTests 2 本 |
+
+#### 7.6.1 呼び出し元の全件(計画 §9.1 の (l)。レビュー R5g-7 の後、済の 27 マスすべてに当てた)
+
+マスの操作を行う関数・知らせの呼び出し元(受け手)を grep で全件挙げ、このマスの入口か・通るテストを書いた。入口なのにテストの無いものが 2 つ見つかり、足した(★)。
+
+| マス | 関数・知らせ | 呼び出し元(受け手) | このマスの入口か / テスト |
+|---|---|---|---|
+| E:…:S8 | `.bookMetadataDidChange` の受け手 | MetadataGenerator:110・MetadataEditorView:365・SidePanelLibraryTreeModel:87 / ViewerViewModel:1068・SecretFolderSettingsView:112 | 前の 3 つは入口(ReceiverEntryTests・PersistenceReviewTableC2Tests)。後の 2 つはこの行に名前の無い受け手(表 E のほかの行) |
+| E:移動に付いていく画面:S1・S3〜S7・S9 | `.booksDidRelocate` の受け手 | BookExportViewModel:351・FileLocating:310・MetadataEditorView:336・HomeInspectorMetadataModel:87・BookmarkEditorTargets:29・CoverOverrideController:192・BulkRenameTarget:29・DataUndoSteps:21・:65・:105・:148・BookRelocation:245(BookIDFollower)・:270(BookRelocationLog) | すべて入口かその部品。★ DataUndoSteps:21(ブックマークの削除の控え)のテスト `DataUndoTests.undoingABookmarkDeletionFollowsARelocation` は在ったが根拠に入れていなかった ―― 足した |
+| E:K7 | `allObjectWillChangePublishers` | MenuBarMenuRefresher(QooViewerApp:667) | 入口(theMenuBarRefreshesOnBindingAndHistoryChanges) |
+| B:(E4 の続き) | `BookSavedData.deleteAllData` | LibraryCleanupViewModel:385→:413・SecretFolderSavedData:57 / NonBookFolderSweeper:62・BookRecordRelocator:111・DebugControlPort:401 | 前の 2 つは利用者の削除(入口、ScreenExtractionEntryTests・secretFolderDeletion…)。後の 3 つは利用者の削除ではない(表 B の E7・置き換え・Debug) |
+| B:E10:S3〜S7 | `deleteLayout`・`deleteBookmarksAndLayout` | BookmarkEditorTargets:63・:72 | 入口。★ `deleteBookmarksAndLayout` の消す側を確かめていなかった(一覧に無い本で消さない側だけ)―― theEditorSaysLayoutDeletionCannotBeUndone に足した |
+| B:E4:控え・C:U27:E4 | `SecretFolderSavedData.deleteData` | SecretFolderSettingsView:243 | 入口(1 か所) |
+| C:U3:文脈 | `reopenLastActiveBookAtLaunch` | ContentView:1077 | 入口(1 か所) |
+| C:U4:E2 | `addPageBookmark`・`rename`・`BulkRenameTarget.apply`・`setReadingDirectionOverride` | BookmarkListView:2261・:880・BulkRenameBookmarksSheet:411・BookLayoutEditorViewModel:1024(BookmarkListView:2078 から) / ViewerViewModel:1921・ContentView:2128 | 前は編集の窓(入口)。後の 2 つはビューアとサイドパネル(表 C の U1 の行) |
+| C:U8:E3・C:U27:E3 | `ExportedBookCleanup.perform`・`recentFiles.remove` | ViewerView:1142・ExportedBookCleanup:35 / SecretFolderSavedData:58 | 入口(exportCleanupFollowsThePreferences)。SecretFolderSavedData は C:U27:E4 の入口 |
+| C:U22:E3・E10 | (段 5 §7.6 の C:U22 の表) | ― | ― |
+| C:U24:E3 | `offerMissingBookSweepAtLaunch`・`applyMissingBookSweep` | ContentView:1113・:980 / FileLocating:285・MissingItemsDialog:36・CollectionDetailView:579 | 前の 2 つは起動時の確かめ(入口、missingBooksAreOfferedNotRemovedAtLaunch・theSweepRemovesOnlyCheckedBooksAndIsUndoable)。後の 3 つは同期の確認・場所を指定…(ほかのマス) |
+| C:U27:E1 | `recordLastActiveBook`・`LastActiveBookStore.record` | ContentView:1494 → AppStateLastActiveBook:62 | 入口(1 か所) |
+| C:U1:C3 | `resolveLayoutReplacement` | ViewerView:1844・:1850(確認の 2 つのボタン) | 入口(theComicInfoDirectionWaitsForTheReplacementAnswer は「設定を破棄」の側。「適用」の側も同じ関数で、ComicInfo の取り込み直しは両方で走る) |
+| B:E8:設定・B:E14 | `windowDefault`・`CacheSettingsEntry.allCases` | LibraryExportWindow・LibraryImportWindow・CacheSettingsView:150 | 入口(値を見るテスト) |
+| W:D9:K4・K6 | `applyMetadata` | `apply`(1 か所) | 入口 |
+
+### 7.7 確かめた証拠
+
+**重さ ―― 変えた関数の呼び出し側(アプリ、grep の全件)**:
+
+| 呼び出し | ループの中か | 手間 |
+|---|---|---|
+| `LibraryImportExportService.swift:1296・1375` `loadBookFollowingRelocations` | はい(読み込む本ごと) | 以前と同じ `loadBook` 1 回 + 控えを 2 回引く(読み込み直す判定と返す前の確かめ。それぞれ控えた知らせの数だけ辿る ―― 待つ間に届いたものだけで、ふつう 0)。**測った**(`importingManyLayoutsLooksUpEachBookTwice`、300 冊): 600 回、6,559 ms(本を読み込む時間がほとんど)。R5g-1 の直しの前の形も 1 冊 2 回で、数は変わらない |
+| `LibraryImportExportService.swift:1090` `pendingItemsFollowingRelocations` | いいえ(読み込みに 1 回) | 本の数 × 控えた知らせの数を辿る。動いた本だけ材料を作り直す(FileIO の上) |
+| `LibraryImportExportService.swift` `upsertAllInBatches(prepare:)` | いいえ(区切りごとに 1 回) | 区切りの件数 × 知らせの数 + 「足す」は区切りの件数ぶんの `hasUserMetadata`(以前は全件を 1 回 ―― 回数は同じ)。取り込み済みの印は区切りの分だけ控える。**測った**(`ImportRelocationEntryTests.importingManyMetadataEntriesLooksUpEachBookTwice`、2,007 冊・5 区切り): 控えを引く回数は 4,014 回 = 1 冊 2 回(照合と書く直前)、688 ms。レビュー R5g-2 の前の形(区切りごとに印の全件を作り直す)は 14,049 回で、テストが落ちた |
+| 掃除・編集・一括・ホームの各口(`LibraryCleanupWindow.swift:115・167・273`、`BookmarkListView.swift:905・927・949`、`BulkRenameBookmarksSheet.swift:71・411`、`CollectionGridView.swift:165・187・223`、`CollectionDetailView.swift:390・434`) | いいえ(ボタン・メニュー 1 回) | 以前の画面の中の処理と同じ |
+| `ContentView.swift:1072`(開き直し)・`:1113`(見つからない本)| いいえ(起動時 1 回) | 同じ |
+| `ContentView.swift:1494`(前回の本の記録。本が替わったとき・キーになったとき) | いいえ | 同じ(UserDefaults へ 1 回) |
+| `HomeInspectorMetadataSection.swift:136`(`storeDidChange`、DB の revision ごと)| 知らせごとに 1 回 | 以前の onChange と同じ判定(行 1 件を引く) |
+| `SecretFolderSettingsView.swift:148`(確認の文、確認を出している間の描き直しごと) | いいえ | 同じ(文の組み立てだけ) |
+
+**テスト ―― 名前・説明の主張と、戻して落ちるか**(戻したのは判定そのもの。落ちたのを確かめてから元へ戻し、ビルドし直した):
+
+| テスト | 戻した形 | 結果 |
+|---|---|---|
+| ImportRelocationEntryTests 4 本 | `BookRelocationLog.current` を素通し・区切りの「足す」の見直しを外す | 4 本とも落ちた |
+| ReceiverEntryTests(生成・木・メニューバー・編集の窓) | 各購読を空に(木は初め通った → 確かめの後の作り直しを待つ形に直して落ちた)・束からストア 2 つを外す・`followRelocation` を空に | 落ちた |
+| BookExportViewModelTests.coverNamesAreDroppedWhenAnotherWindowChoosesAnImageCover | bookID の分岐の控えの捨てを空に | 落ちた |
+| ReadingStateReplacementTests.theComicInfoDirectionWaitsForTheReplacementAnswer | 確認中の条件を外す | 落ちた |
+| BookSavedDataEntryTests.exportCleanupFollowsThePreferences(足した部分) | 片付けを行ごと消す形に | 落ちた |
+| BookLayoutEditorTests.theEditorWritesTheReadingDirection | 書く口を空に | 落ちた |
+| ScreenExtractionEntryTests(編集の窓の付け替え・一括の付け替え) | 購読を空に・`follower.current` を元の bookID に | 落ちた |
+| LaunchAndHomeEntryTests 5 本(以前の版の記録の 1 本は戻していない) | シークレットの条件・キーウインドウの条件・待った後の見直し・出ているものへの絞り込み・同期の断りを外す | 5 本とも落ちた |
+| HomeInspectorMetadataModelTests(移動 2 本・鍵・空の入力欄) | 購読を空に・鍵の照合を外す・焦点の入力欄を残さない | 4 本とも落ちた |
+| 確認文・窓の既定・キャッシュの一覧 | ― | 値をそのまま比べる(変えれば落ちる)。必ず通る比べ 2 つ(渡していない積み場所が空)を消した |
+
+**移した処理の突き合わせ(g4・g3・g7・g11・g12・g14)**: 移した行は、移す前の行をそのまま写した。違うのは次だけ ―― (1) 保存先を引数・`attach` で受け取る(インスペクタの欄の型は保存先を受け取る前の呼び出しで何もしない。欄は `onAppear` で受け取ってから読む ―― 以前も `onAppear` まで読まなかった)、(2) 焦点のある入力欄は画面が渡す(`pruneEmptyLines(keeping:)`)、(3) 断ったときの知らせ・確認の文は値を返して画面が出す、(4) `SecretFolderSavedData.deletionMessage` は `.ui`(アプリの言語)の代わりに渡した言語で同じ鍵を引く(画面は `AppLanguage.currentLocale` を渡す)。
+**説明コメント**: `check-moved-doc-comments.py` は 0 件。掃除の VM で、新しい口を `deleteAllData` の説明と宣言の間に差し込んでしまい、その場で直した(説明の手前へ移した)。

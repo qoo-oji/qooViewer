@@ -148,10 +148,8 @@ struct ContentView: View {
     /// (applyFileDropTarget参照)。
     @State private var isFileDropTargeted = false
 
-    /// 起動時に出す「見つからなくなった本をコレクションから外しますか」の対象
-    /// (nil = 出さない。環境設定offersRemovingMissingCollectionBooksがONのときだけ入る。
-    /// MissingBooksCleanupSheet参照)。
-    @State private var pendingMissingBookSweep: CollectionStore.MissingBookSweep?
+    // 起動時に出す「見つからなくなった本をコレクションから外しますか」の対象は `AppState.pendingMissingBookSweep`(2026-12-08、段 5g で
+    // ここの @State から移した)。
     /// ウェルカム画面(ライブラリ/コレクション)の表示の状態。1ウインドウに1つ
     /// (WelcomeLibraryState参照)。本を開いている間もこのウインドウの中に残るので、
     /// 「ウェルカム画面へ戻る」で帰ってきたときは同じライブラリ・同じコレクションの中に戻る。
@@ -411,7 +409,7 @@ struct ContentView: View {
                 if !isEnabled, welcomeLibrary.isLibraryFeatureEnabled { welcomeLibrary.endEditing() }
                 // 起動時の「見つからなくなった本をコレクションから外しますか」も畳む(ライブラリの行を消すシート。
                 // offerRemovingMissingCollectionBooksIfNeeded)。
-                if !isEnabled { pendingMissingBookSweep = nil }
+                if !isEnabled { appState.pendingMissingBookSweep = nil }
                 welcomeLibrary.isLibraryFeatureEnabled = isEnabled
             }
             // 「ファイルブラウザを有効にする」も同じ。
@@ -965,24 +963,26 @@ struct ContentView: View {
         // (performLaunchActionsIfNeededがLaunchCoordinatorの旗で1度に絞っている)。
         .sheet(
             isPresented: Binding(
-                get: { pendingMissingBookSweep != nil },
-                set: { if !$0 { pendingMissingBookSweep = nil } }
+                get: { [weak appState] in appState?.pendingMissingBookSweep != nil },
+                set: { [weak appState] in if !$0 { appState?.pendingMissingBookSweep = nil } }
             )
         ) {
-            if let sweep = pendingMissingBookSweep {
+            if let sweep = appState.pendingMissingBookSweep {
                 // 閉包は ContentView の写しを掴まない(AppKit のダイアログの部品が閉じた後も最後の閉包を持つことがある ――
                 // docs/12「閉じたウインドウが解放されるかの測り方」の `AppKitDialogBridge.lastDialogValues`。写しは AppState・
                 // FileBrowserState などを掴む)。2026-10-25 のリークの点検。
                 MissingBooksCleanupSheet(
                     sweep: sweep,
-                    onRemove: { [collectionStore, weak undo = appState.dataUndo, pending = $pendingMissingBookSweep] books, collections in
+                    // AppState は弱く掴む(外側の閉包が暗に強く掴む `appState` と同じ名前で weak にすると #ImplicitStrongCapture ――
+                    // 名前を替えて式で掴む。CLAUDE.md の #ImplicitStrongCapture の項)。
+                    onRemove: { [collectionStore, weak undo = appState.dataUndo, weak state = appState] books, collections in
                         // チェックしたものだけ。⌘Z で戻る(DataUndoStack.applyMissingBookSweep)。
                         DataUndoStack.applyMissingBookSweep(
                             sweep, books: books, collections: collections,
                             in: collectionStore, recordingOn: undo)
-                        pending.wrappedValue = nil
+                        state?.pendingMissingBookSweep = nil
                     },
-                    onCancel: { [pending = $pendingMissingBookSweep] in pending.wrappedValue = nil },
+                    onCancel: { [weak state = appState] in state?.pendingMissingBookSweep = nil },
                     onLocate: { [collectionStore, weak undo = appState.dataUndo, locale = preferences.effectiveLocale] book in
                         await FileLocating(
                             fileRecords: collectionStore.fileRecords, collectionStore: collectionStore, undo: undo, locale: locale
@@ -1069,32 +1069,17 @@ struct ContentView: View {
         guard !launchCoordinator.didPerformInitialLaunchActions else { return }
         launchCoordinator.didPerformInitialLaunchActions = true
 
-        // 「前回読んでいた本を開き直す」はシークレットウインドウでは行わない。記録を残さない
-        // ウインドウが、前回の読書内容を勝手に映し出すのでは意味が通らない(Chromeの
-        // シークレットウインドウが前回のセッションを復元しないのと同じ)。
-        // 「シークレットモードで起動」がONのときは、そもそも記録が増えないので実質何も
-        // 起きないが、モードをONにする前の記録が残っていることはありうるため明示的に弾く。
+        // 「前回読んでいた本を開き直す」(シークレットウインドウでは行わない ―― 判定と確かめは AppState.reopenLastActiveBookAtLaunch。
+        // 2026-12-08、段 5g でここから取り出した)。
         //
         // 開き直すと決まるまで(下の確かめの間)と読み込みの間は、ホームではなくビューアの地を出す(awaitsInitialBook。2026-09-27、
-        // 表示の切り替えの監査の 15。以前はホームが見えてから本に替わった)。確かめ(ブックマークの解決・存在確認・指紋)はメインの外で、
-        // 期限つき(同じ監査の 11。以前はメインで行い、応答しないボリューム上の本だと起動が止まった)。
-        if preferences.launchOpensLastBook, !isPrivateWindow, appState.currentBook == nil,
-           let recorded = LastActiveBookStore.recorded() {
+        // 表示の切り替えの監査の 15。以前はホームが見えてから本に替わった)。
+        if let reopening = appState.reopenLastActiveBookAtLaunch(
+            opensLastBook: preferences.launchOpensLastBook, readingStates: readingStates, deadline: Self.lastActiveBookProbeLimit
+        ) {
             awaitsInitialBook = true
-            // 利用者が頼んだのではない(起動時の動作)ので、開く意図は控えるだけで進めない ―― 確かめを待つ間に利用者が頼んだ本
-            // (確かめを待っているものも)を捨てさせず、何か頼まれたらこちらが降りる(AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
-            let intent = appState.openIntentWithoutClaiming()
             Task { @MainActor in
-                // 確かめの間(最長 2 秒)も読み込み中の札を出す(地だけが続かないように。2026-10-06 の応答性の点検 R2-8)。札の「中止」は
-                // 開く意図を進めるので、下の照合で降りてホームを出す。
-                let url = await appState.waitingToOpen(intent: intent) {
-                    await resolveLastActiveBookURLIfUnchanged(recorded)
-                }
-                guard let url, appState.currentBook == nil, appState.loadingProgress == nil, appState.isStillWanted(intent) else {
-                    if appState.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
-                    return
-                }
-                appState.open(url: url, intent: intent)
+                await reopening.value
                 if appState.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
             }
         }
@@ -1122,25 +1107,10 @@ struct ContentView: View {
         offerRemovingMissingCollectionBooksIfNeeded()
     }
 
-    /// 「見つからなくなった本をコレクションから外しますか」を起動時に1度だけ尋ねる
-    /// (ユーザー要望 2026-09-10。既定OFFの設定。MissingBooksCleanupSheet参照)。
-    ///
-    /// **実体確認の完了を待ってから数える。** 起動直後のlocationByItemIDは空で、まだ確認できて
-    /// いない本は「ある」として扱われる(cachedFileExistsの既定)ため、待たずに数えると
-    /// 必ず0件になる。シークレットウインドウでは行わない ―― 削除はDBへの書き込みなので
-    /// (AppState.isPrivateWindowのコメント参照)。
+    /// 「見つからなくなった本をコレクションから外しますか」を起動時に1度だけ尋ねる(判定は AppState.offerMissingBookSweepAtLaunch。
+    /// 2026-12-08、段 5g でここから取り出した)。
     private func offerRemovingMissingCollectionBooksIfNeeded() {
-        // ライブラリ機能がOFFなら尋ねない(存在確認そのものが走らない)。
-        guard preferences.libraryFeatureEnabled, preferences.offersRemovingMissingCollectionBooks, !isPrivateWindow else { return }
-        Task { @MainActor in
-            await collectionStore.settleExistenceRefresh()
-            // 待っている間にライブラリ機能・この設定を OFF にされていたら尋ねない(2026-10-25 の機能の ON/OFF の監査。OFF にすると
-            // 存在確認が取り消されて待ちが明け、OFF の後に削除のシートを出していた)。
-            guard preferences.libraryFeatureEnabled, preferences.offersRemovingMissingCollectionBooks else { return }
-            let sweep = collectionStore.missingBookSweep()
-            guard !sweep.isEmpty else { return }
-            pendingMissingBookSweep = sweep
-        }
+        appState.offerMissingBookSweepAtLaunch(preferences: preferences, collectionStore: collectionStore)
     }
 
     /// 主ウインドウ以外に現れた、URL指定なしの新しい「main」ウインドウ(上のonAppear参照)を、
@@ -1521,32 +1491,13 @@ struct ContentView: View {
     /// 「起動時に前回開いていた本を自動的に開く」設定がOFFのときは、この記録自体が
     /// 使われることがないため、無駄な書き込みをしないよう最初に確認する。
     private func updateLastActiveBookRecordIfKeyWindow() {
-        // シークレットウインドウで開いている本は「最後に開いていた本」として記録しない
-        // (クリアもしない。通常ウインドウの記録に干渉させないため)。
-        guard preferences.launchOpensLastBook, !isPrivateWindow else { return }
-        // その場限りの本(直接渡された画像から作った本)も同じ理由で記録しない。記録して
-        // しまうと、そのsourceURL(複数枚のときは先頭の1枚)が「最後に開いていた本」として残り、
-        // 次回起動時にその画像が勝手に開いてしまう(クリアもしない。直前まで開いていた
-        // 通常の本の記録を消さないため)。
-        guard appState.currentBook?.leavesNoRecord != true else { return }
-        guard isConfirmedLegitimateWindow,
-              let hostWindow = appState.hostWindow, NSApp.keyWindow === hostWindow else { return }
-        if let url = appState.currentBook?.sourceURL {
-            LastActiveBookStore.record(url: url)
-        } else {
-            LastActiveBookStore.clear()
-        }
+        // 判定は AppState.recordLastActiveBook(2026-12-08、段 5g でここから取り出した)。キーウインドウかだけを画面が見て渡す。
+        appState.recordLastActiveBook(
+            opensLastBook: preferences.launchOpensLastBook, isConfirmedLegitimateWindow: isConfirmedLegitimateWindow,
+            isKeyWindow: appState.hostWindow.map { NSApp.keyWindow === $0 } ?? false)
     }
 
-    /// 「起動時に前回開いていた本を自動的に開く」の実際の判定(performLaunchActionsIfNeeded から呼ぶ)。中身は
-    /// `LastActiveBookStore.resolveIfUnchanged`(2026-12-08、保存データの読み書きの共通化の段 2 で、テストから入口を通して確かめられるよう取り出した。
-    /// 判定はそのまま)。
-    private func resolveLastActiveBookURLIfUnchanged(_ recorded: LastActiveBookStore.Recorded) async -> URL? {
-        await LastActiveBookStore.resolveIfUnchanged(
-            recorded, fileRecords: appState.fileRecords, readingStates: readingStates, deadline: Self.lastActiveBookProbeLimit)
-    }
-
-    /// 起動時に「前回の本」を確かめるのを待つ長さ(resolveLastActiveBookURLIfUnchanged)。
+    /// 起動時に「前回の本」を確かめるのを待つ長さ(AppState.reopenLastActiveBookAtLaunch)。
     private static let lastActiveBookProbeLimit: Duration = .seconds(2)
 
     // MARK: - サイドパネル

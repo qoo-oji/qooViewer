@@ -141,18 +141,12 @@ struct SecretFolderSettingsView: View {
         }
     }
 
-    /// 確認の文。**開いている本は消さない**(deleteData)ので、消す冊数からは外し、外した冊数を添えて「閉じてから」と言う
-    /// (2026-10-04 の監査 ST-8。以前は開いている本も数えた冊数を出し、実際にはそれより少なく消して何も言わなかった)。
+    /// 確認の文(`SecretFolderSavedData.deletionMessage`。2026-12-08、段 5g でここから移した ―― 開いている本の扱いもそこ)。
     private var deletionMessage: String {
         guard let deleting else { return "" }
-        let open = openSavedBookCount(in: deleting)
         let found = counts(in: deleting)
-        let message = "The saved data of %1$lld books and %2$lld books in the history are deleted. The books themselves are not deleted. This can't be undone."
-            .ui(found.saved - open, found.history)
-        guard open > 0 else { return message }
-        return message + "\n\n" + (open == 1
-            ? "1 book is open in a viewer, so its saved data is kept. Close it first to delete it.".ui
-            : "%lld books are open in a viewer, so their saved data is kept. Close them first to delete it.".ui(open))
+        return SecretFolderSavedData.deletionMessage(
+            saved: found.saved, history: found.history, open: openSavedBookCount(in: deleting), locale: AppLanguage.currentLocale)
     }
 
     /// 保存データのある本のうち、いまビューアで開いている冊数(deleteData が見送る本)。

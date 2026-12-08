@@ -143,6 +143,10 @@ final class AppState: ObservableObject {
     /// メニューバーへ自分を弱く渡す箱(`FocusedAppStateReference`。ウインドウごとに 1 つ)。
     lazy var focusReference = FocusedAppStateReference(self)
     @Published var errorMessage: String?
+    /// 起動時に出す「見つからなくなった本をコレクションから外しますか」の対象
+    /// (nil = 出さない。環境設定offersRemovingMissingCollectionBooksがONのときだけ入る。
+    /// MissingBooksCleanupSheet参照)。2026-12-08、段 5g で ContentView の @State からここへ移した(`offerMissingBookSweepAtLaunch`)。
+    @Published var pendingMissingBookSweep: CollectionStore.MissingBookSweep?
 
     /// このウインドウ(タブ)で**直前に開いていた本**(2026-09-28、利用者の要望「ホームから前の本に戻るボタン」)。
     ///

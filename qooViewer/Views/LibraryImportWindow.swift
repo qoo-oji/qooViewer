@@ -46,17 +46,13 @@ struct LibraryImportWindow: View {
     /// 閉じたときに読み込みの途中だったので、次に開いたときに捨てる(`handlePresence`)。
     @State private var resetsWhenIdle = false
 
-    /// 方針の既定。
-    /// 以前のファイルの`favorites`(お気に入り。2026-10-24 に機能ごと削除)は読み飛ばす。
+    /// 方針の既定(`ImportPolicies.windowDefault`。2026-12-08、段 5g でそこへ移した)。
     /// 規則(qooMeta。以前はフォーマット定義)は「取り込む=自分の設定を丸ごと置き換える」操作になるため、既定は無視。
     /// マージという選択肢自体が無い(ImportPolicies.metadataRulesのコメント参照)。
     /// 2026-09-23 に足した環境設定も規則と同じく「置き換えるか取り込まないか」の2択で、既定は無視。
     /// ほかは ImportPolicies の既定(マージ)のまま。
     private static var defaultPolicies: LibraryImportExportService.ImportPolicies {
-        LibraryImportExportService.ImportPolicies(
-            metadataRules: .ignore,
-            settings: .ignore
-        )
+        LibraryImportExportService.ImportPolicies.windowDefault
     }
 
     /// 結果の欄に出すもの。**読み込んだ時点の**ファイルと方針を控える(2026-10-04 の監査 TW-9)。以前は結果の各行を「いまのピッカー」と

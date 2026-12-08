@@ -25,21 +25,22 @@ struct LibraryExportWindow: View {
     @EnvironmentObject private var readingStates: ReadingStateStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var includeBookmarks = true
-    @State private var includeLayouts = true
-    @State private var includeMetadata = true
+    // 開いたときのチェックは `ExportSelection.windowDefault`(2026-12-08、段 5g で既定をそこへ 1 つにまとめた ―― 既定の理由もそこ)。
+    @State private var includeBookmarks = LibraryImportExportService.ExportSelection.windowDefault.includeBookmarks
+    @State private var includeLayouts = LibraryImportExportService.ExportSelection.windowDefault.includeLayouts
+    @State private var includeMetadata = LibraryImportExportService.ExportSelection.windowDefault.includeMetadata
     /// メタデータの規則(qooMeta。アプリ全体の設定。2026-09-21 までは「フォーマット定義」)は、本ごとのデータとは
     /// 性質が違ううえ、取り込み側の設定を丸ごと置き換えるものになるため、既定ではチェックを外しておく。
-    @State private var includeMetadataRules = false
+    @State private var includeMetadataRules = LibraryImportExportService.ExportSelection.windowDefault.includeMetadataRules
     /// コレクション(改善要望5)。本ごとのデータと同じく既定でチェックを入れておく。
-    @State private var includeCollections = true
+    @State private var includeCollections = LibraryImportExportService.ExportSelection.windowDefault.includeCollections
     /// 読書位置(2026-09-23)。本ごとのデータなので既定でチェックを入れておく。
-    @State private var includeReadingStates = true
-    @State private var includeSmartLibrary = true
-    @State private var includeFileBrowser = true
+    @State private var includeReadingStates = LibraryImportExportService.ExportSelection.windowDefault.includeReadingStates
+    @State private var includeSmartLibrary = LibraryImportExportService.ExportSelection.windowDefault.includeSmartLibrary
+    @State private var includeFileBrowser = LibraryImportExportService.ExportSelection.windowDefault.includeFileBrowser
     /// 環境設定は、取り込み側のアプリ全体の設定を置き換えるものなので、規則と同じく既定では外しておく
     /// (バックアップとして丸ごと取っておくときは「すべて」で入れる)。
-    @State private var includeSettings = false
+    @State private var includeSettings = LibraryImportExportService.ExportSelection.windowDefault.includeSettings
     @State private var isExporting = false
     @State private var resultMessage: String?
     @State private var didSucceed = false

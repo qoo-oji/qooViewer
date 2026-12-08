@@ -180,6 +180,9 @@ final class LibraryCleanupViewModel: ObservableObject {
             selectedBookIDs.removeAll()
             filter = .all
             searchText = ""
+            // 削除の確認の相手も捨てる(赤いボタンで確認ごと窓を閉じた後に開き直すと、古い相手のまま確認が出直す恐れがあった。
+            // 2026-10-04 のレビューの R1-5。2026-12-08、段 5g でウインドウの @State からここへ移した)。
+            pendingDeletion = nil
             // 閉じたウインドウのために確かめ続けない(開き直したら全部やり直す)。
             existenceScanTask?.cancel()
             // 「場所を指定…」の後の待ちもやめる(閉じたウインドウの一覧は読み直さない)。
@@ -347,6 +350,53 @@ final class LibraryCleanupViewModel: ObservableObject {
     private func hasUserMetadata(_ bookID: String) -> Bool {
         // 4 属性だけ読む(2026-12-08、段 5d ―― 全冊を回る所なので、値を丸ごと写さず目的の欄だけ読む)。
         metadataStore.hasUserMetadata(forBookID: bookID)
+    }
+
+    // MARK: - 削除の確認(2026-12-08、保存データの読み書きの共通化の段 5g でウインドウの @State から移した ―― 確認の文と、確かめた後に
+    // 消すことをテストから確かめるため。台帳 B:(E4 の続き) の「取り消せない(確認文「取り消せません」)」)
+
+    /// 削除確認の対象。nilの間は確認ダイアログを出さない。
+    /// 行の削除ボタンによる1冊だけの削除と、チェックボックスで選んだ複数冊の削除の両方を
+    /// この1つの状態で扱う。
+    struct PendingDeletion: Identifiable {
+        /// 1冊だけの場合はその表示名、まとめて削除の場合はnil。
+        let displayName: String?
+        let bookIDs: [String]
+        /// 確認ダイアログを出し分けるためだけの識別子。bookIDsを連結して作ると、
+        /// 数千冊を選んだときに巨大な文字列が毎回できてしまうため、
+        /// この構造体を作るときに1つ振る。
+        let id = UUID()
+    }
+
+    @Published var pendingDeletion: PendingDeletion?
+
+    /// 行の削除ボタン(1 冊)。
+    func requestDeletion(of row: Row) {
+        pendingDeletion = PendingDeletion(displayName: row.fileName, bookIDs: [row.bookID])
+    }
+
+    /// 「選んだものを削除…」(チェックした本)。
+    func requestDeletionOfSelection() {
+        pendingDeletion = PendingDeletion(displayName: nil, bookIDs: Array(selectedBookIDs))
+    }
+
+    /// 確認の「削除」。取り消しの積み場所には積まない(この操作は取り消せない ―― 確認の文がそう言う)。
+    func confirmDeletion(_ deletion: PendingDeletion) {
+        deleteAllData(forBookIDs: deletion.bookIDs)
+    }
+
+    /// 確認の見出し(1 冊なら名前、まとめてなら冊数)。
+    static func deletionTitle(for deletion: PendingDeletion, locale: Locale) -> String {
+        if let name = deletion.displayName {
+            return String(localized: "Delete saved data for “\(name)”?", language: locale)
+        }
+        return String(localized: "Delete saved data for \(deletion.bookIDs.count) books?", language: locale)
+    }
+
+    /// 確認の説明。説明は結果が予想と違う所だけ(ダイアログの作法 ―― docs/09。以前は消すものの一覧と「ファイル自体には触れません」
+    /// 「この操作は取り消せません」の 3 文だった。2026-10-24 の実機確認)。
+    static func deletionMessage(locale: Locale) -> String {
+        String(localized: "The book file isn’t deleted. You can’t undo this action.", language: locale)
     }
 
     // MARK: - 削除

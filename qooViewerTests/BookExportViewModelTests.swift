@@ -607,6 +607,26 @@ struct BookExportViewModelTests {
         #expect(controller.coverDisplayName(forBookID: book.id) == "p3.jpg")
     }
 
+    @Test("カバー名の控えは、ほかの画面でカバーに画像のファイルを指定したときも捨てる(表 E の F10 の表紙の指定の名前の控え。2026-12-08、段 5g)")
+    func coverNamesAreDroppedWhenAnotherWindowChoosesAnImageCover() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let controller = env.makeViewModel().coverController
+        // もう 1 つの書き出しウインドウ(別のコントローラ)。
+        let other = env.makeViewModel().coverController
+        let book = env.book("book")
+        env.library.layouts.setCoverPageKey(for: book, pageKey: "p1", displayName: "p1.jpg")
+        await controller.refreshCoverName(forBookID: book.id)
+        #expect(controller.coverDisplayName(forBookID: book.id) == "p1.jpg")
+        let taskID = controller.coverNameTaskID(forBookID: book.id)
+
+        let image = env.temporary.file("cover-from-other-window.png")
+        try PageImageFactory.png(number: 3).write(to: image)
+        #expect(await other.setCoverFile(forBookID: book.id, fileURL: image))
+        #expect(controller.coverNameTaskID(forBookID: book.id) != taskID, "画像の指定でセルが求め直さない")
+        #expect(controller.resolvedCoverNames[book.id] == nil, "画像の指定で名前の控えを捨てない")
+    }
+
     @Test("表紙の指定の窓口(CoverOverrideController)は、書き出し用のカバーのページ・外部の画像・切り出し位置を書く(db-access の台帳 C:U7:E2。2026-12-07 段 0)")
     func theCoverControllerWritesPagesImagesAndAnchors() async throws {
         let env = try Environment()

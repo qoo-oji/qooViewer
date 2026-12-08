@@ -56,20 +56,8 @@ private struct LibraryCleanupContentView: View {
     private static let pathColumnMin: CGFloat = 220
     private static let pathColumnMax: CGFloat = 620
 
-    /// 削除確認の対象。nilの間は確認ダイアログを出さない。
-    /// 行の削除ボタンによる1冊だけの削除と、チェックボックスで選んだ複数冊の削除の両方を
-    /// この1つの状態で扱う。
-    @State private var pendingDeletion: PendingDeletion?
-
-    private struct PendingDeletion: Identifiable {
-        /// 1冊だけの場合はその表示名、まとめて削除の場合はnil。
-        let displayName: String?
-        let bookIDs: [String]
-        /// 確認ダイアログを出し分けるためだけの識別子。bookIDsを連結して作ると、
-        /// 数千冊を選んだときに巨大な文字列が毎回できてしまうため、
-        /// この構造体を作るときに1つ振る。
-        let id = UUID()
-    }
+    // 削除確認の対象と文は `LibraryCleanupViewModel.pendingDeletion` / `deletionTitle` / `deletionMessage`(2026-12-08、段 5g でここの
+    // @State から移した)。
 
     /// クローム(絞り込み・すべて選択・選択した項目を削除・検索欄)はコンテンツ領域ではなく
     /// ウインドウのツールバーに置き、一覧はその下へスクロールして潜る。「メタデータの編集」
@@ -115,24 +103,16 @@ private struct LibraryCleanupContentView: View {
         .onAppear { autoSizeColumnsIfNeeded() }
         .onChange(of: viewModel.totalRowCount) { _, _ in autoSizeColumnsIfNeeded() }
         // 開き直したら一覧と実在の判定を作り直し、閉じたら選択を捨てる(LibraryCleanupViewModel.setPresented。2026-10-04 の監査 TW-7)。
-        // 閉じたら削除の確認の相手も捨てる(赤いボタンで確認ごと窓を閉じた後に開き直すと、古い相手のまま確認が出直す恐れがあった。
-        // 2026-10-04 のレビューの R1-5。相手は View の @State で、窓を閉じても残る ―― auxiliaryWindowPresence のコメント)。
+        // 閉じたら削除の確認の相手も捨てる(`setPresented` の中。2026-10-04 のレビューの R1-5)。
         .auxiliaryWindowPresence { isPresented in
             viewModel.setPresented(isPresented)
-            if !isPresented { pendingDeletion = nil }
         }
-        .alert(item: $pendingDeletion) { deletion in
+        .alert(item: $viewModel.pendingDeletion) { deletion in
             Alert(
-                title: Text(
-                    deletion.displayName == nil
-                        ? "Delete saved data for \(deletion.bookIDs.count) books?"
-                        : "Delete saved data for “\(deletion.displayName ?? "")”?"
-                ),
-                // 説明は結果が予想と違う所だけ(ダイアログの作法 ―― docs/09。以前は消すものの一覧と「ファイル自体には触れません」
-                // 「この操作は取り消せません」の 3 文だった。2026-10-24 の実機確認)。
-                message: Text("The book file isn’t deleted. You can’t undo this action."),
+                title: Text(verbatim: LibraryCleanupViewModel.deletionTitle(for: deletion, locale: locale)),
+                message: Text(verbatim: LibraryCleanupViewModel.deletionMessage(locale: locale)),
                 primaryButton: .destructive(Text("Delete")) {
-                    viewModel.deleteAllData(forBookIDs: deletion.bookIDs)
+                    viewModel.confirmDeletion(deletion)
                 },
                 secondaryButton: .cancel()
             )
@@ -184,10 +164,7 @@ private struct LibraryCleanupContentView: View {
             .disabled(viewModel.rows.isEmpty)
 
             Button(role: .destructive) {
-                pendingDeletion = PendingDeletion(
-                    displayName: nil,
-                    bookIDs: Array(viewModel.selectedBookIDs)
-                )
+                viewModel.requestDeletionOfSelection()
             } label: {
                 Label("Delete Selected…", systemImage: "trash")
             }
@@ -293,7 +270,7 @@ private struct LibraryCleanupContentView: View {
                         .controlSize(.small)
                     }
                     Button("Delete", role: .destructive) {
-                        pendingDeletion = PendingDeletion(displayName: row.fileName, bookIDs: [row.bookID])
+                        viewModel.requestDeletion(of: row)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

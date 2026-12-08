@@ -63,6 +63,30 @@ struct BookLayoutEditorTests {
         await viewer.settle()
     }
 
+    @Test("編集ウインドウで選んだ読み方向は保存先に書かれ、その後に開いたビューアと開いたままのビューアが同じ向きを読む(台帳 C:U4:E2 の読み方向。2026-12-08、段 5g)")
+    func theEditorWritesTheReadingDirection() async throws {
+        let harness = try ViewerHarness(label: "editor-writes-direction")
+        defer { harness.close() }
+        harness.preferences.defaultReadingDirectionSetting = .rightToLeft
+        let book = try await harness.makeBook(pageCount: 4)
+        let openViewer = await harness.open(book)
+        #expect(openViewer.readingDirection == .rightToLeft)
+        let editor = makeEditor(harness, book)
+
+        editor.setReadingDirectionOverride(.leftToRight)
+        #expect(harness.library.layouts.bookLayoutSettings(forBookID: book.id)?.readingDirectionOverride == .leftToRight)
+        #expect(editor.effectiveReadingDirection == .leftToRight)
+        #expect(await eventuallyHere { openViewer.readingDirection == .leftToRight }, "開いたままのビューアが編集ウインドウの向きを読まない")
+        let reopened = await harness.open(book)
+        #expect(reopened.readingDirection == .leftToRight)
+
+        // 上書きを外せば、ビューアと同じ順の次(最後の表示 → 既定)に戻る。
+        editor.setReadingDirectionOverride(nil)
+        #expect(harness.library.layouts.bookLayoutSettings(forBookID: book.id)?.readingDirectionOverride == nil)
+        await openViewer.settle()
+        await reopened.settle()
+    }
+
     @Test("開いたままの右ペインも、ビューアの r キーで変えた向きへ付いていく(2026-10-04 の監査 BE-5)")
     func anOpenEditorFollowsTheViewersReadingDirection() async throws {
         let harness = try ViewerHarness()

@@ -184,11 +184,8 @@ struct CollectionGridView: View {
             case .renameCollection(let id) where allowsEditing:
                 renamingCollectionID = id
             case .deleteCollections(let ids) where allowsEditing:
-                // メニューの値を作った後で並びが変わっていることがあるので、いま出ているものに絞る(監査 H-1)。
-                let shown = Set(collections.map(\.id))
-                deletingCollectionIDs = ids.filter(shown.contains)
-                // 1 つも残らなければ鳴らす(メニューを押したのに黙って何もしない、にしない。2026-10-04 のレビューの R2-6)。
-                if deletingCollectionIDs.isEmpty { UserFeedback.beep() }
+                // いま出ているものに絞り、残らなければ鳴らす(WelcomeLibraryState.collectionDeletionTargets)。
+                deletingCollectionIDs = state.collectionDeletionTargets(requested: ids, shownCollectionIDs: collections.map(\.id))
             case .focusSearch:
                 isSearchFocused = true
             default:
@@ -223,14 +220,10 @@ struct CollectionGridView: View {
     }
 
     private func confirmDeletion() {
-        // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。**いま一覧に出ているものだけ**
-        // (確認の間に別のウインドウが別のライブラリへ移した棚を、見えないまま消さない。監査 H-1)。
-        let shown = Set(collections.map(\.id))
-        let targets = deletingCollectionIDs.filter(shown.contains).compactMap { collectionStore.collection(withID: $0) }
+        // いま一覧に出ているものだけを引き直して消す(WelcomeLibraryState.confirmCollectionDeletion)。
+        let ids = deletingCollectionIDs
         deletingCollectionIDs = []
-        guard !targets.isEmpty else { return }
-        DataUndoStack.deleteCollections(collectionIDs: targets.map(\.id), in: collectionStore, recordingOn: dataUndo)
-        state.clearSelection()
+        state.confirmCollectionDeletion(ids, shownCollectionIDs: collections.map(\.id), in: collectionStore, recordingOn: dataUndo)
     }
 
     /// 帳簿の下限セル数: 画面内に収まりうるカバーの数(列数 × 見えている行数 + 先読み分、

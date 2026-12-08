@@ -488,7 +488,7 @@ struct BookSavedDataEntryTests {
 
     // MARK: - D-22: 書き出し後の片付け
 
-    @Test("D-22: 書き出し後の片付けは、設定が「削除」ならブックマーク・狭義のレイアウト・メタデータ・読書位置を消し(書き出したビューアも以後書かない)、コレクション表紙は残し、履歴の設定が「削除」なら履歴も消す。「残す」とシークレットでは何も消さない")
+    @Test("D-22: 書き出し後の片付けは、設定が「削除」ならブックマーク・狭義のレイアウト・メタデータ・読書位置を消し(書き出したビューアも以後書かない)、コレクションの所属・コレクション表紙・書き出し用のカバー・切り出し位置・補正は残し、履歴の設定が「削除」なら履歴も消す。「残す」とシークレットでは何も消さない")
     func exportCleanupFollowsThePreferences() async throws {
         let harness = try ViewerHarness(label: "saved-data-export-cleanup")
         defer { harness.close() }
@@ -501,6 +501,15 @@ struct BookSavedDataEntryTests {
         library.layouts.setReadingDirectionOverride(for: book, .leftToRight)
         library.layouts.setShelfCoverPageKey(forBookID: book.id, anchors: nil, pageKey: book.pages[1].sortKey, displayName: "002.png")
         _ = library.metadata.upsert(bookID: book.id, author: "A", title: "T", series: "", seriesIndex: "")
+        // 残すもの(台帳 C:U8:E3 ―― 2026-12-08、段 5g で足した): コレクションの所属・書き出し用のカバー・切り出し位置・補正。
+        let shelf = try #require(library.collections.libraries.first)
+        let pending = try #require(CollectionStore.makePendingItem(for: book.sourceURL))
+        let collection = try #require(library.collections.createCollection(name: "棚", inLibraryID: shelf.id, items: [pending]))
+        let collectionBookIDs = library.collections.bookIDs(inCollectionID: collection.id)
+        #expect(collectionBookIDs.count == 1)
+        library.layouts.setCoverPageKey(for: book, pageKey: book.pages[2].sortKey, displayName: "003.png")
+        library.layouts.setCoverCropAnchor(forBookID: book.id, anchors: .probe(book.sourceURL), anchor: .center)
+        library.layouts.setContrastCorrectionEnabled(for: book, true)
         let recentFiles = RecentFilesStore(defaults: harness.preferencesSuite.defaults)
         await recentFiles.recordInBackground(url: book.sourceURL).value
         #expect(recentFiles.entries.count == 1)
@@ -530,6 +539,11 @@ struct BookSavedDataEntryTests {
         #expect(library.bookmarks.rows(forBookID: book.id).isEmpty)
         #expect(library.layouts.bookLayoutSettings(forBookID: book.id)?.readingDirectionOverride == nil)
         #expect(library.layouts.shelfCoverPageKey(forBookID: book.id) == book.pages[1].sortKey, "コレクション表紙を消した")
+        #expect(library.collections.bookIDs(inCollectionID: collection.id) == collectionBookIDs, "コレクションから外した")
+        let keptRow = try #require(library.layouts.bookLayoutSettings(forBookID: book.id))
+        #expect(keptRow.coverPageKey == book.pages[2].sortKey, "書き出し用のカバーを消した")
+        #expect(keptRow.coverCropAnchor == .center, "切り出し位置を消した")
+        #expect(keptRow.contrastCorrectionEnabled, "補正を消した")
         #expect(!library.metadata.isRegistered(bookID: book.id))
         #expect(library.readingStates.value(forBookID: book.id) == nil)
         #expect(recentFiles.entries.isEmpty)

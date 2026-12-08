@@ -661,6 +661,68 @@ final class WelcomeLibraryState: ObservableObject {
         menuRequest = nil
     }
 
+    // MARK: - コレクションの削除・本を外す(2026-12-08、保存データの読み書きの共通化の段 5g で CollectionGridView・CollectionDetailView から
+    // 取り出した ―― ホームメニュー・右クリック・ゴミ箱から来る削除と取り消しを、テストから通すため。台帳 C:U22 の E3・E10)
+
+    /// 「コレクションを削除」の確認の相手 = 頼まれた id のうち、いま出ているもの。メニューの値を作った後で並びが変わっていることが
+    /// あるので、いま出ているものに絞る(監査 H-1)。1 つも残らなければ鳴らす(メニューを押したのに黙って何もしない、にしない。
+    /// 2026-10-04 のレビューの R2-6)。
+    func collectionDeletionTargets(requested ids: [UUID], shownCollectionIDs: [UUID]) -> [UUID] {
+        let shown = Set(shownCollectionIDs)
+        let targets = ids.filter(shown.contains)
+        if targets.isEmpty { UserFeedback.beep() }
+        return targets
+    }
+
+    /// 確認の「削除」(⌘Z で戻る ―― DataUndoStack)。確認を出している間に別のウインドウが消していることがあるので、idから引き直す。
+    /// **いま一覧に出ているものだけ**(確認の間に別のウインドウが別のライブラリへ移した棚を、見えないまま消さない。監査 H-1)。
+    func confirmCollectionDeletion(
+        _ ids: [UUID], shownCollectionIDs: [UUID], in store: CollectionStore, recordingOn undo: DataUndoStack?
+    ) {
+        let shown = Set(shownCollectionIDs)
+        let targets = ids.filter(shown.contains).compactMap { store.collection(withID: $0) }
+        guard !targets.isEmpty else { return }
+        DataUndoStack.deleteCollections(collectionIDs: targets.map(\.id), in: store, recordingOn: undo)
+        clearSelection()
+    }
+
+    /// 開いているコレクションの「削除」(コレクションの中の画面の確認 ―― ホームメニューの「コレクションを削除」もここへ来る。⌘Z で戻る)。
+    /// 先に一覧へ戻す(WelcomeLibraryPaneは消えたコレクションなら黙って一覧を出すが、消した行をこの画面が描き直しで読まないよう、
+    /// idを先に外しておく)。確認を出している間に別のウインドウが消していることがあるので、idから引き直す。
+    func deleteOpenedCollection(_ id: UUID, in store: CollectionStore, recordingOn undo: DataUndoStack?) {
+        openedCollectionID = nil
+        if let target = store.collection(withID: id) {
+            DataUndoStack.deleteCollections(collectionIDs: [target.id], in: store, recordingOn: undo)
+        }
+    }
+
+    /// 本をコレクションから外す(確認なし。⌘Z で取り消せる ―― DataUndoStack)。
+    /// - Returns: 断ったときに画面が出す知らせ(フォルダと同期しているコレクション)。外した・鳴らしただけなら nil。
+    func removeItems(
+        _ ids: [UUID], shownItemIDs: [UUID], from collection: BookCollectionValue,
+        in store: CollectionStore, recordingOn undo: DataUndoStack?, locale: Locale
+    ) -> String? {
+        // メニューからの要求は別のウインドウの操作の後に届くことがあるので、idから引き直す。**いま並んでいる本だけ**
+        // (メニューの値を作った後で検索・別のウインドウの操作で隠れた本を外さない。監査 H-1)。
+        let shown = Set(shownItemIDs)
+        let targets = ids.filter(shown.contains).compactMap { store.item(withID: $0) }
+        // 1 冊も残らなければ鳴らす(押したのに黙って何もしない、にしない。2026-10-04 のレビューの R2-6)。
+        guard !targets.isEmpty else {
+            UserFeedback.beep()
+            return nil
+        }
+        // フォルダと同期しているコレクションからは、手では外さない(BookCollection.isSynced。ボタンと右クリックは淡色に
+        // してあるが、メニューバーの項目やキーから来たときのために、ここでも断って理由を知らせる)。外す相手があるときだけ
+        // 言う(何も選ばずに Delete を押しただけなら、上で鳴らすだけ)。
+        guard !collection.isSynced else {
+            UserFeedback.beep()
+            return CollectionStore.syncedRemoveRefusal(collectionName: collection.name, locale: locale)
+        }
+        DataUndoStack.removeItems(targets, in: store, recordingOn: undo)
+        clearSelection()
+        return nil
+    }
+
     /// 選択を捨てる。@Publishedは同じ値の代入でも発火するので、変化したときだけ書く。
     func clearSelection() {
         if collectionSelection != GridSelection() { collectionSelection = GridSelection() }

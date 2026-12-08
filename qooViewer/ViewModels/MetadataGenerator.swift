@@ -58,6 +58,8 @@ final class MetadataGenerator {
     private(set) var inputs: [String: BookInput] = [:]
     /// 一度でも読み終えたか。
     private(set) var hasCompletedRun = false
+    /// 読み終えた回の数(テストのための口 ―― 知らせで回り直したかを数える。2026-12-08、段 5g の表 E の S8)。
+    private(set) var completedRunCount = 0
     /// 自分が DB へ書いている最中(その知らせでは動かない)。
     private(set) var isWriting = false
 
@@ -381,6 +383,7 @@ final class MetadataGenerator {
         guard isCurrent() else { return }
         reregistering.subtract(reregisteringNow)
         hasCompletedRun = true
+        completedRunCount += 1
         if isFull || !changed.isEmpty { updates.send(Update(changedIDs: changed, isFull: isFull)) }
     }
 

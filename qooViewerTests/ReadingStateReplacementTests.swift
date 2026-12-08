@@ -202,6 +202,41 @@ struct ReadingStateReplacementTests {
         #expect(layouts.checkContentReplacement(book: replaced) == .unaffected)
     }
 
+    @Test("差し替えの確認に答えるまでは ComicInfo.xml の読み方向を取り込まず、答えた後に取り込む(台帳 C:U1:C3 の確認中の部分。2026-12-08、段 5g)")
+    func theComicInfoDirectionWaitsForTheReplacementAnswer() async throws {
+        let harness = try ViewerHarness(label: "replacement-comicinfo")
+        defer { harness.close() }
+        harness.preferences.defaultReadingDirectionSetting = .leftToRight
+        let pagesFolder = harness.temporary.file("pages")
+        try FixtureFolder.make(at: pagesFolder, pages: (1...5).map {
+            FixtureFolder.Page(String(format: "p%02d.png", $0), number: UInt8($0))
+        })
+        let url = harness.temporary.file("book.cbz")
+        func writeBook(pageCount: Int) throws {
+            var builder = ZipFixtureBuilder()
+            for index in 1...pageCount {
+                let name = String(format: "p%02d.png", index)
+                builder.add(name, try Data(contentsOf: pagesFolder.appendingPathComponent(name)), stored: true)
+            }
+            builder.add("ComicInfo.xml", text: "<?xml version=\"1.0\"?><ComicInfo><Manga>YesAndRightToLeft</Manga></ComicInfo>")
+            try builder.write(to: url)
+        }
+        try writeBook(pageCount: 4)
+        let original = try await FixtureBook.load(url)
+        // 開く前にページ単位のレイアウトを置く(行が指紋を持つ)。ページが増えると「差し替えられた」と判断される。
+        harness.library.layouts.setPageLayoutState(for: original, pageKey: original.pages[0].sortKey, state: .single)
+        try FileManager.default.removeItem(at: url)
+        try writeBook(pageCount: 5)
+        let replaced = try await FixtureBook.load(url)
+
+        let viewer = await harness.open(replaced)
+        #expect(viewer.pendingLayoutReplacementStatus != nil, "前提: 差し替えの確認が出ている")
+        #expect(viewer.readingDirection == .leftToRight, "確認に答える前に ComicInfo の読み方向を取り込んだ")
+
+        viewer.resolveLayoutReplacement(applyExisting: false)
+        #expect(await eventuallyHere { viewer.readingDirection == .rightToLeft }, "確認に答えた後に ComicInfo の読み方向を取り込まない")
+    }
+
     @Test("差し替えの確認に答えたときは、開いたときに取った指紋を記録する(メインで stat し直さない。2026-10-04 のレビュー R1-2)")
     func resolvingAReplacementRecordsTheFingerprintTakenOnOpen() async throws {
         let harness = try ViewerHarness(label: "replacement-fingerprint")

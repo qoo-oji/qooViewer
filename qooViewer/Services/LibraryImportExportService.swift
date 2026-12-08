@@ -34,6 +34,16 @@ enum LibraryImportExportService {
         var includeFileBrowser: Bool = true
         /// 環境設定(`AppPreferences` / `AppearanceSettings` / キー・マウスの割り当て)。
         var includeSettings: Bool = false
+
+        /// 書き出しのウインドウが開いたときのチェック(`LibraryExportWindow`)。2026-12-08、段 5g でウインドウの `@State` の初期値から
+        /// ここへ移した(既定をテストから確かめるため。台帳 B:E8:設定)。本ごとのデータは入れ、アプリ全体の設定(規則・環境設定)は外す ――
+        /// 取り込み側の設定を丸ごと置き換えるものなので(バックアップとして丸ごと取っておくときは「すべて」で入れる)。
+        static let windowDefault = ExportSelection(
+            includeBookmarks: true, includeLayouts: true, includeMetadata: true,
+            includeMetadataRules: false, includeCollections: true,
+            includeReadingStates: true, includeSmartLibrary: true, includeFileBrowser: true,
+            includeSettings: false
+        )
     }
 
     /// 本ごとのデータ以外を読み書きするための持ち主(2026-09-23 に足した 4 カテゴリだけが使う)。
@@ -326,6 +336,37 @@ enum LibraryImportExportService {
         return book
     }
 
+    /// `loadBook` で読み込み、読み込みの待ち(W1)の間に本が動いていたら、移った先でもう一度読み込む(点検表 D10 の K4 ―― F7。
+    /// 段 3 でブックマークの読み込みに入れた形を、段 5g でレイアウトの読み込みにも使うため 1 つにした)。読み込み直すので、ページの鍵(フォルダの
+    /// 本は絶対パス)・並び・除外は移った先の本と保存データで揃い、付け替えの分岐は要らない。
+    ///
+    /// 読み込み直す間にまた動いたら、もう一度。動き続ける本は 3 回で諦め、読み込めなかった本と同じく nil を返す。
+    ///
+    /// **控えは最初に見つけた本の ID から 1 回だけ当てる**(2026-12-08、段 5g のレビュー R5g-1。以前は読み込み直した本の ID へ控えを最初から当て直したので、
+    /// 待つ間に P の本 B が Z へ、続いて本 A が P へ動くと、P で読み直した A に「P→Z」をもう一度当てて B を読み、A の保存データを B へ書いた)。
+    ///
+    /// - Parameter relocations: **この本の読み込みの待ちの直前に**作った控え(その前に届いた別の本の付け替えを当てない ―― 段 3 のレビュー R3-3)。
+    private static func loadBookFollowingRelocations(
+        bookID: String, inodeNumber: Int64?, volumeUUID: String?, records: FileRecordStore?,
+        cachesPageList: Bool, makesBookmark: Bool, registers: Bool, relocations: BookRelocationLog
+    ) async -> MangaBook? {
+        guard var book = await loadBook(
+            bookID: bookID, inodeNumber: inodeNumber, volumeUUID: volumeUUID, records: records,
+            cachesPageList: cachesPageList, makesBookmark: makesBookmark, registers: registers
+        ) else { return nil }
+        let found = book.id
+        var reloads = 0
+        while relocations.current(found) != book.id {
+            guard reloads < 3, let reloaded = await loadBook(
+                bookID: relocations.current(found), inodeNumber: inodeNumber, volumeUUID: volumeUUID, records: records,
+                cachesPageList: cachesPageList, makesBookmark: makesBookmark, registers: registers
+            ) else { break }
+            book = reloaded
+            reloads += 1
+        }
+        return relocations.current(found) == book.id ? book : nil
+    }
+
     private static func exportBookmarks(
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
         cachesPageList: Bool
@@ -558,6 +599,12 @@ enum LibraryImportExportService {
         /// merge という概念が無く、overwrite(書いてあるキーだけ上書き)か ignore の2択。
         /// 既定は ignore ―― 相手の設定で自分の設定を勝手に置き換えない、という安全側。
         var settings: ImportPolicy = .ignore
+
+        /// 読み込みのウインドウが開いたときの方針(`LibraryImportWindow`。開き直すたびにここから始める)。2026-12-08、段 5g でウインドウの
+        /// `defaultPolicies` からここへ移した(既定をテストから確かめるため。台帳 B:E8:設定)。ウインドウは、ここの各欄の既定と同じ値
+        /// (規則・環境設定は無視、ほかは足す)を別に書いていた ―― 1 つにした。
+        /// 以前のファイルの `favorites`(お気に入り。2026-10-24 に機能ごと削除)は読み飛ばす。
+        static var windowDefault: ImportPolicies { ImportPolicies() }
     }
 
     /// 取り込むファイルから、StackNest の本(参照ファイルのパスの本)をすべてのカテゴリで外す(`apply` のコメント)。外した本の bookID も返す。
@@ -881,6 +928,9 @@ enum LibraryImportExportService {
         // パスが変わっていても引き継げる)。場所はまとめて FileIO の上で(`locateAll`)、見つけた本は記録へ登録する(段 8 ―― 以前は
         // 行へ手がかりを書き足していた `fillLocators`)。リンク・ゴミ箱の中の本のメタデータは読み込まない。
         let records = metadataStore.fileRecords
+        // 場所を探す間(W1)と途中で譲る間・書く区切りの間(W2)に本が動いたら、移った先の本の ID へ書く(点検表 D9 の K4 ―― F7 のメタデータの部分。
+        // 2026-12-08、段 5g。読書位置と同じ形)。以前は待つ前に見つけたパスへ書き、付け替えの後に古いパスへメタデータの行を作った。
+        let relocations = BookRelocationLog()
         let located = await locateAll(entries.map {
             locatorMaterial(bookID: $0.bookID, inodeNumber: $0.inodeNumber, volumeUUID: $0.volumeUUID, records: records)
         }, registers: true)
@@ -891,7 +941,9 @@ enum LibraryImportExportService {
                 summary.metadataRefusedBooks += 1
                 continue
             }
-            let bookID = located[index].url.map { MountTable.normalized($0.path) } ?? entry.bookID
+            // 見つけた本の ID(控えはここから 1 回だけ当てる ―― 下の `prepare`。段 5g のレビュー R5g-1)と、今の本の ID。
+            let found = located[index].url.map { MountTable.normalized($0.path) } ?? entry.bookID
+            let bookID = relocations.current(found)
             // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
             // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
             // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
@@ -899,19 +951,35 @@ enum LibraryImportExportService {
             if policy == .merge, metadataStore.hasUserMetadata(forBookID: bookID) { continue }
             // 書き出した版の欄の版のまま入れる。版の無い以前のファイル(formatVersion 4 以前・qooMeta の書き出し)の行は、
             // qooMeta の欄が無ければ以前の版の欄の登録として入れる(空の欄を埋めるかを尋ねる。importedFieldsVersion)。
-            batch.append(BookMetadataStore.BatchEntry(bookID: bookID, values: entry.values,
+            // 区切りに入れるのは見つけた本の ID(書く直前の `prepare` が今の本の ID へ移す)。
+            batch.append(BookMetadataStore.BatchEntry(bookID: found, values: entry.values,
                                                       fieldsVersion: entry.importedFieldsVersion,
                                                       state: entry.importedState))
-            if entry.importedSourceMetadata == true { sourceImported.insert(bookID) }
+            if entry.importedSourceMetadata == true { sourceImported.insert(found) }
         }
-        // 「足す」は、照合の間(メインを譲っている間)に利用者が手を入れた行を変えない ―― 書く直前に確かめ直す(コードレビュー)。
-        if policy == .merge {
-            batch.removeAll { metadataStore.hasUserMetadata(forBookID: $0.bookID) }
+        // 書く区切りごとに、今の状態で決め直す(点検表 D9 の K4・K6。2026-12-08、段 5g ―― 以前は書き始める前に 1 回だけ確かめ、区切りの間に
+        // 譲っている間の変化を見なかった): (1) 照合の間・前の区切りの間に本が動いたら、移った先の本の ID へ書く。(2)「足す」は、その間に利用者が
+        // 手を入れた行(またはほかの窓が作った行)を変えない ―― 書く直前に確かめ直す(コードレビュー)。
+        // 控えは見つけた本の ID から 1 回だけ当てる(区切りに入れた ID は見つけた本の ID ―― 段 5g のレビュー R5g-1)。取り込み済みの印を付ける本も、
+        // その区切りの分だけ今の本の ID で控える(区切りごとに全件の印を引き直さない ―― 同じレビューの R5g-2)。
+        var markedInChunk = Set<String>()
+        let prepare: ([BookMetadataStore.BatchEntry]) -> [BookMetadataStore.BatchEntry] = { chunk in
+            markedInChunk = []
+            var current = chunk.map { entry -> BookMetadataStore.BatchEntry in
+                var moved = entry
+                moved.bookID = relocations.current(entry.bookID)
+                if sourceImported.contains(entry.bookID) { markedInChunk.insert(moved.bookID) }
+                return moved
+            }
+            if policy == .merge {
+                current.removeAll { metadataStore.hasUserMetadata(forBookID: $0.bookID) }
+            }
+            return current
         }
         // ファイルの書誌を取り込み済みの印(行の値とは別に持つので、書いた後で立てる)は、区切りごとに立てる ―― 最後にまとめて立てると、
         // 区切りの間にその本を開いたとき、ファイルの書誌を取り込み直してしまう(コードレビュー)。
-        summary.metadataImportedBooks += await metadataStore.upsertAllInBatches(batch) { written in
-            metadataStore.markSourceMetadataImported(Set(written.map(\.bookID)).intersection(sourceImported))
+        summary.metadataImportedBooks += await metadataStore.upsertAllInBatches(batch, prepare: prepare) { written in
+            metadataStore.markSourceMetadataImported(Set(written.map(\.bookID)).intersection(markedInChunk))
         }
     }
 
@@ -939,6 +1007,33 @@ enum LibraryImportExportService {
                 return CollectionStore.makePendingItem(for: url)
             }
         }
+    }
+
+    /// 待つ間に本が動いた材料を、移った先で作り直す(`applyCollections`。点検表 D10 の K4 ―― F7)。材料(`PendingItem`)は本の事実・ブックマークを
+    /// 持つので、パスだけを書き換えず作り直す。作り直す間にまた動いたら、もう一度。動き続ける本は 3 回で諦め、見つからなかった本に数える(nil)。
+    ///
+    /// **控えは最初に見つけた本のパスから 1 回だけ当てる**(2026-12-08、段 5g のレビュー R5g-1。作り直した材料のパスへ控えを最初から当て直すと、
+    /// 待つ間に P の本 B が Z へ、続いて本 A が P へ動いたとき、P で作り直した A に「P→Z」をもう一度当てて B を入れた)。
+    private static func pendingItemsFollowingRelocations(
+        _ items: [CollectionStore.PendingItem?], relocations: BookRelocationLog, records: FileRecordStore?
+    ) async -> [CollectionStore.PendingItem?] {
+        var items = items
+        let found = items.map { $0.map { MountTable.normalized($0.url.path) } }
+        /// 今の本のパスが、材料のパスと違う(動いた)なら、今の本のパス。
+        func movedPath(_ index: Int) -> String? {
+            guard let item = items[index], let original = found[index] else { return nil }
+            let current = relocations.current(original)
+            return current == MountTable.normalized(item.url.path) ? nil : current
+        }
+        for _ in 0..<3 {
+            let moved = items.indices.compactMap { index in movedPath(index).map { (index, $0) } }
+            guard !moved.isEmpty else { return items }
+            let redone = await makePendingItems(for: moved.map {
+                locatorMaterial(bookID: $0.1, inodeNumber: nil, volumeUUID: nil, records: records)
+            })
+            for (entry, item) in zip(moved, redone) { items[entry.0] = item }
+        }
+        return items.indices.map { movedPath($0) == nil ? items[$0] : nil }
     }
 
     /// ライブラリ → コレクション → 本を取り込む。
@@ -990,7 +1085,10 @@ enum LibraryImportExportService {
             }
         }
         // (2) 場所と登録の材料づくり(外)。登録そのものはコレクションへ入れるときに行われる(CollectionStore.insertItems)。
-        let resolved = await makePendingItems(for: materials)
+        // 材料づくりとフォルダの確かめを待つ間(W1)に本が動いたら、移った先で材料を作り直してから書く(点検表 D10 の K4 ―― F7 のコレクションの部分。
+        // 2026-12-08、段 5g。以前は待つ前に見つけたパスのまま登録し、付け替えの後に古いパスの本をコレクションへ入れた)。
+        let relocations = BookRelocationLog()
+        var resolved = await makePendingItems(for: materials)
         // 自動登録フォルダを実体のパスにする(外。CollectionStore.AutoFolder ―― ほかの入り口と同じく、実体のパスで書く)。
         // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
         // 確かめ(`fileExists`)は FileIO の上で、ほかのパスだけのフォルダの設定と同じ `importable` で(2026-12-07、同定の外の点検表 ――
@@ -1003,6 +1101,8 @@ enum LibraryImportExportService {
         let autoFolders: [String: CollectionStore.AutoFolder] = Dictionary(uniqueKeysWithValues: folderPaths.map {
             ($0, CollectionStore.AutoFolder.recorded(path: $0))
         })
+        // 待ちはここまで。この後(3)はメインで書くだけなので、ここで付け替えを当てる。
+        resolved = await pendingItemsFollowingRelocations(resolved, relocations: relocations, records: records)
 
         // (3) ここからメイン。
         if policy == .overwrite {
@@ -1207,26 +1307,12 @@ enum LibraryImportExportService {
             guard !entry.bookmarks.isEmpty else { continue }
             // この本の読み込みの待ちの直前から数える(その前に届いた別の本の付け替えを当てない ―― 段 3 のレビュー R3-3)。
             let relocations = BookRelocationLog()
-            guard var book = await loadBook(
+            // 待つ間に動いていたら、移った先で読み込み直す(読み込み直す間にまた動いたら、もう一度。動き続ける本は 3 回で諦めて読み込めなかった本に数える)。
+            guard let book = await loadBookFollowingRelocations(
                 bookID: entry.bookID, inodeNumber: entry.inodeNumber, volumeUUID: entry.volumeUUID,
                 records: bookmarkStore.fileRecords,
-                cachesPageList: cachesPageList, makesBookmark: false, registers: true
+                cachesPageList: cachesPageList, makesBookmark: false, registers: true, relocations: relocations
             ) else {
-                summary.bookmarksSkippedBookIDs.append(entry.bookID)
-                continue
-            }
-            // 待つ間に動いていたら、移った先で読み込み直す(読み込み直す間にまた動いたら、もう一度。動き続ける本は 3 回で諦めて読み込めなかった本に数える)。
-            var reloads = 0
-            while relocations.current(book.id) != book.id {
-                guard reloads < 3, let reloaded = await loadBook(
-                    bookID: relocations.current(book.id), inodeNumber: entry.inodeNumber, volumeUUID: entry.volumeUUID,
-                    records: bookmarkStore.fileRecords,
-                    cachesPageList: cachesPageList, makesBookmark: false, registers: true
-                ) else { break }
-                book = reloaded
-                reloads += 1
-            }
-            guard relocations.current(book.id) == book.id else {
                 summary.bookmarksSkippedBookIDs.append(entry.bookID)
                 continue
             }
@@ -1296,11 +1382,15 @@ enum LibraryImportExportService {
         layoutStore: LayoutStore, bookmarkStore: BookmarkStore,
         cachesPageList: Bool, summary: inout ImportSummary
     ) async {
+        // 本を読み込む待ち(W1)の間に本が動いたら、移った先でもう一度読み込んでから、移った先の本の ID へ書く(点検表 D10 の K4 ―― F7 のレイアウトの部分。
+        // 2026-12-08、段 5g。ブックマークの読み込みと同じ形)。以前は待つ前に見つけたパスへ書き、付け替えの後に古いパスへレイアウトの行を作った。
         for entry in layouts {
-            guard let book = await loadBook(
+            // この本の読み込みの待ちの直前から数える(ブックマークと同じ ―― 段 3 のレビュー R3-3)。
+            let relocations = BookRelocationLog()
+            guard let book = await loadBookFollowingRelocations(
                 bookID: entry.bookID, inodeNumber: entry.inodeNumber, volumeUUID: entry.volumeUUID,
                 records: layoutStore.fileRecords,
-                cachesPageList: cachesPageList, makesBookmark: true, registers: true
+                cachesPageList: cachesPageList, makesBookmark: true, registers: true, relocations: relocations
             ) else {
                 summary.layoutsSkippedBookIDs.append(entry.bookID)
                 continue

@@ -281,7 +281,30 @@ final class BookRelocationLog {
 
     /// `bookID` の今の bookID(控えた知らせを届いた順に当てる。移っていなければそのまま)。
     func current(_ bookID: String) -> String {
-        notices.reduce(bookID) { $1.current($0) }
+        Self.lookupCounter?.add()
+        return notices.reduce(bookID) { $1.current($0) }
+    }
+
+    /// `current` を呼んだ回数を数える口(テストのための口。差し込まれていなければ素通り ―― 2026-12-08、段 5g のレビュー R5g-2: 保存データの
+    /// 読み込みが本の数に比べてどれだけ引き直すかを、規模のテストで数える)。
+    @TaskLocal static var lookupCounter: LookupCounter?
+
+    /// `lookupCounter` に入れる数え役。
+    nonisolated final class LookupCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+
+        nonisolated init() {}
+
+        nonisolated func add() {
+            lock.lock(); defer { lock.unlock() }
+            value += 1
+        }
+
+        nonisolated var count: Int {
+            lock.lock(); defer { lock.unlock() }
+            return value
+        }
     }
 }
 

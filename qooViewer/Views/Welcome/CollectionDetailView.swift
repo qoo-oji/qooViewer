@@ -387,14 +387,8 @@ struct CollectionDetailView: View {
         .alert("Delete the collection “\(collection.name)”?", isPresented: $isDeletingCollection) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
-                // 先に一覧へ戻す(WelcomeLibraryPaneは消えたコレクションなら黙って一覧を出すが、消した行を
-                // この画面が描き直しで読まないよう、idを先に外しておく)。
-                let id = collection.id
-                state.openedCollectionID = nil
-                // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。
-                if let target = collectionStore.collection(withID: id) {
-                    DataUndoStack.deleteCollections(collectionIDs: [target.id], in: collectionStore, recordingOn: dataUndo)
-                }
+                // 先に一覧へ戻してから、idから引き直して消す(WelcomeLibraryState.deleteOpenedCollection)。
+                state.deleteOpenedCollection(collection.id, in: collectionStore, recordingOn: dataUndo)
             }
         } message: {
             Text("Book files aren’t deleted.")
@@ -435,24 +429,13 @@ struct CollectionDetailView: View {
     /// 戻るボタンの当たり判定を外へ広げる量(一覧側の見出しの余白 横16・縦8 と同じ)。
     private static let backButtonHitSlop = CGSize(width: 16, height: 8)
 
-    /// 本をコレクションから外す(確認なし。⌘Z で取り消せる ―― DataUndoStack)。
+    /// 本をコレクションから外す(確認なし。⌘Z で取り消せる ―― WelcomeLibraryState.removeItems)。断ったら理由を知らせる。
     private func removeItems(_ ids: [UUID]) {
-        // メニューからの要求は別のウインドウの操作の後に届くことがあるので、idから引き直す。**いま並んでいる本だけ**
-        // (メニューの値を作った後で検索・別のウインドウの操作で隠れた本を外さない。監査 H-1)。
-        let shown = Set(items.map(\.id))
-        let targets = ids.filter(shown.contains).compactMap { collectionStore.item(withID: $0) }
-        // 1 冊も残らなければ鳴らす(押したのに黙って何もしない、にしない。2026-10-04 のレビューの R2-6)。
-        guard !targets.isEmpty else { return UserFeedback.beep() }
-        // フォルダと同期しているコレクションからは、手では外さない(BookCollection.isSynced。ボタンと右クリックは淡色に
-        // してあるが、メニューバーの項目やキーから来たときのために、ここでも断って理由を知らせる)。外す相手があるときだけ
-        // 言う(何も選ばずに Delete を押しただけなら、上で鳴らすだけ)。
-        guard !collection.isSynced else {
-            UserFeedback.beep()
-            appState.postViewerNotice(CollectionStore.syncedRemoveRefusal(collectionName: collection.name, locale: locale))
-            return
+        if let refusal = state.removeItems(
+            ids, shownItemIDs: items.map(\.id), from: collection, in: collectionStore, recordingOn: dataUndo, locale: locale
+        ) {
+            appState.postViewerNotice(refusal)
         }
-        DataUndoStack.removeItems(targets, in: collectionStore, recordingOn: dataUndo)
-        state.clearSelection()
     }
 
     /// 帳簿の下限セル数: 画面内に収まりうるカバーの数(列数 × 見えている行数 + 先読み分)の3倍

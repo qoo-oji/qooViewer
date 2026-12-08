@@ -161,7 +161,7 @@ final class AppPreferences: ObservableObject {
     /// 表示していた本を自動的に開く。すべてのウインドウ・タブを復元するわけではなく、
     /// その1冊だけが対象。復元前に、そのファイルが削除されていないか、前回開いたときから
     /// 中身が変わっていないかを確認し、どちらかに該当する場合は復元しない
-    /// (詳細はContentView.swiftのresolveLastActiveBookURLIfUnchanged参照)。
+    /// (詳細はLastActiveBookStore.resolveIfUnchangedと、AppState.reopenLastActiveBookAtLaunch参照)。
     @Published var launchOpensLastBook: Bool {
         didSet { defaults.set(launchOpensLastBook, forKey: Keys.launchOpensLastBook) }
     }

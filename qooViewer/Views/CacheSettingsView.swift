@@ -142,53 +142,13 @@ struct CacheSettingsView: View {
             Section {
                 // この画面を作った理由そのものが「気づかないうちに数百MB」だったので、
                 // 現在の使用量は設定項目より前に置きたいくらい重要な情報。実際の数字を出す。
-                // ディスクを使うキャッシュは2つ(サムネイル、ページ一覧)で、どちらも同じ形の1行
+                // ディスクを使うキャッシュは3つ(サムネイル、ページ一覧、ファイルブラウザの絵)で、どれも同じ形の1行
                 // 「項目名 / 使用量 + 削除ボタン」にする(書き出し先の「フォルダ」行と同じ、
                 // 値の右にボタンを置く形。BookExportFormatSettingsView.fixedFolderRow参照)。
                 // 説明は常時表示せず、ⓘの吹き出しに置く(SettingsControls.swift冒頭の方針)。
-                SettingRow(
-                    "Thumbnail cache",
-                    help: "Page thumbnails saved on disk, against the maximum size above. Deleting them does not affect your bookmarks or reading history; pages are simply decoded again the next time you need them."
-                ) {
-                    HStack(spacing: 8) {
-                        Text(usedBytesDescription)
-                            .monospacedDigit()
-                        Button("Delete", role: .destructive) {
-                            deleteNow()
-                        }
-                        // 空のときに押せても何も起きない。計測中(nil)は押させない。
-                        .disabled(isDeleting || (usedBytes ?? 0) == 0)
-                    }
-                }
-                // ページ一覧・構造・ページ寸法のキャッシュ(BookPageListCache)。サムネイルと違って
-                // ON/OFFは無い(上限50MB固定で、古いものから自動で削る)が、ユーザーが自分で消せる
-                // 手段と使用量の表示は要る(ユーザー要望: 知らないところでディスクが増えないこと)。
-                // 吹き出しの「50 MB」はBookPageListCache.maxTotalBytesと揃えること。
-                SettingRow(
-                    "Page list cache",
-                    help: "The order, names and image sizes of the pages of books you have opened, so that a book opens without scanning its archive again. Kept under 50 MB, oldest first. Deleting it only means the next open of a book scans it again. Nothing is written for books opened in a private window."
-                ) {
-                    HStack(spacing: 8) {
-                        Text(pageListBytesDescription)
-                            .monospacedDigit()
-                        Button("Delete", role: .destructive) {
-                            deletePageListsNow()
-                        }
-                        .disabled(isDeletingPageLists || (pageListBytes ?? 0) == 0)
-                    }
-                }
-                SettingRow(
-                    "File browser thumbnail cache",
-                    help: "Pictures shown in the file browser's icon view, against the maximum size above. Deleting them does not change any file; the pictures are simply made again the next time a folder is shown."
-                ) {
-                    HStack(spacing: 8) {
-                        Text(Self.sizeDescription(fileBrowserThumbnailBytes, locale: preferences.effectiveLocale))
-                            .monospacedDigit()
-                        Button("Delete", role: .destructive) {
-                            deleteFileBrowserThumbnailsNow()
-                        }
-                        .disabled(isDeletingFileBrowserThumbnails || (fileBrowserThumbnailBytes ?? 0) == 0)
-                    }
+                // 並べるキャッシュは `CacheSettingsEntry` の順(2026-12-08、段 5g ―― 対象を型で 1 か所に書いた)。
+                ForEach(CacheSettingsEntry.allCases, id: \.self) { entry in
+                    diskUsageRow(entry)
                 }
             } header: {
                 Text("Disk Usage")
@@ -279,6 +239,60 @@ struct CacheSettingsView: View {
         }
     }
 
+    /// 「ディスクの使用量」の 1 行(`CacheSettingsEntry` ごと)。
+    @ViewBuilder
+    private func diskUsageRow(_ entry: CacheSettingsEntry) -> some View {
+        switch entry {
+        case .pageThumbnails:
+            SettingRow(
+                "Thumbnail cache",
+                help: "Page thumbnails saved on disk, against the maximum size above. Deleting them does not affect your bookmarks or reading history; pages are simply decoded again the next time you need them."
+            ) {
+                HStack(spacing: 8) {
+                    Text(usedBytesDescription)
+                        .monospacedDigit()
+                    Button("Delete", role: .destructive) {
+                        deleteNow()
+                    }
+                    // 空のときに押せても何も起きない。計測中(nil)は押させない。
+                    .disabled(isDeleting || (usedBytes ?? 0) == 0)
+                }
+            }
+        case .pageLists:
+            // ページ一覧・構造・ページ寸法のキャッシュ(BookPageListCache)。サムネイルと違って
+            // ON/OFFは無い(上限50MB固定で、古いものから自動で削る)が、ユーザーが自分で消せる
+            // 手段と使用量の表示は要る(ユーザー要望: 知らないところでディスクが増えないこと)。
+            // 吹き出しの「50 MB」はBookPageListCache.maxTotalBytesと揃えること。
+            SettingRow(
+                "Page list cache",
+                help: "The order, names and image sizes of the pages of books you have opened, so that a book opens without scanning its archive again. Kept under 50 MB, oldest first. Deleting it only means the next open of a book scans it again. Nothing is written for books opened in a private window."
+            ) {
+                HStack(spacing: 8) {
+                    Text(pageListBytesDescription)
+                        .monospacedDigit()
+                    Button("Delete", role: .destructive) {
+                        deletePageListsNow()
+                    }
+                    .disabled(isDeletingPageLists || (pageListBytes ?? 0) == 0)
+                }
+            }
+        case .fileBrowserThumbnails:
+            SettingRow(
+                "File browser thumbnail cache",
+                help: "Pictures shown in the file browser's icon view, against the maximum size above. Deleting them does not change any file; the pictures are simply made again the next time a folder is shown."
+            ) {
+                HStack(spacing: 8) {
+                    Text(Self.sizeDescription(fileBrowserThumbnailBytes, locale: preferences.effectiveLocale))
+                        .monospacedDigit()
+                    Button("Delete", role: .destructive) {
+                        deleteFileBrowserThumbnailsNow()
+                    }
+                    .disabled(isDeletingFileBrowserThumbnails || (fileBrowserThumbnailBytes ?? 0) == 0)
+                }
+            }
+        }
+    }
+
     private func deleteNow() {
         isDeleting = true
         Task {
@@ -314,4 +328,18 @@ private struct PreviewPreloadToggle: View {
             privateUsesOwnSet: privateUsesOwnSet
         ))
     }
+}
+
+/// 環境設定「キャッシュ」の「ディスクの使用量」に並ぶキャッシュ(2026-12-08、保存データの読み書きの共通化の段 5g ―― 対象を型で 1 か所に書き、
+/// テストで確かめる。台帳 B:E14:キャッシュ、仕様 docs/plans/db-access-spec-2026-12-07.md の表 B の E14)。画面はこの順に行を並べる。
+///
+/// 表 A のキャッシュの区画のうち F6・F5・F7 を並べる。**F8 コレクションの札(`CollectionTileImageStore`)は並べない**(今の画面の形 ――
+/// 仕様の表 B の E14「F8 は対象外」。札は上限での間引きと、コレクション機能が ON のときの起動時の孤児の掃除で減る)。
+enum CacheSettingsEntry: CaseIterable {
+    /// F6 ページのサムネイル(`ThumbnailDiskCache`)。
+    case pageThumbnails
+    /// F5 ページ一覧(`BookPageListCache`)。
+    case pageLists
+    /// F7 ファイルブラウザの絵(`FileBrowserThumbnailDiskCache`)。
+    case fileBrowserThumbnails
 }

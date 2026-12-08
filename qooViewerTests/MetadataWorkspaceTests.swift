@@ -977,9 +977,9 @@ struct MetadataRegistrationTests {
                                          onlyIfUnlocked: true)
         }
         var batches: [[String]] = []
-        let written = await library.metadata.upsertAllInBatches(entries, batchSize: 2) { batch in
+        let written = await library.metadata.upsertAllInBatches(entries, batchSize: 2, didWrite: { batch in
             batches.append(batch.map(\.bookID))
-        }
+        })
         #expect(written == 5)
         #expect(batches.map(\.count) == [2, 2, 1])
         #expect(library.metadata.registeredBookIDs.count == 5)

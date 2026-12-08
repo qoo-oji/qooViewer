@@ -188,7 +188,8 @@ struct BookmarkEditorView: View {
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
     @EnvironmentObject private var preferences: AppPreferences
 
-    @State private var selectedBookID: String?
+    /// 左ペインで選んだ本と、出している削除の確認の相手(付け替えに付いていく ―― BookmarkEditorTargets。2026-12-08、段 5g でここの @State から移した)。
+    @StateObject private var targets = BookmarkEditorTargets()
     /// レイアウトの知らせで進める数(左ペインのレイアウトだけの本の日付の描き直し ―― 2026-12-08、段 5c のレビュー R5c-3。今は行の観測でも描き直されるが、
     /// 保存先を載せ替えた後も描き直すための契機)。
     @State private var layoutRevision = 0
@@ -229,15 +230,6 @@ struct BookmarkEditorView: View {
             set: { pendingBulkRenameBookID = $0?.bookID }
         )
     }
-    /// 4.4節「ブックマークを全削除」の確認ダイアログの対象bookID。
-    @State private var pendingDeleteBookmarksBookID: String?
-    /// 4.4節「レイアウトを全削除」の確認ダイアログの対象bookID。
-    @State private var pendingDeleteLayoutBookID: String?
-    /// ユーザー要望: 左ペインの右クリックメニューにあった「ブックマークを全削除」
-    /// 「レイアウトを全削除」は別々の2項目に見えて分かりづらい・押し間違えやすいとのことで、
-    /// 「ブックマークおよびレイアウトを全削除」の1項目に統合した(右ペインの「一括操作…」
-    /// メニューには、既存の個別2項目に加えてこの統合版も追加した)。この確認ダイアログの対象bookID。
-    @State private var pendingDeleteBookmarksAndLayoutBookID: String?
 
     /// ユーザー要望: 左ペインでファイル名をダブルクリックしたら、その本を開く。
     /// BookmarkDetailPane.editorWindow/openErrorBookNameと同じ役割・同じ仕組み(このView自身も
@@ -485,7 +477,7 @@ struct BookmarkEditorView: View {
     /// (体感の一覧描画のもたつきにつながる)。呼び出し側でrowsを1回だけ計算して渡すことで、
     /// bodyの評価1回につきこの判定自体もO(1)になる(結果は従来と同一)。
     private func effectiveSelectedBookID(in rows: [EditorBookRow]) -> String? {
-        if let selectedBookID, rows.contains(where: { $0.bookID == selectedBookID }) {
+        if let selectedBookID = targets.selectedBookID, rows.contains(where: { $0.bookID == selectedBookID }) {
             return selectedBookID
         }
         if let activeBookID = launchCoordinator.activeRecordableBookAppState?.currentBook?.id,
@@ -540,7 +532,7 @@ struct BookmarkEditorView: View {
                         // 空白部分のクリックなどで選択が外れた場合(nil)は、直前の選択を
                         // 保持したままにする(右ペインの表示が消えてしまうのを避けるため)。
                         guard let newValue else { return }
-                        selectedBookID = newValue
+                        targets.selectedBookID = newValue
                     }
                 )) {
                     ForEach(rows) { row in
@@ -640,7 +632,7 @@ struct BookmarkEditorView: View {
                             )
                             Divider()
                             Button("Delete All Bookmarks and Layouts…", role: .destructive) {
-                                pendingDeleteBookmarksAndLayoutBookID = row.bookID
+                                targets.pendingDeleteBookmarksAndLayoutBookID = row.bookID
                             }
                             .disabled(row.bookmarkCount == 0 && !row.hasLayoutData)
                         }
@@ -805,8 +797,8 @@ struct BookmarkEditorView: View {
                     // フォールバック(絞り込み・削除で選んでいた本が一覧から消えた)でハイライトを差し替えたら、選択そのものも
                     // そちらへ書き換える(2026-10-04、監査 BE-3。§1-1 の方針 (4))。以前は表示だけを差し替えたので、絞り込みを戻すと
                     // 選択が見えていなかった本へ飛び戻り、右ペインもそちらへ替わった。未選択(nil = 今の本に付いていく)はそのまま。
-                    if selectedBookID != nil, let newValue, selectedBookID != newValue {
-                        selectedBookID = newValue
+                    if targets.selectedBookID != nil, let newValue, targets.selectedBookID != newValue {
+                        targets.selectedBookID = newValue
                     }
                     // selectedBookIDがapplyInitialFocusなどで書き換わり、結果としてこの一覧の
                     // 選択行(ハイライト)が変わったときに、その行までスクロールする
@@ -838,9 +830,9 @@ struct BookmarkEditorView: View {
                         renamingBookmark: $renamingBookmark,
                         renameText: $renameText,
                         pendingBulkRenameBookID: $pendingBulkRenameBookID,
-                        pendingDeleteBookmarksBookID: $pendingDeleteBookmarksBookID,
-                        pendingDeleteLayoutBookID: $pendingDeleteLayoutBookID,
-                        pendingDeleteBookmarksAndLayoutBookID: $pendingDeleteBookmarksAndLayoutBookID
+                        pendingDeleteBookmarksBookID: $targets.pendingDeleteBookmarksBookID,
+                        pendingDeleteLayoutBookID: $targets.pendingDeleteLayoutBookID,
+                        pendingDeleteBookmarksAndLayoutBookID: $targets.pendingDeleteBookmarksAndLayoutBookID
                     )
                     // bookIDだけでなくinitialFocusGenerationも識別子に含める理由は
                     // initialFocusGenerationのコメント参照(右ペインのpageFilter初期値が
@@ -904,16 +896,13 @@ struct BookmarkEditorView: View {
             .alert(
                 "Delete All Bookmarks?",
                 isPresented: Binding(
-                    get: { pendingDeleteBookmarksBookID != nil },
-                    set: { isPresented in if !isPresented { pendingDeleteBookmarksBookID = nil } }
+                    get: { targets.pendingDeleteBookmarksBookID != nil },
+                    set: { isPresented in if !isPresented { targets.pendingDeleteBookmarksBookID = nil } }
                 )
             ) {
-                Button("Cancel", role: .cancel) { pendingDeleteBookmarksBookID = nil }
+                Button("Cancel", role: .cancel) { targets.pendingDeleteBookmarksBookID = nil }
                 Button("Delete", role: .destructive) {
-                    if let bookID = pendingDeleteBookmarksBookID, stillListed(bookID) {
-                        DataUndoStack.deleteAllBookmarks(forBookID: bookID, in: bookmarkStore, recordingOn: dataUndo)
-                    }
-                    pendingDeleteBookmarksBookID = nil
+                    targets.confirmDeleteBookmarks(isListed: stillListed, bookmarkStore: bookmarkStore, recordingOn: dataUndo)
                     // 全削除の結果、左ペインの絞り込みが「ブックマークあり」「レイアウトあり」の
                     // いずれかのままだと、編集中だった本が一覧から消えて選択・編集できなくなる
                     // ことがある(ユーザー要望)。「すべて」に戻すことで常に編集中の本が
@@ -922,54 +911,47 @@ struct BookmarkEditorView: View {
                 }
             } message: {
                 // 取り消せるようになった(2026-09-27、監査 34)。「ブックマークとレイアウトをすべて削除」はレイアウトを戻せないので取り消せないまま。
-                Text("This deletes every bookmark in this book. You can undo this with Edit ▸ Undo.")
+                Text(verbatim: BookmarkEditorTargets.deleteBookmarksMessage(locale: preferences.effectiveLocale))
             }
             // 4.4節「レイアウトを全削除」の確認。
             .alert(
                 "Delete All Layout Info?",
                 isPresented: Binding(
-                    get: { pendingDeleteLayoutBookID != nil },
-                    set: { isPresented in if !isPresented { pendingDeleteLayoutBookID = nil } }
+                    get: { targets.pendingDeleteLayoutBookID != nil },
+                    set: { isPresented in if !isPresented { targets.pendingDeleteLayoutBookID = nil } }
                 )
             ) {
-                Button("Cancel", role: .cancel) { pendingDeleteLayoutBookID = nil }
+                Button("Cancel", role: .cancel) { targets.pendingDeleteLayoutBookID = nil }
                 Button("Delete", role: .destructive) {
-                    if let bookID = pendingDeleteLayoutBookID, stillListed(bookID) {
-                        // 確認文が言うとおり狭義のレイアウトだけ(コレクション表紙・切り出し位置・書き出し用のカバーは残す。
-                        // 2026-10-04 の監査 BE-2 まで行ごと消していた。名前の付いた消し方は本ごとの保存データの窓口 ―― BookSavedData、段 4)。
-                        bookSavedData.deleteLayout(forBookID: bookID)
-                    }
-                    pendingDeleteLayoutBookID = nil
+                    // 確認文が言うとおり狭義のレイアウトだけ(BookmarkEditorTargets.confirmDeleteLayout)。
+                    targets.confirmDeleteLayout(isListed: stillListed, savedData: bookSavedData)
                     // 上のブックマーク全削除と同じ理由(ユーザー要望)。
                     bookFilter = .all
                 }
             } message: {
-                Text("This permanently deletes every layout setting (reading direction, page order, single/spread page settings, image rotation) in this book. This cannot be undone.")
+                Text(verbatim: BookmarkEditorTargets.deleteLayoutMessage(locale: preferences.effectiveLocale))
             }
             // ユーザー要望「ブックマークおよびレイアウトを全削除」の確認。左ペインの
             // 右クリックメニュー、右ペインの「一括操作…」メニューの両方から呼ばれる
-            // (pendingDeleteBookmarksAndLayoutBookIDのコメント参照)。実行内容は、上の
+            // (BookmarkEditorTargets.pendingDeleteBookmarksAndLayoutBookID のコメント参照)。実行内容は、上の
             // 「ブックマークを全削除」「レイアウトを全削除」それぞれの削除ロジックを
             // そのまま両方呼ぶだけ(新しい削除ロジック自体は追加していない)。
             .alert(
                 "Delete All Bookmarks and Layouts?",
                 isPresented: Binding(
-                    get: { pendingDeleteBookmarksAndLayoutBookID != nil },
-                    set: { isPresented in if !isPresented { pendingDeleteBookmarksAndLayoutBookID = nil } }
+                    get: { targets.pendingDeleteBookmarksAndLayoutBookID != nil },
+                    set: { isPresented in if !isPresented { targets.pendingDeleteBookmarksAndLayoutBookID = nil } }
                 )
             ) {
-                Button("Cancel", role: .cancel) { pendingDeleteBookmarksAndLayoutBookID = nil }
+                Button("Cancel", role: .cancel) { targets.pendingDeleteBookmarksAndLayoutBookID = nil }
                 Button("Delete", role: .destructive) {
-                    if let bookID = pendingDeleteBookmarksAndLayoutBookID, stillListed(bookID) {
-                        // レイアウトは上の「レイアウトをすべて削除」と同じ範囲(監査 BE-2。BookSavedData)。
-                        bookSavedData.deleteBookmarksAndLayout(forBookID: bookID)
-                    }
-                    pendingDeleteBookmarksAndLayoutBookID = nil
+                    // レイアウトは上の「レイアウトをすべて削除」と同じ範囲(BookmarkEditorTargets.confirmDeleteBookmarksAndLayout)。
+                    targets.confirmDeleteBookmarksAndLayout(isListed: stillListed, savedData: bookSavedData)
                     // 上のブックマーク全削除・レイアウト全削除と同じ理由(ユーザー要望)。
                     bookFilter = .all
                 }
             } message: {
-                Text("This permanently deletes every bookmark and every layout setting (reading direction, page order, single/spread page settings, image rotation) in this book. This cannot be undone.")
+                Text(verbatim: BookmarkEditorTargets.deleteBookmarksAndLayoutMessage(locale: preferences.effectiveLocale))
             }
             // 4.4節「一括リネーム」(5節)。以前は独立したWindowシーンを開き、対象のbookIDは
             // launchCoordinator経由で渡していたが、常にこのウインドウの中の操作から開くもの
@@ -1013,26 +995,15 @@ struct BookmarkEditorView: View {
                 Text(RecentFilesStore.OpenFailure.timedOut.message(name: openTimedOutBookName ?? "", locale: preferences.effectiveLocale))
             }
             .pendingBookOpenIndicator(pendingOpen)
-            // 編集中の本が付け替えられた(改名・移動・自動リネーム・アプリの外での移動を見つけた付け替え)。選択と出している確認の
-            // 相手を新しい bookID へ移す(2026-10-04 の監査 BE-7。BookRelocationNotice)。以前は選択が古いパスのまま行を失い、今の本か
-            // 先頭の本へ飛んだ。「ブックマークをすべて削除?」を出していれば「削除」で何も消さずに閉じた。一括リネームのシートは自分で
-            // 付いていく(BulkRenameBookmarksSheet.movedBookID ―― ここで書き換えると `.sheet(item:)` が出し直しになる)。
+            // 編集中の本が付け替えられたら、選択と出している確認の相手を新しい bookID へ移す ―― `BookmarkEditorTargets` が自分で受ける
+            // (2026-10-04 の監査 BE-7。2026-12-08、段 5g でここの onReceive から移した)。
             .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in
                 layoutRevision &+= 1
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .booksDidRelocate)) { note in
-                guard let notice = BookRelocationNotice(note) else { return }
-                if let id = selectedBookID { selectedBookID = notice.current(id) }
-                if let id = pendingDeleteBookmarksBookID { pendingDeleteBookmarksBookID = notice.current(id) }
-                if let id = pendingDeleteLayoutBookID { pendingDeleteLayoutBookID = notice.current(id) }
-                if let id = pendingDeleteBookmarksAndLayoutBookID {
-                    pendingDeleteBookmarksAndLayoutBookID = notice.current(id)
-                }
             }
             #if DEBUG
             // 制御口(実機で、選んだ本が付け替えに付いていくかを読む・選ぶ。2026-12-07、網羅表 B8)。読むのは選択の bookID だけ。
             .onAppear {
-                let selection = $selectedBookID
+                let selection = $targets.selectedBookID
                 DebugScrollProbes.registerReader("bookmarkEditor", in: debugActions) {
                     ["selectedBookID": selection.wrappedValue ?? NSNull()]
                 }
@@ -1106,7 +1077,7 @@ struct BookmarkEditorView: View {
             // 以前別の本を選んでいた場合はそのまま残ってしまっていた。呼び出しのたびに、今
             // 読んでいる本へ選択を明示的に合わせ直す(mergedRowsはactiveRecordableBookAppStateの本を
             // 常に含めるため、フィルタが.hasBookmarks/.hasLayoutのどちらであっても行は必ず存在する)。
-            selectedBookID = activeBookID
+            targets.selectedBookID = activeBookID
         } else {
             switch focus {
             case .bookmarks:
@@ -2166,7 +2137,7 @@ private struct BookmarkDetailPane: View {
                 .disabled(!layoutStore.layoutBookIDs.contains(bookID))
 
                 // ユーザー要望: 左ペインの右クリックメニューに追加した「ブックマークおよび
-                // レイアウトを全削除」(pendingDeleteBookmarksAndLayoutBookIDのコメント参照)を、
+                // レイアウトを全削除」(BookmarkEditorTargets.pendingDeleteBookmarksAndLayoutBookID のコメント参照)を、
                 // こちらの「一括操作…」メニューにも追加してほしいとのことで追加した。
                 // 上の個別2項目(ブックマークのみ/レイアウトのみを削除)はそのまま残している。
                 Button("Delete All Bookmarks and Layouts…", role: .destructive) {
