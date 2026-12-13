@@ -826,6 +826,11 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   implementation and maintenance cost: it absorbs the existing handling into one place without changing what the user sees and
   without inventing new behaviour, states or features; if the result needs more entry points, states or rules a next feature must
   know than before, stop and rethink the shape.
+- **Hand subagents mechanical work only** (2026-12-13, user decision). Extraction, counting and format checks whose results can be
+  checked mechanically may go to an agent; anything that needs judgment (classifying, judging rows, design, accepting or rejecting
+  review findings, guessing causes) Claude investigates and confirms itself. The request states `機械的な作業:` and `確かめ方:` (how
+  Claude will check what comes back), and the result is checked before it is used; a failed hand-off is never re-sent in the same
+  form. The flow gate (`~/.claude/hooks/qoo_flow.py`, `guard_agent`) refuses Agent calls without those two lines.
 - **Never build something whose review cannot converge** (2026-12-07/08, user decision; PR #5's review went past ten rounds). The
   causes were the implementation, not the lack of a table: new behaviour invented inside a refactor, rare-case branches added per
   finding, several entry points that invited bypasses, and one 39-commit PR. Keep such work in small stages, add no behaviour,
