@@ -47,8 +47,8 @@ final class BookRecordRelocator {
             //   `returnedFromTrash` で保存データも戻る。以前はここで一式(コレクションの所属・ブックマーク・ロック)を消していて、
             //   フォルダを置き換えると配下の全冊のデータが戻らなかった。
             // - ゴミ箱へ行かなかった(ゴミ箱の無い場所ですぐに消した・隠し項目として残した)ものだけ、ここで消す。
-            let trashed = Set(change.replacedIntoTrash.map { MountTable.normalized($0.from.path) })
-            self.eraseReplaced(change.replaced.filter { !trashed.contains(MountTable.normalized($0.path)) })
+            let trashed = Set(change.replacedIntoTrash.map { PlaceKey($0.from) })
+            self.eraseReplaced(change.replaced.filter { !trashed.contains(PlaceKey($0)) })
             // 置き換えられた本が先にゴミ箱へ出て、そこへ移してきた本が入る(起きた順につなぐ。FileSystemChange.relocatedPath)。
             let relocations = change.replacedIntoTrash + change.relocations + change.returnedFromTrash
             guard !relocations.isEmpty else { return }
@@ -102,11 +102,8 @@ final class BookRecordRelocator {
     private func eraseReplaced(_ replaced: [URL]) {
         guard !replaced.isEmpty, let collectionStore, let bookmarkStore, let layoutStore, let metadataStore
         else { return }
-        let paths = replaced.map { MountTable.normalized($0.path) }
-        let targets = knownBookIDs().filter { bookID in
-            let path = MountTable.normalized(bookID)
-            return paths.contains { MountTable.path(path, isAtOrUnder: $0) }
-        }
+        let replacedKeys = Set(replaced.map { PlaceKey($0) })
+        let targets = knownBookIDs().filter { PlaceKey(path: $0).isAtOrUnder(anyOf: replacedKeys) }
         guard !targets.isEmpty else { return }
         BookSavedDataEraser(
             collectionStore: collectionStore, bookmarkStore: bookmarkStore,

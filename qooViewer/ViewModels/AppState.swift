@@ -1125,7 +1125,7 @@ final class AppState: ObservableObject {
 
     /// 開く要求に入っている一時コピーを引き受け、読み込み中として控える(`ownedTemporaryCopies` のコメント)。前の要求の分は控えから外れる。
     private func adoptTemporaryCopies(of request: BookOpenRequest) {
-        let copies = Set(request.urls.filter(MangaBook.isTemporaryCopy).map { MountTable.normalized($0.path) })
+        let copies = Set(request.urls.filter(MangaBook.isTemporaryCopy).map(TemporaryCopyRegistry.key))
         openingTemporaryCopies = copies
         for copy in copies where !ownedTemporaryCopies.contains(copy) {
             if temporaryCopies.adopt(copy) { ownedTemporaryCopies.insert(copy) }
@@ -1138,7 +1138,7 @@ final class AppState: ObservableObject {
         guard !ownedTemporaryCopies.isEmpty else { return }
         var inUse = openingTemporaryCopies
         for url in [currentBook?.sourceURL, lastOpenedBook?.sourceURL].compactMap(\.self) {
-            inUse.insert(MountTable.normalized(url.path))
+            inUse.insert(TemporaryCopyRegistry.key(url))
         }
         let unused = ownedTemporaryCopies.subtracting(inUse)
         guard !unused.isEmpty else { return }
@@ -1478,7 +1478,7 @@ final class AppState: ObservableObject {
                     // 棚を読み替えた先がシークレットフォルダの本なら、この窓では開かずにシークレットウインドウへ回す(上の早期 return は
                     // 棚のフォルダのパスで見るので、棚の外にシークレットフォルダの本だけがある形はここで分かる)。下の「別のウインドウで
                     // 開いていた」より先に見る(関数の頭と同じ順 ―― 回すかどうかが先で、同じ本の窓探しは回した先がする)。
-                    if MountTable.normalized(target.path) != MountTable.normalized(url.path), let self, !Task.isCancelled,
+                    if PlaceKey(target) != PlaceKey(url), let self, !Task.isCancelled,
                        self.redirectShelfBookIfNeeded(target, shelfRequest: request, sequence: request.sequence, step: step,
                                                       beforeOpen: beforeOpen, token: token) {
                         return
@@ -1486,7 +1486,7 @@ final class AppState: ObservableObject {
                     // 棚を先頭の本に読み替えたら、その本が別のウインドウで開いていないかをもう一度見る(2026-09-22 の監査。
                     // 上の判定は読み替える前のパス ―― 棚のフォルダ ―― で見るので、同じ本が 2 つのウインドウで開き、
                     // 読書位置を取り合った)。開いていれば、そのウインドウを前へ出して読み込みをやめる。
-                    if reusesExistingWindow, MountTable.normalized(target.path) != MountTable.normalized(url.path),
+                    if reusesExistingWindow, PlaceKey(target) != PlaceKey(url),
                        let self, !Task.isCancelled, self.openToken == token,
                        let existingAppState = self.launchCoordinator?.openAppState(forBookAt: target, isPrivate: isPrivate),
                        existingAppState !== self, let existingWindow = existingAppState.hostWindow {

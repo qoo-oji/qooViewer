@@ -253,7 +253,7 @@ struct FileBrowserGoToFolderSheet: View {
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory), isDirectory.boolValue
                 else { return nil }
-                return FileBrowserListing.onDiskSpelling(of: target)
+                return ItemFacts.onDiskSpelling(target)
             }
             isChecking = false
             // 確かめている間に「キャンセル」された・シートが消えたら移動しない(2026-10-04 の監査 FBU-6。以前は取り消しも

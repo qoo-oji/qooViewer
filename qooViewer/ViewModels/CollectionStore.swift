@@ -1358,7 +1358,7 @@ final class CollectionStore: ObservableObject {
             guard let reached = FileBrowserLinkResolver.followSymbolicLinksAsFarAsAllowed(url, mayRead: { !isRemote($0) })
             else { return AutoFolder(url: url) }
             // 共有の上は綴りを読みに行かない(上の型コメント)。
-            return AutoFolder(url: isRemote(reached) ? reached : FileBrowserListing.onDiskSpelling(of: reached))
+            return AutoFolder(url: isRemote(reached) ? reached : ItemFacts.onDiskSpelling(reached))
         }
 
         /// 実体のパスにする(`FileIO` の上で確かめる)。

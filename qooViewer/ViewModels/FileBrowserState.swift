@@ -729,7 +729,7 @@ final class FileBrowserState: ObservableObject {
     private var scrollSerial = 0
     private var watcher: FolderChangeWatcher?
     /// 見張っているフォルダを FSEvents が知らせてくる書き方で(`watchedFolderSpellings`)。
-    private var watchedFolderIDs: Set<String> = []
+    private var watchedFolderIDs: Set<PlaceKey> = []
     /// 読み込みの最中に FSEvents が変更を知らせた。読み終えたらもう一度読む(`handleChangedPaths` のコメント)。
     private var needsReloadAfterLoad = false
     private var preferenceObservation: AnyCancellable?
@@ -1617,24 +1617,24 @@ final class FileBrowserState: ObservableObject {
     }
 
     /// FSEvents の知らせが、そのフォルダの一覧の読み直しを要るものか(`handleChangedPaths` のコメント)。
-    nonisolated static func eventsRequireReload(_ events: [FolderChangeWatcher.Event], ofFolderSpelledAs spellings: Set<String>) -> Bool {
+    nonisolated static func eventsRequireReload(_ events: [FolderChangeWatcher.Event], ofFolderSpelledAs spellings: Set<PlaceKey>) -> Bool {
         guard !spellings.isEmpty else { return false }
         return events.contains { event in
-            let path = MountTable.normalized(pathOutsideDataVolume(event.path))
-            let parent = (path as NSString).deletingLastPathComponent
-            if spellings.contains(path) || spellings.contains(parent) { return true }
-            if event.isStructuralChange, spellings.contains((parent as NSString).deletingLastPathComponent) { return true }
+            let key = PlaceKey(path: event.path)
+            let parent = key.parent
+            if spellings.contains(key) || spellings.contains(parent) { return true }
+            if event.isStructuralChange, spellings.contains(parent.parent) { return true }
             guard event.mustScanSubdirectories else { return false }
-            return spellings.contains { MountTable.path($0, isAtOrUnder: path) || MountTable.path(path, isAtOrUnder: $0) }
+            return spellings.contains { $0.isAtOrUnder(key) || key.isAtOrUnder($0) }
         }
     }
 
     /// FSEvents が知らせたパスのどれかが、そのフォルダ自身か直下の項目か(`spellings` は `watchedFolderSpellings`)。
-    nonisolated static func changedPaths(_ paths: [String], touchFolderSpelledAs spellings: Set<String>) -> Bool {
+    nonisolated static func changedPaths(_ paths: [String], touchFolderSpelledAs spellings: Set<PlaceKey>) -> Bool {
         guard !spellings.isEmpty else { return false }
         return paths.contains { raw in
-            let path = MountTable.normalized(pathOutsideDataVolume(raw))
-            return spellings.contains(path) || spellings.contains((path as NSString).deletingLastPathComponent)
+            let key = PlaceKey(path: raw)
+            return spellings.contains(key) || spellings.contains(key.parent)
         }
     }
 
@@ -1647,20 +1647,14 @@ final class FileBrowserState: ObservableObject {
         return String(path.dropFirst(dataVolumePrefix.count))
     }
 
-    /// FSEvents はリンクを解いた実際のパスで知らせる(`/var/…` は `/private/var/…`)。表示中のフォルダを両方の書き方で持つ。
+    /// FSEvents はリンクを解いた実際のパスで知らせる(`/var/…` は `/private/var/…`)。表示中のフォルダを、書いたままの鍵と
+    /// リンクを解いた鍵の両方で持つ(`/private` の有無・データ側の頭の違いは場所の鍵が同じとみなす)。
     /// ブロッキングしうる問い合わせ(リンクの解決)をするので、ネットワーク上のフォルダには使わない(そもそも見張らない)。
     /// メインからは `resolvingLinks: false`(文字列だけで作れる書き方)で呼び、リンクを解いた書き方は `FileIO` の上で求める
     /// (`updateWatcher`。2026-10-11 の規約監査)。
-    nonisolated static func watchedFolderSpellings(of folder: URL, resolvingLinks: Bool = true) -> Set<String> {
-        let path = MountTable.normalized(folder.path)
-        var spellings: Set<String> = [path]
-        let resolved = resolvingLinks ? MountTable.normalized(folder.resolvingSymlinksInPath().path) : path
-        spellings.insert(resolved)
-        // resolvingSymlinksInPath は頭の /private を外す(MountTable.normalized のコメント)ので、付けた形も足す。
-        for candidate in [path, resolved] {
-            let isUnderPrivateLink = ["/var", "/tmp", "/etc"].contains { MountTable.path(candidate, isAtOrUnder: $0) }
-            if isUnderPrivateLink { spellings.insert("/private" + candidate) }
-        }
+    nonisolated static func watchedFolderSpellings(of folder: URL, resolvingLinks: Bool = true) -> Set<PlaceKey> {
+        var spellings: Set<PlaceKey> = [PlaceKey(folder)]
+        if resolvingLinks { spellings.insert(PlaceKey(ItemFacts.resolvingLinks(folder).reached)) }
         return spellings
     }
 

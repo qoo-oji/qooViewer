@@ -42,12 +42,24 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
     /// 2 乗にならないように。`MountTable.path(_:isAtOrUnderAnyOf:)` と同じ作り)。
     func isAtOrUnder(anyOf ancestors: Set<PlaceKey>) -> Bool {
         guard !ancestors.isEmpty else { return false }
+        return selfAndAncestors.contains { ancestors.contains($0) }
+    }
+
+    /// 親の鍵("/" の親は "/"、相対パスの鍵は自分)。
+    var parent: PlaceKey {
+        guard value != "/", let slash = value.lastIndex(of: "/") else { return self }
+        return PlaceKey(value: slash == value.startIndex ? "/" : String(value[..<slash]))
+    }
+
+    /// この鍵と、その祖先の鍵(深い方から "/" まで)。相対パスの鍵は自分だけ。
+    var selfAndAncestors: [PlaceKey] {
+        var keys = [self]
         var current = value
-        while true {
-            if ancestors.contains(PlaceKey(value: current)) { return true }
-            guard current != "/", let slash = current.lastIndex(of: "/") else { return false }
+        while current != "/", let slash = current.lastIndex(of: "/") {
             current = slash == current.startIndex ? "/" : String(current[..<slash])
+            keys.append(PlaceKey(value: current))
         }
+        return keys
     }
 
     private init(value: String) { self.value = value }

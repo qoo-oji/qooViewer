@@ -190,7 +190,7 @@ nonisolated struct BookExistenceProbe: Sendable {
     static func isSamePlace(recorded: String, resolved: URL) -> Bool {
         let resolvedKey = PlaceKey(resolved)
         if PlaceKey(path: recorded) == resolvedKey { return true }
-        return PlaceKey(URL(fileURLWithPath: recorded).resolvingSymlinksInPath()) == resolvedKey
+        return PlaceKey(ItemFacts.resolvingLinks(URL(filePath: recorded)).reached) == resolvedKey
     }
 
     // パスの比べ方(`/private` の有無と Unicode の正規化。standardizedFileURL の `/private` は実在に左右される)は、共通部品の

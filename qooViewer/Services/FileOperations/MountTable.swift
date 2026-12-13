@@ -33,9 +33,14 @@ nonisolated struct MountTable: Sendable {
     }
 
     let entries: [Entry]
+    /// `entries` のマウント先の場所の鍵(同じ並び)。パスとマウント先は鍵で比べる(同定の共通部品の窓口 A。`/private/tmp/…` に
+    /// 付けたボリュームの上のパスを `/tmp/…` と書いても、データ側の頭の付いた綴りでも、同じマウントに当たる。2026-12-13 までは
+    /// 文字列の包含で比べていた)。
+    private let mountKeys: [PlaceKey]
 
     init(entries: [Entry]) {
         self.entries = entries
+        mountKeys = entries.map { PlaceKey(path: $0.mountPoint) }
     }
 
     /// いまのマウント表を写し取る。**ファイルシステムには触れない**(メインアクターから呼んでよい)。
@@ -67,14 +72,15 @@ nonisolated struct MountTable: Sendable {
     /// - Note: 外れたボリューム上のパスは `/` まで後退する(`/` は常にある)。「そのボリュームが
     ///   まだあるか」はこれで判定せず、`isOnAnUnmountedVolume` を使う。
     func entry(containing path: String) -> Entry? {
-        let target = Self.normalized(path)
-        var best: Entry?
-        for entry in entries where Self.path(target, isAtOrUnder: entry.mountPoint) {
-            if best == nil || entry.mountPoint.count > best!.mountPoint.count {
-                best = entry
+        let target = PlaceKey(path: path)
+        var best: (entry: Entry, depth: Int)?
+        for (entry, key) in zip(entries, mountKeys) where target.isAtOrUnder(key) {
+            let depth = key.value.count
+            if best == nil || depth > best!.depth {
+                best = (entry, depth)
             }
         }
-        return best
+        return best?.entry
     }
 
     func entry(containing url: URL) -> Entry? {
@@ -107,8 +113,14 @@ nonisolated struct MountTable: Sendable {
 
     /// そのマウント先がいま存在するか。
     func isMounted(_ mountPoint: String) -> Bool {
-        let target = Self.normalized(mountPoint)
-        return entries.contains { $0.mountPoint == target }
+        let target = PlaceKey(path: mountPoint)
+        return mountKeys.contains(target)
+    }
+
+    /// `path` がマウント先そのものか、配下にマウント先を含むか(文字列だけ。鍵で比べる)。
+    func containsMountPoint(atOrUnder path: String) -> Bool {
+        let target = PlaceKey(path: path)
+        return mountKeys.contains { $0.isAtOrUnder(target) }
     }
 
     /// `url` がいま繋がっていないボリューム上を指しているか。

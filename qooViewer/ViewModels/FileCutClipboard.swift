@@ -59,22 +59,15 @@ final class FileCutClipboard: ObservableObject {
     /// コピー」として古いパスで断る(Finder と同じ)。ペーストボードを書き直す案は、アプリが勝手に利用者のペーストボードを変えるので採らない。
     ///
     /// 記憶のパスは `standardizedFileURL` の書き方(カットした時点で実在するので、頭の `/private` が外れて `/var/…`)、知らせのパスは
-    /// 一覧が返す実体の書き方(`/private/var/…`)なので、`/private` の付いた形でも比べる(サンドボックス無しの CI で、一時フォルダの
-    /// 中のリネームが記憶を下ろさなかった。2026-10-04)。
+    /// 一覧が返す実体の書き方(`/private/var/…`)なので、場所の鍵(`PlaceKey`)で比べる(サンドボックス無しの CI で、一時フォルダの
+    /// 中のリネームが記憶を下ろさなかった。2026-10-04。2026-12-13 までは `/private` を付けた綴りの一覧を自前で作っていた)。
     func forget(displacedBy change: FileSystemChange) {
         guard !paths.isEmpty else { return }
         // `displaces` は呼ぶたびに組を全部なめるので、移った元・消えた項目の集合を 1 度だけ作って祖先を引く(結果は同じ。2026-10-05 の
         // 効率の監査 A3)。
         let displaced = change.displacedPathSet
-        guard paths.contains(where: { path in
-            Self.spellings(of: path).contains { FileSystemChange.mayAffect($0, displaced: displaced) }
-        }) else { return }
+        guard paths.contains(where: { FileSystemChange.mayAffect($0, displaced: displaced) }) else { return }
         clear()
     }
 
-    /// `path` と、それが `/private` へのリンクの下(`/var`・`/tmp`・`/etc`)なら `/private` を付けた形。
-    private static func spellings(of path: String) -> [String] {
-        let isUnderPrivateLink = ["/var", "/tmp", "/etc"].contains { MountTable.path(path, isAtOrUnder: $0) }
-        return isUnderPrivateLink ? [path, "/private" + path] : [path]
-    }
 }

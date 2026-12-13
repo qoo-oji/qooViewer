@@ -161,8 +161,7 @@ struct MangaBook: Identifiable, Hashable {
     /// `url` が一時フォルダに書き出した入れ子の書庫(またはその中)か。本が出来上がる前(開く要求の URL)にも使う
     /// (`AppState.open` のページ一覧キャッシュの判定)。
     static func isTemporaryCopy(_ url: URL) -> Bool {
-        MountTable.path(MountTable.normalized(url.path),
-                        isAtOrUnder: MountTable.normalized(TemporaryFileStore.sessionDirectory.path))
+        PlaceKey(url).isAtOrUnder(PlaceKey(TemporaryFileStore.sessionDirectory))
     }
 
     /// シークレットフォルダ(`SecretFolderStore`)の中の本か。**開いた時点の値**で、`AppState.open` が読み込んだ直後に入れる

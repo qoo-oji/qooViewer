@@ -7,10 +7,8 @@ import Testing
 /// パスをディスク上の書き方に直すこと(`FileBrowserListing.onDiskSpelling`)。2026-10-10、「サブフォルダを右と同じ順に並べる」の
 /// 左右のずれの残っていた穴。
 struct FileBrowserTreeWatchPlanTests {
-    private func root(_ row: String, resolved: String, others: Set<String> = []) -> FileBrowserTreeWatchPlan.RootSpellings {
-        FileBrowserTreeWatchPlan.RootSpellings(
-            rowPath: row, resolvedPath: resolved, otherSpellings: others.union(resolved == row ? [] : [resolved])
-        )
+    private func root(_ row: String, resolved: String) -> FileBrowserTreeWatchPlan.RootSpellings {
+        FileBrowserTreeWatchPlan.RootSpellings(rowPath: row, resolvedPath: resolved)
     }
 
     @Test("記号リンクを含む根の下の行へ、リンクを解いた知らせのパスを読み替えて当てる(同じ実体を別の根でも出していれば両方)")
@@ -43,7 +41,7 @@ struct FileBrowserTreeWatchPlanTests {
         #expect(plan.rowPaths(forEventPath: "/vol-b/x/y/z") == ["/vol-b/x/y/z", "/vol-a/link/x/y/z"])
     }
 
-    @Test("根の書き方は、リンクを解いたパスと /private の付いた形を持つ(ディスクで調べる)")
+    @Test("根の書き方は、リンクを解いたパスを持つ(ディスクで調べる)。/private の有無は場所の鍵が同じとみなす")
     func rootSpellingsResolveLinksOnDisk() throws {
         let temporary = try TemporaryDirectory("tree-watch-spellings")
         let real = try temporary.directory("real/Shelf")
@@ -54,7 +52,6 @@ struct FileBrowserTreeWatchPlanTests {
         let realPath = FileBrowserState.id(for: real)
         #expect(MountTable.normalized(URL(filePath: spellings.resolvedPath).resolvingSymlinksInPath().path)
             == MountTable.normalized(URL(filePath: realPath).resolvingSymlinksInPath().path))
-        #expect(!spellings.otherSpellings.contains(rowPath))
         // 知らせは実体のパス(`/private` 付きのことがある)で来る。どちらの書き方でも行へ読み替えられる。
         let plan = FileBrowserTreeWatchPlan.make(rows: [rowPath], roots: [spellings])
         #expect(plan.rowPaths(forEventPath: realPath + "/Alpha").contains(rowPath + "/Alpha"))
@@ -136,20 +133,20 @@ struct FileBrowserTreeWatchPlanTests {
         let typed = temporary.url.appendingPathComponent("mixedcase/\("がぎ".precomposedStringWithCanonicalMapping)", isDirectory: true)
         // 大小文字を区別するボリュームでは打ったパスが無い(このテストの前提が成り立たない)。
         guard FileManager.default.fileExists(atPath: typed.path) else { return }
-        #expect(FileBrowserListing.onDiskSpelling(of: typed).path == actual.path)
-        #expect(Array(FileBrowserListing.onDiskSpelling(of: typed).lastPathComponent.unicodeScalars)
+        #expect(ItemFacts.onDiskSpelling(typed).path == actual.path)
+        #expect(Array(ItemFacts.onDiskSpelling(typed).lastPathComponent.unicodeScalars)
             == Array(decomposed.unicodeScalars))
 
         let throughLink = temporary.url.appendingPathComponent("lnk/\(decomposed)", isDirectory: true)
-        #expect(FileBrowserListing.onDiskSpelling(of: throughLink).path
+        #expect(ItemFacts.onDiskSpelling(throughLink).path
             == temporary.url.appendingPathComponent("Lnk/\(decomposed)").path)
 
         // 大小文字・正規化のほかは書き方を変えない。`standardizedFileURL` を通すと実在するパスの頭の `/private` が外れた
         // (CI で発覚。サンドボックスの中の作業フォルダは `/private` を含まないので、手元では上の検査だけでは素通りした)。
-        #expect(FileBrowserListing.onDiskSpelling(of: URL(filePath: "/private/var", directoryHint: .isDirectory)).path == "/private/var")
+        #expect(ItemFacts.onDiskSpelling(URL(filePath: "/private/var", directoryHint: .isDirectory)).path == "/private/var")
 
         let missing = temporary.url.appendingPathComponent("mixedcase/NoSuchFolder", isDirectory: true)
-        #expect(FileBrowserListing.onDiskSpelling(of: missing).path
+        #expect(ItemFacts.onDiskSpelling(missing).path
             == temporary.url.appendingPathComponent("MixedCase/NoSuchFolder").path)
     }
 }

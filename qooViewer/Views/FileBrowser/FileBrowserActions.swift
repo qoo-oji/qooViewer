@@ -837,8 +837,7 @@ extension FileBrowserActions {
     /// ツリーのホームの行か(根の行で、項目が実際のホーム)。パスの文字列だけで決める(ファイルに触らない)。
     static func isHomeTreeRoot(_ context: FileBrowserMenuContext) -> Bool {
         guard context.isTreeRoot, context.entries.count == 1, let entry = context.entries.first else { return false }
-        return MountTable.normalized(entry.url.path)
-            == MountTable.normalized(FileBrowserListing.realHomeDirectory().path)
+        return PlaceKey(entry.url) == PlaceKey(FileBrowserListing.realHomeDirectory())
     }
 }
 

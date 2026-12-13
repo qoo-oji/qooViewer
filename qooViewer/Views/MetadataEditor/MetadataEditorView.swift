@@ -368,7 +368,7 @@ final class MetadataEditorModel {
         let touched = change.touchedPathSet
         guard !touched.isEmpty else { return }
         // 本そのもの、または本の入ったフォルダが変わった本(本の中の項目の変化は、あるかどうかに関わらない)。
-        let affected = workspace.bookIDs.filter { MountTable.path(MountTable.normalized($0), isAtOrUnderAnyOf: touched) }
+        let affected = workspace.bookIDs.filter { PlaceKey(path: $0).isAtOrUnder(anyOf: touched) }
         guard !affected.isEmpty else { return }
         checkExistence(of: workspace, only: Set(affected), after: change)
     }

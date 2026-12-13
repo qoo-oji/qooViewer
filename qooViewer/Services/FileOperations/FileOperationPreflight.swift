@@ -284,9 +284,11 @@ nonisolated enum FileOperationPreflight {
     static func checkNotInsideSource(_ item: URL, destination: URL) throws {
         guard (try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])).map({ $0.isDirectory == true && $0.isSymbolicLink != true }) == true
         else { return }
-        let source = item.standardizedFileURL.resolvingSymlinksInPath().path
-        let target = destination.standardizedFileURL.resolvingSymlinksInPath().path
-        if target == source || target.hasPrefix(source + "/") {
+        // リンクは窓口 B で解き、場所の鍵で比べる(`/private` の有無を同じとみなす。2026-12-13 までは Foundation の
+        // `resolvingSymlinksInPath` で両側の `/private` を外して文字列で比べていた)。
+        let source = PlaceKey(ItemFacts.resolvingLinks(item.standardizedFileURL).reached)
+        let target = PlaceKey(ItemFacts.resolvingLinks(destination.standardizedFileURL).reached)
+        if target.isAtOrUnder(source) {
             throw FileOperationError.destinationInsideSource(source: item, destination: destination)
         }
     }

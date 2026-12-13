@@ -62,17 +62,14 @@ struct FileNodeIdentifier: Hashable, Codable {
     /// (このプロジェクトの既定のアクター隔離はMainActorなので、明示しないとメインアクター
     /// 限定になってしまう。Services/ArchiveReading.swift冒頭のコメント参照)。
     nonisolated static func current(for url: URL) -> FileNodeIdentifier? {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let inode = attributes[.systemFileNumber] as? NSNumber,
-              let device = attributes[.systemNumber] as? NSNumber
-        else { return nil }
+        // 実体の事実は窓口 B で読む(`attributesOfItem` と同じくリンクそのもの ―― lstat)。
+        guard let facts = ItemFacts.read(url, followsLink: false) else { return nil }
         // iノード/デバイス番号とは別の問い合わせになる(attributesOfItemはst_devしか返さない)。
         // 失敗してもここで諦めない ―― 上のguardを通った時点で従来と同じ識別子は作れている。
-        let volumeUUID = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
         return FileNodeIdentifier(
-            inodeNumber: inode.int64Value,
-            volumeDeviceNumber: device.int64Value,
-            volumeUUID: volumeUUID
+            inodeNumber: Int64(bitPattern: facts.inode),
+            volumeDeviceNumber: Int64(facts.device),
+            volumeUUID: ItemFacts.volumeUUID(of: url)
         )
     }
 

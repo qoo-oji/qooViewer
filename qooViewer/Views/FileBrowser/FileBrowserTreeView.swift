@@ -532,7 +532,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 // **URL を作らずに文字列で親を求める**(2026-09-14 の 2 回目の監査 17)。`URL(fileURLWithPath:)` は `isDirectory:` を
                 // 渡さないとパスを stat するので、ダウンロードが続くフォルダでは FSEvents のパスごとにメインの上で stat が走っていた。
                 // 行の id は末尾の / を持たないパス(FileBrowserState.id(for:))なので、揃えて比べられる。
-                let path = MountTable.normalized(FileBrowserState.pathOutsideDataVolume(event.path))
+                let path = MountTable.normalized(event.path)
                 for spelling in watchPlan.rowPaths(forEventPath: path) {
                     ids.insert(spelling)
                     ids.insert((spelling as NSString).deletingLastPathComponent)

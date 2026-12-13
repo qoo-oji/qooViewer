@@ -546,9 +546,8 @@ nonisolated final class StagedFileRegistry: @unchecked Sendable {
 
     /// ファイルの同一性の鍵。取れなければ nil(呼び出し側は読み込み層を使わずに開く)。
     static func key(for url: URL) -> String? {
-        var st = stat()
-        guard stat(url.path, &st) == 0 else { return nil }
-        return "\(url.path)|\(st.st_dev)|\(st.st_ino)|\(st.st_size)|\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)"
+        guard let facts = ItemFacts.read(url, followsLink: true) else { return nil }
+        return "\(url.path)|\(facts.device)|\(facts.inode)|\(facts.size)|\(facts.modifiedSeconds).\(facts.modifiedNanoseconds)"
     }
 
     /// `url` の読み込み層(あれば共有、無ければ作る)。裏の取り寄せは頼まない(`StagedFillLease` が頼む)。

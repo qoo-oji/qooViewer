@@ -31,8 +31,6 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
         let rowPath: String
         /// リンクを解いたパス(見張るフォルダの重なりの判定に使う)。
         let resolvedPath: String
-        /// 行のパス以外の書き方(リンクを解いたもの・`/private` を付けた・外したもの)。
-        let otherSpellings: Set<String>
         /// FSEvents で見張れるか。リンクの先がネットワーク上のボリュームに入る・リンクが循環している根は false(配下の行を見張らない)。
         var isWatchable = true
 
@@ -40,25 +38,12 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
             guard let resolved = FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes(rowPath, mountTable: mountTable),
                   !mountTable.isRemote(path: resolved)
             else {
-                return RootSpellings(rowPath: rowPath, resolvedPath: rowPath, otherSpellings: [], isWatchable: false)
+                return RootSpellings(rowPath: rowPath, resolvedPath: rowPath, isWatchable: false)
             }
-            // FSEvents が知らせうる書き方(`FileBrowserState.watchedFolderSpellings` と同じ考え方): 行のパス・解いたパス・
-            // 頭の `/private` を付けた形と外した形(`/var` `/tmp` `/etc` は `/private` の下へのリンク)。
-            var all: Set<String> = [rowPath, resolved]
-            for candidate in [rowPath, resolved] {
-                if privateLinkedTops.contains(where: { MountTable.path(candidate, isAtOrUnder: $0) }) {
-                    all.insert("/private" + candidate)
-                }
-                let withoutPrivate = String(candidate.dropFirst("/private".count))
-                if candidate.hasPrefix("/private/"),
-                   privateLinkedTops.contains(where: { MountTable.path(withoutPrivate, isAtOrUnder: $0) }) {
-                    all.insert(withoutPrivate)
-                }
-            }
-            return RootSpellings(rowPath: rowPath, resolvedPath: resolved, otherSpellings: all.subtracting([rowPath]))
+            // FSEvents が知らせうる書き方は、行のパスと解いたパスの 2 つ。`/private` の有無・データ側の頭の違いは場所の鍵
+            // (`PlaceKey`)が同じとみなすので、ここで綴りの一覧を作らない(2026-12-13 まで `/private` を付けた形・外した形を足していた)。
+            return RootSpellings(rowPath: rowPath, resolvedPath: resolved)
         }
-
-        private static let privateLinkedTops = ["/var", "/tmp", "/etc"]
     }
 
     /// `path` の記号リンクを 1 階層ずつ解いた実際のパス(`realpath` と同じ形 ―― `/var/…` は `/private/var/…`)。
@@ -67,38 +52,12 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
     /// 書かれたまま残す(無いものの中にリンクは無い)。**ローカルのファイルシステムには触る(lstat・readlink)ので FileIO の上で。**
     static func resolvedWithoutTouchingRemoteVolumes(_ path: String, mountTable: MountTable) -> String? {
         guard path.hasPrefix("/") else { return nil }
-        var resolved = "/"
-        var pending = path.split(separator: "/").map(String.init)
-        var linkHops = 0
-        func joined(_ base: String, _ name: String) -> String { base == "/" ? "/" + name : base + "/" + name }
-        while !pending.isEmpty {
-            let name = pending.removeFirst()
-            if name.isEmpty || name == "." { continue }
-            if name == ".." {
-                resolved = (resolved as NSString).deletingLastPathComponent
-                continue
-            }
-            let candidate = joined(resolved, name)
-            if mountTable.isRemote(path: candidate) { return nil }
-            var status = stat()
-            guard lstat(candidate, &status) == 0 else {
-                // 無い・読めない階層。そこから先は書かれたまま。
-                return pending.reduce(candidate) { joined($0, $1) }
-            }
-            guard status.st_mode & S_IFMT == S_IFLNK else {
-                resolved = candidate
-                continue
-            }
-            linkHops += 1
-            if linkHops > 40 { return nil }
-            var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
-            let length = readlink(candidate, &buffer, Int(PATH_MAX))
-            guard length > 0 else { return nil }
-            let target = String(decoding: buffer[0..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            if target.hasPrefix("/") { resolved = "/" }
-            pending = target.split(separator: "/").map(String.init) + pending
-        }
-        return resolved
+        // 窓口 B のリンクの解き方(`ItemFacts.resolvingLinks`)に「ネットワーク上のボリュームに入る段には触れない」を渡す。
+        // 2026-12-13 まではここに自前の解き方があった(段の上限 40。カーネルの上限が 32 なので、届くのは同じ所まで)。
+        guard case .target(let resolved) = ItemFacts.resolvingLinks(
+            URL(filePath: path), mayRead: { !mountTable.isRemote(path: $0.path(percentEncoded: false)) }
+        ).outcome else { return nil }
+        return MountTable.normalized(resolved.path(percentEncoded: false))
     }
 
     struct Alias: Equatable {
@@ -136,9 +95,8 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
         for path in Set(rows.compactMap(resolved)).sorted() where !watched.contains(where: { MountTable.path(path, isAtOrUnder: $0) }) {
             watched.append(path)
         }
-        let aliases = roots.filter(\.isWatchable).flatMap { root in
-            root.otherSpellings.map { Alias(eventPrefix: $0, rowPrefix: root.rowPath) }
-        }
+        let aliases = roots.filter { $0.isWatchable && PlaceKey(path: $0.resolvedPath) != PlaceKey(path: $0.rowPath) }
+            .map { Alias(eventPrefix: $0.resolvedPath, rowPrefix: $0.rowPath) }
         return FileBrowserTreeWatchPlan(
             watchedPaths: Set(watched),
             // 長い頭から当てる(結果は全部使うが、並びを決めておくと比べやすい)。
@@ -148,12 +106,14 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
 
     static let empty = FileBrowserTreeWatchPlan(watchedPaths: [], aliases: [])
 
-    /// 知らせのパス(`normalized` 済み)に当たる行のパス。そのものと、読み替えた書き方のすべて(同じ実体を別の根の下にも
-    /// 出していれば、そのどちらの行にも当てる)。
+    /// 知らせのパス(`normalized` 済み)に当たる行のパス。そのものと、場所の鍵の綴り(`/private`・データ側の頭を外した形)と、
+    /// 根の解いたパスの下なら根の行の綴りへ書き直したもの(同じ実体を別の根の下にも出していれば、そのどちらの行にも当てる)。
     func rowPaths(forEventPath path: String) -> [String] {
         var result = [path]
-        for alias in aliases where MountTable.path(path, isAtOrUnder: alias.eventPrefix) {
-            let translated = Self.replacingPrefix(alias.eventPrefix, with: alias.rowPrefix, in: path)
+        let spelled = PlaceKey.spelling(of: path)
+        if !result.contains(spelled) { result.append(spelled) }
+        for alias in aliases {
+            guard let translated = PlaceKey.respell(path, from: alias.eventPrefix, to: alias.rowPrefix) else { continue }
             if !result.contains(translated) { result.append(translated) }
         }
         return result

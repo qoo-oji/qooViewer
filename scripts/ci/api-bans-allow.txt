@@ -66,14 +66,13 @@ COD-35 qooViewer/Services/BookLocationResolver.swift 1
 COD-35 qooViewer/Services/BookRelocation.swift 1
 COD-35 qooViewer/Services/BookURLResolver.swift 1
 COD-35 qooViewer/Services/DroppedBooks.swift 1
-COD-35 qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift 4
+COD-35 qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift 1
 COD-35 qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift 1
 COD-35 qooViewer/Services/FileOperations/ArchiveExtractor.swift 1
 COD-35 qooViewer/Services/FileOperations/FileOperationService.swift 3
 COD-35 qooViewer/Services/FileOperations/ReplaceBackupJournal.swift 2
 COD-35 qooViewer/Services/LibraryImportExportService.swift 2
 COD-35 qooViewer/Services/StoredBookLocator.swift 1
-COD-35 qooViewer/ViewModels/BookSavedDataEraser.swift 1
 COD-35 qooViewer/ViewModels/ExternalMoveSweeper.swift 1
 COD-35 qooViewer/ViewModels/FolderSettingBookmarks.swift 1
 COD-35 qooViewer/ViewModels/LayoutStore.swift 1

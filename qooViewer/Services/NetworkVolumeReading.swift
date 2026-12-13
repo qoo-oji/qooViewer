@@ -19,7 +19,7 @@ nonisolated enum NetworkVolumeReading {
     static let preferenceKey = "qooViewer.pref.networkVolumeStagedReading"
 
     private static let testLock = NSLock()
-    nonisolated(unsafe) private static var testRemoteFolders: Set<String> = []
+    nonisolated(unsafe) private static var testRemoteFolders: Set<PlaceKey> = []
 
     /// `url` の書庫を読み込み層で読むか。
     static func usesStagedReading(for url: URL) -> Bool {
@@ -67,13 +67,13 @@ nonisolated enum NetworkVolumeReading {
     /// `folder` の下の書庫を「ネットワーク上」とみなす(テスト専用)。終わったら `endTreatingAsRemoteForTesting`。
     static func treatAsRemoteForTesting(_ folder: URL) {
         testLock.lock()
-        testRemoteFolders.insert(MountTable.normalized(folder.path))
+        testRemoteFolders.insert(PlaceKey(folder))
         testLock.unlock()
     }
 
     static func endTreatingAsRemoteForTesting(_ folder: URL) {
         testLock.lock()
-        testRemoteFolders.remove(MountTable.normalized(folder.path))
+        testRemoteFolders.remove(PlaceKey(folder))
         testLock.unlock()
     }
 
@@ -81,8 +81,7 @@ nonisolated enum NetworkVolumeReading {
         testLock.lock()
         defer { testLock.unlock() }
         guard !testRemoteFolders.isEmpty else { return false }
-        let path = MountTable.normalized(url.path)
-        return MountTable.path(path, isAtOrUnderAnyOf: testRemoteFolders)
+        return PlaceKey(url).isAtOrUnder(anyOf: testRemoteFolders)
     }
 }
 

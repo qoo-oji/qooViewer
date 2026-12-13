@@ -198,67 +198,26 @@ nonisolated enum FileBrowserLinkResolver {
         return followSymbolicLinks(resolved, mayRead: mayRead)
     }
 
-    /// `path` の各段を、`mayRead` で確かめてから lstat し、記号リンクなら先(字面)に差し替えて先頭からやり直す。
-    /// 記号リンクの無い絶対パスになったら `.target`。無い段に着いたら残りは字面のまま(先が無いのは呼ぶ側が見る)。
-    /// 途中で `mayRead` が断れば `.refused`、`maxHops` を超える(ループ)・読めない記号リンクなら `.unresolvable`。**FileIO の上で呼ぶ**。
-    static func followSymbolicLinks(_ path: URL, mayRead: (URL) -> Bool, maxHops: Int = 32) -> Outcome {
-        walk(path, mayRead: mayRead, maxHops: maxHops).outcome
+    /// `path` の記号リンクを辿る(窓口 B の `ItemFacts.resolvingLinks`)。途中で `mayRead` が断れば `.refused`、段の上限を超える
+    /// (ループ)・読めない記号リンクなら `.unresolvable`。**FileIO の上で呼ぶ**。
+    static func followSymbolicLinks(_ path: URL, mayRead: (URL) -> Bool, maxHops: Int = ItemFacts.maxLinkHops) -> Outcome {
+        switch ItemFacts.resolvingLinks(path, mayRead: mayRead, maxHops: maxHops).outcome {
+        case .target(let target): .target(target)
+        case .refused: .refused
+        case .unresolvable: .unresolvable
+        }
     }
 
     /// `followSymbolicLinks` と同じく辿る。`mayRead` が断った段で止まったときは、**そこまで解いたパス**(断った段から先は字面のまま)を
     /// 返す ―― 共有のボリュームを指す記号リンクの下なら、共有のボリュームのパス。共有の段には触らない。辿れない(ループ・読めない
-    /// リンク)なら nil。自動登録フォルダを実体のパスで書くとき(`CollectionStore.AutoFolder`)に使う。**FileIO の上で呼ぶ**。
-    static func followSymbolicLinksAsFarAsAllowed(_ path: URL, mayRead: (URL) -> Bool, maxHops: Int = 32) -> URL? {
-        let walked = walk(path, mayRead: mayRead, maxHops: maxHops)
+    /// リンク)なら nil。**FileIO の上で呼ぶ**。
+    static func followSymbolicLinksAsFarAsAllowed(_ path: URL, mayRead: (URL) -> Bool, maxHops: Int = ItemFacts.maxLinkHops) -> URL? {
+        let walked = ItemFacts.resolvingLinks(path, mayRead: mayRead, maxHops: maxHops)
         return walked.outcome == .unresolvable ? nil : walked.reached
     }
 
-    /// 辿った結果と、止まった時点のパス(`.target` ならその先、`.refused` なら断った段まで解いたパス)。
-    private static func walk(_ path: URL, mayRead: (URL) -> Bool, maxHops: Int) -> (outcome: Outcome, reached: URL) {
-        var components = lexicalComponents(of: path.path)
-        func current() -> URL { URL(fileURLWithPath: "/" + components.joined(separator: "/")) }
-        var hops = 0
-        var index = 0
-        while index < components.count {
-            let prefix = URL(fileURLWithPath: "/" + components[0...index].joined(separator: "/"))
-            guard mayRead(prefix) else { return (.refused, current()) }
-            var status = stat()
-            guard lstat(prefix.path, &status) == 0 else { break }
-            if status.st_mode & S_IFMT == S_IFLNK {
-                hops += 1
-                guard hops <= maxHops,
-                      let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: prefix.path)
-                else { return (.unresolvable, current()) }
-                let replaced = lexicalComponents(of: symbolicLinkTarget(destination, linkAt: prefix).path)
-                components = replaced + components[(index + 1)...]
-                index = 0
-                continue
-            }
-            index += 1
-        }
-        // 無い段で止まった残りも含めて、最後のパス全体をもう一度確かめる(呼ぶ側はこのパスを stat する)。
-        let target = current()
-        return (mayRead(target) ? .target(target) : .refused, target)
-    }
-
-    /// `readlink` の値を絶対パスにする。相対ならリンクのあるフォルダから。`.`・`..` は**字面で**畳む(型コメント)。
+    /// `readlink` の値を絶対パスにする(`ItemFacts.symbolicLinkTarget`)。
     static func symbolicLinkTarget(_ destination: String, linkAt link: URL) -> URL {
-        let absolute = destination.hasPrefix("/")
-            ? destination
-            : link.deletingLastPathComponent().path + "/" + destination
-        return URL(fileURLWithPath: "/" + lexicalComponents(of: absolute).joined(separator: "/"))
-    }
-
-    /// パスの段(`.`・`..` を字面で畳んだもの)。
-    private static func lexicalComponents(of path: String) -> [String] {
-        var components: [String] = []
-        for component in path.split(separator: "/", omittingEmptySubsequences: true) {
-            switch component {
-            case ".": continue
-            case "..": _ = components.popLast()
-            default: components.append(String(component))
-            }
-        }
-        return components
+        ItemFacts.symbolicLinkTarget(destination, linkAt: link)
     }
 }

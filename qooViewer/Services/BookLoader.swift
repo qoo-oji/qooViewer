@@ -107,21 +107,21 @@ nonisolated enum BookLoader {
     // 自分の作業フォルダの下の参照ファイルにだけ効く登録で、鍵で守る(StackNestSessions.useConfigurationForTesting と同じ形)。
     // 並行して走るほかのテストにも、データ競合にも影響しない。
     private static let routingProbeLock = NSLock()
-    nonisolated(unsafe) private static var routingProbes: [String: @Sendable (URL) -> Void] = [:]
+    nonisolated(unsafe) private static var routingProbes: [PlaceKey: @Sendable (URL) -> Void] = [:]
 
     static func observeReferenceRoutingForTesting(under folder: URL, _ probe: @escaping @Sendable (URL) -> Void) {
-        routingProbeLock.withLock { routingProbes[MountTable.normalized(folder.path)] = probe }
+        routingProbeLock.withLock { routingProbes[PlaceKey(folder)] = probe }
     }
 
     static func endObservingReferenceRoutingForTesting(under folder: URL) {
-        routingProbeLock.withLock { routingProbes[MountTable.normalized(folder.path)] = nil }
+        routingProbeLock.withLock { routingProbes[PlaceKey(folder)] = nil }
     }
 
     private static func notifyReferenceRoutingProbe(for url: URL) {
         let probe: (@Sendable (URL) -> Void)? = routingProbeLock.withLock {
             guard !routingProbes.isEmpty else { return nil }
-            let path = MountTable.normalized(url.path)
-            return routingProbes.first { MountTable.path(path, isAtOrUnder: $0.key) }?.value
+            let key = PlaceKey(url)
+            return routingProbes.first { key.isAtOrUnder($0.key) }?.value
         }
         probe?(url)
     }

@@ -197,8 +197,7 @@ actor FileOperationService {
     /// 見て、空き容量と中のロックの確認を飛ばしていた)。項目自身がリンクならリンクとして運ぶので、解くのは親だけ。
     /// ブロッキングする(リンクの解決)ので FileIO の上で呼ぶ。
     nonisolated static func isOnSameVolume(_ item: URL, _ folder: URL, mounts: MountTable) -> Bool {
-        let resolvedItem = item.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(item.lastPathComponent)
-        return mounts.areOnSameVolume(resolvedItem, folder.resolvingSymlinksInPath())
+        mounts.areOnSameVolume(ItemFacts.resolvingParentLinks(item), ItemFacts.resolvingLinks(folder).reached)
     }
 
     /// ロックを外して `body` を走らせ、運べたら運んだ先の同じ場所で、運べなかったら元の場所で掛け直す。
@@ -217,7 +216,7 @@ actor FileOperationService {
         // 相対パスは、リンクを解いた親の後ろに名前を付けて比べる(列挙が返す子の URL は /var と /private/var のように
         // 頭の書き方が元の URL と揃うとは限らない。項目そのものはリンクでもリンク先へ行かないよう、名前は解かない)。
         func resolved(_ url: URL) -> String {
-            url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent).path
+            PlaceKey.spelling(of: ItemFacts.resolvingParentLinks(url))
         }
         let base = resolved(source)
         let relative = blocking.map { String(resolved($0).dropFirst(base.count)) }
@@ -1595,7 +1594,7 @@ actor FileOperationService {
         if let cached = resolvedParents[parent] {
             resolvedParent = cached
         } else {
-            resolvedParent = URL(fileURLWithPath: parent, isDirectory: true).resolvingSymlinksInPath().path
+            resolvedParent = ItemFacts.resolvingLinks(URL(filePath: parent, directoryHint: .isDirectory)).reached.path(percentEncoded: false)
             resolvedParents[parent] = resolvedParent
         }
         let resolved = URL(fileURLWithPath: resolvedParent, isDirectory: true).appendingPathComponent(url.lastPathComponent)
@@ -1636,15 +1635,13 @@ actor FileOperationService {
     /// マウント表のパスは実在のパス(`/private/tmp/…`)なので、親フォルダだけシンボリックリンクを解いて比べる(項目自身は解かない ――
     /// ボリュームを指すシンボリックリンクを消すのはリンクだけで、中へは降りない)。**ファイルに触る**ので `FileIO` の上で呼ぶ。
     nonisolated static func containsMountPoint(_ item: URL, mounts: MountTable = .current()) -> Bool {
-        let parent = item.deletingLastPathComponent().resolvingSymlinksInPath()
-        let resolved = parent.appendingPathComponent(item.lastPathComponent)
+        let resolved = ItemFacts.resolvingParentLinks(item)
         return containsMountPoint(path: resolved.path, mounts: mounts) || containsMountPoint(path: item.path, mounts: mounts)
     }
 
     /// `path` の文字列だけで、マウントポイントそのものか配下にマウントポイントを含むかを答える(ファイルに触らない。画面の淡色用)。
     nonisolated static func containsMountPoint(path: String, mounts: MountTable) -> Bool {
-        let target = MountTable.normalized(path)
-        return mounts.entries.contains { MountTable.path($0.mountPoint, isAtOrUnder: target) }
+        mounts.containsMountPoint(atOrUnder: path)
     }
 
     /// シンボリックリンク自体も「ある」と数える(fileExists はリンクを辿るので、リンク切れを「無い」と誤る)。

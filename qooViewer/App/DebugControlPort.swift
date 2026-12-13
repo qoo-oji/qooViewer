@@ -677,7 +677,7 @@ final class DebugControlPort {
         let entry: FileBrowserEntry
         if arguments["isVolume"] as? Bool == true {
             guard let volume = FileBrowserListing.volumeEntries(mountTable: .current())
-                .first(where: { MountTable.normalized($0.url.path) == MountTable.normalized(path) })
+                .first(where: { PlaceKey($0.url) == PlaceKey(path: path) })
             else { throw Failure("no volume at \(path)") }
             entry = volume
         } else {

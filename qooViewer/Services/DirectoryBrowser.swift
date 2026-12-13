@@ -305,9 +305,9 @@ nonisolated enum DirectoryBrowser {
     /// 共有がマウントされていると「1 階層上へ」で止まった。Finder に出さないマウント(`MNT_DONTBROWSE`)はボリューム一覧に並ばない
     /// (`.skipHiddenVolumes` と同じ)ので、その上はボリューム一覧でなく親フォルダへ上がる。
     static func isVolumeRoot(_ url: URL) -> Bool {
-        let path = MountTable.normalized(url.standardizedFileURL.path)
-        if path == "/" { return true }
-        return MountTable.current().entries.contains { !$0.isHiddenFromBrowsing && MountTable.normalized($0.mountPoint) == path }
+        let key = PlaceKey(url)
+        if key.value == "/" { return true }
+        return MountTable.current().entries.contains { !$0.isHiddenFromBrowsing && PlaceKey(path: $0.mountPoint) == key }
     }
 }
 

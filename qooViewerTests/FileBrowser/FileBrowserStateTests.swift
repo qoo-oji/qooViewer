@@ -608,7 +608,7 @@ struct FileBrowserStateTests {
     @Test("直下のフォルダの中で項目が増減したら読み直す(変更日が変わる)。中身の書き換えだけ・もっと奥では読み直さない。あふれたら上でも下でも読み直す")
     func structuralGrandchildChangesAndOverflowsReload() {
         // 2026-09-19 の監査の L1・L4。
-        let spellings: Set<String> = ["/v/shelf"]
+        let spellings: Set<PlaceKey> = [PlaceKey(path: "/v/shelf")]
         func reloads(_ event: FolderChangeWatcher.Event) -> Bool {
             FileBrowserState.eventsRequireReload([event], ofFolderSpelledAs: spellings)
         }
@@ -625,9 +625,9 @@ struct FileBrowserStateTests {
     @Test("FSEvents はリンクを解いたパスで知らせるので、/var の下のフォルダは /private/var の書き方でも一致する")
     func watchedFolderSpellingsIncludeThePrivatePrefix() {
         let spellings = FileBrowserState.watchedFolderSpellings(of: URL(fileURLWithPath: "/var/qooViewer-nonexistent", isDirectory: true))
-        #expect(spellings.contains("/var/qooViewer-nonexistent"))
-        #expect(spellings.contains("/private/var/qooViewer-nonexistent"))
-        #expect(!FileBrowserState.watchedFolderSpellings(of: URL(fileURLWithPath: "/Users/nobody")).contains { $0.hasPrefix("/private") })
+        #expect(FileBrowserState.changedPaths(["/var/qooViewer-nonexistent/a.cbz"], touchFolderSpelledAs: spellings))
+        #expect(FileBrowserState.changedPaths(["/private/var/qooViewer-nonexistent/a.cbz"], touchFolderSpelledAs: spellings))
+        #expect(!FileBrowserState.changedPaths(["/private/var/qooViewer-other/a.cbz"], touchFolderSpelledAs: spellings))
     }
 
     @Test("reveal は入っているフォルダへ移り、その項目を選んでスクロールを頼む")
