@@ -25,6 +25,9 @@ struct ItemRecords {
     /// 記録を使う機能の札。窓口は札の意味を知らない(`keep` で「この札の鍵はこれで全部」を受け取るだけ)。
     enum Owner: String, CaseIterable, Sendable {
         case layout, bookmark, metadata, collection
+        /// パスだけで覚えているフォルダの設定(シークレットフォルダ・スマートライブラリの対象フォルダ・自動登録フォルダ。
+        /// `FolderSettingBookmarks`)。
+        case folderSetting
     }
 
     let modelContext: ModelContext
@@ -198,6 +201,14 @@ struct ItemRecords {
     /// 同期の読み(`anchorsNow` のコメント)。
     func keysNow(sharing identifier: FileNodeIdentifier) -> [String] {
         nodeMatches(identifier).sorted { $0.updatedAt > $1.updatedAt }.map(\.spelling)
+    }
+
+    /// 札の付いた記録の鍵(記録した綴り)。札の持ち主が「いま覚えている鍵」を知るための、つなぎの同期の口(`keep` と同じく、札の持ち主の
+    /// 1 か所だけが使う)。
+    func keysNow(owner: Owner) -> [String] {
+        let tag = ",\(owner.rawValue),"
+        let rows = (try? modelContext.fetch(FetchDescriptor<ItemRecord>(predicate: #Predicate { $0.owners.contains(tag) }))) ?? []
+        return rows.map(\.spelling)
     }
 
     // MARK: - 移行

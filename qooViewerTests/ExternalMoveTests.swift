@@ -128,14 +128,19 @@ struct ExternalMoveTests {
 
     @Test("フォルダの設定の控え: 作る・アプリの外での名前の変更を見つける・付け替えた先へ鍵を移す・要らなくなった控えを捨てる")
     func folderSettingBookmarksFollowOutsideRenames() async throws {
+        let library = try InMemoryLibrary(label: "folder-setting-bookmarks")
+        defer { library.close() }
         let suite = PreferencesSuite(label: "folder-setting-bookmarks")
         let temporary = try TemporaryDirectory("folder-setting-bookmarks")
         let folder = try temporary.directory("excluded")
         let path = MountTable.normalized(folder.path)
-        let bookmarks = FolderSettingBookmarks(defaults: suite.defaults)
+        let records = library.layouts.records
+        let bookmarks = FolderSettingBookmarks(records: records, defaults: suite.defaults)
 
         await bookmarks.sync(paths: [path])
-        #expect(Array(bookmarks.bookmarks.keys) == [path])
+        // 控えは項目ごとの記録(窓口 C、札 `.folderSetting`)に入る。
+        #expect(records.keysNow(owner: .folderSetting) == [path])
+        #expect(bookmarks.bookmark(for: path) != nil)
         #expect(await bookmarks.movedFolders().isEmpty)
 
         let renamed = temporary.file("excluded-renamed")
@@ -146,11 +151,25 @@ struct ExternalMoveTests {
 
         bookmarks.relocate(using: FileSystemChange(relocations: moved))
         let newPath = try #require(moved.first?.to.path)
-        #expect(Array(bookmarks.bookmarks.keys) == [newPath])
-        #expect(FolderSettingBookmarks(defaults: suite.defaults).bookmarks.keys.first == newPath, "保存されていない")
+        #expect(records.keysNow(owner: .folderSetting) == [newPath])
+        #expect(bookmarks.bookmark(for: newPath) != nil)
 
         await bookmarks.sync(paths: [])
-        #expect(bookmarks.bookmarks.isEmpty)
+        #expect(records.keysNow(owner: .folderSetting).isEmpty)
+    }
+
+    @Test("フォルダの設定の控え: 以前の UserDefaults の辞書は、最初に記録へ移して消す")
+    func folderSettingBookmarksMigrateFromDefaults() throws {
+        let library = try InMemoryLibrary(label: "folder-setting-migrate")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "folder-setting-migrate")
+        let data = Data("bookmark".utf8)
+        suite.defaults.set(["/folders/a": data], forKey: FolderSettingBookmarks.defaultsKey)
+
+        let bookmarks = FolderSettingBookmarks(records: library.layouts.records, defaults: suite.defaults)
+
+        #expect(bookmarks.bookmark(for: "/folders/a") == data)
+        #expect(suite.defaults.object(forKey: FolderSettingBookmarks.defaultsKey) == nil)
     }
 
 

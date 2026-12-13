@@ -355,10 +355,10 @@ final class AppStores: ObservableObject {
             }
             // フォルダの設定をアプリの外での移動に付いていかせる(FolderSettingBookmarks の型コメント)。戻ったとき・ボリュームを
             // 付けたときに確かめ、離れるときに控えを作る(設定を足してから Finder で名前を変えるまでの間に)。
-            let settingBookmarks = FolderSettingBookmarks(defaults: defaults)
+            let settingBookmarks = FolderSettingBookmarks(records: metadataStore.records, defaults: defaults)
             folderSettingBookmarks = settingBookmarks
             // 同期フォルダの様子を本と同じ判定に掛けるためのブックマーク(CollectionStore.syncFolderStatus)。
-            collectionStore.syncFolderBookmark = { [weak settingBookmarks] path in settingBookmarks?.bookmarks[path] }
+            collectionStore.syncFolderBookmark = { [weak settingBookmarks] path in settingBookmarks?.bookmark(for: path) }
             let grantedFolders = folderAccess
             collectionStore.syncFolderIsAccessible = { [weak grantedFolders] path in
                 grantedFolders?.isPathCovered(URL(filePath: path, directoryHint: .isDirectory)) ?? false
