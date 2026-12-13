@@ -1,7 +1,7 @@
 """外部シンボル(範囲の中で参照され、範囲の中で定義されていないもの)を集め、モジュール・型・メンバーを決め、下書きの規則で層・操作の候補を付ける。
 
 使い方: symbols.py <作業フォルダ> <下書きのフォルダ>
-出力: external.tsv(モジュール 名前 種類 参照の数 USR)・extsyms.tsv(モジュール 型 名前 種類 数 USR)・
+出力: valueops.tsv(USR 値の操作の候補)・external.tsv(モジュール 名前 種類 参照の数 USR)・extsyms.tsv(モジュール 型 名前 種類 数 USR)・
       classified.tsv(照合の文字列 層 操作 数 USR 規則の行。規則に当たらないものは層・操作が ?)
 """
 import collections
@@ -105,4 +105,19 @@ with open(os.path.join(W, "classified.tsv"), "w") as o:
         key = f"{m}|{t}|{mem}"
         hit = next(((layer, op, line) for rx, layer, op, line in rules if rx.search(key)), ("?", "?", 0))
         o.write(f"{key}\t{hit[0]}\t{hit[1]}\t{cnt}\t{u}\t{hit[2]}\n")
+
+# 値の操作の候補(drafts/valueop_rules.tsv。当たった行の操作をすべて合わせる。正は tables/symbols.tsv の 5 列目)
+vrules = []
+for l in open(os.path.join(D, "valueop_rules.tsv")):
+    if l.strip() and not l.startswith("#"):
+        c = l.rstrip("\n").split("\t")
+        vrules.append((re.compile(c[0]), c[1]))
+ORDER = ["比べる", "揃える", "鍵", "同定", "パスを出す"]
+with open(os.path.join(W, "valueops.tsv"), "w") as o:
+    for m, t, n, k, cnt, u in sorted(syms):
+        mem = n.replace("getter:", "")
+        if mem.startswith("setter:"):
+            mem = "=" + mem[7:]
+        hit = {op for rx, op in vrules if rx.search(f"{m}|{t}|{mem}")}
+        o.write(f"{u}\t{','.join(x for x in ORDER if x in hit) or 'なし'}\n")
 print("外部シンボル", len(syms))

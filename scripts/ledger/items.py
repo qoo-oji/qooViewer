@@ -1,10 +1,11 @@
-"""今の項目(4 種)を作る。どれも 鍵 \\t 読める名前 \\t 下書きの候補(docs/16-resource-ledger.md「項目と表」)。
+"""今の項目(5 種)を作る。どれも 鍵 \\t 読める名前 \\t 下書きの候補(docs/16-resource-ledger.md「項目と表」)。
 
 使い方: items.py <作業フォルダ> <下書きのフォルダ> <出力フォルダ>
   files.tsv       鍵 = 範囲のファイルの鍵(normalize.py)。候補 = drafts/features.tsv の機能
   symbols.tsv     鍵 = 外部シンボルの USR。候補 = drafts/rules.tsv の層・操作
   fs-owners.tsv   鍵 = ファイルシステムに触る持ち主の型の USR(型の外なら (file))|ファイル|操作の組。候補 = drafts/bfs_rules.tsv のデータの種類
-  path-decls.tsv  鍵 = String/URL の宣言の USR(引数は 関数の USR#位置)。候補 = drafts/pathdecl_rules.py の区分
+  path-decls.tsv  鍵 = String/URL の宣言の USR(引数は 関数の USR#位置、戻り値は #ret)。候補 = drafts/pathdecl_rules.py の区分。生成物の記号は外す
+  functions.tsv   鍵 = 関数の USR|扱う値の区分|値の操作。候補 = 扱わない / 組み立てる・表示する・渡すだけ / ?(functions.py)
 """
 import collections
 import os
@@ -29,7 +30,8 @@ def rules(name):
             if c[0].strip() and not c[0].startswith("#")]
 
 
-w("symbols.tsv", [(u, k, f"{layer}\t{op}") for k, layer, op, c, u, line in
+vops = dict(l.rstrip("\n").split("\t") for l in open(os.path.join(W, "valueops.tsv")))
+w("symbols.tsv", [(u, k, f"{layer}\t{op}\t値の操作: {vops.get(u, 'なし')}") for k, layer, op, c, u, line in
                   (l.rstrip("\n").split("\t") for l in open(os.path.join(W, "classified.tsv")))])
 
 fr = rules("features.tsv")
@@ -64,5 +66,15 @@ for key, ops in sorted(g.items()):
     rows.append((f"{key[0]}|{key[1]}|{','.join(sorted(ops))}", label, cand))
 w("fs-owners.tsv", rows)
 
+# 生成物(gen/…)で定義された記号。文字列・アセットの記号の引数・戻り値は、文言の直しで変わるので項目にしない
+gen_usrs = set()
+for l in open(os.path.join(W, "main.tsv"), encoding="utf-8"):
+    c = l.split("\t", 11)
+    if len(c) > 10 and c[2].startswith("gen/") and int(c[5]) & 2:
+        gen_usrs.add(c[10])
 w("path-decls.tsv", [(u, f"{m}\t{k}\t{p}\t{n}\t{t}", candidate(k, n, t)) for u, m, k, p, n, t in
-                     (l.rstrip("\n").split("\t") for l in open(os.path.join(W, "decls.tsv")))])
+                     (l.rstrip("\n").split("\t") for l in open(os.path.join(W, "decls.tsv")))
+                     if u.split("#")[0] not in gen_usrs])
+
+from functions import function_items  # noqa: E402
+w("functions.tsv", function_items(W, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tables"), gen_usrs))

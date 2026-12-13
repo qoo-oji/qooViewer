@@ -1,0 +1,49 @@
+# 外部シンボルの「値の操作」の候補(docs/16「値の操作」)。照合の文字列 モジュール|型|メンバー に当たった行の操作をすべて合わせる。当たらなければ なし。
+# 正は tables/symbols.tsv の 5 列目。ここは候補を出すだけ。
+# 操作: 比べる(パスの文字列・URL の等しさ・前後・部分一致)・揃える(綴りの正規化・リンクの解決)・鍵(集合・辞書の鍵にする)・
+#       同定(ブックマーク・inode・ボリュームの同定・リンクか・ゴミ箱)・パスを出す(パスや場所を返す)
+# 数・日付・UUID などパスにならない型の比べ方は なし(パスの比べ方を探す列なので)。
+# 同定
+\|(bookmarkData\(|writeBookmarkData\(|init\(resolvingBookmarkData:|resourceValues\(forKeys:fromBookmarkData:\))	同定
+NSURLBookmark(Creation|Resolution)Options\|	同定
+\|(st_ino|st_dev)$	同定
+\|=?(f_mntonname|f_mntfromname)$	同定
+\|(getmntinfo_r_np\(|mountedVolumeURLs\(|pathconf\()	同定
+\|(volumeUUIDString|volumeUUIDStringKey|volumeSupportsCaseSensitiveNames|volumeSupportsCaseSensitiveNamesKey)$	同定
+\|(trashItem\(|recycle\(|trashDirectory$)	同定
+\|(isSymbolicLink|isSymbolicLinkKey|isAliasFile|isAliasFileKey)$	同定
+\|(destinationOfSymbolicLink\(|readlink\()	同定
+# 揃える
+^Foundation\|URL\|(standardized|standardizedFileURL|resolvingSymlinksInPath\(\))$	揃える
+\|realpath\(	揃える
+\|(precomposed|decomposed)StringWith	揃える
+^Swift\|(String|Substring|Character)\|(lowercased|uppercased)\(\)$	揃える
+^Swift\|StringProtocol\|folding\(	揃える
+# 比べる
+^(Swift|Foundation)\|(String|StringProtocol|Substring|Character|URL|Optional|Array|Set|Dictionary|Equatable|Comparable|\(top\))\|(==|!=|<|>|<=|>=|~=)\(	比べる
+\|(hasPrefix|hasSuffix)\(	比べる
+^Swift\|StringProtocol\|(compare\(|caseInsensitiveCompare\(|localizedStandardCompare\(|contains\(_:\)|range\(of:|localizedCaseInsensitiveContains\()	比べる
+^(Foundation|\?)\|NSString\|range\(of:	比べる
+^Swift\|Sequence\|(starts\(with:\)|elementsEqual\(|contains\(_:\))	比べる
+^Swift\|(Collection|BidirectionalCollection)\|(firstIndex|lastIndex)\(of:\)	比べる
+^(Foundation|\?)\|NSStringCompareOptions\|caseInsensitive$	比べる
+# 鍵
+^Swift\|Set\|(contains\(|insert\(|remove\(|union\(|formUnion\(|subtract\(|subtracting\(|intersection\(|formIntersection\(|isSubset\(|isDisjoint\(|symmetricDifference\(|init\(_:\)|init\(arrayLiteral:\)|==\()	鍵
+^Swift\|Dictionary\|(=?subscript\(|init\(grouping:|init\(uniqueKeysWithValues:|init\(_:uniquingKeysWith:|init\(dictionaryLiteral:|removeValue\(|updateValue\(|merge\(|merging\(|keys$|==\()	鍵
+^Swift\|(\(top\)\|Hasher$|Hasher\|)	鍵
+# パスを出す
+^(Foundation|\?)\|URL\|(path|path\(percentEncoded:\)|pathComponents|lastPathComponent|deletingLastPathComponent\(\)|appendingPathComponent\(|appending\(component:|appendingPathExtension\(|deletingPathExtension\(\)|standardized|standardizedFileURL|resolvingSymlinksInPath\(\)|absoluteURL|absoluteString|init\(fileURLWithPath:|init\(filePath:|init\(resolvingBookmarkData:)	パスを出す
+^(Foundation|\?)\|NSString\|(lastPathComponent|deletingLastPathComponent|appendingPathComponent\(|deletingPathExtension|appendingPathExtension\()	パスを出す
+^(Foundation|\?)\|NSFileManager\|(homeDirectoryForCurrentUser|temporaryDirectory|urls\(for:in:\)|url\(for:in:appropriateFor:create:\)|contentsOfDirectory\(|enumerator\(|subpathsOfDirectory\(|destinationOfSymbolicLink\(|mountedVolumeURLs\(|trashItem\()	パスを出す
+^Foundation\|\(top\)\|(NSHomeDirectory|NSTemporaryDirectory)\(\)	パスを出す
+^hdr:[^|]*\|\(top\)\|(getcwd|realpath\(|readlink\()	パスを出す
+^Foundation\|URLResourceValues\|path$	パスを出す
+^AppKit\|NSOpenPanel\|urls$	パスを出す
+^AppKit\|NSSavePanel\|=?(url|directoryURL)$	パスを出す
+^AppKit\|NSWorkspace\|(urlForApplication\(|urlsForApplications\()	パスを出す
+^AppKit\|NSPasteboard\|readObjects\(	パスを出す
+^Foundation\|NSItemProvider\|loadObject\(	パスを出す
+^Foundation\|NSBundle\|(bundleURL|resourceURL|url\(forResource:|path\(forResource:)	パスを出す
+^Foundation\|URLComponents\|(percentEncodedPath|url)$	パスを出す
+^SwiftData\|ModelConfiguration\|url$	パスを出す
+^CoreServices\|\(top\)\|FSEventStreamCallback$	パスを出す

@@ -9,6 +9,7 @@
   pref.tsv     設定(UserDefaults)の鍵 → 機能・場所・操作・持ち主・関数(鍵の式はソースの行から読む)
   shared.tsv   プロセス内の共有状態(static / グローバルの let・var)の区分・名前・型・ファイル
   calls.tsv    呼び出しの辺(関数の USR → 呼ぶ先の USR)
+  functions.tsv 関数 → 名前・場所・機能・触る資源(層:操作)・扱う値の区分・値の操作・扱い方(tables/functions.tsv)
   routes.txt   機能ごとに、資源の層へ 直接 / 基盤(B-*・P-*)経由 で届く関数の数
 """
 import collections
@@ -200,3 +201,15 @@ with open(os.path.join(O, "routes.txt"), "w") as o:
             o.write(F.ljust(14) + "".join((f"{len(dct[F][L])}/{len(bse[F][L])}" if dct[F][L] or bse[F][L] else ".").rjust(9)
                                           for L in order) + "\n")
 print("台帳:", O, "モデル", len(models), "設定の参照", len(pref), "共有状態", len(shared))
+
+# 関数: USR・名前・場所・機能・触る資源(層:操作)・扱う値の区分・値の操作・扱い方(tables/functions.tsv の判定)
+res = collections.defaultdict(set)
+for r in occ:
+    if r[2] != "NONE" and len(r) > 7 and r[7]:
+        res[r[7]].add(f"{r[2]}:{r[3]}")
+frows = []
+for c in (l.rstrip("\n").split("\t") for l in open(os.path.join(T, "functions.tsv")) if l.strip()):
+    usr, vals, vops = (c[0].split("|") + ["", ""])[:3]
+    name, _, where = c[2].partition(" @ ") if len(c) > 2 else ("", "", "")
+    frows.append([usr, name, where, ff.get(where.rsplit(":", 1)[0], "?"), ",".join(sorted(res.get(usr, ()))), vals, vops, c[1]])
+write("functions.tsv", sorted(frows, key=lambda r: (r[2], r[1])))
