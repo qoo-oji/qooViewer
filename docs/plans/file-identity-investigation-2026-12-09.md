@@ -440,3 +440,40 @@ L0 が変えたアプリのファイルは 5 つ(`FileIdentityKitImport.swift`�
 (`/Volumes` の外は付いていると見なす `:172-186`)・自動登録の走査役(`CollectionAutoFolderScanner.swift:177,427`)―― を「使う所」として調べなかった。v1.90 では、
 フォルダの設定の控えの追従がリンクの綴りを実体へ書き換え(`FolderSettingBookmarks.swift:60`)、大文字小文字を区別して比べることで、これらの綴りが揃っていた。
 したがって、R9・R11 の振る舞いは、これらの比べ方を同じ記録・同じ比べ方へ寄せるのと同時でなければ入れられない。
+
+## 台帳による再点検(2026-12-13)
+
+資源アクセス台帳(docs/16、コミット 9919334c、材料は CI の実行 49061891504)から、同定・追従の素材(ブックマーク・inode・ボリュームの同定・リンクの解決と綴りの正規化・ゴミ箱・許可のスコープ)を
+直に使う所と、パスの「同じ場所か・下にあるか」を自前で判定する関数を引き、この調べた結果・設計(file-identity-library-design-2026-12-08.md §4・§10)・段 I1 の計画に名前があるかを突き合わせた。
+これまでの洗い出し(§2 の A2)は**先に知っていた記号**の使う所を数えたもので、知らなかった実装は拾えていなかった。
+
+数(B 台帳の occ.tsv・path-decls.tsv を引いた。アプリと XPC のコードだけ):
+- 素材を直に使う(持ち主の型 × ファイル)は 84 組、機能の区分で 20(F-browser 18・B-identity 14・B-fileops 11・F-collections 7 ほか)。素材ごとに、ブックマーク 16 組・ボリュームの同定 6 組・inode 5 組・リンクと綴り 44 組・ゴミ箱 3 組・許可のスコープ 34 組(B)
+- パスの同じ場所・下にあるかを自前で判定する関数(名前に comparable・isSamePlace・canonical・spelling・matchKey・identityPath・covers・isAncestor・containsFolder などを持つもの)は約 30、型は約 22(B)
+
+段への割り当て(設計 §10 の L1〜L7 と I1・I2 の計画に名前があるか。名前が無いものは「無し」):
+
+| 所 | 何をしているか(台帳の参照から) | 段 |
+|---|---|---|
+| `FolderSettingBookmarks`・`CollectionStore` の同期(`AutoFolder.canonical`・`autoFolderVolume`・`syncFolderStatus`) | 控えのブックマーク・リンクの解決・ボリュームの記録 | I1(B 計画の段の中身) |
+| `SecretFolderStore.Matcher`/`comparable`・`FolderAccessStore.isAncestor`/`isPathCovered`・`MountTable.path`/`volumeIdentifier`・`BookLocationResolver`・自動登録の走査 | 綴りを文字列で比べる | I2(B 計画の要件の表の R9) |
+| `BookExistenceProbe.isSamePlace`/`comparablePath` | 起動時の掃き出しの同じ場所の判定 | I2・L4(B 計画の「別の課題」) |
+| 本の行 4 種の bookID・ブックマーク・inode・ボリューム、`BookSourceFacts`・`BookRowAnchors`・`BookRelocationPlan`・`StoredBookLocator`・`LayoutStore`・`BookMetadataStore` | 本の記録と判定 | L4・L6(B 設計 §4・§10) |
+| `AutoRename.canonicalPath`・`AutoRenameService` のブックマーク、`AutoRenameTarget.volumeUUID` | 自動リネームの対象の記録と正規化 | L3(B 設計 §4)。ただし `AutoRenameTarget.covers`・`AutoRenameService.isUnderFavorite`(下にあるかの判定)は名前が無い |
+| `RecentFilesStore`・`LastActiveBookStore`・`LastUsedFolderMemory`(`comparable`)・`FolderAccessStore` のブックマーク | 履歴・最後の本・最後のフォルダ・許可の記録 | L5(B 設計 §4) |
+| `SmartLibraryStore.containsFolder`・`SmartLibraryScanner.pathRespeller`(`realpath`) | 対象フォルダの下にあるか・綴りの揃え | 無し(L3 は記録だけ)(B) |
+| `KnownBooks.matchKey`(NFC)・`SiblingFinder.identityPath`・`SidePanelBrowserState.isSamePlace`・`DirectoryProbe.comparablePath`・`StorageUsageScanner.comparablePath` | 本・フォルダの同じ場所の判定 | 無し(B) |
+| `SecretFolderSettingsView.addFolders`・`SidePanelView.secretFolderItem`・`FileBrowserActions.toggleSecretFolder`(`standardizedFileURL`) | シークレットフォルダの綴りを画面の側で揃える | 無し。I2 で Matcher と一緒に変えないと A6 と同じずれが起きる(B) |
+| `FileBrowserListing.onDiskSpelling`・`FileBrowserState.watchedFolderSpellings`/`isCut`・`FileBrowserTreeWatchPlan.RootSpellings`・`FileBrowserTreeView.Coordinator.rootSpellings`・`FileCutClipboard.spellings`・`FileDropPlan.path(of:)`・`FavoriteLocationStore.path(for:)` | ファイルブラウザが綴り・リンク・ボリュームを自前で扱う | 無し(B) |
+| `FileOperationService.comparisonKey`/`comparisonForms`/`isOnSameVolume`/`containsMountPoint`/`refersToSameEntry`(`st_ino`)・`FileOperationPreflight.checkNotInsideSource`・`MoveVerification`・`ProgressTracker.willBeCloned`(ボリュームの UUID)・`FileIdentity`/`Stamp` | ファイル操作の同じ項目・同じボリュームの判定 | 無し。設計 §4 は `FileIdentity` を「記録ではないので今のまま」とした(B) |
+| `DirectoryBrowser.isVolumeRoot`・`VolumeUnmounting`・`FileBrowserActions.canEject`/`ejectVolume` | マウントポイントか・同じボリュームか | 無し(B) |
+| `FileBrowserThumbnailKey`(ボリューム+inode)・`StagedFileRegistry.key`(`st_ino`) | キャッシュの鍵に同定の値を使う | 無し(B) |
+| 許可のスコープを開く所 約 25 型(書き出しの窓・ホームの持ち出し・インスペクタのタグ・しおりの詳細・表紙の差し替えなど) | ブックマークで解いた URL の許可を開閉する | 無し(L5 は `FolderAccessStore` だけ)(B) |
+
+分かったこと:
+- 段 I1 の範囲そのもの(控えと同期フォルダ)は台帳と食い違わない。I1 が吸収する 2 つの外に、同じ素材を使う所は無かった(B)
+- I2 の「綴りを文字列で比べる側」は 5 つと書いたが、同じ種類の判定は台帳で約 30 ある。R9・R11 で比べ方を統一するなら、残った判定と統一した判定がずれる(壊し方の点検の A1〜A6 と同じ形)ので、I2 の範囲は台帳から引き直す必要がある(B)
+- 設計 §4 の「パスの変換 約 35 種 → `comparisonKey`・`isAtOrUnder`」は数だけで、どれをどの段で吸収するかが無い。上の表の「無し」の行がそれに当たる(B)
+- 範囲は、ファイル・フォルダの同定・追従の処理をもれなく共通部品にし、抽象化した共通の窓口から使える形にすること(依頼者 2026-12-13「書き換えて良い。求めているのは、ファイル・フォルダの同定・追従の処理がもれなく共通部品化され、抽象化された共通の窓口から利用可能になること。」 ―― C)。ファイル操作・ファイルブラウザの中の判定(同じ項目か・同じボリュームか・綴りの揃え・リンクの解決)も、機能の振る舞いを変えずに窓口を呼ぶ形へ書き換える(C 同日)。先の「作業範囲を逸脱している」は、機能そのものへ手を広げる問いと読める書き方をしたことへの答えだった(C 同日)。アプリ全体の構造の適正化は別に指示される(C 同日)
+- 窓口は 1 つでなくてよい。呼び出し元に合わせて個別の口を設けるのは禁止。1 つにまとめるとかえって可読性・保守性が下がる所は分けてよい(依頼者 2026-12-13「窓口が１つである必要性はない。１つにすることが不合理なケースがあるかもしれない。ただ、呼び出しもとにあわせて個別の口を設けることは禁止。１つの窓口に統合することが逆にコードの可読性および保守性にマイナスの影響となる場合は分けても良い。」 ―― C)
+- 範囲の中で計画に名前が無いのは、機能が持つ記録(フォルダの設定・本の保存データ)を書く・引くときの比べ方: シークレットフォルダの綴りを画面の側で揃える 3 か所(`SecretFolderSettingsView.addFolders`・`SidePanelView.secretFolderItem`・`FileBrowserActions.toggleSecretFolder`)、`SmartLibraryStore.containsFolder`・`SmartLibraryScanner.pathRespeller`、`FavoriteLocationStore.path(for:)`、`AutoRenameTarget.covers`・`AutoRenameService.isUnderFavorite`、`KnownBooks.matchKey`。どれも記録を載せる段(I2・L3・L4)で一緒に扱う(B 上の表)
