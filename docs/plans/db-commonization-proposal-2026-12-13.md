@@ -174,10 +174,13 @@ PageLayoutOverride・PageRotationOverride・BookMetadata・BookLibrary・BookCol
 | I6 | 本ごとの一覧を SwiftData の外に持つものは、それぞれ自分の `relocate` を持つ(RecentFilesStore・LastActiveBookStore・MetadataCorpusStore・CollectionCoverExtractor)。SwiftData の行は `BookRelocationPlan` で 5 か所が付け替える | A1: §3.2・`git grep "func relocate"` | §7 で行へ移し、付け替えを窓口の 1 つにする(結果が同じかを段ごとにテストで確かめる。FileSystemChange の前方一致と BookRelocationPlan.moves の違いは試作で確かめる ―― 今は D) |
 | I7 | 同じ本の事実を 2 か所に持つ: 中身の指紋(ページ数・更新日・大きさ)を BookReadingState と BookLayoutSettings の両方に、同定の写しの列を 4 つのモデルに(後者は 2026-12-13 から読み書きしない) | A1: モデルの属性(§3.1)、ItemRecord.swift:9-11 | §7 |
 | I8 | コンテナのファイルの読み込みが、FileIO の上(SmartLibraryCatalog・MetadataRulesStore)とメインの同期(MetadataCorpusStore の init)に分かれる | A1: §3.3 | 文書の窓口の 1 か所で FileIO に揃える |
+| I9 | コレクションの題(キャプション)の付け替え: アプリの中で移した本はファイル名から決まる題のときだけ新しい名前にする(`applyBookRelocation`)が、開いたときに見つけた移動(アプリの外で移した本)は題を**いつも**本の題で上書きする(取り込みで入れた別の題も消える) | A1: CollectionStore.swift:1543-1546(開いたとき)、1561-1575(アプリの中) | 窓口の `rekeyBooks` の 1 つの規則に揃える。どちらへ揃えるかはアプリの利用者に見える振る舞いなので「見える振る舞い」で依頼者に聞く(案: ファイル名から決まる題のときだけ ―― 取り込んだ題を消さない側) |
 
-**食い違いではないもの**(確かめた): 付け替えのときの行の選び方は、1 冊 1 行の表(Layout・Metadata)は更新日の新しい 1 行、1 冊に何行もある表
-(Bookmark・CollectionItem)は全部動かす。表の形に合わせた違いで、揃えない(A1: LayoutStore.swift:205-213、BookmarkStore.swift:332-344、
-BookMetadataStore.swift:511-520、CollectionStore.swift:1538-1545)。コレクションの題の書き換え・メタデータの「読みだけの行」の置き換えは機能の決まりで、機能側に残す(R7)。
+**付け替えの行の選び方**(確かめた): 付け替え先に行が無いときだけ動かし、1 冊 1 行の表(Layout・Metadata)は更新日の新しい 1 行、1 冊に何行もある表
+(Bookmark・CollectionItem)は全部動かす(A1: LayoutStore.swift:205-213、BookmarkStore.swift:332-344、BookMetadataStore.swift:511-520、
+CollectionStore.swift:1538-1545)。違いは表の形だけで決まり、どの機能でも同じ答えになる。**同じ規則が 4 つのストアに別々に書かれているので、窓口の
+`rekeyBooks` へ移して 1 つにする**(2026-12-13、依頼者の指摘「行の選択と題の変更はライブラリ側に移して窓口を統一した方が可読性と保守性がよくないか」を採った)。
+例外は宣言で表す: メタデータの「ファイル名の読みだけの行」(`isParsedOnly`)は付け替え先にあっても置き換えてよい行(§6.2 の行の役割)。
 
 ## 6. 実装案
 
@@ -191,8 +194,10 @@ BookMetadataStore.swift:511-520、CollectionStore.swift:1538-1545)。コレク�
    1 つにまとめると、どの操作がどの保存先で意味を持つかを使う側が覚えることになり、可読性が下がる(R2 の例外)。
 2. **機能に見せるのは値の型と関数だけ。** `@Model`・`ModelContext`・`UserDefaults`・コンテナのパスは窓口の中に閉じる(C: db-abstraction-scope-all-persistence)。
 3. **共通部品に入れるのは DB 操作だけ(R7)。** 読む・書く・消す・まとめて保存・本の鍵の付け替え・本ごとの消去・変化の知らせ・写しの持ち方・失敗の記録・
-   スキーマの世代と移行。**入れないもの**: どの行を選ぶか(付け替えの選び方)・題の書き換え・メタデータの生成・並び順・UI への知らせ方・取り消しの束ね方・
-   キャッシュの捨て方(LRU)。これらは今のストア(LayoutStore など)が機能側として持ち続け、`ModelContext` の代わりに窓口を呼ぶ。
+   スキーマの世代と移行。**付け替えの規則も全部入れる**: 行の選び方・ページの鍵の列の書き換え・ファイル名から決まる列(コレクションの題)の書き換え・
+   置き換えてよい行(メタデータの読みだけの行)。どれも表の型が**列と行の役割を宣言**し(§6.2)、窓口はコレクションやメタデータのことを知らずに
+   宣言どおりに動く。機能側に差し込む処理は残さない。**入れないもの**: メタデータの生成・並び順・UI への知らせ方・取り消しの束ね方・キャッシュの
+   捨て方(LRU)。これらは今のストア(LayoutStore など)が機能側として持ち続け、`ModelContext` の代わりに窓口を呼ぶ。
 4. **メインの外(R4)**: SwiftData のコンテキストは 1 つのまま(docs/06 の規約 1)、その持ち主をメインの外の専用の直列の実行者(actor)にする。
    メインには**値の写し**だけを置き、読むのは写しから(同期・速い)、書くのは写しを直してから実行者へ順に送る。
 
@@ -214,7 +219,7 @@ struct BookmarkRow: RecordRow { let id: UUID; var bookID: String; var pageKey: S
     // 書く(写しをその場で直し、実行者へ 1 つの取引として送る。順は保たれる)
     func apply(_ changes: [RecordChange], coalescing: CoalesceKey? = nil)
     // 本ごと(表をまたぐ。1 つの取引)
-    func rekeyBooks(_ moves: [String: String], in kinds: Set<RecordKind>, pageKeys: PageKeyRelocator)
+    func rekeyBooks(_ moves: [String: String], in kinds: Set<RecordKind>)   // 選び方・列の書き換えは表の宣言どおり
     func eraseBooks(_ bookIDs: Set<String>, in kinds: Set<RecordKind>)
     // 変化(1 つの知らせ。どの表・どの本か)
     var changes: AnyPublisher<RecordChangeSummary, Never>
@@ -223,6 +228,17 @@ struct BookmarkRow: RecordRow { let id: UUID; var bookID: String; var pageKey: S
 }
 enum RecordChange { case insert(any RecordRow), update(RecordID, RecordPatch), delete(RecordID) }
 ```
+
+**表の型が宣言する役割**(付け替え・消去・知っている本を窓口が 1 か所で行うための材料。機能の処理ではなく列と行の性質):
+
+| 役割 | 宣言する所の例 | 窓口がすること |
+|---|---|---|
+| 本の鍵の列 | 全部の本の表の `bookID` | 付け替え・消去・知っている本 |
+| 1 冊あたりの行の数(1 行 / 何行も) | Layout・Metadata・読書位置は 1 行、Bookmark・CollectionItem・PageLayoutOverride・PageRotationOverride は何行も | 付け替えの行の選び方(更新日の新しい 1 行 / 全部) |
+| ページの鍵の列 | `Bookmark.pageKey`・`BookReadingState.lastPageKey`・`BookLayoutSettings.coverPageKey` ほか | `PageKeyRelocation` で書き換え(CLAUDE.md「A folder book's page keys…」の一覧が 1 か所になる) |
+| ファイル名から決まる列 | `CollectionItem.title` | ファイル名から決まる値のときだけ新しい名前に(I9) |
+| 置き換えてよい行 | `BookMetadata` の `isParsedOnly` | 付け替え先にあっても古い行で置き換える |
+| 合成の鍵の列 | `PageLayoutOverride.compositeKey` | 付け替えのときに作り直す |
 
 - **`update` は欄ごとの差分(パッチ)。** 2 つのビューアが同じ本の読書位置を書くとき、今は「そのビューアが変えた欄だけ書く」(C: CLAUDE.md「persistState writes the
   display settings only when that viewer changed them」)。行ごと上書きにすると壊れるので、窓口も欄の差分で受ける。
@@ -234,7 +250,9 @@ enum RecordChange { case insert(any RecordRow), update(RecordID, RecordPatch), d
 
 - `actor RecordStoreExecutor`: `ModelContainer` と唯一の `ModelContext` を持つ。**専用の直列のディスパッチキューを実行者にする**(`SerialExecutor`)。
   理由: `@ModelActor` はメインで作るとメインで走る報告が複数あり(C: Apple Developer Forums thread 736226・770416、mjtsai.com 2025-08-26)、
-  このプロジェクトは既定の分離が MainActor で `@ModelActor` との組み合わせにも報告がある(C: thread 788262)。どちらも試作で測る(B にしてから採る)。
+  このプロジェクトは既定の分離が MainActor で `@ModelActor` との組み合わせにも報告がある(C: thread 788262)。**試作で確かめた(B、§6.6)**:
+  `@ModelActor` はメインで作っても `Task.detached` の中で作ってもメインで走り、自前のキューを実行者にした actor はメインで作ってもメインの外で走る。
+  10 個のモデルの型は `nonisolated final class` にする(既定の分離が MainActor のため。試作で警告なしにビルドが通った)。
 - コンテキストが 1 つなので、**別のコンテキストの変更がメインへ伝わらない問題(C: thread 767081・762183)は起きない**(メインのコンテキストを作らない)。
 - 取引ごとに `save()` は 1 回。大きな書き込み(読み込み・掃除・1 万件の追加)は 500 件ずつ(今の `BookMetadataStore.registrationBatchSize` と同じ)に分け、
   間でほかの取引に譲る(R8)。
@@ -253,12 +271,34 @@ enum RecordChange { case insert(any RecordRow), update(RecordID, RecordPatch), d
 
 - `Settings`: 機能が鍵(`SettingKey<Value>`)を宣言し、読み・書き・消す・既定値・範囲で丸める(`AppPreferences.storedDouble` の今の決まり)・変化の知らせは窓口が行う。
   鍵の文字列と接頭辞(バックアップの `qooViewer.pref.*`)は変えない。`@AppStorage` の 2 か所は窓口の束縛に置き換える。
-  **UserDefaults の読み書きがメインを塞ぐかは測っていない(D)。** UserDefaults はプロセスの中に写しを持つので塞がない見込みだが、試作で測り、
-  塞ぐなら行の窓口と同じく「写し + 裏で書く」にする。
+  **UserDefaults はメインで読み書きしてよい(B、§6.6)**: 読みは 1 万回 4 ms、書きは 1 回あたり約 64 µs。今の書き方(操作ごとに数件)ならメインを
+  塞がない。1 回に数千件を書く所(保存データの読み込みで設定を戻す `SettingsBackup`)だけは束ねて書く数を測ってから決める。設定の窓口は写しを持たず、
+  UserDefaults をそのまま使う(写しを足すと、外から書かれた値とのずれという新しい状態が生まれる)。
 - `Documents`: 文書の名前(`DocumentID`)ごとに、読み込み・保存(原子的に・FileIO の上で・同じ文書は最後の 1 つにまとめる)・消す・大きさ。
   場所(Application Support / Caches / 一時)は窓口が決める。画像の符号化・キャッシュの上限は機能側。
 
-### 6.6 同定・追従(R3)
+### 6.6 試作の結果(B。2026-12-14、使い捨てのワークツリー。コミットしない)
+
+Debug ビルド・署名あり(Apple Development)のテストホストで、使い捨てのディスク上のストア(`DisposableStore`)に対して測った。メインの止まりは
+5 ms 周期のタイマーの最大の間隔で読む(5 ms 前後なら止まっていない)。
+
+| 確かめたこと | 結果 |
+|---|---|
+| 自前の直列キューを実行者にした actor をメインで作る | 中身はメインの外で走る(`isMain=false`) |
+| `@ModelActor` をメインで作る / `Task.detached` の中で作る | どちらもメインで走る(`isMain=true`)→ 採らない |
+| 10 個のモデルを `nonisolated final class` に | 警告なしにビルドが通る |
+| 1 万件の追加(500 件ごとに保存) | 764 ms。メインの最大の間隔 6.3 ms(止まらない) |
+| 1 万件を全部読んで値へ(実行者) / 同じことをメインのコンテキストで | 163 ms(メインの間隔 6.2 ms) / 162 ms(その間メインは止まる) |
+| 5 万件を全部読んで値へ(実行者) / メインのコンテキストで | 821 ms(メインの間隔 6.3 ms) / 823 ms(メインが止まる) |
+| 値の辞書をメインで組む(1 万 / 5 万) | 2.1 ms / 10.3 ms |
+| 2 つの書き手が同じ本の別の欄を 1000 回ずつ(取引ごとに保存) | 合計 902 ms(1 取引 約 0.45 ms)。共有の行は両方の欄が最後の値で残り、行は増えない |
+| `#Predicate` の 0 件の取りこぼし(同じ名前の捕獲 / 別の名前の捕獲、各 300 回) | 0 回 / 0 回。再現しない。docs/06 の決まり 3 は元の条件が分からないので残す(窓口の中は今と同じく全件読み + 辞書) |
+| UserDefaults: suite を開いて最初の読み / 1 万回の書き / 1 万回の読み | 0.5 ms / 641 ms / 4.1 ms |
+
+読み方: 全件を読む速さは実行者でもメインでも同じで、違いはメインが止まるかどうかだけ。5 万件で 0.8 秒メインが止まるのが今の起動時の姿で、
+実行者へ移すとそれが消える。写しの辞書をメインで組む費用(5 万件で 10 ms)は残る。
+
+### 6.7 同定・追従(R3)
 
 `ItemRecords` の DB 操作(`fetch`・`insert`・`delete`・`save`・`#Predicate`)を行の窓口の `query`・`apply` へ置き換える。`ItemRecords` の公開の口
 (`register`・`backfill`・`rekey`・`keep`・`anchors(for:)`・`keys(sharing:)`)と札(Owner)・書き手の表(record-owners.tsv)はそのまま。
@@ -320,7 +360,8 @@ enum RecordChange { case insert(any RecordRow), update(RecordID, RecordPatch), d
 
 ## 10. 未決(依頼者に 1 つずつ聞く)
 
-1. この方向(窓口 3 つ・SwiftData の唯一のコンテキストをメインの外の実行者へ・メインは値の写し・段の順)で、調べる作業(漏れ探し・試作)へ進めてよいか。
+1. ~~この方向で調べる作業へ進めてよいか~~ → 2026-12-13「進めて」。試作は §6.6。漏れ探しは作業の関門の食い違いで止まっている(報告で尋ねる)。
+4. I9(付け替えのときの題の書き換え): 開いたときの付け替えも「ファイル名から作った題のときだけ」に揃える案。見える振る舞いが変わるので尋ねる。
 2. S6(中身の指紋の重複)。
 3. コレクションの段を読みと書きで分けるか(P の後)。
 
@@ -332,4 +373,4 @@ enum RecordChange { case insert(any RecordRow), update(RecordID, RecordPatch), d
 | SwiftData background ModelContext changes not reflected in mainContext views merge | 767081・762183・759364・763487 | 版により別のコンテキストの変更がメインへ伝わらない。**コンテキストを 1 つにすれば当たらない** |
 | SwiftData ModelActor performance fetch off main thread Sendable PersistentIdentifier | 805409・792391・766973・775661・797050 | モデルを actor の境界の外へ出さず、Sendable な値か PersistentIdentifier で渡す。裏のコンテキストは自動保存しない(明示の save)。挿入直後の識別子は仮 |
 
-全文を読んだのは検索の要約の範囲で、INV-28 の「5〜10 件を全文」はまだ。調べる作業(段階 1 の続き)で読む。
+1 行目の結論(`@ModelActor` がメインで走る)は試作で確かめた(§6.6)。全文を読んだのは検索の要約の範囲で、INV-28 の「5〜10 件を全文」はまだ。調べる作業(段階 1 の続き)で読む。
