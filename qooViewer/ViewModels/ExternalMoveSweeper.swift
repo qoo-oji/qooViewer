@@ -10,7 +10,7 @@ import SwiftData
 ///
 /// - 手がかりは各ストアの行が持つセキュリティスコープ付きブックマーク(`BookExistenceProbe.locateAtRecordedPath` の `movedTo`)。
 ///   ブックマークを持たない記録(読書位置だけの本)は追えない。
-/// - コレクションの本は、ライブラリ機能が ON ならコレクションの実在確認(`CollectionStore.onBooksFoundAtNewPaths`)が同じことを
+/// - コレクションの本は、ライブラリ機能が ON ならコレクションの実在確認(`CollectionStore.foundMoves`)が同じことを
 ///   するので、ここでは見ない(全冊のブックマークを 2 度解決しない)。
 /// - 繋がっていないボリュームとネットワークのボリュームの本は見ない(ブックマークの解決が秒単位で止まる)。判定は `MountTable`
 ///   だけで、ファイルシステムには触らない(`isLocallyReachable`)。以前は `/Volumes/<名前>` の `fileExists` をメインで本ごとに

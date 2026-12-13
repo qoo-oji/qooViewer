@@ -1923,7 +1923,7 @@ struct QooViewerApp: App {
                 // 並べる本と値はメタデータ生成から受け取る(2026-09-22。MetadataGenerator)。
                 .environment(\.metadataGenerator, stores.metadataGenerator)
                 // アプリの外で名前を変えた本の保存データの付け替え(2026-09-22)。
-                .environment(\.bookRecordRelocator, stores.bookRecordRelocator)
+                .environment(\.foundMoves, stores.foundMoves)
                 .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
                     .environmentObject(collectionStore)

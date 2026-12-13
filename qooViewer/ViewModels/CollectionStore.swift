@@ -1756,15 +1756,15 @@ final class CollectionStore: ObservableObject {
     /// 実在確認で、記録したパスとは別の場所に見つかった本(アプリの外で名前を変えた・移した本)。保存データ一式の付け替え役
     /// (AppStores → BookRecordRelocator)へ渡す(2026-09-22、利用者の指示。以前は場所の辞書だけが新しい場所を知り、`bookID` は
     /// その本を開くまで古いままだった ―― キャプション・タイトル・並べ替え・検索が古い名前・古いメタデータで出た)。
-    /// テストでは nil(付け替えを起こさない)。
-    var onBooksFoundAtNewPaths: (([FileSystemChange.Relocation]) -> Void)?
+    /// 渡し先は窓口 C の知らせ(`FoundMoves`。受け手は AppStores の 1 か所)。テストでは nil(付け替えを起こさない)。
+    var foundMoves: FoundMoves?
 
     ///
     /// **確かめ始めた時点のパス(`recordedPaths`)と今の `bookID` が違う項目は知らせない**(2026-09-22 の監査): 確かめている
     /// 数秒の間にアプリの中で名前を変えると、行は既に新しいパスへ移っている。そこへ「確かめ始めた時点の場所に見つかった」を
     /// 知らせると、付け替えを逆向きに戻してしまう。
     private func reportBooksFoundAtNewPaths(_ result: [UUID: BookLocation], recordedPaths: [UUID: String]) {
-        guard let onBooksFoundAtNewPaths else { return }
+        guard let foundMoves else { return }
         var relocations: [FileSystemChange.Relocation] = []
         var seen = Set<String>()
         for item in allItems() {
@@ -1778,7 +1778,7 @@ final class CollectionStore: ObservableObject {
                 from: URL(filePath: item.bookID, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory), to: url
             ))
         }
-        if !relocations.isEmpty { onBooksFoundAtNewPaths(relocations) }
+        foundMoves.report(relocations)
     }
 
     private func finishExistenceRefresh(

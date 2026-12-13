@@ -279,7 +279,10 @@ struct ExternalMoveTests {
         _ = try #require(library.collections.createCollection(name: "Series", in: target, items: [pending]))
         await library.collections.settleExistenceRefresh()
         var reported: [FileSystemChange.Relocation] = []
-        library.collections.onBooksFoundAtNewPaths = { reported += $0 }
+        library.collections.foundMoves = FoundMoves { relocations in
+            reported += relocations
+            return .init()
+        }
 
         let new = temporary.file("after.cbz")
         try FileManager.default.moveItem(at: old, to: new)

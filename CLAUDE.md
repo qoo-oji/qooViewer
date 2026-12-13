@@ -482,8 +482,9 @@ remaining stages and the handoff in `docs/plans/file-browser-plan.md`.
 `PageLayoutOverride.pageKey`, `coverPageKey` / `shelfCoverPageKey`, `Bookmark.pageKey`, `BookReadingState.lastPageKey` — through
 `PageKeyRelocation` (2026-09-21; before that only `bookID` moved and per-page layout and cover choices silently fell off). New
 page-keyed persisted data must join that list (docs/06「移動・リネームへの追従」). **Moves made outside the app are followed too**
-(2026-09-22): the collection existence check (`CollectionStore.onBooksFoundAtNewPaths`), a post-launch `ExternalMoveSweeper` and the Edit
-Metadata window feed books whose bookmark resolves elsewhere into `BookRecordRelocator` (skipping books open in a viewer and the Trash);
+(2026-09-22): the collection existence check (`CollectionStore.foundMoves`), a post-launch `ExternalMoveSweeper` and the Edit
+Metadata window report books whose bookmark resolves elsewhere through one notice, `FoundMoves` → `AppStores.receiveFoundMoves`, which moves folder
+settings and `BookRecordRelocator` together (skipping books open in a viewer, books already tried this session, and the Trash; 2026-12-13);
 opening a moved book relocates all four stores *and* the reading position from whatever old path any store found; path-only folder settings
 (secret folders, smart library folders, auto-add folders) follow through `FolderSettingBookmarks`. Such found moves are a snapshot and go
 through `FileSystemChange.foundOutsideTheApp` (applied simultaneously, never chained — chaining `[1→2, 2→3]` gave volume 1's data to volume 3);

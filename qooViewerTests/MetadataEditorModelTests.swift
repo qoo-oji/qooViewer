@@ -23,7 +23,13 @@ struct MetadataEditorModelTests {
             stores: .init(collectionStore: library.collections, bookmarkStore: library.bookmarks,
                           layoutStore: library.layouts, metadataStore: library.metadata, folderAccess: access,
                           generator: generator, modelContext: library.context),
-            preferences: library.preferences, relocator: relocator, fileSystemChanges: center,
+            preferences: library.preferences,
+            // 受け手は AppStores の 1 か所(FoundMoves)。ここではテストのストアの付け替え役へ直に渡す。
+            foundMoves: FoundMoves { relocations in
+                .init(accepted: Set(relocations.map(\.from.path)),
+                      done: relocator.apply(FileSystemChange.foundOutsideTheApp(relocations)))
+            },
+            fileSystemChanges: center,
             rulesPicked: MetadataRulesPicked())
     }
 

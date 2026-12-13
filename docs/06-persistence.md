@@ -209,8 +209,10 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 残り続けた)、直したメタデータとロックが新しい名前に付いてこない(解析した本はすべて登録するので新しいパスに読みだけの行が先にでき、
 「移った先に行がある」で追従をやめた)、コレクションの画面のキャプション・タイトル・並べ替え・検索が古いまま、ブックマーク・レイアウトの編集や
 掃除のウインドウに古い名前で並ぶ、自動で追加するフォルダの走査が毎回その本を足そうとする。いまの経路:
-- コレクションの実在確認(`CollectionStore.scheduleExistenceRefresh`)が記録と別のパスに本を見つけたら、`onBooksFoundAtNewPaths` →
-  `AppStores.relocateBooksMovedOutsideTheApp` → `BookRecordRelocator`。
+- コレクションの実在確認(`CollectionStore.scheduleExistenceRefresh`)が記録と別のパスに本を見つけたら、窓口 C の知らせ
+  `FoundMoves`(`CollectionStore.foundMoves`)→ `AppStores.receiveFoundMoves` → `BookRecordRelocator`。起動後の掃き出し・フォルダの設定の
+  控え・メタデータの編集ウインドウも同じ `receiveFoundMoves` へ渡す(2026-12-13、C-3。フォルダの設定と本の保存データを同じ組で付け替え、
+  開いている本・この起動ですでに試した本を見送る決まりも 1 か所)。
 - それ以外の本(コレクション機能が OFF ならコレクションの本も)は、起動後に `ExternalMoveSweeper` が各ストアのブックマークを解決して探す
   (`BookExistenceProbe.locateAtRecordedPath` の `movedTo`。繋がっていないボリュームの本は見ない)。
 - メタデータの編集ウインドウも開いたときに同じことをする(取りこぼしの受け皿)。
