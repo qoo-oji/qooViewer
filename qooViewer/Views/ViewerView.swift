@@ -1160,12 +1160,11 @@ struct ViewerView: View {
         if preferences.bookExportHistoryCleanup(for: format) == .delete {
             // 履歴の項目はブックマークとパスで照合する(RecentFilesStore.remove(_:)参照)。
             // 同じ実体を指す項目が複数入っていることがあるので、一致するものをまとめて渡す。
-            let path = book.sourceURL.standardizedFileURL.path
-            let matches = recentFilesStore.entries.filter {
-                // パスから作るだけ(`URL(fileURLWithPath:)` は項目ごとに lstat し、応答しない共有の項目で止まった。2026-10-06 の
-                // 応答性の点検 R3-8)。
-                URL(filePath: $0.path).standardizedFileURL.path == path
-            }
+            // 比べるのは窓口 A の鍵(文字列だけ。`standardizedFileURL` は `/private` の扱いが実在に依り、ファイルに触る ―― 2026-12-13 の
+            // レビューの L6a。それより前は、`URL(fileURLWithPath:)` が項目ごとに lstat して応答しない共有の項目で止まった ―― 2026-10-06 の
+            // 応答性の点検 R3-8)。
+            let key = PlaceKey(book.sourceURL)
+            let matches = recentFilesStore.entries.filter { PlaceKey(path: $0.path) == key }
             recentFilesStore.remove(matches)
         }
     }

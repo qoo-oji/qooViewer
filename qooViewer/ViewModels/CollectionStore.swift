@@ -1584,12 +1584,17 @@ final class CollectionStore: ObservableObject {
     /// ブックマークを解決して、在れば URL を返す。ブックマークの解決と存在確認はボリュームへの問い合わせなので、多くを続けて
     /// 確かめる所(一覧の並びをたどる「次の本へ」。`AppState.openInSequence`)は `FileIO` の上から呼ぶ。
     /// 「次の本へ」がたどるときは裏の解決(既定)―― 飛ばす本の共有へ繋ぎに行かない。
+    ///
+    /// 材料は記録の手がかり(ブックマーク・記録したパス・ボリュームの UUID)。ブックマークの無い本は記録したパスで見る(2026-12-13 の見直し。
+    /// 以前は空のデータを「使えないブックマーク」として渡し、そこに在る本も開けなかった)。何冊も続けて確かめる所は `volumes` を 1 回作って渡す。
     nonisolated static func existingURL(
-        fromBookmark data: Data, purpose: BookmarkResolution.Purpose = .background
+        fromBookmark data: Data?, recordedPath: String?, volumeUUID: String? = nil,
+        purpose: BookmarkResolution.Purpose = .background, volumes: ItemStatus.Volumes? = nil
     ) -> URL? {
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中まで追ったものは開かない(一覧で「見つからない」と出している本。
         // BookLocationResolver.resolve のコメント)。
-        ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), purpose: purpose).presentURL
+        ItemStatus.judge(.init(recordedPath: recordedPath, bookmark: data, volumeUUID: volumeUUID),
+                         volumes: volumes ?? .current(), purpose: purpose).presentURL
     }
 
     /// キャッシュ済みの存在確認結果。**ファイルアクセスを一切行わない**ので、一覧の描画から
@@ -1632,12 +1637,12 @@ final class CollectionStore: ObservableObject {
         isRefreshingExistence = true
         // SwiftDataのモデルはそのまま外へ渡せないので、メインアクターにいるうちに
         // Sendableな値(UUIDとData)へ写し取る。
-        // 手がかりは記録から 1 回の問い合わせで(窓口 C)。記録にブックマークの無い本は空のデータ(解けない = 以前の空の列と同じ)。
+        // 手がかりは記録から 1 回の問い合わせで(窓口 C)。記録にブックマークの無い本は記録したパスで見る。
         let items = allItems()
         let anchors = records.anchorsNow(for: items.map(\.bookID))
         let probes = items.map {
             BookLocationResolver.Probe(
-                itemID: $0.id, bookmark: anchors[$0.bookID]?.bookmarkData ?? Data(), recordedPath: $0.bookID,
+                itemID: $0.id, bookmark: anchors[$0.bookID]?.bookmarkData, recordedPath: $0.bookID,
                 volumeUUID: anchors[$0.bookID]?.fileNodeIdentifier?.volumeUUID
             )
         }
@@ -1869,6 +1874,9 @@ final class CollectionStore: ObservableObject {
         // 4・5. 動いた(ゴミ箱の外)・ゴミ箱の中: ブックマークが届く。どちらも何もしない。ブックマークが無ければ見分けられない。
         // 6. 削除された: ブックマークが「無い」と言う。場所の割り出しは窓口 C(`ItemStatus.judge`)。
         guard let bookmark = probe.bookmark else { return .unknown }
+        // 「削除された」は窓口 C が「無い」と言い切ったときだけ(docs/14 の表の 6)。ブックマークが解けて先がスコープの中で無いと分かったもの
+        // ―― 消えたフォルダ ―― は「無い」。解けた先が許可の外で見えなかったもの(動いた先に在るのかもしれない)は窓口が「無い」と言わない
+        // (2026-12-13 の見直しで `ItemStatus.judge` を直した。以前はそれも「削除された」になった)。
         let status = ItemStatus.judge(.init(recordedPath: probe.path, bookmark: bookmark),
                                       volumes: .init(mounts: mounts, mountedVolumeUUIDs: mountedVolumeUUIDs))
         return status == .absent ? .missing : .unknown

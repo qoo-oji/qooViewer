@@ -43,7 +43,8 @@ enum NonBookFolderSweeper {
         // FileIO の約束。以前は Task.detached。2026-10-05 の効率の監査)。
         let recordedVolumes = recordedVolumesByBookID
         let targets = await FileIO.perform(qos: .utility) {
-            let mounts = MountTable.current()
+            let volumes = ItemStatus.Volumes.current()
+            let mounts = volumes.mounts
             var currentVolumes: [String: String?] = [:]
             return probes.filter { probe in
                 guard ExternalMoveSweeper.isLocallyReachable(probe.bookID, mounts: mounts) else { return false }
@@ -54,7 +55,7 @@ enum NonBookFolderSweeper {
                     guard let current = currentVolumes[root] ?? nil,
                           recordedVolumes[probe.bookID]?.contains(current) == true else { return false }
                 }
-                return probe.isNonBookFolderAtRecordedPath()
+                return probe.isNonBookFolderAtRecordedPath(volumes: volumes)
             }.map(\.bookID)
         }
         guard !targets.isEmpty else { return 0 }

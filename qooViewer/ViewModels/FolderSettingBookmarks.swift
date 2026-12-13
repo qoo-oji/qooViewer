@@ -10,7 +10,7 @@ import Foundation
 /// - 控えを作るのは、設定を足した直後とアプリから離れるとき(`sync`)。ファイル選択のパネルで選んだ場所は、その起動の間は読めるので、
 ///   その間にブックマークを作れる。読めない場所(以前の版で足した、権限の無いフォルダ)は作れず、今までどおりパスだけになる。
 /// - 解決は画面の外で、繋がっていないボリュームとネットワークのボリュームのものはしない(秒単位で止まる。MountTable だけで判定)。
-///   ゴミ箱の中へ移ったものは「動いた」にしない(BookLocationResolver.isInTrash)。
+///   ゴミ箱の中へ移ったものは「動いた」にしない(ItemStatus.isInTrash)。
 ///
 /// ■ 置き場所(2026-12-13、窓口 C の C-1)
 /// ブックマークは項目ごとの記録(`ItemRecords`、札 `.folderSetting`)に置く。以前は UserDefaults(`defaultsKey`)にパス → ブックマークの
@@ -30,7 +30,15 @@ final class FolderSettingBookmarks {
         self.records = records
         self.paths = paths
         if let legacy = defaults.dictionary(forKey: Self.defaultsKey) as? [String: Data] {
-            records.register(legacy.mapValues { BookRowAnchors(bookmarkData: $0) }, owner: .folderSetting)
+            // 記録がもうブックマークを持つ鍵(同じフォルダが本でもあり、開いたときに作ったもの)には書かない(札だけ付ける ―― ほかの移行と
+            // 同じ決まり。2026-12-13 のレビューの L4)。
+            let known = records.anchorsNow(for: Array(legacy.keys))
+            var entries: [String: BookRowAnchors?] = [:]
+            for (path, data) in legacy {
+                let anchors: BookRowAnchors? = known[path]?.bookmarkData == nil ? BookRowAnchors(bookmarkData: data) : nil
+                entries[path] = .some(anchors)
+            }
+            records.register(entries, owner: .folderSetting)
             records.save()
             defaults.removeObject(forKey: Self.defaultsKey)
         }

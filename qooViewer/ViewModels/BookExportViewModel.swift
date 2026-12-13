@@ -537,7 +537,10 @@ class BookExportViewModel: ObservableObject {
         Task { [weak self] in
             // 手がかりは記録(窓口 C)から。
             let anchors = await records.anchors(for: Array(bookIDs))
-            let candidates = bookIDs.map { BookURLResolver.Candidates(bookID: $0, bookmark: anchors[$0]?.bookmarkData) }
+            let candidates = bookIDs.map {
+                BookURLResolver.Candidates(
+                    bookID: $0, bookmark: anchors[$0]?.bookmarkData, volumeUUID: anchors[$0]?.fileNodeIdentifier?.volumeUUID)
+            }
             var eligible: Set<String> = []
             var stalledMountPoints: Set<String> = []
             for candidate in candidates {
@@ -726,10 +729,11 @@ class BookExportViewModel: ObservableObject {
         of materials: [(direct: URL?, material: StoredBookLocator.Material)]
     ) -> Int64 {
         var total: Int64 = 0
+        let volumes = ItemStatus.Volumes.current()
         for (direct, material) in materials {
             if Cancellation.isRequestedInCurrentScope { break }
             // 開いている本を書き出すときの URL はそのまま(利用者が実際に開いた URL。`directSourceURLs`)。
-            guard let url = direct ?? StoredBookLocator.resolveNow(material, purpose: .background) else { continue }
+            guard let url = direct ?? StoredBookLocator.resolveNow(material, purpose: .background, volumes: volumes) else { continue }
             let didAccess = url.startAccessingSecurityScopedResource()
             defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
             total += sourceSize(of: url)

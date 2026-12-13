@@ -307,7 +307,8 @@ final class HomeInspectorTagsModel: ObservableObject {
 ///
 /// すりガラス面: 見出し・案内・メニューのアイコンは `.panelOutlinedContent()`。チップは不透明な地を持つので何も掛けない。
 struct HomeInspectorTagsSection: View {
-    let target: HomeInspectorTagTarget
+    /// 読む相手。nil の間は読まない(相手の手がかりを読み込み中。`HomeInspectorBookView.tagTarget`)。
+    let target: HomeInspectorTagTarget?
     let allowsEditing: Bool
     /// 使える幅(長い名前のチップを収める)。
     let width: CGFloat
@@ -348,13 +349,16 @@ struct HomeInspectorTagsSection: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: target) { await model.load(target) }
+        .task(id: target) {
+            guard let target else { return }
+            await model.load(target)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await model.reload() }
         }
         // ほかのウインドウのインスペクタが同じ項目を変えた(自分の変更でも来るが、読み直しても同じ値が出るだけ)。
         .onReceive(NotificationCenter.default.publisher(for: .finderTagsDidChange)) { notification in
-            guard notification.object as? String == target.url.path else { return }
+            guard let target, notification.object as? String == target.url.path else { return }
             Task { await model.reload() }
         }
         .onChange(of: isFieldFocused) { _, focused in
@@ -363,7 +367,8 @@ struct HomeInspectorTagsSection: View {
         // 打ちかけの名前を、選び直し・ウインドウを閉じるときに黙って捨てない(メタデータの欄と同じ)。次の項目へは持ち越さず、**打っていた項目へ**確定する
         // (SwiftUI の一覧では、別の本を選んでも欄から焦点が外れるとは限らない)。同じ項目のブックマークが更新されただけなら打ち続けられる。
         .onChange(of: target) { old, new in
-            if !old.isSameItem(as: new) { commitNewTag(to: old) }
+            // nil → 相手(手がかりを読み終えた)は同じ項目の続き。相手 → nil は節が作り直されるときだけ(本の画面は項目ごとに作り直す)。
+            if let old, let new, !old.isSameItem(as: new) { commitNewTag(to: old) }
         }
         .onDisappear { commitNewTag() }
     }

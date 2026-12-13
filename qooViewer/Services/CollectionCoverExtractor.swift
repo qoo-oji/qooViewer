@@ -573,7 +573,9 @@ final class CollectionCoverExtractor: ObservableObject {
         // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。`existingURL` は FileIO の上から呼ぶための口。
         let generationBeforeResolving = runGeneration
         // 手がかりは項目ごとの記録(窓口 C)。
-        let bookmarkData = await collectionStore.records.anchors(for: bookID)?.bookmarkData ?? Data()
+        let anchors = await collectionStore.records.anchors(for: bookID)
+        let bookmarkData = anchors?.bookmarkData
+        let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
         guard !Task.isCancelled, runGeneration == generationBeforeResolving, isLibraryFeatureEnabled else { return }
         // 解決を待つ間も「抽出の最中」として積み直させない(`resolvingItemIDs` のコメント)。
         resolvingItemIDs.insert(itemID)
@@ -584,7 +586,9 @@ final class CollectionCoverExtractor: ObservableObject {
         var timedOut = false
         do {
             url = try await FileIO.withDeadline(Self.resolutionLimit) {
-                await FileIO.perform { CollectionStore.existingURL(fromBookmark: bookmarkData) }
+                await FileIO.perform {
+                    CollectionStore.existingURL(fromBookmark: bookmarkData, recordedPath: bookID, volumeUUID: volumeUUID)
+                }
             }
         } catch {
             url = nil
@@ -632,9 +636,14 @@ final class CollectionCoverExtractor: ObservableObject {
             // いるとは言えない。`.pending`のまま置き、実体確認の結果が変われば積み直される
             // (deferredItemIDsのコメント・型コメント「実体が見つからない本」参照)。
             let currentBookID = current.bookID
-            let currentBookmark = await collectionStore.records.anchors(for: currentBookID)?.bookmarkData ?? Data()
+            let currentAnchors = await collectionStore.records.anchors(for: currentBookID)
+            let currentBookmark = currentAnchors?.bookmarkData
+            let currentVolumeUUID = currentAnchors?.fileNodeIdentifier?.volumeUUID
             if url != nil, snapshot.imageFileURL == nil,
-               await FileIO.perform({ CollectionStore.existingURL(fromBookmark: currentBookmark) }) == nil {
+               await FileIO.perform({
+                   CollectionStore.existingURL(
+                       fromBookmark: currentBookmark, recordedPath: currentBookID, volumeUUID: currentVolumeUUID)
+               }) == nil {
                 return
             }
             guard !Task.isCancelled, runGeneration == generation, isLibraryFeatureEnabled,

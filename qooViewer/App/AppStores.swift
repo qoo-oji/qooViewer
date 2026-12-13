@@ -547,13 +547,14 @@ final class AppStores: ObservableObject {
     nonisolated static func probeExistence(_ probes: [BookExistenceProbe], mounts: MountTable) async -> Set<String> {
         var existing = Set<String>()
         var stalledMounts = Set<String>()
+        let volumes = ItemStatus.Volumes(mounts: mounts)
         for probe in probes {
             guard !Task.isCancelled else { break }
             let mountPoint = mounts.entry(containing: probe.bookID)?.mountPoint ?? "/"
             guard !stalledMounts.contains(mountPoint) else { continue }
             do {
                 let exists = try await FileIO.withDeadline(existenceProbeLimit) {
-                    await FileIO.perform(qos: .utility) { probe.locateAtRecordedPath().result == .exists }
+                    await FileIO.perform(qos: .utility) { probe.locateAtRecordedPath(volumes: volumes).result == .exists }
                 }
                 if exists { existing.insert(probe.bookID) }
             } catch {
@@ -568,8 +569,10 @@ final class AppStores: ObservableObject {
     /// `CollectionItem` を引かない ―― CLAUDE.md)。渡さない札の記録は、次に ON で起動したときに片付く。
     func prepareItemRecords() {
         let records = metadataStore.records
-        records.migrateIfNeeded()
-        // 履歴のブックマークを記録へ(本の表からの移行の後に。RecentFilesStore.adoptLegacyBookmarks)。
+        // 本の 4 つの表からの移行(移行の印が無ければ。先に書かれた記録 ―― 自動リネーム・フォルダの設定の以前の値、起動直後に開いた本 ――
+        // には欠けた所だけを足す。ItemRecords.migrateIfNeeded)。
+        records.migrateIfNeeded(defaults: dependencies.defaults)
+        // 履歴のブックマークを記録へ(RecentFilesStore.adoptLegacyBookmarks)。
         recentFiles.adoptLegacyBookmarks()
         records.keep(recentFiles.recordedPaths, owner: .history)
         records.keep(Set([LastActiveBookStore.recordedPath(defaults: dependencies.defaults)].compactMap { $0 }), owner: .lastBook)
@@ -625,7 +628,7 @@ final class AppStores: ObservableObject {
         let change = FileSystemChange.foundOutsideTheApp(fresh)
         metadataCorpusStore.relocate(using: change)
         recentFiles.relocate(using: change)
-        LastActiveBookStore.relocate(using: change, defaults: dependencies.defaults)
+        LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
         return .init(accepted: Set(fresh.map(\.from.path)), done: bookRecordRelocator.apply(change))
     }
 
@@ -718,7 +721,7 @@ final class AppStores: ObservableObject {
         favoriteLocations.relocate(using: change)
         // 履歴の行のパスも(記録の付け替えと同じ知らせで。RecentFilesStore.relocate)。
         recentFiles.relocate(using: change)
-        LastActiveBookStore.relocate(using: change, defaults: dependencies.defaults)
+        LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
         smartLibraryStore.relocate(using: change)
         secretFolderStore.relocate(using: change)
         autoRenameStore.relocateExcludedPaths(using: change)

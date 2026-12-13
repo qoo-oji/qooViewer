@@ -44,40 +44,13 @@ nonisolated enum BookLocationResolver {
     /// この値へ写し取ってから渡す(`CollectionStore`が行っている写し取りと同じ理由)。
     struct Probe: Sendable, Equatable {
         let itemID: UUID
-        let bookmark: Data
+        /// 記録のブックマーク。持たない本は nil(記録したパスで見る ―― 空のデータを「使えない」として渡していた 2026-12-13 の見直し前は、
+        /// そこに在る本も開けず「場所を確定できない」のままだった)。
+        let bookmark: Data?
         /// 登録時に記録したパス(`CollectionItem.bookID`)。
         let recordedPath: String
         /// 登録時に記録したボリュームUUID(持たない古い行ではnil)。
         let volumeUUID: String?
-    }
-
-    /// いまマウントされているボリュームのUUID。1回の掃き出しで1度だけ数えて使い回す。
-    ///
-    /// **応答しないネットワークボリュームで止まらないこと**(実測 2026-09-13)。以前は
-    /// `FileManager.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeUUIDStringKey])`
-    /// で全ボリュームのUUIDを読んでいた。これはマウントごとに`getattrlist`を呼ぶので、落ちた
-    /// SMB/WebDAVの共有が1つあると**そこで返ってこない**(使い捨てのWebDAVをサーバごと止めて
-    /// 再現: 実体確認のTask.detachedがSwift Concurrencyのスレッドを1本握ったまま止まり、
-    /// その共有に1冊も登録していなくても、全冊の実体確認が終わらなかった)。
-    ///
-    /// マウントの一覧は`getmntinfo_r_np(MNT_NOWAIT)`で取る ―― カーネルが控えている値を返すだけで、
-    /// ファイルシステムへ問い合わせない。UUIDを読みにいくのは**ローカルのボリュームだけ**
-    /// (`MNT_LOCAL`)。ネットワークボリュームはそもそもUUIDを持たないことが多く
-    /// (FileNodeIdentifierの型コメント)、その上の本はUUIDの無い行としてマウント先のパスで
-    /// 判定される(isVolumeAvailable)。
-    ///
-    /// 読み取りは`MountTable`(改善要望7 段階2でファイル操作と共用にした。`getmntinfo`の共有バッファを
-    /// 避ける`_r_np`版になった以外は同じ)。
-    static func mountedVolumeUUIDs() -> Set<String> {
-        mountedVolumeUUIDs(in: MountTable.current())
-    }
-
-    /// `mountedVolumeUUIDs()` の、マウントの一覧を数え終えた後の部分。
-    static func mountedVolumeUUIDs(in mounts: MountTable) -> Set<String> {
-        Set(mounts.entries.filter(\.isLocal).compactMap { mount in
-            (try? URL(fileURLWithPath: mount.mountPoint, isDirectory: true)
-                .resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
-        })
     }
 
     /// 判定の本体。**迷ったら消せない側に倒す**(`.missing`を返すのは、実体が無いと積極的に言えるときだけ)。
@@ -85,7 +58,8 @@ nonisolated enum BookLocationResolver {
     /// 場所の割り出しは窓口 C の `ItemStatus.judge`(2026-12-13、C-2)。ここはその答えをコレクションの扱いへ写すだけ:
     /// - ゴミ箱の中まで追ったものは「ある」に数えない(2026-09-19 の監査の H2、ユーザー決定)。捨てた本は「見つからない」として淡く出し、
     ///   ゴミ箱から戻せば(取り消しでも)また見つかる。
-    /// - 許可が無くて見えないのは、以前どおり「見つからない」(以前の `fileExists` の false と同じ)。
+    /// - 許可が無くて見えないのは「場所を確定できない」(2026-12-13 の見直し。以前は `fileExists` の false と同じく「見つからない」で、見えないだけの
+    ///   本が起動時の掃除に並んだ。ブックマークの無い本を記録したパスで見るようにしたので、許可の外の本の行が消す候補になるのを防ぐ)。
     /// - 応答しない・場所を確定できない(ブックマークが使えない・指す先が無いのに記録したパスに何かある)は、何も判断しない。
     ///   応答しない共有の本は、以前はブックマークの指す先が無いとき「見つからない」になりえた ―― 掃除に並ばないほうへ倒した。
     static func resolve(_ probe: Probe, mountedVolumeUUIDs: Set<String>, mounts: MountTable = .current()) -> BookLocation {
@@ -102,23 +76,9 @@ nonisolated enum BookLocationResolver {
     static func location(for status: ItemStatus) -> BookLocation {
         switch status {
         case .present(let url): return .found(url)
-        case .inTrash, .absent, .noPermission: return .missing
+        case .inTrash, .absent: return .missing
         case .volumeNotConnected: return .volumeUnavailable
-        case .notResponding, .undetermined: return .unreachable
+        case .noPermission, .notResponding, .undetermined: return .unreachable
         }
-    }
-
-    /// ゴミ箱の中のパスか。ホームの `~/.Trash` と、ボリュームごとの `/.Trashes/<uid>/`。**パスの綴りだけで見る**
-    /// (`FileManager.getRelationship(_:of: .trashDirectory, …)` は付けたばかりのボリュームで問い合わせに失敗する ―― 実測)。
-    static func isInTrash(_ url: URL) -> Bool {
-        url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
-    }
-
-    /// 本を開く入口の解決の結果から、ゴミ箱の中まで追った場所を外す(nil = 見つからない)。保存データの行のブックマークはゴミ箱へ送った本にも
-    /// 付いていくので、編集ウインドウ(ブックマーク・レイアウト / メタデータ)の「開く」だけがゴミ箱の中の本を開き、開いたときの付け替えで
-    /// 保存データがゴミ箱の中のパスへ移っていた(2026-10-04 の監査 O-11)。棚・履歴・前回の本と同じく「無い」にそろえる。
-    static func outsideTrash(_ url: URL?) -> URL? {
-        guard let url, !isInTrash(url) else { return nil }
-        return url
     }
 }

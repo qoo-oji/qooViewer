@@ -173,7 +173,7 @@ struct BookRecordRelocatorTests {
         let location = BookLocationResolver.resolve(
             .init(itemID: item.id, bookmark: try #require(anchors.bookmarkData), recordedPath: item.bookID,
                   volumeUUID: after.volumeUUID),
-            mountedVolumeUUIDs: BookLocationResolver.mountedVolumeUUIDs())
+            mountedVolumeUUIDs: ItemStatus.Volumes.current().mountedVolumeUUIDs)
         #expect(location.exists, "移した先の本が棚で見つからない扱いになった")
         #expect(library.collections.records.anchorsNow(for: [book.path]).isEmpty, "古いパスの記録が残った")
     }

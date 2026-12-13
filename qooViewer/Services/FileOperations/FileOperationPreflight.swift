@@ -135,13 +135,12 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
 
     /// クローンで済む(バイトを運ばない)と分かるか。同じボリュームでも exFAT のようにクローンできない
     /// 形式があるので `volumeSupportsFileCloning` まで見る。
+    /// ボリュームの UUID は窓口 B(`ItemFacts.volumeUUID`)で読む(2026-12-13 のレビューの L6c。複製に対応するかはボリュームの性質なので、ここで読む)。
     private static func willBeCloned(items: [URL], destination: URL) -> Bool {
-        let keys: Set<URLResourceKey> = [.volumeUUIDStringKey, .volumeSupportsFileCloningKey]
-        guard let values = try? destination.resourceValues(forKeys: keys),
-              values.volumeSupportsFileCloning == true,
-              let volume = values.volumeUUIDString
+        guard (try? destination.resourceValues(forKeys: [.volumeSupportsFileCloningKey]))?.volumeSupportsFileCloning == true,
+              let volume = ItemFacts.volumeUUID(of: destination)
         else { return false }
-        return items.allSatisfy { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume }
+        return items.allSatisfy { ItemFacts.volumeUUID(of: $0) == volume }
     }
 
     /// 対象を 1 度だけ歩いて、合計バイト数・いちばん深い相対パス・いちばん大きいファイル・いちばん長い名前を拾う。

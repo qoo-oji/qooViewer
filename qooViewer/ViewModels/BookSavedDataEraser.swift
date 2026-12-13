@@ -18,6 +18,11 @@ nonisolated struct BookExistenceProbe: Sendable {
     let bookmarkCandidates: [Data]
     /// 環境設定「フォルダのアクセス権」で許可済みのフォルダ配下かどうか。
     let isPathCovered: Bool
+    /// 記録したボリューム(記録のファイルノード識別子の UUID)。そのボリュームが繋がっていなければ「分からない」と答え、記録したパスに
+    /// 触らない(2026-12-13 のレビューの M3。以前は渡しておらず、繋がっていない外付けの本も、同じパスに今ある別のボリュームを見た ――
+    /// 別のディスクが同じ名前で付いていると、そこにある別の物を「ある」と答ええた)。ネットワークボリュームの本は UUID を照らさない
+    /// (`ItemStatus.isVolumeConnected`)。
+    var volumeUUID: String? = nil
 
     /// メインアクターで、記録(窓口 C)から材料を集める(何冊でも 1 回の問い合わせ)。
     @MainActor
@@ -30,7 +35,8 @@ nonisolated struct BookExistenceProbe: Sendable {
             BookExistenceProbe(
                 bookID: bookID,
                 bookmarkCandidates: [anchors[bookID]?.bookmarkData].compactMap { $0 },
-                isPathCovered: folderAccess.isPathCovered(URL(fileURLWithPath: bookID, isDirectory: false))
+                isPathCovered: folderAccess.isPathCovered(URL(fileURLWithPath: bookID, isDirectory: false)),
+                volumeUUID: anchors[bookID]?.fileNodeIdentifier?.volumeUUID
             )
         }
     }
@@ -49,21 +55,24 @@ nonisolated struct BookExistenceProbe: Sendable {
     ///
     /// 場所の割り出しは窓口 C(`ItemStatus.judge`)。ここはその答えを上の順序の扱いへ写すだけ(ゴミ箱の中まで追った本も、以前どおり
     /// 「ある」に数える)。
-    func evaluate() -> Result {
-        switch status() {
+    ///
+    /// 何冊も続けて確かめるときは `volumes` を 1 つ作って渡す(マウント表とボリュームの UUID を 1 冊ごとに読み直さない)。ほかの確かめも同じ。
+    func evaluate(volumes: ItemStatus.Volumes = .current()) -> Result {
+        switch status(volumes) {
         case .present, .inTrash, .undetermined(_?): return .exists
         // ブックマークが無いと言った(指す先が無い・ブックマーク自体がそう答えた)。
         case .absent where hasBookmark: return .missing
         // 記録したパスだけで見たときは、見えないのが「無い」からか「アクセス権が無い」からかは、許可済みのフォルダの中でしか区別
         // できない(以前どおり)。
-        case .absent, .noPermission, .undetermined(nil): return isPathCovered && !isOnAnUnmountedVolume ? .missing : .unknown
+        case .absent, .noPermission, .undetermined(nil):
+            return isPathCovered && !isOnAnUnmountedVolume(volumes) ? .missing : .unknown
         case .volumeNotConnected, .notResponding: return .unknown
         }
     }
 
     /// 窓口 C の判定(**ブロッキングする**)。手がかりは記録のブックマーク 1 つと、記録したパス。
-    private func status() -> ItemStatus {
-        ItemStatus.judge(.init(recordedPath: bookID, bookmark: bookmarkCandidates.first), volumes: .current())
+    private func status(_ volumes: ItemStatus.Volumes) -> ItemStatus {
+        ItemStatus.judge(.init(recordedPath: bookID, bookmark: bookmarkCandidates.first, volumeUUID: volumeUUID), volumes: volumes)
     }
 
     private var hasBookmark: Bool { !bookmarkCandidates.isEmpty }
@@ -78,8 +87,8 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// 記録したパスが、いま繋がっていないボリュームの上か。そこでは許可済みのフォルダの中でも「無い」と言えない ――
     /// ブックマークは繋ぎに行かずに失敗する(BookmarkResolution)し、以前は繋ぎに行って失敗していた(NAS の電源が落ちて
     /// いると、許可済みの共有の本が「実体の無い本」に数えられた)。マウントの一覧だけを見て、パスには触らない。
-    private var isOnAnUnmountedVolume: Bool {
-        MountTable.current().isOnAnUnmountedVolume(URL(fileURLWithPath: bookID, isDirectory: false))
+    private func isOnAnUnmountedVolume(_ volumes: ItemStatus.Volumes) -> Bool {
+        volumes.mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: bookID, isDirectory: false))
     }
 
     /// **記録したパス(`bookID`)に今**、本があるか。メタデータの編集ウインドウが使う(本をパスで並べ、パスで登録するため)。
@@ -89,14 +98,14 @@ nonisolated struct BookExistenceProbe: Sendable {
     ///   `evaluate()` はここで「ある」と答え、改名した本の古いパスがメタデータの編集に並び続けた(2026-09-22、利用者の報告)。
     /// - フォルダは、それ自体で 1 冊のとき(画像フォルダ。`ShelfFolderResolver.isSingleBookFolder`)だけ「ある」。棚(本が
     ///   並んでいるだけのフォルダ)や中間フォルダは本ではないので「無い」にする(棚を 1 冊として開いていた頃の古い読書位置が残っている)。
-    func evaluateAtRecordedPath() -> Result {
-        locateAtRecordedPath().result
+    func evaluateAtRecordedPath(volumes: ItemStatus.Volumes = .current()) -> Result {
+        locateAtRecordedPath(volumes: volumes).result
     }
 
     /// `evaluateAtRecordedPath` に加えて、ブックマークが別の場所(アプリの外での移動・改名の先)を指し、そこに本があれば
     /// そのパス(`movedTo`)。呼び出し側は保存データをそこへ付け替える(`BookRecordRelocator`)。
-    func locateAtRecordedPath() -> (result: Result, movedTo: String?) {
-        switch status() {
+    func locateAtRecordedPath(volumes: ItemStatus.Volumes = .current()) -> (result: Result, movedTo: String?) {
+        switch status(volumes) {
         case .present(let url):
             return Self.withinScope(of: url) {
                 let result = Self.bookResult(at: url.path)
@@ -112,13 +121,17 @@ nonisolated struct BookExistenceProbe: Sendable {
         case .absent where hasBookmark:
             // ブックマークが無いと言った(指す先が無い・ブックマーク自体がそう答えた)。
             return (.missing, nil)
-        case .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined:
+        case .volumeNotConnected, .notResponding:
+            // 記録したボリュームが繋がっていない・応答しない: 記録したパスには触らない(2026-12-13 のレビューの M3。以前はここでも
+            // 記録したパスを読み、繋がっていないボリュームの本はその下で「分からない」へ落ちていた ―― 答えは同じで、触らないだけ)。
+            return (.unknown, nil)
+        case .absent, .noPermission, .undetermined:
             break
         }
         let result = Self.bookResult(at: bookID)
         if result != .missing { return (result, nil) }
         // 見えないのが「無い」からか「アクセス権が無い」からかは、許可済みのフォルダの中でしか区別できない(evaluate と同じ)。
-        return (FileManager.default.fileExists(atPath: bookID) || (isPathCovered && !isOnAnUnmountedVolume) ? .missing : .unknown, nil)
+        return (FileManager.default.fileExists(atPath: bookID) || (isPathCovered && !isOnAnUnmountedVolume(volumes)) ? .missing : .unknown, nil)
     }
 
     /// `locateAtRecordedPath().movedTo` だけを求める(起動後のアプリの外での移動の追従。ExternalMoveSweeper)。
@@ -126,9 +139,9 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// 答えは同じだが、ブックマークが**記録どおりの場所**を指す本(動いていない本 ―― ほとんど全部)では、そこに本があるかの
     /// 確かめ(`bookResult`。フォルダなら中を読み、子フォルダも読む)をしない(2026-09-25 の監査)。`movedTo` はその答えに
     /// 関わらず nil なのに、以前は起動のたびに知っている本の全冊ぶん、フォルダの本の中を読んでいた。
-    func movedDestination() -> String? {
+    func movedDestination(volumes: ItemStatus.Volumes = .current()) -> String? {
         // ゴミ箱の中へ移った本は付け替えない(locateAtRecordedPath と同じ)。在るかの判定は窓口 C。
-        guard hasBookmark, case .present(let url) = status() else { return nil }
+        guard hasBookmark, case .present(let url) = status(volumes) else { return nil }
         guard !Self.isSamePlace(recorded: bookID, resolved: url) else { return nil }
         return Self.withinScope(of: url) { Self.bookResult(at: url.path) == .exists ? url.path : nil }
     }
@@ -136,16 +149,15 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// 記録したパスにあるのが**本ではないフォルダ**(棚・中間のフォルダ・空のフォルダ)だと確かめられたか。起動時の掃除
     /// (`NonBookFolderSweeper`)が、これが true の本の保存データを消す。**確かめられないとき(無い・読めない・ブックマークが
     /// 別の場所を指す)は false** ―― 消すのは、その場所にあって中を読めて、本ではないと分かったフォルダだけ。
-    func isNonBookFolderAtRecordedPath() -> Bool {
-        switch status() {
+    func isNonBookFolderAtRecordedPath(volumes: ItemStatus.Volumes = .current()) -> Bool {
+        switch status(volumes) {
         case .present(let url):
             guard Self.isSamePlace(recorded: bookID, resolved: url) else { return false }
             return Self.withinScope(of: url) { Self.isNonBookFolder(at: url.path) }
-        case .undetermined(_?):
-            // ブックマークは使えない(または指す先が無い)が、記録したパスに何かある。以前は使えないブックマークを飛ばして記録したパスを
-            // 読んでいた。
-            return Self.isNonBookFolder(at: bookID)
-        case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined(nil):
+        case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined:
+            // `.undetermined(url)`(ブックマークが使えない・指す先が無いのに、記録したパスに何かある)も false(2026-12-13 のレビューの L1)。
+            // ブックマークがどこを指していたかは答えに無く、別の場所へ解けた本(`main` はそこで false)と見分けられない ―― 保存データ一式を
+            // 消す根拠なので、確かめられない側へ倒す(FIX-18)。
             return false
         }
     }

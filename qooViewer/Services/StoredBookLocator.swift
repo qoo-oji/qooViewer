@@ -15,13 +15,16 @@ import Foundation
 /// `CollectionItemOpenProbe`(コレクションの本を開く前の確かめ)と同じ: 材料(`Material`)はメインで値へ写し取り、解決は `FileIO` の上で
 /// 期限つき。手がかりは項目ごとの記録(窓口 C)のブックマーク(以前はブックマーク → レイアウト → メタデータ → コレクションの行の
 /// 写しを順に試した ―― 同じ本の同じ手がかり)、無ければ記録したパスそのもの。
-/// ゴミ箱の中まで追った場所は見つからない扱い(`BookLocationResolver.outsideTrash`。監査 O-11)。
+/// ゴミ箱の中まで追った場所は見つからない扱い(`ItemStatus.outsideTrash`。監査 O-11)。
 nonisolated enum StoredBookLocator {
     /// 解決の材料。SwiftData のモデルはアクターを跨げないので、メインにいるうちに値へ写し取る。
     struct Material: Sendable {
         let bookID: String
         /// 試すブックマーク(記録のもの)。
         let bookmark: Data?
+        /// 記録したボリューム(記録のファイルノード識別子の UUID)。そのボリュームが繋がっていなければ、記録したパスに触らない
+        /// (2026-12-13 のレビューの M3 ―― 以前は渡しておらず、繋がっていない外付けの本のパスを毎回 stat していた)。
+        var volumeUUID: String? = nil
     }
 
     enum Outcome: Sendable {
@@ -36,26 +39,33 @@ nonisolated enum StoredBookLocator {
 
     @MainActor
     static func material(forBookID bookID: String, records: ItemRecords) async -> Material {
-        Material(bookID: bookID, bookmark: await records.anchors(for: bookID)?.bookmarkData)
+        let anchors = await records.anchors(for: bookID)
+        return Material(bookID: bookID, bookmark: anchors?.bookmarkData, volumeUUID: anchors?.fileNodeIdentifier?.volumeUUID)
     }
 
     /// 何冊ぶんも(1 回の問い合わせ)。
     @MainActor
     static func materials(forBookIDs bookIDs: [String], records: ItemRecords) async -> [Material] {
         let anchors = await records.anchors(for: bookIDs)
-        return bookIDs.map { Material(bookID: $0, bookmark: anchors[$0]?.bookmarkData) }
+        return bookIDs.map {
+            Material(bookID: $0, bookmark: anchors[$0]?.bookmarkData, volumeUUID: anchors[$0]?.fileNodeIdentifier?.volumeUUID)
+        }
     }
 
     /// 解決の本体。**ブロッキングする**(ボリュームへの問い合わせ)ので、メインから呼ばない。
     ///
     /// 場所の割り出しは窓口 C(`ItemStatus.judge`。解いた URL はスコープを開いてから見る ―― 2026-10-04 のレビューの R7-2、許可の無い場所の
     /// 本を直接開いてブックマークだけ付けた本)。ブックマークで届かなければ、記録したパスに在るもの(ゴミ箱の外)を開く(以前どおり)。
-    static func resolveNow(_ material: Material, purpose: BookmarkResolution.Purpose) -> URL? {
+    /// 何冊も続けて解くときは、`volumes` を 1 つ作って渡す(マウント表とボリュームの UUID を 1 冊ごとに読み直さない)。
+    static func resolveNow(
+        _ material: Material, purpose: BookmarkResolution.Purpose, volumes: ItemStatus.Volumes = .current()
+    ) -> URL? {
         let status = ItemStatus.judge(
-            .init(recordedPath: material.bookID, bookmark: material.bookmark), volumes: .current(), purpose: purpose)
+            .init(recordedPath: material.bookID, bookmark: material.bookmark, volumeUUID: material.volumeUUID),
+            volumes: volumes, purpose: purpose)
         switch status {
         case .present(let url): return url
-        case .undetermined(let atRecordedPath): return BookLocationResolver.outsideTrash(atRecordedPath)
+        case .undetermined(let atRecordedPath): return ItemStatus.outsideTrash(atRecordedPath)
         case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission: return nil
         }
     }
@@ -66,7 +76,10 @@ nonisolated enum StoredBookLocator {
     static func resolveAll(_ materials: [Material], purpose: BookmarkResolution.Purpose) async -> [URL?] {
         guard !materials.isEmpty else { return [] }
         return await FileIO.perform {
-            materials.map { Cancellation.isRequestedInCurrentScope ? nil : resolveNow($0, purpose: purpose) }
+            let volumes = ItemStatus.Volumes.current()
+            return materials.map {
+                Cancellation.isRequestedInCurrentScope ? nil : resolveNow($0, purpose: purpose, volumes: volumes)
+            }
         }
     }
 

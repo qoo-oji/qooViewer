@@ -248,7 +248,7 @@ final class RecentFilesStore: ObservableObject {
     /// 解決に加えて実際の存在確認まで行い、どちらで落ちても取り除く。
     ///
     /// 繋がっていないボリュームの本は取り除かない(開けないだけで、繋げばまた開ける。2026-09-22 の監査)。ゴミ箱の中まで追った
-    /// ものは「無い」として取り除く(BookLocationResolver.isInTrash と同じ決まり)。
+    /// ものは「無い」として取り除く(ItemStatus.isInTrash と同じ決まり)。
     ///
     /// 開けなかったときは**理由を返す**(2026-10-04 の監査 SP-7 = M-4・H-6)。以前は nil だけを返し、4 つの入口(サイドパネルの履歴・
     /// ホームの履歴の吹き出し・旧ウェルカム画面・ファイル ▸ 最近使った項目)がどれも `guard let … else { return }` で黙っていた ――
@@ -272,11 +272,15 @@ final class RecentFilesStore: ObservableObject {
         if MountTable.current().isOnAnUnmountedVolume(URL(fileURLWithPath: entry.path, isDirectory: false)) {
             return .failure(.volumeNotConnected)
         }
-        guard let bookmark = await records.anchors(for: entry.path)?.bookmarkData else { return .failure(.missing) }
+        // 記録にブックマークが無ければ、記録したパスだけで見る(裏の確かめ `revalidate` と同じ材料。2026-12-13 のレビューの H1b ――
+        // 以前は確かめずに「無い」として行を消し、裏の確かめが残した行が開くと消えた)。
+        let anchors = await records.anchors(for: entry.path)
+        let bookmark = anchors?.bookmarkData
+        let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
         let recordedPath = entry.path
         do {
             return try await FileIO.withDeadline(CollectionItemOpenProbe.limit) {
-                await FileIO.perform { Self.probeForOpening(bookmark, recordedPath: recordedPath) }
+                await FileIO.perform { Self.probeForOpening(bookmark, recordedPath: recordedPath, volumeUUID: volumeUUID) }
             }
         } catch {
             return .failure(.timedOut)
@@ -294,9 +298,13 @@ final class RecentFilesStore: ObservableObject {
     /// (以前どおり)。応答しない・読めない(ETIMEDOUT・EIO など)だけは「応答しません」で行を残す ―― 以前は解決の失敗も `fileExists` の
     /// false も理由を見ずに「無い」とし、マウントが残ったまま応答しない共有の本は約 30 秒後に「見つかりません」になって**履歴の行が
     /// 消えた**(2026-10-06 の応答性の点検 R2-3)。許可の無さを「応答しません」にすると、消した本の行がいつまでも残る(コードレビュー)。
-    nonisolated private static func probeForOpening(_ bookmark: Data, recordedPath: String) -> Result<URL, OpenFailure> {
-        let status = ItemStatus.judge(.init(recordedPath: recordedPath.isEmpty ? nil : recordedPath, bookmark: bookmark),
-                                      volumes: .current())
+    /// 記録したボリュームが繋がっていなければ「ボリュームが繋がっていません」(行は残す。2026-12-13 のレビューの M3)。
+    nonisolated private static func probeForOpening(
+        _ bookmark: Data?, recordedPath: String, volumeUUID: String?
+    ) -> Result<URL, OpenFailure> {
+        let status = ItemStatus.judge(
+            .init(recordedPath: recordedPath.isEmpty ? nil : recordedPath, bookmark: bookmark, volumeUUID: volumeUUID),
+            volumes: .current())
         switch status {
         case .present(let url): return .success(url)
         case .inTrash: return .failure(.inTrash)
@@ -310,7 +318,7 @@ final class RecentFilesStore: ObservableObject {
     enum OpenFailure: Error, Equatable {
         /// その本があったボリュームが繋がっていない。行は残す(繋げばまた開ける)。
         case volumeNotConnected
-        /// ゴミ箱の中まで追った(`BookLocationResolver.isInTrash`)。行は取り除いた。
+        /// ゴミ箱の中まで追った(`ItemStatus.isInTrash`)。行は取り除いた。
         case inTrash
         /// 解決できない・実体が無い。移動と削除は区別できないので、どちらとも言わない(コレクションの「本が見つかりません」と同じ)。
         /// 行は取り除いた。
@@ -571,25 +579,42 @@ final class RecentFilesStore: ObservableObject {
     /// (`BookRecordRelocator` ・`FoundMoves` の受け手)と同じ知らせで呼ぶ** ―― 記録は新しいパスの鍵へ移るので、行が古いパスのままだと
     /// ブックマークが引けず、次の再検証で「無い」として落ちる(以前は行が自分のブックマークを持っていて、再検証で新しいパスへ
     /// 直していた。見える結果は同じ)。パスの写し方は `FileSystemChange.relocatedPath`(よく使う項目と同じ)。
+    ///
+    /// 記録の手がかりも新しいパスの鍵へ**写す**(2026-12-13 のレビューの H1)。記録を付け替える `BookRecordRelocator` が見るのは本の 4 つのストアと
+    /// 読書位置の本だけなので、履歴にしか無い本の記録は古い鍵に残り、開くと手がかりが引けなかった。写した記録は、同じ移動で付け替えが来れば
+    /// そこへまとまり(`ItemRecords.rekey`)、来なければ古い鍵の記録が次の起動の `keep` で片付く。
     func relocate(using change: FileSystemChange) {
         guard !change.relocations.isEmpty else { return }
         var stored = loadStored()
-        var changed = false
+        var moves: [String: String] = [:]
         for index in stored.indices where !stored[index].path.isEmpty {
             guard let moved = change.relocatedPath(for: stored[index].path), moved != stored[index].path else { continue }
+            moves[stored[index].path] = moved
             stored[index].path = moved
-            changed = true
         }
-        guard changed else { return }
+        guard !moves.isEmpty else { return }
+        Self.copyAnchors(moves, records: records, owner: .history)
         save(stored)
         publish(stored)
+    }
+
+    /// 古い鍵の記録の手がかり(ブックマーク・識別子)を新しい鍵へ写す(履歴と最後の本の `relocate`)。載っているボリューム(`mountVolume`)は
+    /// 写さない(別のボリュームへの移動では値が違う。履歴と最後の本は使わない)。
+    static func copyAnchors(_ moves: [String: String], records: ItemRecords, owner: ItemRecords.Owner) {
+        let known = records.anchorsNow(for: Array(moves.keys))
+        var entries: [String: BookRowAnchors?] = [:]
+        for (old, new) in moves {
+            guard let anchors = known[old] else { continue }
+            entries[new] = BookRowAnchors(fileNodeIdentifier: anchors.fileNodeIdentifier, bookmarkData: anchors.bookmarkData)
+        }
+        if records.register(entries, owner: owner) { records.save() }
     }
 
     // MARK: - 記録への移行(2026-12-13)
 
     /// 以前 UserDefaults に持っていたブックマークを記録(`ItemRecords`)へ移す。**起動の準備(`AppStores.prepareItemRecords`)で、
-    /// 本の 4 つの表からの移行(`ItemRecords.migrateIfNeeded` ―― 記録の表が空のときだけ動く)の後に呼ぶ**(先に書くと表が空で
-    /// なくなり、本の保存データのブックマークが移らない)。記録に既にブックマークがあればそちらを残す(本を開いたときの新しいもの)。
+    /// 本の 4 つの表からの移行(`ItemRecords.migrateIfNeeded`)の後に呼ぶ**(移行は先にある記録の空いた所しか埋めないので、先に書くと
+    /// 本の保存データのブックマークより履歴の古いブックマークが残る)。記録に既にブックマークがあればそちらを残す(本を開いたときの新しいもの)。
     /// パスがまだ分からない旧形式の行はそのまま(再検証でパスが分かったときに移す)。値の写しだけでファイルに触れない。
     func adoptLegacyBookmarks() {
         var stored = loadStored()
@@ -674,7 +699,9 @@ final class RecentFilesStore: ObservableObject {
         }
         // 確かめの材料のブックマーク: 行がまだ持っているもの(移す前)か、記録のもの(1 回の問い合わせ)。
         let known = records.anchorsNow(for: snapshot.map(\.path).filter { !$0.isEmpty })
-        let material = snapshot.map { ($0, $0.bookmark ?? known[$0.path]?.bookmarkData) }
+        let material = snapshot.map {
+            ($0, $0.bookmark ?? known[$0.path]?.bookmarkData, known[$0.path]?.fileNodeIdentifier?.volumeUUID)
+        }
         // [weak self]で受けたselfを、awaitをまたぐ前にguard letで強参照へ変換しておく
         // (そのまま参照するとSwift 6の並行性チェックで「Reference to captured var 'self' in
         // concurrently-executing code」になる。QooViewerApp.swiftの
@@ -740,13 +767,15 @@ final class RecentFilesStore: ObservableObject {
     ///
     /// **繋がっていないボリュームの本は確かめずに残す**(2026-09-22 の監査。以前は解決に失敗して落とし、外付けを外すと ――
     /// 外した知らせでもこの確認が走る ―― その上の本の履歴が永久に消えた。「確かめられない」は「無い」ではない。
-    /// 判定は MountTable だけで、パスには触らない)。ゴミ箱の中まで追ったものは落とす(BookLocationResolver.isInTrash)。
+    /// 判定は MountTable だけで、パスには触らない)。ゴミ箱の中まで追ったものは落とす(ItemStatus.isInTrash)。
     /// 結果の行の `bookmark` は「記録へ書く候補」: 行がまだ持っていたもの(移す前)と、移った先のパスで返すもの
     /// (記録は古いパスの鍵にあるので、新しいパスの鍵へも置く ―― `finishRefresh` が記録の持たない鍵にだけ書く)。
-    private nonisolated static func revalidate(_ stored: [(StoredEntry, Data?)]) -> [StoredEntry] {
+    /// 記録したボリューム(記録のファイルノード識別子の UUID)が繋がっていなければ、繋がっていないボリュームの本として残す
+    /// (2026-12-13 のレビューの M3。以前は UUID を渡さず、同じパスに別のボリュームが付いていると、その上を確かめて落とした)。
+    private nonisolated static func revalidate(_ stored: [(StoredEntry, Data?, String?)]) -> [StoredEntry] {
         var result: [StoredEntry] = []
         let volumes = ItemStatus.Volumes.current()
-        for (item, bookmark) in stored {
+        for (item, bookmark, volumeUUID) in stored {
             if !item.path.isEmpty, volumes.mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: item.path, isDirectory: false)) {
                 result.append(item)
                 continue
@@ -754,7 +783,7 @@ final class RecentFilesStore: ObservableObject {
             // 場所の割り出しは窓口 C(`ItemStatus.judge`)。残すのは在るもの(ゴミ箱の外)と繋がっていないボリュームのものだけ ―― 解決できない・
             // 応答しない・ゴミ箱の中は以前どおり落とす。
             let status = ItemStatus.judge(
-                .init(recordedPath: item.path.isEmpty ? nil : item.path, bookmark: bookmark), volumes: volumes)
+                .init(recordedPath: item.path.isEmpty ? nil : item.path, bookmark: bookmark, volumeUUID: volumeUUID), volumes: volumes)
             if status == .volumeNotConnected {
                 result.append(item)
                 continue

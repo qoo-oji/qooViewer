@@ -200,6 +200,25 @@ struct ExternalMoveTests {
         #expect(suite.defaults.object(forKey: FolderSettingBookmarks.defaultsKey) == nil)
     }
 
+    @Test("フォルダの設定の控えの移行は、記録がもう持つブックマーク(本としても開いたフォルダ)を上書きしない(2026-12-13 のレビューの L4)")
+    func folderSettingMigrationKeepsANewerBookmark() throws {
+        let library = try InMemoryLibrary(label: "folder-setting-migrate-keep")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "folder-setting-migrate-keep")
+        let records = library.layouts.records
+        let fresh = Data("fresh".utf8)
+        records.register("/folders/a", anchors: BookRowAnchors(bookmarkData: fresh), owner: .layout)
+        records.save()
+        suite.defaults.set(["/folders/a": Data("old".utf8)], forKey: FolderSettingBookmarks.defaultsKey)
+
+        let bookmarks = FolderSettingBookmarks(records: records, defaults: suite.defaults) { [] }
+
+        #expect(bookmarks.bookmark(for: "/folders/a") == fresh)
+        // 札は付く(`keep` でレイアウトの札を外しても残る)。
+        records.keep([], owner: .layout)
+        #expect(bookmarks.bookmark(for: "/folders/a") == fresh)
+    }
+
 
     @Test("アプリの外で見つけた移動は同じ時点の写しで、互いにつながない: 振り直し・入れ替え(2026-09-23 の 3 回目の監査の高 3)")
     func movesFoundOutsideTheAppAreSimultaneous() async throws {

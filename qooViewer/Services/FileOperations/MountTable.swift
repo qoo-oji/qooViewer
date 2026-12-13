@@ -139,12 +139,10 @@ nonisolated struct MountTable: Sendable {
     /// FileNodeIdentifier の型コメント)、UUID を持たないボリューム(SMB など)はマウント元のハッシュ。
     ///
     /// - Note: UUID の読み取りは**そのボリュームへの問い合わせ**なので、ローカルのときだけ行う。
-    ///   `FileIO` の上から呼ぶこと。
+    ///   `FileIO` の上から呼ぶこと。UUID の読み方は窓口 B(`ItemFacts.volumeUUID`。記録が書く値と同じ読み方 ―― 2026-12-13 のレビューの L6c)。
     func volumeIdentifier(_ url: URL) -> String? {
         guard let entry = entry(containing: url) else { return nil }
-        if entry.isLocal,
-           let uuid = (try? URL(fileURLWithPath: entry.mountPoint, isDirectory: true)
-               .resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString {
+        if entry.isLocal, let uuid = ItemFacts.volumeUUID(of: URL(fileURLWithPath: entry.mountPoint, isDirectory: true)) {
             return uuid
         }
         return "mount:" + String(entry.mountedFrom.hashValueStable, radix: 16)

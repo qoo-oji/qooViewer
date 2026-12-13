@@ -91,9 +91,11 @@ enum LastActiveBookStore {
 
     /// アプリが動かした・アプリの外で見つけた移動(`FileSystemChange`)に、記録した本のパスを付いていかせる。記録の付け替え
     /// (`BookRecordRelocator`・`FoundMoves` の受け手)と同じ知らせで呼ぶ ―― 記録は新しいパスの鍵へ移るので、パスが古いままだと
-    /// ブックマークが引けず、次の起動で開き直せない(以前はブックマークだけを持っていたので、どこへ動いても追えた)。
-    static func relocate(using change: FileSystemChange, defaults: UserDefaults = .standard) {
+    /// ブックマークが引けず、次の起動で開き直せない(以前はブックマークだけを持っていたので、どこへ動いても追えた)。記録の手がかりも
+    /// 新しい鍵へ写す(履歴と同じ。`RecentFilesStore.relocate` のコメント ―― 付け替えが来ない本でも開き直せるように)。
+    static func relocate(using change: FileSystemChange, records: ItemRecords, defaults: UserDefaults = .standard) {
         guard let path = recordedPath(defaults: defaults), let moved = change.relocatedPath(for: path), moved != path else { return }
+        RecentFilesStore.copyAnchors([path: moved], records: records, owner: .lastBook)
         defaults.set(moved, forKey: pathDefaultsKey)
         // 書き終えた記録の控え(`lastRecorded`)は古いパスのままにする ―― 次の `record` は作り直して新しいパスで書く。
     }

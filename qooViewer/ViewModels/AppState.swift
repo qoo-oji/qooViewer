@@ -1642,9 +1642,9 @@ final class AppState: ObservableObject {
                     // **ゴミ箱の中の本では、付け替え・ページの鍵の修理・識別子の補完をしない**(2026-10-04 の監査 O-11)。ブックマークも iノードも
                     // ゴミ箱へ送った本に付いていくので、Finder・ドロップ・編集ウインドウからゴミ箱の中の本を開くと、5 つのストアと読書位置が
                     // ゴミ箱の中のパスへ移っていた ―― 元へ戻しても次に開くまで付いてこず、ゴミ箱を空にすると取り残された。外での移動の追従
-                    // (ExternalMoveSweeper・メタデータの編集の relocateMovedBooks)がゴミ箱を飛ばすのと同じ決まり(BookLocationResolver.isInTrash)。
+                    // (ExternalMoveSweeper・メタデータの編集の relocateMovedBooks)がゴミ箱を飛ばすのと同じ決まり(ItemStatus.isInTrash)。
                     // 開くこと自体は止めない(利用者がゴミ箱の中を名指しした)。読書位置・履歴などの記録は、ほかの本と同じくそのパスで残る。
-                    let isInTrash = BookLocationResolver.isInTrash(book.sourceURL)
+                    let isInTrash = ItemStatus.isInTrash(book.sourceURL)
                     if !skipsPersistence, !isInTrash {
                         var movedFrom: [String?] = []
                         movedFrom.append(self.layoutStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))

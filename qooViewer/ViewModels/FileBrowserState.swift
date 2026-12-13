@@ -1639,13 +1639,9 @@ final class FileBrowserState: ObservableObject {
     }
 
     /// 起動ボリュームの利用者のデータは `/System/Volumes/Data` の上にあり、FSEvents がその頭を付けて知らせることがある
-    /// (`/` を見張ったとき)。一覧・ツリーの行は頭の無いパスなので揃える。
+    /// (`/` を見張ったとき)。一覧・ツリーの行は頭の無いパスなので揃える(揃えるのは窓口 A の `PlaceKey.spelling(of:)`。
+    /// 以前ここにあった `pathOutsideDataVolume` は呼ぶ所が無くなったので消した ―― 2026-12-13 のレビューの L6b)。
     nonisolated static let dataVolumePrefix = "/System/Volumes/Data"
-
-    nonisolated static func pathOutsideDataVolume(_ path: String) -> String {
-        guard path.hasPrefix(dataVolumePrefix + "/") else { return path }
-        return String(path.dropFirst(dataVolumePrefix.count))
-    }
 
     /// FSEvents はリンクを解いた実際のパスで知らせる(`/var/…` は `/private/var/…`)。表示中のフォルダを、書いたままの鍵と
     /// リンクを解いた鍵の両方で持つ(`/private` の有無・データ側の頭の違いは場所の鍵が同じとみなす)。

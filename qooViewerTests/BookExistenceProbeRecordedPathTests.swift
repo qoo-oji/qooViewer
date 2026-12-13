@@ -63,6 +63,17 @@ struct BookExistenceProbeRecordedPathTests {
         #expect(try probe(shelf.path, bookmarkOf: shelf).evaluateAtRecordedPath() == .missing)
     }
 
+    @Test("使えないブックマークの本は、記録したパスが棚でも「本ではないフォルダ」と言わない(掃除で消さない。2026-12-13 のレビューの L1)")
+    func anUnusableBookmarkNeverMakesANonBookFolder() throws {
+        let workspace = try TemporaryDirectory("probe-nonbook-undetermined")
+        let shelf = try workspace.directory("shelf")
+        try Data("a".utf8).write(to: shelf.appendingPathComponent("01.cbz"))
+        let broken = BookExistenceProbe(bookID: shelf.path, bookmarkCandidates: [Data([0xFF, 0x00, 0x01])], isPathCovered: true)
+        #expect(!broken.isNonBookFolderAtRecordedPath())
+        // ブックマークの無い本は、以前どおり記録したパスを読んで確かめる。
+        #expect(BookExistenceProbe(bookID: shelf.path, bookmarkCandidates: [], isPathCovered: true).isNonBookFolderAtRecordedPath())
+    }
+
     @Test("許可済みの場所で見つからなければ missing、許可の外なら unknown")
     func aMissingPathDependsOnCoverage() throws {
         let workspace = try TemporaryDirectory("probe-missing")
@@ -81,6 +92,18 @@ struct BookExistenceProbeRecordedPathTests {
         let probe = BookExistenceProbe(bookID: path, bookmarkCandidates: [], isPathCovered: true)
         #expect(probe.evaluate() == .unknown)
         #expect(probe.evaluateAtRecordedPath() == .unknown)
+    }
+
+    @Test("記録したボリュームが繋がっていなければ、記録したパスに何があっても unknown(2026-12-13 のレビューの M3)")
+    func aBookWhoseRecordedVolumeIsGoneIsUnknown() throws {
+        let workspace = try TemporaryDirectory("probe-volume-gone")
+        let url = workspace.file("book.cbz")
+        try Data("a".utf8).write(to: url)
+        let probe = BookExistenceProbe(
+            bookID: url.path, bookmarkCandidates: [], isPathCovered: true, volumeUUID: "NOT-MOUNTED-\(UUID().uuidString)")
+        #expect(probe.evaluate() == .unknown)
+        #expect(probe.evaluateAtRecordedPath() == .unknown)
+        #expect(!probe.isNonBookFolderAtRecordedPath())
     }
 
     @Test("裏の解決は繋がっていないボリュームへ繋ぎに行かず画面も出さない、開く操作は繋ぎに行く")

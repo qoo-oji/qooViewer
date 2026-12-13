@@ -22,8 +22,8 @@ nonisolated enum CollectionItemOpenProbe {
     struct Material: Sendable {
         let itemID: UUID
         let title: String
-        /// 手がかり(項目ごとの記録 ―― 窓口 C ―― から `withAnchors` で入れる。無ければ空 = 解けない)。
-        var bookmark = Data()
+        /// 手がかり(項目ごとの記録 ―― 窓口 C ―― から `withAnchors` で入れる。無ければ nil = 記録したパスで見る)。
+        var bookmark: Data?
         let recordedPath: String
         var volumeUUID: String?
 
@@ -39,7 +39,7 @@ nonisolated enum CollectionItemOpenProbe {
         func withAnchors(from records: ItemRecords) async -> Material {
             var material = self
             let anchors = await records.anchors(for: recordedPath)
-            material.bookmark = anchors?.bookmarkData ?? Data()
+            material.bookmark = anchors?.bookmarkData
             material.volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
             return material
         }
@@ -60,7 +60,9 @@ nonisolated enum CollectionItemOpenProbe {
         do {
             return try await FileIO.withDeadline(limit) {
                 await FileIO.perform { () -> Outcome in
-                    if let url = CollectionStore.existingURL(fromBookmark: material.bookmark, purpose: .userOpen) {
+                    if let url = CollectionStore.existingURL(
+                        fromBookmark: material.bookmark, recordedPath: material.recordedPath, volumeUUID: material.volumeUUID,
+                        purpose: .userOpen) {
                         return .found(url)
                     }
                     return .notFound(location(of: material))
@@ -74,13 +76,13 @@ nonisolated enum CollectionItemOpenProbe {
     /// 見つからなかった理由の割り出しだけ(「本が見つかりません」の文言を理由ごとに書き分ける)。以前はメインで
     /// `CollectionStore.location(for:)` を呼んでいた ―― 中身はこれと同じ(裏の解決。繋ぎに行かない)。**ブロッキングする**。
     static func location(of material: Material) -> BookLocation {
-        BookLocationResolver.resolve(
-            BookLocationResolver.Probe(
+        BookLocationResolver.location(for: BookLocationResolver.status(
+            of: BookLocationResolver.Probe(
                 itemID: material.itemID, bookmark: material.bookmark,
                 recordedPath: material.recordedPath, volumeUUID: material.volumeUUID
             ),
-            mountedVolumeUUIDs: BookLocationResolver.mountedVolumeUUIDs()
-        )
+            volumes: .current()
+        ))
     }
 }
 

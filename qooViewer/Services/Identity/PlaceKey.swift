@@ -103,7 +103,7 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
             default: components.append(component)
             }
         }
-        // E2: データ側の頭。`FileBrowserState.pathOutsideDataVolume` と同じく、その下のパスだけを書き直す(頭そのものは触らない)。
+        // E2: データ側の頭(`FileBrowserState.dataVolumePrefix`)。その下のパスだけを書き直す(頭そのものは触らない)。
         if components.count > 3, components[0] == "System", components[1] == "Volumes", components[2] == "Data" {
             components.removeFirst(3)
         }

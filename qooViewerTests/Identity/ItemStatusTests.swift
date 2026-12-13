@@ -172,6 +172,64 @@ struct ItemStatusTests {
             == .undetermined(somethingAtRecordedPath: nil))
     }
 
+    @Test("ブックマークの先が許可の外で見えず、記録したパスにも無ければ noPermission ―― 「無い」にしない(2026-12-13 の見直し、L2)")
+    func aDeniedBookmarkTargetWithNothingAtThePathIsNoPermission() throws {
+        let temporary = try TemporaryDirectory("item-status-target-denied-gone")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let data = try Self.bookmark(book)
+        let calls = Counter()
+        // 1 回目(ブックマークの先)は EPERM、2 回目(記録したパス)は ENOENT ―― 動いた先を見られないだけ。
+        let files = ItemStatus.FileProbe { _, _ in calls.next() == 0 ? EPERM : ENOENT }
+        #expect(Self.judge(book.path, bookmark: data, files: files) == .noPermission)
+    }
+
+    @Test("記録に UUID があっても、ネットワークのボリュームの上ならマウントの一覧で繋がりを見る(2026-12-13 の見直し)")
+    func aRemoteVolumeWithAUUIDIsJudgedByTheMountTable() {
+        let share = "/Volumes/qooViewer-share-\(UUID().uuidString)"
+        let mounts = MountTable(entries: [
+            .init(mountPoint: "/", mountedFrom: "/dev/disk3s1s1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
+            .init(mountPoint: share, mountedFrom: "//user@nas._smb._tcp.local/share", fileSystemType: "smbfs",
+                  isLocal: false, isHiddenFromBrowsing: false),
+        ])
+        // ローカルの UUID の一覧には共有の UUID は無い(共有は読まない)。
+        let volumes = ItemStatus.Volumes(mounts: mounts, mountedVolumeUUIDs: [])
+        let files = ItemStatus.FileProbe { _, _ in 0 }
+        let status = ItemStatus.judge(
+            .init(recordedPath: share + "/book.cbz", volumeUUID: "SHARE-UUID"), volumes: volumes, files: files)
+        #expect(status == .present(URL(fileURLWithPath: share + "/book.cbz")))
+        // 共有が付いていなければ繋がっていない(マウントの一覧だけで見る)。
+        let unmounted = ItemStatus.judge(
+            .init(recordedPath: "/Volumes/qooViewer-share-gone-\(UUID().uuidString)/book.cbz", volumeUUID: "SHARE-UUID"),
+            volumes: volumes, files: files)
+        #expect(unmounted == .volumeNotConnected)
+    }
+
+    @Test("使えないブックマークで、記録したボリュームが繋がっていなければ、記録したパスに触らない(2026-12-13 のレビューの M5)")
+    func anUnusableBookmarkOnAnUnconnectedVolumeDoesNotTouchThePath() {
+        let broken = Data([0xFF, 0x00, 0x01])
+        let calls = Counter()
+        let files = ItemStatus.FileProbe { _, _ in _ = calls.next(); return 0 }
+        let onAbsentVolume = "/Volumes/qooViewer-not-mounted-\(UUID().uuidString)/book.cbz"
+        #expect(Self.judge(onAbsentVolume, bookmark: broken, files: files) == .undetermined(somethingAtRecordedPath: nil))
+        let onAbsentUUID = ItemStatus.judge(
+            .init(recordedPath: "/tmp/book.cbz", bookmark: broken, volumeUUID: "NOT-MOUNTED-\(UUID().uuidString)"),
+            volumes: .current(), files: files)
+        #expect(onAbsentUUID == .undetermined(somethingAtRecordedPath: nil))
+        #expect(calls.count == 0)
+    }
+
+    @Test("ボリュームの UUID は要るときに 1 度だけ読み、写した Volumes はその値を使い回す(2026-12-13 のレビューの M4)")
+    func volumeUUIDsAreReadOnceWhenNeeded() {
+        let volumes = ItemStatus.Volumes.current()
+        let copy = volumes
+        let read = copy.mountedVolumeUUIDs
+        #expect(volumes.mountedVolumeUUIDs == read)
+        #expect(read == ItemStatus.Volumes.readLocalVolumeUUIDs(in: volumes.mounts))
+        let given = ItemStatus.Volumes(mounts: volumes.mounts, mountedVolumeUUIDs: ["GIVEN"])
+        #expect(given.mountedVolumeUUIDs == ["GIVEN"])
+    }
+
     @Test("パスだけの判定も同じ口で 4 通りに分かれ、リンクをたどるかを口へ渡す")
     func pathJudgementThroughTheProbe() throws {
         let mounts = MountTable.current()

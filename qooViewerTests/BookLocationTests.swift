@@ -21,7 +21,7 @@ struct BookLocationTests {
         )
     }
 
-    private var mounted: Set<String> { BookLocationResolver.mountedVolumeUUIDs() }
+    private var mounted: Set<String> { ItemStatus.Volumes.current().mountedVolumeUUIDs }
 
     @Test("実体があれば found(そのURLを返す)")
     func anExistingFileIsFound() throws {
@@ -70,9 +70,9 @@ struct BookLocationTests {
         let trashed = trash.appendingPathComponent("a.cbz")
         try FileManager.default.moveItem(at: url, to: trashed)
 
-        #expect(BookLocationResolver.isInTrash(trashed))
-        #expect(BookLocationResolver.isInTrash(URL(fileURLWithPath: "/Volumes/X/.Trashes/501/a.cbz")))
-        #expect(!BookLocationResolver.isInTrash(url))
+        #expect(ItemStatus.isInTrash(trashed))
+        #expect(ItemStatus.isInTrash(URL(fileURLWithPath: "/Volumes/X/.Trashes/501/a.cbz")))
+        #expect(!ItemStatus.isInTrash(url))
         #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .missing)
 
         try FileManager.default.moveItem(at: trashed, to: url)
@@ -117,6 +117,24 @@ struct BookLocationTests {
         #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .unreachable)
     }
 
+    @Test("許可の外で見えない本は unreachable ―― 掃除の対象(missing)にしない(2026-12-13 の見直し、H2)")
+    func aBookOutsideThePermissionIsUnreachable() {
+        #expect(BookLocationResolver.location(for: .noPermission) == .unreachable)
+        #expect(BookLocationResolver.location(for: .absent) == .missing)
+    }
+
+    @Test("ブックマークを持たないコレクションの本は、記録したパスで見つかる(2026-12-13 の見直し、H2)")
+    func anItemWithoutABookmarkIsFoundAtItsRecordedPath() throws {
+        let workspace = try TemporaryDirectory("location-no-bookmark")
+        let url = workspace.file("a.cbz")
+        try Data("a".utf8).write(to: url)
+
+        #expect(CollectionStore.existingURL(fromBookmark: nil, recordedPath: url.path)?.path == url.path)
+        #expect(CollectionStore.existingURL(fromBookmark: nil, recordedPath: workspace.file("gone.cbz").path) == nil)
+        let probe = BookLocationResolver.Probe(itemID: UUID(), bookmark: nil, recordedPath: url.path, volumeUUID: nil)
+        #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .found(URL(fileURLWithPath: url.path)))
+    }
+
     @Test("UUIDを持たない古い行は、/Volumes の下かどうかでボリュームの有無を見る")
     func legacyRowsFallBackToThePath() throws {
         let workspace = try TemporaryDirectory("location-legacy")
@@ -152,7 +170,7 @@ struct BookLocationTests {
         let volumeUUID = try #require(identifier.volumeUUID)
         // いま書いたファイルがあるボリュームは、当然マウント一覧に居る。ここが空振りすると
         // 「ボリュームが付いていない」と誤判定し、掃除が永久に何も見つけなくなる。
-        #expect(BookLocationResolver.mountedVolumeUUIDs().contains(volumeUUID))
+        #expect(ItemStatus.Volumes.current().mountedVolumeUUIDs.contains(volumeUUID))
     }
 }
 

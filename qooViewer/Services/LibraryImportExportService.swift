@@ -420,7 +420,7 @@ enum LibraryImportExportService {
     private static func exportLayouts(layoutStore: LayoutStore) async -> ([ExportedBookLayoutEntry], [String]) {
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
         var entries: [ExportedBookLayoutEntry] = []
-        var probes: [(bookmarkData: Data?, bookID: String, needsIdentifier: Bool)] = []
+        var probes: [(bookmarkData: Data?, bookID: String, volumeUUID: String?, needsIdentifier: Bool)] = []
         // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
         let anchors = layoutStore.records.anchorsNow(for: Array(layoutStore.layoutBookIDs))
         for bookID in layoutStore.layoutBookIDs {
@@ -430,7 +430,7 @@ enum LibraryImportExportService {
             guard settings != nil || !overrides.isEmpty || !rotations.isEmpty else { continue }
 
             let fileNodeIdentifier = anchors[bookID]?.fileNodeIdentifier
-            probes.append((anchors[bookID]?.bookmarkData, bookID, fileNodeIdentifier == nil))
+            probes.append((anchors[bookID]?.bookmarkData, bookID, fileNodeIdentifier?.volumeUUID, fileNodeIdentifier == nil))
 
             var pages: [String: ExportedPageState] = [:]
             for override in overrides {
@@ -456,8 +456,10 @@ enum LibraryImportExportService {
         // (見つかったか, 今の識別子)。識別子は記録に無い本だけ求める。
         let sendableProbes = probes
         let probed: [(found: Bool, identifier: FileNodeIdentifier?)] = await FileIO.perform(qos: .utility) {
-            sendableProbes.map { probe in
-                guard let url = LayoutStore.resolvedURL(bookmarkData: probe.bookmarkData, bookID: probe.bookID) else {
+            let volumes = ItemStatus.Volumes.current()
+            return sendableProbes.map { probe in
+                guard let url = LayoutStore.resolvedURL(
+                    bookmarkData: probe.bookmarkData, bookID: probe.bookID, volumeUUID: probe.volumeUUID, volumes: volumes) else {
                     return (false, nil)
                 }
                 guard probe.needsIdentifier else { return (true, nil) }
@@ -550,10 +552,12 @@ enum LibraryImportExportService {
             ))
         }
 
-        let bookmarks = missing.map(\.bookmarkData)
+        let bookmarks = missing.map { (bookID: $0.bookID, data: $0.bookmarkData) }
         let identifiers: [FileNodeIdentifier?] = await FileIO.perform(qos: .utility) {
-            bookmarks.map { data in
-                guard let url = CollectionStore.existingURL(fromBookmark: data) else { return nil }
+            let volumes = ItemStatus.Volumes.current()
+            return bookmarks.map { pending in
+                guard let url = CollectionStore.existingURL(
+                    fromBookmark: pending.data, recordedPath: pending.bookID, volumes: volumes) else { return nil }
                 let didAccess = url.startAccessingSecurityScopedResource()
                 defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
                 return FileNodeIdentifier.current(for: url)

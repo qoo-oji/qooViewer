@@ -456,10 +456,14 @@ struct BulkRenameBookmarksSheet: View {
         let follower = BookIDFollower(bookID)
         Task {
             // 手がかりは項目ごとの記録(窓口 C)。
-            let bookmarkData = await records.anchors(for: bookID)?.bookmarkData
+            let anchors = await records.anchors(for: bookID)
+            let bookmarkData = anchors?.bookmarkData
+            let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
             let lookup = try? await FileIO.withDeadline(StoredBookLocator.limit) {
                 await FileIO.perform { () -> FileNodeIdentifier? in
-                    guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: bookID) else { return nil }
+                    guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: bookID, volumeUUID: volumeUUID) else {
+                        return nil
+                    }
                     let didAccess = url.startAccessingSecurityScopedResource()
                     defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
                     return FileNodeIdentifier.current(for: url)

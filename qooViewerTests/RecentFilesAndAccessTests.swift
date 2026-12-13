@@ -121,13 +121,50 @@ struct RecentFilesAndAccessTests {
         try Data().write(to: book)
         await store.recordInBackground(url: book).value
         try FileManager.default.moveItem(at: book, to: moved)
-        // 記録の付け替え(BookRecordRelocator と同じ口)と、同じ知らせでの行の付け替え。
-        records.rekey([book.path: moved.path])
+        // アプリと同じ順: 同じ知らせでの行の付け替え(記録を写す)→ 記録の付け替え(BookRecordRelocator と同じ口)。
         store.relocate(using: FileSystemChange(relocations: [.init(from: book, to: moved)]))
+        records.rekey([book.path: moved.path])
 
         #expect(store.entries.map(\.path) == [moved.path])
         let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()
         #expect(opened.standardizedFileURL.path == moved.standardizedFileURL.path)
+    }
+
+    @Test("保存データを持たない本(記録の付け替えが来ない)の履歴も、移動の後に開ける(2026-12-13 のレビューの H1)")
+    func historyFollowsMovesWithoutARekey() async throws {
+        let suite = PreferencesSuite(label: "recent-move-alone")
+        let temporary = try TemporaryDirectory("recent-move-alone")
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
+        let book = temporary.file("book.cbz")
+        let moved = temporary.file("moved.cbz")
+        try Data().write(to: book)
+        await store.recordInBackground(url: book).value
+        try FileManager.default.moveItem(at: book, to: moved)
+        store.relocate(using: FileSystemChange(relocations: [.init(from: book, to: moved)]))
+
+        let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()
+        #expect(opened.standardizedFileURL.path == moved.standardizedFileURL.path)
+        #expect(store.entries.map(\.path) == [moved.path])
+    }
+
+    @Test("記録にブックマークが無い履歴の行は、記録したパスで開く(裏の確かめと同じ材料。2026-12-13 のレビューの H1b)")
+    func historyWithoutABookmarkOpensByPath() async throws {
+        let suite = PreferencesSuite(label: "recent-no-bookmark")
+        let temporary = try TemporaryDirectory("recent-no-bookmark")
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
+        let book = temporary.file("book.cbz")
+        try Data().write(to: book)
+        await store.recordInBackground(url: book).value
+        // 記録だけが失われた状態(履歴の行は残る)。
+        records.keep([], owner: .history)
+        records.save()
+        #expect(records.anchorsNow(for: [book.path])[book.path] == nil)
+
+        let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()
+        #expect(opened.standardizedFileURL.path == book.standardizedFileURL.path)
+        #expect(store.entries.map(\.path) == [book.path])
     }
 
     @Test("一覧が空でも、保存済みの履歴は「すべて削除」で消える")

@@ -351,10 +351,25 @@ struct FolderMemoryTests {
         await LastActiveBookStore.record(url: fixture.alpha, records: fixture.records, defaults: fixture.suite.defaults).value
         let moved = fixture.temporary.url.appending(path: "gamma", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: fixture.alpha, to: moved)
-        fixture.records.rekey([fixture.alpha.path: moved.path])
+        // アプリと同じ順: 行のパスの付け替え(記録を写す)→ 記録の付け替え(BookRecordRelocator と同じ口。写した記録へまとまる)。
         LastActiveBookStore.relocate(
-            using: FileSystemChange(relocations: [.init(from: fixture.alpha, to: moved)]), defaults: fixture.suite.defaults)
+            using: FileSystemChange(relocations: [.init(from: fixture.alpha, to: moved)]), records: fixture.records,
+            defaults: fixture.suite.defaults)
+        fixture.records.rekey([fixture.alpha.path: moved.path])
         #expect(LastActiveBookStore.recordedPath(defaults: fixture.suite.defaults) == moved.path)
+        #expect(resolveLastBook(fixture)?.standardizedFileURL.path == moved.standardizedFileURL.path)
+    }
+
+    @Test("保存データを持たない本(記録の付け替えが来ない)でも、移動の後に開き直せる(2026-12-13 のレビューの H1)")
+    func theLastBookFollowsMovesWithoutARekey() async throws {
+        let fixture = try Fixture("last-book-move-alone")
+        await LastActiveBookStore.record(url: fixture.alpha, records: fixture.records, defaults: fixture.suite.defaults).value
+        let moved = fixture.temporary.url.appending(path: "gamma", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: fixture.alpha, to: moved)
+        LastActiveBookStore.relocate(
+            using: FileSystemChange(relocations: [.init(from: fixture.alpha, to: moved)]), records: fixture.records,
+            defaults: fixture.suite.defaults)
+        #expect(LastActiveBookStore.recordedBookmarkData(records: fixture.records, defaults: fixture.suite.defaults) != nil)
         #expect(resolveLastBook(fixture)?.standardizedFileURL.path == moved.standardizedFileURL.path)
     }
 

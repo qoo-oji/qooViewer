@@ -180,11 +180,14 @@ final class LayoutStore: ObservableObject {
     /// 2026-10-11 の規約監査で外した(ほかのストアの同期の解決 ―― `resolvedURL(matching:)` など ―― も同じ)。
     ///
     /// `purpose`: 利用者が開く操作なら `.userOpen`(繋がっていないボリュームへ繋ぎに行く)。既定は繋ぎに行かない(BookmarkResolution)。
+    /// `volumeUUID`: 記録したボリューム(繋がっていなければ記録したパスに触らない)。何冊も続けて解くときは `volumes` を 1 つ作って渡す。
     nonisolated static func resolvedURL(
-        bookmarkData: Data?, bookID: String, purpose: BookmarkResolution.Purpose = .background
+        bookmarkData: Data?, bookID: String, volumeUUID: String? = nil, purpose: BookmarkResolution.Purpose = .background,
+        volumes: ItemStatus.Volumes = .current()
     ) -> URL? {
         // 場所の割り出しは窓口 C(`BookURLResolver` と同じ写し方)。
-        BookURLResolver.resolvedURL(.init(bookID: bookID, bookmark: bookmarkData), purpose: purpose)
+        BookURLResolver.resolvedURL(
+            .init(bookID: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), purpose: purpose, volumes: volumes)
     }
 
     /// ユーザー要望: レイアウト設定が付いている本が、同一ボリューム内で移動・リネームされた

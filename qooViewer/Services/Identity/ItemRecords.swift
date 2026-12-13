@@ -129,18 +129,20 @@ struct ItemRecords {
         let byNewKey = records(forKeys: Array(moves.values))
         let sources = moves.compactMap { old, new in byOldKey[PlaceKey(path: old).value].map { ($0, new) } }
         let movingRows = Set(sources.map { ObjectIdentifier($0.0) })
-        // 付け替えた先の鍵 → 記録(下の手がかりの書き込みは、保存前の書き換えを問い合わせで引き直さずにこれで引く)。
+        // 付け替えた先の鍵 → 記録(下の手がかりの書き込みは、保存前の書き換えを問い合わせで引き直さずにこれで引く)。付け替えた記録も
+        // ここへ入れるので、別々の古い鍵 2 つが記録の無い同じ新しい鍵へ移ると、2 つ目は 1 つ目へまとまる(2026-12-13 のレビューの L3 ――
+        // 以前は問い合わせで引いた `byNewKey` だけを見て、同じ鍵の記録が 2 つできた)。
         var landed = byNewKey.filter { !movingRows.contains(ObjectIdentifier($0.value)) }
         for (row, new) in sources {
             let newKey = PlaceKey(path: new).value
-            landed[newKey] = landed[newKey] ?? row
             if row.mountVolume != nil, newKey != row.key,
                !mounts.areOnSameVolume(URL(filePath: row.spelling), URL(filePath: new)) {
                 row.mountVolume = nil
             }
             if newKey == row.key {
                 row.spelling = new
-            } else if let existing = byNewKey[newKey], !movingRows.contains(ObjectIdentifier(existing)) {
+                landed[newKey] = landed[newKey] ?? row
+            } else if let existing = landed[newKey], existing !== row {
                 if existing.bookmarkData == nil { existing.bookmarkData = row.bookmarkData }
                 if existing.mountVolume == nil { existing.mountVolume = row.mountVolume }
                 if existing.fileNodeIdentifier == nil {
@@ -149,12 +151,12 @@ struct ItemRecords {
                     existing.volumeUUID = row.volumeUUID
                 }
                 for owner in owners(of: row) { add(owner, to: existing) }
-                landed[newKey] = existing
                 modelContext.delete(row)
                 continue
             } else {
                 row.key = newKey
                 row.spelling = new
+                landed[newKey] = row
             }
             row.updatedAt = Date()
         }
@@ -232,20 +234,38 @@ struct ItemRecords {
 
     // MARK: - 移行
 
-    /// 4 つのストアの行の列(以前の写し)から記録を作る。記録の表が空のときだけ(初めて起動したとき。古いアプリで開かれて表が
-    /// 落ちたときも、そのアプリが書き続けた列から作り直す)。値の写しだけでファイルに触れない。1 回の問い合わせ × 4 と 1 回の保存。
-    /// 同じ鍵に写しが複数あれば、ボリューム UUID まで持つ識別子・ブックマークを持つものを先に採る(並びはレイアウト・ブックマーク・
-    /// メタデータ・コレクション ―― どれも同じ本の手がかりで、食い違うのは同じパスで入れ替わったファイルだけ)。
-    /// - Returns: 作った記録の数。
+    /// 移行を済ませた印(`migrateIfNeeded`)。`qooViewer.pref.` の外(設定の初期化・保存データの書き出しの対象にしない ―― 記録はブックマークを
+    /// 持つので書き出さない決まり)。
+    static let migratedDefaultsKey = "qooViewer.itemRecords.migratedFromBookRows"
+
+    /// 4 つのストアの行の列(以前の写し)から記録を作る。値の写しだけでファイルに触れない。1 回の問い合わせ × 5 と 1 回の保存。
+    ///
+    /// 動くのは、**移行の印が無いか、記録の表が空のとき**(2026-12-13 のレビューの C1)。以前は「表が空のとき」だけで、起動の準備より前に記録を
+    /// 書く所(自動リネームの以前のボリューム・フォルダの設定の以前の辞書・本を開いたときの登録)があると表が空でなくなり、**一度も**
+    /// 移行しなかった。表が空の条件も残す(古いアプリで開かれて表が落ちたとき、そのアプリが書き続けた列から作り直す)。
+    /// 既に記録がある鍵は、空いている所(ブックマーク・識別子)だけを埋めて札を足す(先に書いた記録のほうが新しい)。
+    ///
+    /// 同じ鍵に写しが複数あれば、ブックマークは**行の日時がいちばん新しい行**のもの(レビューの M6。以前は並び順で最初のもの ―― 行ごとに
+    /// 作った時点が違い、古いブックマークは動いた本を見失いうる)、識別子はボリューム UUID まで持つものを先に採る。
+    /// - Returns: 作った・書き足した記録の数。
     @discardableResult
-    func migrateIfNeeded() -> Int {
-        guard ((try? modelContext.fetchCount(FetchDescriptor<ItemRecord>())) ?? 0) == 0 else { return 0 }
-        struct Merged { var spelling: String; var anchors: BookRowAnchors; var owners: Set<Owner> }
+    func migrateIfNeeded(defaults: UserDefaults) -> Int {
+        let isEmpty = ((try? modelContext.fetchCount(FetchDescriptor<ItemRecord>())) ?? 0) == 0
+        guard isEmpty || !defaults.bool(forKey: Self.migratedDefaultsKey) else { return 0 }
+        struct Merged {
+            var spelling: String
+            var anchors: BookRowAnchors
+            var bookmarkDate: Date?
+            var owners: Set<Owner>
+        }
         var merged: [String: Merged] = [:]
-        func merge(_ bookID: String, _ bookmark: Data?, _ identifier: FileNodeIdentifier?, _ owner: Owner) {
+        func merge(_ bookID: String, _ bookmark: Data?, _ identifier: FileNodeIdentifier?, _ date: Date, _ owner: Owner) {
             let key = PlaceKey(path: bookID).value
-            var entry = merged[key] ?? Merged(spelling: bookID, anchors: BookRowAnchors(), owners: [])
-            if entry.anchors.bookmarkData == nil, let bookmark, !bookmark.isEmpty { entry.anchors.bookmarkData = bookmark }
+            var entry = merged[key] ?? Merged(spelling: bookID, anchors: BookRowAnchors(), bookmarkDate: nil, owners: [])
+            if let bookmark, !bookmark.isEmpty, entry.bookmarkDate.map({ date > $0 }) ?? true {
+                entry.anchors.bookmarkData = bookmark
+                entry.bookmarkDate = date
+            }
             if let identifier, FileNodeIdentifier.needsBackfill(entry.anchors.fileNodeIdentifier),
                entry.anchors.fileNodeIdentifier == nil || identifier.volumeUUID != nil {
                 entry.anchors.fileNodeIdentifier = identifier
@@ -254,28 +274,47 @@ struct ItemRecords {
             merged[key] = entry
         }
         for row in (try? modelContext.fetch(FetchDescriptor<BookLayoutSettings>())) ?? [] {
-            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, .layout)
+            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, row.updatedAt, .layout)
         }
         for row in (try? modelContext.fetch(FetchDescriptor<Bookmark>())) ?? [] {
-            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, .bookmark)
+            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, row.updatedAt, .bookmark)
         }
         for row in (try? modelContext.fetch(FetchDescriptor<BookMetadata>())) ?? [] {
-            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, .metadata)
+            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, row.updatedAt, .metadata)
         }
         for row in (try? modelContext.fetch(FetchDescriptor<CollectionItem>())) ?? [] {
-            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, .collection)
+            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, row.addedAt, .collection)
         }
+        // 既にある記録(先に書いた所のもの)。表が空なら引かない。
+        let existing = isEmpty ? [:] : records(forKeys: Array(merged.keys))
+        var touched = 0
         for (key, entry) in merged {
-            let row = ItemRecord(key: key, spelling: entry.spelling)
-            row.bookmarkData = entry.anchors.bookmarkData
-            row.inodeNumber = entry.anchors.fileNodeIdentifier?.inodeNumber
-            row.volumeDeviceNumber = entry.anchors.fileNodeIdentifier?.volumeDeviceNumber
-            row.volumeUUID = entry.anchors.fileNodeIdentifier?.volumeUUID
-            row.owners = "," + entry.owners.map(\.rawValue).sorted().map { $0 + "," }.joined()
-            modelContext.insert(row)
+            let row: ItemRecord
+            var changed = false
+            if let found = existing[key] {
+                row = found
+            } else {
+                row = ItemRecord(key: key, spelling: entry.spelling)
+                modelContext.insert(row)
+                changed = true
+            }
+            if row.bookmarkData == nil, let bookmark = entry.anchors.bookmarkData {
+                row.bookmarkData = bookmark
+                changed = true
+            }
+            if let identifier = entry.anchors.fileNodeIdentifier, FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier),
+               row.fileNodeIdentifier == nil || identifier.volumeUUID != nil, row.fileNodeIdentifier != identifier {
+                row.inodeNumber = identifier.inodeNumber
+                row.volumeDeviceNumber = identifier.volumeDeviceNumber
+                row.volumeUUID = identifier.volumeUUID
+                changed = true
+            }
+            for owner in entry.owners where add(owner, to: row) { changed = true }
+            if changed { touched += 1 }
         }
-        if !merged.isEmpty { save() }
-        return merged.count
+        if touched > 0 { save() }
+        defaults.set(true, forKey: Self.migratedDefaultsKey)
+        return touched
     }
 
     /// 同期の読み(`anchorsNow` のコメント)。

@@ -20,13 +20,18 @@ nonisolated enum BookURLResolver {
     struct Candidates: Sendable {
         let bookID: String
         let bookmark: Data?
+        /// 記録したボリューム(記録のファイルノード識別子の UUID)。繋がっていなければ記録したパスに触らない(2026-12-13 のレビューの M3)。
+        var volumeUUID: String? = nil
     }
 
     /// ブックマーク → 素のパスの順に、在る URL を返す。場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中まで追った本も
     /// 「在る」に数える(以前どおり ―― 書き出しの一覧の絞り込みは、開けるかどうかだけを見る)。
-    static func resolvedURL(_ candidates: Candidates, purpose: BookmarkResolution.Purpose = .background) -> URL? {
-        let status = ItemStatus.judge(.init(recordedPath: candidates.bookID, bookmark: candidates.bookmark),
-                                      volumes: .current(), purpose: purpose)
+    static func resolvedURL(
+        _ candidates: Candidates, purpose: BookmarkResolution.Purpose = .background, volumes: ItemStatus.Volumes = .current()
+    ) -> URL? {
+        let status = ItemStatus.judge(
+            .init(recordedPath: candidates.bookID, bookmark: candidates.bookmark, volumeUUID: candidates.volumeUUID),
+            volumes: volumes, purpose: purpose)
         switch status {
         case .present(let url), .inTrash(let url): return url
         case .undetermined(let atRecordedPath): return atRecordedPath

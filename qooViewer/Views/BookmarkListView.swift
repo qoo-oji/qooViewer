@@ -2270,11 +2270,13 @@ private struct BookmarkDetailPane: View {
         let targetBookID = bookID
         Task {
             // 手がかりは項目ごとの記録(窓口 C)。
-            let bookmarkData = await records.anchors(for: targetBookID)?.bookmarkData
+            let anchors = await records.anchors(for: targetBookID)
+            let bookmarkData = anchors?.bookmarkData
+            let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
             // FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
             let fileNodeIdentifier = await FileIO.perform {
                 () -> FileNodeIdentifier? in
-                guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: targetBookID) else {
+                guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: targetBookID, volumeUUID: volumeUUID) else {
                     return nil
                 }
                 let didAccess = url.startAccessingSecurityScopedResource()

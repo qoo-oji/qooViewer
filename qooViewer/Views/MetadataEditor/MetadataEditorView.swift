@@ -145,7 +145,7 @@ final class MetadataEditorModel {
     /// **メインの外で解く**(`StoredBookLocator`、裏の解決 `.background`。2026-10-11 の規約監査 ―― 以前は同期の閉包で、メインで
     /// 各ストアのブックマークを順に解いて存在を確かめていた。「コレクションに登録」では選んだ冊数ぶん、カバー列では見えている行ごと)。
     /// 手がかりの順(ブックマーク → レイアウト → メタデータ → コレクション)とゴミ箱の中を「見つからない」とする決まり
-    /// (BookLocationResolver.outsideTrash。2026-10-04 の監査 O-11)は以前と同じ。見つからなければ nil(呼び出し側は素のパスを使う)。
+    /// (ItemStatus.outsideTrash。2026-10-04 の監査 O-11)は以前と同じ。見つからなければ nil(呼び出し側は素のパスを使う)。
     func locateBook(_ bookID: String) async -> URL? {
         await Self.locateBook(bookID, stores: stores)
     }
@@ -296,7 +296,8 @@ final class MetadataEditorModel {
             await Task.yield()
             guard !Task.isCancelled, let probes = self?.makeProbes(bookIDs) else { return }
             let located = await FileIO.perform(qos: .utility) {
-                probes.map { ($0.bookID, $0.locateAtRecordedPath()) }
+                let volumes = ItemStatus.Volumes.current()
+                return probes.map { ($0.bookID, $0.locateAtRecordedPath(volumes: volumes)) }
             }
             guard !Task.isCancelled, let self else { return }
             if let change {

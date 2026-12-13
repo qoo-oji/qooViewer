@@ -164,12 +164,92 @@ struct ItemRecordsTests {
         try context.save()
 
         let records = library.layouts.records
-        #expect(records.migrateIfNeeded() == 2)
+        let defaults = library.backupDefaults
+        #expect(records.migrateIfNeeded(defaults: defaults) == 2)
         let anchors = records.anchorsNow(for: ["/books/a", "/books/z"])
         #expect(anchors["/books/a"]?.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors["/books/a"]?.bookmarkData == Self.bookmarkA)
         #expect(anchors["/books/z"]?.bookmarkData == nil)
-        #expect(records.migrateIfNeeded() == 0)
+        #expect(records.migrateIfNeeded(defaults: defaults) == 0)
+    }
+
+    @Test("移行: 先に記録が書かれていても(自動リネーム・フォルダの設定の以前の値・起動直後に開いた本)、印が無ければ移し、先の記録は空欄だけ埋める(2026-12-13 のレビューの C1)")
+    func migrationRunsEvenWhenRecordsWereWrittenFirst() throws {
+        let library = try InMemoryLibrary(label: "item-records-migrate-late")
+        defer { library.close() }
+        let context = library.context
+        let layout = BookLayoutSettings(bookID: "/books/a")
+        layout.bookmarkData = Self.bookmarkA
+        layout.inodeNumber = 1
+        layout.volumeDeviceNumber = 7
+        layout.volumeUUID = "VOL-A"
+        context.insert(layout)
+        let metadata = BookMetadata(bookID: "/books/b")
+        metadata.bookmarkData = Self.bookmarkB
+        context.insert(metadata)
+        try context.save()
+        let records = library.layouts.records
+        // 移行より先に書かれた記録: 別の項目(自動リネームの対象)と、同じ本(開いたときの新しいブックマーク)。
+        records.register("/folders/target", anchors: BookRowAnchors(mountVolume: "VOL-T"), owner: .autoRenameTarget)
+        let fresh = Data("fresh".utf8)
+        records.register("/books/b", anchors: BookRowAnchors(bookmarkData: fresh), owner: .history)
+        records.save()
+
+        let defaults = library.backupDefaults
+        #expect(records.migrateIfNeeded(defaults: defaults) == 2)
+        let anchors = records.anchorsNow(for: ["/books/a", "/books/b", "/folders/target"])
+        #expect(anchors["/books/a"]?.bookmarkData == Self.bookmarkA)
+        #expect(anchors["/books/a"]?.fileNodeIdentifier == Self.identifier(1))
+        #expect(anchors["/books/b"]?.bookmarkData == fresh, "先に書いた新しいブックマークを残す")
+        #expect(anchors["/folders/target"]?.mountVolume == "VOL-T")
+        // 札も付いた(`keep` で外れない)。
+        records.keep([], owner: .history)
+        #expect(records.anchorsNow(for: ["/books/b"])["/books/b"] != nil, "メタデータの札が付いている")
+        #expect(try context.fetchCount(FetchDescriptor<ItemRecord>()) == 3)
+        // 印が付いたので次の起動では動かない。
+        #expect(records.migrateIfNeeded(defaults: defaults) == 0)
+    }
+
+    @Test("移行: 同じ本の行が複数あれば、日時がいちばん新しい行のブックマークを採る(2026-12-13 のレビューの M6)")
+    func migrationTakesTheNewestBookmark() throws {
+        let library = try InMemoryLibrary(label: "item-records-migrate-newest")
+        defer { library.close() }
+        let context = library.context
+        let now = Date()
+        let layout = BookLayoutSettings(bookID: "/books/a")
+        layout.bookmarkData = Self.bookmarkA
+        layout.updatedAt = now.addingTimeInterval(-3600)
+        context.insert(layout)
+        let bookmark = Bookmark(bookID: "/books/a", pageIndex: 0, name: "p1")
+        bookmark.bookmarkData = Self.bookmarkB
+        bookmark.updatedAt = now
+        context.insert(bookmark)
+        try context.save()
+
+        let records = library.layouts.records
+        #expect(records.migrateIfNeeded(defaults: library.backupDefaults) == 1)
+        #expect(records.anchorsNow(for: ["/books/a"])["/books/a"]?.bookmarkData == Self.bookmarkB)
+    }
+
+    @Test("付け替え: 別々の古い鍵 2 つが記録の無い同じ新しい鍵へ移っても、記録は 1 つ(2026-12-13 のレビューの L3)")
+    func twoOldKeysLandingOnOneNewKeyMerge() throws {
+        let library = try InMemoryLibrary(label: "item-records-merge-two")
+        defer { library.close() }
+        let records = library.layouts.records
+        records.register("/books/x", anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(1)), owner: .layout)
+        records.register("/books/y", anchors: BookRowAnchors(bookmarkData: Self.bookmarkA), owner: .collection)
+        records.save()
+
+        records.rekey(["/books/x": "/books/n", "/books/y": "/books/n"])
+        records.save()
+
+        #expect(try library.context.fetchCount(FetchDescriptor<ItemRecord>()) == 1)
+        let anchors = try #require(records.anchorsNow(for: ["/books/n"])["/books/n"])
+        #expect(anchors.fileNodeIdentifier == Self.identifier(1))
+        #expect(anchors.bookmarkData == Self.bookmarkA)
+        // 両方の札が残る。
+        records.keep([], owner: .layout)
+        #expect(records.anchorsNow(for: ["/books/n"])["/books/n"] != nil)
     }
 
     @Test("1 万件をまとめて登録・付け替え・keep しても、記録は鍵ごとに 1 つ")

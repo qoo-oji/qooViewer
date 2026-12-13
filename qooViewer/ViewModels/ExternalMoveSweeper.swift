@@ -38,11 +38,11 @@ enum ExternalMoveSweeper {
         guard !probes.isEmpty else { return [] }
         // ブックマークの解決は FileIO の上で(CLAUDE.md の FileIO の約束。以前は Task.detached。2026-10-05 の効率の監査)。
         return await FileIO.perform(qos: .utility) {
-            let mounts = MountTable.current()
+            let volumes = ItemStatus.Volumes.current()
             return probes.compactMap { probe -> FileSystemChange.Relocation? in
                 // 動いていない本の中は読まない(`movedDestination` のコメント。答えは `locateAtRecordedPath().movedTo` と同じ)。
-                guard isLocallyReachable(probe.bookID, mounts: mounts),
-                      let movedTo = probe.movedDestination() else { return nil }
+                guard isLocallyReachable(probe.bookID, mounts: volumes.mounts),
+                      let movedTo = probe.movedDestination(volumes: volumes) else { return nil }
                 return .init(from: URL(fileURLWithPath: probe.bookID), to: URL(fileURLWithPath: movedTo))
             }
         }
