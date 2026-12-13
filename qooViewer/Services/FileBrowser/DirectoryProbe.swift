@@ -66,17 +66,23 @@ nonisolated enum DirectoryProbe {
         (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false
     }
 
+    // 比べる形。**起動ボリュームのデータ側の書き方(`FileBrowserState.dataVolumePrefix` を頭に付けたホーム)も頭を外して揃える**
+    // (2026-09-14 の 2 回目の監査 23。以前はその書き方のホームが保護下の一覧を素通りし、`/` をよく使う項目に登録すると
+    // 動画の先読み役が保護下へ入った)。
+    // 揃え方は共通部品の `PlaceKey`(2026-12-13 に引き取った。`/private` の var・tmp・etc も揃うようになった)。**比べる両側を鍵にする**
+    // (一覧の側を素の文字列のまま比べると、`/private/var/…` で渡された一覧に `/var/…` の鍵が当たらない ―― 段 A の CI で発覚)。
+
     /// TCC の許可を要する場所(またはその中)か。**ファイルシステムに一切問い合わせない**(パスの文字列だけ)。
     static func isPrivacyProtected(_ url: URL, prefixes: [String] = protectedPrefixes) -> Bool {
-        let path = comparablePath(url)
-        return prefixes.contains { path == $0 || path.hasPrefix($0 + "/") }
+        let key = PlaceKey(url)
+        return prefixes.contains { key.isAtOrUnder(PlaceKey(path: $0)) }
     }
 
     /// `url` を含む保護下の場所(いちばん長く一致するもの)。保護下でなければ nil。ファイルシステムには触れない。
     /// ファイルブラウザの絵が「いま見ているフォルダと同じ保護下の場所か」を比べるのに使う(段階 7a)。
     static func protectedPrefix(containing url: URL, prefixes: [String] = protectedPrefixes) -> String? {
-        let path = comparablePath(url)
-        return prefixes.filter { path == $0 || path.hasPrefix($0 + "/") }.max { $0.count < $1.count }
+        let key = PlaceKey(url)
+        return prefixes.filter { key.isAtOrUnder(PlaceKey(path: $0)) }.max { $0.count < $1.count }
     }
 
     /// 自分から(利用者が入っていないのに)`child` の中を読んでよいか。`child` が保護下の場所なら、`parent` も同じ保護下の場所にあるとき
@@ -113,13 +119,6 @@ nonisolated enum DirectoryProbe {
         return !(categoryPrefixes.contains(prefix) && current == prefix)
     }
 
-    /// 比べる形のパス。**起動ボリュームのデータ側の書き方(`FileBrowserState.dataVolumePrefix` を頭に付けたホーム)も頭を外して揃える**
-    /// (2026-09-14 の 2 回目の監査 23。以前はその書き方のホームが保護下の一覧を素通りし、`/` をよく使う項目に登録すると
-    /// 動画の先読み役が保護下へ入った)。
-    /// 揃え方は共通部品の `PlaceKey`(2026-12-13 に引き取った。`/private` の var・tmp・etc も揃うようになった)。
-    private static func comparablePath(_ url: URL) -> String {
-        PlaceKey(url).value
-    }
 
     /// 保護下の場所のうち、**許可が場所ごと 1 回で済む**もの(デスクトップ・書類・ダウンロード)。中へ入って許可を済ませれば、
     /// その中のどのフォルダを読んでも新しい確認は出ない。`~/Library` の中の他のアプリのデータは、アプリごとに確認が出うるので
