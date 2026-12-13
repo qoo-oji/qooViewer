@@ -248,7 +248,7 @@ E6 は、Swift の中で比べる所では効いているが、それ以外で�
 ## 合意する段
 
 - 段: 同定・追従の共通部品 段 A(場所の鍵 PlaceKey)
-- 範囲: qooViewer/Models/AutoRename.swift, qooViewer/Models/FileDropPlan.swift, qooViewer/Models/FileNameValidation.swift, qooViewer/Services/AutoRename/AutoRenameScanning.swift, qooViewer/Services/AutoRename/AutoRenameService.swift, qooViewer/Services/FileBrowser/DirectoryProbe.swift, qooViewer/Services/FileOperations/FileOperationService.swift, qooViewer/Services/FinderReveal.swift, qooViewer/Services/LastUsedFolderMemory.swift, qooViewer/Services/SiblingFinder.swift, qooViewer/Services/StorageUsageScanner.swift, qooViewer/ViewModels/AppState.swift, qooViewer/ViewModels/AutoRenameStore.swift, qooViewer/ViewModels/BookSavedDataEraser.swift, qooViewer/ViewModels/CollectionStore.swift, qooViewer/ViewModels/FavoriteLocationStore.swift, qooViewer/ViewModels/FileBrowserOperations.swift, qooViewer/ViewModels/FileBrowserState.swift, qooViewer/ViewModels/FolderAccessStore.swift, qooViewer/ViewModels/FolderSettingBookmarks.swift, qooViewer/ViewModels/SecretFolderStore.swift, qooViewer/ViewModels/SidePanelBrowserState.swift, qooViewer/ViewModels/SmartLibraryStore.swift, qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift, qooViewer/Views/FileBrowser/FileBrowserAutoRenameActions.swift, qooViewer/Views/Welcome/CollectionAutoFolderRow.swift, qooViewerTests/ExternalMoveTests.swift, qooViewerTests/FileBrowser/AutoRenameServiceTests.swift, qooViewerTests/FileBrowser/AutoRenameTests.swift, qooViewerTests/FileBrowser/FileBrowserAutoRenameMenuTests.swift, qooViewerTests/FileBrowser/FileSystemChangeTests.swift, qooViewerTests/FileOperations/FileOperationServiceTests.swift, qooViewerTests/LibraryBackupTests.swift, qooViewer/Services/Identity/*, qooViewerTests/Identity/*, docs/plans/identity-minimal-design-2026-12-13.md
+- 範囲: qooViewer/Models/AutoRename.swift, qooViewer/Models/FileDropPlan.swift, qooViewer/Models/FileNameValidation.swift, qooViewer/Services/AutoRename/AutoRenameScanning.swift, qooViewer/Services/AutoRename/AutoRenameService.swift, qooViewer/Services/FileBrowser/DirectoryProbe.swift, qooViewer/Services/FileOperations/FileOperationService.swift, qooViewer/Services/FinderReveal.swift, qooViewer/Services/LastUsedFolderMemory.swift, qooViewer/Services/SiblingFinder.swift, qooViewer/Services/StorageUsageScanner.swift, qooViewer/ViewModels/AppState.swift, qooViewer/ViewModels/AutoRenameStore.swift, qooViewer/ViewModels/BookSavedDataEraser.swift, qooViewer/ViewModels/CollectionStore.swift, qooViewer/ViewModels/FavoriteLocationStore.swift, qooViewer/ViewModels/FileBrowserOperations.swift, qooViewer/ViewModels/FileBrowserState.swift, qooViewer/ViewModels/FolderAccessStore.swift, qooViewer/ViewModels/FolderSettingBookmarks.swift, qooViewer/ViewModels/SecretFolderStore.swift, qooViewer/ViewModels/SidePanelBrowserState.swift, qooViewer/ViewModels/SmartLibraryStore.swift, qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift, qooViewer/Views/FileBrowser/FileBrowserAutoRenameActions.swift, qooViewer/Views/Welcome/CollectionAutoFolderRow.swift, qooViewerTests/ExternalMoveTests.swift, qooViewerTests/FileBrowser/AutoRenameServiceTests.swift, qooViewerTests/FileBrowser/AutoRenameTests.swift, qooViewerTests/FileBrowser/FileBrowserAutoRenameMenuTests.swift, qooViewerTests/FileBrowser/FileSystemChangeTests.swift, qooViewerTests/FileOperations/FileOperationServiceTests.swift, qooViewerTests/LibraryBackupTests.swift, qooViewer/Services/Identity/*, qooViewerTests/Identity/*, docs/plans/identity-minimal-design-2026-12-13.md, scripts/ledger/tables/*
 - Bash: 許す
 
 ## 自分での点検
@@ -278,6 +278,12 @@ CI(実行 49076919532)で落ちた 4 組(DirectoryProbe・動画の先読み・�
 本の側だけを鍵にし、保護下の一覧の側を素の文字列のまま比べていた(CI はサンドボックスの外で一時フォルダが `/private/var/…`。手元は
 コンテナの中なので通っていた)。両側を鍵で比べるよう直した。差分の中のほかの比べ方は、両側とも同じ関数を通ることを確かめた
 (`StorageUsageScanner`・切り取りの記憶・シークレットの `Matcher` ほか)。手元の全テスト 2365 件が通った。
+
+push する HEAD: `c99af449`(上の DirectoryProbe の修正。差分を読んだ)。
+
+台帳の表(CI 実行 49078855882 の資料から。差 0 を手元で確かめた): 消えた 11 関数・62 宣言・`ComparisonForm` の行を消し、`PlaceKey` の
+ファイル・所有者・宣言・関数を足した。関数の判定は私が付けた。規則: 鍵の作り方を `PlaceKey` へ渡した関数は「揃える」を外して「比べる」
+(または鍵を返すなら「鍵にする」)、揃えた綴りを記録・返す関数(自動リネームの対象・`spelling`・`respell`)は「揃える」のまま。
 
 ## 付録: 素材を直に使う 131 関数と引き取り先(台帳 `fa95d315` から)
 

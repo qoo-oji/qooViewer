@@ -426,6 +426,7 @@ qooViewer/Services/FileOperations/ZipCompressor.swift	B-fileops	qooViewer/Servic
 qooViewer/Services/FinderReveal.swift	F-browser	qooViewer/Services/FinderReveal.swift
 qooViewer/Services/FolderChangeWatcher.swift	B-fileops	qooViewer/Services/FolderChangeWatcher.swift
 qooViewer/Services/GPUImageUpscaler.swift	F-page	qooViewer/Services/GPUImageUpscaler.swift
+qooViewer/Services/Identity/PlaceKey.swift	B-identity	qooViewer/Services/Identity/PlaceKey.swift
 qooViewer/Services/ImageDecoder.swift	F-page	qooViewer/Services/ImageDecoder.swift
 qooViewer/Services/ImageExporter.swift	F-export	qooViewer/Services/ImageExporter.swift
 qooViewer/Services/ImageIntegrityCheck.swift	F-load	qooViewer/Services/ImageIntegrityCheck.swift

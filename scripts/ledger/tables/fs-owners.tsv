@@ -217,7 +217,6 @@ s:9qooViewer20DiskCacheAccessStampO|qooViewer/Services/ThumbnailDiskCache.swift|
 s:9qooViewer20FileBrowserCoverAreaV|qooViewer/Views/Welcome/BookCoverEditAreas.swift|path	パスの値	F-collections|FileBrowserCoverArea|BookCoverEditAreas.swift
 s:9qooViewer20FileBrowserLoadErrorO|qooViewer/Services/FileBrowser/FileBrowserListing.swift|attr	任意	F-browser|FileBrowserLoadError|FileBrowserListing.swift
 s:9qooViewer20FileOperationServiceC|qooViewer/Services/FileOperations/FileOperationService.swift|attr,create,delete,ident,list,move,none,path	任意	B-fileops|FileOperationService|FileOperationService.swift
-s:9qooViewer20FileOperationServiceC14ComparisonForm33_D2D64A07F662E055910930AAB19B10CELLV|qooViewer/Services/FileOperations/FileOperationService.swift|path	パスの値	B-fileops|ComparisonForm|FileOperationService.swift
 s:9qooViewer20FolderExistenceProbeO|qooViewer/Views/Welcome/CollectionAutoFolderRow.swift|attr,none	設定フォルダ;本	F-collections|FolderExistenceProbe|CollectionAutoFolderRow.swift
 s:9qooViewer20LastUsedFolderMemoryV|qooViewer/Services/LastUsedFolderMemory.swift|ident,path	本;選択	F-app|LastUsedFolderMemory|LastUsedFolderMemory.swift
 s:9qooViewer20NetworkVolumeReadingO|qooViewer/Services/NetworkVolumeReading.swift|attr,none,path,query	本;ボリューム	B-netread|NetworkVolumeReading|NetworkVolumeReading.swift
@@ -347,3 +346,4 @@ s:e:s:So13NSFileManagerC13ZIPFoundationE25CentralDirectoryStructurea|pkg/ZIPFoun
 s:e:s:So4statV13ZIPFoundationE14lastAccessDate10Foundation0E0Vvp|pkg/ZIPFoundation/Sources/ZIPFoundation/Date+ZIP.swift|attr	本;選択;任意	P-zip|stat|Date+ZIP.swift
 s:e:s:So8NSBundleC12QooMetaRulesE6moduleABvpZ|gen/QooMetaRules/resource_bundle_accessor.swift|attr,path	システム	G-gen|Bundle|resource_bundle_accessor.swift
 s:e:s:So8NSBundleC13ZIPFoundationE6moduleABvpZ|gen/ZIPFoundation/resource_bundle_accessor.swift|attr,path	システム	G-gen|Bundle|resource_bundle_accessor.swift
+s:9qooViewer8PlaceKeyV|qooViewer/Services/Identity/PlaceKey.swift|path	パスの値	B-identity|PlaceKey|PlaceKey.swift
