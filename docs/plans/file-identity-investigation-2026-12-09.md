@@ -417,3 +417,17 @@ L0 が変えたアプリのファイルは 5 つ(`FileIdentityKitImport.swift`�
    ゴミ箱の関係の問い合わせが失敗する(だから綴りで判定する)。向きを渡さない `URL(fileURLWithPath:)` はパスを lstat する。Swift の `String` の `==` と `hasPrefix` は正準等価で比べる(NFC と NFD を同じと見る)。
 9. 起動時の `ExternalMoveSweeper` は、本ごとの材料(4 つのストアの引きと `isPathCovered`)をメインで作る(CLAUDE.md の決まり 18 に照らして、記録の更新に吸収するときにメインの外へ出す)。
 10. 「すべてのデータを削除」は UserDefaults のドメインを消した後、`qooViewer.grantedFolderBookmarks` だけを書き戻す。1 つの記録の置き場所を決めるときに、この扱いと揃える。
+
+## 試作で分かったこと(2026-12-13、INV-18)
+
+試作は作業ツリー `.claude/worktrees/identity-proto`(ブランチ `proto/identity-2026-12-13`、コミットしない)。`FolderSettingBookmarks` を同定の記録
+(`FileIdentityLibrary`: 1 つのファイル・フォルダに 1 つの記録。綴りの集合・ボリューム・大小文字の区別・ブックマーク)へ置き換え、同期フォルダの
+`AutoFolder.canonical`・`autoFolderVolume`・`syncFolderStatus` を吸収し、コレクションの実在確認の「動いた」を `isSamePlace` に揃えた(R9)。
+全体のテスト 2360 件が通った(既存のテストの書き換えは、同期フォルダをリンクの綴りのまま持つ(R9)ことと、消した型・列の参照だけ)。
+
+- 前提は崩れなかった: リンクの綴りと実体のパスを 1 つの記録に持ち、どちらで引いても同じ記録に当たる形は、今の入口(設定の欄・作成・本を追加・
+  保存データの読み込み)を `register` へ置き換えるだけで通った。
+- R6 の 4 つのうち `relocateFoundLocations` は残る: 同期フォルダではなく本の場所(`locationByItemID`)の付け替えなので、本の記録を移す段(L2)で消える。
+- 起動時の移行で記録を書くと、テストホストの起動でも Debug の保存データへ書く(1 回目の実行で起きた。書いた鍵は消して戻した)。移行では書かず、
+  記録が変わったときに初めて書くようにした。
+- 「応答しない」の答えは作っていない(期限付きの確かめを段の中で入れる)。

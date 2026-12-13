@@ -2,22 +2,19 @@
 
 次にこの作業を続ける人(Claude を含む)が、会話の記録を読まずに続けられるようにする。正典は各文書で、ここはその案内と、今の状態と次の手。
 
-## 1. 今どこにいるか
+## 1. 今どこにいるか(2026-12-13 の終わり)
 
-- **ブランチ** `file-identity-library`(2026-12-13 時点で origin へは未送信。範囲に L0 のコードがあるので関門は送信を止める ―― 送るなら依頼者が手で、上流を設定して送る)。土台は main の `ee5797ab`(v1.90 + ホームの UI + コレクションの同期 + CLAUDE.md の 3 つの決まり)。
-  その上に L0(`c099d19e`、`Packages/FileIdentityKit`)がある。**L0 は点検で違反が見つかり、作り直す**(`file-identity-audit-2026-12-09.md`、調べた結果の「漏れ探しとの差」の注 1)。
-  L0 のコードを土台にして続けない。
-- **段階**: docs/development-flow.md の段階 1(調べる)が終わった。次は段階 2(試作)。
-- **点検の費用の見直し(2026-12-13)**: 点検はコミットごとではなく、段の終わり(コードを含む push の前)に 1 人で 1 回。規則の行を頼みに埋め込み、規約のファイル・会話の抜き書きは
-  読ませない。`行為` の規則は差分の点検に入れない。直した後は `qoo_flow.py brief range --recheck`。詳しくは決定の記録 §8。
-  漏れ探しの鍵は要件の出典の引用を外して作るように変えたので、今の漏れ探しの点検結果(引用を直す前の鍵)は当たらない ―― 計画への合意の前に、漏れ探しを 1 回やり直す。
-- **割り込みの作業: grep で決められる規則を検査へ移す(2026-12-13)**: 調べた結果 `inspection-scripts-investigation-2026-12-13.md`、計画
-  `inspection-scripts-plan-2026-12-13.md`(段 S1)。漏れ探しと計画の点検は通った(違反 0)。**依頼者の承認はまだ** ―― 次のセッションで計画のパスを示して承認をもらい、
-  `qoo_flow.py agree --plan docs/plans/inspection-scripts-plan-2026-12-13.md` の後に実装する。試作のスクリプトは作業ツリー `.claude/worktrees/identity-probe` の
-  `scripts/ci/check-api-bans.py`(コミットしない)。その後に、約 480 件の `表` の規則を「どの検証が捕まえるか」で分け、点検以外で捕まる規則を点検から外す(依頼者は「進めて」と答えた)。
-- **規約と関門**: 規約 `docs/conventions/*.md`(8 つ)と流れ `docs/development-flow.md` は、このブランチのコミットで採った。関門は `~/.claude/hooks/qoo_flow.py`
-  (手元。リポジトリの外)。決定の記録は `docs/plans/conventions-decisions-2026-12-09.md`(§7 に、独立の点検を 2 回受けて関門を作り直した記録)。
-  - 規約を採った後は、規約の書き換えは合意の要るコードの書き換えになり、関門のフックと設定は依頼者の指示(「関門」「フック」)があるときだけ書き換えられる。
+- **ブランチ** `file-identity-library`(origin へ送信済み。上流を設定してある)。土台は main の `ee5797ab`(v1.90 + ホームの UI + コレクションの同期 + CLAUDE.md の 3 つの決まり)。
+  **L0(`c099d19e`)は 2026-12-13 にブランチから外した**(rebase。`docs/plans/rejected-commits.md` に記録し、関門はその祖先を含む commit・push を止める)。
+  外す前の控えは手元のブランチ `backup/file-identity-library-with-L0-2026-12-13`(消すのは依頼者の指示で)。
+- **段階**: 段階 1(調べる)が終わり、**段階 2(試作)も終わった**(調べた結果の末尾「試作で分かったこと」)。次は段階 3(仕様と計画)。
+- **割り込みの作業 S1(grep で決められる規則を検査へ移す)は終わった**: `scripts/ci/check-api-bans.py`(23 規則、許可の一覧 `scripts/ci/api-bans-allow.txt`)を
+  `check-all.sh` に入れ、`docs/conventions/coding.md` の 23 行を「検査」にした。残りの約 480 件の `表` の規則の振り分けは未着手。
+- **関門の軽量化(2026-12-13、依頼者の指示)**: アプリのコード(`qooViewer/`・`qooViewerTests/`・`Packages/`・`qooViewer.xcodeproj/`・接続役・`Configurations/`)に
+  触らない計画は漏れ探しと計画の点検を省く。push の点検と止める前の「未点検」はアプリのコードだけ。依頼者が最後の問いに同意した(「進めて」など)のも指示に数える。
+  詳しくは決定の記録 `conventions-decisions-2026-12-09.md` §8。
+- **依頼者の不満(2026-12-13)**: 点検・関門・言葉の扱いにトークンを費やし、アプリの仕事が進まなかった。手続きは仕事に比例させ、関門が邪魔をしたら
+  言い訳せずに関門を直す(依頼者の指示があるとき)。main は仕上がった段だけ(PR)。
 
 ## 2. 要件(依頼者の決定。正典は調べた結果の「## 要件」)
 
@@ -47,16 +44,22 @@
 
 測っていないこと(設計はこれらに頼らない): SMB の共有の大文字小文字、TCC で守られた場所と外付けでの許可の外の読み取り、ファイルを開くパネル・ドロップが渡す URL の綴り。
 
-## 4. 次の手(段階 2 の試作から)
+## 4. 次の手(段階 3 から)
 
-1. **試作**(`.claude/worktrees/` の作業ツリー。合意なしで書けるがコミットできない): いちばん危ない道 ――
-   1 つの記録が複数の綴り(リンクの綴りと実体のパス)を持ち、どの綴りで開いても同じ記録に当たる形 ―― を、同期フォルダの吸収(R6)と一緒に端から端まで動かし、全体のテストを流す。
-   テストを作業ツリーで流すときは、本体の `Configurations/Local.xcconfig` を写す(TCC の見張りが、同じ内容のときだけ通す)。
-2. 試作で壊れた所・できなかった所を調べた結果へ書き戻す(INV-18)。前提が崩れたら継ぎ足さずに段階 1 へ戻る。
-3. **仕様と計画**(別の文書): 「## 要件」(調べた結果と同じ)・「## 見える振る舞い」(ライブラリの答えが今と変わる所 ―― §9)・「## 調べた結果」(このパス)・
-   「## 合意する段」(段・範囲・Bash の可否)・「## 未決」(なし)。`qoo_flow.py brief plan --doc …` で点検させ、`audit` で受け取り、計画のパスを返答に書いて示してから依頼者の合意をもらい、
-   `qoo_flow.py agree --plan …`。
-4. その後に DB アクセスの共通化のやり直し。
+1. **試作の中身**(作業ツリー `.claude/worktrees/identity-proto`、ブランチ `proto/identity-2026-12-13`、**コミットしていない**。全体のテスト 2360 件と `check-all.sh` が通る):
+   - 新しい `qooViewer/Services/FileIdentity/FileIdentityLibrary.swift`: 記録(綴りの集合・ボリューム・大小文字・ブックマーク)、入口は
+     `register`・`keepRecords`・`presence`(7 通りの `FilePresence`)・`movedItems`・`relocate`・`spellings`・`comparable`/`isSamePlace`。保存は UserDefaults
+     `qooViewer.fileIdentityRecords`。前身 `FolderSettingBookmarks` の控え(`qooViewer.folderSettingBookmarks`)を初回に読み移す(移行では書かない ――
+     テストホストの起動で Debug の保存データへ書いたため)。
+   - `FolderSettingBookmarks` を削除し AppStores を付け替え。同期フォルダの `AutoFolder.canonical`・`BookCollection.autoFolderVolume`(世代 7 の指紋を更新)・
+     `syncFolderStatus` の自前の判定を吸収。自動登録フォルダは選んだ綴りのまま持つ(R9)。コレクションの実在確認の「動いた」は `isSamePlace`。
+   - 残り: `relocateFoundLocations`(本の場所の付け替え。L2 で消える)、「応答しない」の答え(期限付きの確かめ)。
+   - 新しいテスト `qooViewerTests/FileIdentityLibraryTests.swift`(4 件)。既存テストは参照の置き換えと、リンクの綴りを保つ期待への書き換えだけ。
+2. **仕様と計画**(別の文書): 最初の段 = 「同定の記録の部品の導入と同期フォルダの吸収」(範囲は試作と同じ)。「## 要件」(調べた結果と同じ)・「## 見える振る舞い」
+   (自動登録フォルダをリンクの綴りのまま持つ ―― §9 の R9)・「## 調べた結果」・「## 合意する段」・「## 未決」。アプリのコードに触る計画なので漏れ探しと計画の点検を通し、
+   計画のパスを返答に書いて依頼者の合意をもらい、`qoo_flow.py agree --plan …`。
+3. 合意の後、試作の変更を `file-identity-library` に入れ(試作のブランチはコミットせず捨てる)、段の終わりの点検 → PR。
+4. 段 L2 以降(設計 §10)、その後に DB アクセスの共通化のやり直し。
 
 ## 5. 手元の道具と状態(セッションをまたいで残るもの・残らないもの)
 
@@ -64,8 +67,8 @@
 |---|---|---|
 | 関門 | `~/.claude/hooks/qoo_flow.py`(と TCC の見張り・指摘の振り分け・返答の言語のフック) | 残る |
 | 関門の状態(合意・点検結果・頼みの文・抜き書き) | `~/.claude/hooks/state/qoo-flow/` | 残る(関門だけが書く) |
-| 漏れ探しの点検結果(今の要件のもの) | 同上 `audits/inv-b730ae05afcfa071-855d…/` | 残る |
-| 試作の作業ツリー | `.claude/worktrees/identity-a2`(A2 の洗い出し、変更なし)・`identity-probe`(探査のテスト `IdentityProbeTests.swift`、コミットしない) | 残る(要らなくなったら依頼者の指示で消す) |
+| 漏れ探しの点検結果 | 同上 `audits/` | 残る(鍵の作り方を変えたので、段階 3 の前に漏れ探しを 1 回やり直す) |
+| 試作の作業ツリー | `.claude/worktrees/identity-proto`(**今回の試作。§4 の 1**、`Local.xcconfig` を写してあり、テストは `-derivedDataPath` を scratchpad に分けて流した)・`identity-a2`(A2 の洗い出し、変更なし)・`identity-probe`(探査のテスト、コミットしない) | 残る(要らなくなったら依頼者の指示で消す) |
 | 関門のテスト(137 件) | scratchpad の `flowtest/test_qoo_flow.py` | **セッション限り**。関門を直すときは作り直す |
 | 探査アプリの元(`probe.swift`) | scratchpad の `sbprobe/` | **セッション限り**。手順は §6-7 と docs/12 |
 
