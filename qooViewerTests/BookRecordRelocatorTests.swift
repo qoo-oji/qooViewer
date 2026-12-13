@@ -170,8 +170,10 @@ struct BookRecordRelocatorTests {
         let after = try #require(anchors.fileNodeIdentifier)
         #expect(after != before)
         #expect(after == FileNodeIdentifier.current(for: moved))
+        // ブックマークが記録に付いていること自体を確かめる(無いと記録したパスで判定され、移った先を追えない)。
+        #expect(anchors.bookmarkData != nil)
         let location = BookLocationResolver.resolve(
-            .init(itemID: item.id, bookmark: try #require(anchors.bookmarkData), recordedPath: item.bookID,
+            .init(itemID: item.id, bookmark: anchors.bookmarkData, recordedPath: item.bookID,
                   volumeUUID: after.volumeUUID),
             mountedVolumeUUIDs: ItemStatus.Volumes.current().mountedVolumeUUIDs)
         #expect(location.exists, "移した先の本が棚で見つからない扱いになった")
