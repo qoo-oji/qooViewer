@@ -1,0 +1,335 @@
+# DB 操作の共通部品化 ―― 洗い出し・台帳の漏れ・実装案(2026-12-13、案。合意前)
+
+依頼者の依頼(2026-12-13 の会話)への最初の答え。**この文書は調べた結果の下書きと実装の案で、計画ではない。** 開発の流れ
+(docs/development-flow.md)の段階 1(調べる)の途中にあり、漏れ探し・試作・計画の点検はまだ。台帳の表(`scripts/ledger/tables/`)は
+コードの扱いなので、追記は合意した計画の段 L で行う(§4.4)。
+
+## 読んだもの
+
+- CLAUDE.md(Architecture の SwiftData persistence・Actor isolation gotcha・FileIO・Efficiency audit・Working conventions の 4 つの共通化の決まり)
+- メモリ: MEMORY.md、commonization-rules、db-abstraction-scope-all-persistence、db-access-unification-project(捨てた前回)、restart-from-v190、
+  goal-means-inversion、verify-existing-spec-before-implementing、main-thread-cost-check-per-function、analysis-frame-first、
+  agents-mechanical-work-only、process-cost-proportional-to-work、qoo-flow-gates
+- 規約: docs/development-flow.md、docs/conventions/investigation.md・plan.md
+- docs/16-resource-ledger.md、docs/06-persistence.md「SwiftData の使い方」、docs/13-history-and-known-limitations.md の冒頭の表
+- 台帳: CI の実行 49117525938(`fc8bbf1b`。main `fc5862f2` と木が同じ ―― `git diff --stat` が空)の資料から `build-ledger.sh` で作り直した(差 0)
+
+この作業に当たる決まり(要約): 共通化は既存の扱いの吸収で、見える振る舞いを変えない(C: commonization-rules)/窓口の公開の形を先に書いて
+合意する(C: CLAUDE.md「Commonizing parts always comes with an abstract window」)/保存先の種類で範囲を切らない(C: db-abstraction-scope-all-persistence)/
+台帳・表を埋めることを目的にしない(C: goal-means-inversion)/メインで I/O・全件の走査をしない(C: CLAUDE.md decision 18、main-thread-cost-check-per-function)/
+小さな段に分け、1 段 = 1 つの既存の扱いの吸収(C: PLN-9)。
+
+## 要件
+
+- R1: DB 操作(SwiftData・UserDefaults・アプリのコンテナのファイル)をしているコードを系統的・網羅的に抜き出し、台帳と突き合わせ、台帳に無かった所は漏れた原因を解析して対策し、台帳へ追記する。
+- R2: DB 操作を共通部品(ライブラリ)にし、各機能は抽象化した共通の窓口だけを使う。機能ごとに固有の窓口は作らない。ただし、まとめると可読性・保守性が下がる所は窓口を分けてよい。
+- R3: ファイル・フォルダの同定・追従の部品(`ItemRecords` など)の DB 操作も、新しい共通部品を使う。
+- R4: DB アクセスを、ブロックするファイル I/O と同じくメインから外す。
+- R5: 機能ごとにばらばらに実装され処理が食い違っている所は、互換性を保つ形で統一する。
+- R6: DB の構成(SwiftData・UserDefaults・JSON などの混在)を見直す。本に関する情報は SwiftData の行にまとめる方向。無理な統廃合はせず、今後の可読性・保守性を優先する。
+- R7: 機能境界を守り、要求に対してミニマルな実装にする。本来機能側に持つべき処理を共通部品へ取り込まない。
+- R8: 複数のウインドウ・タブから同時に要求されても、安全で速い。
+
+(出典: すべて依頼者の 2026-12-13 の会話。R1〜R5 は最初の依頼、R6〜R8 は作業中に届いた追加。)
+
+## 1. 枠の点検
+
+**目的(1 文)**: 各機能が保存の仕組み(SwiftData・UserDefaults・コンテナのファイル)を知らずに、値の型と共通の窓口だけで保存データを読み書きし、
+保存の I/O はメインの外の 1 か所が順に行う形へ、見える振る舞いを変えずに移す。
+
+**「DB 操作」の範囲**: 依頼者の以前の決定(C: db-abstraction-scope-all-persistence ―― 「今 JSON ファイルなどであっても、DB の形式を将来変更する
+可能性を否定する理由はない」)と今回の依頼(R6 が UserDefaults・JSON を名指す)から、アプリが永続化するものすべて。ただしキャッシュ(作り直せる
+もの)は「どこへ・どう書くか」だけが共通の仕事で、何を残すか(LRU・鍵)は機能の仕事(R7)。
+
+**次元の点検**
+
+| 次元 | 1 軸 1 概念か | 行の出どころ | 備考 |
+|---|---|---|---|
+| 保存先(SwiftData のモデル / UserDefaults の鍵 / コンテナのファイル) | ○ | 索引(@Model の型・UserDefaults の記号・コンテナのフォルダを引く記号) | |
+| 操作(読む・書く・作る・消す・保存・構成) | ○ | 索引の役割(read 8・write 16・call 32) | 台帳の DB 層は操作がすべて `query` で、読み書きを区別しない(§4.2 の G5) |
+| 触る場所(関数) | ○ | 索引の「含む関数」 | |
+| データの持ち主(本ごと・コレクション・設定・アプリの記録・キャッシュ) | ○ | モデル・鍵・ファイルごとに人が読んだ | §5 |
+| 呼ぶ側の機能 | ○ | 台帳の files.tsv | |
+
+外した次元: 「誰が呼ぶか(ウインドウ・タブ)」は操作の場所ではなく実行時の並びなので、R8 の設計の条件として §6.4 で扱う。
+
+## 2. 洗い出しの方法(台帳から独立に)
+
+台帳の判定(symbols.tsv)を使わず、コンパイラの索引(台帳の材料の `main.tsv`、CI の Xcode 27.1)から機械的に抜き出した。
+道具は `/private/tmp/claude-501/s/591595789925/scratchpad/dbx/extract_db.py`(セッション限り。計画の段 L で台帳の道具へ入れる)。
+
+| 分類 | 拾い方 | 参照の数 |
+|---|---|---|
+| SD-API | USR が SwiftData・CoreData の記号(接頭辞と外部シンボルのモジュール名の両方) | 1,308 |
+| SD-ATTR | `@Model` のクラス(マクロ `Model()` の直後に定義される型 ―― 台帳の db.tsv と同じ見つけ方)のメンバーへの参照。役割で 読み/書き/呼び | 7,285 |
+| SD-TYPE | `@Model` の型そのものへの参照 | 670 |
+| UD | `UserDefaults`・`AppStorage`・`SceneStorage`・`CFPreferences` の記号 | 1,643(アプリの中の `defaults` という名前の変数を含む。外部の記号だけで比べた結果は §4) |
+| FILE | コンテナのフォルダを引く記号(`applicationSupportDirectory`・`cachesDirectory`・`temporaryDirectory`・`urls(for:in:)` ほか) | 41 |
+
+`@Model` の型は 10(A1: `QooViewerApp.modelTypes` qooViewer/App/QooViewerApp.swift:152 と一致): BookReadingState・Bookmark・BookLayoutSettings・
+PageLayoutOverride・PageRotationOverride・BookMetadata・BookLibrary・BookCollection・CollectionItem・ItemRecord。
+
+範囲の外: テスト(`qooViewerTests/`)、パッケージ、Sparkle の中(台帳と同じ)。
+
+## 3. 洗い出しの結果(今の使われ方)
+
+### 3.1 SwiftData
+
+- コンテキストは 1 つ(`modelContainer.mainContext`)で、すべてメインで同期に動く(A1: docs/06-persistence.md:46、qooViewer/App/QooViewerApp.swift:615)。
+  `@Query`・`ModelActor`・`ModelContext(` の生成は無い(A1: `git grep` の結果 0 件)。
+- モデルに触る関数は 1,273(Models 663・ViewModels 315・Views 223・Services 57・App 15)。SwiftData の API を呼ぶのはそのうち 700。
+- **モデルの行を書く所**(SD-ATTR の書き・init の呼び、モデル自身のファイルの外):
+
+| モデル | 書く所 | 触る(読む)ファイル |
+|---|---|---|
+| BookReadingState | **ストアが無い**。ViewerViewModel・LibraryImportExportService・BookRecordRelocator(書く)、ほかに BookSavedDataEraser・LibraryDataPruner・KnownBooks・SmartLibraryCatalog・ContentView・LayoutStore が直に fetch/delete | 10 |
+| Bookmark | BookmarkStore と **ViewerViewModel**(insert・save・delete を直に。ViewerViewModel.swift:2092〜2545) | 15 |
+| BookLayoutSettings・PageLayoutOverride・PageRotationOverride | LayoutStore だけ | 16・9・2 |
+| BookMetadata | BookMetadataStore と BookMetadataRecord | 16 |
+| BookLibrary・BookCollection・CollectionItem | CollectionStore だけ | 21・23・24 |
+| ItemRecord | ItemRecords だけ | 2 |
+
+- **ビューが `@Model` のオブジェクトを持って属性を読む**: CollectionDetailView・CollectionSidebar・CollectionGridView・CollectionTile・BookmarkListView・
+  SidePanelView・HomeInspector* など(A1: 例 qooViewer/Views/Welcome/CollectionDetailView.swift:51 `let collection: BookCollection`、
+  qooViewer/Views/SidePanelView.swift:129 `var bookmarks: [Bookmark]`)。ビューの中の関数 223。
+- `@Environment(\.modelContext)` を持つビュー 9(ContentView・ViewerView・LibraryExportWindow・LibraryImportWindow・LibraryCleanupWindow・
+  BookExportFormatSettingsView・SecretFolderSettingsView・ShelfCoverImportWindow・MetadataEditorView)と、シーンの `.modelContainer`/`.modelContext` 10 か所
+  (qooViewer/App/QooViewerApp.swift:839〜2116)。
+
+### 3.2 UserDefaults
+
+台帳の pref.tsv(684 参照・30 ファイル)。持ち主ごとの用途:
+
+| 用途 | 持ち主 |
+|---|---|
+| 設定(バックアップは `qooViewer.pref.*` の接頭辞で全部) | AppPreferences(約 90 の鍵)・AppearanceSettings(2 組)・KeyBindingStore・AppLanguage・BookmarkStore の並び順・NetworkVolumeReading |
+| 画面の状態 | WelcomeLibraryState・FileBrowserState・SmartLibraryViewState・SettingsNavigator(`@AppStorage`)・ResourceMonitorView(`@AppStorage`)・ContentView/QooViewerApp のウインドウの枠・LastUsedFolderMemory |
+| 利用者が作ったフォルダの一覧 | FavoriteLocationStore・SmartLibraryStore・SecretFolderStore・AutoRenameStore(規則・除外パス)・FolderAccessStore・FolderSettingBookmarks |
+| **本ごとの情報** | RecentFilesStore(履歴 `recentBookEntries`)・LastActiveBookStore(最後の本)・CollectionCoverExtractor(機能 OFF の間に変わった本 `booksChangedWhileLibraryDisabled`) |
+| アプリの記録 | StoreSchemaGuard の世代・ItemRecords の移行済みの印・保存データのリセットの予約・各種の移行済みの印・AutoRenameActivityLog |
+
+### 3.3 コンテナのファイル
+
+| ファイル | 持ち主 | I/O の場所 |
+|---|---|---|
+| SwiftData のストア(sqlite・-wal・-shm) | QooViewerApp・StoreSchemaGuard・ResetDataSettingsView | 起動時・リセット |
+| qooMeta の規則 settings.json | MetadataRulesStore | |
+| **本の一覧** corpus.json | MetadataCorpusStore | 保存は FileIO、**読み込みは init の中でメインに同期**(A1: qooViewer/ViewModels/MetadataCorpusStore.swift:40) |
+| スマートライブラリの catalog.json(写し) | SmartLibraryCatalog | FileIO |
+| 置き換えの控えの記録 | ReplaceBackupJournal | FileIO の中 |
+| コレクションの表紙・表紙の元画像 | CollectionCoverStore・CollectionCoverSourceStore | |
+| キャッシュ: ページ一覧・ページのサムネイル・ファイルブラウザのサムネイル・タイル画像 | BookPageListCache・ThumbnailDiskCache・FileBrowserThumbnailDiskCache・CollectionTileImageStore | |
+| 一時: ネットワークの写し・入れ子の書庫・表紙の zip | TemporaryFileStore ほか | |
+
+## 4. 台帳との突き合わせ
+
+### 4.1 結果
+
+関数単位で、台帳の occ.tsv の層 DB・PREF と、§2 の抜き出しを比べた。
+
+| 比べたもの | 抜き出し | 台帳 | 差 |
+|---|---|---|---|
+| SwiftData の API を呼ぶ関数 | 700 | 層 DB の関数 691 | 抜き出しだけ 9、台帳だけ 0 |
+| `@Model` の属性・型に触るが SwiftData の API を呼ばない関数 | 573 | 0(層 DB に入らない) | **573** |
+| UserDefaults 系の記号を参照する関数 | 311 | 層 PREF 277 | 抜き出しだけ 34(うち外部の記号は 3 件 ―― 残りはアプリの中の `defaults` 変数で、操作ではない) |
+| コンテナのファイル | 持ち主 17 | fs-owners の「アプリ:」の種類で全部ある | 0 |
+
+### 4.2 漏れの一覧と原因
+
+| # | 漏れ | 件数 | 原因 |
+|---|---|---|---|
+| G1 | `@Model` の属性を読む・書く(行を作る init を含む)関数が DB 操作として数えられていない | 573 関数・66 ファイル(書く関数は CollectionStore 25・LayoutStore 17・ViewerViewModel 2 ほか。ビュー 223 関数は読み) | **台帳は「資源への操作は外部の記号の参照で起きる」という前提で作られている**(A1: scripts/ledger/occurrences.py:31-58 ―― 層を付けるのは symbols.tsv の外部シンボルだけ)。FS・UserDefaults・通信ではこの前提が成り立つが、SwiftData はマクロが作るアクセサ(`getValue(forKey:)`/`setValue(forKey:to:)`)の中で永続化が起き、それはモデル自身のファイルの中にしか現れない。呼ぶ側はアプリの中の宣言(属性)を参照するだけなので、層が付かない。db.tsv はモデル名を付け足すだけで、層 DB の行にしか働かない(A1: scripts/ledger/ledger.py:42-71) |
+| G2 | SwiftUI の `@AppStorage`(SettingsView.swift:37 `selectedPane`・ResourceMonitorView.swift:71 `collapsedGroupsRaw`) | 2 宣言 | 記号の判定がモジュール単位の候補(SwiftUI → UI)のまま入った。**別のフレームワークが包んだ永続化**(SwiftUI の中で UserDefaults を読み書きする)を考えていなかった |
+| G3 | SwiftUI の `EnvironmentValues.modelContext`・`Scene/View.modelContainer(_:)`・`View.modelContext(_:)` | 28 参照 | G2 と同じ(UI と判定) |
+| G4 | Sparkle の `clearFeedURLFromUserDefaults()`(AppUpdater.swift:89) | 1 | Sparkle を「通信の箱」として 1 つの層(NET)で判定した。中で UserDefaults も書く |
+| G5 | DB 層の操作がすべて `query` | 全 60 記号 | 漏れではないが、読む・書く・消す・保存の区別が無く、書く所の一覧を台帳から引けない |
+
+### 4.3 対策(再発防止)
+
+| # | 対策 | 効く所 |
+|---|---|---|
+| C1 | `@Model` の型のメンバーへの参照を、索引の役割(8 読み・16 書き・32 呼び)から層 DB の行(操作 read/write/create)として occ.tsv に出す。判定の表は増やさない(モデルの型は `@Model` から機械で決まり、人の判定が要らない)。db.tsv・functions.tsv の「触る資源」に入る | G1。以後「モデルを名指す関数 = DB 操作」が台帳から漏れない |
+| C2 | symbols.tsv の 4 記号の判定を直す(AppStorage → PREF read,write、SwiftUI の modelContext/modelContainer → DB、Sparkle の clearFeedURLFromUserDefaults → PREF write) | G2〜G4 |
+| C3 | check.py に検査を 1 つ足す: 名前・型・モジュールに `UserDefaults`・`AppStorage`・`SceneStorage`・`ModelContext`・`ModelContainer`・`PersistentModel`・`CFPreferences` を含む外部シンボルの層が PREF・DB 以外なら落とす | 別のフレームワークが包んだ永続化を次から機械で拾う |
+| C4 | SwiftData の記号の操作を read/write/delete/save/schema に分ける(60 行の判定の書き直し) | G5。書く所の一覧が台帳から引ける |
+| C5 | docs/16「範囲」に「暗黙の永続化(マクロが作るアクセサ・包む API)」の節を足す | 前提の明文化 |
+
+**台帳へ追記する行**(段 L): C1 は表の行を増やさない(機械で出す)。C2・C4 は symbols.tsv の既存の行の書き換え(64 行)。CI の資料から作る
+(docs/16「表に足す行は、CI の材料から作ります」)。
+
+### 4.4 なぜ今すぐ追記しないか
+
+`scripts/ledger/` はコードの扱いで、編集の関門は合意した計画の段の範囲の中だけを許す(C: docs/development-flow.md §7)。段 L として計画に入れ、
+合意をもらってから書く。
+
+## 5. 食い違っている処理(R5)
+
+| # | 食い違い | 根拠 | 統一の案(互換) |
+|---|---|---|---|
+| I1 | `save()` の失敗の扱い: `try?` で黙る(BookmarkStore 13・ViewerViewModel 7・CollectionStore 4・LibraryImportExportService 2・LibraryDataPruner・BookSavedDataEraser・BookRecordRelocator・ItemRecords)と、`try` して記録・ログ(LayoutStore 4・BookMetadataStore 9) | A1: `git grep "\.save()"` | 窓口の 1 か所で必ずログと `lastSaveErrorMessage`(docs/06 の 7)。見える振る舞いは変わらない |
+| I2 | docs/06 の規約 3「`#Predicate` で絞り込まない」に対し、ItemRecords は `#Predicate` で引く(key・inodeNumber・owners) | A1: docs/06-persistence.md:56-60、ItemRecords.swift:181,325,334,343 | 絞り込みの書き方を窓口の中の 1 か所にし、0 件を返す不具合の再現条件(捕まえた変数とプロパティが同名)をテストで固める |
+| I3 | 読書位置は**ストアが無く**、10 ファイルが直に fetch・insert・delete。削除済みの行に書かない守り(docs/06 の 9)はビューアだけ | A1: §3.1 の表、docs/06-persistence.md:69-72 | 行の窓口の 1 か所で守る |
+| I4 | 写しの直し方: 差分で直す(LayoutStore・BookMetadataStore・BookmarkStore の追加と削除)と、全部捨てて読み直す(CollectionStore、BookmarkStore の付け替え) | A1: LayoutStore.swift:127-146、BookmarkStore.swift:409-411、CollectionStore.swift:1550 | 窓口の写しの直し方を 1 つにする |
+| I5 | 変化の知らせの名前と中身がストアごとに違う(`bookID`・`oldBookID`・`relocatedBookIDs` の鍵) | A1: BookmarkStore.swift:357-359,412-415 ほか | 窓口の変化の知らせを 1 つにし、ストアの UI 向けの知らせは機能側に残す(R7) |
+| I6 | 本ごとの一覧を SwiftData の外に持つものは、それぞれ自分の `relocate` を持つ(RecentFilesStore・LastActiveBookStore・MetadataCorpusStore・CollectionCoverExtractor)。SwiftData の行は `BookRelocationPlan` で 5 か所が付け替える | A1: §3.2・`git grep "func relocate"` | §7 で行へ移し、付け替えを窓口の 1 つにする(結果が同じかを段ごとにテストで確かめる。FileSystemChange の前方一致と BookRelocationPlan.moves の違いは試作で確かめる ―― 今は D) |
+| I7 | 同じ本の事実を 2 か所に持つ: 中身の指紋(ページ数・更新日・大きさ)を BookReadingState と BookLayoutSettings の両方に、同定の写しの列を 4 つのモデルに(後者は 2026-12-13 から読み書きしない) | A1: モデルの属性(§3.1)、ItemRecord.swift:9-11 | §7 |
+| I8 | コンテナのファイルの読み込みが、FileIO の上(SmartLibraryCatalog・MetadataRulesStore)とメインの同期(MetadataCorpusStore の init)に分かれる | A1: §3.3 | 文書の窓口の 1 か所で FileIO に揃える |
+
+**食い違いではないもの**(確かめた): 付け替えのときの行の選び方は、1 冊 1 行の表(Layout・Metadata)は更新日の新しい 1 行、1 冊に何行もある表
+(Bookmark・CollectionItem)は全部動かす。表の形に合わせた違いで、揃えない(A1: LayoutStore.swift:205-213、BookmarkStore.swift:332-344、
+BookMetadataStore.swift:511-520、CollectionStore.swift:1538-1545)。コレクションの題の書き換え・メタデータの「読みだけの行」の置き換えは機能の決まりで、機能側に残す(R7)。
+
+## 6. 実装案
+
+### 6.1 形の要点
+
+1. **窓口は保存の形で 3 つに分ける。機能ごとには作らない。**
+   - **行の窓口 `Records`**: SwiftData の 10 のモデル(と §7 で移すもの)。値の型で読み書きする。
+   - **設定の窓口 `Settings`**: UserDefaults の鍵と値。
+   - **文書の窓口 `Documents`**: コンテナの中のファイル(JSON・画像・キャッシュの置き場)。
+   3 つにするのは、操作の形が違うから(行は鍵で引き・本ごとにまとめて付け替え・消す。設定は鍵 1 つの値と変化の知らせ。文書はファイル 1 つを丸ごと)。
+   1 つにまとめると、どの操作がどの保存先で意味を持つかを使う側が覚えることになり、可読性が下がる(R2 の例外)。
+2. **機能に見せるのは値の型と関数だけ。** `@Model`・`ModelContext`・`UserDefaults`・コンテナのパスは窓口の中に閉じる(C: db-abstraction-scope-all-persistence)。
+3. **共通部品に入れるのは DB 操作だけ(R7)。** 読む・書く・消す・まとめて保存・本の鍵の付け替え・本ごとの消去・変化の知らせ・写しの持ち方・失敗の記録・
+   スキーマの世代と移行。**入れないもの**: どの行を選ぶか(付け替えの選び方)・題の書き換え・メタデータの生成・並び順・UI への知らせ方・取り消しの束ね方・
+   キャッシュの捨て方(LRU)。これらは今のストア(LayoutStore など)が機能側として持ち続け、`ModelContext` の代わりに窓口を呼ぶ。
+4. **メインの外(R4)**: SwiftData のコンテキストは 1 つのまま(docs/06 の規約 1)、その持ち主をメインの外の専用の直列の実行者(actor)にする。
+   メインには**値の写し**だけを置き、読むのは写しから(同期・速い)、書くのは写しを直してから実行者へ順に送る。
+
+### 6.2 行の窓口の公開の形(案)
+
+```swift
+// 値の型(Sendable)。モデルごとに 1 つ。使われていない旧列(同定の写し・hasEpubLayoutLock)は出さない。
+struct ReadingStateRow: RecordRow { var bookID: String; var lastPageKey: String?; … }
+struct BookmarkRow: RecordRow { let id: UUID; var bookID: String; var pageKey: String?; … }
+// LayoutRow・PageLayoutRow・PageRotationRow・MetadataRow・LibraryRow・CollectionRow・CollectionItemRow・ItemRecordRow
+
+@MainActor final class Records {               // アプリに 1 つ(AppStores が持つ)。ウインドウ・タブはこれを共有する
+    // 読む(写しから。同期)
+    func rows<R: BookKeyedRow>(_: R.Type, bookID: String) -> [R]
+    func all<R: RecordRow>(_: R.Type) -> [R]
+    func knownBookIDs(in kinds: Set<RecordKind>) -> Set<String>
+    // 写しに置かない表(ItemRecord・ブックマークのデータ)を引く(実行者の上で。非同期)
+    func query<R: QueriedRow>(_: R.Type, _ filter: RecordFilter<R>) async -> [R]
+    // 書く(写しをその場で直し、実行者へ 1 つの取引として送る。順は保たれる)
+    func apply(_ changes: [RecordChange], coalescing: CoalesceKey? = nil)
+    // 本ごと(表をまたぐ。1 つの取引)
+    func rekeyBooks(_ moves: [String: String], in kinds: Set<RecordKind>, pageKeys: PageKeyRelocator)
+    func eraseBooks(_ bookIDs: Set<String>, in kinds: Set<RecordKind>)
+    // 変化(1 つの知らせ。どの表・どの本か)
+    var changes: AnyPublisher<RecordChangeSummary, Never>
+    // 書き終わりを待つ(終了・テスト・書き出しの前)
+    func flush() async
+}
+enum RecordChange { case insert(any RecordRow), update(RecordID, RecordPatch), delete(RecordID) }
+```
+
+- **`update` は欄ごとの差分(パッチ)。** 2 つのビューアが同じ本の読書位置を書くとき、今は「そのビューアが変えた欄だけ書く」(C: CLAUDE.md「persistState writes the
+  display settings only when that viewer changed them」)。行ごと上書きにすると壊れるので、窓口も欄の差分で受ける。
+- `coalescing` は今のデバウンス(読書位置の 400 ms、C: docs/06 の 10)を窓口の 1 か所に移すためのもの。同じ鍵の差分は実行者へ送る前に 1 つにまとめる。
+- 写しに置く表は**今ストアが全件を写しに持っている表だけ**(Layout 系・Bookmark・Metadata・Collection 系・読書位置)。ItemRecord は今どおり鍵で引く(`query`)。
+  ブックマークのデータ(`Data`)のような大きな列は写しに入れない。
+
+### 6.3 実行者(窓口の中。機能からは見えない)
+
+- `actor RecordStoreExecutor`: `ModelContainer` と唯一の `ModelContext` を持つ。**専用の直列のディスパッチキューを実行者にする**(`SerialExecutor`)。
+  理由: `@ModelActor` はメインで作るとメインで走る報告が複数あり(C: Apple Developer Forums thread 736226・770416、mjtsai.com 2025-08-26)、
+  このプロジェクトは既定の分離が MainActor で `@ModelActor` との組み合わせにも報告がある(C: thread 788262)。どちらも試作で測る(B にしてから採る)。
+- コンテキストが 1 つなので、**別のコンテキストの変更がメインへ伝わらない問題(C: thread 767081・762183)は起きない**(メインのコンテキストを作らない)。
+- 取引ごとに `save()` は 1 回。大きな書き込み(読み込み・掃除・1 万件の追加)は 500 件ずつ(今の `BookMetadataStore.registrationBatchSize` と同じ)に分け、
+  間でほかの取引に譲る(R8)。
+- スキーマの世代・移行・リセット・復旧(StoreSchemaGuard・`pendingStoreReset`)はここに集める。
+
+### 6.4 複数のウインドウ・タブ(R8)
+
+| 場面 | 安全 | 速さ |
+|---|---|---|
+| 同じ本を 2 つのタブで開き、両方が読書位置を書く | 書き込みは 1 つの実行者が受けた順に適用。欄の差分なので、互いの欄を消さない(今と同じ) | メインは写しを直すだけ。保存はまとめて |
+| あるウインドウで保存データの読み込み(1 万件)中に、別のタブで本を開く | 取引は順に並ぶ。本を開くときの読みは写しからなので、読み込みの取引を待たない | 読み込みは 500 件ずつ譲る |
+| 付け替え・削除の直後に別のウインドウが読む | 写しは `apply` の中で同期に直るので、すべてのウインドウが直後から新しい値を見る | 写しはアプリに 1 つ(ウインドウごとに引き直さない) |
+| 書いている途中で終了 | `applicationShouldTerminate` が `flush()` を待つ(上限付き。C: メモリ terminate-later-hangs-in-main-queue-job ―― メイン外の Task とセマフォで待つ) | |
+
+### 6.5 設定の窓口・文書の窓口
+
+- `Settings`: 機能が鍵(`SettingKey<Value>`)を宣言し、読み・書き・消す・既定値・範囲で丸める(`AppPreferences.storedDouble` の今の決まり)・変化の知らせは窓口が行う。
+  鍵の文字列と接頭辞(バックアップの `qooViewer.pref.*`)は変えない。`@AppStorage` の 2 か所は窓口の束縛に置き換える。
+  **UserDefaults の読み書きがメインを塞ぐかは測っていない(D)。** UserDefaults はプロセスの中に写しを持つので塞がない見込みだが、試作で測り、
+  塞ぐなら行の窓口と同じく「写し + 裏で書く」にする。
+- `Documents`: 文書の名前(`DocumentID`)ごとに、読み込み・保存(原子的に・FileIO の上で・同じ文書は最後の 1 つにまとめる)・消す・大きさ。
+  場所(Application Support / Caches / 一時)は窓口が決める。画像の符号化・キャッシュの上限は機能側。
+
+### 6.6 同定・追従(R3)
+
+`ItemRecords` の DB 操作(`fetch`・`insert`・`delete`・`save`・`#Predicate`)を行の窓口の `query`・`apply` へ置き換える。`ItemRecords` の公開の口
+(`register`・`backfill`・`rekey`・`keep`・`anchors(for:)`・`keys(sharing:)`)と札(Owner)・書き手の表(record-owners.tsv)はそのまま。
+本の行の付け替え(`BookRecordRelocator`・4 つのストアの `applyBookRelocation`/`reconcileBookIDIfMoved` の DB の部分)は `rekeyBooks` の 1 つになる。
+どの本を付け替えるか(`BookRelocationPlan`・`FoundMoves`)は同定の部品の仕事のまま。
+
+## 7. DB の構成の見直し(R6)
+
+**方針**: 本に関する情報は SwiftData の行に置く。表をまたいで 1 行に統合はしない(下の理由)。SwiftData の外にある本ごとの一覧は、行へ移すと
+付け替え・消去・取り込みが窓口の共通の操作で済む所だけ移す。
+
+| # | 今 | 案 | 理由 | 互換 |
+|---|---|---|---|---|
+| S1 | 履歴(UserDefaults `recentBookEntries`) | SwiftData の表 `RecentBook`(順・パス・フォルダか) | 自前の `relocate`・移行・件数の上限の掃除が窓口の操作になる(I6) | 起動時に 1 回移す。古い鍵は残す(古いアプリへの戻り道)。保存データの JSON に履歴は入らない(今と同じ) |
+| S2 | 機能 OFF の間に変わった本(UserDefaults の文字列の配列) | 同上の理由で行(`BookLayoutSettings` の列か専用の表) | 自前の `relocateBooksChangedWhileDisabled` が消える | 同上 |
+| S3 | 本の一覧 corpus.json | 行(本ごとに「どの機能が記録したか」) | 自前の `relocate` と、メインの同期の読み込み(I8)が消える | 同上。写しなので書き出しに入れない(今と同じ) |
+| S4 | 最後の本(UserDefaults の 1 つのパス) | 変えない | 1 つの値で、表にする益が無い | — |
+| S5 | スマートライブラリの catalog.json・各キャッシュ | 変えない(文書の窓口へ) | 作り直せる写し。本の情報の正本ではない | — |
+| S6 | 中身の指紋が読書位置とレイアウトの 2 か所(I7) | **未決(依頼者に聞く)**。片方へ寄せると「差し替わったように見える」の判定(C: CLAUDE.md「Reading state」)の材料が 1 つになるが、行の消え方が違う(読書位置は件数の上限で消える。C: docs/06 の 9) | | |
+| S7 | 使われていない列(同定の写し 4 モデル・hasEpubLayoutLock) | 変えない。値の型に出さない | 名前を変える・消すと移行になり、古いアプリで開いたときに列が消える(C: docs/06 の 5、CLAUDE.md「SwiftData silently migrates…」) | — |
+
+**1 冊 1 行への統合をしない理由**: 読書位置・レイアウト・メタデータは行ができる時期と消える時期が違う(読書位置は開いた本だけで件数の上限で消える、
+メタデータは開いていない本にもある、レイアウトは変えた本だけ)。1 行にまとめると「空の行」と「消してよいか」の判定が増え、保存データの JSON の形と
+`holdsNonExportedData` の決まりも変わる。本ごとの操作(付け替え・消去・知っている本)は窓口が表をまたいで 1 つの取引で行うので、統合しなくても
+使う側からは 1 冊の単位で扱える。
+
+## 8. 段の案(計画の前の見込み)
+
+**表ごとに、触る所を全部いっぺんに窓口へ移す。** 移していない表は今のまま `mainContext` で動き、移した表は窓口が持つ。1 つの表を両方から触る期間を作らない
+(写しと DB が食い違う)。全部移し終えるまでは窓口の中もメインの `mainContext` を使い、最後の段で実行者をメインの外へ移す(機能の側は変わらない)。
+移し終えたかは、段 L の台帳(C1)で「その表のモデルへの参照が窓口の外に 0」と機械で確かめる。
+
+| 段 | 吸収する既存の扱い | 目的への寄与 |
+|---|---|---|
+| L | 台帳の漏れ G1〜G5 の対策 C1〜C5 と表の行 | 移す対象を台帳から引け、移し終えたことを機械で確かめられる(R1) |
+| P | 試作(作業ツリー): 実行者をメインの外で動かす・1 万/5 万行の写しの読み込みの時間・書き込みの遅れ・UserDefaults の時間・2 つのウインドウからの同時の書き込み | §6 の D の行を B にする |
+| 1 | 行の窓口の骨組み + **読書位置**(ストアが無く 10 ファイルから直に。I3) | 一番ばらばらな所から |
+| 2 | ブックマーク(BookmarkStore とビューアの直の書き込み) | |
+| 3 | レイアウト(3 つの表) | |
+| 4 | メタデータ | |
+| 5 | コレクション(3 つの表。ビューが持つ `@Model` を値の型へ) | 一番大きい。読み(ビュー)と書きで分けるかは P の後に決める |
+| 6 | 同定の記録(ItemRecords。I2) | R3 |
+| 7 | 表をまたぐ処理を `rekeyBooks`・`eraseBooks` へ(BookRecordRelocator・BookSavedDataEraser・LibraryDataPruner・KnownBooks・取り込み) | I1・I4・I5・I6 |
+| 8 | 実行者をメインの外へ(`mainContext`・`@Environment(\.modelContext)`・`.modelContainer` を消す) | R4・R8 |
+| 9 | 設定の窓口(30 ファイル) | R2 |
+| 10 | 文書の窓口 | R2・I8 |
+| 11 | 構成の見直し S1〜S3(S6 は依頼者の答え次第) | R6 |
+
+## 9. 6 つの軸(見込み。段ごとに数で確かめる)
+
+| 軸 | 前 | 後 |
+|---|---|---|
+| 可読性 | DB の扱いが 1,273 関数・5 つのストア・ストアの無い表に散る | DB を知るのは窓口の中だけ。ストアは機能の決まりだけ |
+| 保守性 | 付け替え・消去・保存の失敗・写しの直し方がストアごと | 1 か所 |
+| 拡張性 | 新しい表は保存・付け替え・消去・知らせを自分で書く | 値の型と `RecordKind` を足すだけ |
+| 速度 | メインで全件の fetch(例: 5 万行のメタデータで 0.5〜1.5 秒の見込み ―― docs/plans/responsiveness-audit-2026-10-06.md の R4-8) | メインは写しだけ。**写しの読み込みが起動に乗る分は P で測る**(悪くなるなら起動の順を見直す) |
+| 堅牢性 | 削除済みの行への書き込みの守り・保存の失敗の記録がまちまち | 1 か所 |
+| 単純性 | — | **増える**: 値の型 10・窓口 3・実行者。減る: ストアの写しの持ち方 5・付け替え 9・保存の書き方 40 か所。差し引きは段ごとに数える(PLN-6) |
+
+## 10. 未決(依頼者に 1 つずつ聞く)
+
+1. この方向(窓口 3 つ・SwiftData の唯一のコンテキストをメインの外の実行者へ・メインは値の写し・段の順)で、調べる作業(漏れ探し・試作)へ進めてよいか。
+2. S6(中身の指紋の重複)。
+3. コレクションの段を読みと書きで分けるか(P の後)。
+
+## 11. Web 検索の記録(INV-28)
+
+| 検索語 | 読んだもの | 結論 |
+|---|---|---|
+| SwiftData ModelActor runs on main thread when initialized on main thread | Apple Developer Forums 736226・770416・788262・801846、mjtsai.com 2025-08-26 | 裏付けあり(報告のみ、公式の説明は無い)。作った文脈の実行者を引き継ぐ。回避は外で作るか、自前の実行者 |
+| SwiftData background ModelContext changes not reflected in mainContext views merge | 767081・762183・759364・763487 | 版により別のコンテキストの変更がメインへ伝わらない。**コンテキストを 1 つにすれば当たらない** |
+| SwiftData ModelActor performance fetch off main thread Sendable PersistentIdentifier | 805409・792391・766973・775661・797050 | モデルを actor の境界の外へ出さず、Sendable な値か PersistentIdentifier で渡す。裏のコンテキストは自動保存しない(明示の save)。挿入直後の識別子は仮 |
+
+全文を読んだのは検索の要約の範囲で、INV-28 の「5〜10 件を全文」はまだ。調べる作業(段階 1 の続き)で読む。
