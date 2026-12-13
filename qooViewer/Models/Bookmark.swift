@@ -42,6 +42,8 @@ final class Bookmark {
     /// 手段も無いため。値が無い場合はbookIDのパスをそのまま使う形にフォールバックする
     /// (今開いている本へのジャンプ(要望1)には影響しない。今開いていない本を新たに開く場合
     /// (要望2〜4)にのみ影響し、フォルダへのアクセス権が既に許可されていれば問題なく開ける)。
+    /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
+    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data?
     /// 最後に更新された日時。並び替え基準「更新順」に使う(ItemSortOption/BookmarkStore参照)。
     /// ブックマークにはフォルダ移動の概念が無く、後から変えられる唯一の値が
@@ -90,31 +92,26 @@ final class Bookmark {
     /// ことが実測で分かったため後から追加した。詳細はFileNodeIdentifierの型コメント参照。
     ///
     /// **後追加なのでOptional**(SwiftDataの軽量マイグレーション)。既存の行はnilで入り、
-    /// その本を開いたときにストアのbackfillFileNodeIdentifierが書き足す。
+    /// (2026-12-13 から: 手がかりは項目ごとの記録 `ItemRecord` が持つ。)
     var volumeUUID: String?
 
     init(
         bookID: String, pageIndex: Int, pageKey: String? = nil, name: String,
-        bookmarkData: Data? = nil, isEpubDerived: Bool = false,
-        fileNodeIdentifier: FileNodeIdentifier? = nil
+        isEpubDerived: Bool = false
     ) {
         self.id = UUID()
         self.bookID = bookID
         self.pageIndex = pageIndex
         self.pageKey = pageKey
         self.name = name
-        self.bookmarkData = bookmarkData
         self.isEpubDerived = isEpubDerived
-        self.inodeNumber = fileNodeIdentifier?.inodeNumber
-        self.volumeDeviceNumber = fileNodeIdentifier?.volumeDeviceNumber
-        self.volumeUUID = fileNodeIdentifier?.volumeUUID
         let now = Date()
         self.createdAt = now
         self.updatedAt = now
     }
 
-    /// inodeNumber/volumeDeviceNumberが両方揃っている場合のみFileNodeIdentifierとして返す。
-    var fileNodeIdentifier: FileNodeIdentifier? {
+    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
             inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
@@ -142,8 +139,7 @@ extension Notification.Name {
 }
 
 extension Bookmark {
-    /// 取り消しのための控え(2026-09-27、監査 34。`BookmarkStore.deleteRecording`)。id・日付・セキュリティスコープ付きの
-    /// ブックマークまで写すので、書き戻した行は元の行と見分けが付かない(id を鍵に引く所 ―― `resolveKeys` やサイドパネルの
+    /// 取り消しのための控え(2026-09-27、監査 34。`BookmarkStore.deleteRecording`)。id・日付まで写すので、書き戻した行は元の行と見分けが付かない(id を鍵に引く所 ―― `resolveKeys` やサイドパネルの
     /// 一覧 ―― も元どおりに働く)。
     struct Snapshot: Equatable, Sendable {
         let id: UUID
@@ -153,11 +149,7 @@ extension Bookmark {
         let name: String
         let createdAt: Date
         let updatedAt: Date
-        let bookmarkData: Data?
         let isEpubDerived: Bool
-        let inodeNumber: Int64?
-        let volumeDeviceNumber: Int64?
-        let volumeUUID: String?
 
         /// 本が付け替えられた後の控え(bookID と、フォルダの本ならページの鍵も。`PageKeyRelocation`)。2026-10-04 の監査 BE-13:
         /// 消した時点の値のまま書き戻すと、その間に改名・移動された本では古いパスに行ができた。
@@ -165,23 +157,18 @@ extension Bookmark {
             Snapshot(
                 id: id, bookID: newBookID, pageIndex: pageIndex,
                 pageKey: pageKey.map { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: newBookID) ?? $0 },
-                name: name, createdAt: createdAt, updatedAt: updatedAt, bookmarkData: bookmarkData,
-                isEpubDerived: isEpubDerived, inodeNumber: inodeNumber,
-                volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
+                name: name, createdAt: createdAt, updatedAt: updatedAt, isEpubDerived: isEpubDerived
             )
         }
 
         func makeBookmark() -> Bookmark {
             let bookmark = Bookmark(
                 bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name,
-                bookmarkData: bookmarkData, isEpubDerived: isEpubDerived
+                isEpubDerived: isEpubDerived
             )
             bookmark.id = id
             bookmark.createdAt = createdAt
             bookmark.updatedAt = updatedAt
-            bookmark.inodeNumber = inodeNumber
-            bookmark.volumeDeviceNumber = volumeDeviceNumber
-            bookmark.volumeUUID = volumeUUID
             return bookmark
         }
     }
@@ -189,9 +176,7 @@ extension Bookmark {
     var snapshot: Snapshot {
         Snapshot(
             id: id, bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name,
-            createdAt: createdAt, updatedAt: updatedAt, bookmarkData: bookmarkData,
-            isEpubDerived: isEpubDerived, inodeNumber: inodeNumber,
-            volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
+            createdAt: createdAt, updatedAt: updatedAt, isEpubDerived: isEpubDerived
         )
     }
 }

@@ -571,8 +571,10 @@ final class CollectionCoverExtractor: ObservableObject {
         let snapshot = layoutStore.shelfCoverSnapshot(forBookID: bookID)
         // ブックマークの解決と存在確認はボリュームへの問い合わせなので、メインスレッドでは行わない(2026-09-25 の監査。応答しない
         // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。`existingURL` は FileIO の上から呼ぶための口。
-        let bookmarkData = item.bookmarkData
         let generationBeforeResolving = runGeneration
+        // 手がかりは項目ごとの記録(窓口 C)。
+        let bookmarkData = await collectionStore.records.anchors(for: bookID)?.bookmarkData ?? Data()
+        guard !Task.isCancelled, runGeneration == generationBeforeResolving, isLibraryFeatureEnabled else { return }
         // 解決を待つ間も「抽出の最中」として積み直させない(`resolvingItemIDs` のコメント)。
         resolvingItemIDs.insert(itemID)
         // **期限つきで待つ**(2026-09-27 の監査): 抽出は 1 冊ずつなので、応答しない共有(止まった NFS・答えなくなった SMB)の本の
@@ -629,7 +631,8 @@ final class CollectionCoverExtractor: ObservableObject {
             // 読んでいる途中で本が見えなくなった(外付けを抜いた・共有が落ちた)なら、本が壊れて
             // いるとは言えない。`.pending`のまま置き、実体確認の結果が変われば積み直される
             // (deferredItemIDsのコメント・型コメント「実体が見つからない本」参照)。
-            let currentBookmark = current.bookmarkData
+            let currentBookID = current.bookID
+            let currentBookmark = await collectionStore.records.anchors(for: currentBookID)?.bookmarkData ?? Data()
             if url != nil, snapshot.imageFileURL == nil,
                await FileIO.perform({ CollectionStore.existingURL(fromBookmark: currentBookmark) }) == nil {
                 return

@@ -28,20 +28,16 @@ enum NonBookFolderSweeper {
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
             collectionStore: collectionStore, modelContext: modelContext))
         let bookIDs = candidates(in: known)
-        let probes = bookIDs.map { bookID in
-            BookExistenceProbe.make(
-                bookID: bookID, metadataStore: metadataStore, layoutStore: layoutStore, bookmarkStore: bookmarkStore,
-                collectionStore: collectionStore, folderAccess: folderAccess)
-        }
+        let probes = BookExistenceProbe.make(bookIDs: bookIDs, records: metadataStore.records, folderAccess: folderAccess)
         guard !probes.isEmpty else { return 0 }
         // 外付けの本は、記録したボリュームの UUID と今そこにあるボリュームの UUID が同じときだけ消す(2026-09-22 の監査。
         // `/Volumes/<名前>` の名前は別のディスクでも同じになりうるので、同じ名前の別のディスクのフォルダを見て消しかねない)。
+        // 記録したボリュームは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
         var recordedVolumesByBookID: [String: Set<String>] = [:]
-        for bookID in bookIDs where MountTable.volumeRoot(of: bookID) != nil {
-            let identifiers = [metadataStore.metadata(forBookID: bookID)?.fileNodeIdentifier,
-                               layoutStore.bookLayoutSettings(forBookID: bookID)?.fileNodeIdentifier]
-                + collectionStore.items(forBookID: bookID).map(\.fileNodeIdentifier)
-            recordedVolumesByBookID[bookID] = Set(identifiers.compactMap { $0?.volumeUUID })
+        let externalBookIDs = bookIDs.filter { MountTable.volumeRoot(of: $0) != nil }
+        let anchors = metadataStore.records.anchorsNow(for: externalBookIDs)
+        for bookID in externalBookIDs {
+            recordedVolumesByBookID[bookID] = Set([anchors[bookID]?.fileNodeIdentifier?.volumeUUID].compactMap { $0 })
         }
         // ファイルに触る(ブックマークの解決は繋がっていないボリュームで秒単位止まる)ので、メインの外で。FileIO の上で(CLAUDE.md の
         // FileIO の約束。以前は Task.detached。2026-10-05 の効率の監査)。

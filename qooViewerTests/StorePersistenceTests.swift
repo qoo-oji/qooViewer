@@ -99,6 +99,31 @@ struct StorePersistenceTests {
         #expect(items.first?.collection?.library?.name == "Shelf")
     }
 
+    @Test("項目ごとの居場所の記録(ItemRecord、窓口 C)は、開き直しても残り、同じノードの鍵を引ける")
+    func itemRecordsSurviveReopening() throws {
+        let store = try DisposableStore("item-records")
+        let identifier = FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "VOL-A")
+        let bookmark = Data("bookmark".utf8)
+        do {
+            let container = try store.openCurrent()
+            let records = ItemRecords(modelContext: container.mainContext)
+            records.register("/books/a", anchors: BookRowAnchors(fileNodeIdentifier: identifier, bookmarkData: bookmark),
+                             owner: .layout)
+            records.register("/books/a", anchors: nil, owner: .collection)
+            records.save()
+        }
+
+        let container = try store.openCurrent()
+        let records = ItemRecords(modelContext: container.mainContext)
+        let anchors = try #require(records.anchorsNow(for: ["/books/a"])["/books/a"])
+        #expect(anchors.fileNodeIdentifier == identifier)
+        #expect(anchors.bookmarkData == bookmark)
+        #expect(records.keysNow(sharing: identifier) == ["/books/a"])
+        // 札も残る(片方の札を外しても、もう片方で記録は残る)。
+        records.keep([], owner: .layout)
+        #expect(records.anchorsNow(for: ["/books/a"])["/books/a"] != nil)
+    }
+
     @Test("メタデータの qooMeta の欄(著者の並び・ジャンルなど)は、開き直しても残る")
     func metadataColumnsSurviveReopening() throws {
         let store = try DisposableStore("metadata-columns")

@@ -1592,6 +1592,14 @@ final class AppState: ObservableObject {
                 let probedLocation: (identifier: FileNodeIdentifier?, isDirectory: Bool)? =
                     recordsBook ? (facts.fileNodeIdentifier, facts.isDirectory) : nil
                 guard !Task.isCancelled, let self else { return }
+                // 同じファイルノードを指す記録の鍵(窓口 C)。下の反映の中で 4 つのストアへ同じ値を渡す(以前は各ストアが自分の行の
+                // 識別子の写しと比べていた)。
+                let movedCandidates: [String] = if let identifier = probedLocation?.identifier, let context = self.metadataStore?.modelContext {
+                    await ItemRecords(modelContext: context).keys(sharing: identifier)
+                } else {
+                    []
+                }
+                guard !Task.isCancelled else { return }
                 // 読み込み完了の反映(currentBookの設定から履歴の記録まで)は、メニューバーの
                 // メニューが開いている間は保留する。**低速なストレージ上の本は、ユーザーが
                 // メニューを開いて待っている最中に読み込みが完了しがち**で、その瞬間の
@@ -1639,15 +1647,15 @@ final class AppState: ObservableObject {
                     let isInTrash = BookLocationResolver.isInTrash(book.sourceURL)
                     if !skipsPersistence, !isInTrash {
                         var movedFrom: [String?] = []
-                        movedFrom.append(self.layoutStore?.reconcileBookIDIfMoved(book: book, knownIdentifier: identifier))
-                        movedFrom.append(self.bookmarkStore?.reconcileBookIDIfMoved(book: book, knownIdentifier: identifier))
-                        movedFrom.append(self.metadataStore?.reconcileBookIDIfMoved(book: book, knownIdentifier: identifier))
+                        movedFrom.append(self.layoutStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
+                        movedFrom.append(self.bookmarkStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
+                        movedFrom.append(self.metadataStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
                         // **ライブラリ機能がOFFの間もコレクションの行を追従させる**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2。
                         // 「止めないもの」の側 ―― AppStores.applyLibraryFeature)。いったんは「登録した本の全件フェッチを伴うので触らない。
                         // ONへ戻したときの存在確認がブックマークで追う」としたが、存在確認が埋めるのは場所の辞書だけで`bookID`は直さない。
                         // 上の3つだけを付け替えると、コレクションの行だけが古いパスに残り、その行から`bookID`で引くもの(表紙の指定・
                         // メタデータ)が、ONへ戻してその本をもう一度開くまで外れたままになった。4つは必ず揃えて付け替える(2026-10-24 にお気に入りを削除するまでは5つ)。
-                        movedFrom.append(self.collectionStore?.reconcileBookIDIfMoved(book: book, knownIdentifier: identifier))
+                        movedFrom.append(self.collectionStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
                         // 上の 4 つのどれかが元のパスを見つけたら、その元のパスで**4 つと読書位置をまとめて**付け替える(2026-09-22)。
                         // 識別子で探せるのは識別子を持つ行だけで、読書位置は識別子を持たず、メタデータの編集ウインドウ・スマートライブラリ
                         // が作った行も持たないことがある ―― 1 つずつだと、そういう行が古いパスに取り残された(読書位置が無いと 1 ページ目
@@ -1665,6 +1673,8 @@ final class AppState: ObservableObject {
                             self.collectionStore?.applyBookRelocation(plan)
                             if let context = self.metadataStore?.modelContext {
                                 BookRecordRelocator.relocateReadingStates([oldBookID: book.id], in: context)
+                                // 記録(窓口 C)も同じ先へ。
+                                ItemRecords(modelContext: context).rekey(plan.bookIDs)
                             }
                             let found = FileSystemChange.foundOutsideTheApp([
                                 // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは上でメインの外で求めたもの。
@@ -1689,16 +1699,9 @@ final class AppState: ObservableObject {
                         // マウント順でデバイス番号が変わる外付けの本で、追従するストアと
                         // しないストアが混ざる。識別子の取得は1回で済ませて使い回す
                         // (未接続のボリュームでは秒単位ブロックしうる問い合わせのため。上で求めた値)。
-                        if let identifier {
-                            self.layoutStore?.backfillFileNodeIdentifier(
-                                forBookID: book.id, identifier: identifier
-                            )
-                            self.bookmarkStore?.backfillFileNodeIdentifier(
-                                forBookID: book.id, identifier: identifier
-                            )
-                            self.collectionStore?.backfillFileNodeIdentifier(
-                                forBookID: book.id, identifier: identifier
-                            )
+                        // 識別子は項目ごとに 1 つの記録にある(窓口 C)ので、書き足すのは 1 回。
+                        if let identifier, let context = self.metadataStore?.modelContext {
+                            ItemRecords(modelContext: context).backfill(book.id, identifier: identifier)
                         }
                     }
                     // メタデータを登録した時点ではこの本を開いていない(「メタデータの編集」
@@ -2321,7 +2324,7 @@ final class AppState: ObservableObject {
     /// 一覧の並びの 1 冊を確かめる材料(コレクションの項目が見つからなくなっていれば、パスで確かめる)。
     private func sequenceProbe(for entry: BookSequence.Entry) -> BookSequence.Probe {
         if case .collectionItem(let id, _) = entry, let item = collectionStore?.item(withID: id) {
-            return BookSequence.Probe(path: item.bookID, bookmark: item.bookmarkData)
+            return BookSequence.Probe(path: item.bookID, bookmark: collectionStore?.anyBookmarkData(forBookID: item.bookID))
         }
         return BookSequence.Probe(path: entry.path, bookmark: nil)
     }

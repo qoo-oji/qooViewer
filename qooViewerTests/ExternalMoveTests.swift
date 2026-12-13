@@ -95,9 +95,8 @@ struct ExternalMoveTests {
 
         let movedFrom = library.layouts.reconcileBookIDIfMoved(book: book)
         #expect(movedFrom == old.path)
-        #expect(library.metadata.reconcileBookIDIfMoved(book: book) == nil, "識別子が無いので自分では見つけられない")
-        let plan = BookRelocationPlan(bookIDs: [old.path: new.path], locators: [:], directoryBookIDs: [])
-        library.metadata.applyBookRelocation(plan)
+        // 手がかりは項目ごとの記録 1 つ(窓口 C)なので、識別子を自分で持たなかった行も同じ候補で見つかる。
+        #expect(library.metadata.reconcileBookIDIfMoved(book: book) == old.path)
 
         #expect(library.metadata.metadata(forBookID: new.path)?.title == "直した題")
         #expect(library.metadata.metadata(forBookID: old.path) == nil)

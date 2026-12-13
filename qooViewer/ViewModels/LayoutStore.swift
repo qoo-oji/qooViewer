@@ -74,6 +74,9 @@ final class LayoutStore: ObservableObject {
     /// **テストは必ず一時フォルダを指すものを渡すこと**(既定は実際のアプリの保存先)。
     let coverSourceStore: CollectionCoverSourceStore
 
+    /// 手がかり(窓口 C の記録)。
+    var records: ItemRecords { ItemRecords(modelContext: modelContext) }
+
     init(modelContext: ModelContext, coverSourceStore: CollectionCoverSourceStore = .init()) {
         self.modelContext = modelContext
         self.coverSourceStore = coverSourceStore
@@ -201,17 +204,16 @@ final class LayoutStore: ObservableObject {
     /// AppState.open(url:)から、本を開くたびに呼ばれる想定。
     /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
     @discardableResult
-    /// - Parameter knownIdentifier: 呼び出し側が求めた本の識別子(本を開いたとき、5 つのストアへ同じ値を渡す ―― 求めるのは
-    ///   ボリュームへの問い合わせなので 1 回で済ませる。2026-09-25 の監査)。省けばここで求める。
-    func reconcileBookIDIfMoved(book: MangaBook, knownIdentifier: FileNodeIdentifier?? = nil) -> String? {
+    /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(呼び出し側が窓口 C の `ItemRecords.keys(sharing:)` で
+    ///   1 回だけ引いて、4 つのストアへ同じ値を渡す)。以前は各ストアが自分の行の識別子の写しと比べていた。
+    func reconcileBookIDIfMoved(book: MangaBook, candidates: [String]) -> String? {
         guard bookLayoutSettings(forBookID: book.id) == nil else { return nil }
-        guard let identifier = knownIdentifier ?? FileNodeIdentifier.current(for: book.sourceURL) else { return nil }
         // 候補が複数ある(同じiノードを指す行が、過去のパスぶん複数残っている)場合に備えて、
         // 最後に使われた行(updatedAtが最新のもの)を選ぶ。以前は全件フェッチ結果の先頭を
         // 採っていたが、キャッシュを辞書にした結果この順序が不定になったため、明示的な基準に
         // 置き換えている。
-        guard let matched = allBookLayoutSettings()
-            .filter({ $0.bookID != book.id && $0.fileNodeIdentifier == identifier })
+        let settings = settingsByBookID()
+        guard let matched = candidates.filter({ $0 != book.id }).compactMap({ settings[$0] })
             .max(by: { $0.updatedAt < $1.updatedAt })
         else { return nil }
 
@@ -345,12 +347,7 @@ final class LayoutStore: ObservableObject {
                 row.bookID = new
                 // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
                 Self.relocatePageKeys(of: row, fromBookID: old, toBookID: new)
-                if let locator = plan.locators[new] {
-                    row.inodeNumber = locator.identifier?.inodeNumber
-                    row.volumeDeviceNumber = locator.identifier?.volumeDeviceNumber
-                    row.volumeUUID = locator.identifier?.volumeUUID
-                    if let data = locator.bookmarkData { row.bookmarkData = data }
-                }
+                // 付け替え先の手がかり(`plan.locators`)は記録の側(`ItemRecords.rekey`)が 1 回で書く。
             }
             for override in overrides[old] ?? [] {
                 override.bookID = new
@@ -380,40 +377,6 @@ final class LayoutStore: ObservableObject {
             userInfo: [BookRelocationPlan.relocatedBookIDsUserInfoKey: BookRelocationPlan.relocatedBookIDs(moves)]
         )
         return relocated
-    }
-
-    /// ユーザー要望: JSONインポート(LibraryImportExportService)時、ファイルパスが古くなって
-    /// いても、ファイルノード識別子(iノード番号)を手がかりに、ローカルに既に保存されている
-    /// セキュリティスコープ付きブックマークから現在の実際のURLを解決できるようにしたい。
-    /// ファイルノード識別子が一致する行のブックマーク(解決はしない)。保存データの取り込みが、
-    /// 解決と存在確認をメインアクターの外でまとめて行うための材料
-    /// (LibraryImportExportService.bookLocatorHintsのコメント参照)。
-    /// - Parameter index: `fileNodeIndex()` で作った索引(BookmarkStore の同名のコメント)。
-    func bookmarkDataCandidates(matching identifier: FileNodeIdentifier, index: FileNodeIndex<BookLayoutSettings>? = nil) -> [Data] {
-        (index?.rows(withInode: identifier) ?? allBookLayoutSettings())
-            .filter { $0.fileNodeIdentifier == identifier }.compactMap(\.bookmarkData)
-    }
-
-    /// 識別子で引くための索引(BookmarkStore の同名のコメント)。
-    func fileNodeIndex() -> FileNodeIndex<BookLayoutSettings> {
-        FileNodeIndex(allBookLayoutSettings(), inode: { $0.fileNodeIdentifier?.inodeNumber })
-    }
-
-    /// ユーザー要望(後方互換性): ファイルノード識別子を持たない古いBookLayoutSettings行
-    /// (この属性を追加する前に作成されたもの)について、ファイルパス(bookID)なら実在が確認
-    /// できている場合に、そのパスから改めて識別子を取得して補完する。BookmarkStore.
-    /// backfillFileNodeIdentifier(forBookID:identifier:)と同じ考え方(LibraryImportExportService.
-    /// exportLayoutsが、書き出し対象の本のURLを解決できたタイミングで呼ぶ)。
-    func backfillFileNodeIdentifier(forBookID bookID: String, identifier: FileNodeIdentifier) {
-        guard let settings = bookLayoutSettings(forBookID: bookID),
-              FileNodeIdentifier.needsBackfill(settings.fileNodeIdentifier)
-        else { return }
-        settings.inodeNumber = identifier.inodeNumber
-        settings.volumeDeviceNumber = identifier.volumeDeviceNumber
-        settings.volumeUUID = identifier.volumeUUID
-        try? modelContext.save()
-        // キャッシュが保持しているのはこのsettings自身(同じ参照)なので、フィールドを書き換えた
-        // だけのここではキャッシュ側に手を入れる必要は無い(行の増減もbookIDの変化も無い)。
     }
 
     // MARK: - 本全体の設定(BookLayoutSettings)
@@ -478,7 +441,7 @@ final class LayoutStore: ObservableObject {
         }
         // 識別子・指紋・ブックマークは、本を開いたときにメインの外で求めたもの(`MangaBook.sourceFacts`。2026-10-11 の規約監査 ――
         // 以前はここでメインで 3 回元ファイルに問い合わせ、EPUB/PDF を初めて開くときは最初の見開きを読む前に走っていた)。
-        let created = BookLayoutSettings(bookID: book.id, fileNodeIdentifier: book.recordFileNodeIdentifier)
+        let created = BookLayoutSettings(bookID: book.id)
         let fingerprint = ContentFingerprint.current(for: book)
         created.recordedPageCount = fingerprint.pageCount
         created.recordedSourceModificationDate = fingerprint.modificationDate
@@ -486,8 +449,8 @@ final class LayoutStore: ObservableObject {
         // セキュリティスコープ付きブックマークを一緒に保存しておく(ViewerViewModel.addBookmarkと
         // 同じ理由。「ブックマーク・レイアウトの編集」ウインドウから、ブックマークを1件も
         // 持たない本のサムネイルを読み込むために必要。今この本を開けている=このURLへの
-        // アクセス権を持っている、という前提で開いたときに作ってある)。
-        created.bookmarkData = book.recordBookmarkData
+        // アクセス権を持っている、という前提で開いたときに作ってある)。手がかりは行ではなく記録へ(窓口 C)。
+        ItemRecords(modelContext: modelContext).register(book.id, anchors: book.recordAnchors, owner: .layout)
         modelContext.insert(created)
         cacheInsertedSettings(created)
         return created
@@ -511,8 +474,9 @@ final class LayoutStore: ObservableObject {
         if let existing = bookLayoutSettings(forBookID: bookID) {
             return existing
         }
-        let created = BookLayoutSettings(bookID: bookID, fileNodeIdentifier: anchors?.fileNodeIdentifier)
-        created.bookmarkData = anchors?.bookmarkData
+        let created = BookLayoutSettings(bookID: bookID)
+        // 手がかりは行ではなく記録へ(窓口 C)。
+        ItemRecords(modelContext: modelContext).register(bookID, anchors: anchors, owner: .layout)
         modelContext.insert(created)
         cacheInsertedSettings(created)
         return created

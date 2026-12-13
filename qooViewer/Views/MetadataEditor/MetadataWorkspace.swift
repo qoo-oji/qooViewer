@@ -509,11 +509,6 @@ final class MetadataWorkspace {
 
     // MARK: - DB へ書く
 
-    /// 行に本の場所の手がかりが足りないか(ブックマークか識別子が無い)。
-    private static func needsLocator(_ row: BookMetadata) -> Bool {
-        row.bookmarkData == nil || FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier)
-    }
-
     /// 行の形を DB へ書き、メタデータ生成に読み直してもらう。値は、ロックを掛けた本(`lockValues`)なら見えている値、
     /// ほかは DB の今の値のまま(ロックしていない本の値はメタデータ生成が書く)。
     private func commit(_ ids: some Sequence<String>, lockValues: [String: BookMetadataValues] = [:]) {
@@ -539,8 +534,8 @@ final class MetadataWorkspace {
                 // (2026-10-06 の応答性の点検 R3-6)。パスから作るだけにする。
                 let url = URL(filePath: target)
                 if mounts == nil { mounts = MountTable.current() }
-                if let mounts, !mounts.isOnAnUnmountedVolume(url), !mounts.isRemote(url),
-                   store.metadata(forBookID: target).map(Self.needsLocator) ?? true {
+                // 手がかりが足りているか(項目ごとの記録 ―― 窓口 C)は、下の仕事の中で確かめる。
+                if let mounts, !mounts.isOnAnUnmountedVolume(url), !mounts.isRemote(url) {
                     deferred.append(target)
                 }
             }
@@ -555,6 +550,9 @@ final class MetadataWorkspace {
             let previous = locatorWork
             locatorWork = Task { [store] in
                 await previous?.value
+                let recorded = await store.records.anchors(for: ids)
+                let ids = ids.filter { BookRowAnchors.isIncomplete(recorded[$0]) }
+                guard !ids.isEmpty else { return }
                 let locators = await FileIO.perform(qos: .utility) {
                     Dictionary(ids.map { ($0, BookMetadataStore.makeLocator(for: URL(fileURLWithPath: $0))) },
                                uniquingKeysWith: { a, _ in a })

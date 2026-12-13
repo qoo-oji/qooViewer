@@ -79,6 +79,8 @@ final class BookLayoutSettings {
     /// 解決する必要があり、そのために保持する。行の作成時点(LayoutStore.existingOrNewSettings)で、
     /// その時点で本を開けている=このURLへのアクセス権を持っている、という前提で生成する。
     /// Bookmark.bookmarkDataと同じくOptional(この属性を追加する前から存在する行には無いため)。
+    /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
+    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data?
 
     /// **書き出し用のカバー画像**の上書き(ユーザー要望: EPUB出力時のカバー画像を選択・変更
@@ -173,19 +175,16 @@ final class BookLayoutSettings {
     /// ことが実測で分かったため後から追加した。詳細はFileNodeIdentifierの型コメント参照。
     ///
     /// **後追加なのでOptional**(SwiftDataの軽量マイグレーション)。既存の行はnilで入り、
-    /// その本を開いたときにストアのbackfillFileNodeIdentifierが書き足す。
+    /// (2026-12-13 から: 手がかりは項目ごとの記録 `ItemRecord` が持つ。)
     var volumeUUID: String?
 
-    init(bookID: String, fileNodeIdentifier: FileNodeIdentifier? = nil) {
+    init(bookID: String) {
         self.bookID = bookID
         self.updatedAt = Date()
-        self.inodeNumber = fileNodeIdentifier?.inodeNumber
-        self.volumeDeviceNumber = fileNodeIdentifier?.volumeDeviceNumber
-        self.volumeUUID = fileNodeIdentifier?.volumeUUID
     }
 
-    /// inodeNumber/volumeDeviceNumberが両方揃っている場合のみFileNodeIdentifierとして返す。
-    var fileNodeIdentifier: FileNodeIdentifier? {
+    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
             inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID

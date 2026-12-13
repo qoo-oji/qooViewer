@@ -13,13 +13,14 @@ import Foundation
 ///
 /// ■ 形
 /// `CollectionItemOpenProbe`(コレクションの本を開く前の確かめ)と同じ: 材料(`Material`)はメインで値へ写し取り、解決は `FileIO` の上で
-/// 期限つき。手がかりはブックマーク → レイアウト → メタデータ → コレクションの順に試し、どれも無ければ記録したパスそのもの。
+/// 期限つき。手がかりは項目ごとの記録(窓口 C)のブックマーク(以前はブックマーク → レイアウト → メタデータ → コレクションの行の
+/// 写しを順に試した ―― 同じ本の同じ手がかり)、無ければ記録したパスそのもの。
 /// ゴミ箱の中まで追った場所は見つからない扱い(`BookLocationResolver.outsideTrash`。監査 O-11)。
 nonisolated enum StoredBookLocator {
     /// 解決の材料。SwiftData のモデルはアクターを跨げないので、メインにいるうちに値へ写し取る。
     struct Material: Sendable {
         let bookID: String
-        /// 試す順のブックマーク(ブックマーク → レイアウト → メタデータ → コレクション)。
+        /// 試すブックマーク(記録のもの)。
         let bookmarks: [Data]
     }
 
@@ -34,15 +35,15 @@ nonisolated enum StoredBookLocator {
     static var limit: Duration { CollectionItemOpenProbe.limit }
 
     @MainActor
-    static func material(
-        forBookID bookID: String, bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
-        metadataStore: BookMetadataStore? = nil, collectionStore: CollectionStore? = nil
-    ) -> Material {
-        var bookmarks = bookmarkStore?.bookmarks(forBookID: bookID).compactMap(\.bookmarkData) ?? []
-        if let data = layoutStore?.bookLayoutSettings(forBookID: bookID)?.bookmarkData { bookmarks.append(data) }
-        if let data = metadataStore?.metadata(forBookID: bookID)?.bookmarkData { bookmarks.append(data) }
-        if let data = collectionStore?.anyBookmarkData(forBookID: bookID) { bookmarks.append(data) }
-        return Material(bookID: bookID, bookmarks: bookmarks)
+    static func material(forBookID bookID: String, records: ItemRecords) async -> Material {
+        Material(bookID: bookID, bookmarks: [await records.anchors(for: bookID)?.bookmarkData].compactMap { $0 })
+    }
+
+    /// 何冊ぶんも(1 回の問い合わせ)。
+    @MainActor
+    static func materials(forBookIDs bookIDs: [String], records: ItemRecords) async -> [Material] {
+        let anchors = await records.anchors(for: bookIDs)
+        return bookIDs.map { Material(bookID: $0, bookmarks: [anchors[$0]?.bookmarkData].compactMap { $0 }) }
     }
 
     /// 解決の本体。**ブロッキングする**(ボリュームへの問い合わせ)ので、メインから呼ばない。

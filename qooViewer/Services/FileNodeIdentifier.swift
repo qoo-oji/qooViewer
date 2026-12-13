@@ -23,7 +23,7 @@ import Foundation
 /// 外付けを複数使っていて挿す順番が変わる、ハブの都合で列挙順が変わる、といった普通の状況で、
 /// 無変更のファイルが「別のファイル」と判定される。この状態で本をリネームすると、4つのストア
 /// (ブックマーク・レイアウト・メタデータ・コレクション)の追従がすべて黙って失敗し、
-/// 保存データの読み込み時の照合(`bookmarkDataCandidates(matching:)`)も外れる。
+/// 保存データの読み込み時の照合(いまは `ItemRecords.bookmarksNow(sharing:)`)も外れる。
 ///
 /// そこで**ボリュームの同定は`volumeUUID`(URLResourceKeyの`.volumeUUIDStringKey`)を主とする**。
 /// 同じ実測で、st_devが変わった条件でもUUIDは一致していた(`.volumeIdentifierKey`のほうは
@@ -34,7 +34,7 @@ import Foundation
 ///    `.volumeUUIDStringKey`が取れない。そこではこれまで通りデバイス番号で照合する。
 /// 2. **UUIDを記録する前に保存された行がある。** 既存データはデバイス番号しか持たないので、
 ///    片側でもUUIDが無ければデバイス番号で比べる(==の実装参照)。これらの行は、その本を開いた
-///    タイミングで各ストアの`backfillFileNodeIdentifier`がUUIDを書き足して昇格する。
+///    タイミングで項目ごとの記録(`ItemRecords.backfill`)へUUIDを書き足して昇格する。
 ///
 /// なお、照合が外れた場合も「移動を検知できず、従来通りファイルパスでの照合にフォールバックする」
 /// だけで、データ自体はbookID(パス)をキーとして保持され続ける。
@@ -75,11 +75,11 @@ struct FileNodeIdentifier: Hashable, Codable {
 
     /// 行に記録済みの識別子を、今取れた識別子で書き足すべきか。
     ///
-    /// 各ストアの`backfillFileNodeIdentifier`が使う。識別子そのものを持たない古い行に加えて、
+    /// 項目ごとの記録(`ItemRecords`)が使う。識別子そのものを持たない古い行に加えて、
     /// **iノード + デバイス番号は持つがボリュームUUIDを持たない行**も対象にする ―― そこが
     /// 既存データをUUIDでの照合へ昇格させる唯一の経路(型コメント参照)。判定を1箇所に置いて
     /// おかないと、5つのストアのどれかだけ昇格しない、という取りこぼしが起きる。
-    static func needsBackfill(_ recorded: FileNodeIdentifier?) -> Bool {
+    nonisolated static func needsBackfill(_ recorded: FileNodeIdentifier?) -> Bool {
         guard let recorded else { return true }
         return recorded.volumeUUID == nil
     }

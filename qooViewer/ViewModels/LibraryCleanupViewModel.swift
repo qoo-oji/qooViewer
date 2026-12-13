@@ -267,12 +267,7 @@ final class LibraryCleanupViewModel: ObservableObject {
             isCheckingExistence = false
             return
         }
-        let probes = pending.map { bookID in
-            BookExistenceProbe.make(
-                bookID: bookID, metadataStore: metadataStore, layoutStore: layoutStore, bookmarkStore: bookmarkStore,
-                collectionStore: collectionStore, folderAccess: folderAccess
-            )
-        }
+        let probes = BookExistenceProbe.make(bookIDs: pending, records: metadataStore.records, folderAccess: folderAccess)
         existenceScanGeneration &+= 1
         let generation = existenceScanGeneration
         isCheckingExistence = true

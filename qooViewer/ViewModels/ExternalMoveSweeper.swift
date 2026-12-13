@@ -33,11 +33,8 @@ enum ExternalMoveSweeper {
         // 動いた本を探す意味が無い(書き直しは新しいファイルになるので、ブックマークはパスへ落ちて同じ場所を指す)。起動のたびに
         // その数だけブックマークを解いていた。
         known = known.filter { !isStackNestReferenceFile($0) }
-        let probes = known.sorted().map { bookID in
-            BookExistenceProbe.make(
-                bookID: bookID, metadataStore: metadataStore, layoutStore: layoutStore, bookmarkStore: bookmarkStore,
-                collectionStore: collectionStore, folderAccess: folderAccess)
-        }.filter { !$0.bookmarkCandidates.isEmpty }
+        let probes = BookExistenceProbe.make(bookIDs: known.sorted(), records: metadataStore.records, folderAccess: folderAccess)
+            .filter { !$0.bookmarkCandidates.isEmpty }
         guard !probes.isEmpty else { return [] }
         // ブックマークの解決は FileIO の上で(CLAUDE.md の FileIO の約束。以前は Task.detached。2026-10-05 の効率の監査)。
         return await FileIO.perform(qos: .utility) {

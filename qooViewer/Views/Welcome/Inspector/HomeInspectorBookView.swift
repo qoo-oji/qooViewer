@@ -58,6 +58,8 @@ struct HomeInspectorBookView: View {
     @State private var resolvedURL: URL?
     /// コレクションの本の、読み直した情報(ファイルに触るので FileIO の上で。読むまでは nil)。
     @State private var loadedFacts: HomeInspectorFileFacts?
+    /// コレクションの本のブックマーク(項目ごとの記録 ―― 窓口 C ―― から `loadCollectionItemFacts` が読む。読むまでは nil)。
+    @State private var collectionItemBookmark: Data?
 
     private final class URLBox {
         var url: URL?
@@ -192,7 +194,7 @@ struct HomeInspectorBookView: View {
         case .smart(let smartBook):
             HomeInspectorTagTarget(url: URL(filePath: smartBook.id, directoryHint: smartBook.kind == .folder ? .isDirectory : .notDirectory))
         case .collectionItem(_, let bookID):
-            HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: collectionItem?.bookmarkData)
+            HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: collectionItemBookmark)
         }
     }
 
@@ -255,8 +257,10 @@ struct HomeInspectorBookView: View {
     /// 「見つかりません」。ゴミ箱の中まで追ったものは見つからない扱い(`CollectionStore.existingURL` と同じ)。
     private func loadCollectionItemFacts() async {
         guard case .collectionItem = book, let item = collectionItem else { return }
-        let bookmark = item.bookmarkData
         let recordedPath = item.bookID
+        let bookmark = await collectionStore.records.anchors(for: recordedPath)?.bookmarkData ?? Data()
+        guard !Task.isCancelled else { return }
+        collectionItemBookmark = bookmark
         let outcome = try? await FileIO.withDeadline(.seconds(30)) {
             await FileIO.perform { Self.readCollectionItem(bookmark: bookmark, recordedPath: recordedPath) }
         }

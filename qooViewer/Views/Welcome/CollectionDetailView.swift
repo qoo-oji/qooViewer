@@ -279,7 +279,7 @@ struct CollectionDetailView: View {
         let material = CollectionItemOpenProbe.Material(item)
         let preferences = preferences
         let appState = appState
-        openTracker.resolve(material, stillWanted: {
+        openTracker.resolve(material, records: collectionStore.records, stillWanted: {
             preferences.libraryFeatureEnabled && (stillWanted?() ?? true)
         }, onNotFound: { location in
             missingBook = MissingBook(id: material.itemID, title: material.title, reason: location)
@@ -811,8 +811,12 @@ struct CollectionDetailView: View {
     /// ボリュームへの問い合わせになる。CollectionStore.existingURL のコメント)。見つかった本だけを載せ、1冊も無ければ
     /// 「本が見つかりません」。
     private func copy(_ targets: [CollectionItem]) {
-        let requests = targets.map { (id: $0.id, bookmark: $0.bookmarkData) }
+        let pending = targets.map { (id: $0.id, bookID: $0.bookID) }
+        let records = collectionStore.records
         Task { @MainActor in
+            // 手がかりは項目ごとの記録(窓口 C)。
+            let anchors = await records.anchors(for: pending.map(\.bookID))
+            let requests = pending.map { (id: $0.id, bookmark: anchors[$0.bookID]?.bookmarkData ?? Data()) }
             let resolved = await FileIO.perform {
                 requests.map { (id: $0.id, url: CollectionStore.existingURL(fromBookmark: $0.bookmark, purpose: .userOpen)) }
             }
@@ -820,7 +824,7 @@ struct CollectionDetailView: View {
             guard !urls.isEmpty else {
                 // 理由の割り出しもメインの外で(withExistingURL(of:) と同じ。2026-09-27、表示の切り替えの監査の 11)。
                 if let item = requests.first.flatMap({ collectionStore.item(withID: $0.id) }) {
-                    let material = CollectionItemOpenProbe.Material(item)
+                    let material = await CollectionItemOpenProbe.Material(item).withAnchors(from: records)
                     let location = await FileIO.perform { CollectionItemOpenProbe.location(of: material) }
                     missingBook = MissingBook(id: material.itemID, title: material.title, reason: location)
                 }

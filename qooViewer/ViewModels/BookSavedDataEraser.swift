@@ -14,28 +14,25 @@ nonisolated struct BookExistenceProbe: Sendable {
     }
 
     let bookID: String
-    /// この本を指すセキュリティスコープ付きブックマークの候補(各ストアから集めた順)。
+    /// この本を指すセキュリティスコープ付きブックマークの候補(項目ごとの記録 ―― 窓口 C ―― のもの。以前は 4 つのストアの行の写し)。
     let bookmarkCandidates: [Data]
     /// 環境設定「フォルダのアクセス権」で許可済みのフォルダ配下かどうか。
     let isPathCovered: Bool
 
-    /// メインアクターで、ストアから材料を集める。
+    /// メインアクターで、記録(窓口 C)から材料を集める(何冊でも 1 回の問い合わせ)。
     @MainActor
     static func make(
-        bookID: String, metadataStore: BookMetadataStore, layoutStore: LayoutStore, bookmarkStore: BookmarkStore,
-        collectionStore: CollectionStore?, folderAccess: FolderAccessStore
-    ) -> BookExistenceProbe {
-        BookExistenceProbe(
-            bookID: bookID,
-            bookmarkCandidates: [
-                metadataStore.metadata(forBookID: bookID)?.bookmarkData,
-                layoutStore.bookLayoutSettings(forBookID: bookID)?.bookmarkData,
-                bookmarkStore.anyBookmarkData(forBookID: bookID),
-                // nil = コレクションの行を読まない(ライブラリ機能が OFF の間の、裏の仕事。MetadataGenerator)。
-                collectionStore?.anyBookmarkData(forBookID: bookID),
-            ].compactMap { $0 },
-            isPathCovered: folderAccess.isPathCovered(URL(fileURLWithPath: bookID, isDirectory: false))
-        )
+        bookIDs: some Sequence<String>, records: ItemRecords, folderAccess: FolderAccessStore
+    ) -> [BookExistenceProbe] {
+        let bookIDs = Array(bookIDs)
+        let anchors = records.anchorsNow(for: bookIDs)
+        return bookIDs.map { bookID in
+            BookExistenceProbe(
+                bookID: bookID,
+                bookmarkCandidates: [anchors[bookID]?.bookmarkData].compactMap { $0 },
+                isPathCovered: folderAccess.isPathCovered(URL(fileURLWithPath: bookID, isDirectory: false))
+            )
+        }
     }
 
     /// 元のファイル/フォルダが今も存在するかどうかを判定する。**ブロッキングする**(ブックマークの解決は、未接続の

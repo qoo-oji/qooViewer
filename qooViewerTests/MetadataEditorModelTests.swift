@@ -32,7 +32,7 @@ struct MetadataEditorModelTests {
         try Data("a".utf8).write(to: url)
         library.metadata.upsertAll([BookMetadataStore.BatchEntry(
             bookID: url.path, values: BookMetadataValues(title: "架空の題"), anchors: .probe(url), state: .locked)])
-        #expect(library.metadata.metadata(forBookID: url.path)?.bookmarkData != nil)
+        #expect(library.metadata.records.anchorsNow(for: [url.path])[url.path]?.bookmarkData != nil)
     }
 
     @Test("アプリの中の変更が契機の確かめは、保存データを付け替えず、その変更で移った本を灰色にしない。消えた本は灰色にする(R4-3)")

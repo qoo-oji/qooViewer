@@ -1,0 +1,42 @@
+import Foundation
+import SwiftData
+
+/// 項目(本のファイル・フォルダ、設定が指すフォルダ)1 つにつき 1 行の、居場所の手がかりの記録(同定・追従の共通部品の窓口 C。
+/// docs/plans/identity-complete-plan-2026-12-13.md)。
+///
+/// **機能はこの型を見ない。** 読み書きは `ItemRecords` の口(値の型 `BookRowAnchors` と鍵の文字列)だけを通す ―― DB 操作は別の作業で
+/// 作り直すので、置き場所と形はその中に閉じ込めておく。
+///
+/// 以前は同じ手がかり(セキュリティスコープ付きブックマーク・iノード・ボリューム)を、4 つのストアの行がそれぞれ写しで持っていた
+/// (`BookLayoutSettings`・`Bookmark`・`BookMetadata`・`CollectionItem` の同名の列)。写しごとに更新の時期が違い、移動への追従・
+/// 保存データの取り込みの照合は 3〜4 か所の写しを順に当たっていた。行の列はスキーマを変えないために残してあるが、読み書きしない
+/// (古いアプリで開かれたときの戻り道としてだけ意味がある。下の移行)。
+///
+/// `@Attribute(.unique)` を付けない理由は Bookmark と同じ。鍵の重なりは `ItemRecords` が 1 か所で防ぐ。
+@Model
+final class ItemRecord {
+    // 鍵と iノードで引く(1 万件の表を問い合わせのたびになめない)。
+    #Index<ItemRecord>([\.key], [\.inodeNumber])
+
+    /// 鍵(`PlaceKey(path:).value`)。同じ項目の別の綴りは同じ行になる。
+    var key: String
+    /// 登録したときの綴り(機能の鍵そのもの。本なら bookID)。
+    var spelling: String
+    /// セキュリティスコープ付きブックマーク。
+    var bookmarkData: Data?
+    /// iノード・デバイス番号・ボリューム UUID(`FileNodeIdentifier` の 3 つ。型コメントのとおりデバイス番号は単独では当てにしない)。
+    var inodeNumber: Int64?
+    var volumeDeviceNumber: Int64?
+    var volumeUUID: String?
+    /// この記録を使っている機能の札(`ItemRecords.Owner` の rawValue を `,` で挟んだもの。例 `,layout,collection,`)。
+    /// どの札にも残っていない記録は `ItemRecords.keep` が消す。
+    var owners: String
+    var updatedAt: Date
+
+    init(key: String, spelling: String) {
+        self.key = key
+        self.spelling = spelling
+        self.owners = ","
+        self.updatedAt = Date()
+    }
+}

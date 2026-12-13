@@ -330,30 +330,13 @@ final class BookMetadataStore: ObservableObject {
                 if let state { existing.apply(state) }
                 existing.updatedAt = Date()
             }
-            // 識別子・ブックマークは、これまで取れていなかった場合にだけ補完する
-            // (既存の値を、解決できないかもしれない新しい値で上書きしない)。
-            var filled = false
-            if let anchors {
-                if existing.bookmarkData == nil, let bookmark = anchors.bookmarkData {
-                    existing.bookmarkData = bookmark
-                    filled = true
-                }
-                if FileNodeIdentifier.needsBackfill(existing.fileNodeIdentifier),
-                   let identifier = anchors.fileNodeIdentifier {
-                    existing.inodeNumber = identifier.inodeNumber
-                    existing.volumeDeviceNumber = identifier.volumeDeviceNumber
-                    existing.volumeUUID = identifier.volumeUUID
-                    filled = true
-                }
-            }
+            // 識別子・ブックマークは記録へ(窓口 C。識別子は持っていないときだけ書き足す決まりは記録の側)。
+            let filled = anchors.map { records.register(bookID, anchors: $0, owner: .metadata) } ?? false
             return unchanged && !filled ? .noChange : .updated(existing)
         }
 
-        let created = BookMetadata(
-            bookID: bookID,
-            bookmarkData: anchors?.bookmarkData,
-            fileNodeIdentifier: anchors?.fileNodeIdentifier
-        )
+        let created = BookMetadata(bookID: bookID)
+        records.register(bookID, anchors: anchors, owner: .metadata)
         created.values = values
         created.fieldsVersion = fieldsVersion
         created.apply(state ?? (onlyIfUnlocked ? BookMetadataRowState(isLocked: false) : .locked))
@@ -524,16 +507,15 @@ final class BookMetadataStore: ObservableObject {
     /// 新しいパスに**ファイル名の読みだけの行**(`isParsedOnly`)があれば、古い行(ロック・直した欄のあるもの)で置き換える
     /// (2026-09-22、利用者の報告。解析した本はすべて登録するので、スマートライブラリやメタデータの編集ウインドウが先に新しい
     /// 名前の行を作っていると、以前は「新しいパスに行がある」で付け替えをやめ、直した値とロックが古い名前に取り残された)。
-    /// - Parameter knownIdentifier: 呼び出し側が求めた本の識別子(本を開いたとき、5 つのストアへ同じ値を渡す ―― 求めるのは
-    ///   ボリュームへの問い合わせなので 1 回で済ませる。2026-09-25 の監査)。省けばここで求める。
-    func reconcileBookIDIfMoved(book: MangaBook, knownIdentifier: FileNodeIdentifier?? = nil) -> String? {
+    /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(LayoutStore の同名の引数のコメント)。
+    func reconcileBookIDIfMoved(book: MangaBook, candidates: [String]) -> String? {
         let current = metadata(forBookID: book.id)
         if let current, !current.isParsedOnly { return nil }
-        guard let identifier = knownIdentifier ?? FileNodeIdentifier.current(for: book.sourceURL) else { return nil }
         // 同じiノードを指す行が過去のパスぶん複数残っている場合に備えて、最後に更新された
         // 行を選ぶ(LayoutStoreと同じ基準)。新しいパスに読みだけの行があるときは、読みだけではない行だけを候補にする。
-        guard let matched = allMetadata()
-            .filter({ $0.bookID != book.id && $0.fileNodeIdentifier == identifier && (current == nil || !$0.isParsedOnly) })
+        let byBookID = metadataByBookID()
+        guard let matched = candidates.filter({ $0 != book.id }).compactMap({ byBookID[$0] })
+            .filter({ current == nil || !$0.isParsedOnly })
             .max(by: { $0.updatedAt < $1.updatedAt })
         else { return nil }
 
@@ -581,12 +563,6 @@ final class BookMetadataStore: ObservableObject {
             guard let row = byBookID[old] else { continue }
             row.bookID = new
             if !row.isLocked { relocatedUnlocked = true }
-            if let locator = plan.locators[new] {
-                row.inodeNumber = locator.identifier?.inodeNumber
-                row.volumeDeviceNumber = locator.identifier?.volumeDeviceNumber
-                row.volumeUUID = locator.identifier?.volumeUUID
-                if let data = locator.bookmarkData { row.bookmarkData = data }
-            }
             relocated += 1
         }
         guard relocated > 0 else { return 0 }
@@ -607,24 +583,12 @@ final class BookMetadataStore: ObservableObject {
 
     /// ファイルノード識別子・セキュリティスコープ付きブックマークを持たない行について、
     /// 本を開けた(=アクセス権を持っている)タイミングで補完する。
-    /// LayoutStore.backfillFileNodeIdentifierと同じ考え方。
+    /// ItemRecords.register の識別子の決まり(無いか UUID が無いときだけ書く)と同じ考え方。
     /// - Parameter anchors: 本を開いたときにメインの外で求めた手がかり(`MangaBook.recordAnchors`。2026-10-11 の規約監査 ――
     ///   以前は本の URL を受け取り、ここでメインでブックマークを作っていた)。
     func backfillIdentifiers(forBookID bookID: String, anchors: BookRowAnchors) {
-        guard let metadata = metadata(forBookID: bookID) else { return }
-        var didChange = false
-        if FileNodeIdentifier.needsBackfill(metadata.fileNodeIdentifier),
-           let identifier = anchors.fileNodeIdentifier {
-            metadata.inodeNumber = identifier.inodeNumber
-            metadata.volumeDeviceNumber = identifier.volumeDeviceNumber
-            metadata.volumeUUID = identifier.volumeUUID
-            didChange = true
-        }
-        if metadata.bookmarkData == nil, let data = anchors.bookmarkData {
-            metadata.bookmarkData = data
-            didChange = true
-        }
-        guard didChange else { return }
+        guard metadata(forBookID: bookID) != nil,
+              records.register(bookID, anchors: anchors, owner: .metadata) else { return }
         // 行の増減もbookIDの変化も無いため、キャッシュには手を入れなくてよい
         // (キャッシュが保持しているのはこのmetadata自身と同じ参照)。
         do {
@@ -648,29 +612,20 @@ final class BookMetadataStore: ObservableObject {
 
     /// 本の場所の手がかり(ブックマークと識別子)。**ファイルに触る**ので、多くの本をまとめて作るときはメインの外で
     /// (`fillLocators`。2026-09-23 の 3 回目の監査の低: メタデータの編集ウインドウの一括の操作で、数千冊ぶんをメインで作っていた)。
-    nonisolated static func makeLocator(for url: URL) -> (bookmark: Data?, identifier: FileNodeIdentifier?) {
-        (makeBookmarkData(for: url), FileNodeIdentifier.current(for: url))
+    nonisolated static func makeLocator(for url: URL) -> BookRowAnchors {
+        BookRowAnchors(fileNodeIdentifier: FileNodeIdentifier.current(for: url), bookmarkData: makeBookmarkData(for: url))
     }
+
+    /// 手がかり(窓口 C の記録)。
+    var records: ItemRecords { ItemRecords(modelContext: modelContext) }
 
     /// 手がかりの無い行に、メインの外で作った手がかりを入れる(`upsertAll` の `anchors` と同じく、まだ無いときだけ)。
     /// 行の値・形は変えないので、変更の知らせは出さない。
-    func fillLocators(_ locators: [String: (bookmark: Data?, identifier: FileNodeIdentifier?)]) {
+    func fillLocators(_ locators: [String: BookRowAnchors]) {
         let byBookID = metadataByBookID()
-        var changed = false
-        for (bookID, locator) in locators {
-            guard let row = byBookID[bookID] else { continue }
-            if row.bookmarkData == nil, let bookmark = locator.bookmark {
-                row.bookmarkData = bookmark
-                changed = true
-            }
-            if FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier), let identifier = locator.identifier {
-                row.inodeNumber = identifier.inodeNumber
-                row.volumeDeviceNumber = identifier.volumeDeviceNumber
-                row.volumeUUID = identifier.volumeUUID
-                changed = true
-            }
-        }
-        guard changed else { return }
+        var entries: [String: BookRowAnchors?] = [:]
+        for (bookID, locator) in locators where byBookID[bookID] != nil { entries[bookID] = locator }
+        guard records.register(entries, owner: .metadata) else { return }
         do {
             try modelContext.save()
             lastSaveErrorMessage = nil

@@ -80,6 +80,9 @@ final class BookRecordRelocator {
             self.metadataStore?.applyBookRelocation(plan)
             self.collectionStore?.applyBookRelocation(plan)
             self.relocateReadingStates(plan)
+            // 居場所の手がかりの記録(窓口 C)も同じ先へ。別ボリュームへ移した本は取り直した手がかりで置き換える。
+            ItemRecords(modelContext: self.modelContext).rekey(plan.bookIDs, locators: plan.locators)
+            ItemRecords(modelContext: self.modelContext).save()
             // 保存データではないが、パスで本を覚えているもの(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2)。
             self.coverExtractor?.relocateBooksChangedWhileDisabled(plan.bookIDs)
         }

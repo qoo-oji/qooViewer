@@ -98,6 +98,8 @@ final class BookMetadata {
     /// この本を指すセキュリティスコープ付きブックマーク(Bookmark.bookmarkDataと同じもの)。
     /// 「メタデータの編集」ウインドウ、およびEPUB/PDF出力が、今開いていない本の実ファイルへ
     /// アクセスする必要がある場合に使う。取得できなかった場合はnil。
+    /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
+    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data?
 
     var createdAt: Date = Date()
@@ -112,7 +114,7 @@ final class BookMetadata {
     /// ことが実測で分かったため後から追加した。詳細はFileNodeIdentifierの型コメント参照。
     ///
     /// **後追加なのでOptional**(SwiftDataの軽量マイグレーション)。既存の行はnilで入り、
-    /// その本を開いたときにストアのbackfillFileNodeIdentifierが書き足す。
+    /// (2026-12-13 から: 手がかりは項目ごとの記録 `ItemRecord` が持つ。)
     var volumeUUID: String?
 
     init(
@@ -120,19 +122,13 @@ final class BookMetadata {
         author: String = "",
         title: String = "",
         series: String = "",
-        seriesIndex: String = "",
-        bookmarkData: Data? = nil,
-        fileNodeIdentifier: FileNodeIdentifier? = nil
+        seriesIndex: String = ""
     ) {
         self.bookID = bookID
         self.author = author
         self.title = title
         self.series = series
         self.seriesIndex = seriesIndex
-        self.bookmarkData = bookmarkData
-        self.inodeNumber = fileNodeIdentifier?.inodeNumber
-        self.volumeDeviceNumber = fileNodeIdentifier?.volumeDeviceNumber
-        self.volumeUUID = fileNodeIdentifier?.volumeUUID
         let now = Date()
         self.createdAt = now
         self.updatedAt = now
@@ -178,8 +174,8 @@ final class BookMetadata {
     /// 並べ替えに使う巻の数(qooMeta の並べ替え用の数、無ければ表示用の巻を数として読んだもの)。
     var sortableVolume: Double? { volumeSort ?? numericSeriesIndex }
 
-    /// inodeNumber/volumeDeviceNumberが両方揃っている場合のみFileNodeIdentifierとして返す。
-    var fileNodeIdentifier: FileNodeIdentifier? {
+    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
             inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID

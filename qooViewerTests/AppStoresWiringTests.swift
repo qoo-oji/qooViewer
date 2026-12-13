@@ -177,13 +177,8 @@ struct AppStoresWiringTests {
         let present = harness.temporary.file("present")
         try makeBookFolder(at: present)
         let missing = harness.temporary.file("missing")
-        let probes = [present, missing].map {
-            BookExistenceProbe.make(
-                bookID: $0.path, metadataStore: stores.metadataStore, layoutStore: stores.layoutStore,
-                bookmarkStore: stores.bookmarkStore, collectionStore: nil,
-                folderAccess: stores.folderAccess
-            )
-        }
+        let probes = BookExistenceProbe.make(
+            bookIDs: [present, missing].map(\.path), records: stores.metadataStore.records, folderAccess: stores.folderAccess)
         let existing = await AppStores.probeExistence(probes, mounts: MountTable.current())
         #expect(existing == [present.path])
     }

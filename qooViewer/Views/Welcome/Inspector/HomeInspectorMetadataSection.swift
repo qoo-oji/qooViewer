@@ -661,13 +661,12 @@ struct HomeInspectorMetadataSection: View {
     /// メタデータの編集ウインドウの `commit` と同じ)。以前は書き込みに本の URL を渡し、ストアがメインで作っていた ―― ネットワークの本でも
     /// 欄を確定するたびにメインでブックマークの作成と stat が走った(2026-10-11 の規約監査)。繋がっていないボリュームの本には触らない。
     private func fillLocatorIfNeeded(bookID: String, url: URL) {
-        guard let row = metadataStore.metadata(forBookID: bookID),
-              row.bookmarkData == nil || FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier),
-              !MountTable.current().isOnAnUnmountedVolume(url)
-        else { return }
+        guard metadataStore.metadata(forBookID: bookID) != nil, !MountTable.current().isOnAnUnmountedVolume(url) else { return }
         Task { [metadataStore] in
+            // 手がかりは項目ごとの記録(窓口 C)。足りているなら作らない。
+            guard BookRowAnchors.isIncomplete(await metadataStore.records.anchors(for: bookID)) else { return }
             let anchors = await FileIO.perform(qos: .utility) { BookRowAnchors.probe(url) }
-            metadataStore.fillLocators([bookID: (anchors.bookmarkData, anchors.fileNodeIdentifier)])
+            metadataStore.fillLocators([bookID: anchors])
         }
     }
 }

@@ -275,10 +275,11 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 `FileNodeIdentifier` の型コメントが正典です。
 
 識別子を持たない古い行と、**UUID を持たない行**(UUID を記録する前に保存されたもの)は、本を
-開けた(=アクセス権がある)タイミングで各ストアの `backfillFileNodeIdentifier` が書き足します
-(対象の判定は `FileNodeIdentifier.needsBackfill`)。`AppState.open` はこれを**5つのストア
-すべて**に対して呼びます ―― 1つでも漏らすと、外付けの本で追従するストアとしないストアが
-混ざります。
+開けた(=アクセス権がある)タイミングで書き足します(対象の判定は `FileNodeIdentifier.needsBackfill`)。
+2026-12-13 から識別子とブックマークは**項目ごとに 1 つの記録**(`ItemRecord`、窓口 `ItemRecords`)が持ち、4 つの表の
+識別子・ブックマークの列は移行の元として残してあるだけで読み書きしません。`AppState.open` は記録に 1 回 `backfill` し、
+同じノードを指す記録の鍵(`keys(sharing:)`)を 4 つのストアの `reconcileBookIDIfMoved(book:candidates:)` へ同じ候補として
+渡します ―― 以前は各ストアが自分の行の識別子で探したので、識別子を持たない表だけ追従し損ねることがありました。
 
 `CollectionItem` だけは bookID と一緒に **`title` も新しいファイル名へ書き換えます**
 (`MangaBook.title` をそのまま入れる。棚のカバー下キャプションを「ファイル名」にしていると、
@@ -304,9 +305,9 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 渡し忘れて、控えに元のパスの項目が残った ―― 同日のコードレビュー)。`bookID` をまとめて書き換える口(`applyBookRelocation` など)は
 `revision` を進めて控えを捨てる。
 
-保存データの読み込みで、各ストアをファイルの識別子(iノード)で引くときは、段ごとに 1 回だけ索引を作る(`fileNodeIndex()` →
-`FileNodeIndex`。2026-10-05 の効率の監査 A5)。行を書き換えながら照らす段(レイアウト・ブックマークの取り込み)は今までどおり 1 件ずつ探す
-(索引が古くなる)。
+保存データの読み込みで、ファイルの識別子(iノード)から本を引くときは、項目ごとの記録(`ItemRecords.bookmarksNow(sharing:)`)を引く。
+記録の表は鍵と iノードに索引を持つ(`#Index`)ので、以前の各ストアの行の索引(`fileNodeIndex()` → `FileNodeIndex`、2026-10-05 の効率の
+監査 A5)は 2026-12-13 に外した。
 
 ## UserDefaults のストア
 

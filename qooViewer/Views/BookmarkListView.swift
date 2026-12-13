@@ -1112,12 +1112,12 @@ struct BookmarkEditorView: View {
 
         // 場所の解決はメインの外で、期限つき(StoredBookLocator。2026-10-04 の監査 O-12 ―― 以前はメインで同期に `.userOpen` の
         // 解決をして、電源の落ちた NAS の本では約 30 秒アプリ全体が止まった)。ゴミ箱の中まで追った場所は「見つからない」(O-11)。
-        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
+        let records = layoutStore.records
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(待つ間にその窓で別の本を頼んで
         // いたら開かない ―― 後から頼んだ方が勝つ。AppState.OpenIntent、2026-10-04 のレビューの R7-3)。
         let intent = AppState.beginOpenIntentForAnyWindow()
         pendingOpen.startReplacing {
-            let outcome = await StoredBookLocator.resolve(material)
+            let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
             // 待つ間に編集ウインドウを閉じた・置き換える「開く」をまた押した(PendingBookOpens)。鳴らさない ―― 利用者はもう別のことを
             // している。
             guard !Task.isCancelled else { return }
@@ -1160,12 +1160,12 @@ struct BookmarkEditorView: View {
     /// openBook(bookID:)と同じ。
     private func openBook(bookID: String, to destination: BookOpenDestination) {
         // 解決は openBook(bookID:) と同じ(メインの外・期限つき・ゴミ箱の中は見つからない。監査 O-12・O-11)。
-        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
+        let records = layoutStore.records
         // 新しい窓・タブなので、どの窓の本とも競わない(開く意図は見ない)。待つ間に編集ウインドウを閉じたらやめる(R7-3)。ほかの
         // 「開く」では取り消さない ―― 続けて 2 冊を新しいタブで開くと、先の 1 冊が黙って開かれなかった(PendingBookOpens。
         // 2026-10-04 のレビューの RC-3)。
         pendingOpen.startInNewWindow {
-            let outcome = await StoredBookLocator.resolve(material)
+            let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
             guard !Task.isCancelled else { return }
             guard case .found(let url) = outcome else {
                 // 期限切れは理由を出す(2026-10-06 の応答性の点検 R2-4。以前はビープだけだった)。
@@ -2266,9 +2266,11 @@ private struct BookmarkDetailPane: View {
         // メインスレッドで行うとブックマークを1つ付けるだけで画面が固まる
         // (LayoutStore.resolvedURL(bookmarkData:bookID:)のコメント参照)。DBを読む部分だけを
         // ここで済ませ、Sendableな値だけを渡す。
-        let bookmarkData = layoutStore.bookLayoutSettings(forBookID: bookID)?.bookmarkData
+        let records = layoutStore.records
         let targetBookID = bookID
         Task {
+            // 手がかりは項目ごとの記録(窓口 C)。
+            let bookmarkData = await records.anchors(for: targetBookID)?.bookmarkData
             // FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
             let fileNodeIdentifier = await FileIO.perform {
                 () -> FileNodeIdentifier? in
@@ -2309,11 +2311,11 @@ private struct BookmarkDetailPane: View {
         // 場所はブックマーク → レイアウトの順に、メインの外で期限つきで解決する(StoredBookLocator。2026-10-04 の監査 BE-12・O-12 ――
         // 以前はレイアウトの行だけをメインで同期に解決し、ブックマークしか持たない本は左ペインのダブルクリックでは開けるのに
         // ここでは「見つかりません」だった)。ゴミ箱の中まで追った場所は「見つからない」(O-11)。
-        let material = StoredBookLocator.material(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
+        let records = layoutStore.records
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(R7-3。左ペインの openBook(bookID:) と同じ)。
         let intent = AppState.beginOpenIntentForAnyWindow()
         pendingOpen.startReplacing {
-            let outcome = await StoredBookLocator.resolve(material)
+            let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
             // 待つ間に編集ウインドウを閉じた・置き換える「開く」をまた押した(PendingBookOpens。R7-3)。
             guard !Task.isCancelled else { return }
             guard case .found(let url) = outcome else {

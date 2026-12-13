@@ -155,7 +155,9 @@ struct QooViewerApp: App {
         BookReadingState.self, Bookmark.self,
         // PageRotationOverride(ページごとの画像の向き)は 2026-11-23 に足した(StoreSchemaGuard の世代 6)。
         BookLayoutSettings.self, PageLayoutOverride.self, PageRotationOverride.self, BookMetadata.self,
-        BookLibrary.self, BookCollection.self, CollectionItem.self
+        BookLibrary.self, BookCollection.self, CollectionItem.self,
+        // ItemRecord(項目ごとの居場所の手がかりの記録。窓口 C)は 2026-12-13 に足した(StoreSchemaGuard の世代 8)。
+        ItemRecord.self,
     ]
 
     /// スキーマの移行に失敗した場合に、ストアファイルを削除して作り直せるよう、URLを

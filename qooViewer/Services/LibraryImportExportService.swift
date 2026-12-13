@@ -154,12 +154,13 @@ enum LibraryImportExportService {
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
         var entries: [ExportedBookReadingState] = []
         var hints: [(index: Int, hint: BookLocatorHints)] = []
+        // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで。
+        let anchors = layoutStore.records.anchorsNow(for: states.map(\.bookID))
         for state in states {
-            let identifier = layoutStore.bookLayoutSettings(forBookID: state.bookID)?.fileNodeIdentifier
+            let identifier = anchors[state.bookID]?.fileNodeIdentifier
             if identifier == nil {
                 hints.append((entries.count, bookLocatorHints(
-                    bookID: state.bookID, fileNodeIdentifier: nil,
-                    bookmarkStore: bookmarkStore, layoutStore: layoutStore
+                    bookID: state.bookID, fileNodeIdentifier: nil, records: layoutStore.records
                 )))
             }
             entries.append(ExportedBookReadingState(
@@ -270,24 +271,17 @@ enum LibraryImportExportService {
 
     /// 1 冊ぶんの手がかりを集める(解決はしない。メインで DB を読むだけ)。
     ///
-    /// - Parameter indexes: 識別子で引く索引(`FileNodeIndexes`)。行を書き換えない段でだけ渡す。nil なら全行から(答えは同じ)。
-    /// - Parameter collectionStore: 渡せば、識別子が一致するコレクションの行のブックマークも最後に試す(コレクションの取り込み)。
+    /// 手がかりは項目ごとの記録(窓口 C): 識別子が一致する記録のブックマーク、次にこの bookID の記録のブックマーク。以前は
+    /// レイアウト・ブックマーク・コレクションの行の写しを順に当たっていた(同じ本の同じ手がかりなので、順は記録の新しい順で足りる)。
     private static func bookLocatorHints(
-        bookID: String, fileNodeIdentifier: FileNodeIdentifier?,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
-        collectionStore: CollectionStore? = nil, indexes: FileNodeIndexes? = nil
+        bookID: String, fileNodeIdentifier: FileNodeIdentifier?, records: ItemRecords
     ) -> BookLocatorHints {
         var bookmarks: [Data] = []
         if let fileNodeIdentifier {
-            bookmarks += layoutStore.bookmarkDataCandidates(matching: fileNodeIdentifier, index: indexes?.layouts)
-            bookmarks += bookmarkStore.bookmarkDataCandidates(matching: fileNodeIdentifier, index: indexes?.bookmarks)
+            bookmarks += records.bookmarksNow(sharing: fileNodeIdentifier)
         }
-        bookmarks += bookmarkStore.bookmarks(forBookID: bookID).compactMap(\.bookmarkData)
-        if let data = layoutStore.bookLayoutSettings(forBookID: bookID)?.bookmarkData {
+        if let data = records.anchorsNow(for: [bookID])[bookID]?.bookmarkData, !bookmarks.contains(data) {
             bookmarks.append(data)
-        }
-        if let fileNodeIdentifier, let collectionStore {
-            bookmarks += collectionStore.bookmarkDataCandidates(matching: fileNodeIdentifier, index: indexes?.collections)
         }
         return BookLocatorHints(bookID: bookID, bookmarks: bookmarks)
     }
@@ -295,38 +289,16 @@ enum LibraryImportExportService {
     /// 取り込む全件の手がかりを集める(行を書き換えない段の頭で。識別子の索引を作って使い、ときどきメインを譲る ―― 譲った後は
     /// 索引を取り直す。`yieldPeriodically`)。
     private static func gatherHints(
-        _ books: [(bookID: String, identifier: FileNodeIdentifier?)],
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore
+        _ books: [(bookID: String, identifier: FileNodeIdentifier?)], records: ItemRecords
     ) async -> [BookLocatorHints] {
-        var indexes = FileNodeIndexes(layoutStore: layoutStore, bookmarkStore: bookmarkStore)
+        // 記録は鍵と iノードで引ける(`ItemRecord` の索引)ので、以前の行の索引(`FileNodeIndexes`。2026-10-05 の効率の監査 A5)は要らない。
         var hints: [BookLocatorHints] = []
         hints.reserveCapacity(books.count)
         for (index, book) in books.enumerated() {
-            if await yieldPeriodically(index) {
-                indexes = FileNodeIndexes(layoutStore: layoutStore, bookmarkStore: bookmarkStore)
-            }
-            hints.append(bookLocatorHints(
-                bookID: book.bookID, fileNodeIdentifier: book.identifier,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore, indexes: indexes
-            ))
+            _ = await yieldPeriodically(index)
+            hints.append(bookLocatorHints(bookID: book.bookID, fileNodeIdentifier: book.identifier, records: records))
         }
         return hints
-    }
-
-    /// 識別子で行を引く索引を、取り込みの 1 段ぶん作ったもの(2026-10-05 の効率の監査 A5)。以前は 1 件ごとに各ストアの全行を
-    /// なめ直し(読み込むメタデータの行数 × ほかのストアの行数)、メインを止めた。**その段の間、レイアウト・ブックマーク・
-    /// コレクションの行を書き換えないときだけ**使う(メタデータ・読書位置の取り込み、コレクションの取り込みの手がかり集め)。
-    private struct FileNodeIndexes {
-        let layouts: FileNodeIndex<BookLayoutSettings>
-        let bookmarks: FileNodeIndex<Bookmark>
-        var collections: FileNodeIndex<CollectionItem>?
-
-        @MainActor
-        init(layoutStore: LayoutStore, bookmarkStore: BookmarkStore, collectionStore: CollectionStore? = nil) {
-            layouts = layoutStore.fileNodeIndex()
-            bookmarks = bookmarkStore.fileNodeIndex()
-            collections = collectionStore?.fileNodeIndex()
-        }
     }
 
     /// bookIDの本を実際に読み込む(URL解決 + セキュリティスコープの開始/終了 + BookLoader)。
@@ -346,10 +318,7 @@ enum LibraryImportExportService {
         // StackNest の参照ファイルの本は、保存データの書き出しでも読み込みでも本を読み込まない(読み込みは StackNest へ問い合わせる。
         // 読み込みでは `apply` が先に外している ―― removingStackNestBooks)。
         guard !isStackNestReferenceFile(bookID) else { return nil }
-        let hints = bookLocatorHints(
-            bookID: bookID, fileNodeIdentifier: fileNodeIdentifier,
-            bookmarkStore: bookmarkStore, layoutStore: layoutStore
-        )
+        let hints = bookLocatorHints(bookID: bookID, fileNodeIdentifier: fileNodeIdentifier, records: layoutStore.records)
         guard let url = await FileIO.perform(qos: .utility, { locate(hints, identifies: false)?.url }) else { return nil }
         let didAccess = url.startAccessingSecurityScopedResource()
         defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
@@ -374,9 +343,8 @@ enum LibraryImportExportService {
                 .sorted { $0.pageIndex < $1.pageIndex }
                 .map { (pageKey: $0.pageKey, pageIndex: $0.pageIndex, name: $0.name) }
             guard !bookmarks.isEmpty else { continue }
-            // 同じbookIDのBookmark行はすべて同じファイルノード識別子を記録しているはずのため、
-            // 最初に見つかった値をこの本の識別子として使う(1件も記録が無い場合はnilのまま)。
-            var fileNodeIdentifier = bookmarkStore.bookmarks(forBookID: group.bookID).lazy.compactMap(\.fileNodeIdentifier).first
+            // この本の識別子は項目ごとの記録(窓口 C)から(記録が無い・識別子を持たない場合はnilのまま)。
+            var fileNodeIdentifier = bookmarkStore.records.anchorsNow(for: [group.bookID])[group.bookID]?.fileNodeIdentifier
             guard let book = await loadBook(
                 bookID: group.bookID, fileNodeIdentifier: fileNodeIdentifier,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore,
@@ -388,13 +356,14 @@ enum LibraryImportExportService {
             // ユーザー要望(後方互換性): この本のブックマークに1件も識別子が無かった場合でも、
             // 本自体は(パスなどを手がかりに)実際に読み込めている=実在が確認できているため、
             // 今読み込めたbook.sourceURLから識別子を取得し直し、書き出すJSONに含める。
-            // ついでにDB側の該当行にも補完しておく(BookmarkStore.backfillFileNodeIdentifier参照。
+            // ついでにDB側の該当行にも補完しておく(ItemRecords.backfill 参照。
             // 次回以降のエクスポートで再び同じ手間をかけずに済む)。
             // 識別子は読み込みと一緒に FileIO の上で求めてある(`loadBook` の `sourceFacts`)。
             if fileNodeIdentifier == nil {
                 fileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
                 if let fileNodeIdentifier {
-                    bookmarkStore.backfillFileNodeIdentifier(forBookID: group.bookID, identifier: fileNodeIdentifier)
+                    bookmarkStore.records.backfill(group.bookID, identifier: fileNodeIdentifier)
+                    bookmarkStore.records.save()
                 }
             }
             let settings = layoutStore.bookLayoutSettings(forBookID: group.bookID)
@@ -447,14 +416,16 @@ enum LibraryImportExportService {
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
         var entries: [ExportedBookLayoutEntry] = []
         var probes: [(bookmarkData: Data?, bookID: String, needsIdentifier: Bool)] = []
+        // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
+        let anchors = layoutStore.records.anchorsNow(for: Array(layoutStore.layoutBookIDs))
         for bookID in layoutStore.layoutBookIDs {
             let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
             let overrides = layoutStore.pageOverrides(forBookID: bookID)
             let rotations = layoutStore.pageRotations(forBookID: bookID)
             guard settings != nil || !overrides.isEmpty || !rotations.isEmpty else { continue }
 
-            let fileNodeIdentifier = settings?.fileNodeIdentifier
-            probes.append((settings?.bookmarkData, bookID, fileNodeIdentifier == nil))
+            let fileNodeIdentifier = anchors[bookID]?.fileNodeIdentifier
+            probes.append((anchors[bookID]?.bookmarkData, bookID, fileNodeIdentifier == nil))
 
             var pages: [String: ExportedPageState] = [:]
             for override in overrides {
@@ -500,12 +471,13 @@ enum LibraryImportExportService {
                 entries[index].inodeNumber = identifier.inodeNumber
                 entries[index].volumeDeviceNumber = identifier.volumeDeviceNumber
                 entries[index].volumeUUID = identifier.volumeUUID
-                layoutStore.backfillFileNodeIdentifier(forBookID: bookID, identifier: identifier)
+                layoutStore.records.backfill(bookID, identifier: identifier)
             }
             if !result.found {
                 skipped.append(bookID)
             }
         }
+        layoutStore.records.save()
         return (entries, skipped)
     }
 
@@ -528,6 +500,8 @@ enum LibraryImportExportService {
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。識別子の欄は後から埋める。
         var missing: [(path: [Int], bookID: String, bookmarkData: Data)] = []
         var libraries: [ExportedLibrary] = []
+        // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
+        let anchors = collectionStore.records.anchorsNow(for: Array(collectionStore.knownBookIDs))
         for library in collectionStore.libraries {
             var collections: [ExportedCollection] = []
             // 並びそのものには指定を効かせない(applyingPins: false)。ここは差分を取りやすく
@@ -535,9 +509,9 @@ enum LibraryImportExportService {
             for collection in collectionStore.collections(in: library, sort: .dateAddedAscending, applyingPins: false) {
                 var books: [ExportedCollectionBook] = []
                 for item in collectionStore.items(in: collection, sort: .dateAddedAscending) {
-                    let identifier = item.fileNodeIdentifier
-                    if identifier == nil {
-                        missing.append(([libraries.count, collections.count, books.count], item.bookID, item.bookmarkData))
+                    let identifier = anchors[item.bookID]?.fileNodeIdentifier
+                    if identifier == nil, let bookmark = anchors[item.bookID]?.bookmarkData {
+                        missing.append(([libraries.count, collections.count, books.count], item.bookID, bookmark))
                     }
                     books.append(ExportedCollectionBook(
                         bookID: item.bookID,
@@ -586,8 +560,9 @@ enum LibraryImportExportService {
             libraries[l].collections[c].books[b].inodeNumber = identifier.inodeNumber
             libraries[l].collections[c].books[b].volumeDeviceNumber = identifier.volumeDeviceNumber
             libraries[l].collections[c].books[b].volumeUUID = identifier.volumeUUID
-            collectionStore.backfillFileNodeIdentifier(forBookID: pending.bookID, identifier: identifier)
+            collectionStore.records.backfill(pending.bookID, identifier: identifier)
         }
+        collectionStore.records.save()
         return libraries
     }
 
@@ -889,11 +864,9 @@ enum LibraryImportExportService {
             return Dictionary(existing.map { ($0.bookID, $0) }, uniquingKeysWith: { first, _ in first })
         }
         // 他のカテゴリと同じく、ファイルノード識別子での照合を優先する(別の端末・移動後で
-        // パスが変わっていても引き継げる)。手がかりはメインで集め(この段は読書位置の行しか書かないので、識別子の索引を作って
-        // 使う ―― FileNodeIndexes。メインを譲った後は取り直す)、解決はまとめて FileIO の上で(`locateAll`)。
+        // パスが変わっていても引き継げる)。手がかりはメインで項目ごとの記録(窓口 C)から集め、解決はまとめて FileIO の上で(`locateAll`)。
         let located = await locateAll(await gatherHints(
-            entries.map { ($0.bookID, $0.fileNodeIdentifier) },
-            bookmarkStore: bookmarkStore, layoutStore: layoutStore
+            entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: layoutStore.records
         ), identifies: false)
         var byBookID = fetchByBookID()
         for (index, entry) in entries.enumerated() {
@@ -975,8 +948,7 @@ enum LibraryImportExportService {
         // 現在のパスをbookIDとして使う(別マシン/移動後でパスが変わっていても引き継げる)。手がかりはメインで集め
         // (書き込みはループの後の upsertAll だけなので、識別子の索引を作って使う)、解決はまとめて FileIO の上で(`locateAll`)。
         let located = await locateAll(await gatherHints(
-            entries.map { ($0.bookID, $0.fileNodeIdentifier) },
-            bookmarkStore: bookmarkStore, layoutStore: layoutStore
+            entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: layoutStore.records
         ), identifies: false)
         // 手がかりを後から作る本(bookID → 見つかった場所)。
         var locatorTargets: [String: URL] = [:]
@@ -1086,7 +1058,7 @@ enum LibraryImportExportService {
     /// 戻って行を作る。
     ///
     /// 手がかりは**上書きで消す前に**集める。以前は消してから探していたので、コレクション自身の
-    /// 登録(collectionStore.bookmarkDataCandidates)が上書きのときには必ず空振りしていた。
+    /// 登録の手がかりが上書きのときには必ず空振りしていた(いまは項目ごとの記録 ―― 窓口 C ―― で、行を消しても残る)。
     ///
     /// **`libraries`が空なら何もしない**(上書きでも消さない)。アプリ自身は必ずライブラリを
     /// 1つ以上書き出す(CollectionStore.ensureDefaultLibrary)ので、空の配列は手で編集した
@@ -1105,18 +1077,14 @@ enum LibraryImportExportService {
         //     飛ばすことがあるので、順に読み出す形にするとそこから先が1冊ずつずれる。
         var hints: [BookLocatorHints] = []
         var startIndexByCollection: [CollectionPosition: Int] = [:]
-        // 手がかり集めは読むだけなので、識別子の索引を 1 度だけ作って使う(FileNodeIndexes)。
-        let indexes = FileNodeIndexes(
-            layoutStore: layoutStore, bookmarkStore: bookmarkStore, collectionStore: collectionStore
-        )
+        // 手がかりは項目ごとの記録(窓口 C。コレクションの本の手がかりも同じ記録)。
+        let records = collectionStore.records
         for (libraryIndex, exportedLibrary) in libraries.enumerated() {
             for (collectionIndex, exportedCollection) in exportedLibrary.collections.enumerated() {
                 startIndexByCollection[CollectionPosition(library: libraryIndex, collection: collectionIndex)] = hints.count
                 for book in exportedCollection.books {
                     hints.append(bookLocatorHints(
-                        bookID: book.bookID, fileNodeIdentifier: book.fileNodeIdentifier,
-                        bookmarkStore: bookmarkStore,
-                        layoutStore: layoutStore, collectionStore: collectionStore, indexes: indexes
+                        bookID: book.bookID, fileNodeIdentifier: book.fileNodeIdentifier, records: records
                     ))
                 }
             }
@@ -1357,9 +1325,8 @@ enum LibraryImportExportService {
             if policy == .overwrite {
                 bookmarkStore.deleteAllBookmarks(forBookID: bookID)
             } else if let resolvedFileNodeIdentifier {
-                // merge時、この本に既にある(識別子を持たない古い)ブックマークにも、ついでに
-                // 補完しておく(exportBookmarksの同種の処理と同じ理由)。
-                bookmarkStore.backfillFileNodeIdentifier(forBookID: bookID, identifier: resolvedFileNodeIdentifier)
+                // merge時、この本の記録が識別子を持たなければ、ついでに補完しておく(exportBookmarksの同種の処理と同じ理由)。
+                bookmarkStore.records.backfill(bookID, identifier: resolvedFileNodeIdentifier)
             }
             // 経緯(ユーザー報告): JSONインポートが非常に遅い。Xcodeのコンソールを見る限りJSONを
             // 1行読むたびにSQLiteへの書き込みが起きているように見える、との指摘。実際、以前は

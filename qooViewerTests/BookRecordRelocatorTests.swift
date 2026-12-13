@@ -165,11 +165,17 @@ struct BookRecordRelocatorTests {
 
         #expect(library.collections.allRegisteredBookIDs() == [moved.path])
         let item = try #require(library.collections.allItems().first)
-        let after = try #require(item.fileNodeIdentifier)
+        // 手がかりは項目ごとの記録(窓口 C)。移した先で取り直したものに置き換わる。
+        let anchors = try #require(library.collections.records.anchorsNow(for: [moved.path])[moved.path])
+        let after = try #require(anchors.fileNodeIdentifier)
         #expect(after != before)
         #expect(after == FileNodeIdentifier.current(for: moved))
-        #expect(library.collections.location(for: item).exists, "移した先の本が棚で見つからない扱いになった")
-        #expect(library.bookmarks.bookmarks(forBookID: moved.path).first?.fileNodeIdentifier == after)
+        let location = BookLocationResolver.resolve(
+            .init(itemID: item.id, bookmark: try #require(anchors.bookmarkData), recordedPath: item.bookID,
+                  volumeUUID: after.volumeUUID),
+            mountedVolumeUUIDs: BookLocationResolver.mountedVolumeUUIDs())
+        #expect(location.exists, "移した先の本が棚で見つからない扱いになった")
+        #expect(library.collections.records.anchorsNow(for: [book.path]).isEmpty, "古いパスの記録が残った")
     }
 
     // MARK: - 付け替えの知らせ(2026-10-04 の監査 §1-7。BookRelocationNotice)

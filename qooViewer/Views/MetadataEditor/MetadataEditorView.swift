@@ -152,28 +152,26 @@ final class MetadataEditorModel {
     }
 
     private static func locateBook(_ bookID: String, stores: Stores) async -> URL? {
-        let material = locatorMaterial(forBookID: bookID, stores: stores)
+        let material = await locatorMaterial(forBookID: bookID, stores: stores)
         guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
         return url
     }
 
     /// 何冊もまとめて(`locateBook` と同じ解き方。1 回の FileIO で)。
     func locateBooks(_ bookIDs: [String]) async -> [URL?] {
-        await StoredBookLocator.resolveAll(bookIDs.map { locatorMaterial(forBookID: $0) }, purpose: .background)
+        await StoredBookLocator.resolveAll(
+            await StoredBookLocator.materials(forBookIDs: bookIDs, records: stores.metadataStore.records), purpose: .background)
     }
 
     /// 「開く」の前に場所を解決する材料(StoredBookLocator。2026-10-04 の監査 O-12 ―― 「開く」はメインの外で期限つき・`.userOpen` で
     /// 解決する。以前は上の resolveURL(既定の `.background`、メインで同期)で、繋がっていないボリュームの本は解決できず素のパスで
     /// 新しい窓を開いてエラーにした)。
-    func locatorMaterial(forBookID bookID: String) -> StoredBookLocator.Material {
-        Self.locatorMaterial(forBookID: bookID, stores: stores)
+    func locatorMaterial(forBookID bookID: String) async -> StoredBookLocator.Material {
+        await Self.locatorMaterial(forBookID: bookID, stores: stores)
     }
 
-    private static func locatorMaterial(forBookID bookID: String, stores: Stores) -> StoredBookLocator.Material {
-        StoredBookLocator.material(
-            forBookID: bookID, bookmarkStore: stores.bookmarkStore, layoutStore: stores.layoutStore,
-            metadataStore: stores.metadataStore, collectionStore: stores.collectionStore
-        )
+    private static func locatorMaterial(forBookID bookID: String, stores: Stores) async -> StoredBookLocator.Material {
+        await StoredBookLocator.material(forBookID: bookID, records: stores.metadataStore.records)
     }
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, stores: Stores,
@@ -269,12 +267,7 @@ final class MetadataEditorModel {
     }
 
     private func makeProbes(_ bookIDs: some Sequence<String>) -> [BookExistenceProbe] {
-        bookIDs.map { bookID in
-            BookExistenceProbe.make(
-                bookID: bookID, metadataStore: stores.metadataStore, layoutStore: stores.layoutStore,
-                bookmarkStore: stores.bookmarkStore,
-                collectionStore: stores.collectionStore, folderAccess: stores.folderAccess)
-        }
+        BookExistenceProbe.make(bookIDs: bookIDs, records: stores.metadataStore.records, folderAccess: stores.folderAccess)
     }
 
     /// 本の実体があるかを、画面の外で確かめる(`BookExistenceProbe.evaluateAtRecordedPath`。この窓は本をパスで並べるので、
@@ -1134,11 +1127,11 @@ extension MetadataBookTableView {
     /// 場所はメインの外で期限つきに解決し、見つからなければ開かずに知らせる(2026-10-04 の監査 O-12。ブックマーク・レイアウトの
     /// 編集ウインドウと同じ StoredBookLocator。以前は解決できないと素のパスで新しい窓を開き、窓の中でエラーにした)。
     fileprivate func openBook(_ book: MetadataBookRow) {
-        let material = model.locatorMaterial(forBookID: book.id)
+        let model = model
         let name = URL(fileURLWithPath: book.id, isDirectory: false).lastPathComponent
         let locale = preferences.effectiveLocale
         pendingOpen.startInNewWindow { @MainActor in
-            let outcome = await StoredBookLocator.resolve(material)
+            let outcome = await StoredBookLocator.resolve(await model.locatorMaterial(forBookID: book.id))
             guard !Task.isCancelled else { return }
             switch outcome {
             case .found(let url):

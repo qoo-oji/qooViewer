@@ -260,7 +260,7 @@ final class AppStores: ObservableObject {
         collectionCoverExtractor.isRecordedCollectionBook = { [weak corpusForCovers] bookID in
             corpusForCovers?.recordsCollectionBook(bookID) ?? true
         }
-        let probeStores = (metadataStore, layoutStore, bookmarkStore, collectionStore, folderAccess, preferences)
+        let probeStores = (metadataStore, folderAccess)
         metadataGenerator = MetadataGenerator(
             metadataStore: metadataStore, rulesStore: metadataRulesStore, corpusStore: metadataCorpusStore,
             secretFolders: secretFolderStore,
@@ -268,16 +268,14 @@ final class AppStores: ObservableObject {
                 KnownBooks.collectWithoutFeatures(bookmarkStore: bookmarkStore, layoutStore: layoutStore, modelContext: context)
             },
             probe: { bookIDs in
-                let (metadata, layouts, bookmarks, collections, access, preferences) = probeStores
-                // ライブラリ機能が OFF の間はコレクションの行を読まない(裏の仕事。CLAUDE.md)。
-                let collectionStore = preferences.libraryFeatureEnabled ? collections : nil
+                // 手がかりは項目ごとの記録(窓口 C)から読む(コレクションの行は読まない ―― ライブラリ機能が OFF の間の裏の仕事。CLAUDE.md)。
+                let (metadata, access) = probeStores
                 // 繋がっていないボリュームの本は確かめない(ブックマークの解決が秒単位で止まる)。付けたら確かめ直す
                 // (MetadataGenerator がボリュームを付けた知らせで「無かった本」を忘れる)。
                 let mounts = MountTable.current()
-                let probes = bookIDs.filter { !mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: $0, isDirectory: false)) }.map {
-                    BookExistenceProbe.make(bookID: $0, metadataStore: metadata, layoutStore: layouts, bookmarkStore: bookmarks,
-                                            collectionStore: collectionStore, folderAccess: access)
-                }
+                let probes = BookExistenceProbe.make(
+                    bookIDs: bookIDs.filter { !mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: $0, isDirectory: false)) },
+                    records: metadata.records, folderAccess: access)
                 return await Self.probeExistence(probes, mounts: mounts)
             })
         smartLibraryCatalog = SmartLibraryCatalog(
@@ -324,6 +322,10 @@ final class AppStores: ObservableObject {
         // (drafts.json)を DB へ移し、規則が変わったらロックしていない行を読み直す。テストの中では動かさない(本物の
         // drafts.json を読んで消すため。テストは自分のストアで確かめる)。
         if dependencies.runsLaunchSweeps {
+            // 居場所の手がかりの記録(窓口 C)。初めての起動では 4 つのストアの行の写しから作り、使われなくなった記録を片付ける
+            // (`ItemRecords.keep` ―― 札ごとに起動のここ 1 か所だけ。行を消した取り消しが記録を当てにできるよう、セッションの途中では
+            // 片付けない)。値の写しだけでファイルに触れない。テストの中では動かさない(テストのホストは Debug の保存データを使う)。
+            prepareItemRecords()
             collectionStore.renameGroupsClashingWithDefaultName()
             dependencies.metadataDraftStore?.migrate(into: metadataStore, rules: metadataRulesStore.rules)
             pruneParsedOnlyMetadata()
@@ -429,7 +431,7 @@ final class AppStores: ObservableObject {
     /// - アプリ自身が移した・名前を変えた本の付け替え(`BookRecordRelocator`)。別のボリュームへ移した本は、ここで付け替えないと
     ///   ONへ戻したときに「見つからない本」になる(同じボリュームの中ならブックマークが追うが、ボリュームをまたぐと追えない)
     /// - 本を開いたときの、Finder で移した・名前を変えた本への追従と識別子の補完(AppState.open の `reconcileBookIDIfMoved` /
-    ///   `backfillFileNodeIdentifier`)。ブックマーク・レイアウト・メタデータと**4つ揃えて**付け替える ―― コレクションの行だけ
+    ///   `ItemRecords.backfill`)。ブックマーク・レイアウト・メタデータと**4つ揃えて**付け替える ―― コレクションの行だけ
     ///   古いパスに残すと、その行から`bookID`で引く表紙の指定とメタデータが外れる(いったんは止めていた。2026-09-21 の監査の D2)
     /// - 保存データの書き出し・読み込み・削除(コレクションも対象のまま)
     /// - 「このアプリが知っている本」の一覧と、本の実体へ届くための最後の手がかり(`KnownBooks.collect`・
@@ -568,6 +570,20 @@ final class AppStores: ObservableObject {
             }
         }
         return existing
+    }
+
+    /// 記録(窓口 C)の移行と片付け(起動の後に 1 回)。コレクションの札は、ライブラリ機能が OFF の間は渡さない(OFF の間は
+    /// `CollectionItem` を引かない ―― CLAUDE.md)。渡さない札の記録は、次に ON で起動したときに片付く。
+    func prepareItemRecords() {
+        let records = metadataStore.records
+        records.migrateIfNeeded()
+        records.keep(layoutStore.knownBookIDs, owner: .layout)
+        records.keep(bookmarkStore.knownBookIDs, owner: .bookmark)
+        records.keep(metadataStore.knownBookIDs, owner: .metadata)
+        if preferences.libraryFeatureEnabled {
+            records.keep(collectionStore.knownBookIDs, owner: .collection)
+        }
+        records.save()
     }
 
     /// アプリの外で名前を変えた・移した本(ExternalMoveSweeper・コレクションの実在確認が見つけたもの)の保存データを付け替える。

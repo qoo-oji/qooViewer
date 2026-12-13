@@ -83,6 +83,11 @@ nonisolated struct BookRowAnchors: Sendable {
                               bookmarkData: BookSourceFacts.makeBookmark(for: url))
     }
 
+    /// 手がかりが足りないか(ブックマークか、ボリューム UUID まで持つ識別子が無い)。記録(窓口 C)に足すかの判定。
+    static func isIncomplete(_ anchors: BookRowAnchors?) -> Bool {
+        anchors?.bookmarkData == nil || FileNodeIdentifier.needsBackfill(anchors?.fileNodeIdentifier)
+    }
+
     /// `FileIO` の上で求める。`url` が nil なら nil。
     static func gather(_ url: URL?) async -> BookRowAnchors? {
         guard let url else { return nil }

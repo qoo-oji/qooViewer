@@ -626,8 +626,12 @@ final class CollectionStore: ObservableObject {
     /// この本を指すセキュリティスコープ付きブックマークのうち最初に見つかったもの
     /// (BookmarkStoreの同名メソッドと同じ用途)。
     func anyBookmarkData(forBookID bookID: String) -> Data? {
-        itemsByBookID()[bookID]?.first?.bookmarkData
+        guard itemsByBookID()[bookID]?.isEmpty == false else { return nil }
+        return records.anchorsNow(for: [bookID])[bookID]?.bookmarkData
     }
+
+    /// 手がかり(窓口 C の記録)。
+    var records: ItemRecords { ItemRecords(modelContext: modelContext) }
 
     /// 同じライブラリの中に同じ名前のコレクションが既にあるか(前後の空白を除いた完全一致)。
     /// `excluding`にはリネーム中のコレクション自身を渡す(自分の名前とは衝突させない)。
@@ -1079,11 +1083,13 @@ final class CollectionStore: ObservableObject {
     func pendingItems(reusing items: [CollectionItem]) -> [PendingItem] {
         // 何冊も続けて確かめるので、照合役を 1 回だけ取り出す(CLAUDE.md「Secret folders」)。
         let secretFolders = SecretFolderStore.currentAppWideMatcher
+        // 手がかりは記録から 1 回の問い合わせで(窓口 C)。
+        let anchors = records.anchorsNow(for: items.map(\.bookID))
         return items.compactMap { item in
-            guard !secretFolders.contains(path: item.bookID) else { return nil }
+            guard !secretFolders.contains(path: item.bookID), let bookmark = anchors[item.bookID]?.bookmarkData else { return nil }
             return PendingItem(
-                url: URL(filePath: item.bookID), bookmarkData: item.bookmarkData, title: item.title,
-                identifier: item.fileNodeIdentifier)
+                url: URL(filePath: item.bookID), bookmarkData: bookmark, title: item.title,
+                identifier: anchors[item.bookID]?.fileNodeIdentifier)
         }
     }
 
@@ -1121,7 +1127,9 @@ final class CollectionStore: ObservableObject {
         // collection.itemsはリレーションシップなので、まだsave()していないこのバッチ内の
         // 追加を反映しないことがある。重複判定と連番の材料はローカルに持っておく
         var existingPaths = Set(collection.items.map(\.bookID))
-        var existingIdentifiers = Set(collection.items.compactMap(\.fileNodeIdentifier))
+        // 識別子は記録から 1 回の問い合わせで(窓口 C)。
+        var existingIdentifiers = Set(records.anchorsNow(for: Array(existingPaths)).values.compactMap(\.fileNodeIdentifier))
+        var registered: [String: BookRowAnchors?] = [:]
         var nextSortOrder = collection.items.count
         var created: [CollectionItem] = []
 
@@ -1132,12 +1140,11 @@ final class CollectionStore: ObservableObject {
             // コレクションへは後でまとめてつなぐ(下の `append(contentsOf:)`)。
             let item = CollectionItem(
                 bookID: bookID,
-                bookmarkData: pending.bookmarkData,
                 title: pending.title,
                 collection: nil,
-                sortOrder: nextSortOrder,
-                fileNodeIdentifier: pending.identifier
+                sortOrder: nextSortOrder
             )
+            registered[bookID] = BookRowAnchors(fileNodeIdentifier: pending.identifier, bookmarkData: pending.bookmarkData)
             modelContext.insert(item)
             if let dates = pending.fileDates { fileDatesByItemID[item.id] = dates }
             existingPaths.insert(bookID)
@@ -1148,6 +1155,8 @@ final class CollectionStore: ObservableObject {
         // **1 冊ずつつながない**(2026-10-06 の応答性の点検 R4-3)。SwiftData は行をコレクションへつなぐたびに逆の関係
         // (`collection.items`)を写し直すようで、1 冊ずつつなぐと「足す冊数 × コレクションの冊数」になった(実測 1 万冊で 7.9 秒、
         // まとめてつなぐと 0.8 秒)。
+        // 手がかりは行ではなく記録へ(窓口 C。まとめて 1 回)。
+        records.register(registered, owner: .collection)
         if !created.isEmpty {
             collection.items.append(contentsOf: created)
             invalidateLookupCaches()
@@ -1523,14 +1532,10 @@ final class CollectionStore: ObservableObject {
     /// 1冊開いただけで棚全体の順番が入れ替わるのは操作と結果が噛み合わない。
     /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
     @discardableResult
-    /// - Parameter knownIdentifier: 呼び出し側が求めた本の識別子(本を開いたとき、5 つのストアへ同じ値を渡す ―― 求めるのは
-    ///   ボリュームへの問い合わせなので 1 回で済ませる。2026-09-25 の監査)。省けばここで求める。
-    func reconcileBookIDIfMoved(book: MangaBook, knownIdentifier: FileNodeIdentifier?? = nil) -> String? {
+    /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(LayoutStore の同名の引数のコメント)。
+    func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String]) -> String? {
         guard items(forBookID: book.id).isEmpty else { return nil }
-        guard let identifier = knownIdentifier ?? FileNodeIdentifier.current(for: book.sourceURL) else { return nil }
-        let candidates = allItems().filter {
-            $0.bookID != book.id && $0.fileNodeIdentifier == identifier
-        }
+        let candidates = oldBookIDs.filter { $0 != book.id }.flatMap { items(forBookID: $0) }
         guard !candidates.isEmpty else { return nil }
         let oldBookID = candidates.map(\.bookID).sorted().first
         for candidate in candidates {
@@ -1564,12 +1569,6 @@ final class CollectionStore: ObservableObject {
                 item.title = BookRelocationPlan.derivedTitle(forBookID: new, isDirectory: plan.directoryBookIDs.contains(new))
                 break
             }
-            if let locator = plan.locators[new] {
-                item.inodeNumber = locator.identifier?.inodeNumber
-                item.volumeDeviceNumber = locator.identifier?.volumeDeviceNumber
-                item.volumeUUID = locator.identifier?.volumeUUID
-                if let data = locator.bookmarkData { item.bookmarkData = data }
-            }
             relocated += 1
         }
         guard relocated > 0 else { return 0 }
@@ -1578,41 +1577,7 @@ final class CollectionStore: ObservableObject {
         return relocated
     }
 
-    /// 識別子を持たない古い行に、パスから取り直した識別子を補完する
-    /// (LayoutStore・BookmarkStoreのbackfillFileNodeIdentifierと同じ役割)。
-    func backfillFileNodeIdentifier(forBookID bookID: String, identifier: FileNodeIdentifier) {
-        let targets = items(forBookID: bookID)
-            .filter { FileNodeIdentifier.needsBackfill($0.fileNodeIdentifier) }
-        guard !targets.isEmpty else { return }
-        for item in targets {
-            item.inodeNumber = identifier.inodeNumber
-            item.volumeDeviceNumber = identifier.volumeDeviceNumber
-            item.volumeUUID = identifier.volumeUUID
-        }
-        try? modelContext.save()
-        cachedItems = nil
-        cachedItemsByBookID = nil
-        cachedItemsByID = nil
-    }
-
-    /// ファイルノード識別子が一致する登録のブックマーク(解決はしない)。取り込みが、解決と存在確認を
-    /// メインアクターの外でまとめて行うための材料(LibraryImportExportService.applyCollections)。
-    /// - Parameter index: `fileNodeIndex()` で作った索引(BookmarkStore の同名のコメント)。
-    func bookmarkDataCandidates(matching identifier: FileNodeIdentifier, index: FileNodeIndex<CollectionItem>? = nil) -> [Data] {
-        (index?.rows(withInode: identifier) ?? allItems()).filter { $0.fileNodeIdentifier == identifier }.map(\.bookmarkData)
-    }
-
-    /// 識別子で引くための索引(BookmarkStore の同名のコメント)。
-    func fileNodeIndex() -> FileNodeIndex<CollectionItem> {
-        FileNodeIndex(allItems(), inode: { $0.fileNodeIdentifier?.inodeNumber })
-    }
-
     // MARK: - 開く前のURL解決・存在確認
-
-    /// 保存済みのブックマークからURLを解決する(実体の存在確認はしない)。
-    func resolvedURL(for item: CollectionItem) -> URL? {
-        BookmarkResolution.resolve(item.bookmarkData)
-    }
 
     /// ブックマークを解決して、在れば URL を返す。ブックマークの解決と存在確認はボリュームへの問い合わせなので、多くを続けて
     /// 確かめる所(一覧の並びをたどる「次の本へ」。`AppState.openInSequence`)は `FileIO` の上から呼ぶ。
@@ -1639,19 +1604,6 @@ final class CollectionStore: ObservableObject {
     /// (「本が見つかりません」の文言を理由ごとに変えるために使う)。
     func cachedLocation(for item: CollectionItem) -> BookLocation? {
         locationByItemID[item.id]
-    }
-
-    /// 1冊ぶんの「どうなっているか」をその場で割り出す。開こうとして失敗した本の理由を
-    /// アラートに出すために使う(1件だけなのでメインアクター上で構わない。一覧の淡い表示に
-    /// 使う一括の確認は`scheduleExistenceRefresh`のほう)。
-    func location(for item: CollectionItem) -> BookLocation {
-        BookLocationResolver.resolve(
-            BookLocationResolver.Probe(
-                itemID: item.id, bookmark: item.bookmarkData, recordedPath: item.bookID,
-                volumeUUID: item.volumeUUID
-            ),
-            mountedVolumeUUIDs: BookLocationResolver.mountedVolumeUUIDs()
-        )
     }
 
     /// ライブラリ機能のON/OFF(`isLibraryFeatureEnabled`のコメント)。ONへ戻ったら、止めていた存在確認をその場で1回走らせる。
@@ -1681,10 +1633,13 @@ final class CollectionStore: ObservableObject {
         isRefreshingExistence = true
         // SwiftDataのモデルはそのまま外へ渡せないので、メインアクターにいるうちに
         // Sendableな値(UUIDとData)へ写し取る。
-        let probes = allItems().map {
+        // 手がかりは記録から 1 回の問い合わせで(窓口 C)。記録にブックマークの無い本は空のデータ(解けない = 以前の空の列と同じ)。
+        let items = allItems()
+        let anchors = records.anchorsNow(for: items.map(\.bookID))
+        let probes = items.map {
             BookLocationResolver.Probe(
-                itemID: $0.id, bookmark: $0.bookmarkData, recordedPath: $0.bookID,
-                volumeUUID: $0.volumeUUID
+                itemID: $0.id, bookmark: anchors[$0.bookID]?.bookmarkData ?? Data(), recordedPath: $0.bookID,
+                volumeUUID: anchors[$0.bookID]?.fileNodeIdentifier?.volumeUUID
             )
         }
         // 同期しているコレクションの本(ゴミ箱の中かを確かめるのは、同期の確認の一覧に使うこれらだけ)。
@@ -2303,7 +2258,6 @@ final class CollectionStore: ObservableObject {
     struct ItemSnapshot {
         let id: UUID
         let bookID: String
-        let bookmarkData: Data
         let title: String
         let addedAt: Date
         let sortOrder: Int
@@ -2312,12 +2266,11 @@ final class CollectionStore: ObservableObject {
         let collectionID: UUID?
         /// 戻せなかったときの一覧に出す、外した時点のコレクションの名前(DataUndoShortfall.place)。
         let collectionName: String
-        let fileNodeIdentifier: FileNodeIdentifier?
 
+        // 手がかり(ブックマーク・識別子)は写さない: 記録(窓口 C)は行を消しても起動の後の `keep` まで残り、移動にも付いていく。
         init(_ item: CollectionItem) {
             id = item.id
             bookID = item.bookID
-            bookmarkData = item.bookmarkData
             title = item.title
             addedAt = item.addedAt
             sortOrder = item.sortOrder
@@ -2325,7 +2278,6 @@ final class CollectionStore: ObservableObject {
             coverAspect = item.coverAspect
             collectionID = item.collection?.id
             collectionName = item.collection?.name ?? ""
-            fileNodeIdentifier = item.fileNodeIdentifier
         }
 
         /// 戻せなかったときの一覧の 1 行。
@@ -2338,10 +2290,7 @@ final class CollectionStore: ObservableObject {
         /// つないでおくと、コレクションから外した本を同じコレクションへ戻したときに `collection.items` へ現れなかった
         /// (DataUndoTests で実測。行は保存されていて id でも引けたが、コレクションの側の一覧に載らなかった。原因は確かめていない)。
         func makeItem() -> CollectionItem {
-            let item = CollectionItem(
-                bookID: bookID, bookmarkData: bookmarkData, title: title, collection: nil,
-                sortOrder: sortOrder, fileNodeIdentifier: fileNodeIdentifier
-            )
+            let item = CollectionItem(bookID: bookID, title: title, collection: nil, sortOrder: sortOrder)
             item.id = id
             item.addedAt = addedAt
             item.coverStatus = coverStatus
@@ -2563,6 +2512,10 @@ final class CollectionStore: ObservableObject {
         // コレクションごとにまとめてつなぐ(`restoreItems`。1 冊ずつつなぐと逆の関係の写し直しで遅い ―― `insertItems` のコメント)。
         var restoredByCollection: [UUID: [ItemSnapshot]] = [:]
         var shortfalls: [DataUndoShortfall] = []
+        // 識別子は記録から 1 回の問い合わせで(窓口 C)。
+        let collectionIDs = Set(record.items.compactMap(\.collectionID))
+        let anchors = records.anchorsNow(
+            for: record.items.map(\.bookID) + collectionIDs.compactMap(collection(withID:)).flatMap { $0.items.map(\.bookID) })
         for snapshot in record.items {
             guard item(withID: snapshot.id) == nil else { continue }
             guard let collectionID = snapshot.collectionID, let collection = collection(withID: collectionID) else {
@@ -2576,14 +2529,16 @@ final class CollectionStore: ObservableObject {
                 continue
             }
             var present = presentByCollection[collectionID]
-                ?? (Set(collection.items.map(\.bookID)), Set(collection.items.compactMap(\.fileNodeIdentifier)))
+                ?? (Set(collection.items.map(\.bookID)),
+                    Set(collection.items.compactMap { anchors[$0.bookID]?.fileNodeIdentifier }))
             defer { presentByCollection[collectionID] = present }
+            let node = anchors[snapshot.bookID]?.fileNodeIdentifier
             guard !present.bookIDs.contains(snapshot.bookID),
-                  !(snapshot.fileNodeIdentifier.map(present.nodes.contains) ?? false)
+                  !(node.map(present.nodes.contains) ?? false)
             else { continue }
             restoredByCollection[collectionID, default: []].append(snapshot)
             present.bookIDs.insert(snapshot.bookID)
-            if let node = snapshot.fileNodeIdentifier { present.nodes.insert(node) }
+            if let node { present.nodes.insert(node) }
             restoredCollections[collectionID] = collection
             restoredItemIDs.insert(snapshot.id)
         }
