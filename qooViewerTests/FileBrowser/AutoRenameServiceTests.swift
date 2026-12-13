@@ -650,6 +650,31 @@ struct AutoRenameServiceTests {
         #expect(harness.store.rule(withID: rule.id)?.targets.first?.state == .disabledMissing)
     }
 
+    /// 2026-12-13: 移った先は対象の記録(窓口 C)のブックマークを `ItemStatus.judge` で割り出す。消えたものは「見つからない」。
+    @Test("消したフォルダは見つからない提案(移った先なし)。お気に入りの外へ移したものは更新できない提案")
+    func deletedAndOutsideTargetsAreNotUpdatable() async throws {
+        let harness = try Harness("deleted")
+        let library = try harness.folder("library")
+        let elsewhere = try harness.folder("elsewhere")
+        let gone = try harness.folder("library/gone")
+        let away = try harness.folder("library/away")
+        harness.favorites.add(library)
+        harness.addRule(find: " [tag]", replace: "", target: gone)
+        harness.addRule(find: " [tag]", replace: "", target: away)
+        harness.service.start()
+        try FileManager.default.removeItem(at: gone)
+        try FileManager.default.moveItem(at: away, to: elsewhere.appendingPathComponent("away"))
+
+        #expect(await eventually { harness.service.moveSuggestions.count == 2 })
+        let suggestions = harness.service.moveSuggestions
+        let deleted = try #require(suggestions.first { $0.originalPath.hasSuffix("/library/gone") })
+        #expect(deleted.status == .notFound)
+        #expect(deleted.foundPath == nil)
+        let moved = try #require(suggestions.first { $0.originalPath.hasSuffix("/library/away") })
+        #expect(moved.status == .outsideFavorites)
+        #expect(moved.foundPath == PlaceKey.spelling(of: elsewhere.appendingPathComponent("away").path))
+    }
+
     @Test("登録したときと別のボリュームの上なら、フォルダが無くても削除扱いにしない")
     func otherVolumeIsNotConnectedRatherThanMissing() async throws {
         let harness = try Harness("volume")

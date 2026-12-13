@@ -63,6 +63,19 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         }
     }
 
+    /// ファイルへの問い合わせの口(テストの口)。パスとリンクをたどるかを受け、在れば 0、無ければ `errno` を返す。アプリは `live`
+    /// (`stat` / `lstat`)だけを使う。テストは「許可が無い」(`EPERM`)・「応答しない」(`EIO`・`ETIMEDOUT`)を、ネットワークの共有や
+    /// 許可の外の場所を用意せずに作るために差し替える(CI で答えの 7 通りをすべて通すため)。
+    struct FileProbe: Sendable {
+        let errnoAt: @Sendable (_ path: String, _ followsLink: Bool) -> Int32
+
+        static let live = FileProbe { path, followsLink in
+            var info = stat()
+            let result = followsLink ? stat(path, &info) : lstat(path, &info)
+            return result == 0 ? 0 : errno
+        }
+    }
+
     /// 判定の本体。**ブロッキングする**(ブックマークの解決とファイルへの問い合わせ)ので `FileIO` の上で呼ぶ。
     ///
     /// 順番:
@@ -75,7 +88,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// 3. 記録したパスを stat する。在れば(ブックマークがあったなら `undetermined`、無ければ `present`)。無ければ `absent`、
     ///    許可が無ければ `noPermission`、それ以外は `notResponding`。ゴミ箱の中のパスなら `inTrash`。
     static func judge(
-        _ material: Material, volumes: Volumes, purpose: BookmarkResolution.Purpose = .background
+        _ material: Material, volumes: Volumes, purpose: BookmarkResolution.Purpose = .background, files: FileProbe = .live
     ) -> ItemStatus {
         /// ブックマークが「その項目はもう無い」と言った(解いた先がスコープの中で無い、またはブックマーク自体がそう答えた)。
         var bookmarkSaysGone = false
@@ -83,7 +96,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
             switch resolve(bookmark, purpose: purpose) {
             case .located(let url):
                 if BookLocationResolver.isInTrash(url) { return .inTrash(url) }
-                switch statWithinScope(url) {
+                switch statWithinScope(url, files: files) {
                 case .exists: return .present(url)
                 case .notResponding: return .notResponding
                 case .absent: bookmarkSaysGone = true
@@ -93,7 +106,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
                 bookmarkSaysGone = true
             case .unusable:
                 guard let recordedPath = material.recordedPath else { return .undetermined(somethingAtRecordedPath: nil) }
-                switch presence(atPath: recordedPath) {
+                switch presence(atPath: recordedPath, files: files) {
                 case .exists: return .undetermined(somethingAtRecordedPath: URL(fileURLWithPath: recordedPath))  // qoo-allow: COD-35 FileIO の上でだけ呼ぶ。前身(StoredBookLocator など)と同じ URL の形(在るフォルダは末尾に /)を返すため
                 case .notResponding: return .notResponding
                 case .absent, .noPermission: return .undetermined(somethingAtRecordedPath: nil)
@@ -104,7 +117,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         if !isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes) {
             return .volumeNotConnected
         }
-        switch presence(atPath: recordedPath) {
+        switch presence(atPath: recordedPath, files: files) {
         case .exists:
             let url = URL(fileURLWithPath: recordedPath)  // qoo-allow: COD-35 FileIO の上でだけ呼ぶ。前身と同じ URL の形を返すため
             if material.bookmark != nil { return .undetermined(somethingAtRecordedPath: url) }
@@ -119,12 +132,12 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// パスだけの判定(ブックマークを持たない控え。最後に開いた本の URL・スマートライブラリの本・自動リネームの対象フォルダ)。
     /// `followsLink` が false なら lstat(リンクそのものを見る)。`scoped` は、ブックマークから解いた URL のスコープを開いて見るとき。
     static func judgePath(
-        _ url: URL, mounts: MountTable, followsLink: Bool = true, scoped: Bool = false
+        _ url: URL, mounts: MountTable, followsLink: Bool = true, scoped: Bool = false, files: FileProbe = .live
     ) -> ItemStatus {
         if mounts.isOnAnUnmountedVolume(url) { return .volumeNotConnected }
         let accessed = scoped && url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        switch presence(atPath: url.path, followsLink: followsLink) {
+        switch presence(atPath: url.path, followsLink: followsLink, files: files) {
         case .exists: return .present(url)
         case .absent: return .absent
         case .noPermission: return .noPermission
@@ -153,17 +166,16 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         }
     }
 
-    private static func statWithinScope(_ url: URL) -> Presence {
+    private static func statWithinScope(_ url: URL, files: FileProbe) -> Presence {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        return presence(atPath: url.path)
+        return presence(atPath: url.path, files: files)
     }
 
-    private static func presence(atPath path: String, followsLink: Bool = true) -> Presence {
-        var info = stat()
-        let result = followsLink ? stat(path, &info) : lstat(path, &info)
-        if result == 0 { return .exists }
-        switch errno {
+    private static func presence(atPath path: String, followsLink: Bool = true, files: FileProbe) -> Presence {
+        let code = files.errnoAt(path, followsLink)
+        if code == 0 { return .exists }
+        switch code {
         case ENOENT, ENOTDIR: return .absent
         case EPERM, EACCES: return .noPermission
         default: return .notResponding

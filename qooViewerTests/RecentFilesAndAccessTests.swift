@@ -70,6 +70,8 @@ struct RecentFilesAndAccessTests {
         #expect(!String(decoding: stored, as: UTF8.self).contains("bookmark"))
         #expect(suite.storedDomain["recentBookBookmarks"] == nil)
         #expect(records.anchorsNow(for: [url.path])[url.path]?.bookmarkData != nil)
+        // 記録の共通の手順(`BookRowAnchors.probeRequiringBookmark`)で、ファイル番号もいっしょに控える(2026-12-13)。
+        #expect(records.anchorsNow(for: [url.path])[url.path]?.fileNodeIdentifier != nil)
         let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()
         #expect(opened.standardizedFileURL.path == url.standardizedFileURL.path)
     }

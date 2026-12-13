@@ -1038,13 +1038,12 @@ final class CollectionStore: ObservableObject {
         // 待ち行列が鍵の付いた要求を StackNest へ出し続ける。名前だけでなく実ファイルかも見る(同じ名前のフォルダは、BookLoader と
         // 同じくフォルダの本)。
         if !isDirectory.boolValue, isStackNestReferenceFile(url.lastPathComponent) { return nil }
-        guard let bookmarkData = try? url.bookmarkData(
-            options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil
-        ) else { return nil }
+        // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ入れない ―― 以前どおり)。
+        guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url), let bookmarkData = anchors.bookmarkData else { return nil }
         let title = itemTitle(for: url, isDirectory: isDirectory.boolValue)
         return PendingItem(
             url: url, bookmarkData: bookmarkData, title: title,
-            identifier: FileNodeIdentifier.current(for: url),
+            identifier: anchors.fileNodeIdentifier,
             fileDates: BookFileDates.read(at: url)
         )
     }

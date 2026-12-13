@@ -1,5 +1,4 @@
 # scripts/ci/check-api-bans.py の許可の一覧(規則 パス 数)。--update で今の出現から作る。数を増やして違反を通さない。
-COD-111 qooViewer/Services/AutoRename/AutoRenameService.swift 1
 COD-111 qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift 1
 COD-126 qooViewer/App/DebugControlPort.swift 2
 COD-126 qooViewer/App/QooViewerApp.swift 5

@@ -95,7 +95,7 @@ final class AutoRenameStore: ObservableObject {
                     source = try? URL(resolvingBookmarkData: oldData, options: [.withoutUI, .withoutMounting], relativeTo: nil,  // qoo-allow: COD-111 以前のスコープの無いブックマークを移行のためだけに解く(権限は使わない)
                                       bookmarkDataIsStale: &isStale)
                 }
-                if let source, let data = BookSourceFacts.makeBookmark(for: source) { created[path] = data }
+                if let source, let data = BookRowAnchors.probe(source).bookmarkData { created[path] = data }
             }
             return created
         }

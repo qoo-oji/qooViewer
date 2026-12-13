@@ -46,8 +46,11 @@ struct LastUsedFolderMemory {
     /// - Parameter records: ブックマークの置き場所(`remember(_:panelDirectory:records:)` で覚えたもの)。
     func lastFolder(records: ItemRecords) async -> URL? {
         guard let path = lastFolderPath(), let data = await records.anchors(for: path)?.bookmarkData else { return nil }
+        // 場所の割り出しは窓口 C(`ItemStatus.judge`)。在るとき(ゴミ箱の外)だけ使い、ほかはパネルへ落とす。
         return try? await FileIO.withDeadline(Self.resolveLimit) {
-            await FileIO.perform { BookmarkResolution.resolve(data) }
+            await FileIO.perform {
+                ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()).presentURL
+            }
         }
     }
 
@@ -76,11 +79,10 @@ struct LastUsedFolderMemory {
     /// 固定の保存先を覚える: ブックマークを作り(メインの外で ―― 2026-10-11 の規約監査。選んだフォルダが応答しない共有の上でもメインを
     /// 止めない)、項目の記録へ置いてからパスを書く。作れなければ何も変えない(以前どおり)。
     func remember(_ folderURL: URL, panelDirectory: URL? = nil, records: ItemRecords) async {
-        guard let data = await FileIO.perform({
-            try? folderURL.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-        }) else { return }
+        // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`)。
+        guard let anchors = await FileIO.perform({ try? BookRowAnchors.probeRequiringBookmark(folderURL) }) else { return }
         // 選んだばかりのブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
-        records.register(folderURL.path, anchors: BookRowAnchors(bookmarkData: data), owner: .exportFolder)
+        records.register(folderURL.path, anchors: anchors, owner: .exportFolder)
         records.save()
         rememberPaths(folderURL, panelDirectory: panelDirectory)
     }

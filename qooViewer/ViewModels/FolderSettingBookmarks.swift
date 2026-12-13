@@ -52,9 +52,8 @@ final class FolderSettingBookmarks {
             var created: [String: Data] = [:]
             for path in missing where Self.isReachable(path, mounts: mounts) {
                 let url = URL(fileURLWithPath: path, isDirectory: true)
-                if let data = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
-                    created[path] = data
-                }
+                // 記録の共通の手順で作る(`BookRowAnchors.probe`)。
+                if let data = BookRowAnchors.probe(url).bookmarkData { created[path] = data }
             }
             return created
         }
@@ -70,11 +69,11 @@ final class FolderSettingBookmarks {
     func movedFolders() async -> [FileSystemChange.Relocation] {
         let snapshot = records.anchorsNow(for: Array(paths())).compactMapValues(\.bookmarkData)
         return await FileIO.perform(qos: .utility) {
-            let mounts = MountTable.current()
+            let volumes = ItemStatus.Volumes.current()
             return snapshot.keys.sorted().compactMap { path -> FileSystemChange.Relocation? in
-                guard Self.isReachable(path, mounts: mounts), let data = snapshot[path] else { return nil }
-                guard let url = BookmarkResolution.resolve(data),
-                      !BookLocationResolver.isInTrash(url),
+                guard Self.isReachable(path, mounts: volumes.mounts), let data = snapshot[path] else { return nil }
+                // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中へ移ったものは「動いた」にしない。
+                guard let url = ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes).presentURL,
                       PlaceKey(url) != PlaceKey(path: path)
                 else { return nil }
                 return .init(from: URL(fileURLWithPath: path, isDirectory: true),

@@ -165,6 +165,27 @@ struct ExternalMoveTests {
         #expect(bookmarks.bookmark(for: newPath) == nil)
     }
 
+    /// 2026-12-13: 場所の割り出しは窓口 C(`ItemStatus.judge`)。在る(ゴミ箱の外の)ものだけを「動いた」にする。
+    @Test("フォルダの設定の控え: ゴミ箱へ移した・消したフォルダは動いたことにしない")
+    func folderSettingBookmarksIgnoreTrashedAndDeletedFolders() async throws {
+        let library = try InMemoryLibrary(label: "folder-setting-trash")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "folder-setting-trash")
+        let temporary = try TemporaryDirectory("folder-setting-trash")
+        let trashed = try temporary.directory("trashed")
+        let deleted = try temporary.directory("deleted")
+        let paths: Set<String> = [MountTable.normalized(trashed.path), MountTable.normalized(deleted.path)]
+        let bookmarks = FolderSettingBookmarks(records: library.layouts.records, defaults: suite.defaults) { paths }
+        await bookmarks.sync()
+        #expect(paths.allSatisfy { bookmarks.bookmark(for: $0) != nil })
+
+        // 本物のゴミ箱には触らない(CLAUDE.md)。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
+        let trash = try temporary.directory(".Trash")
+        try FileManager.default.moveItem(at: trashed, to: trash.appendingPathComponent("trashed"))
+        try FileManager.default.removeItem(at: deleted)
+        #expect(await bookmarks.movedFolders().isEmpty)
+    }
+
     @Test("フォルダの設定の控え: 以前の UserDefaults の辞書は、最初に記録へ移して消す")
     func folderSettingBookmarksMigrateFromDefaults() throws {
         let library = try InMemoryLibrary(label: "folder-setting-migrate")

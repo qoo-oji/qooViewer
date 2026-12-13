@@ -606,14 +606,11 @@ final class BookMetadataStore: ObservableObject {
     /// 追えるようにしておく)。
     private(set) var lastSaveErrorMessage: String?
 
-    private nonisolated static func makeBookmarkData(for url: URL) -> Data? {
-        try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-    }
-
     /// 本の場所の手がかり(ブックマークと識別子)。**ファイルに触る**ので、多くの本をまとめて作るときはメインの外で
     /// (`fillLocators`。2026-09-23 の 3 回目の監査の低: メタデータの編集ウインドウの一括の操作で、数千冊ぶんをメインで作っていた)。
+    /// 作るのは記録の共通の手順(`BookRowAnchors.probe`)。
     nonisolated static func makeLocator(for url: URL) -> BookRowAnchors {
-        BookRowAnchors(fileNodeIdentifier: FileNodeIdentifier.current(for: url), bookmarkData: makeBookmarkData(for: url))
+        BookRowAnchors.probe(url)
     }
 
     /// 手がかり(窓口 C の記録)。

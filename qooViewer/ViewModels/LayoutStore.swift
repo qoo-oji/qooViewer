@@ -690,24 +690,19 @@ final class LayoutStore: ObservableObject {
     /// **本を読み込まずに**書く(setCoverPageKey(forBookID:anchors:pageKey:displayName:)と同じ事情)。画像のブックマークもメインの
     /// 外で作る(2026-10-11 の規約監査。呼び出し元の無かった MangaBook 版はこのとき外した)。
     func setExternalCover(forBookID bookID: String, anchors: BookRowAnchors?, fileURL: URL) async throws {
-        let data = try await FileIO.perform { try Self.externalCoverBookmarkData(for: fileURL) }
+        // 手がかりは記録の共通の手順で作る。作れなければその理由を投げる(カバーを選ぶ画面が知らせる)。
+        let coverAnchors = try await FileIO.perform { try BookRowAnchors.probeRequiringBookmark(fileURL) }
         applyExternalCover(
             to: existingOrNewSettings(forBookID: bookID, anchors: anchors), bookID: bookID,
-            fileURL: fileURL, bookmarkData: data
-        )
-    }
-
-    nonisolated private static func externalCoverBookmarkData(for fileURL: URL) throws -> Data {
-        try fileURL.bookmarkData(
-            options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil
+            fileURL: fileURL, coverAnchors: coverAnchors
         )
     }
 
     /// 画像のブックマークは項目ごとの記録(窓口 C、札 `.externalCover`)へ、行には画像のパスだけ(`externalCoverPath`)。
     private func applyExternalCover(
-        to settings: BookLayoutSettings, bookID: String, fileURL: URL, bookmarkData: Data
+        to settings: BookLayoutSettings, bookID: String, fileURL: URL, coverAnchors: BookRowAnchors
     ) {
-        records.register(fileURL.path, anchors: BookRowAnchors(bookmarkData: bookmarkData), owner: .externalCover)
+        records.register(fileURL.path, anchors: coverAnchors, owner: .externalCover)
         settings.externalCoverPath = fileURL.path
         settings.externalCoverBookmarkData = nil
         settings.externalCoverFileName = fileURL.lastPathComponent

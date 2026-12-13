@@ -92,4 +92,114 @@ struct ItemStatusTests {
         #expect(ItemStatus.judgePath(link, mounts: mounts) == .absent)
         #expect(ItemStatus.judgePath(link, mounts: mounts, followsLink: false) == .present(link))
     }
+
+    // MARK: - ファイルへの問い合わせの口(FileProbe)で、許可の外・応答しない場所を CI で作る
+
+    /// 決まったパスにだけ `errno` を返し、ほかは本物の `stat` / `lstat` に任せる口。
+    private static func probe(answering answers: [String: Int32]) -> ItemStatus.FileProbe {
+        ItemStatus.FileProbe { path, followsLink in
+            if let code = answers[path] { return code }
+            return ItemStatus.FileProbe.live.errnoAt(path, followsLink)
+        }
+    }
+
+    private static func judge(_ path: String, bookmark: Data? = nil, files: ItemStatus.FileProbe) -> ItemStatus {
+        ItemStatus.judge(.init(recordedPath: path, bookmark: bookmark), volumes: .current(), files: files)
+    }
+
+    @Test("記録したパスが許可の外(EPERM・EACCES)なら noPermission ―― 「無い」にはしない")
+    func aPathOutsideThePermissionIsNoPermission() throws {
+        let temporary = try TemporaryDirectory("item-status-denied")
+        let path = temporary.file("book.cbz").path
+        #expect(Self.judge(path, files: Self.probe(answering: [path: EPERM])) == .noPermission)
+        #expect(Self.judge(path, files: Self.probe(answering: [path: EACCES])) == .noPermission)
+    }
+
+    @Test("記録したパスが応答しない(EIO・ETIMEDOUT)なら notResponding")
+    func aHungPathIsNotResponding() throws {
+        let temporary = try TemporaryDirectory("item-status-hung")
+        let path = temporary.file("book.cbz").path
+        #expect(Self.judge(path, files: Self.probe(answering: [path: EIO])) == .notResponding)
+        #expect(Self.judge(path, files: Self.probe(answering: [path: ETIMEDOUT])) == .notResponding)
+    }
+
+    @Test("ブックマークの先が無いと分かっていれば、記録したパスが許可の外でも absent")
+    func aGoneBookmarkWinsOverNoPermission() throws {
+        let temporary = try TemporaryDirectory("item-status-gone-denied")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let data = try Self.bookmark(book)
+        // ブックマークの先(在る)を「無い」と答え、記録したパス(同じ場所)を「許可の外」と答える口: 先の stat は 1 回目、パスは 2 回目。
+        let calls = Counter()
+        let files = ItemStatus.FileProbe { _, _ in calls.next() == 0 ? ENOENT : EPERM }
+        #expect(Self.judge(book.path, bookmark: data, files: files) == .absent)
+    }
+
+    @Test("ブックマークの先が許可の外なら、記録したパスで見る(在れば、ブックマークがあるので場所は確定しない)")
+    func aDeniedBookmarkTargetFallsBackToThePath() throws {
+        let temporary = try TemporaryDirectory("item-status-target-denied")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let data = try Self.bookmark(book)
+        let calls = Counter()
+        // 1 回目(ブックマークの先)は EPERM、2 回目(記録したパス)は本物。
+        let files = ItemStatus.FileProbe { path, follows in
+            calls.next() == 0 ? EPERM : ItemStatus.FileProbe.live.errnoAt(path, follows)
+        }
+        #expect(Self.judge(book.path, bookmark: data, files: files)
+            == .undetermined(somethingAtRecordedPath: URL(fileURLWithPath: book.path)))
+    }
+
+    @Test("ブックマークの先が応答しなければ notResponding(記録したパスは見ない)")
+    func aHungBookmarkTargetIsNotResponding() throws {
+        let temporary = try TemporaryDirectory("item-status-target-hung")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let data = try Self.bookmark(book)
+        let calls = Counter()
+        let files = ItemStatus.FileProbe { _, _ in calls.next() == 0 ? EIO : 0 }
+        #expect(Self.judge(book.path, bookmark: data, files: files) == .notResponding)
+        #expect(calls.count == 1)
+    }
+
+    @Test("使えないブックマークで、記録したパスが応答しなければ notResponding、許可の外なら何も添えない")
+    func anUnusableBookmarkWithAnUnreachablePath() throws {
+        let temporary = try TemporaryDirectory("item-status-broken-hung")
+        let path = temporary.file("book.cbz").path
+        let broken = Data([0xFF, 0x00, 0x01])
+        #expect(Self.judge(path, bookmark: broken, files: Self.probe(answering: [path: ETIMEDOUT])) == .notResponding)
+        #expect(Self.judge(path, bookmark: broken, files: Self.probe(answering: [path: EPERM]))
+            == .undetermined(somethingAtRecordedPath: nil))
+    }
+
+    @Test("パスだけの判定も同じ口で 4 通りに分かれ、リンクをたどるかを口へ渡す")
+    func pathJudgementThroughTheProbe() throws {
+        let mounts = MountTable.current()
+        let temporary = try TemporaryDirectory("item-status-path-probe")
+        let url = temporary.file("x")
+        let seen = Recorder()
+        func files(_ code: Int32) -> ItemStatus.FileProbe {
+            ItemStatus.FileProbe { _, follows in seen.record(follows); return code }
+        }
+        #expect(ItemStatus.judgePath(url, mounts: mounts, files: files(0)) == .present(url))
+        #expect(ItemStatus.judgePath(url, mounts: mounts, files: files(ENOTDIR)) == .absent)
+        #expect(ItemStatus.judgePath(url, mounts: mounts, files: files(EACCES)) == .noPermission)
+        #expect(ItemStatus.judgePath(url, mounts: mounts, followsLink: false, files: files(EIO)) == .notResponding)
+        #expect(seen.values == [true, true, true, false])
+    }
+}
+
+/// 口の閉包から数を数える(テストの中で同じスレッドから順に呼ばれる)。
+private nonisolated final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    func next() -> Int { lock.withLock { defer { value += 1 }; return value } }
+}
+
+private nonisolated final class Recorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [Bool] = []
+    var values: [Bool] { lock.withLock { stored } }
+    func record(_ value: Bool) { lock.withLock { stored.append(value) } }
 }

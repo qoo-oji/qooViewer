@@ -40,7 +40,7 @@ nonisolated struct BookSourceFacts: Sendable {
             isDirectory: values?.isDirectory ?? false,
             modificationDate: values?.contentModificationDate,
             fileSize: values?.fileSize.map(Int64.init),
-            bookmarkData: makesBookmark ? makeBookmark(for: url) : nil
+            bookmarkData: makesBookmark ? try? makeBookmark(for: url) : nil
         )
     }
 
@@ -63,9 +63,12 @@ nonisolated struct BookSourceFacts: Sendable {
     private static let missingFactsLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "qooViewer", category: "BookSourceFacts")
     #endif
 
-    /// セキュリティスコープ付きブックマークを作る(ブロッキングする)。
-    static func makeBookmark(for url: URL) -> Data? {
-        try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+    /// セキュリティスコープ付きブックマークを作る(ブロッキングする)。**記録(窓口 C)に置くブックマークを作るのはここだけ**
+    /// (2026-12-13。以前は履歴・最後の本・コレクション・メタデータ・外部カバー・フォルダの設定・書き出しの保存先・付け替えの計画が
+    /// それぞれ自分で作っていた)。機能は `BookRowAnchors.probe` / `probeRequiringBookmark` を通す ―― ここを `fileprivate` にして、
+    /// 機能が自分で作り始めるとコンパイルが通らない形にしてある。
+    fileprivate static func makeBookmark(for url: URL) throws -> Data {
+        try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 }
 
@@ -84,12 +87,21 @@ nonisolated struct BookRowAnchors: Sendable {
         self.mountVolume = mountVolume
     }
 
-    /// 求める本体。**ブロッキングする**ので `FileIO` の上で呼ぶ。
+    /// 求める本体(記録の手がかりを作る共通の手順)。**ブロッキングする**ので `FileIO` の上で呼ぶ。ブックマークを作れなければ
+    /// 識別子だけ(`bookmarkData` が nil)。
     static func probe(_ url: URL) -> BookRowAnchors {
         let didAccess = url.startAccessingSecurityScopedResource()
         defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
         return BookRowAnchors(fileNodeIdentifier: FileNodeIdentifier.current(for: url),
-                              bookmarkData: BookSourceFacts.makeBookmark(for: url))
+                              bookmarkData: try? BookSourceFacts.makeBookmark(for: url))
+    }
+
+    /// ブックマークが要る所(作れなければ記録しない・失敗を知らせる)の `probe`。作れなければその理由を投げる。
+    static func probeRequiringBookmark(_ url: URL) throws -> BookRowAnchors {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+        let bookmark = try BookSourceFacts.makeBookmark(for: url)
+        return BookRowAnchors(fileNodeIdentifier: FileNodeIdentifier.current(for: url), bookmarkData: bookmark)
     }
 
     /// 手がかりが足りないか(ブックマークか、ボリューム UUID まで持つ識別子が無い)。記録(窓口 C)に足すかの判定。
@@ -110,7 +122,7 @@ extension MangaBook {
     var recordBookmarkData: Data? {
         if let sourceFacts { return sourceFacts.bookmarkData }
         BookSourceFacts.noteMissingFacts(self, "recordBookmarkData")
-        return BookSourceFacts.makeBookmark(for: sourceURL)
+        return try? BookSourceFacts.makeBookmark(for: sourceURL)
     }
 
     /// 保存データの行に添えるファイルノード識別子(同上)。

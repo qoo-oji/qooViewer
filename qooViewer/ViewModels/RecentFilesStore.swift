@@ -205,27 +205,24 @@ final class RecentFilesStore: ObservableObject {
         }
     }
 
-    /// 記録 1 件ぶんのファイルへの問い合わせ(ブックマークの作成・種別)。**ブロッキングする**。
-    private nonisolated static func prepareRecord(url: URL) -> (bookmark: Data, isDirectory: Bool)? {
-        guard let data = try? url.bookmarkData(
-            options: .withSecurityScope,
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        ) else { return nil }
+    /// 記録 1 件ぶんのファイルへの問い合わせ(手がかりの作成 ―― 記録の共通の手順 `BookRowAnchors.probeRequiringBookmark` ―― と種別)。
+    /// **ブロッキングする**。ブックマークを作れなければ記録しない(以前どおり)。
+    private nonisolated static func prepareRecord(url: URL) -> (anchors: BookRowAnchors, isDirectory: Bool)? {
+        guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url) else { return nil }
         // isDirectoryはアイコンの出し分けにしか使わないが、URLの末尾スラッシュの有無に
         // 頼ると渡され方によって揺れるため、ここで1回だけ実体に問い合わせて確定させる。
         let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory
             ?? url.hasDirectoryPath
-        return (data, isDirectory)
+        return (anchors, isDirectory)
     }
 
-    private func insert(url: URL, prepared: (bookmark: Data, isDirectory: Bool)?) {
+    private func insert(url: URL, prepared: (anchors: BookRowAnchors, isDirectory: Bool)?) {
         var stored = loadStored()
         stored.removeAll { $0.path == url.path }
 
         if let prepared {
             // いま開いた本のブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
-            records.register(url.path, anchors: BookRowAnchors(bookmarkData: prepared.bookmark), owner: .history)
+            records.register(url.path, anchors: prepared.anchors, owner: .history)
             records.save()
             stored.insert(StoredEntry(path: url.path, isDirectory: prepared.isDirectory), at: 0)
         }

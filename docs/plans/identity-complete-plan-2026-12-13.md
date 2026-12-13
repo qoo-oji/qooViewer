@@ -107,6 +107,11 @@ C-2 の答えの写し方(各機能の今の答えを変えない):
 - 台帳の更新(`08f3a3cf`、2026-12-13): `a5a6edb8` の CI(run 49092469441)の資料から `build-ledger.sh` で差 0 まで表を直した。
   アプリのコードは変えていない(`scripts/ledger/tables/*` と、この文書だけ)。判定は前の判定が分かる行はそれに揃え(本体が変わった所は
   読み直した)、新しい窓口の行は本体を読んで決めた。
+- push 前の点検(`1f686387`・`f4e187e6` まで、2026-12-13 夜): 履歴・最後の本・固定の保存先(`1f686387`)と、同期フォルダのボリューム・
+  自動リネームの対象・外部のカバー画像(`f4e187e6`)の差分を読み直した。メインの読みは鍵を指定した 1 回の問い合わせ(同期フォルダの実在確認の
+  材料・ボリュームの記録・起動時の移行 2 つ)と、自動リネームの async の読み 2 か所だけ。`rekey` が読むマウントの表は `getmntinfo` の写しで
+  ファイルに触れない。ブックマークを作るのは `FileIO` の上だけ(`AutoRenameService.anchors(for:)`・`adoptLegacyBookmarks`)。新しい振る舞いは
+  「残りの 3 つの統合」のまれな場面 2 つだけ。全体のテスト 2394 件・`check-all.sh`・警告をエラーにしたビルドが通った。
 
 ## 未決
 
@@ -180,9 +185,30 @@ C-2 の答えの写し方(各機能の今の答えを変えない):
   - 自動リネームの対象でもフォルダの設定でもあるフォルダを、アプリの中で別のボリュームへ移したとき: フォルダの設定の控えが記録を新しいパスへ
     移すので、対象(以前どおり付いていかない)の記録は無くなり、移動の提案は「見つからない」になる(以前は対象自身のブックマークで「更新」できた)。
 
+### 再点検と残りの置き換え(2026-12-13 夜、`f4e187e6` の台帳の更新の後)
+
+- 台帳: `f4e187e6` の CI(run 49096324220)の資料で表を差 0 にした。下の置き換えの分は、次に push した CI の資料から足す。
+- 共通部品を通っていなかった所(台帳と `grep` で拾った): **ブックマークを作る所 8 か所**(履歴・最後の本・固定の保存先・外部のカバー画像・
+  コレクションへ足す・メタデータの行・フォルダの設定・自動リネームの移行・アプリの中の付け替え)を `BookRowAnchors.probe` /
+  `probeRequiringBookmark`(作れなければ投げる。記録を作らない入口が使う)の 1 つに、**場所の判定 3 か所**(固定の保存先の `lastFolder`・
+  フォルダの設定の `movedFolders`・自動リネームの移動の提案)を `ItemStatus.judge` にした。`BookSourceFacts.makeBookmark` は外から呼べない。
+  残すもの(「入れないもの」): フォルダの許可(`FolderAccessStore`)・Debug の許可の口・エイリアスファイルの作成と読み出し。
+- 変わりうるまれな場面(どれも判定がほかの機能と揃っただけ):
+  - 固定の保存先がゴミ箱の中へ移っていたら、そこへは書き出さず、パネルから始める(以前はゴミ箱の中のフォルダを使った)。
+  - フォルダの設定の控えは、在る(ゴミ箱の外の)フォルダだけを「動いた」にする。以前は解けさえすれば実在を見ずに挙げた(付け替えた先が
+    無くても、以前どおり設定の扱いは変わらない)。
+  - 履歴・最後の本・固定の保存先・外部のカバー画像・コレクションの記録が、ブックマークと同時にファイル番号も持つ(外の移動を見つける手がかりが増える)。
+- テストの口: `ItemStatus.FileProbe`(パスとリンクをたどるかを受け `errno` を返す。アプリは `live` だけ)を足した。許可の外(`EPERM`・`EACCES`)・
+  応答しない(`EIO`・`ETIMEDOUT`)の答えを、共有や許可の外の場所なしに CI で通す(`ItemStatusTests`)。`ItemFacts` は使い捨てのフォルダと
+  リンクで答えがすべて作れるので口は要らない(`ItemFactsTests`)。`ItemRecords` は `TestItemRecords` / `InMemoryLibrary`、`FoundMoves` は
+  閉包で差し替えられる。実機でしか確かめられない部分は無い(判定のうちボリュームの未接続は記録した UUID で作れ、ネットワークの共有は
+  `MountTable(entries:)` で作れる)。
+- 足したテスト: `ItemStatusTests`(口を通した 7 件)・`ItemFactsTests`(8 件)・`BookRowAnchorsTests`(2 件)、固定の保存先の判定と
+  ファイル番号(`FolderMemoryTests`)、フォルダの設定のゴミ箱・削除(`ExternalMoveTests`)、自動リネームの「見つからない」「よく使う項目の外」
+  (`AutoRenameServiceTests`)、履歴のファイル番号(`RecentFilesAndAccessTests`)。全体 2415 件が通った。
+
 ### 残り(理由つき)
 - `ItemRecords.status(of:)` の口は足していない: 各機能は記録の `anchors` から材料を作って `ItemStatus.judge` を呼ぶ(期限・まとめ方が機能ごとに違うため)。
-- 台帳: `08f3a3cf` で `a5a6edb8` まで差 0。C-1 の残りの分は、次に push した CI の資料から足す。
 - R8 の数: 機能から見える口は `ItemRecords` 14(書く 7 ― `register` の 2 形・`backfill`・`rekey`・`keep`・`save`・`migrateIfNeeded` ―・async の読み 4・つなぎの同期の読み 3)、`ItemStatus` 3、`FoundMoves` 1。消したもの:
   各ストアの `backfillFileNodeIdentifier`・`bookmarkDataCandidates`・`fileNodeIndex`(各 4)、`CollectionStore.location(for:)`・`resolvedURL(for:)`、
   `BookmarkStore.anyBookmarkData`・`bookmarkDataList`、`FileNodeIndexes`、判定 12 か所の中身、外の移動の渡し先 3 通り。計画の見積もり(C 5 + 知らせ 1)より

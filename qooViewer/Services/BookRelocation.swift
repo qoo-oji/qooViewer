@@ -82,10 +82,8 @@ nonisolated struct BookRelocationPlan: Sendable {
             var isDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: new, isDirectory: &isDirectory), isDirectory.boolValue { directories.insert(new) }
             guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
-            locators[new] = BookRowAnchors(
-                fileNodeIdentifier: FileNodeIdentifier.current(for: newURL),
-                bookmarkData: try? newURL.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-            )
+            // 付け替え先の手がかりは記録の共通の手順で作る。
+            locators[new] = BookRowAnchors.probe(newURL)
         }
         return BookRelocationPlan(bookIDs: bookIDs, locators: locators, directoryBookIDs: directories)
     }

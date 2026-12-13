@@ -51,21 +51,15 @@ enum LastActiveBookStore {
                 let node = await FileIO.perform { FileNodeIdentifier.current(for: url) }
                 if node != nil, node == recorded.node { return }
             }
-            let made = await FileIO.perform { () -> (data: Data?, node: FileNodeIdentifier?) in
-                let data = try? url.bookmarkData(
-                    options: .withSecurityScope,
-                    includingResourceValuesForKeys: nil,
-                    relativeTo: nil
-                )
-                return (data, FileNodeIdentifier.current(for: url))
-            }
-            guard let data = made.data, generation == recordGenerations[key] else { return }
+            // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ記録しない ―― 以前どおり)。
+            let made = await FileIO.perform { try? BookRowAnchors.probeRequiringBookmark(url) }
+            guard let made, made.bookmarkData != nil, generation == recordGenerations[key] else { return }
             // いま作ったブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
-            records.register(url.path, anchors: BookRowAnchors(bookmarkData: data), owner: .lastBook)
+            records.register(url.path, anchors: made, owner: .lastBook)
             records.save()
             defaults.set(url.path, forKey: pathDefaultsKey)
             defaults.removeObject(forKey: legacyDefaultsKey)
-            lastRecorded[key] = (url.path, made.node)
+            lastRecorded[key] = (url.path, made.fileNodeIdentifier)
         }
     }
 

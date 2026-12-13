@@ -60,6 +60,41 @@ struct FolderMemoryTests {
         #expect(await subject.lastFolder(records: fixture.records)?.path == fixture.alpha.path)
     }
 
+    /// 2026-12-13: 場所の割り出しは窓口 C(`ItemStatus.judge`)。在るときだけ使い、ほかはパネル(nil)へ落とす。
+    @Test("覚えたフォルダは動いた先で返し、消えた・ゴミ箱へ移したフォルダは nil(パネルへ落とす)")
+    func theRememberedFolderIsJudgedByTheCommonProcedure() async throws {
+        let fixture = try Fixture("folder-memory-judged")
+        let subject = memory(fixture)
+        await subject.remember(fixture.alpha, records: fixture.records)
+        let moved = fixture.temporary.file("alpha-moved")
+        try FileManager.default.moveItem(at: fixture.alpha, to: moved)
+        #expect(await subject.lastFolder(records: fixture.records)?.path == moved.path)
+
+        // 本物のゴミ箱には触らない(CLAUDE.md)。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
+        let trash = try fixture.temporary.directory(".Trash")
+        try FileManager.default.moveItem(at: moved, to: trash.appendingPathComponent("alpha"))
+        #expect(await subject.lastFolder(records: fixture.records) == nil)
+
+        await subject.remember(fixture.beta, records: fixture.records)
+        try FileManager.default.removeItem(at: fixture.beta)
+        #expect(await subject.lastFolder(records: fixture.records) == nil)
+    }
+
+    @Test("固定の保存先は、記録の共通の手順でファイル番号もいっしょに控え、無いフォルダは覚えない")
+    func theFixedFolderRecordCarriesItsIdentifier() async throws {
+        let fixture = try Fixture("folder-memory-anchors")
+        let subject = memory(fixture)
+        await subject.remember(fixture.alpha, records: fixture.records)
+        let anchors = try #require(fixture.records.anchorsNow(for: [fixture.alpha.path])[fixture.alpha.path])
+        #expect(anchors.fileNodeIdentifier != nil)
+        #expect(anchors.bookmarkData != nil)
+
+        let missing = fixture.temporary.file("missing")
+        await subject.remember(missing, records: fixture.records)
+        #expect(subject.lastFolderPath() == fixture.alpha.path)
+        #expect(fixture.records.anchorsNow(for: [missing.path]).isEmpty)
+    }
+
     @Test("保存されるのはパスの文字列ではなくブックマーク(サンドボックスで次の起動でも開けるように)")
     func whatIsStoredIsABookmark() async throws {
         let fixture = try Fixture("folder-memory-bookmark")
@@ -295,6 +330,8 @@ struct FolderMemoryTests {
             resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil,
             bookmarkDataIsStale: &isStale)
         #expect(resolved.path == fixture.alpha.path)
+        // 記録の共通の手順(`BookRowAnchors.probeRequiringBookmark`)で、ファイル番号もいっしょに控える。
+        #expect(fixture.records.anchorsNow(for: [fixture.alpha.path])[fixture.alpha.path]?.fileNodeIdentifier != nil)
     }
 
     @Test("以前の形(ブックマークだけ)の記録も、次に記録するまでは開き直せる")

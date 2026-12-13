@@ -607,18 +607,20 @@ final class AutoRenameService: ObservableObject {
             if !moveSuggestions.isEmpty { moveSuggestions = [] }
             return
         }
-        // 移った先を追うブックマークは対象フォルダの記録(窓口 C)から。スコープは開かない(`.withSecurityScope` を付けずに解く)。
+        // 移った先を追うブックマークは対象フォルダの記録(窓口 C)から。場所の割り出しは窓口 C(`ItemStatus.judge` ―― スコープは確かめる
+        // 間だけ開いて閉じる。提案の「更新」は下の権限・よく使う項目の判定を通ったものだけ)。
         let recorded = await store.records.anchors(for: Array(groups.keys))
         guard isCurrent(generation) else { return }
         let bookmarks = Dictionary(uniqueKeysWithValues: groups.keys.map { ($0, recorded[$0]?.bookmarkData) })
-        let resolved = await FileIO.perform { () -> [String: String] in
-            var paths: [String: String] = [:]
+        let resolved = await FileIO.perform { () -> [String: (path: String, inTrash: Bool)] in
+            let volumes = ItemStatus.Volumes.current()
+            var paths: [String: (path: String, inTrash: Bool)] = [:]
             for (original, data) in bookmarks {
                 guard let data else { continue }
-                var isStale = false
-                if let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting], relativeTo: nil,
-                                      bookmarkDataIsStale: &isStale) {
-                    paths[original] = PlaceKey.spelling(of: url.path)
+                switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes) {
+                case .present(let url): paths[original] = (PlaceKey.spelling(of: url.path), false)
+                case .inTrash(let url): paths[original] = (PlaceKey.spelling(of: url.path), true)
+                default: break
                 }
             }
             return paths
@@ -627,10 +629,10 @@ final class AutoRenameService: ObservableObject {
         let mounts = MountTable.current()
         var suggestions: [MoveSuggestion] = []
         for (original, group) in groups.sorted(by: { $0.key < $1.key }) {
-            let found = resolved[original]
+            let found = resolved[original]?.path
             let status: MoveSuggestion.Status
             if let found {
-                if found.contains("/.Trash/") || found.contains("/.Trashes/") || found.hasSuffix("/.Trash") {
+                if resolved[original]?.inTrash == true {
                     status = .inTrash
                 } else if mounts.isRemote(URL(fileURLWithPath: found, isDirectory: false)) {
                     status = .networkVolume
