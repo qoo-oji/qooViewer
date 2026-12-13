@@ -94,7 +94,6 @@ s:9qooViewer14FileCopyEngineO|qooViewer/Services/FileOperations/FileCopyEngine.s
 s:9qooViewer14FinderTagStoreO|qooViewer/Services/FileBrowser/FinderTagStore.swift|attr,path,query,xattr	任意	F-browser|FinderTagStore|FinderTagStore.swift
 s:9qooViewer14MediaContainerO|qooViewer/Services/FileBrowserThumbnails/MediaContainerSniffer.swift|path	パスの値	F-browser|MediaContainer|MediaContainerSniffer.swift
 s:9qooViewer14PageFileAccessO|qooViewer/Services/FinderReveal.swift|none,path	パスの値	F-browser|PageFileAccess|FinderReveal.swift
-s:9qooViewer15AutoRenameStoreC|qooViewer/ViewModels/AutoRenameStore.swift|path	パスの値	F-autorename|AutoRenameStore|AutoRenameStore.swift
 s:9qooViewer15BookOpenRequestV|qooViewer/Services/BookOpenRequest.swift|path	パスの値	F-app|BookOpenRequest|BookOpenRequest.swift
 s:9qooViewer15BookSourceFactsV|qooViewer/Services/BookSourceFacts.swift|attr,ident	本	B-identity|BookSourceFacts|BookSourceFacts.swift
 s:9qooViewer15BookThumbnailerO|qooViewer/Services/FileBrowserThumbnails/BookThumbnailer.swift|attr,list,path	任意;本	F-browser|BookThumbnailer|BookThumbnailer.swift
@@ -341,3 +340,5 @@ s:9qooViewer21HomeInspectorBookViewV|qooViewer/Views/Welcome/Inspector/HomeInspe
 s:9qooViewer21TemporaryCopyRegistryC|qooViewer/Services/TemporaryCopyRegistry.swift|delete,none	アプリ:一時の写し(一時)	B-fileops|TemporaryCopyRegistry|TemporaryCopyRegistry.swift
 s:9qooViewer24FileBrowserTreeWatchPlanV|qooViewer/Models/FileBrowserTreeWatchPlan.swift|path	パスの値	F-browser|FileBrowserTreeWatchPlan|FileBrowserTreeWatchPlan.swift
 s:9qooViewer9ItemFactsV|qooViewer/Services/Identity/ItemFacts.swift|attr,link,none,path,query	任意	B-identity|ItemFacts|ItemFacts.swift
+s:9qooViewer11ItemRecordsV|qooViewer/Services/Identity/ItemRecords.swift|path	パスの値	B-identity|ItemRecords|ItemRecords.swift
+s:9qooViewer15AutoRenameStoreC|qooViewer/ViewModels/AutoRenameStore.swift|attr,ident,none,path	設定フォルダ;任意	F-autorename|AutoRenameStore|AutoRenameStore.swift
