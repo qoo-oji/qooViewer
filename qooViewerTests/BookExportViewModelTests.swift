@@ -221,8 +221,7 @@ struct BookExportViewModelTests {
         let book = env.book("book")
         let row = env.row(for: book)
         // ビューアの r キーでの切り替えは、上書きの無い本では BookReadingState にだけ残る(2026-09-26 まで無視されていた)。
-        env.library.context.insert(
-            BookReadingState(bookID: book.id, displayMode: .single, readingDirection: .leftToRight))
+        env.library.records.insert(ReadingStateRow(bookID: book.id, displayMode: .single, readingDirection: .leftToRight))
 
         let prepared = await viewModel.prepare(row: row, book: book, displayState: nil)
         #expect(prepared.readingDirection == .leftToRight)

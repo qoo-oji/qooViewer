@@ -22,13 +22,13 @@ struct LibraryBackupTests {
     func readingStatesRoundTrip() async throws {
         let source = try InMemoryLibrary(label: "backup-src")
         defer { source.close() }
-        let state = BookReadingState(bookID: "/tmp/book.cbz", lastPageIndex: 12, lastPageKey: "012.png")
+        var state = ReadingStateRow(bookID: "/tmp/book.cbz", lastPageIndex: 12, lastPageKey: "012.png")
         state.displayModeRaw = DisplayMode.single.rawValue
         state.readingDirectionRaw = ReadingDirection.leftToRight.rawValue
         state.scalingModeRaw = ScalingMode.fitWidth.rawValue
         state.isAtLastPage = true
         state.recordedPageCount = 40
-        source.context.insert(state)
+        source.records.insert(state)
         try source.context.save()
 
         let (file, _) = await source.buildExportFile(.everything)
@@ -56,7 +56,7 @@ struct LibraryBackupTests {
     func readingStatePolicies() async throws {
         let source = try InMemoryLibrary(label: "backup-src")
         defer { source.close() }
-        source.context.insert(BookReadingState(bookID: "/tmp/book.cbz", lastPageIndex: 30))
+        source.records.insert(ReadingStateRow(bookID: "/tmp/book.cbz", lastPageIndex: 30))
         try source.context.save()
         let (file, _) = await source.buildExportFile(.everything)
 
@@ -64,7 +64,7 @@ struct LibraryBackupTests {
                                    (.overwrite, 30)] {
             let target = try InMemoryLibrary(label: "backup-dst")
             defer { target.close() }
-            target.context.insert(BookReadingState(bookID: "/tmp/book.cbz", lastPageIndex: 5))
+            target.records.insert(ReadingStateRow(bookID: "/tmp/book.cbz", lastPageIndex: 5))
             try target.context.save()
 
             await target.apply(file, policies: .all(policy))

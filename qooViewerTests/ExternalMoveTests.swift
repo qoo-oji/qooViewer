@@ -12,7 +12,7 @@ struct ExternalMoveTests {
     private func makeRelocator(_ library: InMemoryLibrary) -> BookRecordRelocator {
         BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context
+            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context, records: library.records
         )
     }
 
@@ -321,12 +321,12 @@ struct ExternalMoveTests {
     func readingStatesFollow() throws {
         let library = try InMemoryLibrary(label: "outside-move-reading")
         defer { library.close() }
-        library.context.insert(BookReadingState(bookID: "/x/old.cbz", lastPageIndex: 5))
-        library.context.insert(BookReadingState(bookID: "/x/a.cbz"))
-        library.context.insert(BookReadingState(bookID: "/x/b.cbz"))
+        library.records.insert(ReadingStateRow(bookID: "/x/old.cbz", lastPageIndex: 5))
+        library.records.insert(ReadingStateRow(bookID: "/x/a.cbz"))
+        library.records.insert(ReadingStateRow(bookID: "/x/b.cbz"))
         try library.context.save()
 
-        BookRecordRelocator.relocateReadingStates(["/x/old.cbz": "/x/new.cbz", "/x/a.cbz": "/x/b.cbz"], in: library.context)
+        library.records.rekeyBooks(["/x/old.cbz": "/x/new.cbz", "/x/a.cbz": "/x/b.cbz"], in: [ReadingStateRow.self])
 
         let states = try library.context.fetch(FetchDescriptor<BookReadingState>())
         #expect(Set(states.map(\.bookID)) == ["/x/new.cbz", "/x/a.cbz", "/x/b.cbz"])
@@ -370,7 +370,7 @@ struct ExternalMoveTests {
         try Data("a".utf8).write(to: still)
         registerLocked(old, in: library)
         registerLocked(still, in: library)
-        library.context.insert(BookReadingState(bookID: temporary.file("no-bookmark.cbz").path))
+        library.records.insert(ReadingStateRow(bookID: temporary.file("no-bookmark.cbz").path))
         try library.context.save()
         let new = temporary.file("after.cbz")
         try FileManager.default.moveItem(at: old, to: new)
@@ -378,7 +378,7 @@ struct ExternalMoveTests {
         let moved = await ExternalMoveSweeper.movedBooks(
             collectionStore: library.collections, bookmarkStore: library.bookmarks,
             layoutStore: library.layouts, metadataStore: library.metadata,
-            folderAccess: FolderAccessStore(defaults: suite.defaults), modelContext: library.context,
+            folderAccess: FolderAccessStore(defaults: suite.defaults), records: library.records,
             skipsCollectionBooks: true)
 
         #expect(moved.map(\.from.path) == [old.path])

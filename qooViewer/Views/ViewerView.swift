@@ -31,8 +31,7 @@ struct ViewerView: View {
     /// (環境設定「レイアウト」の「履歴: 削除」)。
     private var recentFilesStore: RecentFilesStore { UnobservedStores.required(unobservedStores.recentFiles) }
     /// 同じく後始末で、書き出した本の読書位置以外の保存データを消すために使う。
-    /// 読書位置(BookReadingState)だけはViewerViewModelが行(readingState)を握っているため、
-    /// ここからは触らずviewModel.discardReadingState()に任せる。
+    /// 読書位置(BookReadingState)はviewModel.discardReadingState()に任せる(以後そのビューアが書かないように)。
     @Environment(\.modelContext) private var modelContext
     @FocusState private var isFocused: Bool
     /// このViewerViewインスタンス自身を表す使い捨てのトークン。同じウインドウ内で本を
@@ -273,7 +272,7 @@ struct ViewerView: View {
     /// - Parameter initialEdge: 開いた直後に着地させたい端(ViewerViewModel.init参照)。
     ///   initialPageIDと同じ理由でinitで受け取る。
     init(
-        book: MangaBook, modelContext: ModelContext, preferences: AppPreferences,
+        book: MangaBook, modelContext: ModelContext, records: Records, preferences: AppPreferences,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, skipsPersistence: Bool = false,
         initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil,
         preparedModel: ViewerViewModel? = nil,
@@ -284,7 +283,7 @@ struct ViewerView: View {
         // 無くすため。ViewerHandoff の型コメント)。渡されたら、ほかのビューモデル用の引数は使わない。
         _viewModel = StateObject(
             wrappedValue: preparedModel ?? ViewerViewModel(
-                book: book, modelContext: modelContext, preferences: preferences,
+                book: book, modelContext: modelContext, records: records, preferences: preferences,
                 layoutStore: layoutStore, metadataStore: metadataStore,
                 skipsPersistence: skipsPersistence, initialPageID: initialPageID,
                 initialEdge: initialEdge
@@ -1151,9 +1150,8 @@ struct ViewerView: View {
             BookDataDeletion.deleteAfterExport(
                 forBookID: book.id, bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore
             )
-            // 読書位置(BookReadingState)の行はViewerViewModelが握っているため、ここで
-            // modelContextから直接消してはいけない(消した行へページ送りのたびに書き込もうと
-            // してしまう)。ViewerViewModel.discardReadingState()参照。
+            // 読書位置(BookReadingState)の行はビューアに消させる(以後そのビューアが書かないように。
+            // ViewerViewModel.discardReadingState()参照)。
             viewModel.discardReadingState()
         }
 

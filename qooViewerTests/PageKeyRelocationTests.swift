@@ -64,9 +64,9 @@ struct PageKeyRelocationTests {
         #expect(library.bookmarks.addBookmark(
             bookID: book.id, pageIndex: 2, pageKey: third, name: "p3", fileNodeIdentifier: FileNodeIdentifier.current(for: book.sourceURL)
         ))
-        let state = BookReadingState(bookID: book.id)
+        var state = ReadingStateRow(bookID: book.id)
         state.lastPageKey = second
-        library.context.insert(state)
+        library.records.insert(state)
         try library.context.save()
     }
 
@@ -100,7 +100,7 @@ struct PageKeyRelocationTests {
 
         let relocator = BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context
+            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context, records: library.records
         )
         let moved = temporary.file("book-b")
         try FileManager.default.moveItem(at: original, to: moved)

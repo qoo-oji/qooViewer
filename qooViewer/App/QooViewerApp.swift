@@ -705,6 +705,8 @@ struct QooViewerApp: App {
             .environment(\.collectionAdding, collectionAddingContext)
             // 描画では読まないストアを購読せずに渡す(UnobservedStores。2026-10-05 の効率の監査 B9)。
             .environment(\.unobservedStores, unobservedStores)
+            // 保存データの行の窓口(2026-12-14 の段 1。読書位置)。`.modelContainer` と同じく、行を読み書きする画面へ届ける。
+            .environment(\.records, stores.records)
     }
 
     /// 購読せずに渡すストア(UnobservedStores)。
@@ -1843,6 +1845,7 @@ struct QooViewerApp: App {
                 // 「一般」▸「アップデート」が、アップデーターが動いているか(Debug では動かない)で淡色を決める。
                 .environmentObject(stores.appUpdater)
                 .modelContainer(QooViewerApp.modelContainer)
+                .environment(\.records, stores.records)
                 .environment(\.locale, locale)
         }
         // 環境設定ウインドウを初めて開いたときの大きさ。
@@ -1934,6 +1937,7 @@ struct QooViewerApp: App {
                 .environmentObject(stores.homeMenuDirectory)
                 .environment(\.collectionAdding, collectionAddingContext)
                 .modelContainer(QooViewerApp.modelContainer)
+                .environment(\.records, stores.records)
                 .environment(\.locale, locale)
         }
         .restorationBehavior(.disabled)
@@ -2040,6 +2044,7 @@ struct QooViewerApp: App {
                 // 読書位置(BookReadingState)を読む(2026-09-23 の 3 回目の監査の高 2)。これが無いと `@Environment(\.modelContext)` は
                 // 実体の無いメモリ内のコンテキストで、取得は黙って 0 件になり、書き出しから読書位置が消えていた。
                 .modelContext(QooViewerApp.modelContainer.mainContext)
+                .environment(\.records, stores.records)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2063,6 +2068,7 @@ struct QooViewerApp: App {
                 .environment(\.locale, locale)
                 // 読書位置(BookReadingState)を書く(高 2。書き出しのウインドウと同じ)。無いと、取り込んだと報告して何も残さなかった。
                 .modelContext(QooViewerApp.modelContainer.mainContext)
+                .environment(\.records, stores.records)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2098,6 +2104,7 @@ struct QooViewerApp: App {
                 .environmentObject(preferences.appearance)
                 .environment(\.locale, locale)
                 .modelContext(QooViewerApp.modelContainer.mainContext)
+                .environment(\.records, stores.records)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2114,6 +2121,7 @@ struct QooViewerApp: App {
                 .environmentObject(collectionStore)
                 .environmentObject(folderAccess)
                 .modelContainer(QooViewerApp.modelContainer)
+                .environment(\.records, stores.records)
                 .environment(\.locale, locale)
         }
         .restorationBehavior(.disabled)

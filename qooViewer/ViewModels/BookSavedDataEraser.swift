@@ -239,7 +239,7 @@ struct BookSavedDataEraser {
     let bookmarkStore: BookmarkStore
     let layoutStore: LayoutStore
     let metadataStore: BookMetadataStore
-    let modelContext: ModelContext
+    let records: Records
     /// 消す本のページ一覧を一緒に消すキャッシュ。既定はアプリのもの、テストの中では nil(共有のキャッシュに触らない)。
     /// 消えることを確かめるテストは一時フォルダのもの(BookDiskCaches(directory:))を渡す。
     var pageListCache: BookPageListCache? = Self.defaultPageListCache
@@ -259,38 +259,12 @@ struct BookSavedDataEraser {
             layoutStore.deleteLayoutRow(forBookID: bookID)
             metadataStore.delete(forBookID: bookID)
         }
-        // 読書履歴だけは、本ごとではなく最後にまとめて消す(deleteReadingStates 参照)。
-        deleteReadingStates(forBookIDs: Set(bookIDs))
+        // 読書履歴は窓口でまとめて消す(2026-12-14 の段 1。以前は全件フェッチ・削除・保存の後に「消した」の知らせを送り、
+        // その本を開いているビューアが書くのをやめていた。窓口は消えた行への書き込みを何もしない)。
+        records.eraseBooks(Set(bookIDs), in: [ReadingStateRow.self])
         // ページ一覧のキャッシュ(本のパスとページ名を持つ)も消す(2026-09-22 の監査)。テストの中では共有のキャッシュに触らない
         // (`pageListCache` の既定)。
         guard let pageListCache else { return nil }
         return Task { await pageListCache.remove(forBookIDs: bookIDs) }
-    }
-
-    /// 読書履歴の削除。BookReadingStateは専用のストアクラスを持たず(ViewerViewModelが直接
-    /// ModelContextを操作している)、ここでも同じくModelContext経由で削除する。
-    ///
-    /// #Predicateによる絞り込みフェッチは使わず、全件フェッチしてSwift側で選別する
-    /// (LayoutStore.bookLayoutSettings(forBookID:)のコメントと同じ理由: 絞り込みフェッチが
-    /// 誤って0件を返す事象を踏んでいるため、このプロジェクトでは一貫して避けている)。
-    ///
-    /// 全件フェッチが必要という制約があるからこそ、本1冊ごとではなく**まとめて**受け取る
-    /// (1冊ごとに呼ぶと、N冊消すと全件フェッチとsave()がN回ずつ走る)。
-    private func deleteReadingStates(forBookIDs bookIDs: Set<String>) {
-        guard !bookIDs.isEmpty else { return }
-        let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        let matched = states.filter { bookIDs.contains($0.bookID) }
-        guard !matched.isEmpty else { return }
-        for state in matched {
-            modelContext.delete(state)
-        }
-        try? modelContext.save()
-        // 消した本を今開いているウインドウがあれば、そのViewerViewModelは削除済みの行を
-        // 握ったまま(同じModelContextなので同じオブジェクト)。以後そこへ書かせない
-        // (Notification.Name.bookReadingStatesDidDeleteのコメント参照。監査で指摘)。
-        NotificationCenter.default.post(
-            name: .bookReadingStatesDidDelete, object: nil,
-            userInfo: [BookReadingStateDeletionNotification.bookIDsUserInfoKey: Set(matched.map(\.bookID))]
-        )
     }
 }

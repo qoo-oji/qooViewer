@@ -49,7 +49,7 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 ## 合意する段
 
 - 段: 1 行の窓口の骨組みを作り、読書位置を移す
-- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/BookReadingState.swift, qooViewer/App/QooViewerApp.swift, qooViewer/App/AppStores.swift, qooViewer/Services/LibraryDataPruner.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/ViewModels/AppState.swift, qooViewer/ViewModels/BookRecordRelocator.swift, qooViewer/ViewModels/BookSavedDataEraser.swift, qooViewer/ViewModels/ExternalMoveSweeper.swift, qooViewer/ViewModels/KnownBooks.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/ViewModels/LibraryCleanupViewModel.swift, qooViewer/ViewModels/NonBookFolderSweeper.swift, qooViewer/ViewModels/SmartLibraryCatalog.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/Views/ContentView.swift, qooViewer/Views/ViewerView.swift, qooViewer/Views/SecretFolderSettingsView.swift, qooViewer/Views/ShelfCoverImportWindow.swift, qooViewer/Views/LibraryImportWindow.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md
+- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/BookReadingState.swift, qooViewer/App/QooViewerApp.swift, qooViewer/App/AppStores.swift, qooViewer/Services/LibraryDataPruner.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/ViewModels/AppState.swift, qooViewer/ViewModels/BookRecordRelocator.swift, qooViewer/ViewModels/BookSavedDataEraser.swift, qooViewer/ViewModels/ExternalMoveSweeper.swift, qooViewer/ViewModels/KnownBooks.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/ViewModels/LibraryCleanupViewModel.swift, qooViewer/ViewModels/NonBookFolderSweeper.swift, qooViewer/ViewModels/SmartLibraryCatalog.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/Views/ContentView.swift, qooViewer/Views/ViewerView.swift, qooViewer/Views/SecretFolderSettingsView.swift, qooViewer/Views/ShelfCoverImportWindow.swift, qooViewer/Views/LibraryImportWindow.swift, qooViewer/Views/LibraryExportWindow.swift, qooViewer/Views/LibraryCleanupWindow.swift, qooViewer/ViewModels/BookDataDeletion.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md
 - Bash: 許す
 
 ## 段の一覧
@@ -251,6 +251,11 @@ NonBookFolderSweeper・SecretFolderSettingsView・ShelfCoverImportWindow・Libra
 - 渡すために触る 9 ファイル: App/AppStores・ViewModels/AppState・ViewModels/ExternalMoveSweeper・ViewModels/LibraryCleanupViewModel・
   ViewModels/NonBookFolderSweeper・Views/ViewerView・Views/SecretFolderSettingsView・Views/ShelfCoverImportWindow・Views/LibraryImportWindow
   (ContentView は上の 10 に含む)。
+- 実装を始めてから見つけた 3 ファイル(2026-12-14 追加): Views/LibraryExportWindow(`BackupStores` を作る 2 か所目)・
+  Views/LibraryCleanupWindow(`LibraryCleanupViewModel` を作る所。引数が 1 つ増えるので 1 段上の呼び出し元も変わる)・
+  ViewModels/BookDataDeletion(「ここで消すと消した行へ書き込もうとする」の説明が窓口では成り立たなくなるのでコメントだけ)。
+  漏れた理由: A1 の `git grep` は型を作る所を `BackupStores(` で引いたのに書き出し側を写し忘れた(手の漏れ)、
+  引数の増える型の 1 段上の作る所を引かなかった(方法の漏れ)。残りは実装の後のビルドが数える。
 - テスト: 段 P の 14 ファイルと、作る所を直す FeatureTogglePersistenceTests・StorePersistenceTests・MetadataGeneratorTests・
   SmartLibraryTagsTests・SmartLibraryTests・DiskCacheInjectionTests・LibraryFeatureToggleTests・MetadataEditorModelTests・
   Support/InMemoryLibrary・Support/AppStoresHarness(A1: `git grep` の呼び出し元。実装の後のビルドが残りを数える)。

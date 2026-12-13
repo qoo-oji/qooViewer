@@ -23,11 +23,11 @@ enum ExternalMoveSweeper {
     static func movedBooks(
         collectionStore: CollectionStore, bookmarkStore: BookmarkStore,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, folderAccess: FolderAccessStore,
-        modelContext: ModelContext, skipsCollectionBooks: Bool
+        records: Records, skipsCollectionBooks: Bool
     ) async -> [FileSystemChange.Relocation] {
         var known = KnownBooks.collect(from: KnownBooks.Sources(
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, modelContext: modelContext))
+            collectionStore: collectionStore, records: records))
         if skipsCollectionBooks { known.subtract(collectionStore.allRegisteredBookIDs()) }
         // StackNest の参照ファイルの本は見ない(2026-10-18 のレビュー): StackNest が開くたびに書き直し、期限が切れると消すファイルで、
         // 動いた本を探す意味が無い(書き直しは新しいファイルになるので、ブックマークはパスへ落ちて同じ場所を指す)。起動のたびに

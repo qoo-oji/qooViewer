@@ -1039,6 +1039,10 @@ final class AppState: ObservableObject {
     /// 他のストアと同じくweakにしか保持しない。(QooViewerAppのonAppearで設定される)
     weak var metadataStore: BookMetadataStore?
 
+    /// 保存データの行の窓口(読書位置。2026-12-14 の段 1)。開いた本がアプリの外で移っていたら、読書位置も付け替える
+    /// (open の中)。他のストアと同じくweakにしか保持しない。(ContentView の connectWindowState で設定される)
+    weak var records: Records?
+
     /// コレクション(ライブラリ → コレクション → 本)の管理。他のストアと同じく、
     /// open(url:)で本を開くたびにreconcileBookIDIfMoved(ファイルノード識別子による自動追従)と
     /// 識別子の補完を行うために参照する。weakにしか保持しない。
@@ -1671,8 +1675,9 @@ final class AppState: ObservableObject {
                             self.bookmarkStore?.applyBookRelocation(plan)
                             self.metadataStore?.applyBookRelocation(plan)
                             self.collectionStore?.applyBookRelocation(plan)
+                            // 読書位置は窓口が付け替える(移った先に行があれば付け替えない。BookRecordRelocator と同じ)。
+                            self.records?.rekeyBooks([oldBookID: book.id], in: [ReadingStateRow.self])
                             if let context = self.metadataStore?.modelContext {
-                                BookRecordRelocator.relocateReadingStates([oldBookID: book.id], in: context)
                                 // 記録(窓口 C)も同じ先へ。
                                 ItemRecords(modelContext: context).rekey(plan.bookIDs)
                             }

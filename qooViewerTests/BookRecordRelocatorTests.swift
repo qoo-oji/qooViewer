@@ -15,7 +15,7 @@ struct BookRecordRelocatorTests {
     private func makeRelocator(_ library: InMemoryLibrary) -> BookRecordRelocator {
         BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context
+            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context, records: library.records
         )
     }
 
@@ -28,7 +28,7 @@ struct BookRecordRelocatorTests {
             bookID: book.path, pageIndex: 0, name: "p1", fileNodeIdentifier: FileNodeIdentifier.current(for: book)
         ))
         _ = library.metadata.upsert(bookID: book.path, author: "A", title: "T", series: "", seriesIndex: "", anchors: .probe(book))
-        library.context.insert(BookReadingState(bookID: book.path))
+        library.records.insert(ReadingStateRow(bookID: book.path))
         try library.context.save()
         return collection
     }
@@ -106,7 +106,7 @@ struct BookRecordRelocatorTests {
         try makeBookFolder(at: to)
         #expect(library.bookmarks.addBookmark(bookID: from.path, pageIndex: 0, name: "moved"))
         #expect(library.bookmarks.addBookmark(bookID: to.path, pageIndex: 0, name: "replaced"))
-        library.context.insert(BookReadingState(bookID: to.path, lastPageIndex: 9))
+        library.records.insert(ReadingStateRow(bookID: to.path, lastPageIndex: 9))
         try library.context.save()
 
         await makeRelocator(library).apply(FileSystemChange(relocations: [.init(from: from, to: to)], replaced: [to])).value
@@ -127,7 +127,7 @@ struct BookRecordRelocatorTests {
         try makeBookFolder(at: to)
         #expect(library.bookmarks.addBookmark(bookID: from.path, pageIndex: 0, name: "moved"))
         #expect(library.bookmarks.addBookmark(bookID: to.path, pageIndex: 0, name: "replaced"))
-        library.context.insert(BookReadingState(bookID: to.path, lastPageIndex: 9))
+        library.records.insert(ReadingStateRow(bookID: to.path, lastPageIndex: 9))
         try library.context.save()
         let relocator = makeRelocator(library)
 

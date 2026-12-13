@@ -1,0 +1,182 @@
+import Foundation
+import SwiftData
+import Testing
+
+@testable import qooViewer
+
+/// 保存データの行の窓口(`Records`。2026-12-14、DB 操作の共通部品化の段 1 ―― docs/plans/db-commonization-plan-2026-12-14.md
+/// 「確かめる項目(段 1)」)。窓口の公開の口はどれもここから呼ぶ。
+///
+/// 開き直しを通すものはディスク上の使い捨てのストア(`DisposableStore`)で、窓口とコンテナを `do { }` の中で使い切ってから開き直す。
+@MainActor
+struct RecordsTests {
+    /// 開き直した窓口(前の窓口とコンテナは呼び出し側が手放してあること)。
+    private func reopen(_ store: DisposableStore) throws -> (ModelContainer, Records) {
+        let container = try store.openCurrent()
+        return (container, Records(modelContext: container.mainContext))
+    }
+
+    @Test("書いた行は、閉じて開き直しても残る(遅らせた書き込みは flush で保存される)")
+    func writesSurviveReopening() throws {
+        let store = try DisposableStore("records-reopen")
+        do {
+            let (_, records) = try reopen(store)
+            var row = ReadingStateRow(bookID: "/books/a", lastPageIndex: 3, lastPageKey: "003.jpg",
+                                      displayMode: .single, readingDirection: .leftToRight, scalingMode: .fitWidth)
+            row.recordedPageCount = 12
+            let id = records.insert(row)
+            records.update(ReadingStateRow.self, id: id, deferred: true) {
+                $0.lastPageIndex = 7
+                $0.isAtLastPage = true
+            }
+            records.flush()
+        }
+        let (_, records) = try reopen(store)
+        let found = try #require(records.rows(ReadingStateRow.self, bookID: "/books/a").first?.row)
+        #expect(found.lastPageIndex == 7)
+        #expect(found.lastPageKey == "003.jpg")
+        #expect(found.displayMode == .single)
+        #expect(found.readingDirection == .leftToRight)
+        #expect(found.scalingMode == .fitWidth)
+        #expect(found.recordedPageCount == 12)
+        #expect(found.isAtLastPage)
+        #expect(records.all(ReadingStateRow.self).count == 1)
+    }
+
+    @Test("2 つの書き手が同じ行の別の欄を書くと、両方残る")
+    func twoWritersKeepEachOthersFields() throws {
+        let store = try DisposableStore("records-two-writers")
+        do {
+            let (_, records) = try reopen(store)
+            let id = records.insert(ReadingStateRow(bookID: "/books/a"))
+            // 片方は向きだけ、もう片方は位置だけを直す(ViewerViewModel.persistState の「このウインドウで変えた欄だけ」)。
+            records.update(ReadingStateRow.self, id: id) { $0.readingDirection = .leftToRight }
+            records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = 5 }
+        }
+        let (_, records) = try reopen(store)
+        let found = try #require(records.rows(ReadingStateRow.self, bookID: "/books/a").first?.row)
+        #expect(found.readingDirection == .leftToRight)
+        #expect(found.lastPageIndex == 5)
+    }
+
+    @Test("同じ本の行が重なっていたら、更新日の新しい行を返す(重なった行は消さない)")
+    func newestOfOverlappingRowsWins() throws {
+        let library = try InMemoryLibrary(label: "records-overlap")
+        defer { library.close() }
+        var older = ReadingStateRow(bookID: "/books/a", lastPageIndex: 1)
+        older.updatedAt = Date(timeIntervalSince1970: 100)
+        var newer = ReadingStateRow(bookID: "/books/a", lastPageIndex: 2)
+        newer.updatedAt = Date(timeIntervalSince1970: 200)
+        // 古い行を先に作る・後に作るのどちらでも、新しい行が勝つ。
+        library.records.insert(newer)
+        library.records.insert(older)
+        #expect(library.records.rows(ReadingStateRow.self, bookID: "/books/a").map(\.row.lastPageIndex) == [2])
+        #expect(library.records.all(ReadingStateRow.self).count == 2)
+        // 同じ日時なら先に読んだ(作った)行。
+        var tieA = ReadingStateRow(bookID: "/books/b", lastPageIndex: 10)
+        tieA.updatedAt = Date(timeIntervalSince1970: 300)
+        var tieB = tieA
+        tieB.lastPageIndex = 11
+        library.records.insert(tieA)
+        library.records.insert(tieB)
+        #expect(library.records.rows(ReadingStateRow.self, bookID: "/books/b").map(\.row.lastPageIndex) == [10])
+    }
+
+    @Test("消した行への update は何もしない(id の行が無ければ row は nil)")
+    func updateAfterDeleteDoesNothing() throws {
+        let library = try InMemoryLibrary(label: "records-deleted")
+        defer { library.close() }
+        let id = library.records.insert(ReadingStateRow(bookID: "/books/a"))
+        library.records.delete([id])
+        library.records.update(ReadingStateRow.self, id: id, deferred: true) { $0.lastPageIndex = 9 }
+        library.records.flush()
+        #expect(library.records.row(ReadingStateRow.self, id: id) == nil)
+        #expect(library.records.all(ReadingStateRow.self).isEmpty)
+        #expect(try library.context.fetch(FetchDescriptor<BookReadingState>()).isEmpty)
+        // 同じ本の行を作り直しても、古い id は新しい行を指さない。
+        let again = library.records.insert(ReadingStateRow(bookID: "/books/a"))
+        library.records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = 9 }
+        #expect(library.records.row(ReadingStateRow.self, id: again)?.lastPageIndex == 0)
+    }
+
+    @Test("rekeyBooks はページの鍵も付け替え、移った先に行があれば動かさず、更新日を進めない")
+    func rekeyFollowsPlanRules() throws {
+        let library = try InMemoryLibrary(label: "records-rekey")
+        defer { library.close() }
+        var folderBook = ReadingStateRow(bookID: "/x/old", lastPageIndex: 2, lastPageKey: "/x/old/003.jpg")
+        folderBook.updatedAt = Date(timeIntervalSince1970: 100)
+        library.records.insert(folderBook)
+        library.records.insert(ReadingStateRow(bookID: "/x/a.cbz", lastPageIndex: 4))
+        library.records.insert(ReadingStateRow(bookID: "/x/b.cbz", lastPageIndex: 6))
+
+        library.records.rekeyBooks(["/x/old": "/y/new", "/x/a.cbz": "/x/b.cbz"], in: [ReadingStateRow.self])
+
+        let moved = try #require(library.records.rows(ReadingStateRow.self, bookID: "/y/new").first?.row)
+        #expect(moved.lastPageKey == "/y/new/003.jpg")
+        #expect(moved.updatedAt == Date(timeIntervalSince1970: 100))
+        #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/old").isEmpty)
+        // 移った先(b)に行があったので a は動かない。
+        #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/a.cbz").first?.row.lastPageIndex == 4)
+        #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/b.cbz").first?.row.lastPageIndex == 6)
+        // モデルにも書いてある。
+        let stored = try library.context.fetch(FetchDescriptor<BookReadingState>())
+        #expect(Set(stored.map(\.bookID)) == ["/y/new", "/x/a.cbz", "/x/b.cbz"])
+    }
+
+    @Test("eraseBooks はその本の行を(重なった行も)すべて消す")
+    func eraseBooksRemovesAllRowsOfThoseBooks() throws {
+        let library = try InMemoryLibrary(label: "records-erase")
+        defer { library.close() }
+        library.records.insert(ReadingStateRow(bookID: "/books/a"))
+        library.records.insert(ReadingStateRow(bookID: "/books/a"))
+        library.records.insert(ReadingStateRow(bookID: "/books/b"))
+        library.records.eraseBooks(["/books/a"], in: [ReadingStateRow.self])
+        #expect(library.records.all(ReadingStateRow.self).map(\.row.bookID) == ["/books/b"])
+        #expect(try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) == ["/books/b"])
+    }
+
+    @Test("知らない生の値(新しい版の読み方向など)は、読み書きで落ちない")
+    func unknownRawValuesSurvive() throws {
+        let store = try DisposableStore("records-raw")
+        do {
+            let (_, records) = try reopen(store)
+            var row = ReadingStateRow(bookID: "/books/a")
+            row.readingDirectionRaw = "futureDirection"
+            row.displayModeRaw = "futureMode"
+            let id = records.insert(row)
+            // ほかの欄を直しても、知らない値はそのまま。
+            records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = 3 }
+            #expect(records.row(ReadingStateRow.self, id: id)?.readingDirection == .rightToLeft)   // 読むところで既定へ落とす
+        }
+        let (_, records) = try reopen(store)
+        let found = try #require(records.rows(ReadingStateRow.self, bookID: "/books/a").first?.row)
+        #expect(found.readingDirectionRaw == "futureDirection")
+        #expect(found.displayModeRaw == "futureMode")
+        #expect(found.lastPageIndex == 3)
+    }
+
+    @Test("窓口が表を読む前にストアにあった行も読む(写しは最初に使うときに全件を 1 度だけ読む)")
+    func readsRowsAlreadyInTheStore() throws {
+        let store = try DisposableStore("records-preexisting")
+        do {
+            let container = try store.openCurrent()
+            container.mainContext.insert(BookReadingState(bookID: "/books/a", lastPageIndex: 4))
+            try container.mainContext.save()
+        }
+        let (_, records) = try reopen(store)
+        #expect(records.rows(ReadingStateRow.self, bookID: "/books/a").first?.row.lastPageIndex == 4)
+    }
+
+    @Test("シークレットウインドウで初めて開いた本は、読書位置の行を作らない")
+    func privateWindowCreatesNoRow() async throws {
+        let harness = try ViewerHarness()
+        defer { harness.close() }
+        let book = try await harness.makeBook(pageCount: 4)
+        let viewer = await harness.open(book, skipsPersistence: true)
+        viewer.jump(toPageIndex: 2)
+        await viewer.settle()
+        viewer.flushPendingSave()
+        #expect(harness.library.records.all(ReadingStateRow.self).isEmpty)
+        #expect(harness.readingState(for: book) == nil)
+    }
+}

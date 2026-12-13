@@ -29,6 +29,9 @@ import SwiftData
 final class InMemoryLibrary {
     let container: ModelContainer
     let context: ModelContext
+    /// 保存データの行の窓口(読書位置。アプリの `AppStores.records` にあたる、このライブラリの 1 つ)。読書位置の行はこれで読み書きする
+    /// (`context` へ直に入れた行は、窓口が表を読んだ後なら窓口に見えない)。
+    let records: Records
     let bookmarks: BookmarkStore
     let layouts: LayoutStore
     let metadata: BookMetadataStore
@@ -76,6 +79,7 @@ final class InMemoryLibrary {
         )
         container = try ModelContainer(for: QooViewerApp.modelSchema, configurations: [configuration])
         context = container.mainContext
+        records = Records(modelContext: context)
         bookmarks = BookmarkStore(modelContext: context)
         // コレクション表紙の元画像も SwiftData の外(ディスク上の JPEG)なので、
         // **このライブラリ専用の一時フォルダ**を渡す ―― 既定のままだと利用者の
@@ -83,7 +87,7 @@ final class InMemoryLibrary {
         coverSourcesDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).covers.\(UUID().uuidString)", isDirectory: true)
         layouts = LayoutStore(
-            modelContext: context,
+            modelContext: context, rows: records,
             coverSourceStore: CollectionCoverSourceStore(directory: coverSourcesDirectory)
         )
         metadata = BookMetadataStore(modelContext: context)
@@ -123,7 +127,7 @@ final class InMemoryLibrary {
     /// `LibraryImportExportService` の 2026-09-23 に足したカテゴリの持ち主。
     var backupStores: LibraryImportExportService.BackupStores {
         LibraryImportExportService.BackupStores(
-            modelContext: context, smartLibrary: smartLibrary, favoriteLocations: favoriteLocations,
+            records: records, smartLibrary: smartLibrary, favoriteLocations: favoriteLocations,
             autoRename: autoRename, preferences: preferences, keyBindings: keyBindings,
             defaults: backupDefaults, secretFolders: secretFolders
         )
@@ -163,7 +167,7 @@ final class InMemoryLibrary {
     var knownBookSources: KnownBooks.Sources {
         KnownBooks.Sources(
             metadataStore: metadata, bookmarkStore: bookmarks, layoutStore: layouts,
-            collectionStore: collections, modelContext: context
+            collectionStore: collections, records: records
         )
     }
 

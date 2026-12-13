@@ -17,9 +17,9 @@ struct LibraryDataPrunerTests {
     private func seed(_ library: InMemoryLibrary, count: Int) {
         let base = Date(timeIntervalSince1970: 1_000_000)
         for index in 0..<count {
-            let state = BookReadingState(bookID: "/books/book\(index)")
+            var state = ReadingStateRow(bookID: "/books/book\(index)")
             state.updatedAt = base.addingTimeInterval(TimeInterval(index))
-            library.context.insert(state)
+            library.records.insert(state)
         }
         try? library.context.save()
     }
@@ -37,9 +37,9 @@ struct LibraryDataPrunerTests {
         defer { library.close() }
         seed(library, count: 5)
 
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 5, excludedBookIDs: [])
+        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: 5, excludedBookIDs: [])
         #expect(bookIDs(library).count == 5)
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 10, excludedBookIDs: [])
+        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: 10, excludedBookIDs: [])
         #expect(bookIDs(library).count == 5)
     }
 
@@ -49,8 +49,8 @@ struct LibraryDataPrunerTests {
         defer { library.close() }
         seed(library, count: 5)
 
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 0, excludedBookIDs: [])
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: -1, excludedBookIDs: [])
+        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: 0, excludedBookIDs: [])
+        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: -1, excludedBookIDs: [])
         #expect(bookIDs(library).count == 5)
     }
 
@@ -60,7 +60,7 @@ struct LibraryDataPrunerTests {
         defer { library.close() }
         seed(library, count: 10)
 
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 6, excludedBookIDs: [])
+        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: 6, excludedBookIDs: [])
         #expect(bookIDs(library) == (4..<10).map { "/books/book\($0)" })
     }
 
@@ -72,7 +72,7 @@ struct LibraryDataPrunerTests {
 
         // 最も古い book0 と book1 が開きっぱなし。消えるのは book2〜book5。
         LibraryDataPruner.pruneIfNeeded(
-            modelContext: library.context, maxTrackedBooks: 6,
+            records: library.records, maxTrackedBooks: 6,
             excludedBookIDs: ["/books/book0", "/books/book1"]
         )
         #expect(bookIDs(library) == ["/books/book0", "/books/book1"] + (6..<10).map { "/books/book\($0)" })
@@ -87,7 +87,7 @@ struct LibraryDataPrunerTests {
         // 全部開いている ―― 削除済みのオブジェクトへ書き込ませないことを、上限より優先する。
         let allIDs = Set((0..<8).map { "/books/book\($0)" })
         LibraryDataPruner.pruneIfNeeded(
-            modelContext: library.context, maxTrackedBooks: 3, excludedBookIDs: allIDs)
+            records: library.records, maxTrackedBooks: 3, excludedBookIDs: allIDs)
         #expect(bookIDs(library).count == 8)
     }
 
@@ -102,9 +102,9 @@ struct LibraryDataPrunerTests {
 
         // 3 種類の保存データを持つ本の読書状態を、**最も古い**行として入れる
         // ―― 確実に刈り込みの対象になる位置。
-        let state = BookReadingState(bookID: book.id)
+        var state = ReadingStateRow(bookID: book.id)
         state.updatedAt = Date(timeIntervalSince1970: 1)
-        library.context.insert(state)
+        library.records.insert(state)
         seed(library, count: 5)
 
         let pageKey = try #require(book.pages.first?.sortKey)
@@ -113,7 +113,7 @@ struct LibraryDataPrunerTests {
         _ = library.metadata.upsert(
             bookID: book.id, author: "山田太郎", title: "第 1 巻", series: "", seriesIndex: "")
 
-        LibraryDataPruner.pruneIfNeeded(modelContext: library.context, maxTrackedBooks: 3, excludedBookIDs: [])
+        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: 3, excludedBookIDs: [])
 
         #expect(!bookIDs(library).contains(book.id))
         #expect(library.bookmarkRows(forBookID: book.id).count == 1)

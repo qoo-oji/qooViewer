@@ -141,6 +141,9 @@ final class AppStores: ObservableObject {
     private let dependencies: Dependencies
     /// 保存データ(SwiftData)。5 つのストアとスマートライブラリが共有する 1 つ。
     let modelContext: ModelContext
+    /// 保存データの行の窓口(2026-12-14 の段 1。今は読書位置だけ。docs/plans/db-commonization-plan-2026-12-14.md)。アプリに 1 つで、
+    /// ウインドウ・タブはこれを共有する(中のコンテキストは上の共有の 1 つ)。
+    let records: Records
 
     /// アプリ本体の入口(`Dependencies.live()`)。
     convenience init() {
@@ -181,9 +184,11 @@ final class AppStores: ObservableObject {
         favoriteLocations = FavoriteLocationStore(defaults: defaults)
         let context = dependencies.modelContext
         modelContext = context
+        let records = Records(modelContext: context)
+        self.records = records
         bookmarkStore = BookmarkStore(modelContext: context)
         layoutStore = LayoutStore(
-            modelContext: context, coverSourceStore: CollectionCoverSourceStore(directory: dependencies.coverSourceDirectory)
+            modelContext: context, rows: records, coverSourceStore: CollectionCoverSourceStore(directory: dependencies.coverSourceDirectory)
         )
         metadataStore = BookMetadataStore(modelContext: context)
         bookTitleResolver = BookTitleResolver(
@@ -265,7 +270,7 @@ final class AppStores: ObservableObject {
             metadataStore: metadataStore, rulesStore: metadataRulesStore, corpusStore: metadataCorpusStore,
             secretFolders: secretFolderStore,
             knownBooks: { [bookmarkStore, layoutStore] in
-                KnownBooks.collectWithoutFeatures(bookmarkStore: bookmarkStore, layoutStore: layoutStore, modelContext: context)
+                KnownBooks.collectWithoutFeatures(bookmarkStore: bookmarkStore, layoutStore: layoutStore, records: records)
             },
             probe: { bookIDs in
                 // 手がかりは項目ごとの記録(窓口 C)から読む(コレクションの行は読まない ―― ライブラリ機能が OFF の間の裏の仕事。CLAUDE.md)。
@@ -279,7 +284,7 @@ final class AppStores: ObservableObject {
                 return await Self.probeExistence(probes, mounts: mounts)
             })
         smartLibraryCatalog = SmartLibraryCatalog(
-            metadataStore: metadataStore, store: smartLibraryStore, rulesStore: metadataRulesStore, modelContext: context,
+            metadataStore: metadataStore, store: smartLibraryStore, rulesStore: metadataRulesStore, records: records,
             // 前回の一覧を保存して次の起動で先に出す。テストの中では保存しない(共有の状態に触らない。Dependencies.live())。
             cacheURL: dependencies.smartLibraryCatalogURL,
             corpusStore: metadataCorpusStore, generator: metadataGenerator
@@ -304,7 +309,7 @@ final class AppStores: ObservableObject {
 
         bookRecordRelocator = BookRecordRelocator(
             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, collectionStore: collectionStore, modelContext: context,
+            metadataStore: metadataStore, collectionStore: collectionStore, modelContext: context, records: records,
             coverExtractor: collectionCoverExtractor
         )
         // テストの中で走る実物のアプリでは繋がない(テストの操作で、開発機の本物の保存データとよく使う項目を書き換えない。
@@ -345,13 +350,13 @@ final class AppStores: ObservableObject {
                 let moved = await ExternalMoveSweeper.movedBooks(
                     collectionStore: self.collectionStore,
                     bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore, metadataStore: self.metadataStore,
-                    folderAccess: self.folderAccess, modelContext: context,
+                    folderAccess: self.folderAccess, records: self.records,
                     skipsCollectionBooks: self.preferences.libraryFeatureEnabled)
                 await self.receiveFoundMoves(moved).done?.value
                 await NonBookFolderSweeper.sweep(
                     collectionStore: self.collectionStore,
                     bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore, metadataStore: self.metadataStore,
-                    folderAccess: self.folderAccess, modelContext: context)
+                    folderAccess: self.folderAccess, records: self.records)
             }
             // フォルダの設定をアプリの外での移動に付いていかせる(FolderSettingBookmarks の型コメント)。戻ったとき・ボリュームを
             // 付けたときに確かめ、離れるときに控えを作る(設定を足してから Finder で名前を変えるまでの間に)。
@@ -641,7 +646,7 @@ final class AppStores: ObservableObject {
         var known = KnownBooks.collect(from: KnownBooks.Sources(
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
             collectionStore: collectionStore,
-            modelContext: modelContext
+            records: records
         ), includingMetadata: false)
         known.formUnion(metadataCorpusStore.collectionBookIDs)
         known.formUnion(metadataCorpusStore.smartLibraryBookIDs)

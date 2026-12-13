@@ -18,7 +18,7 @@ struct LibraryCleanupWindow: View {
     @EnvironmentObject private var metadataStore: BookMetadataStore
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var folderAccess: FolderAccessStore
-    @Environment(\.modelContext) private var modelContext
+    @Environment(\.records) private var records
 
     @State private var viewModel: LibraryCleanupViewModel?
 
@@ -36,7 +36,7 @@ struct LibraryCleanupWindow: View {
                             layoutStore: layoutStore,
                             metadataStore: metadataStore,
                             folderAccess: folderAccess,
-                            modelContext: modelContext
+                            records: Records.required(records)
                         )
                     }
             }

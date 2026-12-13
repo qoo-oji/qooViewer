@@ -23,8 +23,8 @@ enum BookDataDeletion {
     }
 
     /// 書き出した本の保存データの片付け(環境設定の書き出しの「保存データ」が「削除」のとき)。コレクション・
-    /// コレクション表紙は残す(設定の説明文のとおり)。読書位置は開いているビューアが行を握っているので、呼び出し側が
-    /// `ViewerViewModel.discardReadingState()` で消す(ここで消すと、消した行へページ送りのたびに書き込もうとする)。
+    /// コレクション表紙は残す(設定の説明文のとおり)。読書位置は呼び出し側が `ViewerViewModel.discardReadingState()` で消す
+    /// (以後そのビューアが書かないように。ここで消すとビューアは書き続け、窓口は消えた行への書き込みを何もしない)。
     static func deleteAfterExport(
         forBookID bookID: String, bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
         metadataStore: BookMetadataStore

@@ -22,11 +22,11 @@ enum NonBookFolderSweeper {
     static func sweep(
         collectionStore: CollectionStore, bookmarkStore: BookmarkStore,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, folderAccess: FolderAccessStore,
-        modelContext: ModelContext
+        records: Records
     ) async -> Int {
         let known = KnownBooks.collect(from: KnownBooks.Sources(
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, modelContext: modelContext))
+            collectionStore: collectionStore, records: records))
         let bookIDs = candidates(in: known)
         let probes = BookExistenceProbe.make(bookIDs: bookIDs, records: metadataStore.records, folderAccess: folderAccess)
         guard !probes.isEmpty else { return 0 }
@@ -61,7 +61,7 @@ enum NonBookFolderSweeper {
         guard !targets.isEmpty else { return 0 }
         BookSavedDataEraser(
             collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, modelContext: modelContext
+            layoutStore: layoutStore, metadataStore: metadataStore, records: records
         ).deleteAllData(forBookIDs: targets.sorted())
         return targets.count
     }

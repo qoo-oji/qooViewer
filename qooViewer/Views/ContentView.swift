@@ -31,6 +31,8 @@ struct ContentView: View {
     @EnvironmentObject private var secretFolderStore: SecretFolderStore
     @Environment(\.openSettings) private var openSettings
     @Environment(\.modelContext) private var modelContext
+    /// 保存データの行の窓口(読書位置。2026-12-14 の段 1。QooViewerApp.contentWindow が入れる)。
+    @Environment(\.records) private var records
     /// サイドパネル(ブックマークモード)の「編集」ボタンから、ブックマークの
     /// 編集ウインドウを開くために使う(sidePanelView参照)。
     @Environment(\.openWindow) private var openWindow
@@ -1163,6 +1165,7 @@ struct ContentView: View {
         appState.bookmarkStore = bookmarkStore
         appState.layoutStore = layoutStore
         appState.metadataStore = metadataStore
+        appState.records = records
         appState.collectionStore = collectionStore
         // 「同じ本を二重に開かない」判定のため
         // (AppState.open(request:reusesExistingWindow:)参照)。
@@ -1386,7 +1389,7 @@ struct ContentView: View {
                 // ビューモデルは ViewerHandoff が先に作って最初の見開きを読ませたもの(makeViewerModel)。
                 // それが揃うまでは、この分岐は前の本のまま(またはホームのまま)になる。
                 ViewerView(
-                    book: shown.book, modelContext: modelContext, preferences: preferences,
+                    book: shown.book, modelContext: modelContext, records: Records.required(records), preferences: preferences,
                     layoutStore: layoutStore, metadataStore: metadataStore,
                     preparedModel: shown.model,
                     // フルスクリーンのまま本を替えても、最初のフレームからフルスクリーンの配置で描く(ViewerView.isFullScreen)。
@@ -1473,7 +1476,7 @@ struct ContentView: View {
         // 詳細はViewerViewModel.skipsPersistence / recordingRule / MangaBook.BookOrigin参照。
         let rule = ViewerViewModel.recordingRule(bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: isPrivateWindow)
         return ViewerViewModel(
-            book: book, modelContext: modelContext, preferences: preferences,
+            book: book, modelContext: modelContext, records: Records.required(records), preferences: preferences,
             layoutStore: layoutStore, metadataStore: metadataStore,
             skipsPersistence: rule.skipsPersistence,
             writesBackToStackNest: rule.writesBackToStackNest,
@@ -1563,11 +1566,8 @@ struct ContentView: View {
         guard let probe else { return nil }
 
         let bookID = probe.url.path
-        // #Predicateでの絞り込みフェッチが、レイアウト変更直後などに0件を誤って返すことがある
-        // 不具合が実機で確認された(LayoutStore.pageOverrides(forBookID:)のコメント参照)ため、
-        // 絞り込み無しで全件取得してからSwift側でfilterする。
-        let allReadingStates = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        guard let state = allReadingStates.first(where: { $0.bookID == bookID }),
+        // 行は窓口の写しから(重なっていれば更新日の新しい行 ―― I10。以前は全件フェッチの最初の行)。
+        guard let state = Records.required(records).rows(ReadingStateRow.self, bookID: bookID).first?.row,
               let recordedModificationDate = state.recordedSourceModificationDate else {
             // 指紋の記録がまだない(初めて記録される、またはこの仕組みを導入する前の
             // データ)場合は、比較のしようがないので復元してよいものとして扱う。

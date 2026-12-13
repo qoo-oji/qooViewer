@@ -30,7 +30,7 @@ struct StorePersistenceTests {
         var storedImageName: String?
         do {
             let container = try store.openCurrent()
-            let layouts = LayoutStore(modelContext: container.mainContext, coverSourceStore: sources)
+            let layouts = LayoutStore(modelContext: container.mainContext, rows: Records(modelContext: container.mainContext), coverSourceStore: sources)
             layouts.setShelfCoverPageKey(
                 forBookID: "/books/page", anchors: nil, pageKey: "003.jpg", displayName: "003.jpg"
             )
@@ -42,7 +42,7 @@ struct StorePersistenceTests {
         let name = try #require(storedImageName)
 
         let container = try store.openCurrent()
-        let layouts = LayoutStore(modelContext: container.mainContext, coverSourceStore: sources)
+        let layouts = LayoutStore(modelContext: container.mainContext, rows: Records(modelContext: container.mainContext), coverSourceStore: sources)
         #expect(layouts.shelfCoverPageKey(forBookID: "/books/page") == "003.jpg")
         #expect(layouts.shelfCoverImageFileName(forBookID: "/books/image") == name)
         #expect(layouts.bookLayoutSettings(forBookID: "/books/image")?.coverCropAnchor == .end)
@@ -77,7 +77,7 @@ struct StorePersistenceTests {
         do {
             let container = try store.openCurrent()
             let layouts = LayoutStore(
-                modelContext: container.mainContext,
+                modelContext: container.mainContext, rows: Records(modelContext: container.mainContext),
                 coverSourceStore: CollectionCoverSourceStore(directory: store.file("CollectionCoverSources"))
             )
             let result = layouts.migrateCoverSeparation { _ in "migrated.jpg" }

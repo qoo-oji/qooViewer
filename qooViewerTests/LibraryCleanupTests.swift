@@ -36,7 +36,7 @@ struct LibraryCleanupTests {
                 collectionStore: library.collections,
                 bookmarkStore: library.bookmarks, layoutStore: library.layouts,
                 metadataStore: library.metadata, folderAccess: folderAccess,
-                modelContext: library.context
+                records: library.records
             )
         }
 
@@ -87,7 +87,7 @@ struct LibraryCleanupTests {
             bookID: env.id("metadata"), author: "a", title: "t", series: "", seriesIndex: ""
         )
         try env.addToCollection(named: "collected")
-        env.library.context.insert(BookReadingState(bookID: env.id("reading")))
+        env.library.records.insert(ReadingStateRow(bookID: env.id("reading")))
         try env.library.context.save()
 
         let viewModel = env.makeViewModel()
@@ -120,7 +120,7 @@ struct LibraryCleanupTests {
         env.library.metadata.upsert(
             bookID: bookID, author: "a", title: "t", series: "", seriesIndex: ""
         )
-        env.library.context.insert(BookReadingState(bookID: bookID))
+        env.library.records.insert(ReadingStateRow(bookID: bookID))
         try env.library.context.save()
 
         let viewModel = env.makeViewModel()

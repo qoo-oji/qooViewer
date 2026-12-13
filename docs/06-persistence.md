@@ -4,7 +4,7 @@
 
 | 何 | どこ | 担当 | 寿命・上限 |
 |---|---|---|---|
-| 読書位置(最後のページ・見開き/単ページ・読み方向・表示モード)+指紋 | SwiftData `BookReadingState` | `ViewerViewModel` が直接 | 環境設定「データを保持する本の数」(既定 500 冊)を超えたら古い順に自動削除。保存データの書き出しに入る(2026-09-23 → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ)) |
+| 読書位置(最後のページ・見開き/単ページ・読み方向・表示モード)+指紋 | SwiftData `BookReadingState` | 行の窓口 `Records`(値は `ReadingStateRow`。2026-12-14 の段 1、下の「行の窓口」) | 環境設定「データを保持する本の数」(既定 500 冊)を超えたら古い順に自動削除。保存データの書き出しに入る(2026-09-23 → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ)) |
 | ブックマーク | SwiftData `Bookmark` | `BookmarkStore` / `ViewerViewModel` | 無制限(自動削除しない) |
 | レイアウト(本全体) | SwiftData `BookLayoutSettings` | `LayoutStore` | 無制限 |
 | レイアウト(ページ単位) | SwiftData `PageLayoutOverride` | `LayoutStore` | 無制限 |
@@ -41,6 +41,20 @@
 すべての本ごとのデータの鍵は **bookID = パス文字列**です。パスが変わっても追従できるように、
 各モデルは inode 番号とデバイス番号(`FileNodeIdentifier`)も持ちます(下記)。
 
+## 行の窓口(`Records`、2026-12-14)
+
+保存データの行を読み書きする共通の口(`Services/Persistence/`。計画は docs/plans/db-commonization-plan-2026-12-14.md)。
+段 1 で移したのは読書位置(`BookReadingState`)だけで、ほかの表は段 2 以降で移す。
+
+- 機能が見るのは値の型(`ReadingStateRow`)と `Records` の口(`rows` / `all` / `row` / `insert` / `update` / `delete` /
+  `eraseBooks` / `rekeyBooks` / `flush`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
+- アプリに 1 つ(`AppStores.records`。画面は `\.records`、テストは `InMemoryLibrary.records`)。中のコンテキストは上の共有の 1 つ。
+- 写し: 表ごとに最初に使うときに全行を 1 度だけ読み、以後の読みは写しから。`#Predicate` は使わない(規約 3)。
+- 本ごとに 1 行の表で行が重なっていたら、更新日の新しい行を返す(同じなら先に読んだ行)。重なった行は消さない。
+- 書くのは変わった欄だけ(同じ行を 2 つのウインドウが別々の欄で直しても、互いの欄を書き戻さない)。`deferred` の書き込みは
+  0.4 秒まとめて保存し、`flush` で今すぐ保存する。
+- `rekeyBooks` は移った先に行があれば動かさず、フォルダの本のページの鍵も書き換え、更新日は進めない(付け替えは編集ではない)。
+
 ## SwiftData の使い方 ―― 踏んだ落とし穴と規約
 
 `QooViewerApp.modelContainer` が1つの `ModelContainer` を作り、**`mainContext` を全ストアと
@@ -73,10 +87,11 @@
    削除して作り直すか」を尋ねる `NSAlert` を出す。削除は `pendingStoreResetDefaultsKey` を立てて
    **終了時/次回起動時に**、SwiftData の実ファイル(sqlite + -wal/-shm)を `FileManager` で消す
    (開いている接続が無い時点で行うため)。
-9. **削除済みオブジェクトへ書かない。** `ViewerViewModel` は自分の本の `BookReadingState` を
-   握ったままページ送りのたびに書くので、「本ごとの保存データの削除」がその行を消したら
-   `bookReadingStatesDidDelete` を投げて以後書かせない(`readingStateDiscarded`)。
-   `LibraryDataPruner` も今開いている本(`ViewerViewModel.openBookIDs`)は消さない。
+9. **削除済みオブジェクトへ書かない。** 窓口(`Records`)へ移した表は、窓口が行を値で渡し、書き込みを行の id で受ける。
+   消えた id への書き込みは何もしないので、ほかの所が行を消しても書き手へ知らせなくてよい(2026-12-14。以前の読書位置は
+   `ViewerViewModel` が行を握ったまま書くので、消す側が `bookReadingStatesDidDelete` を投げて書かせなかった)。
+   `LibraryDataPruner` は今開いている本(`ViewerViewModel.openBookIDs`)を消さないまま(消すとそのウインドウはもう書けない)。
+   窓口へまだ移していない表は、これまでどおり消した行を握らないこと。
 10. 保存はまとめて行う。ページ送りのたびの `save()` は 400ms デバウンス(`persistState`)、
     本を閉じるときに `flushPendingSave()`。一括登録(`upsertAll`、
     `setPageLayoutStates`、`clearPageLayoutStates`)は保存と通知を1回にする(JSON 読み込みが
@@ -488,8 +503,8 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
 - **フォルダのアクセス権だけは例外**(本の記録ではなく権限そのものなので、どちらでも保存してよい)。
 - シークレットウインドウ固有: 履歴の**表示**も隠す、タイトルの「(シークレット)」表記。
   その場限りの本には適用しない。
-- 実装: `ViewerViewModel` は DB に挿入しない独立した `BookReadingState` を使い(書いても残らない)、
-  `persistState` でも `save()` を呼ばない。ファイル由来のブックマーク・メタデータは
+- 実装: `ViewerViewModel` は読書位置の行の id を持たず(`readingStateID` が nil。保存済みの値を写した `ReadingStateRow` だけ)、
+  `persistState` は何も書かない。ファイル由来のブックマーク・メタデータは
   `ephemeralBookmarks` / `ephemeralMetadata`(メモリ上)に置いて合成する。`resolveKeys` は
   `persists: false` で「あるべき番号」を返すだけにし、表示用の独立コピーへ反映する
   (共有コンテキストのマネージドオブジェクトは save せずに書き換えても自動保存される)。

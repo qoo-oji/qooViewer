@@ -15,12 +15,14 @@ final class BookRecordRelocator {
     /// ライブラリ機能が OFF の間に表紙の指定が変わった本の控え(中身はパス)を持っている。本が移ったら控えも付け替える(`apply`)。
     private weak var coverExtractor: CollectionCoverExtractor?
     private let modelContext: ModelContext
+    /// 保存データの行の窓口(読書位置。2026-12-14 の段 1)。
+    private let records: Records
     private var tail: Task<Void, Never>?
 
     init(
         bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
         metadataStore: BookMetadataStore?, collectionStore: CollectionStore?, modelContext: ModelContext,
-        coverExtractor: CollectionCoverExtractor? = nil
+        records: Records, coverExtractor: CollectionCoverExtractor? = nil
     ) {
         self.coverExtractor = coverExtractor
         self.bookmarkStore = bookmarkStore
@@ -28,6 +30,7 @@ final class BookRecordRelocator {
         self.metadataStore = metadataStore
         self.collectionStore = collectionStore
         self.modelContext = modelContext
+        self.records = records
     }
 
     /// 付け替える。返す Task は付け替えが済むまで(呼び出し側はその後で実体確認をやり直す。テストも待つ)。
@@ -79,7 +82,8 @@ final class BookRecordRelocator {
             self.layoutStore?.applyBookRelocation(plan)
             self.metadataStore?.applyBookRelocation(plan)
             self.collectionStore?.applyBookRelocation(plan)
-            self.relocateReadingStates(plan)
+            // 読書位置は窓口が付け替える(新しいパスに行が既にあれば付け替えない・フォルダの本はページの鍵も・更新日は進めない)。
+            self.records.rekeyBooks(plan.bookIDs, in: [ReadingStateRow.self])
             // 居場所の手がかりの記録(窓口 C)も同じ先へ。別ボリュームへ移した本は取り直した手がかりで置き換える。
             ItemRecords(modelContext: self.modelContext).rekey(plan.bookIDs, locators: plan.locators)
             ItemRecords(modelContext: self.modelContext).save()
@@ -110,7 +114,7 @@ final class BookRecordRelocator {
         guard !targets.isEmpty else { return }
         BookSavedDataEraser(
             collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, modelContext: modelContext
+            layoutStore: layoutStore, metadataStore: metadataStore, records: records
         ).deleteAllData(forBookIDs: targets.sorted())
     }
 
@@ -120,40 +124,7 @@ final class BookRecordRelocator {
         ids.formUnion(layoutStore?.knownBookIDs ?? [])
         ids.formUnion(metadataStore?.knownBookIDs ?? [])
         ids.formUnion(collectionStore?.knownBookIDs ?? [])
-        ids.formUnion(allReadingStates().map(\.bookID))
+        ids.formUnion(records.all(ReadingStateRow.self).map(\.row.bookID))
         return ids
-    }
-
-    /// 読書位置はストアを持たない(ViewerViewModel が本を開くときに全件から引く)ので、ここで直に付け替える。
-    /// 絞り込み無しで取ってから Swift の側で仕分ける(`#Predicate` の絞り込みが 0 件を返す不具合を避ける。ViewerViewModel のコメント)。
-    private func allReadingStates() -> [BookReadingState] {
-        (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-    }
-
-    private func relocateReadingStates(_ plan: BookRelocationPlan) {
-        Self.relocateReadingStates(plan.bookIDs, in: modelContext)
-    }
-
-    /// 読書位置を `bookIDs`(古い → 新しい)のとおり付け替える。新しいパスに読書位置が既にあれば付け替えない。
-    /// 本を開いたときの付け替え(AppState。ほかの 5 つのストアの `reconcileBookIDIfMoved` が見つけた元のパスから)も使う ――
-    /// 以前は開いたときに読書位置だけ付け替えず、アプリの外で名前を変えた本は 1 ページ目から始まり、古い読書位置が残り続けた
-    /// (2026-09-22、利用者の報告)。
-    static func relocateReadingStates(_ bookIDs: [String: String], in modelContext: ModelContext) {
-        guard !bookIDs.isEmpty else { return }
-        let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        // 実際に動かす組は、付け替えの後の姿で決める(BookRelocationPlan.moves。連なる改名・入れ替えで取り残さない)。
-        let moves = BookRelocationPlan(bookIDs: bookIDs, locators: [:], directoryBookIDs: [])
-            .moves(present: Set(states.map(\.bookID)))
-        var changed = false
-        for state in states {
-            guard let new = moves[state.bookID] else { continue }
-            // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
-            if let key = state.lastPageKey.flatMap({ PageKeyRelocation.relocated($0, fromBookID: state.bookID, toBookID: new) }) {
-                state.lastPageKey = key
-            }
-            state.bookID = new
-            changed = true
-        }
-        if changed { try? modelContext.save() }
     }
 }

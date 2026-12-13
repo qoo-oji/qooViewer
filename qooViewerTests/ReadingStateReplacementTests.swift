@@ -102,11 +102,9 @@ struct ReadingStateReplacementTests {
         let toggled = first.readingDirection
         harness.library.layouts.setPageLayoutState(for: book, pageKey: book.pages[1].sortKey, state: .excluded)
         harness.close()
-        // 1.71 の書き方: 除外を当てた後の枚数(5)。
-        let states = try harness.library.context.fetch(FetchDescriptor<BookReadingState>())
-        let row = try #require(states.first { $0.bookID == book.id })
-        row.recordedPageCount = 5
-        try harness.library.context.save()
+        // 1.71 の書き方: 除外を当てた後の枚数(5)。行は窓口を通して直す(窓口の写しの外でモデルを直しても窓口には見えない)。
+        let row = try #require(harness.library.records.rows(ReadingStateRow.self, bookID: book.id).first)
+        harness.library.records.update(ReadingStateRow.self, id: row.id) { $0.recordedPageCount = 5 }
 
         let reopened = await harness.open(try await harness.reloadBook())
         #expect(reopened.readingDirection == toggled)
@@ -135,7 +133,7 @@ struct ReadingStateReplacementTests {
 
         // ViewerHarness.open は起動時の Task を待つので、その前に切り替えるために直接作る。
         let viewer = ViewerViewModel(
-            book: book, modelContext: harness.library.context, preferences: harness.preferences,
+            book: book, modelContext: harness.library.context, records: harness.library.records, preferences: harness.preferences,
             layoutStore: harness.library.layouts, metadataStore: harness.library.metadata,
             skipsPersistence: false, usesDiskCaches: false
         )

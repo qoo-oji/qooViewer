@@ -26,7 +26,7 @@ struct LibraryImportWindow: View {
     @EnvironmentObject private var autoRenameStore: AutoRenameStore
     @EnvironmentObject private var keyBindingStore: KeyBindingStore
     @EnvironmentObject private var secretFolderStore: SecretFolderStore
-    @Environment(\.modelContext) private var modelContext
+    @Environment(\.records) private var records
     @Environment(\.dismiss) private var dismiss
 
     @State private var loadedFile: QooLibraryExportFile?
@@ -512,15 +512,15 @@ struct LibraryImportWindow: View {
         let appliedPolicies = policies
         Task {
             defer { if let workToken { RunningWorkRegistry.forCurrentProcess?.end(workToken) } }
-            // シーンが `.modelContext` を注入し忘れると、既定の空のコンテキストへ書いて何も残らない(高 2)。
-            assert(modelContext.container === QooViewerApp.modelContainer, "libraryImport のシーンに .modelContext が無い")
+            // シーンが窓口を注入し忘れたら落とす(以前は `.modelContext` の注入漏れで、既定の空のコンテキストへ書いて何も残らなかった
+            // ―― 高 2。Records.required)。
             let summary = await LibraryImportExportService.apply(
                 loadedFile, policies: appliedPolicies,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore,
                 metadataStore: metadataStore, metadataRulesStore: metadataRulesStore,
                 collectionStore: collectionStore,
                 backupStores: LibraryImportExportService.BackupStores(
-                    modelContext: modelContext, smartLibrary: smartLibraryStore,
+                    records: Records.required(records), smartLibrary: smartLibraryStore,
                     favoriteLocations: favoriteLocations, autoRename: autoRenameStore,
                     preferences: preferences, keyBindings: keyBindingStore, secretFolders: secretFolderStore
                 )

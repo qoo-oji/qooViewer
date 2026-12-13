@@ -21,7 +21,7 @@ struct LibraryExportWindow: View {
     @EnvironmentObject private var keyBindingStore: KeyBindingStore
     @EnvironmentObject private var secretFolderStore: SecretFolderStore
     /// 読書位置(`BookReadingState`)を読むための、アプリ全体で 1 つの `ModelContext`。
-    @Environment(\.modelContext) private var modelContext
+    @Environment(\.records) private var records
     @Environment(\.dismiss) private var dismiss
 
     @State private var includeBookmarks = true
@@ -203,10 +203,10 @@ struct LibraryExportWindow: View {
 
     /// 本ごとのデータ以外の持ち主(2026-09-23 に足した 4 カテゴリが使う)。
     private var backupStores: LibraryImportExportService.BackupStores {
-        // シーンが `.modelContext` を注入し忘れると、既定の空のコンテキストが黙って 0 件を返す(2026-09-23 の 3 回目の監査の高 2)。
-        assert(modelContext.container === QooViewerApp.modelContainer, "libraryExport のシーンに .modelContext が無い")
+        // シーンが窓口を注入し忘れたら落とす(以前は `.modelContext` の注入漏れで、既定の空のコンテキストが黙って 0 件を返した ――
+        // 2026-09-23 の 3 回目の監査の高 2。Records.required)。
         return LibraryImportExportService.BackupStores(
-            modelContext: modelContext, smartLibrary: smartLibraryStore,
+            records: Records.required(records), smartLibrary: smartLibraryStore,
             favoriteLocations: favoriteLocations, autoRename: autoRenameStore,
             preferences: preferences, keyBindings: keyBindingStore, secretFolders: secretFolderStore
         )

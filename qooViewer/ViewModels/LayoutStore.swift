@@ -77,8 +77,12 @@ final class LayoutStore: ObservableObject {
     /// 手がかり(窓口 C の記録)。
     var records: ItemRecords { ItemRecords(modelContext: modelContext) }
 
-    init(modelContext: ModelContext, coverSourceStore: CollectionCoverSourceStore = .init()) {
+    /// 保存データの行の窓口(読書位置を読む。2026-12-14 の段 1)。`records`(項目ごとの記録)とは別のもの。
+    let rows: Records
+
+    init(modelContext: ModelContext, rows: Records, coverSourceStore: CollectionCoverSourceStore = .init()) {
         self.modelContext = modelContext
+        self.rows = rows
         self.coverSourceStore = coverSourceStore
         rebuildLayoutBookIDs()
     }
@@ -402,12 +406,11 @@ final class LayoutStore: ObservableObject {
     /// 無い本では `BookReadingState` にだけ保存する(`ViewerViewModel.toggleReadingDirection()`)。本を開いていない場所
     /// ―― 書き出しウインドウ・ブックマークとレイアウトの編集ウインドウ ―― が「上書きが無ければ環境設定の既定」で済ませると、
     /// r キーで左開きに直して読んでいた本が既定の右開きとして扱われる(2026-09-26 の点検で見つけた)。その間に挟むための値。
-    /// 絞り込みは全件フェッチの後に Swift 側で行う(`#Predicate` が 0 件を返すことがある。上のコメント参照)。
+    /// 行は窓口の写しから(重なっていれば更新日の新しい行 ―― I10。以前は全件フェッチの最初の行)。
     func lastShownDisplaySettings(forBookID bookID: String)
         -> (readingDirection: ReadingDirection, displayMode: DisplayMode)?
     {
-        let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        guard let state = states.first(where: { $0.bookID == bookID }) else { return nil }
+        guard let state = rows.rows(ReadingStateRow.self, bookID: bookID).first?.row else { return nil }
         return (state.readingDirection, state.displayMode)
     }
 
