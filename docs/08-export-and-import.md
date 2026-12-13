@@ -230,7 +230,7 @@
   「登録済み」と判定し、ローカルのセキュリティスコープ付きブックマークから現在の URL を解決する。
 - 読み込みの方針はカテゴリごとに「上書き(置き換え)/マージ/無視」。推測ルールだけは
   「置き換え/無視」(マージという選択肢が無い。取り込むと自分の設定を丸ごと置き換える)。
-- 書き込みは一括(`forceAddFavorites`、`BookmarkStore.addBookmarks`、`upsertAll`、
+- 書き込みは一括(`BookmarkStore.addBookmarks`、`upsertAll`、
   `setPageLayoutStates`)。1件ずつだと SQLite への書き込みが行数ぶん走って非常に遅かった。
 - 書き出し時にファイルが見つからなかった本は、カテゴリをまたいで重複なく1つのリストで見せる。
 - メタデータの行は**欄の版(`fieldsVersion`)も書く**(2026-09-22。Optional なので formatVersion は据え置き)。書かないと

@@ -84,7 +84,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 - `hostWindow`(weak)、`currentBook`、`currentPageIndex`、`currentPartnerPageIndex`、
   `currentBookPages`(実効順のページ一覧。サイドパネルが追従するために公開)。
 - **橋渡しクロージャ**: `performViewerAction`、`jumpToBookmark`、`jumpToPageIndex`、
-  `addBookmarkAction`、`toggleBookmarkAtIndex`、`addFavoriteAction`、`openFavoriteAction`、
+  `addBookmarkAction`、`toggleBookmarkAtIndex`、
   `fetchResourceSnapshot`、`loadPageThumbnail`、`exportPageImage`、`hideAutoRevealedChrome`、
   `performLayoutStateChange` など。`ViewerView` が `onAppear` で登録し `onDisappear` で外す。
   同じウインドウで本を切り替えると古い `ViewerView` の `onDisappear` が新しい登録を消して

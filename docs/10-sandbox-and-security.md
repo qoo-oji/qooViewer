@@ -99,7 +99,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
 
 - 履歴の一覧はキャッシュしたパスだけで描き、解決は開くときだけ。再検証はアプリのアクティブ化と
   ボリュームのマウント/アンマウントで非同期に(`RecentFilesStore`)。
-- コレクションの本の実在確認はキャッシュ(`existenceByItemID`)を読むだけ。未確認は「存在する」扱い
+- コレクションの本の実在確認はキャッシュ(`CollectionStore.locationByItemID`)を読むだけ。未確認は「存在する」扱い
   (起動直後に全部が消えたように見えないため)。確認はメインアクターの外。
 - 書き出しウインドウの対象一覧の実在確認は `BookURLResolver` でメインアクターの外。
 - 「保存データの削除」の実在判定は3値(exists / missing / **unknown**)。アクセス権が無くて確認
@@ -122,7 +122,7 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 
 繋がっていないボリュームの上の本は、`.withoutMounting` で**約 10ms で `NSFileNoSuchFileError`(4)** ―― 実体が無いときと
 同じコードで失敗する(実測 2026-09-24)。したがって「無い」と言い切る所は、ボリュームが付いているかを**マウントの一覧で**
-別に確かめる(`BookLocationResolver.isVolumeAvailable`、`BookExistenceProbe` の `isOnAnUnmountedVolume`。後者は以前、
+別に確かめる(`ItemStatus.judge` の「ボリュームが繋がっていない」の段 ―― `MountTable.isOnAnUnmountedVolume` と記録したボリュームの UUID。2026-12-13 までは `BookLocationResolver.isVolumeAvailable`。`BookExistenceProbe` は以前、
 許可済みの共有の上の本を NAS が落ちている間「実体の無い本」に数えていた)。
 
 ### 存在確認の判定順(LibraryCleanupViewModel.evaluate)
@@ -152,7 +152,7 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 `.withSecurityScope` を付けた解決は、**実体が消えただけでも壊れたデータと同じ 259 で失敗する**
 ため、それだけでは「無くなった」と「ブックマークが使えなくなった」を区別できません。
 オプション無しで解き直すと 4 と 259 に分かれます(権限は付きませんが、失敗の理由を知るだけなら
-それで足ります)。この2段構えが `BookLocationResolver` の土台です
+それで足ります)。この2段構えが `ItemStatus.judge` の土台です(2026-12-13 まで `BookLocationResolver`)
 (→ [14](14-library-collections.md#実体の確認--見つからないには理由がある))。
 
 リネームと**ゴミ箱への移動は解決に成功します**(`bookmarkDataIsStale` が立つだけで、

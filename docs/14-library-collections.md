@@ -73,7 +73,7 @@
 
 当時のお気に入りのストアと同じ作り・同じ約束事(→ [06](06-persistence.md#swiftdata-の使い方--踏んだ落とし穴と規約)):
 `#Predicate` を使わない全件フェッチ+辞書キャッシュ、`@Attribute(.unique)` を付けない、
-実在確認は非同期(`existenceByItemID`。契機はアクティブ化・ボリュームの着脱)で表示側は
+実在確認は非同期(`locationByItemID`。契機はアクティブ化・ボリュームの着脱)で表示側は
 辞書を読むだけ、`saveAndNotify` で保存と `.collectionsDidChange` を1回にまとめる。
 本1冊ぶんの登録は **bookID の索引**(`cachedItemsByBookID`。全件のキャッシュと必ず一緒に捨てる。
 bookID を書き換える `reconcileBookIDIfMoved` でも捨てる)から引く ―― 「保存データの削除」ウインドウが
@@ -118,7 +118,7 @@ bookID を書き換える `reconcileBookIDIfMoved` でも捨てる)から引く 
   ―― 選んでも何も起きない選択肢を並べない(`CollectionCoverCaptionStyle` を別に立てたのと同じ判断)。
   それ以外の並べ替えメニューは `Field.allCases` ではなく `Field.withoutTitle` を渡す。
   - 「名前」は登録した時点のファイル名(`CollectionItem.title`)、「タイトル」は書誌のタイトル
-    ―― 登録済みなら DB の値、未登録ならファイル名からの推測値(`MetadataEditorViewModel.initialDraft`。
+    ―― 登録済みなら DB の値、未登録ならファイル名からの推測値(`BookTitleResolver.title(forBookID:)`。
     カバーの下のキャプション「タイトル」とまったく同じ文字列)。どちらも空なら拡張子を除いた
     ファイル名へ落とす(空文字のまま並べると一箇所へ固まる)。
   - タイトルを求めるのは `BookTitleResolver`(アプリ全体で1つ。`AppStores` が持ち、
@@ -1264,7 +1264,7 @@ FSEvents のコールバックが解放済みの `ModelContext` に触った ―
 アプリを離れて戻るまで表示が変わらなかった。→ [15](15-file-browser.md#アプリ自身の変更の知らせfilesystemchange2026-09-19))で予約され、
 メインアクターの外(`FileIO` の上。2026-10-06 までは `Task.detached`)で走る。
 
-**ゴミ箱の中まで追った本は「ある」に数えない**(`BookLocationResolver.isInTrash`。2026-09-19、ユーザー決定)。ブックマークはゴミ箱へ
+**ゴミ箱の中まで追った本は「ある」に数えない**(`ItemStatus.isInTrash`。2026-09-19、ユーザー決定)。ブックマークはゴミ箱へ
 送った本にも付いていくので、以前は捨てた本が棚に普通の本として並び、ゴミ箱の中から開けた。いまは `.missing` として淡く出し、
 開かない(`CollectionStore.existingURL` ―― 開く前の確かめは `CollectionItemOpenProbe` が FileIO の上で行う)。ゴミ箱から戻せば(ファイルブラウザの取り消しでも)また見つかる。パスの綴り(`.Trash` / `.Trashes`)で見る。
 
@@ -1373,7 +1373,7 @@ ON へ戻せば棚は元のまま見える。実行時に切り替わる(以前�
 - アプリ自身が移した・名前を変えた本の付け替え(`BookRecordRelocator`)。同じボリュームの中の移動は ON へ戻したときの存在確認がブックマークで
   追えるが、**別のボリュームへ移した本は追えない** ―― ここで付け替えないと「見つからない本」になる。走るのはファイル操作のときだけ。
 - **本を開いたときの、Finder で移した・名前を変えた本への追従と識別子の補完**(`AppState.open` の `reconcileBookIDIfMoved` /
-  `backfillFileNodeIdentifier`)。ブックマーク・レイアウト・メタデータと **4 つ揃えて**付け替える。最初の版は「全件フェッチを伴うので
+  `backfillFileNodeIdentifier`。2026-12-13 から識別子の補完は項目ごとの記録の `ItemRecords.backfill`)。ブックマーク・レイアウト・メタデータと **4 つ揃えて**付け替える。最初の版は「全件フェッチを伴うので
   コレクションの行には触らない。ON へ戻したときの存在確認がブックマークで追う」としていたが、存在確認が埋めるのは場所の辞書だけで `bookID` は
   直さない ―― コレクションの行だけが古いパスに残り、その行から `bookID` で引く表紙の指定とメタデータが、ON へ戻してその本をもう一度開くまで
   外れた(2026-09-21 の監査の D2)。

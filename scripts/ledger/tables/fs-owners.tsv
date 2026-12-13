@@ -136,7 +136,6 @@ s:9qooViewer17MetadataWorkspaceC|qooViewer/Views/MetadataEditor/MetadataWorkspac
 s:9qooViewer17RenameFileCommandC|qooViewer/ViewModels/FileCommands/FileCommands.swift|path	パスの値	F-browser|RenameFileCommand|FileCommands.swift
 s:9qooViewer17SecretFolderStoreC|qooViewer/ViewModels/SecretFolderStore.swift|path	パスの値	F-secret|SecretFolderStore|SecretFolderStore.swift
 s:9qooViewer17ShelfCoverArchiveO|qooViewer/Services/ShelfCoverArchive.swift|attr,delete,move,none,path,read	アプリ:表紙の書き出し・読み込みの zip(一時);選択	F-collections|ShelfCoverArchive|ShelfCoverArchive.swift
-s:9qooViewer17SmartLibraryStoreC|qooViewer/ViewModels/SmartLibraryStore.swift|path	パスの値	F-smart|SmartLibraryStore|SmartLibraryStore.swift
 s:9qooViewer17SmartLibraryStoreC6FolderV|qooViewer/ViewModels/SmartLibraryStore.swift|path	パスの値	F-smart|Folder|SmartLibraryStore.swift
 s:9qooViewer17StackNestSessionsC|qooViewer/Services/StackNest/StackNestSessions.swift|path	パスの値	F-stacknest|StackNestSessions|StackNestSessions.swift
 s:9qooViewer17SystemSoundEffectO|qooViewer/Services/FileOperations/SystemSoundPlayer.swift|path	パスの値	B-fileops|SystemSoundEffect|SystemSoundPlayer.swift

@@ -415,9 +415,9 @@ moves/renames/deletes user files must go through `FileOperationService`, and new
 each state gets a private center/clipboard and `AppStores` does not subscribe. Operations on a book open in any viewer are refused
 (`FileBrowserOperations.refusesBecauseOpenInViewer`; a conflict's "Replace" skips and reports an open book in the engine,
 `FileOperationOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
-"restore" checks `inUsePaths` too; matching folds case through `FileOperationService.comparisonKey` — a replace target arrives in the
+"restore" checks `inUsePaths` too; matching folds case through `PlaceKey.Candidate` (`FileOperationService.comparisonKey` until 2026-12-13) — a replace target arrives in the
 source's spelling — and the engine confirms by `FileIdentity`, never raw path strings, 2026-10-04 review R3-1), and a book whose bookmark resolves into the Trash counts as missing
-(`BookLocationResolver.isInTrash`; entry points that open a book from saved data filter with `outsideTrash`, and `AppState.open` never
+(`ItemStatus.isInTrash`; entry points that open a book from saved data filter with `ItemStatus.outsideTrash`, and `AppState.open` never
 relocates saved data to a path in the Trash). Audit and rationale: `docs/plans/fs-ui-consistency-audit.md`, docs/15「アプリ自身の変更の知らせ」.
 Tab / ⇧Tab moves keyboard focus between the tree and the list/icon view through `FileBrowserState.requestFocus`
 (the AppKit lists never reached each other through the key view loop; a Tab from the right pane reveals the current folder's row through
@@ -797,6 +797,11 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   CI step fails otherwise. When it fails, take the run's `resource-ledger` artifact, run `build-ledger.sh` on it and add or
   remove rows — **make table rows from CI's materials, not a local build** (Xcode 27.1 and 27.2 resolved two operators
   differently). When investigating anything that touches resources, list the targets from these tables, not by grep.
+  Two tables guard the identity common parts (`Services/Identity/`, `MountTable`, `BookmarkResolution`): `identity-dispositions.tsv`
+  (every function that normalizes paths or reads identity material outside the window needs `除外:<区分>` from a fixed list —
+  anything that stores or compares the user's paths itself is moved to the window instead) and `record-owners.tsv` (every caller of
+  `ItemRecords`' write entry points, with owner/operation/phase; each owner must write, relocate — or declare why not — and clean up).
+  Details in docs/16「同定の処置と記録の書き手」.
 
 ## Working conventions for this repository
 
@@ -818,8 +823,9 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   through one common procedure. **One identity record per file or folder** that every feature refers to — sharing the code but
   keeping a copy of the record per feature or per row is not commonization. Where the common procedure lacks something a feature
   needs, propose extending it; never add per-feature handling. (A first attempt, PR #5, was discarded on 2026-12-08 and main
-  was rebuilt from v1.90 + the Home UI and collection sync commits; the sync still carries its own path handling —
-  `autoFolderVolume` (moved into the item records 2026-12-13), `AutoFolder.canonical`, `syncFolderStatus`, `relocateFoundLocations` — and is the first thing the redo absorbs.)
+  was rebuilt from v1.90 + the Home UI and collection sync commits; the sync still carries part of its own path handling —
+  `autoFolderVolume` (moved into the item records 2026-12-13), `AutoFolder.canonical`, `syncFolderStatus`'s own presence and volume
+  checks (its deletion verdict goes through `ItemStatus.judge` since 2026-12-13), `relocateFoundLocations` — and is the first thing the redo absorbs.)
 - **Commonizing parts always comes with an abstract window** (2026-12-08, user decision). Design the window — one entry point per
   operation and the value types features see — together with the shared parts, and agree on it before implementing. Where things
   are stored and how (SwiftData, GRDB, JSON, UserDefaults, files; internal caches) stays inside the window. An implementation in

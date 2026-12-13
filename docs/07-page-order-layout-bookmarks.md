@@ -343,7 +343,7 @@ ComicInfo.xml だけは開いた後に非同期で読むので、読み終える
 「メタデータの編集」ウインドウは qooMeta のアプリの 3 ページ目(確認・編集)を移植したもの
 (`Views/MetadataEditor/`: `MetadataWorkspace` + NSTableView の `MetadataBookTable`。右の詳細は持たない ―― 下記)。
 対象(= メタデータを自動で作る本)は、開いた本・コレクションの本(「このアプリが知っている本」、`KnownBooks`)と、
-スマートライブラリの対象フォルダの中の本(`SmartLibraryCatalog.folderBookIDs()`)。ファイルブラウザの「よく使う項目」のフォルダの
+スマートライブラリの対象フォルダの中の本(走査が `MetadataCorpusStore.recordSmartLibraryScan` で記録したもの)。ファイルブラウザの「よく使う項目」のフォルダの
 中の本は、開くまで対象にしません(2026-09-22、利用者の指示)。並べた本はすべて DB に登録します(次の「解析した本はすべて登録」)。
 ただし**まだ行の無い本は、実体があると確かめられたものだけ並べる**(`MetadataEditorModel.existingOrRegistered`。判定は
 `BookExistenceProbe`、確かめられない未接続のボリュームの本も外す)。読書位置やコレクションはアプリの外で名前を変えた・消した本の

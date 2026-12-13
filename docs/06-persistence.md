@@ -78,7 +78,7 @@
    `bookReadingStatesDidDelete` を投げて以後書かせない(`readingStateDiscarded`)。
    `LibraryDataPruner` も今開いている本(`ViewerViewModel.openBookIDs`)は消さない。
 10. 保存はまとめて行う。ページ送りのたびの `save()` は 400ms デバウンス(`persistState`)、
-    本を閉じるときに `flushPendingSave()`。一括登録(`upsertAll`、`forceAddFavorites`、
+    本を閉じるときに `flushPendingSave()`。一括登録(`upsertAll`、
     `setPageLayoutStates`、`clearPageLayoutStates`)は保存と通知を1回にする(JSON 読み込みが
     1行ごとに SQLite へ書いて非常に遅かった)。
 11. **モデルを変えたら、スキーマの世代を1つ足す**(`StoreSchemaGuard.generations`)。足し忘れは
@@ -223,11 +223,11 @@ JSON 読み込みの重複判定も同じ識別子を使います。
   アプリの中の操作は起きた順に届くので、これまでどおりつなぐ。2026-09-23 の 3 回目の監査まで写しもつないでいて、Finder で
   2 巻 → 3 巻、1 巻 → 2 巻と振り直すと 1 巻の保存データが今の 3 巻に付き、入れ替えでは互いのデータが残っていた。
 - 開いたときの追従でも、5 つのストアの `reconcileBookIDIfMoved` が返す元のパスから読書位置を付け替える(`BookRecordRelocator.relocateReadingStates`)。
-- **ゴミ箱の中の本では付け替えない**(2026-10-04 の監査 O-11。`BookLocationResolver.isInTrash`)。ブックマークも iノードもゴミ箱へ送った本に
+- **ゴミ箱の中の本では付け替えない**(2026-10-04 の監査 O-11。`ItemStatus.isInTrash`)。ブックマークも iノードもゴミ箱へ送った本に
   付いていくので、Finder・ドロップ・編集ウインドウからゴミ箱の中の本を開くと、開いたときの追従(と識別子の補完・ページの鍵の修理)が 5 つの
   ストアと読書位置をゴミ箱の中のパスへ移し、元へ戻しても次に開くまで付いてこず、ゴミ箱を空にすると取り残された。開くこと自体は止めない
   (利用者がゴミ箱の中を名指しした)が、`AppState.open` は追従・補完を飛ばす。保存データから本の場所を引いて開く入口(ブックマークとレイアウトの
-  編集・メタデータの編集)は、ゴミ箱の中まで追った解決を「見つからない」にする(`BookLocationResolver.outsideTrash`。棚・履歴・前回の本と同じ)。
+  編集・メタデータの編集)は、ゴミ箱の中まで追った解決を「見つからない」にする(`ItemStatus.outsideTrash`。棚・履歴・前回の本と同じ)。
 - **メタデータだけは「移った先に行がある」の例外**: 移った先の行が読みだけ(`isParsedOnly`)で、元の行がそうでなければ、元の行で置き換える
   (`reconcileBookIDIfMoved` と `applyBookRelocation` の両方)。
 - ブックマークを持たない記録(読書位置だけの本)は追えない。
@@ -250,6 +250,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。
   項目ごとの記録 `ItemRecords` の札 `.folderSetting` に置く ―― 以前は UserDefaults の辞書で、最初の起動で記録へ移して消す)を別に持ち、起動時・アプリに戻ったとき・ボリュームを付けたときに解決して、動いていればアプリの中での移動と同じ `relocate(using:)` に通す
   (その中の本の保存データも同じ組で付け替える)。控えはアプリから離れるときと確かめた後に作る(ファイル選択のパネルで選んだ場所は
   その起動の間は読めるので、足した直後に Finder で名前を変えても間に合う)。以前の版で足した、読めない場所の設定は控えを作れず、パスだけのまま。
+  登録する綴りは窓口 A の `PlaceKey.spelling`(末尾の `/`・`.`・`..`・`/private/var|tmp|etc`・データ側の頭を揃えたもの。シークレットフォルダ・スマート
+  ライブラリの対象フォルダ・よく使う項目。2026-12-13 まで各ストアが `standardizedFileURL` で揃えていて、`/private` を外すかが実在で変わった)。
 
 **フォルダの本は、ページの鍵も付け替える**(2026-09-21。`PageKeyRelocation`、Services/BookRelocation.swift)。フォルダの本の `PageRef.sortKey` は
 **絶対パス**(中の書庫・PDF のページも、その書庫の絶対パスが頭に付く)なので、本が動くと `bookID` だけでなく鍵の頭も変わる。鍵で持っている保存データ ――
