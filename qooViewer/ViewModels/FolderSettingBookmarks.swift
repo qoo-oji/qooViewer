@@ -14,16 +14,21 @@ import Foundation
 ///
 /// ■ 置き場所(2026-12-13、窓口 C の C-1)
 /// ブックマークは項目ごとの記録(`ItemRecords`、札 `.folderSetting`)に置く。以前は UserDefaults(`defaultsKey`)にパス → ブックマークの
-/// 辞書を持っていた ―― 同じフォルダが本でもあれば、手がかりが 2 か所に割れていた。辞書は最初の起動で記録へ移して消す。
+/// 辞書を持っていた ―― 同じフォルダが本でもあれば、手がかりが 2 か所に割れていた。辞書は最初の起動で記録へ移して消す。どのパスが
+/// フォルダの設定かは設定そのもの(`paths`。AppStores.folderSettingPaths)が答え、この型は鍵の一覧を持たない。使われなくなった記録の
+/// 片付けは、ほかの札と同じく起動時の 1 か所(`AppStores.prepareItemRecords` の `keep`)だけ。
 @MainActor
 final class FolderSettingBookmarks {
     /// 以前の置き場所(移行の元だけ)。
     static let defaultsKey = "qooViewer.folderSettingBookmarks"
 
     private let records: ItemRecords
+    /// いまのフォルダの設定のパス。
+    private let paths: @MainActor () -> Set<String>
 
-    init(records: ItemRecords, defaults: UserDefaults) {
+    init(records: ItemRecords, defaults: UserDefaults, paths: @escaping @MainActor () -> Set<String>) {
         self.records = records
+        self.paths = paths
         if let legacy = defaults.dictionary(forKey: Self.defaultsKey) as? [String: Data] {
             records.register(legacy.mapValues { BookRowAnchors(bookmarkData: $0) }, owner: .folderSetting)
             records.save()
@@ -36,11 +41,11 @@ final class FolderSettingBookmarks {
         records.anchorsNow(for: [path])[path]?.bookmarkData
     }
 
-    /// 控えを今の設定に合わせる: 無くなったパスの控えを捨て、控えの無いパスのブックマークを作る(作れなければそのまま)。
-    func sync(paths: Set<String>) async {
-        let keysBefore = Set(records.keysNow(owner: .folderSetting))
-        let known = records.anchorsNow(for: Array(paths))
-        let missing = paths.filter { known[$0]?.bookmarkData == nil }
+    /// 控えを今の設定に合わせる: 控えの無いパスのブックマークを作る(作れなければそのまま)。
+    func sync() async {
+        let wanted = paths()
+        let known = records.anchorsNow(for: Array(wanted))
+        let missing = wanted.filter { known[$0]?.bookmarkData == nil }
         // ブックマークの作成・解決はボリュームに触るので FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
         let created = await FileIO.perform(qos: .utility) { () -> [String: Data] in
             let mounts = MountTable.current()
@@ -53,20 +58,17 @@ final class FolderSettingBookmarks {
             }
             return created
         }
-        // 待っている間に付け替わった鍵(`relocate`。アプリへ戻った直後の追従など)は、渡されたパスに無くても捨てない
-        // (2026-09-23 の 3 回目の監査の低: 以前は捨てていて、そのフォルダがアプリの外で動いても追えなくなった)。
-        let relocatedMeanwhile = Set(records.keysNow(owner: .folderSetting)).subtracting(keysBefore)
-        records.keep(paths.union(relocatedMeanwhile), owner: .folderSetting)
-        var entries: [String: BookRowAnchors?] = Dictionary(uniqueKeysWithValues: paths.map { ($0, nil) })
-        for (path, data) in created { entries[path] = BookRowAnchors(bookmarkData: data) }
-        records.register(entries, owner: .folderSetting)
-        records.save()
+        // 待っている間に付け替わった設定(`relocate`。アプリへ戻った直後の追従など)には、古いパスで作ったブックマークを付けない
+        // (付け替えた記録が手がかりを持って移っている)。札は今の設定のパスへ付ける。
+        let current = paths()
+        var entries: [String: BookRowAnchors?] = Dictionary(uniqueKeysWithValues: current.map { ($0, nil) })
+        for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
+        if records.register(entries, owner: .folderSetting) { records.save() }
     }
 
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。
     func movedFolders() async -> [FileSystemChange.Relocation] {
-        let anchors = records.anchorsNow(for: records.keysNow(owner: .folderSetting))
-        let snapshot = anchors.compactMapValues(\.bookmarkData)
+        let snapshot = records.anchorsNow(for: Array(paths())).compactMapValues(\.bookmarkData)
         return await FileIO.perform(qos: .utility) {
             let mounts = MountTable.current()
             return snapshot.keys.sorted().compactMap { path -> FileSystemChange.Relocation? in
@@ -82,10 +84,11 @@ final class FolderSettingBookmarks {
     }
 
     /// 付け替えたパスへ控えの鍵を移す(アプリの中での移動・アプリの外での移動の両方)。ブックマークは同じもの(移動を追う)。
+    /// **設定を付け替える前に呼ぶ**(今の設定 ―― 古いパス ―― から引く)。
     func relocate(using change: FileSystemChange) {
         guard !change.relocations.isEmpty else { return }
         var moves: [String: String] = [:]
-        for path in records.keysNow(owner: .folderSetting) {
+        for path in paths() {
             if let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path { moves[path] = moved }
         }
         guard !moves.isEmpty else { return }

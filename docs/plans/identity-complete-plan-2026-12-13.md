@@ -123,11 +123,13 @@ C-2 の答えの写し方(各機能の今の答えを変えない):
 
 ### 決めたこと(利用者へ報告済みにすること)
 
-- `owner`/`keep` はつなぎ: 札ごとに起動時の 1 か所(`AppStores.prepareItemRecords`、フォルダの設定は `FolderSettingBookmarks.sync`)だけが呼ぶ。
+- `owner`/`keep` はつなぎ: 札ごとに起動時の 1 か所(`AppStores.prepareItemRecords`、フォルダの設定も同じ所で `folderSettingPaths()` を渡す)だけが呼ぶ。
+  `FolderSettingBookmarks` は今の設定のパスを閉包(`paths`)で受け、`sync()` は足すだけ、`relocate(using:)` はそのパスの中だけ鍵を移す
+  (設定そのものより先に呼ぶ)。記録全体を札で走査する口(`keysNow(owner:)`)は、アプリが後ろへ回るたびにメインで全件を読むので作らなかった。
   DB の作り直しで行が記録を参照する形になったら、呼び出しを消すだけで済む。
 - 同期の読み(`anchorsNow`・`keysNow`・`bookmarksNow`)はつなぎ。使う所: `CollectionStore`(`anyBookmarkData`・`pendingItems`・`insertItems`・
   実在確認の材料・取り消しの復元)、`LibraryImportExportService`(書き出しと読み込みの手がかり)、`BookExistenceProbe.make`、`NonBookFolderSweeper`、
-  `FolderSettingBookmarks`。どれも元はメインで行の列を読んでいた所で、読む回数は増やしていない(1 回の問い合わせ)。
+  `FolderSettingBookmarks`(`movedFolders` の 1 回)。どれも元はメインで行の列を読んでいた所で、読む回数は増やしていない(1 回の問い合わせ)。
 - C-2 で答えが変わりうるまれな場面(どれも消さない側か、すでにコレクションが出していた答えにそろう側):
   - コレクション: ブックマークの指す先が無く、記録したパスが**応答しない**とき、以前の「見つからない」が「確かめられない」になる(掃除に並ばない)。
   - 本ごとの保存データの削除・メタデータの編集: ブックマーク自体が「無い」と答え、許可の外のパスのとき、以前の「分からない」が「無い」になる
@@ -143,7 +145,7 @@ C-2 の答えの写し方(各機能の今の答えを変えない):
 - `externalCoverBookmarkData`: 本ではなく外部のカバー画像のブックマークで、行はその画像のパスを持たない。
 - `ItemRecords.status(of:)` の口は足していない: 各機能は記録の `anchors` から材料を作って `ItemStatus.judge` を呼ぶ(期限・まとめ方が機能ごとに違うため)。
 - 台帳(`scripts/ledger/tables/*`)の更新: CI の `resource-ledger` の資料から作る決まりなので、ブランチを push して CI を回してから。
-- R8 の数: 機能から見える口は `ItemRecords` 14(書く 6・async の読み 4・つなぎの同期の読み 4)、`ItemStatus` 3、`FoundMoves` 1。消したもの:
+- R8 の数: 機能から見える口は `ItemRecords` 14(書く 7 ― `register` の 2 形・`backfill`・`rekey`・`keep`・`save`・`migrateIfNeeded` ―・async の読み 4・つなぎの同期の読み 3)、`ItemStatus` 3、`FoundMoves` 1。消したもの:
   各ストアの `backfillFileNodeIdentifier`・`bookmarkDataCandidates`・`fileNodeIndex`(各 4)、`CollectionStore.location(for:)`・`resolvedURL(for:)`、
   `BookmarkStore.anyBookmarkData`・`bookmarkDataList`、`FileNodeIndexes`、判定 12 か所の中身、外の移動の渡し先 3 通り。計画の見積もり(C 5 + 知らせ 1)より
   多いのは、async の読みとつなぎの同期の読みを分けたため。

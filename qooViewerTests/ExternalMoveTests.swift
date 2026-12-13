@@ -135,11 +135,13 @@ struct ExternalMoveTests {
         let folder = try temporary.directory("excluded")
         let path = MountTable.normalized(folder.path)
         let records = library.layouts.records
-        let bookmarks = FolderSettingBookmarks(records: records, defaults: suite.defaults)
+        // フォルダの設定(のパス)は設定そのものが答える。ここでは箱で持つ。
+        // Sendable な閉包から捕まえた変数を書き換えると CI(古いコンパイラ)だけ落ちるので、鍵つきの箱に入れる。
+        let settings = OSAllocatedUnfairLock<Set<String>>(initialState: [path])
+        let bookmarks = FolderSettingBookmarks(records: records, defaults: suite.defaults) { settings.withLock { $0 } }
 
-        await bookmarks.sync(paths: [path])
+        await bookmarks.sync()
         // 控えは項目ごとの記録(窓口 C、札 `.folderSetting`)に入る。
-        #expect(records.keysNow(owner: .folderSetting) == [path])
         #expect(bookmarks.bookmark(for: path) != nil)
         #expect(await bookmarks.movedFolders().isEmpty)
 
@@ -149,13 +151,18 @@ struct ExternalMoveTests {
         #expect(moved.map(\.from.path) == [path])
         #expect(moved.map { PlaceKey(path: $0.to.path).value } == [PlaceKey(path: renamed.path).value])
 
+        // 控えは設定より先に付け替える(AppStores の順)。
         bookmarks.relocate(using: FileSystemChange(relocations: moved))
         let newPath = try #require(moved.first?.to.path)
-        #expect(records.keysNow(owner: .folderSetting) == [newPath])
+        settings.withLock { $0 = [newPath] }
         #expect(bookmarks.bookmark(for: newPath) != nil)
+        #expect(bookmarks.bookmark(for: path) == nil)
+        #expect(await bookmarks.movedFolders().isEmpty)
 
-        await bookmarks.sync(paths: [])
-        #expect(records.keysNow(owner: .folderSetting).isEmpty)
+        // 要らなくなった控えは、起動時の片付け(keep)で消える。
+        settings.withLock { $0 = [] }
+        records.keep([], owner: .folderSetting)
+        #expect(bookmarks.bookmark(for: newPath) == nil)
     }
 
     @Test("フォルダの設定の控え: 以前の UserDefaults の辞書は、最初に記録へ移して消す")
@@ -166,7 +173,7 @@ struct ExternalMoveTests {
         let data = Data("bookmark".utf8)
         suite.defaults.set(["/folders/a": data], forKey: FolderSettingBookmarks.defaultsKey)
 
-        let bookmarks = FolderSettingBookmarks(records: library.layouts.records, defaults: suite.defaults)
+        let bookmarks = FolderSettingBookmarks(records: library.layouts.records, defaults: suite.defaults) { [] }
 
         #expect(bookmarks.bookmark(for: "/folders/a") == data)
         #expect(suite.defaults.object(forKey: FolderSettingBookmarks.defaultsKey) == nil)

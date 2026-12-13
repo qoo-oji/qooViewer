@@ -203,14 +203,6 @@ struct ItemRecords {
         nodeMatches(identifier).sorted { $0.updatedAt > $1.updatedAt }.map(\.spelling)
     }
 
-    /// 札の付いた記録の鍵(記録した綴り)。札の持ち主が「いま覚えている鍵」を知るための、つなぎの同期の口(`keep` と同じく、札の持ち主の
-    /// 1 か所だけが使う)。
-    func keysNow(owner: Owner) -> [String] {
-        let tag = ",\(owner.rawValue),"
-        let rows = (try? modelContext.fetch(FetchDescriptor<ItemRecord>(predicate: #Predicate { $0.owners.contains(tag) }))) ?? []
-        return rows.map(\.spelling)
-    }
-
     // MARK: - 移行
 
     /// 4 つのストアの行の列(以前の写し)から記録を作る。記録の表が空のときだけ(初めて起動したとき。古いアプリで開かれて表が
