@@ -700,3 +700,8 @@ qooViewer/Views/WindowChrome.swift	F-app	qooViewer/Views/WindowChrome.swift
 qooViewer/Views/WindowMouseExitAccessor.swift	F-app	qooViewer/Views/WindowMouseExitAccessor.swift
 qooViewer/Views/WindowSheet.swift	F-app	qooViewer/Views/WindowSheet.swift
 qooViewer/Views/WindowTabGroupObserver.swift	F-app	qooViewer/Views/WindowTabGroupObserver.swift
+qooViewer/Models/ItemRecord.swift	B-identity	qooViewer/Models/ItemRecord.swift
+qooViewer/Services/Identity/FoundMoves.swift	B-identity	qooViewer/Services/Identity/FoundMoves.swift
+qooViewer/Services/Identity/ItemFacts.swift	B-identity	qooViewer/Services/Identity/ItemFacts.swift
+qooViewer/Services/Identity/ItemRecords.swift	B-identity	qooViewer/Services/Identity/ItemRecords.swift
+qooViewer/Services/Identity/ItemStatus.swift	B-identity	qooViewer/Services/Identity/ItemStatus.swift

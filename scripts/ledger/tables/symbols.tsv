@@ -159,8 +159,6 @@ s:So12NSEventPhaseV5endedABvgZ	UI	draw	?|NSEventPhase|ended	なし
 s:So18NSFileAttributeKeya16modificationDateABvgZ	FS	attr	?|NSFileAttributeKey|modificationDate	なし
 s:So18NSFileAttributeKeya16posixPermissionsABvgZ	FS	attr	?|NSFileAttributeKey|posixPermissions	なし
 s:So18NSFileAttributeKeya4sizeABvgZ	FS	attr	?|NSFileAttributeKey|size	なし
-s:So18NSFileAttributeKeya16systemFileNumberABvgZ	FS	attr	?|NSFileAttributeKey|systemFileNumber	なし
-s:So18NSFileAttributeKeya12systemNumberABvgZ	FS	attr	?|NSFileAttributeKey|systemNumber	なし
 c:@CM@Foundation@@objc(cs)NSFileManager(im)homeDirectoryForCurrentUser	FS	path	?|NSFileManager|homeDirectoryForCurrentUser	パスを出す
 c:@CM@Foundation@@objc(cs)NSFileManager(im)temporaryDirectory	FS	path	?|NSFileManager|temporaryDirectory	パスを出す
 s:So27NSFileManagerUnmountOptionsV9withoutUIABvgZ	VOL	unmount	?|NSFileManagerUnmountOptions|withoutUI	なし
@@ -2481,8 +2479,6 @@ c:@NSURLNameKey	FS	attr	Foundation|(top)|nameKey	なし
 c:@NSURLPathKey	FS	attr	Foundation|(top)|pathKey	なし
 c:@NSFilePosixPermissions	FS	attr	Foundation|(top)|posixPermissions	なし
 c:@NSFileSize	FS	attr	Foundation|(top)|size	なし
-c:@NSFileSystemFileNumber	FS	attr	Foundation|(top)|systemFileNumber	なし
-c:@NSFileSystemNumber	FS	attr	Foundation|(top)|systemNumber	なし
 c:@NSURLTagNamesKey	FS	attr	Foundation|(top)|tagNamesKey	なし
 c:@NSURLTotalFileAllocatedSizeKey	FS	attr	Foundation|(top)|totalFileAllocatedSizeKey	なし
 c:@NSURLTotalFileSizeKey	FS	attr	Foundation|(top)|totalFileSizeKey	なし
@@ -3240,7 +3236,6 @@ s:10Foundation3URLV4path14percentEncodedSSSb_tF	FS	path	Foundation|URL|path(perc
 s:10Foundation3URLV14pathComponentsSaySSGvp	FS	path	Foundation|URL|pathComponents	パスを出す
 s:10Foundation3URLV13pathExtensionSSvp	FS	path	Foundation|URL|pathExtension	パスを出す
 s:10Foundation3URLV4portSiSgvp	NONE	none	Foundation|URL|port	なし
-s:10Foundation3URLV23resolvingSymlinksInPathACyF	FS	path	Foundation|URL|resolvingSymlinksInPath()	揃える,パスを出す
 s:10Foundation3URLV14resourceValues7forKeysAA011URLResourceD0VShySo16NSURLResourceKeyaG_tKF	FS	attr	Foundation|URL|resourceValues(forKeys:)	なし
 s:10Foundation3URLV14resourceValues7forKeys16fromBookmarkDataAA011URLResourceD0VSgShySo16NSURLResourceKeyaG_AA0I0VtFZ	FS	ident	Foundation|URL|resourceValues(forKeys:fromBookmarkData:)	同定
 s:10Foundation3URLV6schemeSSSgvp	NONE	none	Foundation|URL|scheme	なし
@@ -4341,7 +4336,6 @@ s:s5UInt8V2leoiySbAB_ABtFZ	NONE	none	Swift|UInt8|<=(_:_:)	なし
 s:s5UInt8V2eeoiySbAB_ABtFZ	NONE	none	Swift|UInt8|==(_:_:)	なし
 s:s5UInt8V2geoiySbAB_ABtFZ	NONE	none	Swift|UInt8|>=(_:_:)	なし
 s:s5UInt8V5asciiABs7UnicodeO6ScalarV_tcfc	NONE	none	Swift|UInt8|init(ascii:)	なし
-s:s5UInt8V10bitPatternABs4Int8V_tcfc	NONE	none	Swift|UInt8|init(bitPattern:)	なし
 s:s5UInt8V1ooiyA2B_ABtFZ	NONE	none	Swift|UInt8||(_:_:)	なし
 s:s15UnboundedRange_O3zzzoPyyABFZ	NONE	none	Swift|UnboundedRange_|...(_:)	なし
 s:s7UnicodeO15GeneralCategoryO2eeoiySbAD_ADtFZ	NONE	none	Swift|Unicode|==(_:_:)	なし
@@ -5707,7 +5701,6 @@ c:@F@setvbuf	FS	handle	hdr:_stdio.h|(top)|setvbuf(_:_:_:_:)	なし
 c:@F@abs	NONE	none	hdr:_stdlib.h|(top)|abs	なし
 c:@F@exit	OSINFO	query	hdr:_stdlib.h|(top)|exit(_:)	なし
 c:@F@getenv	OSINFO	query	hdr:_stdlib.h|(top)|getenv	なし
-c:@F@realpath	FS	path	hdr:_stdlib.h|(top)|realpath(_:_:)	揃える,パスを出す
 c:@F@memcmp	NONE	none	hdr:_string.h|(top)|memcmp	なし
 c:@F@memcpy	NONE	none	hdr:_string.h|(top)|memcpy	なし
 c:@F@memmove	NONE	none	hdr:_string.h|(top)|memmove	なし
@@ -6025,7 +6018,6 @@ c:@F@pathconf	FS	attr	hdr:unistd.h|(top)|pathconf(_:_:)	同定
 c:@F@pread	FS	read	hdr:unistd.h|(top)|pread(_:_:_:_:)	なし
 c:@F@pwrite	FS	write	hdr:unistd.h|(top)|pwrite(_:_:_:_:)	なし
 c:@F@read	FS	read	hdr:unistd.h|(top)|read	なし
-c:@F@readlink	FS	link	hdr:unistd.h|(top)|readlink(_:_:_:)	同定,パスを出す
 c:@F@rmdir	FS	delete	hdr:unistd.h|(top)|rmdir(_:)	なし
 c:@F@symlink	FS	link	hdr:unistd.h|(top)|symlink	なし
 c:@F@unlink	FS	delete	hdr:unistd.h|(top)|unlink(_:)	なし
@@ -6410,3 +6402,18 @@ s:9qooViewer19WheelScrollBehaviorO8rawValueSSvg	INTERNAL	none	qooViewer|WheelScr
 s:9qooViewer19WheelScrollBehaviorO8rawValueSSvp	INTERNAL	none	qooViewer|WheelScrollBehavior|rawValue	なし
 c:@M@zlib	NONE	none	zlib|(import)|zlib	なし
 c:@F@crc32	NONE	decode	zlib|(top)|crc32(_:_:_:)	なし
+s:10Foundation20PredicateExpressionsO14build_containsyAC018CollectionContainsF0Vy_xq_Gx_q_tAA0B10ExpressionRzAaHR_Sl6OutputRpzSlAIRp_SQAI_7ElementRPzAI_ALQY_AMRSr0_lFZ	NONE	none	Foundation|PredicateExpressions|build_contains(_:_:)	なし
+s:10Foundation20PredicateExpressionsO14build_containsyAC16SequenceContainsVy_xq_Gx_q_tAA0B10ExpressionRzAaHR_ST6OutputRpzSQAIRp_AI_7ElementQZAKRSr0_lFZ	NONE	none	Foundation|PredicateExpressions|build_contains(_:_:)	なし
+s:10Foundation3URLV9appending4path13directoryHintACx_AC09DirectoryF0OtSyRzlF	FS	path	Foundation|URL|appending(path:directoryHint:)	パスを出す
+s:s5Int64V10bitPatternABs6UInt64V_tcfc	NONE	none	Swift|Int64|init(bitPattern:)	なし
+s:9SwiftData5IndexyySays14PartialKeyPathCyxGGd_tcAA15PersistentModelRzlufm	DB	query	SwiftData|(top)|Index(_:)	なし
+s:9SwiftData15FetchDescriptorV10fetchLimitSiSgvp	DB	query	SwiftData|FetchDescriptor|fetchLimit	なし
+s:9SwiftData15FetchDescriptorV10fetchLimitSiSgvs	DB	query	SwiftData|FetchDescriptor|=fetchLimit	なし
+s:9SwiftData6SchemaC5IndexC	DB	query	SwiftData|Schema|Index	なし
+s:9SwiftData6SchemaC15encodingVersionAC0E0Vvp	DB	query	SwiftData|Schema|encodingVersion	なし
+s:9SwiftData6SchemaC15encodingVersionAC0E0Vvg	DB	query	SwiftData|Schema|encodingVersion	なし
+s:9SwiftData6SchemaC5IndexCyAEy_xGSays14PartialKeyPathCyxGGd_tcfc	DB	query	SwiftData|Schema|init(_:)	なし
+s:9qooViewer11ItemRecordsV5OwnerO8allCasesSayAEGvpZ	INTERNAL	none	qooViewer|ItemRecords|allCases	なし
+s:9qooViewer11ItemRecordsV5OwnerO8allCasesSayAEGvgZ	INTERNAL	none	qooViewer|ItemRecords|allCases	なし
+s:9qooViewer11ItemRecordsV5OwnerO8rawValueSSvg	INTERNAL	none	qooViewer|ItemRecords|rawValue	なし
+s:9qooViewer11ItemRecordsV5OwnerO8rawValueSSvp	INTERNAL	none	qooViewer|ItemRecords|rawValue	なし
