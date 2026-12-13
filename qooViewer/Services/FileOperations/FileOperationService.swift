@@ -1615,8 +1615,9 @@ actor FileOperationService {
         // `/private` を外してあり、ファームリンクの無い場所では実在しない)。外した頭の成分の数だけ、元の書き方の側で先へずらして切る。
         let depth = outerKey.value.split(separator: "/").count
         let written = inner.path.split(separator: "/")
+        // `.`・`..` を含む書き方は鍵の側で畳まれて成分の数が合わない(ファイル操作の URL には現れない)。確かめられないので断る側へ。
+        guard !written.contains(where: { $0 == "." || $0 == ".." }) else { return true }
         let dropped = written.count - PlaceKey.spelling(of: inner.path).split(separator: "/").count
-        // `.`・`..` を含む書き方は成分の数が合わない(ファイル操作の URL には現れない)。確かめられないので断る側へ。
         guard dropped >= 0 else { return true }
         let cut = URL(fileURLWithPath: "/" + written.prefix(dropped + depth).joined(separator: "/"), isDirectory: false)
         guard let cutIdentity = FileIdentity.of(cut), let outerIdentity = FileIdentity.of(outer) else { return true }
