@@ -24,7 +24,8 @@
 
 ## 見える振る舞い
 
-段 L はアプリのコードに触れない。アプリの利用者に見える変化は無い。
+段 L・P はアプリのコードに触れなかった。段 1 で利用者に見える変化は、下の I10 のうち読書位置の表の分だけ(同じ本の読書位置の行が
+重なっている古い保存データで、更新日の新しい行から開く)。
 
 計画全体で利用者に見える変化は、依頼者が 2026-12-14 に決めた次の 4 つだけ(提案 §10)。どれもその表を窓口へ移す段で入る。
 
@@ -47,8 +48,8 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 
 ## 合意する段
 
-- 段: P 使う所の全部をコンパイラの出力から数え、段 1〜11 の触る所と数を計画に書く
-- 範囲: docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md
+- 段: 1 行の窓口の骨組みを作り、読書位置を移す
+- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/BookReadingState.swift, qooViewer/App/QooViewerApp.swift, qooViewer/App/AppStores.swift, qooViewer/Services/LibraryDataPruner.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/ViewModels/AppState.swift, qooViewer/ViewModels/BookRecordRelocator.swift, qooViewer/ViewModels/BookSavedDataEraser.swift, qooViewer/ViewModels/ExternalMoveSweeper.swift, qooViewer/ViewModels/KnownBooks.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/ViewModels/LibraryCleanupViewModel.swift, qooViewer/ViewModels/NonBookFolderSweeper.swift, qooViewer/ViewModels/SmartLibraryCatalog.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/Views/ContentView.swift, qooViewer/Views/ViewerView.swift, qooViewer/Views/SecretFolderSettingsView.swift, qooViewer/Views/ShelfCoverImportWindow.swift, qooViewer/Views/LibraryImportWindow.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md
 - Bash: 許す
 
 ## 段の一覧
@@ -168,6 +169,136 @@ docs/plans/db-commonization-proposal-2026-12-13.md
   ShelfCoverArchive・StagedFileSource・StorageUsageScanner・TemporaryCopyRegistry・TemporaryFileStore・ThumbnailDiskCache、ViewModels/ の
   MetadataCorpusStore・SmartLibraryCatalog、Views/ の MetadataRules/RulesEditorView・ResetDataSettingsView
 
+## 段 1 の中身(行の窓口の骨組み + 読書位置)
+
+### 窓口の公開の形(段 1 で作る分だけ)
+
+段 1 で作るのは、読書位置が今使っている操作だけ。ほかの表が要る操作(変化の知らせ・合成の鍵・親子・札)は、その表の段で足す(使う所の無い口を
+先に作らない ―― R7)。
+
+```swift
+// qooViewer/Services/Persistence/(窓口のフォルダ。ここの外は SwiftData の型を知らない)
+struct RecordID: Hashable, Sendable          // 行の id。中身(SwiftData の PersistentIdentifier)は窓口の外に見せない
+protocol RecordRow: Sendable                  // 値の型の約束。モデルとの写し替え(モデル → 値、値の差分 → モデル)は窓口の中の準拠で持つ
+struct ReadingStateRow: RecordRow {           // BookReadingState の値の型。列はモデルと同じ
+    var bookID: String; var lastPageIndex: Int; var lastPageKey: String?
+    var displayModeRaw: String; var readingDirectionRaw: String; var scalingModeRaw: String   // 知らない値も落とさない(取り込みが生の値を写す)
+    var updatedAt: Date; var recordedPageCount: Int?; var recordedSourceModificationDate: Date?
+    var recordedSourceFileSize: Int64?; var isAtLastPage: Bool
+    var displayMode: DisplayMode { get set }  // 今のモデルと同じ生の値の読み書き(知らない値は既定へ)
+    var readingDirection: ReadingDirection { get set }; var scalingMode: ScalingMode { get set }
+}
+
+@MainActor final class Records {              // アプリに 1 つ(AppStores が作り、使う所へ渡す。テストは InMemoryLibrary の容れ物に 1 つ)
+    init(modelContext: ModelContext)           // 段 1〜7 はメインのコンテキスト。段 8 で中を実行者に替える(外は変わらない)
+    // 読む(写しから。同期)
+    func rows<R: RecordRow>(_: R.Type, bookID: String) -> [(id: RecordID, row: R)]   // 本ごとに 1 行の表は 0〜1 行(重なりは更新日の新しい行 ―― I10)
+    func all<R: RecordRow>(_: R.Type) -> [(id: RecordID, row: R)]                    // 重なった行も全部(書き出し・整理は今どおり全部を見る)
+    func row<R: RecordRow>(_: R.Type, id: RecordID) -> R?                            // 消えた行は nil
+    // 書く(写しとモデルをその場で直し、保存する。deferred は 0.4 秒まとめて ―― 今のページ送りの保存)
+    @discardableResult func insert<R: RecordRow>(_ row: R, deferred: Bool = false) -> RecordID
+    func update<R: RecordRow>(_: R.Type, id: RecordID, deferred: Bool = false, _ change: (inout R) -> Void)
+                                               // 今の行に change を当て、変わった欄だけをモデルへ書く。消えた行には何もしない
+    func delete(_ ids: [RecordID])
+    func eraseBooks(_ bookIDs: Set<String>, in kinds: [any RecordRow.Type])
+    func rekeyBooks(_ moves: [String: String], in kinds: [any RecordRow.Type])
+                                               // 動かす組は BookRelocationPlan.moves(付け替えの後の姿)、本ごとに 1 行の表は移った先に
+                                               // 行が無いときだけ、ページの鍵の列は PageKeyRelocation で書き換え、更新日は進めない(I11)
+    func flush()                               // 0.4 秒待ちの保存を今すぐ(本を閉じるとき・テスト)
+}
+```
+
+表ごとの性質(本の鍵の列・本ごとの行の数・ページの鍵の列)は、窓口の中の準拠(`ReadingStateRow` と `BookReadingState` を結ぶ所)で宣言する。
+窓口の外のコードは `ReadingStateRow` と `Records` だけを見る。
+
+**写し**: 表ごとに、最初に使われたときに全行を 1 度読む(読書位置は保持冊数の上限までの行数。今はビューアが本を開くたびに絞り込みか全行を
+読み、スマートライブラリ・書き出し・知っている本も毎回全行を読んでいる)。以後の読みは写しから。書くと写しとモデルを一緒に直す。写しを
+持つのは窓口だけなので、読書位置のモデルに窓口の外から触る所を 0 にすること(台帳で確かめる)が写しの正しさの条件。
+
+**段 8 への目処(PLN-7)**: 窓口の外の形は変えない。写しの読み込みをメインの外へ移すと、最初の読みが読み込みの前に来うる。読書位置を最初に読む
+のはビューアの初期化で、その前には必ず本の読み込み(`BookLoader.load` を FileIO の上で待つ)がある(A1: ContentView の本の受け渡し
+`ViewerHandoff`)ので、その待ちの中で写しの用意を待てる。ほかの読み手(スマートライブラリ・書き出し・整理・知っている本)はどれも
+もともと非同期の流れの中にある。試作で 1 万行を 0.16 秒で読めた(B: 提案 §6.6)。
+
+### 使う所の置き換え(段 P の A2 の 10 ファイル・17 関数)
+
+| 今 | 置き換え | 要件 |
+|---|---|---|
+| ViewerViewModel の初期化: 絞り込み → 無ければ全件 → 最初の行。差し替えなら行を消して作る。指紋を書く | `rows(bookID:)` の 1 行。差し替えは `delete` + `insert`。指紋は `update` | R2・R5(I10) |
+| ViewerViewModel が `@Model` の行を握り、`persistState` で欄を書いて 0.4 秒後に保存。行が消されたら知らせ(`bookReadingStatesDidDelete`)を受けて書くのをやめる | 行の id を持ち、`update(id:deferred: true)` で変えた欄だけ書く。消えた行への `update` は何もしないので、知らせと `readingStateDiscarded` は要らなくなる | R2・R9(docs/06 の 9 を窓口が持つ) |
+| `loadCurrentSpread` の「最後のページが写っているか」(保存した位置がこの画面のときだけ書く) | `update` の change の中で今の行の位置を見て書く(2 つのウインドウが同じ本を開いていても、今の行で判断する ―― 今と同じ) | R2 |
+| `discardReadingState`(書き出し後の後始末)・`flushPendingSave` | `delete([id])`・`flush()` | R2 |
+| シークレットウインドウ(どの容れ物にも入れない行) | 窓口を呼ばず、値の型を手元に持つだけ | R2 |
+| LibraryDataPruner: 件数を数え、古い順に開いている本を飛ばして消す | `all` を更新日の順に並べて `delete`。決まり(上限・開いている本を外す)は今どおり機能側 | R2・R7 |
+| BookRecordRelocator・AppState(開いたときの付け替え): 全件を読んで付け替え | `rekeyBooks(_:in: [ReadingStateRow.self])` | R2・R9 |
+| BookSavedDataEraser: 全件から選んで消し、知らせを出す | `eraseBooks(_:in:)`。知らせは消す(上) | R2 |
+| 保存データの書き出し・取り込み: 全件を読む・最初の行を書き替える・作る。途中で保存して取り直す | `all`・`rows(bookID:)`・`update`・`insert`。途中の取り直しは要らない(写しが今の値) | R2・R5(I10) |
+| KnownBooks(2 関数)・BookRecordRelocator.knownBookIDs: 全件の bookID | `all` の bookID | R2 |
+| LayoutStore.lastShownDisplaySettings・ContentView の「前の本の指紋」・SmartLibraryCatalog: 全件から最初の行(スマートライブラリは新しい行) | `rows(bookID:)`・`all`(スマートライブラリの選び方はそのまま。窓口と同じ規則) | R2・R5(I10) |
+| QooViewerApp.modelTypes(スキーマの一覧) | 変えない(段 8 で窓口へ) | R2 |
+
+**渡し方**: `Records` は `AppStores` が 1 つ作り、今 `modelContext` を受け取っている所のうち読書位置を使うものへ、引数を 1 つ足して渡す
+(ViewerViewModel・LayoutStore・SmartLibraryCatalog・KnownBooks.Sources・BookSavedDataEraser・BookRecordRelocator・
+LibraryImportExportService・AppState)。作る所: ContentView・ViewerView・AppStores・ExternalMoveSweeper・LibraryCleanupViewModel・
+NonBookFolderSweeper・SecretFolderSettingsView・ShelfCoverImportWindow・LibraryImportWindow(A1: `git grep` の呼び出し元)。
+段 8 で `modelContext` の引数が消えるので、段 1 で足す引数はそのまま残る(仮の渡し方ではない)。
+
+### 触る所の全部(段 1)
+
+- 新しいファイル: qooViewer/Services/Persistence/ の Records・RecordRow(RecordID を含む)・ReadingStateRow(準拠を含む)。
+  テスト qooViewerTests/RecordsTests。
+- 読書位置を使う 10 ファイル(段 P の一覧)と、Models/BookReadingState(知らせの名前と鍵の型を消す)。
+- 渡すために触る 9 ファイル: App/AppStores・ViewModels/AppState・ViewModels/ExternalMoveSweeper・ViewModels/LibraryCleanupViewModel・
+  ViewModels/NonBookFolderSweeper・Views/ViewerView・Views/SecretFolderSettingsView・Views/ShelfCoverImportWindow・Views/LibraryImportWindow
+  (ContentView は上の 10 に含む)。
+- テスト: 段 P の 14 ファイルと、作る所を直す FeatureTogglePersistenceTests・StorePersistenceTests・MetadataGeneratorTests・
+  SmartLibraryTagsTests・SmartLibraryTests・DiskCacheInjectionTests・LibraryFeatureToggleTests・MetadataEditorModelTests・
+  Support/InMemoryLibrary・Support/AppStoresHarness(A1: `git grep` の呼び出し元。実装の後のビルドが残りを数える)。
+- docs/06-persistence.md(規約 9 を「窓口が持つ」に、窓口の節を足す)、CLAUDE.md(「保存データの行は `Records` を通す」を 1 行)。
+- 台帳の表(scripts/ledger/tables/)。新しい関数の行は CI の材料から作るので、ブランチを push して CI を走らせる(push はその時に伺う)。
+
+### 数(段 1、前 → 後の見込み)
+
+| 数 | 前 → 後 |
+|---|---|
+| Swift の行 | 窓口 +約 250、使う所 −約 100(全件の読み・絞り込みの回避の分岐・削除の知らせと守り)、テスト +約 200 |
+| 型 | +4(Records・RecordID・RecordRow・ReadingStateRow)、−1(BookReadingStateDeletionNotification) |
+| 状態 | +窓口の写し・保存待ち、ビューア −2(`readingStateDiscarded`・知らせの購読)+1(行の id) |
+| 公開の口 | +窓口 8、−3(`BookRecordRelocator.relocateReadingStates`・削除の知らせの名前・`ViewerViewModel` の書くのをやめる口) |
+| 決まり | +1(行は `Records` を通す)、−1(docs/06 の 9: 消した行に書かない守り) |
+
+増えるのは窓口そのもので、段 2〜6 はこの骨組みに値の型を足すだけになる(段の一覧の数)。
+
+### 確かめる項目(段 1)
+
+- CI のテスト(新しい `RecordsTests`、ディスク上の使い捨てのストア `DisposableStore` で): 書く → 閉じる → 開き直す / 2 つの書き手が同じ行の
+  別の欄を書く(両方残る)/ 重なった 2 行で更新日の新しい行が返る / 消した行への `update` は何もしない / `rekeyBooks` でページの鍵が
+  書き換わり、移った先に行があれば動かさず、更新日が進まない / `eraseBooks` / 知らない生の値が読み書きで残る / `deferred` の書き込みが
+  `flush` で保存される。公開の口 8 つはどれもこのテストから呼ぶ(PLN-15)。
+- 既存のテスト: ReadingStateReplacementTests・ViewerViewModelTests・LibraryDataPrunerTests・LibraryBackupTests・BookRecordRelocatorTests・
+  PageKeyRelocationTests・StorePersistenceTests・ExternalMoveTests・LibraryCleanupTests ほか段 P の 14 ファイル。シークレットウインドウで
+  行が増えないこと(ViewerViewModelTests にあるものを使う。無ければ足す)。
+- 台帳: `BookReadingState` への参照が窓口のフォルダ・モデルのファイル・`QooViewerApp.modelTypes` の外に 0。
+- 実機: 無し(見た目は変わらない。読書位置の復元はテストで確かめる)。
+
+### 壊し方の点検(段 1、PLN-19)
+
+| 場面 | 今 | 段 1 の後 | 対処 |
+|---|---|---|---|
+| 同じ本の行が重なっている古い保存データ | 取得の順で最初の行 | 更新日の新しい行(I10、決定済み)。行は消さない | テスト |
+| 新しい版や手で書いた JSON から取り込んだ、知らない生の値 | 生の値のまま残り、読むときに既定へ | 同じ(値の型が生の値を持つ) | テスト |
+| 本を開いたまま、整理・削除・書き出し後の後始末が行を消す | 知らせを受けて書くのをやめる | 消えた行への `update` は何もしない。同じ本を別のウインドウで開き直して新しい行ができても、古いビューアの id は新しい行を指さない(今の「握っていた行」と同じ) | テスト |
+| 同じ本を 2 つのウインドウで開く | 同じ行を共有し、変えた欄だけ書く | 同じ(欄の差分) | テスト |
+| シークレットウインドウ・StackNest・シークレットフォルダの本 | 容れ物に入れない行 | 窓口を呼ばない | テスト |
+| 0.4 秒の保存待ちのまま閉じる | `flushPendingSave` が保存 | 同じ経路で `flush` | テスト |
+| 窓口の外から読書位置のモデルに触る所が残る(写しが古くなる) | ― | 台帳で 0 を確かめる(テストのコードは台帳の外なので、テストもすべて窓口を通す) | 台帳 |
+| 取り込みの途中で譲る間にほかのウインドウが書く | 保存して取り直す | 写しが今の値なので取り直しは要らない | 既存の取り込みのテスト |
+| 保存の失敗 | `try?` で黙る | 窓口の 1 か所でログに残す(I1。見える振る舞いは同じ) | ― |
+| 読書位置の保存が、ほかのストアの保存していない変更も一緒に保存する(I14) | 共有のコンテキスト全体を保存 | 段 1〜7 は同じ(窓口の中もメインのコンテキスト)。段 8 で取引に分ける | 段 8 |
+
+**メインの重さ(main-thread-cost-check-per-function)**: 段 1 の後のメインの仕事は、写しの最初の読み込み(全行 1 回。今は本を開くたびに読んで
+いる)と、書くたびの欄の書き込み・保存(保存の回数は今と同じか少ない)。1 万件の表は段 1 には無い。
+
 ## 数(前 → 後)
 
 段 L: Swift の行・型・状態・公開の口 0 → 0。スクリプト Python 約 1,100 行 → 約 1,150 行(C1 約 30、C3 約 20)。表 7 → 7(行の書き換えだけ)。
@@ -226,6 +357,19 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
   形(落とす・候補を出す)に 1 つ照らしを足すだけ。
 - 段の一覧の各行に要件と確かめる項目がある(PLN-3・PLN-4)。見える振る舞いの 4 つは、どれも提案 §10 で依頼者が決めたもの。
 - 費用: 段 L の判定は 73 行(C2 13・C4 60)。点検は作り終えて 1 回(補助の道具。process-cost-proportional-to-work)。
+
+段 1(2026-12-14):
+
+- 漏れ探し: 読書位置のモデルを使う所は、段 P の A2(索引。名前を変えたビルドとの突き合わせで、ビルドのエラーの関数がすべて入ることを確かめた)の
+  10 ファイル・17 関数で、全部を「使う所の置き換え」の表の行にした。渡すために触る所は A1(呼び出し元の grep)なので、実装の後のビルドで
+  漏れが無いことを確かめる(引数を足すので、漏れはビルドのエラーになる)。
+- 新しい振る舞い・状態・まれな場面の分岐を足していないか: 窓口の口は読書位置が今使う操作だけ(8 つ)。見える変化は決定済みの I10 だけ。
+  消えた行への書き込みを止める守りは、今の知らせと旗(2 か所)を、id で引いて無ければ何もしない 1 か所に替える(足すのではなく置き換え)。
+- 機能の決まりを窓口へ入れていないか(R7): 保持冊数の整理の決まり(上限・開いている本を外す)、差し替えの判定、シークレットウインドウで書かない
+  判断、表示の向きを変えたときの知らせ(`lastShownDisplaySettingsDidChange`)は機能側に残す。
+- 前の段からの先送り: 段 8 での写しの読み込みの移し方は「段 8 への目処」に書いた。I14(保存の範囲)は段 8 で、段 1 では今と同じ。
+- 計画の規約の照らし(PLN-1〜26): 目的(冒頭)・要件と確かめる項目の表・触る所の全部・数・壊し方の点検・CI と実機の分け方・6 つの軸(段 1 は
+  速度が良くなり、単純性は窓口の分だけ増える ―― 「数」)を書いた。UI の変更は無い(PLN-18 は該当しない)。実機の検証は無い(PLN-17 は該当しない)。
 
 ## 未決
 
