@@ -22,7 +22,7 @@ final class Records {
     /// 遅らせた保存が容れ物の解放の後に走らないよう、容れ物を窓口と同じだけ生かしておく(テストの後始末で
     /// 「ModelContext.save() called after its ModelContainer has been deallocated」で落ちたことがある ―― ViewerViewModel.releaseResources)。
     private let container: ModelContainer
-    private var tables: [ObjectIdentifier: AnyObject] = [:]
+    private var tables: [ObjectIdentifier: Table] = [:]
     private var deferredSave: Task<Void, Never>?
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "qooViewer", category: "Records")
 
@@ -44,18 +44,18 @@ final class Records {
             if dateA != dateB { return dateA > dateB }
             return (table.order[a] ?? 0) < (table.order[b] ?? 0)
         }
-        return winner.flatMap { id in table.rows[id].map { [(id, $0)] } } ?? []
+        return winner.flatMap { id in table.row(id, as: type).map { [(id, $0)] } } ?? []
     }
 
     /// 全部の行(重なった行も)。順は読み込んだ順に、後から作った行が続く。
     func all<R: RecordRow>(_ type: R.Type) -> [(id: RecordID, row: R)] {
         let table = table(type)
-        return table.order.sorted { $0.value < $1.value }.compactMap { id, _ in table.rows[id].map { (id, $0) } }
+        return table.order.sorted { $0.value < $1.value }.compactMap { id, _ in table.row(id, as: type).map { (id, $0) } }
     }
 
     /// id の行。消えていれば nil。
     func row<R: RecordRow>(_ type: R.Type, id: RecordID) -> R? {
-        table(type).rows[id]
+        table(type).row(id, as: type)
     }
 
     // MARK: 書く
@@ -74,7 +74,7 @@ final class Records {
     /// 今の行に `change` を当て、変わった欄だけをモデルへ書く。消えた行には何もしない。
     func update<R: RecordRow>(_ type: R.Type, id: RecordID, deferred: Bool = false, _ change: (inout R) -> Void) {
         let table = table(type)
-        guard let old = table.rows[id], let model = table.models[id] else { return }
+        guard let old = table.row(id, as: type), let model = table.models[id] as? R.Model else { return }
         var new = old
         change(&new)
         guard new != old else { return }
@@ -86,7 +86,7 @@ final class Records {
     /// 行を消す。`deferred` は `insert`・`update` と同じ(本を開くときの差し替えの片付けのように、続けて書くとき)。
     func delete(_ ids: [RecordID], deferred: Bool = false) {
         var deleted = false
-        for table in tables.values.compactMap({ $0 as? AnyTable }) {
+        for table in tables.values {
             for id in ids {
                 guard let model = table.remove(id: id) else { continue }
                 modelContext.delete(model)
@@ -128,9 +128,9 @@ final class Records {
 
     // MARK: 中
 
-    private func table<R: RecordRow>(_ type: R.Type) -> Table<R> {
-        if let table = tables[ObjectIdentifier(type)] as? Table<R> { return table }
-        let table = Table<R>()
+    private func table<R: RecordRow>(_ type: R.Type) -> Table {
+        if let table = tables[ObjectIdentifier(type)] { return table }
+        let table = Table()
         do {
             for model in try modelContext.fetch(FetchDescriptor<R.Model>()) {
                 table.add(model: model, row: R(model: model))
@@ -154,8 +154,8 @@ final class Records {
         let actual = BookRelocationPlan(bookIDs: moves, locators: [:], directoryBookIDs: [])
             .moves(present: Set(table.idsByBook.keys))
         guard !actual.isEmpty else { return false }
-        for (id, old) in table.rows {
-            guard let newBookID = actual[old.bookID], let model = table.models[id] else { continue }
+        for (id, stored) in table.rows {
+            guard let old = stored as? R, let newBookID = actual[old.bookID], let model = table.models[id] as? R.Model else { continue }
             var new = old
             for column in R.pageKeyColumns {
                 if let key = new[keyPath: column].flatMap({ PageKeyRelocation.relocated($0, fromBookID: old.bookID, toBookID: newBookID) }) {
@@ -196,24 +196,27 @@ final class Records {
     }
 }
 
-/// 表の写しを、型を問わずに消すための約束(`Records.delete`)。
-@MainActor
-private protocol AnyTable: AnyObject {
-    func remove(id: RecordID) -> (any PersistentModel)?
-}
-
 /// 1 つの表の写し: id → 行の値・モデル、本の鍵 → id、読み込み・作った順。
+///
+/// 行の型で総称にしない(値とモデルは型を消して持ち、`Records` の総称の口が取り出すときに型を戻す)。総称のクラスにすると、
+/// CI の Xcode 26.6 の Release(-O、配布先 macOS 15)で、合成された deinit を最適化する EarlyPerfInliner がコンパイラごと落ちた
+/// (2026-12-14。総称のクラスの deinit での同じ落ち方が報告されている ―― swiftlang/swift #90150、Swift Forums
+/// 「Release -Osize crash in EarlyPerfInliner on generic UIViewRepresentable.Coordinator deinit」)。
 @MainActor
-private final class Table<R: RecordRow>: AnyTable {
-    var rows: [RecordID: R] = [:]
-    var models: [RecordID: R.Model] = [:]
+private final class Table {
+    var rows: [RecordID: any RecordRow] = [:]
+    var models: [RecordID: any PersistentModel] = [:]
     var idsByBook: [String: [RecordID]] = [:]
     /// 読み込み・作った順の番号(`all` の順と、更新日が同じ行の選び方 ―― 先に読んだ行)。
     var order: [RecordID: Int] = [:]
     private var nextOrder = 0
 
+    func row<R: RecordRow>(_ id: RecordID, as type: R.Type) -> R? {
+        rows[id] as? R
+    }
+
     @discardableResult
-    func add(model: R.Model, row: R) -> RecordID {
+    func add(model: any PersistentModel, row: any RecordRow) -> RecordID {
         let id = RecordID(value: UUID())
         rows[id] = row
         models[id] = model
@@ -223,7 +226,7 @@ private final class Table<R: RecordRow>: AnyTable {
         return id
     }
 
-    func replace(id: RecordID, old: R, new: R) {
+    func replace(id: RecordID, old: any RecordRow, new: any RecordRow) {
         rows[id] = new
         guard old.bookID != new.bookID else { return }
         idsByBook[old.bookID]?.removeAll { $0 == id }
