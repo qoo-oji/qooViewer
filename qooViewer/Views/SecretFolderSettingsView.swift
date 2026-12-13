@@ -271,7 +271,7 @@ struct SecretFolderSettingsView: View {
         // 読む権限は要らない(パスで比べるだけ)ので、FolderAccessStore には足さない。
         WindowSheet.beginChoosing(panel) { urls in
             guard let urls else { return }
-            secretFolders.add(paths: urls.map { $0.standardizedFileURL.path })
+            secretFolders.add(paths: urls.map { $0.path(percentEncoded: false) })
         }
     }
 }

@@ -56,7 +56,7 @@ struct ItemRecordsTests {
         records.register("/books/other", anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(6)), owner: .bookmark)
 
         #expect(await records.keys(sharing: Self.identifier(5)) == ["/books/old"])
-        #expect(await records.bookmarks(sharing: Self.identifier(5)) == [Self.bookmarkA])
+        #expect(records.bookmarksNow(sharing: Self.identifier(5)) == [Self.bookmarkA])
         // st_dev だけ変わった(挿す順番が変わった)同じボリュームの同じノードも同じもの。
         #expect(await records.keys(sharing: Self.identifier(5, device: 99)) == ["/books/old"])
         #expect(await records.keys(sharing: Self.identifier(5, uuid: "VOL-B")).isEmpty)

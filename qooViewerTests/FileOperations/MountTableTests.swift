@@ -52,6 +52,8 @@ struct MountTableTests {
         #expect(table.entry(containing: absent)?.mountPoint == "/")
         #expect(table.isOnAnUnmountedVolume(absent))
         #expect(!table.isOnAnUnmountedVolume(URL(fileURLWithPath: "/Users/someone/book.cbz")))
+        // データ側の頭の付いた綴りでも同じ答え(綴りは窓口 A。2026-12-13 の 2 回目のレビューの F5 ―― 以前は頭が残って「繋がっている」)。
+        #expect(table.isOnAnUnmountedVolume(URL(filePath: FileBrowserState.dataVolumePrefix + absent.path(percentEncoded: false))))
     }
 
     @Test("接頭辞が同じだけの別の場所は配下とみなさない")

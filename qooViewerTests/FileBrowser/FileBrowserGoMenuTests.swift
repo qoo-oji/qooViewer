@@ -14,6 +14,8 @@ struct FileBrowserGoMenuTests {
         #expect(FileBrowserGoToFolderSheet.resolve("~", home: home)?.path == "/Users/nobody")
         #expect(FileBrowserGoToFolderSheet.resolve("~/Documents", home: home)?.path == "/Users/nobody/Documents")
         #expect(FileBrowserGoToFolderSheet.resolve("/Volumes/X/../Y", home: home)?.path == "/Volumes/Y")
+        // 綴りは窓口 A(`PlaceKey.spelling`)で揃える ―― データ側の頭は外す(2026-12-13 の 2 回目のレビューの F2)。
+        #expect(FileBrowserGoToFolderSheet.resolve(FileBrowserState.dataVolumePrefix + "/Users/nobody/x", home: home)?.path == "/Users/nobody/x")
         #expect(FileBrowserGoToFolderSheet.resolve("Documents", home: home) == nil)
         #expect(FileBrowserGoToFolderSheet.resolve("", home: home) == nil)
     }

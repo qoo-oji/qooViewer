@@ -180,7 +180,7 @@ final class SmartLibraryStore: ObservableObject {
 
     @discardableResult
     func addFolder(_ url: URL) -> Folder {
-        let path = MountTable.normalized(url.standardizedFileURL.path)
+        let path = PlaceKey.spelling(of: url)  // 登録する綴りは窓口 A(SecretFolderStore.add と同じ)
         if let existing = folders.first(where: { PlaceKey(path: $0.path) == PlaceKey(path: path) }) { return existing }
         let folder = Folder(id: UUID(), path: path)
         folders.append(folder)

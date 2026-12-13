@@ -83,8 +83,9 @@ nonisolated struct MountTable: Sendable {
         return best?.entry
     }
 
+    /// URL 版。綴りは窓口 A の `PlaceKey.spelling`(文字列だけ。2026-12-13 まで `standardizedFileURL` で、`/private` で始まるパスでは実在を見に行った)。
     func entry(containing url: URL) -> Entry? {
-        entry(containing: url.standardizedFileURL.path)
+        entry(containing: PlaceKey.spelling(of: url))
     }
 
     /// ネットワーク越しか。**判定できなければ false**(ローカル扱い)。
@@ -129,7 +130,9 @@ nonisolated struct MountTable: Sendable {
     /// `/` まで後退し、「繋がっている」と答えてしまう。`/Volumes/<名前>` を取り出して表に居るかを見る。
     /// パスの実体は見ない(ブロックしうるうえ、外れても空のフォルダが残ることがある)。
     func isOnAnUnmountedVolume(_ url: URL) -> Bool {
-        let path = url.standardizedFileURL.path
+        // 綴りは窓口 A(`PlaceKey.spelling`。データ側の頭 `/System/Volumes/Data` も外すので、その綴りの `/Volumes/…` も見分ける ――
+        // 2026-12-13 まで `standardizedFileURL` で、頭が残って「繋がっている」と答え、`/private` のパスでは実在を見に行った)。
+        let path = PlaceKey.spelling(of: url)
         if let entry = entry(containing: path), entry.mountPoint != "/" { return false }
         guard let volumeRoot = Self.volumeRoot(of: path) else { return false }
         return !isMounted(volumeRoot)

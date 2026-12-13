@@ -13,7 +13,7 @@ import Synchronization
 /// 以前の「メタデータの登録の対象外のフォルダ」(`MetadataRulesStore` の `excludedFolders`、2026-09-21〜)を作り直したもの。
 /// あちらの一覧は起動時に 1 度だけここへ移す(`migrateLegacyExcludedFolders`)。
 ///
-/// 持つのは**パスだけ**(末尾の `/` を持たない。`MountTable.normalized`)。読む権限は要らない(パスで比べるだけ)。
+/// 持つのは**パスだけ**(登録する綴りは窓口 A の `PlaceKey.spelling` ―― 末尾の `/`・`.`・`..`・`/private`・データ側の頭を揃えたもの)。読む権限は要らない(パスで比べるだけ)。
 /// 保存先は UserDefaults の `qooViewer.secretFolders`。**`qooViewer.pref.*` には置かない** ―― 「初期設定に戻す」で黙って消え、
 /// 記録が再開してしまうため。保存データの書き出しには入る(`QooLibraryExportFile.secretFolders`)。
 ///
@@ -118,12 +118,13 @@ final class SecretFolderStore: ObservableObject {
     // MARK: - 変更
 
     func add(_ url: URL) {
-        add(paths: [url.standardizedFileURL.path])
+        add(paths: [url.path(percentEncoded: false)])
     }
 
     func add(paths: [String]) {
         var updated = folders
-        for path in paths.map(MountTable.normalized)
+        // 2026-12-13 まで呼ぶ側が `standardizedFileURL` で揃えて渡していた(`/private` を外すかが実在で変わり、データ側の頭を扱わなかった)。
+        for path in paths.map({ PlaceKey.spelling(of: $0) })
         where !updated.contains(where: { PlaceKey(path: $0) == PlaceKey(path: path) }) {
             updated.append(path)
         }
@@ -154,7 +155,7 @@ final class SecretFolderStore: ObservableObject {
     func importBackup(paths: [String], replacingExisting: Bool) -> Int {
         var updated = replacingExisting ? [] : folders
         var added = 0
-        for path in paths.map(MountTable.normalized)
+        for path in paths.map({ PlaceKey.spelling(of: $0) })
         where !path.isEmpty && !updated.contains(where: { PlaceKey(path: $0) == PlaceKey(path: path) }) {
             updated.append(path)
             if !folders.contains(where: { PlaceKey(path: $0) == PlaceKey(path: path) }) { added += 1 }

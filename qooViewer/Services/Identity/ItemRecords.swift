@@ -207,11 +207,6 @@ struct ItemRecords {
         keysNow(sharing: identifier)
     }
 
-    /// `identifier` と同じファイルノードを指す記録のブックマーク(保存データの取り込みの照合)。
-    func bookmarks(sharing identifier: FileNodeIdentifier) async -> [Data] {
-        nodeMatches(identifier).compactMap(\.bookmarkData)
-    }
-
     // MARK: - 同期の読み(移す途中の所だけ)
 
     /// **同期の読み。** 行の取り消しの写し・既存の同期の流れの中でだけ使う(新しいコードは async の口を使う)。
@@ -317,7 +312,8 @@ struct ItemRecords {
         return touched
     }
 
-    /// 同期の読み(`anchorsNow` のコメント)。
+    /// `identifier` と同じファイルノードを指す記録のブックマーク(保存データの取り込みの照合)。同期の読み(`anchorsNow` のコメント。
+    /// 呼ぶのは同期の流れの中だけなので、async の版は置かない ―― 2026-12-13 に呼び出し元の無い版を消した)。
     func bookmarksNow(sharing identifier: FileNodeIdentifier) -> [Data] {
         nodeMatches(identifier).compactMap(\.bookmarkData)
     }

@@ -53,13 +53,11 @@ s:5Unrar7ArchiveV|pkg/Unrar.swift/Sources/Unrar/Archive.swift|attr,path	本	P-ra
 s:8SevenZip7ArchiveC|pkg/SevenZip.swift/Sources/SevenZip/Archive.swift|path,read	本	P-7z|Archive|Archive.swift
 s:9qooViewer016FileBrowserImageC7OpeningO|qooViewer/Models/FileBrowserPreferences.swift|path	パスの値	F-browser|FileBrowserImageFileOpening|FileBrowserPreferences.swift
 s:9qooViewer03QooB3AppV|qooViewer/App/QooViewerApp.swift|attr,delete,none,path,query	アプリ:SwiftData のストアのファイル(Application Support);アプリ:キャッシュ全体(初期化)	F-app|QooViewerApp|QooViewerApp.swift
-s:9qooViewer0B4ViewV|qooViewer/Views/ViewerView.swift|path	パスの値	F-viewer|ViewerView|ViewerView.swift
 s:9qooViewer0B9ViewModelC|qooViewer/ViewModels/ViewerViewModel.swift|path	パスの値	F-viewer|ViewerViewModel|ViewerViewModel.swift
 s:9qooViewer10AutoRenameO|qooViewer/Models/AutoRename.swift|path	パスの値	F-autorename|AutoRename|AutoRename.swift
 s:9qooViewer10BookLoaderO|qooViewer/Services/BookLoader.swift|attr,list,none,path,read	本	F-load|BookLoader|BookLoader.swift
 s:9qooViewer10BulkRenameO|qooViewer/Models/BulkRename.swift|path	パスの値	F-browser|BulkRename|BulkRename.swift
 s:9qooViewer10FailedItemV|qooViewer/Services/FileOperations/FileOperationTypes.swift|path	パスの値	B-fileops|FailedItem|FileOperationTypes.swift
-s:9qooViewer10MountTableV|qooViewer/Services/FileOperations/MountTable.swift|attr,path,query,xattr	ボリューム	B-identity|MountTable|MountTable.swift
 s:9qooViewer10PageLoaderC|qooViewer/Services/PageLoader.swift|attr,path,read	本	F-page|PageLoader|PageLoader.swift
 s:9qooViewer11CbzExporterO|qooViewer/Services/CbzExporter.swift|path	パスの値	F-export|CbzExporter|CbzExporter.swift
 s:9qooViewer11ContentViewV|qooViewer/Views/ContentView.swift|attr,path,scope	本;選択	F-app|ContentView|ContentView.swift
@@ -67,7 +65,6 @@ s:9qooViewer11PDFExporterO|qooViewer/Services/PDFExporter.swift|attr,delete,none
 s:9qooViewer11WelcomeViewV|qooViewer/Views/Welcome/WelcomeView.swift|path	パスの値	F-home|WelcomeView|WelcomeView.swift
 s:9qooViewer11WindowTitleO|qooViewer/Models/WindowTitle.swift|attr,path,query	本;任意;ボリューム	F-app|WindowTitle|WindowTitle.swift
 s:9qooViewer12BookFileNameO|qooViewer/Models/BookFileName.swift|path	パスの値	F-load|BookFileName|BookFileName.swift
-s:9qooViewer12BookSequenceV5ProbeV|qooViewer/Models/BookSequence.swift|attr,none	本	F-load|Probe|BookSequence.swift
 s:9qooViewer12DroppedBooksO|qooViewer/Services/DroppedBooks.swift|attr,none,path	本	F-load|DroppedBooks|DroppedBooks.swift
 s:9qooViewer12EpubExporterO|qooViewer/Services/EpubExporter.swift|path	パスの値	F-export|EpubExporter|EpubExporter.swift
 s:9qooViewer12FileDropPlanV|qooViewer/Models/FileDropPlan.swift|path	パスの値	F-browser|FileDropPlan|FileDropPlan.swift
@@ -326,7 +323,6 @@ s:9qooViewer8PlaceKeyV|qooViewer/Services/Identity/PlaceKey.swift|path	パスの
 s:9qooViewer10ItemStatusO|qooViewer/Services/Identity/ItemStatus.swift|attr,ident,path,scope	任意	B-identity|ItemStatus|ItemStatus.swift
 s:9qooViewer16FileSystemChangeV9RelocatorV|qooViewer/Services/FileOperations/FileSystemChange.swift|path	パスの値	B-identity|Relocator|FileSystemChange.swift
 s:9qooViewer18StagedFileRegistryC|qooViewer/Services/StagedFileSource.swift|path	パスの値	B-netread|StagedFileRegistry|StagedFileSource.swift
-s:9qooViewer20BookLocationResolverO|qooViewer/Services/BookLocationResolver.swift|attr,path,query	本	B-identity|BookLocationResolver|BookLocationResolver.swift
 s:9qooViewer21HomeInspectorBookViewV|qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift|path,scope	本	F-home|HomeInspectorBookView|HomeInspectorBookView.swift
 s:9qooViewer21TemporaryCopyRegistryC|qooViewer/Services/TemporaryCopyRegistry.swift|delete,none	アプリ:一時の写し(一時)	B-fileops|TemporaryCopyRegistry|TemporaryCopyRegistry.swift
 s:9qooViewer24FileBrowserTreeWatchPlanV|qooViewer/Models/FileBrowserTreeWatchPlan.swift|path	パスの値	F-browser|FileBrowserTreeWatchPlan|FileBrowserTreeWatchPlan.swift
@@ -342,3 +338,5 @@ s:9qooViewer18BookRelocationPlanV|qooViewer/Services/BookRelocation.swift|attr,n
 s:9qooViewer19LastActiveBookStoreO|qooViewer/ViewModels/LastActiveBookStore.swift|path	パスの値	F-history|LastActiveBookStore|LastActiveBookStore.swift
 s:9qooViewer20LastUsedFolderMemoryV|qooViewer/Services/LastUsedFolderMemory.swift|path	パスの値	F-app|LastUsedFolderMemory|LastUsedFolderMemory.swift
 s:9qooViewer22FolderSettingBookmarksC|qooViewer/ViewModels/FolderSettingBookmarks.swift|attr,path	設定フォルダ	B-identity|FolderSettingBookmarks|FolderSettingBookmarks.swift
+s:9qooViewer10ItemStatusO7VolumesV|qooViewer/Services/Identity/ItemStatus.swift|path	パスの値	B-identity|Volumes|ItemStatus.swift
+s:9qooViewer10MountTableV|qooViewer/Services/FileOperations/MountTable.swift|path,query,xattr	ボリューム	B-identity|MountTable|MountTable.swift

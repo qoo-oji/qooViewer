@@ -264,7 +264,7 @@ actor FileOperationService {
                 guard unlockingLocked, Self.setLocked(item, false) else { throw FileOperationError.itemLocked(item) }
             }
             let code: Int32
-            if Self.refersToSameEntry(item, target), Self.namesDifferOnlyInCaseOrNormalization(item.lastPathComponent, validName) {
+            if ItemFacts.isSameEntry(item, target), Self.namesDifferOnlyInCaseOrNormalization(item.lastPathComponent, validName) {
                 // **書き換え先がその項目自身なら衝突ではない。** 大文字小文字を区別しないボリューム
                 // (APFS の既定)で `comic.cbz` → `Comic.cbz`、どの形式でも NFD → NFC だけの改名は、
                 // 宛先の存在確認が「自分自身」を見つける。ここで衝突と判定すると Finder でできる改名が
@@ -1627,7 +1627,7 @@ actor FileOperationService {
     /// 等しければ(`PlaceKey.Candidate`)同じ実体かで決める。**確かめられなければ偽**(同じ場所として何もしないのは、確かなときだけ)。
     nonisolated static func isSameEntry(_ a: URL, _ b: URL) -> Bool {
         if PlaceKey(a) == PlaceKey(b) { return true }
-        return PlaceKey.Candidate(path: a.path) == PlaceKey.Candidate(path: b.path) && refersToSameEntry(a, b)
+        return PlaceKey.Candidate(path: a.path) == PlaceKey.Candidate(path: b.path) && ItemFacts.isSameEntry(a, b)  // 同じ実体か(デバイスとファイル番号)は窓口 B(2026-12-13 まで自前の lstat)
     }
 
     /// `item` がマウントポイントそのものか、配下にマウントポイントを含むか(完全削除が断る。`deletePermanently`)。
@@ -1661,17 +1661,9 @@ actor FileOperationService {
     /// `lowercased()`)。大文字小文字を区別しない APFS は `straße` と `strasse` を同じ名前として扱う(lstat が同じ実体を返し、rename(2) で
     /// 名前が変わる ―― 2026-10-04 に実測)ので、「自分自身への改名」もこれと同じ畳み方で見る。`lowercased()` のときはこの改名を排他の
     /// 改名(RENAME_EXCL)へ回していたが、APFS はそれでも通した(実測。結果は変わらない ―― テスト `sharpSToDoubleSRenameSucceeds`)。
-    /// 呼び出し側は先に同じ実体か(`refersToSameEntry`)を確かめるので、畳み方が広くなっても別の項目を素の rename(2) へ回すのは、
+    /// 呼び出し側は先に同じ実体か(`ItemFacts.isSameEntry`)を確かめるので、畳み方が広くなっても別の項目を素の rename(2) へ回すのは、
     /// 区別するボリュームで `ß`/`ss` だけが違うハードリンクの兄弟どうしのときだけ(`a`/`A` で既にあった形)。
     nonisolated static func namesDifferOnlyInCaseOrNormalization(_ a: String, _ b: String) -> Bool {
         a.folding(options: .caseInsensitive, locale: nil) == b.folding(options: .caseInsensitive, locale: nil)
-    }
-
-    /// 2 つのパスが同じ実体か(大文字小文字・正規化違いの改名の判定)。どちらかが無ければ別。
-    private nonisolated static func refersToSameEntry(_ a: URL, _ b: URL) -> Bool {
-        var left = stat()
-        var right = stat()
-        guard lstat(a.path, &left) == 0, lstat(b.path, &right) == 0 else { return false }
-        return left.st_ino == right.st_ino && left.st_dev == right.st_dev
     }
 }

@@ -100,8 +100,9 @@ final class FavoriteLocationStore: ObservableObject {
         return items.contains { PlaceKey(path: $0.path) == key }
     }
 
+    /// 登録する綴り(窓口 A の `PlaceKey.spelling`。SecretFolderStore.add と同じ。2026-12-13 まで `standardizedFileURL` で自前に揃えていた)。
     private static func path(for folder: URL) -> String {
-        MountTable.normalized(folder.standardizedFileURL.path)
+        PlaceKey.spelling(of: folder)
     }
 
     func remove(id: UUID) {

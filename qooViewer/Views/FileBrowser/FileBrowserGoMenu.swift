@@ -272,10 +272,11 @@ struct FileBrowserGoToFolderSheet: View {
     nonisolated static func resolve(_ raw: String, home: URL = FileBrowserListing.realHomeDirectory()) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed == "~" { return home }
+        // 綴りの揃え(`.`・`..`・末尾の `/`・`/private`・データ側の頭)は窓口 A(`PlaceKey.spelling`。2026-12-13 まで `standardizedFileURL`)。
         if trimmed.hasPrefix("~/") {
-            return URL(fileURLWithPath: home.path + String(trimmed.dropFirst()), isDirectory: true).standardizedFileURL
+            return URL(filePath: PlaceKey.spelling(of: home.path(percentEncoded: false) + String(trimmed.dropFirst())), directoryHint: .isDirectory)
         }
         guard trimmed.hasPrefix("/") else { return nil }
-        return URL(fileURLWithPath: trimmed, isDirectory: true).standardizedFileURL
+        return URL(filePath: PlaceKey.spelling(of: trimmed), directoryHint: .isDirectory)
     }
 }

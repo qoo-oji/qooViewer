@@ -11,6 +11,7 @@
   calls.tsv    呼び出しの辺(関数の USR → 呼ぶ先の USR)
   functions.tsv 関数 → 名前・場所・機能・触る資源(層:操作)・扱う値の区分・値の操作・扱い方(tables/functions.tsv)
   routes.txt   機能ごとに、資源の層へ 直接 / 基盤(B-*・P-*)経由 で届く関数の数
+  identity-entry-unused.tsv  同定の窓口のフォルダの関数のうち、アプリの中のどこからも呼ばれないもの(報告だけ。identity.py)
 """
 import collections
 import glob
@@ -213,3 +214,8 @@ for c in (l.rstrip("\n").split("\t") for l in open(os.path.join(T, "functions.ts
     name, _, where = c[2].partition(" @ ") if len(c) > 2 else ("", "", "")
     frows.append([usr, name, where, ff.get(where.rsplit(":", 1)[0], "?"), ",".join(sorted(res.get(usr, ()))), vals, vops, c[1]])
 write("functions.tsv", sorted(frows, key=lambda r: (r[2], r[1])))
+
+from identity import unused_entries  # noqa: E402
+unused = unused_entries(W)
+write("identity-entry-unused.tsv", unused)
+print("同定の窓口で、アプリの中から呼ばれない関数:", len(unused), "(ledger/identity-entry-unused.tsv)")

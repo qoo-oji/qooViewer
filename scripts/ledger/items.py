@@ -6,6 +6,8 @@
   fs-owners.tsv   鍵 = ファイルシステムに触る持ち主の型の USR(型の外なら (file))|ファイル|操作の組。候補 = drafts/bfs_rules.tsv のデータの種類
   path-decls.tsv  鍵 = String/URL の宣言の USR(引数は 関数の USR#位置、戻り値は #ret)。候補 = drafts/pathdecl_rules.py の区分。生成物の記号は外す
   functions.tsv   鍵 = 関数の USR|扱う値の区分|値の操作。候補 = 扱わない / 組み立てる・表示する・渡すだけ / ?(functions.py)
+  identity-dispositions.tsv  鍵 = 揃える・同定の素材を直に使う関数の USR。候補 = 窓口のフォルダの中なら「窓口」(identity.py)
+  record-owners.tsv          鍵 = 記録の書く口を呼ぶ関数の USR|呼ぶ口。候補は空(identity.py)
 """
 import collections
 import os
@@ -77,4 +79,8 @@ w("path-decls.tsv", [(u, f"{m}\t{k}\t{p}\t{n}\t{t}", candidate(k, n, t)) for u, 
                      if u.split("#")[0] not in gen_usrs])
 
 from functions import function_items  # noqa: E402
-w("functions.tsv", function_items(W, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tables"), gen_usrs))
+from identity import disposition_items, owner_items  # noqa: E402
+function_rows = function_items(W, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tables"), gen_usrs)
+w("functions.tsv", function_rows)
+w("identity-dispositions.tsv", disposition_items(function_rows))
+w("record-owners.tsv", owner_items(W))

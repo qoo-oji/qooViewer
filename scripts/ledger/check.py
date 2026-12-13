@@ -1,6 +1,7 @@
 """閉じの検査: 今の項目(items/)と判定の表(tables/)を鍵で突き合わせる。
 表に無い項目(候補つき)・表にあって今は無い行・表の鍵の重なり・判定の空欄(「?」で始まるものを含む)があれば 1 で終わる。
-symbols.tsv は 5 列目(値の操作)も空欄を落とし、同じメンバーのプロパティとアクセサで値の操作が食い違えば落とす。引数: items tables"""
+symbols.tsv は 5 列目(値の操作)も空欄を落とし、同じメンバーのプロパティとアクセサで値の操作が食い違えば落とす。
+同定の処置と記録の書き手の表は、閉じに加えて決めた値と組み合わせを照らす(identity.py、docs/16)。引数: items tables"""
 import collections
 import re
 import sys
@@ -45,4 +46,68 @@ for n in ['files', 'symbols', 'fs-owners', 'path-decls', 'functions']:
     for p in pair: print(f'{n}: プロパティとアクセサの値の操作が違う\t{p}')
     c = len(dup) + len(empty) + len(new) + len(gone) + len(pair); bad += c
     print(f'== {n}: 項目 {len(items)} 表 {len(rows)} 差 {c}')
+
+# 同定の処置(docs/16「同定の処置と記録の書き手」): 閉じに加え、除外の区分は決めた一覧だけ、「窓口」は窓口のフォルダの中だけ
+from identity import EXCLUSIONS, OPERATIONS, OWNERS, PHASES, WINDOW  # noqa: E402
+
+n = 'identity-dispositions'
+items = {k: name for k, name, _ in (l.rstrip('\n').split('\t', 2) for l in open(f'{I}/{n}.tsv'))}
+rows = [l.rstrip('\n').split('\t') for l in open(f'{T}/{n}.tsv') if l.strip()]
+keys = collections.Counter(r[0] for r in rows)
+problems = [f'{n}: 表の鍵が重なる\t{k}' for k, c in keys.items() if c > 1]
+problems += [f'{n}: 表に無い\t{k}\t{name}\t候補: {"窓口" if name.partition(" @ ")[2].startswith(WINDOW) else "除外:<区分>"}'
+             for k, name in items.items() if k not in keys]
+problems += [f'{n}: 今は無い\t{k}' for k in keys if k not in items]
+for r in rows:
+    v = r[1].strip() if len(r) > 1 else ''
+    where = items.get(r[0], '').partition(' @ ')[2]
+    if v == '窓口':
+        if r[0] in items and not where.startswith(WINDOW):
+            problems.append(f'{n}: 窓口のフォルダの外で「窓口」\t{r[0]}\t{items[r[0]]}(窓口へ置き換えるか、除外の区分を書く)')
+    elif v.startswith('除外:'):
+        if v[3:] not in EXCLUSIONS:
+            problems.append(f'{n}: 除外の区分が一覧に無い\t{r[0]}\t{v}(区分: {"・".join(EXCLUSIONS)})')
+    else:
+        problems.append(f'{n}: 判定が「窓口」でも「除外:<区分>」でもない\t{r[0]}\t{v}')
+for p in problems: print(p)
+bad += len(problems)
+print(f'== {n}: 項目 {len(items)} 表 {len(rows)} 差 {len(problems)}')
+
+# 記録の書き手: 閉じに加え、札・操作・時期は決めた値だけ、札ごとに 書く・付け替える・片付ける がそろう。
+# 付け替えない札は「札:<札>\t付け替えない:<理由>」の行で明示する(閉じの対象にしない宣言の行)
+n = 'record-owners'
+items = {k: name for k, name, _ in (l.rstrip('\n').split('\t', 2) for l in open(f'{I}/{n}.tsv'))}
+rows = [l.rstrip('\n').split('\t') for l in open(f'{T}/{n}.tsv') if l.strip()]
+decl = {r[0][2:]: r[1] for r in rows if r[0].startswith('札:') and len(r) > 1}
+rows = [r for r in rows if not r[0].startswith('札:')]
+keys = collections.Counter(r[0] for r in rows)
+problems = [f'{n}: 表の鍵が重なる\t{k}' for k, c in keys.items() if c > 1]
+problems += [f'{n}: 表に無い\t{k}\t{name}\t候補: 札・操作・時期を読んで書く' for k, name in items.items() if k not in keys]
+problems += [f'{n}: 今は無い\t{k}' for k in keys if k not in items]
+have = collections.defaultdict(set)
+for r in rows:
+    if len(r) < 4:
+        problems.append(f'{n}: 札・操作・時期のどれかが空\t{r[0]}'); continue
+    owners = [o.strip() for o in r[1].split(',') if o.strip()]
+    ops = [o.strip() for o in r[2].split(',') if o.strip()]
+    if not owners or any(o not in OWNERS and o != '全部' for o in owners):
+        problems.append(f'{n}: 札が一覧に無い\t{r[0]}\t{r[1]}(札: {"・".join(OWNERS)}・全部)')
+    if not ops or any(o not in OPERATIONS for o in ops):
+        problems.append(f'{n}: 操作が一覧に無い\t{r[0]}\t{r[2]}(操作: {"・".join(OPERATIONS)})')
+    if r[3].strip() not in PHASES:
+        problems.append(f'{n}: 時期が一覧に無い\t{r[0]}\t{r[3]}(時期: {"・".join(PHASES)})')
+    for o in (OWNERS if '全部' in owners else owners):
+        have[o].update(ops)
+for tag, v in decl.items():
+    if tag not in OWNERS or not v.startswith('付け替えない:') or len(v) <= len('付け替えない:'):
+        problems.append(f'{n}: 宣言の行の形が違う\t札:{tag}\t{v}(「札:<札>\t付け替えない:<理由>」)')
+for tag in OWNERS:
+    for need in ('書く', '付け替える', '片付ける'):
+        if need == '付け替える' and tag in decl:
+            continue
+        if need not in have[tag]:
+            problems.append(f'{n}: 札 {tag} に「{need}」の行が無い' + ('(付け替えないなら「札:' + tag + '\t付け替えない:<理由>」)' if need == '付け替える' else ''))
+for p in problems: print(p)
+bad += len(problems)
+print(f'== {n}: 項目 {len(items)} 表 {len(rows)} 差 {len(problems)}')
 sys.exit(1 if bad else 0)

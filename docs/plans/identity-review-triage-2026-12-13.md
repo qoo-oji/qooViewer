@@ -134,3 +134,30 @@ L6c の一部・L6d を範囲外にした。その後の利用者の指示「修
 読んでいた)。どれも `FileIO` の上。
 
 L7(計画 101 行): 1 万件の `keep` は 0.08 秒、1 万行の移行(既に記録がある表へ)は 0.65 秒(メイン。起動の後に 1 回)。
+
+# 2 回目のレビュー(2026-12-13、台帳の対策の後)
+
+対象は 1 回目と同じ(ソースとテスト、分岐 `ffa6d4b9` からの 145 ファイル)。台帳の処置の表(`identity-dispositions.tsv`)が窓口の外でパスを揃える
+関数を 7 件落とし、残りはレビューで見つけた。利用者の指示「進めて」(F1〜F5 の直しの問いへの答え)。
+
+| # | 指摘 | 切り分け・仕様の行 | ユーザーデータ | 現実に起きるか | 既存の仕組み | 回数 | 影響範囲(FIX-14) | 判定 |
+|---|---|---|---|---|---|---|---|---|
+| F1 | シークレットフォルダ・スマートライブラリの対象フォルダ・よく使う項目が、登録する綴りを自前で揃える(`MountTable.normalized(url.standardizedFileURL.path)`。`/private` を外すかが実在で変わり、データ側の頭を扱わない)。呼ぶ側 3 か所も `standardizedFileURL.path` を渡す | 実装。CLAUDE.md「No feature manages file or folder paths on its own」・計画 R1(揃えは窓口 A)・`PlaceKey` の型コメント「登録・表示する綴りが要る所は `spelling(of:)`」 | 触れる(設定に残る綴り。比べるのは `PlaceKey` なので答えは同じ) | 綴りの違いは `/System/Volumes/Data` の下・無い `/private/var` などのまれな場面だけ | `PlaceKey.spelling(of:)` | 1 | `SecretFolderStore.add(_:)`・`add(paths:)`(呼び出し: サイドパネル・ファイルブラウザの右クリック・設定のパネル・保存データの読み込み)、`SmartLibraryStore.addFolder`(呼び出し: 対象フォルダの追加・保存データの読み込み)、`FavoriteLocationStore.path(for:)`(`add`・読み込み・`contains`)。比べる所はどれも `PlaceKey` のまま。メインの負担は文字列だけ(ファイルに触れなくなる) | 直す |
+| F2 | 「フォルダへ移動」が打ったパスを `standardizedFileURL` で揃える | 実装。同上 | 触れない | まれ | `PlaceKey.spelling(of:)` | 1 | `FileBrowserGoToFolderSheet.resolve`(呼び出し: 候補の表示・決定)。決定の後は `ItemFacts.onDiskSpelling` で綴りを合わせる(変えない) | 直す |
+| F3 | `FileOperationService.refersToSameEntry` が窓口 B の `ItemFacts.isSameEntry` と同じ処理を自前で持つ(窓口の口は誰も呼ばない) | 実装。計画 R1(同定の素材は窓口 B) | 触れない | ― | `ItemFacts.isSameEntry` | 1 | `isSameEntry`(改名・衝突の判定)。答えは同じ(lstat 2 回で dev と ino) | 直す |
+| F4 | `ItemRecords.bookmarks(sharing:)`(async)を誰も呼ばず、呼ぶ側は同期の `bookmarksNow` を使う(口が 2 つ) | 実装。CLAUDE.md「one entry point per operation」 | 触れない | ― | ― | 1 | テスト 1 か所だけが呼ぶ。`bookmarksNow` に寄せて消す | 直す |
+| F4b | `ItemFacts.isDirectory`・`isSymbolicLink` をアプリが呼ばない | 規則に反しない(値の型の読み口。窓口の口を増やすものではない) | 触れない | ― | ― | 1 | ― | 範囲外(FIX-16・17) |
+| F5 | 窓口の `MountTable.entry(containing: URL)`・`isOnAnUnmountedVolume` が `standardizedFileURL` を通す(`/private` で始まるパスでは実在を見に行く ―― メインから多く呼ばれる)。`isOnAnUnmountedVolume` はデータ側の頭の付いた `/Volumes/…` を「繋がっている」と答える | 実装。`MountTable.isOnAnUnmountedVolume` の型コメント「パスの実体は見ない」・`ItemStatus.isVolumeConnected` のコメント | 触れない | まれ(綴りの違う場面だけ答えが変わる) | `PlaceKey.spelling(of:)`(`entry(containing: String)` は既に鍵で比べる) | 1 | `entry(containing: URL)` を通る `isRemote(_:)`・`isLocal`・`areOnSameVolume`・`volumeIdentifier`、`isOnAnUnmountedVolume`(呼び出し 60 か所余り)。綴りの揃え方だけが変わり、`.`・`..`・`/private`・末尾の `/` の答えは同じ | 直す |
+
+## 2 回目の確かめ(FIX-13・FIX-21)
+
+直す前の形に戻すと落ちること(FIX-13、2026-12-13 22:17): F1・F2・F5 の直しの中身(5 ファイルの差分)だけを戻し、足したテスト 3 件を走らせた ――
+`SecretFolderTests.folderSettingsRegisterTheSharedSpelling`(3 件の失敗)・`FileBrowserGoMenuTests.resolvesPaths`(1 件)・
+`MountTableTests.absentVolumeIsReportedAsUnmounted`(1 件)がすべて落ち、直した形で通る。F3・F4 は答えの変わらない置き換えで、
+`ItemFactsTests.isSameEntry`・ファイル操作のテスト・`ItemRecordsTests` がそのまま通る。全体 2431 件が通り(警告をエラーにして)、`check-all.sh` も通った。
+tccd の問い合わせは事前確認 1 件だけ(画面は出ない)。
+
+同じ種類の横探し(FIX-21): アプリの中の `standardizedFileURL.path` を全部見た(24 か所)。残るのはボリュームの一覧・取り外しの鍵(マウントの一覧の
+パスで、`/Volumes/<名前>` は綴りの違いが無い)、ファイル操作の手順(`FileOperationPreflight.walk`・移動の前の確かめ)、アプリの保管庫の確かめ
+(`CollectionCoverSourceStore`)、アプリの候補の重複除き(`OpenWithApplications`)で、台帳の処置の表の区分のとおり。利用者のフォルダの綴りを
+保存する所は F1 の 3 つだけだった。
