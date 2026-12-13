@@ -55,7 +55,7 @@
 | COD-32 | StackNest のページはキットの async API と `StackNestRequestGate` で待ち、`FileIO` のスレッドを塞いで待たない。 | コミット | 表 | 対象:qooViewer/*StackNest*,qooViewer/Services/PageLoader* | R011、C:138-139 |
 | COD-33 | リモートのページを待つものは、表示も含めてすべて `PageLoader.awaitRemote` を通す。 | コミット | 表 | 対象:qooViewer/*StackNest*,qooViewer/Services/PageLoader* | 誰も待たなくなった取得を取り消すため。R012、C:139-140 |
 | COD-34 | インジケータを出すまでの遅延は `DispatchQueue.main.asyncAfter` で作り、`Task.sleep` を使わない。 | コミット | 表 | 対象:qooViewer/* | 協調プールが飽和すると Task.sleep が起きない。R013、C:876-877 |
-| COD-35 | メインアクターで本の URL を作るときは `URL(filePath:)` を使い、`isDirectory:` の無い `URL(fileURLWithPath:)` を使わない。 | コミット | 表 | 対象:qooViewer/* | lstat() が走る。R014、C:880-881 |
+| COD-35 | メインアクターで本の URL を作るときは `URL(filePath:)` を使い、`isDirectory:` の無い `URL(fileURLWithPath:)` を使わない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/* | lstat() が走る。R014、C:880-881 |
 | COD-36 | ファイルブラウザ・インスペクタがアプリの利用者の入っていないフォルダを読む処理は、TCC で守られた場所をパス文字列だけ(`DirectoryProbe.protectedPrefixes` / `isOffLimitsUnentered`)で、ネットワークボリュームを `MountTable` で避け、触って確かめない。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/Views/Welcome/* | 触ること自体が TCC のダイアログか 30 秒の停止を起こす。R015、C:475-478,636 |
 | COD-37 | 終了前の仕事はメインを使わない Task で行い、メインはセマフォで上限付きに待って `.terminateNow` を返す(`.terminateLater` の返事をメインキューの仕事の中で待たない)。 | コミット | 表 | 対象:qooViewer/App/* | R016、M/terminate-later-hangs-in-main-queue-job:13-14 |
 | COD-38 | 起動時の終了の再依頼(「すべてのデータを削除」の後など)は、走っている作業が終わるのを待ち、少なくとも 10 秒空けて頼み直す。 | コミット | 表 | 対象:qooViewer/App/*,qooViewer/Views/*Reset* | R017、D09:941-943 |
@@ -66,8 +66,8 @@
 
 | 番号 | 規則 | 関門 | 確かめ方 | 対象・行為 | 理由・出典 |
 |---|---|---|---|---|---|
-| COD-41 | 保存の各ストアは `QooViewerApp.modelContainer.mainContext` の 1 つの `ModelContext` を共有し、別の `ModelContext` を作らない。 | コミット | 表 | 対象:qooViewer/Models/*,qooViewer/ViewModels/*,qooViewer/App/*,qooViewer/Services/Library*,qooViewer/Services/SettingsBackup*,qooViewer/Services/BookRelocation* | 分けた文脈で更新が黙って失われた。R018、C:249-254 |
-| COD-42 | `@Model` に `@Attribute(.unique)` を付けない。 | コミット | 表 | 対象:qooViewer/Models/*,qooViewer/ViewModels/*,qooViewer/App/*,qooViewer/Services/Library*,qooViewer/Services/SettingsBackup*,qooViewer/Services/BookRelocation* | 挿入と保存を続けたときにデータが消えた。R019、C:254-257 |
+| COD-41 | 保存の各ストアは `QooViewerApp.modelContainer.mainContext` の 1 つの `ModelContext` を共有し、別の `ModelContext` を作らない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/Models/*,qooViewer/ViewModels/*,qooViewer/App/*,qooViewer/Services/Library*,qooViewer/Services/SettingsBackup*,qooViewer/Services/BookRelocation* | 分けた文脈で更新が黙って失われた。R018、C:249-254 |
+| COD-42 | `@Model` に `@Attribute(.unique)` を付けない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/Models/*,qooViewer/ViewModels/*,qooViewer/App/*,qooViewer/Services/Library*,qooViewer/Services/SettingsBackup*,qooViewer/Services/BookRelocation* | 挿入と保存を続けたときにデータが消えた。R019、C:254-257 |
 | COD-43 | 新しいモデル型は、追加的で軽量マイグレーションできる形にする。 | コミット | 表 | 対象:qooViewer/Models/*,qooViewer/ViewModels/*,qooViewer/App/*,qooViewer/Services/Library*,qooViewer/Services/SettingsBackup*,qooViewer/Services/BookRelocation* | R020、C:259 |
 | COD-44 | `@Model` か `QooViewerApp.modelTypes` を変えたら、`StoreSchemaGuard.generations` に行を足す。 | コミット | 表 | 対象:qooViewer/Models/*,qooViewer/ViewModels/*,qooViewer/App/*,qooViewer/Services/Library*,qooViewer/Services/SettingsBackup*,qooViewer/Services/BookRelocation* | 古いアプリで開くと SwiftData が列を消す。R021、C:260-261、M/swiftdata-downgrade-drops-columns:20 |
 | COD-45 | モデルを削除したら、その entity 名を `StoreSchemaGuard.retiredEntityNames` に載せる。 | コミット | 表 | 対象:qooViewer/Models/*,qooViewer/ViewModels/*,qooViewer/App/*,qooViewer/Services/Library*,qooViewer/Services/SettingsBackup*,qooViewer/Services/BookRelocation* | 載せないと起動のたびに「新しい版で書かれた」と警告する。R022、C:261-263 |
@@ -97,7 +97,7 @@
 | COD-69 | 解析だけの行を刈る(`pruneParsedOnlyRows`)ときの `KnownBooks` は、メタデータの行を含めずに集める。 | コミット | 表 | 対象:qooViewer/*Metadata*,qooViewer/Services/QooMeta/*,qooViewer/Views/MetadataEditor/*,qooViewer/Views/MetadataRules/* | 含めると行が自分を生かし続ける。R048、C:566-567 |
 | COD-70 | EPUB/PDF の向き・見開きの指定は、初めて開いたときに一度だけ DB へ取り込み(`LayoutStore.importSourceLayoutIfNeeded`)、以後は DB に従う。 | コミット | 表 | 対象:qooViewer/Models/*,qooViewer/ViewModels/*,qooViewer/App/*,qooViewer/Services/Library*,qooViewer/Services/SettingsBackup*,qooViewer/Services/BookRelocation*,qooViewer/Views/Export/*,qooViewer/Views/*Export* | ファイルの指定は種で、権威ではない。R049、C:740-746 |
 | COD-71 | ビューア無しで向き・見開きを決める所(書き出し・ブックマークとレイアウトの編集)は、ビューアと同じ順(上書き > 未取り込みのファイルの指定 > 最後の表示状態 > 新しい本の既定)を使う。 | コミット | 表 | 対象:qooViewer/Models/*,qooViewer/ViewModels/*,qooViewer/App/*,qooViewer/Services/Library*,qooViewer/Services/SettingsBackup*,qooViewer/Services/BookRelocation*,qooViewer/Views/Export/*,qooViewer/Views/*Export* | R050、C:747-750 |
-| COD-72 | `BookLayoutSettings.hasEpubLayoutLock` を読まず、書かない。 | コミット | 表 | 対象:qooViewer/* | 移行を避けるために残した属性。R051、C:756-757 |
+| COD-72 | `BookLayoutSettings.hasEpubLayoutLock` を読まず、書かない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/* | 移行を避けるために残した属性。R051、C:756-757 |
 | COD-73 | スマートライブラリの復元は `restoreEpoch` と今の対象フォルダで確かめ、再構築の `generation` を使わない。 | コミット | 表 | 対象:qooViewer/*SmartLibrary*,qooViewer/Views/Welcome/* | generation で確かめて復元が黙って全部落ちた。R052、C:580-582 |
 | COD-74 | 機能を OFF にする処理でデータを消さない。 | コミット | 表 | 対象:qooViewer/* | R053、C:521 |
 | COD-75 | Replace は、退避の前に `ReplaceBackupJournal` へ記録する順を保つ。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop* | 起動時の復旧が記録から戻す。R054、C:398-400 |
@@ -110,7 +110,7 @@
 
 | 番号 | 規則 | 関門 | 確かめ方 | 対象・行為 | 理由・出典 |
 |---|---|---|---|---|---|
-| COD-80 | 新しい読み込みのコードはディスクキャッシュを `BookDiskCaches` で受け取り、`BookPageListCache.shared` / `ThumbnailDiskCache.shared` を直に読まない。 | コミット | 表 | 対象:qooViewer/Services/*,qooViewer/ViewModels/* | テストの口から届く形にする。R059、C:42-44 |
+| COD-80 | 新しい読み込みのコードはディスクキャッシュを `BookDiskCaches` で受け取り、`BookPageListCache.shared` / `ThumbnailDiskCache.shared` を直に読まない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/Services/*,qooViewer/ViewModels/* | テストの口から届く形にする。R059、C:42-44 |
 | COD-81 | `cachesPageList` / `usesThumbnailDiskCache` の旗は、ページ一覧・サムネイルを記録しないというプライバシーの意味でだけ使う。 | コミット | 表 | 対象:qooViewer/Services/*,qooViewer/ViewModels/* | R060、C:42-43 |
 | COD-82 | 新しい配線は `Dependencies`(`AppStores(dependencies:)`)か注入の引数を通し、`isRunningTests` で分けない(起動時の処理の guard は下の別の規則)。 | コミット | 表 | 対象:qooViewer/* | R061、C:44-45,49 |
 | COD-83 | ウインドウが共有する 1 プロセス 1 つの表(`StackNestSessions`・`NetworkVolumeReading`)を static にするなら、テストは自分の一時フォルダだけを登録して隔離し、オブジェクトごと差し替えない。 | コミット | 表 |  | R062、C:45-48 |
@@ -119,7 +119,7 @@
 | COD-86 | `MainActor.assumeIsolated` から Sendable でない SwiftUI の型(`WindowPlacement` など)を返さない。 | コミット | 表 |  | 手元の Xcode 27 は通り、CI の Xcode 26.6 で落ちた。R065、C:83-84 |
 | COD-87 | CI の Xcode 26.6 に無い API は `#if compiler(>=6.4)` で包む。 | コミット | 表 |  | R066、C:82-83 |
 | COD-88 | `#ImplicitStrongCapture` の警告は、外側の閉包の捕捉を明示の `[weak x]` にして消し、内側の `weak` を外さず、外側に強い `[x]` を書かない。 | コミット | 表 |  | 強い捕捉が閉じたウインドウの AppState を残した。R067、C:85-89 |
-| COD-89 | 書庫・PDF を開く新しいコードは `makeArchiveReader(kind:url:stagesWholeFile:)` と `openPDFDocument(at:)` を通し、`ZipArchiveReader(url:)` / `CGPDFDocument(url)` を直に使わない。 | コミット | 表 | 対象:qooViewer/Services/*,Packages/* | ネットワークボリュームの切り替えが 1 か所にある。R068、C:190-192 |
+| COD-89 | 書庫・PDF を開く新しいコードは `makeArchiveReader(kind:url:stagesWholeFile:)` と `openPDFDocument(at:)` を通し、`ZipArchiveReader(url:)` / `CGPDFDocument(url)` を直に使わない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/Services/*,Packages/* | ネットワークボリュームの切り替えが 1 か所にある。R068、C:190-192 |
 | COD-90 | 表紙・サムネイル・書き出しの `PageLoader` に `stagesWholeFile: true` を渡さない(ページをめくる画面だけが渡す)。 | コミット | 表 | 対象:qooViewer/Services/*,Packages/* | 表紙の取り出しのたびに本を丸ごと取りに行った。R069、C:186-187 |
 | COD-91 | 書庫から読んだ値は信用せず、`a + b` や `Int64(x)` をあふれの確かめなしに使わない。 | コミット | 表 | 対象:qooViewer/Services/*,Packages/* | 細工した ZIP64 の値で落ちた。R070、C:198 |
 | COD-92 | PDF のページは `PDFPageGeometry` だけで描き・測る。 | コミット | 表 | 対象:qooViewer/Services/*,Packages/* | /Rotate を無視して逆さに出た。R071、C:212-214 |
@@ -141,7 +141,7 @@
 | COD-108 | パスの前後関係を比べるときは、両側の先頭の `/private` を同じ 1 つの関数で揃える。 | コミット | 表 |  | standardizedFileURL の /private は実在に依存する。R088、M/foundation-standardizedfileurl-private-prefix:25-31 |
 | COD-109 | ボリュームの同定は `volumeUUIDString` で行い、`st_dev`・`volumeIdentifier` を恒久の識別に使わず、inode は volumeUUID と組で持つ。 | コミット | 表 |  | st_dev はマウントの順で変わる。R089、M/st-dev-changes-with-mount-order:22-24 |
 | COD-110 | 「同定できない」から「移動・削除された」と推論せず、見つからない行は淡色で残し、削除はアプリの利用者に選ばせる。 | コミット | 表 |  | R090、M/qooviewer-file-identity-scheme:27-30 |
-| COD-111 | ブックマークの解決は `BookmarkResolution` だけを通し、`.userOpen` は明示の開く操作だけが渡す。 | コミット | 表 |  | 素の解決は電源の切れた NAS に繋ぎに行きダイアログを出す。R091、C:763-766 |
+| COD-111 | ブックマークの解決は `BookmarkResolution` だけを通し、`.userOpen` は明示の開く操作だけが渡す。 | 検査 | 機械:scripts/ci/check-api-bans.py |  | 素の解決は電源の切れた NAS に繋ぎに行きダイアログを出す。R091、C:763-766 |
 | COD-112 | 解決の失敗だけから「見つからない」と読まず、`MountTable` でボリュームが繋がっているかを確かめる。 | コミット | 表 |  | 外したボリュームも同じエラーを返す。R092、C:766-768、M/bookmark-resolution-error-codes:27-29 |
 | COD-113 | アプリの利用者が選んでいないファイルを読む新しい入口は、`FolderAccessStore` の許可の判定を通す。 | コミット | 表 |  | サンドボックスでは選んだファイルにしか触れない。R093、C:759-763 |
 | COD-114 | 新しいコードは、ファイル・フォルダのパス・リンク解決後のパス・ブックマーク・inode・デバイス番号・ボリューム UUID の記録、在るか/どうなったかの判定、移動・名前変更・削除・ゴミ箱への追従、パスの正規化と比較を機能の中に新しく書かず、共通の部品ができるまでは既存の部品だけを使い、機能ごと・行ごとの同定の写しを足さない。 | コミット | 表 |  | 共通の手順は main にまだ無い(2026-12-08 に作り直し)。依頼者 2026-12-06・「各機能が個別にパスを管理しない、という要件は引き継いでほしい」(会話 2026-12-08T12:52)。R094・R095、C:808-815、M/no-per-feature-path-management:11-15,19 |
@@ -156,7 +156,7 @@
 | COD-123 | 何を本とみなすかは `ShelfFolderResolver.isBookEntry` 1 つで決める。 | コミット | 表 | 対象:qooViewer/* | R110、C:493-495 |
 | COD-124 | 画像フォルダとして開く判定は規則 1(`directlyContainsImageFile`)だけを使い、`isSingleBookFolder` を使わない。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop*,qooViewer/Views/Welcome/* | 画像のサブフォルダを 1 つ持つ棚が本として開いた。R111、C:424-427 |
 | COD-125 | ボリュームとマウントポイントを本として開かない(`FileBrowserActions.isVolumeOrMountPoint`)。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop*,qooViewer/Views/Welcome/* | ボリュームが 1 冊の本として開いた。R112、C:426-427 |
-| COD-126 | ユーザーのファイルを移動・改名・削除する新しいコードは `FileOperationService` を通す。 | コミット | 表 | 対象:qooViewer/* | 変更の知らせが 1 か所から出る。R113、C:413-414 |
+| COD-126 | ユーザーのファイルを移動・改名・削除する新しいコードは `FileOperationService` を通す。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/* | 変更の知らせが 1 か所から出る。R113、C:413-414 |
 | COD-127 | ファイルシステムを写す新しい UI は `FileSystemChangeCenter` の知らせを購読する。 | コミット | 表 | 対象:qooViewer/* | アプリが前面のまま自分でファイルを変える。R114、C:414 |
 | COD-128 | ファイルブラウザの書き込み操作はすべて `FileBrowserOperations` を通し、読み取り専用かを入口・順番が来たとき・確認の前後で確かめる。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop* | R115、C:385-390 |
 | COD-129 | 新しい転送の経路は `FileOperationOptions.protectedFromReplacing` を渡し、ビューアで開いている本への操作を断る。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop* | R116、C:415-417 |
@@ -171,7 +171,7 @@
 | COD-138 | エイリアスの文言は OS の言語(グローバルの `AppleLanguages`)で決め、アプリの表示言語を使わない。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop* | 表示言語の設定がアプリの AppleLanguages を書き換える。R125、C:437-438 |
 | COD-139 | 自動リネームは対象の今の中身を確かめるまで触らない。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop* | 書き込みの途中のフォルダを変えると Finder のコピーが壊れる。R126、C:451-454 |
 | COD-140 | `OpenWindowAction` は呼ぶたびに渡し、`AppState` に保存しない。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop* | R127、C:458-459 |
-| COD-141 | AppKit のメニュー項目の閉包の箱のアクションを `perform(_:)` と名付けない。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop* | NSObject の performSelector: に黙って解決された。R128、C:459-460 |
+| COD-141 | AppKit のメニュー項目の閉包の箱のアクションを `perform(_:)` と名付けない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop* | NSObject の performSelector: に黙って解決された。R128、C:459-460 |
 | COD-142 | ドラッグ&ドロップの移動/複写の判定は `FileDropPlan` + `FileBrowserDropDecision` の 1 か所で行う。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop* | R129、C:463-464 |
 | COD-143 | `BookThumbnailer` は最初の画像だけを読み、`BookLoader.load` を呼ばない。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*Thumbnail* | R130、C:469-470 |
 | COD-144 | 動画の絵の作り方を変えたら `VideoThumbnailer.cacheVariant` を上げ、`FileBrowserThumbnailKey.generation` を上げない。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*Thumbnail* | R131、C:474-475 |
@@ -224,7 +224,7 @@
 | COD-176 | 表示言語の `.environment(\.locale, …)` は各ウインドウの中身のビューに掛け、シーンに掛けない。 | コミット | 表 | 対象:qooViewer/Views/*,qooViewer/App/* | シーンに掛けても中身へ届かない。R161、C:771-773 |
 | COD-177 | アプリ本体にネットワークの entitlement を持たせず、通信は XPC サービスに置く。 | コミット | 表 | 対象:qooViewer/*StackNest*,StackNestConnector/*,NetworkVolumeConnector/*,qooViewer/Services/NetworkVolume*,qooViewer/Info.plist,Configurations/* | R162、C:128-129,135-138,173 |
 | COD-178 | StackNest への要求は、両側とも `StackNestConnectorPolicy` の決まった形だけを受け付ける。 | コミット | 表 | 対象:qooViewer/*StackNest*,StackNestConnector/*,NetworkVolumeConnector/*,qooViewer/Services/NetworkVolume*,qooViewer/Info.plist,Configurations/* | R163、C:137-138 |
-| COD-179 | StackNest のページの要求に `?maxw=` を付けない。 | コミット | 表 | 対象:qooViewer/*StackNest*,StackNestConnector/*,NetworkVolumeConnector/*,qooViewer/Services/NetworkVolume*,qooViewer/Info.plist,Configurations/* | 既定の幅以外は毎回遠くの書庫へ行く。R164、C:141-143 |
+| COD-179 | StackNest のページの要求に `?maxw=` を付けない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/*StackNest*,StackNestConnector/*,NetworkVolumeConnector/*,qooViewer/Services/NetworkVolume*,qooViewer/Info.plist,Configurations/* | 既定の幅以外は毎回遠くの書庫へ行く。R164、C:141-143 |
 | COD-180 | `NetworkVolumeConnector.xpc` の Info.plist の `JoinExistingSession` を保つ。 | コミット | 表 | 対象:qooViewer/*StackNest*,StackNestConnector/*,NetworkVolumeConnector/*,qooViewer/Services/NetworkVolume*,qooViewer/Info.plist,Configurations/* | 外すとキーチェーンのパスワードを毎回聞かれる。R165、C:174-175 |
 | COD-181 | Sparkle の設定(Info.plist・`UpdaterConfigurationTests`・`scripts/release/check-release-app.sh`)は緩めず、3 つを揃えて変える。 | コミット | 表 | 対象:qooViewer/Info.plist,qooViewer/Services/AppUpdater*,qooViewerTests/*Updater*,scripts/release/*,Configurations/* | 安全は Ed25519 の鍵 1 つにかかっている。R166、C:124-128 |
 | COD-182 | Sparkle の秘密鍵をリポジトリに入れない。 | コミット | 表 | 対象:qooViewer/Info.plist,qooViewer/Services/AppUpdater*,qooViewerTests/*Updater*,scripts/release/*,Configurations/* | R312、C:131 |
@@ -244,11 +244,11 @@
 
 | 番号 | 規則 | 関門 | 確かめ方 | 対象・行為 | 理由・出典 |
 |---|---|---|---|---|---|
-| COD-194 | ビープは `UserFeedback.beep()` だけを通す。 | コミット | 表 | 対象:qooViewer/* | テストが数えられる。R175、C:49-50 |
-| COD-195 | シート・パネルは `WindowSheet` を通し、選んだ URL は `beginChoosing` / `chooseURLs` から読み、`panel.url(s)` を読まない。 | コミット | 表 | 対象:qooViewer/* | テストが答えられる。R176、C:50-51 |
+| COD-194 | ビープは `UserFeedback.beep()` だけを通す。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/* | テストが数えられる。R175、C:49-50 |
+| COD-195 | シート・パネルは `WindowSheet` を通し、選んだ URL は `beginChoosing` / `chooseURLs` から読み、`panel.url(s)` を読まない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/* | テストが答えられる。R176、C:50-51 |
 | COD-196 | ウインドウに属する保存/開くパネルと確認のアラートは、`WindowSheet` でそのウインドウのシートにする。 | コミット | 表 | 対象:qooViewer/* | R177、C:854-855、D09:901-910 |
-| COD-197 | `runModal()` は、アプリ全体の問い合わせ(起動時の保存データの警告・終了の確認・置き換えの復旧・新規ウインドウで開く…)以外で直に呼ばない。 | コミット | 表 | 対象:qooViewer/* | R178、C:856-857、D09:911-912 |
-| COD-198 | 自前で組んだシートのウインドウに `beginSheet` を直に呼ばず、`WindowSheet.run(sheetWindow:for:)` を通す。 | コミット | 表 | 対象:qooViewer/* | 一括リネームのシートが操作の列を止めた。R179、C:857-858、D09:924-929 |
+| COD-197 | `runModal()` は、アプリ全体の問い合わせ(起動時の保存データの警告・終了の確認・置き換えの復旧・新規ウインドウで開く…)以外で直に呼ばない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/* | R178、C:856-857、D09:911-912 |
+| COD-198 | 自前で組んだシートのウインドウに `beginSheet` を直に呼ばず、`WindowSheet.run(sheetWindow:for:)` を通す。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/* | 一括リネームのシートが操作の列を止めた。R179、C:857-858、D09:924-929 |
 | COD-199 | シートの後に続く処理は、その間に変わりうるもの(機能の ON/OFF・読み取り専用・開いている本)を確かめ直す。 | コミット | 表 | 対象:qooViewer/* | シートの間もほかのウインドウは動く。R180、C:864、D09:930-933 |
 | COD-200 | ファイルブラウザの操作の問い合わせと結果は Finder の形の操作ウインドウ(`FileOperationPromptCenter`)の行にし、NSAlert のシートは始める前の断りと「すぐに削除」だけにする。 | コミット | 表 | 対象:qooViewer/*FileBrowser*,qooViewer/*FileOperation*,qooViewer/*FileCommands*,qooViewer/*AutoRename*,qooViewer/*BulkRename*,qooViewer/*FinderAlias*,qooViewer/*FileDrop* | 依頼者の決定「Finder に合わせる」(2026-10-24)。R181、C:843-847、D09:798-800 |
 | COD-201 | Finder にも同じ働きがあるダイアログは `WindowSheet.runAsFinderDialog`(`.critical`)で出す。 | コミット | 表 | 対象:qooViewer/Views/*,qooViewer/App/* | R182、C:851-853、D09:801-806 |
@@ -312,10 +312,10 @@
 | COD-259 | 薄い地だけで文字の無い領域には `.panelOutlinedFrame(in:)` を付ける。 | コミット | 表 | 対象:qooViewer/Views/* | R242、C:929-932 |
 | COD-260 | 輪郭が滲むネイティブの部品には `.panelControlWell()` を使う。 | コミット | 表 | 対象:qooViewer/Views/* | R243、C:933 |
 | COD-261 | 面の色と同じになると状態が失われるアクセント色の部品には `.panelOutlinedAccent(in:)` を付ける。 | コミット | 表 | 対象:qooViewer/Views/* | R244、C:934-935 |
-| COD-262 | 選択・現在の項目の強調色は `SelectionEmphasis` から取り、`Color.accentColor` を直に使わない(ドロップ先・状態色はアクセントのまま)。 | コミット | 表 | 対象:qooViewer/Views/* | R246、C:936-938 |
+| COD-262 | 選択・現在の項目の強調色は `SelectionEmphasis` から取り、`Color.accentColor` を直に使わない(ドロップ先・状態色はアクセントのまま)。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/Views/* | R246、C:936-938 |
 | COD-263 | ホームの新しい操作の列・左ペインには `.dimsInInactiveWindow()` を付け、表紙・題・一覧の行・パスバーには付けない。 | コミット | 表 | 対象:qooViewer/Views/Welcome/*,qooViewer/*FileBrowser*,qooViewer/*SmartLibrary*,qooViewer/ViewModels/WelcomeLibraryState* | Finder と同じ分け方(依頼者の決定 2026-09-30)。R247、C:939-943 |
 | COD-264 | 補助ウインドウを足すときは、`QooViewerApp.body` の宣言の位置で「ウインドウ」メニューの機能のまとまりを保つ。 | コミット | 表 | 対象:qooViewer/App/* | R248、D09:888-892 |
-| COD-265 | カーソルの push/pop は `hoverCursor(_:)` で対にする。 | コミット | 表 | 対象:qooViewer/Views/* | R249、D09:994 |
+| COD-265 | カーソルの push/pop は `hoverCursor(_:)` で対にする。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/Views/* | R249、D09:994 |
 | COD-266 | `Image` に渡す `CGImage` を body のたびに作り直さない(切り出しは控えて同じオブジェクトを返す)。 | コミット | 表 | 対象:qooViewer/Views/* | R250、D09:995-1001 |
 | COD-267 | ホームメニューにはショートカットを付けず、ファイル操作はファイルメニューに置く。 | コミット | 表 | 対象:qooViewer/App/* | R251、M/home-menu-plan-decisions:13-16,21 |
 | COD-268 | 新しい一覧ウインドウは、共通の形の 10 項目(NavigationStack・ツールバーのクローム・`.unified`・`hardTopScrollEdgeEffect`・下部中央の `ListWindowStatusBar`・閉じるボタン無し・列の幅の変更・列幅の実測・最小 900×480・`@Environment(\.locale)` での実測)をすべて備える。 | コミット | 表 | 対象:qooViewer/Views/* | R252、M/list-window-shared-shape:17-34 |
@@ -328,8 +328,8 @@
 | COD-275 | 現在位置を追う Lazy の一覧は `proxy.scrollTo(anchor:)` に頼らず、実測して `ScrollPosition.scrollTo(y:)` で渡し、実測値は `@State` ではなく参照型の箱に控える。 | コミット | 表 | 対象:qooViewer/Views/* | anchor は LazyVStack で壊れる。R260、M/swiftui-scrollto-anchor-lazyvstack:27-31 |
 | COD-276 | macOS の SwiftUI の `List` の行は、結果を行自身の `@State` に入れ、読み込みを `Task { … }.value` で包む。 | コミット | 表 | 対象:qooViewer/Views/* | @Binding 経由の更新が行に届かなかった。R261、M/swiftui-macos-list-row-update-pitfalls:16 |
 | COD-277 | NSCollectionView の当たり判定はセルのビューの `hitTest` で調整し、独自のレイアウトでは矢印キーを `keyDown` で自分で動かし、名前は描くのも測るのも同じ NSString の描画にする。 | コミット | 表 | 対象:qooViewer/Views/* | R262、M/nscollectionview-hittest-layout-pitfalls:13-23 |
-| COD-278 | Finder タグは `getxattr` で読み、`URL.tagNames` を信用しない。 | コミット | 表 | 対象:qooViewer/*FinderTag*,qooViewer/Views/Welcome/*,qooViewer/*SmartLibrary* | 許可の外で tagNames は誤りなく nil を返す。R264、C:630-632 |
-| COD-279 | タグを全部消すときは `NSURL` の `[]` を使い、`removexattr` も空の配列だけの書き込みも使わず、書いた後に読み返す。 | コミット | 表 | 対象:qooViewer/*FinderTag*,qooViewer/Views/Welcome/*,qooViewer/*SmartLibrary* | NAS は removexattr に成功を返して残した。R265、C:633-635 |
+| COD-278 | Finder タグは `getxattr` で読み、`URL.tagNames` を信用しない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/*FinderTag*,qooViewer/Views/Welcome/*,qooViewer/*SmartLibrary* | 許可の外で tagNames は誤りなく nil を返す。R264、C:630-632 |
+| COD-279 | タグを全部消すときは `NSURL` の `[]` を使い、`removexattr` も空の配列だけの書き込みも使わず、書いた後に読み返す。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/*FinderTag*,qooViewer/Views/Welcome/*,qooViewer/*SmartLibrary* | NAS は removexattr に成功を返して残した。R265、C:633-635 |
 | COD-280 | ネットワークボリュームのタグは見るだけにし、その判定はリンクを一段ずつ辿ってから行う。 | コミット | 表 | 対象:qooViewer/*FinderTag*,qooViewer/Views/Welcome/*,qooViewer/*SmartLibrary* | 依頼者の決定。R266、C:635 |
 | COD-281 | タグの名前は Finder の言語(`FinderTagColor.names`)で書く。 | コミット | 表 | 対象:qooViewer/*FinderTag*,qooViewer/Views/Welcome/*,qooViewer/*SmartLibrary* | R267、C:636-637 |
 | COD-282 | NetAuthAgent が出す認証・マウント失敗の知らせに、2 つ目のアラートを足さない。 | コミット | 表 | 対象:qooViewer/*StackNest*,StackNestConnector/*,NetworkVolumeConnector/*,qooViewer/Services/NetworkVolume*,qooViewer/Info.plist,Configurations/* | R268、C:176-177 |
@@ -338,7 +338,7 @@
 
 | 番号 | 規則 | 関門 | 確かめ方 | 対象・行為 | 理由・出典 |
 |---|---|---|---|---|---|
-| COD-283 | テストは共有の状態に触れない(本は `FixtureBook.load`(`cachesPageList: false`)、ストアは `InMemoryLibrary` のコンテナで作り、`UserDefaults.standard`・`*.shared` のキャッシュ・`QooViewerApp.modelContainer.mainContext` を使わない)。 | コミット | 表 | 対象:qooViewerTests/* | テストは本物のアプリの中で走る。R269、C:27-29、M/test-pattern-set-plan:35-37 |
+| COD-283 | テストは共有の状態に触れない(本は `FixtureBook.load`(`cachesPageList: false`)、ストアは `InMemoryLibrary` のコンテナで作り、`UserDefaults.standard`・`*.shared` のキャッシュ・`QooViewerApp.modelContainer.mainContext` を使わない)。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewerTests/* | テストは本物のアプリの中で走る。R269、C:27-29、M/test-pattern-set-plan:35-37 |
 | COD-284 | テストは本物のゴミ箱に触れず、`FileOperationEnvironment.pseudoTrash` を使う。 | コミット | 表 | 対象:qooViewerTests/* | R270、C:23-24 |
 | COD-285 | 使い捨てボリュームが無いとき、テストを飛ばさずに失敗させる。 | コミット | 表 | 対象:qooViewerTests/* | R271、C:22-23、M/sandboxed-test-host-cannot-run-hdiutil:18 |
 | COD-286 | テストは時間ではなく条件を待ち(`eventually` / `eventuallyHere` / `OneShotSignal.wait`)、合図は処理そのものから出す。 | コミット | 表 | 対象:qooViewerTests/* | R272、C:29-31、M/test-pattern-set-plan:62-64、M/swift-testing-gotchas:41 |
@@ -357,13 +357,13 @@
 
 | 番号 | 規則 | 関門 | 確かめ方 | 対象・行為 | 理由・出典 |
 |---|---|---|---|---|---|
-| COD-297 | コードで組む文字列は `String(localized:language:)` に `effectiveLocale` / `@Environment(\.locale)` / `AppLanguage.currentLocale` を渡して作り、翻訳に Foundation の `String(localized:locale:)` を使わない。 | コミット | 表 | 対象:qooViewer/* | 後者は常に OS の言語の訳を選ぶ。R287、C:773-777 |
+| COD-297 | コードで組む文字列は `String(localized:language:)` に `effectiveLocale` / `@Environment(\.locale)` / `AppLanguage.currentLocale` を渡して作り、翻訳に Foundation の `String(localized:locale:)` を使わない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/* | 後者は常に OS の言語の訳を選ぶ。R287、C:773-777 |
 | COD-298 | メニューバーの文言をコードで組むときは `AppLanguage.menuBarLocale`(起動時の言語)を使う。 | コミット | 表 | 対象:qooViewer/App/*,qooViewer/*Menu* | 実行中の切り替えで言語が混ざった。R288、C:777-778、D09:689 |
-| COD-299 | ウインドウの題は表示言語で組んだ String で渡し、`Text(key)` / `Window("key", id:)` で渡さない。 | コミット | 表 | 対象:qooViewer/Views/*,qooViewer/App/* | R289、C:778 |
+| COD-299 | ウインドウの題は表示言語で組んだ String で渡し、`Text(key)` / `Window("key", id:)` で渡さない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/Views/*,qooViewer/App/* | R289、C:778 |
 | COD-300 | UI の名前を変えても、コードの名前・設定のキー・保存データの JSON のキーは変えない。 | コミット | 表 | 対象:qooViewer/Resources/* | コレクションへの改称(依頼者の決定 2026-12-05)。R290、C:323-326 |
-| COD-301 | UI の文言は用語表の語(本・履歴・読書位置・保存データ・削除・書き出し・読み込み・保存先・冊・ホーム・ホームフォルダ・コレクション・コレクショングループ・自動登録フォルダ)を使い、同義語(エクスポート・インポート・消去・最近開いたファイルなど)を増やさない。 | コミット | 表 | 対象:qooViewer/Resources/* | R291、M/ui-terminology-glossary:14-35 |
+| COD-301 | UI の文言は用語表の語(本・履歴・読書位置・保存データ・削除・書き出し・読み込み・保存先・冊・ホーム・ホームフォルダ・コレクション・コレクショングループ・自動登録フォルダ)を使い、同義語(エクスポート・インポート・消去・最近開いたファイルなど)を増やさない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/Resources/* | R291、M/ui-terminology-glossary:14-35 |
 | COD-302 | 補助ウインドウの名前は「<対象>の<動作>」の形にし、環境設定から開くボタンはウインドウ名に「…」を付ける。 | コミット | 表 | 対象:qooViewer/Resources/* | R292、M/ui-terminology-glossary:40-42 |
-| COD-303 | 書き出し用の「カバー画像」と棚用の「コレクション表紙」を同じ語で呼ばない。 | コミット | 表 | 対象:qooViewer/Resources/* | 別物(2026-09-11 に分けた)。R293、M/qooviewer-cover-vs-shelf-cover:8 |
+| COD-303 | 書き出し用の「カバー画像」と棚用の「コレクション表紙」を同じ語で呼ばない。 | 検査 | 機械:scripts/ci/check-api-bans.py | 対象:qooViewer/Resources/* | 別物(2026-09-11 に分けた)。R293、M/qooviewer-cover-vs-shelf-cover:8 |
 | COD-304 | Xcode のビルドが `Localizable.xcstrings` に生んだ差分は、戻さずにコミットに含める。 | コミット | 表 | 対象:qooViewer/Resources/* | R294、M/xcstrings-build-diffs:11-20 |
 | COD-305 | CLI で xcstrings にキーを足すときは JSON を書き直さず該当の位置へテキストで挿入し、JSON の単位で「削除 0・追加 N・変更 0」を確かめた結果を点検結果に書く。 | コミット | 表 | 対象:qooViewer/Resources/* | R295、M/xcstrings-build-diffs:22-31 |
 

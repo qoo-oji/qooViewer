@@ -8,6 +8,8 @@
 |---|---|---|
 | CLAUDE.md | check-all.sh は CI と同じ検査で、コミットの前に通す / 個人の名前を書かない / 規約の各規則は関門が強制する | C(そのファイルを読んだ) |
 | docs/conventions/coding.md(下の規則の行)、docs/development-flow.md、docs/plans/conventions-decisions-2026-12-09.md §6 の 2・§8 | 「検査」の関門の規則は `機械:scripts/ci/<スクリプト>` で、check-all.sh から呼ばれる / 点検の費用を 1/10 に | C(そのファイルを読んだ) |
+| docs/conventions/investigation.md・docs/conventions/plan.md(調べた後、2026-12-13 の計画の点検の指摘を受けて読んだ。調べる前に読んだ記録は無い) | この文書と計画に掛かる規則(読んだものの節・8 欄・証拠の記号・漏れ探し・枠の点検 / 目的の 1 文・要件の番号・確かめる項目の表・前後の数・壊し方の点検) | C(そのファイルを読んだ) |
+| メモリ MEMORY.md(索引。調べた後、2026-12-13 の計画の点検の指摘を受けて読んだ。調べる前に読んだ記録は無い) | 目的と手段を逆転させない・共通部品化の進め方・関門は自分の道具 | C(そのファイルを読んだ) |
 | メモリ qoo-flow-gates・goal-means-inversion・design-for-realistic-use-not-rare-cases | 検査は今ある出現を許して増えたものだけを止める(既存のコードを直す作業にしない) | C(そのファイルを読んだ) |
 
 ## 要件
