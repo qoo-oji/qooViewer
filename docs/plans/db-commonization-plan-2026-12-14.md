@@ -92,6 +92,18 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 触る所の全部: scripts/ledger/occurrences.py・ledger.py(db.tsv が C1 の行を数える所)・check.py、scripts/ledger/tables/symbols.tsv(73 行の書き換え。
 行は増減しない)、docs/16-resource-ledger.md。
 
+**段 L の結果(2026-12-14、CI の実行 49117525938 の材料。Xcode 27.1)**
+
+| 確かめる項目 | 結果 |
+|---|---|
+| C1 層 DB の関数の数 | 682 → 1,084(+402)。見込みの「691 + 573」と違う理由: 提案の 573 は `@Model` の型か属性に触る関数を数えていた。うち 105 は型だけの参照(引数・変数の型。DB の操作ではない)、50 はモデルのファイルの中でマクロが作る暗黙の参照だけの関数(`_$backingData` など。数えない)、1 は関数の外の `#Index` の行(マクロ自体が層 DB の記号)。提案の 691 は数え方が違う(ここは関数の USR で数えた。ファイルと関数の名前の組で数えると 690。残る 1 の差は確かめていない)。`models.tsv` の型 10・メンバーを合わせて 380 記号 |
+| C1 の操作の内訳 | read 1,373・write 347・create 28・call 27(モデルのメンバーの参照) |
+| C2 | 13 行(PREF write 8・DB schema 5)を書き換えた |
+| C3 | C2 の前の symbols.tsv で走らせると、ちょうど 13 行で落ちた。C2 の後は 0 |
+| C4 | 60 行を schema 39・read 11・write 7・delete 2・save 1 に分けた。層 DB で操作が `query` の行は 0 |
+| 閉じの検査 | `build-ledger.sh` が 7 つの表すべて差 0、包まれた永続化 差 0 で、0 で終わった |
+| アプリ・テストのコード | `git diff --name-only` に qooViewer/・qooViewerTests/ の下は無い |
+
 ## 数(前 → 後)
 
 段 L: Swift の行・型・状態・公開の口 0 → 0。スクリプト Python 約 1,100 行 → 約 1,150 行(C1 約 30、C3 約 20)。表 7 → 7(行の書き換えだけ)。

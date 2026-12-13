@@ -1,7 +1,9 @@
 """閉じの検査: 今の項目(items/)と判定の表(tables/)を鍵で突き合わせる。
 表に無い項目(候補つき)・表にあって今は無い行・表の鍵の重なり・判定の空欄(「?」で始まるものを含む)があれば 1 で終わる。
 symbols.tsv は 5 列目(値の操作)も空欄を落とし、同じメンバーのプロパティとアクセサで値の操作が食い違えば落とす。
-同定の処置と記録の書き手の表は、閉じに加えて決めた値と組み合わせを照らす(identity.py、docs/16)。引数: items tables"""
+同定の処置と記録の書き手の表は、閉じに加えて決めた値と組み合わせを照らす(identity.py、docs/16)。
+永続化を包む外部シンボル(名前に UserDefaults・AppStorage・autosave などを含む)は層が PREF・DB でなければ落とす(docs/16「暗黙の永続化」)。
+引数: items tables"""
 import collections
 import re
 import sys
@@ -110,4 +112,16 @@ for tag in OWNERS:
 for p in problems: print(p)
 bad += len(problems)
 print(f'== {n}: 項目 {len(items)} 表 {len(rows)} 差 {len(problems)}')
+
+# 包まれた永続化(docs/16「暗黙の永続化」、2026-12-14 の G2〜G4・G6): 名前・型・モジュールに永続化の語を含む外部シンボルは、
+# 層を PREF か DB にする。SwiftUI の @AppStorage・modelContext、AppKit の列の autosave、Sparkle の UserDefaults の消去を、
+# モジュール単位の候補(UI・NET)のまま入れていた
+PERSIST = re.compile(r'userdefaults|appstorage|scenestorage|modelcontext|modelcontainer|persistentmodel|cfpreferences|autosave', re.I)
+n = 'symbols'
+problems = [f'{n}: 永続化を包む記号の層が PREF・DB でない\t{r[0]}\t{r[1]}\t{r[3]}(層を PREF か DB にする)'
+            for r in (l.rstrip('\n').split('\t') for l in open(f'{T}/{n}.tsv') if l.strip())
+            if len(r) > 3 and PERSIST.search(r[3]) and r[1] not in ('PREF', 'DB')]
+for p in problems: print(p)
+bad += len(problems)
+print(f'== {n}(包まれた永続化): 差 {len(problems)}')
 sys.exit(1 if bad else 0)

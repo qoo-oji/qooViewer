@@ -26,6 +26,23 @@ SDK。Sparkle はバイナリなので外から見た箱として扱います。
 パスの綴りは `..` を畳み、`/private/tmp`・`/private/var` を `/tmp`・`/var` に揃えます(索引に両方が混ざる)。取り出した
 マシンのパスの根は材料の `paths.tsv` から読むので、CI の材料を手元で通しても同じ鍵になります。
 
+### 暗黙の永続化(2026-12-14)
+
+資源への操作は、ふつうは外部シンボルの参照で起きます(層は symbols.tsv の判定)。永続化には、それが当てはまらない形が 2 つあります。
+
+- **マクロが作るアクセサ**: SwiftData は `@Model` の属性の読み書きを、マクロが作るアクセサ(`getValue(forKey:)`・`setValue(forKey:to:)`)の中で
+  行います。それはモデルのファイルの中の暗黙の参照にしか現れず、呼ぶ側はアプリの中の宣言(属性)を参照するだけです。そこで
+  `occurrences.py` は、`@Model` の型(マクロの参照の直後に定義があるクラス)のメンバーへの**明示の**参照を、層 DB の行として occ.tsv に出します
+  (属性の読み → `read`、書き → `write`、init → `create`、メソッド → `call`)。型は `@Model` から機械で決まるので、判定の表の行はありません。
+  型だけの参照(引数の型など)とマクロが作る暗黙の参照は数えません。2026-12-14 の CI の材料で、層 DB の操作を持つ関数は 682 → 1,084。
+- **包む API**: ほかのフレームワークの中で永続化する記号(SwiftUI の `@AppStorage`・`modelContext`・`modelContainer`、AppKit の
+  `NSTableView.autosaveName`・`autosaveTableColumns`、Sparkle の `clearFeedURLFromUserDefaults()`)は、モジュール単位の候補(UI・NET)のまま
+  入りやすい。`check.py` は、symbols.tsv の読める名前(モジュール・型・名前)に `UserDefaults`・`AppStorage`・`SceneStorage`・`ModelContext`・
+  `ModelContainer`・`PersistentModel`・`CFPreferences`・`autosave`(大小を問わない)を含む記号の層が PREF・DB でなければ落とします。
+
+層 DB の操作は `read`・`write`(insert を含む)・`delete`・`save`・`schema`(コンテナ・コンテキスト・構成・スキーマ・ストアのメタデータ)です。
+書く所・消す所の一覧は、台帳の occ.tsv をこの操作で引けば出ます。
+
 ## 項目と表
 
 判定の正は `scripts/ledger/tables/` の 7 つの表です(同定の 2 つは下の「同定の処置と記録の書き手」)。鍵はどれもコンパイラが付ける名前(USR)かファイルの鍵で、
@@ -106,7 +123,7 @@ SDK。Sparkle はバイナリなので外から見た箱として扱います。
 |---|---|
 | `files.tsv` | ファイル → 機能 |
 | `occ.tsv` | 参照 1 件ごとの 機能・ファイル・行・層・操作・外部シンボル・持ち主の型・関数 |
-| `db.tsv` | SwiftData のモデル(`@Model` の付いた型を索引から引く)→ 機能・ファイル・持ち主・関数。モデルを名指さない関数は `(ストア全体)` |
+| `db.tsv` | SwiftData のモデル(`@Model` の付いた型を索引から引く。型とメンバーの一覧は作業フォルダの `models.tsv`)→ 機能・ファイル・持ち主・関数。モデルを名指さない関数は `(ストア全体)` |
 | `fs.tsv` | ファイルシステムに触る持ち主 → 操作・データの種類 |
 | `pref.tsv` | 設定の鍵の式(ソースの行から読む。式で作る鍵は `動的:`)→ 機能・場所・操作・持ち主・関数 |
 | `shared.tsv` | プロセス内の共有状態(static / グローバルの let・var)の区分・名前・型・ファイル |
@@ -136,11 +153,12 @@ scripts/ledger/build-ledger.sh <材料のフォルダ> <出力先>
 CI の「Resource ledger」の手順が落ちたら:
 
 1. その回の artifact「resource-ledger」を取る(`gh run download <run> -n resource-ledger -D <フォルダ>`)。
-2. `build-ledger.sh <そのフォルダ> <出力先>` を手元で走らせる。出るのは次の 5 種類です。
+2. `build-ledger.sh <そのフォルダ> <出力先>` を手元で走らせる。出るのは次の 6 種類です。
    - `表に無い  <鍵>  <名前>  候補: …` — 新しい項目。候補を参考に、判定を読んで決め、`tables/` の該当する表に 1 行足す。
    - `今は無い  <鍵>` — コードから消えた(または名前が変わった)項目。行を消す(名前の変更なら、新しい鍵の行に判定を移す)。
    - `表の鍵が重なる` / `判定が空` — 表の書き損じ。直す(functions の `?` も判定が空)。
    - `プロパティとアクセサの値の操作が違う` — symbols.tsv の組の値を揃える。
+   - `永続化を包む記号の層が PREF・DB でない` — その記号の層を PREF(UserDefaults)か DB(SwiftData)に直す(「暗黙の永続化」)。
 3. 差が 0 になるまで繰り返し、表の変更をコミットする。
 
 コードを変えていないのに大量の「足す・消す」の組が出たときは、CI の Xcode が入れ替わったことを疑います
