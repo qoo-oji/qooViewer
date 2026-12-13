@@ -104,3 +104,46 @@ C-2 の答えの写し方(各機能の今の答えを変えない):
 ## 未決
 
 なし
+
+## 引き継ぎ(2026-12-13 夕、C-1〜C-3 の実装の後)
+
+コミット(ブランチ `file-identity-library`、未 push): `94feb24c` C-1(本の 4 つの表)・`765d6ddf` C-2・`eed75c87` C-3・`fffcde45` C-1(フォルダの設定)。
+各コミットで全体のテスト(最後 2384 件)と `check-all.sh` が通っている。
+
+### 済んだもの
+
+- C-1: 共用のストアに `ItemRecord`(世代 8)と窓口 `ItemRecords`。本の 4 つの表の識別子・ブックマークの列は読み書きをやめ(列は残す)、
+  起動後に 1 回だけ記録へ移す(`migrateIfNeeded`)。本を開いたときの追従は、記録から引いた候補の鍵(`keys(sharing:)`)を 4 つのストアへ同じく渡す。
+  `FolderSettingBookmarks` の控えも記録(札 `.folderSetting`)へ移した(UserDefaults の辞書は最初の起動で移して消す)。
+- C-2: `ItemStatus`(7 通り)と判定の本体 `ItemStatus.judge` / `judgePath`。コレクション・履歴(開く前と裏の確かめ)・最後の本(控えと「直前の本」)・
+  `StoredBookLocator`・`BookURLResolver`・`LayoutStore.resolvedURL`・外部カバー画像・`BookExistenceProbe`(4 つの口)・インスペクタ(本と
+  タグの書き込み)・スマートライブラリ・同期フォルダ・自動リネームの対象フォルダ・保存データの読み込みの本探しが、それぞれの扱いへ写すだけになった。
+- C-3: 知らせ `FoundMoves` 1 本と受け手 `AppStores.receiveFoundMoves`。コレクションの実在確認・起動後の掃き出し・フォルダの設定の控え・
+  メタデータの編集ウインドウがここへ渡し、開いている本・この起動で試した本の見送りも 1 か所になった。
+
+### 決めたこと(利用者へ報告済みにすること)
+
+- `owner`/`keep` はつなぎ: 札ごとに起動時の 1 か所(`AppStores.prepareItemRecords`、フォルダの設定は `FolderSettingBookmarks.sync`)だけが呼ぶ。
+  DB の作り直しで行が記録を参照する形になったら、呼び出しを消すだけで済む。
+- 同期の読み(`anchorsNow`・`keysNow`・`bookmarksNow`)はつなぎ。使う所: `CollectionStore`(`anyBookmarkData`・`pendingItems`・`insertItems`・
+  実在確認の材料・取り消しの復元)、`LibraryImportExportService`(書き出しと読み込みの手がかり)、`BookExistenceProbe.make`、`NonBookFolderSweeper`、
+  `FolderSettingBookmarks`。どれも元はメインで行の列を読んでいた所で、読む回数は増やしていない(1 回の問い合わせ)。
+- C-2 で答えが変わりうるまれな場面(どれも消さない側か、すでにコレクションが出していた答えにそろう側):
+  - コレクション: ブックマークの指す先が無く、記録したパスが**応答しない**とき、以前の「見つからない」が「確かめられない」になる(掃除に並ばない)。
+  - 本ごとの保存データの削除・メタデータの編集: ブックマーク自体が「無い」と答え、許可の外のパスのとき、以前の「分からない」が「無い」になる
+    (コレクションは以前からこの場面を「見つからない」としていた)。
+  - ゴミ箱へ送った本のパスに、後から別のファイルが置かれた場面などは、どの機能も「ゴミ箱の中」側の答えになる。
+
+### 残り(理由つき。続けるかは利用者に尋ねる)
+
+- 履歴(`RecentFilesStore`)・最後の本(`LastActiveBookStore`)・最後のフォルダ(`LastUsedFolderMemory`)のブックマーク: 記録へ移すには
+  保存の形を変える(履歴は行をブックマークで同定し、古い行はパスを持たない。最後の本はブックマークだけでパスを持たない)。判定(C-2)は済み。
+- `BookCollection.autoFolderVolume`・`AutoRenameTarget` のボリューム: `MountTable.volumeIdentifier`(SMB はマウント元のハッシュ)で、
+  記録の `volumeUUID`(ローカルの UUID だけ)と意味が違う。1 対 1 に写せないので、記録へ移すなら識別子の決め方から決め直す。
+- `externalCoverBookmarkData`: 本ではなく外部のカバー画像のブックマークで、行はその画像のパスを持たない。
+- `ItemRecords.status(of:)` の口は足していない: 各機能は記録の `anchors` から材料を作って `ItemStatus.judge` を呼ぶ(期限・まとめ方が機能ごとに違うため)。
+- 台帳(`scripts/ledger/tables/*`)の更新: CI の `resource-ledger` の資料から作る決まりなので、ブランチを push して CI を回してから。
+- R8 の数: 機能から見える口は `ItemRecords` 14(書く 6・async の読み 4・つなぎの同期の読み 4)、`ItemStatus` 3、`FoundMoves` 1。消したもの:
+  各ストアの `backfillFileNodeIdentifier`・`bookmarkDataCandidates`・`fileNodeIndex`(各 4)、`CollectionStore.location(for:)`・`resolvedURL(for:)`、
+  `BookmarkStore.anyBookmarkData`・`bookmarkDataList`、`FileNodeIndexes`、判定 12 か所の中身、外の移動の渡し先 3 通り。計画の見積もり(C 5 + 知らせ 1)より
+  多いのは、async の読みとつなぎの同期の読みを分けたため。
