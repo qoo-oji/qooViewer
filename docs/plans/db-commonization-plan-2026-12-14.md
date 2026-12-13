@@ -61,7 +61,7 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 |---|---|---|---|---|
 | L | 台帳の漏れ G1〜G6 の対策 C1〜C5 | R1 | 移す対象を台帳から引け、移し終えたことを機械で確かめられる | 下の「段 L の中身」の各行 |
 | P | 「使う所の全部」を A2 にする。段 L の後の台帳(コンパイラの索引から作る occ.tsv。モデルの型・メンバー・SwiftData・設定の記号への参照を関数ごとに持つ)から、表ごと・段ごとの触る関数とファイルを数える。索引で足りるかは、使い捨ての作業ツリーで読書位置のモデル `BookReadingState` を外したビルドのエラーの位置と、台帳の一覧を 1 表だけ突き合わせて確かめる(全部の表を名前を変えてビルドする当初の手順は、同じ情報を索引が既に持つので、この 1 表の突き合わせに替える) | R1・R2 | 段 1〜11 の触る所の全部と数を推測でなく数えた値にする | 読書位置のビルドのエラーの位置の関数が、台帳の一覧にすべてある(台帳にだけあるものは理由を書く)。段 1〜11 の触る所と数がこの文書の「数」に入る |
-| 1 | 行の窓口の骨組み(`Records`・値の型の約束・役割の宣言・取引・変化の知らせ)+ 読書位置(ストアが無く 25 ファイルから直に。I3・I10・I12) | R2・R5・R7・R8・R9・R10 | 一番ばらばらな所から窓口を作り、骨組みを 1 つの表で端から端まで動かす | 読書位置の保存 → 閉じる → 開き直すテスト(`DisposableStore`)、2 つのビューアが同じ本の別の欄を書くテスト、重なった行で更新日の新しい行を採るテスト、台帳で `BookReadingState` への参照が窓口の外に 0 |
+| 1 | 行の窓口の骨組み(`Records`・値の型の約束・役割の宣言・取引・変化の知らせ)+ 読書位置(ストアが無く 10 ファイル・17 関数から直に ―― 段 P の A2。I3・I10・I12) | R2・R5・R7・R8・R9・R10 | 一番ばらばらな所から窓口を作り、骨組みを 1 つの表で端から端まで動かす | 読書位置の保存 → 閉じる → 開き直すテスト(`DisposableStore`)、2 つのビューアが同じ本の別の欄を書くテスト、重なった行で更新日の新しい行を採るテスト、台帳で `BookReadingState` への参照が窓口の外に 0 |
 | 2 | ブックマーク(BookmarkStore とビューアの直の書き込み。I1・I4) | R2・R5 | 2 つ目の表で骨組みの形を確かめる | 既存の `BookmarkStore` のテスト、付け替えのテスト、台帳で `Bookmark` の参照が窓口の外に 0 |
 | 3 | レイアウト(3 つの表。I10・I11) | R2・R5・R9 | ページの鍵の列・合成の鍵の宣言を入れる | 既存のレイアウトと読み込みのテスト、付け替えで更新日が進まないテスト、台帳 |
 | 4 | メタデータ(I10・I11、置き換えてよい行) | R2・R5・R9 | 置き換えてよい行の宣言を入れる | 既存の `MetadataGenerator` のテスト、読みだけの行の付け替えのテスト、台帳 |
@@ -104,33 +104,100 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 | 閉じの検査 | `build-ledger.sh` が 7 つの表すべて差 0、包まれた永続化 差 0 で、0 で終わった |
 | アプリ・テストのコード | `git diff --name-only` に qooViewer/・qooViewerTests/ の下は無い |
 
+**段 P の結果(2026-12-14)**
+
+索引で足りるかの突き合わせ: 使い捨ての作業ツリー(`.claude/worktrees/db-a2`、コミットしない)で `BookReadingState` の型の名前を変え、
+アプリをビルドした。ふつうのビルドでは一部しか出なかった(1 回目 9 ファイル・23 行、続けた 2 回目 3 ファイル・6 行。出ない理由は確かめていない)。モジュール全体を 1 度に調べる設定(`SWIFT_COMPILATION_MODE=wholemodule`、診断を 1 行の形 `-diagnostic-style llvm`)で
+全部が出た: 10 ファイル・35 行・15 関数。台帳の一覧は 10 ファイル・17 関数で、**エラーの関数はすべて台帳にあった**。台帳にだけある 2 関数
+(`ViewerViewModel.persistState()`・`loadCurrentSpread(…)`)は、型を名指さず、エラーになったプロパティ(`readingState`)の属性を読む所で、
+コンパイラはエラーの型の先を報告しない。索引はこれも属性の参照として持つので、台帳の方が広い。以上から、段 1〜11 の触る所は台帳(索引)から数える。
+
+段ごとの触るファイルの全部(A2。テストのファイルは `qooViewerTests/` からのパス):
+
+- 段 1(読書位置): App/QooViewerApp・Services/LibraryDataPruner・Services/LibraryImportExportService・ViewModels/BookRecordRelocator・
+  ViewModels/BookSavedDataEraser・ViewModels/KnownBooks・ViewModels/LayoutStore・ViewModels/SmartLibraryCatalog・ViewModels/ViewerViewModel・
+  Views/ContentView。テスト: BookExportViewModelTests・BookRecordRelocatorTests・ExternalMoveTests・FirstOpenDefaultsTests・LibraryBackupTests・
+  LibraryCleanupTests・LibraryDataPrunerTests・NonBookFolderSweeperTests・PageKeyRelocationTests・ReadingStateReplacementTests・
+  StackNestOpeningTests・StorePersistenceTests・Support/ViewerHarness・ViewerViewModelTests
+- 段 2(ブックマーク): App/QooViewerApp・Services/Identity/ItemRecords・Services/LibraryImportExportService・ViewModels/AppState・
+  ViewModels/BookExportViewModel・ViewModels/BookLayoutEditorViewModel・ViewModels/BookmarkStore・ViewModels/DataUndo/DataUndoSteps・
+  ViewModels/ViewerViewModel・Views/BookmarkListView・Views/BulkRenameBookmarksSheet・Views/ContentView・Views/SidePanelView・
+  Views/ThumbnailGridView・Views/ViewerView。テスト: BookLayoutEditorTests・BookRecordRelocatorTests・BookmarkKeyResolutionTests・
+  DataUndoTests・Identity/ItemRecordsTests・MenuBarStateTests・PageKeyRelocationTests・StackNestOpeningTests・StorePersistenceTests・
+  Support/InMemoryLibrary・Support/ViewerHarness・ViewerViewModelTests
+- 段 3(レイアウト 3 表): App/QooViewerApp・Services/CollectionCoverExtractor・Services/FileBrowserThumbnails/FileBrowserThumbnailProvider・
+  Services/Identity/ItemRecords・Services/LibraryImportExportService・ViewModels/BookExportViewModel・ViewModels/BookLayoutEditorViewModel・
+  ViewModels/CoverOverrideController・ViewModels/LayoutStore・ViewModels/ViewerViewModel・Views/BookmarkListView・
+  Views/BulkRenameBookmarksSheet・Views/Welcome/CollectionDetailView・Views/Welcome/CollectionGridView・
+  Views/Welcome/Inspector/HomeInspectorPane・Views/Welcome/SmartLibrary/SmartLibraryPane。テスト: BookLayoutEditorTests・
+  BookSourceFactsTests・Identity/ItemRecordsTests・LayoutStoreTests・LibraryImportTests・PageKeyRelocationTests・
+  ReadingStateReplacementTests・ShelfCoverSeparationTests・SourceLayoutImportTests・StackNestOpeningTests・StorePersistenceTests・
+  StoreSchemaGuardTests・Support/InMemoryLibrary・ViewerViewModelTests
+- 段 4(メタデータ): App/QooViewerApp・Services/Identity/ItemRecords・Services/LibraryJSONSchema・Services/QooMeta/BookMetadataRecord・
+  Services/QooMeta/MetadataDraftStore・ViewModels/BookExportViewModel・ViewModels/BookMetadataStore・ViewModels/BookTitleResolver・
+  ViewModels/CbzExportViewModel・ViewModels/EpubExportViewModel・ViewModels/PDFExportViewModel・ViewModels/ViewerViewModel・
+  Views/MetadataEditor/MetadataWorkspace・Views/Welcome/Inspector/HomeInspectorMetadataSection。テスト: AppStoresWiringTests・
+  BookRecordRelocatorTests・ExportFormatViewModelTests・ExternalMoveTests・Identity/ItemRecordsTests・LibraryDataPrunerTests・
+  LibraryImportTests・MetadataGeneratorTests・MetadataWorkspaceTests・StackNestOpeningTests・StorePersistenceTests
+- 段 5a(コレクションのビュー 17): Views/ContentView・Views/SidePanelLibraryTreeSection・Views/Welcome/ の AddBooksPanel・BookCoverEditAreas・
+  CollectionCoverThumbnail・CollectionDetailView・CollectionGridView・CollectionItemOpening・CollectionSettingsPopover・CollectionSidebar・
+  CollectionTile・HomeBookTransfer・Inspector/HomeInspectorBookView・Inspector/HomeInspectorPane・LibrarySettingsPopover・WelcomeLibraryPane・WelcomeView
+- 段 5b(コレクションのビュー以外 13): App/DebugControlPort・App/HomeMenuCommands・App/QooViewerApp・Services/CollectionAutoFolderScanner・
+  Services/CollectionCoverExtractor・Services/FileBrowserThumbnails/FileBrowserThumbnailProvider・Services/Identity/ItemRecords・
+  Services/LibraryImportExportService・ViewModels/AppState・ViewModels/CollectionStore・ViewModels/DataUndo/DataUndoSteps・
+  ViewModels/HomeMenuDirectoryStore・ViewModels/SidePanelLibraryTreeModel。テスト(5a・5b 合わせて): BookRecordRelocatorTests・
+  CollectionAutoFolderScanTests・CollectionCoverExtractorTests・CollectionStoreTests・DataUndoTests・FileBrowser/FileBrowserIntegrationTests・
+  HangCrashAuditTests・HomeBookTransferTests・HomeMenuTests・Identity/ItemRecordsTests・LibraryFeatureToggleTests・LibraryImportTests・
+  LibrarySearchTests・ShelfCoverSeparationTests・SidePanelLibraryTreeModelTests・StackNestOpeningTests・StorePersistenceTests・WelcomeDropHandlingTests
+- 段 6(同定の記録): App/QooViewerApp・Services/Identity/ItemRecords。テスト: CollectionStoreTests・Identity/ItemRecordsTests・
+  RecentFilesAndAccessTests・Support/TestItemRecords
+- 段 8(SwiftData の記号、今の 29): App/AppStores・App/AppStoresDependencies・App/QooViewerApp・App/StoreSchemaGuard・Services/Identity/ItemRecords・
+  Services/LibraryDataPruner・Services/LibraryImportExportService・ViewModels/ の BookMetadataStore・BookRecordRelocator・BookSavedDataEraser・
+  BookmarkStore・CollectionStore・ExternalMoveSweeper・KnownBooks・LayoutStore・LibraryCleanupViewModel・NonBookFolderSweeper・
+  SmartLibraryCatalog・ViewerViewModel、Views/ の BookExportFormatSettingsView・ContentView・LibraryCleanupWindow・LibraryExportWindow・
+  LibraryImportWindow・MetadataEditor/MetadataEditorView・ResourceMonitorView・SecretFolderSettingsView・ShelfCoverImportWindow・ViewerView
+- 段 9(設定の層、今の 34): App/ の AppStoresDependencies・QooViewerApp・StoreSchemaGuard、Models/ の AppLanguage・FinderAliasName、Services/ の
+  AppUpdater・CollectionCoverExtractor・Identity/ItemRecords・LastUsedFolderMemory・LibraryImportExportService・NetworkVolumeReading・
+  QooMeta/MetadataRulesStore・SettingsBackup、ViewModels/ の AppPreferences・AppearanceSettings・AutoRenameStore・BookmarkStore・
+  FavoriteLocationStore・FileBrowserState・FolderAccessStore・FolderSettingBookmarks・KeyBindingStore・LastActiveBookStore・RecentFilesStore・
+  SecretFolderStore・SmartLibraryStore・SmartLibraryViewState・WelcomeLibraryState、Views/ の ContentView・FileBrowser/FileBrowserListView・
+  MetadataEditor/MetadataBookTable・ResourceMonitorView・Settings/SettingsNavigator・SettingsView・Welcome/SmartLibrary/SmartLibraryListView・WindowChrome
+- 段 10(アプリの保存・キャッシュのファイルの持ち主 24): App/ の AppStores・DebugControlPort・QooViewerApp・StoreSchemaGuard、Services/ の
+  ArchiveReading・BookDiskCaches・BookPageListCache・CollectionCoverSourceStore・CollectionCoverStore・CollectionTileImageStore・
+  FileBrowserThumbnails/FileBrowserThumbnailDiskCache・FileOperations/ReplaceBackupJournal・QooMeta/MetadataDraftStore・QooMeta/MetadataRulesStore・
+  ShelfCoverArchive・StagedFileSource・StorageUsageScanner・TemporaryCopyRegistry・TemporaryFileStore・ThumbnailDiskCache、ViewModels/ の
+  MetadataCorpusStore・SmartLibraryCatalog、Views/ の MetadataRules/RulesEditorView・ResetDataSettingsView
+
 ## 数(前 → 後)
 
 段 L: Swift の行・型・状態・公開の口 0 → 0。スクリプト Python 約 1,100 行 → 約 1,150 行(C1 約 30、C3 約 20)。表 7 → 7(行の書き換えだけ)。
 次に足す人が知る決まり 4 → 5(「永続化を包む記号は PREF か DB に判定する。C3 が落とす」)。
 
-段 1〜11 の見込み(A1 の grep の数。段 P の A2 で数え直し、その段の合意の前にここを書き換える):
+段 1〜11 の数(段 P、2026-12-14。A2 = コンパイラの索引。CI の実行 49117525938 の材料の occ.tsv・main.tsv から数えた。モデルのファイル自身は除く。
+テストも索引に入っているので同じ数え方。行の数は書いてみるまで決まらないので、その段の合意の前に、その段の差分の見込みを足す):
 
-| 段 | 触るファイル(見込み) | 型 | 公開の口 | 決まり |
-|---|---|---|---|---|
-| 1 | 読書位置を参照するファイル 25 + 窓口の新しいファイル | +窓口の骨組み(`Records`・実行者・`RecordRow` などの約束・値の型 1・`RecordFilter`・`RecordChange`)、−0 | +窓口の口(提案 §6.2 の 8 つ)、−各所の直の fetch | +「保存データの行は `Records` を通す」、−docs/06 の規約 9(削除済みの行に書かない守り。窓口が持つ) |
-| 2 | 26 | +値の型 1 | BookmarkStore の公開の口は変えない | 0 |
-| 3 | 34 | +値の型 3 | LayoutStore の公開の口は変えない | 0 |
-| 4 | 22 | +値の型 1 | 変えない | 0 |
-| 5a | 17(ビュー) | +値の型 3(ストアが出す) | ビューへ渡す口を値の型に | 0 |
-| 5b | 22 | 0 | 変えない | 0 |
-| 6 | 24 | +値の型 1 | `ItemRecords` の口は変えない | −docs/06 の `#Predicate` の例外 |
-| 7 | 約 10 | −0 | −4 つのストアの付け替えの口 | −CLAUDE.md「A folder book's page keys…」の一覧(窓口の宣言になる) |
-| 8 | 窓口 + `@Environment(\.modelContext)` を使うビュー | 0 | 0 | −docs/06 の規約 1 の「mainContext」 |
-| 9 | 30 | +`Settings` | +鍵の型 | +「設定は `Settings` を通す」 |
-| 10 | 17(持ち主) | +`Documents` | +文書の型 | +「コンテナのファイルは `Documents` を通す」 |
-| 11 | 約 8 | +値の型 3、−3 つの自前の一覧 | −3 つの `relocate` | 0 |
+| 段 | 触るアプリのファイル(A2) | 関数(A2) | テストのファイル(A2) | 型 | 公開の口 | 決まり |
+|---|---|---|---|---|---|---|
+| 1 | 10(うちビュー 1)+ 窓口の新しいファイル | 17 | 14 | +窓口の骨組み(`Records`・実行者・`RecordRow` などの約束・値の型 1・`RecordFilter`・`RecordChange`) | +窓口の口(提案 §6.2 の 8 つ)、−各所の直の fetch | +「保存データの行は `Records` を通す」、−docs/06 の規約 9(削除済みの行に書かない守り。窓口が持つ) |
+| 2 | 15(ビュー 6) | 89 | 12 | +値の型 1 | BookmarkStore の公開の口は変えない | 0 |
+| 3 | 16(ビュー 6) | 97 | 14 | +値の型 3 | LayoutStore の公開の口は変えない | 0 |
+| 4 | 14(ビュー 2) | 45 | 11 | +値の型 1 | 変えない | 0 |
+| 5a | 17(ビュー。5 の 30 のうち) | 5 の 284 のうちビューの分 | 5 の 18 のうち | +値の型 3(ストアが出す) | ビューへ渡す口を値の型に | 0 |
+| 5b | 13(ビュー以外) | 5 の残り | 5 の残り | 0 | 変えない | 0 |
+| 6 | 2(ItemRecords・QooViewerApp) | 18 | 4 | +値の型 1 | `ItemRecords` の口は変えない | −docs/06 の `#Predicate` の例外 |
+| 7 | 段 1〜6 の後に残る表をまたぐ処理(BookRecordRelocator・BookSavedDataEraser・LibraryDataPruner・KnownBooks・LibraryImportExportService と 4 つのストアの付け替え) | 段 6 の後の台帳で数える(段 1〜6 で中身が窓口へ移り、残る関数が変わるため) | 同左 | −0 | −4 つのストアの付け替えの口 | −CLAUDE.md「A folder book's page keys…」の一覧(窓口の宣言になる) |
+| 8 | SwiftData の記号を参照する 29(段 1〜7 の後は窓口と組み立ての所だけが残る見込み。残りを段 7 の後の台帳で数える) | 144 | 23 | 0 | 0 | −docs/06 の規約 1 の「mainContext」 |
+| 9 | 設定の層の参照を持つ 34 | 279 | (段 9 の合意の前に数える) | +`Settings` | +鍵の型 | +「設定は `Settings` を通す」 |
+| 10 | アプリの保存・キャッシュのファイルの持ち主 24(fs-owners の「アプリ:」の行) | (同左) | (同左) | +`Documents` | +文書の型 | +「コンテナのファイルは `Documents` を通す」 |
+| 11 | RecentFilesStore・MetadataCorpusStore・機能 OFF の間に変わった本の一覧の持ち主の中と移行(使う側 RecentFilesStore 20・MetadataCorpusStore 6 は公開の口が変わらないので触らない) | — | 移行のテストを足す | +値の型 3、−3 つの自前の一覧 | −3 つの `relocate` | 0 |
+
+段 7〜11 の「同左」「数える」は、前の段で中身が動くために今の数が当たらない所で、前の段を終えた時点の台帳(同じ手順)で数えて、その段の合意の前に書く。
 
 増える型と決まり(窓口 3 つ・値の型 13 前後・「通す」の決まり 3)に対し、減るもの: ストアの写しの持ち方 5、付け替えの実装 9、保存の書き方 40 か所、
 docs/06 の規約 3 つ、CLAUDE.md の一覧 1 つ。増える段(1・9・10)は窓口そのものを作る段で、提案 §6 の形に揃えたうえで、その段の合意の前に数で確かめる。
 
 **コレクションの段を分ける(提案 §10 の 3 の答え)**: 分ける(5a・5b)。性能は理由にならない(試作で 1 万件の写しを読むのに 0.16 秒)。コレクションの
-モデルを参照するファイルは 39 で、ほかの表(22〜34)より大きく、うち 17 がビュー。ビューが `@Model` を持つのをやめる変更(5a)は DB を触る所を
+モデルを参照するファイルは 30・関数 284 で(A2)、ほかの表(ファイル 2〜16・関数 17〜97)より大きく、うち 17 ファイルがビュー。ビューが `@Model` を持つのをやめる変更(5a)は DB を触る所を
 変えないので、5b と分けても「1 つの表を両方から触る期間」は生まれない。分ければ 1 段 = 1 つの既存の扱いの吸収(PLN-9)になり、それぞれを
 A2 で洗い出しきれる大きさ(PLN-8)になる。
 
