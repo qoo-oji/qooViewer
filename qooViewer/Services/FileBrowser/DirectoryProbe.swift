@@ -116,8 +116,9 @@ nonisolated enum DirectoryProbe {
     /// 比べる形のパス。**起動ボリュームのデータ側の書き方(`FileBrowserState.dataVolumePrefix` を頭に付けたホーム)も頭を外して揃える**
     /// (2026-09-14 の 2 回目の監査 23。以前はその書き方のホームが保護下の一覧を素通りし、`/` をよく使う項目に登録すると
     /// 動画の先読み役が保護下へ入った)。
+    /// 揃え方は共通部品の `PlaceKey`(2026-12-13 に引き取った。`/private` の var・tmp・etc も揃うようになった)。
     private static func comparablePath(_ url: URL) -> String {
-        MountTable.normalized(FileBrowserState.pathOutsideDataVolume(url.path))
+        PlaceKey(url).value
     }
 
     /// 保護下の場所のうち、**許可が場所ごと 1 回で済む**もの(デスクトップ・書類・ダウンロード)。中へ入って許可を済ませれば、

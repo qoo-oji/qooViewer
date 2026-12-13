@@ -143,7 +143,7 @@ struct ExternalMoveTests {
         try FileManager.default.moveItem(at: folder, to: renamed)
         let moved = await bookmarks.movedFolders()
         #expect(moved.map(\.from.path) == [path])
-        #expect(moved.map { BookExistenceProbe.comparablePath($0.to.path) } == [BookExistenceProbe.comparablePath(renamed.path)])
+        #expect(moved.map { PlaceKey(path: $0.to.path).value } == [PlaceKey(path: renamed.path).value])
 
         bookmarks.relocate(using: FileSystemChange(relocations: moved))
         let newPath = try #require(moved.first?.to.path)
@@ -288,7 +288,7 @@ struct ExternalMoveTests {
         await library.collections.settleExistenceRefresh()
 
         #expect(reported.map(\.from.path) == [old.path])
-        #expect(reported.map { BookExistenceProbe.comparablePath($0.to.path) } == [BookExistenceProbe.comparablePath(new.path)])
+        #expect(reported.map { PlaceKey(path: $0.to.path).value } == [PlaceKey(path: new.path).value])
     }
 
     @Test("起動後の見回りは、ブックマークを持つ本の新しい名前を見つける(持たない本と、動いていない本は挙げない)")
@@ -314,7 +314,7 @@ struct ExternalMoveTests {
             skipsCollectionBooks: true)
 
         #expect(moved.map(\.from.path) == [old.path])
-        #expect(moved.first.map { BookExistenceProbe.comparablePath($0.to.path) } == BookExistenceProbe.comparablePath(new.path))
+        #expect(moved.first.map { PlaceKey(path: $0.to.path).value } == PlaceKey(path: new.path).value)
     }
 
     @Test("ビューアで開いている本(その中・その上のフォルダも)の付け替えは見送る")

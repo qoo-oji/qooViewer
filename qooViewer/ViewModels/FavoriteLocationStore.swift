@@ -47,7 +47,7 @@ final class FavoriteLocationStore: ObservableObject {
     @discardableResult
     func add(_ folder: URL) -> Item {
         let path = Self.path(for: folder)
-        if let existing = items.first(where: { $0.path == path }) { return existing }
+        if let existing = items.first(where: { PlaceKey(path: $0.path) == PlaceKey(path: path) }) { return existing }
         let item = Item(id: UUID(), path: path)
         items.append(item)
         save()
@@ -96,8 +96,8 @@ final class FavoriteLocationStore: ObservableObject {
 
     /// そのフォルダが登録済みか(`add`と同じ規則でパスをそろえて比べる)。
     func contains(_ folder: URL) -> Bool {
-        let path = Self.path(for: folder)
-        return items.contains { $0.path == path }
+        let key = PlaceKey(folder)
+        return items.contains { PlaceKey(path: $0.path) == key }
     }
 
     private static func path(for folder: URL) -> String {

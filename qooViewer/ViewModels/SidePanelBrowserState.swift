@@ -204,7 +204,7 @@ final class SidePanelBrowserState: ObservableObject {
 
     /// 同じ場所か(nil はボリューム一覧)。
     private static func isSamePlace(_ a: URL?, _ b: URL?) -> Bool {
-        a?.standardizedFileURL.path == b?.standardizedFileURL.path
+        a.map(PlaceKey.init) == b.map(PlaceKey.init)
     }
 
     /// 1 つ上の場所(ボリュームのルートの上はボリューム一覧 = nil)。

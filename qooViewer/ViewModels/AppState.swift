@@ -2368,8 +2368,8 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             // 今開いている本自身は一覧から外す。SiblingFinderが位置を突き合わせるときと同じく、
             // URL同士ではなく正規化したパスで比べる(あちらのidentityPath(of:)のコメント参照)。
-            let currentPath = currentURL.standardizedFileURL.path
-            self.setSiblingBooks(all.filter { $0.standardizedFileURL.path != currentPath })
+            let currentPath = PlaceKey(currentURL)
+            self.setSiblingBooks(all.filter { PlaceKey($0) != currentPath })
         }
     }
 

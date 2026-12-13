@@ -52,7 +52,7 @@ nonisolated struct FileDropPlan: Equatable, Sendable {
         for item in items {
             let itemPath = path(of: item)
             // 自分自身・自分の中へは落とさせない(型コメント)。
-            if MountTable.path(destinationPath, isAtOrUnder: itemPath) { return nil }
+            if destinationPath.isAtOrUnder(itemPath) { return nil }
             let forcesCopy = modifiers.contains(.option) && !modifiers.contains(.command)
             let forcesMove = modifiers.contains(.command) && !modifiers.contains(.option)
             let wantsMove = forcesMove || (!forcesCopy && isOnSameVolume(item, destination))
@@ -68,7 +68,7 @@ nonisolated struct FileDropPlan: Equatable, Sendable {
     }
 
     /// 比べるためのパス(`FileBrowserOperations.paths(of:)`と同じ規則)。
-    private static func path(of url: URL) -> String {
-        MountTable.normalized(url.standardizedFileURL.path)
+    private static func path(of url: URL) -> PlaceKey {
+        PlaceKey(url)
     }
 }

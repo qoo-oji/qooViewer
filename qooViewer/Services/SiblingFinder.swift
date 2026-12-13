@@ -127,7 +127,7 @@ nonisolated enum SiblingFinder {
     /// シンボリックリンクまでは解決しない。この一覧は`current.deletingLastPathComponent()`を
     /// 列挙して作るので、両者は必ず同じ親のパスを土台に組み立てられており、解決しても
     /// 変わらないため(そのうえ解決はディスクアクセスを伴う)。
-    private static func identityPath(of url: URL) -> String {
-        url.standardizedFileURL.path
+    private static func identityPath(of url: URL) -> PlaceKey {
+        PlaceKey(url)
     }
 }

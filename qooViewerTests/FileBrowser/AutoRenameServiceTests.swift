@@ -121,9 +121,9 @@ struct AutoRenameServiceTests {
         let text = AutoRename.RuleText(find: " [tag]", replaceWith: "", includesFolders: true)
         let plan = AutoRenamePlan(
             rules: [.init(id: UUID(), name: "1", text: text)],
-            targets: [.init(id: UUID(), ruleIndex: 0, path: AutoRename.canonicalPath(home.path), includesSubfolders: false)]
+            targets: [.init(id: UUID(), ruleIndex: 0, path: PlaceKey.spelling(of: home.path), includesSubfolders: false)]
         )
-        let protected = AutoRename.canonicalPath(home.appendingPathComponent("Movies [tag]").path)
+        let protected = PlaceKey.spelling(of: home.appendingPathComponent("Movies [tag]").path)
         let result = AutoRenameScanner.examine(
             folder: home.path, recursive: false, plan: plan, takesSnapshots: false, isProtected: { $0 == protected }
         )
@@ -142,7 +142,7 @@ struct AutoRenameServiceTests {
         let text = AutoRename.RuleText(find: " [tag]", replaceWith: "", includesFolders: true)
         let plan = AutoRenamePlan(
             rules: [.init(id: UUID(), name: "1", text: text)],
-            targets: [.init(id: UUID(), ruleIndex: 0, path: AutoRename.canonicalPath(shelf.path), includesSubfolders: false)]
+            targets: [.init(id: UUID(), ruleIndex: 0, path: PlaceKey.spelling(of: shelf.path), includesSubfolders: false)]
         )
         // ビューアは別の綴り(フォルダ名の大文字小文字違い)で開いている。大文字小文字を区別しないボリュームでは同じ本。
         let openSpelling = shelf.deletingLastPathComponent().appendingPathComponent("SHELF").appendingPathComponent("ONE [tag].zip").path
@@ -151,7 +151,7 @@ struct AutoRenameServiceTests {
             isProtected: { _ in false }
         )
         #expect(result.candidates.map(\.name) == ["two [tag].zip"])
-        #expect(result.foldersWithItemsInUse == [AutoRename.canonicalPath(shelf.path)])
+        #expect(result.foldersWithItemsInUse == [PlaceKey.spelling(of: shelf.path)])
     }
 
     // MARK: - 名前の変更
@@ -235,7 +235,7 @@ struct AutoRenameServiceTests {
         // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
         try await Task.sleep(for: .milliseconds(600))
         #expect(harness.exists("later/two [tag].zip"), "プレビューに出ていない対象の項目を変えた")
-        let added = try #require(harness.store.rule(withID: rule.id)?.targets.first { $0.path == AutoRename.canonicalPath(later.path) })
+        let added = try #require(harness.store.rule(withID: rule.id)?.targets.first { $0.path == PlaceKey.spelling(of: later.path) })
         #expect(added.confirmedSignature == nil)
     }
 
@@ -253,8 +253,8 @@ struct AutoRenameServiceTests {
         let (volume, bookmark) = AutoRenameService.volumeAndBookmark(for: later.path)
         harness.store.add(target: AutoRenameTarget(path: later.path, volumeUUID: volume, bookmark: bookmark), toRule: rule.id)
         let targets = try #require(harness.store.rule(withID: rule.id)?.targets)
-        let shelfID = try #require(targets.first { $0.path == AutoRename.canonicalPath(shelf.path) }?.id)
-        let laterID = try #require(targets.first { $0.path == AutoRename.canonicalPath(later.path) }?.id)
+        let shelfID = try #require(targets.first { $0.path == PlaceKey.spelling(of: shelf.path) }?.id)
+        let laterID = try #require(targets.first { $0.path == PlaceKey.spelling(of: later.path) }?.id)
         harness.service.start()
         #expect(await eventually { harness.service.targetsAwaitingConfirmation == [shelfID, laterID] })
 
@@ -446,7 +446,7 @@ struct AutoRenameServiceTests {
         #expect(problem != nil)
         #expect(harness.exists("shelf/one [tag].zip"))
         #expect(harness.exists("shelf/two.zip"))
-        #expect(harness.store.excludedPaths == [AutoRename.canonicalPath(shelf.appendingPathComponent("one [tag].zip").path)])
+        #expect(harness.store.excludedPaths == [PlaceKey.spelling(of: shelf.appendingPathComponent("one [tag].zip").path)])
         #expect(harness.log.entries.first { $0.id == one.id }?.outcome == .restored(fromName: "one.zip"))
 
         // 規則をもう一度走らせても戻した名前は変えない。
@@ -477,7 +477,7 @@ struct AutoRenameServiceTests {
         #expect(harness.exists("shelf/one.zip"), "開いている本の名前を戻した")
         #expect(harness.exists("shelf/two [tag].zip"))
         #expect(harness.log.entries.first { $0.id == one.id }?.isRestorable == true)
-        #expect(harness.store.excludedPaths == [AutoRename.canonicalPath(shelf.appendingPathComponent("two [tag].zip").path)])
+        #expect(harness.store.excludedPaths == [PlaceKey.spelling(of: shelf.appendingPathComponent("two [tag].zip").path)])
 
         // 開いているフォルダの本の中の項目も、同じ規則(開いている本との照合)で戻さない。
         harness.inUse = [shelf.path]
@@ -622,11 +622,11 @@ struct AutoRenameServiceTests {
         #expect(harness.store.rules[1].targets.first?.state == .enabled, "ほかの対象は変えない")
         #expect(await eventually { harness.service.moveSuggestions.first?.status == .updatable })
         let suggestion = try #require(harness.service.moveSuggestions.first)
-        #expect(suggestion.foundPath == AutoRename.canonicalPath(library.appendingPathComponent("moved").path))
+        #expect(suggestion.foundPath == PlaceKey.spelling(of: library.appendingPathComponent("moved").path))
 
         await harness.service.applyMoveSuggestions([suggestion])
         let updated = try #require(harness.store.rule(withID: rule.id)?.targets.first)
-        #expect(updated.path == AutoRename.canonicalPath(library.appendingPathComponent("moved").path))
+        #expect(updated.path == PlaceKey.spelling(of: library.appendingPathComponent("moved").path))
         #expect(updated.state == .enabled)
         #expect(await eventually { harness.service.moveSuggestions.isEmpty })
     }
@@ -809,14 +809,14 @@ struct AutoRenameServiceTests {
         #expect(store.add(target: target, toRule: rule.id))
         let renamed = temporary.file("target-renamed")
         // 知らせは対象を登録したときと同じ綴りで届く(アプリの中では、よく使う項目の中のフォルダに `/private` は付かない)。
-        // TemporaryDirectory は実体の `/private/var/…` を返すが、対象は `AutoRename.canonicalPath` で `/var/…` に揃えて持つので、
+        // TemporaryDirectory は実体の `/private/var/…` を返すが、対象は `PlaceKey.spelling(of:)` で `/var/…` に揃えて持つので、
         // `/private/var/…` のまま知らせると当たらなかった(サンドボックスの無い CI でだけ落ちた。2026-09-23)。
-        let spelledFolder = URL(fileURLWithPath: AutoRename.canonicalPath(folder.path), isDirectory: true)
+        let spelledFolder = URL(fileURLWithPath: PlaceKey.spelling(of: folder.path), isDirectory: true)
 
         #expect(store.relocateTargets(using: FileSystemChange(relocations: [.init(from: spelledFolder, to: renamed)])))
 
         let relocated = try #require(store.rules.first?.targets.first)
-        #expect(relocated.path == AutoRename.canonicalPath(renamed.path))
+        #expect(relocated.path == PlaceKey.spelling(of: renamed.path))
         #expect(relocated.confirmedSignature == relocated.signature(for: try #require(store.rule(withID: rule.id))))
     }
 

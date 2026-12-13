@@ -55,7 +55,7 @@ final class FolderAccessStore: ObservableObject {
     @Published private(set) var entries: [Entry] = [] {
         didSet {
             guard entries != oldValue else { return }
-            entryComponents = nil
+            entryKeys = nil
             rebuildGrants()
             accessChanged.send()
         }
@@ -296,49 +296,29 @@ final class FolderAccessStore: ObservableObject {
     func isPathCovered(_ url: URL) -> Bool {
         // 許可したフォルダの側は控えから、確かめる側は 1 回だけ揃える(2026-10-05 の効率の監査 B11。以前は許可 1 件ごとに両側を
         // `standardizedFileURL` から揃え直していて、全冊の存在確認の材料集めでは「冊数 × 許可の数 × 2」回になった)。答えは同じ。
-        let target = normalizedComponents(url)
-        let ancestors: [[String]]
-        if let entryComponents {
-            ancestors = entryComponents
+        let ancestors: Set<PlaceKey>
+        if let entryKeys {
+            ancestors = entryKeys
         } else {
-            ancestors = entries.map { normalizedComponents($0.url) }
-            entryComponents = ancestors
+            ancestors = Set(entries.map { PlaceKey($0.url) })
+            entryKeys = ancestors
         }
-        return ancestors.contains { $0.count <= target.count && target.starts(with: $0) }
+        return PlaceKey(url).isAtOrUnder(anyOf: ancestors)
     }
 
-    /// `entries` の各フォルダを揃えた構成要素(`isPathCovered`)。`entries` が変わったら捨てる。
-    private var entryComponents: [[String]]?
+    /// `entries` の各フォルダの場所の鍵(`isPathCovered`)。`entries` が変わったら捨てる。
+    private var entryKeys: Set<PlaceKey>?
 
-    /// ancestorが、target自身かtargetの祖先フォルダであるかどうかを、パスの構成要素同士を
-    /// 比較して判定する(単純な文字列の前方一致では、「/Users/foo」が「/Users/foobar」にも
-    /// 一致してしまう誤判定が起きるため、パス区切りの単位で比較する)。
+    /// ancestorが、target自身かtargetの祖先フォルダであるかどうか(パス区切りの単位で比べる。単純な文字列の前方一致では、
+    /// 「/Users/foo」が「/Users/foobar」にも一致してしまう)。
+    ///
+    /// 揃え方は共通部品の `PlaceKey`(2026-12-13 に引き取った)。ここにあった揃え方は、`standardizedFileURL` が先頭の`/private`を
+    /// 「そのパスが実在するときにだけ」外すので、実在しないファイル(削除された本の在処など。この判定は LibraryCleanupViewModel が
+    /// **見つからない本**に対しても行う)が `/private/var/…` のまま「覆われていない」と判定された件(2026-09-06、CI のサンドボックス無しの
+    /// 作業フォルダで発覚)から、先頭の `private` を必ず外していた。`PlaceKey` は var・tmp・etc の下だけを外し(ほかは別の場所)、
+    /// ファイルに触れない。
     private func isAncestor(_ ancestor: URL, of target: URL) -> Bool {
-        let ancestorComponents = normalizedComponents(ancestor)
-        let targetComponents = normalizedComponents(target)
-        guard ancestorComponents.count <= targetComponents.count else { return false }
-        return Array(targetComponents.prefix(ancestorComponents.count)) == ancestorComponents
-    }
-
-    /// 比較用にそろえたパスの構成要素。
-    ///
-    /// **`standardizedFileURL`だけでは足りない。** あれは先頭の`/private`を「そのパスが実在する
-    /// ときにだけ」外す(`NSString.standardizingPath`の仕様)。そのため、実在する許可済み
-    /// フォルダは`/var/…`に、実在しないファイル(削除された本の在処など。この判定は
-    /// LibraryCleanupViewModelが**見つからない本**に対しても行う)は`/private/var/…`のまま、
-    /// という食い違いが起きて、配下にあるのに「覆われていない」と判定される。
-    /// macOSでは`/private`直下の`etc`/`tmp`/`var`がルート直下から同名で張られている
-    /// (`/var` → `/private/var`)ので、先頭の`private`は必ず外して揃えてよい。
-    ///
-    /// 2026-09-06、CI(サンドボックス無し=作業フォルダが`/private/var/folders/…`)で実際に
-    /// 食い違って落ちた(手元はサンドボックスのコンテナ配下で`/private`を含まないため素通り
-    /// していた)。
-    private func normalizedComponents(_ url: URL) -> [String] {
-        var components = url.standardizedFileURL.pathComponents
-        if components.count > 1, components[1] == "private" {
-            components.remove(at: 1)
-        }
-        return components
+        PlaceKey(target).isAtOrUnder(PlaceKey(ancestor))
     }
 
     private func rawBookmarks() -> [Data] {

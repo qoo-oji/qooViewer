@@ -337,7 +337,7 @@ private struct AutoRenameRuleEditor: View {
     @State private var addProblem: String?
 
     struct AddedTarget {
-        /// 揃えたパス(`AutoRename.canonicalPath`)。
+        /// 揃えたパス(`PlaceKey.spelling(of:)`)。
         let path: String
         let panelDirectory: URL
     }
@@ -501,7 +501,7 @@ private struct AutoRenameRuleEditor: View {
                 // 次の「フォルダを追加…」は、よく使う項目の「＋」と同じく**パネルを閉じた時点で見ていた場所**から始める
                 // (FileBrowserActions.addFavoriteLocation)。
                 if result == .added {
-                    lastAddedTarget = AddedTarget(path: AutoRename.canonicalPath(of: url), panelDirectory: panelDirectory)
+                    lastAddedTarget = AddedTarget(path: PlaceKey.spelling(of: url), panelDirectory: panelDirectory)
                 }
             }
         }

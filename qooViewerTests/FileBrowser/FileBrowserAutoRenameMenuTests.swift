@@ -88,7 +88,7 @@ struct FileBrowserAutoRenameMenuTests {
         // (以前は 5 秒の期限で見張っていて、CI の混んだ機では期限を過ぎて落ちた)。
         let adding = try #require(fixture.actions.toggleAutoRename(folder: library, ruleID: rule.id))
         await adding.value
-        #expect(fixture.store.rule(withID: rule.id)?.targets.first?.path == AutoRename.canonicalPath(library.path))
+        #expect(fixture.store.rule(withID: rule.id)?.targets.first?.path == PlaceKey.spelling(of: library.path))
         #expect(fixture.store.rule(withID: rule.id)?.targets.first?.bookmark != nil)
         #expect(toggles().map(\.1) == [true])
 
@@ -142,7 +142,7 @@ struct FileBrowserAutoRenameMenuTests {
         let creating = try #require(fixture.actions.createAutoRenameRule(for: library))
         await creating.value
         #expect(fixture.store.rules.count == 1)
-        #expect(fixture.store.rules.first?.targets.map(\.path) == [AutoRename.canonicalPath(library.path)])
+        #expect(fixture.store.rules.first?.targets.map(\.path) == [PlaceKey.spelling(of: library.path)])
         #expect(fixture.service.requestedRuleID == fixture.store.rules.first?.id)
     }
 

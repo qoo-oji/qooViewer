@@ -1465,27 +1465,23 @@ final class CollectionStore: ObservableObject {
 
     /// 本のパスが同期フォルダの直下か(文字列だけで見る。ファイルには触らない)。同期フォルダは実体のパス(`AutoFolder`)で持つので、
     /// 本のパス(ブックマークが解けた先)とそのまま比べられる。揃えるのは 2 つだけ: Unicode の正規化(ネットワークの共有の上の
-    /// フォルダは打ったままの綴りで持つ ―― `AutoFolder`)と、頭の `/private` の有無(`BookExistenceProbe.comparablePath`)。
+    /// フォルダは打ったままの綴りで持つ ―― `AutoFolder`)と、頭の `/private` の有無(どちらも共通部品の `PlaceKey`)。
     ///
     /// 何冊もの本を同じフォルダと比べる(14 回目のコードレビュー): フォルダの鍵は 1 回だけ作り、本の親の
     /// 判定は親の文字列ごとに覚える(同じフォルダの本は親が同じ)。1 冊ごとにフォルダのパスを整え直すと、1 万冊の同期
     /// コレクションで走査のたび・設定の欄の 1 打鍵ごとに、メインアクターの上で万単位の正規化が走った。
     nonisolated struct DirectChildMatcher {
-        private let folderKey: String
+        private let folderKey: PlaceKey
         private var verdicts: [String: Bool] = [:]
 
         init(folderPath: String) {
-            folderKey = Self.key(folderPath)
-        }
-
-        private static func key(_ path: String) -> String {
-            BookExistenceProbe.comparablePath(MountTable.normalized(path))
+            folderKey = PlaceKey(path: folderPath)
         }
 
         mutating func contains(_ bookID: String) -> Bool {
             let parent = (bookID as NSString).deletingLastPathComponent
             if let known = verdicts[parent] { return known }
-            let verdict = Self.key(parent) == folderKey
+            let verdict = PlaceKey(path: parent) == folderKey
             verdicts[parent] = verdict
             return verdict
         }
@@ -1821,7 +1817,7 @@ final class CollectionStore: ObservableObject {
         for item in allItems() {
             guard recordedPaths[item.id] == item.bookID,
                   let url = result[item.id]?.url,
-                  BookExistenceProbe.comparablePath(url.path) != BookExistenceProbe.comparablePath(item.bookID),
+                  PlaceKey(url) != PlaceKey(path: item.bookID),
                   seen.insert(item.bookID).inserted
             else { continue }
             // 古いパスは文字列から作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは見つけた場所に揃える。

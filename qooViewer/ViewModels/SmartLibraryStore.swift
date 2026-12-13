@@ -174,14 +174,14 @@ final class SmartLibraryStore: ObservableObject {
 
     /// そのフォルダがもう対象フォルダか(パスの比べ方は `addFolder` と同じ)。
     func containsFolder(_ url: URL) -> Bool {
-        let path = MountTable.normalized(url.standardizedFileURL.path)
-        return folders.contains { $0.path == path }
+        let key = PlaceKey(url)
+        return folders.contains { PlaceKey(path: $0.path) == key }
     }
 
     @discardableResult
     func addFolder(_ url: URL) -> Folder {
         let path = MountTable.normalized(url.standardizedFileURL.path)
-        if let existing = folders.first(where: { $0.path == path }) { return existing }
+        if let existing = folders.first(where: { PlaceKey(path: $0.path) == PlaceKey(path: path) }) { return existing }
         let folder = Folder(id: UUID(), path: path)
         folders.append(folder)
         save()

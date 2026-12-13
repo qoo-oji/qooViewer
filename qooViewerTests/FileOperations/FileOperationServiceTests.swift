@@ -949,7 +949,7 @@ struct FileOperationServiceTests {
         let shelfPath = shelf.path
         let lower = URL(fileURLWithPath: shelfPath.replacingOccurrences(of: "/Shelf", with: "/shelf"), isDirectory: true)
 
-        #expect(FileOperationService.comparisonKey(shelfPath) == FileOperationService.comparisonKey(lower.path + "/"))
+        #expect(PlaceKey.Candidate(path: shelfPath) == PlaceKey.Candidate(path: lower.path + "/"))
         #expect(FileOperationService.overlaps(lower, anyOf: [book.path]))
         #expect(FileOperationService.overlaps(lower.appendingPathComponent("CAFE\u{301}.ZIP"), anyOf: [book.path]))
         #expect(!FileOperationService.overlaps(lower.appendingPathComponent("other.zip"), anyOf: [book.path]))

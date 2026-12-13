@@ -41,7 +41,7 @@ final class AutoRenameStore: ObservableObject {
     }
 
     func exclude(path: String) {
-        let path = AutoRename.canonicalPath(path)
+        let path = PlaceKey.spelling(of: path)
         guard !excludedPaths.contains(path) else { return }
         excludedPaths = Array((excludedPaths + [path]).suffix(Self.maxExcludedPaths))
         defaults.set(excludedPaths, forKey: Self.excludedPathsKey)
@@ -57,7 +57,7 @@ final class AutoRenameStore: ObservableObject {
         var changed = false
         var relocated: [String] = []
         for path in excludedPaths {
-            guard let moved = change.relocatedPath(for: path).map(AutoRename.canonicalPath), moved != path,
+            guard let moved = change.relocatedPath(for: path).map({ PlaceKey.spelling(of: $0) }), moved != path,
                   (moved as NSString).lastPathComponent == (path as NSString).lastPathComponent else {
                 relocated.append(path)
                 continue
@@ -85,7 +85,7 @@ final class AutoRenameStore: ObservableObject {
             var targets = rule.targets
             for targetIndex in targets.indices {
                 let old = targets[targetIndex]
-                guard let moved = change.relocatedPath(for: old.path).map(AutoRename.canonicalPath), moved != old.path,
+                guard let moved = change.relocatedPath(for: old.path).map({ PlaceKey.spelling(of: $0) }), moved != old.path,
                       mounts.areOnSameVolume(URL(fileURLWithPath: old.path, isDirectory: false), URL(fileURLWithPath: moved, isDirectory: false)),
                       !targets.contains(where: { $0.id != old.id && $0.path == moved }) else { continue }
                 let wasConfirmed = old.confirmedSignature == old.signature(for: rule)
@@ -212,7 +212,7 @@ final class AutoRenameStore: ObservableObject {
 
     /// そのパスを対象に持つ規則から、そのパスの対象を外す(右クリックのチェックを外したとき)。
     func removeTarget(path: String, fromRule ruleID: UUID) {
-        let path = AutoRename.canonicalPath(path)
+        let path = PlaceKey.spelling(of: path)
         guard let target = rule(withID: ruleID)?.targets.first(where: { $0.path == path }) else { return }
         removeTarget(id: target.id, fromRule: ruleID)
     }
@@ -279,7 +279,7 @@ final class AutoRenameStore: ObservableObject {
     /// 移動の提案で「更新」した(§6.3)。パス・ボリューム・ブックマークを新しい場所で書き直し、見つからなくなる前の ON/OFF に戻す。
     /// 確認の印は外れる(パスが印の中身に入っている)ので、ON に戻った対象は確認し直してから掛かる。
     func relocate(targetIDs: Set<UUID>, to path: String, volumeUUID: String?, bookmark: Data?) {
-        let normalized = AutoRename.canonicalPath(path)
+        let normalized = PlaceKey.spelling(of: path)
         var changed = false
         for ruleIndex in rules.indices {
             var targets = rules[ruleIndex].targets
@@ -322,7 +322,7 @@ final class AutoRenameStore: ObservableObject {
 
     /// そのパスを対象に持つか(右クリックのチェック)。
     func ruleContains(path: String, ruleID: UUID) -> Bool {
-        let path = AutoRename.canonicalPath(path)
+        let path = PlaceKey.spelling(of: path)
         return rule(withID: ruleID)?.targets.contains { $0.path == path } ?? false
     }
 

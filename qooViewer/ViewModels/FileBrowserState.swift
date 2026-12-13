@@ -1347,7 +1347,7 @@ final class FileBrowserState: ObservableObject {
 
     /// 項目がカット済みか(淡く描く)。
     func isCut(_ entry: FileBrowserEntry) -> Bool {
-        !cutPaths.isEmpty && cutPaths.contains(MountTable.normalized(entry.url.standardizedFileURL.path))
+        !cutPaths.isEmpty && cutPaths.contains(PlaceKey(entry.url).value)
     }
 
     /// アンマウントを始めた・終えた(`unmountingVolumePaths`)。

@@ -151,7 +151,7 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
     }
 
     var id: UUID
-    /// 揃えたパス(`AutoRename.canonicalPath`)。
+    /// 揃えたパス(`PlaceKey.spelling(of:)`)。
     var path: String
     /// 登録したときのボリュームの UUID(`MountTable.volumeIdentifier`)。**「ボリュームは繋がっているのにフォルダが無い」の判定は、
     /// パスが載っているマウントの UUID がこれと一致したときだけ行う**(同じ名前の別のディスク・起動ボリュームに残った空の
@@ -183,7 +183,7 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
         confirmedSignature: String? = nil
     ) {
         self.id = id
-        self.path = AutoRename.canonicalPath(path)
+        self.path = PlaceKey.spelling(of: path)
         self.volumeUUID = volumeUUID
         self.bookmark = bookmark
         self.includesSubfolders = includesSubfolders
@@ -206,7 +206,7 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
 
     /// `folder` の直下の項目がこの対象に含まれるか(対象そのもの、または「サブフォルダを含める」ときの配下のフォルダ)。
     func covers(folder: String) -> Bool {
-        let folder = AutoRename.canonicalPath(folder)
+        let folder = PlaceKey.spelling(of: folder)
         return folder == path || (includesSubfolders && MountTable.path(folder, isAtOrUnder: path))
     }
 }
@@ -216,25 +216,9 @@ nonisolated enum AutoRename {
     /// 規則の数の上限(§8 の 6)。
     static let maxRules = 20
 
-    /// 自動リネームが比べるパスの書き方を 1 つに揃える(**ファイルに触らない文字列処理**)。
-    ///
-    /// 同じ場所が 3 通りに書かれて届く: よく使う項目は `standardizedFileURL` を通して `/private` を外した形(`/var/…`)、FSEvents はリンクを
-    /// 解いた実体の形(`/private/var/…`)、起動ボリュームを見張ると `/System/Volumes/Data` の付いた形。揃えずに比べると、対象が
-    /// 「よく使う項目の外」に見えて何も変わらない(サンドボックスの外で走る CI で発覚、2026-09-16。手元のテストはコンテナの中で `/private` が現れず通っていた)。
-    /// `standardizedFileURL` は `/private` を**実在するときだけ**外す(消えたパスでは外れない)ので使わず、ここで文字列として外す。
-    static func canonicalPath(_ path: String) -> String {
-        var result = MountTable.normalized(FileBrowserState.pathOutsideDataVolume(path))
-        for linked in ["/var", "/tmp", "/etc"] where MountTable.path(result, isAtOrUnder: "/private" + linked) {
-            result.removeFirst("/private".count)
-            break
-        }
-        return result
-    }
-
-    /// URL 版。`..` などの成分は `standardizedFileURL` で畳んでから揃える。
-    static func canonicalPath(of url: URL) -> String {
-        canonicalPath(url.standardizedFileURL.path)
-    }
+    // 比べるパスの書き方(`/private`・データ側の頭・末尾のスラッシュ)は共通部品の `PlaceKey.spelling(of:)` が引き取った
+    // (2026-12-13。ここにあった `canonicalPath` は、FSEvents・よく使う項目・起動ボリュームの見張りで同じ場所が 3 通りに書かれて届き、
+    // 対象が「よく使う項目の外」に見えた件(2026-09-16、CI で発覚)から作られた規則で、その規則ごと `PlaceKey` へ移した)。
     /// 1 つの規則の対象フォルダの数の上限。
     static let maxTargetsPerRule = 20
 

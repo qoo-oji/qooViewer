@@ -188,19 +188,14 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// 監査の低: 以前は「動いた」と数え、起動のたびに保存データを実在のパスへ付け替え、リンクから開くと戻す、を繰り返した)。
     /// **ファイルに触る**(リンクを解く)ので、ほかの確かめと同じくメインの外で呼ぶ。
     static func isSamePlace(recorded: String, resolved: URL) -> Bool {
-        let resolvedPath = comparablePath(resolved.path)
-        if comparablePath(recorded) == resolvedPath { return true }
-        return comparablePath(URL(fileURLWithPath: recorded).resolvingSymlinksInPath().path) == resolvedPath
+        let resolvedKey = PlaceKey(resolved)
+        if PlaceKey(path: recorded) == resolvedKey { return true }
+        return PlaceKey(URL(fileURLWithPath: recorded).resolvingSymlinksInPath()) == resolvedKey
     }
 
-    /// パスの比べ方を揃える(`/private` の有無と Unicode の正規化。standardizedFileURL の `/private` は実在に左右される)。
-    /// 「ブックマークが記録と別の場所を指しているか」の判定に使う(ここと CollectionStore の実在確認)。
-    static func comparablePath(_ path: String) -> String {
-        var path = path.precomposedStringWithCanonicalMapping
-        if path.hasPrefix("/private/") { path.removeFirst("/private".count) }
-        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
-        return path
-    }
+    // パスの比べ方(`/private` の有無と Unicode の正規化。standardizedFileURL の `/private` は実在に左右される)は、共通部品の
+    // `PlaceKey` が引き取った(2026-12-13)。ここにあった `comparablePath` は `/private` を**すべて**外していたが(正しくない同値。
+    // `/private` の下に var・tmp・etc 以外で本が置かれる場所は無い)、データ側の頭は外していなかった。
 }
 
 /// 本に関する保存データを、種類を問わずすべて削除する(コレクション・ブックマーク・レイアウト・メタデータ・

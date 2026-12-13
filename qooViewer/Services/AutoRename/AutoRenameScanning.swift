@@ -81,7 +81,7 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
 
     /// `folder` の直下の項目に掛ける規則(一覧の並び)。
     func ruleIndices(forFolder folder: String) -> [Int] {
-        let folder = AutoRename.canonicalPath(folder)
+        let folder = PlaceKey.spelling(of: folder)
         let indices = Set(targets.filter {
             folder == $0.path || ($0.includesSubfolders && MountTable.path(folder, isAtOrUnder: $0.path))
         }.map(\.ruleIndex))
@@ -90,7 +90,7 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
 
     /// `folder` の中へ降りるか(その下に掛ける規則が 1 つでもありうる)。
     func shouldDescend(into folder: String) -> Bool {
-        let folder = AutoRename.canonicalPath(folder)
+        let folder = PlaceKey.spelling(of: folder)
         return targets.contains {
             ($0.includesSubfolders && MountTable.path(folder, isAtOrUnder: $0.path))
                 || ($0.path != folder && MountTable.path($0.path, isAtOrUnder: folder))
@@ -156,12 +156,12 @@ nonisolated enum AutoRenameScanner {
     ) -> Result {
         var result = Result()
         var visited = 0
-        // 開いている本との照合は、ファイルブラウザ・「元の名前に戻す」と同じ鍵(大文字小文字を畳む `FileOperationService.comparisonKey`)
+        // 開いている本との照合は、ファイルブラウザ・「元の名前に戻す」と同じ鍵(大文字小文字を畳む `PlaceKey.Candidate`)
         // で比べる(2026-10-04 のレビューの R3-4。以前は綴りどおりで、よく使う項目を別の綴り(`~/books`)で登録すると、ディスクの綴り
         // (`~/Books/…`)で開いている本を候補にしえた)。先に畳んでおく(項目ごとに畳み直さない)。
         visit(
-            AutoRename.canonicalPath(folder), recursive: recursive, plan: plan,
-            inUseKeys: inUsePaths.map { FileOperationService.comparisonKey(AutoRename.canonicalPath($0)) },
+            PlaceKey.spelling(of: folder), recursive: recursive, plan: plan,
+            inUseKeys: inUsePaths.map { PlaceKey.Candidate(path: $0) },
             takesSnapshots: takesSnapshots, isRegistered: isRegistered, isProtected: isProtected, result: &result, visited: &visited
         )
         return result
@@ -186,7 +186,7 @@ nonisolated enum AutoRenameScanner {
     /// (`opendir` の PATH_MAX で約 500 段)で FileIO のスレッドのスタック(512KB)を使い切りえた。ほかの木の走査(`liftWriteProtection`・
     /// `firstUnremovableFolder`)と同じく、明示の積み上げで辿る。辿る順と決める順は再帰のときと同じ。
     private static func visit(
-        _ folder: String, recursive: Bool, plan: AutoRenamePlan, inUseKeys: [String], takesSnapshots: Bool,
+        _ folder: String, recursive: Bool, plan: AutoRenamePlan, inUseKeys: [PlaceKey.Candidate], takesSnapshots: Bool,
         isRegistered: @escaping (String) -> Bool, isProtected: (String) -> Bool, result: inout Result, visited: inout Int
     ) {
         func enter(_ folder: String) -> VisitFrame? {
@@ -239,7 +239,7 @@ nonisolated enum AutoRenameScanner {
 
     /// 1 つのフォルダの項目の新しい名前を決める(`visit`。配下のフォルダを見終えた後)。
     private static func decideItems(
-        in frame: VisitFrame, plan: AutoRenamePlan, inUseKeys: [String], takesSnapshots: Bool,
+        in frame: VisitFrame, plan: AutoRenamePlan, inUseKeys: [PlaceKey.Candidate], takesSnapshots: Bool,
         isRegistered: @escaping (String) -> Bool, isProtected: (String) -> Bool, result: inout Result
     ) {
         let folder = frame.folder
@@ -263,8 +263,8 @@ nonisolated enum AutoRenameScanner {
                 // 名前の変更は FBA-11 から断っていたが、自動の改名は素通りだった ―― よく使う項目そのものも対象にできるので、ホームを
                 // 対象にすると規則がホームの標準のフォルダの名前を変えた)。見送りとしては残さない(規則の誤りではなく、毎回同じ)。
                 if isProtected(path) { continue }
-                let key = FileOperationService.comparisonKey(path)
-                if inUseKeys.contains(where: { MountTable.path($0, isAtOrUnder: key) }) {
+                let key = PlaceKey.Candidate(path: path)
+                if inUseKeys.contains(where: { $0.isAtOrUnder(key) }) {
                     result.foldersWithItemsInUse.insert(folder)
                     continue
                 }

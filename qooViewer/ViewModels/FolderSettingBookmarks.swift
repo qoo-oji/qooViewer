@@ -57,7 +57,7 @@ final class FolderSettingBookmarks {
                 guard Self.isReachable(path, mounts: mounts), let data = snapshot[path] else { return nil }
                 guard let url = BookmarkResolution.resolve(data),
                       !BookLocationResolver.isInTrash(url),
-                      BookExistenceProbe.comparablePath(url.path) != BookExistenceProbe.comparablePath(path)
+                      PlaceKey(url) != PlaceKey(path: path)
                 else { return nil }
                 return .init(from: URL(fileURLWithPath: path, isDirectory: true),
                              to: URL(fileURLWithPath: MountTable.normalized(url.path), isDirectory: true))
