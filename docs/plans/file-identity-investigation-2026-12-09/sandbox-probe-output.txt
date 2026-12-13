@@ -1,0 +1,42 @@
+mode=save 渡された URL の数=1
+渡されたフォルダの綴りの末尾: F
+-- open で渡された直後
+F の中のファイル stat: ok ino=87872297
+F の下の深いファイル stat: ok ino=87872298
+F の外のファイル stat: ok ino=87872299
+F の中のリンク(先は F の外) lstat: ok ino=87872300 realpath: ok <HOME>/Library/Caches/qooViewer-dev-idprobe/G/outside.cbz
+[open で渡された直後: F の中のファイル] スコープ付きのブックマークを作れた(916 バイト)
+[open で渡された直後: F の下の深いファイル] スコープ付きのブックマークを作れた(952 バイト)
+[open で渡された直後: F の外のファイル] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+[open で渡された直後: F の中のリンク(先は F の外)] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+[フォルダ F] スコープ付きのブックマークを作れた(808 バイト)
+フォルダのブックマークをコンテナに置いた
+mode=reuse 渡された URL の数=0
+-- startAccessing の前
+F の中のファイル stat: ok ino=87872297
+F の下の深いファイル stat: ok ino=87872298
+F の外のファイル stat: ok ino=87872299
+F の中のリンク(先は F の外) lstat: ok ino=87872300 realpath: ok <HOME>/Library/Caches/qooViewer-dev-idprobe/G/outside.cbz
+[startAccessing の前: F の中のファイル] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+[startAccessing の前: F の下の深いファイル] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+[startAccessing の前: F の外のファイル] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+[startAccessing の前: F の中のリンク(先は F の外)] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+startAccessing=true stale=false
+-- startAccessing の中
+F の中のファイル stat: ok ino=87872297
+F の下の深いファイル stat: ok ino=87872298
+F の外のファイル stat: ok ino=87872299
+F の中のリンク(先は F の外) lstat: ok ino=87872300 realpath: ok <HOME>/Library/Caches/qooViewer-dev-idprobe/G/outside.cbz
+[startAccessing の中: F の中のファイル] スコープ付きのブックマークを作れた(916 バイト)
+[startAccessing の中: F の下の深いファイル] スコープ付きのブックマークを作れた(952 バイト)
+[startAccessing の中: F の外のファイル] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+[startAccessing の中: F の中のリンク(先は F の外)] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+-- stopAccessing の後
+F の中のファイル stat: ok ino=87872297
+F の下の深いファイル stat: ok ino=87872298
+F の外のファイル stat: ok ino=87872299
+F の中のリンク(先は F の外) lstat: ok ino=87872300 realpath: ok <HOME>/Library/Caches/qooViewer-dev-idprobe/G/outside.cbz
+[stopAccessing の後: F の中のファイル] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+[stopAccessing の後: F の下の深いファイル] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+[stopAccessing の後: F の外のファイル] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
+[stopAccessing の後: F の中のリンク(先は F の外)] スコープ付きのブックマークを作れない: NSCocoaErrorDomain 256
