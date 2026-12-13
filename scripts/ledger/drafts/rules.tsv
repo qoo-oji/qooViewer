@@ -1,0 +1,262 @@
+# 外部シンボルの分類規則。上から順に照合し、最初に当たった行で決まる。
+# 照合する文字列: <モジュール>|<型>|<メンバー>  (getter:/setter: は外し、setter は先頭に = を付ける)
+# 列: 正規表現 <TAB> 層(A) <TAB> 操作(C) <TAB> 根拠
+#
+# 層: FS=ファイルシステム上の項目(ユーザーのものかアプリのものかは呼び出し箇所の B で決める)
+#     VOL=ボリューム・マウント  TRASH=ゴミ箱  PREF=設定  DB=SwiftData/CoreData のストア
+#     IPC=XPC  NET=ネットワーク・Bonjour  PB=ペーストボード・ドラッグ  WS=NSWorkspace・他のアプリ・Finder
+#     QL=QuickLook  NOTIF=プロセス内の通知  DNOTIF=プロセス間の通知  SOUND=音  LOG=システムのログ
+#     OSINFO=プロセス・システムの情報・環境変数  BUNDLE=アプリ自身のバンドル(読むだけ)
+#     UI=画面と入力  EXEC=実行の制御(スレッド・キュー・ロック・タイマー)  NONE=資源なし
+#     DYN=動的な呼び出し・隠れた状態(要注意)
+#     INTERNAL=自分たちのコードがコンパイラに作らせたもの(合成メンバー)
+# 操作: read write create delete move list attr xattr link handle watch path ident scope mount unmount
+#       query open post observe decode encode exec draw none
+
+^[^|]*\|kFSEventStream[A-Za-z]+\|	FS	watch	FSEvents の定数
+^__C_Synthesized\|kNAUIOption[A-Za-z]+\|	VOL	mount	NetFS の選択肢
+^hdr:sys/stat\.h\|\(macro\)\|(SF_DATALESS|S_IS[A-Z]+|UF_[A-Z]+)$	FS	attr	ファイル種別・フラグの定数
+^hdr:sys/stat\.h\|\(macro\)\|UTIME_NOW$	FS	attr	日時を書く定数
+^hdr:unistd\.h\|\(macro\)\|STD(IN|OUT|ERR)_FILENO$	LOG	write	標準入出力
+^[^|]*\|kCVPixelFormatType_32BGRA\|	NONE	decode	画素形式
+
+^Foundation\|\(top\)\|(NSSelectorFromString\(_:\)|NSClassFromString\(_:\))$	DYN	exec	名前から型・セレクタを引く動的な呼び出し
+^(Foundation|ObjectiveC)\|NSObject\|(setValue\(_:forKey:\)|responds\(to:\))$	DYN	exec	KVC・応答の確かめ(動的)
+^(Darwin|ObjectiveC)\|\(top\)\|objc_setAssociatedObject\(_:_:_:_:\)$	DYN	write	オブジェクトに値を結び付ける(隠れた状態)
+^Foundation\|(_KeyValueCodingAndObserving|_KeyValueCodingAndObservingPublishing)\|	NOTIF	observe	KVO
+
+# --- 自分たちのモジュール(合成メンバー・import 文) ---
+^(qooViewer|StackNestConnector|NetworkVolumeConnector|QooMetaKit|QooMetaRules|ZIPFoundation|SevenZip|CsevenZip|Unrar|Cunrar|StackNestViewerKit|StackNestViewerKitCore)\|	INTERNAL	none	自分たちのコード(合成メンバー・import)
+^[^|]+\|\(import\)\|	NONE	none	import 文
+
+# --- ファイルシステム: パスの導出・正規化(ディスクに触らないもの) ---
+^Foundation\|URL\|(path|path\(percentEncoded:\)|lastPathComponent|deletingLastPathComponent\(\)|deletingPathExtension\(\)|pathExtension|pathComponents|appendingPathComponent\(_:\)|appendingPathComponent\(_:isDirectory:\)|appendingPathExtension\(_:\)|appending\(component:directoryHint:\)|standardized|standardizedFileURL|hasDirectoryPath|isFileURL|absoluteURL|absoluteString|init\(filePath:directoryHint:relativeTo:\)|init\(fileURLWithPath:isDirectory:\)|init\(fileURLWithPath:relativeTo:\)|isDirectory|notDirectory|==\(_:_:\)|withUnsafeFileSystemRepresentation\(_:\))$	FS	path	URL のパス操作(ディスクに触らない)
+^Foundation\|URL\|init\(fileURLWithPath:\)$	FS	attr	isDirectory: 無しはディレクトリか調べるため lstat する(swift-foundation)
+^Foundation\|URL\|resolvingSymlinksInPath\(\)$	FS	path	リンクを解くためディスクを読む(realpath 相当)
+^Foundation\|URL\|(init\(string:\)|scheme|port|host\(percentEncoded:\))$	NONE	none	URL 文字列の解析
+^Foundation\|NSString\|(appendingPathComponent\(_:\)|appendingPathExtension\(_:\)|deletingLastPathComponent|deletingPathExtension|isAbsolutePath|lastPathComponent|pathExtension)$	FS	path	NSString のパス操作
+^Foundation\|NSFileManager\|fileSystemRepresentation\(withPath:\)$	FS	path	パスの C 表現
+^hdr:_stdlib\.h\|\(top\)\|realpath\(_:_:\)$	FS	path	realpath(ディスクを読んでリンクを解く)
+
+# --- ファイルシステム: 同定・ブックマーク・権限 ---
+^Foundation\|URL\|(bookmarkData\(options:includingResourceValuesForKeys:relativeTo:\)|bookmarkData\(withContentsOf:\)|init\(resolvingBookmarkData:options:relativeTo:bookmarkDataIsStale:\)|resourceValues\(forKeys:fromBookmarkData:\)|writeBookmarkData\(_:to:\))$	FS	ident	ブックマークの作成・解決
+^Foundation\|URL\|(startAccessingSecurityScopedResource\(\)|stopAccessingSecurityScopedResource\(\))$	FS	scope	セキュリティスコープ
+^Foundation\|URL\|BookmarkResolutionOptions$	FS	ident	ブックマーク解決の選択肢
+^[^|]*\|(NSURLBookmarkCreationOptions|NSURLBookmarkResolutionOptions)\|	FS	ident	ブックマークの選択肢
+
+# --- ファイルシステム: 属性 ---
+^Foundation\|URL\|(resourceValues\(forKeys:\)|checkResourceIsReachable\(\))$	FS	attr	項目の属性を読む
+^Foundation\|URL\|setResourceValues\(_:\)$	FS	attr	項目の属性を書く
+^Foundation\|NSURL\|setResourceValue\(_:forKey:\)$	FS	attr	項目の属性を書く(Finder タグの消去など)
+^Foundation\|URLResourceValues\|(volume[A-Za-z]*)$	VOL	query	ボリュームの属性
+^Foundation\|URLResourceValues\|	FS	attr	項目の属性の値
+^[^|]*\|(NSURLResourceKey|URLResourceKey|NSFileAttributeKey|FileAttributeKey)\|volume	VOL	query	ボリューム属性のキー
+^[^|]*\|(NSURLResourceKey|URLResourceKey|NSFileAttributeKey|FileAttributeKey)\|	FS	attr	属性のキー
+^Foundation\|\(top\)\|(volume[A-Za-z]*Key)$	VOL	query	ボリューム属性のキー
+^Foundation\|\(top\)\|([a-zA-Z]+Key|modificationDate|posixPermissions|size|systemFileNumber|systemNumber|URLResourceKey|URLResourceValues|FileAttributeKey)$	FS	attr	属性のキー・値の型
+^Foundation\|NSFileManager\|(attributesOfItem\(atPath:\)|fileExists\(atPath:\)|fileExists\(atPath:isDirectory:\)|isReadableFile\(atPath:\)|isWritableFile\(atPath:\)|displayName\(atPath:\))$	FS	attr	項目の有無・属性を読む
+^Foundation\|NSFileManager\|setAttributes\(_:ofItemAtPath:\)$	FS	attr	属性を書く
+^(\?|hdr:sys/stat\.h)\|stat\|	FS	attr	stat 構造体
+^hdr:sys/stat\.h\|\(top\)\|(fstat\(_:_:\)|lstat\(_:_:\)|stat)$	FS	attr	stat
+^hdr:sys/stat\.h\|\(top\)\|(chmod\(_:_:\)|lchmod\(_:_:\)|lchflags\(_:_:\)|utimensat|umask)$	FS	attr	属性を書く
+^hdr:sys/time\.h\|\(top\)\|lutimes\(_:_:\)$	FS	attr	日時を書く
+^hdr:unistd\.h\|\(top\)\|(access\(_:_:\)|pathconf\(_:_:\)|chown)$	FS	attr	権限・上限の問い合わせ・所有者
+^Darwin\|\(top\)\|(S_IF[A-Z]+|S_I[RW][A-Z]+)$	FS	attr	ファイル種別・権限の定数
+^hdr:sys/_types/_s_ifmt\.h\|	FS	attr	ファイル種別の定数
+^__C_Synthesized\|(UF_[A-Z]+|SF_DATALESS|DT_[A-Z]+|R_OK|W_OK|X_OK|_PC_PATH_MAX|PATH_MAX)\|	FS	attr	属性・種別の定数
+^Darwin\|\(top\)\|(getxattr|setxattr)\(_:_:_:_:_:_:\)$	FS	xattr	拡張属性
+^(Darwin|__C_Synthesized)\|(\(macro\)|XATTR_NOFOLLOW|ENOATTR)\|?(XATTR_NOFOLLOW)?	FS	xattr	拡張属性の定数
+
+# --- ファイルシステム: 中身の読み書き・ハンドル ---
+^Foundation\|Data\|(init\(contentsOf:options:\))$	FS	read	ファイルを読む
+^Foundation\|Data\|write\(to:options:\)$	FS	write	ファイルを書く
+^[^|]*\|(NSDataReadingOptions|NSDataWritingOptions)\|	FS	read	読み書きの選択肢
+^Foundation\|NSFileHandle\|(init\(forReadingFrom:\)|read\(upToCount:\)|seek\(toOffset:\)|seekToEnd\(\)|init\(fileDescriptor:closeOnDealloc:\)|close\(\)|FileHandle)$	FS	handle	ファイルハンドル
+^Foundation\|NSFileHandle\|(init\(forWritingTo:\)|init\(forUpdating:\)|write\(contentsOf:\)|truncate\(atOffset:\))$	FS	write	ファイルハンドルへ書く
+^Foundation\|NSInputStream\|	FS	read	ストリームを読む
+^Foundation\|NSFileManager\|createFile\(atPath:contents:attributes:\)$	FS	create	ファイルを作る
+^Darwin\|\(top\)\|(open\(_:_:\)|open\(_:_:_:\))$	FS	handle	open
+^hdr:sys/fcntl\.h\|\(top\)\|(open|creat|flock)$	FS	handle	open・creat・flock
+^hdr:sys/fcntl\.h\|\(macro\)\|	FS	handle	open の選択肢
+^__C_Synthesized\|(O_[A-Z]+|SEEK_[A-Z]+|_IOFBF)\|	FS	handle	open・seek の定数
+^hdr:sys/_types/_seek_set\.h\|	FS	handle	seek の定数
+^hdr:unistd\.h\|\(top\)\|(close\(_:\)|dup|lseek|isatty)$	FS	handle	記述子の操作
+^hdr:unistd\.h\|\(top\)\|(read|pread\(_:_:_:_:\))$	FS	read	read・pread
+^hdr:unistd\.h\|\(top\)\|(write|pwrite\(_:_:_:_:\)|fsync\(_:\)|ftruncate\(_:_:\))$	FS	write	write・pwrite・fsync
+^hdr:_stdio\.h\|\(top\)\|(fopen\(_:_:\)|fclose\(_:\)|fileno|FILE|fpos_t|fseeko\(_:_:_:\)|ftello\(_:\)|ferror\(_:\)|funopen\(_:_:_:_:_:\)|setvbuf\(_:_:_:_:\)|fflush\(_:\))$	FS	handle	stdio のハンドル
+^hdr:_stdio\.h\|\(top\)\|fread\(_:_:_:_:\)$	FS	read	fread
+^hdr:_stdio\.h\|\(top\)\|fwrite\(_:_:_:_:\)$	FS	write	fwrite
+^hdr:_stdio\.h\|\(top\)\|(__stderrp|__stdinp|__stdoutp)$	LOG	write	標準入出力
+^hdr:_stdio\.h\|\(top\)\|remove$	FS	delete	remove
+^hdr:_stdio\.h\|\(top\)\|rename\(_:_:\)$	FS	move	rename
+^hdr:_stdio\.h\|\(macro\)\|	FS	handle	stdio の定数
+^hdr:sys/stdio\.h\|	FS	move	renamex_np など
+^Darwin\|\(top\)\|(mmap\(_:_:_:_:_:_:\)|munmap\(_:_:\)|MAP_FAILED)$	FS	read	mmap(ファイルまたは無名メモリ)
+^(Darwin|__C_Synthesized)\|(\(macro\)\|)?(MAP_[A-Z]+|PROT_[A-Z]+)	FS	read	mmap の定数
+
+# --- ファイルシステム: 作成・削除・移動・複製・リンク・一覧 ---
+^Foundation\|NSFileManager\|createDirectory\(at:withIntermediateDirectories:attributes:\)$	FS	create	フォルダを作る
+^hdr:sys/stat\.h\|\(top\)\|mkdir\(_:_:\)$	FS	create	mkdir
+^Foundation\|NSFileManager\|(removeItem\(at:\)|removeItem\(atPath:\))$	FS	delete	削除
+^hdr:unistd\.h\|\(top\)\|(unlink\(_:\)|rmdir\(_:\))$	FS	delete	unlink・rmdir
+^Foundation\|NSFileManager\|(moveItem\(at:to:\)|replaceItemAt\(_:withItemAt:backupItemName:options:\))$	FS	move	移動・置き換え
+^__C_Synthesized\|RENAME_EXCL\|	FS	move	rename の選択肢
+^Foundation\|NSFileManager\|copyItem\(at:to:\)$	FS	create	複製
+^Darwin\|\(top\)\|(copyfile\(_:_:_:_:\)|copyfile_[a-z_]+(\(\)|\(_:\)|\(_:_:_:\))?)$	FS	create	copyfile
+^(Darwin|__C_Synthesized)\|(\(macro\)\|)?COPYFILE_	FS	create	copyfile の定数
+^Foundation\|NSFileManager\|(createSymbolicLink\(atPath:withDestinationPath:\)|destinationOfSymbolicLink\(atPath:\))$	FS	link	記号リンク
+^hdr:unistd\.h\|\(top\)\|(link|symlink|readlink\(_:_:_:\))$	FS	link	リンク
+^Foundation\|NSFileManager\|(contentsOfDirectory\(at:includingPropertiesForKeys:options:\)|contentsOfDirectory\(atPath:\)|enumerator\(at:includingPropertiesForKeys:options:errorHandler:\)|subpathsOfDirectory\(atPath:\))$	FS	list	フォルダの一覧
+^[^|]*\|(NSDirectoryEnumerationOptions|NSDirectoryEnumerator)\|	FS	list	一覧の選択肢・列挙子
+^hdr:dirent\.h\|\(top\)\|	FS	list	opendir・readdir
+^(\?|hdr:sys/dirent\.h)\|dirent\|	FS	list	dirent
+^hdr:sys/dirent\.h\|	FS	list	dirent の定数
+^Foundation\|NSFileManager\|(default|FileManager)$	FS	none	FileManager そのもの(操作は個々のメンバーで分類)
+^[^|]*\|NSFileManager\|(homeDirectoryForCurrentUser|temporaryDirectory)$	FS	path	決まった場所のパス
+^Foundation\|NSFileManager\|(url\(for:in:appropriateFor:create:\)|urls\(for:in:\))$	FS	path	決まった場所のパス(create で作ることもある)
+^[^|]*\|(NSSearchPathDirectory|NSSearchPathDomainMask)\|	FS	path	決まった場所の種類
+^Foundation\|\(top\)\|(NSTemporaryDirectory\(\)|NSHomeDirectory\(\))$	FS	path	決まった場所のパス
+^hdr:unistd\.h\|\(top\)\|getcwd$	FS	path	作業フォルダ
+
+# --- ボリューム・マウント・ゴミ箱 ---
+^Foundation\|NSFileManager\|mountedVolumeURLs\(includingResourceValuesForKeys:options:\)$	VOL	query	マウント中のボリューム
+^[^|]*\|NSVolumeEnumerationOptions\|	VOL	query	ボリューム列挙の選択肢
+^Foundation\|NSFileManager\|unmountVolume\(at:options:completionHandler:\)$	VOL	unmount	取り外し
+^[^|]*\|NSFileManagerUnmountOptions\|	VOL	unmount	取り外しの選択肢
+^(\?|Darwin)\|statfs\|	VOL	query	statfs
+^Darwin\|\(top\)\|(statfs|statfs\(_:_:\)|getmntinfo_r_np\(_:_:\))$	VOL	query	statfs・getmntinfo
+^(Darwin|__C_Synthesized)\|(\(macro\)\|)?MNT_	VOL	query	マウントの定数
+^hdr:sys/statvfs\.h\|	VOL	query	statvfs
+^NetFS\|	VOL	mount	NetFS でマウント
+^[^|]*\|(NSWorkspace|\(top\))\|(didMountNotification|didUnmountNotification|didRenameVolumeNotification)$	VOL	observe	マウントの通知
+^Foundation\|NSFileManager\|trashItem\(at:resultingItemURL:\)$	TRASH	move	ゴミ箱へ移す
+^AppKit\|NSWorkspace\|recycle\(_:completionHandler:\)$	TRASH	move	ゴミ箱へ移す(NSWorkspace)
+^AppKit\|\(top\)\|trashFullName$	TRASH	none	ゴミ箱のアイコン名
+
+# --- 変更の見張り ---
+^CoreServices\|	FS	watch	FSEvents
+^[^|]*\|FSEventStreamContext\|	FS	watch	FSEvents
+^Dispatch\|OS_dispatch_source\|makeFileSystemObjectSource\(fileDescriptor:eventMask:queue:\)$	FS	watch	vnode の見張り
+^Dispatch\|OS_dispatch_source_vnode\|	FS	watch	vnode の見張り
+^__C_Synthesized\|O_EVTONLY\|	FS	watch	見張り用の open
+
+# --- 書庫・画像・PDF・動画(URL から作るものはファイルを読む) ---
+^ImageIO\|\(top\)\|CGImageSourceCreateWithURL\(_:_:\)$	FS	read	画像ファイルを読む
+^ImageIO\|	NONE	decode	メモリ上の画像の解読・符号化
+^[^|]*\|kCG(Image|PDF)[A-Za-z]*\|	NONE	decode	画像・PDF の選択肢
+^CoreGraphics\|\(top\)\|init\(_:\)$	FS	read	CGPDFDocument(url) などの初期化(URL か provider から作る。呼び出し箇所で確かめる)
+^CoreGraphics\|\(top\)\|init\(_:mediaBox:_:\)$	FS	write	CGContext(url, mediaBox:)= PDF ファイルを書く
+^CoreGraphics\|	NONE	decode	描画・PDF の解析(メモリ上)
+^[^|]*\|(CGPDFDocumentRef|CGPDFPageRef|CGDataProviderDirectCallbacks|CGColorSpaceRef|CGContextRef|CGImageRef|CGBitmapInfo|CGAffineTransform)\|	NONE	decode	描画・PDF の型
+^PDFKit\|PDFDocument\|init\(url:\)$	FS	read	PDF ファイルを読む
+^PDFKit\|	NONE	decode	PDF の構造
+^[^|]*\|PDFDocumentAttribute\|	NONE	decode	PDF の属性キー
+^AVFoundation\|AVURLAsset\|	FS	read	動画ファイルを読む
+^AVFoundation\|	NONE	decode	動画の解読
+^[^|]*\|(AVMediaType|AVURLAssetOverrideMIMETypeKey)\|	NONE	decode	動画の選択肢
+^(CoreMedia|VideoToolbox|CoreVideo|CoreImage|Compression|zlib)\|	NONE	decode	メモリ上の解読・圧縮
+^[^|]*\|(CM[A-Za-z]+|CIContextOption|CIFormat|CIImageOption|kCI[A-Za-z]+|kCM[A-Za-z_]+|kCV[A-Za-z_]+|compression_stream|compression_stream_flags|COMPRESSION_[A-Z_]+)\|	NONE	decode	解読の型・定数
+^[^|]*\|(CSzArEx|CSzBitUi32s|CSzBitUi64s|ISzAlloc|CLookToRead2|CMemInStream|CCallbackInStream|CNtfsFileTime)\|	NONE	decode	7z の C 構造体(読み出しはパッケージ内の呼び出しで分類)
+^[^|]*\|CFileInStream\|	FS	read	7z のファイル入力
+^[^|]*\|(RARHeaderDataEx|RAROpenArchiveDataEx|UCM_[A-Z]+|UNRARCALLBACK_MESSAGES)\|	NONE	decode	unrar の構造体(読み出しはパッケージ内の呼び出しで分類)
+^__C_Synthesized\|(ERAR_[A-Z_]+|RAR_[A-Z_]+|RHDF_[A-Z]+|ROADF_[A-Z]+|SZ_[A-Z_]+)\|	NONE	decode	書庫の定数
+^Foundation\|(NSXMLDocument|NSXMLParser|NSXMLNode|NSXMLElement|NSXMLParserDelegate|NSPropertyListSerialization|JSONEncoder|JSONDecoder|NSJSONSerialization)\|	NONE	decode	メモリ上の解析・符号化(Data から)
+^[^|]*\|(NSXMLNodeOptions|NSJSONWritingOptions|NSPropertyListFormat)\|	NONE	decode	解析の選択肢
+^CryptoKit\|	NONE	decode	ハッシュ
+^hdr:c\+\+/	NONE	none	C++ 標準ライブラリ(文字列・配列・例外)
+
+# --- 設定 ---
+^Foundation\|NSUserDefaults\|(set\(_:forKey:\)|removeObject\(forKey:\)|removePersistentDomain\(forName:\)|register\(defaults:\))$	PREF	write	UserDefaults へ書く・既定値を登録
+^Foundation\|NSUserDefaults\|	PREF	read	UserDefaults(書き込みは set/remove で下の行が先に当たる)
+^CoreFoundation\|\(top\)\|(CFPreferencesCopyValue\(_:_:_:_:\)|kCFPreferences[A-Za-z]+)$	PREF	read	他ドメインの設定を読む(AppleLanguages など)
+^[^|]*\|(kCFPreferences[A-Za-z]+)\|	PREF	read	設定ドメインの定数
+
+# --- データベース ---
+^(SwiftData|CoreData)\|	DB	query	SwiftData/CoreData
+^[^|]*\|NSStoreModelVersionHashesKey\|	DB	query	ストアのメタデータ
+
+# --- 他のプロセス・OS のサービス ---
+^Foundation\|(NSXPCConnection|NSXPCInterface|NSXPCListener|NSXPCListenerDelegate)\|	IPC	query	XPC
+^Foundation\|(NSURLSession|NSURLSessionConfiguration|NSURLSessionTask|NSURLSessionDataTask|NSURLSessionDataDelegate|NSURLSessionResponseDisposition|URLRequest|NSHTTPURLResponse|NSURLResponse|URLError|NSURLRequestCachePolicy|NSURLCacheStoragePolicy|NSURLProtocol|NSURLProtocolClient|URLComponents)\|	NET	query	URL 読み込み(StackNest への要求は XPC へ渡す)
+^Foundation\|\(top\)\|(URLRequest|URLComponents|URLError|ResponseDisposition)$	NET	query	URL 読み込みの型
+^[^|]*\|NSURLSessionTask\|	NET	query	URL 読み込み
+^Network\|	NET	query	Network.framework(Bonjour の閲覧)
+^dnssd\|	NET	query	DNS-SD のエラー
+^[^|]*\|kDNSServiceErr_PolicyDenied\|	NET	query	DNS-SD のエラー
+^Sparkle\|	NET	query	Sparkle(更新。本体の通信は Sparkle の XPC)
+^AppKit\|(NSPasteboard|NSPasteboardItem|NSPasteboardWriting)\|	PB	query	ペーストボード
+^[^|]*\|(NSPasteboardName|NSPasteboardType|NSPasteboardReadingOptionKey)\|	PB	query	ペーストボードの型
+^AppKit\|\(top\)\|(PasteboardType|ReadingOptionKey|urlReadingFileURLsOnly|fileURL|string)$	PB	query	ペーストボードの型
+^Foundation\|NSItemProvider\|	PB	read	ドラッグの中身
+^AppKit\|(NSDraggingInfo|NSDraggingItem|NSDraggingSession|NSDraggingSource|NSDraggingDestination|NSDraggingContext|NSDraggingFormation|NSDragOperation)\|	PB	query	ドラッグ
+^AppKit\|\(top\)\|(NSDragOperation|NSDraggingContext|DropOperation|NSOutlineViewDropOnItemIndex|drag)$	PB	query	ドラッグ
+^[^|]*\|(NSDragOperation|NSOutlineViewDropOnItemIndex)\|	PB	query	ドラッグ
+^AppKit\|NSWorkspace\|(open\(_:\)|open\(_:configuration:completionHandler:\)|open\(_:withApplicationAt:configuration:\))$	WS	open	他のアプリで開く
+^AppKit\|NSWorkspace\|activateFileViewerSelecting\(_:\)$	WS	open	Finder で表示
+^AppKit\|NSWorkspace\|setDefaultApplication\(at:toOpenFileAt:\)$	WS	write	このファイルを開くアプリを設定(拡張属性)
+^AppKit\|NSWorkspace\|(icon\(for:\)|icon\(forFile:\)|fileLabelColors|urlForApplication\(toOpen:\)|urlsForApplications\(toOpen:\)|frontmostApplication|accessibilityDisplayShouldIncreaseContrast|notificationCenter|shared|NSWorkspace)$	WS	query	Launch Services・アイコン・表示設定
+^[^|]*\|NSWorkspace\|	WS	query	NSWorkspace
+^AppKit\|(NSWorkspaceOpenConfiguration|NSRunningApplication)\|	WS	query	他のアプリ
+^[^|]*\|NSWorkspaceOpenConfiguration\|	WS	query	他のアプリ
+^AppKit\|\(top\)\|(launchIsDefaultUserInfoKey|NSPerformService\(_:_:\))$	WS	open	起動の情報・サービス
+^QuickLookThumbnailing\|	QL	read	QuickLook のサムネイル(OS が別プロセスでファイルを読む)
+^[^|]*\|(QLThumbnailGenerationRequest|QLThumbnailGenerationRequestRepresentationTypes)\|	QL	read	QuickLook のサムネイル
+^QuickLookUI\|	QL	open	QuickLook のパネル
+^Foundation\|NSNotificationCenter\|	NOTIF	post	プロセス内の通知
+^Foundation\|(Notification|\(top\))\|(Notification|Name|NSUndoManagerDid[A-Za-z]+)$	NOTIF	post	通知の型・名前
+^Foundation\|Notification\|	NOTIF	post	通知
+^[^|]*\|NSNotificationName\|	NOTIF	post	通知の名前
+^AppKit\|\(top\)\|[a-zA-Z]+Notification$	NOTIF	observe	AppKit の通知名
+^Foundation\|NSDistributedNotificationCenter\|	DNOTIF	post	プロセス間の通知
+^Combine\|	NOTIF	observe	Combine(値の流れ)
+^Observation\|	NOTIF	observe	Observation
+^AppKit\|NSSound\|	SOUND	none	警告音
+^AudioToolbox\|	SOUND	none	システムの音
+^os\|(Logger|OSLogInterpolation|OSLogMessage|OSLogPrivacy|\(top\))\|	LOG	write	統合ログ
+^Foundation\|\(top\)\|NSLog\(_:_:\)$	LOG	write	NSLog
+^Swift\|\(top\)\|print\(_:separator:terminator:\)$	LOG	write	標準出力
+^Foundation\|NSProcessInfo\|	OSINFO	query	プロセスの情報・環境変数
+^hdr:_stdlib\.h\|\(top\)\|(getenv|exit\(_:\))$	OSINFO	query	環境変数・終了
+^hdr:unistd\.h\|\(top\)\|(getegid\(\)|geteuid\(\)|getgroups\(_:_:\)|getpid\(\)|getuid\(\))$	OSINFO	query	プロセスの身元
+^(hdr:pwd\.h|hdr:grp\.h)\|	OSINFO	query	ユーザー・グループ
+^__C_Synthesized\|NGROUPS_MAX\|	OSINFO	query	グループ数の上限
+^[^|]*\|passwd\|	OSINFO	query	ユーザー情報
+^(hdr:sys/resource\.h|hdr:sys/sysctl\.h)\|	OSINFO	query	資源使用量・iopolicy・sysctl
+^[^|]*\|rusage_info_v4\|	OSINFO	query	資源使用量
+^__C_Synthesized\|(RUSAGE_INFO_V4|IOPOL_[A-Z_]+)\|	OSINFO	query	資源使用量・iopolicy の定数
+^Darwin\|\(top\)\|proc_pid_rusage\(_:_:_:\)$	OSINFO	query	資源使用量
+^Dispatch\|OS_dispatch_source\|makeMemoryPressureSource\(eventMask:queue:\)$	OSINFO	observe	メモリ逼迫の通知
+^Dispatch\|OS_dispatch_source_memorypressure\|	OSINFO	observe	メモリ逼迫の通知
+^hdr:signal\.h\|	OSINFO	query	kill(プロセスの生存確認)
+^Foundation\|NSBundle\|	BUNDLE	read	アプリ自身のバンドル・Info.plist・ローカライズ
+^AppKit\|NSBundle\|	BUNDLE	read	アプリ自身のバンドル
+^DeveloperToolsSupport\|	BUNDLE	read	アセットカタログ
+^AppKit\|NSImage\|init\(named:\)$	BUNDLE	read	バンドルの画像
+
+# --- 画面と入力 ---
+^AppKit\|(NSOpenPanel|NSSavePanel)\|	UI	query	ファイル選択パネル(選ばれた URL が権限になる)
+^AppKit\|	UI	draw	AppKit の画面部品
+^[^|]*\|(NS(Accessibility|Appearance|Application|App|Bezel|Cell|Control|Cursor|EdgeInsets|Event|FontTextStyle|FontWeight|Image|LayoutPriority|Menu|ModalResponse|OutlineView|Responder|Slider|StringDrawingOptions|TableColumnResizingOptions|TableView|Text|TextLayoutManager|TextView|TrackingAreaOptions|UserInterfaceItemIdentifier|View|Window|AttributedString|AttributedStringKey|ControlStateValue|ImageHintKey|RunLoopMode)[A-Za-z]*|NSApp)\|	UI	draw	AppKit の画面部品
+^(SwiftUI|SwiftUICore|QuartzCore|_Builtin_[a-z]+)\|	UI	draw	SwiftUI・Core Animation
+^UniformTypeIdentifiers\|	NONE	none	UTType(型の判定。ファイルには触らない)
+
+# --- 実行の制御 ---
+^(Dispatch|_Concurrency|Synchronization)\|	EXEC	exec	キュー・タスク・ロック・時計
+^Foundation\|(NSThread|NSOperationQueue|NSRunLoop|NSTimer|NSLock|NSLocking|NSCondition|NSQualityOfService)\|	EXEC	exec	スレッド・ロック
+^[^|]*\|(NSRunLoopMode|CFRunLoopMode|mach_timebase_info|timespec|timeval)\|	EXEC	exec	実行・時計
+^CoreFoundation\|\(top\)\|(CFRunLoop[A-Za-z]*(\(\)|\(_:\)|\(_:_:_:\))?|defaultMode)$	EXEC	exec	ランループ
+^Darwin\|\(top\)\|(mach_timebase_info\(_:\)|mach_timebase_info_data_t)$	EXEC	exec	時計
+^(hdr:pthread\.h|hdr:sys/_pthread/)	EXEC	exec	スレッド固有の値
+^hdr:c\+\+/v1/mutex\|	EXEC	exec	mutex
+^os\|OSAllocatedUnfairLock\|	EXEC	exec	ロック
+^(hdr:_time\.h|hdr:sys/_types/_timespec\.h|hdr:sys/_types/_time_t\.h|hdr:sys/_types/_timeval\.h|hdr:sys/_types/_clock_t\.h|hdr:sys/_types/_suseconds_t\.h)\|	EXEC	exec	時刻
+^[^|]*\|(tm|CLOCK_REALTIME)\|	EXEC	exec	時刻
+
+# --- 資源なし(値の型・計算・言語) ---
+^(Swift|ObjectiveC|CoreFoundation|Darwin|_DarwinFoundation[12]|_Builtin_stddef)\|	NONE	none	言語・値の型・計算
+^Foundation\|	NONE	none	Foundation の値の型(Date・UUID・Locale・書式・文字列・エラー)
+^hdr:(math\.h|limits\.h|_ctype\.h|___wctype\.h|_wchar\.h|_string\.h|_locale\.h|_mb_cur_max\.h|arm_neon\.h|arm_vector_types\.h|arm/_endian\.h|sys/__endian\.h|__stddef_[a-z_]+\.h|_types/|sys/_types/|malloc/_malloc\.h|sys/syslimits\.h|sys/unistd\.h|sys/signal\.h|sys/errno\.h)	NONE	none	C の値の型・定数・計算・メモリ確保
+^__C_Synthesized\|E[A-Z]+\|	NONE	none	errno の定数
+^hdr:_stdlib\.h\|\(top\)\|abs$	NONE	none	計算
+^[^|]*\|(CGPoint|CGRect|CGSize|CGFloat|_NSRange|NSRange|CFRange|NSString|NSStringCompareOptions|NSStringEncodingDetectionOptionsKey|NSCalendarUnit|NSISO8601DateFormatOptions|NSKeyValueObservingOptions|NSMatchingFlags|NSMatchingOptions|NSRegularExpressionOptions|NSTextCheckingResult|NSMutableDictionary|NSCocoaErrorDomain|NSDebugDescriptionErrorKey|NSFileNoSuchFileError|NSFilePathErrorKey|NSFileReadCorruptFileError|NSFileReadNoPermissionError|NSFileReadNoSuchFileError|NSOSStatusErrorDomain|NSPOSIXErrorDomain|NSUnderlyingErrorKey|NSUserCancelledError|kCFAbsoluteTimeIntervalSince1970|kCFAllocatorDefault|kCFStringTokenizerUnitWord|lconv)\|	NONE	none	値の型・エラーの定数
+^macro\|	NONE	none	C のマクロ(_Pragma など)

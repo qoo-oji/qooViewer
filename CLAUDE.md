@@ -790,6 +790,12 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
 - `docs/` — maintainer-facing specification (Japanese): architecture, the reasoning behind design
   decisions, and the forked dependencies. Start at `docs/README.md`. Keep it in step with the code
   when a design decision changes; it is not covered by the "do not update" rule below.
+- `scripts/ledger/` — **the resource-access ledger** (2026-12-13; `docs/16-resource-ledger.md`): which code touches which
+  resource (files, settings, DB, network, shared state…) with what operation, built from the compiler's index. Every in-scope
+  source file, external symbol, file-system owner and String/URL declaration must have a row in `scripts/ledger/tables/`; the
+  CI step fails otherwise. When it fails, take the run's `resource-ledger` artifact, run `build-ledger.sh` on it and add or
+  remove rows — **make table rows from CI's materials, not a local build** (Xcode 27.1 and 27.2 resolved two operators
+  differently). When investigating anything that touches resources, list the targets from these tables, not by grep.
 
 ## Working conventions for this repository
 

@@ -1,0 +1,93 @@
+# B(ファイルシステム): 機能|持ち主の型|ファイル に当てる正規表現 → 触るデータの種類(; 区切りで複数)。上から最初に当たった行。
+# 操作が path・none だけの組はこの表を使わず「パスの値」(文字列のパスの台帳で扱う)。
+# データの種類:
+#   本=本のファイル・フォルダ(ページ・書庫の中身を含む)  任意=ユーザーの任意のファイル・フォルダ(ファイルブラウザなど)
+#   選択=パネル・ドロップでユーザーが渡した項目(書き出し先・読み込み元を含む)  設定フォルダ=設定に登録したフォルダ
+#   ボリューム  ゴミ箱  システム=アプリの外の決まった場所(ホーム・アプリのバンドル・システムの音)
+#   アプリ:<名前>=アプリ専用の保存・キャッシュ・一時ファイル
+
+# --- アプリ専用のファイル ---
+\|ThumbnailDiskCache\||\|BookKey\|ThumbnailDiskCache|\|DiskCacheAccessStamp\|	アプリ:ページのサムネイルキャッシュ(Caches)
+\|FileBrowserThumbnailDiskCache\||\|FileBrowserThumbnailKey\|	アプリ:ファイルブラウザのサムネイルキャッシュ(Caches);任意
+\|BookPageListCache\||\|Fingerprint\|BookPageListCache	アプリ:ページ一覧キャッシュ(Caches);本
+\|CollectionTileImageStore\|	アプリ:コレクションのタイル画像(Caches)
+\|CollectionCoverStore\|	アプリ:コレクションの表紙(Application Support)
+\|CollectionCoverSourceStore\|	アプリ:表紙の元画像(Application Support)
+\|ShelfCoverArchive\|	アプリ:表紙の書き出し・読み込みの zip(一時);選択
+\|SmartLibraryCatalog\|	アプリ:スマートライブラリのカタログ(Application Support・Caches)
+\|MetadataCorpusStore\|	アプリ:メタデータのコーパス(Application Support)
+\|MetadataRulesStore\||\|DiffPane\|	アプリ:qooMeta の規則(Application Support);選択
+\|MetadataDraftStore\|	アプリ:メタデータの下書き(旧・移行のみ)
+\|ReplaceBackupJournal\|	アプリ:置き換えの控えの記録(Application Support);任意
+\|TemporaryFileStore\||\|StagedFileSource\||\|LocalFileSource\||\|StagedFileRegistry\|	アプリ:ネットワークボリュームの写し(一時);本
+\|TemporaryCopyRegistry\|	アプリ:一時の写し(一時)
+\|(CentralDirectoryZipReader|ZipArchiveReader|RarArchiveReader|SevenZipArchiveReader|EntryNameDecoder)\|	本;アプリ:書庫を読むための一時ファイル(一時)
+\|(NestedArchiveResolver|TemporaryArchiveFile)\|	本;アプリ:入れ子の書庫の一時ファイル(一時)
+\|ArchiveReading\|	アプリ:書庫を読むための一時ファイル(一時)
+\|(DebugControlPort|DebugStateDump)\|	アプリ:Debug 制御口のファイル(Debug のみ)
+\|(QooViewerApp|StoreSchemaGuard)\|	アプリ:SwiftData のストアのファイル(Application Support);アプリ:キャッシュ全体(初期化)
+\|ResetDataSettingsView\|	アプリ:保存データ全体(初期化)
+\|BookDiskCaches\|	アプリ:ディスクキャッシュの置き場
+\|StorageUsageScanner\||\|DiskFootprint\|	アプリ:アプリの保存・キャッシュ全体(大きさの集計)
+\|ResourceMonitorView\|	アプリ:アプリの保存・キャッシュ全体(大きさの集計)
+# --- 書き出し ---
+\|(BookExportViewModel|ExportArchiveWriter|PDFExporter|PDFCatalogAugmenter|ImageExporter|CbzExporter|EpubExporter|OpenBookExportSheet|ExportWindowContent|CoverPickerPreviewPane)\|	本;選択
+\|(LibraryImportExportService|LibraryExportWindow|LibraryImportWindow|BackupFolderPaths)\|	選択;設定フォルダ
+# --- 基盤: ファイル操作のエンジン ---
+\|(FileOperationService|FileCopyEngine|FileOperationPreflight|MoveVerification|ProgressTracker|Stamp|FileIdentity|FailedItem|FileOperationError|ComparisonForm|ArchiveExtractor|ArchiveExtractionPlan|OpenEntry|ArchiveOperationError|ZipCompressor)\|	任意
+\|(FileOperationEnvironment|TrashAvailability)\|	ゴミ箱;ボリューム
+\|ReplaceBackupRecovery\|	アプリ:置き換えの控えの記録(Application Support);任意
+\|SystemSoundEffect\|	システム
+\|(DirectoryBrowser|Entry\|DirectoryBrowser)	任意;本
+\|ShelfFolderResolver\|	本
+\|(FolderChangeWatcher|FolderChangeStreamBox|FolderChangeStreamProgress)\||\|\(file\)\|FolderChangeWatcher	任意;設定フォルダ
+# --- 基盤: 同定・位置・権限 ---
+\|(BookLocationResolver|BookExistenceProbe|BookRelocationPlan|BookSourceFacts|BookRowAnchors|BookURLResolver|ContentFingerprint|ExternalMoveSweeper|LastBookPresence|StoredBookLocator|FileNodeIdentifier|BookRecordRelocator|NonBookFolderSweeper|FileSystemChange)\|	本
+\|(FolderAccessStore|Grant)\||\|Entry\|FolderAccessStore\.swift	設定フォルダ;本
+\|FolderSettingBookmarks\|	設定フォルダ
+\|BookmarkResolution\|	本;設定フォルダ;選択
+\|SecurityScopedHandoff\|	本;選択
+\|MountTable\|	ボリューム
+\|NetworkVolumeReading\||\|\(file\)\|(NetworkVolumeReading|StagedFileSource)	本;ボリューム
+# --- ボリューム ---
+\|(VolumeUnmounting|NetworkVolumeConnectorService)\|	ボリューム
+# --- 本の読み込み・ページ・ビューア ---
+^F-load\|	本
+^F-page\|	本
+^F-viewer\|	本
+^F-stacknest\|	本
+^F-sidepanel\|	本;任意
+^F-bookdata\|	本
+^F-history\|	本
+# --- ファイルブラウザ ---
+\|FavoriteLocationStore\||\|Item\|FavoriteLocationStore\.swift	設定フォルダ
+\|(BookThumbnailer|DatalessFiles)\|	任意;本
+\|(FileBrowserStandardLocation|FileBrowserGoMenuItems)\|	システム;任意
+\|OpenWithApplications\|	任意;システム
+\|FileBrowserSystemIcon\||\|FileBrowserListSystemIcons\||\|FileBrowserIconProvider\|	任意;システム
+^F-browser\|	任意
+# --- 自動リネーム ---
+^F-autorename\|	設定フォルダ;任意
+# --- コレクション ---
+\|(CollectionAutoFolderScanner|CollectionAutoFolderScan|CollectionAutoFolderRow|FolderExistenceProbe|CollectionSettingsPopover)\|	設定フォルダ;本
+\|(ShelfCoverImportViewModel|ShelfCoverImportContentView|ShelfCoverExportContentView)\|	選択
+\|CollectionDropClassifier\|	選択;本
+^F-collections\|	本
+# --- スマートライブラリ ---
+\|(SmartLibraryScanner|SmartLibraryStore)\||\|Folder\|SmartLibraryStore\.swift	設定フォルダ;本
+^F-smart\|	本
+# --- メタデータ ---
+\|(AutoRuleEditor)\|	アプリ:qooMeta の規則(Application Support)
+^F-metadata\|	本
+# --- ホーム ---
+\|(HomeInspectorFileBrowserItem|HomeInspectorFileFacts|HomeInspectorFileInfoSection|HomeInspectorFolderSize|HomeInspectorItemPreview|HomeInspectorTagTarget|HomeInspectorTagsModel|HomeInspectorTagsSection|HomeInspectorFormat)\|	任意;本
+\|(CoverImageDropModifier|HomeInspectorDropDelegate|WelcomeDropHandling)\|	選択;本
+\|SmartLibraryTargetAdding\|	設定フォルダ
+^F-home\|	本
+# --- その他 ---
+^F-secret\|	設定フォルダ
+^F-netserver\|	ボリューム
+^F-update\|	システム
+\|(AppDelegate|AppState|BookOpenRequest|\(file\)\|BookOpenRequest|ContentView|LaunchCoordinator|LastUsedFolderMemory)\|	本;選択
+\|(WindowTitle)\|	本;任意;ボリューム
+\|(AppStores|Dependencies)\|	アプリ:ディスクキャッシュの置き場;本

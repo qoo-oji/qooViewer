@@ -431,3 +431,12 @@ L0 が変えたアプリのファイルは 5 つ(`FileIdentityKitImport.swift`�
 - 起動時の移行で記録を書くと、テストホストの起動でも Debug の保存データへ書く(1 回目の実行で起きた。書いた鍵は消して戻した)。移行では書かず、
   記録が変わったときに初めて書くようにした。
 - 「応答しない」の答えは作っていない(期限付きの確かめを段の中で入れる)。
+
+## 試作の後の壊し方の点検で分かったこと(2026-12-13)
+
+計画 `file-identity-stage1-plan-2026-12-13.md` の壊し方の点検(別のエージェント、A1 で読んで確かめたもの)。**調べ漏らしたこと**: 綴りを書き換えない(R9)・大文字小文字を
+畳む(R11)と決めたとき、その綴りを**文字列で**比べている今の仕組み ―― `SecretFolderStore.Matcher`(`SecretFolderStore.swift:64-99`)・`FolderAccessStore.isPathCovered`
+(許可は解いた先で持つ `:240-241`、綴りで比べる `:336-341`)・`MountTable.volumeIdentifier`(リンクを解かない `MountTable.swift:131-139`)・`BookLocationResolver`
+(`/Volumes` の外は付いていると見なす `:172-186`)・自動登録の走査役(`CollectionAutoFolderScanner.swift:177,427`)―― を「使う所」として調べなかった。v1.90 では、
+フォルダの設定の控えの追従がリンクの綴りを実体へ書き換え(`FolderSettingBookmarks.swift:60`)、大文字小文字を区別して比べることで、これらの綴りが揃っていた。
+したがって、R9・R11 の振る舞いは、これらの比べ方を同じ記録・同じ比べ方へ寄せるのと同時でなければ入れられない。
