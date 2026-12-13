@@ -150,7 +150,7 @@ nonisolated enum FileBrowserListing {
     ///   絞ったものと同じ。
     static func entries(in folder: URL, includesHidden: Bool = false, foldersOnly: Bool = false) throws -> [FileBrowserEntry] {
         var rootError: Error?
-        let folderPath = MountTable.normalized(folder.path)
+        let folderKey = PlaceKey(folder)
         guard let enumerator = FileManager.default.enumerator(
             at: folder,
             includingPropertiesForKeys: resourceKeys,
@@ -159,7 +159,7 @@ nonisolated enum FileBrowserListing {
                 : [.skipsSubdirectoryDescendants, .skipsHiddenFiles, .skipsPackageDescendants],
             errorHandler: { url, error in
                 // 子の1件が読めないだけなら続ける(その行は属性の欠けた行になる)。
-                if MountTable.normalized(url.path) == folderPath { rootError = error }
+                if PlaceKey(url) == folderKey { rootError = error }
                 return true
             }
         ) else {
@@ -291,38 +291,6 @@ nonisolated enum FileBrowserListing {
             return URL(fileURLWithPath: String(cString: dir), isDirectory: true)
         }
         return URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-    }
-
-    /// 打ったパスを、ディスク上の名前の書き方(大小文字・Unicode の正規化)に直したもの(2026-10-10)。記号リンクは解かない
-    /// (リンクの名前のまま残す)。**ブロッキングするのでFileIOの上で。**
-    ///
-    /// 大小文字を区別しないボリュームでは「フォルダへ移動…」に `/volumes/x` と打っても開けるが、表示中のフォルダのパスが実際の名前と
-    /// 違う書き方のままだと、同じフォルダのツリーの行(子の名前は列挙で得た実際の名前)と別物になる ―― 行が選ばれず、右ペインの
-    /// 一覧でツリーの行の子を揃える仕組み(`FileBrowserState.LoadedFolderListing`)も働かなかった。FSEvents の照合も実際の名前で行われる。
-    ///
-    /// 各階層の名前は `nameKey`(ディスクに書かれた名前を返す。記号リンクは辿らずリンク自身の名前 ―― 実測)。**打った名前と大小文字・
-    /// 正規化の違いしかないときだけ**置き換える: マウントポイントでは `nameKey` がボリューム名を返しうる(同じ名前のボリュームが 2 つ
-    /// あると `/Volumes/X 1` の名前が `X`)。読めない階層はそのまま残す。
-    ///
-    /// **`standardizedFileURL` を通さない**(2026-10-10、CI で発覚)。あれは実在するパスの頭の `/private` を外す(`/private/var/…` が
-    /// `/var/…` になる)ので、大小文字以外の書き方まで変わった。手元のテストはサンドボックスの中で走り、作業フォルダが `/private` を
-    /// 含まないので素通りしていた。`.` や `..` の始末は呼び出し側(`FileBrowserGoToFolderSheet.resolve`)が済ませている。
-    static func onDiskSpelling(of url: URL) -> URL {
-        let components = url.pathComponents
-        guard components.first == "/" else { return url }
-        var current = URL(filePath: "/", directoryHint: .isDirectory)
-        for component in components.dropFirst() {
-            let typed = current.appending(component: component, directoryHint: .isDirectory)
-            // Swift の `String` の `==` は正規化の違いを同じとみなすので、違いはスカラーの並びで見る。
-            if let name = (try? typed.resourceValues(forKeys: [.nameKey]))?.name,
-               !name.unicodeScalars.elementsEqual(component.unicodeScalars),
-               name.compare(component, options: [.caseInsensitive]) == .orderedSame {
-                current = current.appending(component: name, directoryHint: .isDirectory)
-            } else {
-                current = typed
-            }
-        }
-        return current
     }
 
     /// `url`から上へたどって、最初に実在するフォルダ。消えたフォルダを表示していたときの退避先。

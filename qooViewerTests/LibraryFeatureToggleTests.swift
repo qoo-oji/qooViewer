@@ -504,7 +504,7 @@ struct LibraryFeatureToggleTests {
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
         state.collectionStore = library.collections
-        let recentFiles = RecentFilesStore(defaults: suite.defaults)
+        let recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
         state.recentFiles = recentFiles
         state.open(request: BookOpenRequest(moved))
         await state.openTask?.value

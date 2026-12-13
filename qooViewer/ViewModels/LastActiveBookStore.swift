@@ -12,13 +12,18 @@ import Foundation
 ///
 /// サンドボックス環境では単なるファイルパスの文字列を保存しても、次回アプリを起動したときに
 /// そのURLへアクセスする権限がない。そのため、RecentFilesStoreと同じく
-/// 「セキュリティスコープ付きブックマーク」(bookmarkData)としてUserDefaultsに保存する。
+/// 「セキュリティスコープ付きブックマーク」(bookmarkData)を持つ。**ブックマークは項目の記録(窓口 C の `ItemRecords`、札
+/// `.lastBook`)に置き、UserDefaults にはパスだけを書く**(2026-12-13。以前はブックマークだけを UserDefaults に持っていた ――
+/// 同じ本の手がかりを機能ごとに持たない。docs/plans/identity-complete-plan-2026-12-13.md)。
 ///
-/// 3つの関数が受け取る`defaults`は**テストのための口**で、既定はこれまでどおり`.standard`
+/// 関数が受け取る`defaults`は**テストのための口**で、既定はこれまでどおり`.standard`
 /// (LastUsedFolderMemory.init(defaults:)と同じ作法)。テストは実物のアプリと同じコンテナで
 /// 走るため、利用者の「前回開いていた本」を書き換えてはいけない。
 enum LastActiveBookStore {
-    private nonisolated static let defaultsKey = "qooViewer.lastActiveBookBookmark"
+    /// 記録した本のパス(記録 ―― `ItemRecords` ―― の鍵)。
+    private nonisolated static let pathDefaultsKey = "qooViewer.lastActiveBookPath"
+    /// 2026-12-13 まで使っていたブックマークの置き場所。移行の元として読むだけ(次に記録したときに消す)。
+    private nonisolated static let legacyDefaultsKey = "qooViewer.lastActiveBookBookmark"
 
     /// アクティブなウインドウ/タブが表示している本が変わったとき、またはそのウインドウが
     /// キーウインドウになったときに呼ぶ。
@@ -35,10 +40,10 @@ enum LastActiveBookStore {
     /// 見ると、開いている間に同じパスへ置き換えられた本(Finder の「置き換える」・ダウンロードし直し)で古い記録が残り、ブックマークが
     /// ゴミ箱へ入った前のファイルを指したまま、次の起動で開き直せなかった(2026-10-05 のコードレビュー)。確かめの stat もメインの外。
     @discardableResult
-    static func record(url: URL, defaults: UserDefaults = .standard) -> Task<Void, Never> {
+    static func record(url: URL, records: ItemRecords, defaults: UserDefaults = .standard) -> Task<Void, Never> {
         let key = ObjectIdentifier(defaults)
         // 記録がまだ残っているかも見る(保存先の中身が外で消された ―― テストの保存先が作り直された ―― ときは書き直す)。
-        let recorded = defaults.data(forKey: defaultsKey) != nil ? lastRecorded[key] : nil
+        let recorded = defaults.string(forKey: pathDefaultsKey) != nil ? lastRecorded[key] : nil
         recordGenerations[key, default: 0] &+= 1
         let generation = recordGenerations[key]
         return Task { @MainActor in
@@ -46,17 +51,15 @@ enum LastActiveBookStore {
                 let node = await FileIO.perform { FileNodeIdentifier.current(for: url) }
                 if node != nil, node == recorded.node { return }
             }
-            let made = await FileIO.perform { () -> (data: Data?, node: FileNodeIdentifier?) in
-                let data = try? url.bookmarkData(
-                    options: .withSecurityScope,
-                    includingResourceValuesForKeys: nil,
-                    relativeTo: nil
-                )
-                return (data, FileNodeIdentifier.current(for: url))
-            }
-            guard let data = made.data, generation == recordGenerations[key] else { return }
-            defaults.set(data, forKey: defaultsKey)
-            lastRecorded[key] = (url.path, made.node)
+            // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ記録しない ―― 以前どおり)。
+            let made = await FileIO.perform { try? BookRowAnchors.probeRequiringBookmark(url) }
+            guard let made, made.bookmarkData != nil, generation == recordGenerations[key] else { return }
+            // いま作ったブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
+            records.register(url.path, anchors: made, owner: .lastBook)
+            records.save()
+            defaults.set(url.path, forKey: pathDefaultsKey)
+            defaults.removeObject(forKey: legacyDefaultsKey)
+            lastRecorded[key] = (url.path, made.fileNodeIdentifier)
         }
     }
 
@@ -74,43 +77,45 @@ enum LastActiveBookStore {
         // 作っている最中の記録があっても、届いたときに書かせない(`record` のコメント)。
         recordGenerations[ObjectIdentifier(defaults), default: 0] &+= 1
         lastRecorded[ObjectIdentifier(defaults)] = nil
-        defaults.removeObject(forKey: defaultsKey)
+        defaults.removeObject(forKey: pathDefaultsKey)
+        defaults.removeObject(forKey: legacyDefaultsKey)
     }
 
-    /// 保存されているブックマークからURLを解決する。ブックマークが存在しない場合や、
-    /// 指しているファイル/フォルダが実際にはもう存在しない(削除・移動された)場合はnilを返す。
+    /// 記録そのもの(ブックマークのデータ。記録 ―― `ItemRecords` ―― から 1 回の問い合わせで引く)。起動時の確かめは、これを
+    /// メインで先に読んでから解決だけをメインの外で行う ―― 確かめている間にウインドウがキーになると、本を開いていない状態として
+    /// 記録が消される(`clear`)ため。2026-12-13 より前の記録(パスが無くブックマークだけ)は、次に記録するまでそちらを返す。
+    static func recordedBookmarkData(records: ItemRecords, defaults: UserDefaults = .standard) -> Data? {
+        guard let path = recordedPath(defaults: defaults) else { return defaults.data(forKey: legacyDefaultsKey) }
+        return records.anchorsNow(for: [path])[path]?.bookmarkData
+    }
+
+    /// アプリが動かした・アプリの外で見つけた移動(`FileSystemChange`)に、記録した本のパスを付いていかせる。記録の付け替え
+    /// (`BookRecordRelocator`・`FoundMoves` の受け手)と同じ知らせで呼ぶ ―― 記録は新しいパスの鍵へ移るので、パスが古いままだと
+    /// ブックマークが引けず、次の起動で開き直せない(以前はブックマークだけを持っていたので、どこへ動いても追えた)。記録の手がかりも
+    /// 新しい鍵へ写す(履歴と同じ。`RecentFilesStore.relocate` のコメント ―― 付け替えが来ない本でも開き直せるように)。
+    static func relocate(using change: FileSystemChange, records: ItemRecords, defaults: UserDefaults = .standard) {
+        guard let path = recordedPath(defaults: defaults), let moved = change.relocatedPath(for: path), moved != path else { return }
+        RecentFilesStore.copyAnchors([path: moved], records: records, owner: .lastBook)
+        defaults.set(moved, forKey: pathDefaultsKey)
+        // 書き終えた記録の控え(`lastRecorded`)は古いパスのままにする ―― 次の `record` は作り直して新しいパスで書く。
+    }
+
+    /// 記録した本のパス(起動の準備で `ItemRecords.keep` へ渡す ―― 札 `.lastBook` の鍵はこれで全部)。
+    static func recordedPath(defaults: UserDefaults = .standard) -> String? {
+        defaults.string(forKey: pathDefaultsKey)
+    }
+
+    /// 記録のブックマークから URL を解決する。指しているファイル/フォルダが実際にはもう存在しない(削除・移動された)場合は nil を返す。
     /// 内容が変わっていないかどうかまではここでは確認しない(呼び出し元のContentView.swift
     /// resolveLastActiveBookURLIfUnchanged参照。BookReadingStateの指紋と比較する必要があり、
     /// SwiftDataのModelContextを使うため、ここでは行わない)。
     ///
     /// ブックマークの解決と存在確認でファイルシステムに触れるので、メインの外(FileIO)から呼ぶ(2026-09-27、表示の切り替えの
     /// 監査の 11。以前は起動時にメインで呼んでいて、応答しないボリューム上の本だと起動が止まった)。
-    nonisolated static func resolve(defaults: UserDefaults = .standard) -> URL? {
-        guard let data = defaults.data(forKey: defaultsKey) else { return nil }
-        return resolve(bookmarkData: data)
-    }
-
-    /// 記録そのもの(ブックマークのデータ)。起動時の確かめは、これをメインで先に読んでから解決だけをメインの外で行う ――
-    /// 確かめている間にウインドウがキーになると、本を開いていない状態として記録が消される(`clear`)ため。
-    static func recordedBookmarkData(defaults: UserDefaults = .standard) -> Data? {
-        defaults.data(forKey: defaultsKey)
-    }
-
-    /// `resolve(defaults:)`の、記録を読んだ後の部分。
     nonisolated static func resolve(bookmarkData data: Data) -> URL? {
-        // 起動時に自動で開き直すものなので、繋がっていない共有へは繋ぎに行かない(BookmarkResolution。NAS の電源が落ちていると
-        // 起動のたびに 30 秒後にダイアログが出る)。
-        guard let url = BookmarkResolution.resolve(data) else { return nil }
-        // ゴミ箱へ移した本は開き直さない(BookLocationResolver.isInTrash。ブックマークはゴミ箱の中まで追う。2026-09-22 の監査)。
-        guard !BookLocationResolver.isInTrash(url) else { return nil }
-
-        let didStartAccessing = url.startAccessingSecurityScopedResource()
-        defer {
-            if didStartAccessing {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
+        // 場所の割り出しは窓口 C(`ItemStatus.judge`)。起動時に自動で開き直すものなので、繋がっていない共有へは繋ぎに行かない
+        // (既定の `.background`。NAS の電源が落ちていると起動のたびに 30 秒後にダイアログが出る)。ゴミ箱へ移した本は開き直さない
+        // (ブックマークはゴミ箱の中まで追う。2026-09-22 の監査)。
+        ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()).presentURL
     }
 }

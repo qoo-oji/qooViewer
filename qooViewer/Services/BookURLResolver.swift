@@ -15,42 +15,27 @@ import Foundation
 /// `nonisolated`: このプロジェクトの既定のアクター隔離はMainActorのため、明示しないと
 /// メインアクター限定になってしまう(Services/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated enum BookURLResolver {
-    /// 1冊分の解決材料。優先順位は、従来の(メインで同期に解いていた、2026-10-11 に外した)
-    /// `bookmarkStore.resolvedURLFromBookmarkData ?? layoutStore.resolvedURL ?? metadataStore.resolvedURL`
-    /// という呼び出しの連鎖をそのまま写したもの(挙動を変えないため、素のパスへのフォールバックが
-    /// どの段階で効くかも含めて同じ順序で評価する)。
+    /// 1冊分の解決材料。手がかりは項目ごとに 1 つの記録(窓口 C)のブックマーク。以前は 3 つのストアの行の写し
+    /// (ブックマーク・レイアウト・メタデータ)を順に当たっていた ―― 同じ本の同じ手がかりなので、1 つで同じ答えになる。
     struct Candidates: Sendable {
         let bookID: String
-        /// ブックマーク側の候補(複数)。こちらは素のパスへフォールバックしない。
-        let bookmarkStoreBookmarks: [Data]
-        /// レイアウト設定側の候補。解決できなければ素のパスへフォールバックする。
-        let layoutBookmark: Data?
-        /// メタデータ側の候補。解決できなければ素のパスへフォールバックする。
-        let metadataBookmark: Data?
+        let bookmark: Data?
+        /// 記録したボリューム(記録のファイルノード識別子の UUID)。繋がっていなければ記録したパスに触らない(2026-12-13 のレビューの M3)。
+        var volumeUUID: String? = nil
     }
 
-    static func resolvedURL(_ candidates: Candidates) -> URL? {
-        // 1. BookmarkStore相当(フォールバック無し)
-        for data in candidates.bookmarkStoreBookmarks {
-            if let url = resolvedExistingURL(fromBookmark: data) { return url }
+    /// ブックマーク → 素のパスの順に、在る URL を返す。場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中まで追った本も
+    /// 「在る」に数える(以前どおり ―― 書き出しの一覧の絞り込みは、開けるかどうかだけを見る)。
+    static func resolvedURL(
+        _ candidates: Candidates, purpose: BookmarkResolution.Purpose = .background, volumes: ItemStatus.Volumes = .current()
+    ) -> URL? {
+        let status = ItemStatus.judge(
+            .init(recordedPath: candidates.bookID, bookmark: candidates.bookmark, volumeUUID: candidates.volumeUUID),
+            volumes: volumes, purpose: purpose)
+        switch status {
+        case .present(let url), .inTrash(let url): return url
+        case .undetermined(let atRecordedPath): return atRecordedPath
+        case .absent, .volumeNotConnected, .notResponding, .noPermission: return nil
         }
-        // 2. LayoutStore相当(ブックマーク → 素のパス)
-        if let url = resolvedURL(fromBookmark: candidates.layoutBookmark, bookID: candidates.bookID) {
-            return url
-        }
-        // 3. BookMetadataStore相当(ブックマーク → 素のパス)
-        return resolvedURL(fromBookmark: candidates.metadataBookmark, bookID: candidates.bookID)
-    }
-
-    private static func resolvedExistingURL(fromBookmark data: Data) -> URL? {
-        guard let url = BookmarkResolution.resolve(data), FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
-    }
-
-    private static func resolvedURL(fromBookmark data: Data?, bookID: String) -> URL? {
-        if let data, let url = resolvedExistingURL(fromBookmark: data) { return url }
-        let fallbackURL = URL(fileURLWithPath: bookID)
-        guard FileManager.default.fileExists(atPath: fallbackURL.path) else { return nil }
-        return fallbackURL
     }
 }

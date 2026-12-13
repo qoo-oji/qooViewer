@@ -198,7 +198,6 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 | `BookmarkKeyResolutionTests` | ブックマークが指すページの決め方 ―― `resolveKeys`(鍵の無い古い行は**従来順**から埋める・今の並びへの振り直し・消えたページ・`persists: false`)、並べ替えへの追従(`updatePageIndices`)、一括改名(`renameBookmarks`) |
 | `LayoutStoreTests` | ページ順の焼き付け、差し替え検知(指紋の比較と `pageCountMatches`、「そのまま適用する」で基準を更新すること)、1 冊ぶんの削除(消すものが無ければ通知も出さないこと)、カバーにできないファイルを選んだときの失敗 |
 | `LibraryDataPrunerTests` | 読書履歴の刈り込み ―― 古い順に消すこと、開いている本を飛ばすこと、**ブックマーク・レイアウト・メタデータを道連れにしないこと** |
-| `MetadataEditorTests` | 「メタデータの編集」―― 5 つの保存先すべてから本を集めること、推測に使う名前(フォルダ名の中のドットを拡張子にしないこと)、DB の値と推測値の使い分け、登録 / 解除、検索、読み直しで入力途中を失わないこと |
 | `LaunchCoordinatorTests` | 開いているウインドウの登録簿 ―― 同じ本を開いているウインドウを**性質(通常 / シークレット)の一致**で探すこと、複数枚の画像をまとめた本を対象外にすること、編集ウインドウへ渡す「今読んでいる本」からシークレットウインドウと記録を残さない本を除くこと |
 | `StorageUsageScannerTests` | コンテナの容量の内訳 ―― 機能ごとのフォルダへの振り分け、「無い」と「空」の区別、シンボリックリンクを数えないこと、他セッションの残骸の判定、入れ子の書庫とネットワークボリュームの写しの区別、スパースファイルは確保された量で数えること、DB(本体 + WAL/SHM)、その他の算出 |
 | `ImageExporterTests` | 画像の書き出し ―― 既定のファイル名と形式(元の拡張子・PDF は jpg・NFC 正規化)、見開きの結合(低い方の高さに合わせて縮小、歪めない)、**ImageIO が書けない形式(webp)を PNG へ倒すこと**(名前・保存パネルの形式・中身が揃うこと。ページとして開ける 10 形式すべてで結合できること) |
@@ -225,7 +224,7 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 | suite | 見るもの |
 | --- | --- |
 | `BookURLResolverTests` | bookID から開ける URL を解決する順番 ―― ブックマークが素のパスより優先すること、解決できない / 消えている候補を飛ばすこと、**メタデータ側の候補が効くのは素のパスも実在しないときだけ**、メインアクターの外から呼べること |
-| `FolderMemoryTests` | 場所をブックマークで覚える 2 つ(`LastUsedFolderMemory` / `LastActiveBookStore`)―― 保存されるのがパスの文字列ではなくブックマークであること、表示用のパスを別のキーへ控えること、フォルダを選ぶパネルが前回閉じた場所から始まること(選んだフォルダの中からは始めない)、忘れるとキーが全部消えること、出荷時のキー、「固定の保存先」がパネルの記憶と別のキーであること、記録した本が消えていたら復元しないこと |
+| `FolderMemoryTests` | 場所をブックマークで覚える 2 つ(`LastUsedFolderMemory` / `LastActiveBookStore`)―― 保存されるのがパスの文字列ではなくブックマークであること(置き場所は項目の記録 `ItemRecords`、2026-12-13)、パネルの位置だけの記憶はブックマークを作らないこと、以前の形からの移行、移動に付いていくこと、表示用のパスを別のキーへ控えること、フォルダを選ぶパネルが前回閉じた場所から始まること(選んだフォルダの中からは始めない)、忘れるとキーが全部消えること、出荷時のキー、「固定の保存先」がパネルの記憶と別のキーであること、記録した本が消えていたら復元しないこと |
 | `SidePanelBrowserStateTests` | フォルダブラウザの閲覧状態 ―― 履歴スタック(戻る / 進む / 分岐で進む先を捨てる / 行き止まり)、上へ移動と元いた場所の指し示し、本を開いたときの再アンカー(画像を直接開いた本だけもう 1 階層上)、パネル内クリックの見送り、一覧・「直下に画像があるか」・アクセス権が要るかの区別、ディスクを読み直さない並べ替え |
 
 段階 8(2026-09-06 追加、段階 7 で先送りにした 2 つ):
@@ -314,10 +313,11 @@ attach の最初に外します)。テストは `qooViewerTests/Support/Disposab
 `qooViewerTests/SheetAndFeedbackPortTests.swift`。
 
 `AppPreferences` / `KeyBindingStore` / `RecentFilesStore` / `FolderAccessStore` / `LastUsedFolderMemory` は
-保存先を `init(defaults:)` で、`LastActiveBookStore` の 3 つの関数は引数の `defaults:` で
+保存先を `init(defaults:)` で、`LastActiveBookStore` の関数は引数の `defaults:` で
 差し替えられます(いずれも既定は `.standard`)。テストは
 その場限りの suite を渡し(`qooViewerTests/Support/PreferencesSuite.swift`)、利用者の環境設定には
-触れません。テスト用の保存先を渡したインスタンスは、**保存先の外へ出ていく副作用**
+触れません。ブックマークの置き場所(項目の記録 `ItemRecords`)は `records:` で渡し、テストは自分のストアのもの
+(`InMemoryLibrary` の `metadata.records`、記録だけなら `qooViewerTests/Support/TestItemRecords.swift`)を使います。テスト用の保存先を渡したインスタンスは、**保存先の外へ出ていく副作用**
 ――サムネイルのディスクキャッシュの設定・`NSApp.appearance`・2 つの通知――を行いません。
 
 ### テストの待ち方(2026-10-25)
@@ -518,8 +518,8 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 | ワークフロー | ランナー | 内容 |
 |---|---|---|
 | `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉。2026-10-11)、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
-| `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**公開プレビュー・arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない |
-| `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、`docs/` のリンク切れ、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、actionlint |
+| `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**公開プレビュー・arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない。最後に**資源アクセス台帳**を作って判定の表と突き合わせ(`scripts/ledger/`、[16-resource-ledger.md](16-resource-ledger.md)。2026-12-13)、その材料を artifact「resource-ledger」(7 日)に上げる |
+| `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、`docs/` のリンク切れ、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、規約(docs/conventions/coding.md)の禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint |
 
 決めごと:
 

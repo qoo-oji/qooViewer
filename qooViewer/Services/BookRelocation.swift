@@ -18,16 +18,10 @@ import Foundation
 ///   どちらもそのまま使える(ブックマークは移動に付いていく)。
 /// - 取り消しで戻したときも、同じ仕組みで元のパスへ戻る(取り消しも `FileOperationService` を通る)。
 nonisolated struct BookRelocationPlan: Sendable {
-    /// 別ボリュームへ移した本の、新しい場所の手がかり。
-    struct Locator: Sendable {
-        let identifier: FileNodeIdentifier?
-        let bookmarkData: Data?
-    }
-
     /// 古い `bookID` → 新しい `bookID`。
     let bookIDs: [String: String]
-    /// 新しい `bookID` → 取り直した手がかり(別ボリュームへ移したものだけ)。
-    let locators: [String: Locator]
+    /// 新しい `bookID` → 取り直した手がかり(別ボリュームへ移したものだけ)。記録(窓口 C)の付け替えが書く(`ItemRecords.rekey`)。
+    let locators: [String: BookRowAnchors]
     /// 新しい `bookID` のうちフォルダの本(棚のキャプションの付け替えに使う。`derivedTitle`)。
     let directoryBookIDs: Set<String>
 
@@ -73,7 +67,7 @@ nonisolated struct BookRelocationPlan: Sendable {
     /// 手がかりの取り直しはファイルに触るので、**メインアクターの外で呼ぶ**。
     static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: MountTable = .current()) -> BookRelocationPlan {
         var bookIDs: [String: String] = [:]
-        var locators: [String: Locator] = [:]
+        var locators: [String: BookRowAnchors] = [:]
         var directories: Set<String> = []
         // 移った元の祖先を持たない本は、組を 1 つずつ当てる前に外す(パスの深さぶんの辞書引き)。以前は記録のある全冊に
         // `relocatedPath`(組の数ぶん回る)を当てていたので、2 万冊 × 2000 件の一括リネームで数十秒ぶんの CPU を使った
@@ -88,10 +82,8 @@ nonisolated struct BookRelocationPlan: Sendable {
             var isDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: new, isDirectory: &isDirectory), isDirectory.boolValue { directories.insert(new) }
             guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
-            locators[new] = Locator(
-                identifier: FileNodeIdentifier.current(for: newURL),
-                bookmarkData: try? newURL.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-            )
+            // 付け替え先の手がかりは記録の共通の手順で作る。
+            locators[new] = BookRowAnchors.probe(newURL)
         }
         return BookRelocationPlan(bookIDs: bookIDs, locators: locators, directoryBookIDs: directories)
     }

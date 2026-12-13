@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 import AppKit
 
@@ -25,6 +26,8 @@ struct BookExportFormatSettingsView: View {
     let format: BookExportFormat
 
     @EnvironmentObject private var preferences: AppPreferences
+    /// 固定の保存先のブックマークの置き場所(窓口 C の記録。環境設定のシーンが共用のコンテナを渡している)。
+    @Environment(\.modelContext) private var modelContext
 
     /// 固定の保存先フォルダの表示を描き直させるための世代番号。
     ///
@@ -158,7 +161,8 @@ struct BookExportFormatSettingsView: View {
         panel.directoryURL = format.fixedFolder.folderPanelStartDirectory()
             ?? format.lastUsedFolder.folderPanelStartDirectory()
         guard let folder = await WindowSheet.chooseURLs(panel)?.first else { return false }
-        await format.fixedFolder.remember(folder, panelDirectory: panel.directoryURL)
+        await format.fixedFolder.remember(
+            folder, panelDirectory: panel.directoryURL, records: ItemRecords(modelContext: modelContext))
         fixedFolderGeneration &+= 1
         return true
     }

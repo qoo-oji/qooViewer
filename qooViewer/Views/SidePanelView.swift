@@ -930,7 +930,7 @@ struct SidePanelView: View {
     private func secretFolderItem(for entry: DirectoryBrowser.Entry) -> some View {
         if secretFolderStore.isListed(entry.url) {
             Button("Remove from Secret Folders") { [secretFolderStore] in
-                secretFolderStore.remove(entry.url.standardizedFileURL.path)
+                secretFolderStore.remove(entry.url.path(percentEncoded: false))
             }
             .disabled(isPrivateWindow)
         } else {

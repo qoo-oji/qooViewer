@@ -20,7 +20,7 @@ struct FileBrowserAutoRenameMenuTests {
             temporary = try TemporaryDirectory("fb-auto-rename-menu")
             preferences = suite.makePreferences()
             favorites = FavoriteLocationStore(defaults: suite.defaults)
-            store = AutoRenameStore(defaults: suite.defaults)
+            store = AutoRenameStore(defaults: suite.defaults, records: try TestItemRecords.make())
             service = AutoRenameService(
                 store: store, log: AutoRenameActivityLog(defaults: suite.defaults), favorites: favorites,
                 preferences: preferences, hasAccess: { _ in true }
@@ -88,8 +88,10 @@ struct FileBrowserAutoRenameMenuTests {
         // (以前は 5 秒の期限で見張っていて、CI の混んだ機では期限を過ぎて落ちた)。
         let adding = try #require(fixture.actions.toggleAutoRename(folder: library, ruleID: rule.id))
         await adding.value
-        #expect(fixture.store.rule(withID: rule.id)?.targets.first?.path == AutoRename.canonicalPath(library.path))
-        #expect(fixture.store.rule(withID: rule.id)?.targets.first?.bookmark != nil)
+        #expect(fixture.store.rule(withID: rule.id)?.targets.first?.path == PlaceKey.spelling(of: library.path))
+        // ブックマークは対象フォルダの記録(窓口 C)に置く(2026-12-13)。
+        let libraryPath = PlaceKey.spelling(of: library.path)
+        #expect(fixture.store.records.anchorsNow(for: [libraryPath])[libraryPath]?.bookmarkData != nil)
         #expect(toggles().map(\.1) == [true])
 
         // 外すほうはその場で済む(Task は返らない)。
@@ -142,7 +144,7 @@ struct FileBrowserAutoRenameMenuTests {
         let creating = try #require(fixture.actions.createAutoRenameRule(for: library))
         await creating.value
         #expect(fixture.store.rules.count == 1)
-        #expect(fixture.store.rules.first?.targets.map(\.path) == [AutoRename.canonicalPath(library.path)])
+        #expect(fixture.store.rules.first?.targets.map(\.path) == [PlaceKey.spelling(of: library.path)])
         #expect(fixture.service.requestedRuleID == fixture.store.rules.first?.id)
     }
 

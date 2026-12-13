@@ -103,9 +103,9 @@ struct BookExportViewModelTests {
         let archive = environment.temporary.file("book.cbz")
         try Data(repeating: 1, count: 1_000).write(to: archive)
         let materials: [(direct: URL?, material: StoredBookLocator.Material)] = [
-            (nil, StoredBookLocator.Material(bookID: folder.path, bookmarks: [])),
-            (archive, StoredBookLocator.Material(bookID: "/not/recorded.cbz", bookmarks: [])),
-            (nil, StoredBookLocator.Material(bookID: environment.temporary.file("gone.cbz").path, bookmarks: [])),
+            (nil, StoredBookLocator.Material(bookID: folder.path, bookmark: nil)),
+            (archive, StoredBookLocator.Material(bookID: "/not/recorded.cbz", bookmark: nil)),
+            (nil, StoredBookLocator.Material(bookID: environment.temporary.file("gone.cbz").path, bookmark: nil)),
         ]
         let total = await FileIO.perform { BookExportViewModel.totalSourceSize(of: materials) }
         #expect(total == 1_500)

@@ -253,7 +253,7 @@ struct FileBrowserGoToFolderSheet: View {
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory), isDirectory.boolValue
                 else { return nil }
-                return FileBrowserListing.onDiskSpelling(of: target)
+                return ItemFacts.onDiskSpelling(target)
             }
             isChecking = false
             // 確かめている間に「キャンセル」された・シートが消えたら移動しない(2026-10-04 の監査 FBU-6。以前は取り消しも
@@ -272,10 +272,11 @@ struct FileBrowserGoToFolderSheet: View {
     nonisolated static func resolve(_ raw: String, home: URL = FileBrowserListing.realHomeDirectory()) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed == "~" { return home }
+        // 綴りの揃え(`.`・`..`・末尾の `/`・`/private`・データ側の頭)は窓口 A(`PlaceKey.spelling`。2026-12-13 まで `standardizedFileURL`)。
         if trimmed.hasPrefix("~/") {
-            return URL(fileURLWithPath: home.path + String(trimmed.dropFirst()), isDirectory: true).standardizedFileURL
+            return URL(filePath: PlaceKey.spelling(of: home.path(percentEncoded: false) + String(trimmed.dropFirst())), directoryHint: .isDirectory)
         }
         guard trimmed.hasPrefix("/") else { return nil }
-        return URL(fileURLWithPath: trimmed, isDirectory: true).standardizedFileURL
+        return URL(filePath: PlaceKey.spelling(of: trimmed), directoryHint: .isDirectory)
     }
 }

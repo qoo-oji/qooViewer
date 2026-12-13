@@ -452,12 +452,18 @@ struct BulkRenameBookmarksSheet: View {
         //
         // 解決には期限を付け、過ぎたら識別子なしで作る(以前もそうだったように、識別子は無くてよい)。待っている間に本が移ったら、
         // 移った先の bookID へ書く(`BookIDFollower`。2026-10-11 のレビュー)。
-        let bookmarkData = layoutStore.bookLayoutSettings(forBookID: bookID)?.bookmarkData
+        let records = layoutStore.records
         let follower = BookIDFollower(bookID)
         Task {
+            // 手がかりは項目ごとの記録(窓口 C)。
+            let anchors = await records.anchors(for: bookID)
+            let bookmarkData = anchors?.bookmarkData
+            let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
             let lookup = try? await FileIO.withDeadline(StoredBookLocator.limit) {
                 await FileIO.perform { () -> FileNodeIdentifier? in
-                    guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: bookID) else { return nil }
+                    guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: bookID, volumeUUID: volumeUUID) else {
+                        return nil
+                    }
                     let didAccess = url.startAccessingSecurityScopedResource()
                     defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
                     return FileNodeIdentifier.current(for: url)

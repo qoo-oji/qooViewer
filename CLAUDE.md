@@ -338,7 +338,7 @@ it, saved-data import included). The scanner only adds. **Sync has no existence 
 2026-12-06): it only ever adds automatically; everything it would remove goes through a review list.** After each existence refresh,
 while the sync folder exists at its path, books whose `BookLocation` is `.found` outside the folder or `.missing` (not in the Trash) are
 flagged (`syncReviewItems`), and the sync folder's situation is decided in the order of auto rename's target probe (`syncFolderStatus`, precedent
-`AutoRenameTargetProbe.availability`): the recorded volume (`BookCollection.autoFolderVolume`) not connected there → nothing; no access
+`AutoRenameTargetProbe.availability`): the recorded volume (the folder's item record `mountVolume` — `ItemRecords`; `BookCollection.autoFolderVolume` is only a migration source since 2026-12-13) not connected there → nothing; no access
 → nothing; present → review books; absent with its bookmark resolving elsewhere (renamed/moved — the existing `FolderSettingBookmarks`
 follow will rewrite the path) or into the Trash → nothing; bookmark says no such file → flagged as a deletion candidate. A bar inside
 the collection ("Review…") and a sidebar mark open the **same sheet as the launch missing-book sweep** (`MissingBooksCleanupSheet`, one
@@ -415,9 +415,9 @@ moves/renames/deletes user files must go through `FileOperationService`, and new
 each state gets a private center/clipboard and `AppStores` does not subscribe. Operations on a book open in any viewer are refused
 (`FileBrowserOperations.refusesBecauseOpenInViewer`; a conflict's "Replace" skips and reports an open book in the engine,
 `FileOperationOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
-"restore" checks `inUsePaths` too; matching folds case through `FileOperationService.comparisonKey` — a replace target arrives in the
+"restore" checks `inUsePaths` too; matching folds case through `PlaceKey.Candidate` (`FileOperationService.comparisonKey` until 2026-12-13) — a replace target arrives in the
 source's spelling — and the engine confirms by `FileIdentity`, never raw path strings, 2026-10-04 review R3-1), and a book whose bookmark resolves into the Trash counts as missing
-(`BookLocationResolver.isInTrash`; entry points that open a book from saved data filter with `outsideTrash`, and `AppState.open` never
+(`ItemStatus.isInTrash`; entry points that open a book from saved data filter with `ItemStatus.outsideTrash`, and `AppState.open` never
 relocates saved data to a path in the Trash). Audit and rationale: `docs/plans/fs-ui-consistency-audit.md`, docs/15「アプリ自身の変更の知らせ」.
 Tab / ⇧Tab moves keyboard focus between the tree and the list/icon view through `FileBrowserState.requestFocus`
 (the AppKit lists never reached each other through the key view loop; a Tab from the right pane reveals the current folder's row through
@@ -482,8 +482,9 @@ remaining stages and the handoff in `docs/plans/file-browser-plan.md`.
 `PageLayoutOverride.pageKey`, `coverPageKey` / `shelfCoverPageKey`, `Bookmark.pageKey`, `BookReadingState.lastPageKey` — through
 `PageKeyRelocation` (2026-09-21; before that only `bookID` moved and per-page layout and cover choices silently fell off). New
 page-keyed persisted data must join that list (docs/06「移動・リネームへの追従」). **Moves made outside the app are followed too**
-(2026-09-22): the collection existence check (`CollectionStore.onBooksFoundAtNewPaths`), a post-launch `ExternalMoveSweeper` and the Edit
-Metadata window feed books whose bookmark resolves elsewhere into `BookRecordRelocator` (skipping books open in a viewer and the Trash);
+(2026-09-22): the collection existence check (`CollectionStore.foundMoves`), a post-launch `ExternalMoveSweeper` and the Edit
+Metadata window report books whose bookmark resolves elsewhere through one notice, `FoundMoves` → `AppStores.receiveFoundMoves`, which moves folder
+settings and `BookRecordRelocator` together (skipping books open in a viewer, books already tried this session, and the Trash; 2026-12-13);
 opening a moved book relocates all four stores *and* the reading position from whatever old path any store found; path-only folder settings
 (secret folders, smart library folders, auto-add folders) follow through `FolderSettingBookmarks`. Such found moves are a snapshot and go
 through `FileSystemChange.foundOutsideTheApp` (applied simultaneously, never chained — chaining `[1→2, 2→3]` gave volume 1's data to volume 3);
@@ -790,6 +791,17 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
 - `docs/` — maintainer-facing specification (Japanese): architecture, the reasoning behind design
   decisions, and the forked dependencies. Start at `docs/README.md`. Keep it in step with the code
   when a design decision changes; it is not covered by the "do not update" rule below.
+- `scripts/ledger/` — **the resource-access ledger** (2026-12-13; `docs/16-resource-ledger.md`): which code touches which
+  resource (files, settings, DB, network, shared state…) with what operation, built from the compiler's index. Every in-scope
+  source file, external symbol, file-system owner and String/URL declaration must have a row in `scripts/ledger/tables/`; the
+  CI step fails otherwise. When it fails, take the run's `resource-ledger` artifact, run `build-ledger.sh` on it and add or
+  remove rows — **make table rows from CI's materials, not a local build** (Xcode 27.1 and 27.2 resolved two operators
+  differently). When investigating anything that touches resources, list the targets from these tables, not by grep.
+  Two tables guard the identity common parts (`Services/Identity/`, `MountTable`, `BookmarkResolution`): `identity-dispositions.tsv`
+  (every function that normalizes paths or reads identity material outside the window needs `除外:<区分>` from a fixed list —
+  anything that stores or compares the user's paths itself is moved to the window instead) and `record-owners.tsv` (every caller of
+  `ItemRecords`' write entry points, with owner/operation/phase; each owner must write, relocate — or declare why not — and clean up).
+  Details in docs/16「同定の処置と記録の書き手」.
 
 ## Working conventions for this repository
 
@@ -804,6 +816,34 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   ボリューム(`hdiutil`)に合成名の本を置いて行い、実蔵書を表示したウインドウのスクリーンショットは撮らない。
   既存の 1 件(ルートのフォルダ名、`8adb1d9` 以降の履歴)はユーザー判断で履歴に残してある。
   詳細は `docs/02-project-and-build.md`「CI」と `docs/plans/file-browser-study.md` §1。
+
+- **No feature manages file or folder paths on its own** (2026-12-06, user decision). A path, its symlink-resolved form, a
+  bookmark, an inode, a device number or a volume UUID, and deciding whether an item is there or what happened to it (moved,
+  renamed, deleted, in the Trash, volume not connected), following those changes, and normalizing or comparing paths all go
+  through one common procedure. **One identity record per file or folder** that every feature refers to — sharing the code but
+  keeping a copy of the record per feature or per row is not commonization. Where the common procedure lacks something a feature
+  needs, propose extending it; never add per-feature handling. (A first attempt, PR #5, was discarded on 2026-12-08 and main
+  was rebuilt from v1.90 + the Home UI and collection sync commits; the sync still carries part of its own path handling —
+  `autoFolderVolume` (moved into the item records 2026-12-13), `AutoFolder.canonical`, `syncFolderStatus`'s own presence and volume
+  checks (its deletion verdict goes through `ItemStatus.judge` since 2026-12-13), `relocateFoundLocations` — and is the first thing the redo absorbs.)
+- **Commonizing parts always comes with an abstract window** (2026-12-08, user decision). Design the window — one entry point per
+  operation and the value types features see — together with the shared parts, and agree on it before implementing. Where things
+  are stored and how (SwiftData, GRDB, JSON, UserDefaults, files; internal caches) stays inside the window. An implementation in
+  which features reach through different, per-feature entry points is not a shared part. The purpose of commonization is lower
+  implementation and maintenance cost: it absorbs the existing handling into one place without changing what the user sees and
+  without inventing new behaviour, states or features; if the result needs more entry points, states or rules a next feature must
+  know than before, stop and rethink the shape.
+- **Hand subagents mechanical work only** (2026-12-13, user decision). Extraction, counting and format checks whose results can be
+  checked mechanically may go to an agent; anything that needs judgment (classifying, judging rows, design, accepting or rejecting
+  review findings, guessing causes) Claude investigates and confirms itself. The request states `機械的な作業:` and `確かめ方:` (how
+  Claude will check what comes back), and the result is checked before it is used; a failed hand-off is never re-sent in the same
+  form. The flow gate (`~/.claude/hooks/qoo_flow.py`, `guard_agent`) refuses Agent calls without those two lines.
+- **Never build something whose review cannot converge** (2026-12-07/08, user decision; PR #5's review went past ten rounds). The
+  causes were the implementation, not the lack of a table: new behaviour invented inside a refactor, rare-case branches added per
+  finding, several entry points that invited bypasses, and one 39-commit PR. Keep such work in small stages, add no behaviour,
+  states or rare-case branches the existing app did not have, and when a finding comes from something you invented, remove the
+  invention instead of patching it. A "user × event" table is one tool for a mechanism other features use — not mandatory; if
+  used, it covers only what the change touches.
 
 - **Do not update README.md/MANUAL.md/CHANGELOG.md, and do not run `git commit`, unless explicitly
   instructed for that specific change.** Likewise, do not create release tags (e.g. `vX.YY`) unless

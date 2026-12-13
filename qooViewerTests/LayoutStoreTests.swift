@@ -341,6 +341,40 @@ struct LayoutStoreTests {
         )
         #expect(settings(library, source.book)?.coverPageKey == nil)
         #expect(settings(library, source.book)?.externalCoverFileName == "cover.jpg")
+        // ブックマークは画像の記録(窓口 C)に置き、行は画像のパスだけを持つ(2026-12-13)。
+        #expect(settings(library, source.book)?.externalCoverPath == coverFile.path)
+        #expect(settings(library, source.book)?.externalCoverBookmarkData == nil)
+        #expect(library.layouts.records.anchorsNow(for: [coverFile.path])[coverFile.path]?.bookmarkData != nil)
+        #expect(library.layouts.externalCoverPaths == [coverFile.path])
+        let resolved = await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id)
+        #expect(resolved.map { PlaceKey($0) } == PlaceKey(coverFile))
+    }
+
+    @Test("以前の行の専用ファイルのブックマークは、解いたときに画像の記録(窓口 C)へ移り、行は画像のパスを持つ(2026-12-13)")
+    func aLegacyExternalCoverMovesIntoTheRecordWhenResolved() async throws {
+        let library = try InMemoryLibrary(label: "layout-cover-external-legacy")
+        defer { library.close() }
+        let source = try await makeSource("layout-cover-external-legacy")
+        let coverFile = source.temporary.file("cover.jpg")
+        try Data("not really a jpeg".utf8).write(to: coverFile)
+        // 以前の版が書いた行(列にブックマークを持ち、パスは無い)。
+        library.layouts.setCoverPageKey(for: source.book, pageKey: source.keys[0], displayName: "001.jpg")
+        let row = try #require(settings(library, source.book))
+        row.coverPageKey = nil
+        row.coverPageDisplayName = nil
+        row.externalCoverBookmarkData = try coverFile.bookmarkData(
+            options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        row.externalCoverFileName = "cover.jpg"
+        try library.context.save()
+        #expect(row.hasCoverOverride)
+
+        let resolved = try #require(await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id))
+        #expect(PlaceKey(resolved) == PlaceKey(coverFile))
+        #expect(row.externalCoverBookmarkData == nil)
+        let path = try #require(row.externalCoverPath)
+        #expect(library.layouts.records.anchorsNow(for: [path])[path]?.bookmarkData != nil)
+        // 2 回目は記録から解く。
+        #expect(await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id).map { PlaceKey($0) } == PlaceKey(coverFile))
     }
 
     /// 2026-10-04 の監査 TW-14。以前は `try?` で捨て、画像として読めないファイルを選んでも何も起きず、何も知らせなかった。

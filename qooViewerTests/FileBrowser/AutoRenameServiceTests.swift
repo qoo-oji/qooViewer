@@ -15,6 +15,7 @@ struct AutoRenameServiceTests {
         let suite = PreferencesSuite(label: "auto-rename")
         let preferences: AppPreferences
         let favorites: FavoriteLocationStore
+        let records: ItemRecords
         let store: AutoRenameStore
         let log: AutoRenameActivityLog
         let service: AutoRenameService
@@ -26,7 +27,8 @@ struct AutoRenameServiceTests {
             preferences = suite.makePreferences()
             preferences.fileBrowserReadOnly = false
             favorites = FavoriteLocationStore(defaults: suite.defaults)
-            store = AutoRenameStore(defaults: suite.defaults)
+            records = try TestItemRecords.make()
+            store = AutoRenameStore(defaults: suite.defaults, records: records)
             log = AutoRenameActivityLog(defaults: suite.defaults)
             var box: Harness?
             service = AutoRenameService(
@@ -75,11 +77,11 @@ struct AutoRenameServiceTests {
             rule.replaceWith = replace
             rule.includesFolders = includesFolders
             store.update(rule: rule)
-            let (volume, bookmark) = AutoRenameService.volumeAndBookmark(for: target.path)
-            var newTarget = AutoRenameTarget(path: target.path, volumeUUID: volume, bookmark: bookmark, includesSubfolders: includesSubfolders)
+            let anchors = AutoRenameService.anchors(for: target.path)
+            var newTarget = AutoRenameTarget(path: target.path, includesSubfolders: includesSubfolders)
             let saved = store.rule(withID: rule.id)!
             if confirmed { newTarget.confirmedSignature = newTarget.signature(for: saved) }
-            store.add(target: newTarget, toRule: rule.id)
+            store.add(target: newTarget, anchors: anchors, toRule: rule.id)
             return store.rule(withID: rule.id)!
         }
     }
@@ -121,9 +123,9 @@ struct AutoRenameServiceTests {
         let text = AutoRename.RuleText(find: " [tag]", replaceWith: "", includesFolders: true)
         let plan = AutoRenamePlan(
             rules: [.init(id: UUID(), name: "1", text: text)],
-            targets: [.init(id: UUID(), ruleIndex: 0, path: AutoRename.canonicalPath(home.path), includesSubfolders: false)]
+            targets: [.init(id: UUID(), ruleIndex: 0, path: PlaceKey.spelling(of: home.path), includesSubfolders: false)]
         )
-        let protected = AutoRename.canonicalPath(home.appendingPathComponent("Movies [tag]").path)
+        let protected = PlaceKey.spelling(of: home.appendingPathComponent("Movies [tag]").path)
         let result = AutoRenameScanner.examine(
             folder: home.path, recursive: false, plan: plan, takesSnapshots: false, isProtected: { $0 == protected }
         )
@@ -142,7 +144,7 @@ struct AutoRenameServiceTests {
         let text = AutoRename.RuleText(find: " [tag]", replaceWith: "", includesFolders: true)
         let plan = AutoRenamePlan(
             rules: [.init(id: UUID(), name: "1", text: text)],
-            targets: [.init(id: UUID(), ruleIndex: 0, path: AutoRename.canonicalPath(shelf.path), includesSubfolders: false)]
+            targets: [.init(id: UUID(), ruleIndex: 0, path: PlaceKey.spelling(of: shelf.path), includesSubfolders: false)]
         )
         // ビューアは別の綴り(フォルダ名の大文字小文字違い)で開いている。大文字小文字を区別しないボリュームでは同じ本。
         let openSpelling = shelf.deletingLastPathComponent().appendingPathComponent("SHELF").appendingPathComponent("ONE [tag].zip").path
@@ -151,7 +153,7 @@ struct AutoRenameServiceTests {
             isProtected: { _ in false }
         )
         #expect(result.candidates.map(\.name) == ["two [tag].zip"])
-        #expect(result.foldersWithItemsInUse == [AutoRename.canonicalPath(shelf.path)])
+        #expect(result.foldersWithItemsInUse == [PlaceKey.spelling(of: shelf.path)])
     }
 
     // MARK: - 名前の変更
@@ -225,9 +227,8 @@ struct AutoRenameServiceTests {
         // 見せ直した一覧を確認する前に、同じ規則へ別の対象が足された(別のウインドウのファイルブラウザから)。
         let fresh = await harness.service.previewForConfirmation(targetIDs: [shown])
         #expect(fresh.items.map(\.newName) == ["one [x].zip"])
-        let (volume, bookmark) = AutoRenameService.volumeAndBookmark(for: later.path)
         harness.store.add(
-            target: AutoRenameTarget(path: later.path, volumeUUID: volume, bookmark: bookmark), toRule: rule.id
+            target: AutoRenameTarget(path: later.path), anchors: AutoRenameService.anchors(for: later.path), toRule: rule.id
         )
         #expect(harness.service.confirm(fresh))
         #expect(await eventually { harness.exists("shelf/one [x].zip") })
@@ -235,7 +236,7 @@ struct AutoRenameServiceTests {
         // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
         try await Task.sleep(for: .milliseconds(600))
         #expect(harness.exists("later/two [tag].zip"), "プレビューに出ていない対象の項目を変えた")
-        let added = try #require(harness.store.rule(withID: rule.id)?.targets.first { $0.path == AutoRename.canonicalPath(later.path) })
+        let added = try #require(harness.store.rule(withID: rule.id)?.targets.first { $0.path == PlaceKey.spelling(of: later.path) })
         #expect(added.confirmedSignature == nil)
     }
 
@@ -250,11 +251,11 @@ struct AutoRenameServiceTests {
         harness.favorites.add(shelf)
         let laterFavorite = harness.favorites.add(later)
         let rule = harness.addRule(find: " [tag]", replace: "", target: shelf, confirmed: false)
-        let (volume, bookmark) = AutoRenameService.volumeAndBookmark(for: later.path)
-        harness.store.add(target: AutoRenameTarget(path: later.path, volumeUUID: volume, bookmark: bookmark), toRule: rule.id)
+        harness.store.add(target: AutoRenameTarget(path: later.path), anchors: AutoRenameService.anchors(for: later.path),
+                          toRule: rule.id)
         let targets = try #require(harness.store.rule(withID: rule.id)?.targets)
-        let shelfID = try #require(targets.first { $0.path == AutoRename.canonicalPath(shelf.path) }?.id)
-        let laterID = try #require(targets.first { $0.path == AutoRename.canonicalPath(later.path) }?.id)
+        let shelfID = try #require(targets.first { $0.path == PlaceKey.spelling(of: shelf.path) }?.id)
+        let laterID = try #require(targets.first { $0.path == PlaceKey.spelling(of: later.path) }?.id)
         harness.service.start()
         #expect(await eventually { harness.service.targetsAwaitingConfirmation == [shelfID, laterID] })
 
@@ -446,7 +447,7 @@ struct AutoRenameServiceTests {
         #expect(problem != nil)
         #expect(harness.exists("shelf/one [tag].zip"))
         #expect(harness.exists("shelf/two.zip"))
-        #expect(harness.store.excludedPaths == [AutoRename.canonicalPath(shelf.appendingPathComponent("one [tag].zip").path)])
+        #expect(harness.store.excludedPaths == [PlaceKey.spelling(of: shelf.appendingPathComponent("one [tag].zip").path)])
         #expect(harness.log.entries.first { $0.id == one.id }?.outcome == .restored(fromName: "one.zip"))
 
         // 規則をもう一度走らせても戻した名前は変えない。
@@ -477,7 +478,7 @@ struct AutoRenameServiceTests {
         #expect(harness.exists("shelf/one.zip"), "開いている本の名前を戻した")
         #expect(harness.exists("shelf/two [tag].zip"))
         #expect(harness.log.entries.first { $0.id == one.id }?.isRestorable == true)
-        #expect(harness.store.excludedPaths == [AutoRename.canonicalPath(shelf.appendingPathComponent("two [tag].zip").path)])
+        #expect(harness.store.excludedPaths == [PlaceKey.spelling(of: shelf.appendingPathComponent("two [tag].zip").path)])
 
         // 開いているフォルダの本の中の項目も、同じ規則(開いている本との照合)で戻さない。
         harness.inUse = [shelf.path]
@@ -622,11 +623,11 @@ struct AutoRenameServiceTests {
         #expect(harness.store.rules[1].targets.first?.state == .enabled, "ほかの対象は変えない")
         #expect(await eventually { harness.service.moveSuggestions.first?.status == .updatable })
         let suggestion = try #require(harness.service.moveSuggestions.first)
-        #expect(suggestion.foundPath == AutoRename.canonicalPath(library.appendingPathComponent("moved").path))
+        #expect(suggestion.foundPath == PlaceKey.spelling(of: library.appendingPathComponent("moved").path))
 
         await harness.service.applyMoveSuggestions([suggestion])
         let updated = try #require(harness.store.rule(withID: rule.id)?.targets.first)
-        #expect(updated.path == AutoRename.canonicalPath(library.appendingPathComponent("moved").path))
+        #expect(updated.path == PlaceKey.spelling(of: library.appendingPathComponent("moved").path))
         #expect(updated.state == .enabled)
         #expect(await eventually { harness.service.moveSuggestions.isEmpty })
     }
@@ -649,6 +650,31 @@ struct AutoRenameServiceTests {
         #expect(harness.store.rule(withID: rule.id)?.targets.first?.state == .disabledMissing)
     }
 
+    /// 2026-12-13: 移った先は対象の記録(窓口 C)のブックマークを `ItemStatus.judge` で割り出す。消えたものは「見つからない」。
+    @Test("消したフォルダは見つからない提案(移った先なし)。お気に入りの外へ移したものは更新できない提案")
+    func deletedAndOutsideTargetsAreNotUpdatable() async throws {
+        let harness = try Harness("deleted")
+        let library = try harness.folder("library")
+        let elsewhere = try harness.folder("elsewhere")
+        let gone = try harness.folder("library/gone")
+        let away = try harness.folder("library/away")
+        harness.favorites.add(library)
+        harness.addRule(find: " [tag]", replace: "", target: gone)
+        harness.addRule(find: " [tag]", replace: "", target: away)
+        harness.service.start()
+        try FileManager.default.removeItem(at: gone)
+        try FileManager.default.moveItem(at: away, to: elsewhere.appendingPathComponent("away"))
+
+        #expect(await eventually { harness.service.moveSuggestions.count == 2 })
+        let suggestions = harness.service.moveSuggestions
+        let deleted = try #require(suggestions.first { $0.originalPath.hasSuffix("/library/gone") })
+        #expect(deleted.status == .notFound)
+        #expect(deleted.foundPath == nil)
+        let moved = try #require(suggestions.first { $0.originalPath.hasSuffix("/library/away") })
+        #expect(moved.status == .outsideFavorites)
+        #expect(moved.foundPath == PlaceKey.spelling(of: elsewhere.appendingPathComponent("away").path))
+    }
+
     @Test("登録したときと別のボリュームの上なら、フォルダが無くても削除扱いにしない")
     func otherVolumeIsNotConnectedRatherThanMissing() async throws {
         let harness = try Harness("volume")
@@ -657,8 +683,8 @@ struct AutoRenameServiceTests {
         var rule = harness.store.addRule()!
         rule.find = "x"
         harness.store.update(rule: rule)
-        let target = AutoRenameTarget(path: library.appendingPathComponent("gone").path, volumeUUID: "another-volume")
-        harness.store.add(target: target, toRule: rule.id)
+        let target = AutoRenameTarget(path: library.appendingPathComponent("gone").path)
+        harness.store.add(target: target, anchors: BookRowAnchors(mountVolume: "another-volume"), toRule: rule.id)
         harness.service.start()
         #expect(await eventually { harness.service.availability[target.id] == .volumeNotConnected })
         // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
@@ -777,9 +803,10 @@ struct AutoRenameServiceTests {
     // MARK: - 保存
 
     @Test("元の名前に戻した除外は、親の名前の変更・移動に付いていき、項目自身の名前の変更では外れる(2026-09-22 の監査)")
-    func excludedPathsFollowAncestorsButNotOwnRenames() {
+    func excludedPathsFollowAncestorsButNotOwnRenames() throws {
         let suite = PreferencesSuite(label: "auto-rename-excluded")
-        let store = AutoRenameStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = AutoRenameStore(defaults: suite.defaults, records: records)
         store.exclude(path: "/Volumes/X/shelf/kept.cbz")
         store.exclude(path: "/Volumes/X/shelf/renamed.cbz")
         store.exclude(path: "/Volumes/X/other/moved.cbz")
@@ -791,13 +818,14 @@ struct AutoRenameServiceTests {
         ]))
 
         #expect(store.excludedPaths == ["/Volumes/X/shelf-2/kept.cbz", "/Volumes/X/shelf/renamed.cbz", "/Volumes/X/elsewhere/moved.cbz"])
-        #expect(AutoRenameStore(defaults: suite.defaults).excludedPaths == store.excludedPaths)
+        #expect(AutoRenameStore(defaults: suite.defaults, records: records).excludedPaths == store.excludedPaths)
     }
 
     @Test("対象フォルダはアプリの中での名前の変更に付いていき、確認済みなら確認の印も付け直す(2026-09-22 の監査)")
     func targetsFollowInAppRenames() throws {
         let suite = PreferencesSuite(label: "auto-rename-relocate")
-        let store = AutoRenameStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = AutoRenameStore(defaults: suite.defaults, records: records)
         let temporary = try TemporaryDirectory("auto-rename-relocate")
         let folder = try temporary.directory("target")
         var rule = try #require(store.addRule())
@@ -806,24 +834,64 @@ struct AutoRenameServiceTests {
         let current = try #require(store.rule(withID: rule.id))
         var target = AutoRenameTarget(path: folder.path)
         target.confirmedSignature = target.signature(for: current)
-        #expect(store.add(target: target, toRule: rule.id))
+        let bookmark = Data("bookmark".utf8)
+        #expect(store.add(target: target, anchors: BookRowAnchors(bookmarkData: bookmark, mountVolume: "VOLUME-1"), toRule: rule.id))
         let renamed = temporary.file("target-renamed")
         // 知らせは対象を登録したときと同じ綴りで届く(アプリの中では、よく使う項目の中のフォルダに `/private` は付かない)。
-        // TemporaryDirectory は実体の `/private/var/…` を返すが、対象は `AutoRename.canonicalPath` で `/var/…` に揃えて持つので、
+        // TemporaryDirectory は実体の `/private/var/…` を返すが、対象は `PlaceKey.spelling(of:)` で `/var/…` に揃えて持つので、
         // `/private/var/…` のまま知らせると当たらなかった(サンドボックスの無い CI でだけ落ちた。2026-09-23)。
-        let spelledFolder = URL(fileURLWithPath: AutoRename.canonicalPath(folder.path), isDirectory: true)
+        let spelledFolder = URL(fileURLWithPath: PlaceKey.spelling(of: folder.path), isDirectory: true)
 
         #expect(store.relocateTargets(using: FileSystemChange(relocations: [.init(from: spelledFolder, to: renamed)])))
 
         let relocated = try #require(store.rules.first?.targets.first)
-        #expect(relocated.path == AutoRename.canonicalPath(renamed.path))
+        #expect(relocated.path == PlaceKey.spelling(of: renamed.path))
         #expect(relocated.confirmedSignature == relocated.signature(for: try #require(store.rule(withID: rule.id))))
+        // 対象フォルダの記録(窓口 C)も付いていく。同じボリュームの中なのでボリュームの記録も残る。
+        let anchors = try #require(records.anchorsNow(for: [relocated.path])[relocated.path])
+        #expect(anchors.mountVolume == "VOLUME-1")
+        #expect(anchors.bookmarkData == bookmark)
+        #expect(records.anchorsNow(for: [target.path])[target.path] == nil)
+    }
+
+    @Test("以前の規則の対象ごとのボリュームとブックマークは、記録(窓口 C)へ移り、規則の JSON からは消える(2026-12-13)")
+    func legacyTargetAnchorsMoveIntoRecords() async throws {
+        let suite = PreferencesSuite(label: "auto-rename-legacy")
+        let records = try TestItemRecords.make()
+        let temporary = try TemporaryDirectory("auto-rename-legacy")
+        let folder = try temporary.directory("target")
+        let path = PlaceKey.spelling(of: folder.path)
+        // 以前の版が書いた JSON(対象がボリュームとスコープの無いブックマークを持つ)。
+        var legacy = AutoRenameTarget(path: path)
+        legacy.volumeUUID = "VOLUME-OLD"
+        legacy.bookmark = try URL(fileURLWithPath: path, isDirectory: true)
+            .bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        var rule = AutoRenameRule()
+        rule.find = "a"
+        rule.targets = [legacy]
+        suite.defaults.set(try JSONEncoder().encode([rule]), forKey: AutoRenameStore.defaultsKey)
+
+        let store = AutoRenameStore(defaults: suite.defaults, records: records)
+        // ボリュームは作った時点で移る(実行役が最初に対象を確かめるより前)。
+        #expect(records.anchorsNow(for: [path])[path]?.mountVolume == "VOLUME-OLD")
+        #expect(store.rules.first?.targets.first?.volumeUUID == nil)
+        // ブックマークは作り直して移る(記録のブックマークはどれもセキュリティスコープ付き)。
+        await store.adoptLegacyBookmarks()
+        let data = try #require(records.anchorsNow(for: [path])[path]?.bookmarkData)
+        #expect(data != legacy.bookmark)
+        #expect(store.rules.first?.targets.first?.bookmark == nil)
+        // 保存した JSON からも消える。
+        let reloaded = AutoRenameStore(defaults: suite.defaults, records: records)
+        #expect(reloaded.rules.first?.targets.first?.volumeUUID == nil)
+        #expect(reloaded.rules.first?.targets.first?.bookmark == nil)
+        #expect(reloaded.targetPaths == [path])
     }
 
     @Test("規則を OFF にすると確認の印が消える。保存して読み直せば同じ")
     func storePersistsAndClearsConfirmation() throws {
         let suite = PreferencesSuite(label: "auto-rename-store")
-        let store = AutoRenameStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = AutoRenameStore(defaults: suite.defaults, records: records)
         var rule = try #require(store.addRule())
         rule.find = "a"
         store.update(rule: rule)
@@ -837,7 +905,7 @@ struct AutoRenameServiceTests {
         store.update(rule: disabled)
         #expect(store.rules.first?.targets.first?.confirmedSignature == nil)
 
-        let reloaded = AutoRenameStore(defaults: suite.defaults)
+        let reloaded = AutoRenameStore(defaults: suite.defaults, records: records)
         #expect(reloaded.rules == store.rules)
         for _ in 1..<AutoRename.maxRules { store.addRule() }
         #expect(store.addRule() == nil, "上限")

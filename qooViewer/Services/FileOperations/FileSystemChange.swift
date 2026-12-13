@@ -82,14 +82,17 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
     }
 
     /// `path`(またはその祖先)が移っていたら、移った先のパス。移っていなければ nil。
+    ///
+    /// **比べるのは場所の鍵(`PlaceKey`)、返す綴りは元の綴り**(同定の共通部品の段 A-2、docs/plans/identity-complete-plan-2026-12-13.md)。
+    /// `/private/var/…` と `/var/…`、データ側の頭の付いた綴りで届いた知らせも同じ場所に当たる。返すパスは、移った先(`to`)の綴りに、
+    /// `path` の元より下の成分を元の綴りのまま付けたもの(`PlaceKey.respell`)。
     func relocatedPath(for path: String) -> String? {
         if relocationsAreSimultaneous { return simultaneouslyRelocatedPath(for: path) }
         var current = MountTable.normalized(path)
         var changed = false
         for relocation in relocations {
-            let from = Self.path(of: relocation.from)
-            guard MountTable.path(current, isAtOrUnder: from) else { continue }
-            current = Self.path(of: relocation.to) + current.dropFirst(from.count)
+            guard let moved = PlaceKey.respell(current, from: relocation.from.path, to: Self.path(of: relocation.to)) else { continue }
+            current = moved
             changed = true
         }
         return changed ? current : nil
@@ -98,36 +101,42 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
     /// 同じ時点の写しの付け替え(`relocationsAreSimultaneous`): `path` にいちばん深く当たる組を 1 つだけ当てる(入れ子の
     /// フォルダと中の本の両方が見つかったら、本自身の組が勝つ)。
     private func simultaneouslyRelocatedPath(for path: String) -> String? {
-        let current = MountTable.normalized(path)
-        var best: (from: String, to: String)?
+        let key = PlaceKey(path: path)
+        var best: (from: Relocation, depth: Int)?
         for relocation in relocations {
-            let from = Self.path(of: relocation.from)
-            guard MountTable.path(current, isAtOrUnder: from), from.count > (best?.from.count ?? -1) else { continue }
-            best = (from, Self.path(of: relocation.to))
+            let from = PlaceKey(relocation.from)
+            let depth = Self.depth(of: from)
+            guard key.isAtOrUnder(from), depth > (best?.depth ?? -1) else { continue }
+            best = (relocation, depth)
         }
         guard let best else { return nil }
-        return best.to + current.dropFirst(best.from.count)
+        return PlaceKey.respell(path, from: best.from.from.path, to: Self.path(of: best.from.to))
+    }
+
+    /// 鍵の成分の数(`/` は 0)。
+    fileprivate static func depth(of key: PlaceKey) -> Int {
+        key.value == "/" ? 0 : key.value.split(separator: "/").count
     }
 
     /// 多くのパスを付け替えるときの口(2026-10-05 の効率の監査 A3)。`relocatedPath(for:)` は呼ぶたびに組を全部なめるので、選択の全部・
     /// 記録のある全冊に当てると「パスの数 × 組の数」になった(一括リネームの 2000 件で、選択の付け替えだけでメイン 2〜4 秒)。
-    /// 移った元のパス → 組の番号の索引を 1 度だけ作り、1 つのパスにはその祖先(パスの深さぶん)を引いて答える。答えは
+    /// 移った元の鍵 → 組の番号の索引を 1 度だけ作り、1 つのパスにはその祖先(パスの深さぶん)を引いて答える。答えは
     /// `relocatedPath(for:)` と同じ(テスト `relocatorMatchesRelocatedPath`)。
     func relocator() -> Relocator { Relocator(self) }
 
     nonisolated struct Relocator: Sendable {
-        /// 移った元のパス → その組の番号(起きた順)。
-        private let indicesByFrom: [String: [Int]]
+        /// 移った元の鍵 → その組の番号(起きた順)。
+        private let indicesByFrom: [PlaceKey: [Int]]
         private let froms: [String]
         private let tos: [String]
         private let isSimultaneous: Bool
 
         fileprivate init(_ change: FileSystemChange) {
-            froms = change.relocations.map { FileSystemChange.path(of: $0.from) }
+            froms = change.relocations.map { $0.from.path }
             tos = change.relocations.map { FileSystemChange.path(of: $0.to) }
             isSimultaneous = change.relocationsAreSimultaneous
-            var index: [String: [Int]] = [:]
-            for (position, from) in froms.enumerated() { index[from, default: []].append(position) }
+            var index: [PlaceKey: [Int]] = [:]
+            for (position, from) in froms.enumerated() { index[PlaceKey(path: from), default: []].append(position) }
             indicesByFrom = index
         }
 
@@ -138,63 +147,61 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
             if isSimultaneous {
                 // いちばん深く当たる組(同じ元が並べば先のもの)を 1 つだけ。祖先を深い方から見るので、最初に当たったものがそれ。
                 guard let position = firstMatch(for: current, after: -1) else { return nil }
-                return tos[position] + current.dropFirst(froms[position].count)
+                return PlaceKey.respell(current, from: froms[position], to: tos[position])
             }
             // 起きた順に当てる: 今のパスの祖先が元である組のうち、前に当てた組より後のいちばん前のものを、無くなるまで繰り返す
             // (組を順になめて当てていく `relocatedPath(for:)` と同じ ―― 次に当たる組は、その時点のパスの祖先が元のものだけ)。
             var last = -1
             var changed = false
-            while let position = firstMatch(for: current, after: last, earliest: true) {
-                current = tos[position] + current.dropFirst(froms[position].count)
+            while let position = firstMatch(for: current, after: last, earliest: true),
+                  let moved = PlaceKey.respell(current, from: froms[position], to: tos[position]) {
+                current = moved
                 last = position
                 changed = true
             }
             return changed ? current : nil
         }
 
-        /// `path`(normalized 済み)の祖先(自分を含む、"/" まで)のうち、元に当たる組の番号。`earliest` なら全部の祖先から番号の
+        /// `path` の鍵の祖先(自分を含む、"/" まで)のうち、元に当たる組の番号。`earliest` なら全部の祖先から番号の
         /// いちばん小さいもの(`after` より後)、そうでなければ最も深い祖先の、いちばん前の番号。
         private func firstMatch(for path: String, after: Int, earliest: Bool = false) -> Int? {
             var best: Int?
-            var ancestor = path
-            while true {
+            for ancestor in PlaceKey(path: path).selfAndAncestors {
                 if let positions = indicesByFrom[ancestor], let first = positions.first(where: { $0 > after }) {
                     if !earliest { return first }
                     if best.map({ first < $0 }) ?? true { best = first }
                 }
-                guard ancestor != "/", let slash = ancestor.lastIndex(of: "/") else { break }
-                ancestor = slash == ancestor.startIndex ? "/" : String(ancestor[..<slash])
             }
             return best
         }
     }
 
-    /// 移った元・消えた項目のパス(`mayAffect` に渡す。多くのパスを付け替えるとき、1 度だけ作る)。
-    var displacedPathSet: Set<String> {
-        Set((relocations.map(\.from) + removed).map(Self.path(of:)))
+    /// 移った元・消えた項目の鍵(`mayAffect` に渡す。多くのパスを付け替えるとき、1 度だけ作る)。
+    var displacedPathSet: Set<PlaceKey> {
+        Set((relocations.map(\.from) + removed).map { PlaceKey($0) })
     }
 
     /// `path`(またはその祖先)が `displaced`(`displacedPathSet`)に入っているか。パスの深さぶんだけで答える ――
     /// 数千のパスへ `relocatedPath` / `displaces`(どちらも移動の件数ぶん回る)を当てる前の早い除外(2026-09-23 の 3 回目の監査の低:
     /// メタデータ生成の母体の記録の付け替えが、メインで「冊数 × 移動の件数」の比較をしていた)。
-    static func mayAffect(_ path: String, displaced: Set<String>) -> Bool {
-        MountTable.path(path, isAtOrUnderAnyOf: displaced)
+    static func mayAffect(_ path: String, displaced: Set<PlaceKey>) -> Bool {
+        PlaceKey(path: path).isAtOrUnder(anyOf: displaced)
     }
 
-    /// この知らせで変わった項目のパス全部(移った元と先・消えた・できた・置き換えた・ゴミ箱との出入り)。`touchesAny(of:)` の材料。
-    var touchedPathSet: Set<String> {
-        var paths = Set<String>()
+    /// この知らせで変わった項目の鍵全部(移った元と先・消えた・できた・置き換えた・ゴミ箱との出入り)。`touchesAny(of:)` の材料。
+    var touchedPathSet: Set<PlaceKey> {
+        var keys = Set<PlaceKey>()
         for relocation in relocations + replacedIntoTrash + returnedFromTrash {
-            paths.insert(Self.path(of: relocation.from))
-            paths.insert(Self.path(of: relocation.to))
+            keys.insert(PlaceKey(relocation.from))
+            keys.insert(PlaceKey(relocation.to))
         }
         for url in removed + created + replaced {
-            paths.insert(Self.path(of: url))
+            keys.insert(PlaceKey(url))
         }
-        return paths
+        return keys
     }
 
-    /// `bookPaths`(`MountTable.normalized` 済みの本のパス)のどれかに関わる変更か(2026-09-25 の監査)。関わるのは:
+    /// `bookPaths`(本のパス)のどれかに関わる変更か(2026-09-25 の監査)。関わるのは:
     /// - 本そのもの、またはその祖先が変わった(移った・消えた・置き換えた・できた)
     /// - 本(フォルダの本)の中の項目が変わった(フォルダの更新日時が変わるので、日付順の並びに効く)
     ///
@@ -204,25 +211,25 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
         guard !bookPaths.isEmpty else { return false }
         let touched = touchedPathSet
         guard !touched.isEmpty else { return false }
+        let books = Set(bookPaths.map { PlaceKey(path: $0) })
         // 変わった項目の祖先(自分自身を含む)に本がある = 本そのものか、本の中が変わった。
-        if touched.contains(where: { MountTable.path($0, isAtOrUnderAnyOf: bookPaths) }) { return true }
+        if touched.contains(where: { $0.isAtOrUnder(anyOf: books) }) { return true }
         // 本の祖先(自分自身を含む)が変わった = 本の入ったフォルダごと移った・消えた。
-        return bookPaths.contains { MountTable.path($0, isAtOrUnderAnyOf: touched) }
+        return books.contains { $0.isAtOrUnder(anyOf: touched) }
     }
 
     /// `path`(またはその祖先)がその場所から無くなったか(移った・消えた)。
     func displaces(_ path: String) -> Bool {
-        let path = MountTable.normalized(path)
-        return (relocations.map(\.from) + removed).contains { MountTable.path(path, isAtOrUnder: Self.path(of: $0)) }
+        Self.mayAffect(path, displaced: displacedPathSet)
     }
 
     /// そのフォルダの一覧を読み直す必要があるか: 直下の項目が変わった、直下のフォルダの中身が変わった(そのフォルダの変更日が変わり、
     /// 変更日順の並びも変わる)、またはフォルダ自身か祖先がその場所から無くなった。
     func requiresReload(ofFolderAt path: String) -> Bool {
-        let path = MountTable.normalized(path)
-        let affected = affectedFolderPaths
-        return affected.contains(path)
-            || affected.contains { ($0 as NSString).deletingLastPathComponent == path }
+        let key = PlaceKey(path: path)
+        let affected = Set(affectedFolderPaths.map { PlaceKey(path: $0) })
+        return affected.contains(key)
+            || affected.contains { PlaceKey(path: ($0.value as NSString).deletingLastPathComponent) == key }
             || displaces(path)
     }
 

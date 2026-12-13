@@ -29,7 +29,7 @@ struct LaunchCoordinatorTests {
             library = try InMemoryLibrary(label: "launch")
             suite = PreferencesSuite(label: "launch")
             preferences = suite.makePreferences()
-            recentFiles = RecentFilesStore(defaults: suite.defaults)
+            recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
             temporary = try TemporaryDirectory("launch")
         }
 

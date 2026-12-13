@@ -84,6 +84,27 @@ struct SecretFolderTests {
         #expect(SecretFolderStore(defaults: suite.defaults).folders == ["/架空/移した"])
     }
 
+    @Test("パスだけで覚えるフォルダの設定は、登録する綴りを窓口 A(PlaceKey.spelling)で揃える(2026-12-13 の 2 回目のレビューの F1)")
+    func folderSettingsRegisterTheSharedSpelling() {
+        // 実在しないパス(`standardizedFileURL` は実在するときだけ `/private` を外す)と、データ側の頭の付いたパス。
+        let missingPrivate = URL(filePath: "/private/var/qooTest-\(UUID().uuidString)/秘密/", directoryHint: .isDirectory)
+        let dataVolume = URL(filePath: FileBrowserState.dataVolumePrefix + "/架空/対象", directoryHint: .isDirectory)
+        let expected = [PlaceKey.spelling(of: missingPrivate), "/架空/対象"]
+        #expect(expected[0].hasPrefix("/var/") && !expected[0].hasSuffix("/"))
+
+        let secret = SecretFolderStore(defaults: nil)
+        secret.add(missingPrivate)
+        secret.add(paths: [dataVolume.path(percentEncoded: false)])
+        #expect(secret.folders == expected)
+
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let smart = SmartLibraryStore(defaults: suite.defaults)
+        #expect([smart.addFolder(missingPrivate).path, smart.addFolder(dataVolume).path] == expected)
+        let favorites = FavoriteLocationStore(defaults: suite.defaults)
+        #expect([favorites.add(missingPrivate).path, favorites.add(dataVolume).path] == expected)
+    }
+
     @Test("保存データの読み込みは足すだけ(上書きでも手元のシークレットフォルダを外さない)")
     func importOnlyAdds() {
         let store = SecretFolderStore(defaults: nil)

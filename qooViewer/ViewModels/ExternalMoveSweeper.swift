@@ -10,7 +10,7 @@ import SwiftData
 ///
 /// - 手がかりは各ストアの行が持つセキュリティスコープ付きブックマーク(`BookExistenceProbe.locateAtRecordedPath` の `movedTo`)。
 ///   ブックマークを持たない記録(読書位置だけの本)は追えない。
-/// - コレクションの本は、ライブラリ機能が ON ならコレクションの実在確認(`CollectionStore.onBooksFoundAtNewPaths`)が同じことを
+/// - コレクションの本は、ライブラリ機能が ON ならコレクションの実在確認(`CollectionStore.foundMoves`)が同じことを
 ///   するので、ここでは見ない(全冊のブックマークを 2 度解決しない)。
 /// - 繋がっていないボリュームとネットワークのボリュームの本は見ない(ブックマークの解決が秒単位で止まる)。判定は `MountTable`
 ///   だけで、ファイルシステムには触らない(`isLocallyReachable`)。以前は `/Volumes/<名前>` の `fileExists` をメインで本ごとに
@@ -33,19 +33,16 @@ enum ExternalMoveSweeper {
         // 動いた本を探す意味が無い(書き直しは新しいファイルになるので、ブックマークはパスへ落ちて同じ場所を指す)。起動のたびに
         // その数だけブックマークを解いていた。
         known = known.filter { !isStackNestReferenceFile($0) }
-        let probes = known.sorted().map { bookID in
-            BookExistenceProbe.make(
-                bookID: bookID, metadataStore: metadataStore, layoutStore: layoutStore, bookmarkStore: bookmarkStore,
-                collectionStore: collectionStore, folderAccess: folderAccess)
-        }.filter { !$0.bookmarkCandidates.isEmpty }
+        let probes = BookExistenceProbe.make(bookIDs: known.sorted(), records: metadataStore.records, folderAccess: folderAccess)
+            .filter { !$0.bookmarkCandidates.isEmpty }
         guard !probes.isEmpty else { return [] }
         // ブックマークの解決は FileIO の上で(CLAUDE.md の FileIO の約束。以前は Task.detached。2026-10-05 の効率の監査)。
         return await FileIO.perform(qos: .utility) {
-            let mounts = MountTable.current()
+            let volumes = ItemStatus.Volumes.current()
             return probes.compactMap { probe -> FileSystemChange.Relocation? in
                 // 動いていない本の中は読まない(`movedDestination` のコメント。答えは `locateAtRecordedPath().movedTo` と同じ)。
-                guard isLocallyReachable(probe.bookID, mounts: mounts),
-                      let movedTo = probe.movedDestination() else { return nil }
+                guard isLocallyReachable(probe.bookID, mounts: volumes.mounts),
+                      let movedTo = probe.movedDestination(volumes: volumes) else { return nil }
                 return .init(from: URL(fileURLWithPath: probe.bookID), to: URL(fileURLWithPath: movedTo))
             }
         }

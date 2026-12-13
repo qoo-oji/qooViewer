@@ -1073,7 +1073,7 @@ struct ContentView: View {
         // 表示の切り替えの監査の 15。以前はホームが見えてから本に替わった)。確かめ(ブックマークの解決・存在確認・指紋)はメインの外で、
         // 期限つき(同じ監査の 11。以前はメインで行い、応答しないボリューム上の本だと起動が止まった)。
         if preferences.launchOpensLastBook, !isPrivateWindow, appState.currentBook == nil,
-           let bookmarkData = LastActiveBookStore.recordedBookmarkData() {
+           let bookmarkData = LastActiveBookStore.recordedBookmarkData(records: metadataStore.records) {
             awaitsInitialBook = true
             // 利用者が頼んだのではない(起動時の動作)ので、開く意図は控えるだけで進めない ―― 確かめを待つ間に利用者が頼んだ本
             // (確かめを待っているものも)を捨てさせず、何か頼まれたらこちらが降りる(AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
@@ -1514,7 +1514,7 @@ struct ContentView: View {
         guard isConfirmedLegitimateWindow,
               let hostWindow = appState.hostWindow, NSApp.keyWindow === hostWindow else { return }
         if let url = appState.currentBook?.sourceURL {
-            LastActiveBookStore.record(url: url)
+            LastActiveBookStore.record(url: url, records: metadataStore.records)
         } else {
             LastActiveBookStore.clear()
         }

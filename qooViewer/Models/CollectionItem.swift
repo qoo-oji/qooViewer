@@ -33,6 +33,8 @@ final class CollectionItem {
     /// 登録した時点でのMangaBook.id(フォルダ/アーカイブファイルのパス)。
     var bookID: String
     /// セキュリティスコープ付きブックマーク。開くときはこれを解決してURLを得る。
+    /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
+    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data
     /// この本のファイル/フォルダ名(フォルダはそのまま、ファイルは拡張子を落とす。
     /// `CollectionStore.itemTitle(for:isDirectory:)`)。ツールチップ(`.help`)、
@@ -67,33 +69,29 @@ final class CollectionItem {
     /// ことが実測で分かったため後から追加した。詳細はFileNodeIdentifierの型コメント参照。
     ///
     /// **後追加なのでOptional**(SwiftDataの軽量マイグレーション)。既存の行はnilで入り、
-    /// その本を開いたときにストアのbackfillFileNodeIdentifierが書き足す。
+    /// (2026-12-13 から: 手がかりは項目ごとの記録 `ItemRecord` が持つ。)
     var volumeUUID: String?
 
     init(
         bookID: String,
-        bookmarkData: Data,
         title: String,
         collection: BookCollection?,
-        sortOrder: Int = 0,
-        fileNodeIdentifier: FileNodeIdentifier? = nil
+        sortOrder: Int = 0
     ) {
         self.id = UUID()
         self.bookID = bookID
-        self.bookmarkData = bookmarkData
+        // 列は必須なので空で埋める(上の列のコメント)。
+        self.bookmarkData = Data()
         self.title = title
         self.collection = collection
         self.sortOrder = sortOrder
         self.addedAt = Date()
         self.coverStatus = CollectionCoverStatus.pending.rawValue
         self.coverAspect = 0
-        self.inodeNumber = fileNodeIdentifier?.inodeNumber
-        self.volumeDeviceNumber = fileNodeIdentifier?.volumeDeviceNumber
-        self.volumeUUID = fileNodeIdentifier?.volumeUUID
     }
 
-    /// inodeNumber/volumeDeviceNumberが両方揃っている場合のみFileNodeIdentifierとして返す。
-    var fileNodeIdentifier: FileNodeIdentifier? {
+    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
             inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID

@@ -1,0 +1,141 @@
+== P0 環境
+tmp=<TMP>
+[起動ボリュームの一時フォルダ] fstype=apfs uuid=<UUID> persistentIDs=true local=true caseSensitive=false format=APFS（暗号化） fileResourceIdentifier={length = 16, bytes = 0x49d83c05000000006745640000000000}
+== P1 リンクの綴り
+[実体] given=<TMP>/d1/Book.cbz
+  realpath=<TMP>/d1/Book.cbz
+  canonicalPathKey=<TMP>/d1/Book.cbz
+  resolvingSymlinksInPath=<TMP>/d1/Book.cbz
+  standardizedFileURL=<TMP>/d1/Book.cbz
+  lstat: ino=87873612 dev=16777230
+[ファイルへのリンク] given=<TMP>/link.cbz
+  realpath=<TMP>/d1/Book.cbz
+  canonicalPathKey=<TMP>/link.cbz
+  resolvingSymlinksInPath=<TMP>/d1/Book.cbz
+  standardizedFileURL=<TMP>/link.cbz
+  lstat: ino=87873613 dev=16777230
+[フォルダへのリンクの下] given=<TMP>/dlink/Book.cbz
+  realpath=<TMP>/d1/Book.cbz
+  canonicalPathKey=<TMP>/d1/Book.cbz
+  resolvingSymlinksInPath=<TMP>/d1/Book.cbz
+  standardizedFileURL=<TMP>/dlink/Book.cbz
+  lstat: ino=87873612 dev=16777230
+[..を含む] given=<TMP>/d1/../d1/Book.cbz
+  realpath=<TMP>/d1/Book.cbz
+  canonicalPathKey=<TMP>/d1/Book.cbz
+  resolvingSymlinksInPath=<TMP>/d1/Book.cbz
+  standardizedFileURL=<TMP>/d1/Book.cbz
+  lstat: ino=87873612 dev=16777230
+[実在しない] given=<TMP>/no-such.cbz
+  realpath=realpath失敗 errno=2
+  canonicalPathKey=nil
+  resolvingSymlinksInPath=<TMP>/no-such.cbz
+  standardizedFileURL=<TMP>/no-such.cbz
+  lstat: lstat失敗 errno=2
+[/private を前に付けた] given=/private<TMP>/d1/Book.cbz
+  realpath=realpath失敗 errno=2
+  canonicalPathKey=nil
+  resolvingSymlinksInPath=/private<TMP>/d1/Book.cbz
+  standardizedFileURL=/private<TMP>/d1/Book.cbz
+  lstat: lstat失敗 errno=2
+== P2 実体を移してリンクを張り替える
+移動の前 ino=87873612 dev=16777230 / 後 ino=87873612 dev=16777230
+[張り替える前のリンク(切れている)] given=<TMP>/link.cbz
+  realpath=realpath失敗 errno=2
+  canonicalPathKey=<TMP>/link.cbz
+  resolvingSymlinksInPath=<TMP>/link.cbz
+  standardizedFileURL=<TMP>/link.cbz
+  lstat: ino=87873613 dev=16777230
+[リンクのパスで作ったブックマーク(張り替え前)] resolved=<TMP>/d2/Book.cbz stale=true
+[実体のパスで作ったブックマーク] resolved=<TMP>/d2/Book.cbz stale=true
+[張り替えた後のリンク] given=<TMP>/link.cbz
+  realpath=<TMP>/d2/Book.cbz
+  canonicalPathKey=<TMP>/link.cbz
+  resolvingSymlinksInPath=<TMP>/d2/Book.cbz
+  standardizedFileURL=<TMP>/link.cbz
+  lstat: ino=87873615 dev=16777230
+[リンクのパスで作ったブックマーク(張り替え後)] resolved=<TMP>/d2/Book.cbz stale=true
+[別の実体へ張り替えたリンク] given=<TMP>/link.cbz
+  realpath=<TMP>/d1/Book.cbz
+  canonicalPathKey=<TMP>/link.cbz
+  resolvingSymlinksInPath=<TMP>/d1/Book.cbz
+  standardizedFileURL=<TMP>/link.cbz
+  lstat: ino=87873617 dev=16777230
+[リンクのパスで作ったブックマーク(別の実体へ張り替え後)] resolved=<TMP>/d1/Book.cbz stale=true
+== P3 inode
+作成 ino=87873618 dev=16777230
+名前の変更 ino=87873618 dev=16777230
+atomic の書き直し ino=87873620 dev=16777230
+その場の追記 ino=87873620 dev=16777230
+== P4 ボリューム
+[apfs] fstype=apfs uuid=<UUID> persistentIDs=true local=true caseSensitive=false format=APFS fileResourceIdentifier={length = 16, bytes = 0x11000000000000004baa600a00000000}
+  作成 ino=17 dev=16777253
+  名前の変更 ino=17 dev=16777253
+  別のフォルダへ移動 ino=17 dev=16777253
+  C を作成 ino=19 dev=16777253
+  D を作成 ino=20 dev=16777253
+[apfs 大文字小文字の違う綴り] given=<VOL:apfs>/d.CBZ
+  realpath=<VOL:apfs>/D.cbz
+  canonicalPathKey=<VOL:apfs>/D.cbz
+  resolvingSymlinksInPath=<VOL:apfs>/D.cbz
+  standardizedFileURL=<VOL:apfs>/d.CBZ
+  lstat: ino=20 dev=16777253
+  NFD で作成 ino=21 dev=16777253 / NFC で引く ino=21 dev=16777253
+  一覧の名前(NFD か) ["30ab 3099 2e 63 62 7a"]
+  起動ボリュームへ移動 前 ino=20 dev=16777253 / 後 ino=87873621 dev=16777230
+[exfat] fstype=exfat uuid=<UUID> persistentIDs=false local=true caseSensitive=false format=exFAT fileResourceIdentifier={length = 16, bytes = 0x1100000000000000883c610a00000000}
+  作成 ino=9 dev=16777255
+  名前の変更 ino=9 dev=16777255
+  別のフォルダへ移動 ino=9 dev=16777255
+  C を作成 ino=15 dev=16777255
+  D を作成 ino=17 dev=16777255
+[exfat 大文字小文字の違う綴り] given=<VOL:exfat>/d.CBZ
+  realpath=<VOL:exfat>/D.cbz
+  canonicalPathKey=<VOL:exfat>/D.cbz
+  resolvingSymlinksInPath=<VOL:exfat>/D.cbz
+  standardizedFileURL=<VOL:exfat>/d.CBZ
+  lstat: ino=17 dev=16777255
+  NFD で作成 ino=19 dev=16777255 / NFC で引く ino=19 dev=16777255
+  一覧の名前(NFD か) ["30ab 3099 2e 63 62 7a"]
+  起動ボリュームへ移動 前 ino=17 dev=16777255 / 後 ino=87873622 dev=16777230
+[fat32] fstype=msdos uuid=<UUID> persistentIDs=false local=true caseSensitive=false format=MS-DOS（FAT32） fileResourceIdentifier={length = 16, bytes = 0x1100000000000000299e620a00000000}
+  作成 ino=20 dev=16777257
+  名前の変更 ino=20 dev=16777257
+  別のフォルダへ移動 ino=20 dev=16777257
+  C を作成 ino=38 dev=16777257
+  D を作成 ino=47 dev=16777257
+[fat32 大文字小文字の違う綴り] given=<VOL:fat32>/d.CBZ
+  realpath=<VOL:fat32>/D.cbz
+  canonicalPathKey=<VOL:fat32>/D.cbz
+  resolvingSymlinksInPath=<VOL:fat32>/D.cbz
+  standardizedFileURL=<VOL:fat32>/d.CBZ
+  lstat: ino=47 dev=16777257
+  NFD で作成 ino=56 dev=16777257 / NFC で引く ino=56 dev=16777257
+  一覧の名前(NFD か) ["30ab 3099 2e 63 62 7a"]
+  起動ボリュームへ移動 前 ino=47 dev=16777257 / 後 ino=87873623 dev=16777230
+== P12 FileNodeIdentifier.current とリンク
+実体 ino=87873624 dev=16777230 uuid=<UUID> / lstat ino=87873624 dev=16777230
+ファイルへのリンク ino=87873625 dev=16777230 uuid=<UUID> / lstat ino=87873625 dev=16777230
+フォルダへのリンクの下 ino=87873624 dev=16777230 uuid=<UUID>
+[リンクのパスで作ったスコープ無しのブックマーク] resolved=<TMP>/link2.cbz stale=false
+[リンクのパスで作ったスコープ付きのブックマーク] resolved=<TMP>/d1/Book2.cbz stale=true
+[フォルダへのリンクで作ったスコープ付きのブックマーク] bookmark=nil
+== P13 大文字小文字を区別するボリューム
+[case-sensitive] fstype=apfs uuid=<UUID> persistentIDs=true local=true caseSensitive=true format=APFS（大文字/小文字を区別） fileResourceIdentifier={length = 16, bytes = 0x1100000000000000c34b5f0a00000000}
+  pathconf(_PC_CASE_SENSITIVE)=1 / 起動ボリューム=0
+  D.cbz ino=17 dev=16777249 / d.cbz(まだ無い) lstat失敗 errno=2
+  d.cbz を作った後 D.cbz ino=17 dev=16777249 / d.cbz ino=18 dev=16777249
+[case-sensitive で大文字小文字の違う綴り(無い)] given=<VOL:cs>/D.CBZ
+  realpath=realpath失敗 errno=2
+  canonicalPathKey=nil
+  resolvingSymlinksInPath=<VOL:cs>/D.CBZ
+  standardizedFileURL=<VOL:cs>/D.CBZ
+  lstat: lstat失敗 errno=2
+== P11 規模と速さ
+lstat: 10000 件 15.0 ms(1 件 0.002 ms)
+realpath: 10000 件 91.0 ms(1 件 0.009 ms)
+canonicalPathKey: 10000 件 57.6 ms(1 件 0.006 ms)
+volumeUUID(ファイルごと): 10000 件 45.2 ms(1 件 0.005 ms)
+bookmarkData(withSecurityScope): 1000 件 1262.7 ms(1 件 1.263 ms)
+ブックマークの解決(withoutMounting): 1000 件 476.6 ms(1 件 0.477 ms)
+ブックマーク 1 件の大きさ: 1076 バイト

@@ -13,7 +13,7 @@ import Synchronization
 /// 以前の「メタデータの登録の対象外のフォルダ」(`MetadataRulesStore` の `excludedFolders`、2026-09-21〜)を作り直したもの。
 /// あちらの一覧は起動時に 1 度だけここへ移す(`migrateLegacyExcludedFolders`)。
 ///
-/// 持つのは**パスだけ**(末尾の `/` を持たない。`MountTable.normalized`)。読む権限は要らない(パスで比べるだけ)。
+/// 持つのは**パスだけ**(登録する綴りは窓口 A の `PlaceKey.spelling` ―― 末尾の `/`・`.`・`..`・`/private`・データ側の頭を揃えたもの)。読む権限は要らない(パスで比べるだけ)。
 /// 保存先は UserDefaults の `qooViewer.secretFolders`。**`qooViewer.pref.*` には置かない** ―― 「初期設定に戻す」で黙って消え、
 /// 記録が再開してしまうため。保存データの書き出しには入る(`QooLibraryExportFile.secretFolders`)。
 ///
@@ -66,7 +66,7 @@ final class SecretFolderStore: ObservableObject {
         private let folders: [[UInt8]]
 
         init(_ folders: [String]) {
-            self.folders = folders.map { Array(SecretFolderStore.comparable($0).utf8) }
+            self.folders = folders.map { Array(PlaceKey(path: $0).value.utf8) }
         }
 
         var isEmpty: Bool { folders.isEmpty }
@@ -74,7 +74,7 @@ final class SecretFolderStore: ObservableObject {
         /// `path` がどれかのフォルダそのものか、その中にあるか(`MountTable.path(_:isAtOrUnder:)` と同じ規則を、バイト列で)。
         func contains(path: String) -> Bool {
             guard !folders.isEmpty else { return false }
-            let target = Array(SecretFolderStore.comparable(path).utf8)
+            let target = Array(PlaceKey(path: path).value.utf8)
             return folders.contains { Self.bytes(target, areAtOrUnder: $0) }
         }
 
@@ -90,13 +90,10 @@ final class SecretFolderStore: ObservableObject {
     /// 比べる形にしたこの一覧(`folders` を変えるたびに作り直す)。
     private(set) var matcher = Matcher([])
 
-    /// 比べるための形。**`/private/var`・`/private/tmp` と `/var`・`/tmp` を同じものとして扱う**(2026-10-03、CI で判明):
-    /// `standardizedFileURL` は実在するときだけ `/private` を外す(実在依存)ので、フォルダを足した経路と本の bookID
-    /// (`sourceURL.path`、外さない)とで同じ場所が別の綴りになり、手元では通るテストが CI の一時フォルダで落ちた。
-    /// 正規化の揺れ(NFD/NFC)と末尾の `/` も揃える(`BookExistenceProbe.comparablePath` と同じ規則)。
-    nonisolated static func comparable(_ path: String) -> String {
-        BookExistenceProbe.comparablePath(MountTable.normalized(path))
-    }
+    // 比べる形(**`/private/var`・`/private/tmp` と `/var`・`/tmp` を同じものとして扱う** ―― 2026-10-03、CI で判明: `standardizedFileURL` は
+    // 実在するときだけ `/private` を外すので、フォルダを足した経路と本の bookID(`sourceURL.path`、外さない)とで同じ場所が別の綴りになった。
+    // 正規化の揺れ(NFD/NFC)と末尾の `/` も揃える)は、共通部品の `PlaceKey` が引き取った(2026-12-13。データ側の頭も揃うようになった)。
+    // 鍵は NFC にそろえてあるので、`Matcher` は UTF-8 のバイト列で比べてよい。
 
     /// `path` がシークレットフォルダそのものか、その中(サブフォルダを含む)にあるか(1 回きりの判定。続けて確かめるなら `Matcher`)。
     nonisolated static func contains(path: String, in folders: [String]) -> Bool {
@@ -114,29 +111,30 @@ final class SecretFolderStore: ObservableObject {
 
     /// そのフォルダが一覧にそのまま載っているか(右クリックの「追加」と「外す」の切り替え)。
     func isListed(_ url: URL) -> Bool {
-        let target = Self.comparable(url.path)
-        return folders.contains { Self.comparable($0) == target }
+        let target = PlaceKey(url)
+        return folders.contains { PlaceKey(path: $0) == target }
     }
 
     // MARK: - 変更
 
     func add(_ url: URL) {
-        add(paths: [url.standardizedFileURL.path])
+        add(paths: [url.path(percentEncoded: false)])
     }
 
     func add(paths: [String]) {
         var updated = folders
-        for path in paths.map(MountTable.normalized)
-        where !updated.contains(where: { Self.comparable($0) == Self.comparable(path) }) {
+        // 2026-12-13 まで呼ぶ側が `standardizedFileURL` で揃えて渡していた(`/private` を外すかが実在で変わり、データ側の頭を扱わなかった)。
+        for path in paths.map({ PlaceKey.spelling(of: $0) })
+        where !updated.contains(where: { PlaceKey(path: $0) == PlaceKey(path: path) }) {
             updated.append(path)
         }
         if updated != folders { setFolders(updated) }
     }
 
     func remove(_ path: String) {
-        let target = Self.comparable(path)
-        guard folders.contains(where: { Self.comparable($0) == target }) else { return }
-        setFolders(folders.filter { Self.comparable($0) != target })
+        let target = PlaceKey(path: path)
+        guard folders.contains(where: { PlaceKey(path: $0) == target }) else { return }
+        setFolders(folders.filter { PlaceKey(path: $0) != target })
     }
 
     /// アプリ自身・アプリの外で名前を変えた・移したフォルダの登録を付け替える(FavoriteLocationStore.relocate と同じ規則)。
@@ -157,10 +155,10 @@ final class SecretFolderStore: ObservableObject {
     func importBackup(paths: [String], replacingExisting: Bool) -> Int {
         var updated = replacingExisting ? [] : folders
         var added = 0
-        for path in paths.map(MountTable.normalized)
-        where !path.isEmpty && !updated.contains(where: { Self.comparable($0) == Self.comparable(path) }) {
+        for path in paths.map({ PlaceKey.spelling(of: $0) })
+        where !path.isEmpty && !updated.contains(where: { PlaceKey(path: $0) == PlaceKey(path: path) }) {
             updated.append(path)
-            if !folders.contains(where: { Self.comparable($0) == Self.comparable(path) }) { added += 1 }
+            if !folders.contains(where: { PlaceKey(path: $0) == PlaceKey(path: path) }) { added += 1 }
         }
         if updated != folders { setFolders(updated) }
         return added

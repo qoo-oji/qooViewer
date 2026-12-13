@@ -33,19 +33,13 @@ nonisolated enum LastBookPresence: Sendable, Equatable {
     }
 
     private static func probe(_ url: URL, mounts: MountTable) -> LastBookPresence {
-        // 繋がっていないボリュームは、綴りだけで分かるので触らない(外れたあとも空のフォルダが残ることがある。
-        // MountTable.isOnAnUnmountedVolume のコメント)。
-        if mounts.isOnAnUnmountedVolume(url) { return .absent }
-        // 開くとき(AppState.open)と同じく、ブックマークから解決した URL はスコープを開いてから見る。開かずに見ると、
-        // 在る本がサンドボックスに隠されて見えない。
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        var info = stat()
-        // stat(リンクはたどる): 記号リンクの本は、先が無ければ開けない。
-        if stat(url.path, &info) == 0 { return .present }
-        switch errno {
-        case ENOENT, ENOTDIR: return .absent
-        default: return .unknown
+        // 判定は窓口 C(`ItemStatus.judgePath`)。繋がっていないボリュームは綴りだけで分かるので触らない(外れたあとも空のフォルダが
+        // 残ることがある)。開くとき(AppState.open)と同じく、ブックマークから解決した URL はスコープを開いてから見る(開かずに見ると、
+        // 在る本がサンドボックスに隠されて見えない)。リンクはたどる: 記号リンクの本は、先が無ければ開けない。
+        switch ItemStatus.judgePath(url, mounts: mounts, scoped: true) {
+        case .present: return .present
+        case .absent, .volumeNotConnected: return .absent
+        case .inTrash, .notResponding, .noPermission, .undetermined: return .unknown
         }
     }
 }

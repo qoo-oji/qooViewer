@@ -1,0 +1,374 @@
+import Foundation
+import SwiftData
+
+/// 同定・追従の共通部品の窓口 C: 項目ごとに 1 つの、居場所の手がかり(ブックマーク・ファイルノード識別子)の記録
+/// (docs/plans/identity-complete-plan-2026-12-13.md)。
+///
+/// ■ 機能から見えるもの
+/// 鍵(機能が今持っている鍵の文字列。本なら bookID)と値の型 `BookRowAnchors` と、下の口だけ。記録の型(`ItemRecord`)・
+/// `ModelContext` は見せない ―― DB 操作は別の作業で作り直すので、置き場所はこの中に閉じ込める。読む口は async にしてある
+/// (中身は今は共用の `ModelContext` の上だが、作り直しで置き場所がメインの外へ移っても呼び出し元が変わらない)。
+///
+/// ■ 置き場所
+/// 共用のストアの表 `ItemRecord`(4 つのストアと同じ `ModelContext`。CLAUDE.md の「1 つの ModelContext」)。この型は
+/// 状態を持たない(同じ `ModelContext` から作ったものはどれも同じ記録を見る)ので、各ストアが自分の `ModelContext` から作って持つ。
+///
+/// ■ 鍵
+/// 記録は鍵の `PlaceKey` で引く(同じ項目の別の綴り ―― 末尾の `/`・`/private`・NFD など ―― は同じ記録)。機能の鍵の決め方は
+/// 変えない(計画の「入れないもの」の L7)。
+///
+/// ■ 書く量
+/// 書く口は行を変えるだけで保存しない(呼び出し元のストアの保存に乗る。1 件ごとの保存は 1 万件で 10 分を超えた ―― 2026-12-06)。
+/// ストアを通らずに書く所は `save()` を呼ぶ。
+@MainActor
+struct ItemRecords {
+    /// 記録を使う機能の札。窓口は札の意味を知らない(`keep` で「この札の鍵はこれで全部」を受け取るだけ)。
+    enum Owner: String, CaseIterable, Sendable {
+        case layout, bookmark, metadata, collection
+        /// パスだけで覚えているフォルダの設定(シークレットフォルダ・スマートライブラリの対象フォルダ・自動登録フォルダ。
+        /// `FolderSettingBookmarks`)。
+        case folderSetting
+        /// 最近開いた本の履歴(`RecentFilesStore`)。
+        case history
+        /// 起動時に開き直す「前回開いていた本」(`LastActiveBookStore`)。
+        case lastBook
+        /// 書き出しの固定の保存先(`LastUsedFolderMemory.fixedExportFolder`)。
+        case exportFolder
+        /// 自動リネームの規則の対象フォルダ(`AutoRenameStore`)。
+        case autoRenameTarget
+        /// 書き出し用のカバーに指定した、本に含まれない専用ファイル(`BookLayoutSettings.externalCoverPath`)。
+        case externalCover
+    }
+
+    let modelContext: ModelContext
+
+    init(modelContext: ModelContext) {
+        self.modelContext = modelContext
+    }
+
+    // MARK: - 書く(値だけ。ファイルに触れない)
+
+    /// 鍵の記録に手がかりを書き、札を付ける。
+    ///
+    /// - ブックマークは渡されたら置き換える(開いた時点の新しいもの。以前は行ごとに作った時点のものが残っていた)。
+    /// - 載っているボリューム(`mountVolume`)も渡されたら置き換える(その項目がそこに在るのを見た時点の値)。
+    /// - 識別子は、記録が識別子を持たないか、ボリューム UUID を持たないときだけ書く(`FileNodeIdentifier.needsBackfill` ―― 以前の
+    ///   2026-12-13 まで各ストアにあった `backfillFileNodeIdentifier` と同じ決まり。同じパスで入れ替わったファイルの識別子で、元のファイルの識別子を
+    ///   上書きしない)。`replacesIdentifier` は、行を作り直す所(付け替え先の手がかりが分かっている所)が置き換えるときに使う。
+    /// - Returns: 記録の手がかりか札を変えたか(呼び出し元が保存するかを決める)。
+    @discardableResult
+    func register(_ key: String, anchors: BookRowAnchors?, owner: Owner, replacesIdentifier: Bool = false) -> Bool {
+        register([key: anchors], owner: owner, replacesIdentifier: replacesIdentifier)
+    }
+
+    /// まとめて登録する(`register(_:anchors:owner:replacesIdentifier:)` と同じ決まり。引くのは 1 回の問い合わせ)。
+    @discardableResult
+    func register(_ entries: [String: BookRowAnchors?], owner: Owner, replacesIdentifier: Bool = false) -> Bool {
+        guard !entries.isEmpty else { return false }
+        var changed = false
+        var rows = records(forKeys: Array(entries.keys))
+        for (key, anchors) in entries {
+            let placeKey = PlaceKey(path: key).value
+            let row: ItemRecord
+            var rowChanged = false
+            if let existing = rows[placeKey] {
+                row = existing
+            } else {
+                row = insert(key)
+                rows[placeKey] = row
+                rowChanged = true
+            }
+            if let data = anchors?.bookmarkData, row.bookmarkData != data {
+                row.bookmarkData = data
+                rowChanged = true
+            }
+            if let volume = anchors?.mountVolume, row.mountVolume != volume {
+                row.mountVolume = volume
+                rowChanged = true
+            }
+            if let identifier = anchors?.fileNodeIdentifier,
+               replacesIdentifier || FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier),
+               row.fileNodeIdentifier != identifier || row.volumeUUID != identifier.volumeUUID {
+                row.inodeNumber = identifier.inodeNumber
+                row.volumeDeviceNumber = identifier.volumeDeviceNumber
+                row.volumeUUID = identifier.volumeUUID
+                rowChanged = true
+            }
+            if add(owner, to: row) { rowChanged = true }
+            if rowChanged {
+                row.updatedAt = Date()
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /// 識別子だけを書き足す(`register` と同じ決まり。札は付けない ―― 記録が無ければ何もしない)。
+    func backfill(_ key: String, identifier: FileNodeIdentifier) {
+        guard let row = record(forKey: key), FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier),
+              row.fileNodeIdentifier != identifier || identifier.volumeUUID != nil else { return }
+        row.inodeNumber = identifier.inodeNumber
+        row.volumeDeviceNumber = identifier.volumeDeviceNumber
+        row.volumeUUID = identifier.volumeUUID
+        row.updatedAt = Date()
+    }
+
+    /// 鍵の付け替え(本が動いた・名前が変わった)。`moves` は古い鍵 → 新しい鍵。新しい鍵に記録がもうあれば、古い記録の手がかりで
+    /// 空いている所だけを埋めて古い記録を消す(新しい場所で作られた手がかりのほうが新しい)。
+    ///
+    /// 載っているボリューム(`mountVolume`)は、別のボリュームへ付け替えた記録では消す(次に在るのを見た所が記録し直す)。以前の
+    /// 同期フォルダは付け替えのたびに消し、自動リネームの対象は同じボリュームの中でだけ付け替えて値を保っていた ―― どちらも
+    /// 「同じボリュームなら同じ値、違えば分からない」の決まりで、ここに 1 つにした。
+    /// - Parameter locators: 付け替え先で求め直した手がかり(あれば置き換える。`BookRelocationPlan.locators`)。
+    /// - Parameter mounts: ボリュームの判定に使うマウントの表(`getmntinfo` の写しを読むだけで、ファイルには触れない)。
+    func rekey(_ moves: [String: String], locators: [String: BookRowAnchors] = [:], mounts: MountTable = .current()) {
+        guard !moves.isEmpty else { return }
+        // 先に全部を引いてから書き換える(入れ替え `A→B, B→A` で、書き換えた行を引き直さないように)。引くのは古い鍵と新しい鍵の
+        // 2 回の問い合わせだけ(フォルダの移動で千冊が動いても、1 冊ごとに引かない)。
+        let byOldKey = records(forKeys: Array(moves.keys))
+        let byNewKey = records(forKeys: Array(moves.values))
+        let sources = moves.compactMap { old, new in byOldKey[PlaceKey(path: old).value].map { ($0, new) } }
+        let movingRows = Set(sources.map { ObjectIdentifier($0.0) })
+        // 付け替えた先の鍵 → 記録(下の手がかりの書き込みは、保存前の書き換えを問い合わせで引き直さずにこれで引く)。付け替えた記録も
+        // ここへ入れるので、別々の古い鍵 2 つが記録の無い同じ新しい鍵へ移ると、2 つ目は 1 つ目へまとまる(2026-12-13 のレビューの L3 ――
+        // 以前は問い合わせで引いた `byNewKey` だけを見て、同じ鍵の記録が 2 つできた)。
+        var landed = byNewKey.filter { !movingRows.contains(ObjectIdentifier($0.value)) }
+        for (row, new) in sources {
+            let newKey = PlaceKey(path: new).value
+            if row.mountVolume != nil, newKey != row.key,
+               !mounts.areOnSameVolume(URL(filePath: row.spelling), URL(filePath: new)) {
+                row.mountVolume = nil
+            }
+            if newKey == row.key {
+                row.spelling = new
+                landed[newKey] = landed[newKey] ?? row
+            } else if let existing = landed[newKey], existing !== row {
+                if existing.bookmarkData == nil { existing.bookmarkData = row.bookmarkData }
+                if existing.mountVolume == nil { existing.mountVolume = row.mountVolume }
+                if existing.fileNodeIdentifier == nil {
+                    existing.inodeNumber = row.inodeNumber
+                    existing.volumeDeviceNumber = row.volumeDeviceNumber
+                    existing.volumeUUID = row.volumeUUID
+                }
+                for owner in owners(of: row) { add(owner, to: existing) }
+                modelContext.delete(row)
+                continue
+            } else {
+                row.key = newKey
+                row.spelling = new
+                landed[newKey] = row
+            }
+            row.updatedAt = Date()
+        }
+        for (new, anchors) in locators {
+            guard let row = landed[PlaceKey(path: new).value] else { continue }
+            if let data = anchors.bookmarkData { row.bookmarkData = data }
+            if let volume = anchors.mountVolume { row.mountVolume = volume }
+            if let identifier = anchors.fileNodeIdentifier {
+                row.inodeNumber = identifier.inodeNumber
+                row.volumeDeviceNumber = identifier.volumeDeviceNumber
+                row.volumeUUID = identifier.volumeUUID
+            }
+        }
+    }
+
+    /// 「この札の鍵はこれで全部」。ここに無い鍵の記録から札を外し、どの札にも残っていない記録を消す
+    /// (以前の `FolderSettingBookmarks.sync(paths:)` の決まりを全員へ広げたもの)。札ごとに 1 か所(起動の後)だけが呼ぶ。
+    /// 行の削除の取り消し(⌘Z)が記録を当てにできるよう、削除のたびには呼ばない。
+    func keep(_ keys: Set<String>, owner: Owner) {
+        let kept = Set(keys.map { PlaceKey(path: $0).value })
+        let tag = ",\(owner.rawValue),"
+        let rows = (try? modelContext.fetch(FetchDescriptor<ItemRecord>(predicate: #Predicate { $0.owners.contains(tag) }))) ?? []
+        for row in rows where !kept.contains(row.key) {
+            row.owners = row.owners.replacingOccurrences(of: tag, with: ",")
+            if row.owners == "," { modelContext.delete(row) }
+        }
+    }
+
+    /// ストアを通らずに書いた所が呼ぶ。
+    func save() {
+        try? modelContext.save()
+    }
+
+    // MARK: - 読む
+
+    /// 鍵ごとの手がかり(記録の無い鍵は入らない)。
+    func anchors(for keys: [String]) async -> [String: BookRowAnchors] {
+        anchorsNow(for: keys)
+    }
+
+    /// 鍵 1 つの手がかり。
+    func anchors(for key: String) async -> BookRowAnchors? {
+        anchorsNow(for: [key])[key]
+    }
+
+    /// `identifier` と同じファイルノードを指す記録の鍵(登録したときの綴り)。新しく書かれた順。
+    func keys(sharing identifier: FileNodeIdentifier) async -> [String] {
+        keysNow(sharing: identifier)
+    }
+
+    // MARK: - 同期の読み(移す途中の所だけ)
+
+    /// **同期の読み。** 行の取り消しの写し・既存の同期の流れの中でだけ使う(新しいコードは async の口を使う)。
+    /// DB の作り直しで消す前提の口なので、呼び出し元を増やさない。
+    func anchorsNow(for keys: [String]) -> [String: BookRowAnchors] {
+        var result: [String: BookRowAnchors] = [:]
+        let rows = records(forKeys: keys)
+        for key in keys {
+            guard let row = rows[PlaceKey(path: key).value] else { continue }
+            result[key] = BookRowAnchors(fileNodeIdentifier: row.fileNodeIdentifier, bookmarkData: row.bookmarkData,
+                                         mountVolume: row.mountVolume)
+        }
+        return result
+    }
+
+    /// 同期の読み(`anchorsNow` のコメント)。
+    func keysNow(sharing identifier: FileNodeIdentifier) -> [String] {
+        nodeMatches(identifier).sorted { $0.updatedAt > $1.updatedAt }.map(\.spelling)
+    }
+
+    // MARK: - 移行
+
+    /// 移行を済ませた印(`migrateIfNeeded`)。`qooViewer.pref.` の外(設定の初期化・保存データの書き出しの対象にしない ―― 記録はブックマークを
+    /// 持つので書き出さない決まり)。
+    static let migratedDefaultsKey = "qooViewer.itemRecords.migratedFromBookRows"
+
+    /// 4 つのストアの行の列(以前の写し)から記録を作る。値の写しだけでファイルに触れない。1 回の問い合わせ × 5 と 1 回の保存。
+    ///
+    /// 動くのは、**移行の印が無いか、記録の表が空のとき**(2026-12-13 のレビューの C1)。以前は「表が空のとき」だけで、起動の準備より前に記録を
+    /// 書く所(自動リネームの以前のボリューム・フォルダの設定の以前の辞書・本を開いたときの登録)があると表が空でなくなり、**一度も**
+    /// 移行しなかった。表が空の条件も残す(古いアプリで開かれて表が落ちたとき、そのアプリが書き続けた列から作り直す)。
+    /// 既に記録がある鍵は、空いている所(ブックマーク・識別子)だけを埋めて札を足す(先に書いた記録のほうが新しい)。
+    ///
+    /// 同じ鍵に写しが複数あれば、ブックマークは**行の日時がいちばん新しい行**のもの(レビューの M6。以前は並び順で最初のもの ―― 行ごとに
+    /// 作った時点が違い、古いブックマークは動いた本を見失いうる)、識別子はボリューム UUID まで持つものを先に採る。
+    /// - Returns: 作った・書き足した記録の数。
+    @discardableResult
+    func migrateIfNeeded(defaults: UserDefaults) -> Int {
+        let isEmpty = ((try? modelContext.fetchCount(FetchDescriptor<ItemRecord>())) ?? 0) == 0
+        guard isEmpty || !defaults.bool(forKey: Self.migratedDefaultsKey) else { return 0 }
+        struct Merged {
+            var spelling: String
+            var anchors: BookRowAnchors
+            var bookmarkDate: Date?
+            var owners: Set<Owner>
+        }
+        var merged: [String: Merged] = [:]
+        func merge(_ bookID: String, _ bookmark: Data?, _ identifier: FileNodeIdentifier?, _ date: Date, _ owner: Owner) {
+            let key = PlaceKey(path: bookID).value
+            var entry = merged[key] ?? Merged(spelling: bookID, anchors: BookRowAnchors(), bookmarkDate: nil, owners: [])
+            if let bookmark, !bookmark.isEmpty, entry.bookmarkDate.map({ date > $0 }) ?? true {
+                entry.anchors.bookmarkData = bookmark
+                entry.bookmarkDate = date
+            }
+            if let identifier, FileNodeIdentifier.needsBackfill(entry.anchors.fileNodeIdentifier),
+               entry.anchors.fileNodeIdentifier == nil || identifier.volumeUUID != nil {
+                entry.anchors.fileNodeIdentifier = identifier
+            }
+            entry.owners.insert(owner)
+            merged[key] = entry
+        }
+        for row in (try? modelContext.fetch(FetchDescriptor<BookLayoutSettings>())) ?? [] {
+            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, row.updatedAt, .layout)
+        }
+        for row in (try? modelContext.fetch(FetchDescriptor<Bookmark>())) ?? [] {
+            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, row.updatedAt, .bookmark)
+        }
+        for row in (try? modelContext.fetch(FetchDescriptor<BookMetadata>())) ?? [] {
+            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, row.updatedAt, .metadata)
+        }
+        for row in (try? modelContext.fetch(FetchDescriptor<CollectionItem>())) ?? [] {
+            merge(row.bookID, row.bookmarkData, row.legacyFileNodeIdentifier, row.addedAt, .collection)
+        }
+        // 既にある記録(先に書いた所のもの)。表が空なら引かない。
+        let existing = isEmpty ? [:] : records(forKeys: Array(merged.keys))
+        var touched = 0
+        for (key, entry) in merged {
+            let row: ItemRecord
+            var changed = false
+            if let found = existing[key] {
+                row = found
+            } else {
+                row = ItemRecord(key: key, spelling: entry.spelling)
+                modelContext.insert(row)
+                changed = true
+            }
+            if row.bookmarkData == nil, let bookmark = entry.anchors.bookmarkData {
+                row.bookmarkData = bookmark
+                changed = true
+            }
+            if let identifier = entry.anchors.fileNodeIdentifier, FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier),
+               row.fileNodeIdentifier == nil || identifier.volumeUUID != nil, row.fileNodeIdentifier != identifier {
+                row.inodeNumber = identifier.inodeNumber
+                row.volumeDeviceNumber = identifier.volumeDeviceNumber
+                row.volumeUUID = identifier.volumeUUID
+                changed = true
+            }
+            for owner in entry.owners where add(owner, to: row) { changed = true }
+            if changed { touched += 1 }
+        }
+        if touched > 0 { save() }
+        defaults.set(true, forKey: Self.migratedDefaultsKey)
+        return touched
+    }
+
+    /// `identifier` と同じファイルノードを指す記録のブックマーク(保存データの取り込みの照合)。同期の読み(`anchorsNow` のコメント。
+    /// 呼ぶのは同期の流れの中だけなので、async の版は置かない ―― 2026-12-13 に呼び出し元の無い版を消した)。
+    func bookmarksNow(sharing identifier: FileNodeIdentifier) -> [Data] {
+        nodeMatches(identifier).compactMap(\.bookmarkData)
+    }
+
+    // MARK: - 中
+
+    private func nodeMatches(_ identifier: FileNodeIdentifier) -> [ItemRecord] {
+        let inode: Int64? = identifier.inodeNumber
+        let rows = (try? modelContext.fetch(FetchDescriptor<ItemRecord>(predicate: #Predicate { $0.inodeNumber == inode }))) ?? []
+        return rows.filter { $0.fileNodeIdentifier == identifier }
+    }
+
+    /// テストだけ: 記録そのもの(古い行・マウント順の変化を作るため。アプリのコードは使わない)。
+    func recordForTesting(_ key: String) -> ItemRecord? { record(forKey: key) }
+
+    private func record(forKey key: String) -> ItemRecord? {
+        let placeKey = PlaceKey(path: key).value
+        var descriptor = FetchDescriptor<ItemRecord>(predicate: #Predicate { $0.key == placeKey })
+        descriptor.fetchLimit = 1
+        return try? modelContext.fetch(descriptor).first
+    }
+
+    /// 鍵(`PlaceKey` の値)ごとの記録。多い鍵は 1 回の問い合わせでまとめて引く。
+    private func records(forKeys keys: [String]) -> [String: ItemRecord] {
+        guard !keys.isEmpty else { return [:] }
+        let wanted = Array(Set(keys.map { PlaceKey(path: $0).value }))
+        let rows = (try? modelContext.fetch(FetchDescriptor<ItemRecord>(predicate: #Predicate { wanted.contains($0.key) }))) ?? []
+        var byKey: [String: ItemRecord] = [:]
+        for row in rows where byKey[row.key] == nil { byKey[row.key] = row }
+        return byKey
+    }
+
+    private func insert(_ key: String) -> ItemRecord {
+        let row = ItemRecord(key: PlaceKey(path: key).value, spelling: key)
+        modelContext.insert(row)
+        return row
+    }
+
+    @discardableResult
+    private func add(_ owner: Owner, to row: ItemRecord) -> Bool {
+        let tag = ",\(owner.rawValue),"
+        guard !row.owners.contains(tag) else { return false }
+        row.owners += "\(owner.rawValue),"
+        return true
+    }
+
+    private func owners(of row: ItemRecord) -> [Owner] {
+        Owner.allCases.filter { row.owners.contains(",\($0.rawValue),") }
+    }
+}
+
+extension ItemRecord {
+    /// inode とデバイス番号が揃っているときだけ識別子として返す(行の列と同じ決まり)。
+    var fileNodeIdentifier: FileNodeIdentifier? {
+        guard let inodeNumber, let volumeDeviceNumber else { return nil }
+        return FileNodeIdentifier(inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID)
+    }
+}

@@ -403,7 +403,7 @@ suite の一覧は [02](02-project-and-build.md#テストターゲットqooviewe
   4 つのストアで共有する形にしないと、片方の変更がもう片方から見えない(CLAUDE.md /
   [06](06-persistence.md))。テスト用のコンテナは別物なので、これでアプリの保存先には触れない。
 - **メインアクターのストアをテストの中で作ると、走っているアプリ側にも少しだけ触れる。**
-  `FavoritesStore` / `BookmarkStore` は固定のキーで `MenuBarMenuGate.shared` へ登録するので、
+  `BookmarkStore` は固定のキーで `MenuBarMenuGate.shared` へ登録するので、
   テストのストアがアプリのストアの登録を置き換える(影響はテストホストのメニューの更新だけで、
   保存されるものは無い)。ブックマークの書き込みが投げる `.bookmarksDidChange` も同じで、
   アプリ側は自分の保存先を読み直すだけ。
@@ -580,9 +580,8 @@ suite の中身は [02](02-project-and-build.md#テストターゲットqooviewe
   `BookmarkStore` は deinit で購読を外しているが**間に合わない** ―― 解放がメインスレッド
   以外で始まると、メインキューでの通知の処理と重なる。`close()` で、コンテナが解放される
   より前に、メインアクターの上で外す。
-- お気に入りの登録は**実体のあるファイル**でないと失敗する
-  (`FavoritesStore.makeBookmarkData` がセキュリティスコープ付きブックマークを作れない)。
-  `bookID` だけの本ではテストにならない。
+- お気に入りの登録は**実体のあるファイル**でないと失敗していた(`FavoritesStore.makeBookmarkData`。お気に入りは
+  2026-10-24 に機能ごと消した)。
 
 **B2 でできたもの(2026-09-06、428 → 435 テスト)**
 `BookExportViewModel.exportOne` を `prepare(row:book:displayState:)`(材料集め)と
@@ -616,7 +615,7 @@ suite の中身は [02](02-project-and-build.md#テストターゲットqooviewe
   ため、許可済みフォルダ(実在 → `/var/…`)と**見つからない本**のパス(実在しない →
   `/private/var/…`)が食い違い、配下にあるのに「覆われていない」と判定されていた。この判定は
   `LibraryCleanupViewModel` が見つからない本に対しても行うので実際に効く経路。先頭の `private`
-  を必ず外して揃える形に直した(`normalizedComponents`)。**手元では素通りする** ―― サンドボックスの
+  を必ず外して揃える形に直した(`normalizedComponents`。2026-12-13 からは `PlaceKey.isAtOrUnder` で比べ、var・tmp・etc の下だけ外す)。**手元では素通りする** ―― サンドボックスの
   コンテナ配下には `/private` が出ないため。CI(サンドボックス無し、作業フォルダが
   `/private/var/folders/…`)で落ちて分かった。テストは**実在しないファイル**で確かめること。
 - `RecentFilesStore` は `init` で非同期の再検証(`scheduleRefresh`)を投げるが、実体のある

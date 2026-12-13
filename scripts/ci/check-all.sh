@@ -34,6 +34,7 @@ run check-docs-links.sh
 run check-test-waits.sh
 run check-test-windows.sh
 run check-workflows.sh
+run check-api-bans.py
 
 printf '\n'
 if [ "${#failed[@]}" -eq 0 ]; then

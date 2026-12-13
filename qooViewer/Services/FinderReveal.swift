@@ -42,7 +42,7 @@ nonisolated enum FinderReveal {
             let found = await FileIO.perform { () -> Bool? in
                 // スコープ付きで解決されたURLなら、ここで開いてから確認する必要がある。
                 // スコープの付いていないURLではfalseが返るだけで無害(start/stopは回数さえ
-                // 釣り合っていればよい。RecentFilesStore.fileExists(at:)と同じ考え方)。
+                // 釣り合っていればよい。ItemStatus.judge と同じ考え方)。
                 let didStartAccessing = url.startAccessingSecurityScopedResource()
                 defer {
                     if didStartAccessing {
@@ -145,13 +145,9 @@ nonisolated enum PageFileAccess {
 
     /// パスの文字列だけで決める(2026-10-25 のハング・クラッシュの監査 A8-7)。以前は `standardizedFileURL` で揃えていて、これは
     /// 先頭の `/private` を外すかどうかを決めるためにファイルに触る(docs/13)ので、ネットワーク上のページの「Finder で表示」で
-    /// メインが待たされえた。`/private` は両方の側で外して比べる。
+    /// メインが待たされえた。`/private` は両方の側で揃えて比べる(共通部品の `PlaceKey`。2026-12-13)。
     private static func isInTemporaryDirectory(_ url: URL) -> Bool {
-        func spelled(_ path: String) -> String {
-            MountTable.normalized(path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path)
-        }
-        let temporaryPath = spelled(FileManager.default.temporaryDirectory.path)
-        return MountTable.path(spelled(url.path), isAtOrUnder: temporaryPath)
+        PlaceKey(url).isAtOrUnder(PlaceKey(FileManager.default.temporaryDirectory))
     }
 }
 

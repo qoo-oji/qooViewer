@@ -31,7 +31,7 @@ extension FileBrowserActions {
         let canShow = canShowAutoRenameMenu(entries)
         let isEnabled = canConfigureAutoRename(entries)
         let folder = entry.url
-        let path = AutoRename.canonicalPath(of: folder)
+        let path = PlaceKey.spelling(of: folder)
         var nodes: [FileBrowserMenuNode] = store.rules.map { rule in
             let contains = store.ruleContains(path: path, ruleID: rule.id)
             // 外すのはいつでも(対象から外れたフォルダの後始末)。入れるのは入れられるフォルダで、規則に空きがあるときだけ。
@@ -63,7 +63,7 @@ extension FileBrowserActions {
     func toggleAutoRename(folder: URL, ruleID: UUID) -> Task<Void, Never>? {
         // 規則は保存を伴うので、外すのもシークレットウインドウでは断る(メニューの淡色と同じ条件)。
         guard allowsSaving, let store = autoRenameStore, let service = autoRenameService else { return nil }
-        let path = AutoRename.canonicalPath(of: folder)
+        let path = PlaceKey.spelling(of: folder)
         if store.ruleContains(path: path, ruleID: ruleID) {
             store.removeTarget(path: path, fromRule: ruleID)
             return nil

@@ -13,6 +13,11 @@ import SwiftUI
 /// 検索文字列・置換文字列・大文字小文字・フォルダの名前も変えるか・サブフォルダを含めるかが変わると、印の中身と合わなくなって
 /// 自然に外れる(AutoRenameTarget.isConfirmed)。規則や対象を OFF にしたときは、ここで印を消す ―― ON に戻したら確認し直す。
 ///
+/// ■ 対象フォルダの居場所の手がかり(2026-12-13)
+/// 対象フォルダのボリューム(「ボリュームは繋がっているのにフォルダが無い」の判定)とブックマーク(移動の提案)は、項目ごとの記録
+/// (窓口 C の `ItemRecords`、札 `.autoRenameTarget`)に置く。同じフォルダがフォルダの設定(同期フォルダなど)でもあれば同じ記録。
+/// 規則の JSON は対象のパスだけを持つ(以前の `volumeUUID`・`bookmark` は移行の元だけ ―― `init`・`adoptLegacyBookmarks`)。
+///
 /// 保存は `UserDefaults` の JSON。「すべてのデータを削除」はドメインごと消すので一緒に消え、「初期設定に戻す」の対象ではない
 /// (よく使う項目と同じ。§8 の 10)。`AppStores.allObjectWillChangePublishers` には**足さない**(メニューバーに現れない)。
 @MainActor
@@ -28,9 +33,12 @@ final class AutoRenameStore: ObservableObject {
     @Published private(set) var excludedPaths: [String]
 
     private let defaults: UserDefaults
+    /// 対象フォルダの居場所の手がかり(型コメント)。実行役(AutoRenameService)もここから読む。
+    let records: ItemRecords
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, records: ItemRecords) {
         self.defaults = defaults
+        self.records = records
         if let data = defaults.data(forKey: Self.defaultsKey),
            let decoded = try? JSONDecoder().decode([AutoRenameRule].self, from: data) {
             rules = decoded
@@ -38,10 +46,75 @@ final class AutoRenameStore: ObservableObject {
             rules = []
         }
         excludedPaths = defaults.stringArray(forKey: Self.excludedPathsKey) ?? []
+        adoptLegacyVolumes()
     }
 
+    /// 以前の JSON の対象ごとのボリュームを記録へ移す(値の写しだけ。記録が値を持っていれば記録を採る)。実行役が最初に対象を
+    /// 確かめるより前に済ませるため、作った直後に同期で。
+    private func adoptLegacyVolumes() {
+        let legacy = rules.flatMap(\.targets).filter { $0.volumeUUID != nil }
+        guard !legacy.isEmpty else { return }
+        let known = records.anchorsNow(for: legacy.map(\.path))
+        var entries: [String: BookRowAnchors?] = [:]
+        for target in legacy where known[target.path]?.mountVolume == nil {
+            entries[target.path] = BookRowAnchors(mountVolume: target.volumeUUID)
+        }
+        records.register(entries, owner: .autoRenameTarget)
+        records.save()
+        for ruleIndex in rules.indices {
+            for targetIndex in rules[ruleIndex].targets.indices { rules[ruleIndex].targets[targetIndex].volumeUUID = nil }
+        }
+        save()
+    }
+
+    /// 以前の JSON の対象ごとのブックマーク(**セキュリティスコープの無い**もの)を記録へ移す(起動の後に 1 回。AppStores.prepareItemRecords)。
+    ///
+    /// 記録のブックマークはどれもセキュリティスコープ付き(`BookmarkResolution` が `.withSecurityScope` で解く)なので、古いデータを
+    /// そのまま入れず、**作り直す**: フォルダがパスに在ればそこから、無ければ古いブックマークの指す先(移った先)から。権限の無い場所では
+    /// 作れず、その対象の記録はブックマークを持たない(移動の提案が「見つからない」になる)。記録がもうブックマークを持てば作らない。
+    func adoptLegacyBookmarks() async {
+        let legacy = Dictionary(rules.flatMap(\.targets).compactMap { target in target.bookmark.map { (target.path, $0) } },
+                                uniquingKeysWith: { first, _ in first })
+        guard !legacy.isEmpty else { return }
+        let known = records.anchorsNow(for: Array(legacy.keys))
+        let wanted = legacy.filter { known[$0.key]?.bookmarkData == nil }
+        let created = await FileIO.perform(qos: .utility) { () -> [String: Data] in
+            let mounts = MountTable.current()
+            var created: [String: Data] = [:]
+            for (path, oldData) in wanted {
+                let url = URL(fileURLWithPath: path, isDirectory: true)
+                guard !mounts.isOnAnUnmountedVolume(url), !mounts.isRemote(url) else { continue }
+                var isDirectory: ObjCBool = false
+                var source: URL?
+                if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
+                    source = url
+                } else {
+                    var isStale = false
+                    // 以前のスコープの無いブックマークは `BookmarkResolution`(`.withSecurityScope`)では解かない。繋がっていない
+                    // ボリュームへは上で見送り、ここでも繋ぎに行かず画面も出さない。
+                    source = try? URL(resolvingBookmarkData: oldData, options: [.withoutUI, .withoutMounting], relativeTo: nil,  // qoo-allow: COD-111 以前のスコープの無いブックマークを移行のためだけに解く(権限は使わない)
+                                      bookmarkDataIsStale: &isStale)
+                }
+                if let source, let data = BookRowAnchors.probe(source).bookmarkData { created[path] = data }
+            }
+            return created
+        }
+        let current = Set(rules.flatMap(\.targets).map(\.path))
+        var entries: [String: BookRowAnchors?] = [:]
+        for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
+        records.register(entries, owner: .autoRenameTarget)
+        records.save()
+        for ruleIndex in rules.indices {
+            for targetIndex in rules[ruleIndex].targets.indices { rules[ruleIndex].targets[targetIndex].bookmark = nil }
+        }
+        save()
+    }
+
+    /// いまの対象フォルダのパス(記録の片付け `ItemRecords.keep` に渡す)。
+    var targetPaths: Set<String> { Set(rules.flatMap(\.targets).map(\.path)) }
+
     func exclude(path: String) {
-        let path = AutoRename.canonicalPath(path)
+        let path = PlaceKey.spelling(of: path)
         guard !excludedPaths.contains(path) else { return }
         excludedPaths = Array((excludedPaths + [path]).suffix(Self.maxExcludedPaths))
         defaults.set(excludedPaths, forKey: Self.excludedPathsKey)
@@ -57,7 +130,7 @@ final class AutoRenameStore: ObservableObject {
         var changed = false
         var relocated: [String] = []
         for path in excludedPaths {
-            guard let moved = change.relocatedPath(for: path).map(AutoRename.canonicalPath), moved != path,
+            guard let moved = change.relocatedPath(for: path).map({ PlaceKey.spelling(of: $0) }), moved != path,
                   (moved as NSString).lastPathComponent == (path as NSString).lastPathComponent else {
                 relocated.append(path)
                 continue
@@ -80,15 +153,17 @@ final class AutoRenameStore: ObservableObject {
     func relocateTargets(using change: FileSystemChange, mounts: MountTable = .current()) -> Bool {
         guard !change.relocations.isEmpty else { return false }
         var changed = false
+        var moves: [String: String] = [:]
         for ruleIndex in rules.indices {
             let rule = rules[ruleIndex]
             var targets = rule.targets
             for targetIndex in targets.indices {
                 let old = targets[targetIndex]
-                guard let moved = change.relocatedPath(for: old.path).map(AutoRename.canonicalPath), moved != old.path,
+                guard let moved = change.relocatedPath(for: old.path).map({ PlaceKey.spelling(of: $0) }), moved != old.path,
                       mounts.areOnSameVolume(URL(fileURLWithPath: old.path, isDirectory: false), URL(fileURLWithPath: moved, isDirectory: false)),
                       !targets.contains(where: { $0.id != old.id && $0.path == moved }) else { continue }
                 let wasConfirmed = old.confirmedSignature == old.signature(for: rule)
+                moves[old.path] = moved
                 targets[targetIndex].path = moved
                 targets[targetIndex].confirmedSignature = wasConfirmed ? targets[targetIndex].signature(for: rule) : nil
             }
@@ -96,6 +171,12 @@ final class AutoRenameStore: ObservableObject {
                 rules[ruleIndex].targets = targets
                 changed = true
             }
+        }
+        // 記録(ボリューム・ブックマーク)も新しいパスへ。同じボリュームの中だけなのでボリュームの記録はそのまま残る(ItemRecords.rekey)。
+        // フォルダの設定の控えが先に付け替えていれば、古い鍵にはもう記録が無く何もしない。
+        if !moves.isEmpty {
+            records.rekey(moves, mounts: mounts)
+            records.save()
         }
         if changed { save() }
         return changed
@@ -191,13 +272,16 @@ final class AutoRenameStore: ObservableObject {
     // MARK: - 対象
 
     /// 対象を足す。上限・同じパスが既にあるときは false。
+    /// - Parameter anchors: そのフォルダの手がかり(ボリューム・ブックマーク。`AutoRenameService.anchors(for:)`)。記録へ書く。
     @discardableResult
-    func add(target: AutoRenameTarget, toRule ruleID: UUID) -> Bool {
+    func add(target: AutoRenameTarget, anchors: BookRowAnchors? = nil, toRule ruleID: UUID) -> Bool {
         guard let index = rules.firstIndex(where: { $0.id == ruleID }),
               rules[index].targets.count < AutoRename.maxTargetsPerRule,
               !rules[index].targets.contains(where: { $0.path == target.path })
         else { return false }
         rules[index].targets.append(target)
+        records.register(target.path, anchors: anchors, owner: .autoRenameTarget)
+        records.save()
         save()
         return true
     }
@@ -212,7 +296,7 @@ final class AutoRenameStore: ObservableObject {
 
     /// そのパスを対象に持つ規則から、そのパスの対象を外す(右クリックのチェックを外したとき)。
     func removeTarget(path: String, fromRule ruleID: UUID) {
-        let path = AutoRename.canonicalPath(path)
+        let path = PlaceKey.spelling(of: path)
         guard let target = rule(withID: ruleID)?.targets.first(where: { $0.path == path }) else { return }
         removeTarget(id: target.id, fromRule: ruleID)
     }
@@ -276,10 +360,13 @@ final class AutoRenameStore: ObservableObject {
         if changed { save() }
     }
 
-    /// 移動の提案で「更新」した(§6.3)。パス・ボリューム・ブックマークを新しい場所で書き直し、見つからなくなる前の ON/OFF に戻す。
-    /// 確認の印は外れる(パスが印の中身に入っている)ので、ON に戻った対象は確認し直してから掛かる。
-    func relocate(targetIDs: Set<UUID>, to path: String, volumeUUID: String?, bookmark: Data?) {
-        let normalized = AutoRename.canonicalPath(path)
+    /// 移動の提案で「更新」した(§6.3)。パスを新しい場所で書き直し(ボリューム・ブックマークは新しいパスの記録へ)、見つからなくなる
+    /// 前の ON/OFF に戻す。確認の印は外れる(パスが印の中身に入っている)ので、ON に戻った対象は確認し直してから掛かる。
+    /// 古いパスの記録は残す(ほかの規則の同じパスの対象・ほかの機能が使っているかもしれない。使われなくなれば起動時の `keep` が消す)。
+    func relocate(targetIDs: Set<UUID>, to path: String, anchors: BookRowAnchors?) {
+        let normalized = PlaceKey.spelling(of: path)
+        records.register(normalized, anchors: anchors, owner: .autoRenameTarget, replacesIdentifier: true)
+        records.save()
         var changed = false
         for ruleIndex in rules.indices {
             var targets = rules[ruleIndex].targets
@@ -291,8 +378,6 @@ final class AutoRenameStore: ObservableObject {
                     continue
                 }
                 targets[targetIndex].path = normalized
-                targets[targetIndex].volumeUUID = volumeUUID
-                targets[targetIndex].bookmark = bookmark
                 targets[targetIndex].state = targets[targetIndex].stateBeforeMissing ?? .enabled
                 targets[targetIndex].stateBeforeMissing = nil
                 targets[targetIndex].confirmedSignature = nil
@@ -322,7 +407,7 @@ final class AutoRenameStore: ObservableObject {
 
     /// そのパスを対象に持つか(右クリックのチェック)。
     func ruleContains(path: String, ruleID: UUID) -> Bool {
-        let path = AutoRename.canonicalPath(path)
+        let path = PlaceKey.spelling(of: path)
         return rule(withID: ruleID)?.targets.contains { $0.path == path } ?? false
     }
 

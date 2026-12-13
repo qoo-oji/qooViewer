@@ -1,0 +1,64 @@
+# ファイル → 機能。上から順に照合し、最初に当たった行で決まる。照合はリポジトリからの相対パス(パッケージは pkg/…、生成物は gen/…)。
+# 列: 正規表現 <TAB> 機能 ID <TAB> 機能名
+# 機能は CLAUDE.md・設定の機能スイッチ・メニューの区分から取った。共通の基盤(同定・位置・権限・ファイル入出力)は機能ではなく「基盤」として分ける。
+
+# --- パッケージ・生成物・XPC サービス ---
+^pkg/ZIPFoundation/	P-zip	ZIPFoundation(パッケージ)
+^pkg/SevenZip\.swift/	P-7z	SevenZip.swift フォーク(パッケージ)
+^pkg/Unrar\.swift/	P-rar	Unrar.swift フォーク(パッケージ)
+^pkg/qooMeta/	P-qoometa	qooMeta(パッケージ)
+^pkg/StackNestViewerKit/	P-stacknest	StackNestViewerKit(パッケージ)
+^gen/	G-gen	ビルドが生成するコード(文字列・アセット・バンドル参照)
+^NetworkVolumeConnector/	F-netserver	ネットワークのサーバとボリュームの接続(XPC)
+^StackNestConnector/	F-stacknest	StackNest の本と通信(XPC)
+
+# --- 基盤: 同定・位置・存在・移動への追従 ---
+qooViewer/(Services/(BookLocationResolver|BookRelocation|FileNodeIdentifier|BookmarkResolution|BookURLResolver|StoredBookLocator|LastBookPresence|ContentFingerprint|BookSourceFacts|SecurityScopedHandoff)|ViewModels/(BookRecordRelocator|ExternalMoveSweeper|FolderSettingBookmarks|FolderAccessStore|NonBookFolderSweeper|BookSavedDataEraser|KnownBooks)|Services/FileOperations/(MountTable|FileSystemChange))\.swift$	B-identity	基盤: 同定・位置・存在・権限・移動への追従
+# --- 基盤: ファイル入出力と操作のエンジン ---
+qooViewer/Services/(FileOperations/(FileIO|FileOperationService|FileOperationService\+Archives|FileOperationTypes|FileOperationPreflight|FileCopyEngine|ArchiveExtractor|ArchiveExtractionPlan|ZipCompressor|ReplaceBackupJournal|ReplaceBackupRecovery|TrashAvailability|SystemSoundPlayer)|TemporaryFileStore|TemporaryCopyRegistry|StorageUsageScanner|DirectoryBrowser|ShelfFolderResolver|FolderChangeWatcher)\.swift$	B-fileops	基盤: ファイル入出力・操作のエンジン・本の判定・変更の見張り
+# --- 基盤: ネットワークボリュームの読み出し ---
+qooViewer/Services/(NetworkVolumeReading|StagedFileSource)\.swift$	B-netread	基盤: ネットワークボリュームの読み出し(写し)
+qooViewer/Services/NetworkVolumes/	F-netserver	ネットワークのサーバとボリュームの接続
+# --- 本の読み込み・ページ ---
+qooViewer/Services/(BookLoader|BookPageListCache|BookDiskCaches|BookInternalBrowsing|ArchiveReading|CentralDirectoryZipReader|ZipArchiveReader|RarArchiveReader|SevenZipArchiveReader|NestedArchiveResolver|EpubStructureResolver|PDFStructureResolver|PDFPageGeometry|PDFImageExtractor|PageOrder|EffectivePageOrder|ComicInfoResolver|ComicInfoXML|CoverImageResolver|SiblingFinder|DroppedBooks|BookFileDates|ImageIntegrityCheck)\.swift$	F-load	本の読み込み
+qooViewer/Models/(MangaBook|PageRef|ArchiveLocator|ComicInfo|BookLoadProgress|BookSequence|SiblingBookOrder|BookFileName)\.swift$	F-load	本の読み込み
+qooViewer/Services/(PageLoader|PagePixelBuffer|PagePixelCache|ImageDecoder|ThumbnailDiskCache|OrientationBaking|ContrastCorrector|GPUImageUpscaler|LayoutAutoCalculator)\.swift$	F-page	ページの画像
+# --- ビューア ---
+qooViewer/(ViewModels/ViewerViewModel|Views/(ViewerView|ViewerHandoff|ActualSizePageView|LoupeOverlayView|PageInfoPanelView|PageContextMenuItems|PageBoundaryChoiceSheet|ThumbnailGridView|ProgressBarView|BookLoadingOverlay|OverlayToast|TickMarkSlider)|Models/(ViewerAction|ViewerInputRouting|DisplayMode|ReadingDirection|ScalingMode|SpreadPairing|PageLayoutState|PageAreaLayout|PageBoundaryBehavior|FilmstripLayout|WheelScrollBehavior|MouseTrigger|RemappableKey|InterpolationQuality|ToastDuration|LayoutPropagationScope|SpreadBookmarkTargetBehavior))\.swift$	F-viewer	ビューア
+# --- サイドパネル ---
+qooViewer/(ViewModels/(SidePanelBrowserState|SidePanelLibraryTreeModel|BookContentsBrowserState)|Views/(SidePanelView|SidePanelLibraryTreeSection|SidePanelContextHighlight|SidebarWidthEstimator)|Models/(SidePanelMode|SidePanelPosition|SidePanelSortOrder|FolderBrowserSort))\.swift$	F-sidepanel	サイドパネル
+# --- 本ごとの保存データ ---
+qooViewer/(ViewModels/(BookmarkStore|LayoutStore|BookLayoutEditorViewModel|BookDataDeletion|DataUndo/DataUndoStack|DataUndo/DataUndoSteps)|Models/(Bookmark|BookLayoutSettings|BookReadingState|PageLayoutOverride|PageRotationOverride|BulkBookmarkRenaming)|Views/(BookmarkListView|BulkRenameBookmarksSheet|DataUndoShortfallSheet))\.swift$	F-bookdata	本ごとの保存データ(しおり・レイアウト・読書位置・取り消し)
+# --- 履歴・直前の本 ---
+qooViewer/(ViewModels/(RecentFilesStore|LastActiveBookStore|AppState\+HistoryOpen)|Views/(HistoryCleanupWindow|Welcome/RecentBooksPopover|Welcome/HomeLastBookButton)|Models/ReopenBehavior)\.swift$	F-history	履歴・直前の本
+# --- コレクション ---
+qooViewer/(ViewModels/(CollectionStore|HomeMenuDirectoryStore|LibraryCleanupViewModel|CoverOverrideController|ShelfCoverExportViewModel|ShelfCoverImportViewModel)|Services/(CollectionAutoFolderScanner|CollectionCoverExtractor|CollectionCoverSourceStore|CollectionCoverStore|CollectionDropClassifier|CollectionTileImageCache|CollectionTileImageStore|ShelfCoverArchive|LibraryDataPruner|LibrarySearchQuery)|Models/(BookCollection|BookLibrary|CollectionItem|CollectionTileBadgeSize)|Views/(LibraryCleanupWindow|LibrarySettingsView|ShelfCoverExportWindow|ShelfCoverImportWindow|Welcome/(Collection[A-Za-z]+|LibrarySettingsPopover|MissingBooksCleanupSheet|AddBooksPanel|WelcomeLibraryPane|BookCoverEditAreas)))\.swift$	F-collections	コレクション
+# --- スマートライブラリ ---
+qooViewer/(ViewModels/(SmartLibraryCatalog|SmartLibraryStore|SmartLibraryViewState)|Services/SmartLibraryScanner|Models/(SmartLibrary|SmartLibraryPreferences|SmartGridSelection)|Views/(SmartLibrarySettingsView|Welcome/SmartLibrary/[A-Za-z]+))\.swift$	F-smart	スマートライブラリ
+# --- ファイルブラウザ ---
+qooViewer/(ViewModels/(FileBrowserState|FileBrowserOperations|FileBrowserReveal|FileCutClipboard|FavoriteLocationStore|FileCommands/[A-Za-z]+)|Services/(FileBrowser/[A-Za-z]+|FileBrowserThumbnails/[A-Za-z]+|FinderReveal)|Models/(FileBrowser[A-Za-z]+|FileDropPlan|FileNameValidation|BulkRename|FinderAliasName|FinderOpenBehavior|FinderTag|ItemSortOption)|Views/(FileBrowser/[A-Za-z]+|FileBrowserSettingsView|AccessPermissionsSettingsView))\.swift$	F-browser	ファイルブラウザ
+# --- 自動リネーム ---
+qooViewer/(ViewModels/AutoRenameStore|Services/AutoRename/[A-Za-z]+|Models/AutoRename|Views/AutoRename/[A-Za-z]+)\.swift$	F-autorename	自動リネーム
+# --- メタデータ ---
+qooViewer/(ViewModels/(BookMetadataStore|MetadataCorpusStore|MetadataGenerator|BookTitleResolver)|Services/QooMeta/[A-Za-z]+|Models/BookMetadata|Views/(MetadataEditor/[A-Za-z]+|MetadataRules/[A-Za-z]+|MetadataButtonWidthEstimator))\.swift$	F-metadata	メタデータ
+# --- 本の書き出し ---
+qooViewer/(ViewModels/(BookExportViewModel|CbzExportViewModel|EpubExportViewModel|PDFExportViewModel)|Services/(BookExportShared|CbzExporter|EpubExporter|PDFExporter|PDFCatalogAugmenter|PDFXMPMetadata|ImageExporter|ExportArchiveWriter)|Models/(BookExport[A-Za-z]+|ImageExportKind)|Views/(Export/[A-Za-z]+|CbzExportWindow|EpubExportWindow|PDFExportWindow|BookExportFormatSettingsView|ExportIndicatorIcon))\.swift$	F-export	本の書き出し
+# --- 保存データの書き出し・読み込み ---
+qooViewer/(Services/(LibraryImportExportService|LibraryJSONSchema|SettingsBackup)|Views/(LibraryExportWindow|LibraryImportWindow|DataTransferSettingsView|ResetDataSettingsView))\.swift$	F-backup	保存データの書き出し・読み込み・初期化
+# --- シークレット ---
+qooViewer/(ViewModels/SecretFolderStore|Models/SecretFolderPreferences|Views/(SecretFolderSettingsView|FileBrowser/FileBrowserSecretFolderActions))\.swift$	F-secret	シークレットフォルダ
+# --- 設定 ---
+qooViewer/(ViewModels/(AppPreferences|AppearanceSettings|KeyBindingStore)|Models/(AppAppearance|AppLanguage|SettingsOption|SettingsOption\+Conformances|BackgroundColorOption|RGBColorValue|PanelSurfaceStyle|PanelContentShadow|ThumbnailCaptionStyle)|Views/(Settings/[A-Za-z]+|SettingsView|[A-Za-z]+SettingsView|CustomColorPickerSheet))\.swift$	F-settings	設定
+# --- StackNest ---
+qooViewer/(Services/StackNest/[A-Za-z]+|ViewModels/AppState\+StackNestReopen)\.swift$	F-stacknest	StackNest の本と通信
+# --- 自動アップデート ---
+qooViewer/Services/AppUpdater\.swift$	F-update	自動アップデート
+# --- リソースモニタ ---
+qooViewer/(Services/(MemoryUsageRegistry|ProcessResourceSampler)|ViewModels/ResourceAnomalyDetector|Models/ResourceMonitorSnapshot|Views/(ResourceMonitorView|ResourceGraphView))\.swift$	F-resources	リソースモニタ
+# --- ホーム(画面の骨組み・インスペクタ) ---
+qooViewer/(ViewModels/WelcomeLibraryState|Models/(HomeMenuState|GridKeyboardNavigation)|Views/Welcome/([A-Za-z]+|Inspector/[A-Za-z]+)|App/HomeMenuCommands)\.swift$	F-home	ホーム(画面の骨組み・インスペクタ・左の枠)
+# --- ウインドウ・メニュー・起動 ---
+qooViewer/(App/(QooViewerApp|AppStores|AppStoresDependencies|StoreSchemaGuard|TextEditingMenuState)|ViewModels/(AppState|LaunchCoordinator)|Services/(BookWindowOpener|BookOpenRequest|MenuBarMenuGate|MenuBarTracking|WindowsMenuGrouper|TabbedWindowCloseMenuRouter|RunningWorkRegistry|RuntimeEnvironment|UserFeedback|NotificationObserverTokens|LastUsedFolderMemory|DebugLiveInstances)|Models/(BookWindowGroup|WindowContentRequest|WindowTitle|BookOpenDestination)|Views/(ContentView|WindowChrome|WindowSheet|WindowActivationClick|WindowMouseExitAccessor|WindowTabGroupObserver|PendingBookOpens|AuxiliaryWindowPresence|BookFileDropTarget|BookOpenContextMenuItems|UnobservedStores))\.swift$	F-app	起動・ウインドウ・メニュー・開く経路
+qooViewer/App/DebugControlPort\.swift$	F-debug	Debug の制御口
+# --- 共通の画面部品 ---
+qooViewer/Views/(DelayedProgressIndicator|FocusReleasingField|FormatBadgeView|HoverCursor|InactiveWindowDimming|LazyCellImageBudget|ListWindowStatusBar|PanelIconButtonLabel|PanelPartContextMenu|PanelSurfaceBackground|ScrollEdgeEffect|ScrollViewAccessor|SelectAllTextField|SelectionEmphasis|TableFlexibleColumnFitter)\.swift$	U-common	共通の画面部品

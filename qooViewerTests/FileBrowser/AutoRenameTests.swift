@@ -171,12 +171,12 @@ struct AutoRenameTests {
 
     @Test("パスの書き方を揃える: /private の付いた一時フォルダ、/System/Volumes/Data、末尾の /。外すのはリンクの 3 つだけ")
     func canonicalPaths() {
-        #expect(AutoRename.canonicalPath("/private/var/folders/x/T/a/") == "/var/folders/x/T/a")
-        #expect(AutoRename.canonicalPath("/private/tmp/a") == "/tmp/a")
-        #expect(AutoRename.canonicalPath("/private/var") == "/var")
-        #expect(AutoRename.canonicalPath(FileBrowserState.dataVolumePrefix + "/Users/nobody/a") == "/Users/nobody/a")
-        #expect(AutoRename.canonicalPath("/private/varied") == "/private/varied")
-        #expect(AutoRename.canonicalPath("/Volumes/X/A") == "/Volumes/X/A")
+        #expect(PlaceKey.spelling(of: "/private/var/folders/x/T/a/") == "/var/folders/x/T/a")
+        #expect(PlaceKey.spelling(of: "/private/tmp/a") == "/tmp/a")
+        #expect(PlaceKey.spelling(of: "/private/var") == "/var")
+        #expect(PlaceKey.spelling(of: FileBrowserState.dataVolumePrefix + "/Users/nobody/a") == "/Users/nobody/a")
+        #expect(PlaceKey.spelling(of: "/private/varied") == "/private/varied")
+        #expect(PlaceKey.spelling(of: "/Volumes/X/A") == "/Volumes/X/A")
         #expect(AutoRenameTarget(path: "/private/var/folders/x").covers(folder: "/var/folders/x"))
     }
 
@@ -216,7 +216,7 @@ struct AutoRenameTests {
         let rule = AutoRenameRule(
             name: "n", operation: .addText, find: "a", replaceWith: "b", replaceScope: .fileExtension, addedText: "t",
             addPlacement: .beforeName, isCaseSensitive: true, includesFolders: true,
-            targets: [AutoRenameTarget(path: "/Volumes/X/A", volumeUUID: "U", bookmark: Data([1, 2]), includesSubfolders: false,
+            targets: [AutoRenameTarget(path: "/Volumes/X/A", includesSubfolders: false,
                                        state: .disabledMissing, stateBeforeMissing: .enabled, suppressesMoveSuggestion: true,
                                        confirmedSignature: "s")]
         )

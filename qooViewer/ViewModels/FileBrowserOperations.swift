@@ -156,8 +156,8 @@ final class FileBrowserOperations: ObservableObject {
     /// 断る側へ倒れるだけ。「置き換える」の宛先の側はエンジンが実体で確かめる(`FileOperationService.replacedItemOverlaps`)。
     nonisolated static func openBookConflict(among urls: [URL], openBookPaths: [String]) -> URL? {
         guard !openBookPaths.isEmpty else { return nil }
-        let open = openBookPaths.map(FileOperationService.comparisonKey)
-        return urls.first { FileOperationService.overlaps(key: FileOperationService.comparisonKey($0.path), anyOfKeys: open) }
+        let open = openBookPaths.map { PlaceKey.Candidate(path: $0) }
+        return urls.first { FileOperationService.overlaps(PlaceKey.Candidate(path: $0.path), anyOf: open) }
     }
 
     // MARK: - 取り消し・やり直し
@@ -1046,8 +1046,10 @@ final class FileBrowserOperations: ObservableObject {
 
     /// カットの判定に使うパスの集合。**読み戻した URL は末尾の `/` などで `==` が外れる**(qooLibrary 実測)ので、
     /// 標準化したパスで比べる。
+    /// 揃え方は共通部品の `PlaceKey`(2026-12-13 に引き取った。切り取った時点で項目は実在するので、`standardizedFileURL` で揃えていた
+    /// 頃と同じ形 ―― `/private` の外れた `/var/…`)。
     nonisolated static func paths(of urls: [URL]) -> Set<String> {
-        Set(urls.map { MountTable.normalized($0.standardizedFileURL.path) })
+        Set(urls.map { PlaceKey($0).value })
     }
 
     /// ドロップ・ペーストで運ぶものの内訳(題を決める。監査 FBA-12)。

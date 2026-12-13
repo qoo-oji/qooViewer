@@ -518,14 +518,7 @@ class BookExportViewModel: ObservableObject {
         // (MangaBook.leavesNoRecord)ので行は作られないが、以前のビルドや手で作った保存データに行が残っていても、一覧に並べない。
         bookIDs = bookIDs.filter { !isStackNestReferenceFile($0) }
 
-        let candidates = bookIDs.map { bookID in
-            BookURLResolver.Candidates(
-                bookID: bookID,
-                bookmarkStoreBookmarks: bookmarkStore.bookmarkDataList(forBookID: bookID),
-                layoutBookmark: layoutStore.bookLayoutSettings(forBookID: bookID)?.bookmarkData,
-                metadataBookmark: metadataStore.metadata(forBookID: bookID)?.bookmarkData
-            )
-        }
+        let records = metadataStore.records
         reloadGeneration &+= 1
         let generation = reloadGeneration
         isLoadingRows = true
@@ -542,6 +535,12 @@ class BookExportViewModel: ObservableObject {
         // 確かめる ―― 以前の案の「全体で 30 秒」では、止まった 1 冊の後ろの本がすべて確かめられずに並んだ。直しのレビュー)。
         let mounts = MountTable.current()
         Task { [weak self] in
+            // 手がかりは記録(窓口 C)から。
+            let anchors = await records.anchors(for: Array(bookIDs))
+            let candidates = bookIDs.map {
+                BookURLResolver.Candidates(
+                    bookID: $0, bookmark: anchors[$0]?.bookmarkData, volumeUUID: anchors[$0]?.fileNodeIdentifier?.volumeUUID)
+            }
             var eligible: Set<String> = []
             var stalledMountPoints: Set<String> = []
             for candidate in candidates {
@@ -696,7 +695,7 @@ class BookExportViewModel: ObservableObject {
         if let pageKey = settings.coverPageKey {
             return .existingPage(pageKey: pageKey)
         }
-        guard settings.externalCoverBookmarkData != nil,
+        guard settings.externalCoverPath != nil || settings.externalCoverBookmarkData != nil,
               let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID)
         else { return nil }
         let data = await FileIO.perform(qos: .userInitiated) { () -> Data? in
@@ -717,12 +716,11 @@ class BookExportViewModel: ObservableObject {
     /// **メインでは走らせない**(2026-10-04 の監査 TW-21・決定 18)。以前はメインアクターで本の場所を解決し、フォルダを再帰で列挙して
     /// いたので、書き出す本が多い・フォルダの本が大きい・眠っている共有の本を含むと、「書き出す」を押した後に窓ごと固まった。
     /// 手がかり(ブックマーク)はメインで値へ写し取り(`StoredBookLocator.Material`)、解決と列挙は `FileIO` の上で行う。
-    private func sourceSizeMaterials() -> [(direct: URL?, material: StoredBookLocator.Material)] {
-        rows.filter { selectedBookIDs.contains($0.bookID) }.map { row in
-            (directSourceURLs[row.bookID], StoredBookLocator.material(
-                forBookID: row.bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                metadataStore: metadataStore, collectionStore: collectionStore
-            ))
+    private func sourceSizeMaterials() async -> [(direct: URL?, material: StoredBookLocator.Material)] {
+        let bookIDs = rows.filter { selectedBookIDs.contains($0.bookID) }.map(\.bookID)
+        let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: layoutStore.records)
+        return zip(bookIDs, materials).map { bookID, material in
+            (directSourceURLs[bookID], material)
         }
     }
 
@@ -731,10 +729,11 @@ class BookExportViewModel: ObservableObject {
         of materials: [(direct: URL?, material: StoredBookLocator.Material)]
     ) -> Int64 {
         var total: Int64 = 0
+        let volumes = ItemStatus.Volumes.current()
         for (direct, material) in materials {
             if Cancellation.isRequestedInCurrentScope { break }
             // 開いている本を書き出すときの URL はそのまま(利用者が実際に開いた URL。`directSourceURLs`)。
-            guard let url = direct ?? StoredBookLocator.resolveNow(material, purpose: .background) else { continue }
+            guard let url = direct ?? StoredBookLocator.resolveNow(material, purpose: .background, volumes: volumes) else { continue }
             let didAccess = url.startAccessingSecurityScopedResource()
             defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
             total += sourceSize(of: url)
@@ -798,7 +797,7 @@ class BookExportViewModel: ObservableObject {
         // 数えている間は書き出しと同じく操作を淡色にする(`isBusy`。「書き出す」を待つ間にもう一度押させない)。
         isCheckingDiskSpace = true
         defer { isCheckingDiskSpace = false }
-        let materials = sourceSizeMaterials()
+        let materials = await sourceSizeMaterials()
         let check = try? await FileIO.withDeadline(Self.diskSpaceCheckLimit) {
             await FileIO.perform { () -> Bool in
                 guard let available = Self.availableCapacity(at: folderURL) else { return true }
@@ -843,10 +842,7 @@ class BookExportViewModel: ObservableObject {
     /// 間メインが止まった)。ゴミ箱の中まで追った場所は見つからない扱い(ほかの入口と同じ)。
     private func resolveSourceURL(forBookID bookID: String) async -> URL? {
         if let direct = directSourceURLs[bookID] { return direct }
-        let material = StoredBookLocator.material(
-            forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, collectionStore: collectionStore
-        )
+        let material = await StoredBookLocator.material(forBookID: bookID, records: layoutStore.records)
         guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
         return url
     }

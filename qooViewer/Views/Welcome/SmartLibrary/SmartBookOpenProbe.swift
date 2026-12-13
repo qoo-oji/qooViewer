@@ -26,12 +26,12 @@ nonisolated enum SmartBookOpenProbe {
 
     /// 1 冊ぶんの判定。**ブロッキングする**(`FileIO` の上で呼ぶ)。
     static func presence(atPath path: String, mounts: MountTable = .current()) -> Presence {
-        if mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: path)) { return .volumeNotConnected }
-        var info = stat()
-        if stat(path, &info) == 0 { return .present }
-        switch errno {
-        case ENOENT, ENOTDIR: return .missing
-        default: return .unreadable
+        // 判定は窓口 C(`ItemStatus.judgePath`)。
+        switch ItemStatus.judgePath(URL(fileURLWithPath: path), mounts: mounts) {
+        case .present: return .present
+        case .volumeNotConnected: return .volumeNotConnected
+        case .absent: return .missing
+        case .inTrash, .notResponding, .noPermission, .undetermined: return .unreadable
         }
     }
 

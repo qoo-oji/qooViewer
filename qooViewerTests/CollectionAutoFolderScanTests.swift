@@ -432,18 +432,19 @@ struct CollectionAutoFolderScanTests {
         store.syncFolderBookmark = { _ in bookmark }
         harness.scanner.folderDidChange()
         await harness.settle()
-        // 在るのを見たので、載っているボリュームを記録した。
-        let recorded = try #require(collection.autoFolderVolume)
+        // 在るのを見たので、載っているボリュームをフォルダの記録(窓口 C)に書いた。
+        let folderPath = try #require(collection.autoFolderPath)
+        let recorded = try #require(store.records.anchorsNow(for: [folderPath])[folderPath]?.mountVolume)
         try FileManager.default.removeItem(at: shelf)
 
         // 1. 記録したボリュームがその位置に繋がっていない(同じ場所に別のボリュームが繋がっている場面の代わり)。
-        collection.autoFolderVolume = "another-volume"
+        store.records.register(folderPath, anchors: BookRowAnchors(mountVolume: "another-volume"), owner: .folderSetting)
         store.scheduleExistenceRefresh()
         await harness.settle()
         #expect(!store.isSyncFolderMissing(collection))
 
         // 2. 許可が無い。
-        collection.autoFolderVolume = recorded
+        store.records.register(folderPath, anchors: BookRowAnchors(mountVolume: recorded), owner: .folderSetting)
         store.syncFolderIsAccessible = { _ in false }
         store.scheduleExistenceRefresh()
         await harness.settle()

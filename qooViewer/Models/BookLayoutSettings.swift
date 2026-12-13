@@ -79,6 +79,8 @@ final class BookLayoutSettings {
     /// 解決する必要があり、そのために保持する。行の作成時点(LayoutStore.existingOrNewSettings)で、
     /// その時点で本を開けている=このURLへのアクセス権を持っている、という前提で生成する。
     /// Bookmark.bookmarkDataと同じくOptional(この属性を追加する前から存在する行には無いため)。
+    /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
+    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data?
 
     /// **書き出し用のカバー画像**の上書き(ユーザー要望: EPUB出力時のカバー画像を選択・変更
@@ -114,8 +116,13 @@ final class BookLayoutSettings {
     /// 互いをクリアする)。
     var coverPageKey: String?
     var coverPageDisplayName: String?
+    /// **以前の置き場所(移行の元だけ)。** 2026-12-13 から、専用ファイルのブックマークは項目ごとの記録(`ItemRecords`、札
+    /// `.externalCover`)に置き、行はそのファイルのパス(`externalCoverPath`)だけを持つ。古い行は最初に解決したときに記録へ移して
+    /// この列を空にする(`LayoutStore.resolvedExternalCoverURL`)。
     var externalCoverBookmarkData: Data?
     var externalCoverFileName: String?
+    /// 専用ファイルのパス(記録の鍵。指定した時点の綴り)。ファイルを動かしても書き換えない ―― 場所はブックマークが追う。
+    var externalCoverPath: String?
 
     /// **コレクション表紙**(棚・コレクションの表示に使う絵)の上書き。上の書き出し用カバー画像
     /// とは完全に独立していて、片方を変えてももう片方は変わらない(分けた理由は上のコメント)。
@@ -173,19 +180,16 @@ final class BookLayoutSettings {
     /// ことが実測で分かったため後から追加した。詳細はFileNodeIdentifierの型コメント参照。
     ///
     /// **後追加なのでOptional**(SwiftDataの軽量マイグレーション)。既存の行はnilで入り、
-    /// その本を開いたときにストアのbackfillFileNodeIdentifierが書き足す。
+    /// (2026-12-13 から: 手がかりは項目ごとの記録 `ItemRecord` が持つ。)
     var volumeUUID: String?
 
-    init(bookID: String, fileNodeIdentifier: FileNodeIdentifier? = nil) {
+    init(bookID: String) {
         self.bookID = bookID
         self.updatedAt = Date()
-        self.inodeNumber = fileNodeIdentifier?.inodeNumber
-        self.volumeDeviceNumber = fileNodeIdentifier?.volumeDeviceNumber
-        self.volumeUUID = fileNodeIdentifier?.volumeUUID
     }
 
-    /// inodeNumber/volumeDeviceNumberが両方揃っている場合のみFileNodeIdentifierとして返す。
-    var fileNodeIdentifier: FileNodeIdentifier? {
+    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
             inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
@@ -237,7 +241,7 @@ final class BookLayoutSettings {
 
     /// カバー画像が上書き設定されているかどうか(LayoutStore.coverOverrideBookIDs参照)。
     var hasCoverOverride: Bool {
-        coverPageKey != nil || externalCoverBookmarkData != nil
+        coverPageKey != nil || externalCoverPath != nil || externalCoverBookmarkData != nil
     }
 
     /// コレクション表紙を上書きしているか(既定=実質的な先頭ページ、ではないか)。

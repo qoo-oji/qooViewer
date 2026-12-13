@@ -207,7 +207,7 @@ struct CollectionAutoFolderRow: View {
     /// そのとき閉じた場所から、そうでなければ(打った・落とした・シートを開き直した)フォルダの親から始める。
     private func panelStartDirectory() -> URL? {
         guard let folder else { return nil }
-        if let lastChoice, lastChoice.chosen.standardizedFileURL.path == folder.standardizedFileURL.path {
+        if let lastChoice, PlaceKey(lastChoice.chosen) == PlaceKey(folder) {
             return lastChoice.panelDirectory
         }
         return folder.deletingLastPathComponent()

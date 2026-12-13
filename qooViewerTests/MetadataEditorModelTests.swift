@@ -23,7 +23,13 @@ struct MetadataEditorModelTests {
             stores: .init(collectionStore: library.collections, bookmarkStore: library.bookmarks,
                           layoutStore: library.layouts, metadataStore: library.metadata, folderAccess: access,
                           generator: generator, modelContext: library.context),
-            preferences: library.preferences, relocator: relocator, fileSystemChanges: center,
+            preferences: library.preferences,
+            // 受け手は AppStores の 1 か所(FoundMoves)。ここではテストのストアの付け替え役へ直に渡す。
+            foundMoves: FoundMoves { relocations in
+                .init(accepted: Set(relocations.map(\.from.path)),
+                      done: relocator.apply(FileSystemChange.foundOutsideTheApp(relocations)))
+            },
+            fileSystemChanges: center,
             rulesPicked: MetadataRulesPicked())
     }
 
@@ -32,7 +38,7 @@ struct MetadataEditorModelTests {
         try Data("a".utf8).write(to: url)
         library.metadata.upsertAll([BookMetadataStore.BatchEntry(
             bookID: url.path, values: BookMetadataValues(title: "架空の題"), anchors: .probe(url), state: .locked)])
-        #expect(library.metadata.metadata(forBookID: url.path)?.bookmarkData != nil)
+        #expect(library.metadata.records.anchorsNow(for: [url.path])[url.path]?.bookmarkData != nil)
     }
 
     @Test("アプリの中の変更が契機の確かめは、保存データを付け替えず、その変更で移った本を灰色にしない。消えた本は灰色にする(R4-3)")

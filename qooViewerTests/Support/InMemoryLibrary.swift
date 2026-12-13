@@ -115,7 +115,7 @@ final class InMemoryLibrary {
         backupDefaults = backup.defaults
         smartLibrary = SmartLibraryStore(defaults: backup.defaults)
         favoriteLocations = FavoriteLocationStore(defaults: backup.defaults)
-        autoRename = AutoRenameStore(defaults: backup.defaults)
+        autoRename = AutoRenameStore(defaults: backup.defaults, records: ItemRecords(modelContext: context))
         preferences = AppPreferences(defaults: backup.defaults)
         keyBindings = KeyBindingStore(defaults: backup.defaults)
     }

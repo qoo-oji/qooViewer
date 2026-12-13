@@ -1,0 +1,148 @@
+import Foundation
+
+/// 場所の鍵 ―― ファイル・フォルダの同定・追従の共通部品の窓口 A(docs/plans/identity-minimal-design-2026-12-13.md §4)。
+///
+/// 「同じ場所か・下にあるか」を、**ファイルに触れずに文字列だけで**答える。本当に同じ項目を指す綴りの違いのうち、文字列だけで
+/// 決まるものをすべて同じとみなす(同値の表は計画の §4.1)。
+/// - E1 末尾のスラッシュ
+/// - E2 起動ボリュームのデータ側の頭(`/System/Volumes/Data`)
+/// - E3 `/private/var`・`/private/tmp`・`/private/etc`(ルートの `/var`・`/tmp`・`/etc` はそこへのリンク)
+/// - E5 `.` と `..` の成分(文字列で畳む。手前がリンクのときの `..` は畳むと誤るが、`standardizedFileURL` で比べていた所と同じ答え)
+/// - E6 Unicode の正規化 ―― 鍵は **NFC にそろえて持つ**。Swift の `String` の比べ方は正準等価で比べるが、`NSString.isEqual`・
+///   `NSDictionary`・バイト列(SQLite・JSON)は比べないので、鍵が辞書・DB に入っても同じ答えになるように(2026-12-13 に確かめた)。
+///
+/// 2026-12-13 まで、この規則は 12 か所にばらばらにあり(`comparisonKey`・`AutoRename.canonicalPath`・`BookExistenceProbe.comparablePath`・
+/// `LastUsedFolderMemory.comparable` ほか)、それぞれが出会った綴りの違いだけを足していた。規則を 1 つ選んで合わせると、ほかの所で
+/// 「同じ」だった答えが変わるので、正しい同値の和を取った(どの所でも、変わるのは「違う」から「同じ」へ、本当に同じ項目の組でだけ)。
+/// `/private` を**すべて**外す規則(`/private/x` と `/x`)は正しくない同値なので入れない(`/private` の下は etc・tmp・var・tftpboot で、
+/// `/tftpboot` は無い ―― 差の出る組は実在しない)。
+///
+/// **鍵はファイルに触れるのに使わない**。開く・書く・表示する綴りは受け取ったままを使う(正規化を区別するボリュームでは、NFC へ
+/// 変えた名前では開けない)。登録・表示する綴りが要る所は `spelling(of:)`(NFC にしない)を使う。
+nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
+    /// 鍵の文字列(NFC)。比べるためだけのもので、ファイルの綴りではない。
+    let value: String
+
+    init(path: String) {
+        value = Self.spelling(of: path).precomposedStringWithCanonicalMapping
+    }
+
+    init(_ url: URL) {
+        self.init(path: url.path(percentEncoded: false))
+    }
+
+    var description: String { value }
+
+    /// この鍵の場所そのものか、その下か。素の `hasPrefix` だと `/Volumes/A` が `/Volumes/AB` に一致するので、区切りまで見る。
+    func isAtOrUnder(_ ancestor: PlaceKey) -> Bool {
+        Self.path(value, isAtOrUnder: ancestor.value)
+    }
+
+    /// この鍵の場所が `ancestors` のどれかそのものか、その下か。祖先を辿って深さぶんだけで答える(数万の場所を数千の祖先と比べる所で
+    /// 2 乗にならないように。`MountTable.path(_:isAtOrUnderAnyOf:)` と同じ作り)。
+    func isAtOrUnder(anyOf ancestors: Set<PlaceKey>) -> Bool {
+        guard !ancestors.isEmpty else { return false }
+        return selfAndAncestors.contains { ancestors.contains($0) }
+    }
+
+    /// 親の鍵("/" の親は "/"、相対パスの鍵は自分)。
+    var parent: PlaceKey {
+        guard value != "/", let slash = value.lastIndex(of: "/") else { return self }
+        return PlaceKey(value: slash == value.startIndex ? "/" : String(value[..<slash]))
+    }
+
+    /// この鍵と、その祖先の鍵(深い方から "/" まで)。相対パスの鍵は自分だけ。
+    var selfAndAncestors: [PlaceKey] {
+        var keys = [self]
+        var current = value
+        while current != "/", let slash = current.lastIndex(of: "/") {
+            current = slash == current.startIndex ? "/" : String(current[..<slash])
+            keys.append(PlaceKey(value: current))
+        }
+        return keys
+    }
+
+    private init(value: String) { self.value = value }
+
+    // MARK: - 同じかもしれないか(大文字小文字を畳む)
+
+    /// 「同じかもしれない」の鍵 ―― 場所の鍵に、大文字小文字を畳む同値を足したもの。大文字小文字を区別しないボリューム(APFS の既定)
+    /// では本当に同じ項目だが、区別するボリュームでは別の項目なので、**一致したら実体で確かめる前提**の問いにだけ使う
+    /// (ファイル操作の重なり・開いている本の保護。`FileOperationService.comparisonKey` の規則をそのまま引き取った)。
+    /// 畳んだ結果は形が変わるので、畳んでから NFC にそろえる(`FileNameValidation.foldedForComparison` と同じ順)。
+    struct Candidate: Hashable, Sendable {
+        let value: String
+
+        init(_ key: PlaceKey) {
+            value = key.value.folding(options: .caseInsensitive, locale: nil).precomposedStringWithCanonicalMapping
+        }
+
+        init(path: String) { self.init(PlaceKey(path: path)) }
+
+        func isAtOrUnder(_ ancestor: Candidate) -> Bool {
+            PlaceKey.path(value, isAtOrUnder: ancestor.value)
+        }
+
+        /// どちらかがもう一方そのものか、その下か。
+        func mayOverlap(_ other: Candidate) -> Bool {
+            isAtOrUnder(other) || other.isAtOrUnder(self)
+        }
+    }
+
+    // MARK: - 綴り
+
+    /// 鍵と同じ同値(E1・E2・E3・E5)を当てた綴り。**NFC にはしない**(受け取った文字の形のまま)ので、記録してファイルに触れるのに
+    /// 使ってよい。相対パス(`/` で始まらない)は末尾のスラッシュだけを外す。
+    static func spelling(of path: String) -> String {
+        guard path.hasPrefix("/") else { return trimmingTrailingSlashes(path) }
+        var components: [Substring] = []
+        for component in path.split(separator: "/", omittingEmptySubsequences: true) {
+            switch component {
+            case ".": continue
+            case "..": if !components.isEmpty { components.removeLast() }
+            default: components.append(component)
+            }
+        }
+        // E2: データ側の頭(`FileBrowserState.dataVolumePrefix`)。その下のパスだけを書き直す(頭そのものは触らない)。
+        if components.count > 3, components[0] == "System", components[1] == "Volumes", components[2] == "Data" {
+            components.removeFirst(3)
+        }
+        // E3: `/private` の var・tmp・etc。
+        if components.count > 1, components[0] == "private", ["var", "tmp", "etc"].contains(components[1]) {
+            components.removeFirst()
+        }
+        return "/" + components.joined(separator: "/")
+    }
+
+    /// `URL` 版。`path(percentEncoded: false)` の綴りから。
+    static func spelling(of url: URL) -> String {
+        spelling(of: url.path(percentEncoded: false))
+    }
+
+    /// 綴りの書き直し: `path` が `resolvedRoot`(リンクを解いた根)そのものかその下なら、根を `spelledRoot`(利用者の綴りの根)に替えた
+    /// パスを返す。下に無ければ nil。根より下の成分は `path` の綴りのまま(NFC にしない)。
+    /// リンクを解いた形で届くパス(FSEvents・`realpath`)を、利用者が登録した綴りの下へ戻すのに使う。
+    static func respell(_ path: String, from resolvedRoot: String, to spelledRoot: String) -> String? {
+        let spelled = spelling(of: path)
+        let root = PlaceKey(path: resolvedRoot)
+        guard PlaceKey(path: spelled).isAtOrUnder(root) else { return nil }
+        let rootDepth = root.value == "/" ? 0 : root.value.split(separator: "/").count
+        let rest = spelled.split(separator: "/").dropFirst(rootDepth)
+        let base = trimmingTrailingSlashes(spelledRoot)
+        guard !rest.isEmpty else { return base }
+        return (base == "/" ? "" : base) + "/" + rest.joined(separator: "/")
+    }
+
+    // MARK: - 内部
+
+    private static func path(_ path: String, isAtOrUnder ancestor: String) -> Bool {
+        if ancestor == "/" { return path.hasPrefix("/") }
+        return path == ancestor || path.hasPrefix(ancestor + "/")
+    }
+
+    private static func trimmingTrailingSlashes(_ path: String) -> String {
+        var trimmed = path
+        while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }
+        return trimmed
+    }
+}

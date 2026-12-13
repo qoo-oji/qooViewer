@@ -135,13 +135,12 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
 
     /// クローンで済む(バイトを運ばない)と分かるか。同じボリュームでも exFAT のようにクローンできない
     /// 形式があるので `volumeSupportsFileCloning` まで見る。
+    /// ボリュームの UUID は窓口 B(`ItemFacts.volumeUUID`)で読む(2026-12-13 のレビューの L6c。複製に対応するかはボリュームの性質なので、ここで読む)。
     private static func willBeCloned(items: [URL], destination: URL) -> Bool {
-        let keys: Set<URLResourceKey> = [.volumeUUIDStringKey, .volumeSupportsFileCloningKey]
-        guard let values = try? destination.resourceValues(forKeys: keys),
-              values.volumeSupportsFileCloning == true,
-              let volume = values.volumeUUIDString
+        guard (try? destination.resourceValues(forKeys: [.volumeSupportsFileCloningKey]))?.volumeSupportsFileCloning == true,
+              let volume = ItemFacts.volumeUUID(of: destination)
         else { return false }
-        return items.allSatisfy { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume }
+        return items.allSatisfy { ItemFacts.volumeUUID(of: $0) == volume }
     }
 
     /// 対象を 1 度だけ歩いて、合計バイト数・いちばん深い相対パス・いちばん大きいファイル・いちばん長い名前を拾う。
@@ -284,9 +283,11 @@ nonisolated enum FileOperationPreflight {
     static func checkNotInsideSource(_ item: URL, destination: URL) throws {
         guard (try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])).map({ $0.isDirectory == true && $0.isSymbolicLink != true }) == true
         else { return }
-        let source = item.standardizedFileURL.resolvingSymlinksInPath().path
-        let target = destination.standardizedFileURL.resolvingSymlinksInPath().path
-        if target == source || target.hasPrefix(source + "/") {
+        // リンクは窓口 B で解き、場所の鍵で比べる(`/private` の有無を同じとみなす。2026-12-13 までは Foundation の
+        // `resolvingSymlinksInPath` で両側の `/private` を外して文字列で比べていた)。
+        let source = PlaceKey(ItemFacts.resolvingLinks(item.standardizedFileURL).reached)
+        let target = PlaceKey(ItemFacts.resolvingLinks(destination.standardizedFileURL).reached)
+        if target.isAtOrUnder(source) {
             throw FileOperationError.destinationInsideSource(source: item, destination: destination)
         }
     }

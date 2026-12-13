@@ -33,7 +33,7 @@ struct MetadataEditorWindow: View {
     @Environment(\.metadataGenerator) private var metadataGenerator
     @Environment(MetadataRulesStore.self) private var rulesStore
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.bookRecordRelocator) private var bookRecordRelocator
+    @Environment(\.foundMoves) private var foundMoves
 
     @State private var model: MetadataEditorModel?
     /// ツールバーのボタンから、中身(MetadataEditorContent)が持つ確かめの窓・シートを出す頼み。
@@ -80,7 +80,7 @@ struct MetadataEditorWindow: View {
                               layoutStore: layoutStore, metadataStore: metadataStore, folderAccess: folderAccess,
                               generator: metadataGenerator, modelContext: modelContext),
                 preferences: preferences,
-                relocator: bookRecordRelocator)
+                foundMoves: foundMoves)
             self.model = model
             await model.open()
         }
@@ -94,8 +94,8 @@ struct MetadataEditorWindow: View {
 }
 
 extension EnvironmentValues {
-    /// アプリの外で名前を変えた本の保存データを付け替える役(AppStores.bookRecordRelocator。メタデータの編集ウインドウが使う)。
-    @Entry var bookRecordRelocator: BookRecordRelocator?
+    /// アプリの外で名前を変えた本を見つけたときの知らせ(窓口 C の `FoundMoves`。受け手は AppStores。メタデータの編集ウインドウが使う)。
+    @Entry var foundMoves: FoundMoves?
     /// ファイル名からメタデータを作る役(AppStores.metadataGenerator。メタデータの編集ウインドウが使う)。
     @Entry var metadataGenerator: MetadataGenerator?
 }
@@ -137,51 +137,48 @@ final class MetadataEditorModel {
     /// 共有の状態に触れない)。
     @ObservationIgnored private let rulesPicked: MetadataRulesPicked
     /// アプリの外で名前を変えた本の保存データの付け替え役(AppStores に 1 つ。`relocateMovedBooks`)。
-    @ObservationIgnored private let relocator: BookRecordRelocator?
+    @ObservationIgnored private let foundMoves: FoundMoves?
     /// 付け替えを一度試した本(古いパス)。新しいパスに行があって付け替わらなかった本を、何度も試さない。
-    @ObservationIgnored private var relocationAttempted: Set<String> = []
 
     /// 本の実体の URL(保存データのブックマークから。右クリックの「コレクションに登録」・カバー列など。2026-09-23)。
     ///
     /// **メインの外で解く**(`StoredBookLocator`、裏の解決 `.background`。2026-10-11 の規約監査 ―― 以前は同期の閉包で、メインで
     /// 各ストアのブックマークを順に解いて存在を確かめていた。「コレクションに登録」では選んだ冊数ぶん、カバー列では見えている行ごと)。
     /// 手がかりの順(ブックマーク → レイアウト → メタデータ → コレクション)とゴミ箱の中を「見つからない」とする決まり
-    /// (BookLocationResolver.outsideTrash。2026-10-04 の監査 O-11)は以前と同じ。見つからなければ nil(呼び出し側は素のパスを使う)。
+    /// (ItemStatus.outsideTrash。2026-10-04 の監査 O-11)は以前と同じ。見つからなければ nil(呼び出し側は素のパスを使う)。
     func locateBook(_ bookID: String) async -> URL? {
         await Self.locateBook(bookID, stores: stores)
     }
 
     private static func locateBook(_ bookID: String, stores: Stores) async -> URL? {
-        let material = locatorMaterial(forBookID: bookID, stores: stores)
+        let material = await locatorMaterial(forBookID: bookID, stores: stores)
         guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
         return url
     }
 
     /// 何冊もまとめて(`locateBook` と同じ解き方。1 回の FileIO で)。
     func locateBooks(_ bookIDs: [String]) async -> [URL?] {
-        await StoredBookLocator.resolveAll(bookIDs.map { locatorMaterial(forBookID: $0) }, purpose: .background)
+        await StoredBookLocator.resolveAll(
+            await StoredBookLocator.materials(forBookIDs: bookIDs, records: stores.metadataStore.records), purpose: .background)
     }
 
     /// 「開く」の前に場所を解決する材料(StoredBookLocator。2026-10-04 の監査 O-12 ―― 「開く」はメインの外で期限つき・`.userOpen` で
     /// 解決する。以前は上の resolveURL(既定の `.background`、メインで同期)で、繋がっていないボリュームの本は解決できず素のパスで
     /// 新しい窓を開いてエラーにした)。
-    func locatorMaterial(forBookID bookID: String) -> StoredBookLocator.Material {
-        Self.locatorMaterial(forBookID: bookID, stores: stores)
+    func locatorMaterial(forBookID bookID: String) async -> StoredBookLocator.Material {
+        await Self.locatorMaterial(forBookID: bookID, stores: stores)
     }
 
-    private static func locatorMaterial(forBookID bookID: String, stores: Stores) -> StoredBookLocator.Material {
-        StoredBookLocator.material(
-            forBookID: bookID, bookmarkStore: stores.bookmarkStore, layoutStore: stores.layoutStore,
-            metadataStore: stores.metadataStore, collectionStore: stores.collectionStore
-        )
+    private static func locatorMaterial(forBookID bookID: String, stores: Stores) async -> StoredBookLocator.Material {
+        await StoredBookLocator.material(forBookID: bookID, records: stores.metadataStore.records)
     }
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, stores: Stores,
-         preferences: AppPreferences, relocator: BookRecordRelocator?, fileSystemChanges: FileSystemChangeCenter = .shared,
+         preferences: AppPreferences, foundMoves: FoundMoves?, fileSystemChanges: FileSystemChangeCenter = .shared,
          rulesPicked: MetadataRulesPicked? = nil) {
         self.fileSystemChanges = fileSystemChanges
         self.rulesPicked = rulesPicked ?? .shared
-        self.relocator = relocator
+        self.foundMoves = foundMoves
         self.metadataStore = metadataStore
         self.rulesStore = rulesStore
         self.stores = stores
@@ -245,36 +242,27 @@ final class MetadataEditorModel {
         workspace.reparseFromFileNames(ids)
     }
 
-    /// アプリの外で名前を変えた・移した本の保存データ(5 つのストアと読書位置)を、ブックマークが指す新しいパスへ付け替える。
-    /// アプリの中での移動・改名と同じ `BookRecordRelocator` を通す(2026-09-22、利用者の報告: 改名したファイルが古い名前のまま
-    /// 保存データに残り続け、メタデータの編集に古い名前で並んでいた。以前は本を開いたときにしか付け替えなかった ――
-    /// `reconcileBookIDIfMoved`)。
+    /// アプリの外で名前を変えた・移した本の保存データ(4 つのストアと読書位置)を、ブックマークが指す新しいパスへ付け替える。
+    /// アプリの中での移動・改名と同じ付け替えに通す(2026-09-22、利用者の報告: 改名したファイルが古い名前のまま保存データに残り続け、
+    /// メタデータの編集に古い名前で並んでいた。以前は本を開いたときにしか付け替えなかった ―― `reconcileBookIDIfMoved`)。
     ///
-    /// 新しいパスに既に行があるストアでは付け替えない(`applyBookRelocation` の決まり)ので、古い行が残ることがある。同じ本を
-    /// 窓を開いている間に何度も付け替えに行かないよう、一度試した本は覚えておく(`relocationAttempted`)。
+    /// 渡し先は窓口 C の知らせ(`FoundMoves`)。開いている本・この起動ですでに試した本は受け手が見送る(以前はこの窓が自分で見送り、
+    /// 窓ごとに一度試した本を覚えていた)。
     /// - Returns: 付け替えた本(古いパス)。一覧の行は付け替えの知らせで新しいパスへ移る(`followRelocation`)。
     private func relocateMovedBooks(_ located: [(String, (result: BookExistenceProbe.Result, movedTo: String?))]) async -> Set<String> {
-        guard let relocator else { return [] }
+        guard let foundMoves else { return [] }
         let moved = located.compactMap { bookID, location -> FileSystemChange.Relocation? in
             guard let movedTo = location.movedTo else { return nil }
             // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
             return FileSystemChange.Relocation(from: URL(filePath: bookID), to: URL(filePath: movedTo))
         }
-        // ビューアで開いている本は見送る(ExternalMoveSweeper.excludingOpenBooks)。
-        let relocations = ExternalMoveSweeper.excludingOpenBooks(moved, openBookIDs: ViewerViewModel.openBookIDs)
-            .filter { relocationAttempted.insert($0.from.path).inserted }
-        guard !relocations.isEmpty else { return [] }
-        await relocator.apply(FileSystemChange.foundOutsideTheApp(relocations)).value
-        return Set(relocations.map(\.from.path))
+        let outcome = foundMoves.report(moved)
+        await outcome.done?.value
+        return outcome.accepted
     }
 
     private func makeProbes(_ bookIDs: some Sequence<String>) -> [BookExistenceProbe] {
-        bookIDs.map { bookID in
-            BookExistenceProbe.make(
-                bookID: bookID, metadataStore: stores.metadataStore, layoutStore: stores.layoutStore,
-                bookmarkStore: stores.bookmarkStore,
-                collectionStore: stores.collectionStore, folderAccess: stores.folderAccess)
-        }
+        BookExistenceProbe.make(bookIDs: bookIDs, records: stores.metadataStore.records, folderAccess: stores.folderAccess)
     }
 
     /// 本の実体があるかを、画面の外で確かめる(`BookExistenceProbe.evaluateAtRecordedPath`。この窓は本をパスで並べるので、
@@ -308,7 +296,8 @@ final class MetadataEditorModel {
             await Task.yield()
             guard !Task.isCancelled, let probes = self?.makeProbes(bookIDs) else { return }
             let located = await FileIO.perform(qos: .utility) {
-                probes.map { ($0.bookID, $0.locateAtRecordedPath()) }
+                let volumes = ItemStatus.Volumes.current()
+                return probes.map { ($0.bookID, $0.locateAtRecordedPath(volumes: volumes)) }
             }
             guard !Task.isCancelled, let self else { return }
             if let change {
@@ -368,7 +357,7 @@ final class MetadataEditorModel {
         let touched = change.touchedPathSet
         guard !touched.isEmpty else { return }
         // 本そのもの、または本の入ったフォルダが変わった本(本の中の項目の変化は、あるかどうかに関わらない)。
-        let affected = workspace.bookIDs.filter { MountTable.path(MountTable.normalized($0), isAtOrUnderAnyOf: touched) }
+        let affected = workspace.bookIDs.filter { PlaceKey(path: $0).isAtOrUnder(anyOf: touched) }
         guard !affected.isEmpty else { return }
         checkExistence(of: workspace, only: Set(affected), after: change)
     }
@@ -1134,11 +1123,11 @@ extension MetadataBookTableView {
     /// 場所はメインの外で期限つきに解決し、見つからなければ開かずに知らせる(2026-10-04 の監査 O-12。ブックマーク・レイアウトの
     /// 編集ウインドウと同じ StoredBookLocator。以前は解決できないと素のパスで新しい窓を開き、窓の中でエラーにした)。
     fileprivate func openBook(_ book: MetadataBookRow) {
-        let material = model.locatorMaterial(forBookID: book.id)
+        let model = model
         let name = URL(fileURLWithPath: book.id, isDirectory: false).lastPathComponent
         let locale = preferences.effectiveLocale
         pendingOpen.startInNewWindow { @MainActor in
-            let outcome = await StoredBookLocator.resolve(material)
+            let outcome = await StoredBookLocator.resolve(await model.locatorMaterial(forBookID: book.id))
             guard !Task.isCancelled else { return }
             switch outcome {
             case .found(let url):

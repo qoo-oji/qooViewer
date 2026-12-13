@@ -47,7 +47,7 @@ final class FavoriteLocationStore: ObservableObject {
     @discardableResult
     func add(_ folder: URL) -> Item {
         let path = Self.path(for: folder)
-        if let existing = items.first(where: { $0.path == path }) { return existing }
+        if let existing = items.first(where: { PlaceKey(path: $0.path) == PlaceKey(path: path) }) { return existing }
         let item = Item(id: UUID(), path: path)
         items.append(item)
         save()
@@ -96,12 +96,13 @@ final class FavoriteLocationStore: ObservableObject {
 
     /// そのフォルダが登録済みか(`add`と同じ規則でパスをそろえて比べる)。
     func contains(_ folder: URL) -> Bool {
-        let path = Self.path(for: folder)
-        return items.contains { $0.path == path }
+        let key = PlaceKey(folder)
+        return items.contains { PlaceKey(path: $0.path) == key }
     }
 
+    /// 登録する綴り(窓口 A の `PlaceKey.spelling`。SecretFolderStore.add と同じ。2026-12-13 まで `standardizedFileURL` で自前に揃えていた)。
     private static func path(for folder: URL) -> String {
-        MountTable.normalized(folder.standardizedFileURL.path)
+        PlaceKey.spelling(of: folder)
     }
 
     func remove(id: UUID) {

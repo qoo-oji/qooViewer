@@ -10,54 +10,79 @@ import Foundation
 /// - 控えを作るのは、設定を足した直後とアプリから離れるとき(`sync`)。ファイル選択のパネルで選んだ場所は、その起動の間は読めるので、
 ///   その間にブックマークを作れる。読めない場所(以前の版で足した、権限の無いフォルダ)は作れず、今までどおりパスだけになる。
 /// - 解決は画面の外で、繋がっていないボリュームとネットワークのボリュームのものはしない(秒単位で止まる。MountTable だけで判定)。
-///   ゴミ箱の中へ移ったものは「動いた」にしない(BookLocationResolver.isInTrash)。
+///   ゴミ箱の中へ移ったものは「動いた」にしない(ItemStatus.isInTrash)。
+///
+/// ■ 置き場所(2026-12-13、窓口 C の C-1)
+/// ブックマークは項目ごとの記録(`ItemRecords`、札 `.folderSetting`)に置く。以前は UserDefaults(`defaultsKey`)にパス → ブックマークの
+/// 辞書を持っていた ―― 同じフォルダが本でもあれば、手がかりが 2 か所に割れていた。辞書は最初の起動で記録へ移して消す。どのパスが
+/// フォルダの設定かは設定そのもの(`paths`。AppStores.folderSettingPaths)が答え、この型は鍵の一覧を持たない。使われなくなった記録の
+/// 片付けは、ほかの札と同じく起動時の 1 か所(`AppStores.prepareItemRecords` の `keep`)だけ。
 @MainActor
 final class FolderSettingBookmarks {
+    /// 以前の置き場所(移行の元だけ)。
     static let defaultsKey = "qooViewer.folderSettingBookmarks"
 
-    private let defaults: UserDefaults
-    private(set) var bookmarks: [String: Data]
+    private let records: ItemRecords
+    /// いまのフォルダの設定のパス。
+    private let paths: @MainActor () -> Set<String>
 
-    init(defaults: UserDefaults) {
-        self.defaults = defaults
-        bookmarks = (defaults.dictionary(forKey: Self.defaultsKey) as? [String: Data]) ?? [:]
+    init(records: ItemRecords, defaults: UserDefaults, paths: @escaping @MainActor () -> Set<String>) {
+        self.records = records
+        self.paths = paths
+        if let legacy = defaults.dictionary(forKey: Self.defaultsKey) as? [String: Data] {
+            // 記録がもうブックマークを持つ鍵(同じフォルダが本でもあり、開いたときに作ったもの)には書かない(札だけ付ける ―― ほかの移行と
+            // 同じ決まり。2026-12-13 のレビューの L4)。
+            let known = records.anchorsNow(for: Array(legacy.keys))
+            var entries: [String: BookRowAnchors?] = [:]
+            for (path, data) in legacy {
+                let anchors: BookRowAnchors? = known[path]?.bookmarkData == nil ? BookRowAnchors(bookmarkData: data) : nil
+                entries[path] = .some(anchors)
+            }
+            records.register(entries, owner: .folderSetting)
+            records.save()
+            defaults.removeObject(forKey: Self.defaultsKey)
+        }
     }
 
-    /// 控えを今の設定に合わせる: 無くなったパスの控えを捨て、控えの無いパスのブックマークを作る(作れなければそのまま)。
-    func sync(paths: Set<String>) async {
-        let missing = paths.subtracting(bookmarks.keys)
-        let keysBefore = Set(bookmarks.keys)
+    /// そのフォルダの設定のブックマーク(同期フォルダの判定 ―― CollectionStore.syncFolderStatus ―― が使う)。
+    func bookmark(for path: String) -> Data? {
+        records.anchorsNow(for: [path])[path]?.bookmarkData
+    }
+
+    /// 控えを今の設定に合わせる: 控えの無いパスのブックマークを作る(作れなければそのまま)。
+    func sync() async {
+        let wanted = paths()
+        let known = records.anchorsNow(for: Array(wanted))
+        let missing = wanted.filter { known[$0]?.bookmarkData == nil }
         // ブックマークの作成・解決はボリュームに触るので FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
         let created = await FileIO.perform(qos: .utility) { () -> [String: Data] in
             let mounts = MountTable.current()
             var created: [String: Data] = [:]
             for path in missing where Self.isReachable(path, mounts: mounts) {
                 let url = URL(fileURLWithPath: path, isDirectory: true)
-                if let data = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
-                    created[path] = data
-                }
+                // 記録の共通の手順で作る(`BookRowAnchors.probe`)。
+                if let data = BookRowAnchors.probe(url).bookmarkData { created[path] = data }
             }
             return created
         }
-        // 待っている間に付け替わった鍵(`relocate`。アプリへ戻った直後の追従など)は、渡されたパスに無くても捨てない
-        // (2026-09-23 の 3 回目の監査の低: 以前は捨てていて、そのフォルダがアプリの外で動いても追えなくなった)。
-        var updated = bookmarks.filter { paths.contains($0.key) || !keysBefore.contains($0.key) }
-        updated.merge(created) { _, new in new }
-        guard updated != bookmarks else { return }
-        bookmarks = updated
-        defaults.set(updated, forKey: Self.defaultsKey)
+        // 待っている間に付け替わった設定(`relocate`。アプリへ戻った直後の追従など)には、古いパスで作ったブックマークを付けない
+        // (付け替えた記録が手がかりを持って移っている)。札は今の設定のパスへ付ける。
+        let current = paths()
+        var entries: [String: BookRowAnchors?] = Dictionary(uniqueKeysWithValues: current.map { ($0, nil) })
+        for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
+        if records.register(entries, owner: .folderSetting) { records.save() }
     }
 
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。
     func movedFolders() async -> [FileSystemChange.Relocation] {
-        let snapshot = bookmarks
+        let snapshot = records.anchorsNow(for: Array(paths())).compactMapValues(\.bookmarkData)
         return await FileIO.perform(qos: .utility) {
-            let mounts = MountTable.current()
+            let volumes = ItemStatus.Volumes.current()
             return snapshot.keys.sorted().compactMap { path -> FileSystemChange.Relocation? in
-                guard Self.isReachable(path, mounts: mounts), let data = snapshot[path] else { return nil }
-                guard let url = BookmarkResolution.resolve(data),
-                      !BookLocationResolver.isInTrash(url),
-                      BookExistenceProbe.comparablePath(url.path) != BookExistenceProbe.comparablePath(path)
+                guard Self.isReachable(path, mounts: volumes.mounts), let data = snapshot[path] else { return nil }
+                // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中へ移ったものは「動いた」にしない。
+                guard let url = ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes).presentURL,
+                      PlaceKey(url) != PlaceKey(path: path)
                 else { return nil }
                 return .init(from: URL(fileURLWithPath: path, isDirectory: true),
                              to: URL(fileURLWithPath: MountTable.normalized(url.path), isDirectory: true))
@@ -66,15 +91,16 @@ final class FolderSettingBookmarks {
     }
 
     /// 付け替えたパスへ控えの鍵を移す(アプリの中での移動・アプリの外での移動の両方)。ブックマークは同じもの(移動を追う)。
+    /// **設定を付け替える前に呼ぶ**(今の設定 ―― 古いパス ―― から引く)。
     func relocate(using change: FileSystemChange) {
         guard !change.relocations.isEmpty else { return }
-        var updated: [String: Data] = [:]
-        for (path, data) in bookmarks {
-            updated[change.relocatedPath(for: path).map(MountTable.normalized) ?? path] = data
+        var moves: [String: String] = [:]
+        for path in paths() {
+            if let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path { moves[path] = moved }
         }
-        guard updated != bookmarks else { return }
-        bookmarks = updated
-        defaults.set(updated, forKey: Self.defaultsKey)
+        guard !moves.isEmpty else { return }
+        records.rekey(moves)
+        records.save()
     }
 
     nonisolated private static func isReachable(_ path: String, mounts: MountTable) -> Bool {

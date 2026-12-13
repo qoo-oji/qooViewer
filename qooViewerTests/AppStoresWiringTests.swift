@@ -67,6 +67,32 @@ struct AppStoresWiringTests {
         #expect(stores.smartLibraryStore.folders.map(\.path) == [to.path])
     }
 
+    @Test("アプリの外で動いたのを見つけた知らせ(FoundMoves)は、フォルダの設定と本の保存データを同じ組で付け替え、同じ本は 1 度だけ試す")
+    func foundMovesReachSettingsAndBooks() async throws {
+        let harness = try AppStoresHarness(label: "wiring-found-moves")
+        defer { harness.close() }
+        let stores = harness.stores
+        let shelf = try harness.temporary.directory("shelf").standardizedFileURL
+        let book = shelf.appendingPathComponent("book-a", isDirectory: true)
+        try makeBookFolder(at: book)
+        _ = stores.metadataStore.upsert(bookID: book.path, author: "A", title: "T", series: "", seriesIndex: "", anchors: .probe(book))
+        stores.secretFolderStore.add(shelf)
+        _ = stores.smartLibraryStore.addFolder(shelf)
+
+        let renamed = harness.temporary.file("shelf-renamed")
+        try FileManager.default.moveItem(at: shelf, to: renamed)
+        let to = renamed.standardizedFileURL
+        let outcome = stores.foundMoves.report([.init(from: shelf, to: to)])
+        await outcome.done?.value
+
+        #expect(outcome.accepted == [shelf.path])
+        #expect(stores.metadataStore.metadata(forBookID: to.appendingPathComponent("book-a").path)?.author == "A")
+        #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [MountTable.normalized(to.path)])
+        #expect(stores.smartLibraryStore.folders.map(\.path) == [to.path])
+        // 同じ組をもう一度知らせても、本の付け替えは試さない(この起動の間に 1 度だけ)。
+        #expect(stores.foundMoves.report([.init(from: shelf, to: to)]).accepted.isEmpty)
+    }
+
     @Test("知らせの箱を渡さなければ購読しない(テストホストとして起動したアプリの形)")
     func withoutChangeCenterNothingFollows() async throws {
         let unsubscribedCenter = FileSystemChangeCenter()
@@ -177,13 +203,8 @@ struct AppStoresWiringTests {
         let present = harness.temporary.file("present")
         try makeBookFolder(at: present)
         let missing = harness.temporary.file("missing")
-        let probes = [present, missing].map {
-            BookExistenceProbe.make(
-                bookID: $0.path, metadataStore: stores.metadataStore, layoutStore: stores.layoutStore,
-                bookmarkStore: stores.bookmarkStore, collectionStore: nil,
-                folderAccess: stores.folderAccess
-            )
-        }
+        let probes = BookExistenceProbe.make(
+            bookIDs: [present, missing].map(\.path), records: stores.metadataStore.records, folderAccess: stores.folderAccess)
         let existing = await AppStores.probeExistence(probes, mounts: MountTable.current())
         #expect(existing == [present.path])
     }

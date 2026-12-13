@@ -170,11 +170,10 @@ nonisolated struct FileIdentity: Sendable, Hashable, Codable {
 
     /// **リンクを辿らない**(lstat)。無ければ nil。ブロッキングするので FileIO の上で呼ぶ。
     static func of(_ url: URL) -> FileIdentity? {
-        var info = stat()
-        guard lstat(url.path, &info) == 0 else { return nil }
+        guard let facts = ItemFacts.read(url, followsLink: false) else { return nil }
         return FileIdentity(
-            device: info.st_dev, inode: info.st_ino,
-            birthSeconds: info.st_birthtimespec.tv_sec, birthNanoseconds: info.st_birthtimespec.tv_nsec
+            device: facts.device, inode: facts.inode,
+            birthSeconds: facts.birthSeconds, birthNanoseconds: facts.birthNanoseconds
         )
     }
 

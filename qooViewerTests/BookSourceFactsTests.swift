@@ -43,15 +43,19 @@ struct BookSourceFactsTests {
         let viewer = await harness.open(book)
 
         #expect(viewer.addBookmark(atIndex: 1))
-        let bookmark = try #require(harness.bookmarks(for: book).first)
-        #expect(bookmark.fileNodeIdentifier == Self.sentinelIdentifier)
-        #expect(bookmark.bookmarkData == Self.sentinelBookmark)
+        #expect(harness.bookmarks(for: book).count == 1)
+        // 識別子とブックマークは項目ごとの記録(窓口 C)に入る。
+        let records = harness.library.layouts.records
+        let afterBookmark = try #require(records.anchorsNow(for: [book.id])[book.id])
+        #expect(afterBookmark.fileNodeIdentifier == Self.sentinelIdentifier)
+        #expect(afterBookmark.bookmarkData == Self.sentinelBookmark)
 
         harness.library.layouts.setReadingDirectionOverride(for: viewer.book, .leftToRight)
         let settings = try #require(harness.library.layouts.bookLayoutSettings(forBookID: book.id))
-        #expect(settings.fileNodeIdentifier == Self.sentinelIdentifier)
-        #expect(settings.bookmarkData == Self.sentinelBookmark)
         #expect(settings.recordedSourceModificationDate == Self.sentinelDate)
+        let afterLayout = try #require(records.anchorsNow(for: [book.id])[book.id])
+        #expect(afterLayout.fileNodeIdentifier == Self.sentinelIdentifier)
+        #expect(afterLayout.bookmarkData == Self.sentinelBookmark)
     }
 
     @Test("指紋は事実の更新日時・大きさ・フォルダかを使う")
@@ -75,8 +79,9 @@ struct BookSourceFactsTests {
 
         library.layouts.setCoverCropAnchor(forBookID: "/nowhere/anchored.cbz", anchors: anchors, anchor: .center)
 
-        let settings = try #require(library.layouts.bookLayoutSettings(forBookID: "/nowhere/anchored.cbz"))
-        #expect(settings.fileNodeIdentifier == Self.sentinelIdentifier)
-        #expect(settings.bookmarkData == Self.sentinelBookmark)
+        #expect(library.layouts.bookLayoutSettings(forBookID: "/nowhere/anchored.cbz") != nil)
+        let recorded = try #require(library.layouts.records.anchorsNow(for: ["/nowhere/anchored.cbz"])["/nowhere/anchored.cbz"])
+        #expect(recorded.fileNodeIdentifier == Self.sentinelIdentifier)
+        #expect(recorded.bookmarkData == Self.sentinelBookmark)
     }
 }

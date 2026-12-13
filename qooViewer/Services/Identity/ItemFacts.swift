@@ -1,0 +1,166 @@
+import Foundation
+
+/// 実体の事実 ―― ファイル・フォルダの同定・追従の共通部品の窓口 B(docs/plans/identity-complete-plan-2026-12-13.md)。
+///
+/// ファイルとボリュームに**触れて**分かる同定の素材を、ここ 1 か所で読む。
+/// - `read(_:followsLink:)`: 1 回の `lstat` / `stat` で、デバイス・ファイル番号・作成日時・変更日時・大きさ・種類。
+/// - `volumeUUID(of:)`: ボリュームの UUID(ローカルのボリュームの値。ネットワークの上は持たないことが多い)。
+/// - `isSameEntry(_:_:)`: 2 つの綴りが同じ実体か(リンクそのものを比べる)。
+/// - `resolvingLinks(_:mayRead:)`: 記号リンクを 1 段ずつ解く。触れてよいかは呼び出し元が渡す(遠いボリュームの手前で止まるなど)。
+/// - `onDiskSpelling(_:)`: 名前の書き方(大小文字・Unicode の正規化)をディスクのものに揃える。
+///
+/// **どれもブロッキングする**(呼び出し元が `FileIO` の上で呼ぶ。今までの読み手と同じ)。
+///
+/// 2026-12-13 まで、ファイル番号を読む所が 4 つ(`FileNodeIdentifier.current`・`FileIdentity.of`・サムネイルの鍵・`StagedFileSource.key`)、
+/// リンクの解き方が 4 系統(`FileBrowserLinkResolver.walk`・`FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes`・`realpath`・
+/// `resolvingSymlinksInPath`)あった。違いは「リンクそのものか先か」「一緒に読む値」「どこで止まるか」「段の上限」だけだったので、
+/// その違いを引数にして 1 つにした(計画の §4.1)。
+nonisolated struct ItemFacts: Sendable, Equatable {
+    /// `st_dev`。**マウントの順で変わる**(ボリュームの同定には `volumeUUID(of:)` か `MountTable.volumeIdentifier`)。
+    let device: Int32
+    /// ファイル番号(`st_ino`)。
+    let inode: UInt64
+    let birthSeconds: Int
+    let birthNanoseconds: Int
+    let modifiedSeconds: Int
+    let modifiedNanoseconds: Int
+    let size: Int64
+    /// `st_mode` の種類(`S_IFMT` で切ったもの)。
+    let kind: mode_t
+
+    var isDirectory: Bool { kind == S_IFDIR }
+    var isSymbolicLink: Bool { kind == S_IFLNK }
+
+    /// 実体の事実を読む。`followsLink` が false なら記号リンクそのもの(`lstat`)、true ならリンクの先(`stat`)。無ければ nil。
+    static func read(_ url: URL, followsLink: Bool) -> ItemFacts? {
+        read(path: url.path(percentEncoded: false), followsLink: followsLink)
+    }
+
+    static func read(path: String, followsLink: Bool) -> ItemFacts? {
+        var info = stat()
+        let result = followsLink ? stat(path, &info) : lstat(path, &info)
+        guard result == 0 else { return nil }
+        return ItemFacts(
+            device: info.st_dev, inode: info.st_ino,
+            birthSeconds: info.st_birthtimespec.tv_sec, birthNanoseconds: info.st_birthtimespec.tv_nsec,
+            modifiedSeconds: info.st_mtimespec.tv_sec, modifiedNanoseconds: info.st_mtimespec.tv_nsec,
+            size: Int64(info.st_size), kind: info.st_mode & S_IFMT
+        )
+    }
+
+    /// ボリュームの UUID(`volumeUUIDStringKey`)。読めなければ nil。
+    static func volumeUUID(of url: URL) -> String? {
+        (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
+    }
+
+    /// 2 つの綴りが同じ実体か(リンクそのものを比べる ―― デバイスとファイル番号)。どちらかが無ければ false。
+    static func isSameEntry(_ lhs: URL, _ rhs: URL) -> Bool {
+        guard let left = read(lhs, followsLink: false), let right = read(rhs, followsLink: false) else { return false }
+        return left.device == right.device && left.inode == right.inode
+    }
+
+    // MARK: - リンクの解決
+
+    /// リンクを辿った結果。
+    enum LinkOutcome: Equatable, Sendable {
+        /// 記号リンクの無い絶対パスに着いた(無い段から先は字面のまま。先が在るかは呼び出し元が見る)。
+        case target(URL)
+        /// 途中で `mayRead` が断った。
+        case refused
+        /// 辿れない(段の上限を超えた ―― 循環 ―― ・読めないリンク)。
+        case unresolvable
+    }
+
+    /// 段の上限。カーネルの上限(`MAXSYMLINKS`)と同じ 32。
+    static let maxLinkHops = 32
+
+    /// `path` の各段を、`mayRead` で確かめてから `lstat` し、記号リンクなら先(字面)に差し替えて先頭からやり直す。
+    /// 返すのは結果と、止まった時点のパス(`.target` ならその先、`.refused` なら断った段まで解いたパス ―― 断った段から先は字面のまま)。
+    /// `.`・`..` は字面で畳む。`/private` を外さない(`/var/…` は `/private/var/…` になる。比べるときは `PlaceKey` が同じとみなす)。
+    static func resolvingLinks(_ path: URL, mayRead: (URL) -> Bool = { _ in true }, maxHops: Int = maxLinkHops)
+        -> (outcome: LinkOutcome, reached: URL)
+    {
+        var components = lexicalComponents(of: path.path(percentEncoded: false))
+        // 返す URL は前身(`FileBrowserLinkResolver.walk`)と同じく `fileURLWithPath` で作る(在るフォルダなら末尾に `/` が付く。
+        // 呼び出し元は URL のまま比べる)。ここは FileIO の上なので、その stat はかまわない。
+        func current() -> URL { URL(fileURLWithPath: "/" + components.joined(separator: "/")) }  // qoo-allow: COD-35 FileIO の上でだけ呼ぶ。前身と同じ URL の形(在るフォルダは末尾に /)を返すため
+        var hops = 0
+        var index = 0
+        while index < components.count {
+            let prefix = URL(filePath: "/" + components[0...index].joined(separator: "/"))
+            guard mayRead(prefix) else { return (.refused, current()) }
+            var status = stat()
+            guard lstat(prefix.path(percentEncoded: false), &status) == 0 else { break }
+            if status.st_mode & S_IFMT == S_IFLNK {
+                hops += 1
+                guard hops <= maxHops,
+                      let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: prefix.path(percentEncoded: false))
+                else { return (.unresolvable, current()) }
+                let replaced = lexicalComponents(of: symbolicLinkTarget(destination, linkAt: prefix).path(percentEncoded: false))
+                components = replaced + components[(index + 1)...]
+                index = 0
+                continue
+            }
+            index += 1
+        }
+        // 無い段で止まった残りも含めて、最後のパス全体をもう一度確かめる(呼ぶ側はこのパスを stat する)。
+        let target = current()
+        return (mayRead(target) ? .target(target) : .refused, target)
+    }
+
+    /// 項目の場所を解く: 親のリンクだけを解き、名前はそのまま付ける(項目自身がリンクなら、リンクとして扱う所 ―― 運ぶ・消す・
+    /// マウント先との比べ ―― が使う)。
+    static func resolvingParentLinks(_ url: URL) -> URL {
+        resolvingLinks(url.deletingLastPathComponent()).reached.appending(path: url.lastPathComponent)
+    }
+
+    /// `readlink` の値を絶対パスにする。相対ならリンクのあるフォルダから。`.`・`..` は**字面で**畳む。
+    static func symbolicLinkTarget(_ destination: String, linkAt link: URL) -> URL {
+        let absolute = destination.hasPrefix("/")
+            ? destination
+            : link.deletingLastPathComponent().path(percentEncoded: false) + "/" + destination
+        return URL(fileURLWithPath: "/" + lexicalComponents(of: absolute).joined(separator: "/"))  // qoo-allow: COD-35 FileIO の上でだけ呼ぶ。前身と同じ URL の形を返すため
+    }
+
+    /// パスの段(`.`・`..` を字面で畳んだもの)。
+    private static func lexicalComponents(of path: String) -> [String] {
+        var components: [String] = []
+        for component in path.split(separator: "/", omittingEmptySubsequences: true) {
+            switch component {
+            case ".": continue
+            case "..": _ = components.popLast()
+            default: components.append(String(component))
+            }
+        }
+        return components
+    }
+
+    // MARK: - ディスク上の綴り
+
+    /// 名前の書き方を、ディスクの上のものに揃える(大小文字・Unicode の正規化。前身は `FileBrowserListing.onDiskSpelling(of:)`、
+    /// 決まりはそのまま)。
+    ///
+    /// 各階層の名前は `nameKey`(ディスクに書かれた名前を返す。記号リンクは辿らずリンク自身の名前 ―― 実測)。**打った名前と大小文字・
+    /// 正規化の違いしかないときだけ**置き換える: マウントポイントでは `nameKey` がボリューム名を返しうる(同じ名前のボリュームが 2 つ
+    /// あると `/Volumes/X 1` の名前が `X`)。読めない階層はそのまま残す。
+    ///
+    /// **`standardizedFileURL` を通さない**(2026-10-10、CI で発覚)。あれは実在するパスの頭の `/private` を外す(`/private/var/…` が
+    /// `/var/…` になる)ので、大小文字以外の書き方まで変わった。`.` や `..` の始末は呼び出し側が済ませている。
+    static func onDiskSpelling(_ url: URL) -> URL {
+        let components = url.pathComponents
+        guard components.first == "/" else { return url }
+        var current = URL(filePath: "/", directoryHint: .isDirectory)
+        for component in components.dropFirst() {
+            let typed = current.appending(component: component, directoryHint: .isDirectory)
+            // Swift の `String` の `==` は正規化の違いを同じとみなすので、違いはスカラーの並びで見る。
+            if let name = (try? typed.resourceValues(forKeys: [.nameKey]))?.name,
+               !name.unicodeScalars.elementsEqual(component.unicodeScalars),
+               name.compare(component, options: [.caseInsensitive]) == .orderedSame {
+                current = current.appending(component: name, directoryHint: .isDirectory)
+            } else {
+                current = typed
+            }
+        }
+        return current
+    }
+}

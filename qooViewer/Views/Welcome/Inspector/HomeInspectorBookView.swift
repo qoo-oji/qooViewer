@@ -58,6 +58,14 @@ struct HomeInspectorBookView: View {
     @State private var resolvedURL: URL?
     /// コレクションの本の、読み直した情報(ファイルに触るので FileIO の上で。読むまでは nil)。
     @State private var loadedFacts: HomeInspectorFileFacts?
+    /// コレクションの本の記録(項目ごとの記録 ―― 窓口 C ―― から `loadCollectionItemFacts` が読む。読むまでは nil。
+    /// 読み終えてもブックマークの無い本はある ―― その本は記録したパスで読む)。
+    @State private var collectionItemAnchors: CollectionItemAnchors?
+
+    private struct CollectionItemAnchors: Sendable {
+        var bookmark: Data?
+        var volumeUUID: String?
+    }
 
     private final class URLBox {
         var url: URL?
@@ -184,15 +192,17 @@ struct HomeInspectorBookView: View {
 
     // MARK: - 名前と情報
 
-    /// タグを読む相手。コレクションの本はブックマークのスコープの中で読む(`loadCollectionItemFacts` と同じ理由)。
-    private var tagTarget: HomeInspectorTagTarget {
+    /// タグを読む相手。コレクションの本はブックマークのスコープの中で読む(`loadCollectionItemFacts` と同じ理由)ので、ブックマークを記録から
+    /// 読み終えるまでは nil(節は読み込み中のまま。2026-12-13 のレビューの L5 ―― 以前は読み終える前にスコープ無しで 1 度読み、許可の外の本で
+    /// 一瞬「読めません」を出してから読み直していた)。
+    private var tagTarget: HomeInspectorTagTarget? {
         switch book {
         case .fileBrowser(let entry, _, let currentFolder):
             HomeInspectorTagTarget(url: entry.url, browsed: .init(currentFolder: currentFolder))
         case .smart(let smartBook):
             HomeInspectorTagTarget(url: URL(filePath: smartBook.id, directoryHint: smartBook.kind == .folder ? .isDirectory : .notDirectory))
         case .collectionItem(_, let bookID):
-            HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: collectionItem?.bookmarkData)
+            collectionItemAnchors.map { HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: $0.bookmark) }
         }
     }
 
@@ -255,10 +265,13 @@ struct HomeInspectorBookView: View {
     /// 「見つかりません」。ゴミ箱の中まで追ったものは見つからない扱い(`CollectionStore.existingURL` と同じ)。
     private func loadCollectionItemFacts() async {
         guard case .collectionItem = book, let item = collectionItem else { return }
-        let bookmark = item.bookmarkData
         let recordedPath = item.bookID
+        let stored = await collectionStore.records.anchors(for: recordedPath)
+        let anchors = CollectionItemAnchors(bookmark: stored?.bookmarkData, volumeUUID: stored?.fileNodeIdentifier?.volumeUUID)
+        guard !Task.isCancelled else { return }
+        collectionItemAnchors = anchors
         let outcome = try? await FileIO.withDeadline(.seconds(30)) {
-            await FileIO.perform { Self.readCollectionItem(bookmark: bookmark, recordedPath: recordedPath) }
+            await FileIO.perform { Self.readCollectionItem(anchors: anchors, recordedPath: recordedPath) }
         }
         guard !Task.isCancelled else { return }
         // 期限切れ(応答しない共有)は「見つからない」と言い切らない(読めなかった理由が分からない)ので、情報の節を出さない。
@@ -316,13 +329,11 @@ struct HomeInspectorBookView: View {
 
     /// **ブロッキングする**(FileIO の上で)。
     nonisolated private static func readSmartBook(_ url: URL, mounts: MountTable) -> SmartBookReading {
-        if mounts.isOnAnUnmountedVolume(url) { return .absent }
-        var info = stat()
-        guard stat(url.path, &info) == 0 else {
-            switch errno {
-            case ENOENT, ENOTDIR: return .absent
-            default: return .unknown
-            }
+        // 在るかは窓口 C(`ItemStatus.judgePath`)。
+        switch ItemStatus.judgePath(url, mounts: mounts) {
+        case .present: break
+        case .absent, .volumeNotConnected: return .absent
+        case .inTrash, .notResponding, .noPermission, .undetermined: return .unknown
         }
         var kindCache: [String: String] = [:]
         return .present(FileBrowserListing.makeEntry(url, kindCache: &kindCache))
@@ -335,16 +346,18 @@ struct HomeInspectorBookView: View {
     }
 
     /// **ブロッキングする**(FileIO の上で)。
-    nonisolated private static func readCollectionItem(bookmark: Data, recordedPath: String) -> CollectionItemReading {
+    nonisolated private static func readCollectionItem(anchors: CollectionItemAnchors, recordedPath: String) -> CollectionItemReading {
         var reading = CollectionItemReading()
-        var url = URL(fileURLWithPath: recordedPath)
-        var scoped: URL?
-        if let resolved = BookmarkResolution.resolve(bookmark, purpose: .background), !BookLocationResolver.isInTrash(resolved) {
-            url = resolved
-            if resolved.startAccessingSecurityScopedResource() { scoped = resolved }
+        // 場所は窓口 C(`ItemStatus.judge`)。ブックマークで届かなければ、記録したパスに在るもの(以前どおり)。
+        let url: URL
+        switch ItemStatus.judge(
+            .init(recordedPath: recordedPath, bookmark: anchors.bookmark, volumeUUID: anchors.volumeUUID), volumes: .current()) {
+        case .present(let found): url = found
+        case .undetermined(let atRecordedPath?): url = atRecordedPath
+        case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined(nil): return reading
         }
+        let scoped = url.startAccessingSecurityScopedResource() ? url : nil
         defer { scoped?.stopAccessingSecurityScopedResource() }
-        guard FileManager.default.fileExists(atPath: url.path) else { return reading }
         reading.resolvedURL = url
         var kindCache: [String: String] = [:]
         let entry = FileBrowserListing.makeEntry(url, kindCache: &kindCache)

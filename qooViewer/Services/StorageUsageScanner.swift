@@ -304,12 +304,9 @@ nonisolated enum StorageUsageScanner {
         return (nested, staged)
     }
 
-    /// 前方一致で比べるためのパス(`/private` の有無を揃え、末尾の `/` を落とす)。
+    /// 前方一致で比べるためのパス。揃え方(`/private` の有無・末尾の `/` ほか)は共通部品の `PlaceKey`(2026-12-13 に引き取った)。
     private static func comparablePath(_ url: URL) -> String {
-        var path = url.standardizedFileURL.path
-        if path.hasPrefix("/private/var/") || path.hasPrefix("/private/tmp/") { path = String(path.dropFirst("/private".count)) }
-        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
-        return path
+        PlaceKey(url).value
     }
 
     private static func isExistingDirectory(_ url: URL) -> Bool {

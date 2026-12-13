@@ -204,7 +204,7 @@ final class SidePanelBrowserState: ObservableObject {
 
     /// 同じ場所か(nil はボリューム一覧)。
     private static func isSamePlace(_ a: URL?, _ b: URL?) -> Bool {
-        a?.standardizedFileURL.path == b?.standardizedFileURL.path
+        a.map(PlaceKey.init) == b.map(PlaceKey.init)
     }
 
     /// 1 つ上の場所(ボリュームのルートの上はボリューム一覧 = nil)。
@@ -350,11 +350,11 @@ final class SidePanelBrowserState: ObservableObject {
         // (skipsNextAnchorForのコメント参照)。一覧はnavigate側で読み込み済み。印は相手に関わらずここで下ろす(SP-1)。
         let skipTarget = skipsNextAnchorFor
         skipsNextAnchorFor = nil
-        if let skipTarget, MountTable.normalized(skipTarget.path) == MountTable.normalized(currentBook.sourceURL.path) {
+        if let skipTarget, PlaceKey(skipTarget) == PlaceKey(currentBook.sourceURL) {
             return
         }
         let openedFromList = openedFromListURL.map {
-            MountTable.normalized($0.path) == MountTable.normalized(currentBook.sourceURL.path)
+            PlaceKey($0) == PlaceKey(currentBook.sourceURL)
         } == true
         // 上段の行から開いた本は、押した行なので動かさない(見えていなければ中央へ)。それ以外(ビューアの本の送り・履歴などから)は
         // 本の行を中央に保つ。
@@ -412,12 +412,12 @@ final class SidePanelBrowserState: ObservableObject {
     func handleOpenEnded(currentBook: MangaBook?) {
         // 上段の行から開こうとした本が出なかった(失敗・中止)なら、その印も下ろす(PR #4 のレビュー)。出たなら handlePanelRevealed が使う。
         if let fromList = bookOpenedFromList,
-           currentBook.map({ MountTable.normalized($0.sourceURL.path) == MountTable.normalized(fromList.path) }) != true {
+           currentBook.map({ PlaceKey($0.sourceURL) == PlaceKey(fromList) }) != true {
             bookOpenedFromList = nil
         }
         guard let skipTarget = skipsNextAnchorFor else { return }
         if let currentBook,
-           MountTable.normalized(skipTarget.path) == MountTable.normalized(currentBook.sourceURL.path) {
+           PlaceKey(skipTarget) == PlaceKey(currentBook.sourceURL) {
             return
         }
         skipsNextAnchorFor = nil

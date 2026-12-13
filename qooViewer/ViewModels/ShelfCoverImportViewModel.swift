@@ -330,10 +330,7 @@ final class ShelfCoverImportViewModel: ObservableObject {
     /// (`BookRowAnchors`。2026-10-11 の規約監査 ―― 以前はストアがメインで作っていた)。解けなければ nil(行は手がかり無しで作る)。
     private func anchorsForNewRow(forBookID bookID: String) async -> BookRowAnchors? {
         guard sources.layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return nil }
-        let material = StoredBookLocator.material(
-            forBookID: bookID, bookmarkStore: sources.bookmarkStore, layoutStore: sources.layoutStore,
-            metadataStore: sources.metadataStore
-        )
+        let material = await StoredBookLocator.material(forBookID: bookID, records: sources.layoutStore.records)
         guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
         return await BookRowAnchors.gather(url)
     }

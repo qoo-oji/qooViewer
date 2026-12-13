@@ -119,7 +119,7 @@ struct LibraryBackupTests {
         source.favoriteLocations.add(folder)
         let rule = try #require(source.autoRename.addRule())
         source.autoRename.add(
-            target: AutoRenameTarget(path: folder.path, volumeUUID: "UUID-OF-THE-OTHER-MAC"),
+            target: AutoRenameTarget(path: folder.path), anchors: BookRowAnchors(mountVolume: "UUID-OF-THE-OTHER-MAC"),
             toRule: rule.id
         )
         // 「いまその中に何があるかを確認した」印。**別の端末へ持ち込んではいけない**(§8 の 2)。
@@ -137,12 +137,12 @@ struct LibraryBackupTests {
         let summary = await target.apply(file, policies: .all(.merge))
         #expect(summary.fileBrowserImportedLocations == 1)
         #expect(summary.fileBrowserImportedAutoRenameRules == 1)
-        // どちらも登録するときにパスを揃える(よく使う項目は standardizedFileURL、自動リネームは canonicalPath)。TemporaryDirectory は
+        // どちらも登録するときにパスを揃える(よく使う項目は standardizedFileURL、自動リネームは PlaceKey.spelling(of:))。TemporaryDirectory は
         // 実体の `/private/var/…` を返し、揃えると `/var/…` になるので、期待値も同じ規則で揃える(サンドボックスの無い CI でだけ
         // 食い違った。手元はコンテナの tmp/ で `/private` が付かない。2026-09-23)。
         #expect(target.favoriteLocations.items.first?.path == folder.standardizedFileURL.path)
         let importedTarget = try #require(target.autoRename.rules.first?.targets.first)
-        #expect(importedTarget.path == AutoRename.canonicalPath(of: folder))
+        #expect(importedTarget.path == PlaceKey.spelling(of: folder))
         #expect(importedTarget.confirmedSignature == nil)
     }
 

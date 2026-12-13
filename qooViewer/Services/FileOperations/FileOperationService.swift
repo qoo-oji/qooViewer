@@ -197,8 +197,7 @@ actor FileOperationService {
     /// 見て、空き容量と中のロックの確認を飛ばしていた)。項目自身がリンクならリンクとして運ぶので、解くのは親だけ。
     /// ブロッキングする(リンクの解決)ので FileIO の上で呼ぶ。
     nonisolated static func isOnSameVolume(_ item: URL, _ folder: URL, mounts: MountTable) -> Bool {
-        let resolvedItem = item.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(item.lastPathComponent)
-        return mounts.areOnSameVolume(resolvedItem, folder.resolvingSymlinksInPath())
+        mounts.areOnSameVolume(ItemFacts.resolvingParentLinks(item), ItemFacts.resolvingLinks(folder).reached)
     }
 
     /// ロックを外して `body` を走らせ、運べたら運んだ先の同じ場所で、運べなかったら元の場所で掛け直す。
@@ -217,7 +216,7 @@ actor FileOperationService {
         // 相対パスは、リンクを解いた親の後ろに名前を付けて比べる(列挙が返す子の URL は /var と /private/var のように
         // 頭の書き方が元の URL と揃うとは限らない。項目そのものはリンクでもリンク先へ行かないよう、名前は解かない)。
         func resolved(_ url: URL) -> String {
-            url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent).path
+            PlaceKey.spelling(of: ItemFacts.resolvingParentLinks(url))
         }
         let base = resolved(source)
         let relative = blocking.map { String(resolved($0).dropFirst(base.count)) }
@@ -265,7 +264,7 @@ actor FileOperationService {
                 guard unlockingLocked, Self.setLocked(item, false) else { throw FileOperationError.itemLocked(item) }
             }
             let code: Int32
-            if Self.refersToSameEntry(item, target), Self.namesDifferOnlyInCaseOrNormalization(item.lastPathComponent, validName) {
+            if ItemFacts.isSameEntry(item, target), Self.namesDifferOnlyInCaseOrNormalization(item.lastPathComponent, validName) {
                 // **書き換え先がその項目自身なら衝突ではない。** 大文字小文字を区別しないボリューム
                 // (APFS の既定)で `comic.cbz` → `Comic.cbz`、どの形式でも NFD → NFC だけの改名は、
                 // 宛先の存在確認が「自分自身」を見つける。ここで衝突と判定すると Finder でできる改名が
@@ -1457,7 +1456,7 @@ actor FileOperationService {
     /// ふつうの行として並び、ゴミ箱・すぐに削除・名前の変更が効いた。**パスの文字列だけで見る**(ファイルに触らない。画面の淡色にも使う)。
     /// 起動ボリュームのデータ側の書き方(`FileBrowserState.dataVolumePrefix` を頭に付けたもの)も同じものとして扱う。
     ///
-    /// **綴りの違い(大文字小文字・NFC/NFD)は畳んで比べる**(`comparisonKey`。2026-10-04 のレビュー R3-2)。「置き換える」の宛先は運ぶ元の
+    /// **綴りの違い(大文字小文字・NFC/NFD)は畳んで比べる**(「同じかもしれない」の鍵 `PlaceKey.Candidate`。2026-10-04 のレビュー R3-2)。「置き換える」の宛先は運ぶ元の
     /// 綴りのまま届き(`movies` を写すと `~/movies`)、移動の打ち込み(「フォルダへ移動」)で開いたフォルダの一覧は打ち込んだ綴りで並ぶ
     /// (`/users/…/Movies`)。どちらも大文字小文字を区別しないボリューム(APFS の既定)では同じ項目なので、綴りどおりに比べると守りを
     /// 素通りした。区別するボリュームでは別の項目を断りうるが、ホームの標準のフォルダと同じ綴りの名前に限られ、断る側へ倒れるだけ。
@@ -1467,14 +1466,14 @@ actor FileOperationService {
 
     /// パスの文字列版(`URL(fileURLWithPath:)` は向きを知らないとパスへ stat するので、文字列で持っている所はこちら。自動リネームの走査)。
     nonisolated static func isProtectedLocation(path: String) -> Bool {
-        protectedLocationKeys.contains(comparisonKey(path))
+        protectedLocationKeys.contains(PlaceKey.Candidate(path: path))
     }
 
-    /// `isProtectedLocation` の一覧(`comparisonKey` の形)。実際のホームから組み立てる(サンドボックスの `homeDirectoryForCurrentUser` はコンテナ)。
-    nonisolated static let protectedLocationKeys: Set<String> = {
+    /// `isProtectedLocation` の一覧(`PlaceKey.Candidate` の形)。実際のホームから組み立てる(サンドボックスの `homeDirectoryForCurrentUser` はコンテナ)。
+    nonisolated static let protectedLocationKeys: Set<PlaceKey.Candidate> = {
         let home = MountTable.normalized(FileBrowserListing.realHomeDirectory().path)
         let standard = ["Applications", "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public"]
-        return Set(([home] + standard.map { home + "/" + $0 } + ["/Users", "/Applications", "/Library", "/System"]).map(comparisonKey))
+        return Set(([home] + standard.map { home + "/" + $0 } + ["/Users", "/Applications", "/Library", "/System"]).map { PlaceKey.Candidate(path: $0) })
     }()
 
     // MARK: - ロック(ブロッキング側)
@@ -1518,35 +1517,25 @@ actor FileOperationService {
     /// `url` が `paths` のどれかそのもの・その祖先・その中か(ビューアで開いている本との照合。`FileBrowserOperations.openBookConflict` と
     /// 自動リネームの「元の名前に戻す」の共通の規則)。パスの文字列だけで見る(ファイルに触らない。メインから呼ばれる)。
     ///
-    /// **綴りの違いは畳んで比べる**(`comparisonKey`。2026-10-04 のレビュー R3-1)。以前は綴りどおりの前方一致だったので、「フォルダへ移動」で
+    /// **綴りの違いは畳んで比べる**(`PlaceKey.Candidate`。2026-10-04 のレビュー R3-1)。以前は綴りどおりの前方一致だったので、「フォルダへ移動」で
     /// 打ち込んだ綴り(`~/books`)で開いた一覧の項目と、ディスクの綴り(`~/Books/…`)で開いている本が別のものに見え、名前の変更・移動・
     /// ゴミ箱が開いている本を通した。大文字小文字を区別するボリュームでは別の項目を断りうるが、断る側へ倒れるだけ(メインでは実体を確かめ
     /// られない)。実体で確かめられる「置き換える」の守りは `replacedItemOverlaps`。
     nonisolated static func overlaps(_ url: URL, anyOf paths: [String]) -> Bool {
         guard !paths.isEmpty else { return false }
-        return overlaps(key: comparisonKey(url.path), anyOfKeys: paths.map(comparisonKey))
+        return overlaps(PlaceKey.Candidate(path: url.path), anyOf: paths.map { PlaceKey.Candidate(path: $0) })
     }
 
-    /// `overlaps` の鍵どうしの版(`comparisonKey` 済み。同じ一覧を何度も比べる所は先に畳んでおく)。
-    nonisolated static func overlaps(key: String, anyOfKeys keys: [String]) -> Bool {
-        keys.contains { MountTable.path($0, isAtOrUnder: key) || MountTable.path(key, isAtOrUnder: $0) }
+    /// `overlaps` の鍵どうしの版(同じ一覧を何度も比べる所は先に鍵にしておく)。
+    nonisolated static func overlaps(_ key: PlaceKey.Candidate, anyOf keys: [PlaceKey.Candidate]) -> Bool {
+        keys.contains { $0.mayOverlap(key) }
     }
 
-    /// パスを照合するときの鍵: 末尾のスラッシュを落とし、起動ボリュームのデータ側の書き方(頭の `FileBrowserState.dataVolumePrefix`)を外し、**大文字小文字を
-    /// 畳む**(2026-10-04 のレビュー R3-1・R3-2)。ファイルに触らない。
-    ///
-    /// NFC/NFD の違いは畳まなくてよい ―― Swift の `String` の `==`・`hasPrefix`・`Set` は正準等価で比べる(2026-10-04 に確かめた。
-    /// `namesDifferOnlyInCaseOrNormalization` のコメントも同じ)。大文字小文字は `folding(.caseInsensitive)` で、`lowercased()` より広く畳む
-    /// (`ß` と `ss` も)。広すぎて当たったぶんは、メインの照合では断る側へ倒れ、ファイルに触れる照合(`replacedItemOverlaps`・
-    /// `isSameEntry`)は実体で確かめ直す。
-    nonisolated static func comparisonKey(_ path: String) -> String {
-        spelledOutsideDataVolume(path).folding(options: .caseInsensitive, locale: nil)
-    }
-
-    /// 末尾のスラッシュとデータ側の頭(`/System/Volumes/Data`)だけを外した形(綴りはそのまま)。
-    private nonisolated static func spelledOutsideDataVolume(_ path: String) -> String {
-        MountTable.normalized(FileBrowserState.pathOutsideDataVolume(MountTable.normalized(path)))
-    }
+    // パスを照合するときの鍵(末尾のスラッシュ・データ側の頭・大文字小文字の畳み。2026-10-04 のレビュー R3-1・R3-2)は、共通部品の
+    // `PlaceKey.Candidate` が引き取った(2026-12-13)。ここにあった `comparisonKey` は `/private` の var・tmp・etc を外さなかったが、
+    // `PlaceKey` は外す ―― 候補が本当に同じ場所の組で増えるだけで、答えは実体(`FileIdentity`)で確かめるので変わらない。
+    // 大文字小文字を `folding(.caseInsensitive)` で `lowercased()` より広く畳む理由(`ß` と `ss`)と、広すぎて当たったぶんの扱い
+    // (メインの照合では断る側へ倒れ、ファイルに触れる照合は実体で確かめ直す)は今のまま。NFC/NFD は鍵の側で NFC にそろえる。
 
     /// 「置き換える」の相手 `target` が `paths`(ビューアで開いている本)のどれかそのもの・その祖先・その中か。**ファイルに触る**ので FileIO の
     /// 上で呼ぶ(`checkConflict`)。
@@ -1584,18 +1573,16 @@ actor FileOperationService {
     /// `replacedItemOverlaps` が比べる 1 つの綴り(書いてあるとおり / 親のリンクを解いたもの)と、その比べるための形。
     private nonisolated struct ComparisonForm {
         let url: URL
-        let spelled: String
-        let key: String
+        let key: PlaceKey.Candidate
 
         init(_ url: URL) {
             self.url = url
-            spelled = FileOperationService.spelledOutsideDataVolume(url.path)
-            key = FileOperationService.comparisonKey(spelled)
+            key = PlaceKey.Candidate(PlaceKey(url))
         }
 
         /// どちらかがもう一方そのもの・その中でありうるか(畳んだ鍵で。外れなら確かめるまでもなく重ならない)。
         func mayOverlap(_ other: ComparisonForm) -> Bool {
-            MountTable.path(key, isAtOrUnder: other.key) || MountTable.path(other.key, isAtOrUnder: key)
+            key.mayOverlap(other.key)
         }
     }
 
@@ -1607,41 +1594,40 @@ actor FileOperationService {
         if let cached = resolvedParents[parent] {
             resolvedParent = cached
         } else {
-            resolvedParent = URL(fileURLWithPath: parent, isDirectory: true).resolvingSymlinksInPath().path
+            resolvedParent = ItemFacts.resolvingLinks(URL(filePath: parent, directoryHint: .isDirectory)).reached.path(percentEncoded: false)
             resolvedParents[parent] = resolvedParent
         }
         let resolved = URL(fileURLWithPath: resolvedParent, isDirectory: true).appendingPathComponent(url.lastPathComponent)
-        guard MountTable.normalized(resolved.path) != MountTable.normalized(url.path) else { return [written] }
+        guard PlaceKey(resolved) != PlaceKey(url) else { return [written] }
         return [written, ComparisonForm(resolved)]
     }
 
-    /// `inner` が `outer` そのものかその中か。**ファイルに触る**(FileIO の上で)。綴りどおりに当たれば真。綴りの違いを畳んで当たったら
-    /// (`comparisonKey`)、`inner` を `outer` の深さで切ったパスと `outer` が同じ実体かを lstat で確かめる(リンクは辿らない)。
+    /// `inner` が `outer` そのものかその中か。**ファイルに触る**(FileIO の上で)。場所の鍵(`PlaceKey`)で当たれば真。大文字小文字を畳んで
+    /// 当たったら(`PlaceKey.Candidate`)、`inner` を `outer` の深さで切ったパスと `outer` が同じ実体かを lstat で確かめる(リンクは辿らない)。
     /// **確かめられなければ真**(断る側。ここに来るのは綴りが畳んで一致したときだけ)。
     nonisolated static func isSameItemOrInside(_ inner: URL, _ outer: URL) -> Bool {
-        let innerPath = spelledOutsideDataVolume(inner.path)
-        let outerPath = spelledOutsideDataVolume(outer.path)
-        if MountTable.path(innerPath, isAtOrUnder: outerPath) { return true }
-        guard MountTable.path(comparisonKey(innerPath), isAtOrUnder: comparisonKey(outerPath)) else { return false }
-        // 大文字小文字の畳みは区切りの `/` を変えないので、成分の数で切れる。lstat には元の書き方(データ側の頭が付いていればそれも)を使う
-        // (データ側を外した形は、ファームリンクの無い場所では実在しない)。
-        let depth = outerPath.split(separator: "/").count
-        let cut = "/" + innerPath.split(separator: "/").prefix(depth).joined(separator: "/")
-        func onDisk(_ path: String, like original: URL) -> URL {
-            let hadDataPrefix = MountTable.normalized(original.path).hasPrefix(FileBrowserState.dataVolumePrefix + "/")
-            return URL(fileURLWithPath: hadDataPrefix ? FileBrowserState.dataVolumePrefix + path : path, isDirectory: false)
-        }
-        guard let cutIdentity = FileIdentity.of(onDisk(cut, like: inner)),
-              let outerIdentity = FileIdentity.of(onDisk(outerPath, like: outer))
-        else { return true }
+        let innerKey = PlaceKey(inner)
+        let outerKey = PlaceKey(outer)
+        if innerKey.isAtOrUnder(outerKey) { return true }
+        guard PlaceKey.Candidate(innerKey).isAtOrUnder(PlaceKey.Candidate(outerKey)) else { return false }
+        // 大文字小文字の畳みは区切りの `/` を変えないので、成分の数で切れる。lstat には**元の書き方**を使う(鍵の形は、データ側の頭や
+        // `/private` を外してあり、ファームリンクの無い場所では実在しない)。外した頭の成分の数だけ、元の書き方の側で先へずらして切る。
+        let depth = outerKey.value.split(separator: "/").count
+        let written = inner.path.split(separator: "/")
+        // `.`・`..` を含む書き方は鍵の側で畳まれて成分の数が合わない(ファイル操作の URL には現れない)。確かめられないので断る側へ。
+        guard !written.contains(where: { $0 == "." || $0 == ".." }) else { return true }
+        let dropped = written.count - PlaceKey.spelling(of: inner.path).split(separator: "/").count
+        guard dropped >= 0 else { return true }
+        let cut = URL(fileURLWithPath: "/" + written.prefix(dropped + depth).joined(separator: "/"), isDirectory: false)
+        guard let cutIdentity = FileIdentity.of(cut), let outerIdentity = FileIdentity.of(outer) else { return true }
         return cutIdentity == outerIdentity
     }
 
-    /// `a` と `b` が同じ項目か(運ぶ元と宛先が同じ場所か)。**ファイルに触る**(FileIO の上で)。綴りどおりに等しければ真。綴りの違いを畳んで
-    /// 等しければ(`comparisonKey`)同じ実体かで決める。**確かめられなければ偽**(同じ場所として何もしないのは、確かなときだけ)。
+    /// `a` と `b` が同じ項目か(運ぶ元と宛先が同じ場所か)。**ファイルに触る**(FileIO の上で)。場所の鍵が等しければ真。大文字小文字を畳んで
+    /// 等しければ(`PlaceKey.Candidate`)同じ実体かで決める。**確かめられなければ偽**(同じ場所として何もしないのは、確かなときだけ)。
     nonisolated static func isSameEntry(_ a: URL, _ b: URL) -> Bool {
-        if spelledOutsideDataVolume(a.path) == spelledOutsideDataVolume(b.path) { return true }
-        return comparisonKey(a.path) == comparisonKey(b.path) && refersToSameEntry(a, b)
+        if PlaceKey(a) == PlaceKey(b) { return true }
+        return PlaceKey.Candidate(path: a.path) == PlaceKey.Candidate(path: b.path) && ItemFacts.isSameEntry(a, b)  // 同じ実体か(デバイスとファイル番号)は窓口 B(2026-12-13 まで自前の lstat)
     }
 
     /// `item` がマウントポイントそのものか、配下にマウントポイントを含むか(完全削除が断る。`deletePermanently`)。
@@ -1649,15 +1635,13 @@ actor FileOperationService {
     /// マウント表のパスは実在のパス(`/private/tmp/…`)なので、親フォルダだけシンボリックリンクを解いて比べる(項目自身は解かない ――
     /// ボリュームを指すシンボリックリンクを消すのはリンクだけで、中へは降りない)。**ファイルに触る**ので `FileIO` の上で呼ぶ。
     nonisolated static func containsMountPoint(_ item: URL, mounts: MountTable = .current()) -> Bool {
-        let parent = item.deletingLastPathComponent().resolvingSymlinksInPath()
-        let resolved = parent.appendingPathComponent(item.lastPathComponent)
+        let resolved = ItemFacts.resolvingParentLinks(item)
         return containsMountPoint(path: resolved.path, mounts: mounts) || containsMountPoint(path: item.path, mounts: mounts)
     }
 
     /// `path` の文字列だけで、マウントポイントそのものか配下にマウントポイントを含むかを答える(ファイルに触らない。画面の淡色用)。
     nonisolated static func containsMountPoint(path: String, mounts: MountTable) -> Bool {
-        let target = MountTable.normalized(path)
-        return mounts.entries.contains { MountTable.path($0.mountPoint, isAtOrUnder: target) }
+        mounts.containsMountPoint(atOrUnder: path)
     }
 
     /// シンボリックリンク自体も「ある」と数える(fileExists はリンクを辿るので、リンク切れを「無い」と誤る)。
@@ -1673,21 +1657,13 @@ actor FileOperationService {
     /// 改名を**何もせずに成功**として返す(POSIX)ので、名前は変わらないまま「変えた」と報告し、取り消しの記録も積んでいた。
     /// Swift の `==` は正規化の違いを同じと見るので、大文字小文字をそろえて比べれば足りる。
     ///
-    /// そろえ方はパスの照合の鍵(`comparisonKey`)と同じ `folding(.caseInsensitive)`(2026-10-04 のレビューの R3-4 でそろえた。以前は
+    /// そろえ方はパスの照合の鍵(`PlaceKey.Candidate`)と同じ `folding(.caseInsensitive)`(2026-10-04 のレビューの R3-4 でそろえた。以前は
     /// `lowercased()`)。大文字小文字を区別しない APFS は `straße` と `strasse` を同じ名前として扱う(lstat が同じ実体を返し、rename(2) で
     /// 名前が変わる ―― 2026-10-04 に実測)ので、「自分自身への改名」もこれと同じ畳み方で見る。`lowercased()` のときはこの改名を排他の
     /// 改名(RENAME_EXCL)へ回していたが、APFS はそれでも通した(実測。結果は変わらない ―― テスト `sharpSToDoubleSRenameSucceeds`)。
-    /// 呼び出し側は先に同じ実体か(`refersToSameEntry`)を確かめるので、畳み方が広くなっても別の項目を素の rename(2) へ回すのは、
+    /// 呼び出し側は先に同じ実体か(`ItemFacts.isSameEntry`)を確かめるので、畳み方が広くなっても別の項目を素の rename(2) へ回すのは、
     /// 区別するボリュームで `ß`/`ss` だけが違うハードリンクの兄弟どうしのときだけ(`a`/`A` で既にあった形)。
     nonisolated static func namesDifferOnlyInCaseOrNormalization(_ a: String, _ b: String) -> Bool {
         a.folding(options: .caseInsensitive, locale: nil) == b.folding(options: .caseInsensitive, locale: nil)
-    }
-
-    /// 2 つのパスが同じ実体か(大文字小文字・正規化違いの改名の判定)。どちらかが無ければ別。
-    private nonisolated static func refersToSameEntry(_ a: URL, _ b: URL) -> Bool {
-        var left = stat()
-        var right = stat()
-        guard lstat(a.path, &left) == 0, lstat(b.path, &right) == 0 else { return false }
-        return left.st_ino == right.st_ino && left.st_dev == right.st_dev
     }
 }

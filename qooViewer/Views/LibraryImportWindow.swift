@@ -467,7 +467,7 @@ struct LibraryImportWindow: View {
         }
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first, !isImporting else { return }
-            Task { await LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent()) }
+            LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())
 
             // 読むのは FileIO の上(選んだファイルが応答しない共有の上でもメインを止めない。2026-10-11 の規約監査)。読んでいる間は
             // 前のファイルを手放し、「保存データを読み込む」を押せなくする(下の失敗と同じ理由)。

@@ -74,6 +74,9 @@ final class LayoutStore: ObservableObject {
     /// **テストは必ず一時フォルダを指すものを渡すこと**(既定は実際のアプリの保存先)。
     let coverSourceStore: CollectionCoverSourceStore
 
+    /// 手がかり(窓口 C の記録)。
+    var records: ItemRecords { ItemRecords(modelContext: modelContext) }
+
     init(modelContext: ModelContext, coverSourceStore: CollectionCoverSourceStore = .init()) {
         self.modelContext = modelContext
         self.coverSourceStore = coverSourceStore
@@ -177,18 +180,14 @@ final class LayoutStore: ObservableObject {
     /// 2026-10-11 の規約監査で外した(ほかのストアの同期の解決 ―― `resolvedURL(matching:)` など ―― も同じ)。
     ///
     /// `purpose`: 利用者が開く操作なら `.userOpen`(繋がっていないボリュームへ繋ぎに行く)。既定は繋ぎに行かない(BookmarkResolution)。
+    /// `volumeUUID`: 記録したボリューム(繋がっていなければ記録したパスに触らない)。何冊も続けて解くときは `volumes` を 1 つ作って渡す。
     nonisolated static func resolvedURL(
-        bookmarkData: Data?, bookID: String, purpose: BookmarkResolution.Purpose = .background
+        bookmarkData: Data?, bookID: String, volumeUUID: String? = nil, purpose: BookmarkResolution.Purpose = .background,
+        volumes: ItemStatus.Volumes = .current()
     ) -> URL? {
-        if let bookmarkData {
-            if let url = BookmarkResolution.resolve(bookmarkData, purpose: purpose),
-               FileManager.default.fileExists(atPath: url.path) {
-                return url
-            }
-        }
-        let fallbackURL = URL(fileURLWithPath: bookID)
-        guard FileManager.default.fileExists(atPath: fallbackURL.path) else { return nil }
-        return fallbackURL
+        // 場所の割り出しは窓口 C(`BookURLResolver` と同じ写し方)。
+        BookURLResolver.resolvedURL(
+            .init(bookID: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), purpose: purpose, volumes: volumes)
     }
 
     /// ユーザー要望: レイアウト設定が付いている本が、同一ボリューム内で移動・リネームされた
@@ -201,17 +200,16 @@ final class LayoutStore: ObservableObject {
     /// AppState.open(url:)から、本を開くたびに呼ばれる想定。
     /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
     @discardableResult
-    /// - Parameter knownIdentifier: 呼び出し側が求めた本の識別子(本を開いたとき、5 つのストアへ同じ値を渡す ―― 求めるのは
-    ///   ボリュームへの問い合わせなので 1 回で済ませる。2026-09-25 の監査)。省けばここで求める。
-    func reconcileBookIDIfMoved(book: MangaBook, knownIdentifier: FileNodeIdentifier?? = nil) -> String? {
+    /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(呼び出し側が窓口 C の `ItemRecords.keys(sharing:)` で
+    ///   1 回だけ引いて、4 つのストアへ同じ値を渡す)。以前は各ストアが自分の行の識別子の写しと比べていた。
+    func reconcileBookIDIfMoved(book: MangaBook, candidates: [String]) -> String? {
         guard bookLayoutSettings(forBookID: book.id) == nil else { return nil }
-        guard let identifier = knownIdentifier ?? FileNodeIdentifier.current(for: book.sourceURL) else { return nil }
         // 候補が複数ある(同じiノードを指す行が、過去のパスぶん複数残っている)場合に備えて、
         // 最後に使われた行(updatedAtが最新のもの)を選ぶ。以前は全件フェッチ結果の先頭を
         // 採っていたが、キャッシュを辞書にした結果この順序が不定になったため、明示的な基準に
         // 置き換えている。
-        guard let matched = allBookLayoutSettings()
-            .filter({ $0.bookID != book.id && $0.fileNodeIdentifier == identifier })
+        let settings = settingsByBookID()
+        guard let matched = candidates.filter({ $0 != book.id }).compactMap({ settings[$0] })
             .max(by: { $0.updatedAt < $1.updatedAt })
         else { return nil }
 
@@ -345,12 +343,7 @@ final class LayoutStore: ObservableObject {
                 row.bookID = new
                 // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
                 Self.relocatePageKeys(of: row, fromBookID: old, toBookID: new)
-                if let locator = plan.locators[new] {
-                    row.inodeNumber = locator.identifier?.inodeNumber
-                    row.volumeDeviceNumber = locator.identifier?.volumeDeviceNumber
-                    row.volumeUUID = locator.identifier?.volumeUUID
-                    if let data = locator.bookmarkData { row.bookmarkData = data }
-                }
+                // 付け替え先の手がかり(`plan.locators`)は記録の側(`ItemRecords.rekey`)が 1 回で書く。
             }
             for override in overrides[old] ?? [] {
                 override.bookID = new
@@ -380,40 +373,6 @@ final class LayoutStore: ObservableObject {
             userInfo: [BookRelocationPlan.relocatedBookIDsUserInfoKey: BookRelocationPlan.relocatedBookIDs(moves)]
         )
         return relocated
-    }
-
-    /// ユーザー要望: JSONインポート(LibraryImportExportService)時、ファイルパスが古くなって
-    /// いても、ファイルノード識別子(iノード番号)を手がかりに、ローカルに既に保存されている
-    /// セキュリティスコープ付きブックマークから現在の実際のURLを解決できるようにしたい。
-    /// ファイルノード識別子が一致する行のブックマーク(解決はしない)。保存データの取り込みが、
-    /// 解決と存在確認をメインアクターの外でまとめて行うための材料
-    /// (LibraryImportExportService.bookLocatorHintsのコメント参照)。
-    /// - Parameter index: `fileNodeIndex()` で作った索引(BookmarkStore の同名のコメント)。
-    func bookmarkDataCandidates(matching identifier: FileNodeIdentifier, index: FileNodeIndex<BookLayoutSettings>? = nil) -> [Data] {
-        (index?.rows(withInode: identifier) ?? allBookLayoutSettings())
-            .filter { $0.fileNodeIdentifier == identifier }.compactMap(\.bookmarkData)
-    }
-
-    /// 識別子で引くための索引(BookmarkStore の同名のコメント)。
-    func fileNodeIndex() -> FileNodeIndex<BookLayoutSettings> {
-        FileNodeIndex(allBookLayoutSettings(), inode: { $0.fileNodeIdentifier?.inodeNumber })
-    }
-
-    /// ユーザー要望(後方互換性): ファイルノード識別子を持たない古いBookLayoutSettings行
-    /// (この属性を追加する前に作成されたもの)について、ファイルパス(bookID)なら実在が確認
-    /// できている場合に、そのパスから改めて識別子を取得して補完する。BookmarkStore.
-    /// backfillFileNodeIdentifier(forBookID:identifier:)と同じ考え方(LibraryImportExportService.
-    /// exportLayoutsが、書き出し対象の本のURLを解決できたタイミングで呼ぶ)。
-    func backfillFileNodeIdentifier(forBookID bookID: String, identifier: FileNodeIdentifier) {
-        guard let settings = bookLayoutSettings(forBookID: bookID),
-              FileNodeIdentifier.needsBackfill(settings.fileNodeIdentifier)
-        else { return }
-        settings.inodeNumber = identifier.inodeNumber
-        settings.volumeDeviceNumber = identifier.volumeDeviceNumber
-        settings.volumeUUID = identifier.volumeUUID
-        try? modelContext.save()
-        // キャッシュが保持しているのはこのsettings自身(同じ参照)なので、フィールドを書き換えた
-        // だけのここではキャッシュ側に手を入れる必要は無い(行の増減もbookIDの変化も無い)。
     }
 
     // MARK: - 本全体の設定(BookLayoutSettings)
@@ -478,7 +437,7 @@ final class LayoutStore: ObservableObject {
         }
         // 識別子・指紋・ブックマークは、本を開いたときにメインの外で求めたもの(`MangaBook.sourceFacts`。2026-10-11 の規約監査 ――
         // 以前はここでメインで 3 回元ファイルに問い合わせ、EPUB/PDF を初めて開くときは最初の見開きを読む前に走っていた)。
-        let created = BookLayoutSettings(bookID: book.id, fileNodeIdentifier: book.recordFileNodeIdentifier)
+        let created = BookLayoutSettings(bookID: book.id)
         let fingerprint = ContentFingerprint.current(for: book)
         created.recordedPageCount = fingerprint.pageCount
         created.recordedSourceModificationDate = fingerprint.modificationDate
@@ -486,8 +445,8 @@ final class LayoutStore: ObservableObject {
         // セキュリティスコープ付きブックマークを一緒に保存しておく(ViewerViewModel.addBookmarkと
         // 同じ理由。「ブックマーク・レイアウトの編集」ウインドウから、ブックマークを1件も
         // 持たない本のサムネイルを読み込むために必要。今この本を開けている=このURLへの
-        // アクセス権を持っている、という前提で開いたときに作ってある)。
-        created.bookmarkData = book.recordBookmarkData
+        // アクセス権を持っている、という前提で開いたときに作ってある)。手がかりは行ではなく記録へ(窓口 C)。
+        ItemRecords(modelContext: modelContext).register(book.id, anchors: book.recordAnchors, owner: .layout)
         modelContext.insert(created)
         cacheInsertedSettings(created)
         return created
@@ -511,8 +470,9 @@ final class LayoutStore: ObservableObject {
         if let existing = bookLayoutSettings(forBookID: bookID) {
             return existing
         }
-        let created = BookLayoutSettings(bookID: bookID, fileNodeIdentifier: anchors?.fileNodeIdentifier)
-        created.bookmarkData = anchors?.bookmarkData
+        let created = BookLayoutSettings(bookID: bookID)
+        // 手がかりは行ではなく記録へ(窓口 C)。
+        ItemRecords(modelContext: modelContext).register(bookID, anchors: anchors, owner: .layout)
         modelContext.insert(created)
         cacheInsertedSettings(created)
         return created
@@ -721,6 +681,7 @@ final class LayoutStore: ObservableObject {
     ) {
         settings.coverPageKey = pageKey
         settings.coverPageDisplayName = displayName
+        settings.externalCoverPath = nil
         settings.externalCoverBookmarkData = nil
         settings.externalCoverFileName = nil
         settings.updatedAt = Date()
@@ -732,23 +693,21 @@ final class LayoutStore: ObservableObject {
     /// **本を読み込まずに**書く(setCoverPageKey(forBookID:anchors:pageKey:displayName:)と同じ事情)。画像のブックマークもメインの
     /// 外で作る(2026-10-11 の規約監査。呼び出し元の無かった MangaBook 版はこのとき外した)。
     func setExternalCover(forBookID bookID: String, anchors: BookRowAnchors?, fileURL: URL) async throws {
-        let data = try await FileIO.perform { try Self.externalCoverBookmarkData(for: fileURL) }
+        // 手がかりは記録の共通の手順で作る。作れなければその理由を投げる(カバーを選ぶ画面が知らせる)。
+        let coverAnchors = try await FileIO.perform { try BookRowAnchors.probeRequiringBookmark(fileURL) }
         applyExternalCover(
             to: existingOrNewSettings(forBookID: bookID, anchors: anchors), bookID: bookID,
-            fileURL: fileURL, bookmarkData: data
+            fileURL: fileURL, coverAnchors: coverAnchors
         )
     }
 
-    nonisolated private static func externalCoverBookmarkData(for fileURL: URL) throws -> Data {
-        try fileURL.bookmarkData(
-            options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil
-        )
-    }
-
+    /// 画像のブックマークは項目ごとの記録(窓口 C、札 `.externalCover`)へ、行には画像のパスだけ(`externalCoverPath`)。
     private func applyExternalCover(
-        to settings: BookLayoutSettings, bookID: String, fileURL: URL, bookmarkData: Data
+        to settings: BookLayoutSettings, bookID: String, fileURL: URL, coverAnchors: BookRowAnchors
     ) {
-        settings.externalCoverBookmarkData = bookmarkData
+        records.register(fileURL.path, anchors: coverAnchors, owner: .externalCover)
+        settings.externalCoverPath = fileURL.path
+        settings.externalCoverBookmarkData = nil
         settings.externalCoverFileName = fileURL.lastPathComponent
         settings.coverPageKey = nil
         settings.coverPageDisplayName = nil
@@ -761,6 +720,7 @@ final class LayoutStore: ObservableObject {
         guard let settings = bookLayoutSettings(forBookID: bookID), settings.hasCoverOverride else { return }
         settings.coverPageKey = nil
         settings.coverPageDisplayName = nil
+        settings.externalCoverPath = nil
         settings.externalCoverBookmarkData = nil
         settings.externalCoverFileName = nil
         settings.updatedAt = Date()
@@ -997,14 +957,42 @@ final class LayoutStore: ObservableObject {
         return (images, pages, completed)
     }
 
-    /// externalCoverBookmarkDataからURLを解決する(resolvedURL(bookmarkData:bookID:)と同じ考え方)。解決と存在確認はメインの外で
+    /// 専用ファイルのカバーの URL(resolvedURL(bookmarkData:bookID:)と同じ考え方)。解決と存在確認はメインの外で
     /// (2026-10-11 の規約監査。以前はメインで同期に解き、書き出しウインドウのカバーの吹き出し・書き出しの準備で待った)。
+    ///
+    /// ブックマークは画像の記録(窓口 C)から。以前の行(列 `externalCoverBookmarkData` にブックマークを持つ)は、ここで解けたら記録へ
+    /// 移す(解けた先のパスを鍵にして行へ書き、列を空にする。2026-12-13)。解けなければ以前どおり使えないだけで、列はそのまま残る。
     func resolvedExternalCoverURL(forBookID bookID: String) async -> URL? {
-        guard let data = bookLayoutSettings(forBookID: bookID)?.externalCoverBookmarkData else { return nil }
-        return await FileIO.perform(qos: .utility) {
-            guard let url = BookmarkResolution.resolve(data), FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return url
+        guard let settings = bookLayoutSettings(forBookID: bookID) else { return nil }
+        let legacy = settings.externalCoverPath == nil ? settings.externalCoverBookmarkData : nil
+        let data: Data
+        if let legacy {
+            data = legacy
+        } else if let path = settings.externalCoverPath, let recorded = await records.anchors(for: path)?.bookmarkData {
+            data = recorded
+        } else {
+            return nil
         }
+        let url = await FileIO.perform(qos: .utility) { () -> URL? in
+            // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中の画像も以前どおり使う)。
+            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()) {
+            case .present(let url), .inTrash(let url): return url
+            default: return nil
+            }
+        }
+        if let legacy, let url, let row = bookLayoutSettings(forBookID: bookID),
+           row.externalCoverPath == nil, row.externalCoverBookmarkData == legacy {
+            records.register(url.path, anchors: BookRowAnchors(bookmarkData: legacy), owner: .externalCover)
+            row.externalCoverPath = url.path
+            row.externalCoverBookmarkData = nil
+            try? modelContext.save()
+        }
+        return url
+    }
+
+    /// 専用ファイルのカバーに指定した画像のパス(記録の片付け `ItemRecords.keep` に渡す)。
+    var externalCoverPaths: Set<String> {
+        Set(settingsByBookID().values.compactMap(\.externalCoverPath))
     }
 
     // MARK: - ページ単位の設定(PageLayoutOverride)

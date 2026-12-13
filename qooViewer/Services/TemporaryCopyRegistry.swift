@@ -26,7 +26,7 @@ final class TemporaryCopyRegistry {
 
     /// 鍵(`MountTable.normalized` したパス)。`AppState.ownedTemporaryCopies` と同じ形。
     nonisolated static func key(_ url: URL) -> String {
-        MountTable.normalized(url.path)
+        PlaceKey(url).value
     }
 
     /// 本の中身ブラウザが書き出した一時コピーを、開く側へ渡す(`BookContentsBrowserState.handOffTemporaryFile`)。

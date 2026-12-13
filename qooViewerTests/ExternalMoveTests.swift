@@ -95,9 +95,8 @@ struct ExternalMoveTests {
 
         let movedFrom = library.layouts.reconcileBookIDIfMoved(book: book)
         #expect(movedFrom == old.path)
-        #expect(library.metadata.reconcileBookIDIfMoved(book: book) == nil, "識別子が無いので自分では見つけられない")
-        let plan = BookRelocationPlan(bookIDs: [old.path: new.path], locators: [:], directoryBookIDs: [])
-        library.metadata.applyBookRelocation(plan)
+        // 手がかりは項目ごとの記録 1 つ(窓口 C)なので、識別子を自分で持たなかった行も同じ候補で見つかる。
+        #expect(library.metadata.reconcileBookIDIfMoved(book: book) == old.path)
 
         #expect(library.metadata.metadata(forBookID: new.path)?.title == "直した題")
         #expect(library.metadata.metadata(forBookID: old.path) == nil)
@@ -129,29 +128,95 @@ struct ExternalMoveTests {
 
     @Test("フォルダの設定の控え: 作る・アプリの外での名前の変更を見つける・付け替えた先へ鍵を移す・要らなくなった控えを捨てる")
     func folderSettingBookmarksFollowOutsideRenames() async throws {
+        let library = try InMemoryLibrary(label: "folder-setting-bookmarks")
+        defer { library.close() }
         let suite = PreferencesSuite(label: "folder-setting-bookmarks")
         let temporary = try TemporaryDirectory("folder-setting-bookmarks")
         let folder = try temporary.directory("excluded")
         let path = MountTable.normalized(folder.path)
-        let bookmarks = FolderSettingBookmarks(defaults: suite.defaults)
+        let records = library.layouts.records
+        // フォルダの設定(のパス)は設定そのものが答える。ここでは箱で持つ。
+        // Sendable な閉包から捕まえた変数を書き換えると CI(古いコンパイラ)だけ落ちるので、鍵つきの箱に入れる。
+        let settings = OSAllocatedUnfairLock<Set<String>>(initialState: [path])
+        let bookmarks = FolderSettingBookmarks(records: records, defaults: suite.defaults) { settings.withLock { $0 } }
 
-        await bookmarks.sync(paths: [path])
-        #expect(Array(bookmarks.bookmarks.keys) == [path])
+        await bookmarks.sync()
+        // 控えは項目ごとの記録(窓口 C、札 `.folderSetting`)に入る。
+        #expect(bookmarks.bookmark(for: path) != nil)
         #expect(await bookmarks.movedFolders().isEmpty)
 
         let renamed = temporary.file("excluded-renamed")
         try FileManager.default.moveItem(at: folder, to: renamed)
         let moved = await bookmarks.movedFolders()
         #expect(moved.map(\.from.path) == [path])
-        #expect(moved.map { BookExistenceProbe.comparablePath($0.to.path) } == [BookExistenceProbe.comparablePath(renamed.path)])
+        #expect(moved.map { PlaceKey(path: $0.to.path).value } == [PlaceKey(path: renamed.path).value])
 
+        // 控えは設定より先に付け替える(AppStores の順)。
         bookmarks.relocate(using: FileSystemChange(relocations: moved))
         let newPath = try #require(moved.first?.to.path)
-        #expect(Array(bookmarks.bookmarks.keys) == [newPath])
-        #expect(FolderSettingBookmarks(defaults: suite.defaults).bookmarks.keys.first == newPath, "保存されていない")
+        settings.withLock { $0 = [newPath] }
+        #expect(bookmarks.bookmark(for: newPath) != nil)
+        #expect(bookmarks.bookmark(for: path) == nil)
+        #expect(await bookmarks.movedFolders().isEmpty)
 
-        await bookmarks.sync(paths: [])
-        #expect(bookmarks.bookmarks.isEmpty)
+        // 要らなくなった控えは、起動時の片付け(keep)で消える。
+        settings.withLock { $0 = [] }
+        records.keep([], owner: .folderSetting)
+        #expect(bookmarks.bookmark(for: newPath) == nil)
+    }
+
+    /// 2026-12-13: 場所の割り出しは窓口 C(`ItemStatus.judge`)。在る(ゴミ箱の外の)ものだけを「動いた」にする。
+    @Test("フォルダの設定の控え: ゴミ箱へ移した・消したフォルダは動いたことにしない")
+    func folderSettingBookmarksIgnoreTrashedAndDeletedFolders() async throws {
+        let library = try InMemoryLibrary(label: "folder-setting-trash")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "folder-setting-trash")
+        let temporary = try TemporaryDirectory("folder-setting-trash")
+        let trashed = try temporary.directory("trashed")
+        let deleted = try temporary.directory("deleted")
+        let paths: Set<String> = [MountTable.normalized(trashed.path), MountTable.normalized(deleted.path)]
+        let bookmarks = FolderSettingBookmarks(records: library.layouts.records, defaults: suite.defaults) { paths }
+        await bookmarks.sync()
+        #expect(paths.allSatisfy { bookmarks.bookmark(for: $0) != nil })
+
+        // 本物のゴミ箱には触らない(CLAUDE.md)。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
+        let trash = try temporary.directory(".Trash")
+        try FileManager.default.moveItem(at: trashed, to: trash.appendingPathComponent("trashed"))
+        try FileManager.default.removeItem(at: deleted)
+        #expect(await bookmarks.movedFolders().isEmpty)
+    }
+
+    @Test("フォルダの設定の控え: 以前の UserDefaults の辞書は、最初に記録へ移して消す")
+    func folderSettingBookmarksMigrateFromDefaults() throws {
+        let library = try InMemoryLibrary(label: "folder-setting-migrate")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "folder-setting-migrate")
+        let data = Data("bookmark".utf8)
+        suite.defaults.set(["/folders/a": data], forKey: FolderSettingBookmarks.defaultsKey)
+
+        let bookmarks = FolderSettingBookmarks(records: library.layouts.records, defaults: suite.defaults) { [] }
+
+        #expect(bookmarks.bookmark(for: "/folders/a") == data)
+        #expect(suite.defaults.object(forKey: FolderSettingBookmarks.defaultsKey) == nil)
+    }
+
+    @Test("フォルダの設定の控えの移行は、記録がもう持つブックマーク(本としても開いたフォルダ)を上書きしない(2026-12-13 のレビューの L4)")
+    func folderSettingMigrationKeepsANewerBookmark() throws {
+        let library = try InMemoryLibrary(label: "folder-setting-migrate-keep")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "folder-setting-migrate-keep")
+        let records = library.layouts.records
+        let fresh = Data("fresh".utf8)
+        records.register("/folders/a", anchors: BookRowAnchors(bookmarkData: fresh), owner: .layout)
+        records.save()
+        suite.defaults.set(["/folders/a": Data("old".utf8)], forKey: FolderSettingBookmarks.defaultsKey)
+
+        let bookmarks = FolderSettingBookmarks(records: records, defaults: suite.defaults) { [] }
+
+        #expect(bookmarks.bookmark(for: "/folders/a") == fresh)
+        // 札は付く(`keep` でレイアウトの札を外しても残る)。
+        records.keep([], owner: .layout)
+        #expect(bookmarks.bookmark(for: "/folders/a") == fresh)
     }
 
 
@@ -280,7 +345,10 @@ struct ExternalMoveTests {
         _ = try #require(library.collections.createCollection(name: "Series", in: target, items: [pending]))
         await library.collections.settleExistenceRefresh()
         var reported: [FileSystemChange.Relocation] = []
-        library.collections.onBooksFoundAtNewPaths = { reported += $0 }
+        library.collections.foundMoves = FoundMoves { relocations in
+            reported += relocations
+            return .init()
+        }
 
         let new = temporary.file("after.cbz")
         try FileManager.default.moveItem(at: old, to: new)
@@ -288,7 +356,7 @@ struct ExternalMoveTests {
         await library.collections.settleExistenceRefresh()
 
         #expect(reported.map(\.from.path) == [old.path])
-        #expect(reported.map { BookExistenceProbe.comparablePath($0.to.path) } == [BookExistenceProbe.comparablePath(new.path)])
+        #expect(reported.map { PlaceKey(path: $0.to.path).value } == [PlaceKey(path: new.path).value])
     }
 
     @Test("起動後の見回りは、ブックマークを持つ本の新しい名前を見つける(持たない本と、動いていない本は挙げない)")
@@ -314,7 +382,7 @@ struct ExternalMoveTests {
             skipsCollectionBooks: true)
 
         #expect(moved.map(\.from.path) == [old.path])
-        #expect(moved.first.map { BookExistenceProbe.comparablePath($0.to.path) } == BookExistenceProbe.comparablePath(new.path))
+        #expect(moved.first.map { PlaceKey(path: $0.to.path).value } == PlaceKey(path: new.path).value)
     }
 
     @Test("ビューアで開いている本(その中・その上のフォルダも)の付け替えは見送る")

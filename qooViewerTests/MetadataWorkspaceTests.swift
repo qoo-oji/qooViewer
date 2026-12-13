@@ -50,14 +50,16 @@ struct MetadataWorkspaceTests {
         try Data("a".utf8).write(to: book)
         let workspace = await open(library, [book.path])
         // 読みだけの行は手がかりを持たなくてよい(作り直せる)。
-        #expect(library.metadata.metadata(forBookID: book.path)?.fileNodeIdentifier == nil)
+        #expect(library.metadata.records.anchorsNow(for: [book.path])[book.path]?.fileNodeIdentifier == nil)
 
         workspace.setLocked([book.path], true)
         await workspace.settle()
 
-        let row = try #require(library.metadata.metadata(forBookID: book.path))
-        #expect(row.fileNodeIdentifier == FileNodeIdentifier.current(for: book))
-        #expect(row.bookmarkData != nil)
+        #expect(library.metadata.metadata(forBookID: book.path) != nil)
+        // 手がかりは項目ごとの記録(窓口 C)に入る。
+        let anchors = try #require(library.metadata.records.anchorsNow(for: [book.path])[book.path])
+        #expect(anchors.fileNodeIdentifier == FileNodeIdentifier.current(for: book))
+        #expect(anchors.bookmarkData != nil)
     }
 
     @Test("シリーズの無い巻だけを持つ登録済みの本は、巻が見え、鍵を外して掛け直しても巻が残る(2026-09-22 の監査)")

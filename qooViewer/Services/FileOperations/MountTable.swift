@@ -33,9 +33,14 @@ nonisolated struct MountTable: Sendable {
     }
 
     let entries: [Entry]
+    /// `entries` のマウント先の場所の鍵(同じ並び)。パスとマウント先は鍵で比べる(同定の共通部品の窓口 A。`/private/tmp/…` に
+    /// 付けたボリュームの上のパスを `/tmp/…` と書いても、データ側の頭の付いた綴りでも、同じマウントに当たる。2026-12-13 までは
+    /// 文字列の包含で比べていた)。
+    private let mountKeys: [PlaceKey]
 
     init(entries: [Entry]) {
         self.entries = entries
+        mountKeys = entries.map { PlaceKey(path: $0.mountPoint) }
     }
 
     /// いまのマウント表を写し取る。**ファイルシステムには触れない**(メインアクターから呼んでよい)。
@@ -67,18 +72,20 @@ nonisolated struct MountTable: Sendable {
     /// - Note: 外れたボリューム上のパスは `/` まで後退する(`/` は常にある)。「そのボリュームが
     ///   まだあるか」はこれで判定せず、`isOnAnUnmountedVolume` を使う。
     func entry(containing path: String) -> Entry? {
-        let target = Self.normalized(path)
-        var best: Entry?
-        for entry in entries where Self.path(target, isAtOrUnder: entry.mountPoint) {
-            if best == nil || entry.mountPoint.count > best!.mountPoint.count {
-                best = entry
+        let target = PlaceKey(path: path)
+        var best: (entry: Entry, depth: Int)?
+        for (entry, key) in zip(entries, mountKeys) where target.isAtOrUnder(key) {
+            let depth = key.value.count
+            if best == nil || depth > best!.depth {
+                best = (entry, depth)
             }
         }
-        return best
+        return best?.entry
     }
 
+    /// URL 版。綴りは窓口 A の `PlaceKey.spelling`(文字列だけ。2026-12-13 まで `standardizedFileURL` で、`/private` で始まるパスでは実在を見に行った)。
     func entry(containing url: URL) -> Entry? {
-        entry(containing: url.standardizedFileURL.path)
+        entry(containing: PlaceKey.spelling(of: url))
     }
 
     /// ネットワーク越しか。**判定できなければ false**(ローカル扱い)。
@@ -107,8 +114,14 @@ nonisolated struct MountTable: Sendable {
 
     /// そのマウント先がいま存在するか。
     func isMounted(_ mountPoint: String) -> Bool {
-        let target = Self.normalized(mountPoint)
-        return entries.contains { $0.mountPoint == target }
+        let target = PlaceKey(path: mountPoint)
+        return mountKeys.contains(target)
+    }
+
+    /// `path` がマウント先そのものか、配下にマウント先を含むか(文字列だけ。鍵で比べる)。
+    func containsMountPoint(atOrUnder path: String) -> Bool {
+        let target = PlaceKey(path: path)
+        return mountKeys.contains { $0.isAtOrUnder(target) }
     }
 
     /// `url` がいま繋がっていないボリューム上を指しているか。
@@ -117,7 +130,9 @@ nonisolated struct MountTable: Sendable {
     /// `/` まで後退し、「繋がっている」と答えてしまう。`/Volumes/<名前>` を取り出して表に居るかを見る。
     /// パスの実体は見ない(ブロックしうるうえ、外れても空のフォルダが残ることがある)。
     func isOnAnUnmountedVolume(_ url: URL) -> Bool {
-        let path = url.standardizedFileURL.path
+        // 綴りは窓口 A(`PlaceKey.spelling`。データ側の頭 `/System/Volumes/Data` も外すので、その綴りの `/Volumes/…` も見分ける ――
+        // 2026-12-13 まで `standardizedFileURL` で、頭が残って「繋がっている」と答え、`/private` のパスでは実在を見に行った)。
+        let path = PlaceKey.spelling(of: url)
         if let entry = entry(containing: path), entry.mountPoint != "/" { return false }
         guard let volumeRoot = Self.volumeRoot(of: path) else { return false }
         return !isMounted(volumeRoot)
@@ -127,12 +142,10 @@ nonisolated struct MountTable: Sendable {
     /// FileNodeIdentifier の型コメント)、UUID を持たないボリューム(SMB など)はマウント元のハッシュ。
     ///
     /// - Note: UUID の読み取りは**そのボリュームへの問い合わせ**なので、ローカルのときだけ行う。
-    ///   `FileIO` の上から呼ぶこと。
+    ///   `FileIO` の上から呼ぶこと。UUID の読み方は窓口 B(`ItemFacts.volumeUUID`。記録が書く値と同じ読み方 ―― 2026-12-13 のレビューの L6c)。
     func volumeIdentifier(_ url: URL) -> String? {
         guard let entry = entry(containing: url) else { return nil }
-        if entry.isLocal,
-           let uuid = (try? URL(fileURLWithPath: entry.mountPoint, isDirectory: true)
-               .resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString {
+        if entry.isLocal, let uuid = ItemFacts.volumeUUID(of: URL(fileURLWithPath: entry.mountPoint, isDirectory: true)) {
             return uuid
         }
         return "mount:" + String(entry.mountedFrom.hashValueStable, radix: 16)

@@ -1,0 +1,263 @@
+import Foundation
+import Testing
+
+@testable import qooViewer
+
+/// 窓口 C の判定(`ItemStatus.judge` / `judgePath`)の 7 通りを、使い捨てのフォルダの上で固定する。各機能の写し方は、それぞれの今のテスト
+/// (`BookLocationTests`・`BookURLResolverTests`・`BookExistenceProbeRecordedPathTests` ……)が答えを固定している。
+struct ItemStatusTests {
+    private static func bookmark(_ url: URL) throws -> Data {
+        try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    private static func judge(_ path: String?, bookmark: Data? = nil, volumeUUID: String? = nil) -> ItemStatus {
+        ItemStatus.judge(.init(recordedPath: path, bookmark: bookmark, volumeUUID: volumeUUID), volumes: .current())
+    }
+
+    @Test("ブックマークが無ければ記録したパスで見る: 在れば present、無ければ absent")
+    func pathOnly() throws {
+        let temporary = try TemporaryDirectory("item-status-path")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        #expect(Self.judge(book.path) == .present(URL(fileURLWithPath: book.path)))
+        #expect(Self.judge(temporary.file("gone.cbz").path) == .absent)
+    }
+
+    @Test("ブックマークは動いた先を返す(記録したパスより先に効く)")
+    func aBookmarkFollowsAMove() throws {
+        let temporary = try TemporaryDirectory("item-status-moved")
+        let before = temporary.file("before.cbz")
+        try Data("a".utf8).write(to: before)
+        let data = try Self.bookmark(before)
+        let after = temporary.file("after.cbz")
+        try FileManager.default.moveItem(at: before, to: after)
+
+        let status = Self.judge(before.path, bookmark: data)
+        #expect(status.presentURL?.lastPathComponent == "after.cbz")
+    }
+
+    @Test("ブックマークの先も記録したパスも無ければ absent")
+    func bothGoneIsAbsent() throws {
+        let temporary = try TemporaryDirectory("item-status-deleted")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let data = try Self.bookmark(book)
+        try FileManager.default.removeItem(at: book)
+
+        #expect(Self.judge(book.path, bookmark: data) == .absent)
+    }
+
+    @Test("使えないブックマークは場所を確定できない: 記録したパスに何かあればそれを添える")
+    func anUnusableBookmarkIsUndetermined() throws {
+        let temporary = try TemporaryDirectory("item-status-broken")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let broken = Data([0xFF, 0x00, 0x01])
+
+        #expect(Self.judge(book.path, bookmark: broken) == .undetermined(somethingAtRecordedPath: URL(fileURLWithPath: book.path)))
+        #expect(Self.judge(temporary.file("gone.cbz").path, bookmark: broken) == .undetermined(somethingAtRecordedPath: nil))
+    }
+
+    @Test("ゴミ箱の中まで追ったものは inTrash(綴りだけで見る)")
+    func aBookmarkIntoTheTrash() throws {
+        let temporary = try TemporaryDirectory("item-status-trash")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let data = try Self.bookmark(book)
+        // 本物のゴミ箱には触らない(CLAUDE.md)。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
+        let trash = temporary.file(".Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: book, to: trash.appendingPathComponent("book.cbz"))
+
+        guard case .inTrash(let url) = Self.judge(book.path, bookmark: data) else {
+            Issue.record("not reported as in the Trash")
+            return
+        }
+        #expect(url.lastPathComponent == "book.cbz")
+    }
+
+    @Test("記録したボリュームが繋がっていなければ volumeNotConnected(UUID でも、/Volumes/<名前> でも)")
+    func anUnconnectedVolume() {
+        #expect(Self.judge("/Volumes/qooViewer-not-mounted-\(UUID().uuidString)/book.cbz") == .volumeNotConnected)
+        #expect(Self.judge("/tmp/book.cbz", volumeUUID: "NOT-MOUNTED-\(UUID().uuidString)") == .volumeNotConnected)
+    }
+
+    @Test("パスだけの判定: リンクをたどるか選べる")
+    func pathJudgementFollowsLinksOnRequest() throws {
+        let temporary = try TemporaryDirectory("item-status-link")
+        let link = temporary.file("link")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: temporary.file("nowhere").path)
+        let mounts = MountTable.current()
+
+        #expect(ItemStatus.judgePath(link, mounts: mounts) == .absent)
+        #expect(ItemStatus.judgePath(link, mounts: mounts, followsLink: false) == .present(link))
+    }
+
+    // MARK: - ファイルへの問い合わせの口(FileProbe)で、許可の外・応答しない場所を CI で作る
+
+    /// 決まったパスにだけ `errno` を返し、ほかは本物の `stat` / `lstat` に任せる口。
+    private static func probe(answering answers: [String: Int32]) -> ItemStatus.FileProbe {
+        ItemStatus.FileProbe { path, followsLink in
+            if let code = answers[path] { return code }
+            return ItemStatus.FileProbe.live.errnoAt(path, followsLink)
+        }
+    }
+
+    private static func judge(_ path: String, bookmark: Data? = nil, files: ItemStatus.FileProbe) -> ItemStatus {
+        ItemStatus.judge(.init(recordedPath: path, bookmark: bookmark), volumes: .current(), files: files)
+    }
+
+    @Test("記録したパスが許可の外(EPERM・EACCES)なら noPermission ―― 「無い」にはしない")
+    func aPathOutsideThePermissionIsNoPermission() throws {
+        let temporary = try TemporaryDirectory("item-status-denied")
+        let path = temporary.file("book.cbz").path
+        #expect(Self.judge(path, files: Self.probe(answering: [path: EPERM])) == .noPermission)
+        #expect(Self.judge(path, files: Self.probe(answering: [path: EACCES])) == .noPermission)
+    }
+
+    @Test("記録したパスが応答しない(EIO・ETIMEDOUT)なら notResponding")
+    func aHungPathIsNotResponding() throws {
+        let temporary = try TemporaryDirectory("item-status-hung")
+        let path = temporary.file("book.cbz").path
+        #expect(Self.judge(path, files: Self.probe(answering: [path: EIO])) == .notResponding)
+        #expect(Self.judge(path, files: Self.probe(answering: [path: ETIMEDOUT])) == .notResponding)
+    }
+
+    @Test("ブックマークの先が無いと分かっていれば、記録したパスが許可の外でも absent")
+    func aGoneBookmarkWinsOverNoPermission() throws {
+        let temporary = try TemporaryDirectory("item-status-gone-denied")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let data = try Self.bookmark(book)
+        // ブックマークの先(在る)を「無い」と答え、記録したパス(同じ場所)を「許可の外」と答える口: 先の stat は 1 回目、パスは 2 回目。
+        let calls = Counter()
+        let files = ItemStatus.FileProbe { _, _ in calls.next() == 0 ? ENOENT : EPERM }
+        #expect(Self.judge(book.path, bookmark: data, files: files) == .absent)
+    }
+
+    @Test("ブックマークの先が許可の外なら、記録したパスで見る(在れば、ブックマークがあるので場所は確定しない)")
+    func aDeniedBookmarkTargetFallsBackToThePath() throws {
+        let temporary = try TemporaryDirectory("item-status-target-denied")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let data = try Self.bookmark(book)
+        let calls = Counter()
+        // 1 回目(ブックマークの先)は EPERM、2 回目(記録したパス)は本物。
+        let files = ItemStatus.FileProbe { path, follows in
+            calls.next() == 0 ? EPERM : ItemStatus.FileProbe.live.errnoAt(path, follows)
+        }
+        #expect(Self.judge(book.path, bookmark: data, files: files)
+            == .undetermined(somethingAtRecordedPath: URL(fileURLWithPath: book.path)))
+    }
+
+    @Test("ブックマークの先が応答しなければ notResponding(記録したパスは見ない)")
+    func aHungBookmarkTargetIsNotResponding() throws {
+        let temporary = try TemporaryDirectory("item-status-target-hung")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let data = try Self.bookmark(book)
+        let calls = Counter()
+        let files = ItemStatus.FileProbe { _, _ in calls.next() == 0 ? EIO : 0 }
+        #expect(Self.judge(book.path, bookmark: data, files: files) == .notResponding)
+        #expect(calls.count == 1)
+    }
+
+    @Test("使えないブックマークで、記録したパスが応答しなければ notResponding、許可の外なら何も添えない")
+    func anUnusableBookmarkWithAnUnreachablePath() throws {
+        let temporary = try TemporaryDirectory("item-status-broken-hung")
+        let path = temporary.file("book.cbz").path
+        let broken = Data([0xFF, 0x00, 0x01])
+        #expect(Self.judge(path, bookmark: broken, files: Self.probe(answering: [path: ETIMEDOUT])) == .notResponding)
+        #expect(Self.judge(path, bookmark: broken, files: Self.probe(answering: [path: EPERM]))
+            == .undetermined(somethingAtRecordedPath: nil))
+    }
+
+    @Test("ブックマークの先が許可の外で見えず、記録したパスにも無ければ noPermission ―― 「無い」にしない(2026-12-13 の見直し、L2)")
+    func aDeniedBookmarkTargetWithNothingAtThePathIsNoPermission() throws {
+        let temporary = try TemporaryDirectory("item-status-target-denied-gone")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let data = try Self.bookmark(book)
+        let calls = Counter()
+        // 1 回目(ブックマークの先)は EPERM、2 回目(記録したパス)は ENOENT ―― 動いた先を見られないだけ。
+        let files = ItemStatus.FileProbe { _, _ in calls.next() == 0 ? EPERM : ENOENT }
+        #expect(Self.judge(book.path, bookmark: data, files: files) == .noPermission)
+    }
+
+    @Test("記録に UUID があっても、ネットワークのボリュームの上ならマウントの一覧で繋がりを見る(2026-12-13 の見直し)")
+    func aRemoteVolumeWithAUUIDIsJudgedByTheMountTable() {
+        let share = "/Volumes/qooViewer-share-\(UUID().uuidString)"
+        let mounts = MountTable(entries: [
+            .init(mountPoint: "/", mountedFrom: "/dev/disk3s1s1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
+            .init(mountPoint: share, mountedFrom: "//user@nas._smb._tcp.local/share", fileSystemType: "smbfs",
+                  isLocal: false, isHiddenFromBrowsing: false),
+        ])
+        // ローカルの UUID の一覧には共有の UUID は無い(共有は読まない)。
+        let volumes = ItemStatus.Volumes(mounts: mounts, mountedVolumeUUIDs: [])
+        let files = ItemStatus.FileProbe { _, _ in 0 }
+        let status = ItemStatus.judge(
+            .init(recordedPath: share + "/book.cbz", volumeUUID: "SHARE-UUID"), volumes: volumes, files: files)
+        #expect(status == .present(URL(fileURLWithPath: share + "/book.cbz")))
+        // 共有が付いていなければ繋がっていない(マウントの一覧だけで見る)。
+        let unmounted = ItemStatus.judge(
+            .init(recordedPath: "/Volumes/qooViewer-share-gone-\(UUID().uuidString)/book.cbz", volumeUUID: "SHARE-UUID"),
+            volumes: volumes, files: files)
+        #expect(unmounted == .volumeNotConnected)
+    }
+
+    @Test("使えないブックマークで、記録したボリュームが繋がっていなければ、記録したパスに触らない(2026-12-13 のレビューの M5)")
+    func anUnusableBookmarkOnAnUnconnectedVolumeDoesNotTouchThePath() {
+        let broken = Data([0xFF, 0x00, 0x01])
+        let calls = Counter()
+        let files = ItemStatus.FileProbe { _, _ in _ = calls.next(); return 0 }
+        let onAbsentVolume = "/Volumes/qooViewer-not-mounted-\(UUID().uuidString)/book.cbz"
+        #expect(Self.judge(onAbsentVolume, bookmark: broken, files: files) == .undetermined(somethingAtRecordedPath: nil))
+        let onAbsentUUID = ItemStatus.judge(
+            .init(recordedPath: "/tmp/book.cbz", bookmark: broken, volumeUUID: "NOT-MOUNTED-\(UUID().uuidString)"),
+            volumes: .current(), files: files)
+        #expect(onAbsentUUID == .undetermined(somethingAtRecordedPath: nil))
+        #expect(calls.count == 0)
+    }
+
+    @Test("ボリュームの UUID は要るときに 1 度だけ読み、写した Volumes はその値を使い回す(2026-12-13 のレビューの M4)")
+    func volumeUUIDsAreReadOnceWhenNeeded() {
+        let volumes = ItemStatus.Volumes.current()
+        let copy = volumes
+        let read = copy.mountedVolumeUUIDs
+        #expect(volumes.mountedVolumeUUIDs == read)
+        #expect(read == ItemStatus.Volumes.readLocalVolumeUUIDs(in: volumes.mounts))
+        let given = ItemStatus.Volumes(mounts: volumes.mounts, mountedVolumeUUIDs: ["GIVEN"])
+        #expect(given.mountedVolumeUUIDs == ["GIVEN"])
+    }
+
+    @Test("パスだけの判定も同じ口で 4 通りに分かれ、リンクをたどるかを口へ渡す")
+    func pathJudgementThroughTheProbe() throws {
+        let mounts = MountTable.current()
+        let temporary = try TemporaryDirectory("item-status-path-probe")
+        let url = temporary.file("x")
+        let seen = Recorder()
+        func files(_ code: Int32) -> ItemStatus.FileProbe {
+            ItemStatus.FileProbe { _, follows in seen.record(follows); return code }
+        }
+        #expect(ItemStatus.judgePath(url, mounts: mounts, files: files(0)) == .present(url))
+        #expect(ItemStatus.judgePath(url, mounts: mounts, files: files(ENOTDIR)) == .absent)
+        #expect(ItemStatus.judgePath(url, mounts: mounts, files: files(EACCES)) == .noPermission)
+        #expect(ItemStatus.judgePath(url, mounts: mounts, followsLink: false, files: files(EIO)) == .notResponding)
+        #expect(seen.values == [true, true, true, false])
+    }
+}
+
+/// 口の閉包から数を数える(テストの中で同じスレッドから順に呼ばれる)。
+private nonisolated final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    func next() -> Int { lock.withLock { defer { value += 1 }; return value } }
+}
+
+private nonisolated final class Recorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [Bool] = []
+    var values: [Bool] { lock.withLock { stored } }
+    func record(_ value: Bool) { lock.withLock { stored.append(value) } }
+}

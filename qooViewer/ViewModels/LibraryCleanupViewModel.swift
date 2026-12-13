@@ -267,12 +267,7 @@ final class LibraryCleanupViewModel: ObservableObject {
             isCheckingExistence = false
             return
         }
-        let probes = pending.map { bookID in
-            BookExistenceProbe.make(
-                bookID: bookID, metadataStore: metadataStore, layoutStore: layoutStore, bookmarkStore: bookmarkStore,
-                collectionStore: collectionStore, folderAccess: folderAccess
-            )
-        }
+        let probes = BookExistenceProbe.make(bookIDs: pending, records: metadataStore.records, folderAccess: folderAccess)
         existenceScanGeneration &+= 1
         let generation = existenceScanGeneration
         isCheckingExistence = true
@@ -321,10 +316,11 @@ final class LibraryCleanupViewModel: ObservableObject {
     /// 本ではないフォルダを「ある」と出していた ―― 「見つからない本だけ」の絞り込みで掃除したい行そのもの。
     private nonisolated static func evaluateAll(_ probes: [ExistenceProbe]) -> [String: FileExistence] {
         var result: [String: FileExistence] = [:]
+        let volumes = ItemStatus.Volumes.current()
         for probe in probes {
             // 取り消された(新しい判定を始めた・閉じた)ら残りは確かめない。返す途中の結果は呼ぶ側が捨てる。
             if Cancellation.isRequestedInCurrentScope { break }
-            switch probe.evaluateAtRecordedPath() {
+            switch probe.evaluateAtRecordedPath(volumes: volumes) {
             case .exists: result[probe.bookID] = .exists
             case .missing: result[probe.bookID] = .missing
             case .unknown: result[probe.bookID] = .unknown

@@ -267,7 +267,7 @@ extension FileBrowserBookSheet.Export {
     ) async -> FileBrowserBookSheet.Export? {
         let destination: OpenBookExportSheet.Destination
         let asks: Bool
-        if preferences.bookExportDestinationMode(for: format) == .fixedFolder, let fixed = await format.fixedFolder.lastFolder() {
+        if preferences.bookExportDestinationMode(for: format) == .fixedFolder, let fixed = await format.fixedFolder.lastFolder(records: metadataStore.records) {
             destination = .init(url: fixed, isSecurityScoped: true)
             asks = false
         } else {

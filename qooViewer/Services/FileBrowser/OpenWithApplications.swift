@@ -82,7 +82,7 @@ final class OpenWithApplications {
         let defaultCandidate = defaultApp.map { appURL in
             // パスの文字列で比べる(`standardizedFileURL` は `/private` の判定でファイルに触る)。どちらも LaunchServices が
             // 返した同じ形のパス。
-            candidates.first { MountTable.normalized($0.url.path) == MountTable.normalized(appURL.path) } ?? candidate(for: appURL)
+            candidates.first { PlaceKey($0.url) == PlaceKey(appURL) } ?? candidate(for: appURL)
         }
         let result = Self.arrange(candidates, default: defaultCandidate, excludingBundleIdentifier: Bundle.main.bundleIdentifier)
         cache[key] = result

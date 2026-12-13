@@ -2137,8 +2137,7 @@ final class ViewerViewModel: ObservableObject {
             }
             let copy = Bookmark(
                 bookID: bookmark.bookID, pageIndex: resolvedIndex, pageKey: bookmark.pageKey,
-                name: bookmark.name, bookmarkData: bookmark.bookmarkData,
-                isEpubDerived: bookmark.isEpubDerived, fileNodeIdentifier: bookmark.fileNodeIdentifier
+                name: bookmark.name, isEpubDerived: bookmark.isEpubDerived
             )
             copy.id = bookmark.id
             copy.createdAt = bookmark.createdAt
@@ -2460,8 +2459,9 @@ final class ViewerViewModel: ObservableObject {
             reloadBookmarks()
             return
         }
-        // 開いたときにメインの外で求めた識別子(`MangaBook.sourceFacts`。2026-10-11 の規約監査)。
-        let fileNodeIdentifier = book.recordFileNodeIdentifier
+        // 開いたときにメインの外で求めた手がかり(`MangaBook.sourceFacts`。2026-10-11 の規約監査)。行ではなく記録へ(窓口 C)。
+        ItemRecords(modelContext: modelContext).register(
+            bookID, anchors: BookRowAnchors(fileNodeIdentifier: book.recordFileNodeIdentifier), owner: .bookmark)
         for entry in entries {
             guard book.pages.indices.contains(entry.pageIndex) else { continue }
             guard !bookmarks.contains(where: { $0.pageIndex == entry.pageIndex }) else { continue }
@@ -2473,8 +2473,7 @@ final class ViewerViewModel: ObservableObject {
                 Bookmark(
                     bookID: bookID, pageIndex: entry.pageIndex,
                     pageKey: book.pages[entry.pageIndex].sortKey,
-                    name: entry.title, isEpubDerived: true,
-                    fileNodeIdentifier: fileNodeIdentifier
+                    name: entry.title, isEpubDerived: true
                 )
             )
         }
@@ -2533,15 +2532,14 @@ final class ViewerViewModel: ObservableObject {
         // する機能(要望2〜4)のために必要。今この本を開けている=このURLへのアクセス権を
         // 持っている、という前提で開いたときにメインの外で作ってある ―― `MangaBook.sourceFacts`。2026-10-11 の規約監査:
         // 以前は追加のたびにここでメインで作り、識別子も問い合わせていた)。
-        let bookmarkData = book.recordBookmarkData
+        // 行ではなく記録へ(窓口 C)。
+        ItemRecords(modelContext: modelContext).register(book.id, anchors: book.recordAnchors, owner: .bookmark)
         let bookmark = Bookmark(
             bookID: book.id,
             pageIndex: index,
             // 鍵を必ず持たせる(Bookmark.pageKey参照)。並び順が変わっても同じ画像を指し続ける。
             pageKey: book.pages.indices.contains(index) ? book.pages[index].sortKey : nil,
-            name: "\(pagePrefix) \(index + 1)",
-            bookmarkData: bookmarkData,
-            fileNodeIdentifier: book.recordFileNodeIdentifier
+            name: "\(pagePrefix) \(index + 1)"
         )
         modelContext.insert(bookmark)
         try? modelContext.save()

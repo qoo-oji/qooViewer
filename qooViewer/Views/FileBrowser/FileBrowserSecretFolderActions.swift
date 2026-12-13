@@ -30,7 +30,7 @@ extension FileBrowserActions {
     func toggleSecretFolder(_ entries: [FileBrowserEntry]) {
         guard canToggleSecretFolder(entries), let secretFolderStore, let target = secretFolderTarget(entries) else { return }
         if secretFolderStore.isListed(target.url) {
-            secretFolderStore.remove(target.url.standardizedFileURL.path)
+            secretFolderStore.remove(target.url.path(percentEncoded: false))
         } else {
             secretFolderStore.add(target.url)
         }

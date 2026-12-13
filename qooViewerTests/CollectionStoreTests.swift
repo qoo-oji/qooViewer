@@ -726,12 +726,13 @@ struct CollectionStoreTests {
         let collection = try #require(library.collections.createCollection(
             name: "Series", in: target, items: pendingItems([original])
         ))
-        let item = try #require(collection.items.first)
-        try #require(item.volumeUUID != nil)
+        // 手がかりは項目ごとの記録(窓口 C)。
+        let record = try #require(library.collections.records.recordForTesting(original.path))
+        try #require(record.volumeUUID != nil)
         // 外付けを挿す順番が変わって st_dev だけ変わった状態を作る(実測した現象。
         // FileNodeIdentifier の型コメント参照)。iノードとUUIDはそのまま。
-        let recordedDevice = try #require(item.volumeDeviceNumber)
-        item.volumeDeviceNumber = recordedDevice + 4
+        let recordedDevice = try #require(record.volumeDeviceNumber)
+        record.volumeDeviceNumber = recordedDevice + 4
 
         let moved = temporary.file("book-a-renamed")
         try FileManager.default.moveItem(at: original, to: moved)
@@ -752,11 +753,12 @@ struct CollectionStoreTests {
         let collection = try #require(library.collections.createCollection(
             name: "Series", in: target, items: pendingItems([original])
         ))
-        let item = try #require(collection.items.first)
-        // UUIDを記録する前のバージョンが作った行を再現する。
-        let recordedDevice = try #require(item.volumeDeviceNumber)
-        item.volumeUUID = nil
-        item.volumeDeviceNumber = recordedDevice + 4
+        _ = collection
+        // UUIDを記録する前のバージョンが作った記録を再現する(手がかりは項目ごとの記録 ―― 窓口 C)。
+        let record = try #require(library.collections.records.recordForTesting(original.path))
+        let recordedDevice = try #require(record.volumeDeviceNumber)
+        record.volumeUUID = nil
+        record.volumeDeviceNumber = recordedDevice + 4
 
         let moved = temporary.file("book-a-renamed")
         try FileManager.default.moveItem(at: original, to: moved)
@@ -766,12 +768,12 @@ struct CollectionStoreTests {
         // 追従できない ―― これが修正前の全ストアの挙動で、UUIDの昇格が要る理由。
         #expect(library.collections.allRegisteredBookIDs() == [original.path])
 
-        // 本を開けたときの補完でUUIDが入り(AppState.openが5つのストアに対して行う)、
+        // 本を開けたときの補完でUUIDが入り(AppState.openが記録に対して行う)、
         // 以降はデバイス番号のズレに巻き込まれない。
         let identifier = try #require(FileNodeIdentifier.current(for: moved))
-        library.collections.backfillFileNodeIdentifier(forBookID: original.path, identifier: identifier)
-        #expect(item.volumeUUID == identifier.volumeUUID)
-        #expect(item.volumeDeviceNumber == identifier.volumeDeviceNumber)
+        library.collections.records.backfill(original.path, identifier: identifier)
+        #expect(record.volumeUUID == identifier.volumeUUID)
+        #expect(record.volumeDeviceNumber == identifier.volumeDeviceNumber)
 
         library.collections.reconcileBookIDIfMoved(book: book)
         #expect(library.collections.allRegisteredBookIDs() == [moved.path])
@@ -898,8 +900,8 @@ struct CollectionStoreTests {
         ))
         let item = try #require(collection.items.first)
         // 外付けにある本を再現する ―― 記録してあるボリュームUUIDを、いまマウントされて
-        // いないものに差し替える(実体も消してある)。
-        item.volumeUUID = "NOT-MOUNTED-\(UUID().uuidString)"
+        // いないものに差し替える(実体も消してある)。手がかりは項目ごとの記録(窓口 C)。
+        try #require(library.collections.records.recordForTesting(book.path)).volumeUUID = "NOT-MOUNTED-\(UUID().uuidString)"
         try FileManager.default.removeItem(at: book)
 
         library.collections.scheduleExistenceRefresh()

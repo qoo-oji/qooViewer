@@ -23,7 +23,7 @@ import Foundation
 /// 外付けを複数使っていて挿す順番が変わる、ハブの都合で列挙順が変わる、といった普通の状況で、
 /// 無変更のファイルが「別のファイル」と判定される。この状態で本をリネームすると、4つのストア
 /// (ブックマーク・レイアウト・メタデータ・コレクション)の追従がすべて黙って失敗し、
-/// 保存データの読み込み時の照合(`bookmarkDataCandidates(matching:)`)も外れる。
+/// 保存データの読み込み時の照合(いまは `ItemRecords.bookmarksNow(sharing:)`)も外れる。
 ///
 /// そこで**ボリュームの同定は`volumeUUID`(URLResourceKeyの`.volumeUUIDStringKey`)を主とする**。
 /// 同じ実測で、st_devが変わった条件でもUUIDは一致していた(`.volumeIdentifierKey`のほうは
@@ -34,7 +34,7 @@ import Foundation
 ///    `.volumeUUIDStringKey`が取れない。そこではこれまで通りデバイス番号で照合する。
 /// 2. **UUIDを記録する前に保存された行がある。** 既存データはデバイス番号しか持たないので、
 ///    片側でもUUIDが無ければデバイス番号で比べる(==の実装参照)。これらの行は、その本を開いた
-///    タイミングで各ストアの`backfillFileNodeIdentifier`がUUIDを書き足して昇格する。
+///    タイミングで項目ごとの記録(`ItemRecords.backfill`)へUUIDを書き足して昇格する。
 ///
 /// なお、照合が外れた場合も「移動を検知できず、従来通りファイルパスでの照合にフォールバックする」
 /// だけで、データ自体はbookID(パス)をキーとして保持され続ける。
@@ -62,27 +62,24 @@ struct FileNodeIdentifier: Hashable, Codable {
     /// (このプロジェクトの既定のアクター隔離はMainActorなので、明示しないとメインアクター
     /// 限定になってしまう。Services/ArchiveReading.swift冒頭のコメント参照)。
     nonisolated static func current(for url: URL) -> FileNodeIdentifier? {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let inode = attributes[.systemFileNumber] as? NSNumber,
-              let device = attributes[.systemNumber] as? NSNumber
-        else { return nil }
+        // 実体の事実は窓口 B で読む(`attributesOfItem` と同じくリンクそのもの ―― lstat)。
+        guard let facts = ItemFacts.read(url, followsLink: false) else { return nil }
         // iノード/デバイス番号とは別の問い合わせになる(attributesOfItemはst_devしか返さない)。
         // 失敗してもここで諦めない ―― 上のguardを通った時点で従来と同じ識別子は作れている。
-        let volumeUUID = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
         return FileNodeIdentifier(
-            inodeNumber: inode.int64Value,
-            volumeDeviceNumber: device.int64Value,
-            volumeUUID: volumeUUID
+            inodeNumber: Int64(bitPattern: facts.inode),
+            volumeDeviceNumber: Int64(facts.device),
+            volumeUUID: ItemFacts.volumeUUID(of: url)
         )
     }
 
     /// 行に記録済みの識別子を、今取れた識別子で書き足すべきか。
     ///
-    /// 各ストアの`backfillFileNodeIdentifier`が使う。識別子そのものを持たない古い行に加えて、
+    /// 項目ごとの記録(`ItemRecords`)が使う。識別子そのものを持たない古い行に加えて、
     /// **iノード + デバイス番号は持つがボリュームUUIDを持たない行**も対象にする ―― そこが
     /// 既存データをUUIDでの照合へ昇格させる唯一の経路(型コメント参照)。判定を1箇所に置いて
     /// おかないと、5つのストアのどれかだけ昇格しない、という取りこぼしが起きる。
-    static func needsBackfill(_ recorded: FileNodeIdentifier?) -> Bool {
+    nonisolated static func needsBackfill(_ recorded: FileNodeIdentifier?) -> Bool {
         guard let recorded else { return true }
         return recorded.volumeUUID == nil
     }
@@ -111,24 +108,3 @@ struct FileNodeIdentifier: Hashable, Codable {
     }
 }
 
-/// 行を iノード番号で引くための索引(保存データの読み込みが、識別子の数だけ全行をなめ直さないため。2026-10-05 の効率の監査 A5)。
-/// `==` は iノード番号の一致を求める(上の `==` のコメント)ので、同じ番号の行だけを候補にすれば答えは全行から探したときと同じ。
-/// 候補の並びは作ったときの全行の並びのまま(最初に当たった行を採る所の答えも変わらない)。**作ってから行を足した・消した・識別子を
-/// 書き換えた後は使わない**(作り直す)。
-struct FileNodeIndex<Row> {
-    private let rowsByInode: [Int64: [Row]]
-
-    init(_ rows: [Row], inode: (Row) -> Int64?) {
-        var index: [Int64: [Row]] = [:]
-        for row in rows {
-            guard let number = inode(row) else { continue }
-            index[number, default: []].append(row)
-        }
-        rowsByInode = index
-    }
-
-    /// `identifier` と同じ iノード番号の行(識別子の比べ方は呼び出し側で)。
-    func rows(withInode identifier: FileNodeIdentifier) -> [Row] {
-        rowsByInode[identifier.inodeNumber] ?? []
-    }
-}

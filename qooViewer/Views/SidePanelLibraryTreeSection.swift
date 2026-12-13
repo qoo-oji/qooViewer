@@ -264,11 +264,12 @@ struct SidePanelLibraryTreeSection: View {
         perform body: @escaping @MainActor (URL) -> Void
     ) {
         let preferences = preferences
+        guard let records = collectionStore?.records else { return UserFeedback.beep() }
         let material = CollectionItemOpenProbe.Material(item)
         let appState = appState
         // 見つからない・応答しないときは理由を窓の下に出す(2026-10-06 の応答性の点検 R2-5。以前は待った末にビープだけだった)。
         openTracker.resolve(
-            material,
+            material, records: records,
             stillWanted: { preferences.libraryFeatureEnabled && (stillWanted?() ?? true) },
             onNotFound: { [weak appState] _ in
                 appState?.postViewerNotice(String(

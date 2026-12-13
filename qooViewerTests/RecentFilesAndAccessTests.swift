@@ -16,7 +16,8 @@ struct RecentFilesAndAccessTests {
     func historyKeepsTheNewestFirstWithoutDuplicates() async throws {
         let suite = PreferencesSuite(label: "recent")
         let temporary = try TemporaryDirectory("recent")
-        let store = RecentFilesStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
 
         let first = temporary.file("first.cbz")
         let second = temporary.file("second.cbz")
@@ -39,7 +40,8 @@ struct RecentFilesAndAccessTests {
         // 件数の上限は環境設定の値を UserDefaults から直接読む(このストアは AppPreferences を
         // 参照しない)。同じ suite に書いておけば効く。
         suite.defaults.set(10.0, forKey: AppPreferences.recentFilesLimitDefaultsKey)
-        let store = RecentFilesStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
 
         for index in 1...12 {
             let url = temporary.file(String(format: "book%02d.cbz", index))
@@ -52,18 +54,117 @@ struct RecentFilesAndAccessTests {
         #expect(store.entries.contains { $0.path.hasSuffix("book01.cbz") } == false)
     }
 
-    @Test("記録は新旧2つの形式へ書く(古いバージョンへ戻しても履歴が消えないように)")
-    func recordingWritesBothStorageFormats() async throws {
+    /// 2026-12-13(窓口 C): 以前は UserDefaults に新旧 2 つの形式でブックマークの写しを書いていた。
+    @Test("記録したブックマークは項目の記録に置き、UserDefaults には並びとパスだけを書く")
+    func recordingKeepsTheBookmarkInTheItemRecord() async throws {
         let suite = PreferencesSuite(label: "recent")
         let temporary = try TemporaryDirectory("recent")
-        let store = RecentFilesStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
         let url = temporary.file("book.cbz")
         try Data().write(to: url)
 
         await store.recordInBackground(url: url).value
 
-        #expect(suite.storedDomain["recentBookEntries"] != nil)
-        #expect((suite.storedDomain["recentBookBookmarks"] as? [Data])?.count == 1)
+        let stored = try #require(suite.storedDomain["recentBookEntries"] as? Data)
+        #expect(!String(decoding: stored, as: UTF8.self).contains("bookmark"))
+        #expect(suite.storedDomain["recentBookBookmarks"] == nil)
+        #expect(records.anchorsNow(for: [url.path])[url.path]?.bookmarkData != nil)
+        // 記録の共通の手順(`BookRowAnchors.probeRequiringBookmark`)で、ファイル番号もいっしょに控える(2026-12-13)。
+        #expect(records.anchorsNow(for: [url.path])[url.path]?.fileNodeIdentifier != nil)
+        let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()
+        #expect(opened.standardizedFileURL.path == url.standardizedFileURL.path)
+    }
+
+    @Test("以前の形のブックマークは起動の準備で記録へ移る: 記録が持っていればそちらを残し、パスの分からない行はそのまま")
+    func legacyBookmarksAreAdoptedIntoTheItemRecords() async throws {
+        let suite = PreferencesSuite(label: "recent-adopt")
+        let temporary = try TemporaryDirectory("recent-adopt")
+        let records = try TestItemRecords.make()
+        let first = temporary.file("first.cbz")
+        let second = temporary.file("second.cbz")
+        try Data().write(to: first)
+        try Data().write(to: second)
+        let firstBookmark = try first.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        // second は本の保存データの側で新しいブックマークを持っている(それを残す)。
+        let newer = Data([0x0A, 0x0B])
+        records.register(second.path, anchors: BookRowAnchors(bookmarkData: newer), owner: .layout)
+        struct Stored: Codable { let bookmark: Data; let path: String; let isDirectory: Bool }
+        let stored = [Stored(bookmark: firstBookmark, path: first.path, isDirectory: false),
+                      Stored(bookmark: Data([0x01]), path: second.path, isDirectory: false),
+                      Stored(bookmark: Data([0x02]), path: "", isDirectory: false)]
+        suite.defaults.set(try JSONEncoder().encode(stored), forKey: "recentBookEntries")
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
+
+        store.adoptLegacyBookmarks()
+
+        #expect(records.anchorsNow(for: [first.path])[first.path]?.bookmarkData == firstBookmark)
+        #expect(records.anchorsNow(for: [second.path])[second.path]?.bookmarkData == newer)
+        #expect(store.recordedPaths == [first.path, second.path])
+        let rewritten = try #require(suite.storedDomain["recentBookEntries"] as? Data)
+        // パスの分からない行のブックマーク(0x02)だけが残る。
+        let rows = try #require(try JSONSerialization.jsonObject(with: rewritten) as? [[String: Any]])
+        #expect(rows.map { $0["bookmark"] != nil } == [false, false, true])
+        // 札 `.history` の鍵は履歴の行のパスで全部(起動の準備の `keep`)。
+        records.keep(store.recordedPaths, owner: .history)
+        #expect(records.recordForTesting(first.path)?.owners.contains(",history,") == true)
+    }
+
+    @Test("アプリの中での移動に行のパスが付いていき、付け替えた記録のブックマークで開ける")
+    func historyFollowsInAppMoves() async throws {
+        let suite = PreferencesSuite(label: "recent-move")
+        let temporary = try TemporaryDirectory("recent-move")
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
+        let book = temporary.file("book.cbz")
+        let moved = temporary.file("moved.cbz")
+        try Data().write(to: book)
+        await store.recordInBackground(url: book).value
+        try FileManager.default.moveItem(at: book, to: moved)
+        // アプリと同じ順: 同じ知らせでの行の付け替え(記録を写す)→ 記録の付け替え(BookRecordRelocator と同じ口)。
+        store.relocate(using: FileSystemChange(relocations: [.init(from: book, to: moved)]))
+        records.rekey([book.path: moved.path])
+
+        #expect(store.entries.map(\.path) == [moved.path])
+        let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()
+        #expect(opened.standardizedFileURL.path == moved.standardizedFileURL.path)
+    }
+
+    @Test("保存データを持たない本(記録の付け替えが来ない)の履歴も、移動の後に開ける(2026-12-13 のレビューの H1)")
+    func historyFollowsMovesWithoutARekey() async throws {
+        let suite = PreferencesSuite(label: "recent-move-alone")
+        let temporary = try TemporaryDirectory("recent-move-alone")
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
+        let book = temporary.file("book.cbz")
+        let moved = temporary.file("moved.cbz")
+        try Data().write(to: book)
+        await store.recordInBackground(url: book).value
+        try FileManager.default.moveItem(at: book, to: moved)
+        store.relocate(using: FileSystemChange(relocations: [.init(from: book, to: moved)]))
+
+        let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()
+        #expect(opened.standardizedFileURL.path == moved.standardizedFileURL.path)
+        #expect(store.entries.map(\.path) == [moved.path])
+    }
+
+    @Test("記録にブックマークが無い履歴の行は、記録したパスで開く(裏の確かめと同じ材料。2026-12-13 のレビューの H1b)")
+    func historyWithoutABookmarkOpensByPath() async throws {
+        let suite = PreferencesSuite(label: "recent-no-bookmark")
+        let temporary = try TemporaryDirectory("recent-no-bookmark")
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
+        let book = temporary.file("book.cbz")
+        try Data().write(to: book)
+        await store.recordInBackground(url: book).value
+        // 記録だけが失われた状態(履歴の行は残る)。
+        records.keep([], owner: .history)
+        records.save()
+        #expect(records.anchorsNow(for: [book.path])[book.path] == nil)
+
+        let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()
+        #expect(opened.standardizedFileURL.path == book.standardizedFileURL.path)
+        #expect(store.entries.map(\.path) == [book.path])
     }
 
     @Test("一覧が空でも、保存済みの履歴は「すべて削除」で消える")
@@ -72,7 +173,8 @@ struct RecentFilesAndAccessTests {
         // 旧形式(ブックマークの配列)だけがある状態。移行直後はパスが未解決なので、
         // 表示用の一覧には出てこない。
         suite.defaults.set([Data([0x01, 0x02])], forKey: "recentBookBookmarks")
-        let store = RecentFilesStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
         #expect(store.entries.isEmpty)
 
         store.removeAll()
@@ -95,7 +197,8 @@ struct RecentFilesAndAccessTests {
         let stored = [Stored(bookmark: Data([0x01]), path: offline, isDirectory: false),
                       Stored(bookmark: bookmark, path: gone.path, isDirectory: false)]
         suite.defaults.set(try JSONEncoder().encode(stored), forKey: "recentBookEntries")
-        let store = RecentFilesStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
 
         store.scheduleRefresh()
         // 消えたファイルが落ちたら確かめ直しは済んでいる(待ち合わせの口が無いので、結果で待つ)。
@@ -119,7 +222,8 @@ struct RecentFilesAndAccessTests {
         let stored = [Stored(bookmark: Data([0x01]), path: offline, isDirectory: false),
                       Stored(bookmark: goneBookmark, path: gone.path, isDirectory: false)]
         suite.defaults.set(try JSONEncoder().encode(stored), forKey: "recentBookEntries")
-        let store = RecentFilesStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
         await store.recordInBackground(url: present).value
         try #require(store.entries.contains { $0.path == offline })
 
@@ -127,7 +231,7 @@ struct RecentFilesAndAccessTests {
         #expect(await store.resolveForOpening(offlineEntry) == .failure(.volumeNotConnected))
         #expect(store.entries.contains { $0.path == offline }, "繋がっていないボリュームの行を消した")
 
-        let goneEntry = RecentFilesStore.Entry(path: gone.path, isDirectory: false, bookmark: goneBookmark)
+        let goneEntry = RecentFilesStore.Entry(path: gone.path, isDirectory: false)
         #expect(await store.resolveForOpening(goneEntry) == .failure(.missing))
         #expect(!store.entries.contains { $0.path == gone.path })
 
@@ -155,7 +259,8 @@ struct RecentFilesAndAccessTests {
         let temporary = try TemporaryDirectory("recent-open-dropped")
         let gone = temporary.file("gone.cbz")
         try Data().write(to: gone)
-        let store = RecentFilesStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
         await store.recordInBackground(url: gone).value
         let entry = try #require(store.entries.first { $0.path == gone.path })
         try FileManager.default.removeItem(at: gone)
@@ -187,7 +292,8 @@ struct RecentFilesAndAccessTests {
     func removingOneEntryClearsItFromStorage() async throws {
         let suite = PreferencesSuite(label: "recent")
         let temporary = try TemporaryDirectory("recent")
-        let store = RecentFilesStore(defaults: suite.defaults)
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
         let keep = temporary.file("keep.cbz")
         let drop = temporary.file("drop.cbz")
         try Data().write(to: keep)
@@ -199,7 +305,7 @@ struct RecentFilesAndAccessTests {
         store.remove(target)
 
         #expect(store.entries.map(\.path) == [keep.path])
-        #expect(RecentFilesStore(defaults: suite.defaults).entries.map(\.path) == [keep.path])
+        #expect(RecentFilesStore(defaults: suite.defaults, records: records).entries.map(\.path) == [keep.path])
     }
 
     // MARK: - フォルダのアクセス権

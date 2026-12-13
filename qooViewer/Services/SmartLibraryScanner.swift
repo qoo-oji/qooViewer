@@ -51,14 +51,13 @@ nonisolated enum SmartLibraryScanner {
     /// 本の id は利用者が登録した綴りのほうに揃える(保存データ・ほかの画面のパスと一致させる)。起点が解決できなければ何もしない。
     static func pathRespeller(root: String) -> (String) -> String {
         let spelled = MountTable.normalized(root)
-        guard let resolved = realpath(spelled, nil) else { return { $0 } }
-        let enumerated = MountTable.normalized(String(cString: resolved))
-        free(resolved)
+        // リンクの解決は窓口 B(2026-12-13 までは `realpath`)。起点が無ければ何もしない(`realpath` と同じ)。
+        guard FileManager.default.fileExists(atPath: spelled),
+              case .target(let resolvedURL) = ItemFacts.resolvingLinks(URL(filePath: spelled)).outcome
+        else { return { $0 } }
+        let enumerated = MountTable.normalized(resolvedURL.path(percentEncoded: false))
         guard enumerated != spelled else { return { $0 } }
-        return { path in
-            guard MountTable.path(path, isAtOrUnder: enumerated) else { return path }
-            return spelled + path.dropFirst(enumerated.count)
-        }
+        return { path in PlaceKey.respell(path, from: enumerated, to: spelled) ?? path }
     }
 
     /// 起点のフォルダ(重なっていてよい。同じ本は 1 度だけ返す)を探す。

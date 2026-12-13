@@ -22,17 +22,26 @@ nonisolated enum CollectionItemOpenProbe {
     struct Material: Sendable {
         let itemID: UUID
         let title: String
-        let bookmark: Data
+        /// 手がかり(項目ごとの記録 ―― 窓口 C ―― から `withAnchors` で入れる。無ければ nil = 記録したパスで見る)。
+        var bookmark: Data?
         let recordedPath: String
-        let volumeUUID: String?
+        var volumeUUID: String?
 
         @MainActor
         init(_ item: CollectionItem) {
             itemID = item.id
             title = item.title
-            bookmark = item.bookmarkData
             recordedPath = item.bookID
-            volumeUUID = item.volumeUUID
+        }
+
+        /// 記録の手がかりを入れたもの。
+        @MainActor
+        func withAnchors(from records: ItemRecords) async -> Material {
+            var material = self
+            let anchors = await records.anchors(for: recordedPath)
+            material.bookmark = anchors?.bookmarkData
+            material.volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
+            return material
         }
     }
 
@@ -51,7 +60,9 @@ nonisolated enum CollectionItemOpenProbe {
         do {
             return try await FileIO.withDeadline(limit) {
                 await FileIO.perform { () -> Outcome in
-                    if let url = CollectionStore.existingURL(fromBookmark: material.bookmark, purpose: .userOpen) {
+                    if let url = CollectionStore.existingURL(
+                        fromBookmark: material.bookmark, recordedPath: material.recordedPath, volumeUUID: material.volumeUUID,
+                        purpose: .userOpen) {
                         return .found(url)
                     }
                     return .notFound(location(of: material))
@@ -65,13 +76,13 @@ nonisolated enum CollectionItemOpenProbe {
     /// 見つからなかった理由の割り出しだけ(「本が見つかりません」の文言を理由ごとに書き分ける)。以前はメインで
     /// `CollectionStore.location(for:)` を呼んでいた ―― 中身はこれと同じ(裏の解決。繋ぎに行かない)。**ブロッキングする**。
     static func location(of material: Material) -> BookLocation {
-        BookLocationResolver.resolve(
-            BookLocationResolver.Probe(
+        BookLocationResolver.location(for: BookLocationResolver.status(
+            of: BookLocationResolver.Probe(
                 itemID: material.itemID, bookmark: material.bookmark,
                 recordedPath: material.recordedPath, volumeUUID: material.volumeUUID
             ),
-            mountedVolumeUUIDs: BookLocationResolver.mountedVolumeUUIDs()
-        )
+            volumes: .current()
+        ))
     }
 }
 
@@ -101,7 +112,7 @@ final class CollectionItemOpenTracker {
     /// - Parameter onTimedOut: 期限切れのとき(既定はビープ)。窓の下に理由を出せる画面は渡す ―― 45 秒待たせた末にビープだけでは
     ///   理由が分からない(2026-10-06 の応答性の点検 R2-5)。
     func resolve(
-        _ material: CollectionItemOpenProbe.Material,
+        _ material: CollectionItemOpenProbe.Material, records: ItemRecords,
         stillWanted: (@MainActor () -> Bool)? = nil,
         onNotFound: @escaping @MainActor (BookLocation) -> Void,
         onTimedOut: (@MainActor () -> Void)? = nil,
@@ -114,7 +125,7 @@ final class CollectionItemOpenTracker {
             self.resolvingItemID = material.itemID
         }
         Task { [self] in
-            let outcome = await CollectionItemOpenProbe.resolve(material)
+            let outcome = await CollectionItemOpenProbe.resolve(await material.withAnchors(from: records))
             guard currentToken == token else { return }
             currentToken = nil
             resolvingItemID = nil

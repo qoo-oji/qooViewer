@@ -626,8 +626,12 @@ final class CollectionStore: ObservableObject {
     /// この本を指すセキュリティスコープ付きブックマークのうち最初に見つかったもの
     /// (BookmarkStoreの同名メソッドと同じ用途)。
     func anyBookmarkData(forBookID bookID: String) -> Data? {
-        itemsByBookID()[bookID]?.first?.bookmarkData
+        guard itemsByBookID()[bookID]?.isEmpty == false else { return nil }
+        return records.anchorsNow(for: [bookID])[bookID]?.bookmarkData
     }
+
+    /// 手がかり(窓口 C の記録)。
+    var records: ItemRecords { ItemRecords(modelContext: modelContext) }
 
     /// 同じライブラリの中に同じ名前のコレクションが既にあるか(前後の空白を除いた完全一致)。
     /// `excluding`にはリネーム中のコレクション自身を渡す(自分の名前とは衝突させない)。
@@ -1034,13 +1038,12 @@ final class CollectionStore: ObservableObject {
         // 待ち行列が鍵の付いた要求を StackNest へ出し続ける。名前だけでなく実ファイルかも見る(同じ名前のフォルダは、BookLoader と
         // 同じくフォルダの本)。
         if !isDirectory.boolValue, isStackNestReferenceFile(url.lastPathComponent) { return nil }
-        guard let bookmarkData = try? url.bookmarkData(
-            options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil
-        ) else { return nil }
+        // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ入れない ―― 以前どおり)。
+        guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url), let bookmarkData = anchors.bookmarkData else { return nil }
         let title = itemTitle(for: url, isDirectory: isDirectory.boolValue)
         return PendingItem(
             url: url, bookmarkData: bookmarkData, title: title,
-            identifier: FileNodeIdentifier.current(for: url),
+            identifier: anchors.fileNodeIdentifier,
             fileDates: BookFileDates.read(at: url)
         )
     }
@@ -1079,11 +1082,13 @@ final class CollectionStore: ObservableObject {
     func pendingItems(reusing items: [CollectionItem]) -> [PendingItem] {
         // 何冊も続けて確かめるので、照合役を 1 回だけ取り出す(CLAUDE.md「Secret folders」)。
         let secretFolders = SecretFolderStore.currentAppWideMatcher
+        // 手がかりは記録から 1 回の問い合わせで(窓口 C)。
+        let anchors = records.anchorsNow(for: items.map(\.bookID))
         return items.compactMap { item in
-            guard !secretFolders.contains(path: item.bookID) else { return nil }
+            guard !secretFolders.contains(path: item.bookID), let bookmark = anchors[item.bookID]?.bookmarkData else { return nil }
             return PendingItem(
-                url: URL(filePath: item.bookID), bookmarkData: item.bookmarkData, title: item.title,
-                identifier: item.fileNodeIdentifier)
+                url: URL(filePath: item.bookID), bookmarkData: bookmark, title: item.title,
+                identifier: anchors[item.bookID]?.fileNodeIdentifier)
         }
     }
 
@@ -1121,7 +1126,9 @@ final class CollectionStore: ObservableObject {
         // collection.itemsはリレーションシップなので、まだsave()していないこのバッチ内の
         // 追加を反映しないことがある。重複判定と連番の材料はローカルに持っておく
         var existingPaths = Set(collection.items.map(\.bookID))
-        var existingIdentifiers = Set(collection.items.compactMap(\.fileNodeIdentifier))
+        // 識別子は記録から 1 回の問い合わせで(窓口 C)。
+        var existingIdentifiers = Set(records.anchorsNow(for: Array(existingPaths)).values.compactMap(\.fileNodeIdentifier))
+        var registered: [String: BookRowAnchors?] = [:]
         var nextSortOrder = collection.items.count
         var created: [CollectionItem] = []
 
@@ -1132,12 +1139,11 @@ final class CollectionStore: ObservableObject {
             // コレクションへは後でまとめてつなぐ(下の `append(contentsOf:)`)。
             let item = CollectionItem(
                 bookID: bookID,
-                bookmarkData: pending.bookmarkData,
                 title: pending.title,
                 collection: nil,
-                sortOrder: nextSortOrder,
-                fileNodeIdentifier: pending.identifier
+                sortOrder: nextSortOrder
             )
+            registered[bookID] = BookRowAnchors(fileNodeIdentifier: pending.identifier, bookmarkData: pending.bookmarkData)
             modelContext.insert(item)
             if let dates = pending.fileDates { fileDatesByItemID[item.id] = dates }
             existingPaths.insert(bookID)
@@ -1148,6 +1154,8 @@ final class CollectionStore: ObservableObject {
         // **1 冊ずつつながない**(2026-10-06 の応答性の点検 R4-3)。SwiftData は行をコレクションへつなぐたびに逆の関係
         // (`collection.items`)を写し直すようで、1 冊ずつつなぐと「足す冊数 × コレクションの冊数」になった(実測 1 万冊で 7.9 秒、
         // まとめてつなぐと 0.8 秒)。
+        // 手がかりは行ではなく記録へ(窓口 C。まとめて 1 回)。
+        records.register(registered, owner: .collection)
         if !created.isEmpty {
             collection.items.append(contentsOf: created)
             invalidateLookupCaches()
@@ -1358,7 +1366,7 @@ final class CollectionStore: ObservableObject {
             guard let reached = FileBrowserLinkResolver.followSymbolicLinksAsFarAsAllowed(url, mayRead: { !isRemote($0) })
             else { return AutoFolder(url: url) }
             // 共有の上は綴りを読みに行かない(上の型コメント)。
-            return AutoFolder(url: isRemote(reached) ? reached : FileBrowserListing.onDiskSpelling(of: reached))
+            return AutoFolder(url: isRemote(reached) ? reached : ItemFacts.onDiskSpelling(reached))
         }
 
         /// 実体のパスにする(`FileIO` の上で確かめる)。
@@ -1380,8 +1388,8 @@ final class CollectionStore: ObservableObject {
         let path = folder?.url.path
         guard collection.autoFolderPath != path else { return }
         collection.autoFolderPath = path
-        // 別のフォルダになったので、ボリュームの記録は取り直し(次に在るのを見たとき ―― recordSyncFolderVolumes)。
-        collection.autoFolderVolume = nil
+        // ボリュームの記録はフォルダの記録(窓口 C)の値なので、別のフォルダになれば別の記録を見る(無ければ次に在るのを見たとき ――
+        // recordSyncFolderVolumes)。
         saveAndNotify()
         reload()
         // 同期しているコレクションのフォルダを替えたら、確かめ直す(フォルダの外になった本を確認の一覧に載せる ―― syncReviewSweep)。
@@ -1414,16 +1422,19 @@ final class CollectionStore: ObservableObject {
         guard !change.relocations.isEmpty else { return false }
         relocateFoundLocations(using: change)
         var changed = false
+        var moves: [String: String] = [:]
         for collection in allCollections() {
             guard let path = collection.autoFolderPath,
                   let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path else { continue }
             collection.autoFolderPath = moved
-            // フォルダの場所が変わったので、ボリュームの記録は取り直す(別のボリュームへ移したかもしれない。次に在るのを見たとき ――
-            // recordSyncFolderVolumes。状況の表の「フォルダの指定を変えたら取り直す」)。
-            collection.autoFolderVolume = nil
+            moves[path] = moved
             changed = true
         }
         guard changed else { return false }
+        // フォルダの記録(ボリュームの記録を持つ)も付け替える。別のボリュームへ移したら、ボリュームの記録は記録の側で消え、次に在るのを
+        // 見たときに取り直す(recordSyncFolderVolumes。状況の表の「フォルダの指定を変えたら取り直す」)。フォルダの設定の控え
+        // (FolderSettingBookmarks.relocate)が先に付け替えていれば、古い鍵にはもう記録が無く何もしない。
+        records.rekey(moves)
         saveAndNotify()
         reload()
         return true
@@ -1465,27 +1476,23 @@ final class CollectionStore: ObservableObject {
 
     /// 本のパスが同期フォルダの直下か(文字列だけで見る。ファイルには触らない)。同期フォルダは実体のパス(`AutoFolder`)で持つので、
     /// 本のパス(ブックマークが解けた先)とそのまま比べられる。揃えるのは 2 つだけ: Unicode の正規化(ネットワークの共有の上の
-    /// フォルダは打ったままの綴りで持つ ―― `AutoFolder`)と、頭の `/private` の有無(`BookExistenceProbe.comparablePath`)。
+    /// フォルダは打ったままの綴りで持つ ―― `AutoFolder`)と、頭の `/private` の有無(どちらも共通部品の `PlaceKey`)。
     ///
     /// 何冊もの本を同じフォルダと比べる(14 回目のコードレビュー): フォルダの鍵は 1 回だけ作り、本の親の
     /// 判定は親の文字列ごとに覚える(同じフォルダの本は親が同じ)。1 冊ごとにフォルダのパスを整え直すと、1 万冊の同期
     /// コレクションで走査のたび・設定の欄の 1 打鍵ごとに、メインアクターの上で万単位の正規化が走った。
     nonisolated struct DirectChildMatcher {
-        private let folderKey: String
+        private let folderKey: PlaceKey
         private var verdicts: [String: Bool] = [:]
 
         init(folderPath: String) {
-            folderKey = Self.key(folderPath)
-        }
-
-        private static func key(_ path: String) -> String {
-            BookExistenceProbe.comparablePath(MountTable.normalized(path))
+            folderKey = PlaceKey(path: folderPath)
         }
 
         mutating func contains(_ bookID: String) -> Bool {
             let parent = (bookID as NSString).deletingLastPathComponent
             if let known = verdicts[parent] { return known }
-            let verdict = Self.key(parent) == folderKey
+            let verdict = PlaceKey(path: parent) == folderKey
             verdicts[parent] = verdict
             return verdict
         }
@@ -1527,14 +1534,10 @@ final class CollectionStore: ObservableObject {
     /// 1冊開いただけで棚全体の順番が入れ替わるのは操作と結果が噛み合わない。
     /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
     @discardableResult
-    /// - Parameter knownIdentifier: 呼び出し側が求めた本の識別子(本を開いたとき、5 つのストアへ同じ値を渡す ―― 求めるのは
-    ///   ボリュームへの問い合わせなので 1 回で済ませる。2026-09-25 の監査)。省けばここで求める。
-    func reconcileBookIDIfMoved(book: MangaBook, knownIdentifier: FileNodeIdentifier?? = nil) -> String? {
+    /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(LayoutStore の同名の引数のコメント)。
+    func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String]) -> String? {
         guard items(forBookID: book.id).isEmpty else { return nil }
-        guard let identifier = knownIdentifier ?? FileNodeIdentifier.current(for: book.sourceURL) else { return nil }
-        let candidates = allItems().filter {
-            $0.bookID != book.id && $0.fileNodeIdentifier == identifier
-        }
+        let candidates = oldBookIDs.filter { $0 != book.id }.flatMap { items(forBookID: $0) }
         guard !candidates.isEmpty else { return nil }
         let oldBookID = candidates.map(\.bookID).sorted().first
         for candidate in candidates {
@@ -1568,12 +1571,6 @@ final class CollectionStore: ObservableObject {
                 item.title = BookRelocationPlan.derivedTitle(forBookID: new, isDirectory: plan.directoryBookIDs.contains(new))
                 break
             }
-            if let locator = plan.locators[new] {
-                item.inodeNumber = locator.identifier?.inodeNumber
-                item.volumeDeviceNumber = locator.identifier?.volumeDeviceNumber
-                item.volumeUUID = locator.identifier?.volumeUUID
-                if let data = locator.bookmarkData { item.bookmarkData = data }
-            }
             relocated += 1
         }
         guard relocated > 0 else { return 0 }
@@ -1582,54 +1579,22 @@ final class CollectionStore: ObservableObject {
         return relocated
     }
 
-    /// 識別子を持たない古い行に、パスから取り直した識別子を補完する
-    /// (LayoutStore・BookmarkStoreのbackfillFileNodeIdentifierと同じ役割)。
-    func backfillFileNodeIdentifier(forBookID bookID: String, identifier: FileNodeIdentifier) {
-        let targets = items(forBookID: bookID)
-            .filter { FileNodeIdentifier.needsBackfill($0.fileNodeIdentifier) }
-        guard !targets.isEmpty else { return }
-        for item in targets {
-            item.inodeNumber = identifier.inodeNumber
-            item.volumeDeviceNumber = identifier.volumeDeviceNumber
-            item.volumeUUID = identifier.volumeUUID
-        }
-        try? modelContext.save()
-        cachedItems = nil
-        cachedItemsByBookID = nil
-        cachedItemsByID = nil
-    }
-
-    /// ファイルノード識別子が一致する登録のブックマーク(解決はしない)。取り込みが、解決と存在確認を
-    /// メインアクターの外でまとめて行うための材料(LibraryImportExportService.applyCollections)。
-    /// - Parameter index: `fileNodeIndex()` で作った索引(BookmarkStore の同名のコメント)。
-    func bookmarkDataCandidates(matching identifier: FileNodeIdentifier, index: FileNodeIndex<CollectionItem>? = nil) -> [Data] {
-        (index?.rows(withInode: identifier) ?? allItems()).filter { $0.fileNodeIdentifier == identifier }.map(\.bookmarkData)
-    }
-
-    /// 識別子で引くための索引(BookmarkStore の同名のコメント)。
-    func fileNodeIndex() -> FileNodeIndex<CollectionItem> {
-        FileNodeIndex(allItems(), inode: { $0.fileNodeIdentifier?.inodeNumber })
-    }
-
     // MARK: - 開く前のURL解決・存在確認
-
-    /// 保存済みのブックマークからURLを解決する(実体の存在確認はしない)。
-    func resolvedURL(for item: CollectionItem) -> URL? {
-        BookmarkResolution.resolve(item.bookmarkData)
-    }
 
     /// ブックマークを解決して、在れば URL を返す。ブックマークの解決と存在確認はボリュームへの問い合わせなので、多くを続けて
     /// 確かめる所(一覧の並びをたどる「次の本へ」。`AppState.openInSequence`)は `FileIO` の上から呼ぶ。
     /// 「次の本へ」がたどるときは裏の解決(既定)―― 飛ばす本の共有へ繋ぎに行かない。
+    ///
+    /// 材料は記録の手がかり(ブックマーク・記録したパス・ボリュームの UUID)。ブックマークの無い本は記録したパスで見る(2026-12-13 の見直し。
+    /// 以前は空のデータを「使えないブックマーク」として渡し、そこに在る本も開けなかった)。何冊も続けて確かめる所は `volumes` を 1 回作って渡す。
     nonisolated static func existingURL(
-        fromBookmark data: Data, purpose: BookmarkResolution.Purpose = .background
+        fromBookmark data: Data?, recordedPath: String?, volumeUUID: String? = nil,
+        purpose: BookmarkResolution.Purpose = .background, volumes: ItemStatus.Volumes? = nil
     ) -> URL? {
-        // ゴミ箱の中まで追ったものは開かない(一覧で「見つからない」と出している本。BookLocationResolver.resolve のコメント)。
-        guard let url = BookmarkResolution.resolve(data, purpose: purpose), !BookLocationResolver.isInTrash(url) else { return nil }
-        let didStartAccessing = url.startAccessingSecurityScopedResource()
-        defer { if didStartAccessing { url.stopAccessingSecurityScopedResource() } }
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
+        // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中まで追ったものは開かない(一覧で「見つからない」と出している本。
+        // BookLocationResolver.resolve のコメント)。
+        ItemStatus.judge(.init(recordedPath: recordedPath, bookmark: data, volumeUUID: volumeUUID),
+                         volumes: volumes ?? .current(), purpose: purpose).presentURL
     }
 
     /// キャッシュ済みの存在確認結果。**ファイルアクセスを一切行わない**ので、一覧の描画から
@@ -1643,19 +1608,6 @@ final class CollectionStore: ObservableObject {
     /// (「本が見つかりません」の文言を理由ごとに変えるために使う)。
     func cachedLocation(for item: CollectionItem) -> BookLocation? {
         locationByItemID[item.id]
-    }
-
-    /// 1冊ぶんの「どうなっているか」をその場で割り出す。開こうとして失敗した本の理由を
-    /// アラートに出すために使う(1件だけなのでメインアクター上で構わない。一覧の淡い表示に
-    /// 使う一括の確認は`scheduleExistenceRefresh`のほう)。
-    func location(for item: CollectionItem) -> BookLocation {
-        BookLocationResolver.resolve(
-            BookLocationResolver.Probe(
-                itemID: item.id, bookmark: item.bookmarkData, recordedPath: item.bookID,
-                volumeUUID: item.volumeUUID
-            ),
-            mountedVolumeUUIDs: BookLocationResolver.mountedVolumeUUIDs()
-        )
     }
 
     /// ライブラリ機能のON/OFF(`isLibraryFeatureEnabled`のコメント)。ONへ戻ったら、止めていた存在確認をその場で1回走らせる。
@@ -1685,21 +1637,26 @@ final class CollectionStore: ObservableObject {
         isRefreshingExistence = true
         // SwiftDataのモデルはそのまま外へ渡せないので、メインアクターにいるうちに
         // Sendableな値(UUIDとData)へ写し取る。
-        let probes = allItems().map {
+        // 手がかりは記録から 1 回の問い合わせで(窓口 C)。記録にブックマークの無い本は記録したパスで見る。
+        let items = allItems()
+        let anchors = records.anchorsNow(for: items.map(\.bookID))
+        let probes = items.map {
             BookLocationResolver.Probe(
-                itemID: $0.id, bookmark: $0.bookmarkData, recordedPath: $0.bookID,
-                volumeUUID: $0.volumeUUID
+                itemID: $0.id, bookmark: anchors[$0.bookID]?.bookmarkData, recordedPath: $0.bookID,
+                volumeUUID: anchors[$0.bookID]?.fileNodeIdentifier?.volumeUUID
             )
         }
         // 同期しているコレクションの本(ゴミ箱の中かを確かめるのは、同期の確認の一覧に使うこれらだけ)。
         let syncedItemIDs = Set(allCollections().filter(\.isSynced).flatMap { $0.items.map(\.id) })
         // 同期しているコレクションのフォルダ(パスと、フォルダの設定の控えのブックマーク ―― SyncFolderStatus)。
+        // 記録したボリュームはフォルダの記録(窓口 C)から 1 回の問い合わせで。
+        let recordedFolderVolumes = records.anchorsNow(for: allCollections().filter(\.isSynced).compactMap(\.autoFolderPath))
         let syncFolders: [UUID: SyncFolderProbe] = Dictionary(
             allCollections().compactMap { collection -> (UUID, SyncFolderProbe)? in
                 guard collection.isSynced, let path = collection.autoFolderPath else { return nil }
                 let normalized = MountTable.normalized(path)
                 return (collection.id, SyncFolderProbe(
-                    path: path, recordedVolume: collection.autoFolderVolume,
+                    path: path, recordedVolume: recordedFolderVolumes[path]?.mountVolume,
                     isAccessible: syncFolderIsAccessible(normalized), bookmark: syncFolderBookmark(normalized)))
             }, uniquingKeysWith: { first, _ in first })
         guard !probes.isEmpty || !syncFolders.isEmpty else {
@@ -1728,18 +1685,19 @@ final class CollectionStore: ObservableObject {
             let outcome = await FileIO.perform(qos: .utility) { () -> Outcome? in
                 // マウント中のボリュームは1回だけ数えて使い回す(本ごとに数え直すと、
                 // 数百冊の棚でマウント一覧の問い合わせがそのぶん繰り返される)。
-                let mountedVolumeUUIDs = BookLocationResolver.mountedVolumeUUIDs()
+                let volumes = ItemStatus.Volumes.current()
+                let mountedVolumeUUIDs = volumes.mountedVolumeUUIDs
                 var result: [UUID: BookLocation] = [:]
                 var dates: [UUID: BookFileDates] = [:]
                 var inTrash: Set<UUID> = []
                 for probe in probes {
                     // 取り消し = ライブラリ機能を OFF にした(setLibraryFeatureEnabled)。残りは確かめない。
                     guard !Cancellation.isRequestedInCurrentScope else { return nil }
-                    let location = BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mountedVolumeUUIDs)
+                    let status = BookLocationResolver.status(of: probe, volumes: volumes)
+                    let location = BookLocationResolver.location(for: status)
                     result[probe.itemID] = location
-                    // 見つからない本のうち、ゴミ箱の中にあるもの(戻せるので、同期でも尋ねない。BookLocationResolver.isInTrash)。
-                    if location == .missing, syncedItemIDs.contains(probe.itemID),
-                       let url = BookmarkResolution.resolve(probe.bookmark), BookLocationResolver.isInTrash(url) {
+                    // 見つからない本のうち、ゴミ箱の中にあるもの(戻せるので、同期でも尋ねない)。以前はブックマークをもう一度解いていた。
+                    if case .inTrash = status, syncedItemIDs.contains(probe.itemID) {
                         inTrash.insert(probe.itemID)
                     }
                     // 実体に届いた本だけ、ついでに作成日・変更日を読む(fileDatesByItemIDのコメント)。
@@ -1780,7 +1738,11 @@ final class CollectionStore: ObservableObject {
             let current = Set(self.allCollections().filter { collection in
                 collection.isSynced && collection.autoFolderPath == syncFolders[collection.id]?.path
             }.map(\.id))
-            self.recordSyncFolderVolumes(outcome.folderVolumes.filter { current.contains($0.key) })
+            var foundVolumes: [String: String] = [:]
+            for (id, volume) in outcome.folderVolumes where current.contains(id) {
+                if let path = syncFolders[id]?.path { foundVolumes[path] = volume }
+            }
+            self.recordSyncFolderVolumes(foundVolumes)
             self.publishSyncAttention(
                 folderStatuses: outcome.folderStatuses.filter { current.contains($0.key) }, inTrash: outcome.inTrash)
         }
@@ -1807,21 +1769,21 @@ final class CollectionStore: ObservableObject {
     /// 実在確認で、記録したパスとは別の場所に見つかった本(アプリの外で名前を変えた・移した本)。保存データ一式の付け替え役
     /// (AppStores → BookRecordRelocator)へ渡す(2026-09-22、利用者の指示。以前は場所の辞書だけが新しい場所を知り、`bookID` は
     /// その本を開くまで古いままだった ―― キャプション・タイトル・並べ替え・検索が古い名前・古いメタデータで出た)。
-    /// テストでは nil(付け替えを起こさない)。
-    var onBooksFoundAtNewPaths: (([FileSystemChange.Relocation]) -> Void)?
+    /// 渡し先は窓口 C の知らせ(`FoundMoves`。受け手は AppStores の 1 か所)。テストでは nil(付け替えを起こさない)。
+    var foundMoves: FoundMoves?
 
     ///
     /// **確かめ始めた時点のパス(`recordedPaths`)と今の `bookID` が違う項目は知らせない**(2026-09-22 の監査): 確かめている
     /// 数秒の間にアプリの中で名前を変えると、行は既に新しいパスへ移っている。そこへ「確かめ始めた時点の場所に見つかった」を
     /// 知らせると、付け替えを逆向きに戻してしまう。
     private func reportBooksFoundAtNewPaths(_ result: [UUID: BookLocation], recordedPaths: [UUID: String]) {
-        guard let onBooksFoundAtNewPaths else { return }
+        guard let foundMoves else { return }
         var relocations: [FileSystemChange.Relocation] = []
         var seen = Set<String>()
         for item in allItems() {
             guard recordedPaths[item.id] == item.bookID,
                   let url = result[item.id]?.url,
-                  BookExistenceProbe.comparablePath(url.path) != BookExistenceProbe.comparablePath(item.bookID),
+                  PlaceKey(url) != PlaceKey(path: item.bookID),
                   seen.insert(item.bookID).inserted
             else { continue }
             // 古いパスは文字列から作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは見つけた場所に揃える。
@@ -1829,7 +1791,7 @@ final class CollectionStore: ObservableObject {
                 from: URL(filePath: item.bookID, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory), to: url
             ))
         }
-        if !relocations.isEmpty { onBooksFoundAtNewPaths(relocations) }
+        foundMoves.report(relocations)
     }
 
     private func finishExistenceRefresh(
@@ -1909,25 +1871,46 @@ final class CollectionStore: ObservableObject {
         guard probe.isAccessible else { return .unknown }
         // 3. 在る。
         if isPresent() { return .present }
-        // 4・5. 動いた(ゴミ箱の外)・ゴミ箱の中: ブックマークが解ける。どちらも何もしない。ブックマークが無ければ見分けられない。
-        guard let bookmark = probe.bookmark, BookmarkResolution.resolve(bookmark) == nil else { return .unknown }
-        // 6. 削除された: 本と同じ判定で「見つからない」。
-        let location = BookLocationResolver.resolve(
-            .init(itemID: UUID(), bookmark: bookmark, recordedPath: probe.path, volumeUUID: nil),
-            mountedVolumeUUIDs: mountedVolumeUUIDs)
-        return location == .missing ? .missing : .unknown
+        // 4・5. 動いた(ゴミ箱の外)・ゴミ箱の中: ブックマークが届く。どちらも何もしない。ブックマークが無ければ見分けられない。
+        // 6. 削除された: ブックマークが「無い」と言う。場所の割り出しは窓口 C(`ItemStatus.judge`)。
+        guard let bookmark = probe.bookmark else { return .unknown }
+        // 「削除された」は窓口 C が「無い」と言い切ったときだけ(docs/14 の表の 6)。ブックマークが解けて先がスコープの中で無いと分かったもの
+        // ―― 消えたフォルダ ―― は「無い」。解けた先が許可の外で見えなかったもの(動いた先に在るのかもしれない)は窓口が「無い」と言わない
+        // (2026-12-13 の見直しで `ItemStatus.judge` を直した。以前はそれも「削除された」になった)。
+        let status = ItemStatus.judge(.init(recordedPath: probe.path, bookmark: bookmark),
+                                      volumes: .init(mounts: mounts, mountedVolumeUUIDs: mountedVolumeUUIDs))
+        return status == .absent ? .missing : .unknown
     }
 
-    /// 在るのを初めて見た同期フォルダのボリュームを記録する(BookCollection.autoFolderVolume)。画面に出る値ではないので、
-    /// 保存だけして知らせは出さない。
-    private func recordSyncFolderVolumes(_ volumes: [UUID: String]) {
-        var changed = false
-        for (id, volume) in volumes {
-            guard let collection = collection(withID: id), collection.autoFolderVolume == nil else { continue }
-            collection.autoFolderVolume = volume
-            changed = true
+    /// 在るのを初めて見た同期フォルダのボリュームを、フォルダの記録(窓口 C の `mountVolume`、札 `.folderSetting`)に書く
+    /// (以前は `BookCollection.autoFolderVolume`)。記録がもう値を持てば変えない(確かめる前に読んだ値が nil だったものだけが来る)。
+    /// 画面に出る値ではないので、保存だけして知らせは出さない。
+    /// - Parameter volumes: フォルダのパス → ボリューム。
+    private func recordSyncFolderVolumes(_ volumes: [String: String]) {
+        guard !volumes.isEmpty else { return }
+        let known = records.anchorsNow(for: Array(volumes.keys))
+        var entries: [String: BookRowAnchors?] = [:]
+        for (path, volume) in volumes where known[path]?.mountVolume == nil {
+            entries[path] = BookRowAnchors(mountVolume: volume)
         }
-        if changed { try? modelContext.save() }
+        if !entries.isEmpty, records.register(entries, owner: .folderSetting) { try? modelContext.save() }
+    }
+
+    /// 以前の置き場所(`BookCollection.autoFolderVolume`)の値をフォルダの記録へ移して列を空にする(起動の後に 1 回。
+    /// AppStores.prepareItemRecords)。記録が値を持っていれば記録を採る。`CollectionItem` は引かない(ライブラリ機能が OFF でも呼べる)。
+    func adoptLegacyAutoFolderVolumes() {
+        let legacy = allCollections().filter { $0.autoFolderVolume != nil }
+        guard !legacy.isEmpty else { return }
+        let known = records.anchorsNow(for: legacy.compactMap(\.autoFolderPath))
+        var entries: [String: BookRowAnchors?] = [:]
+        for collection in legacy {
+            if let path = collection.autoFolderPath, known[path]?.mountVolume == nil {
+                entries[path] = BookRowAnchors(mountVolume: collection.autoFolderVolume)
+            }
+            collection.autoFolderVolume = nil
+        }
+        records.register(entries, owner: .folderSetting)
+        try? modelContext.save()
     }
 
     /// 同期フォルダが見つからないコレクション(確認の一覧に削除の候補として並べる)。
@@ -2287,7 +2270,6 @@ final class CollectionStore: ObservableObject {
         let libraryName: String
         let autoFolderPath: String?
         let autoFolderSyncs: Bool
-        let autoFolderVolume: String?
         let items: [ItemSnapshot]
 
         init(_ collection: BookCollection) {
@@ -2299,7 +2281,6 @@ final class CollectionStore: ObservableObject {
             libraryName = collection.library?.name ?? ""
             autoFolderPath = collection.autoFolderPath
             autoFolderSyncs = collection.autoFolderSyncs
-            autoFolderVolume = collection.autoFolderVolume
             items = collection.items.map(ItemSnapshot.init)
         }
     }
@@ -2307,7 +2288,6 @@ final class CollectionStore: ObservableObject {
     struct ItemSnapshot {
         let id: UUID
         let bookID: String
-        let bookmarkData: Data
         let title: String
         let addedAt: Date
         let sortOrder: Int
@@ -2316,12 +2296,11 @@ final class CollectionStore: ObservableObject {
         let collectionID: UUID?
         /// 戻せなかったときの一覧に出す、外した時点のコレクションの名前(DataUndoShortfall.place)。
         let collectionName: String
-        let fileNodeIdentifier: FileNodeIdentifier?
 
+        // 手がかり(ブックマーク・識別子)は写さない: 記録(窓口 C)は行を消しても起動の後の `keep` まで残り、移動にも付いていく。
         init(_ item: CollectionItem) {
             id = item.id
             bookID = item.bookID
-            bookmarkData = item.bookmarkData
             title = item.title
             addedAt = item.addedAt
             sortOrder = item.sortOrder
@@ -2329,7 +2308,6 @@ final class CollectionStore: ObservableObject {
             coverAspect = item.coverAspect
             collectionID = item.collection?.id
             collectionName = item.collection?.name ?? ""
-            fileNodeIdentifier = item.fileNodeIdentifier
         }
 
         /// 戻せなかったときの一覧の 1 行。
@@ -2342,10 +2320,7 @@ final class CollectionStore: ObservableObject {
         /// つないでおくと、コレクションから外した本を同じコレクションへ戻したときに `collection.items` へ現れなかった
         /// (DataUndoTests で実測。行は保存されていて id でも引けたが、コレクションの側の一覧に載らなかった。原因は確かめていない)。
         func makeItem() -> CollectionItem {
-            let item = CollectionItem(
-                bookID: bookID, bookmarkData: bookmarkData, title: title, collection: nil,
-                sortOrder: sortOrder, fileNodeIdentifier: fileNodeIdentifier
-            )
+            let item = CollectionItem(bookID: bookID, title: title, collection: nil, sortOrder: sortOrder)
             item.id = id
             item.addedAt = addedAt
             item.coverStatus = coverStatus
@@ -2488,7 +2463,6 @@ final class CollectionStore: ObservableObject {
             collection.updatedAt = snapshot.updatedAt
             collection.autoFolderPath = snapshot.autoFolderPath
             collection.autoFolderSyncs = snapshot.autoFolderSyncs
-            collection.autoFolderVolume = snapshot.autoFolderVolume
             if hasCollectionNamed(snapshot.name, in: library) {
                 collection.name = uniqueName(snapshot.name) { hasCollectionNamed($0, in: library) }
             }
@@ -2567,6 +2541,10 @@ final class CollectionStore: ObservableObject {
         // コレクションごとにまとめてつなぐ(`restoreItems`。1 冊ずつつなぐと逆の関係の写し直しで遅い ―― `insertItems` のコメント)。
         var restoredByCollection: [UUID: [ItemSnapshot]] = [:]
         var shortfalls: [DataUndoShortfall] = []
+        // 識別子は記録から 1 回の問い合わせで(窓口 C)。
+        let collectionIDs = Set(record.items.compactMap(\.collectionID))
+        let anchors = records.anchorsNow(
+            for: record.items.map(\.bookID) + collectionIDs.compactMap(collection(withID:)).flatMap { $0.items.map(\.bookID) })
         for snapshot in record.items {
             guard item(withID: snapshot.id) == nil else { continue }
             guard let collectionID = snapshot.collectionID, let collection = collection(withID: collectionID) else {
@@ -2580,14 +2558,16 @@ final class CollectionStore: ObservableObject {
                 continue
             }
             var present = presentByCollection[collectionID]
-                ?? (Set(collection.items.map(\.bookID)), Set(collection.items.compactMap(\.fileNodeIdentifier)))
+                ?? (Set(collection.items.map(\.bookID)),
+                    Set(collection.items.compactMap { anchors[$0.bookID]?.fileNodeIdentifier }))
             defer { presentByCollection[collectionID] = present }
+            let node = anchors[snapshot.bookID]?.fileNodeIdentifier
             guard !present.bookIDs.contains(snapshot.bookID),
-                  !(snapshot.fileNodeIdentifier.map(present.nodes.contains) ?? false)
+                  !(node.map(present.nodes.contains) ?? false)
             else { continue }
             restoredByCollection[collectionID, default: []].append(snapshot)
             present.bookIDs.insert(snapshot.bookID)
-            if let node = snapshot.fileNodeIdentifier { present.nodes.insert(node) }
+            if let node { present.nodes.insert(node) }
             restoredCollections[collectionID] = collection
             restoredItemIDs.insert(snapshot.id)
         }

@@ -316,6 +316,7 @@ jobs:
         run: git diff --exit-code -- "$PACKAGE_RESOLVED"
 
       - name: Build Debug
+        id: build
         run: |
           set -o pipefail
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
@@ -390,6 +391,26 @@ jobs:
             find "$reports" -maxdepth 1 -name 'qooViewer*' -exec head -c 20000 {} +
             exit 1
           fi
+
+      # 資源アクセス台帳(docs/16-resource-ledger.md): このジョブのビルドの索引から台帳を作り、scripts/ledger/tables/ の判定の表と
+      # 突き合わせる。表に無い項目・表にあって今は無い項目があれば落ちる。ジョブの最後に置き、テストや起動の確認が落ちた回も走らせる
+      # (台帳が落ちても前の確かめは走り終わっている)。材料は落ちた回も artifact に上げる ―― 表に足す行はこの材料から作る(手元の
+      # Xcode の版が違うと結果が違うことがある。2026-12-13、27.1 と 27.2 で 2 件)。
+      - name: Resource ledger
+        id: ledger
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          scripts/ledger/extract.sh "$DERIVED_DATA" "$SPM_DIR/checkouts" "$RUNNER_TEMP/resource-ledger"
+          scripts/ledger/build-ledger.sh "$RUNNER_TEMP/resource-ledger" "$RUNNER_TEMP/resource-ledger-out"
+
+      - name: Upload resource ledger materials
+        if: ${{ !cancelled() && steps.ledger.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resource-ledger
+          path: ${{ runner.temp }}/resource-ledger
+          retention-days: 7
+          if-no-files-found: ignore
 
       # テストホストが落ちたときのクラッシュレポート(qooViewer*.ips)も上げる ―― どこで落ちたかのバックトレースは xcresult に残らない(2026-10-11)。
       # 30 日残す(2026-10-25): 再実行で通った回の 1 回目を後から調べるため(scripts/dev/ci-flaky-runs.py)。7 日では、10 月初めの

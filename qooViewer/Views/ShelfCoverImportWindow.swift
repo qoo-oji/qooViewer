@@ -257,7 +257,7 @@ private struct ShelfCoverImportContentView: View {
         }
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
-            Task { await LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent()) }
+            LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())
             didAutoSizeColumns = false
             Task {
                 await viewModel.load(zipAt: url)
