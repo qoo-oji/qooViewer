@@ -678,6 +678,7 @@ final class LayoutStore: ObservableObject {
     ) {
         settings.coverPageKey = pageKey
         settings.coverPageDisplayName = displayName
+        settings.externalCoverPath = nil
         settings.externalCoverBookmarkData = nil
         settings.externalCoverFileName = nil
         settings.updatedAt = Date()
@@ -702,10 +703,13 @@ final class LayoutStore: ObservableObject {
         )
     }
 
+    /// 画像のブックマークは項目ごとの記録(窓口 C、札 `.externalCover`)へ、行には画像のパスだけ(`externalCoverPath`)。
     private func applyExternalCover(
         to settings: BookLayoutSettings, bookID: String, fileURL: URL, bookmarkData: Data
     ) {
-        settings.externalCoverBookmarkData = bookmarkData
+        records.register(fileURL.path, anchors: BookRowAnchors(bookmarkData: bookmarkData), owner: .externalCover)
+        settings.externalCoverPath = fileURL.path
+        settings.externalCoverBookmarkData = nil
         settings.externalCoverFileName = fileURL.lastPathComponent
         settings.coverPageKey = nil
         settings.coverPageDisplayName = nil
@@ -718,6 +722,7 @@ final class LayoutStore: ObservableObject {
         guard let settings = bookLayoutSettings(forBookID: bookID), settings.hasCoverOverride else { return }
         settings.coverPageKey = nil
         settings.coverPageDisplayName = nil
+        settings.externalCoverPath = nil
         settings.externalCoverBookmarkData = nil
         settings.externalCoverFileName = nil
         settings.updatedAt = Date()
@@ -954,17 +959,42 @@ final class LayoutStore: ObservableObject {
         return (images, pages, completed)
     }
 
-    /// externalCoverBookmarkDataからURLを解決する(resolvedURL(bookmarkData:bookID:)と同じ考え方)。解決と存在確認はメインの外で
+    /// 専用ファイルのカバーの URL(resolvedURL(bookmarkData:bookID:)と同じ考え方)。解決と存在確認はメインの外で
     /// (2026-10-11 の規約監査。以前はメインで同期に解き、書き出しウインドウのカバーの吹き出し・書き出しの準備で待った)。
+    ///
+    /// ブックマークは画像の記録(窓口 C)から。以前の行(列 `externalCoverBookmarkData` にブックマークを持つ)は、ここで解けたら記録へ
+    /// 移す(解けた先のパスを鍵にして行へ書き、列を空にする。2026-12-13)。解けなければ以前どおり使えないだけで、列はそのまま残る。
     func resolvedExternalCoverURL(forBookID bookID: String) async -> URL? {
-        guard let data = bookLayoutSettings(forBookID: bookID)?.externalCoverBookmarkData else { return nil }
-        return await FileIO.perform(qos: .utility) {
+        guard let settings = bookLayoutSettings(forBookID: bookID) else { return nil }
+        let legacy = settings.externalCoverPath == nil ? settings.externalCoverBookmarkData : nil
+        let data: Data
+        if let legacy {
+            data = legacy
+        } else if let path = settings.externalCoverPath, let recorded = await records.anchors(for: path)?.bookmarkData {
+            data = recorded
+        } else {
+            return nil
+        }
+        let url = await FileIO.perform(qos: .utility) { () -> URL? in
             // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中の画像も以前どおり使う)。
             switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()) {
             case .present(let url), .inTrash(let url): return url
             default: return nil
             }
         }
+        if let legacy, let url, let row = bookLayoutSettings(forBookID: bookID),
+           row.externalCoverPath == nil, row.externalCoverBookmarkData == legacy {
+            records.register(url.path, anchors: BookRowAnchors(bookmarkData: legacy), owner: .externalCover)
+            row.externalCoverPath = url.path
+            row.externalCoverBookmarkData = nil
+            try? modelContext.save()
+        }
+        return url
+    }
+
+    /// 専用ファイルのカバーに指定した画像のパス(記録の片付け `ItemRecords.keep` に渡す)。
+    var externalCoverPaths: Set<String> {
+        Set(settingsByBookID().values.compactMap(\.externalCoverPath))
     }
 
     // MARK: - ページ単位の設定(PageLayoutOverride)

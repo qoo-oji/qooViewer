@@ -82,9 +82,10 @@
     `setPageLayoutStates`、`clearPageLayoutStates`)は保存と通知を1回にする(JSON 読み込みが
     1行ごとに SQLite へ書いて非常に遅かった)。
 11. **モデルを変えたら、スキーマの世代を1つ足す**(`StoreSchemaGuard.generations`)。足し忘れは
-    `StoreSchemaGuardTests` が落とす。理由は次の節。いまの世代は 7(2026-12-05、`BookCollection.autoFolderSyncs` と `autoFolderVolume` を足した時点。
-    属性の後追加なので宣言時の既定値 false を持ち、既存の行はすべて「足すだけ」で入る。リリースするまでは、この行の指紋を
-    書き換えてよい ―― 6 までの行はリリース済みで、もう書き換えない)。
+    `StoreSchemaGuardTests` が落とす。理由は次の節。いまの世代は 9(7: 2026-12-05、`BookCollection.autoFolderSyncs` と
+    `autoFolderVolume`。8: 2026-12-13、項目ごとの記録 `ItemRecord`。9: 2026-12-13、記録の `mountVolume` と
+    `BookLayoutSettings.externalCoverPath`。7〜9 はまだリリースしていないので指紋を書き換えてよい ―― 6 までの行はリリース済みで、
+    もう書き換えない)。
 12. **足した列は、ディスク上の使い捨てストアで「書く → 閉じる → 開き直す」を通す**
     (`StorePersistenceTests` / `DisposableStore`)。メモリ内のストア(`InMemoryLibrary`)は
     開き直しも移行も通らない。
@@ -282,6 +283,17 @@ JSON 読み込みの重複判定も同じ識別子を使います。
 識別子・ブックマークの列は移行の元として残してあるだけで読み書きしません。`AppState.open` は記録に 1 回 `backfill` し、
 同じノードを指す記録の鍵(`keys(sharing:)`)を 4 つのストアの `reconcileBookIDIfMoved(book:candidates:)` へ同じ候補として
 渡します ―― 以前は各ストアが自分の行の識別子で探したので、識別子を持たない表だけ追従し損ねることがありました。
+
+記録は本の行のほかに、同じ項目を指す設定の手がかりも持ちます(札ごと。docs/10「セキュリティスコープ付きブックマークを持つ場所」)。
+**載っているボリューム**(`ItemRecord.mountVolume`、`MountTable.volumeIdentifier` の値 ―― ローカルはボリューム UUID、共有はマウント元の
+要約)は、同期フォルダ(以前は `BookCollection.autoFolderVolume`)と自動リネームの対象フォルダ(以前は `AutoRenameTarget.volumeUUID`)が
+機能ごとに写しで持っていたものを 1 つにしたもの(2026-12-13)。「記録したボリュームがその位置に繋がっていなければ、フォルダが無くても
+削除扱いにしない」の判定だけに使います。`rekey` は別のボリュームへ付け替えた記録の値を消し(次に在るのを見た所が記録し直す ―― 同期
+フォルダ)、同じボリュームの中では残します。以前の列・JSON の値は起動時に記録へ移して空にします(`adoptLegacyAutoFolderVolumes`・
+`AutoRenameStore.init`)。自動リネームの対象の以前のブックマークはスコープの無いものだったので、そのまま入れずに作り直します
+(`AutoRenameStore.adoptLegacyBookmarks` ―― 権限の無い場所では作れず、その対象の移動の提案は「見つからない」になる)。
+書き出し用のカバーの専用ファイルは、行が画像のパス(`BookLayoutSettings.externalCoverPath`)を持ち、ブックマークは画像の記録(札
+`.externalCover`)に置きます。以前の行は、最初に解いたときに記録へ移ります(`LayoutStore.resolvedExternalCoverURL`)。
 
 `CollectionItem` だけは bookID と一緒に **`title` も新しいファイル名へ書き換えます**
 (`MangaBook.title` をそのまま入れる。棚のカバー下キャプションを「ファイル名」にしていると、

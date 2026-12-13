@@ -338,7 +338,7 @@ it, saved-data import included). The scanner only adds. **Sync has no existence 
 2026-12-06): it only ever adds automatically; everything it would remove goes through a review list.** After each existence refresh,
 while the sync folder exists at its path, books whose `BookLocation` is `.found` outside the folder or `.missing` (not in the Trash) are
 flagged (`syncReviewItems`), and the sync folder's situation is decided in the order of auto rename's target probe (`syncFolderStatus`, precedent
-`AutoRenameTargetProbe.availability`): the recorded volume (`BookCollection.autoFolderVolume`) not connected there → nothing; no access
+`AutoRenameTargetProbe.availability`): the recorded volume (the folder's item record `mountVolume` — `ItemRecords`; `BookCollection.autoFolderVolume` is only a migration source since 2026-12-13) not connected there → nothing; no access
 → nothing; present → review books; absent with its bookmark resolving elsewhere (renamed/moved — the existing `FolderSettingBookmarks`
 follow will rewrite the path) or into the Trash → nothing; bookmark says no such file → flagged as a deletion candidate. A bar inside
 the collection ("Review…") and a sidebar mark open the **same sheet as the launch missing-book sweep** (`MissingBooksCleanupSheet`, one
@@ -819,7 +819,7 @@ The menu bar and system dialogs cannot be switched at runtime; the setting is al
   keeping a copy of the record per feature or per row is not commonization. Where the common procedure lacks something a feature
   needs, propose extending it; never add per-feature handling. (A first attempt, PR #5, was discarded on 2026-12-08 and main
   was rebuilt from v1.90 + the Home UI and collection sync commits; the sync still carries its own path handling —
-  `autoFolderVolume`, `AutoFolder.canonical`, `syncFolderStatus`, `relocateFoundLocations` — and is the first thing the redo absorbs.)
+  `autoFolderVolume` (moved into the item records 2026-12-13), `AutoFolder.canonical`, `syncFolderStatus`, `relocateFoundLocations` — and is the first thing the redo absorbs.)
 - **Commonizing parts always comes with an abstract window** (2026-12-08, user decision). Design the window — one entry point per
   operation and the value types features see — together with the shared parts, and agree on it before implementing. Where things
   are stored and how (SwiftData, GRDB, JSON, UserDefaults, files; internal caches) stays inside the window. An implementation in

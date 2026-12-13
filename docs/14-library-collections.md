@@ -1149,7 +1149,7 @@ FSEvents のコールバックが解放済みの `ModelContext` に触った ―
 
 | 順 | 状況 | 見分け方(既存の仕組み) | 処置 |
 |---|---|---|---|
-| 1 | ボリュームが繋がっていない(取り外した・同じ場所に別のボリューム) | 記録したボリューム(`BookCollection.autoFolderVolume`。自動リネームの対象フォルダの `volumeUUID` と同じもの)が、そのパスの位置に繋がっていない(`MountTable`) | 何もしない(本は既存の `volumeUnavailable` で淡色) |
+| 1 | ボリュームが繋がっていない(取り外した・同じ場所に別のボリューム) | 記録したボリューム(フォルダの記録の `mountVolume`。自動リネームの対象フォルダと同じ記録・同じ値。2026-12-13 までは `BookCollection.autoFolderVolume`)が、そのパスの位置に繋がっていない(`MountTable`) | 何もしない(本は既存の `volumeUnavailable` で淡色) |
 | 2 | 許可が無い | `FolderAccessStore.isPathCovered` | 何もしない(設定の欄の既存の「アクセスを許可」) |
 | 3 | 同期フォルダが在る | そのパスにフォルダが在る | 上の「本」の表のとおり尋ねる |
 | 4 | 動いた(同期フォルダか、その上のどれかのフォルダの名前を変えた・移した) | パスに無く、同期フォルダのブックマーク(`FolderSettingBookmarks`)がゴミ箱の外の別の場所へ解ける | 何もしない ―― 同期フォルダは既存の自動登録フォルダなので、既存の追従(`FolderSettingBookmarks`、アプリへ切り替えたとき・ボリュームを付けたとき)が新しい場所へ付け替える。それまでの間 |
@@ -1252,7 +1252,7 @@ FSEvents のコールバックが解放済みの `ModelContext` に触った ―
 判定する形になり、コードレビューを 15 回回しても「読めたのに中身が違う」場面の指摘が尽きなかった。利用者の指摘で既存の判定に
 乗せ直し、走査役は足すだけへ戻した。**同期のために、実体の有無の判定を別に作らない。**
 
-保存データ: `BookCollection.autoFolderSyncs` と `autoFolderVolume`(その Mac での記録。JSON には入れない)を足したので、ストアの世代は 7(→ [06](06-persistence.md))。JSON の `autoFolderSyncs` と
+保存データ: `BookCollection.autoFolderSyncs` と `autoFolderVolume`(その Mac での記録。JSON には入れない)を足したので、ストアの世代は 7(→ [06](06-persistence.md))。2026-12-13 から同期フォルダのボリュームはフォルダの記録(`ItemRecord.mountVolume`)に置き、`autoFolderVolume` は移行の元だけ(取り消しの写しも持たない ―― 記録はコレクションを消しても起動時の片付けまで残る)。JSON の `autoFolderSyncs` と
 読み込みの規則(同期の印が入るのは新しく作られたコレクションだけ)は下の「環境設定・JSON・削除」と
 [08](08-export-and-import.md)。コレクションの削除の取り消し(⌘Z)は、同期の印も元へ戻す。
 

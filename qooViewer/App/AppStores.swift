@@ -232,7 +232,7 @@ final class AppStores: ObservableObject {
         if dependencies.startsBackgroundServices {
             fileBrowserVideoThumbnailWarmer.connect(favorites: favoriteLocations, preferences: preferences)
         }
-        autoRenameStore = AutoRenameStore(defaults: defaults)
+        autoRenameStore = AutoRenameStore(defaults: defaults, records: ItemRecords(modelContext: dependencies.modelContext))
         autoRenameLog = AutoRenameActivityLog(defaults: defaults)
         let folderAccessForAutoRename = folderAccess
         let launchCoordinatorForAutoRename = launchCoordinator
@@ -583,7 +583,15 @@ final class AppStores: ObservableObject {
         if preferences.libraryFeatureEnabled {
             records.keep(collectionStore.knownBookIDs, owner: .collection)
         }
+        // 同期フォルダのボリュームを記録へ(BookCollection の以前の列から。`CollectionItem` は引かないので機能が OFF でも)。
+        collectionStore.adoptLegacyAutoFolderVolumes()
         records.keep(folderSettingPaths(), owner: .folderSetting)
+        // 自動リネームの対象フォルダ(ボリュームは AutoRenameStore を作ったときに移してある。ブックマークは作り直すのでメインの外で ――
+        // 終わると記録に札が付く。`keep` は札の付いた記録だけを見るので、先に呼んでも作り直したものは消さない)。
+        records.keep(autoRenameStore.targetPaths, owner: .autoRenameTarget)
+        Task { [autoRenameStore] in await autoRenameStore.adoptLegacyBookmarks() }
+        // 書き出し用のカバーの専用ファイル(以前の行のブックマークは、解いたときに記録へ移る ―― LayoutStore.resolvedExternalCoverURL)。
+        records.keep(layoutStore.externalCoverPaths, owner: .externalCover)
         records.save()
     }
 

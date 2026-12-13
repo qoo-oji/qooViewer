@@ -74,6 +74,15 @@ nonisolated struct BookSourceFacts: Sendable {
 nonisolated struct BookRowAnchors: Sendable {
     var fileNodeIdentifier: FileNodeIdentifier?
     var bookmarkData: Data?
+    /// 載っているのを見たボリューム(`MountTable.volumeIdentifier`。`ItemRecord.mountVolume`)。同期フォルダ・自動リネームの対象フォルダの
+    /// 「記録したボリュームがその位置に繋がっているか」だけが使う。nil は「渡さない」(記録の値を変えない)。
+    var mountVolume: String?
+
+    init(fileNodeIdentifier: FileNodeIdentifier? = nil, bookmarkData: Data? = nil, mountVolume: String? = nil) {
+        self.fileNodeIdentifier = fileNodeIdentifier
+        self.bookmarkData = bookmarkData
+        self.mountVolume = mountVolume
+    }
 
     /// 求める本体。**ブロッキングする**ので `FileIO` の上で呼ぶ。
     static func probe(_ url: URL) -> BookRowAnchors {

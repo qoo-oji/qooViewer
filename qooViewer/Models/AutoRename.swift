@@ -153,12 +153,15 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
     var id: UUID
     /// 揃えたパス(`PlaceKey.spelling(of:)`)。
     var path: String
-    /// 登録したときのボリュームの UUID(`MountTable.volumeIdentifier`)。**「ボリュームは繋がっているのにフォルダが無い」の判定は、
-    /// パスが載っているマウントの UUID がこれと一致したときだけ行う**(同じ名前の別のディスク・起動ボリュームに残った空の
-    /// `/Volumes/X` を削除扱いにしない。§6.2)。
+    /// **以前の置き場所(移行の元だけ。2026-12-13 から書かない)。** 登録したときのボリューム(`MountTable.volumeIdentifier`)は
+    /// 対象フォルダの記録(窓口 C の `ItemRecord.mountVolume`)に置く。**「ボリュームは繋がっているのにフォルダが無い」の判定は、
+    /// パスが載っているマウントの値がこれと一致したときだけ行う**(同じ名前の別のディスク・起動ボリュームに残った空の
+    /// `/Volumes/X` を削除扱いにしない。§6.2)のは変わらない。`AutoRenameStore.init` が記録へ移して空にする。
     var volumeUUID: String?
-    /// 移動の提案(§6.3)のための**セキュリティスコープの無い**ブックマーク。権限の外へ移ったフォルダでもパスは得られる(§9.3)。
-    /// スコープ付きを保存すると、よく使う項目の外へ移った対象にも書けてしまうので使わない。
+    /// **以前の置き場所(移行の元だけ)。** 移動の提案(§6.3)のためのセキュリティスコープの無いブックマーク。2026-12-13 から、対象
+    /// フォルダの記録のブックマーク(ほかの記録と同じセキュリティスコープ付き)を使う。提案の解決はスコープを開かない
+    /// (`.withSecurityScope` を付けずに解く)ので、よく使う項目の外へ移った対象に書けるようにはならない。`AutoRenameStore.adoptLegacyBookmarks`
+    /// が作り直して空にする。
     var bookmark: Data?
     var includesSubfolders: Bool
     var state: State
@@ -178,14 +181,12 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
     var awaitsReviewAfterImport: Bool?
 
     init(
-        id: UUID = UUID(), path: String, volumeUUID: String? = nil, bookmark: Data? = nil, includesSubfolders: Bool = true,
+        id: UUID = UUID(), path: String, includesSubfolders: Bool = true,
         state: State = .enabled, stateBeforeMissing: State? = nil, suppressesMoveSuggestion: Bool = false,
         confirmedSignature: String? = nil
     ) {
         self.id = id
         self.path = PlaceKey.spelling(of: path)
-        self.volumeUUID = volumeUUID
-        self.bookmark = bookmark
         self.includesSubfolders = includesSubfolders
         self.state = state
         self.stateBeforeMissing = stateBeforeMissing

@@ -58,7 +58,7 @@
 | `didImportSourceLayout` | EPUB/PDF/ComicInfo のレイアウトを取り込み済みか(下記) |
 | 指紋3つ | 差し替え検知(→ [06](06-persistence.md#指紋と差し替え検知)) |
 | `bookmarkData` | 今開いていない本を編集ウインドウで扱うためのセキュリティスコープ付きブックマーク |
-| `coverPageKey` / `coverPageDisplayName` / `externalCoverBookmarkData` / `externalCoverFileName` | 書き出しのカバー画像の上書き(→ [08](08-export-and-import.md)) |
+| `coverPageKey` / `coverPageDisplayName` / `externalCoverPath` / `externalCoverFileName` | 書き出しのカバー画像の上書き(→ [08](08-export-and-import.md))。専用ファイルのブックマークは画像の記録(`ItemRecords` の札 `.externalCover`)。`externalCoverBookmarkData` は 2026-12-13 より前の行の移行の元だけ |
 | `contrastCorrectionEnabled` | 白黒補正(狭義のレイアウトではない) |
 | `hasEpubLayoutLock` | **未使用**(スキーマ変更を避けて残してある) |
 

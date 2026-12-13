@@ -27,20 +27,26 @@ appcast と更新の書庫だけ。→ [自動アップデート](#自動アッ�
 
 ## セキュリティスコープ付きブックマークを持つ場所
 
-| 場所 | 何のため |
-|---|---|
-| `RecentFilesStore` | 履歴(ファイルメニュー・サイドパネル)から開く |
-| `CollectionItem.bookmarkData` | コレクションから開く・カバーを抽出する |
-| `Bookmark.bookmarkData` | 編集ウインドウから今開いていない本を開いてジャンプ |
-| `BookLayoutSettings.bookmarkData` | 編集ウインドウでレイアウトだけある本のサムネイル |
-| `BookLayoutSettings.externalCoverBookmarkData` | 本に含まれないカバー画像 |
-| `BookMetadata.bookmarkData` | 書き出しウインドウがメタデータだけの本を解決する |
-| `LastActiveBookStore` | 起動時に前回の本を開く |
-| `FolderAccessStore` | 許可したフォルダ |
-| `LastUsedFolderMemory` | フォルダ選択パネルの前回位置、書き出しの固定の保存先 |
+2026-12-13 から、項目(本・フォルダ・画像)のブックマークは**項目ごとに 1 つの記録**(`ItemRecord`、窓口 `ItemRecords`)に置き、
+機能は記録に札を付けて使います(同じ項目の手がかりを機能ごとに写しで持たない ―― [06](06-persistence.md))。記録のブックマークは
+どれもセキュリティスコープ付きです(`BookmarkResolution` が `.withSecurityScope` で解くので、スコープの無いものを混ぜない)。
 
-コレクションの**自動登録フォルダ**(`BookCollection.autoFolderPath`)は意図的にブックマークを持たず
-パスだけです。フォルダを列挙する権限は `FolderAccessStore` に一本化してあり、走査と FSEvents の監視は
+| 札 / 場所 | 何のため |
+|---|---|
+| 記録 `.history`(`RecentFilesStore`) | 履歴(ファイルメニュー・サイドパネル)から開く |
+| 記録 `.collection` | コレクションから開く・カバーを抽出する |
+| 記録 `.bookmark` | 編集ウインドウから今開いていない本を開いてジャンプ |
+| 記録 `.layout` | 編集ウインドウでレイアウトだけある本のサムネイル |
+| 記録 `.externalCover`(`BookLayoutSettings.externalCoverPath` が鍵) | 本に含まれないカバー画像 |
+| 記録 `.metadata` | 書き出しウインドウがメタデータだけの本を解決する |
+| 記録 `.lastBook`(`LastActiveBookStore`) | 起動時に前回の本を開く |
+| 記録 `.folderSetting`(`FolderSettingBookmarks`) | パスだけで覚えているフォルダの設定を、アプリの外での移動に付いていかせる(権限には使わない) |
+| 記録 `.autoRenameTarget`(`AutoRenameStore`) | 自動リネームの対象フォルダの移動の提案(解くときはスコープを開かない) |
+| 記録 `.exportFolder`(`LastUsedFolderMemory`) | 書き出しの固定の保存先 |
+| `FolderAccessStore` | 許可したフォルダ(権限そのもの。記録とは別) |
+
+コレクションの**自動登録フォルダ**(`BookCollection.autoFolderPath`)は意図的に権限のブックマークを持たず
+パスだけです(記録の `.folderSetting` のブックマークは移動を追うためだけで、スコープを開かない)。フォルダを列挙する権限は `FolderAccessStore` に一本化してあり、走査と FSEvents の監視は
 `isPathCovered` に「いま列挙してよいか」を訊いて、覆われていなければ黙って見送ります(設定の面が
 「アクセスを許可」を出す)。別のブックマークを持たせると、同じフォルダの権限を2箇所が別々に開閉する
 ―― 過去に漏れを出したのと同じ形になります(→ [14](14-library-collections.md#自動登録フォルダ))。

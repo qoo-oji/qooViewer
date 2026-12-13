@@ -34,6 +34,10 @@ struct ItemRecords {
         case lastBook
         /// 書き出しの固定の保存先(`LastUsedFolderMemory.fixedExportFolder`)。
         case exportFolder
+        /// 自動リネームの規則の対象フォルダ(`AutoRenameStore`)。
+        case autoRenameTarget
+        /// 書き出し用のカバーに指定した、本に含まれない専用ファイル(`BookLayoutSettings.externalCoverPath`)。
+        case externalCover
     }
 
     let modelContext: ModelContext
@@ -47,6 +51,7 @@ struct ItemRecords {
     /// 鍵の記録に手がかりを書き、札を付ける。
     ///
     /// - ブックマークは渡されたら置き換える(開いた時点の新しいもの。以前は行ごとに作った時点のものが残っていた)。
+    /// - 載っているボリューム(`mountVolume`)も渡されたら置き換える(その項目がそこに在るのを見た時点の値)。
     /// - 識別子は、記録が識別子を持たないか、ボリューム UUID を持たないときだけ書く(`FileNodeIdentifier.needsBackfill` ―― 以前の
     ///   2026-12-13 まで各ストアにあった `backfillFileNodeIdentifier` と同じ決まり。同じパスで入れ替わったファイルの識別子で、元のファイルの識別子を
     ///   上書きしない)。`replacesIdentifier` は、行を作り直す所(付け替え先の手がかりが分かっている所)が置き換えるときに使う。
@@ -75,6 +80,10 @@ struct ItemRecords {
             }
             if let data = anchors?.bookmarkData, row.bookmarkData != data {
                 row.bookmarkData = data
+                rowChanged = true
+            }
+            if let volume = anchors?.mountVolume, row.mountVolume != volume {
+                row.mountVolume = volume
                 rowChanged = true
             }
             if let identifier = anchors?.fileNodeIdentifier,
@@ -106,8 +115,13 @@ struct ItemRecords {
 
     /// 鍵の付け替え(本が動いた・名前が変わった)。`moves` は古い鍵 → 新しい鍵。新しい鍵に記録がもうあれば、古い記録の手がかりで
     /// 空いている所だけを埋めて古い記録を消す(新しい場所で作られた手がかりのほうが新しい)。
+    ///
+    /// 載っているボリューム(`mountVolume`)は、別のボリュームへ付け替えた記録では消す(次に在るのを見た所が記録し直す)。以前の
+    /// 同期フォルダは付け替えのたびに消し、自動リネームの対象は同じボリュームの中でだけ付け替えて値を保っていた ―― どちらも
+    /// 「同じボリュームなら同じ値、違えば分からない」の決まりで、ここに 1 つにした。
     /// - Parameter locators: 付け替え先で求め直した手がかり(あれば置き換える。`BookRelocationPlan.locators`)。
-    func rekey(_ moves: [String: String], locators: [String: BookRowAnchors] = [:]) {
+    /// - Parameter mounts: ボリュームの判定に使うマウントの表(`getmntinfo` の写しを読むだけで、ファイルには触れない)。
+    func rekey(_ moves: [String: String], locators: [String: BookRowAnchors] = [:], mounts: MountTable = .current()) {
         guard !moves.isEmpty else { return }
         // 先に全部を引いてから書き換える(入れ替え `A→B, B→A` で、書き換えた行を引き直さないように)。引くのは古い鍵と新しい鍵の
         // 2 回の問い合わせだけ(フォルダの移動で千冊が動いても、1 冊ごとに引かない)。
@@ -120,10 +134,15 @@ struct ItemRecords {
         for (row, new) in sources {
             let newKey = PlaceKey(path: new).value
             landed[newKey] = landed[newKey] ?? row
+            if row.mountVolume != nil, newKey != row.key,
+               !mounts.areOnSameVolume(URL(filePath: row.spelling), URL(filePath: new)) {
+                row.mountVolume = nil
+            }
             if newKey == row.key {
                 row.spelling = new
             } else if let existing = byNewKey[newKey], !movingRows.contains(ObjectIdentifier(existing)) {
                 if existing.bookmarkData == nil { existing.bookmarkData = row.bookmarkData }
+                if existing.mountVolume == nil { existing.mountVolume = row.mountVolume }
                 if existing.fileNodeIdentifier == nil {
                     existing.inodeNumber = row.inodeNumber
                     existing.volumeDeviceNumber = row.volumeDeviceNumber
@@ -142,6 +161,7 @@ struct ItemRecords {
         for (new, anchors) in locators {
             guard let row = landed[PlaceKey(path: new).value] else { continue }
             if let data = anchors.bookmarkData { row.bookmarkData = data }
+            if let volume = anchors.mountVolume { row.mountVolume = volume }
             if let identifier = anchors.fileNodeIdentifier {
                 row.inodeNumber = identifier.inodeNumber
                 row.volumeDeviceNumber = identifier.volumeDeviceNumber
@@ -199,7 +219,8 @@ struct ItemRecords {
         let rows = records(forKeys: keys)
         for key in keys {
             guard let row = rows[PlaceKey(path: key).value] else { continue }
-            result[key] = BookRowAnchors(fileNodeIdentifier: row.fileNodeIdentifier, bookmarkData: row.bookmarkData)
+            result[key] = BookRowAnchors(fileNodeIdentifier: row.fileNodeIdentifier, bookmarkData: row.bookmarkData,
+                                         mountVolume: row.mountVolume)
         }
         return result
     }

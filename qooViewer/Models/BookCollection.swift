@@ -57,6 +57,10 @@ final class BookCollection {
     /// **属性の後追加なので宣言時のデフォルト値が要る**(SwiftDataの軽量マイグレーション。既存の行はすべて false で入る)。
     var autoFolderSyncs: Bool = false
 
+    /// **以前の置き場所(移行の元だけ。2026-12-13 から読み書きしない)。** 同期フォルダのボリュームはフォルダの記録(窓口 C の
+    /// `ItemRecord.mountVolume`)に置く ―― 自動リネームの対象フォルダと同じ値を、機能ごとに写しで持っていた。起動の後に記録へ移して
+    /// 空にする(`CollectionStore.adoptLegacyAutoFolderVolumes`)。以下は以前の意味。
+    ///
     /// 同期フォルダが載っているボリュームの同定(`MountTable.volumeIdentifier`。同期を設定したとき、または同期フォルダが在るのを
     /// 初めて見たときに記録する)。nil = まだ記録していない。
     ///

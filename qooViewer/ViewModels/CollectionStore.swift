@@ -1389,8 +1389,8 @@ final class CollectionStore: ObservableObject {
         let path = folder?.url.path
         guard collection.autoFolderPath != path else { return }
         collection.autoFolderPath = path
-        // 別のフォルダになったので、ボリュームの記録は取り直し(次に在るのを見たとき ―― recordSyncFolderVolumes)。
-        collection.autoFolderVolume = nil
+        // ボリュームの記録はフォルダの記録(窓口 C)の値なので、別のフォルダになれば別の記録を見る(無ければ次に在るのを見たとき ――
+        // recordSyncFolderVolumes)。
         saveAndNotify()
         reload()
         // 同期しているコレクションのフォルダを替えたら、確かめ直す(フォルダの外になった本を確認の一覧に載せる ―― syncReviewSweep)。
@@ -1423,16 +1423,19 @@ final class CollectionStore: ObservableObject {
         guard !change.relocations.isEmpty else { return false }
         relocateFoundLocations(using: change)
         var changed = false
+        var moves: [String: String] = [:]
         for collection in allCollections() {
             guard let path = collection.autoFolderPath,
                   let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path else { continue }
             collection.autoFolderPath = moved
-            // フォルダの場所が変わったので、ボリュームの記録は取り直す(別のボリュームへ移したかもしれない。次に在るのを見たとき ――
-            // recordSyncFolderVolumes。状況の表の「フォルダの指定を変えたら取り直す」)。
-            collection.autoFolderVolume = nil
+            moves[path] = moved
             changed = true
         }
         guard changed else { return false }
+        // フォルダの記録(ボリュームの記録を持つ)も付け替える。別のボリュームへ移したら、ボリュームの記録は記録の側で消え、次に在るのを
+        // 見たときに取り直す(recordSyncFolderVolumes。状況の表の「フォルダの指定を変えたら取り直す」)。フォルダの設定の控え
+        // (FolderSettingBookmarks.relocate)が先に付け替えていれば、古い鍵にはもう記録が無く何もしない。
+        records.rekey(moves)
         saveAndNotify()
         reload()
         return true
@@ -1642,12 +1645,14 @@ final class CollectionStore: ObservableObject {
         // 同期しているコレクションの本(ゴミ箱の中かを確かめるのは、同期の確認の一覧に使うこれらだけ)。
         let syncedItemIDs = Set(allCollections().filter(\.isSynced).flatMap { $0.items.map(\.id) })
         // 同期しているコレクションのフォルダ(パスと、フォルダの設定の控えのブックマーク ―― SyncFolderStatus)。
+        // 記録したボリュームはフォルダの記録(窓口 C)から 1 回の問い合わせで。
+        let recordedFolderVolumes = records.anchorsNow(for: allCollections().filter(\.isSynced).compactMap(\.autoFolderPath))
         let syncFolders: [UUID: SyncFolderProbe] = Dictionary(
             allCollections().compactMap { collection -> (UUID, SyncFolderProbe)? in
                 guard collection.isSynced, let path = collection.autoFolderPath else { return nil }
                 let normalized = MountTable.normalized(path)
                 return (collection.id, SyncFolderProbe(
-                    path: path, recordedVolume: collection.autoFolderVolume,
+                    path: path, recordedVolume: recordedFolderVolumes[path]?.mountVolume,
                     isAccessible: syncFolderIsAccessible(normalized), bookmark: syncFolderBookmark(normalized)))
             }, uniquingKeysWith: { first, _ in first })
         guard !probes.isEmpty || !syncFolders.isEmpty else {
@@ -1729,7 +1734,11 @@ final class CollectionStore: ObservableObject {
             let current = Set(self.allCollections().filter { collection in
                 collection.isSynced && collection.autoFolderPath == syncFolders[collection.id]?.path
             }.map(\.id))
-            self.recordSyncFolderVolumes(outcome.folderVolumes.filter { current.contains($0.key) })
+            var foundVolumes: [String: String] = [:]
+            for (id, volume) in outcome.folderVolumes where current.contains(id) {
+                if let path = syncFolders[id]?.path { foundVolumes[path] = volume }
+            }
+            self.recordSyncFolderVolumes(foundVolumes)
             self.publishSyncAttention(
                 folderStatuses: outcome.folderStatuses.filter { current.contains($0.key) }, inTrash: outcome.inTrash)
         }
@@ -1866,16 +1875,35 @@ final class CollectionStore: ObservableObject {
         return status == .absent ? .missing : .unknown
     }
 
-    /// 在るのを初めて見た同期フォルダのボリュームを記録する(BookCollection.autoFolderVolume)。画面に出る値ではないので、
-    /// 保存だけして知らせは出さない。
-    private func recordSyncFolderVolumes(_ volumes: [UUID: String]) {
-        var changed = false
-        for (id, volume) in volumes {
-            guard let collection = collection(withID: id), collection.autoFolderVolume == nil else { continue }
-            collection.autoFolderVolume = volume
-            changed = true
+    /// 在るのを初めて見た同期フォルダのボリュームを、フォルダの記録(窓口 C の `mountVolume`、札 `.folderSetting`)に書く
+    /// (以前は `BookCollection.autoFolderVolume`)。記録がもう値を持てば変えない(確かめる前に読んだ値が nil だったものだけが来る)。
+    /// 画面に出る値ではないので、保存だけして知らせは出さない。
+    /// - Parameter volumes: フォルダのパス → ボリューム。
+    private func recordSyncFolderVolumes(_ volumes: [String: String]) {
+        guard !volumes.isEmpty else { return }
+        let known = records.anchorsNow(for: Array(volumes.keys))
+        var entries: [String: BookRowAnchors?] = [:]
+        for (path, volume) in volumes where known[path]?.mountVolume == nil {
+            entries[path] = BookRowAnchors(mountVolume: volume)
         }
-        if changed { try? modelContext.save() }
+        if !entries.isEmpty, records.register(entries, owner: .folderSetting) { try? modelContext.save() }
+    }
+
+    /// 以前の置き場所(`BookCollection.autoFolderVolume`)の値をフォルダの記録へ移して列を空にする(起動の後に 1 回。
+    /// AppStores.prepareItemRecords)。記録が値を持っていれば記録を採る。`CollectionItem` は引かない(ライブラリ機能が OFF でも呼べる)。
+    func adoptLegacyAutoFolderVolumes() {
+        let legacy = allCollections().filter { $0.autoFolderVolume != nil }
+        guard !legacy.isEmpty else { return }
+        let known = records.anchorsNow(for: legacy.compactMap(\.autoFolderPath))
+        var entries: [String: BookRowAnchors?] = [:]
+        for collection in legacy {
+            if let path = collection.autoFolderPath, known[path]?.mountVolume == nil {
+                entries[path] = BookRowAnchors(mountVolume: collection.autoFolderVolume)
+            }
+            collection.autoFolderVolume = nil
+        }
+        records.register(entries, owner: .folderSetting)
+        try? modelContext.save()
     }
 
     /// 同期フォルダが見つからないコレクション(確認の一覧に削除の候補として並べる)。
@@ -2235,7 +2263,6 @@ final class CollectionStore: ObservableObject {
         let libraryName: String
         let autoFolderPath: String?
         let autoFolderSyncs: Bool
-        let autoFolderVolume: String?
         let items: [ItemSnapshot]
 
         init(_ collection: BookCollection) {
@@ -2247,7 +2274,6 @@ final class CollectionStore: ObservableObject {
             libraryName = collection.library?.name ?? ""
             autoFolderPath = collection.autoFolderPath
             autoFolderSyncs = collection.autoFolderSyncs
-            autoFolderVolume = collection.autoFolderVolume
             items = collection.items.map(ItemSnapshot.init)
         }
     }
@@ -2430,7 +2456,6 @@ final class CollectionStore: ObservableObject {
             collection.updatedAt = snapshot.updatedAt
             collection.autoFolderPath = snapshot.autoFolderPath
             collection.autoFolderSyncs = snapshot.autoFolderSyncs
-            collection.autoFolderVolume = snapshot.autoFolderVolume
             if hasCollectionNamed(snapshot.name, in: library) {
                 collection.name = uniqueName(snapshot.name) { hasCollectionNamed($0, in: library) }
             }

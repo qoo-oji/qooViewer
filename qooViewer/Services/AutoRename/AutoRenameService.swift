@@ -317,8 +317,8 @@ final class AutoRenameService: ObservableObject {
     func applyMoveSuggestions(_ suggestions: [MoveSuggestion]) async {
         for suggestion in suggestions where suggestion.status == .updatable {
             guard let found = suggestion.foundPath else { continue }
-            let (volume, bookmark) = await FileIO.perform { Self.volumeAndBookmark(for: found) }
-            store.relocate(targetIDs: suggestion.targetIDs, to: found, volumeUUID: volume, bookmark: bookmark)
+            let anchors = await FileIO.perform { Self.anchors(for: found) }
+            store.relocate(targetIDs: suggestion.targetIDs, to: found, anchors: anchors)
         }
         refreshAvailability()
     }
@@ -396,13 +396,13 @@ final class AutoRenameService: ObservableObject {
         moveSuggestions.removeAll { suggestion in suggestions.contains { $0.id == suggestion.id } }
     }
 
-    /// 対象として足すフォルダの材料(ボリュームの UUID とブックマーク)。**ブロッキングする**ので `FileIO` の上で。
-    nonisolated static func volumeAndBookmark(for path: String) -> (String?, Data?) {
+    /// 対象として足すフォルダの手がかり(ボリューム・ブックマーク・識別子。記録 ―― 窓口 C ―― へ書く)。**ブロッキングする**ので
+    /// `FileIO` の上で。ブックマークはほかの記録と同じセキュリティスコープ付き(`BookRowAnchors.probe`。作れなければ無し)。
+    nonisolated static func anchors(for path: String) -> BookRowAnchors {
         let url = URL(fileURLWithPath: path, isDirectory: true)
-        let volume = MountTable.current().volumeIdentifier(url)
-        // セキュリティスコープの無いブックマーク(AutoRenameTarget.bookmark のコメント)。
-        let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-        return (volume, bookmark)
+        var anchors = BookRowAnchors.probe(url)
+        anchors.mountVolume = MountTable.current().volumeIdentifier(url)
+        return anchors
     }
 
     enum AddTargetResult: Equatable {
@@ -420,8 +420,8 @@ final class AutoRenameService: ObservableObject {
         guard let rule = store.rule(withID: ruleID) else { return .limitReached }
         if rule.targets.contains(where: { $0.path == path }) { return .alreadyAdded }
         guard rule.targets.count < AutoRename.maxTargetsPerRule else { return .limitReached }
-        let (volume, bookmark) = await FileIO.perform { Self.volumeAndBookmark(for: path) }
-        return store.add(target: AutoRenameTarget(path: path, volumeUUID: volume, bookmark: bookmark), toRule: ruleID)
+        let anchors = await FileIO.perform { Self.anchors(for: path) }
+        return store.add(target: AutoRenameTarget(path: path), anchors: anchors, toRule: ruleID)
             ? .added : .alreadyAdded
     }
 
@@ -494,9 +494,12 @@ final class AutoRenameService: ObservableObject {
 
     private func performAvailabilityPass(generation: UInt64) async {
         let targets = store.rules.flatMap(\.targets)
+        // 登録したときのボリュームは対象フォルダの記録(窓口 C)から。
+        let recorded = await store.records.anchors(for: targets.map(\.path))
+        guard isCurrent(generation) else { return }
         let inputs = targets.map { target in
             (target.id, AutoRenameTargetProbe.Input(
-                path: target.path, volumeUUID: target.volumeUUID, isUnderFavorite: isUnderFavorite(target.path),
+                path: target.path, volumeUUID: recorded[target.path]?.mountVolume, isUnderFavorite: isUnderFavorite(target.path),
                 hasAccess: hasAccess(target.url)
             ))
         }
@@ -589,15 +592,14 @@ final class AutoRenameService: ObservableObject {
     // MARK: - 移動の提案(§6.3)
 
     private func refreshMoveSuggestions(generation: UInt64) async {
-        var groups: [String: (ids: Set<UUID>, rules: [String], bookmark: Data?)] = [:]
+        var groups: [String: (ids: Set<UUID>, rules: [String])] = [:]
         let currentLocale = locale()
         for rule in store.rules {
             for target in rule.targets where target.state == .disabledMissing && !target.suppressesMoveSuggestion {
-                var group = groups[target.path] ?? ([], [], nil)
+                var group = groups[target.path] ?? ([], [])
                 group.ids.insert(target.id)
                 let name = rule.displayName(locale: currentLocale)
                 if !group.rules.contains(name) { group.rules.append(name) }
-                group.bookmark = group.bookmark ?? target.bookmark
                 groups[target.path] = group
             }
         }
@@ -605,7 +607,10 @@ final class AutoRenameService: ObservableObject {
             if !moveSuggestions.isEmpty { moveSuggestions = [] }
             return
         }
-        let bookmarks = groups.mapValues(\.bookmark)
+        // 移った先を追うブックマークは対象フォルダの記録(窓口 C)から。スコープは開かない(`.withSecurityScope` を付けずに解く)。
+        let recorded = await store.records.anchors(for: Array(groups.keys))
+        guard isCurrent(generation) else { return }
+        let bookmarks = Dictionary(uniqueKeysWithValues: groups.keys.map { ($0, recorded[$0]?.bookmarkData) })
         let resolved = await FileIO.perform { () -> [String: String] in
             var paths: [String: String] = [:]
             for (original, data) in bookmarks {

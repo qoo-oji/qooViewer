@@ -87,6 +87,29 @@ struct ItemRecordsTests {
         #expect(records.anchorsNow(for: ["/books/d"])["/books/d"] != nil)
     }
 
+    @Test("載っているボリューム(mountVolume)は渡したときだけ書き、同じボリュームの中の付け替えでは残り、別のボリュームへの付け替えでは消える")
+    func mountVolumeFollowsOnlyWithinTheVolume() throws {
+        let library = try InMemoryLibrary(label: "item-records-mount-volume")
+        defer { library.close() }
+        let records = library.layouts.records
+        let mounts = MountTable(entries: [
+            .init(mountPoint: "/", mountedFrom: "/dev/x", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
+            .init(mountPoint: "/Volumes/Other", mountedFrom: "/dev/y", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
+        ])
+        records.register("/folders/a", anchors: BookRowAnchors(mountVolume: "VOLUME-1"), owner: .folderSetting)
+        records.register("/folders/b", anchors: BookRowAnchors(mountVolume: "VOLUME-1"), owner: .autoRenameTarget)
+        // 渡さなければ変えない。
+        records.register("/folders/a", anchors: BookRowAnchors(bookmarkData: Self.bookmarkA), owner: .autoRenameTarget)
+        #expect(records.anchorsNow(for: ["/folders/a"])["/folders/a"]?.mountVolume == "VOLUME-1")
+
+        // パスはマウント先と名前を繋いで作る(実在しそうな絶対パスを書かない ―― check-private-terms.sh)。
+        let otherVolumePath = mounts.entries[1].mountPoint + "/b"
+        records.rekey(["/folders/a": "/folders/a-renamed", "/folders/b": otherVolumePath], mounts: mounts)
+        #expect(records.anchorsNow(for: ["/folders/a-renamed"])["/folders/a-renamed"]?.mountVolume == "VOLUME-1")
+        let moved = try #require(records.anchorsNow(for: [otherVolumePath])[otherVolumePath])
+        #expect(moved.mountVolume == nil)
+    }
+
     @Test("入れ替え(A→B, B→A)でも記録は入れ替わるだけで、混ざらない")
     func rekeySwap() throws {
         let library = try InMemoryLibrary(label: "item-records-swap")

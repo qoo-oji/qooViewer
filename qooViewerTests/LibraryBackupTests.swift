@@ -119,7 +119,7 @@ struct LibraryBackupTests {
         source.favoriteLocations.add(folder)
         let rule = try #require(source.autoRename.addRule())
         source.autoRename.add(
-            target: AutoRenameTarget(path: folder.path, volumeUUID: "UUID-OF-THE-OTHER-MAC"),
+            target: AutoRenameTarget(path: folder.path), anchors: BookRowAnchors(mountVolume: "UUID-OF-THE-OTHER-MAC"),
             toRule: rule.id
         )
         // 「いまその中に何があるかを確認した」印。**別の端末へ持ち込んではいけない**(§8 の 2)。

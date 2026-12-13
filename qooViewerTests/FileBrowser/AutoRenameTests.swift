@@ -216,7 +216,7 @@ struct AutoRenameTests {
         let rule = AutoRenameRule(
             name: "n", operation: .addText, find: "a", replaceWith: "b", replaceScope: .fileExtension, addedText: "t",
             addPlacement: .beforeName, isCaseSensitive: true, includesFolders: true,
-            targets: [AutoRenameTarget(path: "/Volumes/X/A", volumeUUID: "U", bookmark: Data([1, 2]), includesSubfolders: false,
+            targets: [AutoRenameTarget(path: "/Volumes/X/A", includesSubfolders: false,
                                        state: .disabledMissing, stateBeforeMissing: .enabled, suppressesMoveSuggestion: true,
                                        confirmedSignature: "s")]
         )

@@ -116,8 +116,13 @@ final class BookLayoutSettings {
     /// 互いをクリアする)。
     var coverPageKey: String?
     var coverPageDisplayName: String?
+    /// **以前の置き場所(移行の元だけ)。** 2026-12-13 から、専用ファイルのブックマークは項目ごとの記録(`ItemRecords`、札
+    /// `.externalCover`)に置き、行はそのファイルのパス(`externalCoverPath`)だけを持つ。古い行は最初に解決したときに記録へ移して
+    /// この列を空にする(`LayoutStore.resolvedExternalCoverURL`)。
     var externalCoverBookmarkData: Data?
     var externalCoverFileName: String?
+    /// 専用ファイルのパス(記録の鍵。指定した時点の綴り)。ファイルを動かしても書き換えない ―― 場所はブックマークが追う。
+    var externalCoverPath: String?
 
     /// **コレクション表紙**(棚・コレクションの表示に使う絵)の上書き。上の書き出し用カバー画像
     /// とは完全に独立していて、片方を変えてももう片方は変わらない(分けた理由は上のコメント)。
@@ -236,7 +241,7 @@ final class BookLayoutSettings {
 
     /// カバー画像が上書き設定されているかどうか(LayoutStore.coverOverrideBookIDs参照)。
     var hasCoverOverride: Bool {
-        coverPageKey != nil || externalCoverBookmarkData != nil
+        coverPageKey != nil || externalCoverPath != nil || externalCoverBookmarkData != nil
     }
 
     /// コレクション表紙を上書きしているか(既定=実質的な先頭ページ、ではないか)。
