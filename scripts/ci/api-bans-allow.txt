@@ -1,6 +1,5 @@
 # scripts/ci/check-api-bans.py の許可の一覧(規則 パス 数)。--update で今の出現から作る。数を増やして違反を通さない。
 COD-111 qooViewer/Services/AutoRename/AutoRenameService.swift 1
-COD-111 qooViewer/Services/BookLocationResolver.swift 1
 COD-111 qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift 1
 COD-126 qooViewer/App/DebugControlPort.swift 2
 COD-126 qooViewer/App/QooViewerApp.swift 5
@@ -62,9 +61,7 @@ COD-303 qooViewer/Resources/Localizable.xcstrings 18
 COD-35 qooViewer/App/DebugControlPort.swift 1
 COD-35 qooViewer/Models/BookSequence.swift 1
 COD-35 qooViewer/Models/WindowTitle.swift 1
-COD-35 qooViewer/Services/BookLocationResolver.swift 1
 COD-35 qooViewer/Services/BookRelocation.swift 1
-COD-35 qooViewer/Services/BookURLResolver.swift 1
 COD-35 qooViewer/Services/DroppedBooks.swift 1
 COD-35 qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift 1
 COD-35 qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift 1
@@ -72,13 +69,10 @@ COD-35 qooViewer/Services/FileOperations/ArchiveExtractor.swift 1
 COD-35 qooViewer/Services/FileOperations/FileOperationService.swift 3
 COD-35 qooViewer/Services/FileOperations/ReplaceBackupJournal.swift 2
 COD-35 qooViewer/Services/LibraryImportExportService.swift 2
-COD-35 qooViewer/Services/StoredBookLocator.swift 1
 COD-35 qooViewer/ViewModels/ExternalMoveSweeper.swift 1
 COD-35 qooViewer/ViewModels/FolderSettingBookmarks.swift 1
-COD-35 qooViewer/ViewModels/LayoutStore.swift 1
 COD-35 qooViewer/Views/Export/ExportWindowContent.swift 1
 COD-35 qooViewer/Views/MetadataEditor/MetadataWorkspace.swift 1
-COD-35 qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift 1
 COD-35 qooViewer/Views/Welcome/SmartLibrary/SmartBookOpenProbe.swift 1
 COD-80 qooViewer/App/QooViewerApp.swift 1
 COD-80 qooViewer/ViewModels/AppPreferences.swift 1

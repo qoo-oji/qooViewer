@@ -22,20 +22,15 @@ nonisolated enum BookURLResolver {
         let bookmark: Data?
     }
 
-    /// ブックマーク → 素のパスの順に、在る URL を返す。
-    static func resolvedURL(_ candidates: Candidates) -> URL? {
-        resolvedURL(fromBookmark: candidates.bookmark, bookID: candidates.bookID)
-    }
-
-    private static func resolvedExistingURL(fromBookmark data: Data) -> URL? {
-        guard let url = BookmarkResolution.resolve(data), FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
-    }
-
-    private static func resolvedURL(fromBookmark data: Data?, bookID: String) -> URL? {
-        if let data, let url = resolvedExistingURL(fromBookmark: data) { return url }
-        let fallbackURL = URL(fileURLWithPath: bookID)
-        guard FileManager.default.fileExists(atPath: fallbackURL.path) else { return nil }
-        return fallbackURL
+    /// ブックマーク → 素のパスの順に、在る URL を返す。場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中まで追った本も
+    /// 「在る」に数える(以前どおり ―― 書き出しの一覧の絞り込みは、開けるかどうかだけを見る)。
+    static func resolvedURL(_ candidates: Candidates, purpose: BookmarkResolution.Purpose = .background) -> URL? {
+        let status = ItemStatus.judge(.init(recordedPath: candidates.bookID, bookmark: candidates.bookmark),
+                                      volumes: .current(), purpose: purpose)
+        switch status {
+        case .present(let url), .inTrash(let url): return url
+        case .undetermined(let atRecordedPath): return atRecordedPath
+        case .absent, .volumeNotConnected, .notResponding, .noPermission: return nil
+        }
     }
 }

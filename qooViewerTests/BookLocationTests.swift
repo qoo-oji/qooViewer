@@ -172,7 +172,7 @@ extension BookLocationTests {
 
         // ブックマークしか持たない本(BE-12: 以前の右ペインはレイアウトの行しか見ず、記録したパスだけで「見つかりません」)。
         let followed = await StoredBookLocator.resolve(
-            .init(bookID: original.path, bookmarks: [bookmark]), purpose: .background
+            .init(bookID: original.path, bookmark: bookmark), purpose: .background
         )
         guard case .found(let url) = followed else {
             Issue.record("moved book was not found: \(followed)")
@@ -181,7 +181,7 @@ extension BookLocationTests {
         #expect(url.lastPathComponent == "after.cbz")
 
         // 手がかりが無くても、記録したパスに在れば見つかる。
-        let byPath = await StoredBookLocator.resolve(.init(bookID: moved.path, bookmarks: []), purpose: .background)
+        let byPath = await StoredBookLocator.resolve(.init(bookID: moved.path, bookmark: nil), purpose: .background)
         guard case .found = byPath else {
             Issue.record("book at the recorded path was not found: \(byPath)")
             return
@@ -189,7 +189,7 @@ extension BookLocationTests {
 
         // どちらも無ければ見つからない。
         let missing = await StoredBookLocator.resolve(
-            .init(bookID: workspace.file("gone.cbz").path, bookmarks: []), purpose: .background
+            .init(bookID: workspace.file("gone.cbz").path, bookmark: nil), purpose: .background
         )
         guard case .notFound = missing else {
             Issue.record("a missing book was reported as \(missing)")

@@ -98,19 +98,9 @@ enum LastActiveBookStore {
 
     /// `resolve(defaults:)`の、記録を読んだ後の部分。
     nonisolated static func resolve(bookmarkData data: Data) -> URL? {
-        // 起動時に自動で開き直すものなので、繋がっていない共有へは繋ぎに行かない(BookmarkResolution。NAS の電源が落ちていると
-        // 起動のたびに 30 秒後にダイアログが出る)。
-        guard let url = BookmarkResolution.resolve(data) else { return nil }
-        // ゴミ箱へ移した本は開き直さない(BookLocationResolver.isInTrash。ブックマークはゴミ箱の中まで追う。2026-09-22 の監査)。
-        guard !BookLocationResolver.isInTrash(url) else { return nil }
-
-        let didStartAccessing = url.startAccessingSecurityScopedResource()
-        defer {
-            if didStartAccessing {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
+        // 場所の割り出しは窓口 C(`ItemStatus.judge`)。起動時に自動で開き直すものなので、繋がっていない共有へは繋ぎに行かない
+        // (既定の `.background`。NAS の電源が落ちていると起動のたびに 30 秒後にダイアログが出る)。ゴミ箱へ移した本は開き直さない
+        // (ブックマークはゴミ箱の中まで追う。2026-09-22 の監査)。
+        ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()).presentURL
     }
 }

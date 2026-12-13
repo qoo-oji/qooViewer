@@ -21,7 +21,7 @@ nonisolated enum StoredBookLocator {
     struct Material: Sendable {
         let bookID: String
         /// 試すブックマーク(記録のもの)。
-        let bookmarks: [Data]
+        let bookmark: Data?
     }
 
     enum Outcome: Sendable {
@@ -36,37 +36,28 @@ nonisolated enum StoredBookLocator {
 
     @MainActor
     static func material(forBookID bookID: String, records: ItemRecords) async -> Material {
-        Material(bookID: bookID, bookmarks: [await records.anchors(for: bookID)?.bookmarkData].compactMap { $0 })
+        Material(bookID: bookID, bookmark: await records.anchors(for: bookID)?.bookmarkData)
     }
 
     /// 何冊ぶんも(1 回の問い合わせ)。
     @MainActor
     static func materials(forBookIDs bookIDs: [String], records: ItemRecords) async -> [Material] {
         let anchors = await records.anchors(for: bookIDs)
-        return bookIDs.map { Material(bookID: $0, bookmarks: [anchors[$0]?.bookmarkData].compactMap { $0 }) }
+        return bookIDs.map { Material(bookID: $0, bookmark: anchors[$0]?.bookmarkData) }
     }
 
     /// 解決の本体。**ブロッキングする**(ボリュームへの問い合わせ)ので、メインから呼ばない。
+    ///
+    /// 場所の割り出しは窓口 C(`ItemStatus.judge`。解いた URL はスコープを開いてから見る ―― 2026-10-04 のレビューの R7-2、許可の無い場所の
+    /// 本を直接開いてブックマークだけ付けた本)。ブックマークで届かなければ、記録したパスに在るもの(ゴミ箱の外)を開く(以前どおり)。
     static func resolveNow(_ material: Material, purpose: BookmarkResolution.Purpose) -> URL? {
-        for data in material.bookmarks {
-            if let url = BookmarkResolution.resolve(data, purpose: purpose),
-               existsWithinScope(url),
-               let outside = BookLocationResolver.outsideTrash(url) {
-                return outside
-            }
+        let status = ItemStatus.judge(
+            .init(recordedPath: material.bookID, bookmark: material.bookmark), volumes: .current(), purpose: purpose)
+        switch status {
+        case .present(let url): return url
+        case .undetermined(let atRecordedPath): return BookLocationResolver.outsideTrash(atRecordedPath)
+        case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission: return nil
         }
-        let recorded = URL(fileURLWithPath: material.bookID)
-        guard FileManager.default.fileExists(atPath: recorded.path) else { return nil }
-        return BookLocationResolver.outsideTrash(recorded)
-    }
-
-    /// 解いた URL のセキュリティスコープを開いてから在るかを見る(2026-10-04 のレビューの R7-2)。以前はスコープを開かずに
-    /// `fileExists` を見ていたので、許可の無い場所の本(直接開いてブックマークだけ付けた本)はサンドボックスで「無い」になり、
-    /// 編集ウインドウで開けなかった。同種の確かめ(CollectionStore.existingURL・RecentFilesStore.fileExists(at:))と同じ形。
-    private static func existsWithinScope(_ url: URL) -> Bool {
-        let didStart = url.startAccessingSecurityScopedResource()
-        defer { if didStart { url.stopAccessingSecurityScopedResource() } }
-        return FileManager.default.fileExists(atPath: url.path)
     }
 
     /// 何冊もまとめて、1 回の `FileIO` で解決する(メタデータの編集ウインドウの「コレクションに登録」。2026-10-11 の規約監査 ――

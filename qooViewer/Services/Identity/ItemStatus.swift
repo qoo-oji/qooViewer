@@ -1,0 +1,215 @@
+import Foundation
+
+/// 同定・追従の共通部品の窓口 C の答え: 記録した項目(本・フォルダ)が**いまどうなっているか**
+/// (docs/plans/identity-complete-plan-2026-12-13.md の C-2)。
+///
+/// 以前は機能ごとに判定を持っていた(コレクションの `BookLocationResolver.resolve`・履歴の `probeForOpening` / `revalidate`・
+/// 最後の本の `LastActiveBookStore.resolve` / `LastBookPresence`・`StoredBookLocator`・`BookURLResolver`・スマートライブラリの
+/// `SmartBookOpenProbe`・同期フォルダ・自動リネームの対象フォルダ ……)。手がかり(ブックマーク・記録したパス・ボリューム)から
+/// 場所を割り出す手順はここ 1 か所にし、各機能は答えを自分の扱い(淡色・掃除・尋ねる・開く)へ写すだけにする。
+///
+/// ■ 7 通り
+/// 「無い」と言うのは OS が**その名前のものは無い**と答えたとき(`ENOENT` / `ENOTDIR`)と、ブックマークがそう答えたときだけ。
+/// 許可が無い(`EPERM` / `EACCES`)・応答しない(それ以外の失敗)・場所を確定できない(ブックマークが使えない)は別の答えにして、
+/// 「無い」に読み替えるかは機能が決める(今の扱いのまま。読めなかったことを「無い」にすると、消してはいけない行が消える)。
+nonisolated enum ItemStatus: Sendable, Equatable {
+    /// 在る。ブックマークがあればその先(アプリの外で動いていれば動いた先)、無ければ記録したパス。ゴミ箱の外。
+    case present(URL)
+    /// ゴミ箱の中まで追った(`isInTrash`)。ブックマークはゴミ箱の中へも付いていく。
+    case inTrash(URL)
+    /// 無い(OS がそう答えた。移動と削除は区別できない)。
+    case absent
+    /// 載っていたボリュームが繋がっていない。
+    case volumeNotConnected
+    /// 応答しない・読めない(`ETIMEDOUT`・`EIO` など)。
+    case notResponding
+    /// 許可が無くて見えない(サンドボックスはスコープの無いパスの stat を断ることがある)。
+    case noPermission
+    /// 場所を確定できない: ブックマークが使えない、または指す先が無い。記録したパスに何かあればそれ(`somethingAtRecordedPath`)
+    /// ―― ブックマークが指していた項目かは分からない(同じパスに別のファイルが置かれたのかもしれない)。
+    case undetermined(somethingAtRecordedPath: URL?)
+
+    /// 在る場所(`present` のときだけ)。
+    var presentURL: URL? {
+        if case .present(let url) = self { return url }
+        return nil
+    }
+
+    /// 1 件ぶんの材料。値だけ(メインで写し取ってから `FileIO` へ渡す)。
+    struct Material: Sendable, Equatable {
+        /// 記録したパス(機能の鍵。本なら bookID)。持たない記録(最後の本の控え・古い履歴の行)では nil。
+        var recordedPath: String?
+        /// セキュリティスコープ付きブックマーク(空のデータは「使えない」)。nil なら記録したパスだけで見る。
+        var bookmark: Data?
+        /// 記録したボリュームの UUID(持たなければ、記録したパスの `/Volumes/<名前>` で見当をつける)。
+        var volumeUUID: String?
+
+        init(recordedPath: String?, bookmark: Data? = nil, volumeUUID: String? = nil) {
+            self.recordedPath = recordedPath
+            self.bookmark = bookmark
+            self.volumeUUID = volumeUUID
+        }
+    }
+
+    /// 何件かを続けて判定するときに 1 回だけ数えるもの(マウントの一覧と、ローカルのボリュームの UUID)。
+    struct Volumes: Sendable {
+        let mounts: MountTable
+        let mountedVolumeUUIDs: Set<String>
+
+        /// **ブロッキングする**(ローカルのボリュームの UUID を読む)。`FileIO` の上で。
+        static func current() -> Volumes {
+            let mounts = MountTable.current()
+            return Volumes(mounts: mounts, mountedVolumeUUIDs: BookLocationResolver.mountedVolumeUUIDs(in: mounts))
+        }
+    }
+
+    /// 判定の本体。**ブロッキングする**(ブックマークの解決とファイルへの問い合わせ)ので `FileIO` の上で呼ぶ。
+    ///
+    /// 順番:
+    /// 1. ブックマークがあれば解く(`purpose` どおり。裏の確かめはボリュームへ繋ぎに行かない ―― `BookmarkResolution`)。
+    ///    解けてゴミ箱の中なら `inTrash`。解けた先がスコープの中で見えれば `present`。見えなければ(無い・許可が無い)2 へ、
+    ///    応答しなければ `notResponding`。解けずにブックマーク自体が「そのファイルは無い」と答えたら 2 へ(この 2 つは「ブックマークが
+    ///    無いと言った」と覚えておき、3 で記録したパスが許可の外で見えなくても `absent` にする)。それ以外の失敗
+    ///    (使えないブックマーク)は、記録したパスが応答しないときだけ `notResponding`、ほかは `undetermined`(ボリュームも見ない)。
+    /// 2. 記録したボリュームが繋がっていなければ `volumeNotConnected`(マウントの一覧だけで見て、パスには触らない)。
+    /// 3. 記録したパスを stat する。在れば(ブックマークがあったなら `undetermined`、無ければ `present`)。無ければ `absent`、
+    ///    許可が無ければ `noPermission`、それ以外は `notResponding`。ゴミ箱の中のパスなら `inTrash`。
+    static func judge(
+        _ material: Material, volumes: Volumes, purpose: BookmarkResolution.Purpose = .background
+    ) -> ItemStatus {
+        /// ブックマークが「その項目はもう無い」と言った(解いた先がスコープの中で無い、またはブックマーク自体がそう答えた)。
+        var bookmarkSaysGone = false
+        if let bookmark = material.bookmark {
+            switch resolve(bookmark, purpose: purpose) {
+            case .located(let url):
+                if BookLocationResolver.isInTrash(url) { return .inTrash(url) }
+                switch statWithinScope(url) {
+                case .exists: return .present(url)
+                case .notResponding: return .notResponding
+                case .absent: bookmarkSaysGone = true
+                case .noPermission: break
+                }
+            case .saysNoSuchFile:
+                bookmarkSaysGone = true
+            case .unusable:
+                guard let recordedPath = material.recordedPath else { return .undetermined(somethingAtRecordedPath: nil) }
+                switch presence(atPath: recordedPath) {
+                case .exists: return .undetermined(somethingAtRecordedPath: URL(fileURLWithPath: recordedPath))  // qoo-allow: COD-35 FileIO の上でだけ呼ぶ。前身(StoredBookLocator など)と同じ URL の形(在るフォルダは末尾に /)を返すため
+                case .notResponding: return .notResponding
+                case .absent, .noPermission: return .undetermined(somethingAtRecordedPath: nil)
+                }
+            }
+        }
+        guard let recordedPath = material.recordedPath else { return .undetermined(somethingAtRecordedPath: nil) }
+        if !isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes) {
+            return .volumeNotConnected
+        }
+        switch presence(atPath: recordedPath) {
+        case .exists:
+            let url = URL(fileURLWithPath: recordedPath)  // qoo-allow: COD-35 FileIO の上でだけ呼ぶ。前身と同じ URL の形を返すため
+            if material.bookmark != nil { return .undetermined(somethingAtRecordedPath: url) }
+            return BookLocationResolver.isInTrash(url) ? .inTrash(url) : .present(url)
+        case .absent: return .absent
+        // 記録したパスは許可が無くて見えないが、ブックマークが無いと言った(スコープの中で見て無かった)なら無い。
+        case .noPermission: return bookmarkSaysGone ? .absent : .noPermission
+        case .notResponding: return .notResponding
+        }
+    }
+
+    /// パスだけの判定(ブックマークを持たない控え。最後に開いた本の URL・スマートライブラリの本・自動リネームの対象フォルダ)。
+    /// `followsLink` が false なら lstat(リンクそのものを見る)。`scoped` は、ブックマークから解いた URL のスコープを開いて見るとき。
+    static func judgePath(
+        _ url: URL, mounts: MountTable, followsLink: Bool = true, scoped: Bool = false
+    ) -> ItemStatus {
+        if mounts.isOnAnUnmountedVolume(url) { return .volumeNotConnected }
+        let accessed = scoped && url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        switch presence(atPath: url.path, followsLink: followsLink) {
+        case .exists: return .present(url)
+        case .absent: return .absent
+        case .noPermission: return .noPermission
+        case .notResponding: return .notResponding
+        }
+    }
+
+    // MARK: - 中の手順
+
+    private enum Resolution {
+        case located(URL)
+        case saysNoSuchFile
+        case unusable
+    }
+
+    private enum Presence {
+        case exists, absent, noPermission, notResponding
+    }
+
+    private static func resolve(_ bookmark: Data, purpose: BookmarkResolution.Purpose) -> Resolution {
+        do {
+            // isStale は見るが失敗扱いにはしない ―― 同一ボリューム内のリネーム・移動でも立つ(ゴミ箱へ移した本は stale=true で解ける)。
+            return .located(try BookmarkResolution.resolveOrThrow(bookmark, purpose: purpose))
+        } catch let error as NSError {
+            return saysNoSuchFile(bookmark, scopedError: error) ? .saysNoSuchFile : .unusable
+        }
+    }
+
+    private static func statWithinScope(_ url: URL) -> Presence {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        return presence(atPath: url.path)
+    }
+
+    private static func presence(atPath path: String, followsLink: Bool = true) -> Presence {
+        var info = stat()
+        let result = followsLink ? stat(path, &info) : lstat(path, &info)
+        if result == 0 { return .exists }
+        switch errno {
+        case ENOENT, ENOTDIR: return .absent
+        case EPERM, EACCES: return .noPermission
+        default: return .notResponding
+        }
+    }
+
+    /// その項目があったボリュームが、いま付いているか。**ブックマークの解決結果からは判断しない**(未接続のボリュームを指すパスに
+    /// 触ると、ディスクイメージでは自動で再マウントされる ―― 実測 2026-09-10)。記録した UUID をいまのボリュームの一覧と照合し、
+    /// UUID が無ければ記録したパスの `/Volumes/<名前>` がマウントされているかを見る(マウントの一覧だけ。パスには触らない ――
+    /// 落ちたネットワークボリュームのマウント先に触ると返ってこない)。
+    private static func isVolumeConnected(recordedPath: String, volumeUUID: String?, volumes: Volumes) -> Bool {
+        if let volumeUUID { return volumes.mountedVolumeUUIDs.contains(volumeUUID) }
+        return !volumes.mounts.isOnAnUnmountedVolume(URL(filePath: recordedPath))
+    }
+
+    /// `.withSecurityScope` 付きの解決が失敗した理由が「そのファイルはもう無い」かどうか。
+    ///
+    /// ■ なぜ解き直すのか(実測 2026-09-10。アプリ本体の中=サンドボックス下で測った)
+    /// エラーコードは**ブックマークの種類ではなく解決時のオプションで決まる**。
+    ///
+    /// ```
+    ///                         .withSecurityScope      オプション無し
+    /// 実体を消したブックマーク   259 (フォーマット違い)   4 (ファイルが存在しません)
+    /// 壊れたデータ              259                    259
+    /// 生きているファイル         成功                    成功
+    /// ```
+    ///
+    /// つまり`.withSecurityScope`を付けた解決は、**実体が消えただけでも「壊れたデータ」と同じ259で失敗する**ので、それだけでは
+    /// 区別できない。オプション無しで解き直すと 4 と 259 に分かれる。権限は付かないが、ここで欲しいのは失敗の理由だけなので構わない。
+    /// 解き直して**成功した**場合は「データは生きている(場所は分かる)が、スコープ付きでは開けなかった」状態。実体の有無は言えないので、
+    /// 消せない側(false)に倒す。繋がっていないボリュームでは、実体が無いときと同じ `NSFileNoSuchFileError`(4)になる(実測 2026-09-24)
+    /// ―― 判定の 2 でボリュームを別に確かめるので「無い」にはならない。
+    private static func saysNoSuchFile(_ bookmark: Data, scopedError: NSError) -> Bool {
+        guard scopedError.domain == NSCocoaErrorDomain else { return false }
+        if scopedError.code == NSFileNoSuchFileError { return true }
+        guard scopedError.code == NSFileReadCorruptFileError else { return false }
+        do {
+            var isStale = false
+            // ここも繋ぎに行かない(BookmarkResolution のコメント)。
+            _ = try URL(
+                resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil,  // qoo-allow: COD-111 失敗の理由だけを知るためにオプション無しで解き直す(権限は使わない。下のコメント)
+                bookmarkDataIsStale: &isStale
+            )
+            return false
+        } catch let error as NSError {
+            return error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError
+        }
+    }
+}

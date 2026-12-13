@@ -46,15 +46,33 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// 3. どちらでもない場合、存在確認が成功すれば存在する(見えている以上は確実)。
     ///    失敗した場合は「無い」のか「アクセス権が無くて見えない」のか区別できないため、
     ///    `.unknown` として扱う(誤って「消えた」と表示して削除を促さないため)。
+    ///
+    /// 場所の割り出しは窓口 C(`ItemStatus.judge`)。ここはその答えを上の順序の扱いへ写すだけ(ゴミ箱の中まで追った本も、以前どおり
+    /// 「ある」に数える)。
     func evaluate() -> Result {
-        for data in bookmarkCandidates {
-            guard let url = BookmarkResolution.resolve(data) else { continue }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            return FileManager.default.fileExists(atPath: url.path) ? .exists : .missing
+        switch status() {
+        case .present, .inTrash, .undetermined(_?): return .exists
+        // ブックマークが無いと言った(指す先が無い・ブックマーク自体がそう答えた)。
+        case .absent where hasBookmark: return .missing
+        // 記録したパスだけで見たときは、見えないのが「無い」からか「アクセス権が無い」からかは、許可済みのフォルダの中でしか区別
+        // できない(以前どおり)。
+        case .absent, .noPermission, .undetermined(nil): return isPathCovered && !isOnAnUnmountedVolume ? .missing : .unknown
+        case .volumeNotConnected, .notResponding: return .unknown
         }
-        if FileManager.default.fileExists(atPath: bookID) { return .exists }
-        return isPathCovered && !isOnAnUnmountedVolume ? .missing : .unknown
+    }
+
+    /// 窓口 C の判定(**ブロッキングする**)。手がかりは記録のブックマーク 1 つと、記録したパス。
+    private func status() -> ItemStatus {
+        ItemStatus.judge(.init(recordedPath: bookID, bookmark: bookmarkCandidates.first), volumes: .current())
+    }
+
+    private var hasBookmark: Bool { !bookmarkCandidates.isEmpty }
+
+    /// ブックマークが届いた先(ゴミ箱の外で在る)のスコープを開いたまま `body` を回す。
+    private static func withinScope<T>(of url: URL, _ body: () -> T) -> T {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+        return body()
     }
 
     /// 記録したパスが、いま繋がっていないボリュームの上か。そこでは許可済みのフォルダの中でも「無い」と言えない ――
@@ -78,18 +96,24 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// `evaluateAtRecordedPath` に加えて、ブックマークが別の場所(アプリの外での移動・改名の先)を指し、そこに本があれば
     /// そのパス(`movedTo`)。呼び出し側は保存データをそこへ付け替える(`BookRecordRelocator`)。
     func locateAtRecordedPath() -> (result: Result, movedTo: String?) {
-        for data in bookmarkCandidates {
-            guard let url = BookmarkResolution.resolve(data) else { continue }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+        switch status() {
+        case .present(let url):
+            return Self.withinScope(of: url) {
+                let result = Self.bookResult(at: url.path)
+                guard Self.isSamePlace(recorded: bookID, resolved: url) else {
+                    return (.missing, result == .exists ? url.path : nil)
+                }
+                return (result, nil)
+            }
+        case .inTrash:
             // ゴミ箱へ移った本は「無い」(BookLocationResolver と同じ決まり)。ブックマークはゴミ箱の中まで追うので、ここで
             // 弾かないと保存データがゴミ箱の中のパスへ付け替えられた(2026-09-22 の監査)。
-            if BookLocationResolver.isInTrash(url) { return (.missing, nil) }
-            let result = Self.bookResult(at: url.path)
-            guard Self.isSamePlace(recorded: bookID, resolved: url) else {
-                return (.missing, result == .exists ? url.path : nil)
-            }
-            return (result, nil)
+            return (.missing, nil)
+        case .absent where hasBookmark:
+            // ブックマークが無いと言った(指す先が無い・ブックマーク自体がそう答えた)。
+            return (.missing, nil)
+        case .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined:
+            break
         }
         let result = Self.bookResult(at: bookID)
         if result != .missing { return (result, nil) }
@@ -103,30 +127,27 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// 確かめ(`bookResult`。フォルダなら中を読み、子フォルダも読む)をしない(2026-09-25 の監査)。`movedTo` はその答えに
     /// 関わらず nil なのに、以前は起動のたびに知っている本の全冊ぶん、フォルダの本の中を読んでいた。
     func movedDestination() -> String? {
-        for data in bookmarkCandidates {
-            guard let url = BookmarkResolution.resolve(data) else { continue }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            // ゴミ箱の中へ移った本は付け替えない(locateAtRecordedPath と同じ)。
-            if BookLocationResolver.isInTrash(url) { return nil }
-            guard !Self.isSamePlace(recorded: bookID, resolved: url) else { return nil }
-            return Self.bookResult(at: url.path) == .exists ? url.path : nil
-        }
-        return nil
+        // ゴミ箱の中へ移った本は付け替えない(locateAtRecordedPath と同じ)。在るかの判定は窓口 C。
+        guard hasBookmark, case .present(let url) = status() else { return nil }
+        guard !Self.isSamePlace(recorded: bookID, resolved: url) else { return nil }
+        return Self.withinScope(of: url) { Self.bookResult(at: url.path) == .exists ? url.path : nil }
     }
 
     /// 記録したパスにあるのが**本ではないフォルダ**(棚・中間のフォルダ・空のフォルダ)だと確かめられたか。起動時の掃除
     /// (`NonBookFolderSweeper`)が、これが true の本の保存データを消す。**確かめられないとき(無い・読めない・ブックマークが
     /// 別の場所を指す)は false** ―― 消すのは、その場所にあって中を読めて、本ではないと分かったフォルダだけ。
     func isNonBookFolderAtRecordedPath() -> Bool {
-        for data in bookmarkCandidates {
-            guard let url = BookmarkResolution.resolve(data) else { continue }
+        switch status() {
+        case .present(let url):
             guard Self.isSamePlace(recorded: bookID, resolved: url) else { return false }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            return Self.isNonBookFolder(at: url.path)
+            return Self.withinScope(of: url) { Self.isNonBookFolder(at: url.path) }
+        case .undetermined(_?):
+            // ブックマークは使えない(または指す先が無い)が、記録したパスに何かある。以前は使えないブックマークを飛ばして記録したパスを
+            // 読んでいた。
+            return Self.isNonBookFolder(at: bookID)
+        case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined(nil):
+            return false
         }
-        return Self.isNonBookFolder(at: bookID)
     }
 
     /// `path` が**本ではないと確かめられた**フォルダか(起動時の掃除が保存データ一式を消す根拠。`isNonBookFolderAtRecordedPath`)。

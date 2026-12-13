@@ -183,15 +183,8 @@ final class LayoutStore: ObservableObject {
     nonisolated static func resolvedURL(
         bookmarkData: Data?, bookID: String, purpose: BookmarkResolution.Purpose = .background
     ) -> URL? {
-        if let bookmarkData {
-            if let url = BookmarkResolution.resolve(bookmarkData, purpose: purpose),
-               FileManager.default.fileExists(atPath: url.path) {
-                return url
-            }
-        }
-        let fallbackURL = URL(fileURLWithPath: bookID)
-        guard FileManager.default.fileExists(atPath: fallbackURL.path) else { return nil }
-        return fallbackURL
+        // 場所の割り出しは窓口 C(`BookURLResolver` と同じ写し方)。
+        BookURLResolver.resolvedURL(.init(bookID: bookID, bookmark: bookmarkData), purpose: purpose)
     }
 
     /// ユーザー要望: レイアウト設定が付いている本が、同一ボリューム内で移動・リネームされた
@@ -966,8 +959,11 @@ final class LayoutStore: ObservableObject {
     func resolvedExternalCoverURL(forBookID bookID: String) async -> URL? {
         guard let data = bookLayoutSettings(forBookID: bookID)?.externalCoverBookmarkData else { return nil }
         return await FileIO.perform(qos: .utility) {
-            guard let url = BookmarkResolution.resolve(data), FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return url
+            // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中の画像も以前どおり使う)。
+            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()) {
+            case .present(let url), .inTrash(let url): return url
+            default: return nil
+            }
         }
     }
 

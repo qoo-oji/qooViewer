@@ -268,27 +268,17 @@ final class RecentFilesStore: ObservableObject {
     /// `resolveForOpening(_:)` の確かめだけ(行は取り除かない)。取り除くのは、待った後で開くと決まってから(`removeIfGone`)
     /// ―― 待つ間に別の本を頼んだので結果を捨てるときに、行だけが知らせなしで消えないように(2026-10-04 のレビューの R8a-3)。
     private func probeForOpening(_ entry: Entry) async -> Result<URL, OpenFailure> {
+        // 繋がっていないボリュームは、マウントの一覧だけで分かるので I/O の前に答える(期限を待たせない)。
         if MountTable.current().isOnAnUnmountedVolume(URL(fileURLWithPath: entry.path, isDirectory: false)) {
             return .failure(.volumeNotConnected)
         }
         let bookmark = entry.bookmark
         let recordedPath = entry.path
-        let probe: OpeningProbe
         do {
-            probe = try await FileIO.withDeadline(CollectionItemOpenProbe.limit) {
+            return try await FileIO.withDeadline(CollectionItemOpenProbe.limit) {
                 await FileIO.perform { Self.probeForOpening(bookmark, recordedPath: recordedPath) }
             }
         } catch {
-            return .failure(.timedOut)
-        }
-        switch probe {
-        case .found(let url):
-            return .success(url)
-        case .inTrash:
-            return .failure(.inTrash)
-        case .missing:
-            return .failure(.missing)
-        case .unreachable:
             return .failure(.timedOut)
         }
     }
@@ -298,43 +288,21 @@ final class RecentFilesStore: ObservableObject {
         if case .failure(let failure) = result, failure.removesEntry { remove(entry) }
     }
 
-    /// `probeForOpening` の答え。
-    private enum OpeningProbe: Sendable {
-        case found(URL)
-        case inTrash
-        /// 解決できない・実体が無い(OS が「無い」と答えた)。
-        case missing
-        /// 応答しない・読めない(無いとは言い切れない)。
-        case unreachable
-    }
-
-    /// **ブロッキングする**(ブックマークの解決とボリュームへの問い合わせ)。FileIO の上で呼ぶ。
-    nonisolated private static func probeForOpening(_ bookmark: Data, recordedPath: String) -> OpeningProbe {
-        // 「無い」と言うのは、OS がその名前のものは無いと答えたとき(ENOENT / ENOTDIR)と、繋がっていないボリュームのときだけ
-        // (`LastBookPresence`)。以前は解決の失敗も `fileExists` の false も理由を見ずに「無い」とし、マウントが残ったまま
-        // 応答しない共有の本は約 30 秒後に「見つかりません」になって**履歴の行が消えた**(2026-10-06 の応答性の点検 R2-3)。
-        // 応答しない・読めないは「応答しません」(行を残す)。
-        guard let url = resolvedURL(from: bookmark) else {
-            return respondsAsMissing(URL(filePath: recordedPath)) ? .missing : .unreachable
-        }
-        if BookLocationResolver.isInTrash(url) { return .inTrash }
-        guard fileExists(at: url) else {
-            return respondsAsMissing(url) ? .missing : .unreachable
-        }
-        return .found(url)
-    }
-
-    /// 見つからなかった場所を stat し直して、「無い」と言ってよいか。**応答しない・読めない(ETIMEDOUT・EIO など)だけを「応答しません」に
-    /// する** ―― 無い(ENOENT / ENOTDIR)はもちろん、許可が無い(EPERM / EACCES。サンドボックスはスコープの無いパスの stat を断ることが
-    /// ある)も以前どおり「無い」(行を取り除く。コードレビュー ―― 許可の無さを「応答しません」にすると、消した本の行がいつまでも残る)。
-    nonisolated private static func respondsAsMissing(_ url: URL) -> Bool {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        var info = stat()
-        if stat(url.path, &info) == 0 { return true }
-        switch errno {
-        case ENOENT, ENOTDIR, EPERM, EACCES: return true
-        default: return false
+    /// 開く前の確かめの本体(窓口 C の `ItemStatus.judge`。**ブロッキングする**ので FileIO の上で)を、履歴の扱いへ写す。
+    ///
+    /// 「無い」(行を取り除く)と言うのは、OS がその名前のものは無いと答えたとき・許可が無くて見えないとき・ブックマークが使えないとき
+    /// (以前どおり)。応答しない・読めない(ETIMEDOUT・EIO など)だけは「応答しません」で行を残す ―― 以前は解決の失敗も `fileExists` の
+    /// false も理由を見ずに「無い」とし、マウントが残ったまま応答しない共有の本は約 30 秒後に「見つかりません」になって**履歴の行が
+    /// 消えた**(2026-10-06 の応答性の点検 R2-3)。許可の無さを「応答しません」にすると、消した本の行がいつまでも残る(コードレビュー)。
+    nonisolated private static func probeForOpening(_ bookmark: Data, recordedPath: String) -> Result<URL, OpenFailure> {
+        let status = ItemStatus.judge(.init(recordedPath: recordedPath.isEmpty ? nil : recordedPath, bookmark: bookmark),
+                                      volumes: .current())
+        switch status {
+        case .present(let url): return .success(url)
+        case .inTrash: return .failure(.inTrash)
+        case .volumeNotConnected: return .failure(.volumeNotConnected)
+        case .absent, .noPermission, .undetermined: return .failure(.missing)
+        case .notResponding: return .failure(.timedOut)
         }
     }
 
@@ -457,20 +425,6 @@ final class RecentFilesStore: ObservableObject {
             }
         }
         return task
-    }
-
-    /// セキュリティスコープを開いたうえで実体の有無を確認する。
-    /// 呼び出し側(resolveForOpening経由で本を開く側)が改めてstartAccessingSecurityScopedResource()を
-    /// 呼ぶが、start/stopは呼び出し回数で釣り合っていればよいため、ここで一時的に開いて閉じても
-    /// 問題ない(revalidate(_:)の中で行っているのと同じこと)。
-    nonisolated private static func fileExists(at url: URL) -> Bool {
-        let didStartAccessing = url.startAccessingSecurityScopedResource()
-        defer {
-            if didStartAccessing {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
-        return FileManager.default.fileExists(atPath: url.path)
     }
 
     /// 履歴をすべて消去する(ユーザー要望)。
@@ -736,13 +690,21 @@ final class RecentFilesStore: ObservableObject {
     /// 判定は MountTable だけで、パスには触らない)。ゴミ箱の中まで追ったものは落とす(BookLocationResolver.isInTrash)。
     private nonisolated static func revalidate(_ stored: [StoredEntry]) -> [StoredEntry] {
         var result: [StoredEntry] = []
-        let mounts = MountTable.current()
+        let volumes = ItemStatus.Volumes.current()
         for item in stored {
-            if !item.path.isEmpty, mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: item.path, isDirectory: false)) {
+            if !item.path.isEmpty, volumes.mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: item.path, isDirectory: false)) {
                 result.append(item)
                 continue
             }
-            guard let url = resolvedURL(from: item.bookmark), !BookLocationResolver.isInTrash(url) else { continue }
+            // 場所の割り出しは窓口 C(`ItemStatus.judge`)。残すのは在るもの(ゴミ箱の外)と繋がっていないボリュームのものだけ ―― 解決できない・
+            // 応答しない・ゴミ箱の中は以前どおり落とす。
+            let status = ItemStatus.judge(
+                .init(recordedPath: item.path.isEmpty ? nil : item.path, bookmark: item.bookmark), volumes: volumes)
+            if status == .volumeNotConnected {
+                result.append(item)
+                continue
+            }
+            guard let url = status.presentURL else { continue }
             let didStartAccessing = url.startAccessingSecurityScopedResource()
             defer {
                 if didStartAccessing {
@@ -762,12 +724,6 @@ final class RecentFilesStore: ObservableObject {
             )
         }
         return result
-    }
-
-    private nonisolated static func resolvedURL(from data: Data) -> URL? {
-        // 裏の確かめ(revalidate)も開く直前(resolveForOpening)も、繋がっていないボリュームは先に弾いてあるので繋ぎに行かない
-        // (BookmarkResolution)。
-        BookmarkResolution.resolve(data)
     }
 }
 

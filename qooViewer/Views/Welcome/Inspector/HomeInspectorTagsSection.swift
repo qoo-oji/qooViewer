@@ -285,9 +285,10 @@ final class HomeInspectorTagsModel: ObservableObject {
 
     /// ブックマークのスコープを開けている間に読み書きする(解けなければ記録したパスのまま。裏の解決なので繋がっていない共有へ繋ぎに行かない)。
     nonisolated private static func withAccess<T>(_ target: HomeInspectorTagTarget, _ body: (URL) throws -> T) rethrows -> T {
+        // 場所の割り出しは窓口 C(`ItemStatus.judge`)。
         guard let bookmark = target.bookmark,
-              let resolved = BookmarkResolution.resolve(bookmark, purpose: .background),
-              !BookLocationResolver.isInTrash(resolved) else {
+              let resolved = ItemStatus.judge(.init(recordedPath: nil, bookmark: bookmark), volumes: .current()).presentURL
+        else {
             return try body(target.url)
         }
         let scoped = resolved.startAccessingSecurityScopedResource()

@@ -320,13 +320,11 @@ struct HomeInspectorBookView: View {
 
     /// **ブロッキングする**(FileIO の上で)。
     nonisolated private static func readSmartBook(_ url: URL, mounts: MountTable) -> SmartBookReading {
-        if mounts.isOnAnUnmountedVolume(url) { return .absent }
-        var info = stat()
-        guard stat(url.path, &info) == 0 else {
-            switch errno {
-            case ENOENT, ENOTDIR: return .absent
-            default: return .unknown
-            }
+        // 在るかは窓口 C(`ItemStatus.judgePath`)。
+        switch ItemStatus.judgePath(url, mounts: mounts) {
+        case .present: break
+        case .absent, .volumeNotConnected: return .absent
+        case .inTrash, .notResponding, .noPermission, .undetermined: return .unknown
         }
         var kindCache: [String: String] = [:]
         return .present(FileBrowserListing.makeEntry(url, kindCache: &kindCache))
@@ -341,14 +339,15 @@ struct HomeInspectorBookView: View {
     /// **ブロッキングする**(FileIO の上で)。
     nonisolated private static func readCollectionItem(bookmark: Data, recordedPath: String) -> CollectionItemReading {
         var reading = CollectionItemReading()
-        var url = URL(fileURLWithPath: recordedPath)
-        var scoped: URL?
-        if let resolved = BookmarkResolution.resolve(bookmark, purpose: .background), !BookLocationResolver.isInTrash(resolved) {
-            url = resolved
-            if resolved.startAccessingSecurityScopedResource() { scoped = resolved }
+        // 場所は窓口 C(`ItemStatus.judge`)。ブックマークで届かなければ、記録したパスに在るもの(以前どおり)。
+        let url: URL
+        switch ItemStatus.judge(.init(recordedPath: recordedPath, bookmark: bookmark), volumes: .current()) {
+        case .present(let found): url = found
+        case .undetermined(let atRecordedPath?): url = atRecordedPath
+        case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined(nil): return reading
         }
+        let scoped = url.startAccessingSecurityScopedResource() ? url : nil
         defer { scoped?.stopAccessingSecurityScopedResource() }
-        guard FileManager.default.fileExists(atPath: url.path) else { return reading }
         reading.resolvedURL = url
         var kindCache: [String: String] = [:]
         let entry = FileBrowserListing.makeEntry(url, kindCache: &kindCache)

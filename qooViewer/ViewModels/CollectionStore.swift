@@ -1585,12 +1585,9 @@ final class CollectionStore: ObservableObject {
     nonisolated static func existingURL(
         fromBookmark data: Data, purpose: BookmarkResolution.Purpose = .background
     ) -> URL? {
-        // ゴミ箱の中まで追ったものは開かない(一覧で「見つからない」と出している本。BookLocationResolver.resolve のコメント)。
-        guard let url = BookmarkResolution.resolve(data, purpose: purpose), !BookLocationResolver.isInTrash(url) else { return nil }
-        let didStartAccessing = url.startAccessingSecurityScopedResource()
-        defer { if didStartAccessing { url.stopAccessingSecurityScopedResource() } }
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
+        // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中まで追ったものは開かない(一覧で「見つからない」と出している本。
+        // BookLocationResolver.resolve のコメント)。
+        ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), purpose: purpose).presentURL
     }
 
     /// キャッシュ済みの存在確認結果。**ファイルアクセスを一切行わない**ので、一覧の描画から
@@ -1679,18 +1676,19 @@ final class CollectionStore: ObservableObject {
             let outcome = await FileIO.perform(qos: .utility) { () -> Outcome? in
                 // マウント中のボリュームは1回だけ数えて使い回す(本ごとに数え直すと、
                 // 数百冊の棚でマウント一覧の問い合わせがそのぶん繰り返される)。
-                let mountedVolumeUUIDs = BookLocationResolver.mountedVolumeUUIDs()
+                let volumes = ItemStatus.Volumes.current()
+                let mountedVolumeUUIDs = volumes.mountedVolumeUUIDs
                 var result: [UUID: BookLocation] = [:]
                 var dates: [UUID: BookFileDates] = [:]
                 var inTrash: Set<UUID> = []
                 for probe in probes {
                     // 取り消し = ライブラリ機能を OFF にした(setLibraryFeatureEnabled)。残りは確かめない。
                     guard !Cancellation.isRequestedInCurrentScope else { return nil }
-                    let location = BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mountedVolumeUUIDs)
+                    let status = BookLocationResolver.status(of: probe, volumes: volumes)
+                    let location = BookLocationResolver.location(for: status)
                     result[probe.itemID] = location
-                    // 見つからない本のうち、ゴミ箱の中にあるもの(戻せるので、同期でも尋ねない。BookLocationResolver.isInTrash)。
-                    if location == .missing, syncedItemIDs.contains(probe.itemID),
-                       let url = BookmarkResolution.resolve(probe.bookmark), BookLocationResolver.isInTrash(url) {
+                    // 見つからない本のうち、ゴミ箱の中にあるもの(戻せるので、同期でも尋ねない)。以前はブックマークをもう一度解いていた。
+                    if case .inTrash = status, syncedItemIDs.contains(probe.itemID) {
                         inTrash.insert(probe.itemID)
                     }
                     // 実体に届いた本だけ、ついでに作成日・変更日を読む(fileDatesByItemIDのコメント)。
@@ -1860,13 +1858,12 @@ final class CollectionStore: ObservableObject {
         guard probe.isAccessible else { return .unknown }
         // 3. 在る。
         if isPresent() { return .present }
-        // 4・5. 動いた(ゴミ箱の外)・ゴミ箱の中: ブックマークが解ける。どちらも何もしない。ブックマークが無ければ見分けられない。
-        guard let bookmark = probe.bookmark, BookmarkResolution.resolve(bookmark) == nil else { return .unknown }
-        // 6. 削除された: 本と同じ判定で「見つからない」。
-        let location = BookLocationResolver.resolve(
-            .init(itemID: UUID(), bookmark: bookmark, recordedPath: probe.path, volumeUUID: nil),
-            mountedVolumeUUIDs: mountedVolumeUUIDs)
-        return location == .missing ? .missing : .unknown
+        // 4・5. 動いた(ゴミ箱の外)・ゴミ箱の中: ブックマークが届く。どちらも何もしない。ブックマークが無ければ見分けられない。
+        // 6. 削除された: ブックマークが「無い」と言う。場所の割り出しは窓口 C(`ItemStatus.judge`)。
+        guard let bookmark = probe.bookmark else { return .unknown }
+        let status = ItemStatus.judge(.init(recordedPath: probe.path, bookmark: bookmark),
+                                      volumes: .init(mounts: mounts, mountedVolumeUUIDs: mountedVolumeUUIDs))
+        return status == .absent ? .missing : .unknown
     }
 
     /// 在るのを初めて見た同期フォルダのボリュームを記録する(BookCollection.autoFolderVolume)。画面に出る値ではないので、

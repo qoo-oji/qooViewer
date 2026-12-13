@@ -36,14 +36,15 @@ nonisolated enum AutoRenameTargetProbe {
             return .volumeNotConnected
         }
         guard input.hasAccess else { return .noAccess }
-        var info = stat()
-        guard lstat(input.path, &info) == 0 else {
-            switch errno {
-            case ENOENT, ENOTDIR: return .missing
-            default: return .noAccess
-            }
+        // 在るかは窓口 C(`ItemStatus.judgePath`。リンクそのものを見る ―― 以前の lstat)。
+        switch ItemStatus.judgePath(url, mounts: mounts, followsLink: false) {
+        case .present: break
+        case .absent: return .missing
+        case .volumeNotConnected: return .volumeNotConnected
+        case .inTrash, .notResponding, .noPermission, .undetermined: return .noAccess
         }
-        guard info.st_mode & S_IFMT == S_IFDIR else { return .missing }
+        var info = stat()
+        guard lstat(input.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return .missing }
         guard access(input.path, R_OK | W_OK | X_OK) == 0 else { return .noAccess }
         return .available
     }

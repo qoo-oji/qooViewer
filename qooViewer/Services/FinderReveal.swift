@@ -42,7 +42,7 @@ nonisolated enum FinderReveal {
             let found = await FileIO.perform { () -> Bool? in
                 // スコープ付きで解決されたURLなら、ここで開いてから確認する必要がある。
                 // スコープの付いていないURLではfalseが返るだけで無害(start/stopは回数さえ
-                // 釣り合っていればよい。RecentFilesStore.fileExists(at:)と同じ考え方)。
+                // 釣り合っていればよい。ItemStatus.judge と同じ考え方)。
                 let didStartAccessing = url.startAccessingSecurityScopedResource()
                 defer {
                     if didStartAccessing {

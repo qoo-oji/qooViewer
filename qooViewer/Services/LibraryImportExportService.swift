@@ -250,11 +250,16 @@ enum LibraryImportExportService {
     ///
     /// - Parameter identifies: 見つけた場所の識別子も求めるか(スコープを開いている間に求める)。
     nonisolated static func locate(_ hints: BookLocatorHints, identifies: Bool) -> LocatedBook? {
+        let volumes = ItemStatus.Volumes.current()
         for data in hints.bookmarks {
-            guard let url = BookmarkResolution.resolve(data) else { continue }
+            // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中まで追った本も以前どおり使う)。
+            let url: URL
+            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes) {
+            case .present(let found), .inTrash(let found): url = found
+            default: continue
+            }
             let didAccess = url.startAccessingSecurityScopedResource()
             defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
             return LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url) : nil)
         }
         guard hints.fallsBackToRecordedPath else { return nil }
@@ -1021,14 +1026,18 @@ enum LibraryImportExportService {
         for hints: [BookLocatorHints]
     ) async -> [CollectionStore.PendingItem?] {
         await FileIO.perform(qos: .utility) {
-            hints.map { hint in
+            let volumes = ItemStatus.Volumes.current()
+            return hints.map { hint in
                 for data in hint.bookmarks {
-                    guard let url = BookmarkResolution.resolve(data) else { continue }
+                    // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中まで追った本も以前どおり使う)。
+                    let url: URL
+                    switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes) {
+                    case .present(let found), .inTrash(let found): url = found
+                    default: continue
+                    }
                     let didAccess = url.startAccessingSecurityScopedResource()
                     defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-                    guard FileManager.default.fileExists(atPath: url.path),
-                          let item = CollectionStore.makePendingItem(for: url)
-                    else { continue }
+                    guard let item = CollectionStore.makePendingItem(for: url) else { continue }
                     return item
                 }
                 let fallback = URL(fileURLWithPath: hint.bookID)
