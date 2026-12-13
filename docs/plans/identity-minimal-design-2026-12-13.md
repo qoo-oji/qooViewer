@@ -285,6 +285,35 @@ push する HEAD: `c99af449`(上の DirectoryProbe の修正。差分を読ん�
 ファイル・所有者・宣言・関数を足した。関数の判定は私が付けた。規則: 鍵の作り方を `PlaceKey` へ渡した関数は「揃える」を外して「比べる」
 (または鍵を返すなら「鍵にする」)、揃えた綴りを記録・返す関数(自動リネームの対象・`spelling`・`respell`)は「揃える」のまま。
 
+push する HEAD: `e04230df`(台帳の表の更新。差分を読んだ)。
+
+## 引き継ぎ(2026-12-13 夜、段 A の終わり)―― `file-identity-handoff-2026-12-09.md` §0 より新しい
+
+次にこの作業を続ける人(Claude を含む)向け。§0 の文書は段 A の合意の範囲の外なので書き換えていない。今の状態の正典はここ。
+
+**今の状態**
+- 段 A は `file-identity-library` の上で仕上がった。コミットは `31b9afcf`(本体)→ `f043649f`(`.`・`..` の守り)→ `c99af449`(`DirectoryProbe` の両側を鍵に)→ `e04230df`(台帳の表)。
+- CI の実行 49080272653(`e04230df`)は Debug・Release・macOS 27 のすべてが成功し、台帳の差は 0。手元の全テスト 2365 件も通った。main へはまだ入れていない(PR は未作成)。
+- CI の注記に出る ✗ 2 件(CoreData の `Persistent History (1) has to be truncated`)は、段 A の前の実行(49065044122)にも出ていたログの行で、テストの失敗ではない。出どころのテストは未確認で、段 A の範囲外。
+
+**次の手**
+1. 段 A を main へ入れるか(PR)を依頼者に尋ねる。main には仕上がった段だけ。
+2. 次の段の計画を書いて合意を取る。候補は §3 の順で、まず §4.6 で回した A-2 の組を C-3 と一緒にするか、段 B を先にするか。
+   - A-2 / C-3: `MountTable.normalized` だけで比べる所(30 ファイル・90 か所)、`FileSystemChange` の照合と `relocatedPath`、`FileCutClipboard.spellings`、
+     `FileBrowserTreePath`・`isHomeTreeRoot`・`MangaBook.isTemporaryCopy`・`TemporaryCopyRegistry.key`。
+   - B: `FileBrowserTreeWatchPlan.RootSpellings`・`SmartLibraryScanner.pathRespeller`・`checkNotInsideSource`・`AutoFolder.canonical`(リンクを解く所。`PlaceKey.respell` は用意済み)。
+3. 計画を書くときは「## 合意する段」の範囲に、触るアプリのファイル・この種の文書・**`scripts/ledger/tables/*`**・引き継ぎの文書を最初から入れる
+   (段 A では後から足して、合意を 3 回取り直した)。
+
+**段 A で分かったこと(次の段でも同じ穴に落ちないように)**
+- **比べる両側を同じ鍵にする。** 片側だけ `PlaceKey` にして、もう一方を素の文字列のまま比べると、手元(サンドボックスのコンテナの中で `/private` が現れない)では通り、
+  CI(一時フォルダが `/private/var/…`)で落ちる。置き換えるときは比べる相手の出どころまで辿る。
+- 文字列の鍵が `.`・`..` を畳むので、鍵と元の書き方の成分の数を合わせて使う所(`isSameItemOrInside`)はずれる。そうした所は畳む前の形を見る。
+- このブランチは push で CI が動かない(`build.yml` の push は main だけ)。`gh workflow run build.yml --ref file-identity-library` で起動する。
+- 台帳の表は CI の資料(artifact「resource-ledger」)から作る。`PlaceKey` の宣言を表に足すと、それを呼ぶ関数の鍵(値の区分・操作)が変わってもう一度差が出るので、
+  `build-ledger.sh` は差 0 まで繰り返す。関数の判定の規則: 比べ方を `PlaceKey` に任せた関数は「比べる」(鍵を返すなら「鍵にする」)、揃えた綴りを記録・返す関数は「揃える」。
+- scratchpad へ Bash で書くときは絶対パスを直に書く(`$S/…` のように変数で書くと、関門が書き先を範囲の外と読んで止める)。
+
 ## 付録: 素材を直に使う 131 関数と引き取り先(台帳 `fa95d315` から)
 
 | # | 窓口 | 所 | 関数 | 素材 |
