@@ -162,7 +162,7 @@ final class AppStores: ObservableObject {
         // 「宣言時デフォルト値(宣言順)→ init()内のSwiftData系4つ」の順をそのまま保つ。
         preferences = AppPreferences(defaults: defaults)
         keyBindingStore = KeyBindingStore(defaults: defaults)
-        recentFiles = RecentFilesStore(defaults: defaults)
+        recentFiles = RecentFilesStore(defaults: defaults, records: ItemRecords(modelContext: dependencies.modelContext))
         folderAccess = FolderAccessStore(defaults: defaults)
         resourceSampler = ProcessResourceSampler()
         // Debug・テストの中・約束を満たさない Info.plist では Sparkle を起動しない(AppUpdater / UpdaterConfiguration)。
@@ -569,6 +569,14 @@ final class AppStores: ObservableObject {
     func prepareItemRecords() {
         let records = metadataStore.records
         records.migrateIfNeeded()
+        // 履歴のブックマークを記録へ(本の表からの移行の後に。RecentFilesStore.adoptLegacyBookmarks)。
+        recentFiles.adoptLegacyBookmarks()
+        records.keep(recentFiles.recordedPaths, owner: .history)
+        records.keep(Set([LastActiveBookStore.recordedPath(defaults: dependencies.defaults)].compactMap { $0 }), owner: .lastBook)
+        // 書き出しの固定の保存先のブックマークを記録へ、パネルの場所だけの記憶からは読む所の無かったブックマークを消す(LastUsedFolderMemory)。
+        for memory in [LastUsedFolderMemory.libraryIO, .epubExport, .pdfExport, .cbzExport] { memory.adoptLegacyBookmark(into: nil) }
+        for format in BookExportFormat.allCases { format.fixedFolder.adoptLegacyBookmark(into: records) }
+        records.keep(Set(BookExportFormat.allCases.compactMap { $0.fixedFolder.lastFolderPath() }), owner: .exportFolder)
         records.keep(layoutStore.knownBookIDs, owner: .layout)
         records.keep(bookmarkStore.knownBookIDs, owner: .bookmark)
         records.keep(metadataStore.knownBookIDs, owner: .metadata)
@@ -608,6 +616,8 @@ final class AppStores: ObservableObject {
         guard !fresh.isEmpty else { return .init() }
         let change = FileSystemChange.foundOutsideTheApp(fresh)
         metadataCorpusStore.relocate(using: change)
+        recentFiles.relocate(using: change)
+        LastActiveBookStore.relocate(using: change, defaults: dependencies.defaults)
         return .init(accepted: Set(fresh.map(\.from.path)), done: bookRecordRelocator.apply(change))
     }
 
@@ -698,6 +708,9 @@ final class AppStores: ObservableObject {
         // 控えは設定より先に(今の設定 ―― 古いパス ―― から引く。FolderSettingBookmarks.relocate)。
         folderSettingBookmarks?.relocate(using: change)
         favoriteLocations.relocate(using: change)
+        // 履歴の行のパスも(記録の付け替えと同じ知らせで。RecentFilesStore.relocate)。
+        recentFiles.relocate(using: change)
+        LastActiveBookStore.relocate(using: change, defaults: dependencies.defaults)
         smartLibraryStore.relocate(using: change)
         secretFolderStore.relocate(using: change)
         autoRenameStore.relocateExcludedPaths(using: change)

@@ -454,7 +454,8 @@ final class DebugControlPort {
             guard let raw = arguments["format"] as? String, let format = BookExportFormat(rawValue: raw),
                   let path = arguments["path"] as? String
             else { throw Failure("rememberExportFolder needs format and path") }
-            await format.fixedFolder.remember(URL(filePath: path, directoryHint: .isDirectory))
+            await format.fixedFolder.remember(
+                URL(filePath: path, directoryHint: .isDirectory), records: stores.metadataStore.records)
             return ["path": format.fixedFolder.lastFolderPath() ?? ""]
         case "makeGrantBookmark":
             // フォルダの許可のブックマーク(セキュリティスコープ付き)をアプリ自身に作らせ、base64 で返す(実機で「許可が 1 つだけ」の状態を

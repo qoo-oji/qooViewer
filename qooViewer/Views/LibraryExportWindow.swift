@@ -223,7 +223,7 @@ struct LibraryExportWindow: View {
         }
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
-            Task { await LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent()) }
+            LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())
 
             isExporting = true
             resultMessage = nil

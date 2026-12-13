@@ -1,7 +1,11 @@
 import Foundation
 
-/// フォルダ選択パネル(NSOpenPanel、canChooseDirectories = true)が最後に開いたフォルダを、
-/// セキュリティスコープ付きブックマークとしてUserDefaultsへ記憶する小さな仕組み。
+/// フォルダ選択パネル(NSOpenPanel、canChooseDirectories = true)が最後に開いたフォルダを、UserDefaultsへ記憶する小さな仕組み。
+///
+/// **記憶するのはパス**(パネルの最初の場所にしか使わない ―― パネルは別のプロセスで動くので権限は要らない)。権限の要る使い方をする
+/// 固定の保存先(`fixedExportFolder`)だけがセキュリティスコープ付きブックマークを持ち、その置き場所は項目の記録(窓口 C の
+/// `ItemRecords`、札 `.exportFolder`)(2026-12-13。以前はどの用途もブックマークを UserDefaults に書いていたが、読むのは固定の保存先
+/// だけだった ―― 同じフォルダの手がかりを機能ごとに持たない。docs/plans/identity-complete-plan-2026-12-13.md)。
 ///
 /// AppPreferencesは既存のUserDefaultsキー(単純なBool/Double/enum rawValueのみ)のパターンに
 /// 合わせているため、ブックマーク(Data)を保存するこの用途はあえて専用の仕組みとして分離して
@@ -12,6 +16,7 @@ import Foundation
 /// PDFExportFolderMemory)。用途ごとにキーを分けたい、という要件はキーを引数に取るだけで
 /// 満たせるため、実装は1つにまとめて、用途ごとの違いはstaticなインスタンスとして表す。
 struct LastUsedFolderMemory {
+    /// 2026-12-13 までブックマークを書いていたキー(ほかのキーの名の元。ブックマークは移行の元として読むだけ ―― `adoptLegacyBookmark`)。
     private let defaultsKey: String
     /// 保存先。**テストのための口**で、既定はこれまでどおり`.standard`(AppPreferences.
     /// init(defaults:)・KeyBindingStore.init(defaults:)と同じ作法)。テストは実物のアプリと
@@ -37,8 +42,10 @@ struct LastUsedFolderMemory {
     ///
     /// 期限は `resolveLimit`(過ぎたら nil ―― 呼び出し側はパネルへ落とし、その場で選び直せる)。応答しない共有の上の保存先で、
     /// 「書き出す」を押した後に長く待たせない。
-    func lastFolder() async -> URL? {
-        guard let data = defaults.data(forKey: defaultsKey) else { return nil }
+    ///
+    /// - Parameter records: ブックマークの置き場所(`remember(_:panelDirectory:records:)` で覚えたもの)。
+    func lastFolder(records: ItemRecords) async -> URL? {
+        guard let path = lastFolderPath(), let data = await records.anchors(for: path)?.bookmarkData else { return nil }
         return try? await FileIO.withDeadline(Self.resolveLimit) {
             await FileIO.perform { BookmarkResolution.resolve(data) }
         }
@@ -47,8 +54,9 @@ struct LastUsedFolderMemory {
     /// `lastFolder()` の期限。
     static let resolveLimit: Duration = .seconds(5)
 
-    /// 記憶しているフォルダがあるか(解決はしない。ボタンの題など、描くたびに読む所のため)。
-    var hasRememberedFolder: Bool { defaults.data(forKey: defaultsKey) != nil }
+    /// 記憶しているフォルダがあるか(解決はしない。ボタンの題など、描くたびに読む所のため)。固定の保存先のパスは、ブックマークを
+    /// 作れたときだけ書く(`remember(_:panelDirectory:records:)`)ので、パスがあればブックマークもある。
+    var hasRememberedFolder: Bool { lastFolderPath() != nil }
 
     /// パネル(ファイルを選ぶ・保存する)の最初の場所。**解決しない** ―― 記憶したときのパスから作るだけ(パネルは別のプロセスで動くので
     /// 開始位置に権限は要らない。`folderPanelStartDirectory(current:)` と同じ考え方)。後から動かしたフォルダなら、パネルが
@@ -60,13 +68,26 @@ struct LastUsedFolderMemory {
     /// - Parameter panelDirectory: フォルダを選ぶパネルなら、閉じた時点で見ていた場所(`NSOpenPanel.directoryURL`)。
     ///   次に開くときの位置になる(`folderPanelStartDirectory(current:)`)。
     ///
-    /// ブックマークを作るのはメインの外で(2026-10-11 の規約監査。選んだフォルダが応答しない共有の上でもメインを止めない)。
-    func remember(_ folderURL: URL, panelDirectory: URL? = nil) async {
+    /// パネルの最初の場所のためのもので、ブックマークは作らない(固定の保存先は `remember(_:panelDirectory:records:)`)。
+    func remember(_ folderURL: URL, panelDirectory: URL? = nil) {
+        rememberPaths(folderURL, panelDirectory: panelDirectory)
+    }
+
+    /// 固定の保存先を覚える: ブックマークを作り(メインの外で ―― 2026-10-11 の規約監査。選んだフォルダが応答しない共有の上でもメインを
+    /// 止めない)、項目の記録へ置いてからパスを書く。作れなければ何も変えない(以前どおり)。
+    func remember(_ folderURL: URL, panelDirectory: URL? = nil, records: ItemRecords) async {
         guard let data = await FileIO.perform({
             try? folderURL.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         }) else { return }
-        defaults.set(data, forKey: defaultsKey)
-        // 表示用のパスも一緒に控える(lastFolderPath()のコメント参照)。
+        // 選んだばかりのブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
+        records.register(folderURL.path, anchors: BookRowAnchors(bookmarkData: data), owner: .exportFolder)
+        records.save()
+        rememberPaths(folderURL, panelDirectory: panelDirectory)
+    }
+
+    private func rememberPaths(_ folderURL: URL, panelDirectory: URL?) {
+        defaults.removeObject(forKey: defaultsKey)
+        // 表示用のパス(lastFolderPath()のコメント参照)。
         defaults.set(folderURL.path, forKey: pathDefaultsKey)
         // 前の選択のときの場所を、新しい選択と組にして残さない。
         if let panelDirectory {
@@ -116,7 +137,7 @@ struct LastUsedFolderMemory {
     ///
     /// ここで返るのは`remember(_:)`した時点のパスなので、フォルダが後から移動・改名されていると
     /// 実際の場所とずれる。**このパスを使ってフォルダを開いてはいけない**(サンドボックス下では
-    /// アクセス権も無い)。実際に書き出すときは必ず`lastFolder()`でブックマークを解決すること。
+    /// アクセス権も無い)。実際に書き出すときは必ず`lastFolder(records:)`でブックマークを解決すること。
     func lastFolderPath() -> String? {
         defaults.string(forKey: pathDefaultsKey)
     }
@@ -126,6 +147,18 @@ struct LastUsedFolderMemory {
         defaults.removeObject(forKey: defaultsKey)
         defaults.removeObject(forKey: pathDefaultsKey)
         defaults.removeObject(forKey: panelDirectoryDefaultsKey)
+    }
+
+    /// 以前 UserDefaults に書いていたブックマークを片付ける(起動の準備 ―― `AppStores.prepareItemRecords` ―― で、本の表からの移行の後に)。
+    /// `records` を渡す(固定の保存先)なら、記録がまだブックマークを持たないときだけ記録へ移す。渡さない(パネルの場所だけの用途)
+    /// なら、読む所の無かったブックマークを消すだけ。値の写しだけでファイルに触れない。
+    func adoptLegacyBookmark(into records: ItemRecords?) {
+        guard let data = defaults.data(forKey: defaultsKey) else { return }
+        if let records, let path = lastFolderPath(), records.anchorsNow(for: [path])[path]?.bookmarkData == nil {
+            records.register(path, anchors: BookRowAnchors(bookmarkData: data), owner: .exportFolder)
+            records.save()
+        }
+        defaults.removeObject(forKey: defaultsKey)
     }
 
     /// 「初期設定に戻す」がこの記憶ごと消せるように、使っているキーを公開する

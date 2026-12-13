@@ -104,6 +104,9 @@ C-2 の答えの写し方(各機能の今の答えを変えない):
   `keysNow(owner:)` が 1 つあったので消した(`a5a6edb8`)。そのほかの同期の読みは鍵を指定した 1 回の問い合わせで、元の列の読みと同じ回数。
   書き込みは鍵の移動・登録とも 1 回の取り出しと 1 回の保存。新しい振る舞いは「引き継ぎ」のまれな場面 3 つだけで、どれも消さない側。
   全体のテスト 2384 件と `check-all.sh` が通り、警告をエラーにしたビルドも通った。
+- 台帳の更新(`08f3a3cf`、2026-12-13): `a5a6edb8` の CI(run 49092469441)の資料から `build-ledger.sh` で差 0 まで表を直した。
+  アプリのコードは変えていない(`scripts/ledger/tables/*` と、この文書だけ)。判定は前の判定が分かる行はそれに揃え(本体が変わった所は
+  読み直した)、新しい窓口の行は本体を読んで決めた。
 
 ## 未決
 
@@ -140,15 +143,29 @@ C-2 の答えの写し方(各機能の今の答えを変えない):
     (コレクションは以前からこの場面を「見つからない」としていた)。
   - ゴミ箱へ送った本のパスに、後から別のファイルが置かれた場面などは、どの機能も「ゴミ箱の中」側の答えになる。
 
-### 残り(理由つき。続けるかは利用者に尋ねる)
+### C-1 の残り(2026-12-13 夜、台帳の更新の後)
 
-- 履歴(`RecentFilesStore`)・最後の本(`LastActiveBookStore`)・最後のフォルダ(`LastUsedFolderMemory`)のブックマーク: 記録へ移すには
-  保存の形を変える(履歴は行をブックマークで同定し、古い行はパスを持たない。最後の本はブックマークだけでパスを持たない)。判定(C-2)は済み。
+- 履歴(`RecentFilesStore`)・最後の本(`LastActiveBookStore`)・書き出しの固定の保存先(`LastUsedFolderMemory.fixedExportFolder`)の
+  ブックマークを記録へ移した(札 `.history`・`.lastBook`・`.exportFolder`)。UserDefaults にはパスだけ。古い形は起動の準備
+  (`prepareItemRecords`)で本の表の移行の**後**に記録へ移す(先に書くと記録の表が空でなくなり、`migrateIfNeeded` が動かない)。
+  最後の本はパスを持っていなかったので、次に記録するまで古いブックマークを読む。パネルの前回位置だけの記憶(`libraryIO`・各形式の
+  `lastUsedFolder`)のブックマークは読む所が無かったので、作るのをやめ、起動時に消す。
+- 記録の鍵はパスなので、記録が付け替わる移動(アプリの中の移動・`FoundMoves`)に、履歴の行と最後の本のパスも同じ知らせで付いていく
+  (`relocate(using:)`。以前はブックマークだけで追えた。見える結果は同じ)。固定の保存先は付いていかない(記録が付け替わるのは本と
+  フォルダの設定に重なるときだけ。そのときは書き出しでパネルが出て選び直せる)。
+- 変えた決まり(利用者へ報告): 履歴は古いバージョンへ戻したときのために旧形式のブックマークを書き続けていたが、やめた(古いバージョンは
+  記録の表を知らず SwiftData が落とすので、本の保存データのブックマークもその時点で失われる。CLAUDE.md の「古いビルドを実データで
+  動かさない」)。履歴の削除の照合はパスだけになった(一覧はパスで重複を除いているので消える行は変わらない)。
+- 履歴・最後の本の記録は、ほかの札と同じく次の起動の `keep` まで残る(取り消しが当てにできるように)。
+
+### 残り(理由つき)
+
 - `BookCollection.autoFolderVolume`・`AutoRenameTarget` のボリューム: `MountTable.volumeIdentifier`(SMB はマウント元のハッシュ)で、
   記録の `volumeUUID`(ローカルの UUID だけ)と意味が違う。1 対 1 に写せないので、記録へ移すなら識別子の決め方から決め直す。
-- `externalCoverBookmarkData`: 本ではなく外部のカバー画像のブックマークで、行はその画像のパスを持たない。
+- `externalCoverBookmarkData`: 本ではなく外部のカバー画像のブックマークで、行はその画像のパスを持たない。記録へ移すには行に画像の
+  パスを足し(モデルの変更・世代 9)、古い行はブックマークを解いてパスを得る(起動時の I/O)ことになる。
 - `ItemRecords.status(of:)` の口は足していない: 各機能は記録の `anchors` から材料を作って `ItemStatus.judge` を呼ぶ(期限・まとめ方が機能ごとに違うため)。
-- 台帳(`scripts/ledger/tables/*`)の更新: CI の `resource-ledger` の資料から作る決まりなので、ブランチを push して CI を回してから。
+- 台帳: `08f3a3cf` で `a5a6edb8` まで差 0。C-1 の残りの分は、次に push した CI の資料から足す。
 - R8 の数: 機能から見える口は `ItemRecords` 14(書く 7 ― `register` の 2 形・`backfill`・`rekey`・`keep`・`save`・`migrateIfNeeded` ―・async の読み 4・つなぎの同期の読み 3)、`ItemStatus` 3、`FoundMoves` 1。消したもの:
   各ストアの `backfillFileNodeIdentifier`・`bookmarkDataCandidates`・`fileNodeIndex`(各 4)、`CollectionStore.location(for:)`・`resolvedURL(for:)`、
   `BookmarkStore.anyBookmarkData`・`bookmarkDataList`、`FileNodeIndexes`、判定 12 か所の中身、外の移動の渡し先 3 通り。計画の見積もり(C 5 + 知らせ 1)より

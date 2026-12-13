@@ -1088,7 +1088,7 @@ struct ViewerView: View {
         let bookID = viewModel.book.id
         let usesFixedFolder = preferences.bookExportDestinationMode(for: format) == .fixedFolder
         Task {
-            if usesFixedFolder, let fixedFolder = await format.fixedFolder.lastFolder() {
+            if usesFixedFolder, let fixedFolder = await format.fixedFolder.lastFolder(records: metadataStore.records) {
                 guard openBookExport == nil, viewModel.book.id == bookID else { return }
                 openBookExport = OpenBookExportRequest(
                     format: format, viewModel: exportViewModel,

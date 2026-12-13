@@ -424,7 +424,7 @@ struct StackNestOpeningTests {
         defer { library.close() }
         let suite = PreferencesSuite(label: "stacknest-reopen")
         let preferences = suite.makePreferences()
-        let recentFiles = RecentFilesStore(defaults: suite.defaults)
+        let recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
         // 同じ本を表示しているほかのウインドウ(LaunchCoordinator.openAppState(forBookAt:) が見つけるもの)の AppState。
         let state = AppState(isPrivateWindow: false, usesPageListCache: false)
         state.preferences = preferences
@@ -498,7 +498,7 @@ struct StackNestOpeningTests {
         state.bookmarkStore = library.bookmarks
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
-        let recentFiles = RecentFilesStore(defaults: suite.defaults)
+        let recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
         state.open(request: request)
@@ -539,7 +539,7 @@ struct StackNestOpeningTests {
         state.bookmarkStore = library.bookmarks
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
-        let recentFiles = RecentFilesStore(defaults: suite.defaults)
+        let recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
         state.open(request: request)
@@ -567,7 +567,7 @@ struct StackNestOpeningTests {
         state.bookmarkStore = library.bookmarks
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
-        let recentFiles = RecentFilesStore(defaults: suite.defaults)
+        let recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
         state.recentFiles = recentFiles
         state.open(request: BookOpenRequest(fixture.referenceURL))
         await state.openTask?.value

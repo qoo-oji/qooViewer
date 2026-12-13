@@ -28,6 +28,12 @@ struct ItemRecords {
         /// パスだけで覚えているフォルダの設定(シークレットフォルダ・スマートライブラリの対象フォルダ・自動登録フォルダ。
         /// `FolderSettingBookmarks`)。
         case folderSetting
+        /// 最近開いた本の履歴(`RecentFilesStore`)。
+        case history
+        /// 起動時に開き直す「前回開いていた本」(`LastActiveBookStore`)。
+        case lastBook
+        /// 書き出しの固定の保存先(`LastUsedFolderMemory.fixedExportFolder`)。
+        case exportFolder
     }
 
     let modelContext: ModelContext

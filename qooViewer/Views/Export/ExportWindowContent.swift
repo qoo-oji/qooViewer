@@ -554,7 +554,7 @@ struct ExportWindowContent<Options: View>: View {
                 // 決めてあってもブックマークが解決できない(フォルダが消された・外付けが外れている)
                 // ことはある。その場合はパネルへ落とし、その場で選び直せるようにする
                 // (ViewerView.startOpenBookExportと同じ考え方)。解決はメインの外で。
-                let fixed = await viewModel.format.fixedFolder.lastFolder()
+                let fixed = await viewModel.format.fixedFolder.lastFolder(records: viewModel.metadataStore.records)
                 isResolvingDestination = false
                 guard viewModel.isStillPresented(token) else { return }
                 if let fixedDestination = fixed {
@@ -582,7 +582,7 @@ struct ExportWindowContent<Options: View>: View {
         WindowSheet.beginChoosing(panel) { urls in
             guard let destination = urls?.first else { return }
             let panelDirectory = panel.directoryURL
-            Task { await configuration.lastUsedFolder.remember(destination, panelDirectory: panelDirectory) }
+            configuration.lastUsedFolder.remember(destination, panelDirectory: panelDirectory)
             // パネルで今まさに選んだフォルダには既に権限が付いているので、開き直す必要は無い。
             startExport(to: destination, isSecurityScoped: false, locale: locale)
         }

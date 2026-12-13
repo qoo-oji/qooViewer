@@ -475,7 +475,7 @@ struct DataUndoTests {
     func undoingAHistoryRemovalRestoresThePosition() async throws {
         let suite = PreferencesSuite(label: "undo-history")
         let temporary = try TemporaryDirectory("undo-history")
-        let store = RecentFilesStore(defaults: suite.defaults)
+        let store = RecentFilesStore(defaults: suite.defaults, records: try TestItemRecords.make())
         for name in ["c", "b", "a"] {
             let url = temporary.file("\(name).cbz")
             try Data().write(to: url)
@@ -499,7 +499,7 @@ struct DataUndoTests {
     func undoingAHistoryRemovalDoesNotDuplicateAReopenedBook() async throws {
         let suite = PreferencesSuite(label: "undo-history-reopened")
         let temporary = try TemporaryDirectory("undo-history-reopened")
-        let store = RecentFilesStore(defaults: suite.defaults)
+        let store = RecentFilesStore(defaults: suite.defaults, records: try TestItemRecords.make())
         var urls: [URL] = []
         for name in ["b", "a"] {
             let url = temporary.file("\(name).cbz")

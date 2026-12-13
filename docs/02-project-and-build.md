@@ -225,7 +225,7 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 | suite | 見るもの |
 | --- | --- |
 | `BookURLResolverTests` | bookID から開ける URL を解決する順番 ―― ブックマークが素のパスより優先すること、解決できない / 消えている候補を飛ばすこと、**メタデータ側の候補が効くのは素のパスも実在しないときだけ**、メインアクターの外から呼べること |
-| `FolderMemoryTests` | 場所をブックマークで覚える 2 つ(`LastUsedFolderMemory` / `LastActiveBookStore`)―― 保存されるのがパスの文字列ではなくブックマークであること、表示用のパスを別のキーへ控えること、フォルダを選ぶパネルが前回閉じた場所から始まること(選んだフォルダの中からは始めない)、忘れるとキーが全部消えること、出荷時のキー、「固定の保存先」がパネルの記憶と別のキーであること、記録した本が消えていたら復元しないこと |
+| `FolderMemoryTests` | 場所をブックマークで覚える 2 つ(`LastUsedFolderMemory` / `LastActiveBookStore`)―― 保存されるのがパスの文字列ではなくブックマークであること(置き場所は項目の記録 `ItemRecords`、2026-12-13)、パネルの位置だけの記憶はブックマークを作らないこと、以前の形からの移行、移動に付いていくこと、表示用のパスを別のキーへ控えること、フォルダを選ぶパネルが前回閉じた場所から始まること(選んだフォルダの中からは始めない)、忘れるとキーが全部消えること、出荷時のキー、「固定の保存先」がパネルの記憶と別のキーであること、記録した本が消えていたら復元しないこと |
 | `SidePanelBrowserStateTests` | フォルダブラウザの閲覧状態 ―― 履歴スタック(戻る / 進む / 分岐で進む先を捨てる / 行き止まり)、上へ移動と元いた場所の指し示し、本を開いたときの再アンカー(画像を直接開いた本だけもう 1 階層上)、パネル内クリックの見送り、一覧・「直下に画像があるか」・アクセス権が要るかの区別、ディスクを読み直さない並べ替え |
 
 段階 8(2026-09-06 追加、段階 7 で先送りにした 2 つ):
@@ -314,10 +314,11 @@ attach の最初に外します)。テストは `qooViewerTests/Support/Disposab
 `qooViewerTests/SheetAndFeedbackPortTests.swift`。
 
 `AppPreferences` / `KeyBindingStore` / `RecentFilesStore` / `FolderAccessStore` / `LastUsedFolderMemory` は
-保存先を `init(defaults:)` で、`LastActiveBookStore` の 3 つの関数は引数の `defaults:` で
+保存先を `init(defaults:)` で、`LastActiveBookStore` の関数は引数の `defaults:` で
 差し替えられます(いずれも既定は `.standard`)。テストは
 その場限りの suite を渡し(`qooViewerTests/Support/PreferencesSuite.swift`)、利用者の環境設定には
-触れません。テスト用の保存先を渡したインスタンスは、**保存先の外へ出ていく副作用**
+触れません。ブックマークの置き場所(項目の記録 `ItemRecords`)は `records:` で渡し、テストは自分のストアのもの
+(`InMemoryLibrary` の `metadata.records`、記録だけなら `qooViewerTests/Support/TestItemRecords.swift`)を使います。テスト用の保存先を渡したインスタンスは、**保存先の外へ出ていく副作用**
 ――サムネイルのディスクキャッシュの設定・`NSApp.appearance`・2 つの通知――を行いません。
 
 ### テストの待ち方(2026-10-25)

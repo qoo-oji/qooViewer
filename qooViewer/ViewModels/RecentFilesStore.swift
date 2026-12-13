@@ -8,8 +8,10 @@ import AppKit
 ///
 /// サンドボックス環境では単なるファイルパスの文字列を保存しても、次回アプリを起動したときに
 /// そのURLへアクセスする権限がない(ユーザーが選んだファイルという証跡が失われる)。
-/// そのため、パスではなく「セキュリティスコープ付きブックマーク」(bookmarkData)として
-/// UserDefaultsに保存し、開くときにブックマークからURLを解決してアクセス許可を得る。
+/// そのため「セキュリティスコープ付きブックマーク」(bookmarkData)を持ち、開くときにブックマークからURLを解決してアクセス許可を得る。
+/// **ブックマークは項目ごとの記録(窓口 C の `ItemRecords`、札 `.history`)に置く**(2026-12-13。以前はこのストアが UserDefaults に
+/// 自分の写しを持っていた ―― 同じ本の手がかりを機能ごとに持たない。docs/plans/identity-complete-plan-2026-12-13.md)。
+/// UserDefaults に残すのは並び・パス・フォルダかどうかだけ。
 ///
 /// 【重要】ブックマークの解決(URL(resolvingBookmarkData:))は極めて重い。対象が未接続の外付け/
 /// ネットワークボリュームを指していると、解決だけでボリュームの探索を試みて秒単位ブロックしうる。
@@ -39,8 +41,6 @@ final class RecentFilesStore: ObservableObject {
         let path: String
         /// フォルダかどうか。アイコンの出し分けに使う(記録時・再検証時にキャッシュ済み)。
         let isDirectory: Bool
-        /// 開くときにだけ解決するセキュリティスコープ付きブックマーク。
-        let bookmark: Data
 
         var id: String { path }
         var displayName: String {
@@ -55,10 +55,12 @@ final class RecentFilesStore: ObservableObject {
     /// UserDefaultsへ保存する形。旧形式(ブックマークデータの配列のみ)からの移行はloadStored()で
     /// 行う。Equatableなのは「再検証の結果が以前と同じなら書き戻さない」判定に使うため。
     fileprivate struct StoredEntry: Codable, Equatable, Sendable {
-        let bookmark: Data
+        /// 記録(`ItemRecords`)へまだ移していないブックマーク。2026-12-13 より前の保存データと、パスがまだ分からない旧形式の行だけが持つ
+        /// (パスが分かったら記録へ移して消す ―― `adoptLegacyBookmarks()`・`finishRefresh`)。再検証の結果では「記録へ書く候補」に使う。
+        var bookmark: Data?
         /// 解決済みのパスのキャッシュ。旧形式からの移行直後だけ空文字列になりうる
         /// (直後のscheduleRefresh()が解決して埋める)。
-        let path: String
+        var path: String
         let isDirectory: Bool
     }
 
@@ -79,14 +81,11 @@ final class RecentFilesStore: ObservableObject {
 
     /// 新形式(パス等のキャッシュを含む)の保存先。
     private let defaultsKey = "recentBookEntries"
-    /// 旧形式(ブックマークデータの配列のみ)の保存先。移行のために読むほか、保存のたびに
-    /// 併せて書き続ける(万一古いバージョンのアプリに戻したときに履歴が消えないようにするため)。
+    /// 旧形式(ブックマークデータの配列のみ)の保存先。移行のために読むだけで、保存のたびに消す。
     ///
-    /// この互換は片道であることに注意。loadStored()は新形式があればそちらを優先するため、
-    /// 「古いバージョンへ戻す → そこで本を開く → また新しいバージョンへ上げる」という
-    /// 往復をすると、古いバージョンで増えた履歴は読まれずに消える。両方を突き合わせて
-    /// 併合することもできるが、順序をどう決めるかに正解が無く、この経路を通る人がまず
-    /// いないため、あえて単純なままにしてある。
+    /// 2026-12-13 まで、古いバージョンのアプリへ戻したときのために保存のたびに併せて書いていた。ブックマークを項目の記録
+    /// (`ItemRecords`)へ移したのでやめた ―― 古いバージョンは記録の表を知らず、SwiftData はそれを落とす(CLAUDE.md の「古い
+    /// ビルドを実データで動かさない」)ので、本の保存データのブックマークもその時点で失われる。履歴だけ戻せる意味は無い。
     private let legacyDefaultsKey = "recentBookBookmarks"
 
     /// 環境設定で保持件数が変更されたときに、その場で切り詰めるための監視トークン。
@@ -105,10 +104,14 @@ final class RecentFilesStore: ObservableObject {
     /// 履歴の保存先。通常はアプリの `UserDefaults.standard` で、テストだけが専用の suite を
     /// 渡す(`AppPreferences.defaults` と同じ理由)。
     private let defaults: UserDefaults
+    /// ブックマークの置き場所(窓口 C)。
+    private let records: ItemRecords
 
     /// - Parameter defaults: 履歴の保存先。既定は実際のアプリの保存先(`.standard`)。
-    init(defaults: UserDefaults = .standard) {
+    /// - Parameter records: ブックマークの置き場所(アプリでは共用のストアの記録。テストは自分のストアのもの)。
+    init(defaults: UserDefaults = .standard, records: ItemRecords) {
         self.defaults = defaults
+        self.records = records
         // 起動時はキャッシュから即座に一覧を作る(ここではファイルアクセスを一切行わない)。
         publish(loadStored())
         // 実体の確認は起動直後に一度だけ、非同期で行う。旧形式からの移行(パスの穴埋め)も
@@ -221,10 +224,10 @@ final class RecentFilesStore: ObservableObject {
         stored.removeAll { $0.path == url.path }
 
         if let prepared {
-            stored.insert(
-                StoredEntry(bookmark: prepared.bookmark, path: url.path, isDirectory: prepared.isDirectory),
-                at: 0
-            )
+            // いま開いた本のブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
+            records.register(url.path, anchors: BookRowAnchors(bookmarkData: prepared.bookmark), owner: .history)
+            records.save()
+            stored.insert(StoredEntry(path: url.path, isDirectory: prepared.isDirectory), at: 0)
         }
         if stored.count > maxCount {
             stored = Array(stored.prefix(maxCount))
@@ -272,7 +275,7 @@ final class RecentFilesStore: ObservableObject {
         if MountTable.current().isOnAnUnmountedVolume(URL(fileURLWithPath: entry.path, isDirectory: false)) {
             return .failure(.volumeNotConnected)
         }
-        let bookmark = entry.bookmark
+        guard let bookmark = await records.anchors(for: entry.path)?.bookmarkData else { return .failure(.missing) }
         let recordedPath = entry.path
         do {
             return try await FileIO.withDeadline(CollectionItemOpenProbe.limit) {
@@ -432,9 +435,9 @@ final class RecentFilesStore: ObservableObject {
     /// 呼び出し元は3箇所 ―― メニューバー「最近開いたファイル」の末尾、サイドパネルの
     /// 履歴モードのゴミ箱ボタン、環境設定「リセット」画面。
     ///
-    /// 新旧2つの保存形式を**どちらも**空にする。旧形式(legacyDefaultsKey)は、古い
-    /// バージョンのアプリへ戻したときのために書き続けているもので(save(_:)のコメント参照)、
-    /// ここで消し忘れると「消したはずの履歴が、古いバージョンで開くと復活する」ことになる。
+    /// 新旧2つの保存形式を**どちらも**空にする。旧形式(legacyDefaultsKey)は 2026-12-13 まで書き続けていたもので
+    /// (save(_:)のコメント参照)、移行の元として残っていると、消し忘れたぶんが次の起動で読まれて「消したはずの履歴が復活する」。
+    /// 記録(`ItemRecords`)のブックマークは、ほかの札の記録と同じく次の起動の `keep` で外れる(取り消しが当てにできるように)。
     func removeAll() {
         // 判定は`entries`ではなく**保存済みのデータ**で行う。`entries`は表示用に絞り込んだ
         // 射影で、旧形式から移行した直後などパスが未解決の項目は除かれている(publish参照)。
@@ -456,11 +459,11 @@ final class RecentFilesStore: ObservableObject {
     /// ファイル」の右クリックメニュー(ユーザー要望: 「すべて消去」しかなく、見られたくない
     /// 1件だけを消せなかった)。
     ///
-    /// 照合はブックマークだけでなく**パスでも**行う。保存済みのデータには、同じ実体を指す
-    /// 項目がブックマーク違いで2件入りうる(重複判定はキャッシュ済みのパス同士の比較で
-    /// 行うため、パスが古いままの項目が残っていると別物として追加される。publish(_:)の
-    /// パス重複除去のコメント参照)。一覧に出ているのはそのうち1件だけなので、ブックマーク
-    /// だけで消すと、隠れていたもう1件が再検証のあとに現れて「消したはずの本が戻ってくる」。
+    /// 照合は**パスで**行う。保存済みのデータには、同じパスの項目が2件入りうる(重複判定はキャッシュ済みのパス同士の比較で
+    /// 行うため、パスが古いままの項目が残っていると別物として追加され、再検証で同じパスになる。publish(_:)の
+    /// パス重複除去のコメント参照)。一覧に出ているのはそのうち1件だけなので、その 1 件だけを消すと、隠れていたもう1件が
+    /// 現れて「消したはずの本が戻ってくる」。(2026-12-13 まではブックマークでも照合していたが、ブックマークを記録へ移したので
+    /// パスだけになった。一覧の行はパスで重複を除いているので、消える行は変わらない。)
     func remove(_ entry: Entry) {
         remove([entry])
     }
@@ -473,11 +476,10 @@ final class RecentFilesStore: ObservableObject {
     /// 保存と再表示は最後に1回だけにする。
     func remove(_ entries: [Entry]) {
         guard !entries.isEmpty else { return }
-        let bookmarks = Set(entries.map(\.bookmark))
         let paths = Set(entries.map(\.path).filter { !$0.isEmpty })
         var stored = loadStored()
         let before = stored.count
-        stored.removeAll { bookmarks.contains($0.bookmark) || paths.contains($0.path) }
+        stored.removeAll { paths.contains($0.path) }
         guard stored.count != before else { return }
         save(stored)
         publish(stored)
@@ -499,9 +501,8 @@ final class RecentFilesStore: ObservableObject {
     /// `remove(_:)` と同じく消し、消した行を返す(何も消えなければ nil)。
     func removeRecording(_ entries: [Entry]) -> RemovalRecord? {
         guard !entries.isEmpty else { return nil }
-        let bookmarks = Set(entries.map(\.bookmark))
         let paths = Set(entries.map(\.path).filter { !$0.isEmpty })
-        return removeRecording { bookmarks.contains($0.bookmark) || paths.contains($0.path) }
+        return removeRecording { paths.contains($0.path) }
     }
 
     /// `removeAll()` と同じく全部消し、消した行を返す。旧形式のキーも消す(removeAll のコメント)。
@@ -525,15 +526,12 @@ final class RecentFilesStore: ObservableObject {
         return RemovalRecord(removed: removed)
     }
 
-    /// 控えた行を元の位置へ戻す。**消した後に同じ本を開き直していれば(同じパスか同じブックマークの行が今ある)、その行は戻さない**
+    /// 控えた行を元の位置へ戻す。**消した後に同じ本を開き直していれば(同じパスの行が今ある)、その行は戻さない**
     /// ―― 新しいほうが正しい位置(先頭)にある。戻した結果が保持件数を超えたら、`recordInBackground(url:)` と同じく古いほうを落とす。
     func restore(_ record: RemovalRecord) {
         var stored = loadStored()
         let presentPaths = Set(stored.map(\.path).filter { !$0.isEmpty })
-        let presentBookmarks = Set(stored.map(\.bookmark))
-        let toInsert = record.removed.filter {
-            !presentBookmarks.contains($0.entry.bookmark) && ($0.entry.path.isEmpty || !presentPaths.contains($0.entry.path))
-        }
+        let toInsert = record.removed.filter { $0.entry.path.isEmpty || !presentPaths.contains($0.entry.path) }
         guard !toInsert.isEmpty else { return }
         for removed in toInsert.sorted(by: { $0.index < $1.index }) {
             stored.insert(removed.entry, at: min(removed.index, stored.count))
@@ -545,9 +543,8 @@ final class RecentFilesStore: ObservableObject {
 
     /// もう一度消す(やり直し)。
     func reapply(_ record: RemovalRecord) {
-        let bookmarks = Set(record.removed.map(\.entry.bookmark))
         let paths = Set(record.removed.map(\.entry.path).filter { !$0.isEmpty })
-        _ = removeRecording { bookmarks.contains($0.bookmark) || paths.contains($0.path) }
+        _ = removeRecording { paths.contains($0.path) }
     }
 
     // MARK: - 永続化
@@ -567,8 +564,59 @@ final class RecentFilesStore: ObservableObject {
         if let data = try? JSONEncoder().encode(stored) {
             defaults.set(data, forKey: defaultsKey)
         }
-        // 旧バージョンのアプリに戻した場合でも履歴が残るよう、旧形式も併せて更新しておく。
-        defaults.set(stored.map(\.bookmark), forKey: legacyDefaultsKey)
+        // 旧形式は書かない(`legacyDefaultsKey` のコメント)。以前書いていたブックマークの写しも消す。
+        defaults.removeObject(forKey: legacyDefaultsKey)
+    }
+
+    // MARK: - アプリの中での移動(2026-12-13)
+
+    /// アプリが動かした・アプリの外で見つけた移動(`FileSystemChange`)に、行のパスを付いていかせる。**記録の付け替え
+    /// (`BookRecordRelocator` ・`FoundMoves` の受け手)と同じ知らせで呼ぶ** ―― 記録は新しいパスの鍵へ移るので、行が古いパスのままだと
+    /// ブックマークが引けず、次の再検証で「無い」として落ちる(以前は行が自分のブックマークを持っていて、再検証で新しいパスへ
+    /// 直していた。見える結果は同じ)。パスの写し方は `FileSystemChange.relocatedPath`(よく使う項目と同じ)。
+    func relocate(using change: FileSystemChange) {
+        guard !change.relocations.isEmpty else { return }
+        var stored = loadStored()
+        var changed = false
+        for index in stored.indices where !stored[index].path.isEmpty {
+            guard let moved = change.relocatedPath(for: stored[index].path), moved != stored[index].path else { continue }
+            stored[index].path = moved
+            changed = true
+        }
+        guard changed else { return }
+        save(stored)
+        publish(stored)
+    }
+
+    // MARK: - 記録への移行(2026-12-13)
+
+    /// 以前 UserDefaults に持っていたブックマークを記録(`ItemRecords`)へ移す。**起動の準備(`AppStores.prepareItemRecords`)で、
+    /// 本の 4 つの表からの移行(`ItemRecords.migrateIfNeeded` ―― 記録の表が空のときだけ動く)の後に呼ぶ**(先に書くと表が空で
+    /// なくなり、本の保存データのブックマークが移らない)。記録に既にブックマークがあればそちらを残す(本を開いたときの新しいもの)。
+    /// パスがまだ分からない旧形式の行はそのまま(再検証でパスが分かったときに移す)。値の写しだけでファイルに触れない。
+    func adoptLegacyBookmarks() {
+        var stored = loadStored()
+        let carrying = stored.filter { $0.bookmark != nil && !$0.path.isEmpty }
+        guard !carrying.isEmpty else { return }
+        registerIfMissing(carrying)
+        for index in stored.indices where !stored[index].path.isEmpty { stored[index].bookmark = nil }
+        save(stored)
+    }
+
+    /// 履歴の行のパス(起動の準備で `ItemRecords.keep` へ渡す ―― 札 `.history` の鍵はこれで全部)。
+    var recordedPaths: Set<String> {
+        Set(loadStored().map(\.path).filter { !$0.isEmpty })
+    }
+
+    /// 行が持ってきたブックマークを、記録がまだブックマークを持たない鍵にだけ書く(札は全部に付ける)。
+    private func registerIfMissing(_ entries: [StoredEntry]) {
+        let known = records.anchorsNow(for: entries.map(\.path))
+        var registering: [String: BookRowAnchors?] = [:]
+        for entry in entries {
+            let lacks = known[entry.path]?.bookmarkData == nil
+            registering[entry.path] = lacks ? entry.bookmark.map { BookRowAnchors(bookmarkData: $0) } : .some(nil)
+        }
+        if records.register(registering, owner: .history) { records.save() }
     }
 
     /// キャッシュから@Publishedの一覧を作る。ファイルアクセスは行わない。
@@ -582,7 +630,7 @@ final class RecentFilesStore: ObservableObject {
         var seenPaths: Set<String> = []
         let newEntries = stored
             .filter { !$0.path.isEmpty && seenPaths.insert($0.path).inserted }
-            .map { Entry(path: $0.path, isDirectory: $0.isDirectory, bookmark: $0.bookmark) }
+            .map { Entry(path: $0.path, isDirectory: $0.isDirectory) }
         // バグ修正(ユーザー報告): @Publishedは値が同じでも代入のたびにobjectWillChangeを
         // 発火する。メニューバーが開かれている最中に発火すると、SwiftUIがメニューバーを
         // 組み立て直してAppKitのメニュー更新と競合するため、中身が変わったときだけ代入する。
@@ -627,6 +675,9 @@ final class RecentFilesStore: ObservableObject {
             isRefreshing = false
             return
         }
+        // 確かめの材料のブックマーク: 行がまだ持っているもの(移す前)か、記録のもの(1 回の問い合わせ)。
+        let known = records.anchorsNow(for: snapshot.map(\.path).filter { !$0.isEmpty })
+        let material = snapshot.map { ($0, $0.bookmark ?? known[$0.path]?.bookmarkData) }
         // [weak self]で受けたselfを、awaitをまたぐ前にguard letで強参照へ変換しておく
         // (そのまま参照するとSwift 6の並行性チェックで「Reference to captured var 'self' in
         // concurrently-executing code」になる。QooViewerApp.swiftの
@@ -635,7 +686,7 @@ final class RecentFilesStore: ObservableObject {
         // 解決と stat は FileIO の上で(CLAUDE.md の FileIO の約束。2026-10-05 の効率の監査 ―― 以前は Task.detached で、応答しない
         // 共有の上の履歴があると、アクティブ化・着脱のたびに協調スレッドを 1 本塞いだ)。
         Task { [weak self] in
-            let refreshed = await FileIO.perform(qos: .utility) { Self.revalidate(snapshot) }
+            let refreshed = await FileIO.perform(qos: .utility) { Self.revalidate(material) }
             guard let self else { return }
             self.finishRefresh(refreshed, snapshot: snapshot)
         }
@@ -653,13 +704,12 @@ final class RecentFilesStore: ObservableObject {
         }
         // 再検証はメインアクターの外で走るため、その最中にrecordInBackground(url:)が新しい履歴を保存して
         // いることがありうる。その場合に古い結果を書き戻すと、いま追加したばかりの履歴を
-        // 消してしまうため、開始時点と保存内容(ブックマークの並び)が変わっていないときだけ
-        // 反映する。パスではなくブックマークで比べるのは、旧形式からの移行(パスが空→解決済み)
-        // でも同一と判定できるようにするため。
+        // 消してしまうため、開始時点と保存内容が変わっていないときだけ反映する(再検証の結果はまだ書いていないので、
+        // 誰も書いていなければ開始時点の写しと等しい)。
         //
         // 捨てた場合はやり直しを予約する。そうしないと、この一度の取りこぼしがそのまま
         // 「次にアプリがアクティブになるまで検証されない」ことになる。
-        guard loadStored().map(\.bookmark) == snapshot.map(\.bookmark) else {
+        guard loadStored() == snapshot else {
             needsAnotherRefresh = true
             return
         }
@@ -667,6 +717,12 @@ final class RecentFilesStore: ObservableObject {
         var result = refreshed
         if result.count > maxCount {
             result = Array(result.prefix(maxCount))
+        }
+        // 移った先のパス・パスが分かった旧形式の行のブックマークを記録へ(記録が持たない鍵にだけ)。行からは消す。
+        let carrying = result.filter { $0.bookmark != nil && !$0.path.isEmpty }
+        if !carrying.isEmpty {
+            registerIfMissing(carrying)
+            for index in result.indices where !result[index].path.isEmpty { result[index].bookmark = nil }
         }
         // 実体にもパスにも変化が無ければ、UserDefaultsへの書き戻しごと省く。
         if result != snapshot {
@@ -688,10 +744,12 @@ final class RecentFilesStore: ObservableObject {
     /// **繋がっていないボリュームの本は確かめずに残す**(2026-09-22 の監査。以前は解決に失敗して落とし、外付けを外すと ――
     /// 外した知らせでもこの確認が走る ―― その上の本の履歴が永久に消えた。「確かめられない」は「無い」ではない。
     /// 判定は MountTable だけで、パスには触らない)。ゴミ箱の中まで追ったものは落とす(BookLocationResolver.isInTrash)。
-    private nonisolated static func revalidate(_ stored: [StoredEntry]) -> [StoredEntry] {
+    /// 結果の行の `bookmark` は「記録へ書く候補」: 行がまだ持っていたもの(移す前)と、移った先のパスで返すもの
+    /// (記録は古いパスの鍵にあるので、新しいパスの鍵へも置く ―― `finishRefresh` が記録の持たない鍵にだけ書く)。
+    private nonisolated static func revalidate(_ stored: [(StoredEntry, Data?)]) -> [StoredEntry] {
         var result: [StoredEntry] = []
         let volumes = ItemStatus.Volumes.current()
-        for item in stored {
+        for (item, bookmark) in stored {
             if !item.path.isEmpty, volumes.mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: item.path, isDirectory: false)) {
                 result.append(item)
                 continue
@@ -699,7 +757,7 @@ final class RecentFilesStore: ObservableObject {
             // 場所の割り出しは窓口 C(`ItemStatus.judge`)。残すのは在るもの(ゴミ箱の外)と繋がっていないボリュームのものだけ ―― 解決できない・
             // 応答しない・ゴミ箱の中は以前どおり落とす。
             let status = ItemStatus.judge(
-                .init(recordedPath: item.path.isEmpty ? nil : item.path, bookmark: item.bookmark), volumes: volumes)
+                .init(recordedPath: item.path.isEmpty ? nil : item.path, bookmark: bookmark), volumes: volumes)
             if status == .volumeNotConnected {
                 result.append(item)
                 continue
@@ -719,9 +777,8 @@ final class RecentFilesStore: ObservableObject {
             }
             // ブックマークは実体を追跡するため、リネーム・移動されていた場合はここで新しい
             // パスに更新される(表示名が古いままにならない)。
-            result.append(
-                StoredEntry(bookmark: item.bookmark, path: url.path, isDirectory: isDirectory.boolValue)
-            )
+            result.append(StoredEntry(
+                bookmark: url.path != item.path ? bookmark : item.bookmark, path: url.path, isDirectory: isDirectory.boolValue))
         }
         return result
     }
