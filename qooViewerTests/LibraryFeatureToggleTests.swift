@@ -492,6 +492,8 @@ struct LibraryFeatureToggleTests {
         library.metadata.upsert(
             bookID: original.path, author: "a", title: "t", series: "", seriesIndex: "", anchors: .probe(original)
         )
+        // 読書位置も付いていく(AppState が窓口で付け替える ―― 2026-12-14 の段 1。窓口を渡し忘れると黙って付け替わらない)。
+        library.records.insert(ReadingStateRow(bookID: original.path, lastPageIndex: 1))
         let moved = temporary.file("after")
         try FileManager.default.moveItem(at: original, to: moved)
 
@@ -503,11 +505,14 @@ struct LibraryFeatureToggleTests {
         state.bookmarkStore = library.bookmarks
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
+        state.records = library.records
         state.collectionStore = library.collections
         let recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
         state.recentFiles = recentFiles
         state.open(request: BookOpenRequest(moved))
         await state.openTask?.value
+        #expect(library.records.rows(ReadingStateRow.self, bookID: moved.path).first?.row.lastPageIndex == 1)
+        #expect(library.records.rows(ReadingStateRow.self, bookID: original.path).isEmpty)
 
         #expect(library.metadata.isRegistered(bookID: moved.path))
         #expect(item.bookID == moved.path)
