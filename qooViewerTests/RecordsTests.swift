@@ -355,6 +355,146 @@ struct RecordsTests {
         #expect(notices.bookIDs.filter { $0 == staleBookID } == [staleBookID])
         #expect(harness.library.bookmarks.bookmarks(forBookID: staleBookID).first?.pageKey == "\(staleBookID)/001.jpg")
     }
+
+    // MARK: - レイアウトの 3 つの表(段 3b)
+
+    @Test("レイアウトの 3 つの表の行は、閉じて開き直しても残る(遅らせた何行もの書き込みは flush で保存される)")
+    func layoutRowsSurviveReopening() throws {
+        let store = try DisposableStore("records-layout-reopen")
+        do {
+            let (_, records) = try reopen(store)
+            var settings = BookLayoutRow(bookID: "/books/a")
+            settings.readingDirectionOverride = .leftToRight
+            settings.forcedDisplayMode = .single
+            settings.pageOrderOverride = ["002.jpg", "001.jpg"]
+            settings.didImportSourceLayout = true
+            settings.recordedPageCount = 2
+            settings.coverPageKey = "001.jpg"
+            settings.shelfCoverImageFileName = "cover.jpg"
+            settings.coverCropAnchor = .center
+            settings.contrastCorrectionEnabled = true
+            records.insert(settings, deferred: true)
+            records.insert(PageLayoutRow(bookID: "/books/a", pageKey: "001.jpg", state: .spreadLeft), deferred: true)
+            records.insert(PageRotationRow(bookID: "/books/a", pageKey: "002.jpg", rotation: 90), deferred: true)
+            records.flush()
+        }
+        let (_, records) = try reopen(store)
+        let settings = try #require(records.rows(BookLayoutRow.self, bookID: "/books/a").first?.row)
+        #expect(settings.readingDirectionOverride == .leftToRight)
+        #expect(settings.forcedDisplayMode == .single)
+        #expect(settings.pageOrderOverride == ["002.jpg", "001.jpg"])
+        #expect(settings.didImportSourceLayout)
+        #expect(settings.recordedPageCount == 2)
+        #expect(settings.coverPageKey == "001.jpg")
+        #expect(settings.shelfCoverImageFileName == "cover.jpg")
+        #expect(settings.coverCropAnchor == .center)
+        #expect(settings.contrastCorrectionEnabled)
+        #expect(records.rows(PageLayoutRow.self, bookID: "/books/a").map(\.row.state) == [.spreadLeft])
+        #expect(records.rows(PageRotationRow.self, bookID: "/books/a").map(\.row.rotation) == [90])
+    }
+
+    @Test("ページごとに 1 行の表では、同じページの行が重なっていたら更新日の新しい行を返す(重なった行は消さない)")
+    func newestRowPerPageWins() throws {
+        let library = try InMemoryLibrary(label: "records-one-per-page")
+        defer { library.close() }
+        for (bookID, newerFirst) in [("/books/a", true), ("/books/b", false)] {
+            var older = PageLayoutRow(bookID: bookID, pageKey: "001.jpg", state: .single)
+            older.updatedAt = Date(timeIntervalSince1970: 100)
+            var newer = PageLayoutRow(bookID: bookID, pageKey: "001.jpg", state: .spreadLeft)
+            newer.updatedAt = Date(timeIntervalSince1970: 200)
+            for row in newerFirst ? [newer, older] : [older, newer] { library.records.insert(row) }
+            library.records.insert(PageLayoutRow(bookID: bookID, pageKey: "002.jpg", state: .excluded))
+
+            let shown = library.records.rows(PageLayoutRow.self, bookID: bookID).map(\.row)
+            #expect(shown.count == 2)
+            #expect(shown.first { $0.pageKey == "001.jpg" }?.state == .spreadLeft)
+            #expect(shown.first { $0.pageKey == "002.jpg" }?.state == .excluded)
+        }
+        #expect(library.records.all(PageLayoutRow.self).count == 6)
+    }
+
+    @Test("レイアウトの 3 つの表を一緒に付け替えると、ページの鍵(並びを含む)と合成の鍵が新しい本になり、更新日は進まず、行き先に 1 つの表でも行があれば動かさない")
+    func rekeyMovesTheThreeLayoutTablesTogether() throws {
+        let library = try InMemoryLibrary(label: "records-layout-rekey")
+        defer { library.close() }
+        let date = Date(timeIntervalSince1970: 100)
+        var settings = BookLayoutRow(bookID: "/x/old")
+        settings.pageOrderOverride = ["/x/old/002.jpg", "/x/old/001.jpg"]
+        settings.coverPageKey = "/x/old/001.jpg"
+        settings.shelfCoverPageKey = "/x/old/002.jpg"
+        settings.updatedAt = date
+        library.records.insert(settings)
+        var page = PageLayoutRow(bookID: "/x/old", pageKey: "/x/old/001.jpg", state: .spreadLeft)
+        page.updatedAt = date
+        library.records.insert(page)
+        var rotation = PageRotationRow(bookID: "/x/old", pageKey: "/x/old/002.jpg", rotation: 90)
+        rotation.updatedAt = date
+        library.records.insert(rotation)
+        // a → b: b には画像の向きの行だけがある。a の本の設定も動かない。
+        library.records.insert(BookLayoutRow(bookID: "/x/a.cbz"))
+        library.records.insert(PageRotationRow(bookID: "/x/b.cbz", pageKey: "0001", rotation: 180))
+
+        library.records.rekeyBooks(
+            ["/x/old": "/y/new", "/x/a.cbz": "/x/b.cbz"], in: [BookLayoutRow.self, PageLayoutRow.self, PageRotationRow.self])
+
+        let moved = try #require(library.records.rows(BookLayoutRow.self, bookID: "/y/new").first?.row)
+        #expect(moved.pageOrderOverride == ["/y/new/002.jpg", "/y/new/001.jpg"])
+        #expect(moved.coverPageKey == "/y/new/001.jpg")
+        #expect(moved.shelfCoverPageKey == "/y/new/002.jpg")
+        #expect(moved.updatedAt == date)
+        let movedPage = try #require(library.records.rows(PageLayoutRow.self, bookID: "/y/new").first?.row)
+        #expect(movedPage.pageKey == "/y/new/001.jpg")
+        #expect(movedPage.updatedAt == date)
+        let movedRotation = try #require(library.records.rows(PageRotationRow.self, bookID: "/y/new").first?.row)
+        #expect(movedRotation.pageKey == "/y/new/002.jpg")
+        #expect(movedRotation.updatedAt == date)
+        #expect(library.records.rows(BookLayoutRow.self, bookID: "/x/old").isEmpty)
+        // 合成の鍵(デバッグ用の列)も新しい本から書き直してある(保存した値は NUL の手前 ―― 本の鍵 ―― で切れて読める。
+        // PageLayoutOverride.compositeKey のコメント)。
+        let model = try #require(try library.context.fetch(FetchDescriptor<PageLayoutOverride>()).first)
+        #expect(model.compositeKey.hasPrefix("/y/new"))
+        // 行き先(b)に画像の向きの行があったので、a の本の設定は動かない。
+        #expect(library.records.rows(BookLayoutRow.self, bookID: "/x/a.cbz").count == 1)
+        #expect(library.records.rows(BookLayoutRow.self, bookID: "/x/b.cbz").isEmpty)
+    }
+
+    @Test("本の設定の値の型が出さない旧列(bookmarkData・inode など)は、行を書き換えても残る(ItemRecords の移行の元)")
+    func legacyLayoutColumnsSurviveUpdates() throws {
+        let library = try InMemoryLibrary(label: "records-layout-legacy")
+        defer { library.close() }
+        let model = BookLayoutSettings(bookID: "/books/a")
+        model.bookmarkData = Data([1, 2, 3])
+        model.inodeNumber = 42
+        model.volumeDeviceNumber = 7
+        model.volumeUUID = "volume"
+        library.context.insert(model)
+        try library.context.save()
+        // ストアへ直に入れた行を読ませるため、新しい窓口で読む。
+        let records = Records(modelContext: library.context)
+        let id = try #require(records.rows(BookLayoutRow.self, bookID: "/books/a").first?.id)
+        records.update(BookLayoutRow.self, id: id) { $0.readingDirectionOverride = .leftToRight }
+        #expect(model.readingDirectionOverrideRaw == ReadingDirection.leftToRight.rawValue)
+        #expect(model.bookmarkData == Data([1, 2, 3]))
+        #expect(model.inodeNumber == 42)
+        #expect(model.volumeDeviceNumber == 7)
+        #expect(model.volumeUUID == "volume")
+    }
+
+    @Test("ビューアは、ほかの書き手がレイアウトを書いた直後(知らせで読み直す前)に新しい値を読む(持っていた設定を、引く形にした見張り)")
+    func viewerReadsLayoutWrittenJustBefore() async throws {
+        let harness = try ViewerHarness(label: "records-viewer-layout")
+        defer { harness.close() }
+        let book = try await harness.makeBook(pageCount: 4)
+        // 本の設定の行はあるが、見開きの強制は無い。
+        harness.library.layouts.setContrastCorrectionEnabled(for: book, true)
+        let viewer = await harness.open(book)
+        // ほかのウインドウ(編集ウインドウ)が見開きを強制する。ビューアの読み直しは知らせの後のデバウンスで、まだ走っていない。
+        harness.library.layouts.setForcedDisplayMode(for: book, viewer.displayMode)
+        viewer.toggleDisplayMode()
+        // 強制があると読めたので、切り替えた値を強制として書く(古い値を持っていたら書かなかった)。
+        #expect(harness.library.layouts.bookLayoutSettings(forBookID: book.id)?.forcedDisplayMode == viewer.displayMode)
+        await viewer.settle()
+    }
 }
 
 /// 届いた知らせを控える(メインで受ける。並んで走るほかのテストの知らせも届くので、受け手は自分の本の鍵で見る)。

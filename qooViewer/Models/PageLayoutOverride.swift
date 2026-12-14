@@ -46,13 +46,7 @@ final class PageLayoutOverride {
         self.updatedAt = Date()
     }
 
-    var state: PageLayoutState {
-        get { PageLayoutState(rawValue: stateRaw) ?? .single }
-        set {
-            stateRaw = newValue.rawValue
-            updatedAt = Date()
-        }
-    }
+    // 状態の計算した欄(書くと更新日を進める)は、値の型 `PageLayoutRow` へ移した(2026-12-14、DB 操作の共通部品化の段 3)。
 
     /// bookIDとpageKeyはどちらも任意のファイルパス/エントリパス由来の文字列で、区切りに
     /// 使えそうな"/"や"#"は普通に出現しうる。ファイルパスに現れることのないNUL文字(\u{0})を

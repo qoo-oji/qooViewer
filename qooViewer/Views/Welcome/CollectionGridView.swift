@@ -585,7 +585,7 @@ struct CollectionGridView: View {
 
     /// このカバーで残す位置。本ごとの上書き(BookLayoutSettings)があればそれ、無ければ
     /// ライブラリの既定。`bookLayoutSettings`はbookIDの辞書引きなのでセル単位で呼んでよい
-    /// (LayoutStore.settingsByBookID参照)。
+    /// (行の窓口 `Records` の写しを引くだけ)。
     private func cropAnchor(for item: CollectionItem) -> CoverCropAnchor {
         layoutStore.bookLayoutSettings(forBookID: item.bookID)?.coverCropAnchor
             ?? library.coverCropAnchor

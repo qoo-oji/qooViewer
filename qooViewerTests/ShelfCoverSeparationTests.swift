@@ -68,12 +68,13 @@ struct ShelfCoverSeparationTests {
         library.layouts.setCoverPageKey(
             forBookID: bookID, anchors: .probe(sourceURL), pageKey: "001.png", displayName: "001.png"
         )
-        let settings = try #require(library.layouts.bookLayoutSettings(forBookID: bookID))
-        settings.coverPageKey = nil
-        settings.coverPageDisplayName = nil
-        settings.externalCoverBookmarkData = Data([0xAB, 0xCD])
-        settings.externalCoverFileName = "表紙.webp"
-        try library.context.save()
+        let id = try #require(library.records.rows(BookLayoutRow.self, bookID: bookID).first?.id)
+        library.records.update(BookLayoutRow.self, id: id) { settings in
+            settings.coverPageKey = nil
+            settings.coverPageDisplayName = nil
+            settings.externalCoverBookmarkData = Data([0xAB, 0xCD])
+            settings.externalCoverFileName = "表紙.webp"
+        }
     }
 
     // MARK: - 移行

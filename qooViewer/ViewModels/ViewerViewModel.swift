@@ -272,7 +272,14 @@ final class ViewerViewModel: ObservableObject {
     @Published private(set) var displayTitle: String = ""
     /// この本のBookLayoutSettings(本全体の読み方向上書き・見開き強制・ページ順補正)。
     /// 差し替えの疑いがあり未解決の間はnil(pendingLayoutReplacementStatus参照)。
-    private var bookLayoutSettings: BookLayoutSettings?
+    ///
+    /// 持たずに、読むたびに LayoutStore(行の窓口の写し)から引く(2026-12-14、DB 操作の共通部品化の段 3)。以前は SwiftData の
+    /// モデルを持っていたので、このビューア・ほかのウインドウが書いた直後の値がいつも見えていた。値の型を持つと、書いてから
+    /// `.layoutDataDidChange` で読み直すまで(デバウンス ―― scheduleLayoutDataReload)古い値が残るので、引く形にして見え方を保つ。
+    private var bookLayoutSettings: BookLayoutRow? {
+        guard pendingLayoutReplacementStatus == nil else { return nil }
+        return layoutStore.bookLayoutSettings(forBookID: book.id)
+    }
     /// この本のPageLayoutOverride(ページ単位の設定)を、pageKey(PageRef.sortKey)をキーにした
     /// 辞書として保持する。差し替えの疑いがあり未解決の間は空のまま。
     private var pageLayoutStates: [String: PageLayoutState] = [:]
@@ -592,7 +599,6 @@ final class ViewerViewModel: ObservableObject {
         // reloadLayoutDataでの再構築の元データとして、除外・並べ替え適用前の生のページ一覧を
         // 保持しておく(rawPagesのコメント参照)。
         self.rawPages = incomingBook.pages
-        self.bookLayoutSettings = prepared.settings
         self.pageLayoutStates = prepared.overrides
         self.pageRotations = prepared.rotations
         if case .possiblyReplaced = prepared.replacementStatus {
@@ -775,8 +781,8 @@ final class ViewerViewModel: ObservableObject {
         // unimportedSourceHintの意味は、この値を実際にselfへ入れる少し下の代入の
         // コメントを参照(そちらが本文で、ここはその前借り)。
         let unimportedSourceHint: SourceLayoutHint? = (skipsPersistence && !isReturningToKnownBook
-            && bookLayoutSettings?.didImportSourceLayout != true) ? incomingBook.sourceLayoutHint : nil
-        let resolvedDisplayMode = bookLayoutSettings?.forcedDisplayMode
+            && prepared.settings?.didImportSourceLayout != true) ? incomingBook.sourceLayoutHint : nil
+        let resolvedDisplayMode = prepared.settings?.forcedDisplayMode
             ?? unimportedSourceHint?.forcedDisplayMode ?? state.displayMode
 
         // 環境設定「本を開く」の「開始ページ」に応じて、実際にどのページから表示するかを決める。
@@ -875,7 +881,7 @@ final class ViewerViewModel: ObservableObject {
         // フォールバックする既存経路で賄われる。
         self.hasSavedReadingState = isReturningToKnownBook
         self.displayMode = resolvedDisplayMode
-        self.readingDirection = bookLayoutSettings?.readingDirectionOverride
+        self.readingDirection = prepared.settings?.readingDirectionOverride
             ?? unimportedSourceHint?.pageProgressionDirection ?? state.readingDirection
         self.scalingMode = state.scalingMode
         self.needsResumeConfirmation = needsConfirmation
@@ -3565,7 +3571,7 @@ final class ViewerViewModel: ObservableObject {
     ) -> (
         book: MangaBook,
         replacementStatus: LayoutContentReplacementStatus,
-        settings: BookLayoutSettings?,
+        settings: BookLayoutRow?,
         overrides: [String: PageLayoutState],
         rotations: [String: Int]
     ) {
@@ -3728,11 +3734,9 @@ final class ViewerViewModel: ObservableObject {
         // そこで最新を読むので落ちない)。
         guard pendingLayoutReplacementStatus == nil else { return }
         // isContrastCorrectionEnabled(このインスタンスがpageLoaderへ最後に反映した値)を基準に
-        // 差分を取る。bookLayoutSettings(SwiftDataのマネージドオブジェクト)を直接比較しないのは、
-        // toggleContrastCorrectionが同じModelContext上のこのオブジェクトを直接書き換えるため、
-        // 「変更前」を読みたいこの時点で既に新しい値になっており、差分が取れなくなるため。
+        // 差分を取る。bookLayoutSettings を直接比較しないのは、いつも保存データの今の値を引くため
+        // (toggleContrastCorrectionが書いた直後に読むと既に新しい値で)、「変更前」が取れないため。
         let previousContrastCorrectionEnabled = isContrastCorrectionEnabled
-        bookLayoutSettings = layoutStore.bookLayoutSettings(forBookID: book.id)
         // DB へ書かない本でメモリの上だけ切り替えた項目(補正・見開き・読み方向)は、DB の値で戻さない(2026-10-04 の監査 V-14。
         // トグルは DB へ書かないのに、関係の無いレイアウトの知らせでここが走ると DB の値へ戻っていた)。
         let newContrastCorrectionEnabled = skipsPersistence && hasUserChangedContrastCorrectionInMemory

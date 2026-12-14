@@ -31,7 +31,7 @@ struct LayoutStoreTests {
         return Source(temporary: temporary, book: try await FixtureBook.load(directory))
     }
 
-    private func settings(_ library: InMemoryLibrary, _ book: MangaBook) -> BookLayoutSettings? {
+    private func settings(_ library: InMemoryLibrary, _ book: MangaBook) -> BookLayoutRow? {
         library.layouts.bookLayoutSettings(forBookID: book.id)
     }
 
@@ -359,17 +359,20 @@ struct LayoutStoreTests {
         try Data("not really a jpeg".utf8).write(to: coverFile)
         // 以前の版が書いた行(列にブックマークを持ち、パスは無い)。
         library.layouts.setCoverPageKey(for: source.book, pageKey: source.keys[0], displayName: "001.jpg")
-        let row = try #require(settings(library, source.book))
-        row.coverPageKey = nil
-        row.coverPageDisplayName = nil
-        row.externalCoverBookmarkData = try coverFile.bookmarkData(
+        let id = try #require(library.records.rows(BookLayoutRow.self, bookID: source.book.id).first?.id)
+        let bookmark = try coverFile.bookmarkData(
             options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-        row.externalCoverFileName = "cover.jpg"
-        try library.context.save()
-        #expect(row.hasCoverOverride)
+        library.records.update(BookLayoutRow.self, id: id) { row in
+            row.coverPageKey = nil
+            row.coverPageDisplayName = nil
+            row.externalCoverBookmarkData = bookmark
+            row.externalCoverFileName = "cover.jpg"
+        }
+        #expect(settings(library, source.book)?.hasCoverOverride == true)
 
         let resolved = try #require(await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id))
         #expect(PlaceKey(resolved) == PlaceKey(coverFile))
+        let row = try #require(settings(library, source.book))
         #expect(row.externalCoverBookmarkData == nil)
         let path = try #require(row.externalCoverPath)
         #expect(library.layouts.records.anchorsNow(for: [path])[path]?.bookmarkData != nil)
@@ -459,7 +462,9 @@ struct LayoutStoreTests {
     private func storeReading(_ rows: [any PersistentModel], in library: InMemoryLibrary) throws -> LayoutStore {
         for row in rows { library.context.insert(row) }
         try library.context.save()
-        return LayoutStore(modelContext: library.context, rows: library.records)
+        // 行の窓口は表を最初に使うときに 1 度だけ読むので、ストアへ直に入れた行は新しい窓口に読ませる(重なった行は窓口の口からは
+        // 作れない ―― 以前の版の行や、一意制約を外す前の不具合で残った行)。
+        return LayoutStore(modelContext: library.context, rows: Records(modelContext: library.context))
     }
 
     private func overrideRows(_ library: InMemoryLibrary, bookID: String) throws -> [PageLayoutOverride] {
@@ -476,17 +481,17 @@ struct LayoutStoreTests {
         defer { library.close() }
         let bookID = "/qooViewerTests/overlap/book.cbz"
         let older = BookLayoutSettings(bookID: bookID)
-        older.readingDirectionOverride = .leftToRight
+        older.readingDirectionOverrideRaw = ReadingDirection.leftToRight.rawValue
         older.updatedAt = Self.olderDate
         let newer = BookLayoutSettings(bookID: bookID)
-        newer.readingDirectionOverride = .rightToLeft
+        newer.readingDirectionOverrideRaw = ReadingDirection.rightToLeft.rawValue
         newer.updatedAt = Self.newerDate
         let store = try storeReading(newerFirst ? [newer, older] : [older, newer], in: library)
 
         #expect(store.bookLayoutSettings(forBookID: bookID)?.readingDirectionOverride == .rightToLeft)
         store.setCoverCropAnchor(forBookID: bookID, anchors: nil, anchor: .center)
-        #expect(newer.coverCropAnchor == .center)
-        #expect(older.coverCropAnchor == nil)
+        #expect(newer.coverCropAnchorRaw == CoverCropAnchor.center.rawValue)
+        #expect(older.coverCropAnchorRaw == nil)
         let rows = try library.context.fetch(FetchDescriptor<BookLayoutSettings>()).filter { $0.bookID == bookID }
         #expect(rows.count == 2)
     }
@@ -512,8 +517,8 @@ struct LayoutStoreTests {
         // 書いた値が、読む所(ビューアなどが辞書にする `pageOverrides`)に効く。
         store.setPageLayoutState(for: source.book, pageKey: key, state: .excluded)
         #expect(store.pageOverrides(forBookID: source.book.id).first { $0.pageKey == key }?.state == .excluded)
-        #expect(newer.state == .excluded)
-        #expect(older.state == .single)
+        #expect(newer.stateRaw == PageLayoutState.excluded.rawValue)
+        #expect(older.stateRaw == PageLayoutState.single.rawValue)
         #expect(try overrideRows(library, bookID: source.book.id).count == 3)
     }
 
@@ -570,9 +575,8 @@ struct LayoutStoreTests {
         defer { library.close() }
         let source = try await makeSource("layout-reconcile-date")
         library.layouts.setPageOrderOverride(for: source.book, Array(source.keys.reversed()))
-        let row = try #require(settings(library, source.book))
-        row.updatedAt = Self.olderDate
-        try library.context.save()
+        let id = try #require(library.records.rows(BookLayoutRow.self, bookID: source.book.id).first?.id)
+        library.records.update(BookLayoutRow.self, id: id) { $0.updatedAt = Self.olderDate }
 
         let moved = source.temporary.file("moved")
         try FileManager.default.moveItem(at: source.book.sourceURL, to: moved)

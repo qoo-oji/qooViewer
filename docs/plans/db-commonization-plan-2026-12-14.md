@@ -54,8 +54,8 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 
 ## 合意する段
 
-- 段: 3前 レイアウトの I10・I11 を今の `LayoutStore` の上で入れる(「段 3前 の中身」。別のコミット)
-- 範囲: qooViewer/ViewModels/LayoutStore.swift, qooViewerTests/LayoutStoreTests.swift, docs/06-persistence.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md
+- 段: 3 レイアウトの 3 つの表を行の窓口へ移す(「段 3 の中身」。3a 窓口の宣言の形と、3b 移し替えの 2 つのコミット)
+- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/BookLayoutSettings.swift, qooViewer/Models/PageLayoutOverride.swift, qooViewer/Models/PageRotationOverride.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/ViewModels/CoverOverrideController.swift, qooViewer/ViewModels/BookExportViewModel.swift, qooViewer/ViewModels/BookLayoutEditorViewModel.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/Services/CollectionCoverExtractor.swift, qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift, qooViewer/Views/BookmarkListView.swift, qooViewer/Views/BulkRenameBookmarksSheet.swift, qooViewer/Views/Welcome/Inspector/HomeInspectorPane.swift, qooViewer/Views/Welcome/CollectionGridView.swift, qooViewer/Views/Welcome/CollectionDetailView.swift, qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift, qooViewer/App/AppStores.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md
 - Bash: 許す
 
 ## 段の一覧
@@ -78,7 +78,7 @@ I10 の読書位置の分だけは、段 1 で共通化と同じコミットに�
 | 2a | ブックマーク(BookmarkStore とビューアの直の書き込み。I1・I4)。見える振る舞いは変えない | R2・R5 | 2 つ目の表で骨組みの形を確かめる | 既存の `BookmarkStore` のテスト、付け替えのテスト、台帳で `Bookmark` の参照が窓口の外に 0 |
 | 2b | 開いたときのブックマークの付け替えを窓口の `rekeyBooks` に揃える(I15。別のコミット・PR) | R5・R9 | 付け替えの規則をブックマークでも窓口の 1 つにする | 付け替えのテスト(複数の元のパスで 1 つだけ動き、残りが消えない) |
 | 3 前 | レイアウトの I10・I11 だけを今の `LayoutStore` の上で入れる(別のコミット・PR。I10 はページ単位の行の同じページの重なりにも当てる ―― 依頼者「よい」、会話 2026-12-14) | R5 | 3 の移す段で見える振る舞いを変えないため | 重なった行で更新日の新しい行を採るテスト、付け替えで更新日が進まないテスト |
-| 3 | レイアウト(3 つの表)。見える振る舞いは変えない | R2・R5・R9 | ページの鍵の列・合成の鍵の宣言を入れる | 既存のレイアウトと読み込みのテスト、3 前のテスト、台帳 |
+| 3 | レイアウト(3 つの表)。見える振る舞いは変えない(3a 窓口の宣言の形、3b 移し替え ―― 「段 3 の中身」) | R2・R5・R9 | 本とページの組で 1 行の宣言・行がページの鍵を書き換える形・表のまとまりでの付け替えを入れる | 既存のレイアウトと読み込みのテスト、3 前のテスト、台帳 |
 | 4 前 | メタデータの I10・I11 だけを今のストアの上で入れる(別のコミット・PR) | R5 | 4 の移す段で見える振る舞いを変えないため | 重なった行で更新日の新しい行を採るテスト、付け替えで更新日が進まないテスト |
 | 4 | メタデータ(置き換えてよい行)。見える振る舞いは変えない | R2・R5・R9 | 置き換えてよい行の宣言を入れる | 既存の `MetadataGenerator` のテスト、読みだけの行の付け替えのテスト、4 前のテスト、台帳 |
 | 5a | コレクションのビューが持つ `@Model` を、CollectionStore が出す値の型に替える(DB を触る所は変えない) | R10 | ビューが DB の型を知らない形にし、5b を店の中だけの変更にする | 既存のコレクションのテスト、台帳で `Views/` の下のコレクションのモデルへの参照が 0 |
@@ -559,6 +559,141 @@ I11(段 7前)。
 カバーを作るときに 1 冊 1 回で、ループの中から呼ぶ所は無い(呼び出し元の一覧は上の表)。`pageOverride(forBookID:pageKey:)` は今と同じく
 1 ページの線形探索(利用者の操作 1 回に 1 度)。
 
+## 段 3 の中身(レイアウト)
+
+目的への寄与: レイアウトの 3 つの表(`BookLayoutSettings`・`PageLayoutOverride`・`PageRotationOverride`)を窓口へ移し、`LayoutStore` が持つ
+写し 3 つ(`cachedSettingsByBookID`・`cachedOverridesByBookID`・`cachedRotationsByBookID`)とその直し方(挿入・削除・鍵の引っ越しの関数)を
+窓口の 1 つにする。ページ単位の表(本とページの組で 1 行)と、本の設定の中のページの鍵の並び(`pageOrderOverride`)を窓口が扱えるかを確かめる。
+見える振る舞いは変えない(段 3前 で選び方と更新日を先に揃えた)。要件: R2・R5・R9・R10。
+
+### 触る所(A2。CI 49228418687 の材料の索引から数えた。2026-12-14)
+
+3 つのモデルの型とメンバーの記号(`s:9qooViewer18BookLayoutSettingsC…`・`s:9qooViewer18PageLayoutOverrideC…`・`s:9qooViewer20PageRotationOverrideC…`)を
+参照する所(モデルのファイル自身を除く):
+
+- アプリ 16 ファイル・651 か所・関数 98: LayoutStore 450(61)、ViewerViewModel 46(9)、LibraryImportExportService 38(4)、CoverOverrideController 32(5)、
+  BookExportViewModel 21(2)、BookLayoutEditorViewModel 18(5)、CollectionCoverExtractor 10(1)、ItemRecords 9(1)、BulkRenameBookmarksSheet 6(1)、
+  BookmarkListView 6(3)、FileBrowserThumbnailProvider 4(1)、QooViewerApp 3(1)、HomeInspectorPane・CollectionGridView・SmartLibraryPane・CollectionDetailView 各 2(1)。
+  括弧は関数の数。
+- **LayoutStore の外は読むだけ**(台帳の occ.tsv で、層 DB の操作が `read` だけ。書くのは LayoutStore の中だけ)。外が持つのは
+  `LayoutStore` の読みの口(`bookLayoutSettings`・`pageOverrides`・`pageRotations`)が返す行で、使うのは欄の名前だけ。
+- テストは索引に入っていない。型の名前を書くテストは `git grep` で 14 ファイル(A1)。メンバーだけを使うテスト(`layouts.bookLayoutSettings(…)?.x`)は
+  ビルドで洗う(型が替わっても欄の名前は同じなので、多くはそのまま通る)。
+- 変えない所: `QooViewerApp.modelTypes`(段 8)、`ItemRecords.migrateIfNeeded` の読み(段 6。段 2 のブックマークと同じ扱い)。
+
+### 3a: 窓口の宣言の形(既存の 2 つの表で確かめる。見える振る舞いは変えない)
+
+沿う原則: 窓口の口を増やさず、宣言を表の性質に合わせて直す(CLAUDE.md「Commonizing parts always comes with an abstract window」)。
+
+1. **「本ごとに何行か」の宣言を 3 通りにする**: `holdsOneRowPerBook: Bool` を `rowsPerBook`(1 行 / ページごとに 1 行 / 何行も)に替える。
+   ページごとに 1 行の表では、`rows(bookID:)` が同じページの行から更新日の新しい 1 行を返す(同じなら先に読んだ行 ―― 1 行の表と同じ規則。段 3前 で
+   LayoutStore に入れた選び方を窓口の規則にする)。読書位置は 1 行、ブックマークは何行も。ページの列はその表のページの鍵の列。
+2. **ページの鍵の書き換えを行の側に任せる**: `pageKeyColumns`(任意の文字列の列の一覧)を、行がページの鍵を持つ欄を自分で書き換える関数
+   `relocatePageKeys(_ relocate: (String) -> String?)` に替える。本の設定はページの鍵を任意の列 2 つ(カバー・コレクション表紙)と鍵の並び
+   (`pageOrderOverride`、JSON の配列)に持ち、ページ単位の行は必須の列に持つので、任意の列の一覧では表せない。読書位置・ブックマークは
+   今の列を書き換えるだけ。
+3. **付け替えの「移った先に行があるか」を、渡した表のまとまりで決める**: `rekeyBooks(moves, in: kinds)` が `BookRelocationPlan.moves(present:)` に渡す集合を、
+   表ごとではなく `kinds` の全部の表の本の鍵の和にする。今の `LayoutStore.applyBookRelocation` の規則(3 つの表の和 ―― LayoutStore.swift:343-348)と同じで、
+   1 つの表だけを渡す今の呼び出し(読書位置・ブックマーク)は結果が変わらない。
+
+3a のテスト(RecordsTests): ページごとに 1 行の選び方(入れる順 2 通り)・`relocatePageKeys` で鍵の並びが書き換わる・2 つの表を渡した付け替えで、片方の表に
+行のある行き先へはどちらも動かない。既存の RecordsTests・BookmarkKeyResolutionTests は変えずに通る。
+
+### 3b: 移し替え
+
+窓口に足すもの: 値の型 3 つ(Services/Persistence/)。足さないもの: 口(`rows`・`all`・`row`・`insert`・`update`・`delete`・`eraseBooks`・`rekeyBooks`・`flush`
+で足りる)、知らせ(`.layoutDataDidChange` は機能側の知らせとして今のまま ―― R7)。
+
+| 値の型 | 列 | 宣言 |
+|---|---|---|
+| `BookLayoutRow` | `BookLayoutSettings` の保存する列のうち読み書きされている全部(読み方向・見開き・並び・取り込み済み・指紋 3・カバー 5・コレクション表紙 3・切り出し位置・補正・更新日)。2026-12-13 から読み書きしない旧列(`bookmarkData`・`inodeNumber`・`volumeDeviceNumber`・`volumeUUID`)と `hasEpubLayoutLock` は出さない(段 2 と同じく、差分の書き込みは出さない列に触れない) | 1 行。ページの鍵はカバー・表紙・並び |
+| `PageLayoutRow` | 本・ページの鍵・状態・更新日。`compositeKey` は出さず、`write(to:)` が本とページの鍵から書く(付け替え・鍵の直しで今と同じ値になる) | ページごとに 1 行 |
+| `PageRotationRow` | 本・ページの鍵・向き・更新日 | ページごとに 1 行 |
+
+モデルの計算した欄(`readingDirectionOverride`・`forcedDisplayMode`・`pageOrderOverride`・`coverCropAnchor`・`isBookLevelSettingEmpty`・`hasCoverOverride`・
+`hasShelfCoverOverride`・`holdsNonExportedData`、`PageLayoutOverride.state`)は値の型へ移す(名前は同じ)。モデルには保存する列と、段 6 まで記録の移行が読む
+`legacyFileNodeIdentifier` だけを残す。`PageLayoutOverride.state` の set が更新日を進める今の決まりは、値の型の set に移す。
+
+| 今 | 置き換え | 要件 |
+|---|---|---|
+| LayoutStore が 3 つの表を全件取って写しを持ち、書くたびに写しを直す(挿入・削除・鍵の引っ越し・全件の捨て直し) | 写しを持たない。読みは `records.rows(…, bookID:)`(ページの表は 1 ページ 1 行に絞った行)。全部の行が要る所は下の「全部の行」 | R2・R9 |
+| `existingOrNewSettings` が行を作って返し、呼ぶ側がモデルの欄を書き換え、最後に `saveAndNotify` で保存 | 無ければ `insert(…, deferred: true)`、あれば `update(…, deferred: true)` で欄を書き、最後に `flush()` と知らせ(保存は今と同じく操作 1 回に 1 回) | R2 |
+| 読みの口(`bookLayoutSettings`・`pageOverrides`・`pageOverride`・`pageRotations`)が `@Model` を返す | 値の型を返す(名前と引数は同じ) | R10 |
+| ビューアが `bookLayoutSettings: BookLayoutSettings?` を持つ(生きたモデルなので、書いた直後の値がいつも見えていた) | 持たずに、読むたびに `layoutStore.bookLayoutSettings(forBookID:)` から引く計算した欄にする(窓口の写しの辞書を引くだけ)。値を持つと、書いてから知らせで読み直すまで(デバウンス ―― ViewerViewModel.swift:419)古い値になる | R2(今の見え方を保つ) |
+| 外の読み手(CoverOverrideController・書き出し・編集ウインドウ・取り込みと書き出し・カバー作り・サムネイル・ビュー 4)が `BookLayoutSettings?`・`[PageLayoutOverride]` を受ける | 型の名前を値の型に替える(欄の名前は同じ)。どれもその場で読むだけで持ち続けない(引数・ローカル変数だけ) | R10 |
+| `deleteLayoutRow`(選んだ本の設定 1 行とページ単位の全部の行を消す) | 本の設定は選んだ 1 行の id を `delete`、ページ単位の 2 つの表は `eraseBooks([bookID], in: [PageLayoutRow, PageRotationRow])`(その本の行を全部)。重なった本の設定を全部消す処理は足さない(今と同じ) | R2 |
+| `discardPageLayout`・`clearPageLayoutStates`・`repairStalePageKeys`(ページ単位の行を全部扱う) | `all(PageLayoutRow.self)` を本で絞った行(重なった行を含む)の id で `update`・`delete` | R2 |
+| `applyBookRelocation`・`reconcileBookIDIfMoved`(3 つの表を一緒に動かす。本の設定の写しの鍵の引っ越し) | `rekeyBooks(moves, in: [BookLayoutRow, PageLayoutRow, PageRotationRow])`(行き先の判定は 3a の 3 で 3 つの表の和 ―― 今と同じ)。開いたときは候補のうち本の設定の更新日の新しい元を選ぶ今の決まりを残し、その 1 組を渡す | R2・R9 |
+| `layoutBookIDs`(@Published、レイアウトのある本) | 機能側に残す。組み立ては窓口の `all` から(起動時と全件削除の後)と、書いた本ごと(今と同じ) | R7 |
+| 環境設定の「すべて削除」(`deleteAllLayoutData`、3 つの表の全件を消す) | 3 つの表の `all` の id を `delete` | R2 |
+
+**全部の行**: 窓口の `rows(bookID:)` はページの表を 1 ページ 1 行に絞るので、消す・付け替える・鍵を直す所は絞らない読みが要る。口を足さず、
+`all` を本で絞って使う(上の表)。`all` は全部の本の行をなめるので、読むだけの所(書き出し・取り込み・表示)では使わず `rows` を使う。
+
+### 触る所の全部(段 3)
+
+- 窓口: Services/Persistence/ の RecordRow.swift(宣言 2 つを替える)・Records.swift(`rows` の分岐・`rekey` の和)・ReadingStateRow.swift・BookmarkRow.swift
+  (宣言を新しい形に)、新しいファイル BookLayoutRow.swift・PageLayoutRow.swift・PageRotationRow.swift。
+- Models/BookLayoutSettings.swift・PageLayoutOverride.swift・PageRotationOverride.swift(計算した欄を値の型へ。保存する列とスキーマは変えない)。
+- ViewModels/LayoutStore.swift(写しと直し方を消し、窓口を通す。全部の関数)。作り方 `init(modelContext:rows:…)` は今のまま(`modelContext` は
+  同定の記録のため段 6 まで残る)。App/AppStores.swift はビルドで要れば。
+- 外の読み手 13 ファイル(上の一覧から LayoutStore・ItemRecords・QooViewerApp を除いたもの): 型の名前。ViewerViewModel は持つ欄を計算した欄に。
+- テスト: 型の名前を書く 14 ファイルと、ビルドで出たもの。RecordsTests に 3a・3b のテスト。
+- docs/06-persistence.md(行の窓口の節にレイアウトと宣言の 3 通り)、CLAUDE.md(SwiftData の段落の「so far reading states and bookmarks」)。
+- 台帳の表(scripts/ledger/tables/)。CI の材料から作る。
+
+### 数(段 3、前 → 後の見込み)
+
+| 数 | 前 → 後 |
+|---|---|
+| Swift の行 | 窓口 +約 230(値の型 3 つ 約 200 ―― うちモデルから移す計算した欄 約 70、宣言と分岐 約 30)、モデル −約 70、LayoutStore −約 150(写し 3 つと直し方・鍵の引っ越し)、ビューア −約 5、テスト +約 120 |
+| 型 | +3(値の型)、+1(「本ごとに何行か」の列挙) |
+| 状態 | LayoutStore −3(写し)、ビューア −1(持つ設定) |
+| 公開の口 | 窓口 +0(宣言の形を 2 つ替える)。LayoutStore の口の名前と引数は変えない(戻り値の型が値の型に) |
+| 決まり | 0(「行は `Records` を通す」に表が 3 つ加わる。段 3前 で LayoutStore に入れた選び方は窓口の宣言になる) |
+
+### 確かめる項目(段 3)
+
+- CI のテスト(RecordsTests・`DisposableStore`): 3 つの表の行を書く → 閉じる → 開き直す / ページごとに 1 行の選び方 / 3 つの表を一緒に付け替えて
+  ページの鍵(並びを含む)が書き換わり、`compositeKey` も新しい本とページの鍵になり、更新日が進まず、行き先に 1 つの表でも行があれば動かない /
+  `deferred` の何行もの書き込みが `flush` で 1 回の保存 / 出さない旧列が `update` の後も残る / ビューアがレイアウトを書いた直後(知らせの前)に
+  新しい値を読む(持つ欄を計算した欄にしたことの見張り)。
+- 既存のテスト: LayoutStoreTests(段 3前 のテストを含む)・PageRotationTests・BookLayoutEditorTests・SourceLayoutImportTests・PageKeyRelocationTests・
+  BookRecordRelocatorTests・ShelfCoverSeparationTests・ContentFingerprintTests・ReadingStateReplacementTests・LibraryImportTests・LibraryBackupTests・
+  ViewerViewModelTests・StorePersistenceTests・StoreSchemaGuardTests ほか全体。
+- 台帳: 3 つのモデルの参照が、窓口のフォルダ・モデルのファイル・`QooViewerApp.modelTypes`・`ItemRecords.migrateIfNeeded` の外に 0。
+- `check-all.sh`、Release(警告をエラー扱い)、CI の 3 つのジョブ(Xcode 26.6 の Release で値の型・列挙を確かめる ―― e3e6b665 の前例)。
+- 実機: 無し(見た目は変わらない。ビューアの読み直しはテストで確かめる)。
+
+### 壊し方の点検(段 3、PLN-19)
+
+| 場面 | 今 | 段 3 の後 | 対処 |
+|---|---|---|---|
+| ビューアが自分で書いた直後に設定を読む(見開き・読み方向の切り替え、ComicInfo の取り込み、補正) | 生きたモデルを持つので書いた値が見える | 計算した欄で毎回窓口から読むので、同じく見える | テスト(書いた直後の読み) |
+| 別のウインドウ・編集ウインドウがレイアウトを書く | 知らせ → デバウンス → `reloadLayoutData` | 同じ(知らせは今のまま) | 既存のテスト |
+| 差し替えの疑いを確かめている間(`pendingLayoutReplacementStatus`) | `reloadLayoutData` は読み直さないが、持つモデルは生きているので値は新しい | 計算した欄なので同じく新しい(画面へ当てない約束は今のまま `reloadLayoutData` の入口が守る) | 既存の ReadingStateReplacementTests |
+| 外の読み手が値を持ち続ける | 持ち続ける所はビューアの `bookLayoutSettings` だけ(型の名前を書く所は ViewerViewModel.swift:275 の欄・:3568 の引数、BookExportViewModel.swift:693 の引数だけ ―― `git grep`。ほかは読みの口の戻り値をその場で使う) | ビューアは計算した欄に(上の表)。ほかは同じ | 実装のときに 13 ファイルを読み直して確かめる |
+| 消した行を読んで落ちる | 守りのコメントで避けている | 値なので起きない | ― |
+| 消す・付け替える・鍵を直す操作で、重なったページの行 | 写しを直に使い全部を扱う(段 3前) | `all` を本で絞った行・`eraseBooks`・`rekeyBooks`(どれも重なった行を含む) | 段 3前 のテスト(消す操作で重なった行も残らない) |
+| アプリの中の移動で、行き先に本の設定は無いがページ単位の行だけある | 3 つの表の和で「ある」とみなし、どれも動かさない | 3a の 3 で同じ | 3a のテスト |
+| `compositeKey`(デバッグ用。保存すると NUL の手前で切れる ―― PageLayoutOverride.swift) | 付け替え・鍵の直しで書き直す | `write(to:)` が本とページの鍵から書く | テスト(付け替えの後の値) |
+| 保存の回数 | 操作 1 回に 1 回(`saveAndNotify`) | `deferred` で積んで `flush` 1 回 | 既存の通知の回数のテスト |
+| 保存の失敗 | `lastSaveErrorMessage` に入れて黙る | 窓口の 1 か所でログ(I1。見え方は同じ)。LayoutStore の `lastSaveErrorMessage` を読む所はアプリ・テストとも無い(`git grep`。A1)ので、消して窓口のログに替える | ― |
+| シークレットウインドウ・StackNest・シークレットフォルダの本 | LayoutStore を呼ばない(機能側で止めている) | 同じ | 既存のテスト |
+| 起動の重さ | LayoutStore の init が 3 つの表を全件読む(`rebuildLayoutBookIDs`) | 窓口が 3 つの表を最初に使うときに 1 度読む(同じ回数) | ― |
+| 古い版のアプリで同じ保存データを開く | ― | スキーマを変えない(列はそのまま、旧列も残す) | `StoreSchemaGuardTests`(世代を足さない) |
+
+**まれな場面**: 無し(段 3前 で選び方と更新日を揃えたので、段 3 は見える振る舞いを変えない)。
+
+**必ず動く場面**: 段 3前 の一覧と同じ(ビューアのレイアウトの操作と表示、編集ウインドウ、EPUB・PDF の取り込み、差し替えの検知と破棄、カバー・コレクション表紙、
+書き出し、保存データの書き出し・取り込み、移動・名前の変更への追従、環境設定の「すべて削除」)。
+
+**範囲外**: 重なった行の掃除(I10 で消さないと決まっている)。
+
+**メインの重さ(main-thread-cost-check-per-function)**: 写しの最初の読み込みは今の LayoutStore の init の全件読みと同じ 1 回。読みは辞書を引くだけ
+(ビューアの計算した欄は呼ぶたびに引くが、本の鍵での辞書の検索 1 回)。`all` を本で絞る所(消す・鍵を直す・破棄)は全部の行を 1 回なめる
+(ページ単位の行は数千〜数万行になりうる。利用者の操作 1 回に 1 度で、今の写しの捨て直しと読み直しより軽い)。
+
 ## 数(前 → 後)
 
 段 L: Swift の行・型・状態・公開の口 0 → 0。スクリプト Python 約 1,100 行 → 約 1,150 行(C1 約 30、C3 約 20)。表 7 → 7(行の書き換えだけ)。
@@ -783,20 +918,74 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
 - push する分(5252cad8 の後の ad3133c2・394349e0、HEAD 394349e0)の点検(自分で): 台帳の表の 3 行(上の行のとおり)と計画書の記録だけ。アプリ・テストのコードの変更は無い。
 - 段 3前 の CI: run 49234325930(394349e0)が 3 つのジョブとも成功(台帳の手順を含む)。段 3前 はここで終わり。
 
+段 3(2026-12-14。計画の点検、自分で):
+
+- 漏れ探し: 3 つのモデルを参照する所は CI 49228418687 の材料の索引(main.tsv。型とメンバーの記号の参照、モデルのファイルを除く)で 16 ファイル・
+  651 か所・関数 98 と数え、occ.tsv の層 DB の操作で LayoutStore の外が読むだけであることを確かめた(書きは LayoutStore の中だけ)。値を持ち続ける所は
+  `git grep` で型の名前を書く所を全部開いて、ビューアの欄 1 つだけと確かめた。テストは索引に無いので `git grep`(14 ファイル)とビルド。
+- 窓口の形: 口は足さず、宣言を 2 つ替え(本ごとに何行か・ページの鍵の書き換え)、付け替えの行き先の判定を渡した表の和にする。どれも今の
+  LayoutStore の決まり(ページごとに新しい 1 行 ―― 段 3前、本の設定の並びの鍵の書き換え ―― LayoutStore.swift の `relocatePageKeys`、3 つの表の和での
+  行き先の判定 ―― `applyBookRelocation`)を窓口へ移すもので、新しい決まりではない。今の 2 つの表(読書位置・ブックマーク)の結果は変わらない
+  (3a のテストと既存のテストで確かめる)。
+- 新しい振る舞い・状態・まれな場面の分岐: 見える振る舞いは変えない。ビューアの持つ欄を計算した欄にするのは、生きたモデルで見えていた値を
+  保つため(持つ値にすると知らせまで古くなる ―― 新しい振る舞いになる)。
+- 機能の決まりを窓口へ入れていないか(R7): `layoutBookIDs`・知らせ・差し替えの検知・EPUB の取り込みの決まり・カバーの決まりは LayoutStore に残る。
+- 先送り: `QooViewerApp.modelTypes` は段 8、`ItemRecords.migrateIfNeeded` の読みは段 6(段 2 と同じ)。
+- 計画の規約: 目的・要件・触る所の全部・数・確かめる項目・壊し方の点検・必ず動く場面・範囲外・メインの重さを書いた。UI の変更は無い
+  (PLN-18 は該当しない)。実機の検証は無い(PLN-17 は該当しない)。
+
+段 3 の実装(2026-12-14。差分の点検、自分で。コミット前):
+
+1. 3a(窓口の宣言): `RecordRow` の `holdsOneRowPerBook` を `rowsPerBook: RowsPerBook<Self>`(`.one` / `.onePerPage(ページの鍵の列)` / `.many`、総称の列挙)に、
+   `pageKeyColumns` を `relocatePageKeys(_:)` に替えた。`Records.rows` は 3 通りで分け(1 行・ページごとは `Table.newest(of:)` の同じ選び方)、
+   `rekeyBooks` は渡した表の本の鍵の和で動かす組を 1 度決めて各表へ当てる。読書位置・ブックマークは宣言を書き替えただけ(書き換える列は同じ)。
+   テストは「2 つの表を渡すと、行き先にどちらかの表で行があればどちらも動かない」を足した(表ごとに決めていた前の版ではブックマークだけ動く)。
+   ページごとに 1 行の選び方と並びの鍵の書き換えのテストは、その表が窓口に入る 3b に回した(3a の時点ではその宣言を使う表が無い)。
+   3a だけの差分は scratchpad の stage3a.patch に控えた(3b と別のコミットにするため)。
+2. 3b(移し替え): 値の型 `BookLayoutRow`・`PageLayoutRow`・`PageRotationRow`。モデルの計算した欄はそのまま値の型へ移し、モデルには保存する列と
+   `legacyFileNodeIdentifier` だけを残した(スキーマは変えない)。`PageLayoutRow.write` が本かページの鍵の変わったときに `compositeKey` を書く。
+   `LayoutStore` は写し 3 つと直し方(挿入・削除・鍵の引っ越し・`relocatePageKeys`・`overridesByPageKey`・`rotationsByPageKey`・`lastSaveErrorMessage`)を外し、
+   書き込みは `deferred` で積んで `saveAndNotify` の `rows.flush()` で 1 回保存。外の読み手で型の名前を書いていたのは BookExportViewModel の引数 1 つ
+   だけで、ほかはビルドがそのまま通った(欄の名前は同じ)。ビューアの `bookLayoutSettings` は「差し替えを確かめている間は nil、それ以外は LayoutStore から
+   引く」計算した欄にし、init の中の 3 か所の読みは `prepared.settings` に替えた(init の途中は計算した欄を読めない。値は同じ)。
+3. 書いている途中で見つけた、今と違う所(まれな場面だけ。新しい分岐を足したのは 3 の 1 か所):
+   - 開いたときの付け替え(`reconcileBookIDIfMoved`): 本の設定の行が無く、ページ単位の行だけがある所へは動かさず nil を返す(窓口の決まり ―― 3 つの表の和)。
+     以前はそれでも動かし、2 冊の行が混ざった。ページ単位の行は本の設定の行と一緒に作られるので、そうなるのは古い不具合の名残だけ。
+   - 表紙の元画像の掃除(`sweepOrphanedShelfCoverImages`): 参照が 1 つも無いときは掃除しない(足した分岐)。以前はフェッチの失敗を区別して掃除をやめて
+     いたが、窓口は読めなかった表を空として答えるので区別できない。作り直せない絵を隔離しないほうへ倒した。参照の無い画像が残るのは場所だけ。
+   - 表紙の分離の移行(`migrateCoverSeparation`): `completed` はいつも true。窓口は読めなかった表を空と答え、保存の失敗を呼ぶ側へ返さない(I1)。
+     その回の行が移らないまま済み印が立つのは、読めない・保存できない回だけ。
+   - 「すべて削除」(`deleteAllLayoutData`)は `delete(model:)` のまとめての削除から、窓口の行ごとの削除に(結果は同じ。行が多いと遅くなりうる緊急の操作)。
+4. 全部の行をなめる所(メインの重さ): `setPageRotation`(向きの表だけ。小さい)、`clearPageLayoutStates` と `repairStalePageKeys`(絞った行で対象が
+   あると分かったときだけ。鍵を直すのは開くたびに呼ばれるので、直すものの判定は絞った行 ―― 重なった行は同じページの鍵を持つので同じ集合)。
+   本ごとに全部を消す所は窓口の `eraseBooks`(本の索引を引くだけ)。`knownBookIDs` は `layoutBookIDs`(書くたびに保つ)と本の設定の行の本の和にして、
+   ページ単位の行をなめない。`allBookLayoutSettings` は本の設定の表(本の数)をなめる。
+5. 範囲の外で古くなった記述: BookMetadataStore.swift の `lastSaveErrorMessage` のコメントが「LayoutStore.lastSaveErrorMessageと同じ目的」と書き、docs/12 の
+   1 行が `lastSaveErrorMessage` を挙げる。どちらも合意した範囲の外なので触っていない(BookMetadataStore 自身の欄は残っている)。
+6. テスト: 3 つの表の保存 → 開き直し、ページごとの選び方(入れる順 2 通り)、3 つの表の付け替え(並び・カバー・表紙の鍵、合成の鍵、更新日、
+   1 つの表に行のある行き先へは動かない)、本の設定の旧列が書き換えの後も残る、ビューアが知らせの前にほかの書き手の値を読む(持つ値なら書かない)。
+   段 3前 のテストの補助 `storeReading` は新しい窓口で読ませる形に(窓口は表を最初に使うときに 1 度だけ読むので、直に入れた行を見ない)。
+   モデルの欄を直に書き換えていた 3 つのテスト(以前の版の行を作る所)は窓口の `update` で書く形に。
+7. 確かめた結果: 全テスト 2460 件、`check-all.sh`、Release(警告をエラー扱い)のビルドが手元で通った。台帳の表は CI の材料で確かめる。
+   数: LayoutStore 1,487 → 1,268 行、窓口の新しいファイル 318 行(見込み約 200 ―― 本の設定の差分の書き込みが列ごとで長い)、モデル −67 行。
+8. 差分の読み直し(コメントを除く): モデル 2 つから消した計算した欄 9 つ(`readingDirectionOverride`・`forcedDisplayMode`・`pageOrderOverride`・
+   `isBookLevelSettingEmpty`・`coverCropAnchor`・`hasCoverOverride`・`hasShelfCoverOverride`・`holdsNonExportedData`・`PageLayoutOverride.state`)は、
+   `BookLayoutRow`・`PageLayoutRow` に本体を変えずに移っていることを 1 つずつ突き合わせた。読書位置・ブックマークの `relocatePageKeys` は以前の
+   `pageKeyColumns` の 1 列の書き換え(nil の鍵は触らない・relocate が nil なら残す)と同じ。`RecordRow` は宣言 2 つの差し替えと列挙の追加だけ。
+
 ## 引き継ぎ(2026-12-14、セッションの切り替え)
 
 **今の状態**(2026-12-14、段 3前 の終わり)
 - ブランチ `db-commonization`(main から。PR はまだ作っていない)。段 L・P・1・2・3前 が終わった。最後の push は 394349e0 で、
   CI 49234325930 が 3 つのジョブとも成功。
 - 段 3前: 035b3226(コード)・ad3133c2(台帳の表)。レイアウトの重なった行は更新日の新しい行(ページ単位を含む)、付け替えで更新日を進めない。
-- 作業ツリーに残るもの: この文書の「## 自分での点検」の push の点検と段 3前 の CI の行、この引き継ぎ(コミットしていない)。自動リネームの記録
-  `docs/plans/auto-rename-watch-start-fix-2026-12-14.md`(未追跡。段 2 の範囲の外なので、扱いは利用者に伺う)。
+- 自動リネームの記録 `docs/plans/auto-rename-watch-start-fix-2026-12-14.md` は 8c181c67 でコミットした(利用者「よい」、2026-12-14)。
 - 窓口に入った表: 読書位置(`ReadingStateRow`)とブックマーク(`BookmarkRow`)。形と決まりは「段 1 の中身」「段 2 の中身」、docs/06「行の窓口」。
 
 **次の手**
-- 段 3(レイアウトの 3 つの表 `BookLayoutSettings`・`PageLayoutOverride`・`PageRotationOverride` を窓口へ。見える振る舞いは変えない)の中身を
-  書いて合意をもらう。触る所は、前の段を終えた時点の台帳(CI 49234325930 の材料の索引)で数える。窓口に要る宣言: ページの表の「本とページの組で
-  1 行」(段 3前 の選び方を窓口の規則にする)、ページの鍵の列、合成の鍵(`compositeKey`)。
+- 段 3 は合意済み(利用者「進めて」、2026-12-14)。3a と 3b を実装し、手元の確かめ(全テスト・`check-all.sh`・Release)が通った
+  (「## 自分での点検」の段 3 の実装)。コミットは利用者の「よい」で 3a(87556626)とその次の 3b の 2 つ。次は push 前の点検(自分で。HEAD の
+  ハッシュを書く)→ push(伺う)→ CI → 台帳の表を CI の材料から直す。
 
 **作業の決まり(このブランチで踏んだもの)**
 - 関門: コードの書き換えは「## 合意する段」の範囲の中だけ。`git add` と `git commit` は別の Bash で、未ステージのコードの変更があると

@@ -6,9 +6,9 @@
 |---|---|---|---|
 | 読書位置(最後のページ・見開き/単ページ・読み方向・表示モード)+指紋 | SwiftData `BookReadingState` | 行の窓口 `Records`(値は `ReadingStateRow`。2026-12-14 の段 1、下の「行の窓口」) | 環境設定「データを保持する本の数」(既定 500 冊)を超えたら古い順に自動削除。保存データの書き出しに入る(2026-09-23 → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ)) |
 | ブックマーク | SwiftData `Bookmark` | 行の窓口 `Records`(値は `BookmarkRow`。2026-12-14 の段 2)を `BookmarkStore` / `ViewerViewModel` が使う | 無制限(自動削除しない) |
-| レイアウト(本全体) | SwiftData `BookLayoutSettings` | `LayoutStore` | 無制限 |
-| レイアウト(ページ単位) | SwiftData `PageLayoutOverride` | `LayoutStore` | 無制限 |
-| ページごとの画像の向き | SwiftData `PageRotationOverride`(2026-11-23、`StoreSchemaGuard` の世代 6) | `LayoutStore` | 無制限 |
+| レイアウト(本全体) | SwiftData `BookLayoutSettings` | 行の窓口 `Records`(値は `BookLayoutRow`。2026-12-14 の段 3)を `LayoutStore` が使う | 無制限 |
+| レイアウト(ページ単位) | SwiftData `PageLayoutOverride` | 行の窓口 `Records`(値は `PageLayoutRow`。段 3)を `LayoutStore` が使う | 無制限 |
+| ページごとの画像の向き | SwiftData `PageRotationOverride`(2026-11-23、`StoreSchemaGuard` の世代 6) | 行の窓口 `Records`(値は `PageRotationRow`。段 3)を `LayoutStore` が使う | 無制限 |
 | (お気に入り) | **2026-10-24 に機能ごと削除** | ―― | 改善要望5で入り口を閉じたまま使わなくなったので、利用者の判断でモデル(`FavoriteBook` / `FavoriteFolder`)・ストア・ウインドウ・JSON の節をすべて消した。既存のストアからは SwiftData の軽量マイグレーションが表ごと落とす(`StoreSchemaGuard` の世代 5。削除したエンティティの名前は `retiredEntityNames` に並べ、「知らない表 = 新しいアプリのストア」の判定から外す)。設定の 4 つのキーは起動時に消し、保存データの JSON にも入れない(`AppPreferences.retiredFavoritesKeys` の 1 か所に書き、`SettingsBackup.excludedKeys` もそれを読む ―― 2 か所に書くと片方だけ直して控えから書き戻しうる) |
 | 書誌メタデータ | SwiftData `BookMetadata` | `BookMetadataStore` | 無制限 |
 | コレクショングループ / コレクション / その中の本(2026-12-05 までの UI 名は「ライブラリ / コレクション」。型名はそのまま) | SwiftData `BookLibrary` / `BookCollection` / `CollectionItem` | `CollectionStore` | 無制限。コレクショングループは必ず1つ以上(既定のグループは名前を持たず表示言語で組み立てる。以前の既定名「ライブラリ」「Library」のままの行も既定として拾い直す)。`BookCollection.autoFolderSyncs`(自動登録フォルダと同期するか。2026-12-05、既定 false、`StoreSchemaGuard` の世代 7。開き直しても残ることは `StorePersistenceTests`)。→ [14](14-library-collections.md) |
@@ -44,18 +44,27 @@
 ## 行の窓口(`Records`、2026-12-14)
 
 保存データの行を読み書きする共通の口(`Services/Persistence/`。計画は docs/plans/db-commonization-plan-2026-12-14.md)。
-段 1 で読書位置(`BookReadingState`)、段 2 でブックマーク(`Bookmark`)を移した。ほかの表は段 3 以降で移す。
+段 1 で読書位置(`BookReadingState`)、段 2 でブックマーク(`Bookmark`)、段 3 でレイアウトの 3 つの表(`BookLayoutSettings`・
+`PageLayoutOverride`・`PageRotationOverride`)を移した。ほかの表は段 4 以降で移す。
 
-- 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow`)と `Records` の口(`rows` / `all` / `row` / `insert` / `update` / `delete` /
+- 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow` / `BookLayoutRow` / `PageLayoutRow` / `PageRotationRow`)と `Records` の口(`rows` / `all` / `row` / `insert` / `update` / `delete` /
   `eraseBooks` / `rekeyBooks` / `flush`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
 - アプリに 1 つ(`AppStores.records`。画面は `\.records`、テストは `InMemoryLibrary.records`)。中のコンテキストは上の共有の 1 つ。
 - 写し: 表ごとに最初に使うときに全行を 1 度だけ読み、以後の読みは写しから。`#Predicate` は使わない(規約 3)。
-- 本ごとに 1 行の表で行が重なっていたら、更新日の新しい行を返す(同じなら先に読んだ行)。重なった行は消さない。
+- 1 行のはずの所(本ごと、またはページごと)で行が重なっていたら、更新日の新しい行を返す(同じなら先に読んだ行)。重なった行は消さない。
 - 書くのは変わった欄だけ(同じ行を 2 つのウインドウが別々の欄で直しても、互いの欄を書き戻さない)。`deferred` の書き込みは
   0.4 秒まとめて保存し、`flush` で今すぐ保存する。
-- `rekeyBooks` は移った先に行があれば動かさず、フォルダの本のページの鍵も書き換え、更新日は進めない(付け替えは編集ではない)。
-- 本ごとに 1 行の表(読書位置)は `rows(bookID:)` が更新日の新しい行を 1 つ返し、何行も持つ表(ブックマーク)はその本の行を全部、
-  読み込み・作った順に返す(`RecordRow.holdsOneRowPerBook`)。
+- `rekeyBooks` は移った先に渡した表のどれかで行があれば、どの表も動かさない(一緒に動く表のまとまりで決める。段 3 で表ごとから替えた
+  ―― 以前の `LayoutStore` の 3 つの表の和と同じ)。フォルダの本のページの鍵も書き換え(行が自分の鍵の欄を書き換える ――
+  `RecordRow.relocatePageKeys`。本の設定は並び `pageOrderOverride` の鍵も)、更新日は進めない(付け替えは編集ではない)。
+- 本ごとに何行かは表が宣言する(`RecordRow.rowsPerBook`): 本ごとに 1 行(読書位置・本のレイアウトの設定)は `rows(bookID:)` が
+  更新日の新しい行を 1 つ、ページごとに 1 行(ページ単位のレイアウト・画像の向き)はページごとに 1 つ、何行も持つ表(ブックマーク)は
+  その本の行を全部、どれも読み込み・作った順に返す。重なった行も含めて全部が要る所(消す・鍵を直す)は `all` を本で絞るか、
+  `eraseBooks` を使う。
+- レイアウト: `LayoutStore` は写しを持たず窓口を通し、操作の中の書き込みを `deferred` で積んで最後に `flush` で 1 回保存する
+  (以前と同じく操作 1 回に 1 回)。保存の失敗は窓口が記録する(以前の `lastSaveErrorMessage` は読む所が無かったので外した)。
+  ビューアは本の設定を持たず、読むたびに `LayoutStore` から引く(以前は生きたモデルを持っていたので書いた直後の値が見えていた。
+  値を持つと知らせで読み直すまで古い値が残る)。
 - ブックマーク: 画面・取り消しの控えはブックマーク自身の id(`BookmarkRow.id`。窓口の `RecordID` とは別)で指し、書く・消す・控える前に
   窓口の今の行を引き直す(シートやサイドパネルが持つ値は古いことがある)。行は値なので、以前 `@Model` の観察で届いていた書き込み
   (鍵の付け替え漏れの直し・ビューアの番号の振り直し)も `.bookmarksDidChange` を出す。ビューアの振り直しの知らせには
@@ -77,8 +86,8 @@
 3. **`#Predicate` で絞り込まない。** `#Predicate<BookReadingState> { $0.bookID == bookID }` の
    ような絞り込みが、レイアウト変更直後などに**0件を誤って返す**ことが実機で確認された
    (キャプチャしたローカル変数名がモデルのプロパティ名と同名なのが関係している可能性が高い)。
-   全件フェッチして Swift 側で filter し、各ストアが辞書のキャッシュ
-   (`cachedSettingsByBookID` など)を持って insert/delete のたびに差分を反映する。
+   全件フェッチして Swift 側で filter し、各ストアが辞書のキャッシュを持って insert/delete のたびに差分を反映する
+   (行の窓口へ移した表 ―― 上の「行の窓口」―― では、写しは窓口が持つ)。
 4. **後から属性を追加するときは、宣言時のデフォルト値を必ず付ける**(`var updatedAt: Date = Date()`)。
    無いと、その属性が無かった頃のデータを開く際に「Validation error missing attribute values
    on mandatory destination attribute」で起動できなくなる(当時のお気に入りの `updatedAt` で実際に踏んだ)。
@@ -89,7 +98,7 @@
 6. `@Model` の型(`BookLibrary` / `CollectionItem` など)に `Identifiable` を付けない(付けると MainActor 自動分離の
    影響で `PersistentModel` に適合しないというビルドエラー)。`ForEach(..., id: \.id)` で使う。
 7. `save()` の失敗を `try?` で握りつぶす箇所が多いが、ストアは `lastSaveErrorMessage` に残して
-   `NSLog` する(Console.app で追える)。
+   `NSLog` する(Console.app で追える)。行の窓口へ移した表の保存の失敗は、窓口が統合ログ(カテゴリ `Records`)に残す。
 8. **ストアが開けないときの復旧**: `modelContainer` の生成に失敗すると、起動時に「保存データを
    削除して作り直すか」を尋ねる `NSAlert` を出す。削除は `pendingStoreResetDefaultsKey` を立てて
    **終了時/次回起動時に**、SwiftData の実ファイル(sqlite + -wal/-shm)を `FileManager` で消す

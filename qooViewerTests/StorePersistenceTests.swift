@@ -359,6 +359,6 @@ struct StorePersistenceTests {
         #expect(records.anchorsNow(for: ["/books/folder"])["/books/folder"]?.mountVolume == "volume-1")
         let rows = try container.mainContext.fetch(FetchDescriptor<BookLayoutSettings>())
         #expect(rows.first?.externalCoverPath == "/images/cover.jpg")
-        #expect(rows.first?.hasCoverOverride == true)
+        #expect(rows.first.map { BookLayoutRow(model: $0).hasCoverOverride } == true)
     }
 }
