@@ -642,23 +642,29 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
   3. 知らせと組み直しは以前と同じ(`"bookID"` と `"oldBookID"`)。保存は `rekeyBooks` の 1 回(以前は `flush` の 1 回)。
   4. テスト: 名前の順で最初のパスだけ動き、残りは元のパスに残る・鍵が付け替わる・更新日が進まない・今のパスに行があれば何もしない
      (BookmarkKeyResolutionTests)。全テスト 2449 件が手元で通った。
+  コミットは 5612d466(この点検の対象)。
+  段 2b の CI 49215989955: Debug・Release は成功。macOS 27 は台帳の手順だけが落ちた(関数の表の差 2 = `BookmarkStore.reconcileBookIDIfMoved` の
+  1 件の鍵の付け替え)。ページの鍵の書き換えが窓口へ移ったので、扱う物から「ページの鍵」が外れた。本体を読み直し、判定は前と同じ
+  「比べる,鍵にする」(今のパスと候補を比べ、候補のパスを `rekeyBooks` に渡す辞書の鍵にする)。その材料(Xcode 27.1)で 7 つの表の差 0、
+  `check-all.sh` 通過(2026-12-14、手元)。コミットは 473d8df3。
 
 ## 引き継ぎ(2026-12-14、セッションの切り替え)
 
-**今の状態**
-- ブランチ `db-commonization`(main から。PR はまだ作っていない)。段 L・P・1 が終わった。段 1 の最後のコード・台帳は f8d5b1e2 まで push
-  済みで、CI 49188177742 が全部通った。その後の記録のコミット 8cfbcad1・6b6af119 も push 済み。243fb495 から後は push していない(push は利用者に伺う)。
-- 段 1 で入ったもの: 行の窓口 `Records`(`qooViewer/Services/Persistence/`。`RecordRow`・`RecordID`・`ReadingStateRow`・`\.records`)。
-  読書位置(`BookReadingState`)はすべて窓口を通る。形と決まりは「段 1 の中身」と docs/06「行の窓口」、CLAUDE.md の SwiftData の段落。
-- 段 1 の外で直したもの: 自動リネームの見張りの起点(5ea8f47f。「別の課題」の CI の失敗)。
-
-- 段 2 は合意済み。2a(見える振る舞いを変えない移し替え)を作業ツリーに実装した(未コミット): `BookmarkRow`、`BookmarkStore`・
-  ビューア・取り消し・画面の型を窓口へ、テスト(`RecordsTests` に段 2 の 7 件、既存の直し)、docs/06・CLAUDE.md。全テスト 2448 件と
-  `check-all.sh`、Release の警告ゼロのビルドを手元で通した。実装中に足したもの: ビューアの振り直しの知らせの印(`renumberedOnlyUserInfoKey`。
-  「壊し方の点検(段 2)」の表)。
+**今の状態**(2026-12-14、再起動の後)
+- ブランチ `db-commonization`(main から。PR はまだ作っていない)。段 L・P・1・2 のコードが入った。
+- 段 2a: 10e8630d(コード)・e2c4a034(台帳の表)。CI 49211945067 が 3 つのジョブとも成功。
+- 段 2b(I15): 5612d466。CI 49215989955 は Debug・Release 成功・macOS 27 は台帳の手順だけ失敗(「## 自分での点検」の段 2b の CI の行)。
+  台帳の表の 1 行(`scripts/ledger/tables/functions.tsv`)を直し、手元で差 0。コミットは 473d8df3(push はまだ)。
+- 作業ツリーに残るもの: この文書の「## 自分での点検」と引き継ぎ(コミットしていない)。自動リネームの記録
+  `docs/plans/auto-rename-watch-start-fix-2026-12-14.md`(未追跡。段 2 の範囲の外なので、扱いは利用者に伺う)。
+- 窓口に入った表: 読書位置(`ReadingStateRow`)とブックマーク(`BookmarkRow`)。形と決まりは「段 1 の中身」「段 2 の中身」、docs/06「行の窓口」。
 
 **次の手**
-- 2a のコミット(利用者の指示を待つ)→ push(伺う)→ CI → 台帳の表を CI の材料から → 2b(I15)を別のコミットで。
+- push の前の点検(`brief range`)→ push(伺う)→ `gh workflow run build.yml --ref db-commonization` → 3 つのジョブの成功で段 2 は終わり。
+- その後、次の段(段の一覧の「3 前」: レイアウトの I10・I11 を今の `LayoutStore` の上で)の中身を書いて合意をもらう。読んだ所:
+  I11 は `LayoutStore.reconcileBookIDIfMoved` の `matched.updatedAt = Date()`。I10 は `settingsByBookID()`(フェッチ順で最初)と、
+  ページ単位の行の「最初」(`overridesByPageKey`・回転の `existing.first`・`writeRotations`)。ページ単位の重複まで I10 に入るかは提案で
+  決まっていないので、1 項目として伺う。
 
 **作業の決まり(このブランチで踏んだもの)**
 - 関門: コードの書き換えは「## 合意する段」の範囲の中だけ。`git add` と `git commit` は別の Bash で、未ステージのコードの変更があると
