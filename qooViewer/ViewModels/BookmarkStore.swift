@@ -305,31 +305,21 @@ final class BookmarkStore: ObservableObject {
     /// でもブックマークを引き継げるようにしたい(ボリュームを跨いだ移動は諦める)。
     ///
     /// 現在のbookID(パス)のブックマークが1件でも見つかれば、移動していない(または既に
-    /// 追従済み)とみなして何もしない。見つからない場合、この本のファイルノード識別子
-    /// (登録済みのBookmark.inodeNumber/volumeDeviceNumber)と一致するブックマークを探し、
-    /// 見つかればそれらすべてのbookIDを現在のパスへ書き換える。AppState.open(url:)から、
-    /// 本を開くたびに呼ばれる想定。
-    /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
+    /// 追従済み)とみなして何もしない。見つからない場合、この本と同じファイルノードを指す記録の鍵(`candidates`)のうち
+    /// 行のあるパスの分を、窓口の付け替え(`Records.rekeyBooks`)で現在のパスへ移す(複数あれば名前の順で最初の 1 つ ―― 本体の
+    /// コメント)。AppState.open(url:)から、本を開くたびに呼ばれる想定。
+    /// - Returns: 付け替えた元の `bookID`。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
     @discardableResult
     /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(LayoutStore の同名の引数のコメント)。
     func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String]) -> String? {
         guard entries(forBookID: book.id).isEmpty else { return nil }
-        // 同じiノードを指すブックマークが、過去の複数のパスに分かれて残っていることもありうる。今はその全部を今のパスへ集める
-        // (段 2b で窓口の付け替えの規則に揃える ―― 計画の I15)。
-        let candidates = oldBookIDs.filter { $0 != book.id }.flatMap { entries(forBookID: $0) }
-        guard !candidates.isEmpty else { return nil }
-        // 通知に載せる「元のパス」。候補が複数ある場合にどれを載せるかは元々一意に決まらないので、名前の順で最初に決め打ちする。
-        let oldBookID = Set(candidates.map(\.row.bookID)).sorted().first ?? candidates[0].row.bookID
-        for candidate in candidates {
-            records.update(BookmarkRow.self, id: candidate.id, deferred: true) { row in
-                // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
-                if let key = row.pageKey.flatMap({ PageKeyRelocation.relocated($0, fromBookID: row.bookID, toBookID: book.id) }) {
-                    row.pageKey = key
-                }
-                row.bookID = book.id
-            }
-        }
-        records.flush()
+        // 行のある候補のパス(今のパスは除く)。付け替えは窓口の `rekeyBooks` の規則で行う(2026-12-14、段 2b ―― 計画の I15):
+        // 候補が過去の複数のパスに分かれて残っていたら、アプリの中の移動と同じく、古いパスの名前の順で最初の 1 つの分だけが動き、
+        // 残りは元のパスに残る(消えない)。以前はここで全部を今のパスへ集めていた。ページの鍵の書き換えも窓口が行い、更新日は進めない。
+        let present = Set(oldBookIDs.filter { $0 != book.id && !entries(forBookID: $0).isEmpty })
+        // 動くのは名前の順で最初のもの(`BookRelocationPlan.moves(present:)` と同じ選び方。今のパスには行が無いので止まらない)。
+        guard let oldBookID = present.sorted().first else { return nil }
+        records.rekeyBooks(Dictionary(uniqueKeysWithValues: present.map { ($0, book.id) }), in: [BookmarkRow.self])
         rebuildGroups()
         postChange(bookID: book.id, extra: ["oldBookID": oldBookID])
         return oldBookID

@@ -298,4 +298,34 @@ struct BookmarkKeyResolutionTests {
         let after = try #require(library.bookmarks.bookmarks(forBookID: bookID).first).updatedAt
         #expect(after > before)
     }
+
+    // MARK: - reconcileBookIDIfMoved(2026-12-14、段 2b ―― 計画の I15)
+
+    @Test("開いたときの付け替えは、過去の複数のパスに分かれた行のうち名前の順で最初のパスの分だけを動かし、残りは元のパスに残す")
+    func reconcileMovesOnlyTheFirstOldPath() throws {
+        let library = try InMemoryLibrary(label: "bookmark-reconcile-i15")
+        defer { library.close() }
+        let current = "/books/now"
+        library.bookmarks.addBookmark(bookID: "/books/old-b", pageIndex: 1, pageKey: "/books/old-b/002.jpg", name: "b")
+        library.bookmarks.addBookmark(bookID: "/books/old-a", pageIndex: 0, pageKey: "/books/old-a/001.jpg", name: "a")
+        let before = try #require(library.bookmarks.bookmarks(forBookID: "/books/old-a").first).updatedAt
+        let book = MangaBook(id: current, title: "now", sourceURL: URL(filePath: current, directoryHint: .isDirectory), pages: [])
+
+        let moved = library.bookmarks.reconcileBookIDIfMoved(
+            book: book, candidates: ["/books/old-b", "/books/old-a", "/books/none"])
+
+        #expect(moved == "/books/old-a")
+        let rows = library.bookmarks.bookmarks(forBookID: current)
+        #expect(rows.map(\.name) == ["a"])
+        // フォルダの本のページの鍵も付け替え、更新日は進めない。
+        #expect(rows.first?.pageKey == "\(current)/001.jpg")
+        #expect(rows.first?.updatedAt == before)
+        #expect(library.bookmarks.bookmarks(forBookID: "/books/old-a").isEmpty)
+        // 残りのパスの行は消えずに残る。
+        #expect(library.bookmarks.bookmarks(forBookID: "/books/old-b").map(\.name) == ["b"])
+
+        // 今のパスに行があれば何もしない。
+        #expect(library.bookmarks.reconcileBookIDIfMoved(book: book, candidates: ["/books/old-b"]) == nil)
+        #expect(library.bookmarks.bookmarks(forBookID: "/books/old-b").map(\.name) == ["b"])
+    }
 }
