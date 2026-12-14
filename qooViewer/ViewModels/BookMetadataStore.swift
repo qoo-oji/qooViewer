@@ -60,9 +60,11 @@ final class BookMetadataStore: ObservableObject {
         let fetched = (try? modelContext.fetch(FetchDescriptor<BookMetadata>())) ?? []
         var byBookID: [String: BookMetadata] = [:]
         byBookID.reserveCapacity(fetched.count)
-        // 同じbookIDの行が万一複数あった場合は、フェッチ順で最初の1件を採用する
-        // (LayoutStore.settingsByBookIDと同じ扱い)。
-        for metadata in fetched where byBookID[metadata.bookID] == nil {
+        // 同じbookIDの行が万一複数あった場合は、更新日の新しい行を採る(同じ日時なら先に読んだ行。重なった行は消さない)。
+        // 行の窓口 `Records.rows`・LayoutStore.settingsByBookID と同じ選び方(2026-12-14、計画の I10 ―― 以前はフェッチ順で
+        // 最初の1件で、順は決まっていないので起動ごとに変わりえた)。
+        for metadata in fetched {
+            if let chosen = byBookID[metadata.bookID], chosen.updatedAt >= metadata.updatedAt { continue }
             byBookID[metadata.bookID] = metadata
         }
         cachedByBookID = byBookID
@@ -528,7 +530,8 @@ final class BookMetadataStore: ObservableObject {
             NotificationCenter.default.post(name: .bookMetadataUnlockedRowsRelocated, object: self)
         }
         matched.bookID = book.id
-        matched.updatedAt = Date()
+        // 更新日は進めない(付け替えは利用者の編集ではない。アプリの中の移動の `applyBookRelocation`・行の窓口の `rekeyBooks`・
+        // LayoutStore と同じ ―― 2026-12-14、計画の I11。以前は今にしていて、次の付け替えの候補の選び方が変わった)。
         // bookIDはキャッシュ辞書のキーそのものなので、旧キーから新キーへ移す。
         cachedByBookID?[oldBookID] = nil
         cachedByBookID?[book.id] = matched

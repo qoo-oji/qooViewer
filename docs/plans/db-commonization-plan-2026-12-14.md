@@ -54,8 +54,8 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 
 ## 合意する段
 
-- 段: 3 レイアウトの 3 つの表を行の窓口へ移す(「段 3 の中身」。3a 窓口の宣言の形と、3b 移し替えの 2 つのコミット)
-- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/BookLayoutSettings.swift, qooViewer/Models/PageLayoutOverride.swift, qooViewer/Models/PageRotationOverride.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/ViewModels/CoverOverrideController.swift, qooViewer/ViewModels/BookExportViewModel.swift, qooViewer/ViewModels/BookLayoutEditorViewModel.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/Services/CollectionCoverExtractor.swift, qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift, qooViewer/Views/BookmarkListView.swift, qooViewer/Views/BulkRenameBookmarksSheet.swift, qooViewer/Views/Welcome/Inspector/HomeInspectorPane.swift, qooViewer/Views/Welcome/CollectionGridView.swift, qooViewer/Views/Welcome/CollectionDetailView.swift, qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift, qooViewer/App/AppStores.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md
+- 段: 4前 メタデータの I10・I11 だけを今の `BookMetadataStore` の上で入れる(「段 4前 の中身」。1 つのコミット)
+- 範囲: qooViewer/ViewModels/BookMetadataStore.swift, qooViewerTests/*, docs/06-persistence.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md
 - Bash: 許す
 
 ## 段の一覧
@@ -694,6 +694,94 @@ I11(段 7前)。
 (ビューアの計算した欄は呼ぶたびに引くが、本の鍵での辞書の検索 1 回)。`all` を本で絞る所(消す・鍵を直す・破棄)は全部の行を 1 回なめる
 (ページ単位の行は数千〜数万行になりうる。利用者の操作 1 回に 1 度で、今の写しの捨て直しと読み直しより軽い)。
 
+## 段 4前 の中身(メタデータの I10・I11)
+
+目的への寄与: 段 4 でメタデータの表を窓口へ移すとき、窓口の規則(重なった行は更新日の新しい行・付け替えで更新日を進めない)に今の
+`BookMetadataStore` を先に揃えておき、段 4 を見える振る舞いを変えない移し替えにする(「段の一覧」の理由。段 3前 と同じ)。要件: R5。
+
+### 今の扱い(A1。BookMetadataStore.swift を開き、`BookMetadata` を参照する所を CI 49249256039 の材料の索引で数えて確かめた。2026-12-14)
+
+| 所 | 今の選び方・書き方 | 根拠 |
+|---|---|---|
+| 本ごとの行(`BookMetadata`)の重なり | フェッチ順で最初の行(`metadataByBookID()`)。読み(`metadata(forBookID:)`・`allMetadata()`・`allRecords()`)・書き(`upsert`・`upsertAll`・`importSourceMetadata`・`fillMissingFields`)・削除・刈り込み・付け替え(`reconcileBookIDIfMoved`・`applyBookRelocation`)はすべてこの辞書を通り、選んだ 1 行だけを扱う | BookMetadataStore.swift:58-70。ストアの外で `BookMetadata` を取るのは `ItemRecords.migrateIfNeeded`(ItemRecords.swift:277。全部の行を読み、ブックマークは日時の新しい行のものを採る ―― 段 6 で扱う)だけ(`FetchDescriptor<BookMetadata>` は 2 か所、`@Query` は無い)。ほかの 13 ファイル(書き出し・インスペクタ・題・保存データの書き出し・取り込み・掃除・メタデータの編集・下書きの移行・ビューア)はストアの口が返した行を読むだけ(索引の層 DB の操作が読みだけ) |
+| 付け替えで更新日を進める所(I11) | `reconcileBookIDIfMoved`(開いたときの付け替え)の `matched.updatedAt = Date()` の 1 か所だけ。`applyBookRelocation` は進めない | BookMetadataStore.swift:531、:548-582 |
+| 更新日を読む所 | ストアの付け替えの候補の選び方(:519、候補の中で更新日の新しい行)と `ItemRecords.migrateIfNeeded`(:278)だけ。画面にも保存データの JSON にも出ない(索引で `updatedAt` の参照を全部見た) | 同左 |
+
+### 変えること(BookMetadataStore.swift の中だけ)
+
+| 今 | 後 | 要件 |
+|---|---|---|
+| `metadataByBookID()` がフェッチ順で最初の行を採る | 更新日の新しい行を採る(同じ日時なら先に読んだ行 ―― 窓口 `Records.rows`、LayoutStore の `settingsByBookID()` と同じ)。重なった行は消さない | R5(I10) |
+| `reconcileBookIDIfMoved` が付け替えた行の `updatedAt` を今にする | 進めない(1 行を消す)。候補の選び方(候補の中で更新日の新しい行)と、新しいパスの読みだけの行を置き換える決まりは変えない | R5(I11) |
+
+足さないもの: 重なった行を消す・まとめる処理、選び方の口、知らせ。ストアの中で「選んだ 1 行だけを扱う」所(削除・刈り込み・付け替え)は今どおり
+(レイアウトのページ単位の行と違い、メタデータには本の行を全部扱う所が今も無い)。窓口へ移すのは段 4。
+
+### 触る所の全部(段 4前)
+
+- qooViewer/ViewModels/BookMetadataStore.swift(上の表の 2 行。`metadataByBookID()` のコメントの「フェッチ順で最初」の説明と、`reconcileBookIDIfMoved` の
+  コメントも直す)。
+- qooViewerTests/BookMetadataStoreTests.swift(新しいファイル。下のテスト。メタデータのストアの単体のテストのファイルが今は無いため ―― 付け替えの
+  テストは ExternalMoveTests にあるが、I10 は移動の話ではない)。
+- docs/06-persistence.md「移動・リネームへの追従」の段 3前 で足した 2 文に、メタデータを足す(「レイアウトは 2026-12-14 から」→ レイアウトとメタデータ)。
+- 台帳の表(scripts/ledger/tables/)。CI の材料で差が出たら直す。
+- CHANGELOG.md は触らない(指示が要る ―― CLAUDE.md)。
+
+### 数(段 4前、前 → 後の見込み)
+
+| 数 | 前 → 後 |
+|---|---|
+| Swift の行 | BookMetadataStore 約 +3・−3(辞書を組むループの条件 1 行、`updatedAt` の 1 行、コメント)、テスト +約 80 |
+| 型・状態・公開の口 | 0 |
+| 決まり | 0(窓口と LayoutStore と同じ規則をメタデータにも当てるだけ) |
+
+段 4 の数の数え直し(「## 数」の表の段 4 は段 P の材料で 14 ファイル・45 関数): CI 49249256039 の材料の索引で、`BookMetadata` の型とメンバーの記号を
+参照するアプリのファイルはモデルのファイルを除いて 16・関数 57(BookMetadataStore 21、BookMetadataRecord 13、BookExportViewModel 5、
+HomeInspectorMetadataSection 3、LibraryJSONSchema・ViewerViewModel・BookTitleResolver 各 2、ほか 9 ファイル各 1)、テストのファイル 11
+(今度の材料はテストも索引に入っている)。段 4 の合意の前に、この数で段 4 の中身を書く。
+
+### 確かめる項目(段 4前)
+
+- CI のテスト(BookMetadataStoreTests。`InMemoryLibrary` のコンテキストへ重なった行を直に入れて保存し、新しく作ったストアで読む。入れる順を逆にした 2 通りで):
+  1. 同じ本の行が 2 つあれば、`metadata(forBookID:)`・`allRecords()`・`allMetadata()` は更新日の新しい行(の値)を返し、`upsert` の書き込みはその行へ入る。
+  2. 重なった行は読み・書きで消えない(コンテキストの行の数が変わらない)。
+  3. `reconcileBookIDIfMoved` で付け替えた行の更新日が変わらない(I11)。
+- 既存のテスト: ExternalMoveTests・StorePersistenceTests・MetadataGeneratorTests・MetadataWorkspaceTests・LibraryImportTests・BookRecordRelocatorTests・
+  ItemRecordsTests ほか全体。
+- `scripts/ci/check-all.sh`、Release(警告をエラー扱い)のビルド、CI の 3 つのジョブ(台帳を含む)。
+- 実機: 無し(重なった行は今のアプリでは作られず、画面からは作れない。メタデータの更新日は画面に出ない)。
+
+### 壊し方の点検(段 4前、PLN-19)
+
+| 場面 | 今 | 段 4前 の後 | 対処 |
+|---|---|---|---|
+| 重なりの無い本(ふつうの本) | 1 行ずつ | 同じ行(選ぶ候補が 1 つ) | 既存のテスト |
+| 重なった本の値を書く(編集ウインドウ・インスペクタ・メタデータ生成・ファイルの書誌情報の取り込み) | フェッチ順で最初の行を書く。順は決まっていないので、次の起動で別の行が読まれ、書いた値が見えなくなりうる | 新しい行を書き、書いた行はさらに新しくなるので、次も同じ行が選ばれる | テスト 1 |
+| 重なった本のメタデータを削除・刈り込み | 選んだ 1 行だけを消す。もう 1 行は写しに出ず、次の起動で出てくる | 同じ(選ぶ行が新しい方になるだけ。重なった行を消す処理は足さない) | ― |
+| 付け替え(開いたとき・アプリの中) | 選んだ 1 行だけが動き、もう 1 行は元のパスに残る | 同じ(動くのが新しい方の行になる) | 既存の ExternalMoveTests・BookRecordRelocatorTests |
+| 開いたときの付け替えの更新日 | 今になる(画面には出ない。次の付け替えの候補の選び方と、同定の記録の移行の材料になる) | 変わらない(I11)。アプリの中の付け替えと同じ | テスト 3 |
+| 保存データの書き出し・取り込み | 書き出しは選んだ 1 行。取り込みの既存の行は選んだ 1 行 | どちらも新しい行。JSON の形は変わらない(更新日は書き出さない) | 既存の LibraryImportTests・LibraryBackupTests |
+| 同定の記録の移行(`ItemRecords.migrateIfNeeded`) | 全部の行を読む | 同じ(この段で触らない) | 既存の ItemRecordsTests |
+| 2 つのウインドウが同じ本を開いている | ストアは 1 つ | 同じ | 既存のテスト |
+| 古い版のアプリで同じ保存データを開く | ― | スキーマを変えない。重なった行も消さないので、古い版は今までどおり「最初」で読む | `StoreSchemaGuardTests`(世代を足さない) |
+
+**まれな場面**(I10 はこの場面だけの変化):
+
+| 場面 | 今 | 段 4前 の後 | 判定の根拠(合わせた前例) | 見せ方 | 取り消し | 確かめ方 |
+|---|---|---|---|---|---|---|
+| 同じ本にメタデータの行が重なっている(`@Attribute(.unique)` を外す前後の名残 ―― BookMetadataStore.swift:63-64 のコメント) | フェッチ順で最初(起動ごとに変わりうる) | 更新日の新しい行 | 窓口 `Records.rows` の選び方(I10、提案 §10 の 5)、LayoutStore の `settingsByBookID()`(段 3前)、このストアの付け替えの候補の選び方(:519) | 今と同じ(何も表示しない) | 今と同じ(選び方は取り消しの対象でない) | テスト 1・2 |
+
+**必ず動く場面**(段 4前 の後も今と同じに動く): メタデータの編集ウインドウの一覧・編集・ロック・削除・再生成 / ホームのインスペクタのメタデータの欄 /
+メタデータ生成(本を開く・スマートライブラリ・規則の変更)/ EPUB・PDF・ComicInfo の書誌情報の取り込み / 題の表示(`BookTitleResolver`)/ 本の書き出しの
+既定値 / 保存データの書き出し・取り込み / 読みだけの行の刈り込み / 本の移動・名前の変更への追従(アプリの中・外)/ 環境設定の「すべて削除」。
+どれも既存のテストがある。
+
+**範囲外**: 重なった行の掃除(ユーザーデータに触れる。消さないと決まっている ―― I10)。表をまたぐ付け替えの I11(段 7前)。`ItemRecords.migrateIfNeeded` の
+読み(段 6)。
+
+**メインの重さ(main-thread-cost-check-per-function)**: 写しを組むとき(起動と、アプリの中の付け替え `applyBookRelocation` の後に 1 回)に、同じ本の行が既にあれば更新日を 1 回比べる
+分だけ増える(今も全件を 1 度なめている。重なりの無い本では辞書の引き 1 回で今と同じ)。ほかの口は変わらない。
+
 ## 数(前 → 後)
 
 段 L: Swift の行・型・状態・公開の口 0 → 0。スクリプト Python 約 1,100 行 → 約 1,150 行(C1 約 30、C3 約 20)。表 7 → 7(行の書き換えだけ)。
@@ -995,10 +1083,28 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
 - 4c7ef533 を push し、流した CI 49255674374 は取り消した(利用者の指摘、2026-12-14: コードの変わらないコミットでは CI の材料が前の run と
   同じで、その材料で差 0 を手元で確かめてあるので、流しても同じ比べのやり直しにしかならない)。段 3 はここで終わり。
 
+段 4前(2026-12-14。計画の点検、自分で):
+
+- 漏れ探し: `BookMetadata` の型とメンバーの記号の参照を CI 49249256039 の材料の索引(main.tsv)で全部数えた(アプリ 16 ファイル・関数 57、テスト 11 ファイル)。
+  行を取るのは `FetchDescriptor<BookMetadata>` の 2 か所(ストアと `ItemRecords.migrateIfNeeded`)だけ、`@Query` は無い、ストアの外の 13 ファイルは
+  ストアが返した行を読むだけ(層 DB の操作が読み)。`updatedAt` の参照はストアの 4 か所と移行の 1 か所だけで、画面・JSON には出ない。
+- 新しい振る舞い・状態・まれな場面の分岐: 足さない。変えるのは I10・I11(提案 §10 の 5・6 で依頼者が決めたもの)をメタデータに当てる 2 行だけ。
+  段 3前 と違い、メタデータには本の行を全部扱う所が無いので、「全部の行を扱う所は写しを直に使う」の直しは要らない。
+- 機能の決まりを崩していないか: `MetadataGenerator` だけが値を作る決まり、読みだけの行の置き換え、消した行の控え(`deletedThisSession`)、
+  `allRecords()` の控えの差し替えは触らない。
+- 計画の規約: 目的・要件・触る所の全部・数・確かめる項目・壊し方の点検・まれな場面・必ず動く場面・範囲外・メインの重さを書いた。UI の変更は無い
+  (PLN-18 は該当しない)。実機の検証は無い(PLN-17 は該当しない)。
+- 合意した版(e1bed685)からのこの文書の差分: 「## 合意する段」の書き換え、「## 段 4前 の中身」の追加、この点検の追加、「## 引き継ぎ」の更新(未コミットだった分)。
+- 差分の点検(自分で、実装の後): BookMetadataStore.swift は計画の 2 行だけ(`metadataByBookID()` のループの条件、`reconcileBookIDIfMoved` の
+  `updatedAt` の 1 行を消してコメントに)。口・型・状態・通知は変わらない。メインの負担は写しを組むときの日時の比べ 1 回だけ(ループの回数は同じ)。
+  テストは新しいファイル BookMetadataStoreTests(3 件、うち 1 件は入れる順 2 通り)。docs/06 は段 3前 の 2 文にメタデータを足しただけ。
+  手元: 該当のテスト(BookMetadataStoreTests・ExternalMoveTests 22 件)、全体のテスト 2,462 件、`check-all.sh`、Release(警告をエラー扱い)が通った。
+
 ## 引き継ぎ(2026-12-14、セッションの切り替え)
 
 **今の状態**(2026-12-14、段 3 の終わり)
 - ブランチ `db-commonization`(main から。PR はまだ作っていない)。段 L・P・1・2・3前・3 が終わった。最後の push は 4c7ef533(台帳の表)。
+  その上の e1bed685(計画書の記録)と、この引き継ぎの更新のコミットは push していない(次の段のコードと一緒に push する。push は伺う)。
   コードの最後の CI は 49249256039(5a0e080a): Debug・Release 成功、macOS 27 は台帳の手順だけ失敗し、その材料で表を直して差 0。
 - 段 3前: 035b3226(コード)・ad3133c2(台帳の表)。レイアウトの重なった行は更新日の新しい行(ページ単位を含む)、付け替えで更新日を進めない。
 - 段 3: 87556626(3a、本ごとの行の数とページの鍵の書き換えを行の型に宣言)・5a0e080a(3b、レイアウトの 3 つの表を窓口へ)・4c7ef533(台帳の表)。
@@ -1007,7 +1113,17 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
   `PageRotationRow`)。形と決まりは「段 1 の中身」「段 2 の中身」「段 3」、docs/06「行の窓口」。
 
 **次の手**
-- 次の段の計画(まだ無い)。計画を書いて合意を得てから実装する。
+- 次は「## 段の一覧」の段 4前(メタデータの I10・I11 だけを今のストアの上で入れる。別のコミット)、その後に段 4(メタデータを窓口へ)。
+  どちらもまだ中身を書いていない。段 3前・段 3 と同じ順で進める:
+  1. 今の扱いを開いて確かめる(A1。`BookMetadataStore` と、`BookMetadata` を直に触る所。段 4 の数は「## 数」の表で 14 ファイル・45 関数だが、
+     段 P の材料から数えた値なので、最後の CI の材料(49249256039)の台帳で数え直す)。
+  2. 計画に「段 4前 の中身」(今の扱い・変えること・触る所の全部・数・確かめる項目・壊し方の点検)を書き、「## 合意する段」の段・範囲を書き換え、
+     「## 自分での点検」に計画の点検を書く。
+  3. 利用者に合意を伺う(1 項目ずつ)→ 関門の `agree --plan` → 実装 → 手元の確かめ(該当のテスト・全テスト・`check-all.sh`・Release)
+     → 差分の点検を「## 自分での点検」に → コミット(伺う)→ push 前の点検(HEAD のハッシュ)→ push と CI(伺う)→ 台帳の表を CI の材料から直す
+     → 台帳の表のコミット(伺う。CI は流さない)。
+- メタデータは「置き換えてよい行」(`MetadataGenerator` が作り直す行)を持つので、段 4 では宣言が 1 つ増える見込み(「## 段の一覧」の段 4)。
+  `MetadataGenerator` 以外が書かない決まり(CLAUDE.md の Metadata の段落)を崩さない。
 
 **作業の決まり(このブランチで踏んだもの)**
 - 台帳の表・文書だけのコミットでは CI を流さない(利用者の指摘、2026-12-14)。コードが変わらなければ CI の材料は前の run と同じなので、
@@ -1020,6 +1136,11 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
 - 台帳の表は、CI の macOS 27 のジョブの artifact `resource-ledger` から作る:
   `gh run download <run> -n resource-ledger -D <scratchpad の空のフォルダ>` → `scripts/ledger/build-ledger.sh <そのフォルダ> <scratchpad の出力先>`。
   宣言(path-decls)を先に判定して走らせ直すと、関数の鍵(扱いの印が鍵に入る)が確定する。窓口のファイルの札は `B-records`。
+  差分の全文は出力先の `check.log`(「表に無い」「今は無い」の組)。関数の鍵は `USR|扱いの印|操作` なので、本体の扱いが変わると同じ関数でも
+  鍵が変わる ―― 名前で前の行と組にし、本体が同じなら前の判定を引き継ぎ、変わったものは読み直して判定する(判定の語は表の既存の 6 つ:
+  「扱わない」「組み立てる・表示する・渡すだけ」「比べる」「揃える」「鍵にする」「同定の素材を使う」と、後ろの 4 つの組み合わせ)。同定の処置・記録の書き手の表は、
+  型が変わっただけなら鍵だけ書き換える。表の行は並びを崩さず、消す行を消して足す行を鍵の順の位置へ入れる(全体を並べ直すと差分が膨らむ)。
+  段 3 の判定の実例は「## 自分での点検」の「段 3 の CI 49249256039」。
 - 負荷で出るテストの失敗の再現: `build-for-testing` の後、`yes > /dev/null` を 20 本走らせて `test-without-building -only-testing:'<対象>' -test-iterations 30
   -run-tests-until-failure`(全部を手前で走らせる。ダイアログの見張りは裏での実行を止める)。終わったら `pkill -x yes`。
 - 使い捨ての作業ツリー `.claude/worktrees/db-a2`・`db-proto`(段 P と試作に使った)が残っている。消すのは利用者に伺ってから。
