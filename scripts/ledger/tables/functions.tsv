@@ -1065,7 +1065,7 @@ s:9qooViewer11LayoutStoreC09deleteAllC4DatayyF|ページの鍵|鍵	扱わない	
 s:9qooViewer11LayoutStoreC12knownBookIDsShySSGvg||鍵	扱わない	getter:knownBookIDs @ qooViewer/ViewModels/LayoutStore.swift:325
 s:9qooViewer11LayoutStoreC12pageOverride9forBookID0E3KeyAA04PagecF0CSgSS_SStF|ページの鍵|比べる	比べる	pageOverride(forBookID:pageKey:) @ qooViewer/ViewModels/LayoutStore.swift:1034
 s:9qooViewer11LayoutStoreC13pageOverrides9forBookIDSayAA04PageC8OverrideCGSS_tF|ページの鍵|鍵	鍵にする	pageOverrides(forBookID:) @ qooViewer/ViewModels/LayoutStore.swift:1019
-s:9qooViewer11LayoutStoreC13pageRotations9forBookIDSDySSSiGSS_tF|パス,ページの鍵|比べる,鍵	鍵にする	pageRotations(forBookID:) @ qooViewer/ViewModels/LayoutStore.swift:1190
+s:9qooViewer11LayoutStoreC13pageRotations9forBookIDSDySSSiGSS_tF|パス,ページの鍵|鍵	鍵にする	pageRotations(forBookID:) @ qooViewer/ViewModels/LayoutStore.swift:1196
 s:9qooViewer11LayoutStoreC13saveAndNotify33_9BD38ECFAC94274E18F7ACCFADEF2B7ALL6bookIDySS_tF|ページの鍵|鍵	組み立てる・表示する・渡すだけ	saveAndNotify(bookID:) @ qooViewer/ViewModels/LayoutStore.swift:1457
 s:9qooViewer11LayoutStoreC14writeRotations33_9BD38ECFAC94274E18F7ACCFADEF2B7ALL_9forBookIDySDySSSiG_SStF|ページの鍵|比べる,鍵	鍵にする	writeRotations(_:forBookID:) @ qooViewer/ViewModels/LayoutStore.swift:1226
 s:9qooViewer11LayoutStoreC15clearShelfCover9forBookIDySS_tF|パスの部分,ページの鍵|アプリの判定を呼ぶ	組み立てる・表示する・渡すだけ	clearShelfCover(forBookID:) @ qooViewer/ViewModels/LayoutStore.swift:886
@@ -1082,6 +1082,7 @@ s:9qooViewer11LayoutStoreC17shelfCoverBookIDsShySSGyF|パス|鍵	鍵にする	sh
 s:9qooViewer11LayoutStoreC17shelfCoverPageKey9forBookIDSSSgSS_tF|パス,ページの鍵|アプリの判定を呼ぶ	鍵にする	shelfCoverPageKey(forBookID:) @ qooViewer/ViewModels/LayoutStore.swift:898
 s:9qooViewer11LayoutStoreC18overridesByPageKey33_9BD38ECFAC94274E18F7ACCFADEF2B7ALLySDySSAA0gC8OverrideCGSayAGGFZ|パス,ページの鍵|鍵	鍵にする	overridesByPageKey(_:) @ qooViewer/ViewModels/LayoutStore.swift:1052
 s:9qooViewer11LayoutStoreC18removeRotationRows33_9BD38ECFAC94274E18F7ACCFADEF2B7ALL_9forBookIDySayAA04PageF8OverrideCG_SStF|ページの鍵|比べる,鍵	鍵にする	removeRotationRows(_:forBookID:) @ qooViewer/ViewModels/LayoutStore.swift:1245
+s:9qooViewer11LayoutStoreC18rotationsByPageKey33_9BD38ECFAC94274E18F7ACCFADEF2B7ALLySDySSAA0G16RotationOverrideCGSayAGGFZ|パス,ページの鍵|鍵	鍵にする	rotationsByPageKey(_:) @ qooViewer/ViewModels/LayoutStore.swift:1204
 s:9qooViewer11LayoutStoreC18setCoverCropAnchor9forBookID7anchors6anchorySS_AA0J10RowAnchorsVSgAA0fgH0OSgtF|ページの鍵|比べる	鍵にする	setCoverCropAnchor(forBookID:anchors:anchor:) @ qooViewer/ViewModels/LayoutStore.swift:529
 s:9qooViewer11LayoutStoreC18setShelfCoverImage9forBookID7anchors4dataSbSS_AA0J10RowAnchorsVSg10Foundation4DataVtYaKF|パスの部分,ページの鍵|アプリの判定を呼ぶ	組み立てる・表示する・渡すだけ	setShelfCoverImage(forBookID:anchors:data:) @ qooViewer/ViewModels/LayoutStore.swift:853
 s:9qooViewer11LayoutStoreC18setShelfCoverImage9forBookID7anchors7fileURLySS_AA0J10RowAnchorsVSg10Foundation0N0VtYaKF|パスの部分,ページの鍵|アプリの判定を呼ぶ	組み立てる・表示する・渡すだけ	setShelfCoverImage(forBookID:anchors:fileURL:) @ qooViewer/ViewModels/LayoutStore.swift:830
