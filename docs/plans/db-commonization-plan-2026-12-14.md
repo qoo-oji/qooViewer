@@ -48,8 +48,8 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 
 ## 合意する段
 
-- 段: 1 行の窓口の骨組みを作り、読書位置を移す
-- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/BookReadingState.swift, qooViewer/App/QooViewerApp.swift, qooViewer/App/AppStores.swift, qooViewer/Services/LibraryDataPruner.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/ViewModels/AppState.swift, qooViewer/ViewModels/BookRecordRelocator.swift, qooViewer/ViewModels/BookSavedDataEraser.swift, qooViewer/ViewModels/ExternalMoveSweeper.swift, qooViewer/ViewModels/KnownBooks.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/ViewModels/LibraryCleanupViewModel.swift, qooViewer/ViewModels/NonBookFolderSweeper.swift, qooViewer/ViewModels/SmartLibraryCatalog.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/Views/ContentView.swift, qooViewer/Views/ViewerView.swift, qooViewer/Views/SecretFolderSettingsView.swift, qooViewer/Views/ShelfCoverImportWindow.swift, qooViewer/Views/LibraryImportWindow.swift, qooViewer/Views/LibraryExportWindow.swift, qooViewer/Views/LibraryCleanupWindow.swift, qooViewer/ViewModels/BookDataDeletion.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md
+- 段: 1 行の窓口の骨組みを作り、読書位置を移す(と、CI の失敗の対策: 自動リネームの見張りの起点 ―― 「別の課題」)
+- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/BookReadingState.swift, qooViewer/App/QooViewerApp.swift, qooViewer/App/AppStores.swift, qooViewer/Services/LibraryDataPruner.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/ViewModels/AppState.swift, qooViewer/ViewModels/BookRecordRelocator.swift, qooViewer/ViewModels/BookSavedDataEraser.swift, qooViewer/ViewModels/ExternalMoveSweeper.swift, qooViewer/ViewModels/KnownBooks.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/ViewModels/LibraryCleanupViewModel.swift, qooViewer/ViewModels/NonBookFolderSweeper.swift, qooViewer/ViewModels/SmartLibraryCatalog.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/Views/ContentView.swift, qooViewer/Views/ViewerView.swift, qooViewer/Views/SecretFolderSettingsView.swift, qooViewer/Views/ShelfCoverImportWindow.swift, qooViewer/Views/LibraryImportWindow.swift, qooViewer/Views/LibraryExportWindow.swift, qooViewer/Views/LibraryCleanupWindow.swift, qooViewer/ViewModels/BookDataDeletion.swift, qooViewer/Services/AutoRename/AutoRenameService.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md
 - Bash: 許す
 
 ## 段の一覧
@@ -356,6 +356,34 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
   合意で置き換わる。
 - 提案 §11 の Web 検索の「5〜10 件を全文で読む」(INV-28)が残っている。段 1 の窓口の形を決める前、段 P の中で読む。
 
+### CI の失敗: 自動リネームの見張りが立つ前の移動を取りこぼす(2026-12-14、段 1 の外)
+
+CI 49178002941(e3e6b665)の Debug で `AutoRenameServiceTests.missingTargetIsTurnedOffAndMoveIsSuggested` が 60 秒待って落ちた。
+段 1 の変更とは関係しない(自動リネームは `Records` も読書位置も使わない。1 回目の CI・手元の全体テストでは通っていて、
+`ci-flaky-runs.py --limit 300` にもこのテストの再実行の記録は無い)。
+
+- 原因(コードから): `AutoRenameService.performAvailabilityPass` は、対象の状態(`availability`)を公開した**後**、最後の `updateWatcher()` で
+  `Task { await watcher.watch(paths) }` を投げる。`FolderChangeWatcher.watch` はストリームを `FileIO`(qos .utility)の上で作り、
+  起点を渡されないと `SinceNow` で張る。テストは `availability == .available` を見た直後にフォルダを移すので、ストリームが立つ前に
+  移すと FSEvents の知らせは来ない。ほかに状態を読み直す契機(規則の変更・よく使う項目・マウント・権限)は起きないので、対象は
+  永久に「使える」のままで、OFF にも提案にもならない。3 vCPU の CI で 8 テストが並ぶと `FileIO` の .utility が遅れ、この窓が開く。
+- 製品の不具合でもある: 実際のアプリでも、状態を読んでから見張りが立つまでの間に対象フォルダを移すと、次の契機まで気付かない
+  (応答しない共有が混ざると生成は約 30 秒かかる ―― `FolderChangeWatcher.watch` のコメント)。
+- 既存の扱い: ファイルブラウザは同じ穴を 2026-09-19 の監査 L3 で塞いである ―― 読み始める**前**に `FSEventsGetCurrentEventId()` を控え、
+  `watch(paths, startingAt:)` に渡す(`FileBrowserState` の監視)。`FolderChangeWatcher` は起点から後の履歴を再生し、それ以前は捨てる。
+- 対策(新しい振る舞い・状態を足さず、既存の L3 の形をそのまま使う): `performAvailabilityPass` の最初(対象を読む前)に
+  `FSEventsGetCurrentEventId()` を控え、`updateWatcher(startingAt:)` → `watcher.watch(paths, startingAt:)` へ渡す。2 本目以降の
+  ストリーム(パスの入れ替え)は `FolderChangeWatcher` が止めた時点の ID を起点にするので変わらない。読み直しのパス以外から
+  `updateWatcher()` を呼ぶ所(読み取り専用の切り替え)は起点無しのまま(その時点で状態を読んでいないので、取りこぼす窓が無い)。
+- 触る所: `qooViewer/Services/AutoRename/AutoRenameService.swift` だけ。テストはこの失敗したテストがそのまま回帰テストになる。
+- 確かめ方: 手元で負荷をかけてこのテストを繰り返し、直す前に落ちること・直した後に落ちないことを見る(落ちる再現が取れなければそう書く)。
+  全体テスト・Release の警告ゼロ・`check-all.sh`、CI の Debug。
+- 結果(2026-12-14、手元 Xcode 27): CPU に 20 本の負荷(`yes`)をかけて `-test-iterations 30 -run-tests-until-failure` で回すと、
+  直す前は 1 回目で CI と同じ 3 件で落ち(60.6 秒)、直した後は 30 回とも通った。全体テスト 2440 件通過、Release(警告をエラー扱い)成功、
+  `check-all.sh` 通過。CI の再実行(Debug)は直す前のコードのまま通っていて、負荷しだいで出る競合だったことと合う。
+- 読み取り専用の切り替えで見張りを張る所(`readOnlyDidChange`)にも、その場で控えた ID を渡す。そこで予約した読み直しは控えた後に
+  対象を読むので、同じく取りこぼさない。
+
 ## 自分での点検
 
 - 新しい振る舞いを作っていないか: 段 L はアプリのコードに触れない。C1 は台帳の出力を増やすだけで判定の表の行を増やさない。C3 は今の閉じの検査の
@@ -395,6 +423,9 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
 - テスト: 全件 2440 件が通った。`scripts/ci/check-all.sh` も通った。台帳の表は CI の材料から作る(push の後)。
 - push した分: dafa2954(上の点検の記録と、移った本を開くテストの読書位置の確かめ)。この 2 コミットの差分を読み直し、上に書いたこと以外の
   変更が無いことを確かめた。
+- push した分: e3e6b665。CI の Release(Xcode 26.6、-O)が総称の `Table` の合成された deinit でコンパイラごと落ちた(EarlyPerfInliner)ので、
+  表の写しを型を消して持つ形に替えた(窓口の口と振る舞いは同じ)。手元の Release ビルド(警告をエラー扱い)と全件のテスト 2440 件が通った。
+  手元は Xcode 27 だけなので、26.6 で落ちないことは CI で確かめる。
 
 ## 未決
 

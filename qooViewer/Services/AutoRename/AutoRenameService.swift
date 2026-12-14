@@ -454,7 +454,8 @@ final class AutoRenameService: ObservableObject {
             activeTargetKeys.removeAll()
             requestFullScan()
         }
-        updateWatcher()
+        // 起点は、上で予約した読み直しが対象を読む前(`updateWatcher` のコメント)。
+        updateWatcher(startingAt: FSEventsGetCurrentEventId())
     }
 
     private func refreshAvailabilitySoon() {
@@ -493,6 +494,8 @@ final class AutoRenameService: ObservableObject {
     }
 
     private func performAvailabilityPass(generation: UInt64) async {
+        // 見張りの起点は、対象を読む**前**に控える(`updateWatcher` のコメント)。
+        let watchStartingAt = FSEventsGetCurrentEventId()
         let targets = store.rules.flatMap(\.targets)
         // 登録したときのボリュームは対象フォルダの記録(窓口 C)から。
         let recorded = await store.records.anchors(for: targets.map(\.path))
@@ -557,7 +560,7 @@ final class AutoRenameService: ObservableObject {
         guard isCurrent(generation) else { return }
         await refreshConfirmations(generation: generation)
         guard isCurrent(generation) else { return }
-        updateWatcher()
+        updateWatcher(startingAt: watchStartingAt)
         scheduleScansForChangedTargets()
     }
 
@@ -702,7 +705,12 @@ final class AutoRenameService: ObservableObject {
 
     /// 見張るのは**使える ON の対象全部**(確認待ちも含む)。名前を変えるのは確認済みだけ(`handle` が計画で振り分ける)だが、
     /// 対象そのものが消えたことはどの対象でもすぐ知りたい(§6.2)。
-    private func updateWatcher() {
+    ///
+    /// - Parameter startingAt: 初めて張るストリームの起点。**状態を読む前に** `FSEventsGetCurrentEventId()` で控えた値を渡す(2026-12-14、
+    ///   ファイルブラウザの 2026-09-19 の監査 L3 と同じ形)。ストリームは `FileIO` の上で作るので、状態を公開してから立つまでに間がある。
+    ///   以前は `SinceNow` で張り、その間に対象フォルダを移すと知らせが来ず、ほかの契機が起きるまで「使える」のままで OFF にも提案にも
+    ///   ならなかった(負荷の高い CI でテストが落ちて見つかった。手元でも CPU に負荷をかけると再現した)。
+    private func updateWatcher(startingAt: FSEventStreamEventId) {
         // 止まっている間に監視を張り直さない(`stop()` のコメント)。
         guard isStarted else { return }
         let usable = store.rules.filter(\.isEnabled).flatMap(\.targets)
@@ -715,7 +723,7 @@ final class AutoRenameService: ObservableObject {
             })
         }
         guard let watcher else { return }
-        Task { await watcher.watch(paths) }
+        Task { await watcher.watch(paths, startingAt: startingAt) }
     }
 
     func handle(_ events: [FolderChangeWatcher.Event]) {
