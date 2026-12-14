@@ -1309,6 +1309,22 @@ JSON の直した欄)がそれぞれ全行をもう一度読むので、全部�
 | ViewerViewModel のテスト(ViewerViewModelTests) | — | ほかのストアの `deferred` の書き込みが続いても、ビューアの読書位置が 0.4 秒後に保存されるテストを足す | 6 |
 | docs/06-persistence.md・CLAUDE.md | 行の窓口の段落 | 選び方の文を、書き込みで 1 行を保証する文に替える | 1・2 |
 
+**A2(2026-12-15、CI 49374898058 の材料の台帳で突き合わせた。d27cc739)**: 25dd76b9..d27cc739 で変わった行を、台帳の関数の行(関数の始まりの行)で
+関数に割り当て、上の表と段 3後 の表に照らした。表に無かったもの(どれも main の形に戻る側で、項はかっこの中):
+
+- LayoutStore.swift `allBookLayoutSettings()`・BookMetadataStore.swift `allEntries()`: 本ごとに 1 行へ絞るのをやめ、全部の行を返す(main の全件フェッチと
+  同じ。絞りは選び方のためだった ―― 1)。
+- LayoutStore.swift `setPageRotation`: 表は `allPageEntries` の使う所(:1058)としていたが、残す行の選び方も「選んだ行」から「最初の行」へ戻した
+  (main と同じ ―― 1)。
+- ViewerViewModel.swift `discardReadingState`: 予約を取り消す(6)。init の読書位置の行の作成のコメント・`releaseResources` のコメント(6)。
+- コメントだけ: LayoutStore.swift の写しの説明(:43)・`settingsEntry`(:71)・`repairStalePageKeys`(:170)・`lastShownDisplaySettings`(:257)・
+  `pageEntriesByKey`(:901-907)・`deleteLayoutRow`(:1164)、BookMetadataStore.swift `entry(forBookID:)`(:53)、LibraryImportExportService.swift
+  `exportReadingStates`(:152)、Records.swift `all`・`Table.order`、ContentView.swift の 1 行(d27cc739)。
+
+台帳の表は、同じ材料から足す・消すで差 0 にした(関数 +51/−37、宣言 +39/−20、ファイル +1、外部シンボル +2/−1 ―― `ModelContext.hasChanges` を足し、
+使わなくなった `delete(model:where:)` を消した)。宣言の判定は名前の変わった元(`BookMetadata.*` → `BookMetadataRow.*` など)から移し、新しい関数は
+同じ働きのほかの行の型・窓口の関数の判定に揃えた。
+
 表が読めなかった回のテストは、テストで SwiftData の取得を失敗させる口が無い(`Records` は `ModelContext` を受け取るだけ)。試しに、容れ物の型の一覧に
 無いモデルを取得させて失敗するかを実装の初めに 1 回確かめ(B)、例外で返るならテストにする。落ちるならテストにせず、コードを読んで確かめた旨を書く。
 
@@ -1757,6 +1773,26 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
     点検の文を実装の確かめなしに書いた。段 4 のコミットの前に入れた(2 つの関数、BookLayoutSettings.swift の通知のコメント、RecordsTests の 5 万行の
     実測から全部の削除の分を外した)。その後の手元: 全体のテスト 2,467 件、Release(警告をエラー扱い)、`check-all.sh` が通った(2026-12-15)。
 
+### push 前の差分の点検(2026-12-15、自分で。HEAD d27cc739)
+
+push する分は 25dd76b9(段 4。差分の点検は上の「4a・4b の未コミットの差分の全部」)・00188d3b(段 R)・0e1c5eb7(段 3後)・d27cc739(コメント)。
+段 R 以降のアプリの差分(13 ファイル、+194/−158)を読み、main(fc5862f2)の同じ関数と比べた:
+
+- `Records.mergingMoves`: 行き先に行があり、その行き先が出ていかないなら動かさない。main の `BookmarkStore.reconcileBookIDIfMoved`(334 行目:
+  今のパスにブックマークがあれば何もしない)と同じ。行き先が空なら、元のパスの全部の行を集める(main の 335・345-351 行目と同じ)。
+  反復の中で `actual` を書き換えるが、Swift の for-in は辞書の写しを回すので安全。
+- 開いたときの付け替えの更新日(G1): `update(…, deferred: true)` の後に、LayoutStore は `saveAndNotify` → `rows.flush()`(1231 行目)、
+  BookMetadataStore は `saveAndNotify` → `save` → `rows.flush()`(599 行目)で保存する。main も同じ関数の中で日付を今にして保存していた。
+- `deferred` が保存しなくなった件: 窓口の外の `deferred: true` は 57 か所。段 R の記録の A1 で、`flush()` へ続くか、main もそこで保存して
+  いなかった(ビューアの init の 4 か所)かを確かめた。ビューアの読書位置は 0.4 秒の予約で `flush()` する。
+- `insert` の同じ鍵の書き換えと I17: `existingID` は `.one` で最初の行、`.onePerPage` で同じページの鍵の最初の行。表が読めなければ写しに無い id を返し、
+  続く `update` は何もしない(合意した I17 のとおり)。
+- `setPageRotation`・`clearPageLayoutStates`・`deleteRecording`・取り込みの途中保存・表紙の掃除と移行: 段 R・段 3後 の記録の逸れ(G6・G4・
+  `hasChanges`)のとおり、どれも main の結果に寄せた。
+- ContentView.swift: コメント 1 行だけ。
+
+違反 0。手元: 全体のテスト 2,470 件(段 3後)、Release(警告をエラー扱い)、Debug ビルドと `check-all.sh`(d27cc739)が通った。
+
 ### 計画の点検(2026-12-15、総点検を受けた書き足しについて。自分で、docs/conventions/plan.md の規則ごとに)
 
 | 規則 | 結果 | 根拠 |
@@ -1765,7 +1801,7 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
 | PLN-2 寄与 | 守れている | 「段 R の中身」の冒頭、「## 段の一覧」の R の行 |
 | PLN-3 要件の番号 | 守れている | 「## 段の一覧」の R の行(R5・R7・R8)。段 8 の追加は R4・R8 |
 | PLN-4 要件 → 確かめる項目 | 守れている | R の行の確かめる項目、「段 R の中身」の確かめる項目 |
-| PLN-5 触る所の全一覧 | 一部 | 「触る所の全部(段 R)」は A1(開いて確かめた)。A2 は、段 R を push した CI の材料の台帳で、変わった関数がこの表に全部あるかを突き合わせて書き足す |
+| PLN-5 触る所の全一覧 | 守れている | 「触る所の全部(段 R)」は A1(開いて確かめた)。A2 は CI 49374898058 の材料の台帳で突き合わせ、表に無かったものを同じ節に書き足した(2026-12-15) |
 | PLN-6 数 | 守れている(見込み) | 「数(段 R)」。実装の後に `git diff --numstat` で書き直す |
 | PLN-7 暫定・先送り | 守れている | 段 8 の形は目処の根拠を A1 で書いた(「## 総点検を受けた見直し」の 2: 起動で全部の表を今も読み終えてから窓を出す ―― QooViewerApp.swift:647・AppStores.swift:332・588-592・BookmarkStore.swift:142) |
 | PLN-8 大きさ | 守れている | 段 R はアプリの 12 ファイル(うち行の型 5 つはコメントだけ。テストを除く)で、どれも段 1〜4 で触った関数 |

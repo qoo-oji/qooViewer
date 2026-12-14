@@ -713,3 +713,4 @@ qooViewer/Services/Persistence/BookmarkRow.swift	B-records	qooViewer/Services/Pe
 qooViewer/Services/Persistence/BookLayoutRow.swift	B-records	qooViewer/Services/Persistence/BookLayoutRow.swift
 qooViewer/Services/Persistence/PageLayoutRow.swift	B-records	qooViewer/Services/Persistence/PageLayoutRow.swift
 qooViewer/Services/Persistence/PageRotationRow.swift	B-records	qooViewer/Services/Persistence/PageRotationRow.swift
+qooViewer/Services/Persistence/BookMetadataRow.swift	B-records	qooViewer/Services/Persistence/BookMetadataRow.swift

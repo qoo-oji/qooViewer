@@ -4441,7 +4441,6 @@ s:9SwiftData14ModelContainerC3for14configurationsAcA6SchemaC_SayAA0B18StoreConfi
 s:9SwiftData14ModelContainerC11mainContextAA0cF0Cvp	DB	schema	SwiftData|ModelContainer|mainContext	なし
 s:9SwiftData12ModelContextC9containerAA0C9ContainerCvp	DB	schema	SwiftData|ModelContext|container	なし
 s:9SwiftData12ModelContextC6deleteyyxAA010PersistentC0RzlF	DB	delete	SwiftData|ModelContext|delete(_:)	なし
-s:9SwiftData12ModelContextC6delete5model5where17includeSubclassesyxm_10Foundation9PredicateVyx_QPGSgSbtKAA010PersistentC0RzlF	DB	delete	SwiftData|ModelContext|delete(model:where:includeSubclasses:)	なし
 s:9SwiftData12ModelContextC5fetchySayxGAA15FetchDescriptorVyxGKAA010PersistentC0RzlF	DB	read	SwiftData|ModelContext|fetch(_:)	なし
 s:9SwiftData12ModelContextC10fetchCountySiAA15FetchDescriptorVyxGKAA010PersistentC0RzlF	DB	read	SwiftData|ModelContext|fetchCount(_:)	なし
 s:9SwiftData12ModelContextC9containerAA0C9ContainerCvg	DB	schema	SwiftData|ModelContext|container	なし
@@ -6414,3 +6413,5 @@ s:9qooViewer11ItemRecordsV5OwnerO8rawValueSSvg	INTERNAL	none	qooViewer|ItemRecor
 s:9qooViewer11ItemRecordsV5OwnerO8rawValueSSvp	INTERNAL	none	qooViewer|ItemRecords|rawValue	なし
 c:@M@OSLog	NONE	none	OSLog|(import)|OSLog	なし
 s:SOySOypXpcfc	NONE	none	Swift|ObjectIdentifier|init(_:)	なし
+s:9SwiftData12ModelContextC10hasChangesSbvg	DB	query	SwiftData|ModelContext|hasChanges	なし
+s:9SwiftData12ModelContextC10hasChangesSbvp	DB	query	SwiftData|ModelContext|hasChanges	なし
