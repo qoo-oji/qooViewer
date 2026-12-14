@@ -332,7 +332,7 @@ s:9qooViewer10ItemStatusO9FileProbeV|qooViewer/Services/Identity/ItemStatus.swif
 s:9qooViewer11LayoutStoreC|qooViewer/ViewModels/LayoutStore.swift|path,read,scope	本	F-bookdata|LayoutStore|LayoutStore.swift
 s:9qooViewer15CollectionStoreC|qooViewer/ViewModels/CollectionStore.swift|attr,none,observe,path,scope	本	F-collections|CollectionStore|CollectionStore.swift
 s:9qooViewer16RecentFilesStoreC|qooViewer/ViewModels/RecentFilesStore.swift|attr,none,observe,path,scope	本	F-history|RecentFilesStore|RecentFilesStore.swift
-s:9qooViewer17AutoRenameServiceC|qooViewer/Services/AutoRename/AutoRenameService.swift|attr,observe,path	設定フォルダ;任意	F-autorename|AutoRenameService|AutoRenameService.swift
+s:9qooViewer17AutoRenameServiceC|qooViewer/Services/AutoRename/AutoRenameService.swift|attr,observe,path,watch	設定フォルダ;任意	F-autorename|AutoRenameService|AutoRenameService.swift
 s:9qooViewer18BookRelocationPlanV|qooViewer/Services/BookRelocation.swift|attr,none,path	本	B-identity|BookRelocationPlan|BookRelocation.swift
 s:9qooViewer19LastActiveBookStoreO|qooViewer/ViewModels/LastActiveBookStore.swift|path	パスの値	F-history|LastActiveBookStore|LastActiveBookStore.swift
 s:9qooViewer20LastUsedFolderMemoryV|qooViewer/Services/LastUsedFolderMemory.swift|path	パスの値	F-app|LastUsedFolderMemory|LastUsedFolderMemory.swift

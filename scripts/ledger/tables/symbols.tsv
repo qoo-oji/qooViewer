@@ -2445,7 +2445,6 @@ s:10Foundation9PredicateyAaBVyxxQp_QPGSbxxQpXEcRvzlufm	NONE	none	Foundation|(top
 s:10Foundation20PredicateExpressionsO	NONE	none	Foundation|(top)|PredicateExpressions	なし
 s:10Foundation9Publisheda	NONE	none	Foundation|(top)|Published	なし
 c:@E@NSURLSessionResponseDisposition	NET	query	Foundation|(top)|ResponseDisposition	なし
-s:10Foundation14SortDescriptorV	NONE	none	Foundation|(top)|SortDescriptor	なし
 s:10Foundation9SortOrderO	NONE	none	Foundation|(top)|SortOrder	なし
 c:@T@NSTimeInterval	NONE	none	Foundation|(top)|TimeInterval	なし
 s:10Foundation8TimeZoneV	NONE	none	Foundation|(top)|TimeZone	なし
@@ -3187,7 +3186,6 @@ s:10Foundation20PredicateExpressionsO9build_ArgyAC5ValueVy_xGxlFZ	NONE	none	Foun
 s:10Foundation20PredicateExpressionsO9build_ArgyxxAA0B10ExpressionRzlFZ	NONE	none	Foundation|PredicateExpressions|build_Arg(_:)	なし
 s:10Foundation20PredicateExpressionsO11build_Equal3lhs3rhsAC0E0Vy_xq_Gx_q_tAA0B10ExpressionRzAaJR_SQ6OutputRpzAKQy_ALRSr0_lFZ	NONE	none	Foundation|PredicateExpressions|build_Equal(lhs:rhs:)	なし
 s:10Foundation20PredicateExpressionsO13build_KeyPath4root03keyF0AC0eF0Vy_xq_Gx_s8Sendable_sAGCy6OutputQzq_GXctAA0B10ExpressionRzr0_lFZ	NONE	none	Foundation|PredicateExpressions|build_KeyPath(root:keyPath:)	なし
-s:10Foundation14SortDescriptorV_5orderACyxGs8Sendable_s7KeyPathCyxqd__GXc_AA0B5OrderOtcSLRd__lufc	NONE	none	Foundation|SortDescriptor|init(_:order:)	なし
 s:10Foundation9SortOrderO7forwardyA2CmF	NONE	none	Foundation|SortOrder|forward	なし
 s:10Foundation9SortOrderO7reverseyA2CmF	NONE	none	Foundation|SortOrder|reverse	なし
 s:10Foundation8TimeZoneV7currentACvpZ	NONE	none	Foundation|TimeZone|current	なし
@@ -3659,7 +3657,6 @@ s:SV	NONE	none	Swift|(top)|UnsafeRawPointer	なし
 s:s4Voida	NONE	none	Swift|(top)|Void	なし
 s:s15WritableKeyPathC	NONE	none	Swift|(top)|WritableKeyPath	なし
 s:s3absyxxSLRzs13SignedNumericRzlF	NONE	none	Swift|(top)|abs(_:)	なし
-s:s6assert__4file4lineySbyXK_SSyXKs12StaticStringVSutF	NONE	none	Swift|(top)|assert(_:_:file:line:)	なし
 s:s16assertionFailure_4file4lineySSyXK_s12StaticStringVSutF	NONE	none	Swift|(top)|assertionFailure(_:file:line:)	なし
 s:s10fatalError_4file4lines5NeverOSSyXK_s12StaticStringVSutF	NONE	none	Swift|(top)|fatalError(_:file:line:)	なし
 s:s3maxyxx_xtSLRzlF	NONE	none	Swift|(top)|max(_:_:)	なし
@@ -6417,3 +6414,5 @@ s:9qooViewer11ItemRecordsV5OwnerO8allCasesSayAEGvpZ	INTERNAL	none	qooViewer|Item
 s:9qooViewer11ItemRecordsV5OwnerO8allCasesSayAEGvgZ	INTERNAL	none	qooViewer|ItemRecords|allCases	なし
 s:9qooViewer11ItemRecordsV5OwnerO8rawValueSSvg	INTERNAL	none	qooViewer|ItemRecords|rawValue	なし
 s:9qooViewer11ItemRecordsV5OwnerO8rawValueSSvp	INTERNAL	none	qooViewer|ItemRecords|rawValue	なし
+c:@M@OSLog	NONE	none	OSLog|(import)|OSLog	なし
+s:SOySOypXpcfc	NONE	none	Swift|ObjectIdentifier|init(_:)	なし

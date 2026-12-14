@@ -425,7 +425,18 @@ CI 49178002941(e3e6b665)の Debug で `AutoRenameServiceTests.missingTargetIsTur
   変更が無いことを確かめた。
 - push した分: e3e6b665。CI の Release(Xcode 26.6、-O)が総称の `Table` の合成された deinit でコンパイラごと落ちた(EarlyPerfInliner)ので、
   表の写しを型を消して持つ形に替えた(窓口の口と振る舞いは同じ)。手元の Release ビルド(警告をエラー扱い)と全件のテスト 2440 件が通った。
-  手元は Xcode 27 だけなので、26.6 で落ちないことは CI で確かめる。
+  手元は Xcode 27 だけなので、26.6 で落ちないことは CI で確かめる。(CI 49178002941 の Release は通った。)
+- push した分: 5ea8f47f(自動リネームの見張りの起点、「別の課題」)。差分は `AutoRenameService.swift` の起点の受け渡しと計画の記録だけで
+  あることを読み直して確かめた。確かめた結果は「別の課題」に書いた。CI 49185636358 は Debug・Release とも通り、macOS 27 は台帳の手順だけが
+  (表が段 1 に追いついていないので)落ちた。
+- 台帳の表: CI 49185636358 の材料(Xcode 27.1)から作った。足したのは、窓口の 4 ファイル(札 `B-records`、行の窓口の基盤)と、
+  その宣言・関数、名前が変わった関数・宣言(引数の `modelContext` → `records`)。判定は前の行を引き継ぎ、本体が変わったものは読み直した:
+  `lastShownDisplaySettings`(本の id での絞り込みが窓口へ移り、比べる → 渡すだけ)、`applyReadingStates`(自前の辞書が無くなり、
+  鍵にする・同定の素材 → 同定の素材)、`exportReadingStates`(本の id で記録を引く。比べる・同定の素材 → 鍵にする・同定の素材)、
+  `ViewerViewModel.init`(本の id の比較とページの鍵の集合。比べる → 比べる・鍵にする)。行の値の差分を取る比較は、パスの比較ではないので
+  扱い方に数えない(`Records.update`)が、`ReadingStateRow.write` は本の id の文字列を比べるので「比べる」。差 0 になった。
+  段 1 の確かめる項目「`BookReadingState` への参照が窓口のフォルダ・モデルのファイル・`QooViewerApp.modelTypes` の外に 0」は、
+  台帳の occ.tsv で型の記号(`s:9qooViewer16BookReadingStateC`)の参照が `Models/BookReadingState.swift` の 181 件だけで、満たしている。
 
 ## 未決
 

@@ -705,3 +705,7 @@ qooViewer/Services/Identity/FoundMoves.swift	B-identity	qooViewer/Services/Ident
 qooViewer/Services/Identity/ItemFacts.swift	B-identity	qooViewer/Services/Identity/ItemFacts.swift
 qooViewer/Services/Identity/ItemRecords.swift	B-identity	qooViewer/Services/Identity/ItemRecords.swift
 qooViewer/Services/Identity/ItemStatus.swift	B-identity	qooViewer/Services/Identity/ItemStatus.swift
+qooViewer/Services/Persistence/ReadingStateRow.swift	B-records	qooViewer/Services/Persistence/ReadingStateRow.swift
+qooViewer/Services/Persistence/RecordRow.swift	B-records	qooViewer/Services/Persistence/RecordRow.swift
+qooViewer/Services/Persistence/Records+Environment.swift	B-records	qooViewer/Services/Persistence/Records+Environment.swift
+qooViewer/Services/Persistence/Records.swift	B-records	qooViewer/Services/Persistence/Records.swift
