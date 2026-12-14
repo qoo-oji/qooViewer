@@ -440,6 +440,36 @@ CI 49178002941(e3e6b665)の Debug で `AutoRenameServiceTests.missingTargetIsTur
 - push した分: f8d5b1e2(台帳の表)。手元の `build-ledger.sh` で差 0、`check-all.sh` 通過。CI 49188177742 は Debug・Release・macOS 27
   (台帳の手順を含む)の全部が通った。段 1 はここで終わり。
 
+## 引き継ぎ(2026-12-14、セッションの切り替え)
+
+**今の状態**
+- ブランチ `db-commonization`(main から。PR はまだ作っていない)。段 L・P・1 が終わった。段 1 の最後のコード・台帳は f8d5b1e2 まで push
+  済みで、CI 49188177742 が全部通った。その後の記録のコミット(8cfbcad1 とこの引き継ぎ)は push していない(push は利用者に伺う)。
+- 段 1 で入ったもの: 行の窓口 `Records`(`qooViewer/Services/Persistence/`。`RecordRow`・`RecordID`・`ReadingStateRow`・`\.records`)。
+  読書位置(`BookReadingState`)はすべて窓口を通る。形と決まりは「段 1 の中身」と docs/06「行の窓口」、CLAUDE.md の SwiftData の段落。
+- 段 1 の外で直したもの: 自動リネームの見張りの起点(5ea8f47f。「別の課題」の CI の失敗)。
+
+**次の手**
+1. 段 2(ブックマーク。`BookmarkStore` とビューアの直の書き込み、I1・I4)。コードに触る前に、段 1 と同じく「段 2 の中身」(窓口に足す口・
+   使う所の置き換え・触る所の全部・数・確かめる項目・壊し方の点検)をこの文書に書き、「## 合意する段」を段 2 に書き換えて利用者に示し、
+   合意の言葉をもらってから `python3 ~/.claude/hooks/qoo_flow.py agree --plan docs/plans/db-commonization-plan-2026-12-14.md`。
+   触る所は台帳(CI の材料から作った occ.tsv。`Bookmark` の型の記号の参照)から数える(段 P の手順)。
+2. 段 2 では、段 1 で作った窓口の形(値の行・`rows`/`insert`/`update`/`delete`/`eraseBooks`/`rekeyBooks`/`flush`)が 2 つ目の表でも足りるかを
+   確かめるのが目的。足りなければ口を足す前に形を見直す(CLAUDE.md「Commonizing parts always comes with an abstract window」)。
+
+**作業の決まり(このブランチで踏んだもの)**
+- 関門: コードの書き換えは「## 合意する段」の範囲の中だけ。`git add` と `git commit` は別の Bash で、未ステージのコードの変更があると
+  commit を拒む。push は HEAD の短いハッシュを「## 自分での点検」に書いてから(作業ツリーの文書を読む)。
+- このブランチへの push では CI が走らない。`gh workflow run build.yml --ref db-commonization` で走らせる。
+- CI の Release は Xcode 26.6(-O)。総称のクラスの合成された deinit でコンパイラが落ちたことがある(e3e6b665)。手元は Xcode 27 だけなので、
+  窓口に総称の型を足したら CI の Release で確かめる。
+- 台帳の表は、CI の macOS 27 のジョブの artifact `resource-ledger` から作る:
+  `gh run download <run> -n resource-ledger -D <scratchpad の空のフォルダ>` → `scripts/ledger/build-ledger.sh <そのフォルダ> <scratchpad の出力先>`。
+  宣言(path-decls)を先に判定して走らせ直すと、関数の鍵(扱いの印が鍵に入る)が確定する。窓口のファイルの札は `B-records`。
+- 負荷で出るテストの失敗の再現: `build-for-testing` の後、`yes > /dev/null` を 20 本走らせて `test-without-building -only-testing:'<対象>' -test-iterations 30
+  -run-tests-until-failure`(全部を手前で走らせる。ダイアログの見張りは裏での実行を止める)。終わったら `pkill -x yes`。
+- 使い捨ての作業ツリー `.claude/worktrees/db-a2`・`db-proto`(段 P と試作に使った)が残っている。消すのは利用者に伺ってから。
+
 ## 未決
 
 なし
