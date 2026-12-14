@@ -346,7 +346,7 @@ final class AppState: ObservableObject {
     /// 現在開いている本のブックマーク一覧。メニューバーの「ブックマーク」メニュー下部に
     /// 一覧表示するために、ViewerViewが自分自身のViewerViewModelの内容をここへ反映する
     /// (performViewerActionと同じ、本を表示している間だけ登録する仕組み)。
-    @Published private(set) var currentBookmarks: [Bookmark] = []
+    @Published private(set) var currentBookmarks: [BookmarkRow] = []
     /// `currentBookmarks` が変わるたびに進む番号(メニューバーの「ブックマーク一覧」の作り直しの契機。`siblingBooksRevision` と同じ理由。
     /// 2026-10-04 の監査 M-1)。
     @Published private(set) var currentBookmarksRevision = 0
@@ -356,7 +356,7 @@ final class AppState: ObservableObject {
     @Published private(set) var currentPageIndex = 0
     /// メニューバーの「ブックマーク」メニューの一覧から、特定のブックマークへジャンプするための
     /// 橋渡し。ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
-    var jumpToBookmark: ((Bookmark) -> Void)?
+    var jumpToBookmark: ((BookmarkRow) -> Void)?
 
     /// サイドパネルのリソースモニタが、このウインドウで開いている本のメモリキャッシュと
     /// 先読みの状態(ResourceMonitorSnapshot)を1秒ごとに取りに来るための橋渡し。
@@ -547,10 +547,11 @@ final class AppState: ObservableObject {
     /// siblingBooksと同じ理由で、メニューバーのメニューが開いている間は保留する
     /// (この一覧はそのまま「ブックマーク一覧」メニューの項目数になり、本を開いた直後の
     /// 反映など非同期に変わりうる。詳細はMenuBarMenuGateの型コメント参照)。
-    func updateCurrentBookmarks(_ bookmarks: [Bookmark]) {
+    func updateCurrentBookmarks(_ bookmarks: [BookmarkRow]) {
         liveCurrentBookmarks = bookmarks
         MenuBarMenuGate.shared.run(menuGateKey("currentBookmarks")) { [weak self] in
-            // 同じ行の名前の変更は配列の比較では見分けられない(モデルは参照で比べる)ので、比べずに毎回進める。
+            // 比べずに毎回進める(以前は行が `@Model` で参照で比べたので、同じ行の名前の変更を見分けられなかった。値になった今も
+            // 呼ばれるのは一覧が変わったときなので、比べ直さない)。
             guard let self else { return }
             self.currentBookmarks = bookmarks
             self.currentBookmarksRevision &+= 1
@@ -571,7 +572,7 @@ final class AppState: ObservableObject {
     /// 保留を通さない、常に最新のブックマーク一覧。isCurrentSpreadBookmarkedの再計算にだけ使う
     /// (メニューが読むcurrentBookmarksは保留されるため、そちらを基準にすると保留中の再計算が
     /// 古い一覧を見てしまう)。
-    private var liveCurrentBookmarks: [Bookmark] = []
+    private var liveCurrentBookmarks: [BookmarkRow] = []
 
     /// 表示中の見開き(起点のページと相方のページ)のどちらかにブックマークがあるか。編集メニューの「このページをブックマークに
     /// 追加/から削除」の文言はこちら ―― 押したときの動き(`ViewerView.toggleCurrentPageBookmark`)とツールバー・右クリックは

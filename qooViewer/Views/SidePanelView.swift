@@ -126,7 +126,7 @@ struct SidePanelView: View {
 
     /// 今開いている本のブックマーク一覧(AppState.currentBookmarks。ページ番号順)。
     /// 本を開いていないときは空。
-    var bookmarks: [Bookmark]
+    var bookmarks: [BookmarkRow]
     /// 今表示しているページ番号(0始まり)。一覧内で該当するブックマークをハイライトするために使う。
     var currentPageIndex: Int
     /// 見開きで2ページとも表示しているときの相方ページ(AppState.currentPartnerPageIndex)。
@@ -172,14 +172,14 @@ struct SidePanelView: View {
     /// 「ブックマーク・レイアウトの編集」ウインドウを開く。
     var onEditBookmarks: () -> Void
     /// ブックマーク一覧の項目をクリックして、そのページへジャンプする。
-    var onJumpToBookmark: (Bookmark) -> Void
+    var onJumpToBookmark: (BookmarkRow) -> Void
     /// ブックマークの名前を変更する / 削除する(行の右クリックから。ユーザー要望)。
     ///
     /// 入力欄をここではなくContentViewに持たせているのは、パネルを隠す設定で使っている場合、ダイアログが出ている間だけ
     /// ホバーによる自動非表示を止める必要があるため(メニューを開いている間に止めるのと同じ理屈。ContentView.isMenuTrackingの
     /// コメント参照)。その判断はホバーの監視を持っているContentView側にしか書けない。
-    var onRenameBookmark: (Bookmark) -> Void
-    var onDeleteBookmark: (Bookmark) -> Void
+    var onRenameBookmark: (BookmarkRow) -> Void
+    var onDeleteBookmark: (BookmarkRow) -> Void
     /// ブックマークモード下段のライブラリのツリーの並び順(同じウインドウのウェルカム画面の
     /// 並び順。SidePanelLibraryTreeSectionの型コメント)。
     var librarySort: ItemSortOption = .nameAscending
@@ -1693,7 +1693,7 @@ struct PanelModeIconButton: View {
 /// 今表示中のページに対応する行をハイライトする。
 private struct SidePanelBookmarksSectionView: View {
     @EnvironmentObject private var preferences: AppPreferences
-    var bookmarks: [Bookmark]
+    var bookmarks: [BookmarkRow]
     var currentPageIndex: Int
     /// 見開きで2ページとも表示しているときの相方ページ(AppState.currentPartnerPageIndex)。
     /// 相方のページに付いているブックマークも「今表示中」として印を付ける(ユーザー報告:
@@ -1704,10 +1704,10 @@ private struct SidePanelBookmarksSectionView: View {
     var allowsEditing: Bool
     var onAdd: () -> Void
     var onEdit: () -> Void
-    var onJump: (Bookmark) -> Void
+    var onJump: (BookmarkRow) -> Void
     /// 行の右クリックからのリネーム・削除(SidePanelView.onRenameBookmark / onDeleteBookmark)。
-    var onRename: (Bookmark) -> Void
-    var onDelete: (Bookmark) -> Void
+    var onRename: (BookmarkRow) -> Void
+    var onDelete: (BookmarkRow) -> Void
 
     /// 「+」で足せるページが残っているか。押したときの動き(`ViewerView.addCurrentPageBookmark`)と同じ式
     /// (`SpreadBookmarkTargetBehavior.canAddBookmark`)―― 「毎回尋ねる」で相方を表示中なら両ページとも登録済みのときだけ淡色、
@@ -1765,7 +1765,7 @@ private struct SidePanelBookmarksSectionView: View {
         }
     }
 
-    private func row(for bookmark: Bookmark) -> some View {
+    private func row(for bookmark: BookmarkRow) -> some View {
         let isCurrent = bookmark.pageIndex == currentPageIndex
             || bookmark.pageIndex == partnerPageIndex
         return HStack(spacing: 8) {

@@ -5,12 +5,12 @@ import SwiftData
 /// 保存データの行(SwiftData)の窓口(2026-12-14、DB 操作の共通部品化の段 1。計画は docs/plans/db-commonization-plan-2026-12-14.md、
 /// 形の考え方は docs/plans/db-commonization-proposal-2026-12-13.md §6)。
 ///
-/// 機能は値の型(`RecordRow` の準拠。段 1 は `ReadingStateRow`)とこのクラスだけを使い、`ModelContext`・`FetchDescriptor`・`@Model`
+/// 機能は値の型(`RecordRow` の準拠。段 1 は `ReadingStateRow`、段 2 は `BookmarkRow`)とこのクラスだけを使い、`ModelContext`・`FetchDescriptor`・`@Model`
 /// の行を持たない。アプリに 1 つ(`AppStores` が作って渡す。テストは `InMemoryLibrary` の容れ物に 1 つ)で、ウインドウ・タブはこれを共有する。
 ///
 /// - **写し**: 表ごとに、最初に使われたときに全行を 1 度だけ読み、以後の読みは写しから返す。書くと写しとモデルを一緒に直す。
 ///   写しを持つのはここだけなので、窓口へ移した表のモデルに窓口の外から触らない(台帳で確かめる ―― docs/16)。
-/// - **選び方**: 本ごとに 1 行のはずの表で行が重なっていたら、更新日の新しい行を採る(I10。2026-12-14 の依頼者の決定)。重なった行は消さない。
+/// - **選び方**: 本ごとに 1 行のはずの表(`holdsOneRowPerBook`)で行が重なっていたら、更新日の新しい行を採る(I10。2026-12-14 の依頼者の決定)。重なった行は消さない。
 /// - **消えた行**: id で引いて無ければ何もしない。以前は読書位置を握っているビューアへ「消した」の知らせを送り、受けた側が書くのを
 ///   やめていた(docs/06 の規約 9)。id は行ごとに振るので、同じ本の行を作り直しても古い id は新しい行を指さない。
 /// - **保存**: 書くたびに保存する。`deferred` はページ送りのように素早く続く書き込みで、0.4 秒まとめて保存する(以前のビューアの
@@ -33,11 +33,15 @@ final class Records {
 
     // MARK: 読む(写しから)
 
-    /// その本の行。段 1 で移した表はどれも本ごとに 1 行の表なので 0〜1 行(重なっていれば更新日の新しい行)。本ごとに何行も持つ
-    /// 表(ブックマークなど)は、移す段で全部を返す形を足す。
+    /// その本の行。本ごとに 1 行の表(`holdsOneRowPerBook`)は 0〜1 行(重なっていれば更新日の新しい行)。本ごとに何行も持つ表
+    /// (ブックマーク)は、その本の行を全部、読み込み・作った順で返す。
     func rows<R: RecordRow>(_ type: R.Type, bookID: String) -> [(id: RecordID, row: R)] {
         let table = table(type)
         guard let ids = table.idsByBook[bookID], !ids.isEmpty else { return [] }
+        guard R.holdsOneRowPerBook else {
+            return ids.sorted { (table.order[$0] ?? 0) < (table.order[$1] ?? 0) }
+                .compactMap { id in table.row(id, as: type).map { (id, $0) } }
+        }
         // 更新日の新しい行。同じ日時なら先に読んだ行(以前の「取得の順で最初」に近い側)。
         let winner = ids.min { a, b in
             let (dateA, dateB) = (table.rows[a]?.updatedAt ?? .distantPast, table.rows[b]?.updatedAt ?? .distantPast)

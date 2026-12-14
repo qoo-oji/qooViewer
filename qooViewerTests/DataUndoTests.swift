@@ -385,7 +385,7 @@ struct DataUndoTests {
         store.addBookmark(bookID: bookID, pageIndex: 3, pageKey: "p3", name: "三")
         store.addBookmark(bookID: bookID, pageIndex: 7, pageKey: "p7", name: "七")
         let targets = store.bookmarks(forBookID: bookID)
-        let original = targets.map(\.snapshot).sorted { $0.pageIndex < $1.pageIndex }
+        let original = targets.sorted { $0.pageIndex < $1.pageIndex }
         let stack = DataUndoStack()
 
         DataUndoStack.deleteBookmarks(targets, in: store, recordingOn: stack)
@@ -394,7 +394,7 @@ struct DataUndoTests {
         store.addBookmark(bookID: bookID, pageIndex: 7, pageKey: "p7", name: "新しい七")
 
         stack.undo()
-        let restored = store.bookmarks(forBookID: bookID).map(\.snapshot).sorted { $0.pageIndex < $1.pageIndex }
+        let restored = store.bookmarks(forBookID: bookID).sorted { $0.pageIndex < $1.pageIndex }
         #expect(restored.count == 2)
         #expect(restored.first == original.first)
         #expect(restored.last?.name == "新しい七")

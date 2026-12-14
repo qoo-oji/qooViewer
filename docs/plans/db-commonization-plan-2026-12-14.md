@@ -1,10 +1,11 @@
 # DB 操作の共通部品化 ―― 計画(2026-12-14)
 
 目的: 各機能が保存の仕組み(SwiftData・UserDefaults・コンテナのファイル)を知らずに、値の型と共通の窓口だけで保存データを読み書きし、保存の I/O は
-メインの外の 1 か所が順に行う形へ、見える振る舞いを変えずに移す。
+メインの外の 1 か所が順に行う形へ、見える振る舞いを変えずに移す。変えないもの: 画面の文言・ダイアログ・判定の基準・いつ何が走るか(下の
+「## 見える振る舞い」の I9〜I15 を除く)。性能は悪くしない(「## 6 つの軸」)。
 
 調べた結果と実装案は `docs/plans/db-commonization-proposal-2026-12-13.md`(以下「提案」)。この計画は提案の §8 の段を、合意して進める単位にしたもの。
-合意は段ごとに取る。いま合意を求めるのは段 L だけで、次の段に進むときは、その段の触る所の全部と数をこの文書に書き足し、「## 合意する段」を
+合意は段ごとに取る。いま合意を求めるのは「## 合意する段」に書いた段だけで、次の段に進むときは、その段の触る所の全部と数をこの文書に書き足し、「## 合意する段」を
 書き換えて合意を取り直す。
 
 ## 要件
@@ -27,20 +28,24 @@
 段 L・P はアプリのコードに触れなかった。段 1 で利用者に見える変化は、下の I10 のうち読書位置の表の分だけ(同じ本の読書位置の行が
 重なっている古い保存データで、更新日の新しい行から開く)。
 
-計画全体で利用者に見える変化は、依頼者が 2026-12-14 に決めた次の 4 つだけ(提案 §10)。どれもその表を窓口へ移す段で入る。
+計画全体で利用者に見える変化は、依頼者が 2026-12-14 に決めた次の 4 つと、下の「まれな場面」の 1 つだけ(提案 §10)。
 
-- I9(段 5b): アプリの外で移した本を開いて移動が見つかったとき、コレクションの本の題は、ファイル名から作った題のときだけ新しい名前にする
+- I9(R5・R9): アプリの外で移した本を開いて移動が見つかったとき、コレクションの本の題は、ファイル名から作った題のときだけ新しい名前にする
   (今はいつも本の題で上書きし、利用者や読み込みが入れた題が消える)。
-- I10(段 1・3・4): 同じ本に 1 行のはずの表(読書位置・レイアウト・メタデータ)に行が重なっているとき、更新日の新しい行を採る
+- I10(R5): 同じ本に 1 行のはずの表(読書位置・レイアウト・メタデータ)に行が重なっているとき、更新日の新しい行を採る
   (今は取得の順で最初の行で、起動ごとに変わりうる)。重なった行は消さない。
-- I11(段 3・4・7): どの経路の付け替えでも更新日を進めない。ブックマークとレイアウトの編集ウインドウの本の一覧で、開いたときに移動が見つかった本の
+- I11(R5・R9): どの経路の付け替えでも更新日を進めない。ブックマークとレイアウトの編集ウインドウの本の一覧で、開いたときに移動が見つかった本の
   日付が「今」に変わらなくなる。
-- I13(段 10): 利用者が作ったデータ(スマートコレクション・よく使う場所・自動リネームの規則)の保存が読めなかったとき、読めなかった元の値の写しを
+- I13(R5・R10): 利用者が作ったデータ(スマートコレクション・よく使う場所・自動リネームの規則)の保存が読めなかったとき、読めなかった元の値の写しを
   残す。知らせ方は足さない。
 
-開発者には、段 L で次が変わる: `@Model` の型の属性を読み書きする関数が台帳の DB の操作に出る。SwiftUI・AppKit・Sparkle が包む永続化
-(`@AppStorage`・`modelContext`・`autosaveName` など)の記号を DB・設定以外の層に判定すると台帳の検査が落ちる。DB の記号の操作が読む・書く・
-消す・保存・構成に分かれる(R1)。
+I9〜I13 は提案 §10 で依頼者が「よい」と決めた(提案の §10 の各項)。
+
+**まれな場面**(主な変化とは別):
+
+- I15(R5・R9。まれな場面: 開かずに 2 つのパスでブックマークができたとき ―― 保存データの取り込みなど。依頼者「揃えて良い」(会話 2026-12-14)): 同じファイルのブックマークが過去の複数のパスに分かれて残っているとき、開いて移動が見つかったら、
+  今は全部を今のパスへ集めるが、窓口の付け替えの規則(アプリの中で移した本と同じ)に揃え、1 つのパス(名前の順で最初)の分だけを動かす。
+  残りは元のパスに残る(消えない)。
 
 ## 調べた結果
 
@@ -48,8 +53,8 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 
 ## 合意する段
 
-- 段: 1 行の窓口の骨組みを作り、読書位置を移す(と、CI の失敗の対策: 自動リネームの見張りの起点 ―― 「別の課題」)
-- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/BookReadingState.swift, qooViewer/App/QooViewerApp.swift, qooViewer/App/AppStores.swift, qooViewer/Services/LibraryDataPruner.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/ViewModels/AppState.swift, qooViewer/ViewModels/BookRecordRelocator.swift, qooViewer/ViewModels/BookSavedDataEraser.swift, qooViewer/ViewModels/ExternalMoveSweeper.swift, qooViewer/ViewModels/KnownBooks.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/ViewModels/LibraryCleanupViewModel.swift, qooViewer/ViewModels/NonBookFolderSweeper.swift, qooViewer/ViewModels/SmartLibraryCatalog.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/Views/ContentView.swift, qooViewer/Views/ViewerView.swift, qooViewer/Views/SecretFolderSettingsView.swift, qooViewer/Views/ShelfCoverImportWindow.swift, qooViewer/Views/LibraryImportWindow.swift, qooViewer/Views/LibraryExportWindow.swift, qooViewer/Views/LibraryCleanupWindow.swift, qooViewer/ViewModels/BookDataDeletion.swift, qooViewer/Services/AutoRename/AutoRenameService.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md
+- 段: 2 ブックマークを行の窓口へ移す(「段 2 の中身」。2a と、I15 だけの別のコミットの 2b)
+- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/Bookmark.swift, qooViewer/ViewModels/BookmarkStore.swift, qooViewer/App/QooViewerApp.swift, qooViewer/App/AppStores.swift, qooViewer/Services/Identity/ItemRecords.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/ViewModels/AppState.swift, qooViewer/ViewModels/BookExportViewModel.swift, qooViewer/ViewModels/BookLayoutEditorViewModel.swift, qooViewer/ViewModels/DataUndo/DataUndoSteps.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/ViewModels/LibraryCleanupViewModel.swift, qooViewer/ViewModels/KnownBooks.swift, qooViewer/ViewModels/BookDataDeletion.swift, qooViewer/ViewModels/BookSavedDataEraser.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/ViewModels/BookRecordRelocator.swift, qooViewer/Views/BookmarkListView.swift, qooViewer/Views/BulkRenameBookmarksSheet.swift, qooViewer/Views/ContentView.swift, qooViewer/Views/SidePanelView.swift, qooViewer/Views/ThumbnailGridView.swift, qooViewer/Views/ViewerView.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md
 - Bash: 許す
 
 ## 段の一覧
@@ -58,27 +63,43 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 メインの `mainContext` を使い、段 8 で実行者をメインの外へ移す(機能の側は変わらない)。移し終えたかは、段 L の台帳(C1)で「その表のモデルへの
 参照が窓口のフォルダの外に 0」と機械で確かめる。
 
+見える振る舞いの変化(「## 見える振る舞い」の I9〜I15)は共通化の段には入れず、変化ごとに別のコミット・PR にする(SPC-25)。
+I10 の読書位置の分だけは、段 1 で共通化と同じコミットに入った(この決まりを作る前)。I9〜I13 は、その表を窓口へ移す段の**前**に、今のコード(ストア)の上で別のコミット・PR として入れる(下の「3 前」など)。
+窓口は表ごとに 1 つの決まり(更新日の新しい行を採る・付け替えで更新日を進めない)を持つので、移す段の後に入れると、移す段の間だけ今の決まりを
+窓口に足すことになる(暫定の実装 ―― PLN-7)。先に入れれば、移す段は見える振る舞いを変えない。I15 は逆に、2a が今の `BookmarkStore` の付け替えを
+そのまま残せる(窓口の決まりを足さない)ので、2a の後の 2b で入れる。
+
 | 段 | 吸収する既存の扱い | 要件 | 目的への寄与 | 確かめる項目 |
 |---|---|---|---|---|
 | L | 台帳の漏れ G1〜G6 の対策 C1〜C5 | R1 | 移す対象を台帳から引け、移し終えたことを機械で確かめられる | 下の「段 L の中身」の各行 |
 | P | 「使う所の全部」を A2 にする。段 L の後の台帳(コンパイラの索引から作る occ.tsv。モデルの型・メンバー・SwiftData・設定の記号への参照を関数ごとに持つ)から、表ごと・段ごとの触る関数とファイルを数える。索引で足りるかは、使い捨ての作業ツリーで読書位置のモデル `BookReadingState` を外したビルドのエラーの位置と、台帳の一覧を 1 表だけ突き合わせて確かめる(全部の表を名前を変えてビルドする当初の手順は、同じ情報を索引が既に持つので、この 1 表の突き合わせに替える) | R1・R2 | 段 1〜11 の触る所の全部と数を推測でなく数えた値にする | 読書位置のビルドのエラーの位置の関数が、台帳の一覧にすべてある(台帳にだけあるものは理由を書く)。段 1〜11 の触る所と数がこの文書の「数」に入る |
 | 1 | 行の窓口の骨組み(`Records`・値の型の約束・役割の宣言・取引・変化の知らせ)+ 読書位置(ストアが無く 10 ファイル・17 関数から直に ―― 段 P の A2。I3・I10・I12) | R2・R5・R7・R8・R9・R10 | 一番ばらばらな所から窓口を作り、骨組みを 1 つの表で端から端まで動かす | 読書位置の保存 → 閉じる → 開き直すテスト(`DisposableStore`)、2 つのビューアが同じ本の別の欄を書くテスト、重なった行で更新日の新しい行を採るテスト、台帳で `BookReadingState` への参照が窓口の外に 0 |
-| 2 | ブックマーク(BookmarkStore とビューアの直の書き込み。I1・I4) | R2・R5 | 2 つ目の表で骨組みの形を確かめる | 既存の `BookmarkStore` のテスト、付け替えのテスト、台帳で `Bookmark` の参照が窓口の外に 0 |
-| 3 | レイアウト(3 つの表。I10・I11) | R2・R5・R9 | ページの鍵の列・合成の鍵の宣言を入れる | 既存のレイアウトと読み込みのテスト、付け替えで更新日が進まないテスト、台帳 |
-| 4 | メタデータ(I10・I11、置き換えてよい行) | R2・R5・R9 | 置き換えてよい行の宣言を入れる | 既存の `MetadataGenerator` のテスト、読みだけの行の付け替えのテスト、台帳 |
+| 2a | ブックマーク(BookmarkStore とビューアの直の書き込み。I1・I4)。見える振る舞いは変えない | R2・R5 | 2 つ目の表で骨組みの形を確かめる | 既存の `BookmarkStore` のテスト、付け替えのテスト、台帳で `Bookmark` の参照が窓口の外に 0 |
+| 2b | 開いたときのブックマークの付け替えを窓口の `rekeyBooks` に揃える(I15。別のコミット・PR) | R5・R9 | 付け替えの規則をブックマークでも窓口の 1 つにする | 付け替えのテスト(複数の元のパスで 1 つだけ動き、残りが消えない) |
+| 3 前 | レイアウトの I10・I11 だけを今の `LayoutStore` の上で入れる(別のコミット・PR) | R5 | 3 の移す段で見える振る舞いを変えないため | 重なった行で更新日の新しい行を採るテスト、付け替えで更新日が進まないテスト |
+| 3 | レイアウト(3 つの表)。見える振る舞いは変えない | R2・R5・R9 | ページの鍵の列・合成の鍵の宣言を入れる | 既存のレイアウトと読み込みのテスト、3 前のテスト、台帳 |
+| 4 前 | メタデータの I10・I11 だけを今のストアの上で入れる(別のコミット・PR) | R5 | 4 の移す段で見える振る舞いを変えないため | 重なった行で更新日の新しい行を採るテスト、付け替えで更新日が進まないテスト |
+| 4 | メタデータ(置き換えてよい行)。見える振る舞いは変えない | R2・R5・R9 | 置き換えてよい行の宣言を入れる | 既存の `MetadataGenerator` のテスト、読みだけの行の付け替えのテスト、4 前のテスト、台帳 |
 | 5a | コレクションのビューが持つ `@Model` を、CollectionStore が出す値の型に替える(DB を触る所は変えない) | R10 | ビューが DB の型を知らない形にし、5b を店の中だけの変更にする | 既存のコレクションのテスト、台帳で `Views/` の下のコレクションのモデルへの参照が 0 |
-| 5b | コレクション(3 つの表、親子と連鎖の削除。I9) | R2・R5・R9 | 親の id・ファイル名から決まる列の宣言を入れる | 既存のテスト、付け替えで題がファイル名由来のときだけ変わるテスト、台帳 |
+| 5 前 | I9 だけを今の `CollectionStore` の上で入れる(別のコミット・PR) | R5・R9 | 5b で見える振る舞いを変えないため | 付け替えで題がファイル名由来のときだけ変わるテスト |
+| 5b | コレクション(3 つの表、親子と連鎖の削除)。見える振る舞いは変えない | R2・R5・R9 | 親の id・ファイル名から決まる列の宣言を入れる | 既存のテスト(5 前のテストを含む)、台帳 |
 | 6 | 同定の記録(ItemRecords。I2・I14) | R3 | 同定の記録も同じ窓口を通す | 既存の同定のテスト、`#Predicate` を使わない引き方で 0 件を返さないテスト、台帳 |
+| 7 前 | 表をまたぐ付け替え(BookRecordRelocator)の I11 だけを今のコードの上で入れる(別のコミット・PR) | R5・R9 | 7 で見える振る舞いを変えないため | 付け替えで更新日が進まないテスト |
 | 7 | 表をまたぐ処理を `rekeyBooks`・`eraseBooks` へ(BookRecordRelocator・BookSavedDataEraser・LibraryDataPruner・KnownBooks・取り込み。I1・I4・I5・I6) | R2・R5・R9 | 付け替え・消去の規則を 1 か所にする | 既存の付け替え・消去・取り込みのテスト、台帳で 4 つのストアの自前の付け替えの関数が無いこと |
 | 8 | 実行者をメインの外へ(`mainContext`・`@Environment(\.modelContext)`・`.modelContainer` を消す) | R4・R8 | DB の I/O をメインから外す | 試作と同じ測り方(5 万行の読み込み中のメインの最大の隙間)をテストに、2 つの書き手の並行のテスト、台帳で SwiftData の記号への参照が窓口の外に 0 |
 | 9 | 設定の窓口(30 ファイル。保存データの書き出しの `SettingsBackup` を含む) | R2・R10 | UserDefaults を窓口の中に閉じる | 既存の設定・書き出しのテスト、台帳で PREF の層の参照が窓口の外に 0(NSTableView の列の保存は受け入れた例外として表に書く) |
-| 10 | 文書の窓口(I8・I13) | R2・R4・R5・R10 | コンテナのファイルを窓口の中に閉じ、FileIO に揃える | 読めない文書の写しが残るテスト、台帳でコンテナの持ち主が窓口だけ |
+| 10 前 | I13 だけを今の文書の読み込みの上で入れる(別のコミット・PR) | R5 | 10 で見える振る舞いを変えないため | 読めない文書の写しが残るテスト |
+| 10 | 文書の窓口(I8)。見える振る舞いは変えない | R2・R4・R5・R10 | コンテナのファイルを窓口の中に閉じ、FileIO に揃える | 10 前のテスト、台帳でコンテナの持ち主が窓口だけ |
 | 11 | 構成の見直し S1〜S3(履歴・OFF の間に変わった本・corpus.json を行へ) | R6 | 自前の付け替えをさらに 3 つ消す | 起動時の移行のテスト(古い鍵を残す)、付け替えのテスト |
 
 段 P は、作業ツリーでのビルドだけでアプリのコードを変えない。段 1 からはアプリのコードを変えるので、その段の合意の前に、提案 §6 の形・この計画の
 壊し方の点検(PLN-19)・自分での点検を、その段について書いて点検する。
 
 ## 段 L の中身
+
+開発者には、段 L で次が変わる: `@Model` の型の属性を読み書きする関数が台帳の DB の操作に出る。SwiftUI・AppKit・Sparkle が包む永続化
+(`@AppStorage`・`modelContext`・`autosaveName` など)の記号を DB・設定以外の層に判定すると台帳の検査が落ちる。DB の記号の操作が読む・書く・
+消す・保存・構成に分かれる(R1)。
 
 | 変更 | 要件 | 目的への寄与 | 確かめる項目 |
 |---|---|---|---|
@@ -290,7 +311,7 @@ NonBookFolderSweeper・SecretFolderSettingsView・ShelfCoverImportWindow・Libra
 
 | 場面 | 今 | 段 1 の後 | 対処 |
 |---|---|---|---|
-| 同じ本の行が重なっている古い保存データ | 取得の順で最初の行 | 更新日の新しい行(I10、決定済み)。行は消さない | テスト |
+| 同じ本の行が重なっている古い保存データ | 取得の順で最初の行 | 更新日の新しい行(I10。提案 §10 で依頼者「よい」)。行は消さない | テスト |
 | 新しい版や手で書いた JSON から取り込んだ、知らない生の値 | 生の値のまま残り、読むときに既定へ | 同じ(値の型が生の値を持つ) | テスト |
 | 本を開いたまま、整理・削除・書き出し後の後始末が行を消す | 知らせを受けて書くのをやめる | 消えた行への `update` は何もしない。同じ本を別のウインドウで開き直して新しい行ができても、古いビューアの id は新しい行を指さない(今の「握っていた行」と同じ) | テスト |
 | 同じ本を 2 つのウインドウで開く | 同じ行を共有し、変えた欄だけ書く | 同じ(欄の差分) | テスト |
@@ -303,6 +324,147 @@ NonBookFolderSweeper・SecretFolderSettingsView・ShelfCoverImportWindow・Libra
 
 **メインの重さ(main-thread-cost-check-per-function)**: 段 1 の後のメインの仕事は、写しの最初の読み込み(全行 1 回。今は本を開くたびに読んで
 いる)と、書くたびの欄の書き込み・保存(保存の回数は今と同じか少ない)。1 万件の表は段 1 には無い。
+
+## 段 2 の中身(ブックマーク)
+
+目的への寄与: 2 つ目の表(本ごとに何行も持つ表)で、段 1 の窓口の形が足りるかを確かめ、ブックマークの写しを 2 つ(BookmarkStore の
+`cachedBookmarksByBookID` と、ビューアが本を開くたびに取る全件)から窓口の 1 つにする。
+
+### 触る所(A2。CI 49188177742 の材料の索引から数えた。2026-12-14)
+
+`Bookmark` の型とメンバーの記号(`s:9qooViewer8BookmarkC…`)を参照する所(モデルのファイル自身を除く):
+
+- アプリ 15 ファイル・101 か所(関数 72・プロパティ 29): BookmarkStore 23、BookmarkListView 14、SidePanelView 12、ContentView 10、
+  ViewerViewModel 10、BulkRenameBookmarksSheet 9、ViewerView 5、DataUndoSteps 5、AppState 5、LibraryImportExportService 2、QooViewerApp 2、
+  ThumbnailGridView 1、BookLayoutEditorViewModel 1、BookExportViewModel 1、Identity/ItemRecords 1。
+- テスト 12 ファイル(段 P の一覧と同じ): BookmarkKeyResolutionTests・ViewerViewModelTests・DataUndoTests・BookRecordRelocatorTests・
+  MenuBarStateTests・BookLayoutEditorTests・Support/ViewerHarness・Support/InMemoryLibrary・StorePersistenceTests・StackNestOpeningTests・
+  PageKeyRelocationTests・Identity/ItemRecordsTests。
+- ファイルの一覧は段 P と同じ。段 P の「関数 89」は今の材料では出なかった(段 1 でビューアなどの関数が変わったためか、数え方の違いかは
+  確かめていない)。段 2 は今の材料の 101 を使う(「前の段を終えた時点の台帳で数える」)。
+
+### 窓口に足すもの(2 つだけ)
+
+沿う原則: 共通化は既存の扱いの吸収で、口や決まりを増やさない(CLAUDE.md「Commonizing parts always comes with an abstract window」、メモリ
+commonization-rules)/ 使う所の無い口を先に作らない(R7、goal-means-inversion)/ まれな場面のための分岐を足さない(design-for-realistic-use-not-rare-cases)。
+
+1. **表の宣言「本ごとに 1 行か」**(`RecordRow` の `static var holdsOneRowPerBook: Bool`。読書位置は true、ブックマークは false)。
+   `rows(bookID:)` は true の表では今どおり更新日の新しい 1 行を返し、false の表ではその本の行を全部(読み込み・作った順で)返す。
+   付け替え(`rekeyBooks`)・消去(`eraseBooks`)は今の実装のまま両方に効く(移った先に行がある本は動かさない ―― `BookRelocationPlan.moves`。
+   今の `BookmarkStore.applyBookRelocation` と同じ規則)。提案 §6.2 の役割の表の「1 冊あたりの行の数」。要件: R2・R9(行の選び方を窓口に)。
+2. **値の型 `BookmarkRow`**(Services/Persistence/BookmarkRow.swift)。列: `id: UUID`(ブックマーク自身の id。取り消しで同じ値で作り直す ――
+   今の `Bookmark.id`)・`bookID`・`pageIndex`・`pageKey`・`name`・`createdAt`・`updatedAt`・`isEpubDerived`。ページの鍵の列は `\.pageKey`。
+   2026-12-13 から読み書きしない旧列(`bookmarkData`・`inodeNumber`・`volumeDeviceNumber`・`volumeUUID`)は出さない(差分の書き込みは
+   出さない列に触れないので、残っている値はそのまま)。`Identifiable`(id は `id`)。要件: R2・R10(機能に `@Model` を見せない)。
+
+足さないもの: まとめ書きの口。何行も足す・直す所(取り込みの `addBookmarks`・一括リネーム・取り消しの書き戻し・開いたときの番号の振り直し)は、
+段 1 の `deferred: true` で積んで最後に `flush()` を呼べば保存が 1 回になる(今の「本 1 冊につき保存 1 回」と同じ)。変化の知らせも足さない:
+`.bookmarksDidChange` は UI のための機能側の知らせとして今のまま残す(I5・R7)。
+
+### 使う所の置き換え
+
+| 今 | 置き換え | 要件 |
+|---|---|---|
+| BookmarkStore が全件を取って `[bookID: [Bookmark]]` の写しを持ち、自分の書き込みは差分で、ほかの書き手(ビューア)の書き込みは知らせを受けて全件を取り直す | 写しを持たない。読みは `records.rows(BookmarkRow.self, bookID:)`・`all`。知らせを受けたときは左ペインの一覧(`groups`)を組み直すだけ | R2・R5(I4) |
+| ビューアが本を開くたびに全件を取り、自分の本の行を選ぶ。番号の振り直し(`resolveKeys(persists:)`)は `@Model` の行を書き換えて保存 | `rows(bookID:)`。`BookmarkStore.resolveKeys` は名前と `persists:` をそのまま残し(CLAUDE.md・docs/07・規約 COD-57 が「`resolveKeys(persists: true)` で振り直す」と書いている)、窓口の行(id と値の組)を受け、`persists: true` なら書き換えた行を窓口の `update(deferred: true)` で書く。呼ぶ側は続けて `flush()`。計算はこれまでどおり 1 か所 | R2 |
+| ビューアの「中身が差し替わった本」の後始末: 今の中身に鍵の無い行を `modelContext.delete` | `delete(ids, deferred: true)`(読書位置の差し替えと同じ取引) | R2 |
+| ビューアの追加(`addBookmark(atIndex:)`)・目次/アウトライン/ComicInfo の取り込み(`importAutoTOCEntries`): `Bookmark` を作って insert・保存 | `insert(BookmarkRow)`(取り込みは `deferred: true` で積んで `flush()`) | R2 |
+| シークレットウインドウの取り込み分(`ephemeralBookmarks: [Bookmark]`、どの容れ物にも入れない行)と、表示用に番号を直した写し(`Bookmark` を作り直して id・日付を写す) | `[BookmarkRow]` の値。番号を直した写しは値の書き換えだけになる | R2 |
+| BookmarkStore の追加・まとめ追加・リネーム・まとめリネーム・削除・本ごとの全削除・取り消しの削除と書き戻し | `insert`・`update`・`delete`(すべての本の一括削除 `deleteAllBookmarks()` は呼び出し元が無いので消す。壊し方の点検)。リネームは今どおり保存の時点で id(UUID)から行を引き直す(BE-10) | R2 |
+| `reconcileBookIDIfMoved`(開いたときに見つけた移動): 候補のパスの行を**全部**今のパスへ書き換え、ページの鍵も書き換え | 2a: 今の規則のまま、候補のパスの行を全部 `update(deferred: true)` で今のパスへ(ページの鍵の書き換えも今の `PageKeyRelocation` のまま)→ `flush()`。2b(別のコミット・PR): 行のある候補のパスを選び、`rekeyBooks([元: 今], in: [BookmarkRow.self])` に替え、店の中の書き換えを消す(I15) | R2・R5・R9 |
+| `applyBookRelocation`(アプリの中の移動)・`repairStalePageKeys` | `rekeyBooks(plan.bookIDs, in: [BookmarkRow.self])`・`update` | R2・R9 |
+| `Bookmark.Snapshot`(取り消しの控え。列は `BookmarkRow` と同じ)と `relocated(to:)` | `BookmarkRow` そのものを控えにする(`relocated(to:)` は `BookmarkRow` へ移す)。型が 1 つ減る | R2 |
+| ビュー・AppState・書き出し・編集ウインドウが `Bookmark`(`@Model`)を受け渡す(`[Bookmark]`・`(Bookmark) -> Void`・`Binding<Bookmark?>`) | 型の名前を `BookmarkRow` に替える(メンバーの名前は同じ) | R10 |
+| 機能が持つブックマークの id(`Bookmark.id` の UUID)から窓口の行を引く(名前の変更・削除・取り消しの控え) | 本の鍵が分かる所(`delete(ids:bookIDs:)`・本ごとの操作)は `rows(bookID:)` の中を UUID で探す。本の鍵の分からない `rename(bookmarkID:)` は `all` を UUID で探す(今もストアの全件から UUID で探す ―― シートが持つ値の本の鍵は、開いている間の移動で古くなりうるので本の鍵で絞らない)。メインで 1 万行を 1 回なめるだけで、利用者の操作 1 回に 1 度 | R2 |
+| `knownBookIDs`(同定の記録の整理で、ブックマークのある本の集合 ―― AppStores.swift:589) | `all` の本の鍵の集合 | R2 |
+| BookmarkStore の `records`(同定の記録 `ItemRecords` を返す) | `itemRecords` へ名前を替える(段 1 の窓口 `Records` と同じ名前で別の物を指さないため。使う所は LibraryImportExportService の 4 か所) | R10(窓口の名前を 1 つの物に) |
+| BookmarkStore の作り方 `init(modelContext:)` | `init(records:modelContext:)`(`modelContext` は同定の記録のため段 6 まで残る)。作る所は AppStores と InMemoryLibrary | R2 |
+| QooViewerApp.modelTypes・ItemRecords.migrateIfNeeded(旧列から記録を作る移行。読むだけ) | 変えない。前者は段 8、後者は同定の記録を移す段 6 で窓口へ。目処(A2: 索引で `Bookmark` を参照するのは `QooViewerApp.modelTypes` の型の一覧(QooViewerApp.swift:155)と `ItemRecords.migrateIfNeeded` の読み 1 か所(ItemRecords.swift:274)だけ。段 6 で `ItemRecords` を窓口へ移すと、この読みも窓口の中に入る。段 8 の実行者が 10 のモデルを扱う形は試作で確かめた(B: 提案 §6.6)) | R3・R4(その段で) |
+
+**ビューの更新**: 今は行が `@Model` なので、ビューは行の欄の変化を SwiftUI の観察で受けていた。値にすると、一覧の元(`BookmarkStore.groups`・
+`ViewerViewModel.bookmarks`・`AppState.currentBookmarks`)が出し直されたときだけ変わる。どの書き込みの後も出し直していることを、書く所ごとに
+確かめる(「壊し方の点検」の 1 行目)。
+
+### 触る所の全部(段 2)
+
+- 新しいファイル: Services/Persistence/BookmarkRow.swift。テストは RecordsTests に足す。
+- 窓口: Services/Persistence/RecordRow.swift(宣言)・Records.swift(`rows` の分岐)・ReadingStateRow.swift(宣言を true で足す)。
+- `Bookmark` を参照する 15 ファイル(上の一覧)と Models/Bookmark.swift(`Snapshot` を消す)。
+- 作り方・名前の変更で触る: App/AppStores(BookmarkStore を作る所)。
+- 呼び出しの形だけが変わりうる所(ビルドで確かめる): ViewModels/ の LibraryCleanupViewModel・KnownBooks・BookDataDeletion・BookSavedDataEraser・
+  LayoutStore・BookRecordRelocator(BookmarkStore の口を呼ぶ所。口の名前と引数は変えないので、変わらない見込み)。
+- テスト: 上の 12 ファイルと、`BookmarkStore(` を作る Support/InMemoryLibrary(上に含む)。テストもすべて窓口を通す(段 1 と同じ)。
+  ItemRecordsTests の移行のテストは、旧列を持つ行をモデルで作る(段 6 まで)。
+- docs/06-persistence.md(行の窓口の節にブックマークと「本ごとに 1 行か」の宣言)、CLAUDE.md(SwiftData の段落の「so far reading states only」)。
+- 台帳の表(scripts/ledger/tables/)。CI の材料から作る。
+
+### 数(段 2、前 → 後の見込み)
+
+| 数 | 前 → 後 |
+|---|---|
+| Swift の行 | 窓口 +約 80(値の型と準拠 約 70、宣言と分岐 約 10)、BookmarkStore −約 80(写しと差分の直し・取り直し)、ビューア −約 30(全件の取得・写しの作り直し)、Models/Bookmark −約 40(`Snapshot`)、テスト +約 80 |
+| 型 | +1(`BookmarkRow`)、−1(`Bookmark.Snapshot`) |
+| 状態 | BookmarkStore −1(`cachedBookmarksByBookID`)、ビューア 0(`ephemeralBookmarks` は値の配列に) |
+| 公開の口 | 窓口 +0(宣言 1 つ)。BookmarkStore の口の名前は変えない(引数・戻り値の型が `BookmarkRow` に)、`records` → `itemRecords`、`reload()` は組み直しだけに |
+| 決まり | 0(「行は `Records` を通す」に表が 1 つ加わるだけ) |
+
+### 確かめる項目(段 2)
+
+- CI のテスト(`RecordsTests` に足す。`DisposableStore` で): ブックマークの行を書く → 閉じる → 開き直す / 本ごとに何行もある表で `rows(bookID:)` が
+  全部を返す / `rekeyBooks` でブックマークのページの鍵が書き換わり、移った先に行のある本は動かず、更新日が進まない / `deferred` で積んだ
+  何行もの追加が `flush` で 1 回に保存される / 出さない旧列(`bookmarkData` など)が `update` の後も残る / 1 万行の写しの最初の読み込みの
+  時間(メインで何 ms か)/ 知らせを出さなかった 3 つの書き込みの後に一覧が出し直される。
+- 既存のテスト: BookmarkKeyResolutionTests・DataUndoTests(取り消しで同じ id の行が戻る)・BookRecordRelocatorTests・PageKeyRelocationTests・
+  ViewerViewModelTests・BookLayoutEditorTests・LibraryImportTests・LibraryBackupTests・StackNestOpeningTests・MenuBarStateTests ほか上の 12 ファイル。
+  シークレットウインドウで行が増えないこと(ViewerViewModelTests にあるものを使う。無ければ足す)。
+- 台帳: `Bookmark` の参照が、窓口のフォルダ・Models/Bookmark.swift・`QooViewerApp.modelTypes`・`ItemRecords.migrateIfNeeded` の外に 0。
+- 実機: 無し(見た目は変わらない。ビューの更新はテストで一覧の出し直しを確かめる)。
+
+### 壊し方の点検(段 2、PLN-19)
+
+| 場面 | 今 | 段 2 の後 | 対処 |
+|---|---|---|---|
+| 書いた後のビューの表示(名前・番号) | 行を観察して変わる | 一覧の出し直しで変わる。BookmarkStore の書き込みはどれも `groups` を出し直す(今の `rebuildGroups` は値が同じでも代入する)、ビューアは知らせで `bookmarks` を読み直す | 書く口ごとに出し直しを確かめるテスト |
+| リネームのシートが開いている間に、別のウインドウでそのブックマークを消す・取り消しで戻す | id で引き直す(BE-10) | 同じ(値は控えで、id で引き直す) | 既存のテスト |
+| 消した行を読んで落ちる(SwiftData の消した行) | 守りのコメントで避けている | 値なので起きない | ― |
+| 同じ本を 2 つのウインドウで開く・編集ウインドウと並べる | 同じ `@Model` を共有し、知らせで読み直す | 同じ写しを読み、知らせで読み直す | 既存のテスト |
+| シークレットウインドウ・StackNest・シークレットフォルダの本 | どの容れ物にも入れない行 | 窓口を呼ばない値 | テスト |
+| `BookmarkStore.deleteAllBookmarks()`(全部の本の一括削除) | 呼び出し元が無い(`git grep` でアプリ・テストとも 0。A1。環境設定のリセットはストアのファイルを消す ―― ResetDataSettingsView) | 使われていないので消す。ビューアの知らせの受け口(ViewerViewModel.swift:1008-1013)のコメントがこれを「本を問わず読み直す知らせ」の例に挙げているので、例を付け替えの知らせ(`"bookID"` の無い知らせ。BookmarkStore.swift:405-408)に直す。受け口の振る舞いは変えない | ― |
+| 取り込みで何百件も足す | 本 1 冊につき保存 1 回 | 同じ(`deferred` で積んで `flush`) | 既存の取り込みのテスト |
+| 保存の失敗 | `try?` で黙る(BookmarkStore 13 か所・ビューア) | 窓口の 1 か所でログ(I1。見え方は同じ) | ― |
+| 本がリンクの先・外付け・ネットワークのボリューム・ゴミ箱の中にある | ブックマークは本のパス(`bookID`)で引き、付け替えるかは `BookRelocationPlan`・同定の記録・ゴミ箱の判定(AppState の開いたときの追従)が決める | 同じ。窓口はファイルに触れず、付け替えの組は今と同じ所が作る | 既存の付け替えのテスト |
+| 古い版のアプリで同じ保存データを開く | ― | スキーマを変えない(`Bookmark` の列はそのまま、旧列も残す)ので、古い版でもそのまま読める | `StoreSchemaGuardTests`(世代を足さない) |
+
+**別のエージェントの壊し方の探し(PLN-19、2026-12-14)**: 計画の節とコードを渡し、6 つの観点(値にした後の画面の古さ・インスタンスの同一性・
+窓口を通らない書き込み・保存の時期・保存済みのデータ・書かない文脈と複数のウインドウ)で探させた。壊れる場面は無く、変わる所と実装の条件が
+次のとおり出た。どれも根拠を開いて確かめた(A1)。
+
+| 見つかったこと | 根拠 | 対処(段 2a の実装の条件) |
+|---|---|---|
+| 知らせを出さない書き込みが 3 つある。今は `@Model` の観察で編集ウインドウや別のウインドウの表示が変わるが、値にすると次の描き直しまで古いまま | `BookmarkStore.repairStalePageKeys`(BookmarkStore.swift:367-378。「通知は出さない」のコメント)、ビューアの `resolveKeys(persists: true)` の後の保存 2 か所(本を開くとき ViewerViewModel.swift:580-586、読み直すとき `reloadBookmarks` の ViewerViewModel.swift:2090-2094 ―― 3 つ目は自分での点検で見つけた) | 書き換えた行があれば `.bookmarksDidChange` を出す(store は `rebuildGroups` も)。今の表示を保つための知らせで、見える振る舞いは変えない。ビューアの振り直しの知らせには `BookmarkStore.renumberedOnlyUserInfoKey` を付け、ほかのビューアは読み飛ばす(実装中に見つけた: 並びの違う 2 つのビューア ―― ページ順の設定を変える前と後に開いた同じ本 ―― が互いの知らせで読み直すと、振り直しを書き合って知らせが止まらない。ビューアの番号は自分の並びと鍵から求めるので、ほかのビューアの振り直しを読む要は無い。編集ウインドウの一覧は読み直す) |
+| 名前の変更・一括リネーム・削除の控えが、渡された値(シート・サイドパネルが持つ古い値のことがある)をそのまま使うと、別のウインドウでの変更を古い値で書き戻す・控える | `rename(_:to:)`・`renameBookmarks`(BookmarkStore.swift:640-682)、サイドパネルの削除は `appState.currentBookmarks` の値を渡す(ContentView.swift:1771-1773。メニューを開いている間は保留されうる ―― AppState.swift:550-559) | 書く・消す・控える前に、id(UUID)から今の行を窓口で引き直す。消えた行は飛ばす(今の `rename(bookmarkID:)` と同じ形) |
+| 取り消しで同じ id の行を作り直すには、作る行が id・作成日・更新日まで持つ必要がある | `Bookmark.Snapshot.makeBookmark`(Bookmark.swift:164-173)、`Bookmark.init` は id と日付を新しく作る | `BookmarkRow.write(to:changedFrom: nil)` が全部の列を書く(テストで ⌘Z の後の id を確かめる ―― DataUndoTests) |
+| 同定の記録の登録を `flush()` の後に置くと、記録が次の保存まで残る | `ItemRecords.register` は保存せず呼んだ側の保存に乗る(BookmarkStore.swift:557-561) | 登録は今どおり行の追加の前(同じ保存に乗る) |
+| `rekeyBooks` は戻り値が無いので、今の付け替えの知らせ(動いた本の集合)と左ペインの組み直しが無くなりうる | `applyBookRelocation` の知らせ(BookmarkStore.swift:403-408) | store が `plan.moves(present:)` で動く組を求めてから `rekeyBooks` を呼び、今と同じ知らせと `rebuildGroups` を出す |
+| メニューバーのメニューを開いている間に名前が変わると、サイドパネルへ届くのが閉じた後になる(今は観察で即時) | `updateCurrentBookmarks` の保留(AppState.swift:550-559) | 起きない(見える振る舞いは変わらない): 名前を変えるのは利用者の操作だけ(呼び出し元は BookmarkListView.swift:874 と BulkRenameBookmarksSheet.swift:514。A1)。メニューを開いている間、アプリはメニューの事象しか処理せず、ほかのウインドウへの入力は届かない(C: Apple の cocoa-dev「Continue application processing with mouse down on a menu」2015-09、https://lists.apple.com/archives/cocoa-dev/2015/Sep/msg00494.html ・RunLoop.Mode.eventTracking の説明) |
+| テストが `Bookmark` を直に作る・取る | BookmarkKeyResolutionTests.swift:19(`resolveKeys` に渡す行)、ViewerHarness.swift:138、StackNestOpeningTests.swift:219、ViewerViewModelTests.swift:225・460・465、MenuBarStateTests.swift:15・54 | 窓口を通すように直す(ItemRecordsTests の移行のテストは段 6 までモデルで作る) |
+
+**まれな場面**(段 2b だけ):
+
+| 場面 | 今 | 段 2b の後 | 判定の根拠(合わせた前例) | 見せ方 | 取り消し | 確かめ方 |
+|---|---|---|---|---|---|---|
+| 候補の複数の過去のパスに同じ本のブックマークが分かれている | 開いたときに全部を今のパスへ集める(BookmarkStore.swift の `reconcileBookIDIfMoved`) | 1 つのパス(名前の順で最初)の分だけ動き、残りは元のパスに残る(消えない)(I15、決定済み) | アプリの中の移動の付け替えの規則 `BookRelocationPlan.moves(present:)`(qooViewer/Services/BookRelocation.swift:48-54。同じ行き先へ 2 つ来たら古いパスの名前順で先のほうだけ) | 今と同じ(付け替えは何も表示しない) | 今と同じ(付け替えは取り消しの対象でない) | テスト |
+
+**必ず動く場面**(段 2 の後も今と同じに動く): ビューアでの追加・ジャンプ・次/前のブックマーク / サイドパネル・サムネイルの一覧・メニューの
+ブックマーク一覧 / 「ブックマーク・レイアウトの編集」ウインドウの一覧・追加・リネーム・削除・本ごとの全削除・一括リネーム / 削除の取り消しとやり直し /
+EPUB の目次・PDF のアウトライン・ComicInfo の取り込み(シークレットウインドウではメモリの上だけ)/ 保存データの書き出し・取り込み / 本の移動・
+名前の変更への追従(アプリの中・外)/ 中身が差し替わった本の後始末 / 環境設定の「すべて削除」。どれも既存のテストがある(確かめる項目)。
+
+**範囲外**(ユーザーデータに触れるかで理由を付ける): I15 の場面で、集めずに元のパスに残る行 ―― ユーザーデータ(ブックマーク)に触れるが、
+消さず元のパスに残すので失われない。まれ(開かずに 2 つのパスで作られたとき)で、依頼者が揃えると決めた。
+
+**メインの重さ(main-thread-cost-check-per-function)**: 写しの最初の読み込みは今の BookmarkStore の起動時の全件の読み込みと同じ 1 回
+(ビューアの本を開くたびの全件の取得は無くなる)。書き込みは今と同じ回数の保存。すべての本の一括削除は呼び出し元が無いので消す。
 
 ## 数(前 → 後)
 
@@ -341,7 +503,8 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
 
 提案 §9 のとおり。前より悪くなるのは単純性(型と窓口が増える)だけで、受け入れる理由は上の「数」のとおり、減る重複の方が多いこと。速度は
 写しの読み込みが起動に乗る分が悪くなりうる。試作で 1 万件 0.16 秒・5 万件 0.82 秒(メインの外)と測った。写しは表ごとに最初に使われたときに読む
-(提案 §6.2)ので、起動に乗るのはその時に使う表だけ。段 1 と段 8 で起動の時間を測り、悪くなるなら写しを読む時期を見直す(段 1・8 の確かめる項目)。
+(提案 §6.2)ので、起動に乗るのはその時に使う表だけ。段 8 で起動の時間を測り、悪くなるなら写しを読む時期を見直す(段 8 の確かめる項目)。段 1 の確かめる項目には入れ忘れた(段 1 の写しは読書位置の
+保持冊数の上限 2,000 行まで)。段 2 はブックマークの 1 万行の最初の読み込みの時間をテストで測る(段 2 の確かめる項目)。
 
 ## 確かめ方の分け方
 
@@ -356,33 +519,8 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
   合意で置き換わる。
 - 提案 §11 の Web 検索の「5〜10 件を全文で読む」(INV-28)が残っている。段 1 の窓口の形を決める前、段 P の中で読む。
 
-### CI の失敗: 自動リネームの見張りが立つ前の移動を取りこぼす(2026-12-14、段 1 の外)
-
-CI 49178002941(e3e6b665)の Debug で `AutoRenameServiceTests.missingTargetIsTurnedOffAndMoveIsSuggested` が 60 秒待って落ちた。
-段 1 の変更とは関係しない(自動リネームは `Records` も読書位置も使わない。1 回目の CI・手元の全体テストでは通っていて、
-`ci-flaky-runs.py --limit 300` にもこのテストの再実行の記録は無い)。
-
-- 原因(コードから): `AutoRenameService.performAvailabilityPass` は、対象の状態(`availability`)を公開した**後**、最後の `updateWatcher()` で
-  `Task { await watcher.watch(paths) }` を投げる。`FolderChangeWatcher.watch` はストリームを `FileIO`(qos .utility)の上で作り、
-  起点を渡されないと `SinceNow` で張る。テストは `availability == .available` を見た直後にフォルダを移すので、ストリームが立つ前に
-  移すと FSEvents の知らせは来ない。ほかに状態を読み直す契機(規則の変更・よく使う項目・マウント・権限)は起きないので、対象は
-  永久に「使える」のままで、OFF にも提案にもならない。3 vCPU の CI で 8 テストが並ぶと `FileIO` の .utility が遅れ、この窓が開く。
-- 製品の不具合でもある: 実際のアプリでも、状態を読んでから見張りが立つまでの間に対象フォルダを移すと、次の契機まで気付かない
-  (応答しない共有が混ざると生成は約 30 秒かかる ―― `FolderChangeWatcher.watch` のコメント)。
-- 既存の扱い: ファイルブラウザは同じ穴を 2026-09-19 の監査 L3 で塞いである ―― 読み始める**前**に `FSEventsGetCurrentEventId()` を控え、
-  `watch(paths, startingAt:)` に渡す(`FileBrowserState` の監視)。`FolderChangeWatcher` は起点から後の履歴を再生し、それ以前は捨てる。
-- 対策(新しい振る舞い・状態を足さず、既存の L3 の形をそのまま使う): `performAvailabilityPass` の最初(対象を読む前)に
-  `FSEventsGetCurrentEventId()` を控え、`updateWatcher(startingAt:)` → `watcher.watch(paths, startingAt:)` へ渡す。2 本目以降の
-  ストリーム(パスの入れ替え)は `FolderChangeWatcher` が止めた時点の ID を起点にするので変わらない。読み直しのパス以外から
-  `updateWatcher()` を呼ぶ所(読み取り専用の切り替え)は起点無しのまま(その時点で状態を読んでいないので、取りこぼす窓が無い)。
-- 触る所: `qooViewer/Services/AutoRename/AutoRenameService.swift` だけ。テストはこの失敗したテストがそのまま回帰テストになる。
-- 確かめ方: 手元で負荷をかけてこのテストを繰り返し、直す前に落ちること・直した後に落ちないことを見る(落ちる再現が取れなければそう書く)。
-  全体テスト・Release の警告ゼロ・`check-all.sh`、CI の Debug。
-- 結果(2026-12-14、手元 Xcode 27): CPU に 20 本の負荷(`yes`)をかけて `-test-iterations 30 -run-tests-until-failure` で回すと、
-  直す前は 1 回目で CI と同じ 3 件で落ち(60.6 秒)、直した後は 30 回とも通った。全体テスト 2440 件通過、Release(警告をエラー扱い)成功、
-  `check-all.sh` 通過。CI の再実行(Debug)は直す前のコードのまま通っていて、負荷しだいで出る競合だったことと合う。
-- 読み取り専用の切り替えで見張りを張る所(`readOnlyDidChange`)にも、その場で控えた ID を渡す。そこで予約した読み直しは控えた後に
-  対象を読むので、同じく取りこぼさない。
+- 自動リネームの見張りが立つ前の移動を取りこぼす CI の失敗(2026-12-14)。段 1 の途中で直した(5ea8f47f)。DB の共通化の目的の変更では
+  なく、計画の規則に反して段 1 の範囲に入れて実装した。記録は docs/plans/auto-rename-watch-start-fix-2026-12-14.md。
 
 ## 自分での点検
 
@@ -424,10 +562,12 @@ CI 49178002941(e3e6b665)の Debug で `AutoRenameServiceTests.missingTargetIsTur
 - push した分: dafa2954(上の点検の記録と、移った本を開くテストの読書位置の確かめ)。この 2 コミットの差分を読み直し、上に書いたこと以外の
   変更が無いことを確かめた。
 - push した分: e3e6b665。CI の Release(Xcode 26.6、-O)が総称の `Table` の合成された deinit でコンパイラごと落ちた(EarlyPerfInliner)ので、
-  表の写しを型を消して持つ形に替えた(窓口の口と振る舞いは同じ)。手元の Release ビルド(警告をエラー扱い)と全件のテスト 2440 件が通った。
+  表の写しを型を消して持つ形に替えた(窓口の口と振る舞いは同じ)。原因は確認済み(B: CI の Release のコンパイラの落ち方と、形を替えて
+  通ったこと)。Web の裏付け: 総称のクラスの deinit で同じ落ち方の報告(swiftlang/swift #90150、Swift Forums「Release -Osize crash in
+  EarlyPerfInliner on generic UIViewRepresentable.Coordinator deinit」 ―― Records.swift の `Table` の型コメント)。手元の Release ビルド(警告をエラー扱い)と全件のテスト 2440 件が通った。
   手元は Xcode 27 だけなので、26.6 で落ちないことは CI で確かめる。(CI 49178002941 の Release は通った。)
-- push した分: 5ea8f47f(自動リネームの見張りの起点、「別の課題」)。差分は `AutoRenameService.swift` の起点の受け渡しと計画の記録だけで
-  あることを読み直して確かめた。確かめた結果は「別の課題」に書いた。CI 49185636358 は Debug・Release とも通り、macOS 27 は台帳の手順だけが
+- push した分: 5ea8f47f(自動リネームの見張りの起点、「別の課題」の記録の文書)。差分は `AutoRenameService.swift` の起点の受け渡しと計画の記録だけで
+  あることを読み直して確かめた。確かめた結果はその記録の文書に書いた。CI 49185636358 は Debug・Release とも通り、macOS 27 は台帳の手順だけが
   (表が段 1 に追いついていないので)落ちた。
 - 台帳の表: CI 49185636358 の材料(Xcode 27.1)から作った。足したのは、窓口の 4 ファイル(札 `B-records`、行の窓口の基盤)と、
   その宣言・関数、名前が変わった関数・宣言(引数の `modelContext` → `records`)。判定は前の行を引き継ぎ、本体が変わったものは読み直した:
@@ -441,22 +581,73 @@ CI 49178002941(e3e6b665)の Debug で `AutoRenameServiceTests.missingTargetIsTur
   (台帳の手順を含む)の全部が通った。段 1 はここで終わり。
 - push した分: 8cfbcad1・6b6af119。差分を読み直し、計画書の記録と引き継ぎだけでコードの変更が無いことを確かめた。
 
+段 2(2026-12-14。計画の点検は関門のとおり自分で行う ―― 別のエージェントの計画の点検を 3 回頼んだのは要らない手順だった。その結果は
+自分で確かめ直してから採った):
+
+- 合意した版からの差分: 段 1 で合意した版と今の文書を突き合わせ、変えた所を全部読み直した(冒頭の目的の文・見える振る舞い・合意する段・
+  段の一覧・段 1 の表の出典 1 行・段 2 の中身・起動の時間の段・別の課題・この節・引き継ぎ、提案書の根拠の記号 6 行)。引き継ぎの
+  「8cfbcad1 は push していない」は誤りだった(push 済み)ので直し、済んだ「次の手」を今の状態にした。
+- 漏れ探し: `Bookmark` を使う所は CI 49188177742 の索引の A2(アプリ 15 ファイル・101 か所、テスト 12 ファイル)。壊し方の表と置き換えの表に
+  引いたコードの行(BookmarkStore.swift:332-364・367-378・403-408・557-561・629-682・780、ViewerViewModel.swift:575-586、ContentView.swift:1771-1773、
+  AppState.swift:550-559、Bookmark.swift:164-173、BookRelocation.swift:48-54、AppStores.swift:189、InMemoryLibrary.swift:83、
+  LibraryImportExportService.swift:352・370・371・1329)を開いて記述と合うことを確かめた。テストで `Bookmark` を直に作る所に
+  BookmarkKeyResolutionTests.swift:19 が漏れていたので足した。
+- 新しい振る舞い・状態・まれな場面の分岐を足していないか: 窓口に足すのは表の宣言 1 つと値の型 1 つ。段 2a は見える振る舞いを変えない。
+  確かめた所: ブックマークの付け替えは今も更新日を進めない(更新日を変えるのは名前の変更だけ ―― BookmarkStore.swift:645・674)ので、
+  窓口の `rekeyBooks` に替えても日付は変わらない。メニューを開いている間の名前の変更は起きない(壊し方の探しの表)。見える変化は
+  I15 だけで、2b の別のコミット・PR。I15 の後でも、AppState が読書位置を付け替える先(`reconcileBookIDIfMoved` が返す名前の順で最初の
+  元のパス ―― BookmarkStore.swift:344)と、動くブックマークの元のパスが同じになる。
+- 見える振る舞いの変化(I9〜I13)を入れる時期: 実装の順番なので自分で決めた(SPC-6)。移す段の前に今のコードの上で入れる(「段の一覧」の理由)。
+- 機能の決まりを窓口へ入れていないか(R7): 重複の防止・名前の付け方・知らせ(`.bookmarksDidChange`)・左ペインの組み直しは機能側に残す。
+- 先送り: `QooViewerApp.modelTypes` は段 8、`ItemRecords.migrateIfNeeded` の読みは段 6(目処は置き換えの表の最後の行に A2・B で書いた)。
+- 残る違反: PLN-10(自動リネームの直しを段 1 の範囲に入れた)は済んだことで、文書では直せない。段 2 の計画には目的と関係のない変更は無い。
+- 系統だてた点検(2 回目。依頼者「丁寧に、系統的に、構造的に、網羅的に」):
+  1. 使う所: 索引の A2 の関数 72・プロパティ 29 を 1 つずつ置き換えの表の行へ当てた。`bookmarkStore.*` の呼び出し(18 種)と、`Bookmark` を
+     fetch する所(4: BookmarkStore・ViewerViewModel 2・ItemRecords)・作る所(7: Bookmark.swift 1・BookmarkStore 2・ViewerViewModel 4)も `git grep` で全部当てた。行の無かった `knownBookIDs` と、
+     機能が持つ UUID から窓口の行を引く方法を表に足した。
+  2. 窓口の実装(Records.swift・RecordRow.swift を全部読んだ): 行の id は窓口が読み込みごとに振る `RecordID` で、`Bookmark.id` ではない
+     (上の 1 の行)。`rekeyBooks` は本ごとに何行もある表でも全部の行を動かし、ページの鍵の列を書き換え、更新日を進めない。`update` は値が
+     変わらなければ保存しない。`insert` は全部の列を書くので、取り消しで同じ UUID の行が戻る。
+  3. 書き込みと知らせ: BookmarkStore の保存 13 か所とビューアの 5 か所を、保存・知らせ・組み直しの有無で並べた。知らせを出さない書き込みは
+     2 つではなく 3 つだった(`reloadBookmarks` の振り直し ―― 壊し方の探しの表に足した)。
+  4. 名前の変わる所が文書・規約に書かれていないか: `resolveKeys(persists: true)` は CLAUDE.md・docs/07・規約 COD-57 に出るので、名前と引数を
+     残す形に直した(規約を書き換えない)。`deleteAllBookmarks()` を挙げるビューアのコメントを直すことを表に書いた。
+  5. CLAUDE.md の決まり: シークレットウインドウ・その場限りの本(書かない)、シークレットフォルダ、取り消し(同じ UUID)、移動の知らせ
+     (取り消しの控えの付け替え)、コレクション機能の OFF(ブックマークは関わらない)、保存データの書き出し・取り込み、スキーマ(変えない)、
+     ページの鍵の付け替え、メニューの値の写し(`currentBookmarksRevision` は今のまま進める)、メインの重さ ―― どれも表の行か、変わらない理由がある。
+- 段 2a の差分の点検(2026-12-14、自分で。コミットの前):
+  1. 窓口の外の `Bookmark`: アプリでは `QooViewerApp.modelTypes`・`ItemRecords.migrateIfNeeded`(読むだけ)・`BookmarkRow.makeModel` の 3 か所だけ
+     (`git grep` で確かめた)。テストでモデルに触れるのは、窓口自身のテスト(保存されたか・旧列が残るか・1 万行)と移行のテストだけ。
+  2. 書く口ごとの保存・知らせ・組み直し: BookmarkStore の書く口(付け替え・鍵の直し・振り直し・追加 2・名前の変更 3・削除 4・書き戻し)は
+     どれも保存(`flush` か即時の `insert`/`update`/`delete`)→ `rebuildGroups` → 知らせ。ビューアは開くとき(次のコマで知らせ)・読み直し・
+     目次の取り込み(積んで `flush` 1 回)・追加(即時の保存。記録の登録も同じ保存に乗る)。
+  3. 値になって変わる所: 古い値を持ったまま書く所は id で引き直す(名前の変更・一括リネーム・削除・書き戻しの比べ)。値で比べる所
+     (`onChange(of: viewModel.bookmarks)`)は、同じ行の名前の変更でも発火するようになる ―― メニューの一覧の名前が以前は観察で変わっていたのと
+     同じ結果。テストの値の読み直し 3 件(以前は参照で、書いた後の値が見えていた)を直した。
+  4. 知らせの繰り返し: ビューアの振り直しの知らせを、並びの違うほかのビューアが読むと書き合って止まらないので、印を付けてほかの
+     ビューアは読み飛ばす(壊し方の探しの表)。BookmarkStore は知らせで組み直すだけで書かない。
+  5. メインの重さ: 本を開く・読み直すは本ごとの索引で引く(以前は全件のフェッチ)。表の最初の読み込みは 1 万行で約 150 ms(手元、テストの記録)で、
+     以前もストアが起動時に全件を読んでいた。`currentEntries` の全件なめは利用者の操作 1 回に 1 度。
+  6. シークレットウインドウ・その場限りの本: `resolveKeys(persists: false)` は書かず、表示は値の写しへ番号を入れる。目次の取り込みはメモリの上だけ。
+     追加は `skipsPersistence` で止まる(既存のテスト)。
+  7. 確かめた結果: 全テスト 2448 件、`check-all.sh`、Release(警告をエラー扱い)のビルドが手元で通った。
+
 ## 引き継ぎ(2026-12-14、セッションの切り替え)
 
 **今の状態**
 - ブランチ `db-commonization`(main から。PR はまだ作っていない)。段 L・P・1 が終わった。段 1 の最後のコード・台帳は f8d5b1e2 まで push
-  済みで、CI 49188177742 が全部通った。その後の記録のコミット(8cfbcad1 とこの引き継ぎ)は push していない(push は利用者に伺う)。
+  済みで、CI 49188177742 が全部通った。その後の記録のコミット 8cfbcad1・6b6af119 も push 済み。243fb495 から後は push していない(push は利用者に伺う)。
 - 段 1 で入ったもの: 行の窓口 `Records`(`qooViewer/Services/Persistence/`。`RecordRow`・`RecordID`・`ReadingStateRow`・`\.records`)。
   読書位置(`BookReadingState`)はすべて窓口を通る。形と決まりは「段 1 の中身」と docs/06「行の窓口」、CLAUDE.md の SwiftData の段落。
 - 段 1 の外で直したもの: 自動リネームの見張りの起点(5ea8f47f。「別の課題」の CI の失敗)。
 
+- 段 2 は合意済み。2a(見える振る舞いを変えない移し替え)を作業ツリーに実装した(未コミット): `BookmarkRow`、`BookmarkStore`・
+  ビューア・取り消し・画面の型を窓口へ、テスト(`RecordsTests` に段 2 の 7 件、既存の直し)、docs/06・CLAUDE.md。全テスト 2448 件と
+  `check-all.sh`、Release の警告ゼロのビルドを手元で通した。実装中に足したもの: ビューアの振り直しの知らせの印(`renumberedOnlyUserInfoKey`。
+  「壊し方の点検(段 2)」の表)。
+
 **次の手**
-1. 段 2(ブックマーク。`BookmarkStore` とビューアの直の書き込み、I1・I4)。コードに触る前に、段 1 と同じく「段 2 の中身」(窓口に足す口・
-   使う所の置き換え・触る所の全部・数・確かめる項目・壊し方の点検)をこの文書に書き、「## 合意する段」を段 2 に書き換えて利用者に示し、
-   合意の言葉をもらってから `python3 ~/.claude/hooks/qoo_flow.py agree --plan docs/plans/db-commonization-plan-2026-12-14.md`。
-   触る所は台帳(CI の材料から作った occ.tsv。`Bookmark` の型の記号の参照)から数える(段 P の手順)。
-2. 段 2 では、段 1 で作った窓口の形(値の行・`rows`/`insert`/`update`/`delete`/`eraseBooks`/`rekeyBooks`/`flush`)が 2 つ目の表でも足りるかを
-   確かめるのが目的。足りなければ口を足す前に形を見直す(CLAUDE.md「Commonizing parts always comes with an abstract window」)。
+- 2a のコミット(利用者の指示を待つ)→ push(伺う)→ CI → 台帳の表を CI の材料から → 2b(I15)を別のコミットで。
 
 **作業の決まり(このブランチで踏んだもの)**
 - 関門: コードの書き換えは「## 合意する段」の範囲の中だけ。`git add` と `git commit` は別の Bash で、未ステージのコードの変更があると

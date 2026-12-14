@@ -145,15 +145,15 @@ PageLayoutOverride・PageRotationOverride・BookMetadata・BookLibrary・BookCol
 | G3 | SwiftUI の `EnvironmentValues.modelContext`・`Scene/View.modelContainer(_:)`・`View.modelContext(_:)` | 28 参照 | G2 と同じ(UI と判定) |
 | G4 | Sparkle の `clearFeedURLFromUserDefaults()`(AppUpdater.swift:89) | 1 | Sparkle を「通信の箱」として 1 つの層(NET)で判定した。中で UserDefaults も書く |
 | G5 | DB 層の操作がすべて `query` | 全 60 記号 | 漏れではないが、読む・書く・消す・保存の区別が無く、書く所の一覧を台帳から引けない |
-| G6 | AppKit の `NSTableView.autosaveName`・`autosaveTableColumns`(列の並び・幅を UserDefaults へ。FileBrowserListView.swift:85・MetadataBookTable.swift:223・SmartLibraryListView の 3 表) | 4 記号(symbols.tsv:1437,1489 ほか。UI draw) | G2 と同じ(包んだ永続化)。**漏れ探し(2026-12-14、L13)で見つけた**。C3 の名前の一覧に「autosave」が無く、C3 だけでは拾えなかった |
+| G6 | AppKit の `NSTableView.autosaveName`・`autosaveTableColumns`(列の並び・幅を UserDefaults へ。FileBrowserListView.swift:85・MetadataBookTable.swift:223・SmartLibraryListView の 3 表) | A2: 4 記号(symbols.tsv:1437,1489 ほか。UI draw) | G2 と同じ(包んだ永続化)。**漏れ探し(2026-12-14、L13)で見つけた**。C3 の名前の一覧に「autosave」が無く、C3 だけでは拾えなかった |
 
 ### 4.3 対策(再発防止)
 
 | # | 対策 | 効く所 |
 |---|---|---|
 | C1 | `@Model` の型のメンバーへの参照を、索引の役割(8 読み・16 書き・32 呼び)から層 DB の行(操作 read/write/create)として occ.tsv に出す。判定の表は増やさない(モデルの型は `@Model` から機械で決まり、人の判定が要らない)。db.tsv・functions.tsv の「触る資源」に入る | G1。以後「モデルを名指す関数 = DB 操作」が台帳から漏れない |
-| C2 | symbols.tsv の記号の判定を直す(AppStorage → PREF read,write、SwiftUI の modelContext/modelContainer → DB、Sparkle の clearFeedURLFromUserDefaults → PREF write、NSTableView の autosave 4 記号 → PREF write) | G2〜G4・G6 |
-| C3 | check.py に検査を 1 つ足す: 名前・型・モジュールに `UserDefaults`・`AppStorage`・`SceneStorage`・`ModelContext`・`ModelContainer`・`PersistentModel`・`CFPreferences`・`autosave`(大小を問わない) を含む外部シンボルの層が PREF・DB 以外なら落とす | 別のフレームワークが包んだ永続化を次から機械で拾う |
+| C2 | symbols.tsv の記号の判定を直す(AppStorage → PREF read,write、SwiftUI の modelContext/modelContainer → DB、Sparkle の clearFeedURLFromUserDefaults → PREF write、NSTableView の autosave 4 記号 → PREF write) | G2〜G4・G6(A2: symbols.tsv の 13 行。計画「段 L の中身」の C2 で直した) |
+| C3 | check.py に検査を 1 つ足す: 名前・型・モジュールに `UserDefaults`・`AppStorage`・`SceneStorage`・`ModelContext`・`ModelContainer`・`PersistentModel`・`CFPreferences`・`autosave`(大小を問わない) を含む外部シンボルの層が PREF・DB 以外なら落とす | 別のフレームワークが包んだ永続化を次から機械で拾う(B: C2 の前の表で走らせて 13 行で落ちた ―― 計画「段 L の中身」) |
 | C4 | SwiftData の記号の操作を read/write/delete/save/schema に分ける(60 行の判定の書き直し) | G5。書く所の一覧が台帳から引ける |
 | C5 | docs/16「範囲」に「暗黙の永続化(マクロが作るアクセサ・包む API)」の節を足す | 前提の明文化 |
 
@@ -254,7 +254,7 @@ enum RecordChange { case insert(any RecordRow), update(RecordID, RecordPatch), d
 - **`update` は欄ごとの差分(パッチ)。** 2 つのビューアが同じ本の読書位置を書くとき、今は「そのビューアが変えた欄だけ書く」(C: CLAUDE.md「persistState writes the
   display settings only when that viewer changed them」)。行ごと上書きにすると壊れるので、窓口も欄の差分で受ける。
 - `coalescing` は今のデバウンス(読書位置の 400 ms、C: docs/06 の 10)を窓口の 1 か所に移すためのもの。同じ鍵の差分は実行者へ送る前に 1 つにまとめる。
-- **写しは表ごとに、最初に使われたときに読む**(起動時に全部の表を読まない)。ライブラリ機能が OFF の間は `CollectionItem` を読まない約束
+- **写しは表ごとに、最初に使われたときに読む**(起動時に全部の表を読まない。A1: 段 1 の Records.swift の `table(_:)`)。ライブラリ機能が OFF の間は `CollectionItem` を読まない約束
   (CLAUDE.md「must not fetch CollectionItems while it is off」、漏れ探し L33)を、窓口の側で破らないため。OFF の間に機能がその表を読まないのは
   今どおり機能側の決まり。
 - 写しに置く表は**今ストアが全件を写しに持っている表だけ**(Layout 系・Bookmark・Metadata・Collection 系・読書位置)。ItemRecord は今どおり鍵で引く(`query`)。
@@ -359,9 +359,8 @@ Debug ビルド・署名あり(Apple Development)のテストホストで、使�
 | L4 | 設定のバックアップが UserDefaults を丸ごと読む | SettingsBackup.swift:66(`dictionaryRepresentation()` を接頭辞で拾う) | 設定の窓口に「バックアップする設定を全部読む / 書き戻す」を置き、接頭辞の決まりは窓口の中へ |
 | L5 | 保存の場所を機能が知っている | ResourceMonitorView.swift:206(`QooViewerApp.modelConfiguration.url`)、StorageUsageScanner.swift:87(`default.store` + `-wal` + `-shm`) | 窓口が「保存データの大きさ」を答える(`DiskFootprint` で数える決まりは今のまま) |
 | L6 | テストが SwiftData を直に組む | テストの 22 ファイルが `modelContext`・`ModelContainer` を使う(`InMemoryLibrary`・`DisposableStore` を含む) | テストは窓口の「メモリの上の組み立て」と「使い捨てのディスクの組み立て」から作り、行は窓口で読む。ディスクの組み立ては移行・開き直しを確かめるために残す(形式を替えるときは窓口のテストだけが変わる) |
-
 | L7 | ビューと ViewModel がモデルのクラス(`@Model`)を直に持つ | 漏れ探し L45(Views/ の中で BookCollection 12 ファイル・BookLibrary 10・CollectionItem 9 ほか。コメントの言及を含む A1)、ViewerView.swift:276 | 行の値の型に置き換える(§3.1 の「ビューが @Model を持つ」と同じ所。段ごとに移す) |
-| L8 | 同定の記録の札が `,layout,bookmark,` の区切り文字列で、`#Predicate` の `contains` で照らす | ItemRecord.swift:38、ItemRecords.swift:180-184,356-365(漏れ探し L17) | 機能に見せるのは札の集合(`Set<Owner>`)だけ。文字列への符号化と照らし方は窓口の中(L1 と同じ) |
+| L8 | 同定の記録の札が `,layout,bookmark,` の区切り文字列で、`#Predicate` の `contains` で照らす | A1: ItemRecord.swift:38、ItemRecords.swift:180-184,356-365(漏れ探し L17) | 機能に見せるのは札の集合(`Set<Owner>`)だけ。文字列への符号化と照らし方は窓口の中(L1 と同じ) |
 
 **窓口の外に残してよいもの**: AppKit の表が自分で保存する列の並び・幅(`NSTableView.autosaveName`、3 表)は、フレームワークが UserDefaults に直に
 書く UI の状態で、アプリの DB ではない。窓口を通す口が無いので外に残し、台帳では PREF write として数える(G6)。DB の形式を替えても、これは
@@ -402,7 +401,7 @@ DB・設定の層の記号の出現が窓口のファイルだけになること
 
 | 段 | 吸収する既存の扱い | 目的への寄与 |
 |---|---|---|
-| L | 台帳の漏れ G1〜G6 の対策 C1〜C5 と表の行 | 移す対象を台帳から引け、移し終えたことを機械で確かめられる(R1) |
+| L | 台帳の漏れ G1〜G6 の対策 C1〜C5 と表の行 | 移す対象を台帳から引け、移し終えたことを機械で確かめられる(R1。C: 計画「段 L の中身」の結果) |
 | P | ~~試作~~ 済み(§6.6)。残りは「使う所の全部」の A2(作業ツリーで名前を変えてビルドし、使う所をコンパイラに数えさせる) | §6 の D の行を B にする |
 | 1 | 行の窓口の骨組み + **読書位置**(ストアが無く 10 ファイルから直に。I3) | 一番ばらばらな所から |
 | 2 | ブックマーク(BookmarkStore とビューアの直の書き込み) | |

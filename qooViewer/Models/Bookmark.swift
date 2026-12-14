@@ -3,6 +3,8 @@ import SwiftData
 
 /// 本の特定のページに付けるブックマーク。SwiftDataで永続化する。
 /// bookID には MangaBook.id (フォルダ/アーカイブファイルのパス) を使う。
+/// **2026-12-14 から行の窓口 `Records` の中だけで読み書きする**(段 2。機能は値の型 `BookmarkRow` を使う ―― 窓口の外でこの
+/// モデルを fetch・作る・直すと窓口の写しが古くなる。例外は `QooViewerApp.modelTypes` と、旧列を読む `ItemRecords.migrateIfNeeded`)。
 /// 以前はidに`@Attribute(.unique)`の一意制約を付けていたが、外した。PageLayoutOverride.
 /// compositeKey/BookLayoutSettings.bookIDと同じ理由(詳細はそちらのコメント参照): 同じ
 /// ModelContextに対して短時間に複数回、一意制約を持つ同じエンティティ型の行をinsert()+save()
@@ -124,11 +126,11 @@ final class Bookmark {
 ///
 /// ブックマークは「今開いている本の中の一覧」(ViewerViewModel.bookmarks)と「すべての本を
 /// 横断した一覧」(BookmarkStore、「ブックマークの編集」ウインドウ)の2箇所から同時に同じ
-/// SwiftDataのBookmarkを参照しうる(例: ある本を開いたまま、独立ウインドウの「ブックマークの
-/// 編集」でその本のブックマークを削除する)。どちらも内部にキャッシュした配列
-/// (ViewerViewModel.bookmarks/BookmarkStoreが公開する一覧)を都度re-fetchして持っているため、
-/// 一方が変更した内容がもう一方に自動的には伝わらない。この通知を変更後に毎回投げ、
-/// 双方がobserveして自分のキャッシュを読み直すことで、開いているウインドウがいくつあっても
+/// 行を見る(例: ある本を開いたまま、独立ウインドウの「ブックマークの編集」でその本のブックマークを
+/// 削除する)。どちらも値の型(`BookmarkRow`)の配列を持つので、窓口の行が変わっても配列は
+/// 自動的には変わらない(2026-12-14 の段 2 までは `@Model` の行を共有し、欄の変化だけは観察で
+/// 伝わっていたが、値にしたので欄の変化も知らせで伝える)。この通知を**行を書き換えるたびに**投げ、
+/// 双方がobserveして自分の配列を読み直すことで、開いているウインドウがいくつあっても
 /// 表示が食い違わないようにする。
 ///
 /// userInfoの"bookID"(String)には、変更があった本のbookIDを入れる
@@ -136,47 +138,4 @@ final class Bookmark {
 /// 横断的に全件を扱うため、bookIDに関わらず常に読み直す)。
 extension Notification.Name {
     static let bookmarksDidChange = Notification.Name("qooViewer.bookmarksDidChange")
-}
-
-extension Bookmark {
-    /// 取り消しのための控え(2026-09-27、監査 34。`BookmarkStore.deleteRecording`)。id・日付まで写すので、書き戻した行は元の行と見分けが付かない(id を鍵に引く所 ―― `resolveKeys` やサイドパネルの
-    /// 一覧 ―― も元どおりに働く)。
-    struct Snapshot: Equatable, Sendable {
-        let id: UUID
-        let bookID: String
-        let pageIndex: Int
-        let pageKey: String?
-        let name: String
-        let createdAt: Date
-        let updatedAt: Date
-        let isEpubDerived: Bool
-
-        /// 本が付け替えられた後の控え(bookID と、フォルダの本ならページの鍵も。`PageKeyRelocation`)。2026-10-04 の監査 BE-13:
-        /// 消した時点の値のまま書き戻すと、その間に改名・移動された本では古いパスに行ができた。
-        func relocated(to newBookID: String) -> Snapshot {
-            Snapshot(
-                id: id, bookID: newBookID, pageIndex: pageIndex,
-                pageKey: pageKey.map { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: newBookID) ?? $0 },
-                name: name, createdAt: createdAt, updatedAt: updatedAt, isEpubDerived: isEpubDerived
-            )
-        }
-
-        func makeBookmark() -> Bookmark {
-            let bookmark = Bookmark(
-                bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name,
-                isEpubDerived: isEpubDerived
-            )
-            bookmark.id = id
-            bookmark.createdAt = createdAt
-            bookmark.updatedAt = updatedAt
-            return bookmark
-        }
-    }
-
-    var snapshot: Snapshot {
-        Snapshot(
-            id: id, bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name,
-            createdAt: createdAt, updatedAt: updatedAt, isEpubDerived: isEpubDerived
-        )
-    }
 }

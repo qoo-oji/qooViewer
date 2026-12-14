@@ -49,14 +49,13 @@ struct BookmarkBookGroup: Identifiable, Equatable {
 /// (左: 本の一覧、右: 選択中の本のブックマーク一覧)にする際、すべての本を横断して編集できる
 /// 必要が生じたため、当時のお気に入りのストアと同じ考え方でこのストアを新設した。
 ///
-/// 開いている本のViewerViewModelも同じSwiftData ModelContext(modelContainer.mainContext。
-/// QooViewerApp.init()参照)を介して同じBookmarkを参照するため、一方の変更をもう一方にも
+/// 行は保存データの行の窓口 `Records` を通して読み書きする(2026-12-14、DB 操作の共通部品化の段 2。値の型は `BookmarkRow`)。
+/// 開いている本のViewerViewModelも同じ窓口の行を見るため、一方の変更をもう一方にも
 /// 伝える必要がある。これは個別のクロージャではなくNotification.Name.bookmarksDidChangeの
 /// 送受信で行う(詳細はBookmark.swiftのコメント参照。こちらは開いているすべての本の
 /// ViewerViewModelと同期を取る必要があるため、AppState経由の個別のクロージャではなく通知の
-/// 形にしている。なお、ModelContextを単一に統一した後も、このObservableObjectが持つ
-/// キャッシュ(groups/cachedBookmarks)自体はSwiftDataが自動的に再フェッチしてくれるわけでは
-/// ないため、この通知ベースのreload()の仕組みは引き続き必要)。
+/// 形にしている。窓口の写しは 1 つなので行そのものは常に最新だが、このObservableObjectが
+/// 公開する左ペインの一覧(groups)は知らせを受けて組み直す)。
 @MainActor
 final class BookmarkStore: ObservableObject {
     /// MenuBarMenuGateへ登録する「メニューが閉じたら一覧を最新化する」処理の識別子。
@@ -105,23 +104,11 @@ final class BookmarkStore: ObservableObject {
     private static let sortOptionDefaultsKey = "qooViewer.pref.bookmarkSortOption"
     private static let bookSortOptionDefaultsKey = "qooViewer.pref.bookmarkBookSortOption"
 
+    /// 同定の記録(`ItemRecords`)のためだけに持つ。ブックマークの行はここから読み書きしない(`records` を通す)。
     private let modelContext: ModelContext
-
-    /// Bookmarkの絞り込み無し全件フェッチ結果を、bookIDで引ける形にしたキャッシュ。
-    /// bookmarks(forBookID:)等が呼ばれるたびにmodelContext.fetch()をやり直さずに済むようにする。
-    /// nilは「キャッシュ未構築(次回読み取り時にフェッチが必要)」を表す。
-    ///
-    /// このストア自身の書き込み(add/rename/delete等)は、フェッチし直すのではなくこのキャッシュへ
-    /// 直接差分を反映する。一方、開いている本のViewerViewModelが同じModelContext経由で直接
-    /// 書き込んだ場合は、その変更をこのストアは知らないため、bookmarksDidChange通知を受けた
-    /// reload()が実フェッチでキャッシュごと作り直す(reload()のコメント参照)。
-    ///
-    /// 経緯: 以前は`[Bookmark]`の平坦な配列で持ち、書き込みのたびにreload()で全件フェッチ+
-    /// 全体の再グループ化をやり直していた。ブックマークを1件追加するだけでもBookmarkテーブル
-    /// 全体のフェッチとSwiftDataオブジェクトの再生成が起きるため、ブックマークを持つ本が増える
-    /// ほど1回の操作が重くなっていく。書き込んだぶんだけをキャッシュへ反映し、groupsは
-    /// フェッチ無しでこのキャッシュから組み直す形に変えた(rebuildGroups()参照)。
-    private var cachedBookmarksByBookID: [String: [Bookmark]]?
+    /// 保存データの行の窓口(アプリに 1 つ)。ブックマークの行の写しは窓口だけが持つ(2026-12-14 の段 2 で、このストアが持っていた
+    /// `cachedBookmarksByBookID` の写しと差分の直し・取り直しは窓口へ移った ―― 書くたびに全件を取り直さない考え方は窓口の写しが引き継ぐ)。
+    private let records: Records
 
     /// 他のウインドウ(開いている本、または別の「ブックマークの編集」ウインドウ)での変更を
     /// 都度反映するための監視トークン。
@@ -140,10 +127,11 @@ final class BookmarkStore: ObservableObject {
         if bookSort != bookSortOption { bookSortOption = bookSort }
     }
 
-    /// 手がかり(窓口 C の記録)。
-    var records: ItemRecords { ItemRecords(modelContext: modelContext) }
+    /// 手がかり(窓口 C の記録)。2026-12-14 に `records` から改名(行の窓口 `Records` と同じ名前で別の物を指さないため)。
+    var itemRecords: ItemRecords { ItemRecords(modelContext: modelContext) }
 
-    init(modelContext: ModelContext) {
+    init(records: Records, modelContext: ModelContext) {
+        self.records = records
         self.modelContext = modelContext
         self.sortOption = ItemSortOption(
             rawValue: UserDefaults.standard.string(forKey: Self.sortOptionDefaultsKey) ?? ""
@@ -165,11 +153,10 @@ final class BookmarkStore: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // 自分自身が投げた通知は無視する。このストアの書き込みメソッドは、投げる前に
-                // 既にキャッシュとgroupsを更新し終えているため、ここで受け取って更に
-                // reload()(全件フェッチ)まで走らせると、1回の書き込みにつき2回リロードして
-                // いることになる(通知はobject: selfで投げているのに、購読側はobject: nil=
-                // 送信元を問わずすべて受け取っていたため)。他の送信元(開いている本の
-                // ViewerViewModel)からの通知は従来どおり実フェッチで取り込む必要がある。
+                // 既にgroupsを組み直し終えているため、ここで受け取って更に組み直すと、1回の書き込みに
+                // つき2回組み直していることになる(通知はobject: selfで投げているのに、購読側は
+                // object: nil=送信元を問わずすべて受け取っていたため)。他の送信元(開いている本の
+                // ViewerViewModel)の書き込みは窓口の行に入っているので、組み直すだけでよい。
                 guard (notification.object as AnyObject?) !== self else { return }
                 self.reload()
             }
@@ -211,7 +198,7 @@ final class BookmarkStore: ObservableObject {
         }
     }
 
-    /// すべてのブックマークをbookIDごとにグループ化し直す。
+    /// 左ペインの一覧(groups)を組み直す(他の書き手の知らせ・メニューが閉じた後)。
     ///
     /// 以前は、EPUBの目次/PDFのアウトラインから自動的に取り込んだブックマーク
     /// (Bookmark.isEpubDerived == true)をこのストアの一覧から除外していた(「ブックマーク・
@@ -222,29 +209,37 @@ final class BookmarkStore: ObservableObject {
     /// isEpubDerived属性そのものは、自動取り込みが1冊につき1回で済んでいるかの判別材料として
     /// 残してある(Bookmark.swiftのコメント参照)。
     func reload(publishOnlyWhenChanged: Bool = false) {
-        // このストアの外(開いている本のViewerViewModelが同じModelContext経由で直接書き込んだ
-        // 場合)での変更を取り込むための経路。そちらの変更はこのストアのキャッシュに反映され
-        // ようがないため、ここは必ず実フェッチでキャッシュごと作り直す(キャッシュを鵜呑みに
-        // しない)。このストア自身の書き込みは、フェッチ不要のrebuildGroups()の側を使う。
-        cachedBookmarksByBookID = nil
-        _ = bookmarksByBookID()
+        // 行は窓口の写しにあり、どの書き手の書き込みも入っている(以前はこのストアの写しを実フェッチで作り直していた)。
         rebuildGroups(publishOnlyWhenChanged: publishOnlyWhenChanged)
     }
 
-    /// bookID → その本のBookmark(順不同、EPUB自動取り込み分も含む)。
-    private func bookmarksByBookID() -> [String: [Bookmark]] {
-        if let cachedBookmarksByBookID { return cachedBookmarksByBookID }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<Bookmark>())) ?? []
-        let grouped = Dictionary(grouping: fetched, by: \.bookID)
-        cachedBookmarksByBookID = grouped
-        return grouped
+    /// その本の行(窓口の行の id と値。EPUB自動取り込み分も含む。順は読み込み・作った順)。
+    private func entries(forBookID bookID: String) -> [(id: RecordID, row: BookmarkRow)] {
+        records.rows(BookmarkRow.self, bookID: bookID)
     }
 
-    /// 左ペインの一覧(groups)を、SwiftDataへ問い合わせずキャッシュだけから組み直す。
-    /// このストア自身の書き込みメソッドが、キャッシュへ差分を反映した後に呼ぶ。
+    /// bookID → その本の行(順不同、EPUB自動取り込み分も含む)。
+    private func entriesByBookID() -> [String: [(id: RecordID, row: BookmarkRow)]] {
+        Dictionary(grouping: records.all(BookmarkRow.self), by: \.row.bookID)
+    }
+
+    /// 機能が持つブックマークの id(`BookmarkRow.id`)から、今の行を引く。もう無いものは入らない。
+    ///
+    /// 本の鍵で絞らない: 名前の変更のシートなどが持つ値の本の鍵は、開いている間の本の移動で古くなりうる(以前もストアの全件から
+    /// id で探していた)。全件を 1 度なめるだけで、利用者の操作 1 回に 1 度(1 万行でも軽い)。
+    private func currentEntries(ids: Set<UUID>) -> [UUID: (id: RecordID, row: BookmarkRow)] {
+        guard !ids.isEmpty else { return [:] }
+        var found: [UUID: (id: RecordID, row: BookmarkRow)] = [:]
+        for entry in records.all(BookmarkRow.self) where ids.contains(entry.row.id) {
+            found[entry.row.id] = entry
+        }
+        return found
+    }
+
+    /// 左ペインの一覧(groups)を、窓口の行から組み直す。このストア自身の書き込みメソッドが書いた後に呼ぶ。
     private func rebuildGroups(publishOnlyWhenChanged: Bool = false) {
-        let unsorted = bookmarksByBookID().compactMap { bookID, bookmarks -> BookmarkBookGroup? in
-            let visible = bookmarks
+        let unsorted = entriesByBookID().compactMap { bookID, entries -> BookmarkBookGroup? in
+            let visible = entries.map(\.row)
             guard !visible.isEmpty else { return nil }
             // 「追加日時」はこの本に最初にブックマークを付けた日時(=最小のcreatedAt)、
             // 「更新日時」はこの本のブックマークの中で直近に変更があった日時(=最大のupdatedAt)
@@ -270,27 +265,15 @@ final class BookmarkStore: ObservableObject {
         }
     }
 
-    /// 絞り込み無しの全Bookmark(順不同)。特定のbookIDに閉じない横断的な検索(ファイルノード
-    /// 識別子での照合など)にだけ使う。bookIDが分かっている場合はbookmarksByBookID()を使うこと。
-    private func allBookmarks() -> [Bookmark] {
-        bookmarksByBookID().values.flatMap { $0 }
-    }
+    /// 番号を振り直した・鍵を補っただけ(ビューアの `resolveKeys`)の `.bookmarksDidChange` に付ける userInfo の鍵(値は `true`)。
+    /// この知らせは編集ウインドウの一覧のためのもので、ほかのビューアは読み飛ばす(ViewerViewModel の購読のコメント)。
+    static let renumberedOnlyUserInfoKey = "renumberedOnly"
 
-    /// 新規insertしたBookmarkをキャッシュへ反映する(キャッシュ未構築なら何もしない。次回の
-    /// 読み取り時にフェッチで拾われるため)。
-    private func cacheInsertedBookmarks(_ inserted: [Bookmark], forBookID bookID: String) {
-        guard cachedBookmarksByBookID != nil, !inserted.isEmpty else { return }
-        cachedBookmarksByBookID?[bookID, default: []].append(contentsOf: inserted)
-    }
-
-    /// deleteしたBookmarkをキャッシュから取り除く。
-    private func cacheRemovedBookmarks(_ removed: [Bookmark], forBookID bookID: String) {
-        guard cachedBookmarksByBookID != nil, !removed.isEmpty else { return }
-        let removedIdentities = Set(removed.map { ObjectIdentifier($0) })
-        let remaining = (cachedBookmarksByBookID?[bookID] ?? []).filter {
-            !removedIdentities.contains(ObjectIdentifier($0))
-        }
-        cachedBookmarksByBookID?[bookID] = remaining.isEmpty ? nil : remaining
+    /// その本の変更を知らせる(開いている本のViewerViewModel・ほかの一覧が読み直す)。
+    private func postChange(bookID: String, extra: [String: String] = [:]) {
+        var userInfo: [String: String] = ["bookID": bookID]
+        userInfo.merge(extra) { current, _ in current }
+        NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: userInfo)
     }
 
     /// 左ペインの本一覧を、指定したbookSortOptionに従って並べ替える。bookmarks(forBookID:)の
@@ -330,77 +313,62 @@ final class BookmarkStore: ObservableObject {
     @discardableResult
     /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(LayoutStore の同名の引数のコメント)。
     func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String]) -> String? {
-        let byBookID = bookmarksByBookID()
-        guard (byBookID[book.id] ?? []).isEmpty else { return nil }
-        let candidates = oldBookIDs.filter { $0 != book.id }.flatMap { byBookID[$0] ?? [] }
+        guard entries(forBookID: book.id).isEmpty else { return nil }
+        // 同じiノードを指すブックマークが、過去の複数のパスに分かれて残っていることもありうる。今はその全部を今のパスへ集める
+        // (段 2b で窓口の付け替えの規則に揃える ―― 計画の I15)。
+        let candidates = oldBookIDs.filter { $0 != book.id }.flatMap { entries(forBookID: $0) }
         guard !candidates.isEmpty else { return nil }
-        // 同じiノードを指すブックマークが、過去の複数のパスに分かれて残っていることもありうる。
-        // 書き換えでbookIDを失う前に、現在のbookIDごとに仕分けておく(キャッシュ辞書のキーは
-        // bookIDそのものなので、旧キーから正しく取り除くために必要)。
-        let candidatesByOldBookID = Dictionary(grouping: candidates, by: \.bookID)
-        // 通知に載せる「元のパス」。候補が複数ある場合にどれを載せるかは元々一意に決まらないが、
-        // 全件フェッチ結果の先頭に依存していた従来と違い、辞書化で順序が不定になったため
-        // 明示的に決め打ちする。
-        let oldBookID = candidatesByOldBookID.keys.sorted().first ?? candidates[0].bookID
-        for bookmark in candidates {
-            // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
-            if let key = bookmark.pageKey.flatMap({ PageKeyRelocation.relocated($0, fromBookID: bookmark.bookID, toBookID: book.id) }) {
-                bookmark.pageKey = key
+        // 通知に載せる「元のパス」。候補が複数ある場合にどれを載せるかは元々一意に決まらないので、名前の順で最初に決め打ちする。
+        let oldBookID = Set(candidates.map(\.row.bookID)).sorted().first ?? candidates[0].row.bookID
+        for candidate in candidates {
+            records.update(BookmarkRow.self, id: candidate.id, deferred: true) { row in
+                // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
+                if let key = row.pageKey.flatMap({ PageKeyRelocation.relocated($0, fromBookID: row.bookID, toBookID: book.id) }) {
+                    row.pageKey = key
+                }
+                row.bookID = book.id
             }
-            bookmark.bookID = book.id
         }
-        try? modelContext.save()
-        // bookIDはキャッシュ辞書のキーそのものなので、書き換えたぶんを旧キーから新キーへ移す
-        // (行の追加・削除と違い、ここだけはキーの引っ越しになる)。
-        for (previousBookID, moved) in candidatesByOldBookID {
-            cacheRemovedBookmarks(moved, forBookID: previousBookID)
-        }
-        cacheInsertedBookmarks(candidates, forBookID: book.id)
+        records.flush()
         rebuildGroups()
-        NotificationCenter.default.post(
-            name: .bookmarksDidChange, object: self, userInfo: ["bookID": book.id, "oldBookID": oldBookID]
-        )
+        postChange(bookID: book.id, extra: ["oldBookID": oldBookID])
         return oldBookID
     }
 
     /// 付け替え漏れのページの鍵を直す(`PageKeyRelocation.repairs`。LayoutStore.repairStalePageKeys と対)。
     func repairStalePageKeys(forBookID bookID: String, currentPageKeys: [String]) {
-        let rows = bookmarksByBookID()[bookID] ?? []
+        let rows = entries(forBookID: bookID)
         let repairs = PageKeyRelocation.repairs(
-            forStaleKeys: rows.compactMap(\.pageKey), bookID: bookID, currentPageKeys: currentPageKeys
+            forStaleKeys: rows.compactMap(\.row.pageKey), bookID: bookID, currentPageKeys: currentPageKeys
         )
         guard !repairs.isEmpty else { return }
-        for row in rows {
-            if let key = row.pageKey.flatMap({ repairs[$0] }) { row.pageKey = key }
+        var changed = false
+        for entry in rows {
+            guard let key = entry.row.pageKey.flatMap({ repairs[$0] }) else { continue }
+            records.update(BookmarkRow.self, id: entry.id, deferred: true) { $0.pageKey = key }
+            changed = true
         }
-        // 行の増減も bookID の変化も無く、番号は本を開くときの resolveKeys が振り直すので、通知は出さない(backfill と同じ)。
-        try? modelContext.save()
+        records.flush()
+        // 行の増減も bookID の変化も無く、番号は本を開くときの resolveKeys が振り直す。以前は通知を出さなかったが(行は `@Model` で、
+        // 開いている一覧は観察で変化を受けていた)、行が値になったので、一覧が古い値を持ち続けないよう知らせる(2026-12-14、段 2)。
+        guard changed else { return }
+        rebuildGroups()
+        postChange(bookID: bookID)
     }
 
     /// 行のある本の `bookID`(アプリ自身が移した本の付け替えの材料。BookRelocationPlan)。
-    var knownBookIDs: Set<String> { Set(bookmarksByBookID().keys) }
+    var knownBookIDs: Set<String> { Set(records.all(BookmarkRow.self).map(\.row.bookID)) }
 
     /// アプリ自身が移した・名前を変えた本のブックマークを新しいパスへ付け替える(BookRelocationPlan の型コメント)。
     /// - Returns: 付け替えた本の数。
     @discardableResult
     func applyBookRelocation(_ plan: BookRelocationPlan) -> Int {
-        let byBookID = bookmarksByBookID()
-        // 実際に動かす組は、付け替えの後の姿で決める(BookRelocationPlan.moves。連なる改名・入れ替えで取り残さない)。
-        let moves = plan.moves(present: Set(byBookID.filter { !$0.value.isEmpty }.keys))
-        var relocated = 0
-        for (old, new) in moves {
-            guard let rows = byBookID[old], !rows.isEmpty else { continue }
-            for row in rows {
-                row.bookID = new
-                // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
-                if let key = row.pageKey.flatMap({ PageKeyRelocation.relocated($0, fromBookID: old, toBookID: new) }) { row.pageKey = key }
-            }
-            relocated += 1
-        }
-        guard relocated > 0 else { return 0 }
-        try? modelContext.save()
-        // 鍵(bookID)を書き換えたので、仕分け済みのキャッシュは捨てて読み直す。
-        cachedBookmarksByBookID = nil
+        // 実際に動かす組は、付け替えの後の姿で決める(BookRelocationPlan.moves。連なる改名・入れ替えで取り残さない)。窓口の
+        // `rekeyBooks` も同じ規則で動かす組を決めるので、ここでは知らせに載せる組を求めるだけ(ページの鍵の書き換えも窓口が行う)。
+        let moves = plan.moves(present: knownBookIDs)
+        guard !moves.isEmpty else { return 0 }
+        records.rekeyBooks(moves, in: [BookmarkRow.self])
+        let relocated = moves.count
         rebuildGroups()
         NotificationCenter.default.post(
             name: .bookmarksDidChange, object: self,
@@ -412,7 +380,7 @@ final class BookmarkStore: ObservableObject {
     /// ブックマークを「鍵で持つ」形へ揃え、番号を今の並びへ振り直す。
     /// **本を開いてページ一覧が確定した時点で、ブックマークを読むより先に呼ぶこと**
     /// (呼び出し元はViewerViewModelのinit/reloadBookmarks。あちらはBookmarkStoreを持たず、
-    /// 同じModelContextからBookmarkを自分でfetchして渡してくる)。**この計算を2か所に
+    /// 同じ窓口から自分の本の行を読んで渡してくる)。**この計算を2か所に
     /// 書かないこと** ―― ブックマークが指すページそのものを決める処理で、片方だけずれると
     /// 気付きにくい形で壊れる(EffectivePageOrderの二重実装で同じ問題があった)。
     ///
@@ -424,11 +392,13 @@ final class BookmarkStore: ObservableObject {
     ///
     /// - Parameter persists: falseならDBの行を書き換えない(シークレットウインドウ・その場限りの
     ///   本)。その場合も戻り値の対応表は正しく、呼び出し元が表示・ジャンプへ反映する
-    ///   (ViewerViewModel.reloadBookmarksのコピー差し替え参照)。
+    ///   (ViewerViewModel.reloadBookmarksの値の差し替え参照)。trueなら、変わった行を窓口へ
+    ///   `deferred` で書く(呼び出し元が続けて `records.flush()` し、知らせる)。窓口に無い行(シークレットウインドウで
+    ///   取り込んだ分)は書かない。
     /// - Returns: (ブックマークのID → 今の並びでの番号, DBに変更を加えたか)
     static func resolveKeys(
-        for targets: [Bookmark], legacyOrderedKeys: [String], currentOrderedKeys: [String],
-        persists: Bool
+        for targets: [BookmarkRow], legacyOrderedKeys: [String], currentOrderedKeys: [String],
+        persists: Bool, records: Records
     ) -> (resolved: [UUID: Int], didChange: Bool) {
         guard !targets.isEmpty else { return ([:], false) }
         var indexByKey: [String: Int] = [:]
@@ -438,27 +408,39 @@ final class BookmarkStore: ObservableObject {
         }
 
         var resolved: [UUID: Int] = [:]
-        var didChange = false
+        var changedRows: [BookmarkRow] = []
         for bookmark in targets {
+            var updated = bookmark
             let key: String?
             if let existing = bookmark.pageKey {
                 key = existing
             } else if legacyOrderedKeys.indices.contains(bookmark.pageIndex) {
                 key = legacyOrderedKeys[bookmark.pageIndex]
-                if persists {
-                    bookmark.pageKey = key
-                    didChange = true
-                }
+                updated.pageKey = key
             } else {
                 key = nil
             }
-            guard let key, let newIndex = indexByKey[key] else {
+            if let key, let newIndex = indexByKey[key] {
+                resolved[bookmark.id] = newIndex
+                updated.pageIndex = newIndex
+            } else {
                 resolved[bookmark.id] = bookmark.pageIndex
-                continue
             }
-            resolved[bookmark.id] = newIndex
-            if bookmark.pageIndex != newIndex, persists {
-                bookmark.pageIndex = newIndex
+            if persists, updated != bookmark { changedRows.append(updated) }
+        }
+        guard !changedRows.isEmpty else { return (resolved, false) }
+        // 書く行を窓口の行から引く(渡された値の本ごとに 1 度)。窓口に無い行は飛ばす。
+        var didChange = false
+        for (bookID, rows) in Dictionary(grouping: changedRows, by: \.bookID) {
+            let idsByBookmark = Dictionary(
+                records.rows(BookmarkRow.self, bookID: bookID).map { ($0.row.id, $0.id) }, uniquingKeysWith: { first, _ in first }
+            )
+            for row in rows {
+                guard let recordID = idsByBookmark[row.id] else { continue }
+                records.update(BookmarkRow.self, id: recordID, deferred: true) { current in
+                    current.pageKey = row.pageKey
+                    current.pageIndex = row.pageIndex
+                }
                 didChange = true
             }
         }
@@ -475,17 +457,17 @@ final class BookmarkStore: ObservableObject {
     func renumberBookmarks(
         forBookID bookID: String, currentOrderedKeys: [String], legacyOrderedKeys: () -> [String]
     ) -> Bool {
-        let targets = bookmarksByBookID()[bookID] ?? []
+        let targets = entries(forBookID: bookID).map(\.row)
         guard !targets.isEmpty else { return false }
         let legacy = targets.contains { $0.pageKey == nil } ? legacyOrderedKeys() : []
         let (_, didChange) = Self.resolveKeys(
-            for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: currentOrderedKeys, persists: true
+            for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: currentOrderedKeys, persists: true, records: records
         )
         guard didChange else { return false }
-        try? modelContext.save()
+        records.flush()
         // 件数も updatedAt も変えない機械的な位置補正(「更新順」の並びを乱さない)。並びの基準になる番号が変わったので組み直す。
         rebuildGroups()
-        NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
+        postChange(bookID: bookID)
         return true
     }
 
@@ -493,13 +475,10 @@ final class BookmarkStore: ObservableObject {
     /// (次/前のブックマークへジャンプする操作(ViewerViewModel.jumpToNextBookmark等)は
     /// 常にページ番号順で判定する必要があるため、そちらは影響を受けないViewerViewModel.bookmarks
     /// を直接使い続けている。ここで返す並びはあくまでこの編集画面の表示専用)。
-    /// #Predicateで直接bookIDを絞り込むのではなく、reload()と同じく絞り込み無しで全件取得して
-    /// からSwift側でfilterしている。SwiftDataの#Predicateクロージャ内でキャプチャしたローカル
-    /// 変数名が、比較対象のモデル側プロパティ名($0.bookID)と同名(bookID)だと、絞り込みフェッチが
-    /// 正しく機能しないことがある不具合が実機で確認された(LayoutStore.pageOverrides(forBookID:)の
-    /// コメント参照)ため、同じ理由でここも合わせて統一しておく。
-    func bookmarks(forBookID bookID: String) -> [Bookmark] {
-        let fetched = bookmarksByBookID()[bookID] ?? []
+    /// 行は窓口の本ごとの索引から引く(段 2。以前は #Predicate の不具合 ―― LayoutStore.pageOverrides(forBookID:) のコメント ――
+    /// を避けて、全件から Swift 側で選んでいた)。
+    func bookmarks(forBookID bookID: String) -> [BookmarkRow] {
+        let fetched = entries(forBookID: bookID).map(\.row)
         switch sortOption {
         // 「タイトル」を名前として扱う理由はsortedGroups(_:by:)と同じ。
         case .nameAscending, .titleAscending, .dateCreatedAscending, .dateModifiedAscending:
@@ -547,21 +526,18 @@ final class BookmarkStore: ObservableObject {
         // 同じページかは**鍵で**見る(2026-10-04、監査 BE-1)。番号は並びの変化で古くなりうる(除外したページのブックマークは番号を
         // 据え置く ―― resolveKeys)ので、番号だけで比べると、別のページの古い番号と重なって黙って足せなかった。鍵を持たない古い行
         // (と、鍵を渡されなかったとき)だけは番号で比べる。
-        let isSamePage: (Bookmark) -> Bool = { existing in
+        let isSamePage: (BookmarkRow) -> Bool = { existing in
             if let pageKey, let existingKey = existing.pageKey { return existingKey == pageKey }
             return existing.pageIndex == pageIndex
         }
-        guard !(bookmarksByBookID()[bookID] ?? []).contains(where: isSamePage) else { return false }
-        let bookmark = Bookmark(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name)
-        // 識別子は行ではなく記録へ(窓口 C)。
+        guard !entries(forBookID: bookID).contains(where: { isSamePage($0.row) }) else { return false }
+        // 識別子は行ではなく記録へ(窓口 C)。記録は保存せず、続く行の追加の保存に乗る。
         ItemRecords(modelContext: modelContext).register(
             bookID, anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), owner: .bookmark
         )
-        modelContext.insert(bookmark)
-        try? modelContext.save()
-        cacheInsertedBookmarks([bookmark], forBookID: bookID)
+        records.insert(BookmarkRow(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name))
         rebuildGroups()
-        NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
+        postChange(bookID: bookID)
         return true
     }
 
@@ -597,38 +573,47 @@ final class BookmarkStore: ObservableObject {
     ) -> Int {
         guard !entries.isEmpty else { return 0 }
         var existingPageIndices = Set(bookmarks(forBookID: bookID).map(\.pageIndex))
-        var inserted: [Bookmark] = []
+        var insertedCount = 0
         for entry in entries {
             guard !existingPageIndices.contains(entry.pageIndex) else { continue }
-            let bookmark = Bookmark(bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name)
-            modelContext.insert(bookmark)
+            // 保存は最後の flush で 1 回(本 1 冊につき 1 回 ―― 上のコメント)。
+            records.insert(
+                BookmarkRow(bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name), deferred: true
+            )
             existingPageIndices.insert(entry.pageIndex)
-            inserted.append(bookmark)
+            insertedCount += 1
         }
-        guard !inserted.isEmpty else { return 0 }
+        guard insertedCount > 0 else { return 0 }
         // 識別子は行ではなく記録へ(窓口 C)。
         ItemRecords(modelContext: modelContext).register(
             bookID, anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), owner: .bookmark
         )
-        try? modelContext.save()
-        cacheInsertedBookmarks(inserted, forBookID: bookID)
+        records.flush()
         rebuildGroups()
-        NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
-        return inserted.count
+        postChange(bookID: bookID)
+        return insertedCount
     }
 
     /// ブックマークをリネームする。本が今開いているかどうかに関わらず直接SwiftDataを操作し、
     /// bookmarksDidChangeを投げてViewerViewModel側(その本が今開いていれば)にも反映させる。
     /// 名前の変更を、**保存する時点で id から引き直して**行う(2026-10-04 の監査 BE-10 = SP-14)。
     ///
-    /// 名前の変更のシート・アラートは開いた時点の `Bookmark` を持ったまま待つ。その間に別のウインドウで消されると、消えた行へ書いて
+    /// 名前の変更のシート・アラートは開いた時点のブックマークを持ったまま待つ。その間に別のウインドウで消されると、消えた行へ書いて
     /// 名前の変更が黙って失われ(実測。落ちはしなかった)、⌘Z で戻した後なら戻ったのは別のインスタンスなので新しい名前が届かなかった。
     /// id は削除の取り消しでも同じ値で作り直される(DataUndoStack)ので、引き直せば戻った行へ届く。
     /// - Returns: 名前を変えたか。false(もう無い)なら、呼び出し側が閉じて知らせる。
     @discardableResult
     func rename(bookmarkID: UUID, to newName: String) -> Bool {
-        guard let current = allBookmarks().first(where: { $0.id == bookmarkID && !$0.isDeleted }) else { return false }
-        rename(current, to: newName)
+        guard let current = currentEntries(ids: [bookmarkID])[bookmarkID] else { return false }
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        records.update(BookmarkRow.self, id: current.id) { row in
+            row.name = trimmed
+            row.updatedAt = Date()
+        }
+        // 行の増減は無いが、groupsのlatestUpdatedAt(並び替えに使う)が変わるため組み直す。
+        rebuildGroups()
+        postChange(bookID: current.row.bookID)
         return true
     }
 
@@ -637,17 +622,9 @@ final class BookmarkStore: ObservableObject {
         String(localized: "The bookmark was deleted before the new name was saved.", language: locale)
     }
 
-    func rename(_ bookmark: Bookmark, to newName: String) {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let bookID = bookmark.bookID
-        bookmark.name = trimmed
-        bookmark.updatedAt = Date()
-        try? modelContext.save()
-        // 行の増減は無いためキャッシュはそのままでよいが、groupsのlatestUpdatedAt(並び替えに
-        // 使う)が変わるため組み直す。
-        rebuildGroups()
-        NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
+    /// 値で受けても、書くのは id から引き直した今の行(rename(bookmarkID:to:) と同じ)。
+    func rename(_ bookmark: BookmarkRow, to newName: String) {
+        rename(bookmarkID: bookmark.id, to: newName)
     }
 
     /// JSONインポート・ページ並べ替えと同じ理由で見つかった、もう1つの「1件ごとにSQLiteへ
@@ -663,127 +640,108 @@ final class BookmarkStore: ObservableObject {
     /// つき1回にまとめる(空文字列だけのnewNameは無視する。rename(_:to:)と同じ挙動)。
     /// 戻り値: 実際にリネームできた件数。
     @discardableResult
-    func renameBookmarks(bookID: String, renames: [(bookmark: Bookmark, newName: String)]) -> Int {
+    func renameBookmarks(bookID: String, renames: [(bookmark: BookmarkRow, newName: String)]) -> Int {
         guard !renames.isEmpty else { return 0 }
         let now = Date()
+        // 書くのは id から引き直した今の行(シートが持つ値は古いことがある。もう無いものは飛ばす)。
+        let current = currentEntries(ids: Set(renames.map(\.bookmark.id)))
         var changedCount = 0
         for (bookmark, newName) in renames {
             let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            bookmark.name = trimmed
-            bookmark.updatedAt = now
+            guard !trimmed.isEmpty, let entry = current[bookmark.id] else { continue }
+            records.update(BookmarkRow.self, id: entry.id, deferred: true) { row in
+                row.name = trimmed
+                row.updatedAt = now
+            }
             changedCount += 1
         }
         guard changedCount > 0 else { return 0 }
-        try? modelContext.save()
+        records.flush()
         rebuildGroups()
-        NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
+        postChange(bookID: bookID)
         return changedCount
     }
 
     /// ブックマークを削除する。rename(_:to:)と同じく、本が今開いているかどうかに関わらず
-    /// 直接SwiftDataを操作する。
-    func delete(_ bookmark: Bookmark) {
-        let bookID = bookmark.bookID
-        modelContext.delete(bookmark)
-        try? modelContext.save()
-        cacheRemovedBookmarks([bookmark], forBookID: bookID)
-        rebuildGroups()
-        NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
+    /// 直接行を消す(id から引き直した今の行。もう無ければ何もしない)。
+    func delete(_ bookmark: BookmarkRow) {
+        deleteRecording([bookmark])
     }
 
     // MARK: - 取り消せる削除(2026-09-27、監査 34。DataUndoStack)
 
-    /// ブックマークを消し、消す前の値を返す(取り消しで書き戻すため。**消した行はその後読まない** ―― SwiftData の消した行を
-    /// 読むと落ちうる)。本ごとに保存と通知を 1 回にまとめる。
+    /// ブックマークを消し、消す前の値を返す(取り消しで書き戻すため)。控えは渡された値ではなく、id から引き直した今の行
+    /// (別のウインドウで名前が変わっていれば、変わった後の値を控える)。もう無いものは飛ばす。本ごとに保存と通知を 1 回にまとめる。
     @discardableResult
-    func deleteRecording(_ bookmarks: [Bookmark]) -> [Bookmark.Snapshot] {
-        guard !bookmarks.isEmpty else { return [] }
-        let snapshots = bookmarks.map(\.snapshot)
-        var byBookID: [String: [Bookmark]] = [:]
-        for bookmark in bookmarks { byBookID[bookmark.bookID, default: []].append(bookmark) }
-        for bookmark in bookmarks { modelContext.delete(bookmark) }
-        try? modelContext.save()
-        for (bookID, removed) in byBookID { cacheRemovedBookmarks(removed, forBookID: bookID) }
-        rebuildGroups()
-        for bookID in byBookID.keys {
-            NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
-        }
-        return snapshots
+    func deleteRecording(_ bookmarks: [BookmarkRow]) -> [BookmarkRow] {
+        let current = currentEntries(ids: Set(bookmarks.map(\.id)))
+        // 渡された順で控える(重なった id は 1 つ)。
+        var seen = Set<UUID>()
+        let targets = bookmarks.compactMap { seen.insert($0.id).inserted ? current[$0.id] : nil }
+        return deleteEntries(targets)
     }
 
     /// 1 冊分のブックマークをすべて消し、消す前の値を返す(`deleteAllBookmarks(forBookID:)` の取り消せる版)。
     @discardableResult
-    func deleteAllBookmarksRecording(forBookID bookID: String) -> [Bookmark.Snapshot] {
-        deleteRecording(bookmarksByBookID()[bookID] ?? [])
+    func deleteAllBookmarksRecording(forBookID bookID: String) -> [BookmarkRow] {
+        deleteEntries(entries(forBookID: bookID))
+    }
+
+    @discardableResult
+    private func deleteEntries(_ targets: [(id: RecordID, row: BookmarkRow)]) -> [BookmarkRow] {
+        guard !targets.isEmpty else { return [] }
+        records.delete(targets.map(\.id))
+        rebuildGroups()
+        for bookID in Set(targets.map(\.row.bookID)) {
+            postChange(bookID: bookID)
+        }
+        return targets.map(\.row)
     }
 
     /// 控えた値でブックマークを書き戻す。**同じページに今あるもの(消した後に足された・本を開いて目次から取り込み直された)は
     /// 足さない**(`addBookmark` の重複防止と同じ。ページの鍵があれば鍵で、無ければ番号で比べる)。書き戻した id を返す。
+    /// 書き戻した行は控えと同じ id・日付を持つ(id を鍵に引く所 ―― `resolveKeys` やサイドパネルの一覧 ―― も元どおりに働く)。
     @discardableResult
-    func restore(_ snapshots: [Bookmark.Snapshot]) -> [UUID] {
+    func restore(_ snapshots: [BookmarkRow]) -> [UUID] {
         guard !snapshots.isEmpty else { return [] }
-        let current = bookmarksByBookID()
-        var restoredByBookID: [String: [Bookmark]] = [:]
+        // 今ある行は書き戻しを始める前の姿で比べる(書き戻した行どうしは下の番号の比べ方だけ ―― 以前と同じ)。
+        var existingByBookID: [String: [BookmarkRow]] = [:]
+        for bookID in Set(snapshots.map(\.bookID)) {
+            existingByBookID[bookID] = entries(forBookID: bookID).map(\.row)
+        }
+        var restoredByBookID: [String: [BookmarkRow]] = [:]
         for snapshot in snapshots {
-            let existing = current[snapshot.bookID] ?? []
+            let existing = existingByBookID[snapshot.bookID] ?? []
             let taken = existing.contains { bookmark in
                 bookmark.id == snapshot.id
                     || (snapshot.pageKey != nil && bookmark.pageKey == snapshot.pageKey)
                     || (snapshot.pageKey == nil && bookmark.pageIndex == snapshot.pageIndex)
             } || (restoredByBookID[snapshot.bookID] ?? []).contains { $0.pageIndex == snapshot.pageIndex }
             guard !taken else { continue }
-            let bookmark = snapshot.makeBookmark()
-            modelContext.insert(bookmark)
-            restoredByBookID[snapshot.bookID, default: []].append(bookmark)
+            records.insert(snapshot, deferred: true)
+            restoredByBookID[snapshot.bookID, default: []].append(snapshot)
         }
         guard !restoredByBookID.isEmpty else { return [] }
-        try? modelContext.save()
-        for (bookID, inserted) in restoredByBookID { cacheInsertedBookmarks(inserted, forBookID: bookID) }
+        records.flush()
         rebuildGroups()
         for bookID in restoredByBookID.keys {
-            NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
+            postChange(bookID: bookID)
         }
         return restoredByBookID.values.flatMap { $0.map(\.id) }
     }
 
     /// id で引いてもう一度消す(やり直し)。もう無いものは飛ばす。
     func delete(ids: Set<UUID>, bookIDs: Set<String>) {
-        let all = bookmarksByBookID()
-        let targets = bookIDs.flatMap { all[$0] ?? [] }.filter { ids.contains($0.id) }
-        deleteRecording(targets)
+        let targets = bookIDs.flatMap { entries(forBookID: $0) }.filter { ids.contains($0.row.id) }
+        deleteEntries(targets)
     }
 
     /// 指定した1冊分のブックマークをすべて削除する。「ブックマーク・レイアウトの編集」
-    /// ウインドウの4.4節「ブックマークを全削除」から呼ぶ(1冊分のみを対象にする点が
-    /// deleteAllBookmarks()と異なる)。
-    func deleteAllBookmarks(forBookID bookID: String) {
-        let matched = bookmarksByBookID()[bookID] ?? []
-        guard !matched.isEmpty else { return }
-        for bookmark in matched {
-            modelContext.delete(bookmark)
-        }
-        try? modelContext.save()
-        cacheRemovedBookmarks(matched, forBookID: bookID)
-        rebuildGroups()
-        NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
-    }
-
-
-    /// すべてのブックマークを削除する。環境設定「リセット」タブの「すべての
-    /// ブックマーク・読書履歴を削除」から呼ばれる、緊急時向けの強力な操作
-    /// (ResetDataSettingsView参照)。
+    /// ウインドウの4.4節「ブックマークを全削除」から呼ぶ。
     ///
-    /// userInfoに"bookID"を含めずに通知することで、「特定の本の変更」ではなく「全件リセット」で
-    /// あることを示す。ViewerViewModel側は、userInfoに"bookID"が無い通知を「自分の本に
-    /// 関わらず読み直す」信号として扱う(詳細はViewerViewModelのbookmarksChangeObserver参照)。
-    func deleteAllBookmarks() {
-        try? modelContext.delete(model: Bookmark.self)
-        try? modelContext.save()
-        // delete(model:)はSwiftDataにまとめて消させるため、どの行が消えたかを個別に追えない。
-        // キャッシュは「空」として作り直す(LayoutStore.deleteAllLayoutDataと同じ考え方)。
-        cachedBookmarksByBookID = [:]
-        rebuildGroups()
-        NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: nil)
+    /// すべての本のブックマークを消す `deleteAllBookmarks()` は、呼び出し元が無かったので 2026-12-14 に消した(環境設定の
+    /// 「リセット」はストアのファイルそのものを消す ―― ResetDataSettingsView)。
+    func deleteAllBookmarks(forBookID bookID: String) {
+        deleteEntries(entries(forBookID: bookID))
     }
 }

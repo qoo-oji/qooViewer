@@ -179,4 +179,181 @@ struct RecordsTests {
         #expect(harness.library.records.all(ReadingStateRow.self).isEmpty)
         #expect(harness.readingState(for: book) == nil)
     }
+
+    // MARK: - ブックマーク(段 2 ―― 計画「確かめる項目(段 2)」)
+
+    @Test("ブックマークの行は、閉じて開き直しても全部の欄が残る(id・作成日・更新日も)")
+    func bookmarkRowsSurviveReopening() throws {
+        let store = try DisposableStore("records-bookmark-reopen")
+        var written = BookmarkRow(bookID: "/books/a", pageIndex: 3, pageKey: "003.jpg", name: "三", isEpubDerived: true)
+        written.createdAt = Date(timeIntervalSince1970: 1_000)
+        written.updatedAt = Date(timeIntervalSince1970: 2_000)
+        do {
+            let (_, records) = try reopen(store)
+            let id = records.insert(written)
+            records.update(BookmarkRow.self, id: id, deferred: true) { $0.name = "第三話" }
+            records.flush()
+        }
+        let (_, records) = try reopen(store)
+        var expected = written
+        expected.name = "第三話"
+        #expect(records.rows(BookmarkRow.self, bookID: "/books/a").map(\.row) == [expected])
+    }
+
+    @Test("本ごとに何行もある表では、rows(bookID:) がその本の行を全部、作った順に返す")
+    func rowsReturnsEveryRowOfAMultiRowTable() throws {
+        let library = try InMemoryLibrary(label: "records-bookmark-rows")
+        defer { library.close() }
+        for index in [5, 1, 3] {
+            library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: index, name: "a\(index)"))
+        }
+        library.records.insert(BookmarkRow(bookID: "/books/b", pageIndex: 0, name: "b0"))
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/books/a").map(\.row.name) == ["a5", "a1", "a3"])
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/books/b").map(\.row.name) == ["b0"])
+        #expect(library.records.all(BookmarkRow.self).count == 4)
+    }
+
+    @Test("rekeyBooks はブックマークのページの鍵も付け替え、移った先に行があれば動かさず、更新日を進めない")
+    func rekeyMovesBookmarksByThePlanRules() throws {
+        let library = try InMemoryLibrary(label: "records-bookmark-rekey")
+        defer { library.close() }
+        var folderBookmark = BookmarkRow(bookID: "/x/old", pageIndex: 2, pageKey: "/x/old/003.jpg", name: "f")
+        folderBookmark.updatedAt = Date(timeIntervalSince1970: 100)
+        library.records.insert(folderBookmark)
+        library.records.insert(BookmarkRow(bookID: "/x/old", pageIndex: 4, pageKey: "/x/old/005.jpg", name: "f2"))
+        library.records.insert(BookmarkRow(bookID: "/x/a.cbz", pageIndex: 1, pageKey: "001.jpg", name: "a"))
+        library.records.insert(BookmarkRow(bookID: "/x/b.cbz", pageIndex: 1, pageKey: "001.jpg", name: "b"))
+
+        library.records.rekeyBooks(["/x/old": "/y/new", "/x/a.cbz": "/x/b.cbz"], in: [BookmarkRow.self])
+
+        let moved = library.records.rows(BookmarkRow.self, bookID: "/y/new").map(\.row)
+        #expect(moved.map(\.pageKey) == ["/y/new/003.jpg", "/y/new/005.jpg"])
+        #expect(moved.first?.updatedAt == Date(timeIntervalSince1970: 100))
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/x/old").isEmpty)
+        // 移った先(b)に行があったので a は動かない。
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/x/a.cbz").map(\.row.name) == ["a"])
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/x/b.cbz").map(\.row.name) == ["b"])
+    }
+
+    @Test("deferred で積んだ何行もの追加は、flush で 1 回に保存される")
+    func deferredBookmarkInsertsSaveOnce() throws {
+        let library = try InMemoryLibrary(label: "records-bookmark-flush")
+        defer { library.close() }
+        // 窓口が表を読み込むときの保存は数えない(数えるのは追加の分だけ)。
+        _ = library.records.all(BookmarkRow.self)
+        let saves = NotificationLog(ModelContext.didSave, object: library.context)
+        for index in 0..<20 {
+            library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: index, name: "\(index)"), deferred: true)
+        }
+        #expect(saves.count == 0)
+        library.records.flush()
+        #expect(saves.count == 1)
+        #expect(try library.context.fetch(FetchDescriptor<Bookmark>()).count == 20)
+    }
+
+    @Test("窓口が出さない旧列(bookmarkData・inode など)は、行を書き換えても残る(ItemRecords の移行の元)")
+    func legacyBookmarkColumnsSurviveUpdates() throws {
+        let store = try DisposableStore("records-bookmark-legacy")
+        let legacyData = Data([1, 2, 3])
+        do {
+            let container = try store.openCurrent()
+            let model = Bookmark(bookID: "/books/a", pageIndex: 0, name: "古い")
+            model.bookmarkData = legacyData
+            model.inodeNumber = 42
+            model.volumeDeviceNumber = 7
+            container.mainContext.insert(model)
+            try container.mainContext.save()
+        }
+        do {
+            let (_, records) = try reopen(store)
+            let entry = try #require(records.rows(BookmarkRow.self, bookID: "/books/a").first)
+            records.update(BookmarkRow.self, id: entry.id) {
+                $0.name = "新しい"
+                $0.pageKey = "001.jpg"
+            }
+        }
+        let container = try store.openCurrent()
+        let model = try #require(try container.mainContext.fetch(FetchDescriptor<Bookmark>()).first)
+        #expect(model.name == "新しい")
+        #expect(model.pageKey == "001.jpg")
+        #expect(model.bookmarkData == legacyData)
+        #expect(model.inodeNumber == 42)
+        #expect(model.volumeDeviceNumber == 7)
+    }
+
+    @Test("1 万行のブックマークの写しを最初に読む時間(メインで)")
+    func firstLoadOfTenThousandBookmarks() throws {
+        let store = try DisposableStore("records-bookmark-10k")
+        do {
+            let container = try store.openCurrent()
+            for index in 0..<10_000 {
+                container.mainContext.insert(
+                    Bookmark(bookID: "/books/\(index % 500)", pageIndex: index, pageKey: "\(index).jpg", name: "\(index)"))
+            }
+            try container.mainContext.save()
+        }
+        let (_, records) = try reopen(store)
+        let clock = ContinuousClock()
+        let elapsed = clock.measure { _ = records.rows(BookmarkRow.self, bookID: "/books/0") }
+        // 計測値は結果に残す(合否は CI の遅い VM でも越えない上限だけで見る)。
+        print("RecordsTests: first load of 10k bookmarks took \(elapsed)")
+        #expect(records.all(BookmarkRow.self).count == 10_000)
+        #expect(elapsed < .seconds(5))
+    }
+
+    @Test("以前は知らせなかった書き込み(鍵の付け替え漏れの直し・開いたときと読み直しの振り直し)の後に知らせが出て、一覧が新しい値になる")
+    func previouslySilentBookmarkWritesNotify() async throws {
+        let harness = try ViewerHarness()
+        defer { harness.close() }
+        let book = try await harness.makeBook(pageCount: 6)
+        let keys = book.pages.map(\.sortKey)
+        // 並んで走るほかのテストの知らせも届くので、自分の本の鍵で見る。
+        let notices = NotificationLog(.bookmarksDidChange)
+
+        // 1. 本を開いたときの振り直し(鍵の無い古い行に鍵が入る)。
+        harness.library.records.insert(BookmarkRow(bookID: book.id, pageIndex: 4, pageKey: nil, name: "古い"))
+        let viewer = await harness.open(book)
+        #expect(await eventuallyHere { notices.bookIDs.contains(book.id) })
+        #expect(harness.library.bookmarks.bookmarks(forBookID: book.id).first?.pageKey == keys[4])
+
+        // 2. 読み直しの振り直し(手前のページを除外すると番号が詰まる)。
+        notices.removeAll()
+        harness.library.layouts.setPageLayoutState(for: book, pageKey: keys[1], state: .excluded)
+        await viewer.settle()
+        #expect(await eventuallyHere { notices.bookIDs.contains(book.id) })
+        #expect(harness.library.bookmarks.bookmarks(forBookID: book.id).first?.pageIndex == 3)
+
+        // 3. 付け替え漏れの鍵の直し(BookmarkStore.repairStalePageKeys)。古い置き場所のフォルダの鍵を持つ行を、今の鍵へ。
+        let staleBookID = "/stale/book"
+        harness.library.records.insert(
+            BookmarkRow(bookID: staleBookID, pageIndex: 0, pageKey: "/old/place/001.jpg", name: "漏れ"))
+        notices.removeAll()
+        harness.library.bookmarks.repairStalePageKeys(forBookID: staleBookID, currentPageKeys: ["\(staleBookID)/001.jpg"])
+        #expect(notices.bookIDs.filter { $0 == staleBookID } == [staleBookID])
+        #expect(harness.library.bookmarks.bookmarks(forBookID: staleBookID).first?.pageKey == "\(staleBookID)/001.jpg")
+    }
+}
+
+/// 届いた知らせを控える(メインで受ける。並んで走るほかのテストの知らせも届くので、受け手は自分の本の鍵で見る)。
+private final class NotificationLog {
+    private(set) var count = 0
+    private(set) var bookIDs: [String] = []
+    private var token: NSObjectProtocol?
+
+    init(_ name: Notification.Name, object: AnyObject? = nil) {
+        token = NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { [weak self] note in
+            let bookID = note.userInfo?["bookID"] as? String
+            MainActor.assumeIsolated {
+                self?.count += 1
+                if let bookID { self?.bookIDs.append(bookID) }
+            }
+        }
+    }
+
+    func removeAll() {
+        count = 0
+        bookIDs = []
+    }
+
+    deinit { if let token { NotificationCenter.default.removeObserver(token) } }
 }

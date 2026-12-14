@@ -24,7 +24,7 @@ extension LayoutStore {
 extension BookmarkStore {
     @discardableResult
     func reconcileBookIDIfMoved(book: MangaBook) -> String? {
-        reconcileBookIDIfMoved(book: book, candidates: records.candidates(for: book))
+        reconcileBookIDIfMoved(book: book, candidates: itemRecords.candidates(for: book))
     }
 }
 

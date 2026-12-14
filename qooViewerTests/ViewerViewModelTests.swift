@@ -221,10 +221,7 @@ struct ViewerViewModelTests {
         defer { harness.close() }
         let book = try await harness.makeBook(pageCount: 6)
         // 1.36 以前に保存された行。番号は当時の並び(従来順)で記録されている。
-        harness.library.context.insert(
-            Bookmark(bookID: book.id, pageIndex: 2, pageKey: nil, name: "old")
-        )
-        try harness.library.context.save()
+        harness.library.records.insert(BookmarkRow(bookID: book.id, pageIndex: 2, pageKey: nil, name: "old"))
 
         let viewer = await harness.open(book)
         #expect(viewer.bookmarks.count == 1)
@@ -457,12 +454,12 @@ struct ViewerViewModelTests {
         await viewer.settle()
 
         // メニューの一覧が前の本のまま残った(別の本のブックマーク)。以前は同じ番号のページへ黙って飛んだ。
-        let foreign = Bookmark(bookID: "/somewhere/else", pageIndex: 4, name: "foreign")
+        let foreign = BookmarkRow(bookID: "/somewhere/else", pageIndex: 4, name: "foreign")
         #expect(!viewer.jump(to: foreign))
         await viewer.settle()
         #expect(viewer.currentIndex == 0)
 
-        let own = Bookmark(bookID: book.id, pageIndex: 4, pageKey: book.pages[3].sortKey, name: "own")
+        let own = BookmarkRow(bookID: book.id, pageIndex: 4, pageKey: book.pages[3].sortKey, name: "own")
         #expect(viewer.jump(to: own))
         await viewer.settle()
         // 番号ではなく鍵で引く。

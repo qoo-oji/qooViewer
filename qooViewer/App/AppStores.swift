@@ -186,7 +186,7 @@ final class AppStores: ObservableObject {
         modelContext = context
         let records = Records(modelContext: context)
         self.records = records
-        bookmarkStore = BookmarkStore(modelContext: context)
+        bookmarkStore = BookmarkStore(records: records, modelContext: context)
         layoutStore = LayoutStore(
             modelContext: context, rows: records, coverSourceStore: CollectionCoverSourceStore(directory: dependencies.coverSourceDirectory)
         )

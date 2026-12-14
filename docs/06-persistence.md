@@ -5,7 +5,7 @@
 | 何 | どこ | 担当 | 寿命・上限 |
 |---|---|---|---|
 | 読書位置(最後のページ・見開き/単ページ・読み方向・表示モード)+指紋 | SwiftData `BookReadingState` | 行の窓口 `Records`(値は `ReadingStateRow`。2026-12-14 の段 1、下の「行の窓口」) | 環境設定「データを保持する本の数」(既定 500 冊)を超えたら古い順に自動削除。保存データの書き出しに入る(2026-09-23 → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ)) |
-| ブックマーク | SwiftData `Bookmark` | `BookmarkStore` / `ViewerViewModel` | 無制限(自動削除しない) |
+| ブックマーク | SwiftData `Bookmark` | 行の窓口 `Records`(値は `BookmarkRow`。2026-12-14 の段 2)を `BookmarkStore` / `ViewerViewModel` が使う | 無制限(自動削除しない) |
 | レイアウト(本全体) | SwiftData `BookLayoutSettings` | `LayoutStore` | 無制限 |
 | レイアウト(ページ単位) | SwiftData `PageLayoutOverride` | `LayoutStore` | 無制限 |
 | ページごとの画像の向き | SwiftData `PageRotationOverride`(2026-11-23、`StoreSchemaGuard` の世代 6) | `LayoutStore` | 無制限 |
@@ -44,9 +44,9 @@
 ## 行の窓口(`Records`、2026-12-14)
 
 保存データの行を読み書きする共通の口(`Services/Persistence/`。計画は docs/plans/db-commonization-plan-2026-12-14.md)。
-段 1 で移したのは読書位置(`BookReadingState`)だけで、ほかの表は段 2 以降で移す。
+段 1 で読書位置(`BookReadingState`)、段 2 でブックマーク(`Bookmark`)を移した。ほかの表は段 3 以降で移す。
 
-- 機能が見るのは値の型(`ReadingStateRow`)と `Records` の口(`rows` / `all` / `row` / `insert` / `update` / `delete` /
+- 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow`)と `Records` の口(`rows` / `all` / `row` / `insert` / `update` / `delete` /
   `eraseBooks` / `rekeyBooks` / `flush`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
 - アプリに 1 つ(`AppStores.records`。画面は `\.records`、テストは `InMemoryLibrary.records`)。中のコンテキストは上の共有の 1 つ。
 - 写し: 表ごとに最初に使うときに全行を 1 度だけ読み、以後の読みは写しから。`#Predicate` は使わない(規約 3)。
@@ -54,6 +54,13 @@
 - 書くのは変わった欄だけ(同じ行を 2 つのウインドウが別々の欄で直しても、互いの欄を書き戻さない)。`deferred` の書き込みは
   0.4 秒まとめて保存し、`flush` で今すぐ保存する。
 - `rekeyBooks` は移った先に行があれば動かさず、フォルダの本のページの鍵も書き換え、更新日は進めない(付け替えは編集ではない)。
+- 本ごとに 1 行の表(読書位置)は `rows(bookID:)` が更新日の新しい行を 1 つ返し、何行も持つ表(ブックマーク)はその本の行を全部、
+  読み込み・作った順に返す(`RecordRow.holdsOneRowPerBook`)。
+- ブックマーク: 画面・取り消しの控えはブックマーク自身の id(`BookmarkRow.id`。窓口の `RecordID` とは別)で指し、書く・消す・控える前に
+  窓口の今の行を引き直す(シートやサイドパネルが持つ値は古いことがある)。行は値なので、以前 `@Model` の観察で届いていた書き込み
+  (鍵の付け替え漏れの直し・ビューアの番号の振り直し)も `.bookmarksDidChange` を出す。ビューアの振り直しの知らせには
+  `BookmarkStore.renumberedOnlyUserInfoKey` を付け、ほかのビューアは読み飛ばす(番号は各ビューアが自分の並びと鍵から求めるので
+  読み直す要が無く、並びの違う 2 つのビューアが知らせ合うと振り直しを書き合って止まらない)。
 
 ## SwiftData の使い方 ―― 踏んだ落とし穴と規約
 

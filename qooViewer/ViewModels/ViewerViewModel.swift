@@ -115,7 +115,7 @@ final class ViewerViewModel: ObservableObject {
     }
     /// 今の並びにあるページのブックマーク(ページ番号順)。印・ページ一覧・メニューの一覧・トグル・重複判定・次/前のブックマークが読む。
     /// **除外したページ(鍵が今の並びに無い)のブックマークは入れない**(2026-10-04、監査 V-4。`reloadBookmarks`)。
-    @Published private(set) var bookmarks: [Bookmark] = []
+    @Published private(set) var bookmarks: [BookmarkRow] = []
     /// この本にブックマークが 1 件でもあるか(表示から外した除外ページのものも数える)。目次・アウトライン・ComicInfo からの
     /// 自動取り込みは「1 件も無い本だけ」なので、`bookmarks.isEmpty` ではなくこちらで見る(除外したページにだけブックマークが
     /// ある本で、開くたびに取り込み直さないように)。
@@ -242,7 +242,7 @@ final class ViewerViewModel: ObservableObject {
     /// シークレットウインドウではどのModelContextにも入れずにここへ溜め、reloadBookmarks()が
     /// DBの分と合成して`bookmarks`に出す。ファイルに入っている情報は読めてよい(残してはいけない
     /// のはqooViewer側の記録)というユーザー要望への対応。ウインドウを閉じれば消える。
-    private var ephemeralBookmarks: [Bookmark] = []
+    private var ephemeralBookmarks: [BookmarkRow] = []
     /// 同じく、ファイル自身から読んだ書誌メタデータのメモリ上の置き場(ツールバーの
     /// 「[著者] タイトル」表示にだけ使う。refreshDisplayTitle参照)。
     private var ephemeralMetadata: SourceBookMetadata?
@@ -566,24 +566,29 @@ final class ViewerViewModel: ObservableObject {
             cachedLegacyOrderedKeys = keys
             return keys
         }
-        // この全件は、下の「中身が差し替わった本」の後始末と最初の reloadBookmarks でも使う(2026-09-25 の監査。以前は本を開くたびに
-        // Bookmark の全件を 2〜3 回フェッチしていた。全件なのは #Predicate の不具合のため ―― reloadBookmarks のコメント)。
-        // 表示の切り替えの監査の 13(2026-09-27)でも、これは絞り込みフェッチにしなかった: 読書位置(下)と違ってこの本の行は
-        // 複数あり、#Predicate が 0 件ではなく一部だけを返した場合(複合キーの述語で別の行が当たった報告がある ――
-        // LayoutStore.pageOverride(forBookID:pageKey:) のコメント)に気づけない。ほとんどの本はブックマークを持たないので、
-        // 「0 件なら全件で取り直す」形にしても速くならない。
-        let allBookmarks = (try? modelContext.fetch(FetchDescriptor<Bookmark>())) ?? []
-        /// 開く途中でブックマークを消したか(消したなら、最初の reloadBookmarks はフェッチし直す)。
-        var didDeleteBookmarksOnOpen = false
-        let ownBookmarks = allBookmarks.filter { $0.bookID == preparedBook.id }
+        // この本のブックマークは行の窓口から本ごとに引く(段 2。窓口は本ごとの索引を持つので、以前の「全件をフェッチして選ぶ」
+        // ―― #Predicate の不具合を避けるため。2026-09-25 / 表示の切り替えの監査の 13 ―― は要らなくなった)。
+        let ownBookmarks = records.rows(BookmarkRow.self, bookID: preparedBook.id).map(\.row)
         // resolveKeys が従来順の鍵を読むのは、鍵を持たない行だけ(BookmarkStore.resolveKeys)。無ければ並べ直さない。
         let (_, bookmarksDidChange) = BookmarkStore.resolveKeys(
             for: ownBookmarks,
             legacyOrderedKeys: ownBookmarks.contains { $0.pageKey == nil } ? legacyOrderedKeys() : [],
             currentOrderedKeys: currentOrderedKeys,
-            persists: !skipsPersistence
+            persists: !skipsPersistence,
+            records: records
         )
-        if bookmarksDidChange { try? modelContext.save() }
+        if bookmarksDidChange {
+            records.flush()
+            // 書いたことを知らせる(段 2 の計画 PLN-19: 以前はここで書いても知らせず、ブックマークの編集ウインドウの一覧は
+            // 古い番号のまま残った)。初期化の途中なので自分(object)は渡さず、次のコマで出す(下の後始末の知らせと同じ)。
+            let changedBookID = preparedBook.id
+            Task { @MainActor in
+                NotificationCenter.default.post(
+                    name: .bookmarksDidChange, object: nil,
+                    userInfo: ["bookID": changedBookID, BookmarkStore.renumberedOnlyUserInfoKey: true]
+                )
+            }
+        }
         // reloadLayoutDataでの再構築の元データとして、除外・並べ替え適用前の生のページ一覧を
         // 保持しておく(rawPagesのコメント参照)。
         self.rawPages = incomingBook.pages
@@ -704,14 +709,14 @@ final class ViewerViewModel: ObservableObject {
                 // 利用者の選択で、ブックマークはページの鍵(ファイル名)で引くので、鍵が今もある分は同じページを指す。
                 carriedOver = (fetchedState.displayMode, fetchedState.readingDirection, fetchedState.scalingMode)
                 let currentKeys = Set(incomingBook.pages.map(\.sortKey))
-                // #Predicate での絞り込みは 0 件を返すことがある(上の BookReadingState のフェッチのコメント)ので、全件から選ぶ
-                // (上で取った全件を使う)。
                 var deletedBookmarkBookID: String?
-                for bookmark in allBookmarks where bookmark.bookID == fetchedState.bookID {
-                    if let key = bookmark.pageKey, currentKeys.contains(key) { continue }
-                    modelContext.delete(bookmark)
-                    deletedBookmarkBookID = bookmark.bookID
-                    didDeleteBookmarksOnOpen = true
+                let staleBookmarks = records.rows(BookmarkRow.self, bookID: fetchedState.bookID).filter { entry in
+                    guard let key = entry.row.pageKey else { return true }
+                    return !currentKeys.contains(key)
+                }
+                if !staleBookmarks.isEmpty {
+                    records.delete(staleBookmarks.map(\.id), deferred: true)
+                    deletedBookmarkBookID = fetchedState.bookID
                 }
                 records.delete([fetched.id], deferred: true)
                 // 消したことを知らせる(2026-09-25 の監査で見つけた漏れ)。ブックマークの編集ウインドウの一覧(BookmarkStore)は
@@ -952,7 +957,7 @@ final class ViewerViewModel: ObservableObject {
         startupTasks.append(Task { [weak self] in
             await self?.autoLayoutForBookWithoutLayoutData()
         })
-        reloadBookmarks(prefetched: didDeleteBookmarksOnOpen ? nil : allBookmarks)
+        reloadBookmarks()
 
         // 設計コンセプト7.5節「逆方向」: EPUBの目次(nav.xhtml)、またはPDFのアウトライン(しおり)が
         // あり、この本にまだブックマークが1件も無い場合は自動的にブックマークとして取り込む。
@@ -1008,8 +1013,8 @@ final class ViewerViewModel: ObservableObject {
         // 「ブックマークの編集」ウインドウは本のウインドウとは独立しているため、そちらで
         // この本のブックマークが削除・リネームされても、このViewerViewModelは何もしなければ
         // 気づけない。bookIDが一致する変更だけを拾って読み直す(BookmarkStoreのコメント参照)。
-        // userInfoに"bookID"が無い通知(BookmarkStore.deleteAllBookmarks()による全件リセット。
-        // 環境設定「リセット」タブ参照)は、本を問わず常に読み直す対象として扱う。
+        // userInfoに"bookID"が無い通知(付け替えの知らせ ―― BookmarkStore.applyBookRelocation。動いた本の集合を持つ ―― や
+        // 読み込み)は、notificationConcerns が決める。
         let ownBookID = bookID
         bookmarksChangeObserver = NotificationCenter.default.addObserver(
             forName: .bookmarksDidChange, object: nil, queue: .main
@@ -1030,8 +1035,13 @@ final class ViewerViewModel: ObservableObject {
                 // 絞り込み無し全件フェッチを2回行っていることになる(通知はobject: selfで
                 // 投げているのに、購読側はobject: nil=送信元を問わずすべて受け取っていた)。
                 // 他の送信元(BookmarkStore、同じ本を開いている別のウインドウ/タブの
-                // ViewerViewModel)からの通知は、従来どおり実フェッチで取り込む必要がある。
+                // ViewerViewModel)からの通知は、窓口から読み直して取り込む。
                 guard (notification.object as AnyObject?) !== self else { return }
+                // 別のビューアが番号を振り直した・鍵を補っただけの知らせは読まない(段 2。値の行になって、振り直しも知らせを
+                // 出すようになった ―― 編集ウインドウの一覧のため)。ビューアの番号は自分の並びと鍵から毎回求めるので、読み直す
+                // 要が無く、並びの違う 2 つのビューア(ページ順の設定を変えた後に開いた本など)が知らせ合うと振り直しを
+                // 書き合って止まらない。
+                guard notification.userInfo?[BookmarkStore.renumberedOnlyUserInfoKey] == nil else { return }
                 guard Self.notificationConcerns(ownBookID, notification) else { return }
                 self.reloadBookmarks()
             }
@@ -2052,16 +2062,13 @@ final class ViewerViewModel: ObservableObject {
 
     // MARK: - ブックマーク
 
-    /// - Parameter prefetched: 呼び出し側が取ったばかりの Bookmark の全件(本を開いた直後。init のコメント)。nil ならここで取る。
-    private func reloadBookmarks(prefetched: [Bookmark]? = nil) {
+    private func reloadBookmarks() {
         // 後始末の後は DB に触れない(reloadLayoutData と同じ)。
         guard !hasReleasedResources else { return }
         let bookID = book.id
-        // #Predicateでの絞り込み(旧実装)が、レイアウト変更直後などに0件を誤って返すことがある
-        // 不具合が実機で確認された(LayoutStore.pageOverrides(forBookID:)のコメント参照)ため、
-        // 絞り込み無しで全件取得してからSwift側でfilter・sortする。
-        let all = prefetched ?? (try? modelContext.fetch(FetchDescriptor<Bookmark>())) ?? []
-        let mine = all.filter { $0.bookID == bookID }
+        // この本の行は行の窓口から引く(段 2。以前は #Predicate の不具合 ―― LayoutStore.pageOverrides(forBookID:) の
+        // コメント ―― を避けて全件をフェッチしてから選んでいた。窓口は本ごとの索引を持つ)。
+        var mine = records.rows(BookmarkRow.self, bookID: bookID).map(\.row)
         // ページ番号は鍵から**毎回**導出し直す(Bookmark.pageKey参照)。init時に一度だけでは
         // 足りない ―― ページの並べ替え・除外は
         // 本を開いたまま起きるため、そのたびに番号を振り直さないと、鍵は正しいのに番号だけが
@@ -2070,8 +2077,7 @@ final class ViewerViewModel: ObservableObject {
         // ここでも必ず従来順で鍵へ変換する。
         let currentOrderedKeys = book.pages.map(\.sortKey)
         // ephemeralBookmarks(シークレットウインドウで目次から取り込んだ分。DBには無い)も
-        // 一緒に解決する。どのModelContextにも属さないため書き込みの心配は無いが、
-        // persists: falseでは書き換えられないので、下の対応表経由で番号を反映する。
+        // 一緒に解決する。窓口には無いので resolveKeys は書かず(persists: false)、下の対応表経由で番号を反映する。
         let targets = mine + ephemeralBookmarks
         // 従来順の鍵は、鍵を持たない行があるときだけ作る(resolveKeys が読むのはその行だけ。表示の切り替えの監査の 13、
         // 2026-09-27 ―― 以前は本を開くたび・レイアウトを読み直すたびに全ページを従来順で並べ直していた。init の
@@ -2089,36 +2095,38 @@ final class ViewerViewModel: ObservableObject {
         }
         let (resolved, didChange) = BookmarkStore.resolveKeys(
             for: targets, legacyOrderedKeys: legacyOrderedKeys,
-            currentOrderedKeys: currentOrderedKeys, persists: !skipsPersistence
+            currentOrderedKeys: currentOrderedKeys, persists: !skipsPersistence, records: records
         )
-        if didChange { try? modelContext.save() }
+        if didChange {
+            records.flush()
+            // 書いた行(鍵を補った・番号を振り直した)を読み直す。
+            mine = records.rows(BookmarkRow.self, bookID: bookID).map(\.row)
+            // 書いたことを知らせる(段 2 の計画 PLN-19: 以前はここで書いても知らせず、ブックマークの編集ウインドウの一覧は
+            // 古い番号のまま残った)。ほかのビューアは読み飛ばす(renumberedOnlyUserInfoKey)。
+            NotificationCenter.default.post(
+                name: .bookmarksDidChange, object: self,
+                userInfo: ["bookID": bookID, BookmarkStore.renumberedOnlyUserInfoKey: true]
+            )
+        }
         // DBへ書けないウインドウ(シークレット・その場限りの本)では、resolveKeysは行を
-        // 書き換えず「あるべき番号」を対応表で返すだけ(persists: false)。共有ModelContextの
-        // マネージドオブジェクトをsave()せずに書き換えることもできない ―― mainContextは
-        // 自動保存されるため、書き換えた時点で実質DBへ書いたのと同じになる。そこで、番号が
-        // ずれている行だけ、表示・ジャンプ用の独立したコピー(どのModelContextにも属さない。
-        // ephemeralBookmarksと同じ扱い)へ差し替えて、対応表の番号を反映する。シークレット
-        // ウインドウのブックマークは表示とジャンプ専用(追加・削除はUIとaddBookmark側の
-        // 両方で無効化済み)なので、コピーで害は無い。
+        // 書き換えず「あるべき番号」を対応表で返すだけ(persists: false)。表示・ジャンプには値の写しへ対応表の番号を
+        // 入れたものを使う(行は値なので、写しを書き換えても DB には届かない)。シークレットウインドウのブックマークは
+        // 表示とジャンプ専用(追加・削除はUIとaddBookmark側の両方で無効化済み)。
         // 通常ウインドウ(persists: true)ではresolveKeysが行そのものを書き換えるため、
         // ずれは常に0件で、この差し替えは起きない(挙動は従来と完全に同じ)。
-        let displayed = mine.map { bookmark -> Bookmark in
+        let displayed = mine.map { bookmark -> BookmarkRow in
             guard let resolvedIndex = resolved[bookmark.id], resolvedIndex != bookmark.pageIndex else {
                 return bookmark
             }
-            let copy = Bookmark(
-                bookID: bookmark.bookID, pageIndex: resolvedIndex, pageKey: bookmark.pageKey,
-                name: bookmark.name, isEpubDerived: bookmark.isEpubDerived
-            )
-            copy.id = bookmark.id
-            copy.createdAt = bookmark.createdAt
-            copy.updatedAt = bookmark.updatedAt
+            var copy = bookmark
+            copy.pageIndex = resolvedIndex
             return copy
         }
-        // ephemeralBookmarksはコピー不要で、番号を直接振り直せる(上記の通りDBとは無関係)。
-        for bookmark in ephemeralBookmarks {
-            if let resolvedIndex = resolved[bookmark.id], resolvedIndex != bookmark.pageIndex {
-                bookmark.pageIndex = resolvedIndex
+        // ephemeralBookmarksも番号を直接振り直す(上記の通りDBとは無関係)。
+        for offset in ephemeralBookmarks.indices {
+            if let resolvedIndex = resolved[ephemeralBookmarks[offset].id],
+               resolvedIndex != ephemeralBookmarks[offset].pageIndex {
+                ephemeralBookmarks[offset].pageIndex = resolvedIndex
             }
         }
         // シークレットウインドウでファイルから読んだ分(ephemeralBookmarks。DBには無い)も合成する。
@@ -2416,11 +2424,11 @@ final class ViewerViewModel: ObservableObject {
         if skipsPersistence {
             // シークレットウインドウ: DBへは挿入せず、メモリ上(ephemeralBookmarks)に置く。
             // 保存も変更通知も行わない(他のウインドウには関係の無い、このウインドウ限りの一覧)。
-            var added: [Bookmark] = []
+            var added: [BookmarkRow] = []
             for entry in entries where book.pages.indices.contains(entry.pageIndex) {
                 guard !bookmarks.contains(where: { $0.pageIndex == entry.pageIndex }),
                       !added.contains(where: { $0.pageIndex == entry.pageIndex }) else { continue }
-                added.append(Bookmark(
+                added.append(BookmarkRow(
                     bookID: bookID, pageIndex: entry.pageIndex,
                     pageKey: book.pages[entry.pageIndex].sortKey,
                     name: entry.title, isEpubDerived: true
@@ -2440,15 +2448,17 @@ final class ViewerViewModel: ObservableObject {
             // (BookmarkStore.reload()/bookmarks(forBookID:)側のフィルタ、Bookmark.swiftの
             // isEpubDerivedのコメント参照。名前はEPUB由来だが、PDFのアウトラインから自動的に
             // 取り込んだブックマークにも同じ扱いとしてtrueを立てる)。
-            modelContext.insert(
-                Bookmark(
+            // 積んで最後に 1 回だけ保存する(以前と同じ「取り込み 1 回につき保存 1 回」)。
+            records.insert(
+                BookmarkRow(
                     bookID: bookID, pageIndex: entry.pageIndex,
                     pageKey: book.pages[entry.pageIndex].sortKey,
                     name: entry.title, isEpubDerived: true
-                )
+                ),
+                deferred: true
             )
         }
-        try? modelContext.save()
+        records.flush()
         reloadBookmarks()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
     }
@@ -2471,7 +2481,7 @@ final class ViewerViewModel: ObservableObject {
     /// 据え置かれ(BookmarkStore.resolveKeys)、詰まった並びの同じ番号 ―― 隣の別のページ ―― と重なる。V-4 でそれらを表示から外した
     /// 後もトグルだけは番号で拾っていたので、見た目は「追加」なのに、押すと見えていないページのブックマークを消していた。表示している
     /// 一覧から id を取り、その行だけを相手にする。
-    func storedBookmarksShown(atPageIndices indices: [Int], in bookmarkStore: BookmarkStore) -> [Bookmark] {
+    func storedBookmarksShown(atPageIndices indices: [Int], in bookmarkStore: BookmarkStore) -> [BookmarkRow] {
         let shownIDs = Set(bookmarks.filter { indices.contains($0.pageIndex) }.map(\.id))
         guard !shownIDs.isEmpty else { return [] }
         return bookmarkStore.bookmarks(forBookID: book.id).filter { shownIDs.contains($0.id) }
@@ -2505,15 +2515,15 @@ final class ViewerViewModel: ObservableObject {
         // 以前は追加のたびにここでメインで作り、識別子も問い合わせていた)。
         // 行ではなく記録へ(窓口 C)。
         ItemRecords(modelContext: modelContext).register(book.id, anchors: book.recordAnchors, owner: .bookmark)
-        let bookmark = Bookmark(
+        let bookmark = BookmarkRow(
             bookID: book.id,
             pageIndex: index,
             // 鍵を必ず持たせる(Bookmark.pageKey参照)。並び順が変わっても同じ画像を指し続ける。
             pageKey: book.pages.indices.contains(index) ? book.pages[index].sortKey : nil,
             name: "\(pagePrefix) \(index + 1)"
         )
-        modelContext.insert(bookmark)
-        try? modelContext.save()
+        // すぐ保存する(以前と同じ。記録の登録も同じ保存で書かれる)。
+        records.insert(bookmark)
         reloadBookmarks()
         postBookmarksDidChange()
         return true
@@ -2542,7 +2552,7 @@ final class ViewerViewModel: ObservableObject {
     /// (2026-10-04 の監査 M-1)。メニューの一覧はフォーカス中のウインドウから読むので、本を替えた直後に古い一覧が残ると、以前は
     /// 前の本のブックマークのページ番号で今の本の同じ番号のページへ黙って飛んだ。番号より鍵で引く(並びが変わっていても同じページへ)。
     @discardableResult
-    func jump(to bookmark: Bookmark) -> Bool {
+    func jump(to bookmark: BookmarkRow) -> Bool {
         guard bookmark.bookID == book.id else { return false }
         let index = bookmark.pageKey.flatMap { pageIndex(forPageKey: $0) } ?? bookmark.pageIndex
         jump(toPageIndex: index)

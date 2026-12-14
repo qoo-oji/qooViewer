@@ -55,6 +55,8 @@ extension ReadingStateRow: RecordRow {
     typealias Model = BookReadingState
 
     static var pageKeyColumns: [WritableKeyPath<ReadingStateRow, String?>] { [\.lastPageKey] }
+    /// 本ごとに 1 行(重なっていれば更新日の新しい行を採る ―― I10)。
+    static var holdsOneRowPerBook: Bool { true }
 
     init(model: BookReadingState) {
         bookID = model.bookID

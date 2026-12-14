@@ -134,8 +134,7 @@ final class ViewerHarness {
     }
 
     /// この本のブックマークの行。
-    func bookmarks(for book: MangaBook) -> [Bookmark] {
-        let all = (try? library.context.fetch(FetchDescriptor<Bookmark>())) ?? []
-        return all.filter { $0.bookID == book.id }.sorted { $0.pageIndex < $1.pageIndex }
+    func bookmarks(for book: MangaBook) -> [BookmarkRow] {
+        library.records.rows(BookmarkRow.self, bookID: book.id).map(\.row).sorted { $0.pageIndex < $1.pageIndex }
     }
 }

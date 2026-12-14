@@ -349,7 +349,7 @@ enum LibraryImportExportService {
                 .map { (pageKey: $0.pageKey, pageIndex: $0.pageIndex, name: $0.name) }
             guard !bookmarks.isEmpty else { continue }
             // この本の識別子は項目ごとの記録(窓口 C)から(記録が無い・識別子を持たない場合はnilのまま)。
-            var fileNodeIdentifier = bookmarkStore.records.anchorsNow(for: [group.bookID])[group.bookID]?.fileNodeIdentifier
+            var fileNodeIdentifier = bookmarkStore.itemRecords.anchorsNow(for: [group.bookID])[group.bookID]?.fileNodeIdentifier
             guard let book = await loadBook(
                 bookID: group.bookID, fileNodeIdentifier: fileNodeIdentifier,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore,
@@ -367,8 +367,8 @@ enum LibraryImportExportService {
             if fileNodeIdentifier == nil {
                 fileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
                 if let fileNodeIdentifier {
-                    bookmarkStore.records.backfill(group.bookID, identifier: fileNodeIdentifier)
-                    bookmarkStore.records.save()
+                    bookmarkStore.itemRecords.backfill(group.bookID, identifier: fileNodeIdentifier)
+                    bookmarkStore.itemRecords.save()
                 }
             }
             let settings = layoutStore.bookLayoutSettings(forBookID: group.bookID)
@@ -1326,7 +1326,7 @@ enum LibraryImportExportService {
                 bookmarkStore.deleteAllBookmarks(forBookID: bookID)
             } else if let resolvedFileNodeIdentifier {
                 // merge時、この本の記録が識別子を持たなければ、ついでに補完しておく(exportBookmarksの同種の処理と同じ理由)。
-                bookmarkStore.records.backfill(bookID, identifier: resolvedFileNodeIdentifier)
+                bookmarkStore.itemRecords.backfill(bookID, identifier: resolvedFileNodeIdentifier)
             }
             // 経緯(ユーザー報告): JSONインポートが非常に遅い。Xcodeのコンソールを見る限りJSONを
             // 1行読むたびにSQLiteへの書き込みが起きているように見える、との指摘。実際、以前は

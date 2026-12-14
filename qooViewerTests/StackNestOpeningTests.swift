@@ -216,7 +216,7 @@ struct StackNestOpeningTests {
         let context = harness.library.context
         let path = fixture.referenceURL.path
         #expect(((try? context.fetch(FetchDescriptor<BookReadingState>())) ?? []).filter { $0.bookID == path }.isEmpty)
-        #expect(((try? context.fetch(FetchDescriptor<Bookmark>())) ?? []).filter { $0.bookID == path }.isEmpty)
+        #expect(harness.library.records.rows(BookmarkRow.self, bookID: path).isEmpty)
         #expect(((try? context.fetch(FetchDescriptor<BookLayoutSettings>())) ?? []).filter { $0.bookID == path }.isEmpty)
         #expect(((try? context.fetch(FetchDescriptor<PageLayoutOverride>())) ?? []).filter { $0.bookID == path }.isEmpty)
         #expect(((try? context.fetch(FetchDescriptor<BookMetadata>())) ?? []).filter { $0.bookID == path }.isEmpty)

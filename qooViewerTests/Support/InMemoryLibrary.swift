@@ -80,7 +80,7 @@ final class InMemoryLibrary {
         container = try ModelContainer(for: QooViewerApp.modelSchema, configurations: [configuration])
         context = container.mainContext
         records = Records(modelContext: context)
-        bookmarks = BookmarkStore(modelContext: context)
+        bookmarks = BookmarkStore(records: records, modelContext: context)
         // コレクション表紙の元画像も SwiftData の外(ディスク上の JPEG)なので、
         // **このライブラリ専用の一時フォルダ**を渡す ―― 既定のままだと利用者の
         // `Application Support` へテスト用の画像が残る(カバー画像の保管庫と同じ理由)。
