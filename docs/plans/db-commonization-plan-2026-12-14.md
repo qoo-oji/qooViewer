@@ -33,7 +33,8 @@
 - I9(R5・R9): アプリの外で移した本を開いて移動が見つかったとき、コレクションの本の題は、ファイル名から作った題のときだけ新しい名前にする
   (今はいつも本の題で上書きし、利用者や読み込みが入れた題が消える)。
 - I10(R5): 同じ本に 1 行のはずの表(読書位置・レイアウト・メタデータ)に行が重なっているとき、更新日の新しい行を採る
-  (今は取得の順で最初の行で、起動ごとに変わりうる)。重なった行は消さない。
+  (今は取得の順で最初の行で、起動ごとに変わりうる)。重なった行は消さない。レイアウトのページ単位の行(見開きの指定・画像の向き)で
+  同じページに行が重なっているときも同じ(依頼者「よい」、会話 2026-12-14)。
 - I11(R5・R9): どの経路の付け替えでも更新日を進めない。ブックマークとレイアウトの編集ウインドウの本の一覧で、開いたときに移動が見つかった本の
   日付が「今」に変わらなくなる。
 - I13(R5・R10): 利用者が作ったデータ(スマートコレクション・よく使う場所・自動リネームの規則)の保存が読めなかったとき、読めなかった元の値の写しを
@@ -53,8 +54,8 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 
 ## 合意する段
 
-- 段: 2 ブックマークを行の窓口へ移す(「段 2 の中身」。2a と、I15 だけの別のコミットの 2b)
-- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/Bookmark.swift, qooViewer/ViewModels/BookmarkStore.swift, qooViewer/App/QooViewerApp.swift, qooViewer/App/AppStores.swift, qooViewer/Services/Identity/ItemRecords.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/ViewModels/AppState.swift, qooViewer/ViewModels/BookExportViewModel.swift, qooViewer/ViewModels/BookLayoutEditorViewModel.swift, qooViewer/ViewModels/DataUndo/DataUndoSteps.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/ViewModels/LibraryCleanupViewModel.swift, qooViewer/ViewModels/KnownBooks.swift, qooViewer/ViewModels/BookDataDeletion.swift, qooViewer/ViewModels/BookSavedDataEraser.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/ViewModels/BookRecordRelocator.swift, qooViewer/Views/BookmarkListView.swift, qooViewer/Views/BulkRenameBookmarksSheet.swift, qooViewer/Views/ContentView.swift, qooViewer/Views/SidePanelView.swift, qooViewer/Views/ThumbnailGridView.swift, qooViewer/Views/ViewerView.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md
+- 段: 3前 レイアウトの I10・I11 を今の `LayoutStore` の上で入れる(「段 3前 の中身」。別のコミット)
+- 範囲: qooViewer/ViewModels/LayoutStore.swift, qooViewerTests/LayoutStoreTests.swift, docs/06-persistence.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md
 - Bash: 許す
 
 ## 段の一覧
@@ -76,7 +77,7 @@ I10 の読書位置の分だけは、段 1 で共通化と同じコミットに�
 | 1 | 行の窓口の骨組み(`Records`・値の型の約束・役割の宣言・取引・変化の知らせ)+ 読書位置(ストアが無く 10 ファイル・17 関数から直に ―― 段 P の A2。I3・I10・I12) | R2・R5・R7・R8・R9・R10 | 一番ばらばらな所から窓口を作り、骨組みを 1 つの表で端から端まで動かす | 読書位置の保存 → 閉じる → 開き直すテスト(`DisposableStore`)、2 つのビューアが同じ本の別の欄を書くテスト、重なった行で更新日の新しい行を採るテスト、台帳で `BookReadingState` への参照が窓口の外に 0 |
 | 2a | ブックマーク(BookmarkStore とビューアの直の書き込み。I1・I4)。見える振る舞いは変えない | R2・R5 | 2 つ目の表で骨組みの形を確かめる | 既存の `BookmarkStore` のテスト、付け替えのテスト、台帳で `Bookmark` の参照が窓口の外に 0 |
 | 2b | 開いたときのブックマークの付け替えを窓口の `rekeyBooks` に揃える(I15。別のコミット・PR) | R5・R9 | 付け替えの規則をブックマークでも窓口の 1 つにする | 付け替えのテスト(複数の元のパスで 1 つだけ動き、残りが消えない) |
-| 3 前 | レイアウトの I10・I11 だけを今の `LayoutStore` の上で入れる(別のコミット・PR) | R5 | 3 の移す段で見える振る舞いを変えないため | 重なった行で更新日の新しい行を採るテスト、付け替えで更新日が進まないテスト |
+| 3 前 | レイアウトの I10・I11 だけを今の `LayoutStore` の上で入れる(別のコミット・PR。I10 はページ単位の行の同じページの重なりにも当てる ―― 依頼者「よい」、会話 2026-12-14) | R5 | 3 の移す段で見える振る舞いを変えないため | 重なった行で更新日の新しい行を採るテスト、付け替えで更新日が進まないテスト |
 | 3 | レイアウト(3 つの表)。見える振る舞いは変えない | R2・R5・R9 | ページの鍵の列・合成の鍵の宣言を入れる | 既存のレイアウトと読み込みのテスト、3 前のテスト、台帳 |
 | 4 前 | メタデータの I10・I11 だけを今のストアの上で入れる(別のコミット・PR) | R5 | 4 の移す段で見える振る舞いを変えないため | 重なった行で更新日の新しい行を採るテスト、付け替えで更新日が進まないテスト |
 | 4 | メタデータ(置き換えてよい行)。見える振る舞いは変えない | R2・R5・R9 | 置き換えてよい行の宣言を入れる | 既存の `MetadataGenerator` のテスト、読みだけの行の付け替えのテスト、4 前のテスト、台帳 |
@@ -466,6 +467,98 @@ EPUB の目次・PDF のアウトライン・ComicInfo の取り込み(シーク
 **メインの重さ(main-thread-cost-check-per-function)**: 写しの最初の読み込みは今の BookmarkStore の起動時の全件の読み込みと同じ 1 回
 (ビューアの本を開くたびの全件の取得は無くなる)。書き込みは今と同じ回数の保存。すべての本の一括削除は呼び出し元が無いので消す。
 
+## 段 3前 の中身(レイアウトの I10・I11)
+
+目的への寄与: 段 3 でレイアウトの 3 つの表を窓口へ移すとき、窓口の規則(重なった行は更新日の新しい行・付け替えで更新日を進めない)に
+今の `LayoutStore` を先に揃えておき、段 3 を見える振る舞いを変えない移し替えにする(「段の一覧」の理由)。要件: R5。
+
+### 今の扱い(A1。LayoutStore.swift と呼び出し元を開いて確かめた。2026-12-14)
+
+| 所 | 今の選び方・書き方 | 根拠 |
+|---|---|---|
+| 本ごとの設定(`BookLayoutSettings`)の重なり | フェッチ順で最初の行。読み・書き・取り込み(`applyImportedLayout`)・付け替え・削除はすべて `settingsByBookID()` を通る | LayoutStore.swift:90-103、`bookLayoutSettings(forBookID:)` :399-401。ほかに行を取るのは `ItemRecords.migrateIfNeeded`(ItemRecords.swift:271。既に更新日の新しい方を採る)だけ |
+| ページ単位の見開きの指定(`PageLayoutOverride`)の重なり | ストアの中の書き込みは「最初」(`pageOverride(forBookID:pageKey:)` の `first`、`overridesByPageKey`)。外の読み手は `pageOverrides(forBookID:)` の全部の行を辞書に入れるので「最後」(ビューア ViewerViewModel.swift:3578-3580・3778-3780、編集ウインドウ BookLayoutEditorViewModel.swift:428-434、本の書き出し BookExportViewModel.swift:1076-1080、保存データの書き出し LibraryImportExportService.swift:436-438)。除外ページの集合は「どれか 1 行が除外なら除外」(`filter { $0.state == .excluded }`。LayoutStore.swift:511、CoverOverrideController・CollectionCoverExtractor・BulkRenameBookmarksSheet・取り込み) | 同左。重なったページでは、書いた行と表示に効く行が違いうる(書いても表示が変わらない) |
+| ページ単位の画像の向き(`PageRotationOverride`)の重なり | 「最初」(`pageRotations(forBookID:)` :1181-1188、`setPageRotation` の `existing.first` :1194-1200、`writeRotations` :1217-1233)。`setPageRotation` は書くときに残りの行を消す(今の振る舞い) | 同左 |
+| 付け替えで更新日を進める所(I11) | `reconcileBookIDIfMoved`(開いたときの付け替え)の `matched.updatedAt = Date()` の 1 か所だけ。`applyBookRelocation`・ページ単位の行の付け替えは進めない | LayoutStore.swift:224、:335-380。ページ単位の行の更新日は `state` を書いたときだけ進む(PageLayoutOverride.swift の `state` の set) |
+| 見える所(I11) | 「ブックマーク・レイアウトの編集」ウインドウの本の一覧は、ブックマークの無い本の日付にレイアウトの行の更新日を出す | BookmarkListView.swift:298 |
+
+### 変えること(LayoutStore.swift の中だけ)
+
+| 今 | 後 | 要件 |
+|---|---|---|
+| `settingsByBookID()` がフェッチ順で最初の行を採る | 更新日の新しい行を採る(同じ日時なら先に読んだ行 ―― 窓口 `Records.rows` と同じ)。重なった行は消さない | R5(I10) |
+| `pageOverrides(forBookID:)`(外へ出す口)がその本の全部の行を返す | 同じページの行が重なっていれば、更新日の新しい 1 行だけを返す(同じ日時なら先の行)。`pageOverride(forBookID:pageKey:)`・`overridesByPageKey` も同じ規則で選ぶ。外の読み手は変えない(重なりが無ければ今と同じ行の集合) | R5(I10) |
+| `pageRotations(forBookID:)`・`setPageRotation`・`writeRotations` が同じページの「最初」の行を採る | 更新日の新しい行を採る(`setPageRotation` は今どおり、残す 1 行のほかを消す) | R5(I10) |
+| ストアの中の、本のページ単位の行を**全部**扱う所(`deleteLayoutRow`・`discardPageLayout`・`clearPageLayoutStates`・`repairStalePageKeys`・`reconcileBookIDIfMoved`・`applyBookRelocation`) | 今どおり全部の行を扱う(1 行に絞った口ではなく、ストアの中の写し `overridesByBookID()` を直に使う)。消す・付け替えるときに重なった行を取り残さない | R5(今の振る舞いを保つ) |
+| `reconcileBookIDIfMoved` が付け替えた行の `updatedAt` を今にする | 進めない(1 行を消す)。どの元の行を採るか(候補の中で更新日の新しい行)は変えない | R5(I11) |
+
+足さないもの: 重なった行を消す・まとめる処理、選び方の口、知らせ。窓口へ移すのは段 3。
+
+### 触る所の全部(段 3前)
+
+- qooViewer/ViewModels/LayoutStore.swift(上の表の 5 行。型コメントの「フェッチ順で最初」の説明も直す)。
+- qooViewerTests/LayoutStoreTests.swift(下のテスト)。
+- docs/06-persistence.md: 書くことがあれば「移動・リネームへの追従」に 1 行(付け替えでレイアウトの更新日を進めない)。
+- 台帳の表(scripts/ledger/tables/)。CI の材料で差が出たら直す。
+- CHANGELOG.md は触らない(指示が要る ―― CLAUDE.md)。
+
+### 数(段 3前、前 → 後の見込み)
+
+| 数 | 前 → 後 |
+|---|---|
+| Swift の行 | LayoutStore 約 +20・−10(選び方の小さな関数 1 つ、口の中の置き換え、`updatedAt` の 1 行)、テスト +約 100 |
+| 型・状態・公開の口 | 0(口の名前と引数は変えない) |
+| 決まり | 0(「重なった行は更新日の新しい行」は窓口の決まりと同じものを LayoutStore にも当てるだけ。「最初」と「最後」の 2 通りが 1 つになる) |
+
+### 確かめる項目(段 3前)
+
+- CI のテスト(LayoutStoreTests に足す。`InMemoryLibrary` のコンテキストへ重なった行を直に入れる。入れる順を逆にした 2 通りで):
+  1. 本ごとの設定が 2 行あれば `bookLayoutSettings(forBookID:)` は更新日の新しい行を返し、書き込み(例: 読み方向)はその行へ入る。
+  2. 同じページの見開きの指定が 2 行あれば、`pageOverrides(forBookID:)` はそのページを 1 行(新しい方)だけ返し、`pageOverride(forBookID:pageKey:)` も
+     同じ行を返す。`setPageLayoutState` で書くと、読み直した状態が書いた値になる。
+  3. 同じページの画像の向きが 2 行あれば、`pageRotations(forBookID:)` は新しい方の値を返す。
+  4. 重なった行は読み・書きで消えない(コンテキストの行の数が変わらない)。`deleteLayoutRow` の後は、重なった行も含めて 0 行。
+  5. `reconcileBookIDIfMoved` で付け替えた行の更新日が変わらない(I11)。
+- 既存のテスト: LayoutStoreTests・PageRotationTests・BookLayoutEditorTests・SourceLayoutImportTests・PageKeyRelocationTests・BookRecordRelocatorTests・
+  LibraryImportTests・LibraryBackupTests・ViewerViewModelTests ほか全体。
+- `scripts/ci/check-all.sh`、Release(警告をエラー扱い)のビルド、CI の 3 つのジョブ(台帳を含む)。
+- 実機: 無し(重なった行は今のアプリでは作られず、画面からは作れない。I11 の日付は上のテスト 5 のストアの値で確かめる)。
+
+### 壊し方の点検(段 3前、PLN-19)
+
+| 場面 | 今 | 段 3前 の後 | 対処 |
+|---|---|---|---|
+| 重なりの無い本(ふつうの本) | 1 行ずつ | 同じ行(選ぶ候補が 1 つ) | 既存のテスト |
+| 重なったページを利用者が書き換える | ストアは「最初」の行を書き、表示は「最後」の行を読むので、書いても表示が変わらないことがある | 書く行と表示に効く行が同じ(新しい方)。書いた行はさらに新しくなるので、次も同じ行が選ばれる | テスト 2 |
+| 重なったページの除外 | どれか 1 行が除外なら除外ページ(番号・カバー・書き出しで飛ばす)。表示の辞書は最後の行 | 新しい行が除外のときだけ除外。表示・番号・カバー・書き出しが同じ行で揃う(I10 の範囲) | テスト 2 |
+| 重なったページの指定を「レイアウトなし」に戻す(`setPageLayoutState(state: nil)`) | 「最初」の 1 行を消し、残りの行がそのページに効き始める | 新しい 1 行を消し、残りの行が効き始める(消す行が選んだ行になるだけ。重なった行を消す処理は足さない) | ― |
+| レイアウトの削除・破棄・並べ替えの片付け・鍵の直し・付け替え | 本のページ単位の行を全部扱う | 同じ(ストアの写しを直に使い、1 行に絞った口を通さない) | テスト 4 |
+| 本ごとの設定が重なった本の削除(`deleteLayoutRow`) | 選んだ 1 行だけを消し、もう 1 行が次に選ばれる | 同じ(選ぶ行が新しい方になるだけ) | ― |
+| 開いたときの付け替え | 付け替えた行の更新日が今になる。編集ウインドウの一覧のその本の日付が「今」になる(ブックマークの無い本) | 日付が変わらない(I11)。候補の選び方(更新日の新しい行)は変わらない | テスト 5 |
+| アプリの中の移動(`applyBookRelocation`) | 更新日を進めない。元のパスの設定は辞書の 1 行が動く | 同じ。動くのが新しい方の行になる(重なりがあるときだけ) | 既存の BookRecordRelocatorTests |
+| 保存データの書き出し・取り込み | 書き出しはページごとに辞書(最後の行)。取り込みの既存行は「最初」に書く | 書き出し・取り込みとも新しい行 | 既存の LibraryBackupTests・LibraryImportTests |
+| 2 つのウインドウが同じ本を開いている | 知らせで読み直す | 同じ | 既存のテスト |
+| 古い版のアプリで同じ保存データを開く | ― | スキーマを変えない。重なった行も消さないので、古い版は今までどおり「最初」で読む | `StoreSchemaGuardTests`(世代を足さない) |
+
+**まれな場面**(I10 はこの場面だけの変化):
+
+| 場面 | 今 | 段 3前 の後 | 判定の根拠(合わせた前例) | 見せ方 | 取り消し | 確かめ方 |
+|---|---|---|---|---|---|---|
+| 同じ本・同じページに行が重なっている(`@Attribute(.unique)` を外す前後の名残 ―― PageLayoutOverride.swift・LayoutStore.swift の `overridesByPageKey` のコメント) | 読む所ごとに「最初」か「最後」 | どこでも更新日の新しい行 | 窓口 `Records.rows` の選び方(I10、提案 §10 の 5)、`reconcileBookIDIfMoved` の候補の選び方(LayoutStore.swift:212-217) | 今と同じ(何も表示しない) | 今と同じ(選び方は取り消しの対象でない) | テスト 1〜3 |
+
+**必ず動く場面**(段 3前 の後も今と同じに動く): ビューアの見開き・単ページ・除外・読み方向・ページ順・画像の向きの変更と表示 / 「ブックマーク・
+レイアウトの編集」ウインドウの一覧・変更・削除 / EPUB・PDF のレイアウトの最初の取り込み / 差し替えの検知と「設定を破棄」 / カバー・コレクション
+表紙の指定 / 本の書き出し / 保存データの書き出し・取り込み / 本の移動・名前の変更への追従(アプリの中・外)/ 環境設定の「すべて削除」。
+どれも既存のテストがある。
+
+**範囲外**: 重なった行の掃除(ユーザーデータに触れる。消さないと決まっている ―― I10)。メタデータの I10・I11(段 4前)、表をまたぐ付け替えの
+I11(段 7前)。
+
+**メインの重さ(main-thread-cost-check-per-function)**: 本ごとの設定の写しを組むときに更新日を比べる分だけ増える(今も全件を 1 度なめている)。
+`pageOverrides(forBookID:)` は呼ぶたびにその本の行(数百行まで)をページの鍵で 1 度なめる。呼ばれるのは本を開く・読み直す・書き出す・
+カバーを作るときに 1 冊 1 回で、ループの中から呼ぶ所は無い(呼び出し元の一覧は上の表)。`pageOverride(forBookID:pageKey:)` は今と同じく
+1 ページの線形探索(利用者の操作 1 回に 1 度)。
+
 ## 数(前 → 後)
 
 段 L: Swift の行・型・状態・公開の口 0 → 0。スクリプト Python 約 1,100 行 → 約 1,150 行(C1 約 30、C3 約 20)。表 7 → 7(行の書き換えだけ)。
@@ -647,24 +740,52 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
   1 件の鍵の付け替え)。ページの鍵の書き換えが窓口へ移ったので、扱う物から「ページの鍵」が外れた。本体を読み直し、判定は前と同じ
   「比べる,鍵にする」(今のパスと候補を比べ、候補のパスを `rekeyBooks` に渡す辞書の鍵にする)。その材料(Xcode 27.1)で 7 つの表の差 0、
   `check-all.sh` 通過(2026-12-14、手元)。コミットは 473d8df3。
+  push する分(5612d466 の後の 473d8df3・20bc0151、HEAD 20bc0151)の点検(自分で): 差分は台帳の関数の表の 1 行(鍵の「ページの鍵」を外し、
+  位置の行番号を 332 → 314)と、この文書の記録・引き継ぎだけ。アプリ・テストのコードの変更は無い。表の行は CI の材料で差 0 を確かめた。
+- 段 2 の CI: run 49219812703(20bc0151)が 3 つのジョブとも成功(台帳の手順を含む)。段 2 はここで終わり。
+
+段 3前(2026-12-14。計画の点検、自分で):
+
+- 漏れ探し: `BookLayoutSettings`・`PageLayoutOverride`・`PageRotationOverride` を取る所を `git grep` で全部当てた(fetch は LayoutStore の 3 つと
+  `ItemRecords.migrateIfNeeded` だけ)。LayoutStore の読みの口 3 つ(`bookLayoutSettings`・`pageOverrides`・`pageRotations`)の呼び出し元を全部開き、
+  選び方が「最初」か「最後」か「どれか 1 行」かを表に書いた。ストアの中で全部の行を扱う所(消す・付け替える・鍵を直す)を 6 つ挙げ、1 行に
+  絞った口を通さないことを表に書いた(通すと重なった行を取り残し、消した後に古い行が効き始める ―― 新しい振る舞いになる)。
+- 新しい振る舞い・状態・まれな場面の分岐を足していないか: 見える変化は決定済みの I10(ページ単位を含む ―― 依頼者「よい」)と I11 だけ。
+  重なった行を消す・知らせる処理は足さない。型・状態・口は増えない。
+- 機能の決まりを窓口へ入れていないか(R7): 窓口には触れない(段 3 で移す)。
+- 計画の規約: 目的・要件・確かめる項目・触る所の全部・数・壊し方の点検・まれな場面・必ず動く場面・範囲外・メインの重さを書いた。UI の変更は無い(PLN-18 は該当しない)。
+  実機の検証は無い(PLN-17 は該当しない ―― 重なった行は画面から作れない)。
+
+段 3前 の差分の点検(2026-12-14、自分で。コミットの前):
+
+1. 変えたのは LayoutStore.swift の中だけ(と、テスト・docs/06 の「移動・リネームへの追従」の 2 文)。本ごとの設定の選び方(`settingsByBookID`)、
+   外へ出す読みの口(`pageOverrides` は同じページを 1 行に絞る。`pageOverride` はその結果から引く。`overridesByPageKey`・新しい
+   `rotationsByPageKey` は更新日の新しい行)、向きの書き込み 2 つ(`setPageRotation` は残す行を読みと同じ行に、`writeRotations`)、
+   `reconcileBookIDIfMoved` の `updatedAt = Date()` を外した。型・状態・公開の口は増えていない(`rotationsByPageKey` は private)。
+2. 全部の行を扱う所: `repairStalePageKeys`・`clearPageLayoutStates`・`deleteLayoutRow`・`discardPageLayout` を写しの直の読み
+   (`overridesByBookID()`)に替えた。`reconcileBookIDIfMoved`・`applyBookRelocation` は以前から写しを直に使う。`pageOverrides(forBookID:)` を
+   使い続ける所(ストアの中の 5 か所 ―― 除外の集合・EPUB の取り込みの既存の鍵・`pageOverride`・書き込み 2 つの辞書 ―― と外の読み手)は、
+   読む・書く行を選ぶ所で、絞ってよい(計画の表)。
+3. テスト(LayoutStoreTests、入れる順 2 通り): 新しい行を読む・書いた値が読む所に効く・行が消えない・消す操作で重なった行も消える・
+   付け替えで更新日が変わらない。変更前の LayoutStore で走らせると、ページ単位・向き・付け替えの 3 つが落ちることを確かめた(本ごとの設定の
+   テストは変更前でも通った ―― フェッチの順がたまたま新しい行を先に返した。順は決まっていないので、通ったことは変更前が正しい根拠にならない)。
+   消す操作のテストは変更前でも通る(絞った口を消す所に使わないことの見張り)。
+4. 確かめた結果: 全テスト 2454 件、`check-all.sh`、Release(警告をエラー扱い)のビルドが手元で通った。台帳の表は CI の材料で確かめる。
+   コミットは 035b3226(この点検の対象)。
 
 ## 引き継ぎ(2026-12-14、セッションの切り替え)
 
-**今の状態**(2026-12-14、再起動の後)
-- ブランチ `db-commonization`(main から。PR はまだ作っていない)。段 L・P・1・2 のコードが入った。
-- 段 2a: 10e8630d(コード)・e2c4a034(台帳の表)。CI 49211945067 が 3 つのジョブとも成功。
-- 段 2b(I15): 5612d466。CI 49215989955 は Debug・Release 成功・macOS 27 は台帳の手順だけ失敗(「## 自分での点検」の段 2b の CI の行)。
-  台帳の表の 1 行(`scripts/ledger/tables/functions.tsv`)を直し、手元で差 0。コミットは 473d8df3(push はまだ)。
-- 作業ツリーに残るもの: この文書の「## 自分での点検」と引き継ぎ(コミットしていない)。自動リネームの記録
+**今の状態**(2026-12-14、段 2 の終わり)
+- ブランチ `db-commonization`(main から。PR はまだ作っていない)。段 L・P・1・2 が終わった。最後の push は 20bc0151 で、CI 49219812703 が
+  3 つのジョブとも成功。
+- 作業ツリーに残るもの: この文書の「## 自分での点検」の push の点検と段 2 の CI の行、この引き継ぎ(コミットしていない)。自動リネームの記録
   `docs/plans/auto-rename-watch-start-fix-2026-12-14.md`(未追跡。段 2 の範囲の外なので、扱いは利用者に伺う)。
 - 窓口に入った表: 読書位置(`ReadingStateRow`)とブックマーク(`BookmarkRow`)。形と決まりは「段 1 の中身」「段 2 の中身」、docs/06「行の窓口」。
 
 **次の手**
-- push の前の点検(`brief range`)→ push(伺う)→ `gh workflow run build.yml --ref db-commonization` → 3 つのジョブの成功で段 2 は終わり。
-- その後、次の段(段の一覧の「3 前」: レイアウトの I10・I11 を今の `LayoutStore` の上で)の中身を書いて合意をもらう。読んだ所:
-  I11 は `LayoutStore.reconcileBookIDIfMoved` の `matched.updatedAt = Date()`。I10 は `settingsByBookID()`(フェッチ順で最初)と、
-  ページ単位の行の「最初」(`overridesByPageKey`・回転の `existing.first`・`writeRotations`)。ページ単位の重複まで I10 に入るかは提案で
-  決まっていないので、1 項目として伺う。
+- 段 3前 を実装した(合意 2026-12-14「進めて」。コミット 035b3226、push はまだ。「## 自分での点検」の段 3前 の差分の点検)。コミット(指示を待つ)→ push の前の点検 →
+  push(伺う)→ `gh workflow run build.yml --ref db-commonization` → 台帳が落ちたら CI の材料から表を直す → 3 つのジョブの成功で段 3前 は終わり。
+- その次は段 3(レイアウトの 3 つの表を窓口へ)。中身を書いて合意をもらう。
 
 **作業の決まり(このブランチで踏んだもの)**
 - 関門: コードの書き換えは「## 合意する段」の範囲の中だけ。`git add` と `git commit` は別の Bash で、未ステージのコードの変更があると
