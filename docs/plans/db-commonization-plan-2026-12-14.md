@@ -161,7 +161,7 @@ docs/plans/db-commonization-proposal-2026-12-13.md
 ## 合意する段
 
 - 段: 4 メタデータの表を行の窓口へ移す(作業ツリーにある。「段 4 の中身」)と、R 互換へ戻す(「段 R の中身」。取り下げたコミットは打ち消すコミットで外す)と、3後 段 3b が変えた 2 つの扱いを main に戻す(「段 3後 の中身」)。段 4前2 は取り下げた(I16)
-- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/BookMetadata.swift, qooViewer/Services/QooMeta/BookMetadataRecord.swift, qooViewer/ViewModels/BookMetadataStore.swift, qooViewer/App/AppStores.swift, qooViewer/ViewModels/BookExportViewModel.swift, qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift, qooViewer/Services/LibraryJSONSchema.swift, qooViewer/ViewModels/CbzExportViewModel.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/ViewModels/PDFExportViewModel.swift, qooViewer/Views/MetadataEditor/MetadataWorkspace.swift, qooViewer/ViewModels/EpubExportViewModel.swift, qooViewer/ViewModels/BookTitleResolver.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/Services/QooMeta/MetadataDraftStore.swift, qooViewer/ViewModels/LibraryCleanupViewModel.swift, qooViewer/Services/CbzExporter.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/Models/BookLayoutSettings.swift, qooViewer/ViewModels/BookmarkStore.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md, docs/plans/db-instructions-audit-2026-12-15.md, docs/plans/db-stages-audit-2026-12-14.md, docs/plans/rejected-commits.md
+- 範囲: qooViewer/Services/Persistence/*, qooViewer/Models/BookMetadata.swift, qooViewer/Services/QooMeta/BookMetadataRecord.swift, qooViewer/ViewModels/BookMetadataStore.swift, qooViewer/App/AppStores.swift, qooViewer/ViewModels/BookExportViewModel.swift, qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift, qooViewer/Services/LibraryJSONSchema.swift, qooViewer/ViewModels/CbzExportViewModel.swift, qooViewer/ViewModels/ViewerViewModel.swift, qooViewer/ViewModels/PDFExportViewModel.swift, qooViewer/Views/MetadataEditor/MetadataWorkspace.swift, qooViewer/ViewModels/EpubExportViewModel.swift, qooViewer/ViewModels/BookTitleResolver.swift, qooViewer/Services/LibraryImportExportService.swift, qooViewer/Services/QooMeta/MetadataDraftStore.swift, qooViewer/ViewModels/LibraryCleanupViewModel.swift, qooViewer/Services/CbzExporter.swift, qooViewer/ViewModels/LayoutStore.swift, qooViewer/Models/BookLayoutSettings.swift, qooViewer/ViewModels/BookmarkStore.swift, qooViewer/Views/ContentView.swift, qooViewerTests/*, docs/06-persistence.md, CLAUDE.md, scripts/ledger/tables/*, docs/plans/db-commonization-plan-2026-12-14.md, docs/plans/db-commonization-proposal-2026-12-13.md, docs/plans/db-instructions-audit-2026-12-15.md, docs/plans/db-stages-audit-2026-12-14.md, docs/plans/rejected-commits.md
 - Bash: 許す
 - 写し: fc5862f2:qooViewer/ViewModels/LayoutStore.swift: (matched|override|rotation|row)\.bookID = |matched\.updatedAt
 - 写し: fc5862f2:qooViewer/ViewModels/BookMetadataStore.swift: (matched|row)\.bookID = |matched\.updatedAt
@@ -1366,7 +1366,9 @@ JSON の直した欄)がそれぞれ全行をもう一度読むので、全部�
   (ViewerViewModel.swift の `records.insert(state, deferred: true)` など 4 か所)もある。main もそこでは保存せず(コンテキストの自動保存・次の保存に任せる)、
   段 R でも同じ。コメントをそのとおりに替えた。
 - 範囲の外で残したもの: ContentView.swift の読書位置の引き方のコメント(「重なっていれば更新日の新しい行 ―― I10」)。合意した範囲に ContentView.swift が
-  無く(関門が止めた)、コメントだけの違いなので、範囲に入る次の段(5a)で外す。
+  無く(関門が止めた)、コメントだけの違いなので、範囲に入る次の段(5a)で外す。→ 2026-12-15、依頼者の指示(「トラブルの元だからコメントも整えて」)で
+  範囲に ContentView.swift を足して合意を取り直し、「重なっていれば最初の行(以前の全件フェッチの最初の行と同じ)」に替えた。取り下げた決まり(I10・I11・
+  I15・I16)と外した名前をコード・テスト・docs で探し、残りはこの 1 か所だけだった。
 
 ## 数(前 → 後)
 

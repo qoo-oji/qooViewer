@@ -1566,7 +1566,7 @@ struct ContentView: View {
         guard let probe else { return nil }
 
         let bookID = probe.url.path
-        // 行は窓口の写しから(重なっていれば更新日の新しい行 ―― I10。以前は全件フェッチの最初の行)。
+        // 行は窓口の写しから。重なっていれば最初の行(以前の全件フェッチの最初の行と同じ)。
         guard let state = Records.required(records).rows(ReadingStateRow.self, bookID: bookID).first?.row,
               let recordedModificationDate = state.recordedSourceModificationDate else {
             // 指紋の記録がまだない(初めて記録される、またはこの仕組みを導入する前の
