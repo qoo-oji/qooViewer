@@ -87,14 +87,16 @@ final class LayoutStore: ObservableObject {
         rebuildLayoutBookIDs()
     }
 
-    /// bookID → その本のBookLayoutSettings行。同じbookIDの行が万一複数あった場合は、
-    /// 従来の`first { $0.bookID == bookID }`と同じくフェッチ順で最初の1件を採用する。
+    /// bookID → その本のBookLayoutSettings行。同じbookIDの行が万一複数あった場合は、更新日の新しい行を採る
+    /// (同じ日時なら先に読んだ行。重なった行は消さない)。行の窓口 `Records.rows` と同じ選び方(2026-12-14、計画の I10 ――
+    /// 以前はフェッチ順で最初の1件で、順は決まっていないので起動ごとに変わりえた)。
     private func settingsByBookID() -> [String: BookLayoutSettings] {
         if let cachedSettingsByBookID { return cachedSettingsByBookID }
         let fetched = (try? modelContext.fetch(FetchDescriptor<BookLayoutSettings>())) ?? []
         var byBookID: [String: BookLayoutSettings] = [:]
         byBookID.reserveCapacity(fetched.count)
-        for settings in fetched where byBookID[settings.bookID] == nil {
+        for settings in fetched {
+            if let chosen = byBookID[settings.bookID], chosen.updatedAt >= settings.updatedAt { continue }
             byBookID[settings.bookID] = settings
         }
         cachedSettingsByBookID = byBookID
@@ -221,7 +223,8 @@ final class LayoutStore: ObservableObject {
         let movedOverrides = overridesByBookID()[oldBookID] ?? []
         let movedRotations = rotationsByBookID()[oldBookID] ?? []
         matched.bookID = book.id
-        matched.updatedAt = Date()
+        // 更新日は進めない(付け替えは利用者の編集ではない。アプリの中の移動の `applyBookRelocation` と行の窓口の `rekeyBooks` と同じ ――
+        // 2026-12-14、計画の I11。以前は今にしていて、「ブックマーク・レイアウトの編集」の一覧のこの本の日付が開いた時刻に変わった)。
         // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
         Self.relocatePageKeys(of: matched, fromBookID: oldBookID, toBookID: book.id)
         for override in movedOverrides {
@@ -295,7 +298,8 @@ final class LayoutStore: ObservableObject {
     /// 時点で呼ぶ(AppState.open)。直すものが無ければ何も書かない。
     func repairStalePageKeys(forBookID bookID: String, currentPageKeys: [String]) {
         let row = bookLayoutSettings(forBookID: bookID)
-        let overrides = pageOverrides(forBookID: bookID)
+        // 重なった行も含めて全部を直す(`pageOverrides(forBookID:)` はページごとに 1 行に絞るので使わない)。
+        let overrides = overridesByBookID()[bookID] ?? []
         let rotations = rotationsByBookID()[bookID] ?? []
         let keys = overrides.map(\.pageKey) + rotations.map(\.pageKey)
             + [row?.coverPageKey, row?.shelfCoverPageKey].compactMap { $0 } + (row?.pageOrderOverride ?? [])
@@ -1007,8 +1011,17 @@ final class LayoutStore: ObservableObject {
     /// この関数はlayoutBookIDsの再構築と組み合わせて実機で問題が確認された、まさにその関数
     /// (レイアウト変更直後にこの関数の絞り込みフェッチだけが0件を返す一方、絞り込み無しの
     /// 全件フェッチでは正しく該当行が見つかっていた)。
+    ///
+    /// 同じページの行が重なっていれば、更新日の新しい 1 行だけを返す(`overridesByPageKey` の選び方。2026-12-14、計画の I10 ――
+    /// 以前は全部の行を返し、ビューア・編集ウインドウ・書き出しは辞書へ入れて「最後」の行、ストアの書き込みは「最初」の行、除外ページの
+    /// 集合は「どれか 1 行」と、読む所ごとに違う行が効いていた)。重なった行は消さない。本のページ単位の行を**全部**扱う所(消す・
+    /// 付け替える・鍵を直す)はこの口を使わず、写し(`overridesByBookID()`)を直に使う ―― 絞ると重なった行を取り残す。
     func pageOverrides(forBookID bookID: String) -> [PageLayoutOverride] {
-        overridesByBookID()[bookID] ?? []
+        let rows = overridesByBookID()[bookID] ?? []
+        let chosen = Self.overridesByPageKey(rows)
+        guard chosen.count < rows.count else { return rows }
+        let kept = Set(chosen.values.map { ObjectIdentifier($0) })
+        return rows.filter { kept.contains(ObjectIdentifier($0)) }
     }
 
     /// 指定した1ページの設定を取得する(未設定=「レイアウトなし」ならnil)。
@@ -1022,26 +1035,28 @@ final class LayoutStore: ObservableObject {
     /// 形に変更することで、compositeKey列を対象にした述語評価が疑わしいケースを避ける。
     /// 呼び出し元(Pickerの表示・レイアウト変更前の既存行チェック等)はいずれも1ページずつの
     /// 呼び出しのため、ページ数が多い本でもこの線形探索によるコストは問題にならない。
+    /// 重なったページでは `pageOverrides(forBookID:)` が選んだ 1 行(更新日の新しい行)を返す。
     func pageOverride(forBookID bookID: String, pageKey: String) -> PageLayoutOverride? {
         pageOverrides(forBookID: bookID).first { $0.pageKey == pageKey }
     }
 
     /// PageLayoutOverrideの配列を、pageKeyで引ける辞書にする。
     ///
-    /// 同じpageKeyの行が複数あった場合は、先に現れた1件を採用する(pageOverride(forBookID:
-    /// pageKey:)の`first { $0.pageKey == pageKey }`、settingsByBookID()の「同じbookIDの行が
-    /// 複数あればフェッチ順で最初の1件」と同じ基準。このストア内でどの経路から引いても
-    /// 同じ行が選ばれるようにするため)。
+    /// 同じpageKeyの行が複数あった場合は、更新日の新しい1件を採用する(同じ日時なら先に現れた1件。settingsByBookID()・
+    /// 行の窓口 `Records.rows` と同じ基準。このストア内でどの経路から引いても同じ行が選ばれるようにするため ―― 2026-12-14、計画の I10。
+    /// 以前は先に現れた1件)。
     ///
     /// 経緯: 以前はDictionary(uniqueKeysWithValues:)を使っていたが、これは重複キーがあると
     /// 実行時にトラップする(クラッシュする)。PageLayoutOverride.compositeKeyには当初
     /// @Attribute(.unique)が付いていて重複はありえない前提だったが、その制約自体がデータ消失の
     /// 原因と判明して外してある(PageLayoutOverride.swift/lastSaveErrorMessageのコメント参照)。
     /// つまり現在は重複行が存在しうる前提のコードであり、実際、その不具合が起きていた時期に
-    /// 作られた重複行が残っている環境ではここでクラッシュしうる。読み取り側は既に
-    /// 「重複があっても最初の1件を使う」形で書かれているので、ここも同じ扱いに揃える。
+    /// 作られた重複行が残っている環境ではここでクラッシュしうる。読み取り側は
+    /// 「重複があっても1件を選ぶ」形で書かれているので、ここも同じ扱いに揃える。
     private static func overridesByPageKey(_ overrides: [PageLayoutOverride]) -> [String: PageLayoutOverride] {
-        Dictionary(overrides.map { ($0.pageKey, $0) }, uniquingKeysWith: { first, _ in first })
+        Dictionary(overrides.map { ($0.pageKey, $0) }, uniquingKeysWith: { chosen, later in
+            later.updatedAt > chosen.updatedAt ? later : chosen
+        })
     }
 
     /// 指定した1ページの設定を書き換える。stateがnilなら「レイアウトなし」に戻す
@@ -1179,12 +1194,17 @@ final class LayoutStore: ObservableObject {
 
     /// この本のページごとの画像の向き(pageKey → 元の画素から見た時計回りの回転)。記録の無いページは入らない(ファイルの向きに従う)。
     func pageRotations(forBookID bookID: String) -> [String: Int] {
-        var result: [String: Int] = [:]
-        // 同じページの行が万一複数あれば、先に現れたものを採る(overridesByPageKey と同じ基準)。
-        for row in rotationsByBookID()[bookID] ?? [] where result[row.pageKey] == nil {
-            result[row.pageKey] = PageRotation.normalized(row.rotation)
-        }
-        return result
+        // 同じページの行が万一複数あれば、更新日の新しいものを採る(overridesByPageKey と同じ基準。2026-12-14、計画の I10 ――
+        // 以前は先に現れたもの)。
+        Self.rotationsByPageKey(rotationsByBookID()[bookID] ?? []).mapValues { PageRotation.normalized($0.rotation) }
+    }
+
+    /// PageRotationOverride の配列を pageKey で引ける辞書にする。同じページの行が重なっていれば更新日の新しい行(同じ日時なら先の行。
+    /// overridesByPageKey と同じ基準)。
+    private static func rotationsByPageKey(_ rows: [PageRotationOverride]) -> [String: PageRotationOverride] {
+        Dictionary(rows.map { ($0.pageKey, $0) }, uniquingKeysWith: { chosen, later in
+            later.updatedAt > chosen.updatedAt ? later : chosen
+        })
     }
 
     /// 1 ページの向きを記録する(nil なら記録を消して、ファイルの向きに戻す)。
@@ -1193,11 +1213,12 @@ final class LayoutStore: ObservableObject {
         let existing = (rotationsByBookID()[bookID] ?? []).filter { $0.pageKey == pageKey }
         if let rotation {
             let value = PageRotation.normalized(rotation)
-            if let first = existing.first {
-                guard first.rotation != value || existing.count > 1 else { return }
-                first.rotation = value
-                first.updatedAt = Date()
-                removeRotationRows(Array(existing.dropFirst()), forBookID: bookID)
+            // 重なっていれば、読みと同じ行(更新日の新しい行)を残して書き、ほかを消す(消すのは以前から)。
+            if let kept = Self.rotationsByPageKey(existing)[pageKey] {
+                guard kept.rotation != value || existing.count > 1 else { return }
+                kept.rotation = value
+                kept.updatedAt = Date()
+                removeRotationRows(existing.filter { $0 !== kept }, forBookID: bookID)
             } else {
                 // ページ単位のデータを新しく書くときは、本全体の指紋アンカー(BookLayoutSettings行)を必ず作る
                 // (setPageLayoutState と同じ。差し替え検知と、移動したときの付け替え ―― reconcileBookIDIfMoved は行を手がかりにする)。
@@ -1216,10 +1237,7 @@ final class LayoutStore: ObservableObject {
     /// 取り込み(applyImportedLayout)の向きを、保存せずに書き込む。
     private func writeRotations(_ changes: [String: Int], forBookID bookID: String) {
         guard !changes.isEmpty else { return }
-        var existingByKey: [String: PageRotationOverride] = [:]
-        for row in rotationsByBookID()[bookID] ?? [] where existingByKey[row.pageKey] == nil {
-            existingByKey[row.pageKey] = row
-        }
+        let existingByKey = Self.rotationsByPageKey(rotationsByBookID()[bookID] ?? [])
         for (pageKey, rotation) in changes {
             let value = PageRotation.normalized(rotation)
             if let existing = existingByKey[pageKey] {
@@ -1254,7 +1272,8 @@ final class LayoutStore: ObservableObject {
     func clearPageLayoutStates(for book: MangaBook, pageKeys: Set<String>) {
         guard !pageKeys.isEmpty else { return }
         let bookID = book.id
-        let existing = pageOverrides(forBookID: bookID).filter { pageKeys.contains($0.pageKey) }
+        // 重なった行も含めて全部を消す(`pageOverrides(forBookID:)` はページごとに 1 行に絞るので使わない)。
+        let existing = (overridesByBookID()[bookID] ?? []).filter { pageKeys.contains($0.pageKey) }
         guard !existing.isEmpty else { return }
         for override in existing {
             modelContext.delete(override)
@@ -1311,7 +1330,7 @@ final class LayoutStore: ObservableObject {
     /// 切り出し位置・書き出し用のカバー・補正まで黙って消していた(表紙の元画像は参照を失って掃除された。取り消しも無い)。
     func deleteLayoutRow(forBookID bookID: String) {
         let settings = bookLayoutSettings(forBookID: bookID)
-        let overrides = pageOverrides(forBookID: bookID)
+        let overrides = overridesByBookID()[bookID] ?? []  // 重なった行も含めて全部(`pageOverrides(forBookID:)` は絞る)
         let rotations = rotationsByBookID()[bookID] ?? []
         // 消すものが無ければ、save()も変更通知も出さずに帰る。
         // 「本ごとの保存データを削除」ウインドウの一括削除は、レイアウトを持たない本に対しても
@@ -1366,7 +1385,7 @@ final class LayoutStore: ObservableObject {
             deleteLayoutRow(forBookID: bookID)
             return
         }
-        let overrides = pageOverrides(forBookID: bookID)
+        let overrides = overridesByBookID()[bookID] ?? []  // 重なった行も含めて全部(`pageOverrides(forBookID:)` は絞る)
         let rotations = rotationsByBookID()[bookID] ?? []
         guard !settings.isBookLevelSettingEmpty || settings.didImportSourceLayout || !overrides.isEmpty
             || !rotations.isEmpty
