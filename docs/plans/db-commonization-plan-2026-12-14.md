@@ -437,6 +437,8 @@ CI 49178002941(e3e6b665)の Debug で `AutoRenameServiceTests.missingTargetIsTur
   扱い方に数えない(`Records.update`)が、`ReadingStateRow.write` は本の id の文字列を比べるので「比べる」。差 0 になった。
   段 1 の確かめる項目「`BookReadingState` への参照が窓口のフォルダ・モデルのファイル・`QooViewerApp.modelTypes` の外に 0」は、
   台帳の occ.tsv で型の記号(`s:9qooViewer16BookReadingStateC`)の参照が `Models/BookReadingState.swift` の 181 件だけで、満たしている。
+- push した分: f8d5b1e2(台帳の表)。手元の `build-ledger.sh` で差 0、`check-all.sh` 通過。CI 49188177742 は Debug・Release・macOS 27
+  (台帳の手順を含む)の全部が通った。段 1 はここで終わり。
 
 ## 未決
 
