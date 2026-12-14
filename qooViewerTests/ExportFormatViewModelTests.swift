@@ -282,7 +282,7 @@ struct ExportFormatViewModelTests {
     }
 
     /// 書き出しは並べ替え用の数を書くので、読み込み直すときも数を並べ替え用に戻す
-    /// (ViewerViewModel の取り込みと同じく、`BookMetadata.numericVolume` を `volumeSort` として渡す)。
+    /// (ViewerViewModel の取り込みと同じく、`BookMetadataRow.numericVolume` を `volumeSort` として渡す)。
     @Test("書き出した巻数は、読み込み直すと並べ替え用の数としても戻る")
     func theSortVolumeSurvivesReimport() async throws {
         let environment = try await Environment.make(label: "volume-sort-reimport")
@@ -297,7 +297,7 @@ struct ExportFormatViewModelTests {
         defer { other.close() }
         let imported = try #require(other.metadata.upsert(
             bookID: environment.book.id, author: source.author, title: source.title, series: source.series,
-            seriesIndex: source.seriesIndex, volumeSort: BookMetadata.numericVolume(source.seriesIndex)
+            seriesIndex: source.seriesIndex, volumeSort: BookMetadataRow.numericVolume(source.seriesIndex)
         ))
         #expect(imported.series == "シリーズ")
         #expect(imported.seriesIndex == "4.5")

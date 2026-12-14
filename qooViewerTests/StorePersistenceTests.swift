@@ -132,11 +132,11 @@ struct StorePersistenceTests {
                                         volume: "総集編1", volumeSort: 101)
         do {
             let container = try store.openCurrent()
-            let metadata = BookMetadataStore(modelContext: container.mainContext)
+            let metadata = BookMetadataStore(modelContext: container.mainContext, rows: Records(modelContext: container.mainContext))
             metadata.upsert(bookID: "/books/meta", values: values)
         }
         let container = try store.openCurrent()
-        let metadata = BookMetadataStore(modelContext: container.mainContext)
+        let metadata = BookMetadataStore(modelContext: container.mainContext, rows: Records(modelContext: container.mainContext))
         let row = try #require(metadata.metadata(forBookID: "/books/meta"))
         #expect(row.values == values)
         // 先頭の著者は従来の列にも入っている(先頭だけを読む書き出し・古い版のため)。
@@ -150,12 +150,12 @@ struct StorePersistenceTests {
         values.setAllValues("info", to: ["付記1", "付記2"])
         do {
             let container = try store.openCurrent()
-            let metadata = BookMetadataStore(modelContext: container.mainContext)
+            let metadata = BookMetadataStore(modelContext: container.mainContext, rows: Records(modelContext: container.mainContext))
             metadata.upsert(bookID: "/books/extra", values: values)
             metadata.upsert(bookID: "/books/plain", values: BookMetadataValues(title: "題名だけ"))
         }
         let container = try store.openCurrent()
-        let metadata = BookMetadataStore(modelContext: container.mainContext)
+        let metadata = BookMetadataStore(modelContext: container.mainContext, rows: Records(modelContext: container.mainContext))
         let row = try #require(metadata.metadata(forBookID: "/books/extra"))
         #expect(row.values == values)
         // 先頭の値は従来の列にある(先頭だけを読む書き出し・古い版のため)。
@@ -253,7 +253,7 @@ struct StorePersistenceTests {
             try container.mainContext.save()
         }
         let container = try store.openCurrent()
-        let metadata = BookMetadataStore(modelContext: container.mainContext)
+        let metadata = BookMetadataStore(modelContext: container.mainContext, rows: Records(modelContext: container.mainContext))
         let row = try #require(metadata.metadata(forBookID: "/books/old"))
         #expect(row.values == BookMetadataValues(title: "題名", authors: ["著者"], series: "シリーズ", volume: "3"))
         // それまでの行はどれも利用者が登録したもの。ロックした行として入る(2026-09-22)。
@@ -267,17 +267,17 @@ struct StorePersistenceTests {
         let edits = Confirmation.series(name: "直したシリーズ", volume: "2", fields: ConfirmedFields([.title: ["直した題"]]))
         do {
             let container = try store.openCurrent()
-            let metadata = BookMetadataStore(modelContext: container.mainContext)
+            let metadata = BookMetadataStore(modelContext: container.mainContext, rows: Records(modelContext: container.mainContext))
             metadata.upsertAll([
                 .init(bookID: "/books/unlocked", values: BookMetadataValues(title: "直した題"),
                       state: BookMetadataRowState(isLocked: false, edits: edits, ruleSet: "doujinshi")),
                 .init(bookID: "/books/locked", values: BookMetadataValues(title: "ロックした題"), state: .locked),
             ])
-            metadata.metadata(forBookID: "/books/unlocked")?.didImportSourceMetadata = true
-            try container.mainContext.save()
+            // 行は値の型なので、取り込み済みの印はストアの口で付ける(段 4。以前はモデルを直に書き換えていた)。
+            metadata.markSourceMetadataImported(["/books/unlocked"])
         }
         let container = try store.openCurrent()
-        let metadata = BookMetadataStore(modelContext: container.mainContext)
+        let metadata = BookMetadataStore(modelContext: container.mainContext, rows: Records(modelContext: container.mainContext))
         let unlocked = try #require(metadata.metadata(forBookID: "/books/unlocked"))
         #expect(!unlocked.isLocked)
         #expect(unlocked.edits == edits)

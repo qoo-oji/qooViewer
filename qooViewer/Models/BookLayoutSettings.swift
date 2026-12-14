@@ -207,8 +207,8 @@ final class BookLayoutSettings {
 /// (「ブックマーク・レイアウトの編集」ウインドウと、今開いている本のViewerViewModelが、
 /// 同じSwiftDataのモデルを同時に参照しうるため)。
 ///
-/// userInfoの"bookID"(String)には、変更があった本のbookIDを入れる。全件リセット
-/// (LayoutStore.deleteAllLayoutData())の場合はuserInfoを付けずに投げる。
+/// userInfoの"bookID"(String)には、変更があった本のbookIDを入れる(アプリの中の移動では、付け替えた本の組を
+/// `BookRelocationPlan.relocatedBookIDsUserInfoKey` で入れる)。
 extension Notification.Name {
     static let layoutDataDidChange = Notification.Name("qooViewer.layoutDataDidChange")
 }

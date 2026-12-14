@@ -1,4 +1,6 @@
 import Foundation
+import enum QooMetaKit.Confirmation
+import struct QooMetaKit.ConfirmedFields
 import SwiftData
 import Testing
 
@@ -135,7 +137,10 @@ struct RecordsTests {
         library.records.insert(ReadingStateRow(bookID: "/x/c.cbz", lastPageIndex: 8))
         library.records.insert(BookmarkRow(bookID: "/x/c.cbz", pageIndex: 2, name: "c"))
 
-        library.records.rekeyBooks(["/x/a.cbz": "/x/b.cbz", "/x/c.cbz": "/x/d.cbz"], in: [ReadingStateRow.self, BookmarkRow.self])
+        let moved = library.records.rekeyBooks(["/x/a.cbz": "/x/b.cbz", "/x/c.cbz": "/x/d.cbz"],
+                                               in: [ReadingStateRow.self, BookmarkRow.self])
+        // 返すのは実際に動かした組だけ(段 4a。付け替えの知らせ・数を決める所が使う)。
+        #expect(moved == ["/x/c.cbz": "/x/d.cbz"])
 
         #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/a.cbz").map(\.row.lastPageIndex) == [4])
         #expect(library.records.rows(BookmarkRow.self, bookID: "/x/a.cbz").map(\.row.name) == ["a"])
@@ -269,7 +274,10 @@ struct RecordsTests {
             library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: index, name: "\(index)"), deferred: true)
         }
         #expect(saves.count == 0)
-        library.records.flush()
+        // flush は保存できたかを返す(段 4a。下書きの移行が、失敗したらファイルを消さないために見る)。遅らせた保存が無ければ true。
+        #expect(library.records.flush())
+        #expect(saves.count == 1)
+        #expect(library.records.flush())
         #expect(saves.count == 1)
         #expect(try library.context.fetch(FetchDescriptor<Bookmark>()).count == 20)
     }
@@ -495,6 +503,163 @@ struct RecordsTests {
         #expect(harness.library.layouts.bookLayoutSettings(forBookID: book.id)?.forcedDisplayMode == viewer.displayMode)
         await viewer.settle()
     }
+
+    // MARK: 段 4(メタデータ)
+
+    @Test("メタデータの行は、閉じて開き直しても全部の欄が残る(2 つ目からの値・直した欄・作成日・更新日も)")
+    func metadataRowsSurviveReopening() throws {
+        let store = try DisposableStore("records-metadata-reopen")
+        var written = BookMetadataRow(bookID: "/books/a")
+        written.values = BookMetadataValues(title: "題", authors: ["著者1", "著者2"], genre: "ジャンル", event: "催し",
+                                            source: "元", info: "情報", series: "シリーズ", volume: "3", volumeSort: 3.5,
+                                            moreValues: ["source": ["元2"]])
+        written.fieldsVersion = BookMetadataRow.currentFieldsVersion
+        written.apply(BookMetadataRowState(isLocked: false,
+                                           edits: Confirmation.series(name: "直したシリーズ", volume: "2", fields: ConfirmedFields([.title: ["直した題"]])),
+                                           ruleSet: "doujinshi"))
+        written.didImportSourceMetadata = true
+        written.createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+        written.updatedAt = Date(timeIntervalSince1970: 1_700_100_000)
+        do {
+            let (_, records) = try reopen(store)
+            records.insert(written, deferred: true)
+            #expect(records.flush())
+        }
+        let (_, records) = try reopen(store)
+        let found = try #require(records.rows(BookMetadataRow.self, bookID: "/books/a").first?.row)
+        #expect(found == written)
+        #expect(found.values.moreValues == ["source": ["元2"]])
+        #expect(!found.isParsedOnly)
+    }
+
+    @Test("メタデータの値の型が書かない旧列(bookmarkData・inode など)は、行を書き換えても残り、識別子は読みだけの欄で読める(保存データの JSON の書き出し)")
+    func legacyMetadataColumnsSurviveUpdates() throws {
+        let library = try InMemoryLibrary(label: "records-metadata-legacy")
+        defer { library.close() }
+        let model = BookMetadata(bookID: "/books/a", title: "古い")
+        model.bookmarkData = Data([1, 2, 3])
+        model.inodeNumber = 42
+        model.volumeDeviceNumber = 7
+        model.volumeUUID = "volume"
+        library.context.insert(model)
+        try library.context.save()
+        // ストアへ直に入れた行を読ませるため、新しい窓口で読む。
+        let records = Records(modelContext: library.context)
+        let entry = try #require(records.rows(BookMetadataRow.self, bookID: "/books/a").first)
+        #expect(entry.row.legacyFileNodeIdentifier == FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "volume"))
+        records.update(BookMetadataRow.self, id: entry.id) { $0.title = "新しい" }
+        #expect(model.title == "新しい")
+        #expect(model.bookmarkData == Data([1, 2, 3]))
+        #expect(model.inodeNumber == 42)
+        #expect(model.volumeDeviceNumber == 7)
+        #expect(model.volumeUUID == "volume")
+        #expect(records.row(BookMetadataRow.self, id: entry.id)?.legacyFileNodeIdentifier?.inodeNumber == 42)
+    }
+
+    @Test("付け替えの行き先にファイル名の読みだけの行しか無く、元に譲らない行があれば、行き先の行を消して付け替える(段 4。それ以外は動かさない)")
+    func rekeyReplacesRowsThatYield() throws {
+        let library = try InMemoryLibrary(label: "records-metadata-yield")
+        defer { library.close() }
+        let records = library.records
+        func row(_ bookID: String, title: String, locked: Bool) -> BookMetadataRow {
+            var row = BookMetadataRow(bookID: bookID)
+            row.title = title
+            row.isLocked = locked
+            return row
+        }
+        // 1. 元はロックした行、行き先は読みだけの行 → 行き先の行を消して付け替える。
+        records.insert(row("/books/a", title: "直した題", locked: true))
+        records.insert(row("/books/b", title: "読んだ題", locked: false))
+        // 2. 元も読みだけの行 → 動かさない(行き先の行が残る)。
+        records.insert(row("/books/c", title: "読んだ題 c", locked: false))
+        records.insert(row("/books/d", title: "読んだ題 d", locked: false))
+        // 3. 行き先がロックした行 → 動かさない。
+        records.insert(row("/books/e", title: "直した題 e", locked: true))
+        records.insert(row("/books/f", title: "直した題 f", locked: true))
+        let moved = records.rekeyBooks(["/books/a": "/books/b", "/books/c": "/books/d", "/books/e": "/books/f"],
+                                       in: [BookMetadataRow.self])
+        #expect(moved == ["/books/a": "/books/b"])
+        #expect(records.rows(BookMetadataRow.self, bookID: "/books/a").isEmpty)
+        #expect(records.rows(BookMetadataRow.self, bookID: "/books/b").map(\.row.title) == ["直した題"])
+        #expect(records.rows(BookMetadataRow.self, bookID: "/books/c").map(\.row.title) == ["読んだ題 c"])
+        #expect(records.rows(BookMetadataRow.self, bookID: "/books/d").map(\.row.title) == ["読んだ題 d"])
+        #expect(records.rows(BookMetadataRow.self, bookID: "/books/e").map(\.row.title) == ["直した題 e"])
+        #expect(records.rows(BookMetadataRow.self, bookID: "/books/f").map(\.row.title) == ["直した題 f"])
+        // 消した行はストアからも消えている(保存済み)。
+        #expect(try library.context.fetch(FetchDescriptor<BookMetadata>()).count == 5)
+    }
+
+    @Test("メタデータのストアの upsertAll は、500 件を 1 回の保存で書く")
+    func metadataUpsertAllSavesOnce() throws {
+        let library = try InMemoryLibrary(label: "records-metadata-batch")
+        defer { library.close() }
+        // 窓口が表を読み込むときの保存は数えない。
+        _ = library.records.all(BookMetadataRow.self)
+        let saves = NotificationLog(ModelContext.didSave, object: library.context)
+        let entries = (0..<500).map {
+            BookMetadataStore.BatchEntry(bookID: "/books/\($0)", values: BookMetadataValues(title: "\($0)"), anchors: nil,
+                                         fieldsVersion: BookMetadataRow.currentFieldsVersion, state: nil)
+        }
+        #expect(library.metadata.upsertAll(entries) == 500)
+        #expect(saves.count == 1)
+        #expect(try library.context.fetch(FetchDescriptor<BookMetadata>()).count == 500)
+        #expect(library.metadata.lastSaveErrorMessage == nil)
+    }
+
+    @Test("5 万行のメタデータ: 窓口の写しを最初に読む時間を、以前の init の読み(全件を取って本の鍵だけ読む)と並べる")
+    func firstLoadOfFiftyThousandMetadataRows() throws {
+        let store = try DisposableStore("records-metadata-50k")
+        do {
+            let container = try store.openCurrent()
+            for index in 0..<50_000 {
+                let model = BookMetadata(bookID: "/books/\(index)", title: "題 \(index)")
+                model.author = "著者 \(index % 300)"
+                model.series = "シリーズ \(index % 2000)"
+                model.seriesIndex = "\(index % 30)"
+                container.mainContext.insert(model)
+            }
+            try container.mainContext.save()
+        }
+        let clock = ContinuousClock()
+        // 以前の起動(段 4 の前)を同じ順でなぞる: init(全件を取り、本の鍵と更新日で選んだ辞書を作る)→ 刈り込み(選んだ行の 4 列を読む)。
+        let before: Duration
+        let beforePrune: Duration
+        let beforeRecords: Duration
+        do {
+            let container = try store.openCurrent()
+            var byBookID: [String: BookMetadata] = [:]
+            before = try clock.measure {
+                for model in try container.mainContext.fetch(FetchDescriptor<BookMetadata>()) {
+                    if let chosen = byBookID[model.bookID], chosen.updatedAt >= model.updatedAt { continue }
+                    byBookID[model.bookID] = model
+                }
+            }
+            beforePrune = clock.measure {
+                _ = byBookID.values.filter { !$0.isLocked && $0.editsData == nil && $0.ruleSet == nil && !$0.didImportSourceMetadata }
+            }
+            // その後のメタデータ生成の 1 回目の `allRecords()`(以前は選んだ行の欄をここで読んでいた。値の型を経るので列は少し多めに読む)。
+            beforeRecords = clock.measure {
+                _ = Dictionary(uniqueKeysWithValues: byBookID.map { ($0.key, BookMetadataRow(model: $0.value).record) })
+            }
+        }
+        // 段 4 の init: 窓口の写しを作って本の鍵を集める。
+        let container = try store.openCurrent()
+        let records = Records(modelContext: container.mainContext)
+        let after = clock.measure {
+            _ = BookMetadataStore(modelContext: container.mainContext, rows: records)
+        }
+        let metadata = BookMetadataStore(modelContext: container.mainContext, rows: records)
+        // 起動のすぐ後に同じ流れで呼ばれる刈り込み(以前はここで全行の欄を初めて読んでいた。段 4 からは写しを読むだけ)。
+        let prune = clock.measure { _ = metadata.pruneParsedOnlyRows(keeping: [], keepingFolders: []) }
+        let records50k = clock.measure { _ = metadata.allRecords() }
+        print("RecordsTests: 50k metadata rows — first allRecords(): before \(beforeRecords), stage 4 \(records50k); "
+              + "launch total: before \(before + beforePrune + beforeRecords), stage 4 \(after + prune + records50k)")
+        // 計測値は結果に残す(合否は CI の遅い VM でも越えない上限だけで見る。手元の比較は計画の「段 4 の中身」)。
+        print("RecordsTests: 50k metadata rows — before: init \(before) + prune \(beforePrune) = \(before + beforePrune); "
+              + "stage 4: init \(after) + prune \(prune) = \(after + prune)")
+        #expect(after < .seconds(15))
+    }
+
 }
 
 /// 届いた知らせを控える(メインで受ける。並んで走るほかのテストの知らせも届くので、受け手は自分の本の鍵で見る)。

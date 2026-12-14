@@ -90,7 +90,7 @@ final class InMemoryLibrary {
             modelContext: context, rows: records,
             coverSourceStore: CollectionCoverSourceStore(directory: coverSourcesDirectory)
         )
-        metadata = BookMetadataStore(modelContext: context)
+        metadata = BookMetadataStore(modelContext: context, rows: records)
         collectionCoversDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).\(UUID().uuidString)", isDirectory: true)
         collectionCovers = CollectionCoverStore(directory: collectionCoversDirectory)

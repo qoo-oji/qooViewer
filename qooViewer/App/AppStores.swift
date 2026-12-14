@@ -190,7 +190,7 @@ final class AppStores: ObservableObject {
         layoutStore = LayoutStore(
             modelContext: context, rows: records, coverSourceStore: CollectionCoverSourceStore(directory: dependencies.coverSourceDirectory)
         )
-        metadataStore = BookMetadataStore(modelContext: context)
+        metadataStore = BookMetadataStore(modelContext: context, rows: records)
         bookTitleResolver = BookTitleResolver(
             metadataStore: metadataStore, rulesStore: metadataRulesStore
         )

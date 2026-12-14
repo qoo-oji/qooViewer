@@ -10,7 +10,7 @@
 | レイアウト(ページ単位) | SwiftData `PageLayoutOverride` | 行の窓口 `Records`(値は `PageLayoutRow`。段 3)を `LayoutStore` が使う | 無制限 |
 | ページごとの画像の向き | SwiftData `PageRotationOverride`(2026-11-23、`StoreSchemaGuard` の世代 6) | 行の窓口 `Records`(値は `PageRotationRow`。段 3)を `LayoutStore` が使う | 無制限 |
 | (お気に入り) | **2026-10-24 に機能ごと削除** | ―― | 改善要望5で入り口を閉じたまま使わなくなったので、利用者の判断でモデル(`FavoriteBook` / `FavoriteFolder`)・ストア・ウインドウ・JSON の節をすべて消した。既存のストアからは SwiftData の軽量マイグレーションが表ごと落とす(`StoreSchemaGuard` の世代 5。削除したエンティティの名前は `retiredEntityNames` に並べ、「知らない表 = 新しいアプリのストア」の判定から外す)。設定の 4 つのキーは起動時に消し、保存データの JSON にも入れない(`AppPreferences.retiredFavoritesKeys` の 1 か所に書き、`SettingsBackup.excludedKeys` もそれを読む ―― 2 か所に書くと片方だけ直して控えから書き戻しうる) |
-| 書誌メタデータ | SwiftData `BookMetadata` | `BookMetadataStore` | 無制限 |
+| 書誌メタデータ | SwiftData `BookMetadata` | 行の窓口 `Records`(値は `BookMetadataRow`。2026-12-14 の段 4)を `BookMetadataStore` が使う | 無制限 |
 | コレクショングループ / コレクション / その中の本(2026-12-05 までの UI 名は「ライブラリ / コレクション」。型名はそのまま) | SwiftData `BookLibrary` / `BookCollection` / `CollectionItem` | `CollectionStore` | 無制限。コレクショングループは必ず1つ以上(既定のグループは名前を持たず表示言語で組み立てる。以前の既定名「ライブラリ」「Library」のままの行も既定として拾い直す)。`BookCollection.autoFolderSyncs`(自動登録フォルダと同期するか。2026-12-05、既定 false、`StoreSchemaGuard` の世代 7。開き直しても残ることは `StorePersistenceTests`)。→ [14](14-library-collections.md) |
 | コレクション表紙(表示用) | `~/Library/Application Support/<bundle id>/CollectionCovers/<itemID>.jpg` | `CollectionCoverStore` | **キャッシュではない**(消えると登録した本を全冊読み直す)。長辺768px。上限も自動削除も無し。行と一緒に消す。起動時に孤児を掃除 |
 | コレクション表紙(元画像) | `~/Library/Application Support/<bundle id>/CollectionCoverSources/<uuid>.jpg` | `CollectionCoverSourceStore` | 利用者が「ファイルを選ぶ…」で指定した画像の複製(長辺1536px)。**作り直せない**(元ファイルは捨てられているかもしれない)。`BookLayoutSettings.shelfCoverImageFileName` から参照し、起動時に孤児を掃除 |
@@ -45,9 +45,9 @@
 
 保存データの行を読み書きする共通の口(`Services/Persistence/`。計画は docs/plans/db-commonization-plan-2026-12-14.md)。
 段 1 で読書位置(`BookReadingState`)、段 2 でブックマーク(`Bookmark`)、段 3 でレイアウトの 3 つの表(`BookLayoutSettings`・
-`PageLayoutOverride`・`PageRotationOverride`)を移した。ほかの表は段 4 以降で移す。
+`PageLayoutOverride`・`PageRotationOverride`)、段 4 で書誌メタデータ(`BookMetadata`)を移した。ほかの表は段 5 以降で移す。
 
-- 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow` / `BookLayoutRow` / `PageLayoutRow` / `PageRotationRow`)と `Records` の口(`rows` / `all` / `row` / `insert` / `update` / `delete` /
+- 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow` / `BookLayoutRow` / `PageLayoutRow` / `PageRotationRow` / `BookMetadataRow`)と `Records` の口(`rows` / `all` / `row` / `insert` / `update` / `delete` /
   `eraseBooks` / `rekeyBooks` / `flush`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
 - アプリに 1 つ(`AppStores.records`。画面は `\.records`、テストは `InMemoryLibrary.records`)。中のコンテキストは上の共有の 1 つ。
 - 写し: 表ごとに最初に使うときに全行を 1 度だけ読み、以後の読みは写しから。`#Predicate` は使わない(規約 3)。
@@ -61,6 +61,9 @@
   更新日の新しい行を 1 つ、ページごとに 1 行(ページ単位のレイアウト・画像の向き)はページごとに 1 つ、何行も持つ表(ブックマーク)は
   その本の行を全部、どれも読み込み・作った順に返す。重なった行も含めて全部が要る所(消す・鍵を直す)は `all` を本で絞るか、
   `eraseBooks` を使う。
+- 付け替えの行き先で選ばれる行が譲ってよい行(`RecordRow.yieldsToRelocatedRow`。今はメタデータのファイル名の読みだけの行)で、元で選ばれる行が
+  譲らない行なら、行き先のその 1 行を消してから付け替える(段 4。以前のメタデータのストアが自分でしていた置き換えと同じ決まり)。`rekeyBooks` は実際に動かした組を返す。
+  `flush` は保存できたかを返す(遅らせた保存が無ければ true)。
 - レイアウト: `LayoutStore` は写しを持たず窓口を通し、操作の中の書き込みを `deferred` で積んで最後に `flush` で 1 回保存する
   (以前と同じく操作 1 回に 1 回)。保存の失敗は窓口が記録する(以前の `lastSaveErrorMessage` は読む所が無かったので外した)。
   ビューアは本の設定を持たず、読むたびに `LayoutStore` から引く(以前は生きたモデルを持っていたので書いた直後の値が見えていた。
@@ -70,6 +73,11 @@
   (鍵の付け替え漏れの直し・ビューアの番号の振り直し)も `.bookmarksDidChange` を出す。ビューアの振り直しの知らせには
   `BookmarkStore.renumberedOnlyUserInfoKey` を付け、ほかのビューアは読み飛ばす(番号は各ビューアが自分の並びと鍵から求めるので
   読み直す要が無く、並びの違う 2 つのビューアが知らせ合うと振り直しを書き合って止まらない)。
+- メタデータ: `BookMetadataStore` は全件の写しを持たず窓口を通す。書かなくなった旧列(ブックマーク・識別子)は値の型が書かないので残り、
+  識別子だけは読みだけの欄 `BookMetadataRow.legacyFileNodeIdentifier` で読む(保存データの JSON の書き出しが今も書いている ―― 計画の
+  「別の課題」)。同定の記録(`ItemRecords`)は窓口の外なので、記録だけが変わった書き込みはストアがコンテキストを直に保存する(段 6 まで)。
+  窓口の写しは全行の全部の列を値の型へ写すので、5 万行ではストアの init が約 0.8 秒長くなる(以前は起動の 2 秒後のメタデータ生成が
+  同じだけ読んでいた。起動の流れ全体の差は約 +0.2 秒。利用者の判断で受け入れ、読む時期の見直しは段 8 ―― 計画の「段 4 の中身」)。
 
 ## SwiftData の使い方 ―― 踏んだ落とし穴と規約
 

@@ -253,7 +253,8 @@ App/QooViewerApp.swift and injected via `.environmentObject`/`.modelContext` eve
 additional/separate `ModelContext` instances for these models — a prior split-context design caused
 silent update failures because SwiftData objects from one context don't affect another. **Saved-data rows go
 through the row window `Records`** (`Services/Persistence/`, 2026-12-14, docs/06「行の窓口」; so far reading states,
-bookmarks and the three layout tables — `ReadingStateRow`, `BookmarkRow`, `BookLayoutRow`, `PageLayoutRow`, `PageRotationRow`): features read and write value rows by `RecordID`, never fetch or edit a moved table's `@Model` outside the
+bookmarks, the three layout tables and metadata — `ReadingStateRow`, `BookmarkRow`, `BookLayoutRow`, `PageLayoutRow`, `PageRotationRow`,
+`BookMetadataRow`): features read and write value rows by `RecordID`, never fetch or edit a moved table's `@Model` outside the
 window (its snapshot would go stale); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). Do not add
 `@Attribute(.unique)` to these models — it previously caused data loss when inserting+saving in quick
 succession on the same context (see comments in PageLoader-adjacent model files, e.g.

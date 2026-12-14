@@ -6,8 +6,8 @@ import Testing
 
 /// メタデータのストアの重なった行の選び方(I10)と、開いたときの付け替えの更新日(I11)。
 ///
-/// 重なった行は今のアプリでは作られない(`@Attribute(.unique)` を外す前後の名残 ―― BookMetadataStore の `metadataByBookID()`)。
-/// ここではコンテキストへ直に入れて保存し、新しく作ったストアで読む(そういう保存データで起動したのと同じ)。入れる順を逆にした
+/// 重なった行は今のアプリでは作られない(`@Attribute(.unique)` を外す前後の名残。選ぶのは段 4 から行の窓口 `Records`)。
+/// ここではコンテキストへ直に入れて保存し、新しく作った窓口とストアで読む(そういう保存データで起動したのと同じ)。入れる順を逆にした
 /// 2 通りで、フェッチの順に頼らず更新日で選んでいることを確かめる(2026-12-14、計画 docs/plans/db-commonization-plan-2026-12-14.md の段 4前)。
 @MainActor
 struct BookMetadataStoreTests {
@@ -29,7 +29,7 @@ struct BookMetadataStoreTests {
         newer.updatedAt = Self.newerDate
         for row in newerFirst ? [newer, older] : [older, newer] { library.context.insert(row) }
         try library.context.save()
-        let store = BookMetadataStore(modelContext: library.context)
+        let store = BookMetadataStore(modelContext: library.context, rows: Records(modelContext: library.context))
 
         #expect(store.metadata(forBookID: bookID)?.title == "新しい題")
         #expect(store.allRecords()[bookID]?.values.title == "新しい題")
@@ -50,9 +50,9 @@ struct BookMetadataStoreTests {
         let old = temporary.file("before.cbz")
         try Data("a".utf8).write(to: old)
         _ = library.metadata.upsert(bookID: old.path, author: "A", title: "T", series: "", seriesIndex: "", anchors: .probe(old))
-        let row = try #require(library.metadata.metadata(forBookID: old.path))
-        row.updatedAt = Self.olderDate
-        try library.context.save()
+        // 行は値の型なので、更新日は窓口で古くする(段 4。以前はモデルを直に書き換えていた)。
+        let written = try #require(library.records.rows(BookMetadataRow.self, bookID: old.path).first)
+        library.records.update(BookMetadataRow.self, id: written.id) { $0.updatedAt = Self.olderDate }
 
         let new = temporary.file("after.cbz")
         try FileManager.default.moveItem(at: old, to: new)

@@ -31,6 +31,11 @@ protocol RecordRow: Equatable {
     /// 行が自分で書き換える(段 3)。
     mutating func relocatePageKeys(_ relocate: (String) -> String?)
 
+    /// 付け替えで移った先にあっても、移ってくる行に場所を譲ってよい行か(2026-12-14、段 4。メタデータのファイル名の読みだけの行 ――
+    /// 消してもまた同じ行ができる)。`rekeyBooks` は、移った先の行がすべて譲ってよい行で、元に譲らない行があれば、移った先の行を消してから
+    /// 動かす。既定は false(下の拡張)。
+    var yieldsToRelocatedRow: Bool { get }
+
     /// モデルの今の値から行を作る。
     init(model: Model)
     /// 新しいモデルを作る(挿入はしない)。欄の値は続けて `write(to:changedFrom: nil)` が書く。
@@ -38,6 +43,11 @@ protocol RecordRow: Equatable {
     /// `old` から変わった欄だけをモデルへ書く(`old` が nil なら全部)。同じ行を 2 つのウインドウが別々の欄で直しても、
     /// 互いの欄を古い値で書き戻さない(ViewerViewModel.persistState の「このウインドウで変えた欄だけ」と同じ)。
     func write(to model: Model, changedFrom old: Self?)
+}
+
+extension RecordRow {
+    /// 譲らない(読書位置・ブックマーク・レイアウト。移った先に行があれば、どの表も動かさない)。
+    var yieldsToRelocatedRow: Bool { false }
 }
 
 /// 本ごとに何行を持つ表か。1 行のはずの所(本ごと、またはページごと)で行が重なっていたら、`rows(bookID:)` は更新日の新しい行を

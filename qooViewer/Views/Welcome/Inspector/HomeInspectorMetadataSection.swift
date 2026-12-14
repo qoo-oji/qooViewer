@@ -120,7 +120,7 @@ struct HomeInspectorMetadataSection: View {
         let values: BookMetadataValues
         let isLocked: Bool
 
-        init?(_ row: BookMetadata?) {
+        init?(_ row: BookMetadataRow?) {
             guard let row else { return nil }
             values = row.values
             isLocked = row.isLocked

@@ -235,7 +235,7 @@ struct ExportedBookMetadataEntry: Codable {
     /// あるかで推す。
     var importedFieldsVersion: Int {
         if let fieldsVersion { return max(0, fieldsVersion) }
-        return hasQooMetaFields ? BookMetadata.currentFieldsVersion : 0
+        return hasQooMetaFields ? BookMetadataRow.currentFieldsVersion : 0
     }
 
     /// 行の値(空の欄は空)。
@@ -249,12 +249,14 @@ struct ExportedBookMetadataEntry: Codable {
 
 extension ExportedBookMetadataEntry {
     /// DB の行から書き出す形を作る。空の欄は書かない(ファイルを読みやすく、古い版と同じ形に保つ)。
-    init(_ metadata: BookMetadata) {
+    init(_ metadata: BookMetadataRow) {
         let values = metadata.values
         func nonEmpty(_ s: String) -> String? { s.isEmpty ? nil : s }
+        // 識別子は書かなくなった旧列から(行の値の型の `legacyFileNodeIdentifier`。段 4 では書き出しの中身を変えない ―― 計画の「別の課題」)。
+        let legacy = metadata.legacyFileNodeIdentifier
         self.init(
-            bookID: metadata.bookID, inodeNumber: metadata.inodeNumber,
-            volumeDeviceNumber: metadata.volumeDeviceNumber, volumeUUID: metadata.volumeUUID,
+            bookID: metadata.bookID, inodeNumber: legacy?.inodeNumber,
+            volumeDeviceNumber: legacy?.volumeDeviceNumber, volumeUUID: legacy?.volumeUUID,
             author: values.author, title: values.title, series: values.series, seriesIndex: values.volume,
             authors: values.authors.count > 1 ? values.authors : nil,
             genre: nonEmpty(values.genre), event: nonEmpty(values.event), source: nonEmpty(values.source),

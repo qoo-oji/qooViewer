@@ -65,9 +65,6 @@ final class BookMetadata {
     /// 「空の欄だけファイル名から埋める / ロックを外して解析し直す」を尋ねる(利用者の指示 2026-09-21)。
     var fieldsVersion: Int = 0
 
-    /// いまの欄の版。
-    static let currentFieldsVersion = 1
-
     /// 原作・情報の 2 つ目からの値(`BookMetadataExtraValues` の JSON。無ければ nil)。
     ///
     /// qooMeta 0.3.0(2026-09-27)で、シリーズと巻数のほかの欄が値をいくつも持てるようになった(`QooMetaKit.BookMetadata.moreValues`)。
@@ -134,47 +131,8 @@ final class BookMetadata {
         self.updatedAt = now
     }
 
-    /// 著者の並び(先頭が `author`、続きが `additionalAuthorsRaw`)。空の著者は含めない。
-    var authors: [String] {
-        get {
-            let rest = additionalAuthorsRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
-            return author.isEmpty ? rest : [author] + rest
-        }
-        set {
-            let cleaned = newValue.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            author = cleaned.first ?? ""
-            additionalAuthorsRaw = cleaned.dropFirst().joined(separator: "\n")
-        }
-    }
-
-    /// すべての欄を値の形で読む・書く(qooMeta との受け渡し、JSON、編集の画面)。書くときは空白を落とす。
-    var values: BookMetadataValues {
-        get {
-            let extras = extraValuesData.flatMap { try? JSONDecoder().decode(BookMetadataExtraValues.self, from: $0) }
-            return BookMetadataValues(title: title, authors: authors, genre: genre, event: event, source: source, info: info,
-                                      series: series, volume: seriesIndex, volumeSort: volumeSort,
-                                      moreValues: extras?.moreValues ?? [:])
-        }
-        set {
-            let v = newValue.trimmed
-            let extras = BookMetadataExtraValues(moreValues: v.moreValues)
-            extraValuesData = extras.isEmpty ? nil : try? JSONEncoder().encode(extras)
-            title = v.title
-            authors = v.authors
-            genre = v.genre
-            event = v.event
-            source = v.source
-            info = v.info
-            series = v.series
-            seriesIndex = v.volume
-            volumeSort = v.volumeSort
-        }
-    }
-
-    /// 並べ替えに使う巻の数(qooMeta の並べ替え用の数、無ければ表示用の巻を数として読んだもの)。
-    var sortableVolume: Double? { volumeSort ?? numericSeriesIndex }
-
-    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)と、値の型の読みだけの欄(`BookMetadataRow.legacyFileNodeIdentifier` ―― 保存データの
+    /// JSON の書き出し)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
     var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
@@ -182,58 +140,8 @@ final class BookMetadata {
         )
     }
 
-    /// すべての欄が空かどうか。「登録はされているが中身が何も無い」行を作らないための
-    /// 判定に使う(BookMetadataStore.upsertは、すべて空の内容で登録しようとした場合は
-    /// 行そのものを削除する)。
-    var isEmpty: Bool { values.isEmpty }
-
-    /// 表示用の巻数(`seriesIndex`)を数として読んだもの。数値として解釈できない場合はnil。
-    ///
-    /// **書き出しの数の欄には使わない**(`exportableVolumeSort` を使う)。並べ替え用の数(`volumeSort`)を持たない
-    /// 行 ―― 手で入れた巻・qooMeta へ置き換える前の行 ―― の代わりの数として `sortableVolume` から使う。
-    var numericSeriesIndex: Double? { Self.numericVolume(seriesIndex) }
-
-    /// 巻数の文字列を数として読む。数値として解釈できない場合はnil。
-    ///
-    /// NaN・無限大を弾いているのは、Double(_: String)が"nan"/"inf"という綴りを受け付けるため
-    /// (seriesIndexはユーザーが自由に入力できる欄なので、実際に書かれうる)。
-    static func numericVolume(_ text: String) -> Double? {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-        // 小数点はロケールに依らず"."のみを受け付ける(Calibre/EPUBの仕様に合わせるため、
-        // ユーザーのロケールで","が小数点になっている環境でも解釈を変えない)。
-        guard let value = Double(trimmed), value.isFinite else { return nil }
-        return value
-    }
-
-    /// EPUBのgroup-position / calibre:series_index、PDFのXMPのcalibreSI:series_indexへ書き出す巻数
-    /// (**シリーズの中の位置**)。並べ替え用の数(`volumeSort`)があればそれ、無ければ表示用の巻数を数として
-    /// 読んだもの(`sortableVolume`)。どちらも無ければnil(書き出し側はseries_indexを省略する)。
-    ///
-    /// バグ修正(2026-09-22): 以前は表示用の巻数だけを数として読んでいた(`exportableSeriesIndex`)。qooMeta が
-    /// 表示用に入れる「上」「総集編2」のような表記は数に読めないので、並べ替え用の数(1、4.5)があっても
-    /// group-position も series_index も書かれなかった。これらの欄は「シリーズの中の位置」なので、並べ替え用の
-    /// 数と意味が一致する。
-    ///
-    /// さらに前のバグ修正: 以前は書き出し側がseriesIndexを生のまま埋めていた。非数値を書くと次の2つの問題が起きていた。
-    /// - EPUB3のgroup-positionは数値でなければならず、非数値を書くとepubcheckが弾く
-    ///   (dc:languageを"und"で出していてKindle Previewerに弾かれたのと同じ種類の問題)。
-    /// - PDFのXMPのcalibreSI:series_indexはCalibreがfloatとして読むため、非数値を書くと
-    ///   往復できない(当時はPDFのKeywordsへ独自形式で書いており、事情は同じだった)。
-    var exportableVolumeSort: String? { sortableVolume.flatMap(Self.exportableVolumeText) }
-
-    /// 巻数の数を、書き出す文字列にする。書き出せない値ならnil。
-    ///
-    /// 整数で表せる値は整数の文字列にする(Calibreが書き出す"3.0"を"3"として読み込む
-    /// EpubStructureResolver.normalizedSeriesIndexと表記を合わせるため)。
-    static func exportableVolumeText(_ value: Double) -> String? {
-        guard value.isFinite else { return nil }
-        // Intへ変換して安全な範囲かどうか。1e15を超える巻数は現実に存在しないため、
-        // ここに来る時点で入力が壊れているとみなし、書き出さない側に倒す。
-        guard abs(value) < 1e15 else { return nil }
-        if value == value.rounded() { return String(Int(value)) }
-        return String(value)
-    }
+    // 計算した欄(著者の並び・値の形・巻数の数と書き出し)と静的な関数は、値の型 `BookMetadataRow` へ移した(2026-12-14、DB 操作の
+    // 共通部品化の段 4。機能は値の型と行の窓口 `Records` だけを使う)。
 }
 
 /// 書誌メタデータの全欄を値で持つもの(`BookMetadata` の行と、qooMeta の欄 `QooMetaKit.BookMetadata` の仲立ち)。

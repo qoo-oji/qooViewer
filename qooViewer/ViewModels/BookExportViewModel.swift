@@ -112,7 +112,7 @@ class BookExportViewModel: ObservableObject {
         /// この画面で編集された著者名。空文字/nilなら未編集扱い。
         let author: String?
         /// メタデータDBの登録内容(シリーズ名・巻数を読むために渡す)。未登録ならnil。
-        let metadata: BookMetadata?
+        let metadata: BookMetadataRow?
 
         /// 2 人目以降の著者(qooMeta の欄)。**この画面の著者欄が DB の先頭の著者のままのときだけ**続ける
         /// ―― 著者を書き換えたなら、それは別の人なので、DB の 2 人目以降を付けると混ざる。

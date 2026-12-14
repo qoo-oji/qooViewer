@@ -1228,24 +1228,6 @@ final class LayoutStore: ObservableObject {
         saveAndNotify(bookID: bookID)
     }
 
-    /// すべての本のレイアウトデータを削除する。環境設定「リセット」タブ(10.1節)から呼ばれる、
-    /// 緊急時向けの強力な操作。BookmarkStore.deleteAllBookmarks()と同じ考え方。
-    ///
-    /// 以前はここも他のメソッドと同じくtry?でエラーを黙って握りつぶしていた。「レイアウトを
-    /// 全て削除」した直後のはずなのに、他の(無関係な)ページの設定が消えたり戻ったりする
-    /// 不具合(ユーザー報告)の原因の1つとして、この一括削除自体が(何らかの理由で)実は
-    /// 失敗しており、ユーザーが「まっさらな状態から始めたはず」と思っている実は既存の行が
-    /// 残ったままだった、という可能性を切り分けるため、失敗時にログを残すようにする
-    /// (saveAndNotifyのコメント参照)。
-    func deleteAllLayoutData() {
-        // 失敗は窓口が記録する(2026-12-14 の段 3 から。以前は delete(model:) でまとめて消させ、失敗をここで記録した)。
-        let ids = rows.all(PageLayoutRow.self).map(\.id) + rows.all(PageRotationRow.self).map(\.id)
-            + rows.all(BookLayoutRow.self).map(\.id)
-        rows.delete(ids)
-        layoutBookIDs = []
-        NotificationCenter.default.post(name: .layoutDataDidChange, object: self, userInfo: nil)
-    }
-
     // MARK: - 内部処理
 
     /// 操作の終わりに 1 回だけ保存し、知らせる。保存は窓口(`rows.flush()` ―― 操作の中の書き込みは `deferred` で積んである)、

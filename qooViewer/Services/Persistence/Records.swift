@@ -5,7 +5,7 @@ import SwiftData
 /// 保存データの行(SwiftData)の窓口(2026-12-14、DB 操作の共通部品化の段 1。計画は docs/plans/db-commonization-plan-2026-12-14.md、
 /// 形の考え方は docs/plans/db-commonization-proposal-2026-12-13.md §6)。
 ///
-/// 機能は値の型(`RecordRow` の準拠。段 1 は `ReadingStateRow`、段 2 は `BookmarkRow`)とこのクラスだけを使い、`ModelContext`・`FetchDescriptor`・`@Model`
+/// 機能は値の型(`RecordRow` の準拠。段 1 は `ReadingStateRow`、段 2 は `BookmarkRow`、段 3 はレイアウトの 3 つ、段 4 は `BookMetadataRow`)とこのクラスだけを使い、`ModelContext`・`FetchDescriptor`・`@Model`
 /// の行を持たない。アプリに 1 つ(`AppStores` が作って渡す。テストは `InMemoryLibrary` の容れ物に 1 つ)で、ウインドウ・タブはこれを共有する。
 ///
 /// - **写し**: 表ごとに、最初に使われたときに全行を 1 度だけ読み、以後の読みは写しから返す。書くと写しとモデルを一緒に直す。
@@ -115,27 +115,56 @@ final class Records {
     /// 移った先に `kinds` のどれかの表で行があれば、どの表も動かさない ―― 一緒に動く表のまとまりで決める。段 3 で表ごとから替えた。
     /// 以前の LayoutStore.applyBookRelocation の 3 つの表の和と同じ)、ページの鍵はフォルダの本なら書き換え(`PageKeyRelocation`)、
     /// 更新日は進めない(I11。付け替えは利用者の編集ではない)。
-    func rekeyBooks(_ moves: [String: String], in kinds: [any RecordRow.Type]) {
-        guard !moves.isEmpty else { return }
+    ///
+    /// ただし移った先の行がすべて譲ってよい行(`yieldsToRelocatedRow`)で、元に譲らない行があり、移った先がこの付け替えで出ていかないなら、
+    /// 移った先の行を消してから組を決める(段 4。以前の BookMetadataStore の reconcileBookIDIfMoved・applyBookRelocation が自分で
+    /// していたこと ―― 解析した本はすべて行を持つので、新しい名前の読みだけの行が先にできていると、直した値とロックが古い名前に残った)。
+    /// - Returns: 実際に動かした組(古い → 新しい)。付け替えの知らせ・数を決める所が使う。
+    @discardableResult
+    func rekeyBooks(_ moves: [String: String], in kinds: [any RecordRow.Type]) -> [String: String] {
+        guard !moves.isEmpty else { return [:] }
         var present: Set<String> = []
         for kind in kinds {
             present.formUnion(bookIDs(in: kind))
         }
+        var yielded: [RecordID] = []
+        for (old, new) in moves where moves[new] == nil && present.contains(new) {
+            var destination: [RecordID] = []
+            var destinationYields = true
+            var sourceHoldsLastingRow = false
+            for kind in kinds {
+                let found = yieldingRows(at: new, in: kind)
+                destination += found.ids
+                destinationYields = destinationYields && found.allYield
+                sourceHoldsLastingRow = sourceHoldsLastingRow || holdsLastingRow(at: old, in: kind)
+            }
+            guard destinationYields, sourceHoldsLastingRow, !destination.isEmpty else { continue }
+            yielded += destination
+            present.remove(new)
+        }
+        for table in tables.values {
+            for id in yielded {
+                if let model = table.remove(id: id) { modelContext.delete(model) }
+            }
+        }
         let actual = BookRelocationPlan(bookIDs: moves, locators: [:], directoryBookIDs: []).moves(present: present)
-        guard !actual.isEmpty else { return }
-        var changed = false
-        for kind in kinds {
+        var changed = !yielded.isEmpty
+        for kind in kinds where !actual.isEmpty {
             changed = rekey(actual, in: kind) || changed
         }
         if changed { save(deferred: false) }
+        return actual
     }
 
     /// 遅らせている保存を今すぐ行う(本を閉じるとき・テスト)。
-    func flush() {
-        guard let pending = deferredSave else { return }
+    /// - Returns: 保存できたか。遅らせている保存が無ければ true(書いた分はもう保存を試みた後 ―― 以前のストアの `lastSaveErrorMessage` を
+    ///   見ていた下書きの移行が、失敗したらファイルを消さないために使う。段 4)。
+    @discardableResult
+    func flush() -> Bool {
+        guard let pending = deferredSave else { return true }
         pending.cancel()
         deferredSave = nil
-        saveNow()
+        return saveNow()
     }
 
     // MARK: 中
@@ -163,6 +192,18 @@ final class Records {
 
     private func bookIDs<R: RecordRow>(in type: R.Type) -> Set<String> {
         Set(table(type).idsByBook.keys)
+    }
+
+    /// その本のこの表の行(重なった行も)と、それがすべて譲ってよい行か。
+    private func yieldingRows<R: RecordRow>(at bookID: String, in type: R.Type) -> (ids: [RecordID], allYield: Bool) {
+        let table = table(type)
+        let ids = table.idsByBook[bookID] ?? []
+        return (ids, ids.allSatisfy { table.row($0, as: type)?.yieldsToRelocatedRow ?? true })
+    }
+
+    /// その本のこの表に、譲らない行があるか(選び方 `rows(bookID:)` で見える行で)。
+    private func holdsLastingRow<R: RecordRow>(at bookID: String, in type: R.Type) -> Bool {
+        rows(type, bookID: bookID).contains { !$0.row.yieldsToRelocatedRow }
     }
 
     /// 決まった組(`rekeyBooks` が付け替えの後の姿で決めたもの)で、この表の行を付け替える。
@@ -198,12 +239,15 @@ final class Records {
         }
     }
 
-    private func saveNow() {
+    @discardableResult
+    private func saveNow() -> Bool {
         do {
             try modelContext.save()
+            return true
         } catch {
             // 以前は読書位置の保存の失敗を `try?` で黙っていた(I1)。見え方は変えず、ここで 1 か所に記録する。
             Self.logger.error("save failed: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 }
