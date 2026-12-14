@@ -972,6 +972,25 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
    `isBookLevelSettingEmpty`・`coverCropAnchor`・`hasCoverOverride`・`hasShelfCoverOverride`・`holdsNonExportedData`・`PageLayoutOverride.state`)は、
    `BookLayoutRow`・`PageLayoutRow` に本体を変えずに移っていることを 1 つずつ突き合わせた。読書位置・ブックマークの `relocatePageKeys` は以前の
    `pageKeyColumns` の 1 列の書き換え(nil の鍵は触らない・relocate が nil なら残す)と同じ。`RecordRow` は宣言 2 つの差し替えと列挙の追加だけ。
+- push する分(394349e0 の後の 8c181c67・87556626・5a0e080a、HEAD 5a0e080a)の点検(自分で): 8c181c67 は文書だけ(計画書と自動リネームの記録)。
+  87556626(3a)は保存しておいた 3a だけの差分をそのまま当てたもので、単独で RecordsTests・BookmarkKeyResolutionTests が通ることを確かめてから
+  コミットした。5a0e080a(3b)は、上の 1〜8 で点検した作業ツリーを控えから戻したもの(控えとの差 0 を `git diff` で確かめた)。全体のテスト・
+  `check-all.sh`・Release のビルドはこの 2 つを合わせた木で通っている。
+- 段 3 の CI 49249256039(5a0e080a): Debug・Release(Xcode 26.6。列挙 `RowsPerBook` の総称も通った)は成功、macOS 27 は台帳の手順だけ失敗。
+  その材料(Xcode 27.1)から表を直した(手元、未コミット。すべて自分で判定):
+  - ファイルの表: 足した 3 つの行の型(`BookLayoutRow`・`PageLayoutRow`・`PageRotationRow`)を、ほかの窓口のファイルと同じ `B-records` に。
+  - 宣言の表(54 足す・30 消す): モデルから移った欄・同じ名前で型だけ変わった宣言は前の行の判定を引き継ぎ、新しい宣言は名前と型の規則か個別に
+    (ページの鍵を書き換える閉包 → ページの鍵、`onePerPage`・`stateRaw` → パスでない、`bookIDs(in:)` の戻り値・本の鍵の引数 → パス、
+    `replaceShelfCoverImage` の `with:` → パスの部分)。
+  - 関数の表(70 足す・51 消す): 移っただけで本体の同じもの(行の型の計算された欄、カバーの書き込み、`prepareBook` など)は前の判定のまま。
+    本体の変わったものは読み直した: 写しの辞書を引かなくなり窓口へ渡すだけになったもの(`bookLayoutSettings(forBookID:)`・`pageOverrides`・
+    `existingOrNewSettings(for:)`)は「組み立てる・表示する・渡すだけ」、辞書から `pageKey ==` の比べに替わったもの(`setPageLayoutState`・
+    `setPageRotation`)は「比べる」、本の鍵の集合を作るもの(`rekeyBooks`・`bookIDs(in:)`・`knownBookIDs`・`allBookLayoutSettings`)と
+    ページの鍵の辞書を作るもの(`pageEntriesByKey`・`writePageStates`)は「鍵にする」、`BookLayoutRow.rewritePageOrder` は「比べる,鍵にする」、
+    行の型の `init`・`makeModel`・`relocatePageKeys` は「組み立てる・表示する・渡すだけ」、`write(to:changedFrom:)` は既存の行の型と同じ「比べる」。
+  - 同定の処置の表(1)と記録の書き手の表(3): `resolveCoverOverride(settings:)`・`applyExternalCover`・`existingOrNewSettings` の 2 つは
+    引数・戻り値の型が行の型・`RecordID` に変わっただけで、する事は同じ。鍵だけ新しくして処置・札・操作・時期はそのまま。
+  7 つの表の差 0、`check-all.sh` 通過。
 
 ## 引き継ぎ(2026-12-14、セッションの切り替え)
 
@@ -985,7 +1004,8 @@ A2 で洗い出しきれる大きさ(PLN-8)になる。
 **次の手**
 - 段 3 は合意済み(利用者「進めて」、2026-12-14)。3a と 3b を実装し、手元の確かめ(全テスト・`check-all.sh`・Release)が通った
   (「## 自分での点検」の段 3 の実装)。コミットは利用者の「よい」で 3a(87556626)とその次の 3b の 2 つ。次は push 前の点検(自分で。HEAD の
-  ハッシュを書く)→ push(伺う)→ CI → 台帳の表を CI の材料から直す。
+  ハッシュを書く)→ push(伺う)→ CI → 台帳の表を CI の材料から直す。push(5a0e080a)と CI 49249256039 まで済み、台帳の表は
+  手元で直した(「## 自分での点検」の段 3 の CI)。次は台帳の表と計画書のコミット(伺う)→ push(伺う)→ CI が 3 つとも通れば段 3 の終わり。
 
 **作業の決まり(このブランチで踏んだもの)**
 - 関門: コードの書き換えは「## 合意する段」の範囲の中だけ。`git add` と `git commit` は別の Bash で、未ステージのコードの変更があると

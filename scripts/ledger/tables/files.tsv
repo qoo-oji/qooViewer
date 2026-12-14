@@ -710,3 +710,6 @@ qooViewer/Services/Persistence/RecordRow.swift	B-records	qooViewer/Services/Pers
 qooViewer/Services/Persistence/Records+Environment.swift	B-records	qooViewer/Services/Persistence/Records+Environment.swift
 qooViewer/Services/Persistence/Records.swift	B-records	qooViewer/Services/Persistence/Records.swift
 qooViewer/Services/Persistence/BookmarkRow.swift	B-records	qooViewer/Services/Persistence/BookmarkRow.swift
+qooViewer/Services/Persistence/BookLayoutRow.swift	B-records	qooViewer/Services/Persistence/BookLayoutRow.swift
+qooViewer/Services/Persistence/PageLayoutRow.swift	B-records	qooViewer/Services/Persistence/PageLayoutRow.swift
+qooViewer/Services/Persistence/PageRotationRow.swift	B-records	qooViewer/Services/Persistence/PageRotationRow.swift
