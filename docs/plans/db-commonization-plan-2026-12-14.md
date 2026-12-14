@@ -1338,6 +1338,28 @@ JSON の直した欄)がそれぞれ全行をもう一度読むので、全部�
 | 同じ鍵の `insert` が来る(呼ぶ側の確かめ漏れ) | 行は増えず、既存の行が新しい値になる | テスト(RecordsTests) |
 | 表が読めなかった回 | 新しい行を足さない(I17) | 合意を受ける |
 
+### 実装の記録(段 R、2026-12-15)
+
+- 数(`git diff --numstat`、段 4 のコミット 25dd76b9 → 段 R の作業ツリー): 全体 +356 / −368(19 ファイル)。アプリ +171 / −144、テスト +168 / −208、
+  docs/06・CLAUDE.md が残り。型 0。状態: `Records.deferredSave` −1、`Table.isLoaded` +1、`ViewerViewModel.saveDebounceTask` +1(main にあったもの)。
+  公開の口: 0(`allPageEntries` は private で −1、`RecordRow.holdsManyRowsPerBook` は窓口の中で使う拡張 +1。`RecordRow.updatedAt` の約束 −1)。
+  決まり: docs/06 の「重なっていれば更新日の新しい行」−1、「同じ鍵の行は `insert` が 1 つに保つ」+1、「`deferred` の後は呼ぶ側が `flush`」+1(CLAUDE.md にも 1 文)。
+- 確かめた: 段 R のテスト 6 スイート 112 件、全テスト 2468 件(222 スイート)が通った。Release(警告をエラー)のビルドと `check-all.sh` も通った。
+- 表が読めなかった回のテスト(B の 1 回): 容れ物の型の一覧に無いモデルを取得させたところ、例外にならず 0 件で返った(落ちもしない)。この方法では
+  失敗を起こせないので、テストにしていない。コードを読んで確かめた: `Records.table` は取得が例外のときだけ `isLoaded` を立てずに返し、`insert` は
+  `isLoaded` が無ければ行を足さない(Records.swift の `table`・`insert`)。
+- 計画の字面と違えた所(どれも main に寄せる側):
+  - G6: 控えは「渡された値」ではなく、窓口に今ある行は今の値、無いものは渡された値。main の `deleteRecording` は生きたモデルから控えを取っていた
+    ので、別のウインドウで名前が変わっていれば変わった後の値を控えていた(main の BookmarkStore.swift:700-713)。渡したものを全部控えるのは計画どおり。
+  - G4: `flush()` は譲る前ではなく、譲った後(main と同じ所 ―― main の LibraryImportExportService.swift:882-886 は `yieldPeriodically` が true を
+    返した後に保存していた)。
+  - `flush()` は保存するものが無ければ保存しない(`hasChanges` を見る)。窓口の予約が無くなったので、以前の「予約が無ければ保存しない」の代わり。
+- A1 の書き漏れ: 「同じ操作の中で `flush()` に達しない `deferred`」には、ビューアの init の読書位置の行の作成・差し替えの片付け
+  (ViewerViewModel.swift の `records.insert(state, deferred: true)` など 4 か所)もある。main もそこでは保存せず(コンテキストの自動保存・次の保存に任せる)、
+  段 R でも同じ。コメントをそのとおりに替えた。
+- 範囲の外で残したもの: ContentView.swift の読書位置の引き方のコメント(「重なっていれば更新日の新しい行 ―― I10」)。合意した範囲に ContentView.swift が
+  無く(関門が止めた)、コメントだけの違いなので、範囲に入る次の段(5a)で外す。
+
 ## 数(前 → 後)
 
 段 L: Swift の行・型・状態・公開の口 0 → 0。スクリプト Python 約 1,100 行 → 約 1,150 行(C1 約 30、C3 約 20)。表 7 → 7(行の書き換えだけ)。

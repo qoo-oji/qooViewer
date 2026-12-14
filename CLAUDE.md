@@ -255,7 +255,8 @@ silent update failures because SwiftData objects from one context don't affect a
 through the row window `Records`** (`Services/Persistence/`, 2026-12-14, docs/06「行の窓口」; so far reading states,
 bookmarks, the three layout tables and metadata — `ReadingStateRow`, `BookmarkRow`, `BookLayoutRow`, `PageLayoutRow`, `PageRotationRow`,
 `BookMetadataRow`): features read and write value rows by `RecordID`, never fetch or edit a moved table's `@Model` outside the
-window (its snapshot would go stale); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). Do not add
+window (its snapshot would go stale); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). A `deferred:`
+write is not saved until the caller calls `flush()` (the window schedules no save; the viewer keeps its own 0.4 s one). Do not add
 `@Attribute(.unique)` to these models — it previously caused data loss when inserting+saving in quick
 succession on the same context (see comments in PageLoader-adjacent model files, e.g.
 Models/PageLayoutOverride.swift / Models/BookLayoutSettings.swift, before touching uniqueness constraints).

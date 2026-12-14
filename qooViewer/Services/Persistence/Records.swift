@@ -10,20 +10,20 @@ import SwiftData
 ///
 /// - **写し**: 表ごとに、最初に使われたときに全行を 1 度だけ読み、以後の読みは写しから返す。書くと写しとモデルを一緒に直す。
 ///   写しを持つのはここだけなので、窓口へ移した表のモデルに窓口の外から触らない(台帳で確かめる ―― docs/16)。
-/// - **選び方**: 本ごと・ページごとに 1 行のはずの表(`rowsPerBook`)で行が重なっていたら、更新日の新しい行を採る(I10。2026-12-14 の依頼者の決定)。重なった行は消さない。
+/// - **1 つの鍵に 1 行**: 本ごと・ページごとに 1 行の表(`rowsPerBook`)は、`insert` が同じ鍵の行を書き換えて 1 行に保つ(2026-12-15、段 R)。
+///   表が読めなかった回は行を足さない(I17 ―― 足すと、読めるようになった後に同じ鍵の行が重なる)。
 /// - **消えた行**: id で引いて無ければ何もしない。以前は読書位置を握っているビューアへ「消した」の知らせを送り、受けた側が書くのを
 ///   やめていた(docs/06 の規約 9)。id は行ごとに振るので、同じ本の行を作り直しても古い id は新しい行を指さない。
-/// - **保存**: 書くたびに保存する。`deferred` はページ送りのように素早く続く書き込みで、0.4 秒まとめて保存する(以前のビューアの
-///   デバウンスと同じ)。段 1〜7 は中のコンテキストがメインの共有のもの(docs/06 の規約 1)なので、保存はほかのストアの保存していない
-///   変更も一緒に書く(I14。段 8 で取引に分ける)。
+/// - **保存**: 書くたびに保存する。`deferred` は保存しない(この後に呼ぶ側が `flush()` するか、以前と同じく次の保存に任せる ――
+///   ビューアの読書位置は自分の 0.4 秒の予約で `flush()` する)。段 1〜7 は中のコンテキストがメインの共有のもの(docs/06 の規約 1)
+///   なので、保存はほかのストアの保存していない変更も一緒に書く(I14。段 8 で取引に分ける)。
 @MainActor
 final class Records {
     private let modelContext: ModelContext
-    /// 遅らせた保存が容れ物の解放の後に走らないよう、容れ物を窓口と同じだけ生かしておく(テストの後始末で
+    /// ビューアの遅らせた保存(`flush()`)が容れ物の解放の後に走らないよう、容れ物を窓口と同じだけ生かしておく(テストの後始末で
     /// 「ModelContext.save() called after its ModelContainer has been deallocated」で落ちたことがある ―― ViewerViewModel.releaseResources)。
     private let container: ModelContainer
     private var tables: [ObjectIdentifier: Table] = [:]
-    private var deferredSave: Task<Void, Never>?
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "qooViewer", category: "Records")
 
     init(modelContext: ModelContext) {
@@ -33,26 +33,15 @@ final class Records {
 
     // MARK: 読む(写しから)
 
-    /// その本の行。本ごとに 1 行の表は 0〜1 行、ページごとに 1 行の表はページごとに 1 行(どちらも重なっていれば更新日の新しい行)。
-    /// 本ごとに何行も持つ表(ブックマーク)は、その本の行を全部。順はどれも読み込み・作った順。
+    /// その本の行を全部(本ごとに 1 行の表は 0〜1 行、ページごとに 1 行の表はページごとに 1 行)。順は読み込み・作った順。
     func rows<R: RecordRow>(_ type: R.Type, bookID: String) -> [(id: RecordID, row: R)] {
         let table = table(type)
         guard let ids = table.idsByBook[bookID], !ids.isEmpty else { return [] }
-        let chosen: [RecordID]
-        switch R.rowsPerBook {
-        case .many:
-            chosen = ids
-        case .one:
-            chosen = table.newest(of: ids).map { [$0] } ?? []
-        case .onePerPage(let pageKey):
-            let byPage = Dictionary(grouping: ids) { id in table.row(id, as: type)?[keyPath: pageKey] ?? "" }
-            chosen = byPage.values.compactMap { table.newest(of: $0) }
-        }
-        return chosen.sorted { (table.order[$0] ?? 0) < (table.order[$1] ?? 0) }
+        return ids.sorted { (table.order[$0] ?? 0) < (table.order[$1] ?? 0) }
             .compactMap { id in table.row(id, as: type).map { (id, $0) } }
     }
 
-    /// 全部の行(重なった行も)。順は読み込んだ順に、後から作った行が続く。
+    /// 全部の行。順は読み込んだ順に、後から作った行が続く。
     func all<R: RecordRow>(_ type: R.Type) -> [(id: RecordID, row: R)] {
         let table = table(type)
         return table.order.sorted { $0.value < $1.value }.compactMap { id, _ in table.row(id, as: type).map { (id, $0) } }
@@ -65,9 +54,16 @@ final class Records {
 
     // MARK: 書く
 
+    /// 行を足す。本ごと・ページごとに 1 行の表(`rowsPerBook`)で同じ鍵の行が在れば、足さずにその行を `row` の値に書き換え、その id を返す。
+    /// 表が読めなかった回は何も足さず、写しに無い id を返す(続く `update` はその id を引けないので何もしない ―― I17)。
     @discardableResult
     func insert<R: RecordRow>(_ row: R, deferred: Bool = false) -> RecordID {
         let table = table(R.self)
+        guard table.isLoaded else { return RecordID(value: UUID()) }
+        if let id = existingID(sameKeyAs: row, in: table) {
+            update(R.self, id: id, deferred: deferred) { $0 = row }
+            return id
+        }
         let model = row.makeModel()
         row.write(to: model, changedFrom: nil)
         modelContext.insert(model)
@@ -114,7 +110,11 @@ final class Records {
     /// 本の鍵を `moves`(古い → 新しい)のとおり付け替える。動かす組は付け替えの後の姿で決め(`BookRelocationPlan.moves`。
     /// 移った先に `kinds` のどれかの表で行があれば、どの表も動かさない ―― 一緒に動く表のまとまりで決める。段 3 で表ごとから替えた。
     /// 以前の LayoutStore.applyBookRelocation の 3 つの表の和と同じ)、ページの鍵はフォルダの本なら書き換え(`PageKeyRelocation`)、
-    /// 更新日は進めない(I11。付け替えは利用者の編集ではない)。
+    /// 更新日は進めない(以前のアプリの中の移動と同じ。開いたときの付け替えで更新日を今にするのはストアの側 ―― 以前と同じ所)。
+    ///
+    /// いくつもの元が同じ行き先へ向かうとき、本ごとに 1 行の表を含むまとまりは最初の 1 つだけを動かし、`kinds` がすべて本ごとに
+    /// 何行も持つ表(`.many`、ブックマーク)なら全部を動かす(以前の BookmarkStore.reconcileBookIDIfMoved が全部の候補を今のパスへ
+    /// 集めていたのと同じ。アプリの中の移動の組は 1 対 1 なので、そこでは違いが出ない)。
     ///
     /// ただし移った先の行がすべて譲ってよい行(`yieldsToRelocatedRow`)で、元に譲らない行があり、移った先がこの付け替えで出ていかないなら、
     /// 移った先の行を消してから組を決める(段 4。以前の BookMetadataStore の reconcileBookIDIfMoved・applyBookRelocation が自分で
@@ -147,7 +147,10 @@ final class Records {
                 if let model = table.remove(id: id) { modelContext.delete(model) }
             }
         }
-        let actual = BookRelocationPlan(bookIDs: moves, locators: [:], directoryBookIDs: []).moves(present: present)
+        let mergesSources = kinds.allSatisfy { $0.holdsManyRowsPerBook }
+        let actual = mergesSources
+            ? Self.mergingMoves(moves, present: present)
+            : BookRelocationPlan(bookIDs: moves, locators: [:], directoryBookIDs: []).moves(present: present)
         var changed = !yielded.isEmpty
         for kind in kinds where !actual.isEmpty {
             changed = rekey(actual, in: kind) || changed
@@ -156,14 +159,11 @@ final class Records {
         return actual
     }
 
-    /// 遅らせている保存を今すぐ行う(本を閉じるとき・テスト)。
-    /// - Returns: 保存できたか。遅らせている保存が無ければ true(書いた分はもう保存を試みた後 ―― 以前のストアの `lastSaveErrorMessage` を
-    ///   見ていた下書きの移行が、失敗したらファイルを消さないために使う。段 4)。
+    /// `deferred` で書いた分を今保存する(続けて書いた後・ビューアの予約の時間が来たとき・テスト)。
+    /// - Returns: 保存できたか(以前のストアの `lastSaveErrorMessage` を見ていた下書きの移行が、失敗したらファイルを消さないために使う。段 4)。
     @discardableResult
     func flush() -> Bool {
-        guard let pending = deferredSave else { return true }
-        pending.cancel()
-        deferredSave = nil
+        guard modelContext.hasChanges else { return true }
         return saveNow()
     }
 
@@ -171,7 +171,7 @@ final class Records {
 
     private func table<R: RecordRow>(_ type: R.Type) -> Table {
         if let table = tables[ObjectIdentifier(type)] { return table }
-        let table = Table()
+        let table = Table(isLoaded: false)
         do {
             for model in try modelContext.fetch(FetchDescriptor<R.Model>()) {
                 table.add(model: model, row: R(model: model))
@@ -181,8 +181,37 @@ final class Records {
             Self.logger.fault("fetch failed for \(String(describing: R.self), privacy: .public): \(error.localizedDescription, privacy: .public)")
             return table
         }
+        table.isLoaded = true
         tables[ObjectIdentifier(type)] = table
         return table
+    }
+
+    /// 本ごと・ページごとに 1 行の表で、`row` と同じ鍵の行の id。
+    private func existingID<R: RecordRow>(sameKeyAs row: R, in table: Table) -> RecordID? {
+        let ids = table.idsByBook[row.bookID] ?? []
+        switch R.rowsPerBook {
+        case .many:
+            return nil
+        case .one:
+            return ids.first
+        case .onePerPage(let pageKey):
+            return ids.first { table.row($0, as: R.self)?[keyPath: pageKey] == row[keyPath: pageKey] }
+        }
+    }
+
+    /// `.many` の表だけのまとまりで動かす組: 元に行があり、行き先に行が無いか行き先の行もこの付け替えで出ていくなら、同じ行き先へ
+    /// 向かう元をすべて動かす。出ていくはずの行き先が止められたら、そこへ向かう組も止める(`BookRelocationPlan.moves` と同じ繰り返し)。
+    private static func mergingMoves(_ moves: [String: String], present: Set<String>) -> [String: String] {
+        var actual = moves.filter { present.contains($0.key) && $0.key != $0.value }
+        var changed = true
+        while changed {
+            changed = false
+            for (old, new) in actual where present.contains(new) && actual[new] == nil {
+                actual[old] = nil
+                changed = true
+            }
+        }
+        return actual
     }
 
     private func idsOfBooks<R: RecordRow>(_ bookIDs: Set<String>, in type: R.Type) -> [RecordID] {
@@ -194,14 +223,14 @@ final class Records {
         Set(table(type).idsByBook.keys)
     }
 
-    /// その本のこの表の行(重なった行も)と、それがすべて譲ってよい行か。
+    /// その本のこの表の行と、それがすべて譲ってよい行か。
     private func yieldingRows<R: RecordRow>(at bookID: String, in type: R.Type) -> (ids: [RecordID], allYield: Bool) {
         let table = table(type)
         let ids = table.idsByBook[bookID] ?? []
         return (ids, ids.allSatisfy { table.row($0, as: type)?.yieldsToRelocatedRow ?? true })
     }
 
-    /// その本のこの表に、譲らない行があるか(選び方 `rows(bookID:)` で見える行で)。
+    /// その本のこの表に、譲らない行があるか。
     private func holdsLastingRow<R: RecordRow>(at bookID: String, in type: R.Type) -> Bool {
         rows(type, bookID: bookID).contains { !$0.row.yieldsToRelocatedRow }
     }
@@ -222,21 +251,10 @@ final class Records {
         return changed
     }
 
+    /// `deferred` なら保存しない(呼ぶ側が後で `flush()` する)。今の保存は、それまでに `deferred` で書いた分も一緒に書く(共有のコンテキスト全体の保存)。
     private func save(deferred: Bool) {
-        if deferred {
-            deferredSave?.cancel()
-            deferredSave = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                guard !Task.isCancelled, let self else { return }
-                self.deferredSave = nil
-                self.saveNow()
-            }
-        } else {
-            // 今の保存は遅らせていた分も一緒に書く(共有のコンテキスト全体の保存)。
-            deferredSave?.cancel()
-            deferredSave = nil
-            saveNow()
-        }
+        guard !deferred else { return }
+        saveNow()
     }
 
     @discardableResult
@@ -263,21 +281,18 @@ private final class Table {
     var rows: [RecordID: any RecordRow] = [:]
     var models: [RecordID: any PersistentModel] = [:]
     var idsByBook: [String: [RecordID]] = [:]
-    /// 読み込み・作った順の番号(`all` の順と、更新日が同じ行の選び方 ―― 先に読んだ行)。
+    /// 読み込み・作った順の番号(`rows`・`all` の順)。
     var order: [RecordID: Int] = [:]
+    /// 表を読めたか。読めなかった表は写しにせず(次に使うときに読み直す)、`insert` は行を足さない(I17)。
+    var isLoaded: Bool
     private var nextOrder = 0
+
+    init(isLoaded: Bool) {
+        self.isLoaded = isLoaded
+    }
 
     func row<R: RecordRow>(_ id: RecordID, as type: R.Type) -> R? {
         rows[id] as? R
-    }
-
-    /// 重なった行のうち更新日の新しい行。同じ日時なら先に読んだ行(以前の「取得の順で最初」に近い側)。
-    func newest(of ids: [RecordID]) -> RecordID? {
-        ids.min { a, b in
-            let (dateA, dateB) = (rows[a]?.updatedAt ?? .distantPast, rows[b]?.updatedAt ?? .distantPast)
-            if dateA != dateB { return dateA > dateB }
-            return (order[a] ?? 0) < (order[b] ?? 0)
-        }
     }
 
     @discardableResult

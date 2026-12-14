@@ -4,7 +4,7 @@ import SwiftData
 /// ページ単位のレイアウト(単ページ/見開き右/見開き左/除外。`PageLayoutOverride` の値の型。2026-12-14、DB 操作の共通部品化の段 3 ――
 /// docs/plans/db-commonization-plan-2026-12-14.md)。列の意味はモデルのコメントのとおり。
 ///
-/// 本とページの組で 1 行(`rowsPerBook` = ページごとに 1 行)。重なった行があれば、窓口の `rows(bookID:)` は更新日の新しい行を返す。
+/// 本とページの組で 1 行(`rowsPerBook` = ページごとに 1 行)。同じ組の行は窓口の `insert` が 1 つに保つ。
 /// モデルの `compositeKey`(デバッグ用。保存すると NUL の手前で切れる)は持たず、`write(to:)` が本とページの鍵から書く。
 struct PageLayoutRow: Equatable {
     var bookID: String

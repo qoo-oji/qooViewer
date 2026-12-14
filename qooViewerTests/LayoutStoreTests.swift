@@ -449,128 +449,12 @@ struct LayoutStoreTests {
         #expect(library.layouts.checkContentReplacement(book: source.book) == .unaffected)
     }
 
-    // MARK: - 重なった行の選び方(I10)と付け替えの更新日(I11)
-
-    // 重なった行は今のアプリでは作られない(`@Attribute(.unique)` を外す前後の名残 ―― PageLayoutOverride.swift)。ここではコンテキストへ
-    // 直に入れて保存し、新しく作ったストアで読む(そういう保存データで起動したのと同じ)。入れる順を逆にした 2 通りで、フェッチの順に
-    // 頼らず更新日で選んでいることを確かめる(2026-12-14、計画 docs/plans/db-commonization-plan-2026-12-14.md の段 3前)。
+    // MARK: - 付け替えの更新日(段 R ―― 以前と同じ: 開いたときの付け替えは今にし、アプリの中の移動は進めない)
 
     private static let olderDate = Date(timeIntervalSince1970: 1_700_000_000)
-    private static let newerDate = Date(timeIntervalSince1970: 1_700_100_000)
 
-    /// 行を入れて保存し、それを読む新しいストアを返す。
-    private func storeReading(_ rows: [any PersistentModel], in library: InMemoryLibrary) throws -> LayoutStore {
-        for row in rows { library.context.insert(row) }
-        try library.context.save()
-        // 行の窓口は表を最初に使うときに 1 度だけ読むので、ストアへ直に入れた行は新しい窓口に読ませる(重なった行は窓口の口からは
-        // 作れない ―― 以前の版の行や、一意制約を外す前の不具合で残った行)。
-        return LayoutStore(modelContext: library.context, rows: Records(modelContext: library.context))
-    }
-
-    private func overrideRows(_ library: InMemoryLibrary, bookID: String) throws -> [PageLayoutOverride] {
-        try library.context.fetch(FetchDescriptor<PageLayoutOverride>()).filter { $0.bookID == bookID }
-    }
-
-    private func rotationRows(_ library: InMemoryLibrary, bookID: String) throws -> [PageRotationOverride] {
-        try library.context.fetch(FetchDescriptor<PageRotationOverride>()).filter { $0.bookID == bookID }
-    }
-
-    @Test("本ごとの設定が重なっていたら更新日の新しい行を読み、書き込みもその行へ入る。重なった行は消えない", arguments: [false, true])
-    func overlappingBookSettingsUseTheNewerRow(newerFirst: Bool) throws {
-        let library = try InMemoryLibrary(label: "layout-overlap-settings")
-        defer { library.close() }
-        let bookID = "/qooViewerTests/overlap/book.cbz"
-        let older = BookLayoutSettings(bookID: bookID)
-        older.readingDirectionOverrideRaw = ReadingDirection.leftToRight.rawValue
-        older.updatedAt = Self.olderDate
-        let newer = BookLayoutSettings(bookID: bookID)
-        newer.readingDirectionOverrideRaw = ReadingDirection.rightToLeft.rawValue
-        newer.updatedAt = Self.newerDate
-        let store = try storeReading(newerFirst ? [newer, older] : [older, newer], in: library)
-
-        #expect(store.bookLayoutSettings(forBookID: bookID)?.readingDirectionOverride == .rightToLeft)
-        store.setCoverCropAnchor(forBookID: bookID, anchors: nil, anchor: .center)
-        #expect(newer.coverCropAnchorRaw == CoverCropAnchor.center.rawValue)
-        #expect(older.coverCropAnchorRaw == nil)
-        let rows = try library.context.fetch(FetchDescriptor<BookLayoutSettings>()).filter { $0.bookID == bookID }
-        #expect(rows.count == 2)
-    }
-
-    @Test("同じページの見開きの指定が重なっていたら、読みも書きも更新日の新しい行。重なった行は消えない", arguments: [false, true])
-    func overlappingPageStatesUseTheNewerRow(newerFirst: Bool) async throws {
-        let library = try InMemoryLibrary(label: "layout-overlap-pages")
-        defer { library.close() }
-        let source = try await makeSource("layout-overlap-pages")
-        let key = source.keys[0]
-        let older = PageLayoutOverride(bookID: source.book.id, pageKey: key, state: .single)
-        older.updatedAt = Self.olderDate
-        let newer = PageLayoutOverride(bookID: source.book.id, pageKey: key, state: .spreadLeft)
-        newer.updatedAt = Self.newerDate
-        let other = PageLayoutOverride(bookID: source.book.id, pageKey: source.keys[1], state: .excluded)
-        let store = try storeReading(newerFirst ? [newer, older, other] : [older, newer, other], in: library)
-
-        let shown = store.pageOverrides(forBookID: source.book.id)
-        #expect(shown.count == 2)
-        #expect(shown.first { $0.pageKey == key }?.state == .spreadLeft)
-        #expect(store.pageOverride(forBookID: source.book.id, pageKey: key)?.state == .spreadLeft)
-
-        // 書いた値が、読む所(ビューアなどが辞書にする `pageOverrides`)に効く。
-        store.setPageLayoutState(for: source.book, pageKey: key, state: .excluded)
-        #expect(store.pageOverrides(forBookID: source.book.id).first { $0.pageKey == key }?.state == .excluded)
-        #expect(newer.stateRaw == PageLayoutState.excluded.rawValue)
-        #expect(older.stateRaw == PageLayoutState.single.rawValue)
-        #expect(try overrideRows(library, bookID: source.book.id).count == 3)
-    }
-
-    @Test("同じページの画像の向きが重なっていたら、更新日の新しい行の値を読む", arguments: [false, true])
-    func overlappingRotationsUseTheNewerRow(newerFirst: Bool) async throws {
-        let library = try InMemoryLibrary(label: "layout-overlap-rotations")
-        defer { library.close() }
-        let source = try await makeSource("layout-overlap-rotations")
-        let key = source.keys[0]
-        let older = PageRotationOverride(bookID: source.book.id, pageKey: key, rotation: 90)
-        older.updatedAt = Self.olderDate
-        let newer = PageRotationOverride(bookID: source.book.id, pageKey: key, rotation: 180)
-        newer.updatedAt = Self.newerDate
-        let store = try storeReading(newerFirst ? [newer, older] : [older, newer], in: library)
-
-        #expect(store.pageRotations(forBookID: source.book.id) == [key: 180])
-        #expect(try rotationRows(library, bookID: source.book.id).count == 2)
-
-        // 書くときは読みと同じ行を残して書き、ほかを消す(消すのは以前から)。
-        store.setPageRotation(for: source.book, pageKey: key, rotation: 270)
-        #expect(store.pageRotations(forBookID: source.book.id) == [key: 270])
-        #expect(try rotationRows(library, bookID: source.book.id).map(\.rotation) == [270])
-    }
-
-    @Test("ページ単位の行を消す操作は、重なった行も残さない")
-    func removingPageRowsRemovesOverlappingRowsToo() async throws {
-        let library = try InMemoryLibrary(label: "layout-overlap-remove")
-        defer { library.close() }
-        let source = try await makeSource("layout-overlap-remove")
-        let bookID = source.book.id
-        let rows: [any PersistentModel] = [
-            PageLayoutOverride(bookID: bookID, pageKey: source.keys[0], state: .single),
-            PageLayoutOverride(bookID: bookID, pageKey: source.keys[0], state: .spreadLeft),
-            PageLayoutOverride(bookID: bookID, pageKey: source.keys[1], state: .single),
-            PageLayoutOverride(bookID: bookID, pageKey: source.keys[1], state: .excluded),
-            PageRotationOverride(bookID: bookID, pageKey: source.keys[2], rotation: 90),
-            PageRotationOverride(bookID: bookID, pageKey: source.keys[2], rotation: 180),
-        ]
-        let store = try storeReading(rows, in: library)
-
-        // 並べ替えの片付け(1 ページ)。
-        store.clearPageLayoutStates(for: source.book, pageKeys: [source.keys[0]])
-        #expect(try overrideRows(library, bookID: bookID).map(\.pageKey) == [source.keys[1], source.keys[1]])
-
-        // 保存データの削除(本ごと)。
-        store.deleteLayoutRow(forBookID: bookID)
-        #expect(try overrideRows(library, bookID: bookID).isEmpty)
-        #expect(try rotationRows(library, bookID: bookID).isEmpty)
-    }
-
-    @Test("開いたときに移動を見つけて付け替えても、レイアウトの行の更新日は進まない")
-    func reconcilingAMovedBookKeepsTheUpdateDate() async throws {
+    @Test("開いたときに移動を見つけて付け替えると、本の設定の行の更新日が今になる(以前と同じ)")
+    func reconcilingAMovedBookUpdatesTheDate() async throws {
         let library = try InMemoryLibrary(label: "layout-reconcile-date")
         defer { library.close() }
         let source = try await makeSource("layout-reconcile-date")
@@ -581,9 +465,25 @@ struct LayoutStoreTests {
         let moved = source.temporary.file("moved")
         try FileManager.default.moveItem(at: source.book.sourceURL, to: moved)
         let reopened = try await FixtureBook.load(moved)
+        let before = Date()
         #expect(library.layouts.reconcileBookIDIfMoved(book: reopened) == source.book.id)
         let relocated = try #require(library.layouts.bookLayoutSettings(forBookID: reopened.id))
-        #expect(relocated.updatedAt == Self.olderDate)
+        #expect(relocated.updatedAt >= before)
+        #expect(try library.context.fetch(FetchDescriptor<BookLayoutSettings>()).first?.updatedAt ?? .distantPast >= before)
+    }
+
+    @Test("アプリの中の移動の付け替えでは、レイアウトの行の更新日は進まない(以前と同じ)")
+    func inAppRelocationKeepsTheDate() throws {
+        let library = try InMemoryLibrary(label: "layout-relocation-date")
+        defer { library.close() }
+        var row = BookLayoutRow(bookID: "/qooViewerTests/relocate/old.cbz")
+        row.updatedAt = Self.olderDate
+        library.records.insert(row)
+        let plan = BookRelocationPlan(
+            bookIDs: ["/qooViewerTests/relocate/old.cbz": "/qooViewerTests/relocate/new.cbz"], locators: [:], directoryBookIDs: []
+        )
+        #expect(library.layouts.applyBookRelocation(plan) == 1)
+        #expect(library.layouts.bookLayoutSettings(forBookID: "/qooViewerTests/relocate/new.cbz")?.updatedAt == Self.olderDate)
     }
 }
 

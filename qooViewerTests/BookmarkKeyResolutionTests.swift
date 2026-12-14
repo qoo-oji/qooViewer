@@ -299,11 +299,11 @@ struct BookmarkKeyResolutionTests {
         #expect(after > before)
     }
 
-    // MARK: - reconcileBookIDIfMoved(2026-12-14、段 2b ―― 計画の I15)
+    // MARK: - reconcileBookIDIfMoved と取り消せる削除(2026-12-15、段 R ―― 以前と同じ)
 
-    @Test("開いたときの付け替えは、過去の複数のパスに分かれた行のうち名前の順で最初のパスの分だけを動かし、残りは元のパスに残す")
-    func reconcileMovesOnlyTheFirstOldPath() throws {
-        let library = try InMemoryLibrary(label: "bookmark-reconcile-i15")
+    @Test("開いたときの付け替えは、過去の複数のパスに分かれた行を全部今のパスへ集め、更新日は進めない(以前と同じ)")
+    func reconcileGathersEveryOldPath() throws {
+        let library = try InMemoryLibrary(label: "bookmark-reconcile-gather")
         defer { library.close() }
         let current = "/books/now"
         library.bookmarks.addBookmark(bookID: "/books/old-b", pageIndex: 1, pageKey: "/books/old-b/002.jpg", name: "b")
@@ -314,18 +314,36 @@ struct BookmarkKeyResolutionTests {
         let moved = library.bookmarks.reconcileBookIDIfMoved(
             book: book, candidates: ["/books/old-b", "/books/old-a", "/books/none"])
 
+        // 知らせに載せる元のパスは名前の順で最初のもの。
         #expect(moved == "/books/old-a")
         let rows = library.bookmarks.bookmarks(forBookID: current)
-        #expect(rows.map(\.name) == ["a"])
+        #expect(Set(rows.map(\.name)) == ["a", "b"])
         // フォルダの本のページの鍵も付け替え、更新日は進めない。
-        #expect(rows.first?.pageKey == "\(current)/001.jpg")
-        #expect(rows.first?.updatedAt == before)
+        #expect(Set(rows.compactMap(\.pageKey)) == ["\(current)/001.jpg", "\(current)/002.jpg"])
+        #expect(rows.first { $0.name == "a" }?.updatedAt == before)
         #expect(library.bookmarks.bookmarks(forBookID: "/books/old-a").isEmpty)
-        // 残りのパスの行は消えずに残る。
-        #expect(library.bookmarks.bookmarks(forBookID: "/books/old-b").map(\.name) == ["b"])
+        #expect(library.bookmarks.bookmarks(forBookID: "/books/old-b").isEmpty)
 
         // 今のパスに行があれば何もしない。
-        #expect(library.bookmarks.reconcileBookIDIfMoved(book: book, candidates: ["/books/old-b"]) == nil)
-        #expect(library.bookmarks.bookmarks(forBookID: "/books/old-b").map(\.name) == ["b"])
+        library.bookmarks.addBookmark(bookID: "/books/old-c", pageIndex: 2, name: "c")
+        #expect(library.bookmarks.reconcileBookIDIfMoved(book: book, candidates: ["/books/old-c"]) == nil)
+        #expect(library.bookmarks.bookmarks(forBookID: "/books/old-c").map(\.name) == ["c"])
+    }
+
+    @Test("取り消せる削除は、渡したものを全部控える(もう無い行は渡した値で。以前と同じ)")
+    func deleteRecordingKeepsEveryPassedBookmark() throws {
+        let library = try InMemoryLibrary(label: "bookmark-delete-recording")
+        defer { library.close() }
+        let bookID = "/books/a"
+        library.bookmarks.addBookmark(bookID: bookID, pageIndex: 0, name: "x")
+        library.bookmarks.addBookmark(bookID: bookID, pageIndex: 1, name: "y")
+        let both = library.bookmarks.bookmarks(forBookID: bookID)
+        #expect(both.count == 2)
+        // 片方はほかの所で先に消えた。
+        let gone = try #require(both.first { $0.name == "y" })
+        library.bookmarks.deleteRecording([gone])
+        let snapshots = library.bookmarks.deleteRecording(both)
+        #expect(snapshots.map(\.name) == both.map(\.name))
+        #expect(library.bookmarks.bookmarks(forBookID: bookID).isEmpty)
     }
 }

@@ -149,7 +149,7 @@ enum LibraryImportExportService {
         records: Records,
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore
     ) async -> [ExportedBookReadingState] {
-        // 重なった行も全部書き出す(以前の全件フェッチと同じ)。
+        // 全部の行を書き出す(以前の全件フェッチと同じ)。
         let states = records.all(ReadingStateRow.self).map(\.row)
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
         var entries: [ExportedBookReadingState] = []
@@ -874,8 +874,11 @@ enum LibraryImportExportService {
             entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: layoutStore.records
         ), identifies: false)
         for (index, entry) in entries.enumerated() {
-            // 譲っている間にほかの所が書いた行も、窓口の写しに入っている(以前は譲るたびに保存して全件を取り直していた)。
-            _ = await yieldPeriodically(index)
+            if await yieldPeriodically(index) {
+                // ここまでの分を保存する(以前と同じ時点。譲っている間にほかの所が書いた行は、窓口の写しに入っている ――
+                // 以前はここで全件を取り直していた)。
+                records.flush()
+            }
             let bookID = located[index]?.url.path ?? entry.bookID
             // フォルダの本のページの鍵は絶対パスなので、本が別のパスで見つかったら鍵も付け替える(PageKeyRelocation。ブックマーク・
             // レイアウトの取り込みと同じ。2026-09-23 の 3 回目の監査の低 ―― 以前はそのまま写し、ページ番号へ落ちていた)。
@@ -898,7 +901,6 @@ enum LibraryImportExportService {
                 row.recordedSourceFileSize = entry.recordedSourceFileSize
                 row.isAtLastPage = entry.isAtLastPage ?? false
             }
-            // 同じ本の行が重なっていれば更新日の新しい行(I10。以前は取得の順で最初の行)。
             if let existing = records.rows(ReadingStateRow.self, bookID: bookID).first {
                 guard policy == .overwrite else { continue }
                 records.update(ReadingStateRow.self, id: existing.id, deferred: true, fill)

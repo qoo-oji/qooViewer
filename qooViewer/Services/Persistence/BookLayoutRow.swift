@@ -130,7 +130,7 @@ struct BookLayoutRow: Equatable {
 extension BookLayoutRow: RecordRow {
     typealias Model = BookLayoutSettings
 
-    /// 本ごとに 1 行(重なっていれば更新日の新しい行を採る ―― I10)。
+    /// 本ごとに 1 行(窓口の `insert` が保つ)。
     static var rowsPerBook: RowsPerBook<BookLayoutRow> { .one }
 
     /// 書き出し用のカバー・コレクション表紙・ページの並べ替えの鍵を書き換える。並べ替えは 2026-09-21 の最初の版で漏れていた

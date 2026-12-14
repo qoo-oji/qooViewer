@@ -306,18 +306,18 @@ final class BookmarkStore: ObservableObject {
     ///
     /// 現在のbookID(パス)のブックマークが1件でも見つかれば、移動していない(または既に
     /// 追従済み)とみなして何もしない。見つからない場合、この本と同じファイルノードを指す記録の鍵(`candidates`)のうち
-    /// 行のあるパスの分を、窓口の付け替え(`Records.rekeyBooks`)で現在のパスへ移す(複数あれば名前の順で最初の 1 つ ―― 本体の
-    /// コメント)。AppState.open(url:)から、本を開くたびに呼ばれる想定。
-    /// - Returns: 付け替えた元の `bookID`。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
+    /// 行のあるパスの分をすべて、窓口の付け替え(`Records.rekeyBooks`)で現在のパスへ移す。AppState.open(url:)から、
+    /// 本を開くたびに呼ばれる想定。
+    /// - Returns: 付け替えた元の `bookID`(複数あれば名前の順で最初の 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
     @discardableResult
     /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(LayoutStore の同名の引数のコメント)。
     func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String]) -> String? {
         guard entries(forBookID: book.id).isEmpty else { return nil }
-        // 行のある候補のパス(今のパスは除く)。付け替えは窓口の `rekeyBooks` の規則で行う(2026-12-14、段 2b ―― 計画の I15):
-        // 候補が過去の複数のパスに分かれて残っていたら、アプリの中の移動と同じく、古いパスの名前の順で最初の 1 つの分だけが動き、
-        // 残りは元のパスに残る(消えない)。以前はここで全部を今のパスへ集めていた。ページの鍵の書き換えも窓口が行い、更新日は進めない。
+        // 行のある候補のパス(今のパスは除く)。同じファイルノードを指すブックマークが、過去の複数のパスに分かれて残っていることも
+        // ありうるので、全部を今のパスへ集める(ブックマークの表は本ごとに何行も持つので、窓口の `rekeyBooks` は同じ行き先へ全部を
+        // 動かす)。ページの鍵の書き換えも窓口が行い、更新日は進めない(以前と同じ)。
         let present = Set(oldBookIDs.filter { $0 != book.id && !entries(forBookID: $0).isEmpty })
-        // 動くのは名前の順で最初のもの(`BookRelocationPlan.moves(present:)` と同じ選び方。今のパスには行が無いので止まらない)。
+        // 知らせに載せる「元のパス」は名前の順で最初のもの(以前と同じ決め打ち)。
         guard let oldBookID = present.sorted().first else { return nil }
         records.rekeyBooks(Dictionary(uniqueKeysWithValues: present.map { ($0, book.id) }), in: [BookmarkRow.self])
         rebuildGroups()
@@ -660,15 +660,16 @@ final class BookmarkStore: ObservableObject {
 
     // MARK: - 取り消せる削除(2026-09-27、監査 34。DataUndoStack)
 
-    /// ブックマークを消し、消す前の値を返す(取り消しで書き戻すため)。控えは渡された値ではなく、id から引き直した今の行
-    /// (別のウインドウで名前が変わっていれば、変わった後の値を控える)。もう無いものは飛ばす。本ごとに保存と通知を 1 回にまとめる。
+    /// ブックマークを消し、消す前の値を返す(取り消しで書き戻すため)。控えは渡されたものすべて(以前と同じ): 窓口に今ある行は
+    /// id から引き直した今の値(別のウインドウで名前が変わっていれば、変わった後の値 ―― 以前のモデルの控えと同じ)、もう無いものは
+    /// 渡された値。消すのは窓口に今ある行だけ。本ごとに保存と通知を 1 回にまとめる。
     @discardableResult
     func deleteRecording(_ bookmarks: [BookmarkRow]) -> [BookmarkRow] {
+        guard !bookmarks.isEmpty else { return [] }
         let current = currentEntries(ids: Set(bookmarks.map(\.id)))
-        // 渡された順で控える(重なった id は 1 つ)。
-        var seen = Set<UUID>()
-        let targets = bookmarks.compactMap { seen.insert($0.id).inserted ? current[$0.id] : nil }
-        return deleteEntries(targets)
+        let snapshots = bookmarks.map { current[$0.id]?.row ?? $0 }
+        deleteEntries(bookmarks.compactMap { current[$0.id] })
+        return snapshots
     }
 
     /// 1 冊分のブックマークをすべて消し、消す前の値を返す(`deleteAllBookmarks(forBookID:)` の取り消せる版)。

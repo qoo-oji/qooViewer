@@ -187,7 +187,7 @@ struct BookMetadataRow: Equatable {
 extension BookMetadataRow: RecordRow {
     typealias Model = BookMetadata
 
-    /// 本ごとに 1 行(重なっていれば更新日の新しい行を採る ―― I10)。
+    /// 本ごとに 1 行(窓口の `insert` が保つ)。
     static var rowsPerBook: RowsPerBook<BookMetadataRow> { .one }
 
     /// ファイル名の読みだけの行は、付け替えで移ってくる行に場所を譲る(型コメント)。

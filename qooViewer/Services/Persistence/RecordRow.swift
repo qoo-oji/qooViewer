@@ -21,9 +21,8 @@ protocol RecordRow: Equatable {
 
     /// 本の鍵(`MangaBook.id` = 本のパス)。付け替え・本ごとの消去・本ごとの読みはこの列で行う。
     var bookID: String { get set }
-    /// 選び方(1 行のはずの所で行が重なっていたとき)に使う更新日。新しい行を採る(I10)。
-    var updatedAt: Date { get }
-    /// 本ごとに何行を持つ表か(2026-12-14、段 3 で 2 通りから 3 通りに)。`rows(bookID:)` の選び方はこれで決まる。
+    /// 本ごとに何行を持つ表か(2026-12-14、段 3 で 2 通りから 3 通りに)。1 行の表は `insert` が同じ鍵の行を書き換えて 1 行に保ち、
+    /// 付け替えで同じ行き先へいくつもの元が向かうときの動かし方もこれで決まる(`Records.rekeyBooks`)。
     static var rowsPerBook: RowsPerBook<Self> { get }
 
     /// ページの鍵(`PageRef.sortKey`)を持つ欄を `relocate` で書き換える(nil が返った鍵はそのまま)。フォルダの本の鍵は絶対パスなので、
@@ -48,10 +47,15 @@ protocol RecordRow: Equatable {
 extension RecordRow {
     /// 譲らない(読書位置・ブックマーク・レイアウト。移った先に行があれば、どの表も動かさない)。
     var yieldsToRelocatedRow: Bool { false }
+
+    /// 本ごとに何行も持つ表か(`.many`)。
+    static var holdsManyRowsPerBook: Bool {
+        if case .many = rowsPerBook { return true }
+        return false
+    }
 }
 
-/// 本ごとに何行を持つ表か。1 行のはずの所(本ごと、またはページごと)で行が重なっていたら、`rows(bookID:)` は更新日の新しい行を
-/// 返す(同じなら先に読んだ行。I10)。重なった行は消さない。
+/// 本ごとに何行を持つ表か。1 行の表(本ごと、またはページごと)は、窓口が書き込みで同じ鍵に 1 行を保つ(`Records.insert`)。
 enum RowsPerBook<Row> {
     /// 本ごとに 1 行(読書位置・本のレイアウトの設定)。
     case one

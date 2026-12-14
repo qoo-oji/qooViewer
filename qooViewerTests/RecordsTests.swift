@@ -61,27 +61,19 @@ struct RecordsTests {
         #expect(found.lastPageIndex == 5)
     }
 
-    @Test("同じ本の行が重なっていたら、更新日の新しい行を返す(重なった行は消さない)")
-    func newestOfOverlappingRowsWins() throws {
-        let library = try InMemoryLibrary(label: "records-overlap")
+    @Test("本ごとに 1 行の表へ同じ本の行を insert すると、足さずに今の行を書き換えて同じ id を返す(段 R。何行も持つ表は足す)")
+    func insertKeepsOneRowPerBook() throws {
+        let library = try InMemoryLibrary(label: "records-one-per-book")
         defer { library.close() }
-        var older = ReadingStateRow(bookID: "/books/a", lastPageIndex: 1)
-        older.updatedAt = Date(timeIntervalSince1970: 100)
-        var newer = ReadingStateRow(bookID: "/books/a", lastPageIndex: 2)
-        newer.updatedAt = Date(timeIntervalSince1970: 200)
-        // 古い行を先に作る・後に作るのどちらでも、新しい行が勝つ。
-        library.records.insert(newer)
-        library.records.insert(older)
+        let first = library.records.insert(ReadingStateRow(bookID: "/books/a", lastPageIndex: 1))
+        let second = library.records.insert(ReadingStateRow(bookID: "/books/a", lastPageIndex: 2))
+        #expect(second == first)
         #expect(library.records.rows(ReadingStateRow.self, bookID: "/books/a").map(\.row.lastPageIndex) == [2])
-        #expect(library.records.all(ReadingStateRow.self).count == 2)
-        // 同じ日時なら先に読んだ(作った)行。
-        var tieA = ReadingStateRow(bookID: "/books/b", lastPageIndex: 10)
-        tieA.updatedAt = Date(timeIntervalSince1970: 300)
-        var tieB = tieA
-        tieB.lastPageIndex = 11
-        library.records.insert(tieA)
-        library.records.insert(tieB)
-        #expect(library.records.rows(ReadingStateRow.self, bookID: "/books/b").map(\.row.lastPageIndex) == [10])
+        #expect(try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.lastPageIndex) == [2])
+        // 本ごとに何行も持つ表(ブックマーク)は足す。
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "1"))
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "2"))
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/books/a").count == 2)
     }
 
     @Test("消した行への update は何もしない(id の行が無ければ row は nil)")
@@ -151,14 +143,16 @@ struct RecordsTests {
         #expect(library.records.rows(BookmarkRow.self, bookID: "/x/c.cbz").isEmpty)
     }
 
-    @Test("eraseBooks はその本の行を(重なった行も)すべて消す")
+    @Test("eraseBooks はその本の行をすべて消す")
     func eraseBooksRemovesAllRowsOfThoseBooks() throws {
         let library = try InMemoryLibrary(label: "records-erase")
         defer { library.close() }
-        library.records.insert(ReadingStateRow(bookID: "/books/a"))
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "1"))
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 2, name: "2"))
         library.records.insert(ReadingStateRow(bookID: "/books/a"))
         library.records.insert(ReadingStateRow(bookID: "/books/b"))
-        library.records.eraseBooks(["/books/a"], in: [ReadingStateRow.self])
+        library.records.eraseBooks(["/books/a"], in: [ReadingStateRow.self, BookmarkRow.self])
+        #expect(library.records.all(BookmarkRow.self).isEmpty)
         #expect(library.records.all(ReadingStateRow.self).map(\.row.bookID) == ["/books/b"])
         #expect(try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) == ["/books/b"])
     }
@@ -261,6 +255,48 @@ struct RecordsTests {
         // 移った先(b)に行があったので a は動かない。
         #expect(library.records.rows(BookmarkRow.self, bookID: "/x/a.cbz").map(\.row.name) == ["a"])
         #expect(library.records.rows(BookmarkRow.self, bookID: "/x/b.cbz").map(\.row.name) == ["b"])
+    }
+
+    @Test("いくつもの元が同じ行き先へ向かうとき、本ごとに何行も持つ表だけのまとまりは全部を動かし、1 行の表を含むまとまりは名前の順で最初の 1 つだけ(段 R)")
+    func rekeyMergesSourcesOnlyForMultiRowTables() throws {
+        let library = try InMemoryLibrary(label: "records-rekey-merge")
+        defer { library.close() }
+        library.records.insert(BookmarkRow(bookID: "/x/old1", pageIndex: 1, pageKey: "/x/old1/001.jpg", name: "1"))
+        library.records.insert(BookmarkRow(bookID: "/x/old2", pageIndex: 2, pageKey: "/x/old2/002.jpg", name: "2"))
+        let moved = library.records.rekeyBooks(["/x/old1": "/y/new", "/x/old2": "/y/new"], in: [BookmarkRow.self])
+        #expect(moved == ["/x/old1": "/y/new", "/x/old2": "/y/new"])
+        let rows = library.records.rows(BookmarkRow.self, bookID: "/y/new").map(\.row)
+        #expect(Set(rows.map(\.name)) == ["1", "2"])
+        #expect(Set(rows.compactMap(\.pageKey)) == ["/y/new/001.jpg", "/y/new/002.jpg"])
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/x/old1").isEmpty)
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/x/old2").isEmpty)
+        // 行き先に行があれば動かさない(ブックマークだけのまとまりでも)。
+        library.records.insert(BookmarkRow(bookID: "/x/old3", pageIndex: 3, name: "3"))
+        #expect(library.records.rekeyBooks(["/x/old3": "/y/new"], in: [BookmarkRow.self]).isEmpty)
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/x/old3").map(\.row.name) == ["3"])
+
+        // 1 行の表を含むまとまりは、名前の順で最初の 1 つだけ。
+        library.records.insert(ReadingStateRow(bookID: "/x/s1", lastPageIndex: 1))
+        library.records.insert(ReadingStateRow(bookID: "/x/s2", lastPageIndex: 2))
+        let movedStates = library.records.rekeyBooks(["/x/s1": "/y/s", "/x/s2": "/y/s"], in: [ReadingStateRow.self])
+        #expect(movedStates == ["/x/s1": "/y/s"])
+        #expect(library.records.rows(ReadingStateRow.self, bookID: "/y/s").map(\.row.lastPageIndex) == [1])
+        #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/s2").map(\.row.lastPageIndex) == [2])
+    }
+
+    @Test("deferred の書き込みは保存せず、flush が保存する(窓口は保存を予約しない ―― 段 R)")
+    func deferredWritesWaitForFlush() async throws {
+        let library = try InMemoryLibrary(label: "records-deferred-no-timer")
+        defer { library.close() }
+        _ = library.records.all(ReadingStateRow.self)
+        let saves = NotificationLog(ModelContext.didSave, object: library.context)
+        let id = library.records.insert(ReadingStateRow(bookID: "/books/a"), deferred: true)
+        library.records.update(ReadingStateRow.self, id: id, deferred: true) { $0.lastPageIndex = 3 }
+        // 待ち: 以前の窓口の予約(0.4 秒)より長く待って、保存が勝手に走らないことを見る。
+        try await Task.sleep(nanoseconds: 800_000_000)
+        #expect(saves.count == 0)
+        #expect(library.records.flush())
+        #expect(saves.count == 1)
     }
 
     @Test("deferred で積んだ何行もの追加は、flush で 1 回に保存される")
@@ -401,24 +437,20 @@ struct RecordsTests {
         #expect(records.rows(PageRotationRow.self, bookID: "/books/a").map(\.row.rotation) == [90])
     }
 
-    @Test("ページごとに 1 行の表では、同じページの行が重なっていたら更新日の新しい行を返す(重なった行は消さない)")
-    func newestRowPerPageWins() throws {
+    @Test("ページごとに 1 行の表へ同じ本・同じページの行を insert すると、足さずに書き換える(別のページ・別の本は足す。段 R)")
+    func insertKeepsOneRowPerPage() throws {
         let library = try InMemoryLibrary(label: "records-one-per-page")
         defer { library.close() }
-        for (bookID, newerFirst) in [("/books/a", true), ("/books/b", false)] {
-            var older = PageLayoutRow(bookID: bookID, pageKey: "001.jpg", state: .single)
-            older.updatedAt = Date(timeIntervalSince1970: 100)
-            var newer = PageLayoutRow(bookID: bookID, pageKey: "001.jpg", state: .spreadLeft)
-            newer.updatedAt = Date(timeIntervalSince1970: 200)
-            for row in newerFirst ? [newer, older] : [older, newer] { library.records.insert(row) }
-            library.records.insert(PageLayoutRow(bookID: bookID, pageKey: "002.jpg", state: .excluded))
-
-            let shown = library.records.rows(PageLayoutRow.self, bookID: bookID).map(\.row)
-            #expect(shown.count == 2)
-            #expect(shown.first { $0.pageKey == "001.jpg" }?.state == .spreadLeft)
-            #expect(shown.first { $0.pageKey == "002.jpg" }?.state == .excluded)
-        }
-        #expect(library.records.all(PageLayoutRow.self).count == 6)
+        let first = library.records.insert(PageLayoutRow(bookID: "/books/a", pageKey: "001.jpg", state: .single))
+        let again = library.records.insert(PageLayoutRow(bookID: "/books/a", pageKey: "001.jpg", state: .spreadLeft))
+        library.records.insert(PageLayoutRow(bookID: "/books/a", pageKey: "002.jpg", state: .excluded))
+        library.records.insert(PageLayoutRow(bookID: "/books/b", pageKey: "001.jpg", state: .single))
+        #expect(again == first)
+        let shown = library.records.rows(PageLayoutRow.self, bookID: "/books/a").map(\.row)
+        #expect(shown.map(\.pageKey) == ["001.jpg", "002.jpg"])
+        #expect(shown.first?.state == .spreadLeft)
+        #expect(library.records.all(PageLayoutRow.self).count == 3)
+        #expect(try library.context.fetch(FetchDescriptor<PageLayoutOverride>()).count == 3)
     }
 
     @Test("レイアウトの 3 つの表を一緒に付け替えると、ページの鍵(並びを含む)と合成の鍵が新しい本になり、更新日は進まず、行き先に 1 つの表でも行があれば動かさない")
@@ -663,7 +695,7 @@ struct RecordsTests {
 }
 
 /// 届いた知らせを控える(メインで受ける。並んで走るほかのテストの知らせも届くので、受け手は自分の本の鍵で見る)。
-private final class NotificationLog {
+final class NotificationLog {
     private(set) var count = 0
     private(set) var bookIDs: [String] = []
     private var token: NSObjectProtocol?

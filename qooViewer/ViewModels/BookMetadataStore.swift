@@ -50,16 +50,14 @@ final class BookMetadataStore: ObservableObject {
 
     // MARK: - 読み取り
 
-    /// その本の行と id(未登録ならnil)。同じbookIDの行が万一複数あった場合は、窓口が更新日の新しい行を選ぶ(同じ日時なら先に読んだ行。
-    /// 重なった行は消さない ―― 2026-12-14、計画の I10。段 4前 でこのストアに入れた選び方を、段 4 で窓口の決まりに任せた)。
+    /// その本の行と id(未登録ならnil)。
     private func entry(forBookID bookID: String) -> (id: RecordID, row: BookMetadataRow)? {
         rows.rows(BookMetadataRow.self, bookID: bookID).first
     }
 
-    /// 行のある本ごとに、選んだ 1 行(重なった行は選んだ 1 行だけ ―― 以前の全件の写しの辞書と同じ)。全部の行をなめるので、
-    /// ループの中で呼ばない(起動・控えの作り直し・刈り込み・付け替えの計画の材料)。
+    /// 全部の行。全部の行をなめるので、ループの中で呼ばない(起動・控えの作り直し・刈り込み・付け替えの計画の材料)。
     private func allEntries() -> [(id: RecordID, row: BookMetadataRow)] {
-        Set(rows.all(BookMetadataRow.self).map(\.row.bookID)).compactMap { entry(forBookID: $0) }
+        rows.all(BookMetadataRow.self)
     }
 
     func metadata(forBookID bookID: String) -> BookMetadataRow? {
@@ -476,11 +474,13 @@ final class BookMetadataStore: ObservableObject {
         else { return nil }
 
         // 付け替えは窓口が行う(新しいパスの読みだけの行を消してから動かすのも、窓口の置き換えの決まり `yieldsToRelocatedRow`。
-        // 段 4 ―― 以前はここで行を消し、`bookID` を書き換えていた)。更新日は進めない(付け替えは利用者の編集ではない。
-        // アプリの中の移動の `applyBookRelocation`・LayoutStore と同じ ―― 2026-12-14、計画の I11。以前は今にしていて、
-        // 次の付け替えの候補の選び方が変わった)。
+        // 段 4 ―― 以前はここで行を消し、`bookID` を書き換えていた)。開いたときの付け替えは更新日を今にする(以前と同じ。
+        // アプリの中の移動の `applyBookRelocation` は以前から進めない)。
         let oldBookID = matched.bookID
-        guard rows.rekeyBooks([oldBookID: book.id], in: [BookMetadataRow.self])[oldBookID] == book.id else { return nil }
+        guard rows.rekeyBooks([oldBookID: book.id], in: [BookMetadataRow.self])[oldBookID] == book.id,
+              let moved = entry(forBookID: book.id)
+        else { return nil }
+        rows.update(BookMetadataRow.self, id: moved.id, deferred: true) { $0.updatedAt = Date() }
         if !matched.isLocked {
             NotificationCenter.default.post(name: .bookMetadataUnlockedRowsRelocated, object: self)
         }
