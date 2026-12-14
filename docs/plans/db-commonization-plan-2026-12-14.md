@@ -439,6 +439,7 @@ CI 49178002941(e3e6b665)の Debug で `AutoRenameServiceTests.missingTargetIsTur
   台帳の occ.tsv で型の記号(`s:9qooViewer16BookReadingStateC`)の参照が `Models/BookReadingState.swift` の 181 件だけで、満たしている。
 - push した分: f8d5b1e2(台帳の表)。手元の `build-ledger.sh` で差 0、`check-all.sh` 通過。CI 49188177742 は Debug・Release・macOS 27
   (台帳の手順を含む)の全部が通った。段 1 はここで終わり。
+- push した分: 8cfbcad1・6b6af119。差分を読み直し、計画書の記録と引き継ぎだけでコードの変更が無いことを確かめた。
 
 ## 引き継ぎ(2026-12-14、セッションの切り替え)
 
