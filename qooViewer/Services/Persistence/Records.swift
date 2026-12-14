@@ -10,7 +10,7 @@ import SwiftData
 ///
 /// - **写し**: 表ごとに、最初に使われたときに全行を 1 度だけ読み、以後の読みは写しから返す。書くと写しとモデルを一緒に直す。
 ///   写しを持つのはここだけなので、窓口へ移した表のモデルに窓口の外から触らない(台帳で確かめる ―― docs/16)。
-/// - **選び方**: 本ごとに 1 行のはずの表(`holdsOneRowPerBook`)で行が重なっていたら、更新日の新しい行を採る(I10。2026-12-14 の依頼者の決定)。重なった行は消さない。
+/// - **選び方**: 本ごと・ページごとに 1 行のはずの表(`rowsPerBook`)で行が重なっていたら、更新日の新しい行を採る(I10。2026-12-14 の依頼者の決定)。重なった行は消さない。
 /// - **消えた行**: id で引いて無ければ何もしない。以前は読書位置を握っているビューアへ「消した」の知らせを送り、受けた側が書くのを
 ///   やめていた(docs/06 の規約 9)。id は行ごとに振るので、同じ本の行を作り直しても古い id は新しい行を指さない。
 /// - **保存**: 書くたびに保存する。`deferred` はページ送りのように素早く続く書き込みで、0.4 秒まとめて保存する(以前のビューアの
@@ -33,22 +33,23 @@ final class Records {
 
     // MARK: 読む(写しから)
 
-    /// その本の行。本ごとに 1 行の表(`holdsOneRowPerBook`)は 0〜1 行(重なっていれば更新日の新しい行)。本ごとに何行も持つ表
-    /// (ブックマーク)は、その本の行を全部、読み込み・作った順で返す。
+    /// その本の行。本ごとに 1 行の表は 0〜1 行、ページごとに 1 行の表はページごとに 1 行(どちらも重なっていれば更新日の新しい行)。
+    /// 本ごとに何行も持つ表(ブックマーク)は、その本の行を全部。順はどれも読み込み・作った順。
     func rows<R: RecordRow>(_ type: R.Type, bookID: String) -> [(id: RecordID, row: R)] {
         let table = table(type)
         guard let ids = table.idsByBook[bookID], !ids.isEmpty else { return [] }
-        guard R.holdsOneRowPerBook else {
-            return ids.sorted { (table.order[$0] ?? 0) < (table.order[$1] ?? 0) }
-                .compactMap { id in table.row(id, as: type).map { (id, $0) } }
+        let chosen: [RecordID]
+        switch R.rowsPerBook {
+        case .many:
+            chosen = ids
+        case .one:
+            chosen = table.newest(of: ids).map { [$0] } ?? []
+        case .onePerPage(let pageKey):
+            let byPage = Dictionary(grouping: ids) { id in table.row(id, as: type)?[keyPath: pageKey] ?? "" }
+            chosen = byPage.values.compactMap { table.newest(of: $0) }
         }
-        // 更新日の新しい行。同じ日時なら先に読んだ行(以前の「取得の順で最初」に近い側)。
-        let winner = ids.min { a, b in
-            let (dateA, dateB) = (table.rows[a]?.updatedAt ?? .distantPast, table.rows[b]?.updatedAt ?? .distantPast)
-            if dateA != dateB { return dateA > dateB }
-            return (table.order[a] ?? 0) < (table.order[b] ?? 0)
-        }
-        return winner.flatMap { id in table.row(id, as: type).map { [(id, $0)] } } ?? []
+        return chosen.sorted { (table.order[$0] ?? 0) < (table.order[$1] ?? 0) }
+            .compactMap { id in table.row(id, as: type).map { (id, $0) } }
     }
 
     /// 全部の行(重なった行も)。順は読み込んだ順に、後から作った行が続く。
@@ -111,13 +112,20 @@ final class Records {
     }
 
     /// 本の鍵を `moves`(古い → 新しい)のとおり付け替える。動かす組は付け替えの後の姿で決め(`BookRelocationPlan.moves`。
-    /// 移った先に行があれば動かさない)、ページの鍵の列はフォルダの本なら書き換え(`PageKeyRelocation`)、更新日は進めない
-    /// (I11。付け替えは利用者の編集ではない)。
+    /// 移った先に `kinds` のどれかの表で行があれば、どの表も動かさない ―― 一緒に動く表のまとまりで決める。段 3 で表ごとから替えた。
+    /// 以前の LayoutStore.applyBookRelocation の 3 つの表の和と同じ)、ページの鍵はフォルダの本なら書き換え(`PageKeyRelocation`)、
+    /// 更新日は進めない(I11。付け替えは利用者の編集ではない)。
     func rekeyBooks(_ moves: [String: String], in kinds: [any RecordRow.Type]) {
         guard !moves.isEmpty else { return }
+        var present: Set<String> = []
+        for kind in kinds {
+            present.formUnion(bookIDs(in: kind))
+        }
+        let actual = BookRelocationPlan(bookIDs: moves, locators: [:], directoryBookIDs: []).moves(present: present)
+        guard !actual.isEmpty else { return }
         var changed = false
         for kind in kinds {
-            changed = rekey(moves, in: kind) || changed
+            changed = rekey(actual, in: kind) || changed
         }
         if changed { save(deferred: false) }
     }
@@ -153,24 +161,24 @@ final class Records {
         return bookIDs.flatMap { table.idsByBook[$0] ?? [] }
     }
 
-    private func rekey<R: RecordRow>(_ moves: [String: String], in type: R.Type) -> Bool {
+    private func bookIDs<R: RecordRow>(in type: R.Type) -> Set<String> {
+        Set(table(type).idsByBook.keys)
+    }
+
+    /// 決まった組(`rekeyBooks` が付け替えの後の姿で決めたもの)で、この表の行を付け替える。
+    private func rekey<R: RecordRow>(_ actual: [String: String], in type: R.Type) -> Bool {
         let table = table(type)
-        let actual = BookRelocationPlan(bookIDs: moves, locators: [:], directoryBookIDs: [])
-            .moves(present: Set(table.idsByBook.keys))
-        guard !actual.isEmpty else { return false }
+        var changed = false
         for (id, stored) in table.rows {
             guard let old = stored as? R, let newBookID = actual[old.bookID], let model = table.models[id] as? R.Model else { continue }
             var new = old
-            for column in R.pageKeyColumns {
-                if let key = new[keyPath: column].flatMap({ PageKeyRelocation.relocated($0, fromBookID: old.bookID, toBookID: newBookID) }) {
-                    new[keyPath: column] = key
-                }
-            }
+            new.relocatePageKeys { PageKeyRelocation.relocated($0, fromBookID: old.bookID, toBookID: newBookID) }
             new.bookID = newBookID
             new.write(to: model, changedFrom: old)
             table.replace(id: id, old: old, new: new)
+            changed = true
         }
-        return true
+        return changed
     }
 
     private func save(deferred: Bool) {
@@ -217,6 +225,15 @@ private final class Table {
 
     func row<R: RecordRow>(_ id: RecordID, as type: R.Type) -> R? {
         rows[id] as? R
+    }
+
+    /// 重なった行のうち更新日の新しい行。同じ日時なら先に読んだ行(以前の「取得の順で最初」に近い側)。
+    func newest(of ids: [RecordID]) -> RecordID? {
+        ids.min { a, b in
+            let (dateA, dateB) = (rows[a]?.updatedAt ?? .distantPast, rows[b]?.updatedAt ?? .distantPast)
+            if dateA != dateB { return dateA > dateB }
+            return (order[a] ?? 0) < (order[b] ?? 0)
+        }
     }
 
     @discardableResult

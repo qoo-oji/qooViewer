@@ -45,9 +45,12 @@ struct BookmarkRow: Equatable, Identifiable {
 extension BookmarkRow: RecordRow {
     typealias Model = Bookmark
 
-    static var pageKeyColumns: [WritableKeyPath<BookmarkRow, String?>] { [\.pageKey] }
     /// 本ごとに何行も持つ(`rows(bookID:)` はその本の行を全部返す)。
-    static var holdsOneRowPerBook: Bool { false }
+    static var rowsPerBook: RowsPerBook<BookmarkRow> { .many }
+
+    mutating func relocatePageKeys(_ relocate: (String) -> String?) {
+        if let key = pageKey.flatMap(relocate) { pageKey = key }
+    }
 
     init(model: Bookmark) {
         id = model.id

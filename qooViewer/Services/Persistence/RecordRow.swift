@@ -13,7 +13,7 @@ struct RecordID: Hashable, Sendable {
 /// 窓口が扱う行の値の型の約束。機能が見るのは値の型(例: `ReadingStateRow`)と `Records` だけで、`@Model` の型は窓口の
 /// フォルダ(Services/Persistence/)の外に出さない。
 ///
-/// 準拠は値とモデルの写し替えと、表の性質(本の鍵の列・ページの鍵の列・本ごとに 1 行か)を宣言する。窓口は宣言どおりに付け替え・
+/// 準拠は値とモデルの写し替えと、表の性質(本の鍵の列・ページの鍵の書き換え・本ごとに何行か)を宣言する。窓口は宣言どおりに付け替え・
 /// 消去・読みを行い、どの機能の表かは知らない。ほかの表が要る性質(親子・同定の記録の札など)は、その表を窓口へ移す段で足す
 /// (段 1 は読書位置、段 2 はブックマークが使う分だけ)。
 protocol RecordRow: Equatable {
@@ -21,13 +21,15 @@ protocol RecordRow: Equatable {
 
     /// 本の鍵(`MangaBook.id` = 本のパス)。付け替え・本ごとの消去・本ごとの読みはこの列で行う。
     var bookID: String { get set }
-    /// 選び方(本ごとに 1 行の表で行が重なっていたとき)に使う更新日。新しい行を採る(I10)。
+    /// 選び方(1 行のはずの所で行が重なっていたとき)に使う更新日。新しい行を採る(I10)。
     var updatedAt: Date { get }
-    /// ページの鍵(`PageRef.sortKey`)を持つ列。フォルダの本の鍵は絶対パスなので、付け替えで `PageKeyRelocation` が書き換える。
-    static var pageKeyColumns: [WritableKeyPath<Self, String?>] { get }
-    /// 本ごとに 1 行の表か(読書位置は true、ブックマークは false)。true の表で行が重なっていたら、`rows(bookID:)` は更新日の新しい
-    /// 1 行を返す(I10)。false の表では、その本の行を全部返す(2026-12-14、段 2)。
-    static var holdsOneRowPerBook: Bool { get }
+    /// 本ごとに何行を持つ表か(2026-12-14、段 3 で 2 通りから 3 通りに)。`rows(bookID:)` の選び方はこれで決まる。
+    static var rowsPerBook: RowsPerBook<Self> { get }
+
+    /// ページの鍵(`PageRef.sortKey`)を持つ欄を `relocate` で書き換える(nil が返った鍵はそのまま)。フォルダの本の鍵は絶対パスなので、
+    /// 付け替えで窓口が `PageKeyRelocation` を渡して呼ぶ。本の設定は鍵を任意の列と鍵の並び(JSON の配列)に持つので、列の一覧ではなく
+    /// 行が自分で書き換える(段 3)。
+    mutating func relocatePageKeys(_ relocate: (String) -> String?)
 
     /// モデルの今の値から行を作る。
     init(model: Model)
@@ -36,4 +38,15 @@ protocol RecordRow: Equatable {
     /// `old` から変わった欄だけをモデルへ書く(`old` が nil なら全部)。同じ行を 2 つのウインドウが別々の欄で直しても、
     /// 互いの欄を古い値で書き戻さない(ViewerViewModel.persistState の「このウインドウで変えた欄だけ」と同じ)。
     func write(to model: Model, changedFrom old: Self?)
+}
+
+/// 本ごとに何行を持つ表か。1 行のはずの所(本ごと、またはページごと)で行が重なっていたら、`rows(bookID:)` は更新日の新しい行を
+/// 返す(同じなら先に読んだ行。I10)。重なった行は消さない。
+enum RowsPerBook<Row> {
+    /// 本ごとに 1 行(読書位置・本のレイアウトの設定)。
+    case one
+    /// 本とページの組ごとに 1 行(ページ単位のレイアウト・画像の向き)。列はその表のページの鍵。
+    case onePerPage(KeyPath<Row, String>)
+    /// 本ごとに何行も(ブックマーク)。`rows(bookID:)` はその本の行を全部、読み込み・作った順で返す。
+    case many
 }

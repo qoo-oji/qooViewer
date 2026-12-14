@@ -54,9 +54,12 @@ struct ReadingStateRow: Equatable {
 extension ReadingStateRow: RecordRow {
     typealias Model = BookReadingState
 
-    static var pageKeyColumns: [WritableKeyPath<ReadingStateRow, String?>] { [\.lastPageKey] }
     /// 本ごとに 1 行(重なっていれば更新日の新しい行を採る ―― I10)。
-    static var holdsOneRowPerBook: Bool { true }
+    static var rowsPerBook: RowsPerBook<ReadingStateRow> { .one }
+
+    mutating func relocatePageKeys(_ relocate: (String) -> String?) {
+        if let key = lastPageKey.flatMap(relocate) { lastPageKey = key }
+    }
 
     init(model: BookReadingState) {
         bookID = model.bookID

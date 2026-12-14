@@ -123,6 +123,29 @@ struct RecordsTests {
         #expect(Set(stored.map(\.bookID)) == ["/y/new", "/x/a.cbz", "/x/b.cbz"])
     }
 
+    @Test("rekeyBooks に表を 2 つ渡すと、移った先にどちらかの表で行があれば、どちらの表も動かさない(段 3a)")
+    func rekeyDecidesMovesAcrossTheGivenTables() throws {
+        let library = try InMemoryLibrary(label: "records-rekey-union")
+        defer { library.close() }
+        // a → b: b には読書位置だけがある。a のブックマークも動かない(表ごとに決めると、ブックマークだけ b へ動いていた)。
+        library.records.insert(ReadingStateRow(bookID: "/x/a.cbz", lastPageIndex: 4))
+        library.records.insert(BookmarkRow(bookID: "/x/a.cbz", pageIndex: 1, name: "a"))
+        library.records.insert(ReadingStateRow(bookID: "/x/b.cbz", lastPageIndex: 6))
+        // c → d: d にはどちらの表にも行が無いので、両方動く。
+        library.records.insert(ReadingStateRow(bookID: "/x/c.cbz", lastPageIndex: 8))
+        library.records.insert(BookmarkRow(bookID: "/x/c.cbz", pageIndex: 2, name: "c"))
+
+        library.records.rekeyBooks(["/x/a.cbz": "/x/b.cbz", "/x/c.cbz": "/x/d.cbz"], in: [ReadingStateRow.self, BookmarkRow.self])
+
+        #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/a.cbz").map(\.row.lastPageIndex) == [4])
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/x/a.cbz").map(\.row.name) == ["a"])
+        #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/b.cbz").map(\.row.lastPageIndex) == [6])
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/x/b.cbz").isEmpty)
+        #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/d.cbz").map(\.row.lastPageIndex) == [8])
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/x/d.cbz").map(\.row.name) == ["c"])
+        #expect(library.records.rows(BookmarkRow.self, bookID: "/x/c.cbz").isEmpty)
+    }
+
     @Test("eraseBooks はその本の行を(重なった行も)すべて消す")
     func eraseBooksRemovesAllRowsOfThoseBooks() throws {
         let library = try InMemoryLibrary(label: "records-erase")
