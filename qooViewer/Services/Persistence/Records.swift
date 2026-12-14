@@ -47,6 +47,13 @@ final class Records {
         return table.order.sorted { $0.value < $1.value }.compactMap { id, _ in table.row(id, as: type).map { (id, $0) } }
     }
 
+    /// `all` と同じ行。表を読めなかった回は nil(読めなかった回を「行が 0」と区別しなければならない所だけが使う ―― 起動の表紙の元画像の
+    /// 掃除・表紙の分離の移行。以前はそれぞれが取得の失敗を見ていた。2026-12-15、段 3後)。
+    func allIfReadable<R: RecordRow>(_ type: R.Type) -> [(id: RecordID, row: R)]? {
+        guard table(type).isLoaded else { return nil }
+        return all(type)
+    }
+
     /// id の行。消えていれば nil。
     func row<R: RecordRow>(_ type: R.Type, id: RecordID) -> R? {
         table(type).row(id, as: type)

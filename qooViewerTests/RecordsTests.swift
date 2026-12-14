@@ -76,6 +76,18 @@ struct RecordsTests {
         #expect(library.records.rows(BookmarkRow.self, bookID: "/books/a").count == 2)
     }
 
+    @Test("allIfReadable は、読めた表では all と同じ行を返す(空の表も nil ではなく空 ―― 段 3後)")
+    func allIfReadableMatchesAllOnReadableTables() throws {
+        let library = try InMemoryLibrary(label: "records-all-if-readable")
+        defer { library.close() }
+        #expect(library.records.allIfReadable(BookLayoutRow.self)?.isEmpty == true)
+        library.records.insert(BookLayoutRow(bookID: "/books/a"))
+        library.records.insert(BookLayoutRow(bookID: "/books/b"))
+        let readable = try #require(library.records.allIfReadable(BookLayoutRow.self))
+        #expect(readable.map(\.id) == library.records.all(BookLayoutRow.self).map(\.id))
+        #expect(readable.map(\.row.bookID) == ["/books/a", "/books/b"])
+    }
+
     @Test("消した行への update は何もしない(id の行が無ければ row は nil)")
     func updateAfterDeleteDoesNothing() throws {
         let library = try InMemoryLibrary(label: "records-deleted")

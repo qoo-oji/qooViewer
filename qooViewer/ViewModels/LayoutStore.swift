@@ -625,11 +625,9 @@ final class LayoutStore: ObservableObject {
     /// - Returns: 掃除の仕事(テストが待つための口)。
     @discardableResult
     func sweepOrphanedShelfCoverImages() -> Task<Void, Never>? {
-        // 重なった行の参照も残す(全部の行から)。参照が 1 つも無いときは掃除しない(2026-12-14 の段 3 から ―― 以前はフェッチの失敗を
-        // 区別して掃除をやめていたが、行の窓口は読めなかった表を空として答えるので区別できない。参照が無いのに残る元画像は場所を取る
-        // だけで、作り直せない絵を隔離するよりよい)。
-        let names = Set(rows.all(BookLayoutRow.self).compactMap(\.row.shelfCoverImageFileName))
-        guard !names.isEmpty else { return nil }
+        // 表を読めなかった回は掃除しない(「参照が 1 つも無い」に化けると、使っている元画像まで隔離する)。
+        guard let all = rows.allIfReadable(BookLayoutRow.self) else { return nil }
+        let names = Set(all.compactMap(\.row.shelfCoverImageFileName))
         let store = coverSourceStore
         return Task { await FileIO.perform(qos: .utility) { store.sweepOrphans(keeping: names) } }
     }
@@ -789,16 +787,18 @@ final class LayoutStore: ObservableObject {
     ///   行のフェッチか保存に失敗したときはfalseで、呼び出し側は済み印を立てずに次の起動で
     ///   やり直す(監査で指摘 2026-09-13)。以前はallBookLayoutSettings()を通していたので、
     ///   フェッチの失敗が「行が1つも無い」に化け、移行したことにして二度と走らなかった
-    ///   ―― sweepOrphanedShelfCoverImagesがフェッチの失敗を区別しているのと同じ理由。
-    ///   **2026-12-14(段 3)から completed はいつも true**: 行は窓口(`Records`)が読み書きし、窓口は読めなかった表を空として答え、
-    ///   保存の失敗は自分で記録して呼ぶ側へ返さない。読めなかった・保存できなかった回は、その回の行が移らないまま済み印が立つ。
+    ///   ―― sweepOrphanedShelfCoverImagesがフェッチの失敗を区別しているのと同じ理由。行は窓口(`Records`)から読み、読めなかった回は
+    ///   `allIfReadable` の nil で区別する(2026-12-15、段 3後)。
     func migrateCoverSeparation(
         storeImage: (String) -> String?
     ) -> (images: Int, pages: Int, completed: Bool) {
-        // 全部の行(以前の全件フェッチと同じ)。
+        guard let all = rows.allIfReadable(BookLayoutRow.self) else {
+            NSLog("%@", "qooViewer: LayoutStore.migrateCoverSeparation fetch failed")
+            return (0, 0, false)
+        }
         var images = 0
         var pages = 0
-        for (id, settings) in rows.all(BookLayoutRow.self) {
+        for (id, settings) in all {
             guard !settings.hasShelfCoverOverride else { continue }
             if settings.externalCoverBookmarkData != nil {
                 guard let storedName = storeImage(settings.bookID) else { continue }
@@ -821,11 +821,13 @@ final class LayoutStore: ObservableObject {
             }
         }
         guard images + pages > 0 else { return (0, 0, true) }
-        // 起動直後の一度きりなので、保存も通知もまとめて1回だけ(markAllCoversPendingと同じ判断)。保存の失敗は窓口が記録する
-        // (2026-12-14 の段 3 から。以前はここで受けて completed を false にしたが、窓口は保存の失敗を呼ぶ側へ返さない ―― I1)。
-        rows.flush()
+        // 起動直後の一度きりなので、保存も通知もまとめて1回だけ(markAllCoversPendingと同じ判断)。保存の失敗の中身は窓口が記録する。
+        let completed = rows.flush()
+        if !completed {
+            NSLog("%@", "qooViewer: LayoutStore.migrateCoverSeparation save failed (the row window logged the error)")
+        }
         NotificationCenter.default.post(name: .layoutDataDidChange, object: self)
-        return (images, pages, true)
+        return (images, pages, completed)
     }
 
     /// 専用ファイルのカバーの URL(resolvedURL(bookmarkData:bookID:)と同じ考え方)。解決と存在確認はメインの外で

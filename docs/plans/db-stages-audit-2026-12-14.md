@@ -381,3 +381,19 @@ main(fc5862f2)から作業ツリーまでのアプリのコードの変更が、
 
 まとめ: 統一で出た差のうち、G1・G2・G4・G5 は差の無い案があったのに、検討しないまま(G1・G2 は差を「変化」として合意を求め、G4・G5 は差を
 記録しただけで)進めた。R5 と依頼者の指示に反する。G6 は到達の確かめが先。G3 は起きない状態の話で、互換の対象ではない。
+
+## 段 R・段 3後 の後(2026-12-15)
+
+段 R(コミット 00188d3b)と段 3後 で、上の差を main と同じに戻した。それぞれの分岐を main fc5862f2 の版と並べて確かめた結果:
+
+| 差 | main | 段 R・段 3後 の後 | テスト |
+|---|---|---|---|
+| G1(開いたときの付け替えの更新日) | レイアウトの本の設定の行・メタデータの行の更新日を今にする(LayoutStore.swift:220、BookMetadataStore.swift:531) | 同じ(付け替えの後にストアが `update` で今にする)。アプリの中の移動は main も今も進めない | LayoutStoreTests・BookMetadataStoreTests の `reconcilingAMovedBookUpdatesTheDate`・`inAppRelocationKeepsTheDate` |
+| G2(開いたときのブックマークの付け替え) | 候補の全部の行を今のパスへ(BookmarkStore.swift:332-362)。知らせの元のパスは名前の順で最初 | 同じ(窓口は `.many` だけのまとまりで同じ行き先へ全部を動かす) | BookmarkKeyResolutionTests `reconcileGathersEveryOldPath`、RecordsTests `rekeyMergesSourcesOnlyForMultiRowTables` |
+| G4(読み込みの途中の保存) | 譲った後に保存(LibraryImportExportService.swift:882-886) | 同じ時点で `records.flush()` | 既存の読み込みのテスト(途中で落とす場面は作っていない) |
+| G5(ビューアの 0.4 秒の保存) | ビューアごとの予約(ViewerViewModel.swift:2944-2955) | 同じ(ビューアが予約を持ち、時間が来たら `records.flush()`。窓口の予約は外した) | ViewerViewModelTests `readingPositionSavesWhileOthersKeepWritingDeferred` |
+| G6(注 1 の `deleteRecording`) | 渡された全部の控え(生きたモデルの今の値)を返す(BookmarkStore.swift:700-713) | 渡された全部を控える。窓口に在る行は今の値、無いものは渡された値 | BookmarkKeyResolutionTests `deleteRecordingKeepsEveryPassedBookmark` |
+| 差 (a) `sweepOrphanedShelfCoverImages` | 取得に失敗したら掃除しない。読めたら参照 0 でも掃除(LayoutStore.swift:762-767) | 同じ(`Records.allIfReadable` が nil なら掃除しない) | LayoutStoreTests `sweepWithNoReferencesQuarantinesOldSources`(参照 0)。取得の失敗は起こせない(段 R の B の 1 回)ので、コードを読んで確かめた |
+| 差 (b) `migrateCoverSeparation` | 取得の失敗・保存の失敗で `completed: false`(LayoutStore.swift:924-927, 948-954) | 同じ(`allIfReadable` の nil と `flush()` の結果) | StorePersistenceTests(`completed` が true)。失敗の 2 つはコードを読んで確かめた |
+
+注 1 のうち `renameBookmarks`(消えた行を渡されたとき)は、段 R の計画に入れていないので今のまま(窓口に在る行だけを書き換える)。

@@ -83,6 +83,8 @@ struct StorePersistenceTests {
             let result = layouts.migrateCoverSeparation { _ in "migrated.jpg" }
             #expect(result.images == 1)
             #expect(result.pages == 1)
+            // 読めて保存できたので済み(以前と同じく、読めなかった・保存できなかった回は false ―― 段 3後)。
+            #expect(result.completed)
         }
         // 開き直す。
         let container = try store.openCurrent()

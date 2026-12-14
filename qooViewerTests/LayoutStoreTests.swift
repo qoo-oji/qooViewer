@@ -449,6 +449,29 @@ struct LayoutStoreTests {
         #expect(library.layouts.checkContentReplacement(book: source.book) == .unaffected)
     }
 
+    // MARK: - 起動の表紙の元画像の掃除(段 3後 ―― 以前と同じ)
+
+    @Test("表紙の画像の指定が 1 冊も無ければ、古い元画像は隔離される(表を読めたので。以前と同じ)")
+    func sweepWithNoReferencesQuarantinesOldSources() async throws {
+        let library = try InMemoryLibrary(label: "layout-sweep-no-refs")
+        defer { library.close() }
+        let store = library.layouts.coverSourceStore
+        let orphan = try store.store(imageData: PageImageFactory.jpeg(number: 1))
+        let url = try #require(store.url(forFileName: orphan))
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-2 * CollectionCoverSourceStore.recentFileGrace)], ofItemAtPath: url.path
+        )
+
+        let sweep = try #require(library.layouts.sweepOrphanedShelfCoverImages())
+        await sweep.value
+
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        let quarantined = store.directory
+            .appendingPathComponent(CollectionCoverSourceStore.quarantineFolderName)
+            .appendingPathComponent(orphan)
+        #expect(FileManager.default.fileExists(atPath: quarantined.path))
+    }
+
     // MARK: - 付け替えの更新日(段 R ―― 以前と同じ: 開いたときの付け替えは今にし、アプリの中の移動は進めない)
 
     private static let olderDate = Date(timeIntervalSince1970: 1_700_000_000)
