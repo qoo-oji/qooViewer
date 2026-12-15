@@ -175,7 +175,7 @@ extension DataUndoStack {
     }
 
     /// 積み場所が無いときは、今までどおり表紙のファイルまで消す(取り消せないので残す理由が無い)。
-    static func deleteCollections(_ collections: [BookCollection], in store: CollectionStore, recordingOn stack: DataUndoStack?) {
+    static func deleteCollections(_ collections: [CollectionRow], in store: CollectionStore, recordingOn stack: DataUndoStack?) {
         guard let stack else {
             store.delete(collections)
             return
@@ -184,7 +184,7 @@ extension DataUndoStack {
         stack.push(CollectionDeletionUndo(store: store, record: record))
     }
 
-    static func deleteLibrary(_ library: BookLibrary, in store: CollectionStore, recordingOn stack: DataUndoStack?) {
+    static func deleteLibrary(_ library: LibraryRow, in store: CollectionStore, recordingOn stack: DataUndoStack?) {
         guard let stack else {
             store.delete(library)
             return
@@ -225,11 +225,11 @@ extension DataUndoStack {
 
     /// - Parameter includesSynced: 同期しているコレクションの本(同期の「コレクションから外す」)。取り消しで戻せるようにする。
     static func removeItems(
-        _ items: [CollectionItem], in store: CollectionStore, recordingOn stack: DataUndoStack?, includesSynced: Bool = false
+        _ items: [CollectionItemRow], in store: CollectionStore, recordingOn stack: DataUndoStack?, includesSynced: Bool = false
     ) {
         // 同期しているコレクションの本は、手では外さない(入口は淡色にするか理由を知らせて断る ―― ここは、入口が確かめた後で同期を
         // 始めた場合の受け止め。同期の確認の一覧からだけ `includesSynced` で外す)。
-        let items = includesSynced ? items : items.filter { $0.collection?.isSynced != true }
+        let items = includesSynced ? items : items.filter { $0.collectionID.flatMap(store.collection(withID:))?.isSynced != true }
         guard !items.isEmpty else { return }
         guard let stack else {
             store.remove(items)

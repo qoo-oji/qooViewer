@@ -292,8 +292,8 @@ final class CollectionCoverExtractor: ObservableObject {
         redoRemainingByBookID = [:]
         // 表紙を出している本を先に、まだ表紙の無い本(失敗から戻すぶんを含む)を後に積む。`.pending`の本は refill も拾うが、
         // 控えを外すのはここで数えたぶんの抽出が終わったときなので、同じく数に入れる。
-        var ready: [CollectionItem] = []
-        var others: [CollectionItem] = []
+        var ready: [CollectionItemRow] = []
+        var others: [CollectionItemRow] = []
         for bookID in targets {
             for item in collectionStore.items(forBookID: bookID) {
                 if item.coverState == .ready { ready.append(item) } else { others.append(item) }
@@ -405,7 +405,7 @@ final class CollectionCoverExtractor: ObservableObject {
     /// - Parameter atFront: 列の先頭へ入れる(既に並んでいれば先頭へ移す)。利用者が表紙を選び直した本(`handleLayoutChange`)は、
     ///   大量の登録・保存データの読み込みの直後でも列の末尾で数分〜数十分待たせない(2026-10-06 の応答性の点検 R6-5。以前は
     ///   今の表紙を下地へ戻したまま末尾に並び、既に並んでいた本も前へ出なかった)。
-    func enqueue(_ items: [CollectionItem], atFront: Bool = false) {
+    func enqueue(_ items: [CollectionItemRow], atFront: Bool = false) {
         // ライブラリ機能がOFFの間は積まない(本は`.pending`のまま残り、ONへ戻ったときのrefill()が拾う)。
         guard isLibraryFeatureEnabled else { return }
         var didAppend = false
@@ -902,7 +902,7 @@ final class CollectionCoverExtractor: ObservableObject {
 
     /// 表紙を出したまま、これらの本のカバーを作り直す(refreshCoversForRetiredOrderSettingIfNeededのコメント)。
     private func refreshCovers(forBookIDs bookIDs: [String]) {
-        var items: [CollectionItem] = []
+        var items: [CollectionItemRow] = []
         for bookID in bookIDs {
             for item in collectionStore.items(forBookID: bookID) where item.coverState == .ready {
                 if inFlightItemIDs.contains(item.id) || resolvingItemIDs.contains(item.id) {

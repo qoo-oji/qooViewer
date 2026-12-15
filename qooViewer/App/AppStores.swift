@@ -201,7 +201,7 @@ final class AppStores: ObservableObject {
         // ライブラリ機能がOFFなら、ライブラリのためだけの仕事を**起動の時点から**始めない(applyLibraryFeature のコメント)。
         let isLibraryEnabled = preferences.libraryFeatureEnabled
         collectionStore = CollectionStore(
-            modelContext: context, coverStore: collectionCoverStore,
+            modelContext: context, rows: records, coverStore: collectionCoverStore,
             tileStore: collectionTileImageStore, titleResolver: bookTitleResolver,
             isLibraryFeatureEnabled: isLibraryEnabled
         )

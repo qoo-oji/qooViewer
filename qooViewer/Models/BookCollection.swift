@@ -71,16 +71,7 @@ final class BookCollection {
     /// **属性の後追加なのでOptional**(SwiftDataの軽量マイグレーション)。
     var autoFolderVolume: String?
 
-    /// フォルダと同期しているか(自動登録フォルダがあり、同期が ON)。同期しているコレクションの中身はそのフォルダの直下の本と
-    /// 一致し続けるので、**手での本の追加・削除は受けない** ―― 入口はこれを見て淡色にするか、理由を知らせて断る
-    /// (`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`)。
-    var isSynced: Bool { autoFolderSyncs && autoFolderPath?.isEmpty == false }
-
-    /// 自動登録フォルダ(nil = 自動登録なし)。
-    var autoFolderURL: URL? {
-        get { autoFolderPath.map { URL(fileURLWithPath: $0, isDirectory: true) } }
-        set { autoFolderPath = newValue?.path }
-    }
+    // 同期しているか・自動登録フォルダの URL の計算は、値の型 `CollectionRow` へ移した(2026-12-15、DB の共通化の段 5)。
 
     init(name: String, library: BookLibrary?) {
         self.id = UUID()

@@ -644,9 +644,9 @@ struct LibraryImportTests {
             library.collections.collections(in: target, sort: .nameAscending).first
         )
         #expect(collection.name == "シリーズ")
-        #expect(collection.items.map(\.bookID) == [source.book.id])
+        #expect(library.collections.items(in: collection).map(\.bookID) == [source.book.id])
         // カバーはまだ抽出していない(ウェルカム画面の refill が拾う)。
-        #expect(collection.items.first?.coverState == .pending)
+        #expect(library.collections.items(in: collection).first?.coverState == .pending)
     }
 
     @Test("同期の印は新しく作ったコレクションにだけ入り、既にあるコレクションへ混ぜるときは足すだけのまま")
@@ -662,7 +662,7 @@ struct LibraryImportTests {
         let fresh = try InMemoryLibrary(label: "import-collection-sync-new")
         defer { fresh.close() }
         await fresh.apply(file, policies: .all(.merge))
-        let created = try #require(fresh.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        let created = try #require(fresh.collections.libraries.first { $0.name == "Manga" }.flatMap { fresh.collections.collections(in: $0).first })
         #expect(created.autoFolderPath == folder.path)
         #expect(created.isSynced)
 
@@ -675,15 +675,15 @@ struct LibraryImportTests {
         plain.libraries?[0].collections[0].autoFolderSyncs = nil
         await existing.apply(plain, policies: .all(.merge))
         await existing.apply(file, policies: .all(.merge))
-        let merged = try #require(existing.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        let merged = try #require(existing.collections.libraries.first { $0.name == "Manga" }.flatMap { existing.collections.collections(in: $0).first })
         #expect(merged.autoFolderPath == folder.path)
         #expect(!merged.isSynced)
 
         // 既にあるコレクションがフォルダと同期していれば、読み込みでも本を足さない(数にも入れない)。
         existing.collections.setAutoFolderSyncs(true, for: merged)
-        existing.collections.remove(merged.items)
+        existing.collections.remove(existing.collections.items(in: merged))
         let summary = await existing.apply(file, policies: .all(.merge))
-        #expect(merged.items.isEmpty)
+        #expect(existing.collections.items(in: merged).isEmpty)
         #expect(summary.collectionsImportedBooks == 0)
 
         // 本が 1 冊も無い(空のフォルダと同期していた)コレクションも、同期の設定ごと作られる。足すだけのコレクションは、
@@ -693,14 +693,14 @@ struct LibraryImportTests {
         let restored = try InMemoryLibrary(label: "import-collection-sync-empty")
         defer { restored.close() }
         await restored.apply(emptyFile, policies: .all(.merge))
-        let empty = try #require(restored.collections.libraries.first { $0.name == "Manga" }?.collections.first)
-        #expect(empty.items.isEmpty)
+        let empty = try #require(restored.collections.libraries.first { $0.name == "Manga" }.flatMap { restored.collections.collections(in: $0).first })
+        #expect(restored.collections.items(in: empty).isEmpty)
         #expect(empty.isSynced)
         emptyFile.libraries?[0].collections[0].autoFolderSyncs = nil
         let addOnly = try InMemoryLibrary(label: "import-collection-add-only-empty")
         defer { addOnly.close() }
         await addOnly.apply(emptyFile, policies: .all(.merge))
-        #expect(addOnly.collections.libraries.first { $0.name == "Manga" }?.collections.isEmpty != false)
+        #expect(addOnly.collections.libraries.first { $0.name == "Manga" }.map { addOnly.collections.collections(in: $0).isEmpty } != false)
     }
 
     @Test("以前の既定名(「ライブラリ」)で書き出された既定のグループは、手元の既定のグループへ合流する")
@@ -712,7 +712,7 @@ struct LibraryImportTests {
         await library.apply(collectionsFile([source], library: "ライブラリ", collection: "シリーズ"), policies: .all(.merge))
         #expect(library.collections.libraries.count == 1)
         #expect(library.collections.libraries.first?.usesDefaultName == true)
-        #expect(library.collections.libraries.first?.collections.count == 1)
+        #expect(library.collections.libraries.first.map { library.collections.collections(in: $0).count } == 1)
 
         // 「既定のグループではない」と書いてある「ライブラリ」(利用者が付けた名前)は、既定のグループへ混ぜずに別のグループとして作る。
         var named = collectionsFile([source], library: "ライブラリ", collection: "別の棚")
@@ -726,14 +726,14 @@ struct LibraryImportTests {
         flagged.libraries?[0].usesDefaultName = true
         await library.apply(flagged, policies: .all(.merge))
         #expect(library.collections.libraries.count == 2)
-        #expect(library.collections.libraries.first { $0.usesDefaultName }?.collections.count == 2)
+        #expect(library.collections.libraries.first { $0.usesDefaultName }.map { library.collections.collections(in: $0).count } == 2)
         // 既定のグループが塞いでいる名前(今の既定名)を利用者が付けていたグループは、作れないので、塞いでいるグループへ入る
         // (読み飛ばして、そのグループのコレクションを落とさない)。
         var occupied = collectionsFile([source], library: "Collection Group", collection: "四つ目")
         occupied.libraries?[0].usesDefaultName = false
         await library.apply(occupied, policies: .all(.merge))
         #expect(library.collections.libraries.count == 2)
-        #expect(library.collections.libraries.first { $0.usesDefaultName }?.collections.count == 3)
+        #expect(library.collections.libraries.first { $0.usesDefaultName }.map { library.collections.collections(in: $0).count } == 3)
     }
 
     @Test("同じファイルを 2 回 merge しても、ライブラリもコレクションも本も増えない")
@@ -840,7 +840,7 @@ struct LibraryImportTests {
             destination.collections.collections(in: copied, sort: .nameAscending).first
         )
         #expect(collection.name == "シリーズ")
-        #expect(collection.items.map(\.bookID) == [source.book.id])
+        #expect(destination.collections.items(in: collection).map(\.bookID) == [source.book.id])
         // カバーの見せ方もライブラリの属性なので一緒に運ぶ。
         #expect(copied.coverAspectRatio == .square)
         #expect(copied.coverCropAnchor == .end)

@@ -3,8 +3,10 @@ import SwiftData
 import AppKit
 import Combine
 
-/// ライブラリ(BookLibrary)・コレクション(BookCollection)・その中の本(CollectionItem)の
-/// 永続化と操作をまとめて担当する(改善要望5)。当時のお気に入りのストア(2026-10-24 に機能ごと削除)と同じ作り・
+/// ライブラリ(`LibraryRow`)・コレクション(`CollectionRow`)・その中の本(`CollectionItemRow`)の
+/// 永続化と操作をまとめて担当する(改善要望5)。行は保存データの行の窓口 `Records` を通して読み書きする(2026-12-15、DB 操作の
+/// 共通部品化の段 5 ―― 以前はモデル `BookLibrary`・`BookCollection`・`CollectionItem` を全件取得して控え、関係をたどっていた)。
+/// 当時のお気に入りのストア(2026-10-24 に機能ごと削除)と同じ作り・
 /// 同じ約束事で書いた。
 ///
 /// ■ お気に入りのストアとの違い(当時)
@@ -22,11 +24,12 @@ import Combine
 ///   (LayoutStore.bookLayoutSettings(forBookID:)のコメント参照。絞り込みフェッチが誤って
 ///   0件を返す事象を踏んでいる)。
 /// - `@Attribute(.unique)`は付けない。一意性はこのストアが登録前に確認して保証する。
-/// - insert/deleteのたびに全件フェッチのキャッシュを捨てる(invalidateLookupCaches)。
+/// - 全件の写し・本の鍵と id の索引・親子のつなぎ方(まとめての付け外し)は窓口が持つ。このストアが持つのは並べた id の控えだけ。
+/// - 1 つの操作は何行書いても保存は 1 回(行は `deferred` で書き、`saveAndNotify` の `flush()` で保存する)。
 @MainActor
 final class CollectionStore: ObservableObject {
     /// 帯に並ぶライブラリ(sortOrder順)。
-    @Published private(set) var libraries: [BookLibrary] = []
+    @Published private(set) var libraries: [LibraryRow] = []
 
     /// 本が「いまどうなっているか」のキャッシュ(CollectionItem.id -> BookLocation)。
     /// 確認そのものはメインアクターの外で行い、表示側はこの辞書を読むだけ。
@@ -53,7 +56,11 @@ final class CollectionStore: ObservableObject {
     /// (saveAndNotifyのコメント参照)。値そのものは誰も読まない。
     @Published private(set) var revision: UInt64 = 0
 
+    /// 同定の記録(`ItemRecords`)と同期フォルダのボリュームの記録のためだけに持つ(段 6 まで)。コレクションの行はここから読み書きしない
+    /// (`rows` を通す)。
     private let modelContext: ModelContext
+    /// 保存データの行の窓口(コレクションの 3 つの表)。
+    private let rows: Records
     /// カバー画像(ディスク上のJPEG)の保管庫。**書き込み・削除はこのストアが受け持つ**が、
     /// 読み出しはグリッドのセル(CollectionCoverThumbnail)が直接行うため公開している
     /// (`image(for:maxPixelSize:)`はnonisolatedで、actorの上を通らない)。
@@ -66,23 +73,8 @@ final class CollectionStore: ObservableObject {
     /// ―― 並べ替えと表示で別の関数を通すと、並びと見えている文字が食い違いうる。
     let titleResolver: BookTitleResolver
 
-    /// 絞り込み無し全件フェッチの結果のキャッシュ。
-    /// このストアが3つのモデルの唯一の書き込み口であるため、insert/deleteのたびに捨てておけば
-    /// 毎回フェッチした場合と同じ結果になる。
-    private var cachedLibraries: [BookLibrary]?
-    private var cachedCollections: [BookCollection]?
-    private var cachedItems: [CollectionItem]?
-    /// 上の`cachedItems`をbookIDで引けるようにした索引。**cachedItemsと必ず一緒に捨てる。**
-    ///
-    /// 本1冊ぶんを引くたびに全件を線形に舐めていた(items(forBookID:)・membershipCount・
-    /// anyBookmarkData)。「保存データの削除」ウインドウは知っている本の数だけこれを呼ぶので、
-    /// 知っている本 × 登録件数の比較がメインアクター上で走り、削除のたびに繰り返されていた
-    /// (監査で指摘 2026-09-13)。
-    private var cachedItemsByBookID: [String: [CollectionItem]]?
-    /// 上の`cachedItems`をidで引けるようにした索引(2026-09-25 の監査。`item(withID:)`は抽出 1 冊ごとに数回呼ばれ、
-    /// そのたびに全件を線形に舐めていた)。**cachedItemsと必ず一緒に捨てる。** idは行の生涯変わらないので、bookIDの
-    /// 書き換え(付け替え)では捨てなくてよい。
-    private var cachedItemsByID: [UUID: CollectionItem]?
+    // 全件の写しと、bookID・id で引く索引は窓口が持つ(段 5。以前はここで全件フェッチを控え、bookID の索引(2026-09-13 の監査 ――
+    // 本 1 冊ぶんを引くたびに全件を線形に舐めていた)と id の索引(2026-09-25 の監査)を作り、insert/delete のたびに捨てていた)。
 
     private var activationObserver: NSObjectProtocol?
     private var volumeObservers: [NSObjectProtocol] = []
@@ -99,12 +91,13 @@ final class CollectionStore: ObservableObject {
 
     /// - Parameter isLibraryFeatureEnabled: 起動時の値。false なら init での存在確認もしない(`setLibraryFeatureEnabled(true)` で動き出す)。
     init(
-        modelContext: ModelContext, coverStore: CollectionCoverStore,
+        modelContext: ModelContext, rows: Records, coverStore: CollectionCoverStore,
         tileStore: CollectionTileImageStore, titleResolver: BookTitleResolver,
         isLibraryFeatureEnabled: Bool = true
     ) {
         self.isLibraryFeatureEnabled = isLibraryFeatureEnabled
         self.modelContext = modelContext
+        self.rows = rows
         self.coverStore = coverStore
         self.tileStore = tileStore
         self.titleResolver = titleResolver
@@ -153,7 +146,7 @@ final class CollectionStore: ObservableObject {
         // 閉じた後に終わった確認がコンテナの無い文脈を読んで落ちた)。
         didRelease = true
         existenceRefreshTask?.cancel()
-        // 控えた行も手放す(閉じた後は allItems などが空を返す ―― 控えから閉じたコンテナの行を渡さない)。
+        // 並べた id の控えも手放す(閉じた後は allItems などが空を返す ―― 読みの入口が `didRelease` を見る)。
         invalidateLookupCaches()
     }
     /// `releaseResources()` を通ったか(**テストのための口**)。
@@ -161,7 +154,7 @@ final class CollectionStore: ObservableObject {
 
     // MARK: - 読み込み
 
-    /// ライブラリ一覧を読み込み直す。コレクション・本はリレーションシップ経由でその都度取れる
+    /// ライブラリ一覧を読み込み直す。コレクション・本は窓口から親ごとにその都度引ける
     /// ため、ここでは読まない。**必ず最後にensureDefaultLibrary()を通す**ので、このストアを
     /// 作った時点でライブラリは必ず1つ以上ある。
     func reload() {
@@ -173,7 +166,7 @@ final class CollectionStore: ObservableObject {
     /// 帯の並び(`sortOrder` の順)。**番号が同じものどうしは作った順、さらに id で決める**(2026-10-04 の監査 H-14)。以前は番号だけで
     /// 並べ、同じ番号どうしの前後が取得の順任せで、起動のたびに入れ替わりえた(番号が重なる経路は作成・取り消しで塞いだが、既に
     /// 重なっている保存データもある)。
-    static func orderedLibraries(_ libraries: [BookLibrary]) -> [BookLibrary] {
+    static func orderedLibraries(_ libraries: [LibraryRow]) -> [LibraryRow] {
         libraries.sorted {
             if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
             if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
@@ -184,11 +177,6 @@ final class CollectionStore: ObservableObject {
     private func invalidateLookupCaches() {
         syncAttentionCache = nil
         advanceItemOrderRevision()
-        cachedLibraries = nil
-        cachedCollections = nil
-        cachedItems = nil
-        cachedItemsByBookID = nil
-        cachedItemsByID = nil
     }
 
     /// 並び・出し入れが変わった(`itemOrderRevision` を進める)。古い番号の控えはその場で捨てる(2026-10-25 のリークの点検)。
@@ -203,53 +191,61 @@ final class CollectionStore: ObservableObject {
         registeredBookIDsMemo = nil
     }
 
-    private func allLibraries() -> [BookLibrary] {
-        if let cachedLibraries { return cachedLibraries }
-        // 閉じた後のストアは何も持たない(下の 2 つも同じ。releaseResources の後に終わった仕事が、コンテナの無い文脈を読んで落ちない
+    private func allLibraries() -> [LibraryRow] {
+        // 閉じた後のストアは何も持たない(下の読みの入口も同じ。releaseResources の後に終わった仕事が、コンテナの無い文脈を読んで落ちない
         // ように ―― テストで、閉じた後に書き終えた表紙の抽出が `item(withID:)` から読んで落ちた。2026-12-06)。
         guard !didRelease else { return [] }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<BookLibrary>())) ?? []
-        cachedLibraries = fetched
-        return fetched
+        return rows.all(LibraryRow.self).map(\.row)
     }
 
-    private func allCollections() -> [BookCollection] {
-        if let cachedCollections { return cachedCollections }
+    private func allCollections() -> [CollectionRow] {
         guard !didRelease else { return [] }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<BookCollection>())) ?? []
-        cachedCollections = fetched
-        return fetched
+        return rows.all(CollectionRow.self).map(\.row)
     }
 
     /// 登録してあるすべての本(全コレクション横断)。
-    func allItems() -> [CollectionItem] {
-        if let cachedItems { return cachedItems }
+    func allItems() -> [CollectionItemRow] {
         guard !didRelease else { return [] }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<CollectionItem>())) ?? []
-        cachedItems = fetched
-        return fetched
+        return rows.all(CollectionItemRow.self).map(\.row)
     }
 
-    /// bookID → その本の登録(全コレクション横断)。cachedItemsByBookIDのコメント参照。
-    private func itemsByBookID() -> [String: [CollectionItem]] {
-        if let cachedItemsByBookID { return cachedItemsByBookID }
-        let index = Dictionary(grouping: allItems(), by: \.bookID)
-        cachedItemsByBookID = index
-        return index
+    /// このライブラリのコレクション(並びは窓口の読み込み順。並べるのは呼ぶ側)。
+    private func collectionsOf(_ libraryID: UUID) -> [CollectionRow] {
+        guard !didRelease else { return [] }
+        return rows.rows(CollectionRow.self, parent: libraryID).map(\.row)
+    }
+
+    /// このコレクションの本(並びは窓口の読み込み順)。
+    private func itemsOf(_ collectionID: UUID) -> [CollectionItemRow] {
+        guard !didRelease else { return [] }
+        return rows.rows(CollectionItemRow.self, parent: collectionID).map(\.row)
+    }
+
+    /// 本の行を id で書き換える(保存しない ―― 操作の最後の `saveAndNotify` が保存する)。下の 2 つも同じ。
+    private func updateItem(_ id: UUID, _ change: (inout CollectionItemRow) -> Void) {
+        rows.update(CollectionItemRow.self, id: RecordID(value: id), deferred: true, change)
+    }
+
+    private func updateCollection(_ id: UUID, _ change: (inout CollectionRow) -> Void) {
+        rows.update(CollectionRow.self, id: RecordID(value: id), deferred: true, change)
+    }
+
+    private func updateLibrary(_ id: UUID, _ change: (inout LibraryRow) -> Void) {
+        rows.update(LibraryRow.self, id: RecordID(value: id), deferred: true, change)
     }
 
     /// ライブラリが1つも無ければ既定のものを1つ作る。ウェルカム画面の帯は「必ず1つ以上」を
     /// 前提に描く(空の帯には何も選べず、コレクションの作り先も無い)。
     func ensureDefaultLibrary() {
-        guard allLibraries().isEmpty else { return }
+        guard !didRelease, allLibraries().isEmpty else { return }
         // 名前は持たせるが、表示には使わない(BookLibrary.usesDefaultNameのコメント参照)。
-        let library = BookLibrary(
-            name: BookLibrary.defaultName(language: AppLanguage.currentLocale),
+        let library = LibraryRow(
+            name: LibraryRow.defaultName(language: AppLanguage.currentLocale),
             sortOrder: 0, usesDefaultName: true
         )
-        modelContext.insert(library)
+        rows.insert(library, deferred: true)
         invalidateLookupCaches()
-        try? modelContext.save()
+        rows.flush()
         libraries = [library]
     }
 
@@ -268,10 +264,10 @@ final class CollectionStore: ObservableObject {
         var didRename = false
         for library in allLibraries() where !library.usesDefaultName {
             let name = library.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard BookLibrary.allDefaultNames.contains(name) else { continue }
+            guard LibraryRow.allDefaultNames.contains(name) else { continue }
             var number = 2
             while hasLibraryNamed("\(name) \(number)") { number += 1 }
-            library.name = "\(name) \(number)"
+            updateLibrary(library.id) { $0.name = "\(name) \(number)" }
             didRename = true
         }
         guard didRename else { return }
@@ -288,10 +284,15 @@ final class CollectionStore: ObservableObject {
     ///   だけが使う ―― あちらは「追加日時の昇順で固定」して差分を取りやすくするための並びで、
     ///   画面の見え方とは別物(exportCollections参照)。
     func collections(
-        in library: BookLibrary, sort: ItemSortOption, applyingPins: Bool = true
-    ) -> [BookCollection] {
-        let sorted = sorted(library.collections, sort: sort)
+        in library: LibraryRow, sort: ItemSortOption, applyingPins: Bool = true
+    ) -> [CollectionRow] {
+        let sorted = sorted(collectionsOf(library.id), sort: sort)
         return applyingPins ? pinned(sorted, in: library) : sorted
+    }
+
+    /// このライブラリのコレクション(並べない。数・名前の重なり・書き出しの材料)。
+    func collections(in library: LibraryRow) -> [CollectionRow] {
+        collectionsOf(library.id)
     }
 
     /// 「常に先頭に表示」に指定されているコレクション(指定なし・指した先が既に無いときはnil)。
@@ -299,19 +300,24 @@ final class CollectionStore: ObservableObject {
     /// **idから毎回引き直す。**指した先が削除された/別のライブラリへ移されたときに、
     /// 引けない = 指定なしとして静かに戻るようにするため(BookLibrary.pinnedFirstCollectionID
     /// のコメント参照)。
-    func pinnedFirstCollection(in library: BookLibrary) -> BookCollection? {
-        collection(withID: library.pinnedFirstCollectionID, in: library)
+    func pinnedFirstCollection(in library: LibraryRow) -> CollectionRow? {
+        collection(withID: currentLibrary(library)?.pinnedFirstCollectionID, in: library)
     }
 
     /// 「常に末尾に表示」に指定されているコレクション(同上)。
-    func pinnedLastCollection(in library: BookLibrary) -> BookCollection? {
-        collection(withID: library.pinnedLastCollectionID, in: library)
+    func pinnedLastCollection(in library: LibraryRow) -> CollectionRow? {
+        collection(withID: currentLibrary(library)?.pinnedLastCollectionID, in: library)
     }
 
-    private func collection(withID id: UUID?, in library: BookLibrary) -> BookCollection? {
-        guard let id else { return nil }
-        return library.collections.first { $0.id == id }
+    private func collection(withID id: UUID?, in library: LibraryRow) -> CollectionRow? {
+        guard let id, let collection = collection(withID: id), collection.libraryID == library.id else { return nil }
+        return collection
     }
+
+    /// 渡された行の今の値(操作は渡された行の id だけを使い、今の値で判断する ―― 段 5。以前はモデルを受け取り、いつも今の値だった)。
+    private func currentLibrary(_ library: LibraryRow) -> LibraryRow? { self.library(withID: library.id) }
+    private func currentCollection(_ collection: CollectionRow) -> CollectionRow? { self.collection(withID: collection.id) }
+    private func currentItem(_ item: CollectionItemRow) -> CollectionItemRow? { self.item(withID: item.id) }
 
     /// 常に先頭/末尾に表示するコレクションを決める(ユーザー要望 2026-09-10)。
     ///
@@ -323,23 +329,28 @@ final class CollectionStore: ObservableObject {
     ///   - collection: 指定するコレクション。nilで指定なしへ戻す。
     ///   - atStart: trueなら先頭、falseなら末尾。
     func setPinnedCollection(
-        _ collection: BookCollection?, atStart: Bool, in library: BookLibrary
+        _ collection: CollectionRow?, atStart: Bool, in library: LibraryRow
     ) {
+        guard let library = currentLibrary(library) else { return }
         // 別のライブラリのコレクションは指定できない(設定の面はそのライブラリのぶんしか
         // 出さないので、ここも二重の防御)。
-        guard collection == nil || collection?.library?.id == library.id else { return }
+        guard collection == nil || collection.flatMap(currentCollection)?.libraryID == library.id else { return }
         let id = collection?.id
         if atStart {
             guard library.pinnedFirstCollectionID != id else { return }
-            library.pinnedFirstCollectionID = id
-            if id != nil, library.pinnedLastCollectionID == id {
-                library.pinnedLastCollectionID = nil
+            updateLibrary(library.id) { library in
+                library.pinnedFirstCollectionID = id
+                if id != nil, library.pinnedLastCollectionID == id {
+                    library.pinnedLastCollectionID = nil
+                }
             }
         } else {
             guard library.pinnedLastCollectionID != id else { return }
-            library.pinnedLastCollectionID = id
-            if id != nil, library.pinnedFirstCollectionID == id {
-                library.pinnedFirstCollectionID = nil
+            updateLibrary(library.id) { library in
+                library.pinnedLastCollectionID = id
+                if id != nil, library.pinnedFirstCollectionID == id {
+                    library.pinnedFirstCollectionID = nil
+                }
             }
         }
         saveAndNotify()
@@ -352,8 +363,13 @@ final class CollectionStore: ObservableObject {
     /// 「名前」は登録した時点のファイル名(CollectionItem.title)、「タイトル」は書誌の
     /// タイトル(BookTitleResolver)で、この2つは別物。前者はDBの列を読むだけだが、後者は
     /// 未登録の本ではファイル名からの推測が走る(sortedByTitle参照)。
-    func items(in collection: BookCollection, sort: ItemSortOption) -> [CollectionItem] {
-        sorted(collection.items, sort: sort)
+    func items(in collection: CollectionRow, sort: ItemSortOption) -> [CollectionItemRow] {
+        sorted(itemsOf(collection.id), sort: sort)
+    }
+
+    /// このコレクションの本(並べない。数・重なり・書き出しの材料)。
+    func items(in collection: CollectionRow) -> [CollectionItemRow] {
+        itemsOf(collection.id)
     }
 
     /// このコレクションの本を並べたときの先頭 `limit` 冊(本棚の札が描く分)。答えは `items(in:sort:)` の先頭と**必ず同じ**。
@@ -368,7 +384,7 @@ final class CollectionStore: ObservableObject {
     /// タイトル順のときだけ)と並び順。**抽出の結果(`isCoverResult`)だけは並びを変えない**ので控えを残す ―― ここを捨てると
     /// 抽出 1 冊ごとに全札の並べ替えに戻る。上位 N 件だけを選ぶ方法にしなかったのは、同じ名前の本どうしの前後まで今の
     /// 全件の並べ替えと一致させるため(札の見た目を 1 冊も変えない)。
-    func leadingItems(in collection: BookCollection, sort: ItemSortOption, limit: Int) -> [CollectionItem] {
+    func leadingItems(in collection: CollectionRow, sort: ItemSortOption, limit: Int) -> [CollectionItemRow] {
         let key = LeadingItemsMemoKey(collectionID: collection.id, sort: sort, limit: limit)
         let titleToken: String? = switch sort {
         case .titleAscending, .titleDescending: titleResolver.stateToken
@@ -376,7 +392,7 @@ final class CollectionStore: ObservableObject {
         }
         if let memo = leadingItemsMemo[key], memo.itemOrderRevision == itemOrderRevision,
            memo.fileDatesRevision == fileDatesRevision, memo.titleToken == titleToken {
-            return memo.items
+            return currentItems(memo.itemIDs)
         }
         // 古い控え(並びが変わった後のもの)は、消えた行を指していることがあるので持ち続けない。
         if leadingItemsMemoRevision != itemOrderRevision {
@@ -385,9 +401,16 @@ final class CollectionStore: ObservableObject {
         }
         let result = Array(items(in: collection, sort: sort).prefix(limit))
         leadingItemsMemo[key] = LeadingItemsMemoEntry(
-            itemOrderRevision: itemOrderRevision, fileDatesRevision: fileDatesRevision, titleToken: titleToken, items: result
+            itemOrderRevision: itemOrderRevision, fileDatesRevision: fileDatesRevision, titleToken: titleToken, itemIDs: result.map(\.id)
         )
         return result
+    }
+
+    /// 控えた id の並びを、窓口の今の行にして返す(段 5。控えは id だけを持ち、表紙の結果で控えを捨てない今の決まりのまま、表紙の状態は
+    /// 今の値になる)。消えた行は飛ばす(控えは並びが変わる変更で捨てるので、ふつうは無い)。
+    private func currentItems(_ ids: [UUID]) -> [CollectionItemRow] {
+        guard !didRelease else { return [] }
+        return ids.compactMap { rows.row(CollectionItemRow.self, id: RecordID(value: $0)) }
     }
 
     private struct LeadingItemsMemoKey: Hashable {
@@ -400,7 +423,7 @@ final class CollectionStore: ObservableObject {
         let itemOrderRevision: UInt64
         let fileDatesRevision: UInt64
         let titleToken: String?
-        let items: [CollectionItem]
+        let itemIDs: [UUID]
     }
 
     /// 札の先頭の控え(`leadingItems`)。`itemsMemo` と違ってランループをまたいで持つ(控えの寿命は `itemOrderRevision`)。
@@ -419,9 +442,9 @@ final class CollectionStore: ObservableObject {
     /// `keeping` の bookID の本は、検索に当たらなくても残す(インスペクタで直している本。直した題で検索から外れても、欄に焦点が
     /// ある間は一覧と選択に残す ―― `WelcomeLibraryState.bookKeptWhileEditing`。2026-10-04 のレビューの R2-2)。
     func items(
-        in collection: BookCollection, sort: ItemSortOption, matching query: LibrarySearchQuery?,
+        in collection: CollectionRow, sort: ItemSortOption, matching query: LibrarySearchQuery?,
         keeping keptBookID: String? = nil
-    ) -> [CollectionItem] {
+    ) -> [CollectionItemRow] {
         // 同じ描き直しの中で何度も求められる(コレクションの中の一覧は body の中で見出し・件数・格子・マーキーの範囲・右クリックの
         // 対象のために 5〜6 回、選んだセルごとの右クリックメニューでも)ので、控えから返す(`itemsMemo` のコメント)。
         let kept = query == nil ? nil : keptBookID
@@ -433,10 +456,10 @@ final class CollectionStore: ObservableObject {
             itemsMemo.removeAll()
             itemsMemoRevision = itemOrderRevision
         }
-        if let memoized = itemsMemo[key] { return memoized }
-        let result: [CollectionItem]
+        if let memoized = itemsMemo[key] { return currentItems(memoized) }
+        let result: [CollectionItemRow]
         if let query {
-            result = sorted(collection.items.filter { $0.bookID == kept || itemMatches($0, query: query) }, sort: sort)
+            result = sorted(itemsOf(collection.id).filter { $0.bookID == kept || itemMatches($0, query: query) }, sort: sort)
         } else {
             result = items(in: collection, sort: sort)
         }
@@ -468,13 +491,13 @@ final class CollectionStore: ObservableObject {
         let fileDatesRevision: UInt64
         let titleToken: String
     }
-    private var itemsMemo: [ItemsMemoKey: [CollectionItem]] = [:]
+    private var itemsMemo: [ItemsMemoKey: [UUID]] = [:]
     private var itemsMemoRevision: UInt64 = 0
     private static let itemsMemoLimit = 16
 
-    private func rememberItems(_ items: [CollectionItem], for key: ItemsMemoKey) {
+    private func rememberItems(_ items: [CollectionItemRow], for key: ItemsMemoKey) {
         if itemsMemo.count >= Self.itemsMemoLimit { itemsMemo.removeAll() }
-        itemsMemo[key] = items
+        itemsMemo[key] = items.map(\.id)
     }
 
     /// 並び・検索の当たりがタイトル(`BookTitleResolver`)で変わるか。
@@ -491,8 +514,8 @@ final class CollectionStore: ObservableObject {
     /// 一致するのは、**コレクションの名前**が一致するもの、または**中に一致する本がある**もの
     /// (本の名前・メタデータ。BookTitleResolver.searchableText参照)。
     func collections(
-        in library: BookLibrary, sort: ItemSortOption, matching query: LibrarySearchQuery?
-    ) -> [BookCollection] {
+        in library: LibraryRow, sort: ItemSortOption, matching query: LibrarySearchQuery?
+    ) -> [CollectionRow] {
         // 本棚の body は 1 回の描き直しでこれを 7 回前後呼び(見出し・件数・すべて選択・格子・マーキー・右クリックの相手)、検索中は
         // 名前の当たらないコレクションの全冊を照らす。`items(in:sort:matching:)` と同じ寿命で控える(2026-10-05 の効率の監査 B8)。
         let key = CollectionsMemoKey(
@@ -503,7 +526,7 @@ final class CollectionStore: ObservableObject {
             collectionsMemo.removeAll()
             collectionsMemoRevision = itemOrderRevision
         }
-        if let memoized = collectionsMemo[key] { return memoized }
+        if let memoized = collectionsMemo[key] { return memoized.compactMap { collection(withID: $0) } }
         let all = collections(in: library, sort: sort)
         let result = query.map { query in
             all.filter { collection in
@@ -512,7 +535,7 @@ final class CollectionStore: ObservableObject {
             }
         } ?? all
         if collectionsMemo.count >= Self.itemsMemoLimit { collectionsMemo.removeAll() }
-        collectionsMemo[key] = result
+        collectionsMemo[key] = result.map(\.id)
         return result
     }
 
@@ -525,18 +548,18 @@ final class CollectionStore: ObservableObject {
         let itemOrderRevision: UInt64
         let titleToken: String
     }
-    private var collectionsMemo: [CollectionsMemoKey: [BookCollection]] = [:]
+    private var collectionsMemo: [CollectionsMemoKey: [UUID]] = [:]
     private var collectionsMemoRevision: UInt64 = 0
 
-    /// コレクションの冊数(札・見出し・インスペクタ)。`collection.items.count` は対多の関連を丸ごと読み出すので、出し入れの
+    /// コレクションの冊数(札・見出し・インスペクタ)。窓口から親の子を全部引くので、出し入れの
     /// 番号(`itemOrderRevision`)が同じ間は控える(2026-10-05 の効率の監査 B8)。
-    func itemCount(in collection: BookCollection) -> Int {
+    func itemCount(in collection: CollectionRow) -> Int {
         if itemCountMemoRevision != itemOrderRevision {
             itemCountMemo.removeAll()
             itemCountMemoRevision = itemOrderRevision
         }
         if let count = itemCountMemo[collection.id] { return count }
-        let count = collection.items.count
+        let count = itemsOf(collection.id).count
         itemCountMemo[collection.id] = count
         return count
     }
@@ -547,48 +570,48 @@ final class CollectionStore: ObservableObject {
     ///
     /// 絞り込んだ一覧からコレクションを開くとき、検索を残すかどうかをこれで決める
     /// (WelcomeLibraryState.searchTextのコメント参照)。
-    func containsItem(in collection: BookCollection, matching query: LibrarySearchQuery) -> Bool {
-        collection.items.contains { itemMatches($0, query: query) }
+    func containsItem(in collection: CollectionRow, matching query: LibrarySearchQuery) -> Bool {
+        itemsOf(collection.id).contains { itemMatches($0, query: query) }
     }
 
-    private func itemMatches(_ item: CollectionItem, query: LibrarySearchQuery) -> Bool {
+    private func itemMatches(_ item: CollectionItemRow, query: LibrarySearchQuery) -> Bool {
         query.matches(normalized: titleResolver.searchableText(forBookID: item.bookID))
     }
 
     /// これらのコレクションを指している「常に先頭/末尾」の指定を、すべてのライブラリから外す。
     /// **削除・別のライブラリへの移動の前に呼ぶ**(保存は呼び出し側のsaveAndNotifyに乗せる)。
     ///
-    /// 引く側(pinnedFirstCollection)はどのみち`library.collections`の中からしか探さないので、
+    /// 引く側(pinnedFirstCollection)はどのみちそのライブラリのコレクションの中からしか探さないので、
     /// これを呼ばなくても表示は正しい。それでも消しておくのは、設定の面に「指定なし」以外の
     /// 何かが残らないようにするためと、移したコレクションを元のライブラリへ戻したときに
     /// 固定が勝手に復活しないようにするため。
     private func clearPins(referencing collectionIDs: Set<UUID>) {
         guard !collectionIDs.isEmpty else { return }
         for library in allLibraries() {
-            if let id = library.pinnedFirstCollectionID, collectionIDs.contains(id) {
-                library.pinnedFirstCollectionID = nil
-            }
-            if let id = library.pinnedLastCollectionID, collectionIDs.contains(id) {
-                library.pinnedLastCollectionID = nil
+            let clearsFirst = library.pinnedFirstCollectionID.map(collectionIDs.contains) ?? false
+            let clearsLast = library.pinnedLastCollectionID.map(collectionIDs.contains) ?? false
+            guard clearsFirst || clearsLast else { continue }
+            updateLibrary(library.id) { library in
+                if clearsFirst { library.pinnedFirstCollectionID = nil }
+                if clearsLast { library.pinnedLastCollectionID = nil }
             }
         }
     }
 
-    func library(withID id: UUID) -> BookLibrary? {
-        allLibraries().first { $0.id == id }
+    func library(withID id: UUID) -> LibraryRow? {
+        guard !didRelease else { return nil }
+        return rows.row(LibraryRow.self, id: RecordID(value: id))
     }
 
-    func collection(withID id: UUID) -> BookCollection? {
-        allCollections().first { $0.id == id }
+    func collection(withID id: UUID) -> CollectionRow? {
+        guard !didRelease else { return nil }
+        return rows.row(CollectionRow.self, id: RecordID(value: id))
     }
 
-    func item(withID id: UUID) -> CollectionItem? {
-        if let cachedItemsByID { return cachedItemsByID[id] }
-        // 同じ id の行が 2 つあることは無い(作るたびに新しい UUID)が、あっても落ちないよう先に見つけたほうを残す
-        // (以前の`first { $0.id == id }`と同じ答え)。
-        let index = Dictionary(allItems().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        cachedItemsByID = index
-        return index[id]
+    /// 同じ id の行が 2 つあることは無い(作るたびに新しい UUID)が、あっても窓口が先に読んだほうを残す(以前の索引と同じ答え)。
+    func item(withID id: UUID) -> CollectionItemRow? {
+        guard !didRelease else { return nil }
+        return rows.row(CollectionItemRow.self, id: RecordID(value: id))
     }
 
     /// このアプリのコレクションに登録されている本のbookID一覧(「このアプリが知っている本」を
@@ -620,13 +643,13 @@ final class CollectionStore: ObservableObject {
 
     /// この本が登録されているコレクションの件数(同じ本を複数のコレクションへ入れられるため件数)。
     func membershipCount(forBookID bookID: String) -> Int {
-        itemsByBookID()[bookID]?.count ?? 0
+        items(forBookID: bookID).count
     }
 
     /// この本を指すセキュリティスコープ付きブックマークのうち最初に見つかったもの
     /// (BookmarkStoreの同名メソッドと同じ用途)。
     func anyBookmarkData(forBookID bookID: String) -> Data? {
-        guard itemsByBookID()[bookID]?.isEmpty == false else { return nil }
+        guard !items(forBookID: bookID).isEmpty else { return nil }
         return records.anchorsNow(for: [bookID])[bookID]?.bookmarkData
     }
 
@@ -636,29 +659,29 @@ final class CollectionStore: ObservableObject {
     /// 同じライブラリの中に同じ名前のコレクションが既にあるか(前後の空白を除いた完全一致)。
     /// `excluding`にはリネーム中のコレクション自身を渡す(自分の名前とは衝突させない)。
     func hasCollectionNamed(
-        _ name: String, in library: BookLibrary, excluding: BookCollection? = nil
+        _ name: String, in library: LibraryRow, excluding: CollectionRow? = nil
     ) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        return library.collections.contains {
+        return collectionsOf(library.id).contains {
             $0.id != excluding?.id
                 && $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
         }
     }
 
     /// 同じ名前のライブラリが既にあるか(ライブラリは1階層なので全体で見る)。
-    func hasLibraryNamed(_ name: String, excluding: BookLibrary? = nil) -> Bool {
+    func hasLibraryNamed(_ name: String, excluding: LibraryRow? = nil) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         return allLibraries().contains {
-            // 既定のライブラリは全言語の既定名を塞ぐ(BookLibrary.occupiedNames参照)。
+            // 既定のライブラリは全言語の既定名を塞ぐ(LibraryRow.occupiedNames参照)。
             $0.id != excluding?.id && $0.occupiedNames.contains(trimmed)
         }
     }
 
     // MARK: - 並び順
 
-    private func sorted(_ collections: [BookCollection], sort: ItemSortOption) -> [BookCollection] {
+    private func sorted(_ collections: [CollectionRow], sort: ItemSortOption) -> [CollectionRow] {
         switch sort {
         case .nameAscending:
             return collections.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -688,13 +711,13 @@ final class CollectionStore: ObservableObject {
     ///
     /// **並び順の昇降に関わらず位置は変わらない。** 「未分類」のような棚を端に固定しておくための
     /// 設定なので、ソートの都合で反対側へ回ってしまっては意味が無い。
-    private func pinned(_ collections: [BookCollection], in library: BookLibrary) -> [BookCollection] {
+    private func pinned(_ collections: [CollectionRow], in library: LibraryRow) -> [CollectionRow] {
         let firstID = pinnedFirstCollection(in: library)?.id
         let lastID = pinnedLastCollection(in: library)?.id
         guard firstID != nil || lastID != nil else { return collections }
-        var head: [BookCollection] = []
-        var tail: [BookCollection] = []
-        var middle: [BookCollection] = []
+        var head: [CollectionRow] = []
+        var tail: [CollectionRow] = []
+        var middle: [CollectionRow] = []
         for collection in collections {
             if collection.id == firstID {
                 head.append(collection)
@@ -707,10 +730,10 @@ final class CollectionStore: ObservableObject {
         return head + middle + tail
     }
 
-    private func sorted(_ items: [CollectionItem], sort: ItemSortOption) -> [CollectionItem] {
+    private func sorted(_ items: [CollectionItemRow], sort: ItemSortOption) -> [CollectionItemRow] {
         switch sort {
-        // 比べる値は 1 冊 1 回だけ読む(SwiftData の行の属性は読むたびに重い。比べるたびに 2 冊ぶん読むと、1 万冊の並べ替えで
-        // 秒に届いた ―― 2026-10-06 の応答性の点検 R4-4)。比べ方・入力の順は以前と同じなので並びも同じ。
+        // 比べる値は 1 冊 1 回だけ取り出す(2026-10-06 の応答性の点検 R4-4 ―― 当時は SwiftData の行の属性を読むたびに重かった。
+        // 行の値になった今も形は変えない)。比べ方・入力の順は以前と同じなので並びも同じ。
         case .nameAscending:
             return items.map { (item: $0, name: $0.title) }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.item)
@@ -740,8 +763,8 @@ final class CollectionStore: ObservableObject {
     /// 安定ではないので、描き直すたびに順番が入れ替わらないよう最後まで決め手を用意する
     /// (sortedByTitleと同じ)。
     private func sortedByFileDate(
-        _ items: [CollectionItem], ascending: Bool, date: KeyPath<BookFileDates, Date?>
-    ) -> [CollectionItem] {
+        _ items: [CollectionItemRow], ascending: Bool, date: KeyPath<BookFileDates, Date?>
+    ) -> [CollectionItemRow] {
         let keyed = items.map { (item: $0, date: fileDatesByItemID[$0.id]?[keyPath: date], name: $0.title) }
         return keyed.sorted { lhs, rhs in
             switch (lhs.date, rhs.date) {
@@ -766,7 +789,7 @@ final class CollectionStore: ObservableObject {
     /// タイトルが同じ本(同じ作品の別ファイル・タイトルを空にして登録した本)はファイル名で
     /// 決める。`sorted(by:)`は安定ではないので、決め手を最後まで用意しておかないと、
     /// 同じ並びを描き直すたびに順番が入れ替わりうる。
-    private func sortedByTitle(_ items: [CollectionItem], ascending: Bool) -> [CollectionItem] {
+    private func sortedByTitle(_ items: [CollectionItemRow], ascending: Bool) -> [CollectionItemRow] {
         let wanted: ComparisonResult = ascending ? .orderedAscending : .orderedDescending
         let keyed = items.map { (item: $0, title: titleResolver.title(forBookID: $0.bookID), name: $0.title) }
         return keyed.sorted { lhs, rhs in
@@ -781,29 +804,32 @@ final class CollectionStore: ObservableObject {
     /// 新しいライブラリを作る。名前が空・重複している場合はnil(呼び出し側のシートが
     /// hasLibraryNamedで事前に検証しているので、ここは二重の防御)。
     @discardableResult
-    func createLibrary(name: String) -> BookLibrary? {
+    func createLibrary(name: String) -> LibraryRow? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !hasLibraryNamed(trimmed) else { return nil }
         // 末尾の番号は「今ある番号の最大 + 1」(監査 H-14。以前は数を使い、取り消しで戻したライブラリの番号と重なりえた)。
-        let library = BookLibrary(name: trimmed, sortOrder: (allLibraries().map(\.sortOrder).max() ?? -1) + 1)
-        modelContext.insert(library)
+        let library = LibraryRow(name: trimmed, sortOrder: (allLibraries().map(\.sortOrder).max() ?? -1) + 1)
+        rows.insert(library, deferred: true)
         invalidateLookupCaches()
         saveAndNotify()
         reload()
         return library
     }
 
-    func rename(_ library: BookLibrary, to newName: String) {
+    func rename(_ library: LibraryRow, to newName: String) {
+        guard let library = currentLibrary(library) else { return }
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !hasLibraryNamed(trimmed, excluding: library) else { return }
         // 名前を変えずに確定した(シートの初期値は表示している見出し ―― 既定のグループなら表示言語の既定名)なら何もしない。
         // 既定のグループのまま残す(2026-12-06 のコードレビュー。以前は読み込み直しの `adoptDefaultLibraryName` が既定へ戻していたが、
         // 名前で既定のグループに戻す仕組みは外した ―― 名前を変えずに OK を押しただけで、表示言語に付いていかなくなった)。
         guard trimmed != library.displayName(language: AppLanguage.currentLocale) else { return }
-        library.name = trimmed
-        // 名前が付いた時点で「既定のライブラリ」ではなくなる(以後は表示言語で変わらない。付けた名前が既定名と同じでも、付けた
-        // 名前のまま ―― 既定のグループが別にあるときは、その名前は付けられない。hasLibraryNamed)。
-        library.usesDefaultName = false
+        updateLibrary(library.id) { library in
+            library.name = trimmed
+            // 名前が付いた時点で「既定のライブラリ」ではなくなる(以後は表示言語で変わらない。付けた名前が既定名と同じでも、付けた
+            // 名前のまま ―― 既定のグループが別にあるときは、その名前は付けられない。hasLibraryNamed)。
+            library.usesDefaultName = false
+        }
         saveAndNotify()
         reload()
     }
@@ -821,14 +847,14 @@ final class CollectionStore: ObservableObject {
     func reorderLibraries(_ orderedIDs: [UUID]) {
         let all = allLibraries()
         guard orderedIDs.count == all.count, Set(orderedIDs).count == all.count else { return }
-        var byID: [UUID: BookLibrary] = [:]
+        var byID: [UUID: LibraryRow] = [:]
         for library in all { byID[library.id] = library }
         guard orderedIDs.allSatisfy({ byID[$0] != nil }) else { return }
 
         var didChange = false
         for (index, id) in orderedIDs.enumerated() {
             guard let library = byID[id], library.sortOrder != index else { continue }
-            library.sortOrder = index
+            updateLibrary(id) { $0.sortOrder = index }
             didChange = true
         }
         guard didChange else { return }
@@ -843,8 +869,9 @@ final class CollectionStore: ObservableObject {
     /// 表示のたびに行うため、切り替えは即時かつ無損失(CoverImageResolver.cropped(_:to:anchor:)
     /// のコメント参照)。`.collectionsDidChange`で他のウインドウの一覧も描き直される。
     func setCoverAppearance(
-        _ library: BookLibrary, aspectRatio: CoverAspectRatio, anchor: CoverCropAnchor, fit: CoverFit
+        _ library: LibraryRow, aspectRatio: CoverAspectRatio, anchor: CoverCropAnchor, fit: CoverFit
     ) {
+        guard let library = currentLibrary(library) else { return }
         // 正方形の枠では「向きで切り替える」は選べない(CoverFit.byOrientation)。形を正方形へ変えたとき・読み込んだ値がそうなって
         // いるときは「切り取って埋める」へ戻す。
         let fit = fit.available(frameAspect: aspectRatio.value)
@@ -852,9 +879,11 @@ final class CollectionStore: ObservableObject {
                 || library.coverFit != fit else {
             return
         }
-        library.coverAspectRatio = aspectRatio
-        library.coverCropAnchor = anchor
-        library.coverFit = fit
+        updateLibrary(library.id) { library in
+            library.coverAspectRatio = aspectRatio
+            library.coverCropAnchor = anchor
+            library.coverFit = fit
+        }
         saveAndNotify()
         reload()
     }
@@ -865,13 +894,13 @@ final class CollectionStore: ObservableObject {
     /// **ライブラリが1つしか無いときは何もしない。** 帯が空になると、コレクションの作り先が
     /// 無くなってウェルカム画面が操作不能になるため(ensureDefaultLibraryが次の起動で作り直す
     /// までの間、今開いている画面が壊れる)。UI側も2つ以上あるときだけ削除を出す。
-    func delete(_ library: BookLibrary) {
-        guard allLibraries().count > 1 else { return }
+    func delete(_ library: LibraryRow) {
+        guard allLibraries().count > 1, currentLibrary(library) != nil else { return }
         // カスケードで消える前に、カバー画像のファイルを消すためのidを集めておく
         // (SwiftDataのcascadeはディスク上のファイルまでは面倒を見ない)。
-        let itemIDs = library.collections.flatMap { $0.items.map(\.id) }
-        let collectionIDs = library.collections.map(\.id)
-        modelContext.delete(library)
+        let collectionIDs = collectionsOf(library.id).map(\.id)
+        let itemIDs = collectionIDs.flatMap { itemsOf($0).map(\.id) }
+        rows.delete([RecordID(value: library.id)], deferred: true)
         invalidateLookupCaches()
         saveAndNotify()
         removeCovers(itemIDs)
@@ -892,55 +921,57 @@ final class CollectionStore: ObservableObject {
     ///   画面から作るコレクションは今までどおり、空では作らない。
     @discardableResult
     func createCollection(
-        name: String, in library: BookLibrary, items: [PendingItem], allowsEmpty: Bool = false
-    ) -> BookCollection? {
+        name: String, in library: LibraryRow, items: [PendingItem], allowsEmpty: Bool = false
+    ) -> CollectionRow? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !hasCollectionNamed(trimmed, in: library), allowsEmpty || !items.isEmpty else {
+        guard currentLibrary(library) != nil, !trimmed.isEmpty, !hasCollectionNamed(trimmed, in: library),
+              allowsEmpty || !items.isEmpty else {
             return nil
         }
-        let collection = BookCollection(name: trimmed, library: library)
-        modelContext.insert(collection)
+        let collection = CollectionRow(name: trimmed, libraryID: library.id)
+        // 本の行を先に決める(段 5)。1冊も入らなかった(ブックマークが作れない等)ら、何も書かずに終わる ―― 以前は作りかけの行を
+        // 足してから消して保存していた。
+        let planned = plannedItems(items, collectionID: collection.id, existing: [])
+        guard allowsEmpty || !planned.rows.isEmpty else { return nil }
+        rows.insert(collection, deferred: true)
+        insertPlannedItems(planned)
         invalidateLookupCaches()
-        let added = insertItems(items, into: collection)
-        guard allowsEmpty || !added.isEmpty else {
-            // 1冊も入らなかった(ブックマークが作れない等)。作りかけの行を残さない。
-            modelContext.delete(collection)
-            invalidateLookupCaches()
-            try? modelContext.save()
-            return nil
-        }
         saveAndNotify()
         reload()
         return collection
     }
 
-    func rename(_ collection: BookCollection, to newName: String) {
+    func rename(_ collection: CollectionRow, to newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let library = collection.library,
+        guard !trimmed.isEmpty, let collection = currentCollection(collection),
+              let library = collection.libraryID.flatMap(library(withID:)),
               !hasCollectionNamed(trimmed, in: library, excluding: collection)
         else { return }
-        collection.name = trimmed
-        collection.updatedAt = Date()
+        updateCollection(collection.id) { collection in
+            collection.name = trimmed
+            collection.updatedAt = Date()
+        }
         saveAndNotify()
         reload()
     }
 
-    func delete(_ collection: BookCollection) {
+    func delete(_ collection: CollectionRow) {
         delete([collection])
     }
 
     /// コレクションをまとめて削除する(編集モードで選んだぶんをゴミ箱から)。
     /// 1件ずつ消すとそのたびにsave()と通知が走るため、まとめて消して保存は1回だけにする
     /// (removeItems(forBookID:)と同じ理由)。
-    func delete(_ collections: [BookCollection]) {
+    func delete(_ collections: [CollectionRow]) {
+        let collections = collections.compactMap(currentCollection)
         guard !collections.isEmpty else { return }
         // カスケードで消える前に、カバー画像のファイルを消すためのidを集めておく
         // (SwiftDataのcascadeはディスク上のファイルまでは面倒を見ない)。
-        let itemIDs = collections.flatMap { $0.items.map(\.id) }
         let collectionIDs = collections.map(\.id)
+        let itemIDs = collectionIDs.flatMap { itemsOf($0).map(\.id) }
         // 消える前に、常に先頭/末尾の指定から外しておく(clearPins(referencing:)参照)。
         clearPins(referencing: Set(collectionIDs))
-        for collection in collections { modelContext.delete(collection) }
+        rows.delete(collectionIDs.map(RecordID.init(value:)), deferred: true)
         invalidateLookupCaches()
         saveAndNotify()
         removeCovers(itemIDs)
@@ -956,13 +987,15 @@ final class CollectionStore: ObservableObject {
     /// `canMove(_:to:)`で先に見て、その行を選べないようにする(押しても何も起きないボタンを
     /// 押させない)。
     @discardableResult
-    func move(_ collection: BookCollection, to library: BookLibrary) -> Bool {
+    func move(_ collection: CollectionRow, to library: LibraryRow) -> Bool {
         guard canMove(collection, to: library) else { return false }
         // 元のライブラリの「常に先頭/末尾」の指定から外す(clearPins(referencing:)参照)。
         clearPins(referencing: [collection.id])
-        collection.library = library
-        // 「更新順」の並びで、移したものが上に来るようにする(棚をいじった記録として素直)。
-        collection.updatedAt = Date()
+        updateCollection(collection.id) { collection in
+            collection.libraryID = library.id
+            // 「更新順」の並びで、移したものが上に来るようにする(棚をいじった記録として素直)。
+            collection.updatedAt = Date()
+        }
         invalidateLookupCaches()
         saveAndNotify()
         reload()
@@ -979,16 +1012,18 @@ final class CollectionStore: ObservableObject {
     /// どれが動いてどれが残ったのかが画面から読めない ―― 呼び出し側は`canMove(_:to:)`を
     /// 全部について先に見て、1つでも通らなければその行き先を選べないようにする。
     @discardableResult
-    func move(_ collections: [BookCollection], to library: BookLibrary) -> Bool {
+    func move(_ collections: [CollectionRow], to library: LibraryRow) -> Bool {
         guard !collections.isEmpty,
               collections.allSatisfy({ canMove($0, to: library) })
         else { return false }
         clearPins(referencing: Set(collections.map(\.id)))
         let now = Date()
         for collection in collections {
-            collection.library = library
-            // 「更新順」の並びで、移したものが上に来るようにする(棚をいじった記録として素直)。
-            collection.updatedAt = now
+            updateCollection(collection.id) { collection in
+                collection.libraryID = library.id
+                // 「更新順」の並びで、移したものが上に来るようにする(棚をいじった記録として素直)。
+                collection.updatedAt = now
+            }
         }
         invalidateLookupCaches()
         saveAndNotify()
@@ -997,8 +1032,9 @@ final class CollectionStore: ObservableObject {
     }
 
     /// このコレクションをそのライブラリへ移せるか(いま居るライブラリと、名前が衝突する先を除く)。
-    func canMove(_ collection: BookCollection, to library: BookLibrary) -> Bool {
-        guard collection.library?.id != library.id else { return false }
+    func canMove(_ collection: CollectionRow, to library: LibraryRow) -> Bool {
+        guard let collection = currentCollection(collection), currentLibrary(library) != nil,
+              collection.libraryID != library.id else { return false }
         return !hasCollectionNamed(collection.name, in: library)
     }
 
@@ -1079,7 +1115,7 @@ final class CollectionStore: ObservableObject {
     /// 登録済みの本を、その登録のブックマークを引き継いで別のコレクションへ足すための材料(ファイルには触らない。
     /// WelcomeDropHandling.addKnownBooks)。**シークレットフォルダの本は外す**(`makePendingItems` と同じ ―― 開かずに本の
     /// パスを書く経路は、場所で決める。CLAUDE.md「Secret folders」)。アプリの一覧の写し(作り置きの照合役)で確かめる。
-    func pendingItems(reusing items: [CollectionItem]) -> [PendingItem] {
+    func pendingItems(reusing items: [CollectionItemRow]) -> [PendingItem] {
         // 何冊も続けて確かめるので、照合役を 1 回だけ取り出す(CLAUDE.md「Secret folders」)。
         let secretFolders = SecretFolderStore.currentAppWideMatcher
         // 手がかりは記録から 1 回の問い合わせで(窓口 C)。
@@ -1113,81 +1149,72 @@ final class CollectionStore: ObservableObject {
     /// (1件ずつsaveするとJSON取り込みが
     /// 目に見えて遅くなる)。
     @discardableResult
-    func add(_ items: [PendingItem], to collection: BookCollection) -> [CollectionItem] {
-        let added = insertItems(items, into: collection)
-        guard !added.isEmpty else { return [] }
-        collection.updatedAt = Date()
+    func add(_ items: [PendingItem], to collection: CollectionRow) -> [CollectionItemRow] {
+        guard currentCollection(collection) != nil else { return [] }
+        let planned = plannedItems(items, collectionID: collection.id, existing: itemsOf(collection.id))
+        guard !planned.rows.isEmpty else { return [] }
+        insertPlannedItems(planned)
+        invalidateLookupCaches()
+        updateCollection(collection.id) { $0.updatedAt = Date() }
         saveAndNotify()
-        return added
+        return planned.rows
     }
 
-    /// save()も通知もしない、行を作るところだけ(createCollection/addが共有する)。
-    private func insertItems(_ items: [PendingItem], into collection: BookCollection) -> [CollectionItem] {
-        // collection.itemsはリレーションシップなので、まだsave()していないこのバッチ内の
-        // 追加を反映しないことがある。重複判定と連番の材料はローカルに持っておく
-        var existingPaths = Set(collection.items.map(\.bookID))
+    /// 足す本の行と記録の手がかり(`plannedItems` が決め、`insertPlannedItems` が書く)。
+    private struct PlannedItems {
+        var rows: [CollectionItemRow] = []
+        var registered: [String: BookRowAnchors?] = [:]
+        var fileDates: [UUID: BookFileDates] = [:]
+    }
+
+    /// 足す本の行を決める(書かない。createCollection/addが共有する)。`existing` はそのコレクションに今ある本。
+    private func plannedItems(_ items: [PendingItem], collectionID: UUID, existing: [CollectionItemRow]) -> PlannedItems {
+        var existingPaths = Set(existing.map(\.bookID))
         // 識別子は記録から 1 回の問い合わせで(窓口 C)。
         var existingIdentifiers = Set(records.anchorsNow(for: Array(existingPaths)).values.compactMap(\.fileNodeIdentifier))
-        var registered: [String: BookRowAnchors?] = [:]
-        var nextSortOrder = collection.items.count
-        var created: [CollectionItem] = []
+        var planned = PlannedItems()
+        var nextSortOrder = existing.count
 
         for pending in items {
             let bookID = pending.url.path
             if existingPaths.contains(bookID) { continue }
             if let identifier = pending.identifier, existingIdentifiers.contains(identifier) { continue }
-            // コレクションへは後でまとめてつなぐ(下の `append(contentsOf:)`)。
-            let item = CollectionItem(
-                bookID: bookID,
-                title: pending.title,
-                collection: nil,
-                sortOrder: nextSortOrder
-            )
-            registered[bookID] = BookRowAnchors(fileNodeIdentifier: pending.identifier, bookmarkData: pending.bookmarkData)
-            modelContext.insert(item)
-            if let dates = pending.fileDates { fileDatesByItemID[item.id] = dates }
+            let item = CollectionItemRow(bookID: bookID, title: pending.title, collectionID: collectionID, sortOrder: nextSortOrder)
+            planned.registered[bookID] = BookRowAnchors(fileNodeIdentifier: pending.identifier, bookmarkData: pending.bookmarkData)
+            if let dates = pending.fileDates { planned.fileDates[item.id] = dates }
             existingPaths.insert(bookID)
             if let identifier = pending.identifier { existingIdentifiers.insert(identifier) }
             nextSortOrder += 1
-            created.append(item)
+            planned.rows.append(item)
         }
-        // **1 冊ずつつながない**(2026-10-06 の応答性の点検 R4-3)。SwiftData は行をコレクションへつなぐたびに逆の関係
-        // (`collection.items`)を写し直すようで、1 冊ずつつなぐと「足す冊数 × コレクションの冊数」になった(実測 1 万冊で 7.9 秒、
-        // まとめてつなぐと 0.8 秒)。
-        // 手がかりは行ではなく記録へ(窓口 C。まとめて 1 回)。
-        records.register(registered, owner: .collection)
-        if !created.isEmpty {
-            collection.items.append(contentsOf: created)
-            invalidateLookupCaches()
-        }
-        return created
+        return planned
     }
 
-    /// 多くの本をまとめてコレクションから外して消す(`remove(_:)`・`removeItems(forBookID:)`・`performRemoval`)。
-    ///
-    /// **先にコレクションの側からまとめて外す**(2026-10-06 の応答性の点検 R4-1)。1 冊ずつ `delete` すると、SwiftData がそのたびに
-    /// 相手のコレクションの `items` を写し直し、「消す冊数 × コレクションの冊数」になった(実測 1000/1 万冊で 6.4 秒 → 0.66 秒)。
-    /// 外した後は `item.collection` が nil になるので、どのコレクションに入っていたかは呼ぶ側が先に控えること。
-    private func deleteItems(_ items: [CollectionItem]) {
-        var idsByCollection: [ObjectIdentifier: (collection: BookCollection, ids: Set<UUID>)] = [:]
-        for item in items {
-            guard let collection = item.collection else { continue }
-            idsByCollection[ObjectIdentifier(collection), default: (collection, [])].ids.insert(item.id)
-        }
-        for (collection, ids) in idsByCollection.values {
-            collection.items.removeAll { ids.contains($0.id) }
-        }
-        for item in items { modelContext.delete(item) }
+    /// 決めた本の行を書く(保存しない)。コレクションへのつなぎは窓口がまとめて 1 回で行う(2026-10-06 の応答性の点検 R4-3 ―― 1 冊ずつ
+    /// つなぐと「足す冊数 × コレクションの冊数」になった。実測 1 万冊で 7.9 秒、まとめてつなぐと 0.8 秒)。
+    private func insertPlannedItems(_ planned: PlannedItems) {
+        // 手がかりは行ではなく記録へ(窓口 C。まとめて 1 回)。
+        records.register(planned.registered, owner: .collection)
+        guard !planned.rows.isEmpty else { return }
+        rows.insert(planned.rows, deferred: true)
+        for (id, dates) in planned.fileDates { fileDatesByItemID[id] = dates }
+    }
+
+    /// 多くの本をまとめてコレクションから外して消す(`remove(_:)`・`removeItems(forBookID:)`・`performRemoval`)。保存しない。
+    /// コレクションの側からまとめて外すのは窓口(2026-10-06 の応答性の点検 R4-1 ―― 1 冊ずつ消すと「消す冊数 × コレクションの冊数」に
+    /// なった。実測 1000/1 万冊で 6.4 秒 → 0.66 秒)。
+    private func deleteItems(_ items: [CollectionItemRow]) {
+        rows.delete(items.map { RecordID(value: $0.id) }, deferred: true)
     }
 
     /// 本をコレクションから外す(カバー画像のファイルも消す)。
-    func remove(_ item: CollectionItem) {
+    func remove(_ item: CollectionItemRow) {
+        guard let item = currentItem(item) else { return }
         let itemID = item.id
         let bookID = item.bookID
-        let collection = item.collection
-        modelContext.delete(item)
+        deleteItems([item])
         invalidateLookupCaches()
-        collection?.updatedAt = Date()
+        if let collectionID = item.collectionID { updateCollection(collectionID) { $0.updatedAt = Date() } }
         saveAndNotify(bookID: bookID)
         removeCovers([itemID])
         locationByItemID.removeValue(forKey: itemID)
@@ -1198,18 +1225,14 @@ final class CollectionStore: ObservableObject {
     /// `.collectionsDidChange`のuserInfoに**bookIDは付けない** ―― 複数の本にまたがるので
     /// 1冊ぶんしか入らない枠に何を入れても正しくない(Notification.Name.collectionsDidChangeの
     /// コメント参照。付けなければ受け手は「何かが変わった」として全体を見直す)。
-    func remove(_ items: [CollectionItem]) {
+    func remove(_ items: [CollectionItemRow]) {
+        let items = items.compactMap(currentItem)
         guard !items.isEmpty else { return }
         let itemIDs = items.map(\.id)
         let now = Date()
-        var touchedCollections: [ObjectIdentifier: BookCollection] = [:]
-        for item in items {
-            if let collection = item.collection {
-                touchedCollections[ObjectIdentifier(collection)] = collection
-            }
-        }
+        let touchedCollections = Set(items.compactMap(\.collectionID))
         deleteItems(items)
-        for collection in touchedCollections.values { collection.updatedAt = now }
+        for id in touchedCollections { updateCollection(id) { $0.updatedAt = now } }
         invalidateLookupCaches()
         saveAndNotify()
         removeCovers(itemIDs)
@@ -1230,19 +1253,13 @@ final class CollectionStore: ObservableObject {
     func removeItems(forBookIDs bookIDs: [String]) {
         let wanted = Set(bookIDs)
         guard !wanted.isEmpty else { return }
-        let index = itemsByBookID()
-        let targets = wanted.flatMap { index[$0] ?? [] }
+        let targets = wanted.flatMap { items(forBookID: $0) }
         guard !targets.isEmpty else { return }
         let itemIDs = targets.map(\.id)
         let now = Date()
-        var touchedCollections: [ObjectIdentifier: BookCollection] = [:]
-        for item in targets {
-            if let collection = item.collection {
-                touchedCollections[ObjectIdentifier(collection)] = collection
-            }
-        }
+        let touchedCollections = Set(targets.compactMap(\.collectionID))
         deleteItems(targets)
-        for collection in touchedCollections.values { collection.updatedAt = now }
+        for id in touchedCollections { updateCollection(id) { $0.updatedAt = now } }
         invalidateLookupCaches()
         // 1 冊なら従来どおりその本の知らせ。何冊もなら本を限らない知らせ(受け手は全体を見直す)。
         saveAndNotify(bookID: wanted.count == 1 ? wanted.first : nil)
@@ -1265,7 +1282,7 @@ final class CollectionStore: ObservableObject {
     /// 描き直しを起こす。起動のたびに0から始まるが、比べる相手も同じ起動の中の値なので困らない。
     private(set) var coverRevisionByItemID: [UUID: Int] = [:]
 
-    func coverRevision(for item: CollectionItem) -> Int {
+    func coverRevision(for item: CollectionItemRow) -> Int {
         coverRevisionByItemID[item.id] ?? 0
     }
 
@@ -1273,24 +1290,29 @@ final class CollectionStore: ObservableObject {
     ///
     /// setCoverStatus(.ready, ...)と違って、**状態も比も変わっていなくても**描き直させる
     /// (coverRevisionByItemIDのコメント参照)。
-    func setCoverReady(aspect: Double, for item: CollectionItem) {
+    func setCoverReady(aspect: Double, for item: CollectionItemRow) {
+        guard let item = currentItem(item) else { return }
         coverRevisionByItemID[item.id, default: 0] &+= 1
         guard item.coverState != .ready || item.coverAspect != aspect else {
             // DBは変わらないので保存はしない。描き直しの合図だけ出す。
             revision &+= 1
             return
         }
-        item.coverState = .ready
-        item.coverAspect = aspect
+        updateItem(item.id) { item in
+            item.coverState = .ready
+            item.coverAspect = aspect
+        }
         saveAndNotify(bookID: item.bookID, isCoverResult: true)
     }
 
     func setCoverStatus(
-        _ status: CollectionCoverStatus, aspect: Double, for item: CollectionItem
+        _ status: CollectionCoverStatus, aspect: Double, for item: CollectionItemRow
     ) {
-        guard item.coverState != status || item.coverAspect != aspect else { return }
-        item.coverState = status
-        item.coverAspect = aspect
+        guard let item = currentItem(item), item.coverState != status || item.coverAspect != aspect else { return }
+        updateItem(item.id) { item in
+            item.coverState = status
+            item.coverAspect = aspect
+        }
         // `.pending` へ戻すのは「抽出して」の頼みなので、抽出役に積み直させる(結果の印は付けない)。
         saveAndNotify(bookID: item.bookID, isCoverResult: status != .pending)
     }
@@ -1300,7 +1322,7 @@ final class CollectionStore: ObservableObject {
     func markCoversPending(forBookID bookID: String) {
         let targets = items(forBookID: bookID).filter { $0.coverState != .pending }
         guard !targets.isEmpty else { return }
-        for item in targets { item.coverState = .pending }
+        for item in targets { updateItem(item.id) { $0.coverState = .pending } }
         saveAndNotify(bookID: bookID)
     }
 
@@ -1311,12 +1333,12 @@ final class CollectionStore: ObservableObject {
     /// 試し直させる(2026-09-21 の監査の L1)。
     /// - Returns: `.pending`へ戻した登録。
     @discardableResult
-    func markFailedCoversPending(forBookIDs bookIDs: [String]) -> [CollectionItem] {
+    func markFailedCoversPending(forBookIDs bookIDs: [String]) -> [CollectionItemRow] {
         let targets = bookIDs.flatMap { items(forBookID: $0) }.filter { $0.coverState == .failed }
         guard !targets.isEmpty else { return [] }
-        for item in targets { item.coverState = .pending }
+        for item in targets { updateItem(item.id) { $0.coverState = .pending } }
         saveAndNotify()
-        return targets
+        return targets.compactMap(currentItem)
     }
 
     /// 登録してある本すべてを、抽出のやり直し待ち(`.pending`)へ戻す。保存と通知は1回だけ。
@@ -1328,18 +1350,19 @@ final class CollectionStore: ObservableObject {
     func markAllCoversPending() {
         let targets = allItems().filter { $0.coverState != .pending }
         guard !targets.isEmpty else { return }
-        for item in targets { item.coverState = .pending }
+        for item in targets { updateItem(item.id) { $0.coverState = .pending } }
         saveAndNotify()
     }
 
     /// まだ抽出できていない本(coverStatus == pending)。CollectionCoverExtractor.refill()が使う。
-    func itemsAwaitingCover() -> [CollectionItem] {
+    func itemsAwaitingCover() -> [CollectionItemRow] {
         allItems().filter { $0.coverState == .pending }
     }
 
     /// 指定したbookIDの登録(全コレクション横断)。
-    func items(forBookID bookID: String) -> [CollectionItem] {
-        itemsByBookID()[bookID] ?? []
+    func items(forBookID bookID: String) -> [CollectionItemRow] {
+        guard !didRelease else { return [] }
+        return rows.rows(CollectionItemRow.self, bookID: bookID).map(\.row)
     }
 
     // MARK: - 自動登録フォルダ
@@ -1384,24 +1407,24 @@ final class CollectionStore: ObservableObject {
     /// `updatedAt`は動かさない ―― これは棚の中身でも見出しでもなく、棚の設定であるため
     /// (BookCollection.updatedAtのコメント参照。「更新順」の並びが設定を触るたびに
     /// 入れ替わるのは、並びの意味として読めない)。
-    func setAutoFolder(_ folder: AutoFolder?, for collection: BookCollection) {
+    func setAutoFolder(_ folder: AutoFolder?, for collection: CollectionRow) {
         let path = folder?.url.path
-        guard collection.autoFolderPath != path else { return }
-        collection.autoFolderPath = path
+        guard let current = currentCollection(collection), current.autoFolderPath != path else { return }
+        updateCollection(collection.id) { $0.autoFolderPath = path }
         // ボリュームの記録はフォルダの記録(窓口 C)の値なので、別のフォルダになれば別の記録を見る(無ければ次に在るのを見たとき ――
         // recordSyncFolderVolumes)。
         saveAndNotify()
         reload()
         // 同期しているコレクションのフォルダを替えたら、確かめ直す(フォルダの外になった本を確認の一覧に載せる ―― syncReviewSweep)。
         forgetSyncAttention(of: collection)
-        if collection.isSynced { scheduleExistenceRefresh() }
+        if currentCollection(collection)?.isSynced == true { scheduleExistenceRefresh() }
     }
 
     /// 自動登録フォルダと同期するかを切り替える(`BookCollection.autoFolderSyncs`)。`updatedAt` は動かさない(棚の設定。
     /// setAutoFolder と同じ)。
-    func setAutoFolderSyncs(_ syncs: Bool, for collection: BookCollection) {
-        guard collection.autoFolderSyncs != syncs else { return }
-        collection.autoFolderSyncs = syncs
+    func setAutoFolderSyncs(_ syncs: Bool, for collection: CollectionRow) {
+        guard let current = currentCollection(collection), current.autoFolderSyncs != syncs else { return }
+        updateCollection(collection.id) { $0.autoFolderSyncs = syncs }
         saveAndNotify()
         reload()
         // 同期を始めたら確かめ直す(フォルダの外の本・見つからない本を確認の一覧に載せる ―― syncReviewSweep)。
@@ -1426,7 +1449,7 @@ final class CollectionStore: ObservableObject {
         for collection in allCollections() {
             guard let path = collection.autoFolderPath,
                   let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path else { continue }
-            collection.autoFolderPath = moved
+            updateCollection(collection.id) { $0.autoFolderPath = moved }
             moves[path] = moved
             changed = true
         }
@@ -1456,7 +1479,7 @@ final class CollectionStore: ObservableObject {
         locationByItemID = next
     }
 
-    /// 同期しているコレクションへ手で本を足そうとしたときの知らせ(`BookCollection.isSynced`)。
+    /// 同期しているコレクションへ手で本を足そうとしたときの知らせ(`CollectionRow.isSynced`)。
     nonisolated static func syncedAddRefusal(collectionName: String, locale: Locale) -> String {
         String(
             format: String(
@@ -1500,8 +1523,7 @@ final class CollectionStore: ObservableObject {
 
     /// 自動登録フォルダが設定されているコレクション(走査役が使う)。
     ///
-    /// SwiftDataのモデルはメインアクターの外へ渡せないので、**idとURLの組**にして返す
-    /// (scheduleExistenceRefreshが行をUUIDとDataへ写し取っているのと同じ理由)。
+    /// 走査役が使う形のまま **idとURLの組**にして返す(以前はモデルをメインアクターの外へ渡せないためだった)。
     func autoFolderTargets() -> [(id: UUID, folder: URL)] {
         allCollections().compactMap { collection in
             collection.autoFolderURL.map { (id: collection.id, folder: $0) }
@@ -1513,8 +1535,8 @@ final class CollectionStore: ObservableObject {
     /// 重複はinsertItemsがパス/iノードで弾くので通してしまっても結果は同じだが、
     /// そこへ行き着く前に`makePendingItem`が1件ずつセキュリティスコープ付きブックマークを
     /// 作ってしまう。走査は繰り返し走るものなので、既に入っている本のぶんを毎回作り直さない。
-    func unregisteredURLs(_ urls: [URL], in collection: BookCollection) -> [URL] {
-        let known = Set(collection.items.map(\.bookID))
+    func unregisteredURLs(_ urls: [URL], in collection: CollectionRow) -> [URL] {
+        let known = Set(itemsOf(collection.id).map(\.bookID))
         return urls.filter { !known.contains($0.path) }
     }
 
@@ -1526,7 +1548,7 @@ final class CollectionStore: ObservableObject {
     /// **パスだけでなくtitleも新しいファイル名へ書き換える**(ユーザー要望 2026-09-10)。
     /// 当時のお気に入りがtitleに触れなかったのは、あちらには表示名を自分で付け替える操作があり、
     /// ユーザーが付けた名前を上書きしてはいけなかったため。
-    /// コレクションの本にその操作は無く、CollectionItem.titleは「そのファイル/フォルダの名前」
+    /// コレクションの本にその操作は無く、CollectionItemRow.titleは「そのファイル/フォルダの名前」
     /// そのものなので、iノードで同一ファイルと確定した以上は古い名前を残す理由がない
     /// (カバー下のキャプションを「ファイル名」にしているとリネーム前の名前が出たままになる)。
     /// ただし書き換えるのは、題が元のファイル名から作った題のときだけ(2026-12-15、DB の共通化の I9 ―― 依頼者「よい」)。
@@ -1545,15 +1567,16 @@ final class CollectionStore: ObservableObject {
         let oldBookID = candidates.map(\.bookID).sorted().first
         for candidate in candidates {
             let old = candidate.bookID
-            candidate.bookID = book.id
-            // 新しい題は開いた本の題(`BookLoader` が新しいパスのファイル名から作った題。フォルダは名前そのまま、ファイルは拡張子を除く
-            // ―― derivedTitle と同じ決まり)。
-            if [false, true].contains(where: { candidate.title == BookRelocationPlan.derivedTitle(forBookID: old, isDirectory: $0) }) {
-                candidate.title = book.title
+            updateItem(candidate.id) { candidate in
+                candidate.bookID = book.id
+                // 新しい題は開いた本の題(`BookLoader` が新しいパスのファイル名から作った題。フォルダは名前そのまま、ファイルは拡張子を除く
+                // ―― derivedTitle と同じ決まり)。
+                if [false, true].contains(where: { candidate.title == BookRelocationPlan.derivedTitle(forBookID: old, isDirectory: $0) }) {
+                    candidate.title = book.title
+                }
             }
         }
-        // 索引の鍵(bookID)を書き換えたので捨てる(cachedItemsByBookIDのコメント参照)。
-        cachedItemsByBookID = nil
+        // bookID の索引は窓口が書き換えに合わせて直す(以前はここで索引を捨てていた)。
         saveAndNotify(bookID: book.id)
         return oldBookID
     }
@@ -1574,15 +1597,16 @@ final class CollectionStore: ObservableObject {
         for item in items {
             guard let new = moves[item.bookID] else { continue }
             let old = item.bookID
-            item.bookID = new
-            for isDirectory in [false, true] where item.title == BookRelocationPlan.derivedTitle(forBookID: old, isDirectory: isDirectory) {
-                item.title = BookRelocationPlan.derivedTitle(forBookID: new, isDirectory: plan.directoryBookIDs.contains(new))
-                break
+            updateItem(item.id) { item in
+                item.bookID = new
+                for isDirectory in [false, true] where item.title == BookRelocationPlan.derivedTitle(forBookID: old, isDirectory: isDirectory) {
+                    item.title = BookRelocationPlan.derivedTitle(forBookID: new, isDirectory: plan.directoryBookIDs.contains(new))
+                    break
+                }
             }
             relocated += 1
         }
         guard relocated > 0 else { return 0 }
-        cachedItemsByBookID = nil
         saveAndNotify()
         return relocated
     }
@@ -1608,13 +1632,13 @@ final class CollectionStore: ObservableObject {
     /// キャッシュ済みの存在確認結果。**ファイルアクセスを一切行わない**ので、一覧の描画から
     /// 自由に呼んでよい。まだ確認できていない項目は「存在する」として扱う
     /// (起動直後に全部が消えたように見せない)。
-    func cachedFileExists(for item: CollectionItem) -> Bool {
+    func cachedFileExists(for item: CollectionItemRow) -> Bool {
         locationByItemID[item.id]?.exists ?? true
     }
 
     /// 確認済みの「どうなっているか」。まだ確認できていない本はnil
     /// (「本が見つかりません」の文言を理由ごとに変えるために使う)。
-    func cachedLocation(for item: CollectionItem) -> BookLocation? {
+    func cachedLocation(for item: CollectionItemRow) -> BookLocation? {
         locationByItemID[item.id]
     }
 
@@ -1628,9 +1652,12 @@ final class CollectionStore: ObservableObject {
             scheduleExistenceRefresh()
         } else {
             existenceRefreshTask?.cancel()
-            // 全行の写し・控えも手放す(2026-10-25 のリークの点検)。OFF の間も保存データを正しく保つ仕事(BookRecordRelocator・
-            // KnownBooks)は `allItems()` を引くので、そのときにまた読む。
+            // 全行の写し・控えも手放す(2026-10-25 のリークの点検。段 5 からは写しを窓口が持つので、窓口に手放させる)。OFF の間も保存データを
+            // 正しく保つ仕事(BookRecordRelocator・KnownBooks)は `allItems()` を引くので、そのときにまた読む。
             invalidateLookupCaches()
+            rows.release(CollectionItemRow.self)
+            rows.release(CollectionRow.self)
+            rows.release(LibraryRow.self)
         }
     }
 
@@ -1643,8 +1670,7 @@ final class CollectionStore: ObservableObject {
             return
         }
         isRefreshingExistence = true
-        // SwiftDataのモデルはそのまま外へ渡せないので、メインアクターにいるうちに
-        // Sendableな値(UUIDとData)へ写し取る。
+        // メインアクターにいるうちに、確かめに要る値(UUIDとData)だけを写し取る。
         // 手がかりは記録から 1 回の問い合わせで(窓口 C)。記録にブックマークの無い本は記録したパスで見る。
         let items = allItems()
         let anchors = records.anchorsNow(for: items.map(\.bookID))
@@ -1655,7 +1681,7 @@ final class CollectionStore: ObservableObject {
             )
         }
         // 同期しているコレクションの本(ゴミ箱の中かを確かめるのは、同期の確認の一覧に使うこれらだけ)。
-        let syncedItemIDs = Set(allCollections().filter(\.isSynced).flatMap { $0.items.map(\.id) })
+        let syncedItemIDs = Set(allCollections().filter(\.isSynced).flatMap { itemsOf($0.id).map(\.id) })
         // 同期しているコレクションのフォルダ(パスと、フォルダの設定の控えのブックマーク ―― SyncFolderStatus)。
         // 記録したボリュームはフォルダの記録(窓口 C)から 1 回の問い合わせで。
         let recordedFolderVolumes = records.anchorsNow(for: allCollections().filter(\.isSynced).compactMap(\.autoFolderPath))
@@ -1685,7 +1711,7 @@ final class CollectionStore: ObservableObject {
                 let dates: [UUID: BookFileDates]
                 /// 同期フォルダの様子(SyncFolderStatus)。
                 let folderStatuses: [UUID: SyncFolderStatus]
-                /// 在るのを見た同期フォルダのうち、ボリュームをまだ記録していないものの同定(BookCollection.autoFolderVolume)。
+                /// 在るのを見た同期フォルダのうち、ボリュームをまだ記録していないものの同定(フォルダの記録の `mountVolume`)。
                 let folderVolumes: [UUID: String]
                 /// `.missing` の本のうち、ブックマークがゴミ箱の中へ解けるもの(まだ戻せる)。
                 let inTrash: Set<UUID>
@@ -1842,7 +1868,7 @@ final class CollectionStore: ObservableObject {
     /// 同期フォルダの様子を決める材料(メインアクターで写し取って `FileIO` へ渡す)。
     nonisolated struct SyncFolderProbe: Sendable {
         let path: String
-        /// 記録したボリュームの同定(BookCollection.autoFolderVolume)。
+        /// 記録したボリュームの同定(フォルダの記録の `mountVolume`)。
         let recordedVolume: String?
         let isAccessible: Bool
         let bookmark: Data?
@@ -1907,18 +1933,19 @@ final class CollectionStore: ObservableObject {
     /// 以前の置き場所(`BookCollection.autoFolderVolume`)の値をフォルダの記録へ移して列を空にする(起動の後に 1 回。
     /// AppStores.prepareItemRecords)。記録が値を持っていれば記録を採る。`CollectionItem` は引かない(ライブラリ機能が OFF でも呼べる)。
     func adoptLegacyAutoFolderVolumes() {
-        let legacy = allCollections().filter { $0.autoFolderVolume != nil }
+        let legacy = allCollections().filter { $0.legacyAutoFolderVolume != nil }
         guard !legacy.isEmpty else { return }
         let known = records.anchorsNow(for: legacy.compactMap(\.autoFolderPath))
         var entries: [String: BookRowAnchors?] = [:]
         for collection in legacy {
             if let path = collection.autoFolderPath, known[path]?.mountVolume == nil {
-                entries[path] = BookRowAnchors(mountVolume: collection.autoFolderVolume)
+                entries[path] = BookRowAnchors(mountVolume: collection.legacyAutoFolderVolume)
             }
-            collection.autoFolderVolume = nil
+            updateCollection(collection.id) { $0.legacyAutoFolderVolume = nil }
         }
         records.register(entries, owner: .folderSetting)
-        try? modelContext.save()
+        // 記録とコレクションの行を一緒に保存する(1 回。共有のコンテキストの保存)。
+        rows.flush()
     }
 
     /// 同期フォルダが見つからないコレクション(確認の一覧に削除の候補として並べる)。
@@ -1930,7 +1957,7 @@ final class CollectionStore: ObservableObject {
     @Published private var presentSyncFolderIDs: Set<UUID> = []
 
     /// フォルダ・同期の設定を替えたコレクションの、前の様子を忘れる(次の確認の結果が出るまで、帯・一覧に載せない)。
-    private func forgetSyncAttention(of collection: BookCollection) {
+    private func forgetSyncAttention(of collection: CollectionRow) {
         syncAttentionCache = nil
         if missingSyncFolderCollectionIDs.contains(collection.id) { missingSyncFolderCollectionIDs.remove(collection.id) }
         if presentSyncFolderIDs.contains(collection.id) { presentSyncFolderIDs.remove(collection.id) }
@@ -1952,13 +1979,13 @@ final class CollectionStore: ObservableObject {
     /// - `.found` で、見つかった場所がフォルダの外(フォルダの外へ移した・元から外に在った)→ `.outsideFolder`
     /// - `.missing` で、ゴミ箱の中でない(削除した・ゴミ箱を空にした)→ `.missing`
     /// - それ以外(ゴミ箱の中・ボリュームが外れている・場所を確定できない)→ 尋ねない(今までどおり淡く出る)
-    func syncReviewItems(in collection: BookCollection) -> [(item: CollectionItem, reason: MissingBookSweep.Reason)] {
-        guard collection.isSynced, let folderPath = collection.autoFolderPath,
+    func syncReviewItems(in collection: CollectionRow) -> [(item: CollectionItemRow, reason: MissingBookSweep.Reason)] {
+        guard let collection = currentCollection(collection), collection.isSynced, let folderPath = collection.autoFolderPath,
               presentSyncFolderIDs.contains(collection.id)
         else { return [] }
         // 同期フォルダは実体のパス(AutoFolder)なので、見つかった場所(ブックマークが解けた実体のパス)とそのまま比べる。
         var matcher = DirectChildMatcher(folderPath: folderPath)
-        return collection.items.compactMap { item in
+        return itemsOf(collection.id).compactMap { item in
             switch locationByItemID[item.id] {
             case .found(let url)?:
                 return matcher.contains(url.path) ? nil : (item, .outsideFolder)
@@ -1972,7 +1999,7 @@ final class CollectionStore: ObservableObject {
 
     /// 決めてほしいことがあるコレクション(同期フォルダが見つからない・確認してほしい本がある)か。帯と左ペインの行の印
     /// (行ごとに全冊をなめないよう、確認の結果・本の出入りが変わるまで覚える)。
-    func needsSyncAttention(_ collection: BookCollection) -> Bool {
+    func needsSyncAttention(_ collection: CollectionRow) -> Bool {
         if syncAttentionCache == nil {
             syncAttentionCache = Set(allCollections().filter { isSyncFolderMissing($0) || !syncReviewItems(in: $0).isEmpty }.map(\.id))
         }
@@ -1981,8 +2008,8 @@ final class CollectionStore: ObservableObject {
     private var syncAttentionCache: Set<UUID>?
 
     /// 同期フォルダが見つからないか。
-    func isSyncFolderMissing(_ collection: BookCollection) -> Bool {
-        collection.isSynced && missingSyncFolderCollectionIDs.contains(collection.id)
+    func isSyncFolderMissing(_ collection: CollectionRow) -> Bool {
+        (currentCollection(collection)?.isSynced ?? false) && missingSyncFolderCollectionIDs.contains(collection.id)
     }
 
     // MARK: - 見つからない本の掃除
@@ -2044,7 +2071,7 @@ final class CollectionStore: ObservableObject {
         var missingCountByCollectionID: [UUID: Int] = [:]
         for item in allItems() {
             guard locationByItemID[item.id] == .missing else { continue }
-            let collection = item.collection
+            let collection = item.collectionID.flatMap(collection(withID:))
             // フォルダと同期しているコレクションの本は尋ねない(同期の確認の一覧で尋ねる ―― syncReviewSweep。ここで外すと、空に
             // なった同期のコレクションまで「全部なくなる」として削除する)。
             if collection?.isSynced == true { continue }
@@ -2060,7 +2087,7 @@ final class CollectionStore: ObservableObject {
         // 「全部なくなる」の判定は、そのコレクションの冊数と突き合わせる。
         for collection in allCollections() {
             guard let missingCount = missingCountByCollectionID[collection.id],
-                  missingCount == collection.items.count
+                  missingCount == itemsOf(collection.id).count
             else { continue }
             sweep.emptiedCollectionNames.append(collection.name)
             sweep.emptiedCollectionIDs.insert(collection.id)
@@ -2111,20 +2138,20 @@ final class CollectionStore: ObservableObject {
     ///   - collections: 削除する、同期フォルダが見つからないコレクション(nil = 一覧の全部)。
     func missingBookSweepPlan(
         _ sweep: MissingBookSweep, books: Set<UUID>? = nil, collections: Set<UUID>? = nil
-    ) -> (items: [CollectionItem], collections: [BookCollection]) {
+    ) -> (items: [CollectionItemRow], collections: [CollectionRow]) {
         // 一覧を出している間に、同期を始めた・やめたコレクションの本は外さない(どちらの一覧で尋ねるかが変わった ―― 起動時の一覧は
         // 同期していないコレクション、同期の一覧は同期しているコレクションの本だけ。取り消しもそれに合わせて戻すので、変わったものを
         // 外すと戻せなくなる)。
         let items = sweep.books.filter { books?.contains($0.id) ?? true }.compactMap { item(withID: $0.id) }
-            .filter { ($0.collection?.isSynced ?? false) == sweep.includesSynced }
-        var removedCountByCollection: [UUID: (collection: BookCollection, count: Int)] = [:]
+            .filter { ($0.collectionID.flatMap(collection(withID:))?.isSynced ?? false) == sweep.includesSynced }
+        var removedCountByCollection: [UUID: (collection: CollectionRow, count: Int)] = [:]
         for item in items {
-            guard let collection = item.collection else { continue }
+            guard let collection = item.collectionID.flatMap(collection(withID:)) else { continue }
             let entry = removedCountByCollection[collection.id]
             removedCountByCollection[collection.id] = (collection, (entry?.count ?? 0) + 1)
         }
         let emptied = removedCountByCollection.values
-            .filter { sweep.emptiedCollectionIDs.contains($0.collection.id) && $0.count == $0.collection.items.count }
+            .filter { sweep.emptiedCollectionIDs.contains($0.collection.id) && $0.count == itemsOf($0.collection.id).count }
             .map(\.collection)
         // 一覧を出している間に、フォルダが戻った・同期を外した・別のウインドウで消したものは削除しない(今も同期フォルダが
         // 見つからないものだけ ―― 空になるコレクションと同じく、確認した後で変わったものを消さない)。
@@ -2156,13 +2183,9 @@ final class CollectionStore: ObservableObject {
     /// で全件ぶん失敗し、フォルダのカスケードぶんしか消えなかった)。行をフェッチして1件ずつ消す。
     func deleteAll() {
         // コレクションの側からまとめて外してから消す(`deleteItems` のコメント。1 件ずつだと冊数 × コレクションの冊数)。
-        deleteItems((try? modelContext.fetch(FetchDescriptor<CollectionItem>())) ?? [])
-        for collection in (try? modelContext.fetch(FetchDescriptor<BookCollection>())) ?? [] {
-            modelContext.delete(collection)
-        }
-        for library in (try? modelContext.fetch(FetchDescriptor<BookLibrary>())) ?? [] {
-            modelContext.delete(library)
-        }
+        deleteItems(allItems())
+        rows.delete(allCollections().map { RecordID(value: $0.id) }, deferred: true)
+        rows.delete(allLibraries().map { RecordID(value: $0.id) }, deferred: true)
         invalidateLookupCaches()
         saveAndNotify()
         locationByItemID = [:]
@@ -2185,18 +2208,18 @@ final class CollectionStore: ObservableObject {
     /// 表紙を出したまま作り直す経路(CollectionCoverExtractor.refreshCoversForRetiredOrderSettingIfNeeded)では
     /// その前提が無い。
     func invalidateTileImages(forItemID itemID: UUID) async {
-        guard let collectionID = item(withID: itemID)?.collection?.id else { return }
+        guard let collectionID = item(withID: itemID)?.collectionID else { return }
         await tileStore.invalidate(collectionIDs: [collectionID])
     }
 
     /// 起動時に一度、行の無いカバー画像を掃除する(CollectionCoverStore.sweepOrphans参照)。
     ///
-    /// **フェッチに失敗したら掃除しない。** allItems()は失敗を空配列に潰すので、そのまま渡すと
+    /// **表を読めなかったら掃除しない。** allItems()は読めなかった回を空配列に潰すので、そのまま渡すと
     /// 「行が1つも無い」と見なして全カバーを消してしまう(監査で指摘 2026-09-09)。ここだけは
-    /// キャッシュを通さずにフェッチして、失敗を区別する。
+    /// 読めなかった回を区別する口(`allIfReadable`)で読む。
     func sweepOrphanedCovers() {
-        guard let items = try? modelContext.fetch(FetchDescriptor<CollectionItem>()) else { return }
-        let ids = Set(items.map(\.id))
+        guard !didRelease, let items = rows.allIfReadable(CollectionItemRow.self) else { return }
+        let ids = Set(items.map(\.row.id))
         let store = coverStore
         Task { await store.sweepOrphans(keeping: ids) }
     }
@@ -2205,9 +2228,8 @@ final class CollectionStore: ObservableObject {
     /// CollectionTileImageStore.sweepOrphans参照)。**フェッチに失敗したら掃除しない**理由は
     /// sweepOrphanedCovers()と同じ。
     func sweepOrphanedTileImages() {
-        guard let collections = try? modelContext.fetch(FetchDescriptor<BookCollection>())
-        else { return }
-        let ids = Set(collections.map(\.id))
+        guard !didRelease, let collections = rows.allIfReadable(CollectionRow.self) else { return }
+        let ids = Set(collections.map(\.row.id))
         let store = tileStore
         Task { await store.sweepOrphans(keeping: ids) }
     }
@@ -2240,101 +2262,74 @@ final class CollectionStore: ObservableObject {
         let isFirst: Bool
     }
 
+    /// ライブラリの控え(行の値。段 5 で列ごとの写しから替えた ―― 列を足したときの写し忘れが無い)。
     struct LibrarySnapshot {
-        let id: UUID
-        let name: String
-        let sortOrder: Int
-        let createdAt: Date
-        let usesDefaultName: Bool
-        let coverAspectRatioRaw: String
-        let coverCropAnchorRaw: String
-        let coverFitRaw: String
-        let pinnedFirstCollectionID: UUID?
-        let pinnedLastCollectionID: UUID?
-        let coverBackgroundColorRaw: String?
+        let row: LibraryRow
 
-        init(_ library: BookLibrary) {
-            id = library.id
-            name = library.name
-            sortOrder = library.sortOrder
-            createdAt = library.createdAt
-            usesDefaultName = library.usesDefaultName
-            coverAspectRatioRaw = library.coverAspectRatioRaw
-            coverCropAnchorRaw = library.coverCropAnchorRaw
-            coverFitRaw = library.coverFitRaw
-            pinnedFirstCollectionID = library.pinnedFirstCollectionID
-            pinnedLastCollectionID = library.pinnedLastCollectionID
-            coverBackgroundColorRaw = library.coverBackgroundColorRaw
+        init(_ library: LibraryRow) {
+            row = library
         }
+
+        var id: UUID { row.id }
+        var name: String { row.name }
+        var sortOrder: Int { row.sortOrder }
+        var usesDefaultName: Bool { row.usesDefaultName }
     }
 
     struct CollectionSnapshot {
-        let id: UUID
-        let name: String
-        let createdAt: Date
-        let updatedAt: Date
-        let libraryID: UUID?
+        /// 消した時点の行。同期フォルダのボリュームの移行の元の列(`legacyAutoFolderVolume`)は写さない(作り直したコレクションでは空 ――
+        /// 以前の列ごとの写しと同じ)。
+        let row: CollectionRow
         /// 戻せなかったときの一覧に出す、消した時点のコレクショングループの名前(DataUndoShortfall.place)。
         let libraryName: String
-        let autoFolderPath: String?
-        let autoFolderSyncs: Bool
         let items: [ItemSnapshot]
 
-        init(_ collection: BookCollection) {
-            id = collection.id
-            name = collection.name
-            createdAt = collection.createdAt
-            updatedAt = collection.updatedAt
-            libraryID = collection.library?.id
-            libraryName = collection.library?.name ?? ""
-            autoFolderPath = collection.autoFolderPath
-            autoFolderSyncs = collection.autoFolderSyncs
-            items = collection.items.map(ItemSnapshot.init)
+        init(_ collection: CollectionRow, libraryName: String, items: [CollectionItemRow]) {
+            var row = collection
+            row.legacyAutoFolderVolume = nil
+            self.row = row
+            self.libraryName = libraryName
+            self.items = items.map { ItemSnapshot($0, collectionName: collection.name) }
         }
+
+        var id: UUID { row.id }
+        var name: String { row.name }
+        var libraryID: UUID? { row.libraryID }
     }
 
     struct ItemSnapshot {
-        let id: UUID
-        let bookID: String
-        let title: String
-        let addedAt: Date
-        let sortOrder: Int
-        let coverStatus: Int
-        let coverAspect: Double
-        let collectionID: UUID?
+        /// 外した時点の行。
+        let row: CollectionItemRow
         /// 戻せなかったときの一覧に出す、外した時点のコレクションの名前(DataUndoShortfall.place)。
         let collectionName: String
 
         // 手がかり(ブックマーク・識別子)は写さない: 記録(窓口 C)は行を消しても起動の後の `keep` まで残り、移動にも付いていく。
-        init(_ item: CollectionItem) {
-            id = item.id
-            bookID = item.bookID
-            title = item.title
-            addedAt = item.addedAt
-            sortOrder = item.sortOrder
-            coverStatus = item.coverStatus
-            coverAspect = item.coverAspect
-            collectionID = item.collection?.id
-            collectionName = item.collection?.name ?? ""
+        init(_ item: CollectionItemRow, collectionName: String) {
+            row = item
+            self.collectionName = collectionName
         }
+
+        var id: UUID { row.id }
+        var bookID: String { row.bookID }
+        var title: String { row.title }
+        var collectionID: UUID? { row.collectionID }
 
         /// 戻せなかったときの一覧の 1 行。
         func shortfall(_ reason: DataUndoShortfall.Reason) -> DataUndoShortfall {
             DataUndoShortfall(
                 id: id, title: title, path: bookID, place: collectionName, collectionID: collectionID, reason: reason)
         }
+    }
 
-        /// 行を作る。**コレクションへはつながない** ―― `insert` した後にコレクションの `items` へまとめて足す(`restoreItems`)。作る時点で
-        /// つないでおくと、コレクションから外した本を同じコレクションへ戻したときに `collection.items` へ現れなかった
-        /// (DataUndoTests で実測。行は保存されていて id でも引けたが、コレクションの側の一覧に載らなかった。原因は確かめていない)。
-        func makeItem() -> CollectionItem {
-            let item = CollectionItem(bookID: bookID, title: title, collection: nil, sortOrder: sortOrder)
-            item.id = id
-            item.addedAt = addedAt
-            item.coverStatus = coverStatus
-            item.coverAspect = coverAspect
-            return item
-        }
+    /// コレクションの控え(中の本と、消す時点のグループの名前ごと)。
+    private func snapshot(of collection: CollectionRow) -> CollectionSnapshot {
+        CollectionSnapshot(
+            collection, libraryName: collection.libraryID.flatMap(library(withID:))?.name ?? "", items: itemsOf(collection.id))
+    }
+
+    /// 本の控え(外す時点のコレクションの名前ごと)。
+    private func snapshot(of item: CollectionItemRow) -> ItemSnapshot {
+        ItemSnapshot(item, collectionName: item.collectionID.flatMap(collection(withID:))?.name ?? "")
     }
 
     /// コレクションからの削除の控え。
@@ -2372,7 +2367,8 @@ final class CollectionStore: ObservableObject {
     }
 
     /// `delete(_ collections:)` と同じく消し、控えを返す(表紙のファイルは消さない)。
-    func deleteRecording(_ collections: [BookCollection]) -> CollectionDeletionRecord? {
+    func deleteRecording(_ collections: [CollectionRow]) -> CollectionDeletionRecord? {
+        let collections = collections.compactMap(currentCollection)
         guard !collections.isEmpty else { return nil }
         let collectionIDs = Set(collections.map(\.id))
         var clearedPins: [ClearedPin] = []
@@ -2385,7 +2381,7 @@ final class CollectionStore: ObservableObject {
             }
         }
         var record = CollectionDeletionRecord(
-            library: nil, collections: collections.map(CollectionSnapshot.init), clearedPins: clearedPins
+            library: nil, collections: collections.map(snapshot(of:)), clearedPins: clearedPins
         )
         record.locations = recordedLocations(record.itemIDs)
         performDeletion(of: collections)
@@ -2393,15 +2389,16 @@ final class CollectionStore: ObservableObject {
     }
 
     /// `delete(_ library:)` と同じく消し、控えを返す(ライブラリが 1 つしか無ければ何もしない)。
-    func deleteRecording(_ library: BookLibrary) -> CollectionDeletionRecord? {
-        guard allLibraries().count > 1 else { return nil }
+    func deleteRecording(_ library: LibraryRow) -> CollectionDeletionRecord? {
+        guard allLibraries().count > 1, let library = currentLibrary(library) else { return nil }
+        let collections = collectionsOf(library.id)
         var record = CollectionDeletionRecord(
-            library: LibrarySnapshot(library), collections: library.collections.map(CollectionSnapshot.init),
+            library: LibrarySnapshot(library), collections: collections.map(snapshot(of:)),
             clearedPins: []
         )
         record.locations = recordedLocations(record.itemIDs)
-        let collectionIDs = library.collections.map(\.id)
-        modelContext.delete(library)
+        let collectionIDs = collections.map(\.id)
+        rows.delete([RecordID(value: library.id)], deferred: true)
         invalidateLookupCaches()
         saveAndNotify()
         removeTileImages(collectionIDs)
@@ -2415,19 +2412,11 @@ final class CollectionStore: ObservableObject {
     /// hasCollectionNamed / hasLibraryNamed)。同じ id のものが既にあれば(別のウインドウで戻した等)そのコレクションは飛ばす(戻って
     /// いるので、戻せなかったものには入れない)。
     func restore(_ record: CollectionDeletionRecord) -> DataUndoOutcome {
-        var libraryByID: [UUID: BookLibrary] = [:]
+        var libraryByID: [UUID: LibraryRow] = [:]
         let existingLibraries = Self.orderedLibraries(allLibraries())
         for library in existingLibraries { libraryByID[library.id] = library }
         if let snapshot = record.library, libraryByID[snapshot.id] == nil {
-            let library = BookLibrary(name: snapshot.name, sortOrder: snapshot.sortOrder, usesDefaultName: snapshot.usesDefaultName)
-            library.id = snapshot.id
-            library.createdAt = snapshot.createdAt
-            library.coverAspectRatioRaw = snapshot.coverAspectRatioRaw
-            library.coverCropAnchorRaw = snapshot.coverCropAnchorRaw
-            library.coverFitRaw = snapshot.coverFitRaw
-            library.pinnedFirstCollectionID = snapshot.pinnedFirstCollectionID
-            library.pinnedLastCollectionID = snapshot.pinnedLastCollectionID
-            library.coverBackgroundColorRaw = snapshot.coverBackgroundColorRaw
+            var library = snapshot.row
             // 既定のグループは 1 つだけ: 戻す間に別の既定のグループができていたら、ふつうのグループとして戻す(名前がぶつからなくても
             // ―― 以前の既定名「ライブラリ」の行は、今の既定名とは重複しない)。
             if snapshot.usesDefaultName {
@@ -2436,22 +2425,24 @@ final class CollectionStore: ObservableObject {
                 // 既定のグループが無い間に、既定名を名乗るふつうのグループができていた場合も同じ(同じ名前が 2 つ並ぶ)。
                 if existingLibraries.contains(where: {
                     $0.usesDefaultName
-                        || BookLibrary.allDefaultNames.contains($0.name.trimmingCharacters(in: .whitespacesAndNewlines))
+                        || LibraryRow.allDefaultNames.contains($0.name.trimmingCharacters(in: .whitespacesAndNewlines))
                 }) {
-                    library.name = uniqueName(BookLibrary.defaultName(language: AppLanguage.currentLocale)) { hasLibraryNamed($0) }
+                    library.name = uniqueName(LibraryRow.defaultName(language: AppLanguage.currentLocale)) { hasLibraryNamed($0) }
                     library.usesDefaultName = false
                 }
             } else if hasLibraryNamed(snapshot.name) {
                 library.name = uniqueName(snapshot.name) { hasLibraryNamed($0) }
             }
-            modelContext.insert(library)
-            libraryByID[snapshot.id] = library
             // 元の位置へ差し込み、全体の番号を 0 から振り直す(監査 H-14。以前は元の番号のまま入れ、消した後に作ったライブラリの
             // 番号と重なって並びが取得の順任せになった)。
             var ordered = existingLibraries
-            ordered.insert(library, at: min(max(snapshot.sortOrder, 0), ordered.count))
+            let position = min(max(snapshot.sortOrder, 0), ordered.count)
+            library.sortOrder = position
+            rows.insert(library, deferred: true)
+            libraryByID[snapshot.id] = library
+            ordered.insert(library, at: position)
             for (index, each) in ordered.enumerated() where each.sortOrder != index {
-                each.sortOrder = index
+                updateLibrary(each.id) { $0.sortOrder = index }
             }
         }
         var restoredAny = false
@@ -2465,26 +2456,21 @@ final class CollectionStore: ObservableObject {
                     collectionID: snapshot.id, reason: .groupGone))
                 continue
             }
-            let collection = BookCollection(name: snapshot.name, library: library)
-            collection.id = snapshot.id
-            collection.createdAt = snapshot.createdAt
-            collection.updatedAt = snapshot.updatedAt
-            collection.autoFolderPath = snapshot.autoFolderPath
-            collection.autoFolderSyncs = snapshot.autoFolderSyncs
+            var collection = snapshot.row
             if hasCollectionNamed(snapshot.name, in: library) {
                 collection.name = uniqueName(snapshot.name) { hasCollectionNamed($0, in: library) }
             }
-            modelContext.insert(collection)
-            restoreItems(snapshot.items, into: collection)
+            rows.insert(collection, deferred: true)
+            restoreItems(snapshot.items)
             restoredItemIDs.formUnion(snapshot.items.map(\.id))
             restoredAny = true
         }
         for pin in record.clearedPins {
-            guard let library = libraryByID[pin.libraryID] else { continue }
+            guard let library = library(withID: pin.libraryID) else { continue }
             if pin.isFirst, library.pinnedFirstCollectionID == nil {
-                library.pinnedFirstCollectionID = pin.collectionID
+                updateLibrary(library.id) { $0.pinnedFirstCollectionID = pin.collectionID }
             } else if !pin.isFirst, library.pinnedLastCollectionID == nil {
-                library.pinnedLastCollectionID = pin.collectionID
+                updateLibrary(library.id) { $0.pinnedLastCollectionID = pin.collectionID }
             }
         }
         guard restoredAny || record.library != nil else { return DataUndoOutcome(applied: false, shortfalls: shortfalls) }
@@ -2499,8 +2485,8 @@ final class CollectionStore: ObservableObject {
     func reapply(_ record: CollectionDeletionRecord) -> Bool {
         if let snapshot = record.library {
             guard let library = library(withID: snapshot.id), allLibraries().count > 1 else { return false }
-            let collectionIDs = library.collections.map(\.id)
-            modelContext.delete(library)
+            let collectionIDs = collectionsOf(library.id).map(\.id)
+            rows.delete([RecordID(value: library.id)], deferred: true)
             invalidateLookupCaches()
             saveAndNotify()
             removeTileImages(collectionIDs)
@@ -2519,15 +2505,16 @@ final class CollectionStore: ObservableObject {
     }
 
     /// `remove(_ items:)` と同じくコレクションから外し、控えを返す(表紙のファイルは消さない)。
-    func removeRecording(_ items: [CollectionItem], includesSynced: Bool = false) -> ItemRemovalRecord? {
+    func removeRecording(_ items: [CollectionItemRow], includesSynced: Bool = false) -> ItemRemovalRecord? {
+        let items = items.compactMap(currentItem)
         guard !items.isEmpty else { return nil }
         var previousUpdatedAt: [UUID: Date] = [:]
         for item in items {
-            if let collection = item.collection, previousUpdatedAt[collection.id] == nil {
+            if let collection = item.collectionID.flatMap(collection(withID:)), previousUpdatedAt[collection.id] == nil {
                 previousUpdatedAt[collection.id] = collection.updatedAt
             }
         }
-        var record = ItemRemovalRecord(items: items.map(ItemSnapshot.init), previousUpdatedAt: previousUpdatedAt)
+        var record = ItemRemovalRecord(items: items.map(snapshot(of:)), previousUpdatedAt: previousUpdatedAt)
         record.locations = recordedLocations(record.itemIDs)
         record.includesSynced = includesSynced
         performRemoval(of: items)
@@ -2538,7 +2525,7 @@ final class CollectionStore: ObservableObject {
     /// 戻せなかったものには入れない)。コレクションが無くなっていた・同期している本は戻せない(理由つきで返す)。1 冊も戻せなければ
     /// `applied` が false。
     func restore(_ record: ItemRemovalRecord) -> DataUndoOutcome {
-        var restoredCollections: [UUID: BookCollection] = [:]
+        var restoredCollections: [UUID: CollectionRow] = [:]
         var restoredItemIDs = Set<UUID>()
         // 索引はループの後で 1 回だけ捨てる。以前は 1 冊戻すごとに捨てていて、次の 1 冊の `item(withID:)` が全件 fetch と索引の
         // 作り直しになり、「戻す冊数 × 全冊数」でメインが止まった(2026-10-06 の応答性の点検 R4-1。実測 200/2000 冊で 3.5 秒、
@@ -2552,7 +2539,7 @@ final class CollectionStore: ObservableObject {
         // 識別子は記録から 1 回の問い合わせで(窓口 C)。
         let collectionIDs = Set(record.items.compactMap(\.collectionID))
         let anchors = records.anchorsNow(
-            for: record.items.map(\.bookID) + collectionIDs.compactMap(collection(withID:)).flatMap { $0.items.map(\.bookID) })
+            for: record.items.map(\.bookID) + collectionIDs.flatMap { itemsOf($0).map(\.bookID) })
         for snapshot in record.items {
             guard item(withID: snapshot.id) == nil else { continue }
             guard let collectionID = snapshot.collectionID, let collection = collection(withID: collectionID) else {
@@ -2566,8 +2553,8 @@ final class CollectionStore: ObservableObject {
                 continue
             }
             var present = presentByCollection[collectionID]
-                ?? (Set(collection.items.map(\.bookID)),
-                    Set(collection.items.compactMap { anchors[$0.bookID]?.fileNodeIdentifier }))
+                ?? (Set(itemsOf(collectionID).map(\.bookID)),
+                    Set(itemsOf(collectionID).compactMap { anchors[$0.bookID]?.fileNodeIdentifier }))
             defer { presentByCollection[collectionID] = present }
             let node = anchors[snapshot.bookID]?.fileNodeIdentifier
             guard !present.bookIDs.contains(snapshot.bookID),
@@ -2580,11 +2567,9 @@ final class CollectionStore: ObservableObject {
             restoredItemIDs.insert(snapshot.id)
         }
         guard !restoredCollections.isEmpty else { return DataUndoOutcome(applied: false, shortfalls: shortfalls) }
-        for (id, snapshots) in restoredByCollection {
-            if let collection = restoredCollections[id] { restoreItems(snapshots, into: collection) }
-        }
-        for (id, collection) in restoredCollections {
-            if let previous = record.previousUpdatedAt[id] { collection.updatedAt = previous }
+        restoreItems(restoredByCollection.values.flatMap { $0 })
+        for id in restoredCollections.keys {
+            if let previous = record.previousUpdatedAt[id] { updateCollection(id) { $0.updatedAt = previous } }
         }
         invalidateLookupCaches()
         saveAndNotify()
@@ -2594,12 +2579,12 @@ final class CollectionStore: ObservableObject {
 
     /// もう一度外す(やり直し)。表紙のファイルは消さない。もう無い本は外れているので飛ばす。
     func reapply(_ record: ItemRemovalRecord) -> DataUndoOutcome {
-        var targets: [CollectionItem] = []
+        var targets: [CollectionItemRow] = []
         var shortfalls: [DataUndoShortfall] = []
         for snapshot in record.items {
             guard let item = item(withID: snapshot.id) else { continue }
             // フォルダと同期しているコレクションの本は外さない(`restore` と同じ)。
-            guard record.includesSynced || item.collection?.isSynced != true else {
+            guard record.includesSynced || item.collectionID.flatMap(collection(withID:))?.isSynced != true else {
                 shortfalls.append(snapshot.shortfall(.collectionSynced))
                 continue
             }
@@ -2616,11 +2601,11 @@ final class CollectionStore: ObservableObject {
     }
 
     /// `delete(_ collections:)` の中身から、表紙のファイルを消すところを除いたもの。
-    private func performDeletion(of collections: [BookCollection]) {
-        let itemIDs = collections.flatMap { $0.items.map(\.id) }
+    private func performDeletion(of collections: [CollectionRow]) {
         let collectionIDs = collections.map(\.id)
+        let itemIDs = collectionIDs.flatMap { itemsOf($0).map(\.id) }
         clearPins(referencing: Set(collectionIDs))
-        for collection in collections { modelContext.delete(collection) }
+        rows.delete(collectionIDs.map(RecordID.init(value:)), deferred: true)
         invalidateLookupCaches()
         saveAndNotify()
         removeTileImages(collectionIDs)
@@ -2629,28 +2614,22 @@ final class CollectionStore: ObservableObject {
     }
 
     /// `remove(_ items:)` の中身から、表紙のファイルを消すところを除いたもの。
-    private func performRemoval(of items: [CollectionItem]) {
+    private func performRemoval(of items: [CollectionItemRow]) {
         let itemIDs = items.map(\.id)
         let now = Date()
-        var touchedCollections: [ObjectIdentifier: BookCollection] = [:]
-        for item in items {
-            if let collection = item.collection {
-                touchedCollections[ObjectIdentifier(collection)] = collection
-            }
-        }
+        let touchedCollections = Set(items.compactMap(\.collectionID))
         deleteItems(items)
-        for collection in touchedCollections.values { collection.updatedAt = now }
+        for id in touchedCollections { updateCollection(id) { $0.updatedAt = now } }
         invalidateLookupCaches()
         saveAndNotify()
         for itemID in itemIDs { locationByItemID.removeValue(forKey: itemID) }
     }
 
-    /// 控えから行を作り直してコレクションへつなぐ。**まとめてつなぐ**(`insertItems` のコメント。2026-10-06 の応答性の点検 R4-1)。
-    private func restoreItems(_ snapshots: [ItemSnapshot], into collection: BookCollection) {
+    /// 控えから行を作り直してコレクションへつなぐ(保存しない)。つなぐのは窓口がコレクションごとにまとめて 1 回で行う
+    /// (`insertPlannedItems` のコメント。2026-10-06 の応答性の点検 R4-1)。
+    private func restoreItems(_ snapshots: [ItemSnapshot]) {
         guard !snapshots.isEmpty else { return }
-        let items = snapshots.map { $0.makeItem() }
-        for item in items { modelContext.insert(item) }
-        collection.items.append(contentsOf: items)
+        rows.insert(snapshots.map(\.row), deferred: true)
     }
 
     /// 「名前 2」「名前 3」… のうち空いている最初のもの。
@@ -2684,7 +2663,7 @@ final class CollectionStore: ObservableObject {
     /// - Parameter isCoverResult: 抽出の結果(`.ready` / `.failed`)を書いただけか。そうなら通知に
     ///   `Notification.Name.collectionsDidChangeIsCoverResultKey` を付ける(抽出役の積み直しが読み飛ばす)。
     private func saveAndNotify(bookID: String? = nil, isCoverResult: Bool = false) {
-        try? modelContext.save()
+        rows.flush()
         // 抽出の結果(状態と比だけ)は本の並びを変えない。それ以外はすべて並びを変えうるものとして札の先頭の控えを捨てる
         // (`leadingItems` のコメント)。
         if !isCoverResult { advanceItemOrderRevision() }

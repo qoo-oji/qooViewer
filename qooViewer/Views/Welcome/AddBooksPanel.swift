@@ -44,13 +44,13 @@ struct AddBooksPanel: View {
     /// 最後の追加で入れなかったもの(本でない・既に入っていた)の知らせ。無ければ nil(2026-09-27。以前は黙っていた)。
     @State private var notice: String?
 
-    private var collection: BookCollection? {
+    private var collection: CollectionRow? {
         target.collectionID.flatMap { collectionStore.collection(withID: $0) }
     }
 
     /// 入れ先のライブラリ。カバーの縦横比だけのために引く(この一覧の22ptのセルも、
     /// 一覧に並んだときと同じ形で出したい)。
-    private var library: BookLibrary? {
+    private var library: LibraryRow? {
         collectionStore.library(withID: target.libraryID)
     }
 
@@ -62,13 +62,13 @@ struct AddBooksPanel: View {
     @State private var addedItemIDs: [UUID] = []
 
     /// 一覧に並べる本 = この面で入れたぶんだけ(型コメント参照)。外された本は黙って落ちる。
-    private var items: [CollectionItem] {
+    private var items: [CollectionItemRow] {
         addedItemIDs.compactMap { collectionStore.item(withID: $0) }
     }
 
     /// 見出しに出す冊数。こちらは**棚全体**の冊数(一覧と違い、入れ先が今どれだけ持っているか)。
     private var collectionCount: Int {
-        collection?.items.count ?? 0
+        collection.map { collectionStore.itemCount(in: $0) } ?? 0
     }
 
     var body: some View {
@@ -167,7 +167,7 @@ struct AddBooksPanel: View {
         }
     }
 
-    private func row(for item: CollectionItem) -> some View {
+    private func row(for item: CollectionItemRow) -> some View {
         HStack(spacing: 8) {
             CollectionCoverThumbnail(
                 item: item,
@@ -269,10 +269,10 @@ struct AddBooksPanel: View {
         let isPanelTarget = target.id == into.id
         if isPanelTarget, into.collectionID == nil, let created = target.collectionID { into.collectionID = created }
         let collection = into.collectionID.flatMap { collectionStore.collection(withID: $0) }
-        let added: [CollectionItem]
+        let added: [CollectionItemRow]
         if let collection {
             // フォルダと同期しているコレクションへは足さない(パネルを開いている間に同期フォルダを設定された場合。
-            // BookCollection.isSynced)。
+            // CollectionRow.isSynced)。
             guard !collection.isSynced else {
                 notice = CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale)
                 return into

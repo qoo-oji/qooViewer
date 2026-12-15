@@ -110,7 +110,7 @@ final class HomeMenuDirectoryStore: ObservableObject {
                 Library(
                     id: library.id, name: library.name, usesDefaultName: library.usesDefaultName,
                     pinnedFirst: library.pinnedFirstCollectionID, pinnedLast: library.pinnedLastCollectionID,
-                    collections: Set(library.collections.map { Collection(id: $0.id, name: $0.name, isSynced: $0.isSynced) })
+                    collections: Set(store.collections(in: library).map { Collection(id: $0.id, name: $0.name, isSynced: $0.isSynced) })
                 )
             }
         }

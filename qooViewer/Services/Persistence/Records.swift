@@ -41,21 +41,29 @@ final class Records {
             .compactMap { id in table.row(id, as: type).map { (id, $0) } }
     }
 
+    /// 親の行(`parent` = 親の id)の子を全部。順は読み込み・作った順(並び順の欄で並べるのは呼ぶ側)。
+    func rows<R: ChildRow>(_ type: R.Type, parent: UUID) -> [(id: RecordID, row: R)] {
+        let table = table(type)
+        guard let ids = table.idsByParent[parent], !ids.isEmpty else { return [] }
+        return ids.sorted { (table.order[$0] ?? 0) < (table.order[$1] ?? 0) }
+            .compactMap { id in table.row(id, as: type).map { (id, $0) } }
+    }
+
     /// 全部の行。順は読み込んだ順に、後から作った行が続く。
-    func all<R: RecordRow>(_ type: R.Type) -> [(id: RecordID, row: R)] {
+    func all<R: StoredRow>(_ type: R.Type) -> [(id: RecordID, row: R)] {
         let table = table(type)
         return table.order.sorted { $0.value < $1.value }.compactMap { id, _ in table.row(id, as: type).map { (id, $0) } }
     }
 
     /// `all` と同じ行。表を読めなかった回は nil(読めなかった回を「行が 0」と区別しなければならない所だけが使う ―― 起動の表紙の元画像の
     /// 掃除・表紙の分離の移行。以前はそれぞれが取得の失敗を見ていた。2026-12-15、段 3後)。
-    func allIfReadable<R: RecordRow>(_ type: R.Type) -> [(id: RecordID, row: R)]? {
+    func allIfReadable<R: StoredRow>(_ type: R.Type) -> [(id: RecordID, row: R)]? {
         guard table(type).isLoaded else { return nil }
         return all(type)
     }
 
     /// id の行。消えていれば nil。
-    func row<R: RecordRow>(_ type: R.Type, id: RecordID) -> R? {
+    func row<R: StoredRow>(_ type: R.Type, id: RecordID) -> R? {
         table(type).row(id, as: type)
     }
 
@@ -63,45 +71,83 @@ final class Records {
 
     /// 行を足す。本ごと・ページごとに 1 行の表(`rowsPerBook`)で同じ鍵の行が在れば、足さずにその行を `row` の値に書き換え、その id を返す。
     /// 表が読めなかった回は何も足さず、写しに無い id を返す(続く `update` はその id を引けないので何もしない ―― I17)。
+    /// 親を持つ表(`ChildRow`)の行は、親の行へつなぐ。
     @discardableResult
-    func insert<R: RecordRow>(_ row: R, deferred: Bool = false) -> RecordID {
+    func insert<R: StoredRow>(_ row: R, deferred: Bool = false) -> RecordID {
+        insert([row], deferred: deferred).first ?? RecordID(value: UUID())
+    }
+
+    /// 何行かを 1 回で足す(保存は 1 回。段 5 ―― コレクションの作成・取り込み・取り消しは千〜万行を 1 度に足す)。行ごとの決まりは
+    /// 1 行の `insert` と同じで、親を持つ表の行は親ごとにまとめてつなぐ。返す id は `rows` の順。
+    @discardableResult
+    func insert<R: StoredRow>(_ rows: [R], deferred: Bool = false) -> [RecordID] {
         let table = table(R.self)
-        guard table.isLoaded else { return RecordID(value: UUID()) }
-        if let id = existingID(sameKeyAs: row, in: table) {
-            update(R.self, id: id, deferred: deferred) { $0 = row }
-            return id
+        guard table.isLoaded else { return rows.map { _ in RecordID(value: UUID()) } }
+        var ids: [RecordID] = []
+        var added: [(row: R, model: R.Model)] = []
+        var changed = false
+        for row in rows {
+            if let keyed = row as? any RecordRow, let id = existingID(sameKeyAs: keyed, in: table) {
+                update(R.self, id: id, deferred: true) { $0 = row }
+                ids.append(id)
+                changed = true
+                continue
+            }
+            let model = row.makeModel()
+            row.write(to: model, changedFrom: nil)
+            modelContext.insert(model)
+            ids.append(table.add(model: model, row: row))
+            added.append((row, model))
+            changed = true
         }
-        let model = row.makeModel()
-        row.write(to: model, changedFrom: nil)
-        modelContext.insert(model)
-        let id = table.add(model: model, row: row)
-        save(deferred: deferred)
-        return id
+        if let childType = R.self as? any ChildRow.Type {
+            link(childType, added.map { ($0.row as any StoredRow, $0.model as any PersistentModel) })
+        }
+        if changed { save(deferred: deferred) }
+        return ids
     }
 
     /// 今の行に `change` を当て、変わった欄だけをモデルへ書く。消えた行には何もしない。
-    func update<R: RecordRow>(_ type: R.Type, id: RecordID, deferred: Bool = false, _ change: (inout R) -> Void) {
+    /// 親を持つ表で親の id が変わったら、親の行をつなぎ替える。
+    func update<R: StoredRow>(_ type: R.Type, id: RecordID, deferred: Bool = false, _ change: (inout R) -> Void) {
         let table = table(type)
         guard let old = table.row(id, as: type), let model = table.models[id] as? R.Model else { return }
         var new = old
         change(&new)
         guard new != old else { return }
         new.write(to: model, changedFrom: old)
+        if let childType = type as? any ChildRow.Type {
+            relink(childType, old: old, new: new, model: model)
+        }
         table.replace(id: id, old: old, new: new)
         save(deferred: deferred)
     }
 
     /// 行を消す。`deferred` は `insert`・`update` と同じ(本を開くときの差し替えの片付けのように、続けて書くとき)。
+    /// 親を持つ表の行は、親ごとにまとめて親から外してから消す。親を消すと、子と孫は削除の連鎖で消え、写しからも外す。
     func delete(_ ids: [RecordID], deferred: Bool = false) {
         var deleted = false
-        for table in tables.values {
-            for id in ids {
-                guard let model = table.remove(id: id) else { continue }
+        for table in Array(tables.values) {
+            let mine = ids.filter { table.rows[$0] != nil }
+            guard !mine.isEmpty else { continue }
+            if let childType = table.rowType as? any ChildRow.Type {
+                unlink(childType, mine.compactMap { id in table.rows[id].map { ($0, table.models[id]!) } })
+            }
+            var removedParents: Set<UUID> = []
+            for (id, model) in table.remove(ids: mine) {
                 modelContext.delete(model)
+                removedParents.insert(id.value)
                 deleted = true
             }
+            dropChildren(of: removedParents, parentType: table.rowType)
         }
         if deleted { save(deferred: deferred) }
+    }
+
+    /// 表の写しを手放す(次に使われたときにまた読む)。ライブラリ機能を OFF にしたときのように、写しを持ち続けない所が使う(段 5。
+    /// 以前は CollectionStore が自分の控えを捨てていた)。保存していない変更はコンテキストに残り、次の保存で書かれる。
+    func release<R: StoredRow>(_ type: R.Type) {
+        tables[ObjectIdentifier(type)] = nil
     }
 
     /// その本たちの行を、指定した表からすべて消す。
@@ -150,9 +196,7 @@ final class Records {
             present.remove(new)
         }
         for table in tables.values {
-            for id in yielded {
-                if let model = table.remove(id: id) { modelContext.delete(model) }
-            }
+            for (_, model) in table.remove(ids: yielded) { modelContext.delete(model) }
         }
         let mergesSources = kinds.allSatisfy { $0.holdsManyRowsPerBook }
         let actual = mergesSources
@@ -176,9 +220,9 @@ final class Records {
 
     // MARK: 中
 
-    private func table<R: RecordRow>(_ type: R.Type) -> Table {
+    private func table<R: StoredRow>(_ type: R.Type) -> Table {
         if let table = tables[ObjectIdentifier(type)] { return table }
-        let table = Table(isLoaded: false)
+        let table = Table(rowType: type, isLoaded: false)
         do {
             for model in try modelContext.fetch(FetchDescriptor<R.Model>()) {
                 table.add(model: model, row: R(model: model))
@@ -191,6 +235,55 @@ final class Records {
         table.isLoaded = true
         tables[ObjectIdentifier(type)] = table
         return table
+    }
+
+    /// 足した子の行を、親ごとにまとめて親の子の並びへつなぐ(1 行ずつ足すと逆向きの配列を毎回書き直す ―― CLAUDE.md)。
+    private func link<C: ChildRow>(_ type: C.Type, _ added: [(any StoredRow, any PersistentModel)]) {
+        var groups: [UUID: [C.Model]] = [:]
+        for (row, model) in added {
+            guard let row = row as? C, let parent = row.parentID, let model = model as? C.Model else { continue }
+            groups[parent, default: []].append(model)
+        }
+        guard !groups.isEmpty else { return }
+        let parents = table(C.Parent.self)
+        for (parent, models) in groups {
+            guard let parentModel = parents.models[RecordID(value: parent)] as? C.Parent.Model else { continue }
+            parentModel[keyPath: C.children].append(contentsOf: models)
+        }
+    }
+
+    /// 消す子の行を、親ごとにまとめて親の子の並びから外す。
+    private func unlink<C: ChildRow>(_ type: C.Type, _ removing: [(any StoredRow, any PersistentModel)]) {
+        var groups: [UUID: Set<ObjectIdentifier>] = [:]
+        for (row, model) in removing {
+            guard let row = row as? C, let parent = row.parentID else { continue }
+            groups[parent, default: []].insert(ObjectIdentifier(model))
+        }
+        guard !groups.isEmpty else { return }
+        let parents = table(C.Parent.self)
+        for (parent, models) in groups {
+            guard let parentModel = parents.models[RecordID(value: parent)] as? C.Parent.Model else { continue }
+            parentModel[keyPath: C.children].removeAll { models.contains(ObjectIdentifier($0)) }
+        }
+    }
+
+    /// 親の id が変わった子の行を、前の親から外して新しい親へつなぐ。
+    private func relink<C: ChildRow>(_ type: C.Type, old: any StoredRow, new: any StoredRow, model: any PersistentModel) {
+        guard let old = old as? C, let new = new as? C, old.parentID != new.parentID, let model = model as? C.Model else { return }
+        unlink(type, [(old, model)])
+        link(type, [(new, model)])
+    }
+
+    /// 消した親(`parentType` の行の id)の子と孫を、読み込んだ写しから外す(モデルは削除の連鎖で消える)。
+    private func dropChildren(of parents: Set<UUID>, parentType: any StoredRow.Type) {
+        guard !parents.isEmpty else { return }
+        for table in Array(tables.values) {
+            guard let childType = table.rowType as? any ChildRow.Type,
+                  ObjectIdentifier(childType.parentRowType) == ObjectIdentifier(parentType) else { continue }
+            let children = parents.flatMap { table.idsByParent[$0] ?? [] }
+            let removed = Set(table.remove(ids: children).map(\.0.value))
+            dropChildren(of: removed, parentType: table.rowType)
+        }
     }
 
     /// 本ごと・ページごとに 1 行の表で、`row` と同じ鍵の行の id。
@@ -285,47 +378,90 @@ final class Records {
 /// 「Release -Osize crash in EarlyPerfInliner on generic UIViewRepresentable.Coordinator deinit」)。
 @MainActor
 private final class Table {
-    var rows: [RecordID: any RecordRow] = [:]
+    let rowType: any StoredRow.Type
+    var rows: [RecordID: any StoredRow] = [:]
     var models: [RecordID: any PersistentModel] = [:]
+    /// 本の鍵 → id(本の鍵を持つ表 `RecordRow` だけ)。
     var idsByBook: [String: [RecordID]] = [:]
+    /// 親の id → id(親を持つ表 `ChildRow` だけ)。
+    var idsByParent: [UUID: [RecordID]] = [:]
     /// 読み込み・作った順の番号(`rows`・`all` の順)。
     var order: [RecordID: Int] = [:]
     /// 表を読めたか。読めなかった表は写しにせず(次に使うときに読み直す)、`insert` は行を足さない(I17)。
     var isLoaded: Bool
     private var nextOrder = 0
 
-    init(isLoaded: Bool) {
+    init(rowType: any StoredRow.Type, isLoaded: Bool) {
+        self.rowType = rowType
         self.isLoaded = isLoaded
     }
 
-    func row<R: RecordRow>(_ id: RecordID, as type: R.Type) -> R? {
+    func row<R: StoredRow>(_ id: RecordID, as type: R.Type) -> R? {
         rows[id] as? R
     }
 
+    /// 自前の id を持つ表(`IdentifiedRow`)は、その id を窓口の id にする。同じ id の行が既にあれば先のものを残す。
     @discardableResult
-    func add(model: any PersistentModel, row: any RecordRow) -> RecordID {
-        let id = RecordID(value: UUID())
+    func add(model: any PersistentModel, row: any StoredRow) -> RecordID {
+        let id = (row as? any IdentifiedRow).map { RecordID(value: $0.id) } ?? RecordID(value: UUID())
+        guard rows[id] == nil else { return id }
         rows[id] = row
         models[id] = model
-        idsByBook[row.bookID, default: []].append(id)
+        if let book = Self.bookKey(row) { idsByBook[book, default: []].append(id) }
+        if let parent = Self.parentKey(row) { idsByParent[parent, default: []].append(id) }
         order[id] = nextOrder
         nextOrder += 1
         return id
     }
 
-    func replace(id: RecordID, old: any RecordRow, new: any RecordRow) {
+    func replace(id: RecordID, old: any StoredRow, new: any StoredRow) {
         rows[id] = new
-        guard old.bookID != new.bookID else { return }
-        idsByBook[old.bookID]?.removeAll { $0 == id }
-        if idsByBook[old.bookID]?.isEmpty == true { idsByBook[old.bookID] = nil }
-        idsByBook[new.bookID, default: []].append(id)
+        let (oldBook, newBook) = (Self.bookKey(old), Self.bookKey(new))
+        if oldBook != newBook {
+            if let oldBook { Self.drop(id, from: &idsByBook, key: oldBook) }
+            if let newBook { idsByBook[newBook, default: []].append(id) }
+        }
+        let (oldParent, newParent) = (Self.parentKey(old), Self.parentKey(new))
+        if oldParent != newParent {
+            if let oldParent { Self.drop(id, from: &idsByParent, key: oldParent) }
+            if let newParent { idsByParent[newParent, default: []].append(id) }
+        }
     }
 
-    func remove(id: RecordID) -> (any PersistentModel)? {
-        guard let row = rows.removeValue(forKey: id), let model = models.removeValue(forKey: id) else { return nil }
-        idsByBook[row.bookID]?.removeAll { $0 == id }
-        if idsByBook[row.bookID]?.isEmpty == true { idsByBook[row.bookID] = nil }
-        order[id] = nil
-        return model
+    /// 何行かを写しから外し、外した行のモデルを返す(写しに無い id は飛ばす)。索引からは鍵ごとにまとめて 1 回で外す(段 5 ―― 1 行ずつ
+    /// 外すと、同じ親の子を何万行も消すとき「消す行数 × 親の子の数」になる)。
+    func remove(ids: [RecordID]) -> [(RecordID, any PersistentModel)] {
+        var removed: [(RecordID, any PersistentModel)] = []
+        var gone: Set<RecordID> = []
+        var books: Set<String> = []
+        var parents: Set<UUID> = []
+        for id in ids {
+            guard let row = rows.removeValue(forKey: id), let model = models.removeValue(forKey: id) else { continue }
+            if let book = Self.bookKey(row) { books.insert(book) }
+            if let parent = Self.parentKey(row) { parents.insert(parent) }
+            order[id] = nil
+            gone.insert(id)
+            removed.append((id, model))
+        }
+        for book in books { Self.drop(gone, from: &idsByBook, key: book) }
+        for parent in parents { Self.drop(gone, from: &idsByParent, key: parent) }
+        return removed
+    }
+
+    private static func bookKey(_ row: any StoredRow) -> String? {
+        (row as? any RecordRow)?.bookID
+    }
+
+    private static func parentKey(_ row: any StoredRow) -> UUID? {
+        (row as? any ChildRow)?.parentID
+    }
+
+    private static func drop<Key: Hashable>(_ id: RecordID, from index: inout [Key: [RecordID]], key: Key) {
+        drop([id], from: &index, key: key)
+    }
+
+    private static func drop<Key: Hashable>(_ ids: Set<RecordID>, from index: inout [Key: [RecordID]], key: Key) {
+        index[key]?.removeAll { ids.contains($0) }
+        if index[key]?.isEmpty == true { index[key] = nil }
     }
 }

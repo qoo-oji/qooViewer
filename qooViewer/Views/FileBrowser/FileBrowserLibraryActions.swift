@@ -435,7 +435,7 @@ struct CollectionMenuLibrary: Equatable {
     let id: UUID
     let name: String
     let collections: [(id: UUID, name: String)]
-    /// フォルダと同期しているコレクション(BookCollection.isSynced)。手では足せないので、「コレクションに登録」の項目を
+    /// フォルダと同期しているコレクション(CollectionRow.isSynced)。手では足せないので、「コレクションに登録」の項目を
     /// 淡色にする(押してから断るのではなく ―― 9 回目のコードレビュー)。
     var syncedCollectionIDs: Set<UUID> = []
 

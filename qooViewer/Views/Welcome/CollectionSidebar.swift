@@ -42,7 +42,7 @@ struct CollectionSidebar: View {
     @Environment(\.dataUndoStack) private var dataUndo
     @ObservedObject var state: WelcomeLibraryState
     /// いま見ているグループ(未選択・消えたときは先頭へ読み替えた後の値)。
-    let library: BookLibrary
+    let library: LibraryRow
     /// 編集操作を許すか(シークレットウインドウでは false)。
     let allowsEditing: Bool
 
@@ -103,14 +103,14 @@ struct CollectionSidebar: View {
     }
 
     /// このグループのコレクション(中央の一覧と同じ並び。検索では絞らない)。
-    private var collections: [BookCollection] {
+    private var collections: [CollectionRow] {
         collectionStore.collections(in: library, sort: state.collectionSort, matching: nil)
     }
 
     /// 中を開いているコレクション(このグループにあるものだけ)。
     private var openedCollectionID: UUID? {
         guard let id = state.openedCollectionID,
-              collectionStore.collection(withID: id)?.library?.id == library.id
+              collectionStore.collection(withID: id)?.libraryID == library.id
         else { return nil }
         return id
     }
@@ -196,7 +196,7 @@ struct CollectionSidebar: View {
     /// 「コレクション」の節: 見出し(右端に「＋」)と一覧。節の全体が、新しいコレクションを作るドロップの受け口。
     /// (body の GeometryReader の閉包の中に書くと、受け口の閉包の弱い捕まえ方が外側の暗黙の強い捕まえ方と食い違う ――
     /// #ImplicitStrongCapture。メソッドに出してある。)
-    private func collectionsSection(_ collections: [BookCollection]) -> some View {
+    private func collectionsSection(_ collections: [CollectionRow]) -> some View {
         // コレクションを作る「＋」も、見出しの右端(2026-12-05、利用者の指摘: グループの「＋」が左ペインなのに、コレクションの
         // 「＋」が中央の操作列にあるのは不統一)。見出しと一覧は、落とした本から新しいコレクションを作る受け口でもある。
         VStack(spacing: 0) {
@@ -234,9 +234,9 @@ struct CollectionSidebar: View {
         }
     }
 
-    private var renamingCollection: BookCollection? {
+    private var renamingCollection: CollectionRow? {
         guard let collection = renamingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.library?.id == library.id
+              collection.libraryID == library.id
         else { return nil }
         return collection
     }
@@ -267,7 +267,7 @@ struct CollectionSidebar: View {
     }
 
     /// グループ 1 行: 選ぶボタンと、その右の設定の歯車。
-    private func groupRow(for group: BookLibrary) -> some View {
+    private func groupRow(for group: LibraryRow) -> some View {
         // 歯車は、マウスが乗っている行と、設定を出している行にだけ見せる(2026-12-05 のレビュー ―― 全部の行に出すとうるさい。
         // Mac の定石。選んでいるグループの行に出しっぱなしにするのも、うるさいので止めた ―― 利用者の指摘)。
         // 同じ設定は右クリックの「コレクショングループの設定…」からも出せる。
@@ -298,7 +298,7 @@ struct CollectionSidebar: View {
     /// 中央の操作列の右の歯車で、見ているグループの設定だけを出していた(利用者の指示で、グループのボタンの右へ移した)。
     /// **編集モードは条件にしない**(閲覧しているだけのときにも触れてよい)。書き込みなので、シークレットウインドウでは淡色。
     /// - Parameter isOnSelection: 選んでいるグループのボタン(不透明な選択の地)の上か。文字と同じ色にし、輪郭は掛けない。
-    private func groupSettingsButton(for group: BookLibrary, isOnSelection: Bool) -> some View {
+    private func groupSettingsButton(for group: LibraryRow, isOnSelection: Bool) -> some View {
         Button {
             settingsGroupID = group.id
         } label: {
@@ -325,7 +325,7 @@ struct CollectionSidebar: View {
     }
 
     @ViewBuilder
-    private func groupButton(for group: BookLibrary) -> some View {
+    private func groupButton(for group: LibraryRow) -> some View {
         let isSelected = group.id == library.id
         // コレクションの中に居る間も、選んでいるグループの色は変えない(2026-12-05、利用者の判断)。レビューで一度、中に居る間は
         // 灰色の選択に落とした(現在地はコレクションの行、という読み)が、選んでいる事実は変わらないのに色が変わるほうが
@@ -418,7 +418,7 @@ struct CollectionSidebar: View {
     }
 
     /// 落としたグループを、落とし先のグループが居た位置へ入れる。番号の振り直しだけを CollectionStore へ渡す。
-    private func move(groupWithID draggedID: UUID, onto target: BookLibrary) -> Bool {
+    private func move(groupWithID draggedID: UUID, onto target: LibraryRow) -> Bool {
         guard draggedID != target.id else { return false }
         var ids = collectionStore.libraries.map(\.id)
         guard let from = ids.firstIndex(of: draggedID),
@@ -432,7 +432,7 @@ struct CollectionSidebar: View {
 
     // MARK: - コレクションの一覧
 
-    private func collectionList(_ collections: [BookCollection]) -> some View {
+    private func collectionList(_ collections: [CollectionRow]) -> some View {
         let ids = collections.map(\.id)
         return ScrollView {
             // 文字だけの行なので Lazy にしない(行の位置を数えられる。LazyVStack では scrollTo の位置がずれる)。
@@ -562,7 +562,7 @@ struct CollectionSidebar: View {
     }
 
     @ViewBuilder
-    private func row(for collection: BookCollection) -> some View {
+    private func row(for collection: CollectionRow) -> some View {
         let isOpened = collection.id == openedCollectionID
         let isTarget = dropTargetCollectionID == collection.id
             || contextHighlight.highlightedRowID == collection.id.uuidString
@@ -634,7 +634,7 @@ struct CollectionSidebar: View {
                     collectionID: collection.id, name: collection.name, libraryID: library.id
                 )
             }
-            // フォルダと同期しているコレクションには手で足せない(BookCollection.isSynced)。
+            // フォルダと同期しているコレクションには手で足せない(CollectionRow.isSynced)。
             .disabled(!allowsEditing || collection.isSynced)
             Divider()
             if allowsEditing {
@@ -705,7 +705,7 @@ struct CollectionSidebar: View {
     /// 別のコレクショングループへ移す(中央の札の右クリックと同じ。CollectionGridView.moveMenu)。グループが 1 つなら項目ごと
     /// 出さない。移す先に同じ名前のコレクションがあるグループは選べないようにし、理由を名前に添える(CollectionStore.canMove)。
     @ViewBuilder
-    private func moveMenu(for collection: BookCollection) -> some View {
+    private func moveMenu(for collection: CollectionRow) -> some View {
         let others = collectionStore.libraries.filter { $0.id != library.id }
         if !others.isEmpty {
             Menu("Move to Collection Group") {
@@ -729,9 +729,9 @@ struct CollectionSidebar: View {
     }
 
     /// 削除の確認の相手。このグループにあるものだけ(確認の間に別のウインドウが消した・移したら nil ―― 確認を下ろす)。
-    private var deletingCollection: BookCollection? {
+    private var deletingCollection: CollectionRow? {
         guard let collection = deletingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.library?.id == library.id
+              collection.libraryID == library.id
         else { return nil }
         return collection
     }
@@ -749,7 +749,7 @@ struct CollectionSidebar: View {
 
     /// 行を押した: そのコレクションの中へ。開いているコレクションの行なら何もしない。
     /// 検索は捨てる(前のコレクション・一覧向けの絞り込みを、移った先へ持ち越さない)。
-    private func open(_ collection: BookCollection) {
+    private func open(_ collection: CollectionRow) {
         // 押した一覧をキーの行き先にする(続けて ↑↓ で隣へ移れる)。
         takeListFocus()
         guard collection.id != openedCollectionID else { return }
@@ -899,7 +899,7 @@ struct CollectionGroupDialogs: View {
             if let group = collectionStore.library(withID: id) {
                 CollectionNameSheet(
                     kind: .renameLibrary,
-                    // 既定のグループは表示している見出しを初期値にする(BookLibrary.displayName参照)。
+                    // 既定のグループは表示している見出しを初期値にする(LibraryRow.displayName参照)。
                     initialName: group.displayName(language: locale),
                     isDuplicate: { collectionStore.hasLibraryNamed($0, excluding: group) },
                     onCommit: { name, _ in
@@ -925,7 +925,7 @@ struct CollectionGroupDialogs: View {
 /// 外のアプリへ落としても何も起きないほうがよい(文字列なら受け取り側が無視するだけで済む)。
 private struct CollectionGroupReorder: ViewModifier {
     let isEnabled: Bool
-    let group: BookLibrary
+    let group: LibraryRow
     /// ドラッグ中に出す絵の文字。既定のグループは DB の文字列を表示に使わないので、呼び出し側が解決して渡す。
     let title: String
     @Binding var draggingID: UUID?

@@ -63,7 +63,7 @@ struct SidePanelLibraryTreeModelTests {
         var publishCount = 0
         let subscription = model.objectWillChange.sink { publishCount += 1 }
         defer { subscription.cancel() }
-        let item = try #require(collection.items.first)
+        let item = try #require(library.collections.items(in: collection).first)
         library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
         await settle()
         #expect(publishCount == 0, "表紙の状態だけで行を作り直して知らせた")

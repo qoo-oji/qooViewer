@@ -111,7 +111,7 @@ final class InMemoryLibrary {
         )
         bookTitles = BookTitleResolver(metadataStore: metadata, rulesStore: metadataRules)
         collections = CollectionStore(
-            modelContext: context, coverStore: collectionCovers, tileStore: collectionTileImages,
+            modelContext: context, rows: records, coverStore: collectionCovers, tileStore: collectionTileImages,
             titleResolver: bookTitles
         )
         let backup = TestDefaultsPool.checkout()
@@ -244,4 +244,12 @@ extension LibraryImportExportService.ImportPolicies {
             smartLibrary: policy, fileBrowser: policy, settings: policy
         )
     }
+}
+
+extension CollectionStore {
+    /// テストが手元に持つ行の写しを、いまの行で読み直す(2026-12-15 の段 5)。窓口の行は値なので、ストアの操作の後に写しを
+    /// 読んでも書き換えは見えない ―― 操作の結果を確かめるときは必ずこれを通す(消えていれば nil)。
+    func current(_ row: LibraryRow) -> LibraryRow? { library(withID: row.id) }
+    func current(_ row: CollectionRow) -> CollectionRow? { collection(withID: row.id) }
+    func current(_ row: CollectionItemRow) -> CollectionItemRow? { item(withID: row.id) }
 }

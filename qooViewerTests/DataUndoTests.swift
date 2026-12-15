@@ -145,10 +145,10 @@ struct DataUndoTests {
         let books = try ["a", "b"].map { try makeBookFolder(temporary, named: "book-\($0)") }
         let collection = try #require(store.createCollection(name: "シリーズ", in: home, items: pendingItems(books)))
         store.setPinnedCollection(collection, atStart: true, in: home)
-        let before = collection.items.map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
+        let before = store.items(in: collection).map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
         let createdAt = collection.createdAt
-        let coverURLs = collection.items.map { store.coverStore.url(for: $0.id) }
-        for item in collection.items {
+        let coverURLs = store.items(in: collection).map { store.coverStore.url(for: $0.id) }
+        for item in store.items(in: collection) {
             try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
         }
         let collectionID = collection.id
@@ -156,7 +156,7 @@ struct DataUndoTests {
 
         DataUndoStack.deleteCollections([collection], in: store, recordingOn: stack)
         #expect(store.collection(withID: collectionID) == nil)
-        #expect(home.pinnedFirstCollectionID == nil)
+        #expect(store.library(withID: home.id)?.pinnedFirstCollectionID == nil)
         await settle()
         #expect(coverURLs.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
 
@@ -164,9 +164,9 @@ struct DataUndoTests {
         let restored = try #require(store.collection(withID: collectionID))
         #expect(restored.name == "シリーズ")
         #expect(restored.createdAt == createdAt)
-        #expect(restored.library?.id == home.id)
-        #expect(home.pinnedFirstCollectionID == collectionID)
-        let after = restored.items.map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
+        #expect(restored.libraryID == home.id)
+        #expect(store.library(withID: home.id)?.pinnedFirstCollectionID == collectionID)
+        let after = store.items(in: restored).map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
         #expect(after.map(\.0) == before.map(\.0))
         #expect(after.map(\.1) == before.map(\.1))
         #expect(after.map(\.2) == before.map(\.2))
@@ -190,7 +190,7 @@ struct DataUndoTests {
         let home = try #require(store.libraries.first)
         let book = try makeBookFolder(temporary, named: "book")
         let collection = try #require(store.createCollection(name: "A", in: home, items: pendingItems([book])))
-        let item = try #require(collection.items.first)
+        let item = try #require(store.items(in: collection).first)
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
         let coverURL = store.coverStore.url(for: item.id)
         let stack = DataUndoStack()
@@ -225,7 +225,7 @@ struct DataUndoTests {
         stack.undo()
         let restored = try #require(store.library(withID: libraryID))
         #expect(restored.name == "棚 2")
-        #expect(store.collection(withID: collectionID)?.library?.id == libraryID)
+        #expect(store.collection(withID: collectionID)?.libraryID == libraryID)
     }
 
     // MARK: - コレクションからの削除
@@ -257,7 +257,7 @@ struct DataUndoTests {
         stack.undo()
         #expect(store.items(in: collection, sort: .nameAscending).count == 3)
         #expect(removedIDs.map { store.item(withID: $0)?.addedAt } == addedAt)
-        #expect(collection.updatedAt == updatedAt)
+        #expect(store.current(collection)?.updatedAt == updatedAt)
 
         stack.redo()
         #expect(store.items(in: collection, sort: .nameAscending).count == 1)
@@ -303,8 +303,10 @@ struct DataUndoTests {
         DataUndoStack.removeItems(removed, in: store, recordingOn: stack)
         // 外した後で、入れ先のコレクションを消し、別のコレクションを同期にする。
         store.delete([gone])
-        synced.autoFolderPath = temporary.url.path
-        synced.autoFolderSyncs = true
+        library.records.update(CollectionRow.self, id: RecordID(value: synced.id)) {
+            $0.autoFolderPath = temporary.url.path
+            $0.autoFolderSyncs = true
+        }
 
         stack.undo()
         #expect(store.items(in: kept, sort: .nameAscending).count == 1)

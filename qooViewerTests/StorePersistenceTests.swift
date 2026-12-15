@@ -311,9 +311,9 @@ struct StorePersistenceTests {
         let synced = try #require(collections.first { $0.name == "Synced" })
         let addOnly = try #require(collections.first { $0.name == "AddOnly" })
         #expect(synced.autoFolderSyncs)
-        #expect(synced.isSynced)
+        #expect(CollectionRow(model: synced).isSynced)
         #expect(!addOnly.autoFolderSyncs)
-        #expect(!addOnly.isSynced)
+        #expect(!CollectionRow(model: addOnly).isSynced)
         // 以前の列(移行の元だけ)も開き直して読める。
         #expect(synced.autoFolderVolume == "volume-1")
     }
@@ -322,26 +322,26 @@ struct StorePersistenceTests {
     func legacyAutoFolderVolumeMovesIntoRecords() throws {
         let library = try InMemoryLibrary(label: "legacy-auto-folder-volume")
         defer { library.close() }
-        let group = BookLibrary(name: "Group", sortOrder: 0)
-        library.context.insert(group)
-        let synced = BookCollection(name: "Synced", library: group)
+        let group = LibraryRow(name: "Group")
+        library.records.insert(group)
+        var synced = CollectionRow(name: "Synced", libraryID: group.id)
         synced.autoFolderPath = "/books/synced"
         synced.autoFolderSyncs = true
-        synced.autoFolderVolume = "volume-1"
-        library.context.insert(synced)
-        try library.context.save()
+        synced.legacyAutoFolderVolume = "volume-1"
+        library.records.insert(synced)
         library.collections.reload()
+        let legacyVolume = { library.collections.collection(withID: synced.id)?.legacyAutoFolderVolume }
 
         library.collections.adoptLegacyAutoFolderVolumes()
-        #expect(synced.autoFolderVolume == nil)
+        #expect(legacyVolume() == nil)
         let records = library.collections.records
         #expect(records.anchorsNow(for: ["/books/synced"])["/books/synced"]?.mountVolume == "volume-1")
         // 記録が値を持っていれば記録を採る(移行は値の写しだけ。2 回目は何もしない)。
         records.register("/books/synced", anchors: BookRowAnchors(mountVolume: "volume-2"), owner: .folderSetting)
-        synced.autoFolderVolume = "volume-1"
+        library.records.update(CollectionRow.self, id: RecordID(value: synced.id)) { $0.legacyAutoFolderVolume = "volume-1" }
         library.collections.adoptLegacyAutoFolderVolumes()
         #expect(records.anchorsNow(for: ["/books/synced"])["/books/synced"]?.mountVolume == "volume-2")
-        #expect(synced.autoFolderVolume == nil)
+        #expect(legacyVolume() == nil)
     }
 
     @Test("記録の載っているボリューム(mountVolume)と、カバーの専用ファイルのパスは、開き直しても残る(2026-12-13)")

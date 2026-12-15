@@ -49,7 +49,7 @@ struct WelcomeView: View {
     /// いま見ているライブラリ。保存されていたidの実体が無ければ先頭へ読み替える
     /// (別のウインドウで削除された場合。ライブラリは必ず1つ以上ある ――
     /// CollectionStore.ensureDefaultLibrary)。
-    private var library: BookLibrary? {
+    private var library: LibraryRow? {
         // ライブラリ機能がOFFの間は引かない(名前を訊くシートも出さない)。
         guard state.isLibraryFeatureEnabled else { return nil }
         return WelcomeDropHandling.resolvedLibrary(state: state, collectionStore: collectionStore)
@@ -215,7 +215,7 @@ struct WelcomeView: View {
 
     /// 名前を訊くシートの先頭の作成が作る先のライブラリ: ファイルブラウザのサブメニューで選んだライブラリ
     /// (PendingCollectionCreation.libraryID)、無ければ選んでいるライブラリ。ライブラリ機能が OFF なら無い(`library` が nil)。
-    private var pendingCreationLibrary: BookLibrary? {
+    private var pendingCreationLibrary: LibraryRow? {
         guard let creation = state.pendingCreations.first, state.isLibraryFeatureEnabled else { return nil }
         return creation.libraryID.flatMap { collectionStore.library(withID: $0) } ?? library
     }
@@ -244,7 +244,7 @@ struct WelcomeView: View {
     /// - Parameter autoFolder: シートで選ばれた自動登録フォルダ(未選択ならnil)。
     private func finishCreation(
         _ creation: WelcomeLibraryState.PendingCollectionCreation, name: String,
-        autoFolder: URL?, in library: BookLibrary
+        autoFolder: URL?, in library: LibraryRow
     ) {
         dropFirstPendingCreation()
         let order = preferences.siblingBookOrder
@@ -364,7 +364,7 @@ enum WelcomeDropHandling {
     /// CollectionStore.ensureDefaultLibrary)。
     static func resolvedLibrary(
         state: WelcomeLibraryState, collectionStore: CollectionStore
-    ) -> BookLibrary? {
+    ) -> LibraryRow? {
         state.selectedLibraryID.flatMap { collectionStore.library(withID: $0) }
             ?? collectionStore.libraries.first
     }
@@ -485,7 +485,7 @@ enum WelcomeDropHandling {
             notify(collectionGoneMessage(locale: locale))
             return true
         }
-        // フォルダと同期しているコレクションへは、手では足さない(BookCollection.isSynced)。
+        // フォルダと同期しているコレクションへは、手では足さない(CollectionRow.isSynced)。
         guard !collection.isSynced else {
             notify(CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale))
             return true
@@ -513,7 +513,7 @@ enum WelcomeDropHandling {
         locale: Locale, notify: @MainActor (String) -> Void, isCancelled: @MainActor () -> Bool = { false }
     ) async {
         guard !isCancelled() else { return }
-        // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。BookCollection.isSynced。2026-12-05)。
+        // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。CollectionRow.isSynced。2026-12-05)。
         if let target = collectionStore.collection(withID: collectionID), target.isSynced {
             notify(CollectionStore.syncedAddRefusal(collectionName: target.name, locale: locale))
             return

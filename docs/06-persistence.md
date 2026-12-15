@@ -11,7 +11,7 @@
 | ページごとの画像の向き | SwiftData `PageRotationOverride`(2026-11-23、`StoreSchemaGuard` の世代 6) | 行の窓口 `Records`(値は `PageRotationRow`。段 3)を `LayoutStore` が使う | 無制限 |
 | (お気に入り) | **2026-10-24 に機能ごと削除** | ―― | 改善要望5で入り口を閉じたまま使わなくなったので、利用者の判断でモデル(`FavoriteBook` / `FavoriteFolder`)・ストア・ウインドウ・JSON の節をすべて消した。既存のストアからは SwiftData の軽量マイグレーションが表ごと落とす(`StoreSchemaGuard` の世代 5。削除したエンティティの名前は `retiredEntityNames` に並べ、「知らない表 = 新しいアプリのストア」の判定から外す)。設定の 4 つのキーは起動時に消し、保存データの JSON にも入れない(`AppPreferences.retiredFavoritesKeys` の 1 か所に書き、`SettingsBackup.excludedKeys` もそれを読む ―― 2 か所に書くと片方だけ直して控えから書き戻しうる) |
 | 書誌メタデータ | SwiftData `BookMetadata` | 行の窓口 `Records`(値は `BookMetadataRow`。2026-12-14 の段 4)を `BookMetadataStore` が使う | 無制限 |
-| コレクショングループ / コレクション / その中の本(2026-12-05 までの UI 名は「ライブラリ / コレクション」。型名はそのまま) | SwiftData `BookLibrary` / `BookCollection` / `CollectionItem` | `CollectionStore` | 無制限。コレクショングループは必ず1つ以上(既定のグループは名前を持たず表示言語で組み立てる。以前の既定名「ライブラリ」「Library」のままの行も既定として拾い直す)。`BookCollection.autoFolderSyncs`(自動登録フォルダと同期するか。2026-12-05、既定 false、`StoreSchemaGuard` の世代 7。開き直しても残ることは `StorePersistenceTests`)。→ [14](14-library-collections.md) |
+| コレクショングループ / コレクション / その中の本(2026-12-05 までの UI 名は「ライブラリ / コレクション」。型名はそのまま) | SwiftData `BookLibrary` / `BookCollection` / `CollectionItem` | 行の窓口 `Records`(値は `LibraryRow` / `CollectionRow` / `CollectionItemRow`。2026-12-15 の段 5)を `CollectionStore` が使う | 無制限。コレクショングループは必ず1つ以上(既定のグループは名前を持たず表示言語で組み立てる。以前の既定名「ライブラリ」「Library」のままの行も既定として拾い直す)。`BookCollection.autoFolderSyncs`(自動登録フォルダと同期するか。2026-12-05、既定 false、`StoreSchemaGuard` の世代 7。開き直しても残ることは `StorePersistenceTests`)。→ [14](14-library-collections.md) |
 | コレクション表紙(表示用) | `~/Library/Application Support/<bundle id>/CollectionCovers/<itemID>.jpg` | `CollectionCoverStore` | **キャッシュではない**(消えると登録した本を全冊読み直す)。長辺768px。上限も自動削除も無し。行と一緒に消す。起動時に孤児を掃除 |
 | コレクション表紙(元画像) | `~/Library/Application Support/<bundle id>/CollectionCoverSources/<uuid>.jpg` | `CollectionCoverSourceStore` | 利用者が「ファイルを選ぶ…」で指定した画像の複製(長辺1536px)。**作り直せない**(元ファイルは捨てられているかもしれない)。`BookLayoutSettings.shelfCoverImageFileName` から参照し、起動時に孤児を掃除 |
 | ホームの表示の状態 | UserDefaults(`qooViewer.welcome.*`) | `WelcomeLibraryState` | 選択中のコレクショングループ・並び順2つ・大きさ2つ・ホームのモード(本棚 / ファイルブラウザ / スマートライブラリ)・インスペクタの出し入れと幅・**左ペインの幅**(`qooViewer.welcome.leftPaneWidth`。2026-12-05 から、ファイルブラウザ・スマートライブラリ・コレクションの 3 つの画面で共通の 1 つの値。200〜480pt、既定 220pt。最初の値は以前のファイルブラウザの幅 `qooViewer.fileBrowser.treeWidth` を 1 度だけ引き継ぐ)。`qooViewer.pref.*` ではないので「初期設定に戻す」の対象外で保存データ JSON にも入らない、全削除では消える |
@@ -45,14 +45,24 @@
 
 保存データの行を読み書きする共通の口(`Services/Persistence/`。計画は docs/plans/db-commonization-plan-2026-12-14.md)。
 段 1 で読書位置(`BookReadingState`)、段 2 でブックマーク(`Bookmark`)、段 3 でレイアウトの 3 つの表(`BookLayoutSettings`・
-`PageLayoutOverride`・`PageRotationOverride`)、段 4 で書誌メタデータ(`BookMetadata`)を移した。ほかの表は段 5 以降で移す。
+`PageLayoutOverride`・`PageRotationOverride`)、段 4 で書誌メタデータ(`BookMetadata`)、段 5 でコレクションの 3 つの表(`BookLibrary`・
+`BookCollection`・`CollectionItem`)を移した。ほかの表は段 6 以降で移す。
 
-- 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow` / `BookLayoutRow` / `PageLayoutRow` / `PageRotationRow` / `BookMetadataRow`)と `Records` の口(`rows` / `all` / `row` / `insert` / `update` / `delete` /
-  `eraseBooks` / `rekeyBooks` / `flush`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
+- 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow` / `BookLayoutRow` / `PageLayoutRow` / `PageRotationRow` / `BookMetadataRow` /
+  `LibraryRow` / `CollectionRow` / `CollectionItemRow`)と `Records` の口(`rows` / `all` / `allIfReadable` / `row` / `insert` / `update` /
+  `delete` / `release` / `eraseBooks` / `rekeyBooks` / `flush`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
 - アプリに 1 つ(`AppStores.records`。画面は `\.records`、テストは `InMemoryLibrary.records`)。中のコンテキストは上の共有の 1 つ。
 - 写し: 表ごとに最初に使うときに全行を 1 度だけ読み、以後の読みは写しから。`#Predicate` は使わない(規約 3)。
 - 本ごと・ページごとに 1 行の表は、`insert` が同じ鍵の行を書き換えて 1 行に保つ(2026-12-15、段 R。呼ぶ側が足す前に引き忘れても
-  行は増えない)。表が読めなかった回(SwiftData の取得の失敗)は行を足さない(足すと、読めるようになった後に同じ鍵の行が重なる ―― 計画の I17)。
+  行は増えない)。
+- どの表も、読めなかった回(SwiftData の取得の失敗)は行を足さない(足すと、読めるようになった後に同じ鍵の行が重なる ―― 計画の I17)。
+  「読めない」と「行が無い」を分けたい所(孤児の表紙・札の掃除)は `allIfReadable` で読む(読めなければ nil で、何も消さない)。
+- 行は値なので、**操作の後に手元の写しを読んでも書き換えは見えない**。操作の結果を読むときは id で引き直す(ストアの
+  `library(withID:)` / `collection(withID:)` / `item(withID:)`、テストは `CollectionStore.current(_:)`)。ストアの操作は渡された行を
+  id でしか使わず、今の行を引き直してから書く(2026-12-15、段 5。最初の書き換えではテストの 59 か所が操作の後の写しを読んでいた)。
+- 親を持つ表(`ChildRow`: コレクション ← グループ、本 ← コレクション)は、窓口が親ごとにまとめて親の子の並びへつなぎ・外す
+  (1 行ずつだと逆向きの配列を毎回書き直す)。親の子は `rows(_:parent:)` で引く。親を消すと子と孫は削除の連鎖で消え、写しからも外す。
+  `release(_:)` は表の写しを手放す(コレクション機能を OFF にしたとき)。
 - 書くのは変わった欄だけ(同じ行を 2 つのウインドウが別々の欄で直しても、互いの欄を書き戻さない)。`deferred` の書き込みは保存せず、
   **呼ぶ側が後で `flush` する**(操作の終わり、またはビューアの読書位置の 0.4 秒の予約 ―― 以前のビューアのデバウンスと同じ。窓口は保存を予約しない)。
   `flush` しないなら、以前と同じく次の保存に任せる所(本を開いたときの読書位置の指紋の記録など)だけ。

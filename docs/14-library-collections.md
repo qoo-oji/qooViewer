@@ -33,12 +33,12 @@
 - 名前の重複は**同じ親の中で**禁止(前後の空白を除いた完全一致、大文字小文字を区別)。
   別のコレクショングループなら同名のコレクションでよい。
 - **既定のコレクショングループは名前を持たない**(`BookLibrary.usesDefaultName`)。表示のたびに表示言語で
-  「コレクショングループ」/「Collection Group」を組み立てる(`BookLibrary.defaultName(language:)`。2026-12-05 までは
+  「コレクショングループ」/「Collection Group」を組み立てる(`LibraryRow.defaultName(language:)`。2026-12-05 までは
   「ライブラリ」/「Library」)。作った時点の文字列を DB に残すと、日本語訳を入れる前の
   ビルドで一度起動した環境が英語のまま直らなかった(ユーザー報告)。既定のコレクショングループは
   **全言語の既定名を塞ぐ**(`occupiedNames`)―― 日本語表示で「コレクショングループ」を別に作れると、
   英語へ切り替えた瞬間に同じ名前が2つ並ぶ。ユーザーが名前を付けた時点で追従をやめる。
-  **以前の既定名(`BookLibrary.legacyDefaultNames` = 「ライブラリ」「Library」)は、保存データの読み込みが合流させる名前
+  **以前の既定名(`LibraryRow.legacyDefaultNames` = 「ライブラリ」「Library」)は、保存データの読み込みが合流させる名前
   (`importMergeNames`)に入れてあるだけで、その名前の行を既定のグループとして拾い直すことも、作成・改名で塞ぐこともしない**
   (2026-12-05)。合流させるのは、古い版が書き出した保存データ JSON の既定のグループ(その名前で入っている)を、手元の既定の
   グループへ入れるため(その名前そのもののグループを利用者が作っていれば、そちらへ入る)。作成・改名の重複の判定
@@ -61,7 +61,7 @@
   (2026-10-05 の監査 A6-F1。以前は待った後でバインディングから読み直したので、パネルを閉じて別のコレクションで開き直すとそちらへ入った)。
   パネルへの書き戻し(作ったコレクションの id)は対象の `AddBooksTarget.id` が同じときだけ。
 - 同じコレクションに同じ本は入らない(`add(_:to:)` がパスと inode の両方で弾く)。
-- **フォルダと同期しているコレクション**(`BookCollection.isSynced` = 自動登録フォルダがあり `autoFolderSyncs` が ON。2026-12-05)は、
+- **フォルダと同期しているコレクション**(`CollectionRow.isSynced` = 自動登録フォルダがあり `autoFolderSyncs` が ON。2026-12-05)は、
   手での本の追加・削除を受けない(→「自動登録フォルダ」の「同期」)。
 - 同一ボリューム内のリネーム・移動には inode で追従する(`reconcileBookIDIfMoved`。
   → [06](06-persistence.md#移動リネームへの追従))。`CollectionItem.title` は、元のファイル名から作った題のときだけ
@@ -73,19 +73,18 @@
 ## ストア: CollectionStore
 
 当時のお気に入りのストアと同じ作り・同じ約束事(→ [06](06-persistence.md#swiftdata-の使い方--踏んだ落とし穴と規約)):
-`#Predicate` を使わない全件フェッチ+辞書キャッシュ、`@Attribute(.unique)` を付けない、
+読み書きは行の窓口 `Records` を通す(2026-12-15、DB の共通化の段 5。3 つの表の写しと索引は窓口が持ち、ストアは行の値を id で引く ―― [06](06-persistence.md)「行の窓口」)、`@Attribute(.unique)` を付けない、
 実在確認は非同期(`locationByItemID`。契機はアクティブ化・ボリュームの着脱)で表示側は
 辞書を読むだけ、`saveAndNotify` で保存と `.collectionsDidChange` を1回にまとめる。
-本1冊ぶんの登録は **bookID の索引**(`cachedItemsByBookID`。全件のキャッシュと必ず一緒に捨てる。
-bookID を書き換える `reconcileBookIDIfMoved` でも捨てる)から引く ―― 「保存データの削除」ウインドウが
+本1冊ぶんの登録は **bookID の索引**(窓口の `rows(_:bookID:)`。bookID の書き換えは窓口の `rekeyBooks` が索引ごと行う)から引く ―― 「保存データの削除」ウインドウが
 知っている本の数だけ引くので、線形に舐めると本の数 × 登録件数になっていた(監査で指摘 2026-09-13)。
 
 **多くの本をつなぐ・外すときは、関係をまとめて書き換える**(2026-10-06 の応答性の点検 R4-1・R4-3)。SwiftData は行を 1 件ずつコレクションへ
 つなぐ(`item.collection = …`・`CollectionItem(collection:)`)・1 件ずつ消すたびに、相手の `collection.items`(逆の関係)を写し直すようで、
 「足す/外す冊数 × コレクションの冊数」になった(テストホストの実測: 1 万冊を足す 7.9 秒 → 0.8 秒、1 万冊中 1000 冊を外す 5.7 秒 → 0.11 秒)。
-`insertItems`・`restoreItems` は `collection: nil` で作って `collection.items.append(contentsOf:)` で 1 回につなぎ、`deleteItems` は
-`collection.items.removeAll` で先に外してから消す(外した後は `item.collection` が nil になるので、どのコレクションに入っていたかは呼ぶ側が
-先に控える)。⌘Z で外した本を戻す `restore(_:)` は、1 冊ごとに索引を捨てていた(次の 1 冊の `item(withID:)` が全件 fetch と索引の作り直し)
+このまとめての付け外しは、段 5(2026-12-15)から行の窓口が親ごとに行う(`ChildRow`: 何行かを 1 回で足す `insert`、消す前に親ごとに
+外す `delete` ―― [06](06-persistence.md)「行の窓口」)。ストアは行の値と親の id を渡すだけで、どのコレクションに入っていたかは行の
+`collectionID` に残る。⌘Z で外した本を戻す `restore(_:)` は、1 冊ごとに索引を捨てていた(次の 1 冊の `item(withID:)` が全件 fetch と索引の作り直し)
 のをループの後の 1 回にし、「今ある本」もコレクションごとに 1 回だけ集める(実測 1000/1 万冊で 110 秒 → 0.3 秒)。並べ替え(`sorted`)は
 比べる値を 1 冊 1 回だけ読む(行の属性は読むたびに重い)。実在確認(`scheduleExistenceRefresh`)と `makePendingItems` は FileIO の上
 (以前は `Task.detached` / `@concurrent` で協調スレッドプールを塞いだ)。
@@ -1114,7 +1113,7 @@ FSEvents のコールバックが解放済みの `ModelContext` に触った ―
 - **設定**: コレクションの設定(コレクションの中の歯車)の「自動登録フォルダ」の欄の下のチェックボックス「**このフォルダと同期する**」
   (`BookCollection.autoFolderSyncs`、既定 OFF。フォルダが未設定の間は押せない。フォルダを外したら同期も外す ―― フォルダの無い
   同期は無い)。何が起きるかはツールチップで(この面に説明文は置かない)。フォルダと一緒に下書きで持ち、Return と閉じたときに
-  書く(`CollectionStore.setAutoFolderSyncs`)。「同期している」は `BookCollection.isSynced`(フォルダがあり、同期が ON)。
+  書く(`CollectionStore.setAutoFolderSyncs`)。「同期している」は `CollectionRow.isSynced`(フォルダがあり、同期が ON)。
 - **同期を ON にしたコレクションでは**:
   - フォルダに増えた本は入る(足すだけと同じ)。
   - **フォルダの外の本・見つからない本は、確認の一覧で選んだものだけが外れる**(自動では外さない)。外れるのはコレクションへの登録

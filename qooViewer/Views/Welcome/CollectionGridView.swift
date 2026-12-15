@@ -29,7 +29,7 @@ struct CollectionGridView: View {
     @EnvironmentObject private var appearance: AppearanceSettings
     @Environment(\.locale) private var locale
     @ObservedObject var state: WelcomeLibraryState
-    let library: BookLibrary
+    let library: LibraryRow
     let allowsEditing: Bool
 
     /// タイルの間隔。
@@ -81,7 +81,7 @@ struct CollectionGridView: View {
 
     /// いま出ているコレクション(検索で絞り込んだ後)。全選択・マーキー・右クリックの対象は
     /// すべてこれ ―― 見えていないものに手を出さない決まり(WelcomeLibraryState.searchText参照)。
-    private var collections: [BookCollection] {
+    private var collections: [CollectionRow] {
         collectionStore.collections(in: library, sort: state.collectionSort, matching: searchQuery)
     }
 
@@ -111,7 +111,7 @@ struct CollectionGridView: View {
             .dimsInInactiveWindow()
 
             if collections.isEmpty {
-                if searchQuery != nil, !library.collections.isEmpty {
+                if searchQuery != nil, !collectionStore.collections(in: library).isEmpty {
                     WelcomeNoMatchesMessage(textKey: "No collections match the search.")
                 } else {
                     emptyMessage
@@ -214,9 +214,9 @@ struct CollectionGridView: View {
     }
 
     /// 名前を変えるシートの相手。この一覧のライブラリにある棚だけ(別のウインドウが消した・移したら nil ―― シートを閉じる)。
-    private var renamingCollection: BookCollection? {
+    private var renamingCollection: CollectionRow? {
         guard let collection = renamingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.library?.id == library.id
+              collection.libraryID == library.id
         else { return nil }
         return collection
     }
@@ -372,7 +372,7 @@ struct CollectionGridView: View {
     }
 
     /// 札のクリック。ふつうは選び、ダブルクリックで中へ入る(環境設定「クリック 1 回で開く」なら 1 回で入る)。
-    private func clicked(_ collection: BookCollection) {
+    private func clicked(_ collection: CollectionRow) {
         isGridFocused = true
         switch HomeGridInteraction.currentClickAction(opensWithSingleClick: preferences.homeOpensWithSingleClick) {
         case .open:
@@ -440,7 +440,7 @@ struct CollectionGridView: View {
     }
 
     /// この札が右クリックの相手か(枠を描く)。右クリックした札が選択の中なら選んだ札の全部(contextTargets と同じ規則)。
-    private func isContextTarget(_ collection: BookCollection) -> Bool {
+    private func isContextTarget(_ collection: CollectionRow) -> Bool {
         guard let highlighted = contextHighlight.highlightedRowID else { return false }
         if highlighted == collection.id.uuidString { return true }
         let selection = state.selectedCollectionIDs
@@ -449,7 +449,7 @@ struct CollectionGridView: View {
     }
 
     @ViewBuilder
-    private func tile(for collection: BookCollection) -> some View {
+    private func tile(for collection: CollectionRow) -> some View {
         let tile = CollectionTile(
             collection: collection,
             // 先頭の数冊だけを控えから引く(札ごとに全冊を並べ直さない。2026-09-27、表示の切り替えの監査。
@@ -501,7 +501,7 @@ struct CollectionGridView: View {
                         collectionID: collection.id, name: collection.name, libraryID: library.id
                     )
                 }
-                // フォルダと同期しているコレクションには手で足せない(BookCollection.isSynced)。
+                // フォルダと同期しているコレクションには手で足せない(CollectionRow.isSynced)。
                 .disabled(!isSingle || !allowsEditing || collection.isSynced)
                 Divider()
                 if allowsEditing {
@@ -524,7 +524,7 @@ struct CollectionGridView: View {
     /// コレクションの中へ入る。**検索を残すかはここで決める** ―― 中に一致する本があれば残して
     /// そのまま本を絞り込み、名前だけが一致した棚なら捨てて全冊を出す
     /// (ユーザー要望 2026-09-13。WelcomeLibraryState.searchTextのコメント参照)。
-    private func open(_ collection: BookCollection) {
+    private func open(_ collection: CollectionRow) {
         let keepsSearch = searchQuery.map {
             collectionStore.containsItem(in: collection, matching: $0)
         } ?? false
@@ -537,7 +537,7 @@ struct CollectionGridView: View {
     /// その1つだけ**(選択は変えない)。こうしておくと、ゴミ箱で消せるものと右クリックで消せる
     /// ものが食い違わない ―― 以前は右クリックの「削除」だけが常に1つきりで、3つ選んだ状態から
     /// 右クリックしても1つしか消えなかった。
-    private func contextTargets(for collection: BookCollection) -> [BookCollection] {
+    private func contextTargets(for collection: CollectionRow) -> [CollectionRow] {
         guard state.selectedCollectionIDs.count > 1,
               state.selectedCollectionIDs.contains(collection.id)
         else { return [collection] }
@@ -558,7 +558,7 @@ struct CollectionGridView: View {
     /// 行き先ごと選べない** ―― 選んだうちのどれが動いてどれが残ったのかが読めない状態を作らない
     /// ため(CollectionStore.move(_ collections:to:)参照)。
     @ViewBuilder
-    private func moveMenu(for targets: [BookCollection]) -> some View {
+    private func moveMenu(for targets: [CollectionRow]) -> some View {
         let others = collectionStore.libraries.filter { $0.id != library.id }
         if !others.isEmpty {
             Menu("Move to Collection Group") {
@@ -586,7 +586,7 @@ struct CollectionGridView: View {
     /// このカバーで残す位置。本ごとの上書き(BookLayoutSettings)があればそれ、無ければ
     /// ライブラリの既定。`bookLayoutSettings`はbookIDの辞書引きなのでセル単位で呼んでよい
     /// (行の窓口 `Records` の写しを引くだけ)。
-    private func cropAnchor(for item: CollectionItem) -> CoverCropAnchor {
+    private func cropAnchor(for item: CollectionItemRow) -> CoverCropAnchor {
         layoutStore.bookLayoutSettings(forBookID: item.bookID)?.coverCropAnchor
             ?? library.coverCropAnchor
     }

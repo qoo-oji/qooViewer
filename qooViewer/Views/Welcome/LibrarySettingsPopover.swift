@@ -33,9 +33,15 @@ import SwiftUI
 ///
 /// ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md)。
 struct LibrarySettingsPopover: View {
-    let library: BookLibrary
+    let library: LibraryRow
 
     @EnvironmentObject private var collectionStore: CollectionStore
+
+    /// グループの今の行(渡された値は開いた時点のもの。読みも書き込みの閉包も今の値で判断する ―― 段 5。以前はモデルを受け取り、
+    /// いつも今の値だった)。消えていたら渡された値。
+    private var current: LibraryRow {
+        collectionStore.library(withID: library.id) ?? library
+    }
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -43,12 +49,12 @@ struct LibrarySettingsPopover: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Collection Group Settings")
                     .font(.headline)
-                Text(library.displayName(language: locale))
+                Text(current.displayName(language: locale))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(library.displayName(language: locale))
+                    .help(current.displayName(language: locale))
                     .frame(maxWidth: 240, alignment: .leading)
             }
 
@@ -70,7 +76,7 @@ struct LibrarySettingsPopover: View {
                     Text("Add Margins").tag(CoverFit.pad)
                     // 正方形の枠では選べないので出さない(CoverFit.byOrientation)。淡色にしたかったが、`.radioGroup` の
                     // 選択肢 1 つだけに付けた `.disabled` は効かない(描画を画素で比べて確かめた、2026-09-24)。
-                    if CoverFit.allowsByOrientation(frameAspect: library.coverAspectRatio.value) {
+                    if CoverFit.allowsByOrientation(frameAspect: current.coverAspectRatio.value) {
                         Text("By Orientation").tag(CoverFit.byOrientation)
                     }
                 } label: {
@@ -88,7 +94,7 @@ struct LibrarySettingsPopover: View {
                 }
             }
             // 余白を付けて収める間は何も切らない(CoverFit)。
-            .disabled(library.coverFit == .pad)
+            .disabled(current.coverFit == .pad)
 
             // コレクションが1つも無いライブラリでは、選ぶ先が「指定なし」しか無いので節ごと
             // 出さない(空のメニューを開けても意味が無い)。
@@ -96,11 +102,11 @@ struct LibrarySettingsPopover: View {
                 Divider()
                 pinGroup(
                     "Always First", selection: pinnedSelection(atStart: true),
-                    excluding: library.pinnedLastCollectionID
+                    excluding: current.pinnedLastCollectionID
                 )
                 pinGroup(
                     "Always Last", selection: pinnedSelection(atStart: false),
-                    excluding: library.pinnedFirstCollectionID
+                    excluding: current.pinnedFirstCollectionID
                 )
             }
         }
@@ -143,8 +149,8 @@ struct LibrarySettingsPopover: View {
     /// 候補に出すコレクション(名前順)。**CollectionStore.collections(in:sort:)は通さない**
     /// ―― あちらは指定したコレクションを端へ出す(それがこの設定の効果そのもの)ので、
     /// 選ぶための一覧としては読みにくくなる。ここは常に名前順のまま。
-    private var sortedCollections: [BookCollection] {
-        library.collections.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    private var sortedCollections: [CollectionRow] {
+        collectionStore.collections(in: library).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// 見出しを**上に**置いた設定1つぶん。
@@ -169,10 +175,10 @@ struct LibrarySettingsPopover: View {
     /// cropAnchorSelectionと同じ形)。別のウインドウが変えても次の描画で揃う。
     private var aspectRatioSelection: Binding<CoverAspectRatio> {
         Binding(
-            get: { library.coverAspectRatio },
+            get: { current.coverAspectRatio },
             set: {
                 collectionStore.setCoverAppearance(
-                    library, aspectRatio: $0, anchor: library.coverCropAnchor, fit: library.coverFit
+                    library, aspectRatio: $0, anchor: current.coverCropAnchor, fit: current.coverFit
                 )
             }
         )
@@ -196,10 +202,10 @@ struct LibrarySettingsPopover: View {
 
     private var cropAnchorSelection: Binding<CoverCropAnchor> {
         Binding(
-            get: { library.coverCropAnchor },
+            get: { current.coverCropAnchor },
             set: {
                 collectionStore.setCoverAppearance(
-                    library, aspectRatio: library.coverAspectRatio, anchor: $0, fit: library.coverFit
+                    library, aspectRatio: current.coverAspectRatio, anchor: $0, fit: current.coverFit
                 )
             }
         )
@@ -207,10 +213,10 @@ struct LibrarySettingsPopover: View {
 
     private var fitSelection: Binding<CoverFit> {
         Binding(
-            get: { library.coverFit },
+            get: { current.coverFit },
             set: {
                 collectionStore.setCoverAppearance(
-                    library, aspectRatio: library.coverAspectRatio, anchor: library.coverCropAnchor, fit: $0
+                    library, aspectRatio: current.coverAspectRatio, anchor: current.coverCropAnchor, fit: $0
                 )
             }
         )

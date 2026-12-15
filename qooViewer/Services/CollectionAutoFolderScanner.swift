@@ -204,7 +204,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
         // (finishScanのコメント参照)。
         let knownPathsByID: [UUID: Set<String>] = targets.reduce(into: [:]) { result, target in
             result[target.id] = Set(
-                collectionStore.collection(withID: target.id)?.items.map(\.bookID) ?? []
+                collectionStore.collection(withID: target.id).map { collectionStore.items(in: $0).map(\.bookID) } ?? []
             )
         }
         // [weak self]で受けたselfをawaitをまたぐ前に強参照へ変換する

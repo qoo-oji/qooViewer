@@ -169,7 +169,7 @@ struct HomeMenuTests {
 
         await settle()
         let countBefore = publishCount
-        let item = try #require(collection.items.first)
+        let item = try #require(library.collections.items(in: collection).first)
         library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
         await settle()
         #expect(publishCount == countBefore)

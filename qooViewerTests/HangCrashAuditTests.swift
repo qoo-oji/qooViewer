@@ -203,8 +203,8 @@ struct HangCrashAuditCollectionTests {
         }
         let items = books.compactMap { CollectionStore.makePendingItem(for: $0) }
         let collection = try #require(library.collections.createCollection(name: "Shelf", in: target, items: items))
-        #expect(collection.items.count == 3)
-        let ids = collection.items.map(\.bookID)
+        #expect(library.collections.items(in: collection).count == 3)
+        let ids = library.collections.items(in: collection).map(\.bookID)
 
         library.collections.removeItems(forBookIDs: Array(ids.prefix(2)))
 

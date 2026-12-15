@@ -539,7 +539,7 @@ enum LibraryImportExportService {
             }
             libraries.append(ExportedLibrary(
                 // 既定のライブラリは表示言語の見出しで書き出す(DBの文字列は表示に使って
-                // いないため。BookLibrary.displayName参照)。
+                // いないため。LibraryRow.displayName参照)。
                 name: library.displayName(language: AppLanguage.currentLocale),
                 usesDefaultName: library.usesDefaultName,
                 coverAspectRatio: library.coverAspectRatio.rawValue,
@@ -1117,18 +1117,18 @@ enum LibraryImportExportService {
             guard !name.isEmpty else { continue }
             // 同名のライブラリがあれば合流する。JSON側に同名のライブラリが2つあった場合も、
             // 2つ目は1つ目へ合流する(createLibraryが重複を作らないため)。
-            let library: BookLibrary
+            let library: LibraryRow
             // その名前そのもののグループがあれば、そちらへ(利用者が「ライブラリ」と名付けたグループがあるなら、古い JSON の
             // 「ライブラリ」は既定のグループではなくそこへ入る)。無ければ、既定のグループは全言語の既定名と以前の既定名で
             // 合流させる ―― 英語環境で書き出した既定のグループが、日本語環境の既定のグループへ入るように
-            // (BookLibrary.importMergeNames)。
+            // (LibraryRow.importMergeNames)。
             let exact = collectionStore.libraries.first {
                 !$0.usesDefaultName && $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == name
             }
             // 既定のグループかどうかが JSON に書いてあれば(2026-12-05 から。ExportedLibrary.usesDefaultName)、それで決める:
             // 既定のグループなら手元の既定のグループへ、そうでなければ名前そのもののグループにだけ合流する。書いていない
             // 古い JSON は、名前で決める。
-            let merged: BookLibrary? = switch exportedLibrary.usesDefaultName {
+            let merged: LibraryRow? = switch exportedLibrary.usesDefaultName {
             case true?: collectionStore.libraries.first(where: \.usesDefaultName) ?? exact
             case false?: exact
             case nil: exact ?? collectionStore.libraries.first(where: { $0.importMergeNames.contains(name) })
@@ -1220,7 +1220,7 @@ enum LibraryImportExportService {
                     allowsEmpty: restoresEmptySynced
                 ) {
                     summary.collectionsImportedCollections += 1
-                    summary.collectionsImportedBooks += created.items.count
+                    summary.collectionsImportedBooks += collectionStore.items(in: created).count
                     applyAutoFolder(
                         exportedCollection, to: created, collectionStore: collectionStore, autoFolders: autoFolders, allowsSync: true)
                 }
@@ -1236,7 +1236,7 @@ enum LibraryImportExportService {
         // 既定の「Library」を作り直しており、JSON側にその名前が無いと空のまま残ってしまう。
         if policy == .overwrite {
             for library in collectionStore.libraries
-            where !touchedLibraryIDs.contains(library.id) && library.collections.isEmpty {
+            where !touchedLibraryIDs.contains(library.id) && collectionStore.collections(in: library).isEmpty {
                 collectionStore.delete(library)
             }
         }
@@ -1249,7 +1249,7 @@ enum LibraryImportExportService {
     /// 以前は `fileExists` をメインでコレクションごとに呼んでいて、応答しない共有では 1 つあたり 30 秒〜無期限止まった
     /// (2026-10-25 のハング・クラッシュの監査 #10)。
     private static func applyAutoFolder(
-        _ exported: ExportedCollection, to collection: BookCollection,
+        _ exported: ExportedCollection, to collection: CollectionRow,
         collectionStore: CollectionStore, autoFolders: [String: CollectionStore.AutoFolder], allowsSync: Bool
     ) {
         // 入れるフォルダだけが、実体のパスにして `autoFolders` に入っている(applyCollections の (2))。
@@ -1268,13 +1268,13 @@ enum LibraryImportExportService {
     /// ときは何もしない。「JSONにあるときだけ上書きする」というライブラリの設定の扱いに揃えて
     /// あり(カバーの見せ方と同じ)、手元の指定を黙って消すことはない。
     private static func applyPinnedCollections(
-        _ exported: ExportedLibrary, to library: BookLibrary, collectionStore: CollectionStore
+        _ exported: ExportedLibrary, to library: LibraryRow, collectionStore: CollectionStore
     ) {
-        func resolve(_ name: String?) -> BookCollection? {
+        func resolve(_ name: String?) -> CollectionRow? {
             guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !trimmed.isEmpty
             else { return nil }
-            return library.collections.first {
+            return collectionStore.collections(in: library).first {
                 $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
             }
         }
