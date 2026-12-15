@@ -1,0 +1,57 @@
+---
+paths:
+  - "qooViewer/Models/**"
+  - "qooViewer/Services/Persistence/**"
+  - "qooViewer/ViewModels/*Store*.swift"
+  - "qooViewer/App/**"
+  - "qooViewer/Services/LibraryImportExportService.swift"
+  - "qooViewerTests/**"
+---
+
+<!-- CLAUDE.md の 249〜325 行目(2026-12-15 版)から原文のまま移した。公式の勧め(CLAUDE.md は 200 行未満)に従い、触るファイルに合わせて読み込まれるようにした。 -->
+
+**SwiftData persistence**: `BookmarkStore`, `LayoutStore`, `BookMetadataStore`, and
+`CollectionStore` (ViewModels/) all share a
+single `ModelContext` (`QooViewerApp.modelContainer.mainContext`), constructed once in
+App/QooViewerApp.swift and injected via `.environmentObject`/`.modelContext` everywhere. Do not create
+additional/separate `ModelContext` instances for these models — a prior split-context design caused
+silent update failures because SwiftData objects from one context don't affect another. **Saved-data rows go
+through the row window `Records`** (`Services/Persistence/`, 2026-12-14, docs/06「行の窓口」; so far reading states,
+bookmarks, the three layout tables, metadata and the three collection tables — `ReadingStateRow`, `BookmarkRow`, `BookLayoutRow`,
+`PageLayoutRow`, `PageRotationRow`, `BookMetadataRow`, `LibraryRow`, `CollectionRow`, `CollectionItemRow`): features read and write value
+rows by `RecordID`, never fetch or edit a moved table's `@Model` outside the window (its snapshot would go stale); rows are values, so a
+row held across an operation does not see the change — re-read it by id (`collection(withID:)` …; tests `CollectionStore.current(_:)`); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). A `deferred:`
+write is not saved until the caller calls `flush()` (the window schedules no save; the viewer keeps its own 0.4 s one). Do not add
+`@Attribute(.unique)` to these models — it previously caused data loss when inserting+saving in quick
+succession on the same context (see comments in PageLoader-adjacent model files, e.g.
+Models/PageLayoutOverride.swift / Models/BookLayoutSettings.swift, before touching uniqueness constraints).
+`QooViewerApp.modelSchema`/`modelConfiguration` also has a user-facing recovery path if the store fails to
+load (offers to delete and recreate) — keep new model types additive/lightweight-migration-friendly.
+**Whenever a `@Model` changes (or `QooViewerApp.modelTypes` does), add a row to
+`StoreSchemaGuard.generations`** (`StoreSchemaGuardTests` fails otherwise) — and when a model is *removed*, also list its entity
+name in `StoreSchemaGuard.retiredEntityNames`, or every upgraded store looks "written by a newer qooViewer" and the app warns at
+launch (removing the favorites models did exactly that in a test run, 2026-10-24), and cover any new persisted
+attribute with a save → close → reopen test on a disposable on-disk store (`DisposableStore` /
+`StorePersistenceTests`) — in-memory stores never exercise reopening or migration. When the new attribute
+lives on `BookLayoutSettings`, also decide whether the saved-data JSON exports it: a column that is
+*not* exported must be listed in `BookLayoutSettings.holdsNonExportedData`, or an "overwrite" import
+silently drops it (this is how collection covers were lost on overwrite imports until 2026-09-13). SwiftData silently
+"migrates" a newer store down to an older model and drops the columns that model doesn't know; on
+2026-09-11 launching the previous release did exactly that to 131 collection covers. Never run an older
+build of the app (including a test host built from an old tag) against real data.
+**Reading state** (`BookReadingState`, 2026-09-25): a book that "looks replaced" (`ContentFingerprint`: page count *before*
+exclusions, plus mtime/size — folders are compared by page count only, their mtime moves with `.DS_Store`) restarts at the
+first page but keeps its direction/display/scaling and every bookmark whose `pageKey` still exists; `persistState` writes the
+display settings only when that viewer changed them (two viewers can hold the same row). These rules fixed 1.71's "reading
+direction is not remembered"; `ReadingStateReplacementTests` / `FeatureTogglePersistenceTests` pin them.
+**The saved-data JSON is a backup** (2026-09-23, the user's own workflow: that file plus the collection-cover
+zip restores the environment, folder access permissions aside). So anything new the user creates that is
+persisted — a SwiftData model, a `UserDefaults`-backed store, a settings file — must decide whether it joins
+the export, and normally does (`QooLibraryExportFile`, `formatVersion` 7). Settings need no work: `SettingsBackup`
+picks up every `qooViewer.pref.*` key by prefix, so a new preference is exported automatically; anything with
+a different prefix must be added there. What is deliberately left out is security-scoped bookmarks (folder
+permissions, the recent-books history, `*FolderBookmark*` keys — they mean nothing on another Mac) and whatever the app can rebuild by
+itself (covers, thumbnails, the smart-library catalog). The import writes raw values, so **numeric preferences are clamped where they are
+read** (`AppPreferences.storedDouble`; a `1e30` in a backup trapped `UInt64(…)` on every launch until 2026-09-23) and the import never lowers
+the two retention limits. Details in `docs/06-persistence.md` and
+`docs/08-export-and-import.md`.

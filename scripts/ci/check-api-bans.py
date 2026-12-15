@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""規約(docs/conventions/coding.md)のうち、grep で判定できる禁止の書き方を検査する(2026-12-13)。
+"""CLAUDE.md の決まりのうち、grep で判定できる禁止の書き方を検査する(2026-12-13)。規則の番号(COD-…)は、2026-12-15 に削除した旧い規約
+(docs/conventions/coding.md)の番号をそのまま使う。各規則の中身は下の BANS の説明の列。
 
 点検者に読ませて判定していた規則を機械の検査へ移した(docs/plans/conventions-decisions-2026-12-09.md §8)。
 今ある出現は許可の一覧(scripts/ci/api-bans-allow.txt: `規則 パス 数`)に載せ、**増えたものだけ**を止める。減ったら一覧を縮めさせる。
@@ -126,7 +127,7 @@ def main():
         desc = {b[0]: b[4] for b in BANS} | {b[0]: b[2] for b in JA_BANS}
         for (rule, path), n in bad:
             print(f"FAIL: {rule}({desc[rule]}): {path} に {n} 件(許可は {allowed.get((rule, path), 0)} 件)。行: {where[(rule, path)][:10]}")
-        print("規約の書き方へ直すか、その行に `qoo-allow: <規則>` と理由を書く(docs/conventions/coding.md)。")
+        print("規約の書き方へ直すか、その行に `qoo-allow: <規則>` と理由を書く(規則の中身は check-api-bans.py の BANS)。")
         return 1
     print(f"ok:   規約の禁止の書き方は増えていない({len(BANS) + len(JA_BANS)} 規則)")
     return 0
