@@ -76,7 +76,11 @@ attach_one() {
         echo "test-volumes: could not create $1 ($2)" >&2
         return
     fi
-    diskutil image attach --nobrowse --mountPoint "$mount_point" "$image" >/dev/null || echo "test-volumes: could not attach $1" >&2
+    # macOS 26 の diskutil image attach は、--mountPoint の場所が無いと「doesn't exist」で断る(/Volumes の下はユーザーには作れない。
+    # 2026-12-15 の CI、macOS 26.7.3。macOS 27 は自分で作る)。そのときは hdiutil で付ける(macOS 26 ではこれで付いていた)。
+    if ! diskutil image attach --nobrowse --mountPoint "$mount_point" "$image" >/dev/null 2>&1; then
+        hdiutil attach -quiet -nobrowse -mountpoint "$mount_point" "$image" || echo "test-volumes: could not attach $1" >&2
+    fi
 }
 
 attach_all() {
