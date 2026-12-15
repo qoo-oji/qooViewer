@@ -345,6 +345,14 @@ jobs:
       - name: Test
         run: |
           set -o pipefail
+          # シミュレーターのディスクイメージを管理する simdiskimaged を止めてからボリュームを付ける(2026-12-16)。
+          # xcode-27 のイメージは watchOS / tvOS 27.0 のランタイムが二重に登録されていて、simdiskimaged が約 10 分ごとに
+          # 片付けようとし、外せないとディスクの番号(diskN)を推測で取り出す。その番号を使い捨てボリュームのイメージが
+          # 使っていると、テストの途中でそれが外れる(run 49571648292 の記録で「Ejecting disk15」= qooViewerTest-apfs を確認。
+          # actions/runner-images#14946)。このジョブは macOS アプリのテストでシミュレーターを使わない。
+          # イメージが直ったらこの 2 行と Detach 手順の確かめを外す。
+          sudo launchctl bootout system/com.apple.CoreSimulator.simdiskimaged || echo "simdiskimaged was not running"
+          sudo launchctl disable system/com.apple.CoreSimulator.simdiskimaged
           rm -f /tmp/qooViewerTestVolumes-status.log
           scripts/test/test-volumes.sh attach
           scripts/test/test-volumes.sh status
@@ -370,6 +378,9 @@ jobs:
           cat /tmp/qooViewerTestVolumes-status.log 2>/dev/null || echo "(no attach status log)"
           scripts/test/test-volumes.sh status
           scripts/test/test-volumes.sh detach
+          # Test 手順で止めた simdiskimaged が、テストの間に起動し直されていないか
+          echo "== simdiskimaged after the tests"
+          pgrep -lf simdiskimaged || echo "(not running)"
 
       - name: Launch smoke test
         run: |
