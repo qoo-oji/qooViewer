@@ -5963,8 +5963,6 @@ s:9qooViewer17BookMetadataStoreC11makeLocator3forAA0C10RowAnchorsV10Foundation3U
 s:9qooViewer17BookMetadataStoreC12fillLocatorsyySDySSAA0C10RowAnchorsVGF#0	パス	個別判断	qooViewer	param	BookMetadataStore.fillLocators(_:)	locators	[String : BookRowAnchors]
 s:9qooViewer18BookExistenceProbeV4make7bookIDs7records12folderAccessSayACGx_AA11ItemRecordsVAA06FolderK5StoreCtSTRzSS7ElementRtzlFZ#0	パス	名前と型の規則	qooViewer	param	BookExistenceProbe.make(bookIDs:records:folderAccess:)	bookIDs	some Sequence<String>
 s:9qooViewer18BookExistenceProbeV11withinScope33_C65B64592D7F5594783883F799A1593CLL2of_x10Foundation3URLV_xyXEtlFZ#0	パス	名前と型の規則	qooViewer	param	BookExistenceProbe.withinScope(of:_:)	of	URL
-s:9qooViewer15CollectionStoreC22reconcileBookIDIfMoved4book10candidatesSSSgAA05MangaF0V_SaySSGtF#1	パス	名前と型の規則	qooViewer	param	CollectionStore.reconcileBookIDIfMoved(book:candidates:)	candidates	[String]
-s:9qooViewer15CollectionStoreC22reconcileBookIDIfMoved4book10candidatesSSSgAA05MangaF0V_SaySSGtF#ret	パス	名前と型の規則	qooViewer	ret	CollectionStore.reconcileBookIDIfMoved(book:candidates:)	reconcileBookIDIfMoved(book:candidates:)	String?
 s:9qooViewer16FileBrowserStateC12changedPaths_20touchFolderSpelledAsSbSaySSG_ShyAA8PlaceKeyVGtFZ#0	パス	名前と型の規則	qooViewer	param	FileBrowserState.changedPaths(_:touchFolderSpelledAs:)	paths	[String]
 s:9qooViewer16FileBrowserStateC22watchedFolderSpellings2of14resolvingLinksShyAA8PlaceKeyVG10Foundation3URLV_SbtFZ#0	パス	名前と型の規則	qooViewer	param	FileBrowserState.watchedFolderSpellings(of:resolvingLinks:)	of	URL
 s:9qooViewer22FolderSettingBookmarksC5paths33_11819B71921A3F32DA9729D012175FC2LLShySSGyYbScMYccvp	関数型	型が関数	qooViewer	prop	FolderSettingBookmarks.paths	paths	@MainActor @Sendable () -> Set<String>
@@ -6058,7 +6056,6 @@ s:9qooViewer9RecordRowP6bookIDSSvp	パス	名前と型の規則	qooViewer	prop	R
 s:9qooViewer7RecordsC4rows_6bookIDSayAA06RecordF0V2id_x3rowtGxm_SStAA0G3RowRzlF#1	パス	名前と型の規則	qooViewer	param	Records.rows(_:bookID:)	bookID	String
 s:9qooViewer7RecordsC10eraseBooks_2inyShySSG_SayAA9RecordRow_pXpGtF#0	パス	名前と型の規則	qooViewer	param	Records.eraseBooks(_:in:)	bookIDs	Set<String>
 s:9qooViewer7RecordsC10idsOfBooks33_357D96CA55A4B8FFB5B448C6E14EB68CLL_2inSayAA8RecordIDVGShySSG_xmtAA0Q3RowRzlF#0	パス	名前と型の規則	qooViewer	param	Records.idsOfBooks(_:in:)	bookIDs	Set<String>
-s:9qooViewer7RecordsC5rekey33_357D96CA55A4B8FFB5B448C6E14EB68CLL_2inSbSDyS2SG_xmtAA9RecordRowRzlF#0	パス	個別判断	qooViewer	param	Records.rekey(_:in:)	moves	[String : String]
 s:9qooViewer5Table33_357D96CA55A4B8FFB5B448C6E14EB68CLLC9idsByBookSDySSSayAA8RecordIDVGGvp	パス	個別判断	qooViewer	prop	Table.idsByBook	idsByBook	[String : [RecordID]]
 s:9qooViewer11BookmarkRowV6bookIDSSvp	パス	名前と型の規則	qooViewer	prop	BookmarkRow.bookID	bookID	String
 s:9qooViewer11BookmarkRowV7pageKeySSSgvp	ページの鍵	個別判断	qooViewer	prop	BookmarkRow.pageKey	pageKey	String?
@@ -6134,7 +6131,6 @@ s:9qooViewer15PageRotationRowV08relocateC4KeysyySSSgSSXEF#0	ページの鍵	個�
 s:9qooViewer15ReadingStateRowV16relocatePageKeysyySSSgSSXEF#0	ページの鍵	個別判断	qooViewer	param	ReadingStateRow.relocatePageKeys(_:)	relocate	(String) -> String?
 s:9qooViewer9RecordRowP16relocatePageKeysyySSSgSSXEF#0	ページの鍵	個別判断	qooViewer	param	RecordRow.relocatePageKeys(_:)	relocate	(String) -> String?
 s:9qooViewer11RowsPerBookO03oneD4PageyACyxGs7KeyPathCyxSSGcAEmlF	パスでない	個別判断	qooViewer	case	RowsPerBook.onePerPage(_:)	RowsPerBook.onePerPage(_:)	KeyPath<Row, String>
-s:9qooViewer7RecordsC7bookIDs33_357D96CA55A4B8FFB5B448C6E14EB68CLL2inShySSGxm_tAA9RecordRowRzlF#ret	パス	名前と型の規則	qooViewer	ret	Records.bookIDs(in:)	bookIDs(in:)	Set<String>
 s:9qooViewer11LayoutStoreC13settingsEntry33_9BD38ECFAC94274E18F7ACCFADEF2B7ALL9forBookIDAA06RecordO0V2id_AA0nC3RowV3rowtSgSS_tF#0	パス	名前と型の規則	qooViewer	param	LayoutStore.settingsEntry(forBookID:)	forBookID	String
 s:9qooViewer11LayoutStoreC04bookC8Settings9forBookIDAA0hC3RowVSgSS_tF#0	ページの鍵	個別判断	qooViewer	param	LayoutStore.bookLayoutSettings(forBookID:)	forBookID	String
 s:9qooViewer11LayoutStoreC21existingOrNewSettings33_9BD38ECFAC94274E18F7ACCFADEF2B7ALL9forBookID7anchorsAA06RecordQ0VSS_AA0P10RowAnchorsVSgtF#0	ページの鍵	個別判断	qooViewer	param	LayoutStore.existingOrNewSettings(forBookID:anchors:)	forBookID	String
@@ -6172,8 +6168,6 @@ s:9qooViewer15BookMetadataRowV13numericVolumeySdSgSSFZ#0	パスでない	名前�
 s:9qooViewer15BookMetadataRowV20exportableVolumeSortSSSgvp	パスでない	名前と型の規則	qooViewer	prop	BookMetadataRow.exportableVolumeSort	exportableVolumeSort	String?
 s:9qooViewer15BookMetadataRowV20exportableVolumeTextySSSgSdFZ#ret	パスでない	個別判断	qooViewer	ret	BookMetadataRow.exportableVolumeText(_:)	exportableVolumeText(_:)	String?
 s:9qooViewer15BookMetadataRowV16relocatePageKeysyySSSgSSXEF#0	関数型	型が関数	qooViewer	param	BookMetadataRow.relocatePageKeys(_:)	relocate	(String) -> String?
-s:9qooViewer7RecordsC10rekeyBooks_2inSDyS2SGAF_SayAA9RecordRow_pXpGtF#0	パス	個別判断	qooViewer	param	Records.rekeyBooks(_:in:)	moves	[String : String]
-s:9qooViewer7RecordsC10rekeyBooks_2inSDyS2SGAF_SayAA9RecordRow_pXpGtF#ret	パス	個別判断	qooViewer	ret	Records.rekeyBooks(_:in:)	rekeyBooks(_:in:)	[String : String]
 s:9qooViewer7RecordsC12mergingMoves33_357D96CA55A4B8FFB5B448C6E14EB68CLL_7presentSDyS2SGAG_ShySSGtFZ#0	パス	個別判断	qooViewer	param	Records.mergingMoves(_:present:)	moves	[String : String]
 s:9qooViewer7RecordsC12mergingMoves33_357D96CA55A4B8FFB5B448C6E14EB68CLL_7presentSDyS2SGAG_ShySSGtFZ#1	パス	個別判断	qooViewer	param	Records.mergingMoves(_:present:)	present	Set<String>
 s:9qooViewer7RecordsC12mergingMoves33_357D96CA55A4B8FFB5B448C6E14EB68CLL_7presentSDyS2SGAG_ShySSGtFZ#ret	パス	個別判断	qooViewer	ret	Records.mergingMoves(_:present:)	mergingMoves(_:present:)	[String : String]
@@ -6256,3 +6250,17 @@ s:9qooViewer12LegacyAnchorV6bookIDSSvp	パス	名前と型の規則	qooViewer	pr
 s:9qooViewer12LegacyAnchorV6bookID12bookmarkData10identifier4dateACSS_10Foundation0H0VSgAA18FileNodeIdentifierVSgAH4DateVtcfc#0	パス	名前と型の規則	qooViewer	param	LegacyAnchor.init(bookID:bookmarkData:identifier:date:)	bookID	String
 s:9qooViewer0B9ViewModelC4book7records11preferences11layoutStore08metadataI016skipsPersistence21writesBackToStackNest05stackQ16ProgressRegistry14usesDiskCaches04diskW013initialPageID0Y4EdgeAcA9MangaBookV_AA7RecordsCAA14AppPreferencesCAA06LayoutI0CAA012BookMetadataI0CS2b0pqB3Kit0pqsT0CSgSbSgAA04BookvW0VSSSgAA07InitialZ4EdgeOSgtcfc#10	ページの鍵	個別判断	qooViewer	param	ViewerViewModel.init(book:records:preferences:layoutStore:metadataStore:skipsPersistence:writesBackToStackNest:stackNestProgressRegistry:usesDiskCaches:diskCaches:initialPageID:initialEdge:)	initialPageID	String?
 s:9qooViewer0B4ViewV4book7records11preferences11layoutStore08metadataH016skipsPersistence13initialPageID0L4Edge13preparedModel18startsInFullScreenAcA9MangaBookV_AA7RecordsCAA14AppPreferencesCAA06LayoutH0CAA0w8MetadataH0CSbSSSgAA07InitialmO0OSgAA0bcQ0CSgSbtcfc#6	ページの鍵	個別判断	qooViewer	param	ViewerView.init(book:records:preferences:layoutStore:metadataStore:skipsPersistence:initialPageID:initialEdge:preparedModel:startsInFullScreen:)	initialPageID	String?
+s:9qooViewer17CollectionItemRowV13relocateTitle10fromBookID02toiJ011isDirectoryySS_SSSbtF#0	パス	個別判断	qooViewer	param	CollectionItemRow.relocateTitle(fromBookID:toBookID:isDirectory:)	fromBookID	String
+s:9qooViewer17CollectionItemRowV13relocateTitle10fromBookID02toiJ011isDirectoryySS_SSSbtF#1	パス	個別判断	qooViewer	param	CollectionItemRow.relocateTitle(fromBookID:toBookID:isDirectory:)	toBookID	String
+s:9qooViewer9RecordRowP13relocateTitle10fromBookID02tohI011isDirectoryySS_SSSbtF#0	パス	個別判断	qooViewer	param	RecordRow.relocateTitle(fromBookID:toBookID:isDirectory:)	fromBookID	String
+s:9qooViewer9RecordRowP13relocateTitle10fromBookID02tohI011isDirectoryySS_SSSbtF#1	パス	個別判断	qooViewer	param	RecordRow.relocateTitle(fromBookID:toBookID:isDirectory:)	toBookID	String
+s:9qooViewer9RecordRowPAAE13relocateTitle10fromBookID02tohI011isDirectoryySS_SSSbtF#0	パス	個別判断	qooViewer	param	RecordRow.relocateTitle(fromBookID:toBookID:isDirectory:)	fromBookID	String
+s:9qooViewer9RecordRowPAAE13relocateTitle10fromBookID02tohI011isDirectoryySS_SSSbtF#1	パス	個別判断	qooViewer	param	RecordRow.relocateTitle(fromBookID:toBookID:isDirectory:)	toBookID	String
+s:9qooViewer7RecordsC10rekeyBooks_2in16directoryBookIDsSDyS2SGAG_SayAA9RecordRow_pXpGShySSGtF#0	パス	個別判断	qooViewer	param	Records.rekeyBooks(_:in:directoryBookIDs:)	moves	[String : String]
+s:9qooViewer7RecordsC10rekeyBooks_2in16directoryBookIDsSDyS2SGAG_SayAA9RecordRow_pXpGShySSGtF#2	パス	名前と型の規則	qooViewer	param	Records.rekeyBooks(_:in:directoryBookIDs:)	directoryBookIDs	Set<String>
+s:9qooViewer7RecordsC10rekeyBooks_2in16directoryBookIDsSDyS2SGAG_SayAA9RecordRow_pXpGShySSGtF#ret	パス	個別判断	qooViewer	ret	Records.rekeyBooks(_:in:directoryBookIDs:)	rekeyBooks(_:in:directoryBookIDs:)	[String : String]
+s:9qooViewer7RecordsC7hasRows33_357D96CA55A4B8FFB5B448C6E14EB68CLL2at2inSbSS_xmtAA9RecordRowRzlF#0	パス	個別判断	qooViewer	param	Records.hasRows(at:in:)	at	String
+s:9qooViewer7RecordsC5rekey33_357D96CA55A4B8FFB5B448C6E14EB68CLL_2in16directoryBookIDsSbSDyS2SG_xmShySSGtAA9RecordRowRzlF#0	パス	個別判断	qooViewer	param	Records.rekey(_:in:directoryBookIDs:)	actual	[String : String]
+s:9qooViewer7RecordsC5rekey33_357D96CA55A4B8FFB5B448C6E14EB68CLL_2in16directoryBookIDsSbSDyS2SG_xmShySSGtAA9RecordRowRzlF#2	パス	名前と型の規則	qooViewer	param	Records.rekey(_:in:directoryBookIDs:)	directoryBookIDs	Set<String>
+s:9qooViewer15CollectionStoreC22reconcileBookIDIfMoved4book10candidates11isDirectorySSSgAA05MangaF0V_SaySSGSbtF#1	パス	名前と型の規則	qooViewer	param	CollectionStore.reconcileBookIDIfMoved(book:candidates:isDirectory:)	candidates	[String]
+s:9qooViewer15CollectionStoreC22reconcileBookIDIfMoved4book10candidates11isDirectorySSSgAA05MangaF0V_SaySSGSbtF#ret	パス	名前と型の規則	qooViewer	ret	CollectionStore.reconcileBookIDIfMoved(book:candidates:isDirectory:)	reconcileBookIDIfMoved(book:candidates:isDirectory:)	String?
