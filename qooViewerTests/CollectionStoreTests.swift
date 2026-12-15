@@ -761,7 +761,7 @@ struct CollectionStoreTests {
         // 外付けを挿す順番が変わって st_dev だけ変わった状態を作る(実測した現象。
         // FileNodeIdentifier の型コメント参照)。iノードとUUIDはそのまま。
         let recordedDevice = try #require(record.volumeDeviceNumber)
-        record.volumeDeviceNumber = recordedDevice + 4
+        library.collections.records.updateRecordForTesting(original.path) { $0.volumeDeviceNumber = recordedDevice + 4 }
 
         let moved = temporary.file("book-a-renamed")
         try FileManager.default.moveItem(at: original, to: moved)
@@ -786,8 +786,10 @@ struct CollectionStoreTests {
         // UUIDを記録する前のバージョンが作った記録を再現する(手がかりは項目ごとの記録 ―― 窓口 C)。
         let record = try #require(library.collections.records.recordForTesting(original.path))
         let recordedDevice = try #require(record.volumeDeviceNumber)
-        record.volumeUUID = nil
-        record.volumeDeviceNumber = recordedDevice + 4
+        library.collections.records.updateRecordForTesting(original.path) {
+            $0.volumeUUID = nil
+            $0.volumeDeviceNumber = recordedDevice + 4
+        }
 
         let moved = temporary.file("book-a-renamed")
         try FileManager.default.moveItem(at: original, to: moved)
@@ -930,7 +932,8 @@ struct CollectionStoreTests {
         let item = try #require(library.collections.items(in: collection).first)
         // 外付けにある本を再現する ―― 記録してあるボリュームUUIDを、いまマウントされて
         // いないものに差し替える(実体も消してある)。手がかりは項目ごとの記録(窓口 C)。
-        try #require(library.collections.records.recordForTesting(book.path)).volumeUUID = "NOT-MOUNTED-\(UUID().uuidString)"
+        try #require(library.collections.records.recordForTesting(book.path) != nil)
+        library.collections.records.updateRecordForTesting(book.path) { $0.volumeUUID = "NOT-MOUNTED-\(UUID().uuidString)" }
         try FileManager.default.removeItem(at: book)
 
         library.collections.scheduleExistenceRefresh()

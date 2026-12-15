@@ -27,7 +27,7 @@ struct BookExportFormatSettingsView: View {
 
     @EnvironmentObject private var preferences: AppPreferences
     /// 固定の保存先のブックマークの置き場所(窓口 C の記録。環境設定のシーンが共用のコンテナを渡している)。
-    @Environment(\.modelContext) private var modelContext
+    @Environment(\.records) private var records
 
     /// 固定の保存先フォルダの表示を描き直させるための世代番号。
     ///
@@ -162,7 +162,7 @@ struct BookExportFormatSettingsView: View {
             ?? format.lastUsedFolder.folderPanelStartDirectory()
         guard let folder = await WindowSheet.chooseURLs(panel)?.first else { return false }
         await format.fixedFolder.remember(
-            folder, panelDirectory: panel.directoryURL, records: ItemRecords(modelContext: modelContext))
+            folder, panelDirectory: panel.directoryURL, records: ItemRecords(records: Records.required(records)))
         fixedFolderGeneration &+= 1
         return true
     }

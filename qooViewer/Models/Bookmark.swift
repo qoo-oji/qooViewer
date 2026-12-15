@@ -4,7 +4,7 @@ import SwiftData
 /// 本の特定のページに付けるブックマーク。SwiftDataで永続化する。
 /// bookID には MangaBook.id (フォルダ/アーカイブファイルのパス) を使う。
 /// **2026-12-14 から行の窓口 `Records` の中だけで読み書きする**(段 2。機能は値の型 `BookmarkRow` を使う ―― 窓口の外でこの
-/// モデルを fetch・作る・直すと窓口の写しが古くなる。例外は `QooViewerApp.modelTypes` と、旧列を読む `ItemRecords.migrateIfNeeded`)。
+/// モデルを fetch・作る・直すと窓口の写しが古くなる。例外は `QooViewerApp.modelTypes`)。
 /// 以前はidに`@Attribute(.unique)`の一意制約を付けていたが、外した。PageLayoutOverride.
 /// compositeKey/BookLayoutSettings.bookIDと同じ理由(詳細はそちらのコメント参照): 同じ
 /// ModelContextに対して短時間に複数回、一意制約を持つ同じエンティティ型の行をinsert()+save()
@@ -45,7 +45,7 @@ final class Bookmark {
     /// (今開いている本へのジャンプ(要望1)には影響しない。今開いていない本を新たに開く場合
     /// (要望2〜4)にのみ影響し、フォルダへのアクセス権が既に許可されていれば問題なく開ける)。
     /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
-    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` ―― としてだけ読む。スキーマを変えないために列は残す)。
+    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` が窓口の `Records.legacyAnchors(of:)` を通して ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data?
     /// 最後に更新された日時。並び替え基準「更新順」に使う(ItemSortOption/BookmarkStore参照)。
     /// ブックマークにはフォルダ移動の概念が無く、後から変えられる唯一の値が
@@ -112,7 +112,7 @@ final class Bookmark {
         self.updatedAt = now
     }
 
-    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
     var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
@@ -138,4 +138,11 @@ final class Bookmark {
 /// 横断的に全件を扱うため、bookIDに関わらず常に読み直す)。
 extension Notification.Name {
     static let bookmarksDidChange = Notification.Name("qooViewer.bookmarksDidChange")
+}
+
+extension Bookmark: HoldsLegacyAnchors {
+    /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
+    var legacyAnchor: LegacyAnchor {
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: updatedAt)
+    }
 }

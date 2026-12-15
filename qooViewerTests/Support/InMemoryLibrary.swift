@@ -80,17 +80,17 @@ final class InMemoryLibrary {
         container = try ModelContainer(for: QooViewerApp.modelSchema, configurations: [configuration])
         context = container.mainContext
         records = Records(modelContext: context)
-        bookmarks = BookmarkStore(records: records, modelContext: context)
+        bookmarks = BookmarkStore(records: records)
         // コレクション表紙の元画像も SwiftData の外(ディスク上の JPEG)なので、
         // **このライブラリ専用の一時フォルダ**を渡す ―― 既定のままだと利用者の
         // `Application Support` へテスト用の画像が残る(カバー画像の保管庫と同じ理由)。
         coverSourcesDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).covers.\(UUID().uuidString)", isDirectory: true)
         layouts = LayoutStore(
-            modelContext: context, rows: records,
+            rows: records,
             coverSourceStore: CollectionCoverSourceStore(directory: coverSourcesDirectory)
         )
-        metadata = BookMetadataStore(modelContext: context, rows: records)
+        metadata = BookMetadataStore(rows: records)
         collectionCoversDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).\(UUID().uuidString)", isDirectory: true)
         collectionCovers = CollectionCoverStore(directory: collectionCoversDirectory)
@@ -111,7 +111,7 @@ final class InMemoryLibrary {
         )
         bookTitles = BookTitleResolver(metadataStore: metadata, rulesStore: metadataRules)
         collections = CollectionStore(
-            modelContext: context, rows: records, coverStore: collectionCovers, tileStore: collectionTileImages,
+            rows: records, coverStore: collectionCovers, tileStore: collectionTileImages,
             titleResolver: bookTitles
         )
         let backup = TestDefaultsPool.checkout()
@@ -119,7 +119,7 @@ final class InMemoryLibrary {
         backupDefaults = backup.defaults
         smartLibrary = SmartLibraryStore(defaults: backup.defaults)
         favoriteLocations = FavoriteLocationStore(defaults: backup.defaults)
-        autoRename = AutoRenameStore(defaults: backup.defaults, records: ItemRecords(modelContext: context))
+        autoRename = AutoRenameStore(defaults: backup.defaults, records: ItemRecords(records: records))
         preferences = AppPreferences(defaults: backup.defaults)
         keyBindings = KeyBindingStore(defaults: backup.defaults)
     }

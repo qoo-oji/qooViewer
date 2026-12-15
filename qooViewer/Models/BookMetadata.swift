@@ -96,7 +96,7 @@ final class BookMetadata {
     /// 「メタデータの編集」ウインドウ、およびEPUB/PDF出力が、今開いていない本の実ファイルへ
     /// アクセスする必要がある場合に使う。取得できなかった場合はnil。
     /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
-    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` ―― としてだけ読む。スキーマを変えないために列は残す)。
+    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` が窓口の `Records.legacyAnchors(of:)` を通して ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data?
 
     var createdAt: Date = Date()
@@ -131,8 +131,7 @@ final class BookMetadata {
         self.updatedAt = now
     }
 
-    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)と、値の型の読みだけの欄(`BookMetadataRow.legacyFileNodeIdentifier` ―― 保存データの
-    /// JSON の書き出し)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
     var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
@@ -291,4 +290,11 @@ extension Notification.Name {
     /// ロックしていない行を新しいパスへ付け替えた(移動・名前の変更への追従)。その行の値は古いファイル名の読みなので、
     /// 受け手(MetadataGenerator)が今の規則で読み直す(2026-09-22 の監査。以前は読み直さず、名前を直しても題・巻数が古いままだった)。
     static let bookMetadataUnlockedRowsRelocated = Notification.Name("qooViewer.bookMetadataUnlockedRowsRelocated")
+}
+
+extension BookMetadata: HoldsLegacyAnchors {
+    /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
+    var legacyAnchor: LegacyAnchor {
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: updatedAt)
+    }
 }

@@ -49,6 +49,23 @@ final class Records {
             .compactMap { id in table.row(id, as: type).map { (id, $0) } }
     }
 
+    /// 欄 `field` の値が `value` の行。順は読み込み・作った順。欄ごとの索引は最初に引いたときに作り、足す・直す・消すで保つ(段 6 ――
+    /// 同定の記録を鍵と iノードで引く。以前はモデルの `#Index` と `#Predicate` の取得で、1 冊ごとに表全体をなめないためのもの)。
+    func rows<R: StoredRow, V: Hashable>(_ type: R.Type, where field: KeyPath<R, V>, equals value: V) -> [(id: RecordID, row: R)] {
+        let table = table(type)
+        let ids = table.ids(where: field, equals: value)
+        guard !ids.isEmpty else { return [] }
+        return ids.sorted { (table.order[$0] ?? 0) < (table.order[$1] ?? 0) }
+            .compactMap { id in table.row(id, as: type).map { (id, $0) } }
+    }
+
+    /// 本の 4 つの表のモデルが持つ、2026-12-13 から読み書きしない旧列(ブックマーク・識別子)。同定の記録の移行
+    /// (`ItemRecords.migrateIfNeeded`)だけが使う(段 6。以前は移行が 4 つのモデルを直に取得していた)。行の値の型は旧列を持たないので、
+    /// モデルから値だけを写して返す。写し(`Table`)は作らない ―― 移行は起動の後に 1 度だけで、ライブラリ機能が OFF の間も以前と同じく読む。
+    func legacyAnchors<R: RecordRow>(of type: R.Type) -> [LegacyAnchor] where R.Model: HoldsLegacyAnchors {
+        ((try? modelContext.fetch(FetchDescriptor<R.Model>())) ?? []).map(\.legacyAnchor)
+    }
+
     /// 全部の行。順は読み込んだ順に、後から作った行が続く。
     func all<R: StoredRow>(_ type: R.Type) -> [(id: RecordID, row: R)] {
         let table = table(type)
@@ -387,6 +404,8 @@ private final class Table {
     var idsByParent: [UUID: [RecordID]] = [:]
     /// 読み込み・作った順の番号(`rows`・`all` の順)。
     var order: [RecordID: Int] = [:]
+    /// 欄の値 → id(`Records.rows(_:where:equals:)` が最初に引いた欄だけ)。
+    private var fieldIndexes: [AnyKeyPath: FieldIndex] = [:]
     /// 表を読めたか。読めなかった表は写しにせず(次に使うときに読み直す)、`insert` は行を足さない(I17)。
     var isLoaded: Bool
     private var nextOrder = 0
@@ -400,6 +419,19 @@ private final class Table {
         rows[id] as? R
     }
 
+    /// 欄 `field` の値が `value` の id。索引が無ければ今の行から作る。
+    func ids<R: StoredRow, V: Hashable>(where field: KeyPath<R, V>, equals value: V) -> [RecordID] {
+        let index: FieldIndex
+        if let existing = fieldIndexes[field] {
+            index = existing
+        } else {
+            index = FieldIndex { AnyHashable(($0 as! R)[keyPath: field]) }
+            for (id, row) in rows { index.ids[index.value(row), default: []].append(id) }
+            fieldIndexes[field] = index
+        }
+        return index.ids[AnyHashable(value)] ?? []
+    }
+
     /// 自前の id を持つ表(`IdentifiedRow`)は、その id を窓口の id にする。同じ id の行が既にあれば先のものを残す。
     @discardableResult
     func add(model: any PersistentModel, row: any StoredRow) -> RecordID {
@@ -409,6 +441,7 @@ private final class Table {
         models[id] = model
         if let book = Self.bookKey(row) { idsByBook[book, default: []].append(id) }
         if let parent = Self.parentKey(row) { idsByParent[parent, default: []].append(id) }
+        for index in fieldIndexes.values { index.ids[index.value(row), default: []].append(id) }
         order[id] = nextOrder
         nextOrder += 1
         return id
@@ -426,6 +459,12 @@ private final class Table {
             if let oldParent { Self.drop(id, from: &idsByParent, key: oldParent) }
             if let newParent { idsByParent[newParent, default: []].append(id) }
         }
+        for index in fieldIndexes.values {
+            let (oldValue, newValue) = (index.value(old), index.value(new))
+            guard oldValue != newValue else { continue }
+            Self.drop(id, from: &index.ids, key: oldValue)
+            index.ids[newValue, default: []].append(id)
+        }
     }
 
     /// 何行かを写しから外し、外した行のモデルを返す(写しに無い id は飛ばす)。索引からは鍵ごとにまとめて 1 回で外す(段 5 ―― 1 行ずつ
@@ -435,16 +474,23 @@ private final class Table {
         var gone: Set<RecordID> = []
         var books: Set<String> = []
         var parents: Set<UUID> = []
+        var fieldValues: [ObjectIdentifier: (index: FieldIndex, values: Set<AnyHashable>)] = [:]
         for id in ids {
             guard let row = rows.removeValue(forKey: id), let model = models.removeValue(forKey: id) else { continue }
             if let book = Self.bookKey(row) { books.insert(book) }
             if let parent = Self.parentKey(row) { parents.insert(parent) }
+            for index in fieldIndexes.values {
+                fieldValues[ObjectIdentifier(index), default: (index, [])].values.insert(index.value(row))
+            }
             order[id] = nil
             gone.insert(id)
             removed.append((id, model))
         }
         for book in books { Self.drop(gone, from: &idsByBook, key: book) }
         for parent in parents { Self.drop(gone, from: &idsByParent, key: parent) }
+        for (index, values) in fieldValues.values {
+            for value in values { Self.drop(gone, from: &index.ids, key: value) }
+        }
         return removed
     }
 
@@ -463,5 +509,17 @@ private final class Table {
     private static func drop<Key: Hashable>(_ ids: Set<RecordID>, from index: inout [Key: [RecordID]], key: Key) {
         index[key]?.removeAll { ids.contains($0) }
         if index[key]?.isEmpty == true { index[key] = nil }
+    }
+}
+
+/// 1 つの欄の索引(`Table.fieldIndexes`)。行の型を消して持つ(`Table` の型コメント)。クラスにしてその場で書き換える(値の型だと、
+/// 辞書から取り出した写しが中の辞書を共有したまま書き戻すたびに全体を写し、1 万行の足し込みが 1 行ごとに 1 万件を写した ―― 段 6 の実測)。
+@MainActor
+private final class FieldIndex {
+    let value: (any StoredRow) -> AnyHashable
+    var ids: [AnyHashable: [RecordID]] = [:]
+
+    init(value: @escaping (any StoredRow) -> AnyHashable) {
+        self.value = value
     }
 }

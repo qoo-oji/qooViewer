@@ -10,13 +10,8 @@ import QooMetaKit
 ///
 /// このクラス自体は「本を開いているかどうか」を意識しない。今開いている本のツールバー表示への
 /// 反映は、ViewerViewModel側がbookMetadataDidChangeを購読して行う。
-///
-/// `modelContext` は同定の記録(`ItemRecords`)と、AppState の付け替えの候補のためだけに持つ(段 6 で記録も窓口へ移すまで。
-/// アプリ全体で1つだけの`QooViewerApp.modelContainer.mainContext`を共有する ―― CLAUDE.md「SwiftData persistence」)。
 @MainActor
 final class BookMetadataStore: ObservableObject {
-    /// 共有の 1 つ(CLAUDE.md「SwiftData persistence」)。同定の記録と、AppState が本を開いたときの付け替えの候補に使う。
-    let modelContext: ModelContext
     /// 保存データの行の窓口(メタデータの表はここを通す。段 4)。
     private let rows: Records
 
@@ -42,8 +37,7 @@ final class BookMetadataStore: ObservableObject {
     /// ため、1フレームだけ古い文字が出うる。
     @Published private(set) var revision: UInt64 = 0
 
-    init(modelContext: ModelContext, rows: Records) {
-        self.modelContext = modelContext
+    init(rows: Records) {
         self.rows = rows
         registeredBookIDs = Set(rows.all(BookMetadataRow.self).map(\.row.bookID))
     }
@@ -519,13 +513,8 @@ final class BookMetadataStore: ObservableObject {
     func backfillIdentifiers(forBookID bookID: String, anchors: BookRowAnchors) {
         guard metadata(forBookID: bookID) != nil,
               records.register(bookID, anchors: anchors, owner: .metadata) else { return }
-        // 行は変えない(書くのは同定の記録だけ ―― 窓口の外なので、コンテキストを直に保存する。段 6 で記録も窓口へ移すまで)。
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("backfillIdentifiers() failed for bookID=\(bookID): \(error)")
-        }
+        // 行は変えない(書くのは同定の記録だけ。記録も窓口の遅らせた書き込みなので、窓口の保存で書く)。
+        save("backfillIdentifiers() for bookID=\(bookID)")
     }
 
     // MARK: - 内部処理
@@ -543,7 +532,7 @@ final class BookMetadataStore: ObservableObject {
     }
 
     /// 手がかり(窓口 C の記録)。
-    var records: ItemRecords { ItemRecords(modelContext: modelContext) }
+    var records: ItemRecords { ItemRecords(records: rows) }
 
     /// 手がかりの無い行に、メインの外で作った手がかりを入れる(`upsertAll` の `anchors` と同じく、まだ無いときだけ)。
     /// 行の値・形は変えないので、変更の知らせは出さない。
@@ -552,13 +541,8 @@ final class BookMetadataStore: ObservableObject {
         var entries: [String: BookRowAnchors?] = [:]
         for (bookID, locator) in locators where known.contains(bookID) { entries[bookID] = locator }
         guard records.register(entries, owner: .metadata) else { return }
-        // 書くのは同定の記録だけ(窓口の外なので、コンテキストを直に保存する。段 6 で記録も窓口へ移すまで)。
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("fillLocators save() failed: \(error)")
-        }
+        // 書くのは同定の記録だけ(窓口の遅らせた書き込みなので、窓口の保存で書く)。
+        save("fillLocators")
     }
 
     /// - Parameter alsoChanging: `bookID` のほかに行が消えた・移った本(`allRecords()` の控えの差し替えの相手。通知は `bookID` だけ)。
@@ -592,21 +576,11 @@ final class BookMetadataStore: ObservableObject {
         cachedRecords = (revision, records)
     }
 
-    /// 遅らせて書いた行(窓口)と、同定の記録だけの書き込みを保存し、結果を `lastSaveErrorMessage` に残す(下書きの移行が見る)。
-    /// 記録は窓口の外なので(段 6 で窓口へ移すまで)、値が変わらず記録だけが変わった回は窓口に遅らせた保存が無く、`flush()` では
-    /// 保存されない ―― そのためコンテキストに変更が残っていれば直に保存する(以前の、毎回の `modelContext.save()` と同じ範囲)。
+    /// 遅らせて書いた行と同定の記録(どちらも窓口)を保存し、結果を `lastSaveErrorMessage` に残す(下書きの移行が見る)。
     private func save(_ detail: String) {
         guard rows.flush() else {
             logSaveFailure("\(detail) failed (the row window logged the error)")
             return
-        }
-        if modelContext.hasChanges {
-            do {
-                try modelContext.save()
-            } catch {
-                logSaveFailure("\(detail) failed: \(error)")
-                return
-            }
         }
         lastSaveErrorMessage = nil
     }

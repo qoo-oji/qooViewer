@@ -45,6 +45,34 @@ struct RecordsTests {
         #expect(records.all(ReadingStateRow.self).count == 1)
     }
 
+    @Test("欄の値で引く索引は、足す・直す(欄の値が変わる)・消すの後も、全部の行を選んだ結果と合う(段 6)")
+    func fieldIndexFollowsWrites() throws {
+        let library = try InMemoryLibrary(label: "records-field-index")
+        defer { library.close() }
+        let records = library.records
+        func matches(_ inode: Int64?) -> [String] {
+            records.rows(ItemRecordRow.self, where: \.inodeNumber, equals: inode).map(\.row.key).sorted()
+        }
+        func scanned(_ inode: Int64?) -> [String] {
+            records.all(ItemRecordRow.self).map(\.row).filter { $0.inodeNumber == inode }.map(\.key).sorted()
+        }
+        var a = ItemRecordRow(key: "/a", spelling: "/a")
+        a.inodeNumber = 1
+        var b = ItemRecordRow(key: "/b", spelling: "/b")
+        b.inodeNumber = 1
+        let ids = records.insert([a, b])
+        #expect(matches(1) == ["/a", "/b"])
+        // 索引ができた後に足した行・直した行・消した行。
+        var c = ItemRecordRow(key: "/c", spelling: "/c")
+        c.inodeNumber = 2
+        records.insert(c)
+        records.update(ItemRecordRow.self, id: ids[0]) { $0.inodeNumber = 2 }
+        records.delete([ids[1]])
+        for inode: Int64? in [1, 2, nil] { #expect(matches(inode) == scanned(inode)) }
+        #expect(matches(2) == ["/a", "/c"])
+        #expect(records.rows(ItemRecordRow.self, where: \.key, equals: "/c").map(\.row.spelling) == ["/c"])
+    }
+
     @Test("2 つの書き手が同じ行の別の欄を書くと、両方残る")
     func twoWritersKeepEachOthersFields() throws {
         let store = try DisposableStore("records-two-writers")
@@ -576,7 +604,7 @@ struct RecordsTests {
         #expect(!found.isParsedOnly)
     }
 
-    @Test("メタデータの値の型が書かない旧列(bookmarkData・inode など)は、行を書き換えても残り、識別子は読みだけの欄で読める(保存データの JSON の書き出し)")
+    @Test("メタデータの値の型が書かない旧列(bookmarkData・inode など)は、行を書き換えても残り、移行の旧列の口で読める(段 6)")
     func legacyMetadataColumnsSurviveUpdates() throws {
         let library = try InMemoryLibrary(label: "records-metadata-legacy")
         defer { library.close() }
@@ -590,14 +618,16 @@ struct RecordsTests {
         // ストアへ直に入れた行を読ませるため、新しい窓口で読む。
         let records = Records(modelContext: library.context)
         let entry = try #require(records.rows(BookMetadataRow.self, bookID: "/books/a").first)
-        #expect(entry.row.legacyFileNodeIdentifier == FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "volume"))
         records.update(BookMetadataRow.self, id: entry.id) { $0.title = "新しい" }
         #expect(model.title == "新しい")
         #expect(model.bookmarkData == Data([1, 2, 3]))
         #expect(model.inodeNumber == 42)
         #expect(model.volumeDeviceNumber == 7)
         #expect(model.volumeUUID == "volume")
-        #expect(records.row(BookMetadataRow.self, id: entry.id)?.legacyFileNodeIdentifier?.inodeNumber == 42)
+        let legacy = try #require(records.legacyAnchors(of: BookMetadataRow.self).first)
+        #expect(legacy.bookID == "/books/a")
+        #expect(legacy.identifier == FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "volume"))
+        #expect(legacy.bookmarkData == Data([1, 2, 3]))
     }
 
     @Test("付け替えの行き先にファイル名の読みだけの行しか無く、元に譲らない行があれば、行き先の行を消して付け替える(段 4。それ以外は動かさない)")
@@ -690,9 +720,9 @@ struct RecordsTests {
         let container = try store.openCurrent()
         let records = Records(modelContext: container.mainContext)
         let after = clock.measure {
-            _ = BookMetadataStore(modelContext: container.mainContext, rows: records)
+            _ = BookMetadataStore(rows: records)
         }
-        let metadata = BookMetadataStore(modelContext: container.mainContext, rows: records)
+        let metadata = BookMetadataStore(rows: records)
         // 起動のすぐ後に同じ流れで呼ばれる刈り込み(以前はここで全行の欄を初めて読んでいた。段 4 からは写しを読むだけ)。
         let prune = clock.measure { _ = metadata.pruneParsedOnlyRows(keeping: [], keepingFolders: []) }
         let records50k = clock.measure { _ = metadata.allRecords() }

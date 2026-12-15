@@ -32,7 +32,6 @@ struct ViewerView: View {
     private var recentFilesStore: RecentFilesStore { UnobservedStores.required(unobservedStores.recentFiles) }
     /// 同じく後始末で、書き出した本の読書位置以外の保存データを消すために使う。
     /// 読書位置(BookReadingState)はviewModel.discardReadingState()に任せる(以後そのビューアが書かないように)。
-    @Environment(\.modelContext) private var modelContext
     @FocusState private var isFocused: Bool
     /// このViewerViewインスタンス自身を表す使い捨てのトークン。同じウインドウ内で本を
     /// 切り替えたとき(.id(book.id)により、このView自体が古い本のものから新しい本のものへ
@@ -272,7 +271,7 @@ struct ViewerView: View {
     /// - Parameter initialEdge: 開いた直後に着地させたい端(ViewerViewModel.init参照)。
     ///   initialPageIDと同じ理由でinitで受け取る。
     init(
-        book: MangaBook, modelContext: ModelContext, records: Records, preferences: AppPreferences,
+        book: MangaBook, records: Records, preferences: AppPreferences,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, skipsPersistence: Bool = false,
         initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil,
         preparedModel: ViewerViewModel? = nil,
@@ -283,7 +282,7 @@ struct ViewerView: View {
         // 無くすため。ViewerHandoff の型コメント)。渡されたら、ほかのビューモデル用の引数は使わない。
         _viewModel = StateObject(
             wrappedValue: preparedModel ?? ViewerViewModel(
-                book: book, modelContext: modelContext, records: records, preferences: preferences,
+                book: book, records: records, preferences: preferences,
                 layoutStore: layoutStore, metadataStore: metadataStore,
                 skipsPersistence: skipsPersistence, initialPageID: initialPageID,
                 initialEdge: initialEdge

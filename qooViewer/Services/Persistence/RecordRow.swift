@@ -88,3 +88,17 @@ enum RowsPerBook<Row> {
     /// 本ごとに何行も(ブックマーク)。`rows(bookID:)` はその本の行を全部、読み込み・作った順で返す。
     case many
 }
+
+/// 本の表のモデルが持つ、2026-12-13 から読み書きしない旧列(ブックマーク・識別子)の値(段 6)。同定の記録の移行だけが読む
+/// (`Records.legacyAnchors(of:)` → `ItemRecords.migrateIfNeeded`)。`date` は同じ本の写しのどのブックマークを採るかを決める行の日時。
+struct LegacyAnchor {
+    let bookID: String
+    let bookmarkData: Data?
+    let identifier: FileNodeIdentifier?
+    let date: Date
+}
+
+/// 旧列を持つモデル(ブックマーク・本の設定・メタデータ・コレクションの本)。窓口の中(`Records.legacyAnchors(of:)`)だけが読む。
+protocol HoldsLegacyAnchors: PersistentModel {
+    var legacyAnchor: LegacyAnchor { get }
+}

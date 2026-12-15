@@ -12,7 +12,7 @@ struct ExternalMoveTests {
     private func makeRelocator(_ library: InMemoryLibrary) -> BookRecordRelocator {
         BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context, records: library.records
+            metadataStore: library.metadata, collectionStore: library.collections, records: library.records
         )
     }
 

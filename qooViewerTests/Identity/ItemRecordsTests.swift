@@ -23,10 +23,22 @@ struct ItemRecordsTests {
         records.register("/books/a", anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(1)), owner: .layout)
         records.register("/books/a/", anchors: BookRowAnchors(bookmarkData: Self.bookmarkA), owner: .collection)
 
-        #expect(try library.context.fetchCount(FetchDescriptor<ItemRecord>()) == 1)
+        #expect(library.records.all(ItemRecordRow.self).count == 1)
         let anchors = try #require(records.anchorsNow(for: ["/books/a"])["/books/a"])
         #expect(anchors.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors.bookmarkData == Self.bookmarkA)
+    }
+
+    @Test("引く値と同じ名前の変数で引いても、記録を引ける(I2 ―― 以前の #Predicate で 0 件になった形)")
+    func lookupWithAVariableNamedLikeTheField() throws {
+        let library = try InMemoryLibrary(label: "item-records-same-name")
+        defer { library.close() }
+        let records = library.layouts.records
+        let key = "/books/a"
+        let inodeNumber: Int64 = 5
+        records.register(key, anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(inodeNumber)), owner: .layout)
+        #expect(records.anchorsNow(for: [key])[key]?.fileNodeIdentifier == Self.identifier(inodeNumber))
+        #expect(records.keysNow(sharing: Self.identifier(inodeNumber)) == [key])
     }
 
     @Test("識別子は、無いか UUID が無いときだけ書く(同じパスで入れ替わったファイルで上書きしない)。置き換えを頼まれたら置き換える")
@@ -81,7 +93,7 @@ struct ItemRecordsTests {
         #expect(anchors["/books/b"]?.bookmarkData == Self.bookmarkB)
         #expect(anchors["/books/b"]?.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors["/books/d"]?.fileNodeIdentifier == Self.identifier(3))
-        #expect(try library.context.fetchCount(FetchDescriptor<ItemRecord>()) == 2)
+        #expect(library.records.all(ItemRecordRow.self).count == 2)
         // まとめた記録は両方の札を持つ(片方の keep で消えない)。
         records.keep([], owner: .collection)
         #expect(records.anchorsNow(for: ["/books/d"])["/books/d"] != nil)
@@ -205,7 +217,7 @@ struct ItemRecordsTests {
         // 札も付いた(`keep` で外れない)。
         records.keep([], owner: .history)
         #expect(records.anchorsNow(for: ["/books/b"])["/books/b"] != nil, "メタデータの札が付いている")
-        #expect(try context.fetchCount(FetchDescriptor<ItemRecord>()) == 3)
+        #expect(library.records.all(ItemRecordRow.self).count == 3)
         // 印が付いたので次の起動では動かない。
         #expect(records.migrateIfNeeded(defaults: defaults) == 0)
     }
@@ -243,7 +255,7 @@ struct ItemRecordsTests {
         records.rekey(["/books/x": "/books/n", "/books/y": "/books/n"])
         records.save()
 
-        #expect(try library.context.fetchCount(FetchDescriptor<ItemRecord>()) == 1)
+        #expect(library.records.all(ItemRecordRow.self).count == 1)
         let anchors = try #require(records.anchorsNow(for: ["/books/n"])["/books/n"])
         #expect(anchors.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors.bookmarkData == Self.bookmarkA)
@@ -271,7 +283,7 @@ struct ItemRecordsTests {
         records.keep(Set((0..<count).filter { $0 < count / 2 }.map { "/books/\($0)" } + moves.values), owner: .collection)
         records.save()
 
-        #expect(try library.context.fetchCount(FetchDescriptor<ItemRecord>()) == count / 2 + count / 4)
+        #expect(library.records.all(ItemRecordRow.self).count == count / 2 + count / 4)
         #expect(records.keysNow(sharing: Self.identifier(4)) == ["/moved/4"])
         #expect(records.keysNow(sharing: Self.identifier(Int64(count - 1))).isEmpty)
     }

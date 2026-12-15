@@ -163,7 +163,10 @@ def consumed(path, base):
     # 計画に無い関数の変更(ファイルは計画にあっても、表 5 に無い関数を変えたら止める)。行を囲む宣言(func・init・var・subscript)の名前で照らす
     planned_funcs = collections.defaultdict(set)
     for r in rows5:
-        if len(r) > 1 and r[1]:
+        if len(r) > 1 and r[1] == "(ファイルの先頭)":
+            # 型の直下の let や import など、囲む宣言(func・init・var・subscript)が無い行
+            planned_funcs[r[0].split(":")[0]].add(r[1])
+        elif len(r) > 1 and r[1]:
             name = re.sub(r"^(?:getter|setter|modify|_modify|didSet|willSet|init):", "", r[1].split("(")[0].split(".")[-1])
             planned_funcs[r[0].split(":")[0]].add(name or "init")
     decl = re.compile(r"^\s*(?:@[\w()\": ,.]+\s+)*(?:(?:public|private|fileprivate|internal|static|class|final|nonisolated|override|mutating|lazy|convenience|required|@MainActor)\s+)*(?:func\s+(\w+)|(init)\b|var\s+(\w+)|subscript)")

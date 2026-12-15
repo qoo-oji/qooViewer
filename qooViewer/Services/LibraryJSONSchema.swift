@@ -249,14 +249,13 @@ struct ExportedBookMetadataEntry: Codable {
 
 extension ExportedBookMetadataEntry {
     /// DB の行から書き出す形を作る。空の欄は書かない(ファイルを読みやすく、古い版と同じ形に保つ)。
-    init(_ metadata: BookMetadataRow) {
+    /// - Parameter identifier: 同定の記録の識別子(ほかの項目と同じ出どころ。段 6 ―― 以前は 2026-12-13 から書かなくなった行の旧列から)。
+    init(_ metadata: BookMetadataRow, identifier: FileNodeIdentifier?) {
         let values = metadata.values
         func nonEmpty(_ s: String) -> String? { s.isEmpty ? nil : s }
-        // 識別子は書かなくなった旧列から(行の値の型の `legacyFileNodeIdentifier`。段 4 では書き出しの中身を変えない ―― 計画の「別の課題」)。
-        let legacy = metadata.legacyFileNodeIdentifier
         self.init(
-            bookID: metadata.bookID, inodeNumber: legacy?.inodeNumber,
-            volumeDeviceNumber: legacy?.volumeDeviceNumber, volumeUUID: legacy?.volumeUUID,
+            bookID: metadata.bookID, inodeNumber: identifier?.inodeNumber,
+            volumeDeviceNumber: identifier?.volumeDeviceNumber, volumeUUID: identifier?.volumeUUID,
             author: values.author, title: values.title, series: values.series, seriesIndex: values.volume,
             authors: values.authors.count > 1 ? values.authors : nil,
             genre: nonEmpty(values.genre), event: nonEmpty(values.event), source: nonEmpty(values.source),

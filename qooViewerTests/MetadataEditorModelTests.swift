@@ -16,7 +16,7 @@ struct MetadataEditorModelTests {
         generator.start()
         let relocator = BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context, records: library.records
+            metadataStore: library.metadata, collectionStore: library.collections, records: library.records
         )
         return MetadataEditorModel(
             metadataStore: library.metadata, rulesStore: library.metadataRules,

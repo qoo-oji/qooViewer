@@ -56,10 +56,7 @@ final class CollectionStore: ObservableObject {
     /// (saveAndNotifyのコメント参照)。値そのものは誰も読まない。
     @Published private(set) var revision: UInt64 = 0
 
-    /// 同定の記録(`ItemRecords`)と同期フォルダのボリュームの記録のためだけに持つ(段 6 まで)。コレクションの行はここから読み書きしない
-    /// (`rows` を通す)。
-    private let modelContext: ModelContext
-    /// 保存データの行の窓口(コレクションの 3 つの表)。
+    /// 保存データの行の窓口(コレクションの 3 つの表と、同定の記録 ―― `records`)。
     private let rows: Records
     /// カバー画像(ディスク上のJPEG)の保管庫。**書き込み・削除はこのストアが受け持つ**が、
     /// 読み出しはグリッドのセル(CollectionCoverThumbnail)が直接行うため公開している
@@ -91,12 +88,11 @@ final class CollectionStore: ObservableObject {
 
     /// - Parameter isLibraryFeatureEnabled: 起動時の値。false なら init での存在確認もしない(`setLibraryFeatureEnabled(true)` で動き出す)。
     init(
-        modelContext: ModelContext, rows: Records, coverStore: CollectionCoverStore,
+        rows: Records, coverStore: CollectionCoverStore,
         tileStore: CollectionTileImageStore, titleResolver: BookTitleResolver,
         isLibraryFeatureEnabled: Bool = true
     ) {
         self.isLibraryFeatureEnabled = isLibraryFeatureEnabled
-        self.modelContext = modelContext
         self.rows = rows
         self.coverStore = coverStore
         self.tileStore = tileStore
@@ -654,7 +650,7 @@ final class CollectionStore: ObservableObject {
     }
 
     /// 手がかり(窓口 C の記録)。
-    var records: ItemRecords { ItemRecords(modelContext: modelContext) }
+    var records: ItemRecords { ItemRecords(records: rows) }
 
     /// 同じライブラリの中に同じ名前のコレクションが既にあるか(前後の空白を除いた完全一致)。
     /// `excluding`にはリネーム中のコレクション自身を渡す(自分の名前とは衝突させない)。
@@ -1927,7 +1923,7 @@ final class CollectionStore: ObservableObject {
         for (path, volume) in volumes where known[path]?.mountVolume == nil {
             entries[path] = BookRowAnchors(mountVolume: volume)
         }
-        if !entries.isEmpty, records.register(entries, owner: .folderSetting) { try? modelContext.save() }
+        if !entries.isEmpty, records.register(entries, owner: .folderSetting) { records.save() }
     }
 
     /// 以前の置き場所(`BookCollection.autoFolderVolume`)の値をフォルダの記録へ移して列を空にする(起動の後に 1 回。

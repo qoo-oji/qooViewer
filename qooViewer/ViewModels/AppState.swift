@@ -1599,8 +1599,8 @@ final class AppState: ObservableObject {
                 guard !Task.isCancelled, let self else { return }
                 // 同じファイルノードを指す記録の鍵(窓口 C)。下の反映の中で 4 つのストアへ同じ値を渡す(以前は各ストアが自分の行の
                 // 識別子の写しと比べていた)。
-                let movedCandidates: [String] = if let identifier = probedLocation?.identifier, let context = self.metadataStore?.modelContext {
-                    await ItemRecords(modelContext: context).keys(sharing: identifier)
+                let movedCandidates: [String] = if let identifier = probedLocation?.identifier, let itemRecords = self.metadataStore?.records {
+                    await itemRecords.keys(sharing: identifier)
                 } else {
                     []
                 }
@@ -1678,10 +1678,8 @@ final class AppState: ObservableObject {
                             self.collectionStore?.applyBookRelocation(plan)
                             // 読書位置は窓口が付け替える(移った先に行があれば付け替えない。BookRecordRelocator と同じ)。
                             self.records?.rekeyBooks([oldBookID: book.id], in: [ReadingStateRow.self])
-                            if let context = self.metadataStore?.modelContext {
-                                // 記録(窓口 C)も同じ先へ。
-                                ItemRecords(modelContext: context).rekey(plan.bookIDs)
-                            }
+                            // 記録(窓口 C)も同じ先へ。
+                            self.metadataStore?.records.rekey(plan.bookIDs)
                             let found = FileSystemChange.foundOutsideTheApp([
                                 // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは上でメインの外で求めたもの。
                                 .init(from: URL(filePath: oldBookID, directoryHint: isDirectory ? .isDirectory : .notDirectory),
@@ -1706,8 +1704,8 @@ final class AppState: ObservableObject {
                         // しないストアが混ざる。識別子の取得は1回で済ませて使い回す
                         // (未接続のボリュームでは秒単位ブロックしうる問い合わせのため。上で求めた値)。
                         // 識別子は項目ごとに 1 つの記録にある(窓口 C)ので、書き足すのは 1 回。
-                        if let identifier, let context = self.metadataStore?.modelContext {
-                            ItemRecords(modelContext: context).backfill(book.id, identifier: identifier)
+                        if let identifier {
+                            self.metadataStore?.records.backfill(book.id, identifier: identifier)
                         }
                     }
                     // メタデータを登録した時点ではこの本を開いていない(「メタデータの編集」

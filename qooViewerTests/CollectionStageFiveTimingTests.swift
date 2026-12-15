@@ -93,7 +93,7 @@ struct CollectionStageFiveTimingTests {
         let context = container.mainContext
         let rulesLease = TestDefaultsPool.checkout()
         let rows = Records(modelContext: context)
-        let metadata = BookMetadataStore(modelContext: context, rows: rows)
+        let metadata = BookMetadataStore(rows: rows)
         let rules = MetadataRulesStore(url: disk.file("settings.json"), legacyDefaults: rulesLease.defaults)
         let covers = CollectionCoverStore(directory: disk.file("covers"))
         let tiles = CollectionTileImageStore(coverStore: covers, directory: disk.file("tiles"))
@@ -101,7 +101,7 @@ struct CollectionStageFiveTimingTests {
         let clock = ContinuousClock()
         var store: CollectionStore?
         let initTime = clock.measure {
-            store = CollectionStore(modelContext: context, rows: rows, coverStore: covers, tileStore: tiles, titleResolver: resolver)
+            store = CollectionStore(rows: rows, coverStore: covers, tileStore: tiles, titleResolver: resolver)
         }
         let collections = try #require(store)
         let sweeps = clock.measure {

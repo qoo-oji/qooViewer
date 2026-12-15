@@ -209,7 +209,6 @@ final class ViewerViewModel: ObservableObject {
     /// また尋ねる。
     private let openedFingerprint: ContentFingerprint.Snapshot
 
-    private let modelContext: ModelContext
     /// この本のbookID(book.idと同じ値)。`book`は@Published(MainActor隔離)のため
     /// nonisolatedなdeinitから読めない。開いている本の一覧(openBookIDs)から外すためだけの控え。
     private let openBookRegistryID: String
@@ -473,13 +472,12 @@ final class ViewerViewModel: ObservableObject {
     ///   `StackNestProgressRegistry.shared`(AppDelegate)なので、アプリは既定(nil = `shared`)のまま。試験は自分の登録簿を渡す(ViewerHarness。
     ///   プロセスで 1 つの登録簿に試験の役を残さない ―― 部品 0.2.0 で渡せるようになった)。
     init(
-        book incomingBook: MangaBook, modelContext: ModelContext, records: Records, preferences: AppPreferences,
+        book incomingBook: MangaBook, records: Records, preferences: AppPreferences,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, skipsPersistence: Bool = false,
         writesBackToStackNest: Bool = false, stackNestProgressRegistry: StackNestProgressRegistry? = nil,
         usesDiskCaches: Bool? = nil, diskCaches: BookDiskCaches = .shared,
         initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil
     ) {
-        self.modelContext = modelContext
         self.records = records
         self.preferences = preferences
         self.layoutStore = layoutStore
@@ -2447,7 +2445,7 @@ final class ViewerViewModel: ObservableObject {
             return
         }
         // 開いたときにメインの外で求めた手がかり(`MangaBook.sourceFacts`。2026-10-11 の規約監査)。行ではなく記録へ(窓口 C)。
-        ItemRecords(modelContext: modelContext).register(
+        ItemRecords(records: records).register(
             bookID, anchors: BookRowAnchors(fileNodeIdentifier: book.recordFileNodeIdentifier), owner: .bookmark)
         for entry in entries {
             guard book.pages.indices.contains(entry.pageIndex) else { continue }
@@ -2522,7 +2520,7 @@ final class ViewerViewModel: ObservableObject {
         // 持っている、という前提で開いたときにメインの外で作ってある ―― `MangaBook.sourceFacts`。2026-10-11 の規約監査:
         // 以前は追加のたびにここでメインで作り、識別子も問い合わせていた)。
         // 行ではなく記録へ(窓口 C)。
-        ItemRecords(modelContext: modelContext).register(book.id, anchors: book.recordAnchors, owner: .bookmark)
+        ItemRecords(records: records).register(book.id, anchors: book.recordAnchors, owner: .bookmark)
         let bookmark = BookmarkRow(
             bookID: book.id,
             pageIndex: index,

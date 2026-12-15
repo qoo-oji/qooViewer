@@ -11,9 +11,8 @@ import SwiftData
 /// 古い名前に残った ―― 2026-09-22、利用者の報告。以前はストアの 2 か所が自分で消していた)。
 ///
 /// 2026-12-13 から書かない旧列(`bookmarkData`・`inodeNumber`・`volumeDeviceNumber`・`volumeUUID`)は書かない。差分の書き込みは
-/// それらに触れないので、残っている値はそのまま(`ItemRecords.migrateIfNeeded` が読む移行の元)。ただし識別子だけは読みだけの欄
-/// `legacyFileNodeIdentifier` として持つ: 保存データの JSON の書き出しが今もこの列を書いている(ExportedBookMetadataEntry。段 4 では
-/// 書き出しの中身を変えない ―― 計画の「別の課題」)。
+/// それらに触れないので、残っている値はそのまま(`ItemRecords.migrateIfNeeded` が読む移行の元)。保存データの JSON の書き出しの
+/// 識別子は、ほかの項目と同じく同定の記録から読む(段 6。段 4〜5 は旧列の識別子を読みだけの欄で持っていた)。
 struct BookMetadataRow: Equatable {
     var bookID: String
     var author: String
@@ -34,8 +33,6 @@ struct BookMetadataRow: Equatable {
     var didImportSourceMetadata: Bool
     var createdAt: Date
     var updatedAt: Date
-    /// 読みだけ(書かない旧列。上の型コメント)。
-    let legacyFileNodeIdentifier: FileNodeIdentifier?
 
     /// いまの欄の版(モデルの `fieldsVersion` のコメント)。静的な欄はメインの外(書き出し・解析)からも読むので `nonisolated`(モデルにあった頃と同じ)。
     nonisolated static let currentFieldsVersion = 1
@@ -58,7 +55,6 @@ struct BookMetadataRow: Equatable {
         let now = Date()
         createdAt = now
         updatedAt = now
-        legacyFileNodeIdentifier = nil
     }
 
     /// 著者の並び(先頭が `author`、続きが `additionalAuthorsRaw`)。空の著者は含めない。
@@ -216,7 +212,6 @@ extension BookMetadataRow: RecordRow {
         didImportSourceMetadata = model.didImportSourceMetadata
         createdAt = model.createdAt
         updatedAt = model.updatedAt
-        legacyFileNodeIdentifier = model.legacyFileNodeIdentifier
     }
 
     func makeModel() -> BookMetadata {

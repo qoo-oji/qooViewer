@@ -104,7 +104,7 @@ final class ViewerHarness {
         usesDiskCaches: Bool = false, initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil
     ) -> ViewerViewModel {
         let viewer = ViewerViewModel(
-            book: book, modelContext: library.context, records: library.records, preferences: preferences,
+            book: book, records: library.records, preferences: preferences,
             layoutStore: library.layouts, metadataStore: library.metadata,
             skipsPersistence: skipsPersistence, writesBackToStackNest: writesBackToStackNest,
             stackNestProgressRegistry: stackNestProgressRegistry,

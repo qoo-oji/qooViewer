@@ -27,8 +27,6 @@ enum LayoutContentReplacementStatus: Equatable {
 /// bookmarksDidChangeと同じ考え方)。
 @MainActor
 final class LayoutStore: ObservableObject {
-    private let modelContext: ModelContext
-
     /// 「レイアウト情報がある本」のbookID一覧(4.1節の絞り込みドロップダウン用)。
     /// 本全体設定(BookLayoutSettings)が「実質的に空」(isBookLevelSettingEmpty)で、かつ
     /// ページ単位設定(PageLayoutOverride)も1件も無い本は含めない(EPUBロックのキャッシュだけの
@@ -50,13 +48,12 @@ final class LayoutStore: ObservableObject {
     let coverSourceStore: CollectionCoverSourceStore
 
     /// 手がかり(窓口 C の記録)。
-    var records: ItemRecords { ItemRecords(modelContext: modelContext) }
+    var records: ItemRecords { ItemRecords(records: rows) }
 
     /// 保存データの行の窓口(読書位置を読む。2026-12-14 の段 1)。`records`(項目ごとの記録)とは別のもの。
     let rows: Records
 
-    init(modelContext: ModelContext, rows: Records, coverSourceStore: CollectionCoverSourceStore = .init()) {
-        self.modelContext = modelContext
+    init(rows: Records, coverSourceStore: CollectionCoverSourceStore = .init()) {
         self.rows = rows
         self.coverSourceStore = coverSourceStore
         rebuildLayoutBookIDs()
@@ -299,7 +296,7 @@ final class LayoutStore: ObservableObject {
         // 同じ理由。「ブックマーク・レイアウトの編集」ウインドウから、ブックマークを1件も
         // 持たない本のサムネイルを読み込むために必要。今この本を開けている=このURLへの
         // アクセス権を持っている、という前提で開いたときに作ってある)。手がかりは行ではなく記録へ(窓口 C)。
-        ItemRecords(modelContext: modelContext).register(book.id, anchors: book.recordAnchors, owner: .layout)
+        records.register(book.id, anchors: book.recordAnchors, owner: .layout)
         // 保存は呼び出し側の操作の終わりに 1 回(saveAndNotify)。
         return rows.insert(created, deferred: true)
     }
@@ -323,7 +320,7 @@ final class LayoutStore: ObservableObject {
             return existing.id
         }
         // 手がかりは行ではなく記録へ(窓口 C)。
-        ItemRecords(modelContext: modelContext).register(bookID, anchors: anchors, owner: .layout)
+        records.register(bookID, anchors: anchors, owner: .layout)
         return rows.insert(BookLayoutRow(bookID: bookID), deferred: true)
     }
 

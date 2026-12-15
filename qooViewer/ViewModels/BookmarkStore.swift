@@ -104,8 +104,6 @@ final class BookmarkStore: ObservableObject {
     private static let sortOptionDefaultsKey = "qooViewer.pref.bookmarkSortOption"
     private static let bookSortOptionDefaultsKey = "qooViewer.pref.bookmarkBookSortOption"
 
-    /// 同定の記録(`ItemRecords`)のためだけに持つ。ブックマークの行はここから読み書きしない(`records` を通す)。
-    private let modelContext: ModelContext
     /// 保存データの行の窓口(アプリに 1 つ)。ブックマークの行の写しは窓口だけが持つ(2026-12-14 の段 2 で、このストアが持っていた
     /// `cachedBookmarksByBookID` の写しと差分の直し・取り直しは窓口へ移った ―― 書くたびに全件を取り直さない考え方は窓口の写しが引き継ぐ)。
     private let records: Records
@@ -128,11 +126,10 @@ final class BookmarkStore: ObservableObject {
     }
 
     /// 手がかり(窓口 C の記録)。2026-12-14 に `records` から改名(行の窓口 `Records` と同じ名前で別の物を指さないため)。
-    var itemRecords: ItemRecords { ItemRecords(modelContext: modelContext) }
+    var itemRecords: ItemRecords { ItemRecords(records: records) }
 
-    init(records: Records, modelContext: ModelContext) {
+    init(records: Records) {
         self.records = records
-        self.modelContext = modelContext
         self.sortOption = ItemSortOption(
             rawValue: UserDefaults.standard.string(forKey: Self.sortOptionDefaultsKey) ?? ""
         ) ?? .nameAscending
@@ -522,7 +519,7 @@ final class BookmarkStore: ObservableObject {
         }
         guard !entries(forBookID: bookID).contains(where: { isSamePage($0.row) }) else { return false }
         // 識別子は行ではなく記録へ(窓口 C)。記録は保存せず、続く行の追加の保存に乗る。
-        ItemRecords(modelContext: modelContext).register(
+        itemRecords.register(
             bookID, anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), owner: .bookmark
         )
         records.insert(BookmarkRow(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name))
@@ -575,7 +572,7 @@ final class BookmarkStore: ObservableObject {
         }
         guard insertedCount > 0 else { return 0 }
         // 識別子は行ではなく記録へ(窓口 C)。
-        ItemRecords(modelContext: modelContext).register(
+        itemRecords.register(
             bookID, anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), owner: .bookmark
         )
         records.flush()

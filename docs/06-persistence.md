@@ -46,7 +46,7 @@
 保存データの行を読み書きする共通の口(`Services/Persistence/`。計画は docs/plans/db-commonization-plan-2026-12-14.md)。
 段 1 で読書位置(`BookReadingState`)、段 2 でブックマーク(`Bookmark`)、段 3 でレイアウトの 3 つの表(`BookLayoutSettings`・
 `PageLayoutOverride`・`PageRotationOverride`)、段 4 で書誌メタデータ(`BookMetadata`)、段 5 でコレクションの 3 つの表(`BookLibrary`・
-`BookCollection`・`CollectionItem`)を移した。ほかの表は段 6 以降で移す。
+`BookCollection`・`CollectionItem`)、段 6 で同定の記録(`ItemRecord`。読み書きするのは `ItemRecords` だけ)を移した。ほかの表は段 7 以降で移す。
 
 - 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow` / `BookLayoutRow` / `PageLayoutRow` / `PageRotationRow` / `BookMetadataRow` /
   `LibraryRow` / `CollectionRow` / `CollectionItemRow`)と `Records` の口(`rows` / `all` / `allIfReadable` / `row` / `insert` / `update` /
@@ -85,9 +85,15 @@
   (鍵の付け替え漏れの直し・ビューアの番号の振り直し)も `.bookmarksDidChange` を出す。ビューアの振り直しの知らせには
   `BookmarkStore.renumberedOnlyUserInfoKey` を付け、ほかのビューアは読み飛ばす(番号は各ビューアが自分の並びと鍵から求めるので
   読み直す要が無く、並びの違う 2 つのビューアが知らせ合うと振り直しを書き合って止まらない)。
-- メタデータ: `BookMetadataStore` は全件の写しを持たず窓口を通す。書かなくなった旧列(ブックマーク・識別子)は値の型が書かないので残り、
-  識別子だけは読みだけの欄 `BookMetadataRow.legacyFileNodeIdentifier` で読む(保存データの JSON の書き出しが今も書いている ―― 計画の
-  「別の課題」)。同定の記録(`ItemRecords`)は窓口の外なので、記録だけが変わった書き込みはストアがコンテキストを直に保存する(段 6 まで)。
+- メタデータ: `BookMetadataStore` は全件の写しを持たず窓口を通す。書かなくなった旧列(ブックマーク・識別子)は値の型が書かないので残る。
+  保存データの JSON の書き出しの識別子は、ほかの項目と同じく同定の記録から読む(段 6。段 4〜5 は旧列の識別子を値の型の読みだけの欄で
+  持っていた)。
+- 同定の記録(段 6、2026-12-15): `ItemRecords` は窓口の表 `ItemRecordRow` の上で動き、`ModelContext` を持たない。鍵と iノードは窓口の
+  欄の索引(`Records.rows(_:where:equals:)`。最初に引いたときに作り、足す・直す・消すで保つ)で引く。書く口は遅らせた書き込みなので、
+  記録だけが変わった回もストアの `flush()` で保存される(段 5 までは記録が窓口の外で、ストアがコンテキストを直に保存していた)。
+  記録の表を読めなかった回は記録を足さない(ほかの表と同じ I17)。4 つの表の旧列からの移行は、窓口の `legacyAnchors(of:)` が旧列の値だけを
+  返す(移行のほかに旧列を読む所は無い)。4 つのストア・`BookRecordRelocator`・`ViewerViewModel` は記録のためだけに持っていた
+  `modelContext` を外した。
   窓口の写しは全行の全部の列を値の型へ写すので、5 万行ではストアの init が約 0.8 秒長くなる(以前は起動の 2 秒後のメタデータ生成が
   同じだけ読んでいた。起動の流れ全体の差は約 +0.2 秒。利用者の判断で受け入れ、読む時期の見直しは段 8 ―― 計画の「段 4 の中身」)。
 
@@ -374,8 +380,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 `revision` を進めて控えを捨てる。
 
 保存データの読み込みで、ファイルの識別子(iノード)から本を引くときは、項目ごとの記録(`ItemRecords.bookmarksNow(sharing:)`)を引く。
-記録の表は鍵と iノードに索引を持つ(`#Index`)ので、以前の各ストアの行の索引(`fileNodeIndex()` → `FileNodeIndex`、2026-10-05 の効率の
-監査 A5)は 2026-12-13 に外した。
+記録は鍵と iノードを窓口の欄の索引で引く(段 6。2026-12-13〜段 5 はモデルの `#Index` と `#Predicate` の取得。`#Index` はスキーマを
+変えないために残す)ので、以前の各ストアの行の索引(`fileNodeIndex()` → `FileNodeIndex`、2026-10-05 の効率の監査 A5)は 2026-12-13 に外した。
 
 ## UserDefaults のストア
 

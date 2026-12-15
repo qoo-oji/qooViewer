@@ -14,14 +14,13 @@ final class BookRecordRelocator {
     private weak var collectionStore: CollectionStore?
     /// ライブラリ機能が OFF の間に表紙の指定が変わった本の控え(中身はパス)を持っている。本が移ったら控えも付け替える(`apply`)。
     private weak var coverExtractor: CollectionCoverExtractor?
-    private let modelContext: ModelContext
-    /// 保存データの行の窓口(読書位置。2026-12-14 の段 1)。
+    /// 保存データの行の窓口(読書位置。2026-12-14 の段 1。同定の記録も ―― 段 6)。
     private let records: Records
     private var tail: Task<Void, Never>?
 
     init(
         bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
-        metadataStore: BookMetadataStore?, collectionStore: CollectionStore?, modelContext: ModelContext,
+        metadataStore: BookMetadataStore?, collectionStore: CollectionStore?,
         records: Records, coverExtractor: CollectionCoverExtractor? = nil
     ) {
         self.coverExtractor = coverExtractor
@@ -29,7 +28,6 @@ final class BookRecordRelocator {
         self.layoutStore = layoutStore
         self.metadataStore = metadataStore
         self.collectionStore = collectionStore
-        self.modelContext = modelContext
         self.records = records
     }
 
@@ -85,8 +83,9 @@ final class BookRecordRelocator {
             // 読書位置は窓口が付け替える(新しいパスに行が既にあれば付け替えない・フォルダの本はページの鍵も・更新日は進めない)。
             self.records.rekeyBooks(plan.bookIDs, in: [ReadingStateRow.self])
             // 居場所の手がかりの記録(窓口 C)も同じ先へ。別ボリュームへ移した本は取り直した手がかりで置き換える。
-            ItemRecords(modelContext: self.modelContext).rekey(plan.bookIDs, locators: plan.locators)
-            ItemRecords(modelContext: self.modelContext).save()
+            let itemRecords = ItemRecords(records: self.records)
+            itemRecords.rekey(plan.bookIDs, locators: plan.locators)
+            itemRecords.save()
             // 保存データではないが、パスで本を覚えているもの(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2)。
             self.coverExtractor?.relocateBooksChangedWhileDisabled(plan.bookIDs)
         }

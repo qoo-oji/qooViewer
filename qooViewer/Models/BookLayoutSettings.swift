@@ -80,7 +80,7 @@ final class BookLayoutSettings {
     /// その時点で本を開けている=このURLへのアクセス権を持っている、という前提で生成する。
     /// Bookmark.bookmarkDataと同じくOptional(この属性を追加する前から存在する行には無いため)。
     /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
-    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` ―― としてだけ読む。スキーマを変えないために列は残す)。
+    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` が窓口の `Records.legacyAnchors(of:)` を通して ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data?
 
     /// **書き出し用のカバー画像**の上書き(ユーザー要望: EPUB出力時のカバー画像を選択・変更
@@ -188,7 +188,7 @@ final class BookLayoutSettings {
         self.updatedAt = Date()
     }
 
-    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
     var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
@@ -211,4 +211,11 @@ final class BookLayoutSettings {
 /// `BookRelocationPlan.relocatedBookIDsUserInfoKey` で入れる)。
 extension Notification.Name {
     static let layoutDataDidChange = Notification.Name("qooViewer.layoutDataDidChange")
+}
+
+extension BookLayoutSettings: HoldsLegacyAnchors {
+    /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
+    var legacyAnchor: LegacyAnchor {
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: updatedAt)
+    }
 }

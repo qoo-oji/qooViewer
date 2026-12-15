@@ -165,7 +165,12 @@ final class AppStores: ObservableObject {
         // 「宣言時デフォルト値(宣言順)→ init()内のSwiftData系4つ」の順をそのまま保つ。
         preferences = AppPreferences(defaults: defaults)
         keyBindingStore = KeyBindingStore(defaults: defaults)
-        recentFiles = RecentFilesStore(defaults: defaults, records: ItemRecords(modelContext: dependencies.modelContext))
+        // 行の窓口は履歴より先に作る(履歴が同定の記録 ―― 窓口の表 ―― を使う。窓口は作っても何も読まない)。
+        let context = dependencies.modelContext
+        modelContext = context
+        let records = Records(modelContext: context)
+        self.records = records
+        recentFiles = RecentFilesStore(defaults: defaults, records: ItemRecords(records: records))
         folderAccess = FolderAccessStore(defaults: defaults)
         resourceSampler = ProcessResourceSampler()
         // Debug・テストの中・約束を満たさない Info.plist では Sparkle を起動しない(AppUpdater / UpdaterConfiguration)。
@@ -182,15 +187,11 @@ final class AppStores: ObservableObject {
         MetadataRulesStore.warmUp()
         launchCoordinator = LaunchCoordinator()
         favoriteLocations = FavoriteLocationStore(defaults: defaults)
-        let context = dependencies.modelContext
-        modelContext = context
-        let records = Records(modelContext: context)
-        self.records = records
-        bookmarkStore = BookmarkStore(records: records, modelContext: context)
+        bookmarkStore = BookmarkStore(records: records)
         layoutStore = LayoutStore(
-            modelContext: context, rows: records, coverSourceStore: CollectionCoverSourceStore(directory: dependencies.coverSourceDirectory)
+            rows: records, coverSourceStore: CollectionCoverSourceStore(directory: dependencies.coverSourceDirectory)
         )
-        metadataStore = BookMetadataStore(modelContext: context, rows: records)
+        metadataStore = BookMetadataStore(rows: records)
         bookTitleResolver = BookTitleResolver(
             metadataStore: metadataStore, rulesStore: metadataRulesStore
         )
@@ -201,7 +202,7 @@ final class AppStores: ObservableObject {
         // ライブラリ機能がOFFなら、ライブラリのためだけの仕事を**起動の時点から**始めない(applyLibraryFeature のコメント)。
         let isLibraryEnabled = preferences.libraryFeatureEnabled
         collectionStore = CollectionStore(
-            modelContext: context, rows: records, coverStore: collectionCoverStore,
+            rows: records, coverStore: collectionCoverStore,
             tileStore: collectionTileImageStore, titleResolver: bookTitleResolver,
             isLibraryFeatureEnabled: isLibraryEnabled
         )
@@ -237,7 +238,7 @@ final class AppStores: ObservableObject {
         if dependencies.startsBackgroundServices {
             fileBrowserVideoThumbnailWarmer.connect(favorites: favoriteLocations, preferences: preferences)
         }
-        autoRenameStore = AutoRenameStore(defaults: defaults, records: ItemRecords(modelContext: dependencies.modelContext))
+        autoRenameStore = AutoRenameStore(defaults: defaults, records: ItemRecords(records: records))
         autoRenameLog = AutoRenameActivityLog(defaults: defaults)
         let folderAccessForAutoRename = folderAccess
         let launchCoordinatorForAutoRename = launchCoordinator
@@ -309,7 +310,7 @@ final class AppStores: ObservableObject {
 
         bookRecordRelocator = BookRecordRelocator(
             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, collectionStore: collectionStore, modelContext: context, records: records,
+            metadataStore: metadataStore, collectionStore: collectionStore, records: records,
             coverExtractor: collectionCoverExtractor
         )
         // テストの中で走る実物のアプリでは繋がない(テストの操作で、開発機の本物の保存データとよく使う項目を書き換えない。

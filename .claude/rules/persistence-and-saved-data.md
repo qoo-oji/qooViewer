@@ -18,7 +18,8 @@ additional/separate `ModelContext` instances for these models — a prior split-
 silent update failures because SwiftData objects from one context don't affect another. **Saved-data rows go
 through the row window `Records`** (`Services/Persistence/`, 2026-12-14, docs/06「行の窓口」; so far reading states,
 bookmarks, the three layout tables, metadata and the three collection tables — `ReadingStateRow`, `BookmarkRow`, `BookLayoutRow`,
-`PageLayoutRow`, `PageRotationRow`, `BookMetadataRow`, `LibraryRow`, `CollectionRow`, `CollectionItemRow`): features read and write value
+`PageLayoutRow`, `PageRotationRow`, `BookMetadataRow`, `LibraryRow`, `CollectionRow`, `CollectionItemRow`, and since stage 6 the identity
+records `ItemRecordRow`, used only by `ItemRecords`, which holds no `ModelContext`): features read and write value
 rows by `RecordID`, never fetch or edit a moved table's `@Model` outside the window (its snapshot would go stale); rows are values, so a
 row held across an operation does not see the change — re-read it by id (`collection(withID:)` …; tests `CollectionStore.current(_:)`); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). A `deferred:`
 write is not saved until the caller calls `flush()` (the window schedules no save; the viewer keeps its own 0.4 s one). Do not add

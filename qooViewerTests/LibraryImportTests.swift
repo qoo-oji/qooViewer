@@ -374,7 +374,7 @@ struct LibraryImportTests {
             .init(bookID: "/nowhere/locked.cbz", values: BookMetadataValues(title: "ロックした題"), state: .locked),
         ])
         library.metadata.markSourceMetadataImported(["/nowhere/unlocked.cbz"])
-        let exported = library.metadata.allMetadata().map(ExportedBookMetadataEntry.init)
+        let exported = library.metadata.allMetadata().map { ExportedBookMetadataEntry($0, identifier: nil) }
         let data = try JSONEncoder().encode(QooLibraryExportFile(metadata: exported))
         let file = try JSONDecoder().decode(QooLibraryExportFile.self, from: data)
 
@@ -517,8 +517,8 @@ struct LibraryImportTests {
         origin.metadata.upsert(bookID: "/nowhere/plain.cbz", values: BookMetadataValues(title: "題名だけ"))
 
         let entries = try [
-            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/extra.cbz"))),
-            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/plain.cbz"))),
+            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/extra.cbz")), identifier: nil),
+            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/plain.cbz")), identifier: nil),
         ]
         // 1 つずつしか持たない本の行は、前の版と同じ形のまま(新しい鍵を書かない)。
         #expect(!encoded(entries[1]).contains("moreValues"))
@@ -1026,5 +1026,27 @@ struct LibraryImportTests {
         #expect(summary.collectionsImportedBooks == 1)
         let bookIDs = library.collections.allRegisteredBookIDs()
         #expect(bookIDs.map { ($0 as NSString).lastPathComponent } == ["renamed.zip"])
+    }
+
+    @Test("メタデータの書き出しの識別子は、同定の記録から読む。記録に識別子の無い本は書かない(段 6)")
+    func metadataExportTakesTheIdentifierFromTheRecord() async throws {
+        let library = try InMemoryLibrary(label: "export-metadata-identifier")
+        defer { library.close() }
+        library.metadata.upsert(bookID: "/nowhere/a.cbz", values: BookMetadataValues(title: "記録あり"))
+        library.metadata.upsert(bookID: "/nowhere/b.cbz", values: BookMetadataValues(title: "記録なし"))
+        let identifier = FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "VOL-A")
+        library.metadata.records.register("/nowhere/a.cbz", anchors: BookRowAnchors(fileNodeIdentifier: identifier), owner: .metadata)
+        library.metadata.records.save()
+
+        let (file, _) = await library.buildExportFile(.everything)
+        let entries = Dictionary(uniqueKeysWithValues: (file.metadata ?? []).map { ($0.bookID, $0) })
+        let recorded = try #require(entries["/nowhere/a.cbz"])
+        #expect(recorded.inodeNumber == 42)
+        #expect(recorded.volumeDeviceNumber == 7)
+        #expect(recorded.volumeUUID == "VOL-A")
+        let unrecorded = try #require(entries["/nowhere/b.cbz"])
+        #expect(unrecorded.inodeNumber == nil)
+        #expect(unrecorded.volumeDeviceNumber == nil)
+        #expect(unrecorded.volumeUUID == nil)
     }
 }

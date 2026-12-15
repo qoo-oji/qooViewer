@@ -133,7 +133,7 @@ struct ReadingStateReplacementTests {
 
         // ViewerHarness.open は起動時の Task を待つので、その前に切り替えるために直接作る。
         let viewer = ViewerViewModel(
-            book: book, modelContext: harness.library.context, records: harness.library.records, preferences: harness.preferences,
+            book: book, records: harness.library.records, preferences: harness.preferences,
             layoutStore: harness.library.layouts, metadataStore: harness.library.metadata,
             skipsPersistence: false, usesDiskCaches: false
         )

@@ -63,14 +63,14 @@ struct PageRotationTests {
         do {
             let container = try store.openCurrent()
             let layouts = LayoutStore(
-                modelContext: container.mainContext, rows: Records(modelContext: container.mainContext),
+                rows: Records(modelContext: container.mainContext),
                 coverSourceStore: CollectionCoverSourceStore(directory: store.file("CollectionCoverSources"))
             )
             layouts.setPageRotation(for: book, pageKey: "001.jpg", rotation: 270)
         }
         let container = try store.openCurrent()
         let layouts = LayoutStore(
-            modelContext: container.mainContext, rows: Records(modelContext: container.mainContext),
+            rows: Records(modelContext: container.mainContext),
             coverSourceStore: CollectionCoverSourceStore(directory: store.file("CollectionCoverSources"))
         )
         #expect(layouts.pageRotations(forBookID: book.id) == ["001.jpg": 270])

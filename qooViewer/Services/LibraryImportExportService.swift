@@ -211,8 +211,11 @@ enum LibraryImportExportService {
     /// 積まない)。メタデータは本の中身に一切依存しない情報で、書き出すために実ファイルを
     /// 開く必要が無く、ファイルが今そこにあるかどうかは書き出せるかどうかに影響しないため。
     private static func exportMetadata(metadataStore: BookMetadataStore) -> [ExportedBookMetadataEntry] {
-        metadataStore.allMetadata()
-            .map(ExportedBookMetadataEntry.init)
+        let rows = metadataStore.allMetadata()
+        // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで(読書位置・ブックマーク・レイアウトと同じ)。
+        let anchors = metadataStore.records.anchorsNow(for: rows.map(\.bookID))
+        return rows
+            .map { ExportedBookMetadataEntry($0, identifier: anchors[$0.bookID]?.fileNodeIdentifier) }
             // 出力の並びを安定させる(allMetadata()は辞書の値のため順不同)。同じ内容の
             // ライブラリから書き出したJSONが毎回同じ並びになり、差分を取りやすい。
             .sorted { $0.bookID < $1.bookID }

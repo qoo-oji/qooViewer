@@ -30,7 +30,6 @@ struct ContentView: View {
     /// シークレットフォルダ(2026-10-03)。ここで読むのは、以前の除外フォルダから移したことの 1 度きりの知らせだけ。
     @EnvironmentObject private var secretFolderStore: SecretFolderStore
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.modelContext) private var modelContext
     /// 保存データの行の窓口(読書位置。2026-12-14 の段 1。QooViewerApp.contentWindow が入れる)。
     @Environment(\.records) private var records
     /// サイドパネル(ブックマークモード)の「編集」ボタンから、ブックマークの
@@ -1389,7 +1388,7 @@ struct ContentView: View {
                 // ビューモデルは ViewerHandoff が先に作って最初の見開きを読ませたもの(makeViewerModel)。
                 // それが揃うまでは、この分岐は前の本のまま(またはホームのまま)になる。
                 ViewerView(
-                    book: shown.book, modelContext: modelContext, records: Records.required(records), preferences: preferences,
+                    book: shown.book, records: Records.required(records), preferences: preferences,
                     layoutStore: layoutStore, metadataStore: metadataStore,
                     preparedModel: shown.model,
                     // フルスクリーンのまま本を替えても、最初のフレームからフルスクリーンの配置で描く(ViewerView.isFullScreen)。
@@ -1476,7 +1475,7 @@ struct ContentView: View {
         // 詳細はViewerViewModel.skipsPersistence / recordingRule / MangaBook.BookOrigin参照。
         let rule = ViewerViewModel.recordingRule(bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: isPrivateWindow)
         return ViewerViewModel(
-            book: book, modelContext: modelContext, records: Records.required(records), preferences: preferences,
+            book: book, records: Records.required(records), preferences: preferences,
             layoutStore: layoutStore, metadataStore: metadataStore,
             skipsPersistence: rule.skipsPersistence,
             writesBackToStackNest: rule.writesBackToStackNest,
