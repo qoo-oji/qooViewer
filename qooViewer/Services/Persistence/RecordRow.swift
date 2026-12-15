@@ -40,6 +40,10 @@ protocol RecordRow: StoredRow {
     /// 行が自分で書き換える(段 3)。
     mutating func relocatePageKeys(_ relocate: (String) -> String?)
 
+    /// 付け替えで、題がファイル名から作った題なら新しいファイル名の題にする(段 7。コレクションの本のキャプション ―― 利用者や読み込みが
+    /// 入れた題は残す)。題を持たない表は何もしない(下の拡張)。`isDirectory` は新しい本がフォルダか(題の作り方が違う)。
+    mutating func relocateTitle(fromBookID old: String, toBookID new: String, isDirectory: Bool)
+
     /// 付け替えで移った先にあっても、移ってくる行に場所を譲ってよい行か(2026-12-14、段 4。メタデータのファイル名の読みだけの行 ――
     /// 消してもまた同じ行ができる)。`rekeyBooks` は、移った先の行がすべて譲ってよい行で、元に譲らない行があれば、移った先の行を消してから
     /// 動かす。既定は false(下の拡張)。
@@ -71,6 +75,9 @@ extension ChildRow {
 extension RecordRow {
     /// 譲らない(読書位置・ブックマーク・レイアウト。移った先に行があれば、どの表も動かさない)。
     var yieldsToRelocatedRow: Bool { false }
+
+    /// 題を持たない。
+    mutating func relocateTitle(fromBookID old: String, toBookID new: String, isDirectory: Bool) {}
 
     /// 本ごとに何行も持つ表か(`.many`)。
     static var holdsManyRowsPerBook: Bool {

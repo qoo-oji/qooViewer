@@ -157,6 +157,27 @@ struct RecordsTests {
         #expect(Set(stored.map(\.bookID)) == ["/y/new", "/x/a.cbz", "/x/b.cbz"])
     }
 
+    @Test("rekeyBooks はファイル名から作った題を新しい名前にし、フォルダの本は名前の点の後ろも残し、入れた題は残す(段 7)")
+    func rekeyBooksRelocatesDerivedTitles() throws {
+        let library = try InMemoryLibrary(label: "records-rekey-title")
+        defer { library.close() }
+        let group = try #require(library.collections.libraries.first)
+        let books: [(String, String)] = [("/x/vol-01.cbz", "vol-01"), ("/x/folder", "folder"), ("/x/kept.cbz", "Imported Title")]
+        let pending = books.map {
+            CollectionStore.PendingItem(url: URL(filePath: $0.0), bookmarkData: Data(), title: $0.1, identifier: nil)
+        }
+        let collection = try #require(library.collections.createCollection(name: "c", in: group, items: pending))
+
+        let moved = library.records.rekeyBooks(
+            ["/x/vol-01.cbz": "/y/vol-02.cbz", "/x/folder": "/y/series.vol2", "/x/kept.cbz": "/y/renamed.cbz"],
+            in: [CollectionItemRow.self], directoryBookIDs: ["/y/series.vol2"]
+        )
+
+        #expect(moved.count == 3)
+        let titles = Dictionary(uniqueKeysWithValues: library.collections.items(in: collection).map { ($0.bookID, $0.title) })
+        #expect(titles == ["/y/vol-02.cbz": "vol-02", "/y/series.vol2": "series.vol2", "/y/renamed.cbz": "Imported Title"])
+    }
+
     @Test("rekeyBooks に表を 2 つ渡すと、移った先にどちらかの表で行があれば、どちらの表も動かさない(段 3a)")
     func rekeyDecidesMovesAcrossTheGivenTables() throws {
         let library = try InMemoryLibrary(label: "records-rekey-union")

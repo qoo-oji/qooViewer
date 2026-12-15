@@ -1660,7 +1660,9 @@ final class AppState: ObservableObject {
                         // ONへ戻したときの存在確認がブックマークで追う」としたが、存在確認が埋めるのは場所の辞書だけで`bookID`は直さない。
                         // 上の3つだけを付け替えると、コレクションの行だけが古いパスに残り、その行から`bookID`で引くもの(表紙の指定・
                         // メタデータ)が、ONへ戻してその本をもう一度開くまで外れたままになった。4つは必ず揃えて付け替える(2026-10-24 にお気に入りを削除するまでは5つ)。
-                        movedFrom.append(self.collectionStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
+                        movedFrom.append(self.collectionStore?.reconcileBookIDIfMoved(
+                            book: book, candidates: movedCandidates, isDirectory: probedLocation?.isDirectory == true
+                        ))
                         // 上の 4 つのどれかが元のパスを見つけたら、その元のパスで**4 つと読書位置をまとめて**付け替える(2026-09-22)。
                         // 識別子で探せるのは識別子を持つ行だけで、読書位置は識別子を持たず、メタデータの編集ウインドウ・スマートライブラリ
                         // が作った行も持たないことがある ―― 1 つずつだと、そういう行が古いパスに取り残された(読書位置が無いと 1 ページ目
@@ -1672,14 +1674,11 @@ final class AppState: ObservableObject {
                             let isDirectory = probedLocation?.isDirectory == true
                             let plan = BookRelocationPlan(bookIDs: [oldBookID: book.id], locators: [:],
                                                           directoryBookIDs: isDirectory ? [book.id] : [])
-                            self.layoutStore?.applyBookRelocation(plan)
-                            self.bookmarkStore?.applyBookRelocation(plan)
-                            self.metadataStore?.applyBookRelocation(plan)
-                            self.collectionStore?.applyBookRelocation(plan)
-                            // 読書位置は窓口が付け替える(移った先に行があれば付け替えない。BookRecordRelocator と同じ)。
-                            self.records?.rekeyBooks([oldBookID: book.id], in: [ReadingStateRow.self])
-                            // 記録(窓口 C)も同じ先へ。
-                            self.metadataStore?.records.rekey(plan.bookIDs)
+                            // 4 つのストア・読書位置・記録(窓口 C)をまとめて(アプリの中の移動と同じ手順。記録は次の保存に任せる ―― 以前から)。
+                            BookRecordRelocator.relocate(
+                                plan, bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore,
+                                metadataStore: self.metadataStore, collectionStore: self.collectionStore, records: self.records
+                            )
                             let found = FileSystemChange.foundOutsideTheApp([
                                 // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは上でメインの外で求めたもの。
                                 .init(from: URL(filePath: oldBookID, directoryHint: isDirectory ? .isDirectory : .notDirectory),

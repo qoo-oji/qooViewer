@@ -39,7 +39,7 @@ extension BookMetadataStore {
 @MainActor
 extension CollectionStore {
     @discardableResult
-    func reconcileBookIDIfMoved(book: MangaBook) -> String? {
-        reconcileBookIDIfMoved(book: book, candidates: records.candidates(for: book))
+    func reconcileBookIDIfMoved(book: MangaBook, isDirectory: Bool = false) -> String? {
+        reconcileBookIDIfMoved(book: book, candidates: records.candidates(for: book), isDirectory: isDirectory)
     }
 }

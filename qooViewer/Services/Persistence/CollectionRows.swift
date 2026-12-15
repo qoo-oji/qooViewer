@@ -232,6 +232,14 @@ extension CollectionItemRow: RecordRow, ChildRow {
     /// ページの鍵を持たない。
     mutating func relocatePageKeys(_ relocate: (String) -> String?) {}
 
+    /// 題が元のファイル名から作った題(フォルダは名前そのまま、ファイルは拡張子を除く ―― どちらの作り方でも)のときだけ、新しい本の
+    /// 題にする(2026-12-15、DB の共通化の I9。以前はアプリの中の移動と開いたときの付け替えが CollectionStore の中でそれぞれ書き換えていた)。
+    mutating func relocateTitle(fromBookID old: String, toBookID new: String, isDirectory: Bool) {
+        guard [false, true].contains(where: { title == BookRelocationPlan.derivedTitle(forBookID: old, isDirectory: $0) })
+        else { return }
+        title = BookRelocationPlan.derivedTitle(forBookID: new, isDirectory: isDirectory)
+    }
+
     var parentID: UUID? {
         get { collectionID }
         set { collectionID = newValue }

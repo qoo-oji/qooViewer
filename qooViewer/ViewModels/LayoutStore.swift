@@ -129,7 +129,7 @@ final class LayoutStore: ObservableObject {
     /// 一致するBookLayoutSettingsを探し、見つかればそのbookIDと、同じ旧bookIDを持つ
     /// PageLayoutOverride(ページ単位設定)のbookIDをまとめて現在のパスへ書き換える。
     /// AppState.open(url:)から、本を開くたびに呼ばれる想定。
-    /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
+    /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState がこの元のパスで、4 つのストア・読書位置・記録をまとめて付け替える(`BookRecordRelocator.relocate`)。
     @discardableResult
     /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(呼び出し側が窓口 C の `ItemRecords.keys(sharing:)` で
     ///   1 回だけ引いて、4 つのストアへ同じ値を渡す)。以前は各ストアが自分の行の識別子の写しと比べていた。

@@ -80,6 +80,22 @@ struct BookRecordRelocatorTests {
         #expect(library.bookmarks.bookmarks(forBookID: book.path).count == 1)
     }
 
+    @Test("名前に点を含むフォルダの本へ名前を変えても、棚のキャプションは拡張子を落とさずフォルダの名前になる(段 7)")
+    func aFolderCaptionKeepsItsDot() async throws {
+        let library = try InMemoryLibrary(label: "relocator-caption-dot")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("relocator-caption-dot")
+        let book = temporary.file("book-a")
+        try makeBookFolder(at: book)
+        let collection = try register(book, in: library)
+
+        let renamed = temporary.file("series.vol2")
+        try FileManager.default.moveItem(at: book, to: renamed)
+        await makeRelocator(library).apply(FileSystemChange(relocations: [.init(from: book, to: renamed)])).value
+        #expect(library.collections.allRegisteredBookIDs() == [renamed.path])
+        #expect(library.collections.items(in: collection).map(\.title) == ["series.vol2"])
+    }
+
     @Test("移った先のパスにすでに行があるストアでは付け替えない(置き換えた本の行と混ぜない)")
     func anOccupiedDestinationIsLeftAlone() async throws {
         let library = try InMemoryLibrary(label: "relocator-occupied")

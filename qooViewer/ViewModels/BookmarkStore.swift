@@ -305,7 +305,7 @@ final class BookmarkStore: ObservableObject {
     /// 追従済み)とみなして何もしない。見つからない場合、この本と同じファイルノードを指す記録の鍵(`candidates`)のうち
     /// 行のあるパスの分をすべて、窓口の付け替え(`Records.rekeyBooks`)で現在のパスへ移す。AppState.open(url:)から、
     /// 本を開くたびに呼ばれる想定。
-    /// - Returns: 付け替えた元の `bookID`(複数あれば名前の順で最初の 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
+    /// - Returns: 付け替えた元の `bookID`(複数あれば名前の順で最初の 1 つ)。付け替えなかったら nil。AppState がこの元のパスで、4 つのストア・読書位置・記録をまとめて付け替える(`BookRecordRelocator.relocate`)。
     @discardableResult
     /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(LayoutStore の同名の引数のコメント)。
     func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String]) -> String? {

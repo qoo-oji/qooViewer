@@ -1551,28 +1551,20 @@ final class CollectionStore: ObservableObject {
     /// 2026-12-14 まではいつも `book.title` で上書きし、保存データの読み込みが入れた題を消していた。アプリの中の移動
     /// (`applyBookRelocation`)と同じ比べ方にした。
     /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(LayoutStore の同名の引数のコメント)。
+    /// - Parameter isDirectory: 開いた本がフォルダか(新しい題の作り方。AppState が開く前にメインの外で求めた値)。
     ///
     /// collection.updatedAtは**進めない**。あれは棚の並び「更新順」の基準で、ユーザーが本を
     /// 1冊開いただけで棚全体の順番が入れ替わるのは操作と結果が噛み合わない。
-    /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
+    /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState がこの元のパスで、4 つのストア・読書位置・記録をまとめて付け替える(`BookRecordRelocator.relocate`)。
     @discardableResult
-    func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String]) -> String? {
+    func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String], isDirectory: Bool) -> String? {
         guard items(forBookID: book.id).isEmpty else { return nil }
-        let candidates = oldBookIDs.filter { $0 != book.id }.flatMap { items(forBookID: $0) }
-        guard !candidates.isEmpty else { return nil }
-        let oldBookID = candidates.map(\.bookID).sorted().first
-        for candidate in candidates {
-            let old = candidate.bookID
-            updateItem(candidate.id) { candidate in
-                candidate.bookID = book.id
-                // 新しい題は開いた本の題(`BookLoader` が新しいパスのファイル名から作った題。フォルダは名前そのまま、ファイルは拡張子を除く
-                // ―― derivedTitle と同じ決まり)。
-                if [false, true].contains(where: { candidate.title == BookRelocationPlan.derivedTitle(forBookID: old, isDirectory: $0) }) {
-                    candidate.title = book.title
-                }
-            }
-        }
-        // bookID の索引は窓口が書き換えに合わせて直す(以前はここで索引を捨てていた)。
+        let sources = Set(oldBookIDs.filter { $0 != book.id && !items(forBookID: $0).isEmpty })
+        guard let oldBookID = sources.sorted().first else { return nil }
+        // 候補の全部を今のパスへ(本ごとに何行も持つ表なので、窓口は同じ行き先へ全部を動かす)。題の決まりは行の型(`relocateTitle`。
+        // 段 7 ―― 以前はここで書き換え、新しい題は開いた本の題 `book.title` だった。記録を残す本の題は BookLoader がファイル名から作るので同じ値)。
+        rows.rekeyBooks(Dictionary(uniqueKeysWithValues: sources.map { ($0, book.id) }), in: [CollectionItemRow.self],
+                        directoryBookIDs: isDirectory ? [book.id] : [])
         saveAndNotify(bookID: book.id)
         return oldBookID
     }
@@ -1582,29 +1574,17 @@ final class CollectionStore: ObservableObject {
 
     /// アプリ自身が移した・名前を変えた本の棚の行を新しいパスへ付け替える(BookRelocationPlan の型コメント)。
     /// **本そのものの名前が変わったときは、キャプション(`title`)も新しいファイル名にする**(`reconcileBookIDIfMoved` と同じ理由。
-    /// 付いていたのがファイル名から決まる題のときだけ ―― 取り込みなどで別の題が入っている行は触らない)。
-    /// - Returns: 付け替えた行の数。
+    /// 付いていたのがファイル名から決まる題のときだけ ―― 取り込みなどで別の題が入っている行は触らない。決まりは行の型の `relocateTitle`)。
+    /// - Returns: 付け替えた本の数。
     @discardableResult
     func applyBookRelocation(_ plan: BookRelocationPlan) -> Int {
-        let items = allItems()
-        // 実際に動かす組は、付け替えの後の姿で決める(BookRelocationPlan.moves。連なる改名・入れ替えで取り残さない)。
-        let moves = plan.moves(present: Set(items.map(\.bookID)))
-        var relocated = 0
-        for item in items {
-            guard let new = moves[item.bookID] else { continue }
-            let old = item.bookID
-            updateItem(item.id) { item in
-                item.bookID = new
-                for isDirectory in [false, true] where item.title == BookRelocationPlan.derivedTitle(forBookID: old, isDirectory: isDirectory) {
-                    item.title = BookRelocationPlan.derivedTitle(forBookID: new, isDirectory: plan.directoryBookIDs.contains(new))
-                    break
-                }
-            }
-            relocated += 1
-        }
-        guard relocated > 0 else { return 0 }
+        // 実際に動かす組は、付け替えの後の姿で決める(BookRelocationPlan.moves。連なる改名・入れ替えで取り残さない。同じ行き先へ 2 つ来たら
+        // 名前の順で先のほうだけ ―― 窓口は本ごとに何行も持つ表なら全部を動かすので、ここで絞ってから渡す。閉じた後は `allItems` が空なので動かさない)。
+        let moves = plan.moves(present: knownBookIDs)
+        guard !moves.isEmpty else { return 0 }
+        rows.rekeyBooks(moves, in: [CollectionItemRow.self], directoryBookIDs: plan.directoryBookIDs)
         saveAndNotify()
-        return relocated
+        return moves.count
     }
 
     // MARK: - 開く前のURL解決・存在確認
