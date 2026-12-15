@@ -82,7 +82,6 @@ s:9qooViewer13SidePanelViewV|qooViewer/Views/SidePanelView.swift|path	パスの�
 s:9qooViewer13ZipCompressorO|qooViewer/Services/FileOperations/ZipCompressor.swift|attr,delete,handle,link,list,none,path,read,write	任意	B-fileops|ZipCompressor|ZipCompressor.swift
 s:9qooViewer14ArchiveLocatorV|qooViewer/Models/ArchiveLocator.swift|path	パスの値	F-load|ArchiveLocator|ArchiveLocator.swift
 s:9qooViewer14AutoRuleEditorV|qooViewer/Views/MetadataRules/PresetEditorView.swift|path	パスの値	F-metadata|AutoRuleEditor|PresetEditorView.swift
-s:9qooViewer14BookCollectionC|qooViewer/Models/BookCollection.swift|path	パスの値	F-collections|BookCollection|BookCollection.swift
 s:9qooViewer14BookDiskCachesV|qooViewer/Services/BookDiskCaches.swift|create,none,path	アプリ:ディスクキャッシュの置き場	F-load|BookDiskCaches|BookDiskCaches.swift
 s:9qooViewer14BookRowAnchorsV|qooViewer/Services/BookSourceFacts.swift|scope	本	B-identity|BookRowAnchors|BookSourceFacts.swift
 s:9qooViewer14DebugStateDumpO|qooViewer/App/DebugControlPort.swift|path	パスの値	F-debug|DebugStateDump|DebugControlPort.swift
@@ -339,3 +338,4 @@ s:9qooViewer20LastUsedFolderMemoryV|qooViewer/Services/LastUsedFolderMemory.swif
 s:9qooViewer22FolderSettingBookmarksC|qooViewer/ViewModels/FolderSettingBookmarks.swift|attr,path	設定フォルダ	B-identity|FolderSettingBookmarks|FolderSettingBookmarks.swift
 s:9qooViewer10ItemStatusO7VolumesV|qooViewer/Services/Identity/ItemStatus.swift|path	パスの値	B-identity|Volumes|ItemStatus.swift
 s:9qooViewer10MountTableV|qooViewer/Services/FileOperations/MountTable.swift|path,query,xattr	ボリューム	B-identity|MountTable|MountTable.swift
+s:9qooViewer13CollectionRowV|qooViewer/Services/Persistence/CollectionRows.swift|path	パスの値	B-records|CollectionRow|CollectionRows.swift

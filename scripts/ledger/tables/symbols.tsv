@@ -6415,3 +6415,5 @@ c:@M@OSLog	NONE	none	OSLog|(import)|OSLog	なし
 s:SOySOypXpcfc	NONE	none	Swift|ObjectIdentifier|init(_:)	なし
 s:9SwiftData12ModelContextC10hasChangesSbvg	DB	query	SwiftData|ModelContext|hasChanges	なし
 s:9SwiftData12ModelContextC10hasChangesSbvp	DB	query	SwiftData|ModelContext|hasChanges	なし
+s:s24ReferenceWritableKeyPathC	NONE	none	Swift|(top)|ReferenceWritableKeyPath	なし
+s:9qooViewer8ChildRowP8childrens24ReferenceWritableKeyPathCy6Parent_5ModelQZSayAHQzGGvsZ	INTERNAL	none	qooViewer|ChildRow|=children	なし
