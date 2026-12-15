@@ -4,11 +4,17 @@ import Testing
 @testable import qooViewer
 
 /// 段 5 の「速さの確かめ方」の数(前の数は HEAD 38446019 の作業ツリーで同じテストを流して取った ―― 計画 docs/plans/db-commonization-plan-2026-12-14.md「段 5 の中身」)。
-/// 結果は標準出力の `S5TIMING` の行。
+/// 結果はテストの添付(計画「速さの確かめ方」。CI では xcresult に残る)と、手元で読むための標準出力の `S5TIMING` の行。
 /// 同じ 3 つの測り方を、段 5 の実装の中で後の数として取り直す。時間は合否にしない(テストは時間を待たない・時間で落とさない決まり。消す時間は同じ形でも 2〜30 秒に散る)。
 @MainActor
 @Suite(.serialized)
 struct CollectionStageFiveTimingTests {
+    /// 測った数を添付と標準出力に出す。
+    private static func report(_ line: String) {
+        Attachment.record(Data(("S5TIMING " + line).utf8), named: "S5TIMING.txt")
+        print("S5TIMING " + line)
+    }
+
     private static func pending(_ count: Int, prefix: String) -> [CollectionStore.PendingItem] {
         (0..<count).map {
             CollectionStore.PendingItem(
@@ -36,7 +42,7 @@ struct CollectionStageFiveTimingTests {
         let add = clock.measure { _ = store.add(Self.pending(10_000, prefix: "b"), to: made) }
         #expect(store.items(in: made).count == 10_000)
         let delete = clock.measure { store.delete(made) }
-        print("S5TIMING bulk10k: create+add \(create), remove \(remove), add \(add), deleteCollection \(delete)")
+        Self.report("bulk10k: create+add \(create), remove \(remove), add \(add), deleteCollection \(delete)")
     }
 
     /// 2: 3,000 冊のコレクションの中の一覧を引く(1 回目は控えを作る、2 回目は控えを返す)。
@@ -51,7 +57,7 @@ struct CollectionStageFiveTimingTests {
         let first = clock.measure { count = store.items(in: made, sort: .nameAscending).count }
         let second = clock.measure { count = store.items(in: made, sort: .nameAscending).count }
         #expect(count == 3_000)
-        print("S5TIMING list3000: first \(first), second \(second)")
+        Self.report("list3000: first \(first), second \(second)")
     }
 
     /// 3: 起動の流れ(1 万冊・100 コレクション・3 グループ)。ディスクのストアを開き直し、計画の「メインの重さ」の A1 の順に呼ぶ:
@@ -106,7 +112,7 @@ struct CollectionStageFiveTimingTests {
         let knownTime = clock.measure { known = collections.knownBookIDs.count }
         let adopt = clock.measure { collections.adoptLegacyAutoFolderVolumes() }
         #expect(known == 10_000)
-        print("S5TIMING launch10k: init \(initTime), sweeps \(sweeps), knownBookIDs \(knownTime), adoptLegacy \(adopt), "
+        Self.report("launch10k: init \(initTime), sweeps \(sweeps), knownBookIDs \(knownTime), adoptLegacy \(adopt), "
               + "total \(initTime + sweeps + knownTime + adopt)")
         collections.releaseResources()
         rulesLease.release()
