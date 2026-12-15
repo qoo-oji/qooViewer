@@ -142,7 +142,9 @@ jobs:
         if: matrix.configuration == 'Debug'
         run: |
           set -o pipefail
+          rm -f /tmp/qooViewerTestVolumes-status.log
           scripts/test/test-volumes.sh attach
+          scripts/test/test-volumes.sh status
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
             -configuration Debug \
             -destination "${{ matrix.destination }}" \
@@ -155,7 +157,12 @@ jobs:
 
       - name: Detach test volumes
         if: always() && matrix.configuration == 'Debug'
-        run: scripts/test/test-volumes.sh detach
+        run: |
+          # ボリュームがどこで消えるかを見る(2026-12-15、macOS 27 のランナーで apfs のボリュームがテストの中で見つからなかった):
+          # 付けるたびの様子(この手順の attach とスキームの Pre-action)と、テストの後の様子を出してから外す。
+          cat /tmp/qooViewerTestVolumes-status.log 2>/dev/null || echo "(no attach status log)"
+          scripts/test/test-volumes.sh status
+          scripts/test/test-volumes.sh detach
 
       # 書き出しのラウンドトリップのテスト(EpubExportTests / CbzExportTests)が、書き出した
       # 実物を添付ファイルとして結果バンドルへ残している。それを取り出して、EPUB は EPUBCheck、
@@ -334,7 +341,9 @@ jobs:
       - name: Test
         run: |
           set -o pipefail
+          rm -f /tmp/qooViewerTestVolumes-status.log
           scripts/test/test-volumes.sh attach
+          scripts/test/test-volumes.sh status
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
             -configuration Debug \
             -destination "platform=macOS" \
@@ -347,7 +356,12 @@ jobs:
 
       - name: Detach test volumes
         if: always()
-        run: scripts/test/test-volumes.sh detach
+        run: |
+          # ボリュームがどこで消えるかを見る(2026-12-15、macOS 27 のランナーで apfs のボリュームがテストの中で見つからなかった):
+          # 付けるたびの様子(この手順の attach とスキームの Pre-action)と、テストの後の様子を出してから外す。
+          cat /tmp/qooViewerTestVolumes-status.log 2>/dev/null || echo "(no attach status log)"
+          scripts/test/test-volumes.sh status
+          scripts/test/test-volumes.sh detach
 
       - name: Launch smoke test
         run: |
