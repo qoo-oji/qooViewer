@@ -122,7 +122,8 @@ file is read or edited. When planning work before opening code, read the files f
   used, it covers only what the change touches.
 - **Plans are generated, always with the same method and structure** (2026-12-15, user decision; replaced `docs/conventions/`,
   `docs/development-flow.md` and the flow gate, which had grown plans past what could be checked):
-  - Generate the skeleton with `scripts/dev/make-plan.py` (the 7 tables are defined there and nowhere else); fill the cells. Tables and
+  - Generate the skeleton with `scripts/dev/make-plan.py` (the 7 tables are defined there and nowhere else); fill the cells. **The step
+    order and the cell formats the checks require are in the script's top docstring — read it before starting a plan.** Tables and
     bullets only — no prose. **Every column names its reader** (code, a test, the user's decision, or a record the user asked for) in the
     script's `TABLES`; a column with no reader is not added — requirements are met by a column or by checking the result, never by more columns.
   - The user's standing requirements live in `docs/requirements.md` (Q/P rows, each naming the column or result check that satisfies it);
