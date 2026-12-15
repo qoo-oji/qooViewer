@@ -47,13 +47,21 @@ case "${1:-}" in
         kill "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null || true
         echo "== mount watch"
         cat "$log" 2>/dev/null || echo "(no mount watch log)"
-        echo "== unified log: diskarbitrationd (info/debug)"
-        sudo /usr/bin/log show --last 30m --info --debug --style compact \
-            --predicate 'process == "diskarbitrationd"' 2>&1 | head -n 3000 || true
-        echo "== unified log: unmount/eject in any process"
-        sudo /usr/bin/log show --last 30m --info --style compact \
-            --predicate 'process != "diskarbitrationd" AND (eventMessage CONTAINS[c] "unmount" OR eventMessage CONTAINS[c] "eject")' \
-            2>&1 | head -n 1500 || true
+        # システムの記録は、マウントが減った時刻の前 40 秒から後 5 秒だけを出す(30 分ぶんを頭から切ると、肝心の時刻まで届かなかった ――
+        # 2026-12-15 の 3 回目。アンマウントの依頼から完了まで 11 秒かかった回がある)。
+        awk '/^== .* mounts$/ { t = $2 } /^-- processes/ { print t }' "$log" 2>/dev/null | sort -u | while read -r t; do
+            today=$(date -u +%Y-%m-%d)
+            start=$(date -u -j -v-40S -f '%Y-%m-%d %H:%M:%S' "$today $t" '+%Y-%m-%d %H:%M:%S')
+            end=$(date -u -j -v+5S -f '%Y-%m-%d %H:%M:%S' "$today $t" '+%Y-%m-%d %H:%M:%S')
+            # log show の --start/--end は現地時刻で読むので、TZ を UTC に揃える
+            echo "== unified log around $t UTC: diskarbitrationd (info/debug)"
+            sudo env TZ=UTC /usr/bin/log show --start "$start" --end "$end" --info --debug --style compact \
+                --predicate 'process == "diskarbitrationd"' 2>&1 | head -n 1500 || true
+            echo "== unified log around $t UTC: unmount/eject/disk image in other processes"
+            sudo env TZ=UTC /usr/bin/log show --start "$start" --end "$end" --info --style compact \
+                --predicate 'process != "diskarbitrationd" AND (eventMessage CONTAINS[c] "unmount" OR eventMessage CONTAINS[c] "eject" OR eventMessage CONTAINS[c] "detach" OR process CONTAINS[c] "diskimage")' \
+                2>&1 | head -n 800 || true
+        done
         ;;
     *)
         echo "usage: $0 start|stop" >&2
