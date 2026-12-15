@@ -1529,20 +1529,28 @@ final class CollectionStore: ObservableObject {
     /// コレクションの本にその操作は無く、CollectionItem.titleは「そのファイル/フォルダの名前」
     /// そのものなので、iノードで同一ファイルと確定した以上は古い名前を残す理由がない
     /// (カバー下のキャプションを「ファイル名」にしているとリネーム前の名前が出たままになる)。
+    /// ただし書き換えるのは、題が元のファイル名から作った題のときだけ(2026-12-15、DB の共通化の I9 ―― 依頼者「よい」)。
+    /// 2026-12-14 まではいつも `book.title` で上書きし、保存データの読み込みが入れた題を消していた。アプリの中の移動
+    /// (`applyBookRelocation`)と同じ比べ方にした。
+    /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(LayoutStore の同名の引数のコメント)。
     ///
     /// collection.updatedAtは**進めない**。あれは棚の並び「更新順」の基準で、ユーザーが本を
     /// 1冊開いただけで棚全体の順番が入れ替わるのは操作と結果が噛み合わない。
     /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
     @discardableResult
-    /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(LayoutStore の同名の引数のコメント)。
     func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String]) -> String? {
         guard items(forBookID: book.id).isEmpty else { return nil }
         let candidates = oldBookIDs.filter { $0 != book.id }.flatMap { items(forBookID: $0) }
         guard !candidates.isEmpty else { return nil }
         let oldBookID = candidates.map(\.bookID).sorted().first
         for candidate in candidates {
+            let old = candidate.bookID
             candidate.bookID = book.id
-            candidate.title = book.title
+            // 新しい題は開いた本の題(`BookLoader` が新しいパスのファイル名から作った題。フォルダは名前そのまま、ファイルは拡張子を除く
+            // ―― derivedTitle と同じ決まり)。
+            if [false, true].contains(where: { candidate.title == BookRelocationPlan.derivedTitle(forBookID: old, isDirectory: $0) }) {
+                candidate.title = book.title
+            }
         }
         // 索引の鍵(bookID)を書き換えたので捨てる(cachedItemsByBookIDのコメント参照)。
         cachedItemsByBookID = nil

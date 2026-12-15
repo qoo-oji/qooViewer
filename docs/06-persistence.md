@@ -339,8 +339,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 書き出し用のカバーの専用ファイルは、行が画像のパス(`BookLayoutSettings.externalCoverPath`)を持ち、ブックマークは画像の記録(札
 `.externalCover`)に置きます。以前の行は、最初に解いたときに記録へ移ります(`LayoutStore.resolvedExternalCoverURL`)。
 
-`CollectionItem` だけは bookID と一緒に **`title` も新しいファイル名へ書き換えます**
-(`MangaBook.title` をそのまま入れる。棚のカバー下キャプションを「ファイル名」にしていると、
+`CollectionItem` だけは bookID と一緒に `title` も、元のファイル名から作った題のときだけ新しいファイル名へ書き換えます
+(`MangaBook.title` を入れる。保存データの読み込みが入れた題は残す ―― 2026-12-15。棚のカバー下キャプションを「ファイル名」にしていると、
 古い名前が残ったままになるため。当時のお気に入りは表示名を自分で付け替える操作があったので触らなかったが、
 コレクションの本にその操作はありません)。`BookCollection.updatedAt`(棚の並び「更新順」の基準)も進めません。
 

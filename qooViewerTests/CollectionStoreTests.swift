@@ -716,6 +716,29 @@ struct CollectionStoreTests {
         #expect(collection.items.map(\.title) == ["volume-02"])
     }
 
+    @Test("開いたときの付け替えは、ファイル名から作った題でない題(保存データの読み込みが入れた題)を残す")
+    func reconcilingKeepsATitleThatIsNotTheFileName() async throws {
+        let library = try InMemoryLibrary(label: "collections-reconcile-imported-title")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collections-reconcile-imported-title")
+        let original = try makeBookFolder(temporary, named: "book-a")
+        let made = try #require(CollectionStore.makePendingItem(for: original))
+        let imported = CollectionStore.PendingItem(
+            url: made.url, bookmarkData: made.bookmarkData, title: "Imported Title", identifier: made.identifier
+        )
+        let target = try #require(library.collections.libraries.first)
+        let collection = try #require(library.collections.createCollection(name: "Series", in: target, items: [imported]))
+        #expect(collection.items.map(\.title) == ["Imported Title"])
+
+        let moved = temporary.file("book-a-renamed")
+        try FileManager.default.moveItem(at: original, to: moved)
+        let book = try await FixtureBook.load(moved)
+        library.collections.reconcileBookIDIfMoved(book: book)
+
+        #expect(library.collections.allRegisteredBookIDs() == [moved.path])
+        #expect(collection.items.map(\.title) == ["Imported Title"])
+    }
+
     @Test("デバイス番号がズレていても、ボリュームUUIDが一致すれば追従する")
     func theVolumeUUIDCarriesTheFollowThroughARemount() async throws {
         let library = try InMemoryLibrary(label: "collections-reconcile-remount")
