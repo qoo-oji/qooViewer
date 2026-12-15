@@ -13,25 +13,24 @@ import Testing
 /// 待ち合わせは `settle()`。**時間で待たないこと**(段階 2 の実測。docs/13)。
 @MainActor
 struct ViewerViewModelTests {
-    @Test("ほかの書き手の deferred の書き込みが続いても、読書位置はビューアの予約で 0.4 秒後に保存される(段 R ―― 以前と同じ)")
-    func readingPositionSavesWhileOthersKeepWritingDeferred() async throws {
+    @Test("ほかの書き手が書き続けても、読書位置はページを送った回の終わりに保存される(段 8。以前はビューアの 0.4 秒の予約)")
+    func readingPositionSavesWhileOthersKeepWriting() async throws {
         let harness = try ViewerHarness()
         defer { harness.close() }
         let book = try await harness.makeBook(pageCount: 6)
         let viewer = await harness.open(book)
         await viewer.settle()
-        viewer.flushPendingSave()
-        harness.library.records.flush()
+        viewer.closeReadingSync()
         let otherID = harness.library.records.insert(ReadingStateRow(bookID: "/qooViewerTests/other-window"))
         let saves = harness.library.countSaves()
 
         viewer.jump(toPageIndex: 3)
         await viewer.settle()
-        // ほかのウインドウが 20 ミリ秒ごとに deferred で書き続ける(以前の窓口の 1 つの予約なら、そのたびに保存が先へ延びた)。
+        // ほかのウインドウが書き続ける(段 R の前の窓口の 1 つの予約なら、そのたびに保存が先へ延びた)。
         var tick = 0
         let saved = await eventuallyHere {
             tick += 1
-            harness.library.records.update(ReadingStateRow.self, id: otherID, deferred: true) { $0.lastPageIndex = tick }
+            harness.library.records.update(ReadingStateRow.self, id: otherID) { $0.lastPageIndex = tick }
             return saves.count > 0
         }
         #expect(saved)

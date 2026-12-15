@@ -23,7 +23,7 @@ ALLOW = os.path.join(ROOT, "scripts/ci/api-bans-allow.txt")
 # (規則, 対象の glob, 除く glob, 正規表現, 説明)
 BANS = [
     ("COD-35", "qooViewer/*.swift", [], r"URL\(fileURLWithPath:(?![^\n]*isDirectory:)", "向きを渡さない URL(fileURLWithPath:)"),
-    ("COD-41", "qooViewer/*.swift", [], r"\bModelContext\(", "ModelContext を作る"),
+    ("COD-41", "qooViewer/*.swift", ["qooViewer/Services/Persistence/RecordExecutor.swift"], r"\bModelContext\(", "ModelContext を作る"),
     ("COD-42", "qooViewer/*.swift", [], r"@Attribute\(\s*\.unique", "@Attribute(.unique)"),
     ("COD-72", "qooViewer/*.swift", ["qooViewer/Models/BookLayoutSettings.swift"], r"\bhasEpubLayoutLock\b", "hasEpubLayoutLock"),
     ("COD-80", "qooViewer/*.swift", [], r"\b(?:BookPageListCache|ThumbnailDiskCache)\.shared\b", "ディスクキャッシュの .shared"),

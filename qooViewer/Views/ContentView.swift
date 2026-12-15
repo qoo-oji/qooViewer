@@ -1750,8 +1750,8 @@ struct ContentView: View {
             // モード切替の左の「ウェルカム画面へ戻る」(改善要望5)。本を開いていなければnil
             // = ボタンは押せない(既にウェルカム画面なので戻る先が無い)。
             //
-            // appState.closeBook()を直接呼ばずperformViewerAction越しにするのは、保留中の
-            // 読書位置を確定させる(flushPendingSave)必要があり、それを持っているのが
+            // appState.closeBook()を直接呼ばずperformViewerAction越しにするのは、StackNest への
+            // 書き戻しを閉じる(closeReadingSync)必要があり、それを持っているのが
             // ViewerViewだけのため(ViewerView.returnToWelcome()参照)。
             onReturnToWelcome: appState.currentBook == nil
                 ? nil : { appState.performViewerAction?(.returnToWelcome) },

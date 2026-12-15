@@ -78,8 +78,6 @@ final class BookRecordRelocator {
             guard !plan.isEmpty else { return }
             Self.relocate(plan, bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore,
                           metadataStore: self.metadataStore, collectionStore: self.collectionStore, records: self.records)
-            // 記録の付け替えは遅らせた書き込みなので、ここで保存する(開いたときの付け替えは以前から次の保存に任せる)。
-            self.records.flush()
             // 保存データではないが、パスで本を覚えているもの(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2)。
             self.coverExtractor?.relocateBooksChangedWhileDisabled(plan.bookIDs)
         }
@@ -90,8 +88,8 @@ final class BookRecordRelocator {
     /// 計画のとおりに、保存データの表をまとめて付け替える(段 7。アプリの中の移動の `apply` と、開いたときに見つけた移動の
     /// `AppState.open` が呼ぶ ―― 以前は 2 か所に同じ並びを書いていた)。4 つのストアは自分の表を窓口の `rekeyBooks` で動かして知らせ、
     /// 読書位置は窓口が付け替え(新しいパスに行が既にあれば付け替えない・フォルダの本はページの鍵も・更新日は進めない)、居場所の
-    /// 手がかりの記録(窓口 C)も同じ先へ(別ボリュームへ移した本は取り直した手がかりで置き換える)。記録の書き込みは遅らせたままで、
-    /// 保存するかは呼ぶ側が決める(ストアと読書位置の付け替えは、それぞれの中で保存する)。
+    /// 手がかりの記録(窓口 C)も同じ先へ(別ボリュームへ移した本は取り直した手がかりで置き換える)。保存は窓口が書いた回の終わりに
+    /// まとめて送る。
     static func relocate(
         _ plan: BookRelocationPlan, bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
         metadataStore: BookMetadataStore?, collectionStore: CollectionStore?, records: Records?

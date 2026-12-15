@@ -16,14 +16,17 @@ import SwiftData
 /// - **実行者**(段 8、2026-12-16): モデルと `ModelContext` は実行者(`RecordExecutor`、専用の直列のキュー)だけが持つ。ここは値の写しを
 ///   直してから、書き込みを実行者へ順に送る。メインが待つのは、表を最初に読むとき(`rows`・`all` などの中)・`legacyAnchors`・
 ///   `waitForWrites` だけ。
-/// - **保存**: `deferred` でない書き込みは、その場で保存を実行者へ送る。`deferred` の書き込みは呼ぶ側の `flush()` で保存する。呼ばれない
-///   まま残った分は、実行者が約 15 秒後に保存する(`RecordExecutor.saveLater` ―― 段 7 までのメインのコンテキストの自動保存の時期。
-///   メインの外のコンテキストは自動保存が有効でも保存しない。計画の表 7 の実測)。`flush()` は保存を送るだけで待たない。
+/// - **保存**: 書き込みと保存は窓口の中で組になっている。書く口(`insert`・`update`・`delete`・`rekeyBooks`)は、書いたメインの処理の
+///   1 回が終わったところで保存を 1 回、実行者へ送る(同じ処理の中で 1 万行書いても保存は 1 回)。機能は保存を呼ばない ―― 以前は
+///   `deferred` の書き込みと呼ぶ側の `flush()`・各ストアの `save()`・`ItemRecords.save()`・ビューアの 0.4 秒の予約・実行者の 15 秒後の
+///   保存に分かれ、書いたら保存されるかを呼び出し元までたどらないと言えなかった(2026-12-16、依頼者の判断)。保存を送るだけで待たない。
 ///   保存できたかを使う所(下書きの移行・表紙の分離の移行)と終了・テストだけが `waitForWrites()` で待つ。
 @MainActor
 final class Records {
     private let executor: RecordExecutor
     private var tables: [ObjectIdentifier: Table] = [:]
+    /// 保存を予約してまだ送っていない(`saveAtEndOfTurn`)。
+    private var saveIsQueued = false
 
     init(container: ModelContainer) {
         executor = RecordExecutor(container: container)
@@ -88,14 +91,14 @@ final class Records {
     /// 表が読めなかった回は何も足さず、写しに無い id を返す(続く `update` はその id を引けないので何もしない ―― I17)。
     /// 親を持つ表(`ChildRow`)の行は、親の行へつなぐ。
     @discardableResult
-    func insert<R: StoredRow>(_ row: R, deferred: Bool = false) -> RecordID {
-        insert([row], deferred: deferred).first ?? RecordID(value: UUID())
+    func insert<R: StoredRow>(_ row: R) -> RecordID {
+        insert([row]).first ?? RecordID(value: UUID())
     }
 
     /// 何行かを 1 回で足す(保存は 1 回。段 5 ―― コレクションの作成・取り込み・取り消しは千〜万行を 1 度に足す)。行ごとの決まりは
     /// 1 行の `insert` と同じで、親を持つ表の行は親ごとにまとめてつなぐ。返す id は `rows` の順。
     @discardableResult
-    func insert<R: StoredRow>(_ rows: [R], deferred: Bool = false) -> [RecordID] {
+    func insert<R: StoredRow>(_ rows: [R]) -> [RecordID] {
         let table = table(R.self)
         guard table.isLoaded else { return rows.map { _ in RecordID(value: UUID()) } }
         if let childType = R.self as? any ChildRow.Type { loadParents(of: childType) }
@@ -104,7 +107,7 @@ final class Records {
         var changed = false
         for row in rows {
             if let keyed = row as? any RecordRow, let id = existingID(sameKeyAs: keyed, in: table) {
-                update(R.self, id: id, deferred: true) { $0 = row }
+                update(R.self, id: id) { $0 = row }
                 ids.append(id)
                 changed = true
                 continue
@@ -115,13 +118,13 @@ final class Records {
             changed = true
         }
         if !added.isEmpty { executor.insert(added) }
-        if changed { save(deferred: deferred) }
+        if changed { saveAtEndOfTurn() }
         return ids
     }
 
     /// 今の行に `change` を当て、変わった欄だけをモデルへ書く。消えた行には何もしない。
     /// 親を持つ表で親の id が変わったら、親の行をつなぎ替える。
-    func update<R: StoredRow>(_ type: R.Type, id: RecordID, deferred: Bool = false, _ change: (inout R) -> Void) {
+    func update<R: StoredRow>(_ type: R.Type, id: RecordID, _ change: (inout R) -> Void) {
         let table = table(type)
         guard let old = table.row(id, as: type) else { return }
         var new = old
@@ -130,12 +133,12 @@ final class Records {
         if let childType = type as? any ChildRow.Type { loadParents(of: childType) }
         table.replace(id: id, old: old, new: new)
         executor.update(type, id: id, old: old, new: new)
-        save(deferred: deferred)
+        saveAtEndOfTurn()
     }
 
-    /// 行を消す。`deferred` は `insert`・`update` と同じ(本を開くときの差し替えの片付けのように、続けて書くとき)。
+    /// 行を消す。
     /// 親を持つ表の行は、親ごとにまとめて親から外してから消す。親を消すと、子と孫は削除の連鎖で消え、写しからも外す。
-    func delete(_ ids: [RecordID], deferred: Bool = false) {
+    func delete(_ ids: [RecordID]) {
         var deleted = false
         for table in Array(tables.values) {
             let mine = ids.filter { table.rows[$0] != nil }
@@ -147,7 +150,7 @@ final class Records {
             deleted = true
             dropChildren(of: Set(removed.map(\.id.value)), parentType: table.rowType)
         }
-        if deleted { save(deferred: deferred) }
+        if deleted { saveAtEndOfTurn() }
     }
 
     /// 表の写しを手放す(次に使われたときにまた読む)。ライブラリ機能を OFF にしたときのように、写しを持ち続けない所が使う(段 5。
@@ -221,13 +224,8 @@ final class Records {
         for kind in kinds where !actual.isEmpty {
             changed = rekey(actual, in: kind, directoryBookIDs: directoryBookIDs) || changed
         }
-        if changed { save(deferred: false) }
+        if changed { saveAtEndOfTurn() }
         return actual
-    }
-
-    /// `deferred` で書いた分の保存を今、実行者へ送る(続けて書いた後・ビューアの予約の時間が来たとき)。待たない。
-    func flush() {
-        executor.save()
     }
 
     /// 実行者へ送った書き込みが済むのを待ち、残った変更を保存する(段 8)。保存できたか(保存するものが無ければ true)。
@@ -235,7 +233,8 @@ final class Records {
     /// ほかの所でメインは保存を待たない。
     @discardableResult
     func waitForWrites() -> Bool {
-        executor.waitForWrites()
+        sendQueuedSave()
+        return executor.waitForWrites()
     }
 
     /// テストだけが使う: 実行者の上で、窓口と同じコンテキストを渡す(テストが SwiftData のモデルを直に組み・読むため。別のコンテキストで
@@ -355,14 +354,21 @@ final class Records {
         return changed
     }
 
-    /// `deferred` でなければ保存をその場で送る。`deferred` なら、呼ぶ側の `flush()` が無くても約 15 秒後に保存されるよう実行者に頼む
-    /// (段 7 までのメインのコンテキストの自動保存と同じ時期 ―― 型コメント)。
-    private func save(deferred: Bool) {
-        if deferred {
-            executor.saveLater()
-        } else {
-            executor.save()
+    /// 書いたメインの処理の 1 回が終わったところで保存を送るよう、メインのキューへ 1 回だけ予約する(型コメントの「保存」)。
+    private func saveAtEndOfTurn() {
+        guard !saveIsQueued else { return }
+        saveIsQueued = true
+        // 窓口を強く握る(手放された窓口の書き込みも保存する ―― テストは窓口を作っては捨てる)。
+        DispatchQueue.main.async { [self] in
+            MainActor.assumeIsolated { sendQueuedSave() }
         }
+    }
+
+    /// 予約した保存を実行者へ送る(予約の時が来たとき・`waitForWrites` の前)。
+    private func sendQueuedSave() {
+        guard saveIsQueued else { return }
+        saveIsQueued = false
+        executor.save()
     }
 }
 

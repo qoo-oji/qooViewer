@@ -83,7 +83,6 @@ struct LastUsedFolderMemory {
         guard let anchors = await FileIO.perform({ try? BookRowAnchors.probeRequiringBookmark(folderURL) }) else { return }
         // 選んだばかりのブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
         records.register(folderURL.path, anchors: anchors, owner: .exportFolder)
-        records.save()
         rememberPaths(folderURL, panelDirectory: panelDirectory)
     }
 
@@ -158,7 +157,6 @@ struct LastUsedFolderMemory {
         guard let data = defaults.data(forKey: defaultsKey) else { return }
         if let records, let path = lastFolderPath(), records.anchorsNow(for: [path])[path]?.bookmarkData == nil {
             records.register(path, anchors: BookRowAnchors(bookmarkData: data), owner: .exportFolder)
-            records.save()
         }
         defaults.removeObject(forKey: defaultsKey)
     }

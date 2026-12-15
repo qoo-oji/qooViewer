@@ -371,7 +371,6 @@ enum LibraryImportExportService {
                 fileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
                 if let fileNodeIdentifier {
                     bookmarkStore.itemRecords.backfill(group.bookID, identifier: fileNodeIdentifier)
-                    bookmarkStore.itemRecords.save()
                 }
             }
             let settings = layoutStore.bookLayoutSettings(forBookID: group.bookID)
@@ -487,7 +486,6 @@ enum LibraryImportExportService {
                 skipped.append(bookID)
             }
         }
-        layoutStore.records.save()
         return (entries, skipped)
     }
 
@@ -574,7 +572,6 @@ enum LibraryImportExportService {
             libraries[l].collections[c].books[b].volumeUUID = identifier.volumeUUID
             collectionStore.records.backfill(pending.bookID, identifier: identifier)
         }
-        collectionStore.records.save()
         return libraries
     }
 
@@ -877,11 +874,9 @@ enum LibraryImportExportService {
             entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: layoutStore.records
         ), identifies: false)
         for (index, entry) in entries.enumerated() {
-            if await yieldPeriodically(index) {
-                // ここまでの分を保存する(以前と同じ時点。譲っている間にほかの所が書いた行は、窓口の写しに入っている ――
-                // 以前はここで全件を取り直していた)。
-                records.flush()
-            }
+            // 譲った所で、ここまでの分は窓口が保存する(書いた回の終わり。譲っている間にほかの所が書いた行は、窓口の写しに
+            // 入っている ―― 以前はここで全件を取り直していた)。
+            _ = await yieldPeriodically(index)
             let bookID = located[index]?.url.path ?? entry.bookID
             // フォルダの本のページの鍵は絶対パスなので、本が別のパスで見つかったら鍵も付け替える(PageKeyRelocation。ブックマーク・
             // レイアウトの取り込みと同じ。2026-09-23 の 3 回目の監査の低 ―― 以前はそのまま写し、ページ番号へ落ちていた)。
@@ -906,15 +901,14 @@ enum LibraryImportExportService {
             }
             if let existing = records.rows(ReadingStateRow.self, bookID: bookID).first {
                 guard policy == .overwrite else { continue }
-                records.update(ReadingStateRow.self, id: existing.id, deferred: true, fill)
+                records.update(ReadingStateRow.self, id: existing.id, fill)
             } else {
                 var row = ReadingStateRow(bookID: bookID)
                 fill(&row)
-                records.insert(row, deferred: true)
+                records.insert(row)
             }
             summary.readingStatesImportedBooks += 1
         }
-        records.flush()
     }
 
     // MARK: - 書誌メタデータの取り込み

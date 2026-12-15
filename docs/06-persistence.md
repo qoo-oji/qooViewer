@@ -50,7 +50,7 @@
 
 - 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow` / `BookLayoutRow` / `PageLayoutRow` / `PageRotationRow` / `BookMetadataRow` /
   `LibraryRow` / `CollectionRow` / `CollectionItemRow`)と `Records` の口(`rows` / `all` / `allIfReadable` / `row` / `insert` / `update` /
-  `delete` / `release` / `eraseBooks` / `rekeyBooks` / `flush` / `waitForWrites`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
+  `delete` / `release` / `eraseBooks` / `rekeyBooks` / `waitForWrites`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
 - アプリに 1 つ(`AppStores.records`。画面は `\.records`、テストは `InMemoryLibrary.records`)。
 - **実行者**(段 8、2026-12-16): モデルと `ModelContext` は窓口の実行者(`RecordExecutor`)だけが持ち、専用の直列のキューの上で作って使う。
   窓口は値の写しを直してから、書き込みを実行者へ順に送る(どのウインドウの書き込みも 1 本の列に並び、書いた順にモデルへ書かれる)。
@@ -69,12 +69,13 @@
 - 親を持つ表(`ChildRow`: コレクション ← グループ、本 ← コレクション)は、窓口が親ごとにまとめて親の子の並びへつなぎ・外す
   (1 行ずつだと逆向きの配列を毎回書き直す)。親の子は `rows(_:parent:)` で引く。親を消すと子と孫は削除の連鎖で消え、写しからも外す。
   `release(_:)` は表の写しを手放す(コレクション機能を OFF にしたとき)。
-- 書くのは変わった欄だけ(同じ行を 2 つのウインドウが別々の欄で直しても、互いの欄を書き戻さない)。`deferred` でない書き込みは
-  その場で保存を実行者へ送る。`deferred` の書き込みはすぐには保存せず、**呼ぶ側が後で `flush` する**(操作の終わり、またはビューアの
-  読書位置の 0.4 秒の予約 ―― 以前のビューアのデバウンスと同じ)。`flush` は保存を送るだけで待たない。`flush` されずに残った分
-  (本を開いたときの読書位置の指紋の記録など)は、保存していない最初の書き込みから 15 秒後に実行者が保存する(段 8。段 7 までの
-  メインのコンテキストの自動保存の時期 ―― 2026-12-16 に macOS 27 で実測 14.5 秒。メインの外のコンテキストは自動保存を有効にしても
-  保存しなかったので、窓口が受け持つ。依頼者の判断「なるべく v1.90 と同じ」。計画 docs/plans/db-stage8-executor-plan-2026-12-16.md の表 7)。
+- 書くのは変わった欄だけ(同じ行を 2 つのウインドウが別々の欄で直しても、互いの欄を書き戻さない)。**書き込みと保存は窓口の中で組**:
+  書く口は、書いたメインの処理の 1 回が終わったところで保存を 1 回、実行者へ送る(メインのキューへの予約。同じ処理の中で 1 万行書いても
+  保存は 1 回)。機能は保存を呼ばない ―― 以前は `deferred` の書き込みと呼ぶ側の `flush()`・各ストアの `save()`・`ItemRecords.save()`・
+  ビューアの読書位置の 0.4 秒の予約・実行者の 15 秒後の保存に分かれ、書いたら保存されるかを呼び出し元までたどらないと言えなかった
+  (2026-12-16、依頼者の判断。計画 docs/plans/db-stage8-executor-plan-2026-12-16.md の表 7)。保存を送るだけで待たない。`await` を
+  またぐ処理は、`await` の前と後で保存が分かれる。ページ送りは 1 回ごとに保存する(デバウンスはメインで保存していた頃に画像の更新を
+  遅らせないためのもので、保存はもうメインの外 ―― 1,000 回のページ送りでメインが書き込みの口に使う時間 0.0037 秒 → 0.0032 秒)。
 - 保存を待つのは、保存できたかを使う所(下書きの移行は失敗ならファイルを消さない・表紙の分離の移行の済み印)と、終了
   (`applicationWillTerminate` が `waitForWrites` で残った仕事と保存を待つ)とテストだけ(`waitForWrites()`。保存できたか、保存するものが
   無ければ true)。
@@ -88,7 +89,7 @@
   ページ単位のレイアウト・画像の向き、何行も ―― ブックマーク)。`rows(bookID:)` はその本の行を全部、読み込み・作った順に返す。
 - 付け替えの行き先の行が譲ってよい行(`RecordRow.yieldsToRelocatedRow`。今はメタデータのファイル名の読みだけの行)で、元の行が
   譲らない行なら、行き先の行を消してから付け替える(段 4。以前のメタデータのストアが自分でしていた置き換えと同じ決まり)。`rekeyBooks` は実際に動かした組を返す。
-- レイアウト: `LayoutStore` は写しを持たず窓口を通し、操作の中の書き込みを `deferred` で積んで最後に `flush` で 1 回保存する
+- レイアウト: `LayoutStore` は写しを持たず窓口を通す。操作の中の書き込みは窓口がその回の終わりに 1 回保存する
   (以前と同じく操作 1 回に 1 回)。保存の失敗は窓口が記録する(以前の `lastSaveErrorMessage` は読む所が無かったので外した)。
   ビューアは本の設定を持たず、読むたびに `LayoutStore` から引く(以前は生きたモデルを持っていたので書いた直後の値が見えていた。
   値を持つと知らせで読み直すまで古い値が残る)。
@@ -101,8 +102,8 @@
   保存データの JSON の書き出しの識別子は、ほかの項目と同じく同定の記録から読む(段 6。段 4〜5 は旧列の識別子を値の型の読みだけの欄で
   持っていた)。
 - 同定の記録(段 6、2026-12-15): `ItemRecords` は窓口の表 `ItemRecordRow` の上で動き、`ModelContext` を持たない。鍵と iノードは窓口の
-  欄の索引(`Records.rows(_:where:equals:)`。最初に引いたときに作り、足す・直す・消すで保つ)で引く。書く口は遅らせた書き込みなので、
-  記録だけが変わった回もストアの `flush()` で保存される(段 5 までは記録が窓口の外で、ストアがコンテキストを直に保存していた)。
+  欄の索引(`Records.rows(_:where:equals:)`。最初に引いたときに作り、足す・直す・消すで保つ)で引く。記録だけが変わった回も、
+  ほかの書き込みと同じく窓口がその回の終わりに保存する(段 5 までは記録が窓口の外で、ストアがコンテキストを直に保存していた)。
   記録の表を読めなかった回は記録を足さない(ほかの表と同じ I17)。4 つの表の旧列からの移行は、窓口の `legacyAnchors(of:)` が旧列の値だけを
   返す(移行のほかに旧列を読む所は無い)。4 つのストア・`BookRecordRelocator`・`ViewerViewModel` は記録のためだけに持っていた
   `modelContext` を外した。
@@ -148,10 +149,9 @@
    `ViewerViewModel` が行を握ったまま書くので、消す側が `bookReadingStatesDidDelete` を投げて書かせなかった)。
    `LibraryDataPruner` は今開いている本(`ViewerViewModel.openBookIDs`)を消さないまま(消すとそのウインドウはもう書けない)。
    窓口へまだ移していない表は、これまでどおり消した行を握らないこと。
-10. 保存はまとめて行う。ページ送りのたびの `save()` は 400ms デバウンス(`persistState`)、
-    本を閉じるときに `flushPendingSave()`。一括登録(`upsertAll`、
-    `setPageLayoutStates`、`clearPageLayoutStates`)は保存と通知を1回にする(JSON 読み込みが
-    1行ごとに SQLite へ書いて非常に遅かった)。
+10. 保存はまとめて行う。窓口が書いた回の終わりに 1 回(段 8。以前はページ送りのたびの保存を 400ms デバウンスし、本を閉じるときに
+    確定させていた)。一括登録(`upsertAll`、`setPageLayoutStates`、`clearPageLayoutStates`)は 1 回の処理の中で書き、通知を1回にする
+    (JSON 読み込みが1行ごとに SQLite へ書いて非常に遅かった)。
 11. **モデルを変えたら、スキーマの世代を1つ足す**(`StoreSchemaGuard.generations`)。足し忘れは
     `StoreSchemaGuardTests` が落とす。理由は次の節。いまの世代は 9(7: 2026-12-05、`BookCollection.autoFolderSyncs` と
     `autoFolderVolume`。8: 2026-12-13、項目ごとの記録 `ItemRecord`。9: 2026-12-13、記録の `mountVolume` と
@@ -388,7 +388,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 ものだけ受ける。本を開くときの Bookmark の全件フェッチ・ファイルの識別子(`FileNodeIdentifier`)は 1 回ずつにして、5 つのストアの
 `reconcileBookIDIfMoved(book:knownIdentifier:)` へ同じ値を渡す(以前は全件フェッチが 2〜3 回、識別子が最大 7 回)。差し替えと判断して
 ブックマークを消したときも `.bookmarksDidChange` を出す(以前は出さず、編集ウインドウの一覧が消えた行を持ち続けた)。
-`BookMetadataStore.allRecords()` は `revision` が同じ間は控えを返す。1 冊ずつの書き込み(`saveAndNotify`)・まとめての書き込みは、
+`BookMetadataStore.allRecords()` は `revision` が同じ間は控えを返す。1 冊ずつの書き込み(`notifyChanged`)・まとめての書き込みは、
 控えが今の `revision` のものなら**書いた本の項目だけを差し替えて**次の `revision` の控えにする(`advanceRevision(changing:)`、
 2026-10-05 の効率の監査 B12)。行の `bookID` を書き換える書き込みは、元の ID も差し替えの相手に渡すこと(`reconcileBookIDIfMoved` は
 渡し忘れて、控えに元のパスの項目が残った ―― 同日のコードレビュー)。`bookID` をまとめて書き換える口(`applyBookRelocation` など)は
@@ -565,7 +565,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   `persistState` は何も書かない。ファイル由来のブックマーク・メタデータは
   `ephemeralBookmarks` / `ephemeralMetadata`(メモリ上)に置いて合成する。`resolveKeys` は
   `persists: false` で「あるべき番号」を返すだけにし、表示用の独立コピーへ反映する
-  (共有コンテキストのモデルは save せずに書き換えても保存される ―― 段 8 からは窓口の 15 秒後の保存か終了の待ちで)。
+  (共有コンテキストのモデルは save せずに書き換えても保存される ―― 段 8 からは窓口がその回の終わりに保存する)。
 - ファイルブラウザ(改善要望7)は、ファイル操作そのものは許し、よく使う項目・最後に表示したフォルダ・一括リネームの前回の入力を書かない。
   `FileBrowserState.isPrivate` は ContentView が `@StateObject` を作る時点で渡す(タブバーの「＋」のタブは、つなぐのが正当なタブと
   分かった後なので、2026-09-23 までは「シークレットモードで起動」のときに「＋」のタブが記録を書いていた。`ContentView.connectWindowState`)。

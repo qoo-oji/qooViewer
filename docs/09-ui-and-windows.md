@@ -59,7 +59,7 @@ ViewerView(本1冊)
 - `returnToWelcome`(本だけ閉じてホームへ。ウインドウ/タブは残る ―― 閉じるのは
   `closeTab`)は**キー・マウスとも既定の割り当てを持たない**。主な入り口はツールバー左端と
   サイドパネルのモード切替の左にあるボタンで、キー/マウスへ割り当てたい人だけが自分で割り当てる。
-  実体は `ViewerView.returnToWelcome()`(`flushPendingSave` → `AppState.closeBook()`)で、
+  実体は `ViewerView.returnToWelcome()`(`closeReadingSync` → `AppState.closeBook()`)で、
   最終ページの動作(`PageBoundaryBehavior`)・書き出し後の動作(`BookExportCompletionBehavior`)
   とも共通。`ViewerViewModel.onPageBoundaryRequest` からは `performViewerAction` 越しに呼ぶ
 - **ビューアのボタン・右クリックメニューの閉包は `ViewerView` を直接捕まえない**(2026-09-13)。

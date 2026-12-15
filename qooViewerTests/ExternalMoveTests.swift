@@ -208,7 +208,6 @@ struct ExternalMoveTests {
         let records = library.layouts.records
         let fresh = Data("fresh".utf8)
         records.register("/folders/a", anchors: BookRowAnchors(bookmarkData: fresh), owner: .layout)
-        records.save()
         suite.defaults.set(["/folders/a": Data("old".utf8)], forKey: FolderSettingBookmarks.defaultsKey)
 
         let bookmarks = FolderSettingBookmarks(records: records, defaults: suite.defaults) { [] }

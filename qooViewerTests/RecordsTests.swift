@@ -19,7 +19,7 @@ struct RecordsTests {
         return (container, Records(container: container))
     }
 
-    @Test("書いた行は、閉じて開き直しても残る(遅らせた書き込みは flush で保存される)")
+    @Test("書いた行は、閉じて開き直しても残る")
     func writesSurviveReopening() throws {
         let store = try DisposableStore("records-reopen")
         do {
@@ -28,11 +28,10 @@ struct RecordsTests {
                                       displayMode: .single, readingDirection: .leftToRight, scalingMode: .fitWidth)
             row.recordedPageCount = 12
             let id = records.insert(row)
-            records.update(ReadingStateRow.self, id: id, deferred: true) {
+            records.update(ReadingStateRow.self, id: id) {
                 $0.lastPageIndex = 7
                 $0.isAtLastPage = true
             }
-            records.flush()
             // 開き直す前に、実行者へ送った保存が済むのを待つ(段 8)。
             #expect(records.waitForWrites())
         }
@@ -126,8 +125,7 @@ struct RecordsTests {
         defer { library.close() }
         let id = library.records.insert(ReadingStateRow(bookID: "/books/a"))
         library.records.delete([id])
-        library.records.update(ReadingStateRow.self, id: id, deferred: true) { $0.lastPageIndex = 9 }
-        library.records.flush()
+        library.records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = 9 }
         #expect(library.records.row(ReadingStateRow.self, id: id) == nil)
         #expect(library.records.all(ReadingStateRow.self).isEmpty)
         #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).isEmpty })
@@ -263,7 +261,7 @@ struct RecordsTests {
         let viewer = await harness.open(book, skipsPersistence: true)
         viewer.jump(toPageIndex: 2)
         await viewer.settle()
-        viewer.flushPendingSave()
+        viewer.closeReadingSync()
         #expect(harness.library.records.all(ReadingStateRow.self).isEmpty)
         #expect(harness.readingState(for: book) == nil)
     }
@@ -279,8 +277,7 @@ struct RecordsTests {
         do {
             let (_, records) = try reopen(store)
             let id = records.insert(written)
-            records.update(BookmarkRow.self, id: id, deferred: true) { $0.name = "第三話" }
-            records.flush()
+            records.update(BookmarkRow.self, id: id) { $0.name = "第三話" }
             #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
@@ -351,38 +348,37 @@ struct RecordsTests {
         #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/s2").map(\.row.lastPageIndex) == [2])
     }
 
-    @Test("deferred の書き込みはすぐには保存せず、flush が保存する(残った分を拾うのは約 15 秒後 ―― 段 8)")
-    func deferredWritesWaitForFlush() async throws {
-        let library = try InMemoryLibrary(label: "records-deferred-no-timer")
+    @Test("書き込みは、書いた回の終わりに窓口が保存を 1 回送る(呼ぶ側は保存を呼ばない ―― 段 8)")
+    func writesAreSavedAtTheEndOfTheTurn() async throws {
+        let library = try InMemoryLibrary(label: "records-end-of-turn")
         defer { library.close() }
         _ = library.records.all(ReadingStateRow.self)
         let saves = library.countSaves()
-        let id = library.records.insert(ReadingStateRow(bookID: "/books/a"), deferred: true)
-        library.records.update(ReadingStateRow.self, id: id, deferred: true) { $0.lastPageIndex = 3 }
-        // 待ち: ビューアの予約(0.4 秒)より長く、残った分を拾う保存(約 15 秒)より短く待って、保存が先に走らないことを見る。
-        try await Task.sleep(nanoseconds: 800_000_000)
+        let id = library.records.insert(ReadingStateRow(bookID: "/books/a"))
+        library.records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = 3 }
+        library.records.delete([library.records.insert(ReadingStateRow(bookID: "/books/b"))])
+        // この回の中ではまだ送らない。
         #expect(saves.count == 0)
-        library.records.flush()
+        #expect(await eventuallyHere { saves.count == 1 })
         #expect(library.records.waitForWrites())
         #expect(saves.count == 1)
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.lastPageIndex) } == [3])
     }
 
-    @Test("deferred で積んだ何行もの追加は、flush で 1 回に保存される")
-    func deferredBookmarkInsertsSaveOnce() throws {
-        let library = try InMemoryLibrary(label: "records-bookmark-flush")
+    @Test("同じ回の何行もの追加は 1 回に保存され、保存するものが無ければもう保存しない")
+    func insertsInOneTurnSaveOnce() throws {
+        let library = try InMemoryLibrary(label: "records-bookmark-once")
         defer { library.close() }
         // 窓口が表を読み込むときの保存は数えない(数えるのは追加の分だけ)。
         _ = library.records.all(BookmarkRow.self)
         let saves = library.countSaves()
         for index in 0..<20 {
-            library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: index, name: "\(index)"), deferred: true)
+            library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: index, name: "\(index)"))
         }
         #expect(saves.count == 0)
-        // flush は保存を実行者へ送るだけ(段 8)。済むのを待ってから数える。保存するものが無ければ、もう保存しない。
-        library.records.flush()
+        // waitForWrites は予約した保存を送ってから待つ。
         #expect(library.records.waitForWrites())
         #expect(saves.count == 1)
-        library.records.flush()
         #expect(library.records.waitForWrites())
         #expect(saves.count == 1)
         #expect(try library.storeContext { try $0.fetch(FetchDescriptor<Bookmark>()).count } == 20)
@@ -473,7 +469,7 @@ struct RecordsTests {
 
     // MARK: - レイアウトの 3 つの表(段 3b)
 
-    @Test("レイアウトの 3 つの表の行は、閉じて開き直しても残る(遅らせた何行もの書き込みは flush で保存される)")
+    @Test("レイアウトの 3 つの表の行は、閉じて開き直しても残る")
     func layoutRowsSurviveReopening() throws {
         let store = try DisposableStore("records-layout-reopen")
         do {
@@ -488,10 +484,9 @@ struct RecordsTests {
             settings.shelfCoverImageFileName = "cover.jpg"
             settings.coverCropAnchor = .center
             settings.contrastCorrectionEnabled = true
-            records.insert(settings, deferred: true)
-            records.insert(PageLayoutRow(bookID: "/books/a", pageKey: "001.jpg", state: .spreadLeft), deferred: true)
-            records.insert(PageRotationRow(bookID: "/books/a", pageKey: "002.jpg", rotation: 90), deferred: true)
-            records.flush()
+            records.insert(settings)
+            records.insert(PageLayoutRow(bookID: "/books/a", pageKey: "001.jpg", state: .spreadLeft))
+            records.insert(PageRotationRow(bookID: "/books/a", pageKey: "002.jpg", rotation: 90))
             #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
@@ -634,8 +629,7 @@ struct RecordsTests {
         written.updatedAt = Date(timeIntervalSince1970: 1_700_100_000)
         do {
             let (_, records) = try reopen(store)
-            records.insert(written, deferred: true)
-            records.flush()
+            records.insert(written)
             #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)

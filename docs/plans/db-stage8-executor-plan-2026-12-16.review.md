@@ -37,3 +37,12 @@ container.mainContext.insert(Item(n: 1))   // save は呼ばない
 | 注記 3: settings.json の符号化はメイン(corpus.json は FileIO の上) | 仕様(表 2-5「同じ形」) | 採らない | 中身は規則の差分の文字列とスタンプで小さく、符号化を FileIO へ移すには保存する値を Sendable にする型の変更が要る。形(1 つずつ・最新の中身だけ)は同じ。コメントに理由がある |
 | 注記 4: 終了の待ちの窓口は main のウインドウの onAppear で渡すので、そのウインドウが作られない起動では待たない | 既存 | 採らない | 同じ所で `preferences`・`launchCoordinator` も渡しており、終了の処理はもとから main のウインドウが起動時に作られる前提に依っている(QooViewerApp.swift:764-776)。この段で前提を変えない |
 | 注記 5: update・rekey が写しを直す前に実行者へ送っている | 仕様(表 3「写しを直してから送る」) | 採る | 順を入れ替えた(写しを直してから送る) |
+
+## 段 8 後半(書き込みと保存を窓口の中で組に)の照合の振り分け(2026-12-16)
+
+| 指摘 | 採否 | 理由・直したこと |
+|---|---|---|
+| CollectionStore・BookmarkStore・LayoutStore・ItemRecords のコメントが `deferred`・`flush`・「notifyChanged が保存する」のまま(10 か所) | 採る | 保存は窓口が書いた回の終わりに送る、の形へ書き直した。LayoutStore の経緯の一括改名で誤った `notifyChanged(save()+…)` は当時の名前 `saveAndNotify` へ戻した |
+| docs/05:237・docs/09:62 が `flushPendingSave` のまま | 採る | `closeReadingSync` と、読書位置は窓口が保存済みであることへ |
+| scripts/ci/check-api-bans.py の変更が表 5 に無い | 採る | 表 5 に行を足した(`--consumed` はスクリプトを見ないので出ていなかった) |
+| (自分で見つけた)HomeMenuDirectoryStore のコメント「保存するたびに」 | 採る | 「書くたびに」へ |

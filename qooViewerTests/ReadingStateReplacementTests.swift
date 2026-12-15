@@ -143,7 +143,7 @@ struct ReadingStateReplacementTests {
         #expect(viewer.readingDirection == .leftToRight)
         await viewer.settle()
         #expect(viewer.readingDirection == .leftToRight)
-        viewer.flushPendingSave()
+        viewer.closeReadingSync()
         viewer.releaseResources()
 
         let reopened = await harness.open(book)
@@ -164,8 +164,8 @@ struct ReadingStateReplacementTests {
         // A は古い向きのままページを送る(読書位置を書く)。
         windowA.jump(toPageIndex: 2)
         await windowA.settle()
-        windowA.flushPendingSave()
-        windowB.flushPendingSave()
+        windowA.closeReadingSync()
+        windowB.closeReadingSync()
         harness.close()
 
         let reopened = await harness.open(book)

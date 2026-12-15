@@ -207,7 +207,6 @@ struct ItemRecordsTests {
         records.register("/folders/target", anchors: BookRowAnchors(mountVolume: "VOL-T"), owner: .autoRenameTarget)
         let fresh = Data("fresh".utf8)
         records.register("/books/b", anchors: BookRowAnchors(bookmarkData: fresh), owner: .history)
-        records.save()
 
         let defaults = library.backupDefaults
         #expect(records.migrateIfNeeded(defaults: defaults) == 2)
@@ -253,10 +252,8 @@ struct ItemRecordsTests {
         let records = library.layouts.records
         records.register("/books/x", anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(1)), owner: .layout)
         records.register("/books/y", anchors: BookRowAnchors(bookmarkData: Self.bookmarkA), owner: .collection)
-        records.save()
 
         records.rekey(["/books/x": "/books/n", "/books/y": "/books/n"])
-        records.save()
 
         #expect(library.records.all(ItemRecordRow.self).count == 1)
         let anchors = try #require(records.anchorsNow(for: ["/books/n"])["/books/n"])
@@ -278,13 +275,11 @@ struct ItemRecordsTests {
             entries["/books/\(index)"] = BookRowAnchors(fileNodeIdentifier: Self.identifier(Int64(index)))
         }
         #expect(records.register(entries, owner: .collection))
-        records.save()
 
         var moves: [String: String] = [:]
         for index in 0..<count where index.isMultiple(of: 2) { moves["/books/\(index)"] = "/moved/\(index)" }
         records.rekey(moves)
         records.keep(Set((0..<count).filter { $0 < count / 2 }.map { "/books/\($0)" } + moves.values), owner: .collection)
-        records.save()
 
         #expect(library.records.all(ItemRecordRow.self).count == count / 2 + count / 4)
         #expect(records.keysNow(sharing: Self.identifier(4)) == ["/moved/4"])

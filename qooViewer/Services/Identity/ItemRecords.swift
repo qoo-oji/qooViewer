@@ -17,8 +17,8 @@ import Foundation
 /// 変えない(計画の「入れないもの」の L7)。
 ///
 /// ■ 書く量
-/// 書く口は窓口へ遅らせて書くだけで保存しない(`deferred`。呼び出し元のストアの保存に乗る。1 件ごとの保存は 1 万件で 10 分を超えた ――
-/// 2026-12-06)。ストアを通らずに書く所は `save()` を呼ぶ。記録の表を読めなかった回は記録を足さない(窓口の I17)。
+/// 書く口は窓口へ書くだけ。保存は窓口が書いた回の終わりに 1 回送る(同じ回の呼び出し元のストアの書き込みと一緒。1 件ごとの保存は
+/// 1 万件で 10 分を超えた ―― 2026-12-06)。記録の表を読めなかった回は記録を足さない(窓口の I17)。
 @MainActor
 struct ItemRecords {
     /// 記録を使う機能の札。窓口は札の意味を知らない(`keep` で「この札の鍵はこれで全部」を受け取るだけ)。
@@ -54,7 +54,7 @@ struct ItemRecords {
     /// - 識別子は、記録が識別子を持たないか、ボリューム UUID を持たないときだけ書く(`FileNodeIdentifier.needsBackfill` ―― 以前の
     ///   2026-12-13 まで各ストアにあった `backfillFileNodeIdentifier` と同じ決まり。同じパスで入れ替わったファイルの識別子で、元のファイルの識別子を
     ///   上書きしない)。`replacesIdentifier` は、行を作り直す所(付け替え先の手がかりが分かっている所)が置き換えるときに使う。
-    /// - Returns: 記録の手がかりか札を変えたか(呼び出し元が保存するかを決める)。
+    /// - Returns: 記録の手がかりか札を変えたか(保存は窓口が書いた回の終わりに送る)。
     @discardableResult
     func register(_ key: String, anchors: BookRowAnchors?, owner: Owner, replacesIdentifier: Bool = false) -> Bool {
         register([key: anchors], owner: owner, replacesIdentifier: replacesIdentifier)
@@ -98,12 +98,12 @@ struct ItemRecords {
         for placeKey in dirty {
             guard let entry = current[placeKey] else { continue }
             if let id = entry.id {
-                records.update(ItemRecordRow.self, id: id, deferred: true) { $0 = entry.row }
+                records.update(ItemRecordRow.self, id: id) { $0 = entry.row }
             } else {
                 added.append(entry.row)
             }
         }
-        records.insert(added, deferred: true)
+        records.insert(added)
         return changed
     }
 
@@ -111,7 +111,7 @@ struct ItemRecords {
     func backfill(_ key: String, identifier: FileNodeIdentifier) {
         guard let found = record(forKey: key), FileNodeIdentifier.needsBackfill(found.row.fileNodeIdentifier),
               found.row.fileNodeIdentifier != identifier || identifier.volumeUUID != nil else { return }
-        records.update(ItemRecordRow.self, id: found.id, deferred: true) {
+        records.update(ItemRecordRow.self, id: found.id) {
             $0.fileNodeIdentifier = identifier
             $0.updatedAt = Date()
         }
@@ -182,9 +182,9 @@ struct ItemRecords {
             working[id] = row
         }
         for (id, row) in working where row != original[id] {
-            records.update(ItemRecordRow.self, id: id, deferred: true) { $0 = row }
+            records.update(ItemRecordRow.self, id: id) { $0 = row }
         }
-        records.delete(removed, deferred: true)
+        records.delete(removed)
     }
 
     /// 「この札の鍵はこれで全部」。ここに無い鍵の記録から札を外し、どの札にも残っていない記録を消す
@@ -199,15 +199,10 @@ struct ItemRecords {
             if owners == "," {
                 removing.append(id)
             } else {
-                records.update(ItemRecordRow.self, id: id, deferred: true) { $0.owners = owners }
+                records.update(ItemRecordRow.self, id: id) { $0.owners = owners }
             }
         }
-        records.delete(removing, deferred: true)
-    }
-
-    /// ストアを通らずに書いた所が呼ぶ。
-    func save() {
-        records.flush()
+        records.delete(removing)
     }
 
     // MARK: - 読む
@@ -312,13 +307,12 @@ struct ItemRecords {
             guard changed else { continue }
             touched += 1
             if let id = existing[key]?.id {
-                records.update(ItemRecordRow.self, id: id, deferred: true) { $0 = row }
+                records.update(ItemRecordRow.self, id: id) { $0 = row }
             } else {
                 added.append(row)
             }
         }
-        records.insert(added, deferred: true)
-        if touched > 0 { save() }
+        records.insert(added)
         defaults.set(true, forKey: Self.migratedDefaultsKey)
         return touched
     }

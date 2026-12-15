@@ -332,10 +332,9 @@ final class BookmarkStore: ObservableObject {
         var changed = false
         for entry in rows {
             guard let key = entry.row.pageKey.flatMap({ repairs[$0] }) else { continue }
-            records.update(BookmarkRow.self, id: entry.id, deferred: true) { $0.pageKey = key }
+            records.update(BookmarkRow.self, id: entry.id) { $0.pageKey = key }
             changed = true
         }
-        records.flush()
         // 行の増減も bookID の変化も無く、番号は本を開くときの resolveKeys が振り直す。以前は通知を出さなかったが(行は `@Model` で、
         // 開いている一覧は観察で変化を受けていた)、行が値になったので、一覧が古い値を持ち続けないよう知らせる(2026-12-14、段 2)。
         guard changed else { return }
@@ -380,7 +379,7 @@ final class BookmarkStore: ObservableObject {
     /// - Parameter persists: falseならDBの行を書き換えない(シークレットウインドウ・その場限りの
     ///   本)。その場合も戻り値の対応表は正しく、呼び出し元が表示・ジャンプへ反映する
     ///   (ViewerViewModel.reloadBookmarksの値の差し替え参照)。trueなら、変わった行を窓口へ
-    ///   `deferred` で書く(呼び出し元が続けて `records.flush()` し、知らせる)。窓口に無い行(シークレットウインドウで
+    ///   書く(呼び出し元が続けて知らせる)。窓口に無い行(シークレットウインドウで
     ///   取り込んだ分)は書かない。
     /// - Returns: (ブックマークのID → 今の並びでの番号, DBに変更を加えたか)
     static func resolveKeys(
@@ -424,7 +423,7 @@ final class BookmarkStore: ObservableObject {
             )
             for row in rows {
                 guard let recordID = idsByBookmark[row.id] else { continue }
-                records.update(BookmarkRow.self, id: recordID, deferred: true) { current in
+                records.update(BookmarkRow.self, id: recordID) { current in
                     current.pageKey = row.pageKey
                     current.pageIndex = row.pageIndex
                 }
@@ -451,7 +450,6 @@ final class BookmarkStore: ObservableObject {
             for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: currentOrderedKeys, persists: true, records: records
         )
         guard didChange else { return false }
-        records.flush()
         // 件数も updatedAt も変えない機械的な位置補正(「更新順」の並びを乱さない)。並びの基準になる番号が変わったので組み直す。
         rebuildGroups()
         postChange(bookID: bookID)
@@ -563,9 +561,9 @@ final class BookmarkStore: ObservableObject {
         var insertedCount = 0
         for entry in entries {
             guard !existingPageIndices.contains(entry.pageIndex) else { continue }
-            // 保存は最後の flush で 1 回(本 1 冊につき 1 回 ―― 上のコメント)。
+            // 保存は窓口がこの回の終わりに 1 回(本 1 冊につき 1 回 ―― 上のコメント)。
             records.insert(
-                BookmarkRow(bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name), deferred: true
+                BookmarkRow(bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name)
             )
             existingPageIndices.insert(entry.pageIndex)
             insertedCount += 1
@@ -575,7 +573,6 @@ final class BookmarkStore: ObservableObject {
         itemRecords.register(
             bookID, anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), owner: .bookmark
         )
-        records.flush()
         rebuildGroups()
         postChange(bookID: bookID)
         return insertedCount
@@ -636,14 +633,13 @@ final class BookmarkStore: ObservableObject {
         for (bookmark, newName) in renames {
             let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, let entry = current[bookmark.id] else { continue }
-            records.update(BookmarkRow.self, id: entry.id, deferred: true) { row in
+            records.update(BookmarkRow.self, id: entry.id) { row in
                 row.name = trimmed
                 row.updatedAt = now
             }
             changedCount += 1
         }
         guard changedCount > 0 else { return 0 }
-        records.flush()
         rebuildGroups()
         postChange(bookID: bookID)
         return changedCount
@@ -706,11 +702,10 @@ final class BookmarkStore: ObservableObject {
                     || (snapshot.pageKey == nil && bookmark.pageIndex == snapshot.pageIndex)
             } || (restoredByBookID[snapshot.bookID] ?? []).contains { $0.pageIndex == snapshot.pageIndex }
             guard !taken else { continue }
-            records.insert(snapshot, deferred: true)
+            records.insert(snapshot)
             restoredByBookID[snapshot.bookID, default: []].append(snapshot)
         }
         guard !restoredByBookID.isEmpty else { return [] }
-        records.flush()
         rebuildGroups()
         for bookID in restoredByBookID.keys {
             postChange(bookID: bookID)

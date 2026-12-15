@@ -60,7 +60,6 @@ final class AutoRenameStore: ObservableObject {
             entries[target.path] = BookRowAnchors(mountVolume: target.volumeUUID)
         }
         records.register(entries, owner: .autoRenameTarget)
-        records.save()
         for ruleIndex in rules.indices {
             for targetIndex in rules[ruleIndex].targets.indices { rules[ruleIndex].targets[targetIndex].volumeUUID = nil }
         }
@@ -103,7 +102,6 @@ final class AutoRenameStore: ObservableObject {
         var entries: [String: BookRowAnchors?] = [:]
         for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
         records.register(entries, owner: .autoRenameTarget)
-        records.save()
         for ruleIndex in rules.indices {
             for targetIndex in rules[ruleIndex].targets.indices { rules[ruleIndex].targets[targetIndex].bookmark = nil }
         }
@@ -176,7 +174,6 @@ final class AutoRenameStore: ObservableObject {
         // フォルダの設定の控えが先に付け替えていれば、古い鍵にはもう記録が無く何もしない。
         if !moves.isEmpty {
             records.rekey(moves, mounts: mounts)
-            records.save()
         }
         if changed { save() }
         return changed
@@ -281,7 +278,6 @@ final class AutoRenameStore: ObservableObject {
         else { return false }
         rules[index].targets.append(target)
         records.register(target.path, anchors: anchors, owner: .autoRenameTarget)
-        records.save()
         save()
         return true
     }
@@ -366,7 +362,6 @@ final class AutoRenameStore: ObservableObject {
     func relocate(targetIDs: Set<UUID>, to path: String, anchors: BookRowAnchors?) {
         let normalized = PlaceKey.spelling(of: path)
         records.register(normalized, anchors: anchors, owner: .autoRenameTarget, replacesIdentifier: true)
-        records.save()
         var changed = false
         for ruleIndex in rules.indices {
             var targets = rules[ruleIndex].targets

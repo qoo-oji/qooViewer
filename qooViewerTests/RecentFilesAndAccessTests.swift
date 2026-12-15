@@ -159,7 +159,6 @@ struct RecentFilesAndAccessTests {
         await store.recordInBackground(url: book).value
         // 記録だけが失われた状態(履歴の行は残る)。
         records.keep([], owner: .history)
-        records.save()
         #expect(records.anchorsNow(for: [book.path])[book.path] == nil)
 
         let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()

@@ -234,5 +234,5 @@ body の出力を破棄しません(300 セルで 170 個が生存)。`onDisappe
 | `ViewerView.onDisappear`、ウインドウの `willClose` | `ViewerViewModel.releaseResources()` → `PageLoader.releaseAllResources()`、表示中画像の破棄 |
 | 編集ウインドウの右ペインの切替 | `BookLayoutEditorViewModel.releaseResources()` |
 | 本を閉じる/切り替える | `BookContentsBrowserState.releaseResources()`(入れ子書庫の一時ファイル) |
-| 本を閉じる | `ViewerViewModel.flushPendingSave()`(読書位置の保留分を確定) |
+| 本を閉じる | `ViewerViewModel.closeReadingSync()`(StackNest への書き戻しを閉じる。読書位置は窓口がページを送った回の終わりに保存済み ―― 2026-12-16 まで `flushPendingSave()` が保留分を確定していた) |
 | Lazy コンテナの予算超過 | `LazyCellImageBudget.epoch` を進めてコンテナを作り直す |

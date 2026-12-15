@@ -31,7 +31,6 @@ struct ItemRecordsStageSixTimingTests {
         let clock = ContinuousClock()
         let register = clock.measure {
             records.register(entries, owner: .collection)
-            records.save()
         }
         var read = 0
         let anchors = clock.measure { read = records.anchorsNow(for: keys).count }
@@ -45,12 +44,10 @@ struct ItemRecordsStageSixTimingTests {
         for index in stride(from: 0, to: count, by: 2) { moves[keys[index]] = "/s6-moved/\(index).cbz" }
         let rekey = clock.measure {
             records.rekey(moves, mounts: MountTable(entries: []))
-            records.save()
         }
         let kept = Set(keys.enumerated().filter { !$0.offset.isMultiple(of: 2) && $0.offset < count / 2 }.map(\.element))
         let keep = clock.measure {
             records.keep(kept.union(moves.values), owner: .collection)
-            records.save()
         }
         #expect(records.keysNow(sharing: Self.identifier(0)) == ["/s6-moved/0.cbz"])
         Self.report("register=\(register) anchors=\(anchors) match=\(match) rekey=\(rekey) keep=\(keep)")

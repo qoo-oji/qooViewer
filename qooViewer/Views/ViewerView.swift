@@ -803,7 +803,7 @@ struct ViewerView: View {
         // viewModelはこのViewerView専用なのでトークンによる持ち主判定は不要)。
         viewModel.onPageBoundaryRequest = nil
         viewModel.stopSlideshow()
-        viewModel.flushPendingSave()
+        viewModel.closeReadingSync()
         cancelOpenBookExportIfNeeded()
         // このViewerViewはもう画面に無いので、本1冊ぶんのメモリキャッシュと走っている
         // 読み込みを明示的に手放す(ViewerViewModel.releaseResourcesのコメント参照)。
@@ -1177,10 +1177,10 @@ struct ViewerView: View {
     /// ボタン、キー/マウスの割り当て)・最終ページの動作(PageBoundaryBehavior)・
     /// 書き出し後の動作(BookExportCompletionBehavior)の共通の着地点。
     ///
-    /// 読書位置の保留分は、ViewerViewが消えるときのonDisappearでも確定するが、こちらが
-    /// 先に走る保証は無いのでここでも確定させておく(flushPendingSaveは二度呼んでも害が無い)。
+    /// StackNest への書き戻しは、ViewerViewが消えるときのonDisappearでも閉じるが、こちらが
+    /// 先に走る保証は無いのでここでも閉じておく(closeReadingSyncは二度呼んでも害が無い)。
     private func returnToWelcome() {
-        viewModel.flushPendingSave()
+        viewModel.closeReadingSync()
         appState.closeBook()
     }
 

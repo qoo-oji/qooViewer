@@ -223,7 +223,6 @@ final class RecentFilesStore: ObservableObject {
         if let prepared {
             // いま開いた本のブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
             records.register(url.path, anchors: prepared.anchors, owner: .history)
-            records.save()
             stored.insert(StoredEntry(path: url.path, isDirectory: prepared.isDirectory), at: 0)
         }
         if stored.count > maxCount {
@@ -607,7 +606,7 @@ final class RecentFilesStore: ObservableObject {
             guard let anchors = known[old] else { continue }
             entries[new] = BookRowAnchors(fileNodeIdentifier: anchors.fileNodeIdentifier, bookmarkData: anchors.bookmarkData)
         }
-        if records.register(entries, owner: owner) { records.save() }
+        records.register(entries, owner: owner)
     }
 
     // MARK: - 記録への移行(2026-12-13)
@@ -638,7 +637,7 @@ final class RecentFilesStore: ObservableObject {
             let lacks = known[entry.path]?.bookmarkData == nil
             registering[entry.path] = lacks ? entry.bookmark.map { BookRowAnchors(bookmarkData: $0) } : .some(nil)
         }
-        if records.register(registering, owner: .history) { records.save() }
+        records.register(registering, owner: .history)
     }
 
     /// キャッシュから@Publishedの一覧を作る。ファイルアクセスは行わない。

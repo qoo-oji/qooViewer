@@ -25,7 +25,7 @@ final class BookMetadataStore: ObservableObject {
     /// 色分け、およびEPUB/PDF出力ウインドウの対象判定・インジケータ表示に使う。
     ///
     /// LayoutStore.layoutBookIDsと同じく、このストアがメタデータの表の唯一の書き込み口である
-    /// ことを前提に、各更新メソッドの最後で(saveAndNotify経由で)更新する。
+    /// ことを前提に、各更新メソッドの最後で(notifyChanged経由で)更新する。
     @Published private(set) var registeredBookIDs: Set<String> = []
 
     /// 「メタデータのどれかが変わった」ことだけを表す通し番号。**値そのものに意味は無い**
@@ -105,10 +105,10 @@ final class BookMetadataStore: ObservableObject {
                 fieldsVersion: Int = BookMetadataRow.currentFieldsVersion) -> BookMetadataRow? {
         switch applyUpsert(bookID: bookID, values: values, anchors: anchors, fieldsVersion: fieldsVersion) {
         case .updated(let metadata):
-            saveAndNotify(bookID: bookID)
+            notifyChanged(bookID: bookID)
             return metadata
         case .removed:
-            saveAndNotify(bookID: bookID)
+            notifyChanged(bookID: bookID)
             return nil
         case .noChange:
             return nil
@@ -180,7 +180,7 @@ final class BookMetadataStore: ObservableObject {
                                       fieldsVersion: entry.fieldsVersion, state: entry.state,
                                       onlyIfUnlocked: entry.onlyIfUnlocked)
             } else if let existing = self.entry(forBookID: entry.bookID) {
-                rows.delete([existing.id], deferred: true)
+                rows.delete([existing.id])
                 deletedThisSession.insert(entry.bookID)
                 outcome = .removed
             } else {
@@ -198,7 +198,6 @@ final class BookMetadataStore: ObservableObject {
         }
         guard !changedBookIDs.isEmpty else { return 0 }
 
-        save()
         // `registeredBookIDs` は写しの上で直してから 1 度だけ差し替える(`@Published` の集合へ 1 件ずつ入れると、そのたびに
         // 知らせが飛ぶ。2,207 件の初回登録でここだけ 76 ms だった ―― 2026-09-22 の 2 回目の監査の実測)。
         var registered = registeredBookIDs
@@ -294,7 +293,7 @@ final class BookMetadataStore: ObservableObject {
 
         guard !values.isEmpty else {
             guard let existing else { return .noChange }
-            rows.delete([existing.id], deferred: true)
+            rows.delete([existing.id])
             return .removed
         }
 
@@ -303,7 +302,7 @@ final class BookMetadataStore: ObservableObject {
             let unchanged = existing.row.values == values && existing.row.fieldsVersion == fieldsVersion
                 && (state == nil || existing.row.rowState == state)
             if !unchanged {
-                rows.update(BookMetadataRow.self, id: existing.id, deferred: true) { row in
+                rows.update(BookMetadataRow.self, id: existing.id) { row in
                     row.values = values
                     row.fieldsVersion = fieldsVersion
                     if let state { row.apply(state) }
@@ -320,7 +319,7 @@ final class BookMetadataStore: ObservableObject {
         created.values = values
         created.fieldsVersion = fieldsVersion
         created.apply(state ?? (onlyIfUnlocked ? BookMetadataRowState(isLocked: false) : .locked))
-        rows.insert(created, deferred: true)
+        rows.insert(created)
         // ファイル名の読みだけの書き手(スマートライブラリ・規則の読み直し)以外が作ったら、消した印を外す。
         if !onlyIfUnlocked { deletedThisSession.remove(bookID) }
         return .updated(created)
@@ -344,11 +343,11 @@ final class BookMetadataStore: ObservableObject {
         let outcome = applyUpsert(bookID: bookID, values: values, anchors: anchors,
                                   fieldsVersion: BookMetadataRow.currentFieldsVersion, state: state)
         guard let imported = entry(forBookID: bookID) else {
-            if case .removed = outcome { saveAndNotify(bookID: bookID) }
+            if case .removed = outcome { notifyChanged(bookID: bookID) }
             return false
         }
-        rows.update(BookMetadataRow.self, id: imported.id, deferred: true) { $0.didImportSourceMetadata = true }
-        saveAndNotify(bookID: bookID)
+        rows.update(BookMetadataRow.self, id: imported.id) { $0.didImportSourceMetadata = true }
+        notifyChanged(bookID: bookID)
         return true
     }
 
@@ -358,9 +357,8 @@ final class BookMetadataStore: ObservableObject {
         let targets = bookIDs.compactMap { entry(forBookID: $0) }.filter { !$0.row.didImportSourceMetadata }
         guard !targets.isEmpty else { return }
         for target in targets {
-            rows.update(BookMetadataRow.self, id: target.id, deferred: true) { $0.didImportSourceMetadata = true }
+            rows.update(BookMetadataRow.self, id: target.id) { $0.didImportSourceMetadata = true }
         }
-        save()
     }
 
     /// ほかに覚えている理由の無い、ファイル名の読みだけの行を消す(`BookMetadataRow.isParsedOnly`。2026-09-22 の 2 回目の監査の 3)。
@@ -388,8 +386,7 @@ final class BookMetadataStore: ObservableObject {
             return folderBooks.map { !$0.contains(row.bookID) } ?? false
         }
         guard !targets.isEmpty else { return 0 }
-        rows.delete(targets.map(\.id), deferred: true)
-        save()
+        rows.delete(targets.map(\.id))
         registeredBookIDs.subtract(targets.map(\.row.bookID))
         revision &+= 1
         NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
@@ -422,7 +419,7 @@ final class BookMetadataStore: ObservableObject {
             if values.authors.count <= 1, read.authors.count > 1, read.authors.first == values.authors.first ?? read.authors.first {
                 values.authors = read.authors
             }
-            rows.update(BookMetadataRow.self, id: found.id, deferred: true) {
+            rows.update(BookMetadataRow.self, id: found.id) {
                 $0.values = values
                 $0.fieldsVersion = BookMetadataRow.currentFieldsVersion
                 $0.updatedAt = Date()
@@ -430,7 +427,6 @@ final class BookMetadataStore: ObservableObject {
             count += 1
         }
         guard count > 0 else { return 0 }
-        save()
         revision &+= 1
         NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
         return count
@@ -439,9 +435,9 @@ final class BookMetadataStore: ObservableObject {
     /// 登録を解除する(未登録なら何もしない)。
     func delete(forBookID bookID: String) {
         guard let existing = entry(forBookID: bookID) else { return }
-        rows.delete([existing.id], deferred: true)
+        rows.delete([existing.id])
         deletedThisSession.insert(bookID)
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     // MARK: - bookIDの追従・URL解決
@@ -474,14 +470,14 @@ final class BookMetadataStore: ObservableObject {
         guard rows.rekeyBooks([oldBookID: book.id], in: [BookMetadataRow.self])[oldBookID] == book.id,
               let moved = entry(forBookID: book.id)
         else { return nil }
-        rows.update(BookMetadataRow.self, id: moved.id, deferred: true) { $0.updatedAt = Date() }
+        rows.update(BookMetadataRow.self, id: moved.id) { $0.updatedAt = Date() }
         if !matched.isLocked {
             NotificationCenter.default.post(name: .bookMetadataUnlockedRowsRelocated, object: self)
         }
         registeredBookIDs.remove(oldBookID)
         // `allRecords()` の控えは古いパスの項目も外す(書いた本だけを差し替える控えなので、ここで言わないと古いパスの項目が残り、
         // メタデータ生成が実在しないパスに行を作り直していた ―― 2026-10-05 のコードレビュー)。
-        saveAndNotify(bookID: book.id, alsoChanging: [oldBookID])
+        notifyChanged(bookID: book.id, alsoChanging: [oldBookID])
         return oldBookID
     }
 
@@ -511,10 +507,9 @@ final class BookMetadataStore: ObservableObject {
     /// - Parameter anchors: 本を開いたときにメインの外で求めた手がかり(`MangaBook.recordAnchors`。2026-10-11 の規約監査 ――
     ///   以前は本の URL を受け取り、ここでメインでブックマークを作っていた)。
     func backfillIdentifiers(forBookID bookID: String, anchors: BookRowAnchors) {
-        guard metadata(forBookID: bookID) != nil,
-              records.register(bookID, anchors: anchors, owner: .metadata) else { return }
-        // 行は変えない(書くのは同定の記録だけ。記録も窓口の遅らせた書き込みなので、窓口の保存で書く)。
-        save()
+        guard metadata(forBookID: bookID) != nil else { return }
+        // 行は変えない(書くのは同定の記録だけ)。
+        records.register(bookID, anchors: anchors, owner: .metadata)
     }
 
     // MARK: - 内部処理
@@ -535,14 +530,12 @@ final class BookMetadataStore: ObservableObject {
         let known = knownBookIDs
         var entries: [String: BookRowAnchors?] = [:]
         for (bookID, locator) in locators where known.contains(bookID) { entries[bookID] = locator }
-        guard records.register(entries, owner: .metadata) else { return }
-        // 書くのは同定の記録だけ(窓口の遅らせた書き込みなので、窓口の保存で書く)。
-        save()
+        // 書くのは同定の記録だけ。
+        records.register(entries, owner: .metadata)
     }
 
     /// - Parameter alsoChanging: `bookID` のほかに行が消えた・移った本(`allRecords()` の控えの差し替えの相手。通知は `bookID` だけ)。
-    private func saveAndNotify(bookID: String, alsoChanging otherBookIDs: [String] = []) {
-        save()
+    private func notifyChanged(bookID: String, alsoChanging otherBookIDs: [String] = []) {
         if metadata(forBookID: bookID) != nil {
             registeredBookIDs.insert(bookID)
         } else {
@@ -569,11 +562,5 @@ final class BookMetadataStore: ObservableObject {
         cachedRecords = nil
         for bookID in bookIDs { records[bookID] = metadata(forBookID: bookID)?.record }
         cachedRecords = (revision, records)
-    }
-
-    /// 遅らせて書いた行と同定の記録(どちらも窓口)を保存に出す。保存はメインの外で順に走り、失敗は窓口がログに残す
-    /// (段 8。以前は結果を `lastSaveErrorMessage` に残し下書きの移行が見ていた ―― 移行は今は `Records.waitForWrites()` の答えを見る)。
-    private func save() {
-        rows.flush()
     }
 }

@@ -32,7 +32,7 @@ struct MetadataGeneratorTests {
             #expect(memo == rebuilt, "\(label)")
         }
         expectFresh("初め")
-        // 1 冊の書き込み(saveAndNotify)。
+        // 1 冊の書き込み(notifyChanged)。
         _ = store.upsert(bookID: first, values: values("月の庭 1 改"))
         expectFresh("1 冊を直した")
         // まとめての書き込み(upsertAll): 足す・直す・外す。

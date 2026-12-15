@@ -33,7 +33,7 @@ final class HomeMenuDirectoryStore: ObservableObject {
             directory = Self.makeDirectory(from: collectionStore)
             lastFingerprint = Fingerprint(collectionStore)
         }
-        // `revision` はライブラリ・コレクション・本のどれかを保存するたびに進む(CollectionStore.saveAndNotify)。
+        // `revision` はライブラリ・コレクション・本のどれかを書くたびに進む(CollectionStore.notifyChanged)。
         // `libraries` は読み直し(reload)で差し替わる。どちらも「変わる前」に飛ぶので、1 ランループ待ってから読む。
         collectionStore.$revision
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRefresh() } }

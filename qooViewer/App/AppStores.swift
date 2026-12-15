@@ -596,7 +596,6 @@ final class AppStores: ObservableObject {
         Task { [autoRenameStore] in await autoRenameStore.adoptLegacyBookmarks() }
         // 書き出し用のカバーの専用ファイル(以前の行のブックマークは、解いたときに記録へ移る ―― LayoutStore.resolvedExternalCoverURL)。
         records.keep(layoutStore.externalCoverPaths, owner: .externalCover)
-        records.save()
     }
 
     /// 窓口 C の知らせ(`FoundMoves`)の受け手。見つけた所(コレクションの実在確認・起動後の掃き出し・フォルダの設定の控え・メタデータの

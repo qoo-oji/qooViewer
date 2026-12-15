@@ -1036,7 +1036,6 @@ struct LibraryImportTests {
         library.metadata.upsert(bookID: "/nowhere/b.cbz", values: BookMetadataValues(title: "記録なし"))
         let identifier = FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "VOL-A")
         library.metadata.records.register("/nowhere/a.cbz", anchors: BookRowAnchors(fileNodeIdentifier: identifier), owner: .metadata)
-        library.metadata.records.save()
 
         let (file, _) = await library.buildExportFile(.everything)
         let entries = Dictionary(uniqueKeysWithValues: (file.metadata ?? []).map { ($0.bookID, $0) })

@@ -22,10 +22,10 @@ bookmarks, the three layout tables, metadata and the three collection tables —
 `PageLayoutRow`, `PageRotationRow`, `BookMetadataRow`, `LibraryRow`, `CollectionRow`, `CollectionItemRow`, and since stage 6 the identity
 records `ItemRecordRow`, used only by `ItemRecords`, which holds no `ModelContext`): features read and write value
 rows by `RecordID`, never fetch or edit a moved table's `@Model` outside the window (its snapshot would go stale); rows are values, so a
-row held across an operation does not see the change — re-read it by id (`collection(withID:)` …; tests `CollectionStore.current(_:)`); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). Saves run on the executor, never on main: a write that is not `deferred:` sends a save at once; a `deferred:` write is saved by the
-caller's `flush()` (which sends and does not wait; the viewer keeps its own 0.4 s one), and whatever no one flushed is saved by the executor
-15 s after the first unsaved write (the timing of the old `mainContext` autosave, measured 14.5 s on macOS 27 — a context off main never
-autosaves; user decision "as close to v1.90 as possible"). Only code that uses the result (the drafts migration, the cover-separation
+row held across an operation does not see the change — re-read it by id (`collection(withID:)` …; tests `CollectionStore.current(_:)`); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). Saves run on the executor, never on main, and **writing and saving are paired inside the window**: every write entry point
+queues one save for the end of the main-actor turn it ran in (10k writes in one turn = one save); features never call a save (`deferred:`,
+`flush()`, stores' `save()`, `ItemRecords.save()`, the viewer's 0.4 s debounce and the executor's 15 s save were removed on 2026-12-16 —
+user decision, because whether a write got saved could only be told by tracing every caller). A context off main never autosaves. Only code that uses the result (the drafts migration, the cover-separation
 migration), app termination and tests wait, with `waitForWrites()`. Tests that build or read models directly go through
 `InMemoryLibrary.storeContext` (`Records.withStoreContextForTesting`), never a context of their own on the library's container. Do not add
 `@Attribute(.unique)` to these models — it previously caused data loss when inserting+saving in quick

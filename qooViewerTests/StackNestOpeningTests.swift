@@ -145,7 +145,7 @@ struct StackNestOpeningTests {
         #expect(first.book.pages[first.currentIndex].sortKey == "000000.jpg")
         first.jump(toPageIndex: 3)
         await first.settle()
-        first.flushPendingSave()
+        first.closeReadingSync()
         harness.close()
         // 参照ファイルが書き直されていなければ、qooViewer で読んだ位置(3)ではなく StackNest が渡した位置(0)から。
         let again = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
@@ -208,7 +208,7 @@ struct StackNestOpeningTests {
         viewer.toggleReadingDirection()
         await viewer.autoLayoutFromCurrentView()
         await viewer.settle()
-        viewer.flushPendingSave()
+        viewer.closeReadingSync()
         await viewer.stackNestProgress?.waitUntilIdle()
         // StackNest へは返す。
         #expect(fixture.progressPages == [2])

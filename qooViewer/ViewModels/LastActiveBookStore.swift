@@ -56,7 +56,6 @@ enum LastActiveBookStore {
             guard let made, made.bookmarkData != nil, generation == recordGenerations[key] else { return }
             // いま作ったブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
             records.register(url.path, anchors: made, owner: .lastBook)
-            records.save()
             defaults.set(url.path, forKey: pathDefaultsKey)
             defaults.removeObject(forKey: legacyDefaultsKey)
             lastRecorded[key] = (url.path, made.fileNodeIdentifier)

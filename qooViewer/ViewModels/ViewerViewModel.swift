@@ -422,9 +422,6 @@ final class ViewerViewModel: ObservableObject {
     /// 通過ページを一瞬だけ表示する間隔。短すぎると目に映らず、長すぎるとページ数が
     /// 多いときにもたついて見えるため、この程度が体感上ちょうどよい値。
     private let pageFlipFrameDuration: UInt64 = 10_000_000 // 0.01秒
-    /// 読書位置の保存(ディスクI/O)をまとめて行うためのデバウンス用タスク。時間が来たら窓口の `flush()` を呼ぶ
-    /// (ほかのウインドウ・ストアの書き込みはこの予約を取り消さない ―― 2026-12-15 の段 R で、窓口の 1 つの予約から戻した)。
-    private var saveDebounceTask: Task<Void, Never>?
     /// layoutDataDidChange通知によるreloadLayoutDataをまとめるためのデバウンス用タスク。
     ///
     /// 経緯: 1回のレイアウト操作(setPageLayout等)は、LayoutStoreの書き込みによる通知と、
@@ -586,7 +583,6 @@ final class ViewerViewModel: ObservableObject {
             records: records
         )
         if bookmarksDidChange {
-            records.flush()
             // 書いたことを知らせる(段 2 の計画 PLN-19: 以前はここで書いても知らせず、ブックマークの編集ウインドウの一覧は
             // 古い番号のまま残った)。初期化の途中なので自分(object)は渡さず、次のコマで出す(下の後始末の知らせと同じ)。
             let changedBookID = preparedBook.id
@@ -721,10 +717,10 @@ final class ViewerViewModel: ObservableObject {
                     return !currentKeys.contains(key)
                 }
                 if !staleBookmarks.isEmpty {
-                    records.delete(staleBookmarks.map(\.id), deferred: true)
+                    records.delete(staleBookmarks.map(\.id))
                     deletedBookmarkBookID = fetchedState.bookID
                 }
-                records.delete([fetched.id], deferred: true)
+                records.delete([fetched.id])
                 // 消したことを知らせる(2026-09-25 の監査で見つけた漏れ)。ブックマークの編集ウインドウの一覧(BookmarkStore)は
                 // 知らせで読み直すので、知らせないと消した行を持ち続けた(SwiftData の消した行を読むと落ちうる)。初期化の途中なので
                 // 自分(object)は渡さず、次のコマで出す(このビューアの購読はまだ無く、出す頃には行の削除も確定している)。
@@ -761,15 +757,15 @@ final class ViewerViewModel: ObservableObject {
         state.recordedSourceModificationDate = currentFingerprint.modificationDate
         state.recordedSourceFileSize = currentFingerprint.fileSize
         if !skipsPersistence {
-            // ここでは保存しない(以前と同じく、コンテキストの自動保存・次の保存に任せる。deferred)。
+            // 保存は窓口がこの回の終わりに送る。
             if let stateID {
-                records.update(ReadingStateRow.self, id: stateID, deferred: true) {
+                records.update(ReadingStateRow.self, id: stateID) {
                     $0.recordedPageCount = state.recordedPageCount
                     $0.recordedSourceModificationDate = state.recordedSourceModificationDate
                     $0.recordedSourceFileSize = state.recordedSourceFileSize
                 }
             } else {
-                stateID = records.insert(state, deferred: true)
+                stateID = records.insert(state)
             }
         }
         self.readingStateID = stateID
@@ -1233,12 +1229,10 @@ final class ViewerViewModel: ObservableObject {
         // 「This model instance was destroyed by calling ModelContext.reset」でテストホストごと落ちた(CI の Debug・macOS 27。
         // ViewerReleaseTests で再現・固定)。外す前に予約済みの読み直しは、各入口の hasReleasedResources で断る。
         stopObservingChanges()
-        // デバウンス待ちの保存は、ここで確定させて止める(2026-09-26)。以前は止めておらず、手放した後も 0.4 秒後に
-        // modelContext.save() が走った。ウインドウの willClose 経路は onDisappear の flushPendingSave を通らないので
-        // 確定は要る。その後で走り出す保存は scheduleSave が断る(下の描き直しの Task は取り消しても走り切ることがある)。
-        // テストでは、この遅れた保存がテストの後始末で解放されたコンテナに当たってテストホストごと落ちた
-        // (「ModelContext.save() called after its ModelContainer has been deallocated」、CI の macOS 27)。
-        flushPendingSave()
+        // StackNest への書き戻しをここで閉じる(ウインドウの willClose 経路は onDisappear の closeReadingSync を通らない)。
+        // 読書位置の保存は窓口が書いた回の終わりに送る(段 8。以前はここで 0.4 秒のデバウンス待ちの保存を確定させていた ――
+        // 手放した後に走った遅れた保存が、テストの後始末で解放されたコンテナに当たって落ちたため。今は窓口と実行者が容れ物を握る)。
+        closeReadingSync()
         // 最初の見開きの前に閉じられたら、先送りしていた整理をここで済ませる(pendingTrackedBooksPrune)。この本を
         // 開いている本の一覧から外す前に行う(整理はこの本の行を消さない)。
         pruneTrackedBooksIfPending()
@@ -1279,7 +1273,7 @@ final class ViewerViewModel: ObservableObject {
         zoomMemoryRegistration.end()
         // StackNest の本のセッションと書き戻しの役も手放す(2026-10-18 のレビュー: 手放していなかったので、SwiftUI が旧世代の
         // ビューモデルを抱えている間、部品のページのキャッシュ(最大 64 MiB)と URLSession が残った)。書き戻しの役は上の
-        // flushPendingSave で閉じてあり、飛んでいる送信は役自身が送り切るまで自分を保つ(部品)。セッションは close() しない ――
+        // closeReadingSync で閉じてあり、飛んでいる送信は役自身が送り切るまで自分を保つ(部品)。セッションは close() しない ――
         // 同じ参照の本を別のウインドウが同じセッションで読んでいることがある(StackNestSessions)。
         stackNestProgress = nil
         stackNestBook = nil
@@ -2104,7 +2098,6 @@ final class ViewerViewModel: ObservableObject {
             currentOrderedKeys: currentOrderedKeys, persists: !skipsPersistence, records: records
         )
         if didChange {
-            records.flush()
             // 書いた行(鍵を補った・番号を振り直した)を読み直す。
             mine = records.rows(BookmarkRow.self, bookID: bookID).map(\.row)
             // 書いたことを知らせる(段 2 の計画 PLN-19: 以前はここで書いても知らせず、ブックマークの編集ウインドウの一覧は
@@ -2460,11 +2453,9 @@ final class ViewerViewModel: ObservableObject {
                     bookID: bookID, pageIndex: entry.pageIndex,
                     pageKey: book.pages[entry.pageIndex].sortKey,
                     name: entry.title, isEpubDerived: true
-                ),
-                deferred: true
+                )
             )
         }
-        records.flush()
         reloadBookmarks()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
     }
@@ -2888,8 +2879,8 @@ final class ViewerViewModel: ObservableObject {
            let page = StackNestPageNaming.pageIndex(fromEntryName: book.pages[currentIndex].sortKey) {
             stackNestProgress.note(page: page)
         }
-        // DB へ書かない本・消した行へは何も書かない(readingStateIDのコメント参照)。手放した後の書き込みは行の値だけを直し、
-        // 保存は scheduleSave が断る(次のどこかの保存で書かれる。以前と同じ)。
+        // DB へ書かない本・消した行へは何も書かない(readingStateIDのコメント参照)。手放した後の書き込みも窓口が保存する
+        // (以前は scheduleSave が断り、次のどこかの保存で書かれていた)。
         guard let readingStateID else { return }
         // 読み方向・見開き/単ページ・拡大縮小は、**このウインドウで変わったときだけ書く**(2026-09-25)。同じ本を 2 つの
         // ウインドウで開いていると(「次の本へ」などは、その本が別のウインドウで開いていても自分のウインドウで開く)、両方が同じ
@@ -2902,8 +2893,9 @@ final class ViewerViewModel: ObservableObject {
         // 鍵も一緒に保存する。並び順が変わっても同じページに戻れるようにするため
         // (Bookmark.pageKey / BookReadingState.lastPageKeyのコメント参照)。
         let pageKey = book.pages.indices.contains(currentIndex) ? book.pages[currentIndex].sortKey : nil
-        // 保存はこのビューアの予約で少し後にまとめて行う(scheduleSave)。
-        records.update(ReadingStateRow.self, id: readingStateID, deferred: true) { row in
+        // 保存は窓口がこの回の終わりに送る(段 8。以前はこのビューアの 0.4 秒のデバウンスで、メインで保存していた頃に
+        // ホイールの連続のページ送りで画像の更新が遅れないためのものだった ―― 保存はもうメインの外)。
+        records.update(ReadingStateRow.self, id: readingStateID) { row in
             row.lastPageIndex = index
             row.lastPageKey = pageKey
             if shownMode != persisted.displayMode { row.displayMode = shownMode }
@@ -2912,7 +2904,6 @@ final class ViewerViewModel: ObservableObject {
             row.updatedAt = Date()
         }
         persistedDisplaySettings = (displayMode, readingDirection, scalingMode)
-        scheduleSave()
         // 本を開いていない画面(編集ウインドウの右ペイン)の「最後に表示していた向き」を読み直させる(2026-10-04 の監査 BE-5。
         // LayoutStore.lastShownDisplaySettingsDidChange)。ページ送りだけでは出さない。
         if displayChanged {
@@ -2922,33 +2913,12 @@ final class ViewerViewModel: ObservableObject {
         }
     }
 
-    /// 読書位置の行をディスクへ書く(少し待ってまとめて)。DB へ書かない本・消した行では書かない。
-    private func scheduleSave() {
-        // 手放した後は保存しない(releaseResources のコメント。取り消した描き直しの残りがここへ来ることがある)。
-        guard readingStateID != nil, !hasReleasedResources else { return }
-        // 実際のディスクへの保存は、ホイール操作などで素早く連続してページ送りされるたびに毎回行うとメインスレッドの処理が
-        // 詰まり、画像の更新が遅れる原因になる。そのため保存だけは少し間隔を空けてまとめて行う(デバウンス)。
-        saveDebounceTask?.cancel()
-        saveDebounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            guard !Task.isCancelled, let self else { return }
-            self.saveDebounceTask = nil
-            self.records.flush()
-        }
-    }
-
-    /// デバウンス待ちの保存が残っている状態で本を閉じたり切り替えたりしても
-    /// 読書位置が失われないよう、保留中の保存があれば即座に確定させる。
-    /// ViewerViewのonDisappearから呼ばれる。
-    func flushPendingSave() {
-        // StackNest への書き戻しは、読書位置の保存が無くても送り切る(下の guard より前)。releaseResources もここを通る。
-        // ここへ来るのは本を閉じるとき(onDisappear・ホームへ戻る・releaseResources)だけなので、閉じる扱いで送る: 飛んでいた
-        // 送信が失敗したら止まっていた新しいページを 1 度だけ試し、以後のページの合図は受け付けない(部品の close())。
+    /// 本を閉じるときに、StackNest への読書位置の書き戻しを閉じる(ViewerView の onDisappear・ホームへ戻る・releaseResources)。
+    /// 二度呼んでも害は無い。
+    func closeReadingSync() {
+        // 閉じる扱いで送る: 飛んでいた送信が失敗したら止まっていた新しいページを 1 度だけ試し、以後のページの合図は受け付けない
+        // (部品の close())。以前は読書位置のデバウンス待ちの保存もここで確定させていた(段 8 で外した)。
         stackNestProgress?.close()
-        guard readingStateID != nil, saveDebounceTask != nil else { return }
-        saveDebounceTask?.cancel()
-        saveDebounceTask = nil
-        records.flush()
     }
 
     /// - Parameter ignorePreviousDisplayedRange: trueの場合、lastDisplayedPageRangeによる
@@ -3049,8 +3019,7 @@ final class ViewerViewModel: ObservableObject {
         if let readingStateID,
            let row = records.row(ReadingStateRow.self, id: readingStateID),
            row.lastPageIndex == targetIndex, row.isAtLastPage != isAtLastPage {
-            records.update(ReadingStateRow.self, id: readingStateID, deferred: true) { $0.isAtLastPage = isAtLastPage }
-            scheduleSave()
+            records.update(ReadingStateRow.self, id: readingStateID) { $0.isAtLastPage = isAtLastPage }
         }
 
         // コンテキストメニュー「情報を見る」(ユーザー要望)向けに、実際に表示するページの
@@ -4315,8 +4284,6 @@ final class ViewerViewModel: ObservableObject {
     func discardReadingState() {
         guard let readingStateID else { return }
         self.readingStateID = nil
-        saveDebounceTask?.cancel()
-        saveDebounceTask = nil
         records.delete([readingStateID])
     }
 }

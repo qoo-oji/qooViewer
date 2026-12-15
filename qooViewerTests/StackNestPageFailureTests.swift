@@ -207,7 +207,7 @@ struct StackNestPageFailureTests {
                 await viewer.settle()
             }
             func reportPosition() async {
-                viewer.flushPendingSave()
+                viewer.closeReadingSync()
                 await viewer.stackNestProgress?.waitUntilIdle()
             }
             if pageFirst {
@@ -248,7 +248,7 @@ struct StackNestPageFailureTests {
         fixture.server.respond(.progress, with: Self.locked)
         viewer.jump(toPageIndex: 1)
         await viewer.settle()
-        viewer.flushPendingSave()
+        viewer.closeReadingSync()
         await viewer.stackNestProgress?.waitUntilIdle()
         let notice = try #require(viewer.stackNestNotice)
         #expect(viewer.stackNestBook?.permanentFailure == StackNestViewerError(.libraryLocked))

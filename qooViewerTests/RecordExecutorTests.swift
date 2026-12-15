@@ -5,7 +5,7 @@ import Testing
 @testable import qooViewer
 
 /// 行の窓口の実行者(`RecordExecutor`。2026-12-16、DB 操作の共通部品化の段 8 ―― 計画 docs/plans/db-stage8-executor-plan-2026-12-16.md
-/// の表 6)。保存がメインの外で走ること、保存の時期(その場・`flush`・残った分は約 15 秒後)、待つ口、書いた順、表の手放し。
+/// の表 6)。保存がメインの外で走ること、保存の時期(書いた回の終わり)、待つ口、書いた順、表の手放し。
 ///
 /// 開き直しを通すものはディスク上の使い捨てのストア(`DisposableStore`)で確かめる(写しではなくストアに残ったか)。
 @MainActor
@@ -16,18 +16,16 @@ struct RecordExecutorTests {
         return Dictionary(uniqueKeysWithValues: records.all(ReadingStateRow.self).map { ($0.row.bookID, $0.row.lastPageIndex) })
     }
 
-    @Test("flush されなかった deferred の書き込み(足す・直す・消す)は、すぐには保存されず、約 15 秒後に実行者が保存する")
-    func deferredWritesAreSavedLater() async throws {
-        let store = try DisposableStore("executor-save-later")
+    @Test("書き込み(足す・直す・消す)は、呼ぶ側が保存を呼ばなくても、書いた回の終わりの 1 回の保存でストアに残る")
+    func writesAreSavedWithoutAnyCall() async throws {
+        let store = try DisposableStore("executor-end-of-turn")
         let records = Records(container: try store.openCurrent())
         _ = records.all(ReadingStateRow.self)
         let saves = StoreSaveCounter(context: records.withStoreContextForTesting { $0 })
-        let kept = records.insert(ReadingStateRow(bookID: "/books/kept"), deferred: true)
-        let removed = records.insert(ReadingStateRow(bookID: "/books/removed"), deferred: true)
-        records.update(ReadingStateRow.self, id: kept, deferred: true) { $0.lastPageIndex = 7 }
-        records.delete([removed], deferred: true)
-        // 待ち: 保存が約 15 秒後まで走らないことを見る(ビューアの予約の 0.4 秒より長く)。
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        let kept = records.insert(ReadingStateRow(bookID: "/books/kept"))
+        let removed = records.insert(ReadingStateRow(bookID: "/books/removed"))
+        records.update(ReadingStateRow.self, id: kept) { $0.lastPageIndex = 7 }
+        records.delete([removed])
         #expect(saves.count == 0)
         let saved = await eventuallyHere { saves.count > 0 }
         #expect(saved)
@@ -43,18 +41,18 @@ struct RecordExecutorTests {
         let threads = SaveThreads(context: library.storeContext { $0 })
         library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "1"))
         #expect(Thread.isMainThread)
-        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 2, name: "2"), deferred: true)
-        library.records.flush()
+        #expect(library.records.waitForWrites())
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 2, name: "2"))
         #expect(library.records.waitForWrites())
         #expect(threads.onMain == [false, false])
     }
 
-    @Test("deferred で 1 万行を積んでも、waitForWrites が全部を保存して true を返す(終了の口が呼ぶもの)")
+    @Test("1 万行を足しても、waitForWrites が全部を保存して true を返す(終了の口が呼ぶもの)")
     func waitForWritesSavesEverything() throws {
         let store = try DisposableStore("executor-wait")
         do {
             let records = Records(container: try store.openCurrent())
-            records.insert((0..<10_000).map { ReadingStateRow(bookID: "/books/\($0)", lastPageIndex: $0) }, deferred: true)
+            records.insert((0..<10_000).map { ReadingStateRow(bookID: "/books/\($0)", lastPageIndex: $0) })
             #expect(records.waitForWrites())
         }
         let stored = try storedStates(store)
@@ -62,8 +60,8 @@ struct RecordExecutorTests {
         #expect(stored["/books/9999"] == 9_999)
     }
 
-    @Test("flush(実行者への保存の送り)は、実行者が手を離せない間もメインで返り、手が空くと保存される")
-    func flushDoesNotWait() async throws {
+    @Test("実行者への保存の送りは、実行者が手を離せない間もメインで返り、手が空くと保存される")
+    func sendingASaveDoesNotWait() async throws {
         let configuration = ModelConfiguration(schema: QooViewerApp.modelSchema, isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: QooViewerApp.modelSchema, configurations: [configuration])
         let executor = RecordExecutor(container: container)
@@ -80,7 +78,7 @@ struct RecordExecutorTests {
         }
         #expect(await blocking.wait())
         executor.insert([(id: RecordID(value: UUID()), row: ReadingStateRow(bookID: "/books/a", lastPageIndex: 3))])
-        executor.save()   // `Records.flush()` が呼ぶもの
+        executor.save()   // 窓口が書いた回の終わりに送るもの
         // ここまでメインが返ってきた(実行者は塞がったまま)。
         #expect(saves.count == 0)
         release.signal()
@@ -96,9 +94,10 @@ struct RecordExecutorTests {
             let records = Records(container: try store.openCurrent())
             let id = records.insert(ReadingStateRow(bookID: "/books/a"))
             for step in 0..<1_000 {
-                records.update(ReadingStateRow.self, id: id, deferred: true) { $0.lastPageIndex = step }
-                records.update(ReadingStateRow.self, id: id, deferred: true) { $0.recordedPageCount = step * 2 }
-                if step % 100 == 0 { records.flush() }
+                records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = step }
+                records.update(ReadingStateRow.self, id: id) { $0.recordedPageCount = step * 2 }
+                // 途中でも保存を挟む(書いている間に保存が何度も走る、ふだんの形)。
+                if step % 100 == 0 { #expect(records.waitForWrites()) }
             }
             #expect(records.waitForWrites())
         }

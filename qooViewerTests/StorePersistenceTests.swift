@@ -115,12 +115,12 @@ struct StorePersistenceTests {
             records.register("/books/a", anchors: BookRowAnchors(fileNodeIdentifier: identifier, bookmarkData: bookmark),
                              owner: .layout)
             records.register("/books/a", anchors: nil, owner: .collection)
-            records.save()
             #expect(rows.waitForWrites())
         }
 
         let container = try store.openCurrent()
-        let records = ItemRecords(records: Records(container: container))
+        let rows = Records(container: container)
+        let records = ItemRecords(records: rows)
         let anchors = try #require(records.anchorsNow(for: ["/books/a"])["/books/a"])
         #expect(anchors.fileNodeIdentifier == identifier)
         #expect(anchors.bookmarkData == bookmark)
@@ -128,6 +128,8 @@ struct StorePersistenceTests {
         // 札も残る(片方の札を外しても、もう片方で記録は残る)。
         records.keep([], owner: .layout)
         #expect(records.anchorsNow(for: ["/books/a"])["/books/a"] != nil)
+        // 使い捨てのストアを消す前に、札を外した書き込みの保存を済ませる(消した後に保存が走ると I/O エラーを記録する)。
+        #expect(rows.waitForWrites())
     }
 
     @Test("メタデータの qooMeta の欄(著者の並び・ジャンルなど)は、開き直しても残る")

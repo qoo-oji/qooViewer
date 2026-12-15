@@ -39,7 +39,6 @@ final class FolderSettingBookmarks {
                 entries[path] = .some(anchors)
             }
             records.register(entries, owner: .folderSetting)
-            records.save()
             defaults.removeObject(forKey: Self.defaultsKey)
         }
     }
@@ -70,7 +69,7 @@ final class FolderSettingBookmarks {
         let current = paths()
         var entries: [String: BookRowAnchors?] = Dictionary(uniqueKeysWithValues: current.map { ($0, nil) })
         for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
-        if records.register(entries, owner: .folderSetting) { records.save() }
+        records.register(entries, owner: .folderSetting)
     }
 
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。
@@ -100,7 +99,6 @@ final class FolderSettingBookmarks {
         }
         guard !moves.isEmpty else { return }
         records.rekey(moves)
-        records.save()
     }
 
     nonisolated private static func isReachable(_ path: String, mounts: MountTable) -> Bool {

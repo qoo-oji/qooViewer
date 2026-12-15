@@ -34,7 +34,7 @@ final class LayoutStore: ObservableObject {
     /// LayoutStoreは(BookmarkStoreと異なり)アプリ全体で共有される単一インスタンスとして
     /// ViewerViewModelにも直接渡されるため、すべての変更がこのインスタンスを経由する。
     /// そのためBookmarkStoreのような通知の自己購読は不要で、各更新メソッドの最後で
-    /// (saveAndNotify経由で)refreshLayoutBookID(_:)を呼ぶだけで常に最新の状態を保てる。
+    /// (notifyChanged経由で)refreshLayoutBookID(_:)を呼ぶだけで常に最新の状態を保てる。
     @Published private(set) var layoutBookIDs: Set<String> = []
 
     // 3 つの表(本の設定・ページ単位のレイアウト・画像の向き)は行の窓口 `Records` が持つ(2026-12-14、DB 操作の共通部品化の段 3)。
@@ -151,11 +151,11 @@ final class LayoutStore: ObservableObject {
         guard let moved = settingsEntry(forBookID: book.id) else { return nil }
         // 開いたときの付け替えは本の設定の行の更新日を今にする(以前と同じ。「ブックマーク・レイアウトの編集」の一覧のこの本の
         // 日付が開いた時刻になる)。アプリの中の移動(`applyBookRelocation`)は以前から進めない。
-        rows.update(BookLayoutRow.self, id: moved.id, deferred: true) { $0.updatedAt = Date() }
-        // 旧bookIDも「レイアウト情報がある本」から外す必要があるため、saveAndNotifyが面倒を見る
+        rows.update(BookLayoutRow.self, id: moved.id) { $0.updatedAt = Date() }
+        // 旧bookIDも「レイアウト情報がある本」から外す必要があるため、notifyChangedが面倒を見る
         // 新bookIDとは別に明示的に更新する。
         refreshLayoutBookID(oldBookID)
-        saveAndNotify(bookID: book.id)
+        notifyChanged(bookID: book.id)
         return oldBookID
     }
 
@@ -176,23 +176,23 @@ final class LayoutStore: ObservableObject {
         for entry in overrides {
             guard let key = repairs[entry.row.pageKey], !taken.contains(key) else { continue }
             taken.insert(key)
-            rows.update(PageLayoutRow.self, id: entry.id, deferred: true) { $0.pageKey = key }
+            rows.update(PageLayoutRow.self, id: entry.id) { $0.pageKey = key }
         }
         let rotations = rows.rows(PageRotationRow.self, bookID: bookID)
         var takenByRotations = Set(rotations.map(\.row.pageKey))
         for entry in rotations {
             guard let key = repairs[entry.row.pageKey], !takenByRotations.contains(key) else { continue }
             takenByRotations.insert(key)
-            rows.update(PageRotationRow.self, id: entry.id, deferred: true) { $0.pageKey = key }
+            rows.update(PageRotationRow.self, id: entry.id) { $0.pageKey = key }
         }
         if let settings {
-            rows.update(BookLayoutRow.self, id: settings.id, deferred: true) { row in
+            rows.update(BookLayoutRow.self, id: settings.id) { row in
                 if let key = row.coverPageKey.flatMap({ repairs[$0] }) { row.coverPageKey = key }
                 if let key = row.shelfCoverPageKey.flatMap({ repairs[$0] }) { row.shelfCoverPageKey = key }
                 row.rewritePageOrder { repairs[$0] }
             }
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     /// 行のある本の `bookID`(アプリ自身が移した本の付け替えの材料。BookRelocationPlan)。
@@ -278,7 +278,7 @@ final class LayoutStore: ObservableObject {
     /// かつてここには、同じbookIDの行が重複していないかを確認するための診断用ログ
     /// (全BookLayoutSettings行のbookID一覧を毎回joinして出力するもの)を仕込んでいたが、
     /// 疑っていた「フェッチが直前の挿入を見落とす」という筋ではなく@Attribute(.unique)が
-    /// 真因だったと判明し(saveAndNotifyのコメント参照)、既に対処済みのため撤去した。
+    /// 真因だったと判明し(notifyChangedのコメント参照)、既に対処済みのため撤去した。
     /// 呼ばれるたびに全行を走査して文字列を組み立てる計装だったため、残しておくと
     /// DEBUGビルドでの編集操作がデータ量に比例して重くなる。
     private func existingOrNewSettings(for book: MangaBook) -> RecordID {
@@ -297,8 +297,8 @@ final class LayoutStore: ObservableObject {
         // 持たない本のサムネイルを読み込むために必要。今この本を開けている=このURLへの
         // アクセス権を持っている、という前提で開いたときに作ってある)。手がかりは行ではなく記録へ(窓口 C)。
         records.register(book.id, anchors: book.recordAnchors, owner: .layout)
-        // 保存は呼び出し側の操作の終わりに 1 回(saveAndNotify)。
-        return rows.insert(created, deferred: true)
+        // 保存は窓口が書いた回の終わりに 1 回。
+        return rows.insert(created)
     }
 
     /// `existingOrNewSettings(for:)`の、**本を読み込まずに**行を用意する版。
@@ -321,12 +321,12 @@ final class LayoutStore: ObservableObject {
         }
         // 手がかりは行ではなく記録へ(窓口 C)。
         records.register(bookID, anchors: anchors, owner: .layout)
-        return rows.insert(BookLayoutRow(bookID: bookID), deferred: true)
+        return rows.insert(BookLayoutRow(bookID: bookID))
     }
 
-    /// その本の設定の行(無ければ作る)へ `change` を当てる(保存は呼び出し側の saveAndNotify で 1 回)。
+    /// その本の設定の行(無ければ作る)へ `change` を当てる(保存は窓口が書いた回の終わりに 1 回)。
     private func updateSettings(for book: MangaBook, _ change: (inout BookLayoutRow) -> Void) {
-        rows.update(BookLayoutRow.self, id: existingOrNewSettings(for: book), deferred: true, change)
+        rows.update(BookLayoutRow.self, id: existingOrNewSettings(for: book), change)
     }
 
     /// カバーの切り出し位置(始端/中央/終端、nil = そのライブラリの設定に従う)を本ごとに
@@ -342,11 +342,11 @@ final class LayoutStore: ObservableObject {
         guard anchor != nil || bookLayoutSettings(forBookID: bookID) != nil else { return }
         let id = existingOrNewSettings(forBookID: bookID, anchors: anchors)
         guard rows.row(BookLayoutRow.self, id: id)?.coverCropAnchor != anchor else { return }
-        rows.update(BookLayoutRow.self, id: id, deferred: true) {
+        rows.update(BookLayoutRow.self, id: id) {
             $0.coverCropAnchor = anchor
             $0.updatedAt = Date()
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     /// コレクション表紙の抽出(CoverImageResolver)がメインアクターの外で使う値を、DBから1つの
@@ -375,7 +375,7 @@ final class LayoutStore: ObservableObject {
             $0.readingDirectionOverride = direction
             $0.updatedAt = Date()
         }
-        saveAndNotify(bookID: book.id)
+        notifyChanged(bookID: book.id)
     }
 
     func setForcedDisplayMode(for book: MangaBook, _ mode: DisplayMode?) {
@@ -383,7 +383,7 @@ final class LayoutStore: ObservableObject {
             $0.forcedDisplayMode = mode
             $0.updatedAt = Date()
         }
-        saveAndNotify(bookID: book.id)
+        notifyChanged(bookID: book.id)
     }
 
     /// ユーザー要望: 古いスキャン本(紙の黄ばみ等)を、きっちりした白黒に見えるよう補正する機能の
@@ -393,7 +393,7 @@ final class LayoutStore: ObservableObject {
             $0.contrastCorrectionEnabled = enabled
             $0.updatedAt = Date()
         }
-        saveAndNotify(bookID: book.id)
+        notifyChanged(bookID: book.id)
     }
 
     /// ページ順序の補正(2.3節)。nilを渡すと自然順ソートに戻す(4.3節「表示順を初期化する」)。
@@ -434,7 +434,7 @@ final class LayoutStore: ObservableObject {
             $0.pageOrderOverride = order
             $0.updatedAt = Date()
         }
-        saveAndNotify(bookID: book.id)
+        notifyChanged(bookID: book.id)
     }
 
     /// ユーザー要望: EPUB/PDFのファイル自身が持っているレイアウト情報を、その本を初めて開いた
@@ -477,12 +477,12 @@ final class LayoutStore: ObservableObject {
                 guard let state = page.epubSpreadPosition.map(PageLayoutState.init(epubSpreadPosition:)),
                       !existingKeys.contains(page.sortKey)
                 else { continue }
-                rows.insert(PageLayoutRow(bookID: book.id, pageKey: page.sortKey, state: state), deferred: true)
+                rows.insert(PageLayoutRow(bookID: book.id, pageKey: page.sortKey, state: state))
                 existingKeys.insert(page.sortKey)
             }
         }
 
-        rows.update(BookLayoutRow.self, id: settingsID, deferred: true) { settings in
+        rows.update(BookLayoutRow.self, id: settingsID) { settings in
             if settings.readingDirectionOverrideRaw == nil, let direction = hint?.pageProgressionDirection {
                 settings.readingDirectionOverride = direction
             }
@@ -492,7 +492,7 @@ final class LayoutStore: ObservableObject {
             settings.didImportSourceLayout = true
             settings.updatedAt = Date()
         }
-        saveAndNotify(bookID: book.id)
+        notifyChanged(bookID: book.id)
     }
 
     // MARK: - カバー画像の上書き(EPUB出力用。ユーザー要望: カバー画像を選択・変更できるように
@@ -535,7 +535,7 @@ final class LayoutStore: ObservableObject {
     private func applyCoverPageKey(
         to settingsID: RecordID, bookID: String, pageKey: String, displayName: String
     ) {
-        rows.update(BookLayoutRow.self, id: settingsID, deferred: true) { settings in
+        rows.update(BookLayoutRow.self, id: settingsID) { settings in
             settings.coverPageKey = pageKey
             settings.coverPageDisplayName = displayName
             settings.externalCoverPath = nil
@@ -543,7 +543,7 @@ final class LayoutStore: ObservableObject {
             settings.externalCoverFileName = nil
             settings.updatedAt = Date()
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     /// 本に含まれない専用ファイルをカバーに指定する。このファイルは本の一部として扱わない
@@ -564,7 +564,7 @@ final class LayoutStore: ObservableObject {
         to settingsID: RecordID, bookID: String, fileURL: URL, coverAnchors: BookRowAnchors
     ) {
         records.register(fileURL.path, anchors: coverAnchors, owner: .externalCover)
-        rows.update(BookLayoutRow.self, id: settingsID, deferred: true) { settings in
+        rows.update(BookLayoutRow.self, id: settingsID) { settings in
             settings.externalCoverPath = fileURL.path
             settings.externalCoverBookmarkData = nil
             settings.externalCoverFileName = fileURL.lastPathComponent
@@ -572,13 +572,13 @@ final class LayoutStore: ObservableObject {
             settings.coverPageDisplayName = nil
             settings.updatedAt = Date()
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     /// カバーの上書きを解除し、既定(本の実質的な先頭ページ)に戻す。
     func clearCoverOverride(forBookID bookID: String) {
         guard let entry = settingsEntry(forBookID: bookID), entry.row.hasCoverOverride else { return }
-        rows.update(BookLayoutRow.self, id: entry.id, deferred: true) { settings in
+        rows.update(BookLayoutRow.self, id: entry.id) { settings in
             settings.coverPageKey = nil
             settings.coverPageDisplayName = nil
             settings.externalCoverPath = nil
@@ -586,7 +586,7 @@ final class LayoutStore: ObservableObject {
             settings.externalCoverFileName = nil
             settings.updatedAt = Date()
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     // MARK: - コレクション表紙(棚・コレクションの表示に使う絵)
@@ -638,13 +638,13 @@ final class LayoutStore: ObservableObject {
         // 画像指定から切り替えるときは、参照が外れる複製を消してから差し替える
         // (残すと二度と参照されないJPEGが保管庫に溜まる)。
         coverSourceStore.remove(fileName: rows.row(BookLayoutRow.self, id: settingsID)?.shelfCoverImageFileName)
-        rows.update(BookLayoutRow.self, id: settingsID, deferred: true) { settings in
+        rows.update(BookLayoutRow.self, id: settingsID) { settings in
             settings.shelfCoverImageFileName = nil
             settings.shelfCoverPageKey = pageKey
             settings.shelfCoverPageDisplayName = displayName
             settings.updatedAt = Date()
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     /// 利用者が用意した画像を表紙にする。**画像はアプリの中へ複製する**
@@ -700,26 +700,26 @@ final class LayoutStore: ObservableObject {
         guard let entry = settingsEntry(forBookID: bookID), entry.row.hasShelfCoverOverride
         else { return }
         coverSourceStore.remove(fileName: entry.row.shelfCoverImageFileName)
-        rows.update(BookLayoutRow.self, id: entry.id, deferred: true) { settings in
+        rows.update(BookLayoutRow.self, id: entry.id) { settings in
             settings.shelfCoverImageFileName = nil
             settings.shelfCoverPageKey = nil
             settings.shelfCoverPageDisplayName = nil
             settings.updatedAt = Date()
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     /// 表紙を保管庫の画像 `fileName` に替える(前の画像の複製は消す)。上の 2 つの setShelfCoverImage の書き込み。
     private func replaceShelfCoverImage(forBookID bookID: String, anchors: BookRowAnchors?, with fileName: String) {
         let settingsID = existingOrNewSettings(forBookID: bookID, anchors: anchors)
         coverSourceStore.remove(fileName: rows.row(BookLayoutRow.self, id: settingsID)?.shelfCoverImageFileName)
-        rows.update(BookLayoutRow.self, id: settingsID, deferred: true) { settings in
+        rows.update(BookLayoutRow.self, id: settingsID) { settings in
             settings.shelfCoverImageFileName = fileName
             settings.shelfCoverPageKey = nil
             settings.shelfCoverPageDisplayName = nil
             settings.updatedAt = Date()
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     /// いま表紙に指定されている本の中のページ(未指定・画像指定ならnil)。
@@ -799,7 +799,7 @@ final class LayoutStore: ObservableObject {
             guard !settings.hasShelfCoverOverride else { continue }
             if settings.externalCoverBookmarkData != nil {
                 guard let storedName = storeImage(settings.bookID) else { continue }
-                rows.update(BookLayoutRow.self, id: id, deferred: true) { row in
+                rows.update(BookLayoutRow.self, id: id) { row in
                     row.shelfCoverImageFileName = storedName
                     row.shelfCoverPageKey = nil
                     row.shelfCoverPageDisplayName = nil
@@ -809,7 +809,7 @@ final class LayoutStore: ObservableObject {
                 }
                 images += 1
             } else if let pageKey = settings.coverPageKey {
-                rows.update(BookLayoutRow.self, id: id, deferred: true) { row in
+                rows.update(BookLayoutRow.self, id: id) { row in
                     row.shelfCoverPageKey = pageKey
                     row.shelfCoverPageDisplayName = settings.coverPageDisplayName
                     row.updatedAt = Date()
@@ -920,20 +920,20 @@ final class LayoutStore: ObservableObject {
         let existing = rows.rows(PageLayoutRow.self, bookID: bookID).first { $0.row.pageKey == pageKey }
         if let state {
             if let existing {
-                rows.update(PageLayoutRow.self, id: existing.id, deferred: true) { $0.state = state }
+                rows.update(PageLayoutRow.self, id: existing.id) { $0.state = state }
             } else {
                 // ページ単位のデータを新規に書き込むタイミングでも、本全体の指紋アンカー
                 // (BookLayoutSettings行)が存在することを保証しておく(差し替え検知の対象を
                 // 本全体設定だけでなくページ単位設定も含めるため)。
                 _ = existingOrNewSettings(for: book)
-                rows.insert(PageLayoutRow(bookID: bookID, pageKey: pageKey, state: state), deferred: true)
+                rows.insert(PageLayoutRow(bookID: bookID, pageKey: pageKey, state: state))
             }
         } else if let existing {
-            rows.delete([existing.id], deferred: true)
+            rows.delete([existing.id])
         } else {
             return
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     /// 複数ページの状態を1回のトランザクションとしてまとめて書き込む(3.3節の伝播範囲。
@@ -960,19 +960,19 @@ final class LayoutStore: ObservableObject {
             // 保証しておく。
             _ = existingOrNewSettings(for: book)
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
-    /// ページ単位の状態を、保存せずに書き込む(既存の行は書き換え、無いページは足す)。
+    /// ページ単位の状態を書き込む(既存の行は書き換え、無いページは足す。知らせは呼び出し側)。
     /// - Returns: 行を足したか。
     private func writePageStates(_ changes: [String: PageLayoutState], forBookID bookID: String) -> Bool {
         let existingByKey = pageEntriesByKey(PageLayoutRow.self, bookID: bookID, pageKey: \.pageKey)
         var inserted = false
         for (pageKey, state) in changes {
             if let existing = existingByKey[pageKey] {
-                rows.update(PageLayoutRow.self, id: existing.id, deferred: true) { $0.state = state }
+                rows.update(PageLayoutRow.self, id: existing.id) { $0.state = state }
             } else {
-                rows.insert(PageLayoutRow(bookID: bookID, pageKey: pageKey, state: state), deferred: true)
+                rows.insert(PageLayoutRow(bookID: bookID, pageKey: pageKey, state: state))
                 inserted = true
             }
         }
@@ -1028,7 +1028,7 @@ final class LayoutStore: ObservableObject {
             _ = writePageStates(pageChanges, forBookID: bookID)
         }
         writeRotations(rotationChanges, forBookID: bookID)
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     // MARK: - ページごとの画像の向き(PageRotationOverride、2026-11-23)
@@ -1047,37 +1047,37 @@ final class LayoutStore: ObservableObject {
             let value = PageRotation.normalized(rotation)
             if let first = existing.first {
                 guard first.row.rotation != value || existing.count > 1 else { return }
-                rows.update(PageRotationRow.self, id: first.id, deferred: true) {
+                rows.update(PageRotationRow.self, id: first.id) {
                     $0.rotation = value
                     $0.updatedAt = Date()
                 }
-                rows.delete(existing.dropFirst().map(\.id), deferred: true)
+                rows.delete(existing.dropFirst().map(\.id))
             } else {
                 // ページ単位のデータを新しく書くときは、本全体の指紋アンカー(BookLayoutSettings行)を必ず作る
                 // (setPageLayoutState と同じ。差し替え検知と、移動したときの付け替え ―― reconcileBookIDIfMoved は行を手がかりにする)。
                 _ = existingOrNewSettings(for: book)
-                rows.insert(PageRotationRow(bookID: bookID, pageKey: pageKey, rotation: value), deferred: true)
+                rows.insert(PageRotationRow(bookID: bookID, pageKey: pageKey, rotation: value))
             }
         } else {
             guard !existing.isEmpty else { return }
-            rows.delete(existing.map(\.id), deferred: true)
+            rows.delete(existing.map(\.id))
         }
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
-    /// 取り込み(applyImportedLayout)の向きを、保存せずに書き込む。
+    /// 取り込み(applyImportedLayout)の向きを書き込む(知らせは呼び出し側)。
     private func writeRotations(_ changes: [String: Int], forBookID bookID: String) {
         guard !changes.isEmpty else { return }
         let existingByKey = pageEntriesByKey(PageRotationRow.self, bookID: bookID, pageKey: \.pageKey)
         for (pageKey, rotation) in changes {
             let value = PageRotation.normalized(rotation)
             if let existing = existingByKey[pageKey] {
-                rows.update(PageRotationRow.self, id: existing.id, deferred: true) {
+                rows.update(PageRotationRow.self, id: existing.id) {
                     $0.rotation = value
                     $0.updatedAt = Date()
                 }
             } else {
-                rows.insert(PageRotationRow(bookID: bookID, pageKey: pageKey, rotation: value), deferred: true)
+                rows.insert(PageRotationRow(bookID: bookID, pageKey: pageKey, rotation: value))
             }
         }
     }
@@ -1096,8 +1096,8 @@ final class LayoutStore: ObservableObject {
         let bookID = book.id
         let existing = rows.rows(PageLayoutRow.self, bookID: bookID).filter { pageKeys.contains($0.row.pageKey) }
         guard !existing.isEmpty else { return }
-        rows.delete(existing.map(\.id), deferred: true)
-        saveAndNotify(bookID: bookID)
+        rows.delete(existing.map(\.id))
+        notifyChanged(bookID: bookID)
     }
 
     // MARK: - 差し替え検知(2.5節)
@@ -1130,12 +1130,12 @@ final class LayoutStore: ObservableObject {
     func acceptCurrentContent(book: MangaBook, fingerprint given: ContentFingerprint.Snapshot? = nil) {
         guard let entry = settingsEntry(forBookID: book.id) else { return }
         let fingerprint = given ?? ContentFingerprint.current(for: book)
-        rows.update(BookLayoutRow.self, id: entry.id, deferred: true) { settings in
+        rows.update(BookLayoutRow.self, id: entry.id) { settings in
             settings.recordedPageCount = fingerprint.pageCount
             settings.recordedSourceModificationDate = fingerprint.modificationDate
             settings.recordedSourceFileSize = fingerprint.fileSize
         }
-        saveAndNotify(bookID: book.id)
+        notifyChanged(bookID: book.id)
     }
 
     // MARK: - 削除
@@ -1157,11 +1157,11 @@ final class LayoutStore: ObservableObject {
         // reload()が走る。LibraryCleanupViewModel.deleteAllData参照)。
         guard settings != nil || hasPageRows(forBookID: bookID) else { return }
         if let settings {
-            rows.delete([settings.id], deferred: true)
+            rows.delete([settings.id])
         }
         // ページ単位の行は全部(窓口の eraseBooks は本の行を全部消す)。
         rows.eraseBooks([bookID], in: [PageLayoutRow.self, PageRotationRow.self])
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     private func hasPageRows(forBookID bookID: String) -> Bool {
@@ -1202,7 +1202,7 @@ final class LayoutStore: ObservableObject {
         let settings = entry.row
         guard !settings.isBookLevelSettingEmpty || settings.didImportSourceLayout || hasPageRows(forBookID: bookID)
         else { return }
-        rows.update(BookLayoutRow.self, id: entry.id, deferred: true) { settings in
+        rows.update(BookLayoutRow.self, id: entry.id) { settings in
             settings.readingDirectionOverrideRaw = nil
             settings.forcedDisplayModeRaw = nil
             settings.pageOrderOverrideJSON = nil
@@ -1210,13 +1210,13 @@ final class LayoutStore: ObservableObject {
             settings.updatedAt = Date()
         }
         rows.eraseBooks([bookID], in: [PageLayoutRow.self, PageRotationRow.self])
-        saveAndNotify(bookID: bookID)
+        notifyChanged(bookID: bookID)
     }
 
     // MARK: - 内部処理
 
-    /// 操作の終わりに 1 回だけ保存し、知らせる。保存は窓口(`rows.flush()` ―― 操作の中の書き込みは `deferred` で積んである)、
-    /// 失敗の記録も窓口の 1 か所(I1。2026-12-14 の段 3)。
+    /// 操作の終わりに 1 回だけ知らせる。保存は窓口が書いた回の終わりに 1 回送り、失敗の記録も窓口の 1 か所(I1。2026-12-14 の段 3、
+    /// 段 8 で保存の呼び出しをここから窓口へ移した)。
     ///
     /// 経緯(以前ここにあった `lastSaveErrorMessage` のコメントから): LayoutStoreの書き込みは一貫して`try? modelContext.save()`で
     /// エラーを黙って握りつぶしていた。「あるページのレイアウトを変更すると無関係な既存のページの設定まで消えて見える」という不具合
@@ -1225,8 +1225,7 @@ final class LayoutStore: ObservableObject {
     /// @Attribute(.unique)にあったと判明した(詳細はPageLayoutOverride.swift/BookLayoutSettings.swiftのコメント参照)。調査の途中で
     /// 疑った複数ウインドウ間の通知の再入(reentrancy)や複数ModelContextへの分裂は、いずれも無関係だったことが確認済み。
     /// 失敗の文言を持っていた `lastSaveErrorMessage` は、読む所が無かったので段 3 で外した(窓口のログに替えた)。
-    private func saveAndNotify(bookID: String) {
-        rows.flush()
+    private func notifyChanged(bookID: String) {
         refreshLayoutBookID(bookID)
         NotificationCenter.default.post(
             name: .layoutDataDidChange, object: self, userInfo: ["bookID": bookID]

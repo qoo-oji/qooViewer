@@ -76,7 +76,7 @@
 当時のお気に入りのストアと同じ作り・同じ約束事(→ [06](06-persistence.md#swiftdata-の使い方--踏んだ落とし穴と規約)):
 読み書きは行の窓口 `Records` を通す(2026-12-15、DB の共通化の段 5。3 つの表の写しと索引は窓口が持ち、ストアは行の値を id で引く ―― [06](06-persistence.md)「行の窓口」)、`@Attribute(.unique)` を付けない、
 実在確認は非同期(`locationByItemID`。契機はアクティブ化・ボリュームの着脱)で表示側は
-辞書を読むだけ、`saveAndNotify` で保存と `.collectionsDidChange` を1回にまとめる。
+辞書を読むだけ、`notifyChanged` で `.collectionsDidChange` を1回にまとめる(保存は窓口が書いた回の終わりに 1 回)。
 本1冊ぶんの登録は **bookID の索引**(窓口の `rows(_:bookID:)`。bookID の書き換えは窓口の `rekeyBooks` が索引ごと行う)から引く ―― 「保存データの削除」ウインドウが
 知っている本の数だけ引くので、線形に舐めると本の数 × 登録件数になっていた(監査で指摘 2026-09-13)。
 

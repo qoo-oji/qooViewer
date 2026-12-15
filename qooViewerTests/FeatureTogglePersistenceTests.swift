@@ -89,7 +89,7 @@ struct FeatureTogglePersistenceTests {
         first.addBookmark()
         await first.settle()
         let toggled = first.readingDirection
-        first.flushPendingSave()
+        first.closeReadingSync()
         first.releaseResources()
 
         let reopened = try await openViewer(makeAppState())

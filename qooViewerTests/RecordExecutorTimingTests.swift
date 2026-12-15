@@ -14,9 +14,10 @@ struct RecordExecutorTimingTests {
         print("S8TIMING " + line)
     }
 
-    /// 読書位置 1 万行の表で、ビューアと同じ書き方(deferred の update + flush)を 1,000 回、保存つきの update を 1,000 回、
-    /// メタデータの一括登録 1 万件(500 件ごとに保存)。
-    @Test func mainTimeForTenThousandSavedWrites() throws {
+    /// 読書位置 1 万行の表で、ビューアと同じ書き方(ページ送り 1 回 = メインの処理 1 回に update 1 回)を 1,000 回、1 回の処理の中の
+    /// update を 1,000 回、メタデータの一括登録 1 万件。ページ送りの分は保存の回数も数える(段 8 の後半で、ビューアの 0.4 秒の予約を外し
+    /// 窓口が書いた回の終わりに保存するようにした ―― 保存の回数が変わる)。
+    @Test func mainTimeForTenThousandSavedWrites() async throws {
         let library = try InMemoryLibrary(label: "s8-writes")
         defer { library.close() }
         let records = library.records
@@ -27,13 +28,19 @@ struct RecordExecutorTimingTests {
         }
         let ids = (0..<1_000).compactMap { records.rows(ReadingStateRow.self, bookID: "/s8-books/\($0).cbz").first?.id }
         #expect(ids.count == 1_000)
+        #expect(records.waitForWrites())
 
-        let viewer = clock.measure {
-            for (page, id) in ids.enumerated() {
-                records.update(ReadingStateRow.self, id: id, deferred: true) { $0.lastPageIndex = page }
-                records.flush()
+        let saves = library.countSaves()
+        var viewer = Duration.zero
+        for (page, id) in ids.enumerated() {
+            viewer += clock.measure {
+                records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = page }
             }
+            // 待ち: ページ送り 1 回をメインの処理 1 回にする(窓口が回の終わりに予約した保存がここで送られる)。
+            await Task.yield()
         }
+        #expect(records.waitForWrites())
+        let viewerSaves = saves.count
         let immediate = clock.measure {
             for (page, id) in ids.enumerated() {
                 records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = page + 1 }
@@ -48,7 +55,7 @@ struct RecordExecutorTimingTests {
 
         // 送った書き込みと保存が済むまでの時間(段 8 の後だけ意味がある。前の形では保存はもう済んでいる)。
         let drain = clock.measure { _ = records.waitForWrites() }
-        Self.report("writes10k: insert 10k \(insert), viewer deferred+flush x1000 \(viewer), "
-                     + "update+save x1000 \(immediate), metadata upsertAll 10k \(registration), drain \(drain)")
+        Self.report("writes10k: insert 10k \(insert), viewer page turns x1000 \(viewer) saves \(viewerSaves), "
+                     + "updates in one turn x1000 \(immediate), metadata upsertAll 10k \(registration), drain \(drain)")
     }
 }
