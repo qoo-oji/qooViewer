@@ -90,9 +90,8 @@ struct CollectionStageFiveTimingTests {
             try context.save()
         }
         let container = try disk.openCurrent()
-        let context = container.mainContext
         let rulesLease = TestDefaultsPool.checkout()
-        let rows = Records(modelContext: context)
+        let rows = Records(container: container)
         let metadata = BookMetadataStore(rows: rows)
         let rules = MetadataRulesStore(url: disk.file("settings.json"), legacyDefaults: rulesLease.defaults)
         let covers = CollectionCoverStore(directory: disk.file("covers"))

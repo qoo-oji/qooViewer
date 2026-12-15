@@ -16,7 +16,7 @@ import SwiftData
 /// (allReadingStatesをbookIDでfilterして)既存行の有無を確認してから分岐しているため
 /// アプリ側で保証されており、SwiftData側の一意制約に頼る必要は無い。
 @Model
-final class BookReadingState {
+nonisolated final class BookReadingState {
     var bookID: String
     /// 最後に読んでいたページの位置。**権威は下のlastPageKey**で、こちらは導出値。
     var lastPageIndex: Int

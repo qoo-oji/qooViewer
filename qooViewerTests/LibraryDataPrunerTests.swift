@@ -21,14 +21,14 @@ struct LibraryDataPrunerTests {
             state.updatedAt = base.addingTimeInterval(TimeInterval(index))
             library.records.insert(state)
         }
-        try? library.context.save()
+        try? library.storeContext { try $0.save() }
     }
 
     private func bookIDs(_ library: InMemoryLibrary) -> [String] {
         let descriptor = FetchDescriptor<BookReadingState>(
             sortBy: [SortDescriptor(\.updatedAt, order: .forward)]
         )
-        return ((try? library.context.fetch(descriptor)) ?? []).map(\.bookID)
+        return (try? library.storeContext { try $0.fetch(descriptor).map(\.bookID) }) ?? []
     }
 
     @Test("上限以下なら何もしない")

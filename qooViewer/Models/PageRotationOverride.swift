@@ -17,7 +17,7 @@ import SwiftData
 ///
 /// `pageKey` は `PageRef.sortKey`(PageLayoutOverride と同じ)。`@Attribute(.unique)` は付けない(PageLayoutOverride.swift の経緯)。
 @Model
-final class PageRotationOverride {
+nonisolated final class PageRotationOverride {
     var bookID: String
     var pageKey: String
     /// 元の画素から見た時計回りの回転(0 / 90 / 180 / 270。読むときは `PageRotation.normalized` を通す)。

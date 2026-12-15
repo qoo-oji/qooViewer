@@ -1,7 +1,6 @@
 import AppKit
 import Combine
 import QooMetaKit
-import SwiftData
 import SwiftUI
 
 /// 「メタデータの編集」ウインドウ(編集メニューから開く独立ウインドウ)。
@@ -32,7 +31,6 @@ struct MetadataEditorWindow: View {
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.metadataGenerator) private var metadataGenerator
     @Environment(MetadataRulesStore.self) private var rulesStore
-    @Environment(\.modelContext) private var modelContext
     @Environment(\.foundMoves) private var foundMoves
 
     @State private var model: MetadataEditorModel?
@@ -78,7 +76,7 @@ struct MetadataEditorWindow: View {
                 metadataStore: metadataStore, rulesStore: rulesStore,
                 stores: .init(collectionStore: collectionStore, bookmarkStore: bookmarkStore,
                               layoutStore: layoutStore, metadataStore: metadataStore, folderAccess: folderAccess,
-                              generator: metadataGenerator, modelContext: modelContext),
+                              generator: metadataGenerator),
                 preferences: preferences,
                 foundMoves: foundMoves)
             self.model = model
@@ -112,7 +110,6 @@ final class MetadataEditorModel {
         let folderAccess: FolderAccessStore
         /// 並べる本と値の出どころ(メタデータ生成)。
         let generator: MetadataGenerator?
-        let modelContext: ModelContext
     }
 
     private(set) var workspace: MetadataWorkspace?

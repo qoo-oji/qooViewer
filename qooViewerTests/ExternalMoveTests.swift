@@ -324,13 +324,13 @@ struct ExternalMoveTests {
         library.records.insert(ReadingStateRow(bookID: "/x/old.cbz", lastPageIndex: 5))
         library.records.insert(ReadingStateRow(bookID: "/x/a.cbz"))
         library.records.insert(ReadingStateRow(bookID: "/x/b.cbz"))
-        try library.context.save()
+        try library.storeContext { try $0.save() }
 
         library.records.rekeyBooks(["/x/old.cbz": "/x/new.cbz", "/x/a.cbz": "/x/b.cbz"], in: [ReadingStateRow.self])
 
-        let states = try library.context.fetch(FetchDescriptor<BookReadingState>())
-        #expect(Set(states.map(\.bookID)) == ["/x/new.cbz", "/x/a.cbz", "/x/b.cbz"])
-        #expect(states.first { $0.bookID == "/x/new.cbz" }?.lastPageIndex == 5)
+        let states = try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map { ($0.bookID, $0.lastPageIndex) } }
+        #expect(Set(states.map(\.0)) == ["/x/new.cbz", "/x/a.cbz", "/x/b.cbz"])
+        #expect(states.first { $0.0 == "/x/new.cbz" }?.1 == 5)
     }
 
     @Test("コレクションの実在確認は、別の名前で見つかった本を知らせる")
@@ -371,7 +371,7 @@ struct ExternalMoveTests {
         registerLocked(old, in: library)
         registerLocked(still, in: library)
         library.records.insert(ReadingStateRow(bookID: temporary.file("no-bookmark.cbz").path))
-        try library.context.save()
+        try library.storeContext { try $0.save() }
         let new = temporary.file("after.cbz")
         try FileManager.default.moveItem(at: old, to: new)
 

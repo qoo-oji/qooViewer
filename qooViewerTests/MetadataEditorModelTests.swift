@@ -22,7 +22,7 @@ struct MetadataEditorModelTests {
             metadataStore: library.metadata, rulesStore: library.metadataRules,
             stores: .init(collectionStore: library.collections, bookmarkStore: library.bookmarks,
                           layoutStore: library.layouts, metadataStore: library.metadata, folderAccess: access,
-                          generator: generator, modelContext: library.context),
+                          generator: generator),
             preferences: library.preferences,
             // 受け手は AppStores の 1 か所(FoundMoves)。ここではテストのストアの付け替え役へ直に渡す。
             foundMoves: FoundMoves { relocations in

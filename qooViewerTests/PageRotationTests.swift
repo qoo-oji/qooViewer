@@ -62,15 +62,18 @@ struct PageRotationTests {
         let book = MangaBook(id: "/books/a.cbz", title: "a", sourceURL: URL(filePath: "/books/a.cbz"), pages: [])
         do {
             let container = try store.openCurrent()
+            let rows = Records(container: container)
             let layouts = LayoutStore(
-                rows: Records(modelContext: container.mainContext),
+                rows: rows,
                 coverSourceStore: CollectionCoverSourceStore(directory: store.file("CollectionCoverSources"))
             )
             layouts.setPageRotation(for: book, pageKey: "001.jpg", rotation: 270)
+            // 保存は実行者で走る(段 8)。開き直す前に済むのを待つ。
+            #expect(rows.waitForWrites())
         }
         let container = try store.openCurrent()
         let layouts = LayoutStore(
-            rows: Records(modelContext: container.mainContext),
+            rows: Records(container: container),
             coverSourceStore: CollectionCoverSourceStore(directory: store.file("CollectionCoverSources"))
         )
         #expect(layouts.pageRotations(forBookID: book.id) == ["001.jpg": 270])

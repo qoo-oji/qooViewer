@@ -29,7 +29,7 @@ struct BookMetadataStoreTests {
         #expect(library.metadata.reconcileBookIDIfMoved(book: book) == old.path)
         let relocated = try #require(library.metadata.metadata(forBookID: new.path))
         #expect(relocated.updatedAt >= before)
-        #expect(try library.context.fetch(FetchDescriptor<BookMetadata>()).first?.updatedAt ?? .distantPast >= before)
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookMetadata>()).first?.updatedAt } ?? .distantPast >= before)
     }
 
     @Test("アプリの中の移動の付け替えでは、メタデータの行の更新日は進まない(以前と同じ)")

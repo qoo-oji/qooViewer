@@ -6,7 +6,7 @@ import SwiftData
 /// 中身は窓口が行ごとに振る番号で、SwiftData の `PersistentIdentifier` ではない。SwiftData の識別子は挿入した直後は仮のもので、
 /// 保存すると別の値に替わる(提案 §11 の検索の結果)ので、それを鍵にすると「作った行を後で直す」が保存をまたいで引けなくなる。
 /// 窓口の外はこの値を比べる・持つだけで、中身を読まない。
-struct RecordID: Hashable, Sendable {
+nonisolated struct RecordID: Hashable, Sendable {
     let value: UUID
 }
 
@@ -14,7 +14,7 @@ struct RecordID: Hashable, Sendable {
 /// フォルダ(Services/Persistence/)の外に出さない。準拠は値とモデルの写し替えだけを持ち、表の性質は下の約束で宣言する:
 /// 本の鍵を持つ表は `RecordRow`、自前の id を持つ表は `IdentifiedRow`、親を持つ表は `ChildRow`(段 5 でコレクションの 3 つの表のために
 /// 分けた。本の鍵の約束は段 1〜4 の名前 `RecordRow` のまま)。
-protocol StoredRow: Equatable {
+nonisolated protocol StoredRow: Equatable, Sendable {
     associatedtype Model: PersistentModel
 
     /// モデルの今の値から行を作る。
@@ -28,7 +28,7 @@ protocol StoredRow: Equatable {
 
 /// 本の鍵を持つ表の性質(本の鍵の列・ページの鍵の書き換え・本ごとに何行か)。窓口は宣言どおりに付け替え・消去・本ごとの読みを行い、
 /// どの機能の表かは知らない。
-protocol RecordRow: StoredRow {
+nonisolated protocol RecordRow: StoredRow {
     /// 本の鍵(`MangaBook.id` = 本のパス)。付け替え・本ごとの消去・本ごとの読みはこの列で行う。
     var bookID: String { get set }
     /// 本ごとに何行を持つ表か(2026-12-14、段 3 で 2 通りから 3 通りに)。1 行の表は `insert` が同じ鍵の行を書き換えて 1 行に保ち、
@@ -52,14 +52,14 @@ protocol RecordRow: StoredRow {
 
 /// 自前の id を持つ表(段 5。提案 §6.9 の L2)。窓口の行の id(`RecordID`)をこの値にするので、起動をまたいで同じ行を指せる
 /// (表紙のファイル名・選択・固定の指定が行の id を使う)。同じ id の行が 2 つ読まれたら、先に読んだほうを残す。
-protocol IdentifiedRow: StoredRow {
+nonisolated protocol IdentifiedRow: StoredRow {
     var id: UUID { get }
 }
 
 /// 親を持つ表(段 5。提案 §6.8 の N5)。窓口が親への関係をつなぐ: 足すときは同じ親の子をまとめてつなぎ、消すときは親ごとにまとめて外してから
 /// 消し(1 冊ずつつなぐ・外すと、逆向きの配列を毎回書き直して 1 万冊で 7.9 秒 ―― CLAUDE.md)、親を消したら子と孫を写しからも消し、
 /// 親の id が変わったらつなぎ替える。親のモデルの子の並びは、削除の連鎖(`deleteRule: .cascade`)を持つ関係であること。
-protocol ChildRow: IdentifiedRow {
+nonisolated protocol ChildRow: IdentifiedRow {
     associatedtype Parent: IdentifiedRow
     /// 親の行の id(親が無ければ nil)。
     var parentID: UUID? { get set }
@@ -67,12 +67,12 @@ protocol ChildRow: IdentifiedRow {
     static var children: ReferenceWritableKeyPath<Parent.Model, [Model]> { get }
 }
 
-extension ChildRow {
+nonisolated extension ChildRow {
     /// 親の行の型(窓口が、親を消したときに子の写しを外すのに使う)。
     static var parentRowType: any StoredRow.Type { Parent.self }
 }
 
-extension RecordRow {
+nonisolated extension RecordRow {
     /// 譲らない(読書位置・ブックマーク・レイアウト。移った先に行があれば、どの表も動かさない)。
     var yieldsToRelocatedRow: Bool { false }
 
@@ -98,7 +98,7 @@ enum RowsPerBook<Row> {
 
 /// 本の表のモデルが持つ、2026-12-13 から読み書きしない旧列(ブックマーク・識別子)の値(段 6)。同定の記録の移行だけが読む
 /// (`Records.legacyAnchors(of:)` → `ItemRecords.migrateIfNeeded`)。`date` は同じ本の写しのどのブックマークを採るかを決める行の日時。
-struct LegacyAnchor {
+nonisolated struct LegacyAnchor: Sendable {
     let bookID: String
     let bookmarkData: Data?
     let identifier: FileNodeIdentifier?
@@ -106,6 +106,6 @@ struct LegacyAnchor {
 }
 
 /// 旧列を持つモデル(ブックマーク・本の設定・メタデータ・コレクションの本)。窓口の中(`Records.legacyAnchors(of:)`)だけが読む。
-protocol HoldsLegacyAnchors: PersistentModel {
+nonisolated protocol HoldsLegacyAnchors: PersistentModel {
     var legacyAnchor: LegacyAnchor { get }
 }

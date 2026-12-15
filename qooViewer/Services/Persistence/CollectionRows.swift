@@ -6,7 +6,7 @@ import SwiftData
 // どれも自前の id を持ち(`IdentifiedRow`)、窓口の行の id はその値になる。
 
 /// コレクショングループ(`BookLibrary`)。
-struct LibraryRow: Hashable, Identifiable {
+nonisolated struct LibraryRow: Hashable, Identifiable {
     var id: UUID
     var name: String
     var sortOrder: Int
@@ -85,7 +85,7 @@ struct LibraryRow: Hashable, Identifiable {
     }
 }
 
-extension LibraryRow: IdentifiedRow {
+nonisolated extension LibraryRow: IdentifiedRow {
     typealias Model = BookLibrary
 
     init(model: BookLibrary) {
@@ -123,7 +123,7 @@ extension LibraryRow: IdentifiedRow {
 }
 
 /// コレクション(`BookCollection`)。親はグループ。
-struct CollectionRow: Hashable, Identifiable {
+nonisolated struct CollectionRow: Hashable, Identifiable {
     var id: UUID
     var name: String
     var createdAt: Date
@@ -160,7 +160,7 @@ struct CollectionRow: Hashable, Identifiable {
     }
 }
 
-extension CollectionRow: ChildRow {
+nonisolated extension CollectionRow: ChildRow {
     typealias Model = BookCollection
     typealias Parent = LibraryRow
 
@@ -199,7 +199,7 @@ extension CollectionRow: ChildRow {
 
 /// コレクションに登録した本(`CollectionItem`)。親はコレクション。1 冊がいくつものコレクションに入るので、本ごとに何行も持つ。
 /// 識別子とブックマークの旧列は出さない(同定の記録の移行だけが直に読む ―― 段 6)。差分の書き込みは持たない列に触れない。
-struct CollectionItemRow: Hashable, Identifiable {
+nonisolated struct CollectionItemRow: Hashable, Identifiable {
     var id: UUID
     var bookID: String
     var title: String
@@ -223,7 +223,7 @@ struct CollectionItemRow: Hashable, Identifiable {
     }
 }
 
-extension CollectionItemRow: RecordRow, ChildRow {
+nonisolated extension CollectionItemRow: RecordRow, ChildRow {
     typealias Model = CollectionItem
     typealias Parent = CollectionRow
 

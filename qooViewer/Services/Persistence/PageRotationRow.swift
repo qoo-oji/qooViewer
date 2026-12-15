@@ -5,7 +5,7 @@ import SwiftData
 /// docs/plans/db-commonization-plan-2026-12-14.md)。列の意味はモデルのコメントのとおり。
 ///
 /// 本とページの組で 1 行(`rowsPerBook` = ページごとに 1 行)。同じ組の行は窓口の `insert` が 1 つに保つ。
-struct PageRotationRow: Equatable {
+nonisolated struct PageRotationRow: Equatable {
     var bookID: String
     var pageKey: String
     /// 元の画素から見た時計回りの回転(読むときは `PageRotation.normalized` を通す)。
@@ -21,7 +21,7 @@ struct PageRotationRow: Equatable {
     }
 }
 
-extension PageRotationRow: RecordRow {
+nonisolated extension PageRotationRow: RecordRow {
     typealias Model = PageRotationOverride
 
     static var rowsPerBook: RowsPerBook<PageRotationRow> { .onePerPage(\.pageKey) }

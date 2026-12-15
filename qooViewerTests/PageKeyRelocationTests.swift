@@ -67,7 +67,7 @@ struct PageKeyRelocationTests {
         var state = ReadingStateRow(bookID: book.id)
         state.lastPageKey = second
         library.records.insert(state)
-        try library.context.save()
+        try library.storeContext { try $0.save() }
     }
 
     private func expectKeys(in library: InMemoryLibrary, bookID: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
@@ -106,8 +106,8 @@ struct PageKeyRelocationTests {
         try FileManager.default.moveItem(at: original, to: moved)
         await relocator.apply(FileSystemChange(relocations: [.init(from: original, to: moved)])).value
         try expectKeys(in: library, bookID: moved.path)
-        let states = try library.context.fetch(FetchDescriptor<BookReadingState>())
-        #expect(states.map(\.lastPageKey) == ["\(moved.path)/002.png"])
+        let states = try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.lastPageKey) }
+        #expect(states == ["\(moved.path)/002.png"])
 
         try FileManager.default.moveItem(at: moved, to: original)
         await relocator.apply(FileSystemChange(relocations: [.init(from: moved, to: original)])).value

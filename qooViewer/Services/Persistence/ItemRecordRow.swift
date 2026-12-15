@@ -6,7 +6,7 @@ import SwiftData
 ///
 /// 本の鍵(`RecordRow`)も自前の id も持たない。鍵(`key`)の重なりは `ItemRecords` が 1 か所で防ぎ、鍵と iノードは窓口の欄の索引
 /// (`Records.rows(_:where:equals:)`)で引く(以前はモデルの `#Index` と `#Predicate` の取得)。
-struct ItemRecordRow: Equatable {
+nonisolated struct ItemRecordRow: Equatable {
     var key: String
     var spelling: String
     var bookmarkData: Data?
@@ -39,7 +39,7 @@ struct ItemRecordRow: Equatable {
     }
 }
 
-extension ItemRecordRow: StoredRow {
+nonisolated extension ItemRecordRow: StoredRow {
     typealias Model = ItemRecord
 
     init(model: ItemRecord) {

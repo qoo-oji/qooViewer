@@ -619,7 +619,7 @@ struct MetadataRulesStoreTests {
     }
 
     @Test("以前の既定から変えていたファイル名フォーマットは、利用者のルールセットとして 1 度だけ引き継ぐ")
-    func legacyFormatsAreMigratedOnce() throws {
+    func legacyFormatsAreMigratedOnce() async throws {
         let suite = TestDefaultsPool.checkout()
         let defaults = suite.defaults
         defer { suite.release() }
@@ -636,12 +636,13 @@ struct MetadataRulesStoreTests {
         #expect(defaults.data(forKey: "qooViewer.metadata.filenameFormats") == nil)
 
         // 保存したものを読み直しても残っている。
-        let reopened = MetadataRulesStore(url: url, legacyDefaults: defaults)
-        #expect(reopened.rules.contentHash == store.rules.contentHash)
+        // 保存は FileIO の上で走る(段 8)。書き終えるまで条件を待つ。
+        let hash = store.rules.contentHash
+        #expect(await eventuallyHere { MetadataRulesStore(url: url, legacyDefaults: defaults).rules.contentHash == hash })
     }
 
     @Test("qooMeta が読めない書式は外して残りを引き継ぎ、以前の値は消さずに残す(2026-09-22 の監査)")
-    func legacyFormatsQooMetaCannotReadAreKept() throws {
+    func legacyFormatsQooMetaCannotReadAreKept() async throws {
         let suite = TestDefaultsPool.checkout()
         let defaults = suite.defaults
         defer { suite.release() }
@@ -661,8 +662,9 @@ struct MetadataRulesStoreTests {
         // 外した書式があるので、以前の値は残す。旗は立つので、次の起動でもう一度引き継がない。
         #expect(defaults.data(forKey: "qooViewer.metadata.filenameFormats") == stored)
         #expect(defaults.bool(forKey: "qooViewer.metadata.migratedToQooMeta"))
-        let reopened = MetadataRulesStore(url: url, legacyDefaults: defaults)
-        #expect(reopened.rules.contentHash == store.rules.contentHash)
+        // 保存は FileIO の上で走る(段 8)。書き終えるまで条件を待つ。
+        let hash = store.rules.contentHash
+        #expect(await eventuallyHere { MetadataRulesStore(url: url, legacyDefaults: defaults).rules.contentHash == hash })
     }
 
     @Test("1 つも読めない書式だけなら、何も足さずに以前の値を残す")
@@ -730,7 +732,7 @@ extension MetadataRulesStoreTests {
     }
 
     @Test("以前の「対象外のフォルダ」は読むだけで、シークレットフォルダへ 1 度だけ移して空にする(SecretFolderStore)")
-    func legacyExcludedFoldersMoveToSecretFolders() throws {
+    func legacyExcludedFoldersMoveToSecretFolders() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.excluded.\(UUID().uuidString)", isDirectory: true)
         let url = directory.appendingPathComponent("settings.json")
@@ -749,7 +751,8 @@ extension MetadataRulesStoreTests {
         #expect(secret.hasPendingMigrationNotice)
         // 移した後は設定ファイルからも消える(読み直しても戻らない)。
         #expect(rules.legacyExcludedFolders.isEmpty)
-        #expect(MetadataRulesStore(url: url, legacyDefaults: nil).legacyExcludedFolders.isEmpty)
+        // 保存は FileIO の上で走る(段 8)。書き終えるまで条件を待つ(この後でファイルを書き直すので、先の保存が後から上書きしない)。
+        #expect(await eventuallyHere { MetadataRulesStore(url: url, legacyDefaults: nil).legacyExcludedFolders.isEmpty })
         // 2 度目は何もしない(利用者が外したフォルダを戻さない)。
         secret.remove("/架空/除外")
         secret.markMigrationNoticeShown()

@@ -12,8 +12,9 @@ paths:
 
 **SwiftData persistence**: `BookmarkStore`, `LayoutStore`, `BookMetadataStore`, and
 `CollectionStore` (ViewModels/) all share a
-single `ModelContext` (`QooViewerApp.modelContainer.mainContext`), constructed once in
-App/QooViewerApp.swift and injected via `.environmentObject`/`.modelContext` everywhere. Do not create
+single `ModelContext` owned by the row window's executor (`RecordExecutor`, a private serial queue; since stage 8, 2026-12-16 — before
+that it was `QooViewerApp.modelContainer.mainContext`). The app uses no `mainContext`, `.modelContainer` or `.modelContext`; only the
+container is created in App/QooViewerApp.swift and handed to `Records(container:)`. Do not create
 additional/separate `ModelContext` instances for these models — a prior split-context design caused
 silent update failures because SwiftData objects from one context don't affect another. **Saved-data rows go
 through the row window `Records`** (`Services/Persistence/`, 2026-12-14, docs/06「行の窓口」; so far reading states,
@@ -21,8 +22,12 @@ bookmarks, the three layout tables, metadata and the three collection tables —
 `PageLayoutRow`, `PageRotationRow`, `BookMetadataRow`, `LibraryRow`, `CollectionRow`, `CollectionItemRow`, and since stage 6 the identity
 records `ItemRecordRow`, used only by `ItemRecords`, which holds no `ModelContext`): features read and write value
 rows by `RecordID`, never fetch or edit a moved table's `@Model` outside the window (its snapshot would go stale); rows are values, so a
-row held across an operation does not see the change — re-read it by id (`collection(withID:)` …; tests `CollectionStore.current(_:)`); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). A `deferred:`
-write is not saved until the caller calls `flush()` (the window schedules no save; the viewer keeps its own 0.4 s one). Do not add
+row held across an operation does not see the change — re-read it by id (`collection(withID:)` …; tests `CollectionStore.current(_:)`); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). Saves run on the executor, never on main: a write that is not `deferred:` sends a save at once; a `deferred:` write is saved by the
+caller's `flush()` (which sends and does not wait; the viewer keeps its own 0.4 s one), and whatever no one flushed is saved by the executor
+15 s after the first unsaved write (the timing of the old `mainContext` autosave, measured 14.5 s on macOS 27 — a context off main never
+autosaves; user decision "as close to v1.90 as possible"). Only code that uses the result (the drafts migration, the cover-separation
+migration), app termination and tests wait, with `waitForWrites()`. Tests that build or read models directly go through
+`InMemoryLibrary.storeContext` (`Records.withStoreContextForTesting`), never a context of their own on the library's container. Do not add
 `@Attribute(.unique)` to these models — it previously caused data loss when inserting+saving in quick
 succession on the same context (see comments in PageLoader-adjacent model files, e.g.
 Models/PageLayoutOverride.swift / Models/BookLayoutSettings.swift, before touching uniqueness constraints).

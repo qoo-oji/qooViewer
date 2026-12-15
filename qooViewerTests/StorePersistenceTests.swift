@@ -30,7 +30,8 @@ struct StorePersistenceTests {
         var storedImageName: String?
         do {
             let container = try store.openCurrent()
-            let layouts = LayoutStore(rows: Records(modelContext: container.mainContext), coverSourceStore: sources)
+            let rows = Records(container: container)
+            let layouts = LayoutStore(rows: rows, coverSourceStore: sources)
             layouts.setShelfCoverPageKey(
                 forBookID: "/books/page", anchors: nil, pageKey: "003.jpg", displayName: "003.jpg"
             )
@@ -38,11 +39,12 @@ struct StorePersistenceTests {
             try await layouts.setShelfCoverImage(forBookID: "/books/image", anchors: nil, data: imageData)
             layouts.setCoverCropAnchor(forBookID: "/books/image", anchors: nil, anchor: .end)
             storedImageName = layouts.shelfCoverImageFileName(forBookID: "/books/image")
+            #expect(rows.waitForWrites())
         }
         let name = try #require(storedImageName)
 
         let container = try store.openCurrent()
-        let layouts = LayoutStore(rows: Records(modelContext: container.mainContext), coverSourceStore: sources)
+        let layouts = LayoutStore(rows: Records(container: container), coverSourceStore: sources)
         #expect(layouts.shelfCoverPageKey(forBookID: "/books/page") == "003.jpg")
         #expect(layouts.shelfCoverImageFileName(forBookID: "/books/image") == name)
         #expect(layouts.bookLayoutSettings(forBookID: "/books/image")?.coverCropAnchor == .end)
@@ -77,7 +79,7 @@ struct StorePersistenceTests {
         do {
             let container = try store.openCurrent()
             let layouts = LayoutStore(
-                rows: Records(modelContext: container.mainContext),
+                rows: Records(container: container),
                 coverSourceStore: CollectionCoverSourceStore(directory: store.file("CollectionCoverSources"))
             )
             let result = layouts.migrateCoverSeparation { _ in "migrated.jpg" }
@@ -108,15 +110,17 @@ struct StorePersistenceTests {
         let bookmark = Data("bookmark".utf8)
         do {
             let container = try store.openCurrent()
-            let records = ItemRecords(records: Records(modelContext: container.mainContext))
+            let rows = Records(container: container)
+            let records = ItemRecords(records: rows)
             records.register("/books/a", anchors: BookRowAnchors(fileNodeIdentifier: identifier, bookmarkData: bookmark),
                              owner: .layout)
             records.register("/books/a", anchors: nil, owner: .collection)
             records.save()
+            #expect(rows.waitForWrites())
         }
 
         let container = try store.openCurrent()
-        let records = ItemRecords(records: Records(modelContext: container.mainContext))
+        let records = ItemRecords(records: Records(container: container))
         let anchors = try #require(records.anchorsNow(for: ["/books/a"])["/books/a"])
         #expect(anchors.fileNodeIdentifier == identifier)
         #expect(anchors.bookmarkData == bookmark)
@@ -134,11 +138,13 @@ struct StorePersistenceTests {
                                         volume: "総集編1", volumeSort: 101)
         do {
             let container = try store.openCurrent()
-            let metadata = BookMetadataStore(rows: Records(modelContext: container.mainContext))
+            let rows = Records(container: container)
+            let metadata = BookMetadataStore(rows: rows)
             metadata.upsert(bookID: "/books/meta", values: values)
+            #expect(rows.waitForWrites())
         }
         let container = try store.openCurrent()
-        let metadata = BookMetadataStore(rows: Records(modelContext: container.mainContext))
+        let metadata = BookMetadataStore(rows: Records(container: container))
         let row = try #require(metadata.metadata(forBookID: "/books/meta"))
         #expect(row.values == values)
         // 先頭の著者は従来の列にも入っている(先頭だけを読む書き出し・古い版のため)。
@@ -151,12 +157,14 @@ struct StorePersistenceTests {
         let identifier = FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "VOL-A")
         do {
             let container = try store.openCurrent()
-            let metadata = BookMetadataStore(rows: Records(modelContext: container.mainContext))
+            let rows = Records(container: container)
+            let metadata = BookMetadataStore(rows: rows)
             metadata.upsert(bookID: "/books/meta", values: BookMetadataValues(title: "題名"))
             metadata.fillLocators(["/books/meta": BookRowAnchors(fileNodeIdentifier: identifier)])
+            #expect(rows.waitForWrites())
         }
         let container = try store.openCurrent()
-        let records = ItemRecords(records: Records(modelContext: container.mainContext))
+        let records = ItemRecords(records: Records(container: container))
         #expect(records.anchorsNow(for: ["/books/meta"])["/books/meta"]?.fileNodeIdentifier == identifier)
     }
 
@@ -167,12 +175,14 @@ struct StorePersistenceTests {
         values.setAllValues("info", to: ["付記1", "付記2"])
         do {
             let container = try store.openCurrent()
-            let metadata = BookMetadataStore(rows: Records(modelContext: container.mainContext))
+            let rows = Records(container: container)
+            let metadata = BookMetadataStore(rows: rows)
             metadata.upsert(bookID: "/books/extra", values: values)
             metadata.upsert(bookID: "/books/plain", values: BookMetadataValues(title: "題名だけ"))
+            #expect(rows.waitForWrites())
         }
         let container = try store.openCurrent()
-        let metadata = BookMetadataStore(rows: Records(modelContext: container.mainContext))
+        let metadata = BookMetadataStore(rows: Records(container: container))
         let row = try #require(metadata.metadata(forBookID: "/books/extra"))
         #expect(row.values == values)
         // 先頭の値は従来の列にある(先頭だけを読む書き出し・古い版のため)。
@@ -270,7 +280,7 @@ struct StorePersistenceTests {
             try container.mainContext.save()
         }
         let container = try store.openCurrent()
-        let metadata = BookMetadataStore(rows: Records(modelContext: container.mainContext))
+        let metadata = BookMetadataStore(rows: Records(container: container))
         let row = try #require(metadata.metadata(forBookID: "/books/old"))
         #expect(row.values == BookMetadataValues(title: "題名", authors: ["著者"], series: "シリーズ", volume: "3"))
         // それまでの行はどれも利用者が登録したもの。ロックした行として入る(2026-09-22)。
@@ -284,7 +294,8 @@ struct StorePersistenceTests {
         let edits = Confirmation.series(name: "直したシリーズ", volume: "2", fields: ConfirmedFields([.title: ["直した題"]]))
         do {
             let container = try store.openCurrent()
-            let metadata = BookMetadataStore(rows: Records(modelContext: container.mainContext))
+            let rows = Records(container: container)
+            let metadata = BookMetadataStore(rows: rows)
             metadata.upsertAll([
                 .init(bookID: "/books/unlocked", values: BookMetadataValues(title: "直した題"),
                       state: BookMetadataRowState(isLocked: false, edits: edits, ruleSet: "doujinshi")),
@@ -292,9 +303,10 @@ struct StorePersistenceTests {
             ])
             // 行は値の型なので、取り込み済みの印はストアの口で付ける(段 4。以前はモデルを直に書き換えていた)。
             metadata.markSourceMetadataImported(["/books/unlocked"])
+            #expect(rows.waitForWrites())
         }
         let container = try store.openCurrent()
-        let metadata = BookMetadataStore(rows: Records(modelContext: container.mainContext))
+        let metadata = BookMetadataStore(rows: Records(container: container))
         let unlocked = try #require(metadata.metadata(forBookID: "/books/unlocked"))
         #expect(!unlocked.isLocked)
         #expect(unlocked.edits == edits)
@@ -364,15 +376,17 @@ struct StorePersistenceTests {
         let store = try DisposableStore("mount-volume")
         do {
             let container = try store.openCurrent()
-            let records = ItemRecords(records: Records(modelContext: container.mainContext))
+            let rows = Records(container: container)
+            let records = ItemRecords(records: rows)
             records.register("/books/folder", anchors: BookRowAnchors(mountVolume: "volume-1"), owner: .folderSetting)
+            #expect(rows.waitForWrites())
             let row = BookLayoutSettings(bookID: "/books/a")
             row.externalCoverPath = "/images/cover.jpg"
             container.mainContext.insert(row)
             try container.mainContext.save()
         }
         let container = try store.openCurrent()
-        let records = ItemRecords(records: Records(modelContext: container.mainContext))
+        let records = ItemRecords(records: Records(container: container))
         #expect(records.anchorsNow(for: ["/books/folder"])["/books/folder"]?.mountVolume == "volume-1")
         let rows = try container.mainContext.fetch(FetchDescriptor<BookLayoutSettings>())
         #expect(rows.first?.externalCoverPath == "/images/cover.jpg")

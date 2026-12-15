@@ -1,0 +1,54 @@
+import Foundation
+import Testing
+@testable import qooViewer
+
+/// 段 8 の前後の計測(計画 docs/plans/db-stage8-executor-plan-2026-12-16.md の表 6「表 1 の 8」)。保存をメインのコンテキストから
+/// 窓口の実行者へ移すと、書き込みのときにメインがする仕事が変わるので、同じテストで測る。測るのはメインが書き込みの口で使った時間だけ
+/// (後の形では保存はメインの外で進み、ここでは待たない)。結果はテストの添付と、手元で読むための標準出力の `S8TIMING` の行。
+/// 時間は合否にしない(段 5・7 の計測と同じ決まり)。
+@MainActor
+@Suite(.serialized)
+struct RecordExecutorTimingTests {
+    private static func report(_ line: String) {
+        Attachment.record(Data(("S8TIMING " + line).utf8), named: "S8TIMING.txt")
+        print("S8TIMING " + line)
+    }
+
+    /// 読書位置 1 万行の表で、ビューアと同じ書き方(deferred の update + flush)を 1,000 回、保存つきの update を 1,000 回、
+    /// メタデータの一括登録 1 万件(500 件ごとに保存)。
+    @Test func mainTimeForTenThousandSavedWrites() throws {
+        let library = try InMemoryLibrary(label: "s8-writes")
+        defer { library.close() }
+        let records = library.records
+        let clock = ContinuousClock()
+
+        let insert = clock.measure {
+            records.insert((0..<10_000).map { ReadingStateRow(bookID: "/s8-books/\($0).cbz") })
+        }
+        let ids = (0..<1_000).compactMap { records.rows(ReadingStateRow.self, bookID: "/s8-books/\($0).cbz").first?.id }
+        #expect(ids.count == 1_000)
+
+        let viewer = clock.measure {
+            for (page, id) in ids.enumerated() {
+                records.update(ReadingStateRow.self, id: id, deferred: true) { $0.lastPageIndex = page }
+                records.flush()
+            }
+        }
+        let immediate = clock.measure {
+            for (page, id) in ids.enumerated() {
+                records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = page + 1 }
+            }
+        }
+        let entries = (0..<10_000).map {
+            BookMetadataStore.BatchEntry(bookID: "/s8-books/\($0).cbz", values: BookMetadataValues(title: "\($0)"), anchors: nil,
+                                         fieldsVersion: BookMetadataRow.currentFieldsVersion, state: nil)
+        }
+        let registration = clock.measure { _ = library.metadata.upsertAll(entries) }
+        #expect(records.rows(ReadingStateRow.self, bookID: "/s8-books/999.cbz").first?.row.lastPageIndex == 1_000)
+
+        // 送った書き込みと保存が済むまでの時間(段 8 の後だけ意味がある。前の形では保存はもう済んでいる)。
+        let drain = clock.measure { _ = records.waitForWrites() }
+        Self.report("writes10k: insert 10k \(insert), viewer deferred+flush x1000 \(viewer), "
+                     + "update+save x1000 \(immediate), metadata upsertAll 10k \(registration), drain \(drain)")
+    }
+}

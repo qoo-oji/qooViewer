@@ -127,10 +127,12 @@ final class ViewerHarness {
 
     // MARK: - 保存されたもの
 
-    /// この本の読書状態の行(無ければ nil)。
-    func readingState(for book: MangaBook) -> BookReadingState? {
-        let all = (try? library.context.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        return all.first { $0.bookID == book.id }
+    /// この本の読書状態の行(無ければ nil)。ストアのモデルを窓口の実行者の上で読み、値にして返す(段 8)。
+    func readingState(for book: MangaBook) -> ReadingStateRow? {
+        library.storeContext { context in
+            ((try? context.fetch(FetchDescriptor<BookReadingState>())) ?? []).first { $0.bookID == book.id }
+                .map(ReadingStateRow.init(model:))
+        }
     }
 
     /// この本のブックマークの行。

@@ -26,7 +26,7 @@ import SwiftData
 /// 一意性自体はBookMetadataStoreがinsertの前に必ず既存行の有無を確認しているためアプリ側で
 /// 保証されており、SwiftData側の一意制約に頼る必要が無い。
 @Model
-final class BookMetadata {
+nonisolated final class BookMetadata {
     var bookID: String
 
     /// 著者名。未登録の欄は空文字(nilではなく空文字で統一する。SwiftDataの

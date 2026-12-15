@@ -15,7 +15,7 @@ import SwiftData
 /// 新規生成するだけなので、SwiftData側の一意制約に頼る必要は元々無い。
 /// 名前の重複はCollectionStore.hasLibraryNamed(_:excluding:)がアプリ側で防ぐ。
 @Model
-final class BookLibrary {
+nonisolated final class BookLibrary {
     var id: UUID
     /// ユーザーが付けた名前。**既定のライブラリでは読まない**(`displayName(language:)`参照)。
     var name: String

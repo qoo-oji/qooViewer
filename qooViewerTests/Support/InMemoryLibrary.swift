@@ -7,15 +7,15 @@ import SwiftData
 /// **テスト 1 つぶんのライブラリ**。
 ///
 /// `ModelConfiguration(isStoredInMemoryOnly: true)` の `ModelContainer` をテストが自前で作り、
-/// その `mainContext` の上にアプリと同じ 4 つのストアを載せる。**実物のアプリの
-/// `QooViewerApp.modelContainer.mainContext` には触れない** ―― テストは TEST_HOST =
+/// その容れ物の行の窓口(`Records`)の上にアプリと同じ 4 つのストアを載せる。**実物のアプリの
+/// `QooViewerApp.modelContainer` には触れない** ―― テストは TEST_HOST =
 /// 実物のアプリの中で走るので、あちらへ書くと利用者の保存データが増減してしまう。
 ///
 /// スキーマはアプリのものをそのまま使う(`QooViewerApp.modelSchema`)。モデル型の一覧を
 /// ここへ書き写すと、アプリにモデルを足したときにテストだけ古いスキーマで走り続けてしまう。
 ///
-/// 1 つの `ModelContext` を 4 つのストアで共有するのもアプリと同じ(CLAUDE.md /
-/// docs/06。コンテキストを分けると片方の変更がもう片方に見えない)。
+/// 1 つの `ModelContext`(窓口の実行者が持つ)を 4 つのストアで共有するのもアプリと同じ(CLAUDE.md /
+/// docs/06。コンテキストを分けると片方の変更がもう片方に見えない)。モデルを直に組み・読むテストは `storeContext` を通す。
 ///
 /// ■ このライブラリを作ると、走っているアプリ側に少しだけ触れる
 /// - `BookmarkStore` は固定のキーで `MenuBarMenuGate.shared` へ
@@ -28,9 +28,8 @@ import SwiftData
 @MainActor
 final class InMemoryLibrary {
     let container: ModelContainer
-    let context: ModelContext
     /// 保存データの行の窓口(読書位置。アプリの `AppStores.records` にあたる、このライブラリの 1 つ)。読書位置の行はこれで読み書きする
-    /// (`context` へ直に入れた行は、窓口が表を読んだ後なら窓口に見えない)。
+    /// (`storeContext` で直に入れた行は、窓口が表を読んだ後なら窓口に見えない)。
     let records: Records
     let bookmarks: BookmarkStore
     let layouts: LayoutStore
@@ -78,8 +77,7 @@ final class InMemoryLibrary {
             schema: QooViewerApp.modelSchema, isStoredInMemoryOnly: true
         )
         container = try ModelContainer(for: QooViewerApp.modelSchema, configurations: [configuration])
-        context = container.mainContext
-        records = Records(modelContext: context)
+        records = Records(container: container)
         bookmarks = BookmarkStore(records: records)
         // コレクション表紙の元画像も SwiftData の外(ディスク上の JPEG)なので、
         // **このライブラリ専用の一時フォルダ**を渡す ―― 既定のままだと利用者の
@@ -160,6 +158,18 @@ final class InMemoryLibrary {
         try? FileManager.default.removeItem(at: collectionCoversDirectory)
         try? FileManager.default.removeItem(at: collectionTileImagesDirectory)
         try? FileManager.default.removeItem(at: coverSourcesDirectory)
+    }
+
+    /// 窓口と同じコンテキストを、窓口の実行者の上で使う(段 8。モデルを直に組む・数える・保存するテスト)。それまでに窓口へ送った
+    /// 書き込みが済んでから走る。
+    func storeContext<T>(_ body: (ModelContext) throws -> T) rethrows -> T {
+        try records.withStoreContextForTesting(body)
+    }
+
+    /// 窓口のコンテキストの保存(`ModelContext.didSave`)を数え始める。保存は実行者のキューで走る(段 8)ので、数えるのは
+    /// `records.waitForWrites()` などで済むのを待ってから。
+    func countSaves() -> StoreSaveCounter {
+        StoreSaveCounter(context: storeContext { $0 })
     }
 
     /// 「このアプリが知っている本」を数え上げる母体(KnownBooks参照)。コレクション表紙の
@@ -252,4 +262,22 @@ extension CollectionStore {
     func current(_ row: LibraryRow) -> LibraryRow? { library(withID: row.id) }
     func current(_ row: CollectionRow) -> CollectionRow? { collection(withID: row.id) }
     func current(_ row: CollectionItemRow) -> CollectionItemRow? { item(withID: row.id) }
+}
+
+/// 1 つのコンテキストの保存の回数(`InMemoryLibrary.countSaves`)。知らせは実行者のキューで届くので、鍵で守って数える。
+final class StoreSaveCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var saves = 0
+    private var token: NSObjectProtocol?
+
+    init(context: ModelContext) {
+        token = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: context, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            lock.withLock { self.saves += 1 }
+        }
+    }
+
+    var count: Int { lock.withLock { saves } }
+
+    deinit { if let token { NotificationCenter.default.removeObserver(token) } }
 }

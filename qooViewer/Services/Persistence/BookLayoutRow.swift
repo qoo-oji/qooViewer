@@ -11,7 +11,7 @@ import SwiftData
 /// `hasEpubLayoutLock` は持たない。差分の書き込みは持たない列に触れないので、残っている値はそのまま(`ItemRecords.migrateIfNeeded` が読む
 /// 移行の元)。`externalCoverBookmarkData` は以前の行からの移し替え(`LayoutStore.resolvedExternalCoverURL`)と表紙の分離の移行が読み書き
 /// するので持つ。
-struct BookLayoutRow: Equatable {
+nonisolated struct BookLayoutRow: Equatable {
     var bookID: String
     var readingDirectionOverrideRaw: String?
     var forcedDisplayModeRaw: String?
@@ -127,7 +127,7 @@ struct BookLayoutRow: Equatable {
     }
 }
 
-extension BookLayoutRow: RecordRow {
+nonisolated extension BookLayoutRow: RecordRow {
     typealias Model = BookLayoutSettings
 
     /// 本ごとに 1 行(窓口の `insert` が保つ)。

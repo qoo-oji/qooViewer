@@ -12,11 +12,11 @@ struct NonBookFolderSweeperTests {
     private func record(_ path: String, in library: InMemoryLibrary) throws {
         _ = library.metadata.upsert(bookID: path, author: "A", title: "T", series: "", seriesIndex: "", anchors: nil)
         library.records.insert(ReadingStateRow(bookID: path))
-        try library.context.save()
+        try library.storeContext { try $0.save() }
     }
 
     private func readingStateIDs(_ library: InMemoryLibrary) throws -> Set<String> {
-        Set(try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID))
+        Set(try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) })
     }
 
     @Test("棚と中間のフォルダの保存データは消え、空・画像・章ごとの画像・見つからない・書庫・画像の無い残り物・章を読めないフォルダは残る")
@@ -84,7 +84,7 @@ struct NonBookFolderSweeperTests {
         _ = library.metadata.upsert(bookID: identified.path, author: "A", title: "T", series: "", seriesIndex: "",
                                     anchors: .probe(identified))
         library.records.insert(ReadingStateRow(bookID: pathOnly.path))
-        try library.context.save()
+        try library.storeContext { try $0.save() }
 
         let swept = await NonBookFolderSweeper.sweep(
             collectionStore: library.collections, bookmarkStore: library.bookmarks,

@@ -20,7 +20,7 @@ struct LibraryExportWindow: View {
     @EnvironmentObject private var autoRenameStore: AutoRenameStore
     @EnvironmentObject private var keyBindingStore: KeyBindingStore
     @EnvironmentObject private var secretFolderStore: SecretFolderStore
-    /// 読書位置(`BookReadingState`)を読むための、アプリ全体で 1 つの `ModelContext`。
+    /// 読書位置(`ReadingStateRow`)を読むための、アプリ全体で 1 つの行の窓口。
     @Environment(\.records) private var records
     @Environment(\.dismiss) private var dismiss
 

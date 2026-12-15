@@ -14,7 +14,7 @@ import SwiftData
 ///
 /// `@Attribute(.unique)` を付けない理由は Bookmark と同じ。鍵の重なりは `ItemRecords` が 1 か所で防ぐ。
 @Model
-final class ItemRecord {
+nonisolated final class ItemRecord {
     // 段 5 までは鍵と iノードでこの索引を引いた。段 6 からは窓口の欄の索引(`Records.rows(_:where:equals:)`)で引くが、索引を外すと
     // スキーマが変わる(古いアプリで開かれたときの戻り道を変えない)ので残す。
     #Index<ItemRecord>([\.key], [\.inodeNumber])

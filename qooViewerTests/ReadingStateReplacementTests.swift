@@ -108,9 +108,10 @@ struct ReadingStateReplacementTests {
 
         let reopened = await harness.open(try await harness.reloadBook())
         #expect(reopened.readingDirection == toggled)
-        let rewritten = try #require(try harness.library.context.fetch(FetchDescriptor<BookReadingState>())
-            .first { $0.bookID == book.id })
-        #expect(rewritten.recordedPageCount == 6)
+        let rewritten = try #require(try harness.library.storeContext {
+            try $0.fetch(FetchDescriptor<BookReadingState>()).first { $0.bookID == book.id }?.recordedPageCount
+        })
+        #expect(rewritten == 6)
     }
 
     @Test("ComicInfo.xml の読み方向を取り込み終える前に切り替えても、利用者の向きが残る(画面でも、開き直しても)")

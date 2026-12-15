@@ -6,7 +6,7 @@ import SwiftData
 ///
 /// 本とページの組で 1 行(`rowsPerBook` = ページごとに 1 行)。同じ組の行は窓口の `insert` が 1 つに保つ。
 /// モデルの `compositeKey`(デバッグ用。保存すると NUL の手前で切れる)は持たず、`write(to:)` が本とページの鍵から書く。
-struct PageLayoutRow: Equatable {
+nonisolated struct PageLayoutRow: Equatable {
     var bookID: String
     var pageKey: String
     var stateRaw: String
@@ -30,7 +30,7 @@ struct PageLayoutRow: Equatable {
     }
 }
 
-extension PageLayoutRow: RecordRow {
+nonisolated extension PageLayoutRow: RecordRow {
     typealias Model = PageLayoutOverride
 
     static var rowsPerBook: RowsPerBook<PageLayoutRow> { .onePerPage(\.pageKey) }

@@ -4244,9 +4244,8 @@ struct ViewerView: View {
     /// (本を開いていなくても操作できるようにするため)、SwiftDataのモデルはフェッチ元の
     /// ModelContextに紐づく関係で、別コンテキストのオブジェクトをdelete(_:)へ渡しても実際には
     /// 削除されない(エラーにもならず、静かに何も起きない)という制約があった。現在は
-    /// QooViewerApp.init()の通りBookmarkStore/ViewerViewModelとも同じmodelContainer.mainContextを
-    /// 共有しているため、この制約自体はもう無く、viewModel.bookmarksの要素を直接渡しても
-    /// 削除できる。それでもbookmarkStore.bookmarks(forBookID:)経由で取得し直す形を維持している
+    /// 保存データの行は窓口(`Records`)の値で、どちらも同じ窓口を通すため、この制約自体はもう無い。
+    /// それでもbookmarkStore.bookmarks(forBookID:)経由で取得し直す形を維持している
     /// のは、bookmarkStore.delete(_:)がこのストア自身のキャッシュ無効化・bookmarksDidChange通知
     /// までまとめて行う唯一の削除口だからで(ViewerViewModel側に独自の削除処理を重複して持たせ
     /// ない設計。ViewerViewModel.addBookmark()直後のコメント参照)、コンテキストの分裂とは無関係に
@@ -4302,7 +4301,7 @@ struct ViewerView: View {
             UserFeedback.beep()
             return
         }
-        // addBookmark(atIndex:)は同期的にmodelContext.save()・reloadBookmarks()まで行うため、
+        // addBookmark(atIndex:)は窓口の写しへの書き込みとreloadBookmarks()まで同期的に行うため(保存は窓口の実行者へ送るだけ)、
         // 呼び出し直後の時点でviewModel.bookmarksは既に新しいブックマークを含んでいる。
         if let added = viewModel.bookmarks.first(where: { $0.pageIndex == index }) {
             showToast(

@@ -15,7 +15,7 @@ import SwiftData
 /// 実在する。idはinit時に毎回`UUID()`で新規生成するだけで、アプリ側が既存行と照合して再利用する
 /// ことは無いため、一意性を保証するためにSwiftData側の一意制約に頼る必要は元々無い。
 @Model
-final class Bookmark {
+nonisolated final class Bookmark {
     var id: UUID
     var bookID: String
     /// このブックマークが指すページの位置(実際の読書順の配列のインデックス)。

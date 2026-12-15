@@ -24,7 +24,7 @@
 | フォルダのアクセス権 | UserDefaults(`qooViewer.grantedFolderBookmarks`) | `FolderAccessStore` | 全削除でも残す。**保存データの書き出しには入らない**(書き出した端末でしか意味を持たないブックマーク) |
 | 最後に開いていた本 | UserDefaults(`qooViewer.lastActiveBookPath`)+ ブックマークは項目の記録(札 `.lastBook`。2026-12-13 まではブックマークだけを `qooViewer.lastActiveBookBookmark` に持っていた ―― 次に記録するまで読む) | `LastActiveBookStore` | 1件。パスは移動に付いていく(`relocate(using:)`) |
 | キー・マウスの割り当て | UserDefaults(JSON、`*.v1` キー) | `KeyBindingStore` | 保存データの書き出しに入る(2026-09-23。環境設定と同じカテゴリ) |
-| メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする |
+| メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする。保存は FileIO の上で 1 つずつ、そのときの最新の中身だけ(corpus.json と同じ形。段 8 ―― 以前はメインで同期に書いていた) |
 | シークレットフォルダ | UserDefaults(`qooViewer.secretFolders`、パスの配列。移行の印 `qooViewer.secretFolders.didMigrateLegacy` / 知らせの印 `…migrationNoticePending`) | `SecretFolderStore` | **`qooViewer.pref.*` には置かない**(「初期設定に戻す」で黙って消えると記録が再開する)。保存データの書き出しには「環境設定」のカテゴリと一緒に入る(取り込みは足すだけ。→ [08](08-export-and-import.md#シークレットフォルダformatversion-7)) |
 | メタデータの下書き(ロックしていない値) | Application Support/qooMeta/drafts.json | `MetadataDraftStore` | ― |
 | スマートライブラリ(対象フォルダ・スマートコレクション・ピン留め) | UserDefaults(JSON、`qooViewer.smartLibrary.store`) | `SmartLibraryStore` | 保存データの書き出しに入る(2026-09-23。対象フォルダはパスだけ) |
@@ -50,8 +50,14 @@
 
 - 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow` / `BookLayoutRow` / `PageLayoutRow` / `PageRotationRow` / `BookMetadataRow` /
   `LibraryRow` / `CollectionRow` / `CollectionItemRow`)と `Records` の口(`rows` / `all` / `allIfReadable` / `row` / `insert` / `update` /
-  `delete` / `release` / `eraseBooks` / `rekeyBooks` / `flush`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
-- アプリに 1 つ(`AppStores.records`。画面は `\.records`、テストは `InMemoryLibrary.records`)。中のコンテキストは上の共有の 1 つ。
+  `delete` / `release` / `eraseBooks` / `rekeyBooks` / `flush` / `waitForWrites`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
+- アプリに 1 つ(`AppStores.records`。画面は `\.records`、テストは `InMemoryLibrary.records`)。
+- **実行者**(段 8、2026-12-16): モデルと `ModelContext` は窓口の実行者(`RecordExecutor`)だけが持ち、専用の直列のキューの上で作って使う。
+  窓口は値の写しを直してから、書き込みを実行者へ順に送る(どのウインドウの書き込みも 1 本の列に並び、書いた順にモデルへ書かれる)。
+  保存はメインの外で走り、メインは待たない。メインが待つのは、表を最初に読むとき(読むのは実行者)・`legacyAnchors`・`waitForWrites`
+  だけ(最初に読むときは、実行者に先に送った仕事が済むのも待つ)。`@ModelActor` は使わない(試作でメインで走った)。
+  テストがモデルを直に組み・読むときは `withStoreContextForTesting`(実行者の上で同じコンテキストを渡す。テストは
+  `InMemoryLibrary.storeContext`)。
 - 写し: 表ごとに最初に使うときに全行を 1 度だけ読み、以後の読みは写しから。`#Predicate` は使わない(規約 3)。
 - 本ごと・ページごとに 1 行の表は、`insert` が同じ鍵の行を書き換えて 1 行に保つ(2026-12-15、段 R。呼ぶ側が足す前に引き忘れても
   行は増えない)。
@@ -63,9 +69,15 @@
 - 親を持つ表(`ChildRow`: コレクション ← グループ、本 ← コレクション)は、窓口が親ごとにまとめて親の子の並びへつなぎ・外す
   (1 行ずつだと逆向きの配列を毎回書き直す)。親の子は `rows(_:parent:)` で引く。親を消すと子と孫は削除の連鎖で消え、写しからも外す。
   `release(_:)` は表の写しを手放す(コレクション機能を OFF にしたとき)。
-- 書くのは変わった欄だけ(同じ行を 2 つのウインドウが別々の欄で直しても、互いの欄を書き戻さない)。`deferred` の書き込みは保存せず、
-  **呼ぶ側が後で `flush` する**(操作の終わり、またはビューアの読書位置の 0.4 秒の予約 ―― 以前のビューアのデバウンスと同じ。窓口は保存を予約しない)。
-  `flush` しないなら、以前と同じく次の保存に任せる所(本を開いたときの読書位置の指紋の記録など)だけ。
+- 書くのは変わった欄だけ(同じ行を 2 つのウインドウが別々の欄で直しても、互いの欄を書き戻さない)。`deferred` でない書き込みは
+  その場で保存を実行者へ送る。`deferred` の書き込みはすぐには保存せず、**呼ぶ側が後で `flush` する**(操作の終わり、またはビューアの
+  読書位置の 0.4 秒の予約 ―― 以前のビューアのデバウンスと同じ)。`flush` は保存を送るだけで待たない。`flush` されずに残った分
+  (本を開いたときの読書位置の指紋の記録など)は、保存していない最初の書き込みから 15 秒後に実行者が保存する(段 8。段 7 までの
+  メインのコンテキストの自動保存の時期 ―― 2026-12-16 に macOS 27 で実測 14.5 秒。メインの外のコンテキストは自動保存を有効にしても
+  保存しなかったので、窓口が受け持つ。依頼者の判断「なるべく v1.90 と同じ」。計画 docs/plans/db-stage8-executor-plan-2026-12-16.md の表 7)。
+- 保存を待つのは、保存できたかを使う所(下書きの移行は失敗ならファイルを消さない・表紙の分離の移行の済み印)と、終了
+  (`applicationWillTerminate` が `waitForWrites` で残った仕事と保存を待つ)とテストだけ(`waitForWrites()`。保存できたか、保存するものが
+  無ければ true)。
 - `rekeyBooks` は移った先に渡した表のどれかで行があれば、どの表も動かさない(一緒に動く表のまとまりで決める。段 3 で表ごとから替えた
   ―― 以前の `LayoutStore` の 3 つの表の和と同じ)。フォルダの本のページの鍵も書き換え(行が自分の鍵の欄を書き換える ――
   `RecordRow.relocatePageKeys`。本の設定は並び `pageOrderOverride` の鍵も)、ファイル名から作った題を持つ行は題も新しいファイル名にする
@@ -76,7 +88,6 @@
   ページ単位のレイアウト・画像の向き、何行も ―― ブックマーク)。`rows(bookID:)` はその本の行を全部、読み込み・作った順に返す。
 - 付け替えの行き先の行が譲ってよい行(`RecordRow.yieldsToRelocatedRow`。今はメタデータのファイル名の読みだけの行)で、元の行が
   譲らない行なら、行き先の行を消してから付け替える(段 4。以前のメタデータのストアが自分でしていた置き換えと同じ決まり)。`rekeyBooks` は実際に動かした組を返す。
-  `flush` は保存できたかを返す(保存するものが無ければ true)。
 - レイアウト: `LayoutStore` は写しを持たず窓口を通し、操作の中の書き込みを `deferred` で積んで最後に `flush` で 1 回保存する
   (以前と同じく操作 1 回に 1 回)。保存の失敗は窓口が記録する(以前の `lastSaveErrorMessage` は読む所が無かったので外した)。
   ビューアは本の設定を持たず、読むたびに `LayoutStore` から引く(以前は生きたモデルを持っていたので書いた直後の値が見えていた。
@@ -96,12 +107,14 @@
   返す(移行のほかに旧列を読む所は無い)。4 つのストア・`BookRecordRelocator`・`ViewerViewModel` は記録のためだけに持っていた
   `modelContext` を外した。
   窓口の写しは全行の全部の列を値の型へ写すので、5 万行ではストアの init が約 0.8 秒長くなる(以前は起動の 2 秒後のメタデータ生成が
-  同じだけ読んでいた。起動の流れ全体の差は約 +0.2 秒。利用者の判断で受け入れ、読む時期の見直しは段 8 ―― 計画の「段 4 の中身」)。
+  同じだけ読んでいた。起動の流れ全体の差は約 +0.2 秒。利用者の判断で受け入れた ―― 計画の「段 4 の中身」。段 8 で読むのは実行者に
+  なったが、最初の窓の前にメインが読み終えるまで待つ形は残した ―― 窓を隠してメインを止めない形は依頼者の判断で見送り、段 8 の計画の表 7)。
 
 ## SwiftData の使い方 ―― 踏んだ落とし穴と規約
 
-`QooViewerApp.modelContainer` が1つの `ModelContainer` を作り、**`mainContext` を全ストアと
-`@Environment(\.modelContext)` が共有**します。
+`QooViewerApp.modelContainer` が1つの `ModelContainer` を作り、**行の窓口の実行者が持つ 1 つのコンテキストを全ストアが共有**します
+(段 8、2026-12-16。それまでは `mainContext` を全ストアと `@Environment(\.modelContext)` が共有していた。アプリは `mainContext` も
+`.modelContainer`・`.modelContext` も使わない)。
 
 1. **`ModelContext` を増やさない。** 以前、ストアごとにコンテキストを分けていたところ、一方の
    コンテキストのオブジェクトへの更新・削除がもう一方に反映されず、静かに失敗していた。
@@ -552,7 +565,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   `persistState` は何も書かない。ファイル由来のブックマーク・メタデータは
   `ephemeralBookmarks` / `ephemeralMetadata`(メモリ上)に置いて合成する。`resolveKeys` は
   `persists: false` で「あるべき番号」を返すだけにし、表示用の独立コピーへ反映する
-  (共有コンテキストのマネージドオブジェクトは save せずに書き換えても自動保存される)。
+  (共有コンテキストのモデルは save せずに書き換えても保存される ―― 段 8 からは窓口の 15 秒後の保存か終了の待ちで)。
 - ファイルブラウザ(改善要望7)は、ファイル操作そのものは許し、よく使う項目・最後に表示したフォルダ・一括リネームの前回の入力を書かない。
   `FileBrowserState.isPrivate` は ContentView が `@StateObject` を作る時点で渡す(タブバーの「＋」のタブは、つなぐのが正当なタブと
   分かった後なので、2026-09-23 までは「シークレットモードで起動」のときに「＋」のタブが記録を書いていた。`ContentView.connectWindowState`)。

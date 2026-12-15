@@ -489,16 +489,48 @@ final class MetadataRulesStore {
         }
     }
 
+    /// 書き込みは画面の外で、**1 つずつ**、書くのはそのときの最新の中身だけ(corpus.json の保存 `MetadataCorpusStore.save` と同じ形。
+    /// 段 8 ―― 以前はメインで同期に書いていた。並べて走らせると古い中身が後から書き終えて残ることがあるので、走っている間の頼みは
+    /// 1 回にまとめる)。符号化は中身が小さいのでメインで、書き込みは FileIO の上で。書けなかった理由は `storageIssue` に残す。
     func save() {
         guard !holdsSaving else { return }
+        needsSave = true
+        guard saving == nil else { return }
+        saving = Task { [weak self] in
+            while let data = self?.takeDataToSave() {
+                let url = self?.url
+                guard let url else { break }
+                let failure: String? = await FileIO.perform(qos: .utility) {
+                    do {
+                        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try data.write(to: url, options: .atomic)
+                        return nil
+                    } catch {
+                        return error.localizedDescription
+                    }
+                }
+                if let failure { self?.storageIssue = .notSaved(failure) }
+            }
+            self?.saving = nil
+        }
+    }
+
+    /// 書いている保存(`save`)。
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    /// 書いている間にまた変わった(書き終えたら、そのときの中身でもう 1 回書く)。
+    @ObservationIgnored private var needsSave = false
+
+    /// 書くべき変化が残っていれば、その中身を符号化したもの(`save`)。符号化できなければ理由を残して書かない。
+    private func takeDataToSave() -> Data? {
+        guard needsSave else { return nil }
+        needsSave = false
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         do {
-            let data = try encoder.encode(Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders))
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            return try encoder.encode(Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders))
         } catch {
             storageIssue = .notSaved(error.localizedDescription)
+            return nil
         }
     }
 

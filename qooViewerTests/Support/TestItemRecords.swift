@@ -11,6 +11,6 @@ enum TestItemRecords {
     static func make() throws -> ItemRecords {
         let container = try ModelContainer(
             for: ItemRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        return ItemRecords(records: Records(modelContext: ModelContext(container)))
+        return ItemRecords(records: Records(container: container))
     }
 }

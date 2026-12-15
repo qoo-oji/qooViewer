@@ -13,7 +13,7 @@ import SwiftData
 /// 2026-12-13 から書かない旧列(`bookmarkData`・`inodeNumber`・`volumeDeviceNumber`・`volumeUUID`)は書かない。差分の書き込みは
 /// それらに触れないので、残っている値はそのまま(`ItemRecords.migrateIfNeeded` が読む移行の元)。保存データの JSON の書き出しの
 /// 識別子は、ほかの項目と同じく同定の記録から読む(段 6。段 4〜5 は旧列の識別子を読みだけの欄で持っていた)。
-struct BookMetadataRow: Equatable {
+nonisolated struct BookMetadataRow: Equatable {
     var bookID: String
     var author: String
     var title: String
@@ -180,7 +180,7 @@ struct BookMetadataRow: Equatable {
     }
 }
 
-extension BookMetadataRow: RecordRow {
+nonisolated extension BookMetadataRow: RecordRow {
     typealias Model = BookMetadata
 
     /// 本ごとに 1 行(窓口の `insert` が保つ)。

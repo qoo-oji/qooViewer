@@ -29,7 +29,7 @@ struct MetadataDraftStoreTests {
         library.metadata.upsert(bookID: "/架空/ロックした本.zip", values: BookMetadataValues(title: "ロックした題"))
 
         let store = MetadataDraftStore(url: url)
-        store.migrate(into: library.metadata, rules: library.metadataRules.rules)
+        store.migrate(into: library.metadata, records: library.records, rules: library.metadataRules.rules)
         let moved = try #require(library.metadata.record(forBookID: "/架空/本.zip"))
         #expect(!moved.isLocked)
         #expect(moved.values.title == "架空の題")

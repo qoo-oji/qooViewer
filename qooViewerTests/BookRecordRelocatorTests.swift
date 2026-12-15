@@ -29,7 +29,7 @@ struct BookRecordRelocatorTests {
         ))
         _ = library.metadata.upsert(bookID: book.path, author: "A", title: "T", series: "", seriesIndex: "", anchors: .probe(book))
         library.records.insert(ReadingStateRow(bookID: book.path))
-        try library.context.save()
+        try library.storeContext { try $0.save() }
         return collection
     }
 
@@ -53,8 +53,8 @@ struct BookRecordRelocatorTests {
         #expect(library.bookmarks.bookmarks(forBookID: newPath).count == 1)
         #expect(library.bookmarks.bookmarks(forBookID: book.path).isEmpty)
         #expect(library.metadata.metadata(forBookID: newPath)?.author == "A")
-        let states = try library.context.fetch(FetchDescriptor<BookReadingState>())
-        #expect(states.map(\.bookID) == [newPath])
+        let states = try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) }
+        #expect(states == [newPath])
     }
 
     @Test("本そのものの名前を変えたら、棚のキャプションも新しいファイル名になる。取り消しで戻せば元へ戻る")
@@ -123,13 +123,13 @@ struct BookRecordRelocatorTests {
         #expect(library.bookmarks.addBookmark(bookID: from.path, pageIndex: 0, name: "moved"))
         #expect(library.bookmarks.addBookmark(bookID: to.path, pageIndex: 0, name: "replaced"))
         library.records.insert(ReadingStateRow(bookID: to.path, lastPageIndex: 9))
-        try library.context.save()
+        try library.storeContext { try $0.save() }
 
         await makeRelocator(library).apply(FileSystemChange(relocations: [.init(from: from, to: to)], replaced: [to])).value
 
         #expect(library.bookmarks.bookmarks(forBookID: to.path).map(\.name) == ["moved"])
         #expect(library.bookmarks.bookmarks(forBookID: from.path).isEmpty)
-        let states = try library.context.fetch(FetchDescriptor<BookReadingState>())
+        let states = try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) }
         #expect(states.isEmpty, "置き換えられた本の読書位置は消える(移した本は読書位置を持っていなかった)")
     }
 
@@ -144,7 +144,7 @@ struct BookRecordRelocatorTests {
         #expect(library.bookmarks.addBookmark(bookID: from.path, pageIndex: 0, name: "moved"))
         #expect(library.bookmarks.addBookmark(bookID: to.path, pageIndex: 0, name: "replaced"))
         library.records.insert(ReadingStateRow(bookID: to.path, lastPageIndex: 9))
-        try library.context.save()
+        try library.storeContext { try $0.save() }
         let relocator = makeRelocator(library)
 
         await relocator.apply(FileSystemChange(
@@ -152,14 +152,14 @@ struct BookRecordRelocatorTests {
         )).value
         #expect(library.bookmarks.bookmarks(forBookID: to.path).map(\.name) == ["moved"])
         #expect(library.bookmarks.bookmarks(forBookID: trashed.path).map(\.name) == ["replaced"], "置き換えられた本の保存データを消した")
-        #expect(try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) == [trashed.path])
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) } == [trashed.path])
 
         // ⌘Z: 移した本を元へ戻し(移動の取り消し)、置き換えられた本をゴミ箱から戻す。
         await relocator.apply(FileSystemChange(relocations: [.init(from: to, to: from)])).value
         await relocator.apply(FileSystemChange(returnedFromTrash: [.init(from: trashed, to: to)])).value
         #expect(library.bookmarks.bookmarks(forBookID: from.path).map(\.name) == ["moved"])
         #expect(library.bookmarks.bookmarks(forBookID: to.path).map(\.name) == ["replaced"])
-        #expect(try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) == [to.path])
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) } == [to.path])
     }
 
     @Test("別ボリュームへ移した本も付いていく: inode とブックマークを新しい場所で取り直し、棚で「見つからない」にならない")

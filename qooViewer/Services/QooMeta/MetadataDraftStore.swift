@@ -6,7 +6,7 @@ import QooMetaKit
 /// 2026-09-21〜22 は「ロック = 登録」で、ロックしていない本の直した値は DB に書かず、ここ(コンテナの
 /// Application Support/qooMeta/drafts.json。**蔵書の名前が入る**)に持っていた。利用者の指示(2026-09-22)で、解析した本は
 /// すべて DB に登録し、直した欄も行に持つようになった(`BookMetadata.edits`)ので、起動時に 1 度だけ DB へ移して
-/// ファイルを消す(`migrate(into:rules:)`)。
+/// ファイルを消す(`migrate(into:records:rules:)`)。
 ///
 /// ■ 読めないファイルは消さない
 /// 読めなかった drafts.json(qooMeta の版が上がって `Confirmation` の形が変わった、など)は、隣へ写しを残す(`drafts.unreadable-<日時>.json`)。
@@ -56,7 +56,7 @@ final class MetadataDraftStore {
     /// 行には直した欄とルールセットを入れる。**ロックした行は変えない**(以前から、登録した値が下書きより優先だった)。
     /// - Returns: 移した本の数。
     @discardableResult
-    func migrate(into metadataStore: BookMetadataStore, rules: CompiledRules) -> Int {
+    func migrate(into metadataStore: BookMetadataStore, records: Records, rules: CompiledRules) -> Int {
         guard !drafts.isEmpty else { return 0 }
         var entries: [BookMetadataStore.BatchEntry] = []
         for (bookID, draft) in drafts.sorted(by: { $0.key < $1.key }) {
@@ -69,7 +69,8 @@ final class MetadataDraftStore {
         }
         let count = metadataStore.upsertAll(entries)
         // DB への保存が失敗したら、ファイルは消さない(次の起動でもう一度移す。2026-09-22 の 2 回目の監査の 6)。
-        guard metadataStore.lastSaveErrorMessage == nil else { return 0 }
+        // 保存はメインの外で走る(段 8)ので、終わるまで待って答えを見る。起動時に一度だけ、移す下書きがあるときだけ待つ。
+        guard records.waitForWrites() else { return 0 }
         drafts = [:]
         try? FileManager.default.removeItem(at: url)
         return count

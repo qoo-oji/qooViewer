@@ -9,7 +9,7 @@ import SwiftData
 ///
 /// 2026-12-13 から読み書きしない旧列(`bookmarkData`・`inodeNumber`・`volumeDeviceNumber`・`volumeUUID`)は持たない。差分の書き込みは
 /// 持たない列に触れないので、残っている値はそのまま(`ItemRecords.migrateIfNeeded` が読む移行の元)。
-struct BookmarkRow: Equatable, Identifiable {
+nonisolated struct BookmarkRow: Equatable, Identifiable {
     var id: UUID
     var bookID: String
     var pageIndex: Int
@@ -42,7 +42,7 @@ struct BookmarkRow: Equatable, Identifiable {
     }
 }
 
-extension BookmarkRow: RecordRow {
+nonisolated extension BookmarkRow: RecordRow {
     typealias Model = Bookmark
 
     /// 本ごとに何行も持つ(`rows(bookID:)` はその本の行を全部返す)。

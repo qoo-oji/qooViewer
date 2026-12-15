@@ -29,7 +29,7 @@ struct LibraryBackupTests {
         state.isAtLastPage = true
         state.recordedPageCount = 40
         source.records.insert(state)
-        try source.context.save()
+        try source.storeContext { try $0.save() }
 
         let (file, _) = await source.buildExportFile(.everything)
         #expect(file.readingStates?.count == 1)
@@ -39,9 +39,7 @@ struct LibraryBackupTests {
         let summary = await target.apply(file, policies: .all(.merge))
         #expect(summary.readingStatesImportedBooks == 1)
 
-        let imported = try #require(
-            ((try? target.context.fetch(FetchDescriptor<BookReadingState>())) ?? []).first
-        )
+        let imported = try #require(target.records.all(ReadingStateRow.self).first?.row)
         #expect(imported.bookID == "/tmp/book.cbz")
         #expect(imported.lastPageIndex == 12)
         #expect(imported.lastPageKey == "012.png")
@@ -57,7 +55,7 @@ struct LibraryBackupTests {
         let source = try InMemoryLibrary(label: "backup-src")
         defer { source.close() }
         source.records.insert(ReadingStateRow(bookID: "/tmp/book.cbz", lastPageIndex: 30))
-        try source.context.save()
+        try source.storeContext { try $0.save() }
         let (file, _) = await source.buildExportFile(.everything)
 
         for (policy, expected) in [(LibraryImportExportService.ImportPolicy.merge, 5),
@@ -65,10 +63,10 @@ struct LibraryBackupTests {
             let target = try InMemoryLibrary(label: "backup-dst")
             defer { target.close() }
             target.records.insert(ReadingStateRow(bookID: "/tmp/book.cbz", lastPageIndex: 5))
-            try target.context.save()
+            try target.storeContext { try $0.save() }
 
             await target.apply(file, policies: .all(policy))
-            let rows = (try? target.context.fetch(FetchDescriptor<BookReadingState>())) ?? []
+            let rows = target.records.all(ReadingStateRow.self).map(\.row)
             #expect(rows.count == 1)
             #expect(rows.first?.lastPageIndex == expected)
         }

@@ -23,7 +23,7 @@ struct ViewerViewModelTests {
         viewer.flushPendingSave()
         harness.library.records.flush()
         let otherID = harness.library.records.insert(ReadingStateRow(bookID: "/qooViewerTests/other-window"))
-        let saves = NotificationLog(ModelContext.didSave, object: harness.library.context)
+        let saves = harness.library.countSaves()
 
         viewer.jump(toPageIndex: 3)
         await viewer.settle()

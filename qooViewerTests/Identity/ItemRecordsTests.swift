@@ -159,21 +159,22 @@ struct ItemRecordsTests {
     func migrationMergesTheFourTables() throws {
         let library = try InMemoryLibrary(label: "item-records-migrate")
         defer { library.close() }
-        let context = library.context
-        let layout = BookLayoutSettings(bookID: "/books/a")
-        layout.inodeNumber = 1
-        layout.volumeDeviceNumber = 7
-        context.insert(layout)
-        let item = CollectionItem(bookID: "/books/a/", title: "a", collection: nil)
-        item.bookmarkData = Self.bookmarkA
-        item.inodeNumber = 1
-        item.volumeDeviceNumber = 7
-        item.volumeUUID = "VOL-A"
-        context.insert(item)
-        let metadata = BookMetadata(bookID: "/books/z")
-        metadata.bookmarkData = Data()
-        context.insert(metadata)
-        try context.save()
+        try library.storeContext { context in
+            let layout = BookLayoutSettings(bookID: "/books/a")
+            layout.inodeNumber = 1
+            layout.volumeDeviceNumber = 7
+            context.insert(layout)
+            let item = CollectionItem(bookID: "/books/a/", title: "a", collection: nil)
+            item.bookmarkData = Self.bookmarkA
+            item.inodeNumber = 1
+            item.volumeDeviceNumber = 7
+            item.volumeUUID = "VOL-A"
+            context.insert(item)
+            let metadata = BookMetadata(bookID: "/books/z")
+            metadata.bookmarkData = Data()
+            context.insert(metadata)
+            try context.save()
+        }
 
         let records = library.layouts.records
         let defaults = library.backupDefaults
@@ -189,17 +190,18 @@ struct ItemRecordsTests {
     func migrationRunsEvenWhenRecordsWereWrittenFirst() throws {
         let library = try InMemoryLibrary(label: "item-records-migrate-late")
         defer { library.close() }
-        let context = library.context
-        let layout = BookLayoutSettings(bookID: "/books/a")
-        layout.bookmarkData = Self.bookmarkA
-        layout.inodeNumber = 1
-        layout.volumeDeviceNumber = 7
-        layout.volumeUUID = "VOL-A"
-        context.insert(layout)
-        let metadata = BookMetadata(bookID: "/books/b")
-        metadata.bookmarkData = Self.bookmarkB
-        context.insert(metadata)
-        try context.save()
+        try library.storeContext { context in
+            let layout = BookLayoutSettings(bookID: "/books/a")
+            layout.bookmarkData = Self.bookmarkA
+            layout.inodeNumber = 1
+            layout.volumeDeviceNumber = 7
+            layout.volumeUUID = "VOL-A"
+            context.insert(layout)
+            let metadata = BookMetadata(bookID: "/books/b")
+            metadata.bookmarkData = Self.bookmarkB
+            context.insert(metadata)
+            try context.save()
+        }
         let records = library.layouts.records
         // 移行より先に書かれた記録: 別の項目(自動リネームの対象)と、同じ本(開いたときの新しいブックマーク)。
         records.register("/folders/target", anchors: BookRowAnchors(mountVolume: "VOL-T"), owner: .autoRenameTarget)
@@ -226,17 +228,18 @@ struct ItemRecordsTests {
     func migrationTakesTheNewestBookmark() throws {
         let library = try InMemoryLibrary(label: "item-records-migrate-newest")
         defer { library.close() }
-        let context = library.context
-        let now = Date()
-        let layout = BookLayoutSettings(bookID: "/books/a")
-        layout.bookmarkData = Self.bookmarkA
-        layout.updatedAt = now.addingTimeInterval(-3600)
-        context.insert(layout)
-        let bookmark = Bookmark(bookID: "/books/a", pageIndex: 0, name: "p1")
-        bookmark.bookmarkData = Self.bookmarkB
-        bookmark.updatedAt = now
-        context.insert(bookmark)
-        try context.save()
+        try library.storeContext { context in
+            let now = Date()
+            let layout = BookLayoutSettings(bookID: "/books/a")
+            layout.bookmarkData = Self.bookmarkA
+            layout.updatedAt = now.addingTimeInterval(-3600)
+            context.insert(layout)
+            let bookmark = Bookmark(bookID: "/books/a", pageIndex: 0, name: "p1")
+            bookmark.bookmarkData = Self.bookmarkB
+            bookmark.updatedAt = now
+            context.insert(bookmark)
+            try context.save()
+        }
 
         let records = library.layouts.records
         #expect(records.migrateIfNeeded(defaults: library.backupDefaults) == 1)

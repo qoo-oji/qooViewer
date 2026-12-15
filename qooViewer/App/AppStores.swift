@@ -1,5 +1,4 @@
 import Combine
-import SwiftData
 import SwiftUI
 
 /// QooViewerAppが起動時に1度だけ生成して持ち続ける、アプリ全体で共有するストア一式。
@@ -45,7 +44,7 @@ final class AppStores: ObservableObject {
     /// 複数ウインドウ/タブに対応するための調整役。詳細はLaunchCoordinator.swiftのコメント参照。
     let launchCoordinator: LaunchCoordinator
     /// ブックマーク(すべての本を横断)。RecentFilesStore等と違いSwiftDataで永続化するため、
-    /// modelContainerから作ったModelContextを渡して生成する(以下の2つも同じ)。
+    /// 行の窓口(`Records`)を渡して生成する(以下の2つも同じ)。
     let bookmarkStore: BookmarkStore
     /// ページレイアウト設定(すべての本を横断)。
     let layoutStore: LayoutStore
@@ -139,10 +138,8 @@ final class AppStores: ObservableObject {
     private var didSweepLibraryOrphans = false
     /// 作ったときの選択(AppStores.Dependencies)。起動の後で切り替わる仕事(機能の ON/OFF)も、これに従う。
     private let dependencies: Dependencies
-    /// 保存データ(SwiftData)。5 つのストアとスマートライブラリが共有する 1 つ。
-    let modelContext: ModelContext
-    /// 保存データの行の窓口(2026-12-14 の段 1。今は読書位置だけ。docs/plans/db-commonization-plan-2026-12-14.md)。アプリに 1 つで、
-    /// ウインドウ・タブはこれを共有する(中のコンテキストは上の共有の 1 つ)。
+    /// 保存データの行の窓口(2026-12-14 の段 1。docs/plans/db-commonization-plan-2026-12-14.md)。アプリに 1 つで、
+    /// ウインドウ・タブはこれを共有する(中のコンテキストは窓口の実行者だけが持つ ―― 段 8)。
     let records: Records
 
     /// アプリ本体の入口(`Dependencies.live()`)。
@@ -150,7 +147,7 @@ final class AppStores: ObservableObject {
         self.init(dependencies: .live())
     }
 
-    /// 置き場所と配線を選んで作る。テストは自分の ModelContext・suite・一時フォルダ・知らせの箱を渡す(Dependencies の型コメント)。
+    /// 置き場所と配線を選んで作る。テストは自分の容れ物・suite・一時フォルダ・知らせの箱を渡す(Dependencies の型コメント)。
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
         let defaults = dependencies.defaults
@@ -166,9 +163,7 @@ final class AppStores: ObservableObject {
         preferences = AppPreferences(defaults: defaults)
         keyBindingStore = KeyBindingStore(defaults: defaults)
         // 行の窓口は履歴より先に作る(履歴が同定の記録 ―― 窓口の表 ―― を使う。窓口は作っても何も読まない)。
-        let context = dependencies.modelContext
-        modelContext = context
-        let records = Records(modelContext: context)
+        let records = Records(container: dependencies.modelContainer)
         self.records = records
         recentFiles = RecentFilesStore(defaults: defaults, records: ItemRecords(records: records))
         folderAccess = FolderAccessStore(defaults: defaults)
@@ -332,7 +327,7 @@ final class AppStores: ObservableObject {
             // 片付けない)。値の写しだけでファイルに触れない。テストの中では動かさない(テストのホストは Debug の保存データを使う)。
             prepareItemRecords()
             collectionStore.renameGroupsClashingWithDefaultName()
-            dependencies.metadataDraftStore?.migrate(into: metadataStore, rules: metadataRulesStore.rules)
+            dependencies.metadataDraftStore?.migrate(into: metadataStore, records: records, rules: metadataRulesStore.rules)
             pruneParsedOnlyMetadata()
             // アプリの外で名前を変えた本の保存データを付け替え(ExternalMoveSweeper)、本ではないフォルダ(棚を 1 冊として
             // 開いていた頃の記録)の保存データを消す(NonBookFolderSweeper)。どちらも 2026-09-22、利用者の指示。

@@ -7,12 +7,12 @@ import Testing
 /// 行の窓口の、段 5 で足した口と約束(2026-12-15 ―― docs/plans/db-commonization-plan-2026-12-14.md「段 5 の中身」の確かめる項目 1):
 /// 親子(`ChildRow`・`rows(_:parent:)`)、まとめての `insert`、自前の id(`IdentifiedRow`)、写しの手放し(`release`)、コレクションの 3 つの行の型。
 ///
-/// どれもディスク上の使い捨てのストアで、窓口とコンテナを `do { }` の中で使い切ってから開き直して確かめる(写しではなくストアに残ったか)。
+/// どれもディスク上の使い捨てのストアで、窓口とコンテナを `do { }` の中で実行者の保存を待って使い切ってから開き直して確かめる(写しではなくストアに残ったか)。
 @MainActor
 struct RecordsParentChildTests {
     private func reopen(_ store: DisposableStore) throws -> (ModelContainer, Records) {
         let container = try store.openCurrent()
-        return (container, Records(modelContext: container.mainContext))
+        return (container, Records(container: container))
     }
 
     /// グループ 1・コレクション 1・本 `count` 冊を作る。
@@ -32,13 +32,14 @@ struct RecordsParentChildTests {
         let ids: [UUID]
         let collectionID: UUID
         do {
-            let (container, records) = try reopen(store)
+            let (_, records) = try reopen(store)
             let tree = makeTree(records, count: 5)
             ids = tree.items.map(\.id)
             collectionID = tree.collection.id
             #expect(Set(records.rows(CollectionItemRow.self, parent: collectionID).map(\.row.id)) == Set(ids))
-            let model = try #require(try container.mainContext.fetch(FetchDescriptor<BookCollection>()).first)
-            #expect(Set(model.items.map(\.id)) == Set(ids))
+            let modelItems = try #require(try records.withStoreContextForTesting { try $0.fetch(FetchDescriptor<BookCollection>()).first.map { $0.items.map(\.id) } })
+            #expect(Set(modelItems) == Set(ids))
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         let children = records.rows(CollectionItemRow.self, parent: collectionID)
@@ -59,6 +60,7 @@ struct RecordsParentChildTests {
             #expect(records.all(CollectionRow.self).isEmpty)
             #expect(records.all(CollectionItemRow.self).isEmpty)
             #expect(records.all(LibraryRow.self).map(\.row.id) == [other.id])
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         #expect(records.all(LibraryRow.self).count == 1)
@@ -78,11 +80,12 @@ struct RecordsParentChildTests {
             records.delete(tree.items.prefix(2).map { RecordID(value: $0.id) })
             kept = tree.items.suffix(2).map(\.id)
             #expect(Set(records.rows(CollectionItemRow.self, parent: collectionID).map(\.row.id)) == Set(kept))
+            #expect(records.waitForWrites())
         }
-        let (container, records) = try reopen(store)
+        let (_, records) = try reopen(store)
         #expect(Set(records.rows(CollectionItemRow.self, parent: collectionID).map(\.row.id)) == Set(kept))
-        let model = try #require(try container.mainContext.fetch(FetchDescriptor<BookCollection>()).first)
-        #expect(Set(model.items.map(\.id)) == Set(kept))
+        let modelItems = try #require(try records.withStoreContextForTesting { try $0.fetch(FetchDescriptor<BookCollection>()).first.map { $0.items.map(\.id) } })
+        #expect(Set(modelItems) == Set(kept))
     }
 
     @Test("子の親の id を変えると、新しい親につながる(開き直しても)")
@@ -100,6 +103,7 @@ struct RecordsParentChildTests {
             records.update(CollectionRow.self, id: RecordID(value: moving)) { $0.libraryID = target }
             #expect(records.rows(CollectionRow.self, parent: target).map(\.row.id) == [moving])
             #expect(records.rows(CollectionRow.self, parent: tree.library.id).isEmpty)
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         #expect(records.rows(CollectionRow.self, parent: target).map(\.row.id) == [moving])
@@ -115,6 +119,7 @@ struct RecordsParentChildTests {
         do {
             let (_, records) = try reopen(store)
             #expect(records.insert(library) == RecordID(value: library.id))
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         #expect(records.row(LibraryRow.self, id: RecordID(value: library.id))?.name == "Group")
@@ -132,6 +137,7 @@ struct RecordsParentChildTests {
             records.release(CollectionItemRow.self)
             added = CollectionItemRow(bookID: "/books/new", title: "New", collectionID: tree.collection.id)
             records.insert(added)
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         #expect(records.all(CollectionItemRow.self).count == 3)
@@ -160,6 +166,7 @@ struct RecordsParentChildTests {
             records.insert(library)
             records.insert(collection)
             records.insert(item)
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         #expect(records.row(LibraryRow.self, id: RecordID(value: library.id)) == library)

@@ -492,7 +492,7 @@ struct LayoutStoreTests {
         #expect(library.layouts.reconcileBookIDIfMoved(book: reopened) == source.book.id)
         let relocated = try #require(library.layouts.bookLayoutSettings(forBookID: reopened.id))
         #expect(relocated.updatedAt >= before)
-        #expect(try library.context.fetch(FetchDescriptor<BookLayoutSettings>()).first?.updatedAt ?? .distantPast >= before)
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookLayoutSettings>()).first?.updatedAt } ?? .distantPast >= before)
     }
 
     @Test("アプリの中の移動の付け替えでは、レイアウトの行の更新日は進まない(以前と同じ)")

@@ -9,13 +9,14 @@ import Testing
 /// 保存データの行の窓口(`Records`。2026-12-14、DB 操作の共通部品化の段 1 ―― docs/plans/db-commonization-plan-2026-12-14.md
 /// 「確かめる項目(段 1)」)。窓口の公開の口はどれもここから呼ぶ。
 ///
-/// 開き直しを通すものはディスク上の使い捨てのストア(`DisposableStore`)で、窓口とコンテナを `do { }` の中で使い切ってから開き直す。
+/// 開き直しを通すものはディスク上の使い捨てのストア(`DisposableStore`)で、窓口とコンテナを `do { }` の中で使い切ってから開き直す
+/// (保存は実行者で走るので、`do { }` の終わりに `waitForWrites` で済むのを待つ ―― 段 8)。
 @MainActor
 struct RecordsTests {
     /// 開き直した窓口(前の窓口とコンテナは呼び出し側が手放してあること)。
     private func reopen(_ store: DisposableStore) throws -> (ModelContainer, Records) {
         let container = try store.openCurrent()
-        return (container, Records(modelContext: container.mainContext))
+        return (container, Records(container: container))
     }
 
     @Test("書いた行は、閉じて開き直しても残る(遅らせた書き込みは flush で保存される)")
@@ -32,6 +33,8 @@ struct RecordsTests {
                 $0.isAtLastPage = true
             }
             records.flush()
+            // 開き直す前に、実行者へ送った保存が済むのを待つ(段 8)。
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         let found = try #require(records.rows(ReadingStateRow.self, bookID: "/books/a").first?.row)
@@ -82,6 +85,7 @@ struct RecordsTests {
             // 片方は向きだけ、もう片方は位置だけを直す(ViewerViewModel.persistState の「このウインドウで変えた欄だけ」)。
             records.update(ReadingStateRow.self, id: id) { $0.readingDirection = .leftToRight }
             records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = 5 }
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         let found = try #require(records.rows(ReadingStateRow.self, bookID: "/books/a").first?.row)
@@ -97,7 +101,7 @@ struct RecordsTests {
         let second = library.records.insert(ReadingStateRow(bookID: "/books/a", lastPageIndex: 2))
         #expect(second == first)
         #expect(library.records.rows(ReadingStateRow.self, bookID: "/books/a").map(\.row.lastPageIndex) == [2])
-        #expect(try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.lastPageIndex) == [2])
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.lastPageIndex) } == [2])
         // 本ごとに何行も持つ表(ブックマーク)は足す。
         library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "1"))
         library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "2"))
@@ -126,7 +130,7 @@ struct RecordsTests {
         library.records.flush()
         #expect(library.records.row(ReadingStateRow.self, id: id) == nil)
         #expect(library.records.all(ReadingStateRow.self).isEmpty)
-        #expect(try library.context.fetch(FetchDescriptor<BookReadingState>()).isEmpty)
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).isEmpty })
         // 同じ本の行を作り直しても、古い id は新しい行を指さない。
         let again = library.records.insert(ReadingStateRow(bookID: "/books/a"))
         library.records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = 9 }
@@ -153,8 +157,8 @@ struct RecordsTests {
         #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/a.cbz").first?.row.lastPageIndex == 4)
         #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/b.cbz").first?.row.lastPageIndex == 6)
         // モデルにも書いてある。
-        let stored = try library.context.fetch(FetchDescriptor<BookReadingState>())
-        #expect(Set(stored.map(\.bookID)) == ["/y/new", "/x/a.cbz", "/x/b.cbz"])
+        let stored = try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) }
+        #expect(Set(stored) == ["/y/new", "/x/a.cbz", "/x/b.cbz"])
     }
 
     @Test("rekeyBooks はファイル名から作った題を新しい名前にし、フォルダの本は名前の点の後ろも残し、入れた題は残す(段 7)")
@@ -215,7 +219,7 @@ struct RecordsTests {
         library.records.eraseBooks(["/books/a"], in: [ReadingStateRow.self, BookmarkRow.self])
         #expect(library.records.all(BookmarkRow.self).isEmpty)
         #expect(library.records.all(ReadingStateRow.self).map(\.row.bookID) == ["/books/b"])
-        #expect(try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) == ["/books/b"])
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) } == ["/books/b"])
     }
 
     @Test("知らない生の値(新しい版の読み方向など)は、読み書きで落ちない")
@@ -230,6 +234,7 @@ struct RecordsTests {
             // ほかの欄を直しても、知らない値はそのまま。
             records.update(ReadingStateRow.self, id: id) { $0.lastPageIndex = 3 }
             #expect(records.row(ReadingStateRow.self, id: id)?.readingDirection == .rightToLeft)   // 読むところで既定へ落とす
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         let found = try #require(records.rows(ReadingStateRow.self, bookID: "/books/a").first?.row)
@@ -276,6 +281,7 @@ struct RecordsTests {
             let id = records.insert(written)
             records.update(BookmarkRow.self, id: id, deferred: true) { $0.name = "第三話" }
             records.flush()
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         var expected = written
@@ -345,18 +351,19 @@ struct RecordsTests {
         #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/s2").map(\.row.lastPageIndex) == [2])
     }
 
-    @Test("deferred の書き込みは保存せず、flush が保存する(窓口は保存を予約しない ―― 段 R)")
+    @Test("deferred の書き込みはすぐには保存せず、flush が保存する(残った分を拾うのは約 15 秒後 ―― 段 8)")
     func deferredWritesWaitForFlush() async throws {
         let library = try InMemoryLibrary(label: "records-deferred-no-timer")
         defer { library.close() }
         _ = library.records.all(ReadingStateRow.self)
-        let saves = NotificationLog(ModelContext.didSave, object: library.context)
+        let saves = library.countSaves()
         let id = library.records.insert(ReadingStateRow(bookID: "/books/a"), deferred: true)
         library.records.update(ReadingStateRow.self, id: id, deferred: true) { $0.lastPageIndex = 3 }
-        // 待ち: 以前の窓口の予約(0.4 秒)より長く待って、保存が勝手に走らないことを見る。
+        // 待ち: ビューアの予約(0.4 秒)より長く、残った分を拾う保存(約 15 秒)より短く待って、保存が先に走らないことを見る。
         try await Task.sleep(nanoseconds: 800_000_000)
         #expect(saves.count == 0)
-        #expect(library.records.flush())
+        library.records.flush()
+        #expect(library.records.waitForWrites())
         #expect(saves.count == 1)
     }
 
@@ -366,17 +373,19 @@ struct RecordsTests {
         defer { library.close() }
         // 窓口が表を読み込むときの保存は数えない(数えるのは追加の分だけ)。
         _ = library.records.all(BookmarkRow.self)
-        let saves = NotificationLog(ModelContext.didSave, object: library.context)
+        let saves = library.countSaves()
         for index in 0..<20 {
             library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: index, name: "\(index)"), deferred: true)
         }
         #expect(saves.count == 0)
-        // flush は保存できたかを返す(段 4a。下書きの移行が、失敗したらファイルを消さないために見る)。遅らせた保存が無ければ true。
-        #expect(library.records.flush())
+        // flush は保存を実行者へ送るだけ(段 8)。済むのを待ってから数える。保存するものが無ければ、もう保存しない。
+        library.records.flush()
+        #expect(library.records.waitForWrites())
         #expect(saves.count == 1)
-        #expect(library.records.flush())
+        library.records.flush()
+        #expect(library.records.waitForWrites())
         #expect(saves.count == 1)
-        #expect(try library.context.fetch(FetchDescriptor<Bookmark>()).count == 20)
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<Bookmark>()).count } == 20)
     }
 
     @Test("窓口が出さない旧列(bookmarkData・inode など)は、行を書き換えても残る(ItemRecords の移行の元)")
@@ -399,6 +408,7 @@ struct RecordsTests {
                 $0.name = "新しい"
                 $0.pageKey = "001.jpg"
             }
+            #expect(records.waitForWrites())
         }
         let container = try store.openCurrent()
         let model = try #require(try container.mainContext.fetch(FetchDescriptor<Bookmark>()).first)
@@ -482,6 +492,7 @@ struct RecordsTests {
             records.insert(PageLayoutRow(bookID: "/books/a", pageKey: "001.jpg", state: .spreadLeft), deferred: true)
             records.insert(PageRotationRow(bookID: "/books/a", pageKey: "002.jpg", rotation: 90), deferred: true)
             records.flush()
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         let settings = try #require(records.rows(BookLayoutRow.self, bookID: "/books/a").first?.row)
@@ -511,7 +522,7 @@ struct RecordsTests {
         #expect(shown.map(\.pageKey) == ["001.jpg", "002.jpg"])
         #expect(shown.first?.state == .spreadLeft)
         #expect(library.records.all(PageLayoutRow.self).count == 3)
-        #expect(try library.context.fetch(FetchDescriptor<PageLayoutOverride>()).count == 3)
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<PageLayoutOverride>()).count } == 3)
     }
 
     @Test("レイアウトの 3 つの表を一緒に付け替えると、ページの鍵(並びを含む)と合成の鍵が新しい本になり、更新日は進まず、行き先に 1 つの表でも行があれば動かさない")
@@ -552,8 +563,8 @@ struct RecordsTests {
         #expect(library.records.rows(BookLayoutRow.self, bookID: "/x/old").isEmpty)
         // 合成の鍵(デバッグ用の列)も新しい本から書き直してある(保存した値は NUL の手前 ―― 本の鍵 ―― で切れて読める。
         // PageLayoutOverride.compositeKey のコメント)。
-        let model = try #require(try library.context.fetch(FetchDescriptor<PageLayoutOverride>()).first)
-        #expect(model.compositeKey.hasPrefix("/y/new"))
+        let compositeKey = try #require(try library.storeContext { try $0.fetch(FetchDescriptor<PageLayoutOverride>()).first?.compositeKey })
+        #expect(compositeKey.hasPrefix("/y/new"))
         // 行き先(b)に画像の向きの行があったので、a の本の設定は動かない。
         #expect(library.records.rows(BookLayoutRow.self, bookID: "/x/a.cbz").count == 1)
         #expect(library.records.rows(BookLayoutRow.self, bookID: "/x/b.cbz").isEmpty)
@@ -563,22 +574,30 @@ struct RecordsTests {
     func legacyLayoutColumnsSurviveUpdates() throws {
         let library = try InMemoryLibrary(label: "records-layout-legacy")
         defer { library.close() }
-        let model = BookLayoutSettings(bookID: "/books/a")
-        model.bookmarkData = Data([1, 2, 3])
-        model.inodeNumber = 42
-        model.volumeDeviceNumber = 7
-        model.volumeUUID = "volume"
-        library.context.insert(model)
-        try library.context.save()
-        // ストアへ直に入れた行を読ませるため、新しい窓口で読む。
-        let records = Records(modelContext: library.context)
+        try library.storeContext { context in
+            let model = BookLayoutSettings(bookID: "/books/a")
+            model.bookmarkData = Data([1, 2, 3])
+            model.inodeNumber = 42
+            model.volumeDeviceNumber = 7
+            model.volumeUUID = "volume"
+            context.insert(model)
+            try context.save()
+        }
+        // ストアへ直に入れた行を読ませるため、新しい窓口で読む(同じ容れ物の、別の実行者)。
+        let records = Records(container: library.container)
         let id = try #require(records.rows(BookLayoutRow.self, bookID: "/books/a").first?.id)
         records.update(BookLayoutRow.self, id: id) { $0.readingDirectionOverride = .leftToRight }
-        #expect(model.readingDirectionOverrideRaw == ReadingDirection.leftToRight.rawValue)
-        #expect(model.bookmarkData == Data([1, 2, 3]))
-        #expect(model.inodeNumber == 42)
-        #expect(model.volumeDeviceNumber == 7)
-        #expect(model.volumeUUID == "volume")
+        #expect(records.waitForWrites())
+        let stored = try #require(try records.withStoreContextForTesting { context in
+            try context.fetch(FetchDescriptor<BookLayoutSettings>()).first.map {
+                ($0.readingDirectionOverrideRaw, $0.bookmarkData, $0.inodeNumber, $0.volumeDeviceNumber, $0.volumeUUID)
+            }
+        })
+        #expect(stored.0 == ReadingDirection.leftToRight.rawValue)
+        #expect(stored.1 == Data([1, 2, 3]))
+        #expect(stored.2 == 42)
+        #expect(stored.3 == 7)
+        #expect(stored.4 == "volume")
     }
 
     @Test("ビューアは、ほかの書き手がレイアウトを書いた直後(知らせで読み直す前)に新しい値を読む(持っていた設定を、引く形にした見張り)")
@@ -616,7 +635,8 @@ struct RecordsTests {
         do {
             let (_, records) = try reopen(store)
             records.insert(written, deferred: true)
-            #expect(records.flush())
+            records.flush()
+            #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
         let found = try #require(records.rows(BookMetadataRow.self, bookID: "/books/a").first?.row)
@@ -629,22 +649,30 @@ struct RecordsTests {
     func legacyMetadataColumnsSurviveUpdates() throws {
         let library = try InMemoryLibrary(label: "records-metadata-legacy")
         defer { library.close() }
-        let model = BookMetadata(bookID: "/books/a", title: "古い")
-        model.bookmarkData = Data([1, 2, 3])
-        model.inodeNumber = 42
-        model.volumeDeviceNumber = 7
-        model.volumeUUID = "volume"
-        library.context.insert(model)
-        try library.context.save()
-        // ストアへ直に入れた行を読ませるため、新しい窓口で読む。
-        let records = Records(modelContext: library.context)
+        try library.storeContext { context in
+            let model = BookMetadata(bookID: "/books/a", title: "古い")
+            model.bookmarkData = Data([1, 2, 3])
+            model.inodeNumber = 42
+            model.volumeDeviceNumber = 7
+            model.volumeUUID = "volume"
+            context.insert(model)
+            try context.save()
+        }
+        // ストアへ直に入れた行を読ませるため、新しい窓口で読む(同じ容れ物の、別の実行者)。
+        let records = Records(container: library.container)
         let entry = try #require(records.rows(BookMetadataRow.self, bookID: "/books/a").first)
         records.update(BookMetadataRow.self, id: entry.id) { $0.title = "新しい" }
-        #expect(model.title == "新しい")
-        #expect(model.bookmarkData == Data([1, 2, 3]))
-        #expect(model.inodeNumber == 42)
-        #expect(model.volumeDeviceNumber == 7)
-        #expect(model.volumeUUID == "volume")
+        #expect(records.waitForWrites())
+        let stored = try #require(try records.withStoreContextForTesting { context in
+            try context.fetch(FetchDescriptor<BookMetadata>()).first.map {
+                ($0.title, $0.bookmarkData, $0.inodeNumber, $0.volumeDeviceNumber, $0.volumeUUID)
+            }
+        })
+        #expect(stored.0 == "新しい")
+        #expect(stored.1 == Data([1, 2, 3]))
+        #expect(stored.2 == 42)
+        #expect(stored.3 == 7)
+        #expect(stored.4 == "volume")
         let legacy = try #require(records.legacyAnchors(of: BookMetadataRow.self).first)
         #expect(legacy.bookID == "/books/a")
         #expect(legacy.identifier == FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "volume"))
@@ -681,7 +709,7 @@ struct RecordsTests {
         #expect(records.rows(BookMetadataRow.self, bookID: "/books/e").map(\.row.title) == ["直した題 e"])
         #expect(records.rows(BookMetadataRow.self, bookID: "/books/f").map(\.row.title) == ["直した題 f"])
         // 消した行はストアからも消えている(保存済み)。
-        #expect(try library.context.fetch(FetchDescriptor<BookMetadata>()).count == 5)
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookMetadata>()).count } == 5)
     }
 
     @Test("メタデータのストアの upsertAll は、500 件を 1 回の保存で書く")
@@ -690,15 +718,16 @@ struct RecordsTests {
         defer { library.close() }
         // 窓口が表を読み込むときの保存は数えない。
         _ = library.records.all(BookMetadataRow.self)
-        let saves = NotificationLog(ModelContext.didSave, object: library.context)
+        let saves = library.countSaves()
         let entries = (0..<500).map {
             BookMetadataStore.BatchEntry(bookID: "/books/\($0)", values: BookMetadataValues(title: "\($0)"), anchors: nil,
                                          fieldsVersion: BookMetadataRow.currentFieldsVersion, state: nil)
         }
         #expect(library.metadata.upsertAll(entries) == 500)
+        // 保存は実行者で走る(段 8)。済むのを待ってから数える(待つ口は残った変更が無ければ保存しない)。
+        #expect(library.records.waitForWrites())
         #expect(saves.count == 1)
-        #expect(try library.context.fetch(FetchDescriptor<BookMetadata>()).count == 500)
-        #expect(library.metadata.lastSaveErrorMessage == nil)
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookMetadata>()).count } == 500)
     }
 
     @Test("5 万行のメタデータ: 窓口の写しを最初に読む時間を、以前の init の読み(全件を取って本の鍵だけ読む)と並べる")
@@ -739,7 +768,7 @@ struct RecordsTests {
         }
         // 段 4 の init: 窓口の写しを作って本の鍵を集める。
         let container = try store.openCurrent()
-        let records = Records(modelContext: container.mainContext)
+        let records = Records(container: container)
         let after = clock.measure {
             _ = BookMetadataStore(rows: records)
         }

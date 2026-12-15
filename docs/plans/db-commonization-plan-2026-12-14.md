@@ -2350,9 +2350,11 @@ FIX-5 は、自分の 88 件の判定で「守れている」としていた。�
 画面の変化は無いので実機の確認は無し。**次は段 7**(上の「## 段の一覧」の 7: 表をまたぐ処理を `rekeyBooks`・`eraseBooks` へ)。計画は
 scripts/dev/make-plan.py の冒頭の説明(手順 1〜10 と書き方)のとおりに作り、表 1・2 の合意を受けてから実装する。下の「今の状態」は段 5 の時点の記録。
 
-**段 7 は実装まで済み・未コミット(2026-12-15 夜)**: 計画は db-stage7-relocation-plan-2026-12-15.md(表 1・2 は依頼者の合意済み)、照合役の振り分けは同じ名前の .review.md。
-全テスト 2,491 件成功(1 回目は StackNestReadingSyncTests の `closingSendsThePendingPage` が 60 秒かかって落ち、その組だけ 2 回・全体 1 回の流し直しでは通った。段 7 の変更は触れない所)。
-check-all 成功、`--consumed` は新しいテストのファイルが未追跡で git grep に入らない 1 件だけ。**残り**: コミット(依頼者の指示で。前のセッションの計画の手順の変更とは分ける)→ push → CI → 台帳の表(CI の材料で)。画面の変化は無いので実機の確認は無し。次は段 8。
+**段 7 は終わった(2026-12-15 夜)**: 9fed94e2(実装)・badaca39(台帳、CI 49511201020 の材料で全部の表が差 0)。push 済み。計画は
+db-stage7-relocation-plan-2026-12-15.md(表 1・2 は依頼者の合意済み)、照合役の振り分けは同じ名前の .review.md。全テスト 2,491 件成功
+(1 回は StackNestReadingSyncTests の `closingSendsThePendingPage` が 60 秒で落ち、流し直しでは通った。既知の不安定なテストで段 7 は触れない)。
+CI: Check 49511205888 成功。Build 49511201020 は Debug・Release 成功、macOS 27(preview)の Test は使い捨てボリューム apfs が CI 機で
+付かなかった(「テスト用ボリューム /Volumes/qooViewerTest-apfs がありません」)ための 12 件で、失敗した所だけ流し直した。画面の変化は無いので実機の確認は無し。次は段 8。
 
 **今の状態**
 - ブランチ `db-commonization`(main fc5862f2 から。PR はまだ。マージは squash の予定)。段 L・P・1・2・3前・3・4前・4・R・3後 はコミット済み

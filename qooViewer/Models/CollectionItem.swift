@@ -25,7 +25,7 @@ enum CollectionCoverStatus: Int, Sendable, CaseIterable {
 /// `@Attribute(.unique)`を付けない理由はBookmarkと同じ(詳細はBookmark.swiftのコメント)。同じコレクションの中での本の
 /// 重複はCollectionStore.add(_:to:)がパス/iノードの両方で弾く。
 @Model
-final class CollectionItem {
+nonisolated final class CollectionItem {
     /// この行のid。**カバー画像のファイル名にもそのまま使う**
     /// (~/Library/Application Support/<bundleID>/CollectionCovers/<id>.jpg。
     /// CollectionCoverStore参照)。

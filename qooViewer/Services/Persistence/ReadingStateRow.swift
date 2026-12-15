@@ -5,7 +5,7 @@ import SwiftData
 ///
 /// 読み方向・見開き/単ページ・拡大縮小は生の値(rawValue)のまま持つ。保存データの取り込みは知らない値も落とさずに写し、
 /// 読むところで既定へ落とす(LibraryImportExportService.applyReadingStates)ので、型の値に直して持つと新しい版の値が消える。
-struct ReadingStateRow: Equatable {
+nonisolated struct ReadingStateRow: Equatable {
     var bookID: String
     var lastPageIndex: Int
     var lastPageKey: String?
@@ -51,7 +51,7 @@ struct ReadingStateRow: Equatable {
     }
 }
 
-extension ReadingStateRow: RecordRow {
+nonisolated extension ReadingStateRow: RecordRow {
     typealias Model = BookReadingState
 
     /// 本ごとに 1 行(窓口の `insert` が保つ)。

@@ -198,7 +198,7 @@ final class BookMetadataStore: ObservableObject {
         }
         guard !changedBookIDs.isEmpty else { return 0 }
 
-        save("upsertAll() for \(changedBookIDs.count) book(s)")
+        save()
         // `registeredBookIDs` は写しの上で直してから 1 度だけ差し替える(`@Published` の集合へ 1 件ずつ入れると、そのたびに
         // 知らせが飛ぶ。2,207 件の初回登録でここだけ 76 ms だった ―― 2026-09-22 の 2 回目の監査の実測)。
         var registered = registeredBookIDs
@@ -360,7 +360,7 @@ final class BookMetadataStore: ObservableObject {
         for target in targets {
             rows.update(BookMetadataRow.self, id: target.id, deferred: true) { $0.didImportSourceMetadata = true }
         }
-        save("markSourceMetadataImported() for \(targets.count) book(s)")
+        save()
     }
 
     /// ほかに覚えている理由の無い、ファイル名の読みだけの行を消す(`BookMetadataRow.isParsedOnly`。2026-09-22 の 2 回目の監査の 3)。
@@ -389,7 +389,7 @@ final class BookMetadataStore: ObservableObject {
         }
         guard !targets.isEmpty else { return 0 }
         rows.delete(targets.map(\.id), deferred: true)
-        save("pruneParsedOnlyRows() for \(targets.count) book(s)")
+        save()
         registeredBookIDs.subtract(targets.map(\.row.bookID))
         revision &+= 1
         NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
@@ -430,7 +430,7 @@ final class BookMetadataStore: ObservableObject {
             count += 1
         }
         guard count > 0 else { return 0 }
-        save("fillMissingFields() for \(count) book(s)")
+        save()
         revision &+= 1
         NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
         return count
@@ -514,15 +514,10 @@ final class BookMetadataStore: ObservableObject {
         guard metadata(forBookID: bookID) != nil,
               records.register(bookID, anchors: anchors, owner: .metadata) else { return }
         // 行は変えない(書くのは同定の記録だけ。記録も窓口の遅らせた書き込みなので、窓口の保存で書く)。
-        save("backfillIdentifiers() for bookID=\(bookID)")
+        save()
     }
 
     // MARK: - 内部処理
-
-    /// 直近のsave()が失敗した場合のエラーメッセージ(デバッグ用)。
-    /// LayoutStore.lastSaveErrorMessageと同じ目的(try?で握りつぶさず、Console.appから
-    /// 追えるようにしておく)。
-    private(set) var lastSaveErrorMessage: String?
 
     /// 本の場所の手がかり(ブックマークと識別子)。**ファイルに触る**ので、多くの本をまとめて作るときはメインの外で
     /// (`fillLocators`。2026-09-23 の 3 回目の監査の低: メタデータの編集ウインドウの一括の操作で、数千冊ぶんをメインで作っていた)。
@@ -542,12 +537,12 @@ final class BookMetadataStore: ObservableObject {
         for (bookID, locator) in locators where known.contains(bookID) { entries[bookID] = locator }
         guard records.register(entries, owner: .metadata) else { return }
         // 書くのは同定の記録だけ(窓口の遅らせた書き込みなので、窓口の保存で書く)。
-        save("fillLocators")
+        save()
     }
 
     /// - Parameter alsoChanging: `bookID` のほかに行が消えた・移った本(`allRecords()` の控えの差し替えの相手。通知は `bookID` だけ)。
     private func saveAndNotify(bookID: String, alsoChanging otherBookIDs: [String] = []) {
-        save("save() for bookID=\(bookID)")
+        save()
         if metadata(forBookID: bookID) != nil {
             registeredBookIDs.insert(bookID)
         } else {
@@ -576,21 +571,9 @@ final class BookMetadataStore: ObservableObject {
         cachedRecords = (revision, records)
     }
 
-    /// 遅らせて書いた行と同定の記録(どちらも窓口)を保存し、結果を `lastSaveErrorMessage` に残す(下書きの移行が見る)。
-    private func save(_ detail: String) {
-        guard rows.flush() else {
-            logSaveFailure("\(detail) failed (the row window logged the error)")
-            return
-        }
-        lastSaveErrorMessage = nil
-    }
-
-    private func logSaveFailure(_ detail: String) {
-        let message = "qooViewer: BookMetadataStore.\(detail)"
-        lastSaveErrorMessage = message
-        #if DEBUG
-        print(message)
-        #endif
-        NSLog("%@", message)
+    /// 遅らせて書いた行と同定の記録(どちらも窓口)を保存に出す。保存はメインの外で順に走り、失敗は窓口がログに残す
+    /// (段 8。以前は結果を `lastSaveErrorMessage` に残し下書きの移行が見ていた ―― 移行は今は `Records.waitForWrites()` の答えを見る)。
+    private func save() {
+        rows.flush()
     }
 }

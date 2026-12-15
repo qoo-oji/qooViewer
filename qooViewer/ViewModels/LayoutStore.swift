@@ -819,7 +819,8 @@ final class LayoutStore: ObservableObject {
         }
         guard images + pages > 0 else { return (0, 0, true) }
         // 起動直後の一度きりなので、保存も通知もまとめて1回だけ(markAllCoversPendingと同じ判断)。保存の失敗の中身は窓口が記録する。
-        let completed = rows.flush()
+        // 保存はメインの外で走る(段 8)ので、移し終えたかの答えは保存を待って見る(移す行があるときの一度きり)。
+        let completed = rows.waitForWrites()
         if !completed {
             NSLog("%@", "qooViewer: LayoutStore.migrateCoverSeparation save failed (the row window logged the error)")
         }

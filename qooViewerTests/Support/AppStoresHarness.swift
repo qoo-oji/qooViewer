@@ -36,7 +36,7 @@ final class AppStoresHarness {
             changeObserver: { changeCenter.report($0) }
         )
         var dependencies = AppStores.Dependencies(
-            modelContext: container.mainContext,
+            modelContainer: container,
             defaults: suite.defaults,
             secretFolderDefaults: nil,
             metadataRulesURL: temporary.file("rules/settings.json"),
@@ -59,8 +59,6 @@ final class AppStoresHarness {
         configure(&dependencies)
         stores = AppStores(dependencies: dependencies)
     }
-
-    var context: ModelContext { container.mainContext }
 
     /// 知らせを箱へ入れ、まとめる間隔(`FileSystemChangeCenter.coalescingInterval`)の後に受け手へ届くのを待つ。
     func report(_ change: FileSystemChange) async {

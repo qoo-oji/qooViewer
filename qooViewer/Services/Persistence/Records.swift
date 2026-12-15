@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 import SwiftData
 
 /// 保存データの行(SwiftData)の窓口(2026-12-14、DB 操作の共通部品化の段 1。計画は docs/plans/db-commonization-plan-2026-12-14.md、
@@ -14,21 +13,20 @@ import SwiftData
 ///   表が読めなかった回は行を足さない(I17 ―― 足すと、読めるようになった後に同じ鍵の行が重なる)。
 /// - **消えた行**: id で引いて無ければ何もしない。以前は読書位置を握っているビューアへ「消した」の知らせを送り、受けた側が書くのを
 ///   やめていた(docs/06 の規約 9)。id は行ごとに振るので、同じ本の行を作り直しても古い id は新しい行を指さない。
-/// - **保存**: 書くたびに保存する。`deferred` は保存しない(この後に呼ぶ側が `flush()` するか、以前と同じく次の保存に任せる ――
-///   ビューアの読書位置は自分の 0.4 秒の予約で `flush()` する)。段 1〜7 は中のコンテキストがメインの共有のもの(docs/06 の規約 1)
-///   なので、保存はほかのストアの保存していない変更も一緒に書く(I14。段 8 で取引に分ける)。
+/// - **実行者**(段 8、2026-12-16): モデルと `ModelContext` は実行者(`RecordExecutor`、専用の直列のキュー)だけが持つ。ここは値の写しを
+///   直してから、書き込みを実行者へ順に送る。メインが待つのは、表を最初に読むとき(`rows`・`all` などの中)・`legacyAnchors`・
+///   `waitForWrites` だけ。
+/// - **保存**: `deferred` でない書き込みは、その場で保存を実行者へ送る。`deferred` の書き込みは呼ぶ側の `flush()` で保存する。呼ばれない
+///   まま残った分は、実行者が約 15 秒後に保存する(`RecordExecutor.saveLater` ―― 段 7 までのメインのコンテキストの自動保存の時期。
+///   メインの外のコンテキストは自動保存が有効でも保存しない。計画の表 7 の実測)。`flush()` は保存を送るだけで待たない。
+///   保存できたかを使う所(下書きの移行・表紙の分離の移行)と終了・テストだけが `waitForWrites()` で待つ。
 @MainActor
 final class Records {
-    private let modelContext: ModelContext
-    /// ビューアの遅らせた保存(`flush()`)が容れ物の解放の後に走らないよう、容れ物を窓口と同じだけ生かしておく(テストの後始末で
-    /// 「ModelContext.save() called after its ModelContainer has been deallocated」で落ちたことがある ―― ViewerViewModel.releaseResources)。
-    private let container: ModelContainer
+    private let executor: RecordExecutor
     private var tables: [ObjectIdentifier: Table] = [:]
-    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "qooViewer", category: "Records")
 
-    init(modelContext: ModelContext) {
-        self.modelContext = modelContext
-        self.container = modelContext.container
+    init(container: ModelContainer) {
+        executor = RecordExecutor(container: container)
     }
 
     // MARK: 読む(写しから)
@@ -63,7 +61,7 @@ final class Records {
     /// (`ItemRecords.migrateIfNeeded`)だけが使う(段 6。以前は移行が 4 つのモデルを直に取得していた)。行の値の型は旧列を持たないので、
     /// モデルから値だけを写して返す。写し(`Table`)は作らない ―― 移行は起動の後に 1 度だけで、ライブラリ機能が OFF の間も以前と同じく読む。
     func legacyAnchors<R: RecordRow>(of type: R.Type) -> [LegacyAnchor] where R.Model: HoldsLegacyAnchors {
-        ((try? modelContext.fetch(FetchDescriptor<R.Model>())) ?? []).map(\.legacyAnchor)
+        executor.legacyAnchors(of: type)
     }
 
     /// 全部の行。順は読み込んだ順に、後から作った行が続く。
@@ -100,8 +98,9 @@ final class Records {
     func insert<R: StoredRow>(_ rows: [R], deferred: Bool = false) -> [RecordID] {
         let table = table(R.self)
         guard table.isLoaded else { return rows.map { _ in RecordID(value: UUID()) } }
+        if let childType = R.self as? any ChildRow.Type { loadParents(of: childType) }
         var ids: [RecordID] = []
-        var added: [(row: R, model: R.Model)] = []
+        var added: [(id: RecordID, row: R)] = []
         var changed = false
         for row in rows {
             if let keyed = row as? any RecordRow, let id = existingID(sameKeyAs: keyed, in: table) {
@@ -110,16 +109,12 @@ final class Records {
                 changed = true
                 continue
             }
-            let model = row.makeModel()
-            row.write(to: model, changedFrom: nil)
-            modelContext.insert(model)
-            ids.append(table.add(model: model, row: row))
-            added.append((row, model))
+            let id = table.add(row: row)
+            ids.append(id)
+            added.append((id, row))
             changed = true
         }
-        if let childType = R.self as? any ChildRow.Type {
-            link(childType, added.map { ($0.row as any StoredRow, $0.model as any PersistentModel) })
-        }
+        if !added.isEmpty { executor.insert(added) }
         if changed { save(deferred: deferred) }
         return ids
     }
@@ -128,15 +123,13 @@ final class Records {
     /// 親を持つ表で親の id が変わったら、親の行をつなぎ替える。
     func update<R: StoredRow>(_ type: R.Type, id: RecordID, deferred: Bool = false, _ change: (inout R) -> Void) {
         let table = table(type)
-        guard let old = table.row(id, as: type), let model = table.models[id] as? R.Model else { return }
+        guard let old = table.row(id, as: type) else { return }
         var new = old
         change(&new)
         guard new != old else { return }
-        new.write(to: model, changedFrom: old)
-        if let childType = type as? any ChildRow.Type {
-            relink(childType, old: old, new: new, model: model)
-        }
+        if let childType = type as? any ChildRow.Type { loadParents(of: childType) }
         table.replace(id: id, old: old, new: new)
+        executor.update(type, id: id, old: old, new: new)
         save(deferred: deferred)
     }
 
@@ -147,16 +140,12 @@ final class Records {
         for table in Array(tables.values) {
             let mine = ids.filter { table.rows[$0] != nil }
             guard !mine.isEmpty else { continue }
-            if let childType = table.rowType as? any ChildRow.Type {
-                unlink(childType, mine.compactMap { id in table.rows[id].map { ($0, table.models[id]!) } })
-            }
-            var removedParents: Set<UUID> = []
-            for (id, model) in table.remove(ids: mine) {
-                modelContext.delete(model)
-                removedParents.insert(id.value)
-                deleted = true
-            }
-            dropChildren(of: removedParents, parentType: table.rowType)
+            if let childType = table.rowType as? any ChildRow.Type { loadParents(of: childType) }
+            let removed = table.remove(ids: mine)
+            guard !removed.isEmpty else { continue }
+            sendDelete(table.rowType, removed, unlinks: true)
+            deleted = true
+            dropChildren(of: Set(removed.map(\.id.value)), parentType: table.rowType)
         }
         if deleted { save(deferred: deferred) }
     }
@@ -165,6 +154,7 @@ final class Records {
     /// 以前は CollectionStore が自分の控えを捨てていた)。保存していない変更はコンテキストに残り、次の保存で書かれる。
     func release<R: StoredRow>(_ type: R.Type) {
         tables[ObjectIdentifier(type)] = nil
+        executor.release(type)
     }
 
     /// その本たちの行を、指定した表からすべて消す。
@@ -220,7 +210,8 @@ final class Records {
             present.remove(new)
         }
         for table in tables.values {
-            for (_, model) in table.remove(ids: yielded) { modelContext.delete(model) }
+            let removed = table.remove(ids: yielded)
+            if !removed.isEmpty { sendDelete(table.rowType, removed, unlinks: false) }
         }
         let mergesSources = kinds.allSatisfy { $0.holdsManyRowsPerBook }
         let actual = mergesSources
@@ -234,12 +225,23 @@ final class Records {
         return actual
     }
 
-    /// `deferred` で書いた分を今保存する(続けて書いた後・ビューアの予約の時間が来たとき・テスト)。
-    /// - Returns: 保存できたか(以前のストアの `lastSaveErrorMessage` を見ていた下書きの移行が、失敗したらファイルを消さないために使う。段 4)。
+    /// `deferred` で書いた分の保存を今、実行者へ送る(続けて書いた後・ビューアの予約の時間が来たとき)。待たない。
+    func flush() {
+        executor.save()
+    }
+
+    /// 実行者へ送った書き込みが済むのを待ち、残った変更を保存する(段 8)。保存できたか(保存するものが無ければ true)。
+    /// 呼ぶのは保存できたかを使う所(下書きの移行が失敗したらファイルを消さない・表紙の分離の移行の済み印)と、終了とテストだけ ――
+    /// ほかの所でメインは保存を待たない。
     @discardableResult
-    func flush() -> Bool {
-        guard modelContext.hasChanges else { return true }
-        return saveNow()
+    func waitForWrites() -> Bool {
+        executor.waitForWrites()
+    }
+
+    /// テストだけが使う: 実行者の上で、窓口と同じコンテキストを渡す(テストが SwiftData のモデルを直に組み・読むため。別のコンテキストで
+    /// 読むと、そのコンテキストが前に読んだモデルの古い値を返しうる)。アプリのコードからは呼ばない(台帳で確かめる)。
+    func withStoreContextForTesting<T>(_ body: (ModelContext) throws -> T) rethrows -> T {
+        try executor.withContext(body)
     }
 
     // MARK: 中
@@ -247,55 +249,28 @@ final class Records {
     private func table<R: StoredRow>(_ type: R.Type) -> Table {
         if let table = tables[ObjectIdentifier(type)] { return table }
         let table = Table(rowType: type, isLoaded: false)
-        do {
-            for model in try modelContext.fetch(FetchDescriptor<R.Model>()) {
-                table.add(model: model, row: R(model: model))
-            }
-        } catch {
+        // 読むのは実行者で、メインは読み終えるまで待つ(段 8。窓を隠してメインを止めない形は採らなかった ―― 計画の表 7)。
+        guard let loaded = executor.load(type) else {
             // 読めなかった表は写しにしない(次に使うときに読み直す)。以前の `(try? fetch) ?? []` と同じく、この回は空として答える。
-            Self.logger.fault("fetch failed for \(String(describing: R.self), privacy: .public): \(error.localizedDescription, privacy: .public)")
             return table
         }
+        for (id, row) in loaded { table.add(row: row, id: id) }
         table.isLoaded = true
         tables[ObjectIdentifier(type)] = table
         return table
     }
 
-    /// 足した子の行を、親ごとにまとめて親の子の並びへつなぐ(1 行ずつ足すと逆向きの配列を毎回書き直す ―― CLAUDE.md)。
-    private func link<C: ChildRow>(_ type: C.Type, _ added: [(any StoredRow, any PersistentModel)]) {
-        var groups: [UUID: [C.Model]] = [:]
-        for (row, model) in added {
-            guard let row = row as? C, let parent = row.parentID, let model = model as? C.Model else { continue }
-            groups[parent, default: []].append(model)
-        }
-        guard !groups.isEmpty else { return }
-        let parents = table(C.Parent.self)
-        for (parent, models) in groups {
-            guard let parentModel = parents.models[RecordID(value: parent)] as? C.Parent.Model else { continue }
-            parentModel[keyPath: C.children].append(contentsOf: models)
-        }
+    /// 親を持つ表に書く前に、親の表を読んでおく(実行者が親のモデルを id で引けるように。以前は親子をつなぐ所が親の表を読んでいた)。
+    private func loadParents<C: ChildRow>(of type: C.Type) {
+        _ = table(C.Parent.self)
     }
 
-    /// 消す子の行を、親ごとにまとめて親の子の並びから外す。
-    private func unlink<C: ChildRow>(_ type: C.Type, _ removing: [(any StoredRow, any PersistentModel)]) {
-        var groups: [UUID: Set<ObjectIdentifier>] = [:]
-        for (row, model) in removing {
-            guard let row = row as? C, let parent = row.parentID else { continue }
-            groups[parent, default: []].insert(ObjectIdentifier(model))
+    /// 写しから外した行を消すよう、実行者へ送る(行の型で総称の口へ渡す)。
+    private func sendDelete(_ type: any StoredRow.Type, _ removed: [(id: RecordID, row: any StoredRow)], unlinks: Bool) {
+        func send<R: StoredRow>(_ type: R.Type) {
+            executor.delete(type, rows: removed.compactMap { id, row in (row as? R).map { (id, $0) } }, unlinks: unlinks)
         }
-        guard !groups.isEmpty else { return }
-        let parents = table(C.Parent.self)
-        for (parent, models) in groups {
-            guard let parentModel = parents.models[RecordID(value: parent)] as? C.Parent.Model else { continue }
-            parentModel[keyPath: C.children].removeAll { models.contains(ObjectIdentifier($0)) }
-        }
-    }
-
-    /// 親の id が変わった子の行を、前の親から外して新しい親へつなぐ。
-    private func relink<C: ChildRow>(_ type: C.Type, old: any StoredRow, new: any StoredRow, model: any PersistentModel) {
-        guard let old = old as? C, let new = new as? C, old.parentID != new.parentID, let model = model as? C.Model else { return }
-        unlink(type, [(old, model)])
-        link(type, [(new, model)])
+        send(type)
     }
 
     /// 消した親(`parentType` の行の id)の子と孫を、読み込んだ写しから外す(モデルは削除の連鎖で消える)。
@@ -305,8 +280,10 @@ final class Records {
             guard let childType = table.rowType as? any ChildRow.Type,
                   ObjectIdentifier(childType.parentRowType) == ObjectIdentifier(parentType) else { continue }
             let children = parents.flatMap { table.idsByParent[$0] ?? [] }
-            let removed = Set(table.remove(ids: children).map(\.0.value))
-            dropChildren(of: removed, parentType: table.rowType)
+            let removed = table.remove(ids: children)
+            guard !removed.isEmpty else { continue }
+            executor.forget(table.rowType, ids: removed.map(\.id))
+            dropChildren(of: Set(removed.map(\.id.value)), parentType: table.rowType)
         }
     }
 
@@ -366,40 +343,32 @@ final class Records {
         // 動かす本の行だけ(本の索引から。表の全行を回らない ―― 段 7)。書き換えで索引が変わるので、先に id を写す。
         let ids = actual.keys.flatMap { table.idsByBook[$0] ?? [] }
         for id in ids {
-            guard let old = table.rows[id] as? R, let newBookID = actual[old.bookID], let model = table.models[id] as? R.Model else { continue }
+            guard let old = table.rows[id] as? R, let newBookID = actual[old.bookID] else { continue }
             var new = old
             new.relocatePageKeys { PageKeyRelocation.relocated($0, fromBookID: old.bookID, toBookID: newBookID) }
             new.relocateTitle(fromBookID: old.bookID, toBookID: newBookID, isDirectory: directoryBookIDs.contains(newBookID))
             new.bookID = newBookID
-            new.write(to: model, changedFrom: old)
             table.replace(id: id, old: old, new: new)
+            executor.update(type, id: id, old: old, new: new)
             changed = true
         }
         return changed
     }
 
-    /// `deferred` なら保存しない(呼ぶ側が後で `flush()` する)。今の保存は、それまでに `deferred` で書いた分も一緒に書く(共有のコンテキスト全体の保存)。
+    /// `deferred` でなければ保存をその場で送る。`deferred` なら、呼ぶ側の `flush()` が無くても約 15 秒後に保存されるよう実行者に頼む
+    /// (段 7 までのメインのコンテキストの自動保存と同じ時期 ―― 型コメント)。
     private func save(deferred: Bool) {
-        guard !deferred else { return }
-        saveNow()
-    }
-
-    @discardableResult
-    private func saveNow() -> Bool {
-        do {
-            try modelContext.save()
-            return true
-        } catch {
-            // 以前は読書位置の保存の失敗を `try?` で黙っていた(I1)。見え方は変えず、ここで 1 か所に記録する。
-            Self.logger.error("save failed: \(error.localizedDescription, privacy: .public)")
-            return false
+        if deferred {
+            executor.saveLater()
+        } else {
+            executor.save()
         }
     }
 }
 
-/// 1 つの表の写し: id → 行の値・モデル、本の鍵 → id、読み込み・作った順。
+/// 1 つの表の写し: id → 行の値、本の鍵 → id、読み込み・作った順(モデルは実行者が持つ ―― 段 8)。
 ///
-/// 行の型で総称にしない(値とモデルは型を消して持ち、`Records` の総称の口が取り出すときに型を戻す)。総称のクラスにすると、
+/// 行の型で総称にしない(値は型を消して持ち、`Records` の総称の口が取り出すときに型を戻す)。総称のクラスにすると、
 /// CI の Xcode 26.6 の Release(-O、配布先 macOS 15)で、合成された deinit を最適化する EarlyPerfInliner がコンパイラごと落ちた
 /// (2026-12-14。総称のクラスの deinit での同じ落ち方が報告されている ―― swiftlang/swift #90150、Swift Forums
 /// 「Release -Osize crash in EarlyPerfInliner on generic UIViewRepresentable.Coordinator deinit」)。
@@ -407,7 +376,6 @@ final class Records {
 private final class Table {
     let rowType: any StoredRow.Type
     var rows: [RecordID: any StoredRow] = [:]
-    var models: [RecordID: any PersistentModel] = [:]
     /// 本の鍵 → id(本の鍵を持つ表 `RecordRow` だけ)。
     var idsByBook: [String: [RecordID]] = [:]
     /// 親の id → id(親を持つ表 `ChildRow` だけ)。
@@ -442,13 +410,13 @@ private final class Table {
         return index.ids[AnyHashable(value)] ?? []
     }
 
-    /// 自前の id を持つ表(`IdentifiedRow`)は、その id を窓口の id にする。同じ id の行が既にあれば先のものを残す。
+    /// 自前の id を持つ表(`IdentifiedRow`)は、その id を窓口の id にする(`id` を渡せばそれ ―― 実行者が読んだ行)。
+    /// 同じ id の行が既にあれば先のものを残す。
     @discardableResult
-    func add(model: any PersistentModel, row: any StoredRow) -> RecordID {
-        let id = (row as? any IdentifiedRow).map { RecordID(value: $0.id) } ?? RecordID(value: UUID())
+    func add(row: any StoredRow, id given: RecordID? = nil) -> RecordID {
+        let id = given ?? (row as? any IdentifiedRow).map { RecordID(value: $0.id) } ?? RecordID(value: UUID())
         guard rows[id] == nil else { return id }
         rows[id] = row
-        models[id] = model
         if let book = Self.bookKey(row) { idsByBook[book, default: []].append(id) }
         if let parent = Self.parentKey(row) { idsByParent[parent, default: []].append(id) }
         for index in fieldIndexes.values { index.ids[index.value(row), default: []].append(id) }
@@ -477,16 +445,16 @@ private final class Table {
         }
     }
 
-    /// 何行かを写しから外し、外した行のモデルを返す(写しに無い id は飛ばす)。索引からは鍵ごとにまとめて 1 回で外す(段 5 ―― 1 行ずつ
+    /// 何行かを写しから外し、外した行の値を返す(写しに無い id は飛ばす)。索引からは鍵ごとにまとめて 1 回で外す(段 5 ―― 1 行ずつ
     /// 外すと、同じ親の子を何万行も消すとき「消す行数 × 親の子の数」になる)。
-    func remove(ids: [RecordID]) -> [(RecordID, any PersistentModel)] {
-        var removed: [(RecordID, any PersistentModel)] = []
+    func remove(ids: [RecordID]) -> [(id: RecordID, row: any StoredRow)] {
+        var removed: [(id: RecordID, row: any StoredRow)] = []
         var gone: Set<RecordID> = []
         var books: Set<String> = []
         var parents: Set<UUID> = []
         var fieldValues: [ObjectIdentifier: (index: FieldIndex, values: Set<AnyHashable>)] = [:]
         for id in ids {
-            guard let row = rows.removeValue(forKey: id), let model = models.removeValue(forKey: id) else { continue }
+            guard let row = rows.removeValue(forKey: id) else { continue }
             if let book = Self.bookKey(row) { books.insert(book) }
             if let parent = Self.parentKey(row) { parents.insert(parent) }
             for index in fieldIndexes.values {
@@ -494,7 +462,7 @@ private final class Table {
             }
             order[id] = nil
             gone.insert(id)
-            removed.append((id, model))
+            removed.append((id, row))
         }
         for book in books { Self.drop(gone, from: &idsByBook, key: book) }
         for parent in parents { Self.drop(gone, from: &idsByParent, key: parent) }

@@ -20,7 +20,7 @@ import SwiftData
 /// bookLayoutSettings(forBookID:)がinsertする前に必ず既存行の有無を確認しているため
 /// アプリ側で保証されており、SwiftData側の一意制約に頼る必要が無い。
 @Model
-final class BookLayoutSettings {
+nonisolated final class BookLayoutSettings {
     var bookID: String
 
     /// 読み方向の上書き(未設定ならnil。その場合は環境設定の既定値/本ごとのBookReadingStateに従う)。

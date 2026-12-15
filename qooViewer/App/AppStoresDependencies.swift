@@ -9,13 +9,13 @@ extension AppStores {
     /// テストの中では `RuntimeEnvironment.isRunningTests` で配線ごと外していた。部品(BookRecordRelocator・ExternalMoveSweeper・
     /// FolderSettingBookmarks・MetadataGenerator …)はそれぞれテストされていても、**それらをつなぐ配線**(ファイルの変化が 11 の受け手へ
     /// 届くか、機能の ON/OFF が止めるべき仕事を止めるか)は一度も確かめられていなかった。置き場所と配線の選択を値にしておけば、
-    /// テストは自分の ModelContext・suite・一時フォルダ・知らせの箱で AppStores を丸ごと組み立てられる。
+    /// テストは自分の容れ物・suite・一時フォルダ・知らせの箱で AppStores を丸ごと組み立てられる。
     ///
     /// **アプリは `live()` だけを使う。** `live()` はテストホストとして起動したときの振る舞い(共有の状態に触らない)も含めて、
     /// 以前の `init()` と同じ値を返す。
     struct Dependencies {
-        /// 保存データ(SwiftData)。5 つのストアとスマートライブラリが共有する 1 つ(CLAUDE.md)。
-        var modelContext: ModelContext
+        /// 保存データ(SwiftData)の容れ物。行の窓口(`Records`)がこの上に 1 つのコンテキストを作る(CLAUDE.md)。
+        var modelContainer: ModelContainer
         /// 環境設定・キーの割り当て・履歴・フォルダの許可・よく使う項目・自動リネーム・スマートライブラリの保存先。
         var defaults: UserDefaults
         /// シークレットフォルダの一覧の保存先(nil = 保存しない)。
@@ -58,7 +58,7 @@ extension AppStores {
         static func live() -> Dependencies {
             let isRunningTests = RuntimeEnvironment.isRunningTests
             return Dependencies(
-                modelContext: QooViewerApp.modelContainer.mainContext,
+                modelContainer: QooViewerApp.modelContainer,
                 defaults: .standard,
                 // テストの中で走る実物のアプリでは保存せず、以前の一覧の引き継ぎもしない(共有の状態に触らない)。
                 secretFolderDefaults: isRunningTests ? nil : .standard,

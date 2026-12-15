@@ -8,7 +8,7 @@ import SwiftData
 /// CollectionStore.hasCollectionNamed(_:in:excluding:)がアプリ側で防ぐ(別のライブラリなら
 /// 同名でよい)。
 @Model
-final class BookCollection {
+nonisolated final class BookCollection {
     var id: UUID
     var name: String
     var createdAt: Date

@@ -27,7 +27,7 @@ import SwiftData
 /// 既存行の有無を確認してから分岐しているため、同じ(bookID, pageKey)の組み合わせで重複行が
 /// 作られることは無い)ため、SwiftData側の一意制約に頼る必要が無い。
 @Model
-final class PageLayoutOverride {
+nonisolated final class PageLayoutOverride {
     /// bookID + pageKeyを合成したキー(重複防止用のDB制約としてではなく、デバッグ・ログ表示上の
     /// 識別子として残している)。区切り文字にはパス文字列に出現しないNUL文字を使う
     /// (makeCompositeKey参照)。**保存して読み直すと、NULの手前で切れた値(bookIDだけ)が戻ってくる**
