@@ -516,11 +516,11 @@ final class BookmarkStore: ObservableObject {
             return existing.pageIndex == pageIndex
         }
         guard !entries(forBookID: bookID).contains(where: { isSamePage($0.row) }) else { return false }
-        // 識別子は行ではなく記録へ(窓口 C)。記録は保存せず、続く行の追加の保存に乗る。
-        itemRecords.register(
-            bookID, anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), owner: .bookmark
+        // 識別子は行ではなく記録へ(窓口 C。札は行を作る口が付ける ―― 段 8)。
+        records.insert(
+            BookmarkRow(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name),
+            anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier)
         )
-        records.insert(BookmarkRow(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name))
         rebuildGroups()
         postChange(bookID: bookID)
         return true
@@ -558,21 +558,17 @@ final class BookmarkStore: ObservableObject {
     ) -> Int {
         guard !entries.isEmpty else { return 0 }
         var existingPageIndices = Set(bookmarks(forBookID: bookID).map(\.pageIndex))
-        var insertedCount = 0
+        var added: [BookmarkRow] = []
         for entry in entries {
             guard !existingPageIndices.contains(entry.pageIndex) else { continue }
-            // 保存は窓口がこの回の終わりに 1 回(本 1 冊につき 1 回 ―― 上のコメント)。
-            records.insert(
-                BookmarkRow(bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name)
-            )
+            added.append(BookmarkRow(bookID: bookID, pageIndex: entry.pageIndex, pageKey: entry.pageKey, name: entry.name))
             existingPageIndices.insert(entry.pageIndex)
-            insertedCount += 1
         }
-        guard insertedCount > 0 else { return 0 }
-        // 識別子は行ではなく記録へ(窓口 C)。
-        itemRecords.register(
-            bookID, anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), owner: .bookmark
-        )
+        guard !added.isEmpty else { return 0 }
+        let insertedCount = added.count
+        // まとめて 1 回で足す(保存は窓口がこの回の終わりに 1 回 ―― 上のコメント)。識別子は行ではなく記録へ(窓口 C。札は行を作る口が
+        // 付ける ―― 段 8)。
+        records.insert(added, anchors: [bookID: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier)])
         rebuildGroups()
         postChange(bookID: bookID)
         return insertedCount
@@ -702,7 +698,8 @@ final class BookmarkStore: ObservableObject {
                     || (snapshot.pageKey == nil && bookmark.pageIndex == snapshot.pageIndex)
             } || (restoredByBookID[snapshot.bookID] ?? []).contains { $0.pageIndex == snapshot.pageIndex }
             guard !taken else { continue }
-            records.insert(snapshot)
+            // 戻した行の記録にも札を付ける(段 8。以前は付けなかった。手がかりは控えに無いので札だけ)。
+            records.insert(snapshot, anchors: nil)
             restoredByBookID[snapshot.bookID, default: []].append(snapshot)
         }
         guard !restoredByBookID.isEmpty else { return [] }

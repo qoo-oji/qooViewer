@@ -21,7 +21,7 @@ nonisolated struct PageRotationRow: Equatable {
     }
 }
 
-nonisolated extension PageRotationRow: RecordRow {
+nonisolated extension PageRotationRow: RecordRow, UnownedRow {
     typealias Model = PageRotationOverride
 
     static var rowsPerBook: RowsPerBook<PageRotationRow> { .onePerPage(\.pageKey) }

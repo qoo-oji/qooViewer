@@ -50,6 +50,16 @@ nonisolated protocol RecordRow: StoredRow {
     var yieldsToRelocatedRow: Bool { get }
 }
 
+/// 同定の記録の札を持つ表(2026-12-16、段 8。docs/plans/db-stage8-window-pairs-plan-2026-12-16.md)。行を作る口(`Records.insert(_:anchors:)`)が
+/// 手がかりを受け取り、窓口がその本の記録にこの札を付ける ―― 行を作る所が別に登録を呼ぶ形だと、取り消しの戻しのように呼び忘れる所が
+/// 出た。札を持たない表は `UnownedRow` で、手がかりを受け取らない `insert` はそちらだけが選べる(どちらかを必ず宣言する)。
+nonisolated protocol OwnedRow: RecordRow {
+    static var owner: ItemRecords.Owner { get }
+}
+
+/// 同定の記録の札を持たない表(`OwnedRow` のコメント)。
+nonisolated protocol UnownedRow: StoredRow {}
+
 /// 自前の id を持つ表(段 5。提案 §6.9 の L2)。窓口の行の id(`RecordID`)をこの値にするので、起動をまたいで同じ行を指せる
 /// (表紙のファイル名・選択・固定の指定が行の id を使う)。同じ id の行が 2 つ読まれたら、先に読んだほうを残す。
 nonisolated protocol IdentifiedRow: StoredRow {

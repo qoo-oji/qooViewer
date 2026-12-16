@@ -91,14 +91,38 @@ final class Records {
     /// 表が読めなかった回は何も足さず、写しに無い id を返す(続く `update` はその id を引けないので何もしない ―― I17)。
     /// 親を持つ表(`ChildRow`)の行は、親の行へつなぐ。
     @discardableResult
-    func insert<R: StoredRow>(_ row: R) -> RecordID {
-        insert([row]).first ?? RecordID(value: UUID())
+    func insert<R: UnownedRow>(_ row: R) -> RecordID {
+        add([row]).first ?? RecordID(value: UUID())
     }
 
     /// 何行かを 1 回で足す(保存は 1 回。段 5 ―― コレクションの作成・取り込み・取り消しは千〜万行を 1 度に足す)。行ごとの決まりは
     /// 1 行の `insert` と同じで、親を持つ表の行は親ごとにまとめてつなぐ。返す id は `rows` の順。
     @discardableResult
-    func insert<R: StoredRow>(_ rows: [R]) -> [RecordID] {
+    func insert<R: UnownedRow>(_ rows: [R]) -> [RecordID] {
+        add(rows)
+    }
+
+    /// 同定の記録の札を持つ表(`OwnedRow`)へ行を足し、その本の記録に表の札を付ける(段 8。`anchors` は本を開いた・確かめたときに
+    /// メインの外で求めた手がかりで、無ければ nil ―― 札だけ付く)。行を作る所が別に登録を呼ぶ形では、取り消しの戻しが呼び忘れていた。
+    @discardableResult
+    func insert<R: OwnedRow>(_ row: R, anchors: BookRowAnchors?) -> RecordID {
+        insert([row], anchors: [row.bookID: anchors]).first ?? RecordID(value: UUID())
+    }
+
+    /// 何行かを 1 回で足し、記録に札を付ける(記録の登録も 1 回)。`anchors` に無い本は手がかり無し(札だけ)。
+    @discardableResult
+    func insert<R: OwnedRow>(_ rows: [R], anchors: [String: BookRowAnchors?]) -> [RecordID] {
+        var entries: [String: BookRowAnchors?] = [:]
+        // `entries[k] = nil` は鍵を消すので(値が Optional の辞書)、手がかりの無い本も鍵が残るよう updateValue で入れる。
+        for row in rows {
+            let found: BookRowAnchors? = anchors[row.bookID] ?? nil
+            entries.updateValue(found, forKey: row.bookID)
+        }
+        ItemRecords(records: self).register(entries, owner: R.owner)
+        return add(rows)
+    }
+
+    private func add<R: StoredRow>(_ rows: [R]) -> [RecordID] {
         let table = table(R.self)
         guard table.isLoaded else { return rows.map { _ in RecordID(value: UUID()) } }
         if let childType = R.self as? any ChildRow.Type { loadParents(of: childType) }

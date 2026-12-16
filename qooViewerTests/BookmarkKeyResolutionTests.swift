@@ -26,7 +26,7 @@ struct BookmarkKeyResolutionTests {
     ) throws -> (result: (resolved: [UUID: Int], didChange: Bool), stored: [UUID: BookmarkRow]) {
         let library = try InMemoryLibrary(label: "bookmark-resolve-keys")
         defer { library.close() }
-        for target in targets { library.records.insert(target) }
+        for target in targets { library.records.insert(target, anchors: nil) }
         let result = BookmarkStore.resolveKeys(
             for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: current, persists: persists, records: library.records)
         let stored = Set(targets.map(\.bookID))

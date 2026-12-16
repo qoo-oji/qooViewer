@@ -22,7 +22,7 @@ struct RecordsParentChildTests {
         let collection = CollectionRow(name: "Shelf", libraryID: library.id)
         records.insert(collection)
         let items = (0..<count).map { CollectionItemRow(bookID: "/books/\($0)", title: "Book \($0)", collectionID: collection.id, sortOrder: $0) }
-        records.insert(items)
+        records.insert(items, anchors: [:])
         return (library, collection, items)
     }
 
@@ -136,7 +136,7 @@ struct RecordsParentChildTests {
             #expect(Set(records.all(CollectionItemRow.self).map(\.row.id)) == Set(tree.items.map(\.id)))
             records.release(CollectionItemRow.self)
             added = CollectionItemRow(bookID: "/books/new", title: "New", collectionID: tree.collection.id)
-            records.insert(added)
+            records.insert(added, anchors: nil)
             #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
@@ -165,7 +165,7 @@ struct RecordsParentChildTests {
             let (_, records) = try reopen(store)
             records.insert(library)
             records.insert(collection)
-            records.insert(item)
+            records.insert(item, anchors: nil)
             #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)

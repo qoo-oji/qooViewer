@@ -39,7 +39,7 @@ nonisolated struct ItemRecordRow: Equatable {
     }
 }
 
-nonisolated extension ItemRecordRow: StoredRow {
+nonisolated extension ItemRecordRow: StoredRow, UnownedRow {
     typealias Model = ItemRecord
 
     init(model: ItemRecord) {

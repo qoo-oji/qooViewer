@@ -102,8 +102,8 @@ struct RecordsTests {
         #expect(library.records.rows(ReadingStateRow.self, bookID: "/books/a").map(\.row.lastPageIndex) == [2])
         #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.lastPageIndex) } == [2])
         // 本ごとに何行も持つ表(ブックマーク)は足す。
-        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "1"))
-        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "2"))
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "1"), anchors: nil)
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "2"), anchors: nil)
         #expect(library.records.rows(BookmarkRow.self, bookID: "/books/a").count == 2)
     }
 
@@ -112,8 +112,8 @@ struct RecordsTests {
         let library = try InMemoryLibrary(label: "records-all-if-readable")
         defer { library.close() }
         #expect(library.records.allIfReadable(BookLayoutRow.self)?.isEmpty == true)
-        library.records.insert(BookLayoutRow(bookID: "/books/a"))
-        library.records.insert(BookLayoutRow(bookID: "/books/b"))
+        library.records.insert(BookLayoutRow(bookID: "/books/a"), anchors: nil)
+        library.records.insert(BookLayoutRow(bookID: "/books/b"), anchors: nil)
         let readable = try #require(library.records.allIfReadable(BookLayoutRow.self))
         #expect(readable.map(\.id) == library.records.all(BookLayoutRow.self).map(\.id))
         #expect(readable.map(\.row.bookID) == ["/books/a", "/books/b"])
@@ -186,11 +186,11 @@ struct RecordsTests {
         defer { library.close() }
         // a → b: b には読書位置だけがある。a のブックマークも動かない(表ごとに決めると、ブックマークだけ b へ動いていた)。
         library.records.insert(ReadingStateRow(bookID: "/x/a.cbz", lastPageIndex: 4))
-        library.records.insert(BookmarkRow(bookID: "/x/a.cbz", pageIndex: 1, name: "a"))
+        library.records.insert(BookmarkRow(bookID: "/x/a.cbz", pageIndex: 1, name: "a"), anchors: nil)
         library.records.insert(ReadingStateRow(bookID: "/x/b.cbz", lastPageIndex: 6))
         // c → d: d にはどちらの表にも行が無いので、両方動く。
         library.records.insert(ReadingStateRow(bookID: "/x/c.cbz", lastPageIndex: 8))
-        library.records.insert(BookmarkRow(bookID: "/x/c.cbz", pageIndex: 2, name: "c"))
+        library.records.insert(BookmarkRow(bookID: "/x/c.cbz", pageIndex: 2, name: "c"), anchors: nil)
 
         let moved = library.records.rekeyBooks(["/x/a.cbz": "/x/b.cbz", "/x/c.cbz": "/x/d.cbz"],
                                                in: [ReadingStateRow.self, BookmarkRow.self])
@@ -210,8 +210,8 @@ struct RecordsTests {
     func eraseBooksRemovesAllRowsOfThoseBooks() throws {
         let library = try InMemoryLibrary(label: "records-erase")
         defer { library.close() }
-        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "1"))
-        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 2, name: "2"))
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "1"), anchors: nil)
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 2, name: "2"), anchors: nil)
         library.records.insert(ReadingStateRow(bookID: "/books/a"))
         library.records.insert(ReadingStateRow(bookID: "/books/b"))
         library.records.eraseBooks(["/books/a"], in: [ReadingStateRow.self, BookmarkRow.self])
@@ -276,7 +276,7 @@ struct RecordsTests {
         written.updatedAt = Date(timeIntervalSince1970: 2_000)
         do {
             let (_, records) = try reopen(store)
-            let id = records.insert(written)
+            let id = records.insert(written, anchors: nil)
             records.update(BookmarkRow.self, id: id) { $0.name = "第三話" }
             #expect(records.waitForWrites())
         }
@@ -291,9 +291,9 @@ struct RecordsTests {
         let library = try InMemoryLibrary(label: "records-bookmark-rows")
         defer { library.close() }
         for index in [5, 1, 3] {
-            library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: index, name: "a\(index)"))
+            library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: index, name: "a\(index)"), anchors: nil)
         }
-        library.records.insert(BookmarkRow(bookID: "/books/b", pageIndex: 0, name: "b0"))
+        library.records.insert(BookmarkRow(bookID: "/books/b", pageIndex: 0, name: "b0"), anchors: nil)
         #expect(library.records.rows(BookmarkRow.self, bookID: "/books/a").map(\.row.name) == ["a5", "a1", "a3"])
         #expect(library.records.rows(BookmarkRow.self, bookID: "/books/b").map(\.row.name) == ["b0"])
         #expect(library.records.all(BookmarkRow.self).count == 4)
@@ -305,10 +305,10 @@ struct RecordsTests {
         defer { library.close() }
         var folderBookmark = BookmarkRow(bookID: "/x/old", pageIndex: 2, pageKey: "/x/old/003.jpg", name: "f")
         folderBookmark.updatedAt = Date(timeIntervalSince1970: 100)
-        library.records.insert(folderBookmark)
-        library.records.insert(BookmarkRow(bookID: "/x/old", pageIndex: 4, pageKey: "/x/old/005.jpg", name: "f2"))
-        library.records.insert(BookmarkRow(bookID: "/x/a.cbz", pageIndex: 1, pageKey: "001.jpg", name: "a"))
-        library.records.insert(BookmarkRow(bookID: "/x/b.cbz", pageIndex: 1, pageKey: "001.jpg", name: "b"))
+        library.records.insert(folderBookmark, anchors: nil)
+        library.records.insert(BookmarkRow(bookID: "/x/old", pageIndex: 4, pageKey: "/x/old/005.jpg", name: "f2"), anchors: nil)
+        library.records.insert(BookmarkRow(bookID: "/x/a.cbz", pageIndex: 1, pageKey: "001.jpg", name: "a"), anchors: nil)
+        library.records.insert(BookmarkRow(bookID: "/x/b.cbz", pageIndex: 1, pageKey: "001.jpg", name: "b"), anchors: nil)
 
         library.records.rekeyBooks(["/x/old": "/y/new", "/x/a.cbz": "/x/b.cbz"], in: [BookmarkRow.self])
 
@@ -325,8 +325,8 @@ struct RecordsTests {
     func rekeyMergesSourcesOnlyForMultiRowTables() throws {
         let library = try InMemoryLibrary(label: "records-rekey-merge")
         defer { library.close() }
-        library.records.insert(BookmarkRow(bookID: "/x/old1", pageIndex: 1, pageKey: "/x/old1/001.jpg", name: "1"))
-        library.records.insert(BookmarkRow(bookID: "/x/old2", pageIndex: 2, pageKey: "/x/old2/002.jpg", name: "2"))
+        library.records.insert(BookmarkRow(bookID: "/x/old1", pageIndex: 1, pageKey: "/x/old1/001.jpg", name: "1"), anchors: nil)
+        library.records.insert(BookmarkRow(bookID: "/x/old2", pageIndex: 2, pageKey: "/x/old2/002.jpg", name: "2"), anchors: nil)
         let moved = library.records.rekeyBooks(["/x/old1": "/y/new", "/x/old2": "/y/new"], in: [BookmarkRow.self])
         #expect(moved == ["/x/old1": "/y/new", "/x/old2": "/y/new"])
         let rows = library.records.rows(BookmarkRow.self, bookID: "/y/new").map(\.row)
@@ -335,7 +335,7 @@ struct RecordsTests {
         #expect(library.records.rows(BookmarkRow.self, bookID: "/x/old1").isEmpty)
         #expect(library.records.rows(BookmarkRow.self, bookID: "/x/old2").isEmpty)
         // 行き先に行があれば動かさない(ブックマークだけのまとまりでも)。
-        library.records.insert(BookmarkRow(bookID: "/x/old3", pageIndex: 3, name: "3"))
+        library.records.insert(BookmarkRow(bookID: "/x/old3", pageIndex: 3, name: "3"), anchors: nil)
         #expect(library.records.rekeyBooks(["/x/old3": "/y/new"], in: [BookmarkRow.self]).isEmpty)
         #expect(library.records.rows(BookmarkRow.self, bookID: "/x/old3").map(\.row.name) == ["3"])
 
@@ -346,6 +346,42 @@ struct RecordsTests {
         #expect(movedStates == ["/x/s1": "/y/s"])
         #expect(library.records.rows(ReadingStateRow.self, bookID: "/y/s").map(\.row.lastPageIndex) == [1])
         #expect(library.records.rows(ReadingStateRow.self, bookID: "/x/s2").map(\.row.lastPageIndex) == [2])
+    }
+
+    @Test("同定の記録の持ち主の表の行を足すと、手がかりが無くても窓口がその表の札で記録を登録する(段 8)")
+    func ownedRowsGetTheirOwnerOnInsert() throws {
+        let library = try InMemoryLibrary(label: "records-owned-insert")
+        defer { library.close() }
+        let records = ItemRecords(records: library.records)
+        let collectionID = library.records.insert(CollectionRow(name: "S", libraryID: nil))
+
+        library.records.insert(BookLayoutRow(bookID: "/books/layout"), anchors: BookRowAnchors(bookmarkData: Data([0x01])))
+        library.records.insert([BookmarkRow(bookID: "/books/mark", pageIndex: 1, name: "1")], anchors: ["/books/mark": BookRowAnchors(bookmarkData: Data([0x02]))])
+        // まとめて足す口は、本ごとの手がかりをその本の記録へ入れる(手がかりの無い本は札だけ)。
+        let marked = Data([0x07])
+        library.records.insert(
+            [BookmarkRow(bookID: "/books/batch-a", pageIndex: 1, name: "a"), BookmarkRow(bookID: "/books/batch-b", pageIndex: 1, name: "b")],
+            anchors: ["/books/batch-a": BookRowAnchors(bookmarkData: marked)]
+        )
+        library.records.insert(BookMetadataRow(bookID: "/books/meta"), anchors: BookRowAnchors(bookmarkData: Data([0x03])))
+        library.records.insert(
+            CollectionItemRow(bookID: "/books/item", title: "item", collectionID: collectionID.value),
+            anchors: BookRowAnchors(bookmarkData: Data([0x04]))
+        )
+        // 持ち主でない表(読書位置)は記録を作らない。
+        library.records.insert(ReadingStateRow(bookID: "/books/reading"))
+
+        #expect(records.recordForTesting("/books/layout")?.owners == ",layout,")
+        #expect(records.recordForTesting("/books/mark")?.owners == ",bookmark,")
+        #expect(records.recordForTesting("/books/meta")?.owners == ",metadata,")
+        #expect(records.recordForTesting("/books/item")?.owners == ",collection,")
+        #expect(records.recordForTesting("/books/reading") == nil)
+        for (key, byte) in [("/books/layout", 0x01), ("/books/mark", 0x02), ("/books/meta", 0x03), ("/books/item", 0x04)] as [(String, UInt8)] {
+            #expect(records.recordForTesting(key)?.bookmarkData == Data([byte]), "\(key) の手がかり")
+        }
+        #expect(records.anchorsNow(for: ["/books/batch-a"])["/books/batch-a"]?.bookmarkData == marked)
+        #expect(records.recordForTesting("/books/batch-b")?.owners == ",bookmark,")
+        #expect(records.recordForTesting("/books/batch-b")?.bookmarkData == nil)
     }
 
     @Test("書き込みは、書いた回の終わりに窓口が保存を 1 回送る(呼ぶ側は保存を呼ばない ―― 段 8)")
@@ -373,7 +409,7 @@ struct RecordsTests {
         _ = library.records.all(BookmarkRow.self)
         let saves = library.countSaves()
         for index in 0..<20 {
-            library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: index, name: "\(index)"))
+            library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: index, name: "\(index)"), anchors: nil)
         }
         #expect(saves.count == 0)
         // waitForWrites は予約した保存を送ってから待つ。
@@ -444,7 +480,7 @@ struct RecordsTests {
         let notices = NotificationLog(.bookmarksDidChange)
 
         // 1. 本を開いたときの振り直し(鍵の無い古い行に鍵が入る)。
-        harness.library.records.insert(BookmarkRow(bookID: book.id, pageIndex: 4, pageKey: nil, name: "古い"))
+        harness.library.records.insert(BookmarkRow(bookID: book.id, pageIndex: 4, pageKey: nil, name: "古い"), anchors: nil)
         let viewer = await harness.open(book)
         #expect(await eventuallyHere { notices.bookIDs.contains(book.id) })
         #expect(harness.library.bookmarks.bookmarks(forBookID: book.id).first?.pageKey == keys[4])
@@ -459,7 +495,7 @@ struct RecordsTests {
         // 3. 付け替え漏れの鍵の直し(BookmarkStore.repairStalePageKeys)。古い置き場所のフォルダの鍵を持つ行を、今の鍵へ。
         let staleBookID = "/stale/book"
         harness.library.records.insert(
-            BookmarkRow(bookID: staleBookID, pageIndex: 0, pageKey: "/old/place/001.jpg", name: "漏れ"))
+            BookmarkRow(bookID: staleBookID, pageIndex: 0, pageKey: "/old/place/001.jpg", name: "漏れ"), anchors: nil)
         notices.removeAll()
         harness.library.bookmarks.repairStalePageKeys(forBookID: staleBookID, currentPageKeys: ["\(staleBookID)/001.jpg"])
         #expect(notices.bookIDs.filter { $0 == staleBookID } == [staleBookID])
@@ -483,7 +519,7 @@ struct RecordsTests {
             settings.shelfCoverImageFileName = "cover.jpg"
             settings.coverCropAnchor = .center
             settings.contrastCorrectionEnabled = true
-            records.insert(settings)
+            records.insert(settings, anchors: nil)
             records.insert(PageLayoutRow(bookID: "/books/a", pageKey: "001.jpg", state: .spreadLeft))
             records.insert(PageRotationRow(bookID: "/books/a", pageKey: "002.jpg", rotation: 90))
             #expect(records.waitForWrites())
@@ -529,7 +565,7 @@ struct RecordsTests {
         settings.coverPageKey = "/x/old/001.jpg"
         settings.shelfCoverPageKey = "/x/old/002.jpg"
         settings.updatedAt = date
-        library.records.insert(settings)
+        library.records.insert(settings, anchors: nil)
         var page = PageLayoutRow(bookID: "/x/old", pageKey: "/x/old/001.jpg", state: .spreadLeft)
         page.updatedAt = date
         library.records.insert(page)
@@ -537,7 +573,7 @@ struct RecordsTests {
         rotation.updatedAt = date
         library.records.insert(rotation)
         // a → b: b には画像の向きの行だけがある。a の本の設定も動かない。
-        library.records.insert(BookLayoutRow(bookID: "/x/a.cbz"))
+        library.records.insert(BookLayoutRow(bookID: "/x/a.cbz"), anchors: nil)
         library.records.insert(PageRotationRow(bookID: "/x/b.cbz", pageKey: "0001", rotation: 180))
 
         library.records.rekeyBooks(
@@ -628,7 +664,7 @@ struct RecordsTests {
         written.updatedAt = Date(timeIntervalSince1970: 1_700_100_000)
         do {
             let (_, records) = try reopen(store)
-            records.insert(written)
+            records.insert(written, anchors: nil)
             #expect(records.waitForWrites())
         }
         let (_, records) = try reopen(store)
@@ -684,14 +720,14 @@ struct RecordsTests {
             return row
         }
         // 1. 元はロックした行、行き先は読みだけの行 → 行き先の行を消して付け替える。
-        records.insert(row("/books/a", title: "直した題", locked: true))
-        records.insert(row("/books/b", title: "読んだ題", locked: false))
+        records.insert(row("/books/a", title: "直した題", locked: true), anchors: nil)
+        records.insert(row("/books/b", title: "読んだ題", locked: false), anchors: nil)
         // 2. 元も読みだけの行 → 動かさない(行き先の行が残る)。
-        records.insert(row("/books/c", title: "読んだ題 c", locked: false))
-        records.insert(row("/books/d", title: "読んだ題 d", locked: false))
+        records.insert(row("/books/c", title: "読んだ題 c", locked: false), anchors: nil)
+        records.insert(row("/books/d", title: "読んだ題 d", locked: false), anchors: nil)
         // 3. 行き先がロックした行 → 動かさない。
-        records.insert(row("/books/e", title: "直した題 e", locked: true))
-        records.insert(row("/books/f", title: "直した題 f", locked: true))
+        records.insert(row("/books/e", title: "直した題 e", locked: true), anchors: nil)
+        records.insert(row("/books/f", title: "直した題 f", locked: true), anchors: nil)
         let moved = records.rekeyBooks(["/books/a": "/books/b", "/books/c": "/books/d", "/books/e": "/books/f"],
                                        in: [BookMetadataRow.self])
         #expect(moved == ["/books/a": "/books/b"])

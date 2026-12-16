@@ -30,7 +30,7 @@ nonisolated struct PageLayoutRow: Equatable {
     }
 }
 
-nonisolated extension PageLayoutRow: RecordRow {
+nonisolated extension PageLayoutRow: RecordRow, UnownedRow {
     typealias Model = PageLayoutOverride
 
     static var rowsPerBook: RowsPerBook<PageLayoutRow> { .onePerPage(\.pageKey) }

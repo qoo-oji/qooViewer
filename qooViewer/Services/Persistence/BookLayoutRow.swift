@@ -127,7 +127,9 @@ nonisolated struct BookLayoutRow: Equatable {
     }
 }
 
-nonisolated extension BookLayoutRow: RecordRow {
+nonisolated extension BookLayoutRow: OwnedRow {
+    static var owner: ItemRecords.Owner { .layout }
+
     typealias Model = BookLayoutSettings
 
     /// 本ごとに 1 行(窓口の `insert` が保つ)。

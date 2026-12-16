@@ -245,7 +245,7 @@ struct ViewerViewModelTests {
         defer { harness.close() }
         let book = try await harness.makeBook(pageCount: 6)
         // 1.36 以前に保存された行。番号は当時の並び(従来順)で記録されている。
-        harness.library.records.insert(BookmarkRow(bookID: book.id, pageIndex: 2, pageKey: nil, name: "old"))
+        harness.library.records.insert(BookmarkRow(bookID: book.id, pageIndex: 2, pageKey: nil, name: "old"), anchors: nil)
 
         let viewer = await harness.open(book)
         #expect(viewer.bookmarks.count == 1)

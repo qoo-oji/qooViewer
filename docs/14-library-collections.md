@@ -77,6 +77,10 @@
 読み書きは行の窓口 `Records` を通す(2026-12-15、DB の共通化の段 5。3 つの表の写しと索引は窓口が持ち、ストアは行の値を id で引く ―― [06](06-persistence.md)「行の窓口」)、`@Attribute(.unique)` を付けない、
 実在確認は非同期(`locationByItemID`。契機はアクティブ化・ボリュームの着脱)で表示側は
 辞書を読むだけ、`notifyChanged` で `.collectionsDidChange` を1回にまとめる(保存は窓口が書いた回の終わりに 1 回)。
+並びの控え(`itemOrderRevision` で寿命を決める `leadingItems`・`itemsMemo` など)を捨てるのは、ストアの書き込みの口
+(`updateItem`・`updateCollection`・`updateLibrary`・`insertRow`・`deleteRows`・`rekeyItems`・本の追加)だけ(段 8、2026-12-16):
+本の行の書き込みは書く前と後を比べ、表紙の状態と比(`coverState`・`coverAspect`)のほかに変わった欄があるときだけ捨てる
+(以前は書く所ごとに `invalidateLookupCaches()` を呼び、表紙待ちへ戻すたびにも捨てていた)。
 本1冊ぶんの登録は **bookID の索引**(窓口の `rows(_:bookID:)`。bookID の書き換えは窓口の `rekeyBooks` が索引ごと行う)から引く ―― 「保存データの削除」ウインドウが
 知っている本の数だけ引くので、線形に舐めると本の数 × 登録件数になっていた(監査で指摘 2026-09-13)。
 
@@ -266,7 +270,8 @@ start / center / end。切る軸は画像と枠の比から決まるので軸に
 抽出が終わるたびの `refill()` で失敗を繰り返す)。表紙を選び直したときも見送りは解ける。
 
 **抽出役の回り方**(2026-09-25 の監査)。抽出役は `.collectionsDidChange` で `refill()` するが、自分が結果(`.ready` / `.failed` 等)を
-書いただけの知らせ(userInfo の `isCoverResult`)では積み直さない ―― 以前は 1 冊終わるたびに全登録を走査して積み直し、冊数の 2 乗の
+書いただけの知らせ(userInfo の `collectionsDidChangeIsCoverResultKey`。前の知らせからの書き込みが表紙の結果 ―― 表紙待ちへ戻したものを
+除く表紙の状態と比 ―― だけのとき、ストアの書き込みの口が記録した書き込みから `notifyChanged` が付ける。段 8 までは呼ぶ側が渡していた)では積み直さない ―― 以前は 1 冊終わるたびに全登録を走査して積み直し、冊数の 2 乗の
 仕事になっていた。ブックマークの解決と存在確認は `FileIO` で行い(以前はメイン)、解決している間の本は `resolvingItemIDs` に入れて、
 その間の `refill()` が同じ本を二重に積まないようにする(`await` を挟んだために一度そうなって、テストが 1 回多い抽出を捉えた)。
 抽出中・解決中に表紙の指定が変わった本は `redoAfterExtraction` へ積む(以前は終わった抽出が古い絵で `.ready` にした)。

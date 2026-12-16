@@ -378,6 +378,35 @@ struct DataUndoTests {
         #expect(store.bookmarks(forBookID: bookID).map(\.name) == ["戻った後"])
     }
 
+    @Test("取り消しで戻したブックマークとコレクションの本の行は、同定の記録に札を付け直す(起動の後の掃除で札が外れていても。段 8)")
+    func undoRestoredRowsKeepTheirOwner() throws {
+        let library = try InMemoryLibrary(label: "undo-owner")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("undo-owner")
+        let records = ItemRecords(records: library.records)
+        let bookmarkBook = "/tmp/undo-owner-book"
+        library.bookmarks.addBookmark(bookID: bookmarkBook, pageIndex: 3, pageKey: "p3", name: "三")
+        let collections = library.collections
+        let home = try #require(collections.libraries.first)
+        let book = try makeBookFolder(temporary, named: "book")
+        let collection = try #require(collections.createCollection(name: "S", in: home, items: pendingItems([book])))
+        let item = try #require(collections.items(in: collection).first)
+        let stack = DataUndoStack()
+
+        DataUndoStack.deleteBookmarks(library.bookmarks.bookmarks(forBookID: bookmarkBook), in: library.bookmarks, recordingOn: stack)
+        DataUndoStack.removeItems([item], in: collections, recordingOn: stack)
+        // 起動の後の掃除(行の無い鍵から札を外す)が、取り消しの前に走った。
+        records.keep([], owner: .bookmark)
+        records.keep([], owner: .collection)
+        #expect(records.recordForTesting(bookmarkBook) == nil)
+        #expect(records.recordForTesting(item.bookID) == nil)
+
+        stack.undo()
+        stack.undo()
+        #expect(records.recordForTesting(bookmarkBook)?.owners.contains(",bookmark,") == true)
+        #expect(records.recordForTesting(item.bookID)?.owners.contains(",collection,") == true)
+    }
+
     @Test("ブックマークの削除を取り消すと、同じ id・作成日で戻る。同じページに足されていたら戻さない")
     func undoingABookmarkDeletionRestoresIt() throws {
         let library = try InMemoryLibrary(label: "undo-bookmark")

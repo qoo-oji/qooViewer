@@ -180,7 +180,9 @@ nonisolated struct BookMetadataRow: Equatable {
     }
 }
 
-nonisolated extension BookMetadataRow: RecordRow {
+nonisolated extension BookMetadataRow: OwnedRow {
+    static var owner: ItemRecords.Owner { .metadata }
+
     typealias Model = BookMetadata
 
     /// 本ごとに 1 行(窓口の `insert` が保つ)。

@@ -217,18 +217,66 @@ final class CollectionStore: ObservableObject {
         return rows.rows(CollectionItemRow.self, parent: collectionID).map(\.row)
     }
 
-    /// 本の行を id で書き換える(保存は窓口が書いた回の終わりに送る)。下の 2 つも同じ。
+    // MARK: 書き込みの口(並びの控えと表紙の結果の印はここだけで決める ―― 段 8)
+
+    /// 本の行を id で書き換える(保存は窓口が書いた回の終わりに送る)。下の口も同じ。
+    ///
+    /// 並びの控えを捨てるのは、表紙の状態・比のほかの欄が変わったときだけ(表紙の状態・比は抽出役が作る値で、並びも顔ぶれも変えない
+    /// ―― `leadingItems` のコメント。以前は操作ごとに `invalidateLookupCaches` を呼び、表紙の結果かどうかは呼ぶ側が印を渡していた)。
     private func updateItem(_ id: UUID, _ change: (inout CollectionItemRow) -> Void) {
-        rows.update(CollectionItemRow.self, id: RecordID(value: id), change)
+        let recordID = RecordID(value: id)
+        let old = rows.row(CollectionItemRow.self, id: recordID)
+        rows.update(CollectionItemRow.self, id: recordID, change)
+        guard let old, let new = rows.row(CollectionItemRow.self, id: recordID), new != old else { return }
+        var coverOnly = old
+        coverOnly.coverState = new.coverState
+        coverOnly.coverAspect = new.coverAspect
+        if coverOnly != new {
+            didWriteMembership()
+        } else {
+            writesSinceNotice.any = true
+            // 表紙待ちへ戻すのは「抽出して」の頼みで、抽出の結果ではない(抽出役に積み直させる)。
+            if new.coverState == .pending { writesSinceNotice.onlyCoverResults = false }
+        }
     }
 
     private func updateCollection(_ id: UUID, _ change: (inout CollectionRow) -> Void) {
         rows.update(CollectionRow.self, id: RecordID(value: id), change)
+        didWriteMembership()
     }
 
     private func updateLibrary(_ id: UUID, _ change: (inout LibraryRow) -> Void) {
         rows.update(LibraryRow.self, id: RecordID(value: id), change)
+        didWriteMembership()
     }
+
+    /// ライブラリ・コレクションの行を足す。
+    private func insertRow<R: UnownedRow>(_ row: R) {
+        rows.insert(row)
+        didWriteMembership()
+    }
+
+    /// ライブラリ・コレクション・本の行を消す(親を消すと子と孫も窓口が消す)。
+    private func deleteRows(_ ids: [RecordID]) {
+        rows.delete(ids)
+        didWriteMembership()
+    }
+
+    /// 本の付け替え(移動・名前の変更)で本の行の鍵を書き換える。
+    private func rekeyItems(_ moves: [String: String], directoryBookIDs: Set<String>) {
+        rows.rekeyBooks(moves, in: [CollectionItemRow.self], directoryBookIDs: directoryBookIDs)
+        didWriteMembership()
+    }
+
+    /// 並び・顔ぶれ・コレクションとライブラリを書いた(並びの控えを捨てる。この操作の知らせは表紙の結果ではない)。
+    private func didWriteMembership() {
+        syncAttentionCache = nil
+        advanceItemOrderRevision()
+        writesSinceNotice = (any: true, onlyCoverResults: false)
+    }
+
+    /// 前の知らせから後の書き込み(`notifyChanged` が表紙の結果の印を決める)。
+    private var writesSinceNotice = (any: false, onlyCoverResults: true)
 
     /// ライブラリが1つも無ければ既定のものを1つ作る。ウェルカム画面の帯は「必ず1つ以上」を
     /// 前提に描く(空の帯には何も選べず、コレクションの作り先も無い)。
@@ -239,8 +287,7 @@ final class CollectionStore: ObservableObject {
             name: LibraryRow.defaultName(language: AppLanguage.currentLocale),
             sortOrder: 0, usesDefaultName: true
         )
-        rows.insert(library)
-        invalidateLookupCaches()
+        insertRow(library)
         libraries = [library]
     }
 
@@ -374,9 +421,9 @@ final class CollectionStore: ObservableObject {
     /// コレクションで 1 回数百ミリ秒かかり(`itemsMemo` のコメント)、本棚の body は表紙を 1 冊抽出するたび(`revision`)・ホームへ
     /// 戻って作り直すたびに組み直されるので、札の数だけ全冊の並べ替えが繰り返され、戻った直後の本棚がもたついていた。
     ///
-    /// 並べ直しの答えを変えうるものは、本の出し入れ・名前・追加日時・付け替え(どれも `notifyChanged` か
-    /// `invalidateLookupCaches` を通る → `itemOrderRevision`)、日付(`fileDatesRevision`)、タイトル(`BookTitleResolver.stateToken`。
-    /// タイトル順のときだけ)と並び順。**抽出の結果(`isCoverResult`)だけは並びを変えない**ので控えを残す ―― ここを捨てると
+    /// 並べ直しの答えを変えうるものは、本の出し入れ・名前・追加日時・付け替え(どれも書き込みの口を通る → `itemOrderRevision`)、
+    /// 日付(`fileDatesRevision`)、タイトル(`BookTitleResolver.stateToken`。タイトル順のときだけ)と並び順。**表紙の状態・比だけの
+    /// 書き込み(抽出の結果)は並びを変えない**ので、書き込みの口(`updateItem`)は控えを残す ―― ここを捨てると
     /// 抽出 1 冊ごとに全札の並べ替えに戻る。上位 N 件だけを選ぶ方法にしなかったのは、同じ名前の本どうしの前後まで今の
     /// 全件の並べ替えと一致させるため(札の見た目を 1 冊も変えない)。
     func leadingItems(in collection: CollectionRow, sort: ItemSortOption, limit: Int) -> [CollectionItemRow] {
@@ -468,13 +515,12 @@ final class CollectionStore: ObservableObject {
     /// (名前順なら `localizedStandardCompare` と SwiftData の読み出し)をする。描き直しは表紙を 1 冊抽出するたび・選ぶたび・
     /// 検索の 1 文字ごとに起きるので、数千冊のコレクションではメインを 1 回あたり数百ミリ秒使っていた。
     ///
-    /// 答えを変えうるものはすべて鍵に入れる: 中身・名前・追加日時・付け替え(`itemOrderRevision`。どれも `notifyChanged` か
-    /// `invalidateLookupCaches` を通る)、日付(`fileDatesRevision`)、タイトルと検索の文字列(`BookTitleResolver.stateToken`。
+    /// 答えを変えうるものはすべて鍵に入れる: 中身・名前・追加日時・付け替え(`itemOrderRevision`。どれも書き込みの口を通る)、日付(`fileDatesRevision`)、タイトルと検索の文字列(`BookTitleResolver.stateToken`。
     /// タイトル順か検索中だけ ―― 名前順の並びはメタデータで変わらない)、並び順と検索語。
     ///
     /// **寿命は `itemOrderRevision`**(2026-10-05 の効率の監査 B8。札の先頭の控え `leadingItems` と同じ)。以前は鍵に `revision` を入れ、
     /// 控えを次のランループで捨てていた。`revision` は表紙を 1 冊抽出するたびにも進むので、選ぶ・矢印キー・表紙の大きさのスライダーの
-    /// 1 コマ・抽出の 1 冊のたびに、数千冊のコレクションを全部並べ直していた(1 回数百ミリ秒)。抽出の結果(`isCoverResult`)は並びも
+    /// 1 コマ・抽出の 1 冊のたびに、数千冊のコレクションを全部並べ直していた(1 回数百ミリ秒)。抽出の結果(表紙の状態・比)は並びも
     /// 検索の当たりも変えない。並びが変わりうる変更の後は控えを全部捨てる(消えた行を指す控えを持ち続けない)。検索語ごとに増えるので
     /// 数に上限を設ける。
     private struct ItemsMemoKey: Hashable {
@@ -629,7 +675,7 @@ final class CollectionStore: ObservableObject {
 
     /// 登録した全冊の bookID の控え(2026-10-05 の効率の監査 C13)。表紙の抽出の待ち行列の積み直し・メタデータの母体の記録・
     /// ファイル操作の知らせのたびに全冊ぶん作り直していた。寿命は `itemOrderRevision`(本の出し入れ・付け替えで必ず進む ――
-    /// bookID を書き換える所はどれも表紙の結果ではない `notifyChanged` を通る)。
+    /// bookID を書き換える所はどれも書き込みの口で `itemOrderRevision` を進める)。
     private var registeredBookIDsMemo: (revision: UInt64, ids: Set<String>, normalized: Set<String>?)?
 
     /// 本の顔ぶれ(出し入れ・付け替え・名前)が変わるたびに進む番号(`itemOrderRevision`)。表紙の抽出の結果では進まない。
@@ -804,8 +850,7 @@ final class CollectionStore: ObservableObject {
         guard !trimmed.isEmpty, !hasLibraryNamed(trimmed) else { return nil }
         // 末尾の番号は「今ある番号の最大 + 1」(監査 H-14。以前は数を使い、取り消しで戻したライブラリの番号と重なりえた)。
         let library = LibraryRow(name: trimmed, sortOrder: (allLibraries().map(\.sortOrder).max() ?? -1) + 1)
-        rows.insert(library)
-        invalidateLookupCaches()
+        insertRow(library)
         notifyChanged()
         reload()
         return library
@@ -895,8 +940,7 @@ final class CollectionStore: ObservableObject {
         // (SwiftDataのcascadeはディスク上のファイルまでは面倒を見ない)。
         let collectionIDs = collectionsOf(library.id).map(\.id)
         let itemIDs = collectionIDs.flatMap { itemsOf($0).map(\.id) }
-        rows.delete([RecordID(value: library.id)])
-        invalidateLookupCaches()
+        deleteRows([RecordID(value: library.id)])
         notifyChanged()
         removeCovers(itemIDs)
         removeTileImages(collectionIDs)
@@ -928,9 +972,8 @@ final class CollectionStore: ObservableObject {
         // 足してから消して保存していた。
         let planned = plannedItems(items, collectionID: collection.id, existing: [])
         guard allowsEmpty || !planned.rows.isEmpty else { return nil }
-        rows.insert(collection)
+        insertRow(collection)
         insertPlannedItems(planned)
-        invalidateLookupCaches()
         notifyChanged()
         reload()
         return collection
@@ -966,8 +1009,7 @@ final class CollectionStore: ObservableObject {
         let itemIDs = collectionIDs.flatMap { itemsOf($0).map(\.id) }
         // 消える前に、常に先頭/末尾の指定から外しておく(clearPins(referencing:)参照)。
         clearPins(referencing: Set(collectionIDs))
-        rows.delete(collectionIDs.map(RecordID.init(value:)))
-        invalidateLookupCaches()
+        deleteRows(collectionIDs.map(RecordID.init(value:)))
         notifyChanged()
         removeCovers(itemIDs)
         removeTileImages(collectionIDs)
@@ -991,7 +1033,6 @@ final class CollectionStore: ObservableObject {
             // 「更新順」の並びで、移したものが上に来るようにする(棚をいじった記録として素直)。
             collection.updatedAt = Date()
         }
-        invalidateLookupCaches()
         notifyChanged()
         reload()
         return true
@@ -1020,7 +1061,6 @@ final class CollectionStore: ObservableObject {
                 collection.updatedAt = now
             }
         }
-        invalidateLookupCaches()
         notifyChanged()
         reload()
         return true
@@ -1149,7 +1189,6 @@ final class CollectionStore: ObservableObject {
         let planned = plannedItems(items, collectionID: collection.id, existing: itemsOf(collection.id))
         guard !planned.rows.isEmpty else { return [] }
         insertPlannedItems(planned)
-        invalidateLookupCaches()
         updateCollection(collection.id) { $0.updatedAt = Date() }
         notifyChanged()
         return planned.rows
@@ -1158,7 +1197,7 @@ final class CollectionStore: ObservableObject {
     /// 足す本の行と記録の手がかり(`plannedItems` が決め、`insertPlannedItems` が書く)。
     private struct PlannedItems {
         var rows: [CollectionItemRow] = []
-        var registered: [String: BookRowAnchors?] = [:]
+        var anchors: [String: BookRowAnchors?] = [:]
         var fileDates: [UUID: BookFileDates] = [:]
     }
 
@@ -1175,7 +1214,7 @@ final class CollectionStore: ObservableObject {
             if existingPaths.contains(bookID) { continue }
             if let identifier = pending.identifier, existingIdentifiers.contains(identifier) { continue }
             let item = CollectionItemRow(bookID: bookID, title: pending.title, collectionID: collectionID, sortOrder: nextSortOrder)
-            planned.registered[bookID] = BookRowAnchors(fileNodeIdentifier: pending.identifier, bookmarkData: pending.bookmarkData)
+            planned.anchors[bookID] = BookRowAnchors(fileNodeIdentifier: pending.identifier, bookmarkData: pending.bookmarkData)
             if let dates = pending.fileDates { planned.fileDates[item.id] = dates }
             existingPaths.insert(bookID)
             if let identifier = pending.identifier { existingIdentifiers.insert(identifier) }
@@ -1188,10 +1227,10 @@ final class CollectionStore: ObservableObject {
     /// 決めた本の行を書く(保存しない)。コレクションへのつなぎは窓口がまとめて 1 回で行う(2026-10-06 の応答性の点検 R4-3 ―― 1 冊ずつ
     /// つなぐと「足す冊数 × コレクションの冊数」になった。実測 1 万冊で 7.9 秒、まとめてつなぐと 0.8 秒)。
     private func insertPlannedItems(_ planned: PlannedItems) {
-        // 手がかりは行ではなく記録へ(窓口 C。まとめて 1 回)。
-        records.register(planned.registered, owner: .collection)
         guard !planned.rows.isEmpty else { return }
-        rows.insert(planned.rows)
+        // 手がかりは行ではなく記録へ(窓口 C。札は行を作る口がまとめて 1 回で付ける ―― 段 8)。
+        rows.insert(planned.rows, anchors: planned.anchors)
+        didWriteMembership()
         for (id, dates) in planned.fileDates { fileDatesByItemID[id] = dates }
     }
 
@@ -1199,7 +1238,7 @@ final class CollectionStore: ObservableObject {
     /// コレクションの側からまとめて外すのは窓口(2026-10-06 の応答性の点検 R4-1 ―― 1 冊ずつ消すと「消す冊数 × コレクションの冊数」に
     /// なった。実測 1000/1 万冊で 6.4 秒 → 0.66 秒)。
     private func deleteItems(_ items: [CollectionItemRow]) {
-        rows.delete(items.map { RecordID(value: $0.id) })
+        deleteRows(items.map { RecordID(value: $0.id) })
     }
 
     /// 本をコレクションから外す(カバー画像のファイルも消す)。
@@ -1208,7 +1247,6 @@ final class CollectionStore: ObservableObject {
         let itemID = item.id
         let bookID = item.bookID
         deleteItems([item])
-        invalidateLookupCaches()
         if let collectionID = item.collectionID { updateCollection(collectionID) { $0.updatedAt = Date() } }
         notifyChanged(bookID: bookID)
         removeCovers([itemID])
@@ -1228,7 +1266,6 @@ final class CollectionStore: ObservableObject {
         let touchedCollections = Set(items.compactMap(\.collectionID))
         deleteItems(items)
         for id in touchedCollections { updateCollection(id) { $0.updatedAt = now } }
-        invalidateLookupCaches()
         notifyChanged()
         removeCovers(itemIDs)
         for itemID in itemIDs { locationByItemID.removeValue(forKey: itemID) }
@@ -1242,7 +1279,7 @@ final class CollectionStore: ObservableObject {
 
     /// 何冊ぶんかの登録をまとめて外す(`BookSavedDataEraser.deleteAllData`)。保存と通知は 1 回。
     ///
-    /// 1 冊ずつ `removeItems(forBookID:)` を呼ぶと、外すたびに索引(`invalidateLookupCaches`)が捨てられ、次の 1 冊が全登録を
+    /// 1 冊ずつ `removeItems(forBookID:)` を呼ぶと、外すたびに索引(`itemOrderRevision` の控え)が捨てられ、次の 1 冊が全登録を
     /// 取り直した(冊数 × 登録数。掃除のウインドウの「表示中をすべて削除」・シークレットフォルダの「データを削除」・起動時の
     /// NonBookFolderSweeper で、1000 冊 × 1 万件ならメインが数十秒止まりえた。2026-10-25 のハング・クラッシュの監査 #12)。
     func removeItems(forBookIDs bookIDs: [String]) {
@@ -1255,7 +1292,6 @@ final class CollectionStore: ObservableObject {
         let touchedCollections = Set(targets.compactMap(\.collectionID))
         deleteItems(targets)
         for id in touchedCollections { updateCollection(id) { $0.updatedAt = now } }
-        invalidateLookupCaches()
         // 1 冊なら従来どおりその本の知らせ。何冊もなら本を限らない知らせ(受け手は全体を見直す)。
         notifyChanged(bookID: wanted.count == 1 ? wanted.first : nil)
         removeCovers(itemIDs)
@@ -1297,7 +1333,7 @@ final class CollectionStore: ObservableObject {
             item.coverState = .ready
             item.coverAspect = aspect
         }
-        notifyChanged(bookID: item.bookID, isCoverResult: true)
+        notifyChanged(bookID: item.bookID)
     }
 
     func setCoverStatus(
@@ -1309,7 +1345,7 @@ final class CollectionStore: ObservableObject {
             item.coverAspect = aspect
         }
         // `.pending` へ戻すのは「抽出して」の頼みなので、抽出役に積み直させる(結果の印は付けない)。
-        notifyChanged(bookID: item.bookID, isCoverResult: status != .pending)
+        notifyChanged(bookID: item.bookID)
     }
 
     /// 抽出をやり直させる(カバーの上書きが変わったとき)。`.pending`へ戻すだけで、
@@ -1562,8 +1598,7 @@ final class CollectionStore: ObservableObject {
         guard let oldBookID = sources.sorted().first else { return nil }
         // 候補の全部を今のパスへ(本ごとに何行も持つ表なので、窓口は同じ行き先へ全部を動かす)。題の決まりは行の型(`relocateTitle`。
         // 段 7 ―― 以前はここで書き換え、新しい題は開いた本の題 `book.title` だった。記録を残す本の題は BookLoader がファイル名から作るので同じ値)。
-        rows.rekeyBooks(Dictionary(uniqueKeysWithValues: sources.map { ($0, book.id) }), in: [CollectionItemRow.self],
-                        directoryBookIDs: isDirectory ? [book.id] : [])
+        rekeyItems(Dictionary(uniqueKeysWithValues: sources.map { ($0, book.id) }), directoryBookIDs: isDirectory ? [book.id] : [])
         notifyChanged(bookID: book.id)
         return oldBookID
     }
@@ -1581,7 +1616,7 @@ final class CollectionStore: ObservableObject {
         // 名前の順で先のほうだけ ―― 窓口は本ごとに何行も持つ表なら全部を動かすので、ここで絞ってから渡す。閉じた後は `allItems` が空なので動かさない)。
         let moves = plan.moves(present: knownBookIDs)
         guard !moves.isEmpty else { return 0 }
-        rows.rekeyBooks(moves, in: [CollectionItemRow.self], directoryBookIDs: plan.directoryBookIDs)
+        rekeyItems(moves, directoryBookIDs: plan.directoryBookIDs)
         notifyChanged()
         return moves.count
     }
@@ -2158,9 +2193,8 @@ final class CollectionStore: ObservableObject {
     func deleteAll() {
         // コレクションの側からまとめて外してから消す(`deleteItems` のコメント。1 件ずつだと冊数 × コレクションの冊数)。
         deleteItems(allItems())
-        rows.delete(allCollections().map { RecordID(value: $0.id) })
-        rows.delete(allLibraries().map { RecordID(value: $0.id) })
-        invalidateLookupCaches()
+        deleteRows(allCollections().map { RecordID(value: $0.id) })
+        deleteRows(allLibraries().map { RecordID(value: $0.id) })
         notifyChanged()
         locationByItemID = [:]
         let store = coverStore
@@ -2372,8 +2406,7 @@ final class CollectionStore: ObservableObject {
         )
         record.locations = recordedLocations(record.itemIDs)
         let collectionIDs = collections.map(\.id)
-        rows.delete([RecordID(value: library.id)])
-        invalidateLookupCaches()
+        deleteRows([RecordID(value: library.id)])
         notifyChanged()
         removeTileImages(collectionIDs)
         for itemID in record.itemIDs { locationByItemID.removeValue(forKey: itemID) }
@@ -2412,7 +2445,7 @@ final class CollectionStore: ObservableObject {
             var ordered = existingLibraries
             let position = min(max(snapshot.sortOrder, 0), ordered.count)
             library.sortOrder = position
-            rows.insert(library)
+            insertRow(library)
             libraryByID[snapshot.id] = library
             ordered.insert(library, at: position)
             for (index, each) in ordered.enumerated() where each.sortOrder != index {
@@ -2434,7 +2467,7 @@ final class CollectionStore: ObservableObject {
             if hasCollectionNamed(snapshot.name, in: library) {
                 collection.name = uniqueName(snapshot.name) { hasCollectionNamed($0, in: library) }
             }
-            rows.insert(collection)
+            insertRow(collection)
             restoreItems(snapshot.items)
             restoredItemIDs.formUnion(snapshot.items.map(\.id))
             restoredAny = true
@@ -2448,7 +2481,6 @@ final class CollectionStore: ObservableObject {
             }
         }
         guard restoredAny || record.library != nil else { return DataUndoOutcome(applied: false, shortfalls: shortfalls) }
-        invalidateLookupCaches()
         notifyChanged()
         reload()
         restoreLocations(record.locations, restoredIDs: restoredItemIDs)
@@ -2460,8 +2492,7 @@ final class CollectionStore: ObservableObject {
         if let snapshot = record.library {
             guard let library = library(withID: snapshot.id), allLibraries().count > 1 else { return false }
             let collectionIDs = collectionsOf(library.id).map(\.id)
-            rows.delete([RecordID(value: library.id)])
-            invalidateLookupCaches()
+            deleteRows([RecordID(value: library.id)])
             notifyChanged()
             removeTileImages(collectionIDs)
             reload()
@@ -2545,7 +2576,6 @@ final class CollectionStore: ObservableObject {
         for id in restoredCollections.keys {
             if let previous = record.previousUpdatedAt[id] { updateCollection(id) { $0.updatedAt = previous } }
         }
-        invalidateLookupCaches()
         notifyChanged()
         restoreLocations(record.locations, restoredIDs: restoredItemIDs)
         return DataUndoOutcome(applied: true, shortfalls: shortfalls)
@@ -2579,8 +2609,7 @@ final class CollectionStore: ObservableObject {
         let collectionIDs = collections.map(\.id)
         let itemIDs = collectionIDs.flatMap { itemsOf($0).map(\.id) }
         clearPins(referencing: Set(collectionIDs))
-        rows.delete(collectionIDs.map(RecordID.init(value:)))
-        invalidateLookupCaches()
+        deleteRows(collectionIDs.map(RecordID.init(value:)))
         notifyChanged()
         removeTileImages(collectionIDs)
         for itemID in itemIDs { locationByItemID.removeValue(forKey: itemID) }
@@ -2594,7 +2623,6 @@ final class CollectionStore: ObservableObject {
         let touchedCollections = Set(items.compactMap(\.collectionID))
         deleteItems(items)
         for id in touchedCollections { updateCollection(id) { $0.updatedAt = now } }
-        invalidateLookupCaches()
         notifyChanged()
         for itemID in itemIDs { locationByItemID.removeValue(forKey: itemID) }
     }
@@ -2603,7 +2631,9 @@ final class CollectionStore: ObservableObject {
     /// (`insertPlannedItems` のコメント。2026-10-06 の応答性の点検 R4-1)。
     private func restoreItems(_ snapshots: [ItemSnapshot]) {
         guard !snapshots.isEmpty else { return }
-        rows.insert(snapshots.map(\.row))
+        // 戻した本の記録にも札を付ける(段 8。以前は付けなかった。手がかりは控えに無いので札だけ)。
+        rows.insert(snapshots.map(\.row), anchors: [:])
+        didWriteMembership()
     }
 
     /// 「名前 2」「名前 3」… のうち空いている最初のもの。
@@ -2634,12 +2664,12 @@ final class CollectionStore: ObservableObject {
     /// 変更を他のウインドウへ知らせる(保存は窓口が書いた回の終わりに送る)。`bookID`は**本に関わる変更**のときだけ渡す
     /// (Notification.Name.collectionsDidChangeのコメント参照)。
     ///
-    /// - Parameter isCoverResult: 抽出の結果(`.ready` / `.failed`)を書いただけか。そうなら通知に
-    ///   `Notification.Name.collectionsDidChangeIsCoverResultKey` を付ける(抽出役の積み直しが読み飛ばす)。
-    private func notifyChanged(bookID: String? = nil, isCoverResult: Bool = false) {
-        // 抽出の結果(状態と比だけ)は本の並びを変えない。それ以外はすべて並びを変えうるものとして札の先頭の控えを捨てる
-        // (`leadingItems` のコメント)。
-        if !isCoverResult { advanceItemOrderRevision() }
+    /// 前の知らせから後の書き込みが本の行の表紙の結果(状態と比。表紙待ちへ戻したものを除く)だけなら、通知に
+    /// `Notification.Name.collectionsDidChangeIsCoverResultKey` を付ける(抽出役の積み直し・シークレットフォルダの数え直しが読み飛ばす)。
+    /// 決めるのは書き込みの口(段 8。以前は呼ぶ側が `isCoverResult` を渡していた)。並びの控えも書き込みの口が捨てる。
+    private func notifyChanged(bookID: String? = nil) {
+        let isCoverResult = writesSinceNotice.any && writesSinceNotice.onlyCoverResults
+        writesSinceNotice = (any: false, onlyCoverResults: true)
         // コレクションの名前・中身の変更は`libraries`配列そのものを変えないため、@Publishedの
         // 再代入だけでは画面が追随しない(SwiftDataのモデルはクラス=参照型で、SwiftUIから見た
         // 値は同じまま)。「何かが変わった」ことだけを表す通し番号を進めて描き直させる

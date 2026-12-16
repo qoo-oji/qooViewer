@@ -315,11 +315,11 @@ final class BookMetadataStore: ObservableObject {
         }
 
         var created = BookMetadataRow(bookID: bookID)
-        records.register(bookID, anchors: anchors, owner: .metadata)
         created.values = values
         created.fieldsVersion = fieldsVersion
         created.apply(state ?? (onlyIfUnlocked ? BookMetadataRowState(isLocked: false) : .locked))
-        rows.insert(created)
+        // 手がかりは行ではなく記録へ(窓口 C。札は行を作る口が付ける ―― 段 8)。
+        rows.insert(created, anchors: anchors)
         // ファイル名の読みだけの書き手(スマートライブラリ・規則の読み直し)以外が作ったら、消した印を外す。
         if !onlyIfUnlocked { deletedThisSession.remove(bookID) }
         return .updated(created)

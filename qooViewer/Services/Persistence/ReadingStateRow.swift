@@ -51,7 +51,7 @@ nonisolated struct ReadingStateRow: Equatable {
     }
 }
 
-nonisolated extension ReadingStateRow: RecordRow {
+nonisolated extension ReadingStateRow: RecordRow, UnownedRow {
     typealias Model = BookReadingState
 
     /// 本ごとに 1 行(窓口の `insert` が保つ)。

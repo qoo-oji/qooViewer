@@ -501,7 +501,7 @@ struct LayoutStoreTests {
         defer { library.close() }
         var row = BookLayoutRow(bookID: "/qooViewerTests/relocate/old.cbz")
         row.updatedAt = Self.olderDate
-        library.records.insert(row)
+        library.records.insert(row, anchors: nil)
         let plan = BookRelocationPlan(
             bookIDs: ["/qooViewerTests/relocate/old.cbz": "/qooViewerTests/relocate/new.cbz"], locators: [:], directoryBookIDs: []
         )

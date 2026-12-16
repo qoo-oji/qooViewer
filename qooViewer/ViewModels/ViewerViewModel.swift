@@ -2438,8 +2438,8 @@ final class ViewerViewModel: ObservableObject {
             return
         }
         // 開いたときにメインの外で求めた手がかり(`MangaBook.sourceFacts`。2026-10-11 の規約監査)。行ではなく記録へ(窓口 C)。
-        ItemRecords(records: records).register(
-            bookID, anchors: BookRowAnchors(fileNodeIdentifier: book.recordFileNodeIdentifier), owner: .bookmark)
+        let anchors = BookRowAnchors(fileNodeIdentifier: book.recordFileNodeIdentifier)
+        var added: [BookmarkRow] = []
         for entry in entries {
             guard book.pages.indices.contains(entry.pageIndex) else { continue }
             guard !bookmarks.contains(where: { $0.pageIndex == entry.pageIndex }) else { continue }
@@ -2447,14 +2447,20 @@ final class ViewerViewModel: ObservableObject {
             // (BookmarkStore.reload()/bookmarks(forBookID:)側のフィルタ、Bookmark.swiftの
             // isEpubDerivedのコメント参照。名前はEPUB由来だが、PDFのアウトラインから自動的に
             // 取り込んだブックマークにも同じ扱いとしてtrueを立てる)。
-            // 積んで最後に 1 回だけ保存する(以前と同じ「取り込み 1 回につき保存 1 回」)。
-            records.insert(
+            added.append(
                 BookmarkRow(
                     bookID: bookID, pageIndex: entry.pageIndex,
                     pageKey: book.pages[entry.pageIndex].sortKey,
                     name: entry.title, isEpubDerived: true
                 )
             )
+        }
+        // まとめて足し、保存は窓口がこの回の終わりに 1 回(以前と同じ「取り込み 1 回につき保存 1 回」)。札は行を作る口が付ける(段 8)。
+        // 1 行も足さなかったときも、以前と同じく記録に手がかりと札を書く(計画の表 7)。
+        if added.isEmpty {
+            ItemRecords(records: records).register(bookID, anchors: anchors, owner: .bookmark)
+        } else {
+            records.insert(added, anchors: [bookID: anchors])
         }
         reloadBookmarks()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
@@ -2510,8 +2516,7 @@ final class ViewerViewModel: ObservableObject {
         // する機能(要望2〜4)のために必要。今この本を開けている=このURLへのアクセス権を
         // 持っている、という前提で開いたときにメインの外で作ってある ―― `MangaBook.sourceFacts`。2026-10-11 の規約監査:
         // 以前は追加のたびにここでメインで作り、識別子も問い合わせていた)。
-        // 行ではなく記録へ(窓口 C)。
-        ItemRecords(records: records).register(book.id, anchors: book.recordAnchors, owner: .bookmark)
+        // 行ではなく記録へ(窓口 C。札は行を作る口が付ける ―― 段 8)。
         let bookmark = BookmarkRow(
             bookID: book.id,
             pageIndex: index,
@@ -2520,7 +2525,7 @@ final class ViewerViewModel: ObservableObject {
             name: "\(pagePrefix) \(index + 1)"
         )
         // すぐ保存する(以前と同じ。記録の登録も同じ保存で書かれる)。
-        records.insert(bookmark)
+        records.insert(bookmark, anchors: book.recordAnchors)
         reloadBookmarks()
         postBookmarksDidChange()
         return true

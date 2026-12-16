@@ -42,7 +42,9 @@ nonisolated struct BookmarkRow: Equatable, Identifiable {
     }
 }
 
-nonisolated extension BookmarkRow: RecordRow {
+nonisolated extension BookmarkRow: OwnedRow {
+    static var owner: ItemRecords.Owner { .bookmark }
+
     typealias Model = Bookmark
 
     /// 本ごとに何行も持つ(`rows(bookID:)` はその本の行を全部返す)。

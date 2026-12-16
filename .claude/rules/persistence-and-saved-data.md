@@ -25,7 +25,9 @@ rows by `RecordID`, never fetch or edit a moved table's `@Model` outside the win
 row held across an operation does not see the change — re-read it by id (`collection(withID:)` …; tests `CollectionStore.current(_:)`); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). Saves run on the executor, never on main, and **writing and saving are paired inside the window**: every write entry point
 queues one save for the end of the main-actor turn it ran in (10k writes in one turn = one save); features never call a save (`deferred:`,
 `flush()`, stores' `save()`, `ItemRecords.save()`, the viewer's 0.4 s debounce and the executor's 15 s save were removed on 2026-12-16 —
-user decision, because whether a write got saved could only be told by tracing every caller). A context off main never autosaves. Only code that uses the result (the drafts migration, the cover-separation
+user decision, because whether a write got saved could only be told by tracing every caller). A context off main never autosaves. **Rows of the four tables that own identity records (layout, bookmark, metadata, collection item — `OwnedRow`) are
+created only with `Records.insert(_:anchors:)`**, which registers the book's record with the table's owner in the same call
+(2026-12-16; per-site `register` calls had been missed by undo restores); the plain `insert(_:)` takes only `UnownedRow`. Only code that uses the result (the drafts migration, the cover-separation
 migration), app termination and tests wait, with `waitForWrites()`. Tests that build or read models directly go through
 `InMemoryLibrary.storeContext` (`Records.withStoreContextForTesting`), never a context of their own on the library's container. Do not add
 `@Attribute(.unique)` to these models — it previously caused data loss when inserting+saving in quick

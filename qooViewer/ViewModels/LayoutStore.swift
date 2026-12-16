@@ -295,10 +295,9 @@ final class LayoutStore: ObservableObject {
         // セキュリティスコープ付きブックマークを一緒に保存しておく(ViewerViewModel.addBookmarkと
         // 同じ理由。「ブックマーク・レイアウトの編集」ウインドウから、ブックマークを1件も
         // 持たない本のサムネイルを読み込むために必要。今この本を開けている=このURLへの
-        // アクセス権を持っている、という前提で開いたときに作ってある)。手がかりは行ではなく記録へ(窓口 C)。
-        records.register(book.id, anchors: book.recordAnchors, owner: .layout)
+        // アクセス権を持っている、という前提で開いたときに作ってある)。手がかりは行ではなく記録へ(窓口 C。札は行を作る口が付ける ―― 段 8)。
         // 保存は窓口が書いた回の終わりに 1 回。
-        return rows.insert(created)
+        return rows.insert(created, anchors: book.recordAnchors)
     }
 
     /// `existingOrNewSettings(for:)`の、**本を読み込まずに**行を用意する版。
@@ -319,9 +318,8 @@ final class LayoutStore: ObservableObject {
         if let existing = settingsEntry(forBookID: bookID) {
             return existing.id
         }
-        // 手がかりは行ではなく記録へ(窓口 C)。
-        records.register(bookID, anchors: anchors, owner: .layout)
-        return rows.insert(BookLayoutRow(bookID: bookID))
+        // 手がかりは行ではなく記録へ(窓口 C。札は行を作る口が付ける ―― 段 8)。
+        return rows.insert(BookLayoutRow(bookID: bookID), anchors: anchors)
     }
 
     /// その本の設定の行(無ければ作る)へ `change` を当てる(保存は窓口が書いた回の終わりに 1 回)。

@@ -312,6 +312,86 @@ struct CollectionStoreTests {
         #expect(library.collections.itemsAwaitingCover().isEmpty)
     }
 
+    @Test("並びの控えは、表紙の状態・比だけの書き込みでは捨てず、名前などほかの欄の書き込みで捨てる(書き込みの口が書く前と後で比べる。段 8)")
+    func orderMemoFollowsOnlyOrderFields() throws {
+        let library = try InMemoryLibrary(label: "collections-order-memo")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collections-order-memo")
+        let store = library.collections
+        let shelf = try #require(store.libraries.first)
+        let collection = try #require(store.createCollection(
+            name: "Shelf", in: shelf, items: pendingItems([try makeBookFolder(temporary, named: "book-b")])
+        ))
+        let item = try #require(store.items(in: collection).first)
+        _ = store.items(in: collection, sort: .nameAscending)  // 控えを作っておく
+
+        // 表紙の状態・比だけの書き込み(表紙待ちへ戻すのも)では捨てない。
+        let before = store.itemMembershipRevision
+        store.setCoverStatus(.ready, aspect: 1.5, for: item)
+        store.setCoverReady(aspect: 1.25, for: item)
+        store.markCoversPending(forBookID: item.bookID)
+        #expect(store.itemMembershipRevision == before)
+        #expect(store.items(in: collection, sort: .nameAscending).map(\.id) == [item.id])
+
+        // 並びに関わる書き込みのたびに捨て、並びは書いた後の行から並べ直したものになる。
+        var last = store.itemMembershipRevision
+        func expectDropped(_ what: String) {
+            #expect(store.itemMembershipRevision != last, "\(what)で控えを捨てる")
+            last = store.itemMembershipRevision
+        }
+        let added = store.add(pendingItems([try makeBookFolder(temporary, named: "book-a")]), to: collection)
+        expectDropped("本の追加")
+        #expect(store.items(in: collection, sort: .nameAscending).map(\.id) == added.map(\.id) + [item.id])
+        store.rename(collection, to: "Renamed")
+        expectDropped("コレクションの名前")
+        store.rename(shelf, to: "Group")
+        expectDropped("グループの名前")
+        let other = try #require(store.createLibrary(name: "Other"))
+        expectDropped("グループの作成")
+        store.reorderLibraries([other.id, shelf.id])
+        expectDropped("グループの並び順")
+        #expect(store.move(try #require(store.current(collection)), to: other))
+        expectDropped("コレクションの移動")
+        store.removeItems(forBookID: item.bookID)
+        expectDropped("本の削除")
+        #expect(store.items(in: try #require(store.current(collection)), sort: .nameAscending).map(\.id) == added.map(\.id))
+    }
+
+    @Test("知らせの「表紙の結果」の印は、前の知らせからの書き込みが表紙の結果(表紙待ちへ戻したものを除く)だけのときに付く(段 8)")
+    func coverResultMarkComesFromTheWrites() throws {
+        let library = try InMemoryLibrary(label: "collections-cover-mark")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collections-cover-mark")
+        let store = library.collections
+        let shelf = try #require(store.libraries.first)
+        let collection = try #require(store.createCollection(
+            name: "Shelf", in: shelf, items: pendingItems([try makeBookFolder(temporary, named: "book")])
+        ))
+        let item = try #require(store.items(in: collection).first)
+        let bookID = item.bookID
+        // ほかのテストのストアの知らせも同じ通知センターへ来るので、この本の知らせだけを数える。
+        var marks: [Bool] = []
+        let observer = NotificationCenter.default.addObserver(
+            forName: .collectionsDidChange, object: nil, queue: nil
+        ) { note in
+            guard note.userInfo?["bookID"] as? String == bookID else { return }
+            let mark = note.userInfo?[Notification.Name.collectionsDidChangeIsCoverResultKey] as? Bool ?? false
+            MainActor.assumeIsolated { marks.append(mark) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        store.setCoverStatus(.ready, aspect: 1.5, for: item)
+        store.setCoverReady(aspect: 1.25, for: item)
+        store.setCoverStatus(.failed, aspect: 1.25, for: item)
+        store.setCoverStatus(.pending, aspect: 1.25, for: item)
+        store.markCoversPending(forBookID: bookID)  // もう表紙待ちなので書かず、知らせない
+        store.setCoverReady(aspect: 1.25, for: store.current(item) ?? item)
+        // 本の出し入れの知らせには付かない(表紙の結果だけではない)。
+        store.removeItems(forBookID: bookID)
+
+        #expect(marks == [true, true, true, false, true, false])
+    }
+
     // MARK: - コレクション
 
     @Test("全件を pending へ戻すのは save 1 回(保存の世代の移行が使う)")

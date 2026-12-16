@@ -39,10 +39,10 @@ struct RecordExecutorTests {
         defer { library.close() }
         _ = library.records.all(BookmarkRow.self)
         let threads = SaveThreads(context: library.storeContext { $0 })
-        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "1"))
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 1, name: "1"), anchors: nil)
         #expect(Thread.isMainThread)
         #expect(library.records.waitForWrites())
-        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 2, name: "2"))
+        library.records.insert(BookmarkRow(bookID: "/books/a", pageIndex: 2, name: "2"), anchors: nil)
         #expect(library.records.waitForWrites())
         #expect(threads.onMain == [false, false])
     }

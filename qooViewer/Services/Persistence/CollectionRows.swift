@@ -85,7 +85,7 @@ nonisolated struct LibraryRow: Hashable, Identifiable {
     }
 }
 
-nonisolated extension LibraryRow: IdentifiedRow {
+nonisolated extension LibraryRow: IdentifiedRow, UnownedRow {
     typealias Model = BookLibrary
 
     init(model: BookLibrary) {
@@ -160,7 +160,7 @@ nonisolated struct CollectionRow: Hashable, Identifiable {
     }
 }
 
-nonisolated extension CollectionRow: ChildRow {
+nonisolated extension CollectionRow: ChildRow, UnownedRow {
     typealias Model = BookCollection
     typealias Parent = LibraryRow
 
@@ -223,7 +223,9 @@ nonisolated struct CollectionItemRow: Hashable, Identifiable {
     }
 }
 
-nonisolated extension CollectionItemRow: RecordRow, ChildRow {
+nonisolated extension CollectionItemRow: OwnedRow, ChildRow {
+    static var owner: ItemRecords.Owner { .collection }
+
     typealias Model = CollectionItem
     typealias Parent = CollectionRow
 
