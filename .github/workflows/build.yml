@@ -508,7 +508,7 @@ jobs:
   macos15:
     name: macOS 15
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -548,6 +548,9 @@ jobs:
             | tee "$RUNNER_TEMP/xcodebuild-Debug.log" \
             | xcbeautify --renderer github-actions
 
+      # Xcode 26.3 の Swift Testing はスキームの SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH(= 8)を見ず、並行数に上限が無い
+      # (2026-12-16 の初回: TestDefaultsPool が 64 個を超えて借りられ、共用の領域を渡されたテストが互いの設定を踏んで 97 件落ちた)。
+      # 上限なしは cfprefsd の上限に当たる(docs/02「テストの並行数」)ので、このジョブは並べずに流す。
       - name: Test
         run: |
           set -o pipefail
@@ -558,6 +561,7 @@ jobs:
             -derivedDataPath "$DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
+            -parallel-testing-enabled NO \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-test.log" \
             | xcbeautify --renderer github-actions
