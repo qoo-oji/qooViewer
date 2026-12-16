@@ -99,7 +99,7 @@ struct RecentFilesAndAccessTests {
         suite.defaults.set(try JSONEncoder().encode(stored), forKey: "recentBookEntries")
         suite.defaults.set([Data([0x03])], forKey: "recentBookBookmarks")
 
-        BookListMigration.migrateIfNeeded(records: records.records, settings: suite.defaults)
+        BookListMigration.migrateIfNeeded(records: records.records, settings: suite.defaults, corpus: nil)
         let store = RecentFilesStore(defaults: suite.defaults, records: records)
 
         #expect(store.entries.map(\.path) == [first.path, second.path])
@@ -113,7 +113,7 @@ struct RecentFilesAndAccessTests {
         // 表に行があれば移さない(2 回目の起動。元の鍵は消す)。
         suite.defaults.set(try JSONEncoder().encode([Stored(bookmark: Data([0x04]), path: "/架空/別の本.cbz", isDirectory: false)]),
                            forKey: "recentBookEntries")
-        BookListMigration.migrateIfNeeded(records: records.records, settings: suite.defaults)
+        BookListMigration.migrateIfNeeded(records: records.records, settings: suite.defaults, corpus: nil)
         #expect(records.records.all(RecentBookRow.self).count == 2)
         #expect(suite.storedDomain["recentBookEntries"] == nil)
     }

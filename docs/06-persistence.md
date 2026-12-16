@@ -20,16 +20,16 @@
 | 自動リネームの規則・除外・実行ログ | UserDefaults(`qooViewer.fileBrowser.autoRename.rules` JSON / `.excludedPaths` 配列 / `.activityLog` JSON) | `AutoRenameStore` / `AutoRenameActivityLog` | 規則 20・規則ごとの対象 20・除外 2000・ログ 500。対象はパス・ボリュームの UUID・**セキュリティスコープの無い**ブックマーク(移動の提案用)を持ち、読む権限は `FolderAccessStore`。SwiftData ではないので世代は増えない。「初期設定に戻す」の対象外、全削除では消える。**保存データの書き出しには規則と対象が入る**(2026-09-23。ボリュームの UUID・ブックマーク・確認の印は落とす → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ))。→ [15](15-file-browser.md#自動リネーム2026-09-15ユーザー要望)。規則の読めなかった JSON は鍵の名前に `.unreadable-<日時>` を付けた鍵へ写してから空で始める(2026-12-16、段 9 の I13 → 「UserDefaults のストア」) |
 | 「置き換える」の退避の記録 | コンテナの `Application Support/FileOperations/replace-backups.json` | `ReplaceBackupJournal` | 置き換えの最中だけ 1 件ずつあり、片付けたら消す(空ならファイルごと)。落ちて残ったものは次の起動で `ReplaceBackupRecovery` が戻す。読めなかった記録は隣に `replace-backups.unreadable-<日時>.json` の写しを残す(同じ中身なら足さない。2026-12-16、段 10 ―― 以前は `.corrupt-<UUID>` へ移していた)。「すべてのデータを削除」で消える(終了時。→ [15](15-file-browser.md#保存するもの)) |
 | 環境設定 | UserDefaults(`qooViewer.pref.*`) | `AppPreferences` | 保存データの書き出しに入る(2026-09-23。キーは接頭辞で拾う → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ)) |
-| 履歴 | UserDefaults(`recentBookEntries`。並び・パス・フォルダかどうか)+ ブックマークは項目の記録(`ItemRecords` の札 `.history`。2026-12-13 まで UserDefaults に新旧 2 形式で持ち、旧 `recentBookBookmarks` は移行の元として読むだけ) | `RecentFilesStore` | 環境設定「履歴の保存件数」(既定 30)。行のパスはアプリの中・外で見つけた移動に付いていく(`relocate(using:)` ―― 記録が新しいパスの鍵へ移るため)。**保存データの書き出しには入らない**(アクセス権と同じ理由)。件数を下げると取り消せない形で切り詰めるので、スライダーは離したときの値だけを当て(`SettingsSlider(commitsOnRelease:)`)、吹き出しで「すぐ消えて戻せない」と言う(2026-10-04 の監査 ST-6、決定 15(a)。以前はドラッグの途中で通り過ぎた値で切り詰めた) |
+| 履歴 | SwiftData `RecentBook`(行の窓口 `Records`、値は `RecentBookRow`。開いた時刻・パス・フォルダかどうか。2026-12-16 の段 11、`StoreSchemaGuard` の世代 10 ―― 以前は UserDefaults の `recentBookEntries`。起動の移し替え `BookListMigration` が表が空のときだけ移して元の鍵と旧 `recentBookBookmarks` を消す。パスの無い v1.20 より前の形の行は移さない)+ ブックマークは項目の記録(`ItemRecords` の札 `.history`。2026-12-13 から) | `RecentFilesStore` | 環境設定「履歴の保存件数」(既定 30)。行のパスはアプリの中・外で見つけた移動に付いていく(`BookRecordRelocator.apply` が窓口の `rekeyBooks` で。履歴の手がかりの記録も同じ計画で `ItemRecords.rekey` が動かす。一覧は付け替えの知らせ `BookRelocationNotice` で作り直す)。**保存データの書き出しには入らない**(アクセス権と同じ理由)。件数を下げると取り消せない形で切り詰めるので、スライダーは離したときの値だけを当て(`SettingsSlider(commitsOnRelease:)`)、吹き出しで「すぐ消えて戻せない」と言う(2026-10-04 の監査 ST-6、決定 15(a)。以前はドラッグの途中で通り過ぎた値で切り詰めた) |
 | フォルダのアクセス権 | UserDefaults(`qooViewer.grantedFolderBookmarks`) | `FolderAccessStore` | 全削除でも残す。**保存データの書き出しには入らない**(書き出した端末でしか意味を持たないブックマーク) |
 | 最後に開いていた本 | UserDefaults(`qooViewer.lastActiveBookPath`)+ ブックマークは項目の記録(札 `.lastBook`。2026-12-13 まではブックマークだけを `qooViewer.lastActiveBookBookmark` に持っていた ―― 次に記録するまで読む) | `LastActiveBookStore` | 1件。パスは移動に付いていく(`relocate(using:)`) |
 | キー・マウスの割り当て | UserDefaults(JSON、`*.v1` キー) | `KeyBindingStore` | 保存データの書き出しに入る(2026-09-23。環境設定と同じカテゴリ) |
-| メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする。保存は FileIO の上で 1 つずつ、そのときの最新の中身だけ(corpus.json と同じ形。段 8 ―― 以前はメインで同期に書いていた) |
+| メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする。保存は FileIO の上で 1 つずつ、そのときの最新の中身だけ(段 11 までの corpus.json と同じ形。段 8 ―― 以前はメインで同期に書いていた) |
 | シークレットフォルダ | UserDefaults(`qooViewer.secretFolders`、パスの配列。移行の印 `qooViewer.secretFolders.didMigrateLegacy` / 知らせの印 `…migrationNoticePending`) | `SecretFolderStore` | **`qooViewer.pref.*` には置かない**(「初期設定に戻す」で黙って消えると記録が再開する)。保存データの書き出しには「環境設定」のカテゴリと一緒に入る(取り込みは足すだけ。→ [08](08-export-and-import.md#シークレットフォルダformatversion-7)) |
 | メタデータの下書き(ロックしていない値) | Application Support/qooMeta/drafts.json | `MetadataDraftStore` | 移行のときだけ読む。読めなかったファイルは隣に `drafts.unreadable-<日時>.json` の写しを残し(同じ中身の写しがあれば足さない)、元のファイルも残す(2026-12-16、段 10 ―― 規則の settings.json と同じ形。以前は写しへ移して元を無くしていた) |
 | スマートライブラリ(対象フォルダ・スマートコレクション・ピン留め) | UserDefaults(JSON、`qooViewer.smartLibrary.store`) | `SmartLibraryStore` | 保存データの書き出しに入る(2026-09-23。対象フォルダはパスだけ)。読めなかった JSON は鍵の名前に `.unreadable-<日時>` を付けた鍵へ写してから空で始める(2026-12-16、段 9 の I13 → 「UserDefaults のストア」) |
 | スマートライブラリの前回の一覧(写し。消えても集め直せる) | Application Support/SmartLibrary/catalog.json | `SmartLibraryCatalog` | ― |
-| メタデータ生成の母体の記録(コレクション・スマートライブラリの本のパス。写し) | Application Support/MetadataCorpus/corpus.json | `MetadataCorpusStore` | 「すべてのデータを削除」で消える(2026-09-23 の 3 回目の監査の中 11 まで残っていた) |
+| メタデータ生成の母体の記録(コレクション・スマートライブラリの本のパス。写し) | SwiftData `CorpusBook`(行の窓口 `Records`、値は `CorpusBookRow`。本ごとに 1 行で、コレクションの本・スマートライブラリの本・探した対象フォルダの印を持つ。2026-12-16 の段 11 ―― 以前は Application Support/MetadataCorpus/corpus.json。起動の移し替えが表が空のときだけ移してファイルを消す) | `MetadataCorpusStore` | 「すべてのデータを削除」で消える(2026-09-23 の 3 回目の監査の中 11 まで残っていた)。付け替えは `BookRecordRelocator.apply`、ゴミ箱へ送った・消した本を外すのは `AppStores.handleFileSystemChange`、外した対象フォルダの本は読みから除き、行は起動の片付け(`dropSmartLibraryBooks`)で消す |
 | フォルダ選択パネルの前回位置・固定の保存先 | UserDefaults(パス)+ 固定の保存先のブックマークだけ項目の記録(札 `.exportFolder`) | `LastUsedFolderMemory` | パネルの前回位置はパスだけ(以前はブックマークも書いていたが、読む所が無かった。起動時に消す) |
 | 環境設定で最後に開いていた画面 | UserDefaults | `SettingsNavigator.selectedPaneDefaultsKey` | ― |
 | コレクションのタイル | `~/Library/Caches/<bundle id>/CollectionTiles/<collectionID>-<署名>.jpg` | `CollectionTileImageStore` | **カバーから作り直せるキャッシュ**。上限 128MB、超えたら古いものから。1コレクションにつき新しい2枚まで。起動時に孤児を掃除 |
@@ -46,10 +46,12 @@
 保存データの行を読み書きする共通の口(`Services/Persistence/`。計画は docs/plans/db-commonization-plan-2026-12-14.md)。
 段 1 で読書位置(`BookReadingState`)、段 2 でブックマーク(`Bookmark`)、段 3 でレイアウトの 3 つの表(`BookLayoutSettings`・
 `PageLayoutOverride`・`PageRotationOverride`)、段 4 で書誌メタデータ(`BookMetadata`)、段 5 でコレクションの 3 つの表(`BookLibrary`・
-`BookCollection`・`CollectionItem`)、段 6 で同定の記録(`ItemRecord`。読み書きするのは `ItemRecords` だけ)を移した。ほかの表は段 7 以降で移す。
+`BookCollection`・`CollectionItem`)、段 6 で同定の記録(`ItemRecord`。読み書きするのは `ItemRecords` だけ)を移し、段 11 で本ごとの 3 つの一覧
+(履歴 `RecentBook`・ライブラリ機能が OFF の間に表紙の指定が変わった本 `CoverRedoBook`・メタデータ生成の母体の記録 `CorpusBook`。どれも
+以前は UserDefaults か corpus.json)を表として足した(移し替えは窓口の中の `BookListMigration`、きっかけは `AppStores` の組み立ての 1 か所)。
 
 - 機能が見るのは値の型(`ReadingStateRow` / `BookmarkRow` / `BookLayoutRow` / `PageLayoutRow` / `PageRotationRow` / `BookMetadataRow` /
-  `LibraryRow` / `CollectionRow` / `CollectionItemRow`)と `Records` の口(`rows` / `all` / `allIfReadable` / `row` / `insert` / `update` /
+  `LibraryRow` / `CollectionRow` / `CollectionItemRow` / `RecentBookRow` / `CoverRedoRow` / `CorpusBookRow`)と `Records` の口(`rows` / `all` / `allIfReadable` / `row` / `insert` / `update` /
   `delete` / `release` / `eraseBooks` / `rekeyBooks` / `waitForWrites`)だけ。移した表の `@Model` を窓口の外で読み書きしない(写しが古くなる)。
 - アプリに 1 つ(`AppStores.records`。画面は `\.records`、テストは `InMemoryLibrary.records`)。
 - **実行者**(段 8、2026-12-16): モデルと `ModelContext` は窓口の実行者(`RecordExecutor`)だけが持ち、専用の直列のキューの上で作って使う。
@@ -470,14 +472,15 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 
 ### RecentFilesStore
 
-- 保存形式は新形式(ブックマーク+パス+フォルダかどうか)。旧形式(ブックマークの配列だけ)も
-  **保存のたびに併せて書き続ける**(古いバージョンへ戻しても履歴が消えないように。片道の互換)。
+- 行は行の窓口の表 `RecentBookRow`(開いた時刻・パス・フォルダかどうか。2026-12-16 の段 11)、ブックマークは項目の記録(札 `.history`)。
+  以前の UserDefaults の `recentBookEntries`(と v1.20 より前の `recentBookBookmarks`)は起動の移し替え(`BookListMigration`)が表へ移して消す
+  (古いアプリはストアの新しい表を知らないので、元を残しても戻り道にならない)。
 - **一覧の表示ではブックマークを一切解決しない。** 解決は選ばれて開くとき(`resolveForOpening`)
   だけ。再検証はアプリのアクティブ化とボリュームのマウント/アンマウントで非同期に行う。
   以前はメニューを開く直前に全件を同期解決していて、AppKit のメニュー更新に間に合わず
   「ウインドウ」メニューの標準項目が丸ごと欠ける不具合があった。
-- 重複判定はパス同士。同じ実体がブックマーク違いで2件入りうるので、削除はブックマークと
-  パスの両方で照合する。
+- 重複判定・削除の照合はパス同士(本ごとに 1 行。ブックマークは記録の側に 1 つ)。削除の取り消しは消す前の一覧の位置へ戻す
+  (並びは開いた時刻なので、その位置の前後の行の間の時刻にする。段 11)。
 - **開けなかったら理由を知らせる**(2026-10-04 の監査 SP-7 = M-4・H-6)。`resolveForOpening` は `Result<URL, OpenFailure>`
   (繋がっていないボリューム ―― 行は残す / ゴミ箱 / 見つからない ―― どちらも行を削除)を返し、4 つの入口(サイドパネルの履歴・
   ホームの履歴の吹き出し・旧ウェルカム画面・ファイル ▸ 最近使った項目)は `resolveForOpening(_:reportingTo:)` か
@@ -532,10 +535,12 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 いずれもパスと、セキュリティスコープ付きブックマークを使う小さな仕組みで、
 `AppPreferences` の「単純な値を1キーに」というパターンに合わないため分離してあります。
 **ブックマークは 2026-12-13 から項目の記録(`ItemRecords`)に置く**(同じ本・フォルダの手がかりを機能ごとに持たない ―― 履歴も同じ)。
-UserDefaults に残すのは鍵になるパス。古い形のブックマークは、起動の準備(`AppStores.prepareItemRecords`)で、本の表からの移行の後に
-記録へ移す(固定の保存先・履歴。最後に開いていた本はパスを持っていなかったので、次に記録するまで古いブックマークを読む)。
-記録の鍵はパスなので、記録が付け替わる移動(アプリの中の移動・`FoundMoves`)には履歴と最後に開いていた本のパスも同じ知らせで
-付いていく(以前はブックマークだけで追えた)。固定の保存先は付いていかない(記録が付け替わるのは本と、フォルダの設定と重なるときだけ
+UserDefaults に残すのは鍵になるパス。古い形のブックマークは、起動の準備(`AppStores.prepareItemRecords`)で記録へ移す(固定の保存先。
+履歴は段 11 から行ごと表へ移すので、ストアを作る前の `BookListMigration` が、本の表からの記録の移行の後に記録へ移す。最後に開いていた本は
+パスを持っていなかったので、次に記録するまで古いブックマークを読む)。
+記録の鍵はパスなので、記録が付け替わる移動(アプリの中の移動・`FoundMoves`)には履歴と最後に開いていた本のパスも付いていく(以前は
+ブックマークだけで追えた。履歴は段 11 から `BookRecordRelocator.apply` の付け替えで、最後に開いていた本は同じ知らせで自分の記録の手がかりを
+新しいパスへ写す)。固定の保存先は付いていかない(記録が付け替わるのは本と、フォルダの設定と重なるときだけ
 ―― そのときは書き出しでパネルが出て選び直せる)。
 
 フォルダを選ぶパネル(書き出し先・固定の保存先)の開始位置は、選んだフォルダではなく**前回パネルを閉じた時点で見ていた場所**

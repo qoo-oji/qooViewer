@@ -14,20 +14,26 @@ struct BookListsTimingTests {
         print("S11TIMING " + line)
     }
 
-    /// 書き込みを測る母体の記録(保存する形で)。
+    /// 書き込みを測る母体の記録(保存する形で。段 11 の後は行の窓口の表)。
     private static func makeCorpus(_ library: InMemoryLibrary, _ temporary: TemporaryDirectory) -> MetadataCorpusStore {
-        MetadataCorpusStore(document: DocumentRef(folder: DocumentFolder(testRoot: temporary.file("corpus")), name: "corpus.json"))
+        MetadataCorpusStore(records: library.records)
     }
 
-    /// 起動の読みを測るため、`count` 冊を記録した保存データを作り、それを読む母体の記録を作る閉包を返す。
+    /// 起動の読みを測るため、`count` 冊を記録した保存データを作り、それを読む母体の記録を作る閉包を返す(段 11 の後は使い捨ての
+    /// ストアへ行を書いて保存し、開き直した窓口で読む)。
     private static func prepareLaunchCorpus(
         count: Int, _ temporary: TemporaryDirectory
     ) throws -> () throws -> MetadataCorpusStore {
-        let folder = DocumentFolder(testRoot: temporary.file("launch-corpus"))
-        var record = MetadataCorpusStore.Record()
-        record.collectionBookIDs = (0..<count).map { "/s11-books/launch/\($0).cbz" }.sorted()
-        try folder.write(JSONEncoder().encode(record), as: "corpus.json")
-        return { MetadataCorpusStore(document: DocumentRef(folder: folder, name: "corpus.json")) }
+        let store = try DisposableStore("s11-launch-corpus")
+        do {
+            let records = Records(container: try store.openCurrent())
+            records.insert((0..<count).map { CorpusBookRow(bookID: "/s11-books/launch/\($0).cbz", inCollection: true) })
+            #expect(records.waitForWrites())
+        }
+        let container = try store.openCurrent()
+        return { [store] in
+            withExtendedLifetime(store) { MetadataCorpusStore(records: Records(container: container)) }
+        }
     }
 
     /// 履歴の記録 200 回(保持件数 200)にかかった時間。

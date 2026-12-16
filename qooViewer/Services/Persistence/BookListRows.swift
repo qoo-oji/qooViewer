@@ -61,3 +61,40 @@ nonisolated extension CoverRedoRow: RecordRow, UnownedRow {
         if old?.bookID != bookID { model.bookID = bookID }
     }
 }
+
+/// メタデータ生成の母体の記録の 1 行(`MetadataCorpusStore`)。印が 1 つも無くなった行は消す。
+nonisolated struct CorpusBookRow: Equatable {
+    var bookID: String
+    var inCollection = false
+    var inSmartLibrary = false
+    /// 一度でも探したスマートライブラリの対象フォルダの印(本ではない。本の行と同じく付け替わる)。
+    var isScannedSmartLibraryRoot = false
+
+    var isEmpty: Bool { !inCollection && !inSmartLibrary && !isScannedSmartLibraryRoot }
+}
+
+nonisolated extension CorpusBookRow: RecordRow, UnownedRow {
+    typealias Model = CorpusBook
+
+    static var rowsPerBook: RowsPerBook<CorpusBookRow> { .one }
+
+    mutating func relocatePageKeys(_ relocate: (String) -> String?) {}
+
+    init(model: CorpusBook) {
+        bookID = model.bookID
+        inCollection = model.inCollection
+        inSmartLibrary = model.inSmartLibrary
+        isScannedSmartLibraryRoot = model.isScannedSmartLibraryRoot
+    }
+
+    func makeModel() -> CorpusBook {
+        CorpusBook(bookID: bookID)
+    }
+
+    func write(to model: CorpusBook, changedFrom old: CorpusBookRow?) {
+        if old?.bookID != bookID { model.bookID = bookID }
+        if old?.inCollection != inCollection { model.inCollection = inCollection }
+        if old?.inSmartLibrary != inSmartLibrary { model.inSmartLibrary = inSmartLibrary }
+        if old?.isScannedSmartLibraryRoot != isScannedSmartLibraryRoot { model.isScannedSmartLibraryRoot = isScannedSmartLibraryRoot }
+    }
+}

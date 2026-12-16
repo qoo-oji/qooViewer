@@ -32,7 +32,8 @@ extension AppStores {
         var fileBrowserThumbnailDiskCache: FileBrowserThumbnailDiskCache
         /// 表紙の抽出が本を読むときのページ一覧のキャッシュ(nil = 読みも書きもしない)。
         var bookDiskCaches: BookDiskCaches?
-        /// メタデータ生成の母体の記録(corpus.json。nil = 保存しない)と、スマートライブラリの前回の一覧(nil = 保存しない)。
+        /// 以前のメタデータ生成の母体の記録(corpus.json。段 11 から `runsLaunchSweeps` のときに行の窓口の表へ移す元だけ。nil = 移さない)と、
+        /// スマートライブラリの前回の一覧(nil = 保存しない)。
         var metadataCorpus: DocumentRef?
         var smartLibraryCatalog: DocumentRef?
         /// アプリ自身がファイルを動かした知らせの箱。nil なら購読しない(テストホストとして起動したアプリ)。

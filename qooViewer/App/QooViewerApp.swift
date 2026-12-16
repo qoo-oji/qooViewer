@@ -158,9 +158,9 @@ struct QooViewerApp: App {
         BookLibrary.self, BookCollection.self, CollectionItem.self,
         // ItemRecord(項目ごとの居場所の手がかりの記録。窓口 C)は 2026-12-13 に足した(StoreSchemaGuard の世代 8)。
         ItemRecord.self,
-        // RecentBook・CoverRedoBook(最近開いた本の履歴・ライブラリ機能が OFF の間に表紙の指定が変わった本)は 2026-12-16 に
-        // 足した(StoreSchemaGuard の世代 10。DB 段 11)。
-        RecentBook.self, CoverRedoBook.self,
+        // RecentBook・CoverRedoBook・CorpusBook(本ごとの 3 つの一覧 ―― 履歴・ライブラリ機能が OFF の間に表紙の指定が変わった本・
+        // メタデータ生成の母体の記録)は 2026-12-16 に足した(StoreSchemaGuard の世代 10。DB 段 11)。
+        RecentBook.self, CoverRedoBook.self, CorpusBook.self,
     ]
 
     /// スキーマの移行に失敗した場合に、ストアファイルを削除して作り直せるよう、URLを

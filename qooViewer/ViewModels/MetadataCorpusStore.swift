@@ -12,135 +12,168 @@ import Foundation
 /// - スマートライブラリの対象フォルダの本: スマートライブラリが探した結果を対象フォルダごとに写す(`recordSmartLibraryScan`)。
 ///   対象フォルダを外したら、その一覧も外す(`keepSmartLibraryRoots`)。
 ///
-/// 写しなので保存データの書き出しには入れない(読み込めば、機能が記録し直す)。アプリ自身がファイルを動かしたら付け替える
-/// (`relocate`)。
+/// 写しなので保存データの書き出しには入れない(読み込めば、機能が記録し直す)。**記録は行の窓口の表 `CorpusBookRow`**(2026-12-16、
+/// DB 段 11。以前は corpus.json に持ち、起動時にメインで読み、アプリ自身がファイルを動かしたら自分で付け替えていた ―― 今は
+/// `BookRecordRelocator.apply` が窓口の `rekeyBooks` で付け替え、付け替えの知らせ `BookRelocationNotice` で `changes` を送る。
+/// ゴミ箱へ送った・消した本を外すのは `AppStores.handleFileSystemChange` の `removeBooks(where:)`)。以前の置き場からの移し替えは
+/// `BookListMigration`。
 @MainActor
 final class MetadataCorpusStore {
-    nonisolated struct Record: Codable, Equatable, Sendable {
-        var version = Record.currentVersion
-        var collectionBookIDs: [String] = []
-        /// 対象フォルダ → その中の本。
-        var smartLibrary: [String: [String]] = [:]
-
-        static let currentVersion = 1
-    }
-
-    private(set) var record: Record {
-        didSet { recordedCollectionBookIDs = nil }
-    }
-    /// `record.collectionBookIDs` の集合の控え(`recordsCollectionBook`。記録が変わったら作り直す)。
-    private var recordedCollectionBookIDs: Set<String>?
     /// 記録が変わった(メタデータ生成が母体を集め直す)。
     let changes = PassthroughSubject<Void, Never>()
-    /// 保存先(文書の窓口。段 10。既定は `DocumentRef.metadataCorpus` ―― 消えても機能が記録し直す写し)。nil なら保存しない(テスト)。
-    private let document: DocumentRef?
+    private let records: Records
+    /// 今の対象フォルダ(`keepSmartLibraryRoots` が渡したもの)。外れた対象フォルダの本は読むときに除く。nil はまだ知らされていない。
+    private var smartLibraryRoots: [String]?
+    /// 行の控え(本 → 行)。書いたら・付け替えの知らせが来たら作り直す。
+    private var cachedRows: [String: CorpusBookRow]?
+    /// 記録したコレクションの本の集合の控え(`recordsCollectionBook`)。
+    private var recordedCollectionBookIDs: Set<String>?
+    private var relocationObserver: NSObjectProtocol?
 
-    /// 起動時にメインで同期に読む(段 8 で依頼者が残すと決めた起動の読み込み)。
-    init(document: DocumentRef?) {
-        self.document = document
-        record = document.flatMap(Self.load(from:)) ?? Record()
+    init(records: Records) {
+        self.records = records
+        // 本が移った(窓口が行を付け替えた後の知らせ)。記録が変わっていれば知らせる。
+        relocationObserver = NotificationCenter.default.addObserver(
+            forName: .booksDidRelocate, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let before = self.cachedRows else { return }
+                self.invalidate()
+                if self.rowsByBook != before { self.changes.send() }
+            }
+        }
     }
 
-    var collectionBookIDs: Set<String> { Set(record.collectionBookIDs) }
+    deinit {
+        if let relocationObserver { NotificationCenter.default.removeObserver(relocationObserver) }
+    }
+
+    private var rowsByBook: [String: CorpusBookRow] {
+        if let cachedRows { return cachedRows }
+        let built = Dictionary(records.all(CorpusBookRow.self).map { ($0.row.bookID, $0.row) }, uniquingKeysWith: { first, _ in first })
+        cachedRows = built
+        return built
+    }
+
+    private func invalidate() {
+        cachedRows = nil
+        recordedCollectionBookIDs = nil
+    }
+
+    var collectionBookIDs: Set<String> { Set(rowsByBook.values.filter(\.inCollection).map(\.bookID)) }
 
     /// `bookID` が記録したコレクションの本か。**まだ何も記録していなければ true**(分からないものを「コレクションの本ではない」に
     /// しない)。ライブラリが OFF の間に表紙の作り直しを覚える本を絞るのに使う(CollectionCoverExtractor.isRecordedCollectionBook)。
     func recordsCollectionBook(_ bookID: String) -> Bool {
-        guard !record.collectionBookIDs.isEmpty else { return true }
-        if recordedCollectionBookIDs == nil { recordedCollectionBookIDs = Set(record.collectionBookIDs) }
-        return recordedCollectionBookIDs?.contains(bookID) ?? true
+        if recordedCollectionBookIDs == nil { recordedCollectionBookIDs = collectionBookIDs }
+        guard let recorded = recordedCollectionBookIDs, !recorded.isEmpty else { return true }
+        return recorded.contains(bookID)
     }
 
-    var smartLibraryBookIDs: Set<String> { Set(record.smartLibrary.values.joined()) }
+    /// 記録したスマートライブラリの本(今の対象フォルダの中だけ)。
+    var smartLibraryBookIDs: Set<String> {
+        Set(rowsByBook.values.filter { $0.inSmartLibrary && isInCurrentRoots($0.bookID) }.map(\.bookID))
+    }
+
+    /// 一度でも探した対象フォルダ(今の対象フォルダだけ)。起動時の片付け(`AppStores.pruneParsedOnlyMetadata`)が、まだ探していない
+    /// 対象フォルダの中の行を残すのに使う。
+    func scannedSmartLibraryRoots() -> Set<String> {
+        Set(rowsByBook.values.filter { $0.isScannedSmartLibraryRoot && (smartLibraryRoots?.contains($0.bookID) ?? true) }.map(\.bookID))
+    }
+
+    private func isInCurrentRoots(_ bookID: String) -> Bool {
+        guard let smartLibraryRoots else { return true }
+        return smartLibraryRoots.contains { MountTable.path(bookID, isAtOrUnder: $0) }
+    }
 
     /// コレクションの本の一覧を記録する(ライブラリが ON の間だけ呼ぶ)。
     func recordCollectionBooks(_ bookIDs: Set<String>) {
-        let sorted = bookIDs.sorted()
-        guard sorted != record.collectionBookIDs else { return }
-        record.collectionBookIDs = sorted
-        didChange()
+        var changes: [CorpusBookRow] = []
+        for row in rowsByBook.values where row.inCollection != bookIDs.contains(row.bookID) {
+            var changed = row
+            changed.inCollection.toggle()
+            changes.append(changed)
+        }
+        for bookID in bookIDs where rowsByBook[bookID] == nil {
+            changes.append(CorpusBookRow(bookID: bookID, inCollection: true))
+        }
+        write(changes)
     }
 
     /// スマートライブラリが探した結果を記録する。`roots` の対象フォルダごとに、その中の本で置き換える。
     /// 探しきれなかった(打ち切った)ときは、前の記録に足すだけ(見つからなかった本を「無い」にしない)。
     func recordSmartLibraryScan(roots: [String], bookIDs: [String], isTruncated: Bool) {
-        var next = record.smartLibrary
-        for root in roots {
-            let found = bookIDs.filter { MountTable.path($0, isAtOrUnder: root) }
-            let merged = isTruncated ? Set(next[root] ?? []).union(found) : Set(found)
-            next[root] = merged.sorted()
+        let found = Set(bookIDs.filter { id in roots.contains { MountTable.path(id, isAtOrUnder: $0) } })
+        var next: [String: CorpusBookRow] = [:]
+        func edit(_ bookID: String, _ change: (inout CorpusBookRow) -> Void) {
+            var row = next[bookID] ?? rowsByBook[bookID] ?? CorpusBookRow(bookID: bookID)
+            change(&row)
+            next[bookID] = row
         }
-        guard next != record.smartLibrary else { return }
-        record.smartLibrary = next
-        didChange()
-    }
-
-    /// 条件に合う本を記録から外す(シークレットフォルダの本。AppStores.startMetadataGeneration)。
-    func removeBooks(where isRemoved: (String) -> Bool) {
-        var next = record
-        next.collectionBookIDs.removeAll(where: isRemoved)
-        next.smartLibrary = record.smartLibrary.mapValues { $0.filter { !isRemoved($0) } }
-        guard next != record else { return }
-        record = next
-        didChange()
-    }
-
-    /// 対象フォルダの設定に合わせる(外した対象フォルダの一覧を外す)。機能が OFF でも呼ぶ(設定の変化なので)。
-    func keepSmartLibraryRoots(_ roots: [String]) {
-        let kept = record.smartLibrary.filter { roots.contains($0.key) }
-        guard kept != record.smartLibrary else { return }
-        record.smartLibrary = kept
-        didChange()
-    }
-
-    /// アプリ自身がファイルを動かした(`FileSystemChange`)・アプリの外での移動を見つけた。記録のパスを付け替え、消えた本を外す。
-    func relocate(using change: FileSystemChange) {
-        let displaced = change.displacedPathSet
-        guard !displaced.isEmpty else { return }
-        // 付け替えは索引から(MetadataGenerator.relocate と同じ。2026-10-05 の効率の監査 A3)。
-        let relocator = change.relocator()
-        func moved(_ ids: [String]) -> [String] {
-            ids.compactMap { id in
-                // 関係の無い本は深さぶんの確かめだけで素通り(FileSystemChange.mayAffect)。移った元・消えた項目の下にあって
-                // 付け替わらなかった本は、消えた項目の下(`displaces` と同じ答え)。
-                guard FileSystemChange.mayAffect(id, displaced: displaced) else { return id }
-                return relocator.relocatedPath(for: id)
+        for root in roots { edit(root) { $0.isScannedSmartLibraryRoot = true } }
+        if !isTruncated {
+            for row in rowsByBook.values where row.inSmartLibrary && !found.contains(row.bookID)
+                && roots.contains(where: { MountTable.path(row.bookID, isAtOrUnder: $0) }) {
+                edit(row.bookID) { $0.inSmartLibrary = false }
             }
         }
-        var next = record
-        next.collectionBookIDs = Array(Set(moved(record.collectionBookIDs))).sorted()
-        var smart: [String: [String]] = [:]
-        for (root, ids) in record.smartLibrary {
-            let newRoot = FileSystemChange.mayAffect(root, displaced: displaced) ? relocator.relocatedPath(for: root) ?? root : root
-            smart[newRoot, default: []].append(contentsOf: moved(ids))
-        }
-        next.smartLibrary = smart.mapValues { Array(Set($0)).sorted() }
-        guard next != record else { return }
-        record = next
-        didChange()
+        for bookID in found { edit(bookID) { $0.inSmartLibrary = true } }
+        write(next.values.filter { rowsByBook[$0.bookID] != $0 })
     }
 
-    private func didChange() {
-        save()
+    /// 条件に合う本を記録から外す(シークレットフォルダの本 ―― AppStores.startMetadataGeneration。ゴミ箱へ送った・消した本 ――
+    /// AppStores.handleFileSystemChange)。対象フォルダの印は残す(以前の対象フォルダの鍵と同じ)。
+    func removeBooks(where isRemoved: (String) -> Bool) {
+        var changes: [CorpusBookRow] = []
+        for row in rowsByBook.values where (row.inCollection || row.inSmartLibrary) && isRemoved(row.bookID) {
+            var changed = row
+            changed.inCollection = false
+            changed.inSmartLibrary = false
+            changes.append(changed)
+        }
+        write(changes)
+    }
+
+    /// 対象フォルダの設定に合わせる(外した対象フォルダの本を読みから除く)。機能が OFF でも呼ぶ(設定の変化なので)。**行は消さない** ――
+    /// 対象フォルダを移したときは、設定の付け替え(この知らせ)が本の行の付け替え(`BookRecordRelocator.apply`、メインの外で計画を
+    /// 作った後)より先に届くので、ここで消すと移した対象フォルダの本の記録が消える。消すのは起動の片付けの `dropSmartLibraryBooks`。
+    func keepSmartLibraryRoots(_ roots: [String]) {
+        let before = (smartLibraryBookIDs, scannedSmartLibraryRoots())
+        smartLibraryRoots = roots
+        if (smartLibraryBookIDs, scannedSmartLibraryRoots()) != before { changes.send() }
+    }
+
+    /// 外れた対象フォルダの本と印の行を消す(起動の片付け ―― `AppStores.pruneParsedOnlyMetadata` だけが、今の対象フォルダで呼ぶ)。
+    func dropSmartLibraryBooks(outside roots: [String]) {
+        var changes: [CorpusBookRow] = []
+        for row in rowsByBook.values {
+            var changed = row
+            if row.isScannedSmartLibraryRoot, !roots.contains(row.bookID) { changed.isScannedSmartLibraryRoot = false }
+            if row.inSmartLibrary, !roots.contains(where: { MountTable.path(row.bookID, isAtOrUnder: $0) }) { changed.inSmartLibrary = false }
+            if changed != row { changes.append(changed) }
+        }
+        smartLibraryRoots = roots
+        write(changes)
+    }
+
+    /// 変わった行を窓口へ(印が無くなった行は消す)。何か変われば知らせる。
+    private func write(_ rows: [CorpusBookRow]) {
+        guard !rows.isEmpty else { return }
+        var inserting: [CorpusBookRow] = []
+        var removing: [RecordID] = []
+        for row in rows {
+            let existing = records.rows(CorpusBookRow.self, bookID: row.bookID).first
+            if row.isEmpty {
+                if let existing { removing.append(existing.id) }
+            } else if let existing {
+                records.update(CorpusBookRow.self, id: existing.id) { $0 = row }
+            } else {
+                inserting.append(row)
+            }
+        }
+        records.delete(removing)
+        records.insert(inserting)
+        invalidate()
         changes.send()
-    }
-
-    /// **書くのはそのときの最新の中身だけ**(2026-10-25 のリークの点検。文書の窓口の `saveLatest` ―― 書き込みが走っている間の
-    /// 頼みは最後の 1 つにまとめる)。以前は頼まれるたびに中身の写し(全冊のパス)を捕まえた書き込みを前の書き込みの後ろへ並べ、
-    /// ディスクが遅いときに変化が続くと、並んだ数だけ写しを持った。符号化と書き込みは FileIO の上で。
-    private func save() {
-        guard let document else { return }
-        let record = record
-        document.folder.saveLatest(document.name) {
-            guard let data = try? JSONEncoder().encode(record) else { return .keep }
-            return .write(data)
-        }
-    }
-
-    private nonisolated static func load(from document: DocumentRef) -> Record? {
-        guard let data = document.read(),
-              let record = try? JSONDecoder().decode(Record.self, from: data),
-              record.version == Record.currentVersion else { return nil }
-        return record
     }
 }

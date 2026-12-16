@@ -128,7 +128,7 @@ final class BookRecordRelocator {
     }
 
     /// 本ごとの 3 つの一覧の表(`apply` が付け替える。段 11)。
-    private static let bookListKinds: [any RecordRow.Type] = [RecentBookRow.self, CoverRedoRow.self]
+    private static let bookListKinds: [any RecordRow.Type] = [RecentBookRow.self, CoverRedoRow.self, CorpusBookRow.self]
 
     private func knownBookIDs() -> Set<String> {
         var ids = Set<String>()
@@ -139,6 +139,7 @@ final class BookRecordRelocator {
         ids.formUnion(records.all(ReadingStateRow.self).map(\.row.bookID))
         ids.formUnion(records.all(RecentBookRow.self).map(\.row.bookID))
         ids.formUnion(records.all(CoverRedoRow.self).map(\.row.bookID))
+        ids.formUnion(records.all(CorpusBookRow.self).map(\.row.bookID))
         return ids
     }
 }

@@ -354,7 +354,7 @@ struct LibraryFeatureToggleTests {
             isLibraryFeatureEnabled: false
         )
         defer { extractor.releaseResources() }
-        let corpus = MetadataCorpusStore(document: nil)
+        let corpus = MetadataCorpusStore(records: library.records)
         corpus.recordCollectionBooks([item.bookID])
         extractor.isRecordedCollectionBook = { corpus.recordsCollectionBook($0) }
 

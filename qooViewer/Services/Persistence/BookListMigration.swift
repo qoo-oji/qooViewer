@@ -22,10 +22,18 @@ nonisolated enum BookListMigration {
         var isDirectory: Bool
     }
 
+    /// 以前の corpus.json の形。
+    private struct StoredCorpus: Decodable {
+        var version: Int
+        var collectionBookIDs: [String]
+        var smartLibrary: [String: [String]]
+    }
+
     @MainActor
-    static func migrateIfNeeded(records: Records, settings: SavedSettings) {
+    static func migrateIfNeeded(records: Records, settings: SavedSettings, corpus: DocumentRef?) {
         migrateHistory(records: records, settings: settings)
         migrateCoverRedo(records: records, settings: settings)
+        if let corpus { migrateCorpus(records: records, document: corpus) }
     }
 
     /// 履歴。ブックマークは記録(`ItemRecords`)がまだブックマークを持たない鍵にだけ移す(先に移した 4 つの表の記録のほうが新しい ――
@@ -62,5 +70,21 @@ nonisolated enum BookListMigration {
         guard records.all(CoverRedoRow.self).isEmpty else { return }
         var seen: Set<String> = []
         records.insert(bookIDs.filter { seen.insert($0).inserted }.map { CoverRedoRow(bookID: $0) })
+    }
+
+    @MainActor
+    private static func migrateCorpus(records: Records, document: DocumentRef) {
+        guard let data = document.read() else { return }
+        defer { document.folder.remove(document.name) }
+        // 以前も版の違う・読めない corpus.json は無いものとして始めた(機能が記録し直す写し)。
+        guard let stored = try? JSONDecoder().decode(StoredCorpus.self, from: data), stored.version == 1,
+              records.all(CorpusBookRow.self).isEmpty else { return }
+        var rows: [String: CorpusBookRow] = [:]
+        for bookID in stored.collectionBookIDs { rows[bookID, default: CorpusBookRow(bookID: bookID)].inCollection = true }
+        for (root, bookIDs) in stored.smartLibrary {
+            rows[root, default: CorpusBookRow(bookID: root)].isScannedSmartLibraryRoot = true
+            for bookID in bookIDs { rows[bookID, default: CorpusBookRow(bookID: bookID)].inSmartLibrary = true }
+        }
+        records.insert(rows.keys.sorted().compactMap { rows[$0] })
     }
 }

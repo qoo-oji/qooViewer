@@ -19,8 +19,10 @@ additional/separate `ModelContext` instances for these models — a prior split-
 silent update failures because SwiftData objects from one context don't affect another. **Saved-data rows go
 through the row window `Records`** (`Services/Persistence/`, 2026-12-14, docs/06「行の窓口」; so far reading states,
 bookmarks, the three layout tables, metadata and the three collection tables — `ReadingStateRow`, `BookmarkRow`, `BookLayoutRow`,
-`PageLayoutRow`, `PageRotationRow`, `BookMetadataRow`, `LibraryRow`, `CollectionRow`, `CollectionItemRow`, and since stage 6 the identity
-records `ItemRecordRow`, used only by `ItemRecords`, which holds no `ModelContext`): features read and write value
+`PageLayoutRow`, `PageRotationRow`, `BookMetadataRow`, `LibraryRow`, `CollectionRow`, `CollectionItemRow`, since stage 6 the identity
+records `ItemRecordRow`, used only by `ItemRecords`, which holds no `ModelContext`, and since stage 11 the three per-book lists `RecentBookRow`
+(history), `CoverRedoRow` (books changed while the library feature is off) and `CorpusBookRow` (the metadata generator's corpus) — moved from
+UserDefaults/corpus.json once at launch by `BookListMigration`, relocated by `BookRecordRelocator.apply`): features read and write value
 rows by `RecordID`, never fetch or edit a moved table's `@Model` outside the window (its snapshot would go stale); rows are values, so a
 row held across an operation does not see the change — re-read it by id (`collection(withID:)` …; tests `CollectionStore.current(_:)`); one per app (`AppStores.records`, views `\.records`, tests `InMemoryLibrary.records`). Saves run on the executor, never on main, and **writing and saving are paired inside the window**: every write entry point
 queues one save for the end of the main-actor turn it ran in (10k writes in one turn = one save); features never call a save (`deferred:`,
@@ -28,11 +30,11 @@ queues one save for the end of the main-actor turn it ran in (10k writes in one 
 user decision, because whether a write got saved could only be told by tracing every caller). A context off main never autosaves. **Rows of the four tables that own identity records (layout, bookmark, metadata, collection item — `OwnedRow`) are
 created only with `Records.insert(_:anchors:)`**, which registers the book's record with the table's owner in the same call
 (2026-12-16; per-site `register` calls had been missed by undo restores); the plain `insert(_:)` takes only `UnownedRow`. Only code that uses the result (the drafts migration, the cover-separation
-migration), app termination and tests wait, with `waitForWrites()`. **Files the app keeps in its container** — settings.json, drafts.json, corpus.json, the smart-library catalog, the
+migration), app termination and tests wait, with `waitForWrites()`. **Files the app keeps in its container** — settings.json, drafts.json, the smart-library catalog, the
 replace-backup journal, the thumbnail/page-list/tile caches and the collection cover images — **go through the document window `DocumentFolder`**
 (`Services/Persistence/Documents.swift`, stage 10, 2026-12-16; docs/06「文書の窓口」): features hold a folder (`DocumentFolder.<kind>`) and a
 name or `DocumentRef`, never a container URL or `FileManager`; its operations are synchronous and run inside `FileIO` (exceptions, all synchronous on main before
-stage 10 too: the launch reads of rules/drafts/corpus with their `keepAside` copies, the scheduled full reset at launch and termination —
+stage 10 too: the launch reads of rules/drafts with their `keepAside` copies, the one-time corpus.json migration (`BookListMigration`, stage 11), the scheduled full reset at launch and termination —
 `performPendingStoreResetIfNeeded`, `RecordStoreFiles` — and the one-time cover-separation migration); tests pass `DocumentFolder(testRoot:)`. Tests that build or read models directly go through
 `InMemoryLibrary.storeContext` (`Records.withStoreContextForTesting`), never a context of their own on the library's container. Do not add
 `@Attribute(.unique)` to these models — it previously caused data loss when inserting+saving in quick

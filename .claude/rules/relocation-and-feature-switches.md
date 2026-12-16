@@ -48,7 +48,7 @@ on-device checks, in docs/plans/feature-toggle-audit.md. **Anything that can now
 (`AutoRenameService.stop()`, `CollectionCoverExtractor.cancelAll()`) must let itself be restarted: the stopped side checks
 cancellation *and a generation number* after every await, `stop` nils the Task variables it cancels, and every entry point
 callable from outside checks "am I stopped" (2026-09-21 audit, `docs/plans/feature-toggle-audit.md`). Data is never deleted; books whose layout changed
-while off are remembered in UserDefaults and get their covers redone when it is turned back on (docs/14
+while off are remembered in the row window (`CoverRedoRow`, stage 11) and get their covers redone when it is turned back on (docs/14
 「ライブラリ機能の ON/OFF」). **The file browser has the same kind of switch** ("Enable File Browser",
 `AppPreferences.fileBrowserFeatureEnabled`): its items leave Home, the menu bar and every context menu — including all
 "Show in File Browser" items, which read `RevealInFileBrowserAction.isFeatureEnabled` — and `AutoRenameService` and the

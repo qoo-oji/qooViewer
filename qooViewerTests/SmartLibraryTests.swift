@@ -1107,7 +1107,7 @@ struct SmartLibraryTests {
         }
 
         try Data().write(to: root.appendingPathComponent("架空の本 丁.zip"))
-        let corpus = MetadataCorpusStore(document: nil)
+        let corpus = MetadataCorpusStore(records: library.records)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
                                           records: library.records, catalogDocument: .testFile(cacheURL), corpusStore: corpus)
         let privateWindow = NSObject()

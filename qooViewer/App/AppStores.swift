@@ -172,7 +172,7 @@ final class AppStores: ObservableObject {
             // ブックマークは、4 つの表から移した記録にブックマークが無い鍵にだけ移す ―― 以前の prepareItemRecords と同じ順)。
             // テストの中では動かさない(テストのホストは Debug の保存データを使う)。
             ItemRecords(records: records).migrateIfNeeded(defaults: defaults)
-            BookListMigration.migrateIfNeeded(records: records, settings: defaults)
+            BookListMigration.migrateIfNeeded(records: records, settings: defaults, corpus: dependencies.metadataCorpus)
         }
         recentFiles = RecentFilesStore(defaults: defaults, records: ItemRecords(records: records))
         folderAccess = FolderAccessStore(defaults: defaults)
@@ -263,8 +263,8 @@ final class AppStores: ObservableObject {
             autoRenameService.start(folderAccessChanges: folderAccess.objectWillChange.map { _ in () }.eraseToAnyPublisher())
         }
         smartLibraryStore = SmartLibraryStore(defaults: defaults)
-        // テストの中では記録を保存しない(共有の状態に触らない。Dependencies.live())。
-        metadataCorpusStore = MetadataCorpusStore(document: dependencies.metadataCorpus)
+        // 記録は行の窓口の表(段 11。以前の corpus.json からの移し替えは上の `BookListMigration`)。
+        metadataCorpusStore = MetadataCorpusStore(records: records)
         // ライブラリが OFF の間に表紙の作り直しを覚えるのは、記録したコレクションの本だけ(CollectionCoverExtractor の同名のコメント)。
         let corpusForCovers = metadataCorpusStore
         collectionCoverExtractor.isRecordedCollectionBook = { [weak corpusForCovers] bookID in
@@ -630,7 +630,6 @@ final class AppStores: ObservableObject {
         let fresh = allowed.filter { outsideMoveAttempted.insert($0.from.path).inserted }
         guard !fresh.isEmpty else { return .init() }
         let change = FileSystemChange.foundOutsideTheApp(fresh)
-        metadataCorpusStore.relocate(using: change)
         LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
         return .init(accepted: Set(fresh.map(\.from.path)), done: bookRecordRelocator.apply(change))
     }
@@ -648,8 +647,11 @@ final class AppStores: ObservableObject {
         ), includingMetadata: false)
         known.formUnion(metadataCorpusStore.collectionBookIDs)
         known.formUnion(metadataCorpusStore.smartLibraryBookIDs)
-        let recordedRoots = Set(metadataCorpusStore.record.smartLibrary.keys)
-        let unrecorded = smartLibraryStore.folders.map(\.path).filter { !recordedRoots.contains($0) }
+        let roots = smartLibraryStore.folders.map(\.path)
+        // 外した対象フォルダの本の行はここで消す(`keepSmartLibraryRoots` は読みから除くだけ ―― 移した対象フォルダの本を運ぶため)。
+        metadataCorpusStore.dropSmartLibraryBooks(outside: roots)
+        let recordedRoots = metadataCorpusStore.scannedSmartLibraryRoots()
+        let unrecorded = roots.filter { !recordedRoots.contains($0) }
         metadataStore.pruneParsedOnlyRows(keeping: known, keepingFolders: unrecorded)
     }
 
@@ -710,6 +712,17 @@ final class AppStores: ObservableObject {
             collectionStore.allRegisteredBookIDs().filter { !secret.contains(path: $0) })
     }
 
+    /// 消えた本(この知らせで移った元・消えた項目の下にあり、移った先の無い本)をメタデータ生成の母体から外す(`handleFileSystemChange`)。
+    /// 以前の `MetadataCorpusStore.relocate` の「付け替わらなかった本は外す」と同じ決まり(付け替えそのものは窓口の `rekeyBooks`)。
+    private func removeDisplacedBooksFromCorpus(_ change: FileSystemChange) {
+        let displaced = change.displacedPathSet
+        guard !displaced.isEmpty else { return }
+        let relocator = change.relocator()
+        metadataCorpusStore.removeBooks(where: { bookID in
+            FileSystemChange.mayAffect(bookID, displaced: displaced) && relocator.relocatedPath(for: bookID) == nil
+        })
+    }
+
     /// 最後にコレクションの本を写し取ったときの本の顔ぶれの番号(`CollectionStore.itemMembershipRevision`)。
     private var lastRecordedCollectionRevision: UInt64?
 
@@ -718,7 +731,9 @@ final class AppStores: ObservableObject {
     /// よく使う項目と保存データを新しいパスへ付け替え、それが済んでから棚・履歴の「実体があるか」を確かめ直す
     /// (以前の契機は起動・アクティブ化・ボリュームの着脱だけで、アプリの中で本を移しても消しても表示が変わらなかった)。
     private func handleFileSystemChange(_ change: FileSystemChange) {
-        metadataCorpusStore.relocate(using: change)
+        // ゴミ箱へ送った・消した本(移った先の無い本)はメタデータ生成の母体から外す(付け替えは `BookRecordRelocator.apply`。
+        // 対象フォルダの印は残す ―― 以前の対象フォルダの鍵と同じ)。
+        removeDisplacedBooksFromCorpus(change)
         // 控えは設定より先に(今の設定 ―― 古いパス ―― から引く。FolderSettingBookmarks.relocate)。
         folderSettingBookmarks?.relocate(using: change)
         favoriteLocations.relocate(using: change)
