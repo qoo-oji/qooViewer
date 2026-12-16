@@ -24,7 +24,8 @@
 手順(毎回この順。2026-12-15 の DB 段 6 で通した順を書き残した)
   1. 台帳の材料: 直前の CI の Build の成果物 `resource-ledger` を `gh run download <run> -n resource-ledger -D <dir>/mat` で取り、
      `scripts/ledger/build-ledger.sh <dir>/mat <dir>/out` で `<dir>/out/ledger` を作る。手元のビルドからは作らない(Xcode の版で答えが違う)。
-  2. 雛形: --types に変える @Model の型(設定の層なら NSUserDefaults・AppStorage)、--callees に窓口・ストアなど呼ばれる側の型を渡す。出力は docs/plans/<名前>-<日付>.md と .touch.tsv。
+  2. 雛形: --types に変える @Model の型(設定の層なら NSUserDefaults・AppStorage)、--callees に窓口・ストアなど呼ばれる側の型を渡す。
+     コンテナのファイルの層は --fs-files にファイルを `,` で並べる(そのファイルの中のファイル操作を、型を問わず一覧へ入れる)。出力は docs/plans/<名前>-<日付>.md と .touch.tsv。
   3. 表を埋める。表 2 の「仕様の行」は docs・MANUAL の行番号まで書く。
   4. --check → 照合役(.claude/agents/spec-conformance-reviewer.md)→ 指摘を振り分けて直す。振り分けの表は <計画>.review.md に置く
      (計画のファイルに 7 つの表のほかの節を足すと --check が落ちる)。
@@ -82,7 +83,7 @@ def table(header, rows):
     return "\n".join(out)
 
 
-def touch_rows(ledger, types, callees, compiler_sites):
+def touch_rows(ledger, types, callees, compiler_sites, fs_files=frozenset()):
     loc, names = {}, {}
     for line in open(os.path.join(ledger, "functions.tsv"), encoding="utf-8"):
         c = line.rstrip("\n").split("\t")
@@ -92,10 +93,12 @@ def touch_rows(ledger, types, callees, compiler_sites):
     ops = collections.defaultdict(set)
     for line in open(os.path.join(ledger, "occ.tsv"), encoding="utf-8"):
         c = line.rstrip("\n").split("\t")
-        if len(c) < 9 or c[3] not in ("DB", "PREF"):
+        if len(c) < 9 or c[3] not in ("DB", "PREF", "FS"):
+            continue
+        if c[3] == "FS" and c[1] not in fs_files:
             continue
         parts = c[5].split("|")
-        if len(parts) >= 3 and parts[1] in types:
+        if len(parts) >= 3 and (parts[1] in types or c[3] == "FS"):
             ops[(c[1], (c[6] + "." if c[6] else "") + c[7])].add(f"{c[4]}:{parts[1]}.{parts[2]}")
     prefixes = {}
     for usr in names:
@@ -310,9 +313,11 @@ def main():
     ap.add_argument("--types", required=True)
     ap.add_argument("--callees", default="")
     ap.add_argument("--compiler-sites", default="")
+    ap.add_argument("--fs-files", default="")
     ap.add_argument("--touch", required=True)
     a = ap.parse_args()
-    rows5, misses = touch_rows(a.ledger, set(a.types.split(",")), [t for t in a.callees.split(",") if t], a.compiler_sites)
+    rows5, misses = touch_rows(a.ledger, set(a.types.split(",")), [t for t in a.callees.split(",") if t], a.compiler_sites,
+                               frozenset(f for f in a.fs_files.split(",") if f))
     with open(a.touch, "w", encoding="utf-8") as out:
         for r in rows5:
             out.write("\t".join(r[:3]) + "\n")

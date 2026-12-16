@@ -284,7 +284,7 @@ s:9qooViewer29VideoContainerDimensionReaderO|qooViewer/Services/FileBrowserThumb
 s:9qooViewer31FileBrowserVideoThumbnailWarmerC|qooViewer/Services/FileBrowserThumbnails/FileBrowserVideoThumbnailWarmer.swift|attr,list,none,path	任意	F-browser|FileBrowserVideoThumbnailWarmer|FileBrowserVideoThumbnailWarmer.swift
 s:9qooViewer7PageRefV|qooViewer/Models/PageRef.swift|path	パスの値	F-load|PageRef|PageRef.swift
 s:9qooViewer8AppStateC|qooViewer/ViewModels/AppState.swift|delete,none,path,scope	本;選択	F-app|AppState|AppState.swift
-s:9qooViewer8DiffPaneV|qooViewer/Views/MetadataRules/RulesEditorView.swift|read,write	アプリ:qooMeta の規則(Application Support);選択	F-metadata|DiffPane|RulesEditorView.swift
+s:9qooViewer8DiffPaneV|qooViewer/Views/MetadataRules/RulesEditorView.swift|read,write	選択	F-metadata|DiffPane|RulesEditorView.swift
 s:9qooViewer9AppStoresC|qooViewer/App/AppStores.swift|observe,path	アプリ:ディスクキャッシュの置き場;本	F-app|AppStores|AppStores.swift
 s:9qooViewer9AppStoresC12DependenciesV|qooViewer/App/AppStoresDependencies.swift|none,path	パスの値	F-app|Dependencies|AppStoresDependencies.swift
 s:e:s:10Foundation10POSIXErrorV13ZIPFoundationE_4pathACs5Int32V_SStcfc|pkg/ZIPFoundation/Sources/ZIPFoundation/FileManager+ZIP.swift|attr	本;選択;任意	P-zip|POSIXError|FileManager+ZIP.swift

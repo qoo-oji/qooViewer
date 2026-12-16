@@ -203,20 +203,15 @@ actor ThumbnailDiskCache {
         // 読むだけでもヒットしたファイルの更新日時を触ってしまう(下記)ため、必ず先に弾く。
         guard await isEnabled, let folder else { return nil }
         let name = Self.entryName(bookKey: bookKey, pageID: pageID)
-        let image = await FileIO.perform { () -> SendableImage? in
+        let image = await FileIO.perform { () -> DecodedImage? in
             guard let source = folder.imageSource(name),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
             // 最終アクセス日時を更新しておく(刈り込み `trim` がこれを基準に捨てる)。書き込みに
             // 失敗しても実害は無いので結果は見ない。触るのは古くなったときだけ(窓口の `touchIfStale`)。
             folder.touchIfStale(name)
-            return SendableImage(image: image)
+            return DecodedImage(image: image)
         }
         return image?.image
-    }
-
-    /// FileIO の閉包から CGImage を返すための箱(CGImage は作った後は変わらない)。
-    private struct SendableImage: @unchecked Sendable {
-        let image: CGImage
     }
 
     /// キャッシュ済みかどうかだけを答える(読み込まず、更新日時も触らない)。

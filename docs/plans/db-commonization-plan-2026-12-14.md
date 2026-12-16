@@ -2390,14 +2390,14 @@ CI: Check 49511205888 成功。Build 49511201020 は Debug・Release 成功、ma
 PREF の層の参照が窓口の外では表 7 の例外だけかを確かめる。
 - make-plan.py を直した: 触る所の一覧に設定の層(PREF)を入れる、`--consumed` が未追跡の新しいファイルのテストと口も探す、型の直下の `let` も囲む宣言として扱う。
 - コミット: 55c82146(窓口へ移す。I18 を含む)・70ccc0f2(I13)。**push はまだ**(2026-12-16、依頼者が別件の不具合修正を先にするため main へ切り替えた)。
-- **段 9 の残り**(この順で、push と CI は依頼者に許可を得てから):
-  1. db-commonization を push し、CI の Build と Check を流す(段 9 はコードが変わったので Build を流す理由がある)。
-  2. その回の `resource-ledger` の材料で `scripts/ledger/build-ledger.sh` を回し、台帳の表を直して手元で差 0 にする(台帳だけのコミットなので CI は流さない)。
-  3. 作り直した台帳で、PREF の層(UserDefaults)の参照が Services/Persistence の外では計画の表 7 の例外だけかを確かめる
-     (NSTableView の列の自動保存 3 か所・`@AppStorage` 2 つと SettingsNavigator の 2 か所・AppUpdater の Sparkle・FinderAliasName の CFPreferences・
-     QooViewerApp の `register(defaults:)`)。
-  4. 終わったら次は段 10(上の「## 段の一覧」)。計画は make-plan.py の冒頭の説明のとおりに作り、表 1・2 の合意を受けてから実装する。
-- 別件の修正を main で行った後は、db-commonization へ main を取り込むか(rebase か merge か)を依頼者に選んでもらう。
+- **段 9 は終わった(2026-12-16)**: push し、CI 49735897129 は Debug・macOS 27・Release のテストと時間のテストが成功、台帳だけ失敗(予定どおり)。
+  その前の回の Debug で、時間を測るテストがメインを長く塞いで別のテストの期限切れを起こしたので、`*TimingTests` を別の手順で 1 本ずつ流すようにした(51cc1583)。
+  台帳はその回の材料で作り直して差 0(7b5b306e、CI は流していない)。PREF の層の参照は Services/Persistence の外では表 7 の例外だけ
+  (NSTableView 3・`@AppStorage` 2・SettingsNavigator 2・AppUpdater・FinderAliasName・`register(defaults:)`)。
+  Debug ではちょうど 40.0 秒・60.0 秒かかるテストがまだ多い(どこかで待っている見込み。調べていない)。
+- main(macOS 15 のジョブ・AVIF のテストの手直し、d2003685)は依頼者の選択で merge で取り込んだ(6fecf869。CLAUDE.md の CI の文は
+  .claude/rules/build-ci-dependencies-release.md へ移した)。
+- **次は段 10**(上の「## 段の一覧」)。計画は make-plan.py の冒頭の説明のとおりに作り、表 1・2 の合意を受けてから実装する。
 
 **今の状態**
 - ブランチ `db-commonization`(main fc5862f2 から。PR はまだ。マージは squash の予定)。段 L・P・1・2・3前・3・4前・4・R・3後 はコミット済み

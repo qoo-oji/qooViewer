@@ -21,13 +21,13 @@ struct StoreRecoveryTests {
 
         // 本体があるときは何も消さない ―― 開いているストアの -wal/-shm を消すと壊れる。
         for url in [store, wal, shm] { try Data("x".utf8).write(to: url) }
-        QooViewerApp.removeOrphanedAuxiliaryStoreFiles(at: store)
+        RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles(at: store)
         #expect(FileManager.default.fileExists(atPath: wal.path))
         #expect(FileManager.default.fileExists(atPath: shm.path))
 
         // 本体だけ消えて -wal/-shm が取り残されると、次の起動でストアを開けない。
         try FileManager.default.removeItem(at: store)
-        QooViewerApp.removeOrphanedAuxiliaryStoreFiles(at: store)
+        RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles(at: store)
         #expect(FileManager.default.fileExists(atPath: wal.path) == false)
         #expect(FileManager.default.fileExists(atPath: shm.path) == false)
     }
@@ -40,11 +40,23 @@ struct StoreRecoveryTests {
             try Data("x".utf8).write(to: temporary.file("default.store\(suffix)"))
         }
 
-        QooViewerApp.deleteStoreFiles(at: store)
+        RecordStoreFiles.deleteStoreFiles(at: store)
 
         for suffix in ["", "-wal", "-shm"] {
             #expect(FileManager.default.fileExists(atPath: temporary.file("default.store\(suffix)").path) == false)
         }
+    }
+
+    @Test("書けるフォルダは「書けない」にならず、読むだけのストアのファイルは「書けない」になる")
+    func storeFolderWritabilityIsChecked() throws {
+        let temporary = try TemporaryDirectory("store")
+        let store = temporary.file("default.store")
+        #expect(RecordStoreFiles.storeFolderCannotBeWritten(storeURL: store) == false)
+
+        try Data("x".utf8).write(to: store)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: store.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: store.path) }
+        #expect(RecordStoreFiles.storeFolderCannotBeWritten(storeURL: store) == true)
     }
 
     // MARK: - 予約された削除

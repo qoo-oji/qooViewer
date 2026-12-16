@@ -265,7 +265,7 @@ struct ShelfCoverSeparationTests {
         // 既定へ戻せば複製も消える(参照されない絵を残さない)。
         // 消すのは FileIO の上で、終わりは待たない(段 10 ―― 以前はメインで同期に消した)。
         library.layouts.clearShelfCover(forBookID: bookID)
-        #expect(await eventually { !FileManager.default.fileExists(atPath: storedURL.path) })
+        #expect(await eventually { FileManager.default.fileExists(atPath: storedURL.path) == false })
     }
 
     @Test("指定した画像の表紙は、本の実体が見つからなくても作れる")

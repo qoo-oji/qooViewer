@@ -712,7 +712,7 @@ final class AppPreferences: ObservableObject {
         }
     }
     /// サムネイルのディスクキャッシュの合計上限(MB、既定200)。超えそうになると、最終アクセスが
-    /// 古いサムネイルから削除される(ThumbnailDiskCache.trimIfNeeded参照)。
+    /// 古いサムネイルから削除される(ThumbnailDiskCache.configure・文書の窓口の `trim` 参照)。
     /// maxTrackedBooksCountと同じ理由でDoubleとして持つ(SettingsSliderがDoubleを扱うため)。
     ///
     /// この値を下げてもユーザーのデータは失われない(消えるのは再生成できるサムネイルだけ)。

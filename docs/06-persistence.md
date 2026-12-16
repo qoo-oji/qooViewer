@@ -18,7 +18,7 @@
 | ファイルブラウザの表示の状態 | UserDefaults(`qooViewer.fileBrowser.*`、リストの列の幅と並びは `NSTableView … qooViewer.fileBrowser.list`) | `FileBrowserState` | 表示形式・アイコンの大きさ・隠したリストの列・最後に表示したフォルダ(パスだけ)・一括リネームの前回の入力(JSON)。左ペインの幅は 2026-12-05 に上の行(`qooViewer.welcome.leftPaneWidth`)へ移った(`FileBrowserState.treeWidth` と `SmartLibraryViewState.sidebarWidth` は削除)。後ろの 2 つはシークレットウインドウでは書かない。「初期設定に戻す」の対象外。並べ替えの基準と向きはサイドパネルのフォルダブラウザと共通の `qooViewer.pref.folderBrowserSortKey` / `…Direction`。→ [15](15-file-browser.md#保存するもの) |
 | よく使う項目 | UserDefaults(`qooViewer.fileBrowser.favoriteLocations`、JSON) | `FavoriteLocationStore` | パスだけ(読む権限は `FolderAccessStore`)。上限なし。保存データの書き出しに入る(2026-09-23 → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ))。読めなかった JSON は鍵の名前に `.unreadable-<日時>` を付けた鍵へ写してから空で始める(2026-12-16、段 9 の I13 → 「UserDefaults のストア」) |
 | 自動リネームの規則・除外・実行ログ | UserDefaults(`qooViewer.fileBrowser.autoRename.rules` JSON / `.excludedPaths` 配列 / `.activityLog` JSON) | `AutoRenameStore` / `AutoRenameActivityLog` | 規則 20・規則ごとの対象 20・除外 2000・ログ 500。対象はパス・ボリュームの UUID・**セキュリティスコープの無い**ブックマーク(移動の提案用)を持ち、読む権限は `FolderAccessStore`。SwiftData ではないので世代は増えない。「初期設定に戻す」の対象外、全削除では消える。**保存データの書き出しには規則と対象が入る**(2026-09-23。ボリュームの UUID・ブックマーク・確認の印は落とす → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ))。→ [15](15-file-browser.md#自動リネーム2026-09-15ユーザー要望)。規則の読めなかった JSON は鍵の名前に `.unreadable-<日時>` を付けた鍵へ写してから空で始める(2026-12-16、段 9 の I13 → 「UserDefaults のストア」) |
-| 「置き換える」の退避の記録 | コンテナの `Application Support/FileOperations/replace-backups.json` | `ReplaceBackupJournal` | 置き換えの最中だけ 1 件ずつあり、片付けたら消す(空ならファイルごと)。落ちて残ったものは次の起動で `ReplaceBackupRecovery` が戻す。「すべてのデータを削除」で消える(終了時。→ [15](15-file-browser.md#保存するもの)) |
+| 「置き換える」の退避の記録 | コンテナの `Application Support/FileOperations/replace-backups.json` | `ReplaceBackupJournal` | 置き換えの最中だけ 1 件ずつあり、片付けたら消す(空ならファイルごと)。落ちて残ったものは次の起動で `ReplaceBackupRecovery` が戻す。読めなかった記録は隣に `replace-backups.unreadable-<日時>.json` の写しを残す(同じ中身なら足さない。2026-12-16、段 10 ―― 以前は `.corrupt-<UUID>` へ移していた)。「すべてのデータを削除」で消える(終了時。→ [15](15-file-browser.md#保存するもの)) |
 | 環境設定 | UserDefaults(`qooViewer.pref.*`) | `AppPreferences` | 保存データの書き出しに入る(2026-09-23。キーは接頭辞で拾う → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ)) |
 | 履歴 | UserDefaults(`recentBookEntries`。並び・パス・フォルダかどうか)+ ブックマークは項目の記録(`ItemRecords` の札 `.history`。2026-12-13 まで UserDefaults に新旧 2 形式で持ち、旧 `recentBookBookmarks` は移行の元として読むだけ) | `RecentFilesStore` | 環境設定「履歴の保存件数」(既定 30)。行のパスはアプリの中・外で見つけた移動に付いていく(`relocate(using:)` ―― 記録が新しいパスの鍵へ移るため)。**保存データの書き出しには入らない**(アクセス権と同じ理由)。件数を下げると取り消せない形で切り詰めるので、スライダーは離したときの値だけを当て(`SettingsSlider(commitsOnRelease:)`)、吹き出しで「すぐ消えて戻せない」と言う(2026-10-04 の監査 ST-6、決定 15(a)。以前はドラッグの途中で通り過ぎた値で切り詰めた) |
 | フォルダのアクセス権 | UserDefaults(`qooViewer.grantedFolderBookmarks`) | `FolderAccessStore` | 全削除でも残す。**保存データの書き出しには入らない**(書き出した端末でしか意味を持たないブックマーク) |
@@ -26,7 +26,7 @@
 | キー・マウスの割り当て | UserDefaults(JSON、`*.v1` キー) | `KeyBindingStore` | 保存データの書き出しに入る(2026-09-23。環境設定と同じカテゴリ) |
 | メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする。保存は FileIO の上で 1 つずつ、そのときの最新の中身だけ(corpus.json と同じ形。段 8 ―― 以前はメインで同期に書いていた) |
 | シークレットフォルダ | UserDefaults(`qooViewer.secretFolders`、パスの配列。移行の印 `qooViewer.secretFolders.didMigrateLegacy` / 知らせの印 `…migrationNoticePending`) | `SecretFolderStore` | **`qooViewer.pref.*` には置かない**(「初期設定に戻す」で黙って消えると記録が再開する)。保存データの書き出しには「環境設定」のカテゴリと一緒に入る(取り込みは足すだけ。→ [08](08-export-and-import.md#シークレットフォルダformatversion-7)) |
-| メタデータの下書き(ロックしていない値) | Application Support/qooMeta/drafts.json | `MetadataDraftStore` | ― |
+| メタデータの下書き(ロックしていない値) | Application Support/qooMeta/drafts.json | `MetadataDraftStore` | 移行のときだけ読む。読めなかったファイルは隣に `drafts.unreadable-<日時>.json` の写しを残し(同じ中身の写しがあれば足さない)、元のファイルも残す(2026-12-16、段 10 ―― 規則の settings.json と同じ形。以前は写しへ移して元を無くしていた) |
 | スマートライブラリ(対象フォルダ・スマートコレクション・ピン留め) | UserDefaults(JSON、`qooViewer.smartLibrary.store`) | `SmartLibraryStore` | 保存データの書き出しに入る(2026-09-23。対象フォルダはパスだけ)。読めなかった JSON は鍵の名前に `.unreadable-<日時>` を付けた鍵へ写してから空で始める(2026-12-16、段 9 の I13 → 「UserDefaults のストア」) |
 | スマートライブラリの前回の一覧(写し。消えても集め直せる) | Application Support/SmartLibrary/catalog.json | `SmartLibraryCatalog` | ― |
 | メタデータ生成の母体の記録(コレクション・スマートライブラリの本のパス。写し) | Application Support/MetadataCorpus/corpus.json | `MetadataCorpusStore` | 「すべてのデータを削除」で消える(2026-09-23 の 3 回目の監査の中 11 まで残っていた) |
@@ -116,6 +116,24 @@
   同じだけ読んでいた。起動の流れ全体の差は約 +0.2 秒。利用者の判断で受け入れた ―― 計画の「段 4 の中身」。段 8 で読むのは実行者に
   なったが、最初の窓の前にメインが読み終えるまで待つ形は残した ―― 窓を隠してメインを止めない形は依頼者の判断で見送り、段 8 の計画の表 7)。
 
+## 文書の窓口(`DocumentFolder`、2026-12-16)
+
+コンテナの中に永続化するファイル ―― 丸ごとの文書(規則・下書き・コーパス・スマートライブラリの一覧・置き換えの記録)、キャッシュ
+(ページと絵のサムネイル・ページ一覧・タイル)、画像(コレクション表紙・その元画像)―― は `Services/Persistence/Documents.swift` の
+文書の窓口を通して読み書きする(DB 段 10。計画 `docs/plans/db-stage10-documents-plan-2026-12-16.md`)。
+
+- 機能が持つのは置き場(`DocumentFolder` の `static`)と名前・`DocumentRef` だけで、コンテナの URL も `FileManager` も持たない。
+  置き場の場所(Application Support・Caches・`<bundle id>` の段・求められなかったときの倒し方)は窓口が種類ごとに決め、以前と同じ。
+  テストは `DocumentFolder(testRoot:)` で使い捨てのフォルダを渡す。
+- 口は操作ごとに 1 つ: `read`・`write`(原子的。`creatingFolders`)・`remove`・`removeAll`・`create`・`exists`・`entries`・`move`・
+  `keepAside`(読めない文書の写し `<名前>.unreadable-<日時>.<拡張子>`、同じ中身なら足さない)・`setModified`・`touchIfStale`(1 時間より
+  古いときだけ日時を今に)・`totalBytes`・`trim`(上限を超えたら古いものから 8 割まで)・`imageSource`・`saveLatest`(同じ文書の保存は
+  走っている間の最後の頼みにまとめて FileIO の上で書く)・`subfolder`。
+- 口は同期で、**FileIO の中から呼ぶ**。例外は、どれも以前からメインで同期だった 3 つ: 起動時のメインの同期の読み込み(規則・下書き・コーパスと、読めなかったときの写し `keepAside`。段 8 で依頼者が残すと決めた)、起動と終了の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove` と `RecordStoreFiles`。ストアを開く前・終了の最後に順に終える)、表紙の分離の一度きりの移行(`CollectionCoverExtractor.migrateShelfCoverSeparationIfNeeded`。段 10 の計画の表 7)。
+- 置き場の外の機能へ表紙の画像を渡すときは URL ではなく `DocumentRef`(`CoverImageResolver.OverrideSnapshot.chosenImage`・書き出しの
+  zip・ファイルブラウザのサムネイル)。利用者が選んだ外の画像だけは URL のまま(`.external`)。
+- 範囲外: 書庫を読むための一時ファイル・ネットワークの写し・一時の写し(使い終わると消え、ライブラリがパスでしか受け取らない)。
+
 ## SwiftData の使い方 ―― 踏んだ落とし穴と規約
 
 `QooViewerApp.modelContainer` が1つの `ModelContainer` を作り、**行の窓口の実行者が持つ 1 つのコンテキストを全ストアが共有**します
@@ -178,7 +196,7 @@
 初めて気づいた(改善要望6)。
 
 同じ種類の事故は以前にもあった(同じバンドルIDの古いビルドが同じストアを開いてリレーションが
-壊れた。`QooViewerApp.deleteStoreFiles` のコメント)。
+壊れた。`RecordStoreFiles.deleteStoreFiles` のコメント)。
 
 **切り分けで分かったこと。**
 

@@ -181,30 +181,10 @@ struct ResourceMonitorView: View {
     private func storageScanLoop() async {
         var forces = storageScanRequest != 0
         while !Task.isCancelled {
-            await storageScan.refresh(maxAge: forces ? 0 : Self.storageScanInterval, locations: Self.storageLocations())
+            await storageScan.refresh(maxAge: forces ? 0 : Self.storageScanInterval, locations: StorageUsageScanner.appLocations)
             forces = false
             try? await Task.sleep(for: .seconds(Self.storageScanInterval))
         }
-    }
-
-    private static func storageLocations() -> StorageUsageScanner.Locations {
-        let containerRoot = FileManager.default.homeDirectoryForCurrentUser
-        return StorageUsageScanner.Locations(
-            containerRoot: containerRoot,
-            sessionTemporaryDirectory: TemporaryFileStore.sessionDirectory,
-            temporaryRoot: FileManager.default.temporaryDirectory,
-            thumbnailCacheDirectory: DocumentFolder.pageThumbnails?.url,
-            pageListCacheDirectory: DocumentFolder.pageLists?.url,
-            collectionCoverDirectory: DocumentFolder.collectionCovers.url,
-            collectionCoverSourceDirectory: DocumentFolder.collectionCoverSources.url,
-            collectionTileDirectory: DocumentFolder.collectionTiles?.url,
-            fileBrowserThumbnailCacheDirectory: DocumentFolder.browserThumbnails?.url,
-            smartLibraryCatalogDirectory: DocumentFolder.smartLibrary?.url,
-            metadataRulesDirectory: DocumentFolder.metadataRules.url,
-            metadataCorpusDirectory: DocumentFolder.metadataCorpus?.url,
-            preferencesDirectory: containerRoot.appendingPathComponent("Library/Preferences", isDirectory: true),
-            databaseStoreURL: QooViewerApp.modelConfiguration.url
-        )
     }
 }
 

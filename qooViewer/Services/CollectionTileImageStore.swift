@@ -272,20 +272,15 @@ actor CollectionTileImageStore {
 
     /// 読み出しと復号は FileIO の上で(段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
     private nonisolated static func decode(_ name: String, in folder: DocumentFolder, maxPixelSize: Int) async -> CGImage? {
-        await FileIO.perform { () -> DecodedTile? in
+        await FileIO.perform { () -> DecodedImage? in
             guard let source = folder.imageSource(name),
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                       kCGImageSourceCreateThumbnailFromImageAlways: true,
                       kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
                   ] as CFDictionary)
             else { return nil }
-            return DecodedTile(image: image)
+            return DecodedImage(image: image)
         }?.image
-    }
-
-    /// FileIO の閉包から CGImage を返すための箱(CGImage は作った後は変わらない)。
-    private struct DecodedTile: @unchecked Sendable {
-        let image: CGImage
     }
 
     // MARK: - 合成

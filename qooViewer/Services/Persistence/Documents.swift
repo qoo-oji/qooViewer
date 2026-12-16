@@ -12,8 +12,8 @@ import Synchronization
 // - 置き場の場所は今の場所のまま(名前・`<bundle id>` の段の有無・求められなかったときの倒し方)。場所を変えると利用者の
 //   表紙・規則が見えなくなる。
 // - 口は呼んだスレッドで動く同期の関数。**呼ぶ側は FileIO の中から呼ぶ**(.claude/rules/concurrency-io-sandbox-localization.md
-//   「Blocking file I/O goes through FileIO」)。例外は起動時のメインの同期の読み込み(規則・下書き・コーパス。段 8 で依頼者が
-//   残すと決めた)だけ。`saveLatest` だけは窓口が自分で FileIO の上へ出す。
+//   「Blocking file I/O goes through FileIO」)。例外は、どれも以前からメインで同期だった 3 つ:
+//   起動時のメインの同期の読み込み(規則・下書き・コーパスと、読めなかったときの写し `keepAside`。段 8 で依頼者が残すと決めた)、起動と終了の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove` と `RecordStoreFiles`。ストアを開く前・終了の最後に順に終える)、表紙の分離の一度きりの移行(`CollectionCoverExtractor.migrateShelfCoverSeparationIfNeeded`。段 10 の計画の表 7)。`saveLatest` だけは窓口が自分で FileIO の上へ出す。
 // - 書庫を読むための一時ファイル・ネットワークの写しなどの一時の作業ファイルは、永続化ではないのでここを通さない
 //   (依頼者 2026-12-16「つまり、dbではないんだよね」)。
 
@@ -148,12 +148,12 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
 
     func remove(_ name: String) {
         guard let file = location(name) else { return }
-        try? FileManager.default.removeItem(at: file)
+        try? FileManager.default.removeItem(at: file)  // qoo-allow: COD-126 アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
     }
 
     /// 置き場のフォルダごと消す。
     func removeAll() {
-        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: url)  // qoo-allow: COD-126 アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
     }
 
     /// 置き場のフォルダを作る。
@@ -192,7 +192,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     func move(_ name: String, to newName: String) throws {
         guard let from = location(name), let to = location(newName) else { throw CocoaError(.fileWriteInvalidFileName) }
         try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: from, to: to)
+        try FileManager.default.moveItem(at: from, to: to)  // qoo-allow: COD-126 アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
     }
 
     /// 読めなかった文書の写しを隣に `<名前>.unreadable-<日時>.<拡張子>` で残し、その名前を返す。同じ中身の写しが既にあれば
@@ -286,7 +286,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         let target = maxTotalBytes * 8 / 10
         for file in files.sorted(by: { $0.date < $1.date }) {
             guard total > target else { break }
-            try? FileManager.default.removeItem(at: file.url)
+            try? FileManager.default.removeItem(at: file.url)  // qoo-allow: COD-126 アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
             total -= file.size
         }
     }
@@ -397,4 +397,10 @@ nonisolated enum DocumentSave: Sendable {
     case remove
     /// 書かない(前の中身と同じ)。
     case keep
+}
+
+/// `imageSource` から復号した絵を FileIO の閉包の外へ返す箱(CGImage は作った後は変わらない)。ページのサムネイル・表紙・タイルの
+/// 3 つの読み出しが使う。
+nonisolated struct DecodedImage: @unchecked Sendable {
+    let image: CGImage
 }

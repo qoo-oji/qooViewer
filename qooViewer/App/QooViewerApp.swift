@@ -164,7 +164,7 @@ struct QooViewerApp: App {
     /// 参照できる明示的なModelConfigurationを介して構築する(`ModelContainer(for:)`の
     /// 簡易版だと、失敗時に削除すべきファイルのURLを得る手段が無い)。
     /// ResetDataSettingsView(環境設定「リセット」タブ)からもストアの実ファイルを直接削除できる
-    /// よう、privateではなく通常のアクセスレベルにしてある(詳細はdeleteStoreFilesのコメント参照)。
+    /// よう、privateではなく通常のアクセスレベルにしてある(詳細はRecordStoreFiles.deleteStoreFilesのコメント参照)。
     static let modelConfiguration = ModelConfiguration(schema: modelSchema)
 
     /// SwiftDataのモデルコンテナ。`.modelContainer(for:)`という簡易版ではなく明示的な
@@ -199,7 +199,7 @@ struct QooViewerApp: App {
         // 残っている状態も片付ける(本体を消した直後の書き込みでSQLiteが作り直したもの。
         // 本体と対応しないWALはSQLiteが無視するが、無用なファイルを残さない)。
         performPendingStoreResetIfNeeded()
-        removeOrphanedAuxiliaryStoreFiles(at: modelConfiguration.url)
+        RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles(at: modelConfiguration.url)
         // **開く前に**、このストアが新しいqooViewerのものではないかを確かめる
         // (StoreSchemaGuardの型コメント。古いアプリで開くと、SwiftDataが黙って列を消す)。
         confirmOpeningNewerStoreIfNeeded(at: modelConfiguration.url)
@@ -213,7 +213,7 @@ struct QooViewerApp: App {
             // 空きが無い・保存データのフォルダへ書けないなら、消しても開けない(2026-10-25 のハング・クラッシュの監査 A4-4)。
             // 以前はどんな失敗でも「削除して続行」を勧め、消した後の作り直しもやはり失敗して落ち、保存データは無駄に失われていた。
             // その場合は消さずに理由を伝えて終わる。
-            if storeFolderCannotBeWritten(storeURL: modelConfiguration.url) {
+            if RecordStoreFiles.storeFolderCannotBeWritten(storeURL: modelConfiguration.url) {
                 let alert = NSAlert()
                 alert.alertStyle = .critical
                 alert.messageText = String(localized: "Your saved data can’t be opened.", language: AppLanguage.currentLocale)
@@ -250,7 +250,7 @@ struct QooViewerApp: App {
                 exit(0)
             }
 
-            deleteStoreFiles(at: modelConfiguration.url)
+            RecordStoreFiles.deleteStoreFiles(at: modelConfiguration.url)
             do {
                 let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
                 StoreSchemaGuard.recordOpened(in: .app)
@@ -270,21 +270,6 @@ struct QooViewerApp: App {
             }
         }
     }()
-
-    /// 保存データの置き場所に書けないか(空きが 10MB 未満・フォルダかストアのファイルに書けない)。ストアを開けなかったときに、
-    /// 消しても直らない失敗かを見分ける(modelContainer)。空きの閾値は、消して作り直す空のストアすら書けない量(大きくすると、
-    /// 版が合わないなど空きと関係ない失敗でも、たまたま空きが少ないだけで「削除して続行」を出さなくなる ―― 直しのレビュー)。
-    /// 起動の最初の 1 回だけで、置き場所はアプリのコンテナ(ローカル)。
-    private static func storeFolderCannotBeWritten(storeURL: URL) -> Bool {
-        let fileManager = FileManager.default
-        let folder = storeURL.deletingLastPathComponent()
-        if fileManager.fileExists(atPath: folder.path), !fileManager.isWritableFile(atPath: folder.path) { return true }
-        if fileManager.fileExists(atPath: storeURL.path), !fileManager.isWritableFile(atPath: storeURL.path) { return true }
-        let capacity = (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage
-        if let capacity, capacity < 10 * 1024 * 1024 { return true }
-        return false
-    }
 
     /// 表示メニューの「サイドパネルを表示/隠す」⌃⌘S。本を開いている間の項目と、3つともOFF(ライブラリ・ファイルブラウザ・スマートライブラリ)のホームの項目で共用する(呼ぶ側が
     /// 環境設定「サイドパネルを有効にする」を見て、OFFなら丸ごと省く)。
@@ -470,26 +455,6 @@ struct QooViewerApp: App {
         guard alert.runModal() == .alertFirstButtonReturn else { exit(0) }
     }
 
-    /// SwiftDataのストア本体、および付随するWAL/SHMファイル(SQLiteの補助ファイル)を削除する。
-    /// これらが残っていると、ストア本体だけ削除してもデータの一部が復元されてしまうことがある。
-    ///
-    /// ResetDataSettingsView(環境設定「リセット」タブ)からも同じ実装を使い回すため、privateでは
-    /// なくしてある。以前はそちらのリセットボタンはModelContext経由で各モデルの行を個別に
-    /// delete()するだけだったが、それだとストア自体のスキーマ・リレーションが壊れている場合
-    /// (実際に、Bundle Identifierが同じ古いビルドが同じストアファイルを開いてしまい、
-    /// リレーションが壊れたと見られる事例が報告された)、削除操作自体が正しいデータを対象に
-    /// できているとは限らない。ここでのファイル自体の削除であれば、ストアの内容がどれだけ
-    /// 壊れていても関係なく、次回起動時に完全にまっさらな状態のストアを新規作成させられる。
-    static func deleteStoreFiles(at url: URL) {
-        let fileManager = FileManager.default
-        let directory = url.deletingLastPathComponent()
-        let baseName = url.lastPathComponent
-        for suffix in ["", "-wal", "-shm"] {
-            let candidate = directory.appendingPathComponent(baseName + suffix)
-            try? fileManager.removeItem(at: candidate)
-        }
-    }
-
     /// 環境設定「リセット」(ResetDataSettingsView)が「すべて削除」を予約するためのUserDefaultsキー。
     ///
     /// ストアの実ファイルは**アプリを開いたままでは消さない**。ModelContainerが開いている間に
@@ -543,7 +508,7 @@ struct QooViewerApp: App {
         folders: [DocumentFolder]? = nil, replaceBackups: DocumentRef? = nil
     ) {
         guard (defaults.value(forKey: pendingStoreResetDefaultsKey) as Bool? ?? false) else { return }
-        deleteStoreFiles(at: storeURL ?? modelConfiguration.url)
+        RecordStoreFiles.deleteStoreFiles(at: storeURL ?? modelConfiguration.url)
         defaults.remove(forKey: pendingStoreResetDefaultsKey)
         guard (defaults.value(forKey: pendingFullResetDefaultsKey) as Bool? ?? false) else { return }
 
@@ -567,19 +532,6 @@ struct QooViewerApp: App {
         // 表示言語のAppleLanguages上書きなど)。フォルダのアクセス権だけは控えて書き戻す(SavedSettings.removeAll)。
         // 予約のキー自身もドメインごと消えるので、取り下げは要らない。
         defaults.removeAll(keeping: [FolderAccessStore.defaultsKey])
-    }
-
-    /// ストア本体が無いのに`-wal`/`-shm`だけが残っていれば消す(modelContainerのコメント参照)。
-    /// privateでないのはテストのため(このアプリのストアには触れない別のURLを渡して確かめる)。
-    static func removeOrphanedAuxiliaryStoreFiles(at url: URL) {
-        let fileManager = FileManager.default
-        guard !fileManager.fileExists(atPath: url.path) else { return }
-        let directory = url.deletingLastPathComponent()
-        let baseName = url.lastPathComponent
-        for suffix in ["-wal", "-shm"] {
-            let candidate = directory.appendingPathComponent(baseName + suffix)
-            try? fileManager.removeItem(at: candidate)
-        }
     }
 
     /// 環境設定「表示言語」を実際のLocaleに変換したもの。「システムに従う」のときはnilを渡し、

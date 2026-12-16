@@ -28,7 +28,12 @@ queues one save for the end of the main-actor turn it ran in (10k writes in one 
 user decision, because whether a write got saved could only be told by tracing every caller). A context off main never autosaves. **Rows of the four tables that own identity records (layout, bookmark, metadata, collection item — `OwnedRow`) are
 created only with `Records.insert(_:anchors:)`**, which registers the book's record with the table's owner in the same call
 (2026-12-16; per-site `register` calls had been missed by undo restores); the plain `insert(_:)` takes only `UnownedRow`. Only code that uses the result (the drafts migration, the cover-separation
-migration), app termination and tests wait, with `waitForWrites()`. Tests that build or read models directly go through
+migration), app termination and tests wait, with `waitForWrites()`. **Files the app keeps in its container** — settings.json, drafts.json, corpus.json, the smart-library catalog, the
+replace-backup journal, the thumbnail/page-list/tile caches and the collection cover images — **go through the document window `DocumentFolder`**
+(`Services/Persistence/Documents.swift`, stage 10, 2026-12-16; docs/06「文書の窓口」): features hold a folder (`DocumentFolder.<kind>`) and a
+name or `DocumentRef`, never a container URL or `FileManager`; its operations are synchronous and run inside `FileIO` (exceptions, all synchronous on main before
+stage 10 too: the launch reads of rules/drafts/corpus with their `keepAside` copies, the scheduled full reset at launch and termination —
+`performPendingStoreResetIfNeeded`, `RecordStoreFiles` — and the one-time cover-separation migration); tests pass `DocumentFolder(testRoot:)`. Tests that build or read models directly go through
 `InMemoryLibrary.storeContext` (`Records.withStoreContextForTesting`), never a context of their own on the library's container. Do not add
 `@Attribute(.unique)` to these models — it previously caused data loss when inserting+saving in quick
 succession on the same context (see comments in PageLoader-adjacent model files, e.g.

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 
 /// ファイルがディスクの上で実際に占めている大きさ(2026-10-11 のリソースモニタの点検)。
 ///
@@ -126,9 +127,8 @@ nonisolated struct StorageUsage: Equatable, Sendable {
 ///
 /// nonisolated: 状態を持たない。`FileIO`の上から呼ぶため。
 nonisolated enum StorageUsageScanner {
-    /// 内訳の切り分けに使う場所。走査はメインアクターの外で行うが、`ThumbnailDiskCache.shared`や
-    /// `QooViewerApp.modelConfiguration`の参照はメインアクターに縛られているものがあるため、
-    /// 呼び出し側がメインアクター上で作って渡す。
+    /// 内訳の切り分けに使う場所。走査はメインアクターの外で行うが、`QooViewerApp.modelConfiguration`の参照は
+    /// メインアクターに縛られているため、呼び出し側がメインアクター上で作って渡す(アプリ本体は `appLocations`)。
     struct Locations: Sendable {
         var containerRoot: URL
         var sessionTemporaryDirectory: URL
@@ -145,6 +145,29 @@ nonisolated enum StorageUsageScanner {
         var metadataCorpusDirectory: URL? = nil
         var preferencesDirectory: URL? = nil
         var databaseStoreURL: URL
+    }
+
+    /// アプリ本体の内訳の場所(リソースモニタが使う。段 10 ―― 以前は ResourceMonitorView.storageLocations が組んでいた)。
+    /// 置き場は文書の窓口(`DocumentFolder`)の場所そのもの。ストアの場所はメインアクターに縛られている
+    /// (`QooViewerApp.modelConfiguration`)ので、メインで作って走査へ渡す。
+    @MainActor static var appLocations: Locations {
+        let containerRoot = FileManager.default.homeDirectoryForCurrentUser
+        return Locations(
+            containerRoot: containerRoot,
+            sessionTemporaryDirectory: TemporaryFileStore.sessionDirectory,
+            temporaryRoot: FileManager.default.temporaryDirectory,
+            thumbnailCacheDirectory: DocumentFolder.pageThumbnails?.url,
+            pageListCacheDirectory: DocumentFolder.pageLists?.url,
+            collectionCoverDirectory: DocumentFolder.collectionCovers.url,
+            collectionCoverSourceDirectory: DocumentFolder.collectionCoverSources.url,
+            collectionTileDirectory: DocumentFolder.collectionTiles?.url,
+            fileBrowserThumbnailCacheDirectory: DocumentFolder.browserThumbnails?.url,
+            smartLibraryCatalogDirectory: DocumentFolder.smartLibrary?.url,
+            metadataRulesDirectory: DocumentFolder.metadataRules.url,
+            metadataCorpusDirectory: DocumentFolder.metadataCorpus?.url,
+            preferencesDirectory: containerRoot.appendingPathComponent("Library/Preferences", isDirectory: true),
+            databaseStoreURL: QooViewerApp.modelConfiguration.url
+        )
     }
 
     /// 内訳 1 つ(フォルダ 1 つ)。

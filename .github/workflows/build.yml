@@ -165,6 +165,7 @@ jobs:
             -skip-testing:qooViewerTests/CollectionStageFiveTimingTests \
             -skip-testing:qooViewerTests/CollectionStageSevenTimingTests \
             -skip-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
+            -skip-testing:qooViewerTests/DocumentsTimingTests \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-test.log" \
             | xcbeautify --renderer github-actions
@@ -188,6 +189,7 @@ jobs:
             -only-testing:qooViewerTests/CollectionStageFiveTimingTests \
             -only-testing:qooViewerTests/CollectionStageSevenTimingTests \
             -only-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
+            -only-testing:qooViewerTests/DocumentsTimingTests \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-timing-tests.log" \
             | xcbeautify --renderer github-actions
@@ -402,6 +404,7 @@ jobs:
             -skip-testing:qooViewerTests/CollectionStageFiveTimingTests \
             -skip-testing:qooViewerTests/CollectionStageSevenTimingTests \
             -skip-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
+            -skip-testing:qooViewerTests/DocumentsTimingTests \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-test.log" \
             | xcbeautify --renderer github-actions
@@ -424,6 +427,7 @@ jobs:
             -only-testing:qooViewerTests/CollectionStageFiveTimingTests \
             -only-testing:qooViewerTests/CollectionStageSevenTimingTests \
             -only-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
+            -only-testing:qooViewerTests/DocumentsTimingTests \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-timing-tests.log" \
             | xcbeautify --renderer github-actions

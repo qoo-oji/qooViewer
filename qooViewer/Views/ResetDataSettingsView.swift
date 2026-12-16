@@ -40,7 +40,7 @@ import AppKit
 /// ModelContext.fetch()やdelete(model:)自体が意図通りに全件を捉えられるとは限らず、
 /// 「壊れているデータだけ消し残る」おそれがある。
 ///
-/// そのため、ここではQooViewerApp.deleteStoreFiles(at:)と同じ方法で、SwiftDataストアの
+/// そのため、ここではRecordStoreFiles.deleteStoreFiles(at:)と同じ方法で、SwiftDataストアの
 /// 実ファイル(sqlite本体 + 補助ファイルの-wal/-shm)をFileManagerで直接削除する方式に変更した。
 /// ストアの中身がどれだけ壊れていても、ファイルそのものを消してしまえば次回起動時に
 /// QooViewerApp.modelContainerが完全にまっさらな状態のストアを新規作成するため、

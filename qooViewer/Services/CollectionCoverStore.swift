@@ -86,7 +86,7 @@ actor CollectionCoverStore {
     ///   (LazyCellImageBudget参照)ため、表示に必要な大きさで復号することが効いてくる。
     @concurrent nonisolated func image(for itemID: UUID, maxPixelSize: CGFloat? = nil) async -> CGImage? {
         let document = document(for: itemID)
-        return await FileIO.perform { () -> DecodedCover? in
+        return await FileIO.perform { () -> DecodedImage? in
             guard let source = document.imageSource() else { return nil }
             let image: CGImage?
             if let maxPixelSize {
@@ -98,13 +98,8 @@ actor CollectionCoverStore {
             } else {
                 image = CGImageSourceCreateImageAtIndex(source, 0, nil)
             }
-            return image.map(DecodedCover.init)
+            return image.map(DecodedImage.init)
         }?.image
-    }
-
-    /// FileIO の閉包から CGImage を返すための箱(CGImage は作った後は変わらない)。
-    private struct DecodedCover: @unchecked Sendable {
-        let image: CGImage
     }
 
     /// `image(for:maxPixelSize:)` の、メモリキャッシュ(`memoryCache`)を通す版。コレクションの中の一覧のセルが使う。
