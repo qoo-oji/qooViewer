@@ -466,7 +466,6 @@ qooViewer/Services/RarArchiveReader.swift	F-load	qooViewer/Services/RarArchiveRe
 qooViewer/Services/RunningWorkRegistry.swift	F-app	qooViewer/Services/RunningWorkRegistry.swift
 qooViewer/Services/RuntimeEnvironment.swift	F-app	qooViewer/Services/RuntimeEnvironment.swift
 qooViewer/Services/SecurityScopedHandoff.swift	B-identity	qooViewer/Services/SecurityScopedHandoff.swift
-qooViewer/Services/SettingsBackup.swift	F-backup	qooViewer/Services/SettingsBackup.swift
 qooViewer/Services/SevenZipArchiveReader.swift	F-load	qooViewer/Services/SevenZipArchiveReader.swift
 qooViewer/Services/ShelfCoverArchive.swift	F-collections	qooViewer/Services/ShelfCoverArchive.swift
 qooViewer/Services/ShelfFolderResolver.swift	B-fileops	qooViewer/Services/ShelfFolderResolver.swift
@@ -717,3 +716,5 @@ qooViewer/Services/Persistence/BookMetadataRow.swift	B-records	qooViewer/Service
 qooViewer/Services/Persistence/CollectionRows.swift	B-records	qooViewer/Services/Persistence/CollectionRows.swift
 qooViewer/Services/Persistence/ItemRecordRow.swift	B-records	qooViewer/Services/Persistence/ItemRecordRow.swift
 qooViewer/Services/Persistence/RecordExecutor.swift	B-records	qooViewer/Services/Persistence/RecordExecutor.swift
+qooViewer/Services/Persistence/SettingsBackup.swift	F-backup	qooViewer/Services/Persistence/SettingsBackup.swift
+qooViewer/Services/Persistence/SavedSettings.swift	B-records	qooViewer/Services/Persistence/SavedSettings.swift

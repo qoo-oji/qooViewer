@@ -119,7 +119,7 @@ s:9qooViewer16VideoThumbnailerO|qooViewer/Services/FileBrowserThumbnails/VideoTh
 s:9qooViewer16VolumeUnmountingO|qooViewer/Services/NetworkVolumes/VolumeUnmounting.swift|attr,none,path,query,unmount	ボリューム	F-netserver|VolumeUnmounting|VolumeUnmounting.swift
 s:9qooViewer16ZipArchiveReaderC|qooViewer/Services/ZipArchiveReader.swift|attr,create,delete,handle,none,path,write	本;アプリ:書庫を読むための一時ファイル(一時)	F-load|ZipArchiveReader|ZipArchiveReader.swift
 s:9qooViewer17AutoRenameScannerO|qooViewer/Services/AutoRename/AutoRenameScanning.swift|attr,path	設定フォルダ;任意	F-autorename|AutoRenameScanner|AutoRenameScanning.swift
-s:9qooViewer17BackupFolderPathsO|qooViewer/Services/SettingsBackup.swift|attr,none,path	選択;設定フォルダ	F-backup|BackupFolderPaths|SettingsBackup.swift
+s:9qooViewer17BackupFolderPathsO|qooViewer/Services/Persistence/SettingsBackup.swift|attr,none,path	選択;設定フォルダ	F-backup|BackupFolderPaths|SettingsBackup.swift
 s:9qooViewer17BookPageListCacheC|qooViewer/Services/BookPageListCache.swift|attr,create,delete,list,none,path,read,write	アプリ:ページ一覧キャッシュ(Caches);本	F-load|BookPageListCache|BookPageListCache.swift
 s:9qooViewer17BookPageListCacheC5EntryV11FingerprintV|qooViewer/Services/BookPageListCache.swift|attr,none,path	アプリ:ページ一覧キャッシュ(Caches);本	F-load|Fingerprint|BookPageListCache.swift
 s:9qooViewer17BookTitleResolverC|qooViewer/ViewModels/BookTitleResolver.swift|path	パスの値	F-metadata|BookTitleResolver|BookTitleResolver.swift
