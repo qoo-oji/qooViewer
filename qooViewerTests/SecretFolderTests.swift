@@ -345,6 +345,61 @@ extension SecretFolderTests {
         #expect(harness.library.bookmarks.bookmarks(forBookID: book.id).isEmpty)
     }
 
+    @Test("保存データの読み込みは、シークレットフォルダの本のブックマーク・レイアウト・読書位置・メタデータを取り込まず冊数を返す(ほかの本とコレクションは取り込む)")
+    func importSkipsSecretFolderBooks() async throws {
+        // ブックマークとレイアウトは本を読み込んで鍵を解くカテゴリなので、実在する本で確かめる。
+        let source = try await ExportSource.zip(pages: 3, label: "secret-import")
+        let destination = try InMemoryLibrary(label: "secret-import")
+        defer { destination.close() }
+        let secretFolder = source.temp.url.path
+        let secretBook = source.book.id, normalBook = "/架空/普通/本.zip"
+        func state(_ bookID: String) -> ExportedBookReadingState {
+            ExportedBookReadingState(
+                bookID: bookID, inodeNumber: nil, volumeDeviceNumber: nil, volumeUUID: nil, lastPageIndex: 2,
+                lastPageKey: nil, displayMode: DisplayMode.spread.rawValue,
+                readingDirection: ReadingDirection.rightToLeft.rawValue, scalingMode: ScalingMode.fitWidth.rawValue,
+                updatedAt: Date(timeIntervalSinceReferenceDate: 700_000_000), recordedPageCount: nil,
+                recordedSourceModificationDate: nil, recordedSourceFileSize: nil, isAtLastPage: nil
+            )
+        }
+        func metadata(_ bookID: String) -> ExportedBookMetadataEntry {
+            ExportedBookMetadataEntry(bookID: bookID, inodeNumber: nil, volumeDeviceNumber: nil,
+                                      author: "作者", title: "題", series: "", seriesIndex: "")
+        }
+        var file = QooLibraryExportFile(
+            bookmarks: [ExportedBookmarkEntry(bookID: secretBook, bookmarks: [ExportedBookmark(page: source.key(2), name: "二")])],
+            layouts: [ExportedBookLayoutEntry(
+                bookID: secretBook,
+                layout: ExportedBookLayout(readingDirection: nil, forcedDisplayMode: nil, pageOrder: nil,
+                                           pages: [source.key(3): ExportedPageState(state: PageLayoutState.excluded.rawValue)])
+            )],
+            metadata: [metadata(secretBook), metadata(normalBook)],
+            readingStates: [state(secretBook), state(normalBook)],
+            secretFolders: [secretFolder]
+        )
+        file.libraries = [ExportedLibrary(
+            name: "棚",
+            collections: [ExportedCollection(
+                name: "組", createdAt: Date(timeIntervalSinceReferenceDate: 700_000_000),
+                books: [ExportedCollectionBook(bookID: secretBook, title: source.book.title,
+                                               addedAt: Date(timeIntervalSinceReferenceDate: 700_000_001))]
+            )]
+        )]
+        // アプリでは読み込みがシークレットフォルダを先にアプリの一覧へ足す。テストではその一覧を `Recording` に渡す。
+        let summary = await Recording.$secretFoldersForTesting.withValue(SecretFolderStore.Matcher([secretFolder])) {
+            await destination.apply(file, policies: .all(.merge))
+        }
+        #expect(summary.secretFolderSkippedBookIDs == [secretBook])
+        #expect(destination.secretFolders.folders == [secretFolder])
+        #expect(destination.bookmarkRows(forBookID: secretBook).isEmpty)
+        #expect(destination.pageStates(forBookID: secretBook).isEmpty)
+        #expect(destination.records.all(ReadingStateRow.self).map(\.row.bookID) == [normalBook])
+        #expect(destination.metadata.metadata(forBookID: secretBook) == nil)
+        #expect(destination.metadata.metadata(forBookID: normalBook) != nil)
+        // コレクションの行はシークレットフォルダの本でも取り込む(記録を残さない対象ではない)。
+        #expect(summary.collectionsImportedBooks == 1)
+    }
+
     @Test("取り消しの戻しは、シークレットフォルダの本でも消したブックマークと履歴を戻す(利用者が消したものを戻す操作)")
     func undoRestoresSecretFolderData() async throws {
         let library = try InMemoryLibrary(label: "secret-undo")

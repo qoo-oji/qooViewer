@@ -343,6 +343,17 @@ struct LibraryImportWindow: View {
             .font(.caption)
             .foregroundStyle(.orange)
         }
+        // シークレットフォルダの本は、コレクションのほかは読み込まない(LibraryImportExportService.ImportSummary.secretFolderSkippedBookIDs)。
+        if !summary.secretFolderSkippedBookIDs.isEmpty {
+            Text(
+                String(
+                    format: String(localized: "%d book(s) in secret folders were skipped for bookmarks, layouts, metadata and reading positions because books in secret folders leave no saved data.", language: preferences.effectiveLocale),
+                    summary.secretFolderSkippedBookIDs.count
+                )
+            )
+            .font(.caption)
+            .foregroundStyle(.orange)
+        }
         if categories.hasCollections, policies.collections != .ignore {
             Text(
                 String(

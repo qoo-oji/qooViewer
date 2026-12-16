@@ -694,6 +694,9 @@ enum LibraryImportExportService {
         var importedSettingsCount = 0
         /// 新しく足したシークレットフォルダの数(formatVersion 7)。
         var importedSecretFolderCount = 0
+        /// シークレットフォルダの本なので、ブックマーク・レイアウト・メタデータ・読書位置を取り込まなかった本(2026-12-16、要求 Q38 ――
+        /// 書く口が `Recording.of` で捨てる本を、消す前に飛ばして数える。コレクションは今どおり取り込む)。
+        var secretFolderSkippedBookIDs: Set<String> = []
     }
 
     /// - Parameter cachesPageList: 取り込み/書き出しの途中で読み直す本を、ページ一覧の
@@ -718,6 +721,12 @@ enum LibraryImportExportService {
         // 分けて数える)。
         let (file, stackNestBookIDs) = Self.removingStackNestBooks(from: file)
         summary.stackNestSkippedBooks = stackNestBookIDs.count
+        // シークレットフォルダは足すだけ(上書きでも外さない。QooLibraryExportFile.secretFolders のコメント)。ほかのカテゴリより先に
+        // 足す(2026-12-16、要求 Q38): ファイルのシークレットフォルダの中の本の保存データは、下のカテゴリが書く前に飛ばす。
+        if let backupStores, let secretFolders = file.secretFolders, policies.settings != .ignore,
+           let store = backupStores.secretFolders {
+            summary.importedSecretFolderCount = store.importBackup(paths: secretFolders, replacingExisting: false)
+        }
 
         if let libraries = file.libraries, policies.collections != .ignore {
             await applyCollections(
@@ -794,10 +803,6 @@ enum LibraryImportExportService {
                 summary.fileBrowserImportedAutoRenameRules += backupStores.autoRename.importBackup(
                     rules: browser.autoRenameRules.map(\.rule), replacingExisting: replacing
                 )
-            }
-            // シークレットフォルダは足すだけ(上書きでも外さない。QooLibraryExportFile.secretFolders のコメント)。
-            if let secretFolders = file.secretFolders, policies.settings != .ignore, let store = backupStores.secretFolders {
-                summary.importedSecretFolderCount = store.importBackup(paths: secretFolders, replacingExisting: false)
             }
             if let settings = file.settings, policies.settings != .ignore {
                 summary.importedSettingsCount = SettingsBackup.apply(settings, to: backupStores.defaults)
@@ -878,7 +883,11 @@ enum LibraryImportExportService {
             // 入っている ―― 以前はここで全件を取り直していた)。
             _ = await yieldPeriodically(index)
             let bookID = located[index]?.url.path ?? entry.bookID
-            let recording = Recording.kept
+            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
+            guard recording == .kept else {
+                summary.secretFolderSkippedBookIDs.insert(bookID)
+                continue
+            }
             // フォルダの本のページの鍵は絶対パスなので、本が別のパスで見つかったら鍵も付け替える(PageKeyRelocation。ブックマーク・
             // レイアウトの取り込みと同じ。2026-09-23 の 3 回目の監査の低 ―― 以前はそのまま写し、ページ番号へ落ちていた)。
             let lastPageKey = entry.lastPageKey.map {
@@ -952,7 +961,11 @@ enum LibraryImportExportService {
             await yieldPeriodically(index)
             let resolvedURL = located[index]?.url
             let bookID = resolvedURL?.path ?? entry.bookID
-            let recording = Recording.kept
+            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
+            guard recording == .kept else {
+                summary.secretFolderSkippedBookIDs.insert(bookID)
+                continue
+            }
             // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
             // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
             // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
@@ -1313,7 +1326,12 @@ enum LibraryImportExportService {
             // 場合、inodeをDB上のinodeはそのファイルパスから再取得してinodeで設定すること」参照)。
             // 読み込みと一緒に FileIO の上で(スコープを開いたまま)求めてある(`loadBook` の `sourceFacts`。2026-10-11 の規約監査)。
             let resolvedFileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
-            let recording = Recording.kept
+            // シークレットフォルダの本は、上書きで消す前に飛ばす(書く口は捨てるので、消して足せないことになる)。
+            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
+            guard recording == .kept else {
+                summary.secretFolderSkippedBookIDs.insert(bookID)
+                continue
+            }
             let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
             let excludedKeys = Set(
                 layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
@@ -1380,7 +1398,12 @@ enum LibraryImportExportService {
             // ファイルノード識別子による解決の結果、実際のbookID(book.id)がJSON上のbookIDと
             // 異なることがある(リネーム・移動後)。以降はすべてbook.id(実際の現在のパス)を使う。
             let bookID = book.id
-            let recording = Recording.kept
+            // シークレットフォルダの本は、上書きで消す前に飛ばす(ブックマークと同じ)。
+            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
+            guard recording == .kept else {
+                summary.secretFolderSkippedBookIDs.insert(bookID)
+                continue
+            }
             let layout = entry.layout
             // 差し替え検知(2.5節)の指紋を正しく記録するため、必ず実ファイルを読み込んだ
             // MangaBook(book)を使う(ページを持たないスタブでは指紋が不正確になり、次に
