@@ -61,18 +61,23 @@ detach_all() {
 # apfs のボリュームがテストの中で見つからなくなり(エラーの出力は無し)、hdiutil は macOS 27 で非推奨と案内されている。
 # diskutil image は macOS 26 にもある。FAT32 は diskutil image の MS-DOS では 64MB が FAT16 になる(実測)ので、空のイメージを
 # newfs_msdos -F 32 で作ってから付ける。
+#
+# macOS 15 の diskutil image create には --fs が無い(`Unknown option '--fs'`。2026-12-16 の CI、macos-15 のランナー)。作れなかったときは
+# main と同じ hdiutil create で作る(macOS 15 ではこれで作って付けていた。FAT32 は hdiutil の "MS-DOS FAT32")。
 attach_one() {
     image="$base/$1.dmg"
     mount_point="/Volumes/qooViewerTest-$1"
     if [ "$2" = "FAT32" ]; then
-        if ! diskutil image create blank --fs None --size "$3m" "$image" >/dev/null; then
+        if diskutil image create blank --fs None --size "$3m" "$image" >/dev/null 2>&1; then
+            device=$(diskutil image attach --noMount "$image" | awk 'NR == 1 { print $1 }')
+            newfs_msdos -F 32 -v "QVT$1" "$device" >/dev/null 2>&1 || echo "test-volumes: could not format $1 ($2)" >&2
+            diskutil eject "$device" >/dev/null
+        elif ! hdiutil create -quiet -size "$3m" -fs "MS-DOS FAT32" -volname "QVT$1" "$image"; then
             echo "test-volumes: could not create $1 ($2)" >&2
             return
         fi
-        device=$(diskutil image attach --noMount "$image" | awk 'NR == 1 { print $1 }')
-        newfs_msdos -F 32 -v "QVT$1" "$device" >/dev/null 2>&1 || echo "test-volumes: could not format $1 ($2)" >&2
-        diskutil eject "$device" >/dev/null
-    elif ! diskutil image create blank --fs "$2" --size "$3m" --volumeName "QVT$1" "$image" >/dev/null; then
+    elif ! diskutil image create blank --fs "$2" --size "$3m" --volumeName "QVT$1" "$image" >/dev/null 2>&1 \
+        && ! hdiutil create -quiet -size "$3m" -fs "$2" -volname "QVT$1" "$image"; then
         echo "test-volumes: could not create $1 ($2)" >&2
         return
     fi
