@@ -344,6 +344,13 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
   - 間隔・見立て ―― 刺激を間を空けて与える・作り物の中の動き
   - FSEvents の遅れ ―― 順序で決める口が無いもの(`FolderChangeWatcherTests` の入れ替えの前提の 1 秒だけ)
   印の無い sleep の後で「起きたこと」を確かめる形は、負荷で落ちます。条件で待つ形にしてください。
+- **メインを何秒もふさぐ計測は `*TimingTests` の組に置き、CI では分けて流す**(2026-12-16)。大きな表(1 万〜5 万行)の前後を量るテストは、
+  量る読み・書きそのものがメインを使う(以前の形はメインのコンテキスト、窓口の最初の読みは実行者を待つ)ので、CI の遅い VM ではメインが
+  20 秒前後ふさがり、並んで走るほかのテストの期限が切れる(run 49731578492: 5 万行の読みの間に `FinderTagStoreTests` の 10 秒の期限が
+  切れた)。行を作る所はメインの外で(`fillOffMain`)、量る所は `RecordsTimingTests`・`RecordExecutorTimingTests`・
+  `CollectionStageFiveTimingTests`・`CollectionStageSevenTimingTests`・`ItemRecordsStageSixTimingTests` に置き、build.yml の Test は
+  これらを `-skip-testing` で外して、後の「Timing tests」で 1 本ずつ流す。**計測のテストを足したら build.yml の両方の一覧に足す。**
+  手元の全体のテストでは今まで通りほかと一緒に走る(M4 ではふさがるのは 2 秒前後)。
 
 ### テストのウインドウ(2026-10-25)
 

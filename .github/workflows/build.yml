@@ -151,8 +151,36 @@ jobs:
             -derivedDataPath "$DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
+            -skip-testing:qooViewerTests/RecordsTimingTests \
+            -skip-testing:qooViewerTests/RecordExecutorTimingTests \
+            -skip-testing:qooViewerTests/CollectionStageFiveTimingTests \
+            -skip-testing:qooViewerTests/CollectionStageSevenTimingTests \
+            -skip-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-test.log" \
+            | xcbeautify --renderer github-actions
+
+      # 大きな表の計測(*TimingTests)は、量る読み・書きの間メインを何秒もふさぐので、並んで走るほかのテストと分けて後から 1 本ずつ流す
+      # (2026-12-16、run 49731578492 では 5 万行の読みの間に FinderTagStoreTests の 10 秒の期限が切れた。2bcdd7a2 で行を作る所は
+      # メインの外へ出したが、量る所はメインを使うこと自体が計測の中身)。
+      - name: Timing tests
+        if: matrix.configuration == 'Debug'
+        run: |
+          set -o pipefail
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination "${{ matrix.destination }}" \
+            -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$SPM_DIR" \
+            -resultBundlePath "$RUNNER_TEMP/TimingTests.xcresult" \
+            -parallel-testing-enabled NO \
+            -only-testing:qooViewerTests/RecordsTimingTests \
+            -only-testing:qooViewerTests/RecordExecutorTimingTests \
+            -only-testing:qooViewerTests/CollectionStageFiveTimingTests \
+            -only-testing:qooViewerTests/CollectionStageSevenTimingTests \
+            -only-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
+            test-without-building \
+            | tee "$RUNNER_TEMP/xcodebuild-timing-tests.log" \
             | xcbeautify --renderer github-actions
 
       - name: Detach test volumes
@@ -283,6 +311,8 @@ jobs:
             ${{ runner.temp }}/${{ matrix.configuration }}.xcresult
             ${{ runner.temp }}/xcodebuild-test.log
             ${{ runner.temp }}/Tests.xcresult
+            ${{ runner.temp }}/xcodebuild-timing-tests.log
+            ${{ runner.temp }}/TimingTests.xcresult
             ${{ runner.temp }}/smoke.log
             ~/Library/Logs/DiagnosticReports/qooViewer*
           retention-days: 30
@@ -358,8 +388,35 @@ jobs:
             -derivedDataPath "$DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
+            -skip-testing:qooViewerTests/RecordsTimingTests \
+            -skip-testing:qooViewerTests/RecordExecutorTimingTests \
+            -skip-testing:qooViewerTests/CollectionStageFiveTimingTests \
+            -skip-testing:qooViewerTests/CollectionStageSevenTimingTests \
+            -skip-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-test.log" \
+            | xcbeautify --renderer github-actions
+
+      # 大きな表の計測(*TimingTests)は、量る読み・書きの間メインを何秒もふさぐので、並んで走るほかのテストと分けて後から 1 本ずつ流す
+      # (2026-12-16、run 49731578492 では 5 万行の読みの間に FinderTagStoreTests の 10 秒の期限が切れた。2bcdd7a2 で行を作る所は
+      # メインの外へ出したが、量る所はメインを使うこと自体が計測の中身)。
+      - name: Timing tests
+        run: |
+          set -o pipefail
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination "platform=macOS" \
+            -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$SPM_DIR" \
+            -resultBundlePath "$RUNNER_TEMP/TimingTests.xcresult" \
+            -parallel-testing-enabled NO \
+            -only-testing:qooViewerTests/RecordsTimingTests \
+            -only-testing:qooViewerTests/RecordExecutorTimingTests \
+            -only-testing:qooViewerTests/CollectionStageFiveTimingTests \
+            -only-testing:qooViewerTests/CollectionStageSevenTimingTests \
+            -only-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
+            test-without-building \
+            | tee "$RUNNER_TEMP/xcodebuild-timing-tests.log" \
             | xcbeautify --renderer github-actions
 
       - name: Detach test volumes
@@ -450,6 +507,8 @@ jobs:
             ${{ runner.temp }}/Debug.xcresult
             ${{ runner.temp }}/xcodebuild-test.log
             ${{ runner.temp }}/Tests.xcresult
+            ${{ runner.temp }}/xcodebuild-timing-tests.log
+            ${{ runner.temp }}/TimingTests.xcresult
             ${{ runner.temp }}/smoke.log
             ~/Library/Logs/DiagnosticReports/qooViewer*
           retention-days: 30
