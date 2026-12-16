@@ -63,7 +63,7 @@ final class SmartLibraryStore: ObservableObject {
 
     init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        if let stored = defaults.decoded(Stored.self, forKey: Self.defaultsKey) {
+        if let stored = defaults.decoded(Stored.self, forKey: Self.defaultsKey, keepsUnreadable: true) {
             shelves = stored.shelves
             folders = stored.folders
             for (key, values) in stored.pins {

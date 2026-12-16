@@ -39,7 +39,7 @@ final class AutoRenameStore: ObservableObject {
     init(defaults: SavedSettings = .app, records: ItemRecords) {
         self.defaults = defaults
         self.records = records
-        if let decoded = defaults.decoded([AutoRenameRule].self, forKey: Self.defaultsKey) {
+        if let decoded = defaults.decoded([AutoRenameRule].self, forKey: Self.defaultsKey, keepsUnreadable: true) {
             rules = decoded
         } else {
             rules = []

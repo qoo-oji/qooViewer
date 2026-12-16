@@ -81,6 +81,36 @@ struct SavedSettingsTests {
         settings.set(Data("not json".utf8), forKey: "broken")
         #expect(settings.decoded([String: [Int]].self, forKey: "broken") == nil)
         #expect(settings.decoded([String: [Int]].self, forKey: "missing") == nil)
+        // 写しを残すのは keepsUnreadable のときだけ。同じ中身は 1 つ。
+        #expect(suite.storedDomain.keys.filter { $0.hasPrefix("broken.unreadable-") }.isEmpty)
+        #expect(settings.decoded([String: [Int]].self, forKey: "broken", keepsUnreadable: true) == nil)
+        #expect(settings.decoded([String: [Int]].self, forKey: "broken", keepsUnreadable: true) == nil)
+        let copies = suite.storedDomain.filter { $0.key.hasPrefix("broken.unreadable-") }
+        #expect(copies.count == 1)
+        #expect(copies.values.first as? Data == Data("not json".utf8))
+    }
+
+    @Test("スマートライブラリ・よく使う項目・自動リネームの規則の JSON が読めないと、元の値の写しが残り、ストアは空で始まる(I13)")
+    func unreadableUserDataIsKept() throws {
+        let library = try InMemoryLibrary(label: "unreadable-user-data")
+        defer { library.close() }
+        let suite = PreferencesSuite()
+        let settings = suite.defaults
+        let broken = Data("{ broken".utf8)
+        let keys = [SmartLibraryStore.defaultsKey, FavoriteLocationStore.defaultsKey, AutoRenameStore.defaultsKey]
+        for key in keys { settings.set(broken, forKey: key) }
+
+        for _ in 0..<2 {
+            #expect(SmartLibraryStore(defaults: settings).shelves.isEmpty)
+            #expect(FavoriteLocationStore(defaults: settings).items.isEmpty)
+            #expect(AutoRenameStore(defaults: settings, records: library.layouts.records).rules.isEmpty)
+        }
+
+        for key in keys {
+            let copies = suite.storedDomain.filter { $0.key.hasPrefix("\(key).unreadable-") }
+            #expect(copies.count == 1, "\(key) の写し")
+            #expect(copies.values.first as? Data == broken)
+        }
     }
 
     @Test("全部消すと、指定した鍵の値だけが残る")

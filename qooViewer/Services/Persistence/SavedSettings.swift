@@ -52,9 +52,23 @@ nonisolated struct SavedSettings: Hashable, @unchecked Sendable {
     }
 
     /// JSON で保存した値。無い・読めないときは nil。
-    func decoded<T: Decodable>(_ type: T.Type, forKey key: String) -> T? {
+    ///
+    /// - Parameter keepsUnreadable: 利用者が作ったデータ(スマートライブラリ・よく使う項目・自動リネームの規則)だけが true。読めなかった
+    ///   元の値を `<鍵>.unreadable-<日時>` へ写してから nil を返す(I13、2026-12-14 に依頼者が「よい」)。以前は空で始め、次の保存で
+    ///   元の値を上書きしていた。同じ中身の写しが既にあれば足さない。知らせは出さない(写しは全削除で消え、書き出しの接頭辞の外)。
+    func decoded<T: Decodable>(_ type: T.Type, forKey key: String, keepsUnreadable: Bool = false) -> T? {
         guard let data = store.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
+        if let value = try? JSONDecoder().decode(T.self, from: data) { return value }
+        if keepsUnreadable { keepUnreadable(data, forKey: key) }
+        return nil
+    }
+
+    private func keepUnreadable(_ data: Data, forKey key: String) {
+        let prefix = "\(key).unreadable-"
+        let kept = store.dictionaryRepresentation().filter { $0.key.hasPrefix(prefix) }
+        guard !kept.values.contains(where: { ($0 as? Data) == data }) else { return }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
+        store.set(data, forKey: prefix + stamp)
     }
 
     /// JSON にして保存する。符号化できなければ何も書かない(以前の各ストアの `guard let data = try? … else { return }` と同じ)。

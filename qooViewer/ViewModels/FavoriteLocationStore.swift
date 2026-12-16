@@ -34,7 +34,7 @@ final class FavoriteLocationStore: ObservableObject {
 
     init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        if let decoded = defaults.decoded([Item].self, forKey: Self.defaultsKey) {
+        if let decoded = defaults.decoded([Item].self, forKey: Self.defaultsKey, keepsUnreadable: true) {
             items = decoded
         } else {
             items = []
