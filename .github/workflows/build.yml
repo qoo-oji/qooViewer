@@ -33,6 +33,15 @@
 # xcode-select では選べない)。プレビューなので、このジョブだけが落ちているときは、まずランナー側の
 # 都合(イメージの入れ替え・Xcode の beta 更新)を疑う。
 # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
+#
+# macOS 15 のジョブ 2 つ(2026-12-16 追加)。README で macOS 15 以降を支えると書いているのに、macOS 15(Sequoia)で
+# 使えないという声が届いた。手元の Mac は 27 なので、15 の確かめを CI に置く。
+#   ・macos15-release: GitHub の最新リリースの配布物(手元の Xcode 27 で作ったもの)を macOS 15 の arm64 と Intel で
+#     起動し、15 秒生きていてクラッシュレポートが無いことを見る。CI で落としたファイルには隔離属性が付かないので、
+#     Gatekeeper の判定は見ない(読み込めない・落ちる、だけを見る)
+#   ・macos15: macOS 15 + Xcode 26.3 で Debug を組み、テスト・起動・制御口の確かめを通す。警告はエラーにしない
+#     (警告ゼロは macos-26 のジョブが見ている。ここで見たいのは OS 15 での振る舞い)
+#   macos-15 イメージの Xcode と OS の版: https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md
 
 name: Build
 
@@ -509,6 +518,194 @@ jobs:
             ${{ runner.temp }}/Tests.xcresult
             ${{ runner.temp }}/xcodebuild-timing-tests.log
             ${{ runner.temp }}/TimingTests.xcresult
+            ${{ runner.temp }}/smoke.log
+            ~/Library/Logs/DiagnosticReports/qooViewer*
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # 配布中のアプリを macOS 15 で起動する(ファイル冒頭の「macOS 15 のジョブ」)。ビルドはしない。
+  macos15-release:
+    name: Released app on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # macos-15 イメージに 26.6 は無い(vtool が xcrun 経由で DEVELOPER_DIR を見る)
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - name: System
+        run: |
+          sw_vers
+          uname -m
+
+      - name: Download the latest release
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern qooViewer.zip --dir "$RUNNER_TEMP/release"
+          ditto -x -k "$RUNNER_TEMP/release/qooViewer.zip" "$RUNNER_TEMP/release"
+          app="$RUNNER_TEMP/release/qooViewer.app"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist"
+          vtool -show-build "$app/Contents/MacOS/qooViewer" | grep -E "minos|sdk"
+          echo "APP=$app" >> "$GITHUB_ENV"
+
+      - name: Launch smoke test
+        run: |
+          app="$APP"
+          reports=~/Library/Logs/DiagnosticReports
+          count_reports() { find "$reports" -maxdepth 1 -name 'qooViewer*' 2>/dev/null | wc -l | tr -d ' '; }
+          before=$(count_reports)
+          "$app/Contents/MacOS/qooViewer" > "$RUNNER_TEMP/smoke.log" 2>&1 &
+          pid=$!
+          sleep 15
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "qooViewer is still running after 15 s"
+            kill "$pid"
+            wait "$pid" || true
+          else
+            wait "$pid" && rc=0 || rc=$?
+            echo "::error::qooViewer exited within 15 s (rc=$rc)"
+            cat "$RUNNER_TEMP/smoke.log"
+            exit 1
+          fi
+          after=$(count_reports)
+          if [ "$after" -gt "$before" ]; then
+            echo "::error::a crash report was written while qooViewer was running"
+            find "$reports" -maxdepth 1 -name 'qooViewer*' -exec head -c 20000 {} +
+            exit 1
+          fi
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos15-release-${{ matrix.runner }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/smoke.log
+            ~/Library/Logs/DiagnosticReports/qooViewer*
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # macOS 15 + Xcode 26.3 で組んでテストする(ファイル冒頭の「macOS 15 のジョブ」)。中身は macos27 のジョブと同じで、
+  # 警告をエラーにしないことと台帳を作らないことだけが違う。
+  macos15:
+    name: macOS 15
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Xcode
+        run: |
+          xcodebuild -version
+          sw_vers
+
+      - name: Cache Swift packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.SPM_DIR }}
+          key: spm-macos15-${{ hashFiles(env.PACKAGE_RESOLVED) }}
+
+      - name: Resolve packages
+        run: |
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
+            -clonedSourcePackagesDirPath "$SPM_DIR" \
+            -resolvePackageDependencies
+
+      - name: Package.resolved is unchanged
+        run: git diff --exit-code -- "$PACKAGE_RESOLVED"
+
+      - name: Build Debug
+        run: |
+          set -o pipefail
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination "platform=macOS" \
+            -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$SPM_DIR" \
+            -resultBundlePath "$RUNNER_TEMP/Debug.xcresult" \
+            DEVELOPMENT_TEAM= CODE_SIGNING_ALLOWED=NO \
+            build-for-testing \
+            | tee "$RUNNER_TEMP/xcodebuild-Debug.log" \
+            | xcbeautify --renderer github-actions
+
+      # Xcode 26.3 の Swift Testing はスキームの SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH(= 8)を見ず、並行数に上限が無い
+      # (2026-12-16 の初回: TestDefaultsPool が 64 個を超えて借りられ、共用の領域を渡されたテストが互いの設定を踏んで 97 件落ちた)。
+      # 上限なしは cfprefsd の上限に当たる(docs/02「テストの並行数」)ので、このジョブは並べずに流す。
+      - name: Test
+        run: |
+          set -o pipefail
+          scripts/test/test-volumes.sh attach
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination "platform=macOS" \
+            -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$SPM_DIR" \
+            -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
+            -parallel-testing-enabled NO \
+            test-without-building \
+            | tee "$RUNNER_TEMP/xcodebuild-test.log" \
+            | xcbeautify --renderer github-actions
+
+      - name: Detach test volumes
+        if: always()
+        run: scripts/test/test-volumes.sh detach
+
+      # テストが落ちても起動の確かめは走らせる(OS 15 で何が起きるかを 1 回で多く見る)。
+      - name: Launch smoke test
+        if: ${{ !cancelled() }}
+        run: |
+          app="$DERIVED_DATA/Build/Products/Debug/qooViewer.app"
+          reports=~/Library/Logs/DiagnosticReports
+          count_reports() { find "$reports" -maxdepth 1 -name 'qooViewer*' 2>/dev/null | wc -l | tr -d ' '; }
+          before=$(count_reports)
+          "$app/Contents/MacOS/qooViewer" > "$RUNNER_TEMP/smoke.log" 2>&1 &
+          pid=$!
+          sleep 15
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "qooViewer is still running after 15 s"
+            kill "$pid"
+            wait "$pid" || true
+          else
+            wait "$pid" && rc=0 || rc=$?
+            echo "::error::qooViewer exited within 15 s (rc=$rc)"
+            cat "$RUNNER_TEMP/smoke.log"
+            exit 1
+          fi
+          after=$(count_reports)
+          if [ "$after" -gt "$before" ]; then
+            echo "::error::a crash report was written while qooViewer was running"
+            find "$reports" -maxdepth 1 -name 'qooViewer*' -exec head -c 20000 {} +
+            exit 1
+          fi
+      - name: Control port smoke test
+        if: ${{ !cancelled() }}
+        run: |
+          app="$DERIVED_DATA/Build/Products/Debug/qooViewer.app"
+          reports=~/Library/Logs/DiagnosticReports
+          count_reports() { find "$reports" -maxdepth 1 -name 'qooViewer*' 2>/dev/null | wc -l | tr -d ' '; }
+          before=$(count_reports)
+          python3 -I scripts/ci/smoke-control-port.py "$app" --report "$RUNNER_TEMP/control-port-smoke.json"
+          after=$(count_reports)
+          if [ "$after" -gt "$before" ]; then
+            echo "::error::a crash report was written during the control port smoke test"
+            find "$reports" -maxdepth 1 -name 'qooViewer*' -exec head -c 20000 {} +
+            exit 1
+          fi
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-log-macos15-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/xcodebuild-Debug.log
+            ${{ runner.temp }}/Debug.xcresult
+            ${{ runner.temp }}/xcodebuild-test.log
+            ${{ runner.temp }}/Tests.xcresult
             ${{ runner.temp }}/smoke.log
             ~/Library/Logs/DiagnosticReports/qooViewer*
           retention-days: 30

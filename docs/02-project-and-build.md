@@ -322,7 +322,7 @@ attach の最初に外します)。テストは `qooViewerTests/Support/Disposab
 
 ### テストの待ち方(2026-10-25)
 
-CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキームの `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH` = 8 本ずつ並ぶ)では、
+CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキームの `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH` = 8 本ずつ並ぶ。`macos-15` のジョブだけは 1 本ずつ ―― 下の「macOS 15 は専用のジョブで見る」)では、
 手元では起きない遅れと順序が出ます。2026-09-25〜10-25 の Build の失敗と再実行を仕分けると、テストに問題がないのに落ちたのは 5 回で、
 どれもスレッド・プロセスをまたぐテスト(XPC と通信・窓の開け閉め・FSEvents・ディスクイメージ)でした。原因は 2 通りです:
 **製品の競合が本当に表に出た**(StackNest の門が、渡した後の取り消しを誰にも見させていなかった → [10](10-sandbox-and-security.md))と、
@@ -526,6 +526,8 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 |---|---|---|
 | `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉。2026-10-11)、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
 | `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**公開プレビュー・arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない。最後に**資源アクセス台帳**を作って判定の表と突き合わせ(`scripts/ledger/`、[16-resource-ledger.md](16-resource-ledger.md)。2026-12-13)、その材料を artifact「resource-ledger」(7 日)に上げる |
+| `.github/workflows/build.yml`(`macos15-release` ジョブ) | `macos-15` と `macos-15-intel`(macOS 15.8 系) | 2026-12-16 追加。GitHub の最新リリースの配布物(手元の Xcode 27 で作ったもの)を落として 15 秒起動し、生存とクラッシュレポートの無いことを見る。ビルドはしない |
+| `.github/workflows/build.yml`(`macos15` ジョブ) | `macos-15` + Xcode 26.3(`DEVELOPER_DIR` で固定) | 2026-12-16 追加。Debug を組み(警告はエラーにしない)、テストを **1 本ずつ**実行し、15 秒起動と制御口の確かめを通す。台帳は作らない |
 | `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、`docs/` のリンク切れ、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、CLAUDE.md の決まりのうち grep で判定できる禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint |
 
 決めごと:
@@ -549,6 +551,18 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
   (→ [09](09-ui-and-windows.md#環境設定settingsview))。手元の macOS が 26 のうちは 27 の実機確認が
   他人任せになるので、「27 SDK で組めて・テストが通って・起動する」ことだけは push のたびに見ておきます。
   プレビューのイメージなので、このジョブだけが落ちているときはまずランナー側の都合を疑ってください。
+- **macOS 15 は専用のジョブで見る**(2026-12-16)。README で macOS 15 以降を支えると書いているのに「macOS 15(Sequoia)で使えない」
+  という声が届き、手元の macOS は 27 なので確かめを CI に置いた。`macos15-release` は配布中の zip そのもの(Xcode 27 で作った物)を
+  arm64 と Intel で起動する ―― CI でビルドした物とはコンパイラも SDK も違うので、こちらが配布物の確かめになる。CI で落とした
+  ファイルには隔離属性が付かないので、Gatekeeper の判定(公証が無いと macOS 15 からは右クリックの「開く」でも越えられない)は見ていない。
+  `macos15` は `macos-15` イメージで使える最新の Xcode 26.3 で組む(26.6・27 は入っていない。全体の `DEVELOPER_DIR` は使えないので、
+  2 つのジョブとも 26.3 を指す)。**テストは `-parallel-testing-enabled NO` で 1 本ずつ流す**: 並行数の上限の環境変数
+  `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH` は 2025-11 に Swift Testing へ足されたもの([swift-testing #1390](https://github.com/swiftlang/swift-testing/pull/1390))で、
+  Xcode 26.3 では効かず(推測。上限なしで走り、`TestDefaultsPool` の 64 個を超えて共用の領域を踏み合い 97 件落ちたのは実測)、上限なしは
+  cfprefsd の上限に当たる(上の「テストの並行数」)。1 本ずつでもテストの時間は 2 分 11 秒で、8 本ずつの `macos-26`(2 分 28 秒)・
+  `xcode-27`(2 分 18 秒)と変わらない(3 vCPU なので並べても速くならない)。イメージに Xcode 26.4 以降が入れば並べる形に戻せる。
+  OS の版で答えの変わるテストは `#available` で分ける(ImageIO が AVIF を書けるのは macOS 26 から ―― 15.8.3 では書けない。
+  アプリは起動中の ImageIO に聞いて PNG へ倒すので、版を見るのはテストだけ)。`macos-15` イメージは 2027-08 に廃止が始まる。
 - **Actions は SHA で固定**。`.github/dependabot.yml` が月 1 回、新しい版を PR で知らせます。
   Swift パッケージは対象外(フォークは revision を手で動かす、→ [11](11-forked-dependencies.md))。
 - **テストはビルドと分ける**。Debug ジョブは `build-for-testing` → `test-without-building` の2段で、

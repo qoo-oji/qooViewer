@@ -57,10 +57,17 @@ struct ImageExporterTests {
         #expect(ImageExporter.mergedFileExtension(leadingPage: trailing, trailingPage: leading) == "jpg")
     }
 
-    @Test("ImageIO が書けるのは webp 以外(ページとして開ける 10 形式のうち)")
+    @Test("ImageIO が書けるのは webp 以外(ページとして開ける 10 形式のうち。AVIF は macOS 26 から)")
     func onlyWebPCannotBeWritten() {
-        for ext in ["jpg", "jpeg", "png", "gif", "bmp", "heic", "tif", "tiff", "avif"] {
+        for ext in ["jpg", "jpeg", "png", "gif", "bmp", "heic", "tif", "tiff"] {
             #expect(ImageExporter.canWrite(fileExtension: ext), "\(ext) が書けない")
+        }
+        // AVIF を書けるのは macOS 26 から(2026-12-16 の CI: macOS 15.8.3 では書けず、26・27 では書ける)。書けない OS では
+        // 結合の出力が PNG へ倒れる(`canWrite` は起動中の ImageIO に聞くので、アプリの側は OS の版を見なくてよい)。
+        if #available(macOS 26, *) {
+            #expect(ImageExporter.canWrite(fileExtension: "avif"))
+        } else {
+            #expect(!ImageExporter.canWrite(fileExtension: "avif"))
         }
         #expect(!ImageExporter.canWrite(fileExtension: "webp"))
         // 未知の拡張子も「書けない」。`UTType(filenameExtension:)` は `dyn.…` という動的な UTI を
