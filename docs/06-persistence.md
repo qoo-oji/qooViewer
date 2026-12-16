@@ -134,8 +134,8 @@
   `keepAside`(読めない文書の写し `<名前>.unreadable-<日時>.<拡張子>`、同じ中身なら足さない)・`setModified`・`touchIfStale`(1 時間より
   古いときだけ日時を今に)・`totalBytes`・`trim`(上限を超えたら古いものから 8 割まで)・`imageSource`・`saveLatest`(同じ文書の保存は
   走っている間の最後の頼みにまとめて FileIO の上で書く)・`subfolder`。
-- 口は同期で、**FileIO の中から呼ぶ**。例外は、どれも以前からメインで同期だった 3 つ: 起動時のメインの同期の読み込み(規則・下書き・コーパスと、読めなかったときの写し `keepAside`。段 8 で依頼者が残すと決めた)、起動と終了の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove` と `RecordStoreFiles`。ストアを開く前・終了の最後に順に終える)、表紙の分離の一度きりの移行(`CollectionCoverExtractor.migrateShelfCoverSeparationIfNeeded`。段 10 の計画の表 7)。
-  例外の 3 つは `DocumentFolder.onMainThread` で包み、包まずにメインで呼ぶと Debug のアプリ(テストのホストの外)が止まる(`assert`。
+- 口は同期で、**FileIO の中から呼ぶ**。例外は、どれも以前からメインで同期だった 4 つ: 起動時のメインの同期の読み込み(規則・下書き・コーパスと、読めなかったときの写し `keepAside`。段 8 で依頼者が残すと決めた)、起動と終了の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove` と `RecordStoreFiles`。ストアを開く前・終了の最後に順に終える)、表紙の分離の一度きりの移行(`CollectionCoverExtractor.migrateShelfCoverSeparationIfNeeded`。段 10 の計画の表 7)、本のキャッシュ 2 つの置き場を最初に作る所(`AppStores.Dependencies.live` が起動の途中のメインで `BookDiskCaches.shared` に初めて触り、`makeDefaultFolder` がフォルダを作る。2026-12-17 に CI の起動の確かめで見つけた)。
+  例外の 4 つは `DocumentFolder.onMainThread` で包み、包まずにメインで呼ぶと Debug のアプリ(テストのホストの外)が止まる(`assert`。
   2026-12-17 ―― CI の起動の確かめ `scripts/ci/smoke-control-port.py` が Debug のアプリを動かすので、決まりの外れが CI で分かる。テストは
   窓口を直にメインから呼ぶので、テストのホストでは確かめない)。
 - 置き場の外の機能へ表紙の画像を渡すときは URL ではなく `DocumentRef`(`CoverImageResolver.OverrideSnapshot.chosenImage`・書き出しの

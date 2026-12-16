@@ -35,7 +35,7 @@ replace-backup journal, the thumbnail/page-list/tile caches and the collection c
 (`Services/Persistence/Documents.swift`, stage 10, 2026-12-16; docs/06「文書の窓口」): features hold a folder (`DocumentFolder.<kind>`) and a
 name or `DocumentRef`, never a container URL or `FileManager`; its operations are synchronous and run inside `FileIO` (exceptions, all synchronous on main before
 stage 10 too: the launch reads of rules/drafts with their `keepAside` copies, the one-time corpus.json migration (`BookListMigration`, stage 11), the scheduled full reset at launch and termination —
-`performPendingStoreResetIfNeeded`, `RecordStoreFiles` — and the one-time cover-separation migration; they are wrapped in
+`performPendingStoreResetIfNeeded`, `RecordStoreFiles` — the one-time cover-separation migration, and the first touch of `BookDiskCaches.shared` in `Dependencies.live()`, which creates the two cache folders; they are wrapped in
 `DocumentFolder.onMainThread`, and an unwrapped call on main stops the Debug app outside tests — 2026-12-17, checked by CI's control-port smoke);
 tests pass `DocumentFolder(testRoot:)`. Fetch and save failures can be injected with `Records(container:faults:)` / `InMemoryLibrary(faults:)`. Tests that build or read models directly go through
 `InMemoryLibrary.storeContext` (`Records.withStoreContextForTesting`), never a context of their own on the library's container. Do not add

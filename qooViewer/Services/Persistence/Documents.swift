@@ -12,9 +12,9 @@ import Synchronization
 // - 置き場の場所は今の場所のまま(名前・`<bundle id>` の段の有無・求められなかったときの倒し方)。場所を変えると利用者の
 //   表紙・規則が見えなくなる。
 // - 口は呼んだスレッドで動く同期の関数。**呼ぶ側は FileIO の中から呼ぶ**(.claude/rules/concurrency-io-sandbox-localization.md
-//   「Blocking file I/O goes through FileIO」)。例外は、どれも以前からメインで同期だった 3 つ:
-//   起動時のメインの同期の読み込み(規則・下書き・コーパスと、読めなかったときの写し `keepAside`。段 8 で依頼者が残すと決めた)、起動と終了の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove` と `RecordStoreFiles`。ストアを開く前・終了の最後に順に終える)、表紙の分離の一度きりの移行(`CollectionCoverExtractor.migrateShelfCoverSeparationIfNeeded`。段 10 の計画の表 7)。`saveLatest` だけは窓口が自分で FileIO の上へ出す。
-//   例外の 3 つは `DocumentFolder.onMainThread` で包む。包まずにメインで呼ぶと、Debug のアプリ(テストのホストの外)が止まる
+//   「Blocking file I/O goes through FileIO」)。例外は、どれも以前からメインで同期だった 4 つ:
+//   起動時のメインの同期の読み込み(規則・下書き・コーパスと、読めなかったときの写し `keepAside`。段 8 で依頼者が残すと決めた)、起動と終了の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove` と `RecordStoreFiles`。ストアを開く前・終了の最後に順に終える)、表紙の分離の一度きりの移行(`CollectionCoverExtractor.migrateShelfCoverSeparationIfNeeded`。段 10 の計画の表 7)、本のキャッシュ 2 つの置き場を最初に作る所(`AppStores.Dependencies.live` が起動の途中のメインで `BookDiskCaches.shared` に初めて触り、`makeDefaultFolder` がフォルダを作る。2026-12-17 に CI の起動の確かめで見つけた)。`saveLatest` だけは窓口が自分で FileIO の上へ出す。
+//   例外の 4 つは `DocumentFolder.onMainThread` で包む。包まずにメインで呼ぶと、Debug のアプリ(テストのホストの外)が止まる
 //   (2026-12-17。CI の起動の確かめ `scripts/ci/smoke-control-port.py` が Debug のアプリを動かすので、決まりの外れが CI で分かる)。
 // - 書庫を読むための一時ファイル・ネットワークの写しなどの一時の作業ファイルは、永続化ではないのでここを通さない
 //   (依頼者 2026-12-16「つまり、dbではないんだよね」)。
@@ -308,7 +308,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
 
     // MARK: - メインでの呼び出し
 
-    /// メインで同期に呼んでよい例外の 3 つ(ファイルの先頭のコメント)だけが、口の呼び出しをこれで包む。
+    /// メインで同期に呼んでよい例外の 4 つ(ファイルの先頭のコメント)だけが、口の呼び出しをこれで包む。
     @MainActor
     static func onMainThread<T>(_ body: () throws -> T) rethrows -> T {
         mainThreadAllowance += 1
