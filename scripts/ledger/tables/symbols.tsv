@@ -4034,7 +4034,6 @@ s:STsE7flatMapySay7ElementQyd__Gqd__ABQzKXEKSTRd__lF	NONE	none	Swift|Sequence|fl
 s:STsE7forEachyyy7ElementQzKXEKF	NONE	none	Swift|Sequence|forEach(_:)	なし
 s:ST10FoundationE9formattedy12FormatOutputQyd__qd__0C5InputQyd__RszAA0C5StyleRd__lF	NONE	none	Swift|Sequence|formatted(_:)	なし
 s:STsE4lazys12LazySequenceVyxGvg	NONE	none	Swift|Sequence|lazy	なし
-s:STsST7ElementRpzrlE6joineds15FlattenSequenceVyxGyF	NONE	none	Swift|Sequence|joined()	なし
 s:STsSy7ElementRpzrlE6joined9separatorS2S_tF	NONE	none	Swift|Sequence|joined(separator:)	なし
 s:STsE4lazys12LazySequenceVyxGvp	NONE	none	Swift|Sequence|lazy	なし
 s:STsSL7ElementRpzrlE25lexicographicallyPrecedesySbqd__STRd__AAQyd__ABRSlF	NONE	none	Swift|Sequence|lexicographicallyPrecedes(_:)	なし
@@ -6398,3 +6397,4 @@ s:SD5Valueq_mfp	NONE	none	Swift|Dictionary|Value	なし
 s:10Foundation10CocoaErrorV4CodeV24fileWriteInvalidFileNameAEvpZ	NONE	none	Foundation|CocoaError|fileWriteInvalidFileName	なし
 s:10Foundation10CocoaErrorV4CodeV24fileWriteInvalidFileNameAEvgZ	NONE	none	Foundation|CocoaError|fileWriteInvalidFileName	なし
 s:10Foundation3URLV23resolvingSymlinksInPathACyF	FS	path	Foundation|URL|resolvingSymlinksInPath()	揃える,パスを出す
+s:s2neoiySbx_q_t_x_q_ttSQRzSQR_r0_lF	NONE	none	Swift|(top)|!=(_:_:)	比べる
