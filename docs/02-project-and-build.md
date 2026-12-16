@@ -312,6 +312,13 @@ attach の最初に外します)。テストは `qooViewerTests/Support/Disposab
 終わり(誰も閉じないシートや `runModal` でテストが止まらない)、記録先の無いビープは鳴りません。例は
 `qooViewerTests/SheetAndFeedbackPortTests.swift`。
 
+**保存データの失敗・シークレットフォルダ**もテストから起こせます(2026-12-17)。行の窓口は `InMemoryLibrary(faults:)`
+(`RecordFaults`: 表の名前ごとの取得の失敗・保存の失敗)で読めない回と保存の失敗を起こします(例は `qooViewerTests/RecordsFaultTests.swift`)。
+本を開かずに書く所のシークレットフォルダの判定は `Recording.$secretFoldersForTesting` でテスト自身の一覧を渡します(読むのは
+`SecretFolderStore.currentAppWideMatcher` だけ。FileIO の中では TaskLocal が届かないので、判定する所は入る前に写しを取る)。
+一覧の変わったことの知らせはストアごとの `SecretFolderStore.changes`(アプリの一覧は `.default`、テストのストアは自分のもの)で、
+見張る側(`AppState`・`BookLayoutEditorViewModel`・`SmartLibraryCatalog`・`MetadataGenerator`)は引数で受けた先だけを見ます。
+
 `AppPreferences` / `KeyBindingStore` / `RecentFilesStore` / `FolderAccessStore` / `LastUsedFolderMemory` は
 保存先を `init(defaults:)` で、`LastActiveBookStore` の関数は引数の `defaults:` で
 差し替えられます(いずれも既定は `.standard`)。テストは
@@ -524,7 +531,7 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 
 | ワークフロー | ランナー | 内容 |
 |---|---|---|
-| `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉。2026-10-11)、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
+| `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本の書き込みの項目が淡色になること(2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`DocumentFolder.onMainThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
 | `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**公開プレビュー・arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない。最後に**資源アクセス台帳**を作って判定の表と突き合わせ(`scripts/ledger/`、[16-resource-ledger.md](16-resource-ledger.md)。2026-12-13)、その材料を artifact「resource-ledger」(7 日)に上げる |
 | `.github/workflows/build.yml`(`macos15-release` ジョブ) | `macos-15` と `macos-15-intel`(macOS 15.8 系) | 2026-12-16 追加。GitHub の最新リリースの配布物(手元の Xcode 27 で作ったもの)を落として 15 秒起動し、生存とクラッシュレポートの無いことを見る。ビルドはしない |
 | `.github/workflows/build.yml`(`macos15` ジョブ) | `macos-15` + Xcode 26.3(`DEVELOPER_DIR` で固定) | 2026-12-16 追加。Debug を組み(警告はエラーにしない)、テストを **1 本ずつ**実行し、15 秒起動と制御口の確かめを通す。台帳は作らない |

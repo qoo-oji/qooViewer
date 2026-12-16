@@ -522,15 +522,17 @@ struct QooViewerApp: App {
         // 同じ範囲)。以前はこの経路にだけ入っておらず、終了前に落ちた場合の全削除では残っていた
         // (元画像は参照を失って隔離されるだけで、30日間ディスクに残る)。
         // 起動の組み立ての中で、ストアを開く前に順に行う(FileIO へ移さない例外。段 10 の計画の表 1 の 4)。
-        for folder in folders ?? DocumentFolder.resetTargets {
-            folder.removeAll()
+        DocumentFolder.onMainThread {
+            for folder in folders ?? DocumentFolder.resetTargets {
+                folder.removeAll()
+            }
         }
         // 「置き換える」の退避の記録(ReplaceBackupJournal)も消す(2026-09-14、ユーザー判断)。記録が消えると、途中で落ちて
         // 隠しフォルダ(.qooViewer-replace-<UUID>/)に残った元の項目は次の起動で戻されず、知らされもしない。それでも
         // 「このアプリが保存したすべて」に含める。予約時(ResetDataSettingsView.performReset)には消さない ――
         // 終了までの間に走る置き換えが記録を必要とするため。AppStores.init でこれを済ませてから ReplaceBackupRecovery が走る。
         let journal = replaceBackups ?? .replaceBackups
-        journal.folder.remove(journal.name)
+        DocumentFolder.onMainThread { journal.folder.remove(journal.name) }
         // 設定の保存先を丸ごと消す(環境設定・割り当て・履歴・ウインドウの位置・
         // 表示言語のAppleLanguages上書きなど)。フォルダのアクセス権だけは控えて書き戻す(SavedSettings.removeAll)。
         // 予約のキー自身もドメインごと消えるので、取り下げは要らない。

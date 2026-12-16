@@ -285,4 +285,84 @@ struct ItemRecordsTests {
         #expect(records.keysNow(sharing: Self.identifier(4)) == ["/moved/4"])
         #expect(records.keysNow(sharing: Self.identifier(Int64(count - 1))).isEmpty)
     }
+
+    // MARK: - 札ごとの書き手と起動の片付け(2026-12-17、計画 test-ports-and-sync-folder-plan-2026-12-17 の表 1 の 3)
+
+    /// その鍵の記録の札(`,layout,bookmark,` の形)。記録が無ければ nil。
+    private static func owners(_ library: InMemoryLibrary, _ key: String) -> String? {
+        library.records.all(ItemRecordRow.self).map(\.row).first { $0.key == PlaceKey(path: key).value }?.owners
+    }
+
+    @Test("書き出しの固定の保存先・書き出し用のカバー: 書き手が札を付け、本の付け替えでは動かず、起動の片付け(keep)に渡す一覧と同じ鍵になる")
+    func exportFolderAndExternalCoverOwners() async throws {
+        let library = try InMemoryLibrary(label: "item-records-export-owners")
+        defer { library.close() }
+        let records = library.layouts.records
+        let folder = try TemporaryDirectory("item-records-export-owners")
+        let exports = try folder.directory("exports")
+        let cover = folder.file("cover.jpg")
+        try Data("not really a jpeg".utf8).write(to: cover)
+        let suite = PreferencesSuite(label: "item-records-export-owners")
+        let memory = LastUsedFolderMemory(defaultsKey: "test.fixedExportFolder", defaults: suite.defaults)
+
+        await memory.remember(exports, records: records)
+        try await library.layouts.setExternalCover(forBookID: folder.file("book.cbz").path, anchors: nil, fileURL: cover)
+        #expect(Self.owners(library, exports.path)?.contains(",exportFolder,") == true)
+        #expect(Self.owners(library, cover.path)?.contains(",externalCover,") == true)
+
+        // 付け替えない(record-owners.tsv の 2 つの札): 本の保存データの付け替えにこの 2 つの場所は入らず、覚えたパスはそのまま。
+        let bookPath = folder.file("book.cbz").path
+        await BookRecordRelocator(
+            bookmarkStore: library.bookmarks, layoutStore: library.layouts,
+            metadataStore: library.metadata, collectionStore: library.collections, records: library.records
+        ).apply(FileSystemChange(relocations: [
+            .init(from: exports, to: folder.file("exports-moved")), .init(from: cover, to: folder.file("cover-moved.jpg")),
+        ])).value
+        #expect(memory.lastFolderPath() == exports.path)
+        #expect(library.layouts.bookLayoutSettings(forBookID: bookPath)?.externalCoverPath == cover.path)
+
+        // 起動の片付け(AppStores.prepareItemRecords)が渡す一覧では残る。
+        records.keep(Set([memory.lastFolderPath()].compactMap { $0 }), owner: .exportFolder)
+        records.keep(library.layouts.externalCoverPaths, owner: .externalCover)
+        #expect(Self.owners(library, exports.path) != nil)
+        #expect(Self.owners(library, cover.path) != nil)
+
+        // 使われなくなれば消える。
+        records.keep([], owner: .exportFolder)
+        records.keep([], owner: .externalCover)
+        #expect(Self.owners(library, exports.path) == nil)
+        #expect(Self.owners(library, cover.path) == nil)
+    }
+
+    @Test("起動の片付け: 前回の本・メタデータ・自動リネームの対象は、ストアの今の一覧にある鍵の記録が残り、無い鍵の記録は消える")
+    func launchCleanupKeepsLiveOwners() async throws {
+        let library = try InMemoryLibrary(label: "item-records-launch-keep")
+        defer { library.close() }
+        let records = library.layouts.records
+        let folder = try TemporaryDirectory("item-records-launch-keep")
+        let lastBook = folder.file("last.cbz")
+        try Data("book".utf8).write(to: lastBook)
+        let target = try folder.directory("target")
+        let suite = PreferencesSuite(label: "item-records-launch-keep")
+
+        await LastActiveBookStore.record(url: lastBook, records: records, defaults: suite.defaults).value
+        _ = library.metadata.upsert(bookID: "/books/live", values: BookMetadataValues(title: "T"))
+        let rule = try #require(library.autoRename.addRule())
+        #expect(library.autoRename.add(target: AutoRenameTarget(path: target.path), anchors: BookRowAnchors(), toRule: rule.id))
+        records.register("/gone/last.cbz", anchors: nil, owner: .lastBook)
+        records.register("/gone/metadata.cbz", anchors: nil, owner: .metadata)
+        records.register("/gone/target", anchors: nil, owner: .autoRenameTarget)
+
+        // AppStores.prepareItemRecords と同じ一覧を渡す。
+        records.keep(Set([LastActiveBookStore.recordedPath(defaults: suite.defaults)].compactMap { $0 }), owner: .lastBook)
+        records.keep(library.metadata.knownBookIDs, owner: .metadata)
+        records.keep(library.autoRename.targetPaths, owner: .autoRenameTarget)
+
+        #expect(Self.owners(library, lastBook.path)?.contains(",lastBook,") == true)
+        #expect(Self.owners(library, "/books/live")?.contains(",metadata,") == true)
+        #expect(Self.owners(library, target.path)?.contains(",autoRenameTarget,") == true)
+        #expect(Self.owners(library, "/gone/last.cbz") == nil)
+        #expect(Self.owners(library, "/gone/metadata.cbz") == nil)
+        #expect(Self.owners(library, "/gone/target") == nil)
+    }
 }

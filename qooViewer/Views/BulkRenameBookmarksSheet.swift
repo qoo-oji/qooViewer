@@ -489,7 +489,8 @@ struct BulkRenameBookmarksSheet: View {
     }
 
     /// 名前を決めて書く(`applyRenaming`)。ページ順のブックマークを渡す。
-    private static func rename(
+    /// 書き込みの可否は書く瞬間の判定(`Recording.of`)。テスト(SecretFolderTests)が直に呼ぶので private にしない。
+    static func rename(
         _ sorted: [BookmarkRow], bookID: String, coverPageKey: String?,
         options: BulkBookmarkRenaming.Options, store: BookmarkStore
     ) {

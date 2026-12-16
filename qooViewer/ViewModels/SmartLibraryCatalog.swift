@@ -141,10 +141,13 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 最初の集め直しで同じ `catalog.json` を書き直してもいた。対象フォルダが変わったかは、読み終えたときに今の対象フォルダと
     /// 比べ直す。集め直しが先に終わっていれば `hasLoaded` で捨てる(集め直した一覧のほうが新しい)。
     private var restoreEpoch = 0
+    /// シークレットフォルダの一覧の変わった知らせを聞く先(`AppState.init(secretFolderChanges:)` と同じ)。
+    private let secretFolderChanges: NotificationCenter
 
     init(metadataStore: BookMetadataStore, store: SmartLibraryStore, rulesStore: MetadataRulesStore,
          records: Records, catalogDocument: DocumentRef? = nil, corpusStore: MetadataCorpusStore? = nil,
-         generator: MetadataGenerator? = nil) {
+         generator: MetadataGenerator? = nil, secretFolderChanges: NotificationCenter = .default) {
+        self.secretFolderChanges = secretFolderChanges
         self.corpusStore = corpusStore
         self.generator = generator
         self.metadataStore = metadataStore
@@ -325,10 +328,8 @@ final class SmartLibraryCatalog: ObservableObject {
         store.$folders.dropFirst().removeDuplicates().sink { _ in rebuild(true) }.store(in: &subscriptions)
         // メタデータ生成が読み終えた(行がまだ無い本の読みが変わる。値は DB へ書かれ、上の `revision` でも届く)。
         generator?.updates.sink { _ in rebuild(false) }.store(in: &subscriptions)
-        // シークレットフォルダが変わった(探し直さずに絞り直す。rebuild の中)。知らせはアプリに 1 つのストアのものだけを受ける
-        // (テストが作ったストアの知らせで動かない)。
-        NotificationCenter.default.publisher(for: SecretFolderStore.didChange)
-            .filter { ($0.object as? SecretFolderStore)?.isAppWideStore == true }
+        // シークレットフォルダが変わった(探し直さずに絞り直す。rebuild の中)。知らせはストアの知らせ先(`SecretFolderStore.changes`)で聞く。
+        secretFolderChanges.publisher(for: SecretFolderStore.didChange)
             .sink { _ in rebuild(false) }
             .store(in: &subscriptions)
         // 読書位置は通知が無い。本を開くとホームのペインは消え(deactivate)、戻ると出る(activate)ので、そこで読み直される。

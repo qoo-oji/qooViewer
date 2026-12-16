@@ -65,6 +65,9 @@
   行は増えない)。
 - どの表も、読めなかった回(SwiftData の取得の失敗)は行を足さない(足すと、読めるようになった後に同じ鍵の行が重なる ―― 計画の I17)。
   「読めない」と「行が無い」を分けたい所(孤児の表紙・札の掃除)は `allIfReadable` で読む(読めなければ nil で、何も消さない)。
+- 保存に失敗した回は、変更を文脈に残したまま false を返し、次の保存がもう一度書く(写しは書いた値のまま)。読めない回と保存の失敗は
+  テストで起こせる: `Records(container:faults:)` に `RecordFaults`(表の名前ごとの取得の失敗・保存の失敗)を渡す(テストは
+  `InMemoryLibrary(faults:)`。`RecordsFaultTests`、2026-12-17)。アプリは `.none` で、判定の閉包を呼ぶだけ。
 - 行は値なので、**操作の後に手元の写しを読んでも書き換えは見えない**。操作の結果を読むときは id で引き直す(ストアの
   `library(withID:)` / `collection(withID:)` / `item(withID:)`、テストは `CollectionStore.current(_:)`)。ストアの操作は渡された行を
   id でしか使わず、今の行を引き直してから書く(2026-12-15、段 5。最初の書き換えではテストの 59 か所が操作の後の写しを読んでいた)。
@@ -132,6 +135,9 @@
   古いときだけ日時を今に)・`totalBytes`・`trim`(上限を超えたら古いものから 8 割まで)・`imageSource`・`saveLatest`(同じ文書の保存は
   走っている間の最後の頼みにまとめて FileIO の上で書く)・`subfolder`。
 - 口は同期で、**FileIO の中から呼ぶ**。例外は、どれも以前からメインで同期だった 3 つ: 起動時のメインの同期の読み込み(規則・下書き・コーパスと、読めなかったときの写し `keepAside`。段 8 で依頼者が残すと決めた)、起動と終了の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove` と `RecordStoreFiles`。ストアを開く前・終了の最後に順に終える)、表紙の分離の一度きりの移行(`CollectionCoverExtractor.migrateShelfCoverSeparationIfNeeded`。段 10 の計画の表 7)。
+  例外の 3 つは `DocumentFolder.onMainThread` で包み、包まずにメインで呼ぶと Debug のアプリ(テストのホストの外)が止まる(`assert`。
+  2026-12-17 ―― CI の起動の確かめ `scripts/ci/smoke-control-port.py` が Debug のアプリを動かすので、決まりの外れが CI で分かる。テストは
+  窓口を直にメインから呼ぶので、テストのホストでは確かめない)。
 - 置き場の外の機能へ表紙の画像を渡すときは URL ではなく `DocumentRef`(`CoverImageResolver.OverrideSnapshot.chosenImage`・書き出しの
   zip・ファイルブラウザのサムネイル)。利用者が選んだ外の画像だけは URL のまま(`.external`)。
 - 範囲外: 書庫を読むための一時ファイル・ネットワークの写し・一時の写し(使い終わると消え、ライブラリがパスでしか受け取らない)。
@@ -658,7 +664,9 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   いまは約 0.07 秒)。ストアの `matcher` は `folders` より先に替える(`$folders` の知らせは値が替わる前に届くので、受け手が尋ねても
   新しい一覧で答える。受け手の `AppStores` の記録し直しも、届いた一覧で判定する)。
 - 本を開かずに書く所も場所で断る(アプリの一覧の写しで、テストの作ったストアは書かない。テストは `Recording.$secretFoldersForTesting`
-  で自分の一覧を渡す): 書く口へ `Recording.of` を渡す所 ―― `BookLoader.load` のページ一覧キャッシュ(全経路が通る 1 か所。呼ぶ側は重ねて
+  で自分の一覧を渡す。読むのは `SecretFolderStore.currentAppWideMatcher` だけで、`isSecretAppWide`・`Recording.of` もそこを通る。**タスクの値は
+  FileIO の実行先へ届かない**ので、FileIO の中で判定する所 ―― 動画の絵の先作りの `videoFiles`・走査役の登録・`makePendingItems` ―― は入る前に
+  写しを取って渡す。2026-12-17): 書く口へ `Recording.of` を渡す所 ―― `BookLoader.load` のページ一覧キャッシュ(全経路が通る 1 か所。呼ぶ側は重ねて
   判定しない)、`PageLoader` のサムネイル・ページ寸法のディスクキャッシュ、ファイルブラウザの絵のディスクキャッシュ
   (`FileBrowserThumbnailProvider`)、動画の絵の先作り、表紙の指定(`CoverOverrideController.allowsCoverChanges`)、コレクション表紙の zip の
   読み込み(`ShelfCoverImportViewModel` ―― 候補から外し、書く口にも渡す。2026-10-04 の監査 TW-13)、メタデータの書き込み ――、

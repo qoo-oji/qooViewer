@@ -72,12 +72,13 @@ final class InMemoryLibrary {
     let backupDefaults: SavedSettings
     private let backupSuite: TestDefaultsPool.Lease
 
-    init(label: String = "library") throws {
+    /// - Parameter faults: 行の窓口の読み・保存の失敗を起こす口(`RecordsFaultTests`)。既定は失敗しない。
+    init(label: String = "library", faults: RecordFaults = .none) throws {
         let configuration = ModelConfiguration(
             schema: QooViewerApp.modelSchema, isStoredInMemoryOnly: true
         )
         container = try ModelContainer(for: QooViewerApp.modelSchema, configurations: [configuration])
-        records = Records(container: container)
+        records = Records(container: container, faults: faults)
         bookmarks = BookmarkStore(records: records)
         // コレクション表紙の元画像も SwiftData の外(ディスク上の JPEG)なので、
         // **このライブラリ専用の一時フォルダ**を渡す ―― 既定のままだと利用者の

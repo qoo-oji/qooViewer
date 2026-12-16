@@ -28,8 +28,9 @@ final class Records {
     /// 保存を予約してまだ送っていない(`saveAtEndOfTurn`)。
     private var saveIsQueued = false
 
-    init(container: ModelContainer) {
-        executor = RecordExecutor(container: container)
+    /// - Parameter faults: 読み・保存の失敗をテストから起こす口。アプリは既定(失敗しない)だけを使う。
+    init(container: ModelContainer, faults: RecordFaults = .none) {
+        executor = RecordExecutor(container: container, faults: faults)
     }
 
     // MARK: 読む(写しから)

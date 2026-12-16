@@ -14,6 +14,8 @@ import Synchronization
 // - 口は呼んだスレッドで動く同期の関数。**呼ぶ側は FileIO の中から呼ぶ**(.claude/rules/concurrency-io-sandbox-localization.md
 //   「Blocking file I/O goes through FileIO」)。例外は、どれも以前からメインで同期だった 3 つ:
 //   起動時のメインの同期の読み込み(規則・下書き・コーパスと、読めなかったときの写し `keepAside`。段 8 で依頼者が残すと決めた)、起動と終了の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove` と `RecordStoreFiles`。ストアを開く前・終了の最後に順に終える)、表紙の分離の一度きりの移行(`CollectionCoverExtractor.migrateShelfCoverSeparationIfNeeded`。段 10 の計画の表 7)。`saveLatest` だけは窓口が自分で FileIO の上へ出す。
+//   例外の 3 つは `DocumentFolder.onMainThread` で包む。包まずにメインで呼ぶと、Debug のアプリ(テストのホストの外)が止まる
+//   (2026-12-17。CI の起動の確かめ `scripts/ci/smoke-control-port.py` が Debug のアプリを動かすので、決まりの外れが CI で分かる)。
 // - 書庫を読むための一時ファイル・ネットワークの写しなどの一時の作業ファイルは、永続化ではないのでここを通さない
 //   (依頼者 2026-12-16「つまり、dbではないんだよね」)。
 
@@ -125,6 +127,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
 
     /// 文書の場所。名前は置き場の中の相対の名前(`ab/abcdef.png` のように 1 段下まで)。`..`・空の段・絶対の名前は受けない。
     private func location(_ name: String) -> URL? {
+        Self.requireOffMain()
         let parts = name.split(separator: "/", omittingEmptySubsequences: false)
         guard !name.isEmpty, !name.hasPrefix("/"),
               !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return nil }
@@ -154,11 +157,13 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
 
     /// 置き場のフォルダごと消す。
     func removeAll() {
+        Self.requireOffMain()
         try? FileManager.default.removeItem(at: url)  // qoo-allow: COD-126 アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
     }
 
     /// 置き場のフォルダを作る。
     func create() throws {
+        Self.requireOffMain()
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 
@@ -169,6 +174,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
 
     /// 置き場の中身。`recursive` が偽なら直下だけ。
     func entries(recursive: Bool = false) -> [DocumentEntry] {
+        Self.requireOffMain()
         let keys = Self.entryKeys
         let urls: [URL]
         if recursive {
@@ -245,6 +251,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
 
     /// 置き場のファイルがディスクの上で確保している量(`DiskFootprint`)。
     func totalBytes(recursive: Bool = true) -> Int {
+        Self.requireOffMain()
         let keys: Set<URLResourceKey> = DiskFootprint.resourceKeys.union([.isRegularFileKey])
         let urls: [URL]
         if recursive {
@@ -266,6 +273,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     /// 上限を超えていたら、日時(最終アクセスの印)の古いものから上限の 8 割まで消す(削除のたびにすぐ上限へ戻らないように)。
     /// 大きさはディスクの上で確保されている量で数える(上限は「ディスクをどれだけ使ってよいか」)。
     func trim(toFit maxTotalBytes: Int, recursive: Bool = true) {
+        Self.requireOffMain()
         var files: [(url: URL, size: Int, date: Date)] = []
         var total = 0
         let keys: Set<URLResourceKey> = DiskFootprint.resourceKeys.union([.contentModificationDateKey, .isRegularFileKey])
@@ -296,6 +304,35 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     func imageSource(_ name: String) -> CGImageSource? {
         guard let file = location(name) else { return nil }
         return CGImageSourceCreateWithURL(file as CFURL, nil)
+    }
+
+    // MARK: - メインでの呼び出し
+
+    /// メインで同期に呼んでよい例外の 3 つ(ファイルの先頭のコメント)だけが、口の呼び出しをこれで包む。
+    @MainActor
+    static func onMainThread<T>(_ body: () throws -> T) rethrows -> T {
+        mainThreadAllowance += 1
+        defer { mainThreadAllowance -= 1 }
+        return try body()
+    }
+
+    /// `onMainThread` の中にいるか(入れ子を数える)。
+    @MainActor private static var mainThreadAllowance = 0
+
+    /// Debug のアプリだけで確かめる。テストは窓口を直にメインから呼ぶ(DocumentsTests など)ので、テストのホストでは確かめない。
+    private static let checksMainThread: Bool = {
+        #if DEBUG
+        !RuntimeEnvironment.isRunningTests
+        #else
+        false
+        #endif
+    }()
+
+    /// 口がメインで、`onMainThread` の外から呼ばれたら止める(Debug のアプリだけ)。
+    private static func requireOffMain() {
+        guard checksMainThread, Thread.isMainThread else { return }
+        let isAllowed = MainActor.assumeIsolated { mainThreadAllowance > 0 }
+        assert(isAllowed, "DocumentFolder was used on the main thread outside DocumentFolder.onMainThread (docs/06「文書の窓口」)")
     }
 
     // MARK: - 最新だけを保存する

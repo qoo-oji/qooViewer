@@ -28,11 +28,14 @@ final class MetadataDraftStore {
     /// 起動時にメインで同期に読む(移行のときだけ。段 8 で依頼者が残すと決めた起動の読み込みと同じ扱い)。
     init(document: DocumentRef = .metadataDrafts) {
         self.document = document
-        guard let data = document.read() else { return }
-        if let decoded = try? JSONDecoder().decode([String: Draft].self, from: data) {
-            drafts = decoded
-        } else {
-            keepUnreadableCopy()
+        // 文書の窓口の例外(起動時のメインの同期の読み込み)。
+        DocumentFolder.onMainThread {
+            guard let data = document.read() else { return }
+            if let decoded = try? JSONDecoder().decode([String: Draft].self, from: data) {
+                drafts = decoded
+            } else {
+                keepUnreadableCopy()
+            }
         }
     }
 

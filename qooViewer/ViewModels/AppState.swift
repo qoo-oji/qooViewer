@@ -124,15 +124,19 @@ final class AppState: ObservableObject {
 
     /// シークレットフォルダの一覧の変化の購読(init のコメント)。
     private var secretFoldersObserver: NSObjectProtocol?
+    private let secretFolderChanges: NotificationCenter
 
     /// - Parameter hiddenChrome: 「隠す」3つの初期値。**最初のフレームから正しい姿で描く**
     ///   ために、ウインドウを組み立てる時点で渡す(AppPreferences.HiddenChromeのコメント参照)。
     ///   既定は「何も隠していない」で、テストはそのまま使う ―― 既定でUserDefaultsを読むと、
     ///   テストが利用者の設定に触れることになる。
+    /// - Parameter secretFolderChanges: シークレットフォルダの一覧の変わった知らせを聞く先(`SecretFolderStore.changes`。アプリの一覧は
+    ///   `.default`、テストは自分のストアのものを渡す)。
     init(
         isPrivateWindow: Bool = false, usesPageListCache: Bool = true,
-        hiddenChrome: AppPreferences.HiddenChrome = .init()
+        hiddenChrome: AppPreferences.HiddenChrome = .init(), secretFolderChanges: NotificationCenter = .default
     ) {
+        self.secretFolderChanges = secretFolderChanges
         self.isPrivateWindow = isPrivateWindow
         self.usesPageListCache = usesPageListCache
         // initの中の代入はdidSetを通らないので、preferencesへの書き戻しは起きない
@@ -149,11 +153,10 @@ final class AppState: ObservableObject {
         }
         // 表示中の本の書き込みの可否(`recording(forBookID:)`・ビューアの `recording`)は書く瞬間のシークレットフォルダの一覧で決まる
         // (要求 Q38・決定 A)。一覧が変わったら購読している画面(ビューア・サイドパネル・メニューバーの写し)に淡色を決め直させる。
-        // テストの作ったストアの知らせは見ない(`isAppWideStore`)。
-        secretFoldersObserver = NotificationCenter.default.addObserver(
+        // 知らせはストアの知らせ先(`SecretFolderStore.changes`)で聞く(テストの作ったストアの知らせは、そのストアの先にだけ出る)。
+        secretFoldersObserver = secretFolderChanges.addObserver(
             forName: SecretFolderStore.didChange, object: nil, queue: .main
-        ) { [weak self] note in
-            guard (note.object as? SecretFolderStore)?.isAppWideStore == true else { return }
+        ) { [weak self] _ in
             MainActor.assumeIsolated { self?.objectWillChange.send() }
         }
         #if DEBUG
@@ -1140,7 +1143,7 @@ final class AppState: ObservableObject {
         #if DEBUG
         DebugLiveInstances.didRelease("AppState")
         #endif
-        if let secretFoldersObserver { NotificationCenter.default.removeObserver(secretFoldersObserver) }
+        if let secretFoldersObserver { secretFolderChanges.removeObserver(secretFoldersObserver) }
         securityScopedBookURLs.forEach { $0.stopAccessingSecurityScopedResource() }
         // 持ち主の数はメインの上(deinit はどの糸で走るか決まっていない)。最後の持ち主だったものだけ消す。
         let owned = ownedTemporaryCopies

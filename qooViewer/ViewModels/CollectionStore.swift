@@ -1145,8 +1145,10 @@ final class CollectionStore: ObservableObject {
     nonisolated static func makePendingItems(
         for urls: [URL], decidedNotSecret: Set<String> = []
     ) async -> [PendingItem] {
-        await FileIO.perform {
-            urls.filter { decidedNotSecret.contains($0.path) || !SecretFolderStore.isSecretAppWide($0) }.compactMap(makePendingItem(for:))
+        // シークレットフォルダの一覧は FileIO に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileIO の中へ届かない)。
+        let secretFolders = SecretFolderStore.currentAppWideMatcher
+        return await FileIO.perform {
+            urls.filter { decidedNotSecret.contains($0.path) || !secretFolders.contains(path: $0.path) }.compactMap(makePendingItem(for:))
         }
     }
 

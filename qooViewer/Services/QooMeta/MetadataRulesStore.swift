@@ -445,8 +445,12 @@ final class MetadataRulesStore {
 
     func dismissStorageIssue() { storageIssue = nil }
 
-    /// 起動時にメインで同期に読む(段 8 で依頼者が残すと決めた起動の読み込み)。
+    /// 起動時にメインで同期に読む(段 8 で依頼者が残すと決めた起動の読み込み。文書の窓口の例外 ―― `onMainThread` で包む)。
     private func load() {
+        DocumentFolder.onMainThread { loadOnMain() }
+    }
+
+    private func loadOnMain() {
         guard document.folder.exists(document.name) else { return }
         do {
             guard let data = document.read() else { throw CocoaError(.fileReadUnknown) }

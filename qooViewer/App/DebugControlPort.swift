@@ -211,6 +211,14 @@ final class DebugControlPort {
             // `windowNumber` があればその窓(シークレットの窓のサイドパネルを出すため。2026-11-29)。
             if let hidden = arguments["hidden"] as? Bool { try appState(arguments).hideSidePanel = hidden }
             return ["mode": stores.preferences.sidePanelMode.rawValue]
+        case "secretFolder":
+            // フォルダをシークレットフォルダに足す・外す(実機で、表示中の本のフォルダを足した瞬間の淡色を確かめるため。設定の画面は
+            // ファイルの選択を開くので使わない。2026-12-16、要求 Q38)。一覧の中身(実在のフォルダの名前)は返さない。
+            guard let path = arguments["path"] as? String, let add = arguments["add"] as? Bool else {
+                throw Failure("secretFolder needs path and a Bool add")
+            }
+            if add { stores.secretFolderStore.add(paths: [path]) } else { stores.secretFolderStore.remove(path) }
+            return ["listed": stores.secretFolderStore.isListed(URL(filePath: path))]
         case "newWindow":
             guard let opener = appDelegate?.openNewWindowFromDock else { throw Failure("the app delegate is not ready") }
             opener(arguments["private"] as? Bool ?? false)

@@ -242,6 +242,22 @@ struct FileBrowserVideoThumbnailTests {
         return warmer.lastReport
     }
 
+    @Test("先に作る役: シークレットフォルダの中の動画は作らない(一覧は FileIO に入る前に読む ―― テストの一覧はタスクの値で、FileIO の中へ届かない)")
+    func videoWarmerSkipsSecretFolders() async throws {
+        let fixture = try warmerFixture("warm-secret")
+        try fixture.video("open.mp4")
+        let hidden = try fixture.video("secret/hidden.mp4")
+        let warmer = fixture.warmer()
+        let secretFolders = SecretFolderStore.Matcher([hidden.deletingLastPathComponent().path])
+
+        let report = await Recording.$secretFoldersForTesting.withValue(secretFolders) {
+            await sweep(warmer, roots: [fixture.root])
+        }
+        #expect(report?.generated.map(\.lastPathComponent) == ["open.mp4"])
+        let key = try #require(FileBrowserThumbnailKey.ofVideo(hidden, mountTable: MountTable.current()))
+        #expect(await !fixture.disk.contains(key))
+    }
+
     @Test("先に作る役: サブフォルダの動画まで作ってディスクに入れる。作り済みは次の掃引で飛ばす")
     func warmerGeneratesAndSkipsCached() async throws {
         let fixture = try warmerFixture("warm-basic")
@@ -345,12 +361,13 @@ struct FileBrowserVideoThumbnailTests {
         let desktop = MountTable.normalized(fixture.root.appendingPathComponent("Desktop").path)
 
         let fromAbove = FileBrowserVideoThumbnailWarmer.videoFiles(
-            under: fixture.root, protectedPrefixes: [desktop], isRemote: { _ in false }
+            under: fixture.root, protectedPrefixes: [desktop], isRemote: { _ in false }, secretFolders: .init([])
         )
         #expect(fromAbove.map(\.lastPathComponent) == ["open.mp4"])
 
         let fromInside = FileBrowserVideoThumbnailWarmer.videoFiles(
-            under: fixture.root.appendingPathComponent("Desktop/Movies"), protectedPrefixes: [desktop], isRemote: { _ in false }
+            under: fixture.root.appendingPathComponent("Desktop/Movies"), protectedPrefixes: [desktop], isRemote: { _ in false },
+            secretFolders: .init([])
         )
         #expect(fromInside.map(\.lastPathComponent) == ["deeper.mp4"])
     }

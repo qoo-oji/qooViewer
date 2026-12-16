@@ -75,8 +75,9 @@ nonisolated enum BookListMigration {
 
     @MainActor
     private static func migrateCorpus(records: Records, document: DocumentRef) {
-        guard let data = document.read() else { return }
-        defer { document.folder.remove(document.name) }
+        // 文書の窓口の例外(起動時のメインの同期の読み込み。一度きりの移行)。
+        guard let data = DocumentFolder.onMainThread({ document.read() }) else { return }
+        defer { DocumentFolder.onMainThread { document.folder.remove(document.name) } }
         // 以前も版の違う・読めない corpus.json は無いものとして始めた(機能が記録し直す写し)。
         guard let stored = try? JSONDecoder().decode(StoredCorpus.self, from: data), stored.version == 1,
               records.all(CorpusBookRow.self).isEmpty else { return }

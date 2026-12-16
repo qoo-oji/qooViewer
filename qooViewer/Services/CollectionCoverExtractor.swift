@@ -912,7 +912,8 @@ final class CollectionCoverExtractor: ObservableObject {
 
         var didSkip = false
         let sourceStore = layoutStore.coverSourceStore
-        let result = layoutStore.migrateCoverSeparation { [collectionStore, coverStore] bookID in
+        // 文書の窓口の例外(表紙の分離の一度きりの移行。メインで同期 ―― docs/06「文書の窓口」)。
+        let result = DocumentFolder.onMainThread { layoutStore.migrateCoverSeparation { [collectionStore, coverStore] bookID in
             for item in collectionStore.items(forBookID: bookID) {
                 let source = coverStore.document(for: item.id)
                 if let storedName = try? sourceStore.storeCopy(of: source) {
@@ -921,7 +922,7 @@ final class CollectionCoverExtractor: ObservableObject {
             }
             didSkip = true
             return nil
-        }
+        } }
         // 行のフェッチ・保存に失敗したときも済み印を立てない(LayoutStore.migrateCoverSeparationの
         // 戻り値のコメント参照)。
         if !didSkip, result.completed {

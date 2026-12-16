@@ -365,10 +365,12 @@ final class CollectionAutoFolderScanner: ObservableObject {
         if !toRegister.isEmpty {
             // ブックマークの作成はボリュームに触るので FileIO の上で(R7。以前は `Task.detached`)。
             let registering = toRegister
+            // シークレットフォルダの一覧は FileIO に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileIO の中へ届かない)。
+            let secretFolders = SecretFolderStore.currentAppWideMatcher
             let registrations = await FileIO.perform(qos: .utility) {
                 registering.map { entry in
                     // シークレットフォルダの本は入れない(SecretFolderStore。画面の入り口の makePendingItems と同じ)。
-                    (id: entry.id, pending: entry.urls.filter { !SecretFolderStore.isSecretAppWide($0) }
+                    (id: entry.id, pending: entry.urls.filter { !secretFolders.contains(path: $0.path) }
                         .compactMap(CollectionStore.makePendingItem(for:)))
                 }
             }

@@ -76,13 +76,16 @@ paths:
   `leavesNoRecord` — the window itself keeps its original mode (history display, side panel, other books), only the shown book's
   writes stop; the appearance set and the title mark switch with the shown book (`ContentView.showsAsPrivate`). **Writes follow the
   list at write time** (`Recording.of`, decision A of 2026-12-16): a folder made secret while its book is shown stops recording at once and the
-  write items dim (`AppState` re-renders on `SecretFolderStore.didChange`); no exceptions — Edit Bookmarks & Layout dims additions and edits
+  write items dim (`AppState`, `BookLayoutEditorViewModel`, `SmartLibraryCatalog`, `MetadataGenerator` and the metadata editor observe the store's own
+center `SecretFolderStore.changes` — `.default` for the app-wide list, a private one for test stores — passed in, never a global filter; 2026-12-17); no exceptions — Edit Bookmarks & Layout dims additions and edits
   (`BookLayoutEditorViewModel.canEdit`, deletions stay) and the saved-data import skips those books' bookmarks, layouts, metadata and
   reading states (`ImportSummary.secretFolderSkippedBookIDs`). Paths that write a book's path or contents **without opening it** pass
   `Recording.of` to the write entry point (`BookLoader.load`'s page-list cache — callers do not check again —, `PageLoader`'s disk caches,
   file-browser thumbnails, cover overrides) or, where the row is a collection's (always `.kept`) or a batch document, refuse by location with
   `SecretFolderStore.isSecretAppWide` (collection adds via `CollectionStore.makePendingItems`, cover extraction, smart library catalog,
-  metadata generator corpus) — a new such path must do one of the two; code that checks many books in a row builds
+  metadata generator corpus) — a new such path must do one of the two; both read `SecretFolderStore.currentAppWideMatcher` (the test's
+`Recording.$secretFoldersForTesting` if set), and **a TaskLocal does not reach into `FileIO`**, so code that judges inside `FileIO` captures that
+matcher before entering (video thumbnail warmer, scanner registration, `makePendingItems`; 2026-12-17); code that checks many books in a row builds
   one `SecretFolderStore.Matcher` and reuses it (per-call matching normalised every folder again: ~0.4 s per 50k books × 5 folders on the
   main actor, 2026-10-04 audit). The list lives in `qooViewer.secretFolders`
   (not `qooViewer.pref.*`: a settings reset must not silently restart recording) and joins the saved-data JSON with "Settings",

@@ -433,4 +433,165 @@ extension SecretFolderTests {
             #expect(recentFiles.entries.map(\.path) == [entry.path])
         }
     }
+
+    // MARK: - 場所で断る判定・知らせの受け方(2026-12-17、計画 test-ports-and-sync-folder-plan-2026-12-17 の表 6)
+
+    @Test("コレクション表紙の抽出は、シークレットフォルダの本の表紙を作らず .pending のまま置く")
+    func coverExtractionSkipsSecretFolderBooks() async throws {
+        let library = try InMemoryLibrary(label: "secret-cover-extraction")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "secret-cover-extraction")
+        defer { withExtendedLifetime(suite) {} }
+        let temporary = try TemporaryDirectory("secret-cover-extraction")
+        let book = temporary.file("secret/book")
+        try FixtureFolder.make(at: book, pages: [.init("001.png", number: 1)])
+        let shelf = try #require(library.collections.libraries.first)
+        let pending = try #require(CollectionStore.makePendingItem(for: book))
+        let collection = try #require(library.collections.createCollection(name: "Shelf", in: shelf, items: [pending]))
+        let item = try #require(library.collections.items(in: collection).first)
+        let extractor = CollectionCoverExtractor(
+            collectionStore: library.collections, coverStore: library.collectionCovers,
+            layoutStore: library.layouts, cachesPageList: false, defaults: suite.defaults
+        )
+        defer { extractor.releaseResources() }
+
+        await Recording.$secretFoldersForTesting.withValue(matcher(temporary.file("secret"))) {
+            extractor.enqueue([item])
+            await extractor.waitUntilIdle()
+        }
+        #expect(extractor.extractionAttemptCount == 0)
+        #expect(library.collections.current(item)?.coverState == .pending)
+        #expect(await library.collectionCovers.image(for: item.id) == nil)
+    }
+
+    @Test("コレクションへの追加の材料は、シークレットフォルダの本を外す(FileIO に入る前に読んだ一覧で)")
+    func collectionAddsRefuseSecretFolderBooks() async throws {
+        let temporary = try TemporaryDirectory("secret-collection-adds")
+        let secret = temporary.file("secret/a.cbz")
+        let open = temporary.file("open/b.cbz")
+        for url in [secret, open] {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("book".utf8).write(to: url)
+        }
+        let items = await Recording.$secretFoldersForTesting.withValue(matcher(temporary.file("secret"))) {
+            await CollectionStore.makePendingItems(for: [secret, open])
+        }
+        #expect(items.map(\.url.lastPathComponent) == ["b.cbz"])
+    }
+
+    @Test("カバーの指定は、シークレットフォルダの本では断り、何も書かない")
+    func coverOverrideRefusesSecretFolderBooks() async throws {
+        let library = try InMemoryLibrary(label: "secret-cover-override")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("secret-cover-override")
+        let book = temporary.file("secret/book")
+        try FixtureFolder.make(at: book, pages: [.init("001.png", number: 1)])
+        let image = book.appendingPathComponent("001.png")
+        let controller = CoverOverrideController(
+            target: .collectionCover, layoutStore: library.layouts, preferences: library.preferences, resolveURL: { _ in book }
+        )
+        await Recording.$secretFoldersForTesting.withValue(matcher(temporary.file("secret"))) {
+            #expect(!controller.allowsCoverChanges(forBookID: book.path))
+            #expect(await controller.setCoverFile(forBookID: book.path, fileURL: image) == false)
+        }
+        #expect(library.layouts.bookLayoutSettings(forBookID: book.path) == nil)
+    }
+
+    @Test("ファイルブラウザの絵は、提供役がアプリの判定(Recording.of)を通し、シークレットフォルダの本なら書かない")
+    func browserThumbnailsFollowTheSecretFolderJudgement() async throws {
+        let temporary = try TemporaryDirectory("secret-browser-judgement")
+        let shelf = try temporary.directory("shelf")
+        var zip = ZipFixtureBuilder()
+        zip.add("001.png", PageImageFactory.png(number: 1))
+        let book = shelf.appendingPathComponent("item.cbz")
+        try zip.write(to: book)
+        let entry = try #require(try FileBrowserListing.entries(in: shelf).first { $0.url.lastPathComponent == "item.cbz" })
+        let key = try #require(FileBrowserThumbnailKey.of(book, mountTable: MountTable.current()))
+        func provider(_ name: String) -> (FileBrowserThumbnailProvider, FileBrowserThumbnailDiskCache) {
+            let cache = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file(name)))
+            // 一時フォルダはコンテナの中で既定では保護下なので、規則の一覧は空にする(FileBrowserThumbnailTests と同じ)。
+            return (FileBrowserThumbnailProvider(diskCache: cache, protectedPrefixes: [], categoryPrefixes: []), cache)
+        }
+
+        let (secretProvider, secretCache) = provider("cache-secret")
+        let drawn = await Recording.$secretFoldersForTesting.withValue(matcher(shelf)) {
+            await secretProvider.thumbnail(for: entry, kind: .archive, pixelSize: 128)
+        }
+        #expect(drawn != nil, "絵は出す(書かないだけ)")
+        #expect(await !secretCache.contains(key))
+
+        let (plainProvider, plainCache) = provider("cache-plain")
+        _ = await Recording.$secretFoldersForTesting.withValue(noSecretFolders) {
+            await plainProvider.thumbnail(for: entry, kind: .archive, pixelSize: 128)
+        }
+        #expect(await plainCache.contains(key))
+    }
+
+    @Test("ブックマークの一括リネームは、シークレットフォルダの本では名前を書き換えない")
+    func bulkRenameRefusesSecretFolderBooks() throws {
+        let library = try InMemoryLibrary(label: "secret-bulk-rename")
+        defer { library.close() }
+        let bookID = "/nowhere/secret/book.cbz"
+        library.bookmarks.addBookmark(bookID: bookID, pageIndex: 2, pageKey: "p2", name: "元")
+        let options = BulkBookmarkRenaming.Options(prefix: "第", suffix: "話")
+        func rename() {
+            let sorted = library.bookmarks.bookmarks(forBookID: bookID).sorted { $0.pageIndex < $1.pageIndex }
+            BulkRenameBookmarksSheet.rename(sorted, bookID: bookID, coverPageKey: nil, options: options, store: library.bookmarks)
+        }
+        Recording.$secretFoldersForTesting.withValue(SecretFolderStore.Matcher(["/nowhere/secret"])) { rename() }
+        #expect(library.bookmarks.bookmarks(forBookID: bookID).map(\.name) == ["元"])
+        Recording.$secretFoldersForTesting.withValue(noSecretFolders) { rename() }
+        #expect(library.bookmarks.bookmarks(forBookID: bookID).map(\.name) == ["第1話"])
+    }
+
+    @Test("一覧の変わった知らせは、ストアの知らせ先を受けた AppState・編集のビューモデル・スマートライブラリの一覧に届き、淡色と並ぶ本が変わる。NotificationCenter.default には出ない")
+    func secretFolderChangeRedrawsWriteItems() async throws {
+        let harness = try ViewerHarness(label: "secret-change-notice")
+        defer { harness.close() }
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let shelf = try TemporaryDirectory("secret-change-notice")
+        let caches = try TemporaryDirectory("secret-change-notice-cache")
+        let book = shelf.url.appendingPathComponent("item.zip")
+        try Data().write(to: book)
+        let store = SecretFolderStore()
+        let appState = AppState(secretFolderChanges: store.changes)
+        let editor = BookLayoutEditorViewModel(
+            bookID: book.path, layoutStore: harness.library.layouts, preferences: harness.preferences,
+            bookmarkStore: harness.library.bookmarks, secretFolderChanges: store.changes
+        )
+        let smartFolders = SmartLibraryStore(defaults: suite.defaults)
+        smartFolders.addFolder(shelf.url)
+        let catalog = SmartLibraryCatalog(
+            metadataStore: harness.library.metadata, store: smartFolders, rulesStore: harness.library.metadataRules,
+            records: harness.library.records, catalogDocument: .testFile(caches.file("catalog.json")), secretFolderChanges: store.changes
+        )
+        catalog.activate()
+        defer { catalog.deactivate() }
+        #expect(await eventuallyHere { catalog.hasLoaded && catalog.books.count == 1 })
+        var appStateChanges = 0
+        var editorChanges = 0
+        let subscriptions = [
+            appState.objectWillChange.sink { appStateChanges += 1 },
+            editor.objectWillChange.sink { editorChanges += 1 },
+        ]
+        final class Count: @unchecked Sendable { var value = 0 }  // 出した糸で同期に数える(queue: nil)
+        let defaultCenterNotices = Count()
+        let observer = NotificationCenter.default.addObserver(forName: SecretFolderStore.didChange, object: store, queue: nil) { _ in
+            defaultCenterNotices.value += 1
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        // 知らせはその場で届くので、受け手が始める描き直し・集め直しはこのテストの一覧(タスクの値)を受け継ぐ。
+        let secret = matcher(shelf.url)
+        Recording.$secretFoldersForTesting.withValue(secret) { store.add(paths: [shelf.url.path]) }
+        #expect(await eventuallyHere { appStateChanges > 0 && editorChanges > 0 })
+        #expect(await eventuallyHere { !catalog.isLoading && catalog.books.isEmpty })
+        Recording.$secretFoldersForTesting.withValue(secret) {
+            #expect(!editor.canEdit)
+            #expect(appState.recording(forBookID: book.path) == .discarded)
+        }
+        #expect(defaultCenterNotices.value == 0)
+        withExtendedLifetime(subscriptions) {}
+    }
 }

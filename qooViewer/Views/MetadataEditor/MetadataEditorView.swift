@@ -556,8 +556,8 @@ struct MetadataEditorContent: View {
         }
         // シークレットフォルダが変わったら一覧を作り直す(その中の本は並べない。SecretFolderStore)。2026-10-03 までは、
         // この窓のツールバーの「除外フォルダ設定」のシートで変えていた(環境設定の「シークレットフォルダ」へ移した)。
-        .onReceive(NotificationCenter.default.publisher(for: SecretFolderStore.didChange)) { note in
-            guard (note.object as? SecretFolderStore)?.isAppWideStore == true else { return }
+        // 知らせはアプリの一覧の知らせ先(`SecretFolderStore.changes` は `.default`)だけで聞く。
+        .onReceive(NotificationCenter.default.publisher(for: SecretFolderStore.didChange)) { _ in
             Task { await model.reopen() }
         }
         // 編集メニューの「メタデータの編集…」が指した本を、選んで見える位置まで運ぶ(2026-09-23、利用者の指示。

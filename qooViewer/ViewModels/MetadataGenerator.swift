@@ -117,7 +117,8 @@ final class MetadataGenerator {
             MainActor.assumeIsolated { self?.schedule() }
         })
         if let secretFolders {
-            observers.append(center.addObserver(forName: SecretFolderStore.didChange, object: secretFolders,
+            // 知らせはストアの知らせ先で聞く(`SecretFolderStore.changes`)。
+            observers.append(secretFolders.changes.addObserver(forName: SecretFolderStore.didChange, object: secretFolders,
                                                 queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.schedule() }
             })
@@ -138,6 +139,7 @@ final class MetadataGenerator {
     func stop() {
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
+            secretFolders?.changes.removeObserver(observer)
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         observers = []

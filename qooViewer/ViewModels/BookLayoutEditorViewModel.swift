@@ -116,6 +116,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 追加・変更の操作を使えるか(淡色と「シークレットフォルダの本のため、保存しません。」の判定)。削除の操作はこれを見ない。
     var canEdit: Bool { recording == .kept }
     private var secretFoldersObserver: NSObjectProtocol?
+    /// シークレットフォルダの一覧の変わった知らせを聞く先(`AppState.init(secretFolderChanges:)` と同じ)。
+    private let secretFolderChanges: NotificationCenter
 
     /// load()でstartAccessingSecurityScopedResource()に成功したURL(していなければnil)。
     ///
@@ -182,9 +184,10 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
     init(
         bookID: String, layoutStore: LayoutStore, preferences: AppPreferences, bookmarkStore: BookmarkStore,
-        diskCaches: BookDiskCaches = .shared
+        diskCaches: BookDiskCaches = .shared, secretFolderChanges: NotificationCenter = .default
     ) {
         self.bookID = bookID
+        self.secretFolderChanges = secretFolderChanges
         self.diskCaches = diskCaches
         self.layoutStore = layoutStore
         self.preferences = preferences
@@ -193,11 +196,9 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
         let ownBookID = bookID
         // シークレットフォルダの一覧が変わったら、編集の可否を決め直して描き直させる(canEdit は書く瞬間の一覧を読む)。
-        secretFoldersObserver = NotificationCenter.default.addObserver(
+        secretFoldersObserver = secretFolderChanges.addObserver(
             forName: SecretFolderStore.didChange, object: nil, queue: .main
-        ) { [weak self] note in
-            // テストの作ったストアの知らせは見ない(AppState の同じ購読と同じ)。
-            guard (note.object as? SecretFolderStore)?.isAppWideStore == true else { return }
+        ) { [weak self] _ in
             MainActor.assumeIsolated { self?.objectWillChange.send() }
         }
         layoutDataChangeObserver = NotificationCenter.default.addObserver(
@@ -238,7 +239,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
             NotificationCenter.default.removeObserver(lastShownDisplayObserver)
         }
         if let secretFoldersObserver {
-            NotificationCenter.default.removeObserver(secretFoldersObserver)
+            secretFolderChanges.removeObserver(secretFoldersObserver)
         }
         // load()で開いたセキュリティスコープ付きアクセスを閉じる(securityScopedURLのコメント参照)。
         // pageLoaderが既に開いているファイルハンドルはこの呼び出しでは無効にならないため、

@@ -15,11 +15,12 @@ nonisolated enum Recording: Sendable, Equatable {
     /// 表示中にフォルダをシークレットにしても閉じるまで記録した)。
     static func of(bookID: String, leavesNoRecord: Bool) -> Recording {
         if leavesNoRecord { return .discarded }
-        let isSecret = secretFoldersForTesting.map { $0.contains(path: bookID) } ?? SecretFolderStore.isSecretAppWide(path: bookID)
-        return isSecret ? .discarded : .kept
+        // テストの一覧(`secretFoldersForTesting`)も、`SecretFolderStore.currentAppWideMatcher` が読む(場所で断る判定と同じ読み方)。
+        return SecretFolderStore.isSecretAppWide(path: bookID) ? .discarded : .kept
     }
 
     /// テストだけが使う、シークレットフォルダの一覧の差し替え。アプリの一覧(`SecretFolderStore.appWideMatcher`)は共有の状態なので
     /// テストは触らず、この値で自分の一覧を渡す(`UserFeedback.$recorder`・`SheetScripting.$responder` と同じ形)。アプリでは常に nil。
+    /// 読むのは `SecretFolderStore.currentAppWideMatcher` だけ(FileIO の中へは届かない ―― そこを読む所は入る前に写しを取る)。
     @TaskLocal static var secretFoldersForTesting: SecretFolderStore.Matcher?
 }

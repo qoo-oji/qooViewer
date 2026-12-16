@@ -12,18 +12,32 @@ import SwiftData
 /// - コンテキストの自動保存は切る。保存の時期は窓口が決める(`Records` の「保存」の説明 ―― 書いたメインの処理の終わり)。メインの外の
 ///   コンテキストは、自動保存を有効にしても 65 秒のあいだ一度も保存しなかった(2026-12-16 の実測、計画の表 7)。
 /// - ここから先はメインへ同期で戻らない(メインがここを `sync` で待つことがあるので、戻ると止まる)。
+/// 読み・保存の失敗をテストから起こす口(2026-12-17)。アプリは既定(`.none`、決して失敗しない)だけを使う。
+/// 失敗した回は本物の失敗と同じ道を通る(記録して、読めなければ nil・保存できなければ偽)ので、窓口の決まり(I17・保存の失敗)を
+/// CI で確かめられる。閉包は実行者のキューの上で呼ぶ。
+nonisolated struct RecordFaults: Sendable {
+    /// その表(行の型の名前)を読むと失敗するか。
+    var failsFetch: @Sendable (_ table: String) -> Bool = { _ in false }
+    /// 保存すると失敗するか。
+    var failsSave: @Sendable () -> Bool = { false }
+
+    static let none = RecordFaults()
+}
+
 nonisolated final class RecordExecutor: @unchecked Sendable {
     private let queue = DispatchQueue(label: "qooViewer.records", qos: .userInitiated)
     /// 保存の後に容れ物が解放されないよう、実行者と同じだけ生かしておく(ViewerViewModel.releaseResources の経緯)。
     private let container: ModelContainer
+    private let faults: RecordFaults
     // ここから下は `queue` の上でだけ触る。
     private var context: ModelContext!
     /// 表(行の型)ごとの、窓口の id → モデル。窓口の写し(`Table`)と同じ行を指す。
     private var models: [ObjectIdentifier: [RecordID: any PersistentModel]] = [:]
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "qooViewer", category: "Records")
 
-    init(container: ModelContainer) {
+    init(container: ModelContainer, faults: RecordFaults = .none) {
         self.container = container
+        self.faults = faults
         queue.sync {
             let context = ModelContext(container)
             context.autosaveEnabled = false
@@ -39,6 +53,7 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
         queue.sync {
             let fetched: [R.Model]
             do {
+                if faults.failsFetch(String(describing: R.self)) { throw InjectedFault() }
                 fetched = try context.fetch(FetchDescriptor<R.Model>())
             } catch {
                 Self.logger.fault("fetch failed for \(String(describing: R.self), privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -144,6 +159,7 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
     private func saveIfChanged() -> Bool {
         guard context.hasChanges else { return true }
         do {
+            if faults.failsSave() { throw InjectedFault() }
             try context.save()
             return true
         } catch {
@@ -151,6 +167,11 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
             Self.logger.error("save failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
+    }
+
+    /// `RecordFaults` が起こした失敗。
+    private struct InjectedFault: LocalizedError {
+        var errorDescription: String? { "injected by RecordFaults" }
     }
 
     /// 足した子の行を、親ごとにまとめて親の子の並びへつなぐ(1 行ずつ足すと逆向きの配列を毎回書き直す ―― CLAUDE.md)。
