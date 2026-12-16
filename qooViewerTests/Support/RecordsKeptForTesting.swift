@@ -154,6 +154,7 @@ extension BookmarkStore {
 }
 
 extension LastActiveBookStore {
+    @discardableResult
     static func record(url: URL, records: ItemRecords, defaults: SavedSettings = .app) -> Task<Void, Never> {
         record(url: url, records: records, recording: .kept, defaults: defaults)
     }
