@@ -725,3 +725,4 @@ qooViewer/Models/CoverRedoBook.swift	F-collections	qooViewer/Models/CoverRedoBoo
 qooViewer/Models/RecentBook.swift	F-history	qooViewer/Models/RecentBook.swift
 qooViewer/Services/Persistence/BookListMigration.swift	B-records	qooViewer/Services/Persistence/BookListMigration.swift
 qooViewer/Services/Persistence/BookListRows.swift	B-records	qooViewer/Services/Persistence/BookListRows.swift
+qooViewer/Services/Persistence/Recording.swift	B-records	qooViewer/Services/Persistence/Recording.swift
