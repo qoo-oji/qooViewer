@@ -102,15 +102,18 @@ struct ReplaceBackupJournalTests {
         #expect(journal.recoverAll().isEmpty)
     }
 
-    @Test("記録が壊れていても落ちず、壊れたファイルは消さずに退避する")
+    @Test("記録が壊れていても落ちず、壊れたファイルの写しを隣に 1 つだけ残す")
     func corruptRecordIsPreserved() throws {
         let folder = journalURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("not json".utf8).write(to: journalURL)
 
         #expect(journal.recoverAll().isEmpty)
-        let siblings = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        #expect(siblings.contains { $0.hasPrefix("replace-backups.json.corrupt-") })
+        #expect(journal.recoverAll().isEmpty)
+        let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .filter { $0.hasPrefix("replace-backups.unreadable-") && $0.hasSuffix(".json") }
+        #expect(kept.count == 1)
+        #expect(try Data(contentsOf: folder.appendingPathComponent(try #require(kept.first))) == Data("not json".utf8))
     }
 
     // MARK: - エンジンとの接続

@@ -36,17 +36,14 @@ final class MetadataDraftStore {
         }
     }
 
-    /// 読めなかったファイルを隣へ移しておく(drafts.unreadable-<日時>.json)。移せなければ保存を止める。
+    /// 読めなかったファイルの写しを隣に残す(drafts.unreadable-<日時>.json。同じ中身の写しがあれば足さない)。写せなければ保存を止める。
+    /// 規則の settings.json と同じ形(文書の窓口の `keepAside`。段 10、計画の表 2 の 2 ―― 以前は写しへ移し、元のファイルは無くなった)。
     private func keepUnreadableCopy() {
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
-        let copy = "drafts.unreadable-\(stamp).json"
-        do {
-            try document.folder.move(document.name, to: copy)
+        if let copy = document.folder.keepAside(document.name) {
             NSLog("qooViewer: the metadata drafts could not be read and were kept as %@", copy)
-        } catch {
+        } else {
             holdsSaving = true
-            NSLog("qooViewer: the metadata drafts could not be read or kept aside; drafts are not saved: %@",
-                  error.localizedDescription)
+            NSLog("qooViewer: the metadata drafts could not be read or kept aside; drafts are not saved")
         }
     }
 

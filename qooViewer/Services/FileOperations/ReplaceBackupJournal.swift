@@ -174,7 +174,9 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     private func loadLocked() -> [Entry] {
         guard let data = document.read() else { return [] }
         guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
-            try? document.folder.move(document.name, to: "\(document.name).corrupt-\(UUID().uuidString)")
+            // 読めない記録は写しを隣に残す(規則の settings.json と同じ形。段 10、計画の表 2 の 3 ―― 以前は
+            // `<名前>.corrupt-<UUID>` へ移した)。元のファイルは次の書き込みで上書きされ、空なら消える。
+            _ = document.folder.keepAside(document.name)
             return []
         }
         return entries

@@ -39,7 +39,7 @@ struct MetadataDraftStoreTests {
         #expect(await eventually { !FileManager.default.fileExists(atPath: url.path) })
     }
 
-    @Test("読めないファイルは隣へ写しを残す")
+    @Test("読めないファイルは隣へ写しを 1 つだけ残し、元のファイルも残す")
     func unreadableFileIsKeptAside() throws {
         let url = temporaryURL()
         let folder = url.deletingLastPathComponent()
@@ -51,6 +51,8 @@ struct MetadataDraftStoreTests {
         let store = MetadataDraftStore(document: .testFile(url))
         #expect(store.drafts.isEmpty)
         #expect(!store.holdsSaving)
+        _ = MetadataDraftStore(document: .testFile(url))
+        #expect(try Data(contentsOf: url) == unreadable)
         let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .filter { $0.hasPrefix("drafts.unreadable-") }
         #expect(kept.count == 1)
