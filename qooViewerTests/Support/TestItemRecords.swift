@@ -7,10 +7,11 @@ import SwiftData
 /// テスト(履歴のストアだけを試すものなど)が使う。共用のストア(`QooViewerApp.modelContainer`)には触れない。
 @MainActor
 enum TestItemRecords {
-    /// 記録の表だけのメモリ上のストアの記録。窓口がコンテナを持ち続けるので、戻り値を持っている間は生きている。
+    /// アプリと同じスキーマのメモリ上のストアの記録(段 11 から履歴の行も窓口の表で、付け替えの役は読書位置の表も読む)。
+    /// 窓口がコンテナを持ち続けるので、戻り値を持っている間は生きている。
     static func make() throws -> ItemRecords {
         let container = try ModelContainer(
-            for: ItemRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            for: QooViewerApp.modelSchema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         return ItemRecords(records: Records(container: container))
     }
 }

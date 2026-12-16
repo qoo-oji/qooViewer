@@ -158,6 +158,8 @@ struct QooViewerApp: App {
         BookLibrary.self, BookCollection.self, CollectionItem.self,
         // ItemRecord(項目ごとの居場所の手がかりの記録。窓口 C)は 2026-12-13 に足した(StoreSchemaGuard の世代 8)。
         ItemRecord.self,
+        // RecentBook(最近開いた本の履歴)は 2026-12-16 に足した(StoreSchemaGuard の世代 10。DB 段 11)。
+        RecentBook.self,
     ]
 
     /// スキーマの移行に失敗した場合に、ストアファイルを削除して作り直せるよう、URLを

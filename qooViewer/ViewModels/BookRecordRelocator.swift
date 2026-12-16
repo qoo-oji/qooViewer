@@ -78,6 +78,10 @@ final class BookRecordRelocator {
             guard !plan.isEmpty else { return }
             Self.relocate(plan, bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore,
                           metadataStore: self.metadataStore, collectionStore: self.collectionStore, records: self.records)
+            // 本ごとの 3 つの一覧(履歴・ライブラリ機能が OFF の間に表紙の指定が変わった本・メタデータ生成の母体の記録)も同じ計画で
+            // (2026-12-16、DB 段 11。以前は 3 つのストアが自分でパスを付け替えていた)。動かす組は表ごとに決める(どれも保存データの
+            // 4 つの表とは別の一覧で、移った先に行があるかは一覧ごとに違う)。履歴の手がかりは上の `ItemRecords.rekey` が動かす。
+            for kind in Self.bookListKinds { self.records.rekeyBooks(plan.bookIDs, in: [kind]) }
             // 保存データではないが、パスで本を覚えているもの(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2)。
             self.coverExtractor?.relocateBooksChangedWhileDisabled(plan.bookIDs)
         }
@@ -128,6 +132,9 @@ final class BookRecordRelocator {
         ).deleteAllData(forBookIDs: targets.sorted())
     }
 
+    /// 本ごとの 3 つの一覧の表(`apply` が付け替える。段 11)。
+    private static let bookListKinds: [any RecordRow.Type] = [RecentBookRow.self]
+
     private func knownBookIDs() -> Set<String> {
         var ids = Set<String>()
         ids.formUnion(bookmarkStore?.knownBookIDs ?? [])
@@ -135,6 +142,7 @@ final class BookRecordRelocator {
         ids.formUnion(metadataStore?.knownBookIDs ?? [])
         ids.formUnion(collectionStore?.knownBookIDs ?? [])
         ids.formUnion(records.all(ReadingStateRow.self).map(\.row.bookID))
+        ids.formUnion(records.all(RecentBookRow.self).map(\.row.bookID))
         return ids
     }
 }
