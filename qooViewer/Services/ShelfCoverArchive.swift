@@ -30,8 +30,8 @@ nonisolated enum ShelfCoverArchive {
         let fileName: String
         /// この表紙が紐付いている本(manifestに書く)。
         let bookID: String
-        /// 保管庫の中の実体。
-        let sourceURL: URL
+        /// 保管庫の中の実体(文書の窓口の参照。段 10)。
+        let source: DocumentRef
     }
 
     struct ExportResult: Sendable {
@@ -86,7 +86,7 @@ nonisolated enum ShelfCoverArchive {
         var written: [Manifest.Item] = []
         var skipped: [String] = []
         for entry in entries {
-            guard let data = try? Data(contentsOf: entry.sourceURL, options: .mappedIfSafe) else {
+            guard let data = entry.source.read(mapped: true) else {
                 // 保管庫のファイルが消えている(ストアを作り直した等)。1件で全体を止めない。
                 skipped.append(entry.bookID)
                 continue

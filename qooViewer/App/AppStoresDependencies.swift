@@ -25,9 +25,9 @@ extension AppStores {
         /// 規則の以前の形の引き継ぎ元(nil = 引き継がない)。`metadataRules` が nil のときは使わない(既定の引き継ぎ)。
         var metadataRulesLegacyDefaults: SavedSettings?
         /// コレクションの表紙・札の絵・表紙の元画像の置き場所(nil なら既定の場所)。
-        var collectionCoverDirectory: URL?
-        var collectionTileDirectory: URL?
-        var coverSourceDirectory: URL?
+        var collectionCoverFolder: DocumentFolder?
+        var collectionTileFolder: DocumentFolder?
+        var coverSourceFolder: DocumentFolder?
         /// ファイルブラウザのアイコンの絵のディスクキャッシュ。
         var fileBrowserThumbnailDiskCache: FileBrowserThumbnailDiskCache
         /// 表紙の抽出が本を読むときのページ一覧のキャッシュ(nil = 読みも書きもしない)。
@@ -70,9 +70,9 @@ extension AppStores {
                                   name: "settings.json")
                     : nil,
                 metadataRulesLegacyDefaults: nil,
-                collectionCoverDirectory: nil,
-                collectionTileDirectory: nil,
-                coverSourceDirectory: nil,
+                collectionCoverFolder: nil,
+                collectionTileFolder: nil,
+                coverSourceFolder: nil,
                 fileBrowserThumbnailDiskCache: .shared,
                 bookDiskCaches: .shared,
                 // テストの中では記録を保存しない(共有の状態に触らない)。

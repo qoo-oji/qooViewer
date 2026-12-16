@@ -59,7 +59,7 @@ struct StoreRecoveryTests {
 
         QooViewerApp.performPendingStoreResetIfNeeded(
             defaults: suite.defaults, storeURL: store,
-            cacheDirectories: []
+            folders: []
         )
 
         #expect(FileManager.default.fileExists(atPath: store.path))
@@ -77,7 +77,7 @@ struct StoreRecoveryTests {
 
         QooViewerApp.performPendingStoreResetIfNeeded(
             defaults: suite.defaults, storeURL: store,
-            cacheDirectories: []
+            folders: []
         )
 
         #expect(FileManager.default.fileExists(atPath: store.path) == false)
@@ -104,7 +104,7 @@ struct StoreRecoveryTests {
 
         QooViewerApp.performPendingStoreResetIfNeeded(
             defaults: suite.defaults, storeURL: store,
-            cacheDirectories: [cache], replaceBackupJournalURL: journal
+            folders: [DocumentFolder(testRoot: cache)], replaceBackups: .testFile(journal)
         )
 
         #expect(FileManager.default.fileExists(atPath: store.path) == false)

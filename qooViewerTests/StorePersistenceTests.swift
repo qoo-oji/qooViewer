@@ -25,7 +25,7 @@ struct StorePersistenceTests {
     @Test("コレクション表紙と切り出し位置の列は、開き直しても残る")
     func layoutColumnsSurviveReopening() async throws {
         let store = try DisposableStore("layout-columns")
-        let sources = CollectionCoverSourceStore(directory: store.file("CollectionCoverSources"))
+        let sources = CollectionCoverSourceStore(folder: DocumentFolder(testRoot: store.file("CollectionCoverSources")))
         let imageData = PageImageFactory.jpeg(number: 7)
         var storedImageName: String?
         do {
@@ -80,7 +80,7 @@ struct StorePersistenceTests {
             let container = try store.openCurrent()
             let layouts = LayoutStore(
                 rows: Records(container: container),
-                coverSourceStore: CollectionCoverSourceStore(directory: store.file("CollectionCoverSources"))
+                coverSourceStore: CollectionCoverSourceStore(folder: DocumentFolder(testRoot: store.file("CollectionCoverSources")))
             )
             let result = layouts.migrateCoverSeparation { _ in "migrated.jpg" }
             #expect(result.images == 1)

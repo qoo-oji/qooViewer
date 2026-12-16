@@ -648,7 +648,7 @@ struct CollectionStoreTests {
         ))
         let item = try #require(library.collections.items(in: collection).first)
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
-        let coverURL = library.collectionCovers.url(for: item.id)
+        let coverURL = library.collectionCovers.document(for: item.id).fileURLForTesting
         #expect(FileManager.default.fileExists(atPath: coverURL.path))
 
         library.collections.delete(target)
@@ -675,7 +675,7 @@ struct CollectionStoreTests {
             ))
             let item = try #require(library.collections.items(in: collection).first)
             try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
-            doomedCoverURLs.append(library.collectionCovers.url(for: item.id))
+            doomedCoverURLs.append(library.collectionCovers.document(for: item.id).fileURLForTesting)
             doomed.append(collection)
         }
         let keptBook = try makeBookFolder(temporary, named: "book-kept")
@@ -704,7 +704,7 @@ struct CollectionStoreTests {
             name: "Series", in: target, items: pendingItems(books)
         ))
         let removed = Array(library.collections.items(in: collection, sort: .nameAscending).prefix(2))
-        let coverURLs = removed.map { library.collectionCovers.url(for: $0.id) }
+        let coverURLs = removed.map { library.collectionCovers.document(for: $0.id).fileURLForTesting }
         for item in removed {
             try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
         }

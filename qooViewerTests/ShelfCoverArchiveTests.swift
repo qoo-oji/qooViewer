@@ -73,7 +73,7 @@ struct ShelfCoverArchiveTests {
 
         // 保管庫のファイルとバイト単位で同じ = 変換していない。
         let storedName = try #require(library.layouts.shelfCoverImageFileName(forBookID: "/books/第1巻.cbz"))
-        let storedURL = try #require(library.layouts.coverSourceStore.url(forFileName: storedName))
+        let storedURL = try #require(library.layouts.coverSourceStore.document(forFileName: storedName)?.fileURLForTesting)
         #expect(contents["第1巻.jpg"] == (try Data(contentsOf: storedURL)))
     }
 
@@ -173,7 +173,7 @@ struct ShelfCoverArchiveTests {
         )
         // 保管庫の実体だけを消す(行は残る)。
         let lostName = try #require(library.layouts.shelfCoverImageFileName(forBookID: "/books/消えた.cbz"))
-        let lostURL = try #require(library.layouts.coverSourceStore.url(forFileName: lostName))
+        let lostURL = try #require(library.layouts.coverSourceStore.document(forFileName: lostName)?.fileURLForTesting)
         try FileManager.default.removeItem(at: lostURL)
 
         let zipURL = temporary.file("covers.zip")

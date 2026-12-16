@@ -86,16 +86,16 @@ final class InMemoryLibrary {
             .appendingPathComponent("qooViewerTests.\(label).covers.\(UUID().uuidString)", isDirectory: true)
         layouts = LayoutStore(
             rows: records,
-            coverSourceStore: CollectionCoverSourceStore(directory: coverSourcesDirectory)
+            coverSourceStore: CollectionCoverSourceStore(folder: DocumentFolder(testRoot: coverSourcesDirectory))
         )
         metadata = BookMetadataStore(rows: records)
         collectionCoversDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).\(UUID().uuidString)", isDirectory: true)
-        collectionCovers = CollectionCoverStore(directory: collectionCoversDirectory)
+        collectionCovers = CollectionCoverStore(folder: DocumentFolder(testRoot: collectionCoversDirectory))
         collectionTileImagesDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).tiles.\(UUID().uuidString)", isDirectory: true)
         collectionTileImages = CollectionTileImageStore(
-            coverStore: collectionCovers, directory: collectionTileImagesDirectory
+            coverStore: collectionCovers, folder: DocumentFolder(testRoot: collectionTileImagesDirectory)
         )
         // フォーマットのルールは**コレクションより先に**作る ―― 並び順「タイトル」の鍵を
         // 作る BookTitleResolver が、メタデータのストアとルールの両方を要るため。

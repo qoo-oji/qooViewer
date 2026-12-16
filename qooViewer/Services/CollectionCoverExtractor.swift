@@ -607,7 +607,7 @@ final class CollectionCoverExtractor: ObservableObject {
         // **ただし、利用者が用意した画像を表紙にしている本は別**(2026-09-11) ―― その絵は
         // 保管庫(CollectionCoverSourceStore)にあり、本を1バイトも読まずに作れる。未接続の
         // 外付けボリューム上の本でも表紙は出せるので、ここで弾いてはいけない。
-        guard url != nil || snapshot.imageFileURL != nil else { return }
+        guard url != nil || snapshot.chosenImage != nil else { return }
         // `cancelAll()`で世代が進んだ後は、抽出中の印に触らない(もう空にしてあり、同じ本を次の世代が抽出し始めているかもしれない)。
         let generation = runGeneration
         inFlightItemIDs.insert(itemID)
@@ -639,7 +639,7 @@ final class CollectionCoverExtractor: ObservableObject {
             let currentAnchors = await collectionStore.records.anchors(for: currentBookID)
             let currentBookmark = currentAnchors?.bookmarkData
             let currentVolumeUUID = currentAnchors?.fileNodeIdentifier?.volumeUUID
-            if url != nil, snapshot.imageFileURL == nil,
+            if url != nil, snapshot.chosenImage == nil,
                await FileIO.perform({
                    CollectionStore.existingURL(
                        fromBookmark: currentBookmark, recordedPath: currentBookID, volumeUUID: currentVolumeUUID)
@@ -789,7 +789,7 @@ final class CollectionCoverExtractor: ObservableObject {
             guard seen.insert(item.bookID).inserted else { continue }
             let snapshot = layoutStore.shelfCoverSnapshot(forBookID: item.bookID)
             // 表紙を指定している本は、並び順と関係が無い。
-            guard snapshot.coverPageKey == nil, snapshot.imageFileURL == nil else { continue }
+            guard snapshot.coverPageKey == nil, snapshot.chosenImage == nil else { continue }
             candidates.append(Candidate(
                 bookID: item.bookID,
                 isDocument: isPDFFile(item.bookID) || isEpubFile(item.bookID),
@@ -861,7 +861,7 @@ final class CollectionCoverExtractor: ObservableObject {
         var candidates: [Candidate] = []
         for item in collectionStore.allItems() where item.coverState == .ready {
             guard seen.insert(item.bookID).inserted else { continue }
-            guard layoutStore.shelfCoverSnapshot(forBookID: item.bookID).imageFileURL == nil else { continue }
+            guard layoutStore.shelfCoverSnapshot(forBookID: item.bookID).chosenImage == nil else { continue }
             // EPUB は PDF を含まない(画像だけの本)。
             guard !isEpubFile(item.bookID) else { continue }
             candidates.append(Candidate(bookID: item.bookID, isPDF: isPDFFile(item.bookID)))
@@ -948,8 +948,7 @@ final class CollectionCoverExtractor: ObservableObject {
         let sourceStore = layoutStore.coverSourceStore
         let result = layoutStore.migrateCoverSeparation { [collectionStore, coverStore] bookID in
             for item in collectionStore.items(forBookID: bookID) {
-                let source = coverStore.url(for: item.id)
-                guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                let source = coverStore.document(for: item.id)
                 if let storedName = try? sourceStore.storeCopy(of: source) {
                     return storedName
                 }

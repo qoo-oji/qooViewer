@@ -149,8 +149,8 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     }
 
     private enum Source {
-        /// コレクションの表紙の JPEG・表紙に指定した画像(保管庫の中)。
-        case cover(URL)
+        /// コレクションの表紙の JPEG・表紙に指定した画像(保管庫の中。文書の窓口の参照 ―― 段 10)。
+        case cover(DocumentRef)
         /// 表紙に指定した本の中のページ(型コメント「どこから」の 2)。
         case shelfPage(URL, CoverImageResolver.OverrideSnapshot)
         /// 項目そのものから作る。
@@ -631,14 +631,14 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         let items = isLibraryFeatureEnabled ? (collectionStore?.items(forBookID: entry.id) ?? []) : []
         if let collectionStore, let coverStore, let item = items.first(where: { $0.coverState == .ready }) {
             let revision = collectionStore.coverRevision(for: item)
-            return ("cover|\(item.id.uuidString)|\(revision)", .cover(coverStore.url(for: item.id)))
+            return ("cover|\(item.id.uuidString)|\(revision)", .cover(coverStore.document(for: item.id)))
         }
         if let layoutStore {
             let signature = shelfSignature(forBookID: entry.id)
             if shelfSignatures.count >= Self.shelfSignaturesLimit { shelfSignatures.removeAll() }
             shelfSignatures[entry.id] = signature
-            if let fileName = signature.imageFileName, let url = layoutStore.coverSourceStore.url(forFileName: fileName) {
-                return ("shelfImage|\(fileName)", .cover(url))
+            if let fileName = signature.imageFileName, let document = layoutStore.coverSourceStore.document(forFileName: fileName) {
+                return ("shelfImage|\(fileName)", .cover(document))
             }
             if let pageKey = signature.pageKey, items.isEmpty {
                 // 指定したページの向き(利用者の記録)も鍵に入れる(回したら別の絵。2026-11-23)。
@@ -701,9 +701,9 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         let pixelSize = job.pixelSize
         let baseKey = job.baseKey
         switch job.source {
-        case .cover(let url):
+        case .cover(let document):
             let pixels = await FileIO.perform { () -> PagePixelBuffer? in
-                guard let data = try? Data(contentsOf: url) else { return nil }
+                guard let data = document.read() else { return nil }
                 return ImageDecoder.decodePixels(data, maxPixelSize: pixelSize)
             }
             if pixels == nil { remember(failure: baseKey) }

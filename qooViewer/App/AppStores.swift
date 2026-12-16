@@ -184,15 +184,15 @@ final class AppStores: ObservableObject {
         favoriteLocations = FavoriteLocationStore(defaults: defaults)
         bookmarkStore = BookmarkStore(records: records)
         layoutStore = LayoutStore(
-            rows: records, coverSourceStore: CollectionCoverSourceStore(directory: dependencies.coverSourceDirectory)
+            rows: records, coverSourceStore: CollectionCoverSourceStore(folder: dependencies.coverSourceFolder)
         )
         metadataStore = BookMetadataStore(rows: records)
         bookTitleResolver = BookTitleResolver(
             metadataStore: metadataStore, rulesStore: metadataRulesStore
         )
-        collectionCoverStore = CollectionCoverStore(directory: dependencies.collectionCoverDirectory)
+        collectionCoverStore = CollectionCoverStore(folder: dependencies.collectionCoverFolder)
         collectionTileImageStore = CollectionTileImageStore(
-            coverStore: collectionCoverStore, directory: dependencies.collectionTileDirectory
+            coverStore: collectionCoverStore, folder: dependencies.collectionTileFolder
         )
         // ライブラリ機能がOFFなら、ライブラリのためだけの仕事を**起動の時点から**始めない(applyLibraryFeature のコメント)。
         let isLibraryEnabled = preferences.libraryFeatureEnabled

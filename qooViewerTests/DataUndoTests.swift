@@ -147,7 +147,7 @@ struct DataUndoTests {
         store.setPinnedCollection(collection, atStart: true, in: home)
         let before = store.items(in: collection).map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
         let createdAt = collection.createdAt
-        let coverURLs = store.items(in: collection).map { store.coverStore.url(for: $0.id) }
+        let coverURLs = store.items(in: collection).map { store.coverStore.document(for: $0.id).fileURLForTesting }
         for item in store.items(in: collection) {
             try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
         }
@@ -192,7 +192,7 @@ struct DataUndoTests {
         let collection = try #require(store.createCollection(name: "A", in: home, items: pendingItems([book])))
         let item = try #require(store.items(in: collection).first)
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
-        let coverURL = store.coverStore.url(for: item.id)
+        let coverURL = store.coverStore.document(for: item.id).fileURLForTesting
         let stack = DataUndoStack()
 
         DataUndoStack.deleteCollections([collection], in: store, recordingOn: stack)
@@ -243,7 +243,7 @@ struct DataUndoTests {
         let removed = Array(store.items(in: collection, sort: .nameAscending).prefix(2))
         let removedIDs = removed.map(\.id)
         let addedAt = removed.map(\.addedAt)
-        let coverURLs = removedIDs.map { store.coverStore.url(for: $0) }
+        let coverURLs = removedIDs.map { store.coverStore.document(for: $0).fileURLForTesting }
         for id in removedIDs {
             try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: id)
         }

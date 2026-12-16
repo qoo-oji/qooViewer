@@ -189,17 +189,15 @@ actor BookPageListCache {
     /// 50MBで1400〜2000冊分に相当する。リソースモニタと環境設定「キャッシュ」が分母として表示する。
     nonisolated static let maxTotalBytes: Int = 50 * 1024 * 1024
 
-    /// 保存先(~/Library/Caches/<bundle id>/BookPageLists)。作成に失敗した場合はnilになり、
+    /// 置き場(~/Library/Caches/<bundle id>/BookPageLists。文書の窓口、段 10)。作成に失敗した場合はnilになり、
     /// このキャッシュは「常にミスする」だけの無害な存在になる。
     ///
     /// `nonisolated let`にしてあるのは、読み書きの本体(JSONの変換とファイルI/O)をこのactorの
-    /// **外**で実行するため。actor上で実行すると、1冊分の書き込みや容量点検のあいだ、他の本の
+    /// **外**(FileIO の上)で実行するため。actor上で実行すると、1冊分の書き込みや容量点検のあいだ、他の本の
     /// ページ一覧の読み出しがすべて待たされる。読み出しは「ブックマーク・レイアウトの編集」
     /// ウインドウで本を選び直したときの表示速度に直結するため、待たせたくない
-    /// (ThumbnailDiskCacheのdirectoryと同じ理由・同じ形)。
-    private nonisolated let directory: URL?
-    /// 保存先(容量の走査用。StorageUsageScanner参照)。作れなかった場合はnil。
-    nonisolated var directoryURL: URL? { directory }
+    /// (ThumbnailDiskCacheのfolderと同じ理由・同じ形)。
+    private nonisolated let folder: DocumentFolder?
     /// 起動後に容量の刈り込みを行ったか。実際にactorの隔離が要るのはこれと下の帳簿だけなので、ここだけをactor上に残す。
     private var hasTrimmed = false
     /// 前回の点検から書き足した量。上限の 1 割を超えたらもう一度点検する(2026-10-25 のリークの点検。以前は起動後の最初の
@@ -208,40 +206,39 @@ actor BookPageListCache {
     private var bytesWrittenSinceTrim = 0
 
     private init() {
-        directory = Self.makeDefaultDirectory()
+        folder = Self.makeDefaultFolder()
     }
 
-    /// 保存先を指定して作る。**テストのための口**で、通常は`shared`だけを使う ――
+    /// 置き場を指定して作る。**テストのための口**で、通常は`shared`だけを使う ――
     /// テストが実物のキャッシュ(利用者のサムネイル/ページ一覧)へ書き込まないようにするため。
-    init(directory: URL?) {
-        self.directory = directory
+    init(folder: DocumentFolder?) {
+        self.folder = folder
     }
 
-    private static func makeDefaultDirectory() -> URL? {
-        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-        else { return nil }
-        let bundleID = Bundle.main.bundleIdentifier ?? "qooViewer"
-        let url = base.appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("BookPageLists", isDirectory: true)
+    private static func makeDefaultFolder() -> DocumentFolder? {
+        guard let folder = DocumentFolder.pageLists else { return nil }
         do {
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            return url
+            try folder.create()
+            return folder
         } catch {
             return nil
         }
     }
 
     /// bookIDはファイルのパスなので、そのままではファイル名にできない。ハッシュ化して使う。
-    /// ファイルの置き場所を求めるだけの純粋な計算(ディスクには触れない)。
-    private nonisolated func fileURL(forBookID bookID: String) -> URL? {
-        guard let directory else { return nil }
+    /// 置き場の中の名前を求めるだけの純粋な計算(ディスクには触れない)。
+    private nonisolated static func entryName(forBookID bookID: String) -> String {
         let digest = SHA256.hash(data: Data(bookID.utf8))
-        let name = digest.map { String(format: "%02x", $0) }.joined() + ".json"
-        return directory.appendingPathComponent(name, isDirectory: false)
+        return digest.map { String(format: "%02x", $0) }.joined() + ".json"
+    }
+
+    /// 書き込み。**親のフォルダは作らない**(外から消されたら作り直さない ―― 以前の書き方のまま。表 4「書き込みの前のフォルダ作り」)。
+    private nonisolated static func write(_ data: Data, as name: String, in folder: DocumentFolder) {
+        try? folder.write(data, as: name, creatingFolders: false)
     }
 
     /// `nonisolated`: ファイルの読み出しとJSONの復元をactorの上で行わないため
-    /// (directoryのコメント参照)。`async`のまま残してあるのは、呼び出し側の`await`を
+    /// (folderのコメント参照)。`async`のまま残してあるのは、呼び出し側の`await`を
     /// そのまま有効にしておくためと、将来actorの状態が要るようになったときに
     /// 呼び出し側を変えずに済むため。
     ///
@@ -251,12 +248,16 @@ actor BookPageListCache {
     /// PageLoader(actor)から呼べばそのactorの上で、画面やViewModel(MainActor)から呼べばメインスレッドで
     /// ファイルI/Oが走っていた。`@concurrent`を付けて初めてグローバルエグゼキュータへ移る。
     /// この型の他の`nonisolated async`も同じ理由で付けてある。
+    /// 読み出しと復元は FileIO の上で(段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
     @concurrent nonisolated func pageList(forBookID bookID: String) async -> Entry? {
-        guard let url = fileURL(forBookID: bookID),
-              let data = try? Data(contentsOf: url),
-              let entry = try? JSONDecoder().decode(Entry.self, from: data)
-        else { return nil }
-        return entry
+        guard let folder else { return nil }
+        let name = Self.entryName(forBookID: bookID)
+        return await FileIO.perform { Self.read(name, in: folder) }
+    }
+
+    private nonisolated static func read(_ name: String, in folder: DocumentFolder) -> Entry? {
+        guard let data = folder.read(name) else { return nil }
+        return try? JSONDecoder().decode(Entry.self, from: data)
     }
 
     /// `nonisolated`の理由はpageList(forBookID:)と同じ。
@@ -265,9 +266,23 @@ actor BookPageListCache {
     /// 出した以上、書き込み途中のファイルを他のタスクが読みうるため、読み手が常に
     /// 「以前の内容」か「完成した内容」のどちらかしか見ないようにしておく必要がある。
     @concurrent nonisolated func store(_ entry: Entry, forBookID bookID: String) async {
-        guard let url = fileURL(forBookID: bookID) else { return }
+        guard let folder else { return }
+        let name = Self.entryName(forBookID: bookID)
+        // 読み比べ・符号化・書き込みは FileIO の上で(段 10)。
+        let written = await FileIO.perform(qos: .utility) { Self.store(entry, as: name, in: folder) }
+
+        // 起動後の最初の書き込みと、その後は一定量書き足すたびに容量を点検する(ThumbnailDiskCacheと同じ考え方)。
+        // 1冊あたり数十KB程度と小さいが、二度と開かない本のぶんが際限なく積もらないようにしておく。
+        // 判定はhasTrimmedと帳簿の読み書きを伴うのでactor上で行い、実際の走査はその外で行う(走査中に他のページ一覧の
+        // 読み出しを待たせないため)。直下だけを見る。
+        guard await claimTrim(afterWriting: written) else { return }
+        await FileIO.perform(qos: .utility) { folder.trim(toFit: Self.maxTotalBytes, recursive: false) }
+    }
+
+    /// 書いたバイト数を返す(同じ中身で書かなかったら 0)。
+    private nonisolated static func store(_ entry: Entry, as name: String, in folder: DocumentFolder) -> Int {
         var entry = entry
-        let previousData = try? Data(contentsOf: url)
+        let previousData = folder.read(name)
         // 本を開くたびに書き直すが、ページ寸法は読み込みでは分からない(Entry.pageSizesの
         // コメント参照)。同じ本体なら前回のぶんを引き継ぐ。
         if entry.fingerprint != nil, entry.pageSizes == nil || entry.sourceProbe == nil, let previousData,
@@ -280,24 +295,16 @@ actor BookPageListCache {
             // 取り込むものが無かった記録も同じ本体のあいだ引き継ぐ(Entry.sourceProbe)。
             if entry.sourceProbe == nil { entry.sourceProbe = previous.sourceProbe }
         }
-        guard let data = try? Self.encode(entry) else { return }
+        guard let data = try? Self.encode(entry) else { return 0 }
         // 中身が前と同じなら書き直さない(2026-09-25 の監査。本を開くたび・隣の本へ移るたびに、同じ中身の数十 KB を
-        // 書き直していた)。刈り込み(trimIfNeeded)は更新日時で古いものから捨てるので、触った印だけ付ける(古いときだけ ――
-        // DiskCacheAccessStamp)。
-        var written = 0
+        // 書き直していた)。刈り込み(窓口の `trim`)は更新日時で古いものから捨てるので、触った印だけ付ける(古いときだけ ――
+        // 窓口の `touchIfStale`)。
         if data == previousData {
-            DiskCacheAccessStamp.touchIfStale(url.path)
-        } else {
-            try? data.write(to: url, options: .atomic)
-            written = data.count
+            folder.touchIfStale(name)
+            return 0
         }
-
-        // 起動後の最初の書き込みと、その後は一定量書き足すたびに容量を点検する(ThumbnailDiskCacheと同じ考え方)。
-        // 1冊あたり数十KB程度と小さいが、二度と開かない本のぶんが際限なく積もらないようにしておく。
-        // 判定はhasTrimmedと帳簿の読み書きを伴うのでactor上で行い、実際の走査はその外で行う(走査中に他のページ一覧の
-        // 読み出しを待たせないため)。
-        guard await claimTrim(afterWriting: written), let directory else { return }
-        Self.trimIfNeeded(in: directory)
+        write(data, as: name, in: folder)
+        return data.count
     }
 
     /// 保存済みのページ寸法(Entry.pageSizes)。本体の指紋が一致するときだけ返す。
@@ -317,12 +324,15 @@ actor BookPageListCache {
     @concurrent nonisolated func storePageSizes(
         _ sizes: [String: [Int]], forBookID bookID: String, fingerprint: Entry.Fingerprint
     ) async {
-        guard !sizes.isEmpty,
-              let url = fileURL(forBookID: bookID),
-              let data = try? Data(contentsOf: url),
-              var entry = try? JSONDecoder().decode(Entry.self, from: data),
-              entry.fingerprint == fingerprint
-        else { return }
+        guard !sizes.isEmpty, let folder else { return }
+        let name = Self.entryName(forBookID: bookID)
+        await FileIO.perform(qos: .utility) { Self.storePageSizes(sizes, as: name, fingerprint: fingerprint, in: folder) }
+    }
+
+    private nonisolated static func storePageSizes(
+        _ sizes: [String: [Int]], as name: String, fingerprint: Entry.Fingerprint, in folder: DocumentFolder
+    ) {
+        guard var entry = read(name, in: folder), entry.fingerprint == fingerprint else { return }
         // 測り方の版が違う古い寸法は混ぜない(捨てて、今の測り方の寸法だけにする)。
         let isCurrent = entry.pageSizesVersion == Entry.currentPageSizesVersion
         var merged = isCurrent ? entry.pageSizes ?? [:] : [:]
@@ -330,8 +340,8 @@ actor BookPageListCache {
         guard !isCurrent || merged != entry.pageSizes else { return }
         entry.pageSizes = merged
         entry.pageSizesVersion = Entry.currentPageSizesVersion
-        guard let encoded = try? Self.encode(entry) else { return }
-        try? encoded.write(to: url, options: .atomic)
+        guard let encoded = try? encode(entry) else { return }
+        write(encoded, as: name, in: folder)
     }
 
     /// 書き出す形。**鍵を並べて**書く(`pageSizes` は辞書なので、並べないと書くたびに順が変わり、中身が同じでもバイト列が
@@ -358,18 +368,19 @@ actor BookPageListCache {
     /// 書く(Entry そのものは本の読み込みが作る。storePageSizes と同じ)。
     @concurrent nonisolated func storeSourceProbe(_ probe: Entry.SourceProbe, forBookID bookID: String, sourceURL: URL) async {
         // 指紋は FileIO で(sourceProbe と同じ理由)。
-        guard let fingerprint = await FileIO.perform(qos: .utility, { Entry.Fingerprint.current(for: sourceURL) }),
-              let url = fileURL(forBookID: bookID),
-              let data = try? Data(contentsOf: url),
-              var entry = try? JSONDecoder().decode(Entry.self, from: data),
-              entry.fingerprint == fingerprint
-        else { return }
-        var merged = entry.sourceProbe ?? Entry.SourceProbe()
-        merged.merge(probe)
-        guard merged != entry.sourceProbe else { return }
-        entry.sourceProbe = merged
-        guard let encoded = try? Self.encode(entry) else { return }
-        try? encoded.write(to: url, options: .atomic)
+        guard let folder else { return }
+        let name = Self.entryName(forBookID: bookID)
+        await FileIO.perform(qos: .utility) {
+            guard let fingerprint = Entry.Fingerprint.current(for: sourceURL),
+                  var entry = Self.read(name, in: folder), entry.fingerprint == fingerprint
+            else { return }
+            var merged = entry.sourceProbe ?? Entry.SourceProbe()
+            merged.merge(probe)
+            guard merged != entry.sourceProbe else { return }
+            entry.sourceProbe = merged
+            guard let encoded = try? Self.encode(entry) else { return }
+            Self.write(encoded, as: name, in: folder)
+        }
     }
 
     /// 起動後まだ容量点検を行っていないか、前回から上限の 1 割を書き足していれば、行う権利を1つだけ取得する。
@@ -381,69 +392,30 @@ actor BookPageListCache {
         return true
     }
 
-    /// 上限を超えていたら、最終アクセスが古いものから削除する。
-    /// `nonisolated static`: ディレクトリ全走査をactorの上で行わないため。
-    private nonisolated static func trimIfNeeded(in directory: URL) {
-        // 大きさはディスクの上で確保されている量で数える(DiskFootprint)。
-        let keys: [URLResourceKey] = Array(DiskFootprint.resourceKeys) + [.contentModificationDateKey, .isRegularFileKey]
-        guard let contents = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: keys
-        ) else { return }
-
-        var files: [(url: URL, size: Int, date: Date)] = []
-        var total = 0
-        for url in contents {
-            guard let values = try? url.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true
-            else { continue }
-            let size = DiskFootprint.bytes(values)
-            files.append((url, size, values.contentModificationDate ?? .distantPast))
-            total += size
-        }
-        guard total > Self.maxTotalBytes else { return }
-
-        // 上限の8割まで落とす(削除のたびにすぐ上限へ戻らないようにするため)。
-        let target = Self.maxTotalBytes * 8 / 10
-        for file in files.sorted(by: { $0.date < $1.date }) {
-            guard total > target else { break }
-            try? FileManager.default.removeItem(at: file.url)
-            total -= file.size
-        }
-    }
-
-    /// いまディスク上で占めている合計バイト数(環境設定「キャッシュ」の表示用)。
-    /// `nonisolated`: ディレクトリの走査をactorの上で行わないため(directoryのコメント参照)。
-    /// `@concurrent`が無いと、環境設定の画面から呼んだときにメインスレッドで走査になる
-    /// (pageList(forBookID:)のコメント参照)。
+    /// いまディスク上で占めている合計バイト数(環境設定「キャッシュ」の表示用。直下だけ)。
+    /// `nonisolated`: ディレクトリの走査をactorの上で行わないため(folderのコメント参照)。走査は FileIO の上(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
-        guard let directory,
-              let contents = try? FileManager.default.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: Array(DiskFootprint.resourceKeys) + [.isRegularFileKey]
-              )
-        else { return 0 }
-        return contents.reduce(0) { total, url in
-            guard let values = try? url.resourceValues(forKeys: DiskFootprint.resourceKeys.union([.isRegularFileKey])),
-                  values.isRegularFile == true
-            else { return total }
-            return total + DiskFootprint.bytes(values)
-        }
+        guard let folder else { return 0 }
+        return await FileIO.perform(qos: .utility) { folder.totalBytes(recursive: false) }
     }
 
     /// 1 冊ぶんを捨てる(本ごとの保存データの削除。中身は本のパスとページ名なので、保存データを消したのに残すと消え残りになる。
     /// 2026-09-22 の監査)。
     @concurrent nonisolated func remove(forBookIDs bookIDs: [String]) async {
-        for bookID in bookIDs {
-            guard let url = fileURL(forBookID: bookID) else { continue }
-            try? FileManager.default.removeItem(at: url)
-        }
+        guard let folder else { return }
+        let names = bookIDs.map(Self.entryName(forBookID:))
+        await FileIO.perform(qos: .utility) { names.forEach(folder.remove) }
     }
 
     /// キャッシュを丸ごと捨てる(環境設定「リセット」タブの一括削除、および「キャッシュ」タブの
-    /// 「ページ一覧のキャッシュを今すぐ削除」から呼ばれる)。
-    func removeAll() {
-        guard let directory else { return }
-        try? FileManager.default.removeItem(at: directory)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    /// 「ページ一覧のキャッシュを今すぐ削除」から呼ばれる)。消した後に空の置き場を作り直す(書き込みは親のフォルダを
+    /// 作らないため。リソースモニタのページ一覧の行も「—」ではなく 0 になる)。削除は FileIO の上(段 10)。
+    func removeAll() async {
+        guard let folder else { return }
+        await FileIO.perform(qos: .utility) {
+            folder.removeAll()
+            try? folder.create()
+        }
         hasTrimmed = false
         bytesWrittenSinceTrim = 0
     }

@@ -92,7 +92,7 @@ struct ShelfCoverSeparationTests {
         // 棚に出ている絵(= 分離前から見えていたもの)。これがその絵の最後の1枚。
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 7), for: item.id)
         library.collections.setCoverStatus(.ready, aspect: 1, for: item)
-        let coverURL = library.collectionCovers.url(for: item.id)
+        let coverURL = library.collectionCovers.document(for: item.id).fileURLForTesting
         let before = try Data(contentsOf: coverURL)
 
         try makeLostExternalCover(forBookID: item.bookID, sourceURL: url, in: library)
@@ -112,7 +112,7 @@ struct ShelfCoverSeparationTests {
 
         #expect(extractor.extractionAttemptCount == 0)
         // 引き取った実体は、棚に出ていた JPEG **そのもの**(焼き直していない)。
-        let storedURL = try #require(library.layouts.coverSourceStore.url(forFileName: storedName))
+        let storedURL = try #require(library.layouts.coverSourceStore.document(forFileName: storedName)?.fileURLForTesting)
         #expect(try Data(contentsOf: storedURL) == before)
         // そして `CollectionCovers` 側には触れていない。
         #expect(try Data(contentsOf: coverURL) == before)
@@ -255,7 +255,7 @@ struct ShelfCoverSeparationTests {
 
         try await library.layouts.setShelfCoverImage(forBookID: bookID, anchors: nil, fileURL: imageURL)
         let storedName = try #require(library.layouts.shelfCoverImageFileName(forBookID: bookID))
-        let storedURL = try #require(library.layouts.coverSourceStore.url(forFileName: storedName))
+        let storedURL = try #require(library.layouts.coverSourceStore.document(forFileName: storedName)?.fileURLForTesting)
 
         // 利用者が元ファイルを捨てても、複製は残っていて表紙は出せる。
         try FileManager.default.removeItem(at: imageURL)
@@ -263,8 +263,9 @@ struct ShelfCoverSeparationTests {
         #expect(PageColorReader.number(in: data) == 9)
 
         // 既定へ戻せば複製も消える(参照されない絵を残さない)。
+        // 消すのは FileIO の上で、終わりは待たない(段 10 ―― 以前はメインで同期に消した)。
         library.layouts.clearShelfCover(forBookID: bookID)
-        #expect(FileManager.default.fileExists(atPath: storedURL.path) == false)
+        #expect(await eventually { !FileManager.default.fileExists(atPath: storedURL.path) })
     }
 
     @Test("指定した画像の表紙は、本の実体が見つからなくても作れる")
@@ -302,14 +303,14 @@ struct ShelfCoverSeparationTests {
     @Test("画像として読めないものは保管庫に入らない")
     func theStoreRejectsNonImages() async throws {
         let temporary = try TemporaryDirectory("shelf-sep-reject")
-        let store = CollectionCoverSourceStore(directory: temporary.file("sources"))
+        let store = CollectionCoverSourceStore(folder: DocumentFolder(testRoot: temporary.file("sources")))
         let notAnImage = temporary.file("evil.png")
         try Data("<?xml version=\"1.0\"?><svg/>".utf8).write(to: notAnImage)
 
         await #expect(throws: (any Error).self) { try await store.store(imageAt: notAnImage) }
         // 何も書かれていない(壊れたファイルが保管庫に残らない)。
         let contents = try? FileManager.default.contentsOfDirectory(
-            at: store.directory, includingPropertiesForKeys: nil
+            at: store.folder.url, includingPropertiesForKeys: nil
         )
         #expect((contents ?? []).isEmpty)
     }
@@ -317,12 +318,12 @@ struct ShelfCoverSeparationTests {
     @Test("保管庫の外を指すファイル名は組み立てられない")
     func theStoreRefusesToLeaveItsDirectory() throws {
         let temporary = try TemporaryDirectory("shelf-sep-escape")
-        let store = CollectionCoverSourceStore(directory: temporary.file("sources"))
+        let store = CollectionCoverSourceStore(folder: DocumentFolder(testRoot: temporary.file("sources")))
 
-        #expect(store.url(forFileName: "../escaped.jpg") == nil)
-        #expect(store.url(forFileName: "sub/dir.jpg") == nil)
-        #expect(store.url(forFileName: "..") == nil)
-        #expect(store.url(forFileName: "") == nil)
-        #expect(store.url(forFileName: "ok.jpg") != nil)
+        #expect(store.document(forFileName: "../escaped.jpg") == nil)
+        #expect(store.document(forFileName: "sub/dir.jpg") == nil)
+        #expect(store.document(forFileName: "..") == nil)
+        #expect(store.document(forFileName: "") == nil)
+        #expect(store.document(forFileName: "ok.jpg") != nil)
     }
 }

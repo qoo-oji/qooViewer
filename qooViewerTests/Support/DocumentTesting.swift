@@ -7,3 +7,10 @@ extension DocumentRef {
         DocumentRef(folder: DocumentFolder(testRoot: url.deletingLastPathComponent()), name: url.lastPathComponent)
     }
 }
+
+extension DocumentRef {
+    /// 文書のファイルの場所(テストが中身を直に確かめる・壊すため)。
+    nonisolated var fileURLForTesting: URL {
+        folder.url.appendingPathComponent(name, isDirectory: false)
+    }
+}

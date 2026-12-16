@@ -24,18 +24,18 @@ nonisolated struct BookDiskCaches: Sendable {
         self.thumbnails = thumbnails
     }
 
-    /// `directory` の下に 2 つのキャッシュを作る(テストの口)。サムネイルのキャッシュは既定で無効なので、
+    /// `folder` の下に 2 つのキャッシュを作る(テストの口)。サムネイルのキャッシュは既定で無効なので、
     /// 使う側が `configure(isEnabled: true, …)` を押し込むこと(`ThumbnailDiskCache.Configuration` 参照)。
-    init(directory: URL) {
-        let pageLists = directory.appendingPathComponent("BookPageLists", isDirectory: true)
-        let thumbnails = directory.appendingPathComponent("Thumbnails", isDirectory: true)
+    init(folder: DocumentFolder) {
+        let pageLists = folder.subfolder("BookPageLists")
+        let thumbnails = folder.subfolder("Thumbnails")
         // ページ一覧の保管庫は自分ではフォルダを作らない(既定の置き場所は `shared` を作るときに作られる)。
         for folder in [pageLists, thumbnails] {
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? folder.create()
         }
         self.init(
-            pageLists: BookPageListCache(directory: pageLists),
-            thumbnails: ThumbnailDiskCache(directory: thumbnails)
+            pageLists: BookPageListCache(folder: pageLists),
+            thumbnails: ThumbnailDiskCache(folder: thumbnails)
         )
     }
 }

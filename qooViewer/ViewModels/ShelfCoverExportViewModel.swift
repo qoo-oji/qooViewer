@@ -17,7 +17,7 @@ final class ShelfCoverExportViewModel: ObservableObject {
         /// zipの中で付くファイル名。
         let fileName: String
         /// 保管庫の中の実体。
-        let sourceURL: URL
+        let source: DocumentRef
     }
 
     @Published private(set) var rows: [Row] = []
@@ -56,7 +56,7 @@ final class ShelfCoverExportViewModel: ObservableObject {
     func reload(keepingSelection: Bool = false) {
         let previousIDs = Set(rows.map(\.bookID))
         rows = layoutStore.shelfCoverArchiveEntries().map {
-            Row(bookID: $0.bookID, fileName: $0.fileName, sourceURL: $0.sourceURL)
+            Row(bookID: $0.bookID, fileName: $0.fileName, source: $0.source)
         }
         let currentIDs = Set(rows.map(\.bookID))
         if keepingSelection {
@@ -125,7 +125,7 @@ final class ShelfCoverExportViewModel: ObservableObject {
             .filter { selectedBookIDs.contains($0.bookID) }
             .map {
                 ShelfCoverArchive.Entry(
-                    fileName: $0.fileName, bookID: $0.bookID, sourceURL: $0.sourceURL
+                    fileName: $0.fileName, bookID: $0.bookID, source: $0.source
                 )
             }
         guard !entries.isEmpty else { return }

@@ -20,11 +20,11 @@ struct CollectionTileImageStoreTests {
 
     private func makeHarness(_ label: String) throws -> Harness {
         let temporary = try TemporaryDirectory(label)
-        let covers = CollectionCoverStore(directory: temporary.file("covers"))
+        let covers = CollectionCoverStore(folder: DocumentFolder(testRoot: temporary.file("covers")))
         let directory = temporary.file("tiles")
         return Harness(
             covers: covers,
-            tiles: CollectionTileImageStore(coverStore: covers, directory: directory),
+            tiles: CollectionTileImageStore(coverStore: covers, folder: DocumentFolder(testRoot: directory)),
             directory: directory, temporary: temporary
         )
     }

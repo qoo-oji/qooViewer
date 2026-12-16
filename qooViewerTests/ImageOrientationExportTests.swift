@@ -91,7 +91,7 @@ struct ImageOrientationExportTests {
     @Test("保存したページ寸法は、測り方の版が今のものでなければ使わない(向きを反映する前の寸法を捨てる)")
     func storedPageSizesFromBeforeTheOrientationFixAreIgnored() async throws {
         let temporary = try TemporaryDirectory("pagelists-version")
-        let cache = BookPageListCache(directory: temporary.url)
+        let cache = BookPageListCache(folder: DocumentFolder(testRoot: temporary.url))
         let fingerprint = BookPageListCache.Entry.Fingerprint(
             modificationDate: Date(timeIntervalSinceReferenceDate: 0), fileSize: 100
         )

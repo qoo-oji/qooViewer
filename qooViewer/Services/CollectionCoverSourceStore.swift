@@ -44,40 +44,27 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     static let maxPixelSize: CGFloat = 1536
     static let jpegQuality: CGFloat = 0.85
 
-    /// 実際のアプリの保存先。ここではフォルダを作らない(最初の書き込み時に作る)。
-    /// CollectionCoverStore.defaultDirectory()と同じ作り。
-    static func defaultDirectory() -> URL {
-        let bundleID = Bundle.main.bundleIdentifier ?? "qooViewer"
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        return base.appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("CollectionCoverSources", isDirectory: true)
-    }
+    /// 置き場(文書の窓口。段 10)。
+    let folder: DocumentFolder
 
-    let directory: URL
-
-    /// - Parameter directory: nilなら実際のアプリの保存先。**テストは必ず一時フォルダを渡すこと**
+    /// - Parameter folder: nilなら実際のアプリの置き場(`DocumentFolder.collectionCoverSources`。ここではフォルダを作らない ――
+    ///   最初の書き込み時に作る)。**テストは必ず使い捨ての置き場を渡すこと**
     ///   (既定のままだと利用者の表紙の元画像を触ってしまう。CollectionCoverStore.initと同じ)。
     ///   静的な差し替え口ではなくインスタンスにしてあるのは、テストが並列に走るため ――
     ///   グローバルな1個を書き換える形だと、同時に走るテスト同士で保存先を奪い合う。
-    init(directory: URL? = nil) {
-        self.directory = directory ?? Self.defaultDirectory()
+    init(folder: DocumentFolder? = nil) {
+        self.folder = folder ?? .collectionCoverSources
     }
 
-    /// 保存済みファイル名から実際の場所を求める。
+    /// 保存済みファイル名から文書を求める(置き場の外の機能へ渡す参照)。
     ///
     /// **ファイル名は必ずここを通して組み立てる。** 保存名はこのアプリが振るUUIDなので普段は
-    /// 問題にならないが、DBの値をそのままパスへ継ぎ足す形にはしない ―― 将来zipから表紙を
+    /// 問題にならないが、DBの値をそのまま名前として使う形にはしない ―― 将来zipから表紙を
     /// 読み込む機能を足したときに、外から来た名前がここへ流れ込む余地を作らないため
-    /// (パス区切り・`..`・空文字を弾き、保管庫の外を指せないようにする)。
-    func url(forFileName fileName: String) -> URL? {
+    /// (パス区切り・`..`・空文字を弾き、保管庫の直下の外を指せないようにする)。
+    func document(forFileName fileName: String) -> DocumentRef? {
         guard Self.isValidFileName(fileName) else { return nil }
-        let url = directory.appendingPathComponent(fileName, isDirectory: false)
-        // 組み立てた結果が保管庫の直下から出ていないことを、最後にもう一度確かめる。
-        guard url.deletingLastPathComponent().standardizedFileURL.path
-            == directory.standardizedFileURL.path
-        else { return nil }
-        return url
+        return DocumentRef(folder: folder, name: fileName)
     }
 
     private static func isValidFileName(_ fileName: String) -> Bool {
@@ -110,16 +97,17 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     /// プロセス全体に効くので、開いたままこの関数を待てばよい(LayoutStore.setShelfCoverImage)。
     ///
     /// ファイルを読むのは `FileIO` の上で(2026-10-25 のハング・クラッシュの監査 A6-6)。画像は利用者が選んだ任意の場所(ネットワーク上も)
-    /// にあり、協調スレッドの上で読むと応答しない共有で 1 本が塞がった。復号と書き出しはここ(協調スレッド)で。
+    /// にあり、協調スレッドの上で読むと応答しない共有で 1 本が塞がった。復号はここ(協調スレッド)で、保管庫への書き込みは FileIO の上
+    /// (段 10)。
     @concurrent func store(imageAt fileURL: URL) async throws -> String {
         let data = try await FileIO.perform { try Data(contentsOf: fileURL, options: .mappedIfSafe) }
-        return try store(imageData: data)
+        return try await store(imageData: data)
     }
 
     /// 上のデータ版。復号 → 長辺maxPixelSizeまで縮小 → JPEGで書き出す。
     ///
     /// `ImageDecoder.decode`を通すので、画素数の上限(デコード爆弾よけ)もそちらの判断に乗る。
-    func store(imageData data: Data) throws -> String {
+    func store(imageData data: Data) async throws -> String {
         guard let image = ImageDecoder.decode(data, maxPixelSize: Self.maxPixelSize) else {
             throw StoreError.notAnImage
         }
@@ -131,7 +119,8 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
             destination, image, [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality] as CFDictionary
         )
         guard CGImageDestinationFinalize(destination) else { throw StoreError.encodeFailed }
-        return try write(output as Data, fileExtension: "jpg")
+        let encoded = output as Data
+        return try await FileIO.perform { try write(encoded, fileExtension: "jpg") }
     }
 
     /// 外から持ち込まれた画像(zipから読み込んだコレクション表紙)を取り込む。
@@ -146,12 +135,13 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     ) async -> Result<(fileName: String, wasReencoded: Bool), ImageIntegrityCheck.Reason> {
         switch ImageIntegrityCheck.inspect(data, maxPixelSize: maxPixelSize) {
         case .verbatim(let fileExtension):
-            guard let fileName = try? store.write(data, fileExtension: fileExtension) else {
+            // 書き込みは FileIO の上で(段 10)。
+            guard let fileName = await FileIO.perform({ try? store.write(data, fileExtension: fileExtension) }) else {
                 return .failure(.unreadable)
             }
             return .success((fileName, false))
         case .reencode(let reason):
-            guard let fileName = try? store.store(imageData: data) else { return .failure(reason) }
+            guard let fileName = try? await store.store(imageData: data) else { return .failure(reason) }
             return .success((fileName, true))
         case .rejected(let reason):
             return .failure(reason)
@@ -163,41 +153,31 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     ///
     /// 復号し直さないのは、移行元が`CollectionCovers/<itemID>.jpg` ―― 既に長辺768pxまで
     /// 縮めてこのアプリがエンコードしたJPEG ―― だから。ここで焼き直すとJPEGの世代がもう1つ
-    /// 増えるだけで、得るものが何も無い。
-    func storeCopy(of fileURL: URL) throws -> String {
-        let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
+    /// 増えるだけで、得るものが何も無い。複製元が無ければ投げる。
+    func storeCopy(of source: DocumentRef) throws -> String {
+        guard let data = source.read(mapped: true) else { throw CocoaError(.fileReadNoSuchFile) }
         return try write(data, fileExtension: "jpg")
     }
 
     /// バイト列をそのまま保管庫へ書き、保存名を返す。**内部用** ―― 外から来たバイト列を
     /// この入り口へ直接流さないこと(必ず`inspectAndStore`を通す)。
+    /// 呼んだスレッドで書く(呼ぶ側が FileIO の中から呼ぶ)。
     fileprivate func write(_ data: Data, fileExtension: String) throws -> String {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let fileName = UUID().uuidString + "." + fileExtension
-        guard let url = url(forFileName: fileName) else { throw StoreError.encodeFailed }
-        // 書き込み途中のファイルを表示側が読まないように(CollectionCoverStore.writeと同じ)。
-        try data.write(to: url, options: .atomic)
+        guard let document = document(forFileName: fileName) else { throw StoreError.encodeFailed }
+        // 書き込み途中のファイルを表示側が読まないように(窓口の `write` は原子的。CollectionCoverStore.writeと同じ)。
+        try folder.write(data, as: document.name)
         return fileName
     }
 
     // MARK: - 削除
 
     /// 1件消す。行(BookLayoutSettings)から参照を外す側が、**外す前に**名前を控えて呼ぶこと
-    /// (CollectionCoverStore.remove(_:)と同じ約束)。
+    /// (CollectionCoverStore.remove(_:)と同じ約束)。消すのは FileIO の上で、終わりは待たない(段 10 ―― 以前は呼んだスレッド、
+    /// LayoutStore のメインで消していた)。名前は UUID なので、後から同じ名前で書かれることは無い。
     func remove(fileName: String?) {
-        guard let fileName, let url = url(forFileName: fileName) else { return }
-        try? FileManager.default.removeItem(at: url)
-    }
-
-    /// フォルダごと消す(「すべてのデータを削除」)。
-    func removeAll() {
-        try? FileManager.default.removeItem(at: directory)
-    }
-
-    /// 「すべてのデータを削除」等、保管庫のインスタンスを持たない画面から呼ぶ入り口
-    /// (CollectionCoverStore.removeDefaultDirectory()と同じ趣旨)。
-    static func removeDefaultDirectory() {
-        try? FileManager.default.removeItem(at: defaultDirectory())
+        guard let fileName, let document = document(forFileName: fileName) else { return }
+        FileIO.submit(qos: .utility) { document.folder.remove(document.name) }
     }
 
     /// どの行からも参照されていないファイルを掃除する。起動時に1回だけ呼ぶ
@@ -215,55 +195,39 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     /// **参照が戻っていれば隔離から戻す**(DBをバックアップから戻した・修復した、など)。
     ///
     /// - Parameter now: 隔離した時刻と経過の判定に使う(**テストのための口**)。
+    /// 呼んだスレッドで走る(呼ぶ側が FileIO の中から呼ぶ)。
     func sweepOrphans(keeping fileNames: Set<String>, now: Date = Date()) {
-        let fileManager = FileManager.default
-        let quarantine = directory.appendingPathComponent(Self.quarantineFolderName, isDirectory: true)
+        let quarantine = folder.subfolder(Self.quarantineFolderName)
+        func quarantined(_ name: String) -> String { "\(Self.quarantineFolderName)/\(name)" }
 
         // 1. 参照が戻っているものを隔離から戻す(同名のファイルが保管庫に無いときだけ)。
-        if let quarantined = try? fileManager.contentsOfDirectory(at: quarantine, includingPropertiesForKeys: nil) {
-            for url in quarantined where fileNames.contains(url.lastPathComponent) {
-                let restored = directory.appendingPathComponent(url.lastPathComponent, isDirectory: false)
-                guard !fileManager.fileExists(atPath: restored.path) else { continue }
-                try? fileManager.moveItem(at: url, to: restored)
-            }
+        for entry in quarantine.entries() where fileNames.contains(entry.name) {
+            guard !folder.exists(entry.name) else { continue }
+            try? folder.move(quarantined(entry.name), to: entry.name)
         }
 
         // 2. 参照の無いものを隔離する。隔離した時刻を更新時刻に刻む(期限はそこから数える)。
-        if let urls = try? fileManager.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.isDirectoryKey]
-        ) {
-            for url in urls where !fileNames.contains(url.lastPathComponent) {
-                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
-                guard values?.isDirectory != true else { continue }
-                // **書いたばかりのファイルは触らない**(`recentFileGrace`のコメント)。
-                if let modified = values?.contentModificationDate, abs(now.timeIntervalSince(modified)) < Self.recentFileGrace {
-                    continue
-                }
-                try? fileManager.createDirectory(at: quarantine, withIntermediateDirectories: true)
-                let destination = quarantine.appendingPathComponent(url.lastPathComponent, isDirectory: false)
-                try? fileManager.removeItem(at: destination)
-                guard (try? fileManager.moveItem(at: url, to: destination)) != nil else { continue }
-                // **刻めなかったら隔離から戻す**(監査で指摘 2026-09-13)。刻めないまま置くと、
-                // すぐ下の3.が元の更新時刻で期限を判定し、30日より古い画像をこの場で消してしまう
-                // ―― 隔離の猶予がこの画像にだけ効かない。戻しておけば次の起動でやり直せる。
-                do {
-                    try fileManager.setAttributes([.modificationDate: now], ofItemAtPath: destination.path)
-                } catch {
-                    try? fileManager.moveItem(at: destination, to: url)
-                }
+        for entry in folder.entries() where !fileNames.contains(entry.name) {
+            guard !entry.isFolder else { continue }
+            // **書いたばかりのファイルは触らない**(`recentFileGrace`のコメント)。
+            if let modified = entry.modified, abs(now.timeIntervalSince(modified)) < Self.recentFileGrace {
+                continue
+            }
+            folder.remove(quarantined(entry.name))
+            guard (try? folder.move(entry.name, to: quarantined(entry.name))) != nil else { continue }
+            // **刻めなかったら隔離から戻す**(監査で指摘 2026-09-13)。刻めないまま置くと、
+            // すぐ下の3.が元の更新時刻で期限を判定し、30日より古い画像をこの場で消してしまう
+            // ―― 隔離の猶予がこの画像にだけ効かない。戻しておけば次の起動でやり直せる。
+            do {
+                try folder.setModified(quarantined(entry.name), to: now)
+            } catch {
+                try? folder.move(quarantined(entry.name), to: entry.name)
             }
         }
 
         // 3. 期限を過ぎた隔離を消す。
-        guard let quarantined = try? fileManager.contentsOfDirectory(
-            at: quarantine, includingPropertiesForKeys: [.contentModificationDateKey]
-        ) else { return }
-        for url in quarantined {
-            let movedAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
-                .contentModificationDate ?? now
-            if now.timeIntervalSince(movedAt) > Self.orphanRetention {
-                try? fileManager.removeItem(at: url)
-            }
+        for entry in quarantine.entries() where now.timeIntervalSince(entry.modified ?? now) > Self.orphanRetention {
+            quarantine.remove(entry.name)
         }
     }
 
@@ -279,14 +243,4 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     static let recentFileGrace: TimeInterval = 10 * 60
     /// 隔離先のフォルダ名(保管庫の中)。先頭の`.`はFinderで見えなくするため。
     static let quarantineFolderName = ".orphaned"
-
-    /// 保管庫が使っているディスク容量(サイドパネルの「リソース」モードの内訳用)。
-    func totalByteCount() -> Int64 {
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: Array(DiskFootprint.resourceKeys)
-        ) else { return 0 }
-        return urls.reduce(into: Int64(0)) { total, url in
-            total += Int64(DiskFootprint.bytes(of: url) ?? 0)
-        }
-    }
 }

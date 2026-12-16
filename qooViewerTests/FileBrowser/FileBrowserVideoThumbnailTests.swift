@@ -164,7 +164,7 @@ struct FileBrowserVideoThumbnailTests {
         let folder = try temporary.directory("shelf")
         try Data("not real video bytes".utf8).write(to: folder.appendingPathComponent("ok.mp4"))
         try Data("not real video bytes either".utf8).write(to: folder.appendingPathComponent("broken.mp4"))
-        let disk = FileBrowserThumbnailDiskCache(directory: temporary.file("cache"))
+        let disk = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
         let loader = ScriptedVideoLoader { url in
             url.lastPathComponent == "ok.mp4" ? PageImageFactory.cgImage(number: 6) : nil
         }
@@ -187,7 +187,7 @@ struct FileBrowserVideoThumbnailTests {
         let suite = PreferencesSuite()
         let preferences = suite.makePreferences()
         let temporary = try TemporaryDirectory("video-pref")
-        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")))
+        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))))
         provider.connect(preferences: preferences)
         #expect(provider.includesVideo)
         preferences.fileBrowserVideoThumbnailsEnabled = false
@@ -231,7 +231,7 @@ struct FileBrowserVideoThumbnailTests {
         let temporary = try TemporaryDirectory(label)
         let root = try temporary.directory("favorite")
         return WarmerFixture(
-            temporary: temporary, root: root, disk: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")),
+            temporary: temporary, root: root, disk: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))),
             loader: ScriptedVideoLoader(result)
         )
     }
@@ -275,7 +275,7 @@ struct FileBrowserVideoThumbnailTests {
             let filler = directory.appendingPathComponent("zz/filler.jpg")
             try FileManager.default.createDirectory(at: filler.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(count: usage).write(to: filler)
-            let cache = FileBrowserThumbnailDiskCache(directory: directory, configuration: .init(isEnabled: true, maxTotalBytes: limit))
+            let cache = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: directory), configuration: .init(isEnabled: true, maxTotalBytes: limit))
             let warmer = FileBrowserVideoThumbnailWarmer(
                 dependencies: .init(
                     diskCache: cache, loader: fixture.loader, isRemote: { _ in false }, isDataless: { _ in false },

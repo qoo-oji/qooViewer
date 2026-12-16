@@ -94,8 +94,8 @@ struct CollectionStageFiveTimingTests {
         let rows = Records(container: container)
         let metadata = BookMetadataStore(rows: rows)
         let rules = MetadataRulesStore(document: .testFile(disk.file("settings.json")), legacyDefaults: rulesLease.defaults)
-        let covers = CollectionCoverStore(directory: disk.file("covers"))
-        let tiles = CollectionTileImageStore(coverStore: covers, directory: disk.file("tiles"))
+        let covers = CollectionCoverStore(folder: DocumentFolder(testRoot: disk.file("covers")))
+        let tiles = CollectionTileImageStore(coverStore: covers, folder: DocumentFolder(testRoot: disk.file("tiles")))
         let resolver = BookTitleResolver(metadataStore: metadata, rulesStore: rules)
         let clock = ContinuousClock()
         var store: CollectionStore?

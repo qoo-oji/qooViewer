@@ -339,7 +339,7 @@ final class CoverOverrideController: ObservableObject {
             let pageOrderOverride = settings?.pageOrderOverride
             snapshot = CoverImageResolver.OverrideSnapshot(
                 coverPageKey: coverPageKey,
-                imageFileURL: await layoutStore.resolvedExternalCoverURL(forBookID: bookID),
+                chosenImage: await layoutStore.resolvedExternalCoverURL(forBookID: bookID).map { .external($0) },
                 pageOrderOverride: pageOrderOverride,
                 excludedKeys: excludedKeys,
                 pageRotations: layoutStore.pageRotations(forBookID: bookID)
@@ -348,14 +348,15 @@ final class CoverOverrideController: ObservableObject {
         var scopedURLs: [URL] = []
         defer { scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() } }
         // 書き出し用の外部カバーはブックマークで指している利用者のファイルなので、読む間だけ開く。
-        if target == .coverImage, let imageURL = snapshot.imageFileURL, imageURL.startAccessingSecurityScopedResource() {
+        if target == .coverImage, case .external(let imageURL)? = snapshot.chosenImage,
+           imageURL.startAccessingSecurityScopedResource() {
             scopedURLs.append(imageURL)
         }
-        let bookURL = snapshot.imageFileURL == nil ? await resolveURL(bookID) : nil
+        let bookURL = snapshot.chosenImage == nil ? await resolveURL(bookID) : nil
         if let bookURL, bookURL.startAccessingSecurityScopedResource() {
             scopedURLs.append(bookURL)
         }
-        guard snapshot.imageFileURL != nil || bookURL != nil else { return nil }
+        guard snapshot.chosenImage != nil || bookURL != nil else { return nil }
         // 本を開く読み込みは、表示名の読み込みと同じ枠(同時に 2 冊)で順番を待つ。待っている間にカーソルが離れた
         // (呼び出し元が取り消された)なら始めない(2026-09-23 の 3 回目の監査の低: 以前は枠も取り消しの確かめも無く、名前の列を
         // なぞるだけで本の読み込みが何冊も重なった)。

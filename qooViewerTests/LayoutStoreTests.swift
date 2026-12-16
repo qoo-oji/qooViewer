@@ -456,8 +456,8 @@ struct LayoutStoreTests {
         let library = try InMemoryLibrary(label: "layout-sweep-no-refs")
         defer { library.close() }
         let store = library.layouts.coverSourceStore
-        let orphan = try store.store(imageData: PageImageFactory.jpeg(number: 1))
-        let url = try #require(store.url(forFileName: orphan))
+        let orphan = try await store.store(imageData: PageImageFactory.jpeg(number: 1))
+        let url = try #require(store.document(forFileName: orphan)).fileURLForTesting
         try FileManager.default.setAttributes(
             [.modificationDate: Date().addingTimeInterval(-2 * CollectionCoverSourceStore.recentFileGrace)], ofItemAtPath: url.path
         )
@@ -466,7 +466,7 @@ struct LayoutStoreTests {
         await sweep.value
 
         #expect(!FileManager.default.fileExists(atPath: url.path))
-        let quarantined = store.directory
+        let quarantined = store.folder.url
             .appendingPathComponent(CollectionCoverSourceStore.quarantineFolderName)
             .appendingPathComponent(orphan)
         #expect(FileManager.default.fileExists(atPath: quarantined.path))

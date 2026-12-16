@@ -87,7 +87,7 @@ struct FileBrowserThumbnailTests {
             fileSize: nil, typeDescription: nil, creationDate: nil, modificationDate: nil
         )
         let temporary = try TemporaryDirectory("thumb-app")
-        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")))
+        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))))
         let viaProvider = try #require(await provider.thumbnail(for: appEntry, kind: .application, pixelSize: 128))
         #expect(viaProvider.width == 128)
 
@@ -311,7 +311,7 @@ struct FileBrowserThumbnailTests {
 
         let entry = try #require(try FileBrowserListing.entries(in: folder).first { $0.url.lastPathComponent == "finder" })
         #expect(entry.isSymbolicLink)
-        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")))
+        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))))
         let viaProvider = try #require(await provider.thumbnail(for: entry, kind: .alias, pixelSize: 128, currentFolder: folder))
         #expect(viaProvider.width == 128)
         // 先がアプリなら、セルは影無しのアイコンとして描く。
@@ -346,7 +346,7 @@ struct FileBrowserThumbnailTests {
 
         // 一時フォルダはコンテナ(`~/Library/Containers`)の中で既定では保護下なので、規則の一覧は空にする。
         let provider = FileBrowserThumbnailProvider(
-            diskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")), protectedPrefixes: [], categoryPrefixes: []
+            diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))), protectedPrefixes: [], categoryPrefixes: []
         )
         // まだ解いていない: 同期の当たりは無く、出どころの鍵は自分のもの。
         #expect(provider.cachedThumbnail(for: linkEntry, kind: .alias, pixelSize: 128) == nil)
@@ -383,7 +383,7 @@ struct FileBrowserThumbnailTests {
         try FileManager.default.createSymbolicLink(atPath: toGone.path, withDestinationPath: "/Volumes/qooViewer-test-not-mounted")
         let goneEntry = try entry(toGone, in: links)
         let provider = FileBrowserThumbnailProvider(
-            diskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")), protectedPrefixes: [], categoryPrefixes: []
+            diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))), protectedPrefixes: [], categoryPrefixes: []
         )
         // 同時に頼んだ 2 つのセルは 1 つの頼みに束ねる。
         async let first = provider.thumbnail(for: goneEntry, kind: .alias, pixelSize: 128, currentFolder: links)
@@ -432,7 +432,7 @@ struct FileBrowserThumbnailTests {
         let bookEntry = try entry(book, in: shelf)
         let linkEntry = try entry(link, in: links)
         let provider = FileBrowserThumbnailProvider(
-            diskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")), layoutStore: library.layouts,
+            diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))), layoutStore: library.layouts,
             protectedPrefixes: [], categoryPrefixes: []
         )
         func number() async throws -> Int? {
@@ -472,7 +472,7 @@ struct FileBrowserThumbnailTests {
         library.layouts.setShelfCoverPageKey(
             forBookID: bookEntry.id, anchors: .probe(bookEntry.url), pageKey: second.sortKey, displayName: "002.jpg"
         )
-        let cache = FileBrowserThumbnailDiskCache(directory: temporary.file("cache"))
+        let cache = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
         func makeProvider() -> FileBrowserThumbnailProvider {
             FileBrowserThumbnailProvider(
                 diskCache: cache, layoutStore: library.layouts, protectedPrefixes: [], categoryPrefixes: []
@@ -613,7 +613,7 @@ struct FileBrowserThumbnailTests {
     func diskCacheRoundTripAndDisable() async throws {
         let temporary = try TemporaryDirectory("thumb-disk")
         let directory = temporary.file("cache")
-        let cache = FileBrowserThumbnailDiskCache(directory: directory)
+        let cache = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: directory))
         let key = FileBrowserThumbnailKey(volume: "v", inode: 1, modified: 2, size: 3)
         let data = PageImageFactory.jpeg(number: 4)
         await cache.store(data, for: key)
@@ -648,7 +648,7 @@ struct FileBrowserThumbnailTests {
         let url = folder.appendingPathComponent("book.cbz")
         try zip.write(to: url)
         let bookEntry = try entry(url, in: folder)
-        let disk = FileBrowserThumbnailDiskCache(directory: temporary.file("cache"))
+        let disk = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
 
         let provider = FileBrowserThumbnailProvider(diskCache: disk)
         let first = try #require(await provider.thumbnail(for: bookEntry, kind: .archive, pixelSize: 128))
@@ -673,7 +673,7 @@ struct FileBrowserThumbnailTests {
         try zip.write(to: url)
         let bookEntry = try entry(url, in: folder)
         let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: MountTable.current()))
-        let disk = FileBrowserThumbnailDiskCache(directory: temporary.file("cache"))
+        let disk = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
         _ = try #require(await FileBrowserThumbnailProvider(diskCache: disk).thumbnail(for: bookEntry, kind: .archive, pixelSize: 128))
 
         // 本が見えなくなっても(ネットワークが切れた・外した)、鍵があればディスクの絵が出る。鍵が無ければ作れない。
@@ -697,7 +697,7 @@ struct FileBrowserThumbnailTests {
         }
         let bookEntry = try entry(book, in: shelf)
         let provider = FileBrowserThumbnailProvider(
-            diskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")), layoutStore: library.layouts
+            diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))), layoutStore: library.layouts
         )
         // 共有のページ一覧キャッシュへ書かないよう、シークレットウインドウの頼みで取る(テストは共有の状態に触らない)。
         func number(pixelSize: CGFloat = 128) async throws -> Int? {
@@ -745,7 +745,7 @@ struct FileBrowserThumbnailTests {
         let url = folder.appendingPathComponent("book.cbz")
         try zip.write(to: url)
         let bookEntry = try entry(url, in: folder)
-        let disk = FileBrowserThumbnailDiskCache(directory: temporary.file("cache"))
+        let disk = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
         let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: MountTable.current()))
 
         let privateProvider = FileBrowserThumbnailProvider(diskCache: disk)
@@ -772,7 +772,7 @@ struct FileBrowserThumbnailTests {
         zip.add("notes.txt", text: "no pages")
         let url = folder.appendingPathComponent("book.cbz")
         try zip.write(to: url)
-        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")))
+        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))))
 
         #expect(await provider.thumbnail(for: try entry(url, in: folder), kind: .archive, pixelSize: 128) == nil)
         #expect(await provider.thumbnail(for: try entry(url, in: folder), kind: .archive, pixelSize: 256) == nil)
@@ -796,7 +796,7 @@ struct FileBrowserThumbnailTests {
             try zip.write(to: folder.appendingPathComponent("book\(index).cbz"))
         }
         let entries = try FileBrowserListing.entries(in: folder)
-        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")))
+        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))))
         let target = try #require(entries.first)
 
         async let a = provider.thumbnail(for: target, kind: .archive, pixelSize: 128)

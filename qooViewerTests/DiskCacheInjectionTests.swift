@@ -8,7 +8,7 @@ import Testing
 ///
 /// 2026-10-11 まで、これらの経路はテストで一度も走っていなかった ―― テストは利用者のキャッシュへ書かないために
 /// `cachesPageList: false` / `usesThumbnailDiskCache: false` / `usesDiskCaches: false` で経路ごと止めていたため。
-/// ここでは作業フォルダの中のキャッシュ(`BookDiskCaches(directory:)`)を渡して経路を通す。**`.shared` は使わない。**
+/// ここでは作業フォルダの中のキャッシュ(`BookDiskCaches(folder:)`)を渡して経路を通す。**`.shared` は使わない。**
 @MainActor
 struct DiskCacheInjectionTests {
     // MARK: - 材料
@@ -46,7 +46,7 @@ struct DiskCacheInjectionTests {
     @Test("読み込んだ本のページ一覧は、渡したキャッシュへ書き戻される")
     func loadStoresPageListInInjectedCache() async throws {
         let temporary = try TemporaryDirectory("cache-store")
-        let caches = BookDiskCaches(directory: temporary.file("caches"))
+        let caches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
         let url = try makeZipBook(in: temporary)
 
         let book = try await loadCaching(url, caches: caches)
@@ -62,7 +62,7 @@ struct DiskCacheInjectionTests {
     @Test("cachesPageList: false の読み込みは、キャッシュを渡しても書かない(シークレットの約束)")
     func loadWithoutCachingLeavesInjectedCacheEmpty() async throws {
         let temporary = try TemporaryDirectory("cache-off")
-        let caches = BookDiskCaches(directory: temporary.file("caches"))
+        let caches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
         let url = try makeZipBook(in: temporary)
 
         let book = try await BookLoader.load(from: url, cachesPageList: false, caches: caches)
@@ -74,7 +74,7 @@ struct DiskCacheInjectionTests {
     @Test("入れ子の書庫を含む本は、2 回目からは構造キャッシュから組み立て直し、本体が変われば読み直す")
     func nestedBookIsRestoredFromStructureCacheUntilTheFileChanges() async throws {
         let temporary = try TemporaryDirectory("cache-structure")
-        let caches = BookDiskCaches(directory: temporary.file("caches"))
+        let caches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
         let url = temporary.file("nested.cbz")
         try FileManager.default.copyItem(at: Fixtures.url("nested/nested-zip-in-zip.cbz"), to: url)
 
@@ -120,7 +120,7 @@ struct DiskCacheInjectionTests {
     @Test("サムネイルは渡したディスクキャッシュへ書かれ、次の PageLoader はそこから読む")
     func thumbnailsRoundTripThroughInjectedDiskCache() async throws {
         let temporary = try TemporaryDirectory("cache-thumbnail")
-        let caches = BookDiskCaches(directory: temporary.file("caches"))
+        let caches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
         await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 16 * 1024 * 1024, generation: 1)
         let book = try await FixtureBook.load(try makeZipBook(in: temporary))
         let key = thumbnailKey(for: book)
@@ -144,7 +144,7 @@ struct DiskCacheInjectionTests {
     @Test("usesThumbnailDiskCache: false の PageLoader は、渡したディスクキャッシュを読みも書きもしない")
     func privateLoaderNeverTouchesInjectedDiskCache() async throws {
         let temporary = try TemporaryDirectory("cache-thumbnail-off")
-        let caches = BookDiskCaches(directory: temporary.file("caches"))
+        let caches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
         await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 16 * 1024 * 1024, generation: 1)
         let book = try await FixtureBook.load(try makeZipBook(in: temporary))
         let key = thumbnailKey(for: book)
@@ -163,7 +163,7 @@ struct DiskCacheInjectionTests {
     @Test("分かったページ寸法は構造キャッシュへ書き戻され、次の PageLoader は書庫に触らずそれを使う")
     func pageSizesPersistAcrossLoaders() async throws {
         let temporary = try TemporaryDirectory("cache-page-sizes")
-        let caches = BookDiskCaches(directory: temporary.file("caches"))
+        let caches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
         let url = try makeZipBook(in: temporary)
         let book = try await loadCaching(url, caches: caches)
         let fingerprint = try #require(BookPageListCache.Entry.Fingerprint.current(for: url))
@@ -223,7 +223,7 @@ struct DiskCacheInjectionTests {
         let temporary = try TemporaryDirectory("cache-eraser")
         let library = try InMemoryLibrary(label: "cache-eraser")
         defer { library.close() }
-        let caches = BookDiskCaches(directory: temporary.file("caches"))
+        let caches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
         let keep = try await loadCaching(try makeZipBook(in: temporary, named: "keep.cbz"), caches: caches)
         let erase = try await loadCaching(try makeZipBook(in: temporary, named: "erase.cbz"), caches: caches)
 

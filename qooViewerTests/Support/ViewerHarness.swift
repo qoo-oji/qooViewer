@@ -25,7 +25,7 @@ final class ViewerHarness {
     /// 終了のときの送り切りの試験は、これの `flushAllBlocking` を呼ぶ。
     let stackNestProgressRegistry = StackNestProgressRegistry()
     /// 作業フォルダの中のディスクキャッシュ(BookDiskCaches)。`open(_:usesDiskCaches: true)` と `loadBookCachingPageList` が使う。
-    private(set) lazy var diskCaches = BookDiskCaches(directory: temporary.file("caches"))
+    private(set) lazy var diskCaches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
 
     init(label: String = "viewer") throws {
         temporary = try TemporaryDirectory(label)

@@ -360,8 +360,8 @@ final class LayoutStore: ObservableObject {
         )
         return CoverImageResolver.OverrideSnapshot(
             coverPageKey: settings?.shelfCoverPageKey,
-            imageFileURL: settings?.shelfCoverImageFileName
-                .flatMap { coverSourceStore.url(forFileName: $0) },
+            chosenImage: settings?.shelfCoverImageFileName
+                .flatMap { coverSourceStore.document(forFileName: $0) }.map { .stored($0) },
             pageOrderOverride: settings?.pageOrderOverride,
             excludedKeys: excludedKeys,
             pageRotations: pageRotations(forBookID: bookID)
@@ -678,8 +678,8 @@ final class LayoutStore: ObservableObject {
         // 中身が同じなら、そのまま黙って戻る。
         // 保管庫の画像を読むのはメインの外で(zip の読み込みでは 1 冊ずつ続く。2026-10-11 の規約監査)。
         if let existing = bookLayoutSettings(forBookID: bookID)?.shelfCoverImageFileName,
-           let existingURL = coverSourceStore.url(forFileName: existing),
-           let existingData = await FileIO.perform(qos: .utility, { try? Data(contentsOf: existingURL, options: .mappedIfSafe) }),
+           let existingDocument = coverSourceStore.document(forFileName: existing),
+           let existingData = await FileIO.perform(qos: .utility, { existingDocument.read(mapped: true) }),
            existingData == data {
             return false
         }
@@ -745,16 +745,16 @@ final class LayoutStore: ObservableObject {
             .sorted { $0.bookID < $1.bookID }
         for settings in targets {
             guard let storedName = settings.shelfCoverImageFileName,
-                  let sourceURL = coverSourceStore.url(forFileName: storedName)
+                  let source = coverSourceStore.document(forFileName: storedName)
             else { continue }
             let fileName = ShelfCoverArchive.uniqueFileName(
                 forBaseName: MetadataRulesStore.baseName(forBookID: settings.bookID),
-                extension: sourceURL.pathExtension.isEmpty ? "jpg" : sourceURL.pathExtension,
+                extension: source.fileExtension.isEmpty ? "jpg" : source.fileExtension,
                 used: &used
             )
             entries.append(
                 ShelfCoverArchive.Entry(
-                    fileName: fileName, bookID: settings.bookID, sourceURL: sourceURL
+                    fileName: fileName, bookID: settings.bookID, source: source
                 )
             )
         }
