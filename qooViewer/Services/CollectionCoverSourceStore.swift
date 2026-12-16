@@ -174,8 +174,9 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
 
     // MARK: - 削除
 
-    /// 1件消す。行(BookLayoutSettings)から参照を外す側が、**外す前に**名前を控えて呼ぶこと
-    /// (CollectionCoverStore.remove(_:)と同じ約束)。消すのは FileIO の上で、終わりは待たない(段 10 ―― 以前は呼んだスレッド、
+    /// 1件消す。行(BookLayoutSettings)から参照を外す側が、**外す前に**名前を控え、**外した行の保存が済んでから**呼ぶこと
+    /// (`LayoutStore.removeShelfCoverImageAfterSaving`。2026-12-17 のレビュー ―― 保存より先に消すと、落ちた・保存に失敗したときに
+    /// 行が消えた画像を指したまま残る)。消すのは FileIO の上で、終わりは待たない(段 10 ―― 以前は呼んだスレッド、
     /// LayoutStore のメインで消していた)。名前は UUID なので、後から同じ名前で書かれることは無い。
     func remove(fileName: String?) {
         guard let fileName, let document = document(forFileName: fileName) else { return }

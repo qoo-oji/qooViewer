@@ -248,11 +248,11 @@ actor BookPageListCache {
     /// PageLoader(actor)から呼べばそのactorの上で、画面やViewModel(MainActor)から呼べばメインスレッドで
     /// ファイルI/Oが走っていた。`@concurrent`を付けて初めてグローバルエグゼキュータへ移る。
     /// この型の他の`nonisolated async`も同じ理由で付けてある。
-    /// 読み出しと復元は FileIO の上で(段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
+    /// 読み出しと復元は FileIO の決まった実行先の上で(`FileIO.performInCacheLanes`。段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
     @concurrent nonisolated func pageList(forBookID bookID: String) async -> Entry? {
         guard let folder else { return nil }
         let name = Self.entryName(forBookID: bookID)
-        return await FileIO.perform { Self.read(name, in: folder) }
+        return await FileIO.performInCacheLanes { Self.read(name, in: folder) }
     }
 
     private nonisolated static func read(_ name: String, in folder: DocumentFolder) -> Entry? {

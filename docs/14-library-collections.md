@@ -181,7 +181,9 @@
 | `CollectionCoverThumbnail` / `CollectionTile` | 描く側。`CGImageSourceCreateThumbnail` で描く大きさだけ読み、`LazyCellImageBudget` で画面外セルの分を数える(`LazyVGrid` は画面外セルを解放しない)。復号した絵はアプリで 1 つのメモリ LRU(`CollectionCoverStore.memoryCache`、800 枚・64MB。鍵は item・差し替えの回数・大きさ)から引く ―― 以前は戻るたび・作り直すたび・ウインドウごとに全セルが JPEG を読み直した(2026-09-25)。書く・消すと捨てる。コレクション機能を OFF にすると手放す |
 | `CollectionTileImageStore`(actor) / `CollectionTileImageCache` | 焼いた札の絵(下記)。`~/Library/Caches/<bundle id>/CollectionTiles/<BookCollection.id>-<署名>.jpg` と、その復号済みメモリ LRU |
 
-**表紙の元画像(`CollectionCoverSources`)は、参照が無くてもすぐには消さない**(2026-09-13)。
+**表紙の元画像(`CollectionCoverSources`)は、参照が無くてもすぐには消さない**(2026-09-13)。表紙を差し替えた・既定へ戻したときは、
+前の画像を**行の書き換えを保存した後で**消す(`Records.afterSaving`。保存できなかったら消さず、起動時の掃除に任せる。2026-12-17 のレビュー ――
+以前は保存する前に消していて、その間に落ちる・保存に失敗すると、保存データが消えた画像を指したまま残った)。
 起動時の掃除は保管庫の中の `.orphaned/` へ隔離し、30日経ったものだけを消す。**書いてから10分経っていないファイルは隔離しない**
 (`recentFileGrace`。表紙の画像の指定は「保管庫へ書く → 行に名前を書く」の順で、掃除は「コレクション機能を OFF で起動し、後で初めて ON にした」時点にも
 走るので、その間に当たりうる。2026-09-21 の監査の L3)。参照が戻れば

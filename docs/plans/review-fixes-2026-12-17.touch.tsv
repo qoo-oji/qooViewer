@@ -1,0 +1,5 @@
+qooViewer/Models/ItemRecord.swift		read:ItemRecord.inodeNumber, read:ItemRecord.key
+qooViewer/Models/ItemRecord.swift	ItemRecord.init(key:spelling:)	write:ItemRecord.key, write:ItemRecord.owners, write:ItemRecord.spelling, write:ItemRecord.updatedAt
+qooViewer/Services/Persistence/ItemRecordRow.swift	ItemRecordRow.init(model:)	read:ItemRecord.bookmarkData, read:ItemRecord.inodeNumber, read:ItemRecord.key, read:ItemRecord.mountVolume, read:ItemRecord.owners, read:ItemRecord.spelling, read:ItemRecord.updatedAt, read:ItemRecord.volumeDeviceNumber, read:ItemRecord.volumeUUID
+qooViewer/Services/Persistence/ItemRecordRow.swift	ItemRecordRow.makeModel()	create:ItemRecord.init(key:spelling:)
+qooViewer/Services/Persistence/ItemRecordRow.swift	ItemRecordRow.write(to:changedFrom:)	write:ItemRecord.bookmarkData, write:ItemRecord.inodeNumber, write:ItemRecord.key, write:ItemRecord.mountVolume, write:ItemRecord.owners, write:ItemRecord.spelling, write:ItemRecord.updatedAt, write:ItemRecord.volumeDeviceNumber, write:ItemRecord.volumeUUID

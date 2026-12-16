@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// **ブロッキングするファイル I/O を、協調スレッドプールとメインアクターの外で走らせる窓口**
 /// (改善要望7 段階 2、2026-09-13。qooLibrary の `FileIO` を写したもの)。
@@ -88,6 +89,36 @@ nonisolated enum FileIO {
         } onCancel: {
             scope.request()
         }
+    }
+
+    /// アプリのディスクキャッシュ(ページのサムネイル・ファイルブラウザの絵・コレクションの表紙の合成・ページ一覧)の読み出し。
+    ///
+    /// `perform` は投入ごとに新しい実行先を作るので、一覧が一度に頼む数だけスレッドが立つ(小さな PNG 400 枚を一度に頼むと
+    /// 403 本・36 ms。2026-12-17 の実測 ―― 段 10 で協調スレッドプールの上からここへ移した読み出しが、一覧を開くたびにこの数を頼む)。
+    /// ここは決まった数の直列の実行先へ順に載せる(同じ実測で 4 本なら 7 本・55〜69 ms、1 本では 160〜290 ms)。
+    /// **載せてよいのは、互いの終わりを待たない、アプリのコンテナの中の読み出しだけ**(待ち合うと止まり、応答しないボリュームを
+    /// 読むと全部の実行先を塞ぐ ―― 型コメントの「決まった本数を使い回すとデッドロックする」)。
+    static func performInCacheLanes<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+        let scope = Cancellation(parent: nil)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                nextCacheLane().async {
+                    continuation.resume(returning: Cancellation.withScope(scope) { body() })
+                }
+            }
+        } onCancel: {
+            scope.request()
+        }
+    }
+
+    private static let cacheLanes = (0..<4).map { DispatchQueue(label: "jp.qooViewer.fileIO.cache\($0)", qos: .userInitiated) }
+    private static let cacheLaneTurn = Mutex(0)
+
+    private static func nextCacheLane() -> DispatchQueue {
+        cacheLanes[cacheLaneTurn.withLock { turn in
+            defer { turn = (turn + 1) % cacheLanes.count }
+            return turn
+        }]
     }
 
     /// 期限付きで待つ。**時間が来たら待つのをやめるだけで、I/O 自体は止まらない。**

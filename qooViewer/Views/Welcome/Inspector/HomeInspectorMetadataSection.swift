@@ -182,7 +182,8 @@ struct HomeInspectorMetadataSection: View {
             guard let window = hostWindow.window, (note.object as? NSWindow) === window else { return }
             commit()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+        // 終了の時は、窓口が保存を待つ前に書く(`Records.willFinishWritesNotification` のコメント)。
+        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in
             commit()
         }
         // 本の保存データが付け替えられたら、書く相手を新しい bookID へ移す(movedBookID のコメント)。アプリの中の変更の知らせ

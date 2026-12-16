@@ -635,15 +635,16 @@ final class LayoutStore: ObservableObject {
     ) {
         guard recording == .kept else { return }  // 記録しないなら、下で表紙の複製を消す仕事もしない
         let settingsID = existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: recording)
-        // 画像指定から切り替えるときは、参照が外れる複製を消してから差し替える
+        // 画像指定から切り替えるときは、参照が外れる複製を、差し替えを保存した後で消す
         // (残すと二度と参照されないJPEGが保管庫に溜まる)。
-        coverSourceStore.remove(fileName: rows.row(BookLayoutRow.self, id: settingsID)?.shelfCoverImageFileName)
+        let replaced = rows.row(BookLayoutRow.self, id: settingsID)?.shelfCoverImageFileName
         rows.update(BookLayoutRow.self, id: settingsID, recording: recording) { settings in
             settings.shelfCoverImageFileName = nil
             settings.shelfCoverPageKey = pageKey
             settings.shelfCoverPageDisplayName = displayName
             settings.updatedAt = Date()
         }
+        removeShelfCoverImageAfterSaving(replaced)
         notifyChanged(bookID: bookID, recording: recording)
     }
 
@@ -703,7 +704,6 @@ final class LayoutStore: ObservableObject {
     func clearShelfCover(forBookID bookID: String) {
         guard let entry = settingsEntry(forBookID: bookID), entry.row.hasShelfCoverOverride
         else { return }
-        coverSourceStore.remove(fileName: entry.row.shelfCoverImageFileName)
         // 解除は消す側(clearCoverOverride と同じ)。
         rows.update(BookLayoutRow.self, id: entry.id, recording: .kept) { settings in
             settings.shelfCoverImageFileName = nil
@@ -711,22 +711,35 @@ final class LayoutStore: ObservableObject {
             settings.shelfCoverPageDisplayName = nil
             settings.updatedAt = Date()
         }
+        removeShelfCoverImageAfterSaving(entry.row.shelfCoverImageFileName)
         notifyChanged(bookID: bookID, recording: .kept)
     }
 
-    /// 表紙を保管庫の画像 `fileName` に替える(前の画像の複製は消す)。上の 2 つの setShelfCoverImage の書き込み。
+    /// 表紙を保管庫の画像 `fileName` に替える(前の画像の複製は、差し替えを保存した後で消す)。上の 2 つの setShelfCoverImage の書き込み。
     private func replaceShelfCoverImage(
         forBookID bookID: String, anchors: BookRowAnchors?, with fileName: String, recording: Recording
     ) {
         let settingsID = existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: recording)
-        coverSourceStore.remove(fileName: rows.row(BookLayoutRow.self, id: settingsID)?.shelfCoverImageFileName)
+        let replaced = rows.row(BookLayoutRow.self, id: settingsID)?.shelfCoverImageFileName
         rows.update(BookLayoutRow.self, id: settingsID, recording: recording) { settings in
             settings.shelfCoverImageFileName = fileName
             settings.shelfCoverPageKey = nil
             settings.shelfCoverPageDisplayName = nil
             settings.updatedAt = Date()
         }
+        removeShelfCoverImageAfterSaving(replaced)
         notifyChanged(bookID: bookID, recording: recording)
+    }
+
+    /// 行が参照をやめた表紙の元画像を、行の保存が済んでから消す(2026-12-17 のレビュー。以前は保存より先に消していて、その間に
+    /// 落ちる・保存に失敗すると、保存データが消えた画像を指したまま残った)。保存できなかったら消さない(参照の外れた画像は起動時の
+    /// 掃除が隔離する)。
+    private func removeShelfCoverImageAfterSaving(_ fileName: String?) {
+        guard let fileName else { return }
+        let store = coverSourceStore
+        rows.afterSaving { saved in
+            if saved { store.remove(fileName: fileName) }
+        }
     }
 
     /// いま表紙に指定されている本の中のページ(未指定・画像指定ならnil)。

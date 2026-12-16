@@ -73,9 +73,17 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
         }
     }
 
-    /// 本の表のモデルが持つ旧列の値(`Records.legacyAnchors(of:)`)。
-    func legacyAnchors<R: RecordRow>(of type: R.Type) -> [LegacyAnchor] where R.Model: HoldsLegacyAnchors {
-        queue.sync { ((try? context.fetch(FetchDescriptor<R.Model>())) ?? []).map(\.legacyAnchor) }
+    /// 本の表のモデルが持つ旧列の値(`Records.legacyAnchors(of:)`)。読めなければ nil。
+    func legacyAnchors<R: RecordRow>(of type: R.Type) -> [LegacyAnchor]? where R.Model: HoldsLegacyAnchors {
+        queue.sync {
+            do {
+                if faults.failsFetch(String(describing: R.self)) { throw InjectedFault() }
+                return try context.fetch(FetchDescriptor<R.Model>()).map(\.legacyAnchor)
+            } catch {
+                Self.logger.fault("legacy fetch failed for \(String(describing: R.self), privacy: .public): \(error.localizedDescription, privacy: .public)")
+                return nil
+            }
+        }
     }
 
     /// 送った仕事が済むのを待ち、残った変更を保存する。保存できたか(保存するものが無ければ true)。
@@ -152,6 +160,11 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
     /// 変更があれば保存する。
     func save() {
         queue.async { [self] in _ = saveIfChanged() }
+    }
+
+    /// 送った仕事の後で保存し、保存できたかを `work` へ渡す(このキューの上で呼ぶ)。
+    func save(then work: @escaping @Sendable (_ saved: Bool) -> Void) {
+        queue.async { [self] in work(saveIfChanged()) }
     }
 
     // MARK: 中(`queue` の上)

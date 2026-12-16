@@ -39,6 +39,20 @@ struct MetadataDraftStoreTests {
         #expect(await eventually { !FileManager.default.fileExists(atPath: url.path) })
     }
 
+    @Test("メタデータの表を読めなかった回は、下書きを移さずファイルを残す(2026-12-17 のレビュー)")
+    func draftsStayWhileTheMetadataTableIsUnreadable() throws {
+        let library = try InMemoryLibrary(label: "drafts-unreadable", faults: RecordFaults(failsFetch: { $0 == "BookMetadataRow" }))
+        defer { library.close() }
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(["/架空/本.zip": draft]).write(to: url)
+
+        let store = MetadataDraftStore(document: .testFile(url))
+        #expect(store.migrate(into: library.metadata, records: library.records, rules: library.metadataRules.rules) == 0)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+    }
+
     @Test("読めないファイルは隣へ写しを 1 つだけ残し、元のファイルも残す")
     func unreadableFileIsKeptAside() throws {
         let url = temporaryURL()

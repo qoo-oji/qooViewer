@@ -55,7 +55,8 @@ final class MetadataDraftStore {
     /// - Returns: 移した本の数。
     @discardableResult
     func migrate(into metadataStore: BookMetadataStore, records: Records, rules: CompiledRules) -> Int {
-        guard !drafts.isEmpty else { return 0 }
+        // メタデータの表を読めなかった回は移さない(行は足されないのに記録の保存は成り、下のファイルを消していた ―― 2026-12-17 のレビュー)。
+        guard !drafts.isEmpty, records.isReadable(BookMetadataRow.self) else { return 0 }
         var entries: [BookMetadataStore.BatchEntry] = []
         for (bookID, draft) in drafts.sorted(by: { $0.key < $1.key }) {
             guard metadataStore.metadata(forBookID: bookID)?.isLocked != true else { continue }

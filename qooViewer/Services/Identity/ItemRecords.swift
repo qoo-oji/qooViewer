@@ -41,6 +41,20 @@ struct ItemRecords {
         case autoRenameTarget
         /// 書き出し用のカバーに指定した、本に含まれない専用ファイル(`BookLayoutSettings.externalCoverPath`)。
         case externalCover
+
+        /// 札の鍵を持つ行の表(`keep` に渡す鍵の出どころ。読めなかった回は `keep` が何もしない)。行の表の外(設定・UserDefaults)に
+        /// 鍵を持つ札は空。
+        var keyTables: [any StoredRow.Type] {
+            switch self {
+            case .layout: [BookLayoutRow.self, PageLayoutRow.self, PageRotationRow.self]
+            case .bookmark: [BookmarkRow.self]
+            case .metadata: [BookMetadataRow.self]
+            case .collection: [CollectionItemRow.self]
+            case .history: [RecentBookRow.self]
+            case .externalCover: [BookLayoutRow.self]
+            case .folderSetting, .lastBook, .exportFolder, .autoRenameTarget: []
+            }
+        }
     }
 
     let records: Records
@@ -199,7 +213,11 @@ struct ItemRecords {
     /// 「この札の鍵はこれで全部」。ここに無い鍵の記録から札を外し、どの札にも残っていない記録を消す
     /// (以前の `FolderSettingBookmarks.sync(paths:)` の決まりを全員へ広げたもの)。札ごとに 1 か所(起動の後)だけが呼ぶ。
     /// 行の削除の取り消し(⌘Z)が記録を当てにできるよう、削除のたびには呼ばない。
+    ///
+    /// 札の鍵を持つ表か記録の表を読めなかった回は何もしない(読めなかった表は鍵 0 と答えるので、札を全部外し、ほかの札の無い記録を
+    /// 消してしまう ―― 2026-12-17 のレビュー)。
     func keep(_ keys: Set<String>, owner: Owner) {
+        guard records.isReadable(ItemRecordRow.self), owner.keyTables.allSatisfy(records.isReadable) else { return }
         let kept = Set(keys.map { PlaceKey(path: $0).value })
         let tag = ",\(owner.rawValue),"
         var removing: [RecordID] = []
@@ -269,8 +287,15 @@ struct ItemRecords {
     /// - Returns: 作った・書き足した記録の数。
     @discardableResult
     func migrateIfNeeded(defaults: SavedSettings) -> Int {
-        let isEmpty = records.all(ItemRecordRow.self).isEmpty
+        // 記録の表を読めなかった回は移さない(書けない上に、空と取り違えて移行の印を立てる ―― 2026-12-17 のレビュー)。
+        guard let existingRecords = records.allIfReadable(ItemRecordRow.self) else { return 0 }
+        let isEmpty = existingRecords.isEmpty
         guard isEmpty || !(defaults.value(forKey: Self.migratedDefaultsKey) as Bool? ?? false) else { return 0 }
+        // 旧列を 1 つでも読めなかった回は、印を立てずに次の起動でやり直す(読めた分だけ移して印を立てると、残りは二度と移らない)。
+        guard let layouts = records.legacyAnchors(of: BookLayoutRow.self),
+              let bookmarks = records.legacyAnchors(of: BookmarkRow.self),
+              let metadata = records.legacyAnchors(of: BookMetadataRow.self),
+              let collectionItems = records.legacyAnchors(of: CollectionItemRow.self) else { return 0 }
         struct Merged {
             var spelling: String
             var anchors: BookRowAnchors
@@ -292,10 +317,10 @@ struct ItemRecords {
             entry.owners.insert(owner)
             merged[key] = entry
         }
-        for anchor in records.legacyAnchors(of: BookLayoutRow.self) { merge(anchor, .layout) }
-        for anchor in records.legacyAnchors(of: BookmarkRow.self) { merge(anchor, .bookmark) }
-        for anchor in records.legacyAnchors(of: BookMetadataRow.self) { merge(anchor, .metadata) }
-        for anchor in records.legacyAnchors(of: CollectionItemRow.self) { merge(anchor, .collection) }
+        for anchor in layouts { merge(anchor, .layout) }
+        for anchor in bookmarks { merge(anchor, .bookmark) }
+        for anchor in metadata { merge(anchor, .metadata) }
+        for anchor in collectionItems { merge(anchor, .collection) }
         // 既にある記録(先に書いた所のもの)。表が空なら引かない。
         let existing = isEmpty ? [:] : records(forKeys: Array(merged.keys))
         var touched = 0
@@ -322,6 +347,8 @@ struct ItemRecords {
             }
         }
         records.insert(added, recording: .kept)
+        // 書いた記録を保存できなかった回も印を立てない(次の起動でやり直す ―― 2026-12-17 のレビュー。書くものがあった回だけ待つ)。
+        guard touched == 0 || records.waitForWrites() else { return touched }
         defaults.set(true, forKey: Self.migratedDefaultsKey)
         return touched
     }

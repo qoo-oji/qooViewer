@@ -472,6 +472,41 @@ struct LayoutStoreTests {
         #expect(FileManager.default.fileExists(atPath: quarantined.path))
     }
 
+    @Test("表紙の画像を差し替える・既定へ戻すと、前の画像の複製は行の保存の後で消え、保存できなかったら消えない(2026-12-17 のレビュー)")
+    func replacedShelfCoverImagesAreRemovedOnlyAfterTheRowIsSaved() async throws {
+        final class SaveSwitch: @unchecked Sendable {
+            private let lock = NSLock()
+            private var failing = false
+            var fails: Bool {
+                get { lock.withLock { failing } }
+                set { lock.withLock { failing = newValue } }
+            }
+        }
+        let saves = SaveSwitch()
+        let library = try InMemoryLibrary(label: "layout-shelf-cover-replace", faults: RecordFaults(failsSave: { saves.fails }))
+        defer { library.close() }
+        let store = library.layouts.coverSourceStore
+        let book = "/架空/本.cbz"
+        func url(_ name: String) throws -> URL { try #require(store.document(forFileName: name)).fileURLForTesting }
+
+        _ = try await library.layouts.setShelfCoverImage(forBookID: book, anchors: nil, data: PageImageFactory.jpeg(number: 1))
+        let first = try url(#require(library.layouts.shelfCoverImageFileName(forBookID: book)))
+
+        // 保存できない間は、差し替えても前の画像は残る(行はまだ前の画像を指している)。
+        saves.fails = true
+        _ = try await library.layouts.setShelfCoverImage(forBookID: book, anchors: nil, data: PageImageFactory.jpeg(number: 2))
+        let second = try url(#require(library.layouts.shelfCoverImageFileName(forBookID: book)))
+        #expect(!library.records.waitForWrites())
+        #expect(FileManager.default.fileExists(atPath: first.path), "保存できなかったのに前の画像を消した")
+
+        // 保存できれば、既定へ戻した後に画像が消える。
+        saves.fails = false
+        library.layouts.clearShelfCover(forBookID: book)
+        #expect(library.records.waitForWrites())
+        #expect(await eventually { !FileManager.default.fileExists(atPath: second.path) })
+        #expect(FileManager.default.fileExists(atPath: first.path), "保存できなかった回の画像は起動時の掃除に任せる")
+    }
+
     // MARK: - 付け替えの更新日(段 R ―― 以前と同じ: 開いたときの付け替えは今にし、アプリの中の移動は進めない)
 
     private static let olderDate = Date(timeIntervalSince1970: 1_700_000_000)

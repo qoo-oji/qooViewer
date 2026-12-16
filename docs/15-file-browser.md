@@ -84,7 +84,7 @@ FileBrowserOperations(ウインドウごと。1 本ずつ直列・確認の受�
 
 | 決めごと | 中身と理由 |
 |---|---|
-| ブロッキングは `FileIO` の上 | `Task.detached` は協調プールの上で、応答しない共有(SMB 30 秒・NFS hard は無限)がプールごと止める。決まった本数のキューを使い回すとデッドロックする(qooLibrary)。借りたスレッドでは `Task.isCancelled` が常に false なので、取り消しは `Cancellation.isRequestedInCurrentScope` で読む。`withDeadline` は**待つのをやめるだけ**(I/O は止まらない) |
+| ブロッキングは `FileIO` の上 | `Task.detached` は協調プールの上で、応答しない共有(SMB 30 秒・NFS hard は無限)がプールごと止める。決まった本数のキューを使い回すとデッドロックする(qooLibrary)。例外はアプリのディスクキャッシュの読み出し(`FileIO.performInCacheLanes`、決まった 4 本): 互いを待たず、コンテナの中だけを読むので待ち合わない。投入ごとの実行先では一覧の一度の頼みの数だけスレッドが立った(400 件で 403 本、2026-12-17 の実測)。借りたスレッドでは `Task.isCancelled` が常に false なので、取り消しは `Cancellation.isRequestedInCurrentScope` で読む。`withDeadline` は**待つのをやめるだけ**(I/O は止まらない) |
 | actor は状態を持たない | I/O の間 actor を手放しても正しさが崩れず、1 件のハングが他の操作を巻き添えにしない。同時に走る操作の交錯は、`RENAME_EXCL` / `COPYFILE_EXCL` / `O_EXCL \| O_NOFOLLOW` が「取りこぼした衝突で書き潰す」ことを防ぐ(最悪 EEXIST)。exFAT は `RENAME_EXCL` に ENOTSUP を返すので、上書きしない別の手順へ落ちる。`static` メンバは「ブロッキング側」、素のメソッドは「段取り側」と読める |
 | 「どこか」はマウント表で答える | `resourceValues` / `statfs(path)` は相手のファイルシステムへ問い合わせる。`MountTable`(`getmntinfo_r_np(MNT_NOWAIT)`)はカーネルの控えを写すだけ。ボリュームの同定は `volumeIdentifier`(`st_dev` はマウント順で変わる) |
 | 結果は受領書 + 失敗 | 一括の移動・コピーは投げ切らず、動いた分の受領書(`TransferReceipt`)と失敗(`FailedItem`)を 1 つの結果(`TransferOutcome`)で返す。1 件も動かなかったときだけ投げる。衝突の「すべてに適用」は 1 回の操作の中でエンジンが覚える(`ConflictDecision`) |

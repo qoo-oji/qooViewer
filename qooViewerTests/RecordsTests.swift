@@ -683,7 +683,7 @@ struct RecordsTests {
         #expect(stored.2 == 42)
         #expect(stored.3 == 7)
         #expect(stored.4 == "volume")
-        let legacy = try #require(records.legacyAnchors(of: BookMetadataRow.self).first)
+        let legacy = try #require(records.legacyAnchors(of: BookMetadataRow.self)?.first)
         #expect(legacy.bookID == "/books/a")
         #expect(legacy.identifier == FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "volume"))
         #expect(legacy.bookmarkData == Data([1, 2, 3]))

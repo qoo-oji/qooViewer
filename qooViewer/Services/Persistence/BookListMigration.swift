@@ -5,7 +5,9 @@ import Foundation
 /// (`AppStores` の組み立て。3 つのストアを作る前、`ItemRecords.migrateIfNeeded` の直後)。
 ///
 /// 表ごとに、表が空で元があるときだけ移し、**元は移したかどうかに関わらず消す**(残すと、表を空にした後の起動でやり直さないための印が
-/// 要る。古いアプリは新しい表を知らずに落とすので、元を残しても戻り道にならない)。起動の組み立ての中でメインで同期(以前の corpus.json の
+/// 要る。古いアプリは新しい表を知らずに落とすので、元を残しても戻り道にならない)。ただし**表を読めなかった回と、移した行を保存できな
+/// かった回は元を残す**(次の起動でやり直す。読めなかった表は空と答え、足した行は書かれない ―― 元を消すと履歴がそのまま失われた。
+/// 2026-12-17 のレビュー)。保存は移した行があるときだけ待つ(下書きの移行と同じ)。起動の組み立ての中でメインで同期(以前の corpus.json の
 /// 起動の読み込みと同じ所。段 8 で依頼者が残すと決めた起動の読み込み)。
 nonisolated enum BookListMigration {
     /// 以前の履歴の置き場(並び・パス・フォルダか。2026-12-13 より前はブックマークも)。
@@ -42,15 +44,21 @@ nonisolated enum BookListMigration {
     private static func migrateHistory(records: Records, settings: SavedSettings) {
         let stored = settings.decoded([StoredHistoryEntry].self, forKey: historyKey)
         let hasLegacy = (settings.value(forKey: legacyHistoryKey) as [Data]?) != nil
-        guard stored != nil || hasLegacy else { return }
-        defer {
-            settings.remove(forKey: historyKey)
-            settings.remove(forKey: legacyHistoryKey)
-        }
-        guard let stored, records.all(RecentBookRow.self).isEmpty else { return }
+        // 記録の表も読めること: 履歴のブックマークは記録へ移す(読めない回に移すと行だけ移り、元を消してブックマークを失う)。
+        guard stored != nil || hasLegacy, records.isReadable(ItemRecordRow.self),
+              let existing = records.allIfReadable(RecentBookRow.self) else { return }
         var seen: Set<String> = []
-        let entries = stored.filter { !$0.path.isEmpty && seen.insert($0.path).inserted }
-        guard !entries.isEmpty else { return }
+        let entries = (stored ?? []).filter { !$0.path.isEmpty && seen.insert($0.path).inserted }
+        if existing.isEmpty, !entries.isEmpty {
+            insertHistory(entries, records: records)
+            guard records.waitForWrites() else { return }
+        }
+        settings.remove(forKey: historyKey)
+        settings.remove(forKey: legacyHistoryKey)
+    }
+
+    @MainActor
+    private static func insertHistory(_ entries: [StoredHistoryEntry], records: Records) {
         let known = ItemRecords(records: records).anchorsNow(for: entries.map(\.path))
         let now = Date()
         var rows: [RecentBookRow] = []
@@ -66,27 +74,34 @@ nonisolated enum BookListMigration {
 
     @MainActor
     private static func migrateCoverRedo(records: Records, settings: SavedSettings) {
-        guard let bookIDs = settings.value(forKey: coverRedoKey) as [String]? else { return }
-        defer { settings.remove(forKey: coverRedoKey) }
-        guard records.all(CoverRedoRow.self).isEmpty else { return }
-        var seen: Set<String> = []
-        records.insert(bookIDs.filter { seen.insert($0).inserted }.map { CoverRedoRow(bookID: $0) }, recording: .kept)
+        guard let bookIDs = settings.value(forKey: coverRedoKey) as [String]?,
+              let existing = records.allIfReadable(CoverRedoRow.self) else { return }
+        if existing.isEmpty, !bookIDs.isEmpty {
+            var seen: Set<String> = []
+            records.insert(bookIDs.filter { seen.insert($0).inserted }.map { CoverRedoRow(bookID: $0) }, recording: .kept)
+            guard records.waitForWrites() else { return }
+        }
+        settings.remove(forKey: coverRedoKey)
     }
 
     @MainActor
     private static func migrateCorpus(records: Records, document: DocumentRef) {
         // 文書の窓口の例外(起動時のメインの同期の読み込み。一度きりの移行)。
-        guard let data = DocumentFolder.onMainThread({ document.read() }) else { return }
-        defer { DocumentFolder.onMainThread { document.folder.remove(document.name) } }
+        guard let data = DocumentFolder.onMainThread({ document.read() }),
+              let existing = records.allIfReadable(CorpusBookRow.self) else { return }
         // 以前も版の違う・読めない corpus.json は無いものとして始めた(機能が記録し直す写し)。
-        guard let stored = try? JSONDecoder().decode(StoredCorpus.self, from: data), stored.version == 1,
-              records.all(CorpusBookRow.self).isEmpty else { return }
-        var rows: [String: CorpusBookRow] = [:]
-        for bookID in stored.collectionBookIDs { rows[bookID, default: CorpusBookRow(bookID: bookID)].inCollection = true }
-        for (root, bookIDs) in stored.smartLibrary {
-            rows[root, default: CorpusBookRow(bookID: root)].isScannedSmartLibraryRoot = true
-            for bookID in bookIDs { rows[bookID, default: CorpusBookRow(bookID: bookID)].inSmartLibrary = true }
+        if existing.isEmpty, let stored = try? JSONDecoder().decode(StoredCorpus.self, from: data), stored.version == 1 {
+            var rows: [String: CorpusBookRow] = [:]
+            for bookID in stored.collectionBookIDs { rows[bookID, default: CorpusBookRow(bookID: bookID)].inCollection = true }
+            for (root, bookIDs) in stored.smartLibrary {
+                rows[root, default: CorpusBookRow(bookID: root)].isScannedSmartLibraryRoot = true
+                for bookID in bookIDs { rows[bookID, default: CorpusBookRow(bookID: bookID)].inSmartLibrary = true }
+            }
+            if !rows.isEmpty {
+                records.insert(rows.keys.sorted().compactMap { rows[$0] }, recording: .kept)
+                guard records.waitForWrites() else { return }
+            }
         }
-        records.insert(rows.keys.sorted().compactMap { rows[$0] }, recording: .kept)
+        DocumentFolder.onMainThread { document.folder.remove(document.name) }
     }
 }

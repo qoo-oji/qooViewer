@@ -591,6 +591,10 @@ struct QooViewerApp: App {
         let stores = AppStores()
         _stores = StateObject(wrappedValue: stores)
         _menuBarRefresher = StateObject(wrappedValue: MenuBarMenuRefresher(observing: stores))
+        // 終了の前に保存を待つ窓口(applicationWillTerminate)。以前は主ウインドウの onAppear で渡していて、主ウインドウが出ないまま
+        // 終わると待たなかった(2026-12-17 のレビュー)。ここで渡した値が AppKit の呼ぶ delegate に届くことは、テストのホストで
+        // onAppear の代入を外して確かめた(SwiftUI の delegate の中の AppDelegate を見て records が入っていた)。
+        appDelegate.records = stores.records
         // メニューバーの言語を起動時の値で決めておく(AppLanguage.menuBarLocale のコメント。監査 M-7)。
         _ = AppLanguage.menuBarLocale
         #if DEBUG
@@ -716,7 +720,6 @@ struct QooViewerApp: App {
                     suppressesExternalEventWindows = true
                     appDelegate.preferences = preferences
                     appDelegate.launchCoordinator = launchCoordinator
-                    appDelegate.records = stores.records
                     // Finderから別の本を開こうとしたとき(環境設定「本を開く」の「Finderから」が
                     // 「新しいタブ/ウインドウで開く」の場合)に、AppDelegate自身は持たない
                     // openWindow環境値を使ってウインドウ/タブを作るための橋渡し。
@@ -3359,7 +3362,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // 窓口の実行者に残った書き込みを保存してから終わる(段 8。保存はメインの外で進むので、送ったままでは終了に間に合わないことがある。
         // 段 7 まではメインのコンテキストの自動保存が書いた後のメインの仕事で保存していて、ここで残っている物は無かった)。
-        records?.waitForWrites()
+        // 終了の時に書く所(インスペクタの書きかけのメタデータ)にも、待つ前に書かせる(`Records.willFinishWritesNotification`)。
+        records?.finishWritesBeforeTermination()
         TemporaryFileStore.removeSessionDirectory()
         // 環境設定「リセット」の「すべて削除」の予約があれば、ここで実ファイルを消す
         // (QooViewerApp.pendingStoreResetDefaultsKeyのコメント参照)。

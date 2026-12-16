@@ -196,14 +196,14 @@ actor ThumbnailDiskCache {
     /// PageLoader(actor)から呼べばそのactorの上で、画面(MainActor)から呼べばメインスレッドで
     /// ファイルI/Oが走っていた。`@concurrent`を付けて初めてグローバルエグゼキュータへ移る。
     /// この型の他の`nonisolated async`も同じ理由で付けてある。
-    /// 読み出しとデコードは FileIO の上で(段 10 ―― 以前は協調スレッドプールの上で読んでいた。遅いディスクで詰まると
+    /// 読み出しとデコードは FileIO の決まった実行先の上で(`FileIO.performInCacheLanes`。段 10 ―― 以前は協調スレッドプールの上で読んでいた。遅いディスクで詰まると
     /// アプリ中の非同期の仕事が止まる。.claude/rules/concurrency-io-sandbox-localization.md)。
     @concurrent nonisolated func thumbnail(bookKey: BookKey, pageID: String) async -> CGImage? {
         // 無効のあいだはディスクに何も残っていないので読んでも無駄だが、それ以上に、
         // 読むだけでもヒットしたファイルの更新日時を触ってしまう(下記)ため、必ず先に弾く。
         guard await isEnabled, let folder else { return nil }
         let name = Self.entryName(bookKey: bookKey, pageID: pageID)
-        let image = await FileIO.perform { () -> DecodedImage? in
+        let image = await FileIO.performInCacheLanes { () -> DecodedImage? in
             guard let source = folder.imageSource(name),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
             // 最終アクセス日時を更新しておく(刈り込み `trim` がこれを基準に捨てる)。書き込みに
@@ -219,7 +219,7 @@ actor ThumbnailDiskCache {
     @concurrent nonisolated func hasThumbnail(bookKey: BookKey, pageID: String) async -> Bool {
         guard await isEnabled, let folder else { return false }
         let name = Self.entryName(bookKey: bookKey, pageID: pageID)
-        return await FileIO.perform { folder.exists(name) }
+        return await FileIO.performInCacheLanes { folder.exists(name) }
     }
 
     /// デコード済みのサムネイルを保存する。失敗しても呼び出し側には影響しない

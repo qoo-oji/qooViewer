@@ -20,7 +20,8 @@ import SwiftData
 ///   1 回が終わったところで保存を 1 回、実行者へ送る(同じ処理の中で 1 万行書いても保存は 1 回)。機能は保存を呼ばない ―― 以前は
 ///   `deferred` の書き込みと呼ぶ側の `flush()`・各ストアの `save()`・`ItemRecords.save()`・ビューアの 0.4 秒の予約・実行者の 15 秒後の
 ///   保存に分かれ、書いたら保存されるかを呼び出し元までたどらないと言えなかった(2026-12-16、依頼者の判断)。保存を送るだけで待たない。
-///   保存できたかを使う所(下書きの移行・表紙の分離の移行)と終了・テストだけが `waitForWrites()` で待つ。
+///   保存できたかを使う所(元を消す移行 ―― 下書き・本ごとの 3 つの一覧・同定の記録 ―― と表紙の分離の移行)と終了・テストだけが
+///   `waitForWrites()` で待つ。
 @MainActor
 final class Records {
     private let executor: RecordExecutor
@@ -64,7 +65,8 @@ final class Records {
     /// 本の 4 つの表のモデルが持つ、2026-12-13 から読み書きしない旧列(ブックマーク・識別子)。同定の記録の移行
     /// (`ItemRecords.migrateIfNeeded`)だけが使う(段 6。以前は移行が 4 つのモデルを直に取得していた)。行の値の型は旧列を持たないので、
     /// モデルから値だけを写して返す。写し(`Table`)は作らない ―― 移行は起動の後に 1 度だけで、ライブラリ機能が OFF の間も以前と同じく読む。
-    func legacyAnchors<R: RecordRow>(of type: R.Type) -> [LegacyAnchor] where R.Model: HoldsLegacyAnchors {
+    /// 読めなかった回は nil(移行は印を立てずに次の起動でやり直す ―― 2026-12-17 のレビュー。以前は空として答え、移行が済んだ印を立てていた)。
+    func legacyAnchors<R: RecordRow>(of type: R.Type) -> [LegacyAnchor]? where R.Model: HoldsLegacyAnchors {
         executor.legacyAnchors(of: type)
     }
 
@@ -77,8 +79,15 @@ final class Records {
     /// `all` と同じ行。表を読めなかった回は nil(読めなかった回を「行が 0」と区別しなければならない所だけが使う ―― 起動の表紙の元画像の
     /// 掃除・表紙の分離の移行。以前はそれぞれが取得の失敗を見ていた。2026-12-15、段 3後)。
     func allIfReadable<R: StoredRow>(_ type: R.Type) -> [(id: RecordID, row: R)]? {
-        guard table(type).isLoaded else { return nil }
+        guard isReadable(type) else { return nil }
         return all(type)
+    }
+
+    /// 表を読めたか(読めなかった回は、まだ読めない表として次に使うときに読み直す)。読めなかった回を「行が 0」と取り違えると元を消す所
+    /// (移行が元を消す・記録の札を外す)が、行を見ずに確かめる(2026-12-17 のレビュー)。
+    func isReadable(_ type: any StoredRow.Type) -> Bool {
+        func loaded<R: StoredRow>(_ type: R.Type) -> Bool { table(type).isLoaded }
+        return loaded(type)
     }
 
     /// id の行。消えていれば nil。
@@ -128,7 +137,10 @@ final class Records {
     private func add<R: StoredRow>(_ rows: [R], recording: Recording) -> [RecordID] {
         let table = table(R.self)
         guard recording == .kept, table.isLoaded else { return rows.map { _ in RecordID(value: UUID()) } }
-        if let childType = R.self as? any ChildRow.Type { loadParents(of: childType) }
+        // 親の表を読めなかった回は、子も足さない(実行者が親のモデルを引けず、親につながらない子の行が保存される ―― 2026-12-17 のレビュー)。
+        if let childType = R.self as? any ChildRow.Type, !loadParents(of: childType) {
+            return rows.map { _ in RecordID(value: UUID()) }
+        }
         var ids: [RecordID] = []
         var added: [(id: RecordID, row: R)] = []
         var changed = false
@@ -139,8 +151,11 @@ final class Records {
                 changed = true
                 continue
             }
-            let id = table.add(row: row)
+            let (id, isNew) = table.add(row: row)
             ids.append(id)
+            // 同じ id の行が写しに在って足さなかった行は、実行者へも送らない(送ると同じ id のモデルが 2 つ保存され、次の起動で
+            // どちらが残るかが読む順で決まる ―― 2026-12-17 のレビュー)。
+            guard isNew else { continue }
             added.append((id, row))
             changed = true
         }
@@ -162,7 +177,11 @@ final class Records {
         var new = old
         change(&new)
         guard new != old else { return }
-        if let childType = type as? any ChildRow.Type { loadParents(of: childType) }
+        if let childType = type as? any ChildRow.Type, !loadParents(of: childType),
+           (old as? any ChildRow)?.parentID != (new as? any ChildRow)?.parentID {
+            // 親の表を読めなかった回は、親を付け替えない(実行者が新しい親のモデルを引けず、写しと保存が食い違う ―― `add` と同じ決まり)。
+            return
+        }
         table.replace(id: id, old: old, new: new)
         executor.update(type, id: id, old: old, new: new)
         saveAtEndOfTurn()
@@ -261,12 +280,33 @@ final class Records {
     }
 
     /// 実行者へ送った書き込みが済むのを待ち、残った変更を保存する(段 8)。保存できたか(保存するものが無ければ true)。
-    /// 呼ぶのは保存できたかを使う所(下書きの移行が失敗したらファイルを消さない・表紙の分離の移行の済み印)と、終了とテストだけ ――
+    /// 呼ぶのは保存できたかを使う所(元を消す移行は失敗したら元を残す・表紙の分離の移行の済み印)と、終了とテストだけ ――
     /// ほかの所でメインは保存を待たない。
     @discardableResult
     func waitForWrites() -> Bool {
         sendQueuedSave()
         return executor.waitForWrites()
+    }
+
+    /// ここまでに書いた行の保存が済んでから `work` を呼ぶ(実行者のキューの上で、保存できたかを渡す。メインは待たない)。
+    /// 行が参照をやめたファイルを、保存の後で消すためのもの(表紙の元画像 ―― 2026-12-17 のレビュー。以前は行の保存より先に消し、
+    /// その間に落ちる・保存に失敗すると、保存データが消えたファイルを指したまま残った)。`work` の中でファイルに触るなら FileIO へ渡す。
+    func afterSaving(_ work: @escaping @Sendable (_ saved: Bool) -> Void) {
+        // 予約した保存は、この保存が兼ねる(予約の時が来ても送らない)。
+        saveIsQueued = false
+        executor.save(then: work)
+    }
+
+    /// 終了の前に書き残しを書かせる知らせ(`finishWritesBeforeTermination`)。終了の時に書く所(インスペクタの書きかけのメタデータ)は
+    /// `NSApplication.willTerminateNotification` ではなくこれを受ける ―― 同じ終了の知らせでは、保存を待つ AppDelegate より後に呼ばれ、
+    /// 書いた行の保存の予約(メインのキュー)は回らないまま終わった(2026-12-17 のレビュー)。
+    static let willFinishWritesNotification = Notification.Name("qooViewer.records.willFinishWrites")
+
+    /// 終了の前に、書き残しのある所へ知らせて書かせ(受けた所はその場で同期に書く)、書き込みの保存を待つ。保存できたか。
+    @discardableResult
+    func finishWritesBeforeTermination(center: NotificationCenter = .default) -> Bool {
+        center.post(name: Self.willFinishWritesNotification, object: self)
+        return waitForWrites()
     }
 
     /// テストだけが使う: 実行者の上で、窓口と同じコンテキストを渡す(テストが SwiftData のモデルを直に組み・読むため。別のコンテキストで
@@ -292,8 +332,10 @@ final class Records {
     }
 
     /// 親を持つ表に書く前に、親の表を読んでおく(実行者が親のモデルを id で引けるように。以前は親子をつなぐ所が親の表を読んでいた)。
-    private func loadParents<C: ChildRow>(of type: C.Type) {
-        _ = table(C.Parent.self)
+    /// 読めたか。
+    @discardableResult
+    private func loadParents<C: ChildRow>(of type: C.Type) -> Bool {
+        table(C.Parent.self).isLoaded
     }
 
     /// 写しから外した行を消すよう、実行者へ送る(行の型で総称の口へ渡す)。
@@ -449,18 +491,18 @@ private final class Table {
     }
 
     /// 自前の id を持つ表(`IdentifiedRow`)は、その id を窓口の id にする(`id` を渡せばそれ ―― 実行者が読んだ行)。
-    /// 同じ id の行が既にあれば先のものを残す。
+    /// 同じ id の行が既にあれば先のものを残す(`isNew` が偽)。
     @discardableResult
-    func add(row: any StoredRow, id given: RecordID? = nil) -> RecordID {
+    func add(row: any StoredRow, id given: RecordID? = nil) -> (id: RecordID, isNew: Bool) {
         let id = given ?? (row as? any IdentifiedRow).map { RecordID(value: $0.id) } ?? RecordID(value: UUID())
-        guard rows[id] == nil else { return id }
+        guard rows[id] == nil else { return (id, false) }
         rows[id] = row
         if let book = Self.bookKey(row) { idsByBook[book, default: []].append(id) }
         if let parent = Self.parentKey(row) { idsByParent[parent, default: []].append(id) }
         for index in fieldIndexes.values { index.ids[index.value(row), default: []].append(id) }
         order[id] = nextOrder
         nextOrder += 1
-        return id
+        return (id, true)
     }
 
     func replace(id: RecordID, old: any StoredRow, new: any StoredRow) {

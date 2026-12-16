@@ -101,11 +101,11 @@ actor FileBrowserThumbnailDiskCache {
 
     /// 保存してある JPEG。無ければ nil。読めたら最終アクセスとして更新日時を触る(刈り込みの基準。古くなったときだけ ――
     /// 窓口の `touchIfStale`)。
-    /// `@concurrent`: 呼び出し側(メインアクター)の上でファイルを読まない(ThumbnailDiskCache.thumbnail のコメント)。読むのは FileIO の上(段 10)。
+    /// `@concurrent`: 呼び出し側(メインアクター)の上でファイルを読まない(ThumbnailDiskCache.thumbnail のコメント)。読むのは FileIO の決まった実行先の上(段 10。`FileIO.performInCacheLanes` のコメント)。
     @concurrent nonisolated func data(for key: FileBrowserThumbnailKey) async -> Data? {
         guard await isEnabled, let folder else { return nil }
         let name = Self.entryName(for: key)
-        return await FileIO.perform {
+        return await FileIO.performInCacheLanes {
             guard let data = folder.read(name) else { return nil }
             folder.touchIfStale(name)
             return data
@@ -117,7 +117,7 @@ actor FileBrowserThumbnailDiskCache {
     @concurrent nonisolated func contains(_ key: FileBrowserThumbnailKey) async -> Bool {
         guard await isEnabled, let folder else { return false }
         let name = Self.entryName(for: key)
-        return await FileIO.perform { folder.exists(name) }
+        return await FileIO.performInCacheLanes { folder.exists(name) }
     }
 
     /// `recording` が `.discarded`(シークレットウインドウのセルだけが待つ絵・シークレットフォルダの中の項目)なら書かない

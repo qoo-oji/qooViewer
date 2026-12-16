@@ -270,9 +270,9 @@ actor CollectionTileImageStore {
         return decoded
     }
 
-    /// 読み出しと復号は FileIO の上で(段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
+    /// 読み出しと復号は FileIO の決まった実行先の上で(`FileIO.performInCacheLanes`。段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
     private nonisolated static func decode(_ name: String, in folder: DocumentFolder, maxPixelSize: Int) async -> CGImage? {
-        await FileIO.perform { () -> DecodedImage? in
+        await FileIO.performInCacheLanes { () -> DecodedImage? in
             guard let source = folder.imageSource(name),
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                       kCGImageSourceCreateThumbnailFromImageAlways: true,
