@@ -53,9 +53,9 @@ struct RecordExecutorTimingTests {
         let registration = clock.measure { _ = library.metadata.upsertAll(entries) }
         #expect(records.rows(ReadingStateRow.self, bookID: "/s8-books/999.cbz").first?.row.lastPageIndex == 1_000)
 
-        // 送った書き込みと保存が済むまでの時間(段 8 の後だけ意味がある。前の形では保存はもう済んでいる)。
-        let drain = clock.measure { _ = records.waitForWrites() }
+        // 最後の保存(メタデータ 1 万件と同定の記録)は待たない。待つとメインを塞ぎ、CI では 26.5 秒のあいだ並んで走るほかのテストの
+        // メインの条件待ちが締め切りを過ぎた(2026-12-16、run 49674288585)。測るのはメインが書き込みの口で使った時間だけ。
         Self.report("writes10k: insert 10k \(insert), viewer page turns x1000 \(viewer) saves \(viewerSaves), "
-                     + "updates in one turn x1000 \(immediate), metadata upsertAll 10k \(registration), drain \(drain)")
+                     + "updates in one turn x1000 \(immediate), metadata upsertAll 10k \(registration)")
     }
 }
