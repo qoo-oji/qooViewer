@@ -64,7 +64,8 @@ nonisolated enum StoreSchemaGuard {
     /// - 9: 記録の `ItemRecord.mountVolume`(項目が載っているのを見たボリューム)と `BookLayoutSettings.externalCoverPath`(カバーの
     ///   専用ファイルのパス)を足した時点(2026-12-13)。`BookCollection.autoFolderVolume`・`externalCoverBookmarkData` は移行の元だけ。
     ///   **リリースするまでは、この行の指紋を書き換えてよい**
-    /// - 10: 履歴の表 `RecentBook`(以前は UserDefaults)を足した時点(2026-12-16、DB 段 11)。
+    /// - 10: 履歴の表 `RecentBook` と、ライブラリ機能が OFF の間に表紙の指定が変わった本の表 `CoverRedoBook`(どちらも以前は
+    ///   UserDefaults)を足した時点(2026-12-16、DB 段 11)。
     ///   **リリースするまでは、この行の指紋を書き換えてよい**
     static let generations: [Int: String] = [
         1: "82a1fb6d0d07bdc10cc4f297ac78096f48f6d101c0d8ec685ede6c0e803429d2",
@@ -76,7 +77,7 @@ nonisolated enum StoreSchemaGuard {
         7: "33d8ca2a767b348d608fc6cf7c7610ccca54696932b737afb63191b27e21e4a6",
         8: "90850aa4c4bcb70026b019af7d04925edce1e5a7fcf0a079fc4ce99b69c17ab1",
         9: "0980122a54bf393a370d57ff676df48e3f68bec55437e5dd70169c25ac4449e8",
-        10: "77128c710f215ce9c0c0c44ee7217c38edbe1dbf1ccbee435082f513cc5ddfd7",
+        10: "03252b1eb94ff4a5d6401d1b4f9ffdc9601f2683b77d8e4c47bd2d6e989f3c0e",
     ]
 
     /// 削除したエンティティの名前(2026-10-24)。古いストアにはまだあるので、「いまのモデルが知らないエンティティ = 新しいアプリの

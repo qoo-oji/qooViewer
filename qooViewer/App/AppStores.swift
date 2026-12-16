@@ -314,8 +314,7 @@ final class AppStores: ObservableObject {
 
         bookRecordRelocator = BookRecordRelocator(
             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, collectionStore: collectionStore, records: records,
-            coverExtractor: collectionCoverExtractor
+            metadataStore: metadataStore, collectionStore: collectionStore, records: records
         )
         // テストの中で走る実物のアプリでは繋がない(テストの操作で、開発機の本物の保存データとよく使う項目を書き換えない。
         // Dependencies.live() が箱を nil にする)。テストが組み立てるときは、そのテストの箱を渡して配線を確かめる。

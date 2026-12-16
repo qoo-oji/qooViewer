@@ -36,3 +36,28 @@ nonisolated extension RecentBookRow: RecordRow, OwnedRow {
         if old?.isDirectory != isDirectory { model.isDirectory = isDirectory }
     }
 }
+
+/// ライブラリ機能が OFF の間にレイアウトが変わった本(`CollectionCoverExtractor`)。
+nonisolated struct CoverRedoRow: Equatable {
+    var bookID: String
+}
+
+nonisolated extension CoverRedoRow: RecordRow, UnownedRow {
+    typealias Model = CoverRedoBook
+
+    static var rowsPerBook: RowsPerBook<CoverRedoRow> { .one }
+
+    mutating func relocatePageKeys(_ relocate: (String) -> String?) {}
+
+    init(model: CoverRedoBook) {
+        bookID = model.bookID
+    }
+
+    func makeModel() -> CoverRedoBook {
+        CoverRedoBook(bookID: bookID)
+    }
+
+    func write(to model: CoverRedoBook, changedFrom old: CoverRedoRow?) {
+        if old?.bookID != bookID { model.bookID = bookID }
+    }
+}

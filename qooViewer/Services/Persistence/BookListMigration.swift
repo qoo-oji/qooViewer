@@ -12,6 +12,8 @@ nonisolated enum BookListMigration {
     static let historyKey = "recentBookEntries"
     /// v1.20 より前の履歴の置き場(ブックマークの配列だけ)。パスが無いので移さない(計画の表 2 の 2)。
     static let legacyHistoryKey = "recentBookBookmarks"
+    /// 以前のライブラリ機能が OFF の間にレイアウトが変わった本の置き場。
+    static let coverRedoKey = "qooViewer.collections.booksChangedWhileLibraryDisabled"
 
     /// 以前の履歴の 1 件(UserDefaults の JSON の形のまま)。
     private struct StoredHistoryEntry: Decodable {
@@ -23,6 +25,7 @@ nonisolated enum BookListMigration {
     @MainActor
     static func migrateIfNeeded(records: Records, settings: SavedSettings) {
         migrateHistory(records: records, settings: settings)
+        migrateCoverRedo(records: records, settings: settings)
     }
 
     /// 履歴。ブックマークは記録(`ItemRecords`)がまだブックマークを持たない鍵にだけ移す(先に移した 4 つの表の記録のほうが新しい ――
@@ -50,5 +53,14 @@ nonisolated enum BookListMigration {
             anchors.updateValue(lacks ? entry.bookmark.map { BookRowAnchors(bookmarkData: $0) } : nil, forKey: entry.path)
         }
         records.insert(rows, anchors: anchors)
+    }
+
+    @MainActor
+    private static func migrateCoverRedo(records: Records, settings: SavedSettings) {
+        guard let bookIDs = settings.value(forKey: coverRedoKey) as [String]? else { return }
+        defer { settings.remove(forKey: coverRedoKey) }
+        guard records.all(CoverRedoRow.self).isEmpty else { return }
+        var seen: Set<String> = []
+        records.insert(bookIDs.filter { seen.insert($0).inserted }.map { CoverRedoRow(bookID: $0) })
     }
 }

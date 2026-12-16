@@ -320,7 +320,7 @@ struct LibraryFeatureToggleTests {
         await first.waitUntilIdle()
         #expect(await coverNumber(of: item, in: library) == 1)
         // 通知はアプリ全体に飛ぶ(並行して走るほかのテストの本が混ざりうる)ので、含まれていることだけを見る。
-        let remembered = (suite.defaults.value(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) as [String]?) ?? []
+        let remembered = library.records.all(CoverRedoRow.self).map(\.row.bookID)
         #expect(remembered.contains(item.bookID))
         first.releaseResources()
 
@@ -333,7 +333,7 @@ struct LibraryFeatureToggleTests {
         // 変えていない本は作り直さない。覚えは消えている。
         #expect(second.extractionAttemptCount == 1)
         #expect(library.collections.current(untouched)?.coverState == .ready)
-        #expect((suite.defaults.value(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) as [String]?) == nil)
+        #expect(library.records.all(CoverRedoRow.self).isEmpty)
     }
 
     /// 2026-10-25 の機能の ON/OFF の監査。以前はどのコレクションにも入っていない本のレイアウトの変更まで覚え、500 冊を超えると ON へ
@@ -366,7 +366,7 @@ struct LibraryFeatureToggleTests {
         }
         await extractor.waitUntilIdle()
         // 通知はアプリ全体に飛ぶ(並行して走るほかのテストの本が混ざりうる)ので、このテストの 2 冊だけを見る。
-        let remembered = (suite.defaults.value(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) as [String]?) ?? []
+        let remembered = library.records.all(CoverRedoRow.self).map(\.row.bookID)
         #expect(remembered.contains(item.bookID))
         #expect(!remembered.contains(outside.path))
     }
@@ -403,7 +403,7 @@ struct LibraryFeatureToggleTests {
                 forBookID: url.path, anchors: .probe(url), pageKey: url.appendingPathComponent("002.png").path, displayName: "002.png"
             )
         }
-        let remembered = (suite.defaults.value(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) as [String]?) ?? []
+        let remembered = library.records.all(CoverRedoRow.self).map(\.row.bookID)
         #expect([first.bookID, second.bookID, failed.bookID].allSatisfy(remembered.contains))
 
         // ONへ戻し、2 冊目の読み込みを始める直前にもう一度 OFF にする。
@@ -417,7 +417,7 @@ struct LibraryFeatureToggleTests {
         await extractor.waitUntilIdle()
         #expect(await coverNumber(of: first, in: library) == 2)
         #expect(await coverNumber(of: second, in: library) == 1)
-        let afterInterruption = (suite.defaults.value(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) as [String]?) ?? []
+        let afterInterruption = library.records.all(CoverRedoRow.self).map(\.row.bookID)
         #expect(!afterInterruption.contains(first.bookID), "作り直しを終えた本は控えから外れる")
         #expect(afterInterruption.contains(second.bookID))
         #expect(afterInterruption.contains(failed.bookID))
@@ -428,7 +428,7 @@ struct LibraryFeatureToggleTests {
         #expect(await coverNumber(of: second, in: library) == 2)
         #expect(library.collections.current(failed)?.coverState == .ready)
         #expect(await coverNumber(of: failed, in: library) == 2)
-        #expect((suite.defaults.value(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) as [String]?) == nil)
+        #expect(library.records.all(CoverRedoRow.self).isEmpty)
     }
 
     /// 2026-09-21 の監査の D2。控えの中身はパスなので、本が移ったら一緒に付け替えないと、ONへ戻したときの作り直しから漏れる。
@@ -464,12 +464,11 @@ struct LibraryFeatureToggleTests {
         try FileManager.default.moveItem(at: url, to: moved)
         let relocator = BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, records: library.records,
-            coverExtractor: extractor
+            metadataStore: library.metadata, collectionStore: library.collections, records: library.records
         )
         await relocator.apply(FileSystemChange(relocations: [.init(from: url, to: moved)])).value
         #expect(library.collections.current(item)?.bookID == moved.path)
-        let remembered = (suite.defaults.value(forKey: CollectionCoverExtractor.booksChangedWhileDisabledKey) as [String]?) ?? []
+        let remembered = library.records.all(CoverRedoRow.self).map(\.row.bookID)
         #expect(remembered.contains(moved.path))
         #expect(!remembered.contains(url.path))
 

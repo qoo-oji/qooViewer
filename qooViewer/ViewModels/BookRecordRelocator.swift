@@ -12,8 +12,6 @@ final class BookRecordRelocator {
     private weak var layoutStore: LayoutStore?
     private weak var metadataStore: BookMetadataStore?
     private weak var collectionStore: CollectionStore?
-    /// ライブラリ機能が OFF の間に表紙の指定が変わった本の控え(中身はパス)を持っている。本が移ったら控えも付け替える(`apply`)。
-    private weak var coverExtractor: CollectionCoverExtractor?
     /// 保存データの行の窓口(読書位置。2026-12-14 の段 1。同定の記録も ―― 段 6)。
     private let records: Records
     private var tail: Task<Void, Never>?
@@ -21,9 +19,8 @@ final class BookRecordRelocator {
     init(
         bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
         metadataStore: BookMetadataStore?, collectionStore: CollectionStore?,
-        records: Records, coverExtractor: CollectionCoverExtractor? = nil
+        records: Records
     ) {
-        self.coverExtractor = coverExtractor
         self.bookmarkStore = bookmarkStore
         self.layoutStore = layoutStore
         self.metadataStore = metadataStore
@@ -82,8 +79,6 @@ final class BookRecordRelocator {
             // (2026-12-16、DB 段 11。以前は 3 つのストアが自分でパスを付け替えていた)。動かす組は表ごとに決める(どれも保存データの
             // 4 つの表とは別の一覧で、移った先に行があるかは一覧ごとに違う)。履歴の手がかりは上の `ItemRecords.rekey` が動かす。
             for kind in Self.bookListKinds { self.records.rekeyBooks(plan.bookIDs, in: [kind]) }
-            // 保存データではないが、パスで本を覚えているもの(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2)。
-            self.coverExtractor?.relocateBooksChangedWhileDisabled(plan.bookIDs)
         }
         tail = task
         return task
@@ -133,7 +128,7 @@ final class BookRecordRelocator {
     }
 
     /// 本ごとの 3 つの一覧の表(`apply` が付け替える。段 11)。
-    private static let bookListKinds: [any RecordRow.Type] = [RecentBookRow.self]
+    private static let bookListKinds: [any RecordRow.Type] = [RecentBookRow.self, CoverRedoRow.self]
 
     private func knownBookIDs() -> Set<String> {
         var ids = Set<String>()
@@ -143,6 +138,7 @@ final class BookRecordRelocator {
         ids.formUnion(collectionStore?.knownBookIDs ?? [])
         ids.formUnion(records.all(ReadingStateRow.self).map(\.row.bookID))
         ids.formUnion(records.all(RecentBookRow.self).map(\.row.bookID))
+        ids.formUnion(records.all(CoverRedoRow.self).map(\.row.bookID))
         return ids
     }
 }
