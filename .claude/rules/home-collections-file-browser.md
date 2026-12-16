@@ -35,13 +35,15 @@ manual adds/removes (dim with `isSynced`, or refuse with
 it, saved-data import included). The scanner only adds. **Sync has no existence logic of its own** and **follows the existing spec (docs/14「同期」, agreed
 2026-12-06): it only ever adds automatically; everything it would remove goes through a review list.** After each existence refresh,
 while the sync folder exists at its path, books whose `BookLocation` is `.found` outside the folder or `.missing` (not in the Trash) are
-flagged (`syncReviewItems`), and the sync folder's situation is decided in the order of auto rename's target probe (`syncFolderStatus`, precedent
-`AutoRenameTargetProbe.availability`): the recorded volume (the folder's item record `mountVolume` — `ItemRecords`; `BookCollection.autoFolderVolume` is only a migration source since 2026-12-13) not connected there → nothing; no access
+flagged (`syncReviewItems`), and the sync folder's situation comes from window C's `ItemStatus.judgeFolder` (2026-12-17; the same function
+decides auto rename's `AutoRenameTargetProbe.availability` and the settings field's `FolderExistenceProbe` — `syncFolderStatus` only maps its
+answer): the recorded volume (the folder's item record `mountVolume` — `ItemRecords`; the old column `BookCollection.autoFolderVolume` was
+removed in store generation 11, unreleased) not connected there → nothing; no access
 → nothing; present → review books; absent with its bookmark resolving elsewhere (renamed/moved — the existing `FolderSettingBookmarks`
 follow will rewrite the path) or into the Trash → nothing; bookmark says no such file → flagged as a deletion candidate. A bar inside
 the collection ("Review…") and a sidebar mark open the **same sheet as the launch missing-book sweep** (`MissingBooksCleanupSheet`, one
 list for all synced collections — `syncReviewSweep`; per-row checkboxes; `DataUndoStack.applyMissingBookSweep`, one undo step). Folders without a recorded volume or a bookmark flag nothing unless present.
-**Auto-add folders (both modes) are registered as real paths** (`CollectionStore.AutoFolder`, only made by `AutoFolder.canonical` on `FileIO`:
+**Auto-add folders (both modes) are registered as real paths** (`CollectionStore.AutoFolder`, only made by `AutoFolder.canonical` on `FileIO`, which calls window B's `ItemFacts.realPath`:
 symlinks resolved, on-disk spelling, stopping before network volumes) — every entry point that sets one goes through it, so the sync
 review compares the folder and the books' resolved paths directly (no link resolving or case folding at refresh time).
 Out of scope for sync reviews (docs/14「範囲外」; misjudgments only add or omit a row in the review list): symlinked book files inside

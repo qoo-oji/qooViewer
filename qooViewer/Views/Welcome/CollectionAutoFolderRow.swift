@@ -270,9 +270,12 @@ nonisolated enum FolderExistenceProbe {
         try? await FileIO.withDeadline(limit) {
             await withCheckedContinuation { continuation in
                 queue.async {
-                    var isDirectory: ObjCBool = false
-                    let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-                    continuation.resume(returning: exists && isDirectory.boolValue)
+                    // 判定は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動リネームの対象フォルダと同じ口。2026-12-17 ―― 以前は
+                    // `fileExists` を自分で呼んでいた)。欄は許可を問わず、そのパスにフォルダが在るかだけを答える(案内は欄が許可を別に見る)。
+                    let status = ItemStatus.judgeFolder(
+                        atPath: path, recordedVolume: nil, hasAccess: true, bookmark: nil, followsLink: true, volumes: .current()
+                    )
+                    continuation.resume(returning: status.presentURL != nil)
                 }
             }
         }

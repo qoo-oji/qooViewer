@@ -97,9 +97,10 @@ file is read or edited. When planning work before opening code, read the files f
   through one common procedure. **One identity record per file or folder** that every feature refers to — sharing the code but
   keeping a copy of the record per feature or per row is not commonization. Where the common procedure lacks something a feature
   needs, propose extending it; never add per-feature handling. (A first attempt, PR #5, was discarded on 2026-12-08 and main
-  was rebuilt from v1.90 + the Home UI and collection sync commits; the sync still carries part of its own path handling —
-  `autoFolderVolume` (moved into the item records 2026-12-13), `AutoFolder.canonical`, `syncFolderStatus`'s own presence and volume
-  checks (its deletion verdict goes through `ItemStatus.judge` since 2026-12-13), `relocateFoundLocations` — and is the first thing the redo absorbs.)
+  was rebuilt from v1.90 + the Home UI and collection sync commits; on 2026-12-17 the sync's own path handling was absorbed — the
+  `autoFolderVolume` column removed (the volume is the folder's item record), `AutoFolder.canonical` → `ItemFacts.realPath`,
+  `syncFolderStatus`'s presence and volume checks → `ItemStatus.judgeFolder`; `relocateFoundLocations` stays because it already uses the
+  shared `FileSystemChange.relocator`.)
 - **Commonizing parts always comes with an abstract window** (2026-12-08, user decision). Design the window — one entry point per
   operation and the value types features see — together with the shared parts, and agree on it before implementing. Where things
   are stored and how (SwiftData, GRDB, JSON, UserDefaults, files; internal caches) stays inside the window. An implementation in

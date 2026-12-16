@@ -208,14 +208,6 @@ nonisolated enum FileBrowserLinkResolver {
         }
     }
 
-    /// `followSymbolicLinks` と同じく辿る。`mayRead` が断った段で止まったときは、**そこまで解いたパス**(断った段から先は字面のまま)を
-    /// 返す ―― 共有のボリュームを指す記号リンクの下なら、共有のボリュームのパス。共有の段には触らない。辿れない(ループ・読めない
-    /// リンク)なら nil。**FileIO の上で呼ぶ**。
-    static func followSymbolicLinksAsFarAsAllowed(_ path: URL, mayRead: (URL) -> Bool, maxHops: Int = ItemFacts.maxLinkHops) -> URL? {
-        let walked = ItemFacts.resolvingLinks(path, mayRead: mayRead, maxHops: maxHops)
-        return walked.outcome == .unresolvable ? nil : walked.reached
-    }
-
     /// `readlink` の値を絶対パスにする(`ItemFacts.symbolicLinkTarget`)。
     static func symbolicLinkTarget(_ destination: String, linkAt link: URL) -> URL {
         ItemFacts.symbolicLinkTarget(destination, linkAt: link)

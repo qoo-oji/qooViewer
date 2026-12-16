@@ -368,9 +368,9 @@ struct CollectionAutoFolderScanTests {
         let probe = { (accessible: Bool) in
             CollectionStore.SyncFolderProbe(path: folder.path, recordedVolume: nil, isAccessible: accessible, bookmark: nil)
         }
-        let mounts = MountTable.current()
-        #expect(CollectionStore.syncFolderStatus(probe(true), mounts: mounts, mountedVolumeUUIDs: []) == .present)
-        #expect(CollectionStore.syncFolderStatus(probe(false), mounts: mounts, mountedVolumeUUIDs: []) == .unknown)
+        let volumes = ItemStatus.Volumes(mounts: MountTable.current(), mountedVolumeUUIDs: [])
+        #expect(CollectionStore.syncFolderStatus(probe(true), volumes: volumes) == .present)
+        #expect(CollectionStore.syncFolderStatus(probe(false), volumes: volumes) == .unknown)
     }
 
     @Test("確認の一覧を出している間に外すものが無くなったら、「外す」は鳴らして知らせる(2026-12-06)")

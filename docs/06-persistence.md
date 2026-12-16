@@ -166,7 +166,9 @@
    スキーマの変更はライトウェイトマイグレーションで済む範囲に留める。
 5. **永続化属性の名前を変えない・消さない。** `BookLayoutSettings.hasEpubLayoutLock`(未使用)、
    `Bookmark.isEpubDerived`(PDF のアウトライン由来にも使う)は、意味が変わったが名前を変えると
-   マイグレーションになるためそのまま。
+   マイグレーションになるためそのまま。例外は**まだリリースしていない列**だけ(誰のストアにも値が無い):
+   同期フォルダのボリュームの以前の列 `BookCollection.autoFolderVolume` は 2026-12-17 に外した(世代 11。同期フォルダは未リリースで
+   互換を持たない ―― 依頼者 2026-12-16)。
 6. `@Model` の型(`BookLibrary` / `CollectionItem` など)に `Identifiable` を付けない(付けると MainActor 自動分離の
    影響で `PersistentModel` に適合しないというビルドエラー)。`ForEach(..., id: \.id)` で使う。
 7. `save()` の失敗を `try?` で握りつぶす箇所が多いが、ストアは `lastSaveErrorMessage` に残して
@@ -184,10 +186,10 @@
     確定させていた)。一括登録(`upsertAll`、`setPageLayoutStates`、`clearPageLayoutStates`)は 1 回の処理の中で書き、通知を1回にする
     (JSON 読み込みが1行ごとに SQLite へ書いて非常に遅かった)。
 11. **モデルを変えたら、スキーマの世代を1つ足す**(`StoreSchemaGuard.generations`)。足し忘れは
-    `StoreSchemaGuardTests` が落とす。理由は次の節。いまの世代は 9(7: 2026-12-05、`BookCollection.autoFolderSyncs` と
+    `StoreSchemaGuardTests` が落とす。理由は次の節。いまの世代は 11(7: 2026-12-05、`BookCollection.autoFolderSyncs` と
     `autoFolderVolume`。8: 2026-12-13、項目ごとの記録 `ItemRecord`。9: 2026-12-13、記録の `mountVolume` と
-    `BookLayoutSettings.externalCoverPath`。7〜9 はまだリリースしていないので指紋を書き換えてよい ―― 6 までの行はリリース済みで、
-    もう書き換えない)。
+    `BookLayoutSettings.externalCoverPath`。10: 2026-12-16、本ごとの 3 つの一覧の表。11: 2026-12-17、`autoFolderVolume` を外した。
+    7〜11 はまだリリースしていないので指紋を書き換えてよい ―― 6 までの行はリリース済みで、もう書き換えない)。
 12. **足した列は、ディスク上の使い捨てストアで「書く → 閉じる → 開き直す」を通す**
     (`StorePersistenceTests` / `DisposableStore`)。メモリ内のストア(`InMemoryLibrary`)は
     開き直しも移行も通らない。
@@ -395,8 +397,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 要約)は、同期フォルダ(以前は `BookCollection.autoFolderVolume`)と自動リネームの対象フォルダ(以前は `AutoRenameTarget.volumeUUID`)が
 機能ごとに写しで持っていたものを 1 つにしたもの(2026-12-13)。「記録したボリュームがその位置に繋がっていなければ、フォルダが無くても
 削除扱いにしない」の判定だけに使います。`rekey` は別のボリュームへ付け替えた記録の値を消し(次に在るのを見た所が記録し直す ―― 同期
-フォルダ)、同じボリュームの中では残します。以前の列・JSON の値は起動時に記録へ移して空にします(`adoptLegacyAutoFolderVolumes`・
-`AutoRenameStore.init`)。自動リネームの対象の以前のブックマークはスコープの無いものだったので、そのまま入れずに作り直します
+フォルダ)、同じボリュームの中では残します。自動リネームの以前の JSON の値は起動時に記録へ移して空にします(`AutoRenameStore.init`。
+同期フォルダの以前の列 `autoFolderVolume` からの移行は、未リリースなので 2026-12-17 に列ごと外した)。自動リネームの対象の以前のブックマークはスコープの無いものだったので、そのまま入れずに作り直します
 (`AutoRenameStore.adoptLegacyBookmarks` ―― 権限の無い場所では作れず、その対象の移動の提案は「見つからない」になる)。
 書き出し用のカバーの専用ファイルは、行が画像のパス(`BookLayoutSettings.externalCoverPath`)を持ち、ブックマークは画像の記録(札
 `.externalCover`)に置きます。以前の行は、最初に解いたときに記録へ移ります(`LayoutStore.resolvedExternalCoverURL`)。

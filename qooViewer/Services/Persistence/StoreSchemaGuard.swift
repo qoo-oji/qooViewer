@@ -67,6 +67,9 @@ nonisolated enum StoreSchemaGuard {
     /// - 10: 本ごとの 3 つの一覧の表 `RecentBook`・`CoverRedoBook`・`CorpusBook`(履歴・ライブラリ機能が OFF の間に表紙の指定が
     ///   変わった本・メタデータ生成の母体の記録。以前は UserDefaults と corpus.json)を足した時点(2026-12-16、DB 段 11)。
     ///   **リリースするまでは、この行の指紋を書き換えてよい**
+    /// - 11: 同期フォルダのボリュームの以前の列 `BookCollection.autoFolderVolume` を外した時点(2026-12-17。値はフォルダの記録の
+    ///   `ItemRecord.mountVolume`。同期フォルダは未リリースで互換を持たない ―― docs/06 の決まり 5 の例外)。
+    ///   **リリースするまでは、この行の指紋を書き換えてよい**
     static let generations: [Int: String] = [
         1: "82a1fb6d0d07bdc10cc4f297ac78096f48f6d101c0d8ec685ede6c0e803429d2",
         2: "507a48b2e004d8fbb926c846af2267835092ae6233def7f4da1da8917b7f3ad8",
@@ -78,6 +81,7 @@ nonisolated enum StoreSchemaGuard {
         8: "90850aa4c4bcb70026b019af7d04925edce1e5a7fcf0a079fc4ce99b69c17ab1",
         9: "0980122a54bf393a370d57ff676df48e3f68bec55437e5dd70169c25ac4449e8",
         10: "fab1c3fe04f0d5ae3894057658384085f1ead38204061c502c3f4dc2b50beb35",
+        11: "6281c7f8c8d21607607c181c4a3698e66db1061e9472c47b0d1ca1edea9a0673",
     ]
 
     /// 削除したエンティティの名前(2026-10-24)。古いストアにはまだあるので、「いまのモデルが知らないエンティティ = 新しいアプリの

@@ -61,7 +61,8 @@ struct CollectionStageFiveTimingTests {
     }
 
     /// 3: 起動の流れ(1 万冊・100 コレクション・3 グループ)。ディスクのストアを開き直し、計画の「メインの重さ」の A1 の順に呼ぶ:
-    /// CollectionStore の init(reload と scheduleExistenceRefresh の取得)→ 表紙と札の掃除 → knownBookIDs → adoptLegacyAutoFolderVolumes。
+    /// CollectionStore の init(reload と scheduleExistenceRefresh の取得)→ 表紙と札の掃除 → knownBookIDs。
+    /// (同期フォルダのボリュームの移行 `adoptLegacyAutoFolderVolumes` は 2026-12-17 に外した。外す前の 3 回は 0.10〜0.11 ms。)
     @Test func launchFlow() throws {
         let disk = try DisposableStore("s5-launch")
         do {
@@ -109,10 +110,9 @@ struct CollectionStageFiveTimingTests {
         }
         var known = 0
         let knownTime = clock.measure { known = collections.knownBookIDs.count }
-        let adopt = clock.measure { collections.adoptLegacyAutoFolderVolumes() }
         #expect(known == 10_000)
-        Self.report("launch10k: init \(initTime), sweeps \(sweeps), knownBookIDs \(knownTime), adoptLegacy \(adopt), "
-              + "total \(initTime + sweeps + knownTime + adopt)")
+        Self.report("launch10k: init \(initTime), sweeps \(sweeps), knownBookIDs \(knownTime), "
+              + "total \(initTime + sweeps + knownTime)")
         collections.releaseResources()
         rulesLease.release()
     }

@@ -157,7 +157,6 @@ struct RecordsParentChildTests {
         var collection = CollectionRow(name: "Shelf", libraryID: library.id)
         collection.autoFolderPath = "/folders/auto"
         collection.autoFolderSyncs = true
-        collection.legacyAutoFolderVolume = "VOLUME-UUID"
         var item = CollectionItemRow(bookID: "/books/a.cbz", title: "a", collectionID: collection.id, sortOrder: 7)
         item.coverState = .ready
         item.coverAspect = 0.7

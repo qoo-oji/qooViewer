@@ -132,8 +132,6 @@ nonisolated struct CollectionRow: Hashable, Identifiable {
     var libraryID: UUID?
     var autoFolderPath: String?
     var autoFolderSyncs: Bool
-    /// 移行の元の列(`BookCollection.autoFolderVolume`。起動の後に 1 回読んで同定の記録へ移し空にする ―― 2026-12-13)。
-    var legacyAutoFolderVolume: String?
 
     /// 新しいコレクション(モデルの init と同じ既定: id は新しく、作成日・更新日は今)。
     init(name: String, libraryID: UUID?) {
@@ -145,7 +143,6 @@ nonisolated struct CollectionRow: Hashable, Identifiable {
         self.libraryID = libraryID
         autoFolderPath = nil
         autoFolderSyncs = false
-        legacyAutoFolderVolume = nil
     }
 
     /// フォルダと同期しているか(自動登録フォルダがあり、同期が ON)。同期しているコレクションの中身はそのフォルダの直下の本と
@@ -179,7 +176,6 @@ nonisolated extension CollectionRow: ChildRow, UnownedRow {
         libraryID = model.library?.id
         autoFolderPath = model.autoFolderPath
         autoFolderSyncs = model.autoFolderSyncs
-        legacyAutoFolderVolume = model.autoFolderVolume
     }
 
     func makeModel() -> BookCollection {
@@ -193,7 +189,6 @@ nonisolated extension CollectionRow: ChildRow, UnownedRow {
         if old?.updatedAt != updatedAt { model.updatedAt = updatedAt }
         if old == nil || old?.autoFolderPath != autoFolderPath { model.autoFolderPath = autoFolderPath }
         if old?.autoFolderSyncs != autoFolderSyncs { model.autoFolderSyncs = autoFolderSyncs }
-        if old == nil || old?.legacyAutoFolderVolume != legacyAutoFolderVolume { model.autoFolderVolume = legacyAutoFolderVolume }
     }
 }
 

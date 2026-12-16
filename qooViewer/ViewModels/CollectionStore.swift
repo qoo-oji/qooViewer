@@ -1408,7 +1408,7 @@ final class CollectionStore: ObservableObject {
     /// 入り口(設定の欄・コレクションの作成・本を追加のパネル・保存データの読み込み)はすべて、ここを通ってから `setAutoFolder` へ来る。
     ///
     /// 実体のパスで持つのは、走査役が足す本のパス・本のブックマークが解ける先(どちらも実体のパスとディスクの綴り)と、同期の確認
-    /// (本がフォルダの直下か)・ボリュームの記録(`autoFolderVolume`)を同じ綴りで比べるため。リンクの名前や打った綴りのまま持つと、
+    /// (本がフォルダの直下か)・ボリュームの記録(フォルダの記録の `mountVolume`)を同じ綴りで比べるため。リンクの名前や打った綴りのまま持つと、
     /// 比べるたびにリンクを解き、大小文字を畳む必要があった(以前の作り)。
     ///
     /// **ネットワークのボリュームの段には触らない**(リンクを辿る途中で着いたら、そこまで解いたパスにして、そこから先は打ったまま ――
@@ -1419,13 +1419,10 @@ final class CollectionStore: ObservableObject {
 
         private init(url: URL) { self.url = url }
 
-        /// 実体のパスにする(**ブロッキングする**ので `FileIO` の上で)。
+        /// 実体のパスにする(**ブロッキングする**ので `FileIO` の上で)。求め方は窓口 B(`ItemFacts.realPath`。2026-12-17 ―― 以前は
+        /// ここが窓口 B の部品とネットワークの段で止まる決まりを自分で組んでいた)。
         static func canonicalBlocking(_ url: URL, mounts: MountTable = .current()) -> AutoFolder {
-            let isRemote = { (candidate: URL) in NetworkVolumeReading.isOnNetworkVolume(candidate, mounts: mounts) }
-            guard let reached = FileBrowserLinkResolver.followSymbolicLinksAsFarAsAllowed(url, mayRead: { !isRemote($0) })
-            else { return AutoFolder(url: url) }
-            // 共有の上は綴りを読みに行かない(上の型コメント)。
-            return AutoFolder(url: isRemote(reached) ? reached : ItemFacts.onDiskSpelling(reached))
+            AutoFolder(url: ItemFacts.realPath(url, mounts: mounts))
         }
 
         /// 実体のパスにする(`FileIO` の上で確かめる)。
@@ -1735,7 +1732,6 @@ final class CollectionStore: ObservableObject {
                 // マウント中のボリュームは1回だけ数えて使い回す(本ごとに数え直すと、
                 // 数百冊の棚でマウント一覧の問い合わせがそのぶん繰り返される)。
                 let volumes = ItemStatus.Volumes.current()
-                let mountedVolumeUUIDs = volumes.mountedVolumeUUIDs
                 var result: [UUID: BookLocation] = [:]
                 var dates: [UUID: BookFileDates] = [:]
                 var inTrash: Set<UUID> = []
@@ -1759,13 +1755,12 @@ final class CollectionStore: ObservableObject {
                 }
                 var folderStatuses: [UUID: SyncFolderStatus] = [:]
                 var folderVolumes: [UUID: String] = [:]
-                let mounts = MountTable.current()
                 for (id, folder) in syncFolders {
                     guard !Cancellation.isRequestedInCurrentScope else { return nil }
-                    let status = Self.syncFolderStatus(folder, mounts: mounts, mountedVolumeUUIDs: mountedVolumeUUIDs)
+                    let status = Self.syncFolderStatus(folder, volumes: volumes)
                     folderStatuses[id] = status
                     if status == .present, folder.recordedVolume == nil,
-                       let volume = mounts.volumeIdentifier(URL(fileURLWithPath: folder.path, isDirectory: true)) {
+                       let volume = volumes.mounts.volumeIdentifier(URL(fileURLWithPath: folder.path, isDirectory: true)) {
                         folderVolumes[id] = volume
                     }
                 }
@@ -1900,34 +1895,23 @@ final class CollectionStore: ObservableObject {
         case unknown
     }
 
-    /// 同期フォルダの様子を、状況の表の順に決める(**ブロッキングする**ので `FileIO` の上で)。順番は自動リネームの対象フォルダの
-    /// 切り分け(`AutoRenameTargetProbe.availability`)と同じ ―― 消えていないのに消えたと判定しないよう、ボリュームの接続を同定まで
-    /// 確かめてから、はじめてフォルダの有無を見る。動いた・ゴミ箱の中・削除されたは、同期フォルダのブックマークで見分ける
-    /// (ブックマークはフォルダそのものを指すので、フォルダ自身の改名も、上のフォルダの改名も、同じく「動いた」)。
-    nonisolated static func syncFolderStatus(
-        _ probe: SyncFolderProbe, mounts: MountTable, mountedVolumeUUIDs: Set<String>
-    ) -> SyncFolderStatus {
-        let url = URL(fileURLWithPath: probe.path, isDirectory: true)
-        func isPresent() -> Bool {
-            var isDirectory: ObjCBool = false
-            return FileManager.default.fileExists(atPath: probe.path, isDirectory: &isDirectory) && isDirectory.boolValue
-        }
-        // 1. ボリュームが繋がっていない(記録したボリュームが、その位置に繋がっていない)。記録が無ければ、許可があって在るとき
-        //    以外は見分けられない(2・3 の順は記録があるときと同じ)。
-        guard let recordedVolume = probe.recordedVolume else { return probe.isAccessible && isPresent() ? .present : .unknown }
-        if mounts.isOnAnUnmountedVolume(url) || mounts.volumeIdentifier(url) != recordedVolume { return .unknown }
-        // 2. 許可が無い。
-        guard probe.isAccessible else { return .unknown }
-        // 3. 在る。
-        if isPresent() { return .present }
-        // 4・5. 動いた(ゴミ箱の外)・ゴミ箱の中: ブックマークが届く。どちらも何もしない。ブックマークが無ければ見分けられない。
-        // 6. 削除された: ブックマークが「無い」と言う。場所の割り出しは窓口 C(`ItemStatus.judge`)。
-        guard let bookmark = probe.bookmark else { return .unknown }
-        // 「削除された」は窓口 C が「無い」と言い切ったときだけ(docs/14 の表の 6)。ブックマークが解けて先がスコープの中で無いと分かったもの
+    /// 同期フォルダの様子を、状況の表の順に決める(**ブロッキングする**ので `FileIO` の上で)。順番(ボリュームの接続を同定まで → 許可 →
+    /// そのパスに在るか → ブックマーク)は窓口 C(`ItemStatus.judgeFolder`。自動リネームの対象フォルダ・自動登録フォルダの欄と同じ口)が
+    /// 持ち、ここは答えを状況の表へ写すだけ(2026-12-17。以前はここが自分で順番と `fileExists` を持っていた)。動いた・ゴミ箱の中・削除
+    /// されたは、同期フォルダのブックマークで見分ける(ブックマークはフォルダそのものを指すので、フォルダ自身の改名も、上のフォルダの改名も、
+    /// 同じく「動いた」)。
+    nonisolated static func syncFolderStatus(_ probe: SyncFolderProbe, volumes: ItemStatus.Volumes) -> SyncFolderStatus {
+        let status = ItemStatus.judgeFolder(
+            atPath: probe.path, recordedVolume: probe.recordedVolume, hasAccess: probe.isAccessible, bookmark: probe.bookmark,
+            followsLink: true, volumes: volumes
+        )
+        // 3. そのパスに在る(動いた先に在る ―― ブックマークの答え ―― は 4 で、何もしない)。
+        if status == .present(URL(filePath: probe.path, directoryHint: .isDirectory)) { return .present }
+        // ボリュームを記録していない・ブックマークが無いと、在るとき以外は見分けられない。
+        guard probe.recordedVolume != nil, probe.bookmark != nil else { return .unknown }
+        // 6. 削除された: 窓口 C が「無い」と言い切ったときだけ(docs/14 の表の 6)。ブックマークが解けて先がスコープの中で無いと分かったもの
         // ―― 消えたフォルダ ―― は「無い」。解けた先が許可の外で見えなかったもの(動いた先に在るのかもしれない)は窓口が「無い」と言わない
-        // (2026-12-13 の見直しで `ItemStatus.judge` を直した。以前はそれも「削除された」になった)。
-        let status = ItemStatus.judge(.init(recordedPath: probe.path, bookmark: bookmark),
-                                      volumes: .init(mounts: mounts, mountedVolumeUUIDs: mountedVolumeUUIDs))
+        // (2026-12-13 の見直し)。1・2・4・5 はどれも何もしない。
         return status == .absent ? .missing : .unknown
     }
 
@@ -1943,23 +1927,6 @@ final class CollectionStore: ObservableObject {
             entries[path] = BookRowAnchors(mountVolume: volume)
         }
         if !entries.isEmpty { records.register(entries, owner: .folderSetting, recording: .kept) }
-    }
-
-    /// 以前の置き場所(`BookCollection.autoFolderVolume`)の値をフォルダの記録へ移して列を空にする(起動の後に 1 回。
-    /// AppStores.prepareItemRecords)。記録が値を持っていれば記録を採る。`CollectionItem` は引かない(ライブラリ機能が OFF でも呼べる)。
-    func adoptLegacyAutoFolderVolumes() {
-        let legacy = allCollections().filter { $0.legacyAutoFolderVolume != nil }
-        guard !legacy.isEmpty else { return }
-        let known = records.anchorsNow(for: legacy.compactMap(\.autoFolderPath))
-        var entries: [String: BookRowAnchors?] = [:]
-        for collection in legacy {
-            if let path = collection.autoFolderPath, known[path]?.mountVolume == nil {
-                entries[path] = BookRowAnchors(mountVolume: collection.legacyAutoFolderVolume)
-            }
-            updateCollection(collection.id) { $0.legacyAutoFolderVolume = nil }
-        }
-        // 記録とコレクションの行は、窓口が書いた回の終わりに一緒に保存する(1 回)。
-        records.register(entries, owner: .folderSetting, recording: .kept)
     }
 
     /// 同期フォルダが見つからないコレクション(確認の一覧に削除の候補として並べる)。
@@ -2290,17 +2257,14 @@ final class CollectionStore: ObservableObject {
     }
 
     struct CollectionSnapshot {
-        /// 消した時点の行。同期フォルダのボリュームの移行の元の列(`legacyAutoFolderVolume`)は写さない(作り直したコレクションでは空 ――
-        /// 以前の列ごとの写しと同じ)。
+        /// 消した時点の行。同期フォルダのボリュームはフォルダの記録にあり、ここには写さない(記録はコレクションを消しても起動時の片付けまで残る)。
         let row: CollectionRow
         /// 戻せなかったときの一覧に出す、消した時点のコレクショングループの名前(DataUndoShortfall.place)。
         let libraryName: String
         let items: [ItemSnapshot]
 
         init(_ collection: CollectionRow, libraryName: String, items: [CollectionItemRow]) {
-            var row = collection
-            row.legacyAutoFolderVolume = nil
-            self.row = row
+            self.row = collection
             self.libraryName = libraryName
             self.items = items.map { ItemSnapshot($0, collectionName: collection.name) }
         }

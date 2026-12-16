@@ -591,8 +591,6 @@ final class AppStores: ObservableObject {
         if preferences.libraryFeatureEnabled {
             records.keep(collectionStore.knownBookIDs, owner: .collection)
         }
-        // 同期フォルダのボリュームを記録へ(BookCollection の以前の列から。`CollectionItem` は引かないので機能が OFF でも)。
-        collectionStore.adoptLegacyAutoFolderVolumes()
         records.keep(folderSettingPaths(), owner: .folderSetting)
         // 自動リネームの対象フォルダ(ボリュームは AutoRenameStore を作ったときに移してある。ブックマークは作り直すのでメインの外で ――
         // 終わると記録に札が付く。`keep` は札の付いた記録だけを見るので、先に呼んでも作り直したものは消さない)。
