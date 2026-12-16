@@ -390,7 +390,10 @@ extension SecretFolderTests {
             await destination.apply(file, policies: .all(.merge))
         }
         #expect(summary.secretFolderSkippedBookIDs == [secretBook])
-        #expect(destination.secretFolders.folders == [secretFolder])
+        // 一覧は窓口 A の綴り(`PlaceKey.spelling`)で持つので、作業フォルダの `/private/var` と `/var` の違いは同じ場所として比べる
+        // (CI の macOS 15 で、一覧が `/var/…` で返った)。
+        #expect(destination.secretFolders.folders.count == 1)
+        #expect(destination.secretFolders.isListed(URL(filePath: secretFolder)))
         #expect(destination.bookmarkRows(forBookID: secretBook).isEmpty)
         #expect(destination.pageStates(forBookID: secretBook).isEmpty)
         #expect(destination.records.all(ReadingStateRow.self).map(\.row.bookID) == [normalBook])
