@@ -104,7 +104,7 @@ final class InMemoryLibrary {
         metadataRulesDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).rules.\(UUID().uuidString)", isDirectory: true)
         metadataRules = MetadataRulesStore(
-            url: metadataRulesDirectory.appendingPathComponent("settings.json"),
+            document: .testFile(metadataRulesDirectory.appendingPathComponent("settings.json")),
             legacyDefaults: rulesSuite.defaults
         )
         bookTitles = BookTitleResolver(metadataStore: metadata, rulesStore: metadataRules)

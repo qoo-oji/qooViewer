@@ -19,18 +19,16 @@ final class MetadataDraftStore {
     }
 
     private(set) var drafts: [String: Draft] = [:]
-    let url: URL
-
-    nonisolated static var defaultURL: URL {
-        MetadataRulesStore.defaultURL.deletingLastPathComponent().appendingPathComponent("drafts.json")
-    }
+    /// 下書きのファイル(文書の窓口。段 10)。
+    let document: DocumentRef
 
     /// 読めなかったファイルの写しを残せなかった。このあいだは上書きしない(型コメント「読めないファイル」)。
     private(set) var holdsSaving = false
 
-    init(url: URL = MetadataDraftStore.defaultURL) {
-        self.url = url
-        guard let data = try? Data(contentsOf: url) else { return }
+    /// 起動時にメインで同期に読む(移行のときだけ。段 8 で依頼者が残すと決めた起動の読み込みと同じ扱い)。
+    init(document: DocumentRef = .metadataDrafts) {
+        self.document = document
+        guard let data = document.read() else { return }
         if let decoded = try? JSONDecoder().decode([String: Draft].self, from: data) {
             drafts = decoded
         } else {
@@ -41,10 +39,10 @@ final class MetadataDraftStore {
     /// 読めなかったファイルを隣へ移しておく(drafts.unreadable-<日時>.json)。移せなければ保存を止める。
     private func keepUnreadableCopy() {
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
-        let copy = url.deletingLastPathComponent().appendingPathComponent("drafts.unreadable-\(stamp).json")
+        let copy = "drafts.unreadable-\(stamp).json"
         do {
-            try FileManager.default.moveItem(at: url, to: copy)
-            NSLog("qooViewer: the metadata drafts could not be read and were kept as %@", copy.lastPathComponent)
+            try document.folder.move(document.name, to: copy)
+            NSLog("qooViewer: the metadata drafts could not be read and were kept as %@", copy)
         } catch {
             holdsSaving = true
             NSLog("qooViewer: the metadata drafts could not be read or kept aside; drafts are not saved: %@",
@@ -72,7 +70,9 @@ final class MetadataDraftStore {
         // 保存はメインの外で走る(段 8)ので、終わるまで待って答えを見る。起動時に一度だけ、移す下書きがあるときだけ待つ。
         guard records.waitForWrites() else { return 0 }
         drafts = [:]
-        try? FileManager.default.removeItem(at: url)
+        // 消すのは FileIO の上で(段 10 ―― 以前はメインで同期に消した)。
+        let document = document
+        Task { await FileIO.perform(qos: .utility) { document.folder.remove(document.name) } }
         return count
     }
 }

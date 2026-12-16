@@ -39,25 +39,18 @@ final class MetadataRulesStore {
     private(set) var rules: CompiledRules = .builtin
     private(set) var ruleIssues: [String] = []
 
-    /// 設定ファイルの場所。
-    let url: URL
+    /// 設定ファイル(文書の窓口 `DocumentRef`。段 10)。
+    let document: DocumentRef
 
     /// 規則が変わった知らせ(`BookTitleResolver` などの作り置きを捨てる合図)。
     static let rulesDidChange = Notification.Name("qooViewer.metadataRulesDidChange")
 
-    /// 既定の保存先(コンテナの Application Support)。
-    nonisolated static var defaultURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("qooMeta", isDirectory: true).appendingPathComponent("settings.json")
-    }
-
     /// - Parameters:
-    ///   - url: 設定ファイル。テストは使い捨ての場所を渡す(共有の状態に触らない)。
+    ///   - document: 設定ファイル。テストは使い捨ての置き場を渡す(共有の状態に触らない)。
     ///   - legacyDefaults: 以前の規則(`MetadataFormatStore`)を読む UserDefaults。nil なら引き継ぎをしない。
     ///   - isAppWide: アプリに 1 つのもの(`AppStores`)。真なら、規則を `appWideRules` にも写す。
-    init(url: URL = MetadataRulesStore.defaultURL, legacyDefaults: SavedSettings? = .app, isAppWide: Bool = false) {
-        self.url = url
+    init(document: DocumentRef = .metadataRules, legacyDefaults: SavedSettings? = .app, isAppWide: Bool = false) {
+        self.document = document
         self.isAppWide = isAppWide
         load()
         if let legacyDefaults { migrateLegacyFormatsIfNeeded(from: legacyDefaults) }
@@ -385,7 +378,7 @@ final class MetadataRulesStore {
 
     // MARK: - 保存
 
-    private struct Stored: Codable {
+    nonisolated private struct Stored: Codable, Sendable {
         var rulesDiff: String = ""
         var stamps: [MetadataStamp] = []
         /// 以前の対象外のフォルダ(読むだけ。`legacyExcludedFolders`)。
@@ -419,7 +412,7 @@ final class MetadataRulesStore {
         enum CodingKeys: String, CodingKey { case rulesDiff, stamps, excludedFolders }
     }
 
-    private struct Lossy<Value: Decodable>: Decodable {
+    nonisolated private struct Lossy<Value: Decodable>: Decodable {
         var value: Value?
         init(from decoder: any Decoder) throws { value = try? Value(from: decoder) }
     }
@@ -452,10 +445,12 @@ final class MetadataRulesStore {
 
     func dismissStorageIssue() { storageIssue = nil }
 
+    /// 起動時にメインで同期に読む(段 8 で依頼者が残すと決めた起動の読み込み)。
     private func load() {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        guard document.folder.exists(document.name) else { return }
         do {
-            let stored = try JSONDecoder().decode(Stored.self, from: Data(contentsOf: url))
+            guard let data = document.read() else { throw CocoaError(.fileReadUnknown) }
+            let stored = try JSONDecoder().decode(Stored.self, from: data)
             if stored.skippedSomething { keepCopy(partly: true) }
             stamps = stored.stamps
             legacyExcludedFolders = stored.excludedFolders
@@ -467,70 +462,33 @@ final class MetadataRulesStore {
         }
     }
 
-    /// 読めなかった(または一部を読み落とした)設定ファイルの写しを、隣に残す。残せなければ、上書きを止める。
+    /// 読めなかった(または一部を読み落とした)設定ファイルの写しを、隣に残す(窓口の `keepAside`。同じ中身の写しがあれば足さない)。
+    /// 残せなければ、上書きを止める。
     private func keepCopy(partly: Bool) {
-        let folder = url.deletingLastPathComponent(), prefix = "settings.unreadable-"
-        let original = try? Data(contentsOf: url)
-        let kept = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasPrefix(prefix) }
-        if let original, let same = kept.first(where: { (try? Data(contentsOf: $0)) == original }) {
-            storageIssue = partly ? .partlyReadKept(same.lastPathComponent) : .unreadableKept(same.lastPathComponent)
-            return
-        }
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
-        let copy = folder.appendingPathComponent("\(prefix)\(stamp).json")
-        do {
-            try FileManager.default.copyItem(at: url, to: copy)
-            storageIssue = partly ? .partlyReadKept(copy.lastPathComponent) : .unreadableKept(copy.lastPathComponent)
-        } catch {
+        guard let kept = document.folder.keepAside(document.name) else {
             holdsSaving = true
             storageIssue = .unreadableNotKept
+            return
         }
+        let name = (kept as NSString).lastPathComponent
+        storageIssue = partly ? .partlyReadKept(name) : .unreadableKept(name)
     }
 
-    /// 書き込みは画面の外で、**1 つずつ**、書くのはそのときの最新の中身だけ(corpus.json の保存 `MetadataCorpusStore.save` と同じ形。
-    /// 段 8 ―― 以前はメインで同期に書いていた。並べて走らせると古い中身が後から書き終えて残ることがあるので、走っている間の頼みは
-    /// 1 回にまとめる)。符号化は中身が小さいのでメインで、書き込みは FileIO の上で。書けなかった理由は `storageIssue` に残す。
+    /// 書き込みは画面の外で、**1 つずつ**、書くのはそのときの最新の中身だけ(文書の窓口の `saveLatest`。段 8 ―― 以前はメインで
+    /// 同期に書いていた。並べて走らせると古い中身が後から書き終えて残ることがあるので、走っている間の頼みは 1 回にまとめる)。
+    /// 渡すのは中身の写しで、符号化も FileIO の上で(段 10 ―― 以前はメインで符号化した)。書けなかった理由は `storageIssue` に残す。
     func save() {
         guard !holdsSaving else { return }
-        needsSave = true
-        guard saving == nil else { return }
-        saving = Task { [weak self] in
-            while let data = self?.takeDataToSave() {
-                let url = self?.url
-                guard let url else { break }
-                let failure: String? = await FileIO.perform(qos: .utility) {
-                    do {
-                        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        try data.write(to: url, options: .atomic)
-                        return nil
-                    } catch {
-                        return error.localizedDescription
-                    }
-                }
-                if let failure { self?.storageIssue = .notSaved(failure) }
-            }
-            self?.saving = nil
-        }
-    }
-
-    /// 書いている保存(`save`)。
-    @ObservationIgnored private var saving: Task<Void, Never>?
-    /// 書いている間にまた変わった(書き終えたら、そのときの中身でもう 1 回書く)。
-    @ObservationIgnored private var needsSave = false
-
-    /// 書くべき変化が残っていれば、その中身を符号化したもの(`save`)。符号化できなければ理由を残して書かない。
-    private func takeDataToSave() -> Data? {
-        guard needsSave else { return nil }
-        needsSave = false
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        do {
-            return try encoder.encode(Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders))
-        } catch {
-            storageIssue = .notSaved(error.localizedDescription)
-            return nil
-        }
+        let stored = Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders)
+        document.folder.saveLatest(document.name, make: {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            return .write(try encoder.encode(stored))
+        }, done: { [weak self] error in
+            guard let error else { return }
+            let reason = error.localizedDescription, owner = self
+            Task { @MainActor in owner?.storageIssue = .notSaved(reason) }
+        })
     }
 
     // MARK: - 保存データの JSON

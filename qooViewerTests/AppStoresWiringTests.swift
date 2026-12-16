@@ -24,11 +24,11 @@ struct AppStoresWiringTests {
         #expect(live.startsMetadataGeneration == false)
         #expect(live.startsBackgroundServices == false)
         #expect(live.metadataDraftStore == nil)
-        #expect(live.metadataCorpusURL == nil)
-        #expect(live.smartLibraryCatalogURL == nil)
+        #expect(live.metadataCorpus == nil)
+        #expect(live.smartLibraryCatalog == nil)
         #expect(live.secretFolderDefaults == nil)
         // 規則は使い捨ての場所(利用者の settings.json ではない)。
-        #expect(live.metadataRulesURL?.path.hasPrefix(FileManager.default.temporaryDirectory.path) == true)
+        #expect(live.metadataRules?.folder.url.path.hasPrefix(FileManager.default.temporaryDirectory.path) == true)
     }
 
     // MARK: - アプリ自身がファイルを動かした知らせ

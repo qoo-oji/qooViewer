@@ -11,7 +11,7 @@ import QooMetaKit
 extension InMemoryLibrary {
     func makeMetadataGenerator(books: [String] = [], knownBooks: Set<String> = [],
                                corpus: MetadataCorpusStore? = nil) -> MetadataGenerator {
-        let corpus = corpus ?? MetadataCorpusStore(url: nil)
+        let corpus = corpus ?? MetadataCorpusStore(document: nil)
         let generator = MetadataGenerator(
             metadataStore: metadata, rulesStore: metadataRules, corpusStore: corpus, secretFolders: secretFolders,
             knownBooks: { knownBooks }, probe: { Set($0) })

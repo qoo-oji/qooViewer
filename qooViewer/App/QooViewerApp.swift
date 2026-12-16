@@ -522,9 +522,7 @@ struct QooViewerApp: App {
     /// メタデータ生成の母体の記録(`MetadataCorpusStore`。コレクションとスマートライブラリの全冊のパス)も同じく消す
     /// (2026-09-23 の 3 回目の監査の中 11。以前は残っていた)。
     static var metadataAndSmartLibraryDirectories: [URL] {
-        [MetadataRulesStore.defaultURL.deletingLastPathComponent(),
-         SmartLibraryCatalog.defaultCacheURL?.deletingLastPathComponent(),
-         MetadataCorpusStore.defaultURL?.deletingLastPathComponent()].compactMap { $0 }
+        [DocumentFolder.metadataRules.url, DocumentFolder.smartLibrary?.url, DocumentFolder.metadataCorpus?.url].compactMap { $0 }
     }
 
     /// 予約があればストアの実ファイル(全削除の予約ならキャッシュとUserDefaultsも)を消し、
@@ -534,7 +532,7 @@ struct QooViewerApp: App {
     ///   - storeURL: ストア本体のURL。nilなら実際のアプリのストア。
     ///   - cacheDirectories: 全削除で消すディスクキャッシュとカバー画像。nilなら実際のアプリの3つ。
     ///   - replaceBackupJournalURL: 全削除で消す「置き換える」の退避の記録。nilなら実際のアプリのもの
-    ///     (ReplaceBackupJournal.defaultStorageURL。テスト中はプロセスごとの一時フォルダを指す)。
+    ///     (DocumentRef.replaceBackups。テスト中はプロセスごとの一時フォルダを指す)。
     ///
     ///   4つとも**テストのための口**で、既定はこれまでどおり実際のアプリのものを見る
     ///   (通常経路の差分ゼロ)。テストがこれを既定のまま呼ぶと、実物のストアとキャッシュと
@@ -567,7 +565,8 @@ struct QooViewerApp: App {
         // 隠しフォルダ(.qooViewer-replace-<UUID>/)に残った元の項目は次の起動で戻されず、知らされもしない。それでも
         // 「このアプリが保存したすべて」に含める。予約時(ResetDataSettingsView.performReset)には消さない ――
         // 終了までの間に走る置き換えが記録を必要とするため。AppStores.init でこれを済ませてから ReplaceBackupRecovery が走る。
-        try? FileManager.default.removeItem(at: replaceBackupJournalURL ?? ReplaceBackupJournal.defaultStorageURL())
+        try? FileManager.default.removeItem(at: replaceBackupJournalURL
+            ?? DocumentRef.replaceBackups.folder.url.appendingPathComponent(DocumentRef.replaceBackups.name))
         // 設定の保存先を丸ごと消す(環境設定・割り当て・履歴・ウインドウの位置・
         // 表示言語のAppleLanguages上書きなど)。フォルダのアクセス権だけは控えて書き戻す(SavedSettings.removeAll)。
         // 予約のキー自身もドメインごと消えるので、取り下げは要らない。

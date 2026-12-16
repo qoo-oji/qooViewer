@@ -72,7 +72,7 @@ nonisolated struct StorageUsage: Equatable, Sendable {
 
     /// ファイルブラウザ・スマートライブラリ・インスペクタの絵のディスクキャッシュ(FileBrowserThumbnailDiskCache)。
     var fileBrowserThumbnailCacheBytes: Int?
-    /// スマートライブラリの最後の一覧(Application Support/SmartLibrary。SmartLibraryCatalog.defaultCacheURL)。
+    /// スマートライブラリの最後の一覧(Application Support/SmartLibrary。DocumentFolder.smartLibrary)。
     var smartLibraryCatalogBytes: Int?
 
     // MARK: メタデータ

@@ -19,7 +19,7 @@ struct MetadataDraftStoreTests {
         confirmation: .notInSeries(fields: ConfirmedFields([.title: ["架空の題"]])), preset: nil)
 
     @Test("下書きは DB へ移り(行の無い本はロックせずに、ロックした行は変えずに)、ファイルは消える")
-    func draftsMoveIntoTheDatabase() throws {
+    func draftsMoveIntoTheDatabase() async throws {
         let library = try InMemoryLibrary()
         defer { library.close() }
         let url = temporaryURL()
@@ -28,14 +28,15 @@ struct MetadataDraftStoreTests {
         try JSONEncoder().encode(["/架空/本.zip": draft, "/架空/ロックした本.zip": draft]).write(to: url)
         library.metadata.upsert(bookID: "/架空/ロックした本.zip", values: BookMetadataValues(title: "ロックした題"))
 
-        let store = MetadataDraftStore(url: url)
+        let store = MetadataDraftStore(document: .testFile(url))
         store.migrate(into: library.metadata, records: library.records, rules: library.metadataRules.rules)
         let moved = try #require(library.metadata.record(forBookID: "/架空/本.zip"))
         #expect(!moved.isLocked)
         #expect(moved.values.title == "架空の題")
         #expect(moved.edits == draft.confirmation)
         #expect(library.metadata.record(forBookID: "/架空/ロックした本.zip")?.values.title == "ロックした題")
-        #expect(!FileManager.default.fileExists(atPath: url.path))
+        // ファイルを消すのは FileIO の上(段 10 ―― 以前はメインで同期に消した)。
+        #expect(await eventually { !FileManager.default.fileExists(atPath: url.path) })
     }
 
     @Test("読めないファイルは隣へ写しを残す")
@@ -47,7 +48,7 @@ struct MetadataDraftStoreTests {
         let unreadable = Data(#"{"/架空/本.zip": {"confirmation": {"未来の形": {}}}}"#.utf8)
         try unreadable.write(to: url)
 
-        let store = MetadataDraftStore(url: url)
+        let store = MetadataDraftStore(document: .testFile(url))
         #expect(store.drafts.isEmpty)
         #expect(!store.holdsSaving)
         let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path)

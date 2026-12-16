@@ -162,7 +162,7 @@ struct SecretFolderTests {
 
     @Test("メタデータの記録(corpus)から、シークレットフォルダの本を外せる")
     func corpusDropsSecretBooks() {
-        let corpus = MetadataCorpusStore(url: nil)
+        let corpus = MetadataCorpusStore(document: nil)
         corpus.recordCollectionBooks(["/架空/秘密/本.zip", "/架空/普通/本.zip"])
         corpus.recordSmartLibraryScan(roots: ["/架空"], bookIDs: ["/架空/秘密/別の本.zip", "/架空/普通/別の本.zip"],
                                       isTruncated: false)

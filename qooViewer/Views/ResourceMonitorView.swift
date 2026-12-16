@@ -199,9 +199,9 @@ struct ResourceMonitorView: View {
             collectionCoverSourceDirectory: CollectionCoverSourceStore.defaultDirectory(),
             collectionTileDirectory: CollectionTileImageStore.defaultDirectory(),
             fileBrowserThumbnailCacheDirectory: FileBrowserThumbnailDiskCache.shared.directory,
-            smartLibraryCatalogDirectory: SmartLibraryCatalog.defaultCacheURL?.deletingLastPathComponent(),
-            metadataRulesDirectory: MetadataRulesStore.defaultURL.deletingLastPathComponent(),
-            metadataCorpusDirectory: MetadataCorpusStore.defaultURL?.deletingLastPathComponent(),
+            smartLibraryCatalogDirectory: DocumentFolder.smartLibrary?.url,
+            metadataRulesDirectory: DocumentFolder.metadataRules.url,
+            metadataCorpusDirectory: DocumentFolder.metadataCorpus?.url,
             preferencesDirectory: containerRoot.appendingPathComponent("Library/Preferences", isDirectory: true),
             databaseStoreURL: QooViewerApp.modelConfiguration.url
         )

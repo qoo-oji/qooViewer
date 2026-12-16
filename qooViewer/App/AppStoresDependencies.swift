@@ -20,9 +20,9 @@ extension AppStores {
         var defaults: SavedSettings
         /// シークレットフォルダの一覧の保存先(nil = 保存しない)。
         var secretFolderDefaults: SavedSettings?
-        /// ファイル名からメタデータを作る規則(qooMeta)の settings.json。nil なら既定の場所(Application Support)。
-        var metadataRulesURL: URL?
-        /// 規則の以前の形の引き継ぎ元(nil = 引き継がない)。`metadataRulesURL` が nil のときは使わない(既定の引き継ぎ)。
+        /// ファイル名からメタデータを作る規則(qooMeta)の settings.json。nil なら既定の場所(`DocumentRef.metadataRules`)。
+        var metadataRules: DocumentRef?
+        /// 規則の以前の形の引き継ぎ元(nil = 引き継がない)。`metadataRules` が nil のときは使わない(既定の引き継ぎ)。
         var metadataRulesLegacyDefaults: SavedSettings?
         /// コレクションの表紙・札の絵・表紙の元画像の置き場所(nil なら既定の場所)。
         var collectionCoverDirectory: URL?
@@ -33,8 +33,8 @@ extension AppStores {
         /// 表紙の抽出が本を読むときのページ一覧のキャッシュ(nil = 読みも書きもしない)。
         var bookDiskCaches: BookDiskCaches?
         /// メタデータ生成の母体の記録(corpus.json。nil = 保存しない)と、スマートライブラリの前回の一覧(nil = 保存しない)。
-        var metadataCorpusURL: URL?
-        var smartLibraryCatalogURL: URL?
+        var metadataCorpus: DocumentRef?
+        var smartLibraryCatalog: DocumentRef?
         /// アプリ自身がファイルを動かした知らせの箱。nil なら購読しない(テストホストとして起動したアプリ)。
         var changeCenter: FileSystemChangeCenter?
         /// 自動リネームが名前を変えるときに使うファイル操作(知らせは `changeCenter` へ届く組であること)。
@@ -64,9 +64,10 @@ extension AppStores {
                 secretFolderDefaults: isRunningTests ? nil : .app,
                 // テストの中で走る実物のアプリでは、利用者の規則のファイルを読み書きせず、以前の規則の引き継ぎもしない
                 // (共有の状態に触らない。CLAUDE.md)。テストは自分の MetadataRulesStore を使い捨ての場所に作る。
-                metadataRulesURL: isRunningTests
-                    ? FileManager.default.temporaryDirectory
-                        .appendingPathComponent("qooViewerTestHost.rules.\(UUID().uuidString)/settings.json")
+                metadataRules: isRunningTests
+                    ? DocumentRef(folder: DocumentFolder(testRoot: FileManager.default.temporaryDirectory
+                                    .appendingPathComponent("qooViewerTestHost.rules.\(UUID().uuidString)")),
+                                  name: "settings.json")
                     : nil,
                 metadataRulesLegacyDefaults: nil,
                 collectionCoverDirectory: nil,
@@ -75,9 +76,9 @@ extension AppStores {
                 fileBrowserThumbnailDiskCache: .shared,
                 bookDiskCaches: .shared,
                 // テストの中では記録を保存しない(共有の状態に触らない)。
-                metadataCorpusURL: isRunningTests ? nil : MetadataCorpusStore.defaultURL,
+                metadataCorpus: isRunningTests ? nil : .metadataCorpus,
                 // 前回の一覧を保存して次の起動で先に出す。テストの中では保存しない(共有の状態に触らない)。
-                smartLibraryCatalogURL: isRunningTests ? nil : SmartLibraryCatalog.defaultCacheURL,
+                smartLibraryCatalog: isRunningTests ? nil : .smartLibraryCatalog,
                 // テストの中で走る実物のアプリでは繋がない(テストの操作で、開発機の本物の保存データとよく使う項目を書き換えない)。
                 changeCenter: isRunningTests ? nil : .shared,
                 // 名前を変えたことをアプリ全体へ知らせるインスタンス(FileSystemChange の型コメント)。

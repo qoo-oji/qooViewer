@@ -171,8 +171,8 @@ final class AppStores: ObservableObject {
         // Debug・テストの中・約束を満たさない Info.plist では Sparkle を起動しない(AppUpdater / UpdaterConfiguration)。
         appUpdater = AppUpdater(preferences: preferences)
         // 規則の置き場所(Dependencies.live() は、テストホストでは使い捨ての場所を渡す)。
-        metadataRulesStore = dependencies.metadataRulesURL.map {
-            MetadataRulesStore(url: $0, legacyDefaults: dependencies.metadataRulesLegacyDefaults, isAppWide: dependencies.isAppWide)
+        metadataRulesStore = dependencies.metadataRules.map {
+            MetadataRulesStore(document: $0, legacyDefaults: dependencies.metadataRulesLegacyDefaults, isAppWide: dependencies.isAppWide)
         } ?? MetadataRulesStore(isAppWide: dependencies.isAppWide)
         secretFolderStore = SecretFolderStore(defaults: dependencies.secretFolderDefaults, isAppWide: dependencies.isAppWide)
         if dependencies.isAppWide, dependencies.secretFolderDefaults != nil {
@@ -255,7 +255,7 @@ final class AppStores: ObservableObject {
         }
         smartLibraryStore = SmartLibraryStore(defaults: defaults)
         // テストの中では記録を保存しない(共有の状態に触らない。Dependencies.live())。
-        metadataCorpusStore = MetadataCorpusStore(url: dependencies.metadataCorpusURL)
+        metadataCorpusStore = MetadataCorpusStore(document: dependencies.metadataCorpus)
         // ライブラリが OFF の間に表紙の作り直しを覚えるのは、記録したコレクションの本だけ(CollectionCoverExtractor の同名のコメント)。
         let corpusForCovers = metadataCorpusStore
         collectionCoverExtractor.isRecordedCollectionBook = { [weak corpusForCovers] bookID in
@@ -282,10 +282,10 @@ final class AppStores: ObservableObject {
         smartLibraryCatalog = SmartLibraryCatalog(
             metadataStore: metadataStore, store: smartLibraryStore, rulesStore: metadataRulesStore, records: records,
             // 前回の一覧を保存して次の起動で先に出す。テストの中では保存しない(共有の状態に触らない。Dependencies.live())。
-            cacheURL: dependencies.smartLibraryCatalogURL,
+            catalogDocument: dependencies.smartLibraryCatalog,
             corpusStore: metadataCorpusStore, generator: metadataGenerator
         )
-        if dependencies.isAppWide, dependencies.smartLibraryCatalogURL != nil { SmartLibraryCatalog.removeLegacyCache() }
+        if dependencies.isAppWide, dependencies.smartLibraryCatalog != nil { SmartLibraryCatalog.removeLegacyCache() }
         smartLibraryCatalog.setFeatureEnabled(preferences.smartLibraryFeatureEnabled)
         collectionAutoFolderScanner = CollectionAutoFolderScanner(
             collectionStore: collectionStore, coverExtractor: collectionCoverExtractor,
