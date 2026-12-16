@@ -480,7 +480,7 @@ final class MetadataRulesStore {
     func save() {
         guard !holdsSaving else { return }
         let stored = Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders)
-        document.folder.saveLatest(document.name, make: {
+        document.folder.saveLatest(document.name, recording: .kept, make: {  // 規則(本の痕跡ではない)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             return .write(try encoder.encode(stored))

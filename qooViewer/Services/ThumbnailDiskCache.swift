@@ -224,8 +224,9 @@ actor ThumbnailDiskCache {
 
     /// デコード済みのサムネイルを保存する。失敗しても呼び出し側には影響しない
     /// (次回もキャッシュミスになるだけ)。`nonisolated`の理由はthumbnail(bookKey:pageID:)と同じ。
-    @concurrent nonisolated func store(_ image: CGImage, bookKey: BookKey, pageID: String) async {
-        guard await isEnabled, let folder else { return }
+    /// `recording` が `.discarded` なら何もしない(PNG にもしない)。
+    @concurrent nonisolated func store(_ image: CGImage, bookKey: BookKey, pageID: String, recording: Recording) async {
+        guard recording == .kept, await isEnabled, let folder else { return }
         let name = Self.entryName(bookKey: bookKey, pageID: pageID)
         // 一度メモリ上でPNGにしてから、窓口の `write`(原子的)で書き出す。
         // CGImageDestinationCreateWithURLは対象のファイルへ直接書き込むため、読み書きを
@@ -240,7 +241,7 @@ actor ThumbnailDiskCache {
         guard CGImageDestinationFinalize(destination) else { return }
         let data = output as Data
         // 書き込みは FileIO の上で(段 10 ―― 以前は協調スレッドプールの上で書いていた)。
-        let written = await FileIO.perform(qos: .utility) { (try? folder.write(data, as: name)) != nil }
+        let written = await FileIO.perform(qos: .utility) { (try? folder.write(data, as: name, recording: recording)) != nil }
         guard written else { return }
 
         // 容量の点検。毎回走らせるほどの頻度は不要(点検自体がディレクトリ全走査になる)なので、

@@ -480,7 +480,8 @@ struct BulkRenameBookmarksSheet: View {
             store.addBookmark(
                 bookID: target, pageIndex: 0, pageKey: targetCoverKey,
                 name: options.coverName,
-                fileNodeIdentifier: fileNodeIdentifier
+                fileNodeIdentifier: fileNodeIdentifier,
+                recording: .kept
             )
             let sorted = store.bookmarks(forBookID: target).sorted { $0.pageIndex < $1.pageIndex }
             Self.rename(sorted, bookID: target, coverPageKey: targetCoverKey, options: options, store: store)
@@ -511,6 +512,6 @@ struct BulkRenameBookmarksSheet: View {
                 guard let bookmark = bookmarkByID[rename.id] else { return nil }
                 return (bookmark, rename.newName)
             }
-        store.renameBookmarks(bookID: bookID, renames: pendingRenames)
+        store.renameBookmarks(bookID: bookID, renames: pendingRenames, recording: .kept)
     }
 }

@@ -236,6 +236,10 @@ final class ViewerViewModel: ObservableObject {
     /// なお、このクラスにある`ephemeralBookmarks`/`ephemeralMetadata`は名前が似ているが**別概念**で、
     /// 「DBへ書かない代わりにファイル由来の情報をメモリへ置く」補償用の入れ物。混同しないこと。
     let skipsPersistence: Bool
+    /// この本の痕跡を書くとき窓口へ渡す値(2026-12-16、要求 Q38)。`skipsPersistence`(開いた時点の値)か、**書く瞬間に**この本が
+    /// シークレットフォルダの中なら `.discarded`(`Recording.of`。AppState.recording(forBookID:) と同じ式)。メモリの上の切り替え
+    /// (見開き・補正・読み方向・回転などを `skipsPersistence` の本でだけメモリに持つ分岐)は今どおり `skipsPersistence` で決める。
+    var recording: Recording { Recording.of(bookID: book.id, leavesNoRecord: skipsPersistence) }
     /// シークレットウインドウ専用: ファイル自身(EPUB目次・PDFアウトライン・ComicInfo.xml)から
     /// 取り込んだブックマークの、**メモリ上だけの**置き場。通常はDBへ挿入するところを、
     /// シークレットウインドウではどのModelContextにも入れずにここへ溜め、reloadBookmarks()が
@@ -483,6 +487,8 @@ final class ViewerViewModel: ObservableObject {
         DebugLiveInstances.didCreate("ViewerViewModel")
         #endif
         self.skipsPersistence = skipsPersistence
+        // 初期化の中で書くときの値(`recording` と同じ式。`book` はまだ無い)。
+        let openingRecording = Recording.of(bookID: incomingBook.id, leavesNoRecord: skipsPersistence)
 
         // 差し替え検知(2.5節)を先に済ませる。指紋の照合はファイルへの問い合わせを伴うため、
         // ここで1回だけ行い、結果をprepareBookへ渡して二重に走らせない。
@@ -512,8 +518,8 @@ final class ViewerViewModel: ObservableObject {
         // 取り込んでしまうと、ユーザーがまだ何も答えていないうちに、疑わしい既存の行へ
         // 新しいファイルのページ単位の指定が混ざる。解決後に改めて取り込む
         // (resolveLayoutReplacement参照)。
-        if replacementStatus == .unaffected, !skipsPersistence {
-            layoutStore.importSourceLayoutIfNeeded(for: incomingBook)
+        if replacementStatus == .unaffected {
+            layoutStore.importSourceLayoutIfNeeded(for: incomingBook, recording: openingRecording)
         }
 
         // レイアウト設定(ページ順補正・除外ページの除去。2.3節・2.2節)を、実際に読書フローで
@@ -529,7 +535,7 @@ final class ViewerViewModel: ObservableObject {
         // データに手を出さない約束(pendingLayoutReplacementStatus)があるので何もしない。
         let legacyPin = Self.legacyPinIfNeeded(
             for: incomingBook, layoutStore: layoutStore, replacementStatus: replacementStatus,
-            persists: !skipsPersistence
+            recording: openingRecording
         )
         let prepared = Self.prepareBook(
             from: incomingBook, layoutStore: layoutStore, replacementStatus: replacementStatus,
@@ -579,7 +585,7 @@ final class ViewerViewModel: ObservableObject {
             for: ownBookmarks,
             legacyOrderedKeys: ownBookmarks.contains { $0.pageKey == nil } ? legacyOrderedKeys() : [],
             currentOrderedKeys: currentOrderedKeys,
-            persists: !skipsPersistence,
+            recording: openingRecording,
             records: records
         )
         if bookmarksDidChange {
@@ -756,16 +762,17 @@ final class ViewerViewModel: ObservableObject {
         state.recordedPageCount = currentFingerprint.pageCount
         state.recordedSourceModificationDate = currentFingerprint.modificationDate
         state.recordedSourceFileSize = currentFingerprint.fileSize
-        if !skipsPersistence {
-            // 保存は窓口がこの回の終わりに送る。
+        if openingRecording == .kept {
+            // 保存は窓口がこの回の終わりに送る。記録しない本は行の id を持たない(`readingStateID` が nil ―― 下の読書位置の書き込みが
+            // 引く行が無い)ので、ここで分ける。
             if let stateID {
-                records.update(ReadingStateRow.self, id: stateID) {
+                records.update(ReadingStateRow.self, id: stateID, recording: openingRecording) {
                     $0.recordedPageCount = state.recordedPageCount
                     $0.recordedSourceModificationDate = state.recordedSourceModificationDate
                     $0.recordedSourceFileSize = state.recordedSourceFileSize
                 }
             } else {
-                stateID = records.insert(state)
+                stateID = records.insert(state, recording: openingRecording)
             }
         }
         self.readingStateID = stateID
@@ -1855,8 +1862,8 @@ final class ViewerViewModel: ObservableObject {
         cancelPendingPageFlip()
         displayMode = (displayMode == .spread) ? .single : .spread
         if skipsPersistence { hasUserChangedDisplayModeInMemory = true }
-        if bookLayoutSettings?.forcedDisplayMode != nil, !skipsPersistence {
-            layoutStore.setForcedDisplayMode(for: book, displayMode)
+        if bookLayoutSettings?.forcedDisplayMode != nil {
+            layoutStore.setForcedDisplayMode(for: book, displayMode, recording: recording)
         }
         currentIndex = normalizedAnchorIndex(currentIndex, honorsPredecessorClaim: false)
         persistState()
@@ -1880,9 +1887,7 @@ final class ViewerViewModel: ObservableObject {
         isContrastCorrectionEnabled = newValue
         // シークレットウインドウでは本ごとの設定として保存しない(この本を開いている間だけ効く)。
         if skipsPersistence { hasUserChangedContrastCorrectionInMemory = true }
-        if !skipsPersistence {
-            layoutStore.setContrastCorrectionEnabled(for: book, newValue)
-        }
+        layoutStore.setContrastCorrectionEnabled(for: book, newValue, recording: recording)
         let loader = pageLoader
         startRedraw { viewer in
             await loader.setContrastCorrectionEnabled(newValue)
@@ -1915,8 +1920,8 @@ final class ViewerViewModel: ObservableObject {
         hasUserChangedReadingDirection = true
         resetPinchZoom()
         readingDirection = (readingDirection == .rightToLeft) ? .leftToRight : .rightToLeft
-        if bookLayoutSettings?.readingDirectionOverride != nil, !skipsPersistence {
-            layoutStore.setReadingDirectionOverride(for: book, readingDirection)
+        if bookLayoutSettings?.readingDirectionOverride != nil {
+            layoutStore.setReadingDirectionOverride(for: book, readingDirection, recording: recording)
         }
         // 明示指定の無い本では、表示中の画像は変わらず並びだけがViewer側で反転するので読み直しは要らない。
         // 近くに見開きの指定があると、どちらが「2枚目」かが読み方向で入れ替わる(SpreadPairing の型コメント)ので、
@@ -2095,7 +2100,7 @@ final class ViewerViewModel: ObservableObject {
         }
         let (resolved, didChange) = BookmarkStore.resolveKeys(
             for: targets, legacyOrderedKeys: legacyOrderedKeys,
-            currentOrderedKeys: currentOrderedKeys, persists: !skipsPersistence, records: records
+            currentOrderedKeys: currentOrderedKeys, recording: recording, records: records
         )
         if didChange {
             // 書いた行(鍵を補った・番号を振り直した)を読み直す。
@@ -2185,12 +2190,13 @@ final class ViewerViewModel: ObservableObject {
 
     /// 取り込むものが無かったことを書き足す(sourceProbe)。待たない。
     private func noteSourceProbe(_ probe: BookPageListCache.Entry.SourceProbe) {
-        guard !skipsPersistence, usesSharedDiskCaches else { return }
+        guard usesSharedDiskCaches else { return }
+        let recording = recording
         let bookID = book.id
         let sourceURL = book.sourceURL
         let pageListCache = diskCaches.pageLists
         Task.detached(priority: .background) {
-            await pageListCache.storeSourceProbe(probe, forBookID: bookID, sourceURL: sourceURL)
+            await pageListCache.storeSourceProbe(probe, forBookID: bookID, sourceURL: sourceURL, recording: recording)
         }
     }
 
@@ -2248,7 +2254,7 @@ final class ViewerViewModel: ObservableObject {
         } else {
             metadataStore.importSourceMetadata(bookID: book.id, source: metadata,
                                                rules: MetadataRulesStore.currentAppWideRules,
-                                               anchors: book.recordAnchors)
+                                               anchors: book.recordAnchors, recording: recording)
         }
         refreshDisplayTitle()
     }
@@ -2356,7 +2362,7 @@ final class ViewerViewModel: ObservableObject {
             let direction = hasUserChangedReadingDirection ? readingDirection : fileDirection
             var seeded = book
             seeded.sourceLayoutHint = SourceLayoutHint(pageProgressionDirection: direction, forcedDisplayMode: nil)
-            layoutStore.importSourceLayoutIfNeeded(for: seeded)
+            layoutStore.importSourceLayoutIfNeeded(for: seeded, recording: recording)
             // 取り込んだ結果を今表示している本へ明示的に反映する。既にユーザーが設定していた
             // 場合は上の取り込みが値を書き換えないため、ここで代入しても現在値と同じになる。
             // reloadLayoutDataも通知経由で読み方向の上書きを反映するようになった(そちらの
@@ -2458,9 +2464,9 @@ final class ViewerViewModel: ObservableObject {
         // まとめて足し、保存は窓口がこの回の終わりに 1 回(以前と同じ「取り込み 1 回につき保存 1 回」)。札は行を作る口が付ける(段 8)。
         // 1 行も足さなかったときも、以前と同じく記録に手がかりと札を書く(計画の表 7)。
         if added.isEmpty {
-            ItemRecords(records: records).register(bookID, anchors: anchors, owner: .bookmark)
+            ItemRecords(records: records).register(bookID, anchors: anchors, owner: .bookmark, recording: recording)
         } else {
-            records.insert(added, anchors: [bookID: anchors])
+            records.insert(added, anchors: [bookID: anchors], recording: recording)
         }
         reloadBookmarks()
         NotificationCenter.default.post(name: .bookmarksDidChange, object: self, userInfo: ["bookID": bookID])
@@ -2501,9 +2507,9 @@ final class ViewerViewModel: ObservableObject {
     ///   「追加しました」と出した)。
     @discardableResult
     func addBookmark(atIndex index: Int) -> Bool {
-        // シークレットウインドウでは追加しない(UI側でも無効化してあるが、キー割り当て等の
-        // 経路が増えても漏れないようここでも止める)。
-        guard !skipsPersistence else { return false }
+        // 記録しない本では追加しない(UI側でも無効化してあるが、キー割り当て等の経路が増えても漏れないようここでも止める)。
+        // 書く瞬間の判定で(開いた後でシークレットフォルダへ入った本も ―― 要求 Q38)。
+        guard recording == .kept else { return false }
         // 同じページに対するブックマークが既にある場合は、重複して追加しない(要望)。
         // bookmarksはreloadBookmarks()で都度読み直しているため、ここでの判定は常に最新の状態を見る。
         guard !bookmarks.contains(where: { $0.pageIndex == index }) else { return false }
@@ -2525,7 +2531,7 @@ final class ViewerViewModel: ObservableObject {
             name: "\(pagePrefix) \(index + 1)"
         )
         // すぐ保存する(以前と同じ。記録の登録も同じ保存で書かれる)。
-        records.insert(bookmark, anchors: book.recordAnchors)
+        records.insert(bookmark, anchors: book.recordAnchors, recording: recording)
         reloadBookmarks()
         postBookmarksDidChange()
         return true
@@ -2900,7 +2906,7 @@ final class ViewerViewModel: ObservableObject {
         let pageKey = book.pages.indices.contains(currentIndex) ? book.pages[currentIndex].sortKey : nil
         // 保存は窓口がこの回の終わりに送る(段 8。以前はこのビューアの 0.4 秒のデバウンスで、メインで保存していた頃に
         // ホイールの連続のページ送りで画像の更新が遅れないためのものだった ―― 保存はもうメインの外)。
-        records.update(ReadingStateRow.self, id: readingStateID) { row in
+        records.update(ReadingStateRow.self, id: readingStateID, recording: recording) { row in
             row.lastPageIndex = index
             row.lastPageKey = pageKey
             if shownMode != persisted.displayMode { row.displayMode = shownMode }
@@ -3024,7 +3030,7 @@ final class ViewerViewModel: ObservableObject {
         if let readingStateID,
            let row = records.row(ReadingStateRow.self, id: readingStateID),
            row.lastPageIndex == targetIndex, row.isAtLastPage != isAtLastPage {
-            records.update(ReadingStateRow.self, id: readingStateID) { $0.isAtLastPage = isAtLastPage }
+            records.update(ReadingStateRow.self, id: readingStateID, recording: recording) { $0.isAtLastPage = isAtLastPage }
         }
 
         // コンテキストメニュー「情報を見る」(ユーザー要望)向けに、実際に表示するページの
@@ -3540,7 +3546,7 @@ final class ViewerViewModel: ObservableObject {
     /// 戻り値をprepareBookへ渡すことで見た目だけは同じになる)。
     private static func legacyPinIfNeeded(
         for book: MangaBook, layoutStore: LayoutStore,
-        replacementStatus: LayoutContentReplacementStatus, persists: Bool
+        replacementStatus: LayoutContentReplacementStatus, recording: Recording
     ) -> [String]? {
         guard replacementStatus == .unaffected, book.pageOrderSource == .fileName else { return nil }
         guard layoutStore.bookLayoutSettings(forBookID: book.id)?.pageOrderOverride == nil else { return nil }
@@ -3550,7 +3556,7 @@ final class ViewerViewModel: ObservableObject {
         // **必ず従来順で固定する。** 今の設定で固定すると、当時のレイアウトが前提にしていた
         // 並びとは違う並びを焼き込むことになる(Bookmark.pageKeyの変換と同じ理由)。
         let pinned = rawKeys.sorted { $0.compare($1, options: .numeric) == .orderedAscending }
-        if persists { layoutStore.setPageOrderOverride(for: book, pinned) }
+        layoutStore.setPageOrderOverride(for: book, pinned, recording: recording)
         return pinned
     }
 
@@ -3644,17 +3650,17 @@ final class ViewerViewModel: ObservableObject {
         guard pendingLayoutReplacementStatus != nil else { return }
         // 指紋は開いたときに取ったもの(openedFingerprint。ここで stat し直さない ―― R1-2)。
         if applyExisting {
-            layoutStore.acceptCurrentContent(book: book, fingerprint: openedFingerprint)
+            layoutStore.acceptCurrentContent(book: book, recording: recording, fingerprint: openedFingerprint)
         } else {
             layoutStore.discardPageLayout(forBookID: book.id)
-            layoutStore.acceptCurrentContent(book: book, fingerprint: openedFingerprint)
+            layoutStore.acceptCurrentContent(book: book, recording: recording, fingerprint: openedFingerprint)
         }
         pendingLayoutReplacementStatus = nil
         // 差し替えの疑いがある間は見送っていたEPUB/PDFのレイアウト情報の取り込みを、
         // ここで行う(init冒頭のコメント参照)。「破棄する」を選んだ場合はレイアウトが消え、取り込み済みの印も
         // 戻っているため(LayoutStore.discardPageLayout)ファイル側の指定で作り直され、「そのまま使う」を選んだ場合は取り込み済みフラグが
         // 残っていれば何もしない(=ユーザーが残すと決めた内容がそのまま残る)。
-        layoutStore.importSourceLayoutIfNeeded(for: book)
+        layoutStore.importSourceLayoutIfNeeded(for: book, recording: recording)
         reloadLayoutData()
         // ComicInfo.xml の向きも、疑いがある間は見送っていた(V-13。importComicInfoIfNeeded)。EPUB/PDF 以外の本だけ読み直す
         // (取り込み済みなら中で何もしない)。
@@ -4057,7 +4063,7 @@ final class ViewerViewModel: ObservableObject {
     /// 選択肢(2.3節・3.3節で触れられている「既存の除外設定を保持しますか、それとも解除しますか」)
     /// は未実装で、常に「保持する」(既存の除外ページには触れない)として動作する。
     func setPageLayout(atIndex index: Int, to state: PageLayoutState, scope: LayoutPropagationScope) async {
-        guard !skipsPersistence, book.pages.indices.contains(index) else { return }
+        guard recording == .kept, book.pages.indices.contains(index) else { return }
         // 呼び出し元(コンテキストメニュー/Layoutメニュー)が直接操作したページ。anchorPinStates/
         // 伝播計算より前、book.pagesがまだ書き換わっていない時点で控えておく(ユーザー要望:
         // 更新後のビューア画面にこのページを表示に含める。reloadLayoutData(focusPageKey:)参照)。
@@ -4072,8 +4078,8 @@ final class ViewerViewModel: ObservableObject {
             // (shouldPairWithNextPage/layoutHint参照: 隣接する2ページのどちらか一方でも
             // 明示指定があれば、もう一方がcenter/left(または center/right)相当でない限りペア
             // 表示になる)ため、相方ページの行を書き換える必要は無い。
-            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey))
-            layoutStore.setPageLayoutState(for: book, pageKey: targetPageKey, state: state)
+            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
+            layoutStore.setPageLayoutState(for: book, pageKey: targetPageKey, state: state, recording: recording)
             reloadLayoutData(focusPageKey: targetPageKey)
             postLayoutFocusChange(pageKey: targetPageKey)
             return
@@ -4123,8 +4129,8 @@ final class ViewerViewModel: ObservableObject {
         for (pinnedPageKey, pinnedState) in anchorPinStates(pageAnchor, explicitState: state) {
             merged[pinnedPageKey] = pinnedState
         }
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey))
-        layoutStore.setPageLayoutStates(for: book, merged)
+        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
+        layoutStore.setPageLayoutStates(for: book, merged, recording: recording)
         reloadLayoutData(focusPageKey: targetPageKey)
         postLayoutFocusChange(pageKey: targetPageKey)
     }
@@ -4132,9 +4138,9 @@ final class ViewerViewModel: ObservableObject {
     /// 3.2節: 指定したページのレイアウト情報を削除する(「レイアウトなし」に戻す)。
     /// 伝播範囲の選択(3.3節)は行わない(このページ自体を未設定に戻すだけの操作のため)。
     func clearPageLayout(atIndex index: Int) {
-        guard !skipsPersistence, book.pages.indices.contains(index) else { return }
+        guard recording == .kept, book.pages.indices.contains(index) else { return }
         let targetPageKey = book.pages[index].sortKey
-        layoutStore.setPageLayoutState(for: book, pageKey: targetPageKey, state: nil)
+        layoutStore.setPageLayoutState(for: book, pageKey: targetPageKey, state: nil, recording: recording)
         reloadLayoutData(focusPageKey: targetPageKey)
         postLayoutFocusChange(pageKey: targetPageKey)
     }
@@ -4163,7 +4169,11 @@ final class ViewerViewModel: ObservableObject {
     /// いま画像を回せるか。中身が差し替わった疑いを確かめている間(`pendingLayoutReplacementStatus`)は回さない ―― その間は保存データの
     /// レイアウトを画面に当てない約束で(reloadLayoutData の冒頭)、回しても画面は変わらないのに行だけが書かれ、「設定を破棄」でその行も
     /// 消える(2026-11-23 のレビュー)。メニューの項目はこれで淡色にする。
-    var canRotatePages: Bool { pendingLayoutReplacementStatus == nil && !hasReleasedResources }
+    /// 記録する本が開いた後でシークレットフォルダへ入ったら回さない(メモリの上で回す分岐は開いた時点の `skipsPersistence` の本だけ。
+    /// 書く口は何もしないので、押せる見た目で黙って何もしない項目にしない ―― 要求 Q38)。
+    var canRotatePages: Bool {
+        pendingLayoutReplacementStatus == nil && !hasReleasedResources && (skipsPersistence || recording == .kept)
+    }
 
     /// このページに、アプリが記録した向きがあるか(「元の向きに戻す」を押せるか)。
     func hasPageRotationOverride(atIndex index: Int) -> Bool {
@@ -4204,7 +4214,7 @@ final class ViewerViewModel: ObservableObject {
             // 保存データへは書かないので知らせは来ない。自分で読み直す。
             reloadLayoutData(focusPageKey: page.sortKey)
         } else {
-            layoutStore.setPageRotation(for: book, pageKey: page.sortKey, rotation: newRotation)
+            layoutStore.setPageRotation(for: book, pageKey: page.sortKey, rotation: newRotation, recording: recording)
             reloadLayoutData(focusPageKey: page.sortKey)
             postLayoutFocusChange(pageKey: page.sortKey)
         }
@@ -4217,7 +4227,7 @@ final class ViewerViewModel: ObservableObject {
     /// ユーザー要望によりファイル側の指定はDBの初期値として取り込むだけの扱いになったため、
     /// どの形式の本でも実行できる(LayoutStore.importSourceLayoutIfNeeded参照)。
     func autoLayoutFromCurrentView() async {
-        guard !skipsPersistence, !book.pages.isEmpty else { return }
+        guard recording == .kept, !book.pages.isEmpty else { return }
         let anchorKeys = currentAnchorPageKeys
         guard !anchorKeys.isEmpty else { return }
         let pageAnchor = LayoutAutoCalculator.Anchor(pageKeys: anchorKeys)
@@ -4227,8 +4237,8 @@ final class ViewerViewModel: ObservableObject {
             orderedPageKeys: orderedKeys, anchor: pageAnchor, scope: .wholeBook,
             isWideImage: { wideness[$0] ?? false }, isRightToLeft: readingDirection == .rightToLeft
         )
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey))
-        layoutStore.setPageLayoutStates(for: book, planned)
+        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
+        layoutStore.setPageLayoutStates(for: book, planned, recording: recording)
         reloadLayoutData()
     }
 
@@ -4252,7 +4262,7 @@ final class ViewerViewModel: ObservableObject {
     /// importSourceLayoutIfNeeded を見送っているのと同じ理由)。
     private func autoLayoutForBookWithoutLayoutData() async {
         let mode = preferences.missingLayoutAutoLayout
-        guard mode != .none, !skipsPersistence, pendingLayoutReplacementStatus == nil,
+        guard mode != .none, recording == .kept, pendingLayoutReplacementStatus == nil,
               pageLayoutStates.isEmpty, !book.pages.isEmpty
         else { return }
 
@@ -4279,8 +4289,8 @@ final class ViewerViewModel: ObservableObject {
             isWideImage: { wideness[$0] ?? false }, isRightToLeft: readingDirection == .rightToLeft
         )
         guard !planned.isEmpty else { return }
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey))
-        layoutStore.setPageLayoutStates(for: book, planned)
+        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
+        layoutStore.setPageLayoutStates(for: book, planned, recording: recording)
         reloadLayoutData()
     }
 

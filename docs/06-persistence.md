@@ -621,9 +621,16 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   (`SmartLibraryCatalog.persistingCount`。読むのは許す。一覧は 2026-11-03 まで書いていた)。**ホームのモード(`qooViewer.welcome.mode`)は
   表示の設定なのでシークレットウインドウでも保存する**(インスペクタの表示などと同じ。利用者の判断 2026-11-03)ので、そこでスマートライブラリを選ぶと次の起動で
   通常の窓がスマートライブラリで開き、その窓が記録する ―― シークレットウインドウが書いたわけではない。
-- 新しい永続化経路を足すときは、`isPrivateWindow` のコメントに列挙したうえで同じガードを入れる
-  (`grep -rn "skipsPersistence\|isPrivateWindow"`)。本を開かずに本のパスや中身を書く経路なら、シークレットフォルダの判定
-  (`SecretFolderStore.isSecretAppWide`)も入れる(下の節)。
+- **書く口が「記録するか」を受ける**(2026-12-16、要求 Q38。計画 [plans/write-permission-plan-2026-12-16.md](plans/write-permission-plan-2026-12-16.md))。
+  窓口の書く口(`Records.insert`・`update`、`ItemRecords.register`・`backfill`、`DocumentFolder.write`・`saveLatest`)は `Recording`
+  (`.kept` / `.discarded`)を必須の引数で受け、`.discarded` なら何も書かない(書かなかった `insert` は写しに無い id を返し、続く `update` は
+  何もしない)。消す・付け替える・移し替えの口は引数を持たない。値を決めるのは機能で、本の痕跡(読書位置・ブックマーク・レイアウト・メタデータ・
+  履歴・最後に開いていた本・キャッシュ)は `Recording.of(bookID:leavesNoRecord:)` ―― `leavesNoRecord`(シークレットウインドウ・記録を残さない本。
+  開いた時点の `skipsPersistence`)か、**書く瞬間に**シークレットフォルダの中なら `.discarded` ――、本の痕跡でない書き込み(コレクションの行・
+  規則・自動リネーム・フォルダの設定など)は常に `.kept`。窓は `AppState.recording(forBookID:)`、ビューアは `ViewerViewModel.recording` を渡す。
+  削除の取り消しの戻しは、利用者が消したものを戻す操作なので `.kept`(唯一の例外)。
+- 新しい永続化経路を足すときは、`isPrivateWindow` のコメントに列挙したうえで、書く口に `Recording` を渡す(本の痕跡なら `Recording.of`)。
+  書く前に同じ判定の guard を重ねない(断って知らせる・淡色にする・無駄な仕事を避けるための判定は、同じ `Recording` を見る)。
 
 ### シークレットフォルダ(2026-10-03)
 
@@ -631,8 +638,10 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
 全体は [plans/secret-folder-plan.md](plans/secret-folder-plan.md)。
 
 - **指定したフォルダの中(サブフォルダを含む)の本は、どの窓で開いても保存データに何も残さない。** 判定は窓ではなく本の場所で、
-  開いた時点の値を本に持たせる(`MangaBook.isInSecretFolder`。`AppState.open` が読み込んだ直後に入れる)。表示している間に一覧が
-  変わっても、次に開いたときから効く。
+  開いた時点の値を本に持たせる(`MangaBook.isInSecretFolder`。`AppState.open` が読み込んだ直後に入れる)。**書き込みは書く瞬間の一覧で
+  決める**(2026-12-16、要求 Q38・決定 A ―― `Recording.of`): 表示している間にフォルダを足すと、その時から何も書かず、書き込みを伴う項目は
+  淡色になる(`AppState` が一覧の変化の知らせで画面に決め直させる)。題の「(シークレット)」・外観・メモリの上の切り替えは開いた時点のまま。
+  外した場合は今どおり次に開いたときから記録する(開いた時点の `skipsPersistence` が止める)。
 - 開いた本への書き込みは **`MangaBook.leavesNoRecord` に入れるだけ**で止まる。既存のコードは「窓がシークレット」(`isPrivateWindow`
   ―― 履歴の表示・ほかの本やフォルダへの操作)と「表示中の本が何も残さない」(`leavesNoRecord` ―― その本への書き込み)を既に分けて
   いた(その場限りの本のため)ので、窓の性質は**元のモードのまま**になる(利用者の決定: サイドパネルの履歴も隠さない)。
@@ -647,16 +656,20 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   `String.hasPrefix` で比べていたので、スマートライブラリの集め直し・メタデータ生成のたびにメインで 5 万冊・5 フォルダあたり約 0.4 秒。
   いまは約 0.07 秒)。ストアの `matcher` は `folders` より先に替える(`$folders` の知らせは値が替わる前に届くので、受け手が尋ねても
   新しい一覧で答える。受け手の `AppStores` の記録し直しも、届いた一覧で判定する)。
-- 本を開かずに書く所は場所で断る(`SecretFolderStore.isSecretAppWide`。アプリの一覧の写しで、テストの作ったストアは書かない):
-  `BookLoader.load` のページ一覧キャッシュ(全経路が通る 1 か所)、ファイルブラウザの絵のディスクキャッシュ
-  (`FileBrowserThumbnailProvider`)、動画の絵の先作り、コレクションへの追加(`CollectionStore.makePendingItems` と自動登録フォルダ。
-  保存データの読み込みは特別扱いしない)、表紙の抽出、表紙の指定(`CoverOverrideController.allowsCoverChanges`)、コレクション表紙の zip の
-  読み込み(`ShelfCoverImportViewModel` ―― 候補から外し、取り込む直前にも見る。2026-10-04 の監査 TW-13)、スマートライブラリの
-  一覧と `catalog.json`、メタデータ生成の母体と `MetadataCorpusStore`、書き出し・「ブックマーク・レイアウトの編集」のキャッシュ。
-- 既存の保存データは、開いた本としては**読むが書かない**(シークレットウインドウと同じ)。ただし「ブックマーク・レイアウトの編集」ウインドウは
-  既にある保存データを編集しに来る所なので書ける(止めるのはページ一覧とサムネイルのディスクキャッシュだけ ―― 新しい痕跡を残さない。
-  `BookLayoutEditorViewModel.load`、secret-folder-plan.md §3.2。この但し書きは 2026-10-04 の監査 §5 で足した)。移動への追従・保存データの
-  読み込みも特別扱いしない。
+- 本を開かずに書く所も場所で断る(アプリの一覧の写しで、テストの作ったストアは書かない。テストは `Recording.$secretFoldersForTesting`
+  で自分の一覧を渡す): 書く口へ `Recording.of` を渡す所 ―― `BookLoader.load` のページ一覧キャッシュ(全経路が通る 1 か所。呼ぶ側は重ねて
+  判定しない)、`PageLoader` のサムネイル・ページ寸法のディスクキャッシュ、ファイルブラウザの絵のディスクキャッシュ
+  (`FileBrowserThumbnailProvider`)、動画の絵の先作り、表紙の指定(`CoverOverrideController.allowsCoverChanges`)、コレクション表紙の zip の
+  読み込み(`ShelfCoverImportViewModel` ―― 候補から外し、書く口にも渡す。2026-10-04 の監査 TW-13)、メタデータの書き込み ――、
+  断って冊数を知らせる所(`SecretFolderStore.isSecretAppWide`。コレクションの行は常に `.kept` なので書く口では止まらない) ―― コレクションへの
+  追加(`CollectionStore.makePendingItems` と自動登録フォルダ)、表紙の抽出、スマートライブラリの一覧と `catalog.json`、メタデータ生成の母体と
+  `MetadataCorpusStore`(まとめて書く文書なので、記録する前に絞る)。
+- 既存の保存データは、開いた本としては**読むが書かない**(シークレットウインドウと同じ)。**例外は無い**(2026-12-16、利用者の決定):
+  「ブックマーク・レイアウトの編集」ウインドウも追加・変更を淡色にして「シークレットフォルダの本のため、保存しません。」を出す
+  (`BookLayoutEditorViewModel.canEdit`。本のパスか解決した場所のどちらかが中にあれば。削除は使える ―― 2026-10-04〜12-16 は既存の
+  保存データの編集だけ書けた)。保存データの読み込みは、ファイルのシークレットフォルダを先に足し、その中の本のブックマーク・レイアウト・
+  メタデータ・読書位置を取り込まず冊数を出す(`ImportSummary.secretFolderSkippedBookIDs`。コレクションは今どおり取り込む)。移動への追従は
+  特別扱いしない(既にある行を付け替えるだけ)。
   環境設定のペイン(`SecretFolderSettingsView`)でフォルダごとの冊数を出し、`BookSavedDataEraser` と履歴の削除でまとめて消せる
   (「保存データの削除」ウインドウと同じく取り消せない。確認のアラートでそう伝える)。ビューアで開いている本は消さないので、確認の冊数から
   外し、外した冊数を「閉じてから」と添える(2026-10-04 の監査 ST-8)。冊数はほかの窓での保存データの変化(ブックマーク・レイアウト・

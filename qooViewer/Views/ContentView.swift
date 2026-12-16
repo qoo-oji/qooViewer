@@ -958,7 +958,8 @@ struct ContentView: View {
         .sidePanelEditingDialogs(
             renamingBookmark: $renamingBookmark,
             renameText: $sidePanelRenameText,
-            onNotice: { message in appState.postViewerNotice(message) }
+            onNotice: { message in appState.postViewerNotice(message) },
+            recordingFor: { bookID in appState.recording(forBookID: bookID) }
         )
         // 起動時の「見つからなくなった本をコレクションから外しますか」(既定OFFの設定)。
         // 主ウインドウでしか出ない ―― 数えるのも尋ねるのも起動時の1回だけ
@@ -1505,19 +1506,18 @@ struct ContentView: View {
     /// 「起動時に前回開いていた本を自動的に開く」設定がOFFのときは、この記録自体が
     /// 使われることがないため、無駄な書き込みをしないよう最初に確認する。
     private func updateLastActiveBookRecordIfKeyWindow() {
-        // シークレットウインドウで開いている本は「最後に開いていた本」として記録しない
-        // (クリアもしない。通常ウインドウの記録に干渉させないため)。
-        guard preferences.launchOpensLastBook, !isPrivateWindow else { return }
-        // その場限りの本(直接渡された画像から作った本)も同じ理由で記録しない。記録して
-        // しまうと、そのsourceURL(複数枚のときは先頭の1枚)が「最後に開いていた本」として残り、
-        // 次回起動時にその画像が勝手に開いてしまう(クリアもしない。直前まで開いていた
-        // 通常の本の記録を消さないため)。
-        guard appState.currentBook?.leavesNoRecord != true else { return }
+        guard preferences.launchOpensLastBook else { return }
         guard isConfirmedLegitimateWindow,
               let hostWindow = appState.hostWindow, NSApp.keyWindow === hostWindow else { return }
-        if let url = appState.currentBook?.sourceURL {
-            LastActiveBookStore.record(url: url, records: metadataStore.records)
-        } else {
+        if let book = appState.currentBook {
+            // シークレットウインドウ・その場限りの本(直接渡された画像から作った本 ―― 記録すると次回起動時にその画像が勝手に
+            // 開く)・シークレットフォルダの本は「最後に開いていた本」として記録しない(クリアもしない。通常ウインドウの記録に
+            // 干渉させないため)。決めるのは AppState.recording(forBookID:)(2026-12-16、要求 Q38。以前はここに 2 つの guard)。
+            LastActiveBookStore.record(
+                url: book.sourceURL, records: metadataStore.records, recording: appState.recording(forBookID: book.id)
+            )
+        } else if !isPrivateWindow {
+            // シークレットウインドウは通常ウインドウの記録をクリアしない(記録しないのと同じ理由)。
             LastActiveBookStore.clear()
         }
     }
@@ -1743,7 +1743,8 @@ struct ContentView: View {
             // ＋/鉛筆(ブックマークの追加/編集)は、履歴の非表示とは別条件。
             // その場限りの本でも無効にする必要があるが、履歴そのものは通常どおり見せる
             // (SidePanelViewのallowsLibraryEditingのコメント参照)。
-            allowsLibraryEditing: !isPrivateWindow && appState.currentBook?.leavesNoRecord != true,
+            // 書く瞬間の判定(要求 Q38。シークレットフォルダの一覧が変わると AppState が描き直させる)。
+            allowsLibraryEditing: appState.currentBook.map { appState.recording(forBookID: $0.id) == .kept } ?? !isPrivateWindow,
             bookLacksBrowsableLocation: appState.currentBook?.hasBrowsableLocation == false,
             loadPageImage: appState.loadPageImage,
             pageThumbnailGeneration: appState.pageThumbnailGeneration,
@@ -2192,6 +2193,8 @@ private struct SidePanelEditingDialogs: ViewModifier {
     @Binding var renameText: String
     /// 名前を変えようとしたブックマークがもう無かったときの知らせ(AppState.postViewerNotice。BE-10)。
     var onNotice: (String) -> Void
+    /// 書き込みを記録するか(AppState.recording(forBookID:))。
+    var recordingFor: (String) -> Recording
 
     func body(content: Content) -> some View {
         content
@@ -2207,7 +2210,9 @@ private struct SidePanelEditingDialogs: ViewModifier {
             Button("Rename") {
                 // 保存の時点で id から引き直す。アラートを出している間に別のウインドウで消されていれば、書かずに知らせる
                 // (2026-10-04 の監査 BE-10 = SP-14。BookmarkStore.rename(bookmarkID:to:))。
-                if let bookmark = renamingBookmark, !bookmarkStore.rename(bookmarkID: bookmark.id, to: renameText) {
+                if let bookmark = renamingBookmark, !bookmarkStore.rename(
+                    bookmarkID: bookmark.id, to: renameText, recording: recordingFor(bookmark.bookID)
+                ) {
                     onNotice(BookmarkStore.renamedBookmarkGoneMessage(locale: preferences.effectiveLocale))
                 }
                 renamingBookmark = nil
@@ -2265,12 +2270,14 @@ private extension View {
     func sidePanelEditingDialogs(
         renamingBookmark: Binding<BookmarkRow?>,
         renameText: Binding<String>,
-        onNotice: @escaping (String) -> Void
+        onNotice: @escaping (String) -> Void,
+        recordingFor: @escaping (String) -> Recording
     ) -> some View {
         modifier(SidePanelEditingDialogs(
             renamingBookmark: renamingBookmark,
             renameText: renameText,
-            onNotice: onNotice
+            onNotice: onNotice,
+            recordingFor: recordingFor
         ))
     }
 }

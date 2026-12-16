@@ -1056,9 +1056,9 @@ class BookExportViewModel: ObservableObject {
         let didAccess = sourceURL.startAccessingSecurityScopedResource()
         defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
 
-        // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore)。
+        // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
         let book = try await BookLoader.load(
-            from: sourceURL, cachesPageList: usesPageListCache && !SecretFolderStore.isSecretAppWide(sourceURL),
+            from: sourceURL, cachesPageList: usesPageListCache,
             caches: diskCaches)
         // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
         try await write(await prepare(row: followingRelocations(row, since: noticesBeforeLoading), book: book, displayState: openBookDisplayState), to: destinationFolder)

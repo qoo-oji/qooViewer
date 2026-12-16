@@ -539,7 +539,9 @@ final class MetadataWorkspace {
                     deferred.append(target)
                 }
             }
-            return BookMetadataStore.BatchEntry(bookID: target, values: values, state: state)
+            return BookMetadataStore.BatchEntry(
+                bookID: target, values: values, state: state, recording: Recording.of(bookID: target, leavesNoRecord: false)
+            )
         }
         guard !entries.isEmpty else { return }
         isWritingBack = true
@@ -1176,7 +1178,10 @@ final class MetadataWorkspace {
         guard !targets.isEmpty else { return }
         isWritingBack = true
         // 付け替え済みでまだ組み直していない本は、新しい bookID の行を消す(`writeID`。R4-2)。
-        store.upsertAll(targets.sorted().map { BookMetadataStore.BatchEntry(bookID: writeID($0), values: nil) })
+        // 消すだけ(`values` が nil)なので記録の判定は見られない。消すことは止めない(要求 Q38 ―― 消す口は引数を持たない)。
+        store.upsertAll(targets.sorted().map {
+            BookMetadataStore.BatchEntry(bookID: writeID($0), values: nil, recording: .kept)
+        })
         isWritingBack = false
         removeBooks(targets)
         refreshFromGenerator()
@@ -1506,7 +1511,10 @@ extension MetadataWorkspace {
             else { return }
             var narrowed = written
             narrowed.edits = edits
-            store.upsertAll([BookMetadataStore.BatchEntry(bookID: bookID, values: row.values, state: narrowed)])
+            store.upsertAll([BookMetadataStore.BatchEntry(
+                bookID: bookID, values: row.values, state: narrowed,
+                recording: Recording.of(bookID: bookID, leavesNoRecord: false)
+            )])
         }
     }
 }

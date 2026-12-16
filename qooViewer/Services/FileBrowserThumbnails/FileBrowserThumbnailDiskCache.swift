@@ -120,11 +120,15 @@ actor FileBrowserThumbnailDiskCache {
         return await FileIO.perform { folder.exists(name) }
     }
 
-    @concurrent nonisolated func store(_ data: Data, for key: FileBrowserThumbnailKey) async {
-        guard await isEnabled, let folder else { return }
+    /// `recording` が `.discarded`(シークレットウインドウのセルだけが待つ絵・シークレットフォルダの中の項目)なら書かない
+    /// (決めるのは呼ぶ側 ―― 要求 Q38)。
+    @concurrent nonisolated func store(_ data: Data, for key: FileBrowserThumbnailKey, recording: Recording) async {
+        guard recording == .kept, await isEnabled, let folder else { return }
         let name = Self.entryName(for: key)
         // 書き込み途中のファイルを読み手に見せない(窓口の `write` は原子的)。
-        let written = await FileIO.perform(qos: .utility) { (try? folder.write(data, as: name)) != nil }
+        let written = await FileIO.perform(qos: .utility) {
+            (try? folder.write(data, as: name, recording: recording)) != nil
+        }
         guard written else { return }
         // 書いている間に OFF になった(その場で消した後に書いた)なら、書いたものも消す(2026-09-14 の 2 回目の監査。以前は OFF にした
         // 瞬間に走っていた書き込みが、空にしたはずのキャッシュに残った)。

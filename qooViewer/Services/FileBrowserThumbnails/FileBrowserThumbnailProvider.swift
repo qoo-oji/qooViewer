@@ -55,7 +55,7 @@ import UniformTypeIdentifiers
 /// シークレットウインドウのセルは `savesToDisk: false` で頼み、**作った絵をディスクキャッシュへ書かない**(本のページの
 /// サムネイルを書かないのと揃える。絵そのものが痕跡になる)。読むのは許す(何も残らない)。メモリの絵はアプリで共有する
 /// (ディスクに残らない)ので、シークレットウインドウで作った絵を通常ウインドウがメモリから受け取ったときも書かない ――
-/// 次の起動で作り直すだけ。同じ仕事を通常ウインドウのセルも待っていれば書く(`Job.savesToDisk` は待つセルの OR)。
+/// 次の起動で作り直すだけ。同じ仕事を通常ウインドウのセルも待っていれば書く(`Job.recording` は待つセルの OR)。
 /// シークレットフォルダ(`SecretFolderStore`。2026-10-03)の中の項目は、どの窓から頼まれても書かない(本を開かずに残る痕跡なので、
 /// 場所で決める)。
 @MainActor
@@ -130,9 +130,9 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         let isRemote: Bool
         var waiters: [UUID: CheckedContinuation<PagePixelBuffer?, Never>] = [:]
         var isStarted = false
-        /// 作った絵をディスクキャッシュへ書くか。待つセルのどれか 1 つでも通常ウインドウなら書く(型コメント「シークレットウインドウ」)。
-        /// 書く直前に読むので、作っている最中に加わったセルの分も効く。
-        var savesToDisk = false
+        /// 作った絵をディスクキャッシュへ書くか。待つセルのどれか 1 つでも `.kept` なら書く(型コメント「シークレットウインドウ」)。
+        /// 書く直前に読むので、作っている最中に加わったセルの分も効く。書く口へそのまま渡す(要求 Q38)。
+        var recording = Recording.discarded
         /// 呼び出し側が知っている、項目のディスクキャッシュの鍵(`thumbnail(for:...knownKey:)`)。あれば項目の今の状態を
         /// 読みに行かない。
         var knownKey: FileBrowserThumbnailKey?
@@ -353,9 +353,10 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             jobs[memoryKey] = job
             queue.append(job)
         }
-        // シークレットフォルダの中の項目の絵も書かない(どの窓のセルでも。SecretFolderStore)。ページ一覧のキャッシュも
-        // 同じ値で決まる(下の `cachesPageList: job.savesToDisk`)。
-        if savesToDisk, !SecretFolderStore.isSecretAppWide(itemURL) { job.savesToDisk = true }
+        // シークレットフォルダの中の項目の絵も書かない(どの窓のセルでも。SecretFolderStore)。シークレットウインドウ(`savesToDisk`)と
+        // 合わせて書き込みの可否の判定 `Recording.of` で決める(要求 Q38)。ページ一覧のキャッシュも同じ値で決まる
+        // (下の `cachesPageList: job.recording == .kept`)。
+        if Recording.of(bookID: itemURL.path, leavesNoRecord: !savesToDisk) == .kept { job.recording = .kept }
         if let knownKey, job.knownKey == nil { job.knownKey = knownKey }
         if let currentFolder, job.currentFolder == nil { job.currentFolder = currentFolder }
         let waiterID = UUID()
@@ -731,7 +732,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             guard let image = await CoverImageResolver.coverImage(
                 bookAt: url, snapshot: snapshot, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize,
                 // 読んだ本のページ一覧もディスクに残るので、シークレットウインドウだけの頼みでは書かない。
-                cachesPageList: job.savesToDisk,
+                cachesPageList: job.recording == .kept,
                 // 表紙のページが追い出されていたら落としてこない。見分けが付かないので「作れなかった」として覚える(落としてきた後は次の起動で出る)。
                 skipsNotDownloadedPages: true
             ) else {
@@ -749,7 +750,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                 remember(failure: baseKey)
                 return nil
             }
-            if let key, job.savesToDisk { await diskCache.store(made.0, for: key) }
+            if let key { await diskCache.store(made.0, for: key, recording: job.recording) }
             return made.1
 
         case .item(let url, .application):
@@ -782,7 +783,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                 remember(failure: baseKey)
                 return nil
             }
-            if let key, job.savesToDisk { await diskCache.store(jpeg, for: key) }
+            if let key { await diskCache.store(jpeg, for: key, recording: job.recording) }
             return pixels
 
         case .item(let url, let kind):
@@ -812,7 +813,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             }
             switch made {
             case let .made(jpeg, pixels):
-                if let key, job.savesToDisk { await diskCache.store(jpeg, for: key) }
+                if let key { await diskCache.store(jpeg, for: key, recording: job.recording) }
                 return pixels
             case .failed:
                 remember(failure: baseKey)

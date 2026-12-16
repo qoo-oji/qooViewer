@@ -40,7 +40,12 @@ enum LastActiveBookStore {
     /// 見ると、開いている間に同じパスへ置き換えられた本(Finder の「置き換える」・ダウンロードし直し)で古い記録が残り、ブックマークが
     /// ゴミ箱へ入った前のファイルを指したまま、次の起動で開き直せなかった(2026-10-05 のコードレビュー)。確かめの stat もメインの外。
     @discardableResult
-    static func record(url: URL, records: ItemRecords, defaults: SavedSettings = .app) -> Task<Void, Never> {
+    /// - Parameter recording: `.discarded`(シークレットウインドウ・記録を残さない本・シークレットフォルダの本)なら何もしない
+    ///   (記録もクリアもしない ―― 通常のウインドウの記録に干渉させない。以前は呼ぶ側の ContentView が 2 つの guard で止めていた)。
+    static func record(
+        url: URL, records: ItemRecords, recording: Recording, defaults: SavedSettings = .app
+    ) -> Task<Void, Never> {
+        guard recording == .kept else { return Task {} }
         let key = defaults
         // 記録がまだ残っているかも見る(保存先の中身が外で消された ―― テストの保存先が作り直された ―― ときは書き直す)。
         let recorded = (defaults.value(forKey: pathDefaultsKey) as String?) != nil ? lastRecorded[key] : nil
@@ -55,7 +60,7 @@ enum LastActiveBookStore {
             let made = await FileIO.perform { try? BookRowAnchors.probeRequiringBookmark(url) }
             guard let made, made.bookmarkData != nil, generation == recordGenerations[key] else { return }
             // いま作ったブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
-            records.register(url.path, anchors: made, owner: .lastBook)
+            records.register(url.path, anchors: made, owner: .lastBook, recording: recording)
             defaults.set(url.path, forKey: pathDefaultsKey)
             defaults.remove(forKey: legacyDefaultsKey)
             lastRecorded[key] = (url.path, made.fileNodeIdentifier)
@@ -97,7 +102,8 @@ enum LastActiveBookStore {
         guard let path = recordedPath(defaults: defaults), let moved = change.relocatedPath(for: path), moved != path else { return }
         if let anchors = records.anchorsNow(for: [path])[path] {
             records.register(
-                [moved: BookRowAnchors(fileNodeIdentifier: anchors.fileNodeIdentifier, bookmarkData: anchors.bookmarkData)], owner: .lastBook)
+                [moved: BookRowAnchors(fileNodeIdentifier: anchors.fileNodeIdentifier, bookmarkData: anchors.bookmarkData)],
+                owner: .lastBook, recording: .kept)  // 今ある記録を動かすだけ
         }
         defaults.set(moved, forKey: pathDefaultsKey)
         // 書き終えた記録の控え(`lastRecorded`)は古いパスのままにする ―― 次の `record` は作り直して新しいパスで書く。

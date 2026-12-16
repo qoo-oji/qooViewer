@@ -82,7 +82,7 @@ struct LastUsedFolderMemory {
         // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`)。
         guard let anchors = await FileIO.perform({ try? BookRowAnchors.probeRequiringBookmark(folderURL) }) else { return }
         // 選んだばかりのブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
-        records.register(folderURL.path, anchors: anchors, owner: .exportFolder)
+        records.register(folderURL.path, anchors: anchors, owner: .exportFolder, recording: .kept)  // 本の痕跡ではない(書き出しの保存先)
         rememberPaths(folderURL, panelDirectory: panelDirectory)
     }
 
@@ -156,7 +156,7 @@ struct LastUsedFolderMemory {
     func adoptLegacyBookmark(into records: ItemRecords?) {
         guard let data = (defaults.value(forKey: defaultsKey) as Data?) else { return }
         if let records, let path = lastFolderPath(), records.anchorsNow(for: [path])[path]?.bookmarkData == nil {
-            records.register(path, anchors: BookRowAnchors(bookmarkData: data), owner: .exportFolder)
+            records.register(path, anchors: BookRowAnchors(bookmarkData: data), owner: .exportFolder, recording: .kept)
         }
         defaults.remove(forKey: defaultsKey)
     }

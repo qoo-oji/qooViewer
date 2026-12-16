@@ -871,7 +871,9 @@ struct BookmarkEditorView: View {
                         // (2026-10-04 の監査 BE-10。BookmarkStore.rename(bookmarkID:to:))。
                         // 知らせはシートが下りてから出す SwiftUI のアラート(閉じかけのシートの上に AppKit のシートを重ねると、
                         // シートが閉じたときに WindowSheet がそれもキャンセルで下ろす)。
-                        let gone = renamingBookmark.map { !bookmarkStore.rename(bookmarkID: $0.id, to: renameText) } ?? false
+                        let gone = renamingBookmark.map {
+                            !bookmarkStore.rename(bookmarkID: $0.id, to: renameText, recording: .kept)
+                        } ?? false
                         renamingBookmark = nil
                         if gone { isShowingRenamedBookmarkGone = true }
                     },
@@ -2286,7 +2288,7 @@ private struct BookmarkDetailPane: View {
             bookmarkStore.addBookmark(
                 bookID: targetBookID, pageIndex: pageIndex, pageKey: pageKey,
                 name: "\(pagePrefix) \(pageIndex + 1)",
-                fileNodeIdentifier: fileNodeIdentifier
+                fileNodeIdentifier: fileNodeIdentifier, recording: viewModel.recording
             )
         }
     }

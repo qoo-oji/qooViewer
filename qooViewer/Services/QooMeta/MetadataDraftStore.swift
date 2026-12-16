@@ -60,7 +60,8 @@ final class MetadataDraftStore {
                                                 rules: rules)
             entries.append(BookMetadataStore.BatchEntry(
                 bookID: bookID, values: values,
-                state: BookMetadataRowState(isLocked: false, edits: draft.confirmation, ruleSet: draft.preset)))
+                state: BookMetadataRowState(isLocked: false, edits: draft.confirmation, ruleSet: draft.preset),
+                recording: .kept))  // 一度きりの移し替え(今ある下書きを移すだけで、新しい痕跡ではない)
         }
         let count = metadataStore.upsertAll(entries)
         // DB への保存が失敗したら、ファイルは消さない(次の起動でもう一度移す。2026-09-22 の 2 回目の監査の 6)。

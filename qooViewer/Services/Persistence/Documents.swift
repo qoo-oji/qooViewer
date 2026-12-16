@@ -137,8 +137,9 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     }
 
     /// 原子的に書く(読み手は前の中身か書き終えた中身のどちらかしか見ない)。`creatingFolders` が真なら、書く前に親のフォルダを作る
-    /// (ページ一覧だけが偽 ―― 外から消されたら作り直さない、以前の書き方のまま)。
-    func write(_ data: Data, as name: String, creatingFolders: Bool = true) throws {
+    /// (ページ一覧だけが偽 ―― 外から消されたら作り直さない、以前の書き方のまま)。`.discarded` なら書かずに戻る。
+    func write(_ data: Data, as name: String, recording: Recording, creatingFolders: Bool = true) throws {
+        guard recording == .kept else { return }
         guard let file = location(name) else { throw CocoaError(.fileWriteInvalidFileName) }
         if creatingFolders {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -304,8 +305,13 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     /// ディスクが遅いときに並んだ数だけ写しを持つ。2026-10-25 のリークの点検)。`done` は頼みごとに 1 回、書いた(または書けな
     /// かった)ときに FileIO のスレッドで呼ばれる。後の頼みにまとめられて書かなかった頼みは、そのときに nil で呼ばれる
     /// (保存を待つテストの口 `SmartLibraryCatalog.waitForPendingSaves` が数える)。
-    func saveLatest(_ name: String, make: @escaping @Sendable () throws -> DocumentSave,
+    /// `.discarded` なら書かず、`done` をすぐ nil で呼ぶ。
+    func saveLatest(_ name: String, recording: Recording, make: @escaping @Sendable () throws -> DocumentSave,
                     done: (@Sendable (Error?) -> Void)? = nil) {
+        guard recording == .kept else {
+            done?(nil)
+            return
+        }
         let key = DocumentRef(folder: self, name: name)
         let job = SaveJob(make: make, done: done)
         let (startsNow, dropped) = Self.saving.withLock { table -> (Bool, SaveJob?) in
@@ -344,7 +350,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         func run(in folder: DocumentFolder, name: String) {
             do {
                 switch try make() {
-                case .write(let data): try folder.write(data, as: name)
+                case .write(let data): try folder.write(data, as: name, recording: .kept)  // 記録するかは saveLatest が決めた
                 case .remove: folder.remove(name)
                 case .keep: break
                 }

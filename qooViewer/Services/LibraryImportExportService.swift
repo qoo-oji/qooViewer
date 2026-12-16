@@ -370,7 +370,7 @@ enum LibraryImportExportService {
             if fileNodeIdentifier == nil {
                 fileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
                 if let fileNodeIdentifier {
-                    bookmarkStore.itemRecords.backfill(group.bookID, identifier: fileNodeIdentifier)
+                    bookmarkStore.itemRecords.backfill(group.bookID, identifier: fileNodeIdentifier, recording: .kept)  // 行のある本の記録を補うだけ
                 }
             }
             let settings = layoutStore.bookLayoutSettings(forBookID: group.bookID)
@@ -480,7 +480,7 @@ enum LibraryImportExportService {
                 entries[index].inodeNumber = identifier.inodeNumber
                 entries[index].volumeDeviceNumber = identifier.volumeDeviceNumber
                 entries[index].volumeUUID = identifier.volumeUUID
-                layoutStore.records.backfill(bookID, identifier: identifier)
+                layoutStore.records.backfill(bookID, identifier: identifier, recording: .kept)  // 行のある本の記録を補うだけ
             }
             if !result.found {
                 skipped.append(bookID)
@@ -570,7 +570,7 @@ enum LibraryImportExportService {
             libraries[l].collections[c].books[b].inodeNumber = identifier.inodeNumber
             libraries[l].collections[c].books[b].volumeDeviceNumber = identifier.volumeDeviceNumber
             libraries[l].collections[c].books[b].volumeUUID = identifier.volumeUUID
-            collectionStore.records.backfill(pending.bookID, identifier: identifier)
+            collectionStore.records.backfill(pending.bookID, identifier: identifier, recording: .kept)  // コレクションの行は常に記録する
         }
         return libraries
     }
@@ -878,6 +878,7 @@ enum LibraryImportExportService {
             // 入っている ―― 以前はここで全件を取り直していた)。
             _ = await yieldPeriodically(index)
             let bookID = located[index]?.url.path ?? entry.bookID
+            let recording = Recording.kept
             // フォルダの本のページの鍵は絶対パスなので、本が別のパスで見つかったら鍵も付け替える(PageKeyRelocation。ブックマーク・
             // レイアウトの取り込みと同じ。2026-09-23 の 3 回目の監査の低 ―― 以前はそのまま写し、ページ番号へ落ちていた)。
             let lastPageKey = entry.lastPageKey.map {
@@ -901,11 +902,11 @@ enum LibraryImportExportService {
             }
             if let existing = records.rows(ReadingStateRow.self, bookID: bookID).first {
                 guard policy == .overwrite else { continue }
-                records.update(ReadingStateRow.self, id: existing.id, fill)
+                records.update(ReadingStateRow.self, id: existing.id, recording: recording, fill)
             } else {
                 var row = ReadingStateRow(bookID: bookID)
                 fill(&row)
-                records.insert(row)
+                records.insert(row, recording: recording)
             }
             summary.readingStatesImportedBooks += 1
         }
@@ -951,6 +952,7 @@ enum LibraryImportExportService {
             await yieldPeriodically(index)
             let resolvedURL = located[index]?.url
             let bookID = resolvedURL?.path ?? entry.bookID
+            let recording = Recording.kept
             // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
             // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
             // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
@@ -959,7 +961,7 @@ enum LibraryImportExportService {
             // qooMeta の欄が無ければ以前の版の欄の登録として入れる(空の欄を埋めるかを尋ねる。importedFieldsVersion)。
             batch.append(BookMetadataStore.BatchEntry(bookID: bookID, values: entry.values,
                                                       fieldsVersion: entry.importedFieldsVersion,
-                                                      state: entry.importedState))
+                                                      state: entry.importedState, recording: recording))
             if let resolvedURL { locatorTargets[bookID] = resolvedURL }
             if entry.importedSourceMetadata == true { sourceImported.insert(bookID) }
         }
@@ -1311,6 +1313,7 @@ enum LibraryImportExportService {
             // 場合、inodeをDB上のinodeはそのファイルパスから再取得してinodeで設定すること」参照)。
             // 読み込みと一緒に FileIO の上で(スコープを開いたまま)求めてある(`loadBook` の `sourceFacts`。2026-10-11 の規約監査)。
             let resolvedFileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
+            let recording = Recording.kept
             let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
             let excludedKeys = Set(
                 layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
@@ -1325,7 +1328,7 @@ enum LibraryImportExportService {
                 bookmarkStore.deleteAllBookmarks(forBookID: bookID)
             } else if let resolvedFileNodeIdentifier {
                 // merge時、この本の記録が識別子を持たなければ、ついでに補完しておく(exportBookmarksの同種の処理と同じ理由)。
-                bookmarkStore.itemRecords.backfill(bookID, identifier: resolvedFileNodeIdentifier)
+                bookmarkStore.itemRecords.backfill(bookID, identifier: resolvedFileNodeIdentifier, recording: recording)
             }
             // 経緯(ユーザー報告): JSONインポートが非常に遅い。Xcodeのコンソールを見る限りJSONを
             // 1行読むたびにSQLiteへの書き込みが起きているように見える、との指摘。実際、以前は
@@ -1349,7 +1352,7 @@ enum LibraryImportExportService {
                 )
             }
             let addedCount = bookmarkStore.addBookmarks(
-                bookID: bookID, entries: pendingEntries, fileNodeIdentifier: resolvedFileNodeIdentifier
+                bookID: bookID, entries: pendingEntries, fileNodeIdentifier: resolvedFileNodeIdentifier, recording: recording
             )
             if addedCount > 0 {
                 summary.bookmarksImportedBooks += 1
@@ -1377,6 +1380,7 @@ enum LibraryImportExportService {
             // ファイルノード識別子による解決の結果、実際のbookID(book.id)がJSON上のbookIDと
             // 異なることがある(リネーム・移動後)。以降はすべてbook.id(実際の現在のパス)を使う。
             let bookID = book.id
+            let recording = Recording.kept
             let layout = entry.layout
             // 差し替え検知(2.5節)の指紋を正しく記録するため、必ず実ファイルを読み込んだ
             // MangaBook(book)を使う(ページを持たないスタブでは指紋が不正確になり、次に
@@ -1455,7 +1459,8 @@ enum LibraryImportExportService {
                 forcedDisplayMode: forcedDisplayMode,
                 pageOrder: pageOrder,
                 pageChanges: pageChanges,
-                rotationChanges: rotationChanges
+                rotationChanges: rotationChanges,
+                recording: recording
             )
             // 並び(並べ替え・除外)が変わったので、手元のブックマークの番号を今の並びへ振り直す(ビューアが開いていなくても ――
             // docs/07「ページの鍵」。2026-10-04 のレビューの R2-7: 以前は振り直さず、次に本を開くまで、ブックマーク一覧の番号・

@@ -332,7 +332,7 @@ final class BookmarkStore: ObservableObject {
         var changed = false
         for entry in rows {
             guard let key = entry.row.pageKey.flatMap({ repairs[$0] }) else { continue }
-            records.update(BookmarkRow.self, id: entry.id) { $0.pageKey = key }
+            records.update(BookmarkRow.self, id: entry.id, recording: .kept) { $0.pageKey = key }  // 今ある行を直すだけ
             changed = true
         }
         // 行の増減も bookID の変化も無く、番号は本を開くときの resolveKeys が振り直す。以前は通知を出さなかったが(行は `@Model` で、
@@ -376,15 +376,15 @@ final class BookmarkStore: ObservableObject {
     ///   並び順の設定やユーザーの並べ替えが変わっても、同じ画像を指し続ける
     /// - 鍵に対応するページが今の本に無い場合(ファイルが消えた・除外された等)は番号を変えない
     ///
-    /// - Parameter persists: falseならDBの行を書き換えない(シークレットウインドウ・その場限りの
-    ///   本)。その場合も戻り値の対応表は正しく、呼び出し元が表示・ジャンプへ反映する
-    ///   (ViewerViewModel.reloadBookmarksの値の差し替え参照)。trueなら、変わった行を窓口へ
+    /// - Parameter recording: `.discarded` ならDBの行を書き換えない(シークレットウインドウ・その場限りの
+    ///   本・シークレットフォルダの本)。その場合も戻り値の対応表は正しく、呼び出し元が表示・ジャンプへ反映する
+    ///   (ViewerViewModel.reloadBookmarksの値の差し替え参照)。`.kept` なら、変わった行を窓口へ
     ///   書く(呼び出し元が続けて知らせる)。窓口に無い行(シークレットウインドウで
     ///   取り込んだ分)は書かない。
     /// - Returns: (ブックマークのID → 今の並びでの番号, DBに変更を加えたか)
     static func resolveKeys(
         for targets: [BookmarkRow], legacyOrderedKeys: [String], currentOrderedKeys: [String],
-        persists: Bool, records: Records
+        recording: Recording, records: Records
     ) -> (resolved: [UUID: Int], didChange: Bool) {
         guard !targets.isEmpty else { return ([:], false) }
         var indexByKey: [String: Int] = [:]
@@ -412,7 +412,8 @@ final class BookmarkStore: ObservableObject {
             } else {
                 resolved[bookmark.id] = bookmark.pageIndex
             }
-            if persists, updated != bookmark { changedRows.append(updated) }
+            // 書かない回は書く行を集めない(書いていないのに「変えた」と答えて知らせないため)。
+            if recording == .kept, updated != bookmark { changedRows.append(updated) }
         }
         guard !changedRows.isEmpty else { return (resolved, false) }
         // 書く行を窓口の行から引く(渡された値の本ごとに 1 度)。窓口に無い行は飛ばす。
@@ -423,7 +424,7 @@ final class BookmarkStore: ObservableObject {
             )
             for row in rows {
                 guard let recordID = idsByBookmark[row.id] else { continue }
-                records.update(BookmarkRow.self, id: recordID) { current in
+                records.update(BookmarkRow.self, id: recordID, recording: recording) { current in
                     current.pageKey = row.pageKey
                     current.pageIndex = row.pageIndex
                 }
@@ -434,8 +435,9 @@ final class BookmarkStore: ObservableObject {
     }
 
     /// 本を開いていない経路(「ブックマーク・レイアウトの編集」ウインドウ)から、この本のブックマークの番号を今の並びへ振り直して
-    /// 保存し、変わったら知らせる(2026-10-04、状態と画面の監査 BE-1・V-4)。計算は `resolveKeys(persists: true)` そのもの
-    /// (ビューアが本を開いたとき・レイアウトを読み直したときと同じ)。
+    /// 保存し、変わったら知らせる(2026-10-04、状態と画面の監査 BE-1・V-4)。計算は `resolveKeys` そのもの
+    /// (ビューアが本を開いたとき・レイアウトを読み直したときと同じ)。今ある行の位置の補正で新しい痕跡を作らないので、
+    /// `repairStalePageKeys` と同じく記録する側で書く。
     ///
     /// - Parameter legacyOrderedKeys: 鍵を持たない行(1.36 以前)があるときだけ呼ぶ、従来順の鍵(作るのに並べ直しが要るので遅らせる)。
     /// - Returns: 行を書き換えたか。
@@ -447,7 +449,7 @@ final class BookmarkStore: ObservableObject {
         guard !targets.isEmpty else { return false }
         let legacy = targets.contains { $0.pageKey == nil } ? legacyOrderedKeys() : []
         let (_, didChange) = Self.resolveKeys(
-            for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: currentOrderedKeys, persists: true, records: records
+            for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: currentOrderedKeys, recording: .kept, records: records
         )
         guard didChange else { return false }
         // 件数も updatedAt も変えない機械的な位置補正(「更新順」の並びを乱さない)。並びの基準になる番号が変わったので組み直す。
@@ -506,7 +508,7 @@ final class BookmarkStore: ObservableObject {
     @discardableResult
     func addBookmark(
         bookID: String, pageIndex: Int, pageKey: String? = nil, name: String,
-        fileNodeIdentifier: FileNodeIdentifier? = nil
+        fileNodeIdentifier: FileNodeIdentifier? = nil, recording: Recording
     ) -> Bool {
         // 同じページかは**鍵で**見る(2026-10-04、監査 BE-1)。番号は並びの変化で古くなりうる(除外したページのブックマークは番号を
         // 据え置く ―― resolveKeys)ので、番号だけで比べると、別のページの古い番号と重なって黙って足せなかった。鍵を持たない古い行
@@ -515,11 +517,11 @@ final class BookmarkStore: ObservableObject {
             if let pageKey, let existingKey = existing.pageKey { return existingKey == pageKey }
             return existing.pageIndex == pageIndex
         }
-        guard !entries(forBookID: bookID).contains(where: { isSamePage($0.row) }) else { return false }
+        guard recording == .kept, !entries(forBookID: bookID).contains(where: { isSamePage($0.row) }) else { return false }
         // 識別子は行ではなく記録へ(窓口 C。札は行を作る口が付ける ―― 段 8)。
         records.insert(
             BookmarkRow(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name),
-            anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier)
+            anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), recording: recording
         )
         rebuildGroups()
         postChange(bookID: bookID)
@@ -554,9 +556,9 @@ final class BookmarkStore: ObservableObject {
     @discardableResult
     func addBookmarks(
         bookID: String, entries: [(pageIndex: Int, pageKey: String?, name: String)],
-        fileNodeIdentifier: FileNodeIdentifier? = nil
+        fileNodeIdentifier: FileNodeIdentifier? = nil, recording: Recording
     ) -> Int {
-        guard !entries.isEmpty else { return 0 }
+        guard recording == .kept, !entries.isEmpty else { return 0 }
         var existingPageIndices = Set(bookmarks(forBookID: bookID).map(\.pageIndex))
         var added: [BookmarkRow] = []
         for entry in entries {
@@ -568,7 +570,7 @@ final class BookmarkStore: ObservableObject {
         let insertedCount = added.count
         // まとめて 1 回で足す(保存は窓口がこの回の終わりに 1 回 ―― 上のコメント)。識別子は行ではなく記録へ(窓口 C。札は行を作る口が
         // 付ける ―― 段 8)。
-        records.insert(added, anchors: [bookID: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier)])
+        records.insert(added, anchors: [bookID: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier)], recording: recording)
         rebuildGroups()
         postChange(bookID: bookID)
         return insertedCount
@@ -583,11 +585,11 @@ final class BookmarkStore: ObservableObject {
     /// id は削除の取り消しでも同じ値で作り直される(DataUndoStack)ので、引き直せば戻った行へ届く。
     /// - Returns: 名前を変えたか。false(もう無い)なら、呼び出し側が閉じて知らせる。
     @discardableResult
-    func rename(bookmarkID: UUID, to newName: String) -> Bool {
+    func rename(bookmarkID: UUID, to newName: String, recording: Recording) -> Bool {
         guard let current = currentEntries(ids: [bookmarkID])[bookmarkID] else { return false }
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
-        records.update(BookmarkRow.self, id: current.id) { row in
+        guard recording == .kept, !trimmed.isEmpty else { return true }
+        records.update(BookmarkRow.self, id: current.id, recording: recording) { row in
             row.name = trimmed
             row.updatedAt = Date()
         }
@@ -603,8 +605,8 @@ final class BookmarkStore: ObservableObject {
     }
 
     /// 値で受けても、書くのは id から引き直した今の行(rename(bookmarkID:to:) と同じ)。
-    func rename(_ bookmark: BookmarkRow, to newName: String) {
-        rename(bookmarkID: bookmark.id, to: newName)
+    func rename(_ bookmark: BookmarkRow, to newName: String, recording: Recording) {
+        rename(bookmarkID: bookmark.id, to: newName, recording: recording)
     }
 
     /// JSONインポート・ページ並べ替えと同じ理由で見つかった、もう1つの「1件ごとにSQLiteへ
@@ -620,8 +622,10 @@ final class BookmarkStore: ObservableObject {
     /// つき1回にまとめる(空文字列だけのnewNameは無視する。rename(_:to:)と同じ挙動)。
     /// 戻り値: 実際にリネームできた件数。
     @discardableResult
-    func renameBookmarks(bookID: String, renames: [(bookmark: BookmarkRow, newName: String)]) -> Int {
-        guard !renames.isEmpty else { return 0 }
+    func renameBookmarks(
+        bookID: String, renames: [(bookmark: BookmarkRow, newName: String)], recording: Recording
+    ) -> Int {
+        guard recording == .kept, !renames.isEmpty else { return 0 }
         let now = Date()
         // 書くのは id から引き直した今の行(シートが持つ値は古いことがある。もう無いものは飛ばす)。
         let current = currentEntries(ids: Set(renames.map(\.bookmark.id)))
@@ -629,7 +633,7 @@ final class BookmarkStore: ObservableObject {
         for (bookmark, newName) in renames {
             let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, let entry = current[bookmark.id] else { continue }
-            records.update(BookmarkRow.self, id: entry.id) { row in
+            records.update(BookmarkRow.self, id: entry.id, recording: recording) { row in
                 row.name = trimmed
                 row.updatedAt = now
             }
@@ -699,7 +703,8 @@ final class BookmarkStore: ObservableObject {
             } || (restoredByBookID[snapshot.bookID] ?? []).contains { $0.pageIndex == snapshot.pageIndex }
             guard !taken else { continue }
             // 戻した行の記録にも札を付ける(段 8。以前は付けなかった。手がかりは控えに無いので札だけ)。
-            records.insert(snapshot, anchors: nil)
+            // 取り消しの戻しは利用者が消したものを戻す操作なので、シークレットフォルダの本でも戻す(計画の表 1 の 5 の唯一の例外)。
+            records.insert(snapshot, anchors: nil, recording: .kept)
             restoredByBookID[snapshot.bookID, default: []].append(snapshot)
         }
         guard !restoredByBookID.isEmpty else { return [] }

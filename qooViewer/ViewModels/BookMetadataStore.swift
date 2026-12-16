@@ -102,8 +102,8 @@ final class BookMetadataStore: ObservableObject {
     ///   本の URL を受け取り、ここでメインで作っていた)。一覧から登録する場合など、手元に無い場合はnilでよい。
     @discardableResult
     func upsert(bookID: String, values: BookMetadataValues, anchors: BookRowAnchors? = nil,
-                fieldsVersion: Int = BookMetadataRow.currentFieldsVersion) -> BookMetadataRow? {
-        switch applyUpsert(bookID: bookID, values: values, anchors: anchors, fieldsVersion: fieldsVersion) {
+                fieldsVersion: Int = BookMetadataRow.currentFieldsVersion, recording: Recording) -> BookMetadataRow? {
+        switch applyUpsert(bookID: bookID, values: values, anchors: anchors, fieldsVersion: fieldsVersion, recording: recording) {
         case .updated(let metadata):
             notifyChanged(bookID: bookID)
             return metadata
@@ -130,14 +130,15 @@ final class BookMetadataStore: ObservableObject {
         series: String,
         seriesIndex: String,
         volumeSort: Double? = nil,
-        anchors: BookRowAnchors? = nil
+        anchors: BookRowAnchors? = nil,
+        recording: Recording
     ) -> BookMetadataRow? {
         // 4 つの欄だけの登録は、以前の版の欄の登録と同じ扱い(空の欄を埋めるかを、メタデータの編集ウインドウで尋ねる)。
         // 既にいまの版の行なら、その版のまま。
         upsert(bookID: bookID, values: mergedLegacyValues(bookID: bookID, author: author, title: title,
                                                          series: series, seriesIndex: seriesIndex,
                                                          volumeSort: volumeSort),
-               anchors: anchors, fieldsVersion: metadata(forBookID: bookID)?.fieldsVersion ?? 0)
+               anchors: anchors, fieldsVersion: metadata(forBookID: bookID)?.fieldsVersion ?? 0, recording: recording)
     }
 
     /// 4 つの欄を、既にある行のほかの欄に重ねたもの。
@@ -178,7 +179,7 @@ final class BookMetadataStore: ObservableObject {
             if let values = entry.values {
                 outcome = applyUpsert(bookID: entry.bookID, values: values, anchors: entry.anchors,
                                       fieldsVersion: entry.fieldsVersion, state: entry.state,
-                                      onlyIfUnlocked: entry.onlyIfUnlocked)
+                                      onlyIfUnlocked: entry.onlyIfUnlocked, recording: entry.recording)
             } else if let existing = self.entry(forBookID: entry.bookID) {
                 rows.delete([existing.id])
                 deletedThisSession.insert(entry.bookID)
@@ -262,10 +263,13 @@ final class BookMetadataStore: ObservableObject {
         /// ファイル名から読み直した値を書く経路(規則の変更・スマートライブラリ)。**ロックした行には書かない**。
         /// 新しい行はロックせずに作る。
         var onlyIfUnlocked = false
+        /// 記録するか(窓口の書く口へ渡す。本ごとに決める ―― `Recording.of`)。`values` が nil(登録を外す)の件は見ない。
+        let recording: Recording
 
         init(bookID: String, values: BookMetadataValues?, anchors: BookRowAnchors? = nil,
              fieldsVersion: Int = BookMetadataRow.currentFieldsVersion, state: BookMetadataRowState? = nil,
-             onlyIfUnlocked: Bool = false) {
+             onlyIfUnlocked: Bool = false, recording: Recording) {
+            self.recording = recording
             self.bookID = bookID
             self.values = values
             self.anchors = anchors
@@ -286,7 +290,9 @@ final class BookMetadataStore: ObservableObject {
 
     private func applyUpsert(bookID: String, values: BookMetadataValues, anchors: BookRowAnchors?,
                              fieldsVersion: Int, state: BookMetadataRowState? = nil,
-                             onlyIfUnlocked: Bool = false) -> UpsertOutcome {
+                             onlyIfUnlocked: Bool = false, recording: Recording) -> UpsertOutcome {
+        // 記録しない本では何も変えない(空の値での削除も ―― 登録を外す操作は upsertAll の nil の件と delete が受け持つ)。
+        guard recording == .kept else { return .noChange }
         let values = values.trimmed
         let existing = entry(forBookID: bookID)
         if onlyIfUnlocked, existing?.row.isLocked == true { return .noChange }
@@ -302,7 +308,7 @@ final class BookMetadataStore: ObservableObject {
             let unchanged = existing.row.values == values && existing.row.fieldsVersion == fieldsVersion
                 && (state == nil || existing.row.rowState == state)
             if !unchanged {
-                rows.update(BookMetadataRow.self, id: existing.id) { row in
+                rows.update(BookMetadataRow.self, id: existing.id, recording: recording) { row in
                     row.values = values
                     row.fieldsVersion = fieldsVersion
                     if let state { row.apply(state) }
@@ -310,7 +316,7 @@ final class BookMetadataStore: ObservableObject {
                 }
             }
             // 識別子・ブックマークは記録へ(窓口 C。識別子は持っていないときだけ書き足す決まりは記録の側)。
-            let filled = anchors.map { records.register(bookID, anchors: $0, owner: .metadata) } ?? false
+            let filled = anchors.map { records.register(bookID, anchors: $0, owner: .metadata, recording: recording) } ?? false
             return unchanged && !filled ? .noChange : .updated(metadata(forBookID: bookID) ?? existing.row)
         }
 
@@ -319,7 +325,7 @@ final class BookMetadataStore: ObservableObject {
         created.fieldsVersion = fieldsVersion
         created.apply(state ?? (onlyIfUnlocked ? BookMetadataRowState(isLocked: false) : .locked))
         // 手がかりは行ではなく記録へ(窓口 C。札は行を作る口が付ける ―― 段 8)。
-        rows.insert(created, anchors: anchors)
+        rows.insert(created, anchors: anchors, recording: recording)
         // ファイル名の読みだけの書き手(スマートライブラリ・規則の読み直し)以外が作ったら、消した印を外す。
         if !onlyIfUnlocked { deletedThisSession.remove(bookID) }
         return .updated(created)
@@ -333,7 +339,7 @@ final class BookMetadataStore: ObservableObject {
     /// - Returns: 取り込んだか。
     @discardableResult
     func importSourceMetadata(bookID: String, source: SourceBookMetadata, rules: CompiledRules,
-                              anchors: BookRowAnchors? = nil) -> Bool {
+                              anchors: BookRowAnchors? = nil, recording: Recording) -> Bool {
         let row = metadata(forBookID: bookID)
         guard row?.isLocked != true, row?.didImportSourceMetadata != true else { return false }
         let current = row?.rowState ?? BookMetadataRowState(isLocked: false)
@@ -341,23 +347,24 @@ final class BookMetadataStore: ObservableObject {
         state.edits = MetadataParsing.merging(source, into: current.edits)
         let values = MetadataParsing.values(forBookID: bookID, edits: state.edits, ruleSet: state.ruleSet, rules: rules)
         let outcome = applyUpsert(bookID: bookID, values: values, anchors: anchors,
-                                  fieldsVersion: BookMetadataRow.currentFieldsVersion, state: state)
+                                  fieldsVersion: BookMetadataRow.currentFieldsVersion, state: state, recording: recording)
         guard let imported = entry(forBookID: bookID) else {
             if case .removed = outcome { notifyChanged(bookID: bookID) }
             return false
         }
-        rows.update(BookMetadataRow.self, id: imported.id) { $0.didImportSourceMetadata = true }
+        rows.update(BookMetadataRow.self, id: imported.id, recording: recording) { $0.didImportSourceMetadata = true }
         notifyChanged(bookID: bookID)
         return true
     }
 
     /// ファイルの書誌情報を取り込み済みの印を立てる(保存データの JSON の読み込み。`ExportedBookMetadataEntry.importedSourceMetadata`)。
     /// ロックした行にも立てる(外したときに取り込み直さないように)。
+    /// 印は今ある行に立てるだけ(行を作らない。読み込みが記録しなかった本には行が無い)なので、記録する側で書く。
     func markSourceMetadataImported(_ bookIDs: Set<String>) {
         let targets = bookIDs.compactMap { entry(forBookID: $0) }.filter { !$0.row.didImportSourceMetadata }
         guard !targets.isEmpty else { return }
         for target in targets {
-            rows.update(BookMetadataRow.self, id: target.id) { $0.didImportSourceMetadata = true }
+            rows.update(BookMetadataRow.self, id: target.id, recording: .kept) { $0.didImportSourceMetadata = true }
         }
     }
 
@@ -419,7 +426,8 @@ final class BookMetadataStore: ObservableObject {
             if values.authors.count <= 1, read.authors.count > 1, read.authors.first == values.authors.first ?? read.authors.first {
                 values.authors = read.authors
             }
-            rows.update(BookMetadataRow.self, id: found.id) {
+            // 今ある行の空の欄を埋めて版を上げるだけ(行を作らない)。
+            rows.update(BookMetadataRow.self, id: found.id, recording: .kept) {
                 $0.values = values
                 $0.fieldsVersion = BookMetadataRow.currentFieldsVersion
                 $0.updatedAt = Date()
@@ -470,7 +478,7 @@ final class BookMetadataStore: ObservableObject {
         guard rows.rekeyBooks([oldBookID: book.id], in: [BookMetadataRow.self])[oldBookID] == book.id,
               let moved = entry(forBookID: book.id)
         else { return nil }
-        rows.update(BookMetadataRow.self, id: moved.id) { $0.updatedAt = Date() }
+        rows.update(BookMetadataRow.self, id: moved.id, recording: .kept) { $0.updatedAt = Date() }
         if !matched.isLocked {
             NotificationCenter.default.post(name: .bookMetadataUnlockedRowsRelocated, object: self)
         }
@@ -506,10 +514,10 @@ final class BookMetadataStore: ObservableObject {
     /// ItemRecords.register の識別子の決まり(無いか UUID が無いときだけ書く)と同じ考え方。
     /// - Parameter anchors: 本を開いたときにメインの外で求めた手がかり(`MangaBook.recordAnchors`。2026-10-11 の規約監査 ――
     ///   以前は本の URL を受け取り、ここでメインでブックマークを作っていた)。
-    func backfillIdentifiers(forBookID bookID: String, anchors: BookRowAnchors) {
+    func backfillIdentifiers(forBookID bookID: String, anchors: BookRowAnchors, recording: Recording) {
         guard metadata(forBookID: bookID) != nil else { return }
         // 行は変えない(書くのは同定の記録だけ)。
-        records.register(bookID, anchors: anchors, owner: .metadata)
+        records.register(bookID, anchors: anchors, owner: .metadata, recording: recording)
     }
 
     // MARK: - 内部処理
@@ -530,8 +538,8 @@ final class BookMetadataStore: ObservableObject {
         let known = knownBookIDs
         var entries: [String: BookRowAnchors?] = [:]
         for (bookID, locator) in locators where known.contains(bookID) { entries[bookID] = locator }
-        // 書くのは同定の記録だけ。
-        records.register(entries, owner: .metadata)
+        // 書くのは同定の記録だけ(行のある本だけ ―― 上の known)。
+        records.register(entries, owner: .metadata, recording: .kept)
     }
 
     /// - Parameter alsoChanging: `bookID` のほかに行が消えた・移った本(`allRecords()` の控えの差し替えの相手。通知は `bookID` だけ)。

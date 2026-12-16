@@ -38,7 +38,7 @@ final class FolderSettingBookmarks {
                 let anchors: BookRowAnchors? = known[path]?.bookmarkData == nil ? BookRowAnchors(bookmarkData: data) : nil
                 entries[path] = .some(anchors)
             }
-            records.register(entries, owner: .folderSetting)
+            records.register(entries, owner: .folderSetting, recording: .kept)
             defaults.remove(forKey: Self.defaultsKey)
         }
     }
@@ -69,7 +69,7 @@ final class FolderSettingBookmarks {
         let current = paths()
         var entries: [String: BookRowAnchors?] = Dictionary(uniqueKeysWithValues: current.map { ($0, nil) })
         for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
-        records.register(entries, owner: .folderSetting)
+        records.register(entries, owner: .folderSetting, recording: .kept)
     }
 
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。

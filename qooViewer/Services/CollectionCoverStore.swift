@@ -143,7 +143,9 @@ actor CollectionCoverStore {
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
         let data = output as Data, document = document(for: itemID)
         // 書き込みは FileIO の上で(段 10 ―― 以前はこの actor の上で書いていた)。
-        try await FileIO.perform { try document.folder.write(data, as: document.name) }
+        // コレクションの表紙はコレクションの項目(行は常に `.kept`)の部品。シークレットフォルダの本は抽出の側が断る
+        // (CollectionCoverExtractor ―― 要求 Q38 の表 4「コレクションへの追加と表紙」)。
+        try await FileIO.perform { try document.folder.write(data, as: document.name, recording: .kept) }
         memoryCache.removeAll(withPrefix: itemID.uuidString)
     }
 

@@ -61,18 +61,28 @@ paths:
   that cannot be rebuilt (collection covers) are removed only when the step leaves the stack (docs/09「その他の小さな約束」).
 - **Private windows record nothing; their write items are dimmed, never removed** (user decision 2026-09-23 — an item
   disappears only when the feature it uses is switched off). What a private window must not write is listed on
-  `AppState.isPrivateWindow` (canonical; docs/06「シークレットウインドウとその場限りの本」); the guard is `skipsPersistence`
-  (`isPrivateWindow || book.leavesNoRecord`) and the menu bar dims with the same condition. Windows that belong to no
+  `AppState.isPrivateWindow` (canonical; docs/06「シークレットウインドウとその場限りの本」). **Every write entry point of the windows
+  (`Records.insert`/`update`, `ItemRecords.register`/`backfill`, `DocumentFolder.write`/`saveLatest`) takes a required `Recording`**
+  (`.kept`/`.discarded`; 2026-12-16, requirement Q38) and writes nothing for `.discarded`; book traces pass `Recording.of(bookID:leavesNoRecord:)`
+  (`leavesNoRecord` = the open-time `skipsPersistence`, plus the secret-folder list **at write time**) — windows `AppState.recording(forBookID:)`,
+  the viewer `ViewerViewModel.recording` — and non-trace writes (collection rows, rules, folder settings) pass `.kept`; undo restores pass
+  `.kept`. Do not add a "skip the write" guard in front; refusals, dimming and skipped work read the same `Recording`, and the menu bar
+  dims with it. Tests pass their own secret folders with `Recording.$secretFoldersForTesting`. Windows that belong to no
   window (Edit Bookmarks & Layout, the Window menu can open it) take "the book being read" from
   `LaunchCoordinator.activeRecordableBookAppState`, never `activeBookAppState`; anything that loads a book on a private
-  window's behalf (export, cover column) passes `cachesPageList: false`. A new persistence path joins that list and its guard.
+  window's behalf (export, cover column) passes `cachesPageList: false`. A new persistence path joins that list and passes a `Recording` to the write entry point.
 - **Secret folders** (2026-10-03, `SecretFolderStore`; replaced the metadata-only "excluded folders", migrated once at launch):
   books at or under one leave no record in any window. Opened books get `MangaBook.isInSecretFolder` (snapshot at open) and so
   `leavesNoRecord` — the window itself keeps its original mode (history display, side panel, other books), only the shown book's
-  writes stop; the appearance set and the title mark switch with the shown book (`ContentView.showsAsPrivate`). Paths that write
-  a book's path or contents **without opening it** decide by location with `SecretFolderStore.isSecretAppWide` (`BookLoader.load`'s
-  page-list cache, file-browser thumbnails, collection adds via `CollectionStore.makePendingItems`, cover extraction/overrides,
-  smart library catalog, metadata generator corpus) — a new such path must check it too; code that checks many books in a row builds
+  writes stop; the appearance set and the title mark switch with the shown book (`ContentView.showsAsPrivate`). **Writes follow the
+  list at write time** (`Recording.of`, decision A of 2026-12-16): a folder made secret while its book is shown stops recording at once and the
+  write items dim (`AppState` re-renders on `SecretFolderStore.didChange`); no exceptions — Edit Bookmarks & Layout dims additions and edits
+  (`BookLayoutEditorViewModel.canEdit`, deletions stay) and the saved-data import skips those books' bookmarks, layouts, metadata and
+  reading states (`ImportSummary.secretFolderSkippedBookIDs`). Paths that write a book's path or contents **without opening it** pass
+  `Recording.of` to the write entry point (`BookLoader.load`'s page-list cache — callers do not check again —, `PageLoader`'s disk caches,
+  file-browser thumbnails, cover overrides) or, where the row is a collection's (always `.kept`) or a batch document, refuse by location with
+  `SecretFolderStore.isSecretAppWide` (collection adds via `CollectionStore.makePendingItems`, cover extraction, smart library catalog,
+  metadata generator corpus) — a new such path must do one of the two; code that checks many books in a row builds
   one `SecretFolderStore.Matcher` and reuses it (per-call matching normalised every folder again: ~0.4 s per 50k books × 5 folders on the
   main actor, 2026-10-04 audit). The list lives in `qooViewer.secretFolders`
   (not `qooViewer.pref.*`: a settings reset must not silently restart recording) and joins the saved-data JSON with "Settings",

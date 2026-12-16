@@ -177,13 +177,16 @@ final class RecentFilesStore: ObservableObject {
     /// 履歴への書き込み(読み込み・保存・一覧の作り直し)はメインで行う(ほかの変更 ―― 削除・再検証の反映 ―― と同じ場所で
     /// 順に行うため。量は保持件数ぶんの小さな JSON)。**頼まれた順に書く**: 続けて 2 冊開いたとき、後の本が先頭に来るように、
     /// 前の記録の終わりを待ってから書く(`pendingRecord`)。戻り値はテストが終わりを待つためのもの。
+    /// - Parameter recording: `.discarded`(シークレットウインドウ・記録を残さない本・シークレットフォルダの本)なら何もしない
+    ///   (行の書き換えも、ブックマークを作れなかった本の行を消すこともしない)。
     @discardableResult
-    func recordInBackground(url: URL) -> Task<Void, Never> {
+    func recordInBackground(url: URL, recording: Recording) -> Task<Void, Never> {
+        guard recording == .kept else { return Task {} }
         let previous = pendingRecord
         let task = Task { @MainActor [weak self] in
             let prepared = await FileIO.perform { Self.prepareRecord(url: url) }
             await previous?.value
-            self?.insert(url: url, prepared: prepared)
+            self?.insert(url: url, prepared: prepared, recording: recording)
         }
         pendingRecord = task
         return task
@@ -212,11 +215,14 @@ final class RecentFilesStore: ObservableObject {
         return (anchors, isDirectory)
     }
 
-    private func insert(url: URL, prepared: (anchors: BookRowAnchors, isDirectory: Bool)?) {
+    private func insert(url: URL, prepared: (anchors: BookRowAnchors, isDirectory: Bool)?, recording: Recording) {
         if let prepared {
             // いま開いた本のブックマークがいちばん新しいので、記録のものを置き換える(窓口が札 `.history` で登録する)。同じ本の行は
             // 窓口が書き換えて 1 行に保つ(開いた時刻が新しくなるので先頭へ上がる)。
-            rows.insert(RecentBookRow(bookID: url.path, openedAt: Date(), isDirectory: prepared.isDirectory), anchors: prepared.anchors)
+            rows.insert(
+                RecentBookRow(bookID: url.path, openedAt: Date(), isDirectory: prepared.isDirectory), anchors: prepared.anchors,
+                recording: recording
+            )
         } else {
             rows.delete(rows.rows(RecentBookRow.self, bookID: url.path).map(\.id))
         }
@@ -522,7 +528,8 @@ final class RecentFilesStore: ObservableObject {
             list.insert(row, at: position)
             restored.append(row)
         }
-        rows.insert(restored, anchors: [:])
+        // 取り消しの戻しは利用者が消したものを戻す操作なので、シークレットフォルダの本でも戻す(計画の表 1 の 5 の唯一の例外)。
+        rows.insert(restored, anchors: [:], recording: .kept)
         trimToLimit()
         publish(stored())
     }
@@ -670,7 +677,7 @@ final class RecentFilesStore: ObservableObject {
                 if let bookmark = verdict.bookmark { carrying[path] = bookmark }
             }
             if path != verdict.oldPath || rows.row(RecentBookRow.self, id: id)?.isDirectory != verdict.isDirectory {
-                rows.update(RecentBookRow.self, id: id) {
+                rows.update(RecentBookRow.self, id: id, recording: .kept) {  // 今ある行を直すだけ
                     $0.bookID = path
                     $0.isDirectory = verdict.isDirectory
                 }
@@ -684,7 +691,7 @@ final class RecentFilesStore: ObservableObject {
             for (path, bookmark) in carrying {
                 registering[path] = known[path]?.bookmarkData == nil ? BookRowAnchors(bookmarkData: bookmark) : .some(nil)
             }
-            records.register(registering, owner: .history)
+            records.register(registering, owner: .history, recording: .kept)
         }
         trimToLimit()
         publish(stored())

@@ -313,7 +313,7 @@ actor CollectionTileImageStore {
         let trimsTotal = claimTrim()
         // 書き込み・古い署名の掃除・刈り込みは FileIO の上で(段 10)。
         await FileIO.perform(qos: .utility) {
-            guard (try? folder.write(data, as: name)) != nil else { return }
+            guard (try? folder.write(data, as: name, recording: .kept)) != nil else { return }  // コレクションの絵(本の痕跡ではない)
             Self.pruneOldSheets(in: folder, collectionID: collectionID)
             if trimsTotal { folder.trim(toFit: Self.maxTotalBytes) }
         }

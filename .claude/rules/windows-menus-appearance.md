@@ -56,7 +56,7 @@ group — `bookKeptWhileEditing` on both `WelcomeLibraryState` and `SmartLibrary
 (`targetCollectionIDs`, `contextTargets`), re-intersected after a confirmation; a sheet is presented only while its target resolves,
 and a fallback shown in place of a vanished target is written back to the state (before this, the trash and the Home menu deleted or
 moved collections the window no longer showed). **Pages are matched by key** (`PageRef.sortKey` ↔ `Bookmark.pageKey`), never by
-index: after anything that reorders/excludes pages, renumber with `BookmarkStore.resolveKeys(persists: true)` (`renumberBookmarks`
+index: after anything that reorders/excludes pages, renumber with `BookmarkStore.resolveKeys(recording:)` (`renumberBookmarks`
 when no viewer has the book), re-resolve an index from the key after a panel or confirmation, and key page-image caches by page id +
 correction — a bookmark on an excluded page keeps its old index and otherwise shows on its neighbour (docs/14「選択の決まり」,
 docs/07「ページの鍵」).

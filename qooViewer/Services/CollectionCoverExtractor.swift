@@ -345,7 +345,7 @@ final class CollectionCoverExtractor: ObservableObject {
             defaults.set(true, forKey: Self.changedTooManyWhileDisabledKey)
             return
         }
-        rows.insert(CoverRedoRow(bookID: bookID))
+        rows.insert(CoverRedoRow(bookID: bookID), recording: Recording.of(bookID: bookID, leavesNoRecord: false))
     }
 
     deinit {

@@ -1608,6 +1608,10 @@ struct ViewerView: View {
         .onChange(of: viewModel.pendingLayoutReplacementStatus == nil) { _, _ in
             syncMenuCheckmarkState()
         }
+        // シークレットフォルダの一覧が変わって書き込みの可否が変わったら(AppState が描き直させる ―― 要求 Q38)、「画像を回転」の淡色も。
+        .onChange(of: viewModel.recording) { _, _ in
+            syncMenuCheckmarkState()
+        }
         // 画像の向きを変えたら、サイドパネル(ページモード)のサムネイルを読み直させる(2026-11-23)。サイドパネルの行は
         // 世代番号と番号だけを見るので、取得の口を登録し直して世代を進める(AppState.updateLoadPageThumbnail)。
         .onChange(of: viewModel.pageRotationRevision) { [weak viewModel] _, _ in
@@ -1721,7 +1725,7 @@ struct ViewerView: View {
                     asksBeforeExporting: request.asksBeforeExporting,
                     // シークレットウインドウ・その場限りの本ではカバーを選ばせない
                     // (指定がDBに残ってしまうため。OpenBookExportSheet参照)。
-                    allowsCoverSelection: !viewModel.skipsPersistence
+                    allowsCoverSelection: viewModel.recording == .kept
                 ) { didExport in
                     relay.send { $0.openBookExport = nil }
                     guard didExport else { return }
@@ -2167,7 +2171,7 @@ struct ViewerView: View {
             .buttonStyle(.borderless)
             // 保存しない本(シークレットウインドウ・その場限りの本)では淡色(メニューバー・右クリックと同じ条件)。以前はここだけ
             // 押せて、確認を出したうえで「実行」しても何も起きなかった(2026-09-19 の総点検)。
-            .disabled(viewModel.skipsPersistence)
+            .disabled(viewModel.recording == .discarded)
             .help("Auto-Layout Based on Current View")
 
             // 「現在のブックマーク一覧を表示」のボタンは廃止した。一覧の
@@ -2189,7 +2193,7 @@ struct ViewerView: View {
             }
             .buttonStyle(.borderless)
             // 自動レイアウトと同じ(`perform(.toggleBookmark)` が保存しない本では何もしない)。
-            .disabled(viewModel.skipsPersistence)
+            .disabled(viewModel.recording == .discarded)
             .help(isCurrentPageBookmarked ? "Remove This Page from Bookmarks" : "Add This Page to Bookmarks")
 
             Button {
@@ -2348,14 +2352,14 @@ struct ViewerView: View {
             ) {
                 relay.send { $0.toggleBookmark(atIndex: clickedPageIndex) }
             }
-            .disabled(viewModel.skipsPersistence)
+            .disabled(viewModel.recording == .discarded)
         } else {
             Button(isCurrentPageBookmarked ? "Remove This Page from Bookmarks" : "Add This Page to Bookmarks") {
                 relay.send { view in
                     view.perform(.toggleBookmark)
                 }
             }
-            .disabled(viewModel.skipsPersistence)
+            .disabled(viewModel.recording == .discarded)
         }
         // メニューバー側のBookmark Listサブメニュー(QooViewerApp.swift)と同じ内容。
         Menu("Bookmark List") {
@@ -2389,7 +2393,7 @@ struct ViewerView: View {
         // DBへ書かない本(シークレットウインドウ、またはその場限りの本)ではレイアウトを
         // 保存できないので、サブメニューごと無効にする。**`.contextMenu` の中の `Menu` に `.disabled` は効かない**
         // (親が押せる見た目のまま残る。CLAUDE.md)ので、押せない Button で描く(FileBrowserDisabledSubmenu と同じ。2026-09-19)。
-        if viewModel.skipsPersistence {
+        if viewModel.recording == .discarded {
             Button("Layout") {}
                 .disabled(true)
         } else {
@@ -2549,10 +2553,10 @@ struct ViewerView: View {
         // 機能が OFF のときだけ ―― 利用者の決定 2026-09-23。以前はシークレットウインドウでも消していた)。
         // 閉包は本の URL と AppState(weak)だけを持つ(ViewerView を捕まえない。ViewerActionRelay の件)。
         if preferences.libraryFeatureEnabled {
-            // シークレットフォルダかどうかは淡色と同じく開いた時点の値で決める(skipsPersistence ⊇ isInSecretFolder。監査 X-8・決定 10)。
-            // StackNest の参照ファイルの本も記録を残さない本なので淡色(skipsPersistence。AppState.canAddCurrentBookToCollection と同じ条件)。
+            // シークレットフォルダかどうかは書く瞬間の一覧で決める(2026-12-16、要求 Q38・決定 A。それまでは開いた時点の値 ―― 監査 X-8・
+            // 決定 10)。StackNest の参照ファイルの本も記録を残さない本なので淡色(`recording`。AppState.canAddCurrentBookToCollection と同じ条件)。
             AddToCollectionMenu(
-                books: [viewModel.book.sourceURL], isEnabled: !viewModel.skipsPersistence,
+                books: [viewModel.book.sourceURL], isEnabled: viewModel.recording == .kept,
                 booksAreDecidedNotSecret: true,
                 report: { [weak appState] message in appState?.postViewerNotice(message) }
             )
@@ -4142,7 +4146,7 @@ struct ViewerView: View {
             // 同じ経路(3.1節)。
             // DBへ書かない本ではレイアウトを保存できないので、何もせずに理由を知らせる(以下の
             // ブックマーク系も同じ。キー割り当てから直接届く経路を塞ぐため。知らせは X-10、noteNothingIsRecorded)。
-            guard !viewModel.skipsPersistence else { return noteNothingIsRecorded() }
+            guard viewModel.recording == .kept else { return noteNothingIsRecorded() }
             isShowingAutoLayoutConfirmation = true
         case .previousBook:
             appState.openSibling(before: viewModel.book.sourceURL)
@@ -4151,14 +4155,14 @@ struct ViewerView: View {
         case .returnToWelcome:
             returnToWelcome()
         case .toggleBookmark:
-            guard !viewModel.skipsPersistence else { return noteNothingIsRecorded() }
+            guard viewModel.recording == .kept else { return noteNothingIsRecorded() }
             toggleCurrentPageBookmark()
         case .nextBookmark:
             viewModel.jumpToNextBookmark()
         case .previousBookmark:
             viewModel.jumpToPreviousBookmark()
         case .showBookmarkList:
-            guard !viewModel.skipsPersistence else { return noteNothingIsRecorded() }
+            guard viewModel.recording == .kept else { return noteNothingIsRecorded() }
             showBookmarkEditor()
         case .showThumbnailGrid:
             // トグル。開いたときと同じキー/マウス操作でそのまま閉じられるようにするため
@@ -4390,7 +4394,8 @@ struct ViewerView: View {
         if isPrivateWindow {
             return String(localized: "Nothing is saved in a private window.", language: locale)
         }
-        if book.isInSecretFolder {
+        // 開いた後でシークレットフォルダへ入った本も(書く瞬間の判定 ―― 要求 Q38)。
+        if book.isInSecretFolder || Recording.of(bookID: book.id, leavesNoRecord: false) == .discarded {
             return String(localized: "Nothing is saved for books in secret folders.", language: locale)
         }
         // StackNest の本(MangaBook.leavesNoRecord。2026-10-18、利用者の決定)。

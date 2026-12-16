@@ -166,13 +166,15 @@ final class MetadataCorpusStore {
             if row.isEmpty {
                 if let existing { removing.append(existing.id) }
             } else if let existing {
-                records.update(CorpusBookRow.self, id: existing.id) { $0 = row }
+                records.update(CorpusBookRow.self, id: existing.id, recording: .kept) { $0 = row }
             } else {
                 inserting.append(row)
             }
         }
         records.delete(removing)
-        records.insert(inserting)
+        // 母体はシークレットフォルダの本を記録の前に絞っている(呼ぶ側の recordCollectionBooks・集め直し)。まとめて書くので、本ごとの
+        // 判定は書く口の 1 つの値では表せない(計画 docs/plans/write-permission-plan-2026-12-16.md 表 4「母体」)。
+        records.insert(inserting, recording: .kept)
         invalidate()
         changes.send()
     }

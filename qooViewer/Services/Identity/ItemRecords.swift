@@ -19,6 +19,10 @@ import Foundation
 /// ■ 書く量
 /// 書く口は窓口へ書くだけ。保存は窓口が書いた回の終わりに 1 回送る(同じ回の呼び出し元のストアの書き込みと一緒。1 件ごとの保存は
 /// 1 万件で 10 分を超えた ―― 2026-12-06)。記録の表を読めなかった回は記録を足さない(窓口の I17)。
+///
+/// ■ 記録するか(2026-12-16、要求 Q38)
+/// `register`・`backfill` は `Recording` を受け、`.discarded` なら何も書かない。付け替え・`keep`・移し替えは今ある記録を動かす・
+/// 減らすだけ(新しい痕跡を作らない)なので受けず、窓口へは `.kept` を渡す。
 @MainActor
 struct ItemRecords {
     /// 記録を使う機能の札。窓口は札の意味を知らない(`keep` で「この札の鍵はこれで全部」を受け取るだけ)。
@@ -56,14 +60,19 @@ struct ItemRecords {
     ///   上書きしない)。`replacesIdentifier` は、行を作り直す所(付け替え先の手がかりが分かっている所)が置き換えるときに使う。
     /// - Returns: 記録の手がかりか札を変えたか(保存は窓口が書いた回の終わりに送る)。
     @discardableResult
-    func register(_ key: String, anchors: BookRowAnchors?, owner: Owner, replacesIdentifier: Bool = false) -> Bool {
-        register([key: anchors], owner: owner, replacesIdentifier: replacesIdentifier)
+    func register(
+        _ key: String, anchors: BookRowAnchors?, owner: Owner, recording: Recording, replacesIdentifier: Bool = false
+    ) -> Bool {
+        register([key: anchors], owner: owner, recording: recording, replacesIdentifier: replacesIdentifier)
     }
 
-    /// まとめて登録する(`register(_:anchors:owner:replacesIdentifier:)` と同じ決まり。引くのは 1 回の問い合わせ)。
+    /// まとめて登録する(`register(_:anchors:owner:recording:replacesIdentifier:)` と同じ決まり。引くのは 1 回の問い合わせ)。
+    /// `.discarded` なら何もせず false。
     @discardableResult
-    func register(_ entries: [String: BookRowAnchors?], owner: Owner, replacesIdentifier: Bool = false) -> Bool {
-        guard !entries.isEmpty else { return false }
+    func register(
+        _ entries: [String: BookRowAnchors?], owner: Owner, recording: Recording, replacesIdentifier: Bool = false
+    ) -> Bool {
+        guard recording == .kept, !entries.isEmpty else { return false }
         var changed = false
         // 鍵 → 記録(id が nil なのはこの回に足す記録)。同じ鍵の別の綴りが 2 つ来ても 1 つにまとまる。
         var current = records(forKeys: Array(entries.keys)).mapValues { (id: Optional($0.id), row: $0.row) }
@@ -98,20 +107,20 @@ struct ItemRecords {
         for placeKey in dirty {
             guard let entry = current[placeKey] else { continue }
             if let id = entry.id {
-                records.update(ItemRecordRow.self, id: id) { $0 = entry.row }
+                records.update(ItemRecordRow.self, id: id, recording: recording) { $0 = entry.row }
             } else {
                 added.append(entry.row)
             }
         }
-        records.insert(added)
+        records.insert(added, recording: recording)
         return changed
     }
 
     /// 識別子だけを書き足す(`register` と同じ決まり。札は付けない ―― 記録が無ければ何もしない)。
-    func backfill(_ key: String, identifier: FileNodeIdentifier) {
-        guard let found = record(forKey: key), FileNodeIdentifier.needsBackfill(found.row.fileNodeIdentifier),
+    func backfill(_ key: String, identifier: FileNodeIdentifier, recording: Recording) {
+        guard recording == .kept, let found = record(forKey: key), FileNodeIdentifier.needsBackfill(found.row.fileNodeIdentifier),
               found.row.fileNodeIdentifier != identifier || identifier.volumeUUID != nil else { return }
-        records.update(ItemRecordRow.self, id: found.id) {
+        records.update(ItemRecordRow.self, id: found.id, recording: recording) {
             $0.fileNodeIdentifier = identifier
             $0.updatedAt = Date()
         }
@@ -182,7 +191,7 @@ struct ItemRecords {
             working[id] = row
         }
         for (id, row) in working where row != original[id] {
-            records.update(ItemRecordRow.self, id: id) { $0 = row }
+            records.update(ItemRecordRow.self, id: id, recording: .kept) { $0 = row }
         }
         records.delete(removed)
     }
@@ -199,7 +208,7 @@ struct ItemRecords {
             if owners == "," {
                 removing.append(id)
             } else {
-                records.update(ItemRecordRow.self, id: id) { $0.owners = owners }
+                records.update(ItemRecordRow.self, id: id, recording: .kept) { $0.owners = owners }
             }
         }
         records.delete(removing)
@@ -307,12 +316,12 @@ struct ItemRecords {
             guard changed else { continue }
             touched += 1
             if let id = existing[key]?.id {
-                records.update(ItemRecordRow.self, id: id) { $0 = row }
+                records.update(ItemRecordRow.self, id: id, recording: .kept) { $0 = row }
             } else {
                 added.append(row)
             }
         }
-        records.insert(added)
+        records.insert(added, recording: .kept)
         defaults.set(true, forKey: Self.migratedDefaultsKey)
         return touched
     }
@@ -337,7 +346,7 @@ struct ItemRecords {
     /// テストだけ: 記録を直に書き換える(古い行・マウント順の変化を作るため。アプリのコードは使わない)。
     func updateRecordForTesting(_ key: String, _ change: (inout ItemRecordRow) -> Void) {
         guard let found = record(forKey: key) else { return }
-        records.update(ItemRecordRow.self, id: found.id, change)
+        records.update(ItemRecordRow.self, id: found.id, recording: .kept, change)
     }
 
     private func record(forKey key: String) -> (id: RecordID, row: ItemRecordRow)? {

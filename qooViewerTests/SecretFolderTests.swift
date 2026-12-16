@@ -173,3 +173,177 @@ struct SecretFolderTests {
         #expect(corpus.smartLibraryBookIDs == ["/架空/普通/別の本.zip"])
     }
 }
+
+// MARK: - 書く瞬間の判定(2026-12-16、要求 Q38。計画 docs/plans/write-permission-plan-2026-12-16.md の表 6)
+//
+// シークレットフォルダの一覧はアプリの一覧(共有の状態)に触らず、`Recording.$secretFoldersForTesting` で渡す。
+
+extension SecretFolderTests {
+    private func matcher(_ folder: URL) -> SecretFolderStore.Matcher { SecretFolderStore.Matcher([folder.path]) }
+    /// シークレットフォルダの無い一覧。`withValue` の外で `Recording.of` を読むとアプリの一覧(テストホストの保存データ)を
+    /// 読むので、「シークレットではない」ときの値もこれを渡して確かめる。
+    private var noSecretFolders: SecretFolderStore.Matcher { SecretFolderStore.Matcher([]) }
+
+    @Test("シークレットフォルダの本を開いても、読書位置・ブックマーク・レイアウト・メタデータ・項目の記録・ページ一覧のキャッシュを残さない")
+    func secretFolderBookWritesNothing() async throws {
+        let harness = try ViewerHarness(label: "secret-writes-nothing")
+        defer { harness.close() }
+        let book = try await harness.makeBook(pageCount: 4)
+        try await Recording.$secretFoldersForTesting.withValue(matcher(harness.temporary.url)) {
+            // ページ一覧のキャッシュ: BookLoader が書かない(書く仕事を始めないので、待たずに確かめられる)。
+            _ = try await BookLoader.load(from: book.sourceURL, cachesPageList: true, caches: harness.diskCaches)
+            #expect(await harness.diskCaches.pageLists.pageList(forBookID: book.id) == nil)
+
+            let viewer = await harness.open(book, usesDiskCaches: true)
+            #expect(viewer.recording == .discarded)
+            #expect(!viewer.addBookmark())
+            await viewer.setPageLayout(atIndex: 1, to: .single, scope: .thisPageOnly)
+            viewer.jump(toPageIndex: 2)
+            await viewer.settle()
+            viewer.closeReadingSync()
+        }
+        let records = harness.library.records
+        #expect(records.all(ReadingStateRow.self).isEmpty)
+        #expect(records.all(BookmarkRow.self).isEmpty)
+        #expect(records.all(BookLayoutRow.self).isEmpty && records.all(PageLayoutRow.self).isEmpty)
+        #expect(records.all(BookMetadataRow.self).isEmpty)
+        #expect(records.all(ItemRecordRow.self).isEmpty)
+    }
+
+    @Test("開いた後でフォルダをシークレットにすると、その時から書かず、書き込みを伴う操作を断る(決定 A)")
+    func folderMadeSecretWhileOpenStopsRecording() async throws {
+        let harness = try ViewerHarness(label: "secret-while-open")
+        defer { harness.close() }
+        let book = try await harness.makeBook(pageCount: 4)
+        let viewer = await Recording.$secretFoldersForTesting.withValue(noSecretFolders) {
+            let viewer = await harness.open(book)
+            #expect(viewer.recording == .kept && viewer.canRotatePages)
+            return viewer
+        }
+        let before = harness.readingState(for: book)?.lastPageIndex
+        await Recording.$secretFoldersForTesting.withValue(matcher(harness.temporary.url)) {
+            #expect(viewer.recording == .discarded)
+            // 開いた時点の値(メモリの上の切り替え)は変わらない。
+            #expect(!viewer.skipsPersistence)
+            #expect(!viewer.canRotatePages)
+            #expect(!viewer.addBookmark())
+            await viewer.setPageLayout(atIndex: 1, to: .single, scope: .thisPageOnly)
+            viewer.jump(toPageIndex: 3)
+            await viewer.settle()
+            viewer.closeReadingSync()
+        }
+        #expect(harness.library.records.all(BookmarkRow.self).isEmpty)
+        #expect(harness.library.records.all(PageLayoutRow.self).isEmpty)
+        #expect(harness.readingState(for: book)?.lastPageIndex == before)
+    }
+
+    @Test("履歴・最後に開いていた本・コレクションに登録の可否は、シークレットウインドウとシークレットフォルダの本で記録しない")
+    func noRecordBooksSkipHistoryLastBookAndCollections() async throws {
+        let temporary = try TemporaryDirectory("secret-history")
+        let library = try InMemoryLibrary(label: "secret-history")
+        defer { library.close() }
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let folder = temporary.file("secret")
+        try FixtureFolder.make(at: folder.appendingPathComponent("book"), pages: [FixtureFolder.Page("p01.png", number: 1)])
+        let bookURL = folder.appendingPathComponent("book")
+        let book = MangaBook(id: bookURL.path, title: "book", sourceURL: bookURL, pages: [])
+
+        // コレクションに登録の可否はコレクションの機能が ON のときだけ真になるので、ON の設定を渡す。
+        let preferences = AppPreferences(defaults: suite.defaults)
+        preferences.libraryFeatureEnabled = true
+        let normal = AppState(isPrivateWindow: false)
+        normal.preferences = preferences
+        normal.currentBook = book
+        let privateWindow = AppState(isPrivateWindow: true)
+        privateWindow.preferences = preferences
+        privateWindow.currentBook = book
+        Recording.$secretFoldersForTesting.withValue(noSecretFolders) {
+            #expect(normal.recording(forBookID: book.id) == .kept)
+            #expect(normal.canAddCurrentBookToCollection)
+            #expect(privateWindow.recording(forBookID: book.id) == .discarded)
+            #expect(!privateWindow.canAddCurrentBookToCollection)
+        }
+        let recentFiles = RecentFilesStore(defaults: suite.defaults, records: ItemRecords(records: library.records))
+        await Recording.$secretFoldersForTesting.withValue(matcher(folder)) {
+            let recording = normal.recording(forBookID: book.id)
+            #expect(recording == .discarded)
+            #expect(!normal.canAddCurrentBookToCollection)
+            await recentFiles.recordInBackground(url: bookURL, recording: recording).value
+            await LastActiveBookStore.record(
+                url: bookURL, records: ItemRecords(records: library.records), recording: recording, defaults: suite.defaults
+            ).value
+        }
+        #expect(library.records.all(RecentBookRow.self).isEmpty)
+        #expect(library.records.all(ItemRecordRow.self).isEmpty)
+        withExtendedLifetime(preferences) {}
+    }
+
+    @Test("ページのサムネイルのディスクキャッシュは、シークレットフォルダの本では書かない(PageLoader が決める)")
+    func pageThumbnailsSkipSecretFolderBooks() async throws {
+        let harness = try ViewerHarness(label: "secret-thumbnails")
+        defer { harness.close() }
+        let normal = try await harness.makeBook(named: "normal", pageCount: 2)
+        let secret = try await harness.makeBook(named: "secret", pageCount: 2)
+        // 本ごとに別のキャッシュを渡し、書かれた量で見る。
+        let normalCaches = BookDiskCaches(folder: DocumentFolder(testRoot: harness.temporary.file("normal-caches")))
+        let secretCaches = BookDiskCaches(folder: DocumentFolder(testRoot: harness.temporary.file("secret-caches")))
+        for caches in [normalCaches, secretCaches] {
+            await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024, generation: 1)
+        }
+        await Recording.$secretFoldersForTesting.withValue(matcher(secret.sourceURL)) {
+            for (book, caches) in [(normal, normalCaches), (secret, secretCaches)] {
+                let loader = PageLoader(book: book, usesThumbnailDiskCache: true, diskCaches: caches)
+                _ = await loader.thumbnail(at: 0)
+                await loader.releaseAllResources()
+            }
+        }
+        // 対照の本が書かれるまで待ってから、シークレットフォルダの本が無いことを見る(書く仕事は待たずに裏で走る)。
+        #expect(await eventually { await normalCaches.thumbnails.totalBytes() > 0 })
+        #expect(await secretCaches.thumbnails.totalBytes() == 0)
+    }
+
+    @Test("ファイルブラウザの絵のディスクキャッシュは、記録しない値では書かない")
+    func browserThumbnailsSkipSecretFolderBooks() async throws {
+        let temporary = try TemporaryDirectory("secret-browser-thumbnails")
+        let cache = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
+        let url = temporary.file("item.cbz")
+        try Data([0x50, 0x4b]).write(to: url)
+        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: MountTable.current()))
+        await cache.store(Data([0xff, 0xd8]), for: key, recording: .discarded)
+        #expect(await !cache.contains(key))
+        await cache.store(Data([0xff, 0xd8]), for: key, recording: .kept)
+        #expect(await cache.contains(key))
+    }
+
+    @Test("取り消しの戻しは、シークレットフォルダの本でも消したブックマークと履歴を戻す(利用者が消したものを戻す操作)")
+    func undoRestoresSecretFolderData() async throws {
+        let library = try InMemoryLibrary(label: "secret-undo")
+        defer { library.close() }
+        let bookID = "/架空/秘密/本.zip"
+        library.bookmarks.addBookmark(bookID: bookID, pageIndex: 3, pageKey: "p3", name: "三")
+        let held = try #require(library.bookmarks.bookmarks(forBookID: bookID).first)
+        let stack = DataUndoStack()
+        Recording.$secretFoldersForTesting.withValue(SecretFolderStore.Matcher(["/架空/秘密"])) {
+            DataUndoStack.deleteBookmarks([held], in: library.bookmarks, recordingOn: stack)
+            #expect(library.bookmarks.bookmarks(forBookID: bookID).isEmpty)
+            stack.undo()
+            #expect(library.bookmarks.bookmarks(forBookID: bookID).map(\.name) == ["三"])
+        }
+
+        // 履歴: シークレットにする前に記録した本を、シークレットにした後で消して取り消す。
+        let temporary = try TemporaryDirectory("secret-undo-history")
+        let suite = PreferencesSuite(label: "secret-undo-history")
+        let recentFiles = RecentFilesStore(defaults: suite.defaults, records: ItemRecords(records: library.records))
+        let url = temporary.file("book.cbz")
+        try Data().write(to: url)
+        await recentFiles.recordInBackground(url: url).value
+        let entry = try #require(recentFiles.entries.first)
+        Recording.$secretFoldersForTesting.withValue(matcher(temporary.url)) {
+            DataUndoStack.removeHistory([entry], in: recentFiles, recordingOn: stack)
+            #expect(recentFiles.entries.isEmpty)
+            stack.undo()
+            #expect(recentFiles.entries.map(\.path) == [entry.path])
+        }
+    }
+}

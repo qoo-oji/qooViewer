@@ -525,7 +525,7 @@ final class SmartLibraryCatalog: ObservableObject {
         // 古い一覧で上書きしていた。メタデータを続けて直している間は、数 MB の符号化が直した回数だけ並んでいた。
         // 読み比べ・符号化・書き込みは FileIO の上で(段 10 ―― 以前は `Task.detached` の上で順を待っていた)。
         pendingSaves += 1
-        catalogDocument.folder.saveLatest(catalogDocument.name, make: {
+        catalogDocument.folder.saveLatest(catalogDocument.name, recording: .kept, make: {
             if roots.isEmpty { return .remove }
             if comparesWithFile, let data = catalogDocument.read(),
                let saved = try? JSONDecoder().decode(CachedCatalog.self, from: data),

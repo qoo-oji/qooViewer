@@ -60,7 +60,8 @@ nonisolated enum BookListMigration {
             let lacks = known[entry.path]?.bookmarkData == nil
             anchors.updateValue(lacks ? entry.bookmark.map { BookRowAnchors(bookmarkData: $0) } : nil, forKey: entry.path)
         }
-        records.insert(rows, anchors: anchors)
+        // 移し替えは既にある記録の置き場所を変えるだけ(新しい痕跡ではない。常に `.kept` ―― 要求 Q38)。
+        records.insert(rows, anchors: anchors, recording: .kept)
     }
 
     @MainActor
@@ -69,7 +70,7 @@ nonisolated enum BookListMigration {
         defer { settings.remove(forKey: coverRedoKey) }
         guard records.all(CoverRedoRow.self).isEmpty else { return }
         var seen: Set<String> = []
-        records.insert(bookIDs.filter { seen.insert($0).inserted }.map { CoverRedoRow(bookID: $0) })
+        records.insert(bookIDs.filter { seen.insert($0).inserted }.map { CoverRedoRow(bookID: $0) }, recording: .kept)
     }
 
     @MainActor
@@ -85,6 +86,6 @@ nonisolated enum BookListMigration {
             rows[root, default: CorpusBookRow(bookID: root)].isScannedSmartLibraryRoot = true
             for bookID in bookIDs { rows[bookID, default: CorpusBookRow(bookID: bookID)].inSmartLibrary = true }
         }
-        records.insert(rows.keys.sorted().compactMap { rows[$0] })
+        records.insert(rows.keys.sorted().compactMap { rows[$0] }, recording: .kept)
     }
 }

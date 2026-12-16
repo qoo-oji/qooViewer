@@ -104,6 +104,10 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private var book: MangaBook?
     private var pageLoader: PageLoader?
 
+    /// この本へ書くときに窓口へ渡す値。この画面はシークレットフォルダの本の保存データも編集する(キャッシュだけを止める)ので、
+    /// 今は常に `.kept`。
+    var recording: Recording { .kept }
+
     /// load()でstartAccessingSecurityScopedResource()に成功したURL(していなければnil)。
     ///
     /// このViewModelは、読み込みが終わった後もサムネイル・フル解像度画像の取得のために
@@ -580,7 +584,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 「表示順を初期化する」(4.3節)。自然順ソートへ戻す。
     func resetOrder() {
         guard let book else { return }
-        layoutStore.setPageOrderOverride(for: book, nil)
+        layoutStore.setPageOrderOverride(for: book, nil, recording: recording)
         rebuildRows(from: book)
     }
 
@@ -648,7 +652,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         layoutStore.clearPageLayoutStates(for: book, pageKeys: pageKeysToClear)
         let didClearAny = !pageKeysToClear.isEmpty
         rows = reordered
-        layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey))
+        layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey), recording: recording)
         // 上で見開きの設定を削除した可能性があるため、公開用スナップショットを取り直す。
         pageLayoutStates = currentOverridesByKey()
         // ブックマークをページ番号(スロット)ではなくファイルに追従させる(ユーザー報告: 「ブックマークがあるページの順番を
@@ -790,8 +794,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
             // (ViewerViewModel.shouldPairWithNextPage/layoutHint参照: 隣接する2ページの
             // どちらか一方でも明示指定があれば、もう一方がcenter/left(またはcenter/right)相当
             // でない限りペア表示になる)ため、相方ページの行を書き換える必要は無い。
-            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey))
-            layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: state)
+            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
+            layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: state, recording: recording)
             // 除外状態が変わった可能性がある(このページ自身が除外される/除外から戻る)ため、
             // effectiveReadingIndexを振り直す。
             refreshEffectiveIndices()
@@ -836,8 +840,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
         for (pinnedPageKey, pinnedState) in anchorPinStates(pageAnchor, explicitState: state) {
             merged[pinnedPageKey] = pinnedState
         }
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey))
-        layoutStore.setPageLayoutStates(for: book, merged)
+        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
+        layoutStore.setPageLayoutStates(for: book, merged, recording: recording)
         // 除外状態が変わった可能性があるため、effectiveReadingIndex(ブックマークの突き合わせに
         // 使う空間)を振り直す。並び順自体(rowsの順序)は変わらない。
         refreshEffectiveIndices()
@@ -851,7 +855,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         guard let book else { return }
         let overridesByKey = currentOverridesByKey()
         let wasExcluded = overridesByKey[pageKey] == .excluded
-        layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: nil)
+        layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: nil, recording: recording)
         // 「レイアウトなし」に戻す操作も、除外からの解除に当たる場合はsetPageLayoutと同じく
         // ファイル名基準の位置へ補正する(repositionExcludedPageByFilename参照)。
         if wasExcluded {
@@ -904,7 +908,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
             reordered.insert(targetRow, at: 0)
         }
         rows = reordered
-        layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey))
+        layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey), recording: recording)
     }
 
     /// この本のレイアウト設定を、この編集ウインドウから直接操作したページ(pageKey)込みで
@@ -1018,6 +1022,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// bookをこのクラスの外に公開せず、LayoutStore呼び出しをここに閉じ込めるためのラッパー。
     func setReadingDirectionOverride(_ direction: ReadingDirection?) {
         guard let book else { return }
-        layoutStore.setReadingDirectionOverride(for: book, direction)
+        layoutStore.setReadingDirectionOverride(for: book, direction, recording: recording)
     }
 }

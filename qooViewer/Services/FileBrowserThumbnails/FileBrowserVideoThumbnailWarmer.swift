@@ -197,7 +197,10 @@ final class FileBrowserVideoThumbnailWarmer {
                 }
 
                 if let jpeg = await FileBrowserThumbnailProvider.videoThumbnailJPEG(of: video, loader: dependencies.loader) {
-                    await dependencies.diskCache.store(jpeg, for: key)
+                    // 書く瞬間の判定で(列挙はシークレットフォルダへ入らないが、作っている間に足されうる ―― 要求 Q38)。
+                    await dependencies.diskCache.store(
+                        jpeg, for: key, recording: Recording.of(bookID: video.path, leavesNoRecord: false)
+                    )
                     budget -= jpeg.count
                     report.generated.append(video)
                     succeededExtensions.insert(ext)

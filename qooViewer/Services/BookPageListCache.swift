@@ -233,8 +233,8 @@ actor BookPageListCache {
     }
 
     /// 書き込み。**親のフォルダは作らない**(外から消されたら作り直さない ―― 以前の書き方のまま。表 4「書き込みの前のフォルダ作り」)。
-    private nonisolated static func write(_ data: Data, as name: String, in folder: DocumentFolder) {
-        try? folder.write(data, as: name, creatingFolders: false)
+    private nonisolated static func write(_ data: Data, as name: String, in folder: DocumentFolder, recording: Recording) {
+        try? folder.write(data, as: name, recording: recording, creatingFolders: false)
     }
 
     /// `nonisolated`: ファイルの読み出しとJSONの復元をactorの上で行わないため
@@ -265,11 +265,12 @@ actor BookPageListCache {
     /// 書き込みは`.atomic`(一時ファイルへ書いてからリネーム)で行う。読み書きをactorの外へ
     /// 出した以上、書き込み途中のファイルを他のタスクが読みうるため、読み手が常に
     /// 「以前の内容」か「完成した内容」のどちらかしか見ないようにしておく必要がある。
-    @concurrent nonisolated func store(_ entry: Entry, forBookID bookID: String) async {
-        guard let folder else { return }
+    /// `recording` が `.discarded` なら何もしない(読み比べも符号化もしない。決めるのは BookLoader ―― 要求 Q38)。
+    @concurrent nonisolated func store(_ entry: Entry, forBookID bookID: String, recording: Recording) async {
+        guard recording == .kept, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
         // 読み比べ・符号化・書き込みは FileIO の上で(段 10)。
-        let written = await FileIO.perform(qos: .utility) { Self.store(entry, as: name, in: folder) }
+        let written = await FileIO.perform(qos: .utility) { Self.store(entry, as: name, in: folder, recording: recording) }
 
         // 起動後の最初の書き込みと、その後は一定量書き足すたびに容量を点検する(ThumbnailDiskCacheと同じ考え方)。
         // 1冊あたり数十KB程度と小さいが、二度と開かない本のぶんが際限なく積もらないようにしておく。
@@ -280,7 +281,9 @@ actor BookPageListCache {
     }
 
     /// 書いたバイト数を返す(同じ中身で書かなかったら 0)。
-    private nonisolated static func store(_ entry: Entry, as name: String, in folder: DocumentFolder) -> Int {
+    private nonisolated static func store(
+        _ entry: Entry, as name: String, in folder: DocumentFolder, recording: Recording
+    ) -> Int {
         var entry = entry
         let previousData = folder.read(name)
         // 本を開くたびに書き直すが、ページ寸法は読み込みでは分からない(Entry.pageSizesの
@@ -303,7 +306,7 @@ actor BookPageListCache {
             folder.touchIfStale(name)
             return 0
         }
-        write(data, as: name, in: folder)
+        write(data, as: name, in: folder, recording: recording)
         return data.count
     }
 
@@ -322,15 +325,18 @@ actor BookPageListCache {
     /// `nonisolated`の理由はstore(_:forBookID:)と同じ。storeと同時に走ると片方の書き込みが
     /// 負けることはありうるが、寸法は次に開いたときの下調べで埋め直されるので実害は無い。
     @concurrent nonisolated func storePageSizes(
-        _ sizes: [String: [Int]], forBookID bookID: String, fingerprint: Entry.Fingerprint
+        _ sizes: [String: [Int]], forBookID bookID: String, fingerprint: Entry.Fingerprint, recording: Recording
     ) async {
-        guard !sizes.isEmpty, let folder else { return }
+        guard recording == .kept, !sizes.isEmpty, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
-        await FileIO.perform(qos: .utility) { Self.storePageSizes(sizes, as: name, fingerprint: fingerprint, in: folder) }
+        await FileIO.perform(qos: .utility) {
+            Self.storePageSizes(sizes, as: name, fingerprint: fingerprint, in: folder, recording: recording)
+        }
     }
 
     private nonisolated static func storePageSizes(
-        _ sizes: [String: [Int]], as name: String, fingerprint: Entry.Fingerprint, in folder: DocumentFolder
+        _ sizes: [String: [Int]], as name: String, fingerprint: Entry.Fingerprint, in folder: DocumentFolder,
+        recording: Recording
     ) {
         guard var entry = read(name, in: folder), entry.fingerprint == fingerprint else { return }
         // 測り方の版が違う古い寸法は混ぜない(捨てて、今の測り方の寸法だけにする)。
@@ -341,7 +347,7 @@ actor BookPageListCache {
         entry.pageSizes = merged
         entry.pageSizesVersion = Entry.currentPageSizesVersion
         guard let encoded = try? encode(entry) else { return }
-        write(encoded, as: name, in: folder)
+        write(encoded, as: name, in: folder, recording: recording)
     }
 
     /// 書き出す形。**鍵を並べて**書く(`pageSizes` は辞書なので、並べないと書くたびに順が変わり、中身が同じでもバイト列が
@@ -366,9 +372,11 @@ actor BookPageListCache {
 
     /// 取り込むものが無かったことを書き足す(分かっている項目だけ上書き)。本体の今の指紋が保存時と一致する Entry があるときだけ
     /// 書く(Entry そのものは本の読み込みが作る。storePageSizes と同じ)。
-    @concurrent nonisolated func storeSourceProbe(_ probe: Entry.SourceProbe, forBookID bookID: String, sourceURL: URL) async {
+    @concurrent nonisolated func storeSourceProbe(
+        _ probe: Entry.SourceProbe, forBookID bookID: String, sourceURL: URL, recording: Recording
+    ) async {
         // 指紋は FileIO で(sourceProbe と同じ理由)。
-        guard let folder else { return }
+        guard recording == .kept, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
         await FileIO.perform(qos: .utility) {
             guard let fingerprint = Entry.Fingerprint.current(for: sourceURL),
@@ -379,7 +387,7 @@ actor BookPageListCache {
             guard merged != entry.sourceProbe else { return }
             entry.sourceProbe = merged
             guard let encoded = try? Self.encode(entry) else { return }
-            Self.write(encoded, as: name, in: folder)
+            Self.write(encoded, as: name, in: folder, recording: recording)
         }
     }
 

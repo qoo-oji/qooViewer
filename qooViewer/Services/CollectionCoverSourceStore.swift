@@ -166,7 +166,9 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
         let fileName = UUID().uuidString + "." + fileExtension
         guard let document = document(forFileName: fileName) else { throw StoreError.encodeFailed }
         // 書き込み途中のファイルを表示側が読まないように(窓口の `write` は原子的。CollectionCoverStore.writeと同じ)。
-        try folder.write(data, as: document.name)
+        // 記録するかは呼ぶ側(LayoutStore.setShelfCoverImage・表紙の分離の移行)が行の書き込みと一緒に決め、`.discarded` なら
+        // ここへ来ない。保管庫の画像は行から参照される部品なので、ここでは常に `.kept`(要求 Q38)。
+        try folder.write(data, as: document.name, recording: .kept)
         return fileName
     }
 

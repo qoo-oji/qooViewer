@@ -367,11 +367,14 @@ final class DebugControlPort {
             // 保存データへ直に書く(ビューアの経路はそのページへ移るので、今のページを動かさずに一覧の中身だけを変えられない)。ビューアは
             // 保存データの変化の知らせで並びを読み直す。
             let state = try appState(arguments)
-            guard let book = state.currentBook, !state.isPrivateWindow, !book.leavesNoRecord, book.pages.indices.contains(index) else {
-                throw Failure("no recordable book with page \(index)")
+            guard let book = state.currentBook, book.pages.indices.contains(index) else {
+                throw Failure("no book with page \(index)")
             }
+            let recording = state.recording(forBookID: book.id)
+            guard recording == .kept else { throw Failure("no recordable book with page \(index)") }
             stores.layoutStore.setPageLayoutState(
-                for: book, pageKey: book.pages[index].sortKey, state: raw == "clear" ? nil : PageLayoutState(rawValue: raw)
+                for: book, pageKey: book.pages[index].sortKey, state: raw == "clear" ? nil : PageLayoutState(rawValue: raw),
+                recording: recording
             )
             return [:] as [String: Any]
         case "scrollProbe":

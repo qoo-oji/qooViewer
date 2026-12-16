@@ -218,6 +218,9 @@ final class CollectionStore: ObservableObject {
     }
 
     // MARK: 書き込みの口(並びの控えと表紙の結果の印はここだけで決める ―― 段 8)
+    //
+    // コレクションの行は本の痕跡ではないので、窓口へはいつも「記録する」(`.kept`)を渡す(2026-12-16、要求 Q38。依頼者「コレクションは常に
+    // シークレットではないと渡す」)。シークレットフォルダの本を入れないのは、追加の口の断り(`makePendingItems`)が受け持つ。
 
     /// 本の行を id で書き換える(保存は窓口が書いた回の終わりに送る)。下の口も同じ。
     ///
@@ -226,7 +229,7 @@ final class CollectionStore: ObservableObject {
     private func updateItem(_ id: UUID, _ change: (inout CollectionItemRow) -> Void) {
         let recordID = RecordID(value: id)
         let old = rows.row(CollectionItemRow.self, id: recordID)
-        rows.update(CollectionItemRow.self, id: recordID, change)
+        rows.update(CollectionItemRow.self, id: recordID, recording: .kept, change)
         guard let old, let new = rows.row(CollectionItemRow.self, id: recordID), new != old else { return }
         var coverOnly = old
         coverOnly.coverState = new.coverState
@@ -241,18 +244,18 @@ final class CollectionStore: ObservableObject {
     }
 
     private func updateCollection(_ id: UUID, _ change: (inout CollectionRow) -> Void) {
-        rows.update(CollectionRow.self, id: RecordID(value: id), change)
+        rows.update(CollectionRow.self, id: RecordID(value: id), recording: .kept, change)
         didWriteMembership()
     }
 
     private func updateLibrary(_ id: UUID, _ change: (inout LibraryRow) -> Void) {
-        rows.update(LibraryRow.self, id: RecordID(value: id), change)
+        rows.update(LibraryRow.self, id: RecordID(value: id), recording: .kept, change)
         didWriteMembership()
     }
 
     /// ライブラリ・コレクションの行を足す。
     private func insertRow<R: UnownedRow>(_ row: R) {
-        rows.insert(row)
+        rows.insert(row, recording: .kept)
         didWriteMembership()
     }
 
@@ -1229,7 +1232,7 @@ final class CollectionStore: ObservableObject {
     private func insertPlannedItems(_ planned: PlannedItems) {
         guard !planned.rows.isEmpty else { return }
         // 手がかりは行ではなく記録へ(窓口 C。札は行を作る口がまとめて 1 回で付ける ―― 段 8)。
-        rows.insert(planned.rows, anchors: planned.anchors)
+        rows.insert(planned.rows, anchors: planned.anchors, recording: .kept)
         didWriteMembership()
         for (id, dates) in planned.fileDates { fileDatesByItemID[id] = dates }
     }
@@ -1937,7 +1940,7 @@ final class CollectionStore: ObservableObject {
         for (path, volume) in volumes where known[path]?.mountVolume == nil {
             entries[path] = BookRowAnchors(mountVolume: volume)
         }
-        if !entries.isEmpty { records.register(entries, owner: .folderSetting) }
+        if !entries.isEmpty { records.register(entries, owner: .folderSetting, recording: .kept) }
     }
 
     /// 以前の置き場所(`BookCollection.autoFolderVolume`)の値をフォルダの記録へ移して列を空にする(起動の後に 1 回。
@@ -1954,7 +1957,7 @@ final class CollectionStore: ObservableObject {
             updateCollection(collection.id) { $0.legacyAutoFolderVolume = nil }
         }
         // 記録とコレクションの行は、窓口が書いた回の終わりに一緒に保存する(1 回)。
-        records.register(entries, owner: .folderSetting)
+        records.register(entries, owner: .folderSetting, recording: .kept)
     }
 
     /// 同期フォルダが見つからないコレクション(確認の一覧に削除の候補として並べる)。
@@ -2632,7 +2635,7 @@ final class CollectionStore: ObservableObject {
     private func restoreItems(_ snapshots: [ItemSnapshot]) {
         guard !snapshots.isEmpty else { return }
         // 戻した本の記録にも札を付ける(段 8。以前は付けなかった。手がかりは控えに無いので札だけ)。
-        rows.insert(snapshots.map(\.row), anchors: [:])
+        rows.insert(snapshots.map(\.row), anchors: [:], recording: .kept)
         didWriteMembership()
     }
 

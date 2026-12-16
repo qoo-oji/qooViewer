@@ -198,6 +198,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
         }
         // 書けなくても操作は止めない。**記録は保険であって目的ではない。**
         guard let data = try? JSONEncoder().encode(entries) else { return }
-        try? document.folder.write(data, as: document.name)
+        // 置き換えの退避はファイル操作を戻すための記録で、本の痕跡ではない(常に `.kept` ―― 要求 Q38)。
+        try? document.folder.write(data, as: document.name, recording: .kept)
     }
 }

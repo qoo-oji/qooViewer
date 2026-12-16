@@ -89,49 +89,51 @@ final class Records {
 
     /// 行を足す。本ごと・ページごとに 1 行の表(`rowsPerBook`)で同じ鍵の行が在れば、足さずにその行を `row` の値に書き換え、その id を返す。
     /// 表が読めなかった回は何も足さず、写しに無い id を返す(続く `update` はその id を引けないので何もしない ―― I17)。
-    /// 親を持つ表(`ChildRow`)の行は、親の行へつなぐ。
+    /// 親を持つ表(`ChildRow`)の行は、親の行へつなぐ。`.discarded` なら何も足さず、写しに無い id を返す(表が読めなかった回と同じ)。
     @discardableResult
-    func insert<R: UnownedRow>(_ row: R) -> RecordID {
-        add([row]).first ?? RecordID(value: UUID())
+    func insert<R: UnownedRow>(_ row: R, recording: Recording) -> RecordID {
+        add([row], recording: recording).first ?? RecordID(value: UUID())
     }
 
     /// 何行かを 1 回で足す(保存は 1 回。段 5 ―― コレクションの作成・取り込み・取り消しは千〜万行を 1 度に足す)。行ごとの決まりは
     /// 1 行の `insert` と同じで、親を持つ表の行は親ごとにまとめてつなぐ。返す id は `rows` の順。
     @discardableResult
-    func insert<R: UnownedRow>(_ rows: [R]) -> [RecordID] {
-        add(rows)
+    func insert<R: UnownedRow>(_ rows: [R], recording: Recording) -> [RecordID] {
+        add(rows, recording: recording)
     }
 
     /// 同定の記録の札を持つ表(`OwnedRow`)へ行を足し、その本の記録に表の札を付ける(段 8。`anchors` は本を開いた・確かめたときに
     /// メインの外で求めた手がかりで、無ければ nil ―― 札だけ付く)。行を作る所が別に登録を呼ぶ形では、取り消しの戻しが呼び忘れていた。
     @discardableResult
-    func insert<R: OwnedRow>(_ row: R, anchors: BookRowAnchors?) -> RecordID {
-        insert([row], anchors: [row.bookID: anchors]).first ?? RecordID(value: UUID())
+    func insert<R: OwnedRow>(_ row: R, anchors: BookRowAnchors?, recording: Recording) -> RecordID {
+        insert([row], anchors: [row.bookID: anchors], recording: recording).first ?? RecordID(value: UUID())
     }
 
     /// 何行かを 1 回で足し、記録に札を付ける(記録の登録も 1 回)。`anchors` に無い本は手がかり無し(札だけ)。
+    /// `.discarded` なら行も札も足さない(まとめての口は 1 つの値で全部の行を決める)。
     @discardableResult
-    func insert<R: OwnedRow>(_ rows: [R], anchors: [String: BookRowAnchors?]) -> [RecordID] {
+    func insert<R: OwnedRow>(_ rows: [R], anchors: [String: BookRowAnchors?], recording: Recording) -> [RecordID] {
+        guard recording == .kept else { return rows.map { _ in RecordID(value: UUID()) } }
         var entries: [String: BookRowAnchors?] = [:]
         // `entries[k] = nil` は鍵を消すので(値が Optional の辞書)、手がかりの無い本も鍵が残るよう updateValue で入れる。
         for row in rows {
             let found: BookRowAnchors? = anchors[row.bookID] ?? nil
             entries.updateValue(found, forKey: row.bookID)
         }
-        ItemRecords(records: self).register(entries, owner: R.owner)
-        return add(rows)
+        ItemRecords(records: self).register(entries, owner: R.owner, recording: recording)
+        return add(rows, recording: recording)
     }
 
-    private func add<R: StoredRow>(_ rows: [R]) -> [RecordID] {
+    private func add<R: StoredRow>(_ rows: [R], recording: Recording) -> [RecordID] {
         let table = table(R.self)
-        guard table.isLoaded else { return rows.map { _ in RecordID(value: UUID()) } }
+        guard recording == .kept, table.isLoaded else { return rows.map { _ in RecordID(value: UUID()) } }
         if let childType = R.self as? any ChildRow.Type { loadParents(of: childType) }
         var ids: [RecordID] = []
         var added: [(id: RecordID, row: R)] = []
         var changed = false
         for row in rows {
             if let keyed = row as? any RecordRow, let id = existingID(sameKeyAs: keyed, in: table) {
-                update(R.self, id: id) { $0 = row }
+                apply(R.self, id: id) { $0 = row }
                 ids.append(id)
                 changed = true
                 continue
@@ -147,8 +149,13 @@ final class Records {
     }
 
     /// 今の行に `change` を当て、変わった欄だけをモデルへ書く。消えた行には何もしない。
-    /// 親を持つ表で親の id が変わったら、親の行をつなぎ替える。
-    func update<R: StoredRow>(_ type: R.Type, id: RecordID, _ change: (inout R) -> Void) {
+    /// 親を持つ表で親の id が変わったら、親の行をつなぎ替える。`.discarded` なら何もしない。
+    func update<R: StoredRow>(_ type: R.Type, id: RecordID, recording: Recording, _ change: (inout R) -> Void) {
+        guard recording == .kept else { return }
+        apply(type, id: id, change)
+    }
+
+    private func apply<R: StoredRow>(_ type: R.Type, id: RecordID, _ change: (inout R) -> Void) {
         let table = table(type)
         guard let old = table.row(id, as: type) else { return }
         var new = old
