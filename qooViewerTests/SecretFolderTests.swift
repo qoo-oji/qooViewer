@@ -449,12 +449,15 @@ extension SecretFolderTests {
         let pending = try #require(CollectionStore.makePendingItem(for: book))
         let collection = try #require(library.collections.createCollection(name: "Shelf", in: shelf, items: [pending]))
         let item = try #require(library.collections.items(in: collection).first)
+        // 抽出の列は、走り出した所のタスクの値を受け継ぐ。抽出役はアプリに 1 つの知らせ(ほかのテストも出す)で列を組み直し、空いて
+        // いればそこで走り出す ―― テストの一覧の外で。CI で、表紙を作らなかった本(.pending のまま)が、ほかのテストの知らせで組み直されて
+        // 一覧の外で抽出された(2026-12-17)。知らせを外して(`releaseResources`)から積み、走り出すのをテストの一覧の中だけにする。
         let extractor = CollectionCoverExtractor(
             collectionStore: library.collections, coverStore: library.collectionCovers,
             layoutStore: library.layouts, cachesPageList: false, defaults: suite.defaults
         )
-        defer { extractor.releaseResources() }
-
+        extractor.releaseResources()
+        await extractor.waitUntilIdle()
         await Recording.$secretFoldersForTesting.withValue(matcher(temporary.file("secret"))) {
             extractor.enqueue([item])
             await extractor.waitUntilIdle()
