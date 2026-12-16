@@ -5,7 +5,7 @@
 | 番号 | 要件 |
 |---|---|
 | 1 | 行の窓口 `Records` の読みと保存の失敗を、テストから起こせる口を設ける(`Records.init(container:faults:)`、`RecordFaults` は既定で失敗しない。アプリは既定だけを使う)。読めなかった回の決まり(I17: 写しにしない・足さない・`update` は何もしない)と、保存できなかった回の決まり(`waitForWrites` が偽・写しは書いた値のまま・次の保存でまた試す)を CI のテストで確かめる |
-| 2 | 文書の窓口 `DocumentFolder` の口がメインで呼ばれたら、Debug のアプリ(テストのホストの外)で止める(`assertionFailure`)。例外の 3 つ(docs/06-persistence.md:134 ―― 起動時の同期の読み込みと `keepAside`、全削除の予約の実行、表紙の分離の移行)は `DocumentFolder.onMainThread` で包む。CI の起動の確かめ(`scripts/ci/smoke-control-port.py`)が Debug のアプリを動かすので、メインでの呼び出しが CI で落ちる |
+| 2 | 文書の窓口 `DocumentFolder` の口がメインで呼ばれたら、Debug のアプリ(テストのホストの外)で止める(`assertionFailure`)。例外の 3 つ(docs/06-persistence.md:134 ―― 起動時の同期の読み込みと `keepAside`、全削除の予約の実行、表紙の分離の移行)は `DocumentFolder.onMainThread` で包む。CI の起動の確かめで 4 つ目(`Dependencies.live()` が `BookDiskCaches.shared` に初めて触ってキャッシュの置き場を作る、段 10 の前からメインで同期だった所)が見つかり、同じく包んだ(155e3615、依頼者がコミットに合意 2026-12-17)。CI の起動の確かめ(`scripts/ci/smoke-control-port.py`)が Debug のアプリを動かすので、メインでの呼び出しが CI で落ちる |
 | 3 | 記録の札のうちテストの無いものを足す: `exportFolder`・`externalCover` の書き手と付け替えない決まり、`lastBook`・`metadata`・`autoRenameTarget` の起動時の片付け(`keep`)で残るもの・消えるもの |
 | 4 | 場所で断る判定の写し(`SecretFolderStore.currentAppWideMatcher`、`isSecretAppWide` はこれを通す)も、テストが渡すシークレットフォルダ(`Recording.$secretFoldersForTesting`)を読む。タスクの値は FileIO の実行先(呼ぶたびの `DispatchQueue`)へ届かないので、FileIO の中で判定する 2 か所(動画のサムネイルの先回りの `videoFiles`・走査役の `finishScan`)は、FileIO に入る前に作った `Matcher` を受ける(規則「続けて確かめるなら Matcher を 1 つ作って使い回す」と同じ形)。ファイルブラウザの絵・動画のサムネイルの先回り・カバーの指定・コレクション表紙の抽出のシークレットフォルダのテストを足す |
 | 5 | 画面の型の中で書き込みの可否を決めている所のうち、テストから呼べるもの(`BulkRenameBookmarksSheet.rename`)にシークレットフォルダのテストを足す。ビューの閉包の中の 2 つ(ブックマークの一覧の名前の変更・インスペクタのメタデータの確定)と、実装の時に private と分かった 2 つ(`MetadataWorkspace`・`OpenBookExportSheet.canSelectCover`)は表 7 |
@@ -24,7 +24,7 @@
 
 | 番号 | main | 後 | 影響先(画面・ファイル・保存データ・作り直せるデータ) | 出る場所 | 仕様の行(docs・MANUAL) |
 |---|---|---|---|---|---|
-| 1 | コードの量(036dfa56 から --count で数える) | 見込み: 行 −20〜+40(足す: 失敗の口・`judgeFolder`・`realPath`・メインの確かめと例外の包み・知らせ先。外す: 移行と旧列・知らせの絞り込み 4 つ・同期フォルダと自動リネームと欄の有無の確かめの 3 つの手順・`followSymbolicLinksAsFarAsAllowed`)。前より増えたら実績で合意を伺う。実績(--count、036dfa56 から): 行 +158 −106 = +52・型の宣言 +2(`RecordFaults`・失敗の印)・func +2 ―― 見込みの上限を 12 行超えた。依頼者が実績で合意(2026-12-17) | 無し | 無し | 無し |
+| 1 | コードの量(036dfa56 から --count で数える) | 見込み: 行 −20〜+40(足す: 失敗の口・`judgeFolder`・`realPath`・メインの確かめと例外の包み・知らせ先。外す: 移行と旧列・知らせの絞り込み 4 つ・同期フォルダと自動リネームと欄の有無の確かめの 3 つの手順・`followSymbolicLinksAsFarAsAllowed`)。前より増えたら実績で合意を伺う。実績(--count、036dfa56 から): 行 +158 −106 = +52・型の宣言 +2(`RecordFaults`・失敗の印)・func +2 ―― 見込みの上限を 12 行超えた。依頼者が実績で合意(2026-12-17)。CI の後の直し(4 つ目の例外の包み・制御口の `isRecorded`・同期の比べ方を窓口 A の鍵へ)で +53 | 無し | 無し | 無し |
 | 2 | 同期フォルダのボリュームを以前置いていた列 `BookCollection.autoFolderVolume` があり、起動の後に 1 回フォルダの記録へ移して空にする(ストアの世代 10) | 列も移行も無い(世代 11)。開いたストアの列は軽い移行で消える。同期フォルダは未リリースで、移行は 2026-12-13 から起動のたびに済んでいるので、移っていない値は無い | 保存データ(SwiftData の列) | 無し | docs/14-library-collections.md:1261、docs/06-persistence.md:161、docs/06-persistence.md:181-185、docs/06-persistence.md:389 |
 
 ## 表 3 窓口の形
@@ -34,7 +34,7 @@
 | judgeFolder | `ItemStatus.judgeFolder(atPath path: String, recordedVolume: String?, hasAccess: Bool, bookmark: Data?, followsLink: Bool, volumes: Volumes, files: FileProbe = .live) -> ItemStatus`(**ブロッキング**、FileIO の上で)。順に: 繋がっていないボリューム・記録したボリューム(`MountTable.volumeIdentifier` の値)がその位置に無い → `.volumeNotConnected`/ 許可が無い → `.noPermission`/ そのパスにフォルダが在る → `.present(そのパス)`/ 無い・フォルダでない: ブックマークがあれば `judge` の答え(動いた先の `.present`・`.inTrash`・`.absent` ほか)、無ければ `.absent`・`.noPermission`・`.notResponding` |
 | realPath | `ItemFacts.realPath(_ url: URL, mounts: MountTable) -> URL`(**ブロッキング**)。記号リンクを途中の段も解き、ネットワークのボリュームの段に着いたらそこまで解いたパス、ローカルなら綴りをディスクのものに揃える。辿れないリンクは渡したまま(今の `AutoFolder.canonicalBlocking` の中身) |
 | init | `Records.init(container: ModelContainer, faults: RecordFaults = .none)`。`RecordFaults` は `failsFetch: @Sendable (_ table: String) -> Bool` と `failsSave: @Sendable () -> Bool` を持つ値(テストは `InMemoryLibrary(faults:)` で渡す) |
-| onMainThread | `DocumentFolder.onMainThread<T>(_ body: () throws -> T) rethrows -> T`(例外の 3 つだけが包む。包まれていないメインでの呼び出しは Debug のアプリで `assertionFailure`、テストのホストでは止めない) |
+| onMainThread | `DocumentFolder.onMainThread<T>(_ body: () throws -> T) rethrows -> T`(例外の 4 つだけが包む。包まれていないメインでの呼び出しは Debug のアプリで `assertionFailure`、テストのホストでは止めない) |
 | isSecretAppWide | `SecretFolderStore.isSecretAppWide(path:)` と `currentAppWideMatcher: Matcher`(形は今のまま。`Recording.$secretFoldersForTesting` があればそれを返す ―― `Recording.of` と同じ読み方。`isSecretAppWide(path:)`・`isSecretAppWide(_:)` はこれを通す。タスクの値は FileIO の中へ届かないので、FileIO の中で判定する所は入る前にこれを読んで渡す) |
 | init | `SecretFolderStore.init(defaults:isAppWide:)`(形は今のまま。知らせ先 `changes` はアプリの一覧なら `.default`、ほかは自分専用) |
 | init | `AppState.init(isPrivateWindow:usesPageListCache:hiddenChrome:secretFolderChanges: NotificationCenter = .default)`。`BookLayoutEditorViewModel`・`SmartLibraryCatalog` も同じ名前の引数で受け、`MetadataEditorView` は `.default` を聞き、`MetadataGenerator` は渡されたストアの `changes` を聞く |
@@ -135,6 +135,8 @@
 | qooViewer/ViewModels/SecretFolderStore.swift | changes |
 | qooViewer/ViewModels/SmartLibraryCatalog.swift | init |
 | qooViewer/ViewModels/SmartLibraryCatalog.swift | secretFolderChanges |
+| qooViewer/App/AppStoresDependencies.swift | live |
+| qooViewer/App/DebugControlPort.swift | content |
 
 ## 表 6 確かめ
 

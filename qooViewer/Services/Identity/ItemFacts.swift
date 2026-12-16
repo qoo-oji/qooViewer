@@ -137,15 +137,6 @@ nonisolated struct ItemFacts: Sendable, Equatable {
 
     // MARK: - ディスク上の綴り
 
-    /// 名前の書き方を、ディスクの上のものに揃える(大小文字・Unicode の正規化。前身は `FileBrowserListing.onDiskSpelling(of:)`、
-    /// 決まりはそのまま)。
-    ///
-    /// 各階層の名前は `nameKey`(ディスクに書かれた名前を返す。記号リンクは辿らずリンク自身の名前 ―― 実測)。**打った名前と大小文字・
-    /// 正規化の違いしかないときだけ**置き換える: マウントポイントでは `nameKey` がボリューム名を返しうる(同じ名前のボリュームが 2 つ
-    /// あると `/Volumes/X 1` の名前が `X`)。読めない階層はそのまま残す。
-    ///
-    /// **`standardizedFileURL` を通さない**(2026-10-10、CI で発覚)。あれは実在するパスの頭の `/private` を外す(`/private/var/…` が
-    /// `/var/…` になる)ので、大小文字以外の書き方まで変わった。`.` や `..` の始末は呼び出し側が済ませている。
     /// 実体のパス(自動登録フォルダが持つパス。2026-12-17 に `CollectionStore.AutoFolder.canonicalBlocking` の中身を移した)。
     /// **ブロッキングする**ので `FileIO` の上で。記号リンクを途中の段も解き、名前の書き方(大小文字・Unicode の正規化)をディスクのものに
     /// 揃える。**ネットワークのボリュームの段には触らない**: リンクを辿る途中で着いたら、そこまで解いたパスにして、そこから先は渡したまま
@@ -159,6 +150,15 @@ nonisolated struct ItemFacts: Sendable, Equatable {
         return isRemote(walked.reached) ? walked.reached : onDiskSpelling(walked.reached)
     }
 
+    /// 名前の書き方を、ディスクの上のものに揃える(大小文字・Unicode の正規化。前身は `FileBrowserListing.onDiskSpelling(of:)`、
+    /// 決まりはそのまま)。
+    ///
+    /// 各階層の名前は `nameKey`(ディスクに書かれた名前を返す。記号リンクは辿らずリンク自身の名前 ―― 実測)。**打った名前と大小文字・
+    /// 正規化の違いしかないときだけ**置き換える: マウントポイントでは `nameKey` がボリューム名を返しうる(同じ名前のボリュームが 2 つ
+    /// あると `/Volumes/X 1` の名前が `X`)。読めない階層はそのまま残す。
+    ///
+    /// **`standardizedFileURL` を通さない**(2026-10-10、CI で発覚)。あれは実在するパスの頭の `/private` を外す(`/private/var/…` が
+    /// `/var/…` になる)ので、大小文字以外の書き方まで変わった。`.` や `..` の始末は呼び出し側が済ませている。
     static func onDiskSpelling(_ url: URL) -> URL {
         let components = url.pathComponents
         guard components.first == "/" else { return url }

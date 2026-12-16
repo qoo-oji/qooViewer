@@ -1905,8 +1905,8 @@ final class CollectionStore: ObservableObject {
             atPath: probe.path, recordedVolume: probe.recordedVolume, hasAccess: probe.isAccessible, bookmark: probe.bookmark,
             followsLink: true, volumes: volumes
         )
-        // 3. そのパスに在る(動いた先に在る ―― ブックマークの答え ―― は 4 で、何もしない)。
-        if status == .present(URL(filePath: probe.path, directoryHint: .isDirectory)) { return .present }
+        // 3. そのパスに在る(動いた先に在る ―― ブックマークの答え ―― は 4 で、何もしない)。比べるのは窓口 A の鍵。
+        if let found = status.presentURL, PlaceKey(found) == PlaceKey(path: probe.path) { return .present }
         // ボリュームを記録していない・ブックマークが無いと、在るとき以外は見分けられない。
         guard probe.recordedVolume != nil, probe.bookmark != nil else { return .unknown }
         // 6. 削除された: 窓口 C が「無い」と言い切ったときだけ(docs/14 の表の 6)。ブックマークが解けて先がスコープの中で無いと分かったもの
@@ -1915,8 +1915,8 @@ final class CollectionStore: ObservableObject {
         return status == .absent ? .missing : .unknown
     }
 
-    /// 在るのを初めて見た同期フォルダのボリュームを、フォルダの記録(窓口 C の `mountVolume`、札 `.folderSetting`)に書く
-    /// (以前は `BookCollection.autoFolderVolume`)。記録がもう値を持てば変えない(確かめる前に読んだ値が nil だったものだけが来る)。
+    /// 在るのを初めて見た同期フォルダのボリュームを、フォルダの記録(窓口 C の `mountVolume`、札 `.folderSetting`)に書く。
+    /// 記録がもう値を持てば変えない(確かめる前に読んだ値が nil だったものだけが来る)。
     /// 画面に出る値ではないので、保存だけして知らせは出さない。
     /// - Parameter volumes: フォルダのパス → ボリューム。
     private func recordSyncFolderVolumes(_ volumes: [String: String]) {
