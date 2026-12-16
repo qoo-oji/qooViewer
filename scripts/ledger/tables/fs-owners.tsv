@@ -181,7 +181,6 @@ s:9qooViewer20CompressFilesCommandC|qooViewer/ViewModels/FileCommands/FileComman
 s:9qooViewer20FileBrowserCoverAreaV|qooViewer/Views/Welcome/BookCoverEditAreas.swift|path	パスの値	F-collections|FileBrowserCoverArea|BookCoverEditAreas.swift
 s:9qooViewer20FileBrowserLoadErrorO|qooViewer/Services/FileBrowser/FileBrowserListing.swift|attr	任意	F-browser|FileBrowserLoadError|FileBrowserListing.swift
 s:9qooViewer20FileOperationServiceC|qooViewer/Services/FileOperations/FileOperationService.swift|attr,create,delete,ident,list,move,none,path	任意	B-fileops|FileOperationService|FileOperationService.swift
-s:9qooViewer20FolderExistenceProbeO|qooViewer/Views/Welcome/CollectionAutoFolderRow.swift|attr,none	設定フォルダ;本	F-collections|FolderExistenceProbe|CollectionAutoFolderRow.swift
 s:9qooViewer20NetworkVolumeReadingO|qooViewer/Services/NetworkVolumeReading.swift|attr,none,path,query	本;ボリューム	B-netread|NetworkVolumeReading|NetworkVolumeReading.swift
 s:9qooViewer20NonBookFolderSweeperO|qooViewer/ViewModels/NonBookFolderSweeper.swift|path	パスの値	B-identity|NonBookFolderSweeper|NonBookFolderSweeper.swift
 s:9qooViewer20OpenWithApplicationsC|qooViewer/Services/FileBrowser/OpenWithApplications.swift|attr,none,path	任意;システム	F-browser|OpenWithApplications|OpenWithApplications.swift
