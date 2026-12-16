@@ -274,7 +274,6 @@ qooViewer/App/AppStoresDependencies.swift	F-app	qooViewer/App/AppStoresDependenc
 qooViewer/App/DebugControlPort.swift	F-debug	qooViewer/App/DebugControlPort.swift
 qooViewer/App/HomeMenuCommands.swift	F-home	qooViewer/App/HomeMenuCommands.swift
 qooViewer/App/QooViewerApp.swift	F-app	qooViewer/App/QooViewerApp.swift
-qooViewer/App/StoreSchemaGuard.swift	F-app	qooViewer/App/StoreSchemaGuard.swift
 qooViewer/App/TextEditingMenuState.swift	F-app	qooViewer/App/TextEditingMenuState.swift
 qooViewer/Models/AppAppearance.swift	F-settings	qooViewer/Models/AppAppearance.swift
 qooViewer/Models/AppLanguage.swift	F-settings	qooViewer/Models/AppLanguage.swift
@@ -477,7 +476,6 @@ qooViewer/Services/StackNest/StackNestRequestGate.swift	F-stacknest	qooViewer/Se
 qooViewer/Services/StackNest/StackNestSessions.swift	F-stacknest	qooViewer/Services/StackNest/StackNestSessions.swift
 qooViewer/Services/StackNest/StackNestText.swift	F-stacknest	qooViewer/Services/StackNest/StackNestText.swift
 qooViewer/Services/StagedFileSource.swift	B-netread	qooViewer/Services/StagedFileSource.swift
-qooViewer/Services/StorageUsageScanner.swift	B-fileops	qooViewer/Services/StorageUsageScanner.swift
 qooViewer/Services/StoredBookLocator.swift	B-identity	qooViewer/Services/StoredBookLocator.swift
 qooViewer/Services/TabbedWindowCloseMenuRouter.swift	F-app	qooViewer/Services/TabbedWindowCloseMenuRouter.swift
 qooViewer/Services/TemporaryCopyRegistry.swift	B-fileops	qooViewer/Services/TemporaryCopyRegistry.swift
@@ -718,3 +716,7 @@ qooViewer/Services/Persistence/ItemRecordRow.swift	B-records	qooViewer/Services/
 qooViewer/Services/Persistence/RecordExecutor.swift	B-records	qooViewer/Services/Persistence/RecordExecutor.swift
 qooViewer/Services/Persistence/SettingsBackup.swift	F-backup	qooViewer/Services/Persistence/SettingsBackup.swift
 qooViewer/Services/Persistence/SavedSettings.swift	B-records	qooViewer/Services/Persistence/SavedSettings.swift
+qooViewer/Services/Persistence/Documents.swift	B-records	qooViewer/Services/Persistence/Documents.swift
+qooViewer/Services/Persistence/RecordStoreFiles.swift	B-records	qooViewer/Services/Persistence/RecordStoreFiles.swift
+qooViewer/Services/Persistence/StorageUsageScanner.swift	B-records	qooViewer/Services/Persistence/StorageUsageScanner.swift
+qooViewer/Services/Persistence/StoreSchemaGuard.swift	B-records	qooViewer/Services/Persistence/StoreSchemaGuard.swift

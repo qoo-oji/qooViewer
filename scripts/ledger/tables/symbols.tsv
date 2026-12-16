@@ -6395,3 +6395,6 @@ s:9SwiftData12ModelContextC15autosaveEnabledSbvs	DB	schema	SwiftData|ModelContex
 c:objc(cs)NSUserDefaults(im)initWithSuiteName:	PREF	read	Foundation|NSUserDefaults|init(suiteName:)	なし
 s:SD3Keyxmfp	NONE	none	Swift|Dictionary|Key	なし
 s:SD5Valueq_mfp	NONE	none	Swift|Dictionary|Value	なし
+s:10Foundation10CocoaErrorV4CodeV24fileWriteInvalidFileNameAEvpZ	NONE	none	Foundation|CocoaError|fileWriteInvalidFileName	なし
+s:10Foundation10CocoaErrorV4CodeV24fileWriteInvalidFileNameAEvgZ	NONE	none	Foundation|CocoaError|fileWriteInvalidFileName	なし
+s:10Foundation3URLV23resolvingSymlinksInPathACyF	FS	path	Foundation|URL|resolvingSymlinksInPath()	揃える,パスを出す
