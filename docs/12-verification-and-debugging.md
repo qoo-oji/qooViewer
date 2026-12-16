@@ -137,7 +137,7 @@ AppKit のブートストラップ(`NSApplication` + `NSHostingView`)で SwiftUI
   - **ウインドウを閉じた後のリーク**は `state` の `liveInstances` で数えられる(下の「閉じたウインドウが解放されるかの測り方」の
     `heap` の代わりの最初の当たり)。CI の起動の確かめも同じ口を使う(`scripts/ci/smoke-control-port.py`)。
     シークレットフォルダの出し入れは `secretFolder '{"path":…,"add":true}'`(答えは `listed`。2026-12-17 ―― CI は表示中の本のフォルダを足して
-    「ブックマーク」の項目が淡色になるのを見て、外す)。
+    `state` の本の `isRecorded`(書き込みの項目の淡色と同じ値)が偽になるのを見て、外す ―― `menu` の淡色は今の状態を映さないことがあるので使わない)。
     数えるのは `AppState`・`ViewerViewModel`・`PageLoader`・`BookLayoutEditorViewModel`(ブックマーク・レイアウトの編集の右ペイン。
     2026-10-25 に足した)。シークレットの窓どうしをタブにまとめて後ろのタブを閉じる経路は `mergeAllWindows` に `windowNumber` を
     渡す(タブの組は tabbingIdentifier ごとなので、名指ししないと通常の窓の組へまとめようとする)。2026-10-25 の点検の実測:

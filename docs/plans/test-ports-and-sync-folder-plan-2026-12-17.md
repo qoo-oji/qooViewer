@@ -10,7 +10,7 @@
 | 4 | 場所で断る判定の写し(`SecretFolderStore.currentAppWideMatcher`、`isSecretAppWide` はこれを通す)も、テストが渡すシークレットフォルダ(`Recording.$secretFoldersForTesting`)を読む。タスクの値は FileIO の実行先(呼ぶたびの `DispatchQueue`)へ届かないので、FileIO の中で判定する 2 か所(動画のサムネイルの先回りの `videoFiles`・走査役の `finishScan`)は、FileIO に入る前に作った `Matcher` を受ける(規則「続けて確かめるなら Matcher を 1 つ作って使い回す」と同じ形)。ファイルブラウザの絵・動画のサムネイルの先回り・カバーの指定・コレクション表紙の抽出のシークレットフォルダのテストを足す |
 | 5 | 画面の型の中で書き込みの可否を決めている所のうち、テストから呼べるもの(`BulkRenameBookmarksSheet.rename`)にシークレットフォルダのテストを足す。ビューの閉包の中の 2 つ(ブックマークの一覧の名前の変更・インスペクタのメタデータの確定)と、実装の時に private と分かった 2 つ(`MetadataWorkspace`・`OpenBookExportSheet.canSelectCover`)は表 7 |
 | 6 | シークレットフォルダの一覧の変わった知らせを、ストアが自分の知らせ先(アプリの一覧は `NotificationCenter.default`、テストのストアは自分専用)へ出し、受ける 5 か所(`AppState`・`BookLayoutEditorViewModel`・`MetadataEditorView`・`SmartLibraryCatalog` は `isAppWideStore` での絞り込みをやめ、`MetadataGenerator` は渡されたストアの知らせ先を聞く)は知らせ先を受ける(表 4)。淡色を決め直す経路を CI で確かめる |
-| 7 | Debug の制御口の `secretFolder`(作業ツリーにある未コミットの変更)をコミットし、CI の起動の確かめに「表示中の本のフォルダを足すとブックマークの追加が淡色、外すと戻る」を足す |
+| 7 | Debug の制御口の `secretFolder`(作業ツリーにある未コミットの変更)をコミットし、CI の起動の確かめに「表示中の本のフォルダを足すとその本へ書かなくなり(`state` の `isRecorded`。書き込みの項目の淡色と同じ値 ―― `menu` の淡色は今の状態を映さないことがある、docs/12)、外すと戻る」を足す |
 | 8 | 同期フォルダの状況(`syncFolderStatus`)・自動リネームの対象フォルダの切り分け(`AutoRenameTargetProbe.availability`)・自動登録フォルダの欄の有無の確かめ(`FolderExistenceProbe`)を、窓口 C の 1 つの口 `ItemStatus.judgeFolder` に通す。順番(ボリュームの接続を同定まで → 許可 → そのパスに在るか → ブックマーク)は窓口が持ち、機能は答えを今の扱いへ写すだけ(自動リネームのよく使う項目・ネットワーク・読み書きの許可は自動リネームの決まりとして残す)。欄の有無は許可を問わない今の答えのまま(`hasAccess: true`・ブックマーク無しで呼び、`.present` だけを「在る」、ほかは「無い」へ写す)、専用の直列のキューと 10 秒の期限(docs/14-library-collections.md:1051-1056)も残す |
 | 9 | 覚えている本の場所の付け替え(`CollectionStore.relocateFoundLocations`)は、共通の `FileSystemChange.relocator` で写す今の形のまま残す(ファイルブラウザ・サイドパネルの持つパスと同じ追従の形)。CLAUDE.md の括弧書きの「自分のパスの扱い」の一覧から外す |
 | 10 | 自動登録フォルダの実体のパス(`CollectionStore.AutoFolder.canonicalBlocking`)を、窓口 B の口 `ItemFacts.realPath` に移す。`FileBrowserLinkResolver.followSymbolicLinksAsFarAsAllowed`(呼ぶのはここだけ)は外す |
@@ -148,7 +148,7 @@
 | init(SecretFolderStore・AppState)・シークレットフォルダの一覧の変更の受け方 | secretFolderChangeRedrawsWriteItems(テストのストアと AppState・編集のビューモデル・スマートライブラリの一覧に同じ知らせ先を渡し、足すと描き直しが届き淡色の値が変わる。`.default` には届かない) | CI |
 | 表 1 の 3 | exportFolderAndExternalCoverOwners(ItemRecordsTests: 書き手が札を付け、本の付け替えでは覚えたパスが動かず、空にすると外れる)・launchCleanupKeepsLiveOwners(lastBook・metadata・autoRenameTarget の生きた札は残り、使われない札は消える) | CI |
 | 表 1 の 5 | bulkRenameRefusesSecretFolderBooks(SecretFolderTests) | CI |
-| 表 1 の 7 | secretFolderChangeRedrawsWriteItems(SecretFolderTests。ほかに CI の smoke-control-port.py の check_secret_folder が、表示中の本のフォルダを制御口で足すとメニューのブックマークの追加が淡色、外すと戻るのを見る) | CI |
+| 表 1 の 7 | secretFolderChangeRedrawsWriteItems(SecretFolderTests。ほかに CI の smoke-control-port.py の check_secret_folder が、表示中の本のフォルダを制御口で足すと `state` の `isRecorded` が偽、外すと真に戻るのを見る) | CI |
 | 覚えている本の場所の付け替え | renamingTheSyncFolderInTheAppAsksNothing(既存。今の期待値のまま) | CI |
 | 1 | make-plan.py --count(036dfa56 から)・launchFlow(CollectionStageFiveTimingTests、前後の計時) | CI |
 | 2 | collectionSyncChoiceSurvivesReopening(StorePersistenceTests: 旧列の値を書く・読む期待値を外す)・legacyAutoFolderVolumeMovesIntoRecords(移行のテストを外す)・StoreSchemaGuardTests(世代 11) | CI |

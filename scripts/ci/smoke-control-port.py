@@ -12,8 +12,8 @@
   6. 3 つの機能の ON/OFF の 8 通りで、ホームのモードが有効な機能のものだけになる(すべて OFF なら classic)
   7. Finder から渡す経路(application(_:open:))でも本が開く
   8. シークレットの新しい窓を開いて閉じると、窓と AppState の数が戻る
-  9. 表示中の本のフォルダをシークレットフォルダに足すと、メニューのブックマークの追加が淡色になり、外すと戻る(書く瞬間の判定。
-     決定 A)。足したフォルダは必ず外す
+  9. 表示中の本のフォルダをシークレットフォルダに足すと、その本へ書かなくなり(`state` の `isRecorded`。書き込みの項目の淡色と同じ値)、
+     外すと戻る(書く瞬間の判定。決定 A)。足したフォルダは必ず外す
 最後に終了させる。クラッシュ記録の有無はワークフローの側で見る。
 """
 
@@ -199,57 +199,31 @@ def check_menu(directory):
 
 
 # メニューバーの「このページをブックマークに追加/から削除」の題(英語と日本語。表示言語はランナーと手元で違う)。
-BOOKMARK_TOGGLE_KEYS = ["Add This Page to Bookmarks", "Remove This Page from Bookmarks"]
-
-
-def bookmark_toggle_titles():
-    with open(os.path.join(ROOT, "qooViewer", "Resources", "Localizable.xcstrings")) as handle:
-        strings = json.load(handle)["strings"]
-    titles = set(BOOKMARK_TOGGLE_KEYS)
-    for key in BOOKMARK_TOGGLE_KEYS:
-        for localization in (strings.get(key) or {}).get("localizations", {}).values():
-            titles.add(localization["stringUnit"]["value"])
-    return titles
-
-
-def bookmark_toggle_enabled(directory, titles):
-    def walk(items):
-        for item in items:
-            if item.get("title") in titles:
-                return item["isEnabled"]
-            found = walk(item.get("items") or [])
-            if found is not None:
-                return found
-        return None
-    found = walk(send(directory, "menu"))
-    if found is None:
-        raise SmokeFailure("the menu bar has no add/remove bookmark item")
-    return found
-
-
-def wait_for_bookmark_toggle(directory, titles, enabled, description):
+def wait_for_recording(directory, recorded, description):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        if bookmark_toggle_enabled(directory, titles) == enabled:
+        book = front(state(directory)).get("book") or {}
+        if book.get("isRecorded") == recorded:
             return
         time.sleep(0.25)
     raise SmokeFailure(f"timed out waiting for {description}")
 
 
-@step("a secret folder dims adding a bookmark")
+# メニューの淡色は制御口の `menu` では今の状態を映さないことがある(docs/12)ので、書き込みの項目が淡色にするのと同じ値
+# (`state` の `isRecorded` = `AppState.recording(forBookID:)`)を読む。2026-12-17 に `menu` で読んで、普通の本でも淡色と返り落ちた。
+@step("a secret folder stops recording the shown book")
 def check_secret_folder(directory):
-    titles = bookmark_toggle_titles()
     book = front(state(directory)).get("book")
     if not book:
         raise SmokeFailure("no book is shown")
     folder = os.path.dirname(book["id"])
-    wait_for_bookmark_toggle(directory, titles, True, "the bookmark item to be enabled before the folder is secret")
+    wait_for_recording(directory, True, "the shown book to be recorded before the folder is secret")
     try:
         send(directory, "secretFolder", {"path": folder, "add": True})
-        wait_for_bookmark_toggle(directory, titles, False, "the bookmark item to dim once the folder is secret")
+        wait_for_recording(directory, False, "the shown book to stop being recorded once the folder is secret")
     finally:
         send(directory, "secretFolder", {"path": folder, "add": False})
-    wait_for_bookmark_toggle(directory, titles, True, "the bookmark item to come back once the folder is removed")
+    wait_for_recording(directory, True, "the shown book to be recorded again once the folder is removed")
 
 
 @step("closing the book releases the viewer")

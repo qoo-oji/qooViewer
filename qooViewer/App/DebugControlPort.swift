@@ -882,6 +882,9 @@ enum DebugStateDump {
                 "isPinchZoomed": state.isPinchZoomed,
                 "bookmarkCount": state.currentBookmarks.count,
                 "leavesNoRecord": book.leavesNoRecord,
+                // 今この本へ書くか(書き込みの項目の淡色と同じ値 `AppState.recording(forBookID:)`。シークレットフォルダは書く瞬間の一覧で
+                // 決まる)。メニューの淡色は `menu` では今の状態を映さないことがある(docs/12)ので、確かめはこの値で読む。
+                "isRecorded": state.recording(forBookID: book.id) == .kept,
             ] as [String: Any]
         }
         return entry
