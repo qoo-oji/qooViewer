@@ -481,7 +481,7 @@ struct BulkRenameBookmarksSheet: View {
                 bookID: target, pageIndex: 0, pageKey: targetCoverKey,
                 name: options.coverName,
                 fileNodeIdentifier: fileNodeIdentifier,
-                recording: .kept
+                recording: Recording.of(bookID: target, leavesNoRecord: false)
             )
             let sorted = store.bookmarks(forBookID: target).sorted { $0.pageIndex < $1.pageIndex }
             Self.rename(sorted, bookID: target, coverPageKey: targetCoverKey, options: options, store: store)
@@ -512,6 +512,9 @@ struct BulkRenameBookmarksSheet: View {
                 guard let bookmark = bookmarkByID[rename.id] else { return nil }
                 return (bookmark, rename.newName)
             }
-        store.renameBookmarks(bookID: bookID, renames: pendingRenames, recording: .kept)
+        // 書く瞬間の判定(シークレットフォルダの本へは書かない ―― 要求 Q38・例外なし)。
+        store.renameBookmarks(
+            bookID: bookID, renames: pendingRenames, recording: Recording.of(bookID: bookID, leavesNoRecord: false)
+        )
     }
 }

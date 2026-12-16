@@ -37155,6 +37155,22 @@
           }
         }
       }
+    },
+    "This book is in a secret folder, so changes are not saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This book is in a secret folder, so changes are not saved."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シークレットフォルダの本のため、保存しません。"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

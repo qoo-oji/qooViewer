@@ -316,6 +316,35 @@ extension SecretFolderTests {
         #expect(await cache.contains(key))
     }
 
+    @Test("「ブックマーク・レイアウトの編集」は、シークレットフォルダの本では追加・変更を書かず、編集の可否が偽(削除は使える)")
+    func layoutEditorRefusesSecretFolderBook() async throws {
+        let harness = try ViewerHarness(label: "secret-editor")
+        defer { harness.close() }
+        let book = try await harness.makeBook(pageCount: 3)
+        harness.library.bookmarks.addBookmark(bookID: book.id, pageIndex: 0, pageKey: book.pages[0].sortKey, name: "前から")
+        let editor = BookLayoutEditorViewModel(
+            bookID: book.id, layoutStore: harness.library.layouts,
+            preferences: harness.preferences, bookmarkStore: harness.library.bookmarks
+        )
+        Recording.$secretFoldersForTesting.withValue(noSecretFolders) {
+            editor.load(book: book, usesDiskCaches: false)
+            #expect(editor.canEdit)
+        }
+        Recording.$secretFoldersForTesting.withValue(matcher(harness.temporary.url)) {
+            #expect(!editor.canEdit)
+            editor.setReadingDirectionOverride(.leftToRight)
+            editor.clearPageLayout(pageKey: book.pages[1].sortKey)
+            harness.library.bookmarks.addBookmark(
+                bookID: book.id, pageIndex: 1, pageKey: book.pages[1].sortKey, name: "足した", recording: editor.recording
+            )
+        }
+        #expect(harness.library.layouts.bookLayoutSettings(forBookID: book.id)?.readingDirectionOverride == nil)
+        #expect(harness.library.bookmarks.bookmarks(forBookID: book.id).map(\.name) == ["前から"])
+        // 削除は今どおり。
+        harness.library.bookmarks.deleteAllBookmarks(forBookID: book.id)
+        #expect(harness.library.bookmarks.bookmarks(forBookID: book.id).isEmpty)
+    }
+
     @Test("取り消しの戻しは、シークレットフォルダの本でも消したブックマークと履歴を戻す(利用者が消したものを戻す操作)")
     func undoRestoresSecretFolderData() async throws {
         let library = try InMemoryLibrary(label: "secret-undo")

@@ -104,9 +104,18 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private var book: MangaBook?
     private var pageLoader: PageLoader?
 
-    /// この本へ書くときに窓口へ渡す値。この画面はシークレットフォルダの本の保存データも編集する(キャッシュだけを止める)ので、
-    /// 今は常に `.kept`。
-    var recording: Recording { .kept }
+    /// この本へ書くときに窓口へ渡す値(2026-12-16、要求 Q38・例外なし)。本のパスか、読み込みで解決した場所のどちらかが**書く瞬間に**
+    /// シークレットフォルダの中なら `.discarded`(どちらも `Recording.of` に通す ―― 以前はキャッシュだけを止め、保存データは編集できた)。
+    var recording: Recording {
+        if let location = book?.sourceURL.path, Recording.of(bookID: location, leavesNoRecord: false) == .discarded {
+            return .discarded
+        }
+        return Recording.of(bookID: bookID, leavesNoRecord: false)
+    }
+
+    /// 追加・変更の操作を使えるか(淡色と「シークレットフォルダの本のため、保存しません。」の判定)。削除の操作はこれを見ない。
+    var canEdit: Bool { recording == .kept }
+    private var secretFoldersObserver: NSObjectProtocol?
 
     /// load()でstartAccessingSecurityScopedResource()に成功したURL(していなければnil)。
     ///
@@ -183,6 +192,14 @@ final class BookLayoutEditorViewModel: ObservableObject {
         self.lastShownReadingDirection = layoutStore.lastShownDisplaySettings(forBookID: bookID)?.readingDirection
 
         let ownBookID = bookID
+        // シークレットフォルダの一覧が変わったら、編集の可否を決め直して描き直させる(canEdit は書く瞬間の一覧を読む)。
+        secretFoldersObserver = NotificationCenter.default.addObserver(
+            forName: SecretFolderStore.didChange, object: nil, queue: .main
+        ) { [weak self] note in
+            // テストの作ったストアの知らせは見ない(AppState の同じ購読と同じ)。
+            guard (note.object as? SecretFolderStore)?.isAppWideStore == true else { return }
+            MainActor.assumeIsolated { self?.objectWillChange.send() }
+        }
         layoutDataChangeObserver = NotificationCenter.default.addObserver(
             forName: .layoutDataDidChange, object: nil, queue: .main
         ) { [weak self] notification in
@@ -219,6 +236,9 @@ final class BookLayoutEditorViewModel: ObservableObject {
         }
         if let lastShownDisplayObserver {
             NotificationCenter.default.removeObserver(lastShownDisplayObserver)
+        }
+        if let secretFoldersObserver {
+            NotificationCenter.default.removeObserver(secretFoldersObserver)
         }
         // load()で開いたセキュリティスコープ付きアクセスを閉じる(securityScopedURLのコメント参照)。
         // pageLoaderが既に開いているファイルハンドルはこの呼び出しでは無効にならないため、
@@ -291,9 +311,10 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // 閉じないと解放されない)。
         securityScopedURL?.stopAccessingSecurityScopedResource()
         securityScopedURL = url.startAccessingSecurityScopedResource() ? url : nil
-        // シークレットフォルダの本(既存の保存データを編集しに来た)は、ページ一覧とサムネイルのディスクキャッシュを書かない
-        // (SecretFolderStore。保存データの編集は止めないが、新しい痕跡は残さない ―― シークレットウインドウと同じ)。
-        let isSecret = SecretFolderStore.isSecretAppWide(url) || SecretFolderStore.isSecretAppWide(path: bookID)
+        // シークレットフォルダの本は、ページ一覧とサムネイルのディスクキャッシュも保存データも書かない(SecretFolderStore。要求 Q38・
+        // 例外なし)。材料は本のパスと解決した場所の 2 つ: 解決した場所は BookLoader.load と PageLoader が、本のパスはここで
+        // `Recording.of` に通す。
+        let isSecret = Recording.of(bookID: bookID, leavesNoRecord: false) == .discarded
         guard var loaded = try? await BookLoader.load(from: url, cachesPageList: !isSecret, caches: diskCaches) else {
             loadState = .failed
             return
@@ -308,9 +329,12 @@ final class BookLayoutEditorViewModel: ObservableObject {
         guard !hasReleasedResources else { return }
         book = loaded
         // 本をめくる画面なので、ネットワークボリューム上の本は残りを裏で取り寄せる(PageLoader.init のコメント)。
+        // サムネイルのディスクキャッシュは PageLoader が本の場所で決める(要求 Q38)。ここで渡すのは本のパスの側だけ。
+        // リソースモニタに題を出さないのは書き込みではないので、2 つの材料のどちらかで今どおり決める。
+        let hidesTitle = isSecret || SecretFolderStore.isSecretAppWide(url)
         pageLoader = PageLoader(book: loaded, usesThumbnailDiskCache: !isSecret, diskCaches: diskCaches,
                                 imageCacheLimitBytes: preferences.pageImageCacheLimitBytes, stagesWholeFile: true,
-                                memoryUsageRole: .bookmarkEditor(title: isSecret ? nil : loaded.title),
+                                memoryUsageRole: .bookmarkEditor(title: hidesTitle ? nil : loaded.title),
                                 rotationOverrides: loadedRotations())
         pageLoaderGeneration &+= 1
         isBookReady = true
