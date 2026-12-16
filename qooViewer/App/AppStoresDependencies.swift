@@ -17,13 +17,13 @@ extension AppStores {
         /// 保存データ(SwiftData)の容れ物。行の窓口(`Records`)がこの上に 1 つのコンテキストを作る(CLAUDE.md)。
         var modelContainer: ModelContainer
         /// 環境設定・キーの割り当て・履歴・フォルダの許可・よく使う項目・自動リネーム・スマートライブラリの保存先。
-        var defaults: UserDefaults
+        var defaults: SavedSettings
         /// シークレットフォルダの一覧の保存先(nil = 保存しない)。
-        var secretFolderDefaults: UserDefaults?
+        var secretFolderDefaults: SavedSettings?
         /// ファイル名からメタデータを作る規則(qooMeta)の settings.json。nil なら既定の場所(Application Support)。
         var metadataRulesURL: URL?
         /// 規則の以前の形の引き継ぎ元(nil = 引き継がない)。`metadataRulesURL` が nil のときは使わない(既定の引き継ぎ)。
-        var metadataRulesLegacyDefaults: UserDefaults?
+        var metadataRulesLegacyDefaults: SavedSettings?
         /// コレクションの表紙・札の絵・表紙の元画像の置き場所(nil なら既定の場所)。
         var collectionCoverDirectory: URL?
         var collectionTileDirectory: URL?
@@ -59,9 +59,9 @@ extension AppStores {
             let isRunningTests = RuntimeEnvironment.isRunningTests
             return Dependencies(
                 modelContainer: QooViewerApp.modelContainer,
-                defaults: .standard,
+                defaults: .app,
                 // テストの中で走る実物のアプリでは保存せず、以前の一覧の引き継ぎもしない(共有の状態に触らない)。
-                secretFolderDefaults: isRunningTests ? nil : .standard,
+                secretFolderDefaults: isRunningTests ? nil : .app,
                 // テストの中で走る実物のアプリでは、利用者の規則のファイルを読み書きせず、以前の規則の引き継ぎもしない
                 // (共有の状態に触らない。CLAUDE.md)。テストは自分の MetadataRulesStore を使い捨ての場所に作る。
                 metadataRulesURL: isRunningTests

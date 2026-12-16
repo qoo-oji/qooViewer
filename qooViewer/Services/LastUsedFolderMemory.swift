@@ -21,7 +21,7 @@ struct LastUsedFolderMemory {
     /// 保存先。**テストのための口**で、既定はこれまでどおり`.standard`(AppPreferences.
     /// init(defaults:)・KeyBindingStore.init(defaults:)と同じ作法)。テストは実物のアプリと
     /// 同じコンテナで走るため、利用者の記憶しているフォルダを書き換えてはいけない。
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
 
     /// 表示用のパスを保存するキー(lastFolderPath()参照)。ブックマークのキーから派生させて
     /// おくことで、用途を1つ足すたびに2つのキーを考えずに済む。
@@ -29,7 +29,7 @@ struct LastUsedFolderMemory {
     /// フォルダを選ぶパネルを閉じた時点で見ていた場所のパス(`folderPanelStartDirectory(current:)`)。
     private var panelDirectoryDefaultsKey: String { defaultsKey + ".panelDirectory" }
 
-    init(defaultsKey: String, defaults: UserDefaults = .standard) {
+    init(defaultsKey: String, defaults: SavedSettings = .app) {
         self.defaultsKey = defaultsKey
         self.defaults = defaults
     }
@@ -87,14 +87,14 @@ struct LastUsedFolderMemory {
     }
 
     private func rememberPaths(_ folderURL: URL, panelDirectory: URL?) {
-        defaults.removeObject(forKey: defaultsKey)
+        defaults.remove(forKey: defaultsKey)
         // 表示用のパス(lastFolderPath()のコメント参照)。
         defaults.set(folderURL.path, forKey: pathDefaultsKey)
         // 前の選択のときの場所を、新しい選択と組にして残さない。
         if let panelDirectory {
             defaults.set(panelDirectory.path, forKey: panelDirectoryDefaultsKey)
         } else {
-            defaults.removeObject(forKey: panelDirectoryDefaultsKey)
+            defaults.remove(forKey: panelDirectoryDefaultsKey)
         }
     }
 
@@ -115,7 +115,7 @@ struct LastUsedFolderMemory {
         if let current, chosenPath.map({ Self.samePath($0, current.path) }) != true {
             return current.deletingLastPathComponent()
         }
-        if let panelPath = defaults.string(forKey: panelDirectoryDefaultsKey) {
+        if let panelPath = (defaults.value(forKey: panelDirectoryDefaultsKey) as String?) {
             return URL(fileURLWithPath: panelPath, isDirectory: true)
         }
         return (current ?? panelStartFolder())?.deletingLastPathComponent()
@@ -140,25 +140,25 @@ struct LastUsedFolderMemory {
     /// 実際の場所とずれる。**このパスを使ってフォルダを開いてはいけない**(サンドボックス下では
     /// アクセス権も無い)。実際に書き出すときは必ず`lastFolder(records:)`でブックマークを解決すること。
     func lastFolderPath() -> String? {
-        defaults.string(forKey: pathDefaultsKey)
+        (defaults.value(forKey: pathDefaultsKey) as String?)
     }
 
     /// 記憶しているフォルダを忘れる(環境設定で「毎回確認」へ戻したときなど)。
     func forget() {
-        defaults.removeObject(forKey: defaultsKey)
-        defaults.removeObject(forKey: pathDefaultsKey)
-        defaults.removeObject(forKey: panelDirectoryDefaultsKey)
+        defaults.remove(forKey: defaultsKey)
+        defaults.remove(forKey: pathDefaultsKey)
+        defaults.remove(forKey: panelDirectoryDefaultsKey)
     }
 
     /// 以前 UserDefaults に書いていたブックマークを片付ける(起動の準備 ―― `AppStores.prepareItemRecords` ―― で、本の表からの移行の後に)。
     /// `records` を渡す(固定の保存先)なら、記録がまだブックマークを持たないときだけ記録へ移す。渡さない(パネルの場所だけの用途)
     /// なら、読む所の無かったブックマークを消すだけ。値の写しだけでファイルに触れない。
     func adoptLegacyBookmark(into records: ItemRecords?) {
-        guard let data = defaults.data(forKey: defaultsKey) else { return }
+        guard let data = (defaults.value(forKey: defaultsKey) as Data?) else { return }
         if let records, let path = lastFolderPath(), records.anchorsNow(for: [path])[path]?.bookmarkData == nil {
             records.register(path, anchors: BookRowAnchors(bookmarkData: data), owner: .exportFolder)
         }
-        defaults.removeObject(forKey: defaultsKey)
+        defaults.remove(forKey: defaultsKey)
     }
 
     /// 「初期設定に戻す」がこの記憶ごと消せるように、使っているキーを公開する

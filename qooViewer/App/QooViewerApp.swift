@@ -127,7 +127,7 @@ struct QooViewerApp: App {
     /// 前回終了時のmainウインドウのフレーム(無ければnil)。
     /// キー文字列はContentView.mainWindowFrameDefaultsKeyと同じもの(そちらのコメント参照)。
     private static let savedMainWindowFrame: CGRect? = {
-        guard let saved = UserDefaults.standard.string(forKey: "qooViewer.mainWindowFrame")
+        guard let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?)
         else { return nil }
         let rect = NSRectFromString(saved)
         guard rect.width > 0, rect.height > 0 else { return nil }
@@ -205,7 +205,7 @@ struct QooViewerApp: App {
         confirmOpeningNewerStoreIfNeeded(at: modelConfiguration.url)
         do {
             let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
-            StoreSchemaGuard.recordOpened(in: .standard)
+            StoreSchemaGuard.recordOpened(in: .app)
             return container
         } catch {
             NSLog("qooViewer: ModelContainer creation failed, will ask the user whether to reset the store: \(error)")
@@ -253,7 +253,7 @@ struct QooViewerApp: App {
             deleteStoreFiles(at: modelConfiguration.url)
             do {
                 let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
-                StoreSchemaGuard.recordOpened(in: .standard)
+                StoreSchemaGuard.recordOpened(in: .app)
                 return container
             } catch {
                 let failureAlert = NSAlert()
@@ -449,7 +449,7 @@ struct QooViewerApp: App {
         let verdict = StoreSchemaGuard.verdict(
             storeHashes: StoreSchemaGuard.storeHashes(at: url),
             currentHashes: StoreSchemaGuard.currentHashes(for: modelTypes),
-            recordedGeneration: StoreSchemaGuard.recordedGeneration(in: .standard)
+            recordedGeneration: StoreSchemaGuard.recordedGeneration(in: .app)
         )
         guard verdict == .newerStore else { return }
         NSLog("qooViewer: the store was written by a newer version; asking before opening it")
@@ -512,8 +512,8 @@ struct QooViewerApp: App {
 
     /// 「すべてのデータを削除」を予約する(ResetDataSettingsView.performReset参照)。
     static func scheduleFullReset() {
-        UserDefaults.standard.set(true, forKey: pendingStoreResetDefaultsKey)
-        UserDefaults.standard.set(true, forKey: pendingFullResetDefaultsKey)
+        SavedSettings.app.set(true, forKey: pendingStoreResetDefaultsKey)
+        SavedSettings.app.set(true, forKey: pendingFullResetDefaultsKey)
     }
 
     /// 全削除で消す、qooMeta の設定(読み方の規則・除外フォルダ・以前の下書き)とスマートライブラリの一覧のフォルダ
@@ -532,22 +532,21 @@ struct QooViewerApp: App {
     /// - Parameters:
     ///   - defaults: 予約を読む保存先。既定は実際のアプリのもの。
     ///   - storeURL: ストア本体のURL。nilなら実際のアプリのストア。
-    ///   - domainName: 全削除で丸ごと消す`UserDefaults`のドメイン名。nilならこのアプリのもの。
     ///   - cacheDirectories: 全削除で消すディスクキャッシュとカバー画像。nilなら実際のアプリの3つ。
     ///   - replaceBackupJournalURL: 全削除で消す「置き換える」の退避の記録。nilなら実際のアプリのもの
     ///     (ReplaceBackupJournal.defaultStorageURL。テスト中はプロセスごとの一時フォルダを指す)。
     ///
-    ///   5つとも**テストのための口**で、既定はこれまでどおり実際のアプリのものを見る
+    ///   4つとも**テストのための口**で、既定はこれまでどおり実際のアプリのものを見る
     ///   (通常経路の差分ゼロ)。テストがこれを既定のまま呼ぶと、実物のストアとキャッシュと
     ///   環境設定を消してしまう。
     static func performPendingStoreResetIfNeeded(
-        defaults: UserDefaults = .standard, storeURL: URL? = nil, domainName: String? = nil,
+        defaults: SavedSettings = .app, storeURL: URL? = nil,
         cacheDirectories: [URL]? = nil, replaceBackupJournalURL: URL? = nil
     ) {
-        guard defaults.bool(forKey: pendingStoreResetDefaultsKey) else { return }
+        guard (defaults.value(forKey: pendingStoreResetDefaultsKey) as Bool? ?? false) else { return }
         deleteStoreFiles(at: storeURL ?? modelConfiguration.url)
-        defaults.removeObject(forKey: pendingStoreResetDefaultsKey)
-        guard defaults.bool(forKey: pendingFullResetDefaultsKey) else { return }
+        defaults.remove(forKey: pendingStoreResetDefaultsKey)
+        guard (defaults.value(forKey: pendingFullResetDefaultsKey) as Bool? ?? false) else { return }
 
         // ディスクキャッシュ。ResetDataSettingsViewが予約時にも消しているが、その後の終了までに
         // 書かれたぶん(ページ寸法の書き戻しなど)を取りこぼさないよう、ここでもう一度消す。
@@ -569,16 +568,10 @@ struct QooViewerApp: App {
         // 「このアプリが保存したすべて」に含める。予約時(ResetDataSettingsView.performReset)には消さない ――
         // 終了までの間に走る置き換えが記録を必要とするため。AppStores.init でこれを済ませてから ReplaceBackupRecovery が走る。
         try? FileManager.default.removeItem(at: replaceBackupJournalURL ?? ReplaceBackupJournal.defaultStorageURL())
-        // UserDefaultsのドメインを丸ごと消す(環境設定・割り当て・履歴・ウインドウの位置・
-        // 表示言語のAppleLanguages上書きなど)。フォルダのアクセス権だけは控えて書き戻す。
+        // 設定の保存先を丸ごと消す(環境設定・割り当て・履歴・ウインドウの位置・
+        // 表示言語のAppleLanguages上書きなど)。フォルダのアクセス権だけは控えて書き戻す(SavedSettings.removeAll)。
         // 予約のキー自身もドメインごと消えるので、取り下げは要らない。
-        let folderAccess = defaults.object(forKey: FolderAccessStore.defaultsKey)
-        if let domain = domainName ?? Bundle.main.bundleIdentifier {
-            defaults.removePersistentDomain(forName: domain)
-        }
-        if let folderAccess {
-            defaults.set(folderAccess, forKey: FolderAccessStore.defaultsKey)
-        }
+        defaults.removeAll(keeping: [FolderAccessStore.defaultsKey])
     }
 
     /// ストア本体が無いのに`-wal`/`-shm`だけが残っていれば消す(modelContainerのコメント参照)。
@@ -2230,7 +2223,7 @@ struct QooViewerApp: App {
     /// いま記憶してある主ウインドウのフレーム(起動時に 1 度だけ読む`savedMainWindowFrame`と違い、読むたびに最新)。
     /// キー文字列はContentView.mainWindowFrameDefaultsKeyと同じもの(そちらのコメント参照)。
     static var currentSavedMainWindowFrame: NSRect? {
-        guard let saved = UserDefaults.standard.string(forKey: "qooViewer.mainWindowFrame") else { return nil }
+        guard let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?) else { return nil }
         let rect = NSRectFromString(saved)
         return rect.width > 0 && rect.height > 0 ? rect : nil
     }
@@ -2458,7 +2451,7 @@ struct QooViewerApp: App {
             // restoreMainWindowFrameIfNeeded)と同じものを直接指定している(ContentViewはstruct
             // のインスタンスメソッドのため、AppDelegate側からは直接呼べない)。
             guard !actsAsPrimaryWindow else {
-                if let saved = UserDefaults.standard.string(forKey: "qooViewer.mainWindowFrame") {
+                if let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?) {
                     let rect = NSRectFromString(saved)
                     if rect.width > 0, rect.height > 0 {
                         newWindow.setFrame(rect, display: true)
@@ -2511,7 +2504,7 @@ struct QooViewerApp: App {
                         MainActor.assumeIsolated {
                             guard !keeper.isSettling, let window = notification.object as? NSWindow else { return }
                             keeper.desiredFrame = window.frame
-                            UserDefaults.standard.set(
+                            SavedSettings.app.set(
                                 NSStringFromRect(window.frame), forKey: "qooViewer.mainWindowFrame"
                             )
                         }
@@ -2585,7 +2578,7 @@ struct QooViewerApp: App {
                             // ではなくなったウインドウのフレームで上書きされることがあった。
                             guard !Task.isCancelled,
                                   launchCoordinator.primaryAppState === matchedAppState else { continue }
-                            UserDefaults.standard.set(
+                            SavedSettings.app.set(
                                 NSStringFromRect(keeper.desiredFrame), forKey: "qooViewer.mainWindowFrame"
                             )
                         }

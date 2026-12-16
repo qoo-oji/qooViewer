@@ -30,12 +30,11 @@ final class FavoriteLocationStore: ObservableObject {
     @Published private(set) var items: [Item]
 
     /// 保存先。テストは専用の suite を渡す(AppPreferences.defaultsと同じ理由)。
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.defaultsKey),
-           let decoded = try? JSONDecoder().decode([Item].self, from: data) {
+        if let decoded = defaults.decoded([Item].self, forKey: Self.defaultsKey) {
             items = decoded
         } else {
             items = []
@@ -155,7 +154,6 @@ final class FavoriteLocationStore: ObservableObject {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(items) else { return }
-        defaults.set(data, forKey: Self.defaultsKey)
+        defaults.encode(items, forKey: Self.defaultsKey)
     }
 }

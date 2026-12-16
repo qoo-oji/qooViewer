@@ -149,14 +149,14 @@ nonisolated enum StoreSchemaGuard {
         return metadata[NSStoreModelVersionHashesKey] as? [String: Data]
     }
 
-    static func recordedGeneration(in defaults: UserDefaults) -> Int? {
-        defaults.object(forKey: defaultsKey) as? Int
+    static func recordedGeneration(in defaults: SavedSettings) -> Int? {
+        (defaults.value(forKey: defaultsKey) as Int?)
     }
 
     /// ストアを開けたあとに呼ぶ。記録は**大きいほうを残す**(古いアプリを「それでも開く」で
     /// 使ったあとも、新しいアプリが使った事実は消さない ―― 次にまた古いアプリで開いたときに
     /// もう一度尋ねるため)。
-    static func recordOpened(in defaults: UserDefaults, generation: Int = currentGeneration) {
+    static func recordOpened(in defaults: SavedSettings, generation: Int = currentGeneration) {
         let recorded = recordedGeneration(in: defaults) ?? 0
         guard generation > recorded else { return }
         defaults.set(generation, forKey: defaultsKey)

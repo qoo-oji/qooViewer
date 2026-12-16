@@ -393,7 +393,7 @@ struct CollectionCoverExtractorTests {
         first.releaseResources()
         #expect(library.collections.items(in: collection).allSatisfy { $0.coverState == .ready })
 
-        suite.defaults.removeObject(forKey: CollectionCoverExtractor.pdfCoverRenderingFixDoneKey)
+        suite.defaults.remove(forKey: CollectionCoverExtractor.pdfCoverRenderingFixDoneKey)
         let second = makeExtractor()
         // 作り直しを待つ間も表紙は出たまま(pending へ戻さない)。
         #expect(library.collections.current(pdfItem)?.coverState == .ready)
@@ -403,7 +403,7 @@ struct CollectionCoverExtractorTests {
         // PDF の本と、PDF のページを含むフォルダの本の 2 冊だけ。
         #expect(second.extractionAttemptCount == 2)
         #expect(library.collections.current(pdfItem)?.coverState == .ready)
-        #expect(suite.defaults.bool(forKey: CollectionCoverExtractor.pdfCoverRenderingFixDoneKey))
+        #expect((suite.defaults.value(forKey: CollectionCoverExtractor.pdfCoverRenderingFixDoneKey) as Bool? ?? false))
 
         // 一度きり。
         let third = makeExtractor()
@@ -433,7 +433,7 @@ struct CollectionCoverExtractorTests {
         let first = makeExtractor(library, suite: suite)
         #expect(library.collections.current(item)?.coverState == .pending)
         #expect(library.collections.revision == revisionBefore + 1)
-        #expect(suite.defaults.integer(forKey: "qooViewer.collections.coverStorageGeneration")
+        #expect((suite.defaults.value(forKey: "qooViewer.collections.coverStorageGeneration") as Int? ?? 0)
             == CollectionCoverExtractor.coverStorageGeneration)
         await first.waitUntilIdle()
         first.releaseResources()

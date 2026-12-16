@@ -138,7 +138,7 @@ final class AppPreferences: ObservableObject {
 
     }
 
-    /// 設定の保存先。通常はアプリの`UserDefaults.standard`で、テストだけが専用の
+    /// 設定の保存先。通常はアプリの`SavedSettings.app`で、テストだけが専用の
     /// suite(`UserDefaults(suiteName:)`)を渡す。
     ///
     /// この型は**すべての設定の既定値の正典**(`init`の`?? 既定値`)であり、旧キーの読み替え
@@ -146,7 +146,7 @@ final class AppPreferences: ObservableObject {
     /// ここにしか無い。保存先が`.standard`に固定されていると、それらをテストから確かめる手段が
     /// 実際にアプリの設定を書き換えることになってしまうため、保存先だけを差し替えられるように
     /// してある。通常の経路(引数なしの`AppPreferences()`)の挙動はこれまでと1つも変わらない。
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
 
     /// 保存先が実際のアプリのもの(`.standard`)かどうか。
     ///
@@ -288,7 +288,7 @@ final class AppPreferences: ObservableObject {
     @Published var privateWindowsUseOwnAppearance: Bool {
         didSet {
             defaults.set(privateWindowsUseOwnAppearance, forKey: Keys.privateWindowsUseOwnAppearance)
-            if privateWindowsUseOwnAppearance, !defaults.bool(forKey: Keys.privateAppearanceInitialized) {
+            if privateWindowsUseOwnAppearance, !(defaults.value(forKey: Keys.privateAppearanceInitialized) as Bool? ?? false) {
                 privateAppearance.copyValues(from: appearance)
                 defaults.set(true, forKey: Keys.privateAppearanceInitialized)
             }
@@ -309,7 +309,7 @@ final class AppPreferences: ObservableObject {
             if let privateWindowTitlePrefix {
                 defaults.set(privateWindowTitlePrefix, forKey: Keys.privateWindowTitlePrefix)
             } else {
-                defaults.removeObject(forKey: Keys.privateWindowTitlePrefix)
+                defaults.remove(forKey: Keys.privateWindowTitlePrefix)
             }
         }
     }
@@ -760,15 +760,15 @@ final class AppPreferences: ObservableObject {
     }
 
     /// 保存されていた MB の値。数でなければ・有限でなければ既定値、範囲の外なら端へ寄せる。
-    static func storedMegabytes(_ stored: Any?, default defaultValue: Double, range: ClosedRange<Double>) -> Double {
-        clampedMegabytes((stored as? Double) ?? defaultValue, default: defaultValue, range: range)
+    static func storedMegabytes(_ stored: Double?, default defaultValue: Double, range: ClosedRange<Double>) -> Double {
+        clampedMegabytes(stored ?? defaultValue, default: defaultValue, range: range)
     }
 
     /// 保存された数値を、設定画面で選べる範囲へ収めて読む(2026-09-23 の 3 回目の監査の中 3)。保存データの JSON の取り込み
     /// (`SettingsBackup.apply`)は `qooViewer.pref.*` の値をそのまま書くので、手で直した・壊れたバックアップの `1e30` が
     /// `UInt64(遅延 × 1e9)`・`Int(先読みの枚数)` でトラップし、値は残るので起動のたびに落ちた。数でない・範囲の外は既定値か端へ。
-    static func storedDouble(_ stored: Any?, default defaultValue: Double, range: ClosedRange<Double>) -> Double {
-        clampedMegabytes((stored as? Double) ?? defaultValue, default: defaultValue, range: range)
+    static func storedDouble(_ stored: Double?, default defaultValue: Double, range: ClosedRange<Double>) -> Double {
+        clampedMegabytes(stored ?? defaultValue, default: defaultValue, range: range)
     }
 
     /// NaN は `min` / `max` を素通りする(比較が常に偽)ので、先に有限かを見る。
@@ -909,8 +909,8 @@ final class AppPreferences: ObservableObject {
     }
     /// 保存されている値(無ければON)。環境設定のオブジェクトが届く前に要る場所のための口 ―― ウインドウの最初の1コマを
     /// 本棚で描かないために、WelcomeLibraryState が init で読む。
-    static func storedLibraryFeatureEnabled(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: Keys.libraryFeatureEnabled) as? Bool ?? true
+    static func storedLibraryFeatureEnabled(in defaults: SavedSettings) -> Bool {
+        (defaults.value(forKey: Keys.libraryFeatureEnabled) as Bool?) ?? true
     }
     /// ホームのファイルブラウザ機能を使うか(ユーザー要望 2026-09-21。既定ON)。`libraryFeatureEnabled` と対の設定。
     ///
@@ -928,8 +928,8 @@ final class AppPreferences: ObservableObject {
         didSet { defaults.set(fileBrowserFeatureEnabled, forKey: Keys.fileBrowserFeatureEnabled) }
     }
     /// 保存されている値(無ければON)。`storedLibraryFeatureEnabled` と同じ理由の口。
-    static func storedFileBrowserFeatureEnabled(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: Keys.fileBrowserFeatureEnabled) as? Bool ?? true
+    static func storedFileBrowserFeatureEnabled(in defaults: SavedSettings) -> Bool {
+        (defaults.value(forKey: Keys.fileBrowserFeatureEnabled) as Bool?) ?? true
     }
     /// ホームのスマートライブラリを使うか(2026-09-22、利用者の要望。既定ON)。ライブラリ・ファイルブラウザと並ぶ 3 つ目の設定で、
     /// 3 つとも個別に切り替えられる(スマートライブラリの本は自分の対象フォルダの中だけなので、ほかの 2 つに頼らない)。
@@ -940,8 +940,8 @@ final class AppPreferences: ObservableObject {
         didSet { defaults.set(smartLibraryFeatureEnabled, forKey: Keys.smartLibraryFeatureEnabled) }
     }
     /// 保存されている値(無ければON)。`storedLibraryFeatureEnabled` と同じ理由の口。
-    static func storedSmartLibraryFeatureEnabled(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: Keys.smartLibraryFeatureEnabled) as? Bool ?? true
+    static func storedSmartLibraryFeatureEnabled(in defaults: SavedSettings) -> Bool {
+        (defaults.value(forKey: Keys.smartLibraryFeatureEnabled) as Bool?) ?? true
     }
     /// スマートライブラリで、著者が複数ある本を**先頭の著者だけの本として扱う**か(2026-09-23、利用者の要望。既定OFF)。
     /// 効くのはスマートライブラリの中だけで、メタデータ(DB の値)は変えない。どこで効くかは
@@ -1127,7 +1127,7 @@ final class AppPreferences: ObservableObject {
     }
 
     private static func saveFormatFlags(
-        _ values: [BookExportFormat: Bool], key: (BookExportFormat) -> String, defaults: UserDefaults
+        _ values: [BookExportFormat: Bool], key: (BookExportFormat) -> String, defaults: SavedSettings
     ) {
         for format in BookExportFormat.allCases {
             guard let value = values[format] else { continue }
@@ -1136,17 +1136,17 @@ final class AppPreferences: ObservableObject {
     }
 
     private static func loadFormatFlags(
-        key: (BookExportFormat) -> String, fallback: (BookExportFormat) -> Bool, defaults: UserDefaults
+        key: (BookExportFormat) -> String, fallback: (BookExportFormat) -> Bool, defaults: SavedSettings
     ) -> [BookExportFormat: Bool] {
         var result: [BookExportFormat: Bool] = [:]
         for format in BookExportFormat.allCases {
-            result[format] = defaults.object(forKey: key(format)) as? Bool ?? fallback(format)
+            result[format] = (defaults.value(forKey: key(format)) as Bool?) ?? fallback(format)
         }
         return result
     }
 
     private static func saveFormatSettings<Value: RawRepresentable>(
-        _ values: [BookExportFormat: Value], key: (BookExportFormat) -> String, defaults: UserDefaults
+        _ values: [BookExportFormat: Value], key: (BookExportFormat) -> String, defaults: SavedSettings
     ) where Value.RawValue == String {
         for format in BookExportFormat.allCases {
             guard let value = values[format] else { continue }
@@ -1155,11 +1155,11 @@ final class AppPreferences: ObservableObject {
     }
 
     private static func loadFormatSettings<Value: RawRepresentable>(
-        key: (BookExportFormat) -> String, fallback: Value, defaults: UserDefaults
+        key: (BookExportFormat) -> String, fallback: Value, defaults: SavedSettings
     ) -> [BookExportFormat: Value] where Value.RawValue == String {
         var result: [BookExportFormat: Value] = [:]
         for format in BookExportFormat.allCases {
-            result[format] = Value(rawValue: defaults.string(forKey: key(format)) ?? "") ?? fallback
+            result[format] = Value(rawValue: (defaults.value(forKey: key(format)) as String?) ?? "") ?? fallback
         }
         return result
     }
@@ -1185,20 +1185,20 @@ final class AppPreferences: ObservableObject {
     /// 上の値を、AppPreferencesのインスタンスを持たない箇所(ContentViewのinit、
     /// LaunchCoordinator、AppDelegate)から読むための窓口。
     static var isPrivateModeDefault: Bool {
-        UserDefaults.standard.bool(forKey: Keys.launchInPrivateMode)
+        (SavedSettings.app.value(forKey: Keys.launchInPrivateMode) as Bool? ?? false)
     }
 
     /// 「シークレットフォルダの本は常にシークレットウインドウで開く」の、いまの値(`secretFolderBooksOpenPrivately`。本を開く所・
     /// 新しい窓を作る所はインスタンスを持たないので、isPrivateModeDefault と同じく保存先から読む)。**テストの中では常に false**
     /// (実物の設定に左右されない。判定そのものは `BookWindowOpener.shouldOpenPrivately` を値で試す)。
     static var opensSecretFolderBooksPrivately: Bool {
-        !RuntimeEnvironment.isRunningTests && UserDefaults.standard.bool(forKey: Keys.secretFolderBooksOpenPrivately)
+        !RuntimeEnvironment.isRunningTests && (SavedSettings.app.value(forKey: Keys.secretFolderBooksOpenPrivately) as Bool? ?? false)
     }
 
     /// 上が ON のときの開き先(同じ理由で保存先から読む)。
     static var currentSecretFolderPrivatePlacement: SecretFolderPrivatePlacement {
         SecretFolderPrivatePlacement(
-            rawValue: UserDefaults.standard.string(forKey: Keys.secretFolderPrivatePlacement) ?? ""
+            rawValue: (SavedSettings.app.value(forKey: Keys.secretFolderPrivatePlacement) as String?) ?? ""
         ) ?? .tabInPrivateWindow
     }
 
@@ -1226,9 +1226,9 @@ final class AppPreferences: ObservableObject {
     /// 上の値の窓口(isPrivateModeDefaultと同じ理由でstatic)。
     static var hiddenChromeDefaults: HiddenChrome {
         HiddenChrome(
-            toolbar: UserDefaults.standard.bool(forKey: Keys.hideToolbar),
-            progressBar: UserDefaults.standard.bool(forKey: Keys.hideProgressBar),
-            sidePanel: UserDefaults.standard.bool(forKey: Keys.hideSidePanel)
+            toolbar: (SavedSettings.app.value(forKey: Keys.hideToolbar) as Bool? ?? false),
+            progressBar: (SavedSettings.app.value(forKey: Keys.hideProgressBar) as Bool? ?? false),
+            sidePanel: (SavedSettings.app.value(forKey: Keys.hideSidePanel) as Bool? ?? false)
         )
     }
 
@@ -1334,9 +1334,9 @@ final class AppPreferences: ObservableObject {
     /// (resetToDefaults参照)たびに、ここで旧設定が復活してしまい、閲覧中の動作だけ
     /// 初期設定に戻らなくなる(keys(for:)のコメントにある、面ごとの設定で実際に起きた
     /// ユーザー報告と同じ形の不具合)。
-    private static func migrateLoopBehaviorIfNeeded(_ defaults: UserDefaults) {
-        guard let legacy = defaults.string(forKey: Keys.legacyLoopBehavior) else { return }
-        defaults.removeObject(forKey: Keys.legacyLoopBehavior)
+    private static func migrateLoopBehaviorIfNeeded(_ defaults: SavedSettings) {
+        guard let legacy = (defaults.value(forKey: Keys.legacyLoopBehavior) as String?) else { return }
+        defaults.remove(forKey: Keys.legacyLoopBehavior)
         let migrated: (first: FirstPageBehavior, last: LastPageBehavior)
         switch legacy {
         case "loop": migrated = (.loop, .loop)
@@ -1349,54 +1349,54 @@ final class AppPreferences: ObservableObject {
         // 消えてしまう(旧キーはここで既に削除済みなので、二度と復元できない)。
         //
         // 既に新しいキーがある場合は上書きしない ―― 分離後に設定し直した値のほうが新しい。
-        if defaults.string(forKey: Keys.firstPageBehavior) == nil {
+        if (defaults.value(forKey: Keys.firstPageBehavior) as String?) == nil {
             defaults.set(migrated.first.rawValue, forKey: Keys.firstPageBehavior)
         }
-        if defaults.string(forKey: Keys.lastPageBehavior) == nil {
+        if (defaults.value(forKey: Keys.lastPageBehavior) as String?) == nil {
             defaults.set(migrated.last.rawValue, forKey: Keys.lastPageBehavior)
         }
     }
 
     /// - Parameter defaults: 設定の保存先。既定は実際のアプリの保存先(`.standard`)。
     ///   テストだけが専用の suite を渡す(`sharesGlobalState` のコメント参照)。
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        self.sharesGlobalState = defaults === UserDefaults.standard
-        for key in Self.retiredFavoritesKeys { defaults.removeObject(forKey: key) }
+        self.sharesGlobalState = defaults.isApp
+        for key in Self.retiredFavoritesKeys { defaults.remove(forKey: key) }
         // ノーマルの揃いは、ライト/ダークをアプリ全体へ掛ける(AppearanceSettings.appliesToApp)。
         self.appearance = AppearanceSettings(profile: .normal, defaults: defaults)
         self.privateAppearance = AppearanceSettings(profile: .privateWindow, defaults: defaults)
         self.privateWindowsUseOwnAppearance =
-            defaults.object(forKey: Keys.privateWindowsUseOwnAppearance) as? Bool ?? false
-        self.privateWindowTitlePrefix = defaults.string(forKey: Keys.privateWindowTitlePrefix)
-        self.launchOpensLastBook = defaults.object(forKey: Keys.launchOpensLastBook) as? Bool ?? false
-        self.launchFullScreen = defaults.object(forKey: Keys.launchFullScreen) as? Bool ?? false
+            (defaults.value(forKey: Keys.privateWindowsUseOwnAppearance) as Bool?) ?? false
+        self.privateWindowTitlePrefix = (defaults.value(forKey: Keys.privateWindowTitlePrefix) as String?)
+        self.launchOpensLastBook = (defaults.value(forKey: Keys.launchOpensLastBook) as Bool?) ?? false
+        self.launchFullScreen = (defaults.value(forKey: Keys.launchFullScreen) as Bool?) ?? false
         // 旧設定の読み替えは、下の2つを読む**前に**済ませる(新しいキーへ書き込むため)。
         Self.migrateLoopBehaviorIfNeeded(defaults)
         self.firstPageBehavior =
-            FirstPageBehavior(rawValue: defaults.string(forKey: Keys.firstPageBehavior) ?? "") ?? .none
+            FirstPageBehavior(rawValue: (defaults.value(forKey: Keys.firstPageBehavior) as String?) ?? "") ?? .none
         self.lastPageBehavior =
-            LastPageBehavior(rawValue: defaults.string(forKey: Keys.lastPageBehavior) ?? "") ?? .none
-        self.maxUpscalePercent = Self.storedDouble(defaults.object(forKey: Keys.maxUpscalePercent), default: 200, range: 100...800)
-        self.maxPinchZoomPercent = Self.storedDouble(defaults.object(forKey: Keys.maxPinchZoomPercent), default: 400, range: 100...800)
+            LastPageBehavior(rawValue: (defaults.value(forKey: Keys.lastPageBehavior) as String?) ?? "") ?? .none
+        self.maxUpscalePercent = Self.storedDouble(defaults.value(forKey: Keys.maxUpscalePercent), default: 200, range: 100...800)
+        self.maxPinchZoomPercent = Self.storedDouble(defaults.value(forKey: Keys.maxPinchZoomPercent), default: 400, range: 100...800)
         self.loupeMagnificationPercent =
-            Self.storedDouble(defaults.object(forKey: Keys.loupeMagnificationPercent), default: 250, range: 100...800)
-        self.loupeDiameter = Self.storedDouble(defaults.object(forKey: Keys.loupeDiameter), default: 400, range: 200...600)
+            Self.storedDouble(defaults.value(forKey: Keys.loupeMagnificationPercent), default: 250, range: 100...800)
+        self.loupeDiameter = Self.storedDouble(defaults.value(forKey: Keys.loupeDiameter), default: 400, range: 200...600)
         // 廃止した"low"の読み替えを含む(InterpolationQuality.init(storedRawValue:)参照)。
         self.interpolationQuality =
-            InterpolationQuality(storedRawValue: defaults.string(forKey: Keys.interpolationQuality)) ?? .high
-        self.autoHideCursor = defaults.object(forKey: Keys.autoHideCursor) as? Bool ?? true
-        self.slideshowInterval = Self.storedDouble(defaults.object(forKey: Keys.slideshowInterval), default: 5, range: 0.5...30)
-        self.defaultScalingMode = ScalingMode(rawValue: defaults.string(forKey: Keys.defaultScalingMode) ?? "") ?? .fitToScreen
-        self.defaultDisplayMode = DisplayMode(stableID: defaults.string(forKey: Keys.defaultDisplayMode) ?? "") ?? .spread
-        self.treatTrackpadFlickAsWheel = defaults.object(forKey: Keys.treatTrackpadFlickAsWheel) as? Bool ?? true
-        self.invertTwoFingerScrolling = defaults.object(forKey: Keys.invertTwoFingerScrolling) as? Bool ?? false
-        self.quitWhenLastWindowClosed = defaults.object(forKey: Keys.quitWhenLastWindowClosed) as? Bool ?? false
+            InterpolationQuality(storedRawValue: (defaults.value(forKey: Keys.interpolationQuality) as String?)) ?? .high
+        self.autoHideCursor = (defaults.value(forKey: Keys.autoHideCursor) as Bool?) ?? true
+        self.slideshowInterval = Self.storedDouble(defaults.value(forKey: Keys.slideshowInterval), default: 5, range: 0.5...30)
+        self.defaultScalingMode = ScalingMode(rawValue: (defaults.value(forKey: Keys.defaultScalingMode) as String?) ?? "") ?? .fitToScreen
+        self.defaultDisplayMode = DisplayMode(stableID: (defaults.value(forKey: Keys.defaultDisplayMode) as String?) ?? "") ?? .spread
+        self.treatTrackpadFlickAsWheel = (defaults.value(forKey: Keys.treatTrackpadFlickAsWheel) as Bool?) ?? true
+        self.invertTwoFingerScrolling = (defaults.value(forKey: Keys.invertTwoFingerScrolling) as Bool?) ?? false
+        self.quitWhenLastWindowClosed = (defaults.value(forKey: Keys.quitWhenLastWindowClosed) as Bool?) ?? false
         self.singlePageAspectRatioThreshold =
-            Self.storedDouble(defaults.object(forKey: Keys.singlePageAspectRatioThreshold), default: 1.0, range: 0.5...3.0)
-        self.cursorAutoHideDelay = Self.storedDouble(defaults.object(forKey: Keys.cursorAutoHideDelay), default: 2.0, range: 0.5...10)
-        self.prefetchPageCount = Self.storedDouble(defaults.object(forKey: Keys.prefetchPageCount), default: 3, range: 0...10)
-        let displayLanguage = AppLanguage(rawValue: defaults.string(forKey: Keys.displayLanguage) ?? "") ?? .system
+            Self.storedDouble(defaults.value(forKey: Keys.singlePageAspectRatioThreshold), default: 1.0, range: 0.5...3.0)
+        self.cursorAutoHideDelay = Self.storedDouble(defaults.value(forKey: Keys.cursorAutoHideDelay), default: 2.0, range: 0.5...10)
+        self.prefetchPageCount = Self.storedDouble(defaults.value(forKey: Keys.prefetchPageCount), default: 3, range: 0...10)
+        let displayLanguage = AppLanguage(rawValue: (defaults.value(forKey: Keys.displayLanguage) as String?) ?? "") ?? .system
         self.displayLanguage = displayLanguage
         // 以前のバージョンで選んだ表示言語には、次回起動からメニューバーにも効かせるための
         // AppleLanguages(AppLanguage.applyAppleLanguagesOverride参照)が書かれていない。
@@ -1405,145 +1405,145 @@ final class AppPreferences: ObservableObject {
         if displayLanguage != .system {
             AppLanguage.applyAppleLanguagesOverride(for: displayLanguage, defaults: defaults)
         }
-        self.reopenBehavior = ReopenBehavior(rawValue: defaults.string(forKey: Keys.reopenBehavior) ?? "") ?? .resume
+        self.reopenBehavior = ReopenBehavior(rawValue: (defaults.value(forKey: Keys.reopenBehavior) as String?) ?? "") ?? .resume
         self.confirmBeforeClosingMultipleTabsWindow =
-            defaults.object(forKey: Keys.confirmBeforeClosingMultipleTabsWindow) as? Bool ?? true
+            (defaults.value(forKey: Keys.confirmBeforeClosingMultipleTabsWindow) as Bool?) ?? true
         self.checksForUpdatesAutomatically =
-            defaults.object(forKey: Keys.checksForUpdatesAutomatically) as? Bool ?? true
+            (defaults.value(forKey: Keys.checksForUpdatesAutomatically) as Bool?) ?? true
         self.installsUpdatesAutomatically =
-            defaults.object(forKey: Keys.installsUpdatesAutomatically) as? Bool ?? false
+            (defaults.value(forKey: Keys.installsUpdatesAutomatically) as Bool?) ?? false
         self.finderOpenBehavior =
-            FinderOpenBehavior(rawValue: defaults.string(forKey: Keys.finderOpenBehavior) ?? "")
+            FinderOpenBehavior(rawValue: (defaults.value(forKey: Keys.finderOpenBehavior) as String?) ?? "")
                 ?? .replaceCurrentBook
         self.historyOpenBehavior =
-            FinderOpenBehavior(rawValue: defaults.string(forKey: Keys.historyOpenBehavior) ?? "")
+            FinderOpenBehavior(rawValue: (defaults.value(forKey: Keys.historyOpenBehavior) as String?) ?? "")
                 ?? .replaceCurrentBook
         self.spreadBookmarkTargetBehavior =
-            SpreadBookmarkTargetBehavior(rawValue: defaults.string(forKey: Keys.spreadBookmarkTargetBehavior) ?? "")
+            SpreadBookmarkTargetBehavior(rawValue: (defaults.value(forKey: Keys.spreadBookmarkTargetBehavior) as String?) ?? "")
                 ?? .defaultSide
         // 上はスライダー(`maxTrackedBooksCountSliderRange`)より広く取ったまま。ここで 2000 に収めると、手で直したバックアップの
         // 5000 を読んだ人の読書位置が次に本を開いたときに間引かれる ―― スライダーの側を今の値まで広げる(監査 ST-13)。
-        self.maxTrackedBooksCount = Self.storedDouble(defaults.object(forKey: Keys.maxTrackedBooksCount), default: 500, range: 50...1_000_000)
-        self.hideToolbar = defaults.object(forKey: Keys.hideToolbar) as? Bool ?? false
-        self.hideProgressBar = defaults.object(forKey: Keys.hideProgressBar) as? Bool ?? false
-        self.hideSidePanel = defaults.object(forKey: Keys.hideSidePanel) as? Bool ?? false
+        self.maxTrackedBooksCount = Self.storedDouble(defaults.value(forKey: Keys.maxTrackedBooksCount), default: 500, range: 50...1_000_000)
+        self.hideToolbar = (defaults.value(forKey: Keys.hideToolbar) as Bool?) ?? false
+        self.hideProgressBar = (defaults.value(forKey: Keys.hideProgressBar) as Bool?) ?? false
+        self.hideSidePanel = (defaults.value(forKey: Keys.hideSidePanel) as Bool?) ?? false
         // 既定値280は、SidePanelView.defaultWidthと同じ値(ViewModelからView側の定数を
         // 参照する層の逆転を避けるため、ここでは値を直接持たせている)。
-        self.sidePanelWidth = Self.storedDouble(defaults.object(forKey: Keys.sidePanelWidth), default: 280, range: 100...10_000)
-        self.sidePanelFeatureEnabled = defaults.object(forKey: Keys.sidePanelFeatureEnabled) as? Bool ?? true
-        self.sidePanelUsesDoubleClick = defaults.object(forKey: Keys.sidePanelUsesDoubleClick) as? Bool ?? false
-        self.homeOpensWithSingleClick = defaults.object(forKey: Keys.homeOpensWithSingleClick) as? Bool ?? false
+        self.sidePanelWidth = Self.storedDouble(defaults.value(forKey: Keys.sidePanelWidth), default: 280, range: 100...10_000)
+        self.sidePanelFeatureEnabled = (defaults.value(forKey: Keys.sidePanelFeatureEnabled) as Bool?) ?? true
+        self.sidePanelUsesDoubleClick = (defaults.value(forKey: Keys.sidePanelUsesDoubleClick) as Bool?) ?? false
+        self.homeOpensWithSingleClick = (defaults.value(forKey: Keys.homeOpensWithSingleClick) as Bool?) ?? false
         self.sidePanelSortOrder =
-            SidePanelSortOrder(rawValue: defaults.string(forKey: Keys.sidePanelSortOrder) ?? "") ?? .foldersFirst
+            SidePanelSortOrder(rawValue: (defaults.value(forKey: Keys.sidePanelSortOrder) as String?) ?? "") ?? .foldersFirst
         self.folderBrowserSortKey =
-            FolderBrowserSortKey(rawValue: defaults.string(forKey: Keys.folderBrowserSortKey) ?? "")
+            FolderBrowserSortKey(rawValue: (defaults.value(forKey: Keys.folderBrowserSortKey) as String?) ?? "")
                 ?? FolderBrowserSort.default.key
         self.folderBrowserSortDirection =
-            FolderBrowserSortDirection(rawValue: defaults.string(forKey: Keys.folderBrowserSortDirection) ?? "")
+            FolderBrowserSortDirection(rawValue: (defaults.value(forKey: Keys.folderBrowserSortDirection) as String?) ?? "")
                 ?? FolderBrowserSort.default.direction
         self.siblingNavigationFollowsBrowserSort =
-            defaults.object(forKey: Keys.siblingNavigationFollowsBrowserSort) as? Bool ?? false
+            (defaults.value(forKey: Keys.siblingNavigationFollowsBrowserSort) as Bool?) ?? false
         self.fileBrowserStartupLocation = FileBrowserStartupLocation(
-            rawValue: defaults.string(forKey: Keys.fileBrowserStartupLocation) ?? ""
+            rawValue: (defaults.value(forKey: Keys.fileBrowserStartupLocation) as String?) ?? ""
         ) ?? .home
-        self.fileBrowserStartupFavoriteID = defaults.string(forKey: Keys.fileBrowserStartupFavoriteID) ?? ""
-        self.fileBrowserFoldersFirst = defaults.object(forKey: Keys.fileBrowserFoldersFirst) as? Bool ?? true
+        self.fileBrowserStartupFavoriteID = (defaults.value(forKey: Keys.fileBrowserStartupFavoriteID) as String?) ?? ""
+        self.fileBrowserFoldersFirst = (defaults.value(forKey: Keys.fileBrowserFoldersFirst) as Bool?) ?? true
         self.fileBrowserExternalDropAction = FileBrowserExternalDropAction(
-            rawValue: defaults.string(forKey: Keys.fileBrowserExternalDropAction) ?? ""
+            rawValue: (defaults.value(forKey: Keys.fileBrowserExternalDropAction) as String?) ?? ""
         ) ?? .openInViewer
         self.fileBrowserExpandsTreeToCurrentFolder =
-            defaults.object(forKey: Keys.fileBrowserExpandsTreeToCurrentFolder) as? Bool ?? false
+            (defaults.value(forKey: Keys.fileBrowserExpandsTreeToCurrentFolder) as Bool?) ?? false
         self.fileBrowserTreeFollowsListSort =
-            defaults.object(forKey: Keys.fileBrowserTreeFollowsListSort) as? Bool ?? false
-        self.fileBrowserShowsNetwork = defaults.object(forKey: Keys.fileBrowserShowsNetwork) as? Bool ?? false
+            (defaults.value(forKey: Keys.fileBrowserTreeFollowsListSort) as Bool?) ?? false
+        self.fileBrowserShowsNetwork = (defaults.value(forKey: Keys.fileBrowserShowsNetwork) as Bool?) ?? false
         self.fileBrowserVideoThumbnailsEnabled =
-            defaults.object(forKey: Keys.fileBrowserVideoThumbnailsEnabled) as? Bool ?? true
+            (defaults.value(forKey: Keys.fileBrowserVideoThumbnailsEnabled) as Bool?) ?? true
         self.fileBrowserCompressionFormat = FileBrowserCompressionFormat(
-            rawValue: defaults.string(forKey: Keys.fileBrowserCompressionFormat) ?? ""
+            rawValue: (defaults.value(forKey: Keys.fileBrowserCompressionFormat) as String?) ?? ""
         ) ?? .zip
-        self.fileBrowserReadOnly = defaults.object(forKey: Keys.fileBrowserReadOnly) as? Bool ?? true
-        self.fileBrowserWarnsBeforeChangingExtension = defaults.object(forKey: Keys.fileBrowserWarnsBeforeChangingExtension) as? Bool ?? true
+        self.fileBrowserReadOnly = (defaults.value(forKey: Keys.fileBrowserReadOnly) as Bool?) ?? true
+        self.fileBrowserWarnsBeforeChangingExtension = (defaults.value(forKey: Keys.fileBrowserWarnsBeforeChangingExtension) as Bool?) ?? true
         self.fileBrowserRevealDestination = FileBrowserRevealDestination(
-            rawValue: defaults.string(forKey: Keys.fileBrowserRevealDestination) ?? ""
+            rawValue: (defaults.value(forKey: Keys.fileBrowserRevealDestination) as String?) ?? ""
         ) ?? .newTab
         self.fileBrowserImageFolderOpenAction = FileBrowserImageFolderOpenAction(
-            rawValue: defaults.string(forKey: Keys.fileBrowserImageFolderOpenAction) ?? ""
+            rawValue: (defaults.value(forKey: Keys.fileBrowserImageFolderOpenAction) as String?) ?? ""
         ) ?? .openFolder
         self.fileBrowserImageFileOpenAction = FileBrowserImageFileOpenAction(
-            rawValue: defaults.string(forKey: Keys.fileBrowserImageFileOpenAction) ?? ""
+            rawValue: (defaults.value(forKey: Keys.fileBrowserImageFileOpenAction) as String?) ?? ""
         ) ?? .wholeFolder
         self.sidePanelPosition =
-            SidePanelPosition(rawValue: defaults.string(forKey: Keys.sidePanelPosition) ?? "") ?? .left
+            SidePanelPosition(rawValue: (defaults.value(forKey: Keys.sidePanelPosition) as String?) ?? "") ?? .left
         self.sidePanelMode =
-            SidePanelMode(rawValue: defaults.string(forKey: Keys.sidePanelMode) ?? "") ?? .browser
+            SidePanelMode(rawValue: (defaults.value(forKey: Keys.sidePanelMode) as String?) ?? "") ?? .browser
         // スライダーと同じ範囲へ収める(2026-10-04 の監査 ST-13)。以前は「下げると履歴が消える」(2026-09-23 の中 3)ので上を
         // 1,000,000 まで広く取っていたが、履歴を切り詰める RecentFilesStore.maxCount はもともと 200 で頭打ち ―― 200 を超える値は
         // 画面に出るだけで効かず、収めても消える履歴は増えない。
         self.recentFilesLimit = Self.storedDouble(
-            defaults.object(forKey: Self.recentFilesLimitDefaultsKey), default: Self.defaultRecentFilesLimit,
+            defaults.value(forKey: Self.recentFilesLimitDefaultsKey), default: Self.defaultRecentFilesLimit,
             range: Self.recentFilesLimitRange
         )
         self.offersRemovingMissingCollectionBooks =
-            defaults.object(forKey: Keys.offersRemovingMissingCollectionBooks) as? Bool ?? false
+            (defaults.value(forKey: Keys.offersRemovingMissingCollectionBooks) as Bool?) ?? false
         self.libraryFeatureEnabled = Self.storedLibraryFeatureEnabled(in: defaults)
         self.fileBrowserFeatureEnabled = Self.storedFileBrowserFeatureEnabled(in: defaults)
         self.smartLibraryFeatureEnabled = Self.storedSmartLibraryFeatureEnabled(in: defaults)
         self.smartLibraryUsesFirstAuthorOnly =
-            defaults.object(forKey: Keys.smartLibraryUsesFirstAuthorOnly) as? Bool ?? false
+            (defaults.value(forKey: Keys.smartLibraryUsesFirstAuthorOnly) as Bool?) ?? false
         let smartLibraryCoverShape = SmartLibraryCoverShape(
-            rawValue: defaults.string(forKey: Keys.smartLibraryCoverShape) ?? ""
+            rawValue: (defaults.value(forKey: Keys.smartLibraryCoverShape) as String?) ?? ""
         ) ?? .matchImage
         self.smartLibraryCoverShape = smartLibraryCoverShape
         self.smartLibraryCoverCropAnchor =
-            CoverCropAnchor.stored(defaults.string(forKey: Keys.smartLibraryCoverCropAnchor)) ?? .center
+            CoverCropAnchor.stored(defaults.value(forKey: Keys.smartLibraryCoverCropAnchor) as String?) ?? .center
         // 形と合わない合わせ方は読むときに直す(監査 ST-14。availableSmartLibraryCoverFit)。
         self.smartLibraryCoverFit = Self.availableSmartLibraryCoverFit(
-            CoverFit(rawValue: defaults.string(forKey: Keys.smartLibraryCoverFit) ?? "") ?? .crop,
+            CoverFit(rawValue: (defaults.value(forKey: Keys.smartLibraryCoverFit) as String?) ?? "") ?? .crop,
             shape: smartLibraryCoverShape
         )
-        self.secretFolderBooksOpenPrivately = defaults.object(forKey: Keys.secretFolderBooksOpenPrivately) as? Bool ?? false
+        self.secretFolderBooksOpenPrivately = (defaults.value(forKey: Keys.secretFolderBooksOpenPrivately) as Bool?) ?? false
         self.secretFolderPrivatePlacement = SecretFolderPrivatePlacement(
-            rawValue: defaults.string(forKey: Keys.secretFolderPrivatePlacement) ?? ""
+            rawValue: (defaults.value(forKey: Keys.secretFolderPrivatePlacement) as String?) ?? ""
         ) ?? .tabInPrivateWindow
-        self.thumbnailHoverPreviewDelay = Self.storedDouble(defaults.object(forKey: Keys.thumbnailHoverPreviewDelay), default: 0.35, range: Self.thumbnailHoverPreviewDelayRange)
+        self.thumbnailHoverPreviewDelay = Self.storedDouble(defaults.value(forKey: Keys.thumbnailHoverPreviewDelay), default: 0.35, range: Self.thumbnailHoverPreviewDelayRange)
         // 既定値440は、設定にする前に各所へ直接書かれていた値そのもの(見た目を変えないため)。
-        self.thumbnailHoverPreviewSize = Self.storedDouble(defaults.object(forKey: Keys.thumbnailHoverPreviewSize), default: 440, range: Self.thumbnailHoverPreviewSizeRange)
+        self.thumbnailHoverPreviewSize = Self.storedDouble(defaults.value(forKey: Keys.thumbnailHoverPreviewSize), default: 440, range: Self.thumbnailHoverPreviewSizeRange)
         self.preloadThumbnailGridPreviews =
-            defaults.object(forKey: Keys.preloadThumbnailGridPreviews) as? Bool ?? false
-        self.launchInPrivateMode = defaults.object(forKey: Keys.launchInPrivateMode) as? Bool ?? false
+            (defaults.value(forKey: Keys.preloadThumbnailGridPreviews) as Bool?) ?? false
+        self.launchInPrivateMode = (defaults.value(forKey: Keys.launchInPrivateMode) as Bool?) ?? false
         self.thumbnailDiskCacheEnabled =
-            defaults.object(forKey: Keys.thumbnailDiskCacheEnabled) as? Bool ?? false
+            (defaults.value(forKey: Keys.thumbnailDiskCacheEnabled) as Bool?) ?? false
         // MB の値は**範囲へ収めて読む**(2026-09-14 の監査)。どれもバイト数へ `Int(_:)` で換算するので、手で書き換えた・壊れた
         // plist の NaN や巨大な値が起動時のトラップになっていた(`Int(Double)` は非有限・範囲外で落ちる)。
         self.thumbnailDiskCacheLimitMB = Self.storedMegabytes(
-            defaults.object(forKey: Keys.thumbnailDiskCacheLimitMB),
+            defaults.value(forKey: Keys.thumbnailDiskCacheLimitMB),
             default: Self.defaultThumbnailDiskCacheLimitMB, range: Self.thumbnailDiskCacheLimitRangeMB
         )
         self.fileBrowserThumbnailCacheEnabled =
-            defaults.object(forKey: Keys.fileBrowserThumbnailCacheEnabled) as? Bool ?? true
+            (defaults.value(forKey: Keys.fileBrowserThumbnailCacheEnabled) as Bool?) ?? true
         self.fileBrowserThumbnailCacheLimitMB = Self.storedMegabytes(
-            defaults.object(forKey: Keys.fileBrowserThumbnailCacheLimitMB),
+            defaults.value(forKey: Keys.fileBrowserThumbnailCacheLimitMB),
             default: Self.defaultFileBrowserThumbnailCacheLimitMB, range: Self.fileBrowserThumbnailCacheLimitRangeMB
         )
         self.pageImageCacheLimitMB = Self.storedMegabytes(
-            defaults.object(forKey: Keys.pageImageCacheLimitMB),
+            defaults.value(forKey: Keys.pageImageCacheLimitMB),
             default: Self.defaultPageImageCacheLimitMB, range: Self.pageImageCacheLimitRangeMB
         )
         self.nestedArchiveMemoryLimitMB = Self.storedMegabytes(
-            defaults.object(forKey: Keys.nestedArchiveMemoryLimitMB),
+            defaults.value(forKey: Keys.nestedArchiveMemoryLimitMB),
             default: Self.defaultNestedArchiveMemoryLimitMB, range: Self.nestedArchiveMemoryLimitRangeMB
         )
 
         self.defaultReadingDirectionSetting =
-            DefaultReadingDirection(rawValue: defaults.string(forKey: Keys.defaultReadingDirection) ?? "")
+            DefaultReadingDirection(rawValue: (defaults.value(forKey: Keys.defaultReadingDirection) as String?) ?? "")
             ?? .followLanguage
 
         self.missingLayoutAutoLayout =
-            MissingLayoutAutoLayout(rawValue: defaults.string(forKey: Keys.missingLayoutAutoLayout) ?? "")
+            MissingLayoutAutoLayout(rawValue: (defaults.value(forKey: Keys.missingLayoutAutoLayout) as String?) ?? "")
             ?? .none
         self.bookExportCompletionBehavior =
             BookExportCompletionBehavior(
-                rawValue: defaults.string(forKey: Keys.bookExportCompletionBehavior) ?? ""
+                rawValue: (defaults.value(forKey: Keys.bookExportCompletionBehavior) as String?) ?? ""
             ) ?? .none
         self.bookExportDestinationModes = Self.loadFormatSettings(
             key: Keys.bookExportDestinationMode, fallback: .askEachTime, defaults: defaults
@@ -1561,7 +1561,7 @@ final class AppPreferences: ObservableObject {
             key: Keys.bookExportIncludesExcludedPages, fallback: { _ in false }, defaults: defaults
         )
         self.bookExportWritesVolumeElement =
-            defaults.object(forKey: Keys.bookExportWritesVolumeElement) as? Bool ?? false
+            (defaults.value(forKey: Keys.bookExportWritesVolumeElement) as Bool?) ?? false
 
         // すべてのプロパティが揃ってから、サムネイルのディスクキャッシュへ設定を届ける
         // (didSetは初期化中には走らないので、ここで一度だけ明示的に呼ぶ必要がある)。
@@ -1600,7 +1600,7 @@ extension AppPreferences {
         let keys = Self.keys(for: pane)
         guard !keys.isEmpty else { return }
         for key in keys {
-            defaults.removeObject(forKey: key)
+            defaults.remove(forKey: key)
         }
         apply(AppPreferences(defaults: defaults), for: pane)
     }

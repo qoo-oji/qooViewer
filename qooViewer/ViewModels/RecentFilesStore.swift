@@ -74,7 +74,7 @@ final class RecentFilesStore: ObservableObject {
         // AppPreferences の読み方と同じ関数で収める(2026-10-04 の監査 ST-13 ―― 以前の `min(max(…))` は NaN を素通しし、
         // `Int(.nan)` でトラップしえた)。
         Int(AppPreferences.storedDouble(
-            defaults.object(forKey: AppPreferences.recentFilesLimitDefaultsKey),
+            defaults.value(forKey: AppPreferences.recentFilesLimitDefaultsKey),
             default: AppPreferences.defaultRecentFilesLimit, range: AppPreferences.recentFilesLimitRange
         ))
     }
@@ -101,15 +101,15 @@ final class RecentFilesStore: ObservableObject {
     /// 実行中のものが終わってから走らせる(scheduleRefresh/finishRefresh参照)。
     private var needsAnotherRefresh = false
 
-    /// 履歴の保存先。通常はアプリの `UserDefaults.standard` で、テストだけが専用の suite を
+    /// 履歴の保存先。通常はアプリの `SavedSettings.app` で、テストだけが専用の suite を
     /// 渡す(`AppPreferences.defaults` と同じ理由)。
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
     /// ブックマークの置き場所(窓口 C)。
     private let records: ItemRecords
 
     /// - Parameter defaults: 履歴の保存先。既定は実際のアプリの保存先(`.standard`)。
     /// - Parameter records: ブックマークの置き場所(アプリでは共用のストアの記録。テストは自分のストアのもの)。
-    init(defaults: UserDefaults = .standard, records: ItemRecords) {
+    init(defaults: SavedSettings = .app, records: ItemRecords) {
         self.defaults = defaults
         self.records = records
         // 起動時はキャッシュから即座に一覧を作る(ここではファイルアクセスを一切行わない)。
@@ -448,11 +448,11 @@ final class RecentFilesStore: ObservableObject {
         // `entries`が空でも保存済みのデータは残っていることがあり、そこで打ち切ると
         // 「すべて削除」したはずの履歴が次回起動時に復活する。
         let defaults = defaults
-        guard defaults.object(forKey: defaultsKey) != nil
-            || defaults.object(forKey: legacyDefaultsKey) != nil
+        guard (defaults.value(forKey: defaultsKey) as Data?) != nil
+            || (defaults.value(forKey: legacyDefaultsKey) as [Data]?) != nil
         else { return }
-        defaults.removeObject(forKey: defaultsKey)
-        defaults.removeObject(forKey: legacyDefaultsKey)
+        defaults.remove(forKey: defaultsKey)
+        defaults.remove(forKey: legacyDefaultsKey)
         publish([])
     }
 
@@ -512,8 +512,8 @@ final class RecentFilesStore: ObservableObject {
     /// `removeAll()` と同じく全部消し、消した行を返す。旧形式のキーも消す(removeAll のコメント)。
     func removeAllRecording() -> RemovalRecord? {
         let record = removeRecording { _ in true }
-        defaults.removeObject(forKey: defaultsKey)
-        defaults.removeObject(forKey: legacyDefaultsKey)
+        defaults.remove(forKey: defaultsKey)
+        defaults.remove(forKey: legacyDefaultsKey)
         publish([])
         return record
     }
@@ -556,20 +556,17 @@ final class RecentFilesStore: ObservableObject {
     /// 保存済みの履歴を読む。新形式が無ければ旧形式(ブックマークデータの配列)から移行する。
     /// 移行直後はパスが空のままだが、起動直後のscheduleRefresh()が解決して埋める。
     private func loadStored() -> [StoredEntry] {
-        if let data = defaults.data(forKey: defaultsKey),
-           let decoded = try? JSONDecoder().decode([StoredEntry].self, from: data) {
+        if let decoded = defaults.decoded([StoredEntry].self, forKey: defaultsKey) {
             return decoded
         }
-        let legacy = defaults.array(forKey: legacyDefaultsKey) as? [Data] ?? []
+        let legacy = (defaults.value(forKey: legacyDefaultsKey) as [Data]?) ?? []
         return legacy.map { StoredEntry(bookmark: $0, path: "", isDirectory: false) }
     }
 
     private func save(_ stored: [StoredEntry]) {
-        if let data = try? JSONEncoder().encode(stored) {
-            defaults.set(data, forKey: defaultsKey)
-        }
+        defaults.encode(stored, forKey: defaultsKey)
         // 旧形式は書かない(`legacyDefaultsKey` のコメント)。以前書いていたブックマークの写しも消す。
-        defaults.removeObject(forKey: legacyDefaultsKey)
+        defaults.remove(forKey: legacyDefaultsKey)
     }
 
     // MARK: - アプリの中での移動(2026-12-13)

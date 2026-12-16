@@ -113,6 +113,6 @@ struct FileBrowserModelTests {
         WelcomeLibraryState(defaults: suite.defaults).mode = .browser
         let state = WelcomeLibraryState(defaults: suite.defaults, restoresMode: false)
         #expect(state.mode == .shelf)
-        #expect(suite.defaults.string(forKey: "qooViewer.welcome.mode") == "browser")
+        #expect((suite.defaults.value(forKey: "qooViewer.welcome.mode") as String?) == "browser")
     }
 }

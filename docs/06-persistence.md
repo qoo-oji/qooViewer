@@ -405,6 +405,20 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 
 ## UserDefaults のストア
 
+**設定の窓口 `SavedSettings`**(`Services/Persistence/`、2026-12-16、DB 段 9): UserDefaults の読み書きはすべてこれを通る。
+アプリの保存先は `SavedSettings.app`、テストは使い捨ての `SavedSettings(suiteName:)`(`TestDefaultsPool` / `PreferencesSuite`)。
+口は `value(forKey:)`(`SettingValue` の型 ―― Bool・Int・Double・String・Data と、その配列・`[String: …]` の辞書 ―― で読む)・
+`set`・`remove`・JSON の `decoded` / `encode`・全削除の `removeAll(keeping:)`・アプリの保存先かを答える `isApp`。
+鍵の名前・保存の形は段 9 の前と同じ。全部の鍵を読む `SettingsBackup`(保存データの書き出しの「設定」)は窓口のフォルダにある。
+
+- **真偽値は真偽値だけを読む**(段 9、主計画の I18): 前は `bool(forKey:)` で読む 6 つの鍵(`privateAppearanceInitialized`・
+  `launchInPrivateMode`・`secretFolder.opensInPrivateWindow`・`hideToolbar`・`hideProgressBar`・`hideSidePanel`)だけが文字列 "YES" や
+  数 2 を真と読み、同じ鍵を `AppPreferences` の init は既定値と読んでいた。整数も整数だけを読む。
+- **窓口の外に残すもの**: `NSTableView` の列の自動保存、`@AppStorage`(環境設定の画面の選んだ区画 ―― `SettingsNavigator` が同じ鍵へ
+  書いて切り替える ―― と、リソースモニタの畳んだ組)、Sparkle の `clearFeedURLFromUserDefaults`、Finder の別名の読み
+  (`CFPreferencesCopyValue`)、起動時の `register(defaults:)`(ツールチップの待ち時間)。テストが保存の生の姿を確かめる所は
+  UserDefaults の領域(`PreferencesSuite.storedDomain`、`AppleLanguages`)か `SavedSettings.store` を直に読む。新しい設定の読み書きは窓口を通し、ここへ足さない。
+
 ### AppPreferences
 
 - 1プロパティ=1キー(`qooViewer.pref.*`)、`didSet` で即保存。**init 内の代入では didSet が

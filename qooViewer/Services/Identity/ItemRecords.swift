@@ -259,9 +259,9 @@ struct ItemRecords {
     /// 作った時点が違い、古いブックマークは動いた本を見失いうる)、識別子はボリューム UUID まで持つものを先に採る。
     /// - Returns: 作った・書き足した記録の数。
     @discardableResult
-    func migrateIfNeeded(defaults: UserDefaults) -> Int {
+    func migrateIfNeeded(defaults: SavedSettings) -> Int {
         let isEmpty = records.all(ItemRecordRow.self).isEmpty
-        guard isEmpty || !defaults.bool(forKey: Self.migratedDefaultsKey) else { return 0 }
+        guard isEmpty || !(defaults.value(forKey: Self.migratedDefaultsKey) as Bool? ?? false) else { return 0 }
         struct Merged {
             var spelling: String
             var anchors: BookRowAnchors

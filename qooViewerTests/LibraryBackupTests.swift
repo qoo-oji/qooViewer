@@ -190,7 +190,7 @@ struct LibraryBackupTests {
         // **書き出しの網羅**: 動かした設定のキーが 1 つ残らず入っていること。
         // (`SettingsBackup` は接頭辞で拾うので、設定を足しても自動で入る ―― ここが落ちるのは
         //  接頭辞の違うキーを足したときだけ。)
-        let changed = source.backupDefaults.dictionaryRepresentation().keys
+        let changed = source.backupDefaults.store.dictionaryRepresentation().keys
             .filter { SettingsBackup.isBackupKey($0) }
         for key in changed {
             #expect(exported.values[key] != nil, "\(key) が書き出されていない")
@@ -203,8 +203,8 @@ struct LibraryBackupTests {
 
         // **取り込みの網羅**: 保存先の値が 1 つ残らず一致すること。
         for key in changed {
-            let before = ExportedDefaultsValue(defaultsValue: source.backupDefaults.object(forKey: key) ?? 0)
-            let after = ExportedDefaultsValue(defaultsValue: target.backupDefaults.object(forKey: key) ?? 0)
+            let before = ExportedDefaultsValue(defaultsValue: source.backupDefaults.store.object(forKey: key) ?? 0)
+            let after = ExportedDefaultsValue(defaultsValue: target.backupDefaults.store.object(forKey: key) ?? 0)
             #expect(before == after, "\(key) が戻っていない")
         }
         // 画面が握っている値も読み直されていること(保存先を書き替えるだけでは変わらない)。
@@ -228,7 +228,7 @@ struct LibraryBackupTests {
             "qooViewer.pref.autoHideCursor": .string("yes"),
         ])
         #expect(SettingsBackup.apply(crafted, to: library.backupDefaults) == 3, "種類の違う値は書かない")
-        #expect(library.backupDefaults.object(forKey: "qooViewer.pref.autoHideCursor") as? Bool == true)
+        #expect((library.backupDefaults.value(forKey: "qooViewer.pref.autoHideCursor") as Bool?) == true)
 
         let reloaded = AppPreferences(defaults: library.backupDefaults)
         #expect(reloaded.thumbnailHoverPreviewDelay == AppPreferences.thumbnailHoverPreviewDelayRange.upperBound)
@@ -251,7 +251,7 @@ struct LibraryBackupTests {
         preferences.reloadFromDefaults()
         #expect(preferences.recentFilesLimit == 150)
         #expect(preferences.maxTrackedBooksCount == 1500)
-        #expect(library.backupDefaults.double(forKey: AppPreferences.recentFilesLimitDefaultsKey) == 150, "保存先が小さい値のまま")
+        #expect((library.backupDefaults.value(forKey: AppPreferences.recentFilesLimitDefaultsKey) as Double?) == 150, "保存先が小さい値のまま")
 
         // 上げるのは取り込む。
         _ = SettingsBackup.apply(ExportedSettings(values: [AppPreferences.recentFilesLimitDefaultsKey: .double(180)]),

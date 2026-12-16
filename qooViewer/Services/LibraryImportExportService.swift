@@ -50,7 +50,7 @@ enum LibraryImportExportService {
         var preferences: AppPreferences
         var keyBindings: KeyBindingStore
         /// 環境設定の保存先。テストは専用の suite を渡す。
-        var defaults: UserDefaults = .standard
+        var defaults: SavedSettings = .app
         /// シークレットフォルダ(formatVersion 7。「環境設定」のカテゴリと一緒に運ぶ)。nil なら書き出さない・取り込まない。
         var secretFolders: SecretFolderStore? = nil
     }
@@ -809,9 +809,9 @@ enum LibraryImportExportService {
                     live.copyValues(from: AppearanceSettings(profile: profile, defaults: backupStores.defaults))
                 }
                 backupStores.keyBindings.reloadFromDefaults()
-                // ブックマークの並べ方は `UserDefaults.standard` に直に持つ(テストの保存先では読まない ―― 実物の
+                // ブックマークの並べ方は `SavedSettings.app` に直に持つ(テストの保存先では読まない ―― 実物の
                 // 設定に触らない)。
-                if backupStores.defaults === UserDefaults.standard {
+                if backupStores.defaults.isApp {
                     bookmarkStore.reloadSortOptionsFromDefaults()
                 }
             }

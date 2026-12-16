@@ -26,10 +26,10 @@ final class FolderSettingBookmarks {
     /// いまのフォルダの設定のパス。
     private let paths: @MainActor () -> Set<String>
 
-    init(records: ItemRecords, defaults: UserDefaults, paths: @escaping @MainActor () -> Set<String>) {
+    init(records: ItemRecords, defaults: SavedSettings, paths: @escaping @MainActor () -> Set<String>) {
         self.records = records
         self.paths = paths
-        if let legacy = defaults.dictionary(forKey: Self.defaultsKey) as? [String: Data] {
+        if let legacy = (defaults.value(forKey: Self.defaultsKey) as [String: Data]?) {
             // 記録がもうブックマークを持つ鍵(同じフォルダが本でもあり、開いたときに作ったもの)には書かない(札だけ付ける ―― ほかの移行と
             // 同じ決まり。2026-12-13 のレビューの L4)。
             let known = records.anchorsNow(for: Array(legacy.keys))
@@ -39,7 +39,7 @@ final class FolderSettingBookmarks {
                 entries[path] = .some(anchors)
             }
             records.register(entries, owner: .folderSetting)
-            defaults.removeObject(forKey: Self.defaultsKey)
+            defaults.remove(forKey: Self.defaultsKey)
         }
     }
 

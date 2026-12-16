@@ -1,5 +1,7 @@
 import Foundation
 import Synchronization
+
+@testable import qooViewer
 import Testing
 
 /// テストが使う使い捨ての UserDefaults の領域(suite)を、**決まった少数の名前で使い回す**置き場(2026-09-22)。
@@ -64,23 +66,24 @@ nonisolated enum TestDefaultsPool {
                     + "新しい領域を作り続けると cfprefsd が上限に達し、すべてのアプリの設定が読み書きできなくなる"
                     + "(TestDefaultsPool 参照)。このテストには共用の領域を渡した"
             Issue.record(Comment(rawValue: message))
-            return Lease(slot: nil, name: overflowName, defaults: UserDefaults(suiteName: overflowName) ?? .standard)
+            return Lease(slot: nil, name: overflowName, defaults: SavedSettings(suiteName: overflowName))
         }
         let name = name(ofSlot: slot)
-        UserDefaults().removePersistentDomain(forName: name)
-        return Lease(slot: slot, name: name, defaults: UserDefaults(suiteName: name) ?? .standard)
+        let settings = SavedSettings(suiteName: name)
+        settings.removeAll(keeping: [])
+        return Lease(slot: slot, name: name, defaults: settings)
     }
 
     /// 借りた領域 1 つ。**返すのは 1 回だけ**(返した番号はすぐ別のテストが借りうるので、2 回目の後始末が
     /// よその領域を消さないように)。
     final class Lease: @unchecked Sendable {
         let name: String
-        let defaults: UserDefaults
+        let defaults: SavedSettings
         /// 共用の領域(上限越え)なら nil。
         private let slot: Int?
         private let released = Mutex(false)
 
-        fileprivate init(slot: Int?, name: String, defaults: UserDefaults) {
+        fileprivate init(slot: Int?, name: String, defaults: SavedSettings) {
             self.slot = slot
             self.name = name
             self.defaults = defaults
@@ -94,7 +97,7 @@ nonisolated enum TestDefaultsPool {
             }
             // 共用の領域は他のテストがまだ使っているので消さない(どのテストも失敗として記録済み)。
             guard !already, let slot else { return }
-            UserDefaults().removePersistentDomain(forName: name)
+            defaults.removeAll(keeping: [])
             _ = TestDefaultsPool.inUse.withLock { $0.remove(slot) }
         }
 

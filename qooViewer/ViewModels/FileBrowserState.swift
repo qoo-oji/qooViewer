@@ -748,7 +748,7 @@ final class FileBrowserState: ObservableObject {
     /// ツリーの取り出しの印と右クリックの「取り出す」を淡色にし、ツリーの行に回転表示を出す(押し重ねさせない)。
     @Published private(set) var unmountingVolumePaths: Set<String> = []
     private var toastDismissTask: Task<Void, Never>?
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
     /// アプリ自身がファイルを動かした知らせ(`FileSystemChange` の型コメント)。操作の側(`FileBrowserOperations`)も、済んだ直後に
     /// ここへ溜まった知らせを配らせる。
     let changeCenter: FileSystemChangeCenter
@@ -756,15 +756,15 @@ final class FileBrowserState: ObservableObject {
 
     /// - Parameter changeCenter: nil なら既定(アプリでは全体で 1 つ、テストの中ではこの状態だけのもの。`FileSystemChangeCenter` の型コメント)。
     /// - Parameter cutClipboard: nil なら既定(アプリでは全体で 1 つ、テストの中ではこの状態だけのもの)。
-    init(defaults: UserDefaults = .standard, changeCenter: FileSystemChangeCenter? = nil, cutClipboard: FileCutClipboard? = nil) {
+    init(defaults: SavedSettings = .app, changeCenter: FileSystemChangeCenter? = nil, cutClipboard: FileCutClipboard? = nil) {
         self.defaults = defaults
         self.changeCenter = changeCenter ?? .defaultForState()
         self.cutClipboard = cutClipboard ?? .defaultForState()
-        viewMode = FileBrowserViewMode(rawValue: defaults.string(forKey: Keys.viewMode) ?? "") ?? .list
-        showsHiddenFiles = defaults.bool(forKey: Keys.showsHiddenFiles)
-        hiddenListColumns = defaults.stringArray(forKey: Keys.hiddenListColumns).map(Set.init)
+        viewMode = FileBrowserViewMode(rawValue: (defaults.value(forKey: Keys.viewMode) as String?) ?? "") ?? .list
+        showsHiddenFiles = (defaults.value(forKey: Keys.showsHiddenFiles) as Bool? ?? false)
+        hiddenListColumns = (defaults.value(forKey: Keys.hiddenListColumns) as [String]?).map(Set.init)
             ?? Self.defaultHiddenListColumns
-        iconSize = (defaults.object(forKey: Keys.iconSize) as? Double)
+        iconSize = (defaults.value(forKey: Keys.iconSize) as Double?)
             .map { Self.clamp(CGFloat($0), to: Self.iconSizeRange) } ?? Self.defaultIconSize
         watcher = FolderChangeWatcher(onEvents: { [weak self] events in
             // FSEvents 自身のキューから呼ばれる(FolderChangeWatcher.init のコメント)。
@@ -1504,7 +1504,7 @@ final class FileBrowserState: ObservableObject {
             else { return .folder(home) }
             return .folder(item.url)
         case .lastFolder:
-            guard let path = defaults.string(forKey: Keys.lastFolderPath) else { return .folder(home) }
+            guard let path = (defaults.value(forKey: Keys.lastFolderPath) as String?) else { return .folder(home) }
             // 空文字はコンピュータにいた、の記録。
             if path.isEmpty { return .computer }
             // 2026-12-05 まであった「最近の項目」に居た記録(`<recents>`)は、ホームフォルダへ読み替える(パスは必ず `/` で始まる)。
@@ -1520,15 +1520,14 @@ final class FileBrowserState: ObservableObject {
     var bulkRenameSettings: BulkRenameSettings {
         get {
             if let sessionBulkRenameSettings { return sessionBulkRenameSettings }
-            guard let data = defaults.data(forKey: Keys.bulkRename),
-                  let saved = try? JSONDecoder().decode(BulkRenameSettings.self, from: data)
+            guard let saved = defaults.decoded(BulkRenameSettings.self, forKey: Keys.bulkRename)
             else { return BulkRenameSettings() }
             return saved
         }
         set {
             sessionBulkRenameSettings = newValue
-            guard !isPrivate, let data = try? JSONEncoder().encode(newValue) else { return }
-            defaults.set(data, forKey: Keys.bulkRename)
+            guard !isPrivate else { return }
+            defaults.encode(newValue, forKey: Keys.bulkRename)
         }
     }
 

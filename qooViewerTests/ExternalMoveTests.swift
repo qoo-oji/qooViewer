@@ -197,7 +197,7 @@ struct ExternalMoveTests {
         let bookmarks = FolderSettingBookmarks(records: library.layouts.records, defaults: suite.defaults) { [] }
 
         #expect(bookmarks.bookmark(for: "/folders/a") == data)
-        #expect(suite.defaults.object(forKey: FolderSettingBookmarks.defaultsKey) == nil)
+        #expect(suite.defaults.store.object(forKey: FolderSettingBookmarks.defaultsKey) == nil)
     }
 
     @Test("フォルダの設定の控えの移行は、記録がもう持つブックマーク(本としても開いたフォルダ)を上書きしない(2026-12-13 のレビューの L4)")

@@ -41,7 +41,7 @@ enum AppLanguage: String, CaseIterable, Identifiable, Codable, Hashable {
     /// 直前の言語のまま残っていた(applyAppleLanguagesOverride 参照)。
     nonisolated static var systemLocale: Locale {
         let launchLanguage = Locale.current.language.languageCode?.identifier
-        if let preferred = UserDefaults.standard.stringArray(forKey: "AppleLanguages")?.first,
+        if let preferred = (SavedSettings.app.value(forKey: "AppleLanguages") as [String]?)?.first,
            Locale(identifier: preferred).language.languageCode?.identifier != launchLanguage {
             return Locale(identifier: preferred)
         }
@@ -59,7 +59,7 @@ enum AppLanguage: String, CaseIterable, Identifiable, Codable, Hashable {
     /// 表示されていた(監査で指摘)。AppPreferences か `@Environment(\.locale)` が手元にある場所では
     /// そちらを使うこと(値は同じだが、あちらは設定の変更に追従して再描画される)。
     nonisolated static var current: AppLanguage {
-        AppLanguage(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .system
+        AppLanguage(rawValue: (SavedSettings.app.value(forKey: defaultsKey) as String?) ?? "") ?? .system
     }
 
     /// `current.locale` の略記。
@@ -93,14 +93,14 @@ enum AppLanguage: String, CaseIterable, Identifiable, Codable, Hashable {
     /// 「システムに従う」へ戻したときは、**自分が書いたときだけ**消す(`overrideMarkerKey`)。
     /// ユーザーが上記のシステム設定でこのアプリの言語を指定していると同じキーに値が入っている
     /// ので、それを勝手に消してしまわないため。
-    static func applyAppleLanguagesOverride(for language: AppLanguage, defaults: UserDefaults = .standard) {
+    static func applyAppleLanguagesOverride(for language: AppLanguage, defaults: SavedSettings = .app) {
         let appleLanguagesKey = "AppleLanguages"
         if let code = language.localeOverride?.language.languageCode?.identifier {
             defaults.set([code], forKey: appleLanguagesKey)
             defaults.set(true, forKey: overrideMarkerKey)
-        } else if defaults.bool(forKey: overrideMarkerKey) {
-            defaults.removeObject(forKey: appleLanguagesKey)
-            defaults.removeObject(forKey: overrideMarkerKey)
+        } else if (defaults.value(forKey: overrideMarkerKey) as Bool? ?? false) {
+            defaults.remove(forKey: appleLanguagesKey)
+            defaults.remove(forKey: overrideMarkerKey)
         }
     }
 

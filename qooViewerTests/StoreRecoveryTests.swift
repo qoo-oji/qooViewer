@@ -58,7 +58,7 @@ struct StoreRecoveryTests {
         suite.defaults.set("keep", forKey: "qooViewer.pref.appAppearance")
 
         QooViewerApp.performPendingStoreResetIfNeeded(
-            defaults: suite.defaults, storeURL: store, domainName: suite.name,
+            defaults: suite.defaults, storeURL: store,
             cacheDirectories: []
         )
 
@@ -76,14 +76,14 @@ struct StoreRecoveryTests {
         suite.defaults.set(true, forKey: QooViewerApp.pendingStoreResetDefaultsKey)
 
         QooViewerApp.performPendingStoreResetIfNeeded(
-            defaults: suite.defaults, storeURL: store, domainName: suite.name,
+            defaults: suite.defaults, storeURL: store,
             cacheDirectories: []
         )
 
         #expect(FileManager.default.fileExists(atPath: store.path) == false)
         #expect(suite.storedDomain["qooViewer.pref.appAppearance"] as? String == "keep")
         // 予約は取り下げる(次の起動でもう一度消さない)。
-        #expect(suite.defaults.bool(forKey: QooViewerApp.pendingStoreResetDefaultsKey) == false)
+        #expect((suite.defaults.value(forKey: QooViewerApp.pendingStoreResetDefaultsKey) as Bool? ?? false) == false)
     }
 
     @Test("すべてのデータの削除は、キャッシュも環境設定も消し、フォルダのアクセス権だけ残す")
@@ -103,7 +103,7 @@ struct StoreRecoveryTests {
         suite.defaults.set(true, forKey: QooViewerApp.pendingFullResetDefaultsKey)
 
         QooViewerApp.performPendingStoreResetIfNeeded(
-            defaults: suite.defaults, storeURL: store, domainName: suite.name,
+            defaults: suite.defaults, storeURL: store,
             cacheDirectories: [cache], replaceBackupJournalURL: journal
         )
 
@@ -113,7 +113,7 @@ struct StoreRecoveryTests {
         #expect(FileManager.default.fileExists(atPath: journal.path) == false)
         // ドメインごと消える(環境設定・割り当て・履歴・ウインドウの位置・予約のキー自身も)。
         #expect(suite.storedDomain["qooViewer.pref.appAppearance"] == nil)
-        #expect(suite.defaults.bool(forKey: QooViewerApp.pendingFullResetDefaultsKey) == false)
+        #expect((suite.defaults.value(forKey: QooViewerApp.pendingFullResetDefaultsKey) as Bool? ?? false) == false)
         // フォルダのアクセス権だけは控えて書き戻す(ユーザーの指示)。
         #expect((suite.storedDomain[FolderAccessStore.defaultsKey] as? [Data])?.count == 1)
     }

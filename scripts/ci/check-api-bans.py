@@ -40,7 +40,7 @@ BANS = [
     ("COD-265", "qooViewer/Views/*.swift", [], r"NSCursor[^\n]*\.push\(\)", "NSCursor の push を直に書く"),
     ("COD-278", "qooViewer/*.swift", [], r"\btagNames\b", "URL.tagNames"),
     ("COD-279", "qooViewer/*.swift", [], r"\bremovexattr\(", "removexattr"),
-    ("COD-283", "qooViewerTests/*.swift", [], r"UserDefaults\.standard|\b(?:BookPageListCache|ThumbnailDiskCache|FileBrowserThumbnailDiskCache)\.shared\b|modelContainer\.mainContext",
+    ("COD-283", "qooViewerTests/*.swift", [], r"UserDefaults\.standard|\bSavedSettings\.app\b|\b(?:BookPageListCache|ThumbnailDiskCache|FileBrowserThumbnailDiskCache)\.shared\b|modelContainer\.mainContext",
      "テストが共有の状態に触れる"),
     ("COD-297", "qooViewer/*.swift", [], r"String\(localized:[^\n]*\blocale:", "String(localized:locale:)"),
     ("COD-299", "qooViewer/*.swift", [], r"\bWindow\(\"", "Window(\"key\", id:)"),

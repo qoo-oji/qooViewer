@@ -69,7 +69,7 @@ final class InMemoryLibrary {
     let preferences: AppPreferences
     let keyBindings: KeyBindingStore
     /// 上の 5 つの保存先。
-    let backupDefaults: UserDefaults
+    let backupDefaults: SavedSettings
     private let backupSuite: TestDefaultsPool.Lease
 
     init(label: String = "library") throws {

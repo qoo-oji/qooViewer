@@ -193,7 +193,7 @@ struct ShelfCoverSeparationTests {
         #expect(
             library.layouts.bookLayoutSettings(forBookID: item.bookID)?.shelfCoverImageFileName == nil
         )
-        #expect(suite.defaults.bool(forKey: "qooViewer.collections.shelfCoverSeparation") == false)
+        #expect((suite.defaults.value(forKey: "qooViewer.collections.shelfCoverSeparation") as Bool? ?? false) == false)
 
         // 絵が焼けた後に立ち上げ直せば、今度は引き取れる。
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 5), for: item.id)
@@ -204,7 +204,7 @@ struct ShelfCoverSeparationTests {
         #expect(
             library.layouts.bookLayoutSettings(forBookID: item.bookID)?.shelfCoverImageFileName != nil
         )
-        #expect(suite.defaults.bool(forKey: "qooViewer.collections.shelfCoverSeparation"))
+        #expect((suite.defaults.value(forKey: "qooViewer.collections.shelfCoverSeparation") as Bool? ?? false))
     }
 
     // MARK: - 分離後の独立性

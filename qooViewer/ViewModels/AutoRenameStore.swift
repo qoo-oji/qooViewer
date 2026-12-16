@@ -32,20 +32,19 @@ final class AutoRenameStore: ObservableObject {
     /// 利用者が後で名前を変えればパスが変わるので、自然に外れる。
     @Published private(set) var excludedPaths: [String]
 
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
     /// 対象フォルダの居場所の手がかり(型コメント)。実行役(AutoRenameService)もここから読む。
     let records: ItemRecords
 
-    init(defaults: UserDefaults = .standard, records: ItemRecords) {
+    init(defaults: SavedSettings = .app, records: ItemRecords) {
         self.defaults = defaults
         self.records = records
-        if let data = defaults.data(forKey: Self.defaultsKey),
-           let decoded = try? JSONDecoder().decode([AutoRenameRule].self, from: data) {
+        if let decoded = defaults.decoded([AutoRenameRule].self, forKey: Self.defaultsKey) {
             rules = decoded
         } else {
             rules = []
         }
-        excludedPaths = defaults.stringArray(forKey: Self.excludedPathsKey) ?? []
+        excludedPaths = (defaults.value(forKey: Self.excludedPathsKey) as [String]?) ?? []
         adoptLegacyVolumes()
     }
 
@@ -407,8 +406,7 @@ final class AutoRenameStore: ObservableObject {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(rules) else { return }
-        defaults.set(data, forKey: Self.defaultsKey)
+        defaults.encode(rules, forKey: Self.defaultsKey)
     }
 }
 
@@ -456,12 +454,11 @@ final class AutoRenameActivityLog: ObservableObject {
 
     @Published private(set) var entries: [Entry]
 
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.defaultsKey),
-           let decoded = try? JSONDecoder().decode([Entry].self, from: data) {
+        if let decoded = defaults.decoded([Entry].self, forKey: Self.defaultsKey) {
             entries = decoded
         } else {
             entries = []
@@ -488,7 +485,6 @@ final class AutoRenameActivityLog: ObservableObject {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        defaults.set(data, forKey: Self.defaultsKey)
+        defaults.encode(entries, forKey: Self.defaultsKey)
     }
 }

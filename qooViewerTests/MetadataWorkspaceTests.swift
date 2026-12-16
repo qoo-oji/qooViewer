@@ -633,7 +633,7 @@ struct MetadataRulesStoreTests {
         let entry = try #require(store.rules.presetCatalog.entries.first { $0.id == MetadataRulesStore.legacyPresetName })
         #expect(entry.preset.formats.map(\.text) == ["@title - @author"])
         #expect(store.rules.presetCatalog.defaultPreset == MetadataRulesStore.legacyPresetName)
-        #expect(defaults.data(forKey: "qooViewer.metadata.filenameFormats") == nil)
+        #expect((defaults.value(forKey: "qooViewer.metadata.filenameFormats") as Data?) == nil)
 
         // 保存したものを読み直しても残っている。
         // 保存は FileIO の上で走る(段 8)。書き終えるまで条件を待つ。
@@ -660,8 +660,8 @@ struct MetadataRulesStoreTests {
         #expect(entry.preset.note.contains("[@author] @ignore"))
         #expect(entry.preset.note.contains("@author@title"))
         // 外した書式があるので、以前の値は残す。旗は立つので、次の起動でもう一度引き継がない。
-        #expect(defaults.data(forKey: "qooViewer.metadata.filenameFormats") == stored)
-        #expect(defaults.bool(forKey: "qooViewer.metadata.migratedToQooMeta"))
+        #expect((defaults.value(forKey: "qooViewer.metadata.filenameFormats") as Data?) == stored)
+        #expect((defaults.value(forKey: "qooViewer.metadata.migratedToQooMeta") as Bool? ?? false))
         // 保存は FileIO の上で走る(段 8)。書き終えるまで条件を待つ。
         let hash = store.rules.contentHash
         #expect(await eventuallyHere { MetadataRulesStore(url: url, legacyDefaults: defaults).rules.contentHash == hash })
@@ -680,7 +680,7 @@ struct MetadataRulesStoreTests {
 
         let store = MetadataRulesStore(url: url, legacyDefaults: defaults)
         #expect(store.rulesDiff.isEmpty)
-        #expect(defaults.data(forKey: "qooViewer.metadata.filenameFormats") == stored)
+        #expect((defaults.value(forKey: "qooViewer.metadata.filenameFormats") as Data?) == stored)
     }
 
     @Test("以前の既定のままだったら何も引き継がない")

@@ -1242,7 +1242,7 @@ struct ContentView: View {
     /// 寄せて終了しても次回起動時にDockから離れて復元されてしまう不具合があったため、
     /// ここでは生のCGRectをそのまま渡す、より単純で予測可能な方式にしている。
     private func restoreMainWindowFrameIfNeeded(_ window: NSWindow) {
-        guard let saved = UserDefaults.standard.string(forKey: Self.mainWindowFrameDefaultsKey) else { return }
+        guard let saved = (SavedSettings.app.value(forKey: Self.mainWindowFrameDefaultsKey) as String?) else { return }
         let rect = NSRectFromString(saved)
         guard rect.width > 0, rect.height > 0 else { return }
         window.setFrame(rect, display: true)
@@ -1276,7 +1276,7 @@ struct ContentView: View {
                 // ドラッグの毎フレーム ―― 毎秒 60 回前後 ―― UserDefaults へ書いていた)。残る値は同じ。終わりの知らせでは
                 // inLiveResize を見ない(知らせの時点の値を確かめていないので、取りこぼさない側に倒す)。
                 if notification.name == NSWindow.didResizeNotification, window.inLiveResize { return }
-                UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: Self.mainWindowFrameDefaultsKey)
+                SavedSettings.app.set(NSStringFromRect(window.frame), forKey: Self.mainWindowFrameDefaultsKey)
             }
         }
         tokens.add(NotificationCenter.default.addObserver(

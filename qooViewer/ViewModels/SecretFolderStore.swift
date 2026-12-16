@@ -32,20 +32,20 @@ final class SecretFolderStore: ObservableObject {
     @Published private(set) var folders: [String] = []
 
     /// nil なら保存しない(テストの中のアプリ・テスト)。
-    private let defaults: UserDefaults?
+    private let defaults: SavedSettings?
     /// アプリに 1 つのストアか。真なら一覧を `appWideMatcher` にも写す。知らせを受ける側は、テストの作ったストアの知らせを
     /// これで見分けて無視する。
     nonisolated let isAppWideStore: Bool
 
     /// - Parameters:
-    ///   - defaults: 保存先。nil ならメモリの上だけ。**既定は nil** ―― 省いて作ったストアが実物の `UserDefaults.standard` を
-    ///     書き換えないように(テストは共有の状態に触らない。CLAUDE.md)。アプリ(`AppStores`)は `.standard` を渡す。
+    ///   - defaults: 保存先。nil ならメモリの上だけ。**既定は nil** ―― 省いて作ったストアが実物の `SavedSettings.app` を
+    ///     書き換えないように(テストは共有の状態に触らない。CLAUDE.md)。アプリ(`AppStores`)は `.app` を渡す。
     ///   - isAppWide: アプリに 1 つのもの(`AppStores`)。真なら一覧を `appWideMatcher` にも写す。テストの中で作ったストアは写さない
     ///     (共有の状態に触らない)。
-    init(defaults: UserDefaults? = nil, isAppWide: Bool = false) {
+    init(defaults: SavedSettings? = nil, isAppWide: Bool = false) {
         self.defaults = defaults
         isAppWideStore = isAppWide
-        folders = (defaults?.stringArray(forKey: Self.defaultsKey) ?? []).map(MountTable.normalized)
+        folders = ((defaults?.value(forKey: Self.defaultsKey) as [String]?) ?? []).map(MountTable.normalized)
         matcher = Matcher(folders)
         if isAppWideStore { Self.appWideMatcher.withLock { [matcher] in $0 = matcher } }
     }
@@ -180,7 +180,7 @@ final class SecretFolderStore: ObservableObject {
     /// - Returns: 移したフォルダの数(既に移してあれば 0)。
     @discardableResult
     func migrateLegacyExcludedFolders(from rulesStore: MetadataRulesStore) -> Int {
-        guard let defaults, !defaults.bool(forKey: Self.didMigrateLegacyKey) else { return 0 }
+        guard let defaults, !(defaults.value(forKey: Self.didMigrateLegacyKey) as Bool? ?? false) else { return 0 }
         let legacy = rulesStore.legacyExcludedFolders
         let before = folders.count
         add(paths: legacy)
@@ -193,9 +193,9 @@ final class SecretFolderStore: ObservableObject {
     }
 
     /// 移したことをまだ知らせていないか。
-    var hasPendingMigrationNotice: Bool { defaults?.bool(forKey: Self.migrationNoticePendingKey) ?? false }
+    var hasPendingMigrationNotice: Bool { (defaults?.value(forKey: Self.migrationNoticePendingKey) as Bool?) ?? false }
 
     func markMigrationNoticeShown() {
-        defaults?.removeObject(forKey: Self.migrationNoticePendingKey)
+        defaults?.remove(forKey: Self.migrationNoticePendingKey)
     }
 }

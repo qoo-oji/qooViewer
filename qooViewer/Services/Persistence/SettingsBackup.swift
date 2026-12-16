@@ -61,9 +61,9 @@ enum SettingsBackup {
 
     /// いまの環境設定を書き出す。値を持たないキー(= 出荷時の既定のまま)は書かない ――
     /// 取り込み側が「書いてあるキーだけ上書き」なので、書かなければ相手の既定のままになる。
-    static func export(from defaults: UserDefaults) -> ExportedSettings {
+    static func export(from defaults: SavedSettings) -> ExportedSettings {
         var values: [String: ExportedDefaultsValue] = [:]
-        for (key, value) in defaults.dictionaryRepresentation() where isBackupKey(key) {
+        for (key, value) in defaults.store.dictionaryRepresentation() where isBackupKey(key) {
             // 表せない型は飛ばす(ExportedDefaultsValue のコメント)。
             guard let exported = ExportedDefaultsValue(defaultsValue: value) else { continue }
             values[key] = exported
@@ -80,15 +80,15 @@ enum SettingsBackup {
     ///
     /// 値の形も確かめる(2026-09-23 の 3 回目の監査の中 3): 数でない数(JSON には書けないが念のため)と、手元に同じキーの値が
     /// あるのに種類が違う値(真偽値の設定へ文字列など)は書かない。**範囲は読む側が収める**(`AppPreferences.storedDouble`)。
-    static func apply(_ settings: ExportedSettings, to defaults: UserDefaults) -> Int {
+    static func apply(_ settings: ExportedSettings, to defaults: SavedSettings) -> Int {
         var applied = 0
         for (key, value) in settings.values where isBackupKey(key) {
             if case let .double(number) = value, !number.isFinite { continue }
-            if let object = defaults.object(forKey: key), let current = ExportedDefaultsValue(defaultsValue: object),
+            if let object = defaults.store.object(forKey: key), let current = ExportedDefaultsValue(defaultsValue: object),
                !current.isSameKind(as: value) {
                 continue
             }
-            defaults.set(value.defaultsValue, forKey: key)
+            defaults.store.set(value.defaultsValue, forKey: key)
             applied += 1
         }
         return applied

@@ -24,7 +24,7 @@ nonisolated enum NetworkVolumeReading {
     /// `url` の書庫を読み込み層で読むか。
     static func usesStagedReading(for url: URL) -> Bool {
         if isTreatedAsRemoteForTesting(url) { return true }
-        if UserDefaults.standard.object(forKey: preferenceKey) as? Bool == false { return false }
+        if (SavedSettings.app.value(forKey: preferenceKey) as Bool?) == false { return false }
         return MountTable.current().isRemote(url)
     }
 

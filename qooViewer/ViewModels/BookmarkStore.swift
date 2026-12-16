@@ -76,7 +76,7 @@ final class BookmarkStore: ObservableObject {
     @Published var sortOption: ItemSortOption {
         didSet {
             guard sortOption != oldValue else { return }
-            UserDefaults.standard.set(sortOption.rawValue, forKey: Self.sortOptionDefaultsKey)
+            SavedSettings.app.set(sortOption.rawValue, forKey: Self.sortOptionDefaultsKey)
             // groups自体の並びには関与しないためreload()は不要。bookmarks(forBookID:)は
             // 呼び出しの都度この値を見て並べ替えるだけなので、@Publishedによる再描画だけで
             // 画面には反映される。
@@ -88,7 +88,7 @@ final class BookmarkStore: ObservableObject {
     @Published var bookSortOption: ItemSortOption {
         didSet {
             guard bookSortOption != oldValue else { return }
-            UserDefaults.standard.set(bookSortOption.rawValue, forKey: Self.bookSortOptionDefaultsKey)
+            SavedSettings.app.set(bookSortOption.rawValue, forKey: Self.bookSortOptionDefaultsKey)
             // 以前はここでgroups自体も並べ替え直していた(groupsは既にearliestCreatedAt/
             // latestUpdatedAtを持っているため再フェッチは不要、という理由)。しかしgroupsの
             // 並び順を利用している箇所は実際には無く(左ペインのBookmarkEditorView.mergedRowsは
@@ -117,10 +117,10 @@ final class BookmarkStore: ObservableObject {
 
     /// 並べ方を保存先から読み直す(保存データの JSON から環境設定を取り込んだ後)。
     func reloadSortOptionsFromDefaults() {
-        let sort = ItemSortOption(rawValue: UserDefaults.standard.string(forKey: Self.sortOptionDefaultsKey) ?? "")
+        let sort = ItemSortOption(rawValue: (SavedSettings.app.value(forKey: Self.sortOptionDefaultsKey) as String?) ?? "")
             ?? .nameAscending
         if sort != sortOption { sortOption = sort }
-        let bookSort = ItemSortOption(rawValue: UserDefaults.standard.string(forKey: Self.bookSortOptionDefaultsKey) ?? "")
+        let bookSort = ItemSortOption(rawValue: (SavedSettings.app.value(forKey: Self.bookSortOptionDefaultsKey) as String?) ?? "")
             ?? .nameAscending
         if bookSort != bookSortOption { bookSortOption = bookSort }
     }
@@ -131,10 +131,10 @@ final class BookmarkStore: ObservableObject {
     init(records: Records) {
         self.records = records
         self.sortOption = ItemSortOption(
-            rawValue: UserDefaults.standard.string(forKey: Self.sortOptionDefaultsKey) ?? ""
+            rawValue: (SavedSettings.app.value(forKey: Self.sortOptionDefaultsKey) as String?) ?? ""
         ) ?? .nameAscending
         self.bookSortOption = ItemSortOption(
-            rawValue: UserDefaults.standard.string(forKey: Self.bookSortOptionDefaultsKey) ?? ""
+            rawValue: (SavedSettings.app.value(forKey: Self.bookSortOptionDefaultsKey) as String?) ?? ""
         ) ?? .nameAscending
         reload()
 

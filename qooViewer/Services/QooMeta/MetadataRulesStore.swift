@@ -56,7 +56,7 @@ final class MetadataRulesStore {
     ///   - url: 設定ファイル。テストは使い捨ての場所を渡す(共有の状態に触らない)。
     ///   - legacyDefaults: 以前の規則(`MetadataFormatStore`)を読む UserDefaults。nil なら引き継ぎをしない。
     ///   - isAppWide: アプリに 1 つのもの(`AppStores`)。真なら、規則を `appWideRules` にも写す。
-    init(url: URL = MetadataRulesStore.defaultURL, legacyDefaults: UserDefaults? = .standard, isAppWide: Bool = false) {
+    init(url: URL = MetadataRulesStore.defaultURL, legacyDefaults: SavedSettings? = .app, isAppWide: Bool = false) {
         self.url = url
         self.isAppWide = isAppWide
         load()
@@ -323,10 +323,9 @@ final class MetadataRulesStore {
     /// - 以前の値を消すのは、全部を引き継げたときだけ。1 つでも外したら残す(引き継ぎ済みの旗は立てる ―― 同じ書式で
     ///   毎回やり直さない)。
     /// - 組み立てに失敗したら旗も立てない(次の起動でやり直す。qooMeta の版が上がれば通るかもしれない)。
-    private func migrateLegacyFormatsIfNeeded(from defaults: UserDefaults) {
-        guard !defaults.bool(forKey: Self.legacyMigratedKey) else { return }
-        guard let data = defaults.data(forKey: Self.legacyFilenameFormatsKey),
-              let formats = try? JSONDecoder().decode([LegacyFormat].self, from: data).map(\.pattern),
+    private func migrateLegacyFormatsIfNeeded(from defaults: SavedSettings) {
+        guard !(defaults.value(forKey: Self.legacyMigratedKey) as Bool? ?? false) else { return }
+        guard let formats = defaults.decoded([LegacyFormat].self, forKey: Self.legacyFilenameFormatsKey)?.map(\.pattern),
               !formats.isEmpty, formats != Self.legacyDefaultFormats,
               !rules.presetCatalog.names.contains(Self.legacyPresetName) else {
             finishLegacyMigration(in: defaults, removingLegacyValues: true)
@@ -352,12 +351,12 @@ final class MetadataRulesStore {
         finishLegacyMigration(in: defaults, removingLegacyValues: unusable.isEmpty)
     }
 
-    private func finishLegacyMigration(in defaults: UserDefaults, removingLegacyValues: Bool) {
+    private func finishLegacyMigration(in defaults: SavedSettings, removingLegacyValues: Bool) {
         defaults.set(true, forKey: Self.legacyMigratedKey)
         guard removingLegacyValues else { return }
-        defaults.removeObject(forKey: Self.legacyFilenameFormatsKey)
-        defaults.removeObject(forKey: Self.legacyVolumeRulesKey)
-        defaults.removeObject(forKey: Self.legacyExclusionRulesKey)
+        defaults.remove(forKey: Self.legacyFilenameFormatsKey)
+        defaults.remove(forKey: Self.legacyVolumeRulesKey)
+        defaults.remove(forKey: Self.legacyExclusionRulesKey)
     }
 
     /// 以前の書式を、qooMeta が型として読めるもの・読めないものに分ける(順は保つ)。

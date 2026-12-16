@@ -11,7 +11,7 @@ import Testing
 /// コレクションの中へ入った/出たときに必ず捨てなければならない(選択の捨て方は didSet に
 /// 集約してあり、画面側は自前で消さない)。編集モードの出入りでは捨てない(2026-09-27 から、選択はモードの外でもできる)。
 ///
-/// 保存先は `UserDefaults.standard` ではなくその場限りの suite
+/// 保存先は `SavedSettings.app` ではなくその場限りの suite
 /// (テストは実物のアプリの中で走るため。PreferencesSuite のコメント参照)。
 @MainActor
 struct WelcomeLibraryStateTests {

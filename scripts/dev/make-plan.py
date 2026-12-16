@@ -24,7 +24,7 @@
 手順(毎回この順。2026-12-15 の DB 段 6 で通した順を書き残した)
   1. 台帳の材料: 直前の CI の Build の成果物 `resource-ledger` を `gh run download <run> -n resource-ledger -D <dir>/mat` で取り、
      `scripts/ledger/build-ledger.sh <dir>/mat <dir>/out` で `<dir>/out/ledger` を作る。手元のビルドからは作らない(Xcode の版で答えが違う)。
-  2. 雛形: --types に変える @Model の型、--callees に窓口・ストアなど呼ばれる側の型を渡す。出力は docs/plans/<名前>-<日付>.md と .touch.tsv。
+  2. 雛形: --types に変える @Model の型(設定の層なら NSUserDefaults・AppStorage)、--callees に窓口・ストアなど呼ばれる側の型を渡す。出力は docs/plans/<名前>-<日付>.md と .touch.tsv。
   3. 表を埋める。表 2 の「仕様の行」は docs・MANUAL の行番号まで書く。
   4. --check → 照合役(.claude/agents/spec-conformance-reviewer.md)→ 指摘を振り分けて直す。振り分けの表は <計画>.review.md に置く
      (計画のファイルに 7 つの表のほかの節を足すと --check が落ちる)。
@@ -92,7 +92,7 @@ def touch_rows(ledger, types, callees, compiler_sites):
     ops = collections.defaultdict(set)
     for line in open(os.path.join(ledger, "occ.tsv"), encoding="utf-8"):
         c = line.rstrip("\n").split("\t")
-        if len(c) < 9 or c[3] != "DB":
+        if len(c) < 9 or c[3] not in ("DB", "PREF"):
             continue
         parts = c[5].split("|")
         if len(parts) >= 3 and parts[1] in types:
@@ -175,7 +175,7 @@ def consumed(path, base):
     if not touch:
         unused.append(f"触る所の一覧 {touch_path} が無い")
     rows5 = touch + [r[:2] for r in sections.get(TABLES[4][0], [])[2:] if r]
-    code = subprocess.run(["git", "grep", "-h", "-e", "func ", "-e", "@Test"], capture_output=True, text=True, cwd=ROOT).stdout
+    code = subprocess.run(["git", "grep", "--untracked", "-h", "-e", "func ", "-e", "@Test"], capture_output=True, text=True, cwd=ROOT).stdout
     for i, col in ((2, 0), (5, 1)):
         for r in sections.get(TABLES[i][0], [])[2:]:
             name = re.sub(r"[`(].*", "", r[col]).strip()
@@ -186,22 +186,22 @@ def consumed(path, base):
     for f in sorted(changed):
         if f.endswith(".swift") and f not in planned:
             unused.append(f"計画に無い変更: {f}(一覧と表 5 に無い)")
-    # 計画に無い関数の変更(ファイルは計画にあっても、表 5 に無い関数を変えたら止める)。行を囲む宣言(func・init・var・subscript)の名前で照らす
+    # 計画に無い関数の変更(ファイルは計画にあっても、表 5 に無い関数を変えたら止める)。行を囲む宣言(func・init・var・let・subscript)の名前で照らす
     planned_funcs = collections.defaultdict(set)
     for r in rows5:
         if len(r) > 1 and r[1] == "(ファイルの先頭)":
-            # 型の直下の let や import など、囲む宣言(func・init・var・subscript)が無い行
+            # 型の直下の let や import など、囲む宣言(func・init・var・let・subscript)が無い行
             planned_funcs[r[0].split(":")[0]].add(r[1])
         elif len(r) > 1 and r[1]:
             name = re.sub(r"^(?:getter|setter|modify|_modify|didSet|willSet|init):", "", r[1].split("(")[0].split(".")[-1])
             planned_funcs[r[0].split(":")[0]].add(name or "init")
-    decl = re.compile(r"^\s*(?:@[\w()\": ,.]+\s+)*(?:(?:public|private|fileprivate|internal|static|class|final|nonisolated|override|mutating|lazy|convenience|required|@MainActor)\s+)*(?:func\s+(\w+)|(init)\b|var\s+(\w+)|subscript)")
+    decl = re.compile(r"^\s*(?:@[\w()\": ,.]+\s+)*(?:(?:public|private|fileprivate|internal|static|class|final|nonisolated|override|mutating|lazy|convenience|required|@MainActor)\s+)*(?:func\s+(\w+)|(init)\b|var\s+(\w+)|let\s+(\w+)|subscript)")
     def enclosing(lines, ln):
         for k in range(min(ln, len(lines)) - 1, -1, -1):
             m = decl.match(lines[k])
             indent = len(lines[k]) - len(lines[k].lstrip())
             # 型の直下の宣言だけ(関数の中のローカルな var は囲む宣言ではない)。入れ子の型の中は 8 まで
-            if m and (indent <= 4 or (indent <= 8 and not m.group(3))):
+            if m and (indent <= 4 or (indent <= 8 and not (m.group(3) or m.group(4)))):
                 return next((g for g in m.groups() if g), "subscript")
         return "(ファイルの先頭)"
     for f in sorted(changed):

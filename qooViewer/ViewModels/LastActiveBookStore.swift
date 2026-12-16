@@ -40,10 +40,10 @@ enum LastActiveBookStore {
     /// 見ると、開いている間に同じパスへ置き換えられた本(Finder の「置き換える」・ダウンロードし直し)で古い記録が残り、ブックマークが
     /// ゴミ箱へ入った前のファイルを指したまま、次の起動で開き直せなかった(2026-10-05 のコードレビュー)。確かめの stat もメインの外。
     @discardableResult
-    static func record(url: URL, records: ItemRecords, defaults: UserDefaults = .standard) -> Task<Void, Never> {
-        let key = ObjectIdentifier(defaults)
+    static func record(url: URL, records: ItemRecords, defaults: SavedSettings = .app) -> Task<Void, Never> {
+        let key = defaults
         // 記録がまだ残っているかも見る(保存先の中身が外で消された ―― テストの保存先が作り直された ―― ときは書き直す)。
-        let recorded = defaults.string(forKey: pathDefaultsKey) != nil ? lastRecorded[key] : nil
+        let recorded = (defaults.value(forKey: pathDefaultsKey) as String?) != nil ? lastRecorded[key] : nil
         recordGenerations[key, default: 0] &+= 1
         let generation = recordGenerations[key]
         return Task { @MainActor in
@@ -57,34 +57,34 @@ enum LastActiveBookStore {
             // いま作ったブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
             records.register(url.path, anchors: made, owner: .lastBook)
             defaults.set(url.path, forKey: pathDefaultsKey)
-            defaults.removeObject(forKey: legacyDefaultsKey)
+            defaults.remove(forKey: legacyDefaultsKey)
             lastRecorded[key] = (url.path, made.fileNodeIdentifier)
         }
     }
 
     /// この起動の中で書き終えた記録の本のパスとファイル(`record` のコメント)。保存先ごと。
-    private static var lastRecorded: [ObjectIdentifier: (path: String, node: FileNodeIdentifier?)] = [:]
+    private static var lastRecorded: [SavedSettings: (path: String, node: FileNodeIdentifier?)] = [:]
 
     /// 記録・消去の世代(`record` のコメント)。後から呼ばれたものが勝つ。保存先ごとに数える(テストは保存先を分けて並行に走る。
     /// 別の保存先への記録で自分の記録が捨てられないように)。
-    private static var recordGenerations: [ObjectIdentifier: Int] = [:]
+    private static var recordGenerations: [SavedSettings: Int] = [:]
 
     /// アクティブなウインドウ/タブが「何も本を開いていない状態(ウェルカム画面)」になった
     /// ときに呼ぶ。記録をクリアすることで、次回起動時に誤って本を復元してしまわないようにする
     /// (終了時にウェルカム画面を見ていたなら、次回もウェルカム画面から始まるのが正しい)。
-    static func clear(defaults: UserDefaults = .standard) {
+    static func clear(defaults: SavedSettings = .app) {
         // 作っている最中の記録があっても、届いたときに書かせない(`record` のコメント)。
-        recordGenerations[ObjectIdentifier(defaults), default: 0] &+= 1
-        lastRecorded[ObjectIdentifier(defaults)] = nil
-        defaults.removeObject(forKey: pathDefaultsKey)
-        defaults.removeObject(forKey: legacyDefaultsKey)
+        recordGenerations[defaults, default: 0] &+= 1
+        lastRecorded[defaults] = nil
+        defaults.remove(forKey: pathDefaultsKey)
+        defaults.remove(forKey: legacyDefaultsKey)
     }
 
     /// 記録そのもの(ブックマークのデータ。記録 ―― `ItemRecords` ―― から 1 回の問い合わせで引く)。起動時の確かめは、これを
     /// メインで先に読んでから解決だけをメインの外で行う ―― 確かめている間にウインドウがキーになると、本を開いていない状態として
     /// 記録が消される(`clear`)ため。2026-12-13 より前の記録(パスが無くブックマークだけ)は、次に記録するまでそちらを返す。
-    static func recordedBookmarkData(records: ItemRecords, defaults: UserDefaults = .standard) -> Data? {
-        guard let path = recordedPath(defaults: defaults) else { return defaults.data(forKey: legacyDefaultsKey) }
+    static func recordedBookmarkData(records: ItemRecords, defaults: SavedSettings = .app) -> Data? {
+        guard let path = recordedPath(defaults: defaults) else { return (defaults.value(forKey: legacyDefaultsKey) as Data?) }
         return records.anchorsNow(for: [path])[path]?.bookmarkData
     }
 
@@ -92,7 +92,7 @@ enum LastActiveBookStore {
     /// (`BookRecordRelocator`・`FoundMoves` の受け手)と同じ知らせで呼ぶ ―― 記録は新しいパスの鍵へ移るので、パスが古いままだと
     /// ブックマークが引けず、次の起動で開き直せない(以前はブックマークだけを持っていたので、どこへ動いても追えた)。記録の手がかりも
     /// 新しい鍵へ写す(履歴と同じ。`RecentFilesStore.relocate` のコメント ―― 付け替えが来ない本でも開き直せるように)。
-    static func relocate(using change: FileSystemChange, records: ItemRecords, defaults: UserDefaults = .standard) {
+    static func relocate(using change: FileSystemChange, records: ItemRecords, defaults: SavedSettings = .app) {
         guard let path = recordedPath(defaults: defaults), let moved = change.relocatedPath(for: path), moved != path else { return }
         RecentFilesStore.copyAnchors([path: moved], records: records, owner: .lastBook)
         defaults.set(moved, forKey: pathDefaultsKey)
@@ -100,8 +100,8 @@ enum LastActiveBookStore {
     }
 
     /// 記録した本のパス(起動の準備で `ItemRecords.keep` へ渡す ―― 札 `.lastBook` の鍵はこれで全部)。
-    static func recordedPath(defaults: UserDefaults = .standard) -> String? {
-        defaults.string(forKey: pathDefaultsKey)
+    static func recordedPath(defaults: SavedSettings = .app) -> String? {
+        (defaults.value(forKey: pathDefaultsKey) as String?)
     }
 
     /// 記録のブックマークから URL を解決する。指しているファイル/フォルダが実際にはもう存在しない(削除・移動された)場合は nil を返す。
