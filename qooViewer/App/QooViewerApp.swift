@@ -5,7 +5,7 @@ import Combine
 import StackNestViewerKit
 
 /// アプリ構造体自体を明示的に@MainActorにしておく。SwiftUIのAppプロトコル自体、bodyなどの
-/// 要求はもともと@MainActorだが、ストアをModelContext付きで組み立てるための独自init()を
+/// 要求はもともと@MainActorだが、ストアを保存データ付きで組み立てるための独自init()を
 /// 追加した際、他の@StateObjectプロパティ(recentFilesなど)の宣言時デフォルト値の評価まわりで
 /// 分離状態があいまいになり、「main actor-isolated instance method 'reload()' in a synchronous
 /// nonisolated context」のようなビルドエラーが連鎖する事象があったため、型そのものに明示しておく。
@@ -127,7 +127,7 @@ struct QooViewerApp: App {
     /// 前回終了時のmainウインドウのフレーム(無ければnil)。
     /// キー文字列はContentView.mainWindowFrameDefaultsKeyと同じもの(そちらのコメント参照)。
     private static let savedMainWindowFrame: CGRect? = {
-        guard let saved = UserDefaults.standard.string(forKey: "qooViewer.mainWindowFrame")
+        guard let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?)
         else { return nil }
         let rect = NSRectFromString(saved)
         guard rect.width > 0, rect.height > 0 else { return nil }
@@ -158,13 +158,16 @@ struct QooViewerApp: App {
         BookLibrary.self, BookCollection.self, CollectionItem.self,
         // ItemRecord(項目ごとの居場所の手がかりの記録。窓口 C)は 2026-12-13 に足した(StoreSchemaGuard の世代 8)。
         ItemRecord.self,
+        // RecentBook・CoverRedoBook・CorpusBook(本ごとの 3 つの一覧 ―― 履歴・ライブラリ機能が OFF の間に表紙の指定が変わった本・
+        // メタデータ生成の母体の記録)は 2026-12-16 に足した(StoreSchemaGuard の世代 10。DB 段 11)。
+        RecentBook.self, CoverRedoBook.self, CorpusBook.self,
     ]
 
     /// スキーマの移行に失敗した場合に、ストアファイルを削除して作り直せるよう、URLを
     /// 参照できる明示的なModelConfigurationを介して構築する(`ModelContainer(for:)`の
     /// 簡易版だと、失敗時に削除すべきファイルのURLを得る手段が無い)。
     /// ResetDataSettingsView(環境設定「リセット」タブ)からもストアの実ファイルを直接削除できる
-    /// よう、privateではなく通常のアクセスレベルにしてある(詳細はdeleteStoreFilesのコメント参照)。
+    /// よう、privateではなく通常のアクセスレベルにしてある(詳細はRecordStoreFiles.deleteStoreFilesのコメント参照)。
     static let modelConfiguration = ModelConfiguration(schema: modelSchema)
 
     /// SwiftDataのモデルコンテナ。`.modelContainer(for:)`という簡易版ではなく明示的な
@@ -192,20 +195,20 @@ struct QooViewerApp: App {
     /// 自分の意思で同じことを手動で行うための機能で、こちらは正常に起動できている場合のみ
     /// 使える。両方を用意することで、「起動できる場合」「起動できない場合」のどちらでも
     /// リセットできるようにしている)
-    // privateでないのは、SwiftData系ストアの生成時にAppStores.initがmainContextを取り出すため。
+    // privateでないのは、Dependencies.live()がこの容れ物を行の窓口へ渡すため。
     static let modelContainer: ModelContainer = {
         // 環境設定「リセット」で予約された削除が、終了前に落ちるなどして残っていれば
         // ここで行う(scheduleStoreReset参照)。併せて、本体の無い`-wal`/`-shm`だけが
         // 残っている状態も片付ける(本体を消した直後の書き込みでSQLiteが作り直したもの。
         // 本体と対応しないWALはSQLiteが無視するが、無用なファイルを残さない)。
         performPendingStoreResetIfNeeded()
-        removeOrphanedAuxiliaryStoreFiles(at: modelConfiguration.url)
+        RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles(at: modelConfiguration.url)
         // **開く前に**、このストアが新しいqooViewerのものではないかを確かめる
         // (StoreSchemaGuardの型コメント。古いアプリで開くと、SwiftDataが黙って列を消す)。
         confirmOpeningNewerStoreIfNeeded(at: modelConfiguration.url)
         do {
             let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
-            StoreSchemaGuard.recordOpened(in: .standard)
+            StoreSchemaGuard.recordOpened(in: .app)
             return container
         } catch {
             NSLog("qooViewer: ModelContainer creation failed, will ask the user whether to reset the store: \(error)")
@@ -213,7 +216,7 @@ struct QooViewerApp: App {
             // 空きが無い・保存データのフォルダへ書けないなら、消しても開けない(2026-10-25 のハング・クラッシュの監査 A4-4)。
             // 以前はどんな失敗でも「削除して続行」を勧め、消した後の作り直しもやはり失敗して落ち、保存データは無駄に失われていた。
             // その場合は消さずに理由を伝えて終わる。
-            if storeFolderCannotBeWritten(storeURL: modelConfiguration.url) {
+            if RecordStoreFiles.storeFolderCannotBeWritten(storeURL: modelConfiguration.url) {
                 let alert = NSAlert()
                 alert.alertStyle = .critical
                 alert.messageText = String(localized: "Your saved data can’t be opened.", language: AppLanguage.currentLocale)
@@ -250,10 +253,10 @@ struct QooViewerApp: App {
                 exit(0)
             }
 
-            deleteStoreFiles(at: modelConfiguration.url)
+            RecordStoreFiles.deleteStoreFiles(at: modelConfiguration.url)
             do {
                 let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
-                StoreSchemaGuard.recordOpened(in: .standard)
+                StoreSchemaGuard.recordOpened(in: .app)
                 return container
             } catch {
                 let failureAlert = NSAlert()
@@ -270,21 +273,6 @@ struct QooViewerApp: App {
             }
         }
     }()
-
-    /// 保存データの置き場所に書けないか(空きが 10MB 未満・フォルダかストアのファイルに書けない)。ストアを開けなかったときに、
-    /// 消しても直らない失敗かを見分ける(modelContainer)。空きの閾値は、消して作り直す空のストアすら書けない量(大きくすると、
-    /// 版が合わないなど空きと関係ない失敗でも、たまたま空きが少ないだけで「削除して続行」を出さなくなる ―― 直しのレビュー)。
-    /// 起動の最初の 1 回だけで、置き場所はアプリのコンテナ(ローカル)。
-    private static func storeFolderCannotBeWritten(storeURL: URL) -> Bool {
-        let fileManager = FileManager.default
-        let folder = storeURL.deletingLastPathComponent()
-        if fileManager.fileExists(atPath: folder.path), !fileManager.isWritableFile(atPath: folder.path) { return true }
-        if fileManager.fileExists(atPath: storeURL.path), !fileManager.isWritableFile(atPath: storeURL.path) { return true }
-        let capacity = (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage
-        if let capacity, capacity < 10 * 1024 * 1024 { return true }
-        return false
-    }
 
     /// 表示メニューの「サイドパネルを表示/隠す」⌃⌘S。本を開いている間の項目と、3つともOFF(ライブラリ・ファイルブラウザ・スマートライブラリ)のホームの項目で共用する(呼ぶ側が
     /// 環境設定「サイドパネルを有効にする」を見て、OFFなら丸ごと省く)。
@@ -449,7 +437,7 @@ struct QooViewerApp: App {
         let verdict = StoreSchemaGuard.verdict(
             storeHashes: StoreSchemaGuard.storeHashes(at: url),
             currentHashes: StoreSchemaGuard.currentHashes(for: modelTypes),
-            recordedGeneration: StoreSchemaGuard.recordedGeneration(in: .standard)
+            recordedGeneration: StoreSchemaGuard.recordedGeneration(in: .app)
         )
         guard verdict == .newerStore else { return }
         NSLog("qooViewer: the store was written by a newer version; asking before opening it")
@@ -468,26 +456,6 @@ struct QooViewerApp: App {
         let quitButton = alert.addButton(withTitle: String(localized: "Quit", language: locale))
         quitButton.keyEquivalent = "\u{1b}"
         guard alert.runModal() == .alertFirstButtonReturn else { exit(0) }
-    }
-
-    /// SwiftDataのストア本体、および付随するWAL/SHMファイル(SQLiteの補助ファイル)を削除する。
-    /// これらが残っていると、ストア本体だけ削除してもデータの一部が復元されてしまうことがある。
-    ///
-    /// ResetDataSettingsView(環境設定「リセット」タブ)からも同じ実装を使い回すため、privateでは
-    /// なくしてある。以前はそちらのリセットボタンはModelContext経由で各モデルの行を個別に
-    /// delete()するだけだったが、それだとストア自体のスキーマ・リレーションが壊れている場合
-    /// (実際に、Bundle Identifierが同じ古いビルドが同じストアファイルを開いてしまい、
-    /// リレーションが壊れたと見られる事例が報告された)、削除操作自体が正しいデータを対象に
-    /// できているとは限らない。ここでのファイル自体の削除であれば、ストアの内容がどれだけ
-    /// 壊れていても関係なく、次回起動時に完全にまっさらな状態のストアを新規作成させられる。
-    static func deleteStoreFiles(at url: URL) {
-        let fileManager = FileManager.default
-        let directory = url.deletingLastPathComponent()
-        let baseName = url.lastPathComponent
-        for suffix in ["", "-wal", "-shm"] {
-            let candidate = directory.appendingPathComponent(baseName + suffix)
-            try? fileManager.removeItem(at: candidate)
-        }
     }
 
     /// 環境設定「リセット」(ResetDataSettingsView)が「すべて削除」を予約するためのUserDefaultsキー。
@@ -512,8 +480,8 @@ struct QooViewerApp: App {
 
     /// 「すべてのデータを削除」を予約する(ResetDataSettingsView.performReset参照)。
     static func scheduleFullReset() {
-        UserDefaults.standard.set(true, forKey: pendingStoreResetDefaultsKey)
-        UserDefaults.standard.set(true, forKey: pendingFullResetDefaultsKey)
+        SavedSettings.app.set(true, forKey: pendingStoreResetDefaultsKey)
+        SavedSettings.app.set(true, forKey: pendingFullResetDefaultsKey)
     }
 
     /// 全削除で消す、qooMeta の設定(読み方の規則・除外フォルダ・以前の下書き)とスマートライブラリの一覧のフォルダ
@@ -521,10 +489,8 @@ struct QooViewerApp: App {
     /// スマートライブラリの一覧は全冊のパス・書誌・読書の進みを持つ)。
     /// メタデータ生成の母体の記録(`MetadataCorpusStore`。コレクションとスマートライブラリの全冊のパス)も同じく消す
     /// (2026-09-23 の 3 回目の監査の中 11。以前は残っていた)。
-    static var metadataAndSmartLibraryDirectories: [URL] {
-        [MetadataRulesStore.defaultURL.deletingLastPathComponent(),
-         SmartLibraryCatalog.defaultCacheURL?.deletingLastPathComponent(),
-         MetadataCorpusStore.defaultURL?.deletingLastPathComponent()].compactMap { $0 }
+    static var metadataAndSmartLibraryFolders: [DocumentFolder] {
+        [DocumentFolder.metadataRules] + [DocumentFolder.smartLibrary, DocumentFolder.metadataCorpus].compactMap { $0 }
     }
 
     /// 予約があればストアの実ファイル(全削除の予約ならキャッシュとUserDefaultsも)を消し、
@@ -532,22 +498,22 @@ struct QooViewerApp: App {
     /// - Parameters:
     ///   - defaults: 予約を読む保存先。既定は実際のアプリのもの。
     ///   - storeURL: ストア本体のURL。nilなら実際のアプリのストア。
-    ///   - domainName: 全削除で丸ごと消す`UserDefaults`のドメイン名。nilならこのアプリのもの。
-    ///   - cacheDirectories: 全削除で消すディスクキャッシュとカバー画像。nilなら実際のアプリの3つ。
-    ///   - replaceBackupJournalURL: 全削除で消す「置き換える」の退避の記録。nilなら実際のアプリのもの
-    ///     (ReplaceBackupJournal.defaultStorageURL。テスト中はプロセスごとの一時フォルダを指す)。
+    ///   - folders: 全削除で消す置き場(ディスクキャッシュ・カバー画像・規則・一覧)。nilなら実際のアプリのもの
+    ///     (`DocumentFolder.resetTargets`)。
+    ///   - replaceBackups: 全削除で消す「置き換える」の退避の記録。nilなら実際のアプリのもの
+    ///     (DocumentRef.replaceBackups。テスト中はプロセスごとの一時フォルダを指す)。
     ///
-    ///   5つとも**テストのための口**で、既定はこれまでどおり実際のアプリのものを見る
+    ///   4つとも**テストのための口**で、既定はこれまでどおり実際のアプリのものを見る
     ///   (通常経路の差分ゼロ)。テストがこれを既定のまま呼ぶと、実物のストアとキャッシュと
     ///   環境設定を消してしまう。
     static func performPendingStoreResetIfNeeded(
-        defaults: UserDefaults = .standard, storeURL: URL? = nil, domainName: String? = nil,
-        cacheDirectories: [URL]? = nil, replaceBackupJournalURL: URL? = nil
+        defaults: SavedSettings = .app, storeURL: URL? = nil,
+        folders: [DocumentFolder]? = nil, replaceBackups: DocumentRef? = nil
     ) {
-        guard defaults.bool(forKey: pendingStoreResetDefaultsKey) else { return }
-        deleteStoreFiles(at: storeURL ?? modelConfiguration.url)
-        defaults.removeObject(forKey: pendingStoreResetDefaultsKey)
-        guard defaults.bool(forKey: pendingFullResetDefaultsKey) else { return }
+        guard (defaults.value(forKey: pendingStoreResetDefaultsKey) as Bool? ?? false) else { return }
+        RecordStoreFiles.deleteStoreFiles(at: storeURL ?? modelConfiguration.url)
+        defaults.remove(forKey: pendingStoreResetDefaultsKey)
+        guard (defaults.value(forKey: pendingFullResetDefaultsKey) as Bool? ?? false) else { return }
 
         // ディスクキャッシュ。ResetDataSettingsViewが予約時にも消しているが、その後の終了までに
         // 書かれたぶん(ページ寸法の書き戻しなど)を取りこぼさないよう、ここでもう一度消す。
@@ -555,43 +521,22 @@ struct QooViewerApp: App {
         // コレクション表紙の元画像と焼いた札の絵も入れる(ResetDataSettingsView.performResetと
         // 同じ範囲)。以前はこの経路にだけ入っておらず、終了前に落ちた場合の全削除では残っていた
         // (元画像は参照を失って隔離されるだけで、30日間ディスクに残る)。
-        let directories = cacheDirectories
-            ?? ([ThumbnailDiskCache.shared.directory, BookPageListCache.shared.directoryURL,
-                 CollectionTileImageStore.defaultDirectory(), FileBrowserThumbnailDiskCache.shared.directory]
-                .compactMap { $0 }
-                + [CollectionCoverStore.defaultDirectory(), CollectionCoverSourceStore.defaultDirectory()]
-                + Self.metadataAndSmartLibraryDirectories)
-        for directory in directories {
-            try? FileManager.default.removeItem(at: directory)
+        // 起動の組み立ての中で、ストアを開く前に順に行う(FileIO へ移さない例外。段 10 の計画の表 1 の 4)。
+        DocumentFolder.onMainThread {
+            for folder in folders ?? DocumentFolder.resetTargets {
+                folder.removeAll()
+            }
         }
         // 「置き換える」の退避の記録(ReplaceBackupJournal)も消す(2026-09-14、ユーザー判断)。記録が消えると、途中で落ちて
         // 隠しフォルダ(.qooViewer-replace-<UUID>/)に残った元の項目は次の起動で戻されず、知らされもしない。それでも
         // 「このアプリが保存したすべて」に含める。予約時(ResetDataSettingsView.performReset)には消さない ――
         // 終了までの間に走る置き換えが記録を必要とするため。AppStores.init でこれを済ませてから ReplaceBackupRecovery が走る。
-        try? FileManager.default.removeItem(at: replaceBackupJournalURL ?? ReplaceBackupJournal.defaultStorageURL())
-        // UserDefaultsのドメインを丸ごと消す(環境設定・割り当て・履歴・ウインドウの位置・
-        // 表示言語のAppleLanguages上書きなど)。フォルダのアクセス権だけは控えて書き戻す。
+        let journal = replaceBackups ?? .replaceBackups
+        DocumentFolder.onMainThread { journal.folder.remove(journal.name) }
+        // 設定の保存先を丸ごと消す(環境設定・割り当て・履歴・ウインドウの位置・
+        // 表示言語のAppleLanguages上書きなど)。フォルダのアクセス権だけは控えて書き戻す(SavedSettings.removeAll)。
         // 予約のキー自身もドメインごと消えるので、取り下げは要らない。
-        let folderAccess = defaults.object(forKey: FolderAccessStore.defaultsKey)
-        if let domain = domainName ?? Bundle.main.bundleIdentifier {
-            defaults.removePersistentDomain(forName: domain)
-        }
-        if let folderAccess {
-            defaults.set(folderAccess, forKey: FolderAccessStore.defaultsKey)
-        }
-    }
-
-    /// ストア本体が無いのに`-wal`/`-shm`だけが残っていれば消す(modelContainerのコメント参照)。
-    /// privateでないのはテストのため(このアプリのストアには触れない別のURLを渡して確かめる)。
-    static func removeOrphanedAuxiliaryStoreFiles(at url: URL) {
-        let fileManager = FileManager.default
-        guard !fileManager.fileExists(atPath: url.path) else { return }
-        let directory = url.deletingLastPathComponent()
-        let baseName = url.lastPathComponent
-        for suffix in ["-wal", "-shm"] {
-            let candidate = directory.appendingPathComponent(baseName + suffix)
-            try? fileManager.removeItem(at: candidate)
-        }
+        defaults.removeAll(keeping: [FolderAccessStore.defaultsKey])
     }
 
     /// 環境設定「表示言語」を実際のLocaleに変換したもの。「システムに従う」のときはnilを渡し、
@@ -602,15 +547,14 @@ struct QooViewerApp: App {
         preferences.displayLanguage.locale
     }
 
-    /// ストアはmodelContainerから作ったModelContextを必要とするため、他のStateObjectと
+    /// ストアはmodelContainerから作った行の窓口を必要とするため、他のStateObjectと
     /// 違って宣言時のデフォルト値だけでは初期化できない。そのためこのinit()で明示的に組み立てる
     /// (modelContainer自身は宣言時のデフォルト値でそのまま初期化される。他の@StateObjectプロパティも
     /// 同様に、ここで触れていないものは宣言時のデフォルト値がそのまま使われる)。
     ///
-    /// BookmarkStore/LayoutStore等には、いずれも`QooViewerApp.modelContainer.mainContext`
-    /// (メインスレッド用の既定ModelContext。`.modelContainer(modelContainer)`経由でContentView/
-    /// ResetDataSettingsView/ViewerViewModel側の`@Environment(\.modelContext)`にも同じインスタンスが
-    /// 注入される)をそのまま渡し、アプリ全体で単一のModelContextに統一している。
+    /// ModelContextはアプリ全体で1つで、保存データの行の窓口(`Records`)の実行者だけが持つ(2026-12-16 の段 8。
+    /// それまではストアと`@Environment(\.modelContext)`が`QooViewerApp.modelContainer.mainContext`を共有していた)。
+    /// ストアと画面は窓口の値の行だけを使う。下は、コンテキストを1つにした経緯。
     ///
     /// 以前はお気に入り(削除済み)/BookmarkStore/LayoutStoreそれぞれに`ModelContext(modelContainer)`で
     /// 専用の(互いに素の)ModelContextを個別に作っていた。この構成では、例えば「編集ウインドウ
@@ -647,6 +591,10 @@ struct QooViewerApp: App {
         let stores = AppStores()
         _stores = StateObject(wrappedValue: stores)
         _menuBarRefresher = StateObject(wrappedValue: MenuBarMenuRefresher(observing: stores))
+        // 終了の前に保存を待つ窓口(applicationWillTerminate)。以前は主ウインドウの onAppear で渡していて、主ウインドウが出ないまま
+        // 終わると待たなかった(2026-12-17 のレビュー)。ここで渡した値が AppKit の呼ぶ delegate に届くことは、テストのホストで
+        // onAppear の代入を外して確かめた(SwiftUI の delegate の中の AppDelegate を見て records が入っていた)。
+        appDelegate.records = stores.records
         // メニューバーの言語を起動時の値で決めておく(AppLanguage.menuBarLocale のコメント。監査 M-7)。
         _ = AppLanguage.menuBarLocale
         #if DEBUG
@@ -705,6 +653,8 @@ struct QooViewerApp: App {
             .environment(\.collectionAdding, collectionAddingContext)
             // 描画では読まないストアを購読せずに渡す(UnobservedStores。2026-10-05 の効率の監査 B9)。
             .environment(\.unobservedStores, unobservedStores)
+            // 保存データの行の窓口(2026-12-14 の段 1)。行を読み書きする画面へ届ける。
+            .environment(\.records, stores.records)
     }
 
     /// 購読せずに渡すストア(UnobservedStores)。
@@ -836,7 +786,6 @@ struct QooViewerApp: App {
         // "main"ウインドウを作る(実機で確認済み)。
         .handlesExternalEvents(matching: suppressesExternalEventWindows ? [] : ["*"])
         .restorationBehavior(.disabled)
-        .modelContainer(QooViewerApp.modelContainer)
         .commands {
             // アプリのメニューの「qooViewer について」の下(macOS の慣習の位置。2026-10-10、Sparkle)。
             // 確認の最中・アップデーターが動いていない(Debug・鍵の無いビルド)ときは淡色。読む値は
@@ -1754,7 +1703,6 @@ struct QooViewerApp: App {
         // させない(下の"main" WindowGroupのコメント参照)。
         .handlesExternalEvents(matching: [])
         .restorationBehavior(.disabled)
-        .modelContainer(QooViewerApp.modelContainer)
         .environment(\.locale, locale)
 
         // シークレットウインドウ(File › 新規シークレットウインドウ)専用のWindowGroup。
@@ -1787,7 +1735,6 @@ struct QooViewerApp: App {
         // させない(下の"main" WindowGroupのコメント参照)。
         .handlesExternalEvents(matching: [])
         .restorationBehavior(.disabled)
-        .modelContainer(QooViewerApp.modelContainer)
         .environment(\.locale, locale)
 
         // 「新規ノーマルウインドウ」(File メニュー / Dockアイコンの右クリック)専用の
@@ -1816,7 +1763,6 @@ struct QooViewerApp: App {
         // させない(下の"main" WindowGroupのコメント参照)。
         .handlesExternalEvents(matching: [])
         .restorationBehavior(.disabled)
-        .modelContainer(QooViewerApp.modelContainer)
         .environment(\.locale, locale)
 
         Settings {
@@ -1831,9 +1777,8 @@ struct QooViewerApp: App {
                 // (ResetDataSettingsView参照。ユーザー要望)。
                 .environmentObject(recentFiles)
                 // 「リセット」タブ(ResetDataSettingsView)がbookmarkStoreの
-                // 一括削除メソッド、および@Environment(\.modelContext)経由でBookReadingStateを
-                // 直接操作する必要があるため、他のScene(WindowGroup)と同様にここでも
-                // bookmarkStore/modelContainerを渡す。
+                // 一括削除メソッド、および行の窓口経由で読書位置を操作する必要があるため、
+                // 他のScene(WindowGroup)と同様にここでもbookmarkStore/窓口を渡す。
                     .environmentObject(bookmarkStore)
                 .environmentObject(layoutStore)
                 // 「シークレットフォルダ」(2026-10-03)。一覧と、フォルダの中に残っている保存データ・履歴の削除。
@@ -1842,7 +1787,7 @@ struct QooViewerApp: App {
                 .environmentObject(collectionStore)
                 // 「一般」▸「アップデート」が、アップデーターが動いているか(Debug では動かない)で淡色を決める。
                 .environmentObject(stores.appUpdater)
-                .modelContainer(QooViewerApp.modelContainer)
+                .environment(\.records, stores.records)
                 .environment(\.locale, locale)
         }
         // 環境設定ウインドウを初めて開いたときの大きさ。
@@ -1883,8 +1828,7 @@ struct QooViewerApp: App {
         // 扱っていたが、当時の「お気に入りの編集」ウインドウ(削除済み)と見た目・操作感を揃えるため、
         // すべての本を横断して編集できる2ペイン構成に変更した。さらに4節により、ページ
         // レイアウト制御(BookLayoutSettings/PageLayoutOverride)の編集も同じウインドウへ統合した。
-        // データの実体はbookmarkStore/layoutStore(ほかのストアと同じくmodelContainer.mainContextを
-        // 共有する単一のModelContextを持つ)が持ち、launchCoordinatorは選択中の本が今開いているかの
+        // データの実体はbookmarkStore/layoutStore(ほかのストアと同じく行の窓口を通す)が持ち、launchCoordinatorは選択中の本が今開いているかの
         // 判定・呼び出し元別の初期
         // フィルタ(4.5節)の橋渡しに使う(BookmarkListView.swift参照)。preferencesは、右ペインの
         // ページ一覧読み込み(BookLayoutEditorViewModel)が横長画像ヒューリスティックの閾値
@@ -1911,9 +1855,8 @@ struct QooViewerApp: App {
         // 同じく、本を今開いているかどうかに関わらずいつでも開ける。
         //
         // 一覧には「このアプリが知っている本」をすべて並べるため、bookmarkStore/
-        // layoutStore/metadataStoreに加えて、読書履歴(BookReadingState)を読むための
-        // ModelContextも必要になる。他のシーンと同じくmodelContainerを渡すことで、
-        // MetadataEditorWindow側の@Environment(\.modelContext)へ同じmainContextが注入される。
+        // layoutStore/metadataStoreに加えて、読書履歴(読書位置の行)を読むための
+        // 行の窓口も必要になる(他のシーンと同じく`\.records`で渡す)。
         Window(String(localized: "Edit Metadata", language: locale), id: "editMetadata") {
             MetadataEditorWindow()
                 .environmentObject(metadataStore)
@@ -1933,7 +1876,7 @@ struct QooViewerApp: App {
                 .environmentObject(launchCoordinator)
                 .environmentObject(stores.homeMenuDirectory)
                 .environment(\.collectionAdding, collectionAddingContext)
-                .modelContainer(QooViewerApp.modelContainer)
+                .environment(\.records, stores.records)
                 .environment(\.locale, locale)
         }
         .restorationBehavior(.disabled)
@@ -2020,8 +1963,8 @@ struct QooViewerApp: App {
         .windowToolbarStyle(.unified)
 
         // 6節: JSONエクスポート/インポート用の独立ウインドウ。「ブックマーク・レイアウトの編集」と
-        // 同じく、bookmarkStore/layoutStoreなどはすべてmodelContainer.mainContextを
-        // 共有する、アプリ全体で1つだけのインスタンスをそのまま渡す。
+        // 同じく、bookmarkStore/layoutStoreなどは行の窓口を共有する、
+        // アプリ全体で1つだけのインスタンスをそのまま渡す。
         Window(String(localized: "Export Saved Data", language: locale), id: "libraryExport") {
             LibraryExportWindow()
                     .environmentObject(bookmarkStore)
@@ -2037,9 +1980,7 @@ struct QooViewerApp: App {
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)
                 .environment(\.locale, locale)
-                // 読書位置(BookReadingState)を読む(2026-09-23 の 3 回目の監査の高 2)。これが無いと `@Environment(\.modelContext)` は
-                // 実体の無いメモリ内のコンテキストで、取得は黙って 0 件になり、書き出しから読書位置が消えていた。
-                .modelContext(QooViewerApp.modelContainer.mainContext)
+                .environment(\.records, stores.records)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2061,8 +2002,7 @@ struct QooViewerApp: App {
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)
                 .environment(\.locale, locale)
-                // 読書位置(BookReadingState)を書く(高 2。書き出しのウインドウと同じ)。無いと、取り込んだと報告して何も残さなかった。
-                .modelContext(QooViewerApp.modelContainer.mainContext)
+                .environment(\.records, stores.records)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2097,7 +2037,7 @@ struct QooViewerApp: App {
                 .environmentObject(preferences)
                 .environmentObject(preferences.appearance)
                 .environment(\.locale, locale)
-                .modelContext(QooViewerApp.modelContainer.mainContext)
+                .environment(\.records, stores.records)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2105,7 +2045,7 @@ struct QooViewerApp: App {
 
         // 「本ごとの保存データの削除」ウインドウ(独立ウインドウ)。環境設定「リセット」タブの
         // ボタンからのみ開く(ユーザー要望: 環境設定からのみ呼び出せるものでよい)。
-        // 実在判定にfolderAccess(許可済みフォルダ)を、読書履歴の削除にModelContextを使う。
+        // 実在判定にfolderAccess(許可済みフォルダ)を、読書履歴の削除に行の窓口を使う。
         Window(String(localized: "Delete Saved Data", language: locale), id: "libraryCleanup") {
             LibraryCleanupWindow()
                     .environmentObject(bookmarkStore)
@@ -2113,7 +2053,7 @@ struct QooViewerApp: App {
                 .environmentObject(metadataStore)
                 .environmentObject(collectionStore)
                 .environmentObject(folderAccess)
-                .modelContainer(QooViewerApp.modelContainer)
+                .environment(\.records, stores.records)
                 .environment(\.locale, locale)
         }
         .restorationBehavior(.disabled)
@@ -2238,7 +2178,7 @@ struct QooViewerApp: App {
     /// いま記憶してある主ウインドウのフレーム(起動時に 1 度だけ読む`savedMainWindowFrame`と違い、読むたびに最新)。
     /// キー文字列はContentView.mainWindowFrameDefaultsKeyと同じもの(そちらのコメント参照)。
     static var currentSavedMainWindowFrame: NSRect? {
-        guard let saved = UserDefaults.standard.string(forKey: "qooViewer.mainWindowFrame") else { return nil }
+        guard let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?) else { return nil }
         let rect = NSRectFromString(saved)
         return rect.width > 0 && rect.height > 0 ? rect : nil
     }
@@ -2466,7 +2406,7 @@ struct QooViewerApp: App {
             // restoreMainWindowFrameIfNeeded)と同じものを直接指定している(ContentViewはstruct
             // のインスタンスメソッドのため、AppDelegate側からは直接呼べない)。
             guard !actsAsPrimaryWindow else {
-                if let saved = UserDefaults.standard.string(forKey: "qooViewer.mainWindowFrame") {
+                if let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?) {
                     let rect = NSRectFromString(saved)
                     if rect.width > 0, rect.height > 0 {
                         newWindow.setFrame(rect, display: true)
@@ -2519,7 +2459,7 @@ struct QooViewerApp: App {
                         MainActor.assumeIsolated {
                             guard !keeper.isSettling, let window = notification.object as? NSWindow else { return }
                             keeper.desiredFrame = window.frame
-                            UserDefaults.standard.set(
+                            SavedSettings.app.set(
                                 NSStringFromRect(window.frame), forKey: "qooViewer.mainWindowFrame"
                             )
                         }
@@ -2593,7 +2533,7 @@ struct QooViewerApp: App {
                             // ではなくなったウインドウのフレームで上書きされることがあった。
                             guard !Task.isCancelled,
                                   launchCoordinator.primaryAppState === matchedAppState else { continue }
-                            UserDefaults.standard.set(
+                            SavedSettings.app.set(
                                 NSStringFromRect(keeper.desiredFrame), forKey: "qooViewer.mainWindowFrame"
                             )
                         }
@@ -2669,6 +2609,8 @@ struct QooViewerApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var preferences: AppPreferences?
     weak var launchCoordinator: LaunchCoordinator?
+    /// 保存データの行の窓口(終了の前に、実行者へ送った書き込みの保存を待つ ―― applicationWillTerminate)。
+    weak var records: Records?
     /// Finderから(ダブルクリックや「このアプリケーションで開く」で)別の本を開こうとしたときの
     /// 環境設定「本を開く」の「Finderから」が「新しいタブ/ウインドウで開く」の場合に使う、実際に
     /// ウインドウ/タブを開くためのクロージャ(QooViewerApp.openInNewWindow(_:asTab:tabTarget:
@@ -3418,6 +3360,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 型コメント参照)。ここで消すのは自分の起動ぶんだけで、数ファイルの削除なので同期で
     /// 行ってよい(Task.detachedへ逃がすと、終了のほうが先に進んで走らないことがある)。
     func applicationWillTerminate(_ notification: Notification) {
+        // 窓口の実行者に残った書き込みを保存してから終わる(段 8。保存はメインの外で進むので、送ったままでは終了に間に合わないことがある。
+        // 段 7 まではメインのコンテキストの自動保存が書いた後のメインの仕事で保存していて、ここで残っている物は無かった)。
+        // 終了の時に書く所(インスペクタの書きかけのメタデータ)にも、待つ前に書かせる(`Records.willFinishWritesNotification`)。
+        records?.finishWritesBeforeTermination()
         TemporaryFileStore.removeSessionDirectory()
         // 環境設定「リセット」の「すべて削除」の予約があれば、ここで実ファイルを消す
         // (QooViewerApp.pendingStoreResetDefaultsKeyのコメント参照)。

@@ -32,14 +32,14 @@ struct MetadataGeneratorTests {
             #expect(memo == rebuilt, "\(label)")
         }
         expectFresh("初め")
-        // 1 冊の書き込み(saveAndNotify)。
+        // 1 冊の書き込み(notifyChanged)。
         _ = store.upsert(bookID: first, values: values("月の庭 1 改"))
         expectFresh("1 冊を直した")
         // まとめての書き込み(upsertAll): 足す・直す・外す。
         store.upsertAll([
-            .init(bookID: third, values: values("月の庭 3"), anchors: nil, fieldsVersion: BookMetadata.currentFieldsVersion),
-            .init(bookID: second, values: values("月の庭 2 改"), anchors: nil, fieldsVersion: BookMetadata.currentFieldsVersion),
-            .init(bookID: first, values: nil, anchors: nil, fieldsVersion: BookMetadata.currentFieldsVersion),
+            .init(bookID: third, values: values("月の庭 3"), anchors: nil, fieldsVersion: BookMetadataRow.currentFieldsVersion),
+            .init(bookID: second, values: values("月の庭 2 改"), anchors: nil, fieldsVersion: BookMetadataRow.currentFieldsVersion),
+            .init(bookID: first, values: nil, anchors: nil, fieldsVersion: BookMetadataRow.currentFieldsVersion),
         ])
         expectFresh("まとめて足す・直す・外す")
         #expect(store.allRecords()[first] == nil)
@@ -50,7 +50,7 @@ struct MetadataGeneratorTests {
     func recordedBooksAreRegistered() async throws {
         let library = try InMemoryLibrary()
         defer { library.close() }
-        let corpus = MetadataCorpusStore(url: nil)
+        let corpus = MetadataCorpusStore(records: library.records)
         corpus.recordSmartLibraryScan(roots: ["/書庫"], bookIDs: [first, second], isTruncated: false)
         corpus.recordCollectionBooks([third])
         // 閉包から書き換える値は箱に入れる(捕まえた変数の書き換えは、古いコンパイラの CI だけ落ちる)。
@@ -75,7 +75,7 @@ struct MetadataGeneratorTests {
         let probes = Box(0)
         let first = first
         let generator = MetadataGenerator(metadataStore: library.metadata, rulesStore: library.metadataRules,
-                                          corpusStore: MetadataCorpusStore(url: nil), knownBooks: { [first, second] },
+                                          corpusStore: MetadataCorpusStore(records: library.records), knownBooks: { [first, second] },
                                           probe: { ids in probes.value += 1; return Set(ids.filter { $0 == first }) })
         await generator.update()
         #expect(generator.listedBookIDs == [first])
@@ -163,9 +163,9 @@ struct MetadataGeneratorTests {
         }
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(root)
-        let corpus = MetadataCorpusStore(url: nil)
+        let corpus = MetadataCorpusStore(records: library.records)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context, corpusStore: corpus)
+                                          records: library.records, corpusStore: corpus)
         catalog.activate()
         defer { catalog.deactivate() }
         #expect(await wait { catalog.hasLoaded })
@@ -192,8 +192,10 @@ private final class Box<Value> {
 @MainActor
 struct MetadataCorpusStoreTests {
     @Test("対象フォルダごとに記録し、打ち切った回は足すだけ、外した対象フォルダは外す")
-    func smartLibraryRecords() {
-        let corpus = MetadataCorpusStore(url: nil)
+    func smartLibraryRecords() throws {
+        let library = try InMemoryLibrary(label: "corpus-smart")
+        defer { library.close() }
+        let corpus = MetadataCorpusStore(records: library.records)
         corpus.recordSmartLibraryScan(roots: ["/a", "/b"], bookIDs: ["/a/1.zip", "/a/2.zip", "/b/3.zip"], isTruncated: false)
         #expect(corpus.smartLibraryBookIDs == ["/a/1.zip", "/a/2.zip", "/b/3.zip"])
         corpus.recordSmartLibraryScan(roots: ["/a"], bookIDs: ["/a/4.zip"], isTruncated: true)
@@ -205,8 +207,10 @@ struct MetadataCorpusStoreTests {
     }
 
     @Test("記録したコレクションの本かを答える。まだ何も記録していなければ、どの本も「そうかもしれない」(true)")
-    func recordsCollectionBook() {
-        let corpus = MetadataCorpusStore(url: nil)
+    func recordsCollectionBook() throws {
+        let library = try InMemoryLibrary(label: "corpus-collection")
+        defer { library.close() }
+        let corpus = MetadataCorpusStore(records: library.records)
         #expect(corpus.recordsCollectionBook("/a/1.zip"))
         corpus.recordCollectionBooks(["/a/1.zip"])
         #expect(corpus.recordsCollectionBook("/a/1.zip"))
@@ -215,28 +219,5 @@ struct MetadataCorpusStoreTests {
         corpus.recordCollectionBooks(["/a/2.zip"])
         #expect(!corpus.recordsCollectionBook("/a/1.zip"))
         #expect(corpus.recordsCollectionBook("/a/2.zip"))
-    }
-
-    @Test("アプリ自身の移動に付いていき、消えた本は外す。保存して読み直せる")
-    func relocatesAndPersists() async throws {
-        let temporary = try TemporaryDirectory("metadata-corpus")
-        let url = temporary.url.appendingPathComponent("corpus.json")
-        let corpus = MetadataCorpusStore(url: url)
-        corpus.recordCollectionBooks(["/a/1.zip", "/a/2.zip"])
-        corpus.recordSmartLibraryScan(roots: ["/b"], bookIDs: ["/b/3.zip"], isTruncated: false)
-        var change = FileSystemChange(relocations: [.init(from: URL(fileURLWithPath: "/a/1.zip"),
-                                                          to: URL(fileURLWithPath: "/a/10.zip")),
-                                                    .init(from: URL(fileURLWithPath: "/b"), to: URL(fileURLWithPath: "/c"))])
-        change.removed = [URL(fileURLWithPath: "/a/2.zip")]
-        corpus.relocate(using: change)
-        #expect(corpus.collectionBookIDs == ["/a/10.zip"])
-        #expect(corpus.record.smartLibrary == ["/c": ["/c/3.zip"]])
-        // 保存は画面の外で。書き終わるのを待って読み直す。
-        var reloaded = MetadataCorpusStore(url: url).record
-        _ = await eventuallyHere {
-            reloaded = MetadataCorpusStore(url: url).record
-            return reloaded == corpus.record
-        }
-        #expect(reloaded == corpus.record)
     }
 }

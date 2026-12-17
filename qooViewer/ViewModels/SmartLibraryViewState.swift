@@ -50,7 +50,11 @@ final class SmartLibraryViewState: ObservableObject {
     @Published var selectedShelfID: UUID? {
         didSet {
             guard selectedShelfID != oldValue else { return }
-            defaults.set(selectedShelfID?.uuidString, forKey: Keys.selectedShelf)
+            if let selectedShelfID {
+                defaults.set(selectedShelfID.uuidString, forKey: Keys.selectedShelf)
+            } else {
+                defaults.remove(forKey: Keys.selectedShelf)
+            }
             // 棚が変わったら、ブラウザで選んだ値は外す(前の棚に無い値で空になるため)。開いていたシリーズからも出る。
             facetSelection = SmartFacetSelection()
             // 前の棚で開いていた束の控えも捨てる(下の `openedGroup = nil` の didSet は、もう新しい棚の鍵で捨てるため)。
@@ -221,7 +225,7 @@ final class SmartLibraryViewState: ObservableObject {
     private var typeSelectLastInput: Date?
     private var revealSerial = 0
 
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
     /// 本を集める役(SmartLibraryCatalog)に付けた「出ている」印を外す口。ペインが出たときに置く(SmartLibraryPane)。
     var catalogActivationRelease: (() -> Void)?
 
@@ -284,22 +288,22 @@ final class SmartLibraryViewState: ObservableObject {
     /// 検索に当てる文字列(本ごと。`recompute`)。本が変わるまで使い回す(打つたびに全冊の欄を畳み直していた)。
     private var searchHaystacks: [String: String]?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        selectedShelfID = defaults.string(forKey: Keys.selectedShelf).flatMap(UUID.init(uuidString:))
-        if let stored = defaults.stringArray(forKey: Keys.facetFields) {
+        selectedShelfID = (defaults.value(forKey: Keys.selectedShelf) as String?).flatMap(UUID.init(uuidString:))
+        if let stored = (defaults.value(forKey: Keys.facetFields) as [String]?) {
             var fields: [SmartFacetField] = []
             for field in stored.compactMap(SmartFacetField.init(rawValue:)) where field != .tags && !fields.contains(field) { fields.append(field) }
             facetFields = fields
         } else {
             facetFields = Self.defaultFacetFields
         }
-        sortKey = SmartSortKey(rawValue: defaults.string(forKey: Keys.sortKey) ?? "") ?? .title
-        sortAscending = defaults.object(forKey: Keys.sortAscending) as? Bool ?? true
-        grouping = SmartGrouping(rawValue: defaults.string(forKey: Keys.grouping) ?? "")
-            ?? (defaults.bool(forKey: Keys.legacyGroupsBySeries) ? .series : .none)
-        viewMode = SmartLibraryViewMode(rawValue: defaults.string(forKey: Keys.viewMode) ?? "") ?? .grid
-        coverSize = (defaults.object(forKey: Keys.coverSize) as? Double)
+        sortKey = SmartSortKey(rawValue: (defaults.value(forKey: Keys.sortKey) as String?) ?? "") ?? .title
+        sortAscending = (defaults.value(forKey: Keys.sortAscending) as Bool?) ?? true
+        grouping = SmartGrouping(rawValue: (defaults.value(forKey: Keys.grouping) as String?) ?? "")
+            ?? ((defaults.value(forKey: Keys.legacyGroupsBySeries) as Bool? ?? false) ? .series : .none)
+        viewMode = SmartLibraryViewMode(rawValue: (defaults.value(forKey: Keys.viewMode) as String?) ?? "") ?? .grid
+        coverSize = (defaults.value(forKey: Keys.coverSize) as Double?)
             .map { Self.coverSizeRange.clamping(CGFloat($0)) } ?? Self.defaultCoverSize
     }
 

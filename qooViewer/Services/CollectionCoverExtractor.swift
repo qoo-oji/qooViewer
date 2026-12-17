@@ -64,9 +64,9 @@ final class CollectionCoverExtractor: ObservableObject {
     /// その書き戻し先(BookDiskCaches)。
     private let diskCaches: BookDiskCaches
     /// カバーの保存世代(migrateCoverStorageIfNeeded)の置き場所。通常はアプリの
-    /// `UserDefaults.standard`で、テストだけが専用のsuiteを渡す(共有状態に触らないため。
+    /// `SavedSettings.app`で、テストだけが専用のsuiteを渡す(共有状態に触らないため。
     /// WelcomeLibraryState.defaultsと同じ理由)。
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
 
     /// 保存してあるカバーの作り方の世代。上げると次回の起動で全件が抽出し直される
     /// (migrateCoverStorageIfNeeded)。
@@ -143,10 +143,12 @@ final class CollectionCoverExtractor: ObservableObject {
     /// コレクション表紙の指定は、ライブラリ機能がOFFでも変えられる(ファイルブラウザの「メタデータの編集…」・表紙の読み込み。
     /// 指定はファイルブラウザのアイコンにも使う)。OFFの間は控え(`signatures`)が無く、届いた通知が表紙に関わる変更かどうかを
     /// 判定できないので、**レイアウトが変わった本のパスだけ**を覚えておき、ONへ戻ったときにその本の表紙を作り直す(関係ない
-    /// 変更のぶんも作り直すが、やらずに古い表紙を残すよりよい)。アプリを終えても失わないよう UserDefaults に置く。
-    /// 多すぎるとき(`maxBooksChangedWhileDisabled` 超)は覚えるのをやめ、ONへ戻ったときに全冊を作り直す。
+    /// 変更のぶんも作り直すが、やらずに古い表紙を残すよりよい)。アプリを終えても失わないよう行の窓口の表 `CoverRedoRow` に置く
+    /// (2026-12-16、DB 段 11。以前は UserDefaults の本のパスの一覧で、アプリ自身が本を移したら自分で付け替えていた ―― 今は
+    /// `BookRecordRelocator.apply` が窓口の `rekeyBooks` で付け替える)。
+    /// 多すぎるとき(`maxBooksChangedWhileDisabled` 超)は覚えるのをやめ(行を消し)、ONへ戻ったときに全冊を作り直す(印は設定)。
     ///
-    /// **控えから外すのは、その本の抽出が終わってから**(`redoRemainingByBookID`)。最初の版は ON へ戻した時点で控えを消してから
+    /// **控えから外すのは、その本の抽出が終わってから**(`redoItemIDs`)。最初の版は ON へ戻した時点で控えを消してから
     /// 待ち行列へ積んでいたので、作り直しの途中でもう一度 OFF にする(`cancelAll`が行列を捨てる)かアプリを終えると、残りの本は
     /// `.ready`のまま古い表紙で残り、`signatures`も今の値になっているので二度と拾われなかった(2026-09-21 の監査の L1)。
     /// 取り消されずに終わった抽出は、結果に関わらず(見つからない・書けなかったも含めて)済みと数える ―― 数えないと、届かない本の
@@ -158,12 +160,14 @@ final class CollectionCoverExtractor: ObservableObject {
     /// 判定する(OFF の間に顔ぶれが変わるのは保存データの読み込みだけで、その本はまだ表紙が無く ON へ戻した `refill` が拾う)。
     var isRecordedCollectionBook: ((String) -> Bool)?
     private var didPrepare = false
-    static let booksChangedWhileDisabledKey = "qooViewer.collections.booksChangedWhileLibraryDisabled"
     static let changedTooManyWhileDisabledKey = "qooViewer.collections.changedTooManyWhileLibraryDisabled"
     static let maxBooksChangedWhileDisabled = 500
-    /// OFF の間に変わった本の作り直しで、まだ抽出が終わっていない登録(item → 本)と、本ごとの残りの数(`isLibraryFeatureEnabled`のコメント)。
-    private var redoBookIDByItemID: [UUID: String] = [:]
-    private var redoRemainingByBookID: [String: Int] = [:]
+    /// OFF の間に変わった本の作り直しで、まだ抽出が終わっていない登録と、積んだときの本(`isLibraryFeatureEnabled`のコメント)。本は
+    /// 登録の今の行から引き(作り直しの途中で本が移っても、登録の行は付け替わる ―― 段 11。以前は本ごとの数を持ち、移ったら鍵を自分で
+    /// 写していた)、途中でコレクションから外された登録だけ積んだときの本を使う。
+    private var redoItemIDs: [UUID: String] = [:]
+    /// OFF の間に変わった本の表(`CoverRedoRow`)を持つ行の窓口(コレクションと同じ窓口)。
+    private var rows: Records { collectionStore.records.records }
 
     private var observers: [NSObjectProtocol] = []
     /// `.collectionsDidChange` による積み直しを次のメインの周回へ予約済みか。同じ周回に届いた知らせは 1 回の積み直しにまとめる
@@ -179,7 +183,7 @@ final class CollectionCoverExtractor: ObservableObject {
         layoutStore: LayoutStore,
         cachesPageList: Bool = true,
         diskCaches: BookDiskCaches = .shared,
-        defaults: UserDefaults = .standard,
+        defaults: SavedSettings = .app,
         /// nil なら `diskCaches` のページ一覧のキャッシュから引く(以前の既定値は `BookPageListCache.shared` を直に読み、`diskCaches` を
         /// 入れ替えてもこちらだけ共有のものを見た。2026-10-11 の規約監査)。
         cachedPageList: (@Sendable (String) async -> [BookPageListCache.Entry.Page]?)? = nil,
@@ -283,62 +287,47 @@ final class CollectionCoverExtractor: ObservableObject {
     /// 抽出に失敗していた(`.failed`)登録は`.pending`へ戻して積む(`CollectionStore.markFailedCoversPending`のコメント)。
     /// 控えはここでは消さない ―― 本ごとに抽出が終わった時点で外す(`noteRedoExtractionFinished`)。
     private func redoCoversChangedWhileDisabled() {
-        let changedAll = defaults.bool(forKey: Self.changedTooManyWhileDisabledKey)
-        let bookIDs = defaults.stringArray(forKey: Self.booksChangedWhileDisabledKey) ?? []
+        let changedAll = (defaults.value(forKey: Self.changedTooManyWhileDisabledKey) as Bool? ?? false)
+        let bookIDs = rows.all(CoverRedoRow.self).map(\.row.bookID)
         guard changedAll || !bookIDs.isEmpty else { return }
         let targets = changedAll ? Array(collectionStore.allRegisteredBookIDs()) : bookIDs
         for bookID in targets { signatures[bookID] = signature(forBookID: bookID) }
-        redoBookIDByItemID = [:]
-        redoRemainingByBookID = [:]
+        redoItemIDs = [:]
         // 表紙を出している本を先に、まだ表紙の無い本(失敗から戻すぶんを含む)を後に積む。`.pending`の本は refill も拾うが、
         // 控えを外すのはここで数えたぶんの抽出が終わったときなので、同じく数に入れる。
-        var ready: [CollectionItem] = []
-        var others: [CollectionItem] = []
+        var ready: [CollectionItemRow] = []
+        var others: [CollectionItemRow] = []
         for bookID in targets {
             for item in collectionStore.items(forBookID: bookID) {
                 if item.coverState == .ready { ready.append(item) } else { others.append(item) }
             }
         }
         let items = ready + others
-        for item in items where redoBookIDByItemID[item.id] == nil {
-            redoBookIDByItemID[item.id] = item.bookID
-            redoRemainingByBookID[item.bookID, default: 0] += 1
-        }
+        redoItemIDs = Dictionary(items.map { ($0.id, $0.bookID) }, uniquingKeysWith: { first, _ in first })
         // 作り直す登録が 1 つも無い本(どのコレクションにも入っていない本。記録がまだ無かった・この版より前に覚えた本は、
         // OFF の間もそれを覚えている。`isRecordedCollectionBook`)は、ここで済みにする。
-        let finished = targets.filter { redoRemainingByBookID[$0] == nil }
-        removeFromChangedWhileDisabled(finished)
+        let redone = Set(items.map(\.bookID))
+        removeFromChangedWhileDisabled(targets.filter { !redone.contains($0) })
         enqueue(ready)
         // 失敗から戻すのは積んだ後(戻した保存の通知が、その場で refill を呼んで`.pending`の本を積む)。
         collectionStore.markFailedCoversPending(forBookIDs: targets)
         enqueue(others)
     }
 
-    /// 作り直しの抽出が 1 件終わった(取り消されずに)。その本の残りが無くなったら控えから外す。
+    /// 作り直しの抽出が 1 件終わった(取り消されずに)。その登録の今の本に残りが無くなったら控えから外す。
     private func noteRedoExtractionFinished(itemID: UUID) {
-        guard let bookID = redoBookIDByItemID.removeValue(forKey: itemID) else { return }
-        let remaining = (redoRemainingByBookID[bookID] ?? 1) - 1
-        guard remaining <= 0 else {
-            redoRemainingByBookID[bookID] = remaining
-            return
-        }
-        redoRemainingByBookID[bookID] = nil
-        removeFromChangedWhileDisabled([bookID])
+        guard let queuedBookID = redoItemIDs.removeValue(forKey: itemID) else { return }
+        let bookID = collectionStore.item(withID: itemID)?.bookID ?? queuedBookID
+        let remaining = collectionStore.items(forBookID: bookID).contains { redoItemIDs[$0.id] != nil }
+        removeFromChangedWhileDisabled(remaining ? [] : [bookID])
     }
 
     /// 控えから本を外す。作り直しが全部済んだら「全冊を作り直す」の印も下ろす。
     private func removeFromChangedWhileDisabled(_ bookIDs: [String]) {
-        if !bookIDs.isEmpty, var list = defaults.stringArray(forKey: Self.booksChangedWhileDisabledKey) {
-            let done = Set(bookIDs)
-            list.removeAll { done.contains($0) }
-            if list.isEmpty {
-                defaults.removeObject(forKey: Self.booksChangedWhileDisabledKey)
-            } else {
-                defaults.set(list, forKey: Self.booksChangedWhileDisabledKey)
-            }
-        }
-        if redoRemainingByBookID.isEmpty, defaults.bool(forKey: Self.changedTooManyWhileDisabledKey) {
-            defaults.removeObject(forKey: Self.changedTooManyWhileDisabledKey)
+        let ids = bookIDs.flatMap { rows.rows(CoverRedoRow.self, bookID: $0).map(\.id) }
+        rows.delete(ids)
+        if redoItemIDs.isEmpty, (defaults.value(forKey: Self.changedTooManyWhileDisabledKey) as Bool? ?? false) {
+            defaults.remove(forKey: Self.changedTooManyWhileDisabledKey)
         }
     }
 
@@ -346,39 +335,17 @@ final class CollectionCoverExtractor: ObservableObject {
     private func rememberChangeWhileDisabled(bookID: String) {
         // テストの中で走る実物のアプリの抽出役には、テストのストアが出す通知も届く(通知はアプリ全体に飛ぶ)。
         // 開発機の本物の保存先へテストの本を書かない。
-        guard !(RuntimeEnvironment.isRunningTests && defaults === UserDefaults.standard) else { return }
+        guard !(RuntimeEnvironment.isRunningTests && defaults.isApp) else { return }
         if let isRecordedCollectionBook, !isRecordedCollectionBook(bookID) { return }
-        guard !defaults.bool(forKey: Self.changedTooManyWhileDisabledKey) else { return }
-        var bookIDs = defaults.stringArray(forKey: Self.booksChangedWhileDisabledKey) ?? []
-        guard !bookIDs.contains(bookID) else { return }
-        guard bookIDs.count < Self.maxBooksChangedWhileDisabled else {
-            defaults.removeObject(forKey: Self.booksChangedWhileDisabledKey)
+        guard !(defaults.value(forKey: Self.changedTooManyWhileDisabledKey) as Bool? ?? false) else { return }
+        guard rows.rows(CoverRedoRow.self, bookID: bookID).isEmpty else { return }
+        let remembered = rows.all(CoverRedoRow.self)
+        guard remembered.count < Self.maxBooksChangedWhileDisabled else {
+            rows.delete(remembered.map(\.id))
             defaults.set(true, forKey: Self.changedTooManyWhileDisabledKey)
             return
         }
-        bookIDs.append(bookID)
-        defaults.set(bookIDs, forKey: Self.booksChangedWhileDisabledKey)
-    }
-
-    /// アプリ自身が移した・名前を変えた本の控えを、新しいパスへ付け替える(BookRecordRelocator)。控えの中身はパスなので、付け替えないと
-    /// ONへ戻したときの作り直しから漏れる(2026-09-21 の監査の D2)。Finder で移した本は、開いたときの`LayoutStore.reconcileBookIDIfMoved`が
-    /// 新しいパスで通知を出すので、`rememberChangeWhileDisabled`が新しいほうも覚える。
-    func relocateBooksChangedWhileDisabled(_ newBookIDByOld: [String: String]) {
-        guard !newBookIDByOld.isEmpty else { return }
-        // 作り直しの最中なら、抽出の残りの数も新しいパスへ(控えと同じ鍵で外せるように)。
-        if !redoRemainingByBookID.isEmpty {
-            for (itemID, bookID) in redoBookIDByItemID {
-                if let new = newBookIDByOld[bookID] { redoBookIDByItemID[itemID] = new }
-            }
-            var remaining: [String: Int] = [:]
-            for (bookID, count) in redoRemainingByBookID { remaining[newBookIDByOld[bookID] ?? bookID, default: 0] += count }
-            redoRemainingByBookID = remaining
-        }
-        guard let bookIDs = defaults.stringArray(forKey: Self.booksChangedWhileDisabledKey) else { return }
-        var seen: Set<String> = []
-        let relocated = bookIDs.map { newBookIDByOld[$0] ?? $0 }.filter { seen.insert($0).inserted }
-        guard relocated != bookIDs else { return }
-        defaults.set(relocated, forKey: Self.booksChangedWhileDisabledKey)
+        rows.insert(CoverRedoRow(bookID: bookID), recording: Recording.of(bookID: bookID, leavesNoRecord: false))
     }
 
     deinit {
@@ -405,7 +372,7 @@ final class CollectionCoverExtractor: ObservableObject {
     /// - Parameter atFront: 列の先頭へ入れる(既に並んでいれば先頭へ移す)。利用者が表紙を選び直した本(`handleLayoutChange`)は、
     ///   大量の登録・保存データの読み込みの直後でも列の末尾で数分〜数十分待たせない(2026-10-06 の応答性の点検 R6-5。以前は
     ///   今の表紙を下地へ戻したまま末尾に並び、既に並んでいた本も前へ出なかった)。
-    func enqueue(_ items: [CollectionItem], atFront: Bool = false) {
+    func enqueue(_ items: [CollectionItemRow], atFront: Bool = false) {
         // ライブラリ機能がOFFの間は積まない(本は`.pending`のまま残り、ONへ戻ったときのrefill()が拾う)。
         guard isLibraryFeatureEnabled else { return }
         var didAppend = false
@@ -516,9 +483,8 @@ final class CollectionCoverExtractor: ObservableObject {
         runGeneration &+= 1
         if !inFlightItemIDs.isEmpty { inFlightItemIDs = [] }
         resolvingItemIDs.removeAll()
-        // 作り直しの途中なら、残りは UserDefaults の控えに残っている(外すのは抽出が終わってから)。次に ON になったとき・次の起動で拾う。
-        redoBookIDByItemID = [:]
-        redoRemainingByBookID = [:]
+        // 作り直しの途中なら、残りは控えの行に残っている(外すのは抽出が終わってから)。次に ON になったとき・次の起動で拾う。
+        redoItemIDs = [:]
     }
 
     private func takeNext() -> UUID? {
@@ -607,7 +573,7 @@ final class CollectionCoverExtractor: ObservableObject {
         // **ただし、利用者が用意した画像を表紙にしている本は別**(2026-09-11) ―― その絵は
         // 保管庫(CollectionCoverSourceStore)にあり、本を1バイトも読まずに作れる。未接続の
         // 外付けボリューム上の本でも表紙は出せるので、ここで弾いてはいけない。
-        guard url != nil || snapshot.imageFileURL != nil else { return }
+        guard url != nil || snapshot.chosenImage != nil else { return }
         // `cancelAll()`で世代が進んだ後は、抽出中の印に触らない(もう空にしてあり、同じ本を次の世代が抽出し始めているかもしれない)。
         let generation = runGeneration
         inFlightItemIDs.insert(itemID)
@@ -639,7 +605,7 @@ final class CollectionCoverExtractor: ObservableObject {
             let currentAnchors = await collectionStore.records.anchors(for: currentBookID)
             let currentBookmark = currentAnchors?.bookmarkData
             let currentVolumeUUID = currentAnchors?.fileNodeIdentifier?.volumeUUID
-            if url != nil, snapshot.imageFileURL == nil,
+            if url != nil, snapshot.chosenImage == nil,
                await FileIO.perform({
                    CollectionStore.existingURL(
                        fromBookmark: currentBookmark, recordedPath: currentBookID, volumeUUID: currentVolumeUUID)
@@ -774,8 +740,8 @@ final class CollectionCoverExtractor: ObservableObject {
     /// 描き直しの合図を出す)。本が見つからなければextractが何もせずに戻り、古い表紙が残る。
     func refreshCoversForRetiredOrderSettingIfNeeded() {
         let doneKey = "qooViewer.collections.retiredOrderSettingCovers"
-        guard defaults.object(forKey: PageOrder.retiredSettingKey) as? Bool == false,
-              !defaults.bool(forKey: doneKey)
+        guard (defaults.value(forKey: PageOrder.retiredSettingKey) as Bool?) == false,
+              !(defaults.value(forKey: doneKey) as Bool? ?? false)
         else { return }
         // SwiftDataのモデルはメインアクターの外へ渡せないので、判定に要る値へ写し取る。
         struct Candidate: Sendable {
@@ -789,7 +755,7 @@ final class CollectionCoverExtractor: ObservableObject {
             guard seen.insert(item.bookID).inserted else { continue }
             let snapshot = layoutStore.shelfCoverSnapshot(forBookID: item.bookID)
             // 表紙を指定している本は、並び順と関係が無い。
-            guard snapshot.coverPageKey == nil, snapshot.imageFileURL == nil else { continue }
+            guard snapshot.coverPageKey == nil, snapshot.chosenImage == nil else { continue }
             candidates.append(Candidate(
                 bookID: item.bookID,
                 isDocument: isPDFFile(item.bookID) || isEpubFile(item.bookID),
@@ -850,9 +816,9 @@ final class CollectionCoverExtractor: ObservableObject {
     func refreshPDFCoversForRenderingFixIfNeeded() {
         // テストの中で走る実物のアプリ(TEST_HOST)では何もしない(rememberChangeWhileDisabled と同じ条件)。開発機の Debug の保存データ
         // (本番の写し)の PDF の本を、テストの間に読みに行って表紙を描き直すことになる(2026-11-23、全体のテストの実行で実際に走った)。
-        guard !(RuntimeEnvironment.isRunningTests && defaults === UserDefaults.standard) else { return }
+        guard !(RuntimeEnvironment.isRunningTests && defaults.isApp) else { return }
         let doneKey = Self.pdfCoverRenderingFixDoneKey
-        guard !defaults.bool(forKey: doneKey) else { return }
+        guard !(defaults.value(forKey: doneKey) as Bool? ?? false) else { return }
         struct Candidate: Sendable {
             let bookID: String
             let isPDF: Bool
@@ -861,7 +827,7 @@ final class CollectionCoverExtractor: ObservableObject {
         var candidates: [Candidate] = []
         for item in collectionStore.allItems() where item.coverState == .ready {
             guard seen.insert(item.bookID).inserted else { continue }
-            guard layoutStore.shelfCoverSnapshot(forBookID: item.bookID).imageFileURL == nil else { continue }
+            guard layoutStore.shelfCoverSnapshot(forBookID: item.bookID).chosenImage == nil else { continue }
             // EPUB は PDF を含まない(画像だけの本)。
             guard !isEpubFile(item.bookID) else { continue }
             candidates.append(Candidate(bookID: item.bookID, isPDF: isPDFFile(item.bookID)))
@@ -902,7 +868,7 @@ final class CollectionCoverExtractor: ObservableObject {
 
     /// 表紙を出したまま、これらの本のカバーを作り直す(refreshCoversForRetiredOrderSettingIfNeededのコメント)。
     private func refreshCovers(forBookIDs bookIDs: [String]) {
-        var items: [CollectionItem] = []
+        var items: [CollectionItemRow] = []
         for bookID in bookIDs {
             for item in collectionStore.items(forBookID: bookID) where item.coverState == .ready {
                 if inFlightItemIDs.contains(item.id) || resolvingItemIDs.contains(item.id) {
@@ -942,21 +908,21 @@ final class CollectionCoverExtractor: ObservableObject {
     /// (環境設定の「初期設定に戻す」で消えると、移行がもう一度走ってしまう)。
     private func migrateShelfCoverSeparationIfNeeded() {
         let key = "qooViewer.collections.shelfCoverSeparation"
-        guard !defaults.bool(forKey: key) else { return }
+        guard !(defaults.value(forKey: key) as Bool? ?? false) else { return }
 
         var didSkip = false
         let sourceStore = layoutStore.coverSourceStore
-        let result = layoutStore.migrateCoverSeparation { [collectionStore, coverStore] bookID in
+        // 文書の窓口の例外(表紙の分離の一度きりの移行。メインで同期 ―― docs/06「文書の窓口」)。
+        let result = DocumentFolder.onMainThread { layoutStore.migrateCoverSeparation { [collectionStore, coverStore] bookID in
             for item in collectionStore.items(forBookID: bookID) {
-                let source = coverStore.url(for: item.id)
-                guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                let source = coverStore.document(for: item.id)
                 if let storedName = try? sourceStore.storeCopy(of: source) {
                     return storedName
                 }
             }
             didSkip = true
             return nil
-        }
+        } }
         // 行のフェッチ・保存に失敗したときも済み印を立てない(LayoutStore.migrateCoverSeparationの
         // 戻り値のコメント参照)。
         if !didSkip, result.completed {
@@ -985,7 +951,7 @@ final class CollectionCoverExtractor: ObservableObject {
     /// (WelcomeLibraryStateのキーと同じ判断)。
     private func migrateCoverStorageIfNeeded() {
         let key = "qooViewer.collections.coverStorageGeneration"
-        guard defaults.integer(forKey: key) < Self.coverStorageGeneration else { return }
+        guard (defaults.value(forKey: key) as Int? ?? 0) < Self.coverStorageGeneration else { return }
         defaults.set(Self.coverStorageGeneration, forKey: key)
         // save()と通知は1回だけ(CollectionStore.markAllCoversPendingのコメント参照)。
         collectionStore.markAllCoversPending()

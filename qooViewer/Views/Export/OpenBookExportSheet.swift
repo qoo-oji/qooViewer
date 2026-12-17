@@ -45,9 +45,10 @@ struct OpenBookExportSheet: View {
 
     @EnvironmentObject private var preferences: AppPreferences
 
-    /// カバーを選ばせるか。シークレットフォルダの本も選ばせない(カバーの指定は DB に残る。SecretFolderStore)。
+    /// カバーを選ばせるか。シークレットフォルダの本も選ばせない(カバーの指定は DB に残る)。淡色の判定は書く口と同じ
+    /// `Recording` で見る(2026-12-16、要求 Q38。ホームの呼び出し元はウインドウの値しか渡さないので、本ごとの判定はここで足す)。
     private var canSelectCover: Bool {
-        allowsCoverSelection && !SecretFolderStore.isSecretAppWide(path: book.id)
+        allowsCoverSelection && Recording.of(bookID: book.id, leavesNoRecord: false) == .kept
     }
 
     /// いまの書き出し先。「変更…」で選び直すとここが差し替わる。

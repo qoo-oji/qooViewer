@@ -276,7 +276,9 @@ final class ShelfCoverImportViewModel: ObservableObject {
                 }
                 do {
                     let wasReencoded = try await sources.layoutStore.setShelfCoverImage(
-                        forBookID: bookID, anchors: await anchorsForNewRow(forBookID: bookID), data: data
+                        forBookID: bookID, anchors: await anchorsForNewRow(forBookID: bookID), data: data,
+                        // 候補からは `matchableBooks` で外してあるが、書く口へは書く瞬間の判定を渡す(要求 Q38)。
+                        recording: Recording.of(bookID: bookID, leavesNoRecord: false)
                     )
                     imported += 1
                     importedRowIDs.insert(row.id)

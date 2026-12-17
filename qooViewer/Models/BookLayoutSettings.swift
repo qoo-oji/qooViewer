@@ -20,7 +20,7 @@ import SwiftData
 /// bookLayoutSettings(forBookID:)がinsertする前に必ず既存行の有無を確認しているため
 /// アプリ側で保証されており、SwiftData側の一意制約に頼る必要が無い。
 @Model
-final class BookLayoutSettings {
+nonisolated final class BookLayoutSettings {
     var bookID: String
 
     /// 読み方向の上書き(未設定ならnil。その場合は環境設定の既定値/本ごとのBookReadingStateに従う)。
@@ -80,7 +80,7 @@ final class BookLayoutSettings {
     /// その時点で本を開けている=このURLへのアクセス権を持っている、という前提で生成する。
     /// Bookmark.bookmarkDataと同じくOptional(この属性を追加する前から存在する行には無いため)。
     /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
-    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` ―― としてだけ読む。スキーマを変えないために列は残す)。
+    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` が窓口の `Records.legacyAnchors(of:)` を通して ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data?
 
     /// **書き出し用のカバー画像**の上書き(ユーザー要望: EPUB出力時のカバー画像を選択・変更
@@ -188,7 +188,7 @@ final class BookLayoutSettings {
         self.updatedAt = Date()
     }
 
-    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
     var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
@@ -196,70 +196,9 @@ final class BookLayoutSettings {
         )
     }
 
-    var readingDirectionOverride: ReadingDirection? {
-        get { readingDirectionOverrideRaw.flatMap(ReadingDirection.init(rawValue:)) }
-        set { readingDirectionOverrideRaw = newValue?.rawValue }
-    }
-
-    var forcedDisplayMode: DisplayMode? {
-        get { forcedDisplayModeRaw.flatMap(DisplayMode.init(rawValue:)) }
-        set { forcedDisplayModeRaw = newValue?.rawValue }
-    }
-
-    /// 補正後のページキーの並び。未設定(nil)の間は自然順ソートのまま(BookLoader側の解釈)。
-    var pageOrderOverride: [String]? {
-        get {
-            guard let pageOrderOverrideJSON, let data = pageOrderOverrideJSON.data(using: .utf8) else {
-                return nil
-            }
-            return try? JSONDecoder().decode([String].self, from: data)
-        }
-        set {
-            guard let newValue else {
-                pageOrderOverrideJSON = nil
-                return
-            }
-            pageOrderOverrideJSON = (try? JSONEncoder().encode(newValue))
-                .flatMap { String(data: $0, encoding: .utf8) }
-        }
-    }
-
-    /// この行が「実質的に空」(読み方向・見開き強制・ページ順補正のいずれも設定されていない)かどうか。
-    /// ページ単位の設定(PageLayoutOverride)はこの本に紐づく別モデルのため、この判定には含まれない
-    /// (LayoutStore側で、本全体設定とページ単位設定の両方を見て「レイアウト情報がある本」かどうかを
-    /// 判定する。4.1節の絞り込みドロップダウン参照)。
-    var isBookLevelSettingEmpty: Bool {
-        readingDirectionOverrideRaw == nil && forcedDisplayModeRaw == nil && pageOrderOverrideJSON == nil
-    }
-
-    /// カバーの切り出し位置の本ごとの上書き(nil = ライブラリの設定に従う)。
-    /// coverCropAnchorRawのコメント参照。
-    var coverCropAnchor: CoverCropAnchor? {
-        get { CoverCropAnchor.stored(coverCropAnchorRaw) }
-        set { coverCropAnchorRaw = newValue?.rawValue }
-    }
-
-    /// カバー画像が上書き設定されているかどうか(LayoutStore.coverOverrideBookIDs参照)。
-    var hasCoverOverride: Bool {
-        coverPageKey != nil || externalCoverPath != nil || externalCoverBookmarkData != nil
-    }
-
-    /// コレクション表紙を上書きしているか(既定=実質的な先頭ページ、ではないか)。
-    var hasShelfCoverOverride: Bool {
-        shelfCoverPageKey != nil || shelfCoverImageFileName != nil
-    }
-
-    /// 保存データのJSONへ**書き出されない**設定を持っているか(LayoutStore.
-    /// discardPageLayoutのコメント参照)。上書きの取り込みでこの行を消してよいかの判定。
-    /// JSONが書き出すのは狭義のレイアウトだけなので、これは「狭義のレイアウトのほかに何か持っているか」でもあり、
-    /// 編集ウインドウ・差し替え検知・書き出し後の削除(discardPageLayout)が行を残すかどうかもこれで決まる(2026-10-04 の監査 BE-2)。
-    ///
-    /// **列を足したら、JSONへ書き出すかどうかを決めてここも見直すこと。** 書き出さない列を
-    /// ここへ入れ忘れると、上書きの取り込みで黙って消える。
-    var holdsNonExportedData: Bool {
-        hasCoverOverride || hasShelfCoverOverride || coverCropAnchorRaw != nil
-            || contrastCorrectionEnabled
-    }
+    // 読み方向・見開き・並び・切り出し位置の計算した欄と、行が何を持つかの判定(`isBookLevelSettingEmpty`・`hasCoverOverride`・
+    // `hasShelfCoverOverride`・`holdsNonExportedData`)は、値の型 `BookLayoutRow` へ移した(2026-12-14、DB 操作の共通部品化の段 3)。
+    // 機能はこのモデルに触れず、行の窓口(`Records`)の値の型を読み書きする。
 }
 
 /// レイアウト設定(BookLayoutSettings/PageLayoutOverride)の追加・変更・削除が、変更した側
@@ -268,8 +207,15 @@ final class BookLayoutSettings {
 /// (「ブックマーク・レイアウトの編集」ウインドウと、今開いている本のViewerViewModelが、
 /// 同じSwiftDataのモデルを同時に参照しうるため)。
 ///
-/// userInfoの"bookID"(String)には、変更があった本のbookIDを入れる。全件リセット
-/// (LayoutStore.deleteAllLayoutData())の場合はuserInfoを付けずに投げる。
+/// userInfoの"bookID"(String)には、変更があった本のbookIDを入れる(アプリの中の移動では、付け替えた本の組を
+/// `BookRelocationPlan.relocatedBookIDsUserInfoKey` で入れる)。
 extension Notification.Name {
     static let layoutDataDidChange = Notification.Name("qooViewer.layoutDataDidChange")
+}
+
+extension BookLayoutSettings: HoldsLegacyAnchors {
+    /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
+    var legacyAnchor: LegacyAnchor {
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: updatedAt)
+    }
 }

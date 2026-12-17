@@ -109,11 +109,25 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// 許可の外の場所を用意せずに作るために差し替える(CI で答えの 7 通りをすべて通すため)。
     struct FileProbe: Sendable {
         let errnoAt: @Sendable (_ path: String, _ followsLink: Bool) -> Int32
+        /// 在るものがフォルダか(`judgeFolder` だけが使う。`followsLink` が false ならリンクそのものを見る ―― フォルダへのリンクはフォルダでない)。
+        let isDirectoryAt: @Sendable (_ path: String, _ followsLink: Bool) -> Bool
+
+        init(errnoAt: @escaping @Sendable (_ path: String, _ followsLink: Bool) -> Int32,
+             isDirectoryAt: @escaping @Sendable (_ path: String, _ followsLink: Bool) -> Bool = FileProbe.liveIsDirectory) {
+            self.errnoAt = errnoAt
+            self.isDirectoryAt = isDirectoryAt
+        }
 
         static let live = FileProbe { path, followsLink in
             var info = stat()
             let result = followsLink ? stat(path, &info) : lstat(path, &info)
             return result == 0 ? 0 : errno
+        }
+
+        static let liveIsDirectory: @Sendable (String, Bool) -> Bool = { path, followsLink in
+            var info = stat()
+            let result = followsLink ? stat(path, &info) : lstat(path, &info)
+            return result == 0 && info.st_mode & S_IFMT == S_IFDIR
         }
     }
 
@@ -192,6 +206,36 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         switch presence(atPath: url.path, followsLink: followsLink, files: files) {
         case .exists: return .present(url)
         case .absent: return .absent
+        case .noPermission: return .noPermission
+        case .notResponding: return .notResponding
+        }
+    }
+
+    /// フォルダの判定(同期フォルダ・自動リネームの対象フォルダ・自動登録フォルダの欄。2026-12-17 ―― 以前は 3 つが別々に順番と
+    /// 確かめ方を持っていた: `CollectionStore.syncFolderStatus`・`AutoRenameTargetProbe.availability`・`FolderExistenceProbe`)。
+    /// **ブロッキングする**ので FileIO の上で。答えを自分の扱いへ写すのは機能(同期は「そのパスに在る」「無い」だけを使い、
+    /// 自動リネームはよく使う項目・ネットワーク・読み書きの許可を自分の決まりとして足す)。
+    ///
+    /// 順番に意味がある ―― 消えていないのに消えたと判定しないよう、ボリュームの接続を同定まで確かめてから、はじめてフォルダの有無を見る:
+    /// 1. 載っているボリュームが繋がっていない、または記録したボリューム(`MountTable.volumeIdentifier` の値)がその位置に無い → `volumeNotConnected`
+    /// 2. 許可が無い → `noPermission`
+    /// 3. そのパスにフォルダが在る → `present`(そのパス)
+    /// 4. 無い・フォルダでない: ブックマークがあれば `judge` の答え(動いた先の `present`・`inTrash`・`absent` ほか)、無ければ
+    ///    `absent`(フォルダでないものが在るときも)・`noPermission`・`notResponding`
+    /// - Parameter followsLink: false ならリンクそのものを見る(フォルダへのリンクはフォルダでない ―― 自動リネーム)。
+    static func judgeFolder(
+        atPath path: String, recordedVolume: String?, hasAccess: Bool, bookmark: Data?, followsLink: Bool,
+        volumes: Volumes, files: FileProbe = .live
+    ) -> ItemStatus {
+        let url = URL(filePath: path, directoryHint: .isDirectory)
+        if volumes.mounts.isOnAnUnmountedVolume(url) { return .volumeNotConnected }
+        if let recordedVolume, volumes.mounts.volumeIdentifier(url) != recordedVolume { return .volumeNotConnected }
+        guard hasAccess else { return .noPermission }
+        let found = presence(atPath: path, followsLink: followsLink, files: files)
+        if found == .exists, files.isDirectoryAt(path, followsLink) { return .present(url) }
+        if let bookmark { return judge(.init(recordedPath: path, bookmark: bookmark), volumes: volumes, files: files) }
+        switch found {
+        case .exists, .absent: return .absent
         case .noPermission: return .noPermission
         case .notResponding: return .notResponding
         }

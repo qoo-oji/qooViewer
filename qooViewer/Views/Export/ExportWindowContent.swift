@@ -936,9 +936,10 @@ struct ExportCoverPickerContent: View {
                 return
             }
             loadedBook = book
-            // シークレットフォルダの本はサムネイルのディスクキャッシュを書かない(SecretFolderStore)。
+            // シークレットフォルダの本はサムネイルのディスクキャッシュを書かない(SecretFolderStore。判定は PageLoader ―― 要求 Q38)。
+            // リソースモニタに題を出さないのは書き込みではないので、ここで今どおり決める。
             let isSecret = SecretFolderStore.isSecretAppWide(book.sourceURL)
-            pageLoader = PageLoader(book: book, usesThumbnailDiskCache: !isSecret,
+            pageLoader = PageLoader(book: book, usesThumbnailDiskCache: true,
                                     imageCacheLimitBytes: preferences.pageImageCacheLimitBytes,
                                     memoryUsageRole: .exportCoverPicker(title: isSecret ? nil : book.title),
                                     rotationOverrides: controller.pageRotations(forBookID: bookID))

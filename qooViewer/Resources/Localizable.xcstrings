@@ -37155,6 +37155,38 @@
           }
         }
       }
+    },
+    "%d book(s) in secret folders were skipped for bookmarks, layouts, metadata and reading positions because books in secret folders leave no saved data." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d book(s) in secret folders were skipped for bookmarks, layouts, metadata and reading positions because books in secret folders leave no saved data."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シークレットフォルダの本 %d 冊は、保存データを残さないため、ブックマーク・レイアウト・メタデータ・読書位置を読み込みませんでした。"
+          }
+        }
+      }
+    },
+    "This book is in a secret folder, so changes are not saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This book is in a secret folder, so changes are not saved."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シークレットフォルダの本のため、保存しません。"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

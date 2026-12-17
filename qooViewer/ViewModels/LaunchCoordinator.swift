@@ -102,8 +102,10 @@ final class LaunchCoordinator: ObservableObject {
     /// 変更をそのまま DB へ書けた(ページ一覧・サムネイルのディスクキャッシュも書いた)。シークレットウインドウの本でも、通常の
     /// ウインドウで作った保存データがあれば一覧には元から載る ―― それを編集するのは保存データの編集で、読んだ痕跡ではない。
     var activeRecordableBookAppState: AppState? {
-        guard let appState = activeBookAppState, !appState.isPrivateWindow,
-              appState.currentBook?.leavesNoRecord != true else { return nil }
+        // 記録するかは書き込みの可否と同じ判定(`AppState.recording(forBookID:)` ―― 要求 Q38)。
+        guard let appState = activeBookAppState,
+              appState.currentBook.map({ appState.recording(forBookID: $0.id) == .kept }) ?? !appState.isPrivateWindow
+        else { return nil }
         return appState
     }
 

@@ -312,6 +312,13 @@ attach の最初に外します)。テストは `qooViewerTests/Support/Disposab
 終わり(誰も閉じないシートや `runModal` でテストが止まらない)、記録先の無いビープは鳴りません。例は
 `qooViewerTests/SheetAndFeedbackPortTests.swift`。
 
+**保存データの失敗・シークレットフォルダ**もテストから起こせます(2026-12-17)。行の窓口は `InMemoryLibrary(faults:)`
+(`RecordFaults`: 表の名前ごとの取得の失敗・保存の失敗)で読めない回と保存の失敗を起こします(例は `qooViewerTests/RecordsFaultTests.swift`)。
+本を開かずに書く所のシークレットフォルダの判定は `Recording.$secretFoldersForTesting` でテスト自身の一覧を渡します(読むのは
+`SecretFolderStore.currentAppWideMatcher` だけ。FileIO の中では TaskLocal が届かないので、判定する所は入る前に写しを取る)。
+一覧の変わったことの知らせはストアごとの `SecretFolderStore.changes`(アプリの一覧は `.default`、テストのストアは自分のもの)で、
+見張る側(`AppState`・`BookLayoutEditorViewModel`・`SmartLibraryCatalog`・`MetadataGenerator`)は引数で受けた先だけを見ます。
+
 `AppPreferences` / `KeyBindingStore` / `RecentFilesStore` / `FolderAccessStore` / `LastUsedFolderMemory` は
 保存先を `init(defaults:)` で、`LastActiveBookStore` の関数は引数の `defaults:` で
 差し替えられます(いずれも既定は `.standard`)。テストは
@@ -344,6 +351,13 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
   - 間隔・見立て ―― 刺激を間を空けて与える・作り物の中の動き
   - FSEvents の遅れ ―― 順序で決める口が無いもの(`FolderChangeWatcherTests` の入れ替えの前提の 1 秒だけ)
   印の無い sleep の後で「起きたこと」を確かめる形は、負荷で落ちます。条件で待つ形にしてください。
+- **メインを何秒もふさぐ計測は `*TimingTests` の組に置き、CI では分けて流す**(2026-12-16)。大きな表(1 万〜5 万行)の前後を量るテストは、
+  量る読み・書きそのものがメインを使う(以前の形はメインのコンテキスト、窓口の最初の読みは実行者を待つ)ので、CI の遅い VM ではメインが
+  20 秒前後ふさがり、並んで走るほかのテストの期限が切れる(run 49731578492: 5 万行の読みの間に `FinderTagStoreTests` の 10 秒の期限が
+  切れた)。行を作る所はメインの外で(`fillOffMain`)、量る所は `RecordsTimingTests`・`RecordExecutorTimingTests`・
+  `CollectionStageFiveTimingTests`・`CollectionStageSevenTimingTests`・`ItemRecordsStageSixTimingTests` に置き、build.yml の Test は
+  これらを `-skip-testing` で外して、後の「Timing tests」で 1 本ずつ流す。**計測のテストを足したら build.yml の両方の一覧に足す。**
+  手元の全体のテストでは今まで通りほかと一緒に走る(M4 ではふさがるのは 2 秒前後)。
 
 ### テストのウインドウ(2026-10-25)
 
@@ -517,11 +531,10 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 
 | ワークフロー | ランナー | 内容 |
 |---|---|---|
-| `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉。2026-10-11)、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
-| `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**公開プレビュー・arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない。最後に**資源アクセス台帳**を作って判定の表と突き合わせ(`scripts/ledger/`、[16-resource-ledger.md](16-resource-ledger.md)。2026-12-13)、その材料を artifact「resource-ledger」(7 日)に上げる |
-| `.github/workflows/build.yml`(`macos15-release` ジョブ) | `macos-15` と `macos-15-intel`(macOS 15.8 系) | 2026-12-16 追加。GitHub の最新リリースの配布物(手元の Xcode 27 で作ったもの)を落として 15 秒起動し、生存とクラッシュレポートの無いことを見る。ビルドはしない |
+| `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本へ書かなくなること(`state` の `isRecorded`。2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`DocumentFolder.onMainThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
+| `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**公開プレビュー・arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない。資源アクセス台帳は 2026-12-17 に CI から外した(手元の `scripts/ledger/local.sh`。[16-resource-ledger.md](16-resource-ledger.md)) |
 | `.github/workflows/build.yml`(`macos15` ジョブ) | `macos-15` + Xcode 26.3(`DEVELOPER_DIR` で固定) | 2026-12-16 追加。Debug を組み(警告はエラーにしない)、テストを **1 本ずつ**実行し、15 秒起動と制御口の確かめを通す。台帳は作らない |
-| `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、`docs/` のリンク切れ、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、規約(docs/conventions/coding.md)の禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint |
+| `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、CLAUDE.md の決まりのうち grep で判定できる禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint。`docs/` のリンク切れ(`check-docs-links.sh`)は手元の `check-all.sh` だけが確かめ、CI では飛ばす(環境変数 `CI`。2026-12-17、依頼者の判断 ―― CI に文書の検査を置かない) |
 
 決めごと:
 
@@ -545,11 +558,10 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
   他人任せになるので、「27 SDK で組めて・テストが通って・起動する」ことだけは push のたびに見ておきます。
   プレビューのイメージなので、このジョブだけが落ちているときはまずランナー側の都合を疑ってください。
 - **macOS 15 は専用のジョブで見る**(2026-12-16)。README で macOS 15 以降を支えると書いているのに「macOS 15(Sequoia)で使えない」
-  という声が届き、手元の macOS は 27 なので確かめを CI に置いた。`macos15-release` は配布中の zip そのもの(Xcode 27 で作った物)を
-  arm64 と Intel で起動する ―― CI でビルドした物とはコンパイラも SDK も違うので、こちらが配布物の確かめになる。CI で落とした
-  ファイルには隔離属性が付かないので、Gatekeeper の判定(公証が無いと macOS 15 からは右クリックの「開く」でも越えられない)は見ていない。
+  という声が届き、手元の macOS は 27 なので確かめを CI に置いた。配布中の zip を arm64 と Intel で起動するジョブ `macos15-release` も
+  同じ日に置いたが、2026-12-17 に依頼者の判断で外した。
   `macos15` は `macos-15` イメージで使える最新の Xcode 26.3 で組む(26.6・27 は入っていない。全体の `DEVELOPER_DIR` は使えないので、
-  2 つのジョブとも 26.3 を指す)。**テストは `-parallel-testing-enabled NO` で 1 本ずつ流す**: 並行数の上限の環境変数
+  ジョブの中で 26.3 を指す)。**テストは `-parallel-testing-enabled NO` で 1 本ずつ流す**: 並行数の上限の環境変数
   `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH` は 2025-11 に Swift Testing へ足されたもの([swift-testing #1390](https://github.com/swiftlang/swift-testing/pull/1390))で、
   Xcode 26.3 では効かず(推測。上限なしで走り、`TestDefaultsPool` の 64 個を超えて共用の領域を踏み合い 97 件落ちたのは実測)、上限なしは
   cfprefsd の上限に当たる(上の「テストの並行数」)。1 本ずつでもテストの時間は 2 分 11 秒で、8 本ずつの `macos-26`(2 分 28 秒)・

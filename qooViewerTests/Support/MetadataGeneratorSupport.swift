@@ -6,12 +6,12 @@ import QooMetaKit
 /// メタデータ生成(`MetadataGenerator`)をテストの `InMemoryLibrary` の上に作る口(2026-09-22)。
 ///
 /// 母体は、`books`(開いた本として渡す ―― 記録どおりの場所にあると確かめ済み)と、行のある本。実体の確かめ(`probe`)は、
-/// 渡された本をすべて「ある」と答える(テストの本は架空のパスで、ディスクには無い)。記録(`MetadataCorpusStore`)は保存しない。
+/// 渡された本をすべて「ある」と答える(テストの本は架空のパスで、ディスクには無い)。記録(`MetadataCorpusStore`)はこのライブラリの行の窓口に書く。
 @MainActor
 extension InMemoryLibrary {
     func makeMetadataGenerator(books: [String] = [], knownBooks: Set<String> = [],
                                corpus: MetadataCorpusStore? = nil) -> MetadataGenerator {
-        let corpus = corpus ?? MetadataCorpusStore(url: nil)
+        let corpus = corpus ?? MetadataCorpusStore(records: records)
         let generator = MetadataGenerator(
             metadataStore: metadata, rulesStore: metadataRules, corpusStore: corpus, secretFolders: secretFolders,
             knownBooks: { knownBooks }, probe: { Set($0) })

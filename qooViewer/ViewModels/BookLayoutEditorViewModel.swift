@@ -104,6 +104,21 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private var book: MangaBook?
     private var pageLoader: PageLoader?
 
+    /// この本へ書くときに窓口へ渡す値(2026-12-16、要求 Q38・例外なし)。本のパスか、読み込みで解決した場所のどちらかが**書く瞬間に**
+    /// シークレットフォルダの中なら `.discarded`(どちらも `Recording.of` に通す ―― 以前はキャッシュだけを止め、保存データは編集できた)。
+    var recording: Recording {
+        if let location = book?.sourceURL.path, Recording.of(bookID: location, leavesNoRecord: false) == .discarded {
+            return .discarded
+        }
+        return Recording.of(bookID: bookID, leavesNoRecord: false)
+    }
+
+    /// 追加・変更の操作を使えるか(淡色と「シークレットフォルダの本のため、保存しません。」の判定)。削除の操作はこれを見ない。
+    var canEdit: Bool { recording == .kept }
+    private var secretFoldersObserver: NSObjectProtocol?
+    /// シークレットフォルダの一覧の変わった知らせを聞く先(`AppState.init(secretFolderChanges:)` と同じ)。
+    private let secretFolderChanges: NotificationCenter
+
     /// load()でstartAccessingSecurityScopedResource()に成功したURL(していなければnil)。
     ///
     /// このViewModelは、読み込みが終わった後もサムネイル・フル解像度画像の取得のために
@@ -169,9 +184,10 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
     init(
         bookID: String, layoutStore: LayoutStore, preferences: AppPreferences, bookmarkStore: BookmarkStore,
-        diskCaches: BookDiskCaches = .shared
+        diskCaches: BookDiskCaches = .shared, secretFolderChanges: NotificationCenter = .default
     ) {
         self.bookID = bookID
+        self.secretFolderChanges = secretFolderChanges
         self.diskCaches = diskCaches
         self.layoutStore = layoutStore
         self.preferences = preferences
@@ -179,6 +195,12 @@ final class BookLayoutEditorViewModel: ObservableObject {
         self.lastShownReadingDirection = layoutStore.lastShownDisplaySettings(forBookID: bookID)?.readingDirection
 
         let ownBookID = bookID
+        // シークレットフォルダの一覧が変わったら、編集の可否を決め直して描き直させる(canEdit は書く瞬間の一覧を読む)。
+        secretFoldersObserver = secretFolderChanges.addObserver(
+            forName: SecretFolderStore.didChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.objectWillChange.send() }
+        }
         layoutDataChangeObserver = NotificationCenter.default.addObserver(
             forName: .layoutDataDidChange, object: nil, queue: .main
         ) { [weak self] notification in
@@ -215,6 +237,9 @@ final class BookLayoutEditorViewModel: ObservableObject {
         }
         if let lastShownDisplayObserver {
             NotificationCenter.default.removeObserver(lastShownDisplayObserver)
+        }
+        if let secretFoldersObserver {
+            secretFolderChanges.removeObserver(secretFoldersObserver)
         }
         // load()で開いたセキュリティスコープ付きアクセスを閉じる(securityScopedURLのコメント参照)。
         // pageLoaderが既に開いているファイルハンドルはこの呼び出しでは無効にならないため、
@@ -287,9 +312,10 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // 閉じないと解放されない)。
         securityScopedURL?.stopAccessingSecurityScopedResource()
         securityScopedURL = url.startAccessingSecurityScopedResource() ? url : nil
-        // シークレットフォルダの本(既存の保存データを編集しに来た)は、ページ一覧とサムネイルのディスクキャッシュを書かない
-        // (SecretFolderStore。保存データの編集は止めないが、新しい痕跡は残さない ―― シークレットウインドウと同じ)。
-        let isSecret = SecretFolderStore.isSecretAppWide(url) || SecretFolderStore.isSecretAppWide(path: bookID)
+        // シークレットフォルダの本は、ページ一覧とサムネイルのディスクキャッシュも保存データも書かない(SecretFolderStore。要求 Q38・
+        // 例外なし)。材料は本のパスと解決した場所の 2 つ: 解決した場所は BookLoader.load と PageLoader が、本のパスはここで
+        // `Recording.of` に通す。
+        let isSecret = Recording.of(bookID: bookID, leavesNoRecord: false) == .discarded
         guard var loaded = try? await BookLoader.load(from: url, cachesPageList: !isSecret, caches: diskCaches) else {
             loadState = .failed
             return
@@ -304,9 +330,12 @@ final class BookLayoutEditorViewModel: ObservableObject {
         guard !hasReleasedResources else { return }
         book = loaded
         // 本をめくる画面なので、ネットワークボリューム上の本は残りを裏で取り寄せる(PageLoader.init のコメント)。
+        // サムネイルのディスクキャッシュは PageLoader が本の場所で決める(要求 Q38)。ここで渡すのは本のパスの側だけ。
+        // リソースモニタに題を出さないのは書き込みではないので、2 つの材料のどちらかで今どおり決める。
+        let hidesTitle = isSecret || SecretFolderStore.isSecretAppWide(url)
         pageLoader = PageLoader(book: loaded, usesThumbnailDiskCache: !isSecret, diskCaches: diskCaches,
                                 imageCacheLimitBytes: preferences.pageImageCacheLimitBytes, stagesWholeFile: true,
-                                memoryUsageRole: .bookmarkEditor(title: isSecret ? nil : loaded.title),
+                                memoryUsageRole: .bookmarkEditor(title: hidesTitle ? nil : loaded.title),
                                 rotationOverrides: loadedRotations())
         pageLoaderGeneration &+= 1
         isBookReady = true
@@ -580,7 +609,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 「表示順を初期化する」(4.3節)。自然順ソートへ戻す。
     func resetOrder() {
         guard let book else { return }
-        layoutStore.setPageOrderOverride(for: book, nil)
+        layoutStore.setPageOrderOverride(for: book, nil, recording: recording)
         rebuildRows(from: book)
     }
 
@@ -648,7 +677,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         layoutStore.clearPageLayoutStates(for: book, pageKeys: pageKeysToClear)
         let didClearAny = !pageKeysToClear.isEmpty
         rows = reordered
-        layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey))
+        layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey), recording: recording)
         // 上で見開きの設定を削除した可能性があるため、公開用スナップショットを取り直す。
         pageLayoutStates = currentOverridesByKey()
         // ブックマークをページ番号(スロット)ではなくファイルに追従させる(ユーザー報告: 「ブックマークがあるページの順番を
@@ -790,8 +819,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
             // (ViewerViewModel.shouldPairWithNextPage/layoutHint参照: 隣接する2ページの
             // どちらか一方でも明示指定があれば、もう一方がcenter/left(またはcenter/right)相当
             // でない限りペア表示になる)ため、相方ページの行を書き換える必要は無い。
-            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey))
-            layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: state)
+            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
+            layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: state, recording: recording)
             // 除外状態が変わった可能性がある(このページ自身が除外される/除外から戻る)ため、
             // effectiveReadingIndexを振り直す。
             refreshEffectiveIndices()
@@ -836,8 +865,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
         for (pinnedPageKey, pinnedState) in anchorPinStates(pageAnchor, explicitState: state) {
             merged[pinnedPageKey] = pinnedState
         }
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey))
-        layoutStore.setPageLayoutStates(for: book, merged)
+        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
+        layoutStore.setPageLayoutStates(for: book, merged, recording: recording)
         // 除外状態が変わった可能性があるため、effectiveReadingIndex(ブックマークの突き合わせに
         // 使う空間)を振り直す。並び順自体(rowsの順序)は変わらない。
         refreshEffectiveIndices()
@@ -851,7 +880,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         guard let book else { return }
         let overridesByKey = currentOverridesByKey()
         let wasExcluded = overridesByKey[pageKey] == .excluded
-        layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: nil)
+        layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: nil, recording: recording)
         // 「レイアウトなし」に戻す操作も、除外からの解除に当たる場合はsetPageLayoutと同じく
         // ファイル名基準の位置へ補正する(repositionExcludedPageByFilename参照)。
         if wasExcluded {
@@ -904,7 +933,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
             reordered.insert(targetRow, at: 0)
         }
         rows = reordered
-        layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey))
+        layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey), recording: recording)
     }
 
     /// この本のレイアウト設定を、この編集ウインドウから直接操作したページ(pageKey)込みで
@@ -992,8 +1021,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 詰まると、ブックマークが別のページの行に出て、本当のページの行の ＋ は同じページに 2 件目を作り、出ている行の ＋ は番号の
     /// 重複で黙って何もしなかった(2026-10-04、監査 BE-1)。鍵を持たない古い行(1.36 以前。本体を読み込めば `renumberBookmarks` が
     /// 鍵を埋める)だけは番号で読める行に結ぶ。同じページに複数あれば、渡した並び(画面の並べ方)の先のもの。
-    static func bookmarksByRowKey(_ bookmarks: [Bookmark], rows: [Row]) -> [String: Bookmark] {
-        var result: [String: Bookmark] = [:]
+    static func bookmarksByRowKey(_ bookmarks: [BookmarkRow], rows: [Row]) -> [String: BookmarkRow] {
+        var result: [String: BookmarkRow] = [:]
         let rowKeys = Set(rows.map(\.pageKey))
         for bookmark in bookmarks {
             guard let key = bookmark.pageKey, rowKeys.contains(key), result[key] == nil else { continue }
@@ -1018,6 +1047,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// bookをこのクラスの外に公開せず、LayoutStore呼び出しをここに閉じ込めるためのラッパー。
     func setReadingDirectionOverride(_ direction: ReadingDirection?) {
         guard let book else { return }
-        layoutStore.setReadingDirectionOverride(for: book, direction)
+        layoutStore.setReadingDirectionOverride(for: book, direction, recording: recording)
     }
 }

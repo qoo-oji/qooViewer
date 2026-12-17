@@ -36,18 +36,18 @@ final class AppStoresHarness {
             changeObserver: { changeCenter.report($0) }
         )
         var dependencies = AppStores.Dependencies(
-            modelContext: container.mainContext,
+            modelContainer: container,
             defaults: suite.defaults,
             secretFolderDefaults: nil,
-            metadataRulesURL: temporary.file("rules/settings.json"),
+            metadataRules: .testFile(temporary.file("rules/settings.json")),
             metadataRulesLegacyDefaults: nil,
-            collectionCoverDirectory: temporary.file("covers"),
-            collectionTileDirectory: temporary.file("tiles"),
-            coverSourceDirectory: temporary.file("cover-sources"),
-            fileBrowserThumbnailDiskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("file-browser-thumbnails")),
-            bookDiskCaches: BookDiskCaches(directory: temporary.file("book-caches")),
-            metadataCorpusURL: temporary.file("corpus.json"),
-            smartLibraryCatalogURL: nil,
+            collectionCoverFolder: DocumentFolder(testRoot: temporary.file("covers")),
+            collectionTileFolder: DocumentFolder(testRoot: temporary.file("tiles")),
+            coverSourceFolder: DocumentFolder(testRoot: temporary.file("cover-sources")),
+            fileBrowserThumbnailDiskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("file-browser-thumbnails"))),
+            bookDiskCaches: BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("book-caches"))),
+            metadataCorpus: .testFile(temporary.file("corpus.json")),
+            smartLibraryCatalog: nil,
             changeCenter: changeCenter,
             fileOperations: fileOperations,
             isAppWide: false,
@@ -59,8 +59,6 @@ final class AppStoresHarness {
         configure(&dependencies)
         stores = AppStores(dependencies: dependencies)
     }
-
-    var context: ModelContext { container.mainContext }
 
     /// 知らせを箱へ入れ、まとめる間隔(`FileSystemChangeCenter.coalescingInterval`)の後に受け手へ届くのを待つ。
     func report(_ change: FileSystemChange) async {

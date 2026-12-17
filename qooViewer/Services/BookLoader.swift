@@ -33,7 +33,9 @@ nonisolated enum BookLoader {
     ) async throws -> MangaBook {
         // シークレットフォルダの本(SecretFolderStore)は、どの経路から読んでもページ一覧のキャッシュを読み書きしない
         // (本のパスとページ名が残る。保存データの書き出し・取り込み・表紙の抽出など、呼び出し元ごとに足すと漏れるのでここで)。
-        let cachesPageList = cachesPageList && !SecretFolderStore.isSecretAppWide(url)
+        // 判定は書き込みの可否と同じ `Recording.of` で(要求 Q38。呼び出し元はシークレットフォルダを確かめない)。
+        let pageListRecording = Recording.of(bookID: url.path, leavesNoRecord: !cachesPageList)
+        let cachesPageList = pageListRecording == .kept
         // StackNest の本の参照ファイル。構造キャッシュの復元と書き戻しより前に分ける: ページ一覧の正は StackNest の
         // manifest で、参照ファイルは開くたびに書き直される(鍵・期限)ので、ページ一覧のキャッシュは読みも書きもしない。
         // 実ファイルだけ(同じ名前のフォルダは、従来どおりフォルダの本)。無いパスは参照ファイルとして進み、読み込みが notFound を返す。
@@ -90,7 +92,7 @@ nonisolated enum BookLoader {
         Task.detached(priority: .utility) {
             // 指紋の stat を含むので FileIO の上で(R7)。
             let entry = await FileIO.perform(qos: .utility) { structureCacheEntry(for: book) }
-            await pageListCache.store(entry, forBookID: bookID)
+            await pageListCache.store(entry, forBookID: bookID, recording: pageListRecording)
             onPageListStored?()
         }
         return book

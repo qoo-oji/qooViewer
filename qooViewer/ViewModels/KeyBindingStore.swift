@@ -54,10 +54,10 @@ final class KeyBindingStore: ObservableObject {
     /// 並びにもこの順序を使う。
     static let overridableModes: [ScalingMode] = [.fitWidth, .fitWidthSplit, .noScale]
 
-    /// 割り当ての保存先。通常はアプリの `UserDefaults.standard` で、テストだけが専用の
+    /// 割り当ての保存先。通常はアプリの `SavedSettings.app` で、テストだけが専用の
     /// suite を渡す(`AppPreferences.defaults` と同じ理由。テストは TEST_HOST = 実物のアプリの
     /// 中で走るため、既定のままでは利用者のキー割り当てを書き換えてしまう)。
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
 
     private let keyDefaultsKey = "qooViewer.keyBindings.v1"
     // マウスは「トリガー -> 操作」から「操作 -> トリガー(複数可)」へ作り直したのに伴い、
@@ -227,7 +227,7 @@ final class KeyBindingStore: ObservableObject {
     }
 
     /// - Parameter defaults: 割り当ての保存先。既定は実際のアプリの保存先(`.standard`)。
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: SavedSettings = .app) {
         self.defaults = defaults
         keyBindings = Self.defaultKeyBindings
         mouseBindings = Self.defaultMouseBindings
@@ -463,33 +463,25 @@ final class KeyBindingStore: ObservableObject {
 
     private func persistWheelBehaviors() {
         let wheels = Dictionary(uniqueKeysWithValues: modeWheelBehaviors.map { ($0.key.rawValue, $0.value) })
-        if let data = try? JSONEncoder().encode(wheels) {
-            defaults.set(data, forKey: modeWheelDefaultsKey)
-        }
+        defaults.encode(wheels, forKey: modeWheelDefaultsKey)
     }
 
     private func persistScrollSteps() {
         let steps = Dictionary(uniqueKeysWithValues: modeScrollSteps.map { ($0.key.rawValue, $0.value) })
-        if let data = try? JSONEncoder().encode(steps) {
-            defaults.set(data, forKey: modeScrollStepDefaultsKey)
-        }
+        defaults.encode(steps, forKey: modeScrollStepDefaultsKey)
     }
 
     /// キーボードもマウスも「識別子の文字列 -> 操作」という同じ形なので、保存も1つで足りる
     /// (RemappableKey.id / MouseTrigger.id)。
     private func persistBindings(_ bindings: [String: ViewerAction], forKey key: String) {
-        if let data = try? JSONEncoder().encode(bindings) {
-            defaults.set(data, forKey: key)
-        }
+        defaults.encode(bindings, forKey: key)
     }
 
     private func persistModeBindings(
         _ bindings: [ScalingMode: [String: ViewerAction]], forKey key: String
     ) {
         let dict = Dictionary(uniqueKeysWithValues: bindings.map { ($0.key.rawValue, $0.value) })
-        if let data = try? JSONEncoder().encode(dict) {
-            defaults.set(data, forKey: key)
-        }
+        defaults.encode(dict, forKey: key)
     }
 
     private func load() {
@@ -518,8 +510,7 @@ final class KeyBindingStore: ObservableObject {
             modeMouseBindings = legacy.mapValues(Self.migratedLegacyMouseBindings)
         }
         loadModeWheelBehaviors()
-        if let data = defaults.data(forKey: modeScrollStepDefaultsKey),
-            let decoded = try? JSONDecoder().decode([String: Double].self, from: data)
+        if let decoded = defaults.decoded([String: Double].self, forKey: modeScrollStepDefaultsKey)
         {
             modeScrollSteps = Dictionary(
                 uniqueKeysWithValues: decoded.compactMap { raw, value in
@@ -592,8 +583,7 @@ final class KeyBindingStore: ObservableObject {
     }
 
     private func loadModeWheelBehaviors() {
-        guard let data = defaults.data(forKey: modeWheelDefaultsKey),
-            let decoded = try? JSONDecoder().decode([String: WheelScrollBehavior].self, from: data)
+        guard let decoded = defaults.decoded([String: WheelScrollBehavior].self, forKey: modeWheelDefaultsKey)
         else { return }
         modeWheelBehaviors = Dictionary(
             uniqueKeysWithValues: decoded.compactMap { raw, value in
@@ -610,8 +600,7 @@ final class KeyBindingStore: ObservableObject {
     /// 「削除」が別々だった頃)に保存された `addBookmark` が残っているデータがあった。
     /// ここでは知らない名前をその1件だけ捨て、残りは活かす。
     private func loadBindings(forKey key: String) -> [String: ViewerAction]? {
-        guard let data = defaults.data(forKey: key),
-            let decoded = try? JSONDecoder().decode([String: String].self, from: data)
+        guard let decoded = defaults.decoded([String: String].self, forKey: key)
         else { return nil }
         return Self.resolveActions(decoded)
     }
@@ -637,8 +626,7 @@ final class KeyBindingStore: ObservableObject {
     }
 
     private func loadModeBindings(forKey key: String) -> [ScalingMode: [String: ViewerAction]]? {
-        guard let data = defaults.data(forKey: key),
-            let decoded = try? JSONDecoder().decode([String: [String: String]].self, from: data)
+        guard let decoded = defaults.decoded([String: [String: String]].self, forKey: key)
         else { return nil }
         return Dictionary(
             uniqueKeysWithValues: decoded.compactMap { raw, bindings in

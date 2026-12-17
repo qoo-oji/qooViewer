@@ -181,7 +181,7 @@ extension CollectionMenuLibrary {
                 // 本棚の帯と同じ名前(既定のライブラリは表示言語の訳)。
                 id: library.id, name: library.displayName(language: locale),
                 collections: collectionStore.collections(in: library, sort: sort).map { ($0.id, $0.name) },
-                syncedCollectionIDs: Set(library.collections.filter(\.isSynced).map(\.id))
+                syncedCollectionIDs: Set(collectionStore.collections(in: library).filter(\.isSynced).map(\.id))
             )
         }
         cache = CollectionMenuCache(
@@ -239,7 +239,7 @@ enum CollectionBookAdding {
         let collectionName: String
         /// シークレットフォルダの本で、入れなかった数(CollectionStore.makePendingItems)。
         var skippedSecretCount = 0
-        /// フォルダと同期しているコレクションなので足さなかった(BookCollection.isSynced。2026-12-05)。
+        /// フォルダと同期しているコレクションなので足さなかった(CollectionRow.isSynced。2026-12-05)。
         var refusedAsSynced = false
     }
 
@@ -263,7 +263,7 @@ enum CollectionBookAdding {
         let skippedSecret = books.filter { !decidedNotSecret.contains($0.path) && SecretFolderStore.isSecretAppWide($0) }.count
         // 待っている間に消されたコレクションには足さない(idで引き直す。WelcomeDropHandling.handle と同じ)。
         guard let collectionStore, let collection = collectionStore.collection(withID: collectionID) else { return nil }
-        // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。BookCollection.isSynced)。
+        // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。CollectionRow.isSynced)。
         guard !collection.isSynced else {
             return Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, refusedAsSynced: true)
         }

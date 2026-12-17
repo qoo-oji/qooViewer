@@ -21,7 +21,7 @@ struct SecretFolderSettingsView: View {
     @EnvironmentObject private var layoutStore: LayoutStore
     @EnvironmentObject private var metadataStore: BookMetadataStore
     @EnvironmentObject private var collectionStore: CollectionStore
-    @Environment(\.modelContext) private var modelContext
+    @Environment(\.records) private var records
     @Environment(\.locale) private var locale
 
     /// フォルダごとの、保存データのある本(数え直すのは画面が出たとき・一覧が変わったとき・消したとき。描くたびには数えない)。
@@ -235,7 +235,7 @@ struct SecretFolderSettingsView: View {
         }
         let known = KnownBooks.collect(from: KnownBooks.Sources(
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            collectionStore: collectionStore, modelContext: modelContext
+            collectionStore: collectionStore, records: Records.required(records)
         ))
         var result: [String: [String]] = [:]
         for folder in folders {
@@ -252,7 +252,7 @@ struct SecretFolderSettingsView: View {
         let bookIDs = (savedBookIDsByFolder[folder] ?? []).filter { !openBookIDs.contains($0) }
         BookSavedDataEraser(
             collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, modelContext: modelContext
+            layoutStore: layoutStore, metadataStore: metadataStore, records: Records.required(records)
         ).deleteAllData(forBookIDs: bookIDs)
         recentFiles.remove(historyEntries(in: folder))
         recount()

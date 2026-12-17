@@ -247,7 +247,7 @@ SwiftData のモデルの変更は SwiftUI の再描画を自動では起こし�
 | `bookMetadataDidChange` | `BookMetadataStore` | `bookID` | `ViewerViewModel`(ツールバーの表示名)、各 VM |
 | `bookReadingStatesDidDelete` | `LibraryCleanupViewModel` | `bookIDs`(Set) | `ViewerViewModel`(以後その行へ書かない) |
 | `recentFilesLimitDidChange` | `AppPreferences.recentFilesLimit` の didSet | ― | `RecentFilesStore` |
-| `collectionsDidChange` | `CollectionStore`(`saveAndNotify`) | 本に関わる変更のときだけ `bookID`(複数の本にまたがる一括削除では無し) | ホームの各ビュー、`CollectionCoverExtractor`、書き出し・メタデータ編集・掃除の VM |
+| `collectionsDidChange` | `CollectionStore`(`notifyChanged`) | 本に関わる変更のときだけ `bookID`(複数の本にまたがる一括削除では無し) | ホームの各ビュー、`CollectionCoverExtractor`、書き出し・メタデータ編集・掃除の VM |
 
 約束事:
 

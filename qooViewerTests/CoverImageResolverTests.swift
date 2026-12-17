@@ -95,7 +95,7 @@ struct CoverImageResolverTests {
         let book = try makeBook(temporary)
         let external = temporary.file("external-cover.png")
         try PageImageFactory.png(number: 9).write(to: external)
-        let snapshot = CoverImageResolver.OverrideSnapshot(imageFileURL: external)
+        let snapshot = CoverImageResolver.OverrideSnapshot(chosenImage: .external(external))
         #expect(await coverNumber(bookAt: book, snapshot: snapshot) == 9)
     }
 
@@ -104,7 +104,7 @@ struct CoverImageResolverTests {
         let temporary = try TemporaryDirectory("cover-external-nobook")
         let external = temporary.file("external-cover.png")
         try PageImageFactory.png(number: 6).write(to: external)
-        let snapshot = CoverImageResolver.OverrideSnapshot(imageFileURL: external)
+        let snapshot = CoverImageResolver.OverrideSnapshot(chosenImage: .external(external))
         #expect(await coverNumber(bookAt: nil, snapshot: snapshot) == 6)
     }
 

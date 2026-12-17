@@ -23,10 +23,22 @@ struct ItemRecordsTests {
         records.register("/books/a", anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(1)), owner: .layout)
         records.register("/books/a/", anchors: BookRowAnchors(bookmarkData: Self.bookmarkA), owner: .collection)
 
-        #expect(try library.context.fetchCount(FetchDescriptor<ItemRecord>()) == 1)
+        #expect(library.records.all(ItemRecordRow.self).count == 1)
         let anchors = try #require(records.anchorsNow(for: ["/books/a"])["/books/a"])
         #expect(anchors.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors.bookmarkData == Self.bookmarkA)
+    }
+
+    @Test("引く値と同じ名前の変数で引いても、記録を引ける(I2 ―― 以前の #Predicate で 0 件になった形)")
+    func lookupWithAVariableNamedLikeTheField() throws {
+        let library = try InMemoryLibrary(label: "item-records-same-name")
+        defer { library.close() }
+        let records = library.layouts.records
+        let key = "/books/a"
+        let inodeNumber: Int64 = 5
+        records.register(key, anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(inodeNumber)), owner: .layout)
+        #expect(records.anchorsNow(for: [key])[key]?.fileNodeIdentifier == Self.identifier(inodeNumber))
+        #expect(records.keysNow(sharing: Self.identifier(inodeNumber)) == [key])
     }
 
     @Test("識別子は、無いか UUID が無いときだけ書く(同じパスで入れ替わったファイルで上書きしない)。置き換えを頼まれたら置き換える")
@@ -81,7 +93,7 @@ struct ItemRecordsTests {
         #expect(anchors["/books/b"]?.bookmarkData == Self.bookmarkB)
         #expect(anchors["/books/b"]?.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors["/books/d"]?.fileNodeIdentifier == Self.identifier(3))
-        #expect(try library.context.fetchCount(FetchDescriptor<ItemRecord>()) == 2)
+        #expect(library.records.all(ItemRecordRow.self).count == 2)
         // まとめた記録は両方の札を持つ(片方の keep で消えない)。
         records.keep([], owner: .collection)
         #expect(records.anchorsNow(for: ["/books/d"])["/books/d"] != nil)
@@ -147,21 +159,22 @@ struct ItemRecordsTests {
     func migrationMergesTheFourTables() throws {
         let library = try InMemoryLibrary(label: "item-records-migrate")
         defer { library.close() }
-        let context = library.context
-        let layout = BookLayoutSettings(bookID: "/books/a")
-        layout.inodeNumber = 1
-        layout.volumeDeviceNumber = 7
-        context.insert(layout)
-        let item = CollectionItem(bookID: "/books/a/", title: "a", collection: nil)
-        item.bookmarkData = Self.bookmarkA
-        item.inodeNumber = 1
-        item.volumeDeviceNumber = 7
-        item.volumeUUID = "VOL-A"
-        context.insert(item)
-        let metadata = BookMetadata(bookID: "/books/z")
-        metadata.bookmarkData = Data()
-        context.insert(metadata)
-        try context.save()
+        try library.storeContext { context in
+            let layout = BookLayoutSettings(bookID: "/books/a")
+            layout.inodeNumber = 1
+            layout.volumeDeviceNumber = 7
+            context.insert(layout)
+            let item = CollectionItem(bookID: "/books/a/", title: "a", collection: nil)
+            item.bookmarkData = Self.bookmarkA
+            item.inodeNumber = 1
+            item.volumeDeviceNumber = 7
+            item.volumeUUID = "VOL-A"
+            context.insert(item)
+            let metadata = BookMetadata(bookID: "/books/z")
+            metadata.bookmarkData = Data()
+            context.insert(metadata)
+            try context.save()
+        }
 
         let records = library.layouts.records
         let defaults = library.backupDefaults
@@ -177,23 +190,23 @@ struct ItemRecordsTests {
     func migrationRunsEvenWhenRecordsWereWrittenFirst() throws {
         let library = try InMemoryLibrary(label: "item-records-migrate-late")
         defer { library.close() }
-        let context = library.context
-        let layout = BookLayoutSettings(bookID: "/books/a")
-        layout.bookmarkData = Self.bookmarkA
-        layout.inodeNumber = 1
-        layout.volumeDeviceNumber = 7
-        layout.volumeUUID = "VOL-A"
-        context.insert(layout)
-        let metadata = BookMetadata(bookID: "/books/b")
-        metadata.bookmarkData = Self.bookmarkB
-        context.insert(metadata)
-        try context.save()
+        try library.storeContext { context in
+            let layout = BookLayoutSettings(bookID: "/books/a")
+            layout.bookmarkData = Self.bookmarkA
+            layout.inodeNumber = 1
+            layout.volumeDeviceNumber = 7
+            layout.volumeUUID = "VOL-A"
+            context.insert(layout)
+            let metadata = BookMetadata(bookID: "/books/b")
+            metadata.bookmarkData = Self.bookmarkB
+            context.insert(metadata)
+            try context.save()
+        }
         let records = library.layouts.records
         // 移行より先に書かれた記録: 別の項目(自動リネームの対象)と、同じ本(開いたときの新しいブックマーク)。
         records.register("/folders/target", anchors: BookRowAnchors(mountVolume: "VOL-T"), owner: .autoRenameTarget)
         let fresh = Data("fresh".utf8)
         records.register("/books/b", anchors: BookRowAnchors(bookmarkData: fresh), owner: .history)
-        records.save()
 
         let defaults = library.backupDefaults
         #expect(records.migrateIfNeeded(defaults: defaults) == 2)
@@ -205,7 +218,7 @@ struct ItemRecordsTests {
         // 札も付いた(`keep` で外れない)。
         records.keep([], owner: .history)
         #expect(records.anchorsNow(for: ["/books/b"])["/books/b"] != nil, "メタデータの札が付いている")
-        #expect(try context.fetchCount(FetchDescriptor<ItemRecord>()) == 3)
+        #expect(library.records.all(ItemRecordRow.self).count == 3)
         // 印が付いたので次の起動では動かない。
         #expect(records.migrateIfNeeded(defaults: defaults) == 0)
     }
@@ -214,17 +227,18 @@ struct ItemRecordsTests {
     func migrationTakesTheNewestBookmark() throws {
         let library = try InMemoryLibrary(label: "item-records-migrate-newest")
         defer { library.close() }
-        let context = library.context
-        let now = Date()
-        let layout = BookLayoutSettings(bookID: "/books/a")
-        layout.bookmarkData = Self.bookmarkA
-        layout.updatedAt = now.addingTimeInterval(-3600)
-        context.insert(layout)
-        let bookmark = Bookmark(bookID: "/books/a", pageIndex: 0, name: "p1")
-        bookmark.bookmarkData = Self.bookmarkB
-        bookmark.updatedAt = now
-        context.insert(bookmark)
-        try context.save()
+        try library.storeContext { context in
+            let now = Date()
+            let layout = BookLayoutSettings(bookID: "/books/a")
+            layout.bookmarkData = Self.bookmarkA
+            layout.updatedAt = now.addingTimeInterval(-3600)
+            context.insert(layout)
+            let bookmark = Bookmark(bookID: "/books/a", pageIndex: 0, name: "p1")
+            bookmark.bookmarkData = Self.bookmarkB
+            bookmark.updatedAt = now
+            context.insert(bookmark)
+            try context.save()
+        }
 
         let records = library.layouts.records
         #expect(records.migrateIfNeeded(defaults: library.backupDefaults) == 1)
@@ -238,12 +252,10 @@ struct ItemRecordsTests {
         let records = library.layouts.records
         records.register("/books/x", anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(1)), owner: .layout)
         records.register("/books/y", anchors: BookRowAnchors(bookmarkData: Self.bookmarkA), owner: .collection)
-        records.save()
 
         records.rekey(["/books/x": "/books/n", "/books/y": "/books/n"])
-        records.save()
 
-        #expect(try library.context.fetchCount(FetchDescriptor<ItemRecord>()) == 1)
+        #expect(library.records.all(ItemRecordRow.self).count == 1)
         let anchors = try #require(records.anchorsNow(for: ["/books/n"])["/books/n"])
         #expect(anchors.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors.bookmarkData == Self.bookmarkA)
@@ -263,16 +275,94 @@ struct ItemRecordsTests {
             entries["/books/\(index)"] = BookRowAnchors(fileNodeIdentifier: Self.identifier(Int64(index)))
         }
         #expect(records.register(entries, owner: .collection))
-        records.save()
 
         var moves: [String: String] = [:]
         for index in 0..<count where index.isMultiple(of: 2) { moves["/books/\(index)"] = "/moved/\(index)" }
         records.rekey(moves)
         records.keep(Set((0..<count).filter { $0 < count / 2 }.map { "/books/\($0)" } + moves.values), owner: .collection)
-        records.save()
 
-        #expect(try library.context.fetchCount(FetchDescriptor<ItemRecord>()) == count / 2 + count / 4)
+        #expect(library.records.all(ItemRecordRow.self).count == count / 2 + count / 4)
         #expect(records.keysNow(sharing: Self.identifier(4)) == ["/moved/4"])
         #expect(records.keysNow(sharing: Self.identifier(Int64(count - 1))).isEmpty)
+    }
+
+    // MARK: - 札ごとの書き手と起動の片付け(2026-12-17、計画 test-ports-and-sync-folder-plan-2026-12-17 の表 1 の 3)
+
+    /// その鍵の記録の札(`,layout,bookmark,` の形)。記録が無ければ nil。
+    private static func owners(_ library: InMemoryLibrary, _ key: String) -> String? {
+        library.records.all(ItemRecordRow.self).map(\.row).first { $0.key == PlaceKey(path: key).value }?.owners
+    }
+
+    @Test("書き出しの固定の保存先・書き出し用のカバー: 書き手が札を付け、本の付け替えでは動かず、起動の片付け(keep)に渡す一覧と同じ鍵になる")
+    func exportFolderAndExternalCoverOwners() async throws {
+        let library = try InMemoryLibrary(label: "item-records-export-owners")
+        defer { library.close() }
+        let records = library.layouts.records
+        let folder = try TemporaryDirectory("item-records-export-owners")
+        let exports = try folder.directory("exports")
+        let cover = folder.file("cover.jpg")
+        try Data("not really a jpeg".utf8).write(to: cover)
+        let suite = PreferencesSuite(label: "item-records-export-owners")
+        let memory = LastUsedFolderMemory(defaultsKey: "test.fixedExportFolder", defaults: suite.defaults)
+
+        await memory.remember(exports, records: records)
+        try await library.layouts.setExternalCover(forBookID: folder.file("book.cbz").path, anchors: nil, fileURL: cover)
+        #expect(Self.owners(library, exports.path)?.contains(",exportFolder,") == true)
+        #expect(Self.owners(library, cover.path)?.contains(",externalCover,") == true)
+
+        // 付け替えない(record-owners.tsv の 2 つの札): 本の保存データの付け替えにこの 2 つの場所は入らず、覚えたパスはそのまま。
+        let bookPath = folder.file("book.cbz").path
+        await BookRecordRelocator(
+            bookmarkStore: library.bookmarks, layoutStore: library.layouts,
+            metadataStore: library.metadata, collectionStore: library.collections, records: library.records
+        ).apply(FileSystemChange(relocations: [
+            .init(from: exports, to: folder.file("exports-moved")), .init(from: cover, to: folder.file("cover-moved.jpg")),
+        ])).value
+        #expect(memory.lastFolderPath() == exports.path)
+        #expect(library.layouts.bookLayoutSettings(forBookID: bookPath)?.externalCoverPath == cover.path)
+
+        // 起動の片付け(AppStores.prepareItemRecords)が渡す一覧では残る。
+        records.keep(Set([memory.lastFolderPath()].compactMap { $0 }), owner: .exportFolder)
+        records.keep(library.layouts.externalCoverPaths, owner: .externalCover)
+        #expect(Self.owners(library, exports.path) != nil)
+        #expect(Self.owners(library, cover.path) != nil)
+
+        // 使われなくなれば消える。
+        records.keep([], owner: .exportFolder)
+        records.keep([], owner: .externalCover)
+        #expect(Self.owners(library, exports.path) == nil)
+        #expect(Self.owners(library, cover.path) == nil)
+    }
+
+    @Test("起動の片付け: 前回の本・メタデータ・自動リネームの対象は、ストアの今の一覧にある鍵の記録が残り、無い鍵の記録は消える")
+    func launchCleanupKeepsLiveOwners() async throws {
+        let library = try InMemoryLibrary(label: "item-records-launch-keep")
+        defer { library.close() }
+        let records = library.layouts.records
+        let folder = try TemporaryDirectory("item-records-launch-keep")
+        let lastBook = folder.file("last.cbz")
+        try Data("book".utf8).write(to: lastBook)
+        let target = try folder.directory("target")
+        let suite = PreferencesSuite(label: "item-records-launch-keep")
+
+        await LastActiveBookStore.record(url: lastBook, records: records, defaults: suite.defaults).value
+        _ = library.metadata.upsert(bookID: "/books/live", values: BookMetadataValues(title: "T"))
+        let rule = try #require(library.autoRename.addRule())
+        #expect(library.autoRename.add(target: AutoRenameTarget(path: target.path), anchors: BookRowAnchors(), toRule: rule.id))
+        records.register("/gone/last.cbz", anchors: nil, owner: .lastBook)
+        records.register("/gone/metadata.cbz", anchors: nil, owner: .metadata)
+        records.register("/gone/target", anchors: nil, owner: .autoRenameTarget)
+
+        // AppStores.prepareItemRecords と同じ一覧を渡す。
+        records.keep(Set([LastActiveBookStore.recordedPath(defaults: suite.defaults)].compactMap { $0 }), owner: .lastBook)
+        records.keep(library.metadata.knownBookIDs, owner: .metadata)
+        records.keep(library.autoRename.targetPaths, owner: .autoRenameTarget)
+
+        #expect(Self.owners(library, lastBook.path)?.contains(",lastBook,") == true)
+        #expect(Self.owners(library, "/books/live")?.contains(",metadata,") == true)
+        #expect(Self.owners(library, target.path)?.contains(",autoRenameTarget,") == true)
+        #expect(Self.owners(library, "/gone/last.cbz") == nil)
+        #expect(Self.owners(library, "/gone/metadata.cbz") == nil)
+        #expect(Self.owners(library, "/gone/target") == nil)
     }
 }

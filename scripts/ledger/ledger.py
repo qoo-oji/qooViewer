@@ -1,4 +1,4 @@
-"""台帳の中身を作る(docs/16-resource-ledger.md「台帳の表」)。どれも判定の表(tables/)とコードから毎回作り直す。
+"""台帳の中身を作る(docs/16-resource-ledger.md「台帳の表」)。どれも使う表(判定の表 + 表に無い項目の候補。effective.py)とコードから毎回作り直す。
 
 使い方: ledger.py <作業フォルダ> <表のフォルダ> <qooViewer モジュールの記号のフォルダ> <リポジトリ>
 出力(作業フォルダ/ledger/):
@@ -39,23 +39,9 @@ write("files.tsv", sorted(ff.items()))
 occ = [l.rstrip("\n").split("\t") for l in open(os.path.join(W, "occ.tsv"))]
 write("occ.tsv", [[ff.get(r[0], "?")] + r for r in occ])
 
-# DB: @Model の付いた型(マクロの参照の行の直後に定義がある型)
+# DB: @Model の型とそのメンバー(occurrences.py の models.tsv)。関数ごとに、参照したモデルを数える
 rows = [l.rstrip("\n").split("\t") for l in open(main, encoding="utf-8")]
-macro_at = collections.defaultdict(list)
-class_defs = collections.defaultdict(list)
-for c in rows:
-    if len(c) < 12 or not in_scope(c[2]):
-        continue
-    if c[10] == "s:9SwiftData5Modelyycfm" and int(c[5]) & 4:
-        macro_at[c[2]].append(int(c[3]))
-    if c[6] == "7" and int(c[5]) & 2:
-        class_defs[c[2]].append((int(c[3]), c[10], c[9]))
-musr = {}
-for f, lines in macro_at.items():
-    for ln in lines:
-        after = sorted(d for d in class_defs[f] if d[0] >= ln)
-        if after:
-            musr[after[0][1]] = after[0][2]
+musr = dict(l.rstrip("\n").split("\t") for l in open(os.path.join(W, "models.tsv")))
 models = set(musr.values())
 refs = collections.defaultdict(set)
 for c in rows:

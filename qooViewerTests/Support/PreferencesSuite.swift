@@ -4,7 +4,7 @@ import Foundation
 
 /// 環境設定 1 テストぶんの保存先。
 ///
-/// `AppPreferences` は既定では `UserDefaults.standard` を読み書きする ―― テストは
+/// `AppPreferences` は既定では `SavedSettings.app` を読み書きする ―― テストは
 /// TEST_HOST = 実物のアプリの中で走るので、そのまま作ると**利用者の環境設定を書き換えてしまう**。
 /// その場限りの suite を作って `AppPreferences(defaults:)` へ渡し、最後に領域ごと消す。
 ///
@@ -15,7 +15,7 @@ import Foundation
 final class PreferencesSuite {
     private let lease: TestDefaultsPool.Lease
     var name: String { lease.name }
-    var defaults: UserDefaults { lease.defaults }
+    var defaults: SavedSettings { lease.defaults }
 
     /// - Parameter label: 以前は領域の名前に入れていた(いまは TestDefaultsPool が決まった名前を使い回すので使わない。
     ///   呼び出し側の読みやすさのために残してある)。

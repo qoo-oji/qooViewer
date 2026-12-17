@@ -83,10 +83,10 @@ struct AppLanguageTests {
         defer { suite.release() }
 
         AppLanguage.applyAppleLanguagesOverride(for: .japanese, defaults: defaults)
-        #expect(defaults.stringArray(forKey: "AppleLanguages") == ["ja"])
+        #expect((defaults.value(forKey: "AppleLanguages") as [String]?) == ["ja"])
 
         AppLanguage.applyAppleLanguagesOverride(for: .english, defaults: defaults)
-        #expect(defaults.stringArray(forKey: "AppleLanguages") == ["en"])
+        #expect((defaults.value(forKey: "AppleLanguages") as [String]?) == ["en"])
 
         AppLanguage.applyAppleLanguagesOverride(for: .system, defaults: defaults)
         // `AppleLanguages` は NSGlobalDomain にもある(OS の言語リスト)ため、消した後の
@@ -105,6 +105,6 @@ struct AppLanguageTests {
 
         defaults.set(["fr"], forKey: "AppleLanguages")
         AppLanguage.applyAppleLanguagesOverride(for: .system, defaults: defaults)
-        #expect(defaults.stringArray(forKey: "AppleLanguages") == ["fr"])
+        #expect((defaults.value(forKey: "AppleLanguages") as [String]?) == ["fr"])
     }
 }

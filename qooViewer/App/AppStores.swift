@@ -1,5 +1,4 @@
 import Combine
-import SwiftData
 import SwiftUI
 
 /// QooViewerAppが起動時に1度だけ生成して持ち続ける、アプリ全体で共有するストア一式。
@@ -45,7 +44,7 @@ final class AppStores: ObservableObject {
     /// 複数ウインドウ/タブに対応するための調整役。詳細はLaunchCoordinator.swiftのコメント参照。
     let launchCoordinator: LaunchCoordinator
     /// ブックマーク(すべての本を横断)。RecentFilesStore等と違いSwiftDataで永続化するため、
-    /// modelContainerから作ったModelContextを渡して生成する(以下の2つも同じ)。
+    /// 行の窓口(`Records`)を渡して生成する(以下の2つも同じ)。
     let bookmarkStore: BookmarkStore
     /// ページレイアウト設定(すべての本を横断)。
     let layoutStore: LayoutStore
@@ -139,15 +138,16 @@ final class AppStores: ObservableObject {
     private var didSweepLibraryOrphans = false
     /// 作ったときの選択(AppStores.Dependencies)。起動の後で切り替わる仕事(機能の ON/OFF)も、これに従う。
     private let dependencies: Dependencies
-    /// 保存データ(SwiftData)。5 つのストアとスマートライブラリが共有する 1 つ。
-    let modelContext: ModelContext
+    /// 保存データの行の窓口(2026-12-14 の段 1。docs/plans/db-commonization-plan-2026-12-14.md)。アプリに 1 つで、
+    /// ウインドウ・タブはこれを共有する(中のコンテキストは窓口の実行者だけが持つ ―― 段 8)。
+    let records: Records
 
     /// アプリ本体の入口(`Dependencies.live()`)。
     convenience init() {
         self.init(dependencies: .live())
     }
 
-    /// 置き場所と配線を選んで作る。テストは自分の ModelContext・suite・一時フォルダ・知らせの箱を渡す(Dependencies の型コメント)。
+    /// 置き場所と配線を選んで作る。テストは自分の容れ物・suite・一時フォルダ・知らせの箱を渡す(Dependencies の型コメント)。
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
         let defaults = dependencies.defaults
@@ -162,14 +162,26 @@ final class AppStores: ObservableObject {
         // 「宣言時デフォルト値(宣言順)→ init()内のSwiftData系4つ」の順をそのまま保つ。
         preferences = AppPreferences(defaults: defaults)
         keyBindingStore = KeyBindingStore(defaults: defaults)
-        recentFiles = RecentFilesStore(defaults: defaults, records: ItemRecords(modelContext: dependencies.modelContext))
+        // 行の窓口は履歴より先に作る(履歴が同定の記録 ―― 窓口の表 ―― を使う。窓口は作っても何も読まない)。
+        let records = Records(container: dependencies.modelContainer)
+        self.records = records
+        if dependencies.runsLaunchSweeps {
+            // 保存データの移し替えは、それを読むストアを作る前に(2026-12-16、DB 段 11)。居場所の手がかりの記録(窓口 C)を 4 つの表の
+            // 行の写しから作り(初めての起動。`ItemRecords.migrateIfNeeded`)、続けて本ごとの 3 つの一覧(履歴・ライブラリ機能が OFF の
+            // 間に表紙の指定が変わった本・メタデータ生成の母体の記録)を以前の置き場から行の窓口の表へ(`BookListMigration`。履歴の
+            // ブックマークは、4 つの表から移した記録にブックマークが無い鍵にだけ移す ―― 以前の prepareItemRecords と同じ順)。
+            // テストの中では動かさない(テストのホストは Debug の保存データを使う)。
+            ItemRecords(records: records).migrateIfNeeded(defaults: defaults)
+            BookListMigration.migrateIfNeeded(records: records, settings: defaults, corpus: dependencies.metadataCorpus)
+        }
+        recentFiles = RecentFilesStore(defaults: defaults, records: ItemRecords(records: records))
         folderAccess = FolderAccessStore(defaults: defaults)
         resourceSampler = ProcessResourceSampler()
         // Debug・テストの中・約束を満たさない Info.plist では Sparkle を起動しない(AppUpdater / UpdaterConfiguration)。
         appUpdater = AppUpdater(preferences: preferences)
         // 規則の置き場所(Dependencies.live() は、テストホストでは使い捨ての場所を渡す)。
-        metadataRulesStore = dependencies.metadataRulesURL.map {
-            MetadataRulesStore(url: $0, legacyDefaults: dependencies.metadataRulesLegacyDefaults, isAppWide: dependencies.isAppWide)
+        metadataRulesStore = dependencies.metadataRules.map {
+            MetadataRulesStore(document: $0, legacyDefaults: dependencies.metadataRulesLegacyDefaults, isAppWide: dependencies.isAppWide)
         } ?? MetadataRulesStore(isAppWide: dependencies.isAppWide)
         secretFolderStore = SecretFolderStore(defaults: dependencies.secretFolderDefaults, isAppWide: dependencies.isAppWide)
         if dependencies.isAppWide, dependencies.secretFolderDefaults != nil {
@@ -179,24 +191,22 @@ final class AppStores: ObservableObject {
         MetadataRulesStore.warmUp()
         launchCoordinator = LaunchCoordinator()
         favoriteLocations = FavoriteLocationStore(defaults: defaults)
-        let context = dependencies.modelContext
-        modelContext = context
-        bookmarkStore = BookmarkStore(modelContext: context)
+        bookmarkStore = BookmarkStore(records: records)
         layoutStore = LayoutStore(
-            modelContext: context, coverSourceStore: CollectionCoverSourceStore(directory: dependencies.coverSourceDirectory)
+            rows: records, coverSourceStore: CollectionCoverSourceStore(folder: dependencies.coverSourceFolder)
         )
-        metadataStore = BookMetadataStore(modelContext: context)
+        metadataStore = BookMetadataStore(rows: records)
         bookTitleResolver = BookTitleResolver(
             metadataStore: metadataStore, rulesStore: metadataRulesStore
         )
-        collectionCoverStore = CollectionCoverStore(directory: dependencies.collectionCoverDirectory)
+        collectionCoverStore = CollectionCoverStore(folder: dependencies.collectionCoverFolder)
         collectionTileImageStore = CollectionTileImageStore(
-            coverStore: collectionCoverStore, directory: dependencies.collectionTileDirectory
+            coverStore: collectionCoverStore, folder: dependencies.collectionTileFolder
         )
         // ライブラリ機能がOFFなら、ライブラリのためだけの仕事を**起動の時点から**始めない(applyLibraryFeature のコメント)。
         let isLibraryEnabled = preferences.libraryFeatureEnabled
         collectionStore = CollectionStore(
-            modelContext: context, coverStore: collectionCoverStore,
+            rows: records, coverStore: collectionCoverStore,
             tileStore: collectionTileImageStore, titleResolver: bookTitleResolver,
             isLibraryFeatureEnabled: isLibraryEnabled
         )
@@ -232,7 +242,7 @@ final class AppStores: ObservableObject {
         if dependencies.startsBackgroundServices {
             fileBrowserVideoThumbnailWarmer.connect(favorites: favoriteLocations, preferences: preferences)
         }
-        autoRenameStore = AutoRenameStore(defaults: defaults, records: ItemRecords(modelContext: dependencies.modelContext))
+        autoRenameStore = AutoRenameStore(defaults: defaults, records: ItemRecords(records: records))
         autoRenameLog = AutoRenameActivityLog(defaults: defaults)
         let folderAccessForAutoRename = folderAccess
         let launchCoordinatorForAutoRename = launchCoordinator
@@ -253,8 +263,8 @@ final class AppStores: ObservableObject {
             autoRenameService.start(folderAccessChanges: folderAccess.objectWillChange.map { _ in () }.eraseToAnyPublisher())
         }
         smartLibraryStore = SmartLibraryStore(defaults: defaults)
-        // テストの中では記録を保存しない(共有の状態に触らない。Dependencies.live())。
-        metadataCorpusStore = MetadataCorpusStore(url: dependencies.metadataCorpusURL)
+        // 記録は行の窓口の表(段 11。以前の corpus.json からの移し替えは上の `BookListMigration`)。
+        metadataCorpusStore = MetadataCorpusStore(records: records)
         // ライブラリが OFF の間に表紙の作り直しを覚えるのは、記録したコレクションの本だけ(CollectionCoverExtractor の同名のコメント)。
         let corpusForCovers = metadataCorpusStore
         collectionCoverExtractor.isRecordedCollectionBook = { [weak corpusForCovers] bookID in
@@ -265,7 +275,7 @@ final class AppStores: ObservableObject {
             metadataStore: metadataStore, rulesStore: metadataRulesStore, corpusStore: metadataCorpusStore,
             secretFolders: secretFolderStore,
             knownBooks: { [bookmarkStore, layoutStore] in
-                KnownBooks.collectWithoutFeatures(bookmarkStore: bookmarkStore, layoutStore: layoutStore, modelContext: context)
+                KnownBooks.collectWithoutFeatures(bookmarkStore: bookmarkStore, layoutStore: layoutStore, records: records)
             },
             probe: { bookIDs in
                 // 手がかりは項目ごとの記録(窓口 C)から読む(コレクションの行は読まない ―― ライブラリ機能が OFF の間の裏の仕事。CLAUDE.md)。
@@ -279,12 +289,12 @@ final class AppStores: ObservableObject {
                 return await Self.probeExistence(probes, mounts: mounts)
             })
         smartLibraryCatalog = SmartLibraryCatalog(
-            metadataStore: metadataStore, store: smartLibraryStore, rulesStore: metadataRulesStore, modelContext: context,
+            metadataStore: metadataStore, store: smartLibraryStore, rulesStore: metadataRulesStore, records: records,
             // 前回の一覧を保存して次の起動で先に出す。テストの中では保存しない(共有の状態に触らない。Dependencies.live())。
-            cacheURL: dependencies.smartLibraryCatalogURL,
+            catalogDocument: dependencies.smartLibraryCatalog,
             corpusStore: metadataCorpusStore, generator: metadataGenerator
         )
-        if dependencies.isAppWide, dependencies.smartLibraryCatalogURL != nil { SmartLibraryCatalog.removeLegacyCache() }
+        if dependencies.isAppWide, dependencies.smartLibraryCatalog != nil { SmartLibraryCatalog.removeLegacyCache() }
         smartLibraryCatalog.setFeatureEnabled(preferences.smartLibraryFeatureEnabled)
         collectionAutoFolderScanner = CollectionAutoFolderScanner(
             collectionStore: collectionStore, coverExtractor: collectionCoverExtractor,
@@ -304,8 +314,7 @@ final class AppStores: ObservableObject {
 
         bookRecordRelocator = BookRecordRelocator(
             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, collectionStore: collectionStore, modelContext: context,
-            coverExtractor: collectionCoverExtractor
+            metadataStore: metadataStore, collectionStore: collectionStore, records: records
         )
         // テストの中で走る実物のアプリでは繋がない(テストの操作で、開発機の本物の保存データとよく使う項目を書き換えない。
         // Dependencies.live() が箱を nil にする)。テストが組み立てるときは、そのテストの箱を渡して配線を確かめる。
@@ -326,7 +335,7 @@ final class AppStores: ObservableObject {
             // 片付けない)。値の写しだけでファイルに触れない。テストの中では動かさない(テストのホストは Debug の保存データを使う)。
             prepareItemRecords()
             collectionStore.renameGroupsClashingWithDefaultName()
-            dependencies.metadataDraftStore?.migrate(into: metadataStore, rules: metadataRulesStore.rules)
+            dependencies.metadataDraftStore?.migrate(into: metadataStore, records: records, rules: metadataRulesStore.rules)
             pruneParsedOnlyMetadata()
             // アプリの外で名前を変えた本の保存データを付け替え(ExternalMoveSweeper)、本ではないフォルダ(棚を 1 冊として
             // 開いていた頃の記録)の保存データを消す(NonBookFolderSweeper)。どちらも 2026-09-22、利用者の指示。
@@ -345,13 +354,13 @@ final class AppStores: ObservableObject {
                 let moved = await ExternalMoveSweeper.movedBooks(
                     collectionStore: self.collectionStore,
                     bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore, metadataStore: self.metadataStore,
-                    folderAccess: self.folderAccess, modelContext: context,
+                    folderAccess: self.folderAccess, records: self.records,
                     skipsCollectionBooks: self.preferences.libraryFeatureEnabled)
                 await self.receiveFoundMoves(moved).done?.value
                 await NonBookFolderSweeper.sweep(
                     collectionStore: self.collectionStore,
                     bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore, metadataStore: self.metadataStore,
-                    folderAccess: self.folderAccess, modelContext: context)
+                    folderAccess: self.folderAccess, records: self.records)
             }
             // フォルダの設定をアプリの外での移動に付いていかせる(FolderSettingBookmarks の型コメント)。戻ったとき・ボリュームを
             // 付けたときに確かめ、離れるときに控えを作る(設定を足してから Finder で名前を変えるまでの間に)。
@@ -569,11 +578,7 @@ final class AppStores: ObservableObject {
     /// `CollectionItem` を引かない ―― CLAUDE.md)。渡さない札の記録は、次に ON で起動したときに片付く。
     func prepareItemRecords() {
         let records = metadataStore.records
-        // 本の 4 つの表からの移行(移行の印が無ければ。先に書かれた記録 ―― 自動リネーム・フォルダの設定の以前の値、起動直後に開いた本 ――
-        // には欠けた所だけを足す。ItemRecords.migrateIfNeeded)。
-        records.migrateIfNeeded(defaults: dependencies.defaults)
-        // 履歴のブックマークを記録へ(RecentFilesStore.adoptLegacyBookmarks)。
-        recentFiles.adoptLegacyBookmarks()
+        // 本の 4 つの表からの移行と履歴のブックマークの移し替えは、ストアを作る前に済んでいる(init の `BookListMigration` の所)。
         records.keep(recentFiles.recordedPaths, owner: .history)
         records.keep(Set([LastActiveBookStore.recordedPath(defaults: dependencies.defaults)].compactMap { $0 }), owner: .lastBook)
         // 書き出しの固定の保存先のブックマークを記録へ、パネルの場所だけの記憶からは読む所の無かったブックマークを消す(LastUsedFolderMemory)。
@@ -586,8 +591,6 @@ final class AppStores: ObservableObject {
         if preferences.libraryFeatureEnabled {
             records.keep(collectionStore.knownBookIDs, owner: .collection)
         }
-        // 同期フォルダのボリュームを記録へ(BookCollection の以前の列から。`CollectionItem` は引かないので機能が OFF でも)。
-        collectionStore.adoptLegacyAutoFolderVolumes()
         records.keep(folderSettingPaths(), owner: .folderSetting)
         // 自動リネームの対象フォルダ(ボリュームは AutoRenameStore を作ったときに移してある。ブックマークは作り直すのでメインの外で ――
         // 終わると記録に札が付く。`keep` は札の付いた記録だけを見るので、先に呼んでも作り直したものは消さない)。
@@ -595,7 +598,6 @@ final class AppStores: ObservableObject {
         Task { [autoRenameStore] in await autoRenameStore.adoptLegacyBookmarks() }
         // 書き出し用のカバーの専用ファイル(以前の行のブックマークは、解いたときに記録へ移る ―― LayoutStore.resolvedExternalCoverURL)。
         records.keep(layoutStore.externalCoverPaths, owner: .externalCover)
-        records.save()
     }
 
     /// 窓口 C の知らせ(`FoundMoves`)の受け手。見つけた所(コレクションの実在確認・起動後の掃き出し・フォルダの設定の控え・メタデータの
@@ -626,8 +628,6 @@ final class AppStores: ObservableObject {
         let fresh = allowed.filter { outsideMoveAttempted.insert($0.from.path).inserted }
         guard !fresh.isEmpty else { return .init() }
         let change = FileSystemChange.foundOutsideTheApp(fresh)
-        metadataCorpusStore.relocate(using: change)
-        recentFiles.relocate(using: change)
         LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
         return .init(accepted: Set(fresh.map(\.from.path)), done: bookRecordRelocator.apply(change))
     }
@@ -641,12 +641,15 @@ final class AppStores: ObservableObject {
         var known = KnownBooks.collect(from: KnownBooks.Sources(
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
             collectionStore: collectionStore,
-            modelContext: modelContext
+            records: records
         ), includingMetadata: false)
         known.formUnion(metadataCorpusStore.collectionBookIDs)
         known.formUnion(metadataCorpusStore.smartLibraryBookIDs)
-        let recordedRoots = Set(metadataCorpusStore.record.smartLibrary.keys)
-        let unrecorded = smartLibraryStore.folders.map(\.path).filter { !recordedRoots.contains($0) }
+        let roots = smartLibraryStore.folders.map(\.path)
+        // 外した対象フォルダの本の行はここで消す(`keepSmartLibraryRoots` は読みから除くだけ ―― 移した対象フォルダの本を運ぶため)。
+        metadataCorpusStore.dropSmartLibraryBooks(outside: roots)
+        let recordedRoots = metadataCorpusStore.scannedSmartLibraryRoots()
+        let unrecorded = roots.filter { !recordedRoots.contains($0) }
         metadataStore.pruneParsedOnlyRows(keeping: known, keepingFolders: unrecorded)
     }
 
@@ -707,6 +710,17 @@ final class AppStores: ObservableObject {
             collectionStore.allRegisteredBookIDs().filter { !secret.contains(path: $0) })
     }
 
+    /// 消えた本(この知らせで移った元・消えた項目の下にあり、移った先の無い本)をメタデータ生成の母体から外す(`handleFileSystemChange`)。
+    /// 以前の `MetadataCorpusStore.relocate` の「付け替わらなかった本は外す」と同じ決まり(付け替えそのものは窓口の `rekeyBooks`)。
+    private func removeDisplacedBooksFromCorpus(_ change: FileSystemChange) {
+        let displaced = change.displacedPathSet
+        guard !displaced.isEmpty else { return }
+        let relocator = change.relocator()
+        metadataCorpusStore.removeBooks(where: { bookID in
+            FileSystemChange.mayAffect(bookID, displaced: displaced) && relocator.relocatedPath(for: bookID) == nil
+        })
+    }
+
     /// 最後にコレクションの本を写し取ったときの本の顔ぶれの番号(`CollectionStore.itemMembershipRevision`)。
     private var lastRecordedCollectionRevision: UInt64?
 
@@ -715,12 +729,12 @@ final class AppStores: ObservableObject {
     /// よく使う項目と保存データを新しいパスへ付け替え、それが済んでから棚・履歴の「実体があるか」を確かめ直す
     /// (以前の契機は起動・アクティブ化・ボリュームの着脱だけで、アプリの中で本を移しても消しても表示が変わらなかった)。
     private func handleFileSystemChange(_ change: FileSystemChange) {
-        metadataCorpusStore.relocate(using: change)
+        // ゴミ箱へ送った・消した本(移った先の無い本)はメタデータ生成の母体から外す(付け替えは `BookRecordRelocator.apply`。
+        // 対象フォルダの印は残す ―― 以前の対象フォルダの鍵と同じ)。
+        removeDisplacedBooksFromCorpus(change)
         // 控えは設定より先に(今の設定 ―― 古いパス ―― から引く。FolderSettingBookmarks.relocate)。
         folderSettingBookmarks?.relocate(using: change)
         favoriteLocations.relocate(using: change)
-        // 履歴の行のパスも(記録の付け替えと同じ知らせで。RecentFilesStore.relocate)。
-        recentFiles.relocate(using: change)
         LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
         smartLibraryStore.relocate(using: change)
         secretFolderStore.relocate(using: change)

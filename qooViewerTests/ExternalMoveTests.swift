@@ -12,7 +12,7 @@ struct ExternalMoveTests {
     private func makeRelocator(_ library: InMemoryLibrary) -> BookRecordRelocator {
         BookRecordRelocator(
             bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, collectionStore: library.collections, modelContext: library.context
+            metadataStore: library.metadata, collectionStore: library.collections, records: library.records
         )
     }
 
@@ -197,7 +197,7 @@ struct ExternalMoveTests {
         let bookmarks = FolderSettingBookmarks(records: library.layouts.records, defaults: suite.defaults) { [] }
 
         #expect(bookmarks.bookmark(for: "/folders/a") == data)
-        #expect(suite.defaults.object(forKey: FolderSettingBookmarks.defaultsKey) == nil)
+        #expect(suite.defaults.store.object(forKey: FolderSettingBookmarks.defaultsKey) == nil)
     }
 
     @Test("フォルダの設定の控えの移行は、記録がもう持つブックマーク(本としても開いたフォルダ)を上書きしない(2026-12-13 のレビューの L4)")
@@ -208,7 +208,6 @@ struct ExternalMoveTests {
         let records = library.layouts.records
         let fresh = Data("fresh".utf8)
         records.register("/folders/a", anchors: BookRowAnchors(bookmarkData: fresh), owner: .layout)
-        records.save()
         suite.defaults.set(["/folders/a": Data("old".utf8)], forKey: FolderSettingBookmarks.defaultsKey)
 
         let bookmarks = FolderSettingBookmarks(records: records, defaults: suite.defaults) { [] }
@@ -321,16 +320,16 @@ struct ExternalMoveTests {
     func readingStatesFollow() throws {
         let library = try InMemoryLibrary(label: "outside-move-reading")
         defer { library.close() }
-        library.context.insert(BookReadingState(bookID: "/x/old.cbz", lastPageIndex: 5))
-        library.context.insert(BookReadingState(bookID: "/x/a.cbz"))
-        library.context.insert(BookReadingState(bookID: "/x/b.cbz"))
-        try library.context.save()
+        library.records.insert(ReadingStateRow(bookID: "/x/old.cbz", lastPageIndex: 5))
+        library.records.insert(ReadingStateRow(bookID: "/x/a.cbz"))
+        library.records.insert(ReadingStateRow(bookID: "/x/b.cbz"))
+        try library.storeContext { try $0.save() }
 
-        BookRecordRelocator.relocateReadingStates(["/x/old.cbz": "/x/new.cbz", "/x/a.cbz": "/x/b.cbz"], in: library.context)
+        library.records.rekeyBooks(["/x/old.cbz": "/x/new.cbz", "/x/a.cbz": "/x/b.cbz"], in: [ReadingStateRow.self])
 
-        let states = try library.context.fetch(FetchDescriptor<BookReadingState>())
-        #expect(Set(states.map(\.bookID)) == ["/x/new.cbz", "/x/a.cbz", "/x/b.cbz"])
-        #expect(states.first { $0.bookID == "/x/new.cbz" }?.lastPageIndex == 5)
+        let states = try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map { ($0.bookID, $0.lastPageIndex) } }
+        #expect(Set(states.map(\.0)) == ["/x/new.cbz", "/x/a.cbz", "/x/b.cbz"])
+        #expect(states.first { $0.0 == "/x/new.cbz" }?.1 == 5)
     }
 
     @Test("コレクションの実在確認は、別の名前で見つかった本を知らせる")
@@ -370,15 +369,15 @@ struct ExternalMoveTests {
         try Data("a".utf8).write(to: still)
         registerLocked(old, in: library)
         registerLocked(still, in: library)
-        library.context.insert(BookReadingState(bookID: temporary.file("no-bookmark.cbz").path))
-        try library.context.save()
+        library.records.insert(ReadingStateRow(bookID: temporary.file("no-bookmark.cbz").path))
+        try library.storeContext { try $0.save() }
         let new = temporary.file("after.cbz")
         try FileManager.default.moveItem(at: old, to: new)
 
         let moved = await ExternalMoveSweeper.movedBooks(
             collectionStore: library.collections, bookmarkStore: library.bookmarks,
             layoutStore: library.layouts, metadataStore: library.metadata,
-            folderAccess: FolderAccessStore(defaults: suite.defaults), modelContext: library.context,
+            folderAccess: FolderAccessStore(defaults: suite.defaults), records: library.records,
             skipsCollectionBooks: true)
 
         #expect(moved.map(\.from.path) == [old.path])

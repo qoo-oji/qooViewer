@@ -11,7 +11,7 @@ import Testing
 struct CollectionCoverStoreTests {
     private func makeStore(_ label: String) throws -> (CollectionCoverStore, TemporaryDirectory) {
         let temporary = try TemporaryDirectory(label)
-        return (CollectionCoverStore(directory: temporary.file("covers")), temporary)
+        return (CollectionCoverStore(folder: DocumentFolder(testRoot: temporary.file("covers"))), temporary)
     }
 
     @Test("書いたカバーは読み戻せて、消せる")
@@ -61,6 +61,6 @@ struct CollectionCoverStoreTests {
         let itemID = UUID()
         try await store.write(PageImageFactory.cgImage(number: 1), for: itemID)
         await store.removeAll()
-        #expect(FileManager.default.fileExists(atPath: store.directory.path) == false)
+        #expect(FileManager.default.fileExists(atPath: store.folder.url.path) == false)
     }
 }

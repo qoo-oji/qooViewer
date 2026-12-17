@@ -19,7 +19,7 @@ import SwiftData
 /// 間はディスクにも DB にも触れない)。
 ///
 /// ■ 速さ(2026-09-22、利用者の要望。2,439 冊を実測: フォルダを探す 0.16 秒)
-/// **前回の一覧を保存しておき、画面を出したらまずそれを出す**(`cacheURL`。起動直後は読み直しが終わるまで前回の中身が
+/// **前回の一覧を保存しておき、画面を出したらまずそれを出す**(`catalogDocument`。起動直後は読み直しが終わるまで前回の中身が
 /// 見え、終わったら差し替わる)。対象フォルダが変わっていれば使わない。
 ///
 /// ■ 環境設定でスマートライブラリを OFF にしたとき(`setFeatureEnabled`。2026-09-22 の監査)
@@ -54,9 +54,10 @@ final class SmartLibraryCatalog: ObservableObject {
     private let metadataStore: BookMetadataStore
     private let store: SmartLibraryStore
     private let rulesStore: MetadataRulesStore
-    private let modelContext: ModelContext
-    /// 前回の一覧の保存先(型コメント「速さ」の 1)。nil なら保存しない(テスト)。
-    private let cacheURL: URL?
+    /// 保存データの行の窓口(読書位置。2026-12-14 の段 1)。
+    private let records: Records
+    /// 前回の一覧の保存先(型コメント「速さ」の 1。文書の窓口、段 10)。nil なら保存しない(テスト)。
+    private let catalogDocument: DocumentRef?
 
     /// 探した本の一覧を記録する先(メタデータ生成の母体。nil ならしない ―― テスト)。
     private let corpusStore: MetadataCorpusStore?
@@ -140,17 +141,20 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 最初の集め直しで同じ `catalog.json` を書き直してもいた。対象フォルダが変わったかは、読み終えたときに今の対象フォルダと
     /// 比べ直す。集め直しが先に終わっていれば `hasLoaded` で捨てる(集め直した一覧のほうが新しい)。
     private var restoreEpoch = 0
+    /// シークレットフォルダの一覧の変わった知らせを聞く先(`AppState.init(secretFolderChanges:)` と同じ)。
+    private let secretFolderChanges: NotificationCenter
 
     init(metadataStore: BookMetadataStore, store: SmartLibraryStore, rulesStore: MetadataRulesStore,
-         modelContext: ModelContext, cacheURL: URL? = nil, corpusStore: MetadataCorpusStore? = nil,
-         generator: MetadataGenerator? = nil) {
+         records: Records, catalogDocument: DocumentRef? = nil, corpusStore: MetadataCorpusStore? = nil,
+         generator: MetadataGenerator? = nil, secretFolderChanges: NotificationCenter = .default) {
+        self.secretFolderChanges = secretFolderChanges
         self.corpusStore = corpusStore
         self.generator = generator
         self.metadataStore = metadataStore
         self.store = store
         self.rulesStore = rulesStore
-        self.modelContext = modelContext
-        self.cacheURL = cacheURL
+        self.records = records
+        self.catalogDocument = catalogDocument
         // ボリュームを付けた・外したら、前に探した結果は捨てる(2026-09-22 の監査。以前は捨てず、外付けが無いときに探した空の結果が
         // 付けた後も残った)。画面が出ていなくても捨てる。
         let workspace = NSWorkspace.shared.notificationCenter
@@ -180,20 +184,11 @@ final class SmartLibraryCatalog: ObservableObject {
         handleVolumeChange()
     }
 
-    /// 既定の保存先(Application Support の中)。**Caches には置かない** ―― 空きが足りないと macOS が消し、その回は保存した
-    /// 一覧が無いまま探すことになる(ネットワークの対象フォルダでは長く待たされる)。消えても次に集めれば作り直される写し。
-    static var defaultCacheURL: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("SmartLibrary", isDirectory: true)
-            .appendingPathComponent("catalog.json")
-    }
-
     /// 以前の保存先(Caches。2026-09-22 の 1 日だけ)。残っていれば消す。起動時に呼ばれるので、消すのは FileIO の上で
     /// (2026-10-11 の規約監査)。
     static func removeLegacyCache() {
-        guard let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("SmartLibrary", isDirectory: true) else { return }
-        Task { await FileIO.perform(qos: .utility) { _ = try? FileManager.default.removeItem(at: url) } }
+        guard let legacy = DocumentFolder.smartLibraryLegacyCache else { return }
+        Task { await FileIO.perform(qos: .utility) { legacy.removeAll() } }
     }
 
     /// 環境設定「スマートライブラリを有効にする」(型コメント「OFF にしたとき」)。
@@ -333,10 +328,8 @@ final class SmartLibraryCatalog: ObservableObject {
         store.$folders.dropFirst().removeDuplicates().sink { _ in rebuild(true) }.store(in: &subscriptions)
         // メタデータ生成が読み終えた(行がまだ無い本の読みが変わる。値は DB へ書かれ、上の `revision` でも届く)。
         generator?.updates.sink { _ in rebuild(false) }.store(in: &subscriptions)
-        // シークレットフォルダが変わった(探し直さずに絞り直す。rebuild の中)。知らせはアプリに 1 つのストアのものだけを受ける
-        // (テストが作ったストアの知らせで動かない)。
-        NotificationCenter.default.publisher(for: SecretFolderStore.didChange)
-            .filter { ($0.object as? SecretFolderStore)?.isAppWideStore == true }
+        // シークレットフォルダが変わった(探し直さずに絞り直す。rebuild の中)。知らせはストアの知らせ先(`SecretFolderStore.changes`)で聞く。
+        secretFolderChanges.publisher(for: SecretFolderStore.didChange)
             .sink { _ in rebuild(false) }
             .store(in: &subscriptions)
         // 読書位置は通知が無い。本を開くとホームのペインは消え(deactivate)、戻ると出る(activate)ので、そこで読み直される。
@@ -462,14 +455,14 @@ final class SmartLibraryCatalog: ObservableObject {
     /// まだ何も並んでいなければ、保存した前回の一覧を読んで先に出す。対象フォルダが変わっていれば使わない。
     /// 本当の集め直しが先に終わっていたら何もしない。
     private func restoreCacheIfNeeded() {
-        guard let cacheURL, isFeatureEnabled, !hasLoaded, books.isEmpty, !isRestoringCache else { return }
+        guard let catalogDocument, isFeatureEnabled, !hasLoaded, books.isEmpty, !isRestoringCache else { return }
         isRestoringCache = true
         let roots = scanRoots()
         let epoch = restoreEpoch
         Task { [weak self] in
             // 読み込みと解読は FileIO の上で(CLAUDE.md「ブロックするファイル I/O は FileIO を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
             let cached = await FileIO.perform(qos: .userInitiated) { () -> CachedCatalog? in
-                guard let data = try? Data(contentsOf: cacheURL),
+                guard let data = catalogDocument.read(),
                       let cached = try? JSONDecoder().decode(CachedCatalog.self, from: data),
                       cached.version == CachedCatalog.currentVersion, cached.roots == roots
                 else { return nil }
@@ -499,19 +492,28 @@ final class SmartLibraryCatalog: ObservableObject {
     ///
     /// **中身が前に保存したものと同じなら書かない**(2026-09-22 の監査)。集め直しは、メタデータの編集中なら 400 ms 待つごとに
     /// 走り、そのたびに全冊ぶんの JSON(数千冊で数 MB)を書き直していた。
-    /// 保存の順番(`saveCache`)。最後に頼まれた保存の番号。
-    private nonisolated let saveSequence = OSAllocatedUnfairLock(initialState: 0)
-    /// 最後に頼まれた保存(次の保存はこれの後に始める)。
-    private var saving: Task<Void, Never>?
+    /// 頼んでまだ終わっていない保存の数と、それが 0 になるのを待つ者(`waitForPendingSaves`)。
+    private var pendingSaves = 0
+    private var saveWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// 頼まれた保存がすべて終わるまで待つ(**テストのための口**。保存は前のものの後に 1 本ずつ走るので、最後のものを待てば足りる)。
-    /// 「書かなかったこと」も、集め直しが一覧を出した時点で保存を頼むかは決まっているので、これを待てば時間で待たずに確かめられる。
+    /// 頼まれた保存がすべて終わるまで待つ(**テストのための口**)。窓口の `saveLatest` は頼みごとに 1 回 `done` を呼ぶ(後の頼みに
+    /// まとめられた頼みも)ので、その数が 0 になれば足りる。「書かなかったこと」も、集め直しが一覧を出した時点で保存を頼むかは
+    /// 決まっているので、これを待てば時間で待たずに確かめられる。
     func waitForPendingSaves() async {
-        await saving?.value
+        guard pendingSaves > 0 else { return }
+        await withCheckedContinuation { saveWaiters.append($0) }
+    }
+
+    private func saveFinished() {
+        pendingSaves -= 1
+        guard pendingSaves == 0 else { return }
+        let waiters = saveWaiters
+        saveWaiters = []
+        waiters.forEach { $0.resume() }
     }
 
     private func saveCache(roots: [String], books: [SmartBook], isTruncated: Bool) {
-        guard let cacheURL else { return }
+        guard let catalogDocument else { return }
         let cached = CachedCatalog(roots: roots, books: books, isTruncated: isTruncated)
         if let lastSavedCache, lastSavedCache.roots == roots, lastSavedCache.isTruncated == isTruncated,
            lastSavedCache.books == books { return }
@@ -519,36 +521,25 @@ final class SmartLibraryCatalog: ObservableObject {
         // (2026-09-26。読むのは起動後の最初の 1 回だけで、同じなら数 MB の書き込みを省ける)。
         let comparesWithFile = lastSavedCache == nil
         lastSavedCache = cached
-        // **保存は 1 本ずつ、頼まれた順に。後から頼まれた保存があれば、前のものは書かない**(2026-09-27 の監査)。以前はそれぞれが
-        // 独立した Task で、最初の保存(ファイルを読んで比べる分だけ遅い)が後の保存より後に終わり、古い一覧で上書きしていた
-        // (`lastSavedCache` は新しい一覧なので、一覧が次に変わるまで直らず、次の起動で古い一覧が先に出た)。メタデータを続けて
-        // 直している間は、数 MB の符号化が直した回数だけ並んでいた。
-        let sequence = saveSequence.withLock { value -> Int in
-            value &+= 1
-            return value
-        }
-        let latest = saveSequence
-        let previous = saving
-        saving = Task.detached(priority: .utility) {
-            await previous?.value
-            guard latest.withLock({ $0 == sequence }) else { return }
-            // 読み書きは FileIO の上で(CLAUDE.md「ブロックするファイル I/O は FileIO を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-            await FileIO.perform(qos: .utility) {
-                if roots.isEmpty {
-                    try? FileManager.default.removeItem(at: cacheURL)
-                    return
-                }
-                if comparesWithFile, let data = try? Data(contentsOf: cacheURL),
-                   let saved = try? JSONDecoder().decode(CachedCatalog.self, from: data),
-                   saved.version == cached.version, saved.roots == cached.roots, saved.isTruncated == cached.isTruncated,
-                   saved.books == cached.books {
-                    return
-                }
-                guard let data = try? JSONEncoder().encode(cached) else { return }
-                try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? data.write(to: cacheURL, options: .atomic)
+        // **保存は 1 本ずつ、頼まれた順に。後から頼まれた保存があれば、前のものは書かない**(2026-09-27 の監査。文書の窓口の
+        // `saveLatest`)。以前はそれぞれが独立した Task で、最初の保存(ファイルを読んで比べる分だけ遅い)が後の保存より後に終わり、
+        // 古い一覧で上書きしていた。メタデータを続けて直している間は、数 MB の符号化が直した回数だけ並んでいた。
+        // 読み比べ・符号化・書き込みは FileIO の上で(段 10 ―― 以前は `Task.detached` の上で順を待っていた)。
+        pendingSaves += 1
+        catalogDocument.folder.saveLatest(catalogDocument.name, recording: .kept, make: {
+            if roots.isEmpty { return .remove }
+            if comparesWithFile, let data = catalogDocument.read(),
+               let saved = try? JSONDecoder().decode(CachedCatalog.self, from: data),
+               saved.version == cached.version, saved.roots == cached.roots, saved.isTruncated == cached.isTruncated,
+               saved.books == cached.books {
+                return .keep
             }
-        }
+            guard let data = try? JSONEncoder().encode(cached) else { return .keep }
+            return .write(data)
+        }, done: { [weak self] _ in
+            let owner = self
+            Task { @MainActor in owner?.saveFinished() }
+        })
     }
 
     /// メインで集める値(SwiftData の行とストアの中身)。画面の外へ渡せる値にしておく。
@@ -566,8 +557,7 @@ final class SmartLibraryCatalog: ObservableObject {
     private func gatherOnMain() -> Snapshot {
         var snapshot = Snapshot()
         snapshot.records = metadataStore.allRecords()
-        let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        for state in states {
+        for (_, state) in records.all(ReadingStateRow.self) {
             let progress = state.recordedPageCount.flatMap { count -> Double? in
                 // `lastPageIndex + 1` は整数で足さない: 保存データの JSON から Int.max が入ると、スマートライブラリを出すたびに
                 // 溢れて落ちた(2026-10-25 のハング・クラッシュの監査 #7。取り込みでも丸めるようにした)。負の値は 0 に。

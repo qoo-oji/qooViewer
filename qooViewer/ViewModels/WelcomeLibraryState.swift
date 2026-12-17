@@ -110,7 +110,7 @@ final class WelcomeLibraryState: ObservableObject {
     private func applyFeatureChange() {
         isForcingMode = true
         mode = Self.constrained(
-            WelcomeMode(rawValue: defaults.string(forKey: Keys.mode) ?? "") ?? .shelf,
+            WelcomeMode(rawValue: (defaults.value(forKey: Keys.mode) as String?) ?? "") ?? .shelf,
             library: isLibraryFeatureEnabled, fileBrowser: isFileBrowserFeatureEnabled, smart: isSmartLibraryFeatureEnabled
         )
         isForcingMode = false
@@ -278,7 +278,11 @@ final class WelcomeLibraryState: ObservableObject {
     @Published var selectedLibraryID: UUID? {
         didSet {
             guard selectedLibraryID != oldValue else { return }
-            defaults.set(selectedLibraryID?.uuidString, forKey: Keys.selectedLibraryID)
+            if let selectedLibraryID {
+                defaults.set(selectedLibraryID.uuidString, forKey: Keys.selectedLibraryID)
+            } else {
+                defaults.remove(forKey: Keys.selectedLibraryID)
+            }
             // 画面が移ったら選択を捨てる(selectedCollectionIDsのコメント参照)。
             clearSelection()
             // 別の棚を見始めたら検索も捨てる(searchTextのコメント参照)。
@@ -596,17 +600,17 @@ final class WelcomeLibraryState: ObservableObject {
         var reusesRegisteredRows = false
     }
 
-    /// 保存先。通常はアプリの`UserDefaults.standard`で、テストだけが専用のsuiteを渡す
+    /// 保存先。通常はアプリの`SavedSettings.app`で、テストだけが専用のsuiteを渡す
     /// (AppPreferences.defaultsと同じ理由 ―― テストは共有状態に触らない)。
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
 
     /// - Parameter restoresMode: false なら保存したモードを読まずに本棚で始める(保存値は書き換えない)。
     ///   **テストホストのウインドウ用**: ファイルブラウザで始めると、テストの実行中にウインドウが実際のホームを
     ///   読みに行く(共有の状態に触れる。環境によってはデスクトップ・書類の TCC の確認が出うる)。
     ///   しかもテストがメインスレッドを塞ぐので、そのウインドウは虹色のカーソルのまま見えていた(2026-09-13 ユーザー報告)。
-    init(defaults: UserDefaults = .standard, restoresMode: Bool = true) {
+    init(defaults: SavedSettings = .app, restoresMode: Bool = true) {
         self.defaults = defaults
-        selectedLibraryID = (defaults.string(forKey: Keys.selectedLibraryID)).flatMap(UUID.init(uuidString:))
+        selectedLibraryID = (defaults.value(forKey: Keys.selectedLibraryID) as String?).flatMap(UUID.init(uuidString:))
         // テストホストのウインドウ(restoresMode == false)は、設定に関わらず本棚で始める(下の引数のコメント)。
         let isLibraryEnabled = restoresMode ? AppPreferences.storedLibraryFeatureEnabled(in: defaults) : true
         let isFileBrowserEnabled = restoresMode ? AppPreferences.storedFileBrowserFeatureEnabled(in: defaults) : true
@@ -615,30 +619,30 @@ final class WelcomeLibraryState: ObservableObject {
         isFileBrowserFeatureEnabled = isFileBrowserEnabled
         isSmartLibraryFeatureEnabled = isSmartEnabled
         mode = Self.constrained(
-            restoresMode ? (WelcomeMode(rawValue: defaults.string(forKey: Keys.mode) ?? "") ?? .shelf) : .shelf,
+            restoresMode ? (WelcomeMode(rawValue: (defaults.value(forKey: Keys.mode) as String?) ?? "") ?? .shelf) : .shelf,
             library: isLibraryEnabled, fileBrowser: isFileBrowserEnabled, smart: isSmartEnabled
         )
         collectionSort = ItemSortOption(
-            rawValue: defaults.string(forKey: Keys.collectionSort) ?? ""
+            rawValue: (defaults.value(forKey: Keys.collectionSort) as String?) ?? ""
         ) ?? .nameAscending
         itemSort = ItemSortOption(
-            rawValue: defaults.string(forKey: Keys.itemSort) ?? ""
+            rawValue: (defaults.value(forKey: Keys.itemSort) as String?) ?? ""
         ) ?? .nameAscending
         // objectがnil(まだ一度も保存していない)ときだけ既定値。0.0との区別が要るため
         // double(forKey:)を直に読まない。
-        tileSize = (defaults.object(forKey: Keys.tileSize) as? Double)
+        tileSize = (defaults.value(forKey: Keys.tileSize) as Double?)
             .map { Self.tileSizeRange.clamping(CGFloat($0)) } ?? Self.defaultTileSize
-        coverSize = (defaults.object(forKey: Keys.coverSize) as? Double)
+        coverSize = (defaults.value(forKey: Keys.coverSize) as Double?)
             .map { Self.coverSizeRange.clamping(CGFloat($0)) } ?? Self.defaultCoverSize
         // 共通の幅がまだ無ければ、画面ごとに持っていた頃の幅を引き継ぐ(ファイルブラウザとスマートライブラリの広いほう ―― 狭い
         // ほうに合わせると、広げてあった側の長い名前が切れる。7 回目のコードレビュー: スマートライブラリの幅を読んでいなかった)。
         let legacyWidths = [Keys.legacyFileBrowserTreeWidth, Keys.legacySmartLibrarySidebarWidth]
-            .compactMap { defaults.object(forKey: $0) as? Double }
-        leftPaneWidth = ((defaults.object(forKey: Keys.leftPaneWidth) as? Double) ?? legacyWidths.max())
+            .compactMap { (defaults.value(forKey: $0) as Double?) }
+        leftPaneWidth = ((defaults.value(forKey: Keys.leftPaneWidth) as Double?) ?? legacyWidths.max())
             .map { Self.leftPaneWidthRange.clamping(CGFloat($0)) } ?? Self.defaultLeftPaneWidth
-        isInspectorShown = defaults.bool(forKey: Keys.showsInspector)
-        inspectorMode = HomeInspectorMode(rawValue: defaults.string(forKey: Keys.inspectorMode) ?? "") ?? .info
-        inspectorWidth = (defaults.object(forKey: Keys.inspectorWidth) as? Double)
+        isInspectorShown = (defaults.value(forKey: Keys.showsInspector) as Bool? ?? false)
+        inspectorMode = HomeInspectorMode(rawValue: (defaults.value(forKey: Keys.inspectorMode) as String?) ?? "") ?? .info
+        inspectorWidth = (defaults.value(forKey: Keys.inspectorWidth) as Double?)
             .map { Self.inspectorWidthRange.clamping(CGFloat($0)) } ?? Self.defaultInspectorWidth
     }
 

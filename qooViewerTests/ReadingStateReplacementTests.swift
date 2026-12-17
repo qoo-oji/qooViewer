@@ -102,17 +102,16 @@ struct ReadingStateReplacementTests {
         let toggled = first.readingDirection
         harness.library.layouts.setPageLayoutState(for: book, pageKey: book.pages[1].sortKey, state: .excluded)
         harness.close()
-        // 1.71 の書き方: 除外を当てた後の枚数(5)。
-        let states = try harness.library.context.fetch(FetchDescriptor<BookReadingState>())
-        let row = try #require(states.first { $0.bookID == book.id })
-        row.recordedPageCount = 5
-        try harness.library.context.save()
+        // 1.71 の書き方: 除外を当てた後の枚数(5)。行は窓口を通して直す(窓口の写しの外でモデルを直しても窓口には見えない)。
+        let row = try #require(harness.library.records.rows(ReadingStateRow.self, bookID: book.id).first)
+        harness.library.records.update(ReadingStateRow.self, id: row.id) { $0.recordedPageCount = 5 }
 
         let reopened = await harness.open(try await harness.reloadBook())
         #expect(reopened.readingDirection == toggled)
-        let rewritten = try #require(try harness.library.context.fetch(FetchDescriptor<BookReadingState>())
-            .first { $0.bookID == book.id })
-        #expect(rewritten.recordedPageCount == 6)
+        let rewritten = try #require(try harness.library.storeContext {
+            try $0.fetch(FetchDescriptor<BookReadingState>()).first { $0.bookID == book.id }?.recordedPageCount
+        })
+        #expect(rewritten == 6)
     }
 
     @Test("ComicInfo.xml の読み方向を取り込み終える前に切り替えても、利用者の向きが残る(画面でも、開き直しても)")
@@ -135,7 +134,7 @@ struct ReadingStateReplacementTests {
 
         // ViewerHarness.open は起動時の Task を待つので、その前に切り替えるために直接作る。
         let viewer = ViewerViewModel(
-            book: book, modelContext: harness.library.context, preferences: harness.preferences,
+            book: book, records: harness.library.records, preferences: harness.preferences,
             layoutStore: harness.library.layouts, metadataStore: harness.library.metadata,
             skipsPersistence: false, usesDiskCaches: false
         )
@@ -144,7 +143,7 @@ struct ReadingStateReplacementTests {
         #expect(viewer.readingDirection == .leftToRight)
         await viewer.settle()
         #expect(viewer.readingDirection == .leftToRight)
-        viewer.flushPendingSave()
+        viewer.closeReadingSync()
         viewer.releaseResources()
 
         let reopened = await harness.open(book)
@@ -165,8 +164,8 @@ struct ReadingStateReplacementTests {
         // A は古い向きのままページを送る(読書位置を書く)。
         windowA.jump(toPageIndex: 2)
         await windowA.settle()
-        windowA.flushPendingSave()
-        windowB.flushPendingSave()
+        windowA.closeReadingSync()
+        windowB.closeReadingSync()
         harness.close()
 
         let reopened = await harness.open(book)

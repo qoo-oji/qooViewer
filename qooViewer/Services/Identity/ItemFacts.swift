@@ -137,6 +137,19 @@ nonisolated struct ItemFacts: Sendable, Equatable {
 
     // MARK: - ディスク上の綴り
 
+    /// 実体のパス(自動登録フォルダが持つパス。2026-12-17 に `CollectionStore.AutoFolder.canonicalBlocking` の中身を移した)。
+    /// **ブロッキングする**ので `FileIO` の上で。記号リンクを途中の段も解き、名前の書き方(大小文字・Unicode の正規化)をディスクのものに
+    /// 揃える。**ネットワークのボリュームの段には触らない**: リンクを辿る途中で着いたら、そこまで解いたパスにして、そこから先は渡したまま
+    /// (共有のボリュームを指すリンクの下は共有のボリュームのパスになる。応答しない共有で止まらない)。綴りを直すのもローカルの上だけ。
+    /// 辿れないリンク(ループ・読めない)は、渡したままにする。
+    static func realPath(_ url: URL, mounts: MountTable) -> URL {
+        let isRemote = { (candidate: URL) in NetworkVolumeReading.isOnNetworkVolume(candidate, mounts: mounts) }
+        let walked = resolvingLinks(url, mayRead: { !isRemote($0) })
+        guard walked.outcome != .unresolvable else { return url }
+        // 共有の上は綴りを読みに行かない。
+        return isRemote(walked.reached) ? walked.reached : onDiskSpelling(walked.reached)
+    }
+
     /// 名前の書き方を、ディスクの上のものに揃える(大小文字・Unicode の正規化。前身は `FileBrowserListing.onDiskSpelling(of:)`、
     /// 決まりはそのまま)。
     ///

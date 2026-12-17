@@ -115,4 +115,22 @@ struct ItemFactsTests {
         #expect(ItemFacts.volumeUUID(of: temporary.url) != nil)
         #expect(ItemFacts.volumeUUID(of: temporary.file("gone")) == nil)
     }
+
+    @Test("realPath: 途中の段のリンクを解き、綴りをディスクのものに揃え、辿れないリンクは渡したまま(自動登録フォルダの実体のパス)")
+    func realPathResolvesLinksAndSpelling() throws {
+        let temporary = try TemporaryDirectory("item-facts-real-path")
+        let real = try temporary.directory("Real/Shelf")
+        try FileManager.default.createSymbolicLink(atPath: temporary.file("alias").path, withDestinationPath: "Real")
+        let mounts = MountTable.current()
+
+        // 途中の段のリンク。
+        #expect(ItemFacts.realPath(temporary.file("alias/Shelf"), mounts: mounts).path == real.path)
+        // 大小文字の違いだけの綴りはディスクのものに(起動ボリュームは大小文字を区別しない)。
+        #expect(ItemFacts.realPath(temporary.file("Real/shelf"), mounts: mounts).path == real.path)
+        // 辿れない(循環する)リンクは渡したまま。
+        try FileManager.default.createSymbolicLink(atPath: temporary.file("a").path, withDestinationPath: "b")
+        try FileManager.default.createSymbolicLink(atPath: temporary.file("b").path, withDestinationPath: "a")
+        let loop = temporary.file("a/inside")
+        #expect(ItemFacts.realPath(loop, mounts: mounts) == loop)
+    }
 }

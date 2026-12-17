@@ -128,7 +128,7 @@ struct PortDrivenFlowTests {
         let library = try InMemoryLibrary(label: "flow-export-cache")
         defer { library.close() }
         let temporary = try TemporaryDirectory("flow-export-cache")
-        let caches = BookDiskCaches(directory: temporary.file("caches"))
+        let caches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
         let output = try temporary.directory("out")
         let suite = PreferencesSuite(label: "flow-export-cache")
         let preferences = suite.makePreferences()

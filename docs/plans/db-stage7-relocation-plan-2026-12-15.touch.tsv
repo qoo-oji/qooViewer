@@ -1,0 +1,6 @@
+(プロパティ)	s:9qooViewer9AppStoresC19bookRecordRelocatorAA04BookfG0Cvp	call:BookRecordRelocator.(型)
+qooViewer/App/AppStores.swift	handleFileSystemChange(_:)	call:BookRecordRelocator.apply(_:)
+qooViewer/App/AppStores.swift	init(dependencies:)	call:BookRecordRelocator.(型), call:BookRecordRelocator.init(bookmarkStore:layoutStore:metadataStore:collectionStore:records:coverExtractor:)
+qooViewer/App/AppStores.swift	receiveFoundMoves(_:)	call:BookRecordRelocator.apply(_:)
+qooViewer/ViewModels/AppState.swift:1663		read:reconcileBookIDIfMoved(コンパイラ)
+qooViewerTests/Support/ItemRecordsTesting.swift:43		read:reconcileBookIDIfMoved(コンパイラ)

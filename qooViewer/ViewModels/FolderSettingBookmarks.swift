@@ -26,10 +26,10 @@ final class FolderSettingBookmarks {
     /// いまのフォルダの設定のパス。
     private let paths: @MainActor () -> Set<String>
 
-    init(records: ItemRecords, defaults: UserDefaults, paths: @escaping @MainActor () -> Set<String>) {
+    init(records: ItemRecords, defaults: SavedSettings, paths: @escaping @MainActor () -> Set<String>) {
         self.records = records
         self.paths = paths
-        if let legacy = defaults.dictionary(forKey: Self.defaultsKey) as? [String: Data] {
+        if let legacy = (defaults.value(forKey: Self.defaultsKey) as [String: Data]?) {
             // 記録がもうブックマークを持つ鍵(同じフォルダが本でもあり、開いたときに作ったもの)には書かない(札だけ付ける ―― ほかの移行と
             // 同じ決まり。2026-12-13 のレビューの L4)。
             let known = records.anchorsNow(for: Array(legacy.keys))
@@ -38,9 +38,8 @@ final class FolderSettingBookmarks {
                 let anchors: BookRowAnchors? = known[path]?.bookmarkData == nil ? BookRowAnchors(bookmarkData: data) : nil
                 entries[path] = .some(anchors)
             }
-            records.register(entries, owner: .folderSetting)
-            records.save()
-            defaults.removeObject(forKey: Self.defaultsKey)
+            records.register(entries, owner: .folderSetting, recording: .kept)
+            defaults.remove(forKey: Self.defaultsKey)
         }
     }
 
@@ -70,7 +69,7 @@ final class FolderSettingBookmarks {
         let current = paths()
         var entries: [String: BookRowAnchors?] = Dictionary(uniqueKeysWithValues: current.map { ($0, nil) })
         for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
-        if records.register(entries, owner: .folderSetting) { records.save() }
+        records.register(entries, owner: .folderSetting, recording: .kept)
     }
 
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。
@@ -100,7 +99,6 @@ final class FolderSettingBookmarks {
         }
         guard !moves.isEmpty else { return }
         records.rekey(moves)
-        records.save()
     }
 
     nonisolated private static func isReachable(_ path: String, mounts: MountTable) -> Bool {

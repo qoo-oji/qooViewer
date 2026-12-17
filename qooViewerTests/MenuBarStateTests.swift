@@ -12,7 +12,7 @@ struct MenuBarStateTests {
     @Test("編集メニューの文言は見開きの相方のブックマークも数える(監査 V-3)")
     func spreadBookmarkFlagCountsThePartnerPage() {
         let state = AppState(usesPageListCache: false)
-        let onPartner = Bookmark(bookID: "/book", pageIndex: 3, name: "partner")
+        let onPartner = BookmarkRow(bookID: "/book", pageIndex: 3, name: "partner")
         state.updateCurrentBookmarks([onPartner])
         state.updateCurrentPageIndex(2)
         state.updateCurrentPartnerPageIndex(3)
@@ -51,7 +51,7 @@ struct MenuBarStateTests {
     @Test("ブックマーク一覧が変わるたびに、メニューの作り直しの印が進む(同じ行の名前の変更も。監査 M-1)")
     func bookmarkListRevisionAdvancesOnEveryUpdate() {
         let state = AppState(usesPageListCache: false)
-        let bookmark = Bookmark(bookID: "/book", pageIndex: 0, name: "first")
+        var bookmark = BookmarkRow(bookID: "/book", pageIndex: 0, name: "first")
         let start = state.currentBookmarksRevision
         state.updateCurrentBookmarks([bookmark])
         #expect(state.currentBookmarksRevision == start &+ 1)

@@ -105,7 +105,7 @@ final class AppearanceSettings: ObservableObject {
     }
 
     let profile: AppearanceProfile
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
     /// ノーマルの揃いで、かつ実際のアプリの保存先のときだけ、ライト/ダークをアプリ全体へ掛ける
     /// (テストの suite では外へ出る副作用を起こさない。AppPreferences.sharesGlobalState と同じ考え方)。
     private let appliesToApp: Bool
@@ -251,7 +251,7 @@ final class AppearanceSettings: ObservableObject {
             if let hexString = collectionTileBackgroundColor?.hexString {
                 defaults.set(hexString, forKey: profile.key(Keys.collectionTileBackgroundColor))
             } else {
-                defaults.removeObject(forKey: profile.key(Keys.collectionTileBackgroundColor))
+                defaults.remove(forKey: profile.key(Keys.collectionTileBackgroundColor))
             }
         }
     }
@@ -281,7 +281,7 @@ final class AppearanceSettings: ObservableObject {
             if let hexString = smartLibrarySeriesSheetColor?.hexString {
                 defaults.set(hexString, forKey: profile.key(Keys.smartLibrarySeriesSheetColor))
             } else {
-                defaults.removeObject(forKey: profile.key(Keys.smartLibrarySeriesSheetColor))
+                defaults.remove(forKey: profile.key(Keys.smartLibrarySeriesSheetColor))
             }
         }
     }
@@ -295,7 +295,7 @@ final class AppearanceSettings: ObservableObject {
             if let hexString = collectionCoverMarginColor?.hexString {
                 defaults.set(hexString, forKey: profile.key(Keys.collectionCoverMarginColor))
             } else {
-                defaults.removeObject(forKey: profile.key(Keys.collectionCoverMarginColor))
+                defaults.remove(forKey: profile.key(Keys.collectionCoverMarginColor))
             }
         }
     }
@@ -306,7 +306,7 @@ final class AppearanceSettings: ObservableObject {
             if let hexString = smartLibraryCoverMarginColor?.hexString {
                 defaults.set(hexString, forKey: profile.key(Keys.smartLibraryCoverMarginColor))
             } else {
-                defaults.removeObject(forKey: profile.key(Keys.smartLibraryCoverMarginColor))
+                defaults.remove(forKey: profile.key(Keys.smartLibraryCoverMarginColor))
             }
         }
     }
@@ -359,7 +359,7 @@ final class AppearanceSettings: ObservableObject {
             if let hexString = titleBarColor?.hexString {
                 defaults.set(hexString, forKey: profile.key(Keys.titleBarColor))
             } else {
-                defaults.removeObject(forKey: profile.key(Keys.titleBarColor))
+                defaults.remove(forKey: profile.key(Keys.titleBarColor))
             }
         }
     }
@@ -692,7 +692,7 @@ final class AppearanceSettings: ObservableObject {
     }
 
     private static func save(
-        _ style: PanelSurfaceStyle, for surface: PanelSurface, profile: AppearanceProfile, defaults: UserDefaults
+        _ style: PanelSurfaceStyle, for surface: PanelSurface, profile: AppearanceProfile, defaults: SavedSettings
     ) {
         defaults.set(style.materialOpacity, forKey: profile.key(Keys.panelSurfaceMaterialOpacity(surface)))
         defaults.set(style.tintColor.hexString, forKey: profile.key(Keys.panelSurfaceTintColor(surface)))
@@ -703,20 +703,20 @@ final class AppearanceSettings: ObservableObject {
     /// 保存済みの設定を読む。1つでも欠けていればその項目だけ既定値で補う
     /// (面を後から増やしたときに、既存ユーザーの環境で既定値が使われるようにするため)。
     private static func loadSurfaceStyle(
-        for surface: PanelSurface, profile: AppearanceProfile, defaults: UserDefaults
+        for surface: PanelSurface, profile: AppearanceProfile, defaults: SavedSettings
     ) -> PanelSurfaceStyle {
         let fallback = surface.defaultStyle
         let materialOpacity =
-            defaults.object(forKey: profile.key(Keys.panelSurfaceMaterialOpacity(surface))) as? Double
+            (defaults.value(forKey: profile.key(Keys.panelSurfaceMaterialOpacity(surface))) as Double?)
             ?? fallback.materialOpacity
         let tintColor =
-            (defaults.string(forKey: profile.key(Keys.panelSurfaceTintColor(surface))).flatMap(RGBColorValue.init(hexString:)))
+            ((defaults.value(forKey: profile.key(Keys.panelSurfaceTintColor(surface))) as String?).flatMap(RGBColorValue.init(hexString:)))
             ?? fallback.tintColor
         let tintOpacity =
-            defaults.object(forKey: profile.key(Keys.panelSurfaceTintOpacity(surface))) as? Double
+            (defaults.value(forKey: profile.key(Keys.panelSurfaceTintOpacity(surface))) as Double?)
             ?? fallback.tintOpacity
         let contentShadowLevel =
-            defaults.object(forKey: profile.key(Keys.panelSurfaceContentShadowLevel(surface))) as? Int
+            (defaults.value(forKey: profile.key(Keys.panelSurfaceContentShadowLevel(surface))) as Int?)
             ?? fallback.contentShadowLevel
         return PanelSurfaceStyle(
             materialOpacity: materialOpacity, tintColor: tintColor, tintOpacity: tintOpacity,
@@ -732,64 +732,64 @@ final class AppearanceSettings: ObservableObject {
         didSet { defaults.set(showThumbnailHoverPreview, forKey: profile.key(Keys.showThumbnailHoverPreview)) }
     }
 
-    init(profile: AppearanceProfile, defaults: UserDefaults) {
+    init(profile: AppearanceProfile, defaults: SavedSettings) {
         self.profile = profile
         self.defaults = defaults
-        self.appliesToApp = profile == .normal && defaults === UserDefaults.standard
+        self.appliesToApp = profile == .normal && defaults.isApp
         self.backgroundColorOption =
-            BackgroundColorOption(rawValue: defaults.string(forKey: profile.key(Keys.backgroundColorOption)) ?? "") ?? .black
+            BackgroundColorOption(rawValue: (defaults.value(forKey: profile.key(Keys.backgroundColorOption)) as String?) ?? "") ?? .black
         self.customBackgroundColor =
-            RGBColorValue(hexString: defaults.string(forKey: profile.key(Keys.customBackgroundColor)) ?? "")
+            RGBColorValue(hexString: (defaults.value(forKey: profile.key(Keys.customBackgroundColor)) as String?) ?? "")
             ?? Self.defaultCustomBackgroundColor
         // 数値はどれも設定画面の範囲へ収めて読む(保存データの JSON の取り込みが範囲を見ないため。AppPreferences.storedDouble)。
         // 既定は0(待たずに表示)。この設定を入れる前と同じ挙動にしておく。
-        self.toolbarRevealDelay = AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.toolbarRevealDelay)), default: 0, range: Self.autoRevealDelayRange)
-        self.progressBarRevealDelay = AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.progressBarRevealDelay)), default: 0, range: Self.autoRevealDelayRange)
-        self.sidePanelRevealDelay = AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.sidePanelRevealDelay)), default: 0, range: Self.autoRevealDelayRange)
-        self.appAppearance = AppAppearance(rawValue: defaults.string(forKey: profile.key(Keys.appAppearance)) ?? "") ?? .system
+        self.toolbarRevealDelay = AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.toolbarRevealDelay)), default: 0, range: Self.autoRevealDelayRange)
+        self.progressBarRevealDelay = AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.progressBarRevealDelay)), default: 0, range: Self.autoRevealDelayRange)
+        self.sidePanelRevealDelay = AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.sidePanelRevealDelay)), default: 0, range: Self.autoRevealDelayRange)
+        self.appAppearance = AppAppearance(rawValue: (defaults.value(forKey: profile.key(Keys.appAppearance)) as String?) ?? "") ?? .system
         self.showProgressBarThumbnailPreview =
-            defaults.object(forKey: profile.key(Keys.showProgressBarThumbnailPreview)) as? Bool ?? true
+            (defaults.value(forKey: profile.key(Keys.showProgressBarThumbnailPreview)) as Bool?) ?? true
         // フィルムストリップの見た目。既定値はどれも「これまでの見た目と1ピクセルも変わらない」値
         // (9枚・10pt・暗くする・アクセントカラー・3pt)。
         self.filmstripThumbnailCount =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.filmstripThumbnailCount)), default: 9, range: Self.filmstripThumbnailCountRange)
-        self.filmstripFontSize = AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.filmstripFontSize)), default: 10, range: Self.filmstripFontSizeRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.filmstripThumbnailCount)), default: 9, range: Self.filmstripThumbnailCountRange)
+        self.filmstripFontSize = AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.filmstripFontSize)), default: 10, range: Self.filmstripFontSizeRange)
         self.filmstripCaptionStyle =
-            FilmstripCaptionStyle(rawValue: defaults.string(forKey: profile.key(Keys.filmstripCaptionStyle)) ?? "")
+            FilmstripCaptionStyle(rawValue: (defaults.value(forKey: profile.key(Keys.filmstripCaptionStyle)) as String?) ?? "")
             ?? .fileNameAndPageNumber
         self.filmstripDimsOtherPages =
-            defaults.object(forKey: profile.key(Keys.filmstripDimsOtherPages)) as? Bool ?? true
+            (defaults.value(forKey: profile.key(Keys.filmstripDimsOtherPages)) as Bool?) ?? true
         self.filmstripHighlightColorOption =
-            PageBorderColorOption(rawValue: defaults.string(forKey: profile.key(Keys.filmstripHighlightColorOption)) ?? "")
+            PageBorderColorOption(rawValue: (defaults.value(forKey: profile.key(Keys.filmstripHighlightColorOption)) as String?) ?? "")
             ?? .accent
         self.filmstripHighlightCustomColor =
-            defaults.string(forKey: profile.key(Keys.filmstripHighlightCustomColor)).flatMap(RGBColorValue.init(hexString:))
+            (defaults.value(forKey: profile.key(Keys.filmstripHighlightCustomColor)) as String?).flatMap(RGBColorValue.init(hexString:))
             ?? Self.defaultFilmstripHighlightCustomColor
         self.filmstripHighlightBorderWidth =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.filmstripHighlightBorderWidth)), default: 3, range: Self.filmstripHighlightBorderWidthRange)
-        self.thumbnailGridCellSize = AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.thumbnailGridCellSize)), default: 120, range: Self.thumbnailGridCellSizeRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.filmstripHighlightBorderWidth)), default: 3, range: Self.filmstripHighlightBorderWidthRange)
+        self.thumbnailGridCellSize = AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridCellSize)), default: 120, range: Self.thumbnailGridCellSizeRange)
         self.thumbnailGridHorizontalSpacing =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.thumbnailGridHorizontalSpacing)), default: 10, range: Self.thumbnailGridSpacingRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridHorizontalSpacing)), default: 10, range: Self.thumbnailGridSpacingRange)
         self.thumbnailGridVerticalSpacing =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.thumbnailGridVerticalSpacing)), default: 10, range: Self.thumbnailGridSpacingRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridVerticalSpacing)), default: 10, range: Self.thumbnailGridSpacingRange)
         self.thumbnailGridHorizontalMarginPercent =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.thumbnailGridHorizontalMarginPercent)), default: 10, range: Self.thumbnailGridMarginPercentRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridHorizontalMarginPercent)), default: 10, range: Self.thumbnailGridMarginPercentRange)
         self.thumbnailGridVerticalMarginPercent =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.thumbnailGridVerticalMarginPercent)), default: 5, range: Self.thumbnailGridMarginPercentRange)
-        self.showThumbnailHoverPreview = defaults.object(forKey: profile.key(Keys.showThumbnailHoverPreview)) as? Bool ?? true
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridVerticalMarginPercent)), default: 5, range: Self.thumbnailGridMarginPercentRange)
+        self.showThumbnailHoverPreview = (defaults.value(forKey: profile.key(Keys.showThumbnailHoverPreview)) as Bool?) ?? true
         self.thumbnailGridCaptionStyle =
-            ThumbnailCaptionStyle(rawValue: defaults.string(forKey: profile.key(Keys.thumbnailGridCaptionStyle)) ?? "")
+            ThumbnailCaptionStyle(rawValue: (defaults.value(forKey: profile.key(Keys.thumbnailGridCaptionStyle)) as String?) ?? "")
             ?? .pageNumber
         self.thumbnailGridCaptionFontSize =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.thumbnailGridCaptionFontSize)), default: 11, range: Self.thumbnailGridCaptionFontSizeRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridCaptionFontSize)), default: 11, range: Self.thumbnailGridCaptionFontSizeRange)
         self.thumbnailGridBorderColorOption =
-            PageBorderColorOption(rawValue: defaults.string(forKey: profile.key(Keys.thumbnailGridBorderColorOption)) ?? "")
+            PageBorderColorOption(rawValue: (defaults.value(forKey: profile.key(Keys.thumbnailGridBorderColorOption)) as String?) ?? "")
             ?? .accent
         self.thumbnailGridBorderCustomColor =
-            defaults.string(forKey: profile.key(Keys.thumbnailGridBorderCustomColor)).flatMap(RGBColorValue.init(hexString:))
+            (defaults.value(forKey: profile.key(Keys.thumbnailGridBorderCustomColor)) as String?).flatMap(RGBColorValue.init(hexString:))
             ?? Self.defaultThumbnailGridBorderCustomColor
         self.thumbnailGridWheelScrollRows =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.thumbnailGridWheelScrollRows)), default: 1, range: Self.thumbnailGridWheelScrollRowsRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridWheelScrollRows)), default: 1, range: Self.thumbnailGridWheelScrollRowsRange)
         self.pageListSurfaceStyle = Self.loadSurfaceStyle(for: .pageList, profile: profile, defaults: defaults)
         self.toolbarSurfaceStyle = Self.loadSurfaceStyle(for: .toolbar, profile: profile, defaults: defaults)
         self.progressBarSurfaceStyle = Self.loadSurfaceStyle(for: .progressBar, profile: profile, defaults: defaults)
@@ -797,43 +797,43 @@ final class AppearanceSettings: ObservableObject {
         self.welcomeSurfaceStyle = Self.loadSurfaceStyle(for: .welcome, profile: profile, defaults: defaults)
         self.overlaySurfaceStyle = Self.loadSurfaceStyle(for: .overlays, profile: profile, defaults: defaults)
         // 背後を透かすすりガラスの4スイッチ。既定OFF(toolbarDockedGlassのコメント参照)。
-        self.toolbarDockedGlass = defaults.object(forKey: profile.key(Keys.toolbarDockedGlass)) as? Bool ?? false
+        self.toolbarDockedGlass = (defaults.value(forKey: profile.key(Keys.toolbarDockedGlass)) as Bool?) ?? false
         self.progressBarDockedGlass =
-            defaults.object(forKey: profile.key(Keys.progressBarDockedGlass)) as? Bool ?? false
+            (defaults.value(forKey: profile.key(Keys.progressBarDockedGlass)) as Bool?) ?? false
         self.sidePanelDockedGlass =
-            defaults.object(forKey: profile.key(Keys.sidePanelDockedGlass)) as? Bool ?? false
-        self.welcomeGlass = defaults.object(forKey: profile.key(Keys.welcomeGlass)) as? Bool ?? false
+            (defaults.value(forKey: profile.key(Keys.sidePanelDockedGlass)) as Bool?) ?? false
+        self.welcomeGlass = (defaults.value(forKey: profile.key(Keys.welcomeGlass)) as Bool?) ?? false
         self.collectionCoverCaptionStyle =
             CollectionCoverCaptionStyle(
-                rawValue: defaults.string(forKey: profile.key(Keys.collectionCoverCaptionStyle)) ?? ""
+                rawValue: (defaults.value(forKey: profile.key(Keys.collectionCoverCaptionStyle)) as String?) ?? ""
             ) ?? .none
         self.collectionCoverCaptionFontSize =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.collectionCoverCaptionFontSize)), default: 10, range: Self.collectionCoverCaptionFontSizeRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.collectionCoverCaptionFontSize)), default: 10, range: Self.collectionCoverCaptionFontSizeRange)
         self.collectionTileNameFontSize =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.collectionTileNameFontSize)), default: 13, range: Self.collectionTileNameFontSizeRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.collectionTileNameFontSize)), default: 13, range: Self.collectionTileNameFontSizeRange)
         self.collectionTileBadgeSize =
             CollectionTileBadgeSize(
-                rawValue: defaults.string(forKey: profile.key(Keys.collectionTileBadgeSize)) ?? ""
+                rawValue: (defaults.value(forKey: profile.key(Keys.collectionTileBadgeSize)) as String?) ?? ""
             ) ?? .small
         self.collectionTileBackgroundColor =
-            defaults.string(forKey: profile.key(Keys.collectionTileBackgroundColor))
+            (defaults.value(forKey: profile.key(Keys.collectionTileBackgroundColor)) as String?)
             .flatMap(RGBColorValue.init(hexString:))
-        self.titleBarColor = defaults.string(forKey: profile.key(Keys.titleBarColor)).flatMap(RGBColorValue.init(hexString:))
+        self.titleBarColor = (defaults.value(forKey: profile.key(Keys.titleBarColor)) as String?).flatMap(RGBColorValue.init(hexString:))
         self.smartLibraryCaptionFontSize =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.smartLibraryCaptionFontSize)), default: 10, range: Self.smartLibraryCaptionFontSizeRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.smartLibraryCaptionFontSize)), default: 10, range: Self.smartLibraryCaptionFontSizeRange)
         self.smartLibraryBadgeSize =
-            CollectionTileBadgeSize(rawValue: defaults.string(forKey: profile.key(Keys.smartLibraryBadgeSize)) ?? "")
+            CollectionTileBadgeSize(rawValue: (defaults.value(forKey: profile.key(Keys.smartLibraryBadgeSize)) as String?) ?? "")
             ?? .small
         self.smartLibrarySeriesSheetColor =
-            defaults.string(forKey: profile.key(Keys.smartLibrarySeriesSheetColor)).flatMap(RGBColorValue.init(hexString:))
+            (defaults.value(forKey: profile.key(Keys.smartLibrarySeriesSheetColor)) as String?).flatMap(RGBColorValue.init(hexString:))
         self.collectionCoverMarginColor =
-            defaults.string(forKey: profile.key(Keys.collectionCoverMarginColor)).flatMap(RGBColorValue.init(hexString:))
+            (defaults.value(forKey: profile.key(Keys.collectionCoverMarginColor)) as String?).flatMap(RGBColorValue.init(hexString:))
         self.smartLibraryCoverMarginColor =
-            defaults.string(forKey: profile.key(Keys.smartLibraryCoverMarginColor)).flatMap(RGBColorValue.init(hexString:))
+            (defaults.value(forKey: profile.key(Keys.smartLibraryCoverMarginColor)) as String?).flatMap(RGBColorValue.init(hexString:))
         self.homeListWheelScrollRows =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.homeListWheelScrollRows)), default: 3, range: Self.homeListWheelScrollRowsRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.homeListWheelScrollRows)), default: 3, range: Self.homeListWheelScrollRowsRange)
         self.homeGridWheelScrollRows =
-            AppPreferences.storedDouble(defaults.object(forKey: profile.key(Keys.homeGridWheelScrollRows)), default: 1, range: Self.homeGridWheelScrollRowsRange)
+            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.homeGridWheelScrollRows)), default: 1, range: Self.homeGridWheelScrollRowsRange)
         // didSet は初期化では走らないので、ライト/ダークはここから1回。最初のウインドウが作られるより前
         // (AppStores 経由で QooViewerApp.init() から呼ばれる)なので、既定の外観が一瞬見えてから切り替わる、ということにはならない。
         if appliesToApp { AppAppearanceApplier.shared.apply(appAppearance) }
@@ -980,7 +980,7 @@ final class AppearanceSettings: ObservableObject {
     /// 読み直しで古い値が戻ってくるので、`allKeys` の網羅が効く(AppPreferences.resetToDefaults と同じ作り)。
     func resetToDefaults() {
         for key in allKeys {
-            defaults.removeObject(forKey: key)
+            defaults.remove(forKey: key)
         }
         copyValues(from: AppearanceSettings(profile: profile, defaults: defaults))
     }

@@ -99,7 +99,7 @@ radius:displayedPageCount:direction:)` に「表示中の2ページの前後 rad
    編集ウインドウの行。`ThumbnailDiskCache`(既定 OFF、上限 200MB、`trimThreshold` の余裕付き)に
    載る。既定を OFF にしたのは、黙って数百 MB 使っていたことへの報告から。OFF のあいだは
    溜まっているものも削除する。OFF のあいだは読みの問い合わせも書き込みの Task も作らない。
-   当たったファイルの更新日時(刈り込みの「最終アクセス」)は、1 時間より古いときだけ書き直す(`DiskCacheAccessStamp`、
+   当たったファイルの更新日時(刈り込みの「最終アクセス」)は、1 時間より古いときだけ書き直す(文書の窓口の `touchIfStale`、以前の `DiskCacheAccessStamp`、
    2026-09-25。以前は当たるたびに書いていて、プログレスバーを流すだけで 1 枚ごとにメタデータの書き込みが起きた。ファイル
    ブラウザの絵のディスクキャッシュも同じ)。PDF のページを含む本だけ、鍵に PDF の描き方の世代(`pdfRenderingGeneration`)が入る
    (2026-11-23 に `/Rotate` を反映したとき、天地逆のまま保存された絵を使わないため。画像の本の鍵は変えていない)。
@@ -234,5 +234,5 @@ body の出力を破棄しません(300 セルで 170 個が生存)。`onDisappe
 | `ViewerView.onDisappear`、ウインドウの `willClose` | `ViewerViewModel.releaseResources()` → `PageLoader.releaseAllResources()`、表示中画像の破棄 |
 | 編集ウインドウの右ペインの切替 | `BookLayoutEditorViewModel.releaseResources()` |
 | 本を閉じる/切り替える | `BookContentsBrowserState.releaseResources()`(入れ子書庫の一時ファイル) |
-| 本を閉じる | `ViewerViewModel.flushPendingSave()`(読書位置の保留分を確定) |
+| 本を閉じる | `ViewerViewModel.closeReadingSync()`(StackNest への書き戻しを閉じる。読書位置は窓口がページを送った回の終わりに保存済み ―― 2026-12-16 まで `flushPendingSave()` が保留分を確定していた) |
 | Lazy コンテナの予算超過 | `LazyCellImageBudget.epoch` を進めてコンテナを作り直す |

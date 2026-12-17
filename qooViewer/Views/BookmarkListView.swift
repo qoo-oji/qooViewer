@@ -195,7 +195,7 @@ struct BookmarkEditorView: View {
     @State private var windowCloseTokens = NotificationObserverTokens()
     /// その購読を張ったウインドウ(同じウインドウに二重に張らないため)。
     @State private var closeObservedWindowBox = WeakWindowBox()
-    @State private var renamingBookmark: Bookmark?
+    @State private var renamingBookmark: BookmarkRow?
     /// 名前を変えようとしたブックマークが、保存の時点でもう無かった(BE-10)。
     @State private var isShowingRenamedBookmarkGone = false
     @State private var renameText = ""
@@ -871,7 +871,13 @@ struct BookmarkEditorView: View {
                         // (2026-10-04 の監査 BE-10。BookmarkStore.rename(bookmarkID:to:))。
                         // 知らせはシートが下りてから出す SwiftUI のアラート(閉じかけのシートの上に AppKit のシートを重ねると、
                         // シートが閉じたときに WindowSheet がそれもキャンセルで下ろす)。
-                        let gone = renamingBookmark.map { !bookmarkStore.rename(bookmarkID: $0.id, to: renameText) } ?? false
+                        // 書く口へは書く瞬間の判定を渡す(シークレットフォルダの本へは書かない ―― 要求 Q38・例外なし)。
+                        let gone = renamingBookmark.map {
+                            !bookmarkStore.rename(
+                                bookmarkID: $0.id, to: renameText,
+                                recording: Recording.of(bookID: $0.bookID, leavesNoRecord: false)
+                            )
+                        } ?? false
                         renamingBookmark = nil
                         if gone { isShowingRenamedBookmarkGone = true }
                     },
@@ -1393,7 +1399,7 @@ private struct BookmarkDetailPane: View {
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
     @Environment(\.openWindow) private var openWindow
 
-    @Binding var renamingBookmark: Bookmark?
+    @Binding var renamingBookmark: BookmarkRow?
     @Binding var renameText: String
     @Binding var pendingBulkRenameBookID: String?
     @Binding var pendingDeleteBookmarksBookID: String?
@@ -1482,7 +1488,7 @@ private struct BookmarkDetailPane: View {
         layoutStore: LayoutStore,
         preferences: AppPreferences,
         initialPageFilter: EditorPageFilter,
-        renamingBookmark: Binding<Bookmark?>,
+        renamingBookmark: Binding<BookmarkRow?>,
         renameText: Binding<String>,
         pendingBulkRenameBookID: Binding<String?>,
         pendingDeleteBookmarksBookID: Binding<String?>,
@@ -1850,6 +1856,8 @@ private struct BookmarkDetailPane: View {
                         // この回避策は不要になった(renameTextの値が前回と同じであっても、
                         // SelectAllTextField.makeNSViewがそのときの値でNSTextFieldを作るため、
                         // 常に正しい名前が表示・全選択される)。
+                        // シークレットフォルダの本は名前を変えない(注意書きを出している。要求 Q38・例外なし)。
+                        guard viewModel.canEdit else { return }
                         renameText = bookmark.name
                         renamingBookmark = bookmark
                     },
@@ -1900,7 +1908,8 @@ private struct BookmarkDetailPane: View {
             // toOffset:)側でインデックス空間の変換を行うように修正し、この制限を外した。
             // 並べ替えの保存にはMangaBookが必要なため、本体の読み込みが終わるまでは
             // ドラッグでの並べ替えも無効にする(viewModel.isBookReadyのコメント参照)。
-            .moveDisabled(pageFilter != .all || !viewModel.isBookReady)
+            // シークレットフォルダの本は並べ替えない(`viewModel.canEdit`。要求 Q38・例外なし)。
+            .moveDisabled(pageFilter != .all || !viewModel.isBookReady || !viewModel.canEdit)
         }
         // 保持量が予算を超えたら一覧ごと作り直して、画面外の行が抱えたサムネイル・
         // プレビューをまとめて解放する(cellImageBudgetのコメント参照)。スクロール位置の
@@ -1929,6 +1938,20 @@ private struct BookmarkDetailPane: View {
         // 不要になった。
         .toolbar {
             pageToolbarItems
+        }
+        // シークレットフォルダの本は追加・変更を淡色にし、理由をペインの上に出す(インスペクタのメタデータの注意書きと同じ形。
+        // 削除は今どおり使える ―― 2026-12-16、要求 Q38・例外なし)。
+        .safeAreaInset(edge: .top) {
+            if !viewModel.canEdit {
+                Label("This book is in a secret folder, so changes are not saved.", systemImage: "eye.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+            }
         }
         // 並べ替えの警告だけはペイン内に残す(一過性のメッセージで、閉じるボタンを持つため)。
         .safeAreaInset(edge: .top) {
@@ -2117,7 +2140,7 @@ private struct BookmarkDetailPane: View {
                 Button("Bulk Rename Bookmarks…") {
                     pendingBulkRenameBookID = bookID
                 }
-                .disabled(bookmarkStore.bookmarks(forBookID: bookID).isEmpty)
+                .disabled(bookmarkStore.bookmarks(forBookID: bookID).isEmpty || !viewModel.canEdit)
 
                 // ユーザー要望: 「一括リネーム」と「ブックマークを全削除」の間に
                 // 区切り線を追加(リネーム系と削除系のグループを視覚的に分ける)。
@@ -2155,7 +2178,7 @@ private struct BookmarkDetailPane: View {
                 }
                 .disabled(
                     layoutStore.bookLayoutSettings(forBookID: bookID)?.pageOrderOverride == nil
-                        || !viewModel.isBookReady
+                        || !viewModel.isBookReady || !viewModel.canEdit
                 )
             } label: {
                 Label("Bulk Operations…", systemImage: "ellipsis.circle")
@@ -2184,8 +2207,8 @@ private struct BookmarkDetailPane: View {
             .fixedSize()
             .help("Reading Direction")
             // 読み方向の上書きの保存にはMangaBookが必要なため、本体の読み込みが
-            // 終わるまでは操作させない(viewModel.isBookReadyのコメント参照)。
-            .disabled(!viewModel.isBookReady)
+            // 終わるまでは操作させない(viewModel.isBookReadyのコメント参照)。シークレットフォルダの本も(`canEdit`)。
+            .disabled(!viewModel.isBookReady || !viewModel.canEdit)
 
             // 左ペインの絞り込みと同じ見せ方(見出しは出さず、マークを選択中の値の
             // 先頭に付ける)に揃える。ツールバーの上ではLabel項目のPickerがアイコンだけに
@@ -2218,7 +2241,7 @@ private struct BookmarkDetailPane: View {
     /// 絞っている間は押せて、隣に見えていない行と入れ替えた(ドラッグの並べ替えと同じく、絞っている間は動かさない ――
     /// pageListContent の moveDisabled)。端の行(先頭の上へ・末尾の下へ)は黙って何もしなかった。
     private func canMoveSelectedPage(by offset: Int) -> Bool {
-        guard pageFilter == .all, viewModel.isBookReady, let selectedPageKey,
+        guard pageFilter == .all, viewModel.isBookReady, viewModel.canEdit, let selectedPageKey,
               displayedRows.contains(where: { $0.pageKey == selectedPageKey })
         else { return false }
         return viewModel.canMovePage(withKey: selectedPageKey, by: offset)
@@ -2283,10 +2306,11 @@ private struct BookmarkDetailPane: View {
                 defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
                 return FileNodeIdentifier.current(for: url)
             }
+            // 書く瞬間の判定(要求 Q38。この画面の本の判定 ―― 本のパスと解決した場所 ―― は `viewModel.recording`)。
             bookmarkStore.addBookmark(
                 bookID: targetBookID, pageIndex: pageIndex, pageKey: pageKey,
                 name: "\(pagePrefix) \(pageIndex + 1)",
-                fileNodeIdentifier: fileNodeIdentifier
+                fileNodeIdentifier: fileNodeIdentifier, recording: viewModel.recording
             )
         }
     }
@@ -2527,7 +2551,7 @@ private struct PageRowView: View {
     let row: BookLayoutEditorViewModel.Row
     @ObservedObject var viewModel: BookLayoutEditorViewModel
     let bookID: String
-    let bookmark: Bookmark?
+    let bookmark: BookmarkRow?
     /// 列ヘッダー行(columnHeaderRow)と共有する列幅。ヘッダー側でドラッグして幅を変えると、
     /// 同じBindingを通じてすべての行に即座に反映される(PageListColumnWidths参照)。
     let columnWidths: PageListColumnWidths
@@ -2543,8 +2567,8 @@ private struct PageRowView: View {
     let onAddBookmark: () -> Void
     /// この行がクリックの前から選ばれていたかを答える(ブックマーク名のクリックで名前の変更を始めるか)。
     let selectionClock: PageSelectionClock
-    let onRenameBookmark: (Bookmark) -> Void
-    let onDeleteBookmark: (Bookmark) -> Void
+    let onRenameBookmark: (BookmarkRow) -> Void
+    let onDeleteBookmark: (BookmarkRow) -> Void
     /// nilを渡すと「レイアウトなし」(=削除)、値を渡すと3.3節の伝播範囲ダイアログを呼び出す
     /// (呼び出し元のBookmarkDetailPaneが実際の分岐を行う)。
     let onLayoutStateChange: (PageLayoutState?) -> Void
@@ -2761,8 +2785,9 @@ private struct PageRowView: View {
                         onChange: { onLayoutStateChange($0) }
                     )
                     // レイアウト設定の書き込みにはMangaBookが必要なため、本体の読み込みが
-                    // 終わるまでは操作させない(viewModel.isBookReadyのコメント参照)。
-                    .disabled(!viewModel.isBookReady)
+                    // 終わるまでは操作させない(viewModel.isBookReadyのコメント参照)。シークレットフォルダの本も
+                    // (`canEdit`。要求 Q38・例外なし。消すのは「一括操作…」の削除から)。
+                    .disabled(!viewModel.isBookReady || !viewModel.canEdit)
                 }
 
             ColumnDividerLine(measurementKey: "row:2")
@@ -2841,8 +2866,8 @@ private struct PageRowView: View {
                 // いてキャッシュが古かった場合、読み込み完了後に行が組み直され、いま付けた
                 // ブックマークが別のページを指すことになる。既存のブックマークを対象にする
                 // リネーム・削除にはこの問題が無いため、追加だけを塞ぐ
-                // (BookLayoutEditorViewModel.isBookReady参照)。
-                .disabled(!viewModel.isBookReady)
+                // (BookLayoutEditorViewModel.isBookReady参照)。シークレットフォルダの本も(`canEdit`。要求 Q38・例外なし)。
+                .disabled(!viewModel.isBookReady || !viewModel.canEdit)
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 // 除外ページ(通常の読書フローに存在しないため、ブックマークは追加できない)。

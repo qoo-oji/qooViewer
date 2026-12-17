@@ -31,7 +31,7 @@ struct LayoutStoreTests {
         return Source(temporary: temporary, book: try await FixtureBook.load(directory))
     }
 
-    private func settings(_ library: InMemoryLibrary, _ book: MangaBook) -> BookLayoutSettings? {
+    private func settings(_ library: InMemoryLibrary, _ book: MangaBook) -> BookLayoutRow? {
         library.layouts.bookLayoutSettings(forBookID: book.id)
     }
 
@@ -359,17 +359,20 @@ struct LayoutStoreTests {
         try Data("not really a jpeg".utf8).write(to: coverFile)
         // 以前の版が書いた行(列にブックマークを持ち、パスは無い)。
         library.layouts.setCoverPageKey(for: source.book, pageKey: source.keys[0], displayName: "001.jpg")
-        let row = try #require(settings(library, source.book))
-        row.coverPageKey = nil
-        row.coverPageDisplayName = nil
-        row.externalCoverBookmarkData = try coverFile.bookmarkData(
+        let id = try #require(library.records.rows(BookLayoutRow.self, bookID: source.book.id).first?.id)
+        let bookmark = try coverFile.bookmarkData(
             options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-        row.externalCoverFileName = "cover.jpg"
-        try library.context.save()
-        #expect(row.hasCoverOverride)
+        library.records.update(BookLayoutRow.self, id: id) { row in
+            row.coverPageKey = nil
+            row.coverPageDisplayName = nil
+            row.externalCoverBookmarkData = bookmark
+            row.externalCoverFileName = "cover.jpg"
+        }
+        #expect(settings(library, source.book)?.hasCoverOverride == true)
 
         let resolved = try #require(await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id))
         #expect(PlaceKey(resolved) == PlaceKey(coverFile))
+        let row = try #require(settings(library, source.book))
         #expect(row.externalCoverBookmarkData == nil)
         let path = try #require(row.externalCoverPath)
         #expect(library.layouts.records.anchorsNow(for: [path])[path]?.bookmarkData != nil)
@@ -444,6 +447,103 @@ struct LayoutStoreTests {
         )
         #expect(settings(library, source.book)?.recordedPageCount == nil)
         #expect(library.layouts.checkContentReplacement(book: source.book) == .unaffected)
+    }
+
+    // MARK: - 起動の表紙の元画像の掃除(段 3後 ―― 以前と同じ)
+
+    @Test("表紙の画像の指定が 1 冊も無ければ、古い元画像は隔離される(表を読めたので。以前と同じ)")
+    func sweepWithNoReferencesQuarantinesOldSources() async throws {
+        let library = try InMemoryLibrary(label: "layout-sweep-no-refs")
+        defer { library.close() }
+        let store = library.layouts.coverSourceStore
+        let orphan = try await store.store(imageData: PageImageFactory.jpeg(number: 1))
+        let url = try #require(store.document(forFileName: orphan)).fileURLForTesting
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-2 * CollectionCoverSourceStore.recentFileGrace)], ofItemAtPath: url.path
+        )
+
+        let sweep = try #require(library.layouts.sweepOrphanedShelfCoverImages())
+        await sweep.value
+
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        let quarantined = store.folder.url
+            .appendingPathComponent(CollectionCoverSourceStore.quarantineFolderName)
+            .appendingPathComponent(orphan)
+        #expect(FileManager.default.fileExists(atPath: quarantined.path))
+    }
+
+    @Test("表紙の画像を差し替える・既定へ戻すと、前の画像の複製は行の保存の後で消え、保存できなかったら消えない(2026-12-17 のレビュー)")
+    func replacedShelfCoverImagesAreRemovedOnlyAfterTheRowIsSaved() async throws {
+        // nonisolated: 保存の失敗の問い合わせは実行者のキューの上で呼ばれる(既定のメインアクターのままだと CI の Xcode 26.6 が止める)。
+        nonisolated final class SaveSwitch: @unchecked Sendable {
+            private let lock = NSLock()
+            private var failing = false
+            var fails: Bool {
+                get { lock.withLock { failing } }
+                set { lock.withLock { failing = newValue } }
+            }
+        }
+        let saves = SaveSwitch()
+        let library = try InMemoryLibrary(label: "layout-shelf-cover-replace", faults: RecordFaults(failsSave: { saves.fails }))
+        defer { library.close() }
+        let store = library.layouts.coverSourceStore
+        let book = "/架空/本.cbz"
+        // 入れ子の関数の中の #require は、この版の Xcode が「throw が無い try」と見なして警告する(CI では誤り)ので、引数で受けて外で確かめる。
+        func url(_ document: DocumentRef) -> URL { document.fileURLForTesting }
+
+        _ = try await library.layouts.setShelfCoverImage(forBookID: book, anchors: nil, data: PageImageFactory.jpeg(number: 1))
+        let first = url(try #require(library.layouts.shelfCoverImageFileName(forBookID: book).flatMap(store.document(forFileName:))))
+
+        // 保存できない間は、差し替えても前の画像は残る(行はまだ前の画像を指している)。
+        saves.fails = true
+        _ = try await library.layouts.setShelfCoverImage(forBookID: book, anchors: nil, data: PageImageFactory.jpeg(number: 2))
+        let second = url(try #require(library.layouts.shelfCoverImageFileName(forBookID: book).flatMap(store.document(forFileName:))))
+        #expect(!library.records.waitForWrites())
+        #expect(FileManager.default.fileExists(atPath: first.path), "保存できなかったのに前の画像を消した")
+
+        // 保存できれば、既定へ戻した後に画像が消える。
+        saves.fails = false
+        library.layouts.clearShelfCover(forBookID: book)
+        #expect(library.records.waitForWrites())
+        #expect(await eventually { !FileManager.default.fileExists(atPath: second.path) })
+        #expect(FileManager.default.fileExists(atPath: first.path), "保存できなかった回の画像は起動時の掃除に任せる")
+    }
+
+    // MARK: - 付け替えの更新日(段 R ―― 以前と同じ: 開いたときの付け替えは今にし、アプリの中の移動は進めない)
+
+    private static let olderDate = Date(timeIntervalSince1970: 1_700_000_000)
+
+    @Test("開いたときに移動を見つけて付け替えると、本の設定の行の更新日が今になる(以前と同じ)")
+    func reconcilingAMovedBookUpdatesTheDate() async throws {
+        let library = try InMemoryLibrary(label: "layout-reconcile-date")
+        defer { library.close() }
+        let source = try await makeSource("layout-reconcile-date")
+        library.layouts.setPageOrderOverride(for: source.book, Array(source.keys.reversed()))
+        let id = try #require(library.records.rows(BookLayoutRow.self, bookID: source.book.id).first?.id)
+        library.records.update(BookLayoutRow.self, id: id) { $0.updatedAt = Self.olderDate }
+
+        let moved = source.temporary.file("moved")
+        try FileManager.default.moveItem(at: source.book.sourceURL, to: moved)
+        let reopened = try await FixtureBook.load(moved)
+        let before = Date()
+        #expect(library.layouts.reconcileBookIDIfMoved(book: reopened) == source.book.id)
+        let relocated = try #require(library.layouts.bookLayoutSettings(forBookID: reopened.id))
+        #expect(relocated.updatedAt >= before)
+        #expect(try library.storeContext { try $0.fetch(FetchDescriptor<BookLayoutSettings>()).first?.updatedAt } ?? .distantPast >= before)
+    }
+
+    @Test("アプリの中の移動の付け替えでは、レイアウトの行の更新日は進まない(以前と同じ)")
+    func inAppRelocationKeepsTheDate() throws {
+        let library = try InMemoryLibrary(label: "layout-relocation-date")
+        defer { library.close() }
+        var row = BookLayoutRow(bookID: "/qooViewerTests/relocate/old.cbz")
+        row.updatedAt = Self.olderDate
+        library.records.insert(row, anchors: nil)
+        let plan = BookRelocationPlan(
+            bookIDs: ["/qooViewerTests/relocate/old.cbz": "/qooViewerTests/relocate/new.cbz"], locators: [:], directoryBookIDs: []
+        )
+        #expect(library.layouts.applyBookRelocation(plan) == 1)
+        #expect(library.layouts.bookLayoutSettings(forBookID: "/qooViewerTests/relocate/new.cbz")?.updatedAt == Self.olderDate)
     }
 }
 

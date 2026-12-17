@@ -44,7 +44,7 @@ struct CollectionSettingsPopover: View {
     /// (2026-12-06 のコードレビュー。以前はそれぞれが別々に実体のパスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。
     @State private var commitTask: Task<Void, Never>?
     /// いまのコレクション(消されていればnil)。
-    private var collection: BookCollection? {
+    private var collection: CollectionRow? {
         collectionStore.collection(withID: collectionID)
     }
 

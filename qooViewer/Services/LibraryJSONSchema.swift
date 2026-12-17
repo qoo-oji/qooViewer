@@ -235,7 +235,7 @@ struct ExportedBookMetadataEntry: Codable {
     /// あるかで推す。
     var importedFieldsVersion: Int {
         if let fieldsVersion { return max(0, fieldsVersion) }
-        return hasQooMetaFields ? BookMetadata.currentFieldsVersion : 0
+        return hasQooMetaFields ? BookMetadataRow.currentFieldsVersion : 0
     }
 
     /// 行の値(空の欄は空)。
@@ -249,12 +249,13 @@ struct ExportedBookMetadataEntry: Codable {
 
 extension ExportedBookMetadataEntry {
     /// DB の行から書き出す形を作る。空の欄は書かない(ファイルを読みやすく、古い版と同じ形に保つ)。
-    init(_ metadata: BookMetadata) {
+    /// - Parameter identifier: 同定の記録の識別子(ほかの項目と同じ出どころ。段 6 ―― 以前は 2026-12-13 から書かなくなった行の旧列から)。
+    init(_ metadata: BookMetadataRow, identifier: FileNodeIdentifier?) {
         let values = metadata.values
         func nonEmpty(_ s: String) -> String? { s.isEmpty ? nil : s }
         self.init(
-            bookID: metadata.bookID, inodeNumber: metadata.inodeNumber,
-            volumeDeviceNumber: metadata.volumeDeviceNumber, volumeUUID: metadata.volumeUUID,
+            bookID: metadata.bookID, inodeNumber: identifier?.inodeNumber,
+            volumeDeviceNumber: identifier?.volumeDeviceNumber, volumeUUID: identifier?.volumeUUID,
             author: values.author, title: values.title, series: values.series, seriesIndex: values.volume,
             authors: values.authors.count > 1 ? values.authors : nil,
             genre: nonEmpty(values.genre), event: nonEmpty(values.event), source: nonEmpty(values.source),

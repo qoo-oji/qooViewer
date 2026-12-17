@@ -339,7 +339,7 @@ final class CoverOverrideController: ObservableObject {
             let pageOrderOverride = settings?.pageOrderOverride
             snapshot = CoverImageResolver.OverrideSnapshot(
                 coverPageKey: coverPageKey,
-                imageFileURL: await layoutStore.resolvedExternalCoverURL(forBookID: bookID),
+                chosenImage: await layoutStore.resolvedExternalCoverURL(forBookID: bookID).map { .external($0) },
                 pageOrderOverride: pageOrderOverride,
                 excludedKeys: excludedKeys,
                 pageRotations: layoutStore.pageRotations(forBookID: bookID)
@@ -348,21 +348,23 @@ final class CoverOverrideController: ObservableObject {
         var scopedURLs: [URL] = []
         defer { scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() } }
         // 書き出し用の外部カバーはブックマークで指している利用者のファイルなので、読む間だけ開く。
-        if target == .coverImage, let imageURL = snapshot.imageFileURL, imageURL.startAccessingSecurityScopedResource() {
+        if target == .coverImage, case .external(let imageURL)? = snapshot.chosenImage,
+           imageURL.startAccessingSecurityScopedResource() {
             scopedURLs.append(imageURL)
         }
-        let bookURL = snapshot.imageFileURL == nil ? await resolveURL(bookID) : nil
+        let bookURL = snapshot.chosenImage == nil ? await resolveURL(bookID) : nil
         if let bookURL, bookURL.startAccessingSecurityScopedResource() {
             scopedURLs.append(bookURL)
         }
-        guard snapshot.imageFileURL != nil || bookURL != nil else { return nil }
+        guard snapshot.chosenImage != nil || bookURL != nil else { return nil }
         // 本を開く読み込みは、表示名の読み込みと同じ枠(同時に 2 冊)で順番を待つ。待っている間にカーソルが離れた
         // (呼び出し元が取り消された)なら始めない(2026-09-23 の 3 回目の監査の低: 以前は枠も取り消しの確かめも無く、名前の列を
         // なぞるだけで本の読み込みが何冊も重なった)。
         guard await acquireNameLoadSlot() else { return nil }
         defer { releaseNameLoadSlot() }
         guard !Task.isCancelled else { return nil }
-        let cachesPageList = usesPageListCache && !(bookURL.map(SecretFolderStore.isSecretAppWide) ?? false)
+        // シークレットフォルダの本かは BookLoader.load が決める(要求 Q38。ここでは重ねない)。
+        let cachesPageList = usesPageListCache
         let caches = diskCaches
         return try? await FileIO.withDeadline(Self.bookLoadLimit) {
             await CoverImageResolver.coverImage(
@@ -387,7 +389,7 @@ final class CoverOverrideController: ObservableObject {
             pickerScopedURLByBookID[bookID] = url
         }
         var book = try? await BookLoader.load(
-            from: url, cachesPageList: cachesPageList(forBookID: url.path), caches: diskCaches
+            from: url, cachesPageList: usesPageListCache, caches: diskCaches
         )
         if let sourceURL = book?.sourceURL {
             book?.sourceFacts = await BookSourceFacts.gather(sourceURL, makesBookmark: allowsCoverChanges(forBookID: bookID))
@@ -416,16 +418,17 @@ final class CoverOverrideController: ObservableObject {
         guard !Task.isCancelled, let url = await resolveURL(bookID), !Task.isCancelled else { return nil }
         let didAccess = url.startAccessingSecurityScopedResource()
         defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-        let cachesPageList = cachesPageList(forBookID: url.path)
+        let cachesPageList = usesPageListCache
         let caches = diskCaches
         return try? await FileIO.withDeadline(Self.bookLoadLimit) {
             try await BookLoader.load(from: url, cachesPageList: cachesPageList, caches: caches)
         }
     }
 
-    /// その本でページ一覧のキャッシュを読み書きするか。シークレットフォルダの本は使わない(SecretFolderStore)。
+    /// その本でページ一覧のキャッシュを読むか。シークレットフォルダの本は使わない(書き込みの可否と同じ `Recording.of` ―― 要求 Q38。
+    /// 本を読み込む経路の書き込みは BookLoader.load が同じ判定で止める)。
     private func cachesPageList(forBookID bookID: String) -> Bool {
-        usesPageListCache && !SecretFolderStore.isSecretAppWide(path: bookID)
+        Recording.of(bookID: bookID, leavesNoRecord: !usesPageListCache) == .kept
     }
 
     /// - Returns: 枠を取れたか。**待っている間に取り消されたら false**(枠は取っていないので `releaseNameLoadSlot` を呼ばない)。
@@ -473,8 +476,14 @@ final class CoverOverrideController: ObservableObject {
     /// 右クリックとドロップを付けずに、メタデータの欄と同じ注意書きを表紙の下に出す ―― 2026-10-04 の監査 X-5・決定 11。以前は
     /// ここに「インスペクタも淡色」と書いていたが、インスペクタは理由も無く消していた)、ここでも断る(どの入り口から来ても行を
     /// 作らないように)。
+    /// 判定は書き込みの可否と同じ `Recording.of`(要求 Q38)。書く口へも同じ値を渡す(`recording(forBookID:)`)。
     func allowsCoverChanges(forBookID bookID: String) -> Bool {
-        !SecretFolderStore.isSecretAppWide(path: bookID)
+        recording(forBookID: bookID) == .kept
+    }
+
+    /// カバーの指定を書く口へ渡す値。本の痕跡なので、書く瞬間のシークレットフォルダの一覧で決める(要求 Q38・決定 A)。
+    private func recording(forBookID bookID: String) -> Recording {
+        Recording.of(bookID: bookID, leavesNoRecord: false)
     }
 
     /// 本に含まれる既存ページをカバーに指定する。
@@ -486,12 +495,14 @@ final class CoverOverrideController: ObservableObject {
         let coverName = page.location(inBookAt: book.sourceURL).fullPath
         switch target {
         case .coverImage:
-            layoutStore.setCoverPageKey(for: book, pageKey: page.sortKey, displayName: coverName)
+            layoutStore.setCoverPageKey(
+                for: book, pageKey: page.sortKey, displayName: coverName, recording: recording(forBookID: bookID)
+            )
         case .collectionCover:
             // 手がかりはピッカーが本を読んだときにメインの外で求めたもの(`loadBookForCoverPicker`)。
             layoutStore.setShelfCoverPageKey(
                 forBookID: bookID, anchors: book.recordAnchors,
-                pageKey: page.sortKey, displayName: coverName
+                pageKey: page.sortKey, displayName: coverName, recording: recording(forBookID: bookID)
             )
         }
         resolvedCoverNames[bookID] = coverName
@@ -521,13 +532,17 @@ final class CoverOverrideController: ObservableObject {
             switch target {
             case .coverImage:
                 let (target, anchors) = await rowAnchorsFollowingRelocation(forBookID: bookID)
-                try await layoutStore.setExternalCover(forBookID: target, anchors: anchors, fileURL: fileURL)
+                try await layoutStore.setExternalCover(
+                    forBookID: target, anchors: anchors, fileURL: fileURL, recording: recording(forBookID: target)
+                )
                 resolvedCoverNames[target] = fileURL.lastPathComponent
             case .collectionCover:
                 // 表紙は画像をアプリの中へ複製する(元ファイルが消えても壊れないようにするため。
                 // CollectionCoverSourceStoreの型コメント参照)。画像として読めなければ失敗。
                 let (target, anchors) = await rowAnchorsFollowingRelocation(forBookID: bookID)
-                try await layoutStore.setShelfCoverImage(forBookID: target, anchors: anchors, fileURL: fileURL)
+                try await layoutStore.setShelfCoverImage(
+                    forBookID: target, anchors: anchors, fileURL: fileURL, recording: recording(forBookID: target)
+                )
                 resolvedCoverNames[target] = String(
                     localized: "Selected Image", language: preferences.effectiveLocale
                 )
@@ -603,7 +618,9 @@ final class CoverOverrideController: ObservableObject {
     func setCropAnchor(forBookID bookID: String, _ anchor: CoverCropAnchor?) {
         guard allowsCoverChanges(forBookID: bookID) else { return }
         if layoutStore.bookLayoutSettings(forBookID: bookID) != nil, pendingCropAnchors[bookID] == nil {
-            layoutStore.setCoverCropAnchor(forBookID: bookID, anchors: nil, anchor: anchor)
+            layoutStore.setCoverCropAnchor(
+                forBookID: bookID, anchors: nil, anchor: anchor, recording: recording(forBookID: bookID)
+            )
             noteCoverDidChange()
             return
         }
@@ -616,8 +633,10 @@ final class CoverOverrideController: ObservableObject {
         Task {
             let (target, anchors) = await rowAnchorsFollowingRelocation(forBookID: bookID)
             guard let latest = pendingCropAnchors.removeValue(forKey: target) else { return }
-            guard allowsCoverChanges(forBookID: target) else { return }
-            layoutStore.setCoverCropAnchor(forBookID: target, anchors: anchors, anchor: latest)
+            // 待っている間にシークレットフォルダへ入った本は、書く口が止める(`recording` は書く瞬間に決める ―― 要求 Q38)。
+            layoutStore.setCoverCropAnchor(
+                forBookID: target, anchors: anchors, anchor: latest, recording: recording(forBookID: target)
+            )
             noteCoverDidChange()
         }
     }

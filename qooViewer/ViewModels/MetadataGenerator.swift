@@ -117,7 +117,8 @@ final class MetadataGenerator {
             MainActor.assumeIsolated { self?.schedule() }
         })
         if let secretFolders {
-            observers.append(center.addObserver(forName: SecretFolderStore.didChange, object: secretFolders,
+            // 知らせはストアの知らせ先で聞く(`SecretFolderStore.changes`)。
+            observers.append(secretFolders.changes.addObserver(forName: SecretFolderStore.didChange, object: secretFolders,
                                                 queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.schedule() }
             })
@@ -138,6 +139,7 @@ final class MetadataGenerator {
     func stop() {
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
+            secretFolders?.changes.removeObserver(observer)
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         observers = []
@@ -383,16 +385,18 @@ final class MetadataGenerator {
                 values = BookMetadataValues(proposal.metadata).trimmed
                 proposalValues[id] = values
             }
+            // 書く瞬間にシークレットフォルダの中の本は記録しない(母体は記録の前に絞っているが、表示中の本は開いた後に入りうる)。
+            let recording = Recording.of(bookID: id, leavesNoRecord: false)
             switch (snapshot[id], current[id]) {
             case (nil, nil):
                 guard !values.isEmpty, !deleted.contains(id) else { continue }
                 entries.append(.init(bookID: id, values: values, anchors: sourceAnchors[id],
-                                     state: BookMetadataRowState(isLocked: false)))
+                                     state: BookMetadataRowState(isLocked: false), recording: recording))
             case let (before?, now?):
                 // 読みが空になっても行は消さない(空の値の書き込みは行の削除になり、直した欄・ルールセット・取り込みの印まで消えた。
                 // 2026-09-23 の 3 回目の監査の低)。
                 guard !values.isEmpty, !now.isLocked, now.rowState == before.rowState, now.values != values else { continue }
-                entries.append(.init(bookID: id, values: values, onlyIfUnlocked: true))
+                entries.append(.init(bookID: id, values: values, onlyIfUnlocked: true, recording: recording))
             default:
                 continue
             }

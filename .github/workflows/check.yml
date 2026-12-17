@@ -6,7 +6,8 @@
 #
 # macOS ランナーは要らない(git / jq / python3 だけ)。タグの push でも走らせるのは、
 # check-version.sh が「タグ vX.YY と MARKETING_VERSION と CHANGELOG の見出しが揃っているか」を
-# 確かめるため。文書だけの変更でも走る(docs/ のリンク切れを見るので paths-ignore しない)。
+# 確かめるため。文書だけの変更でも走る(docs/ への蔵書の名前の混入を見るので paths-ignore しない)。
+# docs/ のリンク切れの検査は手元だけ(check-all.sh が CI では飛ばす ―― CI に文書の検査を置かない。2026-12-17)。
 
 name: Check
 

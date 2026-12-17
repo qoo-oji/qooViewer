@@ -23,7 +23,7 @@ struct StackNestReadingSyncTests {
         #expect(viewer.book.pages[viewer.currentIndex].sortKey == "000003.jpg")
         viewer.jump(toPageIndex: 0)
         await viewer.settle()
-        viewer.flushPendingSave()
+        viewer.closeReadingSync()
         await viewer.stackNestProgress?.waitUntilIdle()
         #expect(fixture.progressPages == [1])
         let post = try #require(fixture.requests.last { $0.route == .progress })
@@ -67,7 +67,7 @@ struct StackNestReadingSyncTests {
         #expect(viewer.stackNestBook != nil)
         viewer.jump(toPageIndex: 2)
         await viewer.settle()
-        viewer.flushPendingSave()
+        viewer.closeReadingSync()
         #expect(fixture.progressPages.isEmpty)
     }
 
@@ -81,7 +81,7 @@ struct StackNestReadingSyncTests {
         let viewer = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
         viewer.jump(toPageIndex: 1)
         await viewer.settle()
-        viewer.flushPendingSave()
+        viewer.closeReadingSync()
         await viewer.stackNestProgress?.waitUntilIdle()
         #expect(
             viewer.stackNestNotice?.message

@@ -6,7 +6,7 @@ import Testing
 /// アプリ全体の環境設定(ViewModels/AppPreferences.swift)。
 ///
 /// この型は**すべての設定の既定値の正典**で、旧キーの読み替えと、面ごとの
-/// 「この画面を初期設定に戻す」もここにしか無い。保存先が `UserDefaults.standard` に
+/// 「この画面を初期設定に戻す」もここにしか無い。保存先が `SavedSettings.app` に
 /// 固定されていた頃はテストから作れなかった(作れば利用者の環境設定が書き換わる)ので、
 /// `init(defaults:)` で保存先だけ差し替えられるようにしてある。
 ///
@@ -122,7 +122,7 @@ struct AppPreferencesTests {
         // 値で比べる(NSObject の == は isEqual)。以前は String(describing:) で比べていたが、配列(AppleLanguages)の説明には
         // `<__NSArrayM 0x…>` とオブジェクトの番地が入るので、途中で誰かが standard へ書いて読み直されただけで、値が同じでも
         // 食い違っていた(CI の Debug ジョブ 2026-10-10。並行して走るほかのテストやウインドウの位置の保存が書く)。
-        let snapshot = { watched.map { UserDefaults.standard.object(forKey: $0) as? NSObject } }
+        let snapshot = { watched.map { SavedSettings.app.store.object(forKey: $0) as? NSObject } }
         let before = snapshot()
 
         let suite = PreferencesSuite()

@@ -12,6 +12,8 @@
   6. 3 つの機能の ON/OFF の 8 通りで、ホームのモードが有効な機能のものだけになる(すべて OFF なら classic)
   7. Finder から渡す経路(application(_:open:))でも本が開く
   8. シークレットの新しい窓を開いて閉じると、窓と AppState の数が戻る
+  9. 表示中の本のフォルダをシークレットフォルダに足すと、その本へ書かなくなり(`state` の `isRecorded`。書き込みの項目の淡色と同じ値)、
+     外すと戻る(書く瞬間の判定。決定 A)。足したフォルダは必ず外す
 最後に終了させる。クラッシュ記録の有無はワークフローの側で見る。
 """
 
@@ -196,6 +198,34 @@ def check_menu(directory):
         raise SmokeFailure(f"only {usable} have an enabled item while a book is shown")
 
 
+# メニューバーの「このページをブックマークに追加/から削除」の題(英語と日本語。表示言語はランナーと手元で違う)。
+def wait_for_recording(directory, recorded, description):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        book = front(state(directory)).get("book") or {}
+        if book.get("isRecorded") == recorded:
+            return
+        time.sleep(0.25)
+    raise SmokeFailure(f"timed out waiting for {description}")
+
+
+# メニューの淡色は制御口の `menu` では今の状態を映さないことがある(docs/12)ので、書き込みの項目が淡色にするのと同じ値
+# (`state` の `isRecorded` = `AppState.recording(forBookID:)`)を読む。2026-12-17 に `menu` で読んで、普通の本でも淡色と返り落ちた。
+@step("a secret folder stops recording the shown book")
+def check_secret_folder(directory):
+    book = front(state(directory)).get("book")
+    if not book:
+        raise SmokeFailure("no book is shown")
+    folder = os.path.dirname(book["id"])
+    wait_for_recording(directory, True, "the shown book to be recorded before the folder is secret")
+    try:
+        send(directory, "secretFolder", {"path": folder, "add": True})
+        wait_for_recording(directory, False, "the shown book to stop being recorded once the folder is secret")
+    finally:
+        send(directory, "secretFolder", {"path": folder, "add": False})
+    wait_for_recording(directory, True, "the shown book to be recorded again once the folder is removed")
+
+
 @step("closing the book releases the viewer")
 def check_release(directory):
     send(directory, "closeBook")
@@ -271,7 +301,7 @@ def main():
     try:
         if not client.wait_ready(directory, 60):
             raise SmokeFailure("the control port did not become ready within 60 s")
-        for check in (check_launch, check_books, check_page_turns, check_menu, check_release,
+        for check in (check_launch, check_books, check_page_turns, check_menu, check_secret_folder, check_release,
                       check_feature_switches, check_finder_route, check_private_window):
             check(directory)
         if process.poll() is not None:

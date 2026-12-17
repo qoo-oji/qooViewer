@@ -225,13 +225,13 @@ struct KeyBindingStoreTests {
             "qooViewer.keyBindings.v1", "qooViewer.mouseTriggerBindings.v1",
             "qooViewer.modeKeyBindings.v1", "qooViewer.modeScrollSteps.v1",
         ]
-        let before = watched.map { String(describing: UserDefaults.standard.data(forKey: $0)) }
+        let before = watched.map { String(describing: (SavedSettings.app.value(forKey: $0) as Data?)) }
 
         let store = makeStore(PreferencesSuite())
         store.addKeyBinding(.toggleLoupe, for: .character("j"), in: .fitToScreen)
         store.setScrollStep(99, in: .fitWidth)
 
-        #expect(watched.map { String(describing: UserDefaults.standard.data(forKey: $0)) } == before)
+        #expect(watched.map { String(describing: (SavedSettings.app.value(forKey: $0) as Data?)) } == before)
     }
 }
 

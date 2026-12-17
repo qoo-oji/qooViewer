@@ -7,15 +7,15 @@ import SwiftData
 /// **テスト 1 つぶんのライブラリ**。
 ///
 /// `ModelConfiguration(isStoredInMemoryOnly: true)` の `ModelContainer` をテストが自前で作り、
-/// その `mainContext` の上にアプリと同じ 4 つのストアを載せる。**実物のアプリの
-/// `QooViewerApp.modelContainer.mainContext` には触れない** ―― テストは TEST_HOST =
+/// その容れ物の行の窓口(`Records`)の上にアプリと同じ 4 つのストアを載せる。**実物のアプリの
+/// `QooViewerApp.modelContainer` には触れない** ―― テストは TEST_HOST =
 /// 実物のアプリの中で走るので、あちらへ書くと利用者の保存データが増減してしまう。
 ///
 /// スキーマはアプリのものをそのまま使う(`QooViewerApp.modelSchema`)。モデル型の一覧を
 /// ここへ書き写すと、アプリにモデルを足したときにテストだけ古いスキーマで走り続けてしまう。
 ///
-/// 1 つの `ModelContext` を 4 つのストアで共有するのもアプリと同じ(CLAUDE.md /
-/// docs/06。コンテキストを分けると片方の変更がもう片方に見えない)。
+/// 1 つの `ModelContext`(窓口の実行者が持つ)を 4 つのストアで共有するのもアプリと同じ(CLAUDE.md /
+/// docs/06。コンテキストを分けると片方の変更がもう片方に見えない)。モデルを直に組み・読むテストは `storeContext` を通す。
 ///
 /// ■ このライブラリを作ると、走っているアプリ側に少しだけ触れる
 /// - `BookmarkStore` は固定のキーで `MenuBarMenuGate.shared` へ
@@ -28,7 +28,9 @@ import SwiftData
 @MainActor
 final class InMemoryLibrary {
     let container: ModelContainer
-    let context: ModelContext
+    /// 保存データの行の窓口(読書位置。アプリの `AppStores.records` にあたる、このライブラリの 1 つ)。読書位置の行はこれで読み書きする
+    /// (`storeContext` で直に入れた行は、窓口が表を読んだ後なら窓口に見えない)。
+    let records: Records
     let bookmarks: BookmarkStore
     let layouts: LayoutStore
     let metadata: BookMetadataStore
@@ -67,33 +69,34 @@ final class InMemoryLibrary {
     let preferences: AppPreferences
     let keyBindings: KeyBindingStore
     /// 上の 5 つの保存先。
-    let backupDefaults: UserDefaults
+    let backupDefaults: SavedSettings
     private let backupSuite: TestDefaultsPool.Lease
 
-    init(label: String = "library") throws {
+    /// - Parameter faults: 行の窓口の読み・保存の失敗を起こす口(`RecordsFaultTests`)。既定は失敗しない。
+    init(label: String = "library", faults: RecordFaults = .none) throws {
         let configuration = ModelConfiguration(
             schema: QooViewerApp.modelSchema, isStoredInMemoryOnly: true
         )
         container = try ModelContainer(for: QooViewerApp.modelSchema, configurations: [configuration])
-        context = container.mainContext
-        bookmarks = BookmarkStore(modelContext: context)
+        records = Records(container: container, faults: faults)
+        bookmarks = BookmarkStore(records: records)
         // コレクション表紙の元画像も SwiftData の外(ディスク上の JPEG)なので、
         // **このライブラリ専用の一時フォルダ**を渡す ―― 既定のままだと利用者の
         // `Application Support` へテスト用の画像が残る(カバー画像の保管庫と同じ理由)。
         coverSourcesDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).covers.\(UUID().uuidString)", isDirectory: true)
         layouts = LayoutStore(
-            modelContext: context,
-            coverSourceStore: CollectionCoverSourceStore(directory: coverSourcesDirectory)
+            rows: records,
+            coverSourceStore: CollectionCoverSourceStore(folder: DocumentFolder(testRoot: coverSourcesDirectory))
         )
-        metadata = BookMetadataStore(modelContext: context)
+        metadata = BookMetadataStore(rows: records)
         collectionCoversDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).\(UUID().uuidString)", isDirectory: true)
-        collectionCovers = CollectionCoverStore(directory: collectionCoversDirectory)
+        collectionCovers = CollectionCoverStore(folder: DocumentFolder(testRoot: collectionCoversDirectory))
         collectionTileImagesDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).tiles.\(UUID().uuidString)", isDirectory: true)
         collectionTileImages = CollectionTileImageStore(
-            coverStore: collectionCovers, directory: collectionTileImagesDirectory
+            coverStore: collectionCovers, folder: DocumentFolder(testRoot: collectionTileImagesDirectory)
         )
         // フォーマットのルールは**コレクションより先に**作る ―― 並び順「タイトル」の鍵を
         // 作る BookTitleResolver が、メタデータのストアとルールの両方を要るため。
@@ -102,12 +105,12 @@ final class InMemoryLibrary {
         metadataRulesDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.\(label).rules.\(UUID().uuidString)", isDirectory: true)
         metadataRules = MetadataRulesStore(
-            url: metadataRulesDirectory.appendingPathComponent("settings.json"),
+            document: .testFile(metadataRulesDirectory.appendingPathComponent("settings.json")),
             legacyDefaults: rulesSuite.defaults
         )
         bookTitles = BookTitleResolver(metadataStore: metadata, rulesStore: metadataRules)
         collections = CollectionStore(
-            modelContext: context, coverStore: collectionCovers, tileStore: collectionTileImages,
+            rows: records, coverStore: collectionCovers, tileStore: collectionTileImages,
             titleResolver: bookTitles
         )
         let backup = TestDefaultsPool.checkout()
@@ -115,7 +118,7 @@ final class InMemoryLibrary {
         backupDefaults = backup.defaults
         smartLibrary = SmartLibraryStore(defaults: backup.defaults)
         favoriteLocations = FavoriteLocationStore(defaults: backup.defaults)
-        autoRename = AutoRenameStore(defaults: backup.defaults, records: ItemRecords(modelContext: context))
+        autoRename = AutoRenameStore(defaults: backup.defaults, records: ItemRecords(records: records))
         preferences = AppPreferences(defaults: backup.defaults)
         keyBindings = KeyBindingStore(defaults: backup.defaults)
     }
@@ -123,7 +126,7 @@ final class InMemoryLibrary {
     /// `LibraryImportExportService` の 2026-09-23 に足したカテゴリの持ち主。
     var backupStores: LibraryImportExportService.BackupStores {
         LibraryImportExportService.BackupStores(
-            modelContext: context, smartLibrary: smartLibrary, favoriteLocations: favoriteLocations,
+            records: records, smartLibrary: smartLibrary, favoriteLocations: favoriteLocations,
             autoRename: autoRename, preferences: preferences, keyBindings: keyBindings,
             defaults: backupDefaults, secretFolders: secretFolders
         )
@@ -158,12 +161,24 @@ final class InMemoryLibrary {
         try? FileManager.default.removeItem(at: coverSourcesDirectory)
     }
 
+    /// 窓口と同じコンテキストを、窓口の実行者の上で使う(段 8。モデルを直に組む・数える・保存するテスト)。それまでに窓口へ送った
+    /// 書き込みが済んでから走る。
+    func storeContext<T>(_ body: (ModelContext) throws -> T) rethrows -> T {
+        try records.withStoreContextForTesting(body)
+    }
+
+    /// 窓口のコンテキストの保存(`ModelContext.didSave`)を数え始める。保存は実行者のキューで走る(段 8)ので、数えるのは
+    /// `records.waitForWrites()` などで済むのを待ってから。
+    func countSaves() -> StoreSaveCounter {
+        StoreSaveCounter(context: storeContext { $0 })
+    }
+
     /// 「このアプリが知っている本」を数え上げる母体(KnownBooks参照)。コレクション表紙の
     /// 読み込み(ShelfCoverImportViewModel)が本と名前で照合するために要る。
     var knownBookSources: KnownBooks.Sources {
         KnownBooks.Sources(
             metadataStore: metadata, bookmarkStore: bookmarks, layoutStore: layouts,
-            collectionStore: collections, modelContext: context
+            collectionStore: collections, records: records
         )
     }
 
@@ -240,4 +255,30 @@ extension LibraryImportExportService.ImportPolicies {
             smartLibrary: policy, fileBrowser: policy, settings: policy
         )
     }
+}
+
+extension CollectionStore {
+    /// テストが手元に持つ行の写しを、いまの行で読み直す(2026-12-15 の段 5)。窓口の行は値なので、ストアの操作の後に写しを
+    /// 読んでも書き換えは見えない ―― 操作の結果を確かめるときは必ずこれを通す(消えていれば nil)。
+    func current(_ row: LibraryRow) -> LibraryRow? { library(withID: row.id) }
+    func current(_ row: CollectionRow) -> CollectionRow? { collection(withID: row.id) }
+    func current(_ row: CollectionItemRow) -> CollectionItemRow? { item(withID: row.id) }
+}
+
+/// 1 つのコンテキストの保存の回数(`InMemoryLibrary.countSaves`)。知らせは実行者のキューで届くので、鍵で守って数える。
+final class StoreSaveCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var saves = 0
+    private var token: NSObjectProtocol?
+
+    init(context: ModelContext) {
+        token = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: context, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            lock.withLock { self.saves += 1 }
+        }
+    }
+
+    var count: Int { lock.withLock { saves } }
+
+    deinit { if let token { NotificationCenter.default.removeObserver(token) } }
 }

@@ -30,9 +30,9 @@ actor CollectionCoverStore {
     static let maxPixelSize: CGFloat = 768
     static let jpegQuality: CGFloat = 0.8
 
-    /// 保存先。`nonisolated let`にしてあるのは、読み書きの本体(復号・JPEGエンコード・ファイル
-    /// I/O)をこのactorの**外**で実行するため(ThumbnailDiskCache.directoryと同じ理由)。
-    nonisolated let directory: URL
+    /// 置き場(文書の窓口。段 10)。`nonisolated let`にしてあるのは、読み書きの本体(復号・JPEGエンコード・ファイル
+    /// I/O)をこのactorの**外**(ファイルの読み書きは FileIO の上)で実行するため(ThumbnailDiskCache.folderと同じ理由)。
+    nonisolated let folder: DocumentFolder
 
     /// 復号済みのカバーのメモリキャッシュ(2026-09-25 の監査)。鍵は「item + 絵の差し替え回数 + 復号サイズ」
     /// (`memoryKey`)。
@@ -54,42 +54,23 @@ actor CollectionCoverStore {
         "\(itemID.uuidString)|\(revision)|\(Int(maxPixelSize.rounded()))"
     }
 
-    /// - Parameter directory: nilなら実際のアプリの保存先。**テストは必ず一時フォルダを渡すこと**
-    ///   (既定のままだと利用者のカバー画像を消してしまう)。
-    init(directory: URL? = nil) {
-        self.directory = directory ?? Self.defaultDirectory()
+    /// - Parameter folder: nilなら実際のアプリの置き場(`DocumentFolder.collectionCovers`。ここではフォルダを作らない ――
+    ///   起動しただけで空フォルダを作らないため。Application Supportが取れなければ一時フォルダへ逃がす)。
+    ///   **テストは必ず使い捨ての置き場を渡すこと**(既定のままだと利用者のカバー画像を消してしまう)。
+    init(folder: DocumentFolder? = nil) {
+        self.folder = folder ?? .collectionCovers
     }
 
-    /// 実際のアプリの保存先。ここではディレクトリを作らない(最初の書き込み時に作る) ――
-    /// 起動しただけで空フォルダを作らないため。
-    ///
-    /// Application Supportが取れないという事態は通常起こらないが、その場合でも「常に失敗する
-    /// 無害な保管庫」にはせず、一時フォルダへ逃がす(その起動の間だけカバーが残る)。
-    nonisolated static func defaultDirectory() -> URL {
-        let bundleID = Bundle.main.bundleIdentifier ?? "qooViewer"
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        return base.appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("CollectionCovers", isDirectory: true)
-    }
-
-    /// 実際のアプリの保存先をフォルダごと消す。**保管庫のインスタンスを持たない画面**
-    /// (環境設定「リセット」の「すべてのデータを削除」、および起動時の予約済み削除)から
-    /// 呼ぶための入り口。通常の削除経路は`removeAll()`。
-    nonisolated static func removeDefaultDirectory() {
-        try? FileManager.default.removeItem(at: defaultDirectory())
-    }
-
-    /// このitemのカバーの置き場所を求めるだけの純粋な計算(ディスクには触れない)。
-    nonisolated func url(for itemID: UUID) -> URL {
-        directory.appendingPathComponent(itemID.uuidString + ".jpg", isDirectory: false)
+    /// このitemのカバーの文書(置き場の外の機能へ渡す参照。ディスクには触れない)。
+    nonisolated func document(for itemID: UUID) -> DocumentRef {
+        DocumentRef(folder: folder, name: itemID.uuidString + ".jpg")
     }
 
     // MARK: - 読み書き
 
     /// 抽出済みのカバーを読む。無ければnil。
     ///
-    /// `nonisolated`: ファイルの読み出しと復号をactorの上で行わない(directoryのコメント参照)。
+    /// `nonisolated`: ファイルの読み出しと復号をactorの上で行わない(folderのコメント参照)。読み出しと復号は FileIO の上(段 10)。
     /// グリッドのセルごとに呼ばれるため、1枚の復号で他のセルの読み出しを待たせたくない。
     ///
     /// **`@concurrent`が要る**(監査で指摘 2026-09-09)。このプロジェクトはApproachable
@@ -104,16 +85,21 @@ actor CollectionCoverStore {
     ///   になり、6枚×タイル数ぶんが画面に載る ―― LazyVGridは画面外のセルの保持物を手放さない
     ///   (LazyCellImageBudget参照)ため、表示に必要な大きさで復号することが効いてくる。
     @concurrent nonisolated func image(for itemID: UUID, maxPixelSize: CGFloat? = nil) async -> CGImage? {
-        let fileURL = url(for: itemID)
-        guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) else { return nil }
-        guard let maxPixelSize else {
-            return CGImageSourceCreateImageAtIndex(source, 0, nil)
-        }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize.rounded()),
-        ] as CFDictionary)
+        let document = document(for: itemID)
+        return await FileIO.perform { () -> DecodedImage? in
+            guard let source = document.imageSource() else { return nil }
+            let image: CGImage?
+            if let maxPixelSize {
+                image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize.rounded()),
+                ] as CFDictionary)
+            } else {
+                image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+            }
+            return image.map(DecodedImage.init)
+        }?.image
     }
 
     /// `image(for:maxPixelSize:)` の、メモリキャッシュ(`memoryCache`)を通す版。コレクションの中の一覧のセルが使う。
@@ -139,11 +125,11 @@ actor CollectionCoverStore {
     /// カバーを保存する。呼び出し側(CollectionCoverExtractor)は失敗を
     /// `CollectionCoverStatus.failed`として記録する。
     ///
-    /// actor隔離のまま(nonisolatedにしない)なのは、書き込みを1件ずつ直列にするため。
-    /// 抽出そのものが同時1件で走る作りなので、ここが詰まることは無い。
-    func write(_ image: CGImage, for itemID: UUID) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // 一度メモリ上でJPEGにしてから、Data.write(options: .atomic)で書き出す。
+    /// 抽出そのものが同時1件で走る作り(CollectionCoverExtractor は 1 本の列)なので、書き込みは 1 件ずつ届く。
+    /// 書き込みを FileIO で待つ間は actor が空く(段 10 ―― 以前は actor の上で書いていた)が、同じ item の書き込みが
+    /// 重なるのは抽出の列を通らない呼び出しだけで、その場合も後から書き終えた 1 枚が残るだけ(どちらも完成した JPEG)。
+    func write(_ image: CGImage, for itemID: UUID) async throws {
+        // 一度メモリ上でJPEGにしてから、窓口の `write`(原子的。置き場のフォルダも作る)で書き出す。
         // 直接ファイルへ書くと、書き込み途中のファイルを表示側(image(for:))が読みうる
         // (ThumbnailDiskCache.storeと同じ理由)。
         let output = NSMutableData()
@@ -155,7 +141,11 @@ actor CollectionCoverStore {
             [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality] as CFDictionary
         )
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
-        try (output as Data).write(to: url(for: itemID), options: .atomic)
+        let data = output as Data, document = document(for: itemID)
+        // 書き込みは FileIO の上で(段 10 ―― 以前はこの actor の上で書いていた)。
+        // コレクションの表紙はコレクションの項目(行は常に `.kept`)の部品。シークレットフォルダの本は抽出の側が断る
+        // (CollectionCoverExtractor ―― 要求 Q38 の表 4「コレクションへの追加と表紙」)。
+        try await FileIO.perform { try document.folder.write(data, as: document.name, recording: .kept) }
         memoryCache.removeAll(withPrefix: itemID.uuidString)
     }
 
@@ -163,17 +153,21 @@ actor CollectionCoverStore {
 
     /// 指定したitemのカバーを消す。行(CollectionItem)を消す側が、**消える前に**idを集めて
     /// 呼ぶこと(SwiftDataのcascadeはディスク上のファイルまでは面倒を見ない)。
-    func remove(_ itemIDs: [UUID]) {
+    /// 消すのは FileIO の上で(段 10)。
+    func remove(_ itemIDs: [UUID]) async {
         for itemID in itemIDs {
-            try? FileManager.default.removeItem(at: url(for: itemID))
             memoryCache.removeAll(withPrefix: itemID.uuidString)
         }
+        let folder = folder
+        let names = itemIDs.map { document(for: $0).name }
+        await FileIO.perform(qos: .utility) { names.forEach(folder.remove) }
     }
 
     /// フォルダごと消す(「すべてのデータを削除」/ JSONの上書き取り込み)。
-    func removeAll() {
-        try? FileManager.default.removeItem(at: directory)
+    func removeAll() async {
         memoryCache.removeAll()
+        let folder = folder
+        await FileIO.perform(qos: .utility) { folder.removeAll() }
     }
 
     /// 行が残っていないカバーファイルを掃除する。起動時に1回だけ呼ぶ(CollectionStoreの
@@ -182,16 +176,16 @@ actor CollectionCoverStore {
     /// 削除の経路をいくら丁寧に書いても、アプリが落ちた・ストアを作り直した、といった理由で
     /// 行だけが消えることはありうる。放っておくと二度と参照されないJPEGが残り続けるため、
     /// 起動のたびに突き合わせておく。
-    func sweepOrphans(keeping itemIDs: Set<UUID>) {
-        guard let names = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: nil
-        ) else { return }
-        for fileURL in names where fileURL.pathExtension.lowercased() == "jpg" {
-            let base = fileURL.deletingPathExtension().lastPathComponent
-            // UUIDとして読めないファイルは、このアプリが書いたものではないので触らない。
-            guard let id = UUID(uuidString: base) else { continue }
-            if !itemIDs.contains(id) {
-                try? FileManager.default.removeItem(at: fileURL)
+    func sweepOrphans(keeping itemIDs: Set<UUID>) async {
+        let folder = folder
+        await FileIO.perform(qos: .utility) {
+            for entry in folder.entries() where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
+                let base = (entry.name as NSString).deletingPathExtension
+                // UUIDとして読めないファイルは、このアプリが書いたものではないので触らない。
+                guard let id = UUID(uuidString: base) else { continue }
+                if !itemIDs.contains(id) {
+                    folder.remove(entry.name)
+                }
             }
         }
     }

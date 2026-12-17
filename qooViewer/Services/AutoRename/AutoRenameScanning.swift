@@ -26,25 +26,23 @@ nonisolated enum AutoRenameTargetProbe {
     /// **ブロッキングする**(lstat・ボリュームの UUID の問い合わせ)ので `FileIO` の上で呼ぶ。
     ///
     /// 見る順番に意味がある: 消えていないのに消えたと判定しないよう、ボリュームの接続(UUID の一致まで)を確かめてから、はじめて
-    /// フォルダの有無を見る(§6.2)。
+    /// フォルダの有無を見る(§6.2)。順番とフォルダの有無は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動登録フォルダの欄と同じ口。
+    /// 2026-12-17 ―― 以前はここが自分で持っていた)。よく使う項目・ネットワーク・読み書きの許可は自動リネームの決まりとしてここで足し、
+    /// ブックマークは渡さない(渡すと、動いた対象フォルダを「無い」で OFF にしなくなる ―― §6.2 の今の振る舞い)。
     static func availability(_ input: Input, mounts: MountTable) -> AutoRenameTargetAvailability {
         guard input.isUnderFavorite else { return .outsideFavorites }
-        let url = URL(fileURLWithPath: input.path, isDirectory: true)
-        if mounts.isOnAnUnmountedVolume(url) { return .volumeNotConnected }
-        if mounts.isRemote(url) { return .networkVolume }
-        if let expected = input.volumeUUID, let current = mounts.volumeIdentifier(url), current != expected {
-            return .volumeNotConnected
-        }
-        guard input.hasAccess else { return .noAccess }
-        // 在るかは窓口 C(`ItemStatus.judgePath`。リンクそのものを見る ―― 以前の lstat)。
-        switch ItemStatus.judgePath(url, mounts: mounts, followsLink: false) {
+        // ネットワークかは、繋がっているかより先に見ても答えは変わらない(繋がっていないボリュームの下はネットワークのマウントに当たらない)。
+        if mounts.isRemote(URL(fileURLWithPath: input.path, isDirectory: true)) { return .networkVolume }
+        // リンクそのものを見る(以前の lstat。フォルダへのリンクはフォルダでない)。
+        switch ItemStatus.judgeFolder(
+            atPath: input.path, recordedVolume: input.volumeUUID, hasAccess: input.hasAccess, bookmark: nil, followsLink: false,
+            volumes: .init(mounts: mounts)
+        ) {
         case .present: break
         case .absent: return .missing
         case .volumeNotConnected: return .volumeNotConnected
         case .inTrash, .notResponding, .noPermission, .undetermined: return .noAccess
         }
-        var info = stat()
-        guard lstat(input.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return .missing }
         guard access(input.path, R_OK | W_OK | X_OK) == 0 else { return .noAccess }
         return .available
     }

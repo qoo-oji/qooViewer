@@ -18,7 +18,7 @@ nonisolated struct BookMetadataRecord: Hashable, Sendable {
     /// qooMeta へ渡す確定した内容。ロックした行はすべての欄(`BookMetadataValues.confirmation`)、していない行は直した欄だけ。
     var confirmation: Confirmation { isLocked ? values.confirmation : edits }
 
-    /// ロック・直した欄・ルールセット(DB の行の形。`BookMetadata.rowState` と同じ)。
+    /// ロック・直した欄・ルールセット(DB の行の形。`BookMetadataRow.rowState` と同じ)。
     var rowState: BookMetadataRowState { BookMetadataRowState(isLocked: isLocked, edits: edits, ruleSet: ruleSet) }
 }
 
@@ -30,42 +30,13 @@ nonisolated struct BookMetadataRowState: Hashable, Sendable {
 
     static let locked = BookMetadataRowState(isLocked: true)
 
-    /// DB に書いたあとの形(ロックした行は直した欄を持たない ―― `BookMetadata.apply(_:)`)。
+    /// DB に書いたあとの形(ロックした行は直した欄を持たない ―― `BookMetadataRow.apply(_:)`)。
     var normalized: BookMetadataRowState {
         isLocked ? BookMetadataRowState(isLocked: true, ruleSet: ruleSet) : self
     }
 }
 
-extension BookMetadata {
-    var record: BookMetadataRecord {
-        BookMetadataRecord(values: values, isLocked: isLocked, edits: isLocked ? .none : edits, ruleSet: ruleSet)
-    }
-
-    /// 直した欄(`editsData` を読んだもの。読めなければ無し)。
-    var edits: Confirmation {
-        get {
-            editsData.flatMap { try? JSONDecoder().decode(Confirmation.self, from: $0) }?.restrictedToQooViewerFields ?? .none
-        }
-        set { editsData = newValue == .none ? nil : try? JSONEncoder().encode(newValue) }
-    }
-
-    /// ファイル名の読みだけから作った行か(ロックも直した欄も利用者のルールセットも無く、ファイルの書誌も取り込んでいない)。
-    /// 消しても、その本がまた解析されれば同じ行ができる(`BookMetadataStore.pruneParsedOnlyRows`)。
-    var isParsedOnly: Bool {
-        !isLocked && editsData == nil && ruleSet == nil && !didImportSourceMetadata
-    }
-
-    var rowState: BookMetadataRowState {
-        BookMetadataRowState(isLocked: isLocked, edits: isLocked ? .none : edits, ruleSet: ruleSet)
-    }
-
-    /// ロックと直した欄を書く(ロックした行は直した欄を持たない ―― 値そのものが確定しているので)。
-    func apply(_ state: BookMetadataRowState) {
-        isLocked = state.isLocked
-        edits = state.isLocked ? .none : state.edits
-        ruleSet = state.ruleSet
-    }
-}
+// DB の行の `record`・`edits`・`isParsedOnly`・`rowState`・`apply` は、値の型 `BookMetadataRow` へ移した(2026-12-14、段 4)。
 
 /// ファイル名から読んだ値を DB へ登録するための計算(画面を持たない所 ―― 本を開いたとき・規則の変更・スマートライブラリ)。
 nonisolated enum MetadataParsing {
@@ -163,7 +134,7 @@ nonisolated struct MetadataEdits: Codable, Hashable, Sendable {
 
 extension MetadataEdits {
     /// 書き出す直した欄(ロックした行・直した欄の無い行は nil)。
-    static func exporting(_ metadata: BookMetadata) -> MetadataEdits? {
+    static func exporting(_ metadata: BookMetadataRow) -> MetadataEdits? {
         metadata.isLocked || metadata.edits == .none ? nil : MetadataEdits(metadata.edits)
     }
 }

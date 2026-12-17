@@ -1,6 +1,7 @@
 """今の項目(5 種)を作る。どれも 鍵 \\t 読める名前 \\t 下書きの候補(docs/16-resource-ledger.md「項目と表」)。
 
-使い方: items.py <作業フォルダ> <下書きのフォルダ> <出力フォルダ>
+使い方: items.py <作業フォルダ> <下書きのフォルダ> <出力フォルダ> <判定の表> <使う表>
+  関数の項目は使う表(判定の表 + 表に無い項目の候補。effective.py)から作る。ファイル・持ち主・宣言・関数の候補も使う表へ足す。
   files.tsv       鍵 = 範囲のファイルの鍵(normalize.py)。候補 = drafts/features.tsv の機能
   symbols.tsv     鍵 = 外部シンボルの USR。候補 = drafts/rules.tsv の層・操作
   fs-owners.tsv   鍵 = ファイルシステムに触る持ち主の型の USR(型の外なら (file))|ファイル|操作の組。候補 = drafts/bfs_rules.tsv のデータの種類
@@ -14,8 +15,9 @@ import os
 import re
 import sys
 
-W, D, O = sys.argv[1:]
+W, D, O, T, E = sys.argv[1:]
 sys.path.insert(0, D)
+from effective import merge, symbol_items  # noqa: E402
 from pathdecl_rules import candidate  # noqa: E402
 
 os.makedirs(O, exist_ok=True)
@@ -32,9 +34,7 @@ def rules(name):
             if c[0].strip() and not c[0].startswith("#")]
 
 
-vops = dict(l.rstrip("\n").split("\t") for l in open(os.path.join(W, "valueops.tsv")))
-w("symbols.tsv", [(u, k, f"{layer}\t{op}\t値の操作: {vops.get(u, 'なし')}") for k, layer, op, c, u, line in
-                  (l.rstrip("\n").split("\t") for l in open(os.path.join(W, "classified.tsv")))])
+w("symbols.tsv", symbol_items(W))
 
 fr = rules("features.tsv")
 
@@ -44,7 +44,9 @@ def feat_of(f):
 
 
 scope = [l.strip() for l in open(os.path.join(W, "scope.txt")) if l.strip()]
-w("files.tsv", [(f, f, feat_of(f)) for f in scope])
+file_rows = [(f, f, feat_of(f)) for f in scope]
+w("files.tsv", file_rows)
+merge("files", file_rows, T, E)
 
 ff = {f: feat_of(f) for f in scope}
 g = collections.defaultdict(set); nm = {}
@@ -67,6 +69,7 @@ for key, ops in sorted(g.items()):
         cand = next((b for rx, b in br if rx.search(label)), "?")
     rows.append((f"{key[0]}|{key[1]}|{','.join(sorted(ops))}", label, cand))
 w("fs-owners.tsv", rows)
+merge("fs-owners", rows, T, E)
 
 # 生成物(gen/…)で定義された記号。文字列・アセットの記号の引数・戻り値は、文言の直しで変わるので項目にしない
 gen_usrs = set()
@@ -74,13 +77,16 @@ for l in open(os.path.join(W, "main.tsv"), encoding="utf-8"):
     c = l.split("\t", 11)
     if len(c) > 10 and c[2].startswith("gen/") and int(c[5]) & 2:
         gen_usrs.add(c[10])
-w("path-decls.tsv", [(u, f"{m}\t{k}\t{p}\t{n}\t{t}", candidate(k, n, t)) for u, m, k, p, n, t in
-                     (l.rstrip("\n").split("\t") for l in open(os.path.join(W, "decls.tsv")))
-                     if u.split("#")[0] not in gen_usrs])
+decl_rows = [(u, f"{m}\t{k}\t{p}\t{n}\t{t}", candidate(k, n, t)) for u, m, k, p, n, t in
+             (l.rstrip("\n").split("\t") for l in open(os.path.join(W, "decls.tsv")))
+             if u.split("#")[0] not in gen_usrs]
+w("path-decls.tsv", decl_rows)
+merge("path-decls", decl_rows, T, E)
 
 from functions import function_items  # noqa: E402
 from identity import disposition_items, owner_items  # noqa: E402
-function_rows = function_items(W, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tables"), gen_usrs)
+function_rows = function_items(W, E, gen_usrs)
 w("functions.tsv", function_rows)
+merge("functions", function_rows, T, E)
 w("identity-dispositions.tsv", disposition_items(function_rows))
 w("record-owners.tsv", owner_items(W))

@@ -1030,7 +1030,7 @@ struct SmartLibraryTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(root)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context)
+                                          records: library.records)
 
         catalog.activate()
         #expect(await wait { catalog.hasLoaded })
@@ -1065,7 +1065,7 @@ struct SmartLibraryTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(URL(fileURLWithPath: "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)", isDirectory: true))
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context, cacheURL: cacheURL)
+                                          records: library.records, catalogDocument: .testFile(cacheURL))
 
         catalog.activate()
         #expect(await wait { catalog.hasLoaded })
@@ -1081,7 +1081,7 @@ struct SmartLibraryTests {
             try Data().write(to: root.appendingPathComponent(name))
         }
         let first = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                        modelContext: library.context, cacheURL: cacheURL)
+                                        records: library.records, catalogDocument: .testFile(cacheURL))
         first.activate()
         #expect(await wait { first.hasLoaded && first.books.count == 3 })
         #expect(await wait { FileManager.default.fileExists(atPath: cacheURL.path) })
@@ -1107,9 +1107,9 @@ struct SmartLibraryTests {
         }
 
         try Data().write(to: root.appendingPathComponent("架空の本 丁.zip"))
-        let corpus = MetadataCorpusStore(url: nil)
+        let corpus = MetadataCorpusStore(records: library.records)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context, cacheURL: cacheURL, corpusStore: corpus)
+                                          records: library.records, catalogDocument: .testFile(cacheURL), corpusStore: corpus)
         let privateWindow = NSObject()
         let normalWindow = NSObject()
 
@@ -1155,7 +1155,7 @@ struct SmartLibraryTests {
         // 集め直しが読み込みより確実に遅くなるよう、本を増やしてから開き直す。
         for index in 0..<1500 { try Data().write(to: root.appendingPathComponent("架空の本 \(index).zip")) }
         let second = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                         modelContext: library.context, cacheURL: cacheURL)
+                                         records: library.records, catalogDocument: .testFile(cacheURL))
         let publishedCounts = Box<[Int]>([])
         let subscription = second.$books.sink { if !$0.isEmpty { publishedCounts.value.append($0.count) } }
         defer { subscription.cancel() }
@@ -1181,7 +1181,7 @@ struct SmartLibraryTests {
         let written = try FileManager.default.attributesOfItem(atPath: cacheURL.path)[.modificationDate] as? Date
 
         let second = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                         modelContext: library.context, cacheURL: cacheURL)
+                                         records: library.records, catalogDocument: .testFile(cacheURL))
         second.activate()
         #expect(await wait { second.hasLoaded && second.books.count == 3 })
         await second.waitForPendingSaves()
@@ -1204,7 +1204,7 @@ struct SmartLibraryTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(root)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          modelContext: library.context)
+                                          records: library.records)
         catalog.activate()
         #expect(catalog.isLoading)
         catalog.setFeatureEnabled(false)

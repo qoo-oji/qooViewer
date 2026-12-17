@@ -1,5 +1,4 @@
 import Foundation
-import SwiftData
 
 /// 「このアプリが何らかの保存データを持っている本」を数え上げる役。
 ///
@@ -10,13 +9,13 @@ import SwiftData
 @MainActor
 enum KnownBooks {
     /// 母体になるストア一式。呼び出し側がどれも1つずつ持っている前提
-    /// (AppStores。ModelContextも共有の1つ)。
+    /// (AppStores。保存データの行の窓口 `Records` も共有の1つ)。
     struct Sources {
         let metadataStore: BookMetadataStore
         let bookmarkStore: BookmarkStore
         let layoutStore: LayoutStore
         let collectionStore: CollectionStore
-        let modelContext: ModelContext
+        let records: Records
     }
 
     /// bookID(本のパス)を重複なく集める。
@@ -34,8 +33,7 @@ enum KnownBooks {
         // 読書位置。一度でも開いた本はすべてここに含まれるため、実質的にこれが母体になる
         // (BookReadingStateはLibraryDataPrunerによって上限件数まで自動的に間引かれる。
         // 環境設定「一般」の「データを保持する本の数」参照)。
-        let readingStates = (try? sources.modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        bookIDs.formUnion(readingStates.map(\.bookID))
+        bookIDs.formUnion(sources.records.all(ReadingStateRow.self).map(\.row.bookID))
         return bookIDs
     }
 
@@ -43,13 +41,12 @@ enum KnownBooks {
     /// コレクションは入れない ―― メタデータ生成(`MetadataGenerator`)の母体の一部で、コレクションの本は記録した一覧
     /// (`MetadataCorpusStore`)から足す(ライブラリ機能が OFF の間も `CollectionItem` を読まないため)。
     static func collectWithoutFeatures(bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
-                                       modelContext: ModelContext) -> Set<String> {
+                                       records: Records) -> Set<String> {
         var bookIDs = layoutStore.layoutBookIDs
         bookIDs.formUnion(layoutStore.coverOverrideBookIDs())
         bookIDs.formUnion(layoutStore.shelfCoverBookIDs())
         bookIDs.formUnion(bookmarkStore.groups.map(\.bookID))
-        let readingStates = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        bookIDs.formUnion(readingStates.map(\.bookID))
+        bookIDs.formUnion(records.all(ReadingStateRow.self).map(\.row.bookID))
         return bookIDs
     }
 

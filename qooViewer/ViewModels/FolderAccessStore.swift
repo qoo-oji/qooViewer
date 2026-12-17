@@ -127,12 +127,12 @@ final class FolderAccessStore: ObservableObject {
     /// (足すのは `adoptResolvedFolder`、閉じるのは `close(paths:)` と `reloadInBackground` の外れたボリューム)。
     private var accessedURLsByPath: [String: URL] = [:]
 
-    /// アクセス権の保存先。通常はアプリの `UserDefaults.standard` で、テストだけが専用の
+    /// アクセス権の保存先。通常はアプリの `SavedSettings.app` で、テストだけが専用の
     /// suite を渡す(`AppPreferences.defaults` と同じ理由)。
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
 
     /// - Parameter defaults: アクセス権の保存先。既定は実際のアプリの保存先(`.standard`)。
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: SavedSettings = .app) {
         self.defaults = defaults
         // 起動時の解決は裏で(2026-09-27、表示の切り替えの監査の 11)。以前はここで同期に `reload()` を呼び、許可したフォルダ
         // すべてのブックマークをメインで解決していた ―― 繋がったまま応答しない共有(眠った NAS)や回っていない外付けの許可が
@@ -322,7 +322,7 @@ final class FolderAccessStore: ObservableObject {
     }
 
     private func rawBookmarks() -> [Data] {
-        defaults.array(forKey: Self.defaultsKey) as? [Data] ?? []
+        (defaults.value(forKey: Self.defaultsKey) as [Data]?) ?? []
     }
 
     /// 起動時とボリュームの取り付け・取り外しの知らせで、**メインを止めずに**解決し直す(2026-09-27、表示の切り替えの監査の 11)。

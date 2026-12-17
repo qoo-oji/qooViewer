@@ -86,7 +86,7 @@ struct HomeInspectorBookView: View {
     }
 
     /// コレクションの本の行(外されていれば nil。描くたびに引き直す ―― `HomeInspectorBook.collectionItem`)。
-    private var collectionItem: CollectionItem? {
+    private var collectionItem: CollectionItemRow? {
         guard case .collectionItem(let id, _) = book else { return nil }
         return collectionStore.item(withID: id)
     }
@@ -142,7 +142,7 @@ struct HomeInspectorBookView: View {
         if let coverController {
             switch book {
             case .collectionItem:
-                if let item = collectionItem, let library = item.collection?.library {
+                if let item = collectionItem, let library = libraryOf(item) {
                     collectionCover(controller: coverController, item: item, library: library)
                 }
             case .fileBrowser(let entry, _, _):
@@ -172,7 +172,7 @@ struct HomeInspectorBookView: View {
     }
 
     private func collectionCover(
-        controller: CoverOverrideController, item: CollectionItem, library: BookLibrary
+        controller: CoverOverrideController, item: CollectionItemRow, library: LibraryRow
     ) -> some View {
         // ライブラリの比の枠(幅 ÷ 高さ = coverAspectRatio.value)。高さが上限を超えるぶん幅を縮める。
         CollectionCoverEditArea(
@@ -183,11 +183,16 @@ struct HomeInspectorBookView: View {
     }
 
     /// ファイルブラウザの本が入っているコレクションの行とそのライブラリ(入っていなければ nil)。ライブラリ機能が OFF の間は引かない。
-    private var registeredCollectionItem: (item: CollectionItem, library: BookLibrary)? {
+    private var registeredCollectionItem: (item: CollectionItemRow, library: LibraryRow)? {
         guard preferences.libraryFeatureEnabled else { return nil }
         return collectionStore.items(forBookID: bookID).lazy
-            .compactMap { item in item.collection?.library.map { (item, $0) } }
+            .compactMap { item in libraryOf(item).map { (item, $0) } }
             .first
+    }
+
+    /// 本の行が入っているコレクションのグループ。
+    private func libraryOf(_ item: CollectionItemRow) -> LibraryRow? {
+        item.collectionID.flatMap { collectionStore.collection(withID: $0) }?.libraryID.flatMap { collectionStore.library(withID: $0) }
     }
 
     // MARK: - 名前と情報
@@ -250,7 +255,7 @@ struct HomeInspectorBookView: View {
         case .collectionItem:
             guard let item = collectionItem else { return [] }
             var rows: [HomeInspectorInfoRow] = []
-            if let collection = item.collection {
+            if let collection = item.collectionID.flatMap({ collectionStore.collection(withID: $0) }) {
                 rows.append(.init(label: "Collection", value: collection.name))
             }
             rows.append(.init(label: "Date Added", value: HomeInspectorFormat.date(item.addedAt, locale: locale)))

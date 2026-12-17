@@ -120,7 +120,7 @@ struct HomeInspectorMetadataSection: View {
         let values: BookMetadataValues
         let isLocked: Bool
 
-        init?(_ row: BookMetadata?) {
+        init?(_ row: BookMetadataRow?) {
             guard let row else { return nil }
             values = row.values
             isLocked = row.isLocked
@@ -182,7 +182,8 @@ struct HomeInspectorMetadataSection: View {
             guard let window = hostWindow.window, (note.object as? NSWindow) === window else { return }
             commit()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+        // 終了の時は、窓口が保存を待つ前に書く(`Records.willFinishWritesNotification` のコメント)。
+        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in
             commit()
         }
         // 本の保存データが付け替えられたら、書く相手を新しい bookID へ移す(movedBookID のコメント)。アプリの中の変更の知らせ
@@ -589,7 +590,9 @@ struct HomeInspectorMetadataSection: View {
     private func commit() {
         // 書く相手は付け替えに付いていく(movedBookID。2026-10-04 の監査 SL-1)。
         let bookID = targetBookID
-        guard didLoad, allowsEditing, !secretFolders.contains(path: bookID) else { return }
+        // 書けるか(シークレットウインドウ・書く瞬間のシークレットフォルダ)は書き込みの可否と同じ判定で決め、書く口へも渡す(要求 Q38)。
+        let recording = Recording.of(bookID: bookID, leavesNoRecord: !allowsEditing)
+        guard didLoad, recording == .kept else { return }
         guard isDirty || isLocked != openedIsLocked else { return }
         let invalidVolumeSortText = isVolumeSortInvalid ? self.volumeSortText : nil
         // ここから先は、読めない巻数(並べ替え用)を「変えていない」として扱う。
@@ -646,7 +649,7 @@ struct HomeInspectorMetadataSection: View {
             values.volumeSort = proposed.volumeSort
             values = values.trimmed
         }
-        metadataStore.upsertAll([BookMetadataStore.BatchEntry(bookID: bookID, values: values, state: state)])
+        metadataStore.upsertAll([BookMetadataStore.BatchEntry(bookID: bookID, values: values, state: state, recording: recording)])
         fillLocatorIfNeeded(bookID: bookID, url: targetSourceURL)
         if narrowsEditsAfterUnlock {
             MetadataWorkspace.narrowEditsAfterUnlock(bookID: bookID, values: values, written: state, store: metadataStore)

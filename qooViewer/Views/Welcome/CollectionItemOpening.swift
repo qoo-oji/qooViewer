@@ -28,7 +28,7 @@ nonisolated enum CollectionItemOpenProbe {
         var volumeUUID: String?
 
         @MainActor
-        init(_ item: CollectionItem) {
+        init(_ item: CollectionItemRow) {
             itemID = item.id
             title = item.title
             recordedPath = item.bookID

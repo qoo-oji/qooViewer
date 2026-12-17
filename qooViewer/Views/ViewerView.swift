@@ -31,9 +31,7 @@ struct ViewerView: View {
     /// (環境設定「レイアウト」の「履歴: 削除」)。
     private var recentFilesStore: RecentFilesStore { UnobservedStores.required(unobservedStores.recentFiles) }
     /// 同じく後始末で、書き出した本の読書位置以外の保存データを消すために使う。
-    /// 読書位置(BookReadingState)だけはViewerViewModelが行(readingState)を握っているため、
-    /// ここからは触らずviewModel.discardReadingState()に任せる。
-    @Environment(\.modelContext) private var modelContext
+    /// 読書位置(BookReadingState)はviewModel.discardReadingState()に任せる(以後そのビューアが書かないように)。
     @FocusState private var isFocused: Bool
     /// このViewerViewインスタンス自身を表す使い捨てのトークン。同じウインドウ内で本を
     /// 切り替えたとき(.id(book.id)により、このView自体が古い本のものから新しい本のものへ
@@ -273,7 +271,7 @@ struct ViewerView: View {
     /// - Parameter initialEdge: 開いた直後に着地させたい端(ViewerViewModel.init参照)。
     ///   initialPageIDと同じ理由でinitで受け取る。
     init(
-        book: MangaBook, modelContext: ModelContext, preferences: AppPreferences,
+        book: MangaBook, records: Records, preferences: AppPreferences,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, skipsPersistence: Bool = false,
         initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil,
         preparedModel: ViewerViewModel? = nil,
@@ -284,7 +282,7 @@ struct ViewerView: View {
         // 無くすため。ViewerHandoff の型コメント)。渡されたら、ほかのビューモデル用の引数は使わない。
         _viewModel = StateObject(
             wrappedValue: preparedModel ?? ViewerViewModel(
-                book: book, modelContext: modelContext, preferences: preferences,
+                book: book, records: records, preferences: preferences,
                 layoutStore: layoutStore, metadataStore: metadataStore,
                 skipsPersistence: skipsPersistence, initialPageID: initialPageID,
                 initialEdge: initialEdge
@@ -805,7 +803,7 @@ struct ViewerView: View {
         // viewModelはこのViewerView専用なのでトークンによる持ち主判定は不要)。
         viewModel.onPageBoundaryRequest = nil
         viewModel.stopSlideshow()
-        viewModel.flushPendingSave()
+        viewModel.closeReadingSync()
         cancelOpenBookExportIfNeeded()
         // このViewerViewはもう画面に無いので、本1冊ぶんのメモリキャッシュと走っている
         // 読み込みを明示的に手放す(ViewerViewModel.releaseResourcesのコメント参照)。
@@ -1151,9 +1149,8 @@ struct ViewerView: View {
             BookDataDeletion.deleteAfterExport(
                 forBookID: book.id, bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore
             )
-            // 読書位置(BookReadingState)の行はViewerViewModelが握っているため、ここで
-            // modelContextから直接消してはいけない(消した行へページ送りのたびに書き込もうと
-            // してしまう)。ViewerViewModel.discardReadingState()参照。
+            // 読書位置(BookReadingState)の行はビューアに消させる(以後そのビューアが書かないように。
+            // ViewerViewModel.discardReadingState()参照)。
             viewModel.discardReadingState()
         }
 
@@ -1180,10 +1177,10 @@ struct ViewerView: View {
     /// ボタン、キー/マウスの割り当て)・最終ページの動作(PageBoundaryBehavior)・
     /// 書き出し後の動作(BookExportCompletionBehavior)の共通の着地点。
     ///
-    /// 読書位置の保留分は、ViewerViewが消えるときのonDisappearでも確定するが、こちらが
-    /// 先に走る保証は無いのでここでも確定させておく(flushPendingSaveは二度呼んでも害が無い)。
+    /// StackNest への書き戻しは、ViewerViewが消えるときのonDisappearでも閉じるが、こちらが
+    /// 先に走る保証は無いのでここでも閉じておく(closeReadingSyncは二度呼んでも害が無い)。
     private func returnToWelcome() {
-        viewModel.flushPendingSave()
+        viewModel.closeReadingSync()
         appState.closeBook()
     }
 
@@ -1611,6 +1608,10 @@ struct ViewerView: View {
         .onChange(of: viewModel.pendingLayoutReplacementStatus == nil) { _, _ in
             syncMenuCheckmarkState()
         }
+        // シークレットフォルダの一覧が変わって書き込みの可否が変わったら(AppState が描き直させる ―― 要求 Q38)、「画像を回転」の淡色も。
+        .onChange(of: viewModel.recording) { _, _ in
+            syncMenuCheckmarkState()
+        }
         // 画像の向きを変えたら、サイドパネル(ページモード)のサムネイルを読み直させる(2026-11-23)。サイドパネルの行は
         // 世代番号と番号だけを見るので、取得の口を登録し直して世代を進める(AppState.updateLoadPageThumbnail)。
         .onChange(of: viewModel.pageRotationRevision) { [weak viewModel] _, _ in
@@ -1724,7 +1725,7 @@ struct ViewerView: View {
                     asksBeforeExporting: request.asksBeforeExporting,
                     // シークレットウインドウ・その場限りの本ではカバーを選ばせない
                     // (指定がDBに残ってしまうため。OpenBookExportSheet参照)。
-                    allowsCoverSelection: !viewModel.skipsPersistence
+                    allowsCoverSelection: viewModel.recording == .kept
                 ) { didExport in
                     relay.send { $0.openBookExport = nil }
                     guard didExport else { return }
@@ -2170,7 +2171,7 @@ struct ViewerView: View {
             .buttonStyle(.borderless)
             // 保存しない本(シークレットウインドウ・その場限りの本)では淡色(メニューバー・右クリックと同じ条件)。以前はここだけ
             // 押せて、確認を出したうえで「実行」しても何も起きなかった(2026-09-19 の総点検)。
-            .disabled(viewModel.skipsPersistence)
+            .disabled(viewModel.recording == .discarded)
             .help("Auto-Layout Based on Current View")
 
             // 「現在のブックマーク一覧を表示」のボタンは廃止した。一覧の
@@ -2192,7 +2193,7 @@ struct ViewerView: View {
             }
             .buttonStyle(.borderless)
             // 自動レイアウトと同じ(`perform(.toggleBookmark)` が保存しない本では何もしない)。
-            .disabled(viewModel.skipsPersistence)
+            .disabled(viewModel.recording == .discarded)
             .help(isCurrentPageBookmarked ? "Remove This Page from Bookmarks" : "Add This Page to Bookmarks")
 
             Button {
@@ -2351,14 +2352,14 @@ struct ViewerView: View {
             ) {
                 relay.send { $0.toggleBookmark(atIndex: clickedPageIndex) }
             }
-            .disabled(viewModel.skipsPersistence)
+            .disabled(viewModel.recording == .discarded)
         } else {
             Button(isCurrentPageBookmarked ? "Remove This Page from Bookmarks" : "Add This Page to Bookmarks") {
                 relay.send { view in
                     view.perform(.toggleBookmark)
                 }
             }
-            .disabled(viewModel.skipsPersistence)
+            .disabled(viewModel.recording == .discarded)
         }
         // メニューバー側のBookmark Listサブメニュー(QooViewerApp.swift)と同じ内容。
         Menu("Bookmark List") {
@@ -2392,7 +2393,7 @@ struct ViewerView: View {
         // DBへ書かない本(シークレットウインドウ、またはその場限りの本)ではレイアウトを
         // 保存できないので、サブメニューごと無効にする。**`.contextMenu` の中の `Menu` に `.disabled` は効かない**
         // (親が押せる見た目のまま残る。CLAUDE.md)ので、押せない Button で描く(FileBrowserDisabledSubmenu と同じ。2026-09-19)。
-        if viewModel.skipsPersistence {
+        if viewModel.recording == .discarded {
             Button("Layout") {}
                 .disabled(true)
         } else {
@@ -2552,10 +2553,10 @@ struct ViewerView: View {
         // 機能が OFF のときだけ ―― 利用者の決定 2026-09-23。以前はシークレットウインドウでも消していた)。
         // 閉包は本の URL と AppState(weak)だけを持つ(ViewerView を捕まえない。ViewerActionRelay の件)。
         if preferences.libraryFeatureEnabled {
-            // シークレットフォルダかどうかは淡色と同じく開いた時点の値で決める(skipsPersistence ⊇ isInSecretFolder。監査 X-8・決定 10)。
-            // StackNest の参照ファイルの本も記録を残さない本なので淡色(skipsPersistence。AppState.canAddCurrentBookToCollection と同じ条件)。
+            // シークレットフォルダかどうかは書く瞬間の一覧で決める(2026-12-16、要求 Q38・決定 A。それまでは開いた時点の値 ―― 監査 X-8・
+            // 決定 10)。StackNest の参照ファイルの本も記録を残さない本なので淡色(`recording`。AppState.canAddCurrentBookToCollection と同じ条件)。
             AddToCollectionMenu(
-                books: [viewModel.book.sourceURL], isEnabled: !viewModel.skipsPersistence,
+                books: [viewModel.book.sourceURL], isEnabled: viewModel.recording == .kept,
                 booksAreDecidedNotSecret: true,
                 report: { [weak appState] message in appState?.postViewerNotice(message) }
             )
@@ -4145,7 +4146,7 @@ struct ViewerView: View {
             // 同じ経路(3.1節)。
             // DBへ書かない本ではレイアウトを保存できないので、何もせずに理由を知らせる(以下の
             // ブックマーク系も同じ。キー割り当てから直接届く経路を塞ぐため。知らせは X-10、noteNothingIsRecorded)。
-            guard !viewModel.skipsPersistence else { return noteNothingIsRecorded() }
+            guard viewModel.recording == .kept else { return noteNothingIsRecorded() }
             isShowingAutoLayoutConfirmation = true
         case .previousBook:
             appState.openSibling(before: viewModel.book.sourceURL)
@@ -4154,14 +4155,14 @@ struct ViewerView: View {
         case .returnToWelcome:
             returnToWelcome()
         case .toggleBookmark:
-            guard !viewModel.skipsPersistence else { return noteNothingIsRecorded() }
+            guard viewModel.recording == .kept else { return noteNothingIsRecorded() }
             toggleCurrentPageBookmark()
         case .nextBookmark:
             viewModel.jumpToNextBookmark()
         case .previousBookmark:
             viewModel.jumpToPreviousBookmark()
         case .showBookmarkList:
-            guard !viewModel.skipsPersistence else { return noteNothingIsRecorded() }
+            guard viewModel.recording == .kept else { return noteNothingIsRecorded() }
             showBookmarkEditor()
         case .showThumbnailGrid:
             // トグル。開いたときと同じキー/マウス操作でそのまま閉じられるようにするため
@@ -4247,9 +4248,8 @@ struct ViewerView: View {
     /// (本を開いていなくても操作できるようにするため)、SwiftDataのモデルはフェッチ元の
     /// ModelContextに紐づく関係で、別コンテキストのオブジェクトをdelete(_:)へ渡しても実際には
     /// 削除されない(エラーにもならず、静かに何も起きない)という制約があった。現在は
-    /// QooViewerApp.init()の通りBookmarkStore/ViewerViewModelとも同じmodelContainer.mainContextを
-    /// 共有しているため、この制約自体はもう無く、viewModel.bookmarksの要素を直接渡しても
-    /// 削除できる。それでもbookmarkStore.bookmarks(forBookID:)経由で取得し直す形を維持している
+    /// 保存データの行は窓口(`Records`)の値で、どちらも同じ窓口を通すため、この制約自体はもう無い。
+    /// それでもbookmarkStore.bookmarks(forBookID:)経由で取得し直す形を維持している
     /// のは、bookmarkStore.delete(_:)がこのストア自身のキャッシュ無効化・bookmarksDidChange通知
     /// までまとめて行う唯一の削除口だからで(ViewerViewModel側に独自の削除処理を重複して持たせ
     /// ない設計。ViewerViewModel.addBookmark()直後のコメント参照)、コンテキストの分裂とは無関係に
@@ -4305,7 +4305,7 @@ struct ViewerView: View {
             UserFeedback.beep()
             return
         }
-        // addBookmark(atIndex:)は同期的にmodelContext.save()・reloadBookmarks()まで行うため、
+        // addBookmark(atIndex:)は窓口の写しへの書き込みとreloadBookmarks()まで同期的に行うため(保存は窓口の実行者へ送るだけ)、
         // 呼び出し直後の時点でviewModel.bookmarksは既に新しいブックマークを含んでいる。
         if let added = viewModel.bookmarks.first(where: { $0.pageIndex == index }) {
             showToast(
@@ -4394,7 +4394,8 @@ struct ViewerView: View {
         if isPrivateWindow {
             return String(localized: "Nothing is saved in a private window.", language: locale)
         }
-        if book.isInSecretFolder {
+        // 開いた後でシークレットフォルダへ入った本も(書く瞬間の判定 ―― 要求 Q38)。
+        if book.isInSecretFolder || Recording.of(bookID: book.id, leavesNoRecord: false) == .discarded {
             return String(localized: "Nothing is saved for books in secret folders.", language: locale)
         }
         // StackNest の本(MangaBook.leavesNoRecord。2026-10-18、利用者の決定)。

@@ -51,6 +51,32 @@ struct FileIOTests {
     /// 戻るまでの時間を 200ms 付近で見ないのは、**戻った継続は協調プールの上で走る**ため ―― テスト全体を
     /// 並行に走らせると、タイマーが 200ms で発火していても継続が走り出すまで 9 秒待たされた(実測)。
     /// 見たいのは「本体を待たずに戻る」ことなので、本体の終わりと比べる。
+    @Test("キャッシュの読み出しは決まった数の実行先で走り、一度に 200 件頼んでも同時に走るのは 4 つまで(2026-12-17 のレビュー)")
+    func cacheLaneWorkRunsAtMostFourAtATime() async {
+        // nonisolated: 既定のメインアクターのままだと、FileIO の実行先から呼べない(CI の Xcode 26.6 は誤りとして止める)。
+        nonisolated final class Gauge: @unchecked Sendable {
+            private let lock = NSLock()
+            private var running = 0
+            private(set) var peak = 0
+            func enter() { lock.withLock { running += 1; peak = max(peak, running) } }
+            func leave() { lock.withLock { running -= 1 } }
+        }
+        let gauge = Gauge()
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<200 {
+                group.addTask {
+                    await FileIO.performInCacheLanes {
+                        gauge.enter()
+                        usleep(1_000)  // 待ち: 読み出しの代わりに 1 ms 塞ぐ(重なりを作る)
+                        gauge.leave()
+                    }
+                }
+            }
+        }
+        #expect(gauge.peak >= 1)
+        #expect(gauge.peak <= 4)
+    }
+
     @Test("期限を過ぎたら待つのをやめる(本体は止めない)", .timeLimit(.minutes(1)))
     func deadlineStopsWaiting() async throws {
         let release = DispatchSemaphore(value: 0)

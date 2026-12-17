@@ -6,6 +6,8 @@
 #
 # 個々の検査は同じフォルダの check-*.sh(1 検査 1 ファイル)。単独でも実行できる。
 # ビルドそのものは対象外(build.yml / Xcode で行う)。
+# 文書の検査(check-docs-links.sh)は手元だけで走らせ、CI(環境変数 CI が true)では飛ばす ―― CI に文書の検査を置かない
+# (2026-12-17、依頼者の判断)。資源アクセス台帳も CI に置かず、scripts/ledger/local.sh で手元で確かめる(docs/16)。
 
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
@@ -30,7 +32,9 @@ run check-version.sh "$tag"
 run check-package-pins.sh
 run check-credits.sh
 run check-eol.sh
-run check-docs-links.sh
+if [ "${CI:-}" != "true" ]; then
+    run check-docs-links.sh
+fi
 run check-test-waits.sh
 run check-test-windows.sh
 run check-workflows.sh

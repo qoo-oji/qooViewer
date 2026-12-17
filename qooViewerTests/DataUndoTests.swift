@@ -145,10 +145,10 @@ struct DataUndoTests {
         let books = try ["a", "b"].map { try makeBookFolder(temporary, named: "book-\($0)") }
         let collection = try #require(store.createCollection(name: "シリーズ", in: home, items: pendingItems(books)))
         store.setPinnedCollection(collection, atStart: true, in: home)
-        let before = collection.items.map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
+        let before = store.items(in: collection).map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
         let createdAt = collection.createdAt
-        let coverURLs = collection.items.map { store.coverStore.url(for: $0.id) }
-        for item in collection.items {
+        let coverURLs = store.items(in: collection).map { store.coverStore.document(for: $0.id).fileURLForTesting }
+        for item in store.items(in: collection) {
             try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
         }
         let collectionID = collection.id
@@ -156,7 +156,7 @@ struct DataUndoTests {
 
         DataUndoStack.deleteCollections([collection], in: store, recordingOn: stack)
         #expect(store.collection(withID: collectionID) == nil)
-        #expect(home.pinnedFirstCollectionID == nil)
+        #expect(store.library(withID: home.id)?.pinnedFirstCollectionID == nil)
         await settle()
         #expect(coverURLs.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
 
@@ -164,9 +164,9 @@ struct DataUndoTests {
         let restored = try #require(store.collection(withID: collectionID))
         #expect(restored.name == "シリーズ")
         #expect(restored.createdAt == createdAt)
-        #expect(restored.library?.id == home.id)
-        #expect(home.pinnedFirstCollectionID == collectionID)
-        let after = restored.items.map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
+        #expect(restored.libraryID == home.id)
+        #expect(store.library(withID: home.id)?.pinnedFirstCollectionID == collectionID)
+        let after = store.items(in: restored).map { ($0.id, $0.bookID, $0.addedAt, $0.sortOrder) }.sorted { $0.3 < $1.3 }
         #expect(after.map(\.0) == before.map(\.0))
         #expect(after.map(\.1) == before.map(\.1))
         #expect(after.map(\.2) == before.map(\.2))
@@ -190,9 +190,9 @@ struct DataUndoTests {
         let home = try #require(store.libraries.first)
         let book = try makeBookFolder(temporary, named: "book")
         let collection = try #require(store.createCollection(name: "A", in: home, items: pendingItems([book])))
-        let item = try #require(collection.items.first)
+        let item = try #require(store.items(in: collection).first)
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
-        let coverURL = store.coverStore.url(for: item.id)
+        let coverURL = store.coverStore.document(for: item.id).fileURLForTesting
         let stack = DataUndoStack()
 
         DataUndoStack.deleteCollections([collection], in: store, recordingOn: stack)
@@ -225,7 +225,7 @@ struct DataUndoTests {
         stack.undo()
         let restored = try #require(store.library(withID: libraryID))
         #expect(restored.name == "棚 2")
-        #expect(store.collection(withID: collectionID)?.library?.id == libraryID)
+        #expect(store.collection(withID: collectionID)?.libraryID == libraryID)
     }
 
     // MARK: - コレクションからの削除
@@ -243,7 +243,7 @@ struct DataUndoTests {
         let removed = Array(store.items(in: collection, sort: .nameAscending).prefix(2))
         let removedIDs = removed.map(\.id)
         let addedAt = removed.map(\.addedAt)
-        let coverURLs = removedIDs.map { store.coverStore.url(for: $0) }
+        let coverURLs = removedIDs.map { store.coverStore.document(for: $0).fileURLForTesting }
         for id in removedIDs {
             try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: id)
         }
@@ -257,7 +257,7 @@ struct DataUndoTests {
         stack.undo()
         #expect(store.items(in: collection, sort: .nameAscending).count == 3)
         #expect(removedIDs.map { store.item(withID: $0)?.addedAt } == addedAt)
-        #expect(collection.updatedAt == updatedAt)
+        #expect(store.current(collection)?.updatedAt == updatedAt)
 
         stack.redo()
         #expect(store.items(in: collection, sort: .nameAscending).count == 1)
@@ -303,8 +303,10 @@ struct DataUndoTests {
         DataUndoStack.removeItems(removed, in: store, recordingOn: stack)
         // 外した後で、入れ先のコレクションを消し、別のコレクションを同期にする。
         store.delete([gone])
-        synced.autoFolderPath = temporary.url.path
-        synced.autoFolderSyncs = true
+        library.records.update(CollectionRow.self, id: RecordID(value: synced.id)) {
+            $0.autoFolderPath = temporary.url.path
+            $0.autoFolderSyncs = true
+        }
 
         stack.undo()
         #expect(store.items(in: kept, sort: .nameAscending).count == 1)
@@ -376,6 +378,35 @@ struct DataUndoTests {
         #expect(store.bookmarks(forBookID: bookID).map(\.name) == ["戻った後"])
     }
 
+    @Test("取り消しで戻したブックマークとコレクションの本の行は、同定の記録に札を付け直す(起動の後の掃除で札が外れていても。段 8)")
+    func undoRestoredRowsKeepTheirOwner() throws {
+        let library = try InMemoryLibrary(label: "undo-owner")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("undo-owner")
+        let records = ItemRecords(records: library.records)
+        let bookmarkBook = "/tmp/undo-owner-book"
+        library.bookmarks.addBookmark(bookID: bookmarkBook, pageIndex: 3, pageKey: "p3", name: "三")
+        let collections = library.collections
+        let home = try #require(collections.libraries.first)
+        let book = try makeBookFolder(temporary, named: "book")
+        let collection = try #require(collections.createCollection(name: "S", in: home, items: pendingItems([book])))
+        let item = try #require(collections.items(in: collection).first)
+        let stack = DataUndoStack()
+
+        DataUndoStack.deleteBookmarks(library.bookmarks.bookmarks(forBookID: bookmarkBook), in: library.bookmarks, recordingOn: stack)
+        DataUndoStack.removeItems([item], in: collections, recordingOn: stack)
+        // 起動の後の掃除(行の無い鍵から札を外す)が、取り消しの前に走った。
+        records.keep([], owner: .bookmark)
+        records.keep([], owner: .collection)
+        #expect(records.recordForTesting(bookmarkBook) == nil)
+        #expect(records.recordForTesting(item.bookID) == nil)
+
+        stack.undo()
+        stack.undo()
+        #expect(records.recordForTesting(bookmarkBook)?.owners.contains(",bookmark,") == true)
+        #expect(records.recordForTesting(item.bookID)?.owners.contains(",collection,") == true)
+    }
+
     @Test("ブックマークの削除を取り消すと、同じ id・作成日で戻る。同じページに足されていたら戻さない")
     func undoingABookmarkDeletionRestoresIt() throws {
         let library = try InMemoryLibrary(label: "undo-bookmark")
@@ -385,7 +416,7 @@ struct DataUndoTests {
         store.addBookmark(bookID: bookID, pageIndex: 3, pageKey: "p3", name: "三")
         store.addBookmark(bookID: bookID, pageIndex: 7, pageKey: "p7", name: "七")
         let targets = store.bookmarks(forBookID: bookID)
-        let original = targets.map(\.snapshot).sorted { $0.pageIndex < $1.pageIndex }
+        let original = targets.sorted { $0.pageIndex < $1.pageIndex }
         let stack = DataUndoStack()
 
         DataUndoStack.deleteBookmarks(targets, in: store, recordingOn: stack)
@@ -394,7 +425,7 @@ struct DataUndoTests {
         store.addBookmark(bookID: bookID, pageIndex: 7, pageKey: "p7", name: "新しい七")
 
         stack.undo()
-        let restored = store.bookmarks(forBookID: bookID).map(\.snapshot).sorted { $0.pageIndex < $1.pageIndex }
+        let restored = store.bookmarks(forBookID: bookID).sorted { $0.pageIndex < $1.pageIndex }
         #expect(restored.count == 2)
         #expect(restored.first == original.first)
         #expect(restored.last?.name == "新しい七")

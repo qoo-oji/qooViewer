@@ -8,7 +8,7 @@ import SwiftData
 /// CollectionStore.hasCollectionNamed(_:in:excluding:)がアプリ側で防ぐ(別のライブラリなら
 /// 同名でよい)。
 @Model
-final class BookCollection {
+nonisolated final class BookCollection {
     var id: UUID
     var name: String
     var createdAt: Date
@@ -57,30 +57,10 @@ final class BookCollection {
     /// **属性の後追加なので宣言時のデフォルト値が要る**(SwiftDataの軽量マイグレーション。既存の行はすべて false で入る)。
     var autoFolderSyncs: Bool = false
 
-    /// **以前の置き場所(移行の元だけ。2026-12-13 から読み書きしない)。** 同期フォルダのボリュームはフォルダの記録(窓口 C の
-    /// `ItemRecord.mountVolume`)に置く ―― 自動リネームの対象フォルダと同じ値を、機能ごとに写しで持っていた。起動の後に記録へ移して
-    /// 空にする(`CollectionStore.adoptLegacyAutoFolderVolumes`)。以下は以前の意味。
-    ///
-    /// 同期フォルダが載っているボリュームの同定(`MountTable.volumeIdentifier`。同期を設定したとき、または同期フォルダが在るのを
-    /// 初めて見たときに記録する)。nil = まだ記録していない。
-    ///
-    /// 同期フォルダが見つからないとき、**ボリュームが繋がっていないだけ**(取り外した・同じ場所に別のボリューム)かを見分けるための
-    /// 入力(docs/14「同期」の状況の表の 1)。自動リネームが対象フォルダごとに記録している `volumeUUID` と同じもの
-    /// (`AutoRenameTargetProbe.availability`)。フォルダの指定を変えたら取り直す。保存データ JSON には入れない(その Mac での記録)。
-    ///
-    /// **属性の後追加なのでOptional**(SwiftDataの軽量マイグレーション)。
-    var autoFolderVolume: String?
+    // 同期フォルダのボリュームの以前の列 `autoFolderVolume` は 2026-12-17 に外した(ストアの世代 11)。値はフォルダの記録(窓口 C の
+    // `ItemRecord.mountVolume`)にある。同期フォルダは未リリースで互換を持たない(依頼者 2026-12-16)。
 
-    /// フォルダと同期しているか(自動登録フォルダがあり、同期が ON)。同期しているコレクションの中身はそのフォルダの直下の本と
-    /// 一致し続けるので、**手での本の追加・削除は受けない** ―― 入口はこれを見て淡色にするか、理由を知らせて断る
-    /// (`CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`)。
-    var isSynced: Bool { autoFolderSyncs && autoFolderPath?.isEmpty == false }
-
-    /// 自動登録フォルダ(nil = 自動登録なし)。
-    var autoFolderURL: URL? {
-        get { autoFolderPath.map { URL(fileURLWithPath: $0, isDirectory: true) } }
-        set { autoFolderPath = newValue?.path }
-    }
+    // 同期しているか・自動登録フォルダの URL の計算は、値の型 `CollectionRow` へ移した(2026-12-15、DB の共通化の段 5)。
 
     init(name: String, library: BookLibrary?) {
         self.id = UUID()

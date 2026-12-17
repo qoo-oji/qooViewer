@@ -22,14 +22,14 @@ struct LibraryBackupTests {
     func readingStatesRoundTrip() async throws {
         let source = try InMemoryLibrary(label: "backup-src")
         defer { source.close() }
-        let state = BookReadingState(bookID: "/tmp/book.cbz", lastPageIndex: 12, lastPageKey: "012.png")
+        var state = ReadingStateRow(bookID: "/tmp/book.cbz", lastPageIndex: 12, lastPageKey: "012.png")
         state.displayModeRaw = DisplayMode.single.rawValue
         state.readingDirectionRaw = ReadingDirection.leftToRight.rawValue
         state.scalingModeRaw = ScalingMode.fitWidth.rawValue
         state.isAtLastPage = true
         state.recordedPageCount = 40
-        source.context.insert(state)
-        try source.context.save()
+        source.records.insert(state)
+        try source.storeContext { try $0.save() }
 
         let (file, _) = await source.buildExportFile(.everything)
         #expect(file.readingStates?.count == 1)
@@ -39,9 +39,7 @@ struct LibraryBackupTests {
         let summary = await target.apply(file, policies: .all(.merge))
         #expect(summary.readingStatesImportedBooks == 1)
 
-        let imported = try #require(
-            ((try? target.context.fetch(FetchDescriptor<BookReadingState>())) ?? []).first
-        )
+        let imported = try #require(target.records.all(ReadingStateRow.self).first?.row)
         #expect(imported.bookID == "/tmp/book.cbz")
         #expect(imported.lastPageIndex == 12)
         #expect(imported.lastPageKey == "012.png")
@@ -56,19 +54,19 @@ struct LibraryBackupTests {
     func readingStatePolicies() async throws {
         let source = try InMemoryLibrary(label: "backup-src")
         defer { source.close() }
-        source.context.insert(BookReadingState(bookID: "/tmp/book.cbz", lastPageIndex: 30))
-        try source.context.save()
+        source.records.insert(ReadingStateRow(bookID: "/tmp/book.cbz", lastPageIndex: 30))
+        try source.storeContext { try $0.save() }
         let (file, _) = await source.buildExportFile(.everything)
 
         for (policy, expected) in [(LibraryImportExportService.ImportPolicy.merge, 5),
                                    (.overwrite, 30)] {
             let target = try InMemoryLibrary(label: "backup-dst")
             defer { target.close() }
-            target.context.insert(BookReadingState(bookID: "/tmp/book.cbz", lastPageIndex: 5))
-            try target.context.save()
+            target.records.insert(ReadingStateRow(bookID: "/tmp/book.cbz", lastPageIndex: 5))
+            try target.storeContext { try $0.save() }
 
             await target.apply(file, policies: .all(policy))
-            let rows = (try? target.context.fetch(FetchDescriptor<BookReadingState>())) ?? []
+            let rows = target.records.all(ReadingStateRow.self).map(\.row)
             #expect(rows.count == 1)
             #expect(rows.first?.lastPageIndex == expected)
         }
@@ -192,7 +190,7 @@ struct LibraryBackupTests {
         // **書き出しの網羅**: 動かした設定のキーが 1 つ残らず入っていること。
         // (`SettingsBackup` は接頭辞で拾うので、設定を足しても自動で入る ―― ここが落ちるのは
         //  接頭辞の違うキーを足したときだけ。)
-        let changed = source.backupDefaults.dictionaryRepresentation().keys
+        let changed = source.backupDefaults.store.dictionaryRepresentation().keys
             .filter { SettingsBackup.isBackupKey($0) }
         for key in changed {
             #expect(exported.values[key] != nil, "\(key) が書き出されていない")
@@ -205,8 +203,8 @@ struct LibraryBackupTests {
 
         // **取り込みの網羅**: 保存先の値が 1 つ残らず一致すること。
         for key in changed {
-            let before = ExportedDefaultsValue(defaultsValue: source.backupDefaults.object(forKey: key) ?? 0)
-            let after = ExportedDefaultsValue(defaultsValue: target.backupDefaults.object(forKey: key) ?? 0)
+            let before = ExportedDefaultsValue(defaultsValue: source.backupDefaults.store.object(forKey: key) ?? 0)
+            let after = ExportedDefaultsValue(defaultsValue: target.backupDefaults.store.object(forKey: key) ?? 0)
             #expect(before == after, "\(key) が戻っていない")
         }
         // 画面が握っている値も読み直されていること(保存先を書き替えるだけでは変わらない)。
@@ -230,7 +228,7 @@ struct LibraryBackupTests {
             "qooViewer.pref.autoHideCursor": .string("yes"),
         ])
         #expect(SettingsBackup.apply(crafted, to: library.backupDefaults) == 3, "種類の違う値は書かない")
-        #expect(library.backupDefaults.object(forKey: "qooViewer.pref.autoHideCursor") as? Bool == true)
+        #expect((library.backupDefaults.value(forKey: "qooViewer.pref.autoHideCursor") as Bool?) == true)
 
         let reloaded = AppPreferences(defaults: library.backupDefaults)
         #expect(reloaded.thumbnailHoverPreviewDelay == AppPreferences.thumbnailHoverPreviewDelayRange.upperBound)
@@ -253,7 +251,7 @@ struct LibraryBackupTests {
         preferences.reloadFromDefaults()
         #expect(preferences.recentFilesLimit == 150)
         #expect(preferences.maxTrackedBooksCount == 1500)
-        #expect(library.backupDefaults.double(forKey: AppPreferences.recentFilesLimitDefaultsKey) == 150, "保存先が小さい値のまま")
+        #expect((library.backupDefaults.value(forKey: AppPreferences.recentFilesLimitDefaultsKey) as Double?) == 150, "保存先が小さい値のまま")
 
         // 上げるのは取り込む。
         _ = SettingsBackup.apply(ExportedSettings(values: [AppPreferences.recentFilesLimitDefaultsKey: .double(180)]),

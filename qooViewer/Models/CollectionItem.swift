@@ -25,7 +25,7 @@ enum CollectionCoverStatus: Int, Sendable, CaseIterable {
 /// `@Attribute(.unique)`を付けない理由はBookmarkと同じ(詳細はBookmark.swiftのコメント)。同じコレクションの中での本の
 /// 重複はCollectionStore.add(_:to:)がパス/iノードの両方で弾く。
 @Model
-final class CollectionItem {
+nonisolated final class CollectionItem {
     /// この行のid。**カバー画像のファイル名にもそのまま使う**
     /// (~/Library/Application Support/<bundleID>/CollectionCovers/<id>.jpg。
     /// CollectionCoverStore参照)。
@@ -34,7 +34,7 @@ final class CollectionItem {
     var bookID: String
     /// セキュリティスコープ付きブックマーク。開くときはこれを解決してURLを得る。
     /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
-    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` ―― としてだけ読む。スキーマを変えないために列は残す)。
+    /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` が窓口の `Records.legacyAnchors(of:)` を通して ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data
     /// この本のファイル/フォルダ名(フォルダはそのまま、ファイルは拡張子を落とす。
     /// `CollectionStore.itemTitle(for:isDirectory:)`)。ツールチップ(`.help`)、
@@ -90,7 +90,7 @@ final class CollectionItem {
         self.coverAspect = 0
     }
 
-    /// 移行の元だけ(`ItemRecords.migrateIfNeeded`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
+    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
     var legacyFileNodeIdentifier: FileNodeIdentifier? {
         guard let inodeNumber, let volumeDeviceNumber else { return nil }
         return FileNodeIdentifier(
@@ -106,3 +106,10 @@ final class CollectionItem {
 }
 
 // Identifiableへの明示的な適合は付けていない(SwiftUI側では`ForEach(..., id: \.id)`のように明示的にidを指定して使う)。
+
+extension CollectionItem: HoldsLegacyAnchors {
+    /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
+    var legacyAnchor: LegacyAnchor {
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: addedAt)
+    }
+}

@@ -211,6 +211,14 @@ final class DebugControlPort {
             // `windowNumber` があればその窓(シークレットの窓のサイドパネルを出すため。2026-11-29)。
             if let hidden = arguments["hidden"] as? Bool { try appState(arguments).hideSidePanel = hidden }
             return ["mode": stores.preferences.sidePanelMode.rawValue]
+        case "secretFolder":
+            // フォルダをシークレットフォルダに足す・外す(実機で、表示中の本のフォルダを足した瞬間の淡色を確かめるため。設定の画面は
+            // ファイルの選択を開くので使わない。2026-12-16、要求 Q38)。一覧の中身(実在のフォルダの名前)は返さない。
+            guard let path = arguments["path"] as? String, let add = arguments["add"] as? Bool else {
+                throw Failure("secretFolder needs path and a Bool add")
+            }
+            if add { stores.secretFolderStore.add(paths: [path]) } else { stores.secretFolderStore.remove(path) }
+            return ["listed": stores.secretFolderStore.isListed(URL(filePath: path))]
         case "newWindow":
             guard let opener = appDelegate?.openNewWindowFromDock else { throw Failure("the app delegate is not ready") }
             opener(arguments["private"] as? Bool ?? false)
@@ -367,11 +375,14 @@ final class DebugControlPort {
             // 保存データへ直に書く(ビューアの経路はそのページへ移るので、今のページを動かさずに一覧の中身だけを変えられない)。ビューアは
             // 保存データの変化の知らせで並びを読み直す。
             let state = try appState(arguments)
-            guard let book = state.currentBook, !state.isPrivateWindow, !book.leavesNoRecord, book.pages.indices.contains(index) else {
-                throw Failure("no recordable book with page \(index)")
+            guard let book = state.currentBook, book.pages.indices.contains(index) else {
+                throw Failure("no book with page \(index)")
             }
+            let recording = state.recording(forBookID: book.id)
+            guard recording == .kept else { throw Failure("no recordable book with page \(index)") }
             stores.layoutStore.setPageLayoutState(
-                for: book, pageKey: book.pages[index].sortKey, state: raw == "clear" ? nil : PageLayoutState(rawValue: raw)
+                for: book, pageKey: book.pages[index].sortKey, state: raw == "clear" ? nil : PageLayoutState(rawValue: raw),
+                recording: recording
             )
             return [:] as [String: Any]
         case "scrollProbe":
@@ -871,6 +882,9 @@ enum DebugStateDump {
                 "isPinchZoomed": state.isPinchZoomed,
                 "bookmarkCount": state.currentBookmarks.count,
                 "leavesNoRecord": book.leavesNoRecord,
+                // 今この本へ書くか(書き込みの項目の淡色と同じ値 `AppState.recording(forBookID:)`。シークレットフォルダは書く瞬間の一覧で
+                // 決まる)。メニューの淡色は `menu` では今の状態を映さないことがある(docs/12)ので、確かめはこの値で読む。
+                "isRecorded": state.recording(forBookID: book.id) == .kept,
             ] as [String: Any]
         }
         return entry

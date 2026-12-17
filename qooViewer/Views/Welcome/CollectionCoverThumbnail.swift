@@ -41,7 +41,7 @@ struct CollectionCoverThumbnail: View {
         max(2, width * 0.03)
     }
 
-    let item: CollectionItem
+    let item: CollectionItemRow
     let coverStore: CollectionCoverStore
     /// 枠の縦横比(このカバーが属するライブラリの設定)。
     let aspectRatio: CoverAspectRatio
@@ -172,7 +172,7 @@ struct CollectionCoverThumbnail: View {
         // 変えた瞬間に、抽出を待たずに一覧が変わるのはこのため)。復号サイズの段は、スライダー・
         // ピンチで大きくしたときに粗いまま引き伸ばさないため(decodeTierのコメント参照)。
         .task(
-            id: "\(item.id.uuidString)-\(item.coverStatus)-\(coverRevision)-\(aspectRatio.rawValue)-\(anchor.rawValue)-\(effectiveFit.rawValue)-\(decodeTier)"
+            id: "\(item.id.uuidString)-\(item.coverState.rawValue)-\(coverRevision)-\(aspectRatio.rawValue)-\(anchor.rawValue)-\(effectiveFit.rawValue)-\(decodeTier)"
         ) {
             await loadImage()
         }

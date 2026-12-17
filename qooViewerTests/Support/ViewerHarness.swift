@@ -25,7 +25,7 @@ final class ViewerHarness {
     /// 終了のときの送り切りの試験は、これの `flushAllBlocking` を呼ぶ。
     let stackNestProgressRegistry = StackNestProgressRegistry()
     /// 作業フォルダの中のディスクキャッシュ(BookDiskCaches)。`open(_:usesDiskCaches: true)` と `loadBookCachingPageList` が使う。
-    private(set) lazy var diskCaches = BookDiskCaches(directory: temporary.file("caches"))
+    private(set) lazy var diskCaches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
 
     init(label: String = "viewer") throws {
         temporary = try TemporaryDirectory(label)
@@ -104,7 +104,7 @@ final class ViewerHarness {
         usesDiskCaches: Bool = false, initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil
     ) -> ViewerViewModel {
         let viewer = ViewerViewModel(
-            book: book, modelContext: library.context, preferences: preferences,
+            book: book, records: library.records, preferences: preferences,
             layoutStore: library.layouts, metadataStore: library.metadata,
             skipsPersistence: skipsPersistence, writesBackToStackNest: writesBackToStackNest,
             stackNestProgressRegistry: stackNestProgressRegistry,
@@ -127,15 +127,16 @@ final class ViewerHarness {
 
     // MARK: - 保存されたもの
 
-    /// この本の読書状態の行(無ければ nil)。
-    func readingState(for book: MangaBook) -> BookReadingState? {
-        let all = (try? library.context.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        return all.first { $0.bookID == book.id }
+    /// この本の読書状態の行(無ければ nil)。ストアのモデルを窓口の実行者の上で読み、値にして返す(段 8)。
+    func readingState(for book: MangaBook) -> ReadingStateRow? {
+        library.storeContext { context in
+            ((try? context.fetch(FetchDescriptor<BookReadingState>())) ?? []).first { $0.bookID == book.id }
+                .map(ReadingStateRow.init(model:))
+        }
     }
 
     /// この本のブックマークの行。
-    func bookmarks(for book: MangaBook) -> [Bookmark] {
-        let all = (try? library.context.fetch(FetchDescriptor<Bookmark>())) ?? []
-        return all.filter { $0.bookID == book.id }.sorted { $0.pageIndex < $1.pageIndex }
+    func bookmarks(for book: MangaBook) -> [BookmarkRow] {
+        library.records.rows(BookmarkRow.self, bookID: book.id).map(\.row).sorted { $0.pageIndex < $1.pageIndex }
     }
 }

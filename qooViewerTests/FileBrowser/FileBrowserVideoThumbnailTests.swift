@@ -164,7 +164,7 @@ struct FileBrowserVideoThumbnailTests {
         let folder = try temporary.directory("shelf")
         try Data("not real video bytes".utf8).write(to: folder.appendingPathComponent("ok.mp4"))
         try Data("not real video bytes either".utf8).write(to: folder.appendingPathComponent("broken.mp4"))
-        let disk = FileBrowserThumbnailDiskCache(directory: temporary.file("cache"))
+        let disk = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
         let loader = ScriptedVideoLoader { url in
             url.lastPathComponent == "ok.mp4" ? PageImageFactory.cgImage(number: 6) : nil
         }
@@ -187,7 +187,7 @@ struct FileBrowserVideoThumbnailTests {
         let suite = PreferencesSuite()
         let preferences = suite.makePreferences()
         let temporary = try TemporaryDirectory("video-pref")
-        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")))
+        let provider = FileBrowserThumbnailProvider(diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))))
         provider.connect(preferences: preferences)
         #expect(provider.includesVideo)
         preferences.fileBrowserVideoThumbnailsEnabled = false
@@ -231,7 +231,7 @@ struct FileBrowserVideoThumbnailTests {
         let temporary = try TemporaryDirectory(label)
         let root = try temporary.directory("favorite")
         return WarmerFixture(
-            temporary: temporary, root: root, disk: FileBrowserThumbnailDiskCache(directory: temporary.file("cache")),
+            temporary: temporary, root: root, disk: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache"))),
             loader: ScriptedVideoLoader(result)
         )
     }
@@ -240,6 +240,22 @@ struct FileBrowserVideoThumbnailTests {
         warmer.update(roots: roots, isEnabled: true)
         await warmer.awaitCurrentSweep()
         return warmer.lastReport
+    }
+
+    @Test("先に作る役: シークレットフォルダの中の動画は作らない(一覧は FileIO に入る前に読む ―― テストの一覧はタスクの値で、FileIO の中へ届かない)")
+    func videoWarmerSkipsSecretFolders() async throws {
+        let fixture = try warmerFixture("warm-secret")
+        try fixture.video("open.mp4")
+        let hidden = try fixture.video("secret/hidden.mp4")
+        let warmer = fixture.warmer()
+        let secretFolders = SecretFolderStore.Matcher([hidden.deletingLastPathComponent().path])
+
+        let report = await Recording.$secretFoldersForTesting.withValue(secretFolders) {
+            await sweep(warmer, roots: [fixture.root])
+        }
+        #expect(report?.generated.map(\.lastPathComponent) == ["open.mp4"])
+        let key = try #require(FileBrowserThumbnailKey.ofVideo(hidden, mountTable: MountTable.current()))
+        #expect(await !fixture.disk.contains(key))
     }
 
     @Test("先に作る役: サブフォルダの動画まで作ってディスクに入れる。作り済みは次の掃引で飛ばす")
@@ -275,7 +291,7 @@ struct FileBrowserVideoThumbnailTests {
             let filler = directory.appendingPathComponent("zz/filler.jpg")
             try FileManager.default.createDirectory(at: filler.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(count: usage).write(to: filler)
-            let cache = FileBrowserThumbnailDiskCache(directory: directory, configuration: .init(isEnabled: true, maxTotalBytes: limit))
+            let cache = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: directory), configuration: .init(isEnabled: true, maxTotalBytes: limit))
             let warmer = FileBrowserVideoThumbnailWarmer(
                 dependencies: .init(
                     diskCache: cache, loader: fixture.loader, isRemote: { _ in false }, isDataless: { _ in false },
@@ -345,12 +361,13 @@ struct FileBrowserVideoThumbnailTests {
         let desktop = MountTable.normalized(fixture.root.appendingPathComponent("Desktop").path)
 
         let fromAbove = FileBrowserVideoThumbnailWarmer.videoFiles(
-            under: fixture.root, protectedPrefixes: [desktop], isRemote: { _ in false }
+            under: fixture.root, protectedPrefixes: [desktop], isRemote: { _ in false }, secretFolders: .init([])
         )
         #expect(fromAbove.map(\.lastPathComponent) == ["open.mp4"])
 
         let fromInside = FileBrowserVideoThumbnailWarmer.videoFiles(
-            under: fixture.root.appendingPathComponent("Desktop/Movies"), protectedPrefixes: [desktop], isRemote: { _ in false }
+            under: fixture.root.appendingPathComponent("Desktop/Movies"), protectedPrefixes: [desktop], isRemote: { _ in false },
+            secretFolders: .init([])
         )
         #expect(fromInside.map(\.lastPathComponent) == ["deeper.mp4"])
     }

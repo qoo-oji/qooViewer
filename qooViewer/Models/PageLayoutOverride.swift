@@ -27,7 +27,7 @@ import SwiftData
 /// 既存行の有無を確認してから分岐しているため、同じ(bookID, pageKey)の組み合わせで重複行が
 /// 作られることは無い)ため、SwiftData側の一意制約に頼る必要が無い。
 @Model
-final class PageLayoutOverride {
+nonisolated final class PageLayoutOverride {
     /// bookID + pageKeyを合成したキー(重複防止用のDB制約としてではなく、デバッグ・ログ表示上の
     /// 識別子として残している)。区切り文字にはパス文字列に出現しないNUL文字を使う
     /// (makeCompositeKey参照)。**保存して読み直すと、NULの手前で切れた値(bookIDだけ)が戻ってくる**
@@ -46,13 +46,7 @@ final class PageLayoutOverride {
         self.updatedAt = Date()
     }
 
-    var state: PageLayoutState {
-        get { PageLayoutState(rawValue: stateRaw) ?? .single }
-        set {
-            stateRaw = newValue.rawValue
-            updatedAt = Date()
-        }
-    }
+    // 状態の計算した欄(書くと更新日を進める)は、値の型 `PageLayoutRow` へ移した(2026-12-14、DB 操作の共通部品化の段 3)。
 
     /// bookIDとpageKeyはどちらも任意のファイルパス/エントリパス由来の文字列で、区切りに
     /// 使えそうな"/"や"#"は普通に出現しうる。ファイルパスに現れることのないNUL文字(\u{0})を

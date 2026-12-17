@@ -271,7 +271,7 @@ struct FileBrowserNameEditingTests {
 
         init(fixture: Fixture) throws {
             let provider = FileBrowserThumbnailProvider(
-                diskCache: FileBrowserThumbnailDiskCache(directory: fixture.temporary.file("thumbnails"))
+                diskCache: FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: fixture.temporary.file("thumbnails")))
             )
             view = FileBrowserIconView(
                 state: fixture.state, actions: fixture.actions, thumbnails: provider, thumbnailRevision: 0, includesVideo: false,

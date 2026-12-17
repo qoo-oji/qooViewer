@@ -245,8 +245,8 @@ struct SidePanelLibraryTreeSection: View {
 
     /// そのコレクションの本の並び(ツリーに見えている並び。ホームのコレクションと同じ並べ替え)を載せた要求を作る。
     /// 並びは押した時点で写し取る(確かめを待った後にモデルを読まない ―― その間に消えていることがある)。
-    private func requestMaker(opening item: CollectionItem) -> (URL) -> BookOpenRequest {
-        let items = item.collection.flatMap { collection in
+    private func requestMaker(opening item: CollectionItemRow) -> (URL) -> BookOpenRequest {
+        let items = item.collectionID.flatMap { collectionStore?.collection(withID: $0) }.flatMap { collection in
             collectionStore?.leadingItems(in: collection, sort: itemSort, limit: .max)
         } ?? []
         let sequence = BookSequence.collection(items, opening: item)
@@ -260,7 +260,7 @@ struct SidePanelLibraryTreeSection: View {
     /// 待った後は、ライブラリ機能が ON のままか(このツリーはライブラリ機能の一部)と、`stillWanted` があればそれを確かめる
     /// (2026-10-04 の監査 SP-10)。
     private func withResolvedURL(
-        _ item: CollectionItem, stillWanted: (@MainActor () -> Bool)? = nil,
+        _ item: CollectionItemRow, stillWanted: (@MainActor () -> Bool)? = nil,
         perform body: @escaping @MainActor (URL) -> Void
     ) {
         let preferences = preferences

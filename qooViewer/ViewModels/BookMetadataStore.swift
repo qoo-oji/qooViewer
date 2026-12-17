@@ -3,22 +3,17 @@ import SwiftData
 import Combine
 import QooMetaKit
 
-/// 書誌メタデータ(BookMetadata)の永続化・操作を、特定の本に限らず横断的に担当する。
-/// LayoutStore/BookmarkStoreと同じ設計(SwiftDataを直接操作し、変更を
-/// Notification.Name.bookMetadataDidChange経由で他のウインドウ/ViewerViewModelへ伝える)を
-/// 踏襲する。
+/// 書誌メタデータ(行の値の型 `BookMetadataRow`)の操作を、特定の本に限らず横断的に担当する。
+/// 行は保存データの行の窓口(`Records`)を通して読み書きし(2026-12-14、DB 操作の共通部品化の段 4 ―― 以前はSwiftDataを直接操作し、
+/// 全件の写しを自分で持っていた)、変更をNotification.Name.bookMetadataDidChange経由で他のウインドウ/ViewerViewModelへ伝える
+/// (LayoutStore/BookmarkStoreと同じ設計)。
 ///
 /// このクラス自体は「本を開いているかどうか」を意識しない。今開いている本のツールバー表示への
 /// 反映は、ViewerViewModel側がbookMetadataDidChangeを購読して行う。
-///
-/// ModelContextはBookmarkStore/LayoutStoreと同じ、アプリ全体で1つだけの
-/// `QooViewerApp.modelContainer.mainContext`を共有する(CLAUDE.md / QooViewerApp.init()の
-/// コメント参照。コンテキストを分けると、一方のコンテキストのオブジェクトに対する更新・削除が
-/// もう一方に反映されず静かに失敗する)。
 @MainActor
 final class BookMetadataStore: ObservableObject {
-    /// 共有の 1 つ(CLAUDE.md「SwiftData persistence」)。AppState が本を開いたときの読書位置の付け替えにも使う。
-    let modelContext: ModelContext
+    /// 保存データの行の窓口(メタデータの表はここを通す。段 4)。
+    private let rows: Records
 
     /// この起動の間に利用者が消した行(「メタデータを削除」・保存データの削除)。スマートライブラリはこれを作り直さない
     /// (docs/07 の約束。2026-09-22 の監査: 以前は自分がこの起動中に書いた本しか覚えておらず、削除の知らせで走った集め直しが
@@ -29,8 +24,8 @@ final class BookMetadataStore: ObservableObject {
     /// メタデータが登録されている本のbookID一覧。「メタデータの編集」ウインドウの行の
     /// 色分け、およびEPUB/PDF出力ウインドウの対象判定・インジケータ表示に使う。
     ///
-    /// LayoutStore.layoutBookIDsと同じく、このストアがBookMetadataの唯一の書き込み口である
-    /// ことを前提に、各更新メソッドの最後で(saveAndNotify経由で)更新する。
+    /// LayoutStore.layoutBookIDsと同じく、このストアがメタデータの表の唯一の書き込み口である
+    /// ことを前提に、各更新メソッドの最後で(notifyChanged経由で)更新する。
     @Published private(set) var registeredBookIDs: Set<String> = []
 
     /// 「メタデータのどれかが変わった」ことだけを表す通し番号。**値そのものに意味は無い**
@@ -42,40 +37,30 @@ final class BookMetadataStore: ObservableObject {
     /// ため、1フレームだけ古い文字が出うる。
     @Published private(set) var revision: UInt64 = 0
 
-    /// 全件フェッチ結果をbookIDで引ける形にしてキャッシュしたもの。nilは「キャッシュ未構築」。
-    /// LayoutStore.cachedSettingsByBookIDと同じ考え方・同じ理由(絞り込みフェッチではなく
-    /// 全件フェッチ+Swift側での仕分け、かつinsert/deleteのたびに差分だけをキャッシュへ反映)。
-    private var cachedByBookID: [String: BookMetadata]?
-
-    init(modelContext: ModelContext) {
-        self.modelContext = modelContext
-        registeredBookIDs = Set(metadataByBookID().keys)
+    init(rows: Records) {
+        self.rows = rows
+        registeredBookIDs = Set(rows.all(BookMetadataRow.self).map(\.row.bookID))
     }
 
     // MARK: - 読み取り
 
-    /// 指定したbookIDの登録済みメタデータ(未登録ならnil)。
-    private func metadataByBookID() -> [String: BookMetadata] {
-        if let cachedByBookID { return cachedByBookID }
-        let fetched = (try? modelContext.fetch(FetchDescriptor<BookMetadata>())) ?? []
-        var byBookID: [String: BookMetadata] = [:]
-        byBookID.reserveCapacity(fetched.count)
-        // 同じbookIDの行が万一複数あった場合は、フェッチ順で最初の1件を採用する
-        // (LayoutStore.settingsByBookIDと同じ扱い)。
-        for metadata in fetched where byBookID[metadata.bookID] == nil {
-            byBookID[metadata.bookID] = metadata
-        }
-        cachedByBookID = byBookID
-        return byBookID
+    /// その本の行と id(未登録ならnil)。
+    private func entry(forBookID bookID: String) -> (id: RecordID, row: BookMetadataRow)? {
+        rows.rows(BookMetadataRow.self, bookID: bookID).first
     }
 
-    func metadata(forBookID bookID: String) -> BookMetadata? {
-        metadataByBookID()[bookID]
+    /// 全部の行。全部の行をなめるので、ループの中で呼ばない(起動・控えの作り直し・刈り込み・付け替えの計画の材料)。
+    private func allEntries() -> [(id: RecordID, row: BookMetadataRow)] {
+        rows.all(BookMetadataRow.self)
+    }
+
+    func metadata(forBookID bookID: String) -> BookMetadataRow? {
+        entry(forBookID: bookID)?.row
     }
 
     /// 登録済みのメタデータ全件(順不同)。JSONエクスポートなど、横断的に扱う経路でのみ使う。
-    func allMetadata() -> [BookMetadata] {
-        Array(metadataByBookID().values)
+    func allMetadata() -> [BookMetadataRow] {
+        allEntries().map(\.row)
     }
 
     /// その本の行を、qooMeta との受け渡しの形で(ロックと直した欄つき)。
@@ -91,7 +76,7 @@ final class BookMetadataStore: ObservableObject {
     /// (識別子・ブックマーク・取り込みの印だけを書く口は進めないが、それらは受け渡しの形に入っていない)。
     func allRecords() -> [String: BookMetadataRecord] {
         if let cachedRecords, cachedRecords.revision == revision { return cachedRecords.records }
-        let records = metadataByBookID().mapValues(\.record)
+        let records = Dictionary(allEntries().map { ($0.row.bookID, $0.row.record) }, uniquingKeysWith: { chosen, _ in chosen })
         cachedRecords = (revision, records)
         return records
     }
@@ -117,13 +102,13 @@ final class BookMetadataStore: ObservableObject {
     ///   本の URL を受け取り、ここでメインで作っていた)。一覧から登録する場合など、手元に無い場合はnilでよい。
     @discardableResult
     func upsert(bookID: String, values: BookMetadataValues, anchors: BookRowAnchors? = nil,
-                fieldsVersion: Int = BookMetadata.currentFieldsVersion) -> BookMetadata? {
-        switch applyUpsert(bookID: bookID, values: values, anchors: anchors, fieldsVersion: fieldsVersion) {
+                fieldsVersion: Int = BookMetadataRow.currentFieldsVersion, recording: Recording) -> BookMetadataRow? {
+        switch applyUpsert(bookID: bookID, values: values, anchors: anchors, fieldsVersion: fieldsVersion, recording: recording) {
         case .updated(let metadata):
-            saveAndNotify(bookID: bookID)
+            notifyChanged(bookID: bookID)
             return metadata
         case .removed:
-            saveAndNotify(bookID: bookID)
+            notifyChanged(bookID: bookID)
             return nil
         case .noChange:
             return nil
@@ -135,7 +120,7 @@ final class BookMetadataStore: ObservableObject {
     ///
     /// `volumeSort` は巻数(並べ替え用)。EPUB/PDF/ComicInfo からの取り込みは、ファイルに書かれた巻数が
     /// 「シリーズの中の位置」の数なので、それを渡す(書き出しは並べ替え用の数を書くため、書き出したファイルを
-    /// 読み込み直したときに並べ替え用の数として戻す。BookMetadata.exportableVolumeSort)。nil なら、巻数が
+    /// 読み込み直したときに並べ替え用の数として戻す。BookMetadataRow.exportableVolumeSort)。nil なら、巻数が
     /// 変わったときに捨てるだけ。
     @discardableResult
     func upsert(
@@ -145,14 +130,15 @@ final class BookMetadataStore: ObservableObject {
         series: String,
         seriesIndex: String,
         volumeSort: Double? = nil,
-        anchors: BookRowAnchors? = nil
-    ) -> BookMetadata? {
+        anchors: BookRowAnchors? = nil,
+        recording: Recording
+    ) -> BookMetadataRow? {
         // 4 つの欄だけの登録は、以前の版の欄の登録と同じ扱い(空の欄を埋めるかを、メタデータの編集ウインドウで尋ねる)。
         // 既にいまの版の行なら、その版のまま。
         upsert(bookID: bookID, values: mergedLegacyValues(bookID: bookID, author: author, title: title,
                                                          series: series, seriesIndex: seriesIndex,
                                                          volumeSort: volumeSort),
-               anchors: anchors, fieldsVersion: metadata(forBookID: bookID)?.fieldsVersion ?? 0)
+               anchors: anchors, fieldsVersion: metadata(forBookID: bookID)?.fieldsVersion ?? 0, recording: recording)
     }
 
     /// 4 つの欄を、既にある行のほかの欄に重ねたもの。
@@ -193,10 +179,9 @@ final class BookMetadataStore: ObservableObject {
             if let values = entry.values {
                 outcome = applyUpsert(bookID: entry.bookID, values: values, anchors: entry.anchors,
                                       fieldsVersion: entry.fieldsVersion, state: entry.state,
-                                      onlyIfUnlocked: entry.onlyIfUnlocked)
-            } else if let existing = metadata(forBookID: entry.bookID) {
-                modelContext.delete(existing)
-                cachedByBookID?[entry.bookID] = nil
+                                      onlyIfUnlocked: entry.onlyIfUnlocked, recording: entry.recording)
+            } else if let existing = self.entry(forBookID: entry.bookID) {
+                rows.delete([existing.id])
                 deletedThisSession.insert(entry.bookID)
                 outcome = .removed
             } else {
@@ -214,18 +199,11 @@ final class BookMetadataStore: ObservableObject {
         }
         guard !changedBookIDs.isEmpty else { return 0 }
 
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("upsertAll() failed for \(changedBookIDs.count) book(s): \(error)")
-        }
         // `registeredBookIDs` は写しの上で直してから 1 度だけ差し替える(`@Published` の集合へ 1 件ずつ入れると、そのたびに
         // 知らせが飛ぶ。2,207 件の初回登録でここだけ 76 ms だった ―― 2026-09-22 の 2 回目の監査の実測)。
-        let byBookID = metadataByBookID()
         var registered = registeredBookIDs
         for bookID in changedBookIDs {
-            if byBookID[bookID] != nil {
+            if entry(forBookID: bookID) != nil {
                 registered.insert(bookID)
             } else {
                 registered.remove(bookID)
@@ -277,7 +255,7 @@ final class BookMetadataStore: ObservableObject {
         let values: BookMetadataValues?
         /// 分かる場合は本の場所の手がかり(upsert(...)のanchorsと同じ意味。メインの外で作ったもの)。
         let anchors: BookRowAnchors?
-        /// 欄の版(BookMetadata.fieldsVersion)。以前の保存データの JSON から読んだ行は 0。
+        /// 欄の版(BookMetadataRow.fieldsVersion)。以前の保存データの JSON から読んだ行は 0。
         let fieldsVersion: Int
         /// ロックと直した欄。nil なら今の行のまま(新しい行は、`onlyIfUnlocked` でなければロックして作る ―― 保存データの
         /// 読み込みのように、利用者が登録した値を入れる経路)。
@@ -285,10 +263,13 @@ final class BookMetadataStore: ObservableObject {
         /// ファイル名から読み直した値を書く経路(規則の変更・スマートライブラリ)。**ロックした行には書かない**。
         /// 新しい行はロックせずに作る。
         var onlyIfUnlocked = false
+        /// 記録するか(窓口の書く口へ渡す。本ごとに決める ―― `Recording.of`)。`values` が nil(登録を外す)の件は見ない。
+        let recording: Recording
 
         init(bookID: String, values: BookMetadataValues?, anchors: BookRowAnchors? = nil,
-             fieldsVersion: Int = BookMetadata.currentFieldsVersion, state: BookMetadataRowState? = nil,
-             onlyIfUnlocked: Bool = false) {
+             fieldsVersion: Int = BookMetadataRow.currentFieldsVersion, state: BookMetadataRowState? = nil,
+             onlyIfUnlocked: Bool = false, recording: Recording) {
+            self.recording = recording
             self.bookID = bookID
             self.values = values
             self.anchors = anchors
@@ -300,7 +281,7 @@ final class BookMetadataStore: ObservableObject {
 
     /// 1件ぶんの登録内容を反映する。**save()も通知も行わない**(呼び出し側がまとめて行う)。
     private enum UpsertOutcome {
-        case updated(BookMetadata)
+        case updated(BookMetadataRow)
         /// すべての欄が空だったため、既存の行を削除した。
         case removed
         /// すべての欄が空で、かつ元から行が無かった(DBに触れていない)。値が同じだった場合も。
@@ -309,39 +290,42 @@ final class BookMetadataStore: ObservableObject {
 
     private func applyUpsert(bookID: String, values: BookMetadataValues, anchors: BookRowAnchors?,
                              fieldsVersion: Int, state: BookMetadataRowState? = nil,
-                             onlyIfUnlocked: Bool = false) -> UpsertOutcome {
+                             onlyIfUnlocked: Bool = false, recording: Recording) -> UpsertOutcome {
+        // 記録しない本では何も変えない(空の値での削除も ―― 登録を外す操作は upsertAll の nil の件と delete が受け持つ)。
+        guard recording == .kept else { return .noChange }
         let values = values.trimmed
-        if onlyIfUnlocked, metadata(forBookID: bookID)?.isLocked == true { return .noChange }
+        let existing = entry(forBookID: bookID)
+        if onlyIfUnlocked, existing?.row.isLocked == true { return .noChange }
 
         guard !values.isEmpty else {
-            guard let existing = metadata(forBookID: bookID) else { return .noChange }
-            modelContext.delete(existing)
-            cachedByBookID?[bookID] = nil
+            guard let existing else { return .noChange }
+            rows.delete([existing.id])
             return .removed
         }
 
-        if let existing = metadata(forBookID: bookID) {
+        if let existing {
             // 同じ値なら書かない(メタデータの編集ウインドウは、行が変わるたびに登録済みの本を書き直す)。
-            let unchanged = existing.values == values && existing.fieldsVersion == fieldsVersion
-                && (state == nil || existing.rowState == state)
+            let unchanged = existing.row.values == values && existing.row.fieldsVersion == fieldsVersion
+                && (state == nil || existing.row.rowState == state)
             if !unchanged {
-                existing.values = values
-                existing.fieldsVersion = fieldsVersion
-                if let state { existing.apply(state) }
-                existing.updatedAt = Date()
+                rows.update(BookMetadataRow.self, id: existing.id, recording: recording) { row in
+                    row.values = values
+                    row.fieldsVersion = fieldsVersion
+                    if let state { row.apply(state) }
+                    row.updatedAt = Date()
+                }
             }
             // 識別子・ブックマークは記録へ(窓口 C。識別子は持っていないときだけ書き足す決まりは記録の側)。
-            let filled = anchors.map { records.register(bookID, anchors: $0, owner: .metadata) } ?? false
-            return unchanged && !filled ? .noChange : .updated(existing)
+            let filled = anchors.map { records.register(bookID, anchors: $0, owner: .metadata, recording: recording) } ?? false
+            return unchanged && !filled ? .noChange : .updated(metadata(forBookID: bookID) ?? existing.row)
         }
 
-        let created = BookMetadata(bookID: bookID)
-        records.register(bookID, anchors: anchors, owner: .metadata)
+        var created = BookMetadataRow(bookID: bookID)
         created.values = values
         created.fieldsVersion = fieldsVersion
         created.apply(state ?? (onlyIfUnlocked ? BookMetadataRowState(isLocked: false) : .locked))
-        modelContext.insert(created)
-        cachedByBookID?[bookID] = created
+        // 手がかりは行ではなく記録へ(窓口 C。札は行を作る口が付ける ―― 段 8)。
+        rows.insert(created, anchors: anchors, recording: recording)
         // ファイル名の読みだけの書き手(スマートライブラリ・規則の読み直し)以外が作ったら、消した印を外す。
         if !onlyIfUnlocked { deletedThisSession.remove(bookID) }
         return .updated(created)
@@ -355,7 +339,7 @@ final class BookMetadataStore: ObservableObject {
     /// - Returns: 取り込んだか。
     @discardableResult
     func importSourceMetadata(bookID: String, source: SourceBookMetadata, rules: CompiledRules,
-                              anchors: BookRowAnchors? = nil) -> Bool {
+                              anchors: BookRowAnchors? = nil, recording: Recording) -> Bool {
         let row = metadata(forBookID: bookID)
         guard row?.isLocked != true, row?.didImportSourceMetadata != true else { return false }
         let current = row?.rowState ?? BookMetadataRowState(isLocked: false)
@@ -363,31 +347,28 @@ final class BookMetadataStore: ObservableObject {
         state.edits = MetadataParsing.merging(source, into: current.edits)
         let values = MetadataParsing.values(forBookID: bookID, edits: state.edits, ruleSet: state.ruleSet, rules: rules)
         let outcome = applyUpsert(bookID: bookID, values: values, anchors: anchors,
-                                  fieldsVersion: BookMetadata.currentFieldsVersion, state: state)
-        guard let imported = metadata(forBookID: bookID) else {
-            if case .removed = outcome { saveAndNotify(bookID: bookID) }
+                                  fieldsVersion: BookMetadataRow.currentFieldsVersion, state: state, recording: recording)
+        guard let imported = entry(forBookID: bookID) else {
+            if case .removed = outcome { notifyChanged(bookID: bookID) }
             return false
         }
-        imported.didImportSourceMetadata = true
-        saveAndNotify(bookID: bookID)
+        rows.update(BookMetadataRow.self, id: imported.id, recording: recording) { $0.didImportSourceMetadata = true }
+        notifyChanged(bookID: bookID)
         return true
     }
 
     /// ファイルの書誌情報を取り込み済みの印を立てる(保存データの JSON の読み込み。`ExportedBookMetadataEntry.importedSourceMetadata`)。
     /// ロックした行にも立てる(外したときに取り込み直さないように)。
+    /// 印は今ある行に立てるだけ(行を作らない。読み込みが記録しなかった本には行が無い)なので、記録する側で書く。
     func markSourceMetadataImported(_ bookIDs: Set<String>) {
-        let rows = bookIDs.compactMap { metadata(forBookID: $0) }.filter { !$0.didImportSourceMetadata }
-        guard !rows.isEmpty else { return }
-        for row in rows { row.didImportSourceMetadata = true }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("markSourceMetadataImported() failed for \(rows.count) book(s): \(error)")
+        let targets = bookIDs.compactMap { entry(forBookID: $0) }.filter { !$0.row.didImportSourceMetadata }
+        guard !targets.isEmpty else { return }
+        for target in targets {
+            rows.update(BookMetadataRow.self, id: target.id, recording: .kept) { $0.didImportSourceMetadata = true }
         }
     }
 
-    /// ほかに覚えている理由の無い、ファイル名の読みだけの行を消す(`BookMetadata.isParsedOnly`。2026-09-22 の 2 回目の監査の 3)。
+    /// ほかに覚えている理由の無い、ファイル名の読みだけの行を消す(`BookMetadataRow.isParsedOnly`。2026-09-22 の 2 回目の監査の 3)。
     ///
     /// 解析した本はすべて行を持つ(本を開いた・スマートライブラリに並んだ・メタデータの編集ウインドウに並んだ)が、読書位置
     /// (「データを保持する本の数」で間引かれる)と違い、行は間引かれなかった。メタデータの編集ウインドウの一覧は「このアプリが
@@ -405,23 +386,15 @@ final class BookMetadataStore: ObservableObject {
     ///   古いパスの行がメタデータの編集ウインドウに灰色で残り続けた)。nil(一覧が無い・探しきれていない)なら今までどおり残す。
     func pruneParsedOnlyRows(keeping known: Set<String>, keepingFolders folders: [String],
                              folderBooks: Set<String>? = nil) -> Int {
-        let targets = metadataByBookID().values.filter { row in
+        let targets = allEntries().filter { target in
+            let row = target.row
             guard row.isParsedOnly, !known.contains(row.bookID) else { return false }
             guard folders.contains(where: { MountTable.path(row.bookID, isAtOrUnder: $0) }) else { return true }
             return folderBooks.map { !$0.contains(row.bookID) } ?? false
         }
         guard !targets.isEmpty else { return 0 }
-        for row in targets {
-            cachedByBookID?[row.bookID] = nil
-            modelContext.delete(row)
-        }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("pruneParsedOnlyRows() failed for \(targets.count) book(s): \(error)")
-        }
-        registeredBookIDs.subtract(targets.map(\.bookID))
+        rows.delete(targets.map(\.id))
+        registeredBookIDs.subtract(targets.map(\.row.bookID))
         revision &+= 1
         NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
         return targets.count
@@ -429,7 +402,7 @@ final class BookMetadataStore: ObservableObject {
 
     /// 以前の版の欄で登録した行(`fieldsVersion` がいまより古い)の bookID。
     var outdatedFieldBookIDs: Set<String> {
-        Set(metadataByBookID().values.filter { $0.fieldsVersion < BookMetadata.currentFieldsVersion }.map(\.bookID))
+        Set(allEntries().map(\.row).filter { $0.fieldsVersion < BookMetadataRow.currentFieldsVersion }.map(\.bookID))
     }
 
     /// 以前の版の欄で登録した行の、**空の欄だけ**をファイル名から読んだ値で埋める(登録した値はそのまま)。
@@ -439,7 +412,8 @@ final class BookMetadataStore: ObservableObject {
     func fillMissingFields(of bookIDs: some Sequence<String>, reading: (String) -> BookMetadataValues) -> Int {
         var count = 0
         for bookID in bookIDs {
-            guard let row = metadata(forBookID: bookID), row.fieldsVersion < BookMetadata.currentFieldsVersion else { continue }
+            guard let found = entry(forBookID: bookID), found.row.fieldsVersion < BookMetadataRow.currentFieldsVersion else { continue }
+            let row = found.row
             let read = reading(bookID)
             var values = row.values
             if values.genre.isEmpty { values.genre = read.genre }
@@ -452,18 +426,15 @@ final class BookMetadataStore: ObservableObject {
             if values.authors.count <= 1, read.authors.count > 1, read.authors.first == values.authors.first ?? read.authors.first {
                 values.authors = read.authors
             }
-            row.values = values
-            row.fieldsVersion = BookMetadata.currentFieldsVersion
-            row.updatedAt = Date()
+            // 今ある行の空の欄を埋めて版を上げるだけ(行を作らない)。
+            rows.update(BookMetadataRow.self, id: found.id, recording: .kept) {
+                $0.values = values
+                $0.fieldsVersion = BookMetadataRow.currentFieldsVersion
+                $0.updatedAt = Date()
+            }
             count += 1
         }
         guard count > 0 else { return 0 }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("fillMissingFields() failed for \(count) book(s): \(error)")
-        }
         revision &+= 1
         NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
         return count
@@ -471,28 +442,10 @@ final class BookMetadataStore: ObservableObject {
 
     /// 登録を解除する(未登録なら何もしない)。
     func delete(forBookID bookID: String) {
-        guard let existing = metadata(forBookID: bookID) else { return }
-        modelContext.delete(existing)
-        cachedByBookID?[bookID] = nil
+        guard let existing = entry(forBookID: bookID) else { return }
+        rows.delete([existing.id])
         deletedThisSession.insert(bookID)
-        saveAndNotify(bookID: bookID)
-    }
-
-    /// 全件削除(環境設定「リセット」タブ、およびJSONインポートの「置き換え」用)。
-    func deleteAllMetadata() {
-        do {
-            try modelContext.delete(model: BookMetadata.self)
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("deleteAllMetadata() failed: \(error)")
-        }
-        // 一括削除はどの行が消えたかを個別に追えないため、キャッシュは「空」として作り直す
-        // (LayoutStore.deleteAllLayoutDataと同じ理由)。
-        cachedByBookID = [:]
-        registeredBookIDs = []
-        revision &+= 1
-        NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
+        notifyChanged(bookID: bookID)
     }
 
     // MARK: - bookIDの追従・URL解決
@@ -501,7 +454,7 @@ final class BookMetadataStore: ObservableObject {
     /// リネームされた場合でも登録内容を引き継げるようにする(ボリュームを跨いだ移動は諦める)。
     /// LayoutStore.reconcileBookIDIfMoved(book:)と同じ考え方。AppState.open(url:)から、本を
     /// 開くたびに呼ばれる想定。
-    /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState が読書位置を同じ先へ付け替えるのに使う。
+    /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState がこの元のパスで、4 つのストア・読書位置・記録をまとめて付け替える(`BookRecordRelocator.relocate`)。
     @discardableResult
     ///
     /// 新しいパスに**ファイル名の読みだけの行**(`isParsedOnly`)があれば、古い行(ロック・直した欄のあるもの)で置き換える
@@ -513,72 +466,47 @@ final class BookMetadataStore: ObservableObject {
         if let current, !current.isParsedOnly { return nil }
         // 同じiノードを指す行が過去のパスぶん複数残っている場合に備えて、最後に更新された
         // 行を選ぶ(LayoutStoreと同じ基準)。新しいパスに読みだけの行があるときは、読みだけではない行だけを候補にする。
-        let byBookID = metadataByBookID()
-        guard let matched = candidates.filter({ $0 != book.id }).compactMap({ byBookID[$0] })
+        guard let matched = candidates.filter({ $0 != book.id }).compactMap({ metadata(forBookID: $0) })
             .filter({ current == nil || !$0.isParsedOnly })
             .max(by: { $0.updatedAt < $1.updatedAt })
         else { return nil }
 
-        if let current {
-            modelContext.delete(current)
-            cachedByBookID?[book.id] = nil
-        }
+        // 付け替えは窓口が行う(新しいパスの読みだけの行を消してから動かすのも、窓口の置き換えの決まり `yieldsToRelocatedRow`。
+        // 段 4 ―― 以前はここで行を消し、`bookID` を書き換えていた)。開いたときの付け替えは更新日を今にする(以前と同じ。
+        // アプリの中の移動の `applyBookRelocation` は以前から進めない)。
         let oldBookID = matched.bookID
+        guard rows.rekeyBooks([oldBookID: book.id], in: [BookMetadataRow.self])[oldBookID] == book.id,
+              let moved = entry(forBookID: book.id)
+        else { return nil }
+        rows.update(BookMetadataRow.self, id: moved.id, recording: .kept) { $0.updatedAt = Date() }
         if !matched.isLocked {
             NotificationCenter.default.post(name: .bookMetadataUnlockedRowsRelocated, object: self)
         }
-        matched.bookID = book.id
-        matched.updatedAt = Date()
-        // bookIDはキャッシュ辞書のキーそのものなので、旧キーから新キーへ移す。
-        cachedByBookID?[oldBookID] = nil
-        cachedByBookID?[book.id] = matched
         registeredBookIDs.remove(oldBookID)
         // `allRecords()` の控えは古いパスの項目も外す(書いた本だけを差し替える控えなので、ここで言わないと古いパスの項目が残り、
         // メタデータ生成が実在しないパスに行を作り直していた ―― 2026-10-05 のコードレビュー)。
-        saveAndNotify(bookID: book.id, alsoChanging: [oldBookID])
+        notifyChanged(bookID: book.id, alsoChanging: [oldBookID])
         return oldBookID
     }
 
     /// 行のある本の `bookID`(アプリ自身が移した本の付け替えの材料。BookRelocationPlan)。
-    var knownBookIDs: Set<String> { Set(metadataByBookID().keys) }
+    var knownBookIDs: Set<String> { Set(rows.all(BookMetadataRow.self).map(\.row.bookID)) }
 
     /// アプリ自身が移した・名前を変えた本のメタデータを新しいパスへ付け替える(BookRelocationPlan の型コメント)。
     /// - Returns: 付け替えた本の数。
     @discardableResult
     func applyBookRelocation(_ plan: BookRelocationPlan) -> Int {
-        let byBookID = metadataByBookID()
-        var relocated = 0
-        var relocatedUnlocked = false
-        // 新しいパスに読みだけの行があり、その行がこの付け替えで出ていかないなら、古い行(ロック・直した欄のあるもの)で置き換える
-        // (reconcileBookIDIfMoved と同じ決まり)。先に消してから、動かす組を決める。
-        var present = Set(byBookID.keys)
-        for (old, new) in plan.bookIDs {
-            guard let row = byBookID[old], let existing = byBookID[new], plan.bookIDs[new] == nil,
-                  existing.isParsedOnly, !row.isParsedOnly, present.contains(new) else { continue }
-            modelContext.delete(existing)
-            present.remove(new)
-        }
-        // 実際に動かす組は、付け替えの後の姿で決める(BookRelocationPlan.moves。連なる改名・入れ替えで取り残さない)。
-        for (old, new) in plan.moves(present: present) {
-            guard let row = byBookID[old] else { continue }
-            row.bookID = new
-            if !row.isLocked { relocatedUnlocked = true }
-            relocated += 1
-        }
-        guard relocated > 0 else { return 0 }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("applyBookRelocation() failed: \(error)")
-        }
-        // 鍵(bookID)を書き換えたので、辞書のキャッシュは捨てて読み直す。
-        cachedByBookID = nil
-        registeredBookIDs = Set(metadataByBookID().keys)
+        // 動かす組は窓口が付け替えの後の姿で決める(BookRelocationPlan.moves。連なる改名・入れ替えで取り残さない)。新しいパスに
+        // 読みだけの行があり、その行がこの付け替えで出ていかないなら、古い行(ロック・直した欄のあるもの)で置き換えるのも窓口の
+        // 決まり(`yieldsToRelocatedRow`。reconcileBookIDIfMoved と同じ。段 4 ―― 以前はここで行を消し、`bookID` を書き換えていた)。
+        let moved = rows.rekeyBooks(plan.bookIDs, in: [BookMetadataRow.self])
+        guard !moved.isEmpty else { return 0 }
+        let relocatedUnlocked = moved.values.contains { metadata(forBookID: $0)?.isLocked == false }
+        registeredBookIDs = knownBookIDs
         revision &+= 1
         NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
         if relocatedUnlocked { NotificationCenter.default.post(name: .bookMetadataUnlockedRowsRelocated, object: self) }
-        return relocated
+        return moved.count
     }
 
     /// ファイルノード識別子・セキュリティスコープ付きブックマークを持たない行について、
@@ -586,25 +514,13 @@ final class BookMetadataStore: ObservableObject {
     /// ItemRecords.register の識別子の決まり(無いか UUID が無いときだけ書く)と同じ考え方。
     /// - Parameter anchors: 本を開いたときにメインの外で求めた手がかり(`MangaBook.recordAnchors`。2026-10-11 の規約監査 ――
     ///   以前は本の URL を受け取り、ここでメインでブックマークを作っていた)。
-    func backfillIdentifiers(forBookID bookID: String, anchors: BookRowAnchors) {
-        guard metadata(forBookID: bookID) != nil,
-              records.register(bookID, anchors: anchors, owner: .metadata) else { return }
-        // 行の増減もbookIDの変化も無いため、キャッシュには手を入れなくてよい
-        // (キャッシュが保持しているのはこのmetadata自身と同じ参照)。
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("backfillIdentifiers() failed for bookID=\(bookID): \(error)")
-        }
+    func backfillIdentifiers(forBookID bookID: String, anchors: BookRowAnchors, recording: Recording) {
+        guard metadata(forBookID: bookID) != nil else { return }
+        // 行は変えない(書くのは同定の記録だけ)。
+        records.register(bookID, anchors: anchors, owner: .metadata, recording: recording)
     }
 
     // MARK: - 内部処理
-
-    /// 直近のsave()が失敗した場合のエラーメッセージ(デバッグ用)。
-    /// LayoutStore.lastSaveErrorMessageと同じ目的(try?で握りつぶさず、Console.appから
-    /// 追えるようにしておく)。
-    private(set) var lastSaveErrorMessage: String?
 
     /// 本の場所の手がかり(ブックマークと識別子)。**ファイルに触る**ので、多くの本をまとめて作るときはメインの外で
     /// (`fillLocators`。2026-09-23 の 3 回目の監査の低: メタデータの編集ウインドウの一括の操作で、数千冊ぶんをメインで作っていた)。
@@ -614,32 +530,21 @@ final class BookMetadataStore: ObservableObject {
     }
 
     /// 手がかり(窓口 C の記録)。
-    var records: ItemRecords { ItemRecords(modelContext: modelContext) }
+    var records: ItemRecords { ItemRecords(records: rows) }
 
     /// 手がかりの無い行に、メインの外で作った手がかりを入れる(`upsertAll` の `anchors` と同じく、まだ無いときだけ)。
     /// 行の値・形は変えないので、変更の知らせは出さない。
     func fillLocators(_ locators: [String: BookRowAnchors]) {
-        let byBookID = metadataByBookID()
+        let known = knownBookIDs
         var entries: [String: BookRowAnchors?] = [:]
-        for (bookID, locator) in locators where byBookID[bookID] != nil { entries[bookID] = locator }
-        guard records.register(entries, owner: .metadata) else { return }
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("fillLocators save() failed: \(error)")
-        }
+        for (bookID, locator) in locators where known.contains(bookID) { entries[bookID] = locator }
+        // 書くのは同定の記録だけ(行のある本だけ ―― 上の known)。
+        records.register(entries, owner: .metadata, recording: .kept)
     }
 
     /// - Parameter alsoChanging: `bookID` のほかに行が消えた・移った本(`allRecords()` の控えの差し替えの相手。通知は `bookID` だけ)。
-    private func saveAndNotify(bookID: String, alsoChanging otherBookIDs: [String] = []) {
-        do {
-            try modelContext.save()
-            lastSaveErrorMessage = nil
-        } catch {
-            logSaveFailure("save() failed for bookID=\(bookID): \(error)")
-        }
-        if metadataByBookID()[bookID] != nil {
+    private func notifyChanged(bookID: String, alsoChanging otherBookIDs: [String] = []) {
+        if metadata(forBookID: bookID) != nil {
             registeredBookIDs.insert(bookID)
         } else {
             registeredBookIDs.remove(bookID)
@@ -663,17 +568,7 @@ final class BookMetadataStore: ObservableObject {
         }
         // 控えから手放してから書き換える(辞書を写さずにその場で直す)。
         cachedRecords = nil
-        let byBookID = metadataByBookID()
-        for bookID in bookIDs { records[bookID] = byBookID[bookID]?.record }
+        for bookID in bookIDs { records[bookID] = metadata(forBookID: bookID)?.record }
         cachedRecords = (revision, records)
-    }
-
-    private func logSaveFailure(_ detail: String) {
-        let message = "qooViewer: BookMetadataStore.\(detail)"
-        lastSaveErrorMessage = message
-        #if DEBUG
-        print(message)
-        #endif
-        NSLog("%@", message)
     }
 }

@@ -163,10 +163,18 @@ nonisolated enum CoverImageResolver {
     struct OverrideSnapshot: Sendable {
         /// 本に含まれる既存ページを表紙に指定している場合、そのPageRef.sortKey。
         var coverPageKey: String?
-        /// 利用者が用意した画像を表紙に指定している場合、その保管庫の中のURL
-        /// (CollectionCoverSourceStore)。**アプリ自身の領域なので、セキュリティスコープの
-        /// 開始は要らない。**
-        var imageFileURL: URL?
+        /// 利用者が用意した画像を表紙に指定している場合、その画像。コレクション表紙は保管庫
+        /// (CollectionCoverSourceStore)の文書 ―― **アプリ自身の領域なので、セキュリティスコープの開始は要らない** ――、
+        /// 書き出し用のカバーは利用者のファイル(ブックマークから解いた URL)。
+        var chosenImage: ChosenImage?
+
+        /// 指定した画像の在りか(段 10 ―― 以前はどちらも URL で渡していた。保管庫の中は文書の窓口の参照にする)。
+        enum ChosenImage: Sendable {
+            /// 保管庫の中の画像(コレクション表紙)。
+            case stored(DocumentRef)
+            /// 利用者のファイル(書き出し用のカバー)。
+            case external(URL)
+        }
         /// ページ順序の補正(未設定ならnil)。
         var pageOrderOverride: [String]?
         /// 除外されているページのキー。
@@ -180,14 +188,14 @@ nonisolated enum CoverImageResolver {
 
         init(
             coverPageKey: String? = nil,
-            imageFileURL: URL? = nil,
+            chosenImage: ChosenImage? = nil,
             pageOrderOverride: [String]? = nil,
             excludedKeys: Set<String> = [],
             pageRotations: [String: Int] = [:]
         ) {
             self.pageRotations = pageRotations
             self.coverPageKey = coverPageKey
-            self.imageFileURL = imageFileURL
+            self.chosenImage = chosenImage
             self.pageOrderOverride = pageOrderOverride
             self.excludedKeys = excludedKeys
         }
@@ -225,8 +233,14 @@ nonisolated enum CoverImageResolver {
         //    保管庫はこのアプリ自身の領域なので、セキュリティスコープの開始は要らない。
         //    ファイルを読むのは `FileIO` の上で(2026-10-11 の規約監査。`@concurrent` は協調スレッドプールで走るので、書き出し用の
         //    外部カバー ―― 利用者のファイル ―― が応答しない共有の上だとプールのスレッドを塞いだ)。復号は CPU の仕事なのでここで。
-        if let imageFileURL = snapshot.imageFileURL {
-            guard let data = await FileIO.perform(qos: .utility, { try? Data(contentsOf: imageFileURL) }) else { return nil }
+        if let chosen = snapshot.chosenImage {
+            let data = await FileIO.perform(qos: .utility) { () -> Data? in
+                switch chosen {
+                case .stored(let document): document.read()
+                case .external(let fileURL): try? Data(contentsOf: fileURL)
+                }
+            }
+            guard let data else { return nil }
             return ImageDecoder.decode(data, maxPixelSize: maxPixelSize)
         }
 

@@ -115,7 +115,8 @@ nonisolated struct FileOperationEnvironment: Sendable {
             },
             trashItemSynchronously: { moveIntoTrash($0) },
             replaceJournal: replaceJournal ?? ReplaceBackupJournal(
-                storageURL: trashFolder.deletingLastPathComponent().appendingPathComponent("replace-backups-\(UUID().uuidString).json")
+                document: DocumentRef(folder: DocumentFolder(testRoot: trashFolder.deletingLastPathComponent()),
+                                      name: "replace-backups-\(UUID().uuidString).json")
             )
         )
     }

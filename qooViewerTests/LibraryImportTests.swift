@@ -374,7 +374,7 @@ struct LibraryImportTests {
             .init(bookID: "/nowhere/locked.cbz", values: BookMetadataValues(title: "ロックした題"), state: .locked),
         ])
         library.metadata.markSourceMetadataImported(["/nowhere/unlocked.cbz"])
-        let exported = library.metadata.allMetadata().map(ExportedBookMetadataEntry.init)
+        let exported = library.metadata.allMetadata().map { ExportedBookMetadataEntry($0, identifier: nil) }
         let data = try JSONEncoder().encode(QooLibraryExportFile(metadata: exported))
         let file = try JSONDecoder().decode(QooLibraryExportFile.self, from: data)
 
@@ -490,7 +490,7 @@ struct LibraryImportTests {
         await destination.apply(file, policies: .all(.merge))
 
         #expect(destination.metadata.metadata(forBookID: "/nowhere/current.cbz")?.fieldsVersion
-            == BookMetadata.currentFieldsVersion)
+            == BookMetadataRow.currentFieldsVersion)
         #expect(destination.metadata.metadata(forBookID: "/nowhere/old.cbz")?.fieldsVersion == 0)
         #expect(destination.metadata.outdatedFieldBookIDs == ["/nowhere/old.cbz"])
     }
@@ -502,7 +502,7 @@ struct LibraryImportTests {
                                       authors: authors)
         }
         #expect(entry(authors: nil).importedFieldsVersion == 0)
-        #expect(entry(authors: ["著者", "二人目"]).importedFieldsVersion == BookMetadata.currentFieldsVersion)
+        #expect(entry(authors: ["著者", "二人目"]).importedFieldsVersion == BookMetadataRow.currentFieldsVersion)
     }
 
     @Test("情報の 2 つ目からの値は、書き出して読み込んでも残る(2026-10-01、qooMeta 0.3.0)")
@@ -517,8 +517,8 @@ struct LibraryImportTests {
         origin.metadata.upsert(bookID: "/nowhere/plain.cbz", values: BookMetadataValues(title: "題名だけ"))
 
         let entries = try [
-            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/extra.cbz"))),
-            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/plain.cbz"))),
+            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/extra.cbz")), identifier: nil),
+            ExportedBookMetadataEntry(#require(origin.metadata.metadata(forBookID: "/nowhere/plain.cbz")), identifier: nil),
         ]
         // 1 つずつしか持たない本の行は、前の版と同じ形のまま(新しい鍵を書かない)。
         #expect(!encoded(entries[1]).contains("moreValues"))
@@ -644,9 +644,9 @@ struct LibraryImportTests {
             library.collections.collections(in: target, sort: .nameAscending).first
         )
         #expect(collection.name == "シリーズ")
-        #expect(collection.items.map(\.bookID) == [source.book.id])
+        #expect(library.collections.items(in: collection).map(\.bookID) == [source.book.id])
         // カバーはまだ抽出していない(ウェルカム画面の refill が拾う)。
-        #expect(collection.items.first?.coverState == .pending)
+        #expect(library.collections.items(in: collection).first?.coverState == .pending)
     }
 
     @Test("同期の印は新しく作ったコレクションにだけ入り、既にあるコレクションへ混ぜるときは足すだけのまま")
@@ -662,7 +662,7 @@ struct LibraryImportTests {
         let fresh = try InMemoryLibrary(label: "import-collection-sync-new")
         defer { fresh.close() }
         await fresh.apply(file, policies: .all(.merge))
-        let created = try #require(fresh.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        let created = try #require(fresh.collections.libraries.first { $0.name == "Manga" }.flatMap { fresh.collections.collections(in: $0).first })
         #expect(created.autoFolderPath == folder.path)
         #expect(created.isSynced)
 
@@ -675,15 +675,15 @@ struct LibraryImportTests {
         plain.libraries?[0].collections[0].autoFolderSyncs = nil
         await existing.apply(plain, policies: .all(.merge))
         await existing.apply(file, policies: .all(.merge))
-        let merged = try #require(existing.collections.libraries.first { $0.name == "Manga" }?.collections.first)
+        let merged = try #require(existing.collections.libraries.first { $0.name == "Manga" }.flatMap { existing.collections.collections(in: $0).first })
         #expect(merged.autoFolderPath == folder.path)
         #expect(!merged.isSynced)
 
         // 既にあるコレクションがフォルダと同期していれば、読み込みでも本を足さない(数にも入れない)。
         existing.collections.setAutoFolderSyncs(true, for: merged)
-        existing.collections.remove(merged.items)
+        existing.collections.remove(existing.collections.items(in: merged))
         let summary = await existing.apply(file, policies: .all(.merge))
-        #expect(merged.items.isEmpty)
+        #expect(existing.collections.items(in: merged).isEmpty)
         #expect(summary.collectionsImportedBooks == 0)
 
         // 本が 1 冊も無い(空のフォルダと同期していた)コレクションも、同期の設定ごと作られる。足すだけのコレクションは、
@@ -693,14 +693,14 @@ struct LibraryImportTests {
         let restored = try InMemoryLibrary(label: "import-collection-sync-empty")
         defer { restored.close() }
         await restored.apply(emptyFile, policies: .all(.merge))
-        let empty = try #require(restored.collections.libraries.first { $0.name == "Manga" }?.collections.first)
-        #expect(empty.items.isEmpty)
+        let empty = try #require(restored.collections.libraries.first { $0.name == "Manga" }.flatMap { restored.collections.collections(in: $0).first })
+        #expect(restored.collections.items(in: empty).isEmpty)
         #expect(empty.isSynced)
         emptyFile.libraries?[0].collections[0].autoFolderSyncs = nil
         let addOnly = try InMemoryLibrary(label: "import-collection-add-only-empty")
         defer { addOnly.close() }
         await addOnly.apply(emptyFile, policies: .all(.merge))
-        #expect(addOnly.collections.libraries.first { $0.name == "Manga" }?.collections.isEmpty != false)
+        #expect(addOnly.collections.libraries.first { $0.name == "Manga" }.map { addOnly.collections.collections(in: $0).isEmpty } != false)
     }
 
     @Test("以前の既定名(「ライブラリ」)で書き出された既定のグループは、手元の既定のグループへ合流する")
@@ -712,7 +712,7 @@ struct LibraryImportTests {
         await library.apply(collectionsFile([source], library: "ライブラリ", collection: "シリーズ"), policies: .all(.merge))
         #expect(library.collections.libraries.count == 1)
         #expect(library.collections.libraries.first?.usesDefaultName == true)
-        #expect(library.collections.libraries.first?.collections.count == 1)
+        #expect(library.collections.libraries.first.map { library.collections.collections(in: $0).count } == 1)
 
         // 「既定のグループではない」と書いてある「ライブラリ」(利用者が付けた名前)は、既定のグループへ混ぜずに別のグループとして作る。
         var named = collectionsFile([source], library: "ライブラリ", collection: "別の棚")
@@ -726,14 +726,14 @@ struct LibraryImportTests {
         flagged.libraries?[0].usesDefaultName = true
         await library.apply(flagged, policies: .all(.merge))
         #expect(library.collections.libraries.count == 2)
-        #expect(library.collections.libraries.first { $0.usesDefaultName }?.collections.count == 2)
+        #expect(library.collections.libraries.first { $0.usesDefaultName }.map { library.collections.collections(in: $0).count } == 2)
         // 既定のグループが塞いでいる名前(今の既定名)を利用者が付けていたグループは、作れないので、塞いでいるグループへ入る
         // (読み飛ばして、そのグループのコレクションを落とさない)。
         var occupied = collectionsFile([source], library: "Collection Group", collection: "四つ目")
         occupied.libraries?[0].usesDefaultName = false
         await library.apply(occupied, policies: .all(.merge))
         #expect(library.collections.libraries.count == 2)
-        #expect(library.collections.libraries.first { $0.usesDefaultName }?.collections.count == 3)
+        #expect(library.collections.libraries.first { $0.usesDefaultName }.map { library.collections.collections(in: $0).count } == 3)
     }
 
     @Test("同じファイルを 2 回 merge しても、ライブラリもコレクションも本も増えない")
@@ -840,7 +840,7 @@ struct LibraryImportTests {
             destination.collections.collections(in: copied, sort: .nameAscending).first
         )
         #expect(collection.name == "シリーズ")
-        #expect(collection.items.map(\.bookID) == [source.book.id])
+        #expect(destination.collections.items(in: collection).map(\.bookID) == [source.book.id])
         // カバーの見せ方もライブラリの属性なので一緒に運ぶ。
         #expect(copied.coverAspectRatio == .square)
         #expect(copied.coverCropAnchor == .end)
@@ -1026,5 +1026,26 @@ struct LibraryImportTests {
         #expect(summary.collectionsImportedBooks == 1)
         let bookIDs = library.collections.allRegisteredBookIDs()
         #expect(bookIDs.map { ($0 as NSString).lastPathComponent } == ["renamed.zip"])
+    }
+
+    @Test("メタデータの書き出しの識別子は、同定の記録から読む。記録に識別子の無い本は書かない(段 6)")
+    func metadataExportTakesTheIdentifierFromTheRecord() async throws {
+        let library = try InMemoryLibrary(label: "export-metadata-identifier")
+        defer { library.close() }
+        library.metadata.upsert(bookID: "/nowhere/a.cbz", values: BookMetadataValues(title: "記録あり"))
+        library.metadata.upsert(bookID: "/nowhere/b.cbz", values: BookMetadataValues(title: "記録なし"))
+        let identifier = FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "VOL-A")
+        library.metadata.records.register("/nowhere/a.cbz", anchors: BookRowAnchors(fileNodeIdentifier: identifier), owner: .metadata)
+
+        let (file, _) = await library.buildExportFile(.everything)
+        let entries = Dictionary(uniqueKeysWithValues: (file.metadata ?? []).map { ($0.bookID, $0) })
+        let recorded = try #require(entries["/nowhere/a.cbz"])
+        #expect(recorded.inodeNumber == 42)
+        #expect(recorded.volumeDeviceNumber == 7)
+        #expect(recorded.volumeUUID == "VOL-A")
+        let unrecorded = try #require(entries["/nowhere/b.cbz"])
+        #expect(unrecorded.inodeNumber == nil)
+        #expect(unrecorded.volumeDeviceNumber == nil)
+        #expect(unrecorded.volumeUUID == nil)
     }
 }

@@ -19,7 +19,7 @@ struct ShelfCoverImportWindow: View {
     @EnvironmentObject private var layoutStore: LayoutStore
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var preferences: AppPreferences
-    @Environment(\.modelContext) private var modelContext
+    @Environment(\.records) private var records
 
     @State private var viewModel: ShelfCoverImportViewModel?
 
@@ -34,7 +34,7 @@ struct ShelfCoverImportWindow: View {
                             sources: KnownBooks.Sources(
                                 metadataStore: metadataStore, bookmarkStore: bookmarkStore,
                                 layoutStore: layoutStore,
-                                collectionStore: collectionStore, modelContext: modelContext
+                                collectionStore: collectionStore, records: Records.required(records)
                             ),
                             preferences: preferences
                         )

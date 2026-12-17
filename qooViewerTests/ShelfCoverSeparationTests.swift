@@ -46,13 +46,13 @@ struct ShelfCoverSeparationTests {
         return directory
     }
 
-    private func register(_ url: URL, in library: InMemoryLibrary) throws -> CollectionItem {
+    private func register(_ url: URL, in library: InMemoryLibrary) throws -> CollectionItemRow {
         let shelf = try #require(library.collections.libraries.first)
         let pending = try #require(CollectionStore.makePendingItem(for: url))
         let collection = try #require(
             library.collections.createCollection(name: "Shelf", in: shelf, items: [pending])
         )
-        return try #require(collection.items.first)
+        return try #require(library.collections.items(in: collection).first)
     }
 
     /// 分離前の姿を作る: 「本に含まれない画像ファイル」をカバーに指定してあり、そのファイルは
@@ -68,12 +68,13 @@ struct ShelfCoverSeparationTests {
         library.layouts.setCoverPageKey(
             forBookID: bookID, anchors: .probe(sourceURL), pageKey: "001.png", displayName: "001.png"
         )
-        let settings = try #require(library.layouts.bookLayoutSettings(forBookID: bookID))
-        settings.coverPageKey = nil
-        settings.coverPageDisplayName = nil
-        settings.externalCoverBookmarkData = Data([0xAB, 0xCD])
-        settings.externalCoverFileName = "表紙.webp"
-        try library.context.save()
+        let id = try #require(library.records.rows(BookLayoutRow.self, bookID: bookID).first?.id)
+        library.records.update(BookLayoutRow.self, id: id) { settings in
+            settings.coverPageKey = nil
+            settings.coverPageDisplayName = nil
+            settings.externalCoverBookmarkData = Data([0xAB, 0xCD])
+            settings.externalCoverFileName = "表紙.webp"
+        }
     }
 
     // MARK: - 移行
@@ -91,7 +92,7 @@ struct ShelfCoverSeparationTests {
         // 棚に出ている絵(= 分離前から見えていたもの)。これがその絵の最後の1枚。
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 7), for: item.id)
         library.collections.setCoverStatus(.ready, aspect: 1, for: item)
-        let coverURL = library.collectionCovers.url(for: item.id)
+        let coverURL = library.collectionCovers.document(for: item.id).fileURLForTesting
         let before = try Data(contentsOf: coverURL)
 
         try makeLostExternalCover(forBookID: item.bookID, sourceURL: url, in: library)
@@ -111,11 +112,11 @@ struct ShelfCoverSeparationTests {
 
         #expect(extractor.extractionAttemptCount == 0)
         // 引き取った実体は、棚に出ていた JPEG **そのもの**(焼き直していない)。
-        let storedURL = try #require(library.layouts.coverSourceStore.url(forFileName: storedName))
+        let storedURL = try #require(library.layouts.coverSourceStore.document(forFileName: storedName)?.fileURLForTesting)
         #expect(try Data(contentsOf: storedURL) == before)
         // そして `CollectionCovers` 側には触れていない。
         #expect(try Data(contentsOf: coverURL) == before)
-        #expect(item.coverState == .ready)
+        #expect(library.collections.current(item)?.coverState == .ready)
     }
 
     @Test("本の中のページ指定は、両側に残る(どちらの見え方も変えない)")
@@ -192,7 +193,7 @@ struct ShelfCoverSeparationTests {
         #expect(
             library.layouts.bookLayoutSettings(forBookID: item.bookID)?.shelfCoverImageFileName == nil
         )
-        #expect(suite.defaults.bool(forKey: "qooViewer.collections.shelfCoverSeparation") == false)
+        #expect((suite.defaults.value(forKey: "qooViewer.collections.shelfCoverSeparation") as Bool? ?? false) == false)
 
         // 絵が焼けた後に立ち上げ直せば、今度は引き取れる。
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 5), for: item.id)
@@ -203,7 +204,7 @@ struct ShelfCoverSeparationTests {
         #expect(
             library.layouts.bookLayoutSettings(forBookID: item.bookID)?.shelfCoverImageFileName != nil
         )
-        #expect(suite.defaults.bool(forKey: "qooViewer.collections.shelfCoverSeparation"))
+        #expect((suite.defaults.value(forKey: "qooViewer.collections.shelfCoverSeparation") as Bool? ?? false))
     }
 
     // MARK: - 分離後の独立性
@@ -254,7 +255,7 @@ struct ShelfCoverSeparationTests {
 
         try await library.layouts.setShelfCoverImage(forBookID: bookID, anchors: nil, fileURL: imageURL)
         let storedName = try #require(library.layouts.shelfCoverImageFileName(forBookID: bookID))
-        let storedURL = try #require(library.layouts.coverSourceStore.url(forFileName: storedName))
+        let storedURL = try #require(library.layouts.coverSourceStore.document(forFileName: storedName)?.fileURLForTesting)
 
         // 利用者が元ファイルを捨てても、複製は残っていて表紙は出せる。
         try FileManager.default.removeItem(at: imageURL)
@@ -262,8 +263,9 @@ struct ShelfCoverSeparationTests {
         #expect(PageColorReader.number(in: data) == 9)
 
         // 既定へ戻せば複製も消える(参照されない絵を残さない)。
+        // 消すのは FileIO の上で、終わりは待たない(段 10 ―― 以前はメインで同期に消した)。
         library.layouts.clearShelfCover(forBookID: bookID)
-        #expect(FileManager.default.fileExists(atPath: storedURL.path) == false)
+        #expect(await eventually { FileManager.default.fileExists(atPath: storedURL.path) == false })
     }
 
     @Test("指定した画像の表紙は、本の実体が見つからなくても作れる")
@@ -288,7 +290,7 @@ struct ShelfCoverSeparationTests {
         extractor.enqueue([item])
         await extractor.waitUntilIdle()
 
-        #expect(item.coverState == .ready)
+        #expect(library.collections.current(item)?.coverState == .ready)
         // 表紙の元画像は保管庫へ入れる時点で JPEG へ焼き直されるので、色は ±2 ずれる
         // (PageColorReader.matches と同じ基準)。
         let image = try #require(await library.collectionCovers.image(for: item.id))
@@ -301,14 +303,14 @@ struct ShelfCoverSeparationTests {
     @Test("画像として読めないものは保管庫に入らない")
     func theStoreRejectsNonImages() async throws {
         let temporary = try TemporaryDirectory("shelf-sep-reject")
-        let store = CollectionCoverSourceStore(directory: temporary.file("sources"))
+        let store = CollectionCoverSourceStore(folder: DocumentFolder(testRoot: temporary.file("sources")))
         let notAnImage = temporary.file("evil.png")
         try Data("<?xml version=\"1.0\"?><svg/>".utf8).write(to: notAnImage)
 
         await #expect(throws: (any Error).self) { try await store.store(imageAt: notAnImage) }
         // 何も書かれていない(壊れたファイルが保管庫に残らない)。
         let contents = try? FileManager.default.contentsOfDirectory(
-            at: store.directory, includingPropertiesForKeys: nil
+            at: store.folder.url, includingPropertiesForKeys: nil
         )
         #expect((contents ?? []).isEmpty)
     }
@@ -316,12 +318,12 @@ struct ShelfCoverSeparationTests {
     @Test("保管庫の外を指すファイル名は組み立てられない")
     func theStoreRefusesToLeaveItsDirectory() throws {
         let temporary = try TemporaryDirectory("shelf-sep-escape")
-        let store = CollectionCoverSourceStore(directory: temporary.file("sources"))
+        let store = CollectionCoverSourceStore(folder: DocumentFolder(testRoot: temporary.file("sources")))
 
-        #expect(store.url(forFileName: "../escaped.jpg") == nil)
-        #expect(store.url(forFileName: "sub/dir.jpg") == nil)
-        #expect(store.url(forFileName: "..") == nil)
-        #expect(store.url(forFileName: "") == nil)
-        #expect(store.url(forFileName: "ok.jpg") != nil)
+        #expect(store.document(forFileName: "../escaped.jpg") == nil)
+        #expect(store.document(forFileName: "sub/dir.jpg") == nil)
+        #expect(store.document(forFileName: "..") == nil)
+        #expect(store.document(forFileName: "") == nil)
+        #expect(store.document(forFileName: "ok.jpg") != nil)
     }
 }

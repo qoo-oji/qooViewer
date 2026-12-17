@@ -61,10 +61,8 @@ actor ThumbnailDiskCache {
     /// (このactorはsharedの1インスタンスしか無く、全ての本のサムネイルがここを通る)。
     /// 実際にactorの隔離が要るのは、設定(configuration)と刈り込みの帳簿(hasTrimmed /
     /// bytesWrittenSinceTrim / hasConfigured)の読み書きだけなので、そこだけをactor上に残す。
-    /// サムネイルの置き場所。`nil`ならディスクキャッシュ自体が使えない(Cachesが取れなかった)。
-    /// privateでないのは、リソースモニタ(StorageUsageScanner)がコンテナの容量内訳で
-    /// 「サムネイルキャッシュ」を切り分けるため。書き込みはこの型だけが行う。
-    nonisolated let directory: URL?
+    /// サムネイルの置き場(文書の窓口。段 10)。`nil`ならディスクキャッシュ自体が使えない(Cachesが取れなかった)。
+    nonisolated let folder: DocumentFolder?
     /// 起動後に一度でも容量の刈り込みを行ったか。
     private var hasTrimmed = false
     /// 前回の刈り込み以降に書き込んだバイト数。
@@ -91,24 +89,20 @@ actor ThumbnailDiskCache {
     private var lastConfigurationGeneration: UInt64 = 0
 
     private init() {
-        directory = Self.makeDefaultDirectory()
+        folder = Self.makeDefaultFolder()
     }
 
-    /// 保存先を指定して作る。**テストのための口**で、通常は`shared`だけを使う ――
+    /// 置き場を指定して作る。**テストのための口**で、通常は`shared`だけを使う ――
     /// テストが実物のキャッシュ(利用者のサムネイル/ページ一覧)へ書き込まないようにするため。
-    init(directory: URL?) {
-        self.directory = directory
+    init(folder: DocumentFolder?) {
+        self.folder = folder
     }
 
-    private static func makeDefaultDirectory() -> URL? {
-        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-        else { return nil }
-        let bundleID = Bundle.main.bundleIdentifier ?? "qooViewer"
-        let url = base.appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("PageThumbnails", isDirectory: true)
+    private static func makeDefaultFolder() -> DocumentFolder? {
+        guard let folder = DocumentFolder.pageThumbnails else { return nil }
         do {
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            return url
+            try folder.create()
+            return folder
         } catch {
             return nil
         }
@@ -181,20 +175,18 @@ actor ThumbnailDiskCache {
         return digest.map { String(format: "%02x", $0) }.joined() + ".png"
     }
 
-    /// ファイルの置き場所を求めるだけの純粋な計算(ディスクには触れない)。
-    private nonisolated func fileURL(bookKey: BookKey, pageID: String) -> URL? {
-        guard let directory else { return nil }
-        let name = Self.fileName(bookKey: bookKey, pageID: pageID)
+    /// 置き場の中の名前を求めるだけの純粋な計算(ディスクには触れない)。
+    private nonisolated static func entryName(bookKey: BookKey, pageID: String) -> String {
+        let name = fileName(bookKey: bookKey, pageID: pageID)
         // 1つのディレクトリにファイルが集中しないよう、先頭2文字でサブディレクトリを切る。
-        let sub = directory.appendingPathComponent(String(name.prefix(2)), isDirectory: true)
-        return sub.appendingPathComponent(name, isDirectory: false)
+        return "\(name.prefix(2))/\(name)"
     }
 
     // MARK: - 読み書き
 
     /// キャッシュ済みのサムネイルを返す。無ければnil。
     ///
-    /// `nonisolated`: ファイルの読み出しとデコードをactorの上で行わないため(directoryの
+    /// `nonisolated`: ファイルの読み出しとデコードをactorの上で行わないため(folderの
     /// コメント参照)。`async`のまま残してあるのは、呼び出し側の`await`をそのまま有効に
     /// しておくためと、将来actorの状態が要るようになったときに呼び出し側を変えずに済むため。
     ///
@@ -204,39 +196,39 @@ actor ThumbnailDiskCache {
     /// PageLoader(actor)から呼べばそのactorの上で、画面(MainActor)から呼べばメインスレッドで
     /// ファイルI/Oが走っていた。`@concurrent`を付けて初めてグローバルエグゼキュータへ移る。
     /// この型の他の`nonisolated async`も同じ理由で付けてある。
+    /// 読み出しとデコードは FileIO の決まった実行先の上で(`FileIO.performInCacheLanes`。段 10 ―― 以前は協調スレッドプールの上で読んでいた。遅いディスクで詰まると
+    /// アプリ中の非同期の仕事が止まる。.claude/rules/concurrency-io-sandbox-localization.md)。
     @concurrent nonisolated func thumbnail(bookKey: BookKey, pageID: String) async -> CGImage? {
         // 無効のあいだはディスクに何も残っていないので読んでも無駄だが、それ以上に、
         // 読むだけでもヒットしたファイルの更新日時を触ってしまう(下記)ため、必ず先に弾く。
-        guard await isEnabled,
-              let url = fileURL(bookKey: bookKey, pageID: pageID),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else { return nil }
-        // 最終アクセス日時を更新しておく(trimIfNeededがこれを基準に捨てる)。書き込みに
-        // 失敗しても実害は無いので結果は見ない。触るのは古くなったときだけ(DiskCacheAccessStamp)。
-        DiskCacheAccessStamp.touchIfStale(url.path)
-        return image
+        guard await isEnabled, let folder else { return nil }
+        let name = Self.entryName(bookKey: bookKey, pageID: pageID)
+        let image = await FileIO.performInCacheLanes { () -> DecodedImage? in
+            guard let source = folder.imageSource(name),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            // 最終アクセス日時を更新しておく(刈り込み `trim` がこれを基準に捨てる)。書き込みに
+            // 失敗しても実害は無いので結果は見ない。触るのは古くなったときだけ(窓口の `touchIfStale`)。
+            folder.touchIfStale(name)
+            return DecodedImage(image: image)
+        }
+        return image?.image
     }
 
     /// キャッシュ済みかどうかだけを答える(読み込まず、更新日時も触らない)。
     /// 本全体の下調べ(PageLoader.scanPage)が「まだ無いページだけ作る」ために使う。
     @concurrent nonisolated func hasThumbnail(bookKey: BookKey, pageID: String) async -> Bool {
-        guard await isEnabled, let url = fileURL(bookKey: bookKey, pageID: pageID) else { return false }
-        return FileManager.default.fileExists(atPath: url.path)
+        guard await isEnabled, let folder else { return false }
+        let name = Self.entryName(bookKey: bookKey, pageID: pageID)
+        return await FileIO.performInCacheLanes { folder.exists(name) }
     }
 
     /// デコード済みのサムネイルを保存する。失敗しても呼び出し側には影響しない
     /// (次回もキャッシュミスになるだけ)。`nonisolated`の理由はthumbnail(bookKey:pageID:)と同じ。
-    @concurrent nonisolated func store(_ image: CGImage, bookKey: BookKey, pageID: String) async {
-        guard await isEnabled, let url = fileURL(bookKey: bookKey, pageID: pageID) else { return }
-        do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-        } catch {
-            return
-        }
-        // 一度メモリ上でPNGにしてから、Data.write(options: .atomic)で書き出す。
+    /// `recording` が `.discarded` なら何もしない(PNG にもしない)。
+    @concurrent nonisolated func store(_ image: CGImage, bookKey: BookKey, pageID: String, recording: Recording) async {
+        guard recording == .kept, await isEnabled, let folder else { return }
+        let name = Self.entryName(bookKey: bookKey, pageID: pageID)
+        // 一度メモリ上でPNGにしてから、窓口の `write`(原子的)で書き出す。
         // CGImageDestinationCreateWithURLは対象のファイルへ直接書き込むため、読み書きを
         // actorの外へ出した今は、書き込み途中のファイルを他のタスクが読んでしまいうる。
         // .atomicは一時ファイルへ書いてからリネームするので、読み手は常に「以前の内容」か
@@ -248,18 +240,16 @@ actor ThumbnailDiskCache {
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { return }
         let data = output as Data
-        do {
-            try data.write(to: url, options: .atomic)
-        } catch {
-            return
-        }
+        // 書き込みは FileIO の上で(段 10 ―― 以前は協調スレッドプールの上で書いていた)。
+        let written = await FileIO.perform(qos: .utility) { (try? folder.write(data, as: name, recording: recording)) != nil }
+        guard written else { return }
 
         // 容量の点検。毎回走らせるほどの頻度は不要(点検自体がディレクトリ全走査になる)なので、
         // 起動後の1回目と、そこから一定量を書き足したときだけ走らせる。
         // 「走らせてよいか」の判定はactorの状態の読み書きを伴うのでactor上で行い、実際の走査は
         // その外で行う(走査中に他のサムネイル読み出しを待たせないため)。
-        guard let limit = await claimTrim(afterWriting: data.count), let directory else { return }
-        Self.trimIfNeeded(in: directory, maxTotalBytes: limit)
+        guard let limit = await claimTrim(afterWriting: data.count) else { return }
+        await FileIO.perform(qos: .utility) { folder.trim(toFit: limit) }
     }
 
     // MARK: - 設定
@@ -287,15 +277,17 @@ actor ThumbnailDiskCache {
         hasConfigured = true
         configuration = Configuration(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes)
         // 起動後の1回目は、値が変わっていなくても素通りさせない(hasConfiguredのコメント参照)。
-        guard let directory, isFirstConfiguration || previous != configuration else { return }
+        guard let folder, isFirstConfiguration || previous != configuration else { return }
 
         guard isEnabled else {
             hasTrimmed = false
             bytesWrittenSinceTrim = 0
             // 削除の完了は待たない(呼び出し元は環境設定のトグルで、待たせる意味が無い)。
-            // 走査と削除をactorの上で行わないのは、読み書きと同じ理由(directoryのコメント参照)。
+            // 走査と削除をactorの上で行わないのは、読み書きと同じ理由(folderのコメント参照)。
             // FileIO の上で(CLAUDE.md「ブロックするファイル I/O は FileIO を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-            Task { await FileIO.perform(qos: .utility) { Self.removeDirectory(directory) } }
+            // 空のフォルダを作り直さないのは、OFFにしたユーザーの~/Library/Caches配下に、使われない殻だけが残り続けるのを
+            // 避けるため。store()は書くたびに親のフォルダを作るので、親が無くてもそのまま再開できる。
+            Task { await FileIO.perform(qos: .utility) { folder.removeAll() } }
             return
         }
 
@@ -306,7 +298,7 @@ actor ThumbnailDiskCache {
         hasTrimmed = true
         bytesWrittenSinceTrim = 0
         Task {
-            await FileIO.perform(qos: .utility) { Self.trimIfNeeded(in: directory, maxTotalBytes: maxTotalBytes) }
+            await FileIO.perform(qos: .utility) { folder.trim(toFit: maxTotalBytes) }
         }
     }
 
@@ -342,66 +334,14 @@ actor ThumbnailDiskCache {
         return configuration.maxTotalBytes
     }
 
-    /// 上限を超えていたら、最終アクセスが古いものから削除する。
-    /// `nonisolated static`: ディレクトリ全走査をactorの上で行わないため。
-    /// privateでないのはテストのため(刈り込みそのものを、指定したフォルダに対して確かめる)。
-    nonisolated static func trimIfNeeded(in directory: URL, maxTotalBytes: Int) {
-        // 大きさはディスクの上で確保されている量で数える(DiskFootprint。上限は「ディスクをどれだけ使ってよいか」)。
-        let keys: [URLResourceKey] = Array(DiskFootprint.resourceKeys) + [.contentModificationDateKey, .isRegularFileKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: directory, includingPropertiesForKeys: keys
-        ) else { return }
-
-        var files: [(url: URL, size: Int, date: Date)] = []
-        var total = 0
-        for case let url as URL in enumerator {
-            guard let values = try? url.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true
-            else { continue }
-            let size = DiskFootprint.bytes(values)
-            let date = values.contentModificationDate ?? .distantPast
-            files.append((url, size, date))
-            total += size
-        }
-        guard total > maxTotalBytes else { return }
-
-        // 上限の8割まで落とす(削除のたびにすぐ上限へ戻らないようにするため)。
-        let target = maxTotalBytes * 8 / 10
-        for file in files.sorted(by: { $0.date < $1.date }) {
-            guard total > target else { break }
-            try? FileManager.default.removeItem(at: file.url)
-            total -= file.size
-        }
-    }
-
     /// いまキャッシュが使っているディスク容量。環境設定「キャッシュ」画面が、
     /// 「どれだけ溜まっているのか」を実際の数字で見せるために使う
     /// (この機能の発端が「気づかないうちに数百MB」だったので、見えること自体に意味がある)。
     ///
-    /// `nonisolated`: ディレクトリ全走査をactorの上で行わないため(trimIfNeededと同じ)。
-    /// `@concurrent`が無いと、環境設定の画面から呼んだときにメインスレッドで全走査になる
-    /// (thumbnail(bookKey:pageID:)のコメント参照)。
+    /// `nonisolated`: ディレクトリ全走査をactorの上で行わないため。走査は FileIO の上で(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
-        guard let directory else { return 0 }
-        return Self.totalBytes(in: directory)
-    }
-
-    /// 走査の本体。`async`な関数から直接`DirectoryEnumerator`を回すことはできない
-    /// (`makeIterator`が非同期文脈では使えず、Swift 6モードではエラーになる)ため、
-    /// 同期の関数へ切り出してある。trimIfNeededが同じ書き方でよいのも同じ理由。
-    private nonisolated static func totalBytes(in directory: URL) -> Int {
-        let keys: [URLResourceKey] = Array(DiskFootprint.resourceKeys) + [.isRegularFileKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: directory, includingPropertiesForKeys: keys
-        ) else { return 0 }
-        var total = 0
-        for case let url as URL in enumerator {
-            guard let values = try? url.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true
-            else { continue }
-            total += DiskFootprint.bytes(values)
-        }
-        return total
+        guard let folder else { return 0 }
+        return await FileIO.perform(qos: .utility) { folder.totalBytes() }
     }
 
     /// キャッシュを丸ごと捨てる(環境設定の「キャッシュ」画面と「リセット」画面から使う)。
@@ -412,37 +352,9 @@ actor ThumbnailDiskCache {
     /// 待たされてページ一覧のサムネイルが止まる(監査で指摘)。`await`で待つあいだは
     /// actorが解放されるので、他の読み書きは通る。
     func removeAll() async {
-        guard let directory else { return }
-        await FileIO.perform(qos: .utility) { Self.removeDirectory(directory) }
+        guard let folder else { return }
+        await FileIO.perform(qos: .utility) { folder.removeAll() }
         hasTrimmed = false
         bytesWrittenSinceTrim = 0
-    }
-
-    /// 保存先ごと消す。
-    ///
-    /// 空のフォルダを作り直さないのは、OFFにしたユーザーの~/Library/Caches配下に、
-    /// 使われない殻だけが残り続けるのを避けるため。store()はサブディレクトリを毎回
-    /// `withIntermediateDirectories: true`で作るので、親が無くてもそのまま再開できる。
-    private nonisolated static func removeDirectory(_ directory: URL) {
-        try? FileManager.default.removeItem(at: directory)
-    }
-}
-
-/// ディスクキャッシュの「最終アクセス」(更新日時)の付け方。ThumbnailDiskCache と FileBrowserThumbnailDiskCache が共有する。
-///
-/// 刈り込み(trimIfNeeded)は更新日時の古いものから捨てるので、読んだファイルの更新日時を今にしておく。ただし
-/// **読むたびには書かない**(2026-09-25 の監査)。以前は当たるたびに `setAttributes` で書いていたので、一覧を流すだけで
-/// セルの数だけメタデータの書き込み(APFS のトランザクション)が起きていた。更新日時が `refreshInterval` より新しければ
-/// 触らない ―― 刈り込みの順番が 1 時間の粒度になるだけで、「最近使ったものほど残る」は変わらない。
-nonisolated enum DiskCacheAccessStamp {
-    static let refreshInterval: TimeInterval = 60 * 60
-
-    static func touchIfStale(_ path: String, now: Date = Date()) {
-        var info = stat()
-        if stat(path, &info) == 0 {
-            let modified = TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000
-            guard now.timeIntervalSince1970 - modified >= refreshInterval else { return }
-        }
-        try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: path)
     }
 }

@@ -112,7 +112,7 @@ class BookExportViewModel: ObservableObject {
         /// この画面で編集された著者名。空文字/nilなら未編集扱い。
         let author: String?
         /// メタデータDBの登録内容(シリーズ名・巻数を読むために渡す)。未登録ならnil。
-        let metadata: BookMetadata?
+        let metadata: BookMetadataRow?
 
         /// 2 人目以降の著者(qooMeta の欄)。**この画面の著者欄が DB の先頭の著者のままのときだけ**続ける
         /// ―― 著者を書き換えたなら、それは別の人なので、DB の 2 人目以降を付けると混ざる。
@@ -690,7 +690,7 @@ class BookExportViewModel: ObservableObject {
     /// (未設定ならnil=既定の先頭ページ)。
     ///
     /// 外部の画像の解決と読み込みはメインの外で(2026-10-11 の規約監査。以前は書き出す本ごとに、利用者の画像を丸ごとメインで読んでいた)。
-    private func resolveCoverOverride(settings: BookLayoutSettings?) async -> ExportCoverOverride? {
+    private func resolveCoverOverride(settings: BookLayoutRow?) async -> ExportCoverOverride? {
         guard supportsCoverSelection, let settings else { return nil }
         if let pageKey = settings.coverPageKey {
             return .existingPage(pageKey: pageKey)
@@ -1056,9 +1056,9 @@ class BookExportViewModel: ObservableObject {
         let didAccess = sourceURL.startAccessingSecurityScopedResource()
         defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
 
-        // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore)。
+        // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
         let book = try await BookLoader.load(
-            from: sourceURL, cachesPageList: usesPageListCache && !SecretFolderStore.isSecretAppWide(sourceURL),
+            from: sourceURL, cachesPageList: usesPageListCache,
             caches: diskCaches)
         // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
         try await write(await prepare(row: followingRelocations(row, since: noticesBeforeLoading), book: book, displayState: openBookDisplayState), to: destinationFolder)

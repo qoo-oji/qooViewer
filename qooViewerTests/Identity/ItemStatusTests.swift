@@ -245,6 +245,70 @@ struct ItemStatusTests {
         #expect(ItemStatus.judgePath(url, mounts: mounts, followsLink: false, files: files(EIO)) == .notResponding)
         #expect(seen.values == [true, true, true, false])
     }
+
+    // MARK: - フォルダの判定(judgeFolder。同期フォルダ・自動リネームの対象フォルダ・自動登録フォルダの欄が使う。2026-12-17)
+
+    private static func judgeFolder(
+        _ path: String, recordedVolume: String? = nil, hasAccess: Bool = true, bookmark: Data? = nil, followsLink: Bool = true,
+        files: ItemStatus.FileProbe = .live
+    ) -> ItemStatus {
+        ItemStatus.judgeFolder(atPath: path, recordedVolume: recordedVolume, hasAccess: hasAccess, bookmark: bookmark,
+                               followsLink: followsLink, volumes: .current(), files: files)
+    }
+
+    @Test("judgeFolder: ボリューム(同定まで)→ 許可 → そのパスにフォルダが在るか → ブックマーク の順で答える")
+    func judgeFolderFollowsTheSharedOrder() throws {
+        let temporary = try TemporaryDirectory("item-status-folder")
+        let folder = try temporary.directory("shelf")
+        let here = URL(filePath: folder.path, directoryHint: .isDirectory)
+        let volume = try #require(MountTable.current().volumeIdentifier(folder))
+
+        // 1. 繋がっていない・記録したボリュームがその位置に無い(在っても見ない)。
+        #expect(Self.judgeFolder("/Volumes/qooViewer-not-mounted-\(UUID().uuidString)/shelf") == .volumeNotConnected)
+        #expect(Self.judgeFolder(folder.path, recordedVolume: "mount:another-volume") == .volumeNotConnected)
+        // 2. 許可が無い(在っても見ない)。
+        #expect(Self.judgeFolder(folder.path, recordedVolume: volume, hasAccess: false) == .noPermission)
+        // 3. 在る。
+        #expect(Self.judgeFolder(folder.path, recordedVolume: volume) == .present(here))
+        // フォルダでないものは無い。フォルダへのリンクは、リンクを辿らなければフォルダでない。
+        let file = temporary.file("file.cbz")
+        try Data("a".utf8).write(to: file)
+        #expect(Self.judgeFolder(file.path) == .absent)
+        let link = temporary.file("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+        #expect(Self.judgeFolder(link.path).presentURL != nil)
+        #expect(Self.judgeFolder(link.path, followsLink: false) == .absent)
+        // 4. 無い: ブックマークが無ければ問い合わせの答えのまま。
+        let path = temporary.file("gone").path
+        #expect(Self.judgeFolder(path) == .absent)
+        #expect(Self.judgeFolder(path, files: Self.probe(answering: [path: EPERM])) == .noPermission)
+        #expect(Self.judgeFolder(path, files: Self.probe(answering: [path: EIO])) == .notResponding)
+    }
+
+    @Test("judgeFolder: そのパスに無ければブックマークで見分ける(動いた先・ゴミ箱の中・消えた)")
+    func judgeFolderAsksTheBookmarkWhenTheFolderIsGone() throws {
+        let temporary = try TemporaryDirectory("item-status-folder-bookmark")
+        let moved = try temporary.directory("moved")
+        let movedData = try Self.bookmark(moved)
+        let renamed = temporary.file("renamed")
+        try FileManager.default.moveItem(at: moved, to: renamed)
+        #expect(Self.judgeFolder(moved.path, bookmark: movedData).presentURL?.lastPathComponent == "renamed")
+
+        let trashed = try temporary.directory("trashed")
+        let trashedData = try Self.bookmark(trashed)
+        // 本物のゴミ箱には触らない。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
+        let trash = try temporary.directory(".Trash")
+        try FileManager.default.moveItem(at: trashed, to: trash.appendingPathComponent("trashed"))
+        guard case .inTrash = Self.judgeFolder(trashed.path, bookmark: trashedData) else {
+            Issue.record("not reported as in the Trash")
+            return
+        }
+
+        let deleted = try temporary.directory("deleted")
+        let deletedData = try Self.bookmark(deleted)
+        try FileManager.default.removeItem(at: deleted)
+        #expect(Self.judgeFolder(deleted.path, bookmark: deletedData) == .absent)
+    }
 }
 
 /// 口の閉包から数を数える(テストの中で同じスレッドから順に呼ばれる)。

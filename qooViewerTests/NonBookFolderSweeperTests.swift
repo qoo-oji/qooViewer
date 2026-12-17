@@ -11,12 +11,12 @@ struct NonBookFolderSweeperTests {
     /// メタデータと読書位置を付ける(棚を 1 冊として開いていた頃に残ったものと同じ形)。
     private func record(_ path: String, in library: InMemoryLibrary) throws {
         _ = library.metadata.upsert(bookID: path, author: "A", title: "T", series: "", seriesIndex: "", anchors: nil)
-        library.context.insert(BookReadingState(bookID: path))
-        try library.context.save()
+        library.records.insert(ReadingStateRow(bookID: path))
+        try library.storeContext { try $0.save() }
     }
 
     private func readingStateIDs(_ library: InMemoryLibrary) throws -> Set<String> {
-        Set(try library.context.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID))
+        Set(try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) })
     }
 
     @Test("棚と中間のフォルダの保存データは消え、空・画像・章ごとの画像・見つからない・書庫・画像の無い残り物・章を読めないフォルダは残る")
@@ -59,7 +59,7 @@ struct NonBookFolderSweeperTests {
         let swept = await NonBookFolderSweeper.sweep(
             collectionStore: library.collections, bookmarkStore: library.bookmarks,
             layoutStore: library.layouts, metadataStore: library.metadata,
-            folderAccess: FolderAccessStore(defaults: suite.defaults), modelContext: library.context)
+            folderAccess: FolderAccessStore(defaults: suite.defaults), records: library.records)
 
         // 空のフォルダは、画像をいったん外へ出しただけの本かもしれないので消さない(2026-09-22 の監査)。
         #expect(swept == 2)
@@ -83,13 +83,13 @@ struct NonBookFolderSweeperTests {
         // 識別子(ボリュームの UUID を含む)つきの行と、パスだけの行(読書位置だけ)。
         _ = library.metadata.upsert(bookID: identified.path, author: "A", title: "T", series: "", seriesIndex: "",
                                     anchors: .probe(identified))
-        library.context.insert(BookReadingState(bookID: pathOnly.path))
-        try library.context.save()
+        library.records.insert(ReadingStateRow(bookID: pathOnly.path))
+        try library.storeContext { try $0.save() }
 
         let swept = await NonBookFolderSweeper.sweep(
             collectionStore: library.collections, bookmarkStore: library.bookmarks,
             layoutStore: library.layouts, metadataStore: library.metadata,
-            folderAccess: FolderAccessStore(defaults: suite.defaults), modelContext: library.context)
+            folderAccess: FolderAccessStore(defaults: suite.defaults), records: library.records)
 
         #expect(swept == 1)
         #expect(library.metadata.registeredBookIDs.isEmpty)

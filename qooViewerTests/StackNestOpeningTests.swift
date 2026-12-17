@@ -145,7 +145,7 @@ struct StackNestOpeningTests {
         #expect(first.book.pages[first.currentIndex].sortKey == "000000.jpg")
         first.jump(toPageIndex: 3)
         await first.settle()
-        first.flushPendingSave()
+        first.closeReadingSync()
         harness.close()
         // 参照ファイルが書き直されていなければ、qooViewer で読んだ位置(3)ではなく StackNest が渡した位置(0)から。
         let again = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
@@ -208,18 +208,18 @@ struct StackNestOpeningTests {
         viewer.toggleReadingDirection()
         await viewer.autoLayoutFromCurrentView()
         await viewer.settle()
-        viewer.flushPendingSave()
+        viewer.closeReadingSync()
         await viewer.stackNestProgress?.waitUntilIdle()
         // StackNest へは返す。
         #expect(fixture.progressPages == [2])
         harness.close()
-        let context = harness.library.context
         let path = fixture.referenceURL.path
-        #expect(((try? context.fetch(FetchDescriptor<BookReadingState>())) ?? []).filter { $0.bookID == path }.isEmpty)
-        #expect(((try? context.fetch(FetchDescriptor<Bookmark>())) ?? []).filter { $0.bookID == path }.isEmpty)
-        #expect(((try? context.fetch(FetchDescriptor<BookLayoutSettings>())) ?? []).filter { $0.bookID == path }.isEmpty)
-        #expect(((try? context.fetch(FetchDescriptor<PageLayoutOverride>())) ?? []).filter { $0.bookID == path }.isEmpty)
-        #expect(((try? context.fetch(FetchDescriptor<BookMetadata>())) ?? []).filter { $0.bookID == path }.isEmpty)
+        let records = harness.library.records
+        #expect(records.all(ReadingStateRow.self).map(\.row).filter { $0.bookID == path }.isEmpty)
+        #expect(harness.library.records.rows(BookmarkRow.self, bookID: path).isEmpty)
+        #expect(records.all(BookLayoutRow.self).map(\.row).filter { $0.bookID == path }.isEmpty)
+        #expect(records.all(PageLayoutRow.self).map(\.row).filter { $0.bookID == path }.isEmpty)
+        #expect(records.all(BookMetadataRow.self).map(\.row).filter { $0.bookID == path }.isEmpty)
     }
 
     @Test("除外の行が残っている本(以前のビルド・手で作った保存データ)を読み込んで並びを組み直しても、参照ファイルの中身を落とさない")
@@ -387,7 +387,7 @@ struct StackNestOpeningTests {
             [fixture.referenceURL], to: collection.id, collectionStore: library.collections, coverExtractor: nil
         )
         #expect(result == nil)
-        #expect(collection.items.count == 1)
+        #expect(library.collections.items(in: collection).count == 1)
         // 対照: 参照ファイルと普通の本が混ざっていても、普通の本だけが数えられる。
         let other = fixture.temporary.file("Other Book")
         try FixtureFolder.make(at: other, pages: [.init("001.png", number: 1)])
@@ -395,7 +395,7 @@ struct StackNestOpeningTests {
             [fixture.referenceURL, other], to: collection.id, collectionStore: library.collections, coverExtractor: nil
         )
         #expect(mixed?.requestedCount == 1)
-        #expect(collection.items.count == 2)
+        #expect(library.collections.items(in: collection).count == 2)
     }
 
     // MARK: - 同じ本を表示しているウインドウを前へ出すとき
@@ -610,7 +610,7 @@ struct StackNestOpeningTests {
         #expect(summary.bookmarksSkippedBookIDs.isEmpty)
         #expect(summary.stackNestSkippedBooks == 1)
         #expect(library.bookmarkRows(forBookID: path).isEmpty)
-        let states = (try? library.context.fetch(FetchDescriptor<BookReadingState>())) ?? []
+        let states = library.records.all(ReadingStateRow.self).map(\.row)
         #expect(!states.contains { $0.bookID == path })
         #expect(library.metadata.metadata(forBookID: path) == nil)
         #expect(fixture.requests.isEmpty)

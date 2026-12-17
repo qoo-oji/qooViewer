@@ -30,17 +30,17 @@ import SwiftUI
 /// - 選択中を示すアクセント色の枠 → `.panelOutlinedAccent(in:)`(面をアクセント色で
 ///   塗られると、枠だけが頼りの「選んである」が地に溶けるため)
 struct CollectionTile: View {
-    let collection: BookCollection
+    let collection: CollectionRow
     /// 表示する本(並び替え済み)。先頭`aspectRatio.tileCellCount`冊だけを描く。
-    let items: [CollectionItem]
+    let items: [CollectionItemRow]
     /// この本の実体が見つかっているか。
-    let exists: (CollectionItem) -> Bool
+    let exists: (CollectionItemRow) -> Bool
     /// いま抽出中か。
-    let isExtracting: (CollectionItem) -> Bool
+    let isExtracting: (CollectionItemRow) -> Bool
     /// この本のカバーで残す位置(本ごとの上書き ?? ライブラリの既定)。
-    let cropAnchor: (CollectionItem) -> CoverCropAnchor
+    let cropAnchor: (CollectionItemRow) -> CoverCropAnchor
     /// この本のカバーの絵が差し替わった回数(CollectionStore.coverRevision(for:))。
-    var coverRevision: (CollectionItem) -> Int = { _ in 0 }
+    var coverRevision: (CollectionItemRow) -> Int = { _ in 0 }
     let coverStore: CollectionCoverStore
     /// 焼いた札の絵の保管庫。
     let tileStore: CollectionTileImageStore
@@ -59,9 +59,9 @@ struct CollectionTile: View {
     var badgeSize: CollectionTileBadgeSize = .small
     /// 札の下に名前を出すか(インスペクタは絵のすぐ下に自分の見出しを出すので出さない。2026-09-30)。
     var showsName = true
-    /// 冊数(右下のバッジ)。呼び出し側が控えた値(`CollectionStore.itemCount(in:)`)。nil なら関連から数える
-    /// (`collection.items.count` は対多の関連を丸ごと読み出すので、札ごと・描き直しごとに読まない。2026-10-05 の効率の監査 B8)。
-    var itemCount: Int?
+    /// 冊数(右下のバッジ)。呼び出し側が控えた値(`CollectionStore.itemCount(in:)`。札ごと・描き直しごとに全冊を数えない ――
+    /// 2026-10-05 の効率の監査 B8。段 5 で、関連から数える既定の道を外した)。
+    var itemCount: Int
     /// 保持した画像を呼び出し側の帳簿(LazyCellImageBudget)へ伝える。第2引数は
     /// **その1枚が何セル分に相当するか** ―― 焼いた札の絵は1枚で中身のカバー全部を兼ねる。
     var onImageRetained: ((CGImage, Int) -> Void)?
@@ -172,7 +172,7 @@ struct CollectionTile: View {
             // カバーの明暗によらず形が読める。明暗の外観で色を変えない ―― 地と文字の色が外観で
             // 変わらない部品なので、縁も合わせて固定にする。
             .overlay(alignment: .bottomTrailing) {
-                Text("\(itemCount ?? collection.items.count)")
+                Text("\(itemCount)")
                     .font(.system(size: badgeSize.fontSize))
                     .monospacedDigit()
                     .padding(.horizontal, badgeSize.horizontalPadding)

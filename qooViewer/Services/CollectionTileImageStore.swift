@@ -176,13 +176,13 @@ actor CollectionTileImageStore {
     /// 載った画面を開いた瞬間に100本の合成が同時に走る(PageLoaderのデコード枠と同じ考え方)。
     private static let maxConcurrentComposes = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount / 2))
 
-    /// 保存先。`nil`ならこの保管庫は「常にミスするだけの無害な存在」になり、表示側は
-    /// これまでどおりカバーを1枚ずつ読む経路へ落ちる(ThumbnailDiskCache.directoryと同じ扱い)。
+    /// 置き場(文書の窓口。段 10)。`nil`ならこの保管庫は「常にミスするだけの無害な存在」になり、表示側は
+    /// これまでどおりカバーを1枚ずつ読む経路へ落ちる(ThumbnailDiskCache.folderと同じ扱い)。
     ///
     /// `nonisolated let`にしてあるのは、読み書きの本体(復号・JPEGエンコード・ファイルI/O)を
-    /// このactorの**外**で実行するため。actorの隔離が要るのは、合成の重複排除
+    /// このactorの**外**で実行するため(ファイルの読み書きは FileIO の上)。actorの隔離が要るのは、合成の重複排除
     /// (`inFlight`)と同時実行数の帳簿だけ。
-    nonisolated let directory: URL?
+    nonisolated let folder: DocumentFolder?
     /// 復号済みの絵のメモリキャッシュ。グリッドの作り直し直後に**待たずに**描くための要
     /// (CollectionTileImageCacheの型コメント参照)。
     nonisolated let memoryCache = CollectionTileImageCache(
@@ -206,27 +206,11 @@ actor CollectionTileImageStore {
     /// 超過は20MB程度で頭打ちになる。
     private static let bakesBetweenTrims = 200
 
-    /// - Parameter directory: nilなら実際のアプリの保存先。**テストは必ず一時フォルダを渡すこと**
-    ///   (既定のままだと利用者のキャッシュへテスト用の札が残る)。
-    init(coverStore: CollectionCoverStore, directory: URL? = nil) {
+    /// - Parameter folder: nilなら実際のアプリの置き場(`DocumentFolder.collectionTiles`。ここではフォルダを作らない ――
+    ///   最初の書き込み時に作る)。**テストは必ず使い捨ての置き場を渡すこと**(既定のままだと利用者のキャッシュへテスト用の札が残る)。
+    init(coverStore: CollectionCoverStore, folder: DocumentFolder? = nil) {
         self.coverStore = coverStore
-        self.directory = directory ?? Self.defaultDirectory()
-    }
-
-    /// 実際のアプリの保存先。ここではディレクトリを作らない(最初の書き込み時に作る)。
-    nonisolated static func defaultDirectory() -> URL? {
-        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-        else { return nil }
-        let bundleID = Bundle.main.bundleIdentifier ?? "qooViewer"
-        return base.appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("CollectionTiles", isDirectory: true)
-    }
-
-    /// 実際のアプリの保存先をフォルダごと消す。**保管庫のインスタンスを持たない画面**
-    /// (環境設定「リセット」の「すべてのデータを削除」)から呼ぶための入り口。
-    nonisolated static func removeDefaultDirectory() {
-        guard let directory = defaultDirectory() else { return }
-        try? FileManager.default.removeItem(at: directory)
+        self.folder = folder ?? .collectionTiles
     }
 
     // MARK: - 鍵
@@ -247,10 +231,8 @@ actor CollectionTileImageStore {
         "\(request.collectionID.uuidString)|\(request.signature)|"
     }
 
-    nonisolated func fileURL(for request: CollectionTileImageRequest) -> URL? {
-        directory?.appendingPathComponent(
-            "\(request.collectionID.uuidString)-\(request.signature).jpg", isDirectory: false
-        )
+    nonisolated static func entryName(for request: CollectionTileImageRequest) -> String {
+        "\(request.collectionID.uuidString)-\(request.signature).jpg"
     }
 
     // MARK: - 読み出し
@@ -274,25 +256,31 @@ actor CollectionTileImageStore {
     func image(for request: CollectionTileImageRequest, pixelSize: Int) async -> CGImage? {
         let key = Self.cacheKey(request, pixelSize: pixelSize)
         if let hit = memoryCache.image(forKey: key) { return hit }
-        guard let url = fileURL(for: request) else { return nil }
+        guard let folder else { return nil }
+        let name = Self.entryName(for: request)
 
         // `await`のあいだこのactorは解放されるので、1枚の復号が他の札の読み出しを待たせない。
-        if let decoded = await Self.decode(url, maxPixelSize: pixelSize) {
+        if let decoded = await Self.decode(name, in: folder, maxPixelSize: pixelSize) {
             memoryCache.store(decoded, forKey: key)
             return decoded
         }
         await bake(request)
-        guard let decoded = await Self.decode(url, maxPixelSize: pixelSize) else { return nil }
+        guard let decoded = await Self.decode(name, in: folder, maxPixelSize: pixelSize) else { return nil }
         memoryCache.store(decoded, forKey: key)
         return decoded
     }
 
-    @concurrent private nonisolated static func decode(_ url: URL, maxPixelSize: Int) async -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
-        ] as CFDictionary)
+    /// 読み出しと復号は FileIO の決まった実行先の上で(`FileIO.performInCacheLanes`。段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
+    private nonisolated static func decode(_ name: String, in folder: DocumentFolder, maxPixelSize: Int) async -> CGImage? {
+        await FileIO.performInCacheLanes { () -> DecodedImage? in
+            guard let source = folder.imageSource(name),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
+                  ] as CFDictionary)
+            else { return nil }
+            return DecodedImage(image: image)
+        }?.image
     }
 
     // MARK: - 合成
@@ -315,14 +303,20 @@ actor CollectionTileImageStore {
     }
 
     private func composeAndWrite(_ request: CollectionTileImageRequest) async {
-        guard let directory, let url = fileURL(for: request) else { return }
+        guard let folder else { return }
         await acquireComposeSlot()
         defer { releaseComposeSlot() }
-        guard let image = await Self.compose(request, coverStore: coverStore) else { return }
-        guard await Self.write(image, to: url) else { return }
-        await Self.pruneAndTrim(
-            in: directory, collectionID: request.collectionID, trimsTotal: claimTrim()
-        )
+        guard let image = await Self.compose(request, coverStore: coverStore),
+              let data = Self.jpegData(image) else { return }
+        let name = Self.entryName(for: request)
+        let collectionID = request.collectionID
+        let trimsTotal = claimTrim()
+        // 書き込み・古い署名の掃除・刈り込みは FileIO の上で(段 10)。
+        await FileIO.perform(qos: .utility) {
+            guard (try? folder.write(data, as: name, recording: .kept)) != nil else { return }  // コレクションの絵(本の痕跡ではない)
+            Self.pruneOldSheets(in: folder, collectionID: collectionID)
+            if trimsTotal { folder.trim(toFit: Self.maxTotalBytes) }
+        }
     }
 
     /// 6枚のカバーを、隙間なく並べた1枚のビットマップへ描く。
@@ -371,32 +365,20 @@ actor CollectionTileImageStore {
         return context.makeImage()
     }
 
-    /// 一度メモリ上でJPEGにしてから`Data.write(options: .atomic)`で書き出す。直接ファイルへ
+    /// 一度メモリ上でJPEGにしてから窓口の `write`(原子的)で書き出す。直接ファイルへ
     /// 書くと、書き込み途中のファイルを表示側(decode)が読みうる(CollectionCoverStore.writeと
     /// 同じ理由)。
-    @concurrent private nonisolated static func write(_ image: CGImage, to url: URL) async -> Bool {
-        do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-        } catch {
-            return false
-        }
+    private nonisolated static func jpegData(_ image: CGImage) -> Data? {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             output, UTType.jpeg.identifier as CFString, 1, nil
-        ) else { return false }
+        ) else { return nil }
         CGImageDestinationAddImage(
             destination, image,
             [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality] as CFDictionary
         )
-        guard CGImageDestinationFinalize(destination) else { return false }
-        do {
-            try (output as Data).write(to: url, options: .atomic)
-        } catch {
-            return false
-        }
-        return true
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
     }
 
     /// いま容量の点検を行ってよいか。走査そのものはこの外(actorの外)で行う。
@@ -439,100 +421,51 @@ actor CollectionTileImageStore {
         for id in collectionIDs {
             memoryCache.removeAll(withPrefix: Self.cacheKeyPrefix(collectionID: id))
         }
-        guard let directory else { return }
+        guard let folder else { return }
         let prefixes = Set(collectionIDs.map { $0.uuidString + "-" })
-        guard let names = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: nil
-        ) else { return }
-        for url in names where prefixes.contains(where: { url.lastPathComponent.hasPrefix($0) }) {
-            try? FileManager.default.removeItem(at: url)
+        await FileIO.perform(qos: .utility) {
+            for entry in folder.entries() where prefixes.contains(where: { entry.name.hasPrefix($0) }) {
+                folder.remove(entry.name)
+            }
         }
     }
 
     /// 行の残っていない札を掃除する。起動時に1回だけ呼ぶ(CollectionCoverStore.sweepOrphansと
     /// 同じ役目)。同じ通りがけに容量の刈り込みも済ませる。
     @concurrent nonisolated func sweepOrphans(keeping collectionIDs: Set<UUID>) async {
-        guard let directory else { return }
+        guard let folder else { return }
         let keep = Set(collectionIDs.map { $0.uuidString })
-        guard let names = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: nil
-        ) else { return }
-        for url in names where url.pathExtension.lowercased() == "jpg" {
-            let base = url.deletingPathExtension().lastPathComponent
-            // "<collectionID>-<署名>"。このアプリが書いたものでなければ触らない。
-            guard let separator = base.lastIndex(of: "-"),
-                  UUID(uuidString: String(base[base.startIndex..<separator])) != nil
-            else { continue }
-            if !keep.contains(String(base[base.startIndex..<separator])) {
-                try? FileManager.default.removeItem(at: url)
+        await FileIO.perform(qos: .utility) {
+            for entry in folder.entries() where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
+                let base = (entry.name as NSString).deletingPathExtension
+                // "<collectionID>-<署名>"。このアプリが書いたものでなければ触らない。
+                guard let separator = base.lastIndex(of: "-"),
+                      UUID(uuidString: String(base[base.startIndex..<separator])) != nil
+                else { continue }
+                if !keep.contains(String(base[base.startIndex..<separator])) {
+                    folder.remove(entry.name)
+                }
             }
+            folder.trim(toFit: Self.maxTotalBytes)
         }
-        Self.trimIfNeeded(in: directory)
     }
 
     func removeAll() async {
         memoryCache.removeAll()
-        guard let directory else { return }
-        await Self.removeDirectory(directory)
-    }
-
-    @concurrent private nonisolated static func removeDirectory(_ directory: URL) async {
-        try? FileManager.default.removeItem(at: directory)
-    }
-
-    /// 焼いたばかりの札の**古い署名**を捨て、必要なら容量の刈り込みも行う。
-    @concurrent private nonisolated static func pruneAndTrim(
-        in directory: URL, collectionID: UUID, trimsTotal: Bool
-    ) async {
-        pruneOldSheets(in: directory, collectionID: collectionID)
-        if trimsTotal { trimIfNeeded(in: directory) }
+        guard let folder else { return }
+        await FileIO.perform(qos: .utility) { folder.removeAll() }
     }
 
     /// 1つのコレクションについて、新しいものから`sheetsPerCollection`枚だけ残す。
     /// 本を1冊足すたびに署名が変わるので、これが無いと古い札が延々と積もる。
-    private nonisolated static func pruneOldSheets(in directory: URL, collectionID: UUID) {
+    /// 容量の刈り込みは窓口の `trim`(上限は固定なので世代管理は持たない)。
+    private nonisolated static func pruneOldSheets(in folder: DocumentFolder, collectionID: UUID) {
         let prefix = collectionID.uuidString + "-"
-        let keys: [URLResourceKey] = [.contentModificationDateKey]
-        guard let names = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: keys
-        ) else { return }
-        let mine = names
-            .filter { $0.lastPathComponent.hasPrefix(prefix) }
-            .map { url -> (url: URL, date: Date) in
-                let values = try? url.resourceValues(forKeys: Set(keys))
-                return (url, values?.contentModificationDate ?? .distantPast)
-            }
-            .sorted { $0.date > $1.date }
-        for file in mine.dropFirst(sheetsPerCollection) {
-            try? FileManager.default.removeItem(at: file.url)
-        }
-    }
-
-    /// 上限を超えていたら、最終更新が古いものから削除する(ThumbnailDiskCache.trimIfNeededと
-    /// 同じ形。あちらは上限がユーザー設定で、こちらは固定なので世代管理は持たない)。
-    private nonisolated static func trimIfNeeded(in directory: URL) {
-        // 大きさはディスクの上で確保されている量で数える(DiskFootprint)。
-        let keys: [URLResourceKey] = Array(DiskFootprint.resourceKeys) + [.contentModificationDateKey, .isRegularFileKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: directory, includingPropertiesForKeys: keys
-        ) else { return }
-        var files: [(url: URL, size: Int, date: Date)] = []
-        var total = 0
-        for case let url as URL in enumerator {
-            guard let values = try? url.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true
-            else { continue }
-            let size = DiskFootprint.bytes(values)
-            files.append((url, size, values.contentModificationDate ?? .distantPast))
-            total += size
-        }
-        guard total > maxTotalBytes else { return }
-        // 上限の8割まで落とす(削除のたびにすぐ上限へ戻らないようにするため)。
-        let target = maxTotalBytes * 8 / 10
-        for file in files.sorted(by: { $0.date < $1.date }) {
-            guard total > target else { break }
-            try? FileManager.default.removeItem(at: file.url)
-            total -= file.size
+        let mine = folder.entries()
+            .filter { $0.name.hasPrefix(prefix) }
+            .sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
+        for entry in mine.dropFirst(sheetsPerCollection) {
+            folder.remove(entry.name)
         }
     }
 }

@@ -72,21 +72,22 @@ struct CollectionStoreTests {
         let otherDefaultName = shown == "Collection Group" ? "コレクショングループ" : "Collection Group"
         store.rename(only, to: otherDefaultName)
         store.reload()
-        #expect(!only.usesDefaultName)
-        #expect(only.displayName(language: Locale(identifier: "ja")) == otherDefaultName)
-        #expect(only.displayName(language: Locale(identifier: "en")) == otherDefaultName)
-        store.rename(only, to: "ライブラリ")
+        let renamed = try #require(store.library(withID: only.id))
+        #expect(!renamed.usesDefaultName)
+        #expect(renamed.displayName(language: Locale(identifier: "ja")) == otherDefaultName)
+        #expect(renamed.displayName(language: Locale(identifier: "en")) == otherDefaultName)
+        store.rename(renamed, to: "ライブラリ")
         store.reload()
-        #expect(only.displayName(language: Locale(identifier: "en")) == "ライブラリ")
+        #expect(store.library(withID: only.id)?.displayName(language: Locale(identifier: "en")) == "ライブラリ")
 
         // 既定のグループが在るのに、ほかのグループが既定名を名乗っていたら(既定名を変える前に利用者が付けた名前)、番号を付ける。
-        only.usesDefaultName = true
+        library.records.update(LibraryRow.self, id: RecordID(value: only.id)) { $0.usesDefaultName = true }
         let other = try #require(store.createLibrary(name: "Other"))
-        other.name = "コレクショングループ"
+        library.records.update(LibraryRow.self, id: RecordID(value: other.id)) { $0.name = "コレクショングループ" }
         store.renameGroupsClashingWithDefaultName()
-        #expect(only.usesDefaultName)
-        #expect(!other.usesDefaultName)
-        #expect(other.name == "コレクショングループ 2")
+        #expect(store.library(withID: only.id)?.usesDefaultName == true)
+        #expect(store.library(withID: other.id)?.usesDefaultName == false)
+        #expect(store.library(withID: other.id)?.name == "コレクショングループ 2")
     }
 
     @Test("既定のグループの削除を取り消したとき、別の既定のグループが既にあれば、ふつうのグループとして戻る")
@@ -98,7 +99,8 @@ struct CollectionStoreTests {
         let other = try #require(store.createLibrary(name: "Other"))
         let record = try #require(store.deleteRecording(original))
         // 残ったグループを既定のグループにする(別の窓で戻した・読み込んだ、などの代わり)。
-        other.usesDefaultName = true
+        library.records.update(LibraryRow.self, id: RecordID(value: other.id)) { $0.usesDefaultName = true }
+        store.reload()
 
         #expect(store.restore(record).applied)
         #expect(store.libraries.filter(\.usesDefaultName).count == 1)
@@ -115,10 +117,10 @@ struct CollectionStoreTests {
         #expect(group.usesDefaultName)
 
         store.rename(group, to: group.displayName(language: AppLanguage.currentLocale))
-        #expect(group.usesDefaultName)
+        #expect(store.library(withID: group.id)?.usesDefaultName == true)
         store.rename(group, to: "Mine")
-        #expect(!group.usesDefaultName)
-        #expect(group.name == "Mine")
+        #expect(store.library(withID: group.id)?.usesDefaultName == false)
+        #expect(store.library(withID: group.id)?.name == "Mine")
     }
 
     @Test("名前を付けたら既定ではなくなる(表示言語を変えても付けた名前のまま)")
@@ -130,9 +132,10 @@ struct CollectionStoreTests {
 
         store.rename(only, to: "マンガ")
 
-        #expect(only.usesDefaultName == false)
-        #expect(only.displayName(language: Locale(identifier: "ja")) == "マンガ")
-        #expect(only.displayName(language: Locale(identifier: "en")) == "マンガ")
+        let renamed = try #require(store.library(withID: only.id))
+        #expect(renamed.usesDefaultName == false)
+        #expect(renamed.displayName(language: Locale(identifier: "ja")) == "マンガ")
+        #expect(renamed.displayName(language: Locale(identifier: "en")) == "マンガ")
     }
 
     @Test("既定のライブラリは、どの言語の既定名でも二重に作らせない")
@@ -151,7 +154,9 @@ struct CollectionStoreTests {
         #expect(!store.hasLibraryNamed("ライブラリ"))
         #expect(try #require(store.libraries.first).importMergeNames.contains("ライブラリ"))
         // 既定のグループの行に保存してある名前(以前の版が作ったときの既定名)も塞がない ―― 表示には使っていない。
-        try #require(store.libraries.first).name = "ライブラリ"
+        let defaultGroup = try #require(store.libraries.first)
+        library.records.update(LibraryRow.self, id: RecordID(value: defaultGroup.id)) { $0.name = "ライブラリ" }
+        store.reload()
         #expect(!store.hasLibraryNamed("ライブラリ"))
         #expect(store.libraries.count == 1)
         // 関係のない名前は作れる。
@@ -183,9 +188,9 @@ struct CollectionStoreTests {
         library.collections.reorderLibraries([third.id, first.id, second.id])
 
         #expect(library.collections.libraries.map(\.id) == [third.id, first.id, second.id])
-        #expect(third.sortOrder == 0)
-        #expect(first.sortOrder == 1)
-        #expect(second.sortOrder == 2)
+        #expect(library.collections.current(third)?.sortOrder == 0)
+        #expect(library.collections.current(first)?.sortOrder == 1)
+        #expect(library.collections.current(second)?.sortOrder == 2)
     }
 
     @Test("作成は末尾の番号の次、削除の取り消しは元の位置へ差し込んで振り直す ―― 番号が重ならない(2026-10-04 の監査 H-14)")
@@ -222,8 +227,8 @@ struct CollectionStoreTests {
         library.collections.reorderLibraries([second.id, UUID()])
 
         #expect(library.collections.libraries.map(\.id) == before)
-        #expect(first.sortOrder == 0)
-        #expect(second.sortOrder == 1)
+        #expect(library.collections.current(first)?.sortOrder == 0)
+        #expect(library.collections.current(second)?.sortOrder == 1)
     }
 
     // MARK: - カバーの見せ方(ライブラリ単位)
@@ -248,14 +253,14 @@ struct CollectionStoreTests {
 
         library.collections.setCoverAppearance(second, aspectRatio: .square, anchor: .start, fit: .pad)
 
-        #expect(second.coverAspectRatio == .square)
-        #expect(second.coverCropAnchor == .start)
-        #expect(second.coverFit == .pad)
+        #expect(library.collections.current(second)?.coverAspectRatio == .square)
+        #expect(library.collections.current(second)?.coverCropAnchor == .start)
+        #expect(library.collections.current(second)?.coverFit == .pad)
         // 1:1 の札は 2 列 2 段 = 4 冊(CoverAspectRatio.tileColumns)。
-        #expect(second.coverAspectRatio.tileCellCount == 4)
-        #expect(first.coverAspectRatio == .portrait)
-        #expect(first.coverCropAnchor == .center)
-        #expect(first.coverFit == .crop)
+        #expect(library.collections.current(second)?.coverAspectRatio.tileCellCount == 4)
+        #expect(library.collections.current(first)?.coverAspectRatio == .portrait)
+        #expect(library.collections.current(first)?.coverCropAnchor == .center)
+        #expect(library.collections.current(first)?.coverFit == .crop)
     }
 
     @Test("ライブラリの形を正方形にすると、「向きで切り替える」は「切り取って埋める」へ戻る")
@@ -264,9 +269,10 @@ struct CollectionStoreTests {
         defer { library.close() }
         let target = try #require(library.collections.libraries.first)
         library.collections.setCoverAppearance(target, aspectRatio: .portrait, anchor: .center, fit: .byOrientation)
-        #expect(target.coverFit == .byOrientation)
-        library.collections.setCoverAppearance(target, aspectRatio: .square, anchor: .center, fit: target.coverFit)
-        #expect(target.coverFit == .crop)
+        #expect(library.collections.current(target)?.coverFit == .byOrientation)
+        let fitNow = try #require(library.collections.current(target)?.coverFit)
+        library.collections.setCoverAppearance(target, aspectRatio: .square, anchor: .center, fit: fitNow)
+        #expect(library.collections.current(target)?.coverFit == .crop)
     }
 
     @Test("札の割り付けは、どの比でもほぼ正方形に収まる組み合わせになっている")
@@ -294,16 +300,96 @@ struct CollectionStoreTests {
         let collection = try #require(library.collections.createCollection(
             name: "Shelf", in: target, items: pendingItems([book])
         ))
-        let item = try #require(collection.items.first)
+        let item = try #require(library.collections.items(in: collection).first)
         library.collections.setCoverStatus(.ready, aspect: 1.6, for: item)
 
         library.collections.setCoverAppearance(target, aspectRatio: .square, anchor: .end, fit: .pad)
 
         // 保存してあるのは切っていない画像なので、比を変えても抽出待ちには戻らない
         // (CoverImageResolver.cropped(_:to:anchor:) のコメント)。
-        #expect(item.coverState == .ready)
-        #expect(item.coverAspect == 1.6)
+        #expect(library.collections.current(item)?.coverState == .ready)
+        #expect(library.collections.current(item)?.coverAspect == 1.6)
         #expect(library.collections.itemsAwaitingCover().isEmpty)
+    }
+
+    @Test("並びの控えは、表紙の状態・比だけの書き込みでは捨てず、名前などほかの欄の書き込みで捨てる(書き込みの口が書く前と後で比べる。段 8)")
+    func orderMemoFollowsOnlyOrderFields() throws {
+        let library = try InMemoryLibrary(label: "collections-order-memo")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collections-order-memo")
+        let store = library.collections
+        let shelf = try #require(store.libraries.first)
+        let collection = try #require(store.createCollection(
+            name: "Shelf", in: shelf, items: pendingItems([try makeBookFolder(temporary, named: "book-b")])
+        ))
+        let item = try #require(store.items(in: collection).first)
+        _ = store.items(in: collection, sort: .nameAscending)  // 控えを作っておく
+
+        // 表紙の状態・比だけの書き込み(表紙待ちへ戻すのも)では捨てない。
+        let before = store.itemMembershipRevision
+        store.setCoverStatus(.ready, aspect: 1.5, for: item)
+        store.setCoverReady(aspect: 1.25, for: item)
+        store.markCoversPending(forBookID: item.bookID)
+        #expect(store.itemMembershipRevision == before)
+        #expect(store.items(in: collection, sort: .nameAscending).map(\.id) == [item.id])
+
+        // 並びに関わる書き込みのたびに捨て、並びは書いた後の行から並べ直したものになる。
+        var last = store.itemMembershipRevision
+        func expectDropped(_ what: String) {
+            #expect(store.itemMembershipRevision != last, "\(what)で控えを捨てる")
+            last = store.itemMembershipRevision
+        }
+        let added = store.add(pendingItems([try makeBookFolder(temporary, named: "book-a")]), to: collection)
+        expectDropped("本の追加")
+        #expect(store.items(in: collection, sort: .nameAscending).map(\.id) == added.map(\.id) + [item.id])
+        store.rename(collection, to: "Renamed")
+        expectDropped("コレクションの名前")
+        store.rename(shelf, to: "Group")
+        expectDropped("グループの名前")
+        let other = try #require(store.createLibrary(name: "Other"))
+        expectDropped("グループの作成")
+        store.reorderLibraries([other.id, shelf.id])
+        expectDropped("グループの並び順")
+        #expect(store.move(try #require(store.current(collection)), to: other))
+        expectDropped("コレクションの移動")
+        store.removeItems(forBookID: item.bookID)
+        expectDropped("本の削除")
+        #expect(store.items(in: try #require(store.current(collection)), sort: .nameAscending).map(\.id) == added.map(\.id))
+    }
+
+    @Test("知らせの「表紙の結果」の印は、前の知らせからの書き込みが表紙の結果(表紙待ちへ戻したものを除く)だけのときに付く(段 8)")
+    func coverResultMarkComesFromTheWrites() throws {
+        let library = try InMemoryLibrary(label: "collections-cover-mark")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collections-cover-mark")
+        let store = library.collections
+        let shelf = try #require(store.libraries.first)
+        let collection = try #require(store.createCollection(
+            name: "Shelf", in: shelf, items: pendingItems([try makeBookFolder(temporary, named: "book")])
+        ))
+        let item = try #require(store.items(in: collection).first)
+        let bookID = item.bookID
+        // ほかのテストのストアの知らせも同じ通知センターへ来るので、この本の知らせだけを数える。
+        var marks: [Bool] = []
+        let observer = NotificationCenter.default.addObserver(
+            forName: .collectionsDidChange, object: nil, queue: nil
+        ) { note in
+            guard note.userInfo?["bookID"] as? String == bookID else { return }
+            let mark = note.userInfo?[Notification.Name.collectionsDidChangeIsCoverResultKey] as? Bool ?? false
+            MainActor.assumeIsolated { marks.append(mark) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        store.setCoverStatus(.ready, aspect: 1.5, for: item)
+        store.setCoverReady(aspect: 1.25, for: item)
+        store.setCoverStatus(.failed, aspect: 1.25, for: item)
+        store.setCoverStatus(.pending, aspect: 1.25, for: item)
+        store.markCoversPending(forBookID: bookID)  // もう表紙待ちなので書かず、知らせない
+        store.setCoverReady(aspect: 1.25, for: store.current(item) ?? item)
+        // 本の出し入れの知らせには付かない(表紙の結果だけではない)。
+        store.removeItems(forBookID: bookID)
+
+        #expect(marks == [true, true, true, false, true, false])
     }
 
     // MARK: - コレクション
@@ -320,14 +406,14 @@ struct CollectionStoreTests {
         let collection = try #require(
             library.collections.createCollection(name: "Shelf", in: shelf, items: items)
         )
-        for item in collection.items {
+        for item in library.collections.items(in: collection) {
             library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
         }
         let revisionBefore = library.collections.revision
 
         library.collections.markAllCoversPending()
 
-        #expect(collection.items.allSatisfy { $0.coverState == .pending })
+        #expect(library.collections.items(in: collection).allSatisfy { $0.coverState == .pending })
         // 通し番号は save のたびに 1 進む。2 冊で 1 回だけ。
         #expect(library.collections.revision == revisionBefore + 1)
         // 戻すものが無ければ save も通知もしない。
@@ -347,7 +433,7 @@ struct CollectionStoreTests {
                 items: pendingItems([try makeBookFolder(temporary, named: "a")])
             )
         )
-        let living = try #require(collection.items.first)
+        let living = try #require(library.collections.items(in: collection).first)
         let orphanID = UUID()
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: living.id)
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 2), for: orphanID)
@@ -403,11 +489,11 @@ struct CollectionStoreTests {
         let collection = try #require(library.collections.createCollection(
             name: "Series", in: target, items: pendingItems([book, book, other])
         ))
-        #expect(collection.items.count == 2)
+        #expect(library.collections.items(in: collection).count == 2)
 
         // 同じパスをもう一度。
         #expect(library.collections.add(pendingItems([book]), to: collection).isEmpty)
-        #expect(collection.items.count == 2)
+        #expect(library.collections.items(in: collection).count == 2)
 
         // パスは違うが同じ実体(iノードが一致する)を指すブックマークも弾く。
         let identifier = try #require(FileNodeIdentifier.current(for: book))
@@ -416,7 +502,7 @@ struct CollectionStoreTests {
             bookmarkData: Data([0x01]), title: "moved-away", identifier: identifier
         )
         #expect(library.collections.add([sameNodeDifferentPath], to: collection).isEmpty)
-        #expect(collection.items.count == 2)
+        #expect(library.collections.items(in: collection).count == 2)
     }
 
     // MARK: - 移動
@@ -438,7 +524,7 @@ struct CollectionStoreTests {
         #expect(library.collections.collections(in: home, sort: .nameAscending).isEmpty)
         #expect(library.collections.collections(in: away, sort: .nameAscending).map(\.name) == ["シリーズ"])
         // 中の本は付いていく。
-        #expect(shelf.items.count == 1)
+        #expect(library.collections.items(in: shelf).count == 1)
 
         // 移した先に同名が居るときは動かさない(同じライブラリ内で名前は重複させない)。
         let other = try makeBookFolder(temporary, named: "other")
@@ -447,7 +533,7 @@ struct CollectionStoreTests {
         ))
         #expect(library.collections.canMove(clash, to: away) == false)
         #expect(library.collections.move(clash, to: away) == false)
-        #expect(clash.library?.id == home.id)
+        #expect(library.collections.collection(withID: clash.id)?.libraryID == home.id)
 
         // いま居るライブラリへは移せない。
         #expect(library.collections.canMove(shelf, to: away) == false)
@@ -481,8 +567,8 @@ struct CollectionStoreTests {
             name: "C", in: home, items: pendingItems([try makeBookFolder(temporary, named: "d")])
         ))
         #expect(library.collections.move([third, fourth], to: away) == false)
-        #expect(third.library?.id == home.id)
-        #expect(fourth.library?.id == home.id)
+        #expect(library.collections.collection(withID: third.id)?.libraryID == home.id)
+        #expect(library.collections.collection(withID: fourth.id)?.libraryID == home.id)
 
         // 空の指定は何もしない。
         #expect(library.collections.move([], to: away) == false)
@@ -501,12 +587,12 @@ struct CollectionStoreTests {
         let collection = try #require(library.collections.createCollection(
             name: "Shelf", in: home, items: pendingItems([book])
         ))
-        #expect(collection.autoFolderURL == nil)
+        #expect(library.collections.current(collection).map { $0.autoFolderURL == nil } == true)
         #expect(library.collections.autoFolderTargets().isEmpty)
 
         library.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(shelf), for: collection)
 
-        #expect(collection.autoFolderURL?.path == shelf.path)
+        #expect(library.collections.current(collection)?.autoFolderURL?.path == shelf.path)
         let targets = library.collections.autoFolderTargets()
         #expect(targets.count == 1)
         #expect(targets.first?.id == collection.id)
@@ -515,14 +601,14 @@ struct CollectionStoreTests {
         // アプリの中で名前を変えたら付いていく(2026-09-22 の監査)。
         let renamed = temporary.file("shelf-renamed")
         #expect(library.collections.relocateAutoFolders(using: FileSystemChange(relocations: [.init(from: shelf, to: renamed)])))
-        #expect(collection.autoFolderURL?.path == renamed.path)
+        #expect(library.collections.current(collection)?.autoFolderURL?.path == renamed.path)
 
         library.collections.setAutoFolder(nil, for: collection)
 
-        #expect(collection.autoFolderURL == nil)
+        #expect(library.collections.current(collection).map { $0.autoFolderURL == nil } == true)
         #expect(library.collections.autoFolderTargets().isEmpty)
         // クリアは設定を外すだけ。それまでに入った本はそのまま残る。
-        #expect(collection.items.count == 1)
+        #expect(library.collections.items(in: collection).count == 1)
     }
 
     @Test("走査が渡すURLからは、既に入っている本が落ちる")
@@ -560,9 +646,9 @@ struct CollectionStoreTests {
         let collection = try #require(library.collections.createCollection(
             name: "Series", in: target, items: pendingItems([book])
         ))
-        let item = try #require(collection.items.first)
+        let item = try #require(library.collections.items(in: collection).first)
         try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
-        let coverURL = library.collectionCovers.url(for: item.id)
+        let coverURL = library.collectionCovers.document(for: item.id).fileURLForTesting
         #expect(FileManager.default.fileExists(atPath: coverURL.path))
 
         library.collections.delete(target)
@@ -581,15 +667,15 @@ struct CollectionStoreTests {
         let target = try #require(library.collections.libraries.first)
 
         var doomedCoverURLs: [URL] = []
-        var doomed: [BookCollection] = []
+        var doomed: [CollectionRow] = []
         for name in ["A", "B"] {
             let book = try makeBookFolder(temporary, named: "book-\(name)")
             let collection = try #require(library.collections.createCollection(
                 name: name, in: target, items: pendingItems([book])
             ))
-            let item = try #require(collection.items.first)
+            let item = try #require(library.collections.items(in: collection).first)
             try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
-            doomedCoverURLs.append(library.collectionCovers.url(for: item.id))
+            doomedCoverURLs.append(library.collectionCovers.document(for: item.id).fileURLForTesting)
             doomed.append(collection)
         }
         let keptBook = try makeBookFolder(temporary, named: "book-kept")
@@ -618,7 +704,7 @@ struct CollectionStoreTests {
             name: "Series", in: target, items: pendingItems(books)
         ))
         let removed = Array(library.collections.items(in: collection, sort: .nameAscending).prefix(2))
-        let coverURLs = removed.map { library.collectionCovers.url(for: $0.id) }
+        let coverURLs = removed.map { library.collectionCovers.document(for: $0.id).fileURLForTesting }
         for item in removed {
             try await library.collectionCovers.write(PageImageFactory.cgImage(number: 1), for: item.id)
         }
@@ -650,8 +736,8 @@ struct CollectionStoreTests {
         library.collections.removeItems(forBookID: book.path)
 
         #expect(library.collections.membershipCount(forBookID: book.path) == 0)
-        #expect(first.items.map(\.bookID) == [other.path])
-        #expect(second.items.isEmpty)
+        #expect(library.collections.items(in: first).map(\.bookID) == [other.path])
+        #expect(library.collections.items(in: second).isEmpty)
     }
 
     @Test("deleteAll はライブラリ・コレクション・本をすべて消し、既定のライブラリを作り直す")
@@ -689,7 +775,7 @@ struct CollectionStoreTests {
 
         #expect(library.collections.allRegisteredBookIDs() == [moved.path])
         // 表示名も新しいフォルダ名へ追従する(カバー下のキャプションに古い名前が残らない)。
-        #expect(collection.items.map(\.title) == ["book-a-renamed"])
+        #expect(library.collections.items(in: collection).map(\.title) == ["book-a-renamed"])
     }
 
     @Test("リネームに追従した書庫の表示名は、登録時と同じ規則(拡張子を落とす)で付け直される")
@@ -705,7 +791,7 @@ struct CollectionStoreTests {
         let collection = try #require(library.collections.createCollection(
             name: "Series", in: target, items: pendingItems([original])
         ))
-        #expect(collection.items.map(\.title) == ["volume-01"])
+        #expect(library.collections.items(in: collection).map(\.title) == ["volume-01"])
 
         let renamed = temporary.file("volume-02.cbz")
         try FileManager.default.moveItem(at: original, to: renamed)
@@ -713,7 +799,30 @@ struct CollectionStoreTests {
         library.collections.reconcileBookIDIfMoved(book: book)
 
         #expect(library.collections.allRegisteredBookIDs() == [renamed.path])
-        #expect(collection.items.map(\.title) == ["volume-02"])
+        #expect(library.collections.items(in: collection).map(\.title) == ["volume-02"])
+    }
+
+    @Test("開いたときの付け替えは、ファイル名から作った題でない題(保存データの読み込みが入れた題)を残す")
+    func reconcilingKeepsATitleThatIsNotTheFileName() async throws {
+        let library = try InMemoryLibrary(label: "collections-reconcile-imported-title")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("collections-reconcile-imported-title")
+        let original = try makeBookFolder(temporary, named: "book-a")
+        let made = try #require(CollectionStore.makePendingItem(for: original))
+        let imported = CollectionStore.PendingItem(
+            url: made.url, bookmarkData: made.bookmarkData, title: "Imported Title", identifier: made.identifier
+        )
+        let target = try #require(library.collections.libraries.first)
+        let collection = try #require(library.collections.createCollection(name: "Series", in: target, items: [imported]))
+        #expect(library.collections.items(in: collection).map(\.title) == ["Imported Title"])
+
+        let moved = temporary.file("book-a-renamed")
+        try FileManager.default.moveItem(at: original, to: moved)
+        let book = try await FixtureBook.load(moved)
+        library.collections.reconcileBookIDIfMoved(book: book)
+
+        #expect(library.collections.allRegisteredBookIDs() == [moved.path])
+        #expect(library.collections.items(in: collection).map(\.title) == ["Imported Title"])
     }
 
     @Test("デバイス番号がズレていても、ボリュームUUIDが一致すれば追従する")
@@ -732,7 +841,7 @@ struct CollectionStoreTests {
         // 外付けを挿す順番が変わって st_dev だけ変わった状態を作る(実測した現象。
         // FileNodeIdentifier の型コメント参照)。iノードとUUIDはそのまま。
         let recordedDevice = try #require(record.volumeDeviceNumber)
-        record.volumeDeviceNumber = recordedDevice + 4
+        library.collections.records.updateRecordForTesting(original.path) { $0.volumeDeviceNumber = recordedDevice + 4 }
 
         let moved = temporary.file("book-a-renamed")
         try FileManager.default.moveItem(at: original, to: moved)
@@ -740,7 +849,7 @@ struct CollectionStoreTests {
         library.collections.reconcileBookIDIfMoved(book: book)
 
         #expect(library.collections.allRegisteredBookIDs() == [moved.path])
-        #expect(collection.items.map(\.title) == ["book-a-renamed"])
+        #expect(library.collections.items(in: collection).map(\.title) == ["book-a-renamed"])
     }
 
     @Test("UUIDを持たない古い行は、デバイス番号が頼りのまま(昇格の必要性そのもの)")
@@ -757,8 +866,10 @@ struct CollectionStoreTests {
         // UUIDを記録する前のバージョンが作った記録を再現する(手がかりは項目ごとの記録 ―― 窓口 C)。
         let record = try #require(library.collections.records.recordForTesting(original.path))
         let recordedDevice = try #require(record.volumeDeviceNumber)
-        record.volumeUUID = nil
-        record.volumeDeviceNumber = recordedDevice + 4
+        library.collections.records.updateRecordForTesting(original.path) {
+            $0.volumeUUID = nil
+            $0.volumeDeviceNumber = recordedDevice + 4
+        }
 
         let moved = temporary.file("book-a-renamed")
         try FileManager.default.moveItem(at: original, to: moved)
@@ -795,7 +906,7 @@ struct CollectionStoreTests {
         library.collections.reconcileBookIDIfMoved(book: book)
 
         #expect(library.collections.allRegisteredBookIDs() == [registered.path])
-        #expect(collection.items.map(\.title) == ["book-a"])
+        #expect(library.collections.items(in: collection).map(\.title) == ["book-a"])
     }
 
     // MARK: - 見つからない本の掃除
@@ -823,7 +934,7 @@ struct CollectionStoreTests {
         #expect(sweep.emptiedCollectionNames.isEmpty)
 
         library.collections.applyMissingBookSweep(sweep)
-        #expect(collection.items.map(\.title) == ["alive"])
+        #expect(library.collections.items(in: collection).map(\.title) == ["alive"])
         #expect(library.collections.collections(in: target, sort: .nameAscending).count == 1)
     }
 
@@ -880,11 +991,11 @@ struct CollectionStoreTests {
         let undo = DataUndoStack()
         DataUndoStack.applyMissingBookSweep(
             sweep, books: checked, collections: [], in: library.collections, recordingOn: undo)
-        #expect(pair.items.map(\.title) == ["second"])
+        #expect(library.collections.items(in: pair).map(\.title) == ["second"])
         #expect(library.collections.collections(in: target, sort: .nameAscending).map(\.name) == ["Pair"])
 
         undo.undo()
-        #expect(Set(pair.items.map(\.title)) == ["first", "second"])
+        #expect(Set(library.collections.items(in: pair).map(\.title)) == ["first", "second"])
         #expect(library.collections.collections(in: target, sort: .nameAscending).map(\.name) == ["Lone", "Pair"])
     }
 
@@ -898,10 +1009,11 @@ struct CollectionStoreTests {
         let collection = try #require(library.collections.createCollection(
             name: "Series", in: target, items: pendingItems([book])
         ))
-        let item = try #require(collection.items.first)
+        let item = try #require(library.collections.items(in: collection).first)
         // 外付けにある本を再現する ―― 記録してあるボリュームUUIDを、いまマウントされて
         // いないものに差し替える(実体も消してある)。手がかりは項目ごとの記録(窓口 C)。
-        try #require(library.collections.records.recordForTesting(book.path)).volumeUUID = "NOT-MOUNTED-\(UUID().uuidString)"
+        try #require(library.collections.records.recordForTesting(book.path) != nil)
+        library.collections.records.updateRecordForTesting(book.path) { $0.volumeUUID = "NOT-MOUNTED-\(UUID().uuidString)" }
         try FileManager.default.removeItem(at: book)
 
         library.collections.scheduleExistenceRefresh()
@@ -928,12 +1040,12 @@ struct CollectionStoreTests {
         let sweep = library.collections.missingBookSweep()
 
         // 確認シートを開いている間に、その本が別のウインドウで外された。
-        let goneItem = try #require(collection.items.first { $0.title == "gone" })
+        let goneItem = try #require(library.collections.items(in: collection).first { $0.title == "gone" })
         library.collections.remove(goneItem)
 
         // 残っている本を巻き込まない(数え直さず、idで引けたものだけを消す)。
         library.collections.applyMissingBookSweep(sweep)
-        #expect(collection.items.map(\.title) == ["alive"])
+        #expect(library.collections.items(in: collection).map(\.title) == ["alive"])
     }
 
     @Test("シートで名指ししていないコレクションは、実行までに空になっても消さない(2026-10-04 の監査 H-12)")
@@ -955,11 +1067,11 @@ struct CollectionStoreTests {
         #expect(sweep.emptiedCollectionNames.isEmpty)
 
         // 確認シートを開いている間に、残りの本が別のウインドウで外された。
-        let aliveItem = try #require(collection.items.first { $0.title == "alive" })
+        let aliveItem = try #require(library.collections.items(in: collection).first { $0.title == "alive" })
         library.collections.remove(aliveItem)
 
         library.collections.applyMissingBookSweep(sweep)
-        #expect(collection.items.isEmpty)
+        #expect(library.collections.items(in: collection).isEmpty)
         #expect(library.collections.collections(in: target, sort: .nameAscending).map(\.name) == ["Series"])
     }
 
@@ -1014,7 +1126,7 @@ struct CollectionStoreTests {
             name: "Series", in: target, items: pendingItems(books)
         ))
         let bookID = { (name: String) -> String in
-            collection.items.first { $0.title == name }?.bookID ?? ""
+            library.collections.items(in: collection).first { $0.title == name }?.bookID ?? ""
         }
 
         // まだ何も登録していないので、タイトルはファイル名からの推測値(= ファイル名)。
@@ -1050,7 +1162,7 @@ struct CollectionStoreTests {
         let collection = try #require(library.collections.createCollection(
             name: "Series", in: target, items: pendingItems(books)
         ))
-        let zBookID = try #require(collection.items.first { $0.title == "z-book" }?.bookID)
+        let zBookID = try #require(library.collections.items(in: collection).first { $0.title == "z-book" }?.bookID)
 
         // 著者だけを登録した本(タイトルは空)。空文字のまま並べると先頭へ回ってしまうため、
         // 拡張子を除いたファイル名へ落ちる(BookTitleResolverの型コメント参照)。
@@ -1072,7 +1184,7 @@ struct CollectionStoreTests {
         let target = try #require(library.collections.libraries.first)
         let book = try makeBookFolder(temporary, named: "book")
         let names = ["Alpha", "Middle", "Zebra", "未分類"]
-        var created: [String: BookCollection] = [:]
+        var created: [String: CollectionRow] = [:]
         for name in names {
             // #require の結果を辞書へ直に入れない ―― 代入先が Optional なので、マクロが
             // 「元から非 Optional」と誤って判断して「この #require は不要」の警告を出す
@@ -1113,7 +1225,7 @@ struct CollectionStoreTests {
         library.collections.setPinnedCollection(collection, atStart: true, in: target)
         library.collections.setPinnedCollection(collection, atStart: false, in: target)
 
-        #expect(target.pinnedFirstCollectionID == nil)
+        #expect(library.collections.current(target).map { $0.pinnedFirstCollectionID == nil } == true)
         #expect(library.collections.pinnedLastCollection(in: target)?.name == "未分類")
     }
 
@@ -1138,9 +1250,9 @@ struct CollectionStoreTests {
         #expect(library.collections.move(moving, to: away))
         library.collections.delete(deleting)
 
-        #expect(home.pinnedFirstCollectionID == nil)
-        #expect(home.pinnedLastCollectionID == nil)
+        #expect(library.collections.current(home).map { $0.pinnedFirstCollectionID == nil } == true)
+        #expect(library.collections.current(home).map { $0.pinnedLastCollectionID == nil } == true)
         // 移した先で勝手に固定されることもない。
-        #expect(away.pinnedFirstCollectionID == nil)
+        #expect(library.collections.current(away).map { $0.pinnedFirstCollectionID == nil } == true)
     }
 }

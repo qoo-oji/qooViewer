@@ -32,20 +32,24 @@ final class SecretFolderStore: ObservableObject {
     @Published private(set) var folders: [String] = []
 
     /// nil なら保存しない(テストの中のアプリ・テスト)。
-    private let defaults: UserDefaults?
-    /// アプリに 1 つのストアか。真なら一覧を `appWideMatcher` にも写す。知らせを受ける側は、テストの作ったストアの知らせを
-    /// これで見分けて無視する。
+    private let defaults: SavedSettings?
+    /// アプリに 1 つのストアか。真なら一覧を `appWideMatcher` にも写す。
     nonisolated let isAppWideStore: Bool
+    /// 一覧が変わった知らせ(`didChange`)を出す先。アプリに 1 つのストアは `NotificationCenter.default`、ほかは自分専用
+    /// (2026-12-17。以前は全部のストアが `.default` へ出し、受ける 4 か所が `isAppWideStore` で同じ絞り込みを別々に書いていた ――
+    /// テストのストアの知らせはテストが渡した受け手にだけ届く)。
+    nonisolated let changes: NotificationCenter
 
     /// - Parameters:
-    ///   - defaults: 保存先。nil ならメモリの上だけ。**既定は nil** ―― 省いて作ったストアが実物の `UserDefaults.standard` を
-    ///     書き換えないように(テストは共有の状態に触らない。CLAUDE.md)。アプリ(`AppStores`)は `.standard` を渡す。
+    ///   - defaults: 保存先。nil ならメモリの上だけ。**既定は nil** ―― 省いて作ったストアが実物の `SavedSettings.app` を
+    ///     書き換えないように(テストは共有の状態に触らない。CLAUDE.md)。アプリ(`AppStores`)は `.app` を渡す。
     ///   - isAppWide: アプリに 1 つのもの(`AppStores`)。真なら一覧を `appWideMatcher` にも写す。テストの中で作ったストアは写さない
     ///     (共有の状態に触らない)。
-    init(defaults: UserDefaults? = nil, isAppWide: Bool = false) {
+    init(defaults: SavedSettings? = nil, isAppWide: Bool = false) {
         self.defaults = defaults
         isAppWideStore = isAppWide
-        folders = (defaults?.stringArray(forKey: Self.defaultsKey) ?? []).map(MountTable.normalized)
+        changes = isAppWide ? .default : NotificationCenter()
+        folders = ((defaults?.value(forKey: Self.defaultsKey) as [String]?) ?? []).map(MountTable.normalized)
         matcher = Matcher(folders)
         if isAppWideStore { Self.appWideMatcher.withLock { [matcher] in $0 = matcher } }
     }
@@ -54,8 +58,13 @@ final class SecretFolderStore: ObservableObject {
 
     /// アプリの一覧の写し(比べる形にしたもの)。ストアを受け取れない所(本を読み込むタスク・ファイルブラウザの絵・裏の仕事)が読む。
     nonisolated static let appWideMatcher = Mutex<Matcher>(Matcher([]))
-    /// アプリの一覧の写しの、いまの値。何冊も続けて確かめる所は、これを 1 度取って使い回す。
-    nonisolated static var currentAppWideMatcher: Matcher { appWideMatcher.withLock { $0 } }
+    /// アプリの一覧の写しの、いまの値。何冊も続けて確かめる所は、これを 1 度取って使い回す。場所で断る判定はすべてここを通る
+    /// (`isSecretAppWide`・`Recording.of`)。テストが渡すシークレットフォルダ(`Recording.$secretFoldersForTesting`)があればそれを返す
+    /// (アプリでは常に nil)。**タスクの値は FileIO の実行先へ届かない**(`FileIO.submit` は呼ぶたびの `DispatchQueue`)ので、FileIO の中で
+    /// 判定する所は、入る前にこれを読んで渡す(2026-12-17)。
+    nonisolated static var currentAppWideMatcher: Matcher {
+        Recording.secretFoldersForTesting ?? appWideMatcher.withLock { $0 }
+    }
 
     /// この一覧を比べる形(`comparable`)にしたもの。**何冊も続けて確かめる所は 1 度作って使い回す**(2026-10-04 の監査:
     /// 以前は 1 冊ごとにフォルダの側も正規化し直し、`String` の `hasPrefix`(正準等価で比べるので遅い)で比べていたので、
@@ -100,9 +109,9 @@ final class SecretFolderStore: ObservableObject {
         Matcher(folders).contains(path: path)
     }
 
-    /// アプリの一覧の写しで確かめる。
+    /// アプリの一覧の写しで確かめる(`currentAppWideMatcher` の読み方)。
     nonisolated static func isSecretAppWide(path: String) -> Bool {
-        appWideMatcher.withLock { $0.contains(path: path) }
+        currentAppWideMatcher.contains(path: path)
     }
 
     nonisolated static func isSecretAppWide(_ url: URL) -> Bool { isSecretAppWide(path: url.path) }
@@ -171,7 +180,7 @@ final class SecretFolderStore: ObservableObject {
         if isAppWideStore { Self.appWideMatcher.withLock { $0 = updatedMatcher } }
         folders = updated
         defaults?.set(updated, forKey: Self.defaultsKey)
-        NotificationCenter.default.post(name: Self.didChange, object: self)
+        changes.post(name: Self.didChange, object: self)
     }
 
     // MARK: - 以前のメタデータ用の対象外のフォルダからの移行
@@ -180,7 +189,7 @@ final class SecretFolderStore: ObservableObject {
     /// - Returns: 移したフォルダの数(既に移してあれば 0)。
     @discardableResult
     func migrateLegacyExcludedFolders(from rulesStore: MetadataRulesStore) -> Int {
-        guard let defaults, !defaults.bool(forKey: Self.didMigrateLegacyKey) else { return 0 }
+        guard let defaults, !(defaults.value(forKey: Self.didMigrateLegacyKey) as Bool? ?? false) else { return 0 }
         let legacy = rulesStore.legacyExcludedFolders
         let before = folders.count
         add(paths: legacy)
@@ -193,9 +202,9 @@ final class SecretFolderStore: ObservableObject {
     }
 
     /// 移したことをまだ知らせていないか。
-    var hasPendingMigrationNotice: Bool { defaults?.bool(forKey: Self.migrationNoticePendingKey) ?? false }
+    var hasPendingMigrationNotice: Bool { (defaults?.value(forKey: Self.migrationNoticePendingKey) as Bool?) ?? false }
 
     func markMigrationNoticeShown() {
-        defaults?.removeObject(forKey: Self.migrationNoticePendingKey)
+        defaults?.remove(forKey: Self.migrationNoticePendingKey)
     }
 }

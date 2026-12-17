@@ -165,7 +165,7 @@ final class SidePanelLibraryTreeModel: ObservableObject {
             rows.append(Row(
                 id: "library:\(library.id.uuidString)", objectID: library.id, depth: 0,
                 title: library.displayName(language: inputs.language),
-                kind: .library(isExpanded: isLibraryExpanded, count: library.collections.count)
+                kind: .library(isExpanded: isLibraryExpanded, count: store.collections(in: library).count)
             ))
             guard isLibraryExpanded else { continue }
             let collections = store.collections(in: library, sort: inputs.collectionSort)
@@ -176,7 +176,7 @@ final class SidePanelLibraryTreeModel: ObservableObject {
                 let isCollectionExpanded = inputs.expandedCollectionIDs.contains(collection.id)
                 rows.append(Row(
                     id: "collection:\(collection.id.uuidString)", objectID: collection.id, depth: 1, title: collection.name,
-                    kind: .collection(isExpanded: isCollectionExpanded, count: collection.items.count)
+                    kind: .collection(isExpanded: isCollectionExpanded, count: store.itemCount(in: collection))
                 ))
                 guard isCollectionExpanded else { continue }
                 // 控えを通す並べ替え(型コメント)。答えは `items(in:sort:)` と同じ。

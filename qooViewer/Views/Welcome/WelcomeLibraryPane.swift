@@ -9,16 +9,16 @@ import SwiftUI
 struct WelcomeLibraryPane: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     @ObservedObject var state: WelcomeLibraryState
-    let library: BookLibrary
+    let library: LibraryRow
     /// 編集操作を許すか(シークレットウインドウでは常にfalse。AppState.isPrivateWindow参照)。
     let allowsEditing: Bool
 
     /// 中を開いているコレクション。**このライブラリにあるものだけ**(別のウインドウが別のライブラリへ移した棚は、ここでは
     /// 「無い」。以前は引けるので中を出し続け、チップは元のライブラリのまま、表紙の比・位置も元のライブラリのもので描いていた。
     /// 2026-10-04、監査 H-15)。
-    private var openedCollection: BookCollection? {
+    private var openedCollection: CollectionRow? {
         guard let collection = state.openedCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.library?.id == library.id
+              collection.libraryID == library.id
         else { return nil }
         return collection
     }
@@ -110,7 +110,7 @@ struct LibraryPaneControls: View {
     /// 中央にあるのは不統一。左ペインの「＋」は入れ物を作り、ここの「＋」は開いているものへ中身を足す)。
     var addHelp: LocalizedStringKey = "Add Books…"
     var onAdd: () -> Void = {}
-    /// 「＋」を押せるか。フォルダと同期しているコレクションの中では false(手では足せない。BookCollection.isSynced)。
+    /// 「＋」を押せるか。フォルダと同期しているコレクションの中では false(手では足せない。CollectionRow.isSynced)。
     var canAdd = true
     @Binding var sort: ItemSortOption
     /// 並べ替えの基準として選ばせるもの。コレクションの中では「更新日時」を出さない
@@ -123,7 +123,7 @@ struct LibraryPaneControls: View {
     let sizeHelp: LocalizedStringKey
     /// いま中を開いているコレクション。開いていれば**そのコレクションの設定**の歯車を出す。nil(一覧)なら歯車は出さない
     /// (コレクショングループの設定は左ペインのグループのボタンの右。2026-12-05)。
-    var collection: BookCollection?
+    var collection: CollectionRow?
     /// 編集操作を許すか(シークレットウインドウではfalse)。
     let allowsEditing: Bool
     /// ホームの表示の状態(列のいちばん右のインスペクタの出し入れのボタン。2026-12-05 から操作列の右端)。

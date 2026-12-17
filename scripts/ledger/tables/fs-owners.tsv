@@ -52,7 +52,6 @@ s:22StackNestViewerKitCore0aB13BookReferenceV4Wire33_54D1008207526387AD99E37CB59
 s:5Unrar7ArchiveV|pkg/Unrar.swift/Sources/Unrar/Archive.swift|attr,path	本	P-rar|Archive|Archive.swift
 s:8SevenZip7ArchiveC|pkg/SevenZip.swift/Sources/SevenZip/Archive.swift|path,read	本	P-7z|Archive|Archive.swift
 s:9qooViewer016FileBrowserImageC7OpeningO|qooViewer/Models/FileBrowserPreferences.swift|path	パスの値	F-browser|FileBrowserImageFileOpening|FileBrowserPreferences.swift
-s:9qooViewer03QooB3AppV|qooViewer/App/QooViewerApp.swift|attr,delete,none,path,query	アプリ:SwiftData のストアのファイル(Application Support);アプリ:キャッシュ全体(初期化)	F-app|QooViewerApp|QooViewerApp.swift
 s:9qooViewer0B9ViewModelC|qooViewer/ViewModels/ViewerViewModel.swift|path	パスの値	F-viewer|ViewerViewModel|ViewerViewModel.swift
 s:9qooViewer10AutoRenameO|qooViewer/Models/AutoRename.swift|path	パスの値	F-autorename|AutoRename|AutoRename.swift
 s:9qooViewer10BookLoaderO|qooViewer/Services/BookLoader.swift|attr,list,none,path,read	本	F-load|BookLoader|BookLoader.swift
@@ -75,15 +74,12 @@ s:9qooViewer12TransferUndoO|qooViewer/ViewModels/FileCommands/FileCommands.swift
 s:9qooViewer13BookFileDatesV|qooViewer/Services/BookFileDates.swift|attr	本	F-load|BookFileDates|BookFileDates.swift
 s:9qooViewer13ConflictFactsV|qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift|attr,path	任意	F-browser|ConflictFacts|FileBrowserOperationViews.swift
 s:9qooViewer13DatalessFilesO|qooViewer/Services/FileBrowserThumbnails/BookThumbnailer.swift|attr,list,path	任意;本	F-browser|DatalessFiles|BookThumbnailer.swift
-s:9qooViewer13DiskFootprintO|qooViewer/Services/StorageUsageScanner.swift|attr	アプリ:アプリの保存・キャッシュ全体(大きさの集計)	B-fileops|DiskFootprint|StorageUsageScanner.swift
 s:9qooViewer13ImageExporterO|qooViewer/Services/ImageExporter.swift|path,read,write	本;選択	F-export|ImageExporter|ImageExporter.swift
 s:9qooViewer13SiblingFinderO|qooViewer/Services/SiblingFinder.swift|path	パスの値	F-load|SiblingFinder|SiblingFinder.swift
 s:9qooViewer13SidePanelViewV|qooViewer/Views/SidePanelView.swift|path	パスの値	F-sidepanel|SidePanelView|SidePanelView.swift
 s:9qooViewer13ZipCompressorO|qooViewer/Services/FileOperations/ZipCompressor.swift|attr,delete,handle,link,list,none,path,read,write	任意	B-fileops|ZipCompressor|ZipCompressor.swift
 s:9qooViewer14ArchiveLocatorV|qooViewer/Models/ArchiveLocator.swift|path	パスの値	F-load|ArchiveLocator|ArchiveLocator.swift
 s:9qooViewer14AutoRuleEditorV|qooViewer/Views/MetadataRules/PresetEditorView.swift|path	パスの値	F-metadata|AutoRuleEditor|PresetEditorView.swift
-s:9qooViewer14BookCollectionC|qooViewer/Models/BookCollection.swift|path	パスの値	F-collections|BookCollection|BookCollection.swift
-s:9qooViewer14BookDiskCachesV|qooViewer/Services/BookDiskCaches.swift|create,none,path	アプリ:ディスクキャッシュの置き場	F-load|BookDiskCaches|BookDiskCaches.swift
 s:9qooViewer14BookRowAnchorsV|qooViewer/Services/BookSourceFacts.swift|scope	本	B-identity|BookRowAnchors|BookSourceFacts.swift
 s:9qooViewer14DebugStateDumpO|qooViewer/App/DebugControlPort.swift|path	パスの値	F-debug|DebugStateDump|DebugControlPort.swift
 s:9qooViewer14DirectoryProbeO|qooViewer/Services/FileBrowser/DirectoryProbe.swift|attr,list,path	任意	F-browser|DirectoryProbe|DirectoryProbe.swift
@@ -115,14 +111,12 @@ s:9qooViewer16MoveVerificationO|qooViewer/Services/FileOperations/FileOperationP
 s:9qooViewer16RarArchiveReaderC|qooViewer/Services/RarArchiveReader.swift|create,delete,handle,none,path,write	本;アプリ:書庫を読むための一時ファイル(一時)	F-load|RarArchiveReader|RarArchiveReader.swift
 s:9qooViewer16RecentFilesStoreC5EntryV|qooViewer/ViewModels/RecentFilesStore.swift|path	パスの値	F-history|Entry|RecentFilesStore.swift
 s:9qooViewer16StagedFileSourceC|qooViewer/Services/StagedFileSource.swift|attr,create,delete,handle,none,path,query,write	アプリ:ネットワークボリュームの写し(一時);本	B-netread|StagedFileSource|StagedFileSource.swift
-s:9qooViewer16StoreSchemaGuardO|qooViewer/App/StoreSchemaGuard.swift|attr,none,path	アプリ:SwiftData のストアのファイル(Application Support);アプリ:キャッシュ全体(初期化)	F-app|StoreSchemaGuard|StoreSchemaGuard.swift
 s:9qooViewer16VideoThumbnailerO|qooViewer/Services/FileBrowserThumbnails/VideoThumbnailer.swift|path	パスの値	F-browser|VideoThumbnailer|VideoThumbnailer.swift
 s:9qooViewer16VolumeUnmountingO|qooViewer/Services/NetworkVolumes/VolumeUnmounting.swift|attr,none,path,query,unmount	ボリューム	F-netserver|VolumeUnmounting|VolumeUnmounting.swift
 s:9qooViewer16ZipArchiveReaderC|qooViewer/Services/ZipArchiveReader.swift|attr,create,delete,handle,none,path,write	本;アプリ:書庫を読むための一時ファイル(一時)	F-load|ZipArchiveReader|ZipArchiveReader.swift
 s:9qooViewer17AutoRenameScannerO|qooViewer/Services/AutoRename/AutoRenameScanning.swift|attr,path	設定フォルダ;任意	F-autorename|AutoRenameScanner|AutoRenameScanning.swift
-s:9qooViewer17BackupFolderPathsO|qooViewer/Services/SettingsBackup.swift|attr,none,path	選択;設定フォルダ	F-backup|BackupFolderPaths|SettingsBackup.swift
-s:9qooViewer17BookPageListCacheC|qooViewer/Services/BookPageListCache.swift|attr,create,delete,list,none,path,read,write	アプリ:ページ一覧キャッシュ(Caches);本	F-load|BookPageListCache|BookPageListCache.swift
-s:9qooViewer17BookPageListCacheC5EntryV11FingerprintV|qooViewer/Services/BookPageListCache.swift|attr,none,path	アプリ:ページ一覧キャッシュ(Caches);本	F-load|Fingerprint|BookPageListCache.swift
+s:9qooViewer17BackupFolderPathsO|qooViewer/Services/Persistence/SettingsBackup.swift|attr,none,path	選択;設定フォルダ	F-backup|BackupFolderPaths|SettingsBackup.swift
+s:9qooViewer17BookPageListCacheC5EntryV11FingerprintV|qooViewer/Services/BookPageListCache.swift|attr,none,path	本	F-load|Fingerprint|BookPageListCache.swift
 s:9qooViewer17BookTitleResolverC|qooViewer/ViewModels/BookTitleResolver.swift|path	パスの値	F-metadata|BookTitleResolver|BookTitleResolver.swift
 s:9qooViewer17ComicInfoResolverO|qooViewer/Services/ComicInfoResolver.swift|attr,list,none,path,read	本	F-load|ComicInfoResolver|ComicInfoResolver.swift
 s:9qooViewer17FileBrowserRevealO|qooViewer/ViewModels/FileBrowserReveal.swift|attr,none,path,scope	任意	F-browser|FileBrowserReveal|FileBrowserReveal.swift
@@ -135,7 +129,6 @@ s:9qooViewer17MetadataGeneratorC|qooViewer/ViewModels/MetadataGenerator.swift|ob
 s:9qooViewer17MetadataWorkspaceC|qooViewer/Views/MetadataEditor/MetadataWorkspace.swift|attr,path	本	F-metadata|MetadataWorkspace|MetadataWorkspace.swift
 s:9qooViewer17RenameFileCommandC|qooViewer/ViewModels/FileCommands/FileCommands.swift|path	パスの値	F-browser|RenameFileCommand|FileCommands.swift
 s:9qooViewer17SecretFolderStoreC|qooViewer/ViewModels/SecretFolderStore.swift|path	パスの値	F-secret|SecretFolderStore|SecretFolderStore.swift
-s:9qooViewer17ShelfCoverArchiveO|qooViewer/Services/ShelfCoverArchive.swift|attr,delete,move,none,path,read	アプリ:表紙の書き出し・読み込みの zip(一時);選択	F-collections|ShelfCoverArchive|ShelfCoverArchive.swift
 s:9qooViewer17SmartLibraryStoreC6FolderV|qooViewer/ViewModels/SmartLibraryStore.swift|path	パスの値	F-smart|Folder|SmartLibraryStore.swift
 s:9qooViewer17StackNestSessionsC|qooViewer/Services/StackNest/StackNestSessions.swift|path	パスの値	F-stacknest|StackNestSessions|StackNestSessions.swift
 s:9qooViewer17SystemSoundEffectO|qooViewer/Services/FileOperations/SystemSoundPlayer.swift|path	パスの値	B-fileops|SystemSoundEffect|SystemSoundPlayer.swift
@@ -152,14 +145,11 @@ s:9qooViewer18FileBrowserPathBarV11CoordinatorC|qooViewer/Views/FileBrowser/File
 s:9qooViewer18FileBrowserProblemV|qooViewer/ViewModels/FileBrowserOperations.swift|path	パスの値	F-browser|FileBrowserProblem|FileBrowserOperations.swift
 s:9qooViewer18HomeBookPasteboardO|qooViewer/Views/Welcome/HomeBookTransfer.swift|scope	本	F-home|HomeBookPasteboard|HomeBookTransfer.swift
 s:9qooViewer18HomeLastBookButtonV|qooViewer/Views/Welcome/HomeLastBookButton.swift|observe	本	F-history|HomeLastBookButton|HomeLastBookButton.swift
-s:9qooViewer18MetadataDraftStoreC|qooViewer/Services/QooMeta/MetadataDraftStore.swift|delete,move,none,path,read	アプリ:メタデータの下書き(旧・移行のみ)	F-metadata|MetadataDraftStore|MetadataDraftStore.swift
-s:9qooViewer18MetadataRulesStoreC|qooViewer/Services/QooMeta/MetadataRulesStore.swift|attr,create,list,none,path,read,write	アプリ:qooMeta の規則(Application Support);選択	F-metadata|MetadataRulesStore|MetadataRulesStore.swift
 s:9qooViewer18RecentBooksPopoverV|qooViewer/Views/Welcome/RecentBooksPopover.swift|path	パスの値	F-history|RecentBooksPopover|RecentBooksPopover.swift
 s:9qooViewer18SmartBookOpenProbeO|qooViewer/Views/Welcome/SmartLibrary/SmartBookOpenProbe.swift|attr	本	F-smart|SmartBookOpenProbe|SmartBookOpenProbe.swift
 s:9qooViewer18SmartBookThumbnail33_5D78472E0EF2B92AD42A64517C9DEAD4LLV|qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift|path	パスの値	F-smart|SmartBookThumbnail|SmartLibraryPane.swift
 s:9qooViewer18TemporaryFileStoreO|qooViewer/Services/TemporaryFileStore.swift|attr,create,delete,list,none,path	アプリ:ネットワークボリュームの写し(一時);本	B-fileops|TemporaryFileStore|TemporaryFileStore.swift
-s:9qooViewer18ThumbnailDiskCacheC|qooViewer/Services/ThumbnailDiskCache.swift|attr,create,delete,list,none,path,read,write	アプリ:ページのサムネイルキャッシュ(Caches)	F-page|ThumbnailDiskCache|ThumbnailDiskCache.swift
-s:9qooViewer18ThumbnailDiskCacheC7BookKeyV|qooViewer/Services/ThumbnailDiskCache.swift|attr	アプリ:ページのサムネイルキャッシュ(Caches)	F-page|BookKey|ThumbnailDiskCache.swift
+s:9qooViewer18ThumbnailDiskCacheC7BookKeyV|qooViewer/Services/ThumbnailDiskCache.swift|attr	本	F-page|BookKey|ThumbnailDiskCache.swift
 s:9qooViewer19AddToCollectionMenuV|qooViewer/Views/Welcome/CrossFeatureActions.swift|path	パスの値	F-home|AddToCollectionMenu|CrossFeatureActions.swift
 s:9qooViewer19BookExportViewModelC|qooViewer/ViewModels/BookExportViewModel.swift|attr,delete,list,none,path,query,read,scope	本;選択	F-export|BookExportViewModel|BookExportViewModel.swift
 s:9qooViewer19CreateFolderCommandC|qooViewer/ViewModels/FileCommands/FileCommands.swift|path	パスの値	F-browser|CreateFolderCommand|FileCommands.swift
@@ -174,35 +164,27 @@ s:9qooViewer19FolderChangeWatcherC|qooViewer/Services/FolderChangeWatcher.swift|
 s:9qooViewer19HomeInspectorFormatO|qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift|path	パスの値	F-home|HomeInspectorFormat|HomeInspectorInfo.swift
 s:9qooViewer19LibraryExportWindowV|qooViewer/Views/LibraryExportWindow.swift|path	パスの値	F-backup|LibraryExportWindow|LibraryExportWindow.swift
 s:9qooViewer19LibraryImportWindowV|qooViewer/Views/LibraryImportWindow.swift|path	パスの値	F-backup|LibraryImportWindow|LibraryImportWindow.swift
-s:9qooViewer19MetadataCorpusStoreC|qooViewer/ViewModels/MetadataCorpusStore.swift|create,none,path,read,write	アプリ:メタデータのコーパス(Application Support)	F-metadata|MetadataCorpusStore|MetadataCorpusStore.swift
 s:9qooViewer19MetadataEditorModelC|qooViewer/Views/MetadataEditor/MetadataEditorView.swift|observe,path	本	F-metadata|MetadataEditorModel|MetadataEditorView.swift
 s:9qooViewer19OpenBookExportSheetV|qooViewer/Views/Export/OpenBookExportSheet.swift|path,scope	本;選択	F-export|OpenBookExportSheet|OpenBookExportSheet.swift
 s:9qooViewer19PDFCatalogAugmenterO|qooViewer/Services/PDFCatalogAugmenter.swift|handle,read,write	本;選択	F-export|PDFCatalogAugmenter|PDFCatalogAugmenter.swift
-s:9qooViewer19ResourceMonitorViewV|qooViewer/Views/ResourceMonitorView.swift|none,path	パスの値	F-resources|ResourceMonitorView|ResourceMonitorView.swift
 s:9qooViewer19ShelfFolderResolverO|qooViewer/Services/ShelfFolderResolver.swift|attr,list,none,path	本	B-fileops|ShelfFolderResolver|ShelfFolderResolver.swift
-s:9qooViewer19SmartLibraryCatalogC|qooViewer/ViewModels/SmartLibraryCatalog.swift|create,delete,none,observe,path,read,write	アプリ:スマートライブラリのカタログ(Application Support・Caches)	F-smart|SmartLibraryCatalog|SmartLibraryCatalog.swift
 s:9qooViewer19SmartLibraryContentV|qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift|path	パスの値	F-smart|SmartLibraryContent|SmartLibraryPane.swift
 s:9qooViewer19SmartLibraryScannerO|qooViewer/Services/SmartLibraryScanner.swift|attr,list,none,path	設定フォルダ;本	F-smart|SmartLibraryScanner|SmartLibraryScanner.swift
 s:9qooViewer19SmartLibrarySidebarV|qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift|attr,none,path	本	F-smart|SmartLibrarySidebar|SmartLibraryPane.swift
-s:9qooViewer19StorageUsageScannerO|qooViewer/Services/StorageUsageScanner.swift|attr,list,none,path	アプリ:アプリの保存・キャッシュ全体(大きさの集計)	B-fileops|StorageUsageScanner|StorageUsageScanner.swift
 s:9qooViewer19WelcomeDropHandlingO|qooViewer/Views/Welcome/WelcomeView.swift|path	パスの値	F-home|WelcomeDropHandling|WelcomeView.swift
 s:9qooViewer20AutoRenameFileSystemO|qooViewer/Models/AutoRename.swift|attr,path,xattr	設定フォルダ;任意	F-autorename|AutoRenameFileSystem|AutoRename.swift
 s:9qooViewer20AutoRenameRuleEditor33_23CAFE8D2EB8A06E31B730AB1DF301C0LLV|qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift|path	パスの値	F-autorename|AutoRenameRuleEditor|AutoRenameSettingsWindow.swift
 s:9qooViewer20BookInternalBrowsingO|qooViewer/Services/BookInternalBrowsing.swift|attr,list,none,path	本	F-load|BookInternalBrowsing|BookInternalBrowsing.swift
 s:9qooViewer20CollectionBookAddingO|qooViewer/Views/Welcome/HomeBookTransfer.swift|path	パスの値	F-home|CollectionBookAdding|HomeBookTransfer.swift
-s:9qooViewer20CollectionCoverStoreC|qooViewer/Services/CollectionCoverStore.swift|create,delete,list,none,path,read,write	アプリ:コレクションの表紙(Application Support)	F-collections|CollectionCoverStore|CollectionCoverStore.swift
 s:9qooViewer20CollectionDetailViewV|qooViewer/Views/Welcome/CollectionDetailView.swift|path	パスの値	F-collections|CollectionDetailView|CollectionDetailView.swift
 s:9qooViewer20CompressFilesCommandC|qooViewer/ViewModels/FileCommands/FileCommands.swift|path	パスの値	F-browser|CompressFilesCommand|FileCommands.swift
-s:9qooViewer20DiskCacheAccessStampO|qooViewer/Services/ThumbnailDiskCache.swift|attr,none	アプリ:ページのサムネイルキャッシュ(Caches)	F-page|DiskCacheAccessStamp|ThumbnailDiskCache.swift
 s:9qooViewer20FileBrowserCoverAreaV|qooViewer/Views/Welcome/BookCoverEditAreas.swift|path	パスの値	F-collections|FileBrowserCoverArea|BookCoverEditAreas.swift
 s:9qooViewer20FileBrowserLoadErrorO|qooViewer/Services/FileBrowser/FileBrowserListing.swift|attr	任意	F-browser|FileBrowserLoadError|FileBrowserListing.swift
 s:9qooViewer20FileOperationServiceC|qooViewer/Services/FileOperations/FileOperationService.swift|attr,create,delete,ident,list,move,none,path	任意	B-fileops|FileOperationService|FileOperationService.swift
-s:9qooViewer20FolderExistenceProbeO|qooViewer/Views/Welcome/CollectionAutoFolderRow.swift|attr,none	設定フォルダ;本	F-collections|FolderExistenceProbe|CollectionAutoFolderRow.swift
 s:9qooViewer20NetworkVolumeReadingO|qooViewer/Services/NetworkVolumeReading.swift|attr,none,path,query	本;ボリューム	B-netread|NetworkVolumeReading|NetworkVolumeReading.swift
 s:9qooViewer20NonBookFolderSweeperO|qooViewer/ViewModels/NonBookFolderSweeper.swift|path	パスの値	B-identity|NonBookFolderSweeper|NonBookFolderSweeper.swift
 s:9qooViewer20OpenWithApplicationsC|qooViewer/Services/FileBrowser/OpenWithApplications.swift|attr,none,path	任意;システム	F-browser|OpenWithApplications|OpenWithApplications.swift
 s:9qooViewer20PDFStructureResolverO|qooViewer/Services/PDFStructureResolver.swift|read	本	F-load|PDFStructureResolver|PDFStructureResolver.swift
-s:9qooViewer20ReplaceBackupJournalC|qooViewer/Services/FileOperations/ReplaceBackupJournal.swift|attr,create,delete,move,none,path,read,write	アプリ:置き換えの控えの記録(Application Support);任意	B-fileops|ReplaceBackupJournal|ReplaceBackupJournal.swift
 s:9qooViewer20SmartLibraryListViewV11CoordinatorC|qooViewer/Views/Welcome/SmartLibrary/SmartLibraryListView.swift|path	パスの値	F-smart|Coordinator|SmartLibraryListView.swift
 s:9qooViewer20TemporaryArchiveFile33_282BB18E9FFD099589806DD554B5D580LLC|qooViewer/Services/NestedArchiveResolver.swift|delete,none	本;アプリ:入れ子の書庫の一時ファイル(一時)	F-load|TemporaryArchiveFile|NestedArchiveResolver.swift
 s:9qooViewer20VideoDimensionReaderO|qooViewer/Services/FileBrowserThumbnails/VideoDimensionReader.swift|path,read	任意	F-browser|VideoDimensionReader|VideoDimensionReader.swift
@@ -219,7 +201,6 @@ s:9qooViewer21MediaContainerSnifferO|qooViewer/Services/FileBrowserThumbnails/Me
 s:9qooViewer21MetadataBookTableViewV|qooViewer/Views/MetadataEditor/MetadataEditorView.swift|path	本	F-metadata|MetadataBookTableView|MetadataEditorView.swift
 s:9qooViewer21NestedArchiveResolverC|qooViewer/Services/NestedArchiveResolver.swift|attr,delete,none,path	本;アプリ:入れ子の書庫の一時ファイル(一時)	F-load|NestedArchiveResolver|NestedArchiveResolver.swift
 s:9qooViewer21ReplaceBackupRecoveryO|qooViewer/Services/FileOperations/ReplaceBackupRecovery.swift|path	パスの値	B-fileops|ReplaceBackupRecovery|ReplaceBackupRecovery.swift
-s:9qooViewer21ResetDataSettingsViewV|qooViewer/Views/ResetDataSettingsView.swift|delete,none	アプリ:保存データ全体(初期化)	F-backup|ResetDataSettingsView|ResetDataSettingsView.swift
 s:9qooViewer21SecurityScopedHandoffO|qooViewer/Services/SecurityScopedHandoff.swift|scope	本;選択	B-identity|SecurityScopedHandoff|SecurityScopedHandoff.swift
 s:9qooViewer21SevenZipArchiveReaderC|qooViewer/Services/SevenZipArchiveReader.swift|create,delete,handle,none,path,write	本;アプリ:書庫を読むための一時ファイル(一時)	F-load|SevenZipArchiveReader|SevenZipArchiveReader.swift
 s:9qooViewer21SidePanelBrowserStateC|qooViewer/ViewModels/SidePanelBrowserState.swift|observe,path	本;任意	F-sidepanel|SidePanelBrowserState|SidePanelBrowserState.swift
@@ -246,21 +227,18 @@ s:9qooViewer23MatroskaDimensionReaderO|qooViewer/Services/FileBrowserThumbnails/
 s:9qooViewer24BookContentsBrowserStateC|qooViewer/ViewModels/BookContentsBrowserState.swift|attr,delete,none,path	本;任意	F-sidepanel|BookContentsBrowserState|BookContentsBrowserState.swift
 s:9qooViewer24BulkRenameBookmarksSheetV|qooViewer/Views/BulkRenameBookmarksSheet.swift|scope	本	F-bookdata|BulkRenameBookmarksSheet|BulkRenameBookmarksSheet.swift
 s:9qooViewer24CollectionAutoFolderScanO|qooViewer/Services/CollectionAutoFolderScanner.swift|attr	設定フォルダ;本	F-collections|CollectionAutoFolderScan|CollectionAutoFolderScanner.swift
-s:9qooViewer24CollectionCoverExtractorC|qooViewer/Services/CollectionCoverExtractor.swift|attr,none,path,scope	本	F-collections|CollectionCoverExtractor|CollectionCoverExtractor.swift
 s:9qooViewer24CollectionDropClassifierO|qooViewer/Services/CollectionDropClassifier.swift|attr,none,path	選択;本	F-collections|CollectionDropClassifier|CollectionDropClassifier.swift
-s:9qooViewer24CollectionTileImageStoreC|qooViewer/Services/CollectionTileImageStore.swift|attr,create,delete,list,none,path,read,write	アプリ:コレクションのタイル画像(Caches)	F-collections|CollectionTileImageStore|CollectionTileImageStore.swift
 s:9qooViewer24FileOperationEnvironmentV|qooViewer/Services/FileOperations/TrashAvailability.swift|attr,move,none,path	ゴミ箱;ボリューム	B-fileops|FileOperationEnvironment|TrashAvailability.swift
 s:9qooViewer24HomeInspectorItemPreviewV|qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift|path	パスの値	F-home|HomeInspectorItemPreview|HomeInspectorInfo.swift
 s:9qooViewer24HomeInspectorTagsSectionV|qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift|path	パスの値	F-home|HomeInspectorTagsSection|HomeInspectorTagsSection.swift
 s:9qooViewer24SecretFolderSettingsViewV|qooViewer/Views/SecretFolderSettingsView.swift|path	パスの値	F-secret|SecretFolderSettingsView|SecretFolderSettingsView.swift
 s:9qooViewer24SmartLibraryTargetAddingO|qooViewer/Views/Welcome/CrossFeatureActions.swift|path	パスの値	F-home|SmartLibraryTargetAdding|CrossFeatureActions.swift
-s:9qooViewer25BookLayoutEditorViewModelC|qooViewer/ViewModels/BookLayoutEditorViewModel.swift|scope	本	F-bookdata|BookLayoutEditorViewModel|BookLayoutEditorViewModel.swift
+s:9qooViewer25BookLayoutEditorViewModelC|qooViewer/ViewModels/BookLayoutEditorViewModel.swift|path,scope	本	F-bookdata|BookLayoutEditorViewModel|BookLayoutEditorViewModel.swift
 s:9qooViewer25CentralDirectoryZipReaderC|qooViewer/Services/CentralDirectoryZipReader.swift|attr,create,delete,handle,none,path,write	本;アプリ:書庫を読むための一時ファイル(一時)	F-load|CentralDirectoryZipReader|CentralDirectoryZipReader.swift
 s:9qooViewer25CollectionSettingsPopoverV|qooViewer/Views/Welcome/CollectionSettingsPopover.swift|path	パスの値	F-collections|CollectionSettingsPopover|CollectionSettingsPopover.swift
 s:9qooViewer25FileBrowserSheetPresenterC|qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift|attr,none,path	任意	F-browser|FileBrowserSheetPresenter|FileBrowserOperationViews.swift
 s:9qooViewer25HomeInspectorDropDelegateV|qooViewer/Views/Welcome/Inspector/HomeInspectorCoverDrop.swift|path	パスの値	F-home|HomeInspectorDropDelegate|HomeInspectorCoverDrop.swift
 s:9qooViewer25ShelfCoverImportViewModelC|qooViewer/ViewModels/ShelfCoverImportViewModel.swift|path,scope	選択	F-collections|ShelfCoverImportViewModel|ShelfCoverImportViewModel.swift
-s:9qooViewer26CollectionCoverSourceStoreV|qooViewer/Services/CollectionCoverSourceStore.swift|attr,create,delete,list,move,none,path,read,write	アプリ:表紙の元画像(Application Support)	F-collections|CollectionCoverSourceStore|CollectionCoverSourceStore.swift
 s:9qooViewer26FileBrowserGoToFolderSheetV|qooViewer/Views/FileBrowser/FileBrowserGoMenu.swift|attr,list,none,path	任意	F-browser|FileBrowserGoToFolderSheet|FileBrowserGoMenu.swift
 s:9qooViewer26FileBrowserListSystemIconsC|qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift|observe,path	任意;システム	F-browser|FileBrowserListSystemIcons|FileBrowserSystemIcon.swift
 s:9qooViewer26FolderChangeStreamProgressC|qooViewer/Services/FolderChangeWatcher.swift|watch	任意;設定フォルダ	B-fileops|FolderChangeStreamProgress|FolderChangeWatcher.swift
@@ -274,19 +252,17 @@ s:9qooViewer27ShelfCoverExportContentView33_931B595AB861A6FF69F7E95F6AABC722LLV|
 s:9qooViewer27ShelfCoverImportContentView33_22071FF1A718AA3BE94FC4D3F03E9C14LLV|qooViewer/Views/ShelfCoverImportWindow.swift|path	パスの値	F-collections|ShelfCoverImportContentView|ShelfCoverImportWindow.swift
 s:9qooViewer27SidePanelHistorySectionView33_6DBECF55C19981C558DF10BE17074859LLV|qooViewer/Views/SidePanelView.swift|path	パスの値	F-sidepanel|SidePanelHistorySectionView|SidePanelView.swift
 s:9qooViewer27SidePanelLibraryTreeSectionV|qooViewer/Views/SidePanelLibraryTreeSection.swift|path	パスの値	F-sidepanel|SidePanelLibraryTreeSection|SidePanelLibraryTreeSection.swift
-s:9qooViewer28FileBrowserThumbnailProviderC|qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift|observe,path,read	任意	F-browser|FileBrowserThumbnailProvider|FileBrowserThumbnailProvider.swift
 s:9qooViewer28HomeInspectorFileBrowserItem33_2F13E6B8172A232652F92F4B8DCE0385LLV|qooViewer/Views/Welcome/Inspector/HomeInspectorPane.swift|path	パスの値	F-home|HomeInspectorFileBrowserItem|HomeInspectorPane.swift
 s:9qooViewer28HomeInspectorFileInfoSectionV|qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift|path	パスの値	F-home|HomeInspectorFileInfoSection|HomeInspectorInfo.swift
 s:9qooViewer28HomeInspectorMetadataSectionV|qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift|path	パスの値	F-home|HomeInspectorMetadataSection|HomeInspectorMetadataSection.swift
 s:9qooViewer29DeleteFilesImmediatelyCommandC|qooViewer/ViewModels/FileCommands/FileCommands.swift|path	パスの値	F-browser|DeleteFilesImmediatelyCommand|FileCommands.swift
-s:9qooViewer29FileBrowserThumbnailDiskCacheC|qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailDiskCache.swift|attr,create,delete,list,none,path,read,write	アプリ:ファイルブラウザのサムネイルキャッシュ(Caches);任意	F-browser|FileBrowserThumbnailDiskCache|FileBrowserThumbnailDiskCache.swift
 s:9qooViewer29QuickLookVideoThumbnailLoaderV|qooViewer/Services/FileBrowserThumbnails/VideoThumbnailer.swift|path	パスの値	F-browser|QuickLookVideoThumbnailLoader|VideoThumbnailer.swift
 s:9qooViewer29VideoContainerDimensionReaderO|qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift|handle	任意	F-browser|VideoContainerDimensionReader|VideoContainerDimensionReader.swift
 s:9qooViewer31FileBrowserVideoThumbnailWarmerC|qooViewer/Services/FileBrowserThumbnails/FileBrowserVideoThumbnailWarmer.swift|attr,list,none,path	任意	F-browser|FileBrowserVideoThumbnailWarmer|FileBrowserVideoThumbnailWarmer.swift
 s:9qooViewer7PageRefV|qooViewer/Models/PageRef.swift|path	パスの値	F-load|PageRef|PageRef.swift
 s:9qooViewer8AppStateC|qooViewer/ViewModels/AppState.swift|delete,none,path,scope	本;選択	F-app|AppState|AppState.swift
-s:9qooViewer8DiffPaneV|qooViewer/Views/MetadataRules/RulesEditorView.swift|read,write	アプリ:qooMeta の規則(Application Support);選択	F-metadata|DiffPane|RulesEditorView.swift
-s:9qooViewer9AppStoresC|qooViewer/App/AppStores.swift|observe,path	アプリ:ディスクキャッシュの置き場;本	F-app|AppStores|AppStores.swift
+s:9qooViewer8DiffPaneV|qooViewer/Views/MetadataRules/RulesEditorView.swift|read,write	選択	F-metadata|DiffPane|RulesEditorView.swift
+s:9qooViewer9AppStoresC|qooViewer/App/AppStores.swift|observe,path	本	F-app|AppStores|AppStores.swift
 s:9qooViewer9AppStoresC12DependenciesV|qooViewer/App/AppStoresDependencies.swift|none,path	パスの値	F-app|Dependencies|AppStoresDependencies.swift
 s:e:s:10Foundation10POSIXErrorV13ZIPFoundationE_4pathACs5Int32V_SStcfc|pkg/ZIPFoundation/Sources/ZIPFoundation/FileManager+ZIP.swift|attr	本;選択;任意	P-zip|POSIXError|FileManager+ZIP.swift
 s:e:s:10Foundation3URLV13ZIPFoundationE029temporaryReplacementDirectoryB03forAcD7ArchiveC_tFZ|pkg/ZIPFoundation/Sources/ZIPFoundation/URL+ZIP.swift|attr,none,path	本;選択;任意	P-zip|URL|URL+ZIP.swift
@@ -329,13 +305,30 @@ s:9qooViewer9ItemFactsV|qooViewer/Services/Identity/ItemFacts.swift|attr,link,no
 s:9qooViewer11ItemRecordsV|qooViewer/Services/Identity/ItemRecords.swift|path	パスの値	B-identity|ItemRecords|ItemRecords.swift
 s:9qooViewer15AutoRenameStoreC|qooViewer/ViewModels/AutoRenameStore.swift|attr,ident,none,path	設定フォルダ;任意	F-autorename|AutoRenameStore|AutoRenameStore.swift
 s:9qooViewer10ItemStatusO9FileProbeV|qooViewer/Services/Identity/ItemStatus.swift|attr	任意	B-identity|FileProbe|ItemStatus.swift
-s:9qooViewer11LayoutStoreC|qooViewer/ViewModels/LayoutStore.swift|path,read,scope	本	F-bookdata|LayoutStore|LayoutStore.swift
 s:9qooViewer15CollectionStoreC|qooViewer/ViewModels/CollectionStore.swift|attr,none,observe,path,scope	本	F-collections|CollectionStore|CollectionStore.swift
 s:9qooViewer16RecentFilesStoreC|qooViewer/ViewModels/RecentFilesStore.swift|attr,none,observe,path,scope	本	F-history|RecentFilesStore|RecentFilesStore.swift
-s:9qooViewer17AutoRenameServiceC|qooViewer/Services/AutoRename/AutoRenameService.swift|attr,observe,path	設定フォルダ;任意	F-autorename|AutoRenameService|AutoRenameService.swift
+s:9qooViewer17AutoRenameServiceC|qooViewer/Services/AutoRename/AutoRenameService.swift|attr,observe,path,watch	設定フォルダ;任意	F-autorename|AutoRenameService|AutoRenameService.swift
 s:9qooViewer18BookRelocationPlanV|qooViewer/Services/BookRelocation.swift|attr,none,path	本	B-identity|BookRelocationPlan|BookRelocation.swift
 s:9qooViewer19LastActiveBookStoreO|qooViewer/ViewModels/LastActiveBookStore.swift|path	パスの値	F-history|LastActiveBookStore|LastActiveBookStore.swift
 s:9qooViewer20LastUsedFolderMemoryV|qooViewer/Services/LastUsedFolderMemory.swift|path	パスの値	F-app|LastUsedFolderMemory|LastUsedFolderMemory.swift
 s:9qooViewer22FolderSettingBookmarksC|qooViewer/ViewModels/FolderSettingBookmarks.swift|attr,path	設定フォルダ	B-identity|FolderSettingBookmarks|FolderSettingBookmarks.swift
 s:9qooViewer10ItemStatusO7VolumesV|qooViewer/Services/Identity/ItemStatus.swift|path	パスの値	B-identity|Volumes|ItemStatus.swift
 s:9qooViewer10MountTableV|qooViewer/Services/FileOperations/MountTable.swift|path,query,xattr	ボリューム	B-identity|MountTable|MountTable.swift
+s:9qooViewer13CollectionRowV|qooViewer/Services/Persistence/CollectionRows.swift|path	パスの値	B-records|CollectionRow|CollectionRows.swift
+s:9qooViewer03QooB3AppV|qooViewer/App/QooViewerApp.swift|path	パスの値	F-app|QooViewerApp|QooViewerApp.swift
+s:9qooViewer11DocumentRefV|qooViewer/Services/Persistence/Documents.swift|path	パスの値	B-records|DocumentRef|Documents.swift
+s:9qooViewer11LayoutStoreC|qooViewer/ViewModels/LayoutStore.swift|path,scope	本	F-bookdata|LayoutStore|LayoutStore.swift
+s:9qooViewer13DiskFootprintO|qooViewer/Services/Persistence/StorageUsageScanner.swift|attr	アプリ:アプリの保存・キャッシュ全体(大きさの集計)	B-records|DiskFootprint|StorageUsageScanner.swift
+s:9qooViewer14DocumentFolderV|qooViewer/Services/Persistence/Documents.swift|attr,create,delete,list,move,none,path,read,write	アプリ:qooMeta の規則(Application Support);アプリ:メタデータの下書き(旧・移行のみ);アプリ:メタデータのコーパス(Application Support);アプリ:スマートライブラリのカタログ(Application Support・Caches);アプリ:置き換えの控えの記録(Application Support);アプリ:ページのサムネイルキャッシュ(Caches);アプリ:ファイルブラウザのサムネイルキャッシュ(Caches);アプリ:ページ一覧キャッシュ(Caches);アプリ:コレクションの表紙(Application Support);アプリ:表紙の元画像(Application Support);アプリ:コレクションのタイル画像(Caches);アプリ:保存データ全体(初期化);アプリ:キャッシュ全体(初期化)	B-records|DocumentFolder|Documents.swift
+s:9qooViewer16RecordStoreFilesO|qooViewer/Services/Persistence/RecordStoreFiles.swift|attr,delete,none,path,query	アプリ:SwiftData のストアのファイル(Application Support)	B-records|RecordStoreFiles|RecordStoreFiles.swift
+s:9qooViewer16StoreSchemaGuardO|qooViewer/Services/Persistence/StoreSchemaGuard.swift|attr,none,path	アプリ:SwiftData のストアのファイル(Application Support);アプリ:キャッシュ全体(初期化)	B-records|StoreSchemaGuard|StoreSchemaGuard.swift
+s:9qooViewer17ShelfCoverArchiveO|qooViewer/Services/ShelfCoverArchive.swift|attr,delete,move,none,path	アプリ:表紙の書き出し・読み込みの zip(一時);選択	F-collections|ShelfCoverArchive|ShelfCoverArchive.swift
+s:9qooViewer18MetadataRulesStoreC|qooViewer/Services/QooMeta/MetadataRulesStore.swift|path	パスの値	F-metadata|MetadataRulesStore|MetadataRulesStore.swift
+s:9qooViewer19SmartLibraryCatalogC|qooViewer/ViewModels/SmartLibraryCatalog.swift|observe,path	本	F-smart|SmartLibraryCatalog|SmartLibraryCatalog.swift
+s:9qooViewer19StorageUsageScannerO|qooViewer/Services/Persistence/StorageUsageScanner.swift|attr,list,none,path	アプリ:アプリの保存・キャッシュ全体(大きさの集計)	B-records|StorageUsageScanner|StorageUsageScanner.swift
+s:9qooViewer20CollectionCoverStoreC|qooViewer/Services/CollectionCoverStore.swift|path	パスの値	F-collections|CollectionCoverStore|CollectionCoverStore.swift
+s:9qooViewer20ReplaceBackupJournalC|qooViewer/Services/FileOperations/ReplaceBackupJournal.swift|attr,delete,path	任意	B-fileops|ReplaceBackupJournal|ReplaceBackupJournal.swift
+s:9qooViewer24CollectionCoverExtractorC|qooViewer/Services/CollectionCoverExtractor.swift|scope	本	F-collections|CollectionCoverExtractor|CollectionCoverExtractor.swift
+s:9qooViewer24CollectionTileImageStoreC|qooViewer/Services/CollectionTileImageStore.swift|path	パスの値	F-collections|CollectionTileImageStore|CollectionTileImageStore.swift
+s:9qooViewer26CollectionCoverSourceStoreV|qooViewer/Services/CollectionCoverSourceStore.swift|read	選択	F-collections|CollectionCoverSourceStore|CollectionCoverSourceStore.swift
+s:9qooViewer28FileBrowserThumbnailProviderC|qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift|observe,path	任意	F-browser|FileBrowserThumbnailProvider|FileBrowserThumbnailProvider.swift

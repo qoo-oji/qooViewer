@@ -30,7 +30,8 @@ struct ContentView: View {
     /// シークレットフォルダ(2026-10-03)。ここで読むのは、以前の除外フォルダから移したことの 1 度きりの知らせだけ。
     @EnvironmentObject private var secretFolderStore: SecretFolderStore
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.modelContext) private var modelContext
+    /// 保存データの行の窓口(読書位置。2026-12-14 の段 1。QooViewerApp.contentWindow が入れる)。
+    @Environment(\.records) private var records
     /// サイドパネル(ブックマークモード)の「編集」ボタンから、ブックマークの
     /// 編集ウインドウを開くために使う(sidePanelView参照)。
     @Environment(\.openWindow) private var openWindow
@@ -124,7 +125,7 @@ struct ContentView: View {
     /// 使っている場合、ダイアログが出ている間はホバーによる自動非表示を止める必要がある
     /// (止めないと、カーソルをダイアログへ動かした拍子にパネルが引っ込み、閉じたときには
     /// 一覧が消えている)。その判断はホバーの監視を持っているこちらにしか書けない。
-    @State private var renamingBookmark: Bookmark?
+    @State private var renamingBookmark: BookmarkRow?
     @State private var sidePanelRenameText = ""
     /// サイドパネル由来のリネームのダイアログが出ているかどうか。
     /// 出ている間は、ホバーによるパネルの自動非表示を止める(isMenuTrackingと同じ扱い)。
@@ -957,7 +958,8 @@ struct ContentView: View {
         .sidePanelEditingDialogs(
             renamingBookmark: $renamingBookmark,
             renameText: $sidePanelRenameText,
-            onNotice: { message in appState.postViewerNotice(message) }
+            onNotice: { message in appState.postViewerNotice(message) },
+            recordingFor: { bookID in appState.recording(forBookID: bookID) }
         )
         // 起動時の「見つからなくなった本をコレクションから外しますか」(既定OFFの設定)。
         // 主ウインドウでしか出ない ―― 数えるのも尋ねるのも起動時の1回だけ
@@ -1163,6 +1165,7 @@ struct ContentView: View {
         appState.bookmarkStore = bookmarkStore
         appState.layoutStore = layoutStore
         appState.metadataStore = metadataStore
+        appState.records = records
         appState.collectionStore = collectionStore
         // 「同じ本を二重に開かない」判定のため
         // (AppState.open(request:reusesExistingWindow:)参照)。
@@ -1240,7 +1243,7 @@ struct ContentView: View {
     /// 寄せて終了しても次回起動時にDockから離れて復元されてしまう不具合があったため、
     /// ここでは生のCGRectをそのまま渡す、より単純で予測可能な方式にしている。
     private func restoreMainWindowFrameIfNeeded(_ window: NSWindow) {
-        guard let saved = UserDefaults.standard.string(forKey: Self.mainWindowFrameDefaultsKey) else { return }
+        guard let saved = (SavedSettings.app.value(forKey: Self.mainWindowFrameDefaultsKey) as String?) else { return }
         let rect = NSRectFromString(saved)
         guard rect.width > 0, rect.height > 0 else { return }
         window.setFrame(rect, display: true)
@@ -1274,7 +1277,7 @@ struct ContentView: View {
                 // ドラッグの毎フレーム ―― 毎秒 60 回前後 ―― UserDefaults へ書いていた)。残る値は同じ。終わりの知らせでは
                 // inLiveResize を見ない(知らせの時点の値を確かめていないので、取りこぼさない側に倒す)。
                 if notification.name == NSWindow.didResizeNotification, window.inLiveResize { return }
-                UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: Self.mainWindowFrameDefaultsKey)
+                SavedSettings.app.set(NSStringFromRect(window.frame), forKey: Self.mainWindowFrameDefaultsKey)
             }
         }
         tokens.add(NotificationCenter.default.addObserver(
@@ -1386,7 +1389,7 @@ struct ContentView: View {
                 // ビューモデルは ViewerHandoff が先に作って最初の見開きを読ませたもの(makeViewerModel)。
                 // それが揃うまでは、この分岐は前の本のまま(またはホームのまま)になる。
                 ViewerView(
-                    book: shown.book, modelContext: modelContext, preferences: preferences,
+                    book: shown.book, records: Records.required(records), preferences: preferences,
                     layoutStore: layoutStore, metadataStore: metadataStore,
                     preparedModel: shown.model,
                     // フルスクリーンのまま本を替えても、最初のフレームからフルスクリーンの配置で描く(ViewerView.isFullScreen)。
@@ -1473,7 +1476,7 @@ struct ContentView: View {
         // 詳細はViewerViewModel.skipsPersistence / recordingRule / MangaBook.BookOrigin参照。
         let rule = ViewerViewModel.recordingRule(bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: isPrivateWindow)
         return ViewerViewModel(
-            book: book, modelContext: modelContext, preferences: preferences,
+            book: book, records: Records.required(records), preferences: preferences,
             layoutStore: layoutStore, metadataStore: metadataStore,
             skipsPersistence: rule.skipsPersistence,
             writesBackToStackNest: rule.writesBackToStackNest,
@@ -1503,19 +1506,18 @@ struct ContentView: View {
     /// 「起動時に前回開いていた本を自動的に開く」設定がOFFのときは、この記録自体が
     /// 使われることがないため、無駄な書き込みをしないよう最初に確認する。
     private func updateLastActiveBookRecordIfKeyWindow() {
-        // シークレットウインドウで開いている本は「最後に開いていた本」として記録しない
-        // (クリアもしない。通常ウインドウの記録に干渉させないため)。
-        guard preferences.launchOpensLastBook, !isPrivateWindow else { return }
-        // その場限りの本(直接渡された画像から作った本)も同じ理由で記録しない。記録して
-        // しまうと、そのsourceURL(複数枚のときは先頭の1枚)が「最後に開いていた本」として残り、
-        // 次回起動時にその画像が勝手に開いてしまう(クリアもしない。直前まで開いていた
-        // 通常の本の記録を消さないため)。
-        guard appState.currentBook?.leavesNoRecord != true else { return }
+        guard preferences.launchOpensLastBook else { return }
         guard isConfirmedLegitimateWindow,
               let hostWindow = appState.hostWindow, NSApp.keyWindow === hostWindow else { return }
-        if let url = appState.currentBook?.sourceURL {
-            LastActiveBookStore.record(url: url, records: metadataStore.records)
-        } else {
+        if let book = appState.currentBook {
+            // シークレットウインドウ・その場限りの本(直接渡された画像から作った本 ―― 記録すると次回起動時にその画像が勝手に
+            // 開く)・シークレットフォルダの本は「最後に開いていた本」として記録しない(クリアもしない。通常ウインドウの記録に
+            // 干渉させないため)。決めるのは AppState.recording(forBookID:)(2026-12-16、要求 Q38。以前はここに 2 つの guard)。
+            LastActiveBookStore.record(
+                url: book.sourceURL, records: metadataStore.records, recording: appState.recording(forBookID: book.id)
+            )
+        } else if !isPrivateWindow {
+            // シークレットウインドウは通常ウインドウの記録をクリアしない(記録しないのと同じ理由)。
             LastActiveBookStore.clear()
         }
     }
@@ -1563,11 +1565,8 @@ struct ContentView: View {
         guard let probe else { return nil }
 
         let bookID = probe.url.path
-        // #Predicateでの絞り込みフェッチが、レイアウト変更直後などに0件を誤って返すことがある
-        // 不具合が実機で確認された(LayoutStore.pageOverrides(forBookID:)のコメント参照)ため、
-        // 絞り込み無しで全件取得してからSwift側でfilterする。
-        let allReadingStates = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        guard let state = allReadingStates.first(where: { $0.bookID == bookID }),
+        // 行は窓口の写しから。重なっていれば最初の行(以前の全件フェッチの最初の行と同じ)。
+        guard let state = Records.required(records).rows(ReadingStateRow.self, bookID: bookID).first?.row,
               let recordedModificationDate = state.recordedSourceModificationDate else {
             // 指紋の記録がまだない(初めて記録される、またはこの仕組みを導入する前の
             // データ)場合は、比較のしようがないので復元してよいものとして扱う。
@@ -1744,15 +1743,16 @@ struct ContentView: View {
             // ＋/鉛筆(ブックマークの追加/編集)は、履歴の非表示とは別条件。
             // その場限りの本でも無効にする必要があるが、履歴そのものは通常どおり見せる
             // (SidePanelViewのallowsLibraryEditingのコメント参照)。
-            allowsLibraryEditing: !isPrivateWindow && appState.currentBook?.leavesNoRecord != true,
+            // 書く瞬間の判定(要求 Q38。シークレットフォルダの一覧が変わると AppState が描き直させる)。
+            allowsLibraryEditing: appState.currentBook.map { appState.recording(forBookID: $0.id) == .kept } ?? !isPrivateWindow,
             bookLacksBrowsableLocation: appState.currentBook?.hasBrowsableLocation == false,
             loadPageImage: appState.loadPageImage,
             pageThumbnailGeneration: appState.pageThumbnailGeneration,
             // モード切替の左の「ウェルカム画面へ戻る」(改善要望5)。本を開いていなければnil
             // = ボタンは押せない(既にウェルカム画面なので戻る先が無い)。
             //
-            // appState.closeBook()を直接呼ばずperformViewerAction越しにするのは、保留中の
-            // 読書位置を確定させる(flushPendingSave)必要があり、それを持っているのが
+            // appState.closeBook()を直接呼ばずperformViewerAction越しにするのは、StackNest への
+            // 書き戻しを閉じる(closeReadingSync)必要があり、それを持っているのが
             // ViewerViewだけのため(ViewerView.returnToWelcome()参照)。
             onReturnToWelcome: appState.currentBook == nil
                 ? nil : { appState.performViewerAction?(.returnToWelcome) },
@@ -2189,10 +2189,12 @@ struct ContentView: View {
 private struct SidePanelEditingDialogs: ViewModifier {
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var bookmarkStore: BookmarkStore
-    @Binding var renamingBookmark: Bookmark?
+    @Binding var renamingBookmark: BookmarkRow?
     @Binding var renameText: String
     /// 名前を変えようとしたブックマークがもう無かったときの知らせ(AppState.postViewerNotice。BE-10)。
     var onNotice: (String) -> Void
+    /// 書き込みを記録するか(AppState.recording(forBookID:))。
+    var recordingFor: (String) -> Recording
 
     func body(content: Content) -> some View {
         content
@@ -2208,7 +2210,9 @@ private struct SidePanelEditingDialogs: ViewModifier {
             Button("Rename") {
                 // 保存の時点で id から引き直す。アラートを出している間に別のウインドウで消されていれば、書かずに知らせる
                 // (2026-10-04 の監査 BE-10 = SP-14。BookmarkStore.rename(bookmarkID:to:))。
-                if let bookmark = renamingBookmark, !bookmarkStore.rename(bookmarkID: bookmark.id, to: renameText) {
+                if let bookmark = renamingBookmark, !bookmarkStore.rename(
+                    bookmarkID: bookmark.id, to: renameText, recording: recordingFor(bookmark.bookID)
+                ) {
                     onNotice(BookmarkStore.renamedBookmarkGoneMessage(locale: preferences.effectiveLocale))
                 }
                 renamingBookmark = nil
@@ -2264,14 +2268,16 @@ private final class FileBrowserMenuSelectionMemo {
 
 private extension View {
     func sidePanelEditingDialogs(
-        renamingBookmark: Binding<Bookmark?>,
+        renamingBookmark: Binding<BookmarkRow?>,
         renameText: Binding<String>,
-        onNotice: @escaping (String) -> Void
+        onNotice: @escaping (String) -> Void,
+        recordingFor: @escaping (String) -> Recording
     ) -> some View {
         modifier(SidePanelEditingDialogs(
             renamingBookmark: renamingBookmark,
             renameText: renameText,
-            onNotice: onNotice
+            onNotice: onNotice,
+            recordingFor: recordingFor
         ))
     }
 }

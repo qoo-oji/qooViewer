@@ -59,12 +59,11 @@ final class SmartLibraryStore: ObservableObject {
     @Published private(set) var folders: [Folder] = []
     @Published private(set) var pins: [SmartFacetField: [SmartFacetValue]] = [:]
 
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.defaultsKey),
-           let stored = try? JSONDecoder().decode(Stored.self, from: data) {
+        if let stored = defaults.decoded(Stored.self, forKey: Self.defaultsKey, keepsUnreadable: true) {
             shelves = stored.shelves
             folders = stored.folders
             for (key, values) in stored.pins {
@@ -213,10 +212,9 @@ final class SmartLibraryStore: ObservableObject {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(Stored(
+        defaults.encode(Stored(
             shelves: shelves, folders: folders,
             pins: Dictionary(uniqueKeysWithValues: pins.map { ($0.key.rawValue, $0.value) })
-        )) else { return }
-        defaults.set(data, forKey: Self.defaultsKey)
+        ), forKey: Self.defaultsKey)
     }
 }

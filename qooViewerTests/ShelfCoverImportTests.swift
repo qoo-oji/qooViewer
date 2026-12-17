@@ -143,7 +143,7 @@ struct ShelfCoverImportTests {
         await viewModel.apply()
 
         let storedName = try #require(library.layouts.shelfCoverImageFileName(forBookID: "/books/第1巻.cbz"))
-        let storedURL = try #require(library.layouts.coverSourceStore.url(forFileName: storedName))
+        let storedURL = try #require(library.layouts.coverSourceStore.document(forFileName: storedName)?.fileURLForTesting)
         // **焼き直していない**(zipの中身とバイト単位で同じ)。
         let exportedData = try #require(
             try ShelfCoverArchive.readEntries(zipAt: zipURL, paths: [exported.path])[exported.path]

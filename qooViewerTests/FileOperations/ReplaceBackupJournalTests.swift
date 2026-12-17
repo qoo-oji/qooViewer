@@ -9,10 +9,12 @@ import Testing
 struct ReplaceBackupJournalTests {
     private let temporary: TemporaryDirectory
     private let journal: ReplaceBackupJournal
+    private let journalURL: URL
 
     init() throws {
         temporary = try TemporaryDirectory("replace-journal")
-        journal = ReplaceBackupJournal(storageURL: temporary.file("journal/replace-backups.json"))
+        journalURL = temporary.file("journal/replace-backups.json")
+        journal = ReplaceBackupJournal(document: .testFile(journalURL))
     }
 
     /// 置き換えの途中で落ちた状態そのもの: 元の項目は `.qooViewer-replace-<UUID>/<名前>` にあり、元の場所には何も無い。
@@ -38,7 +40,7 @@ struct ReplaceBackupJournalTests {
         #expect(try read(target) == "healthy")
         #expect(try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path) == ["a.txt"])
         #expect(journal.pendingBackupCount() == 0)
-        #expect(!FileManager.default.fileExists(atPath: journal.storageURL.path), "空になった記録のファイルが残っている")
+        #expect(!FileManager.default.fileExists(atPath: journalURL.path), "空になった記録のファイルが残っている")
     }
 
     @Test("元の場所に何かあれば上書きせず、退避も記録も残す。邪魔が無くなれば次で戻る")
@@ -92,23 +94,26 @@ struct ReplaceBackupJournalTests {
     func forgettingLeavesNothingBehind() throws {
         let backup = temporary.file("x/\(FileOperationService.replaceHolderPrefix)1/a.txt")
         journal.record(backup: backup, target: temporary.file("x/a.txt"))
-        #expect(FileManager.default.fileExists(atPath: journal.storageURL.path))
+        #expect(FileManager.default.fileExists(atPath: journalURL.path))
         journal.record(backup: backup, target: temporary.file("x/a.txt"))
         #expect(journal.pendingBackupCount() == 1, "同じ退避を 2 回記録しても 1 件")
         journal.forget(backup: backup)
-        #expect(!FileManager.default.fileExists(atPath: journal.storageURL.path))
+        #expect(!FileManager.default.fileExists(atPath: journalURL.path))
         #expect(journal.recoverAll().isEmpty)
     }
 
-    @Test("記録が壊れていても落ちず、壊れたファイルは消さずに退避する")
+    @Test("記録が壊れていても落ちず、壊れたファイルの写しを隣に 1 つだけ残す")
     func corruptRecordIsPreserved() throws {
-        let folder = journal.storageURL.deletingLastPathComponent()
+        let folder = journalURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data("not json".utf8).write(to: journal.storageURL)
+        try Data("not json".utf8).write(to: journalURL)
 
         #expect(journal.recoverAll().isEmpty)
-        let siblings = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        #expect(siblings.contains { $0.hasPrefix("replace-backups.json.corrupt-") })
+        #expect(journal.recoverAll().isEmpty)
+        let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .filter { $0.hasPrefix("replace-backups.unreadable-") && $0.hasSuffix(".json") }
+        #expect(kept.count == 1)
+        #expect(try Data(contentsOf: folder.appendingPathComponent(try #require(kept.first))) == Data("not json".utf8))
     }
 
     // MARK: - エンジンとの接続

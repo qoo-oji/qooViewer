@@ -32,20 +32,19 @@ final class AutoRenameStore: ObservableObject {
     /// 利用者が後で名前を変えればパスが変わるので、自然に外れる。
     @Published private(set) var excludedPaths: [String]
 
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
     /// 対象フォルダの居場所の手がかり(型コメント)。実行役(AutoRenameService)もここから読む。
     let records: ItemRecords
 
-    init(defaults: UserDefaults = .standard, records: ItemRecords) {
+    init(defaults: SavedSettings = .app, records: ItemRecords) {
         self.defaults = defaults
         self.records = records
-        if let data = defaults.data(forKey: Self.defaultsKey),
-           let decoded = try? JSONDecoder().decode([AutoRenameRule].self, from: data) {
+        if let decoded = defaults.decoded([AutoRenameRule].self, forKey: Self.defaultsKey, keepsUnreadable: true) {
             rules = decoded
         } else {
             rules = []
         }
-        excludedPaths = defaults.stringArray(forKey: Self.excludedPathsKey) ?? []
+        excludedPaths = (defaults.value(forKey: Self.excludedPathsKey) as [String]?) ?? []
         adoptLegacyVolumes()
     }
 
@@ -59,8 +58,7 @@ final class AutoRenameStore: ObservableObject {
         for target in legacy where known[target.path]?.mountVolume == nil {
             entries[target.path] = BookRowAnchors(mountVolume: target.volumeUUID)
         }
-        records.register(entries, owner: .autoRenameTarget)
-        records.save()
+        records.register(entries, owner: .autoRenameTarget, recording: .kept)
         for ruleIndex in rules.indices {
             for targetIndex in rules[ruleIndex].targets.indices { rules[ruleIndex].targets[targetIndex].volumeUUID = nil }
         }
@@ -102,8 +100,7 @@ final class AutoRenameStore: ObservableObject {
         let current = Set(rules.flatMap(\.targets).map(\.path))
         var entries: [String: BookRowAnchors?] = [:]
         for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
-        records.register(entries, owner: .autoRenameTarget)
-        records.save()
+        records.register(entries, owner: .autoRenameTarget, recording: .kept)
         for ruleIndex in rules.indices {
             for targetIndex in rules[ruleIndex].targets.indices { rules[ruleIndex].targets[targetIndex].bookmark = nil }
         }
@@ -176,7 +173,6 @@ final class AutoRenameStore: ObservableObject {
         // フォルダの設定の控えが先に付け替えていれば、古い鍵にはもう記録が無く何もしない。
         if !moves.isEmpty {
             records.rekey(moves, mounts: mounts)
-            records.save()
         }
         if changed { save() }
         return changed
@@ -280,8 +276,7 @@ final class AutoRenameStore: ObservableObject {
               !rules[index].targets.contains(where: { $0.path == target.path })
         else { return false }
         rules[index].targets.append(target)
-        records.register(target.path, anchors: anchors, owner: .autoRenameTarget)
-        records.save()
+        records.register(target.path, anchors: anchors, owner: .autoRenameTarget, recording: .kept)  // 規則の対象フォルダ(本の痕跡ではない)
         save()
         return true
     }
@@ -365,8 +360,7 @@ final class AutoRenameStore: ObservableObject {
     /// 古いパスの記録は残す(ほかの規則の同じパスの対象・ほかの機能が使っているかもしれない。使われなくなれば起動時の `keep` が消す)。
     func relocate(targetIDs: Set<UUID>, to path: String, anchors: BookRowAnchors?) {
         let normalized = PlaceKey.spelling(of: path)
-        records.register(normalized, anchors: anchors, owner: .autoRenameTarget, replacesIdentifier: true)
-        records.save()
+        records.register(normalized, anchors: anchors, owner: .autoRenameTarget, recording: .kept, replacesIdentifier: true)
         var changed = false
         for ruleIndex in rules.indices {
             var targets = rules[ruleIndex].targets
@@ -412,8 +406,7 @@ final class AutoRenameStore: ObservableObject {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(rules) else { return }
-        defaults.set(data, forKey: Self.defaultsKey)
+        defaults.encode(rules, forKey: Self.defaultsKey)
     }
 }
 
@@ -461,12 +454,11 @@ final class AutoRenameActivityLog: ObservableObject {
 
     @Published private(set) var entries: [Entry]
 
-    private let defaults: UserDefaults
+    private let defaults: SavedSettings
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.defaultsKey),
-           let decoded = try? JSONDecoder().decode([Entry].self, from: data) {
+        if let decoded = defaults.decoded([Entry].self, forKey: Self.defaultsKey) {
             entries = decoded
         } else {
             entries = []
@@ -493,7 +485,6 @@ final class AutoRenameActivityLog: ObservableObject {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        defaults.set(data, forKey: Self.defaultsKey)
+        defaults.encode(entries, forKey: Self.defaultsKey)
     }
 }

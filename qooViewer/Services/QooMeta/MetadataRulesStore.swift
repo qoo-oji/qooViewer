@@ -39,25 +39,18 @@ final class MetadataRulesStore {
     private(set) var rules: CompiledRules = .builtin
     private(set) var ruleIssues: [String] = []
 
-    /// 設定ファイルの場所。
-    let url: URL
+    /// 設定ファイル(文書の窓口 `DocumentRef`。段 10)。
+    let document: DocumentRef
 
     /// 規則が変わった知らせ(`BookTitleResolver` などの作り置きを捨てる合図)。
     static let rulesDidChange = Notification.Name("qooViewer.metadataRulesDidChange")
 
-    /// 既定の保存先(コンテナの Application Support)。
-    nonisolated static var defaultURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("qooMeta", isDirectory: true).appendingPathComponent("settings.json")
-    }
-
     /// - Parameters:
-    ///   - url: 設定ファイル。テストは使い捨ての場所を渡す(共有の状態に触らない)。
+    ///   - document: 設定ファイル。テストは使い捨ての置き場を渡す(共有の状態に触らない)。
     ///   - legacyDefaults: 以前の規則(`MetadataFormatStore`)を読む UserDefaults。nil なら引き継ぎをしない。
     ///   - isAppWide: アプリに 1 つのもの(`AppStores`)。真なら、規則を `appWideRules` にも写す。
-    init(url: URL = MetadataRulesStore.defaultURL, legacyDefaults: UserDefaults? = .standard, isAppWide: Bool = false) {
-        self.url = url
+    init(document: DocumentRef = .metadataRules, legacyDefaults: SavedSettings? = .app, isAppWide: Bool = false) {
+        self.document = document
         self.isAppWide = isAppWide
         load()
         if let legacyDefaults { migrateLegacyFormatsIfNeeded(from: legacyDefaults) }
@@ -323,10 +316,9 @@ final class MetadataRulesStore {
     /// - 以前の値を消すのは、全部を引き継げたときだけ。1 つでも外したら残す(引き継ぎ済みの旗は立てる ―― 同じ書式で
     ///   毎回やり直さない)。
     /// - 組み立てに失敗したら旗も立てない(次の起動でやり直す。qooMeta の版が上がれば通るかもしれない)。
-    private func migrateLegacyFormatsIfNeeded(from defaults: UserDefaults) {
-        guard !defaults.bool(forKey: Self.legacyMigratedKey) else { return }
-        guard let data = defaults.data(forKey: Self.legacyFilenameFormatsKey),
-              let formats = try? JSONDecoder().decode([LegacyFormat].self, from: data).map(\.pattern),
+    private func migrateLegacyFormatsIfNeeded(from defaults: SavedSettings) {
+        guard !(defaults.value(forKey: Self.legacyMigratedKey) as Bool? ?? false) else { return }
+        guard let formats = defaults.decoded([LegacyFormat].self, forKey: Self.legacyFilenameFormatsKey)?.map(\.pattern),
               !formats.isEmpty, formats != Self.legacyDefaultFormats,
               !rules.presetCatalog.names.contains(Self.legacyPresetName) else {
             finishLegacyMigration(in: defaults, removingLegacyValues: true)
@@ -352,12 +344,12 @@ final class MetadataRulesStore {
         finishLegacyMigration(in: defaults, removingLegacyValues: unusable.isEmpty)
     }
 
-    private func finishLegacyMigration(in defaults: UserDefaults, removingLegacyValues: Bool) {
+    private func finishLegacyMigration(in defaults: SavedSettings, removingLegacyValues: Bool) {
         defaults.set(true, forKey: Self.legacyMigratedKey)
         guard removingLegacyValues else { return }
-        defaults.removeObject(forKey: Self.legacyFilenameFormatsKey)
-        defaults.removeObject(forKey: Self.legacyVolumeRulesKey)
-        defaults.removeObject(forKey: Self.legacyExclusionRulesKey)
+        defaults.remove(forKey: Self.legacyFilenameFormatsKey)
+        defaults.remove(forKey: Self.legacyVolumeRulesKey)
+        defaults.remove(forKey: Self.legacyExclusionRulesKey)
     }
 
     /// 以前の書式を、qooMeta が型として読めるもの・読めないものに分ける(順は保つ)。
@@ -386,7 +378,7 @@ final class MetadataRulesStore {
 
     // MARK: - 保存
 
-    private struct Stored: Codable {
+    nonisolated private struct Stored: Codable, Sendable {
         var rulesDiff: String = ""
         var stamps: [MetadataStamp] = []
         /// 以前の対象外のフォルダ(読むだけ。`legacyExcludedFolders`)。
@@ -420,7 +412,7 @@ final class MetadataRulesStore {
         enum CodingKeys: String, CodingKey { case rulesDiff, stamps, excludedFolders }
     }
 
-    private struct Lossy<Value: Decodable>: Decodable {
+    nonisolated private struct Lossy<Value: Decodable>: Decodable {
         var value: Value?
         init(from decoder: any Decoder) throws { value = try? Value(from: decoder) }
     }
@@ -453,10 +445,16 @@ final class MetadataRulesStore {
 
     func dismissStorageIssue() { storageIssue = nil }
 
+    /// 起動時にメインで同期に読む(段 8 で依頼者が残すと決めた起動の読み込み。文書の窓口の例外 ―― `onMainThread` で包む)。
     private func load() {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        DocumentFolder.onMainThread { loadOnMain() }
+    }
+
+    private func loadOnMain() {
+        guard document.folder.exists(document.name) else { return }
         do {
-            let stored = try JSONDecoder().decode(Stored.self, from: Data(contentsOf: url))
+            guard let data = document.read() else { throw CocoaError(.fileReadUnknown) }
+            let stored = try JSONDecoder().decode(Stored.self, from: data)
             if stored.skippedSomething { keepCopy(partly: true) }
             stamps = stored.stamps
             legacyExcludedFolders = stored.excludedFolders
@@ -468,38 +466,33 @@ final class MetadataRulesStore {
         }
     }
 
-    /// 読めなかった(または一部を読み落とした)設定ファイルの写しを、隣に残す。残せなければ、上書きを止める。
+    /// 読めなかった(または一部を読み落とした)設定ファイルの写しを、隣に残す(窓口の `keepAside`。同じ中身の写しがあれば足さない)。
+    /// 残せなければ、上書きを止める。
     private func keepCopy(partly: Bool) {
-        let folder = url.deletingLastPathComponent(), prefix = "settings.unreadable-"
-        let original = try? Data(contentsOf: url)
-        let kept = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasPrefix(prefix) }
-        if let original, let same = kept.first(where: { (try? Data(contentsOf: $0)) == original }) {
-            storageIssue = partly ? .partlyReadKept(same.lastPathComponent) : .unreadableKept(same.lastPathComponent)
-            return
-        }
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
-        let copy = folder.appendingPathComponent("\(prefix)\(stamp).json")
-        do {
-            try FileManager.default.copyItem(at: url, to: copy)
-            storageIssue = partly ? .partlyReadKept(copy.lastPathComponent) : .unreadableKept(copy.lastPathComponent)
-        } catch {
+        guard let kept = document.folder.keepAside(document.name) else {
             holdsSaving = true
             storageIssue = .unreadableNotKept
+            return
         }
+        let name = (kept as NSString).lastPathComponent
+        storageIssue = partly ? .partlyReadKept(name) : .unreadableKept(name)
     }
 
+    /// 書き込みは画面の外で、**1 つずつ**、書くのはそのときの最新の中身だけ(文書の窓口の `saveLatest`。段 8 ―― 以前はメインで
+    /// 同期に書いていた。並べて走らせると古い中身が後から書き終えて残ることがあるので、走っている間の頼みは 1 回にまとめる)。
+    /// 渡すのは中身の写しで、符号化も FileIO の上で(段 10 ―― 以前はメインで符号化した)。書けなかった理由は `storageIssue` に残す。
     func save() {
         guard !holdsSaving else { return }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        do {
-            let data = try encoder.encode(Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders))
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
-        } catch {
-            storageIssue = .notSaved(error.localizedDescription)
-        }
+        let stored = Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders)
+        document.folder.saveLatest(document.name, recording: .kept, make: {  // 規則(本の痕跡ではない)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            return .write(try encoder.encode(stored))
+        }, done: { [weak self] error in
+            guard let error else { return }
+            let reason = error.localizedDescription, owner = self
+            Task { @MainActor in owner?.storageIssue = .notSaved(reason) }
+        })
     }
 
     // MARK: - 保存データの JSON

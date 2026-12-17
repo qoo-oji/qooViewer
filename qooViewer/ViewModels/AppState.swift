@@ -107,19 +107,36 @@ final class AppState: ObservableObject {
         !isPrivateWindow || AppPreferences.isPrivateModeDefault
     }
 
+    /// このウインドウから本の痕跡(読書位置・ブックマーク・レイアウト・メタデータ・履歴・最後に開いていた本・キャッシュ)を書くとき、
+    /// 窓口へ渡す値(2026-12-16、要求 Q38 ―― 計画 docs/plans/write-permission-plan-2026-12-16.md)。シークレットウインドウか、表示中の本が
+    /// 記録を残さない本(`leavesNoRecord`。開いた時点の値)か、**書く瞬間に**その本がシークレットフォルダの中なら `.discarded`。
+    /// 以前は書く所ごとに `isPrivateWindow || leavesNoRecord` を書いてストアを呼ばずに止め、シークレットフォルダは開いた時点の値だけを見ていた。
+    func recording(forBookID bookID: String) -> Recording {
+        let leavesNoRecord = currentBook.map { $0.id == bookID && $0.leavesNoRecord } ?? false
+        let rule = ViewerViewModel.recordingRule(bookLeavesNoRecord: leavesNoRecord, isPrivateWindow: isPrivateWindow)
+        return Recording.of(bookID: bookID, leavesNoRecord: rule.skipsPersistence)
+    }
+
     /// 共有のディスクキャッシュ(ページ一覧。`BookPageListCache`)を使うか。
     /// **テストのための口**で、既定はこれまでどおり使う ―― テストは実物のアプリと同じ
     /// キャッシュへテスト用の本を残してはいけない(`ViewerViewModel.usesDiskCaches` と同じ話)。
     private let usesPageListCache: Bool
 
+    /// シークレットフォルダの一覧の変化の購読(init のコメント)。
+    private var secretFoldersObserver: NSObjectProtocol?
+    private let secretFolderChanges: NotificationCenter
+
     /// - Parameter hiddenChrome: 「隠す」3つの初期値。**最初のフレームから正しい姿で描く**
     ///   ために、ウインドウを組み立てる時点で渡す(AppPreferences.HiddenChromeのコメント参照)。
     ///   既定は「何も隠していない」で、テストはそのまま使う ―― 既定でUserDefaultsを読むと、
     ///   テストが利用者の設定に触れることになる。
+    /// - Parameter secretFolderChanges: シークレットフォルダの一覧の変わった知らせを聞く先(`SecretFolderStore.changes`。アプリの一覧は
+    ///   `.default`、テストは自分のストアのものを渡す)。
     init(
         isPrivateWindow: Bool = false, usesPageListCache: Bool = true,
-        hiddenChrome: AppPreferences.HiddenChrome = .init()
+        hiddenChrome: AppPreferences.HiddenChrome = .init(), secretFolderChanges: NotificationCenter = .default
     ) {
+        self.secretFolderChanges = secretFolderChanges
         self.isPrivateWindow = isPrivateWindow
         self.usesPageListCache = usesPageListCache
         // initの中の代入はdidSetを通らないので、preferencesへの書き戻しは起きない
@@ -133,6 +150,14 @@ final class AppState: ObservableObject {
         dataUndo.recordsOnFileBrowserScreen = { [weak self] in
             guard let home = self?.homeMenu else { return false }
             return home.isShown && home.mode == .browser
+        }
+        // 表示中の本の書き込みの可否(`recording(forBookID:)`・ビューアの `recording`)は書く瞬間のシークレットフォルダの一覧で決まる
+        // (要求 Q38・決定 A)。一覧が変わったら購読している画面(ビューア・サイドパネル・メニューバーの写し)に淡色を決め直させる。
+        // 知らせはストアの知らせ先(`SecretFolderStore.changes`)で聞く(テストの作ったストアの知らせは、そのストアの先にだけ出る)。
+        secretFoldersObserver = secretFolderChanges.addObserver(
+            forName: SecretFolderStore.didChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.objectWillChange.send() }
         }
         #if DEBUG
         DebugLiveInstances.didCreate("AppState")
@@ -346,7 +371,7 @@ final class AppState: ObservableObject {
     /// 現在開いている本のブックマーク一覧。メニューバーの「ブックマーク」メニュー下部に
     /// 一覧表示するために、ViewerViewが自分自身のViewerViewModelの内容をここへ反映する
     /// (performViewerActionと同じ、本を表示している間だけ登録する仕組み)。
-    @Published private(set) var currentBookmarks: [Bookmark] = []
+    @Published private(set) var currentBookmarks: [BookmarkRow] = []
     /// `currentBookmarks` が変わるたびに進む番号(メニューバーの「ブックマーク一覧」の作り直しの契機。`siblingBooksRevision` と同じ理由。
     /// 2026-10-04 の監査 M-1)。
     @Published private(set) var currentBookmarksRevision = 0
@@ -356,7 +381,7 @@ final class AppState: ObservableObject {
     @Published private(set) var currentPageIndex = 0
     /// メニューバーの「ブックマーク」メニューの一覧から、特定のブックマークへジャンプするための
     /// 橋渡し。ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
-    var jumpToBookmark: ((Bookmark) -> Void)?
+    var jumpToBookmark: ((BookmarkRow) -> Void)?
 
     /// サイドパネルのリソースモニタが、このウインドウで開いている本のメモリキャッシュと
     /// 先読みの状態(ResourceMonitorSnapshot)を1秒ごとに取りに来るための橋渡し。
@@ -547,10 +572,11 @@ final class AppState: ObservableObject {
     /// siblingBooksと同じ理由で、メニューバーのメニューが開いている間は保留する
     /// (この一覧はそのまま「ブックマーク一覧」メニューの項目数になり、本を開いた直後の
     /// 反映など非同期に変わりうる。詳細はMenuBarMenuGateの型コメント参照)。
-    func updateCurrentBookmarks(_ bookmarks: [Bookmark]) {
+    func updateCurrentBookmarks(_ bookmarks: [BookmarkRow]) {
         liveCurrentBookmarks = bookmarks
         MenuBarMenuGate.shared.run(menuGateKey("currentBookmarks")) { [weak self] in
-            // 同じ行の名前の変更は配列の比較では見分けられない(モデルは参照で比べる)ので、比べずに毎回進める。
+            // 比べずに毎回進める(以前は行が `@Model` で参照で比べたので、同じ行の名前の変更を見分けられなかった。値になった今も
+            // 呼ばれるのは一覧が変わったときなので、比べ直さない)。
             guard let self else { return }
             self.currentBookmarks = bookmarks
             self.currentBookmarksRevision &+= 1
@@ -571,7 +597,7 @@ final class AppState: ObservableObject {
     /// 保留を通さない、常に最新のブックマーク一覧。isCurrentSpreadBookmarkedの再計算にだけ使う
     /// (メニューが読むcurrentBookmarksは保留されるため、そちらを基準にすると保留中の再計算が
     /// 古い一覧を見てしまう)。
-    private var liveCurrentBookmarks: [Bookmark] = []
+    private var liveCurrentBookmarks: [BookmarkRow] = []
 
     /// 表示中の見開き(起点のページと相方のページ)のどちらかにブックマークがあるか。編集メニューの「このページをブックマークに
     /// 追加/から削除」の文言はこちら ―― 押したときの動き(`ViewerView.toggleCurrentPageBookmark`)とツールバー・右クリックは
@@ -1039,6 +1065,10 @@ final class AppState: ObservableObject {
     /// 他のストアと同じくweakにしか保持しない。(QooViewerAppのonAppearで設定される)
     weak var metadataStore: BookMetadataStore?
 
+    /// 保存データの行の窓口(読書位置。2026-12-14 の段 1)。開いた本がアプリの外で移っていたら、読書位置も付け替える
+    /// (open の中)。他のストアと同じくweakにしか保持しない。(ContentView の connectWindowState で設定される)
+    weak var records: Records?
+
     /// コレクション(ライブラリ → コレクション → 本)の管理。他のストアと同じく、
     /// open(url:)で本を開くたびにreconcileBookIDIfMoved(ファイルノード識別子による自動追従)と
     /// 識別子の補完を行うために参照する。weakにしか保持しない。
@@ -1113,6 +1143,7 @@ final class AppState: ObservableObject {
         #if DEBUG
         DebugLiveInstances.didRelease("AppState")
         #endif
+        if let secretFoldersObserver { secretFolderChanges.removeObserver(secretFoldersObserver) }
         securityScopedBookURLs.forEach { $0.stopAccessingSecurityScopedResource() }
         // 持ち主の数はメインの上(deinit はどの糸で走るか決まっていない)。最後の持ち主だったものだけ消す。
         let owned = ownedTemporaryCopies
@@ -1517,8 +1548,8 @@ final class AppState: ObservableObject {
                             loaded = try await BookLoader.load(
                                 from: candidate,
                                 // シークレットフォルダの本はページ一覧のキャッシュも読み書きしない(シークレットウインドウと同じ。
-                                // SecretFolderStore)。棚を読み替えた先で決める(棚の外にシークレットフォルダの本だけがある形もある)。
-                                cachesPageList: cachesPageList && !SecretFolderStore.isSecretAppWide(candidate),
+                                // SecretFolderStore)。判定は BookLoader.load が読み替えた先の candidate で行う(要求 Q38)。
+                                cachesPageList: cachesPageList,
                                 nestedArchiveMemoryLimitBytes: nestedArchiveMemoryLimitBytes,
                                 onProgress: onProgress
                             )
@@ -1581,7 +1612,9 @@ final class AppState: ObservableObject {
                 // (識別子・ブックマーク)メインで問い合わせていた。指紋は記録しない本でも読書位置の照合に使うので、識別子と
                 // ブックマークだけを記録する本に限る。
                 let sourceURL = loaded.sourceURL
-                let recordsBook = !(isPrivate || loaded.leavesNoRecord)
+                let recordsBook = !ViewerViewModel.recordingRule(
+                    bookLeavesNoRecord: loaded.leavesNoRecord, isPrivateWindow: isPrivate
+                ).skipsPersistence
                 let facts = await FileIO.perform {
                     var facts = BookSourceFacts.probe(sourceURL, makesBookmark: recordsBook)
                     if !recordsBook { facts.fileNodeIdentifier = nil }
@@ -1594,8 +1627,8 @@ final class AppState: ObservableObject {
                 guard !Task.isCancelled, let self else { return }
                 // 同じファイルノードを指す記録の鍵(窓口 C)。下の反映の中で 4 つのストアへ同じ値を渡す(以前は各ストアが自分の行の
                 // 識別子の写しと比べていた)。
-                let movedCandidates: [String] = if let identifier = probedLocation?.identifier, let context = self.metadataStore?.modelContext {
-                    await ItemRecords(modelContext: context).keys(sharing: identifier)
+                let movedCandidates: [String] = if let identifier = probedLocation?.identifier, let itemRecords = self.metadataStore?.records {
+                    await itemRecords.keys(sharing: identifier)
                 } else {
                     []
                 }
@@ -1625,7 +1658,9 @@ final class AppState: ObservableObject {
                     // 通すと、iノードが一致した既存のレイアウト/ブックマークのbookIDが
                     // その場限りのIDへ恒久的に書き換わり、復旧不能になる
                     // (詳細はMangaBook.BookOriginのコメント参照)。
-                    let skipsPersistence = self.isPrivateWindow || book.leavesNoRecord
+                    let skipsPersistence = ViewerViewModel.recordingRule(
+                        bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: self.isPrivateWindow
+                    ).skipsPersistence
                     // ユーザー要望: レイアウト・ブックマークが、同一ボリューム内での
                     // ファイルの移動・リネームを引き継げるようにしたい。この本を開くたびに、現在の
                     // bookID(パス)でまだ見つからない登録済みデータがあれば、ファイルノード識別子
@@ -1655,7 +1690,9 @@ final class AppState: ObservableObject {
                         // ONへ戻したときの存在確認がブックマークで追う」としたが、存在確認が埋めるのは場所の辞書だけで`bookID`は直さない。
                         // 上の3つだけを付け替えると、コレクションの行だけが古いパスに残り、その行から`bookID`で引くもの(表紙の指定・
                         // メタデータ)が、ONへ戻してその本をもう一度開くまで外れたままになった。4つは必ず揃えて付け替える(2026-10-24 にお気に入りを削除するまでは5つ)。
-                        movedFrom.append(self.collectionStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
+                        movedFrom.append(self.collectionStore?.reconcileBookIDIfMoved(
+                            book: book, candidates: movedCandidates, isDirectory: probedLocation?.isDirectory == true
+                        ))
                         // 上の 4 つのどれかが元のパスを見つけたら、その元のパスで**4 つと読書位置をまとめて**付け替える(2026-09-22)。
                         // 識別子で探せるのは識別子を持つ行だけで、読書位置は識別子を持たず、メタデータの編集ウインドウ・スマートライブラリ
                         // が作った行も持たないことがある ―― 1 つずつだと、そういう行が古いパスに取り残された(読書位置が無いと 1 ページ目
@@ -1667,15 +1704,11 @@ final class AppState: ObservableObject {
                             let isDirectory = probedLocation?.isDirectory == true
                             let plan = BookRelocationPlan(bookIDs: [oldBookID: book.id], locators: [:],
                                                           directoryBookIDs: isDirectory ? [book.id] : [])
-                            self.layoutStore?.applyBookRelocation(plan)
-                            self.bookmarkStore?.applyBookRelocation(plan)
-                            self.metadataStore?.applyBookRelocation(plan)
-                            self.collectionStore?.applyBookRelocation(plan)
-                            if let context = self.metadataStore?.modelContext {
-                                BookRecordRelocator.relocateReadingStates([oldBookID: book.id], in: context)
-                                // 記録(窓口 C)も同じ先へ。
-                                ItemRecords(modelContext: context).rekey(plan.bookIDs)
-                            }
+                            // 4 つのストア・読書位置・記録(窓口 C)をまとめて(アプリの中の移動と同じ手順。記録は次の保存に任せる ―― 以前から)。
+                            BookRecordRelocator.relocate(
+                                plan, bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore,
+                                metadataStore: self.metadataStore, collectionStore: self.collectionStore, records: self.records
+                            )
                             let found = FileSystemChange.foundOutsideTheApp([
                                 // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは上でメインの外で求めたもの。
                                 .init(from: URL(filePath: oldBookID, directoryHint: isDirectory ? .isDirectory : .notDirectory),
@@ -1700,8 +1733,10 @@ final class AppState: ObservableObject {
                         // しないストアが混ざる。識別子の取得は1回で済ませて使い回す
                         // (未接続のボリュームでは秒単位ブロックしうる問い合わせのため。上で求めた値)。
                         // 識別子は項目ごとに 1 つの記録にある(窓口 C)ので、書き足すのは 1 回。
-                        if let identifier, let context = self.metadataStore?.modelContext {
-                            ItemRecords(modelContext: context).backfill(book.id, identifier: identifier)
+                        if let identifier {
+                            self.metadataStore?.records.backfill(
+                                book.id, identifier: identifier, recording: Recording.of(bookID: book.id, leavesNoRecord: skipsPersistence)
+                            )
                         }
                     }
                     // メタデータを登録した時点ではこの本を開いていない(「メタデータの編集」
@@ -1709,9 +1744,13 @@ final class AppState: ObservableObject {
                     // ブックマークもファイルノード識別子も持てていない。実際に本を開けた今なら
                     // どちらも取得できるため、ここで補完しておく(EPUB/PDF出力が、今開いていない
                     // 本の実ファイルへ到達するために必要)。
-                    if !skipsPersistence, !isInTrash {
+                    // 書くかどうかは書く口へ渡す `Recording` が決める(2026-12-16、要求 Q38。前に同じ判定を重ねない)。
+                    if !isInTrash {
                         // 手がかりは上でメインの外で求めたもの(`MangaBook.sourceFacts`)。
-                        self.metadataStore?.backfillIdentifiers(forBookID: book.id, anchors: book.recordAnchors)
+                        self.metadataStore?.backfillIdentifiers(
+                            forBookID: book.id, anchors: book.recordAnchors,
+                            recording: Recording.of(bookID: book.id, leavesNoRecord: skipsPersistence)
+                        )
                     }
                     self.currentBook = book
                     self.loadRestorePoint = nil
@@ -1759,8 +1798,10 @@ final class AppState: ObservableObject {
                     //
                     // ブックマークの作成(ボリュームへの問い合わせ)はメインの外で行い、書き込みは頼んだ順に行う
                     // (RecentFilesStore.recordInBackground。2026-09-27、表示の切り替えの監査の 11)。
-                    if !skipsPersistence, request.recordsInHistory, request.primaryURL != nil {
-                        self.recentFiles?.recordInBackground(url: book.sourceURL)
+                    if request.recordsInHistory, request.primaryURL != nil {
+                        self.recentFiles?.recordInBackground(
+                            url: book.sourceURL, recording: Recording.of(bookID: book.id, leavesNoRecord: skipsPersistence)
+                        )
                     }
                     self.reloadSiblingBooks()
                 }
@@ -2701,16 +2742,16 @@ final class AppState: ObservableObject {
     var canAddCurrentBookToCollection: Bool {
         guard let book = currentBook else { return false }
         // StackNest の参照ファイルの本も記録を残さない本なので登録しない(leavesNoRecord)。
-        return (preferences?.libraryFeatureEnabled ?? false) && !isPrivateWindow && !book.leavesNoRecord
+        return (preferences?.libraryFeatureEnabled ?? false) && recording(forBookID: book.id) == .kept
     }
 
     /// 開いている本をコレクションへ登録し、結果をビューアのトーストに出す(2026-09-23、利用者の指示)。
     @discardableResult
     func addCurrentBook(toCollection collectionID: UUID, using adding: CollectionAddingContext) -> Task<Void, Never>? {
         guard canAddCurrentBookToCollection, let url = currentBook?.sourceURL else { return nil }
-        // シークレットフォルダかどうかは、淡色の判定(上の canAddCurrentBookToCollection ―― leavesNoRecord は開いた時点の値)と
-        // 同じく開いた時点の値で決める(2026-10-04 の監査 X-8・決定 10 の (a))。以前は登録の側が今の一覧で断ったので、開いた後に
-        // そのフォルダをシークレットフォルダへ足すと、押せるのに断られた。
+        // シークレットフォルダかどうかは、淡色の判定(上の canAddCurrentBookToCollection)で決めた値を渡す(2026-10-04 の監査 X-8・
+        // 決定 10 の (a) ―― 淡色と登録の判定を食い違わせない)。2026-12-16(要求 Q38・決定 A)から淡色も書く瞬間の一覧で決めるので、
+        // 開いた後にそのフォルダをシークレットフォルダへ足すと、その時から淡色になる。
         return adding.add([url], to: collectionID, decidedNotSecret: [url.path]) { [weak self] message in
             self?.postViewerNotice(message)
         }
@@ -2880,7 +2921,9 @@ struct MenuShownBook: Equatable {
     init(_ book: MangaBook?) {
         hasBook = book != nil
         isTransient = book?.isTransient == true
-        leavesNoRecord = book?.leavesNoRecord == true
+        // 書き込みを伴う項目の淡色は、書く瞬間のシークレットフォルダの一覧も見る(要求 Q38・決定 A。ContentView がシークレット
+        // フォルダの一覧を購読しているので、一覧が変わると作り直される)。
+        leavesNoRecord = book.map { Recording.of(bookID: $0.id, leavesNoRecord: $0.leavesNoRecord) == .discarded } ?? false
         sourceURL = book?.sourceURL
         isStackNestReference = book?.isStackNestReference ?? false
     }

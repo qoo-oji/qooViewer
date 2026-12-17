@@ -7,7 +7,7 @@ import Testing
 /// 2つのディスクキャッシュ(Services/ThumbnailDiskCache.swift、
 /// Services/BookPageListCache.swift)。
 ///
-/// どちらも `init(directory:)` で保存先を作業フォルダへ向ける ―― 既定(`shared`)は利用者の
+/// どちらも `init(folder:)` で置き場を作業フォルダへ向ける ―― 既定(`shared`)は利用者の
 /// キャッシュそのものなので、テストから触ってはいけない。
 struct DiskCacheTests {
     private func decodedImage(number: UInt8) throws -> CGImage {
@@ -30,7 +30,7 @@ struct DiskCacheTests {
     @Test("設定がONなら、保存したサムネイルを読み直せる")
     func aStoredThumbnailComesBack() async throws {
         let temporary = try TemporaryDirectory("thumbnails")
-        let cache = ThumbnailDiskCache(directory: temporary.url)
+        let cache = ThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.url))
         await cache.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024, generation: 1)
         let key = bookKey("/books/a")
 
@@ -46,7 +46,7 @@ struct DiskCacheTests {
     @Test("設定がOFFのあいだは、書きも読みもしない")
     func nothingIsWrittenOrReadWhileDisabled() async throws {
         let temporary = try TemporaryDirectory("thumbnails")
-        let cache = ThumbnailDiskCache(directory: temporary.url)
+        let cache = ThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.url))
         await cache.configure(isEnabled: false, maxTotalBytes: 10 * 1024 * 1024, generation: 1)
         let key = bookKey("/books/a")
 
@@ -59,7 +59,7 @@ struct DiskCacheTests {
     @Test("本の指紋・補正の有無・寸法が違えば、別のサムネイルとして扱う")
     func theKeyCoversEverythingThatChangesTheImage() async throws {
         let temporary = try TemporaryDirectory("thumbnails")
-        let cache = ThumbnailDiskCache(directory: temporary.url)
+        let cache = ThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.url))
         await cache.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024, generation: 1)
         await cache.store(try decodedImage(number: 1), bookKey: bookKey("/books/a"), pageID: "p1")
 
@@ -79,7 +79,7 @@ struct DiskCacheTests {
     @Test("古い設定が遅れて届いても、新しい設定を上書きしない")
     func anOlderConfigurationIsIgnored() async throws {
         let temporary = try TemporaryDirectory("thumbnails")
-        let cache = ThumbnailDiskCache(directory: temporary.url)
+        let cache = ThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.url))
         await cache.configure(isEnabled: true, maxTotalBytes: 1024 * 1024, generation: 2)
         // AppPreferencesは独立したTaskで設定を送るので、到着順は保証されない。
         await cache.configure(isEnabled: false, maxTotalBytes: 1024 * 1024, generation: 1)
@@ -103,11 +103,11 @@ struct DiskCacheTests {
         }
 
         // 上限 5 ブロックなら何もしない(超えていない)。
-        ThumbnailDiskCache.trimIfNeeded(in: directory, maxTotalBytes: block * 5)
+        DocumentFolder(testRoot: directory).trim(toFit: block * 5)
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 5)
 
         // 上限 3 ブロック → 目標は8割の 2.4 ブロック。古い順に消してそれ以下になるまで(残り2つ = 2 ブロック)。
-        ThumbnailDiskCache.trimIfNeeded(in: directory, maxTotalBytes: block * 3)
+        DocumentFolder(testRoot: directory).trim(toFit: block * 3)
         let remaining = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
         #expect(remaining == ["old3", "old4"])
     }
@@ -129,7 +129,7 @@ struct DiskCacheTests {
     @Test("保存したページ一覧を読み直せる")
     func aStoredPageListComesBack() async throws {
         let temporary = try TemporaryDirectory("pagelists")
-        let cache = BookPageListCache(directory: temporary.url)
+        let cache = BookPageListCache(folder: DocumentFolder(testRoot: temporary.url))
 
         #expect(await cache.pageList(forBookID: "/books/a") == nil)
         await cache.store(entry(["p1", "p2"], fingerprint: nil), forBookID: "/books/a")
@@ -143,7 +143,7 @@ struct DiskCacheTests {
     @Test("ページ寸法は、本体の指紋が一致するときだけ書けて、読める")
     func pageSizesAreGuardedByTheFingerprint() async throws {
         let temporary = try TemporaryDirectory("pagelists")
-        let cache = BookPageListCache(directory: temporary.url)
+        let cache = BookPageListCache(folder: DocumentFolder(testRoot: temporary.url))
         let fingerprint = BookPageListCache.Entry.Fingerprint(
             modificationDate: Date(timeIntervalSinceReferenceDate: 0), fileSize: 100
         )
@@ -165,7 +165,7 @@ struct DiskCacheTests {
     @Test("同じ本体を開き直したときは、前回のページ寸法を引き継ぐ")
     func pageSizesSurviveReopeningTheSameBook() async throws {
         let temporary = try TemporaryDirectory("pagelists")
-        let cache = BookPageListCache(directory: temporary.url)
+        let cache = BookPageListCache(folder: DocumentFolder(testRoot: temporary.url))
         let fingerprint = BookPageListCache.Entry.Fingerprint(
             modificationDate: Date(timeIntervalSinceReferenceDate: 0), fileSize: 100
         )
@@ -188,7 +188,7 @@ struct DiskCacheTests {
     func removingEverythingClearsTheDirectory() async throws {
         let temporary = try TemporaryDirectory("pagelists")
         let directory = try temporary.directory("cache")
-        let cache = BookPageListCache(directory: directory)
+        let cache = BookPageListCache(folder: DocumentFolder(testRoot: directory))
         await cache.store(entry(["p1"], fingerprint: nil), forBookID: "/books/a")
         #expect(await cache.totalBytes() > 0)
 

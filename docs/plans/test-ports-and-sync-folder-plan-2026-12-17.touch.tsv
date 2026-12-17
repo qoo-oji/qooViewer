@@ -1,0 +1,22 @@
+(プロパティ)	s:9qooViewer7RecordsC8executor33_357D96CA55A4B8FFB5B448C6E14EB68CLLAA14RecordExecutorCvp	call:RecordExecutor.(型)
+qooViewer/Models/BookCollection.swift	BookCollection.init(name:library:)	write:BookCollection.createdAt, write:BookCollection.id, write:BookCollection.library, write:BookCollection.name, write:BookCollection.updatedAt
+qooViewer/Models/BookLibrary.swift	BookLibrary.collections	read:BookCollection.library
+qooViewer/Services/AutoRename/AutoRenameService.swift	performAvailabilityPass(generation:)	call:AutoRenameTargetProbe.(型), call:AutoRenameTargetProbe.availability(_:mounts:)
+qooViewer/Services/Persistence/CollectionRows.swift	CollectionItemRow.getter:children	read:BookCollection.items
+qooViewer/Services/Persistence/CollectionRows.swift	CollectionItemRow.init(model:)	read:BookCollection.id
+qooViewer/Services/Persistence/CollectionRows.swift	CollectionRow.init(model:)	read:BookCollection.autoFolderPath, read:BookCollection.autoFolderSyncs, read:BookCollection.autoFolderVolume, read:BookCollection.createdAt, read:BookCollection.id, read:BookCollection.library, read:BookCollection.name, read:BookCollection.updatedAt
+qooViewer/Services/Persistence/CollectionRows.swift	CollectionRow.makeModel()	create:BookCollection.init(name:library:)
+qooViewer/Services/Persistence/CollectionRows.swift	CollectionRow.write(to:changedFrom:)	write:BookCollection.autoFolderPath, write:BookCollection.autoFolderSyncs, write:BookCollection.autoFolderVolume, write:BookCollection.createdAt, write:BookCollection.id, write:BookCollection.name, write:BookCollection.updatedAt
+qooViewer/Services/Persistence/Records.swift	add(_:recording:)	call:RecordExecutor.insert(_:)
+qooViewer/Services/Persistence/Records.swift	apply(_:id:_:)	call:RecordExecutor.update(_:id:old:new:)
+qooViewer/Services/Persistence/Records.swift	dropChildren(of:parentType:)	call:RecordExecutor.forget(_:ids:)
+qooViewer/Services/Persistence/Records.swift	init(container:)	call:RecordExecutor.(型), call:RecordExecutor.init(container:)
+qooViewer/Services/Persistence/Records.swift	legacyAnchors(of:)	call:RecordExecutor.legacyAnchors(of:)
+qooViewer/Services/Persistence/Records.swift	rekey(_:in:directoryBookIDs:)	call:RecordExecutor.update(_:id:old:new:)
+qooViewer/Services/Persistence/Records.swift	release(_:)	call:RecordExecutor.release(_:)
+qooViewer/Services/Persistence/Records.swift	sendDelete(_:_:unlinks:)	call:RecordExecutor.delete(_:rows:unlinks:)
+qooViewer/Services/Persistence/Records.swift	sendQueuedSave()	call:RecordExecutor.save()
+qooViewer/Services/Persistence/Records.swift	table(_:)	call:RecordExecutor.load(_:)
+qooViewer/Services/Persistence/Records.swift	waitForWrites()	call:RecordExecutor.waitForWrites()
+qooViewer/Services/Persistence/Records.swift	withStoreContextForTesting(_:)	call:RecordExecutor.withContext(_:)
+qooViewer/Views/Welcome/CollectionAutoFolderRow.swift	getter:body	call:FolderExistenceProbe.(型), call:FolderExistenceProbe.isDirectory(atPath:)

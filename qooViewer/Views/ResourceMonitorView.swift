@@ -181,30 +181,10 @@ struct ResourceMonitorView: View {
     private func storageScanLoop() async {
         var forces = storageScanRequest != 0
         while !Task.isCancelled {
-            await storageScan.refresh(maxAge: forces ? 0 : Self.storageScanInterval, locations: Self.storageLocations())
+            await storageScan.refresh(maxAge: forces ? 0 : Self.storageScanInterval, locations: StorageUsageScanner.appLocations)
             forces = false
             try? await Task.sleep(for: .seconds(Self.storageScanInterval))
         }
-    }
-
-    private static func storageLocations() -> StorageUsageScanner.Locations {
-        let containerRoot = FileManager.default.homeDirectoryForCurrentUser
-        return StorageUsageScanner.Locations(
-            containerRoot: containerRoot,
-            sessionTemporaryDirectory: TemporaryFileStore.sessionDirectory,
-            temporaryRoot: FileManager.default.temporaryDirectory,
-            thumbnailCacheDirectory: ThumbnailDiskCache.shared.directory,
-            pageListCacheDirectory: BookPageListCache.shared.directoryURL,
-            collectionCoverDirectory: CollectionCoverStore.defaultDirectory(),
-            collectionCoverSourceDirectory: CollectionCoverSourceStore.defaultDirectory(),
-            collectionTileDirectory: CollectionTileImageStore.defaultDirectory(),
-            fileBrowserThumbnailCacheDirectory: FileBrowserThumbnailDiskCache.shared.directory,
-            smartLibraryCatalogDirectory: SmartLibraryCatalog.defaultCacheURL?.deletingLastPathComponent(),
-            metadataRulesDirectory: MetadataRulesStore.defaultURL.deletingLastPathComponent(),
-            metadataCorpusDirectory: MetadataCorpusStore.defaultURL?.deletingLastPathComponent(),
-            preferencesDirectory: containerRoot.appendingPathComponent("Library/Preferences", isDirectory: true),
-            databaseStoreURL: QooViewerApp.modelConfiguration.url
-        )
     }
 }
 

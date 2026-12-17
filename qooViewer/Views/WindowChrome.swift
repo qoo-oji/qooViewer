@@ -87,7 +87,7 @@ final class SystemAppearanceObserver: ObservableObject {
     @Published private(set) var revision = 0
 
     static var isDark: Bool {
-        UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        (SavedSettings.app.value(forKey: "AppleInterfaceStyle") as String?) == "Dark"
     }
 
     private init() {

@@ -244,6 +244,10 @@ actor PageLoader {
     /// (読むだけでも、ヒットしたファイルの更新日時を触るため)。メモリ上のキャッシュは本を閉じれば
     /// 消えるので、そちらは通常どおり使う。
     private let usesThumbnailDiskCache: Bool
+    /// サムネイルのディスクキャッシュを読み書きするときの値(2026-12-16、要求 Q38)。`usesThumbnailDiskCache` が偽(シークレットウインドウ・
+    /// 記録を残さない本・StackNest の本)か、**読み書きする瞬間に**本がシークレットフォルダの中なら `.discarded` で、読みも書きもしない。
+    /// 以前は書き出し・編集ウインドウの呼ぶ側がシークレットフォルダを判定して `usesThumbnailDiskCache` に混ぜていた。
+    private var diskCacheRecording: Recording { Recording.of(bookID: book.id, leavesNoRecord: !usesThumbnailDiskCache) }
     /// ディスクキャッシュの置き場所(BookDiskCaches。テストは一時フォルダのものを渡す)。`usesThumbnailDiskCache` が false なら触らない。
     private let diskCaches: BookDiskCaches
     /// ネットワークボリューム上の本の残りを裏で取り寄せるか(init のコメント)。
@@ -627,7 +631,8 @@ actor PageLoader {
 
         // ディスクキャッシュが OFF(環境設定の既定)なら、読みにも書きにも行かない(2026-09-25 の監査。以前は OFF でも 1 枚ごとに
         // 読みの問い合わせと、書き込み用の Task・CGImage を作ってから向こうで捨てられていた)。
-        guard usesThumbnailDiskCache, await diskCaches.thumbnails.isEnabled else {
+        let recording = diskCacheRecording
+        guard recording == .kept, await diskCaches.thumbnails.isEnabled else {
             return await pixels(
                 at: index, cache: thumbnailCache, maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize
             )?.makeImage()
@@ -650,7 +655,7 @@ actor PageLoader {
         let thumbnailCache = diskCaches.thumbnails
         Task.detached(priority: .background) {
             guard let image = decoded.makeImage() else { return }
-            await thumbnailCache.store(image, bookKey: diskKey, pageID: pageID)
+            await thumbnailCache.store(image, bookKey: diskKey, pageID: pageID, recording: recording)
         }
         return decoded.makeImage()
     }
@@ -694,7 +699,8 @@ actor PageLoader {
             return derived.makeImage()
         }
         // ディスクキャッシュが OFF(環境設定の既定)なら読みにも書きにも行かない(thumbnail(at:)と同じ)。
-        var usesDisk = usesThumbnailDiskCache && usesDiskCache
+        let recording = diskCacheRecording
+        var usesDisk = recording == .kept && usesDiskCache
         if usesDisk { usesDisk = await diskCaches.thumbnails.isEnabled }
 
         // シークレットウインドウ(usesThumbnailDiskCache == false)ではディスクを読み書きしない。
@@ -721,7 +727,7 @@ actor PageLoader {
             // 書き込みは待たない(thumbnail(at:)と同じ考え方)。
             Task.detached(priority: .background) {
                 guard let image = decoded.makeImage() else { return }
-                await thumbnailCache.store(image, bookKey: diskKey, pageID: pageID)
+                await thumbnailCache.store(image, bookKey: diskKey, pageID: pageID, recording: recording)
             }
         }
         return decoded.makeImage()
@@ -1278,7 +1284,8 @@ actor PageLoader {
         let page = book.pages[index]
         let cachedSize = pageSizeCache[page.id]
         // ディスクキャッシュが設定でOFFなら作っても捨てられるだけなので、デコードもしない。
-        var makesThumbnail = usesThumbnailDiskCache && !contrastCorrectionEnabled && !hadPersistedPageSizes
+        let recording = diskCacheRecording
+        var makesThumbnail = recording == .kept && !contrastCorrectionEnabled && !hadPersistedPageSizes
         if makesThumbnail {
             makesThumbnail = await diskCaches.thumbnails.isEnabled
         }
@@ -1331,7 +1338,7 @@ actor PageLoader {
                let thumbnail = ImageDecoder.decodePixels(
                    data, maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize
                )?.makeImage() {
-                await thumbnailCache.store(thumbnail, bookKey: diskKey, pageID: pageID)
+                await thumbnailCache.store(thumbnail, bookKey: diskKey, pageID: pageID, recording: recording)
             }
             return header
         }
@@ -1363,7 +1370,7 @@ actor PageLoader {
     /// 前回までに分かったページ寸法を構造キャッシュから読み込む(下調べの前に呼ぶ)。
     /// 入っていたページはpageSize/scanPageが書庫に触らずに答えられる。
     func loadPersistedPageSizes() async {
-        guard usesThumbnailDiskCache, let fingerprint = await pageSizePersistenceFingerprint() else { return }
+        guard diskCacheRecording == .kept, let fingerprint = await pageSizePersistenceFingerprint() else { return }
         guard let sizes = await diskCaches.pageLists.pageSizes(forBookID: book.id, fingerprint: fingerprint),
               !isReleased
         else { return }
@@ -1378,7 +1385,8 @@ actor PageLoader {
 
     /// 新しく分かったページ寸法を構造キャッシュへ書き戻す(下調べの後と、本を閉じるときに呼ぶ)。
     func persistPageSizesIfNeeded() async {
-        guard hasUnpersistedPageSizes, usesThumbnailDiskCache,
+        let recording = diskCacheRecording
+        guard hasUnpersistedPageSizes, recording == .kept,
               let fingerprint = await pageSizePersistenceFingerprint()
         else { return }
         hasUnpersistedPageSizes = false
@@ -1387,7 +1395,7 @@ actor PageLoader {
             guard case .archive = page.source, let size = pageSizeCache[page.id] else { continue }
             sizes[page.sortKey] = [size.width, size.height]
         }
-        await diskCaches.pageLists.storePageSizes(sizes, forBookID: book.id, fingerprint: fingerprint)
+        await diskCaches.pageLists.storePageSizes(sizes, forBookID: book.id, fingerprint: fingerprint, recording: recording)
     }
 
     /// 寸法を永続化してよい本(本体が書庫ファイル1つ。BookPageListCache.Entry.pageSizesの

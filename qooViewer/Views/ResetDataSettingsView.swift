@@ -40,7 +40,7 @@ import AppKit
 /// ModelContext.fetch()やdelete(model:)自体が意図通りに全件を捉えられるとは限らず、
 /// 「壊れているデータだけ消し残る」おそれがある。
 ///
-/// そのため、ここではQooViewerApp.deleteStoreFiles(at:)と同じ方法で、SwiftDataストアの
+/// そのため、ここではRecordStoreFiles.deleteStoreFiles(at:)と同じ方法で、SwiftDataストアの
 /// 実ファイル(sqlite本体 + 補助ファイルの-wal/-shm)をFileManagerで直接削除する方式に変更した。
 /// ストアの中身がどれだけ壊れていても、ファイルそのものを消してしまえば次回起動時に
 /// QooViewerApp.modelContainerが完全にまっさらな状態のストアを新規作成するため、
@@ -279,22 +279,18 @@ struct ResetDataSettingsView: View {
         Task { await BookPageListCache.shared.removeAll() }
         // 下のフォルダの削除も、キャッシュと同じく完了は待たず FileIO の上で(画像の枚数ぶんの削除がメインで走っていた。
         // 2026-10-11 の規約監査。終了時の予約済み削除がもう一度消す)。
-        let metadataAndSmartLibraryDirectories = QooViewerApp.metadataAndSmartLibraryDirectories
+        // コレクションのカバー画像も同じ扱い(こちらはキャッシュではなくApplication Support配下
+        // だが、「このアプリが保存したすべて」に含まれる。CollectionCoverStoreの型コメント参照)。
+        // コレクション表紙の元画像(利用者が指定した画像の複製)も同じ扱い。こちらは作り直せない
+        // ―― 元ファイルは利用者が既に捨てているかもしれない(CollectionCoverSourceStore参照)。
+        // 焼いた札の絵(CollectionTileImageStore)はカバーから作り直せるキャッシュだが、
+        // 消し残すと「削除したはずのコレクションの絵」がディスクに残る。
+        // qooMeta の設定とスマートライブラリの一覧(QooViewerApp.metadataAndSmartLibraryFolders のコメント)。
+        let folders = [DocumentFolder.collectionCovers, .collectionCoverSources]
+            + [DocumentFolder.collectionTiles].compactMap { $0 } + QooViewerApp.metadataAndSmartLibraryFolders
         Task {
             await FileIO.perform(qos: .userInitiated) {
-                // コレクションのカバー画像も同じ扱い(こちらはキャッシュではなくApplication Support配下
-                // だが、「このアプリが保存したすべて」に含まれる。CollectionCoverStoreの型コメント参照)。
-                CollectionCoverStore.removeDefaultDirectory()
-                // コレクション表紙の元画像(利用者が指定した画像の複製)も同じ扱い。こちらは作り直せない
-                // ―― 元ファイルは利用者が既に捨てているかもしれない(CollectionCoverSourceStore参照)。
-                CollectionCoverSourceStore.removeDefaultDirectory()
-                // 焼いた札の絵(CollectionTileImageStore)はカバーから作り直せるキャッシュだが、
-                // 消し残すと「削除したはずのコレクションの絵」がディスクに残る。
-                CollectionTileImageStore.removeDefaultDirectory()
-                // qooMeta の設定とスマートライブラリの一覧(QooViewerApp.metadataAndSmartLibraryDirectories のコメント)。
-                for directory in metadataAndSmartLibraryDirectories {
-                    try? FileManager.default.removeItem(at: directory)
-                }
+                for folder in folders { folder.removeAll() }
             }
         }
         // 履歴と「前回開いていた本」は終了時のUserDefaultsの削除で消えるが、その場でも消しておく

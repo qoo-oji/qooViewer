@@ -33,8 +33,8 @@ import UniformTypeIdentifiers
 /// `@ObservedObject`で購読する。カウンタを手で回す必要は無くなった。
 struct CollectionCoverEditArea: View {
     @ObservedObject var controller: CoverOverrideController
-    let item: CollectionItem
-    let library: BookLibrary
+    let item: CollectionItemRow
+    let library: LibraryRow
     let width: CGFloat
     let coverStore: CollectionCoverStore
     let locale: Locale

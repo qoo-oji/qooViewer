@@ -14,7 +14,7 @@ import Foundation
 struct HomeMenuDirectory: Equatable {
     struct Library: Equatable, Identifiable {
         let id: UUID
-        /// DB の文字列。既定のライブラリは表示言語で組み立てる(`usesDefaultName`。BookLibrary.displayName)。
+        /// DB の文字列。既定のライブラリは表示言語で組み立てる(`usesDefaultName`。LibraryRow.displayName)。
         let name: String
         let usesDefaultName: Bool
         /// 並びは名前の昇順(「常に先頭/末尾」の指定は効かせる)。本棚の並び順はウインドウごとに違うので、
@@ -22,14 +22,14 @@ struct HomeMenuDirectory: Equatable {
         let collections: [Collection]
 
         func displayName(language: Locale) -> String {
-            usesDefaultName ? BookLibrary.defaultName(language: language) : name
+            usesDefaultName ? LibraryRow.defaultName(language: language) : name
         }
     }
 
     struct Collection: Equatable, Identifiable {
         let id: UUID
         let name: String
-        /// フォルダと同期しているか(BookCollection.isSynced。2026-12-05)。手での本の追加・削除を受けないので、メニューの
+        /// フォルダと同期しているか(CollectionRow.isSynced。2026-12-05)。手での本の追加・削除を受けないので、メニューの
         /// 「本を追加…」「コレクションから削除」を淡色にする。**この写しに持つ**のは、同期の ON/OFF を変えたときにメニューが
         /// 作り直されるようにするため(写しは名前・並び・所属・これが変わったときに publish する。ウインドウの側の値
         /// ―― HomeMenuState ―― に持たせると、CollectionStore を購読しない ContentView が作り直さず、切り替えた直後の淡色が

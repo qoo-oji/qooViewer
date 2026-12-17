@@ -42,16 +42,15 @@ enum LibraryImportExportService {
     /// レイアウトの編集」など、これらに用の無い画面の呼び出しをそのままにしておくため。
     @MainActor
     struct BackupStores {
-        /// 読書位置(`BookReadingState`)は専用のストアを持たず、共有の `ModelContext` から直に読む
-        /// (`QooViewerApp.modelContainer.mainContext`。CLAUDE.md: 別の `ModelContext` を作らないこと)。
-        var modelContext: ModelContext
+        /// 読書位置(`BookReadingState`)は保存データの行の窓口から読み書きする(2026-12-14 の段 1。アプリに 1 つ ―― `AppStores.records`)。
+        var records: Records
         var smartLibrary: SmartLibraryStore
         var favoriteLocations: FavoriteLocationStore
         var autoRename: AutoRenameStore
         var preferences: AppPreferences
         var keyBindings: KeyBindingStore
         /// 環境設定の保存先。テストは専用の suite を渡す。
-        var defaults: UserDefaults = .standard
+        var defaults: SavedSettings = .app
         /// シークレットフォルダ(formatVersion 7。「環境設定」のカテゴリと一緒に運ぶ)。nil なら書き出さない・取り込まない。
         var secretFolders: SecretFolderStore? = nil
     }
@@ -117,7 +116,7 @@ enum LibraryImportExportService {
         if let backupStores {
             if selection.includeReadingStates {
                 file.readingStates = await exportReadingStates(
-                    modelContext: backupStores.modelContext,
+                    records: backupStores.records,
                     bookmarkStore: bookmarkStore, layoutStore: layoutStore
                 )
             }
@@ -147,10 +146,11 @@ enum LibraryImportExportService {
     /// (`exportLayouts` と同じ手順)。識別子が取れなくても bookID(パス)で書き出す ――
     /// メタデータと同じで、実ファイルが今そこに無くても書き出せることに意味がある。
     private static func exportReadingStates(
-        modelContext: ModelContext,
+        records: Records,
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore
     ) async -> [ExportedBookReadingState] {
-        let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
+        // 全部の行を書き出す(以前の全件フェッチと同じ)。
+        let states = records.all(ReadingStateRow.self).map(\.row)
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
         var entries: [ExportedBookReadingState] = []
         var hints: [(index: Int, hint: BookLocatorHints)] = []
@@ -211,8 +211,11 @@ enum LibraryImportExportService {
     /// 積まない)。メタデータは本の中身に一切依存しない情報で、書き出すために実ファイルを
     /// 開く必要が無く、ファイルが今そこにあるかどうかは書き出せるかどうかに影響しないため。
     private static func exportMetadata(metadataStore: BookMetadataStore) -> [ExportedBookMetadataEntry] {
-        metadataStore.allMetadata()
-            .map(ExportedBookMetadataEntry.init)
+        let rows = metadataStore.allMetadata()
+        // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで(読書位置・ブックマーク・レイアウトと同じ)。
+        let anchors = metadataStore.records.anchorsNow(for: rows.map(\.bookID))
+        return rows
+            .map { ExportedBookMetadataEntry($0, identifier: anchors[$0.bookID]?.fileNodeIdentifier) }
             // 出力の並びを安定させる(allMetadata()は辞書の値のため順不同)。同じ内容の
             // ライブラリから書き出したJSONが毎回同じ並びになり、差分を取りやすい。
             .sorted { $0.bookID < $1.bookID }
@@ -349,7 +352,7 @@ enum LibraryImportExportService {
                 .map { (pageKey: $0.pageKey, pageIndex: $0.pageIndex, name: $0.name) }
             guard !bookmarks.isEmpty else { continue }
             // この本の識別子は項目ごとの記録(窓口 C)から(記録が無い・識別子を持たない場合はnilのまま)。
-            var fileNodeIdentifier = bookmarkStore.records.anchorsNow(for: [group.bookID])[group.bookID]?.fileNodeIdentifier
+            var fileNodeIdentifier = bookmarkStore.itemRecords.anchorsNow(for: [group.bookID])[group.bookID]?.fileNodeIdentifier
             guard let book = await loadBook(
                 bookID: group.bookID, fileNodeIdentifier: fileNodeIdentifier,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore,
@@ -367,8 +370,7 @@ enum LibraryImportExportService {
             if fileNodeIdentifier == nil {
                 fileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
                 if let fileNodeIdentifier {
-                    bookmarkStore.records.backfill(group.bookID, identifier: fileNodeIdentifier)
-                    bookmarkStore.records.save()
+                    bookmarkStore.itemRecords.backfill(group.bookID, identifier: fileNodeIdentifier, recording: .kept)  // 行のある本の記録を補うだけ
                 }
             }
             let settings = layoutStore.bookLayoutSettings(forBookID: group.bookID)
@@ -478,13 +480,12 @@ enum LibraryImportExportService {
                 entries[index].inodeNumber = identifier.inodeNumber
                 entries[index].volumeDeviceNumber = identifier.volumeDeviceNumber
                 entries[index].volumeUUID = identifier.volumeUUID
-                layoutStore.records.backfill(bookID, identifier: identifier)
+                layoutStore.records.backfill(bookID, identifier: identifier, recording: .kept)  // 行のある本の記録を補うだけ
             }
             if !result.found {
                 skipped.append(bookID)
             }
         }
-        layoutStore.records.save()
         return (entries, skipped)
     }
 
@@ -539,7 +540,7 @@ enum LibraryImportExportService {
             }
             libraries.append(ExportedLibrary(
                 // 既定のライブラリは表示言語の見出しで書き出す(DBの文字列は表示に使って
-                // いないため。BookLibrary.displayName参照)。
+                // いないため。LibraryRow.displayName参照)。
                 name: library.displayName(language: AppLanguage.currentLocale),
                 usesDefaultName: library.usesDefaultName,
                 coverAspectRatio: library.coverAspectRatio.rawValue,
@@ -569,9 +570,8 @@ enum LibraryImportExportService {
             libraries[l].collections[c].books[b].inodeNumber = identifier.inodeNumber
             libraries[l].collections[c].books[b].volumeDeviceNumber = identifier.volumeDeviceNumber
             libraries[l].collections[c].books[b].volumeUUID = identifier.volumeUUID
-            collectionStore.records.backfill(pending.bookID, identifier: identifier)
+            collectionStore.records.backfill(pending.bookID, identifier: identifier, recording: .kept)  // コレクションの行は常に記録する
         }
-        collectionStore.records.save()
         return libraries
     }
 
@@ -694,6 +694,9 @@ enum LibraryImportExportService {
         var importedSettingsCount = 0
         /// 新しく足したシークレットフォルダの数(formatVersion 7)。
         var importedSecretFolderCount = 0
+        /// シークレットフォルダの本なので、ブックマーク・レイアウト・メタデータ・読書位置を取り込まなかった本(2026-12-16、要求 Q38 ――
+        /// 書く口が `Recording.of` で捨てる本を、消す前に飛ばして数える。コレクションは今どおり取り込む)。
+        var secretFolderSkippedBookIDs: Set<String> = []
     }
 
     /// - Parameter cachesPageList: 取り込み/書き出しの途中で読み直す本を、ページ一覧の
@@ -718,6 +721,12 @@ enum LibraryImportExportService {
         // 分けて数える)。
         let (file, stackNestBookIDs) = Self.removingStackNestBooks(from: file)
         summary.stackNestSkippedBooks = stackNestBookIDs.count
+        // シークレットフォルダは足すだけ(上書きでも外さない。QooLibraryExportFile.secretFolders のコメント)。ほかのカテゴリより先に
+        // 足す(2026-12-16、要求 Q38): ファイルのシークレットフォルダの中の本の保存データは、下のカテゴリが書く前に飛ばす。
+        if let backupStores, let secretFolders = file.secretFolders, policies.settings != .ignore,
+           let store = backupStores.secretFolders {
+            summary.importedSecretFolderCount = store.importBackup(paths: secretFolders, replacingExisting: false)
+        }
 
         if let libraries = file.libraries, policies.collections != .ignore {
             await applyCollections(
@@ -773,7 +782,7 @@ enum LibraryImportExportService {
         if let backupStores {
             if let states = file.readingStates, policies.readingStates != .ignore {
                 await applyReadingStates(
-                    states, policy: policies.readingStates, modelContext: backupStores.modelContext,
+                    states, policy: policies.readingStates, records: backupStores.records,
                     bookmarkStore: bookmarkStore, layoutStore: layoutStore,
                     summary: &summary
                 )
@@ -795,10 +804,6 @@ enum LibraryImportExportService {
                     rules: browser.autoRenameRules.map(\.rule), replacingExisting: replacing
                 )
             }
-            // シークレットフォルダは足すだけ(上書きでも外さない。QooLibraryExportFile.secretFolders のコメント)。
-            if let secretFolders = file.secretFolders, policies.settings != .ignore, let store = backupStores.secretFolders {
-                summary.importedSecretFolderCount = store.importBackup(paths: secretFolders, replacingExisting: false)
-            }
             if let settings = file.settings, policies.settings != .ignore {
                 summary.importedSettingsCount = SettingsBackup.apply(settings, to: backupStores.defaults)
                 // 保存先を書き替えただけでは、画面が握っている値は変わらない。3 つの持ち主へ読み直させる。
@@ -809,9 +814,9 @@ enum LibraryImportExportService {
                     live.copyValues(from: AppearanceSettings(profile: profile, defaults: backupStores.defaults))
                 }
                 backupStores.keyBindings.reloadFromDefaults()
-                // ブックマークの並べ方は `UserDefaults.standard` に直に持つ(テストの保存先では読まない ―― 実物の
+                // ブックマークの並べ方は `SavedSettings.app` に直に持つ(テストの保存先では読まない ―― 実物の
                 // 設定に触らない)。
-                if backupStores.defaults === UserDefaults.standard {
+                if backupStores.defaults.isApp {
                     bookmarkStore.reloadSortOptionsFromDefaults()
                 }
             }
@@ -864,27 +869,25 @@ enum LibraryImportExportService {
     /// - overwrite: 同じ本の既存の行を書き替える。
     /// - merge: まだ読書位置を持っていない本にだけ入れる。
     private static func applyReadingStates(
-        _ entries: [ExportedBookReadingState], policy: ImportPolicy, modelContext: ModelContext,
+        _ entries: [ExportedBookReadingState], policy: ImportPolicy, records: Records,
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
         summary: inout ImportSummary
     ) async {
-        func fetchByBookID() -> [String: BookReadingState] {
-            let existing = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-            return Dictionary(existing.map { ($0.bookID, $0) }, uniquingKeysWith: { first, _ in first })
-        }
         // 他のカテゴリと同じく、ファイルノード識別子での照合を優先する(別の端末・移動後で
         // パスが変わっていても引き継げる)。手がかりはメインで項目ごとの記録(窓口 C)から集め、解決はまとめて FileIO の上で(`locateAll`)。
         let located = await locateAll(await gatherHints(
             entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: layoutStore.records
         ), identifies: false)
-        var byBookID = fetchByBookID()
         for (index, entry) in entries.enumerated() {
-            if await yieldPeriodically(index) {
-                // 譲っている間の書き込みを残すため、ここまでの分を保存してから取り直す。
-                try? modelContext.save()
-                byBookID = fetchByBookID()
-            }
+            // 譲った所で、ここまでの分は窓口が保存する(書いた回の終わり。譲っている間にほかの所が書いた行は、窓口の写しに
+            // 入っている ―― 以前はここで全件を取り直していた)。
+            _ = await yieldPeriodically(index)
             let bookID = located[index]?.url.path ?? entry.bookID
+            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
+            guard recording == .kept else {
+                summary.secretFolderSkippedBookIDs.insert(bookID)
+                continue
+            }
             // フォルダの本のページの鍵は絶対パスなので、本が別のパスで見つかったら鍵も付け替える(PageKeyRelocation。ブックマーク・
             // レイアウトの取り込みと同じ。2026-09-23 の 3 回目の監査の低 ―― 以前はそのまま写し、ページ番号へ落ちていた)。
             let lastPageKey = entry.lastPageKey.map {
@@ -893,8 +896,8 @@ enum LibraryImportExportService {
             // ページ番号は書かれた値をそのまま信じない(手で直した・壊れた JSON。Int.max がスマートライブラリの進み具合の計算で
             // 溢れた ―― 2026-10-25 のハング・クラッシュの監査 #7)。0 以上、ページ数が分かればその範囲へ丸める。
             let lastPageIndex = Self.clampedPageIndex(entry.lastPageIndex, pageCount: entry.recordedPageCount)
-            if let row = byBookID[bookID] {
-                guard policy == .overwrite else { continue }
+            // 生の rawValue で写す(知らない値でも落とさない。読む側が既定へ落とす)。
+            func fill(_ row: inout ReadingStateRow) {
                 row.lastPageIndex = lastPageIndex
                 row.lastPageKey = lastPageKey
                 row.displayModeRaw = entry.displayMode
@@ -905,24 +908,17 @@ enum LibraryImportExportService {
                 row.recordedSourceModificationDate = entry.recordedSourceModificationDate
                 row.recordedSourceFileSize = entry.recordedSourceFileSize
                 row.isAtLastPage = entry.isAtLastPage ?? false
+            }
+            if let existing = records.rows(ReadingStateRow.self, bookID: bookID).first {
+                guard policy == .overwrite else { continue }
+                records.update(ReadingStateRow.self, id: existing.id, recording: recording, fill)
             } else {
-                let row = BookReadingState(bookID: bookID, lastPageIndex: lastPageIndex,
-                                           lastPageKey: lastPageKey)
-                // 生の rawValue で写す(知らない値でも落とさない。読む側が既定へ落とす)。
-                row.displayModeRaw = entry.displayMode
-                row.readingDirectionRaw = entry.readingDirection
-                row.scalingModeRaw = entry.scalingMode
-                row.updatedAt = entry.updatedAt
-                row.recordedPageCount = entry.recordedPageCount
-                row.recordedSourceModificationDate = entry.recordedSourceModificationDate
-                row.recordedSourceFileSize = entry.recordedSourceFileSize
-                row.isAtLastPage = entry.isAtLastPage ?? false
-                modelContext.insert(row)
-                byBookID[bookID] = row
+                var row = ReadingStateRow(bookID: bookID)
+                fill(&row)
+                records.insert(row, recording: recording)
             }
             summary.readingStatesImportedBooks += 1
         }
-        try? modelContext.save()
     }
 
     // MARK: - 書誌メタデータの取り込み
@@ -965,6 +961,11 @@ enum LibraryImportExportService {
             await yieldPeriodically(index)
             let resolvedURL = located[index]?.url
             let bookID = resolvedURL?.path ?? entry.bookID
+            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
+            guard recording == .kept else {
+                summary.secretFolderSkippedBookIDs.insert(bookID)
+                continue
+            }
             // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
             // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
             // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
@@ -973,7 +974,7 @@ enum LibraryImportExportService {
             // qooMeta の欄が無ければ以前の版の欄の登録として入れる(空の欄を埋めるかを尋ねる。importedFieldsVersion)。
             batch.append(BookMetadataStore.BatchEntry(bookID: bookID, values: entry.values,
                                                       fieldsVersion: entry.importedFieldsVersion,
-                                                      state: entry.importedState))
+                                                      state: entry.importedState, recording: recording))
             if let resolvedURL { locatorTargets[bookID] = resolvedURL }
             if entry.importedSourceMetadata == true { sourceImported.insert(bookID) }
         }
@@ -1128,18 +1129,18 @@ enum LibraryImportExportService {
             guard !name.isEmpty else { continue }
             // 同名のライブラリがあれば合流する。JSON側に同名のライブラリが2つあった場合も、
             // 2つ目は1つ目へ合流する(createLibraryが重複を作らないため)。
-            let library: BookLibrary
+            let library: LibraryRow
             // その名前そのもののグループがあれば、そちらへ(利用者が「ライブラリ」と名付けたグループがあるなら、古い JSON の
             // 「ライブラリ」は既定のグループではなくそこへ入る)。無ければ、既定のグループは全言語の既定名と以前の既定名で
             // 合流させる ―― 英語環境で書き出した既定のグループが、日本語環境の既定のグループへ入るように
-            // (BookLibrary.importMergeNames)。
+            // (LibraryRow.importMergeNames)。
             let exact = collectionStore.libraries.first {
                 !$0.usesDefaultName && $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == name
             }
             // 既定のグループかどうかが JSON に書いてあれば(2026-12-05 から。ExportedLibrary.usesDefaultName)、それで決める:
             // 既定のグループなら手元の既定のグループへ、そうでなければ名前そのもののグループにだけ合流する。書いていない
             // 古い JSON は、名前で決める。
-            let merged: BookLibrary? = switch exportedLibrary.usesDefaultName {
+            let merged: LibraryRow? = switch exportedLibrary.usesDefaultName {
             case true?: collectionStore.libraries.first(where: \.usesDefaultName) ?? exact
             case false?: exact
             case nil: exact ?? collectionStore.libraries.first(where: { $0.importMergeNames.contains(name) })
@@ -1231,7 +1232,7 @@ enum LibraryImportExportService {
                     allowsEmpty: restoresEmptySynced
                 ) {
                     summary.collectionsImportedCollections += 1
-                    summary.collectionsImportedBooks += created.items.count
+                    summary.collectionsImportedBooks += collectionStore.items(in: created).count
                     applyAutoFolder(
                         exportedCollection, to: created, collectionStore: collectionStore, autoFolders: autoFolders, allowsSync: true)
                 }
@@ -1247,7 +1248,7 @@ enum LibraryImportExportService {
         // 既定の「Library」を作り直しており、JSON側にその名前が無いと空のまま残ってしまう。
         if policy == .overwrite {
             for library in collectionStore.libraries
-            where !touchedLibraryIDs.contains(library.id) && library.collections.isEmpty {
+            where !touchedLibraryIDs.contains(library.id) && collectionStore.collections(in: library).isEmpty {
                 collectionStore.delete(library)
             }
         }
@@ -1260,7 +1261,7 @@ enum LibraryImportExportService {
     /// 以前は `fileExists` をメインでコレクションごとに呼んでいて、応答しない共有では 1 つあたり 30 秒〜無期限止まった
     /// (2026-10-25 のハング・クラッシュの監査 #10)。
     private static func applyAutoFolder(
-        _ exported: ExportedCollection, to collection: BookCollection,
+        _ exported: ExportedCollection, to collection: CollectionRow,
         collectionStore: CollectionStore, autoFolders: [String: CollectionStore.AutoFolder], allowsSync: Bool
     ) {
         // 入れるフォルダだけが、実体のパスにして `autoFolders` に入っている(applyCollections の (2))。
@@ -1279,13 +1280,13 @@ enum LibraryImportExportService {
     /// ときは何もしない。「JSONにあるときだけ上書きする」というライブラリの設定の扱いに揃えて
     /// あり(カバーの見せ方と同じ)、手元の指定を黙って消すことはない。
     private static func applyPinnedCollections(
-        _ exported: ExportedLibrary, to library: BookLibrary, collectionStore: CollectionStore
+        _ exported: ExportedLibrary, to library: LibraryRow, collectionStore: CollectionStore
     ) {
-        func resolve(_ name: String?) -> BookCollection? {
+        func resolve(_ name: String?) -> CollectionRow? {
             guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !trimmed.isEmpty
             else { return nil }
-            return library.collections.first {
+            return collectionStore.collections(in: library).first {
                 $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
             }
         }
@@ -1325,6 +1326,12 @@ enum LibraryImportExportService {
             // 場合、inodeをDB上のinodeはそのファイルパスから再取得してinodeで設定すること」参照)。
             // 読み込みと一緒に FileIO の上で(スコープを開いたまま)求めてある(`loadBook` の `sourceFacts`。2026-10-11 の規約監査)。
             let resolvedFileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
+            // シークレットフォルダの本は、上書きで消す前に飛ばす(書く口は捨てるので、消して足せないことになる)。
+            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
+            guard recording == .kept else {
+                summary.secretFolderSkippedBookIDs.insert(bookID)
+                continue
+            }
             let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
             let excludedKeys = Set(
                 layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
@@ -1339,7 +1346,7 @@ enum LibraryImportExportService {
                 bookmarkStore.deleteAllBookmarks(forBookID: bookID)
             } else if let resolvedFileNodeIdentifier {
                 // merge時、この本の記録が識別子を持たなければ、ついでに補完しておく(exportBookmarksの同種の処理と同じ理由)。
-                bookmarkStore.records.backfill(bookID, identifier: resolvedFileNodeIdentifier)
+                bookmarkStore.itemRecords.backfill(bookID, identifier: resolvedFileNodeIdentifier, recording: recording)
             }
             // 経緯(ユーザー報告): JSONインポートが非常に遅い。Xcodeのコンソールを見る限りJSONを
             // 1行読むたびにSQLiteへの書き込みが起きているように見える、との指摘。実際、以前は
@@ -1363,7 +1370,7 @@ enum LibraryImportExportService {
                 )
             }
             let addedCount = bookmarkStore.addBookmarks(
-                bookID: bookID, entries: pendingEntries, fileNodeIdentifier: resolvedFileNodeIdentifier
+                bookID: bookID, entries: pendingEntries, fileNodeIdentifier: resolvedFileNodeIdentifier, recording: recording
             )
             if addedCount > 0 {
                 summary.bookmarksImportedBooks += 1
@@ -1391,6 +1398,12 @@ enum LibraryImportExportService {
             // ファイルノード識別子による解決の結果、実際のbookID(book.id)がJSON上のbookIDと
             // 異なることがある(リネーム・移動後)。以降はすべてbook.id(実際の現在のパス)を使う。
             let bookID = book.id
+            // シークレットフォルダの本は、上書きで消す前に飛ばす(ブックマークと同じ)。
+            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
+            guard recording == .kept else {
+                summary.secretFolderSkippedBookIDs.insert(bookID)
+                continue
+            }
             let layout = entry.layout
             // 差し替え検知(2.5節)の指紋を正しく記録するため、必ず実ファイルを読み込んだ
             // MangaBook(book)を使う(ページを持たないスタブでは指紋が不正確になり、次に
@@ -1469,7 +1482,8 @@ enum LibraryImportExportService {
                 forcedDisplayMode: forcedDisplayMode,
                 pageOrder: pageOrder,
                 pageChanges: pageChanges,
-                rotationChanges: rotationChanges
+                rotationChanges: rotationChanges,
+                recording: recording
             )
             // 並び(並べ替え・除外)が変わったので、手元のブックマークの番号を今の並びへ振り直す(ビューアが開いていなくても ――
             // docs/07「ページの鍵」。2026-10-04 のレビューの R2-7: 以前は振り直さず、次に本を開くまで、ブックマーク一覧の番号・

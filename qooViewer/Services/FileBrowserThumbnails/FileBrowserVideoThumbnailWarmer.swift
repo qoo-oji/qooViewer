@@ -166,6 +166,8 @@ final class FileBrowserVideoThumbnailWarmer {
         var seen: Set<String> = []
         // この掃引で書いてよい量(上限の半分まで。刈り込みとの追いかけっこをしない)。
         var budget = await dependencies.diskCache.bytesAvailableForWarming()
+        // シークレットフォルダの一覧は FileIO に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileIO の中へ届かない)。
+        let secretFolders = SecretFolderStore.currentAppWideMatcher
 
         for root in roots {
             if Task.isCancelled { return report }
@@ -173,7 +175,7 @@ final class FileBrowserVideoThumbnailWarmer {
             let prefixes = dependencies.protectedPrefixes
             let isRemote = dependencies.isRemote
             let videos = await FileIO.perform(qos: .utility) {
-                videoFiles(under: root, protectedPrefixes: prefixes, isRemote: isRemote)
+                videoFiles(under: root, protectedPrefixes: prefixes, isRemote: isRemote, secretFolders: secretFolders)
             }
             // マウント表は場所ごとに 1 回だけ読む(2026-09-14 の監査。以前は動画 1 本ごとに `getmntinfo_r_np` で写し直していた)。
             let mountTable = MountTable.current()
@@ -197,7 +199,10 @@ final class FileBrowserVideoThumbnailWarmer {
                 }
 
                 if let jpeg = await FileBrowserThumbnailProvider.videoThumbnailJPEG(of: video, loader: dependencies.loader) {
-                    await dependencies.diskCache.store(jpeg, for: key)
+                    // 書く瞬間の判定で(列挙はシークレットフォルダへ入らないが、作っている間に足されうる ―― 要求 Q38)。
+                    await dependencies.diskCache.store(
+                        jpeg, for: key, recording: Recording.of(bookID: video.path, leavesNoRecord: false)
+                    )
                     budget -= jpeg.count
                     report.generated.append(video)
                     succeededExtensions.insert(ext)
@@ -216,12 +221,13 @@ final class FileBrowserVideoThumbnailWarmer {
 
     /// `root` の下の動画ファイル(並びはパスの自然順)。**ブロッキングするので FileIO の上で呼ぶ。**
     /// 辿らないところは型コメント。
+    /// - Parameter secretFolders: シークレットフォルダ(`SecretFolderStore.currentAppWideMatcher` を FileIO の外で読んだもの)。
     nonisolated static func videoFiles(
-        under root: URL, protectedPrefixes: [String], isRemote: (URL) -> Bool
+        under root: URL, protectedPrefixes: [String], isRemote: (URL) -> Bool, secretFolders: SecretFolderStore.Matcher
     ) -> [URL] {
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey]
         // シークレットフォルダ(SecretFolderStore)の中の動画は先に作らない(絵がディスクに残る。2026-10-03、利用者の決定)。
-        guard !SecretFolderStore.isSecretAppWide(root) else { return [] }
+        guard !secretFolders.contains(path: root.path) else { return [] }
         guard let enumerator = FileManager.default.enumerator(
             at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else { return [] }
@@ -237,7 +243,7 @@ final class FileBrowserVideoThumbnailWarmer {
                 // 実体が手元に無いフォルダ(iCloud などに追い出された)にも入らない ―― 中を列挙すると一覧を落としてくる
                 // (2026-09-14 の 2 回目の監査 23)。
                 if (prefix != nil && prefix != rootPrefix) || DatalessFiles.isDataless(url) || isRemote(url)
-                    || SecretFolderStore.isSecretAppWide(url) {
+                    || secretFolders.contains(path: url.path) {
                     enumerator.skipDescendants()
                 }
                 continue

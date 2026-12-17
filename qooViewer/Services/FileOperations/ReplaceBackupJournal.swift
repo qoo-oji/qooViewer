@@ -18,7 +18,7 @@ import Foundation
 /// ■ 同期 API
 /// 呼ぶのは FileIO.perform の中を走るブロッキング側なので await できない。書き込みは `.replace` のときだけ。
 nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
-    /// 本番の記録。テスト中はプロセスごとの一時フォルダ(`defaultStorageURL`)。
+    /// 本番の記録。テスト中はプロセスごとの一時フォルダ(`DocumentRef.replaceBackups`)。
     static let shared = ReplaceBackupJournal()
 
     /// 記録 1 件。**退避先と戻す場所の両方**を持つ(片方だけでは戻せない)。
@@ -41,29 +41,15 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    let storageURL: URL
+    /// 記録のファイル(文書の窓口。段 10)。
+    let document: DocumentRef
 
-    /// - Parameter storageURL: 記録の置き場所。**書き込み先のボリュームには置かない**(切断されたボリュームの
-    ///   記録を、そのボリュームの上から読むことはできない)。
-    init(storageURL: URL? = nil) {
-        self.storageURL = storageURL ?? Self.defaultStorageURL()
+    /// - Parameter document: 記録の置き場所。**書き込み先のボリュームには置かない**(切断されたボリュームの
+    ///   記録を、そのボリュームの上から読むことはできない)。読み書きは呼ぶ側の FileIO の上(ファイル操作のエンジンと復旧)。
+    init(document: DocumentRef = .replaceBackups) {
+        self.document = document
     }
 
-    static func defaultStorageURL() -> URL {
-        // **テスト中は本物の記録に触れない。** 共有すると、テストが開発機に残っている記録を読んで利用者の本物の
-        // ファイルを動かしうる。実行ごとにも分ける(qooLibrary で、異常終了したテストの残した記録を次の実行が
-        // 読み、関係の無いテストが落ち続けた)。
-        let base: URL
-        if RuntimeEnvironment.isRunningTests {
-            base = FileManager.default.temporaryDirectory
-                .appendingPathComponent("qooViewerTests-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-        } else {
-            base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? FileManager.default.temporaryDirectory
-        }
-        return base.appendingPathComponent("FileOperations", isDirectory: true)
-            .appendingPathComponent("replace-backups.json")
-    }
 
     // MARK: - 記録
 
@@ -186,11 +172,11 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     }
 
     private func loadLocked() -> [Entry] {
-        guard let data = try? Data(contentsOf: storageURL) else { return [] }
+        guard let data = document.read() else { return [] }
         guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
-            let corrupt = storageURL.deletingLastPathComponent()
-                .appendingPathComponent("\(storageURL.lastPathComponent).corrupt-\(UUID().uuidString)")
-            try? FileManager.default.moveItem(at: storageURL, to: corrupt)
+            // 読めない記録は写しを隣に残す(規則の settings.json と同じ形。段 10、計画の表 2 の 3 ―― 以前は
+            // `<名前>.corrupt-<UUID>` へ移した)。元のファイルは次の書き込みで上書きされ、空なら消える。
+            _ = document.folder.keepAside(document.name)
             return []
         }
         return entries
@@ -207,11 +193,12 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     private func saveLocked(_ entries: [Entry]) {
         // 空になったらファイルごと消す(起動時の読み込みが「無い」で終わる)。
         guard !entries.isEmpty else {
-            try? FileManager.default.removeItem(at: storageURL)
+            document.folder.remove(document.name)
             return
         }
         // 書けなくても操作は止めない。**記録は保険であって目的ではない。**
-        try? FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(entries).write(to: storageURL, options: .atomic)
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        // 置き換えの退避はファイル操作を戻すための記録で、本の痕跡ではない(常に `.kept` ―― 要求 Q38)。
+        try? document.folder.write(data, as: document.name, recording: .kept)
     }
 }

@@ -36,7 +36,7 @@ struct LibraryCleanupTests {
                 collectionStore: library.collections,
                 bookmarkStore: library.bookmarks, layoutStore: library.layouts,
                 metadataStore: library.metadata, folderAccess: folderAccess,
-                modelContext: library.context
+                records: library.records
             )
         }
 
@@ -87,8 +87,8 @@ struct LibraryCleanupTests {
             bookID: env.id("metadata"), author: "a", title: "t", series: "", seriesIndex: ""
         )
         try env.addToCollection(named: "collected")
-        env.library.context.insert(BookReadingState(bookID: env.id("reading")))
-        try env.library.context.save()
+        env.library.records.insert(ReadingStateRow(bookID: env.id("reading")))
+        try env.library.storeContext { try $0.save() }
 
         let viewModel = env.makeViewModel()
         #expect(
@@ -120,8 +120,8 @@ struct LibraryCleanupTests {
         env.library.metadata.upsert(
             bookID: bookID, author: "a", title: "t", series: "", seriesIndex: ""
         )
-        env.library.context.insert(BookReadingState(bookID: bookID))
-        try env.library.context.save()
+        env.library.records.insert(ReadingStateRow(bookID: bookID))
+        try env.library.storeContext { try $0.save() }
 
         let viewModel = env.makeViewModel()
         #expect(viewModel.rows.count == 1)
@@ -136,7 +136,7 @@ struct LibraryCleanupTests {
         #expect(env.library.layouts.coverOverrideBookIDs().contains(bookID) == false)
         #expect(env.library.metadata.isRegistered(bookID: bookID) == false)
         // 読書履歴まで消すのは、残すとこの画面にもメタデータ編集にも行が出続けるため。
-        let states = (try? env.library.context.fetch(FetchDescriptor<BookReadingState>())) ?? []
+        let states = env.library.records.all(ReadingStateRow.self).map(\.row)
         #expect(states.contains { $0.bookID == bookID } == false)
     }
 

@@ -12,22 +12,20 @@ final class BookRecordRelocator {
     private weak var layoutStore: LayoutStore?
     private weak var metadataStore: BookMetadataStore?
     private weak var collectionStore: CollectionStore?
-    /// ライブラリ機能が OFF の間に表紙の指定が変わった本の控え(中身はパス)を持っている。本が移ったら控えも付け替える(`apply`)。
-    private weak var coverExtractor: CollectionCoverExtractor?
-    private let modelContext: ModelContext
+    /// 保存データの行の窓口(読書位置。2026-12-14 の段 1。同定の記録も ―― 段 6)。
+    private let records: Records
     private var tail: Task<Void, Never>?
 
     init(
         bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
-        metadataStore: BookMetadataStore?, collectionStore: CollectionStore?, modelContext: ModelContext,
-        coverExtractor: CollectionCoverExtractor? = nil
+        metadataStore: BookMetadataStore?, collectionStore: CollectionStore?,
+        records: Records
     ) {
-        self.coverExtractor = coverExtractor
         self.bookmarkStore = bookmarkStore
         self.layoutStore = layoutStore
         self.metadataStore = metadataStore
         self.collectionStore = collectionStore
-        self.modelContext = modelContext
+        self.records = records
     }
 
     /// 付け替える。返す Task は付け替えが済むまで(呼び出し側はその後で実体確認をやり直す。テストも待つ)。
@@ -75,19 +73,34 @@ final class BookRecordRelocator {
                 plan = plan.merging(await Self.makePlan(knownBookIDs: moving, change: planned))
             }
             guard !plan.isEmpty else { return }
-            self.bookmarkStore?.applyBookRelocation(plan)
-            self.layoutStore?.applyBookRelocation(plan)
-            self.metadataStore?.applyBookRelocation(plan)
-            self.collectionStore?.applyBookRelocation(plan)
-            self.relocateReadingStates(plan)
-            // 居場所の手がかりの記録(窓口 C)も同じ先へ。別ボリュームへ移した本は取り直した手がかりで置き換える。
-            ItemRecords(modelContext: self.modelContext).rekey(plan.bookIDs, locators: plan.locators)
-            ItemRecords(modelContext: self.modelContext).save()
-            // 保存データではないが、パスで本を覚えているもの(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2)。
-            self.coverExtractor?.relocateBooksChangedWhileDisabled(plan.bookIDs)
+            Self.relocate(plan, bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore,
+                          metadataStore: self.metadataStore, collectionStore: self.collectionStore, records: self.records)
+            // 本ごとの 3 つの一覧(履歴・ライブラリ機能が OFF の間に表紙の指定が変わった本・メタデータ生成の母体の記録)も同じ計画で
+            // (2026-12-16、DB 段 11。以前は 3 つのストアが自分でパスを付け替えていた)。動かす組は表ごとに決める(どれも保存データの
+            // 4 つの表とは別の一覧で、移った先に行があるかは一覧ごとに違う)。履歴の手がかりは上の `ItemRecords.rekey` が動かす。
+            for kind in Self.bookListKinds { self.records.rekeyBooks(plan.bookIDs, in: [kind]) }
         }
         tail = task
         return task
+    }
+
+    /// 計画のとおりに、保存データの表をまとめて付け替える(段 7。アプリの中の移動の `apply` と、開いたときに見つけた移動の
+    /// `AppState.open` が呼ぶ ―― 以前は 2 か所に同じ並びを書いていた)。4 つのストアは自分の表を窓口の `rekeyBooks` で動かして知らせ、
+    /// 読書位置は窓口が付け替え(新しいパスに行が既にあれば付け替えない・フォルダの本はページの鍵も・更新日は進めない)、居場所の
+    /// 手がかりの記録(窓口 C)も同じ先へ(別ボリュームへ移した本は取り直した手がかりで置き換える)。保存は窓口が書いた回の終わりに
+    /// まとめて送る。
+    static func relocate(
+        _ plan: BookRelocationPlan, bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
+        metadataStore: BookMetadataStore?, collectionStore: CollectionStore?, records: Records?
+    ) {
+        bookmarkStore?.applyBookRelocation(plan)
+        layoutStore?.applyBookRelocation(plan)
+        metadataStore?.applyBookRelocation(plan)
+        collectionStore?.applyBookRelocation(plan)
+        // 窓口が無い(AppState の窓口が設定されていない ―― アプリでは ContentView の connectWindowState が必ず設定する)なら、読書位置と記録は動かさない。
+        guard let records else { return }
+        records.rekeyBooks(plan.bookIDs, in: [ReadingStateRow.self])
+        ItemRecords(records: records).rekey(plan.bookIDs, locators: plan.locators)
     }
 
     /// 付け替えの計画を作る(手がかりの取り直しはファイルに触るので、メインアクターの外で)。
@@ -110,9 +123,12 @@ final class BookRecordRelocator {
         guard !targets.isEmpty else { return }
         BookSavedDataEraser(
             collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, modelContext: modelContext
+            layoutStore: layoutStore, metadataStore: metadataStore, records: records
         ).deleteAllData(forBookIDs: targets.sorted())
     }
+
+    /// 本ごとの 3 つの一覧の表(`apply` が付け替える。段 11)。
+    private static let bookListKinds: [any RecordRow.Type] = [RecentBookRow.self, CoverRedoRow.self, CorpusBookRow.self]
 
     private func knownBookIDs() -> Set<String> {
         var ids = Set<String>()
@@ -120,40 +136,10 @@ final class BookRecordRelocator {
         ids.formUnion(layoutStore?.knownBookIDs ?? [])
         ids.formUnion(metadataStore?.knownBookIDs ?? [])
         ids.formUnion(collectionStore?.knownBookIDs ?? [])
-        ids.formUnion(allReadingStates().map(\.bookID))
+        ids.formUnion(records.all(ReadingStateRow.self).map(\.row.bookID))
+        ids.formUnion(records.all(RecentBookRow.self).map(\.row.bookID))
+        ids.formUnion(records.all(CoverRedoRow.self).map(\.row.bookID))
+        ids.formUnion(records.all(CorpusBookRow.self).map(\.row.bookID))
         return ids
-    }
-
-    /// 読書位置はストアを持たない(ViewerViewModel が本を開くときに全件から引く)ので、ここで直に付け替える。
-    /// 絞り込み無しで取ってから Swift の側で仕分ける(`#Predicate` の絞り込みが 0 件を返す不具合を避ける。ViewerViewModel のコメント)。
-    private func allReadingStates() -> [BookReadingState] {
-        (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-    }
-
-    private func relocateReadingStates(_ plan: BookRelocationPlan) {
-        Self.relocateReadingStates(plan.bookIDs, in: modelContext)
-    }
-
-    /// 読書位置を `bookIDs`(古い → 新しい)のとおり付け替える。新しいパスに読書位置が既にあれば付け替えない。
-    /// 本を開いたときの付け替え(AppState。ほかの 5 つのストアの `reconcileBookIDIfMoved` が見つけた元のパスから)も使う ――
-    /// 以前は開いたときに読書位置だけ付け替えず、アプリの外で名前を変えた本は 1 ページ目から始まり、古い読書位置が残り続けた
-    /// (2026-09-22、利用者の報告)。
-    static func relocateReadingStates(_ bookIDs: [String: String], in modelContext: ModelContext) {
-        guard !bookIDs.isEmpty else { return }
-        let states = (try? modelContext.fetch(FetchDescriptor<BookReadingState>())) ?? []
-        // 実際に動かす組は、付け替えの後の姿で決める(BookRelocationPlan.moves。連なる改名・入れ替えで取り残さない)。
-        let moves = BookRelocationPlan(bookIDs: bookIDs, locators: [:], directoryBookIDs: [])
-            .moves(present: Set(states.map(\.bookID)))
-        var changed = false
-        for state in states {
-            guard let new = moves[state.bookID] else { continue }
-            // フォルダの本はページの鍵も付け替える(PageKeyRelocation の型コメント)。
-            if let key = state.lastPageKey.flatMap({ PageKeyRelocation.relocated($0, fromBookID: state.bookID, toBookID: new) }) {
-                state.lastPageKey = key
-            }
-            state.bookID = new
-            changed = true
-        }
-        if changed { try? modelContext.save() }
     }
 }
