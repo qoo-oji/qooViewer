@@ -29,7 +29,7 @@ nonisolated enum FileBrowserTreePath {
         guard let best else { return nil }
         // 根より下の成分は、現在のフォルダの綴りのまま(鍵は比べるためだけ。NFC にしない)。
         let below = components(of: PlaceKey.spelling(of: target)).dropFirst(best.depth)
-        var path = MountTable.normalized(roots[best.index])
+        var path = PlaceKey.trimmingTrailingSlashes(roots[best.index])
         let steps = below.map { component in
             path = path == "/" ? "/" + component : path + "/" + component
             return path

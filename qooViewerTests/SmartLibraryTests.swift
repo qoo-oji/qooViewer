@@ -855,7 +855,7 @@ struct SmartLibraryTests {
         #expect(names == ["本1.cbz", "本2.pdf", "画像の本"])
         #expect(result.books.first { $0.path.hasSuffix("画像の本") }?.isFolder == true)
         // 表紙の鍵は、ファイルブラウザが項目から作る鍵と同じ(保存した一覧から引いても同じキャッシュに当たる)。
-        let mountTable = MountTable.current()
+        let mountTable = FileSystem.volumes()
         for book in result.books {
             let url = URL(fileURLWithPath: book.path, isDirectory: book.isFolder)
             #expect(book.thumbnailKey == FileBrowserThumbnailKey.of(url, mountTable: mountTable))

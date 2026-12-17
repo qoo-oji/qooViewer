@@ -74,7 +74,7 @@ final class CollectionStore: ObservableObject {
     // 本 1 冊ぶんを引くたびに全件を線形に舐めていた)と id の索引(2026-09-25 の監査)を作り、insert/delete のたびに捨てていた)。
 
     private var activationObserver: NSObjectProtocol?
-    private var volumeObservers: [NSObjectProtocol] = []
+    private var volumeObservation: AnyCancellable?
     private var isRefreshingExistence = false
     private var needsAnotherExistenceRefresh = false
     /// 走っている存在確認(settleExistenceRefreshが待つためだけに持つ)。
@@ -107,21 +107,14 @@ final class CollectionStore: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleExistenceRefresh() }
         }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        volumeObservers = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification].map { name in
-            workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scheduleExistenceRefresh() }
-            }
+        volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleExistenceRefresh() }
         }
     }
 
     deinit {
         if let activationObserver {
             NotificationCenter.default.removeObserver(activationObserver)
-        }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for observer in volumeObservers {
-            workspaceCenter.removeObserver(observer)
         }
     }
 
@@ -133,11 +126,7 @@ final class CollectionStore: ObservableObject {
             NotificationCenter.default.removeObserver(activationObserver)
             self.activationObserver = nil
         }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for observer in volumeObservers {
-            workspaceCenter.removeObserver(observer)
-        }
-        volumeObservers = []
+        volumeObservation = nil
         // 走っている実体の確認は捨て、以後は予約も受けない(確認の後ろの仕事が、閉じた後のストアを読みに行かないように。テストで、
         // 閉じた後に終わった確認がコンテナの無い文脈を読んで落ちた)。
         didRelease = true
@@ -667,11 +656,11 @@ final class CollectionStore: ObservableObject {
         return ids
     }
 
-    /// `allRegisteredBookIDs` を `MountTable.normalized` で揃えたもの(`FileSystemChange.touchesAny` の材料。AppStores)。
+    /// `allRegisteredBookIDs` を `PlaceKey.trimmingTrailingSlashes` で揃えたもの(`FileSystemChange.touchesAny` の材料。AppStores)。
     func normalizedRegisteredBookPaths() -> Set<String> {
         let ids = allRegisteredBookIDs()
         if let normalized = registeredBookIDsMemo?.normalized { return normalized }
-        let normalized = Set(ids.map(MountTable.normalized))
+        let normalized = Set(ids.map(PlaceKey.trimmingTrailingSlashes))
         registeredBookIDsMemo?.normalized = normalized
         return normalized
     }
@@ -1421,7 +1410,7 @@ final class CollectionStore: ObservableObject {
 
         /// 実体のパスにする(**ブロッキングする**ので `FileSystem` の上で)。求め方は窓口 B(`ItemFacts.realPath`。2026-12-17 ―― 以前は
         /// ここが窓口 B の部品とネットワークの段で止まる決まりを自分で組んでいた)。
-        static func canonicalBlocking(_ url: URL, mounts: MountTable = .current()) -> AutoFolder {
+        static func canonicalBlocking(_ url: URL, mounts: VolumeTable = FileSystem.volumes()) -> AutoFolder {
             AutoFolder(url: ItemFacts.realPath(url, mounts: mounts))
         }
 
@@ -1481,7 +1470,7 @@ final class CollectionStore: ObservableObject {
         var moves: [String: String] = [:]
         for collection in allCollections() {
             guard let path = collection.autoFolderPath,
-                  let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path else { continue }
+                  let moved = change.relocatedPath(for: path).map(PlaceKey.trimmingTrailingSlashes), moved != path else { continue }
             updateCollection(collection.id) { $0.autoFolderPath = moved }
             moves[path] = moved
             changed = true
@@ -1700,7 +1689,7 @@ final class CollectionStore: ObservableObject {
         let syncFolders: [UUID: SyncFolderProbe] = Dictionary(
             allCollections().compactMap { collection -> (UUID, SyncFolderProbe)? in
                 guard collection.isSynced, let path = collection.autoFolderPath else { return nil }
-                let normalized = MountTable.normalized(path)
+                let normalized = PlaceKey.trimmingTrailingSlashes(path)
                 return (collection.id, SyncFolderProbe(
                     path: path, recordedVolume: recordedFolderVolumes[path]?.mountVolume,
                     isAccessible: syncFolderIsAccessible(normalized), bookmark: syncFolderBookmark(normalized)))
@@ -1760,7 +1749,7 @@ final class CollectionStore: ObservableObject {
                     let status = Self.syncFolderStatus(folder, volumes: volumes)
                     folderStatuses[id] = status
                     if status == .present, folder.recordedVolume == nil,
-                       let volume = volumes.mounts.volumeIdentifier(URL(fileURLWithPath: folder.path, isDirectory: true)) {
+                       let volume = volumes.mounts.volumeIdentifier(of: URL(fileURLWithPath: folder.path, isDirectory: true)) {
                         folderVolumes[id] = volume
                     }
                 }

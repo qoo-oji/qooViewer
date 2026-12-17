@@ -276,7 +276,7 @@ final class AppState: ObservableObject {
     /// 入っているフォルダが移った・消えた・戻った)。
     func refreshLastBookAvailability(after change: FileSystemChange) {
         guard let last = lastOpenedBook else { return }
-        let paths = Set(last.request.urls.map { MountTable.normalized($0.path) })
+        let paths = Set(last.request.urls.map { PlaceKey.trimmingTrailingSlashes($0.path) })
         guard change.touchesAny(of: paths) else { return }
         refreshLastBookAvailability()
     }
@@ -2060,12 +2060,12 @@ final class AppState: ObservableObject {
     /// 期限つき。繋がっていないボリューム上のパスは触らずに飛ばす。openInSequence と、開いた本が画像の本でない EPUB だったときの
     /// 続き(open(request:step:))が使う。
     private func nextReachable(in steps: inout SequenceSteps, stillWanted: () -> Bool) async -> SequenceProbeResult {
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         while !steps.remaining.isEmpty {
             guard !Task.isCancelled, stillWanted() else { return .abandoned }
             let position = steps.remaining.removeFirst()
             let entry = steps.sequence.entries[position]
-            if case .file(let path) = entry, mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: path, isDirectory: false)) { continue }
+            if case .file(let path) = entry, mounts.isOnDisconnectedVolume(URL(fileURLWithPath: path, isDirectory: false)) { continue }
             let probe = sequenceProbe(for: entry)
             let url: URL?
             do {

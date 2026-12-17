@@ -84,7 +84,7 @@ final class MetadataCorpusStore {
 
     private func isInCurrentRoots(_ bookID: String) -> Bool {
         guard let smartLibraryRoots else { return true }
-        return smartLibraryRoots.contains { MountTable.path(bookID, isAtOrUnder: $0) }
+        return smartLibraryRoots.contains { PlaceKey.path(bookID, isAtOrUnder: $0) }
     }
 
     /// コレクションの本の一覧を記録する(ライブラリが ON の間だけ呼ぶ)。
@@ -104,7 +104,7 @@ final class MetadataCorpusStore {
     /// スマートライブラリが探した結果を記録する。`roots` の対象フォルダごとに、その中の本で置き換える。
     /// 探しきれなかった(打ち切った)ときは、前の記録に足すだけ(見つからなかった本を「無い」にしない)。
     func recordSmartLibraryScan(roots: [String], bookIDs: [String], isTruncated: Bool) {
-        let found = Set(bookIDs.filter { id in roots.contains { MountTable.path(id, isAtOrUnder: $0) } })
+        let found = Set(bookIDs.filter { id in roots.contains { PlaceKey.path(id, isAtOrUnder: $0) } })
         var next: [String: CorpusBookRow] = [:]
         func edit(_ bookID: String, _ change: (inout CorpusBookRow) -> Void) {
             var row = next[bookID] ?? rowsByBook[bookID] ?? CorpusBookRow(bookID: bookID)
@@ -114,7 +114,7 @@ final class MetadataCorpusStore {
         for root in roots { edit(root) { $0.isScannedSmartLibraryRoot = true } }
         if !isTruncated {
             for row in rowsByBook.values where row.inSmartLibrary && !found.contains(row.bookID)
-                && roots.contains(where: { MountTable.path(row.bookID, isAtOrUnder: $0) }) {
+                && roots.contains(where: { PlaceKey.path(row.bookID, isAtOrUnder: $0) }) {
                 edit(row.bookID) { $0.inSmartLibrary = false }
             }
         }
@@ -150,7 +150,7 @@ final class MetadataCorpusStore {
         for row in rowsByBook.values {
             var changed = row
             if row.isScannedSmartLibraryRoot, !roots.contains(row.bookID) { changed.isScannedSmartLibraryRoot = false }
-            if row.inSmartLibrary, !roots.contains(where: { MountTable.path(row.bookID, isAtOrUnder: $0) }) { changed.inSmartLibrary = false }
+            if row.inSmartLibrary, !roots.contains(where: { PlaceKey.path(row.bookID, isAtOrUnder: $0) }) { changed.inSmartLibrary = false }
             if changed != row { changes.append(changed) }
         }
         smartLibraryRoots = roots

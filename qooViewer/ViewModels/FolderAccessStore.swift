@@ -32,13 +32,13 @@ final class FolderAccessStore: ObservableObject {
         /// 最後の部分を使う(共有のルートはマウントポイントの名前 = 共有の名前で足りる)。
         let displayName: String
 
-        init(url: URL, mounts: MountTable = .current()) {
+        init(url: URL, mounts: VolumeTable = FileSystem.volumes()) {
             self.url = url
             displayName = Self.displayName(of: url, mounts: mounts)
         }
 
-        static func displayName(of url: URL, mounts: MountTable) -> String {
-            if !mounts.isRemote(url), !mounts.isOnAnUnmountedVolume(url),
+        static func displayName(of url: URL, mounts: VolumeTable) -> String {
+            if !mounts.traits(of: url).mayStall, !mounts.isOnDisconnectedVolume(url),
                let localizedName = try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName,
                !localizedName.isEmpty {
                 return localizedName
@@ -141,11 +141,8 @@ final class FolderAccessStore: ObservableObject {
         reloadInBackground()
         // ボリュームを付けた・外したら解決し直す(2026-09-22 の監査。以前は起動時・追加・削除のときしか解決せず、外付けを挿さずに
         // 起動すると、挿した後も次の起動まで「許可が無い」扱いで、自動登録・自動リネーム・スマートライブラリ・隣の本が黙って止まった)。
-        let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            volumeObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reloadInBackground() }
-            })
+        volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadInBackground() }
         }
     }
 
@@ -163,7 +160,7 @@ final class FolderAccessStore: ObservableObject {
     /// 同期の `reload()` は無くした ―― 追加・取り消しは記録したパスで照合し、名前の変更は動いたフォルダだけを解決し直す)。
     private var resolutionGeneration = 0
 
-    private var volumeObservers: [NSObjectProtocol] = []
+    private var volumeObservation: AnyCancellable?
 
     /// アプリの中で、許可したフォルダ(またはその親)の名前を変えた・移した(AppStores.handleFileSystemChange から)。
     /// 一覧のパスが古いままだと `isPathCovered` が新しいパスを「許可なし」と答えるので、そのフォルダだけ閉じて解決し直す
@@ -190,7 +187,6 @@ final class FolderAccessStore: ObservableObject {
         for url in accessedURLsByPath.values {
             url.stopAccessingSecurityScopedResource()
         }
-        for observer in volumeObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 
     /// フォルダへのアクセスを新たに許可する(既に同じパスがあれば入れ替える)。
@@ -270,7 +266,7 @@ final class FolderAccessStore: ObservableObject {
 
     /// 環境設定の一覧(`grants`)を作り直す。ファイルには触らない(マウント表を読むだけ)。
     private func rebuildGrants() {
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         let entriesByPath = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let next = rawBookmarks().map { data -> Grant in
             let recorded = Self.recordedPath(of: data)
@@ -278,7 +274,7 @@ final class FolderAccessStore: ObservableObject {
                 return Grant(bookmarkData: data, recordedPath: recorded, status: .active, entry: entry)
             }
             let status: Grant.Status
-            if let recorded, mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: recorded, isDirectory: true)) {
+            if let recorded, mounts.isOnDisconnectedVolume(URL(fileURLWithPath: recorded, isDirectory: true)) {
                 status = .notConnected
             } else if let recorded, pendingResolutions[recorded] != nil {
                 status = .resolving
@@ -345,10 +341,10 @@ final class FolderAccessStore: ObservableObject {
         resolutionGeneration &+= 1
         let generation = resolutionGeneration
         pendingResolutions = [:]
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
 
         // 外れたボリュームの上のフォルダを閉じる(以前の同期の経路と同じ。ファイルには触らない)。
-        let kept = entries.filter { !mounts.isOnAnUnmountedVolume($0.url) }
+        let kept = entries.filter { !mounts.isOnDisconnectedVolume($0.url) }
         let keptPaths = Set(kept.map(\.id))
         for (path, url) in accessedURLsByPath where !keptPaths.contains(path) {
             url.stopAccessingSecurityScopedResource()
@@ -362,7 +358,7 @@ final class FolderAccessStore: ObservableObject {
             let path = Self.recordedPath(of: data)
             if resolvedPathByBookmark[data] != nil { continue }
             if let path {
-                if mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: path, isDirectory: true)) { continue }
+                if mounts.isOnDisconnectedVolume(URL(fileURLWithPath: path, isDirectory: true)) { continue }
                 if keptPaths.contains(path) {
                     resolvedPathByBookmark[data] = path
                     continue
@@ -373,7 +369,7 @@ final class FolderAccessStore: ObservableObject {
             // 最初の一覧など。どれも許可の一覧を待たずに読みに行く)が、解決の済む前に読んで空の結果を出す・保存するのを、
             // ローカルのフォルダについては今までどおり起こさない(解決の済む前は「許可なし」として扱う ―― 下の ■)。
             // パスを読めないブックマーク(壊れている等)もその場で解決を試す(以前の同期の経路と同じ)。
-            guard let path, mounts.isRemote(URL(fileURLWithPath: path, isDirectory: true)) else {
+            guard let path, mounts.traits(of: URL(fileURLWithPath: path, isDirectory: true)).mayStall else {
                 if let url = BookmarkResolution.resolve(data) { adoptResolvedFolder(url, from: data) }
                 continue
             }

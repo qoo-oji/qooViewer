@@ -87,7 +87,7 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
     /// それ以外。`localizedDescription`をそのまま見せる。
     case other(String)
 
-    static func classify(_ error: Error, folder: URL, mountTable: MountTable = .current()) -> FileBrowserLoadError {
+    static func classify(_ error: Error, folder: URL, mountTable: VolumeTable = FileSystem.volumes()) -> FileBrowserLoadError {
         if let loadError = error as? FileBrowserLoadError { return loadError }
         let nsError = error as NSError
         if nsError.domain == NSCocoaErrorDomain {
@@ -95,7 +95,7 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
             case NSFileReadNoPermissionError:
                 return .needsAccess
             case NSFileReadNoSuchFileError, NSFileNoSuchFileError:
-                return mountTable.isOnAnUnmountedVolume(folder) ? .volumeUnavailable : .notFound
+                return mountTable.isOnDisconnectedVolume(folder) ? .volumeUnavailable : .notFound
             default:
                 break
             }
@@ -107,7 +107,7 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
         case EPERM, EACCES:
             return .needsAccess
         case ENOENT, ENOTDIR:
-            return mountTable.isOnAnUnmountedVolume(folder) ? .volumeUnavailable : .notFound
+            return mountTable.isOnDisconnectedVolume(folder) ? .volumeUnavailable : .notFound
         default:
             return .other(nsError.localizedDescription)
         }
@@ -235,19 +235,18 @@ nonisolated enum FileBrowserListing {
     /// だけ。`/System/Volumes/Data`やTime Machineのスナップショット、`-nobrowse`で付けたディスク
     /// イメージは出ない(Finderと同じ)。アンマウントできるか(`isUnmountable`)もここで決める(ローカルのボリュームには
     /// 問い合わせるので、ほかと同じく **FileSystem の上で呼ぶ**)。
-    static func volumeEntries(mountTable: MountTable) -> [FileBrowserEntry] {
+    static func volumeEntries(mountTable: VolumeTable) -> [FileBrowserEntry] {
         let volumeKind = UTType.volume.localizedDescription
-        let entries: [FileBrowserEntry] = mountTable.entries.compactMap { mount in
-            guard !mount.isHiddenFromBrowsing,
-                  mount.mountPoint == "/" || MountTable.volumeRoot(of: mount.mountPoint) == mount.mountPoint
-            else { return nil }
-            let url = URL(fileURLWithPath: mount.mountPoint, isDirectory: true)
-            var name = mount.mountPoint == "/" ? "/" : url.lastPathComponent
+        let entries: [FileBrowserEntry] = mountTable.browsable.compactMap { volume in
+            guard volume.rootPath == "/" || PlaceKey.volumeRoot(of: volume.rootPath) == volume.rootPath else { return nil }
+            let url = volume.root
+            // 表示名は窓口が読んで持つもの(`VolumeInfo.name`。パスバー・ウインドウのタイトルと同じ出どころ)。読む前は綴りの名前。
+            var name = volume.name ?? (volume.rootPath == "/" ? "/" : url.lastPathComponent)
             var creationDate: Date?
             var modificationDate: Date?
-            if mount.isLocal,
-               let values = try? url.resourceValues(forKeys: [.volumeLocalizedNameKey, .localizedNameKey, .creationDateKey, .contentModificationDateKey]) {
-                name = values.volumeLocalizedName ?? values.localizedName ?? name
+            if !volume.traits.mayStall,
+               let values = try? url.resourceValues(forKeys: [.localizedNameKey, .creationDateKey, .contentModificationDateKey]) {
+                if volume.name == nil, let localized = values.localizedName { name = localized }
                 creationDate = values.creationDate
                 modificationDate = values.contentModificationDate
             }
@@ -295,8 +294,8 @@ nonisolated enum FileBrowserListing {
 
     /// `url`から上へたどって、最初に実在するフォルダ。消えたフォルダを表示していたときの退避先。
     /// ボリュームごと外れていれば nil(= コンピュータへ)。**ブロッキングするのでFileSystemの上で。**
-    static func nearestExistingAncestor(of url: URL, mountTable: MountTable = .current()) -> URL? {
-        if mountTable.isOnAnUnmountedVolume(url) { return nil }
+    static func nearestExistingAncestor(of url: URL, mountTable: VolumeTable = FileSystem.volumes()) -> URL? {
+        if mountTable.isOnDisconnectedVolume(url) { return nil }
         var candidate = url.deletingLastPathComponent()
         while candidate.path != "/" {
             var isDirectory: ObjCBool = false

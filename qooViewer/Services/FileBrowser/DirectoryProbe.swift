@@ -4,7 +4,7 @@ import Foundation
 /// (2026-09-13、ユーザー要望。qooLibrary の `DirectoryProbe.hasSubdirectory` を写したもの)。
 ///
 /// **FileSystem の上で呼ぶこと。** 応答しない共有では `opendir(3)` の時点で止まる(呼び出し側はネットワーク越しの
-/// 場所をそもそも調べない ―― `MountTable.isRemote`)。
+/// 場所をそもそも調べない ―― `VolumeTraits.mayStall`)。
 ///
 /// ■ 段階3で「調べない」にしていた理由と、それをどう避けるか
 /// 三角のために子フォルダの中を読むと、(1) TCC の保護下の場所で許可のダイアログが出る、(2) ネットワークでは
@@ -101,10 +101,10 @@ nonisolated enum DirectoryProbe {
     ///   デスクトップ・書類・ダウンロードの**中を見ている**ときの、同じ場所の中は読む(許可は場所ごとに済んでいる。
     ///   `categoryProtectedPrefixes`)
     static func mayReadUnentered(
-        _ url: URL, from currentFolder: URL?, mountTable: MountTable,
+        _ url: URL, from currentFolder: URL?, mountTable: VolumeTable,
         prefixes: [String] = protectedPrefixes, categoryPrefixes: Set<String> = categoryProtectedPrefixes
     ) -> Bool {
-        if mountTable.isRemote(url) { return false }
+        if mountTable.traits(of: url).mayStall { return false }
         return !isOffLimitsUnentered(url, from: currentFolder, prefixes: prefixes, categoryPrefixes: categoryPrefixes)
     }
 
@@ -124,7 +124,7 @@ nonisolated enum DirectoryProbe {
     /// その中のどのフォルダを読んでも新しい確認は出ない。`~/Library` の中の他のアプリのデータは、アプリごとに確認が出うるので
     /// ここには入れない(ファイルブラウザの絵が、いま見ているフォルダと同じ場所なら中を読んでよい、と判断するのに使う。段階 7a)。
     static let categoryProtectedPrefixes: Set<String> = {
-        let home = MountTable.normalized(FileBrowserListing.realHomeDirectory().path)
+        let home = PlaceKey.trimmingTrailingSlashes(FileBrowserListing.realHomeDirectory().path)
         return [home + "/Desktop", home + "/Documents", home + "/Downloads"]
     }()
 
@@ -136,7 +136,7 @@ nonisolated enum DirectoryProbe {
     /// TCC のダイアログが出る(段階3の約束「入ったときだけ 1 回出る」を破る)。qooLibrary は許可の無い場所として
     /// `opendir` が失敗するのに任せていた。
     static let protectedPrefixes: [String] = {
-        let home = MountTable.normalized(FileBrowserListing.realHomeDirectory().path)
+        let home = PlaceKey.trimmingTrailingSlashes(FileBrowserListing.realHomeDirectory().path)
         let library = home + "/Library"
         return [
             home + "/Desktop",

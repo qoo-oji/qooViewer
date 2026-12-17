@@ -238,10 +238,10 @@ nonisolated enum FileOperationPreflight {
         return Int64(limit)
     }
 
-    /// 名前の上限を**バイトで**数える宛先か。実測したのは `smbfs`(UTF-8 255 バイト)だけなので、それだけ持つ。
-    /// APFS/HFS+/exFAT は FileNameValidation の入口の規則と同じかそれより緩い。
-    static func nameByteLimit(at url: URL, mounts: MountTable) -> Int? {
-        mounts.entry(containing: url)?.fileSystemType == "smbfs" ? 255 : nil
+    /// 名前の上限を**バイトで**数える宛先か(`VolumeTraits.maxNameLength`。実測したのは `smbfs` の UTF-8 255 バイトだけなので、
+    /// 窓口の表もそれだけ持つ)。APFS/HFS+/exFAT は FileNameValidation の入口の規則と同じかそれより緩い。
+    static func nameByteLimit(at url: URL, mounts: VolumeTable) -> Int? {
+        mounts.traits(of: url).maxNameLength
     }
 
     /// 名前を上限と比べるときのバイト数。**合成済み(NFC)に直してから数える**: macOS の SMB クライアントは名前を
@@ -255,13 +255,13 @@ nonisolated enum FileOperationPreflight {
     }
 
     /// 運ぶ項目そのもの(中の項目は見ない)のうち、名前が宛先の上限を超えるもの。上限を持たない宛先では空。
-    static func itemsWithNamesTooLong(_ items: [URL], destination: URL, mounts: MountTable) -> [URL] {
+    static func itemsWithNamesTooLong(_ items: [URL], destination: URL, mounts: VolumeTable) -> [URL] {
         guard let limit = nameByteLimit(at: destination, mounts: mounts) else { return [] }
         return items.filter { nameBytesAtDestination($0.lastPathComponent) > limit }
     }
 
     /// 名前が宛先の上限に収まるか。上限を持たない宛先では何もしない。見せるバイト数も比べた値(NFC)。
-    static func checkNameFits(_ name: String, at folder: URL, mounts: MountTable) throws {
+    static func checkNameFits(_ name: String, at folder: URL, mounts: VolumeTable) throws {
         guard let limit = nameByteLimit(at: folder, mounts: mounts) else { return }
         let bytes = nameBytesAtDestination(name)
         guard bytes > limit else { return }

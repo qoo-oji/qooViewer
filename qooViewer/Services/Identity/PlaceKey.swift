@@ -39,7 +39,7 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
     }
 
     /// この鍵の場所が `ancestors` のどれかそのものか、その下か。祖先を辿って深さぶんだけで答える(数万の場所を数千の祖先と比べる所で
-    /// 2 乗にならないように。`MountTable.path(_:isAtOrUnderAnyOf:)` と同じ作り)。
+    /// 2 乗にならないように。`path(_:isAtOrUnderAnyOf:)` と同じ作り)。
     func isAtOrUnder(anyOf ancestors: Set<PlaceKey>) -> Bool {
         guard !ancestors.isEmpty else { return false }
         return selfAndAncestors.contains { ancestors.contains($0) }
@@ -133,16 +133,44 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
         return (base == "/" ? "" : base) + "/" + rest.joined(separator: "/")
     }
 
-    // MARK: - 内部
+    // MARK: - 綴りのままの文字列の比べ方(鍵にしない所)
 
-    private static func path(_ path: String, isAtOrUnder ancestor: String) -> Bool {
+    // 以下の 4 つは、鍵(E2・E3・E5・E6 の同値)を通さず、受け取った綴りのまま比べる所の共通の手順(ファイルシステムの窓口の段 2、
+    // 2026-12-17 に `VolumeTable` の文字列の関数を移した。答えは移す前と同じ)。
+
+    /// 末尾のスラッシュだけを落とす。`standardizingPath` / `resolvingSymlinksInPath()` は先頭の `/private` を外す特別扱いを持つので
+    /// 使わない(docs/13 の standardizedFileURL の件と同じ罠)。
+    static func trimmingTrailingSlashes(_ path: String) -> String {
+        var trimmed = path
+        while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }
+        return trimmed
+    }
+
+    /// `path` が `ancestor` そのものかその配下か。素の hasPrefix だと `/Volumes/A` が `/Volumes/AB` に一致するので、区切りまで含めて見る。
+    static func path(_ path: String, isAtOrUnder ancestor: String) -> Bool {
         if ancestor == "/" { return path.hasPrefix("/") }
         return path == ancestor || path.hasPrefix(ancestor + "/")
     }
 
-    private static func trimmingTrailingSlashes(_ path: String) -> String {
-        var trimmed = path
-        while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }
-        return trimmed
+    /// `path` が `ancestors` のどれかそのものか、その配下か。`path` の祖先を辿ってパスの深さぶんだけで答える(`ancestors` を
+    /// 1 つずつ比べると件数ぶん回る ―― 数万のパスを数千の祖先と比べる所で 2 乗になった。2026-09-23 の 3 回目の監査の低)。
+    /// `ancestors` は `trimmingTrailingSlashes` 済みのパスで渡す。
+    static func path(_ path: String, isAtOrUnderAnyOf ancestors: Set<String>) -> Bool {
+        guard !ancestors.isEmpty else { return false }
+        var current = trimmingTrailingSlashes(path)
+        while true {
+            if ancestors.contains(current) { return true }
+            guard current != "/", let slash = current.lastIndex(of: "/") else { return false }
+            current = slash == current.startIndex ? "/" : String(current[..<slash])
+        }
+    }
+
+    /// パスが載っているボリュームの入口 `/Volumes/<名前>`。起動ボリューム上なら nil。純粋な文字列処理。
+    static func volumeRoot(of path: String) -> String? {
+        let prefix = "/Volumes/"
+        guard path.hasPrefix(prefix) else { return nil }
+        let name = path.dropFirst(prefix.count).prefix { $0 != "/" }
+        guard !name.isEmpty else { return nil }
+        return prefix + name
     }
 }

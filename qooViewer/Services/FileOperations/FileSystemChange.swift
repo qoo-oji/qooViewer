@@ -88,7 +88,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
     /// `path` の元より下の成分を元の綴りのまま付けたもの(`PlaceKey.respell`)。
     func relocatedPath(for path: String) -> String? {
         if relocationsAreSimultaneous { return simultaneouslyRelocatedPath(for: path) }
-        var current = MountTable.normalized(path)
+        var current = PlaceKey.trimmingTrailingSlashes(path)
         var changed = false
         for relocation in relocations {
             guard let moved = PlaceKey.respell(current, from: relocation.from.path, to: Self.path(of: relocation.to)) else { continue }
@@ -143,7 +143,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
         /// `FileSystemChange.relocatedPath(for:)` と同じ答え。
         func relocatedPath(for path: String) -> String? {
             guard !indicesByFrom.isEmpty else { return nil }
-            var current = MountTable.normalized(path)
+            var current = PlaceKey.trimmingTrailingSlashes(path)
             if isSimultaneous {
                 // いちばん深く当たる組(同じ元が並べば先のもの)を 1 つだけ。祖先を深い方から見るので、最初に当たったものがそれ。
                 guard let position = firstMatch(for: current, after: -1) else { return nil }
@@ -234,7 +234,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
     }
 
     private static func path(of url: URL) -> String {
-        MountTable.normalized(url.path)
+        PlaceKey.trimmingTrailingSlashes(url.path)
     }
 }
 

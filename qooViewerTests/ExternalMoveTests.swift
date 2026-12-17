@@ -133,7 +133,7 @@ struct ExternalMoveTests {
         let suite = PreferencesSuite(label: "folder-setting-bookmarks")
         let temporary = try TemporaryDirectory("folder-setting-bookmarks")
         let folder = try temporary.directory("excluded")
-        let path = MountTable.normalized(folder.path)
+        let path = PlaceKey.trimmingTrailingSlashes(folder.path)
         let records = library.layouts.records
         // フォルダの設定(のパス)は設定そのものが答える。ここでは箱で持つ。
         // Sendable な閉包から捕まえた変数を書き換えると CI(古いコンパイラ)だけ落ちるので、鍵つきの箱に入れる。
@@ -174,7 +174,7 @@ struct ExternalMoveTests {
         let temporary = try TemporaryDirectory("folder-setting-trash")
         let trashed = try temporary.directory("trashed")
         let deleted = try temporary.directory("deleted")
-        let paths: Set<String> = [MountTable.normalized(trashed.path), MountTable.normalized(deleted.path)]
+        let paths: Set<String> = [PlaceKey.trimmingTrailingSlashes(trashed.path), PlaceKey.trimmingTrailingSlashes(deleted.path)]
         let bookmarks = FolderSettingBookmarks(records: library.layouts.records, defaults: suite.defaults) { paths }
         await bookmarks.sync()
         #expect(paths.allSatisfy { bookmarks.bookmark(for: $0) != nil })
@@ -398,7 +398,7 @@ struct ExternalMoveTests {
 
     @Test("繋がっていないボリュームの本は見ない")
     func unmountedVolumesAreSkipped() {
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         #expect(ExternalMoveSweeper.isLocallyReachable("/Users/someone/book.cbz", mounts: mounts))
         #expect(!ExternalMoveSweeper.isLocallyReachable(
             "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz", mounts: mounts))

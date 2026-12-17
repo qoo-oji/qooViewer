@@ -2752,6 +2752,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await FileSystem.run(urgency: .soon) { _ in TemporaryFileStore.removeStaleSessionDirectories() }
         }
+        // ボリュームの表示名を読み、着脱の知らせの購読を始める(メインの外で。パスバー・ウインドウのタイトルは読み終えるまで綴りの名前)。
+        Task { await FileSystem.prepareAtLaunch() }
         UserDefaults.standard.register(defaults: [
             "NSInitialToolTipDelay": 200,
         ])

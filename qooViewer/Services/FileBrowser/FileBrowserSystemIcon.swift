@@ -58,7 +58,7 @@ nonisolated enum FileBrowserSystemIcon {
     /// - Parameter currentFolder: 利用者が見ているフォルダ。先がデスクトップ・書類・ダウンロードの中なら、同じ場所の中を
     ///   見ているときだけ読む(フォルダの絵と同じ規則)。
     static func renderAlias(
-        at url: URL, currentFolder: URL?, mountTable: MountTable, pixelSize: Int,
+        at url: URL, currentFolder: URL?, mountTable: VolumeTable, pixelSize: Int,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
         categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
     ) -> AliasIconOutcome {
@@ -143,13 +143,7 @@ final class FileBrowserListSystemIcons {
     )] = []
 
     private init() {
-        let workspace = NSWorkspace.shared.notificationCenter
-        volumeObservation = Publishers.MergeMany(
-            workspace.publisher(for: NSWorkspace.didMountNotification),
-            workspace.publisher(for: NSWorkspace.didUnmountNotification)
-        )
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in
+        volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
             MainActor.assumeIsolated { self?.refused.removeAll() }
         }
     }
@@ -181,7 +175,7 @@ final class FileBrowserListSystemIcons {
         let url = entry.url
         let render: @Sendable () -> FileBrowserSystemIcon.AliasIconOutcome
         if entry.isLink {
-            let mountTable = MountTable.current()
+            let mountTable = FileSystem.volumes()
             render = { FileBrowserSystemIcon.renderAlias(at: url, currentFolder: currentFolder, mountTable: mountTable, pixelSize: pixelSize) }
         } else {
             render = { FileBrowserSystemIcon.render(at: url, pixelSize: pixelSize).map { .made($0) } ?? .unavailable }

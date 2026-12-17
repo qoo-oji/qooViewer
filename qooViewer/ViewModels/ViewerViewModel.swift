@@ -1741,7 +1741,7 @@ final class ViewerViewModel: ObservableObject {
     /// 読み込み層の隠し設定とは関わらせない)。
     private func flipTransitFrameSource() -> TransitFrameSource {
         if book.isStackNestReference { return .cachedOnly }
-        return MountTable.current().isRemote(book.sourceURL) ? .decodesBriefly : .decodes
+        return FileSystem.volumes().traits(of: book.sourceURL).mayStall ? .decodesBriefly : .decodes
     }
 
     /// プログレスバーでのジャンプなど、通過ページの表示が不要な「即座に移動する」操作の前に呼び、

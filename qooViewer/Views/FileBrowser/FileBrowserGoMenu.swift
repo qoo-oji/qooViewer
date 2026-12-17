@@ -221,7 +221,7 @@ struct FileBrowserGoToFolderSheet: View {
         let parent = endsWithSlash ? target : target.deletingLastPathComponent()
         let prefix = endsWithSlash ? "" : target.lastPathComponent
         let found = await FileSystem.run { (_: borrowing FileAccess) -> [URL] in
-            guard !DirectoryProbe.isPrivacyProtected(parent), !MountTable.current().isRemote(parent) else { return [] }
+            guard !DirectoryProbe.isPrivacyProtected(parent), !FileSystem.volumes().traits(of: parent).mayStall else { return [] }
             guard let names = try? FileManager.default.contentsOfDirectory(
                 at: parent, includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey], options: [.skipsHiddenFiles]
             ) else { return [] }

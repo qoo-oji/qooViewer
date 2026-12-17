@@ -167,7 +167,7 @@ struct FileOperationServiceTests {
         try Data("x".utf8).write(to: inner)
         FileOperationService.setLocked(inner, true)
         let destination = try temporary.directory("locked-inside-dst")
-        #expect(!FileOperationService.movingIsBlockedByLock(folder, to: destination, mounts: .current()))
+        #expect(!FileOperationService.movingIsBlockedByLock(folder, to: destination, mounts: FileSystem.volumes()))
         let outcome = try await service.move([folder], to: destination, options: .init(conflictPolicy: .ask))
         #expect(outcome.isCompleteSuccess)
         #expect(FileOperationService.isLocked(destination.appendingPathComponent("locked-inside/inner.txt")))
@@ -259,7 +259,7 @@ struct FileOperationServiceTests {
 
     @Test("SMB の名前の上限は NFC に直したバイト数で比べる(分解済みの名前でも、Finder が入れる名前は断らない)")
     func smbNameLimitCountsTheComposedForm() throws {
-        let mounts = MountTable(entries: [
+        let mounts = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/x", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -719,10 +719,10 @@ struct FileOperationServiceTests {
 
     @Test("元の変化の確かめ方はボリュームで決める: FAT・exFAT は写しと比べ、ほかのローカルは時刻、ネットワークは見ない")
     func sourceChangeCheckFollowsTheFileSystem() {
-        func entry(_ mountPoint: String, _ type: String, local: Bool = true) -> MountTable.Entry {
-            MountTable.Entry(mountPoint: mountPoint, mountedFrom: "/dev/x", fileSystemType: type, isLocal: local, isHiddenFromBrowsing: false)
+        func entry(_ mountPoint: String, _ type: String, local: Bool = true) -> VolumeTable.Mount {
+            VolumeTable.Mount(mountPoint: mountPoint, mountedFrom: "/dev/x", fileSystemType: type, isLocal: local, isHiddenFromBrowsing: false)
         }
-        let mounts = MountTable(entries: [
+        let mounts = VolumeTable(mounts: [
             entry("/", "apfs"), entry("/Volumes/Card", "msdos"), entry("/Volumes/Stick", "exfat"),
             entry("/Volumes/Share", "smbfs", local: false),
         ])

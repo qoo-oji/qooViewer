@@ -287,7 +287,7 @@ struct FileBrowserIconView: NSViewRepresentable {
         private var includesVideo = true
         private var locale = Locale.current
         /// 絵の出せる種類かの判定に使うマウント表(読み直しのたびに写す。ファイルシステムには触れない)。
-        private var mountTable = MountTable.current()
+        private var mountTable = FileSystem.volumes()
         private var isApplyingSelection = false
         /// 最後に表へ写した選択の番号(`FileBrowserState.selectionRevision`)。選択が変わっていなければ写し直さない(2026-10-05 の
         /// 効率の監査 B10。以前は `updateNSView` のたび ―― 状態のどの値が変わっても ―― 全行をなめて選択を組み立てていた。1 万件の
@@ -434,7 +434,7 @@ struct FileBrowserIconView: NSViewRepresentable {
                 revision = state.entriesRevision
                 entries = state.entries
                 displayedFolder = state.currentFolder
-                mountTable = .current()
+                mountTable = FileSystem.volumes()
                 needsReload = true
             }
             if state.cutPaths != appliedCutPaths {

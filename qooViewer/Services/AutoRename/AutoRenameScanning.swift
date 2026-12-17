@@ -29,10 +29,10 @@ nonisolated enum AutoRenameTargetProbe {
     /// フォルダの有無を見る(§6.2)。順番とフォルダの有無は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動登録フォルダの欄と同じ口。
     /// 2026-12-17 ―― 以前はここが自分で持っていた)。よく使う項目・ネットワーク・読み書きの許可は自動リネームの決まりとしてここで足し、
     /// ブックマークは渡さない(渡すと、動いた対象フォルダを「無い」で OFF にしなくなる ―― §6.2 の今の振る舞い)。
-    static func availability(_ input: Input, mounts: MountTable) -> AutoRenameTargetAvailability {
+    static func availability(_ input: Input, mounts: VolumeTable) -> AutoRenameTargetAvailability {
         guard input.isUnderFavorite else { return .outsideFavorites }
         // ネットワークかは、繋がっているかより先に見ても答えは変わらない(繋がっていないボリュームの下はネットワークのマウントに当たらない)。
-        if mounts.isRemote(URL(fileURLWithPath: input.path, isDirectory: true)) { return .networkVolume }
+        if mounts.volume(containing: input.path)?.location == .network { return .networkVolume }
         // リンクそのものを見る(以前の lstat。フォルダへのリンクはフォルダでない)。
         switch ItemStatus.judgeFolder(
             atPath: input.path, recordedVolume: input.volumeUUID, hasAccess: input.hasAccess, bookmark: nil, followsLink: false,
@@ -82,7 +82,7 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
     func ruleIndices(forFolder folder: String) -> [Int] {
         let folder = PlaceKey.spelling(of: folder)
         let indices = Set(targets.filter {
-            folder == $0.path || ($0.includesSubfolders && MountTable.path(folder, isAtOrUnder: $0.path))
+            folder == $0.path || ($0.includesSubfolders && PlaceKey.path(folder, isAtOrUnder: $0.path))
         }.map(\.ruleIndex))
         return indices.sorted()
     }
@@ -91,8 +91,8 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
     func shouldDescend(into folder: String) -> Bool {
         let folder = PlaceKey.spelling(of: folder)
         return targets.contains {
-            ($0.includesSubfolders && MountTable.path(folder, isAtOrUnder: $0.path))
-                || ($0.path != folder && MountTable.path($0.path, isAtOrUnder: folder))
+            ($0.includesSubfolders && PlaceKey.path(folder, isAtOrUnder: $0.path))
+                || ($0.path != folder && PlaceKey.path($0.path, isAtOrUnder: folder))
         }
     }
 
@@ -105,7 +105,7 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
     var roots: [String] {
         let paths = Set(targets.map(\.path)).sorted { $0.count < $1.count }
         var kept: [String] = []
-        for path in paths where !kept.contains(where: { MountTable.path(path, isAtOrUnder: $0) }) {
+        for path in paths where !kept.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) {
             kept.append(path)
         }
         return kept

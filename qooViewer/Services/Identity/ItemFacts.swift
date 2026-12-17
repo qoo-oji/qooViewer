@@ -16,7 +16,7 @@ import Foundation
 /// `resolvingSymlinksInPath`)あった。違いは「リンクそのものか先か」「一緒に読む値」「どこで止まるか」「段の上限」だけだったので、
 /// その違いを引数にして 1 つにした(計画の §4.1)。
 nonisolated struct ItemFacts: Sendable, Equatable {
-    /// `st_dev`。**マウントの順で変わる**(ボリュームの同定には `volumeUUID(of:)` か `MountTable.volumeIdentifier`)。
+    /// `st_dev`。**マウントの順で変わる**(ボリュームの同定には `volumeUUID(of:)` か `VolumeTable.volumeIdentifier`)。
     let device: Int32
     /// ファイル番号(`st_ino`)。
     let inode: UInt64
@@ -142,7 +142,7 @@ nonisolated struct ItemFacts: Sendable, Equatable {
     /// 揃える。**ネットワークのボリュームの段には触らない**: リンクを辿る途中で着いたら、そこまで解いたパスにして、そこから先は渡したまま
     /// (共有のボリュームを指すリンクの下は共有のボリュームのパスになる。応答しない共有で止まらない)。綴りを直すのもローカルの上だけ。
     /// 辿れないリンク(ループ・読めない)は、渡したままにする。
-    static func realPath(_ url: URL, mounts: MountTable) -> URL {
+    static func realPath(_ url: URL, mounts: VolumeTable) -> URL {
         let isRemote = { (candidate: URL) in NetworkVolumeReading.isOnNetworkVolume(candidate, mounts: mounts) }
         let walked = resolvingLinks(url, mayRead: { !isRemote($0) })
         guard walked.outcome != .unresolvable else { return url }

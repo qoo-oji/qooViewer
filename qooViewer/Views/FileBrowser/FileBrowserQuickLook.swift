@@ -46,7 +46,7 @@ final class FileBrowserQuickLook: NSObject {
     /// 選択の項目からパネルの項目を作る。記号リンク・エイリアスは先を解く(`FileBrowserLinkResolver.backgroundTarget`。解けなければ
     /// リンク自身)。**FileSystem の上で呼ぶ**(先を解くのはリンクと先の各段の lstat)。
     nonisolated static func previewItems(
-        for entries: [FileBrowserEntry], currentFolder: URL?, mountTable: MountTable,
+        for entries: [FileBrowserEntry], currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
         categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
     ) -> [(url: URL, title: String)] {
@@ -136,7 +136,7 @@ final class FileBrowserQuickLook: NSObject {
         resolvingSelection = selection
         guard entries.contains(where: \.isLink) else { return }
         let currentFolder = actions?.state?.currentFolder
-        let mountTable = MountTable.current()
+        let mountTable = FileSystem.volumes()
         Task { [weak self, weak panel] in
             let resolved = await FileSystem.run { _ in
                 Self.previewItems(for: entries, currentFolder: currentFolder, mountTable: mountTable)

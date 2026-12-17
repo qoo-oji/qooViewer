@@ -118,7 +118,7 @@ struct FileBrowserListingTests {
 
     @Test("コンピュータには / と /Volumes 直下の、Finder に出すボリュームだけが並ぶ")
     func volumeEntriesFollowTheMountTable() {
-        let table = MountTable(entries: [
+        let table = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/disk1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/System/Volumes/Data", mountedFrom: "/dev/disk2", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: true),
             .init(mountPoint: "/dev", mountedFrom: "devfs", fileSystemType: "devfs", isLocal: true, isHiddenFromBrowsing: false),
@@ -157,7 +157,7 @@ struct FileBrowserListingTests {
 
     @Test("外れたボリューム上のフォルダの退避先はコンピュータ(nil)")
     func unmountedVolumeRetreatsToComputer() {
-        let table = MountTable(entries: [
+        let table = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/disk1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
         ])
         let url = URL(fileURLWithPath: "/Volumes/NotConnected-\(UUID().uuidString)/folder", isDirectory: true)

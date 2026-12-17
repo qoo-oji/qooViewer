@@ -103,9 +103,9 @@ enum SettingsBackup {
 /// 登録する(繋げばそのまま使える。権限は別途「アクセスを許可」)。繋がっているネットワークのボリュームも確かめない
 /// (応答しない共有でメインが止まる)。繋がっているローカルのボリュームで、フォルダが無いものだけを落とす。
 enum BackupFolderPaths {
-    static func shouldImport(_ path: String, mounts: MountTable) -> Bool {
+    static func shouldImport(_ path: String, mounts: VolumeTable) -> Bool {
         let url = URL(fileURLWithPath: path, isDirectory: true)
-        if mounts.isOnAnUnmountedVolume(url) || mounts.isRemote(url) { return true }
+        if mounts.isOnDisconnectedVolume(url) || mounts.traits(of: url).mayStall { return true }
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
     }

@@ -55,7 +55,7 @@ final class FileBrowserVideoThumbnailWarmer {
                 loader: CompositeVideoThumbnailLoader(),
                 // フォルダごとに呼ばれるので、マウント表は 1 秒に 1 回だけ写し直す(2026-09-14 の 2 回目の監査 23。以前はフォルダごとに
                 // `getmntinfo_r_np` で写し直していた)。
-                isRemote: { mounts.current().isRemote($0) },
+                isRemote: { mounts.current().traits(of: $0).mayStall },
                 isDataless: { VideoThumbnailer.isDataless($0) },
                 protectedPrefixes: DirectoryProbe.protectedPrefixes,
                 formatFailureThreshold: FileBrowserVideoThumbnailWarmer.formatFailureThreshold
@@ -66,14 +66,14 @@ final class FileBrowserVideoThumbnailWarmer {
     /// 少し前に写したマウント表(`live` の `isRemote`)。
     nonisolated final class RecentMountTable: @unchecked Sendable {
         private let lock = NSLock()
-        private var table: MountTable?
+        private var table: VolumeTable?
         private var takenAt = ContinuousClock.now
 
-        func current() -> MountTable {
+        func current() -> VolumeTable {
             lock.lock()
             defer { lock.unlock() }
             if let table, ContinuousClock.now - takenAt < .seconds(1) { return table }
-            let fresh = MountTable.current()
+            let fresh = FileSystem.volumes()
             table = fresh
             takenAt = .now
             return fresh
@@ -178,7 +178,7 @@ final class FileBrowserVideoThumbnailWarmer {
                 videoFiles(under: root, protectedPrefixes: prefixes, isRemote: isRemote, secretFolders: secretFolders)
             }
             // マウント表は場所ごとに 1 回だけ読む(2026-09-14 の監査。以前は動画 1 本ごとに `getmntinfo_r_np` で写し直していた)。
-            let mountTable = MountTable.current()
+            let mountTable = FileSystem.volumes()
             for video in videos {
                 if Task.isCancelled { return report }
                 guard seen.insert(video.path).inserted else { continue }

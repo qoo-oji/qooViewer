@@ -209,13 +209,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                 MainActor.assumeIsolated { self?.revision &+= 1 }
             }
         // 断られたリンクの記憶はボリュームの着脱で捨てる(`refusedAliasKeys`)。
-        let workspace = NSWorkspace.shared.notificationCenter
-        volumeObservation = Publishers.MergeMany(
-            workspace.publisher(for: NSWorkspace.didMountNotification),
-            workspace.publisher(for: NSWorkspace.didUnmountNotification)
-        )
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in
+        volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
             MainActor.assumeIsolated { self?.forgetRefusedAliasTargets() }
         }
         if layoutStore != nil {
@@ -278,7 +272,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     ///
     /// - Parameter includesVideo: 環境設定「動画のサムネイルを生成」。OFF なら動画は種類のアイコンのまま。
     static func kind(
-        for entry: FileBrowserEntry, currentFolder: URL?, mountTable: MountTable, includesVideo: Bool = true,
+        for entry: FileBrowserEntry, currentFolder: URL?, mountTable: VolumeTable, includesVideo: Bool = true,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
         categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
     ) -> BookThumbnailer.Kind? {
@@ -298,7 +292,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         case .alias:
             // リンク自身を読む(readlink・エイリアスのファイル)ので、ネットワーク越しなら読まない。**先**を読んでよいかは、先を
             // 決めた後に描く側が同じ規則で見る(`FileBrowserSystemIcon.renderAlias`)。
-            if mountTable.isRemote(entry.url) { return nil }
+            if mountTable.traits(of: entry.url).mayStall { return nil }
         default:
             break
         }
@@ -347,7 +341,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             let isRemote: Bool
             switch source {
             case .cover: isRemote = false
-            case .shelfPage, .item: isRemote = MountTable.current().isRemote(itemURL)
+            case .shelfPage, .item: isRemote = FileSystem.volumes().traits(of: itemURL).mayStall
             }
             job = Job(baseKey: baseKey, memoryKey: memoryKey, source: source, pixelSize: pixelSize, isRemote: isRemote)
             jobs[memoryKey] = job
@@ -492,7 +486,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                 }
                 let items = batch.map { (key: $0.key, url: $0.resolution.url, currentFolder: $0.resolution.currentFolder) }
                 self.aliasResolutionCount += items.count
-                let mountTable = MountTable.current()
+                let mountTable = FileSystem.volumes()
                 let (protectedPrefixes, categoryPrefixes) = (self.protectedPrefixes, self.categoryPrefixes)
                 let resolved = await FileSystem.run { (_: borrowing FileAccess) -> [(key: String, outcome: FileBrowserLinkResolver.InfoOutcome)] in
                     items.map { item in
@@ -545,7 +539,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         let resolvedInfo = await resolveAliasTarget(of: entry, currentFolder: currentFolder)
         aliasResolutionWaiterCount -= 1
         guard let info = resolvedInfo else { return nil }
-        let mountTable = MountTable.current()
+        let mountTable = FileSystem.volumes()
         let targetEntry = info.entry
         let targetKind = info.exists
             ? Self.kind(
@@ -713,7 +707,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         case .shelfPage(let url, let snapshot):
             // 表紙に指定したページ(型コメント「どこから」の 2)。本を丸ごと読むので重いが、指定した本だけ。
             guard let pageKey = snapshot.coverPageKey else { return nil }
-            let mountTable = MountTable.current()
+            let mountTable = FileSystem.volumes()
             let (fileKey, isDataless) = await FileSystem.run { _ in
                 (FileBrowserThumbnailKey.of(url, mountTable: mountTable), DatalessFiles.isDataless(url))
             }
@@ -767,7 +761,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             return nil
 
         case .item(let url, .video):
-            let mountTable = MountTable.current()
+            let mountTable = FileSystem.volumes()
             let (key, isDataless) = await FileSystem.run { _ in
                 (FileBrowserThumbnailKey.ofVideo(url, mountTable: mountTable), VideoThumbnailer.isDataless(url))
             }
@@ -791,7 +785,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             if let knownKey = job.knownKey {
                 key = knownKey
             } else {
-                let mountTable = MountTable.current()
+                let mountTable = FileSystem.volumes()
                 key = await FileSystem.run { _ in FileBrowserThumbnailKey.of(url, mountTable: mountTable) }
             }
             if let key, let data = await diskCache.data(for: key) {

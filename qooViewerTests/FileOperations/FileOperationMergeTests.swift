@@ -183,7 +183,7 @@ struct FileOperationMergeTests {
 
     @Test("名前が宛先の上限を超える項目は、SMB の宛先でだけ、運ぶ項目そのものの名前で選ぶ")
     func itemsWithNamesTooLong() {
-        let mounts = MountTable(entries: [
+        let mounts = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/x", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])

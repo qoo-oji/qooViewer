@@ -202,3 +202,14 @@
 | 7 docs/12:384 の手順 | 採る | 今のファイルの名前へ直した |
 | 8 Task.detached の確定が記録に無い | 採る | 挙がった 9 か所を読んだ。どれもブロッキング I/O は `FileSystem.run` の中(BookLoader.swift:92・BookPageListCache の storeSourceProbe・ThumbnailDiskCache の store・pageList)か、計算だけ(PageLoader の絵の作成、SmartLibraryCatalog.assemble、MetadataGenerator.inputs)。表 7 に書いた |
 | 9 ストアを開けなかったときの道筋 | 採る | 書けるかの確かめ(出すダイアログを決める)と消して作り直す前の削除は、ストアを開く所の一部で、しないと画面を出せない。`onCurrentThread` で包み、例外の書き方を「ストアを開く所」に直した(FileSystem.swift の型コメント・docs/06・.claude/rules) |
+
+
+## 照合役 4 回目(段 2 の実装、2026-12-17)の振り分け
+
+| 指摘 | 採否 | 理由(確かめたこと) |
+|---|---|---|
+| 1 Finder に出さないローカルのボリュームの名前を読まない | 採る | `readVolumeNames` が `browsable` だけを読んでいた。以前のパスバーはローカルなら MNT_DONTBROWSE でも問い合わせていた(f5f89db2 の FileBrowserPathBar.swift)。読む対象を入口(`/` と `/Volumes/<名前>`)すべてにし、pathBarUsesVolumeNameReadOffMain に使い捨てボリューム(-nobrowse)の確かめを足した |
+| 2 テストが共有の表示名を書く | 採る | テストは `readVolumeNames` を呼ばず、テストのホストの起動の読み込みが済むのを待つ形にした(.claude/rules/tests-and-verification-ports.md「共有の状態に触らない」) |
+| 3 VolumeLocation の型コメントの使う所 | 採る | タグは `NetworkVolumeReading.isOnNetworkVolume`(段 4)、`VolumeLocation` を使うのはゴミ箱の有無。コメントを直した |
+| 4 ItemStatus.swift の古い理由のコメント | 採る | `isRemote(_ url:)` はもう無い。いきさつとして書き直した |
+

@@ -83,7 +83,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
         let entries = load()
         guard !entries.isEmpty else { return [] }
         let locale = AppLanguage.currentLocale
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         var outcomes: [Outcome] = []
         var survivors: [Entry] = []
 
@@ -146,12 +146,12 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     }
 
     /// 退避があるか。**確かに無いと言えるときだけ `.absent`**(記録を捨ててよいのはそのときだけ)。
-    static func presence(of backup: URL, mounts: MountTable) -> Presence {
+    static func presence(of backup: URL, mounts: VolumeTable) -> Presence {
         var info = stat()
         if lstat(backup.path, &info) == 0 { return .present }
         let code = errno
         guard code == ENOENT || code == ENOTDIR else { return .unreachable }
-        return mounts.isOnAnUnmountedVolume(backup) ? .unreachable : .absent
+        return mounts.isOnDisconnectedVolume(backup) ? .unreachable : .absent
     }
 
     /// 退避用の隠しフォルダ(`.qooViewer-replace-<UUID>`)が空なら消す。rmdir は中身があれば失敗するので、

@@ -40,7 +40,7 @@ nonisolated struct FileDropPlan: Equatable, Sendable {
     ///   - items: 落とされた項目。
     ///   - destination: 落とす先のフォルダ。
     ///   - allowsMove: ドラッグ元が移動を許しているか(`NSDragOperation` の `.move` / `.generic`)。
-    ///   - isOnSameVolume: 2つの場所が同じボリュームの上か(`MountTable.areOnSameVolume`)。
+    ///   - isOnSameVolume: 2つの場所が同じボリュームの上か(`VolumeTable.areOnSameVolume`)。
     static func make(
         items: [URL], destination: URL, modifiers: Modifiers, allowsMove: Bool,
         isOnSameVolume: (URL, URL) -> Bool

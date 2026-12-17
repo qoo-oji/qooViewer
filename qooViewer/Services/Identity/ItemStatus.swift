@@ -58,24 +58,24 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// ほかの判定(本ごとの保存データの実在確認・書き出しの一覧・履歴・タグ……)は 1 件ごとに `current()` を作る。作るたびにローカルの全ボリュームの
     /// UUID を読んでいたころは、`main` に無かった問い合わせが件数 × ボリューム数ぶん増えていた。写した `Volumes` は読んだ値を共有する。
     struct Volumes: Sendable {
-        let mounts: MountTable
+        let mounts: VolumeTable
         private let uuids: OSAllocatedUnfairLock<Set<String>?>
 
         /// 数え終えた UUID を渡す(テスト・数えた値を使い回す所)。
-        init(mounts: MountTable, mountedVolumeUUIDs: Set<String>) {
+        init(mounts: VolumeTable, mountedVolumeUUIDs: Set<String>) {
             self.mounts = mounts
             uuids = OSAllocatedUnfairLock(initialState: mountedVolumeUUIDs)
         }
 
         /// 読んであるマウントの一覧から作る(UUID は `mountedVolumeUUIDs` を初めて読んだときに)。
-        init(mounts: MountTable) {
+        init(mounts: VolumeTable) {
             self.mounts = mounts
             uuids = OSAllocatedUnfairLock(initialState: nil)
         }
 
         /// マウントの一覧だけを読む(カーネルの控え。ファイルシステムへは問い合わせない)。UUID は `mountedVolumeUUIDs` を初めて読んだときに。
         static func current() -> Volumes {
-            Volumes(mounts: MountTable.current())
+            Volumes(mounts: FileSystem.volumes())
         }
 
         /// ローカルのボリュームの UUID を読む(**ブロッキングする**)。
@@ -83,12 +83,10 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         /// **応答しないネットワークボリュームで止まらないこと**(実測 2026-09-13)。以前は
         /// `FileManager.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeUUIDStringKey])` で全ボリュームの UUID を読んでいた。これは
         /// マウントごとに `getattrlist` を呼ぶので、落ちた SMB/WebDAV の共有が 1 つあると**そこで返ってこない**。マウントの一覧は
-        /// `getmntinfo_r_np(MNT_NOWAIT)`(`MountTable`)で取り、UUID を読みにいくのはローカルのボリューム(`MNT_LOCAL`)だけ。読み方は窓口 B
+        /// `getmntinfo_r_np(MNT_NOWAIT)`(`VolumeTable`)で取り、UUID を読みにいくのは止まりえないボリューム(`VolumeTraits.mayStall` でないもの ―― `MNT_LOCAL`)だけ。読み方は窓口 B
         /// (`ItemFacts.volumeUUID`。記録が書く値と同じ読み方)。2026-12-13 に `BookLocationResolver.mountedVolumeUUIDs` から移した。
-        static func readLocalVolumeUUIDs(in mounts: MountTable) -> Set<String> {
-            Set(mounts.entries.filter(\.isLocal).compactMap { mount in
-                ItemFacts.volumeUUID(of: URL(fileURLWithPath: mount.mountPoint, isDirectory: true))
-            })
+        static func readLocalVolumeUUIDs(in mounts: VolumeTable) -> Set<String> {
+            Set(mounts.all.filter { !$0.traits.mayStall }.compactMap { ItemFacts.volumeUUID(of: $0.root) })
         }
 
         /// ローカルのボリュームの UUID。**初めて読むときはブロッキングする**(ボリュームごとの問い合わせ)ので、`FileSystem` の上で。
@@ -198,9 +196,9 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// パスだけの判定(ブックマークを持たない控え。最後に開いた本の URL・スマートライブラリの本・自動リネームの対象フォルダ)。
     /// `followsLink` が false なら lstat(リンクそのものを見る)。`scoped` は、ブックマークから解いた URL のスコープを開いて見るとき。
     static func judgePath(
-        _ url: URL, mounts: MountTable, followsLink: Bool = true, scoped: Bool = false, files: FileProbe = .live
+        _ url: URL, mounts: VolumeTable, followsLink: Bool = true, scoped: Bool = false, files: FileProbe = .live
     ) -> ItemStatus {
-        if mounts.isOnAnUnmountedVolume(url) { return .volumeNotConnected }
+        if mounts.isOnDisconnectedVolume(url) { return .volumeNotConnected }
         let accessed = scoped && url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         switch presence(atPath: url.path, followsLink: followsLink, files: files) {
@@ -217,7 +215,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// 自動リネームはよく使う項目・ネットワーク・読み書きの許可を自分の決まりとして足す)。
     ///
     /// 順番に意味がある ―― 消えていないのに消えたと判定しないよう、ボリュームの接続を同定まで確かめてから、はじめてフォルダの有無を見る:
-    /// 1. 載っているボリュームが繋がっていない、または記録したボリューム(`MountTable.volumeIdentifier` の値)がその位置に無い → `volumeNotConnected`
+    /// 1. 載っているボリュームが繋がっていない、または記録したボリューム(`VolumeTable.volumeIdentifier` の値)がその位置に無い → `volumeNotConnected`
     /// 2. 許可が無い → `noPermission`
     /// 3. そのパスにフォルダが在る → `present`(そのパス)
     /// 4. 無い・フォルダでない: ブックマークがあれば `judge` の答え(動いた先の `present`・`inTrash`・`absent` ほか)、無ければ
@@ -228,8 +226,8 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         volumes: Volumes, files: FileProbe = .live
     ) -> ItemStatus {
         let url = URL(filePath: path, directoryHint: .isDirectory)
-        if volumes.mounts.isOnAnUnmountedVolume(url) { return .volumeNotConnected }
-        if let recordedVolume, volumes.mounts.volumeIdentifier(url) != recordedVolume { return .volumeNotConnected }
+        if volumes.mounts.isOnDisconnectedVolume(url) { return .volumeNotConnected }
+        if let recordedVolume, volumes.mounts.volumeIdentifier(of: url) != recordedVolume { return .volumeNotConnected }
         guard hasAccess else { return .noPermission }
         let found = presence(atPath: path, followsLink: followsLink, files: files)
         if found == .exists, files.isDirectoryAt(path, followsLink) { return .present(url) }
@@ -288,9 +286,10 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// 共有の本を、繋がっていても「繋がっていない」と答えていた ―― 記録の UUID は `ItemFacts.volumeUUID` が共有でも読めれば書く)。
     private static func isVolumeConnected(recordedPath: String, volumeUUID: String?, volumes: Volumes) -> Bool {
         let url = URL(filePath: recordedPath)
-        // ネットワークかは文字列だけで見る(`isRemote(_ url:)` は URL を標準化し、`/private` で始まるパスでは実在を見に行く)。
+        // ネットワークかは記録したパスの文字列のまま見る(2026-12-13 に、URL の標準化 ―― `/private` で始まるパスでは実在を見に行った ――
+        // を避けてこの形にした。今の `traits(of:)` も綴りは文字列だけだが、記録の綴りをそのまま渡す形は残す)。
         // 共有が外れていれば、その下はネットワークのマウントに当たらないので UUID の照合へ進み「繋がっていない」になる(以前と同じ)。
-        guard let volumeUUID, !volumes.mounts.isRemote(path: recordedPath) else { return !volumes.mounts.isOnAnUnmountedVolume(url) }
+        guard let volumeUUID, !volumes.mounts.traits(ofPath: recordedPath).mayStall else { return !volumes.mounts.isOnDisconnectedVolume(url) }
         return volumes.mountedVolumeUUIDs.contains(volumeUUID)
     }
 

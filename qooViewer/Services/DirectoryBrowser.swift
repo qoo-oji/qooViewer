@@ -278,7 +278,11 @@ nonisolated enum DirectoryBrowser {
     /// たいていは名前順(向きだけが効く)になる。
     static func mountedVolumeEntries(sort: FolderBrowserSort) -> [Entry] {
         var kindCache: [String: String] = [:]
-        let entries = mountedVolumeURLs().compactMap { makeEntry(for: $0, in: URL(fileURLWithPath: "/", isDirectory: true), kindCache: &kindCache) }
+        // 顔ぶれは窓口のボリュームの表の、一覧に並べるもの(`VolumeTable.browsable` ―― MNT_DONTBROWSE でないもの。以前は
+        // `mountedVolumeURLs(options: .skipHiddenVolumes)`。2 つの顔ぶれが同じことは VolumeTests で確かめる。計画の表 2 の 10)。
+        let entries = FileSystem.volumes().browsable.compactMap {
+            makeEntry(for: $0.root, in: URL(fileURLWithPath: "/", isDirectory: true), kindCache: &kindCache)
+        }
         return sortedEntries(entries, sort: sort)
     }
 
@@ -289,25 +293,17 @@ nonisolated enum DirectoryBrowser {
         }
     }
 
-    /// マウント中のボリュームのURL一覧(ボリュームの一覧を作る `mountedVolumeEntries` だけが使う。FileSystem の上で)。
-    private static func mountedVolumeURLs() -> [URL] {
-        FileManager.default.mountedVolumeURLs(
-            includingResourceValuesForKeys: [.volumeNameKey],
-            options: [.skipHiddenVolumes]
-        ) ?? []
-    }
-
     /// goUp()で「ボリューム一覧へ戻る」べきタイミングの判定に使う。対象がボリュームのルート
     /// 自身(またはファイルシステムのルート"/")であるかどうか。
     ///
-    /// **マウント表だけで答える**(`MountTable`。ファイルシステムに触れない ―― 2026-10-05 の監査の範囲外の指摘)。以前は
+    /// **マウント表だけで答える**(`VolumeTable`。ファイルシステムに触れない ―― 2026-10-05 の監査の範囲外の指摘)。以前は
     /// `mountedVolumeURLs(includingResourceValuesForKeys:)` をメインで呼んでいて、ボリュームの名前を問い合わせるので、応答しない
     /// 共有がマウントされていると「1 階層上へ」で止まった。Finder に出さないマウント(`MNT_DONTBROWSE`)はボリューム一覧に並ばない
-    /// (`.skipHiddenVolumes` と同じ)ので、その上はボリューム一覧でなく親フォルダへ上がる。
+    /// (`mountedVolumeEntries` と同じ `browsable`)ので、その上はボリューム一覧でなく親フォルダへ上がる。
     static func isVolumeRoot(_ url: URL) -> Bool {
         let key = PlaceKey(url)
         if key.value == "/" { return true }
-        return MountTable.current().entries.contains { !$0.isHiddenFromBrowsing && PlaceKey(path: $0.mountPoint) == key }
+        return FileSystem.volumes().browsable.contains { PlaceKey(path: $0.rootPath) == key }
     }
 }
 

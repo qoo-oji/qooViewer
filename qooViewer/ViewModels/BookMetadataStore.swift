@@ -389,7 +389,7 @@ final class BookMetadataStore: ObservableObject {
         let targets = allEntries().filter { target in
             let row = target.row
             guard row.isParsedOnly, !known.contains(row.bookID) else { return false }
-            guard folders.contains(where: { MountTable.path(row.bookID, isAtOrUnder: $0) }) else { return true }
+            guard folders.contains(where: { PlaceKey.path(row.bookID, isAtOrUnder: $0) }) else { return true }
             return folderBooks.map { !$0.contains(row.bookID) } ?? false
         }
         guard !targets.isEmpty else { return 0 }

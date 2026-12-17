@@ -384,15 +384,11 @@ final class MetadataEditorModel {
         fileSystemChangeSubscription = fileSystemChanges.changes.sink { [weak self] change in
             MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
         }
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
-                forName: name, object: nil, queue: .main
-            ) { [weak self, weak workspace] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let workspace, workspace === self.workspace else { return }
-                    self.checkExistence(of: workspace)
-                }
-            })
+        volumeObservation = FileSystem.volumeChanges().sink { [weak self, weak workspace] _ in
+            MainActor.assumeIsolated {
+                guard let self, let workspace, workspace === self.workspace else { return }
+                self.checkExistence(of: workspace)
+            }
         }
         let observer = NotificationCenter.default.addObserver(
             forName: .bookMetadataDidChange, object: metadataStore, queue: .main
@@ -429,7 +425,7 @@ final class MetadataEditorModel {
     /// 行が消えたので作り直しを頼んだ本のうち、付け替えの知らせを待っているもの(付け替えなら作り直さない。MD-2)。
     @ObservationIgnored private var goneAwaitingRelocation: Set<String> = []
     @ObservationIgnored private var fileSystemChangeSubscription: AnyCancellable?
-    @ObservationIgnored private var workspaceObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var volumeObservation: AnyCancellable?
 
     /// 一覧の作り直しを頼む(続けて頼まれても 1 回)。付け替えの知らせで取りやめることがある(取り消されたら作り直さない)。
     private func scheduleReopen() {
@@ -454,8 +450,7 @@ final class MetadataEditorModel {
         openGeneration += 1
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
-        for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
-        workspaceObservers.removeAll()
+        volumeObservation = nil
         fileSystemChangeSubscription = nil
         goneAwaitingRelocation = []
         cancelExistenceChecks()

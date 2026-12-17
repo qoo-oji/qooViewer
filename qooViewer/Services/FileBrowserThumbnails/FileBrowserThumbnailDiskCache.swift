@@ -5,7 +5,7 @@ import Foundation
 ///
 /// パスではなく inode で持つのは、名前を変えた・移動した項目の絵を作り直さないため。inode だけにしないのは、
 /// 外で中身を差し替えたファイルに古い絵が出続けるのと、消した項目の inode が別の項目に使い回されて無関係な絵が
-/// 出るのを避けるため(qooLibrary はこれで誤った絵が残った)。ボリュームは `MountTable.volumeIdentifier`
+/// 出るのを避けるため(qooLibrary はこれで誤った絵が残った)。ボリュームは `VolumeTable.volumeIdentifier`
 /// (マウント順で変わらない UUID。`st_dev` は他のボリュームを先に挿すだけで変わる)。
 nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
     let volume: String
@@ -22,8 +22,8 @@ nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
     static let generation = 1
 
     /// 項目の今の状態から鍵を作る。**リンクを辿らない**(lstat)。ブロッキングするので FileSystem の上で呼ぶ。
-    static func of(_ url: URL, mountTable: MountTable) -> FileBrowserThumbnailKey? {
-        guard let facts = ItemFacts.read(url, followsLink: false), let volume = mountTable.volumeIdentifier(url) else { return nil }
+    static func of(_ url: URL, mountTable: VolumeTable) -> FileBrowserThumbnailKey? {
+        guard let facts = ItemFacts.read(url, followsLink: false), let volume = mountTable.volumeIdentifier(of: url) else { return nil }
         return FileBrowserThumbnailKey(
             volume: volume, inode: facts.inode,
             // **桁あふれで落とさない**(2026-09-14 の監査 12)。APFS は mtime をクランプするが、SMB / NFS / 他社ドライバの壊れた日時では
@@ -34,7 +34,7 @@ nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
     }
 
     /// 動画の絵の鍵。`of` に作り方の世代を足したもの(提供役と、先に作っておく役が同じ鍵を使う)。
-    static func ofVideo(_ url: URL, mountTable: MountTable) -> FileBrowserThumbnailKey? {
+    static func ofVideo(_ url: URL, mountTable: VolumeTable) -> FileBrowserThumbnailKey? {
         var key = of(url, mountTable: mountTable)
         key?.variant = VideoThumbnailer.cacheVariant
         return key

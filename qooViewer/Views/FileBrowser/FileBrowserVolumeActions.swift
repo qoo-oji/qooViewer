@@ -57,7 +57,7 @@ extension FileBrowserActions {
                 return
             }
             // 右ペインが外したボリュームの中にいたらコンピュータへ(ツリーの行・「コンピュータ」の一覧はボリュームの着脱の知らせで読み直す)。
-            if let folder = state?.currentFolder, MountTable.path(folder.standardizedFileURL.path, isAtOrUnder: path) {
+            if let folder = state?.currentFolder, PlaceKey.path(folder.standardizedFileURL.path, isAtOrUnder: path) {
                 state?.navigate(to: nil as URL?)
             }
         }

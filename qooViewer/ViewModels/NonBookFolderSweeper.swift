@@ -34,7 +34,7 @@ enum NonBookFolderSweeper {
         // `/Volumes/<名前>` の名前は別のディスクでも同じになりうるので、同じ名前の別のディスクのフォルダを見て消しかねない)。
         // 記録したボリュームは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
         var recordedVolumesByBookID: [String: Set<String>] = [:]
-        let externalBookIDs = bookIDs.filter { MountTable.volumeRoot(of: $0) != nil }
+        let externalBookIDs = bookIDs.filter { PlaceKey.volumeRoot(of: $0) != nil }
         let anchors = metadataStore.records.anchorsNow(for: externalBookIDs)
         for bookID in externalBookIDs {
             recordedVolumesByBookID[bookID] = Set([anchors[bookID]?.fileNodeIdentifier?.volumeUUID].compactMap { $0 })
@@ -48,9 +48,9 @@ enum NonBookFolderSweeper {
             var currentVolumes: [String: String?] = [:]
             return probes.filter { probe in
                 guard ExternalMoveSweeper.isLocallyReachable(probe.bookID, mounts: mounts) else { return false }
-                if let root = MountTable.volumeRoot(of: probe.bookID) {
+                if let root = PlaceKey.volumeRoot(of: probe.bookID) {
                     if currentVolumes[root] == nil {
-                        currentVolumes[root] = .some(mounts.volumeIdentifier(URL(fileURLWithPath: root, isDirectory: true)))
+                        currentVolumes[root] = .some(mounts.volumeIdentifier(of: URL(fileURLWithPath: root, isDirectory: true)))
                     }
                     guard let current = currentVolumes[root] ?? nil,
                           recordedVolumes[probe.bookID]?.contains(current) == true else { return false }

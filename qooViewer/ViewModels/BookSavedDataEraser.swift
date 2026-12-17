@@ -88,7 +88,7 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// ブックマークは繋ぎに行かずに失敗する(BookmarkResolution)し、以前は繋ぎに行って失敗していた(NAS の電源が落ちて
     /// いると、許可済みの共有の本が「実体の無い本」に数えられた)。マウントの一覧だけを見て、パスには触らない。
     private func isOnAnUnmountedVolume(_ volumes: ItemStatus.Volumes) -> Bool {
-        volumes.mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: bookID, isDirectory: false))
+        volumes.mounts.isOnDisconnectedVolume(URL(fileURLWithPath: bookID, isDirectory: false))
     }
 
     /// **記録したパス(`bookID`)に今**、本があるか。メタデータの編集ウインドウが使う(本をパスで並べ、パスで登録するため)。

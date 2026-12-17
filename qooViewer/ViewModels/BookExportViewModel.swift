@@ -533,7 +533,7 @@ class BookExportViewModel: ObservableObject {
         // 数える ―― 書き出しは本ごとに場所を解き直す)。同じボリュームの残りの本も、この回は確かめずに並べる(止まった共有で 1 冊ずつ
         // 期限まで待ち、確かめのスレッドを積み上げない)。確かめずに並ぶのは、期限を過ぎたボリュームの本だけ(ほかの本は 1 冊ずつ
         // 確かめる ―― 以前の案の「全体で 30 秒」では、止まった 1 冊の後ろの本がすべて確かめられずに並んだ。直しのレビュー)。
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         Task { [weak self] in
             // 手がかりは記録(窓口 C)から。
             let anchors = await records.anchors(for: Array(bookIDs))
@@ -544,7 +544,7 @@ class BookExportViewModel: ObservableObject {
             var eligible: Set<String> = []
             var stalledMountPoints: Set<String> = []
             for candidate in candidates {
-                let mountPoint = mounts.entry(containing: candidate.bookID)?.mountPoint
+                let mountPoint = mounts.volume(containing: candidate.bookID)?.rootPath
                 if let mountPoint, stalledMountPoints.contains(mountPoint) {
                     eligible.insert(candidate.bookID)
                     continue

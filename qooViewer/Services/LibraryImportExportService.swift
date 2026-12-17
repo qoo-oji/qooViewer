@@ -1112,7 +1112,7 @@ enum LibraryImportExportService {
         // 自動登録フォルダを実体のパスにする(外。CollectionStore.AutoFolder ―― ほかの入り口と同じく、実体のパスで書く)。
         // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
         // マウントの一覧は MNT_NOWAIT で、応答しない共有でも止まらない。
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         let folderPaths = Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }
             .filter { !$0.isEmpty && BackupFolderPaths.shouldImport($0, mounts: mounts) })
         let autoFolders: [String: CollectionStore.AutoFolder] = await FileSystem.run { _ in

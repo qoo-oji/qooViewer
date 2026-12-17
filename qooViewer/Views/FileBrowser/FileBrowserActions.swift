@@ -127,7 +127,7 @@ final class FileBrowserActions {
         let isFolderAccessible = folderAccessCheck ?? { folderAccess?.isPathCovered($0) == true }
         return FileBrowserImageFileOpening.target(
             for: entry.url, action: preferences?.fileBrowserImageFileOpenAction ?? .wholeFolder,
-            mounts: .current(), isFolderAccessible: isFolderAccessible
+            mounts: FileSystem.volumes(), isFolderAccessible: isFolderAccessible
         )
     }
 
@@ -222,8 +222,8 @@ final class FileBrowserActions {
 
     /// ボリュームそのもの(「コンピュータ」・ツリーの根の行)か、マウントポイントか(`/Volumes` をフォルダとして開いたときの行・
     /// リンクの先は `isVolume` が偽)。マウント表とパスの文字列だけで決める(ファイルに触らない)。
-    nonisolated static func isVolumeOrMountPoint(_ entry: FileBrowserEntry, mounts: MountTable = .current()) -> Bool {
-        entry.isVolume || mounts.isMounted(entry.url.path)
+    nonisolated static func isVolumeOrMountPoint(_ entry: FileBrowserEntry, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
+        entry.isVolume || mounts.isMountPoint(entry.url.path)
     }
 
     /// 右クリックで ⌥ を押している間の「本として開く」「本として新規タブ/ノーマル/シークレットウインドウで開く」(2026-10-24)。
@@ -322,7 +322,7 @@ final class FileBrowserActions {
 
     /// どれかがマウントポイントそのものか、配下にマウントポイントを含むか(`canChange`)。
     func containsMountPoint(_ entries: [FileBrowserEntry]) -> Bool {
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         return entries.contains { FileOperationService.containsMountPoint(path: $0.url.path, mounts: mounts) }
     }
 

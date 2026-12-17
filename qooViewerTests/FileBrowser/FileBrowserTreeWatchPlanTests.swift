@@ -50,8 +50,8 @@ struct FileBrowserTreeWatchPlanTests {
         let rowPath = FileBrowserState.id(for: link.appendingPathComponent("Shelf", isDirectory: true))
         let spellings = FileBrowserTreeWatchPlan.RootSpellings.make(rowPath: rowPath)
         let realPath = FileBrowserState.id(for: real)
-        #expect(MountTable.normalized(URL(filePath: spellings.resolvedPath).resolvingSymlinksInPath().path)
-            == MountTable.normalized(URL(filePath: realPath).resolvingSymlinksInPath().path))
+        #expect(PlaceKey.trimmingTrailingSlashes(URL(filePath: spellings.resolvedPath).resolvingSymlinksInPath().path)
+            == PlaceKey.trimmingTrailingSlashes(URL(filePath: realPath).resolvingSymlinksInPath().path))
         // 知らせは実体のパス(`/private` 付きのことがある)で来る。どちらの書き方でも行へ読み替えられる。
         let plan = FileBrowserTreeWatchPlan.make(rows: [rowPath], roots: [spellings])
         #expect(plan.rowPaths(forEventPath: realPath + "/Alpha").contains(rowPath + "/Alpha"))
@@ -59,7 +59,7 @@ struct FileBrowserTreeWatchPlanTests {
 
     /// ネットワーク上のボリュームを 1 つ持つマウント表(実際にはマウントしない。マウント表は文字列で引くだけ)。
     private static let remoteMountPoint = "/Volumes/qooViewer-test-remote-share"
-    private static let mountsWithRemoteShare = MountTable(entries: [
+    private static let mountsWithRemoteShare = VolumeTable(mounts: [
         .init(mountPoint: "/", mountedFrom: "/dev/disk-test", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
         .init(mountPoint: remoteMountPoint, mountedFrom: "//test@server/share", fileSystemType: "smbfs",
               isLocal: false, isHiddenFromBrowsing: false),
@@ -95,7 +95,7 @@ struct FileBrowserTreeWatchPlanTests {
         let temporary = try TemporaryDirectory("tree-watch-loop")
         try FileManager.default.createSymbolicLink(atPath: temporary.file("a").path, withDestinationPath: temporary.file("b").path)
         try FileManager.default.createSymbolicLink(atPath: temporary.file("b").path, withDestinationPath: temporary.file("a").path)
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         #expect(FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes(temporary.file("a").path + "/x", mountTable: mounts) == nil)
         #expect(!FileBrowserTreeWatchPlan.RootSpellings.make(rowPath: temporary.file("a").path, mountTable: mounts).isWatchable)
 

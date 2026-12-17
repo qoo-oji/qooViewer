@@ -190,7 +190,7 @@ struct FileSystemChangeTests {
         let intoTrash = try #require(received.replacedIntoTrash.first)
         #expect(received.replacedIntoTrash.count == 1)
         #expect(intoTrash.from == destination.appendingPathComponent("a.txt"))
-        #expect(MountTable.path(PlaceKey(path: intoTrash.to.path).value, isAtOrUnder: PlaceKey(path: trash.path).value))
+        #expect(PlaceKey.path(PlaceKey(path: intoTrash.to.path).value, isAtOrUnder: PlaceKey(path: trash.path).value))
     }
 
     // MARK: ファイルブラウザの状態

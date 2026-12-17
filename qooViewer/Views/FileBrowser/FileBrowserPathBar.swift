@@ -108,18 +108,15 @@ struct FileBrowserPathBar: NSViewRepresentable {
 
         /// ボリュームの入口から今のフォルダまでの成分。起動ボリューム上なら`/`から、
         /// `/Volumes/<名前>/…`ならそのボリュームから始める(Finderのパスバーと同じ)。
-        static func components(of folder: URL?) -> [(url: URL, title: String)] {
+        static func components(of folder: URL?, volumes: VolumeTable = FileSystem.volumes()) -> [(url: URL, title: String)] {
             guard let folder else { return [] }
-            let path = MountTable.normalized(folder.path)
-            let rootPath = MountTable.volumeRoot(of: path) ?? "/"
-            let mountTable = MountTable.current()
+            let path = PlaceKey.trimmingTrailingSlashes(folder.path)
+            let rootPath = PlaceKey.volumeRoot(of: path) ?? "/"
             let rootURL = URL(fileURLWithPath: rootPath, isDirectory: true)
-            var rootTitle = rootPath == "/" ? "/" : rootURL.lastPathComponent
-            // 表示名(「Macintosh HD」)はローカルのときだけ問い合わせる(ネットワークは応答しないことがある)。
-            if mountTable.isLocal(rootURL),
-               let name = (try? rootURL.resourceValues(forKeys: [.volumeLocalizedNameKey]))?.volumeLocalizedName {
-                rootTitle = name
-            }
+            // 表示名(「Macintosh HD」)は窓口がメインの外で読んで持つもの(`VolumeInfo.name`。表 2 の 4 ―― 以前はローカルのときだけ
+            // ここでメインから問い合わせていた)。読む前・繋がっていないボリュームは綴りの名前。
+            let rootTitle = volumes.all.first { $0.rootPath == rootPath }?.name
+                ?? (rootPath == "/" ? "/" : rootURL.lastPathComponent)
             var result: [(URL, String)] = [(rootURL, rootTitle)]
             let rest = path == rootPath ? "" : String(path.dropFirst(rootPath == "/" ? 1 : rootPath.count + 1))
             var current = rootURL

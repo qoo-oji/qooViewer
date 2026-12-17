@@ -157,15 +157,10 @@ final class SmartLibraryCatalog: ObservableObject {
         self.catalogDocument = catalogDocument
         // ボリュームを付けた・外したら、前に探した結果は捨てる(2026-09-22 の監査。以前は捨てず、外付けが無いときに探した空の結果が
         // 付けた後も残った)。画面が出ていなくても捨てる。
-        let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            // 知らせを出すスレッドは文書に無いので、メインで受ける(ほかの購読と同じ。assumeIsolated がメインの外でトラップしない
-            // ように。2026-09-23 の 3 回目の監査の低)。
-            workspace.publisher(for: name)
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in MainActor.assumeIsolated { self?.handleVolumeChange() } }
-                .store(in: &volumeSubscriptions)
-        }
+        // 知らせはメインで届く(窓口が揃える。2026-09-23 の 3 回目の監査の低 ―― 以前は購読ごとにメインへ移していた)。
+        FileSystem.volumeChanges()
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.handleVolumeChange() } }
+            .store(in: &volumeSubscriptions)
     }
 
     private var volumeSubscriptions: Set<AnyCancellable> = []
@@ -313,7 +308,7 @@ final class SmartLibraryCatalog: ObservableObject {
         guard isFeatureEnabled, activeCount > 0 || scanned != nil else { return }
         let roots = scanRoots()
         let touched = change.affectedFolderPaths.contains { folder in
-            roots.contains { MountTable.path(folder, isAtOrUnder: $0) }
+            roots.contains { PlaceKey.path(folder, isAtOrUnder: $0) }
         }
         guard touched else { return }
         invalidateScan()
@@ -418,12 +413,12 @@ final class SmartLibraryCatalog: ObservableObject {
             if !self.hasLoaded { self.hasLoaded = true }
             if changed { self.revision += 1 }
             // 対象フォルダのボリュームが繋がっていない回は保存しない(2026-09-22 の監査。以前は空の一覧で上書きし、次の起動の
-            // 先出しも失った)。判定は MountTable だけで、パスには触らない。
+            // 先出しも失った)。判定は VolumeTable だけで、パスには触らない。
             // シークレットウインドウだけで出している間も保存しない(`persistingCount`。後から記録の残るウインドウが来れば `activate` が
             // 集め直して、そこで保存する)。
-            let mounts = MountTable.current()
+            let mounts = FileSystem.volumes()
             if self.persistingCount > 0,
-               !roots.contains(where: { mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: $0, isDirectory: true)) }) {
+               !roots.contains(where: { mounts.isOnDisconnectedVolume(URL(fileURLWithPath: $0, isDirectory: true)) }) {
                 self.saveCache(roots: roots, books: books, isTruncated: scan.isTruncated)
             }
             self.building = nil

@@ -123,15 +123,13 @@ final class MetadataGenerator {
                 MainActor.assumeIsolated { self?.schedule() }
             })
         }
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didMountNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
             MainActor.assumeIsolated {
                 // 付けたボリュームの本は、無かったのではなく見えなかっただけかもしれない。
                 self?.absent = []
                 self?.schedule()
             }
-        })
+        }.store(in: &subscriptions)
         corpusStore.changes.sink { [weak self] in self?.schedule() }.store(in: &subscriptions)
         schedule(delay: initialDelay)
     }
@@ -140,7 +138,6 @@ final class MetadataGenerator {
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
             secretFolders?.changes.removeObserver(observer)
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         observers = []
         subscriptions = []

@@ -195,7 +195,7 @@ struct HomeInspectorFileInfoSection: View {
                 folderSize = nil
                 guard let measuringKey, case .ifReadable(let currentFolder) = folderSizePolicy else { return }
                 let folder = URL(fileURLWithPath: measuringKey, isDirectory: true)
-                guard DirectoryProbe.mayReadUnentered(folder, from: currentFolder, mountTable: .current()) else { return }
+                guard DirectoryProbe.mayReadUnentered(folder, from: currentFolder, mountTable: FileSystem.volumes()) else { return }
                 folderSize = .measuring
                 folderSize = await HomeInspectorFolderSize.measure(folder)
             }
@@ -400,7 +400,7 @@ struct HomeInspectorItemPreview: View {
     /// フォルダの中(画像の入ったフォルダの絵)・フォルダ自身のアイコン(カスタムアイコンはフォルダの中のファイル)を読んでよいか。
     /// ネットワーク越しは種類のアイコンのまま(応答しない共有で待たない)、保護下の場所は見ているフォルダと同じ場所のときだけ。
     private var mayReadUnentered: Bool {
-        DirectoryProbe.mayReadUnentered(entry.url, from: currentFolder, mountTable: .current())
+        DirectoryProbe.mayReadUnentered(entry.url, from: currentFolder, mountTable: FileSystem.volumes())
     }
 }
 

@@ -313,7 +313,7 @@ private struct HomeInspectorFileBrowserItem: View {
             // 読まなかったフォルダは本でないものとして出す(右クリックの「メタデータの編集…」なら、確かめたうえで本として出る)。
             // 判定そのものは子フォルダの中を全部読まない `ShelfFolderResolver.isSingleBookFolder`(右クリックと同じ)。
             let url = effective.url
-            guard DirectoryProbe.mayReadUnentered(url, from: currentFolder, mountTable: .current()) else {
+            guard DirectoryProbe.mayReadUnentered(url, from: currentFolder, mountTable: FileSystem.volumes()) else {
                 isBook = false
                 return
             }

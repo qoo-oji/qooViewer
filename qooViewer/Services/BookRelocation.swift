@@ -65,7 +65,7 @@ nonisolated struct BookRelocationPlan: Sendable {
 
     /// `knownBookIDs`(どれかのストアに行のある本)のうち、`change` で移ったものの付け替えを組む。
     /// 手がかりの取り直しはファイルに触るので、**メインアクターの外で呼ぶ**。
-    static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: MountTable = .current()) -> BookRelocationPlan {
+    static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: VolumeTable = FileSystem.volumes()) -> BookRelocationPlan {
         var bookIDs: [String: String] = [:]
         var locators: [String: BookRowAnchors] = [:]
         var directories: Set<String> = []

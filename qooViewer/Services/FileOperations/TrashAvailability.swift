@@ -26,21 +26,22 @@ import Foundation
 ///
 /// - Note: ボリュームへの問い合わせなので `FileSystem` の上から呼ぶ。
 nonisolated enum TrashAvailability {
-    static func hasTrash(for url: URL, mounts: MountTable = .current()) -> Bool {
+    static func hasTrash(for url: URL, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
         // create: false ―― 確かめたいだけで、利用者のボリュームに .Trashes を作らない。
         if (try? FileManager.default.url(for: .trashDirectory, in: .userDomainMask, appropriateFor: url, create: false)) != nil {
             return true
         }
-        return mounts.isLocal(url)
+        // ネットワーク越しでなければある(`recycle` が `.Trashes` を作る)。
+        return mounts.volume(containing: url)?.location == .thisMac
     }
 
     /// 1 つでもゴミ箱の無い場所にあれば false(混在で一部だけゴミ箱へ行くのは結果が読めないので、
     /// 全部まとめて「すぐに削除されます」の確認へ倒す)。マウントポイントごとに 1 回だけ尋ねる。
     static func hasTrash(forAll urls: [URL], using hasTrash: (URL) -> Bool = { hasTrash(for: $0) }) -> Bool {
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         var checked: Set<String> = []
         for url in urls {
-            let key = mounts.entry(containing: url)?.mountPoint ?? "/"
+            let key = mounts.volume(containing: url)?.rootPath ?? "/"
             guard checked.insert(key).inserted else { continue }
             if !hasTrash(url) { return false }
         }

@@ -308,8 +308,8 @@ struct HomeInspectorBookView: View {
     private func loadSmartBookFacts() async {
         guard case .smart(let smartBook) = book else { return }
         let url = URL(fileURLWithPath: smartBook.id, isDirectory: smartBook.kind == .folder)
-        let mounts = MountTable.current()
-        guard !mounts.isRemote(url) else { return }
+        let mounts = FileSystem.volumes()
+        guard !mounts.traits(of: url).mayStall else { return }
         let reading = try? await FileSystem.withDeadline(.seconds(10)) {
             await FileSystem.run { _ in Self.readSmartBook(url, mounts: mounts) }
         }
@@ -333,7 +333,7 @@ struct HomeInspectorBookView: View {
     }
 
     /// **ブロッキングする**(FileSystem の上で)。
-    nonisolated private static func readSmartBook(_ url: URL, mounts: MountTable) -> SmartBookReading {
+    nonisolated private static func readSmartBook(_ url: URL, mounts: VolumeTable) -> SmartBookReading {
         // 在るかは窓口 C(`ItemStatus.judgePath`)。
         switch ItemStatus.judgePath(url, mounts: mounts) {
         case .present: break
@@ -368,7 +368,7 @@ struct HomeInspectorBookView: View {
         let entry = FileBrowserListing.makeEntry(url, kindCache: &kindCache)
         reading.entry = entry
         if entry.isNavigableFolder, entry.fileSize == nil,
-           DirectoryProbe.mayReadUnentered(url, from: nil, mountTable: .current()),
+           DirectoryProbe.mayReadUnentered(url, from: nil, mountTable: FileSystem.volumes()),
            case .measured(let bytes, false) = HomeInspectorFolderSize.sum(url) {
             reading.folderSize = bytes
         }

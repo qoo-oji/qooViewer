@@ -49,7 +49,6 @@ COD-283 qooViewerTests/KeyBindingStoreTests.swift 2
 COD-297 qooViewer/ViewModels/FileBrowserOperations.swift 1
 COD-303 qooViewer/Resources/Localizable.xcstrings 18
 COD-35 qooViewer/App/DebugControlPort.swift 1
-COD-35 qooViewer/Models/WindowTitle.swift 1
 COD-35 qooViewer/Services/BookRelocation.swift 1
 COD-35 qooViewer/Services/DroppedBooks.swift 1
 COD-35 qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift 1

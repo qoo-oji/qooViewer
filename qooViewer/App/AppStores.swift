@@ -116,6 +116,7 @@ final class AppStores: ObservableObject {
     /// フォルダの設定の、アプリの外での移動に付いていくための控え(FolderSettingBookmarks)。テストの中では持たない。
     private var folderSettingBookmarks: FolderSettingBookmarks?
     private var folderSettingObservers: [NSObjectProtocol] = []
+    private var folderSettingVolumeObservation: AnyCancellable?
     /// テキストの欄を編集しているか(編集メニューの「取り消す」「やり直す」の淡色。TextEditingMenuState の型コメント)。
     let textEditingMenuState = TextEditingMenuState()
     /// 自動アップデート(Sparkle。2026-10-10、AppUpdater の型コメント)。アプリのメニューの「アップデートを確認…」が
@@ -281,9 +282,9 @@ final class AppStores: ObservableObject {
                 let (metadata, access) = probeStores
                 // 繋がっていないボリュームの本は確かめない(ブックマークの解決が秒単位で止まる)。付けたら確かめ直す
                 // (MetadataGenerator がボリュームを付けた知らせで「無かった本」を忘れる)。
-                let mounts = MountTable.current()
+                let mounts = FileSystem.volumes()
                 let probes = BookExistenceProbe.make(
-                    bookIDs: bookIDs.filter { !mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: $0, isDirectory: false)) },
+                    bookIDs: bookIDs.filter { !mounts.isOnDisconnectedVolume(URL(fileURLWithPath: $0, isDirectory: false)) },
                     records: metadata.records, folderAccess: access)
                 return await Self.probeExistence(probes, mounts: mounts)
             })
@@ -400,9 +401,9 @@ final class AppStores: ObservableObject {
             folderSettingObservers.append(center.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
             ) { [weak self] _ in MainActor.assumeIsolated { self?.scheduleFolderSettingFollow() } })
-            folderSettingObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.didMountNotification, object: nil, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self?.scheduleFolderSettingFollow() } })
+            folderSettingVolumeObservation = FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleFolderSettingFollow() }
+            }
             folderSettingObservers.append(center.addObserver(
                 forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
             ) { [weak self] _ in
@@ -546,9 +547,9 @@ final class AppStores: ObservableObject {
 
     /// パスだけで覚えているフォルダの設定(FolderSettingBookmarks の型コメント)。
     private func folderSettingPaths() -> Set<String> {
-        var paths = Set(secretFolderStore.folders.map(MountTable.normalized))
+        var paths = Set(secretFolderStore.folders.map(PlaceKey.trimmingTrailingSlashes))
         paths.formUnion(smartLibraryStore.folders.map(\.path))
-        paths.formUnion(collectionStore.autoFolderTargets().map { MountTable.normalized($0.folder.path) })
+        paths.formUnion(collectionStore.autoFolderTargets().map { PlaceKey.trimmingTrailingSlashes($0.folder.path) })
         return paths
     }
 
@@ -577,13 +578,13 @@ final class AppStores: ObservableObject {
     /// 編集ウインドウが開き終わらなかった。確かめられなかった本は「無い」の側に入る(この起動の間だけ。ボリュームを付け直せば忘れる)。
     nonisolated static let existenceProbeLimit: Duration = .seconds(5)
 
-    nonisolated static func probeExistence(_ probes: [BookExistenceProbe], mounts: MountTable) async -> Set<String> {
+    nonisolated static func probeExistence(_ probes: [BookExistenceProbe], mounts: VolumeTable) async -> Set<String> {
         var existing = Set<String>()
         var stalledMounts = Set<String>()
         let volumes = ItemStatus.Volumes(mounts: mounts)
         for probe in probes {
             guard !Task.isCancelled else { break }
-            let mountPoint = mounts.entry(containing: probe.bookID)?.mountPoint ?? "/"
+            let mountPoint = mounts.volume(containing: probe.bookID)?.rootPath ?? "/"
             guard !stalledMounts.contains(mountPoint) else { continue }
             do {
                 let exists = try await FileSystem.withDeadline(existenceProbeLimit) {
@@ -781,7 +782,7 @@ final class AppStores: ObservableObject {
                change.touchesAny(of: self.collectionStore.normalizedRegisteredBookPaths()) {
                 self.collectionStore.scheduleExistenceRefresh()
             }
-            if change.touchesAny(of: Set(self.recentFiles.entries.map { MountTable.normalized($0.path) })) {
+            if change.touchesAny(of: Set(self.recentFiles.entries.map { PlaceKey.trimmingTrailingSlashes($0.path) })) {
                 self.recentFiles.scheduleRefresh()
             }
         }
@@ -800,9 +801,9 @@ final class AppStores: ObservableObject {
         folderSettingFollowTask = nil
         for observer in folderSettingObservers {
             NotificationCenter.default.removeObserver(observer)
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         folderSettingObservers = []
+        folderSettingVolumeObservation = nil
         collectionStore.foundMoves = nil
         metadataGenerator.stop()
         autoRenameService.stop()

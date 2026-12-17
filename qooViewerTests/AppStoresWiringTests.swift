@@ -63,7 +63,7 @@ struct AppStoresWiringTests {
         #expect(stores.bookmarkStore.bookmarks(forBookID: book.path).isEmpty)
         #expect(stores.metadataStore.metadata(forBookID: newBookPath)?.author == "A")
         #expect(stores.favoriteLocations.items.map(\.path) == [to.path])
-        #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [MountTable.normalized(to.path)])
+        #expect(stores.secretFolderStore.folders.map(PlaceKey.trimmingTrailingSlashes) == [PlaceKey.trimmingTrailingSlashes(to.path)])
         #expect(stores.smartLibraryStore.folders.map(\.path) == [to.path])
     }
 
@@ -87,7 +87,7 @@ struct AppStoresWiringTests {
 
         #expect(outcome.accepted == [shelf.path])
         #expect(stores.metadataStore.metadata(forBookID: to.appendingPathComponent("book-a").path)?.author == "A")
-        #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [MountTable.normalized(to.path)])
+        #expect(stores.secretFolderStore.folders.map(PlaceKey.trimmingTrailingSlashes) == [PlaceKey.trimmingTrailingSlashes(to.path)])
         #expect(stores.smartLibraryStore.folders.map(\.path) == [to.path])
         // 同じ組をもう一度知らせても、本の付け替えは試さない(この起動の間に 1 度だけ)。
         #expect(stores.foundMoves.report([.init(from: shelf, to: to)]).accepted.isEmpty)
@@ -205,7 +205,7 @@ struct AppStoresWiringTests {
         let missing = harness.temporary.file("missing")
         let probes = BookExistenceProbe.make(
             bookIDs: [present, missing].map(\.path), records: stores.metadataStore.records, folderAccess: stores.folderAccess)
-        let existing = await AppStores.probeExistence(probes, mounts: MountTable.current())
+        let existing = await AppStores.probeExistence(probes, mounts: FileSystem.volumes())
         #expect(existing == [present.path])
     }
 }

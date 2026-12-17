@@ -71,7 +71,7 @@ nonisolated enum FileBrowserLinkResolver {
     /// - Parameter currentFolder: 利用者が見ているフォルダ。先がデスクトップ・書類・ダウンロードの中なら、同じ場所の中を
     ///   見ているときだけ読む(フォルダの絵と同じ規則)。
     static func backgroundTarget(
-        of url: URL, currentFolder: URL?, mountTable: MountTable,
+        of url: URL, currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
         categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
     ) -> URL? {
@@ -83,14 +83,14 @@ nonisolated enum FileBrowserLinkResolver {
 
     /// `backgroundTarget` の、断ったのと決められなかったのを区別する版(`Outcome`)。
     static func backgroundOutcome(
-        of url: URL, currentFolder: URL?, mountTable: MountTable,
+        of url: URL, currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
         categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
     ) -> Outcome {
         target(of: url, bookmarkOptions: [.withoutUI, .withoutMounting]) { target in
             // ネットワーク越し・繋がっていないボリューム(`/Volumes/<名前>` が表に無い。触ると自動マウントや 30 秒の待ちになりうる)・
             // TCC の保護下(見ている場所と同じデスクトップ等の中を除く)は断る。**触らずに**決める。
-            !mountTable.isOnAnUnmountedVolume(target)
+            !mountTable.isOnDisconnectedVolume(target)
                 && DirectoryProbe.mayReadUnentered(
                     target, from: currentFolder, mountTable: mountTable,
                     prefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
@@ -100,7 +100,7 @@ nonisolated enum FileBrowserLinkResolver {
 
     /// `backgroundTarget` に先の stat 1 回を足したもの。
     static func backgroundTargetInfo(
-        of url: URL, currentFolder: URL?, mountTable: MountTable,
+        of url: URL, currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
         categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
     ) -> Target? {
@@ -120,7 +120,7 @@ nonisolated enum FileBrowserLinkResolver {
     }
 
     static func backgroundInfo(
-        of url: URL, currentFolder: URL?, mountTable: MountTable,
+        of url: URL, currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
         categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
     ) -> InfoOutcome {

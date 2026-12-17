@@ -538,7 +538,7 @@ struct HomeInspectorTagsModelTests {
 
     // MARK: - TCC の保護下
 
-    private static func normalized(_ url: URL) -> String { MountTable.normalized(url.path) }
+    private static func normalized(_ url: URL) -> String { PlaceKey.trimmingTrailingSlashes(url.path) }
 
     @Test("ファイルブラウザの項目: 保護下は読まない。リンクの先も途中の段のリンクも。場所も問い合わせない")
     func protectedLocationIsNotRead() async throws {

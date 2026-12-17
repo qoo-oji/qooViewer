@@ -188,15 +188,15 @@ actor FileOperationService {
 
     /// 移動でロックが邪魔をするか(2026-09-14)。同じボリュームなら rename(2) なので項目自身のロックだけが断り(EPERM)、
     /// 別のボリュームはコピーしてから元を消すので、中のロックされた子で元の削除が止まる。
-    nonisolated static func movingIsBlockedByLock(_ item: URL, to folder: URL, mounts: MountTable) -> Bool {
+    nonisolated static func movingIsBlockedByLock(_ item: URL, to folder: URL, mounts: VolumeTable) -> Bool {
         isOnSameVolume(item, folder, mounts: mounts) ? isLocked(item) : containsLockedItem(item)
     }
 
     /// 項目と宛先のフォルダが同じボリュームの上か。**リンクを解いてから**マウント表で比べる(2026-09-14 の 2 回目の監査。
-    /// `MountTable.areOnSameVolume` はパスの文字列で比べるので、別のボリュームを指すフォルダのリンクの下の項目を「同じボリューム」と
+    /// `VolumeTable.areOnSameVolume` はパスの文字列で比べるので、別のボリュームを指すフォルダのリンクの下の項目を「同じボリューム」と
     /// 見て、空き容量と中のロックの確認を飛ばしていた)。項目自身がリンクならリンクとして運ぶので、解くのは親だけ。
     /// ブロッキングする(リンクの解決)ので FileSystem の上で呼ぶ。
-    nonisolated static func isOnSameVolume(_ item: URL, _ folder: URL, mounts: MountTable) -> Bool {
+    nonisolated static func isOnSameVolume(_ item: URL, _ folder: URL, mounts: VolumeTable) -> Bool {
         mounts.areOnSameVolume(ItemFacts.resolvingParentLinks(item), ItemFacts.resolvingLinks(folder).reached)
     }
 
@@ -208,7 +208,7 @@ actor FileOperationService {
     ) throws -> FileCopyEngine.Outcome {
         // 同じボリュームなら邪魔をするのは項目自身のロックだけなので、**木を歩かない**(2026-09-14 の監査。以前は同じボリュームの
         // 移動でも中を全部列挙してから、項目自身以外を捨てていた)。
-        let sameVolume = isOnSameVolume(source, target.deletingLastPathComponent(), mounts: .current())
+        let sameVolume = isOnSameVolume(source, target.deletingLastPathComponent(), mounts: FileSystem.volumes())
         let blocking = sameVolume ? (isLocked(source) ? [source] : []) : lockedItems(atOrUnder: source)
         guard !blocking.isEmpty else { return try body() }
         guard allowed else { throw FileOperationError.itemLocked(source) }
@@ -258,7 +258,7 @@ actor FileOperationService {
             guard Self.itemExists(at: item) else { throw FileOperationError.itemMissing(item) }
             let parent = item.deletingLastPathComponent()
             try FileOperationPreflight.checkWritable(parent)
-            try FileOperationPreflight.checkNameFits(validName, at: parent, mounts: .current())
+            try FileOperationPreflight.checkNameFits(validName, at: parent, mounts: FileSystem.volumes())
             let wasLocked = Self.isLocked(item)
             if wasLocked {
                 guard unlockingLocked, Self.setLocked(item, false) else { throw FileOperationError.itemLocked(item) }
@@ -495,7 +495,7 @@ actor FileOperationService {
         var skippedForLongNames: [URL] = []
         if let resolver = options.longNameResolver {
             let candidates = items
-            let tooLong = await FileSystem.run { _ in FileOperationPreflight.itemsWithNamesTooLong(candidates, destination: folder, mounts: .current()) }
+            let tooLong = await FileSystem.run { _ in FileOperationPreflight.itemsWithNamesTooLong(candidates, destination: folder, mounts: FileSystem.volumes()) }
             if !tooLong.isEmpty {
                 guard await resolver(tooLong) else {
                     options.cancellation.request()
@@ -629,13 +629,13 @@ actor FileOperationService {
         try FileOperationPreflight.checkWritable(destination)
         // 宛先への問い合わせ(pathconf)は 1 回だけ。ネットワークでは 1 回ごとに往復しうるので項目ごとに尋ねない。
         let pathLimit = FileOperationPreflight.maxPathBytes(at: destination)
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         for item in items {
             guard itemExists(at: item) else { throw FileOperationError.itemMissing(item) }
             // **ボリュームそのもの(マウントポイント)は移動しない**(2026-09-14 の 2 回目の監査 9)。Finder でボリュームを ⌘C して ⌥⌘V、
             // ⌘ を押してドロップすると、全部写してから元を空にしていた(マウントポイントの removeItem は中身を全部消してから EBUSY)。
             // 画面の側でもボリュームの行は外しているが、ペーストボードや他のアプリからのドロップはここでしか止まらない。
-            if isMove, mounts.isMounted(MountTable.normalized(item.standardizedFileURL.path)) {
+            if isMove, mounts.isMountPoint(PlaceKey.trimmingTrailingSlashes(item.standardizedFileURL.path)) {
                 throw FileOperationError.volumeCannotBeMoved(item)
             }
             try FileOperationPreflight.checkNotInsideSource(item, destination: destination)
@@ -1143,7 +1143,7 @@ actor FileOperationService {
         // 運ぶと copyfile はその時点の姿を写して成功を返し、元を消すと書き足された分が永久に失われる
         // (72.3MB を写したあと元は 84.9MB まで伸びた。qooLibrary 実測)。
         // 元の削除で、写した後に変わった元の項目を消さないための確かめ方(`SourceChangeCheck`。時刻を使うなら写し始める前に取る)。
-        let changeCheck = sourceChangeCheck(for: source, mounts: .current())
+        let changeCheck = sourceChangeCheck(for: source, mounts: FileSystem.volumes())
         let outcome = try FileCopyEngine.copy(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied)
         guard case .completed = outcome else { return outcome }
         do {
@@ -1297,16 +1297,15 @@ actor FileOperationService {
         case matchesCopy
     }
 
-    /// ctime が更新日時そのもので、時刻と比べられないファイルシステム(`f_fstypename`)。
-    nonisolated static let fileSystemsWithoutChangeTime: Set<String> = ["msdos", "exfat"]
-
     /// 写しの更新日時が元とずれてよい幅。FAT32 の粒度(2 秒、切り捨て)。exFAT は 10ms、HFS+ は 1 秒。
     nonisolated static let modificationDateToleranceNanoseconds: Int64 = 2_000_000_000
 
     /// `source` を別ボリュームへ運ぶときの確かめ方。**時刻を使う場合は写し始める前に呼ぶ**(その時点の時刻を控える)。
-    nonisolated static func sourceChangeCheck(for source: URL, mounts: MountTable) -> SourceChangeCheck {
-        guard let entry = mounts.entry(containing: source), entry.isLocal else { return .none }
-        if fileSystemsWithoutChangeTime.contains(entry.fileSystemType.lowercased()) { return .matchesCopy }
+    nonisolated static func sourceChangeCheck(for source: URL, mounts: VolumeTable) -> SourceChangeCheck {
+        // ctime が時刻として比べられないファイルシステム(FAT・exFAT)は窓口の表が知っている(`VolumeTraits.tracksStatusChange`)。
+        let traits = mounts.traits(of: source)
+        guard traits.trustsModificationDate else { return .none }
+        if !traits.tracksStatusChange { return .matchesCopy }
         return .changedSince(currentRealTime())
     }
 
@@ -1471,7 +1470,7 @@ actor FileOperationService {
 
     /// `isProtectedLocation` の一覧(`PlaceKey.Candidate` の形)。実際のホームから組み立てる(サンドボックスの `homeDirectoryForCurrentUser` はコンテナ)。
     nonisolated static let protectedLocationKeys: Set<PlaceKey.Candidate> = {
-        let home = MountTable.normalized(FileBrowserListing.realHomeDirectory().path)
+        let home = PlaceKey.trimmingTrailingSlashes(FileBrowserListing.realHomeDirectory().path)
         let standard = ["Applications", "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public"]
         return Set(([home] + standard.map { home + "/" + $0 } + ["/Users", "/Applications", "/Library", "/System"]).map { PlaceKey.Candidate(path: $0) })
     }()
@@ -1634,13 +1633,13 @@ actor FileOperationService {
     ///
     /// マウント表のパスは実在のパス(`/private/tmp/…`)なので、親フォルダだけシンボリックリンクを解いて比べる(項目自身は解かない ――
     /// ボリュームを指すシンボリックリンクを消すのはリンクだけで、中へは降りない)。**ファイルに触る**ので `FileSystem` の上で呼ぶ。
-    nonisolated static func containsMountPoint(_ item: URL, mounts: MountTable = .current()) -> Bool {
+    nonisolated static func containsMountPoint(_ item: URL, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
         let resolved = ItemFacts.resolvingParentLinks(item)
         return containsMountPoint(path: resolved.path, mounts: mounts) || containsMountPoint(path: item.path, mounts: mounts)
     }
 
     /// `path` の文字列だけで、マウントポイントそのものか配下にマウントポイントを含むかを答える(ファイルに触らない。画面の淡色用)。
-    nonisolated static func containsMountPoint(path: String, mounts: MountTable) -> Bool {
+    nonisolated static func containsMountPoint(path: String, mounts: VolumeTable) -> Bool {
         mounts.containsMountPoint(atOrUnder: path)
     }
 

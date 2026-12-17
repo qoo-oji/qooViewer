@@ -104,7 +104,7 @@ struct ItemRecordsTests {
         let library = try InMemoryLibrary(label: "item-records-mount-volume")
         defer { library.close() }
         let records = library.layouts.records
-        let mounts = MountTable(entries: [
+        let mounts = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/x", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Other", mountedFrom: "/dev/y", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
         ])
@@ -115,7 +115,7 @@ struct ItemRecordsTests {
         #expect(records.anchorsNow(for: ["/folders/a"])["/folders/a"]?.mountVolume == "VOLUME-1")
 
         // パスはマウント先と名前を繋いで作る(実在しそうな絶対パスを書かない ―― check-private-terms.sh)。
-        let otherVolumePath = mounts.entries[1].mountPoint + "/b"
+        let otherVolumePath = mounts.all[1].rootPath + "/b"
         records.rekey(["/folders/a": "/folders/a-renamed", "/folders/b": otherVolumePath], mounts: mounts)
         #expect(records.anchorsNow(for: ["/folders/a-renamed"])["/folders/a-renamed"]?.mountVolume == "VOLUME-1")
         let moved = try #require(records.anchorsNow(for: [otherVolumePath])[otherVolumePath])

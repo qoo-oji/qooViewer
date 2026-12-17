@@ -7,7 +7,7 @@ import Foundation
 /// 外付け・NAS を外しているだけ(繋げば開ける)のも、対象フォルダの許可が取り消されたのも、同じ文言で「消えた」と読めた。
 /// コレクションの本は理由ごとに書き分けている(`CollectionItemOpenProbe` → `BookLocation`)ので、同じ区別をここでもする。
 /// スマートライブラリの本はブックマークを持たず、パスそのもの(対象フォルダの許可の中)なので、区別はパスだけで付ける:
-/// ボリュームが繋がっていない(`MountTable`。綴りだけで分かるので触らない)、その名前のものが無い(`ENOENT` / `ENOTDIR`)、
+/// ボリュームが繋がっていない(`VolumeTable`。綴りだけで分かるので触らない)、その名前のものが無い(`ENOENT` / `ENOTDIR`)、
 /// それ以外の失敗(許可が無い・読めない)。
 ///
 /// ■ 期限
@@ -25,7 +25,7 @@ nonisolated enum SmartBookOpenProbe {
     }
 
     /// 1 冊ぶんの判定。**ブロッキングする**(`FileSystem` の上で呼ぶ)。
-    static func presence(atPath path: String, mounts: MountTable = .current()) -> Presence {
+    static func presence(atPath path: String, mounts: VolumeTable = FileSystem.volumes()) -> Presence {
         // 判定は窓口 C(`ItemStatus.judgePath`)。
         switch ItemStatus.judgePath(URL(fileURLWithPath: path), mounts: mounts) {
         case .present: return .present
@@ -46,7 +46,7 @@ nonisolated enum SmartBookOpenProbe {
             return try await FileSystem.withDeadline(CollectionItemOpenProbe.limit) {
                 await prerequisite?()
                 return await FileSystem.run { _ in
-                    let mounts = MountTable.current()
+                    let mounts = FileSystem.volumes()
                     return paths.map { presence(atPath: $0, mounts: mounts) }
                 }
             }

@@ -24,7 +24,7 @@ final class TemporaryCopyRegistry {
 
     init() {}
 
-    /// 鍵(`MountTable.normalized` したパス)。`AppState.ownedTemporaryCopies` と同じ形。
+    /// 鍵(`PlaceKey.trimmingTrailingSlashes` したパス)。`AppState.ownedTemporaryCopies` と同じ形。
     nonisolated static func key(_ url: URL) -> String {
         PlaceKey(url).value
     }

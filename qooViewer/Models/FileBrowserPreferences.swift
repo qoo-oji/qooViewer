@@ -128,11 +128,11 @@ nonisolated enum FileBrowserImageFileOpening {
     /// - そのフォルダを読む許可(`FolderAccessStore`)が無い ―― 開いても 1 枚も見つからず「対応する画像が見つかりません」になる。
     ///   許可のパネルは出さない(「このフォルダの画像をすべて開く」は出すが、あちらは利用者がフォルダ全体を名指しした操作)
     static func target(
-        for image: URL, action: FileBrowserImageFileOpenAction, mounts: MountTable, isFolderAccessible: (URL) -> Bool
+        for image: URL, action: FileBrowserImageFileOpenAction, mounts: VolumeTable, isFolderAccessible: (URL) -> Bool
     ) -> Target {
         guard action == .wholeFolder, !image.lastPathComponent.hasPrefix(".") else { return .image(image) }
         let folder = image.deletingLastPathComponent()
-        guard !mounts.isMounted(folder.path), !FileOperationService.isProtectedLocation(folder),
+        guard !mounts.isMountPoint(folder.path), !FileOperationService.isProtectedLocation(folder),
               isFolderAccessible(folder)
         else { return .image(image) }
         return .folder(folder, landingOn: image)

@@ -4,7 +4,7 @@ import CoreGraphics
 /// ネットワークボリューム上の書庫を、読み込み層(`StagedFileSource`)を通して読むかどうかの判定。
 ///
 /// ■ 判定(docs/plans/network-volume-study.md §4.1)
-/// - 書庫ファイルが**ネットワーク越しのボリューム**にある(マウントの `MNT_LOCAL` が立っていない。`MountTable.isRemote`)。
+/// - 書庫ファイルが**ネットワーク越しのボリューム**にある(マウントの `MNT_LOCAL` が立っていない。`VolumeTraits.mayStall`)。
 ///   SMB・AFP・NFS・WebDAV・macFUSE の既定などが当たる。ファイルシステムの型名の許可リストにはしない(FSKit のモジュールは
 ///   型名を自分で名乗る)。Apple の推奨も `MNT_LOCAL`(Q&A NW09)。マウント表は `getmntinfo` で読むので、ネットワークの
 ///   共有そのものには触らない(応答しない共有でも止まらない)。
@@ -25,13 +25,13 @@ nonisolated enum NetworkVolumeReading {
     static func usesStagedReading(for url: URL) -> Bool {
         if isTreatedAsRemoteForTesting(url) { return true }
         if (SavedSettings.app.value(forKey: preferenceKey) as Bool?) == false { return false }
-        return MountTable.current().isRemote(url)
+        return FileSystem.volumes().traits(of: url).mayStall
     }
 
     /// `url` がネットワークボリューム上か(隠し設定は見ない。読み方の逃げ道ではなく、ボリュームの種類そのものを聞きたいとき ――
     /// インスペクタのタグは見るだけ)。マウント表を読むだけで、共有には触らない。
-    static func isOnNetworkVolume(_ url: URL, mounts: MountTable = .current()) -> Bool {
-        isTreatedAsRemoteForTesting(url) || mounts.isRemote(url)
+    static func isOnNetworkVolume(_ url: URL, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
+        isTreatedAsRemoteForTesting(url) || mounts.traits(of: url).mayStall
     }
 
     /// 読み込み層(同じファイルなら共有)。使わない・作れないなら nil(呼び出し側は従来どおり直接開く)。

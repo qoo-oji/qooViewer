@@ -12,7 +12,7 @@ import SwiftData
 ///   ブックマークを持たない記録(読書位置だけの本)は追えない。
 /// - コレクションの本は、ライブラリ機能が ON ならコレクションの実在確認(`CollectionStore.foundMoves`)が同じことを
 ///   するので、ここでは見ない(全冊のブックマークを 2 度解決しない)。
-/// - 繋がっていないボリュームとネットワークのボリュームの本は見ない(ブックマークの解決が秒単位で止まる)。判定は `MountTable`
+/// - 繋がっていないボリュームとネットワークのボリュームの本は見ない(ブックマークの解決が秒単位で止まる)。判定は `VolumeTable`
 ///   だけで、ファイルシステムには触らない(`isLocallyReachable`)。以前は `/Volumes/<名前>` の `fileExists` をメインで本ごとに
 ///   呼んでいて、切れたネットワークの共有があると起動が固まりえた(2026-09-22 の監査)。
 /// - ゴミ箱の中へ移った本は付け替えない(`locateAtRecordedPath` が「無い」にする)。
@@ -66,11 +66,11 @@ enum ExternalMoveSweeper {
         }
     }
 
-    /// いま繋がっていて、ネットワーク越しでないボリュームの上の本か。マウントの表(`MountTable`)だけで決め、パスには触らない
+    /// いま繋がっていて、ネットワーク越しでないボリュームの上の本か。マウントの表(`VolumeTable`)だけで決め、パスには触らない
     /// (`URL.standardizedFileURL` もパスの実在を見るので使わない)。
-    nonisolated static func isLocallyReachable(_ path: String, mounts: MountTable) -> Bool {
+    nonisolated static func isLocallyReachable(_ path: String, mounts: VolumeTable) -> Bool {
         // 向きを渡す(`URL(fileURLWithPath:)` は向きを知らないと、ディレクトリかを確かめにパスへ stat する)。答えはパスだけで決まる。
         let url = URL(fileURLWithPath: path, isDirectory: false)
-        return !mounts.isOnAnUnmountedVolume(url) && !mounts.isRemote(url)
+        return !mounts.isOnDisconnectedVolume(url) && !mounts.traits(of: url).mayStall
     }
 }

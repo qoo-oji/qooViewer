@@ -247,16 +247,11 @@ final class SidePanelBrowserState: ObservableObject {
             MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
         }
         guard observesSystem else { return }
-        let workspace = NSWorkspace.shared.notificationCenter
         systemObservations = [
             NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
                 .sink { [weak self] _ in MainActor.assumeIsolated { self?.reloadWhenVisible() } },
-            Publishers.Merge(
-                workspace.publisher(for: NSWorkspace.didMountNotification),
-                workspace.publisher(for: NSWorkspace.didUnmountNotification)
-            )
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.reloadWhenVisible() } },
+            FileSystem.volumeChanges()
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.reloadWhenVisible() } },
         ]
     }
 
@@ -590,11 +585,11 @@ final class SidePanelBrowserState: ObservableObject {
             .filter { $0.isDirectory && !$0.containsImageFile && $0.containsSubdirectory }
             .map(\.url)
             .filter { DirectoryProbe.mayReadChild($0, of: directory) }
-        let mounts = MountTable.current()
-        guard !candidates.isEmpty, !mounts.isRemote(directory) else { return }
+        let mounts = FileSystem.volumes()
+        guard !candidates.isEmpty, !mounts.traits(of: directory).mayStall else { return }
         // 行ごとにも見る(2026-10-05 の監査 A7-3): ローカルのフォルダの中の行がネットワークのマウントポイント(autofs・自前のマウント先)
         // のこともある。表示中のフォルダだけ見ていたので、その中を読みに行き、応答しない hard の NFS では FileSystem の糸が戻らなかった。
-        let localCandidates = candidates.filter { !mounts.isRemote($0) }
+        let localCandidates = candidates.filter { !mounts.traits(of: $0).mayStall }
         guard !localCandidates.isEmpty else { return }
         chapterProbeTask = Task { [weak self] in
             var found: Set<String> = []

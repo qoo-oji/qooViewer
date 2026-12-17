@@ -34,9 +34,9 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
         /// FSEvents で見張れるか。リンクの先がネットワーク上のボリュームに入る・リンクが循環している根は false(配下の行を見張らない)。
         var isWatchable = true
 
-        static func make(rowPath: String, mountTable: MountTable = .current()) -> RootSpellings {
+        static func make(rowPath: String, mountTable: VolumeTable = FileSystem.volumes()) -> RootSpellings {
             guard let resolved = FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes(rowPath, mountTable: mountTable),
-                  !mountTable.isRemote(path: resolved)
+                  !mountTable.traits(ofPath: resolved).mayStall
             else {
                 return RootSpellings(rowPath: rowPath, resolvedPath: rowPath, isWatchable: false)
             }
@@ -50,14 +50,14 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
     /// **ネットワーク上のボリュームには触れない**: 次に `lstat` するパスがマウント表でネットワーク上のボリュームに入るなら、
     /// その手前でやめて nil を返す(型コメント)。リンクが循環している(解き直しが 40 回を超えた)ときも nil。無い階層から先は
     /// 書かれたまま残す(無いものの中にリンクは無い)。**ローカルのファイルシステムには触る(lstat・readlink)ので FileSystem の上で。**
-    static func resolvedWithoutTouchingRemoteVolumes(_ path: String, mountTable: MountTable) -> String? {
+    static func resolvedWithoutTouchingRemoteVolumes(_ path: String, mountTable: VolumeTable) -> String? {
         guard path.hasPrefix("/") else { return nil }
         // 窓口 B のリンクの解き方(`ItemFacts.resolvingLinks`)に「ネットワーク上のボリュームに入る段には触れない」を渡す。
         // 2026-12-13 まではここに自前の解き方があった(段の上限 40。カーネルの上限が 32 なので、届くのは同じ所まで)。
         guard case .target(let resolved) = ItemFacts.resolvingLinks(
-            URL(filePath: path), mayRead: { !mountTable.isRemote(path: $0.path(percentEncoded: false)) }
+            URL(filePath: path), mayRead: { !mountTable.traits(ofPath: $0.path(percentEncoded: false)).mayStall }
         ).outcome else { return nil }
-        return MountTable.normalized(resolved.path(percentEncoded: false))
+        return PlaceKey.trimmingTrailingSlashes(resolved.path(percentEncoded: false))
     }
 
     struct Alias: Equatable {
@@ -77,7 +77,7 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
     ///   - pendingRoots: 書き方をまだ調べている根の行のパス。その配下の行は、調べ終えるまで見張らない(調べ終えたら作り直す)。
     ///   - mountTable: 解いたパスがネットワーク上なら見張らない(根の書き方を調べた後にマウントされた場合の保険)。
     static func make(
-        rows: [String], roots: [RootSpellings], pendingRoots: Set<String> = [], mountTable: MountTable? = nil
+        rows: [String], roots: [RootSpellings], pendingRoots: Set<String> = [], mountTable: VolumeTable? = nil
     ) -> FileBrowserTreeWatchPlan {
         // 行ごとの解いたパス: いちばん深い根の解いたパス + 根より下の部分(子の行はリンクを出さないので、根の部分だけ解けばよい)。
         // いちばん深い根が見張れない・まだ調べている根なら、その行は見張らない(nil)。
@@ -85,14 +85,14 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
         let deepestFirst = rootPaths.sorted { $0.count > $1.count }
         let spellingsByRow = Dictionary(roots.map { ($0.rowPath, $0) }, uniquingKeysWith: { first, _ in first })
         func resolved(_ row: String) -> String? {
-            guard let rootPath = deepestFirst.first(where: { MountTable.path(row, isAtOrUnder: $0) }) else { return row }
+            guard let rootPath = deepestFirst.first(where: { PlaceKey.path(row, isAtOrUnder: $0) }) else { return row }
             guard let root = spellingsByRow[rootPath], root.isWatchable else { return nil }
             let path = replacingPrefix(root.rowPath, with: root.resolvedPath, in: row)
-            if let mountTable, mountTable.isRemote(path: path) { return nil }
+            if let mountTable, mountTable.traits(ofPath: path).mayStall { return nil }
             return path
         }
         var watched: [String] = []
-        for path in Set(rows.compactMap(resolved)).sorted() where !watched.contains(where: { MountTable.path(path, isAtOrUnder: $0) }) {
+        for path in Set(rows.compactMap(resolved)).sorted() where !watched.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) {
             watched.append(path)
         }
         let aliases = roots.filter { $0.isWatchable && PlaceKey(path: $0.resolvedPath) != PlaceKey(path: $0.rowPath) }

@@ -148,7 +148,7 @@ struct ItemRecords {
     /// 「同じボリュームなら同じ値、違えば分からない」の決まりで、ここに 1 つにした。
     /// - Parameter locators: 付け替え先で求め直した手がかり(あれば置き換える。`BookRelocationPlan.locators`)。
     /// - Parameter mounts: ボリュームの判定に使うマウントの表(`getmntinfo` の写しを読むだけで、ファイルには触れない)。
-    func rekey(_ moves: [String: String], locators: [String: BookRowAnchors] = [:], mounts: MountTable = .current()) {
+    func rekey(_ moves: [String: String], locators: [String: BookRowAnchors] = [:], mounts: VolumeTable = FileSystem.volumes()) {
         guard !moves.isEmpty else { return }
         // 先に全部を引いてから書き換える(入れ替え `A→B, B→A` で、書き換えた行を引き直さないように)。引くのは窓口の鍵の索引で、
         // 古い鍵と新しい鍵の 2 回だけ(フォルダの移動で千冊が動いても、1 冊ごとに表をなめない)。

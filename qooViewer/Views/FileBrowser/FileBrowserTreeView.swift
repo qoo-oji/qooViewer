@@ -346,7 +346,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private var includesHidden = false
         private var isApplyingSelection = false
         private let menuBuilder = FileBrowserMenuBuilder()
-        private var volumeObservers: [NSObjectProtocol] = []
+        private var volumeObservation: AnyCancellable?
         private var volumeLoadGeneration = 0
         /// ボリュームの一覧を 1 度読み終えたか(それまではボリュームの配下へ開けない)。
         private var hasLoadedVolumes = false
@@ -416,21 +416,15 @@ struct FileBrowserTreeView: NSViewRepresentable {
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.reloadRemoteExpandedRows() }
             }
-            let center = NSWorkspace.shared.notificationCenter
-            for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification,
-                         NSWorkspace.didRenameVolumeNotification] {
-                volumeObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.reloadVolumes() }
-                })
+            volumeObservation = FileSystem.volumeChanges([.mounted, .unmounted, .renamed]).sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.reloadVolumes() }
             }
         }
 
         func stop() {
             hasStarted = false
             stopNetworkServers()
-            let center = NSWorkspace.shared.notificationCenter
-            volumeObservers.forEach(center.removeObserver)
-            volumeObservers.removeAll()
+            volumeObservation = nil
             if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
             activationObserver = nil
             watcher?.tearDown()
@@ -453,8 +447,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 guard let self else { return }
                 self.watchUpdateScheduled = false
                 guard let watcher = self.watcher else { return }
-                let mounts = MountTable.current()
-                let mountPoints = mounts.entries.map(\.mountPoint)
+                let mounts = FileSystem.volumes()
+                let mountPoints = mounts.all.map(\.rootPath)
                 if mountPoints != self.rootSpellingsMountPoints {
                     // マウントされた・外れた共有の上へリンクが向くようになったかもしれない。調べ直す(調べている最中の結果も捨てる)。
                     self.rootSpellingsMountPoints = mountPoints
@@ -477,7 +471,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         }
 
         /// 根の書き方を FileSystem の上で調べ、覚えてから見張りを作り直す(`scheduleWatchUpdate`)。同じ根を重ねて調べない。
-        private func resolveRootSpellings(_ rootPaths: [String], mounts: MountTable) {
+        private func resolveRootSpellings(_ rootPaths: [String], mounts: VolumeTable) {
             rootsBeingResolved.formUnion(rootPaths)
             let generation = rootSpellingsGeneration
             Task { @MainActor [weak self] in
@@ -505,13 +499,13 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// 開いている(子を読む)ローカルの行のパスと、そのうち根の行(ボリューム・ホーム・よく使う項目)のパス。
         /// **ネットワーク上の行は含めない**(FSEvents はそこでは飛ばず、応答しない共有では生成が 30 秒塞ぐ。
         /// そちらはアクティブ化の `reloadRemoteExpandedRows` が追いつかせる。2026-09-14 の監査の 4)。
-        private func expandedLocalRows(mounts: MountTable) -> (rows: [String], roots: [String]) {
+        private func expandedLocalRows(mounts: VolumeTable) -> (rows: [String], roots: [String]) {
             guard let outline else { return ([], []) }
             var rows: [String] = []
             var roots: [String] = []
             for row in 0..<outline.numberOfRows {
                 guard let node = outline.item(atRow: row) as? Node, node.loadsChildren, let url = node.url,
-                      outline.isItemExpanded(node), !mounts.isRemote(url)
+                      outline.isItemExpanded(node), !mounts.traits(of: url).mayStall
                 else { continue }
                 let path = FileBrowserState.id(for: url)
                 rows.append(path)
@@ -532,7 +526,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 // **URL を作らずに文字列で親を求める**(2026-09-14 の 2 回目の監査 17)。`URL(fileURLWithPath:)` は `isDirectory:` を
                 // 渡さないとパスを stat するので、ダウンロードが続くフォルダでは FSEvents のパスごとにメインの上で stat が走っていた。
                 // 行の id は末尾の / を持たないパス(FileBrowserState.id(for:))なので、揃えて比べられる。
-                let path = MountTable.normalized(event.path)
+                let path = PlaceKey.trimmingTrailingSlashes(event.path)
                 for spelling in watchPlan.rowPaths(forEventPath: path) {
                     ids.insert(spelling)
                     ids.insert((spelling as NSString).deletingLastPathComponent)
@@ -550,13 +544,13 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// なる。以前は許可の後も、たたんで開き直すまで空だった。ネットワーク上の閉じた行は調べない(`reprobe` の決まり)。
         private func reloadRowsAfterAccessChange() {
             guard let outline else { return }
-            let mounts = MountTable.current()
+            let mounts = FileSystem.volumes()
             var collapsed: [Node] = []
             for row in 0..<outline.numberOfRows {
                 guard let node = outline.item(atRow: row) as? Node, node.loadsChildren, let url = node.url else { continue }
                 if outline.isItemExpanded(node) {
                     if node.children?.isEmpty == true { loadChildren(of: node) }
-                } else if node.hasSubfolders == nil, !mounts.isRemote(url) {
+                } else if node.hasSubfolders == nil, !mounts.traits(of: url).mayStall {
                     collapsed.append(node)
                 }
             }
@@ -566,11 +560,11 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// 共有の上の開いている行を読み直す(FSEvents が当てにならない。型コメント「外での変更」)。
         private func reloadRemoteExpandedRows() {
             guard let outline else { return }
-            let mounts = MountTable.current()
+            let mounts = FileSystem.volumes()
             var ids = Set<String>()
             for row in 0..<outline.numberOfRows {
                 guard let node = outline.item(atRow: row) as? Node, node.loadsChildren, let url = node.url,
-                      outline.isItemExpanded(node), mounts.isRemote(url)
+                      outline.isItemExpanded(node), mounts.traits(of: url).mayStall
                 else { continue }
                 ids.insert(FileBrowserState.id(for: url))
             }
@@ -969,7 +963,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             volumeLoadGeneration += 1
             let mine = volumeLoadGeneration
             Task { [weak self] in
-                let volumes = await FileSystem.run { _ in FileBrowserListing.volumeEntries(mountTable: .current()) }
+                let volumes = await FileSystem.run { _ in FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes()) }
                 guard let self, let outline = self.outline, self.volumeLoadGeneration == mine else { return }
                 self.unmountableMountPoints = Set(volumes.filter(\.isUnmountable).map { $0.url.standardizedFileURL.path })
                 let sorted = volumes.sorted { lhs, rhs in
@@ -1014,7 +1008,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 guard let node = outline.item(atRow: row) as? Node, node.loadsChildren, let url = node.url else { continue }
                 let id = FileBrowserState.id(for: url)
                 let isChanged = folderIDs?.contains(id) ?? true
-                    || subtrees.contains { MountTable.path(id, isAtOrUnder: $0) }
+                    || subtrees.contains { PlaceKey.path(id, isAtOrUnder: $0) }
                 if outline.isItemExpanded(node) {
                     // 親として並びだけ変わりうる行は、開いているときだけ読み直す(閉じた行の三角の有無は変わらない)。
                     if isChanged || parentIDs.contains(id), node.children != nil { loadChildren(of: node) }
@@ -1105,7 +1099,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                     folders = try await FileSystem.run { _ in
                         // 三角のための問い合わせは、子を読むこの 1 回にまとめる(行を描くたびに調べない)。
                         // **ネットワーク越しでは調べない**(子の数だけ往復する)。マウント表はファイルシステムに触らない。
-                        let probes = !MountTable.current().isRemote(url)
+                        let probes = !FileSystem.volumes().traits(of: url).mayStall
                         return try FileBrowserListing.entries(in: url, includesHidden: includesHidden, foldersOnly: true)
                             .filter(\.isNavigableFolder)
                             .map { ($0, probes ? DirectoryProbe.hasSubdirectory(at: $0.url, includesHidden: includesHidden) : nil) }
@@ -1211,8 +1205,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
             )
             node.childrenReadTicket = listing.readTicket
             // 新しく現れた子の三角は調べ直す(ネットワーク上では調べない ―― 子を読むときと同じ決まり)。
-            let mounts = MountTable.current()
-            reprobe(created.filter { $0.url.map { !mounts.isRemote($0) } ?? false })
+            let mounts = FileSystem.volumes()
+            reprobe(created.filter { $0.url.map { !mounts.traits(of: $0).mayStall } ?? false })
         }
 
         /// 行の子が持っている一覧の値(右ペインの一覧と比べる)。
@@ -1707,7 +1701,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 case .failed(let status) where status == EEXIST:
                     // もうマウントしてある共有だけを選んだ。そのボリュームへ移る(2026-10-25 のレビュー)。
                     // マウント先が見つからなければ何もしない(失敗の知らせは下の `.failed` と同じく macOS が出す)。
-                    if let existing = NetworkMountLookup.mountPoints(ofServer: server, in: .current()).first {
+                    if let existing = NetworkMountLookup.mountPoints(ofServer: server, in: FileSystem.volumes()).first {
                         self.state?.navigate(to: URL(filePath: existing, directoryHint: .isDirectory))
                     }
                 case .failed(let status) where status == NetworkVolumeConnectorPolicy.refusedStatus:

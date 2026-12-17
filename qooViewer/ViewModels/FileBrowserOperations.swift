@@ -319,7 +319,7 @@ final class FileBrowserOperations: ObservableObject {
             if !movers.isEmpty {
                 let candidates = movers
                 let locked = await FileSystem.run { _ in
-                    let mounts = MountTable.current()
+                    let mounts = FileSystem.volumes()
                     return candidates.filter { FileOperationService.movingIsBlockedByLock($0, to: folder, mounts: mounts) }
                 }
                 if !locked.isEmpty {
@@ -429,7 +429,7 @@ final class FileBrowserOperations: ObservableObject {
             // 画面は淡色にしている ―― `FileBrowserActions.canChange`。消すエンジンも断る)。ゴミ箱の無い共有のマウントポイントを
             // 「ゴミ箱に入れる」も、ここで止まる。
             let mountPoints = await FileSystem.run { _ in
-                let mounts = MountTable.current()
+                let mounts = FileSystem.volumes()
                 return remaining.filter { FileOperationService.containsMountPoint($0, mounts: mounts) }
             }
             if let volume = mountPoints.first {

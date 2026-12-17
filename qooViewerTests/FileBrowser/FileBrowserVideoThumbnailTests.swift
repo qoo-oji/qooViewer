@@ -254,7 +254,7 @@ struct FileBrowserVideoThumbnailTests {
             await sweep(warmer, roots: [fixture.root])
         }
         #expect(report?.generated.map(\.lastPathComponent) == ["open.mp4"])
-        let key = try #require(FileBrowserThumbnailKey.ofVideo(hidden, mountTable: MountTable.current()))
+        let key = try #require(FileBrowserThumbnailKey.ofVideo(hidden, mountTable: FileSystem.volumes()))
         #expect(await !fixture.disk.contains(key))
     }
 
@@ -268,7 +268,7 @@ struct FileBrowserVideoThumbnailTests {
 
         let report = try #require(await sweep(warmer, roots: [fixture.root]))
         #expect(report.generated.map(\.lastPathComponent) == ["a.mp4", "b.mp4"])
-        let key = try #require(FileBrowserThumbnailKey.ofVideo(first, mountTable: MountTable.current()))
+        let key = try #require(FileBrowserThumbnailKey.ofVideo(first, mountTable: FileSystem.volumes()))
         #expect(await fixture.disk.contains(key))
 
         warmer.restart()
@@ -358,7 +358,7 @@ struct FileBrowserVideoThumbnailTests {
         try fixture.video("open.mp4")
         try fixture.video("Desktop/inside.mp4")
         try fixture.video("Desktop/Movies/deeper.mp4")
-        let desktop = MountTable.normalized(fixture.root.appendingPathComponent("Desktop").path)
+        let desktop = PlaceKey.trimmingTrailingSlashes(fixture.root.appendingPathComponent("Desktop").path)
 
         let fromAbove = FileBrowserVideoThumbnailWarmer.videoFiles(
             under: fixture.root, protectedPrefixes: [desktop], isRemote: { _ in false }, secretFolders: .init([])

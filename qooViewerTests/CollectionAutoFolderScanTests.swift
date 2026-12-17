@@ -368,7 +368,7 @@ struct CollectionAutoFolderScanTests {
         let probe = { (accessible: Bool) in
             CollectionStore.SyncFolderProbe(path: folder.path, recordedVolume: nil, isAccessible: accessible, bookmark: nil)
         }
-        let volumes = ItemStatus.Volumes(mounts: MountTable.current(), mountedVolumeUUIDs: [])
+        let volumes = ItemStatus.Volumes(mounts: FileSystem.volumes(), mountedVolumeUUIDs: [])
         #expect(CollectionStore.syncFolderStatus(probe(true), volumes: volumes) == .present)
         #expect(CollectionStore.syncFolderStatus(probe(false), volumes: volumes) == .unknown)
     }

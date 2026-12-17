@@ -87,7 +87,7 @@ struct ItemStatusTests {
         let temporary = try TemporaryDirectory("item-status-link")
         let link = temporary.file("link")
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: temporary.file("nowhere").path)
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
 
         #expect(ItemStatus.judgePath(link, mounts: mounts) == .absent)
         #expect(ItemStatus.judgePath(link, mounts: mounts, followsLink: false) == .present(link))
@@ -187,7 +187,7 @@ struct ItemStatusTests {
     @Test("記録に UUID があっても、ネットワークのボリュームの上ならマウントの一覧で繋がりを見る(2026-12-13 の見直し)")
     func aRemoteVolumeWithAUUIDIsJudgedByTheMountTable() {
         let share = "/Volumes/qooViewer-share-\(UUID().uuidString)"
-        let mounts = MountTable(entries: [
+        let mounts = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/disk3s1s1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: share, mountedFrom: "//user@nas._smb._tcp.local/share", fileSystemType: "smbfs",
                   isLocal: false, isHiddenFromBrowsing: false),
@@ -232,7 +232,7 @@ struct ItemStatusTests {
 
     @Test("パスだけの判定も同じ口で 4 通りに分かれ、リンクをたどるかを口へ渡す")
     func pathJudgementThroughTheProbe() throws {
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         let temporary = try TemporaryDirectory("item-status-path-probe")
         let url = temporary.file("x")
         let seen = Recorder()
@@ -261,7 +261,7 @@ struct ItemStatusTests {
         let temporary = try TemporaryDirectory("item-status-folder")
         let folder = try temporary.directory("shelf")
         let here = URL(filePath: folder.path, directoryHint: .isDirectory)
-        let volume = try #require(MountTable.current().volumeIdentifier(folder))
+        let volume = try #require(FileSystem.volumes().volumeIdentifier(of: folder))
 
         // 1. 繋がっていない・記録したボリュームがその位置に無い(在っても見ない)。
         #expect(Self.judgeFolder("/Volumes/qooViewer-not-mounted-\(UUID().uuidString)/shelf") == .volumeNotConnected)

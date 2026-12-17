@@ -600,7 +600,7 @@ final class FileBrowserState: ObservableObject {
     var linkTargetProtectedPrefixes: [String] = DirectoryProbe.protectedPrefixes
     var linkTargetCategoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
     /// リンクの先を解くときのマウント表(**テストのための口**: 作業フォルダをネットワーク越しに見立てる)。
-    var linkTargetMountTable: () -> MountTable = MountTable.current
+    var linkTargetMountTable: () -> VolumeTable = FileSystem.volumes
 
     /// 開くときに解き直した先を控えに入れる(`FileBrowserActions.openLink`。淡色の判定を今の先に合わせる。監査 FBU-2)。
     func noteLinkTarget(_ target: FileBrowserLinkResolver.Target?, for entry: FileBrowserEntry) {
@@ -644,7 +644,7 @@ final class FileBrowserState: ObservableObject {
         // FileSystem の閉包へ渡すので配列にする(lazy の列は閉包を抱える。レビュー 2026-09-29)。
         let pending: [(key: String, url: URL)] = links.compactMap {
             let key = Self.linkKey(for: $0)
-            guard !mountTable.isRemote($0.url) else { return nil }
+            guard !mountTable.traits(of: $0.url).mayStall else { return nil }
             return (key, $0.url)
         }
         guard !pending.isEmpty else { return }
@@ -1088,7 +1088,7 @@ final class FileBrowserState: ObservableObject {
                     outcome = .failure(FileBrowserLoadError.classify(error, folder: folder))
                 }
             } else {
-                outcome = .success(await FileSystem.run { _ in sort.sorted(FileBrowserListing.volumeEntries(mountTable: .current())) })
+                outcome = .success(await FileSystem.run { _ in sort.sorted(FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes())) })
             }
             guard let self, self.generation == mine else { return }
             switch outcome {
@@ -1660,7 +1660,7 @@ final class FileBrowserState: ObservableObject {
     /// 30 秒塞ぐ ―― FolderChangeWatcher の型コメント)。その代わりはアクティブ化とボリュームの着脱での読み直し。
     private func updateWatcher() {
         var paths: Set<String> = []
-        if isVisible, let currentFolder, !MountTable.current().isRemote(currentFolder) {
+        if isVisible, let currentFolder, !FileSystem.volumes().traits(of: currentFolder).mayStall {
             paths = [currentFolder.path]
             // リンクの解決はメインの外で(2026-10-11 の規約監査 ―― 以前はフォルダを移るたびにメインで解いていた。ネットワークの判定は
             // 解く前のパスなので、ネットワークボリュームを指すローカルのリンクを辿ると先で止まりえた)。解き終えるまでは文字列だけで
@@ -1696,14 +1696,8 @@ final class FileBrowserState: ObservableObject {
         let windowKey = NotificationCenter.default
             .publisher(for: NSWindow.didBecomeKeyNotification)
             .sink { [weak self] _ in self?.refreshPasteboardState() }
-        let workspace = NSWorkspace.shared.notificationCenter
-        let volumes = Publishers.MergeMany(
-            workspace.publisher(for: NSWorkspace.didMountNotification),
-            workspace.publisher(for: NSWorkspace.didUnmountNotification),
-            workspace.publisher(for: NSWorkspace.didRenameVolumeNotification)
-        )
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in self?.handleFolderChanged() }
+        let volumes = FileSystem.volumeChanges([.mounted, .unmounted, .renamed])
+            .sink { [weak self] _ in self?.handleFolderChanged() }
         systemObservations = [appActive, windowKey, volumes]
         refreshPasteboardState()
     }
@@ -1759,9 +1753,9 @@ final class FileBrowserState: ObservableObject {
     }
 
     /// 親フォルダ。ボリュームのルート(と`/`)の親はコンピュータ(nil)。
-    nonisolated static func parent(of url: URL, mountTable: MountTable = .current()) -> URL? {
-        let path = MountTable.normalized(url.path)
-        if path == "/" || mountTable.entries.contains(where: { !$0.isHiddenFromBrowsing && $0.mountPoint == path }) {
+    nonisolated static func parent(of url: URL, mountTable: VolumeTable = FileSystem.volumes()) -> URL? {
+        let path = PlaceKey.trimmingTrailingSlashes(url.path)
+        if path == "/" || mountTable.browsable.contains(where: { $0.rootPath == path }) {
             return nil
         }
         return folderURL(url.deletingLastPathComponent())

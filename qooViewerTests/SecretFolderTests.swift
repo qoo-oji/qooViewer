@@ -309,7 +309,7 @@ extension SecretFolderTests {
         let cache = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
         let url = temporary.file("item.cbz")
         try Data([0x50, 0x4b]).write(to: url)
-        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: MountTable.current()))
+        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: FileSystem.volumes()))
         await cache.store(Data([0xff, 0xd8]), for: key, recording: .discarded)
         #expect(await !cache.contains(key))
         await cache.store(Data([0xff, 0xd8]), for: key, recording: .kept)
@@ -509,7 +509,7 @@ extension SecretFolderTests {
         let book = shelf.appendingPathComponent("item.cbz")
         try zip.write(to: book)
         let entry = try #require(try FileBrowserListing.entries(in: shelf).first { $0.url.lastPathComponent == "item.cbz" })
-        let key = try #require(FileBrowserThumbnailKey.of(book, mountTable: MountTable.current()))
+        let key = try #require(FileBrowserThumbnailKey.of(book, mountTable: FileSystem.volumes()))
         func provider(_ name: String) -> (FileBrowserThumbnailProvider, FileBrowserThumbnailDiskCache) {
             let cache = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file(name)))
             // 一時フォルダはコンテナの中で既定では保護下なので、規則の一覧は空にする(FileBrowserThumbnailTests と同じ)。

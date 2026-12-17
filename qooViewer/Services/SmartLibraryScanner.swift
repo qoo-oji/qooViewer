@@ -50,12 +50,12 @@ nonisolated enum SmartLibraryScanner {
     /// フォルダの本が章ごとの別の本になった(CI のサンドボックス無しのテストホストで落ちて分かった。手元はコンテナの `tmp/` で素通り)。
     /// 本の id は利用者が登録した綴りのほうに揃える(保存データ・ほかの画面のパスと一致させる)。起点が解決できなければ何もしない。
     static func pathRespeller(root: String) -> (String) -> String {
-        let spelled = MountTable.normalized(root)
+        let spelled = PlaceKey.trimmingTrailingSlashes(root)
         // リンクの解決は窓口 B(2026-12-13 までは `realpath`)。起点が無ければ何もしない(`realpath` と同じ)。
         guard FileManager.default.fileExists(atPath: spelled),
               case .target(let resolvedURL) = ItemFacts.resolvingLinks(URL(filePath: spelled)).outcome
         else { return { $0 } }
-        let enumerated = MountTable.normalized(resolvedURL.path(percentEncoded: false))
+        let enumerated = PlaceKey.trimmingTrailingSlashes(resolvedURL.path(percentEncoded: false))
         guard enumerated != spelled else { return { $0 } }
         return { path in PlaceKey.respell(path, from: enumerated, to: spelled) ?? path }
     }
@@ -65,16 +65,16 @@ nonisolated enum SmartLibraryScanner {
         var result = Result()
         var seen = Set<String>()
         var visited = 0
-        let mountTable = MountTable.current()
+        let mountTable = FileSystem.volumes()
         // 起点どうしが入れ子なら、外側だけを歩く。
-        let normalizedRoots = Array(Set(roots.map(MountTable.normalized))).sorted()
+        let normalizedRoots = Array(Set(roots.map(PlaceKey.trimmingTrailingSlashes))).sorted()
         let outermost = normalizedRoots.filter { root in
-            !normalizedRoots.contains { $0 != root && MountTable.path(root, isAtOrUnder: $0) }
+            !normalizedRoots.contains { $0 != root && PlaceKey.path(root, isAtOrUnder: $0) }
         }
         for root in outermost {
             if Cancellation.isRequestedInCurrentScope { break }
             // 起点がすでに保護下なら、その中は許す(利用者が選んだ)。
-            let skips = protectedPrefixes.filter { !MountTable.path(root, isAtOrUnder: $0) }
+            let skips = protectedPrefixes.filter { !PlaceKey.path(root, isAtOrUnder: $0) }
             scan(root: root, skipping: skips, mountTable: mountTable, visited: &visited, seen: &seen, into: &result)
             if result.isTruncated { break }
         }
@@ -104,7 +104,7 @@ nonisolated enum SmartLibraryScanner {
         }
     }
 
-    private static func scan(root: String, skipping protectedPrefixes: [String], mountTable: MountTable, visited: inout Int,
+    private static func scan(root: String, skipping protectedPrefixes: [String], mountTable: VolumeTable, visited: inout Int,
                              seen: inout Set<String>, into result: inout Result) {
         let rootURL = URL(fileURLWithPath: root, isDirectory: true)
         guard let enumerator = FileManager.default.enumerator(
@@ -126,9 +126,9 @@ nonisolated enum SmartLibraryScanner {
                 break
             }
             let values = try? url.resourceValues(forKeys: Set(keys))
-            let path = respell(MountTable.normalized(url.path))
+            let path = respell(PlaceKey.trimmingTrailingSlashes(url.path))
             if values?.isDirectory == true, values?.isPackage != true {
-                if enumerator.level > maxDepth || protectedPrefixes.contains(where: { MountTable.path(path, isAtOrUnder: $0) }) {
+                if enumerator.level > maxDepth || protectedPrefixes.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) {
                     enumerator.skipDescendants()
                     continue
                 }
@@ -155,11 +155,11 @@ nonisolated enum SmartLibraryScanner {
         // 本のフォルダの決まりはアプリのほかの所と同じ(ShelfFolderResolver の規則 1・2。2026-09-22 の監査 ―― 以前は直下に画像のある
         // フォルダだけを本にし、章ごとに画像フォルダを分けた本を章ごとの別の本として並べていた): 直下に画像がある(規則 1)か、
         // 直下に画像も本のファイルも無く、直下に画像フォルダがある(規則 2)。いちばん外側のものが本。
-        let normalizedRoot = MountTable.normalized(root)
+        let normalizedRoot = PlaceKey.trimmingTrailingSlashes(root)
         var candidates = imageFolders
         for folder in imageFolders {
-            let parent = MountTable.normalized((folder as NSString).deletingLastPathComponent)
-            guard parent != normalizedRoot, MountTable.path(parent, isAtOrUnder: normalizedRoot),
+            let parent = PlaceKey.trimmingTrailingSlashes((folder as NSString).deletingLastPathComponent)
+            guard parent != normalizedRoot, PlaceKey.path(parent, isAtOrUnder: normalizedRoot),
                   !imageFolders.contains(parent), !bookFileFolders.contains(parent) else { continue }
             candidates.insert(parent)
         }
@@ -168,10 +168,10 @@ nonisolated enum SmartLibraryScanner {
         // 1 つずつ比べると 2 乗になる。2026-09-23 の 3 回目の監査の低 ―― 下の書庫の除外も同じ)。
         var bookFolders: [String] = []
         var bookFolderSet = Set<String>()
-        for folder in sortedImageFolders where !MountTable.path(folder, isAtOrUnderAnyOf: bookFolderSet) {
+        for folder in sortedImageFolders where !PlaceKey.path(folder, isAtOrUnderAnyOf: bookFolderSet) {
             if Cancellation.isRequestedInCurrentScope { return }
             bookFolders.append(folder)
-            bookFolderSet.insert(MountTable.normalized(folder))
+            bookFolderSet.insert(PlaceKey.trimmingTrailingSlashes(folder))
         }
         // 本にしたものだけ、表紙の鍵を作る(1 冊に 1 回の lstat。ネットワークでもフォルダを列挙した直後は属性のキャッシュに載っている)。
         for folder in bookFolders where seen.insert(folder).inserted {
@@ -182,7 +182,7 @@ nonisolated enum SmartLibraryScanner {
         }
         // 本のフォルダの中にある書庫・PDF・EPUB は、そのフォルダの本のページ(BookLoader はフォルダの本の中の書庫も読み込む)なので、
         // 別の本として重ねて並べない(2026-09-22 の監査。以前は「フォルダの本は画像だけを読む」として 1 冊ずつ数えていたが、誤り)。
-        for var file in files where !MountTable.path(file.path, isAtOrUnderAnyOf: bookFolderSet)
+        for var file in files where !PlaceKey.path(file.path, isAtOrUnderAnyOf: bookFolderSet)
             && seen.insert(file.path).inserted {
             file.thumbnailKey = FileBrowserThumbnailKey.of(URL(fileURLWithPath: file.path, isDirectory: false), mountTable: mountTable)
             result.books.append(file)

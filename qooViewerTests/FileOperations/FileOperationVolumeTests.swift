@@ -68,7 +68,7 @@ struct FileOperationVolumeTests {
         try FileManager.default.createDirectory(at: inner.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("2".utf8).write(to: inner)
         FileOperationService.setLocked(inner, true)
-        #expect(FileOperationService.movingIsBlockedByLock(folder, to: volume.url, mounts: .current()))
+        #expect(FileOperationService.movingIsBlockedByLock(folder, to: volume.url, mounts: FileSystem.volumes()))
 
         await #expect(throws: FileOperationError.itemLocked(folder)) {
             _ = try await service.move([folder], to: volume.url, options: .init(conflictPolicy: .ask))
@@ -187,7 +187,7 @@ struct FileOperationVolumeTests {
         let link = temporary.file("LinkToVolume")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: external)
         let local = try temporary.directory("Local")
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         let throughLink = link.appendingPathComponent("a.cbz")
         #expect(mounts.areOnSameVolume(throughLink, local), "文字列だけなら同じボリュームに見える")
         #expect(!FileOperationService.isOnSameVolume(throughLink, local, mounts: mounts))

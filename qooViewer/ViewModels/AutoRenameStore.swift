@@ -77,11 +77,11 @@ final class AutoRenameStore: ObservableObject {
         let known = records.anchorsNow(for: Array(legacy.keys))
         let wanted = legacy.filter { known[$0.key]?.bookmarkData == nil }
         let created = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [String: Data] in
-            let mounts = MountTable.current()
+            let mounts = FileSystem.volumes()
             var created: [String: Data] = [:]
             for (path, oldData) in wanted {
                 let url = URL(fileURLWithPath: path, isDirectory: true)
-                guard !mounts.isOnAnUnmountedVolume(url), !mounts.isRemote(url) else { continue }
+                guard !mounts.isOnDisconnectedVolume(url), !mounts.traits(of: url).mayStall else { continue }
                 var isDirectory: ObjCBool = false
                 var source: URL?
                 if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
@@ -147,7 +147,7 @@ final class AutoRenameStore: ObservableObject {
     /// 確認の印は、付け替える前に確認済みだったなら新しいパスで付け直す(中身は同じなので、確認し直させない)。
     /// - Returns: 書き換えたか。
     @discardableResult
-    func relocateTargets(using change: FileSystemChange, mounts: MountTable = .current()) -> Bool {
+    func relocateTargets(using change: FileSystemChange, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
         guard !change.relocations.isEmpty else { return false }
         var changed = false
         var moves: [String: String] = [:]
@@ -200,7 +200,7 @@ final class AutoRenameStore: ObservableObject {
     func importBackup(rules importedRules: [AutoRenameRule], replacingExisting: Bool) -> Int {
         if replacingExisting { rules = [] }
         var added = 0
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         for imported in importedRules {
             guard canAddRule else { break }
             guard !rules.contains(where: { $0.id == imported.id }) else { continue }

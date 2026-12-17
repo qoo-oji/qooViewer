@@ -153,7 +153,7 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
     var id: UUID
     /// 揃えたパス(`PlaceKey.spelling(of:)`)。
     var path: String
-    /// **以前の置き場所(移行の元だけ。2026-12-13 から書かない)。** 登録したときのボリューム(`MountTable.volumeIdentifier`)は
+    /// **以前の置き場所(移行の元だけ。2026-12-13 から書かない)。** 登録したときのボリューム(`VolumeTable.volumeIdentifier`)は
     /// 対象フォルダの記録(窓口 C の `ItemRecord.mountVolume`)に置く。**「ボリュームは繋がっているのにフォルダが無い」の判定は、
     /// パスが載っているマウントの値がこれと一致したときだけ行う**(同じ名前の別のディスク・起動ボリュームに残った空の
     /// `/Volumes/X` を削除扱いにしない。§6.2)のは変わらない。`AutoRenameStore.init` が記録へ移して空にする。
@@ -208,7 +208,7 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
     /// `folder` の直下の項目がこの対象に含まれるか(対象そのもの、または「サブフォルダを含める」ときの配下のフォルダ)。
     func covers(folder: String) -> Bool {
         let folder = PlaceKey.spelling(of: folder)
-        return folder == path || (includesSubfolders && MountTable.path(folder, isAtOrUnder: path))
+        return folder == path || (includesSubfolders && PlaceKey.path(folder, isAtOrUnder: path))
     }
 }
 

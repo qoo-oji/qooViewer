@@ -53,7 +53,7 @@ struct FileBrowserThumbnailTests {
                 modificationDate: nil
             )
         }
-        func kind(_ entry: FileBrowserEntry, in current: String, mountTable: MountTable = MountTable(entries: [])) -> BookThumbnailer.Kind? {
+        func kind(_ entry: FileBrowserEntry, in current: String, mountTable: VolumeTable = VolumeTable(mounts: [])) -> BookThumbnailer.Kind? {
             FileBrowserThumbnailProvider.kind(
                 for: entry, currentFolder: URL(fileURLWithPath: current, isDirectory: true), mountTable: mountTable,
                 protectedPrefixes: prefixes, categoryPrefixes: categories
@@ -68,7 +68,7 @@ struct FileBrowserThumbnailTests {
         // 保護下でない場所。
         #expect(kind(folder("/opt/Book"), in: "/opt") == .folder)
         // ネットワーク越し。
-        let remote = MountTable(entries: [
+        let remote = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -91,7 +91,7 @@ struct FileBrowserThumbnailTests {
         let viaProvider = try #require(await provider.thumbnail(for: appEntry, kind: .application, pixelSize: 128))
         #expect(viaProvider.width == 128)
 
-        let remote = MountTable(entries: [
+        let remote = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/net/share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -107,7 +107,7 @@ struct FileBrowserThumbnailTests {
     // MARK: - 記号リンク・エイリアス(2026-09-29)
 
     // 既定引数(nonisolated な文脈)から参照するので nonisolated(CI の Xcode 26.6 はエラー、2026-09-29)。
-    private nonisolated static let localOnly = MountTable(entries: [
+    private nonisolated static let localOnly = VolumeTable(mounts: [
         .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
     ])
 
@@ -131,14 +131,14 @@ struct FileBrowserThumbnailTests {
         let support = "/Users/someone/Library/Application Support"
         let prefixes = [desktop, support]
         let categories: Set<String> = [desktop]
-        func resolved(_ url: URL, from current: URL?, mountTable: MountTable = Self.localOnly) -> URL? {
+        func resolved(_ url: URL, from current: URL?, mountTable: VolumeTable = Self.localOnly) -> URL? {
             FileBrowserLinkResolver.backgroundTarget(
                 of: url, currentFolder: current, mountTable: mountTable, protectedPrefixes: prefixes, categoryPrefixes: categories
             )
         }
         // 保護下でない場所の先。
         #expect(resolved(link, from: folder)?.path == target.path)
-        let remote = MountTable(entries: [
+        let remote = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -187,7 +187,7 @@ struct FileBrowserThumbnailTests {
 
         // 「場所の規則で断った」と「決められない」は別の結果(レビュー 2026-09-29: リストのアイコンは前者だけをボリュームの着脱まで覚える。
         // 区別しないと、先が一時的に無いエイリアスがこの起動の間ずっと種類のアイコンのままになる)。
-        func outcome(_ url: URL, mountTable: MountTable = Self.localOnly) -> FileBrowserLinkResolver.Outcome {
+        func outcome(_ url: URL, mountTable: VolumeTable = Self.localOnly) -> FileBrowserLinkResolver.Outcome {
             FileBrowserLinkResolver.backgroundOutcome(
                 of: url, currentFolder: folder, mountTable: mountTable, protectedPrefixes: prefixes, categoryPrefixes: categories
             )
@@ -283,7 +283,7 @@ struct FileBrowserThumbnailTests {
         try FileManager.default.createSymbolicLink(
             at: link, withDestinationURL: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true)
         )
-        let mountTable = MountTable.current()
+        let mountTable = FileSystem.volumes()
         let outcome = await FileSystem.run { _ in
             FileBrowserSystemIcon.renderAlias(at: link, currentFolder: folder, mountTable: mountTable, pixelSize: 64, protectedPrefixes: [])
         }
@@ -295,7 +295,7 @@ struct FileBrowserThumbnailTests {
         // 場所の規則で断ったものは「作れなかった」とは別(失敗として覚えない)。
         let toShare = folder.appendingPathComponent("to-share")
         try FileManager.default.createSymbolicLink(atPath: toShare.path, withDestinationPath: "/Volumes/Share")
-        let remoteTable = MountTable(entries: [
+        let remoteTable = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -318,7 +318,7 @@ struct FileBrowserThumbnailTests {
         #expect(provider.aliasTargetKind(for: entry) == .application)
         #expect(provider.cachedThumbnail(for: entry, kind: .alias, pixelSize: 128) != nil)
 
-        let remote = MountTable(entries: [
+        let remote = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/net/share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -598,7 +598,7 @@ struct FileBrowserThumbnailTests {
         let temporary = try TemporaryDirectory("thumb-key")
         let url = temporary.file("a.png")
         try PageImageFactory.png(number: 1).write(to: url)
-        let table = MountTable.current()
+        let table = FileSystem.volumes()
         let original = try #require(FileBrowserThumbnailKey.of(url, mountTable: table))
         let renamed = temporary.file("b.png")
         try FileManager.default.moveItem(at: url, to: renamed)
@@ -672,7 +672,7 @@ struct FileBrowserThumbnailTests {
         let url = folder.appendingPathComponent("book.cbz")
         try zip.write(to: url)
         let bookEntry = try entry(url, in: folder)
-        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: MountTable.current()))
+        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: FileSystem.volumes()))
         let disk = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
         _ = try #require(await FileBrowserThumbnailProvider(diskCache: disk).thumbnail(for: bookEntry, kind: .archive, pixelSize: 128))
 
@@ -746,7 +746,7 @@ struct FileBrowserThumbnailTests {
         try zip.write(to: url)
         let bookEntry = try entry(url, in: folder)
         let disk = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
-        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: MountTable.current()))
+        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: FileSystem.volumes()))
 
         let privateProvider = FileBrowserThumbnailProvider(diskCache: disk)
         #expect(await privateProvider.thumbnail(for: bookEntry, kind: .archive, pixelSize: 128, savesToDisk: false) != nil)

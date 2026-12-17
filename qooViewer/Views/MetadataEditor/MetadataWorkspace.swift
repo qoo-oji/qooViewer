@@ -512,7 +512,7 @@ final class MetadataWorkspace {
     /// 行の形を DB へ書き、メタデータ生成に読み直してもらう。値は、ロックを掛けた本(`lockValues`)なら見えている値、
     /// ほかは DB の今の値のまま(ロックしていない本の値はメタデータ生成が書く)。
     private func commit(_ ids: some Sequence<String>, lockValues: [String: BookMetadataValues] = [:]) {
-        var mounts: MountTable?
+        var mounts: VolumeTable?
         let sorted = Set(ids).sorted()
         // 手がかりはメインの外で作って後から入れる(`BookMetadataStore.fillLocators`。2026-09-23 の 3 回目の監査の低: 「すべて選択」
         // してロックすると、数千冊ぶんのブックマークの作成と stat をメインで行っていた。そのときは 20 冊までをその場(メイン)で
@@ -533,9 +533,9 @@ final class MetadataWorkspace {
                 // `URL(fileURLWithPath:)`(isDirectory 無し)はフォルダかどうかを lstat する ―― 下のネットワークの判定より前に触っていた
                 // (2026-10-06 の応答性の点検 R3-6)。パスから作るだけにする。
                 let url = URL(filePath: target)
-                if mounts == nil { mounts = MountTable.current() }
+                if mounts == nil { mounts = FileSystem.volumes() }
                 // 手がかりが足りているか(項目ごとの記録 ―― 窓口 C)は、下の仕事の中で確かめる。
-                if let mounts, !mounts.isOnAnUnmountedVolume(url), !mounts.isRemote(url) {
+                if let mounts, !mounts.isOnDisconnectedVolume(url), !mounts.traits(of: url).mayStall {
                     deferred.append(target)
                 }
             }

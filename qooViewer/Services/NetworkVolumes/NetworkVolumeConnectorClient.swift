@@ -165,30 +165,16 @@ nonisolated final class NetworkVolumeConnectorClient: NSObject, NetworkVolumeCon
 /// すでにマウントされているサーバの共有を探す(2026-10-25 のレビュー)。共有の選択で、もうマウントしてある共有だけを選ぶと
 /// NetFS は EEXIST を返すので、そのときは右ペインをマウント済みのボリュームへ移す。
 nonisolated enum NetworkMountLookup {
-    /// `server`(Bonjour のサービス名)の SMB の共有のマウント先(マウント表の順)。マウント元(`//[利用者@]ホスト/共有`)の
-    /// ホストが、Bonjour の名前(`<名前>._smb._tcp.local`)・`<名前>.local`・`<名前>` のどれかと同じもの(大文字小文字と百分率
+    /// `server`(Bonjour のサービス名)の SMB の共有のマウント先(マウント表の順)。共有のホスト(`VolumeInfo.server` ―― マウント元
+    /// `//[利用者@]ホスト/共有` から窓口が取り出したもの)が、Bonjour の名前(`<名前>._smb._tcp.local`)・`<名前>.local`・`<名前>` のどれかと同じもの(大文字小文字と百分率
     /// 符号化は畳んで比べる)。
-    static func mountPoints(ofServer server: String, in mountTable: MountTable) -> [String] {
+    static func mountPoints(ofServer server: String, in mountTable: VolumeTable) -> [String] {
         let wanted = Set([
             server + "." + NetworkVolumeConnectorPolicy.serviceType + ".local", server + ".local", server,
         ].map { $0.lowercased() })
-        return mountTable.entries.compactMap { entry in
-            guard entry.fileSystemType == "smbfs", let host = host(ofMountedFrom: entry.mountedFrom),
-                  wanted.contains(host.lowercased())
-            else { return nil }
-            return entry.mountPoint
+        return mountTable.all.compactMap { volume in
+            guard let host = volume.server, wanted.contains(host.lowercased()) else { return nil }
+            return volume.rootPath
         }
-    }
-
-    /// `//[利用者@]ホスト[:ポート]/共有` のホスト(百分率符号化を解いたもの)。形が違えば nil。
-    static func host(ofMountedFrom mountedFrom: String) -> String? {
-        guard mountedFrom.hasPrefix("//") else { return nil }
-        let rest = mountedFrom.dropFirst(2)
-        guard let slash = rest.firstIndex(of: "/") else { return nil }
-        var authority = rest[..<slash]
-        if let at = authority.lastIndex(of: "@") { authority = authority[authority.index(after: at)...] }
-        if let colon = authority.lastIndex(of: ":") { authority = authority[..<colon] }
-        guard !authority.isEmpty else { return nil }
-        return String(authority).removingPercentEncoding ?? String(authority)
     }
 }

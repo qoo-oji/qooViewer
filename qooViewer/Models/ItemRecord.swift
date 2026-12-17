@@ -29,7 +29,7 @@ nonisolated final class ItemRecord {
     var inodeNumber: Int64?
     var volumeDeviceNumber: Int64?
     var volumeUUID: String?
-    /// その項目が載っているのを見たボリューム(`MountTable.volumeIdentifier`: ローカルはボリューム UUID、共有はマウント元の要約)。
+    /// その項目が載っているのを見たボリューム(`VolumeTable.volumeIdentifier`: ローカルはボリューム UUID、共有はマウント元の要約)。
     /// 上の `volumeUUID` (ファイルノードの識別子の一部。共有では無いことが多い)とは別物で、「記録したボリュームがその位置に繋がっているか」
     /// の判定(同期フォルダ・自動リネームの対象フォルダ)だけに使う。鍵をボリュームの外へ付け替えると消える(`ItemRecords.rekey`)。
     /// 以前は `BookCollection.autoFolderVolume` と `AutoRenameTarget.volumeUUID` が機能ごとに写しを持っていた(2026-12-13 に統合)。

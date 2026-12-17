@@ -687,7 +687,7 @@ struct FileBrowserListView: NSViewRepresentable {
             let icons = FileBrowserListSystemIcons.shared
             if let cached = icons.cachedIcon(for: entry) { return cached }
             guard FileBrowserThumbnailProvider.kind(
-                for: entry, currentFolder: displayedFolder, mountTable: .current()
+                for: entry, currentFolder: displayedFolder, mountTable: FileSystem.volumes()
             ) == kind else { return typeIcon }
             let id = entry.id
             icons.load(entry, currentFolder: displayedFolder) { [weak self] image in

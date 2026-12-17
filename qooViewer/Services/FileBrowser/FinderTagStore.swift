@@ -95,17 +95,17 @@ nonisolated enum FinderTagStore {
     }
 
     /// `url` のリンク(途中の段も)を辿った本当の場所。ネットワーク越しの段に着いたら、**その段に触らずに** `.refused`。
-    private static func followingLinksOnLocalVolumes(_ url: URL, mounts: MountTable) -> FileBrowserLinkResolver.Outcome {
+    private static func followingLinksOnLocalVolumes(_ url: URL, mounts: VolumeTable) -> FileBrowserLinkResolver.Outcome {
         FileBrowserLinkResolver.followSymbolicLinks(url) { !NetworkVolumeReading.isOnNetworkVolume($0, mounts: mounts) }
     }
 
     /// リンクを辿るとネットワークボリュームに着くか。共有には触らない。
-    static func leadsToNetworkVolume(_ url: URL, mounts: MountTable = .current()) -> Bool {
+    static func leadsToNetworkVolume(_ url: URL, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
         followingLinksOnLocalVolumes(url, mounts: mounts) == .refused
     }
 
     /// 編集できるかの材料を読む(リンクは先の場所について)。
-    static func location(of url: URL, mounts: MountTable = .current()) -> Location {
+    static func location(of url: URL, mounts: VolumeTable = FileSystem.volumes()) -> Location {
         let real: URL
         switch followingLinksOnLocalVolumes(url, mounts: mounts) {
         case .target(let target): real = target
@@ -113,10 +113,10 @@ nonisolated enum FinderTagStore {
         // リンクの輪・読めないリンク。どこへ書くか決まらない。
         case .unresolvable: return Location(isOnNetworkVolume: false, isMountPoint: false, isUnwritable: true)
         }
-        let path = MountTable.normalized(real.path)
+        let path = PlaceKey.trimmingTrailingSlashes(real.path)
         let readOnlyVolume = (try? URL(filePath: path).resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
         return Location(
-            isOnNetworkVolume: false, isMountPoint: mounts.isMounted(path),
+            isOnNetworkVolume: false, isMountPoint: mounts.isMountPoint(path),
             isUnwritable: readOnlyVolume || access(path, W_OK) != 0
         )
     }
@@ -130,7 +130,7 @@ nonisolated enum FinderTagStore {
     ) throws -> [FinderTag] {
         // リンクは先へ書く(`getxattr` はリンクを辿るが、`NSURL` の書き込みはリンク自身へ向かうことがあるので揃える)。
         let target: URL
-        switch followingLinksOnLocalVolumes(url, mounts: .current()) {
+        switch followingLinksOnLocalVolumes(url, mounts: FileSystem.volumes()) {
         case .target(let real): target = real
         case .refused: throw WriteError.networkVolume
         case .unresolvable: throw WriteError.unreadable(.failed(ELOOP))

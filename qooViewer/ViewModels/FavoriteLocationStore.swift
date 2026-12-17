@@ -65,7 +65,7 @@ final class FavoriteLocationStore: ObservableObject {
         let previousIDs = Dictionary(items.map { ($0.path, $0.id) }, uniquingKeysWith: { first, _ in first })
         if replacingExisting { items = [] }
         var added = 0
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         for path in paths {
             let normalized = Self.path(for: URL(fileURLWithPath: path, isDirectory: true))
             guard !items.contains(where: { $0.path == normalized }),
@@ -138,7 +138,7 @@ final class FavoriteLocationStore: ObservableObject {
         var seen = Set<String>()
         var changed = false
         for item in items {
-            let path = change.relocatedPath(for: item.path).map(MountTable.normalized) ?? item.path
+            let path = change.relocatedPath(for: item.path).map(PlaceKey.trimmingTrailingSlashes) ?? item.path
             if path != item.path { changed = true }
             guard seen.insert(path).inserted else { continue }
             relocated.append(path == item.path ? item : Item(id: item.id, path: path))

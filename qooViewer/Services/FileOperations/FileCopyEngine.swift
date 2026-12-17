@@ -80,7 +80,7 @@ nonisolated enum FileCopyEngine {
             FileOperationService.removePartialWrite(at: staging)
             return outcome
         }
-        let trustsModificationDate = MountTable.current().isLocal(source)
+        let trustsModificationDate = FileSystem.volumes().traits(of: source).trustsModificationDate
         if MoveVerification.sourceWasModified(
             before: before, source: source, destination: staging, trustsModificationDate: trustsModificationDate
         ) {

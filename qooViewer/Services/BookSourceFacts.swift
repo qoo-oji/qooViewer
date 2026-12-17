@@ -77,7 +77,7 @@ nonisolated struct BookSourceFacts: Sendable {
 nonisolated struct BookRowAnchors: Sendable {
     var fileNodeIdentifier: FileNodeIdentifier?
     var bookmarkData: Data?
-    /// 載っているのを見たボリューム(`MountTable.volumeIdentifier`。`ItemRecord.mountVolume`)。同期フォルダ・自動リネームの対象フォルダの
+    /// 載っているのを見たボリューム(`VolumeTable.volumeIdentifier`。`ItemRecord.mountVolume`)。同期フォルダ・自動リネームの対象フォルダの
     /// 「記録したボリュームがその位置に繋がっているか」だけが使う。nil は「渡さない」(記録の値を変えない)。
     var mountVolume: String?
 

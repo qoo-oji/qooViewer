@@ -74,7 +74,7 @@ final class RecentFilesStore: ObservableObject {
     /// アプリがアクティブになったときに再検証するための監視トークン。
     private var activationObserver: NSObjectProtocol?
     /// ボリュームのマウント/アンマウントで再検証するための監視トークン(NSWorkspaceの通知)。
-    private var volumeObservers: [NSObjectProtocol] = []
+    private var volumeObservation: AnyCancellable?
     /// 付け替え(`BookRecordRelocator` が窓口で行を付け替えた後の知らせ)で一覧を作り直すための監視トークン。
     private var relocationObserver: NSObjectProtocol?
     /// 非同期の再検証(scheduleRefresh)が実行中かどうか。前回が終わらないうちに何本も
@@ -128,13 +128,8 @@ final class RecentFilesStore: ObservableObject {
                 self?.scheduleRefresh()
             }
         }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        volumeObservers = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification].map { name in
-            workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.scheduleRefresh()
-                }
-            }
+        volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleRefresh() }
         }
         // 本が移った(窓口が行を付け替えた後の知らせ)。一覧のパスを今の行から作り直す。
         relocationObserver = NotificationCenter.default.addObserver(
@@ -160,10 +155,6 @@ final class RecentFilesStore: ObservableObject {
         }
         if let relocationObserver {
             NotificationCenter.default.removeObserver(relocationObserver)
-        }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for observer in volumeObservers {
-            workspaceCenter.removeObserver(observer)
         }
     }
 
@@ -266,7 +257,7 @@ final class RecentFilesStore: ObservableObject {
     /// ―― 待つ間に別の本を頼んだので結果を捨てるときに、行だけが知らせなしで消えないように(2026-10-04 のレビューの R8a-3)。
     private func probeForOpening(_ entry: Entry) async -> Result<URL, OpenFailure> {
         // 繋がっていないボリュームは、マウントの一覧だけで分かるので I/O の前に答える(期限を待たせない)。
-        if MountTable.current().isOnAnUnmountedVolume(URL(fileURLWithPath: entry.path, isDirectory: false)) {
+        if FileSystem.volumes().isOnDisconnectedVolume(URL(fileURLWithPath: entry.path, isDirectory: false)) {
             return .failure(.volumeNotConnected)
         }
         // 記録にブックマークが無ければ、記録したパスだけで見る(裏の確かめ `revalidate` と同じ材料。2026-12-13 のレビューの H1b ――
@@ -709,7 +700,7 @@ final class RecentFilesStore: ObservableObject {
     ///
     /// **繋がっていないボリュームの本は確かめずに残す**(2026-09-22 の監査。以前は解決に失敗して落とし、外付けを外すと ――
     /// 外した知らせでもこの確認が走る ―― その上の本の履歴が永久に消えた。「確かめられない」は「無い」ではない。
-    /// 判定は MountTable だけで、パスには触らない)。ゴミ箱の中まで追ったものは落とす(ItemStatus.isInTrash)。
+    /// 判定は VolumeTable だけで、パスには触らない)。ゴミ箱の中まで追ったものは落とす(ItemStatus.isInTrash)。
     /// 結果の `bookmark` は「記録へ書く候補」: 移った先のパスで返すもの(記録は古いパスの鍵にあるので、新しいパスの鍵へも置く ――
     /// `finishRefresh` が記録の持たない鍵にだけ書く)。
     /// 記録したボリューム(記録のファイルノード識別子の UUID)が繋がっていなければ、繋がっていないボリュームの本として残す
@@ -719,7 +710,7 @@ final class RecentFilesStore: ObservableObject {
         let volumes = ItemStatus.Volumes.current()
         for item in probes {
             let keep = Verdict(oldPath: item.path, path: item.path, isDirectory: item.isDirectory, bookmark: nil)
-            if volumes.mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: item.path, isDirectory: false)) {
+            if volumes.mounts.isOnDisconnectedVolume(URL(fileURLWithPath: item.path, isDirectory: false)) {
                 result.append(keep)
                 continue
             }

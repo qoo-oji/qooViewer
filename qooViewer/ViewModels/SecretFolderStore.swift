@@ -49,7 +49,7 @@ final class SecretFolderStore: ObservableObject {
         self.defaults = defaults
         isAppWideStore = isAppWide
         changes = isAppWide ? .default : NotificationCenter()
-        folders = ((defaults?.value(forKey: Self.defaultsKey) as [String]?) ?? []).map(MountTable.normalized)
+        folders = ((defaults?.value(forKey: Self.defaultsKey) as [String]?) ?? []).map(PlaceKey.trimmingTrailingSlashes)
         matcher = Matcher(folders)
         if isAppWideStore { Self.appWideMatcher.withLock { [matcher] in $0 = matcher } }
     }
@@ -80,7 +80,7 @@ final class SecretFolderStore: ObservableObject {
 
         var isEmpty: Bool { folders.isEmpty }
 
-        /// `path` がどれかのフォルダそのものか、その中にあるか(`MountTable.path(_:isAtOrUnder:)` と同じ規則を、バイト列で)。
+        /// `path` がどれかのフォルダそのものか、その中にあるか(`PlaceKey.path(_:isAtOrUnder:)` と同じ規則を、バイト列で)。
         func contains(path: String) -> Bool {
             guard !folders.isEmpty else { return false }
             let target = Array(PlaceKey(path: path).value.utf8)
@@ -151,7 +151,7 @@ final class SecretFolderStore: ObservableObject {
         guard !change.relocations.isEmpty else { return }
         var seen = Set<String>()
         let relocated = folders.compactMap { path -> String? in
-            let new = change.relocatedPath(for: path).map(MountTable.normalized) ?? path
+            let new = change.relocatedPath(for: path).map(PlaceKey.trimmingTrailingSlashes) ?? path
             return seen.insert(new).inserted ? new : nil
         }
         if relocated != folders { setFolders(relocated) }

@@ -74,7 +74,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
         let folderPath: String
     }
     private var activationObserver: NSObjectProtocol?
-    private var volumeObservers: [NSObjectProtocol] = []
+    private var volumeObservation: AnyCancellable?
 
     /// 監視役。**`init`の中では作れない** ―― あそこの`self`はまだ確定しておらず、並行に走る
     /// クロージャへ渡せない(Swift 6 ではエラー)。最初に`scheduleScan()`が呼ばれたときに作る。
@@ -121,21 +121,14 @@ final class CollectionAutoFolderScanner: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleScan() }
         }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        volumeObservers = [NSWorkspace.didMountNotification].map { name in
-            workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scheduleScan() }
-            }
+        volumeObservation = FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleScan() }
         }
     }
 
     deinit {
         if let activationObserver {
             NotificationCenter.default.removeObserver(activationObserver)
-        }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for observer in volumeObservers {
-            workspaceCenter.removeObserver(observer)
         }
     }
 
@@ -152,11 +145,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
             NotificationCenter.default.removeObserver(activationObserver)
             self.activationObserver = nil
         }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for observer in volumeObservers {
-            workspaceCenter.removeObserver(observer)
-        }
-        volumeObservers = []
+        volumeObservation = nil
     }
 
     /// 自動登録フォルダを持つコレクションを全部見に行き、監視の対象も今の顔ぶれへ合わせる。

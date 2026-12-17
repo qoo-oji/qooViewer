@@ -864,11 +864,11 @@ struct FileBrowserStateTests {
         try FileManager.default.createSymbolicLink(
             at: fixture.root.appendingPathComponent("to-a"), withDestinationURL: fixture.aFolder
         )
-        // 作業フォルダをネットワーク越しに見立てる(マウント表は文字列の比較だけ)。マウント先は `MountTable` が比べる形
+        // 作業フォルダをネットワーク越しに見立てる(マウント表は文字列の比較だけ)。マウント先は `VolumeTable` が比べる形
         // (`standardizedFileURL`: 実在するパスの先頭の /private を外す。CI の一時フォルダは /private/var/… ―― docs/13)で書く。
         let remoteRoot = fixture.root.standardizedFileURL.path
         state.linkTargetMountTable = {
-            MountTable(entries: [
+            VolumeTable(mounts: [
                 .init(mountPoint: "/", mountedFrom: "/dev/disk1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
                 .init(mountPoint: remoteRoot, mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
             ])
@@ -882,7 +882,7 @@ struct FileBrowserStateTests {
         #expect(state.effective(link) == link)
 
         // ローカルなら解ける。
-        state.linkTargetMountTable = { MountTable(entries: [
+        state.linkTargetMountTable = { VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/disk1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
         ]) }
         state.reload()
