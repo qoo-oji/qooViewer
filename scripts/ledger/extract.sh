@@ -1,8 +1,7 @@
 #!/bin/bash
 # 資源アクセス台帳の材料を取り出す(docs/16-resource-ledger.md)。ビルドの後に走らせる。
 #   インデックスの全出現(main.tsv.gz)・3 モジュールの記号(sg/)・取り出したときのパスの根(paths.tsv)・Xcode の版
-# 台帳の表は CI(build.yml の xcode-27 のジョブ)が取り出した物から作る。手元の Xcode の版が違うと、同じコードでも
-# 演算子の解決などが違い、表と合わないことがある(2026-12-13、27.1 と 27.2 で 2 件)。
+# 手元のビルドから取り出す(local.sh が組んでから呼ぶ。CI では取り出さない ―― 2026-12-17、依頼者の判断)。
 #
 # 使い方: extract.sh <DerivedData> <パッケージの取り出し先(…/checkouts)> <出力先>
 set -euo pipefail

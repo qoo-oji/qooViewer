@@ -66,11 +66,12 @@ file is read or edited. When planning work before opening code, read the files f
   decisions, and the forked dependencies. Start at `docs/README.md`. Keep it in step with the code
   when a design decision changes; it is not covered by the "do not update" rule below.
 - `scripts/ledger/` — **the resource-access ledger** (2026-12-13; `docs/16-resource-ledger.md`): which code touches which
-  resource (files, settings, DB, network, shared state…) with what operation, built from the compiler's index. Every in-scope
-  source file, external symbol, file-system owner and String/URL declaration must have a row in `scripts/ledger/tables/`; the
-  CI step fails otherwise. When it fails, take the run's `resource-ledger` artifact, run `build-ledger.sh` on it and add or
-  remove rows — **make table rows from CI's materials, not a local build** (Xcode 27.1 and 27.2 resolved two operators
-  differently). When investigating anything that touches resources, list the targets from these tables, not by grep.
+  resource (files, settings, DB, network, shared state…) with what operation, built from the compiler's index. **Built and checked
+  locally only** (2026-12-17, user decision: no documentation or ledger checks in CI; the released app is a local build, so the local
+  Xcode is the reference): run `scripts/ledger/local.sh` before committing a change to app code. It fails only on differences that need
+  judgment (the two identity tables below, the layer of symbols that wrap persistence, a new external symbol with no layer candidate,
+  duplicate keys); other new or vanished items are listed in `check.log` and filled from the candidates. When investigating anything
+  that touches resources, list the targets from these tables, not by grep.
   Two tables guard the identity common parts (`Services/Identity/`, `MountTable`, `BookmarkResolution`): `identity-dispositions.tsv`
   (every function that normalizes paths or reads identity material outside the window needs `除外:<区分>` from a fixed list —
   anything that stores or compares the user's paths itself is moved to the window instead) and `record-owners.tsv` (every caller of
@@ -131,7 +132,7 @@ file is read or edited. When planning work before opening code, read the files f
   - The user's standing requirements live in `docs/requirements.md` (Q/P rows, each naming the column or result check that satisfies it);
     they are not copied into plans. A new requirement from the user gets a row there in the same reply; if nothing can hold it, change the
     script's tables first, and when the tables change, re-map every row of that file.
-  - The touched-places list is generated into `<plan>.touch.tsv` from the resource ledger (CI materials) plus, for tests, compiler
+  - The touched-places list is generated into `<plan>.touch.tsv` from the resource ledger (built locally by `scripts/ledger/local.sh`) plus, for tests, compiler
     warnings from temporarily deprecated members — it is not part of the plan and is not filled by hand; table 5 lists only what the
     ledger cannot (new files, new functions, declarations whose type alone changes). Table 4 groups rows doing the same processing and
     picks the unified form that leaves the fewest differences, sending those to table 2 — unifying is the job, so a difference from main

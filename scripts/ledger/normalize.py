@@ -5,11 +5,11 @@
   - アプリ・XPC のソース: リポジトリからの相対パス。今のチェックアウトの `git ls-files`(未追跡で無視されないものを含む)にある
     qooViewer/・StackNestConnector/・NetworkVolumeConnector/ の .swift だけ(インデックスの古いユニットは拾わない)
   - パッケージ: pkg/<取り出し先からの相対>。アプリ・XPC の 3 モジュールから参照をたどって届くモジュールのファイル(ヘッダーを含む)だけ。
-    テストだけが使うモジュール(StackNestViewerKitTesting)は CI の build-for-testing でインデックスに入るが、届かないので外れる
+    テストだけが使うモジュール(StackNestViewerKitTesting)は build-for-testing(local.sh)でインデックスに入るが、届かないので外れる
   - 生成物: gen/<ターゲット>/<ファイル>(…/<ターゲット>(-t)?.build/DerivedSources/<ファイル>)。届くモジュールのユニットのものだけ
   - それ以外(SDK・テスト・古いユニット): 元のパスのまま(範囲の外)
 パスの綴りは、.. を畳み、/private/tmp・/private/var を /tmp・/var に揃える(インデックスに両方が混ざる)。
-取り出したマシンのパスの根は paths.tsv から読むので、CI の材料を手元で通しても同じ鍵になる。
+取り出したマシンのパスの根は paths.tsv から読むので、別のマシンの材料を通しても同じ鍵になる。
 
 使い方: normalize.py <材料のフォルダ> <作業フォルダ>   出力: <作業フォルダ>/main.tsv・scope.txt
 """

@@ -474,7 +474,8 @@ struct LayoutStoreTests {
 
     @Test("表紙の画像を差し替える・既定へ戻すと、前の画像の複製は行の保存の後で消え、保存できなかったら消えない(2026-12-17 のレビュー)")
     func replacedShelfCoverImagesAreRemovedOnlyAfterTheRowIsSaved() async throws {
-        final class SaveSwitch: @unchecked Sendable {
+        // nonisolated: 保存の失敗の問い合わせは実行者のキューの上で呼ばれる(既定のメインアクターのままだと CI の Xcode 26.6 が止める)。
+        nonisolated final class SaveSwitch: @unchecked Sendable {
             private let lock = NSLock()
             private var failing = false
             var fails: Bool {
@@ -487,15 +488,16 @@ struct LayoutStoreTests {
         defer { library.close() }
         let store = library.layouts.coverSourceStore
         let book = "/架空/本.cbz"
-        func url(_ name: String) throws -> URL { try #require(store.document(forFileName: name)).fileURLForTesting }
+        // 入れ子の関数の中の #require は、この版の Xcode が「throw が無い try」と見なして警告する(CI では誤り)ので、引数で受けて外で確かめる。
+        func url(_ document: DocumentRef) -> URL { document.fileURLForTesting }
 
         _ = try await library.layouts.setShelfCoverImage(forBookID: book, anchors: nil, data: PageImageFactory.jpeg(number: 1))
-        let first = try url(#require(library.layouts.shelfCoverImageFileName(forBookID: book)))
+        let first = url(try #require(library.layouts.shelfCoverImageFileName(forBookID: book).flatMap(store.document(forFileName:))))
 
         // 保存できない間は、差し替えても前の画像は残る(行はまだ前の画像を指している)。
         saves.fails = true
         _ = try await library.layouts.setShelfCoverImage(forBookID: book, anchors: nil, data: PageImageFactory.jpeg(number: 2))
-        let second = try url(#require(library.layouts.shelfCoverImageFileName(forBookID: book)))
+        let second = url(try #require(library.layouts.shelfCoverImageFileName(forBookID: book).flatMap(store.document(forFileName:))))
         #expect(!library.records.waitForWrites())
         #expect(FileManager.default.fileExists(atPath: first.path), "保存できなかったのに前の画像を消した")
 

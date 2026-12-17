@@ -53,7 +53,8 @@ struct FileIOTests {
     /// 見たいのは「本体を待たずに戻る」ことなので、本体の終わりと比べる。
     @Test("キャッシュの読み出しは決まった数の実行先で走り、一度に 200 件頼んでも同時に走るのは 4 つまで(2026-12-17 のレビュー)")
     func cacheLaneWorkRunsAtMostFourAtATime() async {
-        final class Gauge: @unchecked Sendable {
+        // nonisolated: 既定のメインアクターのままだと、FileIO の実行先から呼べない(CI の Xcode 26.6 は誤りとして止める)。
+        nonisolated final class Gauge: @unchecked Sendable {
             private let lock = NSLock()
             private var running = 0
             private(set) var peak = 0

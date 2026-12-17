@@ -1,4 +1,4 @@
-"""台帳の中身を作る(docs/16-resource-ledger.md「台帳の表」)。どれも判定の表(tables/)とコードから毎回作り直す。
+"""台帳の中身を作る(docs/16-resource-ledger.md「台帳の表」)。どれも使う表(判定の表 + 表に無い項目の候補。effective.py)とコードから毎回作り直す。
 
 使い方: ledger.py <作業フォルダ> <表のフォルダ> <qooViewer モジュールの記号のフォルダ> <リポジトリ>
 出力(作業フォルダ/ledger/):

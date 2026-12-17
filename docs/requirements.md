@@ -78,6 +78,7 @@
 | P22 | 作り直すと決めたコードをブランチに残さない。その上に積まない | メモ remove-rejected-code-from-branch | 計画の外(git の決まり) |
 | P23 | レビューの指摘は、振り分けてから直す(仕様か・ユーザーデータか・現実的か・既存か) | メモ review-findings-triage-gate | 計画の外(作業の決まり) |
 | P24 | 実機テストは、道具と手順を事前に揃えてから行い、占有を最短にする | メモ real-device-verification-prepare-and-keep-awake | 表 6「CI か実機(実機なら理由と声かけ)」 |
+| P25 | CI に文書・台帳の検査を置かない。落ちる見込みの CI を回さない(Actions の履歴を汚さない)。台帳の正本は手元のビルド | 12-17、メモ no-doc-checks-in-ci | 計画の外(CI の構成 ―― build.yml・check-all.sh、台帳は scripts/ledger/local.sh) |
 
 ## 作業ごとの要件
 

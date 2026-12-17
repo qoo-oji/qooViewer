@@ -22,8 +22,7 @@
       前後の数(アプリの Swift の行・型の宣言・func。コメント・空行を除き、新しいファイルを含む)。前より増えたら形を見直す(要求 Q02・Q16)。
 
 手順(毎回この順。2026-12-15 の DB 段 6 で通した順を書き残した)
-  1. 台帳の材料: 直前の CI の Build の成果物 `resource-ledger` を `gh run download <run> -n resource-ledger -D <dir>/mat` で取り、
-     `scripts/ledger/build-ledger.sh <dir>/mat <dir>/out` で `<dir>/out/ledger` を作る。手元のビルドからは作らない(Xcode の版で答えが違う)。
+  1. 台帳: `scripts/ledger/local.sh <dir>` で手元のビルドから `<dir>/out/ledger` を作る(CI では作らない ―― docs/16「作り方」)。
   2. 雛形: --types に変える @Model の型(設定の層なら NSUserDefaults・AppStorage)、--callees に窓口・ストアなど呼ばれる側の型を渡す。
      コンテナのファイルの層は --fs-files にファイルを `,` で並べる(そのファイルの中のファイル操作を、型を問わず一覧へ入れる)。出力は docs/plans/<名前>-<日付>.md と .touch.tsv。
   3. 表を埋める。表 2 の「仕様の行」は docs・MANUAL の行番号まで書く。
@@ -36,8 +35,9 @@
      `git stash pop`。作業ツリー(.claude/worktrees)ではテストのホストが起動しないので使わない。結果はコミットメッセージに書く。
   8. --consumed と --count。出た所に合わせて表 3・5・6 と表 2 の「コードの量」を書き直す(下の書き方)。
   9. 照合役にもう一度 → 振り分け(同じ <計画>.review.md に追記)→ 報告。
- 10. コミット・push・CI は依頼者に伺ってから。CI の台帳(Resource ledger)が落ちたら、その回の材料で表を作り直して差 0 を手元で確かめ、
-     表だけのコミットにする(このコミットでは CI を流さない)。
+ 10. コミットの前に `scripts/ledger/local.sh` を通す(判定の要る差が出たら表に行を足す ―― docs/16「検査」)。push の前に、テストを含めて
+     `QOO_CI_WARNINGS_AS_ERRORS=YES build-for-testing` で組んで警告 0 を確かめる(CI は警告を誤りにする。手元のテストの実行では確かめていない)。
+     コミット・push・CI は依頼者に伺ってから。落ちる見込みの CI は回さない。
 
 書き方(--check・--consumed が機械で照らすので、この形でないと通らない)
   - 表 3 の「口」: コードにある名前で書く(例 `legacyAnchors`・`init`)。先頭の語が func・@Test の行に無いと「コードに無い」と出る。

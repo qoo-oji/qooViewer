@@ -63,8 +63,8 @@ carries no Xcode 27); a macOS 15 job (2026-12-16; the job that smoke-launched th
 removed on 2026-12-17, user decision) builds Debug with Xcode 26.3 on `macos-15`, running the tests **one at a time** (`-parallel-testing-enabled NO` — that Xcode ignores the
 scheme's parallelization width) plus the launch and control-port smoke tests. `check.yml` runs
 `scripts/ci/check-all.sh` — repository consistency checks (Team ID leak, Info.plist ↔ `imageExtensions`,
-`MARKETING_VERSION` ↔ CHANGELOG ↔ tag, fork pins, line endings, docs links). **Run `scripts/ci/check-all.sh`
-before committing**; it is the same script CI runs. The CI signing is ad-hoc and for verification only —
+`MARKETING_VERSION` ↔ CHANGELOG ↔ tag, fork pins, line endings; docs links only locally — **CI carries no documentation or ledger
+checks**, 2026-12-17, user decision). **Run `scripts/ci/check-all.sh` before committing**; it is the same script CI runs. The CI signing is ad-hoc and for verification only —
 release zips are still built and signed locally. Details in `docs/02-project-and-build.md`.
 
 Dependencies are Swift Package Manager (resolved automatically by Xcode/xcodebuild): ZIPFoundation (0.9.20),
