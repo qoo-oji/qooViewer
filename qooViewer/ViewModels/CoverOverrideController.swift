@@ -149,9 +149,9 @@ final class CoverOverrideController: ObservableObject {
     /// いまは、表示名のための読み込みは読み終えた時点で閉じ(loadBookForCoverName)、
     /// 開いたままにするのはピッカーのぶんだけにしてある。
     ///
-    /// bookID単位で1回だけ開くのは、startAccessingSecurityScopedResourceが参照カウント式のため
-    /// (閉じる側の1回のstopと釣り合わせる)。
-    private var pickerScopedURLByBookID: [String: URL] = [:]
+    /// bookID単位で1回だけ開くのは、スコープの開閉が参照カウント式のため
+    /// (閉じる側の1回と釣り合わせる)。
+    private var pickerScopedURLByBookID: [String: AccessScope] = [:]
 
     /// 表示名を求めるための本の読み込みを、同時に走らせてよい数。
     ///
@@ -201,8 +201,8 @@ final class CoverOverrideController: ObservableObject {
 
     deinit {
         // 閉じ損ねたピッカーのぶん(pickerScopedURLByBookIDのコメント参照)。
-        for url in pickerScopedURLByBookID.values {
-            url.stopAccessingSecurityScopedResource()
+        for scope in pickerScopedURLByBookID.values {
+            scope.end()
         }
     }
 
@@ -345,16 +345,15 @@ final class CoverOverrideController: ObservableObject {
                 pageRotations: layoutStore.pageRotations(forBookID: bookID)
             )
         }
-        var scopedURLs: [URL] = []
-        defer { scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() } }
+        var scopes: [AccessScope] = []
+        defer { scopes.forEach { $0.end() } }
         // 書き出し用の外部カバーはブックマークで指している利用者のファイルなので、読む間だけ開く。
-        if target == .coverImage, case .external(let imageURL)? = snapshot.chosenImage,
-           imageURL.startAccessingSecurityScopedResource() {
-            scopedURLs.append(imageURL)
+        if target == .coverImage, case .external(let imageURL)? = snapshot.chosenImage {
+            scopes.append(FileSystem.beginAccess(imageURL))
         }
         let bookURL = snapshot.chosenImage == nil ? await resolveURL(bookID) : nil
-        if let bookURL, bookURL.startAccessingSecurityScopedResource() {
-            scopedURLs.append(bookURL)
+        if let bookURL {
+            scopes.append(FileSystem.beginAccess(bookURL))
         }
         guard snapshot.chosenImage != nil || bookURL != nil else { return nil }
         // 本を開く読み込みは、表示名の読み込みと同じ枠(同時に 2 冊)で順番を待つ。待っている間にカーソルが離れた
@@ -385,8 +384,9 @@ final class CoverOverrideController: ObservableObject {
     /// ように、読み込みの後に `FileSystem` の上で求めておく(2026-10-11 の規約監査)。
     func loadBookForCoverPicker(bookID: String) async -> MangaBook? {
         guard let url = await resolveURL(bookID), !Task.isCancelled else { return nil }
-        if pickerScopedURLByBookID[bookID] == nil, url.startAccessingSecurityScopedResource() {
-            pickerScopedURLByBookID[bookID] = url
+        if pickerScopedURLByBookID[bookID] == nil {
+            let scope = FileSystem.beginAccess(url)
+            if scope.isOpen { pickerScopedURLByBookID[bookID] = scope }
         }
         var book = try? await BookLoader.load(
             from: url, cachesPageList: usesPageListCache, caches: diskCaches
@@ -405,7 +405,7 @@ final class CoverOverrideController: ObservableObject {
 
     /// ピッカーが閉じた。開いていたアクセスを閉じる。
     func endCoverPicker(bookID: String) {
-        pickerScopedURLByBookID.removeValue(forKey: bookID)?.stopAccessingSecurityScopedResource()
+        pickerScopedURLByBookID.removeValue(forKey: bookID)?.end()
     }
 
     /// 表示名を求めるためだけに本を読む。**読み終えたらアクセスを閉じる**(使うのはページの
@@ -416,8 +416,8 @@ final class CoverOverrideController: ObservableObject {
         defer { releaseNameLoadSlot() }
         // 順番を待っている間に行が画面外へ流れていたら、読まずに戻る(場所を解いている間に流れたときも)。
         guard !Task.isCancelled, let url = await resolveURL(bookID), !Task.isCancelled else { return nil }
-        let didAccess = url.startAccessingSecurityScopedResource()
-        defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+        let scope = FileSystem.beginAccess(url)
+        defer { scope.end() }
         let cachesPageList = usesPageListCache
         let caches = diskCaches
         return try? await FileSystem.withDeadline(Self.bookLoadLimit) {

@@ -1102,7 +1102,7 @@ final class AppState: ObservableObject {
     /// 回したとき、元の窓を閉じてよいのは**この読み込みから回したときだけ**(PrivateRedirect.closesUnusedWindow)。
     private var initialOpenToken: UUID?
 
-    /// open(url:)でstartAccessingSecurityScopedResource()に成功したURL(していなければnil)。
+    /// open(url:)で開いたセキュリティスコープ(開けたものだけ。窓口の `AccessScope`、URL 1 つにつき 1 つ)。
     ///
     /// バグ修正(予防): 以前は`_ = url.startAccessingSecurityScopedResource()`と、開いたきり
     /// 一度も閉じていなかった。Appleのドキュメントは、対になるstopAccessingSecurityScoped
@@ -1118,9 +1118,9 @@ final class AppState: ObservableObject {
     /// ファイルハンドルは無効にならないため、前の本の読み込みが残っていても影響しない。)
     ///
     /// 1冊がファイル1つとは限らない(Finderで複数選択された画像から組み立てた本)ため配列で持つ。
-    /// **成功したものだけ**を入れること。falseが返ったURLは何も消費していないので、閉じる対象にも
-    /// ならない(素のfile URLでは常にfalseになるため、通常この配列は空のままになる)。
-    private var securityScopedBookURLs: [URL] = []
+    /// **開けたものだけ**を入れること。開けなかったURLは何も消費していないので、閉じる対象にも
+    /// ならない(素のfile URLでは開けないため、通常この配列は空のままになる)。
+    private var securityScopedBookURLs: [AccessScope] = []
 
     /// **このウインドウが引き受けた一時コピーの本**(入れ子の書庫を一時フォルダへ書き出したもの。`MangaBook.isTemporaryCopy`)のパス。
     ///
@@ -1144,7 +1144,7 @@ final class AppState: ObservableObject {
         DebugLiveInstances.didRelease("AppState")
         #endif
         if let secretFoldersObserver { secretFolderChanges.removeObserver(secretFoldersObserver) }
-        securityScopedBookURLs.forEach { $0.stopAccessingSecurityScopedResource() }
+        securityScopedBookURLs.forEach { $0.end() }
         // 持ち主の数はメインの上(deinit はどの糸で走るか決まっていない)。最後の持ち主だったものだけ消す。
         let owned = ownedTemporaryCopies
         guard !owned.isEmpty else { return }
@@ -1427,7 +1427,7 @@ final class AppState: ObservableObject {
         // 途中だった本のもの(上で替えてある)で、表示中の本のものではない ―― 以前はそれを控えたので、読み込み中に「次の本」をもう一度
         // 押して次の本も開けなかったとき、表示中の本のスコープが閉じたまま(まだ読んでいないページが読めない)、並びも途中の本の位置に
         // なった。
-        let beforeOpen = loadRestorePoint ?? StateBeforeOpen(scopedURLs: securityScopedBookURLs, sequence: bookSequence,
+        let beforeOpen = loadRestorePoint ?? StateBeforeOpen(scopedURLs: securityScopedBookURLs.flatMap(\.urls), sequence: bookSequence,
                                                              initialEdge: pendingInitialEdge, startsSlideshow: pendingStartsSlideshow)
         loadRestorePoint = beforeOpen
         // 「次の本の最初のページへ」等の着地指定は、実際に読み込みを始めるここで毎回置き換える
@@ -1446,11 +1446,11 @@ final class AppState: ObservableObject {
         bookSequence = request.sequence
         // 先に新しい本のぶんを開いてから、直前の本のぶんを閉じる(securityScopedBookURLsの
         // コメント参照)。この順序なのは、同じ本をもう一度開いた場合に、閉じる→開くの順だと
-        // アクセスが一瞬途切れてしまうため(startAccessingSecurityScopedResourceは参照
+        // アクセスが一瞬途切れてしまうため(スコープの開閉は参照
         // カウント式なので、先に開いておけばカウントが0になる瞬間が生じない)。
-        let newlyAccessedURLs = request.urls.filter { $0.startAccessingSecurityScopedResource() }
-        securityScopedBookURLs.forEach { $0.stopAccessingSecurityScopedResource() }
-        securityScopedBookURLs = newlyAccessedURLs
+        let newlyAccessed = Self.beginAccess(request.urls)
+        securityScopedBookURLs.forEach { $0.end() }
+        securityScopedBookURLs = newlyAccessed
         // シークレットウインドウではページ一覧のディスクキャッシュも書かない
         // (isPrivateWindowのコメント参照)。画像ファイルを直接開く場合も同じで、こちらは
         // 本が出来上がる前からその場限りの本になると分かっている(BookOpenRequest.opensImageFiles)。
@@ -1615,8 +1615,8 @@ final class AppState: ObservableObject {
                 let recordsBook = !ViewerViewModel.recordingRule(
                     bookLeavesNoRecord: loaded.leavesNoRecord, isPrivateWindow: isPrivate
                 ).skipsPersistence
-                let facts = await FileSystem.run { _ in
-                    var facts = BookSourceFacts.probe(sourceURL, makesBookmark: recordsBook)
+                let facts = await FileSystem.run { access in
+                    var facts = BookSourceFacts.probe(sourceURL, makesBookmark: recordsBook, access: access)
                     if !recordsBook { facts.fileNodeIdentifier = nil }
                     return facts
                 }
@@ -2070,7 +2070,7 @@ final class AppState: ObservableObject {
             let url: URL?
             do {
                 url = try await FileSystem.withDeadline(Self.sequenceProbeLimit) {
-                    await FileSystem.run { _ in probe.resolve() }
+                    await FileSystem.run { access in probe.resolve(access: access) }
                 }
             } catch {
                 return Task.isCancelled || !stillWanted() ? .abandoned : .timedOut
@@ -2383,7 +2383,7 @@ final class AppState: ObservableObject {
         siblingProbeKey = nil
         // 開いていた本のセキュリティスコープ付きアクセスを閉じる(securityScopedBookURLsの
         // コメント参照)。
-        securityScopedBookURLs.forEach { $0.stopAccessingSecurityScopedResource() }
+        securityScopedBookURLs.forEach { $0.end() }
         securityScopedBookURLs = []
     }
 
@@ -2502,7 +2502,7 @@ final class AppState: ObservableObject {
         panel.prompt = String(localized: "Grant Access", language: locale)
         panel.message = message
         guard let grantedURL = await WindowSheet.chooseURLs(panel, for: hostWindow)?.first else { return false }
-        _ = folderAccess?.add(url: grantedURL)
+        _ = await folderAccess?.add(url: grantedURL)
         // ユーザーが親フォルダなど別の場所を選んだ場合でも、目的のフォルダが配下に入っていれば
         // 列挙できる。入っていなければこの後の読み込みが素直にエラーになる。
         return folderAccess?.isPathCovered(folderURL) ?? false
@@ -2680,8 +2680,8 @@ final class AppState: ObservableObject {
     /// 表示中の本のぶんへ戻して、読み込みをやめる(棚を読み替えた先が、別のウインドウで開いていた・シークレットウインドウへ回すとき)。
     /// 先に開き直してから、新しい本のぶんを閉じる(同じ URL でも途切れないように。securityScopedBookURLs のコメント)。
     fileprivate func restoreState(_ beforeOpen: StateBeforeOpen) {
-        let reopened = beforeOpen.scopedURLs.filter { $0.startAccessingSecurityScopedResource() }
-        securityScopedBookURLs.forEach { $0.stopAccessingSecurityScopedResource() }
+        let reopened = Self.beginAccess(beforeOpen.scopedURLs)
+        securityScopedBookURLs.forEach { $0.end() }
         securityScopedBookURLs = reopened
         bookSequence = beforeOpen.sequence
         pendingInitialEdge = beforeOpen.initialEdge
@@ -2695,20 +2695,25 @@ final class AppState: ObservableObject {
     fileprivate func adoptCandidateScope(_ url: URL, replacing previous: URL?, token: UUID) -> URL? {
         guard openToken == token else { return previous }
         // 先に開いてから閉じる(同じ URL でも途切れないように。securityScopedBookURLs のコメント)。
-        let started = url.startAccessingSecurityScopedResource()
+        let scope = FileSystem.beginAccess(url)
         if let previous { releaseScopes(of: [previous]) }
-        guard started else { return nil }
-        securityScopedBookURLs.append(url)
+        guard scope.isOpen else { return nil }
+        securityScopedBookURLs.append(scope)
         return url
     }
 
     /// `securityScopedBookURLs` のうち `urls` のぶんを閉じて外す。
     private func releaseScopes(of urls: [URL]) {
-        securityScopedBookURLs.removeAll { url in
-            guard urls.contains(url) else { return false }
-            url.stopAccessingSecurityScopedResource()
+        securityScopedBookURLs.removeAll { scope in
+            guard scope.urls.contains(where: urls.contains) else { return false }
+            scope.end()
             return true
         }
+    }
+
+    /// URL ごとにスコープを開き、開けたものだけを返す(1 つずつ閉じられるように ―― `releaseScopes`)。
+    private static func beginAccess(_ urls: [URL]) -> [AccessScope] {
+        urls.map { FileSystem.beginAccess($0) }.filter(\.isOpen)
     }
 
     /// 棚を読み替えた先の本がシークレットフォルダの中なら、読み込みをやめてシークレットウインドウへ回す(「常にシークレットウインドウで
@@ -2728,7 +2733,7 @@ final class AppState: ObservableObject {
         // ドロップで開いて許可の外にあると、本の URL だけでは読めない)。新しい窓・タブへの受け渡しと同じ 10 秒の橋渡し。
         // EPUB を飛ばした先の本(一覧の並びのブックマークから解いた本)も渡す(R7-1。棚の中の本なら棚のぶんで足りるが、
         // 渡しても害は無い)。
-        SecurityScopedHandoff.begin(shelfRequest.urls + [book])
+        FileSystem.beginAccess(shelfRequest.urls + [book]).handOff()
         restoreState(beforeOpen)
         if let step { passedOverBook = PassedOverBook(forward: step.forward, url: book, sequence: sequence) }
         privateRedirect = PrivateRedirect(

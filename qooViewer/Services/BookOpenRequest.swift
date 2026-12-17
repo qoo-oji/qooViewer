@@ -48,7 +48,7 @@ nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
     /// 開く箇所は2つあり、以前は`AppState.open(request:)`にしか判定が無かった:
     ///   ・`AppState.open(request:)` … 開いた本のぶんを、次に本を開くまで握り続ける
     ///   ・`QooViewerApp.openInNewWindow` … 新しいウインドウへ渡すあいだだけ握る
-    ///     (SecurityScopedHandoff)
+    ///     (`AccessScope.handOff`)
     /// 後者に判定が無かったため、「新しいウインドウ/タブで開く」やFinderからの複数選択では、
     /// この後どのみち上限で弾かれる要求のために**URLの数だけ拡張を消費**していた
     /// (10秒で解放されるので恒久リークではないが、上限を設けた理由そのものに穴が空いていた)。

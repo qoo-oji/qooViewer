@@ -183,11 +183,13 @@ enum SmartLibraryTargetAdding {
             if book {
                 refused.append(url)
             } else {
-                folderAccess?.add(url: url)
-                store.addFolder(url)
+                await folderAccess?.add(url: url)
                 added.append(url)
             }
         }
+        // 許可の追加を待つ間に機能が切られていたら足さない(許可は機能のものではないので残す)。
+        guard isFeatureEnabled() else { return nil }
+        added.forEach { store.addFolder($0) }
         return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret)
     }
 
@@ -211,9 +213,9 @@ enum HomeBookOpenWith {
     /// アプリが受け取り終えてから閉じる。失敗はアラートで知らせる(アプリの起動を待つ間に画面が消えていてもよいように、
     /// ビューの状態は使わない)。
     static func open(_ url: URL, withApplicationAt application: URL, scoped: Bool, locale: Locale) {
-        let didStartAccessing = scoped && url.startAccessingSecurityScopedResource()
+        let scope = scoped ? FileSystem.beginAccess(url) : nil
         Task { @MainActor in
-            defer { if didStartAccessing { url.stopAccessingSecurityScopedResource() } }
+            defer { scope?.end() }
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
             do {

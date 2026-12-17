@@ -28,7 +28,7 @@ BANS = [
     ("COD-72", "qooViewer/*.swift", ["qooViewer/Models/BookLayoutSettings.swift"], r"\bhasEpubLayoutLock\b", "hasEpubLayoutLock"),
     ("COD-80", "qooViewer/*.swift", [], r"\b(?:BookPageListCache|ThumbnailDiskCache)\.shared\b", "ディスクキャッシュの .shared"),
     ("COD-89", "qooViewer/*.swift", [], r"\bZipArchiveReader\(url:|\bCGPDFDocument\(", "書庫・PDF を直に開く"),
-    ("COD-111", "qooViewer/*.swift", ["qooViewer/Services/BookmarkResolution.swift"], r"resolvingBookmarkData:", "BookmarkResolution の外でブックマークを解く"),
+    ("COD-111", "qooViewer/*.swift", ["qooViewer/Services/FileSystem/Access.swift"], r"resolvingBookmarkData:", "窓口(FileSystem/Access.swift)の外でブックマークを解く"),
     ("COD-126", "qooViewer/*.swift", ["qooViewer/Services/FileOperations/*"], r"\.(?:moveItem|removeItem|trashItem)\(", "FileOperationService の外で移動・削除"),
     ("COD-141", "qooViewer/*.swift", [], r"\bfunc perform\(_\s", "perform(_:) という名のアクション"),
     ("COD-179", "*", ["scripts/ci/*", "docs/*", "*.md"], r"maxw=", "?maxw="),

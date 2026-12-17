@@ -67,7 +67,7 @@ final class AutoRenameStore: ObservableObject {
 
     /// 以前の JSON の対象ごとのブックマーク(**セキュリティスコープの無い**もの)を記録へ移す(起動の後に 1 回。AppStores.prepareItemRecords)。
     ///
-    /// 記録のブックマークはどれもセキュリティスコープ付き(`BookmarkResolution` が `.withSecurityScope` で解く)なので、古いデータを
+    /// 記録のブックマークはどれもセキュリティスコープ付き(窓口の `resolveBookmark` がスコープ付きで解く)なので、古いデータを
     /// そのまま入れず、**作り直す**: フォルダがパスに在ればそこから、無ければ古いブックマークの指す先(移った先)から。権限の無い場所では
     /// 作れず、その対象の記録はブックマークを持たない(移動の提案が「見つからない」になる)。記録がもうブックマークを持てば作らない。
     func adoptLegacyBookmarks() async {
@@ -76,7 +76,7 @@ final class AutoRenameStore: ObservableObject {
         guard !legacy.isEmpty else { return }
         let known = records.anchorsNow(for: Array(legacy.keys))
         let wanted = legacy.filter { known[$0.key]?.bookmarkData == nil }
-        let created = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [String: Data] in
+        let created = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> [String: Data] in
             let mounts = FileSystem.volumes()
             var created: [String: Data] = [:]
             for (path, oldData) in wanted {
@@ -87,13 +87,11 @@ final class AutoRenameStore: ObservableObject {
                 if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
                     source = url
                 } else {
-                    var isStale = false
-                    // 以前のスコープの無いブックマークは `BookmarkResolution`(`.withSecurityScope`)では解かない。繋がっていない
+                    // 以前のスコープの無いブックマークはスコープ付きでは解かない(`.diagnosis` ―― 指す場所だけを知る)。繋がっていない
                     // ボリュームへは上で見送り、ここでも繋ぎに行かず画面も出さない。
-                    source = try? URL(resolvingBookmarkData: oldData, options: [.withoutUI, .withoutMounting], relativeTo: nil,  // qoo-allow: COD-111 以前のスコープの無いブックマークを移行のためだけに解く(権限は使わない)
-                                      bookmarkDataIsStale: &isStale)
+                    source = try? access.resolveBookmark(oldData, purpose: .diagnosis).url
                 }
-                if let source, let data = BookRowAnchors.probe(source).bookmarkData { created[path] = data }
+                if let source, let data = BookRowAnchors.probe(source, access: access).bookmarkData { created[path] = data }
             }
             return created
         }

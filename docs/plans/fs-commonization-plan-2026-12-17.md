@@ -20,7 +20,7 @@
 
 | 番号 | main | 後 | 影響先(画面・ファイル・保存データ・作り直せるデータ) | 出る場所 | 仕様の行(docs・MANUAL) |
 |---|---|---|---|---|---|
-| 1 | コードの量(247da6e3 から --count で数える) | 見込み: 窓口は増える(口 40 前後と型 10 前後)。減るのは機能側の重複 ―― 一覧の組み立て 24 ファイル・項目の情報の取り出し 70 ファイル・スコープの開閉の組 37 関数・マウントの知らせの購読 15 か所・ネットワークかの分岐 30 関数。差は実装の後に --count で実測してここへ書き、行・型・func のどれかが増えたら止めて伺う。**段 1 の実測(247da6e3 から、アプリのコード、コメントを除く): 行 +627 −479 = +148・型の宣言 +11 −3 = +8・func +25 −18 = +7** ―― 増えたのは、窓口の型(`Urgency`・`Reach`・`FileAccess`・`Grant`)と、表 2 の 6・7 でメインの外へ移した読み込みを待つ所(規則の読み終わり・アプリの規則を待つ口・起動の仕事の順・表紙の下ごしらえ・終了の片付けの上限)。依頼者が了承(2026-12-17「よい」)。**段 2 の実測(f5f89db2 から): 行 +599 −579 = +20・型の宣言 +7 −2 = +5・func +72 −67 = +5** ―― 増えたのは窓口の型(`VolumeTable`・`VolumeInfo`・`VolumeTraits`・`VolumeLocation`・`VolumeChange`・`VolumeNotices`)と、表示名をメインの外で読んで持つ所(`readVolumeNames`・`noteNamesChanged`・`prepareAtLaunch`)。減ったのは購読 15 か所の NSWorkspace の組み立てと外し方。依頼者が了承(2026-12-17「了承する」) | 無し | 無し | 無し |
+| 1 | コードの量(247da6e3 から --count で数える) | 見込み: 窓口は増える(口 40 前後と型 10 前後)。減るのは機能側の重複 ―― 一覧の組み立て 24 ファイル・項目の情報の取り出し 70 ファイル・スコープの開閉の組 37 関数・マウントの知らせの購読 15 か所・ネットワークかの分岐 30 関数。差は実装の後に --count で実測してここへ書き、行・型・func のどれかが増えたら止めて伺う。**段 1 の実測(247da6e3 から、アプリのコード、コメントを除く): 行 +627 −479 = +148・型の宣言 +11 −3 = +8・func +25 −18 = +7** ―― 増えたのは、窓口の型(`Urgency`・`Reach`・`FileAccess`・`Grant`)と、表 2 の 6・7 でメインの外へ移した読み込みを待つ所(規則の読み終わり・アプリの規則を待つ口・起動の仕事の順・表紙の下ごしらえ・終了の片付けの上限)。依頼者が了承(2026-12-17「よい」)。**段 2 の実測(f5f89db2 から): 行 +599 −579 = +20・型の宣言 +7 −2 = +5・func +72 −67 = +5** ―― 増えたのは窓口の型(`VolumeTable`・`VolumeInfo`・`VolumeTraits`・`VolumeLocation`・`VolumeChange`・`VolumeNotices`)と、表示名をメインの外で読んで持つ所(`readVolumeNames`・`noteNamesChanged`・`prepareAtLaunch`)。減ったのは購読 15 か所の NSWorkspace の組み立てと外し方。依頼者が了承(2026-12-17「了承する」)。**段 3 の実測(554e91e0 から): 行 +515 −423 = +92・型の宣言 +5 −3 = +2・func +44 −40 = +4**(実機の確かめのために Debug の制御口へ足した `folderAccess`・`collectionSync`・`createCollection` の `syncFolder` の 29 行を含む。了承の後に足したので改めて伺い、残すと決まった ―― 2026-12-17「A」) ―― 増えたのは窓口の値の型(`BookmarkUse`・`BookmarkPurpose`・`BookmarkProblem`・`ResolvedBookmark`・`AccessScope`)・いくつかの URL を 1 つの値で開く `beginAccess([URL])`・失敗の理由の見分けの置き場。減ったのは `BookmarkResolution`・`SecurityScopedHandoff`・ローカルの許可だけをメインで解決する分岐・名前をメインで作る予備・自動登録フォルダの行の自前の直列キュー・スコープの開閉の組。依頼者が了承(2026-12-17「了承する」) | 無し | 無し | 無し |
 | 2 | メインアクターの上で、ボリュームを問わず同期にファイルシステムへ触る 2 関数(2026-12-17、台帳の行の外側の閉包・宣言を辿って洗い出し、読んで確かめた。ローカルだけで触る 3 か所は表 2 の 3〜5): `FolderAccessStore.add(url:)` のブックマークの作成(フォルダを選ぶ・落とす 13 か所から)・`ContentFingerprint.current(for:)` の手がかりの無い本の取り直し(Debug で fault を出す落ち方)。この洗い出しは台帳の行の上だけなので、ほかの関数から呼ぶ同期の補助(`FileBrowserNameEditing` の `itemExists(at:)` のような形)は段 2〜5 のコンパイラの一覧で揃う | `FileSystem.run` の上で行い、結果を待ってから続ける(表 1 の 6)。`add(url:)` は async になり、呼ぶ所は待ってから次へ進む | 画面(フォルダの許可を足した直後の一覧の出方) | ファイルブラウザ・サイドパネル・ホームの自動登録フォルダ・スマートライブラリ・自動リネームの設定・アクセス権の設定でフォルダを選んだ・落とした直後 | docs/10-sandbox-and-security.md:18、docs/10-sandbox-and-security.md:78 |
 | 3 | ファイルブラウザで名前の編集を始める直前に、項目がまだディスクにあるかを、ローカルのボリュームではメインで lstat して確かめる(ネットワークでは確かめない) | 確かめを `FileSystem.run` で行い、答えが来てから編集を始める(来る前に一覧が変わった・ほかの操作が入ったら始めない ―― 今の `canBegin` の残りの条件を答えの後にもう一度見る)。ネットワークのボリュームでも同じく確かめる(待つのはメインではないので、応答しない共有では編集が始まらないだけ) | 画面(名前の欄が開くまでの間) | ファイルブラウザのリスト・アイコン表示の名前の変更(クリック・Return・メニュー) | docs/15-file-browser.md:1392、docs/15-file-browser.md:1515 |
 | 4 | パスバーの根の表示名(「Macintosh HD」など)を、ローカルのボリュームではメインで問い合わせる(ネットワークでは綴りの名前) | 窓口がボリュームの表示名をメインの外で読んで持ち(マウント・取り外し・改名の知らせのたびに読み直す)、パスバーはそれを使う。読み終える前(起動の直後・繋いだ直後)は今のネットワークと同じく綴りの名前。ネットワークのボリュームも読めた名前を出す | 画面(パスバーの最初の成分・ウインドウのタイトルの起動ボリュームの名前・ファイルブラウザの「コンピュータ」の一覧のボリュームの名前 ―― 一覧もネットワークのボリュームは今は綴りの名前で、読めた表示名に変わる。2026-12-17 の段 2 で、一覧が同じ出どころを使うので足した。依頼者が了承 ―― 同日「了承する」) | ファイルブラウザのパスバー・ウインドウのタイトル(`WindowTitle.startupVolumeName`)・「コンピュータ」の一覧(`FileBrowserListing.volumeEntries`) | docs/15-file-browser.md:19 |
@@ -34,6 +34,8 @@
 | 12 | 読み込み層が「空きが 1 GB を切ったら取り寄せをやめる」に使う空き容量は `volumeAvailableCapacity`、ほかの所(書き出し・ファイル操作の下調べ・ストア)は `volumeAvailableCapacityForImportantUsage` | どれも利用者のデータを置ける量(`ForImportantUsage`、取れなければ `volumeAvailableCapacity`) | 作り直せるデータ(取り寄せをやめる時期 ―― 消してよい領域を空きに数えるぶん、遅くまで取り寄せる) | ネットワークのボリュームの本を開いている間 | .claude/rules/book-loading-and-pages.md の Network volumes の段落 |
 | 13 | ファイルブラウザは、ネットワークのボリューム上のフォルダを見張らない(自動登録フォルダは見張る) | ファイルブラウザも見張る(作るのは待たない)。FileBrowserState.swift:1658 のコメントは「FSEvents はネットワークでは飛ばない」とするので、その通りなら見た目は変わらない(今と同じくアクティブにしたときとボリュームの着脱で読み直す)。この Mac からの変更で知らせが届くなら、その分だけ一覧が早く変わる。どちらかは段 4 で使い捨ての共有で確かめ、ここへ書く | 画面(一覧の出方) | ファイルブラウザ | docs/15-file-browser.md:19 |
 | 14 | ビューアの画像の保存(1 ページ・見開き)、保存データの書き出し、メタデータの規則の書き出しは、保存パネルで選んだ場所へ `Data.write(.atomic)` で直に書く。置いたことを変化の知らせで出さない | 窓口の一時の場所(保存パネルで選んだファイル 1 つの許可で書ける、置き換え用のフォルダ ―― 今の表紙の書き出しと同じ場所)で書き上げてから `FileItems.place` で置き、変化の知らせを出す(開いているファイルブラウザ・サイドパネルの一覧にすぐ出る)。同じ名前があるときは保存パネルで「置き換える」を選んだ後なので、今と同じく置き換える | 画面(一覧の出方) | ビューアの画像の保存・設定の保存データの書き出し・規則の編集の書き出し | docs/08-export-and-import.md:335 |
+| 15 | 許可したフォルダ(設定 ▸ アクセス権)のブックマークを、起動時・ボリュームの着脱の知らせ・アプリの中での許可したフォルダの名前の変更のたびに開き直すとき、ローカルのボリュームの上のものはメインでその場で解決する(ネットワークの上のものは `FileSystem.run`)。2026-12-17 の段 3 で見つけた(表 2 の 2 の洗い出しの外) | ローカルのものも `FileSystem.run` で 1 件ずつ解決し、開けたら `accessGained` を送る。解決の済む前に許可を読む所は、ネットワークの許可について以前から使っていた口で待つ・やり直す(起動時の掃除と「同じフォルダの本」は `waitForPendingResolutions`、自動登録フォルダの走査とスマートライブラリは `accessGained`、自動リネームは `objectWillChange`、ファイルブラウザの案内は `accessChanged`)。同期フォルダの様子(`syncFolderIsAccessible`)はこの口の外だったので、`accessGained` で同期しているコレクションの実在確認をやり直す(照合で見つけた。ネットワークの許可でも同じく直る)。依頼者が案 A を選んだ(2026-12-17「A」) | 画面(起動の直後・名前の変更の直後の数 ms、許可のフォルダが「解決中」) | 設定 ▸ アクセス権の一覧・ファイルブラウザの「アクセスを許可…」の案内・自動登録フォルダ・スマートライブラリ・自動リネーム | docs/10-sandbox-and-security.md:18 |
+| 16 | 保存データの行に添えるブックマーク(`MangaBook.recordBookmarkData`)は、本を開いたときの事実(`sourceFacts`)を持たない本(テストが直接組んだ本・事実を落とした不具合。Debug で fault を出す)ではメインでその場で作る。2026-12-17 の段 3 で見つけた(表 2 の 2 の洗い出しの外) | 作らない(nil。fault の記録は残す)。行の記録は手がかりが足りないと判定され(`BookRowAnchors.isIncomplete`)、本を開いたときなどに後から足される。依頼者が案 A を選んだ(2026-12-17「A」) | 保存データ(不具合のときだけ、行の記録にブックマークが付くのが後になる。普段の使い方では変わらない) | しおり・レイアウト・メタデータの行を作るとき | .claude/rules/concurrency-io-sandbox-localization.md の「Saved-data rows get their identifier, fingerprint and bookmark from `MangaBook.sourceFacts`」 |
 
 ## 表 3 窓口の形
 
@@ -88,7 +90,7 @@
 | bookmark | `func bookmark(for url: URL, use: BookmarkUse) throws -> Data`(`BookmarkUse`: `.reopenLater`(後の起動でも同じ許可で開き直すための記録 ―― 今の `.withSecurityScope` の 3 か所)・`.aliasFileContents`(エイリアスのファイルに書く中身 ―― 今の `.suitableForBookmarkFile`)。どのオプションになるかは窓口が決める) |
 | resolveBookmark | `func resolveBookmark(_ data: Data, purpose: BookmarkPurpose) throws(BookmarkProblem) -> ResolvedBookmark`(`BookmarkProblem`: `.noSuchFile`・`.unreadable`(壊れた・読めない)・`.other` ―― 今 `ItemStatus` が NSError の domain と code(4・259)で分けている意味を、窓口が 1 か所で写す。`BookmarkPurpose`: `.background`(裏の仕事 ―― 繋ぎに行かない・何も出さない)・`.userOpen`(利用者が開く)・`.diagnosis`(許可を取らずに、失敗の理由だけを知る)。どのオプションの組になるかは窓口が決める。`ResolvedBookmark`: `url`・`isStale`) |
 | bookmarkRecordedPath | `static func bookmarkRecordedPath(_ data: Data) -> String?`(ブックマークを解かずに、記録されたパスだけを読む ―― 今の `URL.resourceValues(forKeys: [.pathKey], fromBookmarkData:)`。ファイルに触らない) |
-| beginAccess | `static func beginAccess(_ url: URL) -> AccessScope`(取っ手を要らない ―― 止まらない)(`AccessScope`: final class。解放か `end()` でスコープを閉じる。長く握る持ち主 5 つ(AppState・FolderAccessStore・CoverOverrideController・BookLayoutEditorViewModel・HomeBookTransfer)はこの値を持つ。受け渡しの間だけ握る `SecurityScopedHandoff` は `AccessScope.handOff(releaseAfter:)`) |
+| beginAccess | `static func beginAccess(_ url: URL) -> AccessScope` と `static func beginAccess(_ urls: [URL]) -> AccessScope`(いくつかを 1 つの値で開く ―― 今の `SecurityScopedHandoff.begin([URL])` の形。段 3 で足した)(取っ手を要らない ―― 止まらない)(`AccessScope`: final class。解放か `end()` でスコープを閉じる。長く握る持ち主 5 つ(AppState・FolderAccessStore・CoverOverrideController・BookLayoutEditorViewModel・HomeBookTransfer)はこの値を持つ。受け渡しの間だけ握る `SecurityScopedHandoff` は `AccessScope.handOff(releaseAfter:)`) |
 | volume | `static func volume(of url: URL) -> VolumeInfo?`(`volumes().volume(containing:)` の短縮。1 回だけ聞く所用。空き容量などは `volumeDetails`)。`VolumeTable` のメソッド `volume(containing:)`(URL とパスの文字列の 2 つ)と `traits(of:)`・`traits(ofPath:)`(表に無ければ `VolumeTraits.unknown` ―― 以前の `isRemote`・`isLocal` の「分からないとき」の答え。分岐 38 か所が `?.traits.mayStall ?? false` を書かないように) |
 | volumeDetails | `func volumeDetails(of url: URL) -> VolumeDetails?`(取っ手のメソッド ―― ボリュームへ問い合わせる。表示名はここに持たず `VolumeInfo.name` だけ(窓口がメインの外で `volumeLocalizedName` を読んで持つ。サイドパネルが読む `volumeName` もこれに揃える ―― 表 2 の 4・11。パスバー・ウインドウのタイトル・一覧はメインの上でこれを読む): 空き容量(利用者のデータを置ける量 ―― 今の多くの所と同じく `volumeAvailableCapacityForImportantUsage`、取れなければ `volumeAvailableCapacity`。読み込み層の残り 1 GB の確かめもこれに揃える ―― 表 2 の 12)・全体の容量・読み取り専用・取り外せるか・取り出せるか・内蔵か・ファイルの大きさの上限。クローンで複製できるかは下調べ(`FileItems` の中)だけが使うので見せない) |
 | volumeIdentifier | `func volumeIdentifier(of url: URL) -> String?`(**段 2 では `VolumeTable` のメソッド**。今の `MountTable.volumeIdentifier` と同じ値 ―― 止まりえないボリュームは UUID、そうでないボリュームは「mount:」とマウント元のハッシュ。同定の記録 `mountVolume` と照らす値。UUID を読むのでブロックする ―― 取っ手のメソッドにするのは、項目の情報の読み方を取っ手へ移す段 4(表 7)) |
@@ -97,7 +99,7 @@
 | volumes | `static func volumes() -> VolumeTable`(取っ手を要らない ―― マウントの表 `getmntinfo(MNT_NOWAIT)` だけで決まる。今の `MountTable.current()` の値)。`VolumeTable`: `Sendable, Equatable` の値で、1 回の走査・判定の間は同じ値を使い回す(今の `mounts:` の引数と同じ ―― 項目ごとに読み直さない)。メソッド: `volume(containing:) -> VolumeInfo?`・`areOnSameVolume(_:_:)`(ドラッグ&ドロップで移すか写すか)・`isOnDisconnectedVolume(_:)`(今の `isOnAnUnmountedVolume`)・`isMountPoint(_:)`(今の `isMounted`)・`containsMountPoint(atOrUnder:)`・`browsable`(一覧に並べる顔ぶれ ―― `isHiddenFromBrowsing` で絞る。今のサイドパネルの `mountedVolumeURLs(options: .skipHiddenVolumes)` もこれに揃える(表 2 の 10))。パスの揃え方と包み(今 `MountTable` にある `normalized`・`path(_:isAtOrUnder:)`・`path(_:isAtOrUnderAnyOf:)`・`volumeRoot(of:)` ―― 78 か所、マウントの表を使わない文字列だけの処理)は、パスを揃えて比べる共通の手順として同定の窓口 `Services/Identity/` の `PlaceKey` の文字列の関数へ移す(答えは今と同じ。大文字小文字・正規化を畳む `PlaceKey` の比べ方には変えない) |
 | VolumeInfo | `struct VolumeInfo: Sendable, Equatable { rootPath: String; root: URL; name: String?; isHiddenFromBrowsing: Bool; location: VolumeLocation; server: String?; traits: VolumeTraits }`(マウントの表だけで決まる欄 ―― `isHiddenFromBrowsing` は今の MNT_DONTBROWSE ―― と、窓口がメインの外で読んで持つ表示名 `name` ―― 読む前は nil。表 2 の 4)。`rootPath` は今 `mountPoint` を文字列で比べている所のため。`isConnected` は段 2 で読む所が無かったので置かない(繋がっていないかは `isOnDisconnectedVolume`)。`VolumeLocation` は利用者に見せる区分 `.thisMac`・`.network` だけ(画面の文言「ネットワークボリューム」で説明している決まり ―― 自動リネームの対象の 3 か所 ―― とゴミ箱の有無が使う。タグの編集は読み込み層の `isOnNetworkVolume` のまま、段 4)。`server` は共有のホスト(今 smbfs のマウント元から取っているもの。取れない種類では nil)。ファイルシステムの種類の名前は見せない。作り物の表は `VolumeTable(mounts: [VolumeTable.Mount], names:)`(テスト) |
 | VolumeTraits | `struct VolumeTraits: Sendable { var mayStall: Bool; var maxNameLength: Int?; var trustsModificationDate: Bool; var tracksStatusChange: Bool }`(種類との対応は窓口の中の 1 つの表。分からないときの答えは今と同じ ―― `mayStall` は false(今の `isRemote`)、`trustsModificationDate` は false(今の `isLocal`)) |
-| handOff | `func handOff(releaseAfter delay: Duration) -> Task<Void, Never>`(`AccessScope` のメソッド。今の `SecurityScopedHandoff.begin`) |
+| handOff | `@discardableResult func handOff(releaseAfter delay: Duration = AccessScope.handOffDelay) -> Task<Void, Never>?`(`AccessScope` のメソッド。今の `SecurityScopedHandoff.begin`。何も開けていなければ nil ―― 今の `begin` と同じく、閉じる Task を作らない) |
 | unmount | `static func unmount(_ root: URL) async throws`(今の `VolumeUnmounting.unmount` の `FileManager.unmountVolume` の 1 行を移した。呼ぶ所が持つのは一覧の項目の URL。読み込み層の記述子を手放させるのは読み込み層の吸収と一緒に段 4) |
 | volumeChanges | `static func volumeChanges(_ kinds: Set<VolumeChange> = [.mounted, .unmounted]) -> AnyPublisher<VolumeChange, Never>`(マウント・取り外し・改名。**メインで届く**。購読は窓口に 1 つ ―― `VolumeNotices`、テストは知らせの中心を差し替えた自分のものを作る ―― で、知らせのたびに表示名をメインの外で読み直し、読んだ名前が変わったら `.renamed` を流す。**流す前には待たない**: 表示名を読むのは応答しない共有で 30 秒止まりうるので、待つと全部の購読が遅れる ―― 計画の時点の「流す前に読み直す」は段 2 で取りやめた。AsyncStream ではなく Combine にしたのは、今の購読 15 か所が Combine の組み合わせと addObserver で、どれも知らせの中身を読まず、`sink` へ写すだけで済むため。種類で絞るのは、改名まで聞くのが今 2 か所(ファイルブラウザ・ツリー)、付けただけを聞くのが今 3 か所だから) |
 | prepareAtLaunch | `static func prepareAtLaunch() async`(**段 2 ではボリュームの表示名の読み込みと知らせの購読の開始だけ**。一時の場所の片付けは一時の場所を移す段 5)(起動の後にメインの外で 1 回: 前の起動の一時の場所の片付け ―― 今の `TemporaryFileStore.removeStaleSessionDirectories` ―― と、ボリュームの表示名の読み込み)。`static func isTemporaryItem(_ url: URL) -> Bool`(パスだけで、窓口の一時の場所の中か ―― 今の `MangaBook.isTemporaryCopy` が `TemporaryFileStore.sessionDirectory` で見ていること)。`func temporaryUsage() -> TemporaryUsage`(取っ手のメソッド。この起動の一時の場所の大きさと、前の起動の残り ―― 今 `StorageUsageScanner` が一時の場所の中を自分で数え、`isStaleEntry` で判定していること) |
@@ -207,7 +209,7 @@
 | qooViewer/Services/FileSystem/Execution.swift | Urgency |
 | qooViewer/Services/FileSystem/Volumes.swift | VolumeTable |
 | qooViewer/Services/FileSystem/Volumes.swift | prepareAtLaunch |
-| qooViewer/Services/FileSystem/Volumes.swift | bookmarkRecordedPath |
+| qooViewer/Services/FileSystem/Access.swift | bookmarkRecordedPath |
 | qooViewer/Services/FileSystem/FileItems.swift | canTrash |
 | qooViewer/Services/FileSystem/FileAccess.swift | WriteTarget |
 | qooViewer/Services/Identity/PlaceKey.swift | path(_:isAtOrUnder:) |
@@ -386,6 +388,49 @@
 | qooViewerTests/VolumeTimingTests.swift | 段 2 の前後の計測(表 1 の 10。-only-testing で流す) |
 | qooViewerTests/NetworkVolumeConnectorTests.swift | マウント元のホストの取り出しを窓口の `VolumeTable.host` で確かめる |
 | qooViewerTests/Identity/ItemRecordsTests.swift | 作り物の表の 2 つ目のマウント先を `all[1].rootPath` で読む |
+| qooViewer/Views/AccessPermissionsSettingsView.swift | (ファイルの先頭) |
+| qooViewer/Views/AccessPermissionsSettingsView.swift | addFolder |
+| qooViewer/Models/BookSequence.swift | resolve |
+| qooViewer/Services/BookLocationResolver.swift | status |
+| qooViewer/Services/BookSourceFacts.swift | recordBookmarkData |
+| qooViewer/Services/BookSourceFacts.swift | noteMissingFacts |
+| qooViewer/Services/BookmarkResolution.swift | (ファイルの先頭) |
+| qooViewer/Services/BookmarkResolution.swift | resolve |
+| qooViewer/Services/SecurityScopedHandoff.swift | (ファイルの先頭) |
+| qooViewer/Services/SecurityScopedHandoff.swift | releaseDelay |
+| qooViewer/ViewModels/AppState.swift | beginAccess |
+| qooViewer/ViewModels/AppState.swift | securityScopedBookURLs |
+| qooViewer/ViewModels/BookLayoutEditorViewModel.swift | init |
+| qooViewer/ViewModels/BookLayoutEditorViewModel.swift | securityScope |
+| qooViewer/ViewModels/BookLayoutEditorViewModel.swift | securityScopedURL |
+| qooViewer/ViewModels/BookMetadataStore.swift | makeLocator |
+| qooViewer/ViewModels/BookSavedDataEraser.swift | evaluate |
+| qooViewer/ViewModels/BookSavedDataEraser.swift | evaluateAtRecordedPath |
+| qooViewer/ViewModels/BookSavedDataEraser.swift | status |
+| qooViewer/ViewModels/CollectionStore.swift | syncFolderStatus |
+| qooViewer/ViewModels/CoverOverrideController.swift | init |
+| qooViewer/ViewModels/CoverOverrideController.swift | pickerScopedURLByBookID |
+| qooViewer/ViewModels/FolderAccessStore.swift | accessedURLsByPath |
+| qooViewer/ViewModels/LastActiveBookStore.swift | resolve |
+| qooViewer/ViewModels/LibraryCleanupViewModel.swift | evaluateAll |
+| qooViewer/ViewModels/SidePanelBrowserState.swift | requestFolderAccess |
+| qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift | grantAccess |
+| qooViewer/Views/FileBrowser/FileBrowserActions.swift | requestAccessToCurrentFolder |
+| qooViewer/Views/Welcome/CollectionAutoFolderRow.swift | grantAccess |
+| qooViewer/Views/Welcome/CollectionAutoFolderRow.swift | queue |
+| qooViewer/Views/Welcome/CollectionItemOpening.swift | location |
+| qooViewer/Views/Welcome/HomeBookTransfer.swift | init |
+| qooViewer/Views/Welcome/HomeBookTransfer.swift | scope |
+| qooViewer/Views/Welcome/HomeBookTransfer.swift | scopedURLs |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift | read |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift | write |
+| qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | addFolder |
+| qooViewerTests/BookSourceFactsTests.swift | (ファイルの先頭) |
+| qooViewerTests/FileOperations/AccessTests.swift | (ファイルの先頭) |
+| qooViewerTests/LibraryCleanupTests.swift | (ファイルの先頭) |
+| qooViewerTests/LibraryImportTests.swift | (ファイルの先頭) |
+| qooViewerTests/MetadataEditorModelTests.swift | (ファイルの先頭) |
+| qooViewerTests/Support/FileAccessOnTestThread.swift | (ファイルの先頭) |
 
 ## 表 6 確かめ
 
@@ -475,6 +520,8 @@
 | prepareAtLaunch | prepareAtLaunchSweepsStaleSessions(今の TemporaryFileStoreTests の部分を移す)と temporaryUsageCountsSessionAndStale | CI |
 | bookmarkRecordedPath | bookmarkRecordedPathWithoutResolving | CI |
 | 14 | placedSaveAnnouncesChange(画像の保存・保存データと規則の書き出しが、置き換え用のフォルダで書き上げて置き、知らせを出す) | CI |
+| 15 | localGrantsResolveOffMainAtLaunch(作った直後は開いていない・状態は「解決中」、待った後は覆い、accessGained を 1 回送る) | CI |
+| 16 | aBookWithoutFactsRecordsNoBookmark(実在するフォルダの本でも、事実が無ければブックマークは nil、記録は手がかり不足) | CI |
 | watch | watchReportsCreateRenameRemove(今の FolderChangeWatcherTests を移す)と watchResumesFromPosition(currentWatchPosition で控えた位置から張り直して、その間の変化が届く) | CI |
 | 実行の場 | runStartsWhilePoolIsBlocked(上と同じ)と、前後の計測 FileSystemTimingTests(1 万項目の一覧・項目の情報) | CI |
 | 項目の情報 | infoMatchesLstatAndStat(上と同じ) | CI |
@@ -526,3 +573,11 @@
 | 根拠を求められた判断 | 段 2 の前後の計測(VolumeTimingTests、1 万回): パスバーの成分(メイン)4.90 s → 4.77 s(根)・4.86 → 4.72(フォルダ)・4.94 → 4.76(一時フォルダ)、マウントの表の読み出し 4.73 s → 5.13 s。どれも `getmntinfo_r_np` の 0.47 ms(この機のマウント 110 件)が大半で、メインで根の表示名を問い合わせていた分は 1 回あたり 0.01 ms 未満だった | 2026-12-17 の実測(f5f89db2 と段 2 の作業ツリー、同じテスト) |
 | 先送り | 段 2 の残り(2026-12-17 時点。コードの量と表 2 の 4 の足しは依頼者が了承済み): コミット(指示を受けて) | 全体のテスト 2,588 件・check-all・台帳(判定の要る差 0)は段 2 の作業ツリーで通した。実機(2026-12-17、依頼者の「先に実機検証して」、Debug・制御口と AXPress、合成名の使い捨てイメージ): 「/」のウインドウのタイトルが起動ボリュームの表示名(①)、起動し直して制御口が応じた 0.1 秒後には表示名(②。名前の読み取りは制御口が応じる前に済み、「/」の表示は観測されず)、ツリーの取り出しボタンでイメージが外れ、ダイアログ・シートなし(③) |
 | 根拠を求められた判断 | 表 2 の 14 と表紙の書き出しの書きかけを、保存パネルで選んだファイル 1 つの許可の所では置き換え用のフォルダに置く。宛先の隣に作るとサンドボックスが断る見込みのため(照合役の指摘、推測)。今の表紙の書き出しがこの場所を選んだ理由のコメントに従う。実際に断るかは確かめていないので、段 5 で使い捨てボリュームに選んだ 1 つのファイルで確かめる | ShelfCoverArchive.swift:66–71、project.pbxproj の ENABLE_USER_SELECTED_FILES = readwrite |
+| 根拠を求められた判断 | 段 3 で以前の SecurityScopedHandoffTests を AccessTests(qooViewerTests/FileOperations/)へ移した。5 つのテストは同じ名前で残し(anEmptyHandoffDoesNothing・plainURLsNeverStartATask・everyOpenedURLIsReleasedByASingleTask・theSingleURLFormTakesTheSamePath・theDefaultDelayOutlastsTheWindowPolling)、期待値は口の形に合わせて書き換えた(`begin(…) == nil` → `beginAccess(…).handOff(…) == nil`、解放された URL の一覧 → 閉じた後の `isOpen`・`urls`)。BookExistenceProbeRecordedPathTests の backgroundResolutionNeverMounts は、同じ期待値を resolveBookmarkBackgroundDoesNotMount へ移した(診断の組の期待値を足した) | --consumed はファイルを移すと「消えた」と出す |
+| 根拠を求められた判断 | 段 3 で、テストが取っ手無しで呼んでいた同期の関数(BookRowAnchors.probe・CollectionStore.makePendingItem など 15)に、テストの中だけの取っ手無しの形を qooViewerTests/Support/FileAccessOnTestThread.swift に置いた(中身は `FileSystem.onCurrentThread`)。テストは Q41 の見張りの外(scripts/ci/check-api-bans.py はアプリのファイルだけを見る) | 取っ手を受け取る形にしたのはアプリの関数で、テストは今の書き方のまま同じ関数を通す |
+| 根拠を求められた判断 | 段 3 で、自動登録フォルダの行の有無の確かめ(CollectionAutoFolderRow の FolderExistenceProbe)が持っていた自前の直列キューを `FileSystem.run` に替えた(FileSystem.swift の型コメントにあった、この例外の段落を外した) | 表 1 の 2: 実行の場は窓口の 1 つだけ |
+| 先送り | ファイルブラウザのエイリアスの読み取り(FileBrowserLinkResolver の `URL.bookmarkData(withContentsOf:)`・`resourceValues(forKeys:fromBookmarkData:)`・`resolvingBookmarkData`)は段 3 では替えず、表 3 の resolveAlias・aliasRecordedPath で段 4 に替える | 表 3 の resolveAlias の行 |
+| 計測 | 段 3 の前後(FileSystemTimingTests の folderAccessLaunch。ローカルの許可 1,000 件): 起動の時にストアを作るメインの時間 46.2 秒 → 0.14 秒(全部が開くまでは 50.9 秒。開いた 1 件ごとに `entries` を差し替えて一覧の状態を作り直す ―― 1,000 件では 1,000 × 1,000 回のブックマークのパスの読み ―― のは前からで、前は同じ仕事を 1 回のメインの塊でしていた)。許可を足す 1,000 回: 33.7 秒 → 34.0 秒(前はメインで、後はメインの外のブックマークの作成を待つ) | 実際の許可は数件なので、作り直しの 2 乗はこの段では直さない(新しい振る舞いを足さない) |
+| 先送り | 事実(`sourceFacts`)を持たない本の行に添える識別子(`MangaBook.recordFileNodeIdentifier`)は、まだメインで `FileNodeIdentifier.current(for:)` を問い合わせる(表 2 の 16 はブックマークだけ)。段 4 で `FileNodeIdentifier` の問い合わせを取っ手(`info`)へ移すときに、表 2 の 16 と同じ扱いにするかを伺う | 段 3 の照合で見つけた(BookSourceFacts.swift の recordFileNodeIdentifier) |
+| 先送り | 外した型(`BookmarkResolution`・`SecurityScopedHandoff`)と、ローカルの許可をその場で解決すると書いている文書のうち、表 1 の 9 の段 6 の一覧に無いもの: CLAUDE.md の Identity の段落(`BookmarkResolution`)・docs/02-project-and-build.md(`SecurityScopedHandoffTests`)・.claude/rules/windows-menus-appearance.md(「local ones stay synchronous」)。段 6 で一緒に直す(docs/13 は経過の記録なので残す) | 段 3 の照合で見つけた |
+| 根拠を求められた判断 | 段 3 の実機(2026-12-17。Debug を隠して起動し、合成名の使い捨てボリューム `qooS3Check` で、制御口に足した `folderAccess`・`collectionSync` と `createCollection` の `syncFolder` を使った): (1) 起動し直して制御口が答えた最初の時点(起動から 1.44 秒)で、許可はもう開いていて(状態「使える」)、使い捨てボリュームのフォルダは覆われていた。「解決中」の間は制御口が答える前に済んでいて見えない。(2) 起動前に同期フォルダの本を 1 冊消しておくと、その最初の時点で同期の確認の一覧に 1 冊出ていた。(3) シート・アラートは 0。ファイルブラウザの「アクセスを許可…」のボタンは、起動前(同期フォルダを出した状態)で 0。起動し直した後はブラウザが同期フォルダを出していなかったので、起動直後にそのボタンが出るかは確かめられていない。後片付け: 合成名のライブラリを消し、ホームのモードとフォルダを戻し、ボリュームを外した。Debug の許可の数は前と同じ 2 | 実機の出力(比べた結果だけ。パス・名前は出していない) |

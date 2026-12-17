@@ -34,8 +34,8 @@ enum HomeBookPasteboard {
     static func copy(_ urls: [URL], scopedURLs: [URL] = [], fileBrowser: FileBrowserState?,
                      pasteboard: NSPasteboard = .general) {
         guard !urls.isEmpty else { return }
-        let started = scopedURLs.filter { $0.startAccessingSecurityScopedResource() }
-        defer { started.forEach { $0.stopAccessingSecurityScopedResource() } }
+        let scope = FileSystem.beginAccess(scopedURLs)
+        defer { scope.end() }
         pasteboard.clearContents()
         pasteboard.writeObjects(urls.map { $0 as NSURL })
         // ⌘C と同じ: 前のカットの記憶を下ろす(FileBrowserOperations.write)。ファイルブラウザが無くても、記憶はペーストの前に
@@ -85,10 +85,10 @@ final class HomeBookDragSource: NSObject, NSDraggingSource {
     /// いま動いているドラッグ(同時に 1 つ)。
     private static var active: HomeBookDragSource?
 
-    private let scopedURLs: [URL]
+    private let scope: AccessScope
 
-    private init(scopedURLs: [URL]) {
-        self.scopedURLs = scopedURLs
+    private init(scope: AccessScope) {
+        self.scope = scope
     }
 
     /// いまドラッグの最中か(`DragGesture` の `onChanged` はドラッグのあいだ何度も来るので、運ぶ本を割り出す前に見る)。
@@ -118,7 +118,7 @@ final class HomeBookDragSource: NSObject, NSDraggingSource {
             )
             return item
         }
-        let source = HomeBookDragSource(scopedURLs: scopedURLs.filter { $0.startAccessingSecurityScopedResource() })
+        let source = HomeBookDragSource(scope: FileSystem.beginAccess(scopedURLs))
         active = source
         HomeBookDragTracker.begin(books.map(\.url), from: appState)
         let session = view.beginDraggingSession(with: items, event: event, source: source)
@@ -132,7 +132,7 @@ final class HomeBookDragSource: NSObject, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() }
+        scope.end()
         HomeBookDragTracker.end()
         if Self.active === self { Self.active = nil }
     }

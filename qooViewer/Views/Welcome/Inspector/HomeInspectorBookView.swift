@@ -276,7 +276,7 @@ struct HomeInspectorBookView: View {
         guard !Task.isCancelled else { return }
         collectionItemAnchors = anchors
         let outcome = try? await FileSystem.withDeadline(.seconds(30)) {
-            await FileSystem.run { _ in Self.readCollectionItem(anchors: anchors, recordedPath: recordedPath) }
+            await FileSystem.run { access in Self.readCollectionItem(anchors: anchors, recordedPath: recordedPath, access: access) }
         }
         guard !Task.isCancelled else { return }
         // 期限切れ(応答しない共有)は「見つからない」と言い切らない(読めなかった理由が分からない)ので、情報の節を出さない。
@@ -351,18 +351,18 @@ struct HomeInspectorBookView: View {
     }
 
     /// **ブロッキングする**(FileSystem の上で)。
-    nonisolated private static func readCollectionItem(anchors: CollectionItemAnchors, recordedPath: String) -> CollectionItemReading {
+    nonisolated private static func readCollectionItem(anchors: CollectionItemAnchors, recordedPath: String, access: borrowing FileAccess) -> CollectionItemReading {
         var reading = CollectionItemReading()
         // 場所は窓口 C(`ItemStatus.judge`)。ブックマークで届かなければ、記録したパスに在るもの(以前どおり)。
         let url: URL
         switch ItemStatus.judge(
-            .init(recordedPath: recordedPath, bookmark: anchors.bookmark, volumeUUID: anchors.volumeUUID), volumes: .current()) {
+            .init(recordedPath: recordedPath, bookmark: anchors.bookmark, volumeUUID: anchors.volumeUUID), volumes: .current(), access: access) {
         case .present(let found): url = found
         case .undetermined(let atRecordedPath?): url = atRecordedPath
         case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined(nil): return reading
         }
-        let scoped = url.startAccessingSecurityScopedResource() ? url : nil
-        defer { scoped?.stopAccessingSecurityScopedResource() }
+        let scope = FileSystem.beginAccess(url)
+        defer { scope.end() }
         reading.resolvedURL = url
         var kindCache: [String: String] = [:]
         let entry = FileBrowserListing.makeEntry(url, kindCache: &kindCache)

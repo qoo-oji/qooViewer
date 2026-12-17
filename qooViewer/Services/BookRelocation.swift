@@ -65,7 +65,7 @@ nonisolated struct BookRelocationPlan: Sendable {
 
     /// `knownBookIDs`(どれかのストアに行のある本)のうち、`change` で移ったものの付け替えを組む。
     /// 手がかりの取り直しはファイルに触るので、**メインアクターの外で呼ぶ**。
-    static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: VolumeTable = FileSystem.volumes()) -> BookRelocationPlan {
+    static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> BookRelocationPlan {
         var bookIDs: [String: String] = [:]
         var locators: [String: BookRowAnchors] = [:]
         var directories: Set<String> = []
@@ -83,7 +83,7 @@ nonisolated struct BookRelocationPlan: Sendable {
             if FileManager.default.fileExists(atPath: new, isDirectory: &isDirectory), isDirectory.boolValue { directories.insert(new) }
             guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
             // 付け替え先の手がかりは記録の共通の手順で作る。
-            locators[new] = BookRowAnchors.probe(newURL)
+            locators[new] = BookRowAnchors.probe(newURL, access: access)
         }
         return BookRelocationPlan(bookIDs: bookIDs, locators: locators, directoryBookIDs: directories)
     }

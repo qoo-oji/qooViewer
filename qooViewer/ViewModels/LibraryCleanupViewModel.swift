@@ -276,7 +276,7 @@ final class LibraryCleanupViewModel: ObservableObject {
         // コア数ほど開き直すとアプリの async 処理が止まりえた。前の判定は取り消す(結果は世代で捨てていたので、見え方は変わらない)。
         existenceScanTask?.cancel()
         existenceScanTask = Task { [weak self] in
-            let result = await FileSystem.run(urgency: .soon) { _ in Self.evaluateAll(probes) }
+            let result = await FileSystem.run(urgency: .soon) { access in Self.evaluateAll(probes, access: access) }
             guard let self, !Task.isCancelled else { return }
             self.applyExistence(result, generation: generation)
         }
@@ -314,13 +314,13 @@ final class LibraryCleanupViewModel: ObservableObject {
     /// 判定は**記録したパスに今あるか**(`evaluateAtRecordedPath`。メタデータの編集ウインドウと同じ。2026-09-22 の監査)。
     /// 素の `evaluate` はブックマークが改名・ゴミ箱を追って「ある」と答え、アプリの外で名前を変えた本の古いパス・ゴミ箱の本・
     /// 本ではないフォルダを「ある」と出していた ―― 「見つからない本だけ」の絞り込みで掃除したい行そのもの。
-    private nonisolated static func evaluateAll(_ probes: [ExistenceProbe]) -> [String: FileExistence] {
+    private nonisolated static func evaluateAll(_ probes: [ExistenceProbe], access: borrowing FileAccess) -> [String: FileExistence] {
         var result: [String: FileExistence] = [:]
         let volumes = ItemStatus.Volumes.current()
         for probe in probes {
             // 取り消された(新しい判定を始めた・閉じた)ら残りは確かめない。返す途中の結果は呼ぶ側が捨てる。
             if Cancellation.isRequestedInCurrentScope { break }
-            switch probe.evaluateAtRecordedPath(volumes: volumes) {
+            switch probe.evaluateAtRecordedPath(volumes: volumes, access: access) {
             case .exists: result[probe.bookID] = .exists
             case .missing: result[probe.bookID] = .missing
             case .unknown: result[probe.bookID] = .unknown

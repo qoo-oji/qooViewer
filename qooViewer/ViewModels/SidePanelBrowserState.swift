@@ -653,8 +653,11 @@ final class SidePanelBrowserState: ObservableObject {
             // アクセスの開閉はFolderAccessStoreが一手に管理する(以前はここでも
             // startAccessingSecurityScopedResource()を呼んでいたが、対になるstopが無く
             // 漏れていた。FolderAccessStore.accessedURLsByPathのコメント参照)。
-            self?.folderAccess?.add(url: grantedURL)
-            self?.reload()
+            // 許可の追加はメインの外でブックマークを作るので、済んでから読み直す。
+            Task { [weak self] in
+                await self?.folderAccess?.add(url: grantedURL)
+                self?.reload()
+            }
         }
     }
 

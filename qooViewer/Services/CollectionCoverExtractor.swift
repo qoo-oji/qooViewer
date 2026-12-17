@@ -588,8 +588,8 @@ final class CollectionCoverExtractor: ObservableObject {
         var timedOut = false
         do {
             url = try await FileSystem.withDeadline(Self.resolutionLimit) {
-                await FileSystem.run { _ in
-                    CollectionStore.existingURL(fromBookmark: bookmarkData, recordedPath: bookID, volumeUUID: volumeUUID)
+                await FileSystem.run { access in
+                    CollectionStore.existingURL(fromBookmark: bookmarkData, recordedPath: bookID, volumeUUID: volumeUUID, access: access)
                 }
             }
         } catch {
@@ -618,12 +618,12 @@ final class CollectionCoverExtractor: ObservableObject {
         signatures[bookID] = signature(forBookID: bookID)
 
         await willLoadCoverImageForTesting?()
-        let didAccess = url?.startAccessingSecurityScopedResource() ?? false
+        let scope = url.map { FileSystem.beginAccess($0) }
         let image = await CoverImageResolver.coverImage(
             bookAt: url, snapshot: snapshot,
             maxPixelSize: CollectionCoverStore.maxPixelSize, cachesPageList: cachesPageList, caches: diskCaches
         )
-        if didAccess { url?.stopAccessingSecurityScopedResource() }
+        scope?.end()
 
         // 読み込みの最中に取り消された(`cancelAll()` ―― ライブラリ機能を OFF にした)なら、結果を見ずに`.pending`のまま置いて戻る。
         // 取り消しは`BookLoader.load`の中まで伝わって読み込みを投げさせるので、ここへは nil が返ってくる。確認が無かったころは
@@ -642,9 +642,9 @@ final class CollectionCoverExtractor: ObservableObject {
             let currentBookmark = currentAnchors?.bookmarkData
             let currentVolumeUUID = currentAnchors?.fileNodeIdentifier?.volumeUUID
             if url != nil, snapshot.chosenImage == nil,
-               await FileSystem.run({ _ in
+               await FileSystem.run({ access in
                    CollectionStore.existingURL(
-                       fromBookmark: currentBookmark, recordedPath: currentBookID, volumeUUID: currentVolumeUUID)
+                       fromBookmark: currentBookmark, recordedPath: currentBookID, volumeUUID: currentVolumeUUID, access: access)
                }) == nil {
                 return
             }

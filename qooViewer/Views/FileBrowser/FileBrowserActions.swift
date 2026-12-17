@@ -496,8 +496,10 @@ final class FileBrowserActions {
         // 操作されたウインドウのシート(2026-09-27。WindowSheet)。
         WindowSheet.beginChoosing(panel) { [self] urls in
             guard let granted = urls?.first else { return }
-            folderAccess?.add(url: granted)
-            state.reload()
+            Task {
+                await folderAccess?.add(url: granted)
+                state.reload()
+            }
         }
     }
 
@@ -520,14 +522,19 @@ final class FileBrowserActions {
         WindowSheet.beginChoosing(panel) { [self] urls in
             guard let granted = urls?.first,
                   preferences?.fileBrowserFeatureEnabled ?? true else { return }
-            folderAccess?.add(url: granted)
-            favoriteLocations?.add(granted)
-            state?.navigate(to: granted)
-            // 次の「＋」は**パネルを閉じた時点で見ていた場所**から始める(2026-09-15、ユーザー判断)。FolderB の中まで入って
-            // 何も選ばずに「追加」したなら FolderB の中から。
-            // 以前の案は「足したフォルダの親」(granted.deletingLastPathComponent())で、入ってから追加しても FolderA に
-            // 戻る。要望があればそちらへ戻すかもしれないので、戻すときはこの右辺を親に替えるだけでよい。
-            state?.lastAddedFavoriteLocation = (granted, panel.directoryURL ?? granted.deletingLastPathComponent())
+            let panelDirectory = panel.directoryURL
+            Task {
+                await folderAccess?.add(url: granted)
+                // 許可の追加を待つ間にファイルブラウザ機能が切られていたら足さない(許可は機能のものではないので残す)。
+                guard preferences?.fileBrowserFeatureEnabled ?? true else { return }
+                favoriteLocations?.add(granted)
+                state?.navigate(to: granted)
+                // 次の「＋」は**パネルを閉じた時点で見ていた場所**から始める(2026-09-15、ユーザー判断)。FolderB の中まで入って
+                // 何も選ばずに「追加」したなら FolderB の中から。
+                // 以前の案は「足したフォルダの親」(granted.deletingLastPathComponent())で、入ってから追加しても FolderA に
+                // 戻る。要望があればそちらへ戻すかもしれないので、戻すときはこの右辺を親に替えるだけでよい。
+                state?.lastAddedFavoriteLocation = (granted, panelDirectory ?? granted.deletingLastPathComponent())
+            }
         }
     }
 

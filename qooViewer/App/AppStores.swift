@@ -305,11 +305,17 @@ final class AppStores: ObservableObject {
         // FolderAccessStore.reloadInBackground)。解決が済む前に走った自動登録フォルダの走査は、そのフォルダを「許可なし」として
         // 見送っているので、開けたら走査し直す(ライブラリ機能が OFF なら scheduleScan の側で何もしない)。
         // スマートライブラリも、許可が開く前に集めた(読めずに空の)結果を捨てて集め直す(SmartLibraryCatalog.handleFolderAccessGained)。
+        // 同期フォルダの様子(許可の外なら「在る」と言えず、同期の確認の一覧が空になる ―― CollectionStore.syncFolderIsAccessible)も
+        // 確かめ直す(ローカルの許可も裏で解決するようになったので、起動時の実在確認が解決より先に走る。計画 fs-commonization の表 2 の 15。
+        // ライブラリ機能が OFF なら scheduleExistenceRefresh の側で何もしない)。
         let scannerForAccess = collectionAutoFolderScanner
         let catalogForAccess = smartLibraryCatalog
-        folderAccessGainedSubscription = folderAccess.accessGained.sink { [weak scannerForAccess, weak catalogForAccess] in
+        let collectionsForAccess = collectionStore
+        folderAccessGainedSubscription = folderAccess.accessGained.sink {
+            [weak scannerForAccess, weak catalogForAccess, weak collectionsForAccess] in
             scannerForAccess?.scheduleScan()
             catalogForAccess?.handleFolderAccessGained()
+            if collectionsForAccess?.hasSyncedCollections == true { collectionsForAccess?.scheduleExistenceRefresh() }
         }
 
         bookRecordRelocator = BookRecordRelocator(
@@ -588,7 +594,7 @@ final class AppStores: ObservableObject {
             guard !stalledMounts.contains(mountPoint) else { continue }
             do {
                 let exists = try await FileSystem.withDeadline(existenceProbeLimit) {
-                    await FileSystem.run(urgency: .soon) { _ in probe.locateAtRecordedPath(volumes: volumes).result == .exists }
+                    await FileSystem.run(urgency: .soon) { access in probe.locateAtRecordedPath(volumes: volumes, access: access).result == .exists }
                 }
                 if exists { existing.insert(probe.bookID) }
             } catch {

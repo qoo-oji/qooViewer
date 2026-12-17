@@ -254,17 +254,17 @@ enum LibraryImportExportService {
     /// 手がかりから本の場所を探す。**ブロッキングする**(ボリュームへの問い合わせ)ので、`FileSystem` の上で呼ぶ。
     ///
     /// - Parameter identifies: 見つけた場所の識別子も求めるか(スコープを開いている間に求める)。
-    nonisolated static func locate(_ hints: BookLocatorHints, identifies: Bool) -> LocatedBook? {
+    nonisolated static func locate(_ hints: BookLocatorHints, identifies: Bool, access: borrowing FileAccess) -> LocatedBook? {
         let volumes = ItemStatus.Volumes.current()
         for data in hints.bookmarks {
             // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中まで追った本も以前どおり使う)。
             let url: URL
-            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes) {
+            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access) {
             case .present(let found), .inTrash(let found): url = found
             default: continue
             }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
             return LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url) : nil)
         }
         guard hints.fallsBackToRecordedPath else { return nil }
@@ -276,7 +276,7 @@ enum LibraryImportExportService {
     /// 何冊ぶんもまとめて、1 回の `FileSystem` で探す(並びは `hints` のまま)。
     static func locateAll(_ hints: [BookLocatorHints], identifies: Bool) async -> [LocatedBook?] {
         guard !hints.isEmpty else { return [] }
-        return await FileSystem.run(urgency: .soon) { _ in hints.map { locate($0, identifies: identifies) } }
+        return await FileSystem.run(urgency: .soon) { access in hints.map { locate($0, identifies: identifies, access: access) } }
     }
 
     /// 1 冊ぶんの手がかりを集める(解決はしない。メインで DB を読むだけ)。
@@ -329,12 +329,12 @@ enum LibraryImportExportService {
         // 読み込みでは `apply` が先に外している ―― removingStackNestBooks)。
         guard !isStackNestReferenceFile(bookID) else { return nil }
         let hints = bookLocatorHints(bookID: bookID, fileNodeIdentifier: fileNodeIdentifier, records: layoutStore.records)
-        guard let url = await FileSystem.run(urgency: .soon, { _ in locate(hints, identifies: false)?.url }) else { return nil }
-        let didAccess = url.startAccessingSecurityScopedResource()
-        defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+        guard let url = await FileSystem.run(urgency: .soon, { access in locate(hints, identifies: false, access: access)?.url }) else { return nil }
+        let scope = FileSystem.beginAccess(url)
+        defer { scope.end() }
         guard var book = try? await BookLoader.load(from: url, cachesPageList: cachesPageList) else { return nil }
         let sourceURL = book.sourceURL
-        book.sourceFacts = await FileSystem.run(urgency: .soon) { _ in BookSourceFacts.probe(sourceURL, makesBookmark: makesBookmark) }
+        book.sourceFacts = await FileSystem.run(urgency: .soon) { access in BookSourceFacts.probe(sourceURL, makesBookmark: makesBookmark, access: access) }
         return book
     }
 
@@ -459,16 +459,16 @@ enum LibraryImportExportService {
 
         // (見つかったか, 今の識別子)。識別子は記録に無い本だけ求める。
         let sendableProbes = probes
-        let probed: [(found: Bool, identifier: FileNodeIdentifier?)] = await FileSystem.run(urgency: .soon) { _ in
+        let probed: [(found: Bool, identifier: FileNodeIdentifier?)] = await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return sendableProbes.map { probe in
                 guard let url = LayoutStore.resolvedURL(
-                    bookmarkData: probe.bookmarkData, bookID: probe.bookID, volumeUUID: probe.volumeUUID, volumes: volumes) else {
+                    bookmarkData: probe.bookmarkData, bookID: probe.bookID, volumeUUID: probe.volumeUUID, volumes: volumes, access: access) else {
                     return (false, nil)
                 }
                 guard probe.needsIdentifier else { return (true, nil) }
-                let didAccess = url.startAccessingSecurityScopedResource()
-                defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+                let scope = FileSystem.beginAccess(url)
+                defer { scope.end() }
                 return (true, FileNodeIdentifier.current(for: url))
             }
         }
@@ -556,13 +556,13 @@ enum LibraryImportExportService {
         }
 
         let bookmarks = missing.map { (bookID: $0.bookID, data: $0.bookmarkData) }
-        let identifiers: [FileNodeIdentifier?] = await FileSystem.run(urgency: .soon) { _ in
+        let identifiers: [FileNodeIdentifier?] = await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return bookmarks.map { pending in
                 guard let url = CollectionStore.existingURL(
-                    fromBookmark: pending.data, recordedPath: pending.bookID, volumes: volumes) else { return nil }
-                let didAccess = url.startAccessingSecurityScopedResource()
-                defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+                    fromBookmark: pending.data, recordedPath: pending.bookID, volumes: volumes, access: access) else { return nil }
+                let scope = FileSystem.beginAccess(url)
+                defer { scope.end() }
                 return FileNodeIdentifier.current(for: url)
             }
         }
@@ -995,8 +995,8 @@ enum LibraryImportExportService {
         let written = Set(batch.map(\.bookID))
         let targets = locatorTargets.filter { written.contains($0.key) }
         if !targets.isEmpty {
-            let locators = await FileSystem.run(urgency: .soon) { _ in
-                targets.mapValues { BookMetadataStore.makeLocator(for: $0) }
+            let locators = await FileSystem.run(urgency: .soon) { access in
+                targets.mapValues { BookMetadataStore.makeLocator(for: $0, access: access) }
             }
             metadataStore.fillLocators(locators)
         }
@@ -1034,24 +1034,24 @@ enum LibraryImportExportService {
     static func makePendingItems(
         for hints: [BookLocatorHints]
     ) async -> [CollectionStore.PendingItem?] {
-        await FileSystem.run(urgency: .soon) { _ in
+        await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return hints.map { hint in
                 for data in hint.bookmarks {
                     // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中まで追った本も以前どおり使う)。
                     let url: URL
-                    switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes) {
+                    switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access) {
                     case .present(let found), .inTrash(let found): url = found
                     default: continue
                     }
-                    let didAccess = url.startAccessingSecurityScopedResource()
-                    defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-                    guard let item = CollectionStore.makePendingItem(for: url) else { continue }
+                    let scope = FileSystem.beginAccess(url)
+                    defer { scope.end() }
+                    guard let item = CollectionStore.makePendingItem(for: url, access: access) else { continue }
                     return item
                 }
                 let fallback = URL(fileURLWithPath: hint.bookID)
                 guard FileManager.default.fileExists(atPath: fallback.path) else { return nil }
-                return CollectionStore.makePendingItem(for: fallback)
+                return CollectionStore.makePendingItem(for: fallback, access: access)
             }
         }
     }

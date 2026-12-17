@@ -54,13 +54,13 @@ final class FolderSettingBookmarks {
         let known = records.anchorsNow(for: Array(wanted))
         let missing = wanted.filter { known[$0]?.bookmarkData == nil }
         // ブックマークの作成・解決はボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-        let created = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [String: Data] in
+        let created = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> [String: Data] in
             let mounts = FileSystem.volumes()
             var created: [String: Data] = [:]
             for path in missing where Self.isReachable(path, mounts: mounts) {
                 let url = URL(fileURLWithPath: path, isDirectory: true)
                 // 記録の共通の手順で作る(`BookRowAnchors.probe`)。
-                if let data = BookRowAnchors.probe(url).bookmarkData { created[path] = data }
+                if let data = BookRowAnchors.probe(url, access: access).bookmarkData { created[path] = data }
             }
             return created
         }
@@ -75,12 +75,12 @@ final class FolderSettingBookmarks {
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。
     func movedFolders() async -> [FileSystemChange.Relocation] {
         let snapshot = records.anchorsNow(for: Array(paths())).compactMapValues(\.bookmarkData)
-        return await FileSystem.run(urgency: .soon) { _ in
+        return await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return snapshot.keys.sorted().compactMap { path -> FileSystemChange.Relocation? in
                 guard Self.isReachable(path, mounts: volumes.mounts), let data = snapshot[path] else { return nil }
                 // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中へ移ったものは「動いた」にしない。
-                guard let url = ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes).presentURL,
+                guard let url = ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access).presentURL,
                       PlaceKey(url) != PlaceKey(path: path)
                 else { return nil }
                 return .init(from: URL(fileURLWithPath: path, isDirectory: true),

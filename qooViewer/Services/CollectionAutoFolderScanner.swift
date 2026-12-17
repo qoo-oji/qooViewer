@@ -356,11 +356,11 @@ final class CollectionAutoFolderScanner: ObservableObject {
             let registering = toRegister
             // シークレットフォルダの一覧は FileSystem に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileSystem の中へ届かない)。
             let secretFolders = SecretFolderStore.currentAppWideMatcher
-            let registrations = await FileSystem.run(urgency: .soon) { _ in
+            let registrations = await FileSystem.run(urgency: .soon) { access in
                 registering.map { entry in
                     // シークレットフォルダの本は入れない(SecretFolderStore。画面の入り口の makePendingItems と同じ)。
                     (id: entry.id, pending: entry.urls.filter { !secretFolders.contains(path: $0.path) }
-                        .compactMap(CollectionStore.makePendingItem(for:)))
+                        .compactMap { CollectionStore.makePendingItem(for: $0, access: access) })
                 }
             }
             // 待っている間にライブラリ機能をOFFにされていたら足さない(上の guard と同じ)。

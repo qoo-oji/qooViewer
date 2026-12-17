@@ -42,7 +42,7 @@ enum NonBookFolderSweeper {
         // ファイルに触る(ブックマークの解決は繋がっていないボリュームで秒単位止まる)ので、メインの外で。FileSystem の上で(CLAUDE.md の
         // FileSystem の約束。以前は Task.detached。2026-10-05 の効率の監査)。
         let recordedVolumes = recordedVolumesByBookID
-        let targets = await FileSystem.run(urgency: .soon) { _ in
+        let targets = await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             let mounts = volumes.mounts
             var currentVolumes: [String: String?] = [:]
@@ -55,7 +55,7 @@ enum NonBookFolderSweeper {
                     guard let current = currentVolumes[root] ?? nil,
                           recordedVolumes[probe.bookID]?.contains(current) == true else { return false }
                 }
-                return probe.isNonBookFolderAtRecordedPath(volumes: volumes)
+                return probe.isNonBookFolderAtRecordedPath(volumes: volumes, access: access)
             }.map(\.bookID)
         }
         guard !targets.isEmpty else { return 0 }

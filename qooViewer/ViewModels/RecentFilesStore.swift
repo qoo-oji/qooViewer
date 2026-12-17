@@ -175,7 +175,7 @@ final class RecentFilesStore: ObservableObject {
         guard recording == .kept else { return Task {} }
         let previous = pendingRecord
         let task = Task { @MainActor [weak self] in
-            let prepared = await FileSystem.run { _ in Self.prepareRecord(url: url) }
+            let prepared = await FileSystem.run { access in Self.prepareRecord(url: url, access: access) }
             await previous?.value
             self?.insert(url: url, prepared: prepared, recording: recording)
         }
@@ -197,8 +197,8 @@ final class RecentFilesStore: ObservableObject {
 
     /// 記録 1 件ぶんのファイルへの問い合わせ(手がかりの作成 ―― 記録の共通の手順 `BookRowAnchors.probeRequiringBookmark` ―― と種別)。
     /// **ブロッキングする**。ブックマークを作れなければ記録しない(以前どおり)。
-    private nonisolated static func prepareRecord(url: URL) -> (anchors: BookRowAnchors, isDirectory: Bool)? {
-        guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url) else { return nil }
+    private nonisolated static func prepareRecord(url: URL, access: borrowing FileAccess) -> (anchors: BookRowAnchors, isDirectory: Bool)? {
+        guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url, access: access) else { return nil }
         // isDirectoryはアイコンの出し分けにしか使わないが、URLの末尾スラッシュの有無に
         // 頼ると渡され方によって揺れるため、ここで1回だけ実体に問い合わせて確定させる。
         let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory
@@ -268,7 +268,7 @@ final class RecentFilesStore: ObservableObject {
         let recordedPath = entry.path
         do {
             return try await FileSystem.withDeadline(CollectionItemOpenProbe.limit) {
-                await FileSystem.run { _ in Self.probeForOpening(bookmark, recordedPath: recordedPath, volumeUUID: volumeUUID) }
+                await FileSystem.run { access in Self.probeForOpening(bookmark, recordedPath: recordedPath, volumeUUID: volumeUUID, access: access) }
             }
         } catch {
             return .failure(.timedOut)
@@ -288,11 +288,11 @@ final class RecentFilesStore: ObservableObject {
     /// 消えた**(2026-10-06 の応答性の点検 R2-3)。許可の無さを「応答しません」にすると、消した本の行がいつまでも残る(コードレビュー)。
     /// 記録したボリュームが繋がっていなければ「ボリュームが繋がっていません」(行は残す。2026-12-13 のレビューの M3)。
     nonisolated private static func probeForOpening(
-        _ bookmark: Data?, recordedPath: String, volumeUUID: String?
+        _ bookmark: Data?, recordedPath: String, volumeUUID: String?, access: borrowing FileAccess
     ) -> Result<URL, OpenFailure> {
         let status = ItemStatus.judge(
             .init(recordedPath: recordedPath.isEmpty ? nil : recordedPath, bookmark: bookmark, volumeUUID: volumeUUID),
-            volumes: .current())
+            volumes: .current(), access: access)
         switch status {
         case .present(let url): return .success(url)
         case .inTrash: return .failure(.inTrash)
@@ -609,7 +609,7 @@ final class RecentFilesStore: ObservableObject {
         // 解決と stat は FileSystem の上で(CLAUDE.md の FileSystem の約束。2026-10-05 の効率の監査 ―― 以前は Task.detached で、応答しない
         // 共有の上の履歴があると、アクティブ化・着脱のたびに協調スレッドを 1 本塞いだ)。
         Task { [weak self] in
-            let refreshed = await FileSystem.run(urgency: .soon) { _ in Self.revalidate(material) }
+            let refreshed = await FileSystem.run(urgency: .soon) { access in Self.revalidate(material, access: access) }
             guard let self else { return }
             self.finishRefresh(refreshed, snapshot: snapshot)
         }
@@ -705,7 +705,7 @@ final class RecentFilesStore: ObservableObject {
     /// `finishRefresh` が記録の持たない鍵にだけ書く)。
     /// 記録したボリューム(記録のファイルノード識別子の UUID)が繋がっていなければ、繋がっていないボリュームの本として残す
     /// (2026-12-13 のレビューの M3。以前は UUID を渡さず、同じパスに別のボリュームが付いていると、その上を確かめて落とした)。
-    private nonisolated static func revalidate(_ probes: [Probe]) -> [Verdict] {
+    private nonisolated static func revalidate(_ probes: [Probe], access: borrowing FileAccess) -> [Verdict] {
         var result: [Verdict] = []
         let volumes = ItemStatus.Volumes.current()
         for item in probes {
@@ -717,7 +717,7 @@ final class RecentFilesStore: ObservableObject {
             // 場所の割り出しは窓口 C(`ItemStatus.judge`)。残すのは在るもの(ゴミ箱の外)と繋がっていないボリュームのものだけ ―― 解決できない・
             // 応答しない・ゴミ箱の中は以前どおり落とす。
             let status = ItemStatus.judge(
-                .init(recordedPath: item.path, bookmark: item.bookmark, volumeUUID: item.volumeUUID), volumes: volumes)
+                .init(recordedPath: item.path, bookmark: item.bookmark, volumeUUID: item.volumeUUID), volumes: volumes, access: access)
             if status == .volumeNotConnected {
                 result.append(keep)
                 continue
@@ -726,12 +726,8 @@ final class RecentFilesStore: ObservableObject {
                 result.append(Verdict(oldPath: item.path, path: nil, isDirectory: item.isDirectory, bookmark: nil))
                 continue
             }
-            let didStartAccessing = url.startAccessingSecurityScopedResource()
-            defer {
-                if didStartAccessing {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
             // ブックマークデータの解決自体は、対象が削除されていても成功する場合があるため、
             // 実際の存在確認が別途必要になる。ついでに種別(フォルダかどうか)も更新する。
             var isDirectory: ObjCBool = false

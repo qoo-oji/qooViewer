@@ -821,12 +821,12 @@ struct CollectionDetailView: View {
                 (id: $0.id, bookID: $0.bookID, bookmark: anchors[$0.bookID]?.bookmarkData,
                  volumeUUID: anchors[$0.bookID]?.fileNodeIdentifier?.volumeUUID)
             }
-            let resolved = await FileSystem.run { _ in
+            let resolved = await FileSystem.run { access in
                 let volumes = ItemStatus.Volumes.current()
                 return requests.map {
                     (id: $0.id, url: CollectionStore.existingURL(
                         fromBookmark: $0.bookmark, recordedPath: $0.bookID, volumeUUID: $0.volumeUUID, purpose: .userOpen,
-                        volumes: volumes))
+                        volumes: volumes, access: access))
                 }
             }
             let urls = resolved.compactMap(\.url)
@@ -834,7 +834,7 @@ struct CollectionDetailView: View {
                 // 理由の割り出しもメインの外で(withExistingURL(of:) と同じ。2026-09-27、表示の切り替えの監査の 11)。
                 if let item = requests.first.flatMap({ collectionStore.item(withID: $0.id) }) {
                     let material = await CollectionItemOpenProbe.Material(item).withAnchors(from: records)
-                    let location = await FileSystem.run { _ in CollectionItemOpenProbe.location(of: material) }
+                    let location = await FileSystem.run { access in CollectionItemOpenProbe.location(of: material, access: access) }
                     missingBook = MissingBook(id: material.itemID, title: material.title, reason: location)
                 }
                 return

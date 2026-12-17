@@ -15,8 +15,8 @@ import os
 from normalize import in_scope
 
 # 窓口(共通部品)のファイル。計画「窓口の公開の形」: A・B・C は Identity/、ボリュームの一覧はファイルシステムの窓口の Volumes.swift(2026-12-17 の段 2 で MountTable から移した)、ブックマークの解決は
-# BookmarkResolution(どれも「同定の素材を直に使ってよい」所)
-WINDOW = ("qooViewer/Services/Identity/", "qooViewer/Services/FileSystem/Volumes.swift", "qooViewer/Services/BookmarkResolution.swift")
+# ファイルシステムの窓口の Access.swift(2026-12-17 の段 3 で BookmarkResolution から移した。どれも「同定の素材を直に使ってよい」所)
+WINDOW = ("qooViewer/Services/Identity/", "qooViewer/Services/FileSystem/Volumes.swift", "qooViewer/Services/FileSystem/Access.swift")
 RECORDS_FILE = "qooViewer/Services/Identity/ItemRecords.swift"
 WRITERS = ("register", "backfill", "rekey", "keep", "migrateIfNeeded")
 # 除外の区分(この一覧に無い理由では除外できない。docs/16)

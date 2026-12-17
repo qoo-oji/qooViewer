@@ -132,7 +132,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// 判定の本体。**ブロッキングする**(ブックマークの解決とファイルへの問い合わせ)ので `FileSystem` の上で呼ぶ。
     ///
     /// 順番:
-    /// 1. ブックマークがあれば解く(`purpose` どおり。裏の確かめはボリュームへ繋ぎに行かない ―― `BookmarkResolution`)。
+    /// 1. ブックマークがあれば解く(`purpose` どおり。裏の確かめはボリュームへ繋ぎに行かない ―― 窓口の `resolveBookmark`)。
     ///    解けてゴミ箱の中なら `inTrash`。解けた先がスコープの中で見えれば `present`。見えなければ(無い・許可が無い)2 へ、
     ///    応答しなければ `notResponding`。解けずにブックマーク自体が「そのファイルは無い」と答えたら 2 へ(この 2 つは「ブックマークが
     ///    無いと言った」と覚えておき、3 で記録したパスが許可の外で見えなくても `absent` にする。解けた先が許可の外で見えなかったときは、
@@ -142,14 +142,15 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// 3. 記録したパスを stat する。在れば(ブックマークがあったなら `undetermined`、無ければ `present`)。無ければ `absent`、
     ///    許可が無ければ `noPermission`、それ以外は `notResponding`。ゴミ箱の中のパスなら `inTrash`。
     static func judge(
-        _ material: Material, volumes: Volumes, purpose: BookmarkResolution.Purpose = .background, files: FileProbe = .live
+        _ material: Material, volumes: Volumes, purpose: BookmarkPurpose = .background, files: FileProbe = .live,
+        access: borrowing FileAccess
     ) -> ItemStatus {
         /// ブックマークが「その項目はもう無い」と言った(解いた先がスコープの中で無い、またはブックマーク自体がそう答えた)。
         var bookmarkSaysGone = false
         /// ブックマークは場所を指したが、そこが許可の外で見えなかった(その場所に在るかもしれない)。
         var bookmarkPointsSomewhereUnseen = false
         if let bookmark = material.bookmark {
-            switch resolve(bookmark, purpose: purpose) {
+            switch resolve(bookmark, purpose: purpose, access: access) {
             case .located(let url):
                 if isInTrash(url) { return .inTrash(url) }
                 switch statWithinScope(url, files: files) {
@@ -199,8 +200,8 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         _ url: URL, mounts: VolumeTable, followsLink: Bool = true, scoped: Bool = false, files: FileProbe = .live
     ) -> ItemStatus {
         if mounts.isOnDisconnectedVolume(url) { return .volumeNotConnected }
-        let accessed = scoped && url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let scope = scoped ? FileSystem.beginAccess(url) : nil
+        defer { scope?.end() }
         switch presence(atPath: url.path, followsLink: followsLink, files: files) {
         case .exists: return .present(url)
         case .absent: return .absent
@@ -223,7 +224,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// - Parameter followsLink: false ならリンクそのものを見る(フォルダへのリンクはフォルダでない ―― 自動リネーム)。
     static func judgeFolder(
         atPath path: String, recordedVolume: String?, hasAccess: Bool, bookmark: Data?, followsLink: Bool,
-        volumes: Volumes, files: FileProbe = .live
+        volumes: Volumes, files: FileProbe = .live, access: borrowing FileAccess
     ) -> ItemStatus {
         let url = URL(filePath: path, directoryHint: .isDirectory)
         if volumes.mounts.isOnDisconnectedVolume(url) { return .volumeNotConnected }
@@ -231,7 +232,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         guard hasAccess else { return .noPermission }
         let found = presence(atPath: path, followsLink: followsLink, files: files)
         if found == .exists, files.isDirectoryAt(path, followsLink) { return .present(url) }
-        if let bookmark { return judge(.init(recordedPath: path, bookmark: bookmark), volumes: volumes, files: files) }
+        if let bookmark { return judge(.init(recordedPath: path, bookmark: bookmark), volumes: volumes, files: files, access: access) }
         switch found {
         case .exists, .absent: return .absent
         case .noPermission: return .noPermission
@@ -251,18 +252,19 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         case exists, absent, noPermission, notResponding
     }
 
-    private static func resolve(_ bookmark: Data, purpose: BookmarkResolution.Purpose) -> Resolution {
+    private static func resolve(_ bookmark: Data, purpose: BookmarkPurpose, access: borrowing FileAccess) -> Resolution {
         do {
             // isStale は見るが失敗扱いにはしない ―― 同一ボリューム内のリネーム・移動でも立つ(ゴミ箱へ移した本は stale=true で解ける)。
-            return .located(try BookmarkResolution.resolveOrThrow(bookmark, purpose: purpose))
-        } catch let error as NSError {
-            return saysNoSuchFile(bookmark, scopedError: error) ? .saysNoSuchFile : .unusable
+            return .located(try access.resolveBookmark(bookmark, purpose: purpose).url)
+        } catch {
+            // 「無い」と言えるのは、窓口がオプション無しで解き直して確かめたときだけ(`FileAccess.resolveBookmark` の失敗の写し方)。
+            return error == .noSuchFile ? .saysNoSuchFile : .unusable
         }
     }
 
     private static func statWithinScope(_ url: URL, files: FileProbe) -> Presence {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let scope = FileSystem.beginAccess(url)
+        defer { scope.end() }
         return presence(atPath: url.path, files: files)
     }
 
@@ -307,39 +309,5 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     static func outsideTrash(_ url: URL?) -> URL? {
         guard let url, !isInTrash(url) else { return nil }
         return url
-    }
-
-    /// `.withSecurityScope` 付きの解決が失敗した理由が「そのファイルはもう無い」かどうか。
-    ///
-    /// ■ なぜ解き直すのか(実測 2026-09-10。アプリ本体の中=サンドボックス下で測った)
-    /// エラーコードは**ブックマークの種類ではなく解決時のオプションで決まる**。
-    ///
-    /// ```
-    ///                         .withSecurityScope      オプション無し
-    /// 実体を消したブックマーク   259 (フォーマット違い)   4 (ファイルが存在しません)
-    /// 壊れたデータ              259                    259
-    /// 生きているファイル         成功                    成功
-    /// ```
-    ///
-    /// つまり`.withSecurityScope`を付けた解決は、**実体が消えただけでも「壊れたデータ」と同じ259で失敗する**ので、それだけでは
-    /// 区別できない。オプション無しで解き直すと 4 と 259 に分かれる。権限は付かないが、ここで欲しいのは失敗の理由だけなので構わない。
-    /// 解き直して**成功した**場合は「データは生きている(場所は分かる)が、スコープ付きでは開けなかった」状態。実体の有無は言えないので、
-    /// 消せない側(false)に倒す。繋がっていないボリュームでは、実体が無いときと同じ `NSFileNoSuchFileError`(4)になる(実測 2026-09-24)
-    /// ―― 判定の 2 でボリュームを別に確かめるので「無い」にはならない。
-    private static func saysNoSuchFile(_ bookmark: Data, scopedError: NSError) -> Bool {
-        guard scopedError.domain == NSCocoaErrorDomain else { return false }
-        if scopedError.code == NSFileNoSuchFileError { return true }
-        guard scopedError.code == NSFileReadCorruptFileError else { return false }
-        do {
-            var isStale = false
-            // ここも繋ぎに行かない(BookmarkResolution のコメント)。
-            _ = try URL(
-                resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil,  // qoo-allow: COD-111 失敗の理由だけを知るためにオプション無しで解き直す(権限は使わない。下のコメント)
-                bookmarkDataIsStale: &isStale
-            )
-            return false
-        } catch let error as NSError {
-            return error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError
-        }
     }
 }

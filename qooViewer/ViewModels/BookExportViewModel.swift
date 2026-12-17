@@ -550,7 +550,7 @@ class BookExportViewModel: ObservableObject {
                     continue
                 }
                 let found = try? await FileSystem.withDeadline(Self.eligibilityCheckLimit) {
-                    await FileSystem.run { _ in BookURLResolver.resolvedURL(candidate) != nil }
+                    await FileSystem.run { access in BookURLResolver.resolvedURL(candidate, access: access) != nil }
                 }
                 switch found {
                 case true?:
@@ -699,8 +699,8 @@ class BookExportViewModel: ObservableObject {
               let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID)
         else { return nil }
         let data = await FileSystem.run { (_: borrowing FileAccess) -> Data? in
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
             return try? Data(contentsOf: url)
         }
         guard let data else { return nil }
@@ -726,16 +726,16 @@ class BookExportViewModel: ObservableObject {
 
     /// **ブロッキングする**(FileSystem の上で)。見つからない本は 0 として数える(以前と同じ)。
     nonisolated static func totalSourceSize(
-        of materials: [(direct: URL?, material: StoredBookLocator.Material)]
+        of materials: [(direct: URL?, material: StoredBookLocator.Material)], access: borrowing FileAccess
     ) -> Int64 {
         var total: Int64 = 0
         let volumes = ItemStatus.Volumes.current()
         for (direct, material) in materials {
             if Cancellation.isRequestedInCurrentScope { break }
             // 開いている本を書き出すときの URL はそのまま(利用者が実際に開いた URL。`directSourceURLs`)。
-            guard let url = direct ?? StoredBookLocator.resolveNow(material, purpose: .background, volumes: volumes) else { continue }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+            guard let url = direct ?? StoredBookLocator.resolveNow(material, purpose: .background, volumes: volumes, access: access) else { continue }
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
             total += sourceSize(of: url)
         }
         return total
@@ -799,9 +799,9 @@ class BookExportViewModel: ObservableObject {
         defer { isCheckingDiskSpace = false }
         let materials = await sourceSizeMaterials()
         let check = try? await FileSystem.withDeadline(Self.diskSpaceCheckLimit) {
-            await FileSystem.run { (_: borrowing FileAccess) -> Bool in
+            await FileSystem.run { (access: borrowing FileAccess) -> Bool in
                 guard let available = Self.availableCapacity(at: folderURL) else { return true }
-                let required = Double(Self.totalSourceSize(of: materials)) * 1.2
+                let required = Double(Self.totalSourceSize(of: materials, access: access)) * 1.2
                 return Double(available) >= required
             }
         }
@@ -1053,8 +1053,8 @@ class BookExportViewModel: ObservableObject {
         guard let sourceURL = await resolveSourceURL(forBookID: row.bookID) else {
             throw SimpleError(message: String(localized: "The original file/folder couldn't be found.", language: preferences.effectiveLocale))
         }
-        let didAccess = sourceURL.startAccessingSecurityScopedResource()
-        defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+        let scope = FileSystem.beginAccess(sourceURL)
+        defer { scope.end() }
 
         // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
         let book = try await BookLoader.load(

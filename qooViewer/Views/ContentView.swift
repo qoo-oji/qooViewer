@@ -1543,14 +1543,10 @@ struct ContentView: View {
         let probe: Probe?
         do {
             probe = try await FileSystem.withDeadline(Self.lastActiveBookProbeLimit) {
-                await FileSystem.run { (_: borrowing FileAccess) -> Probe? in
-                    guard let url = LastActiveBookStore.resolve(bookmarkData: bookmarkData) else { return nil }
-                    let didStartAccessing = url.startAccessingSecurityScopedResource()
-                    defer {
-                        if didStartAccessing {
-                            url.stopAccessingSecurityScopedResource()
-                        }
-                    }
+                await FileSystem.run { (access: borrowing FileAccess) -> Probe? in
+                    guard let url = LastActiveBookStore.resolve(bookmarkData: bookmarkData, access: access) else { return nil }
+                    let scope = FileSystem.beginAccess(url)
+                    defer { scope.end() }
                     let resourceValues = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
                     return Probe(
                         url: url,

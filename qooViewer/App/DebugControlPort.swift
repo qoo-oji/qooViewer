@@ -472,8 +472,8 @@ final class DebugControlPort {
             // フォルダの許可のブックマーク(セキュリティスコープ付き)をアプリ自身に作らせ、base64 で返す(実機で「許可が 1 つだけ」の状態を
             // 作って、取り消せない移動・アクセスの許可の知らせを出すため。2026-10-24)。書き込むのは頼む側(defaults)。
             guard let path = arguments["path"] as? String else { throw Failure("makeGrantBookmark needs path") }
-            let data = try URL(filePath: path, directoryHint: .isDirectory)
-                .bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+            let url = URL(filePath: path, directoryHint: .isDirectory)
+            let data = try await FileSystem.run { access in try access.bookmark(for: url, use: .reopenLater) }
             return ["base64": data.base64EncodedString()]
         case "createCollection":
             // 合成名のライブラリとコレクションを作る(実機で削除の確認・見つからない本の片付けを出すため。2026-10-24)。
@@ -484,10 +484,43 @@ final class DebugControlPort {
             guard let library = store.libraries.first(where: { $0.name == libraryName }) ?? store.createLibrary(name: libraryName)
             else { throw Failure("could not create the library") }
             let items = await CollectionStore.makePendingItems(for: paths.map { URL(filePath: $0) })
-            guard store.createCollection(name: name, in: library, items: items) != nil else {
+            guard let created = store.createCollection(name: name, in: library, items: items) else {
                 throw Failure("could not create the collection")
             }
+            // 同期フォルダ(実機で、起動直後の同期の確認の一覧を確かめるため。2026-12-17、段 3)。
+            if let syncFolder = arguments["syncFolder"] as? String {
+                let folder = await CollectionStore.AutoFolder.canonical(URL(filePath: syncFolder, directoryHint: .isDirectory))
+                store.setAutoFolder(folder, for: created)
+                store.setAutoFolderSyncs(true, for: created)
+            }
             return ["items": items.count]
+        case "collectionSync":
+            // 合成名のコレクションの同期の様子(確認の一覧の数)。`deleteLibrary` で、そのライブラリごと消す(実機の後片付け)。
+            guard let libraryName = arguments["library"] as? String else { throw Failure("collectionSync needs library") }
+            let store = stores.collectionStore
+            guard let library = store.libraries.first(where: { $0.name == libraryName }) else { return ["exists": false] }
+            if arguments["deleteLibrary"] as? Bool == true {
+                store.delete(library)
+                return ["deleted": true]
+            }
+            let collections = store.collections(in: library)
+            return ["exists": true, "reviewCounts": collections.map { store.syncReviewItems(in: $0).count }]
+        case "folderAccess":
+            // フォルダの許可の様子(実機で、起動直後にローカルの許可が開くまでを確かめるため。2026-12-17、段 3)。パスは返さない。
+            // `add` で許可を足し、`remove` でそのパスを開いた・記録した許可を取り消す。`path` が覆われているかも返す。
+            let access = stores.folderAccess
+            if let add = arguments["add"] as? String {
+                _ = await access.add(url: URL(filePath: add, directoryHint: .isDirectory))
+            }
+            if let remove = arguments["remove"] as? String {
+                for grant in access.grants where grant.path == remove { access.remove(grant) }
+            }
+            var result: [String: Any] = ["statuses": access.grants.map { String(describing: $0.status) }]
+            if let path = arguments["path"] as? String {
+                result["covered"] = access.isPathCovered(URL(filePath: path, directoryHint: .isDirectory))
+                result["status"] = access.grants.first { $0.path == path }.map { String(describing: $0.status) } ?? NSNull()
+            }
+            return result
         case "closeWindow":
             guard let number = arguments["windowNumber"] as? Int,
                   let window = NSApp.windows.first(where: { $0.windowNumber == number })

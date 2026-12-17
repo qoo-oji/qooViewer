@@ -52,8 +52,8 @@ enum FileBrowserReveal {
     /// 見つからなければ nil。
     nonisolated static func isDirectory(at url: URL) async -> Bool? {
         await FileSystem.run { _ in
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return nil }
             return isDirectory.boolValue

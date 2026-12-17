@@ -294,9 +294,9 @@ final class MetadataEditorModel {
             // 描くのがその分遅れた。確かめ自体はもともと画面の外で、結果が届くのは後なので、材料を作る時が少し後になるだけ。
             await Task.yield()
             guard !Task.isCancelled, let probes = self?.makeProbes(bookIDs) else { return }
-            let located = await FileSystem.run(urgency: .soon) { _ in
+            let located = await FileSystem.run(urgency: .soon) { access in
                 let volumes = ItemStatus.Volumes.current()
-                return probes.map { ($0.bookID, $0.locateAtRecordedPath(volumes: volumes)) }
+                return probes.map { ($0.bookID, $0.locateAtRecordedPath(volumes: volumes, access: access)) }
             }
             guard !Task.isCancelled, let self else { return }
             if let change {

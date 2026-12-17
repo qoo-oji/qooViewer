@@ -58,11 +58,11 @@ nonisolated enum StoredBookLocator {
     /// 本を直接開いてブックマークだけ付けた本)。ブックマークで届かなければ、記録したパスに在るもの(ゴミ箱の外)を開く(以前どおり)。
     /// 何冊も続けて解くときは、`volumes` を 1 つ作って渡す(マウント表とボリュームの UUID を 1 冊ごとに読み直さない)。
     static func resolveNow(
-        _ material: Material, purpose: BookmarkResolution.Purpose, volumes: ItemStatus.Volumes = .current()
+        _ material: Material, purpose: BookmarkPurpose, volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess
     ) -> URL? {
         let status = ItemStatus.judge(
             .init(recordedPath: material.bookID, bookmark: material.bookmark, volumeUUID: material.volumeUUID),
-            volumes: volumes, purpose: purpose)
+            volumes: volumes, purpose: purpose, access: access)
         switch status {
         case .present(let url): return url
         case .undetermined(let atRecordedPath): return ItemStatus.outsideTrash(atRecordedPath)
@@ -73,21 +73,21 @@ nonisolated enum StoredBookLocator {
     /// 何冊もまとめて、1 回の `FileSystem` で解決する(メタデータの編集ウインドウの「コレクションに登録」。2026-10-11 の規約監査 ――
     /// 以前は選んだ冊数ぶんメインで同期に解いていた)。冊数に比例して長くなるので期限は付けない。呼び出し側が取り消したら、
     /// 残りは解かずに nil を返す。
-    static func resolveAll(_ materials: [Material], purpose: BookmarkResolution.Purpose) async -> [URL?] {
+    static func resolveAll(_ materials: [Material], purpose: BookmarkPurpose) async -> [URL?] {
         guard !materials.isEmpty else { return [] }
-        return await FileSystem.run { _ in
+        return await FileSystem.run { access in
             let volumes = ItemStatus.Volumes.current()
             return materials.map {
-                Cancellation.isRequestedInCurrentScope ? nil : resolveNow($0, purpose: purpose, volumes: volumes)
+                Cancellation.isRequestedInCurrentScope ? nil : resolveNow($0, purpose: purpose, volumes: volumes, access: access)
             }
         }
     }
 
     /// `FileSystem` の上で、期限つきで解決する。
-    static func resolve(_ material: Material, purpose: BookmarkResolution.Purpose = .userOpen) async -> Outcome {
+    static func resolve(_ material: Material, purpose: BookmarkPurpose = .userOpen) async -> Outcome {
         do {
             let url = try await FileSystem.withDeadline(limit) {
-                await FileSystem.run { _ in resolveNow(material, purpose: purpose) }
+                await FileSystem.run { access in resolveNow(material, purpose: purpose, access: access) }
             }
             return url.map(Outcome.found) ?? .notFound
         } catch {

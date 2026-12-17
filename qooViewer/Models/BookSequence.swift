@@ -60,11 +60,11 @@ extension BookSequence {
         let bookmark: Data?
 
         /// 開く URL。見つからなければ nil。ボリュームへ問い合わせるので、メインから呼ばない。
-        func resolve() -> URL? {
+        func resolve(access: borrowing FileAccess) -> URL? {
             // 場所の割り出しは窓口 C(`CollectionStore.existingURL` → `ItemStatus.judge`)。コレクションの本は項目のブックマークを先に
             // (パスだけで在るかを確かめると、許可の無い場所の本はサンドボックスで「無い」になる)、ブックマークの無い本は記録したパスで。
             // 2026-12-13 の見直し: 以前はブックマークの無い本を `fileExists` で自前に見ていた(繋がっていないボリュームのパスにも触った)。
-            CollectionStore.existingURL(fromBookmark: bookmark, recordedPath: path)
+            CollectionStore.existingURL(fromBookmark: bookmark, recordedPath: path, access: access)
         }
     }
 }

@@ -110,15 +110,16 @@ final class LayoutStore: ObservableObject {
     /// Sendableな値だけを渡す。メインから同期に解く版(`resolvedURL(forBookID:)`)は、呼び出し元がすべて `FileSystem` へ移ったので
     /// 2026-10-11 の規約監査で外した(ほかのストアの同期の解決 ―― `resolvedURL(matching:)` など ―― も同じ)。
     ///
-    /// `purpose`: 利用者が開く操作なら `.userOpen`(繋がっていないボリュームへ繋ぎに行く)。既定は繋ぎに行かない(BookmarkResolution)。
+    /// `purpose`: 利用者が開く操作なら `.userOpen`(繋がっていないボリュームへ繋ぎに行く)。既定は繋ぎに行かない(窓口の `resolveBookmark`)。
     /// `volumeUUID`: 記録したボリューム(繋がっていなければ記録したパスに触らない)。何冊も続けて解くときは `volumes` を 1 つ作って渡す。
     nonisolated static func resolvedURL(
-        bookmarkData: Data?, bookID: String, volumeUUID: String? = nil, purpose: BookmarkResolution.Purpose = .background,
-        volumes: ItemStatus.Volumes = .current()
+        bookmarkData: Data?, bookID: String, volumeUUID: String? = nil, purpose: BookmarkPurpose = .background,
+        volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess
     ) -> URL? {
         // 場所の割り出しは窓口 C(`BookURLResolver` と同じ写し方)。
         BookURLResolver.resolvedURL(
-            .init(bookID: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), purpose: purpose, volumes: volumes)
+            .init(bookID: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), purpose: purpose, volumes: volumes,
+            access: access)
     }
 
     /// ユーザー要望: レイアウト設定が付いている本が、同一ボリューム内で移動・リネームされた
@@ -550,7 +551,7 @@ final class LayoutStore: ObservableObject {
     /// 外で作る(2026-10-11 の規約監査。呼び出し元の無かった MangaBook 版はこのとき外した)。
     func setExternalCover(forBookID bookID: String, anchors: BookRowAnchors?, fileURL: URL, recording: Recording) async throws {
         // 手がかりは記録の共通の手順で作る。作れなければその理由を投げる(カバーを選ぶ画面が知らせる)。
-        let coverAnchors = try await FileSystem.run { _ in try BookRowAnchors.probeRequiringBookmark(fileURL) }
+        let coverAnchors = try await FileSystem.run { access in try BookRowAnchors.probeRequiringBookmark(fileURL, access: access) }
         applyExternalCover(
             to: existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: recording), bookID: bookID,
             fileURL: fileURL, coverAnchors: coverAnchors, recording: recording
@@ -655,8 +656,8 @@ final class LayoutStore: ObservableObject {
     /// 止まらないように。CollectionCoverSourceStore.store(imageAt:)参照)。
     func setShelfCoverImage(forBookID bookID: String, anchors: BookRowAnchors?, fileURL: URL, recording: Recording) async throws {
         guard recording == .kept else { return }  // 記録しないなら画像の複製も作らない(参照の無い複製が保管庫に残る)
-        let didAccess = fileURL.startAccessingSecurityScopedResource()
-        defer { if didAccess { fileURL.stopAccessingSecurityScopedResource() } }
+        let scope = FileSystem.beginAccess(fileURL)
+        defer { scope.end() }
         // 先に複製を作る ―― 途中で失敗したときに、いま出ている表紙を壊さないため。
         let storedName = try await coverSourceStore.store(imageAt: fileURL)
         replaceShelfCoverImage(forBookID: bookID, anchors: anchors, with: storedName, recording: recording)
@@ -872,9 +873,9 @@ final class LayoutStore: ObservableObject {
         } else {
             return nil
         }
-        let url = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> URL? in
+        let url = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> URL? in
             // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中の画像も以前どおり使う)。
-            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()) {
+            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access) {
             case .present(let url), .inTrash(let url): return url
             default: return nil
             }

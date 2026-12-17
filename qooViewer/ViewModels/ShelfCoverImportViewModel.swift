@@ -152,11 +152,11 @@ final class ShelfCoverImportViewModel: ObservableObject {
         // (CLAUDE.md の FileSystem の約束。取り込み側の `readEntries` と揃えた ―― 以前は Task.detached で協調スレッドを塞いだ。
         // 2026-10-04 のレビューの R8a-4)。
         let maxPixelSize = CollectionCoverSourceStore.maxPixelSize
-        let didAccess = url.startAccessingSecurityScopedResource()
+        let scope = FileSystem.beginAccess(url)
         let outcome = await FileSystem.run { _ in
             Result { try ShelfCoverArchive.read(zipAt: url, maxPixelSize: maxPixelSize) }
         }
-        if didAccess { url.stopAccessingSecurityScopedResource() }
+        scope.end()
 
         switch outcome {
         case .failure(let error):
@@ -260,13 +260,13 @@ final class ShelfCoverImportViewModel: ObservableObject {
             let paths = batch.map(\.entryPath)
             var dataByPath: [String: Data] = [:]
             if let zipURL = loadedZipURL {
-                let didAccess = zipURL.startAccessingSecurityScopedResource()
+                let scope = FileSystem.beginAccess(zipURL)
                 // ブロッキングする読み出しは FileSystem の上で(CLAUDE.md の FileSystem の約束。以前は Task.detached で協調スレッドを塞いだ ――
                 // 決定 18 と同じ根で、監査 TW-18・TW-19 を直したときに一緒に移した)。
                 dataByPath = (try? await FileSystem.run { _ in
                     try ShelfCoverArchive.readEntries(zipAt: zipURL, paths: paths)
                 }) ?? [:]
-                if didAccess { zipURL.stopAccessingSecurityScopedResource() }
+                scope.end()
             }
             for row in batch {
                 // 読み込んだ後にzipが消された・差し替えられた場合は読めない(失敗として数える)。

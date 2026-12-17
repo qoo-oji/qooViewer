@@ -182,6 +182,27 @@ struct FileSystemTimingTests {
         Self.report("shelf cover separation (\(count)): main \(main)")
     }
 
+    // MARK: - フォルダの許可(段 3、表 2 の 2・15)
+
+    /// ローカルの許可 1,000 件で起動したとき(ストアを作る)のメインの時間と、全部が開くまでの時間。許可を 1 件足す時間(足し終えるまで)。
+    @Test func folderAccessLaunch() async throws {
+        let count = 1_000
+        let temporary = try TemporaryDirectory("s3-folder-access")
+        let suite = PreferencesSuite(label: "s3-folder-access")
+        defer { withExtendedLifetime(suite) {} }
+        let seed = FolderAccessStore(defaults: suite.defaults)
+        var addTotal = Duration.zero
+        for index in 0..<count {
+            let folder = try temporary.directory("granted-\(index)")
+            addTotal += await ContinuousClock().measure { _ = await seed.add(url: folder) }
+        }
+        var store: FolderAccessStore?
+        let create = ContinuousClock().measure { store = FolderAccessStore(defaults: suite.defaults) }
+        let untilOpen = await ContinuousClock().measure { await store!.waitForPendingResolutions() }
+        #expect(store!.entries.count == count)
+        Self.report("folder access (\(count) local grants): create on main \(create), until all open \(untilOpen), add total \(addTotal)")
+    }
+
     // MARK: - 終了(表 2 の 7)
 
     /// セッションの一時フォルダ 1 万ファイルと、予約した全削除(置き場 1 万ファイル)。

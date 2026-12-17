@@ -38,7 +38,7 @@ struct LastUsedFolderMemory {
     ///
     /// **解決はメインの外で**(2026-10-11 の規約監査。以前は同期で、書き出しウインドウの「書き出す」ボタンの題を決めるために
     /// 描くたびにメインで解いていた ―― 保存先が応答しない共有の上だと窓の描画ごと止まった)。繋がっていない共有へは繋ぎに行かない
-    /// (BookmarkResolution)。パネルの最初の場所を決めるだけなら、解かずに `panelStartFolder()` を使う。
+    /// (窓口の `resolveBookmark`)。パネルの最初の場所を決めるだけなら、解かずに `panelStartFolder()` を使う。
     ///
     /// 期限は `resolveLimit`(過ぎたら nil ―― 呼び出し側はパネルへ落とし、その場で選び直せる)。応答しない共有の上の保存先で、
     /// 「書き出す」を押した後に長く待たせない。
@@ -48,8 +48,8 @@ struct LastUsedFolderMemory {
         guard let path = lastFolderPath(), let data = await records.anchors(for: path)?.bookmarkData else { return nil }
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。在るとき(ゴミ箱の外)だけ使い、ほかはパネルへ落とす。
         return try? await FileSystem.withDeadline(Self.resolveLimit) {
-            await FileSystem.run { _ in
-                ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()).presentURL
+            await FileSystem.run { access in
+                ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).presentURL
             }
         }
     }
@@ -80,7 +80,7 @@ struct LastUsedFolderMemory {
     /// 止めない)、項目の記録へ置いてからパスを書く。作れなければ何も変えない(以前どおり)。
     func remember(_ folderURL: URL, panelDirectory: URL? = nil, records: ItemRecords) async {
         // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`)。
-        guard let anchors = await FileSystem.run({ _ in try? BookRowAnchors.probeRequiringBookmark(folderURL) }) else { return }
+        guard let anchors = await FileSystem.run({ access in try? BookRowAnchors.probeRequiringBookmark(folderURL, access: access) }) else { return }
         // 選んだばかりのブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
         records.register(folderURL.path, anchors: anchors, owner: .exportFolder, recording: .kept)  // 本の痕跡ではない(書き出しの保存先)
         rememberPaths(folderURL, panelDirectory: panelDirectory)

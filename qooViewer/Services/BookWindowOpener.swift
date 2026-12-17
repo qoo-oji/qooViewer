@@ -79,7 +79,7 @@ enum BookWindowOpener {
         // URLの数だけ拡張を消費することになる(BookOpenRequest.exceedsImageSelectionLimit参照)。
         // ウインドウ自体は開く ―― 黙って何も起きないより、開いた先でエラーが出るほうがよい。
         if !request.exceedsImageSelectionLimit {
-            SecurityScopedHandoff.begin(request.urls)
+            FileSystem.beginAccess(request.urls).handOff()
         }
 
         presentNewWindow(
@@ -261,7 +261,7 @@ enum BookWindowOpener {
     ///
     /// 本と違って**重複の判定をしない**(同じフォルダを2枚で見るのは普通のこと。
     /// WindowContentRequestの型コメント)。セキュリティスコープの受け渡しは本と同じ10秒
-    /// (SecurityScopedHandoff)。受け取った側がFolderAccessStoreの許可で読み直すまでの橋渡し。
+    /// (`AccessScope.handOff`)。受け取った側がFolderAccessStoreの許可で読み直すまでの橋渡し。
     ///
     /// - Parameter item: 開いたフォルダの中で選ぶ項目(「ファイルブラウザで開く」でファイルを示すとき。段階 8)。
     static func openFolder(
@@ -271,7 +271,7 @@ enum BookWindowOpener {
         from source: AppState?,
         openWindow: OpenWindowAction
     ) {
-        SecurityScopedHandoff.begin(folder)
+        FileSystem.beginAccess(folder).handOff()
         presentNewWindow(
             groupID: BookWindowGroup.id(forBrowsing: destination, inheritingFrom: source),
             value: .browse(folder, selecting: item), destination: destination, source: source,

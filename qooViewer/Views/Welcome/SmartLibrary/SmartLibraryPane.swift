@@ -317,12 +317,15 @@ struct SmartLibrarySidebar: View {
             guard let urls, appState?.preferences?.smartLibraryFeatureEnabled ?? false else { return }
             // シークレットフォルダそのもの・その中は足さずに知らせる(2026-10-04 の監査 X-7。以前は足して、一冊も並ばなかった)。
             let refused = urls.filter(SmartLibraryTargetAdding.isRefusedAsSecret)
-            for url in urls where !SmartLibraryTargetAdding.isRefusedAsSecret(url) {
-                folderAccess.add(url: url)
-                store.addFolder(url)
+            Task { [weak appState] in
+                let accepted = urls.filter { !SmartLibraryTargetAdding.isRefusedAsSecret($0) }
+                for url in accepted { await folderAccess.add(url: url) }
+                // 許可の追加を待つ間に機能が切られていたら足さない(許可は機能のものではないので残す)。
+                guard appState?.preferences?.smartLibraryFeatureEnabled ?? false else { return }
+                accepted.forEach { store.addFolder($0) }
+                // 知らせはホームの下(AppState.postViewerNotice)。
+                if !refused.isEmpty { appState?.postViewerNotice(SmartLibraryTargetAdding.secretRefusedMessage(refused, locale: locale)) }
             }
-            // 知らせはホームの下(AppState.postViewerNotice)。
-            if !refused.isEmpty { appState?.postViewerNotice(SmartLibraryTargetAdding.secretRefusedMessage(refused, locale: locale)) }
         }
     }
 

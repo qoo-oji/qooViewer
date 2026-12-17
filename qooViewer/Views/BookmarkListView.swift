@@ -1140,11 +1140,11 @@ struct BookmarkEditorView: View {
             // 読んでいた本を置き換えた ―― 上の「もう開いている窓」はノーマルの窓しか探さないのに)。
             if let targetAppState = launchCoordinator.frontmostContentAppStateForUnfocusedOpen() {
                 guard targetAppState.isStillWanted(intent) else { return }
-                SecurityScopedHandoff.begin(url)
+                FileSystem.beginAccess(url).handOff()
                 targetAppState.open(url: url, intent: intent)
                 closeEditorWindow()
             } else {
-                SecurityScopedHandoff.begin(url)
+                FileSystem.beginAccess(url).handOff()
                 // 本を表示しているウインドウが1つも無いので、引き継ぐ相手がいない。環境設定に従う(BookWindowGroup参照)。
                 // 窓を作るのは BookWindowOpener を通す(監査 O-3。以前は openWindow を直に呼び、シークレットフォルダの本では
                 // ノーマルの窓が一瞬できてから閉じた ―― docs/06「窓を作る所は作る前に回す」)。
@@ -2297,12 +2297,12 @@ private struct BookmarkDetailPane: View {
             let bookmarkData = anchors?.bookmarkData
             let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
             // FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-            let fileNodeIdentifier = await FileSystem.run { (_: borrowing FileAccess) -> FileNodeIdentifier? in
-                guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: targetBookID, volumeUUID: volumeUUID) else {
+            let fileNodeIdentifier = await FileSystem.run { (access: borrowing FileAccess) -> FileNodeIdentifier? in
+                guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: targetBookID, volumeUUID: volumeUUID, access: access) else {
                     return nil
                 }
-                let didAccess = url.startAccessingSecurityScopedResource()
-                defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+                let scope = FileSystem.beginAccess(url)
+                defer { scope.end() }
                 return FileNodeIdentifier.current(for: url)
             }
             // 書く瞬間の判定(要求 Q38。この画面の本の判定 ―― 本のパスと解決した場所 ―― は `viewModel.recording`)。
@@ -2359,7 +2359,7 @@ private struct BookmarkDetailPane: View {
             // ジャンプ先の候補を、開く**前**に決める(R7-4。waitAndJump のコメント)。
             let candidates = JumpCandidates(
                 bookID: bookID, url: url, target: targetAppState, launchCoordinator: launchCoordinator)
-            SecurityScopedHandoff.begin(url)
+            FileSystem.beginAccess(url).handOff()
             if let targetAppState {
                 targetAppState.open(url: url, intent: intent)
             } else {

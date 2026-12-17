@@ -460,12 +460,12 @@ struct BulkRenameBookmarksSheet: View {
             let bookmarkData = anchors?.bookmarkData
             let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
             let lookup = try? await FileSystem.withDeadline(StoredBookLocator.limit) {
-                await FileSystem.run { (_: borrowing FileAccess) -> FileNodeIdentifier? in
-                    guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: bookID, volumeUUID: volumeUUID) else {
+                await FileSystem.run { (access: borrowing FileAccess) -> FileNodeIdentifier? in
+                    guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: bookID, volumeUUID: volumeUUID, access: access) else {
                         return nil
                     }
-                    let didAccess = url.startAccessingSecurityScopedResource()
-                    defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+                    let scope = FileSystem.beginAccess(url)
+                    defer { scope.end() }
                     return FileNodeIdentifier.current(for: url)
                 }
             }

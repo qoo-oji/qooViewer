@@ -313,7 +313,7 @@ final class AutoRenameService: ObservableObject {
     func applyMoveSuggestions(_ suggestions: [MoveSuggestion]) async {
         for suggestion in suggestions where suggestion.status == .updatable {
             guard let found = suggestion.foundPath else { continue }
-            let anchors = await FileSystem.run { _ in Self.anchors(for: found) }
+            let anchors = await FileSystem.run { access in Self.anchors(for: found, access: access) }
             store.relocate(targetIDs: suggestion.targetIDs, to: found, anchors: anchors)
         }
         refreshAvailability()
@@ -394,9 +394,9 @@ final class AutoRenameService: ObservableObject {
 
     /// 対象として足すフォルダの手がかり(ボリューム・ブックマーク・識別子。記録 ―― 窓口 C ―― へ書く)。**ブロッキングする**ので
     /// `FileSystem` の上で。ブックマークはほかの記録と同じセキュリティスコープ付き(`BookRowAnchors.probe`。作れなければ無し)。
-    nonisolated static func anchors(for path: String) -> BookRowAnchors {
+    nonisolated static func anchors(for path: String, access: borrowing FileAccess) -> BookRowAnchors {
         let url = URL(fileURLWithPath: path, isDirectory: true)
-        var anchors = BookRowAnchors.probe(url)
+        var anchors = BookRowAnchors.probe(url, access: access)
         anchors.mountVolume = FileSystem.volumes().volumeIdentifier(of: url)
         return anchors
     }
@@ -416,7 +416,7 @@ final class AutoRenameService: ObservableObject {
         guard let rule = store.rule(withID: ruleID) else { return .limitReached }
         if rule.targets.contains(where: { $0.path == path }) { return .alreadyAdded }
         guard rule.targets.count < AutoRename.maxTargetsPerRule else { return .limitReached }
-        let anchors = await FileSystem.run { _ in Self.anchors(for: path) }
+        let anchors = await FileSystem.run { access in Self.anchors(for: path, access: access) }
         return store.add(target: AutoRenameTarget(path: path), anchors: anchors, toRule: ruleID)
             ? .added : .alreadyAdded
     }
@@ -502,7 +502,7 @@ final class AutoRenameService: ObservableObject {
                 hasAccess: hasAccess(target.url)
             ))
         }
-        let probed = await FileSystem.run { (_: borrowing FileAccess) -> [UUID: AutoRenameTargetAvailability] in
+        let probed = await FileSystem.run { (access: borrowing FileAccess) -> [UUID: AutoRenameTargetAvailability] in
             let mounts = FileSystem.volumes()
             var result: [UUID: AutoRenameTargetAvailability] = [:]
             // 同じパスは 1 回だけ見る。
@@ -512,7 +512,7 @@ final class AutoRenameService: ObservableObject {
                 if let known = byPath[key] {
                     result[id] = known
                 } else {
-                    let value = AutoRenameTargetProbe.availability(input, mounts: mounts)
+                    let value = AutoRenameTargetProbe.availability(input, mounts: mounts, access: access)
                     byPath[key] = value
                     result[id] = value
                 }
@@ -611,12 +611,12 @@ final class AutoRenameService: ObservableObject {
         let recorded = await store.records.anchors(for: Array(groups.keys))
         guard isCurrent(generation) else { return }
         let bookmarks = Dictionary(uniqueKeysWithValues: groups.keys.map { ($0, recorded[$0]?.bookmarkData) })
-        let resolved = await FileSystem.run { (_: borrowing FileAccess) -> [String: (path: String, inTrash: Bool)] in
+        let resolved = await FileSystem.run { (access: borrowing FileAccess) -> [String: (path: String, inTrash: Bool)] in
             let volumes = ItemStatus.Volumes.current()
             var paths: [String: (path: String, inTrash: Bool)] = [:]
             for (original, data) in bookmarks {
                 guard let data else { continue }
-                switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes) {
+                switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access) {
                 case .present(let url): paths[original] = (PlaceKey.spelling(of: url.path), false)
                 case .inTrash(let url): paths[original] = (PlaceKey.spelling(of: url.path), true)
                 default: break

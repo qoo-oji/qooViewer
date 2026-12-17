@@ -37,12 +37,12 @@ enum ExternalMoveSweeper {
             .filter { !$0.bookmarkCandidates.isEmpty }
         guard !probes.isEmpty else { return [] }
         // ブックマークの解決は FileSystem の上で(CLAUDE.md の FileSystem の約束。以前は Task.detached。2026-10-05 の効率の監査)。
-        return await FileSystem.run(urgency: .soon) { _ in
+        return await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return probes.compactMap { probe -> FileSystemChange.Relocation? in
                 // 動いていない本の中は読まない(`movedDestination` のコメント。答えは `locateAtRecordedPath().movedTo` と同じ)。
                 guard isLocallyReachable(probe.bookID, mounts: volumes.mounts),
-                      let movedTo = probe.movedDestination(volumes: volumes) else { return nil }
+                      let movedTo = probe.movedDestination(volumes: volumes, access: access) else { return nil }
                 return .init(from: URL(fileURLWithPath: probe.bookID), to: URL(fileURLWithPath: movedTo))
             }
         }

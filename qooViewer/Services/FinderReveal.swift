@@ -41,14 +41,10 @@ nonisolated enum FinderReveal {
         Task { @MainActor in
             let found = await FileSystem.run { (_: borrowing FileAccess) -> Bool? in
                 // スコープ付きで解決されたURLなら、ここで開いてから確認する必要がある。
-                // スコープの付いていないURLではfalseが返るだけで無害(start/stopは回数さえ
+                // スコープの付いていないURLではfalseが返るだけで無害(開閉は回数さえ
                 // 釣り合っていればよい。ItemStatus.judge と同じ考え方)。
-                let didStartAccessing = url.startAccessingSecurityScopedResource()
-                defer {
-                    if didStartAccessing {
-                        url.stopAccessingSecurityScopedResource()
-                    }
-                }
+                let scope = FileSystem.beginAccess(url)
+                defer { scope.end() }
                 var isDir: ObjCBool = false
                 return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) ? isDir.boolValue : nil
             }

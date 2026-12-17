@@ -154,7 +154,7 @@ struct FileBrowserStateTests {
         let access = FolderAccessStore(defaults: fixture.suite.defaults)
         fixture.state.folderAccess = access
         let revision = fixture.state.folderAccessRevision
-        #expect(access.add(url: fixture.bFolder))
+        #expect(await access.add(url: fixture.bFolder))
         #expect(fixture.state.folderAccessRevision != revision)
         await fixture.state.settle()
         #expect(fixture.state.loadError == nil)

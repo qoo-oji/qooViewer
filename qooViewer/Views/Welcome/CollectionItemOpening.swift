@@ -59,13 +59,13 @@ nonisolated enum CollectionItemOpenProbe {
     static func resolve(_ material: Material) async -> Outcome {
         do {
             return try await FileSystem.withDeadline(limit) {
-                await FileSystem.run { (_: borrowing FileAccess) -> Outcome in
+                await FileSystem.run { (access: borrowing FileAccess) -> Outcome in
                     if let url = CollectionStore.existingURL(
                         fromBookmark: material.bookmark, recordedPath: material.recordedPath, volumeUUID: material.volumeUUID,
-                        purpose: .userOpen) {
+                        purpose: .userOpen, access: access) {
                         return .found(url)
                     }
-                    return .notFound(location(of: material))
+                    return .notFound(location(of: material, access: access))
                 }
             }
         } catch {
@@ -75,13 +75,13 @@ nonisolated enum CollectionItemOpenProbe {
 
     /// 見つからなかった理由の割り出しだけ(「本が見つかりません」の文言を理由ごとに書き分ける)。以前はメインで
     /// `CollectionStore.location(for:)` を呼んでいた ―― 中身はこれと同じ(裏の解決。繋ぎに行かない)。**ブロッキングする**。
-    static func location(of material: Material) -> BookLocation {
+    static func location(of material: Material, access: borrowing FileAccess) -> BookLocation {
         BookLocationResolver.location(for: BookLocationResolver.status(
             of: BookLocationResolver.Probe(
                 itemID: material.itemID, bookmark: material.bookmark,
                 recordedPath: material.recordedPath, volumeUUID: material.volumeUUID
             ),
-            volumes: .current()
+            volumes: .current(), access: access
         ))
     }
 }

@@ -100,11 +100,11 @@ actor FileOperationService {
     /// サンドボックスの中から書ける(テストホストで実測)。元の項目には触らないので、ビューアで開いている本でもよい。
     /// - Parameter localization: 名前の言葉の言語(`FinderAliasName.finderLocalization`)。テストが渡す。
     func makeAliases(of items: [URL], localization: String = FinderAliasName.finderLocalization()) async -> TransferOutcome {
-        let outcome = await FileSystem.run { (_: borrowing FileAccess) -> TransferOutcome in
+        let outcome = await FileSystem.run { (access: borrowing FileAccess) -> TransferOutcome in
             var outcome = TransferOutcome()
             for item in items {
                 do {
-                    let placed = try Self.makeAlias(of: item, localization: localization)
+                    let placed = try Self.makeAlias(of: item, localization: localization, access: access)
                     outcome.receipts.append(TransferReceipt(
                         source: item, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed)
                     ))
@@ -126,11 +126,11 @@ actor FileOperationService {
     /// 1 つぶん(`makeAliases`)。**名前を決めてから書かない**: `URL.writeBookmarkData` は宛先にあるファイルを黙って置き換えるので、
     /// 決めてから書くまでの間に誰かが同じ名前を作ると上書きする。隠した一時ファイルへ書いてから、宛先があれば失敗する改名
     /// (`exclusiveRename`)で置き、塞がっていれば次の番号で試す(圧縮の `ZipCompressor.compress` と同じ)。
-    nonisolated static func makeAlias(of item: URL, localization: String) throws -> URL {
+    nonisolated static func makeAlias(of item: URL, localization: String, access: borrowing FileAccess) throws -> URL {
         let folder = item.deletingLastPathComponent()
         guard itemExists(at: item) else { throw FileOperationError.itemMissing(item) }
         try FileOperationPreflight.checkWritable(folder)
-        let data = try item.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+        let data = try access.bookmark(for: item, use: .aliasFileContents)
         // 基は Finder に見えている名前(拡張子を隠していれば無し。FinderAliasName の型コメント)。
         let shownName = (try? item.resourceValues(forKeys: [.localizedNameKey]))?.localizedName
         let displayName = shownName.flatMap { $0.isEmpty ? nil : $0 } ?? item.lastPathComponent

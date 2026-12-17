@@ -62,14 +62,16 @@ nonisolated enum BookLocationResolver {
     ///   本が起動時の掃除に並んだ。ブックマークの無い本を記録したパスで見るようにしたので、許可の外の本の行が消す候補になるのを防ぐ)。
     /// - 応答しない・場所を確定できない(ブックマークが使えない・指す先が無いのに記録したパスに何かある)は、何も判断しない。
     ///   応答しない共有の本は、以前はブックマークの指す先が無いとき「見つからない」になりえた ―― 掃除に並ばないほうへ倒した。
-    static func resolve(_ probe: Probe, mountedVolumeUUIDs: Set<String>, mounts: VolumeTable = FileSystem.volumes()) -> BookLocation {
-        location(for: status(of: probe, volumes: .init(mounts: mounts, mountedVolumeUUIDs: mountedVolumeUUIDs)))
+    static func resolve(
+        _ probe: Probe, mountedVolumeUUIDs: Set<String>, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
+    ) -> BookLocation {
+        location(for: status(of: probe, volumes: .init(mounts: mounts, mountedVolumeUUIDs: mountedVolumeUUIDs), access: access))
     }
 
     /// 窓口 C の判定そのもの(ゴミ箱の中かも知りたい所 ―― 同期の確かめ ―― が使う)。**ブロッキングする**。
-    static func status(of probe: Probe, volumes: ItemStatus.Volumes) -> ItemStatus {
+    static func status(of probe: Probe, volumes: ItemStatus.Volumes, access: borrowing FileAccess) -> ItemStatus {
         ItemStatus.judge(.init(recordedPath: probe.recordedPath, bookmark: probe.bookmark, volumeUUID: probe.volumeUUID),
-                         volumes: volumes)
+                         volumes: volumes, access: access)
     }
 
     /// 窓口 C の答えを、コレクションの扱いへ写す(上の `resolve` のコメント)。

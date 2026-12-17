@@ -1102,7 +1102,7 @@ struct QooViewerApp: App {
                                 recentFiles.resolveForOpening(
                                     entry, reportingTo: target, replacesBook: target?.historyOpenReplacesCurrentBook ?? false
                                 ) { [weak target] url, intent in
-                                    SecurityScopedHandoff.begin(url)
+                                    FileSystem.beginAccess(url).handOff()
                                     openRecentAccordingToPreference(url, in: target, intent: intent)
                                 }
                             }
@@ -2428,7 +2428,7 @@ struct QooViewerApp: App {
         // ウインドウ自体は従来どおり開く ―― 開かずに黙って何も起きないより、開いた先で
         // 「一度に開ける画像が多すぎる」というエラーが出るほうが、何が起きたのか分かる。
         if !request.exceedsImageSelectionLimit {
-            SecurityScopedHandoff.begin(request.urls)
+            FileSystem.beginAccess(request.urls).handOff()
         }
 
         // 画面に出る前に行き先を当てる(BookWindowOpener.expectNewWindow)。主ウインドウの代わりなら前回終了時のフレーム、
