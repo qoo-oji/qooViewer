@@ -49,7 +49,7 @@ nonisolated enum TrashAvailability {
     }
 }
 
-/// FileOperationService が外の世界(ゴミ箱)に触る 2 つの口。
+/// FileItems が外の世界(ゴミ箱)に触る 2 つの口。
 ///
 /// **テストは実ゴミ箱に触れない**(開発機の `~/.Trash` がテストの残骸で埋まる。CLAUDE.md の
 /// 「テストは共有の状態に触れない」)。テストは `.pseudoTrash(at:)` で一時フォルダをゴミ箱の代わりにし、

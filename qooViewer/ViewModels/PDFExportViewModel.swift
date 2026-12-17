@@ -11,7 +11,7 @@ import Foundation
 final class PDFExportViewModel: BookExportViewModel {
     override var format: BookExportFormat { .pdf }
 
-    override func export(_ prepared: PreparedBook, to destinationURL: URL) async throws {
+    override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
         var input = PDFExportInput(
             book: prepared.book,
             pageOrderOverride: prepared.pageOrderOverride,
@@ -30,6 +30,6 @@ final class PDFExportViewModel: BookExportViewModel {
         )
         let options = PDFExportOptions(includeExcludedPages: includeExcludedPages)
         input.pageRotations = prepared.pageRotations
-        try await PDFExporter.export(input, options: options, to: destinationURL)
+        try await PDFExporter.export(input, options: options, to: destination)
     }
 }

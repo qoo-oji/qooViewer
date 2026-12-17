@@ -1150,13 +1150,13 @@ final class AppState: ObservableObject {
         guard !owned.isEmpty else { return }
         let registry = temporaryCopies
         Task { @MainActor in
-            Self.removeTemporaryCopies(owned.filter { registry.release($0) })
+            for key in owned { registry.release(key) }
         }
     }
 
     /// 開く要求に入っている一時コピーを引き受け、読み込み中として控える(`ownedTemporaryCopies` のコメント)。前の要求の分は控えから外れる。
     private func adoptTemporaryCopies(of request: BookOpenRequest) {
-        let copies = Set(request.urls.filter(MangaBook.isTemporaryCopy).map(TemporaryCopyRegistry.key))
+        let copies = Set(request.urls.filter(FileSystem.isTemporaryItem).map(TemporaryCopyRegistry.key))
         openingTemporaryCopies = copies
         for copy in copies where !ownedTemporaryCopies.contains(copy) {
             if temporaryCopies.adopt(copy) { ownedTemporaryCopies.insert(copy) }
@@ -1174,18 +1174,8 @@ final class AppState: ObservableObject {
         let unused = ownedTemporaryCopies.subtracting(inUse)
         guard !unused.isEmpty else { return }
         ownedTemporaryCopies.subtract(unused)
-        // ほかの窓も持っている一時コピーは消さない(TemporaryCopyRegistry)。
-        Self.removeTemporaryCopies(unused.filter { temporaryCopies.release($0) })
-    }
-
-    /// 一時コピーを消す(FileSystem の上で。待たない)。
-    private nonisolated static func removeTemporaryCopies(_ paths: Set<String>) {
-        guard !paths.isEmpty else { return }
-        Task {
-            await FileSystem.run(urgency: .soon) { _ in
-                for path in paths { try? FileManager.default.removeItem(atPath: path) }
-            }
-        }
+        // ほかの窓も持っている一時コピーは消さない(TemporaryCopyRegistry。最後の持ち主が手放したら窓口が消す)。
+        for key in unused { temporaryCopies.release(key) }
     }
 
     /// 引き受けている一時コピー(テストのための口)。
@@ -1463,7 +1453,7 @@ final class AppState: ObservableObject {
         // 伴い、未接続の外付け/ネットワークボリューム上の本では長く待つ。その間ずっと
         // このAppStateが解放できなくなる)。Swift 6言語モードではエラーにもなる。
         let cachesPageList = usesPageListCache && !isPrivateWindow && !request.opensImageFiles
-            && !request.urls.contains(where: MangaBook.isTemporaryCopy)
+            && !request.urls.contains(where: FileSystem.isTemporaryItem)
         // 同じ理由(Taskの中で`preferences`を読むと暗黙のselfを強参照で捕まえる)で、
         // 入れ子書庫のメモリ上限と、棚の解決に使う並び順もここで取り出しておく。
         let nestedArchiveMemoryLimitBytes =

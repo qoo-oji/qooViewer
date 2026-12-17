@@ -278,9 +278,9 @@ class BookExportViewModel: ObservableObject {
     var diskCaches: BookDiskCaches = .shared {
         didSet { coverController.diskCaches = diskCaches }
     }
-    /// 書き出したファイルを出力先へ置く窓口(`write`。アプリの変更の知らせを出す ―― FileOperationService.placeExportedFile)。
+    /// 書き出したファイルを出力先へ置く窓口(`write`。アプリの変更の知らせを出す ―― FileItems.place)。
     /// テストは知らせ先を持たないものを入れられる。
-    var fileOperations: FileOperationService = .shared
+    var fileOperations: FileItems = .shared
 
     /// これらの画面はWindow(id:)という単一インスタンスのシーンで開くため、一度表示された
     /// ViewModelはウインドウを閉じても(BookmarkListView.BookmarkEditorViewの
@@ -466,7 +466,7 @@ class BookExportViewModel: ObservableObject {
 
     /// 1冊ぶんの実際の書き出し。基底クラスが集めた材料を、自分の形式のExportInput/Optionsへ
     /// 詰め替えてExporterを呼ぶだけでよい。
-    func export(_ prepared: PreparedBook, to destinationURL: URL) async throws {
+    func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
         preconditionFailure("サブクラスで必ず上書きすること")
     }
 
@@ -992,12 +992,12 @@ class BookExportViewModel: ObservableObject {
         didFinish = false
         relocationsDuringExport = []
         defer { relocationsDuringExport = [] }
-        // 前に落ちた書き出しの一時ファイルを片付ける(`sweepStaleTemporaryFiles` のコメント)。片付けは本筋ではないので
+        // 前に落ちた書き出しの一時ファイルを片付ける(`FileSystem.sweepPlacingLeftovers` のコメント)。片付けは本筋ではないので
         // 待つのは `temporarySweepLimit` まで(2026-10-25 の監査 #13: 以前はここで期限なく待ち、まだ本の書き出しが始まっていない
         // ので「中止」も効かなかった)。片付けは止まった後も裏で走りうる。**出力先そのものが応答しなければ、この後の書き込みは
         // やはり待つ**(Finder の書き込みと同じ。中止は本ごとの区切りで効く)。
         _ = try? await FileSystem.withDeadline(Self.temporarySweepLimit) {
-            await Self.sweepStaleTemporaryFiles(in: destinationFolder)
+            await FileSystem.sweepPlacingLeftovers(in: destinationFolder)
         }
 
         for target in targets {
@@ -1163,75 +1163,33 @@ class BookExportViewModel: ObservableObject {
         // ページ画像は書き込みループの中で元ファイルから1枚ずつ読み出す作りなので、
         // 削除された直後に読み出しが失敗し、元の本も出力も両方失われていた。
         //
-        // 一時ファイルは出力先と同じフォルダに作る。別ボリュームをまたがないため最後の
-        // 置き換えが単なるリネームで済み、書き出しの途中で失敗したり、ユーザーがキャンセル
-        // したりした場合も、出力先には中途半端なファイルが残らない
-        // (PDFExporterが「壊れたファイルだけが残る」不具合を直したときと同じ考え方を、
-        //  3つの形式すべてに効く1か所へ寄せたもの)。
-        let temporaryURL = destinationFolder.appendingPathComponent(
-            "\(Self.temporaryFilePrefix)\(UUID().uuidString).\(outputFileExtension)"
-        )
-        do {
-            try await export(prepared, to: temporaryURL)
-            // 書き終えた直後に取り消されていても、出力先へは置かない(取り消した本の後片付けへ進ませないのと揃える。TW-4)。
-            try Task.checkCancellation()
-        } catch {
-            await Self.removeTemporaryFile(temporaryURL)
-            throw error
+        // 一時ファイルは窓口の一時の場所(`TemporaryKind.forPlacing` ―― 出力先のフォルダに書ければその中の隠しファイル)に作る。
+        // 別ボリュームをまたがないため最後の置き換えが単なるリネームで済み、書き出しの途中で失敗したり、ユーザーがキャンセル
+        // したりした場合も、出力先には中途半端なファイルが残らない(PDFExporterが「壊れたファイルだけが残る」不具合を直したときと
+        // 同じ考え方を、3つの形式すべてに効く1か所へ寄せたもの)。失敗・中止で置かなかった一時ファイルは、手放した時点で窓口が消す。
+        let outputFileExtension = outputFileExtension
+        let temporary = try await FileSystem.run { access in
+            try access.temporaryFile(.forPlacing(at: destinationFileURL), extension: outputFileExtension)
         }
         do {
-            // 置くのは FileOperationService を通して(ファイルブラウザ・サイドパネルへ変更が届くように。2026-10-11 の規約監査)。
-            try await fileOperations.placeExportedFile(temporaryURL, at: destinationFileURL)
+            try await export(prepared, to: .temporary(temporary))
+            // 書き終えた直後に取り消されていても、出力先へは置かない(取り消した本の後片付けへ進ませないのと揃える。TW-4)。
+            try Task.checkCancellation()
+            // 置くのは FileItems を通して(ファイルブラウザ・サイドパネルへ変更が届くように。2026-10-11 の規約監査)。
+            try await fileOperations.place(temporary, at: destinationFileURL)
         } catch {
-            await Self.removeTemporaryFile(temporaryURL)
+            // 失敗・中止を伝える前に書きかけを消し終える(以前の `removeTemporaryFile` と同じ順。手放すのを待つと、結果が出た後も
+            // 出力先に隠しファイルが少しの間残る)。
+            await FileSystem.run { access in temporary.discard(using: access) }
             throw error
         }
     }
-
-    /// 書き出しの一時ファイルの名前の頭(出力先のフォルダに隠しファイルとして作る。`write` のコメント)。
-    nonisolated static let temporaryFilePrefix = ".qooViewer-export-"
-
-    /// 一時ファイルの残りとみなすまでの時間(`sweepStaleTemporaryFiles`)。走っているほかの書き出し(別のウインドウ)の一時ファイルを
-    /// 消さないよう、十分に長く取る。
-    nonisolated static let staleTemporaryFileAge: TimeInterval = 24 * 60 * 60
 
     /// 一時ファイルの片付けを待つ上限(`runExport`)。
     static let temporarySweepLimit: Duration = .seconds(10)
 
-    /// 出力先のフォルダに残った、前の書き出しの一時ファイル(`temporaryFilePrefix` + UUID + 拡張子の隠しファイル)を消す(2026-10-05 の
-    /// 監査の範囲外の指摘)。書き出しの途中でアプリが落ちる・強制終了されると、一時ファイルは消す機会が無く、保存先に隠れたまま残って
-    /// いた(数百 MB のこともある)。起動時にはそのフォルダへの許可が無いので、**次にそのフォルダへ書き出すとき**に片付ける。消すのは
-    /// 名前の形が合い、`staleTemporaryFileAge` より古いものだけ。FileSystem の上で。
-    nonisolated static func sweepStaleTemporaryFiles(in folder: URL, now: Date = Date()) async {
-        await FileSystem.run(urgency: .soon) { access in
-            // 一時ファイルは隠しファイル(名前がドットで始まる)。
-            guard let listed = try? access.list(folder, ListOptions(includesHidden: true), [.dates]) else { return }
-            for item in listed where isTemporaryFileName(item.name) {
-                let url = item.url
-                guard let modified = item.info.modified,
-                      now.timeIntervalSince(modified) > staleTemporaryFileAge
-                else { continue }
-                try? FileManager.default.removeItem(at: url)
-            }
-        }
-    }
-
-    /// `write` が作る一時ファイルの名前か(頭・UUID・拡張子が合うものだけ。利用者のファイルを消さない)。
-    nonisolated static func isTemporaryFileName(_ name: String) -> Bool {
-        guard name.hasPrefix(temporaryFilePrefix) else { return false }
-        let rest = name.dropFirst(temporaryFilePrefix.count)
-        let stem = (String(rest) as NSString).deletingPathExtension
-        let ext = (String(rest) as NSString).pathExtension.lowercased()
-        // 拡張子は BookExportFormat の 3 形式(fileExtension)。
-        return UUID(uuidString: stem) != nil && ["cbz", "epub", "pdf"].contains(ext)
-    }
-
     private nonisolated static func fileExists(_ url: URL) async -> Bool {
         await FileSystem.run { access in access.exists(url, followingLinks: true) }
-    }
-
-    private nonisolated static func removeTemporaryFile(_ url: URL) async {
-        await FileSystem.run { _ in try? FileManager.default.removeItem(at: url) }
     }
 
     /// 出力ファイルへ書き出す言語タグ(EPUBのdc:language、CBZのComicInfo.xmlのLanguageISO)。

@@ -145,7 +145,7 @@ actor CollectionCoverStore {
         // 書き込みは FileSystem の上で(段 10 ―― 以前はこの actor の上で書いていた)。
         // コレクションの表紙はコレクションの項目(行は常に `.kept`)の部品。シークレットフォルダの本は抽出の側が断る
         // (CollectionCoverExtractor ―― 要求 Q38 の表 4「コレクションへの追加と表紙」)。
-        try await FileSystem.run { _ in try document.folder.write(data, as: document.name, recording: .kept) }
+        try await FileSystem.run { access in try document.folder.write(data, as: document.name, recording: .kept, using: access) }
         memoryCache.removeAll(withPrefix: itemID.uuidString)
     }
 
@@ -160,14 +160,14 @@ actor CollectionCoverStore {
         }
         let folder = folder
         let names = itemIDs.map { document(for: $0).name }
-        await FileSystem.run(urgency: .soon) { _ in names.forEach(folder.remove) }
+        await FileSystem.run(urgency: .soon) { access in for name in names { folder.remove(name, using: access) } }
     }
 
     /// フォルダごと消す(「すべてのデータを削除」/ JSONの上書き取り込み)。
     func removeAll() async {
         memoryCache.removeAll()
         let folder = folder
-        await FileSystem.run(urgency: .soon) { _ in folder.removeAll() }
+        await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
     }
 
     /// 行が残っていないカバーファイルを掃除する。起動時に1回だけ呼ぶ(CollectionStoreの
@@ -178,13 +178,13 @@ actor CollectionCoverStore {
     /// 起動のたびに突き合わせておく。
     func sweepOrphans(keeping itemIDs: Set<UUID>) async {
         let folder = folder
-        await FileSystem.run(urgency: .soon) { _ in
+        await FileSystem.run(urgency: .soon) { access in
             for entry in folder.entries() where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
                 let base = (entry.name as NSString).deletingPathExtension
                 // UUIDとして読めないファイルは、このアプリが書いたものではないので触らない。
                 guard let id = UUID(uuidString: base) else { continue }
                 if !itemIDs.contains(id) {
-                    folder.remove(entry.name)
+                    folder.remove(entry.name, using: access)
                 }
             }
         }

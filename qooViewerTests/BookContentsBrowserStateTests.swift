@@ -101,7 +101,7 @@ struct BookContentsBrowserStateTests {
         #expect(browser.resolveImageClick(on: image, bookPages: partial.pages) == .unavailable)
         await browser.waitUntilListed()
         let url = try #require(materialized)
-        #expect(MangaBook.isTemporaryCopy(url))
+        #expect(FileSystem.isTemporaryItem(url))
         #expect(FileManager.default.fileExists(atPath: url.path))
 
         // 渡さなかった(開かなかった)一時ファイルは、ブラウザを手放すと消える。

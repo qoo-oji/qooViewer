@@ -200,7 +200,7 @@ struct PDFPageOrientationTests {
         ], to: url)
         let source = ExportSource(temp: temporary, book: try await FixtureBook.load(url))
         let destination = source.destination("out.pdf")
-        try await PDFExporter.export(ExportInputs.pdf(source), options: ExportInputs.pdfOptions, to: destination)
+        try await PDFExporter.export(ExportInputs.pdf(source), options: ExportInputs.pdfOptions, to: .anyPlace(destination))
 
         let document = try #require(CGPDFDocument(destination as CFURL))
         #expect(document.numberOfPages == 2)

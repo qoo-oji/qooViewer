@@ -29,9 +29,9 @@ struct BookExportViewModelTests {
         /// `waitsForCancellation` の待ちに入ったか。
         private(set) var isWaitingInExport = false
 
-        override func export(_ prepared: PreparedBook, to destinationURL: URL) async throws {
+        override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
             if waitsForCancellation {
-                try Data("partial".utf8).write(to: destinationURL)
+                try Data("partial".utf8).write(to: destination.url)
                 isWaitingInExport = true
                 // 取り消されると Task.sleep が CancellationError を投げる(Exporter のページのループの checkCancellation と同じ)。
                 // 待ち: 見立て(作り物の中の動き)
@@ -43,8 +43,8 @@ struct BookExportViewModelTests {
                 )
             }
             if failsToWrite { throw SimpleError(message: "stub failure") }
-            writtenTo.append(destinationURL)
-            try Data("stub".utf8).write(to: destinationURL)
+            writtenTo.append(destination.url)
+            try Data("stub".utf8).write(to: destination.url)
         }
     }
 
@@ -70,8 +70,8 @@ struct BookExportViewModelTests {
                 // 対象一覧は組み立てない(登録済みの全本の実在確認が走るため)。
                 loadsEligibleRows: false
             )
-            // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileOperationService.shared に触れない)。
-            viewModel.fileOperations = FileOperationService()
+            // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileItems.shared に触れない)。
+            viewModel.fileOperations = FileItems()
             return viewModel
         }
 
@@ -398,18 +398,18 @@ struct BookExportViewModelTests {
         let env = try Environment()
         defer { env.close() }
         let folder = try env.temporary.directory("out")
-        let prefix = BookExportViewModel.temporaryFilePrefix
+        let prefix = TemporaryFileStore.placingPrefix
         let stale = folder.appendingPathComponent("\(prefix)\(UUID().uuidString).cbz")
         let fresh = folder.appendingPathComponent("\(prefix)\(UUID().uuidString).epub")
         let lookalike = folder.appendingPathComponent("\(prefix)notes.cbz")
         let userFile = folder.appendingPathComponent("book.cbz")
         for url in [stale, fresh, lookalike, userFile] { try Data("x".utf8).write(to: url) }
-        let old = Date().addingTimeInterval(-2 * BookExportViewModel.staleTemporaryFileAge)
+        let old = Date().addingTimeInterval(-2 * TemporaryFileStore.placingLeftoverAge)
         for url in [stale, lookalike, userFile] {
             try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
         }
 
-        await BookExportViewModel.sweepStaleTemporaryFiles(in: folder)
+        await FileSystem.sweepPlacingLeftovers(in: folder)
         #expect(!FileManager.default.fileExists(atPath: stale.path))
         #expect(FileManager.default.fileExists(atPath: fresh.path), "走っているかもしれない書き出しの一時ファイルを消した")
         #expect(FileManager.default.fileExists(atPath: lookalike.path), "名前の形が違うファイルを消した")

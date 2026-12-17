@@ -244,7 +244,7 @@ final class SharedStorageUsageScan: ObservableObject {
         }
         lastRunID &+= 1
         let id = lastRunID
-        let task = Task { await FileSystem.run(urgency: .soon) { _ in StorageUsageScanner.scan(locations) } }
+        let task = Task { await FileSystem.run(urgency: .soon) { access in StorageUsageScanner.scan(locations, using: access) } }
         running = (id, task, ContinuousClock.now)
         isScanning = true
         let result = await task.value

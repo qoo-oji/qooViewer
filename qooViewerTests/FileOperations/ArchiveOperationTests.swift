@@ -151,14 +151,14 @@ struct ArchiveExtractionPlanTests {
     }
 }
 
-/// 展開(ArchiveExtractor / FileOperationService.extract)。書庫は ZipFixtureBuilder で組むか、コミットしてあるフィクスチャ。
+/// 展開(ArchiveExtractor / FileItems.extract)。書庫は ZipFixtureBuilder で組むか、コミットしてあるフィクスチャ。
 struct ArchiveExtractorTests {
     private let temporary: TemporaryDirectory
-    private let service: FileOperationService
+    private let service: FileItems
 
     init() throws {
         temporary = try TemporaryDirectory("extract")
-        service = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
+        service = FileItems(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
     }
 
     private func names(in folder: URL) -> [String] {
@@ -315,14 +315,14 @@ struct ArchiveExtractorTests {
     }
 }
 
-/// 圧縮(ZipCompressor / FileOperationService.compress)。
+/// 圧縮(ZipCompressor / FileItems.compress)。
 struct ZipCompressorTests {
     private let temporary: TemporaryDirectory
-    private let service: FileOperationService
+    private let service: FileItems
 
     init() throws {
         temporary = try TemporaryDirectory("compress")
-        service = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
+        service = FileItems(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
     }
 
     private func compress(_ items: [URL], into folder: URL, cancellation: Cancellation = Cancellation()) async throws -> URL? {

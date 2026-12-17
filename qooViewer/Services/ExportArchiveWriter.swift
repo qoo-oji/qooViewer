@@ -17,13 +17,13 @@ nonisolated final class ExportArchiveWriter: @unchecked Sendable {
         self.archive = archive
     }
 
-    /// 出力先に新しい zip を作る(同名のファイルがあれば消してから。書き出しは一時ファイルへ書くので、普通は無い)。
-    static func create(at url: URL) async throws -> ExportArchiveWriter {
+    /// 出力先に新しい zip を作る。出力先はいつも窓口が払い出したばかりの一時の項目(`BookExportViewModel.write` ―― `TemporaryKind.forPlacing`)
+    /// なので、同名のファイルは無い(段 5 まではあれば消してから作っていた。在れば ZIPFoundation の `.create` が失敗する)。
+    static func create(at destination: WriteTarget) async throws -> ExportArchiveWriter {
         try await FileSystem.run { _ in
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            return ExportArchiveWriter(archive: try Archive(url: url, accessMode: .create))
+            // 書かせる枠組み(ZIPFoundation の `.create`)へは、書き先の許可を握った URL で(表 3 の frameworkURL の書く側)。
+            let target = FileSystem.frameworkURL(writingTo: destination)
+            return ExportArchiveWriter(archive: try Archive(url: target.url, accessMode: .create))
         }
     }
 

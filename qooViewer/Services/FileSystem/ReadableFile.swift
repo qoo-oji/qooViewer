@@ -410,7 +410,7 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
             try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
             cacheURL = cacheDirectory.appendingPathComponent(UUID().uuidString + ".staged")
         } else {
-            cacheURL = TemporaryFileStore.makeFileURL(extension: "staged")
+            cacheURL = TemporaryFileStore.makeFileURL(extension: TemporaryFileStore.stagedFileExtension)
         }
         let blocks = Int((size + UInt64(blockSize) - 1) / UInt64(blockSize))
         present = Array(repeating: false, count: blocks)

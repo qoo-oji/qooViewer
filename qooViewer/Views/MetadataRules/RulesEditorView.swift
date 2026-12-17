@@ -1449,11 +1449,12 @@ struct DiffPane: View {
         panel.nameFieldStringValue = "qooMeta rule changes.json".ui
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
-            // 中身はここ(メイン)で作り、書き込みは FileSystem の上で(上の読み込みと同じ。2026-10-11 の規約監査)。
+            // 中身はここ(メイン)で作り、書き込みは窓口の一時の場所で書き上げてから置く(FileSystem の上で。計画 fs-commonization の表 2 の 14 ――
+            // 以前は選んだ場所へ直に書き、置いたことを知らせなかった)。
             let data = editing.settings.changes.data(half)
             Task { @MainActor in
                 do {
-                    try await FileSystem.run { _ in try data.write(to: url, options: .atomic) }
+                    try await FileItems.shared.place(data, at: url)
                     message = "Written".ui
                 } catch {
                     // 書けなかったことを黙っていない(持っていくつもりのファイルが、実は無いことになる)。

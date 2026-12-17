@@ -289,8 +289,8 @@ struct ResetDataSettingsView: View {
         let folders = [DocumentFolder.collectionCovers, .collectionCoverSources]
             + [DocumentFolder.collectionTiles].compactMap { $0 } + QooViewerApp.metadataAndSmartLibraryFolders
         Task {
-            await FileSystem.run { _ in
-                for folder in folders { folder.removeAll() }
+            await FileSystem.run { access in
+                for folder in folders { folder.removeAll(using: access) }
             }
         }
         // 履歴と「前回開いていた本」は終了時のUserDefaultsの削除で消えるが、その場でも消しておく

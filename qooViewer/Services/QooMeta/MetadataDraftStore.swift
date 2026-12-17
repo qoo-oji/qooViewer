@@ -37,10 +37,10 @@ final class MetadataDraftStore {
 
     /// 下書きを読み、読めなかったら写しを隣に残す(drafts.unreadable-<日時>.json。同じ中身の写しがあれば足さない)。規則の settings.json と
     /// 同じ形(文書の窓口の `keepAside`。段 10、計画の表 2 の 2 ―― 以前は写しへ移し、元のファイルは無くなった)。ファイルに触るので実行の場の上で。
-    nonisolated private static func readFile(_ document: DocumentRef) -> FileRead {
+    nonisolated private static func readFile(_ document: DocumentRef, access: borrowing FileAccess) -> FileRead {
         guard let data = document.read() else { return .drafts([:]) }
         if let decoded = try? JSONDecoder().decode([String: Draft].self, from: data) { return .drafts(decoded) }
-        return .unreadable(keptAs: document.folder.keepAside(document.name))
+        return .unreadable(keptAs: document.folder.keepAside(document.name, using: access))
     }
 
     /// 下書きを読んで DB へ移し、ファイルを消す。行の無い本はロックせずに登録し(直した欄とルールセットつき)、ロックしていない
@@ -53,7 +53,7 @@ final class MetadataDraftStore {
     func migrate(into metadataStore: BookMetadataStore, records: Records, rules: CompiledRules) async -> Int {
         let document = document
         let drafts: [String: Draft]
-        switch await FileSystem.run(urgency: .soon, { _ in Self.readFile(document) }) {
+        switch await FileSystem.run(urgency: .soon, { access in Self.readFile(document, access: access) }) {
         case .drafts(let read):
             drafts = read
         case .unreadable(let kept):
@@ -82,7 +82,7 @@ final class MetadataDraftStore {
         // 保存はメインの外で走る(段 8)ので、終わるまで待って答えを見る。起動時に一度だけ、移す下書きがあるときだけ待つ。
         guard records.waitForWrites() else { return 0 }
         // 消すのは実行の場の上で(段 10 ―― 以前はメインで同期に消した)。
-        await FileSystem.run(urgency: .soon) { _ in document.folder.remove(document.name) }
+        await FileSystem.run(urgency: .soon) { access in document.folder.remove(document.name, using: access) }
         return count
     }
 }

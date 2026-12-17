@@ -64,7 +64,7 @@ struct ShelfCoverArchiveTests {
         #expect(entries.first?.fileName == "第1巻.jpg")
 
         let zipURL = temporary.file("covers.zip")
-        let result = try ShelfCoverArchive.write(entries: entries, to: zipURL)
+        let result = try await ShelfCoverArchive.write(entries: entries, to: zipURL, placingWith: FileItems())
         #expect(result.written == 1)
         #expect(result.skipped.isEmpty)
 
@@ -107,7 +107,7 @@ struct ShelfCoverArchiveTests {
 
         let entries = library.layouts.shelfCoverArchiveEntries()
         let zipURL = temporary.file("covers.zip")
-        let result = try ShelfCoverArchive.write(entries: entries, to: zipURL)
+        let result = try await ShelfCoverArchive.write(entries: entries, to: zipURL, placingWith: FileItems())
         #expect(result.written == 3)
 
         let contents = try contents(of: zipURL)
@@ -132,8 +132,8 @@ struct ShelfCoverArchiveTests {
 
         let zipURL = temporary.file("covers.zip")
         let before = Date()
-        _ = try ShelfCoverArchive.write(
-            entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL
+        _ = try await ShelfCoverArchive.write(
+            entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL, placingWith: FileItems()
         )
         try ExportedZipTimestamps.expectWrittenInLocalTime(zipURL, between: before, and: Date())
     }
@@ -149,8 +149,8 @@ struct ShelfCoverArchiveTests {
         )
 
         let zipURL = temporary.file("covers.zip")
-        _ = try ShelfCoverArchive.write(
-            entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL
+        _ = try await ShelfCoverArchive.write(
+            entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL, placingWith: FileItems()
         )
         let manifest = try manifest(in: try contents(of: zipURL))
         #expect(manifest.version == 1)
@@ -177,8 +177,8 @@ struct ShelfCoverArchiveTests {
         try FileManager.default.removeItem(at: lostURL)
 
         let zipURL = temporary.file("covers.zip")
-        let result = try ShelfCoverArchive.write(
-            entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL
+        let result = try await ShelfCoverArchive.write(
+            entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL, placingWith: FileItems()
         )
         #expect(result.written == 1)
         #expect(result.skipped == ["/books/消えた.cbz"])
@@ -223,20 +223,20 @@ struct ShelfCoverArchiveTests {
             forBookID: "/books/第1巻.cbz", anchors: nil,
             fileURL: try makeImage(temporary, "one.png", number: 1)
         )
-        _ = try ShelfCoverArchive.write(entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL)
+        _ = try await ShelfCoverArchive.write(entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL, placingWith: FileItems())
 
         try await library.layouts.setShelfCoverImage(
             forBookID: "/books/第2巻.cbz", anchors: nil,
             fileURL: try makeImage(temporary, "two.png", number: 2)
         )
-        let result = try ShelfCoverArchive.write(
-            entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL
+        let result = try await ShelfCoverArchive.write(
+            entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL, placingWith: FileItems()
         )
 
         #expect(result.written == 2)
         #expect(try contents(of: zipURL).keys.sorted() == ["qooViewer-covers.json", "第1巻.jpg", "第2巻.jpg"])
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: temporary.url.path)
-            .filter { $0.hasPrefix("qooViewer-covers-") }
+            .filter { $0.hasPrefix(TemporaryFileStore.placingPrefix) }
         #expect(leftovers.isEmpty)
     }
 }

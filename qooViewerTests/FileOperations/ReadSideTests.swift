@@ -40,7 +40,7 @@ struct ReadSideTests {
         }
     }
 
-    @Test("extendedAttribute: 書いた値が読め、無い属性は nil、無いファイルは notFound。followingLinks: false はリンクそのもの")
+    @Test("extendedAttribute・setExtendedAttribute: 書いた値が読め、無い属性は nil、無いファイルは notFound。followingLinks: false はリンクそのもの")
     func extendedAttributeRoundTrip() throws {
         let temporary = try TemporaryDirectory("read-side-xattr")
         let file = temporary.file("book.cbz")
@@ -49,15 +49,18 @@ struct ReadSideTests {
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: file.path)
         let name = "com.example.qooViewer-test"
         let value = Data([1, 2, 3, 4])
-        // 書く口(`setExtendedAttribute`)は書く側の段 5 で窓口へ入る。それまでは setxattr で直に書く。
+        // 窓口の外(Finder など)が書いた値も読めること。窓口の書く口(`setExtendedAttribute`)は下で別に確かめる。
         let written = value.withUnsafeBytes { setxattr(file.path, name, $0.baseAddress, value.count, 0, 0) }
         #expect(written == 0)
-        FileSystem.onCurrentThread { access in
+        try FileSystem.onCurrentThread { access in
             #expect(access.extendedAttribute(name, of: file) == .success(value))
             #expect(access.extendedAttribute(name, of: link) == .success(value), "既定はリンクの先")
             #expect(access.extendedAttribute(name, of: link, followingLinks: false) == .success(nil), "リンクそのものには無い")
             #expect(access.extendedAttribute("com.example.absent", of: file) == .success(nil))
             #expect(access.extendedAttribute(name, of: temporary.file("missing")) == .failure(.notFound))
+            // 窓口の書く口: 書いた値が読める。
+            try access.setExtendedAttribute(name, Data([5]), of: file)
+            #expect(access.extendedAttribute(name, of: file) == .success(Data([5])))
         }
     }
 

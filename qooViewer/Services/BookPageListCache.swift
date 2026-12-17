@@ -222,7 +222,7 @@ actor BookPageListCache {
     /// 作らない。リソースモニタのページ一覧の行も、書く前から「—」ではなく 0 になる)。
     private static func makeDefaultFolder() -> DocumentFolder? {
         guard let folder = DocumentFolder.pageLists else { return nil }
-        FileSystem.submit(urgency: .soon) { _ in try? folder.create() }
+        FileSystem.submit(urgency: .soon) { access in try? folder.create(using: access) }
         return folder
     }
 
@@ -234,8 +234,10 @@ actor BookPageListCache {
     }
 
     /// 書き込み。**親のフォルダは作らない**(外から消されたら作り直さない ―― 以前の書き方のまま。表 4「書き込みの前のフォルダ作り」)。
-    private nonisolated static func write(_ data: Data, as name: String, in folder: DocumentFolder, recording: Recording) {
-        try? folder.write(data, as: name, recording: recording, creatingFolders: false)
+    private nonisolated static func write(
+        _ data: Data, as name: String, in folder: DocumentFolder, recording: Recording, access: borrowing FileAccess
+    ) {
+        try? folder.write(data, as: name, recording: recording, creatingFolders: false, using: access)
     }
 
     /// `nonisolated`: ファイルの読み出しとJSONの復元をactorの上で行わないため
@@ -271,19 +273,19 @@ actor BookPageListCache {
         guard recording == .kept, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
         // 読み比べ・符号化・書き込みは FileSystem の上で(段 10)。
-        let written = await FileSystem.run(urgency: .soon) { _ in Self.store(entry, as: name, in: folder, recording: recording) }
+        let written = await FileSystem.run(urgency: .soon) { access in Self.store(entry, as: name, in: folder, recording: recording, access: access) }
 
         // 起動後の最初の書き込みと、その後は一定量書き足すたびに容量を点検する(ThumbnailDiskCacheと同じ考え方)。
         // 1冊あたり数十KB程度と小さいが、二度と開かない本のぶんが際限なく積もらないようにしておく。
         // 判定はhasTrimmedと帳簿の読み書きを伴うのでactor上で行い、実際の走査はその外で行う(走査中に他のページ一覧の
         // 読み出しを待たせないため)。直下だけを見る。
         guard await claimTrim(afterWriting: written) else { return }
-        await FileSystem.run(urgency: .soon) { _ in folder.trim(toFit: Self.maxTotalBytes, recursive: false) }
+        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: Self.maxTotalBytes, recursive: false, using: access) }
     }
 
     /// 書いたバイト数を返す(同じ中身で書かなかったら 0)。
     private nonisolated static func store(
-        _ entry: Entry, as name: String, in folder: DocumentFolder, recording: Recording
+        _ entry: Entry, as name: String, in folder: DocumentFolder, recording: Recording, access: borrowing FileAccess
     ) -> Int {
         var entry = entry
         let previousData = folder.read(name)
@@ -304,10 +306,10 @@ actor BookPageListCache {
         // 書き直していた)。刈り込み(窓口の `trim`)は更新日時で古いものから捨てるので、触った印だけ付ける(古いときだけ ――
         // 窓口の `touchIfStale`)。
         if data == previousData {
-            folder.touchIfStale(name)
+            folder.touchIfStale(name, using: access)
             return 0
         }
-        write(data, as: name, in: folder, recording: recording)
+        write(data, as: name, in: folder, recording: recording, access: access)
         return data.count
     }
 
@@ -330,14 +332,14 @@ actor BookPageListCache {
     ) async {
         guard recording == .kept, !sizes.isEmpty, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
-        await FileSystem.run(urgency: .soon) { _ in
-            Self.storePageSizes(sizes, as: name, fingerprint: fingerprint, in: folder, recording: recording)
+        await FileSystem.run(urgency: .soon) { access in
+            Self.storePageSizes(sizes, as: name, fingerprint: fingerprint, in: folder, recording: recording, access: access)
         }
     }
 
     private nonisolated static func storePageSizes(
         _ sizes: [String: [Int]], as name: String, fingerprint: Entry.Fingerprint, in folder: DocumentFolder,
-        recording: Recording
+        recording: Recording, access: borrowing FileAccess
     ) {
         guard var entry = read(name, in: folder), entry.fingerprint == fingerprint else { return }
         // 測り方の版が違う古い寸法は混ぜない(捨てて、今の測り方の寸法だけにする)。
@@ -348,7 +350,7 @@ actor BookPageListCache {
         entry.pageSizes = merged
         entry.pageSizesVersion = Entry.currentPageSizesVersion
         guard let encoded = try? encode(entry) else { return }
-        write(encoded, as: name, in: folder, recording: recording)
+        write(encoded, as: name, in: folder, recording: recording, access: access)
     }
 
     /// 書き出す形。**鍵を並べて**書く(`pageSizes` は辞書なので、並べないと書くたびに順が変わり、中身が同じでもバイト列が
@@ -388,7 +390,7 @@ actor BookPageListCache {
             guard merged != entry.sourceProbe else { return }
             entry.sourceProbe = merged
             guard let encoded = try? Self.encode(entry) else { return }
-            Self.write(encoded, as: name, in: folder, recording: recording)
+            Self.write(encoded, as: name, in: folder, recording: recording, access: access)
         }
     }
 
@@ -413,7 +415,7 @@ actor BookPageListCache {
     @concurrent nonisolated func remove(forBookIDs bookIDs: [String]) async {
         guard let folder else { return }
         let names = bookIDs.map(Self.entryName(forBookID:))
-        await FileSystem.run(urgency: .soon) { _ in names.forEach(folder.remove) }
+        await FileSystem.run(urgency: .soon) { access in for name in names { folder.remove(name, using: access) } }
     }
 
     /// キャッシュを丸ごと捨てる(環境設定「リセット」タブの一括削除、および「キャッシュ」タブの
@@ -421,9 +423,9 @@ actor BookPageListCache {
     /// 作らないため。リソースモニタのページ一覧の行も「—」ではなく 0 になる)。削除は FileSystem の上(段 10)。
     func removeAll() async {
         guard let folder else { return }
-        await FileSystem.run(urgency: .soon) { _ in
-            folder.removeAll()
-            try? folder.create()
+        await FileSystem.run(urgency: .soon) { access in
+            folder.removeAll(using: access)
+            try? folder.create(using: access)
         }
         hasTrimmed = false
         bytesWrittenSinceTrim = 0

@@ -2,7 +2,7 @@ import Foundation
 import ZIPFoundation
 
 /// 項目を zip に固める(改善要望7 段階 6、2026-09-14)。**ブロッキングする**ので FileSystem の上で呼ぶ
-/// (段取りは FileOperationService の `compress`)。
+/// (段取りは FileItems の `compress`)。
 ///
 /// ■ ZIPFoundation で書く
 /// libarchive を同梱しない(依存を増やさない。書き出し機能と同じライブラリ)。エントリ名は **NFC に正規化**して渡す
@@ -17,9 +17,10 @@ import ZIPFoundation
 /// - 圧縮方式はファイルごと: 既に圧縮されている形式(画像・書庫・PDF・EPUB・動画)は無圧縮(縮まらず CPU だけを使う ―― CbzExporter と同じ判断)、
 ///   それ以外は deflate。
 ///
-/// ■ 一時名に書いてから置く
-/// 出力先と同じフォルダの `.qooViewer-compress-<UUID>.zip` に書き、書き終えたら `name.zip`(塞がっていれば `name 2.zip`)へ
-/// `renamex_np(RENAME_EXCL)`。中止・失敗で出来損ないを残さない。
+/// ■ 作業フォルダに書いてから置く
+/// `FileItems` が出力先と同じフォルダに作った作業フォルダ(`.qooViewer-compress-<UUID>/`、`WorkFolder`)の中に書き、書き終えたら
+/// `FileItems` が `name.zip`(塞がっていれば `name 2.zip`)へ `renamex_np(RENAME_EXCL)` で置く。中止・失敗で出来損ないを残さない
+/// (段 5 までは出力先の `.qooViewer-compress-<UUID>.zip` に書き、置くのもここで行っていた)。
 nonisolated enum ZipCompressor {
     /// 1 件を入れるときに見るもの。
     struct Source: Sendable, Equatable {
@@ -30,8 +31,6 @@ nonisolated enum ZipCompressor {
         let kind: Kind
         let size: Int64
     }
-
-    static let temporaryFilePrefix = ".qooViewer-compress-"
 
     /// 出力の名前(拡張子を含まない)。1 件ならその名前(Finder と同じく、ファイルなら拡張子ごと `a.jpg.zip`)、
     /// 複数なら入っているフォルダの名前。フォルダの名前が取れない(`/` など)なら「アーカイブ」。
@@ -143,51 +142,32 @@ nonisolated enum ZipCompressor {
         storedExtensions.contains((entryPath as NSString).pathExtension.lowercased()) ? .none : .deflate
     }
 
-    /// `sources` を固めて `folder` に置く。中止なら nil(一時ファイルは消してある)。
+    /// 作業フォルダ(`FileItems` が出力先の隣に作って渡す)の中の書庫の名前。
+    static let workArchiveName = "archive.zip"
+
+    /// `sources` を作業フォルダの `workArchiveName` に固め、最後まで書けたか確かめる。置くのは `FileItems`。中止なら false
+    /// (作業フォルダを片付けるのも `FileItems`)。
+    /// - Parameter reportedItem: 失敗の文に出す名前(置くつもりの名前。作業の項目の名前は利用者に意味が無い)。
     static func compress(
-        _ sources: [Source], into folder: URL, baseName: String, fileExtension: String, tracker: ProgressTracker,
+        _ sources: [Source], into work: WorkFolder, reportingAs reportedItem: URL, tracker: ProgressTracker,
         access: borrowing FileAccess
-    ) throws -> URL? {
-        let temporary = folder.appendingPathComponent("\(temporaryFilePrefix)\(UUID().uuidString).zip")
+    ) throws -> Bool {
+        let target = try work.frameworkURL(writing: workArchiveName, using: access)
         do {
-            let archive = try Archive(url: temporary, accessMode: .create)
+            let archive = try Archive(url: target.url, accessMode: .create)
             for source in sources {
                 if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
-                // 件数はファイルだけ数える(総数もファイルの数。FileOperationService.compress)。
+                // 件数はファイルだけ数える(総数もファイルの数。FileItems.compress)。
                 if source.kind == .file { tracker.startEntry(named: source.url.lastPathComponent) }
                 try add(source, to: archive, tracker: tracker, access: access)
                 if source.kind == .file { tracker.finishEntry() }
             }
             // ここで `archive` の寿命が終わり、ZIPFoundation が閉じる(最後のセントラルディレクトリと EOCD はそこで書かれる)。
-        } catch {
-            try? FileManager.default.removeItem(at: temporary)
-            if error is CancellationError { return nil }
-            throw error
+        } catch is CancellationError {
+            return false
         }
-        do {
-            try verifyWrittenArchive(
-                at: temporary, expectedEntryCount: sources.count,
-                reportingAs: folder.appendingPathComponent(baseName + "." + fileExtension), access: access
-            )
-        } catch {
-            try? FileManager.default.removeItem(at: temporary)
-            throw error
-        }
-        var tried: Set<String> = []
-        let preferred = baseName + "." + fileExtension
-        while true {
-            let name = FileNameValidation.nextAvailableName(for: preferred) { candidate in
-                tried.contains(candidate) || FileOperationService.itemExists(at: folder.appendingPathComponent(candidate))
-            }
-            let target = folder.appendingPathComponent(name)
-            let code = FileOperationService.exclusiveRename(from: temporary, to: target)
-            if code == 0 { return target }
-            guard code == EEXIST else {
-                try? FileManager.default.removeItem(at: temporary)
-                throw FileOperationError.posixFailure(item: target, errnoCode: code)
-            }
-            tried.insert(name)
-        }
+        try verifyWrittenArchive(at: target.url, expectedEntryCount: sources.count, reportingAs: reportedItem, access: access)
+        return true
     }
 
     /// 書き終えた一時ファイルが**最後まで書けているか**を、置く前に確かめる(2026-09-14 の 2 回目の監査)。

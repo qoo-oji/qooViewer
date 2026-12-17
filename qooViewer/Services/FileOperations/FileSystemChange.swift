@@ -10,7 +10,7 @@ import Foundation
 /// 棚・保存データが古いままになった。FSEvents が補えるのはローカルのボリュームの、見張っているフォルダだけ。
 ///
 /// ■ どこから出すか
-/// `FileOperationService` の入り口(`changeObserver`)。実行も取り消しもやり直しも自動リネームも必ずそこを通るので、
+/// `FileItems` の入り口(`changeObserver`)。実行も取り消しもやり直しも自動リネームも必ずそこを通るので、
 /// 経路ごとに出し忘れない。**新旧のパスが分かる**(受領書)のが FSEvents との違いで、受け手はパスで覚えている状態
 /// (表示中のフォルダ・履歴・よく使う項目・DB の bookID)を付け替えられる。
 nonisolated struct FileSystemChange: Sendable, Equatable {
@@ -240,7 +240,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
 
 /// `FileSystemChange` を配る(アプリで 1 つ。`shared`)。
 ///
-/// 出す側はどのスレッドからでも `report` する(`FileOperationService` は actor)。続けて届いた知らせは**起きた順のまま 1 つにまとめ**、
+/// 出す側はどのスレッドからでも `report` する(`FileItems` は actor)。続けて届いた知らせは**起きた順のまま 1 つにまとめ**、
 /// 少し間を置いてメインアクターで配る(一括リネームは 1 件ごとに届く)。操作を終えた側は `flush()` で待たずに配れる。
 ///
 /// **テストは自分の箱を作って渡す**(`FileBrowserState` / `SidePanelBrowserState` は、テストの中では既定で自分だけの箱を持つ)。

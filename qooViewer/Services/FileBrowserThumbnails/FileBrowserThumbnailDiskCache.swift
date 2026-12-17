@@ -106,9 +106,9 @@ actor FileBrowserThumbnailDiskCache {
     @concurrent nonisolated func data(for key: FileBrowserThumbnailKey) async -> Data? {
         guard await isEnabled, let folder else { return nil }
         let name = Self.entryName(for: key)
-        return await FileSystem.run(touching: .appContainerOnly) { _ in
+        return await FileSystem.run(touching: .appContainerOnly) { access in
             guard let data = folder.read(name) else { return nil }
-            folder.touchIfStale(name)
+            folder.touchIfStale(name, using: access)
             return data
         }
     }
@@ -127,18 +127,18 @@ actor FileBrowserThumbnailDiskCache {
         guard recording == .kept, await isEnabled, let folder else { return }
         let name = Self.entryName(for: key)
         // 書き込み途中のファイルを読み手に見せない(窓口の `write` は原子的)。
-        let written = await FileSystem.run(urgency: .soon) { _ in
-            (try? folder.write(data, as: name, recording: recording)) != nil
+        let written = await FileSystem.run(urgency: .soon) { access in
+            (try? folder.write(data, as: name, recording: recording, using: access)) != nil
         }
         guard written else { return }
         // 書いている間に OFF になった(その場で消した後に書いた)なら、書いたものも消す(2026-09-14 の 2 回目の監査。以前は OFF にした
         // 瞬間に走っていた書き込みが、空にしたはずのキャッシュに残った)。
         guard await isEnabled else {
-            await FileSystem.run(urgency: .soon) { _ in folder.remove(name) }
+            await FileSystem.run(urgency: .soon) { access in folder.remove(name, using: access) }
             return
         }
         guard let limit = await claimTrim(afterWriting: data.count) else { return }
-        await FileSystem.run(urgency: .soon) { _ in folder.trim(toFit: limit) }
+        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, using: access) }
     }
 
     var isEnabled: Bool { configuration.isEnabled }
@@ -169,14 +169,14 @@ actor FileBrowserThumbnailDiskCache {
             hasTrimmed = false
             bytesWrittenSinceTrim = 0
             // 消す・刈り込むのは FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-            Task { await FileSystem.run(urgency: .soon) { _ in folder.removeAll() } }
+            Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
             return
         }
         guard isFirst || !previous.isEnabled || maxTotalBytes < previous.maxTotalBytes else { return }
         hasTrimmed = true
         bytesWrittenSinceTrim = 0
         Task {
-            await FileSystem.run(urgency: .soon) { _ in folder.trim(toFit: maxTotalBytes) }
+            await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: maxTotalBytes, using: access) }
         }
     }
 
@@ -201,7 +201,7 @@ actor FileBrowserThumbnailDiskCache {
     /// 丸ごと消す。削除は actor の外で行い、終わってから戻る(呼び出し側が使用量を測り直す)。
     func removeAll() async {
         guard let folder else { return }
-        await FileSystem.run(urgency: .soon) { _ in folder.removeAll() }
+        await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
         hasTrimmed = false
         bytesWrittenSinceTrim = 0
     }

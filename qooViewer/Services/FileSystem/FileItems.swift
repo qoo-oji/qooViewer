@@ -1,7 +1,7 @@
 import Foundation
 
 /// **ファイルブラウザのファイル操作はすべてここを通る**(改善要望7 段階 2、2026-09-13。
-/// qooLibrary の `FileOperationService` を、qooViewer の計画 §2.3 に合わせて写したもの)。
+/// qooLibrary の `FileItems` を、qooViewer の計画 §2.3 に合わせて写したもの)。
 ///
 /// ■ 状態を持たない actor
 /// 各メソッドの本体は「段取り」だけで、ブロッキングする仕事(FileManager・stat・copyfile)は
@@ -16,7 +16,7 @@ import Foundation
 ///
 /// ■ 決めごとの出典
 /// 実測の根拠はすべて qooLibrary(docs/plans/file-browser-study.md §4.2 の表)。個々の理由は各所のコメント。
-actor FileOperationService {
+actor FileItems {
     private let environment: FileOperationEnvironment
     /// false で必ず実コピーにする。**テストのための逃げ道**(進捗・中止・元の検証は、クローンできない
     /// 経路でしか通らない)。本番は既定のまま。
@@ -39,10 +39,13 @@ actor FileOperationService {
     /// 永久に来ない(qooLibrary 実測)ので、待つのをやめられるようにする。
     nonisolated static let trashTimeout: Duration = .seconds(120)
 
-    // MARK: - 書き出したファイルを置く
+    // MARK: - 書き上げたファイルを置く
 
-    /// 書き出し(EPUB/CBZ/PDF)が出力先と同じフォルダへ書いた一時ファイルを、出力先の名前で置く(2026-10-11 の規約監査)。
-    /// 同名のファイルがあれば置き換える(置き換えるかは呼び出し側が利用者に尋ね済み)。
+    /// 窓口の一時の場所(`TemporaryKind.forPlacing`)で書き上げたファイルを、`destination` の名前で置く(2026-10-11 の規約監査で書き出しの
+    /// 置き方をここへ。段 5 で表紙の書き出し・画像の保存・保存データと規則の書き出しも ―― 計画 fs-commonization の表 2 の 8・14)。
+    /// 同名のファイルがあれば置き換える(置き換えるかは呼び出し側が利用者に尋ね済み ―― 保存パネル・書き出しの確認)。**消してから移さない**:
+    /// `replaceItemAt` は差し替えに失敗したら元のファイルを残す(表紙の書き出しの 2026-09-13 の監査。以前は先に消していて、移せないと
+    /// 前の控えだけが消えた)。置けなかったら投げ、一時の項目は持ち主が手放したときに消える。
     ///
     /// 以前は書き出し側が `FileManager` で直に置き換えていて、`FileSystemChange` が出なかった ―― 開いているファイルブラウザ・
     /// サイドパネルの一覧が、FSEvents の届かないネットワークボリュームでは新しいファイルを出さなかった。
@@ -50,15 +53,51 @@ actor FileOperationService {
     /// 知らせは `created` だけ(`replaced` にしない)。`replaced` は「そこにあった本の保存データは新しい項目のものではない」として
     /// 付け替え役が保存データを消す合図だが、書き出しの置き換えは同じ本を作り直す使い方(cbz を開いて同じ場所へ cbz で書き出す)が
     /// 普通にあり、以前もここで保存データを消していなかった(中身が変わったことは、次に開いたときに指紋で分かる ―― ContentFingerprint)。
-    func placeExportedFile(_ temporaryURL: URL, at destinationURL: URL) async throws {
-        try await FileSystem.run { _ in
-            if FileManager.default.fileExists(atPath: destinationURL.path) {
-                _ = try FileManager.default.replaceItemAt(destinationURL, withItemAt: temporaryURL)
-            } else {
-                try FileManager.default.moveItem(at: temporaryURL, to: destinationURL)
+    func place(_ finished: TemporaryFile, at destination: URL) async throws {
+        let temporaryURL = finished.url
+        try await FileSystem.run { access in
+            do {
+                if access.exists(destination, followingLinks: true) {
+                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporaryURL)
+                } else {
+                    try FileManager.default.moveItem(at: temporaryURL, to: destination)
+                }
+            } catch {
+                // 置けなかったら、失敗を伝える前に書き上げたものを消し終える(手放すのを待つと、結果が出た後も少しの間残る)。
+                finished.discard(using: access)
+                throw error
             }
         }
-        changeObserver?(FileSystemChange(created: [destinationURL]))
+        finished.didPlace()
+        changeObserver?(FileSystemChange(created: [destination]))
+    }
+
+    /// `data` を窓口の一時の場所(`TemporaryKind.forPlacing`)で書き上げてから `destination` へ置く(表 2 の 14: ビューアの画像の保存・
+    /// 保存データと規則の書き出し。以前は保存パネルで選んだ場所へ `Data.write(.atomic)` で直に書き、置いたことを知らせなかった)。
+    /// 同じ名前があれば置き換える(保存パネルで「置き換える」を選んだ後)。失敗したら書きかけを消し終えてから投げる。
+    func place(_ data: Data, at destination: URL) async throws {
+        let temporary = try await FileSystem.run { access in
+            let temporary = try access.temporaryFile(.forPlacing(at: destination), extension: destination.pathExtension)
+            do {
+                try access.write(data, to: .temporary(temporary))
+            } catch {
+                temporary.discard(using: access)
+                throw error
+            }
+            return temporary
+        }
+        try await place(temporary, at: destination)
+    }
+
+    // MARK: - ゴミ箱へ送れるか
+
+    /// `items` をゴミ箱へ送れるか(1 つでもゴミ箱の無い場所にあれば false ―― `TrashAvailability.hasTrash(forAll:)`)。
+    /// 「ゴミ箱に入れる」で、ゴミ箱が無いので完全に削除すると尋ねるか、衝突の確認で「置き換えると元はすぐ消える」と書くかを機能が決める材料
+    /// (計画 fs-commonization の表 3「canTrash」。以前は `FileBrowserOperations.hasTrash` と `FileOperationEnvironment.hasTrash` の
+    /// 2 つの差し替え口に分かれていた ―― テストでゴミ箱を無しにすると、確認の文と実際の動きが同じ答えになる)。
+    func canTrash(_ items: [URL]) async -> Bool {
+        let environment = environment
+        return await FileSystem.run { _ in TrashAvailability.hasTrash(forAll: items, using: environment.hasTrash) }
     }
 
     // MARK: - 新規フォルダ
@@ -66,7 +105,7 @@ actor FileOperationService {
     /// フォルダを 1 つ作る。**既にあれば失敗する**(`withIntermediateDirectories: true` は既存でも
     /// エラーにならないので、そのままだと同名の「新規フォルダ」が黙って何も起きない。qooLibrary で発見)。
     @discardableResult
-    func createDirectory(at url: URL) async throws -> URL {
+    func createFolder(at url: URL) async throws -> URL {
         do {
             _ = try FileNameValidation.validated(url.lastPathComponent)
         } catch let failure as FileNameValidation.Failure {
@@ -78,7 +117,7 @@ actor FileOperationService {
             try FileOperationPreflight.checkWritable(parent, access: access)
             guard !Self.itemExists(at: url) else { throw FileOperationError.alreadyExists(url) }
             do {
-                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+                try access.createFolder(url, intermediate: false, failsIfExists: true)
             } catch {
                 // 確かめてから作るまでの間に誰かが作った場合も、ここで「既にある」として断る。
                 if Self.itemExists(at: url) { throw FileOperationError.alreadyExists(url) }
@@ -98,13 +137,16 @@ actor FileOperationService {
     /// エイリアスはブックマークのファイル(`URL.writeBookmarkData`)。Finder が作るものと種類・作成者・フラグが同じになる
     /// (`alis` / `fdrp`(フォルダ)/ `fapa`(アプリ)、作成者 `MACS`、エイリアスのフラグ。使い捨てのボリュームで Finder のものと比べた)。
     /// サンドボックスの中から書ける(テストホストで実測)。元の項目には触らないので、ビューアで開いている本でもよい。
-    /// - Parameter localization: 名前の言葉の言語(`FinderAliasName.finderLocalization`)。テストが渡す。
-    func makeAliases(of items: [URL], localization: String = FinderAliasName.finderLocalization()) async -> TransferOutcome {
+    /// - Parameter naming: 名前の決め方(機能の `FinderAliasName` ―― 表 1 の 4)。Finder に見えている名前(拡張子を隠していれば無し)と、
+    ///   その名前が塞がっているかの問い合わせを受け取り、置く名前を返す。塞がっていれば次の候補で呼び直す。
+    func makeAliases(
+        of items: [URL], naming: @escaping @Sendable (_ shownName: String, _ isTaken: (String) -> Bool) -> String
+    ) async -> TransferOutcome {
         let outcome = await FileSystem.run { (access: borrowing FileAccess) -> TransferOutcome in
             var outcome = TransferOutcome()
             for item in items {
                 do {
-                    let placed = try Self.makeAlias(of: item, localization: localization, access: access)
+                    let placed = try Self.makeAlias(of: item, naming: naming, access: access)
                     outcome.receipts.append(TransferReceipt(
                         source: item, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed, access: access)
                     ))
@@ -126,7 +168,9 @@ actor FileOperationService {
     /// 1 つぶん(`makeAliases`)。**名前を決めてから書かない**: `URL.writeBookmarkData` は宛先にあるファイルを黙って置き換えるので、
     /// 決めてから書くまでの間に誰かが同じ名前を作ると上書きする。隠した一時ファイルへ書いてから、宛先があれば失敗する改名
     /// (`exclusiveRename`)で置き、塞がっていれば次の番号で試す(圧縮の `ZipCompressor.compress` と同じ)。
-    nonisolated static func makeAlias(of item: URL, localization: String, access: borrowing FileAccess) throws -> URL {
+    nonisolated static func makeAlias(
+        of item: URL, naming: (_ shownName: String, _ isTaken: (String) -> Bool) -> String, access: borrowing FileAccess
+    ) throws -> URL {
         let folder = item.deletingLastPathComponent()
         guard itemExists(at: item) else { throw FileOperationError.itemMissing(item) }
         try FileOperationPreflight.checkWritable(folder, access: access)
@@ -134,7 +178,6 @@ actor FileOperationService {
         // 基は Finder に見えている名前(拡張子を隠していれば無し。FinderAliasName の型コメント)。
         let shownName = (try? item.resourceValues(forKeys: [.localizedNameKey]))?.localizedName
         let displayName = shownName.flatMap { $0.isEmpty ? nil : $0 } ?? item.lastPathComponent
-        let base = FinderAliasName.baseName(displayName: displayName, localization: localization)
         let temporary = folder.appendingPathComponent("\(aliasTemporaryFilePrefix)\(UUID().uuidString)")
         do {
             try URL.writeBookmarkData(data, to: temporary)
@@ -144,7 +187,7 @@ actor FileOperationService {
         }
         var tried: Set<String> = []
         while true {
-            let name = FinderAliasName.firstAvailable(base: base) { candidate in
+            let name = naming(displayName) { candidate in
                 tried.contains(candidate) || itemExists(at: folder.appendingPathComponent(candidate))
             }
             let target = folder.appendingPathComponent(name)
@@ -160,30 +203,37 @@ actor FileOperationService {
 
     // MARK: - コピー・移動
 
-    func copy(_ items: [URL], to folder: URL, options: FileOperationOptions = .init()) async throws -> TransferOutcome {
-        let allowsCloning = allowsCloning
-        let outcome = try await transfer(items, to: folder, options: options, isMove: false) { source, target, onBytes, _ in
-            try FileCopyEngine.copy(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes)
-        }
-        changeObserver?(FileSystemChange(created: outcome.receipts.map(\.destination),
-                                         replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
-                                         replacedIntoTrash: Self.replacedIntoTrash(outcome.receipts)))
-        return outcome
+    /// 写すか移すか(`transfer`)。
+    nonisolated enum TransferMode: Sendable {
+        case copy
+        case move
     }
 
-    /// ロックされた項目は `options.unlockingLocked` のときだけ運ぶ(`movingIsBlockedByLock`)。
-    func move(_ items: [URL], to folder: URL, options: FileOperationOptions = .init()) async throws -> TransferOutcome {
+    /// 項目を `folder` へ写す・移す(以前の `copy`・`move` を 1 つにした。中の手順は同じ ―― 段 5)。
+    /// 移すとき、ロックされた項目は `options.unlockingLocked` のときだけ運ぶ(`movingIsBlockedByLock`)。
+    func transfer(_ items: [URL], to folder: URL, _ mode: TransferMode, options: TransferOptions = .init()) async throws -> TransferOutcome {
         let allowsCloning = allowsCloning
-        let unlocking = options.unlockingLocked
-        let outcome = try await transfer(items, to: folder, options: options, isMove: true) { source, target, onBytes, access in
-            try Self.withLocksLifted(from: source, to: target, allowed: unlocking, access: access) {
-                try Self.moveItem(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes)
+        switch mode {
+        case .copy:
+            let outcome = try await transfer(items, to: folder, options: options, isMove: false) { source, target, onBytes, _ in
+                try FileCopyEngine.copy(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes)
             }
+            changeObserver?(FileSystemChange(created: outcome.receipts.map(\.destination),
+                                             replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
+                                             replacedIntoTrash: Self.replacedIntoTrash(outcome.receipts)))
+            return outcome
+        case .move:
+            let unlocking = options.unlockingLocked
+            let outcome = try await transfer(items, to: folder, options: options, isMove: true) { source, target, onBytes, access in
+                try Self.withLocksLifted(from: source, to: target, allowed: unlocking, access: access) {
+                    try Self.moveItem(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes)
+                }
+            }
+            changeObserver?(FileSystemChange(relocations: outcome.receipts.map { .init(from: $0.source, to: $0.destination) },
+                                             replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
+                                             replacedIntoTrash: Self.replacedIntoTrash(outcome.receipts)))
+            return outcome
         }
-        changeObserver?(FileSystemChange(relocations: outcome.receipts.map { .init(from: $0.source, to: $0.destination) },
-                                         replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
-                                         replacedIntoTrash: Self.replacedIntoTrash(outcome.receipts)))
-        return outcome
     }
 
     /// 移動でロックが邪魔をするか(2026-09-14)。同じボリュームなら rename(2) なので項目自身のロックだけが断り(EPERM)、
@@ -298,7 +348,7 @@ actor FileOperationService {
     ///   false ならロックされた項目は送らずに「ロックされています」の失敗にする。true(利用者が「続ける」と答えた)
     ///   なら、ロックを外して送り、**ゴミ箱の中でロックを掛け直す**(Finder もゴミ箱の中でロックを保つ。
     ///   戻したときにロックも戻る)。送れなかった項目はその場でロックを戻す。
-    func trash(_ items: [URL], unlockingLocked: Bool = false) async throws -> TrashOutcome {
+    func moveToTrash(_ items: [URL], unlockingLocked: Bool = false) async throws -> TrashOutcome {
         guard let first = items.first else { return TrashOutcome() }
         let environment = environment
         let hasTrash = await FileSystem.run { _ in TrashAvailability.hasTrash(forAll: items, using: environment.hasTrash) }
@@ -488,7 +538,7 @@ actor FileOperationService {
     private func transfer(
         _ items: [URL],
         to folder: URL,
-        options: FileOperationOptions,
+        options: TransferOptions,
         isMove: Bool,
         perform: @escaping @Sendable (URL, URL, @escaping (Int64) -> Void, borrowing FileAccess) throws -> FileCopyEngine.Outcome
     ) async throws -> TransferOutcome {
@@ -578,7 +628,7 @@ actor FileOperationService {
                     continue
                 }
                 if let refusal = resolution.refusal {
-                    // 置き換える相手がビューアで開いている本だった(FileOperationOptions.protectedFromReplacing)。この項目は飛ばして
+                    // 置き換える相手がビューアで開いている本だった(TransferOptions.protectedFromReplacing)。この項目は飛ばして
                     // 理由を残し、**残りは続ける**(2026-10-04 の監査 FBA-1・決定 17(a)。名前の変更・移動・ゴミ箱が開いている本を
                     // 断るのと同じ扱い。1 件のために全体を止めると、同じ確認でほかの項目を選んだ利用者の意図まで捨てる)。
                     outcome.failures.append(FailedItem(url: item, reason: refusal.localizedDescription))
@@ -721,7 +771,7 @@ actor FileOperationService {
         case decided(ResolvedDestination)
         case skip
         case needsUserDecision
-        /// 置き換えてはいけない相手だった(`FileOperationOptions.protectedFromReplacing`)。何にも触っていない。
+        /// 置き換えてはいけない相手だった(`TransferOptions.protectedFromReplacing`)。何にも触っていない。
         case refused(FileOperationError)
         /// フォルダ同士を結合する(何にも触っていない)。
         case merge(URL)
@@ -731,10 +781,10 @@ actor FileOperationService {
     /// FileSystem の上、後者(conflictResolver の await)はこの actor の上。尋ねたあとにもう一度調べるのは、
     /// 考えている間に宛先が変わっているかもしれないため。
     private func resolveDestination(
-        _ source: URL, _ target: URL, decision: ConflictDecision, options: FileOperationOptions, isMove: Bool, hasMoreItems: Bool,
+        _ source: URL, _ target: URL, decision: ConflictDecision, options: TransferOptions, isMove: Bool, hasMoreItems: Bool,
         isSingleItem: Bool, placedByThisOperation placed: Set<FileIdentity>, environment: FileOperationEnvironment
     ) async throws -> Resolution {
-        // 置き換えてはいけない場所(開いている本)は、**置き換えると決まった答えで調べる直前に**毎回尋ねる(FileOperationOptions.
+        // 置き換えてはいけない場所(開いている本)は、**置き換えると決まった答えで調べる直前に**毎回尋ねる(TransferOptions.
         // protectedFromReplacing のコメント。確認に答えている間に別のウインドウで開いた本も当たる)。置き換えない答えでは尋ねない。
         func protectedPaths(for decision: ConflictDecision) async -> [String] {
             guard decision.policy == .replace, let protected = options.protectedFromReplacing else { return [] }
@@ -802,7 +852,7 @@ actor FileOperationService {
     /// 「置き換える」の退避用の隠しフォルダの名前の頭。
     nonisolated static let replaceHolderPrefix = ".qooViewer-replace-"
 
-    /// - Parameter protectedPaths: 置き換えてはいけない場所(`FileOperationOptions.protectedFromReplacing` の答え)。`.replace` のときだけ見る。
+    /// - Parameter protectedPaths: 置き換えてはいけない場所(`TransferOptions.protectedFromReplacing` の答え)。`.replace` のときだけ見る。
     private nonisolated static func checkConflict(
         _ source: URL, _ target: URL, decision: ConflictDecision, isMove: Bool, placed: Set<FileIdentity>,
         protectedPaths: [String] = [], environment: FileOperationEnvironment, access: borrowing FileAccess
@@ -885,10 +935,10 @@ actor FileOperationService {
             }
             let holder = target.deletingLastPathComponent().appendingPathComponent("\(replaceHolderPrefix)\(UUID().uuidString)", isDirectory: true)
             let backup = holder.appendingPathComponent(target.lastPathComponent)
-            journal.record(backup: backup, target: target)
+            journal.record(backup: backup, target: target, access: access)
             guard mkdir(holder.path, 0o700) == 0 else {
                 let code = errno
-                journal.forget(backup: backup)
+                journal.forget(backup: backup, access: access)
                 if unlockedReplaced { setLocked(target, true) }
                 throw FileOperationError.posixFailure(item: target, errnoCode: code)
             }
@@ -896,7 +946,7 @@ actor FileOperationService {
             guard code == 0 else {
                 rmdir(holder.path)
                 // 退避を作れなかったのだから記録も要らない(残すと、無い退避を次の起動で探す)。
-                journal.forget(backup: backup)
+                journal.forget(backup: backup, access: access)
                 if unlockedReplaced { setLocked(target, true) }
                 throw FileOperationError.posixFailure(item: target, errnoCode: code)
             }
@@ -928,7 +978,7 @@ actor FileOperationService {
     ) throws -> Carried? {
         let outcome: FileCopyEngine.Outcome
         do {
-            // 取り消しが戻す項目は、運ぶ直前にまだ自分が運んだそのものかを見る(`FileOperationOptions.expectedIdentities`)。
+            // 取り消しが戻す項目は、運ぶ直前にまだ自分が運んだそのものかを見る(`TransferOptions.expectedIdentities`)。
             // 失敗は下の catch を通るので、`.replace` の退避があれば戻る。
             if let expectedIdentity, !FileIdentity.matches(item, expectedIdentity, access: access) {
                 throw FileOperationError.itemReplacedSinceOperation(item)
@@ -937,13 +987,13 @@ actor FileOperationService {
             // 片付けたあとで失敗させると、置き換えられた元と新しいコピーの両方を失う(qooLibrary で監査により発見)。
             outcome = try perform(item, resolved.target, { tracker.addBytes($0) }, access)
         } catch {
-            try restoreReplacedItem(resolved, journal: environment.replaceJournal)
+            try restoreReplacedItem(resolved, journal: environment.replaceJournal, access: access)
             throw error
         }
 
         guard outcome.hasCompleteCopy else {
             // 中止。書きかけは FileCopyEngine が一時名ごと消してある(宛先の名前には何も置いていない)。
-            try restoreReplacedItem(resolved, journal: environment.replaceJournal)
+            try restoreReplacedItem(resolved, journal: environment.replaceJournal, access: access)
             return nil
         }
 
@@ -981,7 +1031,7 @@ actor FileOperationService {
             }
             // 片付いたときだけ記録を落とす。**消せなければ残す**(次の起動の復旧が、元の場所が埋まっているので
             // 「隠れた項目が残っている」と知らせる)。
-            if !itemExists(at: backup) { environment.replaceJournal.forget(backup: backup) }
+            if !itemExists(at: backup) { environment.replaceJournal.forget(backup: backup, access: access) }
             rmdir(backup.deletingLastPathComponent().path)
         }
         var receipt = TransferReceipt(
@@ -1138,7 +1188,9 @@ actor FileOperationService {
     /// **宛先の名前にあるものは消さない**(2026-09-14 の 2 回目の監査 8)。以前はそこにあるものを書きかけとみなして消してから戻していたが、
     /// 書きかけは FileCopyEngine が一時名で片付けるので、ここに何かあるならそれは他人が置いた項目。消さずに退避を残し、
     /// `replaceBackupOrphaned` で伝える。
-    private nonisolated static func restoreReplacedItem(_ resolved: ResolvedDestination, journal: ReplaceBackupJournal) throws {
+    private nonisolated static func restoreReplacedItem(
+        _ resolved: ResolvedDestination, journal: ReplaceBackupJournal, access: borrowing FileAccess
+    ) throws {
         guard let backup = resolved.backupOfReplaced else { return }
         if exclusiveRename(from: backup, to: resolved.target) != 0 {
             // 戻せずに退避を残すなら、外したロックはそこで掛け直す(3 回目の監査)。
@@ -1146,7 +1198,7 @@ actor FileOperationService {
             throw FileOperationError.replaceBackupOrphaned(backup: backup.deletingLastPathComponent(), target: resolved.target)
         }
         if resolved.unlockedReplaced { setLocked(resolved.target, true) }
-        journal.forget(backup: backup)
+        journal.forget(backup: backup, access: access)
         rmdir(backup.deletingLastPathComponent().path)
     }
 
@@ -1688,5 +1740,65 @@ actor FileOperationService {
     /// 区別するボリュームで `ß`/`ss` だけが違うハードリンクの兄弟どうしのときだけ(`a`/`A` で既にあった形)。
     nonisolated static func namesDifferOnlyInCaseOrNormalization(_ a: String, _ b: String) -> Bool {
         a.folding(options: .caseInsensitive, locale: nil) == b.folding(options: .caseInsensitive, locale: nil)
+    }
+}
+
+// MARK: - 起動時の復旧
+
+extension FileItems {
+    /// 「置き換える」の途中で見失った項目を元の場所へ戻し、戻した結果を返す(表 3 の recoverAtLaunch。以前の
+    /// `ReplaceBackupRecovery.runAtLaunch()` の戻す手順)。メインの外で ―― 退避先が応答しない共有のことがある。知らせ(アラートと
+    /// 文言)は機能の側の `ReplaceBackupRecovery`。
+    nonisolated static func recoverAtLaunch(journal: ReplaceBackupJournal = .shared) async -> [ReplaceBackupJournal.Outcome] {
+        await FileSystem.run { access in journal.recoverAll(access: access) }
+    }
+}
+
+// MARK: - 始める前の問い合わせ(取っ手のメソッド)
+
+/// 機能が断る・淡色にするを決める材料のうち、**項目へ触るもの**(計画 fs-commonization の表 3「removalRefusal」の行。段 5)。
+/// 閉包の外からは呼べない(表 1 の 6)。名前と答えは以前の `FileOperationService` の static と同じ ―― 中身もそれを呼ぶ。
+/// パスとマウントの表だけで決まるもの(`isProtectedLocation`・`overlaps`・`containsMountPoint(path:)`)は `FileItems` の static のまま。
+nonisolated extension FileAccess {
+    /// Finder の「ロック」(`uchg`)が掛かっているか。リンクを辿らない。
+    func isLocked(_ url: URL) -> Bool { FileItems.isLocked(url) }
+
+    /// その項目自身か、フォルダなら中のどれかがロックされているか。
+    func containsLockedItem(_ url: URL) -> Bool { FileItems.containsLockedItem(url) }
+
+    /// 移動でロックが邪魔をするか(`FileItems.movingIsBlockedByLock`)。
+    func movingIsBlockedByLock(_ item: URL, to folder: URL, mounts: VolumeTable) -> Bool {
+        FileItems.movingIsBlockedByLock(item, to: folder, mounts: mounts, access: self)
+    }
+
+    /// 「置き換える」で既存の項目のロックが邪魔をするか(`FileItems.replacingIsBlockedByLock`)。
+    func replacingIsBlockedByLock(_ target: URL, deletesImmediately: Bool) -> Bool {
+        FileItems.replacingIsBlockedByLock(target, deletesImmediately: deletesImmediately)
+    }
+
+    /// ゴミ箱へ送る・完全に削除する前に、何にも触らずに断る理由(`FileItems.removalRefusal`)。
+    func removalRefusal(for item: URL) -> FileOperationError? {
+        FileItems.removalRefusal(for: item, access: self)
+    }
+
+    /// `item` がマウントポイントそのものか、配下にマウントポイントを含むか(親のリンクを解いて見る)。
+    func containsMountPoint(_ item: URL, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
+        FileItems.containsMountPoint(item, mounts: mounts, access: self)
+    }
+
+    /// `a` と `b` が同じ項目か(運ぶ元と宛先が同じ場所か。`FileItems.isSameEntry`)。
+    func isSameEntry(_ a: URL, _ b: URL) -> Bool {
+        FileItems.isSameEntry(a, b, access: self)
+    }
+
+    /// 結合できるフォルダか(リンク・パッケージは 1 つの項目)。
+    func isMergeableFolder(_ url: URL) -> Bool { FileItems.isMergeableFolder(url) }
+
+    /// `a` の変更日が `b` より新しいか(結合で残す方。読めなければ偽)。
+    func isNewer(_ a: URL, than b: URL) -> Bool { FileItems.isNewer(a, than: b) }
+
+    /// フォルダの中の名前(`._*` も含む ―― `readdir`)。開けなければ投げる。
+    func directoryEntryNames(_ folder: URL) throws -> [String] {
+        try FileItems.directoryEntryNames(atPath: folder.path)
     }
 }

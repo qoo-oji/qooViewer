@@ -170,53 +170,6 @@ nonisolated final class RarArchiveReader: ArchiveReading {
         return (entry.creation, entry.modified)
     }
 
-    /// ArchiveReading.extract(at:to:maxByteCount:)のrar実装(プロトコル側のコメント参照)。
-    ///
-    /// Unrar.swiftの`extract(_:) -> Data`は伸長結果をすべてDataへ積み上げてから返すため、
-    /// 大きな書庫では**その書庫の全バイトが一度メモリに載る**。入れ子の書庫は数百MB〜数GBに
-    /// なりうる(大容量の本はrarでラップされていることが多い)ので、ここではコールバック版を
-    /// 使ってチャンクが届くたびにファイルへ書き出す。
-    ///
-    /// コールバックはthrowできないため、書き込みエラーは変数に控えてから`progress.cancel()`で
-    /// 伸長そのものを打ち切る(Unrar.swift側はisCancelledを見てUNRARCALLBACKに-1を返し、
-    /// RARProcessFileがエラーになる)。中途半端なファイルが残らないよう、失敗時はここで消す。
-    /// 上限超過(maxByteCount)も同じ経路で打ち切る ―― 書き出した量を数え、超えた時点で
-    /// entryTooLargeを控えて伸長を止める(監査で指摘)。
-    func extract(at path: String, to url: URL, maxByteCount: Int) throws {
-        let entry = try extractableEntry(at: path)
-        guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
-            throw ArchiveReaderError.cannotOpen
-        }
-        var writeError: Error?
-        var writtenByteCount = 0
-        do {
-            let handle = try FileHandle(forWritingTo: url)
-            defer { try? handle.close() }
-            try checkingReads { try archive.extract(entry) { chunk, progress in
-                guard writeError == nil else { return }
-                writtenByteCount += chunk.count
-                guard writtenByteCount <= maxByteCount else {
-                    writeError = ArchiveReaderError.entryTooLarge
-                    progress.cancel()
-                    return
-                }
-                do {
-                    try handle.write(contentsOf: chunk)
-                } catch {
-                    writeError = error
-                    progress.cancel()
-                }
-            } }
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            throw writeError ?? error
-        }
-        if let writeError {
-            try? FileManager.default.removeItem(at: url)
-            throw writeError
-        }
-    }
-
     /// 分割された書庫は扱わない(サンドボックスでは隣のボリュームを読めず、途中で「開けない」になる)。
     /// 暗号化は項目ごとの印で伝え、断るのは展開の側(ArchiveExtractor)。
     func entriesInArchiveOrder() throws -> [ArchiveEntryDescriptor] {

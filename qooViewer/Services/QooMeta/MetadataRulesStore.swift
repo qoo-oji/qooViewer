@@ -58,7 +58,7 @@ final class MetadataRulesStore {
         self.isAppWide = isAppWide
         if isAppWide { Self.appWideRules.withLock { $0 = rules } }
         loading = Task { [weak self] in
-            let read = await FileSystem.run { _ in Self.readFile(document) }
+            let read = await FileSystem.run { access in Self.readFile(document, access: access) }
             self?.applyLoaded(read, legacyDefaults: legacyDefaults)
         }
         if isAppWide { Self.appWideLoading = loading }
@@ -483,16 +483,16 @@ final class MetadataRulesStore {
 
     /// 設定ファイルを読み、読めなかった(または一部を読み落とした)なら写しを隣に残す(窓口の `keepAside`。同じ中身の写しがあれば
     /// 足さない)。ファイルに触るので実行の場の上で呼ぶ。
-    nonisolated private static func readFile(_ document: DocumentRef) -> FileRead {
+    nonisolated private static func readFile(_ document: DocumentRef, access: borrowing FileAccess) -> FileRead {
         guard document.folder.exists(document.name) else { return .missing }
         guard let data = document.read(), let stored = try? JSONDecoder().decode(Stored.self, from: data) else {
-            return .unreadable(keptAs: document.folder.keepAside(document.name))
+            return .unreadable(keptAs: document.folder.keepAside(document.name, using: access))
         }
         // 差分としても読めない差分を持ち続けるなら、書き直される前に写しを残す(`unparsableDiffIssue`)。
         let diff = stored.rulesDiff.trimmingCharacters(in: .whitespacesAndNewlines)
         let unparsable = !diff.isEmpty && (try? RuleChanges(data: Data(diff.utf8))) == nil
         guard stored.skippedSomething || unparsable else { return .read(stored, copy: nil) }
-        return .read(stored, copy: .some(document.folder.keepAside(document.name)))
+        return .read(stored, copy: .some(document.folder.keepAside(document.name, using: access)))
     }
 
     /// 読んだ結果を効かせる(メイン)。

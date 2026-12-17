@@ -94,4 +94,11 @@ nonisolated extension FileAccess {
         }
         return .failure(ItemProblem(errno: ERANGE))
     }
+
+    /// 拡張属性を書く(表 3 の setExtendedAttribute)。リンクは辿る(`extendedAttribute` の既定と同じ)。消す口は持たない ―― `removexattr` は
+    /// SMB の NAS で成功を返すのに消えない(`FinderTagStore` の型コメント。タグを外すのは `setInfo` の空の一覧)。
+    func setExtendedAttribute(_ name: String, _ value: Data, of url: URL) throws(ItemProblem) {
+        let result = value.withUnsafeBytes { setxattr(url.path(percentEncoded: false), name, $0.baseAddress, value.count, 0, 0) }
+        if result != 0 { throw ItemProblem(errno: errno) }
+    }
 }

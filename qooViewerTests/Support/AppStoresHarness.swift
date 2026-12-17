@@ -17,7 +17,7 @@ final class AppStoresHarness {
     let temporary: TemporaryDirectory
     let container: ModelContainer
     let changeCenter = FileSystemChangeCenter()
-    let fileOperations: FileOperationService
+    let fileOperations: FileItems
     let stores: AppStores
     private let suite: TestDefaultsPool.Lease
 
@@ -31,7 +31,7 @@ final class AppStoresHarness {
         container = try ModelContainer(for: QooViewerApp.modelSchema, configurations: [configuration])
         suite = TestDefaultsPool.checkout()
         let changeCenter = changeCenter
-        fileOperations = FileOperationService(
+        fileOperations = FileItems(
             environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")),
             changeObserver: { changeCenter.report($0) }
         )

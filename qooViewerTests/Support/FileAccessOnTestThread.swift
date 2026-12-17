@@ -8,6 +8,12 @@ import Foundation
 // 2026-12-17)。アプリでは取っ手は `FileSystem.run` の閉包の中でしか得られない(要求 Q41)が、テストは同期の確かめを
 // テストの糸の上でそのまま行う(以前と同じ)。中身はどれも `FileSystem.onCurrentThread` で取っ手を作って本物を呼ぶだけで、答えは変えない。
 
+nonisolated extension BookDiskCaches {
+    init(folder: DocumentFolder) {
+        self = FileSystem.onCurrentThread { BookDiskCaches(folder: folder, access: $0) }
+    }
+}
+
 nonisolated extension BookRowAnchors {
     static func probe(_ url: URL) -> BookRowAnchors {
         FileSystem.onCurrentThread { probe(url, access: $0) }
@@ -236,7 +242,7 @@ nonisolated extension AutoRenameScanner {
     static func examine(
         folder: String, recursive: Bool, plan: AutoRenamePlan, inUsePaths: [String] = [], takesSnapshots: Bool,
         isRegistered: @escaping (String) -> Bool = BulkRename.isRegisteredExtension,
-        isProtected: (String) -> Bool = FileOperationService.isProtectedLocation(path:)
+        isProtected: (String) -> Bool = FileItems.isProtectedLocation(path:)
     ) -> Result {
         FileSystem.onCurrentThread {
             examine(
@@ -254,16 +260,17 @@ nonisolated extension AutoRenameFileSystem {
 }
 
 nonisolated extension ZipCompressor {
+    /// 固めて置くまで(窓口の `FileItems.compressPlacing` ―― 作業フォルダに固め、確かめ、置く)。
     static func compress(
         _ sources: [Source], into folder: URL, baseName: String, fileExtension: String, tracker: ProgressTracker
     ) throws -> URL? {
         try FileSystem.onCurrentThread {
-            try compress(sources, into: folder, baseName: baseName, fileExtension: fileExtension, tracker: tracker, access: $0)
+            try FileItems.compressPlacing(sources, into: folder, baseName: baseName, fileExtension: fileExtension, tracker: tracker, access: $0)
         }
     }
 }
 
-nonisolated extension FileOperationService {
+nonisolated extension FileItems {
     static func movingIsBlockedByLock(_ item: URL, to folder: URL, mounts: VolumeTable) -> Bool {
         FileSystem.onCurrentThread { movingIsBlockedByLock(item, to: folder, mounts: mounts, access: $0) }
     }
@@ -615,5 +622,49 @@ nonisolated extension ReplaceBackupJournal {
 nonisolated extension HomeInspectorFolderSize {
     static func sum(_ folder: URL) -> Outcome {
         FileSystem.onCurrentThread { sum(folder, access: $0) }
+    }
+}
+
+nonisolated extension PDFCatalogAugmenter {
+    /// テストの PDF へ(取っ手の上で。書き先は任意の場所 ―― 窓口の中の口をテストから)。
+    static func apply(_ augmentation: Augmentation, to url: URL) throws {
+        try FileSystem.onCurrentThread { try apply(augmentation, to: .anyPlace(url), access: $0) }
+    }
+}
+
+nonisolated extension ReplaceBackupJournal {
+    func record(backup: URL, target: URL) {
+        FileSystem.onCurrentThread { record(backup: backup, target: target, access: $0) }
+    }
+
+    func forget(backup: URL) {
+        FileSystem.onCurrentThread { forget(backup: backup, access: $0) }
+    }
+
+    func pendingBackupCount() -> Int {
+        FileSystem.onCurrentThread { pendingBackupCount(access: $0) }
+    }
+}
+
+// 保存物の窓口の書く口(段 5 から取っ手を受け取る)。テストは用意と確かめのために、テストの糸の上でそのまま呼ぶ。
+nonisolated extension DocumentFolder {
+    func write(_ data: Data, as name: String, recording: Recording, creatingFolders: Bool = true) throws {
+        try FileSystem.onCurrentThread { try write(data, as: name, recording: recording, creatingFolders: creatingFolders, using: $0) }
+    }
+    func remove(_ name: String) { FileSystem.onCurrentThread { remove(name, using: $0) } }
+    func removeAll() { FileSystem.onCurrentThread { removeAll(using: $0) } }
+    func create() throws { try FileSystem.onCurrentThread { try create(using: $0) } }
+    func move(_ name: String, to newName: String) throws { try FileSystem.onCurrentThread { try move(name, to: newName, using: $0) } }
+    func keepAside(_ name: String) -> String? { FileSystem.onCurrentThread { keepAside(name, using: $0) } }
+    func setModified(_ name: String, to date: Date) throws { try FileSystem.onCurrentThread { try setModified(name, to: date, using: $0) } }
+    func touchIfStale(_ name: String, now: Date = Date()) { FileSystem.onCurrentThread { touchIfStale(name, now: now, using: $0) } }
+    func trim(toFit maxTotalBytes: Int, recursive: Bool = true) {
+        FileSystem.onCurrentThread { trim(toFit: maxTotalBytes, recursive: recursive, using: $0) }
+    }
+}
+
+nonisolated extension CollectionCoverSourceStore {
+    func sweepOrphans(keeping fileNames: Set<String>, now: Date = Date()) {
+        FileSystem.onCurrentThread { sweepOrphans(keeping: fileNames, now: now, access: $0) }
     }
 }

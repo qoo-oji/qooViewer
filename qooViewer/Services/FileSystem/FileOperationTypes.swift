@@ -1,6 +1,6 @@
 import Foundation
 
-// ファイル操作エンジン(FileOperationService)の入出力の型(改善要望7 段階 2、2026-09-13)。
+// ファイル操作エンジン(FileItems)の入出力の型(改善要望7 段階 2、2026-09-13)。
 // 型と決めごとは qooLibrary の実装を写し、qooViewer の計画(docs/plans/file-browser-plan.md §2)に
 // 合わせて次を変えている:
 // - 一括の移動・コピーは失敗を例外で投げ切らず、**動いた分の受領書と失敗を 1 つの結果に入れて返す**
@@ -95,7 +95,7 @@ nonisolated struct ProgressSink: Sendable {
     }
 }
 
-nonisolated struct FileOperationOptions: Sendable {
+nonisolated struct TransferOptions: Sendable {
     var conflictPolicy: ConflictPolicy
     /// `.ask` のときに衝突 1 件ごとに呼ばれる。メインアクターで尋ねる(シート・アラート)。
     var conflictResolver: (@MainActor @Sendable (FileConflict) async -> ConflictDecision)?
@@ -119,7 +119,7 @@ nonisolated struct FileOperationOptions: Sendable {
     /// 衝突の確認(`conflictResolver`)で照合するだけでは塞がらない ―― 「すべてに適用」で決まった 2 件目以降と、やり直し(実行時の
     /// Options をそのまま使う)は確認を通らない。だからエンジンが**答えの後・退避の直前に**毎回問い合わせる(その間に別のウインドウで
     /// 開かれた本も当たる)。nil なら照合しない(テスト・取り消しの `.keepBoth` は置き換えない)。照合は綴りの違い(大文字小文字・NFC/NFD)を
-    /// 畳み、実体で確かめる(`FileOperationService.replacedItemOverlaps`。2026-10-04 のレビュー R3-1)。
+    /// 畳み、実体で確かめる(`FileItems.replacedItemOverlaps`。2026-10-04 のレビュー R3-1)。
     var protectedFromReplacing: (@MainActor @Sendable () -> [String])?
     /// 運ぶ項目そのものの名前が宛先の上限(SMB の 255 バイト ―― `FileOperationPreflight.nameByteLimit`)を超えていたときに尋ねる口
     /// (Finder の「コピーできない項目をスキップして、ほかの項目のコピーを続行しますか?」。2026-10-24)。true ならその項目を飛ばして
@@ -238,7 +238,7 @@ nonisolated struct FailedItem: Sendable, Equatable {
 nonisolated struct TransferOutcome: Sendable, Equatable {
     var receipts: [TransferReceipt] = []
     /// 止まった原因の項目(最初の失敗で止まるので多くて 1 件)と、**止めずに飛ばした項目**(置き換える相手がビューアで開いている本 ――
-    /// `FileOperationOptions.protectedFromReplacing`。2026-10-04 の監査 FBA-1)。
+    /// `TransferOptions.protectedFromReplacing`。2026-10-04 の監査 FBA-1)。
     var failures: [FailedItem] = []
     /// 衝突で `.skip` を選んだ項目。
     var skipped: [URL] = []
@@ -324,7 +324,7 @@ nonisolated enum FileOperationError: Error, Sendable, Equatable {
     case pathTooLong(item: URL, resultingBytes: Int, limitBytes: Int)
     /// 運んでいる間に元が書き換えられた。移動なら元を消さず、写した側を片付けてある。
     case sourceChangedDuringOperation(URL)
-    /// 取り消しで戻そうとした項目が、操作の後で別の項目に置き換わっていた(`FileOperationOptions.expectedIdentities`)。運んでいない。
+    /// 取り消しで戻そうとした項目が、操作の後で別の項目に置き換わっていた(`TransferOptions.expectedIdentities`)。運んでいない。
     case itemReplacedSinceOperation(URL)
     /// 名前が宛先の上限を超える(SMB は UTF-8 で 255 バイト。数えるのは NFC に直した形 ―― `FileOperationPreflight.nameBytesAtDestination`)。
     case nameTooLongForDestination(name: String, lengthBytes: Int, limitBytes: Int)
@@ -345,12 +345,12 @@ nonisolated enum FileOperationError: Error, Sendable, Equatable {
     /// ボリュームそのもの、またはボリュームがマウントされているフォルダを完全に削除しようとした(2026-09-23 の 3 回目の監査の高 1)。
     case volumeCannotBeDeleted(URL)
     /// 「置き換える」の相手がビューアで開いている本(またはそれを含む・その中にある)なので、置き換えずに飛ばした
-    /// (`FileOperationOptions.protectedFromReplacing`。2026-10-04 の監査 FBA-1)。投げずに `TransferOutcome.failures` の理由の文として使う。
+    /// (`TransferOptions.protectedFromReplacing`。2026-10-04 の監査 FBA-1)。投げずに `TransferOutcome.failures` の理由の文として使う。
     case replacingOpenBook(URL)
     /// 親フォルダ(または中のフォルダ)を変える許可が無いので、**何も消さずに**断った(完全削除・ゴミ箱。2026-10-04 の監査 FBA-11:
     /// 以前は中身を消し進めてから、最後に親から外すところで失敗していた)。`folder` は許可の無いフォルダ。
     case removalNotPermitted(item: URL, folder: URL)
-    /// macOS が要るフォルダ(ホームとその標準のフォルダ・/Users など。`FileOperationService.isProtectedLocation`)なので、移動・名前の変更・
+    /// macOS が要るフォルダ(ホームとその標準のフォルダ・/Users など。`FileItems.isProtectedLocation`)なので、移動・名前の変更・
     /// 削除を断った(2026-10-04 の監査 FBA-11。ツリーの根の行と揃える)。
     case protectedLocation(URL)
     /// 圧縮で、同じ名前(大文字小文字を区別しない)の項目が 2 つ最上位に並んだ(エイリアスの先の実体と同じ名前の項目。
@@ -358,156 +358,5 @@ nonisolated enum FileOperationError: Error, Sendable, Equatable {
     case duplicateArchiveEntryName(name: String, item: URL)
 }
 
-extension FileOperationError: LocalizedError {
-    nonisolated var errorDescription: String? {
-        let locale = AppLanguage.currentLocale
-        switch self {
-        case let .conflictResolutionRequired(destination), let .alreadyExists(destination):
-            return String(format: String(localized: "An item named “%@” already exists in this location.", language: locale),
-                          destination.lastPathComponent)
-        case let .itemMissing(url):
-            return String(format: String(localized: "“%@” could not be found.", language: locale), url.lastPathComponent)
-        case let .posixFailure(item, code):
-            return String(format: String(localized: "The operation couldn’t be completed for “%1$@”. %2$@", language: locale),
-                          item.lastPathComponent, PosixFailure.reason(code))
-        case let .insufficientFreeSpace(required, available, destination):
-            let formatter = ByteCountFormatter()
-            return String(
-                format: String(localized: "There isn’t enough free space on “%1$@”. %2$@ is needed, but only %3$@ is available.", language: locale),
-                destination.lastPathComponent, formatter.string(fromByteCount: required), formatter.string(fromByteCount: available)
-            )
-        case let .destinationInsideSource(source, _):
-            // Finder の文(それ自身へペーストしようとしたときのアラート。2026-10-24 に揃えた)。
-            return String(
-                format: String(localized: "You can’t paste “%@” at this location because you can’t paste an item into itself.", language: locale),
-                source.lastPathComponent
-            )
-        case let .destinationIsReadOnly(destination):
-            return String(format: String(localized: "“%@” is on a read-only volume.", language: locale), destination.lastPathComponent)
-        case let .destinationNotWritable(destination, _):
-            return String(format: String(localized: "You don’t have permission to write to “%@”.", language: locale), destination.lastPathComponent)
-        case let .trashUnavailable(url):
-            return String(format: String(localized: "The volume containing “%@” doesn’t have a Trash.", language: locale), url.lastPathComponent)
-        case let .timedOut(seconds):
-            let shown = seconds < 1 ? String(format: "%.1f", seconds) : String(Int(seconds))
-            return String(format: String(localized: "The volume didn’t respond within %@ seconds.", language: locale), shown)
-        case let .invalidName(_, reason):
-            return reason.errorDescription
-        case let .pathTooLong(item, resultingBytes, limitBytes):
-            return String(
-                format: String(localized: "The path of “%1$@” would be too long at the destination (%2$lld bytes; the limit is %3$lld).", language: locale),
-                item.lastPathComponent, resultingBytes, limitBytes
-            )
-        case .itemReplacedSinceOperation:
-            return String(localized: "The item at this location was replaced after the operation, so it was left as it is.", language: locale)
-        case let .sourceChangedDuringOperation(url):
-            return String(format: String(localized: "“%@” changed while it was being copied, so the operation was stopped.", language: locale), url.lastPathComponent)
-        case let .nameTooLongForDestination(name, lengthBytes, limitBytes):
-            return String(
-                format: String(localized: "The name “%1$@” is too long for the destination (%2$lld bytes; the limit is %3$lld).", language: locale),
-                name, lengthBytes, limitBytes
-            )
-        case let .fileTooLargeForDestination(item, _, _):
-            // Finder の文(FAT32 へ 4GB を超えるファイルを写そうとしたとき。2026-10-24 に揃えた)。
-            return String(
-                format: String(localized: "The item “%@” can’t be copied because it is too large for the volume’s format.", language: locale),
-                item.lastPathComponent
-            )
-        case let .replaceBackupOrphaned(backup, target):
-            return String(
-                format: String(localized: "The original “%1$@” couldn’t be put back. It was kept as the hidden item “%2$@” in the same folder.", language: locale),
-                target.lastPathComponent, backup.lastPathComponent
-            )
-        case let .itemLocked(url):
-            return String(format: String(localized: "“%@” is locked.", language: locale), url.lastPathComponent)
-        case let .volumeCannotBeMoved(url):
-            return String(format: String(localized: "“%@” is a volume, so it can’t be moved.", language: locale), url.lastPathComponent)
-        case let .volumeCannotBeDeleted(url):
-            return String(
-                format: String(localized: "“%@” can’t be deleted because it’s a volume.", language: locale), url.lastPathComponent
-            )
-        case let .replacingOpenBook(url):
-            return String(format: String(localized: "“%@” is open in qooViewer, so it wasn’t replaced.", language: locale), url.lastPathComponent)
-        case let .removalNotPermitted(_, folder):
-            return String(
-                // Finder の文(親のフォルダを名指しする。2026-10-24)。
-                format: String(localized: "The operation can’t be completed because you don’t have permission to modify “%@”.", language: locale),
-                folder.lastPathComponent
-            )
-        case let .protectedLocation(url):
-            return String(
-                // Finder の文(2026-10-24)。
-                format: String(localized: "“%@” can’t be modified or deleted because it’s required by macOS.", language: locale),
-                // Finder と同じく表示名で(「アプリケーション」「ムービー」…。lastPathComponent では “Applications” と出た ―― 2026-10-24 の
-                // 実機確認)。
-                Self.protectedLocationName(url, locale: locale)
-            )
-        case let .duplicateArchiveEntryName(name, _):
-            return String(
-                format: String(localized: "Two of the selected items would be stored as “%@”, so they can’t be put into one archive.", language: locale),
-                name
-            )
-        case let .replacedItemKept(backup, target):
-            return String(
-                format: String(localized: "“%1$@” was replaced, but the original couldn’t be moved to the Trash. It was kept as the hidden item “%2$@” in the same folder.", language: locale),
-                target.lastPathComponent, backup.lastPathComponent
-            )
-        case let .sourceRemainsAfterMove(item, reason):
-            return String(
-                format: String(localized: "“%1$@” was copied to the destination, but the original couldn’t be removed, so both were kept. %2$@", language: locale),
-                item.lastPathComponent, reason
-            )
-        }
-    }
-}
-
-/// errno を表示言語の短い文へ。**strerror の英語を本文に混ぜない**(表示言語と食い違う)。
-/// 言い分けて意味のあるものだけを持ち、残りは Foundation の説明(OS の言語)に任せる。
-nonisolated enum PosixFailure {
-    static func reason(_ code: Int32) -> String {
-        let locale = AppLanguage.currentLocale
-        switch code {
-        case ENOSPC, EDQUOT:
-            return String(localized: "There isn’t enough free space.", language: locale)
-        case EACCES, EPERM:
-            return String(localized: "You don’t have permission.", language: locale)
-        case EROFS:
-            return String(localized: "The volume is read-only.", language: locale)
-        case ENAMETOOLONG:
-            return String(localized: "The name or path is too long.", language: locale)
-        case EEXIST:
-            return String(localized: "An item with the same name already exists.", language: locale)
-        case EFBIG:
-            return String(localized: "The file is too large for the destination volume.", language: locale)
-        case ENOENT:
-            return String(localized: "The item could not be found.", language: locale)
-        case ENOTEMPTY, EBUSY:
-            return String(localized: "The item is in use. An app may have a file inside it open.", language: locale)
-        default:
-            return NSError(domain: NSPOSIXErrorDomain, code: Int(code)).localizedDescription
-        }
-    }
-}
-
-
-extension FileOperationError {
-    /// macOS が必要とするフォルダ(`FileOperationService.isProtectedLocation`)の、Finder が見せる名前を**表示言語で**返す。
-    /// `FileManager.displayName(atPath:)` は OS の言語でディスクに問い合わせる(メインで呼ばれうる・表示言語と混ざる ―― 2026-10-24 の
-    /// レビュー)ので、守る場所の決まった名前を自分で訳す。ホーム(ユーザ名)など一覧に無い名前はそのまま。
-    nonisolated static func protectedLocationName(_ url: URL, locale: Locale) -> String {
-        switch url.lastPathComponent {
-        case "Applications": String(localized: "Applications", language: locale)
-        case "Desktop": String(localized: "Desktop", language: locale)
-        case "Documents": String(localized: "Documents", language: locale)
-        case "Downloads": String(localized: "Downloads", language: locale)
-        case "Library": String(localized: "Library", language: locale)
-        case "Movies": String(localized: "Movies", language: locale)
-        case "Music": String(localized: "Music", language: locale)
-        case "Pictures": String(localized: "Pictures", language: locale)
-        case "Public": String(localized: "Public", language: locale)
-        case "System": String(localized: "System", language: locale)
-        case "Users": String(localized: "Users", language: locale)
-        default: url.lastPathComponent
-        }
-    }
-}
+// 失敗の文言(Finder と同じ言い回しの説明・errno の短い文・守る場所の名前)は機能の側の
+// Services/FileOperations/FileOperationErrorText.swift(表 1 の 2)。

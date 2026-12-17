@@ -923,7 +923,7 @@ struct ViewerView: View {
                     contentType: ImageExporter.contentType(forExtension: exportable.fileExtension)
                 ) else { return }
                 let data = exportable.data
-                try await FileSystem.run { _ in try ImageExporter.writeSinglePage(data: data, to: url) }
+                try await ImageExporter.writeSinglePage(data: data, to: url, placingWith: .shared)
             } catch {
                 isPreparingImageExport = false
                 imageExportErrorMessage = error.localizedDescription
@@ -977,7 +977,7 @@ struct ViewerView: View {
                     }
                     // 書き込みは FileSystem の上で(保存先が応答しない共有でもメインを止めない。2026-10-05 の効率の監査 A4)。
                     let data = exportable.data
-                    try await FileSystem.run { _ in try ImageExporter.writeSinglePage(data: data, to: url) }
+                    try await ImageExporter.writeSinglePage(data: data, to: url, placingWith: .shared)
                 } catch {
                     imageExportErrorMessage = error.localizedDescription
                 }
@@ -1030,11 +1030,11 @@ struct ViewerView: View {
                 }
                 do {
                     // 原寸の 2 枚を描いて符号化する(PNG なら数百 ms)のと書き込みは、メインの外で(2026-10-05 の効率の監査 A4)。
-                    // 書き込みを含むので FileSystem の上で。
-                    try await FileSystem.run { _ in
-                        let data = try ImageExporter.combine(leftImage: leftImage, rightImage: rightImage, outputExtension: ext)
-                        try ImageExporter.writeCombinedImage(data: data, to: url)
+                    // 符号化は以前と同じ FileSystem の上で、置くのは窓口(`ImageExporter.writeCombinedImage`)。
+                    let data = try await FileSystem.run { _ in
+                        try ImageExporter.combine(leftImage: leftImage, rightImage: rightImage, outputExtension: ext)
                     }
+                    try await ImageExporter.writeCombinedImage(data: data, to: url, placingWith: .shared)
                 } catch {
                     imageExportErrorMessage = error.localizedDescription
                 }

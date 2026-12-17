@@ -112,7 +112,7 @@ struct AutoRenameServiceTests {
     }
 
     /// 2026-10-04 のレビュー R3-2。よく使う項目そのもの(ホームも)を対象にできるので、規則がホームの標準のフォルダの名前を変えた。
-    /// 本物の判定(`FileOperationService.isProtectedLocation`)は実際のホームのパスで答えるので、一時フォルダでは差し替えて確かめる
+    /// 本物の判定(`FileItems.isProtectedLocation`)は実際のホームのパスで答えるので、一時フォルダでは差し替えて確かめる
     /// (本物のホームを走査しない)。
     @Test("走査は macOS が要るフォルダの名前を変える候補にしない")
     func scannerLeavesProtectedLocationsAlone() throws {
@@ -132,7 +132,7 @@ struct AutoRenameServiceTests {
         #expect(result.candidates.map(\.name) == ["shelf [tag]"])
         #expect(result.skips.isEmpty)
         // 本物の判定はホームの標準のフォルダを当てる(文字列だけ)。
-        #expect(FileOperationService.isProtectedLocation(path: FileBrowserListing.realHomeDirectory().path + "/Movies"))
+        #expect(FileItems.isProtectedLocation(path: FileBrowserListing.realHomeDirectory().path + "/Movies"))
     }
 
     @Test("走査は、別の綴り(大文字小文字違い)で開いている本も候補にしない(2026-10-04 のレビューの R3-4)")

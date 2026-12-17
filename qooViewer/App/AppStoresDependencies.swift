@@ -39,7 +39,7 @@ extension AppStores {
         /// アプリ自身がファイルを動かした知らせの箱。nil なら購読しない(テストホストとして起動したアプリ)。
         var changeCenter: FileSystemChangeCenter?
         /// 自動リネームが名前を変えるときに使うファイル操作(知らせは `changeCenter` へ届く組であること)。
-        var fileOperations: FileOperationService
+        var fileOperations: FileItems
         /// アプリで 1 つの写しを書き換えてよいか(`MetadataGenerator.appWide`、規則とシークレットフォルダの一覧の写し、
         /// 起動前の予約された全削除、以前の保存物の引き継ぎ)。テストが組み立てるときは false。
         var isAppWide: Bool

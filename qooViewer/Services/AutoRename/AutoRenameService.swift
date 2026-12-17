@@ -21,7 +21,7 @@ import Foundation
 /// ボリュームは繋がっているのにフォルダが無ければ、1 秒ほど置いて確かめ直してから、その対象を自動で OFF にする。そのうえで保存しておいた
 /// ブックマークを解き、移動したと思われる場所を提案として出す(`moveSuggestions`)。
 ///
-/// 名前の変更は `FileOperationService.rename`(RENAME_EXCL・名前を正確に保つ・宛先の名前の長さの上限・ロックされた項目は断る)。
+/// 名前の変更は `FileItems.rename`(RENAME_EXCL・名前を正確に保つ・宛先の名前の長さの上限・ロックされた項目は断る)。
 /// ウインドウの ⌘Z の履歴には積まない(どのウインドウの操作でもない)。戻すのは実行ログから(段階 7)。
 @MainActor
 final class AutoRenameService: ObservableObject {
@@ -72,7 +72,7 @@ final class AutoRenameService: ObservableObject {
     private let log: AutoRenameActivityLog
     private let favorites: FavoriteLocationStore
     private let preferences: AppPreferences
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
     /// そのフォルダに読み書きの許可があるか。本番は `FolderAccessStore.isPathCovered`。テストはコンテナの中を許可済みとして渡す。
     private let hasAccess: @MainActor (URL) -> Bool
     /// ビューアで開いている本のパス。
@@ -132,7 +132,7 @@ final class AutoRenameService: ObservableObject {
         log: AutoRenameActivityLog,
         favorites: FavoriteLocationStore,
         preferences: AppPreferences,
-        fileOps: FileOperationService = FileOperationService(),
+        fileOps: FileItems = FileItems(),
         hasAccess: @escaping @MainActor (URL) -> Bool,
         inUsePaths: @escaping @MainActor () -> [String] = { [] },
         locale: @escaping @MainActor () -> Locale = { AppLanguage.currentLocale }
@@ -340,7 +340,7 @@ final class AutoRenameService: ObservableObject {
             // **ビューアで開いている本(それを含むフォルダ・その中の項目)は戻さない**(2026-10-04 の監査 TW-16)。自動の改名が開いている本を
             // 飛ばす(`inUsePaths`)・ファイルブラウザの名前の変更が断る(`FileBrowserOperations.refusesBecauseOpenInViewer`)のと同じ決まりで、
             // 以前はここだけ素通しだった ―― 開いたまま名前が変わり、フォルダの本ならページのパスが切れた。規則は開いている本との照合の
-            // 共通のもの(`FileOperationService.overlaps`)、パスの書き方は自動の改名と同じ `PlaceKey.spelling(of:)` で揃える。項目ごとに、
+            // 共通のもの(`FileItems.overlaps`)、パスの書き方は自動の改名と同じ `PlaceKey.spelling(of:)` で揃える。項目ごとに、
             // 戻す直前の一覧で見る(前の項目を戻す間に開かれた本も当たる)。
             //
             // 照合は**実体の確かめ(`matches`)の await の後、名前を変える直前**(2026-10-04 のレビュー R3-3。以前は確かめの前に照合していたので、
@@ -360,7 +360,7 @@ final class AutoRenameService: ObservableObject {
             guard !preferences.fileBrowserReadOnly else {
                 return String(localized: "Original names can’t be restored while the file browser is in read-only mode.", language: currentLocale)
             }
-            if FileOperationService.overlaps(
+            if FileItems.overlaps(
                 URL(fileURLWithPath: PlaceKey.spelling(of: current.path), isDirectory: false),
                 anyOf: inUsePaths().map { PlaceKey.spelling(of: $0) }
             ) {

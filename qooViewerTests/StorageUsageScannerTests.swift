@@ -76,6 +76,11 @@ struct StorageUsageScannerTests {
         }
     }
 
+    /// 走査(取っ手の上で ―― 一時フォルダは窓口の `temporaryUsage` が数える)。
+    private func scan(_ container: Container) -> StorageUsage? {
+        FileSystem.onCurrentThread { access in StorageUsageScanner.scan(container.locations, using: access) }
+    }
+
     /// 生きていない pid。macOS の既定の上限(99998)より大きいので、再利用の心配も無い。
     private let deadPID = 999_999
 
@@ -110,7 +115,7 @@ struct StorageUsageScannerTests {
     @Test("内訳が切り分けられ、名前の付いたぶんを引いた残りが「その他」になる")
     func theBreakdownAddsUpToTheContainer() throws {
         let container = try fullContainer(label: "storage-full")
-        let usage = try #require(StorageUsageScanner.scan(container.locations))
+        let usage = try #require(scan(container))
 
         #expect(usage.nestedTemporaryBytes == 1 * block)
         #expect(usage.nestedTemporaryFileCount == 1)
@@ -139,7 +144,7 @@ struct StorageUsageScannerTests {
     func aLiveSessionDirectoryIsNotStale() throws {
         let container = try Container(label: "storage-live")
         try container.write("tmp/qooViewer-\(ProcessInfo.processInfo.processIdentifier)/inner.cbz", bytes: block)
-        let usage = try #require(StorageUsageScanner.scan(container.locations))
+        let usage = try #require(scan(container))
         #expect(usage.staleTemporaryEntryCount == 0)
         #expect(usage.staleTemporaryBytes == 0)
         #expect(usage.sessionTemporaryBytes == block)
@@ -152,7 +157,7 @@ struct StorageUsageScannerTests {
         try container.write("tmp/not-a-uuid.cbz", bytes: 1000)
         try container.write("tmp/\(UUID().uuidString).txt", bytes: 1000)
         try container.write("tmp/qooViewer-notanumber/inner.cbz", bytes: 1000)
-        let usage = try #require(StorageUsageScanner.scan(container.locations))
+        let usage = try #require(scan(container))
         #expect(usage.staleTemporaryEntryCount == 0)
         #expect(usage.staleTemporaryBytes == 0)
     }
@@ -162,7 +167,7 @@ struct StorageUsageScannerTests {
         let container = try Container(label: "storage-missing")
         // コンテナのルートだけ作る(内訳のフォルダはどれも無い)。
         try FileManager.default.createDirectory(at: container.root, withIntermediateDirectories: true)
-        var usage = try #require(StorageUsageScanner.scan(container.locations))
+        var usage = try #require(scan(container))
         #expect(usage.containerBytes == 0)
         #expect(usage.thumbnailCacheBytes == nil)
         #expect(usage.pageListCacheBytes == nil)
@@ -171,14 +176,14 @@ struct StorageUsageScannerTests {
         #expect(usage.otherBytes == 0)
 
         try FileManager.default.createDirectory(at: container.thumbnailCache, withIntermediateDirectories: true)
-        usage = try #require(StorageUsageScanner.scan(container.locations))
+        usage = try #require(scan(container))
         #expect(usage.thumbnailCacheBytes == 0)
     }
 
     @Test("コンテナのルートが無ければ、コンテナ全体もその他も nil")
     func aMissingContainerRootYieldsNil() throws {
         let container = try Container(label: "storage-noroot")
-        let usage = try #require(StorageUsageScanner.scan(container.locations))
+        let usage = try #require(scan(container))
         #expect(usage.containerBytes == nil)
         #expect(usage.otherBytes == nil)
         #expect(usage.sessionTemporaryBytes == 0)
@@ -189,7 +194,7 @@ struct StorageUsageScannerTests {
     func theDatabaseIsNilWithoutTheMainStoreFile() throws {
         let container = try Container(label: "storage-wal-only")
         try container.write("Library/Application Support/default.store-wal", bytes: block)
-        let usage = try #require(StorageUsageScanner.scan(container.locations))
+        let usage = try #require(scan(container))
         #expect(usage.databaseBytes == nil)
     }
 
@@ -197,10 +202,10 @@ struct StorageUsageScannerTests {
     func theDatabaseSumsOnlyTheFilesThatExist() throws {
         let container = try Container(label: "storage-store-only")
         try container.write("Library/Application Support/default.store", bytes: 5 * block)
-        let usage = try #require(StorageUsageScanner.scan(container.locations))
+        let usage = try #require(scan(container))
         #expect(usage.databaseBytes == 5 * block)
         try container.write("Library/Application Support/default.store-shm", bytes: block)
-        #expect(StorageUsageScanner.scan(container.locations)?.databaseBytes == 6 * block)
+        #expect(scan(container)?.databaseBytes == 6 * block)
     }
 
     @Test("シンボリックリンクは辿らず、リンク自身のサイズも数えない")
@@ -215,7 +220,7 @@ struct StorageUsageScannerTests {
         try FileManager.default.createSymbolicLink(
             at: container.root.appendingPathComponent("Library/AddressBook"), withDestinationURL: outside)
 
-        let usage = try #require(StorageUsageScanner.scan(container.locations))
+        let usage = try #require(scan(container))
         #expect(usage.containerBytes == block)
     }
 
@@ -223,7 +228,7 @@ struct StorageUsageScannerTests {
     func theScanIsStamped() throws {
         let container = try fullContainer(label: "storage-stamp")
         let before = Date()
-        let usage = try #require(StorageUsageScanner.scan(container.locations))
+        let usage = try #require(scan(container))
         #expect(usage.scannedAt >= before)
         #expect(usage.scannedAt <= Date())
     }
@@ -251,7 +256,7 @@ struct StorageUsageScannerTests {
         let wrote = written.withUnsafeBytes { pwrite(fd, $0.baseAddress, block, off_t(8 << 20)) }
         #expect(wrote == block)
 
-        let usage = try #require(StorageUsageScanner.scan(container.locations))
+        let usage = try #require(scan(container))
         #expect(usage.stagedTemporaryFileCount == 1)
         #expect(usage.stagedTemporaryBytes < 1 << 20, "64 MB ではなく、書いた 1 ブロック程度")
         #expect(usage.stagedTemporaryBytes >= block)

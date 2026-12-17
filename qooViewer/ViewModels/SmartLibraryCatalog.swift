@@ -185,7 +185,7 @@ final class SmartLibraryCatalog: ObservableObject {
     /// (2026-10-11 の規約監査)。
     static func removeLegacyCache() {
         guard let legacy = DocumentFolder.smartLibraryLegacyCache else { return }
-        Task { await FileSystem.run(urgency: .soon) { _ in legacy.removeAll() } }
+        Task { await FileSystem.run(urgency: .soon) { access in legacy.removeAll(using: access) } }
     }
 
     /// 環境設定「スマートライブラリを有効にする」(型コメント「OFF にしたとき」)。

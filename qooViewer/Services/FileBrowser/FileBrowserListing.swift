@@ -143,8 +143,8 @@ nonisolated enum FileBrowserListing {
         name == ".DS_Store" || name.hasPrefix(appWorkingItemPrefix)
     }
 
-    /// このアプリの作業中の項目の名前の頭(FileCopyEngine.stagingPrefix・ZipCompressor.temporaryFilePrefix・
-    /// ArchiveExtractor.temporaryFolderPrefix・FileOperationService.replaceHolderPrefix・書き出しの一時ファイルに共通)。
+    /// このアプリの作業中の項目の名前の頭(FileCopyEngine.stagingPrefix・作業フォルダの `WorkPurpose.prefix`・
+    /// FileItems.replaceHolderPrefix・書き出しの一時ファイルに共通)。
     static let appWorkingItemPrefix = ".qooViewer-"
 
     /// - Parameter foldersOnly: 中へ移動できるフォルダ(`isNavigableFolder`)の行だけを組み立てる(ツリーの子。ファイルの行は種類の

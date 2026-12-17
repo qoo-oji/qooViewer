@@ -3,20 +3,20 @@ import SevenZip
 import Unrar
 
 /// 書庫の展開(改善要望7 段階 6、2026-09-14)。zip / cbz / epub / rar / cbr / 7z / cb7。
-/// **ブロッキングする**ので FileSystem の上で呼ぶ(段取りは FileOperationService の `extract`)。
+/// **ブロッキングする**ので FileSystem の上で呼ぶ(段取りは FileItems の `extract`)。
 ///
 /// ■ 読むのは既存の ArchiveReading
 /// 形式ごとの違い(zip の文字コードの補正 = EntryNameDecoder、7z のストリーミング、rar のコールバック)は reader の中にある。
 /// 展開のために別の読み方を持たない ―― 本として開いたときと展開したときで名前が食い違わない。
 ///
-/// ■ 一時フォルダに全部書いてから置く
-/// 展開先と同じフォルダの `.qooViewer-extract-<UUID>/` へ書き、書き終えてから最終の場所へ `renamex_np(RENAME_EXCL)` で置く
-/// (衝突は `name 2`)。中止・失敗なら一時フォルダごと消す ―― qooLibrary で「止めたのに 20MB の中途半端なフォルダが残り、
-/// 成功として扱われていた」。同じフォルダに置くのは、最後の移動を rename で一瞬にするため(別の場所から運ぶと、
-/// 別のボリュームなら全部をもう一度コピーする)。
+/// ■ 作業フォルダに全部書いてから置く
+/// `FileItems` が展開先と同じフォルダに作った作業フォルダ(`.qooViewer-extract-<UUID>/`、`WorkFolder`)へ書き、書き終えてから
+/// `FileItems` が最終の場所へ `renamex_np(RENAME_EXCL)` で置く(衝突は `name 2`)。中止・失敗なら作業フォルダごと消す ―― qooLibrary で
+/// 「止めたのに 20MB の中途半端なフォルダが残り、成功として扱われていた」。同じフォルダに置くのは、最後の移動を rename で一瞬にするため
+/// (別の場所から運ぶと、別のボリュームなら全部をもう一度コピーする)。段 5 までは置くのもここで行っていた。
 ///
 /// ■ 書き込み
-/// - ファイルは `open(O_CREAT | O_EXCL | O_NOFOLLOW)` で作る。一時フォルダは作ったばかりで記号リンクを 1 つも作らない
+/// - ファイルは `open(O_CREAT | O_EXCL | O_NOFOLLOW)` で作る(`WorkFolder.create`)。作業フォルダは作ったばかりで記号リンクを 1 つも作らない
 ///   (ArchiveExtractionPlan が捨てる)ので、`..` を除いたパスが外へ出る道は無い。それでも既存の何かを辿って書かない形にしておく。
 /// - **`FileHandle.write(contentsOf:)`(投げる版)**。投げない `write(_:)` はディスクフルで ObjC の例外になり、アプリが SIGABRT で落ちた(qooLibrary 実測)。
 /// - 書いた量を自分で数え、限度(合計・圧縮比)を超えたらその場で止める。索引の宣言サイズは信じない。
@@ -51,32 +51,22 @@ nonisolated enum ArchiveExtractor {
         return Prepared(archive: archive, plan: plan)
     }
 
-    /// 一時フォルダの名前の頭。
-    static let temporaryFolderPrefix = ".qooViewer-extract-"
-
-    /// 展開して置く。中止されたら nil(一時フォルダは消してある)。
-    ///
-    /// - Returns: 置いた項目(`.ownFolder` なら作ったフォルダ 1 つ、`.contents` なら直下に並べた項目)。
+    /// 作業フォルダ(`FileItems` が出力先の隣に作って渡す ―― `FileAccess.makeWorkFolder(in:_:)`)へ展開する。置くのは `FileItems`。
+    /// 中止されたら false(作業フォルダを片付けるのも `FileItems`)。
     static func extract(
-        _ prepared: Prepared, into folder: URL, placement: Placement, limits: ArchiveExtractionLimits, tracker: ProgressTracker,
+        _ prepared: Prepared, into work: WorkFolder, limits: ArchiveExtractionLimits, tracker: ProgressTracker,
         access: borrowing FileAccess
-    ) throws -> [TransferReceipt]? {
+    ) throws -> Bool {
         let archive = prepared.archive
         let reader = try openReader(archive)
         let archiveSize = (try? archive.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
-        let temporary = folder.appendingPathComponent("\(temporaryFolderPrefix)\(UUID().uuidString)", isDirectory: true)
-        guard mkdir(temporary.path, 0o700) == 0 else {
-            throw FileOperationError.posixFailure(item: folder, errnoCode: errno)
-        }
         var written: UInt64 = 0
         // 作った・フォルダだと確かめた場所(`makeDirectories`)。ファイルごとに親を頭から mkdir し直さない。
         var madeDirectories = Set<[UInt8]>()
         do {
             // フォルダは先に全部作る(空のフォルダも残す)。
             for item in prepared.plan.items where item.isDirectory {
-                try makeDirectories(
-                    temporary.appendingPathComponent(item.relativePath, isDirectory: true), under: temporary, made: &madeDirectories
-                )
+                try makeDirectories(item.relativePath, in: work, made: &madeDirectories, access: access)
             }
             var pending = Dictionary(
                 prepared.plan.items.filter { !$0.isDirectory }.map { ($0.sourcePath, $0) }, uniquingKeysWith: { first, _ in first }
@@ -90,10 +80,10 @@ nonisolated enum ArchiveExtractor {
                     if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
                     // 計画に無いもの(__MACOSX・捨てたエントリ)と、同じパスの 2 つ目は読み飛ばす。
                     guard let item = pending.removeValue(forKey: path) else { return nil }
-                    let target = temporary.appendingPathComponent(item.relativePath)
+                    let target = try work.location(item.relativePath)
                     tracker.startEntry(named: target.lastPathComponent)
-                    try makeDirectories(target.deletingLastPathComponent(), under: temporary, made: &madeDirectories)
-                    let entry = try OpenEntry(item: item, target: target)
+                    try makeDirectories((item.relativePath as NSString).deletingLastPathComponent, in: work, made: &madeDirectories, access: access)
+                    let entry = try OpenEntry(item: item, in: work, access: access)
                     current = entry
                     return { chunk in
                         if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
@@ -115,17 +105,16 @@ nonisolated enum ArchiveExtractor {
                 current?.abandon()
                 throw classifyWhileReading(error, archive: archive)
             }
-            // フォルダの日時は中身を書き終えてから(書くたびに更新日時が変わる)。
-            for item in prepared.plan.items where item.isDirectory {
-                setModificationDate(item.modified, of: temporary.appendingPathComponent(item.relativePath))
+            // フォルダと最後のファイルの日時は中身を書き終えてから(書くたびに更新日時が変わる)。
+            for item in prepared.plan.items {
+                // 窓口の setInfo で(表 3。失敗は捨てる ―― 日時は「できれば」)。
+                if let date = item.modified, let target = try? work.location(item.relativePath) {
+                    try? access.setInfo(target, ItemInfoChange(modified: date))
+                }
             }
-            return try place(temporary, archive: archive, into: folder, placement: placement, access: access)
+            return true
         } catch is CancellationError {
-            try? FileOperationService.removeAbsorbingTransientFailure(at: temporary)
-            return nil
-        } catch {
-            try? FileOperationService.removeAbsorbingTransientFailure(at: temporary)
-            throw error
+            return false
         }
     }
 
@@ -141,40 +130,39 @@ nonisolated enum ArchiveExtractor {
 
     /// 書いている途中の 1 ファイル。
     ///
-    /// ファイルは `open(O_CREAT | O_EXCL | O_NOFOLLOW)` で作る(型コメント)。
+    /// ファイルは作業フォルダの `create`(`O_CREAT | O_EXCL | O_NOFOLLOW`)で作る(型コメント)。
     private final class OpenEntry {
         let item: ArchiveExtractionPlan.Item
-        let target: URL
-        private let handle: FileHandle
+        private let file: WritableFile
 
-        init(item: ArchiveExtractionPlan.Item, target: URL) throws {
-            let descriptor = open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644)
-            guard descriptor >= 0 else { throw FileOperationError.posixFailure(item: target, errnoCode: errno) }
+        init(item: ArchiveExtractionPlan.Item, in work: WorkFolder, access: borrowing FileAccess) throws {
+            do {
+                file = try work.create(item.relativePath, using: access)
+            } catch {
+                throw ArchiveExtractor.posixFailure(error, item: (try? work.location(item.relativePath)) ?? work.url)
+            }
             self.item = item
-            self.target = target
-            handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         }
 
         func write(_ chunk: Data) throws {
             do {
-                try handle.write(contentsOf: chunk)
+                try file.write(chunk)
             } catch {
-                throw WriteFailure(underlying: error, item: target)
+                throw WriteFailure(underlying: error, item: file.url)
             }
         }
 
         func finish(tracker: ProgressTracker) throws {
             do {
-                try handle.close()
+                try file.close()
             } catch {
-                throw WriteFailure(underlying: error, item: target)
+                throw WriteFailure(underlying: error, item: file.url)
             }
-            ArchiveExtractor.setModificationDate(item.modified, of: target)
             tracker.finishEntry()
         }
 
         func abandon() {
-            try? handle.close()
+            try? file.close()
         }
     }
 
@@ -190,105 +178,31 @@ nonisolated enum ArchiveExtractor {
         let item: URL
     }
 
-    /// `folder` を作る(途中も)。一時フォルダの外は作らない。**既にあるのがフォルダでなければ失敗**(ファイルを辿らない)。
+    /// 作業フォルダの中の `relativeFolder` を作る(途中も)。**既にあるのがフォルダでなければ失敗**(ファイルを辿らない ――
+    /// `WorkFolder.createFolder`)。
     ///
     /// `made` は、この展開で作った・フォルダだと確かめた場所。そこは mkdir も lstat もし直さない(2026-10-05 の効率の監査 C6。以前は
     /// ファイル 1 つごとに、一時フォルダから下の階層の数だけ mkdir(EEXIST)と lstat をしていた ―― 展開先が共有なら 1 回ごとに往復)。
-    /// 一時フォルダ(0700)に書くのはこの展開だけで、ファイルは `O_EXCL` で作るので、確かめたフォルダが後からファイルに変わることは無い。
+    /// 作業フォルダ(0700)に書くのはこの展開だけで、ファイルは `O_EXCL` で作るので、確かめたフォルダが後からファイルに変わることは無い。
     /// ファイルがある場所は `made` に入らないので、今までどおり mkdir(EEXIST)と lstat で断る。
     /// 鍵はパスの**バイト列**(`String` の比較は NFC と NFD を同じとみなすが、正規化を区別するボリューム ―― NFS・Linux の SMB ――
     /// では別の名前。書庫の中で綴りの違うフォルダの 2 つめの mkdir を飛ばし、その下のファイルが作れなかった ―― 2026-10-05 の
     /// コードレビュー)。
-    private static func makeDirectories(_ folder: URL, under root: URL, made: inout Set<[UInt8]>) throws {
-        let rootPath = root.path
-        let path = folder.path
-        guard path.hasPrefix(rootPath) else { throw FileOperationError.posixFailure(item: folder, errnoCode: EPERM) }
-        var current = rootPath
-        for component in path.dropFirst(rootPath.count).split(separator: "/") {
-            current += "/" + component
+    private static func makeDirectories(
+        _ relativeFolder: String, in work: WorkFolder, made: inout Set<[UInt8]>, access: borrowing FileAccess
+    ) throws {
+        var current = ""
+        for component in relativeFolder.split(separator: "/") {
+            current += current.isEmpty ? String(component) : "/" + component
             let key = Array(current.utf8)
             if made.contains(key) { continue }
-            if mkdir(current, 0o755) == 0 {
-                made.insert(key)
-                continue
-            }
-            let code = errno
-            var info = stat()
-            guard code == EEXIST, lstat(current, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
-                throw FileOperationError.posixFailure(item: FileSystem.fileURL(path: current, isFolder: false), errnoCode: code)  // フォルダが作れなかった所(フォルダではない)
+            do {
+                try work.createFolder(current, using: access)
+            } catch {
+                // フォルダが作れなかった所(フォルダではない)。
+                throw posixFailure(error, item: FileSystem.fileURL(path: (try? work.location(current))?.path ?? work.url.path, isFolder: false))
             }
             made.insert(key)
-        }
-    }
-
-    /// 一時フォルダから最終の場所へ。
-    private static func place(
-        _ temporary: URL, archive: URL, into folder: URL, placement: Placement, access: borrowing FileAccess
-    ) throws -> [TransferReceipt] {
-        switch placement {
-        case .ownFolder:
-            // 一時フォルダは 0700 で作った(書いている途中を他人に見せない)。見える名前にする前に普通のフォルダの権限へ。
-            chmod(temporary.path, 0o755)
-            let name = folderName(for: archive)
-            let placed = try moveExclusively(temporary, into: folder, preferredName: name, isDirectory: true)
-            return [TransferReceipt(source: archive, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed, access: access))]
-        case .contents:
-            let children = ((try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? [])
-                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            var receipts: [TransferReceipt] = []
-            func placeChild(_ child: String) throws {
-                let source = temporary.appendingPathComponent(child)
-                var info = stat()
-                let isDirectory = lstat(source.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
-                let placed = try moveExclusively(source, into: folder, preferredName: child, isDirectory: isDirectory)
-                receipts.append(TransferReceipt(source: archive, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed, access: access)))
-            }
-            do {
-                for child in children {
-                    try placeChild(child)
-                }
-                // `contentsOfDirectory` は `._*` を黙って省くので、残りを `readdir` で見る(2026-10-11 の規約監査)。書庫の `._*` は計画の
-                // 段階で除いてある(`ArchiveExtractionPlan` の `isAppleDoubleEntry`)ので、残っている `._*` は FAT/exFAT でカーネルが作った
-                // AppleDouble ―― 消す。以前は一時フォルダに残り、`rmdir` が失敗して隠しの一時フォルダが出力先に残った。`._` で始まらない
-                // 残り(上の一覧の後に現れたもの)は、ほかの項目と同じく置く。
-                for name in (try? FileOperationService.directoryEntryNames(atPath: temporary.path)) ?? [] {
-                    if name.hasPrefix("._") {
-                        unlink(temporary.appendingPathComponent(name).path)
-                    } else {
-                        try placeChild(name)
-                    }
-                }
-            } catch {
-                // 途中まで置いたものは受領書ごと返せないので、置いたものを一時フォルダへ戻してから失敗させる
-                // (呼び出し側が一時フォルダごと消す。取り消しの手段の無い半端な展開を残さない)。
-                for receipt in receipts {
-                    _ = FileOperationService.exclusiveRename(
-                        from: receipt.destination, to: temporary.appendingPathComponent(UUID().uuidString)
-                    )
-                }
-                throw error
-            }
-            // 空になった一時フォルダを外す。**空のときだけ** ―― `._` だけが残った exFAT のフォルダへの `rmdir` はカーネルごと固まった
-            // (CLAUDE.md、2026-09-15 の実測)。何か残っていれば外さない(隠しの一時フォルダが残るだけ)。
-            if (try? FileOperationService.directoryEntryNames(atPath: temporary.path))?.isEmpty == true {
-                rmdir(temporary.path)
-            }
-            return receipts
-        }
-    }
-
-    /// `preferredName` で置く。塞がっていれば `name 2`…(確かめてから置くまでの間に塞がっても RENAME_EXCL が断るので、次の名前で試し直す)。
-    private static func moveExclusively(_ source: URL, into folder: URL, preferredName: String, isDirectory: Bool) throws -> URL {
-        var tried: Set<String> = []
-        while true {
-            let name = FileNameValidation.nextAvailableName(for: preferredName, isDirectory: isDirectory) { candidate in
-                tried.contains(candidate) || FileOperationService.itemExists(at: folder.appendingPathComponent(candidate))
-            }
-            let target = folder.appendingPathComponent(name, isDirectory: isDirectory)
-            let code = FileOperationService.exclusiveRename(from: source, to: target)
-            if code == 0 { return target }
-            guard code == EEXIST else { throw FileOperationError.posixFailure(item: target, errnoCode: code) }
-            tried.insert(name)
         }
     }
 
@@ -297,14 +211,6 @@ nonisolated enum ArchiveExtractor {
         let name = archive.lastPathComponent
         let base = (name as NSString).deletingPathExtension
         return base.isEmpty || base == name ? name : base
-    }
-
-    private static func setModificationDate(_ date: Date?, of url: URL) {
-        guard let date else { return }
-        var values = URLResourceValues()
-        values.contentModificationDate = date
-        var target = url
-        try? target.setResourceValues(values)
     }
 
     fileprivate static func posixFailure(_ error: any Error, item: URL) -> Error {

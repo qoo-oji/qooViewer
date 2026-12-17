@@ -8,7 +8,7 @@ import Foundation
 ///
 /// ■ @MainActor
 /// 作る・実行する・積むのは FileCommandStack(ウインドウごと)と画面だけで、アクターをまたいで
-/// 受け渡さない。I/O は中で FileOperationService(actor)へ渡る。
+/// 受け渡さない。I/O は中で FileItems(actor)へ渡る。
 @MainActor
 protocol FileCommand: AnyObject {
     /// 編集メニューの「取り消す」「やり直す」の後ろに付く名前(「“X” の移動」)。表示言語で組む。
@@ -52,7 +52,7 @@ nonisolated struct FileCommandContext: Sendable {
     }
 
     /// 実行時の Options の進捗・中止・尋ねる口をこのときのものへ差し替える。
-    func applied(to options: FileOperationOptions) -> FileOperationOptions {
+    func applied(to options: TransferOptions) -> TransferOptions {
         var options = options
         options.progress = progress
         options.cancellation = cancellation

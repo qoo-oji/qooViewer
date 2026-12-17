@@ -45,24 +45,27 @@ nonisolated enum ItemProblem: Error, Sendable, Equatable {
 nonisolated extension ItemProblem: LocalizedError {
     /// 利用者に見せる説明(OS の説明。名前の付いた場合は、その代表の errno の説明)。
     var errorDescription: String? {
-        let code: Int32
+        if case .other(let message) = self { return message }
+        return NSError(domain: NSPOSIXErrorDomain, code: Int(representativeErrno)).localizedDescription
+    }
+
+    /// 名前の付いた場合の代表の errno(`other` は `EIO`)。errno の文(`strerror`)で失敗を伝える所 ―― Finder のタグの書き込み ―― が使う。
+    var representativeErrno: Int32 {
         switch self {
-        case .notFound: code = ENOENT
-        case .notPermitted: code = EACCES
-        case .exists: code = EEXIST
-        case .noSpace: code = ENOSPC
-        case .readOnlyVolume: code = EROFS
-        case .nameTooLong: code = ENAMETOOLONG
-        case .tooLarge: code = EFBIG
-        case .inUse: code = EBUSY
-        case .notSupported: code = ENOTSUP
-        case .tooManyLinks: code = ELOOP
-        case .invalid: code = EINVAL
-        case .ioError: code = EIO
-        case .timedOut: code = ETIMEDOUT
-        case .other(let message): return message
+        case .notFound: ENOENT
+        case .notPermitted: EACCES
+        case .exists: EEXIST
+        case .noSpace: ENOSPC
+        case .readOnlyVolume: EROFS
+        case .nameTooLong: ENAMETOOLONG
+        case .tooLarge: EFBIG
+        case .inUse: EBUSY
+        case .notSupported: ENOTSUP
+        case .tooManyLinks: ELOOP
+        case .invalid: EINVAL
+        case .ioError, .other: EIO
+        case .timedOut: ETIMEDOUT
         }
-        return NSError(domain: NSPOSIXErrorDomain, code: Int(code)).localizedDescription
     }
 }
 

@@ -244,7 +244,7 @@ struct FileBrowserNameEditingTests {
             state = FileBrowserState(defaults: suite.defaults)
             state.preferences = preferences
             state.operations.presenter = presenter
-            state.operations.fileOps = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
+            state.operations.fileOps = FileItems(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
             root = try temporary.directory("root")
             for name in files { try Data(name.utf8).write(to: root.appendingPathComponent(name)) }
             try FileManager.default.createDirectory(at: root.appendingPathComponent("dest"), withIntermediateDirectories: false)

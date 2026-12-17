@@ -25,8 +25,9 @@ final class DebugControlPort {
     private(set) static var shared: DebugControlPort?
 
     nonisolated let directory: URL
+    /// 外のスクリプトと取り決めた置き場(窓口の `agreedFolder`)。作る・読む・書く・消すのはこの中だけ。
+    private nonisolated var folder: WorkFolder { FileSystem.agreedFolder(at: directory) }
     private nonisolated var inbox: URL { directory.appendingPathComponent("inbox", isDirectory: true) }
-    private nonisolated var outbox: URL { directory.appendingPathComponent("outbox", isDirectory: true) }
     private let stores: AppStores
     /// 外から本を渡す経路(Finder の「開く」と同じ。AppDelegate が起動の終わりに自分を入れる)。
     weak var appDelegate: AppDelegate?
@@ -54,30 +55,29 @@ final class DebugControlPort {
     }
 
     private func start() async {
-        let inbox = inbox, outbox = outbox, directory = directory
+        let inbox = inbox, folder = folder, directory = directory
         // 頼みの受け口を窓口の 1 つの項目の見張り(`watchForWrites`)で見張る(2026-12-17 の段 4。以前は O_EVTONLY の vnode を自前で)。
         let onWrite: @MainActor () -> Void = { [weak self] in self?.scanInbox() }
         let watch = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> ItemWriteWatch? in
-            let manager = FileManager.default
             do {
-                try manager.createDirectory(at: inbox, withIntermediateDirectories: true)
-                try manager.createDirectory(at: outbox, withIntermediateDirectories: true)
+                try folder.createFolder("inbox", intermediate: true, using: access)
+                try folder.createFolder("outbox", intermediate: true, using: access)
             } catch {
                 NSLog("DebugControlPort: could not create %@: %@", directory.path, String(describing: error))
                 return nil
             }
             // 前の起動の残りは捨てる(古い頼みを今の状態で実行しない)。
-            for stale in (try? access.list(inbox, ListOptions(includesHidden: true))) ?? [] {
-                try? manager.removeItem(at: stale.url)
+            for stale in (try? folder.entryNames("inbox", using: access)) ?? [] {
+                try? folder.remove("inbox/\(stale)", using: access)
             }
             return access.watchForWrites(inbox, onWrite: onWrite)
         }
         guard let watch else { return }
         inboxWatch = watch
-        await Self.write(["pid": ProcessInfo.processInfo.processIdentifier,
+        await write(["pid": ProcessInfo.processInfo.processIdentifier,
                           "bundleIdentifier": Bundle.main.bundleIdentifier ?? "",
                           "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""],
-                         to: directory.appendingPathComponent("ready.json"))
+                         to: "ready.json")
         NSLog("DebugControlPort: listening at %@", directory.path)
         // 聞き始める前に置かれていた頼み。
         scanInbox()
@@ -91,7 +91,7 @@ final class DebugControlPort {
             return
         }
         isScanning = true
-        let inbox = inbox
+        let inbox = inbox, folder = folder
         Task { @MainActor in
             // 頼みを読み、inbox から消す(読めたものだけ)。読み書きは FileSystem の上。
             let requests = await FileSystem.run { access -> [(name: String, data: Data)] in
@@ -100,7 +100,7 @@ final class DebugControlPort {
                     .sorted { $0.lastPathComponent < $1.lastPathComponent }
                     .compactMap { file in
                         guard let data = try? access.read(file) else { return nil }
-                        try? FileManager.default.removeItem(at: file)
+                        try? folder.remove("inbox/\(file.lastPathComponent)", using: access)
                         return (file.deletingPathExtension().lastPathComponent, data)
                     }
             }
@@ -125,9 +125,9 @@ final class DebugControlPort {
 
     private func handle(data: Data?, replyName: String) async {
         guard Self.isSafeReplyName(replyName) else { return }
-        let replyURL = outbox.appendingPathComponent("\(replyName).json")
+        let replyPath = "outbox/\(replyName).json"
         guard let data, let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            await Self.write(["id": replyName, "ok": false, "error": "the request is not a JSON object"], to: replyURL)
+            await write(["id": replyName, "ok": false, "error": "the request is not a JSON object"], to: replyPath)
             return
         }
         // `id` は返事の中に写すだけ(ファイル名には使わない)。
@@ -140,15 +140,16 @@ final class DebugControlPort {
         } catch {
             reply = ["id": id, "ok": false, "error": String(describing: error)]
         }
-        await Self.write(reply, to: replyURL)
+        await write(reply, to: replyPath)
     }
 
-    /// 読む側が書きかけを読まないよう、一時ファイルから置き換える(FileSystem の上で)。
-    private static func write(_ object: [String: Any], to url: URL) async {
+    /// 読む側が書きかけを読まないよう、一時ファイルから置き換える(FileSystem の上で。置き場の中の `relative` へ)。
+    private func write(_ object: [String: Any], to relative: String) async {
         guard let data = try? JSONSerialization.data(
             withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed]
         ) else { return }
-        await FileSystem.run(urgency: .soon) { _ in try? data.write(to: url, options: .atomic) }
+        let folder = folder
+        await FileSystem.run(urgency: .soon) { access in try? folder.write(data, to: relative, using: access) }
     }
 
     // MARK: - 頼み

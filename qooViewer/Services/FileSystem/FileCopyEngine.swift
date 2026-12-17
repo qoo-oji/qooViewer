@@ -1,7 +1,7 @@
 import Foundation
 
 /// 実際にバイトを運ぶところ(改善要望7 段階 2、2026-09-13。qooLibrary の `FileCopyEngine` を写したもの)。
-/// FileOperationService のコピーと、別ボリュームへの移動だけが使う。
+/// FileItems のコピーと、別ボリュームへの移動だけが使う。
 ///
 /// ■ `FileManager.copyItem` をやめた理由
 /// 進捗を報告せず中断もできない。
@@ -30,7 +30,7 @@ nonisolated enum FileCopyEngine {
     enum Outcome: Equatable {
         /// 運び終えた。`bytes` は実際に書いたバイト数(クローンなら 0)。
         case completed(bytes: Int64)
-        /// **別ボリュームへの移動で、写し終えたが元を消せなかった**(`FileOperationService.moveItem` だけが返す)。
+        /// **別ボリュームへの移動で、写し終えたが元を消せなかった**(`FileItems.moveItem` だけが返す)。
         /// 宛先の完全なコピーは残してあり、元は途中まで消えているかもしれない。`reason` は表示言語の文。
         /// 失敗(throw)にしないのは、途中の catch がどれも「書きかけを片付ける」ので、宛先の**唯一の完全な写し**を
         /// 消してしまうから(2026-09-14 の監査で実測: `uappnd` の子を含むフォルダの移動で 6 ファイルが元にも宛先にも無くなった)。
@@ -77,19 +77,19 @@ nonisolated enum FileCopyEngine {
             from: source, to: staging, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied
         )
         guard case .completed = outcome else {
-            FileOperationService.removePartialWrite(at: staging)
+            FileItems.removePartialWrite(at: staging)
             return outcome
         }
         let trustsModificationDate = FileSystem.volumes().traits(of: source).trustsModificationDate
         if MoveVerification.sourceWasModified(
             before: before, source: source, destination: staging, trustsModificationDate: trustsModificationDate
         ) {
-            FileOperationService.removePartialWrite(at: staging)
+            FileItems.removePartialWrite(at: staging)
             throw FileOperationError.sourceChangedDuringOperation(source)
         }
         let code = renameLiftingProtection(from: staging, to: destination)
         guard code == 0 else {
-            FileOperationService.removePartialWrite(at: staging)
+            FileItems.removePartialWrite(at: staging)
             if code == EEXIST { throw FileOperationError.alreadyExists(destination) }
             throw FileOperationError.posixFailure(item: source, errnoCode: code)
         }
@@ -103,7 +103,7 @@ nonisolated enum FileCopyEngine {
         var info = stat()
         let flags = lstat(staging.path, &info) == 0 ? info.st_flags : 0
         let lifted = flags & blocking != 0 && lchflags(staging.path, flags & ~blocking) == 0
-        let code = FileOperationService.exclusiveRename(from: staging, to: destination)
+        let code = FileItems.exclusiveRename(from: staging, to: destination)
         if lifted { lchflags((code == 0 ? destination : staging).path, flags) }
         return code
     }
@@ -159,12 +159,12 @@ nonisolated enum FileCopyEngine {
         // ボリュームへ写したときなど)。頂点で断られたときだけ、そこにあるのは他人の項目なので触らない
         // (いまの頂点は一意な一時名なので、ほぼ起きない)。
         if failure != EEXIST || context.reachedChild {
-            FileOperationService.removePartialWrite(at: destination)
+            FileItems.removePartialWrite(at: destination)
         }
         // やり直すのは**書きかけが本当に消えたときだけ**。残っていると、copyfile は宛先の既存のフォルダの中へ合流して書く
         // (`宛先/名前/…`。2026-09-14 の 2 回目の監査で実測)ので、2 回目が「成功」しても中身の違う木ができる。
         // errno で絞らない(EACCES・EPERM のほか、状態 callback を挟んで別の値が残ることがあった)。木を歩くのは失敗したときだけ。
-        if allowsCloning, failure != EEXIST, !FileOperationService.itemExists(at: destination),
+        if allowsCloning, failure != EEXIST, !FileItems.itemExists(at: destination),
            containsDirectoryBlockingClone(source) {
             throw RetryWithoutCloning(bytesAlreadyReported: context.totalCopied)
         }

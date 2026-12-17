@@ -128,7 +128,7 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     /// 「置き換えると元の項目はすぐに削除されます」と続けていた ―― 2026-10-24 に Finder に揃えて外した)。
     /// 既定のボタンは無い(Finder の行と同じ。以前の「両方を残す」を既定にした安全側の決めは、Finder に揃える決定で外した ―― 2026-10-24)。
     func resolveConflict(_ conflict: FileConflict, replacingDeletesImmediately: Bool, cancellation: Cancellation) async -> ConflictDecision {
-        let facts = await FileSystem.run { _ in ConflictFacts(conflict) }
+        let facts = await FileSystem.run { access in ConflictFacts(conflict, access: access) }
         let age = conflict.isSingleItem ? facts.age : .same
         let name = conflict.destination.lastPathComponent
         let message: String
@@ -395,51 +395,56 @@ nonisolated struct ConflictFacts: Sendable {
     let age: Age
     var keptByMerge = KeptItems()
 
-    init(_ conflict: FileConflict) {
-        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .contentModificationDateKey]
-        let source = try? conflict.source.resourceValues(forKeys: keys)
-        let destination = try? conflict.destination.resourceValues(forKeys: keys)
-        sourceIsDirectory = source?.isDirectory == true
+    init(_ conflict: FileConflict, access: borrowing FileAccess) {
+        // リンクは辿らない(以前の `resourceValues` の isDirectory・isPackage・contentModificationDate と同じ ―― リンクそのものの値)。
+        let fields: ItemFields = [.kind, .package, .dates]
+        let source = try? access.info(conflict.source, followingLinks: false, fields).get()
+        let destination = try? access.info(conflict.destination, followingLinks: false, fields).get()
+        sourceIsDirectory = source?.kind == .folder
         sourceIsPackage = source?.isPackage == true
-        isFolderPair = FileOperationService.isMergeableFolder(conflict.source) && FileOperationService.isMergeableFolder(conflict.destination)
-        if let a = source?.contentModificationDate, let b = destination?.contentModificationDate, a != b {
+        isFolderPair = access.isMergeableFolder(conflict.source) && access.isMergeableFolder(conflict.destination)
+        if let a = source?.modified, let b = destination?.modified, a != b {
             age = b > a ? .destinationNewer : .destinationOlder
         } else {
             age = .same
         }
         if isFolderPair, !conflict.isMove {
-            keptByMerge = Self.keptItems(merging: conflict.source, into: conflict.destination)
+            keptByMerge = Self.keptItems(merging: conflict.source, into: conflict.destination, access: access)
         }
     }
 
     /// 数える上限(大きなフォルダで尋ねるのを待たせない)。
     static let visitLimit = 10_000
 
-    /// 結合で運ぶ側から残る項目(`FileOperationService.merge` と同じ決め方)。
-    static func keptItems(merging source: URL, into destination: URL) -> KeptItems {
+    /// 結合で運ぶ側から残る項目(`FileItems.merge` と同じ決め方)。
+    static func keptItems(merging source: URL, into destination: URL, access: borrowing FileAccess) -> KeptItems {
         var kept = KeptItems()
         var visited = 0
         func note(_ name: String) {
             if kept.count == 0 { kept.firstName = name }
             kept.count += 1
         }
-        func walk(_ from: URL, _ to: URL) {
-            guard let names = try? FileOperationService.directoryEntryNames(atPath: from.path) else { return }
-            for name in names.sorted() {
-                visited += 1
-                guard visited <= visitLimit else { return }
-                let child = from.appendingPathComponent(name)
-                let target = to.appendingPathComponent(name)
-                if !FileOperationService.itemExists(at: target) {
-                    note(name)
-                } else if FileOperationService.isMergeableFolder(child), FileOperationService.isMergeableFolder(target) {
-                    walk(child, target)
-                } else if FileOperationService.isNewer(child, than: target) {
-                    note(name)
-                }
+        // 再帰しない(以前は入れ子の関数の再帰。取っ手を入れ子の関数に持ち込まず、積み上げで同じ順に辿る ―― 各フォルダの中は名前の順、
+        // 両方にあるフォルダはその場で中へ。`FileItems.merge` と同じ形)。読めないフォルダは以前と同じく飛ばす。
+        var stack: [(from: URL, to: URL, names: [String], next: Int)] = []
+        if let names = try? access.directoryEntryNames(source) { stack.append((source, destination, names.sorted(), 0)) }
+        while var frame = stack.popLast() {
+            guard frame.next < frame.names.count else { continue }
+            let name = frame.names[frame.next]
+            frame.next += 1
+            stack.append(frame)
+            visited += 1
+            guard visited <= visitLimit else { return kept }
+            let child = frame.from.appendingPathComponent(name)
+            let target = frame.to.appendingPathComponent(name)
+            if !access.exists(target, followingLinks: false) {
+                note(name)
+            } else if access.isMergeableFolder(child), access.isMergeableFolder(target) {
+                if let names = try? access.directoryEntryNames(child) { stack.append((child, target, names.sorted(), 0)) }
+            } else if access.isNewer(child, than: target) {
+                note(name)
             }
         }
-        walk(source, destination)
         return kept
     }
 }

@@ -138,7 +138,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// 渡したら(`handOffTemporaryFile`)寿命は開いた側 ―― その本を表示しているウインドウの `AppState`(`AppState.ownedTemporaryCopies`)――
     /// へ移る(2026-10-04 の監査 SP-4、実測)。以前は渡した後もここで持ち、本が替わった直後にこの状態(古い本のもの)が解放されて消して
     /// いたので、開いたばかりの一時コピーの本のページが真っ黒になった(新しい本の読み手が書庫を開くのと削除が競争した)。
-    private var temporaryFileURLs: [URL] = []
+    private var temporaryFiles: [TemporaryFile] = []
     /// 渡した一時コピーの持ち主の数(アプリで 1 つ。テストは自前のものを入れる)。
     var temporaryCopies: TemporaryCopyRegistry = .shared
 
@@ -351,32 +351,12 @@ final class BookContentsBrowserState: ObservableObject {
     }
 
     deinit {
-        // releaseResources()が呼ばれていれば空。取りこぼしの保険として残す。
-        // deinitはnonisolatedな文脈なのでMainActorのメソッドは呼べず、ここだけ手で書く
-        // (ファイルI/Oをdeinitのスレッドで行わない点は従来どおり)。
-        let urls = temporaryFileURLs
-        guard !urls.isEmpty else { return }
-        Task {
-            await FileSystem.run(urgency: .soon) { _ in
-                for url in urls {
-                    try? FileManager.default.removeItem(at: url)
-                }
-            }
-        }
+        // 持っている一時ファイル(`temporaryFiles`)は、この値と一緒に手放され、窓口が消す(FileSystem の上で)。
     }
 
+    /// 渡していない一時ファイルを手放す(窓口が FileSystem の上で消す)。
     private func removeIndependentTemporaryFiles() {
-        let urls = temporaryFileURLs
-        temporaryFileURLs.removeAll()
-        guard !urls.isEmpty else { return }
-        // 消すのは FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-        Task {
-            await FileSystem.run(urgency: .soon) { _ in
-                for url in urls {
-                    try? FileManager.default.removeItem(at: url)
-                }
-            }
-        }
+        temporaryFiles.removeAll()
     }
 
     /// 今開いている本の実際のページ順(sortKey → 読書順の位置)。一覧の並びはこれに従う
@@ -921,18 +901,14 @@ final class BookContentsBrowserState: ObservableObject {
         let input = ReaderHandoff(value: (locator: locator, resolver: resolver))
         readerWorkTask = Task { [weak self] in
             let output = await FileSystem.run { _ in
-                ReaderHandoff(value: try? input.value.resolver.materializeToIndependentFile(input.value.locator))
+                ReaderHandoff(value: (try? input.value.resolver.materializeToIndependentFile(input.value.locator)) ?? nil)
             }
-            guard let url = output.value else {
+            // 窓(この状態)がもう無いなら、書き出したものはここで手放され、窓口が消す。
+            guard let self, let file = output.value else {
                 self?.finishMaterializing(nil)
                 return
             }
-            guard let self else {
-                // 窓(この状態)がもう無い。書き出したものを残さない(消すのは FileSystem の上で)。
-                Task { await FileSystem.run(urgency: .soon) { _ in try? FileManager.default.removeItem(at: url) } }
-                return
-            }
-            if self.finishMaterializing(url) { whenMaterialized(url) }
+            if self.finishMaterializing(file) { whenMaterialized(file.url) }
         }
         return .materializingNewBook
     }
@@ -940,14 +916,11 @@ final class BookContentsBrowserState: ObservableObject {
     /// 裏の書き出しが終わった(`resolveImageClick`)。書き出したものはこの状態が持ち、使ってよければ true。`releaseResources` が待つ間に
     /// 呼ばれていたら、書き出したものも消して false。
     @discardableResult
-    private func finishMaterializing(_ url: URL?) -> Bool {
+    private func finishMaterializing(_ file: TemporaryFile?) -> Bool {
         let released = finishReaderWork()
-        guard let url else { return false }
-        if released {
-            Task { await FileSystem.run(urgency: .soon) { _ in try? FileManager.default.removeItem(at: url) } }
-            return false
-        }
-        temporaryFileURLs.append(url)
+        // 解放の後なら持たない(手放され、窓口が消す)。
+        guard let file, !released else { return false }
+        temporaryFiles.append(file)
         return true
     }
 
@@ -980,12 +953,11 @@ final class BookContentsBrowserState: ObservableObject {
     }
 
     /// 「新しい本として開く」で書き出した一時ファイルを、開く側へ渡す(以後ここでは消さない)。開く側の `AppState` が引き受ける
-    /// (`AppState.ownedTemporaryCopies`。`temporaryFileURLs` のコメント)。書き出したものでなければ何もしない。
+    /// (`AppState.ownedTemporaryCopies`。`temporaryFiles` のコメント)。書き出したものでなければ何もしない。
     func handOffTemporaryFile(_ url: URL) {
-        guard temporaryFileURLs.contains(url) else { return }
-        temporaryFileURLs.removeAll { $0 == url }
-        // 渡したものだけが、窓が引き受けて消してよい一時コピーになる(TemporaryCopyRegistry。2026-10-05 の監査 A7-2)。
-        temporaryCopies.handOff(url)
+        guard let index = temporaryFiles.firstIndex(where: { $0.url == url }) else { return }
+        // 渡したものだけが、窓が引き受けて持つ一時コピーになる(TemporaryCopyRegistry。2026-10-05 の監査 A7-2)。
+        temporaryCopies.handOff(temporaryFiles.remove(at: index))
     }
 
     private func localizedErrorMessage(for error: Error, fallback: String.LocalizationValue) -> String {

@@ -103,7 +103,7 @@ actor ThumbnailDiskCache {
     /// docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。リソースモニタのサムネイルの行が、書く前から 0 になるように。
     private static func makeDefaultFolder() -> DocumentFolder? {
         guard let folder = DocumentFolder.pageThumbnails else { return nil }
-        FileSystem.submit(urgency: .soon) { _ in try? folder.create() }
+        FileSystem.submit(urgency: .soon) { access in try? folder.create(using: access) }
         return folder
     }
 
@@ -202,12 +202,12 @@ actor ThumbnailDiskCache {
         // 読むだけでもヒットしたファイルの更新日時を触ってしまう(下記)ため、必ず先に弾く。
         guard await isEnabled, let folder else { return nil }
         let name = Self.entryName(bookKey: bookKey, pageID: pageID)
-        let image = await FileSystem.run(touching: .appContainerOnly) { (_: borrowing FileAccess) -> DecodedImage? in
+        let image = await FileSystem.run(touching: .appContainerOnly) { (access: borrowing FileAccess) -> DecodedImage? in
             guard let source = folder.imageSource(name),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
             // 最終アクセス日時を更新しておく(刈り込み `trim` がこれを基準に捨てる)。書き込みに
             // 失敗しても実害は無いので結果は見ない。触るのは古くなったときだけ(窓口の `touchIfStale`)。
-            folder.touchIfStale(name)
+            folder.touchIfStale(name, using: access)
             return DecodedImage(image: image)
         }
         return image?.image
@@ -240,7 +240,7 @@ actor ThumbnailDiskCache {
         guard CGImageDestinationFinalize(destination) else { return }
         let data = output as Data
         // 書き込みは FileSystem の上で(段 10 ―― 以前は協調スレッドプールの上で書いていた)。
-        let written = await FileSystem.run(urgency: .soon) { _ in (try? folder.write(data, as: name, recording: recording)) != nil }
+        let written = await FileSystem.run(urgency: .soon) { access in (try? folder.write(data, as: name, recording: recording, using: access)) != nil }
         guard written else { return }
 
         // 容量の点検。毎回走らせるほどの頻度は不要(点検自体がディレクトリ全走査になる)なので、
@@ -248,7 +248,7 @@ actor ThumbnailDiskCache {
         // 「走らせてよいか」の判定はactorの状態の読み書きを伴うのでactor上で行い、実際の走査は
         // その外で行う(走査中に他のサムネイル読み出しを待たせないため)。
         guard let limit = await claimTrim(afterWriting: data.count) else { return }
-        await FileSystem.run(urgency: .soon) { _ in folder.trim(toFit: limit) }
+        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, using: access) }
     }
 
     // MARK: - 設定
@@ -286,7 +286,7 @@ actor ThumbnailDiskCache {
             // FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
             // 空のフォルダを作り直さないのは、OFFにしたユーザーの~/Library/Caches配下に、使われない殻だけが残り続けるのを
             // 避けるため。store()は書くたびに親のフォルダを作るので、親が無くてもそのまま再開できる。
-            Task { await FileSystem.run(urgency: .soon) { _ in folder.removeAll() } }
+            Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
             return
         }
 
@@ -297,7 +297,7 @@ actor ThumbnailDiskCache {
         hasTrimmed = true
         bytesWrittenSinceTrim = 0
         Task {
-            await FileSystem.run(urgency: .soon) { _ in folder.trim(toFit: maxTotalBytes) }
+            await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: maxTotalBytes, using: access) }
         }
     }
 
@@ -352,7 +352,7 @@ actor ThumbnailDiskCache {
     /// actorが解放されるので、他の読み書きは通る。
     func removeAll() async {
         guard let folder else { return }
-        await FileSystem.run(urgency: .soon) { _ in folder.removeAll() }
+        await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
         hasTrimmed = false
         bytesWrittenSinceTrim = 0
     }

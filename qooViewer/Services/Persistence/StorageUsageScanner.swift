@@ -34,7 +34,7 @@ nonisolated struct StorageUsage: Equatable, Sendable {
     /// コンテナ全体(下の内訳の合計+その他)。
     var containerBytes: Int?
 
-    // MARK: 一時ファイル(この起動のもの = `TemporaryFileStore.sessionDirectory`)
+    // MARK: 一時ファイル(窓口の一時の場所 ―― `FileAccess.temporaryUsage`)
 
     /// 入れ子の書庫の展開物(予算より大きい中の書庫。「新しい本として開く」の一時コピーもここ)。
     var nestedTemporaryBytes: Int = 0
@@ -192,26 +192,21 @@ nonisolated enum StorageUsageScanner {
     /// ■ この起動の一時ファイルは 2 つに分ける(2026-10-11)
     /// `.staged`(ネットワークボリュームの本の手元の写し。StagedFileSource)とそれ以外(入れ子の書庫の展開物)。以前は 1 つの
     /// 「一時ファイル」で、説明は入れ子の書庫のことしか書いていなかった。
-    static func scan(_ locations: Locations) -> StorageUsage? {
+    static func scan(_ locations: Locations, using access: borrowing FileAccess) -> StorageUsage? {
         let rootPath = comparablePath(locations.containerRoot)
         // 内訳のフォルダがあれば 0 から数え始める。コンテナの中にあれば、下の 1 回の走査で振り分けるための接頭辞を持つ。
-        // `walksOutside: false` は、コンテナの外にあっても辿らずに 0 から始める(この起動の一時ファイルは下の splitTemporary が
-        // 1 回で数える。2026-10-11 のレビュー ―― 以前はここで辿った値を捨てて、もう一度辿っていた)。
-        func bucket(_ directory: URL?, walksOutside: Bool = true) -> Bucket {
+        func bucket(_ directory: URL?) -> Bucket {
             guard let directory, isExistingDirectory(directory) else { return Bucket(directory: directory) }
             let path = comparablePath(directory)
-            guard path.hasPrefix(rootPath + "/") else {
-                return Bucket(directory: directory, size: walksOutside ? directorySize(at: directory) : DirectorySize(bytes: 0, fileCount: 0))
-            }
+            guard path.hasPrefix(rootPath + "/") else { return Bucket(directory: directory, size: directorySize(at: directory)) }
             return Bucket(directory: directory, size: DirectorySize(bytes: 0, fileCount: 0), prefix: path)
         }
         enum Name: CaseIterable {
-            case session, thumbnails, pageLists, covers, coverSources, tiles, fileBrowserThumbnails,
+            case thumbnails, pageLists, covers, coverSources, tiles, fileBrowserThumbnails,
                  smartLibrary, metadataRules, metadataCorpus, preferences
         }
         func directory(_ name: Name) -> URL? {
             switch name {
-            case .session: locations.sessionTemporaryDirectory
             case .thumbnails: locations.thumbnailCacheDirectory
             case .pageLists: locations.pageListCacheDirectory
             case .covers: locations.collectionCoverDirectory
@@ -225,21 +220,14 @@ nonisolated enum StorageUsageScanner {
             }
         }
         var buckets: [Name: Bucket] = [:]
-        for name in Name.allCases { buckets[name] = bucket(directory(name), walksOutside: name != .session) }
-        // この起動の一時ファイルのうち、ネットワークボリュームの写し(`.staged`)。コンテナの外なら別に辿る。
-        var staged = DirectorySize(bytes: 0, fileCount: 0)
-        var nested = DirectorySize(bytes: 0, fileCount: 0)
-        if buckets[.session]?.prefix == nil, let session = buckets[.session], session.size != nil, let directory = session.directory {
-            (nested, staged) = splitTemporary(in: directory)
-            buckets[.session]?.size = DirectorySize(bytes: nested.bytes + staged.bytes, fileCount: nested.fileCount + staged.fileCount)
-        }
-        // 他の起動が残した一時ファイル(`tmp/` 直下の残骸)。直下の一覧で決め、中身の量は下の 1 回の走査で数える。
-        var stale = staleTemporaryEntries(in: locations.temporaryRoot)
-        let staleDirectories = comparablePath(locations.temporaryRoot).hasPrefix(rootPath + "/") ? stale.directories : []
-        if staleDirectories.isEmpty, !stale.directories.isEmpty {
-            // コンテナの外(テストや、サンドボックスでない実行)なら今までどおり別に辿る。
-            stale.bytes += stale.directories.reduce(0) { $0 + (directorySize(at: URL(fileURLWithPath: $1, isDirectory: true))?.bytes ?? 0) }
-        }
+        for name in Name.allCases { buckets[name] = bucket(directory(name)) }
+        // 一時フォルダ(この起動の一時の項目・前の起動の残り)は窓口が 1 回の走査で数える(`FileAccess.temporaryUsage`。段 5 ――
+        // 以前はここで一時フォルダの中を数え、残りの判定もしていた)。コンテナの中にあれば、下の走査ではその下へ降りずに合計へ足す。
+        guard let temporary = access.temporaryUsage(
+            root: locations.temporaryRoot, session: locations.sessionTemporaryDirectory
+        ) else { return nil }
+        let temporaryRootPath = comparablePath(locations.temporaryRoot)
+        let temporaryIsInside = temporaryRootPath.hasPrefix(rootPath + "/")
         let prefixed = Name.allCases.compactMap { name in buckets[name]?.prefix.map { (name, $0) } }
 
         var container: DirectorySize?
@@ -247,13 +235,14 @@ nonisolated enum StorageUsageScanner {
            let enumerator = FileManager.default.enumerator(
                at: locations.containerRoot, includingPropertiesForKeys: Array(sizeKeys), options: []
            ) {
-            var total = DirectorySize(bytes: 0, fileCount: 0)
+            var total = DirectorySize(bytes: temporaryIsInside ? temporary.totalBytes : 0, fileCount: 0)
             for case let url as URL in enumerator {
                 if Cancellation.isRequestedInCurrentScope { return nil }
-                guard let values = try? url.resourceValues(forKeys: sizeKeys),
-                      values.isSymbolicLink != true,
-                      values.isRegularFile == true
-                else { continue }
+                guard let values = try? url.resourceValues(forKeys: sizeKeys), values.isSymbolicLink != true else { continue }
+                guard values.isRegularFile == true else {
+                    if temporaryIsInside, comparablePath(url) == temporaryRootPath { enumerator.skipDescendants() }
+                    continue
+                }
                 let size = DiskFootprint.bytes(values)
                 total.bytes += size
                 total.fileCount += 1
@@ -261,17 +250,6 @@ nonisolated enum StorageUsageScanner {
                 if let (name, _) = prefixed.first(where: { path.hasPrefix($0.1 + "/") }) {
                     buckets[name]?.size?.bytes += size
                     buckets[name]?.size?.fileCount += 1
-                    if name == .session {
-                        if url.pathExtension == stagedFileExtension {
-                            staged.bytes += size
-                            staged.fileCount += 1
-                        } else {
-                            nested.bytes += size
-                            nested.fileCount += 1
-                        }
-                    }
-                } else if staleDirectories.contains(where: { path.hasPrefix($0 + "/") }) {
-                    stale.bytes += size
                 }
             }
             container = total
@@ -280,12 +258,12 @@ nonisolated enum StorageUsageScanner {
         func bytes(_ name: Name) -> Int? { buckets[name]?.size?.bytes }
         return StorageUsage(
             containerBytes: container.map(\.bytes),
-            nestedTemporaryBytes: nested.bytes,
-            nestedTemporaryFileCount: nested.fileCount,
-            stagedTemporaryBytes: staged.bytes,
-            stagedTemporaryFileCount: staged.fileCount,
-            staleTemporaryBytes: stale.bytes,
-            staleTemporaryEntryCount: stale.entryCount,
+            nestedTemporaryBytes: temporary.nestedBytes,
+            nestedTemporaryFileCount: temporary.nestedFileCount,
+            stagedTemporaryBytes: temporary.stagedBytes,
+            stagedTemporaryFileCount: temporary.stagedFileCount,
+            staleTemporaryBytes: temporary.staleBytes,
+            staleTemporaryEntryCount: temporary.staleEntryCount,
             thumbnailCacheBytes: bytes(.thumbnails),
             pageListCacheBytes: bytes(.pageLists),
             collectionCoverBytes: bytes(.covers),
@@ -299,32 +277,6 @@ nonisolated enum StorageUsageScanner {
             preferencesBytes: bytes(.preferences),
             scannedAt: Date()
         )
-    }
-
-    /// ネットワークボリュームの写しの拡張子(StagedFileSource が `TemporaryFileStore.makeFileURL(extension:)` へ渡すもの)。
-    static let stagedFileExtension = "staged"
-
-    /// コンテナの外にある、この起動の一時ファイルのフォルダを、入れ子の書庫と写しに分けて数える。
-    private static func splitTemporary(in directory: URL) -> (nested: DirectorySize, staged: DirectorySize) {
-        var nested = DirectorySize(bytes: 0, fileCount: 0)
-        var staged = DirectorySize(bytes: 0, fileCount: 0)
-        guard let enumerator = FileManager.default.enumerator(
-            at: directory, includingPropertiesForKeys: Array(sizeKeys), options: []
-        ) else { return (nested, staged) }
-        for case let url as URL in enumerator {
-            guard let values = try? url.resourceValues(forKeys: sizeKeys),
-                  values.isSymbolicLink != true, values.isRegularFile == true
-            else { continue }
-            let size = DiskFootprint.bytes(values)
-            if url.pathExtension == stagedFileExtension {
-                staged.bytes += size
-                staged.fileCount += 1
-            } else {
-                nested.bytes += size
-                nested.fileCount += 1
-            }
-        }
-        return (nested, staged)
     }
 
     /// 前方一致で比べるためのパス。揃え方(`/private` の有無・末尾の `/` ほか)は共通部品の `PlaceKey`(2026-12-13 に引き取った)。
@@ -365,33 +317,6 @@ nonisolated enum StorageUsageScanner {
             count += 1
         }
         return DirectorySize(bytes: total, fileCount: count)
-    }
-
-    /// `tmp/`直下で、他セッションの残骸と判定されるエントリ。判定は起動時の掃除と同じ`TemporaryFileStore.isStaleEntry`。
-    /// ファイルの残骸はその大きさを `bytes` に足し、フォルダの残骸は中身を数えずにパス(`comparablePath`)を返す
-    /// (中身はコンテナの 1 回の走査で数える。`scan`)。
-    private static func staleTemporaryEntries(
-        in temporaryRoot: URL
-    ) -> (bytes: Int, entryCount: Int, directories: [String]) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: temporaryRoot, includingPropertiesForKeys: [.isDirectoryKey] + Array(DiskFootprint.resourceKeys),
-            options: [.skipsHiddenFiles]
-        ) else { return (0, 0, []) }
-        var bytes = 0
-        var count = 0
-        var directories: [String] = []
-        for entry in entries {
-            let values = try? entry.resourceValues(forKeys: DiskFootprint.resourceKeys.union([.isDirectoryKey]))
-            let isDirectory = values?.isDirectory ?? false
-            guard TemporaryFileStore.isStaleEntry(entry, isDirectory: isDirectory) else { continue }
-            count += 1
-            if isDirectory {
-                directories.append(comparablePath(entry))
-            } else {
-                bytes += values.map(DiskFootprint.bytes) ?? 0
-            }
-        }
-        return (bytes, count, directories)
     }
 
     /// ストア本体が無ければnil。WAL/SHMは無いことも普通なので、あるぶんだけ足す。

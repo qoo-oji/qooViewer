@@ -252,7 +252,7 @@ nonisolated struct VolumeTable: Sendable, Equatable {
             // SMB は名前を 255 バイトで断る(UTF-8 の日本語は 85 文字前後。以前の `FileOperationPreflight.nameByteLimit`)。
             maxNameLength: type == "smbfs" ? 255 : nil,
             trustsModificationDate: isLocal,
-            // FAT・exFAT の ctime は更新日時そのもので、時刻と比べられない(以前の `FileOperationService.fileSystemsWithoutChangeTime`)。
+            // FAT・exFAT の ctime は更新日時そのもので、時刻と比べられない(以前の `FileItems.fileSystemsWithoutChangeTime`)。
             tracksStatusChange: !["msdos", "exfat"].contains(type))
     }
 
@@ -313,9 +313,12 @@ nonisolated extension FileSystem {
         VolumeNotices.shared.changes(kinds)
     }
 
-    /// 起動の後にメインの外で 1 回: ボリュームの表示名を読む(読み終えて変わったら `.renamed` が届く)。
+    /// 起動の後にメインの外で 1 回: 前回までの起動が残した一時の項目を片付け(ディレクトリの走査を伴うので起動の邪魔をしない ――
+    /// `TemporaryFileStore` の型コメント)、ボリュームの表示名を読む(読み終えて変わったら `.renamed` が届く)。
     static func prepareAtLaunch() async {
         _ = VolumeNotices.shared
+        // 待たない(表示名の読み出しを遅らせない。以前も別々の Task だった)。
+        submit(urgency: .soon) { _ in TemporaryFileStore.removeStaleSessionDirectories() }
         await readVolumeNames()
     }
 

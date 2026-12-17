@@ -955,8 +955,18 @@ final class CollectionCoverExtractor: ObservableObject {
             (layoutStore.booksAwaitingShelfCoverSeparation() ?? []).map { bookID in
                 (bookID, collectionStore.items(forBookID: bookID).map { coverStore.document(for: $0.id) })
             }, uniquingKeysWith: { first, _ in first })
-        let stored = await FileSystem.run { _ in
-            candidates.compactMapValues { sources in sources.lazy.compactMap { try? sourceStore.storeCopy(of: $0) }.first }
+        let stored = await FileSystem.run { access in
+            // 本ごとに、写せた最初の候補(取っ手は閉包へ持ち出せないので、遅延の compactMap ではなく素の繰り返しで)。
+            var stored: [String: String] = [:]
+            for (bookID, sources) in candidates {
+                for source in sources {
+                    if let name = try? sourceStore.storeCopy(of: source, access: access) {
+                        stored[bookID] = name
+                        break
+                    }
+                }
+            }
+            return stored
         }
         var didSkip = false
         let result = layoutStore.migrateCoverSeparation { bookID in

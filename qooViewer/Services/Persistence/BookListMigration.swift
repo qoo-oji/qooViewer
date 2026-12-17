@@ -104,6 +104,6 @@ nonisolated enum BookListMigration {
                 guard records.waitForWrites() else { return }
             }
         }
-        await FileSystem.run(urgency: .soon) { _ in document.folder.remove(document.name) }
+        await FileSystem.run(urgency: .soon) { access in document.folder.remove(document.name, using: access) }
     }
 }

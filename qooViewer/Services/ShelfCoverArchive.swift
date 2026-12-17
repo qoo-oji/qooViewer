@@ -61,28 +61,31 @@ nonisolated enum ShelfCoverArchive {
     /// zipを1つ作る。`destination`に既にファイルがあれば置き換える(保存パネルが上書きの確認を
     /// 済ませている)。
     ///
-    /// **必ずメインアクターの外から呼ぶこと。** ファイルの複製とzipの書き込みを行う。
-    static func write(entries: [Entry], to destination: URL) throws -> ExportResult {
-        // 途中で失敗したときに、書きかけのzipを保存先に残さない ―― 一時ファイルへ作ってから
-        // 差し替える(CollectionCoverStore.writeが`.atomic`で書くのと同じ考え方)。
-        //
-        // 一時ファイルは**保存先と同じボリューム**の置き換え用フォルダに作る(下の差し替えを
-        // 名前の付け替えだけで済ませるため。サンドボックスでも使える、`.atomic`の書き込みと
-        // 同じ場所)。取れなければ従来どおりアプリの一時フォルダ。
-        let workDirectory = (try? FileManager.default.url(
-            for: .itemReplacementDirectory, in: .userDomainMask,
-            appropriateFor: destination, create: true
-        )) ?? FileManager.default.temporaryDirectory
-        let workURL = workDirectory
-            .appendingPathComponent("qooViewer-covers-\(UUID().uuidString).zip", isDirectory: false)
-        defer {
-            try? FileManager.default.removeItem(at: workURL)
-            if workDirectory != FileManager.default.temporaryDirectory {
-                try? FileManager.default.removeItem(at: workDirectory)
+    /// 途中で失敗したときに、書きかけのzipを保存先に残さない ―― 窓口の一時の場所(`TemporaryKind.forPlacing`: 保存先と同じフォルダの
+    /// 隠しファイル、だめなら同じボリュームの置き換え用フォルダ)へ作ってから `FileItems.place` で置く(計画 fs-commonization の表 2 の 14。
+    /// 以前はここで置き換え用フォルダを取り、自分で差し替えていた)。置くのは **消してから移さない**(監査で指摘 2026-09-13: 以前は既存の
+    /// ファイルを先に消していたので、その後の移動が失敗すると、置き換えるはずだった前のzip ―― 表紙の唯一の控えかもしれない ―― だけが
+    /// 消えていた。`place` は差し替えに失敗したら元のファイルを残す)。失敗したら結果を返す前に書きかけを消し終える。
+    /// - Parameter fileItems: 置く窓口(アプリは `.shared` ―― ファイルブラウザ・サイドパネルへ変更が届く。テストは自前のもの)。
+    static func write(entries: [Entry], to destination: URL, placingWith fileItems: FileItems) async throws -> ExportResult {
+        let (result, temporary) = try await FileSystem.run { access in
+            let temporary = try access.temporaryFile(.forPlacing(at: destination), extension: "zip")
+            do {
+                return (try writeArchive(entries: entries, at: .temporary(temporary)), temporary)
+            } catch {
+                temporary.discard(using: access)
+                throw error
             }
         }
+        try await fileItems.place(temporary, at: destination)
+        return result
+    }
 
-        let archive = try Archive(url: workURL, accessMode: .create)
+    /// `target`(窓口が払い出したばかりの一時の項目)へzipを書く。取っ手の上で呼ぶ。書かせる枠組み(ZIPFoundation の `.create`)へは、
+    /// 書き先の許可を握った URL で(表 3 の frameworkURL の書く側。本の書き出しの `ExportArchiveWriter.create` と同じ)。
+    private static func writeArchive(entries: [Entry], at target: WriteTarget) throws -> ExportResult {
+        let workURL = FileSystem.frameworkURL(writingTo: target)
+        let archive = try Archive(url: workURL.url, accessMode: .create)
         var written: [Manifest.Item] = []
         var skipped: [String] = []
         for entry in entries {
@@ -103,15 +106,6 @@ nonisolated enum ShelfCoverArchive {
             to: archive, path: manifestFileName, data: try encoder.encode(manifest), compressed: true
         )
 
-        // **消してから移さない**(監査で指摘 2026-09-13)。以前は既存のファイルを先に消して
-        // いたので、その後の移動が失敗すると(別ボリューム・権限・容量)、書き出したzipは
-        // 残らず、置き換えるはずだった前のzip ―― 表紙の唯一の控えかもしれない ―― だけが
-        // 消えていた。replaceItemAtは、差し替えに失敗したら元のファイルを残す。
-        if FileManager.default.fileExists(atPath: destination.path) {
-            _ = try FileManager.default.replaceItemAt(destination, withItemAt: workURL)
-        } else {
-            try FileManager.default.moveItem(at: workURL, to: destination)
-        }
         return ExportResult(written: written.count, skipped: skipped)
     }
 

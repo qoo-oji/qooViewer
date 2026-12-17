@@ -146,12 +146,12 @@ nonisolated enum AutoRenameScanner {
     /// - Parameters:
     ///   - recursive: 配下へ降りるか(`plan.shouldDescend` が通すフォルダだけ)。false なら `folder` の直下だけ。
     ///   - inUsePaths: ビューアで開いている本のパス。それ自身か、それを中に持つ項目の名前は変えない。
-    ///   - isProtected: macOS が要るフォルダか(`FileOperationService.isProtectedLocation`)。当たる項目の名前は変えない(テストが差し替える ――
+    ///   - isProtected: macOS が要るフォルダか(`FileItems.isProtectedLocation`)。当たる項目の名前は変えない(テストが差し替える ――
     ///     本物の判定は実際のホームのパスなので、一時フォルダでは当たらない)。
     static func examine(
         folder: String, recursive: Bool, plan: AutoRenamePlan, inUsePaths: [String] = [], takesSnapshots: Bool,
         isRegistered: @escaping (String) -> Bool = BulkRename.isRegisteredExtension,
-        isProtected: (String) -> Bool = FileOperationService.isProtectedLocation(path:), access: borrowing FileAccess
+        isProtected: (String) -> Bool = FileItems.isProtectedLocation(path:), access: borrowing FileAccess
     ) -> Result {
         var result = Result()
         var visited = 0

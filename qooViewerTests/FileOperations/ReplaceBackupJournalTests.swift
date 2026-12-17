@@ -20,7 +20,7 @@ struct ReplaceBackupJournalTests {
     /// 置き換えの途中で落ちた状態そのもの: 元の項目は `.qooViewer-replace-<UUID>/<名前>` にあり、元の場所には何も無い。
     private func makeInterruptedReplace(named name: String = "a.txt", contents: String = "healthy") throws -> (backup: URL, target: URL) {
         let folder = try temporary.directory("folder-\(UUID().uuidString)")
-        let holder = folder.appendingPathComponent("\(FileOperationService.replaceHolderPrefix)\(UUID().uuidString)", isDirectory: true)
+        let holder = folder.appendingPathComponent("\(FileItems.replaceHolderPrefix)\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: holder, withIntermediateDirectories: false)
         let backup = holder.appendingPathComponent(name)
         try Data(contents.utf8).write(to: backup)
@@ -32,11 +32,12 @@ struct ReplaceBackupJournalTests {
     }
 
     @Test("退避したまま落ちた項目を、次の起動で元の場所へ戻し、隠しフォルダも片付ける")
-    func putsBackAnItemLeftBehind() throws {
+    func putsBackAnItemLeftBehind() async throws {
         let (backup, target) = try makeInterruptedReplace()
         journal.record(backup: backup, target: target)
 
-        #expect(journal.recoverAll() == [.restored(target: target)])
+        // 窓口の口(表 3 の recoverAtLaunch)で戻す。
+        #expect(await FileItems.recoverAtLaunch(journal: journal) == [.restored(target: target)])
         #expect(try read(target) == "healthy")
         #expect(try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path) == ["a.txt"])
         #expect(journal.pendingBackupCount() == 0)
@@ -80,7 +81,7 @@ struct ReplaceBackupJournalTests {
     func keepsRecordsWhoseVolumeIsNotMounted() throws {
         // 2026-09-14 の監査で発見: 外れたボリューム上の退避は lstat が ENOENT なので、以前は「片付いていた」として記録を捨てた。
         let volume = "/Volumes/qooViewerTest-unmounted-\(UUID().uuidString)"
-        let backup = URL(fileURLWithPath: "\(volume)/folder/\(FileOperationService.replaceHolderPrefix)\(UUID().uuidString)/a.txt")
+        let backup = URL(fileURLWithPath: "\(volume)/folder/\(FileItems.replaceHolderPrefix)\(UUID().uuidString)/a.txt")
         let target = URL(fileURLWithPath: "\(volume)/folder/a.txt")
         journal.record(backup: backup, target: target)
         defer { journal.forget(backup: backup) }
@@ -92,7 +93,7 @@ struct ReplaceBackupJournalTests {
 
     @Test("記録して消すと、記録のファイルは残らない")
     func forgettingLeavesNothingBehind() throws {
-        let backup = temporary.file("x/\(FileOperationService.replaceHolderPrefix)1/a.txt")
+        let backup = temporary.file("x/\(FileItems.replaceHolderPrefix)1/a.txt")
         journal.record(backup: backup, target: temporary.file("x/a.txt"))
         #expect(FileManager.default.fileExists(atPath: journalURL.path))
         journal.record(backup: backup, target: temporary.file("x/a.txt"))
@@ -122,7 +123,7 @@ struct ReplaceBackupJournalTests {
     func theBackupIsRecordedWhileTheCopyIsInFlight() async throws {
         let trash = try temporary.directory("PseudoTrash")
         // クローンを禁じて実コピーにする(クローンでは進捗の報告が来ず、最中を覗けない)。
-        let service = FileOperationService(environment: .pseudoTrash(at: trash, replaceJournal: journal), allowsCloning: false)
+        let service = FileItems(environment: .pseudoTrash(at: trash, replaceJournal: journal), allowsCloning: false)
         let source = temporary.file("inflight/src/big.bin")
         try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(count: 32 * 1024 * 1024).write(to: source)
@@ -131,11 +132,11 @@ struct ReplaceBackupJournalTests {
 
         let journal = journal
         let counts = PendingCounts()
-        let options = FileOperationOptions(
+        let options = TransferOptions(
             conflictPolicy: .replace,
             progress: ProgressSink { if $0.completedBytes > 0 { counts.append(journal.pendingBackupCount()) } }
         )
-        let outcome = try await service.copy([source], to: destination, options: options)
+        let outcome = try await service.transfer([source], to: destination, .copy, options: options)
 
         #expect(outcome.isCompleteSuccess)
         #expect(counts.values.contains { $0 > 0 }, "書いている最中に記録が無い(退避より後に記録している)")
@@ -145,19 +146,19 @@ struct ReplaceBackupJournalTests {
     @Test("置き換えを中止して元へ戻したら、記録も消える")
     func cancellingAReplaceForgetsTheRecord() async throws {
         let trash = try temporary.directory("PseudoTrash")
-        let service = FileOperationService(environment: .pseudoTrash(at: trash, replaceJournal: journal), allowsCloning: false)
+        let service = FileItems(environment: .pseudoTrash(at: trash, replaceJournal: journal), allowsCloning: false)
         let source = temporary.file("cancel/src/big.bin")
         try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(count: 32 * 1024 * 1024).write(to: source)
         let destination = try temporary.directory("cancel/dst")
         try Data("old".utf8).write(to: destination.appendingPathComponent("big.bin"))
         let cancellation = Cancellation()
-        let options = FileOperationOptions(
+        let options = TransferOptions(
             conflictPolicy: .replace,
             progress: ProgressSink { if $0.completedBytes > 0 { cancellation.request() } },
             cancellation: cancellation
         )
-        let outcome = try await service.copy([source], to: destination, options: options)
+        let outcome = try await service.transfer([source], to: destination, .copy, options: options)
         #expect(outcome.wasCancelled)
         #expect(try read(destination.appendingPathComponent("big.bin")) == "old")
         #expect(journal.pendingBackupCount() == 0)
@@ -166,18 +167,18 @@ struct ReplaceBackupJournalTests {
     @Test("ロックされた項目は置き換えず「ロックされています」と伝え、記録も残さない")
     func replacingALockedItemIsRefused() async throws {
         let trash = try temporary.directory("PseudoTrash")
-        let service = FileOperationService(environment: .pseudoTrash(at: trash, replaceJournal: journal))
+        let service = FileItems(environment: .pseudoTrash(at: trash, replaceJournal: journal))
         let source = temporary.file("locked/src/a.txt")
         try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("new".utf8).write(to: source)
         let destination = try temporary.directory("locked/dst")
         let target = destination.appendingPathComponent("a.txt")
         try Data("old".utf8).write(to: target)
-        #expect(FileOperationService.setLocked(target, true))
-        defer { FileOperationService.setLocked(target, false) }
+        #expect(FileItems.setLocked(target, true))
+        defer { FileItems.setLocked(target, false) }
 
         await #expect(throws: FileOperationError.itemLocked(target)) {
-            _ = try await service.copy([source], to: destination, options: .init(conflictPolicy: .replace))
+            _ = try await service.transfer([source], to: destination, .copy, options: .init(conflictPolicy: .replace))
         }
         #expect(try read(target) == "old")
         #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path) == ["a.txt"])

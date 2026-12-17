@@ -16,7 +16,7 @@ import Foundation
 ///   混ぜない)。
 /// - 別ボリュームへ移した本は inode もブックマークも変わるので、新しい場所で取り直す(`locators`)。同じボリュームの中なら
 ///   どちらもそのまま使える(ブックマークは移動に付いていく)。
-/// - 取り消しで戻したときも、同じ仕組みで元のパスへ戻る(取り消しも `FileOperationService` を通る)。
+/// - 取り消しで戻したときも、同じ仕組みで元のパスへ戻る(取り消しも `FileItems` を通る)。
 nonisolated struct BookRelocationPlan: Sendable {
     /// 古い `bookID` → 新しい `bookID`。
     let bookIDs: [String: String]

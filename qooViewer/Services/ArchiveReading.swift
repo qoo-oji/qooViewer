@@ -86,25 +86,6 @@ protocol ArchiveReading {
     /// 倒すこと。
     nonisolated func entryUncompressedSize(at path: String) -> Int64?
 
-    /// 指定エントリを、メモリへ丸ごと読み込まずに`url`へ直接書き出す。
-    ///
-    /// 入れ子になった書庫を一時ファイルへ取り出す経路(NestedArchiveResolver)専用。
-    /// `data(at:)`で受け取ってから`write(to:)`すると、**その書庫の全バイトが一度メモリに
-    /// 載る** ―― 数GBのrarでラップされた本では、そのまま数GBの一時的な確保になる。
-    /// zip/rarはライブラリが逐次読み出しに対応しているため、チャンクごとに書き出せば
-    /// ピークはバッファ1つぶんで済む。
-    ///
-    /// 既定実装は`data(at:)`+`write(to:)`へのフォールバック。3形式とも上書きしているため
-    /// 実際には使われない(7zも、フォークしたライブラリが逐次読み出しを持つようになったので
-    /// 2026-09からチャンク書き出しになった)。
-    ///
-    /// - Parameter maxByteCount: 書き出してよい上限。索引の申告サイズ(entryUncompressedSize)は
-    ///   呼び出し側が事前に見ているが、細工された・壊れた書庫では申告と実際が食い違う。
-    ///   **展開しながら数えて**、超えた時点で打ち切る(監査で指摘: 展開が終わってから
-    ///   測るだけでは、上限を超えて一時ファイルを書き潰すまで止まらない)。超えたら
-    ///   `ArchiveReaderError.entryTooLarge`を投げ、書きかけのファイルは残さない。
-    nonisolated func extract(at path: String, to url: URL, maxByteCount: Int) throws
-
     /// このreaderが、エントリの取り出しのために**保持し続けている**展開用メモリ(バイト)。
     /// ページ画像や入れ子の書庫のキャッシュとは別に、ライブラリの内部に居座っているメモリで、
     /// リソースモニタに出すためのもの。
@@ -162,16 +143,6 @@ extension ArchiveReading {
     /// entryUncompressedSize(at:)の既定実装。3形式とも上書きしているため実際には使われないが、
     /// 将来ArchiveReadingの実装が増えたときに「サイズを答えられない」を選べるようにしておく。
     nonisolated func entryUncompressedSize(at path: String) -> Int64? { nil }
-
-    /// extract(at:to:maxByteCount:)の既定実装(プロトコル側のコメント参照)。3形式とも
-    /// 上書きしているため実際には使われないが、逐次読み出しに対応できない実装が将来現れた
-    /// ときのために残してある。全体を読んでしまう以上、上限の検査は読み終えた後にしかできないが、
-    /// 上限を超えたものをディスクへ書き出さない点は逐次版と同じ。
-    nonisolated func extract(at path: String, to url: URL, maxByteCount: Int) throws {
-        let data = try data(at: path)
-        guard data.count <= maxByteCount else { throw ArchiveReaderError.entryTooLarge }
-        try data.write(to: url)
-    }
 
     /// readEntriesInArchiveOrder の既定実装(プロトコル側のコメント参照)。
     nonisolated func readEntriesInArchiveOrder(_ visit: (String) throws -> ((Data) throws -> Void)?) throws {

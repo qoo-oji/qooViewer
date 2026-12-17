@@ -17,10 +17,10 @@ import Foundation
 /// ArchiveKind.opensFromMemory参照)。
 ///
 /// ■ 一時ファイルの寿命は「readerの寿命」に一致させてある
-/// 一時ファイルのURLを持つのは`TemporaryArchiveFile`(参照型)ただ1つで、削除はその`deinit`
-/// だけが行う。LRUからの追い出しは辞書から参照を外すだけなので、**まだ誰かがreaderを
+/// 一時ファイルを持つのは窓口の`TemporaryFile`(参照型。段 5 までは同じ形の`TemporaryArchiveFile`)ただ1つで、削除は
+/// 持ち主が居なくなったときに窓口が行う。LRUからの追い出しは辞書から参照を外すだけなので、**まだ誰かがreaderを
 /// 握っている書庫のファイルが消える経路が、型の上で存在しない**。
-/// 逆に、`makeArchiveReader`が途中で失敗した場合も、所有権を先に`TemporaryArchiveFile`へ
+/// 逆に、`makeArchiveReader`が途中で失敗した場合も、所有権を先に`TemporaryFile`へ
 /// 渡してあるおかげで書きかけのファイルが取り残されることがない。
 ///
 /// ■ スレッド安全性は持たせない(意図的)
@@ -171,26 +171,33 @@ nonisolated final class NestedArchiveResolver {
     /// のために、locatorが指す書庫を独立した一時ファイルへ書き出してURLを返す。
     ///
     /// 内部のLRUが持っている一時ファイルをそのまま渡さないのは、あちらの寿命がLRUの追い出しと
-    /// `purgeAll()`に握られており、受け取った側がいつまで使うか分からないため。削除の責任は
-    /// 呼び出し側が持つ(BookContentsBrowserState.temporaryFileURLs)。
-    func materializeToIndependentFile(_ locator: ArchiveLocator) throws -> URL {
-        guard let parentLocator = locator.parent, let entryPath = locator.entryPathInParent else {
-            // 入れ子ではない = 既にディスク上の実ファイル。書き出す必要が無い。
-            return locator.rootURL
-        }
+    /// `purgeAll()`に握られており、受け取った側がいつまで使うか分からないため。返した`TemporaryFile`の
+    /// 持ち主は呼び出し側(BookContentsBrowserState.temporaryFiles)。入れ子ではない(既にディスク上の実ファイル)なら nil。
+    func materializeToIndependentFile(_ locator: ArchiveLocator) throws -> TemporaryFile? {
+        guard let parentLocator = locator.parent, let entryPath = locator.entryPathInParent else { return nil }
         let parent = try materialized(for: parentLocator)
-        let url = TemporaryFileStore.makeFileURL(extension: (entryPath as NSString).pathExtension)
-        do {
-            // 逐次書き出し。ここも数百MBの書庫を丸ごとメモリに載せない
-            // (ArchiveReading.extract(at:to:maxByteCount:)のコメント参照)。上限は
-            // 入れ子の書庫1本に許している大きさと同じ。
-            try parent.reader.extract(at: entryPath, to: url, maxByteCount: limits.maxSingleArchiveBytes)
-        } catch {
-            // 書きかけを残さない。ここは所有者が呼び出し側に移る前なので自分で片付ける。
-            try? FileManager.default.removeItem(at: url)
-            throw error
+        // 逐次書き出し。ここも数百MBの書庫を丸ごとメモリに載せない(`spill` のコメント)。上限は
+        // 入れ子の書庫1本に許している大きさと同じ。書きかけは窓口が消す(持ち主が居なくなるので)。
+        return try Self.spill(entryPath, of: parent.reader, maxByteCount: limits.maxSingleArchiveBytes).file
+    }
+
+    /// 親の書庫のエントリを窓口の一時の場所へ**逐次**書き出す(`FileSystem.spillToTemporaryFile`)。`data(at:)`で受け取ってから書くと、
+    /// その書庫の全バイトが一度メモリに載ってしまう。上限を超えたら**書き出しの途中で**打ち切る(監査で指摘: 事後検査だけでは、上限を
+    /// 超えて一時ファイルを書き潰すまで止まらなかった)。以前は書庫の部品ごとの `extract(at:to:maxByteCount:)` が同じことをしていた
+    /// (段 5 で読み出し `readEntry` と窓口の書き込みの組へまとめた)。返すのは一時ファイルと書いたバイト数。
+    static func spill(
+        _ entryPath: String, of reader: ArchiveReading, maxByteCount: Int,
+        in folder: URL = TemporaryFileStore.sessionDirectory
+    ) throws -> (file: TemporaryFile, byteCount: Int) {
+        var written = 0
+        let file = try FileSystem.spillToTemporaryFile(extension: (entryPath as NSString).pathExtension, in: folder) { write in
+            try reader.readEntry(at: entryPath) { chunk in
+                written += chunk.count
+                guard written <= maxByteCount else { throw ArchiveReaderError.entryTooLarge }
+                try write(chunk)
+            }
         }
-        return url
+        return (file, written)
     }
 
     /// 今開いているものをすべて手放す(本を閉じた・別の本へ移った)。
@@ -307,19 +314,10 @@ nonisolated final class NestedArchiveResolver {
             }
         }
 
-        // 一時ファイル経路。**書き出しより先に所有権をTemporaryArchiveFileへ渡す**ことで、
-        // この後どこで失敗しても書きかけのファイルが取り残されない。
-        let temporaryFile = TemporaryArchiveFile(
-            url: TemporaryFileStore.makeFileURL(extension: (entryPath as NSString).pathExtension)
-        )
-        // 親から一時ファイルへ**逐次**書き出す。data(at:)で受け取ってから書くと、その書庫の
-        // 全バイトが一度メモリに載ってしまう(ArchiveReading.extract(at:to:maxByteCount:)の
-        // コメント参照)。上限も渡し、索引の申告より実際が大きい書庫は**書き出しの途中で**
-        // 打ち切る(監査で指摘: 下の事後検査だけでは、上限を超えて一時ファイルを書き潰す
-        // まで止まらなかった)。
-        try parentReader.extract(at: entryPath, to: temporaryFile.url, maxByteCount: limits.maxSingleArchiveBytes)
-        let byteCount = (try? FileManager.default.attributesOfItem(atPath: temporaryFile.url.path)[.size]
-            as? NSNumber)?.intValue ?? Int(declaredSize ?? 0)
+        // 一時ファイル経路。親から窓口の一時の場所へ**逐次**書き出す(`spill`。上限を超えたら途中で打ち切る)。書きかけの所有権は
+        // 書き出しより先に窓口の`TemporaryFile`が持つので、この後どこで失敗しても書きかけのファイルが取り残されない。
+        // 大きさは書いたバイト数(以前は書き終えたファイルの大きさを読み直していた ―― 同じ値)。
+        let (temporaryFile, byteCount) = try Self.spill(entryPath, of: parentReader, maxByteCount: limits.maxSingleArchiveBytes)
         // 索引が申告したサイズを信じて書き出した後、実際の大きさをもう一度確かめる
         // (壊れた・細工された書庫では索引が実際と食い違いうる。サイズを答えられない形式では
         //  ここが唯一の歯止めになる)。ここで投げても、一時ファイルの所有権は既に
@@ -377,41 +375,13 @@ nonisolated final class OpenArchive {
     /// メモリ経路ならメモリ上のバイト数、一時ファイル経路ならファイルのバイト数。ルートは0。
     let byteCount: Int
     let storage: Storage
-    /// 非nilのとき、このオブジェクトが一時ファイルの唯一の所有者
-    /// (削除はTemporaryArchiveFile.deinitが行う)。
-    private let temporaryFile: TemporaryArchiveFile?
+    /// 非nilのとき、このオブジェクトが一時ファイルの唯一の所有者(手放すと窓口が消す)。
+    private let temporaryFile: TemporaryFile?
 
-    fileprivate init(reader: ArchiveReading, byteCount: Int, storage: Storage, temporaryFile: TemporaryArchiveFile?) {
+    fileprivate init(reader: ArchiveReading, byteCount: Int, storage: Storage, temporaryFile: TemporaryFile?) {
         self.reader = reader
         self.byteCount = byteCount
         self.storage = storage
         self.temporaryFile = temporaryFile
-    }
-}
-
-/// 一時ファイル1つの所有権。**このアプリで一時ファイルを削除するのはここだけ**
-/// (起動時・終了時にまとめて掃除するTemporaryFileStoreの網を除く)。
-///
-/// 参照型にしてあるのは、削除を「誰かが明示的に消す」ではなく「最後の持ち主が居なくなる」に
-/// 紐づけるため。LRUからの追い出しは辞書の参照を外すだけになり、まだ読んでいる最中の
-/// 書庫のファイルを消してしまう経路が存在しなくなる。
-/// nonisolated: このプロジェクトはXcodeの既定で「Default Actor Isolation = MainActor」に
-/// なっており、注釈の無い型は暗黙的にMainActor専用になる。ここはnonisolatedなResolverから
-/// 生成・破棄されるため明示する(ArchiveReading.swift冒頭のコメント参照)。
-nonisolated private final class TemporaryArchiveFile {
-    let url: URL
-
-    init(url: URL) {
-        self.url = url
-    }
-
-    deinit {
-        // deinitがどのスレッド/アクターで呼ばれるかは保証されないため、ファイルI/Oを
-        // FileSystem へ逃がす(以前は Task.detached(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査))。アプリの終了で
-        // このTaskが走らなかった場合は、次回起動時のTemporaryFileStoreの掃除が拾う。
-        let url = self.url
-        Task {
-            await FileSystem.run(urgency: .soon) { _ in try? FileManager.default.removeItem(at: url) }
-        }
     }
 }

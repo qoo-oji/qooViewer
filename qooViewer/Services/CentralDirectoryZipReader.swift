@@ -464,24 +464,6 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
         return (nil, ZipDOSTime.localDate(fromZIPFoundation: Self.zipFoundationDate(date: r.dosDate, time: r.dosTime)))
     }
 
-    func extract(at path: String, to url: URL, maxByteCount: Int) throws {
-        let r = try record(at: path)
-        guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw ArchiveReaderError.cannotOpen }
-        do {
-            let handle = try FileHandle(forWritingTo: url)
-            defer { try? handle.close() }
-            var written = 0
-            try stream(r, outputChunk: 1 << 20) { chunk in
-                written += chunk.count
-                guard written <= maxByteCount else { throw ArchiveReaderError.entryTooLarge }
-                try handle.write(contentsOf: chunk)
-            }
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            throw error
-        }
-    }
-
     func entryUncompressedSize(at path: String) -> Int64? {
         guard let r = try? record(at: path) else { return nil }
         return Int64(clamping: r.uncompressedSize)

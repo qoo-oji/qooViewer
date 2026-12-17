@@ -21,7 +21,7 @@ struct FileBrowserListEditingTests {
         state.preferences = preferences
         let presenter = FileBrowserOperationsTests.ScriptedPresenter()
         state.operations.presenter = presenter
-        state.operations.fileOps = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
+        state.operations.fileOps = FileItems(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
         let root = try temporary.directory("root")
         try Data("b".utf8).write(to: root.appendingPathComponent("b.txt"))
         try Data("c".utf8).write(to: root.appendingPathComponent("c.txt"))

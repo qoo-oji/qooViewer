@@ -312,10 +312,10 @@ actor CollectionTileImageStore {
         let collectionID = request.collectionID
         let trimsTotal = claimTrim()
         // 書き込み・古い署名の掃除・刈り込みは FileSystem の上で(段 10)。
-        await FileSystem.run(urgency: .soon) { _ in
-            guard (try? folder.write(data, as: name, recording: .kept)) != nil else { return }  // コレクションの絵(本の痕跡ではない)
-            Self.pruneOldSheets(in: folder, collectionID: collectionID)
-            if trimsTotal { folder.trim(toFit: Self.maxTotalBytes) }
+        await FileSystem.run(urgency: .soon) { access in
+            guard (try? folder.write(data, as: name, recording: .kept, using: access)) != nil else { return }  // コレクションの絵(本の痕跡ではない)
+            Self.pruneOldSheets(in: folder, collectionID: collectionID, access: access)
+            if trimsTotal { folder.trim(toFit: Self.maxTotalBytes, using: access) }
         }
     }
 
@@ -423,9 +423,9 @@ actor CollectionTileImageStore {
         }
         guard let folder else { return }
         let prefixes = Set(collectionIDs.map { $0.uuidString + "-" })
-        await FileSystem.run(urgency: .soon) { _ in
+        await FileSystem.run(urgency: .soon) { access in
             for entry in folder.entries() where prefixes.contains(where: { entry.name.hasPrefix($0) }) {
-                folder.remove(entry.name)
+                folder.remove(entry.name, using: access)
             }
         }
     }
@@ -435,7 +435,7 @@ actor CollectionTileImageStore {
     @concurrent nonisolated func sweepOrphans(keeping collectionIDs: Set<UUID>) async {
         guard let folder else { return }
         let keep = Set(collectionIDs.map { $0.uuidString })
-        await FileSystem.run(urgency: .soon) { _ in
+        await FileSystem.run(urgency: .soon) { access in
             for entry in folder.entries() where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
                 let base = (entry.name as NSString).deletingPathExtension
                 // "<collectionID>-<署名>"。このアプリが書いたものでなければ触らない。
@@ -443,29 +443,29 @@ actor CollectionTileImageStore {
                       UUID(uuidString: String(base[base.startIndex..<separator])) != nil
                 else { continue }
                 if !keep.contains(String(base[base.startIndex..<separator])) {
-                    folder.remove(entry.name)
+                    folder.remove(entry.name, using: access)
                 }
             }
-            folder.trim(toFit: Self.maxTotalBytes)
+            folder.trim(toFit: Self.maxTotalBytes, using: access)
         }
     }
 
     func removeAll() async {
         memoryCache.removeAll()
         guard let folder else { return }
-        await FileSystem.run(urgency: .soon) { _ in folder.removeAll() }
+        await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
     }
 
     /// 1つのコレクションについて、新しいものから`sheetsPerCollection`枚だけ残す。
     /// 本を1冊足すたびに署名が変わるので、これが無いと古い札が延々と積もる。
     /// 容量の刈り込みは窓口の `trim`(上限は固定なので世代管理は持たない)。
-    private nonisolated static func pruneOldSheets(in folder: DocumentFolder, collectionID: UUID) {
+    private nonisolated static func pruneOldSheets(in folder: DocumentFolder, collectionID: UUID, access: borrowing FileAccess) {
         let prefix = collectionID.uuidString + "-"
         let mine = folder.entries()
             .filter { $0.name.hasPrefix(prefix) }
             .sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
         for entry in mine.dropFirst(sheetsPerCollection) {
-            folder.remove(entry.name)
+            folder.remove(entry.name, using: access)
         }
     }
 }

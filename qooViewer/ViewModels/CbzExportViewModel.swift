@@ -40,7 +40,7 @@ final class CbzExportViewModel: BookExportViewModel {
         writesVolumeElement = preferences.bookExportWritesVolumeElement
     }
 
-    override func export(_ prepared: PreparedBook, to destinationURL: URL) async throws {
+    override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
         var input = CbzExportInput(
             book: prepared.book,
             pageOrderOverride: prepared.pageOrderOverride,
@@ -67,6 +67,6 @@ final class CbzExportViewModel: BookExportViewModel {
             writesVolumeElement: writesVolumeElement
         )
         input.pageRotations = prepared.pageRotations
-        try await CbzExporter.export(input, options: options, to: destinationURL)
+        try await CbzExporter.export(input, options: options, to: destination)
     }
 }

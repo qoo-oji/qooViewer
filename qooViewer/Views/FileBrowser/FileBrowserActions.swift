@@ -305,12 +305,12 @@ final class FileBrowserActions {
     /// マウント表とパスの文字列だけ(ファイルに触らない)。移す・消すエンジンも断る。
     ///
     /// **macOS が要るフォルダ(ホーム・その標準のフォルダ・/Users など)と、中身を変えられないフォルダの中の項目も淡色**(2026-10-04 の
-    /// 監査 FBA-11。ツリーの根の行と揃える)。前者はパスの文字列だけ(`FileOperationService.isProtectedLocation`)、後者は表示中のフォルダを
+    /// 監査 FBA-11。ツリーの根の行と揃える)。前者はパスの文字列だけ(`FileItems.isProtectedLocation`)、後者は表示中のフォルダを
     /// 読んだときに一緒に求めた値(`FileBrowserState.isCurrentFolderWritable`)だけを見る ―― ここではファイルに触らない。ほかのフォルダの
     /// 項目(ツリーの行・最近の項目)は淡色にしないが、入口とエンジンが断る。
     func canChange(_ entries: [FileBrowserEntry]) -> Bool {
         canWrite(entries) && !isOpenInViewer(entries) && !containsMountPoint(entries)
-            && !entries.contains { FileOperationService.isProtectedLocation($0.url) } && !isInUnwritableFolder(entries)
+            && !entries.contains { FileItems.isProtectedLocation($0.url) } && !isInUnwritableFolder(entries)
     }
 
     /// どれかが、中身を変えられない表示中のフォルダの中の項目か(`canChange`)。
@@ -323,7 +323,7 @@ final class FileBrowserActions {
     /// どれかがマウントポイントそのものか、配下にマウントポイントを含むか(`canChange`)。
     func containsMountPoint(_ entries: [FileBrowserEntry]) -> Bool {
         let mounts = FileSystem.volumes()
-        return entries.contains { FileOperationService.containsMountPoint(path: $0.url.path, mounts: mounts) }
+        return entries.contains { FileItems.containsMountPoint(path: $0.url.path, mounts: mounts) }
     }
 
     /// 読み取り専用モードでなく、運べる項目か(圧縮・展開の前提。元のファイルは変えないので、開いている本でもよい)。

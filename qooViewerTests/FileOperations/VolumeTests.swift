@@ -38,13 +38,13 @@ struct VolumeTests {
     @Test("マウントポイントを含むかはパスの区切りで見る(完全削除の断り)")
     func containsMountPointMatchesWholeComponents() {
         let table = VolumeTable(mounts: [Self.mount("/"), Self.mount("/Volumes/X"), Self.mount("/Users/someone/Mounted/Image")])
-        #expect(FileOperationService.containsMountPoint(path: "/Volumes/X", mounts: table))
-        #expect(FileOperationService.containsMountPoint(path: "/Volumes/X/", mounts: table))
-        #expect(FileOperationService.containsMountPoint(path: "/Volumes", mounts: table))
-        #expect(FileOperationService.containsMountPoint(path: "/Users/someone/Mounted", mounts: table), "中にマウントされたボリュームへ降りる")
-        #expect(!FileOperationService.containsMountPoint(path: "/Volumes/X/Book", mounts: table), "ボリュームの中の項目は消せる")
-        #expect(!FileOperationService.containsMountPoint(path: "/Volumes/XY", mounts: table))
-        #expect(!FileOperationService.containsMountPoint(path: "/Users/someone/Books", mounts: table), "/ は配下に数えない")
+        #expect(FileItems.containsMountPoint(path: "/Volumes/X", mounts: table))
+        #expect(FileItems.containsMountPoint(path: "/Volumes/X/", mounts: table))
+        #expect(FileItems.containsMountPoint(path: "/Volumes", mounts: table))
+        #expect(FileItems.containsMountPoint(path: "/Users/someone/Mounted", mounts: table), "中にマウントされたボリュームへ降りる")
+        #expect(!FileItems.containsMountPoint(path: "/Volumes/X/Book", mounts: table), "ボリュームの中の項目は消せる")
+        #expect(!FileItems.containsMountPoint(path: "/Volumes/XY", mounts: table))
+        #expect(!FileItems.containsMountPoint(path: "/Users/someone/Books", mounts: table), "/ は配下に数えない")
     }
 
     @Test("表に居ない /Volumes/<名前> の下は「外れたボリューム」")

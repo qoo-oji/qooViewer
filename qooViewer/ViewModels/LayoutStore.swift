@@ -628,7 +628,7 @@ final class LayoutStore: ObservableObject {
         guard let all = rows.allIfReadable(BookLayoutRow.self) else { return nil }
         let names = Set(all.compactMap(\.row.shelfCoverImageFileName))
         let store = coverSourceStore
-        return Task { await FileSystem.run(urgency: .soon) { _ in store.sweepOrphans(keeping: names) } }
+        return Task { await FileSystem.run(urgency: .soon) { access in store.sweepOrphans(keeping: names, access: access) } }
     }
 
     /// 本に含まれる既存ページを表紙にする。displayNameはsetCoverPageKeyと同じ扱い

@@ -537,7 +537,7 @@ struct QooViewerApp: App {
         let reset = PendingStoreReset(defaults: defaults, storeURL: storeURL, folders: folders, replaceBackups: replaceBackups)
         let done = DispatchSemaphore(value: 0)
         FileSystem.submit { access in
-            TemporaryFileStore.removeSessionDirectory(sessionDirectory)
+            access.removeTemporaryItemsOfThisLaunch(sessionDirectory)
             reset?.removeFiles(access)
             done.signal()
         }
@@ -575,13 +575,13 @@ struct QooViewerApp: App {
             // 同じ範囲)。以前はこの経路にだけ入っておらず、終了前に落ちた場合の全削除では残っていた
             // (元画像は参照を失って隔離されるだけで、30日間ディスクに残る)。
             for folder in full.folders {
-                folder.removeAll()
+                folder.removeAll(using: access)
             }
             // 「置き換える」の退避の記録(ReplaceBackupJournal)も消す(2026-09-14、ユーザー判断)。記録が消えると、途中で落ちて
             // 隠しフォルダ(.qooViewer-replace-<UUID>/)に残った元の項目は次の起動で戻されず、知らされもしない。それでも
             // 「このアプリが保存したすべて」に含める。予約時(ResetDataSettingsView.performReset)には消さない ――
             // 終了までの間に走る置き換えが記録を必要とするため。AppStores.init でこれを済ませてから ReplaceBackupRecovery が走る。
-            full.replaceBackups.folder.remove(full.replaceBackups.name)
+            full.replaceBackups.folder.remove(full.replaceBackups.name, using: access)
         }
 
         /// 予約を取り下げる(ファイルを消し終えてから ―― 途中で終わったら次の起動でやり直せるように)。
@@ -2745,14 +2745,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isLaunchingToOpenDocuments = true
         // 本を渡されての起動なら SwiftUI が作る主ウインドウを見せないよう、いったん透明にする(hideLaunchWindowWhenShown)。
         hideLaunchWindowWhenShown()
-        // 前回までの起動が残した一時ファイル(入れ子の書庫の展開物)を片付ける。
-        // ディレクトリの走査を伴うので、起動の邪魔をしないようメインスレッドの外で行う
-        // (TemporaryFileStoreの型コメント参照)。
-        // FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-        Task {
-            await FileSystem.run(urgency: .soon) { _ in TemporaryFileStore.removeStaleSessionDirectories() }
-        }
-        // ボリュームの表示名を読み、着脱の知らせの購読を始める(メインの外で。パスバー・ウインドウのタイトルは読み終えるまで綴りの名前)。
+        // 窓口の起動時の準備(メインの外で): 前回までの起動が残した一時の項目(入れ子の書庫の展開物)を片付け、ボリュームの表示名を読み、
+        // 着脱の知らせの購読を始める(パスバー・ウインドウのタイトルは読み終えるまで綴りの名前)。
         Task { await FileSystem.prepareAtLaunch() }
         UserDefaults.standard.register(defaults: [
             "NSInitialToolTipDelay": 200,

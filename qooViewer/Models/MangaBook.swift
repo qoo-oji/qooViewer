@@ -156,13 +156,8 @@ struct MangaBook: Identifiable, Hashable {
     /// 入れ子の書庫を一時フォルダへ書き出したものを開いた本か(サイドパネルの中身ブラウザの「新しい本として開く」。
     /// `BookContentsBrowserState.resolveImageClick`)。パスはこの起動の間しか無いので、保存データ・履歴・前回の本・メタデータに
     /// 残してはいけない(2026-09-22 の監査: 以前は普通の本として記録し、UUID の名前のメタデータの行や開けない履歴が残った)。
-    var isTemporaryCopy: Bool { Self.isTemporaryCopy(sourceURL) }
-
-    /// `url` が一時フォルダに書き出した入れ子の書庫(またはその中)か。本が出来上がる前(開く要求の URL)にも使う
-    /// (`AppState.open` のページ一覧キャッシュの判定)。
-    static func isTemporaryCopy(_ url: URL) -> Bool {
-        PlaceKey(url).isAtOrUnder(PlaceKey(TemporaryFileStore.sessionDirectory))
-    }
+    /// 判定は窓口(`FileSystem.isTemporaryItem`。本が出来上がる前の開く要求の URL にも同じものを使う)。
+    var isTemporaryCopy: Bool { FileSystem.isTemporaryItem(sourceURL) }
 
     /// シークレットフォルダ(`SecretFolderStore`)の中の本か。**開いた時点の値**で、`AppState.open` が読み込んだ直後に入れる
     /// (表示している間に一覧が変わっても揺れない ―― 次に開いたときから効く。利用者の決定 2026-10-03)。

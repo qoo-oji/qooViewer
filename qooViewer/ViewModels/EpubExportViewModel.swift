@@ -12,7 +12,7 @@ final class EpubExportViewModel: BookExportViewModel {
     /// ユーザー要望: EPUB出力時のカバー画像を選択・変更できるようにしたい。
     override var supportsCoverSelection: Bool { true }
 
-    override func export(_ prepared: PreparedBook, to destinationURL: URL) async throws {
+    override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
         var input = EpubExportInput(
             book: prepared.book,
             pageOrderOverride: prepared.pageOrderOverride,
@@ -40,6 +40,6 @@ final class EpubExportViewModel: BookExportViewModel {
             renumberImagesSequentially: renumberImagesSequentially, includeExcludedPages: includeExcludedPages
         )
         input.pageRotations = prepared.pageRotations
-        try await EpubExporter.export(input, options: options, to: destinationURL)
+        try await EpubExporter.export(input, options: options, to: destination)
     }
 }

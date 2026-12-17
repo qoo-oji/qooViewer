@@ -68,7 +68,7 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
 
     /// 「同じかもしれない」の鍵 ―― 場所の鍵に、大文字小文字を畳む同値を足したもの。大文字小文字を区別しないボリューム(APFS の既定)
     /// では本当に同じ項目だが、区別するボリュームでは別の項目なので、**一致したら実体で確かめる前提**の問いにだけ使う
-    /// (ファイル操作の重なり・開いている本の保護。`FileOperationService.comparisonKey` の規則をそのまま引き取った)。
+    /// (ファイル操作の重なり・開いている本の保護。`FileItems.comparisonKey` の規則をそのまま引き取った)。
     /// 畳んだ結果は形が変わるので、畳んでから NFC にそろえる(`FileNameValidation.foldedForComparison` と同じ順)。
     struct Candidate: Hashable, Sendable {
         let value: String

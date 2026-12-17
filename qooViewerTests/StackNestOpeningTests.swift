@@ -658,7 +658,7 @@ struct StackNestOpeningTests {
 private final class ExportListViewModel: BookExportViewModel {
     override var format: BookExportFormat { .cbz }
     private(set) var writtenCount = 0
-    override func export(_ prepared: PreparedBook, to destinationURL: URL) async throws { writtenCount += 1 }
+    override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws { writtenCount += 1 }
 }
 
 /// 覗き窓が呼ばれたスレッドの記録。

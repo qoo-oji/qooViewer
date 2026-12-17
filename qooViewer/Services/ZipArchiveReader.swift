@@ -227,37 +227,6 @@ nonisolated final class ZipArchiveReader: ArchiveReading {
         return (nil, ZipDOSTime.localDate(fromZIPFoundation: entry.fileAttributes[.modificationDate] as? Date))
     }
 
-    /// ArchiveReading.extract(at:to:maxByteCount:)のzip実装(プロトコル側のコメント参照)。
-    /// ZIPFoundationのconsumer版extractは、伸長したチャンクを順にクロージャへ渡す
-    /// (Archive+Reading.swift参照)ため、エントリの大きさに関わらずメモリのピークは
-    /// バッファ1つぶんに収まる。
-    ///
-    /// 以前は`extract(_:to:)`(ライブラリがファイルへ直接書く版)だったが、それだと書き出した
-    /// 量を数えられず、索引が嘘をついている書庫を上限で止められなかった(監査で指摘)。
-    /// チャンクごとに累計を数え、上限を超えた時点でthrowして伸長を打ち切る。書きかけの
-    /// ファイルは残さない。CRC は照合されない(readEntry のコメント)。
-    func extract(at path: String, to url: URL, maxByteCount: Int) throws {
-        guard let entry = entryByCorrectedPath[path] else { throw ArchiveReaderError.entryNotFound }
-        guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
-            throw ArchiveReaderError.cannotOpen
-        }
-        do {
-            let handle = try FileHandle(forWritingTo: url)
-            defer { try? handle.close() }
-            var writtenByteCount = 0
-            // 1MB 単位で書く(rar / 7z の reader と同じ桁。以前は既定の 16KB で、16KB ごとに write の呼び出しが 1 回 ―― 2026-10-05 の
-            // 効率の監査 C3)。CRC は計算させない(readEntry のコメント)。
-            _ = try archive.extract(entry, bufferSize: 1 << 20, skipCRC32: true) { chunk in
-                writtenByteCount += chunk.count
-                guard writtenByteCount <= maxByteCount else { throw ArchiveReaderError.entryTooLarge }
-                try handle.write(contentsOf: chunk)
-            }
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            throw error
-        }
-    }
-
     /// セントラルディレクトリが持つ非圧縮サイズをそのまま返す(展開は伴わない)。
     func entryUncompressedSize(at path: String) -> Int64? {
         guard let entry = entryByCorrectedPath[path] else { return nil }

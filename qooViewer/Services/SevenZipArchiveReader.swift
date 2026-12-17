@@ -161,29 +161,4 @@ nonisolated final class SevenZipArchiveReader: ArchiveReading {
     /// 表示には使わない。
     var folderStreamRestartCount: Int { archive.folderStreamRestartCount }
 
-    /// ArchiveReading.extract(at:to:maxByteCount:)の7z実装(プロトコル側のコメント参照)。
-    ///
-    /// フォークの`read(entry:chunkSize:)`でチャンクごとにファイルへ書き出す。RarArchiveReaderと
-    /// 同じく、書き出した量を数えて上限を超えた時点で打ち切り、失敗時は書きかけを残さない。
-    /// クロージャの中で投げられるので、rarのような「エラーを控えてcancel」の迂回は要らない。
-    func extract(at path: String, to url: URL, maxByteCount: Int) throws {
-        guard let entry = entryByPath[path] else { throw ArchiveReaderError.entryNotFound }
-        guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
-            throw ArchiveReaderError.cannotOpen
-        }
-        do {
-            let handle = try FileHandle(forWritingTo: url)
-            defer { try? handle.close() }
-            var writtenByteCount = 0
-            try archive.read(entry: entry, chunkSize: 1 << 18) { chunk in
-                writtenByteCount += chunk.count
-                guard writtenByteCount <= maxByteCount else { throw ArchiveReaderError.entryTooLarge }
-                try handle.write(contentsOf: Data(chunk))
-                return true
-            }
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            throw error
-        }
-    }
 }

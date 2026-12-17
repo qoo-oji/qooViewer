@@ -101,7 +101,7 @@ nonisolated enum PDFExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: PDFExportInput, options: PDFExportOptions, to destinationURL: URL) async throws {
+    @concurrent static func export(_ input: PDFExportInput, options: PDFExportOptions, to destination: WriteTarget) async throws {
         let excludedKeys: Set<String> = options.includeExcludedPages
             ? []
             : Set(input.pageOverrides.filter { $0.value == .excluded }.map(\.key))
@@ -255,15 +255,13 @@ nonisolated enum PDFExporter {
             if let context {
                 pdfContext = context
             } else {
-                // 既存の書き出し先の確かめと削除は FileSystem の上で(2026-10-11 の規約監査)。ページを描く CGContext はその場で書くので、
-                // 描画と一緒にこのタスクの上に残る(docs/08「共通の流れ」)。
-                await FileSystem.run { _ in
-                    if FileManager.default.fileExists(atPath: destinationURL.path) {
-                        try? FileManager.default.removeItem(at: destinationURL)
-                    }
-                }
+                // 書き出し先はいつも窓口が払い出したばかりの一時の項目(`BookExportViewModel.write` ―― `TemporaryKind.forPlacing`)なので、
+                // 消しておく既存のファイルは無い(段 5 までは在れば消していた)。ページを描く CGContext はその場で書くので、描画と一緒に
+                // このタスクの上に残る(docs/08「共通の流れ」)。
+                // 書かせる枠組み(CGPDFContext)へは、書き先の許可を握った URL で(表 3 の frameworkURL の書く側)。
+                let target = FileSystem.frameworkURL(writingTo: destination)
                 guard let created = CGContext(
-                    destinationURL as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary
+                    target.url as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary
                 ) else {
                     throw PDFExportError.creationFailed
                 }
@@ -321,7 +319,7 @@ nonisolated enum PDFExporter {
                 for: input.forcedDisplayMode, direction: input.readingDirection
             )
         )
-        try await FileSystem.run { _ in try PDFCatalogAugmenter.apply(augmentation, to: destinationURL) }
+        try await FileSystem.run { access in try PDFCatalogAugmenter.apply(augmentation, to: destination, access: access) }
     }
 
     /// ブックマーク一覧を、CGPDFContextSetOutlineが受け取る形式のCFDictionary木へ変換する

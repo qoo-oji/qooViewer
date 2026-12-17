@@ -6,7 +6,7 @@ import Foundation
 /// ■ 何が起きるか
 /// `.replace` は健康なファイルを書き潰さないよう、**既存の項目を同じフォルダの
 /// `.qooViewer-replace-<UUID>/<元の名前>` へ退避してから書く**。書き終えたら退避をゴミ箱へ、失敗したら元へ戻す
-/// (FileOperationService.checkConflict / carry)。その間に落ちると元の項目は隠しフォルダの中に残り、
+/// (FileItems.checkConflict / carry)。その間に落ちると元の項目は隠しフォルダの中に残り、
 /// Finder にもこのアプリにも見えない ―― 利用者から見れば**ファイルが消えた**。
 /// 別ボリュームへ大きなファイルを置き換えで書くなら、この窓は分単位で開いたままになる。
 ///
@@ -54,23 +54,23 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     // MARK: - 記録
 
     /// **退避を作る直前に呼ぶ。** 作った後に書くと、その間に落ちたら記録が無い。
-    func record(backup: URL, target: URL) {
+    func record(backup: URL, target: URL, access: borrowing FileAccess) {
         let entry = Entry(backupPath: backup.path, targetPath: target.path)
-        mutate { entries in
+        mutate(access: access) { entries in
             entries.removeAll { $0.backupPath == entry.backupPath }
             entries.append(entry)
         }
     }
 
     /// 退避を片付け終えたら呼ぶ(ゴミ箱へ送った / 元へ戻した / 消した / そもそも作れなかった)。
-    func forget(backup: URL) {
-        mutate { entries in entries.removeAll { $0.backupPath == backup.path } }
+    func forget(backup: URL, access: borrowing FileAccess) {
+        mutate(access: access) { entries in entries.removeAll { $0.backupPath == backup.path } }
     }
 
     /// いま記録されている件数。**検証のための口**(「退避を作る前に記録している」は、書いている最中に
     /// 覗く以外に確かめようがない)。
-    func pendingBackupCount() -> Int {
-        load().count
+    func pendingBackupCount(access: borrowing FileAccess) -> Int {
+        load(access: access).count
     }
 
     // MARK: - 起動時の復旧
@@ -80,7 +80,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     /// **元の場所に何も無いときだけ戻す。** 何かあるなら「書き込みは実は済んでいた(新しい内容)」か
     /// 「利用者が後から別のものを置いた」で、どちらも上書きしてはならない。退避を残したまま `orphaned` で報告する。
     func recoverAll(access: borrowing FileAccess) -> [Outcome] {
-        let entries = load()
+        let entries = load(access: access)
         guard !entries.isEmpty else { return [] }
         let locale = AppLanguage.currentLocale
         let mounts = FileSystem.volumes()
@@ -111,7 +111,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
                 outcomes.append(.alreadyClean)
                 continue
             }
-            if FileOperationService.itemExists(at: target) {
+            if FileItems.itemExists(at: target) {
                 outcomes.append(.orphaned(
                     backup: backup, target: target,
                     reason: String(localized: "An item with the same name already exists.", language: locale)
@@ -119,7 +119,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
                 survivors.append(entry)
                 continue
             }
-            let code = FileOperationService.exclusiveRename(from: backup, to: target)
+            let code = FileItems.exclusiveRename(from: backup, to: target)
             if code == 0 {
                 Self.removeHolderIfEmpty(holder)
                 outcomes.append(.restored(target: target))
@@ -131,7 +131,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
         // **自分が処理した記録だけを取り除く。** 丸ごと差し替えると、復旧の間(ネットワークなら遅い)に
         // 新しい「置き換える」が書いた記録を消してしまう(qooLibrary で監査により発見)。
         let survivorSet = Set(survivors)
-        mutate { current in
+        mutate(access: access) { current in
             current.removeAll { entries.contains($0) && !survivorSet.contains($0) }
         }
         return outcomes
@@ -157,7 +157,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     /// 退避用の隠しフォルダ(`.qooViewer-replace-<UUID>`)が空なら消す。rmdir は中身があれば失敗するので、
     /// 利用者のファイルを巻き込むことはない。
     static func removeHolderIfEmpty(_ holder: URL) {
-        guard holder.lastPathComponent.hasPrefix(FileOperationService.replaceHolderPrefix) else { return }
+        guard holder.lastPathComponent.hasPrefix(FileItems.replaceHolderPrefix) else { return }
         rmdir(holder.path)
     }
 
@@ -165,40 +165,40 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     //
     // 壊れていたら空として扱い、**元のファイルは退避して残す**(中身は利用者のファイルの居場所そのもの)。
 
-    private func load() -> [Entry] {
+    private func load(access: borrowing FileAccess) -> [Entry] {
         lock.lock()
         defer { lock.unlock() }
-        return loadLocked()
+        return loadLocked(access: access)
     }
 
-    private func loadLocked() -> [Entry] {
+    private func loadLocked(access: borrowing FileAccess) -> [Entry] {
         guard let data = document.read() else { return [] }
         guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
             // 読めない記録は写しを隣に残す(規則の settings.json と同じ形。段 10、計画の表 2 の 3 ―― 以前は
             // `<名前>.corrupt-<UUID>` へ移した)。元のファイルは次の書き込みで上書きされ、空なら消える。
-            _ = document.folder.keepAside(document.name)
+            _ = document.folder.keepAside(document.name, using: access)
             return []
         }
         return entries
     }
 
-    private func mutate(_ change: (inout [Entry]) -> Void) {
+    private func mutate(access: borrowing FileAccess, _ change: (inout [Entry]) -> Void) {
         lock.lock()
         defer { lock.unlock() }
-        var entries = loadLocked()
+        var entries = loadLocked(access: access)
         change(&entries)
-        saveLocked(entries)
+        saveLocked(entries, access: access)
     }
 
-    private func saveLocked(_ entries: [Entry]) {
+    private func saveLocked(_ entries: [Entry], access: borrowing FileAccess) {
         // 空になったらファイルごと消す(起動時の読み込みが「無い」で終わる)。
         guard !entries.isEmpty else {
-            document.folder.remove(document.name)
+            document.folder.remove(document.name, using: access)
             return
         }
         // 書けなくても操作は止めない。**記録は保険であって目的ではない。**
         guard let data = try? JSONEncoder().encode(entries) else { return }
         // 置き換えの退避はファイル操作を戻すための記録で、本の痕跡ではない(常に `.kept` ―― 要求 Q38)。
-        try? document.folder.write(data, as: document.name, recording: .kept)
+        try? document.folder.write(data, as: document.name, recording: .kept, using: access)
     }
 }

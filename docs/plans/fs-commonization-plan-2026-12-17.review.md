@@ -248,3 +248,17 @@
 | 4 表紙の最初の画像の探しで、lstat に失敗した名前も数える | レアケース(readdir と lstat の間に消えた項目だけ)。一覧の読み方を 1 つに揃えた結果(ツリーの三角の確かめと同じ決まり) | 採らない | 消えた画像を表紙に選んでも描けないだけで、次の読み直しで直る。分岐を足さない(CLAUDE.md の rare-case branches) |
 | 5 自動リネームの写しが取り消しで途中までになる | 現実性: 取り消されるのは止めたときだけで、止めると世代が変わり、走査の結果は名前の変更に使われない(`AutoRenameService` の `guard isCurrent(generation)`) | 採らない | なし |
 | (自分の点検)`volumeDetails` が読み取り専用か・上限だけを見る所でも毎回 ForImportantUsage を問い合わせていた(1 回 約 15 ms、段 4 で 1 つの口にまとめたときに入った) | 速さ(要求 Q02 の速度) | 直した | 空き容量を別の口 `availableCapacity(of:)` に分けた(表 3)。答えは同じ |
+
+## 段 5 の実装の照合(2026-12-18)
+
+| 指摘 | 仕様か・ユーザーデータか・現実的か・既存か | 採否 | 直し |
+|---|---|---|---|
+| 1 Finder のタグの書き込みの失敗の文が、伺う前に変わっている(名前の無い errno だけでなく EPERM→EACCES・ENOTEMPTY→EBUSY・ENOTDIR→ENOENT・EDQUOT→ENOSPC の文にもなる) | 仕様(見える文言。表 7 で「段 5 で伺う」と決めてあった) | 伺った(2026-12-18、依頼者「A」) | 今のまま(窓口の失敗の意味の代表の errno の文)。表 2 の 20 に書いた |
+| 2 表紙の書き出しだけが一時の項目の URL をそのまま ZIPFoundation の `.create` へ渡している | 仕様(表 3 の frameworkURL の行・表 1 の 8) | 採る | `FileSystem.frameworkURL(writingTo:)` を通す(本の書き出しの `ExportArchiveWriter.create` と同じ形) |
+| 3 `recoverAtLaunch` の口が無く、アラートと文言が窓口のフォルダへ入っている | 仕様(表 1 の 2・表 3 の recoverAtLaunch) | 採る | `FileItems.recoverAtLaunch(journal:)` を足し、知らせの `ReplaceBackupRecovery` は `Services/FileOperations/` へ戻した。テスト `putsBackAnItemLeftBehind` は口で戻す |
+| 4 失敗の文言を値の型と一緒に窓口へ移している | 仕様(表 1 の 2) | 採る | `FileOperationError.errorDescription`・`PosixFailure`・`protectedLocationName` を機能の側の `Services/FileOperations/FileOperationErrorText.swift` へ分けた(中身は同じ) |
+| 5 出力先に残った一時ファイルの片付けが `forPlacing` の中ではなく本の書き出しだけで走り、`zip` も対象 | 既存(片付けは以前も本の書き出しだけ)。`temporaryFile` の中へ入れると、片付けを待つ期限(`temporarySweepLimit`、2026-10-25 の監査 #13)が掛からず応答しない出力先で止まる | 採らない(表 3 の注記を直す) | 表 3 の temporaryFile の行に、今の形とその理由・`zip` を足した理由(表紙の書き出しも同じ名前の頭で宛先の隣に作るようになった)を書いた |
+| 6 圧縮の作業フォルダを空か確かめずに rmdir している | 仕様(`.claude/rules/home-collections-file-browser.md` の exFAT で固まった件)。段 5 で入った形 | 採る | 作業フォルダの `removeIfEmpty`(`._` を消してから、readdir で空のときだけ rmdir)を足し、展開と圧縮の両方の終わりで使う |
+| 7 展開した項目の日時が `setInfo` を通らず、`WorkFolder.setModificationDate` という別の口がある | 仕様(表 3 の setInfo・CLAUDE.md の one entry point per operation) | 採る | `access.setInfo(_, ItemInfoChange(modified:))` へ替え、`setModificationDate` を外した |
+| 8 照合に渡した差分の後に `RemoveScope`・ロック・アクセス権の欄を外したが、表 3・表 6 が直っていない | 表の書き方 | 一部採る | 表 3 の remove・setInfo の行は段 5 の実装の注記で済んでいた。表 6 の「ロック(変更不可の印)」の行に残っていた `setInfoDatesAndFlags` を `setInfoDateAndTags` へ直した |
+

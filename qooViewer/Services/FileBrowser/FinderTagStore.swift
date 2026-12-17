@@ -149,7 +149,7 @@ nonisolated enum FinderTagStore {
         case let other: throw WriteError.unreadable(other)
         }
         guard let updated = edit.applied(to: current, localization: localization) else { return current }
-        try write(updated, to: target)
+        try write(updated, to: target, access: access)
         // 成功を返しても効いていないことがある(型コメント)。
         guard case .tags(let reread) = read(at: target, localization: localization, access: access),
               reread.map(\.name) == updated.map(\.name) else { throw WriteError.notApplied }
@@ -157,10 +157,10 @@ nonisolated enum FinderTagStore {
     }
 
     /// 一覧を丸ごと書く。
-    private static func write(_ tags: [FinderTag], to url: URL) throws {
+    private static func write(_ tags: [FinderTag], to url: URL, access: borrowing FileAccess) throws {
         if tags.isEmpty {
             do {
-                try (url as NSURL).setResourceValue([String](), forKey: .tagNamesKey)
+                try access.setInfo(url, ItemInfoChange(finderTagNames: []))
             } catch {
                 throw WriteError.failed(posixCode(of: error))
             }
@@ -172,25 +172,25 @@ nonisolated enum FinderTagStore {
         } catch {
             throw WriteError.failed(EINVAL)
         }
-        try setAttribute(tagsAttribute, [UInt8](data), of: url)
-        try syncFinderInfo(with: tags, of: url)
+        try setAttribute(tagsAttribute, data, of: url, access: access)
+        try syncFinderInfo(with: tags, of: url, access: access)
     }
 
     /// `FinderInfo` の色を、Finder と同じ「最後の色付きのタグの色」に揃える(レッド → ブルーの順で付けると 4 = ブルー。実測)。
-    private static func syncFinderInfo(with tags: [FinderTag], of url: URL) throws {
+    private static func syncFinderInfo(with tags: [FinderTag], of url: URL, access: borrowing FileAccess) throws {
         let color = tags.last(where: { $0.color != nil })?.color
         var info = [UInt8](repeating: 0, count: 32)
-        switch attribute(finderInfoAttribute, of: url) {
-        case .value(let bytes) where bytes.count == 32:
-            info = bytes
-        case .value, .absent:
+        switch access.extendedAttribute(finderInfoAttribute, of: url) {
+        case .success(let bytes?) where bytes.count == 32:
+            info = [UInt8](bytes)
+        case .success:
             // 色を付けないなら、無い属性をわざわざ作らない。
             if color == nil { return }
-        case .failure(let code):
-            throw WriteError.failed(code)
+        case .failure(let problem):
+            throw WriteError.failed(problem.representativeErrno)
         }
         let updated = FinderTagColor.settingFinderInfo(info, to: color)
-        if updated != info { try setAttribute(finderInfoAttribute, updated, of: url) }
+        if updated != info { try setAttribute(finderInfoAttribute, Data(updated), of: url, access: access) }
     }
 
     /// `NSURL` の失敗の理由(許可の外は `NSOSStatusErrorDomain` -5000 で返る。実測)。
@@ -205,37 +205,16 @@ nonisolated enum FinderTagStore {
 
     // MARK: - 拡張属性
 
-    // 読むのは窓口の `FileAccess.extendedAttribute`(2026-12-17 の段 4)。書いた後の `FinderInfo` の色を揃える所(`syncFinderInfo`)だけは、
-    // 読めなかった errno を書き込みの失敗の文(`strerror`)に出すので、書く口(`setExtendedAttribute`)を窓口へ移す段 5 まで自前の読み方のまま
-    // (計画の表 7)。
-    private enum AttributeResult {
-        case value([UInt8])
-        case absent
-        case failure(Int32)
-    }
+    // 読み書きは窓口(`FileAccess.extendedAttribute`・`setExtendedAttribute`。段 4・段 5)。失敗の文は今までどおり errno の文
+    // (`strerror`)で、窓口の失敗の意味(`ItemProblem`)の代表の errno から出す(`representativeErrno`)。段 5 からは OS の errno そのもの
+    // ではないので、EPERM は EACCES の文・ENOTEMPTY は EBUSY の文などになり、名前の付いていない errno(`E2BIG` など)は `EIO` の文になる
+    // (計画 fs-commonization の表 2 の 20。依頼者 2026-12-18「A」)。
 
-    /// 大きさを聞いてから読む(その間に伸びると `ERANGE` なので数回だけ聞き直す。Finder が同時に書きうる)。
-    private static func attribute(_ name: String, of url: URL) -> AttributeResult {
-        let path = url.path
-        for _ in 0..<4 {
-            let size = getxattr(path, name, nil, 0, 0, 0)
-            if size < 0 {
-                let code = errno
-                return code == ENOATTR ? .absent : .failure(code)
-            }
-            if size == 0 { return .value([]) }
-            var buffer = [UInt8](repeating: 0, count: size)
-            let got = getxattr(path, name, &buffer, size, 0, 0)
-            if got >= 0 { return .value(Array(buffer[0..<got])) }
-            let code = errno
-            if code == ENOATTR { return .absent }
-            if code != ERANGE { return .failure(code) }
+    private static func setAttribute(_ name: String, _ bytes: Data, of url: URL, access: borrowing FileAccess) throws {
+        do {
+            try access.setExtendedAttribute(name, bytes, of: url)
+        } catch {
+            throw WriteError.failed(error.representativeErrno)
         }
-        return .failure(ERANGE)
-    }
-
-    private static func setAttribute(_ name: String, _ bytes: [UInt8], of url: URL) throws {
-        let result = setxattr(url.path, name, bytes, bytes.count, 0, 0)
-        if result != 0 { throw WriteError.failed(errno) }
     }
 }

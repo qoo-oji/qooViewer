@@ -36,7 +36,7 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
     /// いちばん長い名前(NFC に直した UTF-8 のバイト数 ―― `FileOperationPreflight.nameBytesAtDestination`。SMB の名前長の検査用)。
     let longestName: (name: String, item: URL)?
 
-    /// - Parameter mayClone: false ならクローンできる宛先でも数える(FileOperationService の `allowsCloning` ―― テスト用)。
+    /// - Parameter mayClone: false ならクローンできる宛先でも数える(FileItems の `allowsCloning` ―― テスト用)。
     init(
         sink: ProgressSink?, items: [URL], destination: URL, writesNoBytes: Bool, mayClone: Bool = true, access: borrowing FileAccess
     ) {
@@ -338,7 +338,9 @@ nonisolated enum MoveVerification {
 
     private static let windowSize = 64 * 1024
 
-    /// 読めない等で判定できなければ true(一致とみなす)。
+    /// 読めない等で判定できなければ true(一致とみなす)。中身の窓は窓口の素の読み(`LocalFileSource`、pread)で読む ―― 読み込み層
+    /// (`FileSystem.openForReading`)は通さない: 各窓を 1 回読むだけで読み直しの得が無く、開くたびの空きの確かめ(約 15 ms)で、
+    /// ネットワーク上のコピー 1 ファイルにつき約 30 ms 遅くなった(2026-12-18 の実測、依頼者の判断。以前は素の `FileHandle`)。
     static func looksIdentical(source: URL, destination: URL) -> Bool {
         let values = try? source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         if values?.isSymbolicLink == true { return true }
@@ -350,20 +352,15 @@ nonisolated enum MoveVerification {
         guard let sourceSize = fileSize(source), let destinationSize = fileSize(destination) else { return true }
         guard sourceSize == destinationSize else { return false }
         guard sourceSize > 0,
-              let a = try? FileHandle(forReadingFrom: source),
-              let b = try? FileHandle(forReadingFrom: destination)
+              let a = try? LocalFileSource(url: source),
+              let b = try? LocalFileSource(url: destination)
         else { return true }
-        defer {
-            try? a.close()
-            try? b.close()
-        }
         let window = Int64(windowSize)
         let offsets = sourceSize <= window
             ? [UInt64(0)]
             : Array(Set([0, UInt64(sourceSize / 2 - window / 2), UInt64(sourceSize - window)])).sorted()
         for offset in offsets {
-            guard (try? a.seek(toOffset: offset)) != nil, (try? b.seek(toOffset: offset)) != nil,
-                  let left = try? a.read(upToCount: windowSize), let right = try? b.read(upToCount: windowSize)
+            guard let left = try? a.read(at: offset, count: windowSize), let right = try? b.read(at: offset, count: windowSize)
             else { return true }
             if left != right { return false }
         }
