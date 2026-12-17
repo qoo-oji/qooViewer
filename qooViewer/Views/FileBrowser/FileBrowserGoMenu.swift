@@ -220,16 +220,14 @@ struct FileBrowserGoToFolderSheet: View {
         let endsWithSlash = typed.hasSuffix("/")
         let parent = endsWithSlash ? target : target.deletingLastPathComponent()
         let prefix = endsWithSlash ? "" : target.lastPathComponent
-        let found = await FileSystem.run { (_: borrowing FileAccess) -> [URL] in
+        let found = await FileSystem.run { (access: borrowing FileAccess) -> [URL] in
             guard !DirectoryProbe.isPrivacyProtected(parent), !FileSystem.volumes().traits(of: parent).mayStall else { return [] }
-            guard let names = try? FileManager.default.contentsOfDirectory(
-                at: parent, includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey], options: [.skipsHiddenFiles]
-            ) else { return [] }
-            return names.filter { url in
-                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-                return values?.isDirectory == true && values?.isPackage != true
-                    && (prefix.isEmpty || url.lastPathComponent.lowercased().hasPrefix(prefix.lowercased()))
+            guard let items = try? access.list(parent, ListOptions(), [.kind, .package]) else { return [] }
+            return items.filter { item in
+                item.info.kind == .folder && item.info.isPackage != true
+                    && (prefix.isEmpty || item.name.lowercased().hasPrefix(prefix.lowercased()))
             }
+            .map(\.url)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             .prefix(50).map { $0 }
         }
@@ -249,11 +247,9 @@ struct FileBrowserGoToFolderSheet: View {
         checkTask = Task {
             // 移る先は**ディスク上の名前の書き方**に直す(2026-10-10。大小文字・正規化が違う書き方のままだと、同じフォルダの
             // ツリーの行と別物になる ―― `FileBrowserListing.onDiskSpelling` のコメント)。
-            let folder = await FileSystem.run { (_: borrowing FileAccess) -> URL? in
-                var isDirectory: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory), isDirectory.boolValue
-                else { return nil }
-                return ItemFacts.onDiskSpelling(target)
+            let folder = await FileSystem.run { (access: borrowing FileAccess) -> URL? in
+                guard (try? access.info(target, followingLinks: true, [.kind]).get())?.kind == .folder else { return nil }
+                return ItemFacts.onDiskSpelling(target, access: access)
             }
             isChecking = false
             // 確かめている間に「キャンセル」された・シートが消えたら移動しない(2026-10-04 の監査 FBU-6。以前は取り消しも

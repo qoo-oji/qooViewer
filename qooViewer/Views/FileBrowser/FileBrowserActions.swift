@@ -246,8 +246,8 @@ final class FileBrowserActions {
         // 新しいタブ・ウインドウはこの窓の本と競わないので、開く意図は取らない(SidePanelView.resolve と同じ)。札の「中止」だけを見る。
         let wait = appState.beginOpenWait()
         Task { @MainActor [weak appState, weak launchCoordinator] in
-            let answer = await FileSystem.run { _ in
-                ExternalOpenPreparation.prepareForNewWindow([url], order: order, locale: locale)
+            let answer = await FileSystem.run { access in
+                ExternalOpenPreparation.prepareForNewWindow([url], order: order, locale: locale, access: access)
             }
             appState?.endOpenWait(wait)
             guard appState?.isOpenWaitCancelled(wait) != true, let launchCoordinator else { return }
@@ -597,7 +597,7 @@ final class FileBrowserActions {
         // リンクの先を解く間にこの窓で別の本が頼まれたら、解けた先の本で置き換えない(R6-2 と同じ。AppState.OpenIntent)。
         let intent = appState?.beginOpenIntent()
         return Task { [weak self] in
-            let target = await FileSystem.run { _ in FileBrowserLinkResolver.openingTargetInfo(of: link) }
+            let target = await FileSystem.run { access in FileBrowserLinkResolver.openingTargetInfo(of: link, access: access) }
             guard let self else { return }
             self.state?.noteLinkTarget(target, for: entry)
             guard let target, target.exists else {
@@ -664,7 +664,7 @@ final class FileBrowserActions {
     /// フォルダを分けた本も本としたが、画像入りのフォルダを 1 つ持つだけの棚のフォルダ・ボリュームまで本として開いた(ツリーの Return は
     /// 2026-09-30 に同じ理由で規則 1 だけにしていた。`openTreeRow`)。章のフォルダの本は「本として開く」(⌥)で開く。
     private nonisolated static func isImageFolder(_ url: URL) async -> Bool {
-        await FileSystem.run { _ in DirectoryBrowser.directlyContainsImageFile(url) }
+        await FileSystem.run { access in DirectoryBrowser.directlyContainsImageFile(url, access: access) }
     }
 }
 

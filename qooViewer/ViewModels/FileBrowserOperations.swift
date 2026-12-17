@@ -48,7 +48,7 @@ final class FileBrowserOperations: ObservableObject {
     /// ゴミ箱の有無の判定。FileSystem の上で呼ばれる。
     var hasTrash: @Sendable (URL) -> Bool = { TrashAvailability.hasTrash(for: $0) }
     /// 移動する項目を、取り消しで元のフォルダへ戻せるか。FileSystem の上で呼ばれる。
-    var canPutBack: @Sendable (URL) -> Bool = { FileBrowserOperations.canPutBack($0) }
+    var canPutBack: @Sendable (URL, borrowing FileAccess) -> Bool = { FileBrowserOperations.canPutBack($0, access: $1) }
     /// 帯を出すまでの猶予(一瞬で終わる操作で帯がちらつかないように)。
     var activityRevealDelay: Duration = .milliseconds(400)
     /// ビューアで開いている本のパス(`MangaBook.pathsInUse`。全ウインドウ・全タブのぶん)。ペインが繋ぐ。
@@ -318,9 +318,9 @@ final class FileBrowserOperations: ObservableObject {
             var unlocksMovers = false
             if !movers.isEmpty {
                 let candidates = movers
-                let locked = await FileSystem.run { _ in
+                let locked = await FileSystem.run { access in
                     let mounts = FileSystem.volumes()
-                    return candidates.filter { FileOperationService.movingIsBlockedByLock($0, to: folder, mounts: mounts) }
+                    return candidates.filter { FileOperationService.movingIsBlockedByLock($0, to: folder, mounts: mounts, access: access) }
                 }
                 if !locked.isEmpty {
                     switch await self.asking(openBookCheck: movers, { await $0.confirmLockedItems(locked, totalCount: movers.count + copies.count, action: .move) }) ?? .stop {
@@ -342,7 +342,7 @@ final class FileBrowserOperations: ObservableObject {
             if !movers.isEmpty {
                 let canPutBack = self.canPutBack
                 let candidates = movers
-                let stranded = await FileSystem.run { _ in candidates.filter { !canPutBack($0) } }
+                let stranded = await FileSystem.run { access in candidates.filter { !canPutBack($0, access) } }
                 if !stranded.isEmpty {
                     switch await self.asking(openBookCheck: movers, { await $0.confirmIrreversibleMove(of: stranded, totalCount: movers.count + copies.count) }) ?? .stop {
                     case .move:
@@ -428,9 +428,9 @@ final class FileBrowserOperations: ObservableObject {
             // ボリュームそのもの・ボリュームがマウントされているフォルダは、確認を出す前に断る(2026-09-23 の 3 回目の監査の高 1。
             // 画面は淡色にしている ―― `FileBrowserActions.canChange`。消すエンジンも断る)。ゴミ箱の無い共有のマウントポイントを
             // 「ゴミ箱に入れる」も、ここで止まる。
-            let mountPoints = await FileSystem.run { _ in
+            let mountPoints = await FileSystem.run { access in
                 let mounts = FileSystem.volumes()
-                return remaining.filter { FileOperationService.containsMountPoint($0, mounts: mounts) }
+                return remaining.filter { FileOperationService.containsMountPoint($0, mounts: mounts, access: access) }
             }
             if let volume = mountPoints.first {
                 self.presenter?.showProblem(FileBrowserProblem(
@@ -452,7 +452,13 @@ final class FileBrowserOperations: ObservableObject {
                 // 中のフォルダは、中身を全部消した後で「削除できませんでした」になり、フォルダだけが空で残った)。エンジンも消す前に断るが、
                 // 確認で「削除」を押させてから断るより先に知らせる。ゴミ箱へ送るほうは見ない(改名なので、許可が無ければ何も動かない)。
                 let deleting = urls
-                let refusal = await FileSystem.run { _ in deleting.lazy.compactMap(FileOperationService.removalRefusal(for:)).first }
+                let refusal = await FileSystem.run { (access: borrowing FileAccess) -> FileOperationError? in
+                    // 最初に断る 1 件で止める(`lazy` の閉包は逃げるので取っ手を捕まえられない ―― 素の繰り返しで書く)。
+                    for item in deleting {
+                        if let refusal = FileOperationService.removalRefusal(for: item, access: access) { return refusal }
+                    }
+                    return nil
+                }
                 if let refusal {
                     self.presenter?.showProblem(FileBrowserProblem(title: refusal.localizedDescription, message: "", presentation: .finderDialog))
                     return
@@ -503,9 +509,7 @@ final class FileBrowserOperations: ObservableObject {
         guard !isReadOnly else { return Task {} }
         return enqueue(title: String(localized: "Creating a New Folder…", language: AppLanguage.currentLocale)) { [weak self] in
             guard let self else { return }
-            let existing = await FileSystem.run { _ in
-                Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
-            }
+            let existing = await Self.names(in: folder) ?? []
             let name = FileNameValidation.untitledFolderName(existing: existing)
             let url = folder.appendingPathComponent(name, isDirectory: true)
             let command = CreateFolderCommand(url: url, fileOps: self.fileOps)
@@ -604,8 +608,8 @@ final class FileBrowserOperations: ObservableObject {
         // 何も変えていない「名前の変更」が取り消しに積まれた(2026-10-24 のレビュー、実機で再現)。
         if name == original { return nil }
         let target = url.deletingLastPathComponent().appendingPathComponent(name)
-        let taken = await FileSystem.run { _ in
-            FileOperationService.itemExists(at: target) && !FileOperationService.isSameEntry(url, target)
+        let taken = await FileSystem.run { access in
+            FileOperationService.itemExists(at: target) && !FileOperationService.isSameEntry(url, target, access: access)
         }
         if taken {
             await presenter?.reportNameTaken(name)
@@ -777,8 +781,8 @@ final class FileBrowserOperations: ObservableObject {
 
     /// フォルダの中の名前全部(隠しファイルを含む)。読めなければ nil。
     private nonisolated static func names(in folder: URL) async -> Set<String>? {
-        await FileSystem.run { _ in
-            (try? FileManager.default.contentsOfDirectory(atPath: folder.path)).map(Set.init)
+        await FileSystem.run { access in
+            (try? access.list(folder, ListOptions(includesHidden: true, childFailure: .fail))).map { Set($0.map(\.name)) }
         }
     }
 
@@ -1022,26 +1026,18 @@ final class FileBrowserOperations: ObservableObject {
     /// **POSIX の権限で書けないフォルダも戻せる扱い**(2026-09-14、計画 §4.14)。そこから項目を出すにはそのフォルダへの
     /// 書き込みが要るので移動そのものが「権限がありません」で断られ、尋ねると「移動」を選んだ直後に失敗を見せる二度手間になる。
     /// 尋ねるのは「POSIX では書けるのに `access` が断る」= サンドボックスの許可が無いときだけ。
-    nonisolated static func canPutBack(_ item: URL) -> Bool {
+    nonisolated static func canPutBack(_ item: URL, access: borrowing FileAccess) -> Bool {
         let parent = item.deletingLastPathComponent()
-        if (try? parent.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true { return true }
-        if access(parent.path, W_OK) == 0 { return true }
-        return !posixModeAllowsWrite(parent)
+        if access.volumeDetails(of: parent)?.isReadOnly == true { return true }
+        let info = try? access.info(parent, followingLinks: true, [.accessibility]).get()
+        if info?.isWritable == true { return true }
+        return !posixModeAllowsWrite(parent, access: access)
     }
 
     /// モードビットだけで見た、このプロセスがそのフォルダへ書けるか(ACL は見ない ―― ACL が許すフォルダでは
     /// 尋ねずに移動し、取り消しが失敗しうるが、以前の動作に戻るだけ)。stat できなければ書ける扱い(尋ねる側に倒す)。
-    nonisolated static func posixModeAllowsWrite(_ folder: URL) -> Bool {
-        var info = stat()
-        guard stat(folder.path, &info) == 0 else { return true }
-        let uid = geteuid()
-        if uid == 0 { return true }
-        if info.st_uid == uid { return info.st_mode & S_IWUSR != 0 }
-        var groups = [gid_t](repeating: 0, count: Int(NGROUPS_MAX))
-        let count = getgroups(Int32(groups.count), &groups)
-        let isMember = info.st_gid == getegid() || (count > 0 && groups.prefix(Int(count)).contains(info.st_gid))
-        if isMember { return info.st_mode & S_IWGRP != 0 }
-        return info.st_mode & S_IWOTH != 0
+    nonisolated static func posixModeAllowsWrite(_ folder: URL, access: borrowing FileAccess) -> Bool {
+        (try? access.info(folder, followingLinks: true, [.permissions]).get())?.permissionsAllowWriting ?? true
     }
 
     /// カットの判定に使うパスの集合。**読み戻した URL は末尾の `/` などで `==` が外れる**(qooLibrary 実測)ので、

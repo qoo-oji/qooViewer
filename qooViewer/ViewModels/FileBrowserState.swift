@@ -651,12 +651,12 @@ final class FileBrowserState: ObservableObject {
         let folder = currentFolder
         let (protectedPrefixes, categoryPrefixes) = (linkTargetProtectedPrefixes, linkTargetCategoryPrefixes)
         linkTargetsTask = Task { [weak self] in
-            let resolved = await FileSystem.run { (_: borrowing FileAccess) -> [(key: String, target: FileBrowserLinkResolver.Target?)] in
+            let resolved = await FileSystem.run { (access: borrowing FileAccess) -> [(key: String, target: FileBrowserLinkResolver.Target?)] in
                 pending.map { item in
                     guard !Cancellation.isRequestedInCurrentScope else { return (item.key, nil) }
                     return (item.key, FileBrowserLinkResolver.backgroundTargetInfo(
                         of: item.url, currentFolder: folder, mountTable: mountTable,
-                        protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
+                        protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
                     ))
                 }
             }
@@ -727,9 +727,9 @@ final class FileBrowserState: ObservableObject {
     private var typeSelectBuffer = ""
     private var typeSelectLastInput: Date?
     private var scrollSerial = 0
-    private var watcher: FolderChangeWatcher?
+    private var watcher: FolderWatch?
     /// 見張っているフォルダを FSEvents が知らせてくる書き方で(`watchedFolderSpellings`)。
-    private var watchedFolderIDs: Set<PlaceKey> = []
+    private(set) var watchedFolderIDs: Set<PlaceKey> = []
     /// 読み込みの最中に FSEvents が変更を知らせた。読み終えたらもう一度読む(`handleChangedPaths` のコメント)。
     private var needsReloadAfterLoad = false
     private var preferenceObservation: AnyCancellable?
@@ -766,8 +766,8 @@ final class FileBrowserState: ObservableObject {
             ?? Self.defaultHiddenListColumns
         iconSize = (defaults.value(forKey: Keys.iconSize) as Double?)
             .map { Self.clamp(CGFloat($0), to: Self.iconSizeRange) } ?? Self.defaultIconSize
-        watcher = FolderChangeWatcher(onEvents: { [weak self] events in
-            // FSEvents 自身のキューから呼ばれる(FolderChangeWatcher.init のコメント)。
+        watcher = FileSystem.makeFolderWatch(onEvents: { [weak self] events in
+            // FSEvents 自身のキューから呼ばれる(FolderWatch.init のコメント)。
             Task { @MainActor [weak self] in self?.handleChangedPaths(events) }
         })
         observeSystem()
@@ -1075,10 +1075,10 @@ final class FileBrowserState: ObservableObject {
             var isWritable = true
             if let folder {
                 do {
-                    let listed = try await FileSystem.run { (_: borrowing FileAccess) -> ([FileBrowserEntry], Bool) in
-                        let read = try FileBrowserListing.entries(in: folder, includesHidden: includesHidden)
+                    let listed = try await FileSystem.run { (access: borrowing FileAccess) -> ([FileBrowserEntry], Bool) in
+                        let read = try FileBrowserListing.entries(in: folder, includesHidden: includesHidden, access: access)
                         let entries = Self.sameEntries(read, as: previousSorted) ?? sort.sorted(read)
-                        return (entries, (try? FileOperationPreflight.checkWritable(folder)) != nil)
+                        return (entries, (try? FileOperationPreflight.checkWritable(folder, access: access)) != nil)
                     }
                     outcome = .success(listed.0)
                     isWritable = listed.1
@@ -1088,7 +1088,9 @@ final class FileBrowserState: ObservableObject {
                     outcome = .failure(FileBrowserLoadError.classify(error, folder: folder))
                 }
             } else {
-                outcome = .success(await FileSystem.run { _ in sort.sorted(FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes())) })
+                outcome = .success(await FileSystem.run { access in
+                    sort.sorted(FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes(), access: access))
+                })
             }
             guard let self, self.generation == mine else { return }
             switch outcome {
@@ -1102,7 +1104,7 @@ final class FileBrowserState: ObservableObject {
                 // 表示していたフォルダが消えた(移動・削除・ボリュームを外した)。空の一覧に
                 // 「見つかりません」を出して止まるより、残っている祖先へ移るほうが次の操作に進める。
                 guard let folder else { return }
-                let ancestor = await FileSystem.run { _ in FileBrowserListing.nearestExistingAncestor(of: folder) }
+                let ancestor = await FileSystem.run { access in FileBrowserListing.nearestExistingAncestor(of: folder, access: access) }
                 guard self.generation == mine else { return }
                 self.move(to: Self.location(of: ancestor), selecting: nil)
             case .failure(let error):
@@ -1606,7 +1608,7 @@ final class FileBrowserState: ObservableObject {
     /// (そのフォルダの変更日が変わる。以前は日付と変更日順の並びが古いままだった ―― 実測。ツリーは 2026-09-17 に同じ件を直してある)。
     /// 中身の書き換えだけ(ダウンロードの途中など)では読み直さない。**イベントがあふれた知らせ**(`MustScanSubDirs`・取りこぼし)は、
     /// 表示中のフォルダの上でも下でも読み直す(個別のイベントが省かれているので、直下が変わっていないとは言えない)。
-    private func handleChangedPaths(_ events: [FolderChangeWatcher.Event]) {
+    private func handleChangedPaths(_ events: [FolderEvent]) {
         guard isVisible, Self.eventsRequireReload(events, ofFolderSpelledAs: watchedFolderIDs) else { return }
         if loadTask != nil, isLoading {
             needsReloadAfterLoad = true
@@ -1616,7 +1618,7 @@ final class FileBrowserState: ObservableObject {
     }
 
     /// FSEvents の知らせが、そのフォルダの一覧の読み直しを要るものか(`handleChangedPaths` のコメント)。
-    nonisolated static func eventsRequireReload(_ events: [FolderChangeWatcher.Event], ofFolderSpelledAs spellings: Set<PlaceKey>) -> Bool {
+    nonisolated static func eventsRequireReload(_ events: [FolderEvent], ofFolderSpelledAs spellings: Set<PlaceKey>) -> Bool {
         guard !spellings.isEmpty else { return false }
         return events.contains { event in
             let key = PlaceKey(path: event.path)
@@ -1644,31 +1646,35 @@ final class FileBrowserState: ObservableObject {
 
     /// FSEvents はリンクを解いた実際のパスで知らせる(`/var/…` は `/private/var/…`)。表示中のフォルダを、書いたままの鍵と
     /// リンクを解いた鍵の両方で持つ(`/private` の有無・データ側の頭の違いは場所の鍵が同じとみなす)。
-    /// ブロッキングしうる問い合わせ(リンクの解決)をするので、ネットワーク上のフォルダには使わない(そもそも見張らない)。
-    /// メインからは `resolvingLinks: false`(文字列だけで作れる書き方)で呼び、リンクを解いた書き方は `FileSystem` の上で求める
+    /// ブロッキングしうる問い合わせ(リンクの解決)をするので、メインでは解かない(ネットワーク上のフォルダも 2026-12-17 から見張るので、
+    /// 解くのは `FileSystem` の上 ―― 応答しない共有では答えが来るまで文字列だけの書き方で見比べる)。
+    /// メインからは取っ手なしの版(文字列だけで作れる書き方)で呼び、リンクを解いた書き方は `FileSystem` の上で取っ手を渡して求める
     /// (`updateWatcher`。2026-10-11 の規約監査)。
-    nonisolated static func watchedFolderSpellings(of folder: URL, resolvingLinks: Bool = true) -> Set<PlaceKey> {
-        var spellings: Set<PlaceKey> = [PlaceKey(folder)]
-        if resolvingLinks { spellings.insert(PlaceKey(ItemFacts.resolvingLinks(folder).reached)) }
-        return spellings
+    nonisolated static func watchedFolderSpellings(of folder: URL) -> Set<PlaceKey> {
+        [PlaceKey(folder)]
+    }
+
+    nonisolated static func watchedFolderSpellings(of folder: URL, access: borrowing FileAccess) -> Set<PlaceKey> {
+        watchedFolderSpellings(of: folder).union([PlaceKey(ItemFacts.resolvingLinks(folder, access: access).reached)])
     }
 
     /// FSEvents で今のフォルダを見張る。**見えている間だけ**(本を読んでいる間に見張っても、
     /// 戻ってきたときに読み直すので要らない)。
     ///
-    /// **ネットワーク上のフォルダは見張らない**(FSEvents はそこでは飛ばず、応答しない共有では `FSEventStreamCreate` が
-    /// 30 秒塞ぐ ―― FolderChangeWatcher の型コメント)。その代わりはアクティブ化とボリュームの着脱での読み直し。
+    /// **ボリュームの種類を問わず見張る**(2026-12-17 の段 4、計画の表 2 の 13 ―― 自動登録フォルダと同じ形)。以前はネットワーク上の
+    /// フォルダを見張らなかった(FSEvents はそこでは飛ばず、応答しない共有では `FSEventStreamCreate` が 30 秒塞ぐ ―― 作るのは窓口が
+    /// 待たずに行う。FolderWatch の型コメント)。届かない知らせの代わりは今と同じくアクティブ化とボリュームの着脱での読み直し。
     private func updateWatcher() {
         var paths: Set<String> = []
-        if isVisible, let currentFolder, !FileSystem.volumes().traits(of: currentFolder).mayStall {
+        if isVisible, let currentFolder {
             paths = [currentFolder.path]
             // リンクの解決はメインの外で(2026-10-11 の規約監査 ―― 以前はフォルダを移るたびにメインで解いていた。ネットワークの判定は
             // 解く前のパスなので、ネットワークボリュームを指すローカルのリンクを辿ると先で止まりえた)。解き終えるまでは文字列だけで
             // 作れる書き方で見比べ、解き終えて同じフォルダのままなら差し替える。
-            watchedFolderIDs = Self.watchedFolderSpellings(of: currentFolder, resolvingLinks: false)
+            watchedFolderIDs = Self.watchedFolderSpellings(of: currentFolder)
             let folder = currentFolder
             Task { [weak self] in
-                let spellings = await FileSystem.run { _ in Self.watchedFolderSpellings(of: folder) }
+                let spellings = await FileSystem.run { access in Self.watchedFolderSpellings(of: folder, access: access) }
                 guard let self, self.isVisible, self.currentFolder == folder else { return }
                 self.watchedFolderIDs = spellings
             }
@@ -1676,14 +1682,14 @@ final class FileBrowserState: ObservableObject {
             watchedFolderIDs = []
         }
         guard let watcher else { return }
-        // 一覧を読み始める前のイベント ID を起点に渡す(`FolderChangeWatcher.watch` のコメント。`move` / `activate` は読み込みを頼んだ
+        // 一覧を読み始める前の位置を起点に渡す(`FolderWatch.watch` のコメント。`move` / `activate` は読み込みを頼んだ
         // 同じ流れの中でここを呼ぶので、列挙はまだ始まっていない)。
-        let startingAt = paths.isEmpty ? nil : FSEventsGetCurrentEventId()
+        let startingAt = paths.isEmpty ? nil : FileSystem.currentWatchPosition()
         Task { await watcher.watch(paths, startingAt: startingAt) }
     }
 
     /// FSEvents はネットワークボリュームでは飛ばず、アプリが止められている間の変更も取りこぼしうる
-    /// (FolderChangeWatcherの型コメント)。アクティブになったときと、ボリュームの着脱でも読み直す。
+    /// (FolderWatch の型コメント)。アクティブになったときと、ボリュームの着脱でも読み直す。
     private func observeSystem() {
         let appActive = NotificationCenter.default
             .publisher(for: NSApplication.didBecomeActiveNotification)

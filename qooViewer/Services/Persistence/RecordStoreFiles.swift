@@ -10,13 +10,13 @@ nonisolated enum RecordStoreFiles {
     /// 消しても直らない失敗かを見分ける(QooViewerApp.modelContainer)。空きの閾値は、消して作り直す空のストアすら書けない量(大きくすると、
     /// 版が合わないなど空きと関係ない失敗でも、たまたま空きが少ないだけで「削除して続行」を出さなくなる ―― 直しのレビュー)。
     /// 起動の最初の 1 回だけで、置き場所はアプリのコンテナ(ローカル)。
-    static func storeFolderCannotBeWritten(storeURL: URL) -> Bool {
+    static func storeFolderCannotBeWritten(storeURL: URL, access: borrowing FileAccess) -> Bool {
         let fileManager = FileManager.default
         let folder = storeURL.deletingLastPathComponent()
         if fileManager.fileExists(atPath: folder.path), !fileManager.isWritableFile(atPath: folder.path) { return true }
         if fileManager.fileExists(atPath: storeURL.path), !fileManager.isWritableFile(atPath: storeURL.path) { return true }
-        let capacity = (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage
+        // 空き容量は窓口の `availableCapacity`(2 つの値の大きい方。2026-12-17 まではここだけ ForImportantUsage ―― 計画の表 2 の 12)。
+        let capacity = access.availableCapacity(of: folder)
         if let capacity, capacity < 10 * 1024 * 1024 { return true }
         return false
     }

@@ -361,20 +361,36 @@ enum FileBrowserIconProvider {
         let aliasKey = "alias." + key
         if let cached = cache[aliasKey] { return cached }
         let base = NSWorkspace.shared.icon(for: type())
-        let badge = aliasBadge
+        let badge = aliasBadgeImage
         let image = NSImage(size: base.size, flipped: false) { rect in
             base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
             badge?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
             return true
         }
-        cache[aliasKey] = image
+        // バッジを読み終える前(起動の直後)の絵は覚えない ―― 読み終えた後に引き直すとバッジ付きになる。
+        if FileBrowserSystemIcon.loadedAliasBadgeData != nil { cache[aliasKey] = image }
         return image
     }
 
-    private static let aliasBadge: NSImage? = FileBrowserSystemIcon.aliasBadge()
+    private static var aliasBadge: NSImage?
+    private static var aliasBadgeRequested = false
 
     /// アイコン表示のセルが、記号リンク・エイリアスの**先の絵**(本のページ・表紙など)の上に重ねる矢印のバッジ(アイコンと同じ枠に描く)。
-    static var aliasBadgeImage: NSImage? { aliasBadge }
+    ///
+    /// バッジの絵のファイルはメインの外で読む(2026-12-17、依頼者の判断 ―― ファイルシステムの共通部品化の計画の表 2 の 18。以前は
+    /// 最初に使うときにメインの上で読んでいた)。読み終えるまでは nil(バッジ無し)で、最初に頼まれたときに FileSystem の上で読み始める。
+    static var aliasBadgeImage: NSImage? {
+        if let aliasBadge { return aliasBadge }
+        if let loaded = FileBrowserSystemIcon.loadedAliasBadgeData {
+            aliasBadge = loaded.flatMap { NSImage(data: $0) }
+            return aliasBadge
+        }
+        if !aliasBadgeRequested {
+            aliasBadgeRequested = true
+            FileSystem.submit { access in _ = FileBrowserSystemIcon.aliasBadgeData(access: access) }
+        }
+        return nil
+    }
 
     static var folderIcon: NSImage {
         if let cached = cache["folder"] { return cached }

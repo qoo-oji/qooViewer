@@ -361,7 +361,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// 開き終えたら焦点を受ける展開の世代(型コメント「Tab でのペインの行き来」)。世代が進めば受けない。
         private var focusRevealGeneration: Int?
         /// 開いている行の見張り(型コメント「外での変更」)。
-        private var watcher: FolderChangeWatcher?
+        private var watcher: FolderWatch?
         private var watchUpdateScheduled = false
         private var activationObserver: NSObjectProtocol?
 
@@ -403,12 +403,12 @@ struct FileBrowserTreeView: NSViewRepresentable {
             reloadVolumes()
             hasStarted = true
             if showsNetwork { startNetworkServers() }
-            watcher = FolderChangeWatcher(onEvents: { [weak self] events in
+            watcher = FileSystem.makeFolderWatch(onEvents: { [weak self] events in
                 // ファイルの書き換えだけの知らせでは読み直さない(ツリーにはフォルダしか出ないので何も変わらない。
-                // `FolderChangeWatcher.Event.isFileModificationOnly`。2026-10-05 の効率の監査 B13)。
+                // `FolderEvent.isFileModificationOnly`。2026-10-05 の効率の監査 B13)。
                 let events = events.filter { !$0.isFileModificationOnly }
                 guard !events.isEmpty else { return }
-                // FSEvents 自身のキューから呼ばれる(FolderChangeWatcher.init のコメント)。
+                // FSEvents 自身のキューから呼ばれる(FolderWatch.init のコメント)。
                 Task { @MainActor [weak self] in self?.handleExternalChange(events) }
             })
             activationObserver = NotificationCenter.default.addObserver(
@@ -475,8 +475,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
             rootsBeingResolved.formUnion(rootPaths)
             let generation = rootSpellingsGeneration
             Task { @MainActor [weak self] in
-                let resolved = await FileSystem.run { _ in
-                    rootPaths.map { FileBrowserTreeWatchPlan.RootSpellings.make(rowPath: $0, mountTable: mounts) }
+                let resolved = await FileSystem.run { access in
+                    rootPaths.map { FileBrowserTreeWatchPlan.RootSpellings.make(rowPath: $0, mountTable: mounts, access: access) }
                 }
                 guard let self, self.rootSpellingsGeneration == generation else { return }
                 self.rootsBeingResolved.subtract(rootPaths)
@@ -518,7 +518,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// 記号リンクを解いた書き方なので、リンクを含む根の下の行の書き方へも読み替えて当てる(`FileBrowserTreeWatchPlan`)。
         /// **あふれた知らせ**(`mustScanSubdirectories`。個別の変更が省かれている)は、そのパスの配下の開いている行を全部読み直す
         /// (右ペインの `eventsRequireReload` と同じ扱い。以前はそのパスと親の行しか読み直さなかった)。
-        private func handleExternalChange(_ events: [FolderChangeWatcher.Event]) {
+        private func handleExternalChange(_ events: [FolderEvent]) {
             guard !events.isEmpty else { return }
             var ids = Set<String>()
             var subtrees: [String] = []
@@ -963,7 +963,9 @@ struct FileBrowserTreeView: NSViewRepresentable {
             volumeLoadGeneration += 1
             let mine = volumeLoadGeneration
             Task { [weak self] in
-                let volumes = await FileSystem.run { _ in FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes()) }
+                let volumes = await FileSystem.run { access in
+                    FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes(), access: access)
+                }
                 guard let self, let outline = self.outline, self.volumeLoadGeneration == mine else { return }
                 self.unmountableMountPoints = Set(volumes.filter(\.isUnmountable).map { $0.url.standardizedFileURL.path })
                 let sorted = volumes.sorted { lhs, rhs in
@@ -1032,8 +1034,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
             let urls = targets.map(\.1)
             let includesHidden = self.includesHidden
             Task { [weak self] in
-                let results = await FileSystem.run { _ in
-                    urls.map { DirectoryProbe.hasSubdirectory(at: $0, includesHidden: includesHidden) }
+                let results = await FileSystem.run { access in
+                    urls.map { DirectoryProbe.hasSubdirectory(at: $0, includesHidden: includesHidden, access: access) }
                 }
                 guard let self, let outline = self.outline else { return }
                 for (weakNode, result) in zip(weakNodes, results) {
@@ -1096,13 +1098,13 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 /// 読めたか(読めずに空になった回は、右ペインと比べない)。
                 var didRead = true
                 do {
-                    folders = try await FileSystem.run { _ in
+                    folders = try await FileSystem.run { access in
                         // 三角のための問い合わせは、子を読むこの 1 回にまとめる(行を描くたびに調べない)。
                         // **ネットワーク越しでは調べない**(子の数だけ往復する)。マウント表はファイルシステムに触らない。
                         let probes = !FileSystem.volumes().traits(of: url).mayStall
-                        return try FileBrowserListing.entries(in: url, includesHidden: includesHidden, foldersOnly: true)
+                        return try FileBrowserListing.entries(in: url, includesHidden: includesHidden, foldersOnly: true, access: access)
                             .filter(\.isNavigableFolder)
-                            .map { ($0, probes ? DirectoryProbe.hasSubdirectory(at: $0.url, includesHidden: includesHidden) : nil) }
+                            .map { ($0, probes ? DirectoryProbe.hasSubdirectory(at: $0.url, includesHidden: includesHidden, access: access) : nil) }
                     }
                 } catch {
                     folders = []

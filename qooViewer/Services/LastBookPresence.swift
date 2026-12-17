@@ -19,10 +19,10 @@ nonisolated enum LastBookPresence: Sendable, Equatable {
 
     /// `urls` は `BookOpenRequest.urls`。2 件以上なら画像をまとめた 1 冊で、1 枚でも残っていれば開ける
     /// (`BookLoader.load(imageFiles:)` は無い画像を除いて開く)ので、**どれかが在れば在る**。どれも無ければ無い。
-    static func probe(_ urls: [URL], mounts: VolumeTable = FileSystem.volumes()) -> LastBookPresence {
+    static func probe(_ urls: [URL], mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> LastBookPresence {
         var sawUnknown = false
         for url in urls {
-            switch probe(url, mounts: mounts) {
+            switch probe(url, mounts: mounts, access: access) {
             case .present: return .present
             case .unknown: sawUnknown = true
             case .absent: break
@@ -32,11 +32,11 @@ nonisolated enum LastBookPresence: Sendable, Equatable {
         return .absent
     }
 
-    private static func probe(_ url: URL, mounts: VolumeTable) -> LastBookPresence {
+    private static func probe(_ url: URL, mounts: VolumeTable, access: borrowing FileAccess) -> LastBookPresence {
         // 判定は窓口 C(`ItemStatus.judgePath`)。繋がっていないボリュームは綴りだけで分かるので触らない(外れたあとも空のフォルダが
         // 残ることがある)。開くとき(AppState.open)と同じく、ブックマークから解決した URL はスコープを開いてから見る(開かずに見ると、
         // 在る本がサンドボックスに隠されて見えない)。リンクはたどる: 記号リンクの本は、先が無ければ開けない。
-        switch ItemStatus.judgePath(url, mounts: mounts, scoped: true) {
+        switch ItemStatus.judgePath(url, mounts: mounts, scoped: true, access: access) {
         case .present: return .present
         case .absent, .volumeNotConnected: return .absent
         case .inTrash, .notResponding, .noPermission, .undetermined: return .unknown

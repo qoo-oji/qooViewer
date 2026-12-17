@@ -3,19 +3,18 @@ import Testing
 
 @testable import qooViewer
 
-/// FSEvents の薄い包み(Services/FolderChangeWatcher.swift)。
+/// FSEvents の薄い包み(窓口の見張り。Services/FileSystem/Watch.swift ―― 2026-12-17 の段 4 で FolderChangeWatcher から移した)。
 ///
-/// 見るのは 1 つ ―― 見張っているフォルダへ本を置くと、知らせが届くこと。中身(何が変わったか)は
-/// 渡さない作りなので、届いたかどうかだけを見る。待ち合わせは時間ではなく知らせそのもので行う
+/// 見張っているフォルダで項目を作る・名前を変える・消すと、そのパスとフラグが届くこと。待ち合わせは時間ではなく知らせそのもので行う
 /// (`AsyncStream` を 1 回進める)。届かなければ suite の時間制限で落ちる。
 @MainActor
-struct FolderChangeWatcherTests {
+struct WatchTests {
     @Test("見張っているフォルダに本を置くと知らせが届く", .timeLimit(.minutes(1)))
     func aChangeInsideTheWatchedFolderIsReported() async throws {
         let temporary = try TemporaryDirectory("folder-watch")
         let shelf = try temporary.directory("shelf")
         let (changes, continuation) = AsyncStream<Void>.makeStream()
-        let watcher = FolderChangeWatcher { continuation.yield() }
+        let watcher = FileSystem.makeFolderWatch { _ in continuation.yield() }
         // 生成は待つ(FSEventStreamCreate がブロックしうるので async)。
         await watcher.watch([shelf.path])
 
@@ -27,13 +26,49 @@ struct FolderChangeWatcherTests {
         watcher.tearDown()
     }
 
+    @Test("作る・名前を変える・消すと、そのパスが構造の変化として届く(計画 fs-commonization の表 6 の watch)", .timeLimit(.minutes(1)))
+    func watchReportsCreateRenameRemove() async throws {
+        let temporary = try TemporaryDirectory("folder-watch-crr")
+        let shelf = try temporary.directory("shelf")
+        let (changes, continuation) = AsyncStream<[FolderEvent]>.makeStream()
+        let watcher = FileSystem.makeFolderWatch(onEvents: { continuation.yield($0) })
+        await watcher.watch([shelf.path])
+        let created = shelf.appendingPathComponent("a.txt")
+        let renamed = shelf.appendingPathComponent("b.txt")
+        try Self.createEmptyFile(at: created)
+        try FileManager.default.moveItem(at: created, to: renamed)
+        try FileManager.default.removeItem(at: renamed)
+
+        var structural: Set<String> = []
+        for await events in changes {
+            for event in events where event.isStructuralChange { structural.insert((event.path as NSString).lastPathComponent) }
+            if structural.isSuperset(of: ["a.txt", "b.txt"]) { break }
+        }
+        watcher.tearDown()
+        #expect(structural.isSuperset(of: ["a.txt", "b.txt"]))
+    }
+
+    @Test("控えた位置から張ると、控えた後・張る前の変更も届く(計画 fs-commonization の表 6 の watch)", .timeLimit(.minutes(1)))
+    func watchResumesFromPosition() async throws {
+        let temporary = try TemporaryDirectory("folder-watch-resume")
+        let shelf = try temporary.directory("shelf")
+        let position = FileSystem.currentWatchPosition()
+        // 控えた後・張る前の変更。
+        try Self.createEmptyFile(at: shelf.appendingPathComponent("before-watch.txt"))
+        let (changes, continuation) = AsyncStream<[String]>.makeStream()
+        let watcher = FileSystem.makeFolderWatch(onEvents: { continuation.yield($0.map(\.path)) })
+        await watcher.watch([shelf.path], startingAt: position)
+        for await paths in changes where paths.contains(where: { $0.hasSuffix("/before-watch.txt") }) { break }
+        watcher.tearDown()
+    }
+
     @Test("見張るものが無くなったら、次に張るストリームは止めた時点からの続きを再生しない(2 回目の監査 19)")
     func stoppingForgetsWhereItLeftOff() async throws {
         // 以前は空の組で止めた後も続きの位置を持ち越し、数時間後に戻るとその間の履歴がまとめて届いた。
         let temporary = try TemporaryDirectory("folder-watch-forget")
         let first = try temporary.directory("first")
         let second = try temporary.directory("second")
-        let watcher = FolderChangeWatcher {}
+        let watcher = FileSystem.makeFolderWatch { _ in }
         let sinceNow = FSEventStreamEventId(kFSEventStreamEventIdSinceNow)
         await watcher.watch([first.path])
         await watcher.watch([second.path])
@@ -69,7 +104,7 @@ struct FolderChangeWatcherTests {
         try await Task.sleep(for: .seconds(1))
 
         let (changes, continuation) = AsyncStream<[String]>.makeStream()
-        let watcher = FolderChangeWatcher(onChangedPaths: { continuation.yield($0) })
+        let watcher = FileSystem.makeFolderWatch(onEvents: { continuation.yield($0.map(\.path)) })
         await watcher.watch([first.path])
         await watcher.watch([first.path, second.path])
         try Self.createEmptyFile(at: first.appendingPathComponent("marker.txt"))
@@ -143,7 +178,7 @@ struct FolderChangeWatcherTests {
         var smallestGrowth = Int.max
         var measurements: [String] = []
         for _ in 0..<5 {
-            let watcher = FolderChangeWatcher {}
+            let watcher = FileSystem.makeFolderWatch { _ in }
             let before = Self.openFileDescriptorCount()
             await watcher.watch(roots)
             let during = Self.openFileDescriptorCount()

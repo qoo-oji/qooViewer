@@ -556,7 +556,7 @@ final class MetadataWorkspace {
                 let ids = ids.filter { BookRowAnchors.isIncomplete(recorded[$0]) }
                 guard !ids.isEmpty else { return }
                 let locators = await FileSystem.run(urgency: .soon) { access in
-                    Dictionary(ids.map { ($0, BookMetadataStore.makeLocator(for: URL(fileURLWithPath: $0), access: access)) },
+                    Dictionary(ids.map { ($0, BookMetadataStore.makeLocator(for: access.fileURL(path: $0), access: access)) },
                                uniquingKeysWith: { a, _ in a })
                 }
                 store.fillLocators(locators)

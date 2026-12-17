@@ -289,7 +289,7 @@ nonisolated final class NestedArchiveResolver {
 
         if fitsInMemory {
             // dataPrefix(at:)は新しいDataを組み立てて返すため、親のバッファを巻き添えで
-            // 保持することはない(zip は MemoryDataSource がこの Data を保持して読む ―― `makeArchiveReader(kind:data:)`)。
+            // 保持することはない(zip は `ReadableFile(data:)` がこの Data を保持して読む ―― `makeArchiveReader(kind:data:)`)。
             // 7zのreaderはDataを1回コピーして自前で持つので、この関数を抜けて`data`が
             // 解放されれば書庫1つぶんに戻る(SevenZipArchiveReader.init(data:)参照)。
             //

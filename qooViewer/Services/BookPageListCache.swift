@@ -141,13 +141,14 @@ actor BookPageListCache {
             /// ファイルが差し替わっても古い更新日時が返り続ける。実際、この照合を
             /// resourceValuesで書いたところ、ファイルの更新日時を変えた直後でも
             /// 「変わっていない」と判定してキャッシュを使ってしまった(検証で確認)。
-            /// FileManager.attributesOfItemは毎回ファイルシステムに問い合わせる。
-            static func current(for url: URL) -> Fingerprint? {
-                guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else {
+            /// 窓口の lstat の欄(`size`・`timestamps`)は毎回ファイルシステムに問い合わせる(以前の FileManager.attributesOfItem と
+            /// 同じ値 ―― 日時は `ItemTimestamp.date`)。
+            static func current(for url: URL, access: borrowing FileAccess) -> Fingerprint? {
+                guard let info = try? access.info(url, followingLinks: false, [.size, .timestamps]).get() else {
                     return nil
                 }
-                let modificationDate = attributes[.modificationDate] as? Date
-                let fileSize = (attributes[.size] as? NSNumber)?.int64Value
+                let modificationDate = info.modifiedStamp?.date
+                let fileSize = info.size
                 guard modificationDate != nil || fileSize != nil else { return nil }
                 return Fingerprint(modificationDate: modificationDate, fileSize: fileSize)
             }
@@ -364,7 +365,7 @@ actor BookPageListCache {
     /// 指紋(本のファイルの stat)は `FileSystem` で読む(2026-10-25 のハング・クラッシュの監査 #11)。本はネットワーク上にありうるので、
     /// 協調スレッドの上で直に読むと、応答しない共有で取り込みの経路(ViewerViewModel から 4 か所)ぶんのスレッドが塞がった。
     @concurrent nonisolated func sourceProbe(forBookID bookID: String, sourceURL: URL) async -> Entry.SourceProbe? {
-        guard let fingerprint = await FileSystem.run(urgency: .soon, { _ in Entry.Fingerprint.current(for: sourceURL) }),
+        guard let fingerprint = await FileSystem.run(urgency: .soon, { access in Entry.Fingerprint.current(for: sourceURL, access: access) }),
               let entry = await pageList(forBookID: bookID), entry.fingerprint == fingerprint
         else { return nil }
         return entry.sourceProbe
@@ -378,8 +379,8 @@ actor BookPageListCache {
         // 指紋は FileSystem で(sourceProbe と同じ理由)。
         guard recording == .kept, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
-        await FileSystem.run(urgency: .soon) { _ in
-            guard let fingerprint = Entry.Fingerprint.current(for: sourceURL),
+        await FileSystem.run(urgency: .soon) { access in
+            guard let fingerprint = Entry.Fingerprint.current(for: sourceURL, access: access),
                   var entry = Self.read(name, in: folder), entry.fingerprint == fingerprint
             else { return }
             var merged = entry.sourceProbe ?? Entry.SourceProbe()

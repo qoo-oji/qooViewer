@@ -58,7 +58,8 @@ nonisolated enum ArchiveExtractor {
     ///
     /// - Returns: 置いた項目(`.ownFolder` なら作ったフォルダ 1 つ、`.contents` なら直下に並べた項目)。
     static func extract(
-        _ prepared: Prepared, into folder: URL, placement: Placement, limits: ArchiveExtractionLimits, tracker: ProgressTracker
+        _ prepared: Prepared, into folder: URL, placement: Placement, limits: ArchiveExtractionLimits, tracker: ProgressTracker,
+        access: borrowing FileAccess
     ) throws -> [TransferReceipt]? {
         let archive = prepared.archive
         let reader = try openReader(archive)
@@ -118,7 +119,7 @@ nonisolated enum ArchiveExtractor {
             for item in prepared.plan.items where item.isDirectory {
                 setModificationDate(item.modified, of: temporary.appendingPathComponent(item.relativePath))
             }
-            return try place(temporary, archive: archive, into: folder, placement: placement)
+            return try place(temporary, archive: archive, into: folder, placement: placement, access: access)
         } catch is CancellationError {
             try? FileOperationService.removeAbsorbingTransientFailure(at: temporary)
             return nil
@@ -214,21 +215,23 @@ nonisolated enum ArchiveExtractor {
             let code = errno
             var info = stat()
             guard code == EEXIST, lstat(current, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
-                throw FileOperationError.posixFailure(item: URL(fileURLWithPath: current), errnoCode: code)
+                throw FileOperationError.posixFailure(item: FileSystem.fileURL(path: current, isFolder: false), errnoCode: code)  // フォルダが作れなかった所(フォルダではない)
             }
             made.insert(key)
         }
     }
 
     /// 一時フォルダから最終の場所へ。
-    private static func place(_ temporary: URL, archive: URL, into folder: URL, placement: Placement) throws -> [TransferReceipt] {
+    private static func place(
+        _ temporary: URL, archive: URL, into folder: URL, placement: Placement, access: borrowing FileAccess
+    ) throws -> [TransferReceipt] {
         switch placement {
         case .ownFolder:
             // 一時フォルダは 0700 で作った(書いている途中を他人に見せない)。見える名前にする前に普通のフォルダの権限へ。
             chmod(temporary.path, 0o755)
             let name = folderName(for: archive)
             let placed = try moveExclusively(temporary, into: folder, preferredName: name, isDirectory: true)
-            return [TransferReceipt(source: archive, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed))]
+            return [TransferReceipt(source: archive, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed, access: access))]
         case .contents:
             let children = ((try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? [])
                 .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -238,7 +241,7 @@ nonisolated enum ArchiveExtractor {
                 var info = stat()
                 let isDirectory = lstat(source.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
                 let placed = try moveExclusively(source, into: folder, preferredName: child, isDirectory: isDirectory)
-                receipts.append(TransferReceipt(source: archive, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed)))
+                receipts.append(TransferReceipt(source: archive, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed, access: access)))
             }
             do {
                 for child in children {

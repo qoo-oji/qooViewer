@@ -22,8 +22,9 @@ nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
     static let generation = 1
 
     /// 項目の今の状態から鍵を作る。**リンクを辿らない**(lstat)。ブロッキングするので FileSystem の上で呼ぶ。
-    static func of(_ url: URL, mountTable: VolumeTable) -> FileBrowserThumbnailKey? {
-        guard let facts = ItemFacts.read(url, followsLink: false), let volume = mountTable.volumeIdentifier(of: url) else { return nil }
+    static func of(_ url: URL, mountTable: VolumeTable, access: borrowing FileAccess) -> FileBrowserThumbnailKey? {
+        guard let facts = ItemFacts.read(url, followsLink: false, access: access),
+              let volume = mountTable.volumeIdentifier(of: url, access: access) else { return nil }
         return FileBrowserThumbnailKey(
             volume: volume, inode: facts.inode,
             // **桁あふれで落とさない**(2026-09-14 の監査 12)。APFS は mtime をクランプするが、SMB / NFS / 他社ドライバの壊れた日時では
@@ -34,8 +35,8 @@ nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
     }
 
     /// 動画の絵の鍵。`of` に作り方の世代を足したもの(提供役と、先に作っておく役が同じ鍵を使う)。
-    static func ofVideo(_ url: URL, mountTable: VolumeTable) -> FileBrowserThumbnailKey? {
-        var key = of(url, mountTable: mountTable)
+    static func ofVideo(_ url: URL, mountTable: VolumeTable, access: borrowing FileAccess) -> FileBrowserThumbnailKey? {
+        var key = of(url, mountTable: mountTable, access: access)
         key?.variant = VideoThumbnailer.cacheVariant
         return key
     }

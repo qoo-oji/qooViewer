@@ -801,13 +801,38 @@ struct FileBrowserIconView: NSViewRepresentable {
 
         private func beginEditing(index: Int) {
             nameClickRename.cancel()
-            guard let collection, let actions, let state, entries.indices.contains(index), editing == nil else { return }
+            guard let entry = entryAllowedToEdit(index: index) else { return }
+            // ディスクにまだあるかをメインの外で確かめ、答えの後にもう一度同じ判定を通してから始める(FileBrowserNameEditing.canBegin)。
+            let id = entry.id
+            let itemExists = itemExistsForNameEdit
+            nameEditCheck = Task { [weak self] in
+                guard await itemExists(entry.url), let self, let index = self.entries.firstIndex(where: { $0.id == id }),
+                      self.entryAllowedToEdit(index: index) != nil
+                else { return }
+                self.startEditing(index: index)
+            }
+        }
+
+        /// 確かめの答えを待っている編集の始まり(テストが待つ)。
+        private(set) var nameEditCheck: Task<Void, Never>?
+        /// 項目がディスクにまだあるか(テストで差し替える)。
+        var itemExistsForNameEdit: @Sendable (URL) async -> Bool = FileBrowserNameEditing.itemExists(at:)
+
+        /// 名前の編集を始めてよい項目(ディスクのほかの条件)。
+        private func entryAllowedToEdit(index: Int) -> FileBrowserEntry? {
+            guard let actions, let state, entries.indices.contains(index), editing == nil else { return nil }
             let entry = entries[index]
-            // 読み取り専用モード・ビューアで開いている本・今の一覧やディスクに無い項目では、依頼からも名前のクリックからも始めない
+            // 読み取り専用モード・ビューアで開いている本・今の一覧に無い項目では、依頼からも名前のクリックからも始めない
             // (FileBrowserNameEditing。開いている本は、打ち終えてから断られていた ―― 2026-09-19 の総点検)。
             guard FileBrowserNameEditing.canBegin(
                 entry, displayedFolder: displayedFolder, state: state, allowsFileChanges: actions.canChange([entry])
-            ) else { return }
+            ) else { return nil }
+            return entry
+        }
+
+        private func startEditing(index: Int) {
+            guard let collection, let state else { return }
+            let entry = entries[index]
             let indexPath = IndexPath(item: index, section: 0)
             collection.layoutSubtreeIfNeeded()
             guard let item = collection.item(at: indexPath) as? FileBrowserIconItem else {
@@ -815,9 +840,10 @@ struct FileBrowserIconView: NSViewRepresentable {
                 let id = entry.id
                 DispatchQueue.main.async { [weak self] in
                     guard let self, let current = self.entries.firstIndex(where: { $0.id == id }),
-                          self.collection?.item(at: IndexPath(item: current, section: 0)) != nil
+                          self.collection?.item(at: IndexPath(item: current, section: 0)) != nil,
+                          self.entryAllowedToEdit(index: current) != nil
                     else { return }
-                    self.beginEditing(index: current)
+                    self.startEditing(index: current)
                 }
                 return
             }

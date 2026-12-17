@@ -37,9 +37,11 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
     let longestName: (name: String, item: URL)?
 
     /// - Parameter mayClone: false ならクローンできる宛先でも数える(FileOperationService の `allowsCloning` ―― テスト用)。
-    init(sink: ProgressSink?, items: [URL], destination: URL, writesNoBytes: Bool, mayClone: Bool = true) {
+    init(
+        sink: ProgressSink?, items: [URL], destination: URL, writesNoBytes: Bool, mayClone: Bool = true, access: borrowing FileAccess
+    ) {
         self.sink = sink
-        if writesNoBytes || (mayClone && Self.willBeCloned(items: items, destination: destination)) {
+        if writesNoBytes || (mayClone && Self.willBeCloned(items: items, destination: destination, access: access)) {
             requiredBytes = nil
             deepestRelativePath = nil
             largestFile = nil
@@ -136,11 +138,11 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
     /// クローンで済む(バイトを運ばない)と分かるか。同じボリュームでも exFAT のようにクローンできない
     /// 形式があるので `volumeSupportsFileCloning` まで見る。
     /// ボリュームの UUID は窓口 B(`ItemFacts.volumeUUID`)で読む(2026-12-13 のレビューの L6c。複製に対応するかはボリュームの性質なので、ここで読む)。
-    private static func willBeCloned(items: [URL], destination: URL) -> Bool {
+    private static func willBeCloned(items: [URL], destination: URL, access: borrowing FileAccess) -> Bool {
         guard (try? destination.resourceValues(forKeys: [.volumeSupportsFileCloningKey]))?.volumeSupportsFileCloning == true,
-              let volume = ItemFacts.volumeUUID(of: destination)
+              let volume = ItemFacts.volumeUUID(of: destination, access: access)
         else { return false }
-        return items.allSatisfy { ItemFacts.volumeUUID(of: $0) == volume }
+        return items.allSatisfy { ItemFacts.volumeUUID(of: $0, access: access) == volume }
     }
 
     /// 対象を 1 度だけ歩いて、合計バイト数・いちばん深い相対パス・いちばん大きいファイル・いちばん長い名前を拾う。
@@ -211,31 +213,24 @@ nonisolated enum FileOperationPreflight {
         destination.path.utf8.count + 1 + relativePath.utf8.count
     }
 
-    /// 宛先の空き容量。`volumeAvailableCapacityForImportantUsage` を先に見る(Finder の表示に近い)が、
-    /// **小さなボリュームでは 0 を返す**(200MB の空のイメージで 0。qooLibrary 実測)ので、0 なら素の値へ落とす。
-    static func availableCapacity(at url: URL) -> Int64? {
-        let values = try? existingAncestor(of: url).resourceValues(forKeys: [
-            .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
-        ])
-        if let important = values?.volumeAvailableCapacityForImportantUsage, important > 0 { return important }
-        return values?.volumeAvailableCapacity.map(Int64.init)
+    /// 宛先の空き容量(窓口の `volumeDetails` ―― 2 つの値の大きい方。以前ここは ForImportantUsage が 0 より大きければそれを使っていた:
+    /// **小さなボリュームでは 0 を返す**(200MB の空のイメージで 0。qooLibrary 実測)。計画 fs-commonization の表 2 の 12)。
+    static func availableCapacity(at url: URL, access: borrowing FileAccess) -> Int64? {
+        access.availableCapacity(of: existingAncestor(of: url))
     }
 
     /// 空き容量の検査に足す余裕。固定 64MB だと空きが 64MB を下回るボリュームでどんな小さなコピーも
     /// 断ってしまう(qooLibrary で発覚)ので、ボリューム全体の 5% を上限にする。
-    static func freeSpaceMargin(at url: URL) -> Int64 {
+    static func freeSpaceMargin(at url: URL, access: borrowing FileAccess) -> Int64 {
         let requested: Int64 = 64 * 1024 * 1024
-        guard let total = (try? existingAncestor(of: url).resourceValues(forKeys: [.volumeTotalCapacityKey]))?.volumeTotalCapacity,
-              total > 0
+        guard let total = access.volumeDetails(of: existingAncestor(of: url))?.totalCapacity, total > 0
         else { return requested }
         return min(requested, Int64(total) / 20)
     }
 
     /// 1 ファイルの上限(FAT32 は 4GB 弱)。答えない形式では nil。
-    static func maximumFileSize(at url: URL) -> Int64? {
-        guard let limit = (try? url.resourceValues(forKeys: [.volumeMaximumFileSizeKey]))?.volumeMaximumFileSize, limit > 0
-        else { return nil }
-        return Int64(limit)
+    static func maximumFileSize(at url: URL, access: borrowing FileAccess) -> Int64? {
+        access.volumeDetails(of: url)?.maximumFileSize
     }
 
     /// 名前の上限を**バイトで**数える宛先か(`VolumeTraits.maxNameLength`。実測したのは `smbfs` の UTF-8 255 バイトだけなので、
@@ -270,23 +265,23 @@ nonisolated enum FileOperationPreflight {
 
     /// 書き込み先に実際に書けるか。`volumeIsReadOnly` を見たうえで `access(W_OK)`。SMB ではモードビットも
     /// volumeIsReadOnly も嘘をつき、access(2) だけが正しかった(qooLibrary 実測)。
-    static func checkWritable(_ folder: URL) throws {
-        if (try? folder.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true {
+    static func checkWritable(_ folder: URL, access: borrowing FileAccess) throws {
+        if access.volumeDetails(of: folder)?.isReadOnly == true {
             throw FileOperationError.destinationIsReadOnly(folder)
         }
         guard FileManager.default.fileExists(atPath: folder.path) else { return }
-        guard access(folder.path, W_OK) != 0 else { return }
+        guard Darwin.access(folder.path, W_OK) != 0 else { return }
         throw FileOperationError.destinationNotWritable(folder, errnoCode: errno)
     }
 
     /// 宛先が、運ぶフォルダ自身かその配下でないこと。
-    static func checkNotInsideSource(_ item: URL, destination: URL) throws {
+    static func checkNotInsideSource(_ item: URL, destination: URL, access: borrowing FileAccess) throws {
         guard (try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])).map({ $0.isDirectory == true && $0.isSymbolicLink != true }) == true
         else { return }
         // リンクは窓口 B で解き、場所の鍵で比べる(`/private` の有無を同じとみなす。2026-12-13 までは Foundation の
         // `resolvingSymlinksInPath` で両側の `/private` を外して文字列で比べていた)。
-        let source = PlaceKey(ItemFacts.resolvingLinks(item.standardizedFileURL).reached)
-        let target = PlaceKey(ItemFacts.resolvingLinks(destination.standardizedFileURL).reached)
+        let source = PlaceKey(ItemFacts.resolvingLinks(item.standardizedFileURL, access: access).reached)
+        let target = PlaceKey(ItemFacts.resolvingLinks(destination.standardizedFileURL, access: access).reached)
         if target.isAtOrUnder(source) {
             throw FileOperationError.destinationInsideSource(source: item, destination: destination)
         }

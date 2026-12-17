@@ -90,6 +90,11 @@ struct VolumeTests {
         #expect(info.traits.trustsModificationDate)
         #expect(!info.traits.tracksStatusChange, "exFAT の ctime は更新日時そのもの")
         #expect(!FileSystem.volumes().browsable.contains { $0.rootPath == info.rootPath })
+        // ボリュームへ問い合わせて分かる値(段 4 の `volumeDetails`)。
+        let details = try #require(FileSystem.onCurrentThread { $0.volumeDetails(of: volume.mountPoint) })
+        #expect(!details.isReadOnly)
+        #expect((details.totalCapacity ?? 0) > 0)
+        #expect((FileSystem.onCurrentThread { $0.availableCapacity(of: volume.mountPoint) } ?? 0) > 0)
     }
 
     @Test("種類ごとの性質が、以前の分岐(isRemote・isLocal・smbfs の名前の長さ・msdos/exfat の ctime・smbfs のホスト)と同じ")

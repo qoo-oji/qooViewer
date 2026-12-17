@@ -72,10 +72,10 @@ actor FileOperationService {
         } catch let failure as FileNameValidation.Failure {
             throw FileOperationError.invalidName(url.lastPathComponent, reason: failure)
         }
-        let created = try await FileSystem.run { _ in
+        let created = try await FileSystem.run { access in
             let parent = url.deletingLastPathComponent()
             guard Self.itemExists(at: parent) else { throw FileOperationError.itemMissing(parent) }
-            try FileOperationPreflight.checkWritable(parent)
+            try FileOperationPreflight.checkWritable(parent, access: access)
             guard !Self.itemExists(at: url) else { throw FileOperationError.alreadyExists(url) }
             do {
                 try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
@@ -106,7 +106,7 @@ actor FileOperationService {
                 do {
                     let placed = try Self.makeAlias(of: item, localization: localization, access: access)
                     outcome.receipts.append(TransferReceipt(
-                        source: item, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed)
+                        source: item, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed, access: access)
                     ))
                 } catch {
                     outcome.failures.append(FailedItem(url: item, reason: error.localizedDescription))
@@ -129,7 +129,7 @@ actor FileOperationService {
     nonisolated static func makeAlias(of item: URL, localization: String, access: borrowing FileAccess) throws -> URL {
         let folder = item.deletingLastPathComponent()
         guard itemExists(at: item) else { throw FileOperationError.itemMissing(item) }
-        try FileOperationPreflight.checkWritable(folder)
+        try FileOperationPreflight.checkWritable(folder, access: access)
         let data = try access.bookmark(for: item, use: .aliasFileContents)
         // 基は Finder に見えている名前(拡張子を隠していれば無し。FinderAliasName の型コメント)。
         let shownName = (try? item.resourceValues(forKeys: [.localizedNameKey]))?.localizedName
@@ -162,7 +162,7 @@ actor FileOperationService {
 
     func copy(_ items: [URL], to folder: URL, options: FileOperationOptions = .init()) async throws -> TransferOutcome {
         let allowsCloning = allowsCloning
-        let outcome = try await transfer(items, to: folder, options: options, isMove: false) { source, target, onBytes in
+        let outcome = try await transfer(items, to: folder, options: options, isMove: false) { source, target, onBytes, _ in
             try FileCopyEngine.copy(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes)
         }
         changeObserver?(FileSystemChange(created: outcome.receipts.map(\.destination),
@@ -175,8 +175,8 @@ actor FileOperationService {
     func move(_ items: [URL], to folder: URL, options: FileOperationOptions = .init()) async throws -> TransferOutcome {
         let allowsCloning = allowsCloning
         let unlocking = options.unlockingLocked
-        let outcome = try await transfer(items, to: folder, options: options, isMove: true) { source, target, onBytes in
-            try Self.withLocksLifted(from: source, to: target, allowed: unlocking) {
+        let outcome = try await transfer(items, to: folder, options: options, isMove: true) { source, target, onBytes, access in
+            try Self.withLocksLifted(from: source, to: target, allowed: unlocking, access: access) {
                 try Self.moveItem(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes)
             }
         }
@@ -188,27 +188,31 @@ actor FileOperationService {
 
     /// 移動でロックが邪魔をするか(2026-09-14)。同じボリュームなら rename(2) なので項目自身のロックだけが断り(EPERM)、
     /// 別のボリュームはコピーしてから元を消すので、中のロックされた子で元の削除が止まる。
-    nonisolated static func movingIsBlockedByLock(_ item: URL, to folder: URL, mounts: VolumeTable) -> Bool {
-        isOnSameVolume(item, folder, mounts: mounts) ? isLocked(item) : containsLockedItem(item)
+    nonisolated static func movingIsBlockedByLock(
+        _ item: URL, to folder: URL, mounts: VolumeTable, access: borrowing FileAccess
+    ) -> Bool {
+        isOnSameVolume(item, folder, mounts: mounts, access: access) ? isLocked(item) : containsLockedItem(item)
     }
 
     /// 項目と宛先のフォルダが同じボリュームの上か。**リンクを解いてから**マウント表で比べる(2026-09-14 の 2 回目の監査。
     /// `VolumeTable.areOnSameVolume` はパスの文字列で比べるので、別のボリュームを指すフォルダのリンクの下の項目を「同じボリューム」と
     /// 見て、空き容量と中のロックの確認を飛ばしていた)。項目自身がリンクならリンクとして運ぶので、解くのは親だけ。
     /// ブロッキングする(リンクの解決)ので FileSystem の上で呼ぶ。
-    nonisolated static func isOnSameVolume(_ item: URL, _ folder: URL, mounts: VolumeTable) -> Bool {
-        mounts.areOnSameVolume(ItemFacts.resolvingParentLinks(item), ItemFacts.resolvingLinks(folder).reached)
+    nonisolated static func isOnSameVolume(_ item: URL, _ folder: URL, mounts: VolumeTable, access: borrowing FileAccess) -> Bool {
+        mounts.areOnSameVolume(
+            ItemFacts.resolvingParentLinks(item, access: access), ItemFacts.resolvingLinks(folder, access: access).reached
+        )
     }
 
     /// ロックを外して `body` を走らせ、運べたら運んだ先の同じ場所で、運べなかったら元の場所で掛け直す。
     /// `allowed` が false でロックが邪魔をするなら、触る前に「ロックされています」で断る(以前は OS の EPERM が
     /// 「権限がありません」と出るだけで、何が邪魔なのか分からなかった ―― 計画 §4.11)。
     private nonisolated static func withLocksLifted(
-        from source: URL, to target: URL, allowed: Bool, _ body: () throws -> FileCopyEngine.Outcome
+        from source: URL, to target: URL, allowed: Bool, access: borrowing FileAccess, _ body: () throws -> FileCopyEngine.Outcome
     ) throws -> FileCopyEngine.Outcome {
         // 同じボリュームなら邪魔をするのは項目自身のロックだけなので、**木を歩かない**(2026-09-14 の監査。以前は同じボリュームの
         // 移動でも中を全部列挙してから、項目自身以外を捨てていた)。
-        let sameVolume = isOnSameVolume(source, target.deletingLastPathComponent(), mounts: FileSystem.volumes())
+        let sameVolume = isOnSameVolume(source, target.deletingLastPathComponent(), mounts: FileSystem.volumes(), access: access)
         let blocking = sameVolume ? (isLocked(source) ? [source] : []) : lockedItems(atOrUnder: source)
         guard !blocking.isEmpty else { return try body() }
         guard allowed else { throw FileOperationError.itemLocked(source) }
@@ -216,13 +220,13 @@ actor FileOperationService {
         // 相対パスは、リンクを解いた親の後ろに名前を付けて比べる(列挙が返す子の URL は /var と /private/var のように
         // 頭の書き方が元の URL と揃うとは限らない。項目そのものはリンクでもリンク先へ行かないよう、名前は解かない)。
         func resolved(_ url: URL) -> String {
-            PlaceKey.spelling(of: ItemFacts.resolvingParentLinks(url))
+            PlaceKey.spelling(of: ItemFacts.resolvingParentLinks(url, access: access))
         }
         let base = resolved(source)
         let relative = blocking.map { String(resolved($0).dropFirst(base.count)) }
         let lifted = zip(blocking, relative).filter { setLocked($0.0, false) }.map(\.1)
         func relock(under root: URL) {
-            for path in lifted { setLocked(URL(fileURLWithPath: root.path + path), true) }
+            for path in lifted { setLocked(access.fileURL(path: root.path + path), true) }
         }
         do {
             let outcome = try body()
@@ -254,17 +258,17 @@ actor FileOperationService {
             throw FileOperationError.invalidName(name, reason: failure)
         }
         let target = item.deletingLastPathComponent().appendingPathComponent(validName)
-        let receipt = try await FileSystem.run { _ in
+        let receipt = try await FileSystem.run { access in
             guard Self.itemExists(at: item) else { throw FileOperationError.itemMissing(item) }
             let parent = item.deletingLastPathComponent()
-            try FileOperationPreflight.checkWritable(parent)
+            try FileOperationPreflight.checkWritable(parent, access: access)
             try FileOperationPreflight.checkNameFits(validName, at: parent, mounts: FileSystem.volumes())
             let wasLocked = Self.isLocked(item)
             if wasLocked {
                 guard unlockingLocked, Self.setLocked(item, false) else { throw FileOperationError.itemLocked(item) }
             }
             let code: Int32
-            if ItemFacts.isSameEntry(item, target), Self.namesDifferOnlyInCaseOrNormalization(item.lastPathComponent, validName) {
+            if ItemFacts.isSameEntry(item, target, access: access), Self.namesDifferOnlyInCaseOrNormalization(item.lastPathComponent, validName) {
                 // **書き換え先がその項目自身なら衝突ではない。** 大文字小文字を区別しないボリューム
                 // (APFS の既定)で `comic.cbz` → `Comic.cbz`、どの形式でも NFD → NFC だけの改名は、
                 // 宛先の存在確認が「自分自身」を見つける。ここで衝突と判定すると Finder でできる改名が
@@ -276,7 +280,7 @@ actor FileOperationService {
             if wasLocked { Self.setLocked(code == 0 ? target : item, true) }
             if code == EEXIST { throw FileOperationError.alreadyExists(target) }
             guard code == 0 else { throw FileOperationError.posixFailure(item: item, errnoCode: code) }
-            return RenameReceipt(original: item, renamed: target, identity: FileIdentity.of(target))
+            return RenameReceipt(original: item, renamed: target, identity: FileIdentity.of(target, access: access))
         }
         changeObserver?(FileSystemChange(relocations: [.init(from: receipt.original, to: receipt.renamed)]))
         return receipt
@@ -346,7 +350,7 @@ actor FileOperationService {
             }
         }
         let mapping = result.mapping
-        let identities = await FileSystem.run { _ in mapping.compactMapValues { FileIdentity.of($0) } }
+        let identities = await FileSystem.run { access in mapping.compactMapValues { FileIdentity.of($0, access: access) } }
         for item in sending {
             if let trashed = result.mapping[item] {
                 outcome.receipts.append(TrashReceipt(originalURL: item, trashURL: trashed, identity: identities[item]))
@@ -382,21 +386,21 @@ actor FileOperationService {
     func deletePermanently(_ items: [URL], unlockingLocked: Bool = false) async -> DeletionOutcome {
         var outcome = DeletionOutcome()
         for item in items {
-            let failure: String? = await FileSystem.run { _ in
+            let failure: String? = await FileSystem.run { access in
                 guard Self.itemExists(at: item) else {
                     return String(localized: "The item could not be found.", language: AppLanguage.currentLocale)
                 }
                 // **ボリュームそのもの・ボリュームがマウントされているフォルダは消さない**(2026-09-23 の 3 回目の監査の高 1)。
                 // `removeItem` はマウントの境界を越えて中へ降りるので、マウントポイントを渡すとボリュームの中身を全部消してから
                 // 最後の rmdir だけが EBUSY で失敗する(使い捨てのディスクイメージで実測)。画面は淡色にし入口でも断るが、最後の砦はここ。
-                if Self.containsMountPoint(item) {
+                if Self.containsMountPoint(item, access: access) {
                     return FileOperationError.volumeCannotBeDeleted(item).localizedDescription
                 }
                 // **消せないと分かっているものは、1 つも消さずに断る**(2026-10-04 の監査 FBA-11、実測)。`removeItem` は子から消し進めるので、
                 // 親フォルダに書けない項目(`chmod 555` の親の中のフォルダ、/Users に並んだホームフォルダ)は中身を全部消した後で、
                 // 最後に親から外すところで「アクセス権がありません」になっていた ―― フォルダ自体だけが空で残る。macOS が要るフォルダ
                 // (ホームの標準のフォルダなど)もここで断る(画面は淡色。入口でも断る)。
-                if let refusal = Self.removalRefusal(for: item) {
+                if let refusal = Self.removalRefusal(for: item, access: access) {
                     return refusal.localizedDescription
                 }
                 // ロックの確かめ・外す・消すを**1 つのかたまり**にする(往復を分けると、その隙間で止まったときに
@@ -442,9 +446,9 @@ actor FileOperationService {
                 ))
                 continue
             }
-            let failure: String? = await FileSystem.run { _ in
+            let failure: String? = await FileSystem.run { access in
                 // 送ったそのものがまだゴミ箱にあるか(TrashReceipt.identity)。
-                guard FileIdentity.matches(trashURL, receipt.identity) else {
+                guard FileIdentity.matches(trashURL, receipt.identity, access: access) else {
                     return String(localized: "The item is no longer in the Trash.", language: AppLanguage.currentLocale)
                 }
                 guard Self.itemExists(at: receipt.originalURL.deletingLastPathComponent()) else {
@@ -486,7 +490,7 @@ actor FileOperationService {
         to folder: URL,
         options: FileOperationOptions,
         isMove: Bool,
-        perform: @escaping @Sendable (URL, URL, @escaping (Int64) -> Void) throws -> FileCopyEngine.Outcome
+        perform: @escaping @Sendable (URL, URL, @escaping (Int64) -> Void, borrowing FileAccess) throws -> FileCopyEngine.Outcome
     ) async throws -> TransferOutcome {
         guard !items.isEmpty else { return TransferOutcome() }
         // **名前が宛先の上限を超える項目は、事前検査の前に尋ねる**(Finder と同じく「スキップして続ける」か「中止」。2026-10-24)。
@@ -517,8 +521,10 @@ actor FileOperationService {
         // 閉包へは変えない値で渡す(`var` を捕まえると、CI の Xcode 26.6 が Swift 6 で誤りになる警告を出す)。
         let items = remaining
         let allowsCloning = allowsCloning
-        let tracker = try await FileSystem.run(cancellation: options.cancellation) { _ in
-            try Self.preflight(items: items, destination: folder, sink: options.progress, isMove: isMove, allowsCloning: allowsCloning)
+        let tracker = try await FileSystem.run(cancellation: options.cancellation) { access in
+            try Self.preflight(
+                items: items, destination: folder, sink: options.progress, isMove: isMove, allowsCloning: allowsCloning, access: access
+            )
         }
         tracker.begin()
 
@@ -550,8 +556,11 @@ actor FileOperationService {
                     // フォルダ同士の「結合」。中身を 1 件ずつ運び、置いたもの・置き換えたものの受領書を返す(取り消しはそれらだけを
                     // ゴミ箱へ送り、置き換えた元を戻す ―― コピーの取り消しのまま)。
                     let protected = await options.protectedFromReplacing?() ?? []
-                    let merged = await FileSystem.run(cancellation: options.cancellation) { _ in
-                        Self.merge(item, into: mergeTarget, protectedPaths: protected, using: perform, tracker: tracker, environment: environment)
+                    let merged = await FileSystem.run(cancellation: options.cancellation) { access in
+                        Self.merge(
+                            item, into: mergeTarget, protectedPaths: protected, using: perform, tracker: tracker, environment: environment,
+                            access: access
+                        )
                     }
                     outcome.receipts += merged.receipts
                     for receipt in merged.receipts { if let identity = receipt.identity { placed.insert(identity) } }
@@ -582,9 +591,10 @@ actor FileOperationService {
                     continue
                 }
                 let expectedIdentity = options.expectedIdentities[item]
-                let carried = try await FileSystem.run(cancellation: options.cancellation) { _ in
+                let carried = try await FileSystem.run(cancellation: options.cancellation) { access in
                     try Self.carry(
-                        item, to: resolved, expectedIdentity: expectedIdentity, using: perform, tracker: tracker, environment: environment
+                        item, to: resolved, expectedIdentity: expectedIdentity, using: perform, tracker: tracker, environment: environment,
+                        access: access
                     )
                 }
                 guard let carried else {
@@ -624,9 +634,11 @@ actor FileOperationService {
     /// それ以降の分で状態が割れる。そもそも始めないのがいちばん安全。
     ///
     /// 総量の走査は 5 万件なら数秒かかるので、この関数全体がブロッキング。
-    private nonisolated static func preflight(items: [URL], destination: URL, sink: ProgressSink?, isMove: Bool, allowsCloning: Bool) throws -> ProgressTracker {
+    private nonisolated static func preflight(
+        items: [URL], destination: URL, sink: ProgressSink?, isMove: Bool, allowsCloning: Bool, access: borrowing FileAccess
+    ) throws -> ProgressTracker {
         guard itemExists(at: destination) else { throw FileOperationError.itemMissing(destination) }
-        try FileOperationPreflight.checkWritable(destination)
+        try FileOperationPreflight.checkWritable(destination, access: access)
         // 宛先への問い合わせ(pathconf)は 1 回だけ。ネットワークでは 1 回ごとに往復しうるので項目ごとに尋ねない。
         let pathLimit = FileOperationPreflight.maxPathBytes(at: destination)
         let mounts = FileSystem.volumes()
@@ -638,22 +650,23 @@ actor FileOperationService {
             if isMove, mounts.isMountPoint(PlaceKey.trimmingTrailingSlashes(item.standardizedFileURL.path)) {
                 throw FileOperationError.volumeCannotBeMoved(item)
             }
-            try FileOperationPreflight.checkNotInsideSource(item, destination: destination)
+            try FileOperationPreflight.checkNotInsideSource(item, destination: destination, access: access)
             // 書くときは一時名(FileCopyEngine.stagingPrefix)で書くので、その名前でも入るか。1 バイトも書かない同じボリュームの移動は除く。
-            let writes = !(isMove && isOnSameVolume(item, destination, mounts: mounts))
+            let writes = !(isMove && isOnSameVolume(item, destination, mounts: mounts, access: access))
             try checkPathFits(destination: destination, relativePath: item.lastPathComponent, item: item, limit: pathLimit, staged: writes)
         }
         // **同一ボリューム内の移動は 1 バイトも書かない**(rename)ので、走査も空き容量の検査もしない。
         // 判定はマウント表で(volumeUUID は SMB で nil になり、クローン非対応の exFAT では「一瞬で終わる」判定が
         // 偽になる ―― それで空きの少ないボリューム内の正当な移動を「空き容量不足」で断っていた。qooLibrary で発見)。
-        let writesNoBytes = isMove && items.allSatisfy { isOnSameVolume($0, destination, mounts: mounts) }
+        let writesNoBytes = isMove && items.allSatisfy { isOnSameVolume($0, destination, mounts: mounts, access: access) }
         let tracker = ProgressTracker(
-            sink: sink, items: items, destination: destination, writesNoBytes: writesNoBytes, mayClone: allowsCloning
+            sink: sink, items: items, destination: destination, writesNoBytes: writesNoBytes, mayClone: allowsCloning,
+            access: access
         )
         if let deepest = tracker.deepestRelativePath {
             try checkPathFits(destination: destination, relativePath: deepest.path, item: deepest.item, limit: pathLimit, staged: true)
         }
-        if let largest = tracker.largestFile, let limit = FileOperationPreflight.maximumFileSize(at: destination), largest.size > limit {
+        if let largest = tracker.largestFile, let limit = FileOperationPreflight.maximumFileSize(at: destination, access: access), largest.size > limit {
             throw FileOperationError.fileTooLargeForDestination(item: largest.item, size: largest.size, limit: limit)
         }
         if let longest = tracker.longestName {
@@ -662,8 +675,8 @@ actor FileOperationService {
         // 足りないと分かっているなら書かずに断る(4GB を空き 2.8GB へ運んで 2.91GB 書いてから失敗していた。qooLibrary)。
         // 見せる「必要な量」は余裕を足した値(比べた値と同じ)。足さずに見せると「1.5 GB 必要ですが、空きは 1.5 GB です」と
         // 足りているように読めた(2026-09-14、圧縮の実機検証)。
-        if let required = tracker.requiredBytes, let available = FileOperationPreflight.availableCapacity(at: destination) {
-            let needed = required + FileOperationPreflight.freeSpaceMargin(at: destination)
+        if let required = tracker.requiredBytes, let available = FileOperationPreflight.availableCapacity(at: destination, access: access) {
+            let needed = required + FileOperationPreflight.freeSpaceMargin(at: destination, access: access)
             if available < needed {
                 throw FileOperationError.insufficientFreeSpace(required: needed, available: available, destination: destination)
             }
@@ -728,9 +741,10 @@ actor FileOperationService {
             return await protected()
         }
         let initialProtected = await protectedPaths(for: decision)
-        var check = try await FileSystem.run { _ in
+        var check = try await FileSystem.run { access in
             try Self.checkConflict(
-                source, target, decision: decision, isMove: isMove, placed: placed, protectedPaths: initialProtected, environment: environment
+                source, target, decision: decision, isMove: isMove, placed: placed, protectedPaths: initialProtected, environment: environment,
+                access: access
             )
         }
         var remembered: ConflictDecision?
@@ -744,9 +758,10 @@ actor FileOperationService {
             guard answer.policy != .ask else { throw FileOperationError.conflictResolutionRequired(destination: target) }
             if answer.applyToRemaining { remembered = answer }
             let answeredProtected = await protectedPaths(for: answer)
-            check = try await FileSystem.run { _ in
+            check = try await FileSystem.run { access in
                 try Self.checkConflict(
-                    source, target, decision: answer, isMove: isMove, placed: placed, protectedPaths: answeredProtected, environment: environment
+                    source, target, decision: answer, isMove: isMove, placed: placed, protectedPaths: answeredProtected, environment: environment,
+                    access: access
                 )
             }
         }
@@ -776,9 +791,11 @@ actor FileOperationService {
     ///   照合は綴りの違いを畳んで見る(`isProtectedLocation` のコメント)。
     /// - ビューアで開いている本(それを含むフォルダ・その中の項目も。2026-10-04 の監査 FBA-1・決定 17(a))。照合は `replacedItemOverlaps`
     ///   (綴りだけ違う同じ項目も当てる。R3-1)。
-    nonisolated static func replaceRefusal(for target: URL, protectedPaths: [String]) -> FileOperationError? {
+    nonisolated static func replaceRefusal(
+        for target: URL, protectedPaths: [String], access: borrowing FileAccess
+    ) -> FileOperationError? {
         if isProtectedLocation(target) { return .protectedLocation(target) }
-        if replacedItemOverlaps(target, anyOf: protectedPaths) { return .replacingOpenBook(target) }
+        if replacedItemOverlaps(target, anyOf: protectedPaths, access: access) { return .replacingOpenBook(target) }
         return nil
     }
 
@@ -788,7 +805,7 @@ actor FileOperationService {
     /// - Parameter protectedPaths: 置き換えてはいけない場所(`FileOperationOptions.protectedFromReplacing` の答え)。`.replace` のときだけ見る。
     private nonisolated static func checkConflict(
         _ source: URL, _ target: URL, decision: ConflictDecision, isMove: Bool, placed: Set<FileIdentity>,
-        protectedPaths: [String] = [], environment: FileOperationEnvironment
+        protectedPaths: [String] = [], environment: FileOperationEnvironment, access: borrowing FileAccess
     ) throws -> ConflictCheck {
         let policy = decision.policy
         let journal = environment.replaceJournal
@@ -800,7 +817,7 @@ actor FileOperationService {
         // (「置き換える」で自分自身を退避すると、運ぶ元ごと消える)。
         // 綴りだけ違う同じ項目(大文字小文字を区別しないボリュームで、別の綴りで開いたフォルダからのドロップ)も同じ場所として扱う
         // (2026-10-04 のレビュー R3-1 と同じ根。以前は文字列だけで比べ、「置き換える」で運ぶ元そのものを退避していた)。
-        if Self.isSameEntry(source.standardizedFileURL, target.standardizedFileURL), isMove || policy != .keepBoth { return .skip }
+        if Self.isSameEntry(source.standardizedFileURL, target.standardizedFileURL, access: access), isMove || policy != .keepBoth { return .skip }
         func keepingBoth() -> ConflictCheck {
             let folder = target.deletingLastPathComponent()
             let isDirectory = (try? source.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
@@ -813,7 +830,7 @@ actor FileOperationService {
         // 項目(大文字小文字を区別するボリュームの `a` と `A` も)を 1 回で運ぶと、2 件目の衝突の相手は 1 件目そのもので、以前は
         // 「置き換える」(確認の答えでも、先の本物の衝突で選んだ「すべてに適用」でも)で 1 件目を退避し、ゴミ箱の無い宛先では
         // 移動してきた唯一の実体を確認なしに消していた。比べるのは実体なので、ファイルシステムの名前の畳み方(`ß`/`ss` など)に左右されない。
-        if !placed.isEmpty, let existing = FileIdentity.of(target), placed.contains(existing) {
+        if !placed.isEmpty, let existing = FileIdentity.of(target, access: access), placed.contains(existing) {
             return keepingBoth()
         }
         switch policy {
@@ -828,17 +845,17 @@ actor FileOperationService {
             guard !isMove, isMergeableFolder(source), isMergeableFolder(target) else { return .needsUserDecision }
             // 結合する相手が運ぶ項目を中に含む(`x/a/a` を `x` へ運んで `x/a` と結合)。中身を書き足すと、運んでいる最中の元の
             // フォルダ(の子)に書き込むことになる。置き換えと同じく断る(2026-10-24 のレビュー)。
-            if isSameItemOrInside(source.standardizedFileURL, target.standardizedFileURL) {
+            if isSameItemOrInside(source.standardizedFileURL, target.standardizedFileURL, access: access) {
                 throw FileOperationError.alreadyExists(target)
             }
             return .merge(target)
         case .replace:
             // 置き換える相手が、運ぶ項目を中に含んでいる(`a/b/b` を `a` へ置き換えで運ぶ)。退避すると
             // 運ぶ項目ごと退避されてしまうので断る。綴りだけ違う同じフォルダ(`A/a` を `a` へ)も実体で見る(R3-1 と同じ根)。
-            if isSameItemOrInside(source.standardizedFileURL, target.standardizedFileURL) {
+            if isSameItemOrInside(source.standardizedFileURL, target.standardizedFileURL, access: access) {
                 throw FileOperationError.alreadyExists(target)
             }
-            if let refusal = replaceRefusal(for: target, protectedPaths: protectedPaths) {
+            if let refusal = replaceRefusal(for: target, protectedPaths: protectedPaths, access: access) {
                 return .refused(refusal)
             }
             // **既存を消さずに同じフォルダへ退避してから書く。** 書き込みが失敗・中断したら退避を戻す
@@ -904,20 +921,21 @@ actor FileOperationService {
         _ item: URL,
         to resolved: ResolvedDestination,
         expectedIdentity: FileIdentity? = nil,
-        using perform: (URL, URL, @escaping (Int64) -> Void) throws -> FileCopyEngine.Outcome,
+        using perform: (URL, URL, @escaping (Int64) -> Void, borrowing FileAccess) throws -> FileCopyEngine.Outcome,
         tracker: ProgressTracker,
-        environment: FileOperationEnvironment
+        environment: FileOperationEnvironment,
+        access: borrowing FileAccess
     ) throws -> Carried? {
         let outcome: FileCopyEngine.Outcome
         do {
             // 取り消しが戻す項目は、運ぶ直前にまだ自分が運んだそのものかを見る(`FileOperationOptions.expectedIdentities`)。
             // 失敗は下の catch を通るので、`.replace` の退避があれば戻る。
-            if let expectedIdentity, !FileIdentity.matches(item, expectedIdentity) {
+            if let expectedIdentity, !FileIdentity.matches(item, expectedIdentity, access: access) {
                 throw FileOperationError.itemReplacedSinceOperation(item)
             }
             // **元が変わっていないかの検証は、退避を片付ける前に済んでいる**(FileCopyEngine.copy が置く前に確かめる)。
             // 片付けたあとで失敗させると、置き換えられた元と新しいコピーの両方を失う(qooLibrary で監査により発見)。
-            outcome = try perform(item, resolved.target) { tracker.addBytes($0) }
+            outcome = try perform(item, resolved.target, { tracker.addBytes($0) }, access)
         } catch {
             try restoreReplacedItem(resolved, journal: environment.replaceJournal)
             throw error
@@ -967,8 +985,8 @@ actor FileOperationService {
             rmdir(backup.deletingLastPathComponent().path)
         }
         var receipt = TransferReceipt(
-            source: item, destination: resolved.target, replacedItemInTrash: replacedInTrash, identity: FileIdentity.of(resolved.target),
-            replacedItemIdentity: replacedInTrash.flatMap(FileIdentity.of)
+            source: item, destination: resolved.target, replacedItemInTrash: replacedInTrash, identity: FileIdentity.of(resolved.target, access: access),
+            replacedItemIdentity: replacedInTrash.flatMap { FileIdentity.of($0, access: access) }
         )
         receipt.didReplace = resolved.backupOfReplaced != nil
         if case let .copiedButSourceRemains(_, reason) = outcome {
@@ -1005,8 +1023,8 @@ actor FileOperationService {
     /// フォルダはその場で中へ)に辿る。
     nonisolated static func merge(
         _ source: URL, into target: URL, protectedPaths: [String],
-        using perform: (URL, URL, @escaping (Int64) -> Void) throws -> FileCopyEngine.Outcome,
-        tracker: ProgressTracker, environment: FileOperationEnvironment
+        using perform: (URL, URL, @escaping (Int64) -> Void, borrowing FileAccess) throws -> FileCopyEngine.Outcome,
+        tracker: ProgressTracker, environment: FileOperationEnvironment, access: borrowing FileAccess
     ) -> MergeOutcome {
         struct Frame {
             let source: URL
@@ -1052,7 +1070,7 @@ actor FileOperationService {
                 } else if isNewer(childSource, than: childTarget) {
                     switch try checkConflict(
                         childSource, childTarget, decision: ConflictDecision(.replace), isMove: false, placed: [],
-                        protectedPaths: protectedPaths, environment: environment
+                        protectedPaths: protectedPaths, environment: environment, access: access
                     ) {
                     case .decided(let replacing):
                         resolved = replacing
@@ -1070,7 +1088,9 @@ actor FileOperationService {
                     if tracker.countsBytes { tracker.excludeBytes(byteCount(of: childSource)) }
                     continue
                 }
-                guard let carried = try carry(childSource, to: resolved, using: perform, tracker: tracker, environment: environment) else {
+                guard let carried = try carry(
+                    childSource, to: resolved, using: perform, tracker: tracker, environment: environment, access: access
+                ) else {
                     outcome.wasCancelled = true
                     return outcome
                 }
@@ -1255,7 +1275,7 @@ actor FileOperationService {
                     throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTEMPTY), userInfo: [NSFilePathErrorKey: sourcePath])
                 }
             } else if sourceChanged(original, copied: copied, check: changeCheck) {
-                throw FileOperationError.sourceChangedDuringOperation(URL(fileURLWithPath: sourcePath))
+                throw FileOperationError.sourceChangedDuringOperation(FileSystem.fileURL(path: sourcePath, isFolder: false))
             }
             try removeEntryAbsorbingTransientFailure(sourcePath, isDirectory: isDirectory)
         }
@@ -1416,11 +1436,11 @@ actor FileOperationService {
     /// 入口の「すぐに削除…」だけが使う ―― ゴミ箱へ送るのは改名なので、許可が無ければ何も動かずに失敗する。`access` がサンドボックスの
     /// 許可まで答えるかは確かめていない(項目そのものへの許可だけで親から外すこと自体は通る ―― ペーストボード越しの ⌥⌘V の移動で実測、
     /// `FileBrowserOperations.paste` のコメント)。答えるとしても、取り消せない削除を断る側に倒れるだけ。
-    nonisolated static func removalRefusal(for item: URL) -> FileOperationError? {
+    nonisolated static func removalRefusal(for item: URL, access: borrowing FileAccess) -> FileOperationError? {
         if isProtectedLocation(item) { return .protectedLocation(item) }
         let parent = item.deletingLastPathComponent()
         do {
-            try FileOperationPreflight.checkWritable(parent)
+            try FileOperationPreflight.checkWritable(parent, access: access)
         } catch {
             return .removalNotPermitted(item: item, folder: parent)
         }
@@ -1440,7 +1460,7 @@ actor FileOperationService {
             var info = stat()
             guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { continue }
             guard access(path, R_OK | W_OK | X_OK) == 0, let entries = try? directoryEntries(atPath: path) else {
-                return URL(fileURLWithPath: path)
+                return FileSystem.fileURL(path: path, isFolder: true)  // lstat でフォルダと確かめた
             }
             for entry in entries where entry.type == UInt8(DT_DIR) || entry.type == UInt8(DT_UNKNOWN) {
                 pending.append((path as NSString).appendingPathComponent(entry.name))
@@ -1552,15 +1572,15 @@ actor FileOperationService {
     ///
     /// 比べる前に綴りと畳んだ鍵を 1 度だけ作る(A1-1。以前は組ごとに 6 回の正規化と 2 回の畳みを繰り返し、衝突 1 件あたり開いているページ
     /// 1000 枚ごとに約 2.4 ms かかった)。鍵で当たった組だけ `isSameItemOrInside` で実体を確かめる。
-    nonisolated static func replacedItemOverlaps(_ target: URL, anyOf paths: [String]) -> Bool {
+    nonisolated static func replacedItemOverlaps(_ target: URL, anyOf paths: [String], access: borrowing FileAccess) -> Bool {
         guard !paths.isEmpty else { return false }
         var resolvedParents: [String: String] = [:]
-        let targetForms = comparisonForms(of: target, resolvedParents: &resolvedParents)
+        let targetForms = comparisonForms(of: target, resolvedParents: &resolvedParents, access: access)
         for other in paths {
             let open = URL(fileURLWithPath: other, isDirectory: false)
-            for openForm in comparisonForms(of: open, resolvedParents: &resolvedParents) {
+            for openForm in comparisonForms(of: open, resolvedParents: &resolvedParents, access: access) {
                 for targetForm in targetForms where openForm.mayOverlap(targetForm) {
-                    if isSameItemOrInside(openForm.url, targetForm.url) || isSameItemOrInside(targetForm.url, openForm.url) {
+                    if isSameItemOrInside(openForm.url, targetForm.url, access: access) || isSameItemOrInside(targetForm.url, openForm.url, access: access) {
                         return true
                     }
                 }
@@ -1586,14 +1606,16 @@ actor FileOperationService {
     }
 
     /// `url` の綴り: 書いてあるとおりと、親のシンボリックリンクを解いたもの(違うときだけ)。**ファイルに触る**(親の realpath)。
-    private nonisolated static func comparisonForms(of url: URL, resolvedParents: inout [String: String]) -> [ComparisonForm] {
+    private nonisolated static func comparisonForms(
+        of url: URL, resolvedParents: inout [String: String], access: borrowing FileAccess
+    ) -> [ComparisonForm] {
         let written = ComparisonForm(url)
         let parent = url.deletingLastPathComponent().path
         let resolvedParent: String
         if let cached = resolvedParents[parent] {
             resolvedParent = cached
         } else {
-            resolvedParent = ItemFacts.resolvingLinks(URL(filePath: parent, directoryHint: .isDirectory)).reached.path(percentEncoded: false)
+            resolvedParent = ItemFacts.resolvingLinks(URL(filePath: parent, directoryHint: .isDirectory), access: access).reached.path(percentEncoded: false)
             resolvedParents[parent] = resolvedParent
         }
         let resolved = URL(fileURLWithPath: resolvedParent, isDirectory: true).appendingPathComponent(url.lastPathComponent)
@@ -1604,7 +1626,7 @@ actor FileOperationService {
     /// `inner` が `outer` そのものかその中か。**ファイルに触る**(FileSystem の上で)。場所の鍵(`PlaceKey`)で当たれば真。大文字小文字を畳んで
     /// 当たったら(`PlaceKey.Candidate`)、`inner` を `outer` の深さで切ったパスと `outer` が同じ実体かを lstat で確かめる(リンクは辿らない)。
     /// **確かめられなければ真**(断る側。ここに来るのは綴りが畳んで一致したときだけ)。
-    nonisolated static func isSameItemOrInside(_ inner: URL, _ outer: URL) -> Bool {
+    nonisolated static func isSameItemOrInside(_ inner: URL, _ outer: URL, access: borrowing FileAccess) -> Bool {
         let innerKey = PlaceKey(inner)
         let outerKey = PlaceKey(outer)
         if innerKey.isAtOrUnder(outerKey) { return true }
@@ -1618,23 +1640,25 @@ actor FileOperationService {
         let dropped = written.count - PlaceKey.spelling(of: inner.path).split(separator: "/").count
         guard dropped >= 0 else { return true }
         let cut = URL(fileURLWithPath: "/" + written.prefix(dropped + depth).joined(separator: "/"), isDirectory: false)
-        guard let cutIdentity = FileIdentity.of(cut), let outerIdentity = FileIdentity.of(outer) else { return true }
+        guard let cutIdentity = FileIdentity.of(cut, access: access), let outerIdentity = FileIdentity.of(outer, access: access) else { return true }
         return cutIdentity == outerIdentity
     }
 
     /// `a` と `b` が同じ項目か(運ぶ元と宛先が同じ場所か)。**ファイルに触る**(FileSystem の上で)。場所の鍵が等しければ真。大文字小文字を畳んで
     /// 等しければ(`PlaceKey.Candidate`)同じ実体かで決める。**確かめられなければ偽**(同じ場所として何もしないのは、確かなときだけ)。
-    nonisolated static func isSameEntry(_ a: URL, _ b: URL) -> Bool {
+    nonisolated static func isSameEntry(_ a: URL, _ b: URL, access: borrowing FileAccess) -> Bool {
         if PlaceKey(a) == PlaceKey(b) { return true }
-        return PlaceKey.Candidate(path: a.path) == PlaceKey.Candidate(path: b.path) && ItemFacts.isSameEntry(a, b)  // 同じ実体か(デバイスとファイル番号)は窓口 B(2026-12-13 まで自前の lstat)
+        return PlaceKey.Candidate(path: a.path) == PlaceKey.Candidate(path: b.path) && ItemFacts.isSameEntry(a, b, access: access)  // 同じ実体か(デバイスとファイル番号)は窓口 B(2026-12-13 まで自前の lstat)
     }
 
     /// `item` がマウントポイントそのものか、配下にマウントポイントを含むか(完全削除が断る。`deletePermanently`)。
     ///
     /// マウント表のパスは実在のパス(`/private/tmp/…`)なので、親フォルダだけシンボリックリンクを解いて比べる(項目自身は解かない ――
     /// ボリュームを指すシンボリックリンクを消すのはリンクだけで、中へは降りない)。**ファイルに触る**ので `FileSystem` の上で呼ぶ。
-    nonisolated static func containsMountPoint(_ item: URL, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
-        let resolved = ItemFacts.resolvingParentLinks(item)
+    nonisolated static func containsMountPoint(
+        _ item: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
+    ) -> Bool {
+        let resolved = ItemFacts.resolvingParentLinks(item, access: access)
         return containsMountPoint(path: resolved.path, mounts: mounts) || containsMountPoint(path: item.path, mounts: mounts)
     }
 

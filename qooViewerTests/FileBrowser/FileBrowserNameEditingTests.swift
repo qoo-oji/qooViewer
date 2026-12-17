@@ -26,9 +26,45 @@ struct FileBrowserNameEditingTests {
         #expect(!FileBrowserNameEditing.canBegin(
             entry, displayedFolder: folder?.deletingLastPathComponent(), state: fixture.state, allowsFileChanges: true
         ), "画面が別のフォルダの一覧のまま始まる")
-        #expect(!FileBrowserNameEditing.canBegin(
-            entry, displayedFolder: folder, state: fixture.state, allowsFileChanges: true, itemExists: { _ in false }
-        ), "ディスクから消えた項目で始まる")
+        #expect(await FileBrowserNameEditing.itemExists(at: entry.url))
+        #expect(!(await FileBrowserNameEditing.itemExists(at: fixture.url("ghost.txt"))), "ディスクから消えた項目で始まる")
+    }
+
+    @Test("名前の編集は、ディスクの確かめ(メインの外)の答えを待ってから始め、答えの前に一覧が変わったら始めない")
+    func renameBeginsOnlyAfterOffMainCheck() async throws {
+        let fixture = try await Fixture(label: "fb-name-offmain", files: ["a.txt", "b.txt"])
+        let list = try ListHarness(fixture: fixture)
+        defer { list.close() }
+        let answer = OneShotSignal()
+        list.coordinator.itemExistsForNameEdit = { _ in
+            _ = await answer.wait()
+            return true
+        }
+
+        // 答えが来るまでは始まらない。
+        fixture.state.requestRename(fixture.id("b.txt"))
+        list.coordinator.update(from: list.view)
+        #expect(!(list.window.firstResponder is NSTextView), "確かめの答えの前に編集が始まった")
+        answer.fire()
+        await list.coordinator.nameEditCheck?.value
+        let editor = try #require(list.window.firstResponder as? NSTextView, "答えの後に編集が始まらない")
+        #expect(editor.string == "b.txt")
+        list.window.makeFirstResponder(list.table)
+        await fixture.state.operations.settle()
+
+        // 答えの前に別のフォルダへ移ったら、答えが来ても始めない。
+        let late = OneShotSignal()
+        list.coordinator.itemExistsForNameEdit = { _ in
+            _ = await late.wait()
+            return true
+        }
+        fixture.state.requestRename(fixture.id("a.txt"))
+        list.coordinator.update(from: list.view)
+        fixture.state.navigate(to: fixture.url("dest"))
+        await fixture.state.settle()
+        late.fire()
+        await list.coordinator.nameEditCheck?.value
+        #expect(!(list.window.firstResponder is NSTextView), "答えの前に一覧が変わったのに編集が始まった")
     }
 
     @Test("名前のクリックの予約は、待ち終わると始まり、取りやめれば始まらない")
@@ -72,7 +108,7 @@ struct FileBrowserNameEditingTests {
         }
 
         fixture.state.requestRename(fixture.id("b.txt"))
-        list.update()
+        await list.update()
         let editor = try #require(list.window.firstResponder as? NSTextView, "依頼から編集が始まらない")
         #expect(editor.string == "b.txt")
 
@@ -92,7 +128,7 @@ struct FileBrowserNameEditingTests {
         // ドラッグで別のフォルダへ移した直後(一覧の読み直しはまだ)。
         try FileManager.default.moveItem(at: fixture.url("b.txt"), to: fixture.url("dest/b.txt"))
         fixture.state.requestRename(fixture.id("b.txt"))
-        list.update()
+        await list.update()
         #expect(!(list.window.firstResponder is NSTextView), "もう無いファイルの名前の編集が始まった")
     }
 
@@ -103,14 +139,14 @@ struct FileBrowserNameEditingTests {
         defer { list.close() }
 
         fixture.state.requestRename(fixture.id("b.txt"))
-        list.update()
+        await list.update()
         let editor = try #require(list.window.firstResponder as? NSTextView)
         editor.string = "typed.txt"
 
         try FileManager.default.moveItem(at: fixture.url("b.txt"), to: fixture.url("dest/b.txt"))
         fixture.state.reload()
         await fixture.state.settle()
-        list.update()
+        await list.update()
         // 取りやめは次のランループで(SwiftUI の更新の最中に状態を変えない)。
         _ = await eventuallyHere { !(list.window.firstResponder is NSTextView) }
         await fixture.state.operations.settle()
@@ -129,11 +165,11 @@ struct FileBrowserNameEditingTests {
         let list = try ListHarness(fixture: fixture)
         defer { list.close() }
         fixture.state.filterText = "abc"
-        list.update()
+        await list.update()
 
         await fixture.state.operations.newFolder(in: fixture.root).value
         await fixture.state.settle()
-        list.update()
+        await list.update()
         #expect(fixture.state.filterText.isEmpty)
         let editor = try #require(list.window.firstResponder as? NSTextView, "作ったフォルダの名前の編集が始まらない")
         #expect(fixture.names().contains(editor.string))
@@ -157,7 +193,7 @@ struct FileBrowserNameEditingTests {
 
         try FileManager.default.moveItem(at: fixture.url("b.txt"), to: fixture.url("dest/b.txt"))
         fixture.state.requestRename(fixture.id("b.txt"))
-        icons.update()
+        await icons.update()
         #expect(!(icons.window.firstResponder is NSTextView), "もう無いファイルの名前の編集が始まった")
     }
 
@@ -168,14 +204,14 @@ struct FileBrowserNameEditingTests {
         defer { icons.close() }
 
         fixture.state.requestRename(fixture.id("b.txt"))
-        icons.update()
+        await icons.update()
         let editor = try #require(icons.window.firstResponder as? NSTextView, "依頼から編集が始まらない")
         editor.string = "typed.txt"
 
         try FileManager.default.moveItem(at: fixture.url("b.txt"), to: fixture.url("dest/b.txt"))
         fixture.state.reload()
         await fixture.state.settle()
-        icons.update()
+        await icons.update()
         _ = await eventuallyHere { !(icons.window.firstResponder is NSTextView) }
         await fixture.state.operations.settle()
 
@@ -247,7 +283,11 @@ struct FileBrowserNameEditingTests {
             coordinator.update(from: view)
         }
 
-        func update() { coordinator.update(from: view) }
+        /// 一覧を取り込み、名前の編集が始まるならディスクの確かめの答えまで待つ。
+        func update() async {
+            coordinator.update(from: view)
+            await coordinator.nameEditCheck?.value
+        }
 
         func nameField(row: Int) -> FileBrowserNameField? {
             (table.view(atColumn: 0, row: row, makeIfNecessary: true) as? FileBrowserCellView)?.nameField
@@ -298,9 +338,11 @@ struct FileBrowserNameEditingTests {
             collection.layoutSubtreeIfNeeded()
         }
 
-        func update() {
+        /// 一覧を取り込み、名前の編集が始まるならディスクの確かめの答えまで待つ。
+        func update() async {
             coordinator.update(from: view)
             collection.layoutSubtreeIfNeeded()
+            await coordinator.nameEditCheck?.value
         }
 
         func close() {

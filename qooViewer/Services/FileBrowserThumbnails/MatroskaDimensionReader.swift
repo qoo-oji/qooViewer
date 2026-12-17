@@ -35,10 +35,9 @@ nonisolated enum MatroskaDimensionReader {
 
     /// 映像の縦横。mkv でない・上限の中に Tracks が無い・壊れている、のどれでも nil(呼び出し側は正方形で頼む)。
     /// **ブロッキングするので FileSystem の上で呼ぶ。**
-    static func dimensions(of url: URL, maxScanBytes: Int = maxScanBytes) -> CGSize? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: maxScanBytes), data.count > 8 else { return nil }
+    static func dimensions(of url: URL, maxScanBytes: Int = maxScanBytes, access: borrowing FileAccess) -> CGSize? {
+        // 先頭 `maxScanBytes` を読む(窓口の範囲の読み。ネットワーク上なら読み込み層 ―― 表 2 の 9)。
+        guard let data = try? access.read(url, range: 0..<UInt64(maxScanBytes)), data.count > 8 else { return nil }
         return dimensions(in: [UInt8](data))
     }
 

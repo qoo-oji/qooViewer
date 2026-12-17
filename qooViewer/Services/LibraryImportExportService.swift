@@ -265,12 +265,12 @@ enum LibraryImportExportService {
             }
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
-            return LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url) : nil)
+            return LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url, access: access) : nil)
         }
         guard hints.fallsBackToRecordedPath else { return nil }
-        let recorded = URL(fileURLWithPath: hints.bookID)
-        guard FileManager.default.fileExists(atPath: recorded.path) else { return nil }
-        return LocatedBook(url: recorded, identifier: identifies ? FileNodeIdentifier.current(for: recorded) : nil)
+        let recorded = access.fileURL(path: hints.bookID)
+        guard access.exists(recorded, followingLinks: true) else { return nil }
+        return LocatedBook(url: recorded, identifier: identifies ? FileNodeIdentifier.current(for: recorded, access: access) : nil)
     }
 
     /// 何冊ぶんもまとめて、1 回の `FileSystem` で探す(並びは `hints` のまま)。
@@ -469,7 +469,7 @@ enum LibraryImportExportService {
                 guard probe.needsIdentifier else { return (true, nil) }
                 let scope = FileSystem.beginAccess(url)
                 defer { scope.end() }
-                return (true, FileNodeIdentifier.current(for: url))
+                return (true, FileNodeIdentifier.current(for: url, access: access))
             }
         }
 
@@ -563,7 +563,7 @@ enum LibraryImportExportService {
                     fromBookmark: pending.data, recordedPath: pending.bookID, volumes: volumes, access: access) else { return nil }
                 let scope = FileSystem.beginAccess(url)
                 defer { scope.end() }
-                return FileNodeIdentifier.current(for: url)
+                return FileNodeIdentifier.current(for: url, access: access)
             }
         }
         for (pending, identifier) in zip(missing, identifiers) {
@@ -591,7 +591,7 @@ enum LibraryImportExportService {
     /// 読み込みは FileSystem の上で、復号はここ(メイン)で(`write` と同じ分け方。2026-10-11 の規約監査 ―― 以前はパネルの完了ハンドラ
     /// から同期で読み、選んだファイルが応答しない共有の上だとメインが止まった)。
     static func read(from url: URL) async throws -> QooLibraryExportFile {
-        let data = try await FileSystem.run { _ in try Data(contentsOf: url) }
+        let data = try await FileSystem.run { access in try access.read(url) }
         return try JSONDecoder().decode(QooLibraryExportFile.self, from: data)
     }
 
@@ -792,20 +792,28 @@ enum LibraryImportExportService {
                 )
             }
             if let smart = file.smartLibrary, policies.smartLibrary != .ignore {
+                // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
+                let importable = await BackupFolderPaths.importable(smart.folderPaths.map(PlaceKey.trimmingTrailingSlashes))
                 let added = backupStores.smartLibrary.importBackup(
                     shelves: smart.shelves, folderPaths: smart.folderPaths,
-                    pins: decodePins(smart.pins), replacingExisting: policies.smartLibrary == .overwrite
+                    pins: decodePins(smart.pins), replacingExisting: policies.smartLibrary == .overwrite, importable: importable
                 )
                 summary.smartLibraryImportedShelves += added.shelves
                 summary.smartLibraryImportedFolders += added.folders
             }
             if let browser = file.fileBrowser, policies.fileBrowser != .ignore {
                 let replacing = policies.fileBrowser == .overwrite
+                let rules = browser.autoRenameRules.map(\.rule)
+                // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
+                let importable = await BackupFolderPaths.importable(
+                    browser.favoriteLocationPaths.map(FavoriteLocationStore.importPath(for:))
+                        + rules.flatMap { $0.targets.map(\.path) }
+                )
                 summary.fileBrowserImportedLocations += backupStores.favoriteLocations.importBackup(
-                    paths: browser.favoriteLocationPaths, replacingExisting: replacing
+                    paths: browser.favoriteLocationPaths, replacingExisting: replacing, importable: importable
                 )
                 summary.fileBrowserImportedAutoRenameRules += backupStores.autoRename.importBackup(
-                    rules: browser.autoRenameRules.map(\.rule), replacingExisting: replacing
+                    rules: rules, replacingExisting: replacing, importable: importable
                 )
             }
             if let settings = file.settings, policies.settings != .ignore {
@@ -1049,8 +1057,8 @@ enum LibraryImportExportService {
                     guard let item = CollectionStore.makePendingItem(for: url, access: access) else { continue }
                     return item
                 }
-                let fallback = URL(fileURLWithPath: hint.bookID)
-                guard FileManager.default.fileExists(atPath: fallback.path) else { return nil }
+                let fallback = access.fileURL(path: hint.bookID)
+                guard access.exists(fallback, followingLinks: true) else { return nil }
                 return CollectionStore.makePendingItem(for: fallback, access: access)
             }
         }
@@ -1113,11 +1121,12 @@ enum LibraryImportExportService {
         // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
         // マウントの一覧は MNT_NOWAIT で、応答しない共有でも止まらない。
         let mounts = FileSystem.volumes()
-        let folderPaths = Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }
-            .filter { !$0.isEmpty && BackupFolderPaths.shouldImport($0, mounts: mounts) })
-        let autoFolders: [String: CollectionStore.AutoFolder] = await FileSystem.run { _ in
-            Dictionary(uniqueKeysWithValues: folderPaths.map {
-                ($0, CollectionStore.AutoFolder.canonicalBlocking(URL(fileURLWithPath: $0, isDirectory: true), mounts: mounts))
+        let candidates = Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }.filter { !$0.isEmpty })
+        let autoFolders: [String: CollectionStore.AutoFolder] = await FileSystem.run { access in
+            // 有無の確かめも外で(表 2 の 5)。
+            let folderPaths = candidates.filter { BackupFolderPaths.shouldImport($0, mounts: mounts, access: access) }
+            return Dictionary(uniqueKeysWithValues: folderPaths.map {
+                ($0, CollectionStore.AutoFolder.canonicalBlocking(URL(fileURLWithPath: $0, isDirectory: true), mounts: mounts, access: access))
             })
         }
 

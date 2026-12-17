@@ -201,7 +201,7 @@ final class RecentFilesStore: ObservableObject {
         guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url, access: access) else { return nil }
         // isDirectoryはアイコンの出し分けにしか使わないが、URLの末尾スラッシュの有無に
         // 頼ると渡され方によって揺れるため、ここで1回だけ実体に問い合わせて確定させる。
-        let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory
+        let isDirectory = (try? access.info(url, followingLinks: false, [.kind]).get()).map { $0.kind == .folder }
             ?? url.hasDirectoryPath
         return (anchors, isDirectory)
     }
@@ -730,15 +730,15 @@ final class RecentFilesStore: ObservableObject {
             defer { scope.end() }
             // ブックマークデータの解決自体は、対象が削除されていても成功する場合があるため、
             // 実際の存在確認が別途必要になる。ついでに種別(フォルダかどうか)も更新する。
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+            guard let found = try? access.info(url, followingLinks: true, [.kind]).get() else {
                 result.append(Verdict(oldPath: item.path, path: nil, isDirectory: item.isDirectory, bookmark: nil))
                 continue
             }
+            let isDirectory = found.kind == .folder
             // ブックマークは実体を追跡するため、リネーム・移動されていた場合はここで新しい
             // パスに更新される(表示名が古いままにならない)。
             result.append(Verdict(
-                oldPath: item.path, path: url.path, isDirectory: isDirectory.boolValue,
+                oldPath: item.path, path: url.path, isDirectory: isDirectory,
                 bookmark: url.path != item.path ? item.bookmark : nil))
         }
         return result

@@ -1190,11 +1190,11 @@ extension MetadataBookTableView {
         // 2026-10-11 の規約監査)。
         let paths = books.map(\.id)
         Task { @MainActor in
-            let folders = await FileSystem.run { (_: borrowing FileAccess) -> [URL] in
+            let folders = await FileSystem.run { (access: borrowing FileAccess) -> [URL] in
                 var folders: [URL] = []
                 for path in paths {
                     var folder = URL(filePath: path).deletingLastPathComponent()
-                    while folder.path != "/" && !FileManager.default.fileExists(atPath: folder.path) {
+                    while folder.path != "/" && !access.exists(folder, followingLinks: true) {
                         folder = folder.deletingLastPathComponent()
                     }
                     if folder.path != "/", !folders.contains(folder) { folders.append(folder) }

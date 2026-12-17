@@ -234,10 +234,10 @@ nonisolated enum CoverImageResolver {
         //    ファイルを読むのは `FileSystem` の上で(2026-10-11 の規約監査。`@concurrent` は協調スレッドプールで走るので、書き出し用の
         //    外部カバー ―― 利用者のファイル ―― が応答しない共有の上だとプールのスレッドを塞いだ)。復号は CPU の仕事なのでここで。
         if let chosen = snapshot.chosenImage {
-            let data = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> Data? in
+            let data = await FileSystem.run(urgency: .soon) { access -> Data? in
                 switch chosen {
                 case .stored(let document): document.read()
-                case .external(let fileURL): try? Data(contentsOf: fileURL)
+                case .external(let fileURL): try? access.read(fileURL)
                 }
             }
             guard let data else { return nil }
@@ -250,8 +250,8 @@ nonisolated enum CoverImageResolver {
         // 開いてページを並べるので、下の「対象のページが手元に無いか」の確認より先にダウンロードが起きていた。`withoutDownloading` は
         // スレッド単位で、`BookLoader` は別のタスクで走るので効かない。書庫・PDF の本そのものは呼び出し側が先に見ている。
         // 木を辿るのは `FileSystem` の上で(上と同じ理由。2026-10-11 の規約監査)。
-        if skipsNotDownloadedPages, await FileSystem.run(urgency: .soon, { _ in
-            (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true && DatalessFiles.treeContainsDataless(url)
+        if skipsNotDownloadedPages, await FileSystem.run(urgency: .soon, { access in
+            (try? access.info(url, followingLinks: false, [.kind]).get())?.kind == .folder && access.treeContainsDataless(url)
         }) {
             return nil
         }
@@ -268,7 +268,7 @@ nonisolated enum CoverImageResolver {
             case .pdf(.file(let file), _): file
             case .pdf(.entry(let locator, _), _): locator.rootURL
             }
-            if await FileSystem.run(urgency: .soon, { _ in DatalessFiles.isDataless(pageFile) }) { return nil }
+            if await FileSystem.run(urgency: .soon, { access in access.isDataless(pageFile) }) { return nil }
         }
 
         // 3. 復号。カバーは1000px弱の小さな画像なので、grid用の経路をそのまま借りる。

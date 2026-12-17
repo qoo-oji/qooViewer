@@ -23,11 +23,10 @@ nonisolated enum DroppedBooks {
         case nothing
     }
 
-    static func single(_ url: URL, order: SiblingBookOrder) -> Single {
-        var isDirectory: ObjCBool = false
+    static func single(_ url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> Single {
         // 見つからないものは従来どおり開きに行く(読み込みが「見つかりません」を出す)。
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return .open }
-        guard isDirectory.boolValue else {
+        guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else { return .open }
+        guard kind == .folder else {
             let name = url.lastPathComponent
             // StackNest の本の参照ファイルも本として開く(書庫の拡張子の一覧には入れていない。isStackNestReferenceFile)。
             return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) || isImageFile(name)
@@ -37,13 +36,13 @@ nonisolated enum DroppedBooks {
         // フォルダも、属性付きの一覧を「読めるか」「立ち位置」「奥の本」のために 2〜3 回作っていて、棚を落とすと何も出ないまま
         // 待った(2026-10-06 の応答性の点検 R2-6)。一覧は 1 回だけ作って立ち位置に渡す(どちらでもない中間フォルダだけは、奥の本を
         // 探すのにもう一度読む ―― `resolvedBookURL`)。
-        if DirectoryBrowser.directlyContainsImageFile(url) { return .open }
+        if DirectoryBrowser.directlyContainsImageFile(url, access: access) { return .open }
         // 読めないフォルダは「分からない」(アクセスを求める導線へ)。
-        guard let listing = try? DirectoryBrowser.listing(in: url, sort: order.sort) else { return .open }
-        switch ShelfFolderResolver.role(of: listing) {
+        guard let listing = try? DirectoryBrowser.listing(in: url, sort: order.sort, access: access) else { return .open }
+        switch ShelfFolderResolver.role(of: listing, access: access) {
         case .book: return .open
         case .shelf(let books) where !books.isEmpty: return .open
-        default: return ShelfFolderResolver.resolvedBookURL(for: url, order: order) == url ? .nothing : .open
+        default: return ShelfFolderResolver.resolvedBookURL(for: url, order: order, access: access) == url ? .nothing : .open
         }
     }
 
@@ -54,13 +53,13 @@ nonisolated enum DroppedBooks {
         var skipped: Int
     }
 
-    static func multiple(_ urls: [URL], order: SiblingBookOrder) -> Multiple {
+    static func multiple(_ urls: [URL], order: SiblingBookOrder, access: borrowing FileAccess) -> Multiple {
         var seen = Set<String>()
         let unique = urls.filter { seen.insert($0.path).inserted }
         var books: [URL] = []
         var skipped = 0
         for url in naturalOrderSortedByPath(unique) {
-            let found = booksIn(url, order: order)
+            let found = booksIn(url, order: order, access: access)
             if found.isEmpty { skipped += 1 } else { books.append(contentsOf: found) }
         }
         return Multiple(books: books, skipped: skipped)
@@ -68,24 +67,23 @@ nonisolated enum DroppedBooks {
 
     /// 1 つのものから並びに入れる本。画像ファイル 1 枚は入れない(その場限りの本で、並びの 1 冊として開き直せない ――
     /// CollectionDropClassifier と同じ扱い)。
-    private static func booksIn(_ url: URL, order: SiblingBookOrder) -> [URL] {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return [] }
-        guard isDirectory.boolValue else {
+    private static func booksIn(_ url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [URL] {
+        guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else { return [] }
+        guard kind == .folder else {
             let name = url.lastPathComponent
             return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) || isStackNestReferenceFile(name) ? [url] : []
         }
-        if DirectoryBrowser.directlyContainsImageFile(url) { return [url] }
+        if DirectoryBrowser.directlyContainsImageFile(url, access: access) { return [url] }
         // 読めないフォルダはそのまま入れる(開いたときにアクセスを求める)。一覧は 1 回だけ作る(`single` と同じ)。
-        guard let listing = try? DirectoryBrowser.listing(in: url, sort: order.sort) else { return [url] }
-        switch ShelfFolderResolver.role(of: listing) {
+        guard let listing = try? DirectoryBrowser.listing(in: url, sort: order.sort, access: access) else { return [url] }
+        switch ShelfFolderResolver.role(of: listing, access: access) {
         case .book:
             return [url]
         case .shelf(let books) where !books.isEmpty:
             return books
         default:
             // 中間フォルダは開くときと同じく奥の最初の本(ShelfFolderResolver.resolvedBookURL)。
-            let resolved = ShelfFolderResolver.resolvedBookURL(for: url, order: order)
+            let resolved = ShelfFolderResolver.resolvedBookURL(for: url, order: order, access: access)
             return resolved == url ? [] : [resolved]
         }
     }
@@ -105,7 +103,9 @@ nonisolated enum ExternalOpenPreparation {
     /// - Parameter routed: 先の回でシークレットウインドウへ回した本のパス(2026-10-04 の監査 O-9)。まとめ直しの回はこれを
     ///   入れない ―― 入れると、まとめ直した並びの先頭がまた回され、一緒に渡されたノーマルの本がどこにも開かれず並びにも残らなかった
     ///   (実測)。回した本はシークレットウインドウに出ている。全部が回した本なら、要求も数えた件数も無い(知らせも出さない)。
-    static func prepare(_ urls: [URL], order: SiblingBookOrder, excluding routed: Set<String> = []) -> Prepared {
+    static func prepare(
+        _ urls: [URL], order: SiblingBookOrder, excluding routed: Set<String> = [], access: borrowing FileAccess
+    ) -> Prepared {
         var seen = Set<String>()
         let unique = urls.filter { !routed.contains($0.path) && seen.insert($0.path).inserted }
         guard let first = unique.first else { return Prepared(request: nil, skipped: 0) }
@@ -113,11 +113,11 @@ nonisolated enum ExternalOpenPreparation {
             return Prepared(request: BookOpenRequest(openingCandidates: unique), skipped: 0)
         }
         if unique.count == 1 {
-            return DroppedBooks.single(first, order: order) == .open
+            return DroppedBooks.single(first, order: order, access: access) == .open
                 ? Prepared(request: BookOpenRequest(first), skipped: 0)
                 : Prepared(request: nil, skipped: 1)
         }
-        let found = DroppedBooks.multiple(unique, order: order)
+        let found = DroppedBooks.multiple(unique, order: order, access: access)
         // 棚を中の本に展開した結果にも、回した本は入れない(上の routed)。
         let books = found.books.filter { !routed.contains($0.path) }
         guard let book = books.first else { return Prepared(request: nil, skipped: found.skipped) }
@@ -138,8 +138,10 @@ nonisolated enum ExternalOpenPreparation {
     /// 返す(2026-10-04 の監査 O-6)。パネルで選んだ後の決め方をここへ出したのは、テストが**メニューの通る道**で確かめられるように
     /// (2026-10-04 のレビューの R6-6 ―― 以前のテストは `prepare` の規則だけを見ていて、メニューが下調べ前の要求で窓を作る形に
     /// 戻っても通った)。ファイルに触るので `FileSystem` の上で呼ぶ。本でないので並びに入れなかった数は知らせない(docs/04)。
-    static func prepareForNewWindow(_ urls: [URL], order: SiblingBookOrder, locale: Locale) -> NewWindowOpen {
-        if let request = prepare(urls, order: order).request { return .open(request) }
+    static func prepareForNewWindow(
+        _ urls: [URL], order: SiblingBookOrder, locale: Locale, access: borrowing FileAccess
+    ) -> NewWindowOpen {
+        if let request = prepare(urls, order: order, access: access).request { return .open(request) }
         let message = urls.count == 1
             ? String(format: String(localized: "“%@” can’t be opened as a book.", language: locale), urls[0].lastPathComponent)
             : String(localized: "None of the items can be opened as a book.", language: locale)
@@ -159,10 +161,10 @@ nonisolated enum ExternalOpenPreparation {
     /// 混ざっていない(片方しか無い)・並びが無いなら nil(分けずに 1 つの要求のまま扱う)。パスから URL を作る(フォルダかを
     /// 確かめる)ので `FileSystem` の上で呼ぶ。
     static func splitBySecrecy(
-        _ request: BookOpenRequest, isSecret: (URL) -> Bool
+        _ request: BookOpenRequest, isSecret: (URL) -> Bool, access: borrowing FileAccess
     ) -> (secret: BookOpenRequest, other: BookOpenRequest)? {
         guard let sequence = request.sequence else { return nil }
-        let urls = sequence.entries.map { URL(fileURLWithPath: $0.path) }
+        let urls = sequence.entries.map { access.fileURL(path: $0.path) }
         let secret = urls.filter(isSecret)
         let other = urls.filter { !isSecret($0) }
         func make(_ books: [URL]) -> BookOpenRequest? {

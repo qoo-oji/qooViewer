@@ -218,7 +218,7 @@ struct QooViewerApp: App {
             // 以前はどんな失敗でも「削除して続行」を勧め、消した後の作り直しもやはり失敗して落ち、保存データは無駄に失われていた。
             // その場合は消さずに理由を伝えて終わる。
             // 開けなかったときの確かめと削除も、ストアを開く所の例外(FileSystem の型コメント「例外」。出すダイアログを決める)。
-            if FileSystem.onCurrentThread({ _ in RecordStoreFiles.storeFolderCannotBeWritten(storeURL: modelConfiguration.url) }) {
+            if FileSystem.onCurrentThread({ RecordStoreFiles.storeFolderCannotBeWritten(storeURL: modelConfiguration.url, access: $0) }) {
                 let alert = NSAlert()
                 alert.alertStyle = .critical
                 alert.messageText = String(localized: "Your saved data can’t be opened.", language: AppLanguage.currentLocale)
@@ -2179,7 +2179,7 @@ struct QooViewerApp: App {
         let order = preferences.siblingBookOrder
         Task { @MainActor in
             // 決め方は `prepareForNewWindow`(テストはそこを通る。2026-10-04 のレビューの R6-6)。
-            switch await FileSystem.run({ _ in ExternalOpenPreparation.prepareForNewWindow(urls, order: order, locale: locale) }) {
+            switch await FileSystem.run({ access in ExternalOpenPreparation.prepareForNewWindow(urls, order: order, locale: locale, access: access) }) {
             case .open(let request):
                 openInNewWindow(request, asTab: false, tabTarget: nil)
             case .refuse(let message):
@@ -2971,10 +2971,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 下調べはファイルを読むので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。2026-10-04 の監査 O-7 の付記)。
             // 先の回でシークレットウインドウへ回した本は入れない(O-9。ExternalOpenPreparation.prepare の routed)。
             // 並びをシークレットフォルダの本とそれ以外に分けるのも、パスから URL を作るので同じ上で(splitBySecrecy)。
-            let (prepared, secretSplit) = await FileSystem.run { _ in
-                let prepared = ExternalOpenPreparation.prepare(candidates, order: order, excluding: routed)
+            let (prepared, secretSplit) = await FileSystem.run { access in
+                let prepared = ExternalOpenPreparation.prepare(candidates, order: order, excluding: routed, access: access)
                 return (prepared, prepared.request.flatMap {
-                    ExternalOpenPreparation.splitBySecrecy($0, isSecret: SecretFolderStore.isSecretAppWide)
+                    ExternalOpenPreparation.splitBySecrecy($0, isSecret: SecretFolderStore.isSecretAppWide, access: access)
                 })
             }
             guard !Task.isCancelled, let self else { return }

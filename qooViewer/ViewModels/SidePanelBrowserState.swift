@@ -497,7 +497,7 @@ final class SidePanelBrowserState: ObservableObject {
         }
         currentDirectoryName = directory.lastPathComponent.isEmpty ? directory.path : directory.lastPathComponent
         directoryNameTask = Task { [weak self] in
-            let name = await FileSystem.run(urgency: .soon) { _ in DirectoryBrowser.displayName(for: directory) }
+            let name = await FileSystem.run(urgency: .soon) { access in DirectoryBrowser.displayName(for: directory, access: access) }
             guard !Task.isCancelled, let self, self.currentDirectory == directory, self.currentDirectoryName != name else { return }
             self.currentDirectoryName = name
         }
@@ -546,8 +546,8 @@ final class SidePanelBrowserState: ObservableObject {
                     case .notFound, .volumeUnavailable:
                         // ブロッキングする探索は FileSystem の上で(ファイルブラウザの同じ探索と同じ。2026-10-04 の監査 §2-4 ――
                         // 以前は Task.detached で、応答しない共有で協調スレッドを塞いだ)。
-                        let ancestor = await FileSystem.run(urgency: .soon) { _ in
-                            FileBrowserListing.nearestExistingAncestor(of: directory)
+                        let ancestor = await FileSystem.run(urgency: .soon) { access in
+                            FileBrowserListing.nearestExistingAncestor(of: directory, access: access)
                         }
                         guard let self, !Task.isCancelled, self.currentDirectory == directory else { return }
                         self.currentDirectory = ancestor
@@ -598,7 +598,7 @@ final class SidePanelBrowserState: ObservableObject {
                 // 調べた。A7-3)。
                 // 強参照にしない(調べている間も窓を放せるように)。
                 guard !Task.isCancelled, self?.currentDirectory == directory else { return }
-                if await FileSystem.run({ _ in ShelfFolderResolver.isSingleBookFolder(url) }) { found.insert(url.path) }
+                if await FileSystem.run({ access in ShelfFolderResolver.isSingleBookFolder(url, access: access) }) { found.insert(url.path) }
             }
             guard !Task.isCancelled, let self, self.currentDirectory == directory else { return }
             self.chapterBookFolderPaths = found

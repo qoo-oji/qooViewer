@@ -216,7 +216,7 @@ struct ReadingStateReplacementTests {
         let replaced = try await harness.reloadBook()
         let viewer = await harness.open(replaced)
         #expect(viewer.pendingLayoutReplacementStatus != nil)
-        let opened = ContentFingerprint.current(for: replaced)
+        let opened = try #require(ContentFingerprint.current(for: replaced))
         let openedDate = try #require(opened.modificationDate)
 
         // 尋ねている間に元のフォルダの更新日時が動いた(答えるときに stat し直していれば、こちらが記録される)。
@@ -229,7 +229,7 @@ struct ReadingStateReplacementTests {
         sourceURL.removeAllCachedResourceValues()
         // 待ち: 周回(メインの順番で決まる。時間では決まらない)
         try await Task.sleep(nanoseconds: 50_000_000)
-        #expect(ContentFingerprint.current(for: replaced).modificationDate != openedDate, "前提: 更新日時が動いて見える")
+        #expect(await BookSourceFacts.gather(sourceURL, makesBookmark: false).modificationDate != openedDate, "前提: 更新日時が動いて見える")
         viewer.resolveLayoutReplacement(applyExisting: false)
 
         let row = try #require(layouts.bookLayoutSettings(forBookID: book.id))

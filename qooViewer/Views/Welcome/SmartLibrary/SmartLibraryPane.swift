@@ -266,7 +266,7 @@ struct SmartLibrarySidebar: View {
     private func showFolderInFinder(_ url: URL) {
         let path = url.path
         Task { @MainActor in
-            if await FileSystem.run({ _ in FileManager.default.fileExists(atPath: path) }) {
+            if await FileSystem.run({ access in access.exists(URL(filePath: path), followingLinks: true) }) {
                 FinderReveal.reveal(url)
             } else {
                 UserFeedback.beep()
@@ -281,10 +281,9 @@ struct SmartLibrarySidebar: View {
         // AppState は弱く持つ(応答しない共有から落とされたフォルダの確かめが終わらなくても、閉じたウインドウを生かし続けない。
         // 2026-09-23 の 3 回目の監査の低)。
         Task { @MainActor [weak appState, store, folderAccess] in
-            let folders = await FileSystem.run { _ in
+            let folders = await FileSystem.run { access in
                 urls.filter { url in
-                    var isDirectory: ObjCBool = false
-                    return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+                    (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
                 }
             }
             let result = await SmartLibraryTargetAdding.add(

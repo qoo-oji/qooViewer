@@ -131,6 +131,19 @@ struct AccessTests {
         #expect(again.isOpen)
     }
 
+    @Test("枠組みへ渡す URL は元の URL のままで、値が生きている間スコープを握り、手放すと閉じる")
+    func frameworkURLHoldsAccessScope() throws {
+        let environment = try Environment(scopedCount: 1, plainCount: 0)
+        guard let url = environment.scoped.first else { return }
+
+        var target: FrameworkFileURL? = FileSystem.frameworkURL(for: url)
+        #expect(target?.url == url)
+        #expect(target?.holdsAccess == true)
+        weak let released = target
+        target = nil
+        #expect(released == nil)
+    }
+
     @Test("end() は 2 回呼んでも 1 回しか閉じない")
     func endTwiceClosesOnce() throws {
         let environment = try Environment(scopedCount: 1, plainCount: 0)

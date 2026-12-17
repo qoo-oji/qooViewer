@@ -1063,7 +1063,7 @@ private struct CoverPickerPreviewPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
 
-            let caption = selected.map { $0.page.location(inBookAt: book?.sourceURL ?? URL(fileURLWithPath: bookID)).fullPath }
+            let caption = selected.map { $0.page.location(inBookAt: book?.sourceURL ?? URL(filePath: bookID)).fullPath }
                 ?? controller.coverDisplayName(forBookID: bookID)
             Text(verbatim: caption)
                 .font(.caption)

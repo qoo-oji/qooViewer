@@ -361,16 +361,10 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     /// 項目のアイコン。フォルダかどうかだけ FileSystem で確かめる(**メインで stat しない** ―― 応答しない共有で止まる。CLAUDE.md)。
     static func icon(for url: URL?) async -> NSImage {
         guard let url else { return NSWorkspace.shared.icon(for: .data) }
-        let kind = await FileSystem.run { (_: borrowing FileAccess) -> ItemKind in
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-            return ItemKind(isDirectory: values?.isDirectory == true, isPackage: values?.isPackage == true)
+        let info = await FileSystem.run { access in
+            try? access.info(url, followingLinks: false, [.kind, .package]).get()
         }
-        return icon(for: url, isDirectory: kind.isDirectory, isPackage: kind.isPackage)
-    }
-
-    private nonisolated struct ItemKind: Sendable {
-        let isDirectory: Bool
-        let isPackage: Bool
+        return icon(for: url, isDirectory: info?.kind == .folder, isPackage: info?.isPackage == true)
     }
 
     /// 型から引くアイコン(ファイルに触らない)。Finder の行は項目そのもののアイコンだが、テキスト・フォルダでは型のアイコンと

@@ -100,7 +100,8 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     /// にあり、協調スレッドの上で読むと応答しない共有で 1 本が塞がった。復号はここ(協調スレッド)で、保管庫への書き込みは FileSystem の上
     /// (段 10)。
     @concurrent func store(imageAt fileURL: URL) async throws -> String {
-        let data = try await FileSystem.run { _ in try Data(contentsOf: fileURL, options: .mappedIfSafe) }
+        // 写像しない(窓口の read。以前は `.mappedIfSafe` ―― 読んだ Data はすぐ保管庫へ書くので、写像は長く持たれない)。
+        let data = try await FileSystem.run { access in try access.read(fileURL) }
         return try await store(imageData: data)
     }
 

@@ -27,7 +27,7 @@
      コンテナのファイルの層は --fs-files にファイルを `,` で並べる(そのファイルの中のファイル操作を、型を問わず一覧へ入れる)。出力は docs/plans/<名前>-<日付>.md と .touch.tsv。
   3. 表を埋める。表 2 の「仕様の行」は docs・MANUAL の行番号まで書く。
   4. --check → 照合役(.claude/agents/spec-conformance-reviewer.md)→ 指摘を振り分けて直す。振り分けの表は <計画>.review.md に置く
-     (計画のファイルに 7 つの表のほかの節を足すと --check が落ちる)。
+     (計画のファイルに 7 つの表と最後の「## 引き継ぎ」のほかの節を足すと --check が落ちる)。
   5. 表 1・2 を依頼者に示し、合意を 1 問で伺う。
   6. 実装 → 全体のテスト(本体のリポジトリで、通常の署名で)。
   7. 保存データの読み書きの回数・メインの仕事が変わるなら、前後を同じテストで測る(数千〜数万件、時間は合否にせず添付と標準出力へ)。
@@ -46,7 +46,7 @@
   - 表 6 の「テスト」: テストの関数名で始め、説明は直後の「(」の中に入れる(`oneRecordPerItem(…)`)。`・` で並べると先頭しか読まれない。
     自動のテストが無い行は、その理由を書いて表 7 に「根拠を求められた判断」として残す。
   - 期待値が消えた・消した既存のテストは、表 2 の番号を対象に持つ表 6 の行に関数名で書く。
-  - 表 7 の外へ節を足さない(上の 4)。
+  - 表 7 の外へ節を足さない(上の 4)。例外は最後の「## 引き継ぎ」(箇条書きだけ。CLAUDE.md の約束の置き場)。
 """
 import collections
 import os
@@ -141,7 +141,8 @@ def parse(path):
 def check(path):
     sections, prose = parse(path)
     problems = [f"{n}: 表と箇条書きの外の文章" for n in prose]
-    if list(sections) != [n for n, _ in TABLES]:
+    # 最後の「## 引き継ぎ」(箇条書き)だけは許す ―― CLAUDE.md の「do it now or write it under the plan's「## 引き継ぎ」」。
+    if list(sections) not in ([n for n, _ in TABLES], [n for n, _ in TABLES] + ["引き継ぎ"]):
         problems.append(f"表の並びが決まりと違う: {list(sections)}")
     body = {}
     for i, (name, _) in enumerate(TABLES):

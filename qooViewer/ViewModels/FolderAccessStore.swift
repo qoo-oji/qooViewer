@@ -32,14 +32,14 @@ final class FolderAccessStore: ObservableObject {
         /// 最後の部分を使う(共有のルートはマウントポイントの名前 = 共有の名前で足りる)。
         let displayName: String
 
-        init(url: URL, mounts: VolumeTable = FileSystem.volumes()) {
+        init(url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) {
             self.url = url
-            displayName = Self.displayName(of: url, mounts: mounts)
+            displayName = Self.displayName(of: url, mounts: mounts, access: access)
         }
 
-        static func displayName(of url: URL, mounts: VolumeTable) -> String {
+        static func displayName(of url: URL, mounts: VolumeTable, access: borrowing FileAccess) -> String {
             if !mounts.traits(of: url).mayStall, !mounts.isOnDisconnectedVolume(url),
-               let localizedName = try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName,
+               let localizedName = (try? access.info(url, followingLinks: false, [.localizedName]).get())?.localizedName,
                !localizedName.isEmpty {
                 return localizedName
             }
@@ -209,7 +209,7 @@ final class FolderAccessStore: ObservableObject {
         // 一覧の名前(Entry.displayName は名前を問い合わせる)も同じ糸の上で。
         let made = await FileSystem.run { (access: borrowing FileAccess) -> (data: Data, entry: Entry)? in
             guard let data = try? access.bookmark(for: url, use: .reopenLater) else { return nil }
-            return (data, Entry(url: (try? access.resolveBookmark(data, purpose: .background).url) ?? url))
+            return (data, Entry(url: (try? access.resolveBookmark(data, purpose: .background).url) ?? url, access: access))
         }
         guard let (newData, resolvedEntry) = made else { return false }
         // 待つ間にほかの追加が覆った(上と同じ答え)。
@@ -416,7 +416,7 @@ final class FolderAccessStore: ObservableObject {
         // 名前(Entry.displayName)も同じ糸の上で求める(ネットワークの上では問い合わせない ―― Entry のコメント)。
         let task = Task<Entry?, Never> {
             await FileSystem.run { access in
-                (try? access.resolveBookmark(data, purpose: .background)).map { Entry(url: $0.url) }
+                (try? access.resolveBookmark(data, purpose: .background)).map { Entry(url: $0.url, access: access) }
             }
         }
         inFlightResolutions[data] = (generation, task, now)

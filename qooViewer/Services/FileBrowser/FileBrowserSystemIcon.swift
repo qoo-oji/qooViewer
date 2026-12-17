@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Synchronization
 
 /// ファイルブラウザに出す、**システムが項目ごとに決めるアイコン**: アプリケーション(.app)の本物のアイコン(2026-09-14、ユーザー要望)と、
 /// 記号リンク・エイリアスの**先の項目のアイコンに矢印のバッジを重ねたもの**(2026-09-29、ユーザー要望。Finder の「情報を見る」と同じ絵)。
@@ -35,7 +36,9 @@ nonisolated enum FileBrowserSystemIcon {
 
     /// アプリのアイコンを `pixelSize` 四方の画素に描く。**FileSystem の上で呼ぶ**(型コメント)。
     static func render(at url: URL, pixelSize: Int) -> PagePixelBuffer? {
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        let target = FileSystem.frameworkURL(for: url)
+        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
+        let icon = NSWorkspace.shared.icon(forFile: target.url.path)
         return render(pixelSize: pixelSize) { rect in
             icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
         }
@@ -60,19 +63,21 @@ nonisolated enum FileBrowserSystemIcon {
     static func renderAlias(
         at url: URL, currentFolder: URL?, mountTable: VolumeTable, pixelSize: Int,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
-        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
+        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes, access: borrowing FileAccess
     ) -> AliasIconOutcome {
         let target: URL
         switch FileBrowserLinkResolver.backgroundOutcome(
             of: url, currentFolder: currentFolder, mountTable: mountTable,
-            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
+            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
         ) {
         case .target(let resolved): target = resolved
         case .refused: return .refused
         case .unresolvable: return .unresolved
         }
-        let icon = NSWorkspace.shared.icon(forFile: target.path)
-        let badge = aliasBadge()
+        let framework = FileSystem.frameworkURL(for: target)
+        defer { withExtendedLifetime(framework) {} }  // 枠組みが読み終えるまで許可を握る
+        let icon = NSWorkspace.shared.icon(forFile: framework.url.path)
+        let badge = aliasBadge(access: access)
         let pixels = render(pixelSize: pixelSize) { rect in
             icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
             badge?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
@@ -85,12 +90,26 @@ nonisolated enum FileBrowserSystemIcon {
     ///
     /// ファイルは 1 回だけ読む(`aliasBadgeData`。2026-09-29 の監査: 以前はリンク 1 件ごとに読んでいた)。`NSImage` は呼ぶたびに作る
     /// ―― FileSystem の別々のスレッドから同時に描くので、1 つの `NSImage` を共有しない。
-    static func aliasBadge() -> NSImage? {
-        aliasBadgeData.flatMap { NSImage(data: $0) }
+    static func aliasBadge(access: borrowing FileAccess) -> NSImage? {
+        aliasBadgeData(access: access).flatMap { NSImage(data: $0) }
     }
 
-    /// バッジの icns の中身(初回に 1 度読む。`static let` の初期化はスレッド安全)。
-    private static let aliasBadgeData: Data? = try? Data(contentsOf: URL(fileURLWithPath: aliasBadgePath))
+    /// バッジの icns の中身(初回に 1 度読み、以後は覚えたもの。読めなかったら nil を覚える)。**FileSystem の上で呼ぶ**。
+    /// 2026-12-17 まではメインの上の初回の参照(`FileBrowserIconProvider`)でも読んでいた(`static let` の初期化)。今はメインは
+    /// `loadedAliasBadgeData` で読み終えたものだけを見る(依頼者の判断 ―― ファイルシステムの共通部品化の計画の表 2 の 18)。
+    static func aliasBadgeData(access: borrowing FileAccess) -> Data? {
+        if let loaded = loadedAliasBadgeData { return loaded }
+        let data = try? access.read(FileSystem.fileURL(path: aliasBadgePath, isFolder: false))
+        aliasBadgeDataStore.withLock { $0 = .some(data) }
+        return data
+    }
+
+    /// 読み終えたバッジの中身(外側の nil はまだ読んでいない、内側の nil は読めなかった)。ファイルには触らない。
+    static var loadedAliasBadgeData: Data?? {
+        aliasBadgeDataStore.withLock { $0 }
+    }
+
+    private static let aliasBadgeDataStore = Mutex<Data??>(nil)
 
     static let aliasBadgePath = "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/AliasBadgeIcon.icns"
 
@@ -138,7 +157,7 @@ final class FileBrowserListSystemIcons {
     private static let maxConcurrentLoads = 4
     private var runningCount = 0
     private var waiting: [(
-        key: String, refusedKey: String, render: @Sendable () -> FileBrowserSystemIcon.AliasIconOutcome,
+        key: String, refusedKey: String, render: @Sendable (borrowing FileAccess) -> FileBrowserSystemIcon.AliasIconOutcome,
         completion: @MainActor (NSImage) -> Void
     )] = []
 
@@ -173,12 +192,16 @@ final class FileBrowserListSystemIcons {
         // 画素数は先に値で取り出す。`Self.pixelSize` はメインアクターの型の静的プロパティなので、FileSystem へ渡す閉包の中では読めない。
         let pixelSize = Self.pixelSize
         let url = entry.url
-        let render: @Sendable () -> FileBrowserSystemIcon.AliasIconOutcome
+        let render: @Sendable (borrowing FileAccess) -> FileBrowserSystemIcon.AliasIconOutcome
         if entry.isLink {
             let mountTable = FileSystem.volumes()
-            render = { FileBrowserSystemIcon.renderAlias(at: url, currentFolder: currentFolder, mountTable: mountTable, pixelSize: pixelSize) }
+            render = {
+                FileBrowserSystemIcon.renderAlias(
+                    at: url, currentFolder: currentFolder, mountTable: mountTable, pixelSize: pixelSize, access: $0
+                )
+            }
         } else {
-            render = { FileBrowserSystemIcon.render(at: url, pixelSize: pixelSize).map { .made($0) } ?? .unavailable }
+            render = { _ in FileBrowserSystemIcon.render(at: url, pixelSize: pixelSize).map { .made($0) } ?? .unavailable }
         }
         waiting.append((key, refusedKey, render, completion))
         // 待ちが長くなったら古い頼み(画面の外へ流れた行)から捨てる(2026-10-25 のリークの点検)。始めるのは後から頼まれたものからなので、
@@ -200,7 +223,7 @@ final class FileBrowserListSystemIcons {
             runningCount += 1
             let (key, refusedKey, render, completion) = next
             Task { [weak self] in
-                let outcome = await FileSystem.run { _ in render() }
+                let outcome = await FileSystem.run { access in render(access) }
                 guard let self else { return }
                 self.runningCount -= 1
                 self.loading.remove(key)

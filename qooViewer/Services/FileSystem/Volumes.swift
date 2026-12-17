@@ -46,6 +46,56 @@ nonisolated struct VolumeInfo: Sendable, Equatable {
     var root: URL { URL(fileURLWithPath: rootPath, isDirectory: true) }
 }
 
+/// ボリュームへ**問い合わせて**分かる値(`FileAccess.volumeDetails`)。表示名はここに持たない(`VolumeInfo.name`)。
+/// 空き容量はここに持たない(`FileAccess.availableCapacity` ―― 問い合わせが重いので、読み取り専用か・上限などだけを見る所に払わせない)。
+nonisolated struct VolumeDetails: Sendable, Equatable {
+    /// 全体の容量。取れなければ nil。
+    let totalCapacity: Int64?
+    let isReadOnly: Bool
+    let isRemovable: Bool
+    let isEjectable: Bool
+    /// 内蔵か。答えないボリュームでは nil(取り外しのボタンは「内蔵でない」と答えたものにだけ付ける)。
+    let isInternal: Bool?
+    /// 1 ファイルの上限(FAT32 は 4 GB 弱)。答えない形式では nil。
+    let maximumFileSize: Int64?
+}
+
+nonisolated extension FileAccess {
+    /// `url` のあるボリュームへ問い合わせる(**止まりうる** ―― 応答しない共有では返ってこない。呼ぶ所は今までと同じく、ネットワーク越しで
+    /// 問い合わせたくない所は `VolumeTable` の値で先に避ける)。`url` が無ければ nil(在る祖先を渡すのは呼び出し側)。
+    func volumeDetails(of url: URL) -> VolumeDetails? {
+        guard let values = try? url.resourceValues(forKeys: [
+            .volumeTotalCapacityKey,
+            .volumeIsReadOnlyKey, .volumeIsRemovableKey, .volumeIsEjectableKey, .volumeIsInternalKey, .volumeMaximumFileSizeKey,
+        ]) else { return nil }
+        return VolumeDetails(
+            totalCapacity: values.volumeTotalCapacity.map(Int64.init),
+            isReadOnly: values.volumeIsReadOnly == true,
+            isRemovable: values.volumeIsRemovable == true,
+            isEjectable: values.volumeIsEjectable == true,
+            isInternal: values.volumeIsInternal,
+            maximumFileSize: values.volumeMaximumFileSize.flatMap { $0 > 0 ? Int64($0) : nil }
+        )
+    }
+
+    /// `url` のあるボリュームの空き容量(バイト)。`volumeAvailableCapacity` と `volumeAvailableCapacityForImportantUsage` の**大きい方**
+    /// (計画の表 2 の 12、2026-12-17 に依頼者が了承)。どちらも小さすぎる値を返す実測がある ―― ForImportantUsage は 2.52 TB 空いている
+    /// ボリュームで数十 MB を返して書き出しが誤って「空き容量不足」を出した(利用者の報告)、小さなボリューム(200 MB のイメージ)では 0 を
+    /// 返した(qooLibrary)。どちらも取れなければ nil。**重い**(ForImportantUsage は 1 回 約 15 ms ―― 2026-12-18 の実測。素の値は 0.04 ms)
+    /// ので `volumeDetails` と分けてある。
+    func availableCapacity(of url: URL) -> Int64? {
+        Self.availableCapacity(of: url)
+    }
+
+    /// 上と同じ。取っ手を持たない窓口の中の口(`FileSystem.openForReading` の読み込み層の確かめ)だけが使う。
+    static func availableCapacity(of url: URL) -> Int64? {
+        guard let values = try? url.resourceValues(forKeys: [
+            .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
+        ]) else { return nil }
+        return [values.volumeAvailableCapacity.map(Int64.init), values.volumeAvailableCapacityForImportantUsage].compactMap { $0 }.max()
+    }
+}
+
 /// **いまマウントされているボリュームの表**。ファイルシステムに触れずに答える(`FileSystem.volumes()` が作る)。
 ///
 /// 改善要望7 段階 2(2026-09-13)に qooLibrary から写した `MountTable` を、ファイルシステムの窓口へ移したもの(計画の段 2、2026-12-17)。
@@ -183,11 +233,10 @@ nonisolated struct VolumeTable: Sendable, Equatable {
     /// 型コメント)、UUID を持たないボリューム(SMB など)はマウント元のハッシュ。
     ///
     /// - Note: UUID の読み取りは**そのボリュームへの問い合わせ**なので、止まりえないボリュームのときだけ行う。`FileSystem` の上から
-    ///   呼ぶこと。UUID の読み方は窓口 B(`ItemFacts.volumeUUID`。記録が書く値と同じ読み方)。取っ手のメソッドにするのは、項目の情報の
-    ///   読み方を取っ手へ移す段 4(計画の表 7)。
-    func volumeIdentifier(of url: URL) -> String? {
+    ///   呼ぶこと。UUID の読み方は窓口 B(`ItemFacts.volumeUUID`。記録が書く値と同じ読み方)。
+    func volumeIdentifier(of url: URL, access: borrowing FileAccess) -> String? {
         guard let volume = volume(containing: url) else { return nil }
-        if !volume.traits.mayStall, let uuid = ItemFacts.volumeUUID(of: volume.root) {
+        if !volume.traits.mayStall, let uuid = ItemFacts.volumeUUID(of: volume.root, access: access) {
             return uuid
         }
         return "mount:" + String(volume.mountedFrom.hashValueStable, radix: 16)

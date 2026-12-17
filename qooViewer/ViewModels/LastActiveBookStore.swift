@@ -53,7 +53,7 @@ enum LastActiveBookStore {
         let generation = recordGenerations[key]
         return Task { @MainActor in
             if let recorded, recorded.path == url.path {
-                let node = await FileSystem.run { _ in FileNodeIdentifier.current(for: url) }
+                let node = await FileSystem.run { access in FileNodeIdentifier.current(for: url, access: access) }
                 if node != nil, node == recorded.node { return }
             }
             // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ記録しない ―― 以前どおり)。

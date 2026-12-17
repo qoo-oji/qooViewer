@@ -127,7 +127,7 @@ struct HomeInspectorTests {
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
         try Data(count: 1000).write(to: folder.appendingPathComponent("a.png"))
         try Data(count: 234).write(to: folder.appendingPathComponent("sub/b.png"))
-        #expect(HomeInspectorFolderSize.sum(folder) == .measured(1234, isPartial: false))
+        #expect(FileSystem.onCurrentThread { HomeInspectorFolderSize.sum(folder, access: $0) } == .measured(1234, isPartial: false))
     }
 
     @Test("「インスペクタを表示/隠す」はホームが出ていて、旧ウェルカム画面でないときだけ")

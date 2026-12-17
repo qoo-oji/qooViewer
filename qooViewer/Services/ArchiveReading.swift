@@ -301,12 +301,12 @@ nonisolated func archiveKind(forFileName fileName: String) -> ArchiveKind? {
 ///
 /// - Parameter stagesWholeFile: ネットワークボリューム上の書庫なら、残りを裏で手元へ取り寄せ始める(ビューアで本を開いた
 ///   PageLoader だけが true。一覧の絵・表紙・ComicInfo のように最初の数ページしか読まない読みでは、フォルダを表示した
-///   だけで中の本を丸ごと取り寄せないよう false。NetworkVolumeReading 参照)。
+///   だけで中の本を丸ごと取り寄せないよう false。`FileSystem.openForReading` の expectsToReadAll)。
 nonisolated func makeArchiveReader(for url: URL, stagesWholeFile: Bool = false) throws -> ArchiveReading {
     // StackNest の本の参照ファイル。書庫の分類(ArchiveKind・archiveExtensions)には入れず、ディスク上のファイルから
     // reader を作るこの入口だけで分ける ―― 分類に入れると、書庫の中の参照ファイルが入れ子の書庫として開かれ(中の鍵で知らない
     // 宛先へ要求を出す)、ファイルブラウザの「展開」にも出てしまう。ページは StackNest の API から読むので、ネットワーク
-    // ボリュームの読み込み層(StagedFileSource)も通さない(参照ファイルそのものは数百バイトで、読むのは作るときの 1 回だけ)。
+    // ボリュームの読み込み層(`FileSystem.openForReading`)も通さない(参照ファイルそのものは数百バイトで、読むのは作るときの 1 回だけ)。
     if isStackNestReferenceFile(url.lastPathComponent) {
         return try StackNestReferenceReader(referenceFileURL: url)
     }
@@ -320,10 +320,11 @@ nonisolated func makeArchiveReader(for url: URL, stagesWholeFile: Bool = false) 
 /// 一時ファイルの拡張子は元のエントリ名から付け直しているが、形式は取り出した時点で
 /// 確定しているので、そちらを信じるほうが素直)。
 ///
-/// **ネットワークボリューム上の書庫はここで読み込み層(StagedFileSource)を通す**(2026-09-24。docs/plans/network-volume-study.md)。
-/// 本の読み込み・ビューア・サイドパネル・ComicInfo・一覧の絵・表紙・展開は、どれもここ(か `makeArchiveReader(for:)`)で
-/// 書庫を開くので、呼び出し側は読み方の違いを知らなくてよい。ページのキー(`PageRef.id`/`sortKey`)は変わらない
-/// (読み込み層は reader の中の話で、`ArchiveLocator` はネットワーク上のパスのまま)。
+/// **書庫はボリュームを問わず窓口の読み手(`FileSystem.openForReading`)で読む**(2026-12-17。それまで読み手を渡すのはネットワーク上の
+/// 書庫と zip だけで、手元の 7z・rar はパッケージに場所を渡していた)。ネットワーク上なら窓口が読み込み層(StagedFileSource。
+/// 2026-09-24、docs/plans/network-volume-study.md)を選ぶ。本の読み込み・ビューア・サイドパネル・ComicInfo・一覧の絵・表紙・展開は、
+/// どれもここ(か `makeArchiveReader(for:)`)で書庫を開くので、呼び出し側は読み方の違いを知らなくてよい。ページのキー
+/// (`PageRef.id`/`sortKey`)は変わらない(読み手は reader の中の話で、`ArchiveLocator` はファイルのパスのまま)。
 ///
 /// **zip はローカルでも `CentralDirectoryZipReader` で読む**(2026-10-25 のハング・クラッシュの監査 #1・#6)。ZIPFoundation
 /// (`ZipArchiveReader`)は、(1) 終端レコード(EOCD)が無いファイル ―― 中身が RAR の .cbz・途中までのコピー ―― で、ファイル全体を
@@ -334,23 +335,7 @@ nonisolated func makeArchiveReader(for url: URL, stagesWholeFile: Bool = false) 
 /// 書庫ではページが増えて読めないページになる・末尾に 64KB を超えるゴミが付いた zip は開けない・Info-ZIP Unicode Path 拡張欄の
 /// 名前を推定より優先する)だけ。
 nonisolated func makeArchiveReader(kind: ArchiveKind, url: URL, stagesWholeFile: Bool = false) throws -> ArchiveReading {
-    switch kind {
-    case .zip:
-        if let source = NetworkVolumeReading.stagedSource(for: url, startsBackgroundFill: stagesWholeFile) {
-            return try CentralDirectoryZipReader(source: source)
-        }
-        return try CentralDirectoryZipReader(source: LocalFileSource(url: url))
-    case .sevenZip:
-        if let source = NetworkVolumeReading.stagedSource(for: url, startsBackgroundFill: stagesWholeFile) {
-            return try SevenZipArchiveReader(source: source)
-        }
-        return try SevenZipArchiveReader(url: url)
-    case .rar:
-        if let source = NetworkVolumeReading.stagedSource(for: url, startsBackgroundFill: stagesWholeFile) {
-            return try RarArchiveReader(source: source)
-        }
-        return try RarArchiveReader(url: url)
-    }
+    try makeArchiveReader(kind: kind, file: FileSystem.openForReading(url, expectsToReadAll: stagesWholeFile))
 }
 
 /// メモリ上のDataから書庫を開く(入れ子の書庫用。NestedArchiveResolver.materialize参照)。
@@ -365,10 +350,22 @@ nonisolated func makeArchiveReader(kind: ArchiveKind, url: URL, stagesWholeFile:
 nonisolated func makeArchiveReader(kind: ArchiveKind, data: Data) throws -> ArchiveReading {
     switch kind {
     case .zip:
-        return try CentralDirectoryZipReader(source: MemoryDataSource(data))
+        return try CentralDirectoryZipReader(file: ReadableFile(data: data))
     case .sevenZip:
         return try SevenZipArchiveReader(data: data)
     case .rar:
         return try RarArchiveReader(data: data)
+    }
+}
+
+/// 窓口の読み手から書庫を開く(ディスク上の書庫は上の `makeArchiveReader(kind:url:stagesWholeFile:)` から)。
+private nonisolated func makeArchiveReader(kind: ArchiveKind, file: ReadableFile) throws -> ArchiveReading {
+    switch kind {
+    case .zip:
+        return try CentralDirectoryZipReader(file: file)
+    case .sevenZip:
+        return try SevenZipArchiveReader(file: file)
+    case .rar:
+        return try RarArchiveReader(file: file)
     }
 }

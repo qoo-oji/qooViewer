@@ -14,7 +14,7 @@ import ZIPFoundation
 /// 任意の読み込み口を差し込む API も無い(Readium はこのためにフォークしている)。
 ///
 /// ここでは末尾(EOCD・コメント・ZIP64 の位置)をまとめて 1 回、中央ディレクトリを 1 回で読み、ローカルヘッダーは取り出すときに
-/// データと同じ 1 回の読みで読む。読みはすべて `RandomAccessSource`(ネットワーク上では `StagedFileSource`)を通す。
+/// データと同じ 1 回の読みで読む。読みはすべて窓口の読み手 `ReadableFile`(ネットワーク上では窓口が読み込み層を選ぶ)を通す。
 /// 伸長は ZIPFoundation の公開 API(`Data.decompress`)をそのまま使う。
 ///
 /// ■ ZipArchiveReader と結果を一致させる(ページのキーが変わらないように)
@@ -77,7 +77,7 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
         case invalidCompressionMethod
     }
 
-    private let source: RandomAccessSource
+    private let file: ReadableFile
     private var records: [Record] = []
     private var recordIndexByCorrectedPath: [String: Int] = [:]
     private var nameDecoder: EntryNameDecoder?
@@ -97,15 +97,21 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
     /// 取り出しの 1 回の読みの上限。smbfs は 1 回の read を 256KB〜1MB の要求に分けて並べて送るので、1 回 ≒ 1 往復+転送。
     private static let readChunk = 4 * 1024 * 1024
 
-    init(source: RandomAccessSource) throws {
-        self.source = source
+    init(file: ReadableFile) throws {
+        self.file = file
         try readCentralDirectory()
     }
 
-    private var fileSize: UInt64 { source.size }
+    private var fileSize: UInt64 { UInt64(file.size) }
 
+    /// `offset` から最大 `count` バイト(ファイルの終わりで短くなる。終わりより後ろなら空)。読めなければ投げる。
     private func read(_ offset: UInt64, _ count: Int) throws -> Data {
-        try source.read(at: offset, count: count)
+        guard count > 0, offset < fileSize else { return Data() }
+        var data = Data(count: Int(min(UInt64(count), fileSize - offset)))
+        let read = data.withUnsafeMutableBytes { file.read(at: Int64(offset), into: $0) }
+        guard read >= 0 else { throw ArchiveReaderError.readFailed }
+        if read < data.count { data.removeSubrange(read...) }
+        return data
     }
 
     // MARK: - 中央ディレクトリ

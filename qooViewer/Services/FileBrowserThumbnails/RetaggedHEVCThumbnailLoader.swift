@@ -49,7 +49,9 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
     }
 
     private static func makeThumbnailWithoutDeadline(for url: URL, maxPixelSize: Int, scanLimit: Int) async -> ImageBox? {
-        let asset = AVURLAsset(url: url)
+        let target = FileSystem.frameworkURL(for: url)
+        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
+        let asset = AVURLAsset(url: target.url)
         // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileSystem は要らない。
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let original = (try? await track.load(.formatDescriptions))?.first,

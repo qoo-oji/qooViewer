@@ -311,7 +311,7 @@ struct HomeInspectorBookView: View {
         let mounts = FileSystem.volumes()
         guard !mounts.traits(of: url).mayStall else { return }
         let reading = try? await FileSystem.withDeadline(.seconds(10)) {
-            await FileSystem.run { _ in Self.readSmartBook(url, mounts: mounts) }
+            await FileSystem.run { access in Self.readSmartBook(url, mounts: mounts, access: access) }
         }
         guard !Task.isCancelled, let reading else { return }
         switch reading {
@@ -333,15 +333,15 @@ struct HomeInspectorBookView: View {
     }
 
     /// **ブロッキングする**(FileSystem の上で)。
-    nonisolated private static func readSmartBook(_ url: URL, mounts: VolumeTable) -> SmartBookReading {
+    nonisolated private static func readSmartBook(_ url: URL, mounts: VolumeTable, access: borrowing FileAccess) -> SmartBookReading {
         // 在るかは窓口 C(`ItemStatus.judgePath`)。
-        switch ItemStatus.judgePath(url, mounts: mounts) {
+        switch ItemStatus.judgePath(url, mounts: mounts, access: access) {
         case .present: break
         case .absent, .volumeNotConnected: return .absent
         case .inTrash, .notResponding, .noPermission, .undetermined: return .unknown
         }
         var kindCache: [String: String] = [:]
-        return .present(FileBrowserListing.makeEntry(url, kindCache: &kindCache))
+        return .present(FileBrowserListing.makeEntry(url, kindCache: &kindCache, access: access))
     }
 
     nonisolated private struct CollectionItemReading: Sendable {
@@ -365,11 +365,11 @@ struct HomeInspectorBookView: View {
         defer { scope.end() }
         reading.resolvedURL = url
         var kindCache: [String: String] = [:]
-        let entry = FileBrowserListing.makeEntry(url, kindCache: &kindCache)
+        let entry = FileBrowserListing.makeEntry(url, kindCache: &kindCache, access: access)
         reading.entry = entry
         if entry.isNavigableFolder, entry.fileSize == nil,
            DirectoryProbe.mayReadUnentered(url, from: nil, mountTable: FileSystem.volumes()),
-           case .measured(let bytes, false) = HomeInspectorFolderSize.sum(url) {
+           case .measured(let bytes, false) = HomeInspectorFolderSize.sum(url, access: access) {
             reading.folderSize = bytes
         }
         return reading

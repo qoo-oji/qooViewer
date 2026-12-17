@@ -1094,20 +1094,19 @@ final class CollectionStore: ObservableObject {
         // いないとブックマークを作れない。落とされた URL・対象フォルダの中の本では何もしない。
         let scope = FileSystem.beginAccess(url)
         defer { scope.end() }
-        var isDirectory: ObjCBool = false
-        _ = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        let isDirectory = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
         // StackNest の参照ファイルの本は、どの入口から来ても入れない(2026-10-18 のレビュー。守りを入口ごとに足すと漏れるので
         // ここで): 参照ファイルは StackNest が開くたびに書き直し期限が切れると消すファイルで、行が消えるパスを指し、表紙を作る
         // 待ち行列が鍵の付いた要求を StackNest へ出し続ける。名前だけでなく実ファイルかも見る(同じ名前のフォルダは、BookLoader と
         // 同じくフォルダの本)。
-        if !isDirectory.boolValue, isStackNestReferenceFile(url.lastPathComponent) { return nil }
+        if !isDirectory, isStackNestReferenceFile(url.lastPathComponent) { return nil }
         // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ入れない ―― 以前どおり)。
         guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url, access: access), let bookmarkData = anchors.bookmarkData else { return nil }
-        let title = itemTitle(for: url, isDirectory: isDirectory.boolValue)
+        let title = itemTitle(for: url, isDirectory: isDirectory)
         return PendingItem(
             url: url, bookmarkData: bookmarkData, title: title,
             identifier: anchors.fileNodeIdentifier,
-            fileDates: BookFileDates.read(at: url)
+            fileDates: BookFileDates.read(at: url, access: access)
         )
     }
 
@@ -1411,13 +1410,15 @@ final class CollectionStore: ObservableObject {
 
         /// 実体のパスにする(**ブロッキングする**ので `FileSystem` の上で)。求め方は窓口 B(`ItemFacts.realPath`。2026-12-17 ―― 以前は
         /// ここが窓口 B の部品とネットワークの段で止まる決まりを自分で組んでいた)。
-        static func canonicalBlocking(_ url: URL, mounts: VolumeTable = FileSystem.volumes()) -> AutoFolder {
-            AutoFolder(url: ItemFacts.realPath(url, mounts: mounts))
+        static func canonicalBlocking(
+            _ url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
+        ) -> AutoFolder {
+            AutoFolder(url: ItemFacts.realPath(url, mounts: mounts, access: access))
         }
 
         /// 実体のパスにする(`FileSystem` の上で確かめる)。
         static func canonical(_ url: URL) async -> AutoFolder {
-            await FileSystem.run { _ in canonicalBlocking(url) }
+            await FileSystem.run { access in canonicalBlocking(url, access: access) }
         }
     }
 
@@ -1739,7 +1740,7 @@ final class CollectionStore: ObservableObject {
                     // 読むのは属性だけだが、サンドボックスの外の本なのでスコープを開けてから。
                     if let url = location.url {
                         let scope = FileSystem.beginAccess(url)
-                        dates[probe.itemID] = BookFileDates.read(at: url)
+                        dates[probe.itemID] = BookFileDates.read(at: url, access: access)
                         scope.end()
                     }
                 }
@@ -1750,7 +1751,7 @@ final class CollectionStore: ObservableObject {
                     let status = Self.syncFolderStatus(folder, volumes: volumes, access: access)
                     folderStatuses[id] = status
                     if status == .present, folder.recordedVolume == nil,
-                       let volume = volumes.mounts.volumeIdentifier(of: URL(fileURLWithPath: folder.path, isDirectory: true)) {
+                       let volume = volumes.mounts.volumeIdentifier(of: URL(fileURLWithPath: folder.path, isDirectory: true), access: access) {
                         folderVolumes[id] = volume
                     }
                 }

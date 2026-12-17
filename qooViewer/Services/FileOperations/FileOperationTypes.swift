@@ -169,8 +169,8 @@ nonisolated struct FileIdentity: Sendable, Hashable, Codable {
     let birthNanoseconds: Int
 
     /// **リンクを辿らない**(lstat)。無ければ nil。ブロッキングするので FileSystem の上で呼ぶ。
-    static func of(_ url: URL) -> FileIdentity? {
-        guard let facts = ItemFacts.read(url, followsLink: false) else { return nil }
+    static func of(_ url: URL, access: borrowing FileAccess) -> FileIdentity? {
+        guard let facts = ItemFacts.read(url, followsLink: false, access: access) else { return nil }
         return FileIdentity(
             device: facts.device, inode: facts.inode,
             birthSeconds: facts.birthSeconds, birthNanoseconds: facts.birthNanoseconds
@@ -179,8 +179,8 @@ nonisolated struct FileIdentity: Sendable, Hashable, Codable {
 
     /// `url` にあるのが `expected` の項目か。`expected` が nil(記録できなかった)なら、あるかどうかだけで判断する
     /// (記録できないのは作った直後に lstat が失敗したときだけで、以前の動作に戻るだけ)。
-    static func matches(_ url: URL, _ expected: FileIdentity?) -> Bool {
-        guard let current = of(url) else { return false }
+    static func matches(_ url: URL, _ expected: FileIdentity?, access: borrowing FileAccess) -> Bool {
+        guard let current = of(url, access: access) else { return false }
         return expected.map { $0 == current } ?? true
     }
 }

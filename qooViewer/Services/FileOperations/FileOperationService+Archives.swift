@@ -11,14 +11,14 @@ extension FileOperationService {
         progress: ProgressSink?, cancellation: Cancellation
     ) async throws -> TransferReceipt? {
         guard !items.isEmpty else { return nil }
-        let placed: URL? = try await FileSystem.run(cancellation: cancellation) { _ in
+        let placed: URL? = try await FileSystem.run(cancellation: cancellation) { (access: borrowing FileAccess) -> URL? in
             guard Self.itemExists(at: folder) else { throw FileOperationError.itemMissing(folder) }
-            try FileOperationPreflight.checkWritable(folder)
+            try FileOperationPreflight.checkWritable(folder, access: access)
             let sources = try ZipCompressor.collect(items)
             let total = sources.reduce(Int64(0)) { $0 + $1.size }
             // 見せる「必要な量」は余裕を足した値(FileOperationService.preflight のコメント)。
-            let needed = total + FileOperationPreflight.freeSpaceMargin(at: folder)
-            if let available = FileOperationPreflight.availableCapacity(at: folder), available < needed {
+            let needed = total + FileOperationPreflight.freeSpaceMargin(at: folder, access: access)
+            if let available = FileOperationPreflight.availableCapacity(at: folder, access: access), available < needed {
                 throw FileOperationError.insufficientFreeSpace(required: needed, available: available, destination: folder)
             }
             let tracker = ProgressTracker(
@@ -26,11 +26,11 @@ extension FileOperationService {
             )
             tracker.begin()
             return try ZipCompressor.compress(
-                sources, into: folder, baseName: baseName, fileExtension: fileExtension, tracker: tracker
+                sources, into: folder, baseName: baseName, fileExtension: fileExtension, tracker: tracker, access: access
             )
         }
         guard let placed else { return nil }
-        let identity = await FileSystem.run { _ in FileIdentity.of(placed) }
+        let identity = await FileSystem.run { access in FileIdentity.of(placed, access: access) }
         changeObserver?(FileSystemChange(created: [placed]))
         return TransferReceipt(source: items[0], destination: placed, replacedItemInTrash: nil, identity: identity)
     }
@@ -44,9 +44,9 @@ extension FileOperationService {
     ) async throws -> ArchiveExtractionOutcome {
         var outcome = ArchiveExtractionOutcome()
         guard !archives.isEmpty else { return outcome }
-        let prepared = try await FileSystem.run(cancellation: cancellation) { (_: borrowing FileAccess) -> [Result<ArchiveExtractor.Prepared, any Error>] in
+        let prepared = try await FileSystem.run(cancellation: cancellation) { (access: borrowing FileAccess) -> [Result<ArchiveExtractor.Prepared, any Error>] in
             guard Self.itemExists(at: folder) else { throw FileOperationError.itemMissing(folder) }
-            try FileOperationPreflight.checkWritable(folder)
+            try FileOperationPreflight.checkWritable(folder, access: access)
             var results: [Result<ArchiveExtractor.Prepared, any Error>] = []
             for archive in archives {
                 if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
@@ -57,8 +57,8 @@ extension FileOperationService {
                 let (added, overflow) = sum.addingReportingOverflow(item.plan.declaredTotalBytes)
                 return overflow ? .max : added
             }
-            let needed = total &+ UInt64(FileOperationPreflight.freeSpaceMargin(at: folder))
-            if limits.checksFreeSpace, let available = FileOperationPreflight.availableCapacity(at: folder),
+            let needed = total &+ UInt64(FileOperationPreflight.freeSpaceMargin(at: folder, access: access))
+            if limits.checksFreeSpace, let available = FileOperationPreflight.availableCapacity(at: folder, access: access),
                UInt64(max(available, 0)) < needed {
                 throw FileOperationError.insufficientFreeSpace(
                     required: Int64(clamping: needed), available: available, destination: folder
@@ -92,8 +92,8 @@ extension FileOperationService {
                 continue
             }
             do {
-                let placed = try await FileSystem.run(cancellation: cancellation) { _ in
-                    try ArchiveExtractor.extract(item, into: folder, placement: placement, limits: limits, tracker: tracker)
+                let placed = try await FileSystem.run(cancellation: cancellation) { access in
+                    try ArchiveExtractor.extract(item, into: folder, placement: placement, limits: limits, tracker: tracker, access: access)
                 }
                 guard let placed else {
                     outcome.wasCancelled = true

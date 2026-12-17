@@ -287,7 +287,7 @@ actor PageLoader {
         self.diskCaches = diskCaches
         self.stagesWholeFile = stagesWholeFile
         // ネットワークボリューム上の本を、開いたら残りを裏で手元へ取り寄せるか(読み進めるうちにいずれ全部要る。
-        // NetworkVolumeReading / StagedFileSource 参照)。**本をめくる画面だけ**(ビューア・ブックマークとレイアウトの編集)。
+        // `FileSystem.openForReading` の expectsToReadAll 参照)。**本をめくる画面だけ**(ビューア・ブックマークとレイアウトの編集)。
         // 以前は常に取り寄せていたので、コレクションの表紙・ファイルブラウザの表紙ページのサムネイルを 1 枚作るたびに、本を
         // 丸ごとネットワークから取り寄せていた(2026-09-27 の監査)。書き出しは全ページを順に読むので、要るぶんの取り寄せで足りる。
         self.resolver = NestedArchiveResolver(
@@ -368,9 +368,9 @@ actor PageLoader {
     private func sourceFileAttributes() async -> (modificationDate: Date?, fileSize: Int64?) {
         if let cachedSourceFileAttributes { return cachedSourceFileAttributes }
         let url = book.sourceURL
-        let attributes = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> (modificationDate: Date?, fileSize: Int64?) in
-            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            return (values?.contentModificationDate, values?.fileSize.map(Int64.init))
+        let attributes = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> (modificationDate: Date?, fileSize: Int64?) in
+            let values = try? access.info(url, followingLinks: false, [.dates, .fileSize]).get()
+            return (values?.modified, values?.fileSize.map(Int64.init))
         }
         cachedSourceFileAttributes = attributes
         return attributes
@@ -776,7 +776,7 @@ actor PageLoader {
         switch container {
         case .file(let url):
             // ファイルを読むのは `FileSystem` の上で(rawData(for:)と同じ。2026-10-11 の規約監査)。
-            return await FileSystem.run { _ in try? Data(contentsOf: url) }
+            return await FileSystem.run { access in try? access.read(url) }
         case .entry(let locator, let entryPath):
             guard let reader = reader(for: locator) else { return nil }
             if let declared = reader.entryUncompressedSize(at: entryPath),
@@ -1405,7 +1405,7 @@ actor PageLoader {
         let url = book.sourceURL
         let name = url.lastPathComponent
         guard isArchiveFile(name), !isPDFFile(name), !isEpubFile(name) else { return nil }
-        return await FileSystem.run(urgency: .soon) { _ in BookPageListCache.Entry.Fingerprint.current(for: url) }
+        return await FileSystem.run(urgency: .soon) { access in BookPageListCache.Entry.Fingerprint.current(for: url, access: access) }
     }
 
     /// コンテキストメニュー「情報を見る」(ユーザー要望)向けに、指定ページの画像ファイル情報を
@@ -1441,7 +1441,7 @@ actor PageLoader {
             // 日付の問い合わせは `FileSystem` の上で(2026-10-25 のハング・クラッシュの監査 A2-4。PDF はネットワーク上にありうる。
             // 以前は actor の上 = 協調スレッドプールで問い合わせていた。書庫の reader を使わないので、actor の外へ出してよい)。
             let revealURL = container.revealURL
-            let dates = await FileSystem.run { _ in Self.fileSystemDates(for: revealURL) }
+            let dates = await FileSystem.run { access in Self.fileSystemDates(for: revealURL, access: access) }
             return PageImageInfo(
                 fileName: page.displayName,
                 formatDescription: "PDF",
@@ -1463,10 +1463,10 @@ actor PageLoader {
             let cachedByteCount: Int?
             // ヘッダーと属性を読むのは `FileSystem` の上で(rawData(for:)と同じ。2026-10-11 の規約監査)。
             let cached = Self.headerCacheKey(for: page.source).flatMap { headerInfoCache[$0] }
-            let read = await FileSystem.run { (_: borrowing FileAccess) -> (header: ImageDecoder.HeaderInfo?, fileSize: Int?, created: Date?, modified: Date?) in
-                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .creationDateKey, .contentModificationDateKey])
+            let read = await FileSystem.run { (access: borrowing FileAccess) -> (header: ImageDecoder.HeaderInfo?, fileSize: Int?, created: Date?, modified: Date?) in
+                let values = try? access.info(url, followingLinks: false, [.fileSize, .dates]).get()
                 return (cached == nil ? ImageDecoder.headerInfo(ofFileAt: url) : nil,
-                        values?.fileSize, values?.creationDate, values?.contentModificationDate)
+                        values?.fileSize, values?.created, values?.modified)
             }
             if let cached {
                 (header, cachedByteCount) = (cached.header, cached.byteCount)
@@ -1538,9 +1538,9 @@ actor PageLoader {
 
     /// url自体(フォルダ内の画像ファイル、またはPDFファイル)の、ファイルシステム上の
     /// 作成日時・更新日時。取得できない場合はnil(pageImageInfo(at:)向け)。
-    private nonisolated static func fileSystemDates(for url: URL) -> (created: Date?, modified: Date?) {
-        let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
-        return (values?.creationDate, values?.contentModificationDate)
+    private nonisolated static func fileSystemDates(for url: URL, access: borrowing FileAccess) -> (created: Date?, modified: Date?) {
+        let values = try? access.info(url, followingLinks: false, [.dates]).get()
+        return (values?.created, values?.modified)
     }
 
     /// ファイル名の拡張子から、表示用のフォーマット名を求める。EpubExporter.imageMediaType
@@ -2179,7 +2179,7 @@ actor PageLoader {
         case .file:
             // 画像フォルダ。reader を使わないので `FileSystem` の上で読む(2026-10-25 の監査 A2-4。以前は actor の上 = 協調スレッド
             // プールでフォルダのファイルを読んでいた。フォルダはネットワーク上にありうる)。
-            return await FileSystem.run { _ in ComicInfoResolver.resolve(bookAt: bookSourceURL) }
+            return await FileSystem.run { access in ComicInfoResolver.resolve(bookAt: bookSourceURL, access: access) }
         case .pdf, nil:
             // PDFはComicInfo.xmlを持たない形式。
             return nil
@@ -2213,12 +2213,12 @@ actor PageLoader {
     /// (監査で指摘: 以前はこちらだけ上限が無く、画像フォルダに置かれた巨大な
     /// ファイルを丸ごとメモリへ読んでいた)。サイズの問い合わせはstat 1回で、
     /// 読み込み本体に比べれば無視できる。
-    nonisolated private static func readPageFile(at url: URL) -> Data? {
-        if let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+    nonisolated private static func readPageFile(at url: URL, access: borrowing FileAccess) -> Data? {
+        if let fileSize = (try? access.info(url, followingLinks: false, [.fileSize]).get())?.fileSize,
            Int64(fileSize) > maxDecodableEntryBytes {
             return nil
         }
-        return try? Data(contentsOf: url)
+        return try? access.read(url)
     }
 
     /// 網越しの reader(StackNest の参照ファイルの本)のページなら、その reader。ほかの本では書庫の reader に触れずに nil
@@ -2268,7 +2268,7 @@ actor PageLoader {
     private func rawData(for source: PageSource) async -> Data? {
         switch source {
         case .file(let url):
-            return await FileSystem.run { _ in Self.readPageFile(at: url) }
+            return await FileSystem.run { access in Self.readPageFile(at: url, access: access) }
         case .archive(let locator, let entryPath):
             // 網越しの reader は async の口で待つ(表示の列。スレッドも actor も塞がない。StackNestRequestGate)。ほかの reader は
             // 今までどおり actor の中で、待ちを挟まずに読む(この case の残り)。
@@ -2306,7 +2306,7 @@ actor PageLoader {
         let document: CGPDFDocument?
         switch container {
         case .file(let url):
-            // ネットワークボリューム上なら読み込み層を通し、残りを裏で取り寄せる(openPDFDocument のコメント)。
+            // 窓口の読み手で読む。ネットワークボリューム上なら読み込み層を通し、残りを裏で取り寄せる(openPDFDocument のコメント)。
             document = openPDFDocument(at: url, stagesWholeFile: stagesWholeFile)
         case .entry(let locator, let entryPath):
             guard let reader = reader(for: locator) else { return nil }

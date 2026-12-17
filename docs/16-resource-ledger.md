@@ -93,7 +93,7 @@ SDK。Sparkle はバイナリなので外から見た箱として扱います。
 
 ## 同定の処置と記録の書き手
 
-2026-12-13 に足した 2 つの表。同定と追従の共通部品(`qooViewer/Services/Identity/`・`MountTable.swift`・`BookmarkResolution.swift`
+2026-12-13 に足した 2 つの表。同定と追従の共通部品(`qooViewer/Services/Identity/`・`MountTable.swift`・`BookmarkResolution.swift`。2026-12-17 のファイルシステムの共通部品化で、後の 2 つと項目の情報・一覧・読み手の鍵はファイルシステムの窓口 `qooViewer/Services/FileSystem/` へ移り、窓口はこのフォルダ全体と `Identity/` になった ―― `scripts/ledger/identity.py` の `WINDOW`
 = 窓口)のレビューで見つかった抜け ―― 窓口を作ったのに機能が自分でパスを揃えたまま、記録へ書くのに付け替えが無い札 ―― を、
 次からは検査で落とすためのもの(解析は `docs/plans/identity-ledger-gap-analysis-2026-12-13.md`)。作り方は `scripts/ledger/identity.py`。
 

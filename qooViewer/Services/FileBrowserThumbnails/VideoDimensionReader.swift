@@ -30,14 +30,19 @@ nonisolated enum VideoDimensionReader {
 
     /// 先頭を読んで形式を見分け、表示の縦横を取り出す。
     @concurrent static func probe(_ url: URL) async -> Probe {
-        // 署名とヘッダは同じ読み取りの中で(ファイルを開くのは 1 回)。
-        let header = await FileSystem.run { (_: borrowing FileAccess) -> Probe in
-            guard let container = MediaContainerSniffer.sniff(fileAt: url) else { return Probe(container: nil, displaySize: nil) }
+        // 署名とヘッダは同じ FileSystem の仕事の中で。
+        let header = await FileSystem.run { access -> Probe in
+            guard let container = MediaContainerSniffer.sniff(fileAt: url, access: access) else {
+                return Probe(container: nil, displaySize: nil)
+            }
             switch container {
             case .matroska:
-                return Probe(container: container, displaySize: MatroskaDimensionReader.dimensions(of: url))
+                return Probe(container: container, displaySize: MatroskaDimensionReader.dimensions(of: url, access: access))
             case .avi, .asf, .flv, .ogg, .realMedia:
-                return Probe(container: container, displaySize: VideoContainerDimensionReader.displaySize(of: url, container: container))
+                return Probe(
+                    container: container,
+                    displaySize: VideoContainerDimensionReader.displaySize(of: url, container: container, access: access)
+                )
             case .isoBMFF:
                 return Probe(container: container, displaySize: nil)
             }
@@ -60,9 +65,11 @@ nonisolated enum VideoDimensionReader {
             options[AVURLAssetOverrideMIMETypeKey] = "video/mp4"
         }
         let box = OptionsBox(options: options)
+        let target = FileSystem.frameworkURL(for: url)
+        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
         let size = try? await FileSystem.withDeadline(.seconds(timeoutSeconds)) { () -> CGSize? in
             // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileSystem は要らない。
-            let asset = AVURLAsset(url: url, options: box.options)
+            let asset = AVURLAsset(url: target.url, options: box.options)
             guard let track = try? await asset.loadTracks(withMediaType: .video).first,
                   let (natural, transform, descriptions) = try? await track.load(.naturalSize, .preferredTransform, .formatDescriptions)
             else { return nil }

@@ -97,10 +97,9 @@ nonisolated enum MediaContainerSniffer {
     }
 
     /// ファイルの先頭を読んで見分ける。**ブロッキングするので FileSystem の上で呼ぶ。**
-    static func sniff(fileAt url: URL) -> MediaContainer? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: probeBytes) else { return nil }
+    static func sniff(fileAt url: URL, access: borrowing FileAccess) -> MediaContainer? {
+        // 先頭 `probeBytes` を読む(窓口の範囲の読み。ネットワーク上なら読み込み層 ―― 表 2 の 9)。
+        guard let data = try? access.read(url, range: 0..<UInt64(probeBytes)) else { return nil }
         return sniff([UInt8](data))
     }
 

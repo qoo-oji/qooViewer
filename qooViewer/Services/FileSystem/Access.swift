@@ -140,6 +140,30 @@ nonisolated extension FileSystem {
     static func beginAccess(_ urls: [URL]) -> AccessScope {
         AccessScope(urls)
     }
+
+    /// 窓口の読み手(`openForReading`)を受け取れず、場所(URL)でしか開けない枠組みへ渡す URL(計画の表 3 の frameworkURL)。
+    ///
+    /// 使ってよいのは PDFKit の `PDFDocument`(PDF の目次と Info)・AVFoundation の `AVURLAsset`・QuickLook のサムネイル・
+    /// NSWorkspace のファイルのアイコンだけ(計画の表 1 の 8。書庫のパッケージ・CoreGraphics・ImageIO は読み手を受け取れるので使わない)。
+    /// 返すのは元の URL のままで、写しは作らない。値が生きている間、許可のスコープを握る(スコープ付きでない素の URL なら何もしない)。
+    /// ファイルに触らないので取っ手は要らない ―― 枠組みが読むのは、渡した先(FileSystem の上・枠組み自身のスレッド)。
+    static func frameworkURL(for url: URL) -> FrameworkFileURL {
+        FrameworkFileURL(url: url, scope: AccessScope([url]))
+    }
+}
+
+/// 枠組みへ渡す URL(`FileSystem.frameworkURL`)。枠組みが読み終えるまで持っておく。
+nonisolated final class FrameworkFileURL: Sendable {
+    let url: URL
+    private let scope: AccessScope
+
+    fileprivate init(url: URL, scope: AccessScope) {
+        self.url = url
+        self.scope = scope
+    }
+
+    /// 許可のスコープを握っているか(スコープ付きの URL だけ。テストが確かめる)。
+    var holdsAccess: Bool { scope.isOpen }
 }
 
 /// 開いたセキュリティスコープ(`FileSystem.beginAccess`)。**解放されるか `end()` で閉じる**。
@@ -197,4 +221,25 @@ nonisolated final class AccessScope: Sendable {
     /// 受け取り側が自分のアクセスを開くまでの猶予。ウインドウの出現を待つ各所のポーリング(25ms × 20 回 = 0.5 秒)より
     /// ずっと長く取る。
     static let handOffDelay: Duration = .seconds(10)
+}
+
+// MARK: - Finder のエイリアス(中身はブックマーク。解くのはこの窓口だけ ―― COD-111)
+
+nonisolated extension FileAccess {
+    /// Finder のエイリアス `url` に**記録されたパス**(解かずに読む ―― エイリアスのファイルを読むだけで、先には触らない)。
+    /// エイリアスでない・読めなければ nil。
+    func aliasRecordedPath(_ url: URL) -> String? {
+        guard let data = try? URL.bookmarkData(withContentsOf: url) else { return nil }
+        return FileSystem.bookmarkRecordedPath(data)
+    }
+
+    /// Finder のエイリアス `url` を解く(同じボリュームの中をファイル ID で追う)。エイリアスのブックマークにスコープは無いので、
+    /// 許可は付かない。オプションは今までと同じ 2 通り ―― 利用者が開くとき(`.userOpen`)は画面を出さないだけ(繋がっていない
+    /// ボリュームへは繋ぎに行く。Finder と同じ)、裏(`.background`・`.diagnosis`)は繋ぎにも行かない。
+    func resolveAlias(_ url: URL, purpose: BookmarkPurpose) throws -> URL {
+        let data = try URL.bookmarkData(withContentsOf: url)
+        let options: URL.BookmarkResolutionOptions = purpose == .userOpen ? [.withoutUI] : [.withoutUI, .withoutMounting]
+        var isStale = false
+        return try URL(resolvingBookmarkData: data, options: options, relativeTo: nil, bookmarkDataIsStale: &isStale)
+    }
 }

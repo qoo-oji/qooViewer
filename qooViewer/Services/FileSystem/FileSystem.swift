@@ -311,6 +311,15 @@ nonisolated final class Cancellation: @unchecked Sendable {
     }()
 }
 
+nonisolated extension FileSystem {
+    /// パスから URL を作る。**ファイルに触らない**(向きは呼ぶ側が知っているものを渡す。向きの分からないパスは取っ手の
+    /// `fileURL(path:)` ―― 項目を lstat して決める)。向き無しの `URL(fileURLWithPath:)` は項目を lstat するので、アプリでは使わない
+    /// (計画 fs-commonization の表 3。メインで呼ばれていた所があった)。
+    static func fileURL(path: String, isFolder: Bool) -> URL {
+        URL(fileURLWithPath: path, isDirectory: isFolder)
+    }
+}
+
 extension Duration {
     /// 小数を含む秒数。`components.seconds` は整数部だけなので、1 秒未満の期限が全部 0 になる。
     nonisolated var fileIOSeconds: Double {

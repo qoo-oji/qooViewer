@@ -82,9 +82,8 @@ final class AutoRenameStore: ObservableObject {
             for (path, oldData) in wanted {
                 let url = URL(fileURLWithPath: path, isDirectory: true)
                 guard !mounts.isOnDisconnectedVolume(url), !mounts.traits(of: url).mayStall else { continue }
-                var isDirectory: ObjCBool = false
                 var source: URL?
-                if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
+                if (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder {
                     source = url
                 } else {
                     // 以前のスコープの無いブックマークはスコープ付きでは解かない(`.diagnosis` ―― 指す場所だけを知る)。繋がっていない
@@ -195,17 +194,17 @@ final class AutoRenameStore: ObservableObject {
     ///
     /// - Returns: 取り込んだ規則の数。
     @discardableResult
-    func importBackup(rules importedRules: [AutoRenameRule], replacingExisting: Bool) -> Int {
+    /// - Parameter importable: 取り込んでよい対象のパス(`BackupFolderPaths.importable` が先に確かめたもの)。
+    func importBackup(rules importedRules: [AutoRenameRule], replacingExisting: Bool, importable: Set<String>) -> Int {
         if replacingExisting { rules = [] }
         var added = 0
-        let mounts = FileSystem.volumes()
         for imported in importedRules {
             guard canAddRule else { break }
             guard !rules.contains(where: { $0.id == imported.id }) else { continue }
             var rule = imported
             rule.targets = imported.targets.compactMap { target in
                 // 繋がっているローカルのボリュームで無いフォルダだけ落とす(BackupFolderPaths。中 5)。
-                guard BackupFolderPaths.shouldImport(target.path, mounts: mounts) else { return nil }
+                guard importable.contains(target.path) else { return nil }
                 var target = target
                 target.bookmark = nil
                 target.volumeUUID = nil

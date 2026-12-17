@@ -136,10 +136,10 @@ actor ThumbnailDiskCache {
         /// 属性の問い合わせ1回だけなので、本を開く時点で1度呼ぶぶんには軽い。
         init(
             sourceURL: URL, bookID: String, contrastCorrectionEnabled: Bool, maxPixelSize: CGFloat,
-            containsPDFPages: Bool = false
+            containsPDFPages: Bool = false, access: borrowing FileAccess
         ) {
-            let values = try? sourceURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            self.init(bookID: bookID, modificationDate: values?.contentModificationDate,
+            let values = try? access.info(sourceURL, followingLinks: false, [.dates, .fileSize]).get()
+            self.init(bookID: bookID, modificationDate: values?.modified,
                       fileSize: values?.fileSize.map(Int64.init),
                       contrastCorrectionEnabled: contrastCorrectionEnabled, maxPixelSize: maxPixelSize,
                       containsPDFPages: containsPDFPages)

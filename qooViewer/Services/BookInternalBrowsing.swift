@@ -99,9 +99,9 @@ nonisolated enum BookInternalBrowsing {
     /// - Parameter pageOrder: 今開いている本の実際のページ順(sortKey → 読書順の位置)。
     ///   一覧の並びはこれに従う ―― BookContentsBrowserState.pageOrder参照。
     static func entries(
-        at level: BookEntryLevel, pageOrder: [String: Int]
+        at level: BookEntryLevel, pageOrder: [String: Int], access: borrowing FileAccess
     ) throws -> [Entry] {
-        try entries(from: listingSource(for: level), pageOrder: pageOrder)
+        try entries(from: listingSource(for: level), pageOrder: pageOrder, access: access)
     }
 
     /// 一覧を作る材料のうち、**スレッドを跨いで渡せるもの**(2026-09-27、表示の切り替えの監査の 11)。
@@ -128,10 +128,10 @@ nonisolated enum BookInternalBrowsing {
     }
 
     /// `entries(at:pageOrder:)` の本体。**ブロッキングする**(フォルダの一覧)ので、メインからは呼ばない。
-    static func entries(from source: ListingSource, pageOrder: [String: Int]) throws -> [Entry] {
+    static func entries(from source: ListingSource, pageOrder: [String: Int], access: borrowing FileAccess) throws -> [Entry] {
         switch source {
         case .folder(let url):
-            return try folderEntries(in: url, pageOrder: pageOrder)
+            return try folderEntries(in: url, pageOrder: pageOrder, access: access)
         case .archive(let allPaths, let prefix, let matchKeyPrefix):
             return archiveEntries(
                 allPaths: allPaths, prefix: prefix, matchKeyPrefix: matchKeyPrefix, pageOrder: pageOrder
@@ -165,13 +165,14 @@ nonisolated enum BookInternalBrowsing {
     /// 仮想フォルダ)。辿り方は BookContentsBrowserState.resolveLevel と同じ(一覧の中から、目的のページを配下に含む容器を探して
     /// 踏み込む)。**ブロッキングする**(フォルダの一覧)ので `FileSystem` の上で呼ぶ(2026-09-27、表示の切り替えの監査の 11)。
     static func walk(
-        from start: ListingSource, toward matchKey: String, pageOrder: [String: Int], maxDepth: Int
+        from start: ListingSource, toward matchKey: String, pageOrder: [String: Int], maxDepth: Int,
+        access: borrowing FileAccess
     ) -> RevealWalk {
         var steps = [start]
         var source = start
         for _ in 0..<maxDepth {
             guard !Cancellation.isRequestedInCurrentScope,
-                  let list = try? entries(from: source, pageOrder: pageOrder)
+                  let list = try? entries(from: source, pageOrder: pageOrder, access: access)
             else { return RevealWalk(steps: steps, entries: [], outcome: .notFound) }
             if list.contains(where: { $0.matchKey == matchKey }) {
                 return RevealWalk(steps: steps, entries: list, outcome: .found)
@@ -298,16 +299,13 @@ nonisolated enum BookInternalBrowsing {
     }
 
     private static func folderEntries(
-        in url: URL, pageOrder: [String: Int]
+        in url: URL, pageOrder: [String: Int], access: borrowing FileAccess
     ) throws -> [Entry] {
-        let children = try FileManager.default.contentsOfDirectory(
-            at: url,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        )
-        let entries: [Entry] = children.compactMap { child in
-            let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
-            let name = child.lastPathComponent
+        let children = try access.list(url, ListOptions(childFailure: .fail), [.kind])
+        let entries: [Entry] = children.compactMap { item in
+            let child = item.url
+            let isDir = item.info.kind == .folder
+            let name = item.name
             if isDir {
                 return Entry(
                     id: child.path, displayName: name, isContainer: true, isImage: false,

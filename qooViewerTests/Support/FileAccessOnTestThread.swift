@@ -1,3 +1,5 @@
+import AppKit
+import CoreGraphics
 import Foundation
 
 @testable import qooViewer
@@ -86,14 +88,14 @@ nonisolated extension BookRowAnchors {
 
 nonisolated extension ItemStatus {
     static func judge(
-        _ material: Material, volumes: Volumes, purpose: BookmarkPurpose = .background, files: FileProbe = .live
+        _ material: Material, volumes: Volumes, purpose: BookmarkPurpose = .background, files: FileProbe? = nil
     ) -> ItemStatus {
         FileSystem.onCurrentThread { judge(material, volumes: volumes, purpose: purpose, files: files, access: $0) }
     }
 
     static func judgeFolder(
         atPath path: String, recordedVolume: String?, hasAccess: Bool, bookmark: Data?, followsLink: Bool,
-        volumes: Volumes, files: FileProbe = .live
+        volumes: Volumes, files: FileProbe? = nil
     ) -> ItemStatus {
         FileSystem.onCurrentThread {
             judgeFolder(atPath: path, recordedVolume: recordedVolume, hasAccess: hasAccess, bookmark: bookmark,
@@ -105,5 +107,513 @@ nonisolated extension ItemStatus {
 nonisolated extension LastActiveBookStore {
     static func resolve(bookmarkData data: Data) -> URL? {
         FileSystem.onCurrentThread { resolve(bookmarkData: data, access: $0) }
+    }
+}
+
+nonisolated extension BookThumbnailer {
+    static func thumbnail(of url: URL, kind: Kind, maxPixelSize: CGFloat) -> CGImage? {
+        FileSystem.onCurrentThread { thumbnail(of: url, kind: kind, maxPixelSize: maxPixelSize, access: $0) }
+    }
+}
+
+// 段 4(読む側)で取っ手を受け取るようになった口。
+
+nonisolated extension ItemFacts {
+    static func resolvingLinks(
+        _ path: URL, maxHops: Int = maxLinkHops, mayRead: (URL) -> Bool = { _ in true }
+    ) -> (outcome: LinkOutcome, reached: URL) {
+        FileSystem.onCurrentThread { resolvingLinks(path, maxHops: maxHops, access: $0, mayRead: mayRead) }
+    }
+
+    static func resolvingParentLinks(_ url: URL) -> URL {
+        FileSystem.onCurrentThread { resolvingParentLinks(url, access: $0) }
+    }
+
+    static func symbolicLinkTarget(_ destination: String, linkAt link: URL) -> URL {
+        FileSystem.onCurrentThread { symbolicLinkTarget(destination, linkAt: link, access: $0) }
+    }
+
+    static func realPath(_ url: URL, mounts: VolumeTable) -> URL {
+        FileSystem.onCurrentThread { realPath(url, mounts: mounts, access: $0) }
+    }
+}
+
+nonisolated extension FileBrowserLinkResolver {
+    static func symbolicLinkTarget(_ destination: String, linkAt link: URL) -> URL {
+        FileSystem.onCurrentThread { symbolicLinkTarget(destination, linkAt: link, access: $0) }
+    }
+
+    static func backgroundTarget(
+        of url: URL, currentFolder: URL?, mountTable: VolumeTable,
+        protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
+        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
+    ) -> URL? {
+        FileSystem.onCurrentThread {
+            backgroundTarget(
+                of: url, currentFolder: currentFolder, mountTable: mountTable,
+                protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: $0
+            )
+        }
+    }
+
+    static func backgroundOutcome(
+        of url: URL, currentFolder: URL?, mountTable: VolumeTable,
+        protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
+        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
+    ) -> Outcome {
+        FileSystem.onCurrentThread {
+            backgroundOutcome(
+                of: url, currentFolder: currentFolder, mountTable: mountTable,
+                protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: $0
+            )
+        }
+    }
+
+    static func openingTargetInfo(of url: URL) -> Target? {
+        FileSystem.onCurrentThread { openingTargetInfo(of: url, access: $0) }
+    }
+}
+
+nonisolated extension FileBrowserTreeWatchPlan {
+    static func resolvedWithoutTouchingRemoteVolumes(_ path: String, mountTable: VolumeTable) -> String? {
+        FileSystem.onCurrentThread { resolvedWithoutTouchingRemoteVolumes(path, mountTable: mountTable, access: $0) }
+    }
+}
+
+nonisolated extension FileBrowserTreeWatchPlan.RootSpellings {
+    static func make(rowPath: String, mountTable: VolumeTable = FileSystem.volumes()) -> Self {
+        FileSystem.onCurrentThread { make(rowPath: rowPath, mountTable: mountTable, access: $0) }
+    }
+}
+
+nonisolated extension FileBrowserQuickLook {
+    static func previewItems(
+        for entries: [FileBrowserEntry], currentFolder: URL?, mountTable: VolumeTable,
+        protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
+        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
+    ) -> [(url: URL, title: String)] {
+        FileSystem.onCurrentThread {
+            previewItems(
+                for: entries, currentFolder: currentFolder, mountTable: mountTable,
+                protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: $0
+            )
+        }
+    }
+}
+
+nonisolated extension FinderTagStore {
+    static func read(at url: URL, localization: String = FinderTagColor.finderLocalization()) -> Reading {
+        FileSystem.onCurrentThread { read(at: url, localization: localization, access: $0) }
+    }
+
+    static func leadsToNetworkVolume(_ url: URL, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
+        FileSystem.onCurrentThread { leadsToNetworkVolume(url, mounts: mounts, access: $0) }
+    }
+
+    static func location(of url: URL, mounts: VolumeTable = FileSystem.volumes()) -> Location {
+        FileSystem.onCurrentThread { location(of: url, mounts: mounts, access: $0) }
+    }
+
+    @discardableResult
+    static func apply(
+        _ edit: FinderTagEdit, at url: URL, localization: String = FinderTagColor.finderLocalization()
+    ) throws -> [FinderTag] {
+        try FileSystem.onCurrentThread { try apply(edit, at: url, localization: localization, access: $0) }
+    }
+}
+
+nonisolated extension SmartLibraryScanner {
+    static func scan(roots: [String], protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes) -> Result {
+        FileSystem.onCurrentThread { scan(roots: roots, protectedPrefixes: protectedPrefixes, access: $0) }
+    }
+
+    static func readTags(of books: inout [ScannedBook], read: (URL, String) -> FinderTagStore.Reading) {
+        FileSystem.onCurrentThread { readTags(of: &books, access: $0) { url, localization, _ in read(url, localization) } }
+    }
+}
+
+nonisolated extension AutoRenameScanner {
+    static func examine(
+        folder: String, recursive: Bool, plan: AutoRenamePlan, inUsePaths: [String] = [], takesSnapshots: Bool,
+        isRegistered: @escaping (String) -> Bool = BulkRename.isRegisteredExtension,
+        isProtected: (String) -> Bool = FileOperationService.isProtectedLocation(path:)
+    ) -> Result {
+        FileSystem.onCurrentThread {
+            examine(
+                folder: folder, recursive: recursive, plan: plan, inUsePaths: inUsePaths, takesSnapshots: takesSnapshots,
+                isRegistered: isRegistered, isProtected: isProtected, access: $0
+            )
+        }
+    }
+}
+
+nonisolated extension AutoRenameFileSystem {
+    static func snapshot(of url: URL, isDirectory: Bool) -> AutoRename.ItemSnapshot? {
+        FileSystem.onCurrentThread { snapshot(of: url, isDirectory: isDirectory, access: $0) }
+    }
+}
+
+nonisolated extension ZipCompressor {
+    static func compress(
+        _ sources: [Source], into folder: URL, baseName: String, fileExtension: String, tracker: ProgressTracker
+    ) throws -> URL? {
+        try FileSystem.onCurrentThread {
+            try compress(sources, into: folder, baseName: baseName, fileExtension: fileExtension, tracker: tracker, access: $0)
+        }
+    }
+}
+
+nonisolated extension FileOperationService {
+    static func movingIsBlockedByLock(_ item: URL, to folder: URL, mounts: VolumeTable) -> Bool {
+        FileSystem.onCurrentThread { movingIsBlockedByLock(item, to: folder, mounts: mounts, access: $0) }
+    }
+
+    static func isOnSameVolume(_ item: URL, _ folder: URL, mounts: VolumeTable) -> Bool {
+        FileSystem.onCurrentThread { isOnSameVolume(item, folder, mounts: mounts, access: $0) }
+    }
+
+    static func replaceRefusal(for target: URL, protectedPaths: [String]) -> FileOperationError? {
+        FileSystem.onCurrentThread { replaceRefusal(for: target, protectedPaths: protectedPaths, access: $0) }
+    }
+
+    static func replacedItemOverlaps(_ target: URL, anyOf paths: [String]) -> Bool {
+        FileSystem.onCurrentThread { replacedItemOverlaps(target, anyOf: paths, access: $0) }
+    }
+}
+
+nonisolated extension FileBrowserListing {
+    static func volumeEntries(mountTable: VolumeTable) -> [FileBrowserEntry] {
+        FileSystem.onCurrentThread { volumeEntries(mountTable: mountTable, access: $0) }
+    }
+}
+
+nonisolated extension ZipCompressor {
+    static func verifyWrittenArchive(at url: URL, expectedEntryCount: Int, reportingAs reportedItem: URL) throws {
+        try FileSystem.onCurrentThread {
+            try verifyWrittenArchive(at: url, expectedEntryCount: expectedEntryCount, reportingAs: reportedItem, access: $0)
+        }
+    }
+}
+
+nonisolated extension FileBrowserOperations {
+    static func canPutBack(_ item: URL) -> Bool {
+        FileSystem.onCurrentThread { canPutBack(item, access: $0) }
+    }
+}
+
+nonisolated extension FileOperationPreflight {
+    static func maximumFileSize(at url: URL) -> Int64? {
+        FileSystem.onCurrentThread { maximumFileSize(at: url, access: $0) }
+    }
+}
+
+nonisolated extension RecordStoreFiles {
+    static func storeFolderCannotBeWritten(storeURL: URL) -> Bool {
+        FileSystem.onCurrentThread { storeFolderCannotBeWritten(storeURL: storeURL, access: $0) }
+    }
+}
+
+nonisolated extension VolumeUnmounting {
+    static func unmountableMountPoints(of volumes: [URL], mountTable: VolumeTable) -> Set<String> {
+        FileSystem.onCurrentThread { unmountableMountPoints(of: volumes, mountTable: mountTable, access: $0) }
+    }
+}
+
+nonisolated extension ComicInfoResolver {
+    static func lookup(bookAt url: URL) -> Lookup {
+        FileSystem.onCurrentThread { lookup(bookAt: url, access: $0) }
+    }
+
+    static func resolve(bookAt url: URL) -> ComicInfo? {
+        FileSystem.onCurrentThread { resolve(bookAt: url, access: $0) }
+    }
+}
+
+nonisolated extension MediaContainerSniffer {
+    static func sniff(fileAt url: URL) -> MediaContainer? {
+        FileSystem.onCurrentThread { sniff(fileAt: url, access: $0) }
+    }
+}
+
+nonisolated extension MatroskaDimensionReader {
+    static func dimensions(of url: URL) -> CGSize? {
+        FileSystem.onCurrentThread { dimensions(of: url, access: $0) }
+    }
+}
+
+nonisolated extension FileBrowserSystemIcon {
+    static func aliasBadge() -> NSImage? {
+        FileSystem.onCurrentThread { aliasBadge(access: $0) }
+    }
+}
+
+nonisolated extension FileBrowserListing {
+    static func entries(in folder: URL, includesHidden: Bool = false, foldersOnly: Bool = false) throws -> [FileBrowserEntry] {
+        try FileSystem.onCurrentThread { try entries(in: folder, includesHidden: includesHidden, foldersOnly: foldersOnly, access: $0) }
+    }
+
+    static func nearestExistingAncestor(of url: URL, mountTable: VolumeTable = FileSystem.volumes()) -> URL? {
+        FileSystem.onCurrentThread { nearestExistingAncestor(of: url, mountTable: mountTable, access: $0) }
+    }
+
+    static func makeEntry(_ url: URL, kindCache: inout [String: String]) -> FileBrowserEntry {
+        var cache = kindCache
+        let entry = FileSystem.onCurrentThread { makeEntry(url, kindCache: &cache, access: $0) }
+        kindCache = cache
+        return entry
+    }
+}
+
+nonisolated extension DirectoryProbe {
+    static func hasSubdirectory(at url: URL, includesHidden: Bool = false, protectedPrefixes: [String] = protectedPrefixes) -> Bool? {
+        FileSystem.onCurrentThread { hasSubdirectory(at: url, includesHidden: includesHidden, protectedPrefixes: protectedPrefixes, access: $0) }
+    }
+}
+
+nonisolated extension BookThumbnailer {
+    static func firstImageFile(inFolder url: URL) -> URL? {
+        FileSystem.onCurrentThread { firstImageFile(inFolder: url, access: $0) }
+    }
+}
+
+nonisolated extension FileBrowserVideoThumbnailWarmer {
+    static func videoFiles(
+        under root: URL, protectedPrefixes: [String], isRemote: (URL) -> Bool, secretFolders: SecretFolderStore.Matcher
+    ) -> [URL] {
+        FileSystem.onCurrentThread {
+            videoFiles(under: root, protectedPrefixes: protectedPrefixes, isRemote: isRemote, secretFolders: secretFolders, access: $0)
+        }
+    }
+}
+
+nonisolated extension FileBrowserOperations {
+    static func posixModeAllowsWrite(_ folder: URL) -> Bool {
+        FileSystem.onCurrentThread { posixModeAllowsWrite(folder, access: $0) }
+    }
+}
+
+nonisolated extension DirectoryBrowser {
+    static func entries(in directory: URL, sort: FolderBrowserSort) throws -> [Entry] {
+        try FileSystem.onCurrentThread { try entries(in: directory, sort: sort, access: $0) }
+    }
+
+    static func listing(in directory: URL, sort: FolderBrowserSort) throws -> Listing {
+        try FileSystem.onCurrentThread { try listing(in: directory, sort: sort, access: $0) }
+    }
+
+    static func directlyContainsImageFile(_ directory: URL) -> Bool {
+        FileSystem.onCurrentThread { directlyContainsImageFile(directory, access: $0) }
+    }
+
+    static func displayName(for url: URL) -> String {
+        FileSystem.onCurrentThread { displayName(for: url, access: $0) }
+    }
+}
+
+nonisolated extension SiblingFinder {
+    static func siblingBookURLs(of url: URL, order: SiblingBookOrder) -> [URL] {
+        FileSystem.onCurrentThread { siblingBookURLs(of: url, order: order, access: $0) }
+    }
+}
+
+nonisolated extension ShelfFolderResolver {
+    static func resolvedBookURL(for url: URL, order: SiblingBookOrder) -> URL {
+        FileSystem.onCurrentThread { resolvedBookURL(for: url, order: order, access: $0) }
+    }
+
+    static func role(of url: URL, order: SiblingBookOrder) -> FolderRole {
+        FileSystem.onCurrentThread { role(of: url, order: order, access: $0) }
+    }
+
+    static func isSingleBookFolder(_ url: URL, protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes) -> Bool {
+        FileSystem.onCurrentThread { isSingleBookFolder(url, protectedPrefixes: protectedPrefixes, access: $0) }
+    }
+}
+
+nonisolated extension DroppedBooks {
+    static func single(_ url: URL, order: SiblingBookOrder) -> Single {
+        FileSystem.onCurrentThread { single(url, order: order, access: $0) }
+    }
+
+    static func multiple(_ urls: [URL], order: SiblingBookOrder) -> Multiple {
+        FileSystem.onCurrentThread { multiple(urls, order: order, access: $0) }
+    }
+}
+
+nonisolated extension ExternalOpenPreparation {
+    static func prepare(_ urls: [URL], order: SiblingBookOrder, excluding routed: Set<String> = []) -> Prepared {
+        FileSystem.onCurrentThread { prepare(urls, order: order, excluding: routed, access: $0) }
+    }
+
+    static func prepareForNewWindow(_ urls: [URL], order: SiblingBookOrder, locale: Locale) -> NewWindowOpen {
+        FileSystem.onCurrentThread { prepareForNewWindow(urls, order: order, locale: locale, access: $0) }
+    }
+
+    static func splitBySecrecy(
+        _ request: BookOpenRequest, isSecret: (URL) -> Bool
+    ) -> (secret: BookOpenRequest, other: BookOpenRequest)? {
+        FileSystem.onCurrentThread { splitBySecrecy(request, isSecret: isSecret, access: $0) }
+    }
+}
+
+nonisolated extension CollectionDropClassifier {
+    static func classify(_ urls: [URL], order: SiblingBookOrder) -> [Item] {
+        FileSystem.onCurrentThread { classify(urls, order: order, access: $0) }
+    }
+}
+
+nonisolated extension CollectionAutoFolderScan {
+    static func books(in folder: URL, order: SiblingBookOrder) -> [URL] {
+        FileSystem.onCurrentThread { books(in: folder, order: order, access: $0) }
+    }
+
+    static func snapshot(of url: URL) -> Snapshot? {
+        FileSystem.onCurrentThread { snapshot(of: url, access: $0) }
+    }
+}
+
+nonisolated extension BookPageListCache.Entry.Fingerprint {
+    static func current(for url: URL) -> Self? {
+        FileSystem.onCurrentThread { current(for: url, access: $0) }
+    }
+}
+
+nonisolated extension BookInternalBrowsing {
+    static func entries(at level: BookEntryLevel, pageOrder: [String: Int]) throws -> [Entry] {
+        try FileSystem.onCurrentThread { try entries(at: level, pageOrder: pageOrder, access: $0) }
+    }
+}
+
+nonisolated extension ThumbnailDiskCache.BookKey {
+    init(
+        sourceURL: URL, bookID: String, contrastCorrectionEnabled: Bool, maxPixelSize: CGFloat,
+        containsPDFPages: Bool = false
+    ) {
+        self = FileSystem.onCurrentThread {
+            ThumbnailDiskCache.BookKey(
+                sourceURL: sourceURL, bookID: bookID, contrastCorrectionEnabled: contrastCorrectionEnabled,
+                maxPixelSize: maxPixelSize, containsPDFPages: containsPDFPages, access: $0
+            )
+        }
+    }
+}
+
+nonisolated extension FileBrowserThumbnailKey {
+    static func of(_ url: URL, mountTable: VolumeTable) -> FileBrowserThumbnailKey? {
+        FileSystem.onCurrentThread { of(url, mountTable: mountTable, access: $0) }
+    }
+
+    static func ofVideo(_ url: URL, mountTable: VolumeTable) -> FileBrowserThumbnailKey? {
+        FileSystem.onCurrentThread { ofVideo(url, mountTable: mountTable, access: $0) }
+    }
+}
+
+nonisolated extension SmartBookOpenProbe {
+    static func presence(atPath path: String, mounts: VolumeTable = FileSystem.volumes()) -> Presence {
+        FileSystem.onCurrentThread { presence(atPath: path, mounts: mounts, access: $0) }
+    }
+}
+
+nonisolated extension ItemStatus.FileProbe {
+    /// テストの差し替えが「本物に任せる」ときの答え(アプリは差し替えを渡さず窓口の `info` で見る。こちらはテストの中だけの写し)。
+    static let live = ItemStatus.FileProbe { path, followsLink in
+        var info = stat()
+        let result = followsLink ? stat(path, &info) : lstat(path, &info)
+        return result == 0 ? 0 : errno
+    }
+}
+
+nonisolated extension ItemStatus {
+    static func judgePath(
+        _ url: URL, mounts: VolumeTable, followsLink: Bool = true, scoped: Bool = false, files: FileProbe? = nil
+    ) -> ItemStatus {
+        FileSystem.onCurrentThread {
+            judgePath(url, mounts: mounts, followsLink: followsLink, scoped: scoped, files: files, access: $0)
+        }
+    }
+}
+
+nonisolated extension ItemStatus.Volumes {
+    var mountedVolumeUUIDs: Set<String> {
+        FileSystem.onCurrentThread { mountedVolumeUUIDs(access: $0) }
+    }
+
+    static func readLocalVolumeUUIDs(in mounts: VolumeTable) -> Set<String> {
+        FileSystem.onCurrentThread { readLocalVolumeUUIDs(in: mounts, access: $0) }
+    }
+}
+
+nonisolated extension ItemFacts {
+    static func read(_ url: URL, followsLink: Bool) -> ItemFacts? {
+        FileSystem.onCurrentThread { read(url, followsLink: followsLink, access: $0) }
+    }
+
+    static func read(path: String, followsLink: Bool) -> ItemFacts? {
+        FileSystem.onCurrentThread { read(path: path, followsLink: followsLink, access: $0) }
+    }
+
+    static func volumeUUID(of url: URL) -> String? {
+        FileSystem.onCurrentThread { volumeUUID(of: url, access: $0) }
+    }
+
+    static func isSameEntry(_ lhs: URL, _ rhs: URL) -> Bool {
+        FileSystem.onCurrentThread { isSameEntry(lhs, rhs, access: $0) }
+    }
+
+    static func onDiskSpelling(_ url: URL) -> URL {
+        FileSystem.onCurrentThread { onDiskSpelling(url, access: $0) }
+    }
+}
+
+nonisolated extension FileNodeIdentifier {
+    static func current(for url: URL) -> FileNodeIdentifier? {
+        FileSystem.onCurrentThread { current(for: url, access: $0) }
+    }
+}
+
+nonisolated extension VolumeTable {
+    func volumeIdentifier(of url: URL) -> String? {
+        FileSystem.onCurrentThread { volumeIdentifier(of: url, access: $0) }
+    }
+}
+
+nonisolated extension FileIdentity {
+    static func of(_ url: URL) -> FileIdentity? {
+        FileSystem.onCurrentThread { of(url, access: $0) }
+    }
+
+    static func matches(_ url: URL, _ expected: FileIdentity?) -> Bool {
+        FileSystem.onCurrentThread { matches(url, expected, access: $0) }
+    }
+}
+
+nonisolated extension LastBookPresence {
+    static func probe(_ urls: [URL], mounts: VolumeTable = FileSystem.volumes()) -> LastBookPresence {
+        FileSystem.onCurrentThread { probe(urls, mounts: mounts, access: $0) }
+    }
+}
+
+extension AutoRenameStore {
+    @discardableResult
+    func importBackup(rules: [AutoRenameRule], replacingExisting: Bool) -> Int {
+        let importable = FileSystem.onCurrentThread { access in
+            let mounts = FileSystem.volumes()
+            return Set(rules.flatMap { $0.targets.map(\.path) }.filter {
+                BackupFolderPaths.shouldImport($0, mounts: mounts, access: access)
+            })
+        }
+        return importBackup(rules: rules, replacingExisting: replacingExisting, importable: importable)
+    }
+}
+
+nonisolated extension ReplaceBackupJournal {
+    func recoverAll() -> [Outcome] {
+        FileSystem.onCurrentThread { recoverAll(access: $0) }
+    }
+}
+
+nonisolated extension HomeInspectorFolderSize {
+    static func sum(_ folder: URL) -> Outcome {
+        FileSystem.onCurrentThread { sum(folder, access: $0) }
     }
 }

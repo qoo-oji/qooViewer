@@ -1,5 +1,4 @@
 import AppKit
-import Darwin
 
 /// 名前の編集(インラインの名前の変更)を**始めてよいか・続けてよいか**の決まり。リストとアイコン表示が同じものを使う(2026-09-19)。
 ///
@@ -16,32 +15,27 @@ import Darwin
 /// `FileBrowserNameClickRename` が持つ、(2) 始める直前に `canBegin` で確かめる、(3) 編集中に届いた一覧から項目が消えていたら
 /// `editedItemVanished` で編集を取りやめる、の 3 つをリスト・アイコンの両方に入れた。ツリーは名前を編集しない。
 enum FileBrowserNameEditing {
-    /// 名前の編集を始めてよいか。
+    /// 名前の編集を始めてよいか(ディスクのほかの条件)。ディスクにまだあるかは `itemExists(at:)` で、メインの外で確かめる ―― 両方の
+    /// 一覧は、この判定を通った後に確かめを待ち、答えが来てからもう一度この判定を通して始める(答えの前に一覧が変わった・ほかの操作が
+    /// 入ったら始めない。計画 fs-commonization の表 2 の 3 ―― 以前はローカルのボリュームでだけメインで lstat し、ネットワークでは確かめなかった)。
     /// - Parameters:
     ///   - entry: 一覧(画面に出している写し)の項目。
     ///   - displayedFolder: 一覧が画面に出しているフォルダ(最後に取り込んだ時点の `state.currentFolder`)。
     ///   - allowsFileChanges: この項目を変えてよいか(一覧は `FileBrowserActions.canChange([entry])` を渡す ―― 読み取り専用モードと、
     ///     ビューアで開いている本を除く)。
-    ///   - itemExists: ディスクにまだあるか(テストで差し替える)。
     static func canBegin(
-        _ entry: FileBrowserEntry, displayedFolder: URL?, state: FileBrowserState, allowsFileChanges: Bool,
-        itemExists: (URL) -> Bool = itemExists(at:)
+        _ entry: FileBrowserEntry, displayedFolder: URL?, state: FileBrowserState, allowsFileChanges: Bool
     ) -> Bool {
         // 読み取り専用モードの間は始めない(段階 8.5)。ボリュームの名前は変えない。
         guard allowsFileChanges, !entry.isVolume else { return false }
         // 画面が状態に追いついている(一覧の取り込みを待たせている間の古い行ではない)。
-        guard state.currentFolder == displayedFolder, state.entry(withID: entry.id) != nil else { return false }
-        // 一覧の読み直しより先に、ディスクから消えた・移った(ドラッグで移した直後など)。
-        // これはメインで答える判定(AppKit の編集の開始)なので、**ネットワークボリュームでは確かめない**(応答しない共有では lstat が
-        // 最長約 30 秒メインを止める。2026-10-11 の規約監査)。そこでは一覧を信じ、消えていたら名前の変更そのものが失敗を知らせる。
-        if FileSystem.volumes().traits(of: entry.url).mayStall { return true }
-        return itemExists(entry.url)
+        return state.currentFolder == displayedFolder && state.entry(withID: entry.id) != nil
     }
 
-    /// 項目がディスクにあるか。リンクは辿らない(壊れたリンクもリンクとしてはある)。
-    nonisolated static func itemExists(at url: URL) -> Bool {
-        var info = stat()
-        return lstat(url.path, &info) == 0
+    /// 項目がディスクにまだあるか(一覧の読み直しより先に、ディスクから消えた・移った ―― ドラッグで移した直後など)。リンクは辿らない
+    /// (壊れたリンクもリンクとしてはある)。**メインの外で**確かめる(応答しない共有では答えが来ず、編集が始まらないだけ)。
+    nonisolated static func itemExists(at url: URL) async -> Bool {
+        await FileSystem.run { access in access.exists(url, followingLinks: false) }
     }
 
     /// 編集中に届いた一覧から、編集している項目が消えたか。**表示するフォルダが同じまま**のときだけ ―― フォルダが変わったときは

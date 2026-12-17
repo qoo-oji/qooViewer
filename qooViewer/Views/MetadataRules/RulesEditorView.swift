@@ -1432,7 +1432,7 @@ struct DiffPane: View {
             // 読むのは FileSystem の上で(選んだファイルが応答しない共有の上でもメインを止めない。2026-10-11 の規約監査)。
             Task { @MainActor in
                 do {
-                    let data = try await FileSystem.run { _ in try Data(contentsOf: url) }
+                    let data = try await FileSystem.run { access in try access.read(url) }
                     text = String(decoding: data, as: UTF8.self)
                     message = "Loaded. Press “Apply” to put it to work".ui
                 } catch {

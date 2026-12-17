@@ -175,7 +175,7 @@ enum SmartLibraryTargetAdding {
         let unlisted = folders.filter { !store.containsFolder($0) }
         let refusedSecret = unlisted.filter(isRefusedAsSecret)
         let candidates = unlisted.filter { !isRefusedAsSecret($0) }
-        let isBook = await FileSystem.run { _ in candidates.map { ShelfFolderResolver.isSingleBookFolder($0) } }
+        let isBook = await FileSystem.run { access in candidates.map { ShelfFolderResolver.isSingleBookFolder($0, access: access) } }
         guard isFeatureEnabled() else { return nil }
         var added: [URL] = []
         var refused: [URL] = []

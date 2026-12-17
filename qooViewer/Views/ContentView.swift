@@ -1547,11 +1547,11 @@ struct ContentView: View {
                     guard let url = LastActiveBookStore.resolve(bookmarkData: bookmarkData, access: access) else { return nil }
                     let scope = FileSystem.beginAccess(url)
                     defer { scope.end() }
-                    let resourceValues = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                    let info = try? access.info(url, followingLinks: false, [.dates, .fileSize]).get()
                     return Probe(
                         url: url,
-                        modificationDate: resourceValues?.contentModificationDate,
-                        fileSize: resourceValues?.fileSize.map(Int64.init)
+                        modificationDate: info?.modified,
+                        fileSize: info?.fileSize.map(Int64.init)
                     )
                 }
             }

@@ -292,7 +292,7 @@ struct FileBrowserOperationsTests {
     func irreversibleMoveAsksAndStops() async throws {
         let fixture = try Fixture("fbops-putback-stop")
         let file = fixture.root.appendingPathComponent("a.txt")
-        fixture.state.operations.canPutBack = { _ in false }
+        fixture.state.operations.canPutBack = { _, _ in false }
         fixture.presenter.irreversibleMoveAnswer = .stop
         fixture.state.operations.copy([fixture.entry(file)])
         fixture.state.operations.paste(into: fixture.other, forceMove: true)
@@ -312,7 +312,7 @@ struct FileBrowserOperationsTests {
         await fixture.finish()
         let previousTitle = fixture.state.commandStack.undoTitle
 
-        fixture.state.operations.canPutBack = { _ in false }
+        fixture.state.operations.canPutBack = { _, _ in false }
         fixture.presenter.irreversibleMoveAnswer = .move
         fixture.state.operations.drop(FileDropPlan(moves: [file], copies: []), into: fixture.other)
         await fixture.finish()
@@ -329,7 +329,7 @@ struct FileBrowserOperationsTests {
         let stranded = fixture.root.appendingPathComponent("a.txt")
         let movable = fixture.sub.appendingPathComponent("b.txt")
         try Data("b".utf8).write(to: movable)
-        fixture.state.operations.canPutBack = { $0 != stranded }
+        fixture.state.operations.canPutBack = { url, _ in url != stranded }
         fixture.presenter.irreversibleMoveAnswer = .copy
         fixture.state.operations.copy([fixture.entry(stranded), fixture.entry(movable)])
         fixture.state.operations.paste(into: fixture.other, forceMove: true)
@@ -774,7 +774,7 @@ struct FileBrowserOperationsTests {
 
         let stranger = fixture.sub.appendingPathComponent("a.txt")
         try Data("stranger".utf8).write(to: stranger)
-        fixture.state.operations.canPutBack = { _ in false }
+        fixture.state.operations.canPutBack = { _, _ in false }
         fixture.presenter.irreversibleMoveAnswer = .move
         fixture.state.operations.transfer([stranger], to: fixture.other, isMove: true)
         await fixture.finish()
@@ -795,7 +795,7 @@ struct FileBrowserOperationsTests {
         let away = fixture.sub.appendingPathComponent("b.txt")
         try Data("b".utf8).write(to: away)
         try Data("other".utf8).write(to: fixture.other.appendingPathComponent("b.txt"))
-        fixture.state.operations.canPutBack = { $0 == away }
+        fixture.state.operations.canPutBack = { url, _ in url == away }
         fixture.presenter.irreversibleMoveAnswer = .move
         // 移動(a.txt)の後のコピー(b.txt)が衝突し、「中止」を選ぶ。
         fixture.presenter.conflictAnswer = ConflictDecision(.skip)

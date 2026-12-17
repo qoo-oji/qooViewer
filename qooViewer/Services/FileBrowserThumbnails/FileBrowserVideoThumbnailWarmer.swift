@@ -44,7 +44,7 @@ final class FileBrowserVideoThumbnailWarmer {
         let diskCache: FileBrowserThumbnailDiskCache
         let loader: any VideoThumbnailLoading
         let isRemote: @Sendable (URL) -> Bool
-        let isDataless: @Sendable (URL) -> Bool
+        let isDataless: @Sendable (URL, borrowing FileAccess) -> Bool
         let protectedPrefixes: [String]
         let formatFailureThreshold: Int
 
@@ -56,7 +56,7 @@ final class FileBrowserVideoThumbnailWarmer {
                 // フォルダごとに呼ばれるので、マウント表は 1 秒に 1 回だけ写し直す(2026-09-14 の 2 回目の監査 23。以前はフォルダごとに
                 // `getmntinfo_r_np` で写し直していた)。
                 isRemote: { mounts.current().traits(of: $0).mayStall },
-                isDataless: { VideoThumbnailer.isDataless($0) },
+                isDataless: { url, access in access.isDataless(url) },
                 protectedPrefixes: DirectoryProbe.protectedPrefixes,
                 formatFailureThreshold: FileBrowserVideoThumbnailWarmer.formatFailureThreshold
             )
@@ -174,8 +174,8 @@ final class FileBrowserVideoThumbnailWarmer {
             if dependencies.isRemote(root) { continue }
             let prefixes = dependencies.protectedPrefixes
             let isRemote = dependencies.isRemote
-            let videos = await FileSystem.run(urgency: .soon) { _ in
-                videoFiles(under: root, protectedPrefixes: prefixes, isRemote: isRemote, secretFolders: secretFolders)
+            let videos = await FileSystem.run(urgency: .soon) { access in
+                videoFiles(under: root, protectedPrefixes: prefixes, isRemote: isRemote, secretFolders: secretFolders, access: access)
             }
             // マウント表は場所ごとに 1 回だけ読む(2026-09-14 の監査。以前は動画 1 本ごとに `getmntinfo_r_np` で写し直していた)。
             let mountTable = FileSystem.volumes()
@@ -185,8 +185,8 @@ final class FileBrowserVideoThumbnailWarmer {
                 let ext = video.pathExtension.lowercased()
                 if report.skippedExtensions.contains(ext) { continue }
                 let isDataless = dependencies.isDataless
-                let (key, dataless) = await FileSystem.run(urgency: .soon) { _ in
-                    (FileBrowserThumbnailKey.ofVideo(video, mountTable: mountTable), isDataless(video))
+                let (key, dataless) = await FileSystem.run(urgency: .soon) { access in
+                    (FileBrowserThumbnailKey.ofVideo(video, mountTable: mountTable, access: access), isDataless(video, access))
                 }
                 // 追い出されたファイルは、失敗としても数えない(数えると形式ごとの諦めを誤って引き起こす)。
                 guard !dataless, let key else { continue }
@@ -223,32 +223,29 @@ final class FileBrowserVideoThumbnailWarmer {
     /// 辿らないところは型コメント。
     /// - Parameter secretFolders: シークレットフォルダ(`SecretFolderStore.currentAppWideMatcher` を FileSystem の外で読んだもの)。
     nonisolated static func videoFiles(
-        under root: URL, protectedPrefixes: [String], isRemote: (URL) -> Bool, secretFolders: SecretFolderStore.Matcher
+        under root: URL, protectedPrefixes: [String], isRemote: (URL) -> Bool, secretFolders: SecretFolderStore.Matcher,
+        access: borrowing FileAccess
     ) -> [URL] {
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey]
         // シークレットフォルダ(SecretFolderStore)の中の動画は先に作らない(絵がディスクに残る。2026-10-03、利用者の決定)。
         guard !secretFolders.contains(path: root.path) else { return [] }
-        guard let enumerator = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else { return [] }
         let rootPrefix = DirectoryProbe.protectedPrefix(containing: root, prefixes: protectedPrefixes)
         // 拡張子ごとの判定(UTType の問い合わせ)を 1 回にする。
         var isVideoByExtension: [String: Bool] = [:]
         var results: [URL] = []
-        for case let url as URL in enumerator {
-            if Cancellation.isRequestedInCurrentScope { break }
-            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
-            if values.isDirectory == true {
+        // 読めない枝は飛ばし、取り消されたらそこまでの分で(以前と同じ)。
+        try? access.forEachItem(in: root, ListOptions(descends: true), [.kind]) { item in
+            let url = item.url
+            if item.info.kind == .folder {
                 let prefix = DirectoryProbe.protectedPrefix(containing: url, prefixes: protectedPrefixes)
                 // 実体が手元に無いフォルダ(iCloud などに追い出された)にも入らない ―― 中を列挙すると一覧を落としてくる
                 // (2026-09-14 の 2 回目の監査 23)。
-                if (prefix != nil && prefix != rootPrefix) || DatalessFiles.isDataless(url) || isRemote(url)
+                if (prefix != nil && prefix != rootPrefix) || access.isDataless(url) || isRemote(url)
                     || secretFolders.contains(path: url.path) {
-                    enumerator.skipDescendants()
+                    return .skipDescendants
                 }
-                continue
+                return .continue
             }
-            guard values.isRegularFile == true else { continue }
+            guard item.info.kind == .file else { return .continue }
             let ext = url.pathExtension.lowercased()
             let isVideo = isVideoByExtension[ext] ?? {
                 let answer = VideoThumbnailer.isVideoFile(url.lastPathComponent)
@@ -256,6 +253,7 @@ final class FileBrowserVideoThumbnailWarmer {
                 return answer
             }()
             if isVideo { results.append(url) }
+            return .continue
         }
         results.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
         return results

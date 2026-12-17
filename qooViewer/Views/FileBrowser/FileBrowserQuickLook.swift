@@ -48,13 +48,13 @@ final class FileBrowserQuickLook: NSObject {
     nonisolated static func previewItems(
         for entries: [FileBrowserEntry], currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
-        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
+        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes, access: borrowing FileAccess
     ) -> [(url: URL, title: String)] {
         entries.map { entry in
             guard entry.isLink,
                   let target = FileBrowserLinkResolver.backgroundTarget(
                     of: entry.url, currentFolder: currentFolder, mountTable: mountTable,
-                    protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
+                    protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
                   )
             else { return (entry.url, entry.displayName) }
             // 種類の説明は Finder の「エイリアス」(OS の言語)。無ければ名前だけ。
@@ -138,8 +138,8 @@ final class FileBrowserQuickLook: NSObject {
         let currentFolder = actions?.state?.currentFolder
         let mountTable = FileSystem.volumes()
         Task { [weak self, weak panel] in
-            let resolved = await FileSystem.run { _ in
-                Self.previewItems(for: entries, currentFolder: currentFolder, mountTable: mountTable)
+            let resolved = await FileSystem.run { access in
+                Self.previewItems(for: entries, currentFolder: currentFolder, mountTable: mountTable, access: access)
             }
             guard let self, let panel, panel.dataSource === self, self.resolvingSelection == selection,
                   self.selectedURLs() == selection

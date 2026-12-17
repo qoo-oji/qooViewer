@@ -30,10 +30,11 @@ nonisolated enum VideoContainerDimensionReader {
     static let maxScanBytes = 1024 * 1024
 
     /// 映像の表示の縦横。対象外の形式・読めない・壊れている、のどれでも nil。**ブロッキングするので FileSystem の上で呼ぶ。**
-    static func displaySize(of url: URL, container: MediaContainer, maxScanBytes: Int = maxScanBytes) -> CGSize? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: maxScanBytes), !data.isEmpty else { return nil }
+    static func displaySize(
+        of url: URL, container: MediaContainer, maxScanBytes: Int = maxScanBytes, access: borrowing FileAccess
+    ) -> CGSize? {
+        // 先頭 `maxScanBytes` を読む(窓口の範囲の読み。ネットワーク上なら読み込み層 ―― 表 2 の 9)。
+        guard let data = try? access.read(url, range: 0..<UInt64(maxScanBytes)), !data.isEmpty else { return nil }
         return displaySize(in: [UInt8](data), container: container)
     }
 

@@ -221,7 +221,7 @@ struct SmartLibraryTagsTests {
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
                                           records: library.records, catalogDocument: .testFile(temporary.file("catalog.json")))
         let stuck = StuckReads()
-        catalog.tagRefreshReader = { _ in stuck.read() }
+        catalog.tagRefreshReader = { _, _ in stuck.read() }
         catalog.activate()
         #expect(await eventuallyHere { catalog.hasLoaded && !catalog.isLoading && catalog.books.count == 1 })
 

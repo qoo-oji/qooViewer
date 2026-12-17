@@ -222,10 +222,9 @@ struct CollectionAutoFolderRow: View {
     /// フォルダかどうかは `FileSystem` の上で確かめる(Finder から共有の上のフォルダを落とされても、メインを止めない。2026-10-11 の規約監査)。
     private func adoptDroppedFolder(_ urls: [URL]) {
         Task { @MainActor in
-            let dropped = await FileSystem.run { (_: borrowing FileAccess) -> URL? in
+            let dropped = await FileSystem.run { (access: borrowing FileAccess) -> URL? in
                 urls.first { url in
-                    var isDirectory: ObjCBool = false
-                    return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+                    (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
                 }
             }
             guard let dropped else { return }

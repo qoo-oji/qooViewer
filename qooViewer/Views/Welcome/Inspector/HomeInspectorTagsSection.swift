@@ -136,7 +136,7 @@ final class HomeInspectorTagsModel: ObservableObject {
         let generation = readGeneration
         // ネットワーク越しかはリンクを辿ってから決める(`~/nas → /Volumes/NAS` の下は字面ではローカル)。ここでは共有に触らない。
         let url = target.url
-        let isRemote = await FileSystem.run { _ in FinderTagStore.leadsToNetworkVolume(url) }
+        let isRemote = await FileSystem.run { access in FinderTagStore.leadsToNetworkVolume(url, access: access) }
         guard !Task.isCancelled, generation == readGeneration else { return }
         // ネットワーク越しは矢印キーで選び続ける間に読まない(眠っている NAS で 1 回ごとに `FileSystem` のスレッドを塞ぐ)。
         if isRemote {
@@ -261,7 +261,7 @@ final class HomeInspectorTagsModel: ObservableObject {
         _ target: HomeInspectorTagTarget, protectedPrefixes: [String], categoryPrefixes: Set<String>, access: borrowing FileAccess
     ) -> ReadOutcome {
         withAccess(target, access: access) { url in
-            let followed = FileBrowserLinkResolver.followSymbolicLinks(url) { candidate in
+            let followed = FileBrowserLinkResolver.followSymbolicLinks(url, access: access) { candidate in
                 guard let browsed = target.browsed else { return true }
                 return !DirectoryProbe.isOffLimitsUnentered(
                     candidate, from: browsed.currentFolder, prefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
@@ -269,11 +269,13 @@ final class HomeInspectorTagsModel: ObservableObject {
             }
             switch followed {
             case .target(let real):
-                return ReadOutcome(reading: FinderTagStore.read(at: real), location: FinderTagStore.location(of: real))
+                return ReadOutcome(
+                    reading: FinderTagStore.read(at: real, access: access), location: FinderTagStore.location(of: real, access: access)
+                )
             case .refused:
                 return ReadOutcome(reading: nil, location: nil)
             case .unresolvable:
-                return ReadOutcome(reading: .failed(ELOOP), location: nil)
+                return ReadOutcome(reading: .failed(.tooManyLinks), location: nil)
             }
         }
     }
@@ -282,7 +284,7 @@ final class HomeInspectorTagsModel: ObservableObject {
     nonisolated private static func write(
         _ edit: FinderTagEdit, target: HomeInspectorTagTarget, access: borrowing FileAccess
     ) throws -> [FinderTag] {
-        try withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url) }
+        try withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) }
     }
 
     /// ブックマークのスコープを開けている間に読み書きする(解けなければ記録したパスのまま。裏の解決なので繋がっていない共有へ繋ぎに行かない)。

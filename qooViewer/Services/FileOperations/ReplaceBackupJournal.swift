@@ -79,7 +79,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     ///
     /// **元の場所に何も無いときだけ戻す。** 何かあるなら「書き込みは実は済んでいた(新しい内容)」か
     /// 「利用者が後から別のものを置いた」で、どちらも上書きしてはならない。退避を残したまま `orphaned` で報告する。
-    func recoverAll() -> [Outcome] {
+    func recoverAll(access: borrowing FileAccess) -> [Outcome] {
         let entries = load()
         guard !entries.isEmpty else { return [] }
         let locale = AppLanguage.currentLocale
@@ -88,8 +88,8 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
         var survivors: [Entry] = []
 
         for entry in entries {
-            let backup = URL(fileURLWithPath: entry.backupPath)
-            let target = URL(fileURLWithPath: entry.targetPath)
+            let backup = access.fileURL(path: entry.backupPath)
+            let target = access.fileURL(path: entry.targetPath)
             let holder = backup.deletingLastPathComponent()
             // 存在はリンクを辿らずに見る(リンク切れのシンボリックリンクも「ある」)。
             //

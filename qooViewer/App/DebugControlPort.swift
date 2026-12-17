@@ -30,7 +30,7 @@ final class DebugControlPort {
     private let stores: AppStores
     /// 外から本を渡す経路(Finder の「開く」と同じ。AppDelegate が起動の終わりに自分を入れる)。
     weak var appDelegate: AppDelegate?
-    private var source: DispatchSourceFileSystemObject?
+    private var inboxWatch: ItemWriteWatch?
     private var processing: Set<String> = []
     /// 読み取りの最中か・その間にまた知らせが来たか(読み取りは 1 本ずつ。2 本が同じファイルを見て、後の 1 本が消えた後の
     /// ファイルを読んで「JSON ではない」と答えていた ―― CI で実測、2026-10-11)。
@@ -55,29 +55,25 @@ final class DebugControlPort {
 
     private func start() async {
         let inbox = inbox, outbox = outbox, directory = directory
-        let descriptor = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> Int32 in
+        // 頼みの受け口を窓口の 1 つの項目の見張り(`watchForWrites`)で見張る(2026-12-17 の段 4。以前は O_EVTONLY の vnode を自前で)。
+        let onWrite: @MainActor () -> Void = { [weak self] in self?.scanInbox() }
+        let watch = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> ItemWriteWatch? in
             let manager = FileManager.default
             do {
                 try manager.createDirectory(at: inbox, withIntermediateDirectories: true)
                 try manager.createDirectory(at: outbox, withIntermediateDirectories: true)
             } catch {
                 NSLog("DebugControlPort: could not create %@: %@", directory.path, String(describing: error))
-                return -1
+                return nil
             }
             // 前の起動の残りは捨てる(古い頼みを今の状態で実行しない)。
-            for stale in (try? manager.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)) ?? [] {
-                try? manager.removeItem(at: stale)
+            for stale in (try? access.list(inbox, ListOptions(includesHidden: true))) ?? [] {
+                try? manager.removeItem(at: stale.url)
             }
-            return Darwin.open(inbox.path, O_EVTONLY)
+            return access.watchForWrites(inbox, onWrite: onWrite)
         }
-        guard descriptor >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write], queue: .main)
-        source.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.scanInbox() }
-        }
-        source.setCancelHandler { Darwin.close(descriptor) }
-        source.resume()
-        self.source = source
+        guard let watch else { return }
+        inboxWatch = watch
         await Self.write(["pid": ProcessInfo.processInfo.processIdentifier,
                           "bundleIdentifier": Bundle.main.bundleIdentifier ?? "",
                           "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""],
@@ -98,12 +94,12 @@ final class DebugControlPort {
         let inbox = inbox
         Task { @MainActor in
             // 頼みを読み、inbox から消す(読めたものだけ)。読み書きは FileSystem の上。
-            let requests = await FileSystem.run { (_: borrowing FileAccess) -> [(name: String, data: Data)] in
-                let files = (try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)) ?? []
+            let requests = await FileSystem.run { access -> [(name: String, data: Data)] in
+                let files = ((try? access.list(inbox, ListOptions(includesHidden: true))) ?? []).map(\.url)
                 return files.filter { $0.pathExtension == "json" }
                     .sorted { $0.lastPathComponent < $1.lastPathComponent }
                     .compactMap { file in
-                        guard let data = try? Data(contentsOf: file) else { return nil }
+                        guard let data = try? access.read(file) else { return nil }
                         try? FileManager.default.removeItem(at: file)
                         return (file.deletingPathExtension().lastPathComponent, data)
                     }
@@ -172,7 +168,7 @@ final class DebugControlPort {
         case "menu":
             return DebugStateDump.menuTree(NSApp.mainMenu)
         case "open":
-            return try open(arguments)
+            return try await open(arguments)
         case "closeBook":
             // `windowNumber` があればその窓(実機で、シークレットの窓の本だけを閉じるため)。
             try appState(arguments).closeBook()
@@ -290,16 +286,14 @@ final class DebugControlPort {
                 throw Failure("fileBrowserRename needs path and name")
             }
             guard let browser = try frontmost().fileBrowser else { throw Failure("the file browser is not shown") }
-            var kinds: [String: String] = [:]
-            let entry = FileBrowserListing.makeEntry(URL(filePath: path), kindCache: &kinds)
+            let entry = await fileBrowserEntries([path])[0]
             browser.operations.rename(entry, to: name)
             return [:] as [String: Any]
         case "fileBrowserDelete":
             // ゴミ箱に入れる・すぐに削除(Finder と同じ確認を実機で出して撮るため。2026-10-24)。
             guard let paths = arguments["paths"] as? [String] else { throw Failure("fileBrowserDelete needs paths") }
             guard let browser = try frontmost().fileBrowser else { throw Failure("the file browser is not shown") }
-            var kinds: [String: String] = [:]
-            let entries = paths.map { FileBrowserListing.makeEntry(URL(filePath: $0), kindCache: &kinds) }
+            let entries = await fileBrowserEntries(paths)
             if arguments["immediately"] as? Bool ?? false {
                 browser.operations.deleteImmediately(entries)
             } else {
@@ -418,12 +412,11 @@ final class DebugControlPort {
             // ダブルクリック / Return と同じ入口(FileBrowserActions.open)。
             guard let paths = arguments["paths"] as? [String] else { throw Failure("fileBrowserOpen needs paths") }
             let actions = try fileBrowserActions(arguments)
-            var kinds: [String: String] = [:]
-            actions.open(paths.map { FileBrowserListing.makeEntry(URL(filePath: $0), kindCache: &kinds) })
+            actions.open(await fileBrowserEntries(paths))
             return [:] as [String: Any]
         case "fileBrowserContextMenu":
             // 右クリックメニューを、AppKit の一覧が組むのと同じ部品(FileBrowserMenuBuilder)で組んで中身を返す(⌥ で入れ替わる項目も)。
-            let (context, actions) = try fileBrowserMenuContext(arguments)
+            let (context, actions) = try await fileBrowserMenuContext(arguments)
             let menu = NSMenu()
             FileBrowserMenuBuilder().rebuild(menu, for: context, actions: actions, locale: stores.preferences.effectiveLocale)
             return menu.items.map { item -> [String: Any] in
@@ -436,7 +429,7 @@ final class DebugControlPort {
             guard let name = arguments["command"] as? String, let command = Self.openMenuCommands[name] else {
                 throw Failure("unknown command: \(arguments["command"] ?? "nil")")
             }
-            let (context, actions) = try fileBrowserMenuContext(arguments)
+            let (context, actions) = try await fileBrowserMenuContext(arguments)
             guard command.isEnabled(in: context, actions: actions) else { throw Failure("“\(name)” is disabled") }
             command.perform(in: context, actions: actions)
             return [:] as [String: Any]
@@ -716,19 +709,28 @@ final class DebugControlPort {
     }
 
     /// 右クリックの相手(`path`。`isVolume` ならボリュームの行 ―― 「コンピュータ」・ツリーの根と同じ項目)と種類(`kind`: folder / file / tree)。
-    private func fileBrowserMenuContext(_ arguments: [String: Any]) throws -> (FileBrowserMenuContext, FileBrowserActions) {
+    /// パスの項目の行(項目を読むのはメインの外で)。
+    private func fileBrowserEntries(_ paths: [String]) async -> [FileBrowserEntry] {
+        await FileSystem.run { access in
+            var kinds: [String: String] = [:]
+            return paths.map { FileBrowserListing.makeEntry(URL(filePath: $0), kindCache: &kinds, access: access) }
+        }
+    }
+
+    private func fileBrowserMenuContext(_ arguments: [String: Any]) async throws -> (FileBrowserMenuContext, FileBrowserActions) {
         guard let path = arguments["path"] as? String else { throw Failure("missing path") }
         let actions = try fileBrowserActions(arguments)
-        let entry: FileBrowserEntry
-        if arguments["isVolume"] as? Bool == true {
-            guard let volume = FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes())
-                .first(where: { PlaceKey($0.url) == PlaceKey(path: path) })
-            else { throw Failure("no volume at \(path)") }
-            entry = volume
-        } else {
+        let isVolume = arguments["isVolume"] as? Bool == true
+        // 項目を読むのはメインの外で(段 4 まではメインで読んでいた。Debug だけの口)。
+        let found = await FileSystem.run { (access: borrowing FileAccess) -> FileBrowserEntry? in
+            if isVolume {
+                return FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes(), access: access)
+                    .first(where: { PlaceKey($0.url) == PlaceKey(path: path) })
+            }
             var kinds: [String: String] = [:]
-            entry = FileBrowserListing.makeEntry(URL(filePath: path), kindCache: &kinds)
+            return FileBrowserListing.makeEntry(URL(filePath: path), kindCache: &kinds, access: access)
         }
+        guard let entry = found else { throw Failure("no volume at \(path)") }
         let kind: FileBrowserMenuKind = switch arguments["kind"] as? String {
         case "tree": .tree
         case "file": .file
@@ -755,9 +757,9 @@ final class DebugControlPort {
     /// 本を開く。`via: "finder"` は Finder から渡したのと同じ経路(環境設定の「Finder から」の開き方に従う)、
     /// `via: "windowNumber"` は `windowNumber` の窓で開く。既定はいちばん前の
     /// 窓のうち、焦点の外から開くときの相手(`frontmostContentAppStateForUnfocusedOpen`)で開く。
-    private func open(_ arguments: [String: Any]) throws -> Any {
+    private func open(_ arguments: [String: Any]) async throws -> Any {
         guard let path = arguments["path"] as? String else { throw Failure("missing path") }
-        let url = URL(fileURLWithPath: path)
+        let url = await FileSystem.run(urgency: .soon) { access in access.fileURL(path: path) }
         switch arguments["via"] as? String ?? "window" {
         case "finder":
             guard let delegate = appDelegate else { throw Failure("the app delegate is not ready") }

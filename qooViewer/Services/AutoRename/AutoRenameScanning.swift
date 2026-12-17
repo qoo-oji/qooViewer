@@ -151,7 +151,7 @@ nonisolated enum AutoRenameScanner {
     static func examine(
         folder: String, recursive: Bool, plan: AutoRenamePlan, inUsePaths: [String] = [], takesSnapshots: Bool,
         isRegistered: @escaping (String) -> Bool = BulkRename.isRegisteredExtension,
-        isProtected: (String) -> Bool = FileOperationService.isProtectedLocation(path:)
+        isProtected: (String) -> Bool = FileOperationService.isProtectedLocation(path:), access: borrowing FileAccess
     ) -> Result {
         var result = Result()
         var visited = 0
@@ -161,7 +161,8 @@ nonisolated enum AutoRenameScanner {
         visit(
             PlaceKey.spelling(of: folder), recursive: recursive, plan: plan,
             inUseKeys: inUsePaths.map { PlaceKey.Candidate(path: $0) },
-            takesSnapshots: takesSnapshots, isRegistered: isRegistered, isProtected: isProtected, result: &result, visited: &visited
+            takesSnapshots: takesSnapshots, isRegistered: isRegistered, isProtected: isProtected, result: &result, visited: &visited,
+            access: access
         )
         return result
     }
@@ -186,26 +187,29 @@ nonisolated enum AutoRenameScanner {
     /// `firstUnremovableFolder`)と同じく、明示の積み上げで辿る。辿る順と決める順は再帰のときと同じ。
     private static func visit(
         _ folder: String, recursive: Bool, plan: AutoRenamePlan, inUseKeys: [PlaceKey.Candidate], takesSnapshots: Bool,
-        isRegistered: @escaping (String) -> Bool, isProtected: (String) -> Bool, result: inout Result, visited: inout Int
+        isRegistered: @escaping (String) -> Bool, isProtected: (String) -> Bool, result: inout Result, visited: inout Int,
+        access: borrowing FileAccess
     ) {
-        func enter(_ folder: String) -> VisitFrame? {
+        func enter(_ folder: String, access: borrowing FileAccess) -> VisitFrame? {
+            // 名前は付属の項目(`._*`)も含めてディスクにあるとおり(衝突の判定に使う)。
+            let everything = ListOptions(includesHidden: true, includesSystemCompanions: true)
             guard visited < maxFoldersPerExamination, !Cancellation.isRequestedInCurrentScope,
-                  let names = try? FileOperationService.directoryEntryNames(atPath: folder)
+                  let listed = try? access.list(URL(filePath: folder, directoryHint: .isDirectory), everything, [.kind, .flags])
             else { return nil }
+            let names = listed.map(\.name)
             visited += 1
             let ruleIndices = plan.ruleIndices(forFolder: folder)
             var subfolders: [String] = []
             var items: [(name: String, isDirectory: Bool)] = []
-            for name in names {
+            for item in listed {
+                let name = item.name
                 // 隠し項目(ドットで始まる名前。qooViewer の作業用の `.qooViewer-*` もここで外れる)は扱わない。
                 guard !name.hasPrefix(".") else { continue }
                 let path = folder + "/" + name
-                var info = stat()
-                guard lstat(path, &info) == 0 else { continue }
-                let kind = info.st_mode & S_IFMT
-                guard kind != S_IFLNK, info.st_flags & UInt32(UF_HIDDEN) == 0 else { continue }
-                var isDirectory = kind == S_IFDIR
-                if isDirectory, isPackage(path) {
+                // 読めなかった項目(フラグが無い)・記号リンク・UF_HIDDEN は扱わない。
+                guard let flags = item.info.flags, item.info.kind != .symbolicLink, !flags.contains(.hidden) else { continue }
+                var isDirectory = item.info.kind == .folder
+                if isDirectory, isPackage(path, access: access) {
                     // パッケージ(.app など)は 1 つのファイルとして扱い、中へ降りない(ファイルブラウザの一覧と同じ)。
                     isDirectory = false
                 } else if isDirectory, recursive, plan.shouldDescend(into: path) {
@@ -219,19 +223,19 @@ nonisolated enum AutoRenameScanner {
             )
         }
 
-        guard let root = enter(folder) else { return }
+        guard let root = enter(folder, access: access) else { return }
         var stack = [root]
         while var frame = stack.popLast() {
             if frame.nextSubfolder < frame.subfolders.count {
                 let subfolder = frame.subfolders[frame.nextSubfolder]
                 frame.nextSubfolder += 1
                 stack.append(frame)
-                if let child = enter(subfolder) { stack.append(child) }
+                if let child = enter(subfolder, access: access) { stack.append(child) }
                 continue
             }
             decideItems(
                 in: frame, plan: plan, inUseKeys: inUseKeys, takesSnapshots: takesSnapshots,
-                isRegistered: isRegistered, isProtected: isProtected, result: &result
+                isRegistered: isRegistered, isProtected: isProtected, result: &result, access: access
             )
         }
     }
@@ -239,7 +243,7 @@ nonisolated enum AutoRenameScanner {
     /// 1 つのフォルダの項目の新しい名前を決める(`visit`。配下のフォルダを見終えた後)。
     private static func decideItems(
         in frame: VisitFrame, plan: AutoRenamePlan, inUseKeys: [PlaceKey.Candidate], takesSnapshots: Bool,
-        isRegistered: @escaping (String) -> Bool, isProtected: (String) -> Bool, result: inout Result
+        isRegistered: @escaping (String) -> Bool, isProtected: (String) -> Bool, result: inout Result, access: borrowing FileAccess
     ) {
         let folder = frame.folder
         guard !frame.ruleIndices.isEmpty else { return }
@@ -268,7 +272,7 @@ nonisolated enum AutoRenameScanner {
                     continue
                 }
                 let snapshot = takesSnapshots
-                    ? AutoRenameFileSystem.snapshot(of: URL(fileURLWithPath: path), isDirectory: item.isDirectory) : nil
+                    ? AutoRenameFileSystem.snapshot(of: URL(fileURLWithPath: path), isDirectory: item.isDirectory, access: access) : nil
                 result.candidates.append(Candidate(
                     folder: folder, name: item.name, isDirectory: item.isDirectory, newName: newName,
                     ruleNames: applicable.map(\.name), snapshot: snapshot
@@ -279,8 +283,8 @@ nonisolated enum AutoRenameScanner {
         }
     }
 
-    private static func isPackage(_ path: String) -> Bool {
-        (try? URL(fileURLWithPath: path, isDirectory: true).resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false
+    private static func isPackage(_ path: String, access: borrowing FileAccess) -> Bool {
+        (try? access.info(URL(fileURLWithPath: path, isDirectory: true), followingLinks: false, [.package]).get())?.isPackage ?? false
     }
 }
 

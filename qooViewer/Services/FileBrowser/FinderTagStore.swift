@@ -37,7 +37,7 @@ nonisolated enum FinderTagStore {
         case denied
         /// 値が壊れている(文字列の配列でない)。
         case corrupted
-        case failed(Int32)
+        case failed(ItemProblem)
     }
 
     enum WriteError: Error, Equatable {
@@ -62,62 +62,69 @@ nonisolated enum FinderTagStore {
     // MARK: - 読む
 
     /// - Parameter localization: 古いラベルだけのファイルのタグ名を引く言語(`FinderTagColor.finderLocalization`)。
-    static func read(at url: URL, localization: String = FinderTagColor.finderLocalization()) -> Reading {
-        let raw: [UInt8]?
-        switch attribute(tagsAttribute, of: url) {
-        case .value(let bytes): raw = bytes
-        case .absent: raw = nil
-        case .failure(let code): return reading(forErrno: code)
+    static func read(
+        at url: URL, localization: String = FinderTagColor.finderLocalization(), access: borrowing FileAccess
+    ) -> Reading {
+        let raw: Data?
+        switch access.extendedAttribute(tagsAttribute, of: url) {
+        case .success(let value): raw = value
+        case .failure(let problem): return reading(for: problem)
         }
         var tags: [FinderTag] = []
         if let raw, !raw.isEmpty {
-            guard let list = (try? PropertyListSerialization.propertyList(from: Data(raw), options: [], format: nil)) as? [String] else {
+            guard let list = (try? PropertyListSerialization.propertyList(from: raw, options: [], format: nil)) as? [String] else {
                 return .corrupted
             }
             tags = list.map(FinderTag.init(rawValue:))
         }
         // タグの配列が無く色だけあるファイル(Finder のラベル時代のファイル)は、Finder も色の名前のタグとして見せる。
-        if tags.isEmpty, case .value(let info) = attribute(finderInfoAttribute, of: url),
-           let color = FinderTagColor.fromFinderInfo(info) {
+        if tags.isEmpty, case .success(let info?) = access.extendedAttribute(finderInfoAttribute, of: url),
+           let color = FinderTagColor.fromFinderInfo([UInt8](info)) {
             tags = [FinderTag(name: color.name(localization: localization), color: color)]
         }
         return .tags(tags)
     }
 
-    /// `errno` の読み分け(`ENOTSUP` = 拡張属性の無いファイルシステムなので、タグが無いのと同じ)。
-    static func reading(forErrno code: Int32) -> Reading {
-        switch code {
-        case ENOENT, ENOTDIR: .notFound
-        case EPERM, EACCES: .denied
-        case ENOTSUP: .tags([])
-        default: .failed(code)
+    /// 読めなかった理由の読み分け(`.notSupported` = 拡張属性の無いファイルシステムなので、タグが無いのと同じ)。
+    static func reading(for problem: ItemProblem) -> Reading {
+        switch problem {
+        case .notFound: .notFound
+        case .notPermitted: .denied
+        case .notSupported: .tags([])
+        default: .failed(problem)
         }
     }
 
     /// `url` のリンク(途中の段も)を辿った本当の場所。ネットワーク越しの段に着いたら、**その段に触らずに** `.refused`。
-    private static func followingLinksOnLocalVolumes(_ url: URL, mounts: VolumeTable) -> FileBrowserLinkResolver.Outcome {
-        FileBrowserLinkResolver.followSymbolicLinks(url) { !NetworkVolumeReading.isOnNetworkVolume($0, mounts: mounts) }
+    private static func followingLinksOnLocalVolumes(
+        _ url: URL, mounts: VolumeTable, access: borrowing FileAccess
+    ) -> FileBrowserLinkResolver.Outcome {
+        FileBrowserLinkResolver.followSymbolicLinks(url, access: access) { !NetworkVolumeReading.isOnNetworkVolume($0, mounts: mounts) }
     }
 
     /// リンクを辿るとネットワークボリュームに着くか。共有には触らない。
-    static func leadsToNetworkVolume(_ url: URL, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
-        followingLinksOnLocalVolumes(url, mounts: mounts) == .refused
+    static func leadsToNetworkVolume(
+        _ url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
+    ) -> Bool {
+        followingLinksOnLocalVolumes(url, mounts: mounts, access: access) == .refused
     }
 
     /// 編集できるかの材料を読む(リンクは先の場所について)。
-    static func location(of url: URL, mounts: VolumeTable = FileSystem.volumes()) -> Location {
+    static func location(of url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> Location {
         let real: URL
-        switch followingLinksOnLocalVolumes(url, mounts: mounts) {
+        switch followingLinksOnLocalVolumes(url, mounts: mounts, access: access) {
         case .target(let target): real = target
         case .refused: return Location(isOnNetworkVolume: true, isMountPoint: false, isUnwritable: false)
         // リンクの輪・読めないリンク。どこへ書くか決まらない。
         case .unresolvable: return Location(isOnNetworkVolume: false, isMountPoint: false, isUnwritable: true)
         }
         let path = PlaceKey.trimmingTrailingSlashes(real.path)
-        let readOnlyVolume = (try? URL(filePath: path).resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
+        let readOnlyVolume = access.volumeDetails(of: URL(filePath: path))?.isReadOnly ?? false
         return Location(
             isOnNetworkVolume: false, isMountPoint: mounts.isMountPoint(path),
-            isUnwritable: readOnlyVolume || access(path, W_OK) != 0
+            // 書けるかは `access(2)`(窓口の `info` の `.accessibility`。項目が無ければ書けない側 ―― 今の `access` が -1 を返すのと同じ)。
+            isUnwritable: readOnlyVolume
+                || (try? access.info(URL(filePath: path), followingLinks: true, [.accessibility]).get())?.isWritable != true
         )
     }
 
@@ -126,24 +133,25 @@ nonisolated enum FinderTagStore {
     /// 変更を当てて、書いた後の一覧を返す。**書く直前に読み直す**(開いている間に Finder で変えたタグを消さない)。
     @discardableResult
     static func apply(
-        _ edit: FinderTagEdit, at url: URL, localization: String = FinderTagColor.finderLocalization()
+        _ edit: FinderTagEdit, at url: URL, localization: String = FinderTagColor.finderLocalization(),
+        access: borrowing FileAccess
     ) throws -> [FinderTag] {
         // リンクは先へ書く(`getxattr` はリンクを辿るが、`NSURL` の書き込みはリンク自身へ向かうことがあるので揃える)。
         let target: URL
-        switch followingLinksOnLocalVolumes(url, mounts: FileSystem.volumes()) {
+        switch followingLinksOnLocalVolumes(url, mounts: FileSystem.volumes(), access: access) {
         case .target(let real): target = real
         case .refused: throw WriteError.networkVolume
-        case .unresolvable: throw WriteError.unreadable(.failed(ELOOP))
+        case .unresolvable: throw WriteError.unreadable(.failed(.tooManyLinks))
         }
         let current: [FinderTag]
-        switch read(at: target, localization: localization) {
+        switch read(at: target, localization: localization, access: access) {
         case .tags(let tags): current = tags
         case let other: throw WriteError.unreadable(other)
         }
         guard let updated = edit.applied(to: current, localization: localization) else { return current }
         try write(updated, to: target)
         // 成功を返しても効いていないことがある(型コメント)。
-        guard case .tags(let reread) = read(at: target, localization: localization),
+        guard case .tags(let reread) = read(at: target, localization: localization, access: access),
               reread.map(\.name) == updated.map(\.name) else { throw WriteError.notApplied }
         return reread
     }
@@ -197,6 +205,9 @@ nonisolated enum FinderTagStore {
 
     // MARK: - 拡張属性
 
+    // 読むのは窓口の `FileAccess.extendedAttribute`(2026-12-17 の段 4)。書いた後の `FinderInfo` の色を揃える所(`syncFinderInfo`)だけは、
+    // 読めなかった errno を書き込みの失敗の文(`strerror`)に出すので、書く口(`setExtendedAttribute`)を窓口へ移す段 5 まで自前の読み方のまま
+    // (計画の表 7)。
     private enum AttributeResult {
         case value([UInt8])
         case absent

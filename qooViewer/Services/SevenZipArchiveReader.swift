@@ -51,10 +51,6 @@ nonisolated final class SevenZipArchiveReader: ArchiveReading {
     /// 元の`entries.first(where:)`と同じく最初に見つかったものを優先する)。
     private var entryByPath: [String: SevenZip.Entry] = [:]
 
-    convenience init(url: URL) throws {
-        self.init(archive: try SevenZip.Archive(fileURL: url))
-    }
-
     /// 入れ子になった書庫を、ディスクへ書き出さずメモリ上のDataから直接開く
     /// (NestedArchiveResolver、およびArchiveKind.opensFromMemory参照)。
     ///
@@ -66,14 +62,15 @@ nonisolated final class SevenZipArchiveReader: ArchiveReading {
         self.init(archive: try SevenZip.Archive(data: data))
     }
 
-    /// ネットワークボリューム上の 7z を、読み込み層(StagedFileSource)を通して読む(makeArchiveReader が選ぶ)。
+    /// ディスク上の 7z を、窓口の読み手(`FileSystem.openForReading`)から読む(makeArchiveReader が開く。2026-12-17 からボリュームを
+    /// 問わず。以前の手元の 7z は `Archive(fileURL:)` に場所を渡していた ―― 読み手で読む差は 1% 未満)。
     ///
-    /// フォークの `Archive(reader:)`(LZMA SDK の `ISeekInStream` を呼び出し側の関数へ)。索引は末尾にまとまっているので
-    /// 一覧は数往復で済むが、ソリッドブロックの伸長は順読みで、直接読むと伸長(CPU)と転送が交互になった(通読 15 秒、ローカル
+    /// フォークの `Archive(reader:)`(LZMA SDK の `ISeekInStream` を呼び出し側の関数へ)。ネットワーク上では、索引は末尾にまとまって
+    /// いるので一覧は数往復で済むが、ソリッドブロックの伸長は順読みで、直接読むと伸長(CPU)と転送が交互になった(通読 15 秒、ローカル
     /// 4.9 秒)。読み込み層は順読みに先回りして取り寄せるので、両者が重なる(5.5 秒。docs/plans/network-volume-study.md)。
-    convenience init(source: RandomAccessSource) throws {
-        let reader = SevenZip.Archive.PositionalReader(size: Int64(source.size)) { offset, buffer in
-            positionalRead(source, offset, buffer)
+    convenience init(file: ReadableFile) throws {
+        let reader = SevenZip.Archive.PositionalReader(size: file.size) { offset, buffer in
+            file.read(at: offset, into: buffer)
         }
         self.init(archive: try SevenZip.Archive(reader: reader))
     }

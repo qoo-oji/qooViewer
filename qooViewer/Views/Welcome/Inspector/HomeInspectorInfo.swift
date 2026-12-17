@@ -255,7 +255,7 @@ nonisolated enum HomeInspectorFolderSize {
     static func measure(_ folder: URL) async -> Outcome {
         do {
             return try await FileSystem.withDeadline(timeLimit) {
-                await FileSystem.run { _ in sum(folder) }
+                await FileSystem.run { access in sum(folder, access: access) }
             }
         } catch {
             return .unavailable
@@ -263,25 +263,35 @@ nonisolated enum HomeInspectorFolderSize {
     }
 
     /// **ブロッキングする。** 取り消し(`Cancellation`)を 256 件ごとに見る。
-    static func sum(_ folder: URL) -> Outcome {
-        let keys: [URLResourceKey] = [.totalFileSizeKey, .fileSizeKey, .isRegularFileKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: folder, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in true }
-        ) else { return .unavailable }
+    static func sum(_ folder: URL, access: borrowing FileAccess) -> Outcome {
         var total: Int64 = 0
         var count = 0
-        while let url = enumerator.nextObject() as? URL {
-            count += 1
-            if count % 256 == 0, Cancellation.isRequestedInCurrentScope { return .unavailable }
-            if count > itemLimit { return .measured(total, isPartial: true) }
-            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
-            let size = Int64(values.totalFileSize ?? values.fileSize ?? 0)
-            // 値はファイルシステムから来る。足して溢れるなら打ち切る(ありえない大きさでも落ちない)。
-            let (next, overflow) = total.addingReportingOverflow(max(0, size))
-            if overflow { return .measured(total, isPartial: true) }
-            total = next
+        var isPartial = false
+        // 隠し項目もパッケージの中も全部。読めない枝は飛ばす。
+        let everything = ListOptions(descends: true, includesHidden: true, descendsIntoPackages: true)
+        do {
+            try access.forEachItem(in: folder, everything, [.kind, .fileSize, .totalSize]) { item in
+                count += 1
+                if count > itemLimit {
+                    isPartial = true
+                    return .stop
+                }
+                guard item.info.kind == .file else { return .continue }
+                let size = Int64(item.info.totalSize ?? item.info.fileSize ?? 0)
+                // 値はファイルシステムから来る。足して溢れるなら打ち切る(ありえない大きさでも落ちない)。
+                let (next, overflow) = total.addingReportingOverflow(max(0, size))
+                if overflow {
+                    isPartial = true
+                    return .stop
+                }
+                total = next
+                return .continue
+            }
+        } catch {
+            // 取り消し(窓口が 256 件ごとに見る)・根が読めない。
+            return .unavailable
         }
-        return .measured(total, isPartial: false)
+        return .measured(total, isPartial: isPartial)
     }
 }
 
@@ -438,8 +448,10 @@ nonisolated enum HomeInspectorQuickLook {
     }
 
     @concurrent static func image(for url: URL, pixelSize: CGFloat) async -> Made? {
+        let target = FileSystem.frameworkURL(for: url)
+        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
         let request = QLThumbnailGenerator.Request(
-            fileAt: url, size: CGSize(width: pixelSize, height: pixelSize), scale: 1, representationTypes: .all
+            fileAt: target.url, size: CGSize(width: pixelSize, height: pixelSize), scale: 1, representationTypes: .all
         )
         let box = RequestBox(request: request)
         let once = Once()

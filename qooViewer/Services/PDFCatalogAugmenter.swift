@@ -134,7 +134,7 @@ nonisolated enum PDFCatalogAugmenter {
     }
 
     private static func verify(_ augmentation: Augmentation, at url: URL) -> Bool {
-        guard let document = CGPDFDocument(url as CFURL), document.numberOfPages > 0,
+        guard let document = openPDFDocument(at: url), document.numberOfPages > 0,
               let catalog = document.catalog
         else { return false }
 

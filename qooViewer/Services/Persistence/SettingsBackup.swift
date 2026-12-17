@@ -102,11 +102,22 @@ enum SettingsBackup {
 /// 落ちた(「置き換え」は先に手元の分を全部消すので、両方から消えた)。いま繋がっていないボリュームの上のパスは、確かめずに
 /// 登録する(繋げばそのまま使える。権限は別途「アクセスを許可」)。繋がっているネットワークのボリュームも確かめない
 /// (応答しない共有でメインが止まる)。繋がっているローカルのボリュームで、フォルダが無いものだけを落とす。
-enum BackupFolderPaths {
-    static func shouldImport(_ path: String, mounts: VolumeTable) -> Bool {
-        let url = URL(fileURLWithPath: path, isDirectory: true)
+///
+/// 有無の確かめはメインの外で(計画 fs-commonization の表 2 の 5。以前は取り込みの途中でメインで stat していた)。取り込みは
+/// 先に `importable` で候補をまとめて確かめ、各ストアの `importBackup` はその答え(集合)だけを見る。
+nonisolated enum BackupFolderPaths {
+    static func shouldImport(_ path: String, mounts: VolumeTable, access: borrowing FileAccess) -> Bool {
+        let url = URL(filePath: path, directoryHint: .isDirectory)
         if mounts.isOnDisconnectedVolume(url) || mounts.traits(of: url).mayStall { return true }
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        return (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
+    }
+
+    /// 候補のうち、取り込んでよいパス(`shouldImport`)。`FileSystem` の上で確かめて待つ。
+    static func importable(_ candidates: [String]) async -> Set<String> {
+        guard !candidates.isEmpty else { return [] }
+        return await FileSystem.run { access in
+            let mounts = FileSystem.volumes()
+            return Set(candidates.filter { shouldImport($0, mounts: mounts, access: access) })
+        }
     }
 }

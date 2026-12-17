@@ -263,8 +263,8 @@ struct WelcomeView: View {
             // 「本を追加」パネルだけが開くことになる。
             if books.isEmpty, let folder = canonicalFolder?.url, folderAccess.isPathCovered(folder) {
                 // フォルダを列挙するので FileSystem の上で(R7。以前は `Task.detached`)。
-                books = await FileSystem.run { _ in
-                    CollectionAutoFolderScan.books(in: folder, order: order)
+                books = await FileSystem.run { access in
+                    CollectionAutoFolderScan.books(in: folder, order: order, access: access)
                 }
             }
             // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。

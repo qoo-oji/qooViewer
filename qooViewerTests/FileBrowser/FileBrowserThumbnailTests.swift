@@ -284,8 +284,10 @@ struct FileBrowserThumbnailTests {
             at: link, withDestinationURL: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true)
         )
         let mountTable = FileSystem.volumes()
-        let outcome = await FileSystem.run { _ in
-            FileBrowserSystemIcon.renderAlias(at: link, currentFolder: folder, mountTable: mountTable, pixelSize: 64, protectedPrefixes: [])
+        let outcome = await FileSystem.run { access in
+            FileBrowserSystemIcon.renderAlias(
+                at: link, currentFolder: folder, mountTable: mountTable, pixelSize: 64, protectedPrefixes: [], access: access
+            )
         }
         guard case .made(let pixels) = outcome else {
             Issue.record("先のアイコンが描けなかった: \(outcome)")
@@ -299,8 +301,10 @@ struct FileBrowserThumbnailTests {
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
-        let refused = await FileSystem.run { _ in
-            FileBrowserSystemIcon.renderAlias(at: toShare, currentFolder: folder, mountTable: remoteTable, pixelSize: 64, protectedPrefixes: [])
+        let refused = await FileSystem.run { access in
+            FileBrowserSystemIcon.renderAlias(
+                at: toShare, currentFolder: folder, mountTable: remoteTable, pixelSize: 64, protectedPrefixes: [], access: access
+            )
         }
         guard case .refused = refused else {
             Issue.record("共有の先を断らなかった: \(refused)")
@@ -893,9 +897,9 @@ struct FileBrowserThumbnailTests {
 
     @Test("追い出されたファイルを落としてこない方針は、読み取りの間だけこのスレッドに掛かり、終わると元へ戻る")
     func datalessPolicyIsScopedToTheRead() async {
-        let observed = await FileSystem.run { (_: borrowing FileAccess) -> (before: Int32, inside: Int32, after: Int32) in
+        let observed = await FileSystem.run { (access: borrowing FileAccess) -> (before: Int32, inside: Int32, after: Int32) in
             let before = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
-            let inside = DatalessFiles.withoutDownloading {
+            let inside = access.withoutDownloading {
                 getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
             }
             let after = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
@@ -905,7 +909,7 @@ struct FileBrowserThumbnailTests {
         #expect(observed.inside == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
         #expect(observed.after == observed.before)
         // 手元にある普通のファイルは「追い出された」ではない。
-        #expect(!DatalessFiles.isDataless(Fixtures.url("zip/zip-no-images.cbz")))
+        #expect(!FileSystem.onCurrentThread { $0.isDataless(Fixtures.url("zip/zip-no-images.cbz")) })
     }
 
     @Test("PDF の箱: 無限・NaN・巨大・0 の箱は描く大きさの計算に使わない(Int への換算でトラップしない)")

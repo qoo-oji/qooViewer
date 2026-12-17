@@ -289,10 +289,12 @@ final class LayoutStore: ObservableObject {
         // 識別子・指紋・ブックマークは、本を開いたときにメインの外で求めたもの(`MangaBook.sourceFacts`。2026-10-11 の規約監査 ――
         // 以前はここでメインで 3 回元ファイルに問い合わせ、EPUB/PDF を初めて開くときは最初の見開きを読む前に走っていた)。
         var created = BookLayoutRow(bookID: book.id)
-        let fingerprint = ContentFingerprint.current(for: book)
-        created.recordedPageCount = fingerprint.pageCount
-        created.recordedSourceModificationDate = fingerprint.modificationDate
-        created.recordedSourceFileSize = fingerprint.fileSize
+        // 指紋の無い本(事実を持たない本)では記録しない(比べようがない ―― ContentFingerprint.current)。
+        if let fingerprint = ContentFingerprint.current(for: book) {
+            created.recordedPageCount = fingerprint.pageCount
+            created.recordedSourceModificationDate = fingerprint.modificationDate
+            created.recordedSourceFileSize = fingerprint.fileSize
+        }
         // セキュリティスコープ付きブックマークを一緒に保存しておく(ViewerViewModel.addBookmarkと
         // 同じ理由。「ブックマーク・レイアウトの編集」ウインドウから、ブックマークを1件も
         // 持たない本のサムネイルを読み込むために必要。今この本を開けている=このURLへの
@@ -1146,7 +1148,7 @@ final class LayoutStore: ObservableObject {
         book: MangaBook, currentFingerprint: ContentFingerprint.Snapshot? = nil
     ) -> LayoutContentReplacementStatus {
         guard let settings = bookLayoutSettings(forBookID: book.id) else { return .unaffected }
-        let current = currentFingerprint ?? ContentFingerprint.current(for: book)
+        guard let current = currentFingerprint ?? ContentFingerprint.current(for: book) else { return .unaffected }
         let recorded = ContentFingerprint.Recorded(
             pageCount: settings.recordedPageCount,
             modificationDate: settings.recordedSourceModificationDate,
@@ -1163,7 +1165,7 @@ final class LayoutStore: ObservableObject {
     ///   nil ならここで取る(元ファイルへの stat。メインで呼ぶならネットワークボリュームでは往復を待つ ―― 2026-10-04 のレビュー R1-2)。
     func acceptCurrentContent(book: MangaBook, recording: Recording, fingerprint given: ContentFingerprint.Snapshot? = nil) {
         guard let entry = settingsEntry(forBookID: book.id) else { return }
-        let fingerprint = given ?? ContentFingerprint.current(for: book)
+        guard let fingerprint = given ?? ContentFingerprint.current(for: book) else { return }
         rows.update(BookLayoutRow.self, id: entry.id, recording: recording) { settings in
             settings.recordedPageCount = fingerprint.pageCount
             settings.recordedSourceModificationDate = fingerprint.modificationDate

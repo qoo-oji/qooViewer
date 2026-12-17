@@ -34,16 +34,24 @@ final class OpenWithApplications {
 
     private var cache: [String: [Application]] = [:]
     private var iconCache: [String: NSImage] = [:]
+    /// 前にアプリが前面へ来るまでの絵(読み直しが済むまでの間、代わりに出す)。
+    private var staleIcons: [String: NSImage] = [:]
+    /// メインの外で読んでいる最中のアプリ(同じアプリを重ねて読まない)。
+    private var iconsLoading: Set<String> = []
     private var activationObserver: NSObjectProtocol?
 
-    private init() {
+    /// 1 つはアプリ全体の `shared`。テストは自分のものを作る(共有の控えに触らない)。
+    init() {
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            // アイコンも忘れる(2026-10-25 のリークの点検。アプリを入れ替えたら絵も変わるのに、起動の間ずっと最初の絵を持っていた)。
+            // アイコンも読み直す(2026-10-25 のリークの点検。アプリを入れ替えたら絵も変わるのに、起動の間ずっと最初の絵を持っていた)。
+            // 読み直しが済むまでは前の絵を出す(読むのはメインの外なので、忘れるだけだと前面へ来るたびに汎用の絵へ戻る)。
             MainActor.assumeIsolated {
-                self?.cache.removeAll()
-                self?.iconCache.removeAll()
+                guard let self else { return }
+                self.cache.removeAll()
+                self.staleIcons = self.iconCache
+                self.iconCache.removeAll()
             }
         }
     }
@@ -90,19 +98,43 @@ final class OpenWithApplications {
     }
 
     /// メニューに添えるアイコン(16pt)。
+    ///
+    /// アプリの絵はアプリの中を読むので、**メインの外で読む**(2026-12-17、依頼者の判断 ―― ファイルシステムの共通部品化の計画の表 2 の 18。
+    /// 以前はメインの上で `NSWorkspace.icon(forFile:)` を呼んでいた)。読み終えるまでは前の絵か種類の絵(`applicationBundle`)を返し、
+    /// 読み終えたら覚える ―― 次にメニューを開いたときからアプリの絵になる。
     func icon(for application: Application) -> NSImage {
-        if let cached = iconCache[application.url.path] { return cached }
+        let path = application.url.path
+        if let cached = iconCache[path] { return cached }
         // ネットワーク上のアプリの絵はアプリの中を読むので、種類の絵で代える(applications(for:) と同じ理由)。
         let mounts = FileSystem.volumes()
-        let icon = mounts.traits(of: application.url).mayStall || mounts.isOnDisconnectedVolume(application.url)
-            ? NSWorkspace.shared.icon(for: .applicationBundle)
-            : NSWorkspace.shared.icon(forFile: application.url.path)
-        let sized = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+        if mounts.traits(of: application.url).mayStall || mounts.isOnDisconnectedVolume(application.url) {
+            let generic = Self.sized(NSWorkspace.shared.icon(for: .applicationBundle))
+            iconCache[path] = generic
+            return generic
+        }
+        loadIcon(at: application.url)
+        return staleIcons[path] ?? Self.sized(NSWorkspace.shared.icon(for: .applicationBundle))
+    }
+
+    /// アプリの絵を FileSystem の上で 32 画素四方(16pt の 2 倍)に描き、メインで覚える。
+    private func loadIcon(at url: URL) {
+        let path = url.path
+        guard iconsLoading.insert(path).inserted else { return }
+        Task { @MainActor [weak self] in
+            let pixels = await FileSystem.run { _ in FileBrowserSystemIcon.render(at: url, pixelSize: 32) }
+            guard let self else { return }
+            self.iconsLoading.remove(path)
+            guard let image = pixels?.makeImage() else { return }
+            self.iconCache[path] = NSImage(cgImage: image, size: NSSize(width: 16, height: 16))
+            self.staleIcons[path] = nil
+        }
+    }
+
+    private static func sized(_ icon: NSImage) -> NSImage {
+        NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
             icon.draw(in: rect)
             return true
         }
-        iconCache[application.url.path] = sized
-        return sized
     }
 
     // MARK: - メニューと開く処理(ファイルブラウザとコレクションの右クリックで共有)

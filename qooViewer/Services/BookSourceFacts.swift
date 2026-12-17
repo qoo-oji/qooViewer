@@ -34,12 +34,12 @@ nonisolated struct BookSourceFacts: Sendable {
     ///
     /// - Parameter makesBookmark: ブックマークも作るか(記録する本だけ)。
     static func probe(_ url: URL, makesBookmark: Bool, access: borrowing FileAccess) -> BookSourceFacts {
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isDirectoryKey])
+        let info = try? access.info(url, followingLinks: false, [.kind, .dates, .fileSize]).get()
         return BookSourceFacts(
-            fileNodeIdentifier: FileNodeIdentifier.current(for: url),
-            isDirectory: values?.isDirectory ?? false,
-            modificationDate: values?.contentModificationDate,
-            fileSize: values?.fileSize.map(Int64.init),
+            fileNodeIdentifier: FileNodeIdentifier.current(for: url, access: access),
+            isDirectory: info?.kind == .folder,
+            modificationDate: info?.modified,
+            fileSize: info?.fileSize.map(Int64.init),
             bookmarkData: makesBookmark ? try? makeBookmark(for: url, access: access) : nil
         )
     }
@@ -92,7 +92,7 @@ nonisolated struct BookRowAnchors: Sendable {
     static func probe(_ url: URL, access: borrowing FileAccess) -> BookRowAnchors {
         let scope = FileSystem.beginAccess(url)
         defer { scope.end() }
-        return BookRowAnchors(fileNodeIdentifier: FileNodeIdentifier.current(for: url),
+        return BookRowAnchors(fileNodeIdentifier: FileNodeIdentifier.current(for: url, access: access),
                               bookmarkData: try? BookSourceFacts.makeBookmark(for: url, access: access))
     }
 
@@ -101,7 +101,7 @@ nonisolated struct BookRowAnchors: Sendable {
         let scope = FileSystem.beginAccess(url)
         defer { scope.end() }
         let bookmark = try BookSourceFacts.makeBookmark(for: url, access: access)
-        return BookRowAnchors(fileNodeIdentifier: FileNodeIdentifier.current(for: url), bookmarkData: bookmark)
+        return BookRowAnchors(fileNodeIdentifier: FileNodeIdentifier.current(for: url, access: access), bookmarkData: bookmark)
     }
 
     /// 手がかりが足りないか(ブックマークか、ボリューム UUID まで持つ識別子が無い)。記録(窓口 C)に足すかの判定。
@@ -127,11 +127,12 @@ extension MangaBook {
         return nil
     }
 
-    /// 保存データの行に添えるファイルノード識別子(同上)。
+    /// 保存データの行に添えるファイルノード識別子(同上。事実を持たない本では nil ―― 2026-12-17 まではその場でメインで stat していた。
+    /// 計画 fs-commonization の表 2 の 19、依頼者の決定。記録は `isIncomplete` が識別子の欠けも見るので、後から足される)。
     var recordFileNodeIdentifier: FileNodeIdentifier? {
         if let sourceFacts { return sourceFacts.fileNodeIdentifier }
         BookSourceFacts.noteMissingFacts(self, "recordFileNodeIdentifier")
-        return FileNodeIdentifier.current(for: sourceURL)
+        return nil
     }
 
     /// 行を作るときの手がかり(同上)。

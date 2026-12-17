@@ -2,7 +2,9 @@ import CoreServices
 import Foundation
 import os
 
-/// 指定したフォルダの中身が変わったことを知らせる(FSEvents の薄い包み)。
+/// 指定したフォルダの中身が変わったことを知らせる(FSEvents の薄い包み)。ファイルシステムの窓口の見張りの口
+/// (`FileSystem.makeFolderWatch(onEvents:)`。2026-12-17 の段 4 で `FolderChangeWatcher` から移した ―― 計画
+/// docs/plans/fs-commonization-plan-2026-12-17.md の表 3 の watch。機能は FSEvents の型を持たない: 起点は `WatchPosition`)。
 ///
 /// 自動登録フォルダ(CollectionAutoFolderScanner)のためだけに作った。**必要になるまで
 /// 入れていなかった** ―― 当初は「見にきたときに走査すれば見え方は同じ」と考えて契機を人の操作
@@ -44,40 +46,20 @@ import os
 /// 開き直したように描き直された(ユーザー報告)。番兵と、番兵より前に届く起点以前の変更は C のコールバックで捨てる
 /// (`FolderChangeStreamProgress`)。起点より後の変更(入れ替えの間の空白)は今までどおり届く。
 ///
-/// ■ 何が変わったかは見ない
-/// コールバックはイベントの中身を捨てて「何か変わった」とだけ伝える。どの本が増えたかは
-/// 走査側がフォルダを一覧して決める(判定を2箇所に分けない)。そのため`UseCFTypes`も要らない。
+/// ■ 何が変わったかは受け取り側が決める
+/// コールバックは変わったパスと少しのフラグ(`FolderEvent`)だけを渡す。どの本が増えたかは
+/// 走査側がフォルダを一覧して決める(判定を2箇所に分けない)。自動登録フォルダのようにパスを使わない側は捨てる
+/// (以前は「何か変わった」だけを渡す版があった。2026-12-17 の段 4 で 1 つにした)。`UseCFTypes` は要らない。
 ///
 /// @MainActor: 監視するパスの出入りは画面の操作から起きるので、状態はメインアクターに置く。
 /// C と行き来する部分だけがこの外(ファイル直下の関数と箱)にある。
 @MainActor
-final class FolderChangeWatcher {
+final class FolderWatch {
     /// イベントをまとめる時間(秒)。短くすると反応は早くなるが、コピー中のファイル1つで
     /// 何度も走査が走る。0.3 秒あれば人の感覚では即時で、連続する書き込みはひとまとめになる。
     private static let latency: CFTimeInterval = 0.3
 
-    /// 変わったパス 1 件と、FSEvents が「この下は全部見直せ」と言ってきたか(`init(onEvents:)`)。
-    nonisolated struct Event: Sendable, Equatable {
-        let path: String
-        /// `kFSEventStreamEventFlagMustScanSubDirs`(イベントがあふれて個別に列挙できなかった)か、取りこぼし
-        /// (`UserDropped` / `KernelDropped`)。この下は全部変わったものとして扱う。
-        let mustScanSubdirectories: Bool
-        /// フォルダが作られた・名前が変わった(移ってきた)。同じボリュームの中でフォルダごと移ってきたときは中身のイベントが来ない
-        /// (docs/plans/auto-rename-study.md §9.1)ので、受けた側が配下を読む目印。フラグは積み重なって届くので、消えた側でも立ちうる。
-        var isDirectoryCreatedOrRenamed: Bool = false
-        /// 項目が作られた・消えた・名前が変わった(中身の書き換えだけではない)。入っているフォルダの変更日が変わる種類の変化
-        /// (ファイルブラウザの右ペインが、直下のフォルダの行の日付と並びを直すために見る。2026-09-19 の監査の L1)。
-        var isStructuralChange: Bool = false
-        /// **ファイル**の中身・属性だけが変わった(作られた・消えた・名前が変わった、ではなく、フォルダでも、見直しの指示でもない)。
-        /// フォルダしか出さないファイルブラウザのツリーは、これでは何も変わらない(2026-10-05 の効率の監査 B13。ダウンロード中など書き込みが
-        /// 続く間、ツリーが 0.3 秒ごとに開いている行を読み直していた)。フラグは積み重なって届くので、少しでも別の種類が混ざれば false
-        /// (読み直す側に倒れる)。
-        var isFileModificationOnly: Bool = false
-    }
-
-    private let onChange: @Sendable ([Event]) -> Void
-    /// 変わったパスを集めて渡すか(`init(onChangedPaths:)` / `init(onEvents:)`)。false なら中身を捨てる(型コメント「何が変わったかは見ない」)。
-    private let reportsPaths: Bool
+    private let onChange: @Sendable ([FolderEvent]) -> Void
     /// FSEvents の配送先。**メインキューにはしない**(型コメント参照)。
     private let deliveryQueue = DispatchQueue(label: "jp.qooViewer.folderChangeWatcher", qos: .utility)
     /// いま監視しているパス(同じ顔ぶれなら張り直さないための照合用)。
@@ -93,26 +75,11 @@ final class FolderChangeWatcher {
     /// 生成を待っている間にパスが変わったかを見分けるための世代番号。
     private var generation = 0
 
-    /// - Parameter onChange: 変更を検知したときに呼ぶ。**任意のキューから呼ばれる**ので、
-    ///   受け取る側がメインアクターへ渡し直すこと。
-    init(onChange: @escaping @Sendable () -> Void) {
-        self.onChange = { _ in onChange() }
-        reportsPaths = false
-    }
-
-    /// パスとフラグを受け取る版(2026-09-15、自動リネーム用)。自動リネームは、あふれたときに届く `MustScanSubDirs` を受けて
-    /// 配下を走査し直す必要がある(docs/plans/auto-rename-study.md §7)。**任意のキューから呼ばれる**。
-    init(onEvents: @escaping @Sendable ([Event]) -> Void) {
+    /// - Parameter onEvents: 変更を検知したときに、変わったパスとフラグを渡す。**任意のキューから呼ばれる**ので、受け取る側が
+    ///   メインアクターへ渡し直すこと。以前は「何か変わった」だけ・パスだけを渡す版もあった(2026-12-17 の段 4 で 1 つにした ――
+    ///   要らない側はパスを捨てる)。
+    fileprivate init(onEvents: @escaping @Sendable ([FolderEvent]) -> Void) {
         onChange = onEvents
-        reportsPaths = true
-    }
-
-    /// 変わったパス(ファイル単位。作られた・消えた・名前が変わった項目そのもの)を受け取る版(2026-09-14、
-    /// ファイルブラウザのツリー用)。ツリーは開いている行が多く、「何か変わった」だけでは全部の行を読み直すことになるので、
-    /// 変わった項目の親の行だけを読み直す。**任意のキューから呼ばれる**。
-    init(onChangedPaths: @escaping @Sendable ([String]) -> Void) {
-        onChange = { events in onChangedPaths(events.map(\.path)) }
-        reportsPaths = true
     }
 
     deinit {
@@ -124,10 +91,10 @@ final class FolderChangeWatcher {
     /// 呼ばれても、ストリームを張り直さないようにするため)。空を渡すと監視を止める。
     ///
     /// **`async`なのは`FSEventStreamCreate`がブロックしうるため**(型コメント参照)。
-    /// - Parameter startingAt: **初めて張る**ストリームの起点(`FSEventsGetCurrentEventId()` で控えた値)。呼び出し側が一覧を読み始める
+    /// - Parameter startingAt: **初めて張る**ストリームの起点(`FileSystem.currentWatchPosition()` で控えた値)。呼び出し側が一覧を読み始める
     ///   **前に**控えて渡すと、読み始めてからストリームが立つまでの変更を取りこぼさない(2026-09-19 の監査の L3。以前は `SinceNow` で、
     ///   生成を待つ間 ―― 応答しない共有が混ざると長い ―― の変更が一覧に出なかった)。パスの入れ替えでは使わない(止めた時点の ID が起点)。
-    func watch(_ paths: Set<String>, startingAt: FSEventStreamEventId? = nil) async {
+    func watch(_ paths: Set<String>, startingAt: WatchPosition? = nil) async {
         guard paths != watchedPaths else { return }
         stopStream()
         watchedPaths = paths
@@ -142,9 +109,8 @@ final class FolderChangeWatcher {
         let mine = generation
         let requested = Array(paths)
         let isFirstStream = lastEventID == FSEventStreamEventId(kFSEventStreamEventIdSinceNow)
-        let sinceWhen = isFirstStream ? (startingAt ?? lastEventID) : lastEventID
+        let sinceWhen = isFirstStream ? (startingAt?.eventID ?? lastEventID) : lastEventID
         let handle = onChange
-        let reportsPaths = reportsPaths
         let queue = deliveryQueue
         // メインアクターにいるうちに読み取っておく(下は外で走る)。
         let latency = Self.latency
@@ -154,7 +120,7 @@ final class FolderChangeWatcher {
         let created = await FileSystem.run(urgency: .soon) { _ in
             makeFolderChangeStream(
                 roots: requested, sinceWhen: sinceWhen, latency: latency,
-                queue: queue, reportsPaths: reportsPaths, onChange: handle
+                queue: queue, onChange: handle
             )
         }
 
@@ -231,7 +197,7 @@ final class FolderChangeWatcher {
 
 // MARK: - C とやりとりする部分
 //
-// **`@MainActor`の型の内側に置いてはいけない**(FolderChangeWatcherの型コメント参照)。
+// **`@MainActor`の型の内側に置いてはいけない**(FolderWatch の型コメント参照)。
 // メインアクター隔離とみなされると実行アクターの表明が入り、FSEvents 自身のキューから
 // 呼ばれた時点で落ちる。ファイル直下ならどのアクタにも属さない。
 
@@ -248,7 +214,7 @@ private nonisolated struct FolderChangeStreamBox: @unchecked Sendable {
 }
 
 /// ストリーム 1 本の進み具合: 履歴の再生が終わったか、最後にコールバックが呼ばれたのはいつか
-/// (FolderChangeWatcher の型コメント「履歴の再生は受け取り側へ流さない」)。
+/// (FolderWatch の型コメント「履歴の再生は受け取り側へ流さない」)。
 ///
 /// 書くのは FSEvents の配送キュー(C のコールバック)、読むのはメインアクター(`stopStream`)なので、ロックで守る。
 nonisolated final class FolderChangeStreamProgress: Sendable {
@@ -310,15 +276,10 @@ nonisolated final class FolderChangeStreamProgress: Sendable {
 /// FSEvents の`context.info`に載せるためだけの箱。C の`void *`を跨ぐために要る。
 /// 保持しているのは書き換えられない1本のクロージャだけ。
 private nonisolated final class FolderChangeCallbackBox: Sendable {
-    let handle: @Sendable ([FolderChangeWatcher.Event]) -> Void
-    let reportsPaths: Bool
+    let handle: @Sendable ([FolderEvent]) -> Void
     let progress: FolderChangeStreamProgress
-    init(
-        _ handle: @escaping @Sendable ([FolderChangeWatcher.Event]) -> Void, reportsPaths: Bool,
-        progress: FolderChangeStreamProgress
-    ) {
+    init(_ handle: @escaping @Sendable ([FolderEvent]) -> Void, progress: FolderChangeStreamProgress) {
         self.handle = handle
-        self.reportsPaths = reportsPaths
         self.progress = progress
     }
 }
@@ -339,11 +300,6 @@ private nonisolated let folderChangeCallback: FSEventStreamCallback = { _, info,
     // 履歴の再生と番兵は渡さない(型コメント「履歴の再生は受け取り側へ流さない」)。残らなければ知らせない。
     let admitted = box.progress.admittedIndices(count: count, flags: eventFlags, ids: eventIds)
     guard !admitted.isEmpty else { return }
-    // パスを求められていなければ中身は見ない(型コメント参照)。「何か変わった」だけを伝える。
-    guard box.reportsPaths else {
-        box.handle([])
-        return
-    }
     // UseCFTypes を付けていないので、eventPaths は C 文字列の配列。
     let pointers = eventPaths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
     let rescanFlags = FSEventStreamEventFlags(
@@ -357,7 +313,7 @@ private nonisolated let folderChangeCallback: FSEventStreamCallback = { _, info,
     let notOnlyFileModification = rescanFlags | structuralFlags | directoryFlag
         | FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMount | kFSEventStreamEventFlagUnmount)
     box.handle(admitted.map {
-        FolderChangeWatcher.Event(
+        FolderEvent(
             path: String(cString: pointers[$0]), mustScanSubdirectories: eventFlags[$0] & rescanFlags != 0,
             isDirectoryCreatedOrRenamed: eventFlags[$0] & directoryFlag != 0 && eventFlags[$0] & arrivalFlags != 0,
             isStructuralChange: eventFlags[$0] & structuralFlags != 0,
@@ -373,11 +329,10 @@ private nonisolated func makeFolderChangeStream(
     sinceWhen: FSEventStreamEventId,
     latency: CFTimeInterval,
     queue: DispatchQueue,
-    reportsPaths: Bool,
-    onChange: @escaping @Sendable ([FolderChangeWatcher.Event]) -> Void
+    onChange: @escaping @Sendable ([FolderEvent]) -> Void
 ) -> FolderChangeStreamBox? {
     let progress = FolderChangeStreamProgress(sinceWhen: sinceWhen)
-    let box = FolderChangeCallbackBox(onChange, reportsPaths: reportsPaths, progress: progress)
+    let box = FolderChangeCallbackBox(onChange, progress: progress)
     var context = FSEventStreamContext(
         version: 0,
         // **passUnretained で渡す。** retain を指定した context は CF が自分で+1するので、
@@ -425,4 +380,65 @@ private nonisolated func makeFolderChangeStream(
         return nil
     }
     return FolderChangeStreamBox(created, progress: progress)
+}
+
+/// 変わったパス 1 件と、FSEvents が「この下は全部見直せ」と言ってきたか(`FileSystem.makeFolderWatch(onEvents:)`)。
+nonisolated struct FolderEvent: Sendable, Equatable {
+    let path: String
+    /// `kFSEventStreamEventFlagMustScanSubDirs`(イベントがあふれて個別に列挙できなかった)か、取りこぼし
+    /// (`UserDropped` / `KernelDropped`)。この下は全部変わったものとして扱う。
+    let mustScanSubdirectories: Bool
+    /// フォルダが作られた・名前が変わった(移ってきた)。同じボリュームの中でフォルダごと移ってきたときは中身のイベントが来ない
+    /// (docs/plans/auto-rename-study.md §9.1)ので、受けた側が配下を読む目印。フラグは積み重なって届くので、消えた側でも立ちうる。
+    var isDirectoryCreatedOrRenamed: Bool = false
+    /// 項目が作られた・消えた・名前が変わった(中身の書き換えだけではない)。入っているフォルダの変更日が変わる種類の変化
+    /// (ファイルブラウザの右ペインが、直下のフォルダの行の日付と並びを直すために見る。2026-09-19 の監査の L1)。
+    var isStructuralChange: Bool = false
+    /// **ファイル**の中身・属性だけが変わった(作られた・消えた・名前が変わった、ではなく、フォルダでも、見直しの指示でもない)。
+    /// フォルダしか出さないファイルブラウザのツリーは、これでは何も変わらない(2026-10-05 の効率の監査 B13。ダウンロード中など書き込みが
+    /// 続く間、ツリーが 0.3 秒ごとに開いている行を読み直していた)。フラグは積み重なって届くので、少しでも別の種類が混ざれば false
+    /// (読み直す側に倒れる)。
+    var isFileModificationOnly: Bool = false
+}
+
+/// 見張りの起点(中身は見せない ―― 機能は FSEvents の型を持たない)。`FileSystem.currentWatchPosition()` で控え、
+/// `FolderWatch.watch(_:startingAt:)` へ渡す。
+nonisolated struct WatchPosition: Sendable, Equatable {
+    fileprivate let eventID: FSEventStreamEventId
+}
+
+nonisolated extension FileSystem {
+    /// フォルダの見張りを作る(張るのは `watch(_:startingAt:)`。解放で止まる)。**ボリュームの種類を問わず張る**(作るのは async で、
+    /// 応答しない共有で 30 秒止まっても待たない ―― 型コメント)。
+    @MainActor
+    static func makeFolderWatch(onEvents: @escaping @Sendable ([FolderEvent]) -> Void) -> FolderWatch {
+        FolderWatch(onEvents: onEvents)
+    }
+
+    /// いまの見張りの位置。一覧を読み始める**前に**控えて `watch(_:startingAt:)` へ渡すと、読み始めてからストリームが立つまでの
+    /// 変更を取りこぼさない(ファイルに触らない)。
+    static func currentWatchPosition() -> WatchPosition {
+        WatchPosition(eventID: FSEventsGetCurrentEventId())
+    }
+}
+
+nonisolated extension FileAccess {
+    /// 1 つの項目への書き込みを見張る(項目を O_EVTONLY で開くので取っ手のメソッド)。`onWrite` はメインキューで呼ばれる。
+    /// 返す値を解放すると止まる。開けなければ nil(今の Debug の制御口が inbox を見張っている形。2026-12-17 の段 4 で移した)。
+    func watchForWrites(_ url: URL, onWrite: @escaping @MainActor () -> Void) -> ItemWriteWatch? {
+        let descriptor = Darwin.open(url.path, O_EVTONLY)
+        guard descriptor >= 0 else { return nil }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write], queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { onWrite() } }
+        source.setCancelHandler { Darwin.close(descriptor) }
+        source.resume()
+        return ItemWriteWatch(source)
+    }
+}
+
+/// `watchForWrites` の見張り。解放で止まる。
+nonisolated final class ItemWriteWatch: @unchecked Sendable {
+    private let source: DispatchSourceFileSystemObject
+    fileprivate init(_ source: DispatchSourceFileSystemObject) { self.source = source }
+    deinit { source.cancel() }
 }

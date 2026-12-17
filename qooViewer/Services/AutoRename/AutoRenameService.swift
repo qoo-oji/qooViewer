@@ -80,7 +80,7 @@ final class AutoRenameService: ObservableObject {
     private let locale: @MainActor () -> Locale
 
     private var subscriptions: [AnyCancellable] = []
-    private var watcher: FolderChangeWatcher?
+    private var watcher: FolderWatch?
     /// 動いているか。**外から呼ばれる口と、予約・走査の入口はどれもこれを見る**(`stop()` のコメント)。
     private(set) var isStarted = false
     /// `stop()` のたびに進む世代。`stop()` より前に作った Task は、await から戻るたびに自分の世代と比べ、古ければ何も触らずに抜ける
@@ -258,9 +258,9 @@ final class AutoRenameService: ObservableObject {
     private func preview(plan: AutoRenamePlan, targetIDs: Set<UUID>) async -> [PreviewItem] {
         let roots = Set(store.rules.flatMap(\.targets).filter { targetIDs.contains($0.id) }.map(\.path))
         let currentLocale = locale()
-        let results = await FileSystem.run { (_: borrowing FileAccess) -> [AutoRenameScanner.Result] in
+        let results = await FileSystem.run { (access: borrowing FileAccess) -> [AutoRenameScanner.Result] in
             roots.sorted().map { root in
-                AutoRenameScanner.examine(folder: root, recursive: true, plan: plan, takesSnapshots: false)
+                AutoRenameScanner.examine(folder: root, recursive: true, plan: plan, takesSnapshots: false, access: access)
             }
         }
         var seen: Set<String> = []
@@ -348,7 +348,7 @@ final class AutoRenameService: ObservableObject {
             // FileSystem を待つ間に開かれたぶんは、ファイルブラウザの名前の変更と同じく防げない)。
             let identity = entry.identity
             // 名前を変えた後に同じパスへ別の項目が来ていたら触らない(ファイルブラウザの取り消しと同じ考え方)。
-            let matches = await FileSystem.run { _ in FileIdentity.matches(current, identity) }
+            let matches = await FileSystem.run { access in FileIdentity.matches(current, identity, access: access) }
             guard matches else {
                 firstProblem = firstProblem ?? String(
                     format: String(localized: "“%@” couldn’t be restored because it was moved, renamed or replaced.", language: currentLocale),
@@ -397,7 +397,7 @@ final class AutoRenameService: ObservableObject {
     nonisolated static func anchors(for path: String, access: borrowing FileAccess) -> BookRowAnchors {
         let url = URL(fileURLWithPath: path, isDirectory: true)
         var anchors = BookRowAnchors.probe(url, access: access)
-        anchors.mountVolume = FileSystem.volumes().volumeIdentifier(of: url)
+        anchors.mountVolume = FileSystem.volumes().volumeIdentifier(of: url, access: access)
         return anchors
     }
 
@@ -451,7 +451,7 @@ final class AutoRenameService: ObservableObject {
             requestFullScan()
         }
         // 起点は、上で予約した読み直しが対象を読む前(`updateWatcher` のコメント)。
-        updateWatcher(startingAt: FSEventsGetCurrentEventId())
+        updateWatcher(startingAt: FileSystem.currentWatchPosition())
     }
 
     private func refreshAvailabilitySoon() {
@@ -491,7 +491,7 @@ final class AutoRenameService: ObservableObject {
 
     private func performAvailabilityPass(generation: UInt64) async {
         // 見張りの起点は、対象を読む**前**に控える(`updateWatcher` のコメント)。
-        let watchStartingAt = FSEventsGetCurrentEventId()
+        let watchStartingAt = FileSystem.currentWatchPosition()
         let targets = store.rules.flatMap(\.targets)
         // 登録したときのボリュームは対象フォルダの記録(窓口 C)から。
         let recorded = await store.records.anchors(for: targets.map(\.path))
@@ -702,19 +702,19 @@ final class AutoRenameService: ObservableObject {
     /// 見張るのは**使える ON の対象全部**(確認待ちも含む)。名前を変えるのは確認済みだけ(`handle` が計画で振り分ける)だが、
     /// 対象そのものが消えたことはどの対象でもすぐ知りたい(§6.2)。
     ///
-    /// - Parameter startingAt: 初めて張るストリームの起点。**状態を読む前に** `FSEventsGetCurrentEventId()` で控えた値を渡す(2026-12-14、
+    /// - Parameter startingAt: 初めて張るストリームの起点。**状態を読む前に** `FileSystem.currentWatchPosition()` で控えた値を渡す(2026-12-14、
     ///   ファイルブラウザの 2026-09-19 の監査 L3 と同じ形)。ストリームは `FileSystem` の上で作るので、状態を公開してから立つまでに間がある。
     ///   以前は `SinceNow` で張り、その間に対象フォルダを移すと知らせが来ず、ほかの契機が起きるまで「使える」のままで OFF にも提案にも
     ///   ならなかった(負荷の高い CI でテストが落ちて見つかった。手元でも CPU に負荷をかけると再現した)。
-    private func updateWatcher(startingAt: FSEventStreamEventId) {
+    private func updateWatcher(startingAt: WatchPosition) {
         // 止まっている間に監視を張り直さない(`stop()` のコメント)。
         guard isStarted else { return }
         let usable = store.rules.filter(\.isEnabled).flatMap(\.targets)
             .filter { $0.state == .enabled && availability[$0.id] == .available }
         let paths = isPausedForReadOnly ? [] : Set(usable.map(\.path))
         if watcher == nil, !paths.isEmpty {
-            watcher = FolderChangeWatcher(onEvents: { [weak self] events in
-                // FSEvents 自身のキューから呼ばれる(FolderChangeWatcher.init のコメント)。
+            watcher = FileSystem.makeFolderWatch(onEvents: { [weak self] events in
+                // FSEvents 自身のキューから呼ばれる(FolderWatch.init のコメント)。
                 Task { @MainActor [weak self] in self?.handle(events) }
             })
         }
@@ -722,7 +722,7 @@ final class AutoRenameService: ObservableObject {
         Task { await watcher.watch(paths, startingAt: startingAt) }
     }
 
-    func handle(_ events: [FolderChangeWatcher.Event]) {
+    func handle(_ events: [FolderEvent]) {
         // 下ろした監視のイベントが、メインへ渡る途中で遅れて届くことがある。
         guard isStarted else { return }
         let now = Date()
@@ -824,13 +824,13 @@ final class AutoRenameService: ObservableObject {
                     ? PlaceKey.path(path, isAtOrUnder: scope)
                     : (path as NSString).deletingLastPathComponent == scope
             }
-            let (result, vanished) = await FileSystem.run { (_: borrowing FileAccess) -> (AutoRenameScanner.Result, [String]) in
+            let (result, vanished) = await FileSystem.run { (access: borrowing FileAccess) -> (AutoRenameScanner.Result, [String]) in
                 let result = AutoRenameScanner.examine(
-                    folder: folder, recursive: recursive, plan: plan, inUsePaths: inUse, takesSnapshots: true
+                    folder: folder, recursive: recursive, plan: plan, inUsePaths: inUse, takesSnapshots: true, access: access
                 )
                 let vanished = observed.filter { path in
-                    var info = stat()
-                    return lstat(path, &info) != 0 && errno == ENOENT
+                    if case .failure(.notFound) = access.info(URL(filePath: path), followingLinks: false) { return true }
+                    return false
                 }
                 return (result, vanished)
             }

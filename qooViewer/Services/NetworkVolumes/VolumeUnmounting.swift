@@ -13,7 +13,7 @@ nonisolated enum VolumeUnmounting {
 
     /// `volumes` のうちアンマウントのボタンを付けるマウント先。ローカルのボリュームには問い合わせる(`resourceValues`)ので
     /// **FileSystem の上で呼ぶ**。ネットワーク越しのボリュームには問い合わせない(マウント表だけで決める ―― 応答しない共有で止まらない)。
-    static func unmountableMountPoints(of volumes: [URL], mountTable: VolumeTable) -> Set<String> {
+    static func unmountableMountPoints(of volumes: [URL], mountTable: VolumeTable, access: borrowing FileAccess) -> Set<String> {
         var result = Set<String>()
         for url in volumes {
             let path = url.standardizedFileURL.path
@@ -24,9 +24,8 @@ nonisolated enum VolumeUnmounting {
                 result.insert(path)
                 continue
             }
-            let keys: Set<URLResourceKey> = [.volumeIsInternalKey, .volumeIsEjectableKey, .volumeIsRemovableKey]
-            guard let values = try? url.resourceValues(forKeys: keys) else { continue }
-            if values.volumeIsEjectable == true || values.volumeIsRemovable == true || values.volumeIsInternal == false {
+            guard let details = access.volumeDetails(of: url) else { continue }
+            if details.isEjectable || details.isRemovable || details.isInternal == false {
                 result.insert(path)
             }
         }

@@ -100,11 +100,11 @@ struct FinderTagStoreTests {
 
     @Test("errno の読み分け: 拒否と「タグ無し」を分ける")
     func errnoMapping() {
-        #expect(FinderTagStore.reading(forErrno: EPERM) == .denied)
-        #expect(FinderTagStore.reading(forErrno: EACCES) == .denied)
-        #expect(FinderTagStore.reading(forErrno: ENOENT) == .notFound)
-        #expect(FinderTagStore.reading(forErrno: ENOTSUP) == .tags([]))
-        #expect(FinderTagStore.reading(forErrno: EIO) == .failed(EIO))
+        #expect(FinderTagStore.reading(for: ItemProblem(errno: EPERM)) == .denied)
+        #expect(FinderTagStore.reading(for: ItemProblem(errno: EACCES)) == .denied)
+        #expect(FinderTagStore.reading(for: ItemProblem(errno: ENOENT)) == .notFound)
+        #expect(FinderTagStore.reading(for: ItemProblem(errno: ENOTSUP)) == .tags([]))
+        #expect(FinderTagStore.reading(for: ItemProblem(errno: EIO)) == .failed(.ioError))
     }
 
     // MARK: - 読む
@@ -307,7 +307,7 @@ struct FinderTagStoreTests {
         try FileManager.default.createSymbolicLink(atPath: a.path, withDestinationPath: b.path)
         try FileManager.default.createSymbolicLink(atPath: b.path, withDestinationPath: a.path)
         #expect(FinderTagStore.location(of: a).isUnwritable)
-        #expect(throws: FinderTagStore.WriteError.unreadable(.failed(ELOOP))) {
+        #expect(throws: FinderTagStore.WriteError.unreadable(.failed(.tooManyLinks))) {
             try FinderTagStore.apply(.add(name: "A"), at: a, localization: Self.ja)
         }
     }

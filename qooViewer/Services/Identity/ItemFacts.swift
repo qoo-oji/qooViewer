@@ -6,7 +6,7 @@ import Foundation
 /// - `read(_:followsLink:)`: 1 回の `lstat` / `stat` で、デバイス・ファイル番号・作成日時・変更日時・大きさ・種類。
 /// - `volumeUUID(of:)`: ボリュームの UUID(ローカルのボリュームの値。ネットワークの上は持たないことが多い)。
 /// - `isSameEntry(_:_:)`: 2 つの綴りが同じ実体か(リンクそのものを比べる)。
-/// - `resolvingLinks(_:mayRead:)`: 記号リンクを 1 段ずつ解く。触れてよいかは呼び出し元が渡す(遠いボリュームの手前で止まるなど)。
+/// - `resolvingLinks(_:access:mayRead:)`: 記号リンクを 1 段ずつ解く。触れてよいかは呼び出し元が渡す(遠いボリュームの手前で止まるなど)。
 /// - `onDiskSpelling(_:)`: 名前の書き方(大小文字・Unicode の正規化)をディスクのものに揃える。
 ///
 /// **どれもブロッキングする**(呼び出し元が `FileSystem` の上で呼ぶ。今までの読み手と同じ)。
@@ -25,37 +25,40 @@ nonisolated struct ItemFacts: Sendable, Equatable {
     let modifiedSeconds: Int
     let modifiedNanoseconds: Int
     let size: Int64
-    /// `st_mode` の種類(`S_IFMT` で切ったもの)。
-    let kind: mode_t
+    /// 種類(`st_mode` から)。
+    let kind: ItemKind
 
-    var isDirectory: Bool { kind == S_IFDIR }
-    var isSymbolicLink: Bool { kind == S_IFLNK }
+    var isDirectory: Bool { kind == .folder }
+    var isSymbolicLink: Bool { kind == .symbolicLink }
 
     /// 実体の事実を読む。`followsLink` が false なら記号リンクそのもの(`lstat`)、true ならリンクの先(`stat`)。無ければ nil。
-    static func read(_ url: URL, followsLink: Bool) -> ItemFacts? {
-        read(path: url.path(percentEncoded: false), followsLink: followsLink)
-    }
-
-    static func read(path: String, followsLink: Bool) -> ItemFacts? {
-        var info = stat()
-        let result = followsLink ? stat(path, &info) : lstat(path, &info)
-        guard result == 0 else { return nil }
+    /// 読むのはファイルシステムの窓口の `info`(2026-12-17、段 4。以前はここで stat していた)。
+    static func read(_ url: URL, followsLink: Bool, access: borrowing FileAccess) -> ItemFacts? {
+        guard let info = try? access.info(url, followingLinks: followsLink, [.kind, .size, .node, .timestamps]).get(),
+              let kind = info.kind, let size = info.size, let inode = info.inode, let device = info.device,
+              let birth = info.createdStamp, let modified = info.modifiedStamp
+        else { return nil }
         return ItemFacts(
-            device: info.st_dev, inode: info.st_ino,
-            birthSeconds: info.st_birthtimespec.tv_sec, birthNanoseconds: info.st_birthtimespec.tv_nsec,
-            modifiedSeconds: info.st_mtimespec.tv_sec, modifiedNanoseconds: info.st_mtimespec.tv_nsec,
-            size: Int64(info.st_size), kind: info.st_mode & S_IFMT
+            device: device, inode: inode,
+            birthSeconds: birth.seconds, birthNanoseconds: birth.nanoseconds,
+            modifiedSeconds: modified.seconds, modifiedNanoseconds: modified.nanoseconds,
+            size: size, kind: kind
         )
     }
 
+    static func read(path: String, followsLink: Bool, access: borrowing FileAccess) -> ItemFacts? {
+        read(URL(filePath: path), followsLink: followsLink, access: access)
+    }
+
     /// ボリュームの UUID(`volumeUUIDStringKey`)。読めなければ nil。
-    static func volumeUUID(of url: URL) -> String? {
-        (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString
+    static func volumeUUID(of url: URL, access: borrowing FileAccess) -> String? {
+        (try? access.info(url, followingLinks: false, [.volume]).get())?.volumeUUID
     }
 
     /// 2 つの綴りが同じ実体か(リンクそのものを比べる ―― デバイスとファイル番号)。どちらかが無ければ false。
-    static func isSameEntry(_ lhs: URL, _ rhs: URL) -> Bool {
-        guard let left = read(lhs, followsLink: false), let right = read(rhs, followsLink: false) else { return false }
+    static func isSameEntry(_ lhs: URL, _ rhs: URL, access: borrowing FileAccess) -> Bool {
+        guard let left = read(lhs, followsLink: false, access: access),
+              let right = read(rhs, followsLink: false, access: access) else { return false }
         return left.device == right.device && left.inode == right.inode
     }
 
@@ -77,26 +80,25 @@ nonisolated struct ItemFacts: Sendable, Equatable {
     /// `path` の各段を、`mayRead` で確かめてから `lstat` し、記号リンクなら先(字面)に差し替えて先頭からやり直す。
     /// 返すのは結果と、止まった時点のパス(`.target` ならその先、`.refused` なら断った段まで解いたパス ―― 断った段から先は字面のまま)。
     /// `.`・`..` は字面で畳む。`/private` を外さない(`/var/…` は `/private/var/…` になる。比べるときは `PlaceKey` が同じとみなす)。
-    static func resolvingLinks(_ path: URL, mayRead: (URL) -> Bool = { _ in true }, maxHops: Int = maxLinkHops)
-        -> (outcome: LinkOutcome, reached: URL)
+    static func resolvingLinks(
+        _ path: URL, maxHops: Int = maxLinkHops, access: borrowing FileAccess, mayRead: (URL) -> Bool = { _ in true }
+    ) -> (outcome: LinkOutcome, reached: URL)
     {
         var components = lexicalComponents(of: path.path(percentEncoded: false))
-        // 返す URL は前身(`FileBrowserLinkResolver.walk`)と同じく `fileURLWithPath` で作る(在るフォルダなら末尾に `/` が付く。
-        // 呼び出し元は URL のまま比べる)。ここは FileSystem の上なので、その stat はかまわない。
-        func current() -> URL { URL(fileURLWithPath: "/" + components.joined(separator: "/")) }  // qoo-allow: COD-35 FileSystem の上でだけ呼ぶ。前身と同じ URL の形(在るフォルダは末尾に /)を返すため
+        // 返す URL は前身(`FileBrowserLinkResolver.walk`)と同じ形(在るフォルダなら末尾に `/` が付く。呼び出し元は URL のまま比べる)。
+        func current() -> URL { access.fileURL(path: "/" + components.joined(separator: "/")) }
         var hops = 0
         var index = 0
         while index < components.count {
             let prefix = URL(filePath: "/" + components[0...index].joined(separator: "/"))
             guard mayRead(prefix) else { return (.refused, current()) }
-            var status = stat()
-            guard lstat(prefix.path(percentEncoded: false), &status) == 0 else { break }
-            if status.st_mode & S_IFMT == S_IFLNK {
+            guard let status = try? access.info(prefix, followingLinks: false, [.kind]).get() else { break }
+            if status.kind == .symbolicLink {
                 hops += 1
                 guard hops <= maxHops,
-                      let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: prefix.path(percentEncoded: false))
+                      let destination = try? access.linkTarget(of: prefix)
                 else { return (.unresolvable, current()) }
-                let replaced = lexicalComponents(of: symbolicLinkTarget(destination, linkAt: prefix).path(percentEncoded: false))
+                let replaced = lexicalComponents(of: symbolicLinkTarget(destination, linkAt: prefix, access: access).path(percentEncoded: false))
                 components = replaced + components[(index + 1)...]
                 index = 0
                 continue
@@ -110,16 +112,16 @@ nonisolated struct ItemFacts: Sendable, Equatable {
 
     /// 項目の場所を解く: 親のリンクだけを解き、名前はそのまま付ける(項目自身がリンクなら、リンクとして扱う所 ―― 運ぶ・消す・
     /// マウント先との比べ ―― が使う)。
-    static func resolvingParentLinks(_ url: URL) -> URL {
-        resolvingLinks(url.deletingLastPathComponent()).reached.appending(path: url.lastPathComponent)
+    static func resolvingParentLinks(_ url: URL, access: borrowing FileAccess) -> URL {
+        resolvingLinks(url.deletingLastPathComponent(), access: access).reached.appending(path: url.lastPathComponent)
     }
 
     /// `readlink` の値を絶対パスにする。相対ならリンクのあるフォルダから。`.`・`..` は**字面で**畳む。
-    static func symbolicLinkTarget(_ destination: String, linkAt link: URL) -> URL {
+    static func symbolicLinkTarget(_ destination: String, linkAt link: URL, access: borrowing FileAccess) -> URL {
         let absolute = destination.hasPrefix("/")
             ? destination
             : link.deletingLastPathComponent().path(percentEncoded: false) + "/" + destination
-        return URL(fileURLWithPath: "/" + lexicalComponents(of: absolute).joined(separator: "/"))  // qoo-allow: COD-35 FileSystem の上でだけ呼ぶ。前身と同じ URL の形を返すため
+        return access.fileURL(path: "/" + lexicalComponents(of: absolute).joined(separator: "/"))  // 前身と同じ URL の形
     }
 
     /// パスの段(`.`・`..` を字面で畳んだもの)。
@@ -142,12 +144,12 @@ nonisolated struct ItemFacts: Sendable, Equatable {
     /// 揃える。**ネットワークのボリュームの段には触らない**: リンクを辿る途中で着いたら、そこまで解いたパスにして、そこから先は渡したまま
     /// (共有のボリュームを指すリンクの下は共有のボリュームのパスになる。応答しない共有で止まらない)。綴りを直すのもローカルの上だけ。
     /// 辿れないリンク(ループ・読めない)は、渡したままにする。
-    static func realPath(_ url: URL, mounts: VolumeTable) -> URL {
+    static func realPath(_ url: URL, mounts: VolumeTable, access: borrowing FileAccess) -> URL {
         let isRemote = { (candidate: URL) in NetworkVolumeReading.isOnNetworkVolume(candidate, mounts: mounts) }
-        let walked = resolvingLinks(url, mayRead: { !isRemote($0) })
+        let walked = resolvingLinks(url, access: access) { !isRemote($0) }
         guard walked.outcome != .unresolvable else { return url }
         // 共有の上は綴りを読みに行かない。
-        return isRemote(walked.reached) ? walked.reached : onDiskSpelling(walked.reached)
+        return isRemote(walked.reached) ? walked.reached : onDiskSpelling(walked.reached, access: access)
     }
 
     /// 名前の書き方を、ディスクの上のものに揃える(大小文字・Unicode の正規化。前身は `FileBrowserListing.onDiskSpelling(of:)`、
@@ -159,14 +161,14 @@ nonisolated struct ItemFacts: Sendable, Equatable {
     ///
     /// **`standardizedFileURL` を通さない**(2026-10-10、CI で発覚)。あれは実在するパスの頭の `/private` を外す(`/private/var/…` が
     /// `/var/…` になる)ので、大小文字以外の書き方まで変わった。`.` や `..` の始末は呼び出し側が済ませている。
-    static func onDiskSpelling(_ url: URL) -> URL {
+    static func onDiskSpelling(_ url: URL, access: borrowing FileAccess) -> URL {
         let components = url.pathComponents
         guard components.first == "/" else { return url }
         var current = URL(filePath: "/", directoryHint: .isDirectory)
         for component in components.dropFirst() {
             let typed = current.appending(component: component, directoryHint: .isDirectory)
             // Swift の `String` の `==` は正規化の違いを同じとみなすので、違いはスカラーの並びで見る。
-            if let name = (try? typed.resourceValues(forKeys: [.nameKey]))?.name,
+            if let name = (try? access.info(typed, followingLinks: false, [.nameOnDisk]).get())?.nameOnDisk,
                !name.unicodeScalars.elementsEqual(component.unicodeScalars),
                name.compare(component, options: [.caseInsensitive]) == .orderedSame {
                 current = current.appending(component: name, directoryHint: .isDirectory)

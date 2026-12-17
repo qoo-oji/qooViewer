@@ -9,9 +9,9 @@
 | 3 | 窓口は操作の種類で分ける(要求 Q39): 実行の場・項目の情報・一覧・読む・書く・作る/移す/写す/消す/ゴミ箱・リンクとエイリアス・拡張属性とタグ・一時の場所・許可(ブックマークとスコープ)・ボリューム・見張り。口の名前と引数は操作の意味で付け、呼び出し元の機能の名前・既存の実装の分かれ方(API ごと・機能ごと)を口にしない |
 | 4 | 窓口に入れないもの(機能・既存の部品が持つ): 利用者に尋ねて決めること(衝突のときの扱い・ゴミ箱が無いときにすぐ消すか・ロックを外すか ―― 窓口は尋ねる材料を返し、決まった扱いを受け取って適用する)、取り消し・やり直しの登録とメニュー(`FileCommands`・`TransferUndo`)、進み具合の表示と完了の音(`SystemSoundPlayer`)、新しい項目の名前の決め方(「名称未設定フォルダ」・一括リネーム・自動リネームの規則)、書庫の形式の読み書き(`ZipCompressor`・`ArchiveExtractor`・`ArchiveExtractionPlan` ―― 宛先へ置く・衝突・進み具合は窓口を使う。取り出し・圧縮の書きかけは `FileItems` が作って渡す作業フォルダ `WorkFolder` の中でだけ作る・消す・権限を変える)、本・画像・動画などの種類の判定(拡張子)、一覧の絞り込み(シークレットフォルダ。保護された場所かの判定は窓口の `isProtectedLocation`、それで隠すかは機能)と並び、書庫・PDF・画像・動画の中身の解釈、同定の判定と記録(`Services/Identity/` のまま)、コンテナの文書の置き場と名前(`DocumentFolder` のまま)、変化の知らせの中継 `FileSystemChange`・`FileSystemChangeCenter`(ファイルシステムへ触らず、置き場所の鍵 `PlaceKey` で同定の追従 `relocator` と画面へ配る共通部品のまま。窓口の `FileItems` が知らせを出す側)、見つからない時・失敗した時の見せ方 |
 | 5 | ボリュームの種類とファイルシステムの違いは窓口の中で抽象化する(要求 Q40)。ネットワークボリュームは主に SMB で繋いだボリュームのこと(依頼者 2026-12-17)。判定は今のまま(マウントの表で MNT_LOCAL でないもの ―― SMB を含む)。機能が見るのは意味で名付けた性質 `VolumeTraits`(触ると応答が止まりうるか・名前の長さの上限・変更日時を信じてよいか・状態変更日時を持つか)と、利用者に見せる区分(このMac・ネットワーク ―― 画面の文言と、その文言で説明している決まりだけ)にする。同時に読む数などの機能の加減の数は機能が持つ。写像して読んでよいか・FSEvents が届くかは窓口の中だけで使い、機能には見せない。今の `isRemote`・`isLocal`・`fileSystemType`(smbfs・msdos・exfat)・`NetworkVolumeReading` による分岐(機能側 30 関数)は窓口の中の 1 か所の表へ移す。種類(ボリューム・ファイルシステム)を足す・外すのはその表だけ |
-| 6 | メインスレッドではファイルシステムへアクセスしない(要求 Q41。ローカルのボリューム・アプリのコンテナでも)。ブロックする I/O は協調スレッドプールでも走らせない。ファイルシステムへ触る同期の口は、`FileSystem.run` の閉包に借用で渡す取っ手 `FileAccess`(`~Copyable`)のメソッドにする。取っ手は閉包の外へ持ち出せない(写す・逃がす閉包で捕まえるとコンパイルが通らない ―― 表 7 の実測)。**ボリュームへ読み書きしない口は取っ手を要らない `FileSystem` の static にする**: マウントの表(カーネルの表を待たずに読む `getmntinfo(MNT_NOWAIT)`)とそこから決まるボリュームの性質、セキュリティスコープの開閉(今メインで行う 37 関数)、パスの組み立て(表 7)。今「止まりうるボリュームなら触らず、そうでなければメインで確かめる」3 か所(FileBrowserNameEditing.swift:37・FileBrowserPathBar.swift:119・SettingsBackup.swift:108)もメインの外へ移す(表 2 の 3〜5)。メインで同期に行う例外は、それをしないと画面を出せない起動の手順だけ(依頼者 2026-12-17「起動直後で、そのアクセスをしないとそもそも UI 表示すらできない、とかなら仕方ない」): ストアを開く前に済ませる、予約した全削除の実行(`performPendingStoreResetIfNeeded`)・本体の無い -wal/-shm の片付け(`RecordStoreFiles`)・ストアの世代の確かめ(`StoreSchemaGuard`)。これだけを `FileSystem.onCurrentThread` で包む。今 `DocumentFolder.onMainThread` で包んでいるほかの場面(規則・下書きの読み込み、一度きりの移行 2 つ、キャッシュの置き場の作成)と終了の時の片付けはメインの外へ移す(表 2 の 6・7)。ほかにメインで触る所は段 2〜5 のコンパイラの一覧で揃え、画面を出すのに要らないものはメインの外へ移す |
+| 6 | メインスレッドではファイルシステムへアクセスしない(要求 Q41。ローカルのボリューム・アプリのコンテナでも)。ブロックする I/O は協調スレッドプールでも走らせない。ファイルシステムへ触る同期の口は、`FileSystem.run` の閉包に借用で渡す取っ手 `FileAccess`(`~Copyable`)のメソッドにする。取っ手は閉包の外へ持ち出せない(写す・逃がす閉包で捕まえるとコンパイルが通らない ―― 表 7 の実測)。**ボリュームへ読み書きしない口は取っ手を要らない `FileSystem` の static にする**: マウントの表(カーネルの表を待たずに読む `getmntinfo(MNT_NOWAIT)`)とそこから決まるボリュームの性質、セキュリティスコープの開閉(今メインで行う 37 関数)、パスの組み立て(表 7)。今「止まりうるボリュームなら触らず、そうでなければメインで確かめる」3 か所(FileBrowserNameEditing.swift:37・FileBrowserPathBar.swift:119・SettingsBackup.swift:108)もメインの外へ移す(表 2 の 3〜5)。メインで同期に行う例外は、それをしないと画面を出せない起動の手順だけ(依頼者 2026-12-17「起動直後で、そのアクセスをしないとそもそも UI 表示すらできない、とかなら仕方ない」): ストアを開く前に済ませる、予約した全削除の実行(`performPendingStoreResetIfNeeded`)・本体の無い -wal/-shm の片付け(`RecordStoreFiles`)・ストアの世代の確かめ(`StoreSchemaGuard`)。これだけを `FileSystem.onCurrentThread` で包む。今 `DocumentFolder.onMainThread` で包んでいるほかの場面(規則・下書きの読み込み、一度きりの移行 2 つ、キャッシュの置き場の作成)と終了の時の片付けはメインの外へ移す(表 2 の 6・7)。ほかにメインで触る所は段 2〜5 のコンパイラの一覧で揃え、画面を出すのに要らないものはメインの外へ移す。**協調スレッドプールの例外は読み手 `ReadableFile` だけ**(表 3): 今ビューア(`PageLoader`)は自分の actor の上で書庫・PDF を開いて読み、この計画は動き方を変えないので、読み手は呼んだ側のスレッドで開いて読む(メインの上なら Debug で止める)。actor の外へ出すのは別の計画(表 7 の先送り「開いた本」) |
 | 7 | 見える振る舞い・保存データ(ファイルの場所・名前・中身)は、統一で揃う所のほかは変えない。**機能に見せる引数は、機能が何を求めるか(意味)だけにする ―― 項目そのものか・リンクの先か、隠し項目も要るか、途中の失敗を飛ばしてよいか、置き換えてよいか、裏の仕事か・利用者が開くのか、など。どの API で読むか・写像するか・どのボリュームなら読み込み層を通すか・どの一時の場所か、は機能に選ばせず窓口が決める(要求 Q40)。**今の所ごとの違いのうち、意味の違いは引数に残し、使った API の違いから来ただけのものは窓口の中で 1 つの振る舞いに揃える。揃えて変わる所は、今の多くの所と同じ振る舞いを選び、表 2 に出す(依頼者 2026-12-17「バラバラだった処理を統一することで振る舞いが変わること自体は仕方がない」)。窓口の中と保存データの窓口だけが呼ぶ一歩の口(`FileAccess` の任意の場所を作る・移す・写す・消す ―― 表 1 の 8 で機能からは呼べない)の引数は、中の手順に合わせてよい。実装の中で表 2 に無い差が見つかったら、その場で止めて表 2 に行を足して伺う |
-| 8 | 漏れを止める: 台帳の検査(scripts/ledger/check.py)に「層 FS・VOL・TRASH の外部シンボル、またはファイル操作を持つパッケージの関数を、`qooViewer/Services/FileSystem/` の外のアプリのコードが参照したら落とす(暗黙にファイルへ触る URL の口も同じ)。ただし URL で開く枠組み(書庫のパッケージ・PDFKit・ImageIO・CGPDF・AVFoundation・QuickLook のサムネイル・NSWorkspace のファイルの口 3 つ `icon(forFile:)`・`urlForApplication(toOpen: URL)`・`urlsForApplications(toOpen: URL)`)は、同じ関数の中で `frameworkURL` を呼んでいれば通す」と「`FileAccess` の任意の場所を作る・移す・写す・消す・書く口と、ゴミ箱へ送る `trash`・`trashNow` を、窓口の中(`Services/FileSystem/`)と保存データの窓口(`Services/Persistence/` ―― 文書の置き場とストアのファイル `RecordStoreFiles`)の外から呼んだら落とす」(calls.tsv。許す場所は 2 つの窓口のフォルダで決まっていて、機能ごとの一覧は持たない。ほかの所 ―― 書庫の形式の部品・Debug の制御口 ―― が作る・消すのは、`WorkFolder`・`TemporaryFile` の中に閉じた口だけ)を足す。同定の表の窓口のファイルの一覧(docs/16「同定の処置と記録の書き手」・scripts/ledger/identity.py)は、移した `MountTable`・`BookmarkResolution` の新しい場所に合わせ、窓口が返す同定の材料(`ItemInfo.node`・`ItemInfo.nameOnDisk`・`volumeIdentifier`・`bookmark`・`resolveBookmark`・`bookmarkRecordedPath`)を読む関数も、今の外部シンボルと同じく `identity-dispositions.tsv` の処置(窓口 `Services/Identity/` か `除外:<区分>`)の対象にする |
+| 8 | 漏れを止める: 台帳の検査(scripts/ledger/check.py)に「層 FS・VOL・TRASH の外部シンボル、またはファイル操作を持つパッケージの関数を、`qooViewer/Services/FileSystem/` の外のアプリのコードが参照したら落とす(暗黙にファイルへ触る URL の口も同じ)。ただし窓口の読み手を受け取れず URL でしか開けない枠組み(PDFKit の `PDFDocument`・AVFoundation・QuickLook のサムネイルとプレビュー・NSWorkspace のファイルの口 3 つ `icon(forFile:)`・`urlForApplication(toOpen: URL)`・`urlsForApplications(toOpen: URL)`、書かせる ZIPFoundation の `.create` と CGPDFContext)は、同じ関数の中で `frameworkURL` を呼んでいれば通す(書庫のパッケージ・CGPDF・ImageIO は読み手を受け取れるので URL で開かせない ―― 表 2 の 17)」と「`FileAccess` の任意の場所を作る・移す・写す・消す・書く口と、ゴミ箱へ送る `trash`・`trashNow` を、窓口の中(`Services/FileSystem/`)と保存データの窓口(`Services/Persistence/` ―― 文書の置き場とストアのファイル `RecordStoreFiles`)の外から呼んだら落とす」(calls.tsv。許す場所は 2 つの窓口のフォルダで決まっていて、機能ごとの一覧は持たない。ほかの所 ―― 書庫の形式の部品・Debug の制御口 ―― が作る・消すのは、`WorkFolder`・`TemporaryFile` の中に閉じた口だけ)を足す。同定の表の窓口のファイルの一覧(docs/16「同定の処置と記録の書き手」・scripts/ledger/identity.py)は、移した `MountTable`・`BookmarkResolution` の新しい場所に合わせ、窓口が返す同定の材料(`ItemInfo.node`・`ItemInfo.nameOnDisk`・`volumeIdentifier`・`bookmark`・`resolveBookmark`・`bookmarkRecordedPath`)を読む関数も、今の外部シンボルと同じく `identity-dispositions.tsv` の処置(窓口 `Services/Identity/` か `除外:<区分>`)の対象にする |
 | 9 | 計画は 1 つで、段は操作の種類ごとの 6 つ(依頼者 2026-12-17。差分は合わせて 1 万行前後の見込み ―― 移す部品 5,854 行・書き換える呼び出し約 1,180 か所(アプリ 213 ファイル)・テスト 415 か所(56 ファイル))。どの段も、窓口の口とその呼び出し元を同じ段で移し(口だけを先に入れない)、段の終わりに全体のテストを通す。メインの外へ移す表 2 の行は、その操作を移す段に入れる。合意は計画全体で 1 回で、段の中で表 2 に無い変化が見つかったら止めて伺う: 段 1 実行の場(`FileIO`・`Cancellation`・`DocumentFolder.onMainThread` → `FileSystem.run`・取っ手・`onCurrentThread`。`FileIO` の 349 か所。表 2 の 6・7)、段 2 ボリューム(`MountTable`・種類の分岐 30 関数・マウントの知らせ 15 か所・取り外し。226 か所。表 2 の 4・10・11。ボリュームへ問い合わせる `volumeDetails` と取っ手のメソッドにする `volumeIdentifier` は、呼ぶ所が項目の情報と同じ関数の中なので段 4 ―― 表 7)、段 3 許可(ブックマークの作成と解決・セキュリティスコープ 51 関数・`SecurityScopedHandoff`。表 2 の 2 の `FolderAccessStore.add`)、段 4 読む側(項目の情報・一覧・読む・枠組みに渡す URL・リンク・拡張属性とタグ・見張り・`DirectoryBrowser`・読み込み層。表 2 の 2 の `ContentFingerprint`・3・5、表 1 の 10 の計測)、段 5 変える側(`FileItems`・書く・作る・移す・写す・消す・ゴミ箱・一時の場所・書き出しの置き方)、段 6 漏れを止める(台帳の検査 ―― 移し終えるまで落ち続けるので最後 ―― と、表 2 の「仕様の行」に出る文書の全部と FileIO・MountTable・onMainThread を書いている文書: docs/03・docs/04・docs/06・docs/08・docs/10・docs/15・docs/16、.claude/rules/ の concurrency-io-sandbox-localization.md・book-loading-and-pages.md・persistence-and-saved-data.md・home-collections-file-browser.md、CLAUDE.md の FileIO の 1 行。表 2 に行を足したらここも足す)。段 2〜5 で口を取っ手へ移したときにコンパイラが出す「閉包の外からの止まりうる口の呼び出し」は、表 2 の行と照らし、無いものは止めて表 2 に足して伺う |
 | 10 | 前後を同じテスト(1 万項目)で測り、結果をその段のコミットメッセージに書く(CLAUDE.md「メインで走る量・保存データの読み書きの回数や仕方を変える差分は測る」): 段 1 の実行の場(1 万回の投入の時間とスレッドの数)・メインから外す所(表 2 の 2〜7 ―― メインで費やす時間の前後)・起動の読み込み(表 2 の 6 ―― 起動から最初の窓までの時間と、規則・下書きが読めるまでの時間)・一覧と項目の情報の読み方(表 4 の 一覧・項目の情報)・読み込み層を通す読み(表 2 の 9) |
 | 11 | 範囲の外(表 7): パッケージの中の実装、XPC サービス(NetworkVolumeConnector のマウント)、ファイルに触らない NSWorkspace の口(開く・Finder で表示・種類のアイコン `icon(for: UTType)`・既定のアプリの設定)と QuickLook のパネル。テストは範囲の中: 吸収する部品を使う既存のテスト 44 ファイル 202 か所(一時的に deprecated を付けて組んだコンパイラの警告から、触る所の一覧へ入れた)は窓口の口へ移す。テストの準備(フィクスチャを作る)の FileManager は今のまま |
@@ -20,8 +20,8 @@
 
 | 番号 | main | 後 | 影響先(画面・ファイル・保存データ・作り直せるデータ) | 出る場所 | 仕様の行(docs・MANUAL) |
 |---|---|---|---|---|---|
-| 1 | コードの量(247da6e3 から --count で数える) | 見込み: 窓口は増える(口 40 前後と型 10 前後)。減るのは機能側の重複 ―― 一覧の組み立て 24 ファイル・項目の情報の取り出し 70 ファイル・スコープの開閉の組 37 関数・マウントの知らせの購読 15 か所・ネットワークかの分岐 30 関数。差は実装の後に --count で実測してここへ書き、行・型・func のどれかが増えたら止めて伺う。**段 1 の実測(247da6e3 から、アプリのコード、コメントを除く): 行 +627 −479 = +148・型の宣言 +11 −3 = +8・func +25 −18 = +7** ―― 増えたのは、窓口の型(`Urgency`・`Reach`・`FileAccess`・`Grant`)と、表 2 の 6・7 でメインの外へ移した読み込みを待つ所(規則の読み終わり・アプリの規則を待つ口・起動の仕事の順・表紙の下ごしらえ・終了の片付けの上限)。依頼者が了承(2026-12-17「よい」)。**段 2 の実測(f5f89db2 から): 行 +599 −579 = +20・型の宣言 +7 −2 = +5・func +72 −67 = +5** ―― 増えたのは窓口の型(`VolumeTable`・`VolumeInfo`・`VolumeTraits`・`VolumeLocation`・`VolumeChange`・`VolumeNotices`)と、表示名をメインの外で読んで持つ所(`readVolumeNames`・`noteNamesChanged`・`prepareAtLaunch`)。減ったのは購読 15 か所の NSWorkspace の組み立てと外し方。依頼者が了承(2026-12-17「了承する」)。**段 3 の実測(554e91e0 から): 行 +515 −423 = +92・型の宣言 +5 −3 = +2・func +44 −40 = +4**(実機の確かめのために Debug の制御口へ足した `folderAccess`・`collectionSync`・`createCollection` の `syncFolder` の 29 行を含む。了承の後に足したので改めて伺い、残すと決まった ―― 2026-12-17「A」) ―― 増えたのは窓口の値の型(`BookmarkUse`・`BookmarkPurpose`・`BookmarkProblem`・`ResolvedBookmark`・`AccessScope`)・いくつかの URL を 1 つの値で開く `beginAccess([URL])`・失敗の理由の見分けの置き場。減ったのは `BookmarkResolution`・`SecurityScopedHandoff`・ローカルの許可だけをメインで解決する分岐・名前をメインで作る予備・自動登録フォルダの行の自前の直列キュー・スコープの開閉の組。依頼者が了承(2026-12-17「了承する」) | 無し | 無し | 無し |
-| 2 | メインアクターの上で、ボリュームを問わず同期にファイルシステムへ触る 2 関数(2026-12-17、台帳の行の外側の閉包・宣言を辿って洗い出し、読んで確かめた。ローカルだけで触る 3 か所は表 2 の 3〜5): `FolderAccessStore.add(url:)` のブックマークの作成(フォルダを選ぶ・落とす 13 か所から)・`ContentFingerprint.current(for:)` の手がかりの無い本の取り直し(Debug で fault を出す落ち方)。この洗い出しは台帳の行の上だけなので、ほかの関数から呼ぶ同期の補助(`FileBrowserNameEditing` の `itemExists(at:)` のような形)は段 2〜5 のコンパイラの一覧で揃う | `FileSystem.run` の上で行い、結果を待ってから続ける(表 1 の 6)。`add(url:)` は async になり、呼ぶ所は待ってから次へ進む | 画面(フォルダの許可を足した直後の一覧の出方) | ファイルブラウザ・サイドパネル・ホームの自動登録フォルダ・スマートライブラリ・自動リネームの設定・アクセス権の設定でフォルダを選んだ・落とした直後 | docs/10-sandbox-and-security.md:18、docs/10-sandbox-and-security.md:78 |
+| 1 | コードの量(247da6e3 から --count で数える) | 見込み: 窓口は増える(口 40 前後と型 10 前後)。減るのは機能側の重複 ―― 一覧の組み立て 24 ファイル・項目の情報の取り出し 70 ファイル・スコープの開閉の組 37 関数・マウントの知らせの購読 15 か所・ネットワークかの分岐 30 関数。差は実装の後に --count で実測してここへ書き、行・型・func のどれかが増えたら止めて伺う。**段 1 の実測(247da6e3 から、アプリのコード、コメントを除く): 行 +627 −479 = +148・型の宣言 +11 −3 = +8・func +25 −18 = +7** ―― 増えたのは、窓口の型(`Urgency`・`Reach`・`FileAccess`・`Grant`)と、表 2 の 6・7 でメインの外へ移した読み込みを待つ所(規則の読み終わり・アプリの規則を待つ口・起動の仕事の順・表紙の下ごしらえ・終了の片付けの上限)。依頼者が了承(2026-12-17「よい」)。**段 2 の実測(f5f89db2 から): 行 +599 −579 = +20・型の宣言 +7 −2 = +5・func +72 −67 = +5** ―― 増えたのは窓口の型(`VolumeTable`・`VolumeInfo`・`VolumeTraits`・`VolumeLocation`・`VolumeChange`・`VolumeNotices`)と、表示名をメインの外で読んで持つ所(`readVolumeNames`・`noteNamesChanged`・`prepareAtLaunch`)。減ったのは購読 15 か所の NSWorkspace の組み立てと外し方。依頼者が了承(2026-12-17「了承する」)。**段 3 の実測(554e91e0 から): 行 +515 −423 = +92・型の宣言 +5 −3 = +2・func +44 −40 = +4**(実機の確かめのために Debug の制御口へ足した `folderAccess`・`collectionSync`・`createCollection` の `syncFolder` の 29 行を含む。了承の後に足したので改めて伺い、残すと決まった ―― 2026-12-17「A」) ―― 増えたのは窓口の値の型(`BookmarkUse`・`BookmarkPurpose`・`BookmarkProblem`・`ResolvedBookmark`・`AccessScope`)・いくつかの URL を 1 つの値で開く `beginAccess([URL])`・失敗の理由の見分けの置き場。減ったのは `BookmarkResolution`・`SecurityScopedHandoff`・ローカルの許可だけをメインで解決する分岐・名前をメインで作る予備・自動登録フォルダの行の自前の直列キュー・スコープの開閉の組。依頼者が了承(2026-12-17「了承する」)。**段 4 の実測(afb452d5 から、未コミットの全体): 行 +2239 −1569 = +670・型の宣言 +19 −7 = +12・func +208 −163 = +45** ―― 窓口(Services/FileSystem/)が +719 行・func +43(新しい ItemInfo.swift +256 ―― 情報の口と値の型 `ItemInfo`・`ItemKind`・`ItemFlags`・`ItemTimestamp`・`ItemFields`・`ItemProblem`、Listing.swift +212 ―― 一覧と走査の口、今の 3 つの読み方 readdir・contentsOfDirectory・enumerator を選ぶ所と `ListOptions`・`ListedItem`・`ListVisit`、ReadableFile.swift +130 ―― 手元のファイルの読み手、FileAccess.swift +58 ―― read・中身が手元に無いかの判定)。機能側は −49 行・func +2(項目ごとの resourceValues・enumerator・attributesOfItem・lstat の組み立てが窓口の呼び出しに置き換わった分。`NetworkVolumeReading.swift` −85・`BookThumbnailer` −45 ほか)。依頼者が了承(2026-12-17「了承する」)。**了承の後の点検で +32 行・型 +1・func +3(計 行 +702・型 +13・func +48)**: 計測で見つけた遅さの直し(一覧が種類と欄を 1 回の問い合わせで読む `PrefetchedReading`・`resourceValues` の欄を写す `fill` を `info` から分けた)と、空き容量を重い問い合わせとして `volumeDetails` から分けた `availableCapacity`(取っ手の口と、読み込み層が使う static の口)、タグの編集の書けるかを `info` で。依頼者が了承(2026-12-18「了承する」) | 無し | 無し | 無し |
+| 2 | メインアクターの上で、ボリュームを問わず同期にファイルシステムへ触る 2 関数(2026-12-17、台帳の行の外側の閉包・宣言を辿って洗い出し、読んで確かめた。ローカルだけで触る 3 か所は表 2 の 3〜5): `FolderAccessStore.add(url:)` のブックマークの作成(フォルダを選ぶ・落とす 13 か所から)・`ContentFingerprint.current(for:)` の手がかりの無い本の取り直し(Debug で fault を出す落ち方)。この洗い出しは台帳の行の上だけなので、ほかの関数から呼ぶ同期の補助(`FileBrowserNameEditing` の `itemExists(at:)` のような形)は段 2〜5 のコンパイラの一覧で揃う | `add(url:)` は `FileSystem.run` の上で行い、結果を待ってから続ける(表 1 の 6。async になり、呼ぶ所は待ってから次へ進む)。`ContentFingerprint.current(for:)` は表 2 の 16・19 と同じ形に改めた(2026-12-17、依頼者「よい」 ―― 待つ形では同期のレイアウトの書き込み 15 か所とビューアの開く処理が async になり、書く順番が変わりうるため): 事実の無い本では指紋を作らず(nil。fault の記録は残す)、記録しない・照合は差し替えなし(指紋の仕組みを入れる前の行と同じ扱い。日時の無い指紋を記録すると、次に事実を持って開いたときに差し替えと誤って判定する) | 画面(フォルダの許可を足した直後の一覧の出方) | ファイルブラウザ・サイドパネル・ホームの自動登録フォルダ・スマートライブラリ・自動リネームの設定・アクセス権の設定でフォルダを選んだ・落とした直後 | docs/10-sandbox-and-security.md:18、docs/10-sandbox-and-security.md:78 |
 | 3 | ファイルブラウザで名前の編集を始める直前に、項目がまだディスクにあるかを、ローカルのボリュームではメインで lstat して確かめる(ネットワークでは確かめない) | 確かめを `FileSystem.run` で行い、答えが来てから編集を始める(来る前に一覧が変わった・ほかの操作が入ったら始めない ―― 今の `canBegin` の残りの条件を答えの後にもう一度見る)。ネットワークのボリュームでも同じく確かめる(待つのはメインではないので、応答しない共有では編集が始まらないだけ) | 画面(名前の欄が開くまでの間) | ファイルブラウザのリスト・アイコン表示の名前の変更(クリック・Return・メニュー) | docs/15-file-browser.md:1392、docs/15-file-browser.md:1515 |
 | 4 | パスバーの根の表示名(「Macintosh HD」など)を、ローカルのボリュームではメインで問い合わせる(ネットワークでは綴りの名前) | 窓口がボリュームの表示名をメインの外で読んで持ち(マウント・取り外し・改名の知らせのたびに読み直す)、パスバーはそれを使う。読み終える前(起動の直後・繋いだ直後)は今のネットワークと同じく綴りの名前。ネットワークのボリュームも読めた名前を出す | 画面(パスバーの最初の成分・ウインドウのタイトルの起動ボリュームの名前・ファイルブラウザの「コンピュータ」の一覧のボリュームの名前 ―― 一覧もネットワークのボリュームは今は綴りの名前で、読めた表示名に変わる。2026-12-17 の段 2 で、一覧が同じ出どころを使うので足した。依頼者が了承 ―― 同日「了承する」) | ファイルブラウザのパスバー・ウインドウのタイトル(`WindowTitle.startupVolumeName`)・「コンピュータ」の一覧(`FileBrowserListing.volumeEntries`) | docs/15-file-browser.md:19 |
 | 5 | 保存データの読み込みで、パスだけのフォルダの設定(よく使う項目・スマートライブラリの対象・自動リネームの対象)を、繋がっているローカルのボリュームではメインで有無を確かめ、無いものを落とす | 有無の確かめを `FileSystem.run` で行う(落とす決まりは今のまま。ネットワークのボリュームは今と同じく確かめずに入れる) | 保存データ(落とす設定は今と同じ) | 保存データの読み込み | docs/08-export-and-import.md:319 |
@@ -31,17 +31,20 @@
 | 9 | 動画の寸法・種類の嗅ぎ分け・写した後の確かめの 4 か所は、ネットワークのボリュームでも素の `FileHandle` で読む | ほかの読み込み(書庫・PDF)と同じく、止まりうるボリュームでは読み込み層を通す(読んだ範囲が一時の写しに入り、同じ範囲の読み直しは手元から) | 作り直せるデータ(一時の写し。終わったら消える) | ファイルブラウザのネットワークのボリュームの動画のアイコン・写した後の確かめ | .claude/rules/book-loading-and-pages.md の Network volumes の段落(書庫・PDF だけを挙げている) |
 | 10 | サイドパネルのボリュームの一覧の顔ぶれは `mountedVolumeURLs(options: .skipHiddenVolumes)`、ファイルブラウザのツリーは MNT_DONTBROWSE で絞る | どちらも MNT_DONTBROWSE で絞る。2 つの答えが違うボリュームがあるかは実装の中のテスト(使い捨てボリューム・今の機械の一覧)で比べ、違えば止めて伺う。**段 2 の結果: 今の機械の一覧(3 件)と使い捨てボリューム(-nobrowse で付けるので両方とも出さない)で同じ ―― 見た目は変わらない** | 画面(サイドパネルのボリュームの一覧) | サイドパネル | docs/15-file-browser.md:19 |
 | 11 | サイドパネルのボリュームの名前は `volumeName`、ほかの所(パスバー・ウインドウのタイトル・ファイルブラウザの一覧)は表示名 `volumeLocalizedName` | どれも表示名。**段 2 で読んで分かったこと: サイドパネルは `volumeName` を先読みの鍵に渡すだけで、出す名前は項目ごとの `localizedName`(`DirectoryBrowser.makeEntry`)なので、今も表示名。見た目は変わらない**(先読みの鍵は顔ぶれを `browsable` にしたので無くなった) | 無し(上の「後」) | サイドパネル | docs/15-file-browser.md:19 |
-| 12 | 読み込み層が「空きが 1 GB を切ったら取り寄せをやめる」に使う空き容量は `volumeAvailableCapacity`、ほかの所(書き出し・ファイル操作の下調べ・ストア)は `volumeAvailableCapacityForImportantUsage` | どれも利用者のデータを置ける量(`ForImportantUsage`、取れなければ `volumeAvailableCapacity`) | 作り直せるデータ(取り寄せをやめる時期 ―― 消してよい領域を空きに数えるぶん、遅くまで取り寄せる) | ネットワークのボリュームの本を開いている間 | .claude/rules/book-loading-and-pages.md の Network volumes の段落 |
+| 12 | 空き容量の読み方が所ごとに違う: 読み込み層(1 GB 残す確かめ)は `volumeAvailableCapacity`(と statfs)、書き出しは素の値を先に(ForImportantUsage が数十 MB を返し 2.52 TB 空いているのに誤警告した利用者の報告)、ファイル操作の下調べは ForImportantUsage が 0 より大きければそれ(小さなボリュームで 0 を返す実測)、ストアの判定は ForImportantUsage だけ | どこも 2 つの値の大きい方(2026-12-17 段 4 で依頼者が了承 ―― 計画の「ForImportantUsage に揃える」は書き出しの誤警告を戻すので改めた)。**ただし読み込み層の裏の取り寄せを止める確かめは statfs のまま**(2026-12-18、依頼者「A」: 大きい方の問い合わせは 1 回 約 15 ms で、2 MB ごとに錠の中で呼ぶと前景の読みを待たせる。本を開くときの確かめ ―― 1 冊に 1 回 ―― は大きい方)。今より断りやすくなる所は無い | 作り直せるデータ(取り寄せをやめる時期)と画面(空き容量不足の確認が出る境目 ―― ForImportantUsage が素の値より小さいボリュームでだけ、今より遅くまで続ける) | ネットワークのボリュームの本を開いている間・書き出し・ファイル操作・起動時のストアの判定 | .claude/rules/book-loading-and-pages.md の Network volumes の段落 |
 | 13 | ファイルブラウザは、ネットワークのボリューム上のフォルダを見張らない(自動登録フォルダは見張る) | ファイルブラウザも見張る(作るのは待たない)。FileBrowserState.swift:1658 のコメントは「FSEvents はネットワークでは飛ばない」とするので、その通りなら見た目は変わらない(今と同じくアクティブにしたときとボリュームの着脱で読み直す)。この Mac からの変更で知らせが届くなら、その分だけ一覧が早く変わる。どちらかは段 4 で使い捨ての共有で確かめ、ここへ書く | 画面(一覧の出方) | ファイルブラウザ | docs/15-file-browser.md:19 |
 | 14 | ビューアの画像の保存(1 ページ・見開き)、保存データの書き出し、メタデータの規則の書き出しは、保存パネルで選んだ場所へ `Data.write(.atomic)` で直に書く。置いたことを変化の知らせで出さない | 窓口の一時の場所(保存パネルで選んだファイル 1 つの許可で書ける、置き換え用のフォルダ ―― 今の表紙の書き出しと同じ場所)で書き上げてから `FileItems.place` で置き、変化の知らせを出す(開いているファイルブラウザ・サイドパネルの一覧にすぐ出る)。同じ名前があるときは保存パネルで「置き換える」を選んだ後なので、今と同じく置き換える | 画面(一覧の出方) | ビューアの画像の保存・設定の保存データの書き出し・規則の編集の書き出し | docs/08-export-and-import.md:335 |
 | 15 | 許可したフォルダ(設定 ▸ アクセス権)のブックマークを、起動時・ボリュームの着脱の知らせ・アプリの中での許可したフォルダの名前の変更のたびに開き直すとき、ローカルのボリュームの上のものはメインでその場で解決する(ネットワークの上のものは `FileSystem.run`)。2026-12-17 の段 3 で見つけた(表 2 の 2 の洗い出しの外) | ローカルのものも `FileSystem.run` で 1 件ずつ解決し、開けたら `accessGained` を送る。解決の済む前に許可を読む所は、ネットワークの許可について以前から使っていた口で待つ・やり直す(起動時の掃除と「同じフォルダの本」は `waitForPendingResolutions`、自動登録フォルダの走査とスマートライブラリは `accessGained`、自動リネームは `objectWillChange`、ファイルブラウザの案内は `accessChanged`)。同期フォルダの様子(`syncFolderIsAccessible`)はこの口の外だったので、`accessGained` で同期しているコレクションの実在確認をやり直す(照合で見つけた。ネットワークの許可でも同じく直る)。依頼者が案 A を選んだ(2026-12-17「A」) | 画面(起動の直後・名前の変更の直後の数 ms、許可のフォルダが「解決中」) | 設定 ▸ アクセス権の一覧・ファイルブラウザの「アクセスを許可…」の案内・自動登録フォルダ・スマートライブラリ・自動リネーム | docs/10-sandbox-and-security.md:18 |
 | 16 | 保存データの行に添えるブックマーク(`MangaBook.recordBookmarkData`)は、本を開いたときの事実(`sourceFacts`)を持たない本(テストが直接組んだ本・事実を落とした不具合。Debug で fault を出す)ではメインでその場で作る。2026-12-17 の段 3 で見つけた(表 2 の 2 の洗い出しの外) | 作らない(nil。fault の記録は残す)。行の記録は手がかりが足りないと判定され(`BookRowAnchors.isIncomplete`)、本を開いたときなどに後から足される。依頼者が案 A を選んだ(2026-12-17「A」) | 保存データ(不具合のときだけ、行の記録にブックマークが付くのが後になる。普段の使い方では変わらない) | しおり・レイアウト・メタデータの行を作るとき | .claude/rules/concurrency-io-sandbox-localization.md の「Saved-data rows get their identifier, fingerprint and bookmark from `MangaBook.sourceFacts`」 |
+| 17 | 手元のボリュームの 7z・rar はパッケージに、PDF は CoreGraphics に、画像の寸法とサムネイルは ImageIO に、場所(URL)を渡して直接読ませる(ネットワーク上の書庫・PDF だけ読み込み層の読み手を渡す。zip は手元でも自前の読み手)。手元の rar は読みの失敗を書庫の終わりとみなされても気づかない(`ReadFailureLog` はネットワーク上だけ) | ボリュームを問わず、窓口の読み手(`ReadableFile`)を渡して読ませる(手元は pread、ネットワークは読み込み層 ―― 窓口が選ぶ)。手元の rar の読みの失敗も、短い一覧ではなくエラーになる(ページの少ない本として開いて「中身が差し替わった本」と判断し、読書位置・ブックマークを消し、短い一覧を構造キャッシュに残すことが、手元でも起きなくなる ―― docs/04-book-loading.md:271)。ネットワーク上の画像(フォルダの本のページ・画像ファイル)の寸法とサムネイルも、書庫・PDF と同じ読み込み層(64KB の区切りで一時の写しへ読む。残りを裏で取り寄せない)を通る。読み手を受け取れない PDFKit(PDF の目次と Info)・QuickLook・AVFoundation・NSWorkspace のアイコンと開けるアプリだけは、今のまま場所を渡す(`frameworkURL`)。読むスレッドは今のまま(呼んだ側。ビューアは PageLoader の actor ―― 変えるのは別の計画) | 画面(速さ: 手元の 7z・rar・PDF は 120 ページ・約 360MB の合成の本で差 1% 未満・1 ページあたり 0.6 ms 以下 ―― 2026-12-17 の計測。画像は依頼者の判断で測らない)、保存データ(手元の rar の読書位置・ブックマークが読みの失敗で消えなくなる)、作り直せるデータ(手元の rar の構造キャッシュに短い一覧が残らなくなる。ネットワーク上の画像の寸法・サムネイルを読むとき一時の写しができる) | 手元の 7z・rar・PDF・フォルダの本・画像を開く所すべてと、ネットワーク上のフォルダの本・画像の寸法とサムネイル(ビューア・本の読み込み・サムネイル・表紙・展開・ComicInfo・本の中身のブラウザ・PDF の書き出しと確かめ・zip の書き終えの確かめ ―― 書き出しとファイルブラウザの圧縮。数える項目の数は ZIPFoundation と同じ、zipVerificationCountsWithOwnReader) | .claude/rules/book-loading-and-pages.md:32、docs/04-book-loading.md:240、docs/04-book-loading.md:271、docs/04-book-loading.md:277 |
+| 18 | 「このアプリで開く」のアプリの絵(このMac のアプリ)と、リンク・エイリアスに重ねる矢印のバッジ(システムの絵のファイル)を、メインの上で読む(アプリの絵はメニューを作るたびに未読なら、バッジは最初に使うときに 1 回) | どちらもメインの外(FileSystem の上)で読み、読み終えるまでは代わりを出す: アプリの絵は種類の絵(アプリが前面へ来て読み直す間は前の絵)、バッジは無し(バッジの無い種類の絵は覚えず、読み終えた後に引き直すとバッジ付き)。依頼者 2026-12-17「A」 | 画面(起動の直後に初めて開いた「このアプリで開く」で、アプリの絵が種類の絵のことがある。リンク・エイリアスのバッジが最初の一瞬付かないことがある) | ファイルブラウザ・ホームの右クリックの「このアプリで開く」、ファイルブラウザのリンク・エイリアスのアイコン | docs/13-history-and-known-limitations.md:59、docs/15-file-browser.md:1789 |
+| 19 | 保存データの行に添えるファイル識別子(`MangaBook.recordFileNodeIdentifier`)は、本を開いたときの事実(`sourceFacts`)を持たない本(テストが直接組んだ本・事実を落とした不具合。Debug で fault を出す)ではメインでその場で stat する。表 7 の先送り(段 3 の照合で見つけた)を段 4 で伺った | 作らない(nil。fault の記録は残す)。表 2 の 16 と同じ形。行の記録は手がかりが足りないと判定され(`BookRowAnchors.isIncomplete` は識別子の欠けも見る)、本を開いたときなどに後から足される。依頼者が案 A を選んだ(2026-12-17「よい」) | 保存データ(不具合のときだけ、行の記録に識別子が付くのが後になる。普段の使い方では変わらない) | しおり(EPUB の目次から作るもの)・レイアウト・メタデータの行を作るとき | .claude/rules/concurrency-io-sandbox-localization.md の「Saved-data rows get their identifier, fingerprint and bookmark from `MangaBook.sourceFacts`」 |
 
 ## 表 3 窓口の形
 
 | 口 | シグネチャ |
 |---|---|
-| FileSystem | `nonisolated enum FileSystem`。実行の場の口(`run`・`submit`・`withDeadline`・`onCurrentThread`)と、ボリュームへ読み書きしない static の口(表 1 の 6: `volume`・`volumes`・`volumeChanges`・`beginAccess`・`fileURL`)を持つ(`FileIO`・`MountTable` を吸収)。**ファイルへ同期に触るメソッドは、どの型のものも `borrowing FileAccess` を受け取る ―― 取っ手から返る値(`ReadableFile`・`WritableFile`・`TemporaryFile`・`WorkFolder`)も同じで、閉包の外では呼べない**(要求 Q41) |
+| FileSystem | `nonisolated enum FileSystem`。実行の場の口(`run`・`submit`・`withDeadline`・`onCurrentThread`)と、ボリュームへ読み書きしない static の口(表 1 の 6: `volume`・`volumes`・`volumeChanges`・`beginAccess`・`fileURL`)を持つ(`FileIO`・`MountTable` を吸収)。**ファイルへ同期に触るメソッドは、どの型のものも `borrowing FileAccess` を受け取る ―― 取っ手から返る値(`WritableFile`・`TemporaryFile`・`WorkFolder`)も同じで、閉包の外では呼べない**(要求 Q41)。**例外は読み手 `ReadableFile` だけ**: パッケージ・CoreGraphics・ImageIO が解凍・描画の途中で同期に呼ぶので取っ手を受け取れず、開くのも読むのも呼んだ側のスレッドで行う(`FileSystem.openForReading`。メインの上なら Debug で止める) |
 | run | `static func run<T: Sendable>(cancellation: Cancellation? = nil, urgency: Urgency = .userIsWaiting, touching: Reach = .anyVolume, _ body: @escaping @Sendable (borrowing FileAccess) throws -> T) async throws -> T` と、失敗しない `body` の版(今の `perform` の 3 つと `performInCacheLanes` を 1 つに。`Urgency` は待っている人がいるかの意味: `.userIsWaiting`・`.soon`(今使っているのは `.userInitiated` と `.utility` の 2 つだけ ―― 2026-12-17 の grep。窓口の中で写し、機能は GCD の型を持たない)。`Reach` は何に触るかの意味: `.anyVolume`(今の `perform` ―― 投入ごとに新しい直列の実行先)・`.appContainerOnly`(今の `performInCacheLanes` ―― 決まった 4 本の実行先)。どちらにするかは閉包が何に触るかで決める(今の選び方を写すのではない。触る先と今の選び方が食い違う所は段 1 で数えて表 7 に残す ―― 違いは同時に走る数だけで画面には出ない)) |
 | withDeadline | `static func withDeadline<T: Sendable>(_ limit: Duration, _ operation: @escaping @Sendable () async throws -> T) async throws -> T`(今の `FileIO.withDeadline` をそのまま移す。今 41 か所のうち、ファイルに触らない async の仕事 ―― ページの絵の取り出し・ほかのタスクの終わり・メインアクターの仕事・ゴミ箱へ送る ―― を待つ所があるので、`run` の引数にはしない) |
 | submit | `static func submit(urgency: Urgency = .userIsWaiting, _ body: @escaping @Sendable (borrowing FileAccess) -> Void)`(結果を待たずに投げるだけ。今の `FileIO.submit` を直に使う 2 か所 ―― 文書の `saveLatest`・表紙の元画像の削除 ―― は待たないことを前提にしている) |
@@ -62,16 +65,15 @@
 | recoverAtLaunch | `static func recoverAtLaunch() async -> [RecoveryOutcome]`(今の `ReplaceBackupRecovery.runAtLaunch()` の戻す手順。今と同じくメインの外で行い、戻した結果を返す。アラートと文言は QooViewerApp の側に残し、今と同じ時に出す) |
 | place | `func place(_ finished: URL, at destination: URL) async throws`(書き上げた一時ファイルを宛先へ置く。今の `placeExportedFile` と、`ShelfCoverArchive.write` の同じ形の自前の置き方) |
 | info | `func info(_ url: URL, followingLinks: Bool, _ fields: ItemFields) -> Result<ItemInfo, ItemProblem>`(欄ごとに今と同じ API で読む: 種類・パッケージ・エイリアス・隠し項目(`isHidden` ―― 点で始まる名前と UF_HIDDEN)・表示名・大きさ・日時は渡された `url` の `resourceValues`(URL の持つ値の写しの扱いも今と同じ)、`followingLinks: false` の有無・番号・フラグは `lstat`、`true` は `stat`、読めるか・書けるかは `access`。stat・lstat・resourceValues・fileExists・attributesOfItem・access を 1 つの入口に) |
-| ItemInfo | `struct ItemInfo: Sendable, Equatable { kind: ItemKind(file・folder・package・symbolicLink・alias・other); size; totalSize; allocatedSize; created; modified; added; statusChanged; flags: ItemFlags(hidden・immutable・dataless・appendOnly); node: FileNodeIdentifier?; isReadable; isWritable; isTraversable; permissionsAllowWriting; localizedName; nameOnDisk; typeDescription }`。`ItemFields` で読む欄を選ぶ(読まない欄は nil)。`totalSize` は Finder と同じ大きさ(今の `totalFileSize` ―― 一覧・インスペクタ・自動登録フォルダが使う)、`allocatedSize` はディスクの使用量(今の `totalFileAllocatedSize`、取れなければ `fileAllocatedSize`)、`added` は追加日(スマートライブラリ)、`isTraversable` は中へ入れるか(今の access の X_OK)、`permissionsAllowWriting` は権限の設定(所有者・グループ・その他のビット)だけで見て書けるか ―― サンドボックスが断っているのかを `isWritable` と比べて知る(今の `posixModeAllowsWrite`、ゴミ箱から戻すときに尋ねるかの判定)、`nameOnDisk` はディスクに書かれた綴り(同定の `onDiskSpelling`)、`typeDescription` は種類の説明(一覧の「種類」の列) |
+| ItemInfo | `struct ItemInfo: Sendable, Equatable { kind: ItemKind(file・folder・package・symbolicLink・alias・other); size; totalSize; allocatedSize; created; modified; added; statusChanged; flags: ItemFlags(hidden・immutable・dataless・appendOnly); node: FileNodeIdentifier?; isReadable; isWritable; isTraversable; permissionsAllowWriting; localizedName; nameOnDisk; typeDescription }`。`ItemFields` で読む欄を選ぶ(読まない欄は nil)。**実装した形(段 4)**: 種類は `ItemKind`(file・folder・symbolicLink・other ―― パッケージ・エイリアスは `isPackage`・`isAlias` の欄)、番号は `inode`・`device`(識別子への組み立ては同定の層 `FileNodeIdentifier`)、stat の日時は `modifiedStamp`・`createdStamp`・`statusChangedStamp`(`ItemTimestamp` ―― 秒とナノ秒。`date` は `attributesOfItem` とビットまで同じ式)、resourceValues の日時は `created`・`modified`・`added`、`fileSize`、ボリュームの UUID `volumeUUID`(欄 `.volume` ―― 同定の層が読む)。`totalSize` は Finder と同じ大きさ(今の `totalFileSize` ―― 一覧・インスペクタ・自動登録フォルダが使う)、`allocatedSize` はディスクの使用量(今の `totalFileAllocatedSize`、取れなければ `fileAllocatedSize`)、`added` は追加日(スマートライブラリ)、`isTraversable` は中へ入れるか(今の access の X_OK)、`permissionsAllowWriting` は権限の設定(所有者・グループ・その他のビット)だけで見て書けるか ―― サンドボックスが断っているのかを `isWritable` と比べて知る(今の `posixModeAllowsWrite`、ゴミ箱から戻すときに尋ねるかの判定)、`nameOnDisk` はディスクに書かれた綴り(同定の `onDiskSpelling`)、`typeDescription` は種類の説明(一覧の「種類」の列) |
 | ItemProblem | `enum ItemProblem: Error, Sendable { case notFound, notPermitted, exists, noSpace, readOnlyVolume, nameTooLong, tooLarge, inUse, notSupported, tooManyLinks, invalid, ioError, timedOut(seconds: Double), other(message: String) }`(呼んだ操作の失敗の事実だけ。**取っ手の口(`FileAccess` と取っ手から返る値)は失敗をこの型で投げる**(`throws(ItemProblem)`)。利用者の項目の操作(`FileItems`)は今と同じく項目の URL を持つ `FileOperationError` を投げ、その中の失敗の理由がこの型(今の `posixFailure(item:errnoCode:)` の errno の代わり)。ブックマークの解決は `BookmarkProblem`。今 機能が errno・NSError の番号で分けている所(ENOENT・ENOTDIR → notFound、EACCES・EPERM → notPermitted、EEXIST → exists、ENOSPC・EDQUOT → noSpace、EROFS → readOnlyVolume、ENAMETOOLONG → nameTooLong、EFBIG → tooLarge、ENOTEMPTY・EBUSY → inUse、ENOTSUP → notSupported、ELOOP → tooManyLinks、EINVAL → invalid、EIO → ioError、ETIMEDOUT → timedOut ―― 機能が分けている番号。失敗の文言 `PosixFailure.reason` の分け方も含めて 2026-12-17 に grep と読みで確かめた)を窓口が 1 か所で写す。`other` は利用者に見せる・記録に残す文だけ。項目が消えたのか・ボリュームが繋がっていないのか・移ったのかの判定は同定の窓口 `ItemStatus` のまま) |
 | setInfo | `func setInfo(_ url: URL, _ change: ItemInfoChange, followingLinks: Bool) throws`(日時・ロック(変更不可の印)・アクセス権・タグの名前(今の `FinderTagStore` が空のタグを `NSURL` の `tagNames` で書く 1 か所)。setAttributes・chmod・lchflags・setResourceValues を 1 つに ―― 今の `setLocked`・`liftWriteProtection`・`ArchiveExtractor` の chmod と日時。`followingLinks` は「項目そのものか、リンクの先か」の意味で機能が選ぶ ―― 今の所の意味はどれも、ロックは項目そのもの(lchflags)、アクセス権・日時はリンクの先(chmod・setAttributes)。どの API になるかは窓口が決める) |
 | list | `func list(_ folder: URL, _ options: ListOptions, _ fields: ItemFields) throws -> [ListedItem]` |
 | forEachItem | `func forEachItem(in folder: URL, _ options: ListOptions, _ fields: ItemFields, _ visit: (ListedItem) -> ListVisit) throws`(下の階層までの走査。`ListVisit`: `.continue`・`.skipDescendants`・`.stop`。区切りごとに `Cancellation` を見る) |
-| ListOptions | `struct ListOptions { var descends: Bool; var includesHidden: Bool; var descendsIntoPackages: Bool; var includesSystemCompanions: Bool; var childFailure: ChildFailure }`(`ChildFailure`: `.skip`(今の enumerator ―― 子の失敗は飛ばし、根の失敗だけ投げる)・`.fail`(今の contentsOfDirectory ―― 1 つでも失敗なら投げる))。`includesSystemCompanions` は「システムが他のボリュームで作る付属の項目(名前が `._` で始まるもの)も、ディスクにあるとおりに数える」の意味(フォルダが空かの確かめ・併合が使う。どのファイルシステムで出るかは機能は知らない)。窓口の中の API は次の順で一意に決まる: `includesSystemCompanions` なら `readdir`(今の 4 か所)、そうでなく `childFailure` が `.fail` なら `contentsOfDirectory`(1 階層のみ。今の 11 か所)、それ以外は `enumerator`(1 階層でも `.skipsSubdirectoryDescendants` ―― 今のファイルブラウザ・ボリュームの中・本の判定が、速さ・途中で打ち切れること・根の失敗を拾うことのために選んでいる) |
+| ListOptions | `struct ListOptions { var descends: Bool; var includesHidden: Bool; var descendsIntoPackages: Bool; var includesSystemCompanions: Bool; var childFailure: ChildFailure }`(`ChildFailure`: `.skip`(今の enumerator ―― 子の失敗は飛ばし、根の失敗だけ投げる)・`.fail`(今の contentsOfDirectory ―― 1 つでも失敗なら投げる))。**実装した形(段 4)**: 種類で絞る `kinds: Set<ItemKind>?` を足した(今の一覧のうちフォルダだけを読む所)。一覧の項目は `ListedItem { url; info; name }`。一覧の失敗の文は今のまま(`listingProblem(from:)` ―― 「無い」「許可が無い」だけを名前で分け、ほかは Foundation の文 `.other(message:)`)。中身が手元に無いかは取っ手の `isDataless(_:)`・`treeContainsDataless(_:)`。`includesSystemCompanions` は「システムが他のボリュームで作る付属の項目(名前が `._` で始まるもの)も、ディスクにあるとおりに数える」の意味(フォルダが空かの確かめ・併合が使う。どのファイルシステムで出るかは機能は知らない)。窓口の中の API は次の順で一意に決まる: `includesSystemCompanions` なら `readdir`(今の 4 か所)、そうでなく `childFailure` が `.fail` なら `contentsOfDirectory`(1 階層のみ。今の 11 か所)、それ以外は `enumerator`(1 階層でも `.skipsSubdirectoryDescendants` ―― 今のファイルブラウザ・ボリュームの中・本の判定が、速さ・途中で打ち切れること・根の失敗を拾うことのために選んでいる) |
 | read | `func read(_ url: URL, range: Range<UInt64>? = nil) throws -> Data`(写像しない ―― 今の 12 か所と同じ。写像して読むのは文書の窓口が置き場の種類で決める: 表紙の元画像の置き場だけ ―― 今 `mapped: true` で読む 3 か所はどれもそこ。機能は写像を選ばない) |
-| openForReading | `func openForReading(_ url: URL, expectsToReadAll: Bool = false) throws -> ReadableFile`(`ReadableFile`: `size`・`read(at:count:using:)`、読み込み層・書庫のパッケージ・CGPDF へ渡す読み手 `positionalReader`・`dataProvider()`(呼ばれるたびに読む ―― 今の `RandomAccessSource` と同じく、渡した先の枠組みが読むのは `run` の閉包の中だけ。パッケージが呼ぶので取っ手を受け取れず、コンパイラでは止められない。Debug ではメインの上で読んだら止める ―― 今の `DocumentFolder.requireOffMain` と同じ形)。止まりうるボリュームなら読み込み層、手元なら pread を窓口が選ぶ ―― 機能はボリュームの種類を知らない。今ネットワーク上でも素の `FileHandle` で読む 4 か所もこれに揃う(表 2 の 9)。`expectsToReadAll` は「始めから終わりまで読み進める見込みがある」の意味の引数(今の `stagesWholeFile`。頁をめくる画面とレイアウトの編集が渡す)。止まりうるボリュームで残りを裏で取り寄せるかは窓口が決める。今の `RandomAccessSource`・`StagedFileSource`・`LocalFileSource` を吸収) |
-| frameworkURL | `func frameworkURL(for url: URL) throws(ItemProblem) -> FrameworkFileURL` と `func frameworkURL(writingTo target: WriteTarget) throws(ItemProblem) -> FrameworkFileURL`(URL でしか読み書きできない枠組み ―― PDFDocument・CGImageSource・AVURLAsset・QLThumbnailGenerator・NSWorkspace のファイルのアイコンと開けるアプリ・書庫のパッケージ・CGPDFContext ―― へ渡す URL。返すのは元の URL のままで、許可のスコープを寿命まで握るだけ(手元の写しは作らない ―― 今どの所も写しを渡していない)。枠組みに開かせるのは `run` の閉包の中(メインの外)。開いた後に枠組みが自分のスレッドで読むもの(AVFoundation の `AVURLAsset` の読み込み、QuickLook のサムネイル)はそのまま任せる ―― メインで読まないことは守られ、止まりうる共有で枠組みのスレッドが待つのは今と同じ。メインの上で枠組みに読ませる使い方は作らない。書かせる 4 か所(ZIPFoundation の `.create` 3・CGPDFContext 1 ―― どれも書き出しの書きかけ)は `frameworkURL(writingTo: WriteTarget)` で、書き先は `write` と同じく一時の場所と作業フォルダだけ。`CGPDFDocument` は `openPDF`) |
-| openPDF | `func openPDF(_ url: URL) throws -> CGPDFDocument`(今の `openPDFDocument(at:)`。止まりうるボリュームでは読み込み層の上の提供役で開くかを窓口が決める ―― 機能は `CGPDFDocument(url)` を直に作らない) |
+| openForReading | `static func openForReading(_ url: URL, expectsToReadAll: Bool = false) throws(ItemProblem) -> ReadableFile`(`FileSystem` の口。取っ手を受け取らない ―― 表 3 の FileSystem の行の例外。`ReadableFile`: `size` と `read(at: Int64, into: UnsafeMutableRawBufferPointer) -> Int`(読めた数、失敗は -1 ―― SevenZip・Unrar の位置を指定して読む口と CoreGraphics・ImageIO の直接読み出しの提供役がこの 1 つの関数を受け取る)と、読みに失敗したことがあるか `hasReadFailure`(今の rar だけの `ReadFailureLog` を読み手へ)。メモリ上のデータ(入れ子の書庫)は `ReadableFile(data:)`。止まりうるボリュームなら読み込み層、手元なら pread を窓口が選ぶ ―― 機能はボリュームの種類を知らない。今ネットワーク上でも素の `FileHandle` で読む 4 か所もこれに揃う(表 2 の 9)。`expectsToReadAll` は「始めから終わりまで読み進める見込みがある」の意味の引数(今の `stagesWholeFile`)。今の `RandomAccessSource`・`LocalFileSource`・`MemoryDataSource`・`StagedFileSource`・`StagedFillLease`・`NetworkVolumeReading` を吸収。これを受け取って開くのは書庫を開く関数 `makeArchiveReader` と PDF を開く関数 `openPDFDocument`(形式の層。窓口の外)と画像の寸法・サムネイル(`ImageDecoder`)だけで、場所を渡して開く入口(`SevenZipArchiveReader(url:)`・`RarArchiveReader(url:)`・`CGPDFDocument(url)`・`CGImageSourceCreateWithURL`)は無くす(表 2 の 17)) |
+| frameworkURL | `static func frameworkURL(for url: URL) -> FrameworkFileURL`(`FileSystem` の口。ファイルに触らないので取っ手を要らない ―― 表 1 の 6 の static の口。確かめを足さないので投げない。2026-12-17 の実装で決めた)と `func frameworkURL(writingTo target: WriteTarget) throws(ItemProblem) -> FrameworkFileURL`(段 5)(窓口の読み手を受け取れず URL でしか読み書きできない枠組み ―― PDFKit の PDFDocument(PDF の目次と Info)・AVURLAsset・QLThumbnailGenerator・QuickLook のプレビュー・NSWorkspace のファイルのアイコンと開けるアプリ・CGPDFContext ―― へ渡す URL。書庫のパッケージ・CGPDF・ImageIO は読み手を受け取れるので使わない(表 2 の 17)。返すのは元の URL のままで、許可のスコープを寿命まで握るだけ(手元の写しは作らない ―― 今どの所も写しを渡していない)。枠組みに開かせる所は今のまま(PDFKit・アイコンは FileSystem の上、AVFoundation・QuickLook は期限付きの仕事 `withDeadline` か `@concurrent` の中 ―― どれもメインの外。「このアプリで開く」のアプリの絵とバッジはメインから外した ―― 表 2 の 18)。開いた後に枠組みが自分のスレッドで読むもの(AVFoundation の `AVURLAsset` の読み込み、QuickLook のサムネイル)はそのまま任せる ―― メインで読まないことは守られ、止まりうる共有で枠組みのスレッドが待つのは今と同じ。メインの上で枠組みに読ませる使い方は作らない。書かせる 4 か所(ZIPFoundation の `.create` 3・CGPDFContext 1 ―― どれも書き出しの書きかけ)は `frameworkURL(writingTo: WriteTarget)` で、書き先は `write` と同じく一時の場所と作業フォルダだけ。`CGPDFDocument` は `openPDFDocument` が読み手から開く) |
 | write | `func write(_ data: Data, to target: WriteTarget, atomically: Bool = true) throws(ItemProblem)`(`WriteTarget`: `TemporaryFile`・`WorkFolder` の中の相対パス・`.anyPlace(URL)`(任意の場所 ―― 窓口の中と保存データの窓口だけが使える。表 1 の 8 の検査で止める)。**機能が書けるのは窓口の一時の場所と作業フォルダの中だけ**で、利用者の場所に残すものは書き上げてから `FileItems.place` で置く(表 2 の 14)。任意の URL へ書く口は窓口の中と保存データの窓口だけ(表 1 の 8)) |
 | openForWriting | `func openForWriting(_ target: WriteTarget, _ mode: WriteMode) throws(ItemProblem) -> WritableFile`(`WriteMode`: `.createNew`・`.replace`・`.update`。書き先は `write` と同じく一時の場所と作業フォルダの中だけ。`WritableFile`: `write(_:using:)`・`write(_:at:using:)`・`truncate(at:using:)`・`synchronize(using:)`。閉じるのは解放のときで、解放も閉包の中で起きるよう `~Copyable` にする) |
 | createFolder | `func createFolder(_ url: URL, intermediate: Bool = true, failsIfExists: Bool = false) throws`(既定は今の createDirectory(withIntermediateDirectories: true) と同じ。作業の隠しフォルダを所有者だけが読める権限(0o700)で作るのは、一時の場所の口の中で窓口が行う ―― 機能は権限を選ばない) |
@@ -80,7 +82,7 @@
 | remove | `func remove(_ url: URL, _ scope: RemoveScope = .recursively) throws`(`.emptyFolderOnly` は rmdir、`.fileOnly` は unlink) |
 | trash | 窓口の外へは見せない(`FileItems` の中だけ。利用者の入口は moveToTrash の 1 本): `static func trash(_ urls: [URL]) async -> TrashResult`(`NSWorkspace.recycle` ―― Finder の「戻す」と互換。完了の知らせが来ないことがあるので期限を付けて待つ。`TrashResult`: 元 → ゴミ箱の中の対応と失敗。今の `FileOperationEnvironment.live.recycle`)と `func trashNow(_ url: URL) -> URL?`(取っ手のメソッド。`FileManager.trashItem` で 1 つを同期に送る ―― 「置き換える」で退避した元を送る今の `trashItemSynchronously`)。ゴミ箱が無いときにどうするか(すぐに消すかを尋ねる・完全削除へ落とす)、ロックを外して送る、期限の長さは、ファイル操作の手順のまま。有無は `hasTrash`。ゴミ箱の中かどうかの判定(`ItemStatus.isInTrash`・`outsideTrash`)は同定の窓口のまま |
 | withoutDownloading | `func withoutDownloading<T>(_ body: () throws -> T) rethrows -> T`(中身の無いファイルを読んでもダウンロードさせない ―― 今の `DatalessFiles.withoutDownloading`。中身が無いかは `ItemInfo.flags.dataless`) |
-| fileURL | `static func fileURL(path: String, isFolder: Bool) -> URL`(ファイルに触らずに URL を作る。今の向き無しの `URL(fileURLWithPath:)` の 22 関数は、向きの分かる所はこれ、分からない所は `info` で向きを読んでから) |
+| fileURL | `static func fileURL(path: String, isFolder: Bool) -> URL`(ファイルに触らずに URL を作る)と、取っ手の `func fileURL(path: String) -> URL`(向きの分からないパス用。今の向き無しの `URL(fileURLWithPath:)` と同じ形 ―― 末尾が `/` ならフォルダ、ほかは `info(followingLinks: false, [.kind])` でフォルダなら末尾に `/`。リンクは辿らない、実測)。今の向き無しの 22 か所は、向きの分かる所(作れなかったフォルダの段・lstat で確かめたフォルダ・設定のフォルダ・icns のファイル・変わった元のファイル)は前者、URL のまま比べる・返す所は後者(段 4 の実装、2026-12-17。後者を別の口にしたのは、22 か所それぞれで `info` を読んで向きを決める 2 行を繰り返さないため)。COD-35 の許可は 0 件になった |
 | linkTarget | `func linkTarget(of url: URL) throws -> URL`(destinationOfSymbolicLink・readlink) |
 | makeLink | `func makeLink(at url: URL, to target: URL) throws` |
 | resolveAlias | `func resolveAlias(_ url: URL, purpose: BookmarkPurpose) throws -> URL` と `func aliasRecordedPath(_ url: URL) -> String?`(解かずに、エイリアスに記録されたパスだけを読む ―― 今の `resourceValues(forKeys:fromBookmarkData:)`)。今の 2 通りのオプション ―― 利用者が開くときは `.withoutUI` だけ、裏では `.withoutUI`・`.withoutMounting` ―― を `purpose` で選ぶ。記録されたパスを先に見る・段ごとに読んでよいかを確かめる・8 段まで追う・断ったか解けなかったかを分ける手順は、機能の `FileBrowserLinkResolver` のまま(この 2 つの口を使う) |
@@ -92,7 +94,7 @@
 | bookmarkRecordedPath | `static func bookmarkRecordedPath(_ data: Data) -> String?`(ブックマークを解かずに、記録されたパスだけを読む ―― 今の `URL.resourceValues(forKeys: [.pathKey], fromBookmarkData:)`。ファイルに触らない) |
 | beginAccess | `static func beginAccess(_ url: URL) -> AccessScope` と `static func beginAccess(_ urls: [URL]) -> AccessScope`(いくつかを 1 つの値で開く ―― 今の `SecurityScopedHandoff.begin([URL])` の形。段 3 で足した)(取っ手を要らない ―― 止まらない)(`AccessScope`: final class。解放か `end()` でスコープを閉じる。長く握る持ち主 5 つ(AppState・FolderAccessStore・CoverOverrideController・BookLayoutEditorViewModel・HomeBookTransfer)はこの値を持つ。受け渡しの間だけ握る `SecurityScopedHandoff` は `AccessScope.handOff(releaseAfter:)`) |
 | volume | `static func volume(of url: URL) -> VolumeInfo?`(`volumes().volume(containing:)` の短縮。1 回だけ聞く所用。空き容量などは `volumeDetails`)。`VolumeTable` のメソッド `volume(containing:)`(URL とパスの文字列の 2 つ)と `traits(of:)`・`traits(ofPath:)`(表に無ければ `VolumeTraits.unknown` ―― 以前の `isRemote`・`isLocal` の「分からないとき」の答え。分岐 38 か所が `?.traits.mayStall ?? false` を書かないように) |
-| volumeDetails | `func volumeDetails(of url: URL) -> VolumeDetails?`(取っ手のメソッド ―― ボリュームへ問い合わせる。表示名はここに持たず `VolumeInfo.name` だけ(窓口がメインの外で `volumeLocalizedName` を読んで持つ。サイドパネルが読む `volumeName` もこれに揃える ―― 表 2 の 4・11。パスバー・ウインドウのタイトル・一覧はメインの上でこれを読む): 空き容量(利用者のデータを置ける量 ―― 今の多くの所と同じく `volumeAvailableCapacityForImportantUsage`、取れなければ `volumeAvailableCapacity`。読み込み層の残り 1 GB の確かめもこれに揃える ―― 表 2 の 12)・全体の容量・読み取り専用・取り外せるか・取り出せるか・内蔵か・ファイルの大きさの上限。クローンで複製できるかは下調べ(`FileItems` の中)だけが使うので見せない) |
+| volumeDetails | `func volumeDetails(of url: URL) -> VolumeDetails?`(取っ手のメソッド ―― ボリュームへ問い合わせる。表示名はここに持たず `VolumeInfo.name` だけ(窓口がメインの外で `volumeLocalizedName` を読んで持つ。サイドパネルが読む `volumeName` もこれに揃える ―― 表 2 の 4・11。パスバー・ウインドウのタイトル・一覧はメインの上でこれを読む): 全体の容量・読み取り専用・取り外せるか・取り出せるか・内蔵か・ファイルの大きさの上限。クローンで複製できるかは下調べ(`FileItems` の中)だけが使うので見せない)。空き容量は別の口 `func availableCapacity(of url: URL) -> Int64?`(`volumeAvailableCapacity` と `volumeAvailableCapacityForImportantUsage` の大きい方 ―― 表 2 の 12。書き出しの誤警告とファイル操作の 0 の実測の両方を避ける)。分けたのは段 4 の点検(2026-12-18): ForImportantUsage の問い合わせは 1 回 約 15 ms(素の値は 0.04 ms、サンドボックスの外の実測)で、1 つの口にまとめると読み取り専用か・上限・取り外しだけを見る所(タグの編集・戻す・下調べの 3 か所・取り外し)まで毎回払っていた |
 | volumeIdentifier | `func volumeIdentifier(of url: URL) -> String?`(**段 2 では `VolumeTable` のメソッド**。今の `MountTable.volumeIdentifier` と同じ値 ―― 止まりえないボリュームは UUID、そうでないボリュームは「mount:」とマウント元のハッシュ。同定の記録 `mountVolume` と照らす値。UUID を読むのでブロックする ―― 取っ手のメソッドにするのは、項目の情報の読み方を取っ手へ移す段 4(表 7)) |
 | hasTrash | 窓口の外へは見せない(`FileItems` の中の手順と、下の `canTrash` だけが使う。今の `TrashAvailability.hasTrash` と同じ決まり) |
 | canTrash | `func canTrash(_ items: [URL]) async -> Bool`(`FileItems` のメソッド。ゴミ箱へ送れるか ―― 「ゴミ箱に入れる」で、ゴミ箱が無いので完全に削除すると尋ねるか、衝突の確認で「置き換えると元はすぐ消える」と書くかを機能が決める材料。今 `FileBrowserOperations.hasTrash` と `FileOperationEnvironment.hasTrash` の 2 つに分かれた差し替え口を、`FileItems` のテストの口 1 つにする ―― テストでゴミ箱を無しにすると、確認の文と実際の動きが同じ答えになる) |
@@ -112,8 +114,8 @@
 | 実行の場 | `FileIO.perform` 312 か所(3 つの版)・`performInCacheLanes` 11・`withDeadline` 41・`DocumentFolder.onMainThread` 8(例外の全削除 2・表 2 の 6 の 6)・ローカルだけメインで確かめる 3(表 2 の 3〜5)・ボリュームを問わずメインで触る 2(表 2 の 2)・協調スレッドプールの `Task.detached` で I/O をするもの(段 1 で確定)。withDeadline は 41 か所のうちファイルに触らない async の仕事(ページの絵・ほかのタスク・メインアクター・ゴミ箱)を待つ所がある | 取っ手を借用で渡す run(実行先は触る先の意味 Reach で決める)と onCurrentThread、待つ期限は今の withDeadline のまま・同期の口を持たず口ごとに async で実行の場へ載せる・withDeadline を run の引数にまとめる | 1・1・2 | 取っ手を借用で渡す run(実行先は触る先の意味 Reach で決める)と onCurrentThread、待つ期限は今の withDeadline のまま | 2・3・4・5・6・7 |
 | 項目の情報 | resourceValues 72 関数・lstat 31・stat 6・fileExists 49(リンクを辿る)・attributesOfItem 3・access 6・fstat 3。失敗の写し方は errno・NSError・Bool の 3 通り。隠し項目は resourceValues では点で始まる名前と UF_HIDDEN、パッケージは登録された種類まで見る ―― lstat だけでは同じ答えにならない | 窓口の info(欄ごとに今と同じ API、リンクを辿るかを引数で)・いつも lstat で読む・いつも resourceValues で読む | 0・55・31 | 窓口の info(欄ごとに今と同じ API、リンクを辿るかを引数で) | 無し |
 | 一覧 | enumerator 20 関数・contentsOfDirectory(at:) 11・contentsOfDirectory(atPath:) 7・opendir/readdir 4(`._*` を落とさないため)。隠し項目・下の階層・パッケージの中の扱いは 3 つのオプションで 26・10・10 関数。子の失敗の扱いが 2 通り(enumerator は飛ばして根だけ投げる、contentsOfDirectory は投げる) | 窓口の list と forEachItem(意味の 5 つのオプションで今の API を選ぶ)・1 つの決まった読み方(enumerator と同じ)・1 つの読み方を readdir で作り直す | 0・22・42 | 窓口の list と forEachItem(意味の 5 つのオプションで今の API を選ぶ) | 無し |
-| 読む | Data(contentsOf:) 12 関数(写像あり 4)・FileHandle 6・pread 2・mmap 1・InputStream 1・ネットワーク上は読み込み層(`StagedFileSource`)・CGPDFDocument はネットワーク上だけ提供役経由 | 窓口の read(写像しない)と openForReading(読み込み層を窓口が選ぶ)、写像は文書の窓口が置き場の種類で決める・写像を所ごとに引数で選ぶ・写像を窓口がボリュームで決める | 1・1・13 | 窓口の read(写像しない)と openForReading(読み込み層を窓口が選ぶ)、写像は文書の窓口が置き場の種類で決める | 9 |
-| 枠組みに URL で読ませる・書かせる | 読む: CGImageSourceCreateWithURL 3・PDFDocument(url:) 2・CGPDFDocument(url) 2・AVURLAsset 2・QLThumbnailGenerator の要求 2 ファイル・NSWorkspace の icon(forFile:) 3 と開けるアプリ 2・書庫のパッケージ 4(ZIPFoundation `.read`・SevenZip・Unrar・入れ子)。書かせる: ZIPFoundation `.create` 3・CGPDFContext 1。ネットワークかを機能が見て避ける所あり(アイコン・開けるアプリ)。ネットワーク上の CGPDFDocument は読み込み層の上の提供役で開き、PDFDocument はそのまま URL で開く | 窓口の frameworkURL(元の URL のまま許可を握る)と openPDF・止まりうるボリュームでは手元の写しの URL を渡す・枠組みごとの口を窓口に置く | 0・2・0 | 窓口の frameworkURL(元の URL のまま許可を握る)と openPDF | 無し |
+| 読む | Data(contentsOf:) 12 関数(写像あり 4)・FileHandle 6・pread 2・mmap 1・InputStream 1・ネットワーク上は読み込み層(`StagedFileSource`)・CGPDFDocument はネットワーク上だけ提供役経由 | 窓口の read(写像しない)と openForReading(読み込み層を窓口が選ぶ)、写像は文書の窓口が置き場の種類で決める・写像を所ごとに引数で選ぶ・写像を窓口がボリュームで決める | 1・1・13 | 窓口の read(写像しない)と openForReading(読み込み層を窓口が選ぶ)、写像は文書の窓口が置き場の種類で決める | 9・17 |
+| 枠組みに URL で読ませる・書かせる | 読む: CGImageSourceCreateWithURL 3・PDFDocument(url:) 2・CGPDFDocument(url) 2・AVURLAsset 2・QLThumbnailGenerator の要求 2 ファイル・NSWorkspace の icon(forFile:) 3 と開けるアプリ 2・書庫のパッケージ 4(ZIPFoundation `.read`・SevenZip・Unrar・入れ子)。書かせる: ZIPFoundation `.create` 3・CGPDFContext 1。ネットワークかを機能が見て避ける所あり(アイコン・開けるアプリ)。ネットワーク上の CGPDFDocument は読み込み層の上の提供役で開き、PDFDocument はそのまま URL で開く | 読み手を受け取れる枠組み(書庫のパッケージ、CGPDF、ImageIO)には openForReading の読み手、受け取れないもの(PDFKit、AVFoundation、QuickLook、NSWorkspace)だけ frameworkURL(元の URL のまま許可を握る)・すべて frameworkURL・止まりうるボリュームでは手元の写しの URL を渡す | 1・1・2 | 読み手を受け取れる枠組み(書庫のパッケージ、CGPDF、ImageIO)には openForReading の読み手、受け取れないもの(PDFKit、AVFoundation、QuickLook、NSWorkspace)だけ frameworkURL(元の URL のまま許可を握る) | 17 |
 | 暗黙にファイルへ触る URL の作り方 | 向き無しの URL(fileURLWithPath:) 22 関数(項目ごとに lstat)・resolvingSymlinksInPath 1・url(for:in:appropriateFor:create:) 2(作業のフォルダを作る) | 窓口の fileURL と info、作業のフォルダは temporaryFile の forPlacing・今の API のまま取っ手の中だけで呼ぶ | 0・0 | 窓口の fileURL と info、作業のフォルダは temporaryFile の forPlacing | 無し |
 | 書く | Data.write 7 関数(atomic あり・なし)・FileHandle 7・createFile 4・pwrite/ftruncate/fsync 1・CGPDFContext の URL 1 | 窓口の write と openForWriting(書き先は一時の場所と作業フォルダ、利用者の場所へは place)・すべて Data.write で選んだ場所へ直に | 1・13 | 窓口の write と openForWriting(書き先は一時の場所と作業フォルダ、利用者の場所へは place) | 14 |
 | 写す・ゴミ箱(作る・移す・消すは下の組で数える) | copyItem 1・copyfile 1、trashItem 1(置き換えの退避を同期に)・NSWorkspace.recycle 1(利用者の「ゴミ箱に入れる」。非同期・期限つき)・ゴミ箱の有無 1(`hasTrash` を 4 か所から) | 窓口の copy(写し方は 1 通り)、trash、trashNow・写し方を引数で選ぶ・FileManager の 1 つずつの API に揃える | 0・0・5 | 窓口の copy(写し方は 1 通り)、trash、trashNow | 無し |
@@ -146,9 +148,18 @@
 | qooViewer/Services/FileSystem/FileAccess.swift | setInfo |
 | qooViewer/Services/FileSystem/FileAccess.swift | list |
 | qooViewer/Services/FileSystem/FileAccess.swift | forEachItem |
-| qooViewer/Services/FileSystem/FileAccess.swift | read |
-| qooViewer/Services/FileSystem/FileAccess.swift | openForReading |
-| qooViewer/Services/FileSystem/FileAccess.swift | frameworkURL |
+| qooViewer/Services/FileSystem/ReadableFile.swift | read |
+| qooViewer/Services/FileSystem/ReadableFile.swift | openForReading |
+| qooViewer/Services/FileSystem/ReadableFile.swift | ReadableFile |
+| qooViewer/Services/ArchiveReading.swift | makeArchiveReader |
+| qooViewer/Services/PDFDocumentOpening.swift | openPDFDocument |
+| qooViewer/Services/ImageDecoder.swift | headerInfo |
+| qooViewer/Services/ImageDecoder.swift | decode |
+| qooViewer/Services/SevenZipArchiveReader.swift | init |
+| qooViewer/Services/RarArchiveReader.swift | init |
+| qooViewer/Services/FileOperations/ZipCompressor.swift | verifyWrittenArchive |
+| qooViewer/Services/PDFCatalogAugmenter.swift | verify |
+| qooViewer/Services/FileSystem/Access.swift | frameworkURL |
 | qooViewer/Services/FileSystem/FileAccess.swift | write |
 | qooViewer/Services/FileSystem/FileAccess.swift | openForWriting |
 | qooViewer/Services/FileSystem/FileAccess.swift | createFolder |
@@ -160,14 +171,13 @@
 | qooViewer/Services/FileSystem/FileAccess.swift | trashNow |
 | qooViewer/Services/FileSystem/FileAccess.swift | linkTarget |
 | qooViewer/Services/FileSystem/FileAccess.swift | makeLink |
-| qooViewer/Services/FileSystem/FileAccess.swift | resolveAlias |
+| qooViewer/Services/FileSystem/Access.swift | resolveAlias |
 | qooViewer/Services/FileSystem/FileAccess.swift | extendedAttribute |
 | qooViewer/Services/FileSystem/FileAccess.swift | setExtendedAttribute |
 | qooViewer/Services/FileSystem/Volumes.swift | volumeIdentifier |
-| qooViewer/Services/FileSystem/FileAccess.swift | openPDF |
 | qooViewer/Services/FileSystem/FileSystem.swift | submit |
 | qooViewer/Services/FileSystem/FileSystem.swift | withDeadline |
-| qooViewer/Services/FileSystem/FileAccess.swift | aliasRecordedPath |
+| qooViewer/Services/FileSystem/Access.swift | aliasRecordedPath |
 | qooViewer/Services/FileSystem/Watch.swift | makeFolderWatch |
 | qooViewer/Services/FileSystem/Watch.swift | watchForWrites |
 | qooViewer/Services/FileSystem/Watch.swift | currentWatchPosition |
@@ -431,6 +441,250 @@
 | qooViewerTests/LibraryImportTests.swift | (ファイルの先頭) |
 | qooViewerTests/MetadataEditorModelTests.swift | (ファイルの先頭) |
 | qooViewerTests/Support/FileAccessOnTestThread.swift | (ファイルの先頭) |
+| qooViewer/App/DebugControlPort.swift | inboxWatch |
+| qooViewer/Services/AutoRename/AutoRenameScanning.swift | enter |
+| qooViewer/Services/AutoRename/AutoRenameService.swift | watcher |
+| qooViewer/Services/CentralDirectoryZipReader.swift | file |
+| qooViewer/Services/CentralDirectoryZipReader.swift | fileSize |
+| qooViewer/Services/CentralDirectoryZipReader.swift | init |
+| qooViewer/Services/CentralDirectoryZipReader.swift | read |
+| qooViewer/Services/CentralDirectoryZipReader.swift | source |
+| qooViewer/Services/CollectionAutoFolderScanner.swift | watcher |
+| qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift | followSymbolicLinks |
+| qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift | openingTargetInfo |
+| qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift | waiting |
+| qooViewer/Services/FileBrowser/FinderTagStore.swift | finderInfoAttribute |
+| qooViewer/Services/FileBrowser/FinderTagStore.swift | read |
+| qooViewer/Services/FileBrowser/FinderTagStore.swift | reading |
+| qooViewer/Services/FileBrowserThumbnails/BookThumbnailer.swift | thumbnail |
+| qooViewer/Services/FileBrowserThumbnails/BookThumbnailer.swift | withoutDownloading |
+| qooViewer/Services/FileOperations/FileOperationService.swift | keepingBoth |
+| qooViewer/Services/FileOperations/FileOperationService.swift | move |
+| qooViewer/Services/FileOperations/FileOperationService.swift | replaceRefusal |
+| qooViewer/Services/FileOperations/FileOperationService.swift | resolved |
+| qooViewer/Services/FileSystem/Access.swift | handOffDelay |
+| qooViewer/Services/FileSystem/FileAccess.swift | init |
+| qooViewer/Services/FileSystem/ReadableFile.swift | backgroundChunk |
+| qooViewer/Services/FileSystem/ReadableFile.swift | backgroundRunning |
+| qooViewer/Services/FileSystem/ReadableFile.swift | backgroundStep |
+| qooViewer/Services/FileSystem/ReadableFile.swift | beginBackgroundFill |
+| qooViewer/Services/FileSystem/ReadableFile.swift | block |
+| qooViewer/Services/FileSystem/ReadableFile.swift | blockSize |
+| qooViewer/Services/FileSystem/ReadableFile.swift | cacheDescriptor |
+| qooViewer/Services/FileSystem/ReadableFile.swift | cacheFD |
+| qooViewer/Services/FileSystem/ReadableFile.swift | cacheURL |
+| qooViewer/Services/FileSystem/ReadableFile.swift | closeRemoteIfComplete |
+| qooViewer/Services/FileSystem/ReadableFile.swift | data |
+| qooViewer/Services/FileSystem/ReadableFile.swift | done |
+| qooViewer/Services/FileSystem/ReadableFile.swift | endBackgroundFill |
+| qooViewer/Services/FileSystem/ReadableFile.swift | endTreatingAsRemoteForTesting |
+| qooViewer/Services/FileSystem/ReadableFile.swift | ensure |
+| qooViewer/Services/FileSystem/ReadableFile.swift | errnoCode |
+| qooViewer/Services/FileSystem/ReadableFile.swift | expireAllHolds |
+| qooViewer/Services/FileSystem/ReadableFile.swift | fd |
+| qooViewer/Services/FileSystem/ReadableFile.swift | fetch |
+| qooViewer/Services/FileSystem/ReadableFile.swift | fetching |
+| qooViewer/Services/FileSystem/ReadableFile.swift | fillRequests |
+| qooViewer/Services/FileSystem/ReadableFile.swift | foregroundFetching |
+| qooViewer/Services/FileSystem/ReadableFile.swift | foregroundWaiting |
+| qooViewer/Services/FileSystem/ReadableFile.swift | fractionComplete |
+| qooViewer/Services/FileSystem/ReadableFile.swift | gracePeriod |
+| qooViewer/Services/FileSystem/ReadableFile.swift | hasForegroundRead |
+| qooViewer/Services/FileSystem/ReadableFile.swift | hasFreeSpaceForFill |
+| qooViewer/Services/FileSystem/ReadableFile.swift | hasRoomForStaging |
+| qooViewer/Services/FileSystem/ReadableFile.swift | holds |
+| qooViewer/Services/FileSystem/ReadableFile.swift | idleGap |
+| qooViewer/Services/FileSystem/ReadableFile.swift | init |
+| qooViewer/Services/FileSystem/ReadableFile.swift | isComplete |
+| qooViewer/Services/FileSystem/ReadableFile.swift | isOnNetworkVolume |
+| qooViewer/Services/FileSystem/ReadableFile.swift | isTreatedAsRemoteForTesting |
+| qooViewer/Services/FileSystem/ReadableFile.swift | key |
+| qooViewer/Services/FileSystem/ReadableFile.swift | lastForegroundEnd |
+| qooViewer/Services/FileSystem/ReadableFile.swift | lastForegroundFetchEnd |
+| qooViewer/Services/FileSystem/ReadableFile.swift | length |
+| qooViewer/Services/FileSystem/ReadableFile.swift | live |
+| qooViewer/Services/FileSystem/ReadableFile.swift | liveCount |
+| qooViewer/Services/FileSystem/ReadableFile.swift | lock |
+| qooViewer/Services/FileSystem/ReadableFile.swift | maxForegroundRun |
+| qooViewer/Services/FileSystem/ReadableFile.swift | maxHeld |
+| qooViewer/Services/FileSystem/ReadableFile.swift | minimumFreeBytesForFill |
+| qooViewer/Services/FileSystem/ReadableFile.swift | preadFully |
+| qooViewer/Services/FileSystem/ReadableFile.swift | preferenceKey |
+| qooViewer/Services/FileSystem/ReadableFile.swift | present |
+| qooViewer/Services/FileSystem/ReadableFile.swift | presentCount |
+| qooViewer/Services/FileSystem/ReadableFile.swift | queue |
+| qooViewer/Services/FileSystem/ReadableFile.swift | read |
+| qooViewer/Services/FileSystem/ReadableFile.swift | readAhead |
+| qooViewer/Services/FileSystem/ReadableFile.swift | readRemoteDirectly |
+| qooViewer/Services/FileSystem/ReadableFile.swift | releaseHolds |
+| qooViewer/Services/FileSystem/ReadableFile.swift | remoteFD |
+| qooViewer/Services/FileSystem/ReadableFile.swift | scheduleSweepIfNeeded |
+| qooViewer/Services/FileSystem/ReadableFile.swift | sequentialRunBytes |
+| qooViewer/Services/FileSystem/ReadableFile.swift | sequentialWindow |
+| qooViewer/Services/FileSystem/ReadableFile.swift | shared |
+| qooViewer/Services/FileSystem/ReadableFile.swift | size |
+| qooViewer/Services/FileSystem/ReadableFile.swift | source |
+| qooViewer/Services/FileSystem/ReadableFile.swift | stagedSource |
+| qooViewer/Services/FileSystem/ReadableFile.swift | startBackgroundFill |
+| qooViewer/Services/FileSystem/ReadableFile.swift | stop |
+| qooViewer/Services/FileSystem/ReadableFile.swift | stopped |
+| qooViewer/Services/FileSystem/ReadableFile.swift | sweep |
+| qooViewer/Services/FileSystem/ReadableFile.swift | sweepTimer |
+| qooViewer/Services/FileSystem/ReadableFile.swift | testLock |
+| qooViewer/Services/FileSystem/ReadableFile.swift | treatAsRemoteForTesting |
+| qooViewer/Services/FileSystem/ReadableFile.swift | usesStagedReading |
+| qooViewer/Services/FileSystem/Volumes.swift | availableCapacity |
+| qooViewer/Services/FileSystem/Volumes.swift | isEjectable |
+| qooViewer/Services/FileSystem/Volumes.swift | isInternal |
+| qooViewer/Services/FileSystem/Volumes.swift | isReadOnly |
+| qooViewer/Services/FileSystem/Volumes.swift | isRemovable |
+| qooViewer/Services/FileSystem/Volumes.swift | maximumFileSize |
+| qooViewer/Services/FileSystem/Volumes.swift | root |
+| qooViewer/Services/FileSystem/Volumes.swift | totalCapacity |
+| qooViewer/Services/FileSystem/Watch.swift | (ファイルの先頭) |
+| qooViewer/Services/FileSystem/Watch.swift | admitted |
+| qooViewer/Services/FileSystem/Watch.swift | admittedIndices |
+| qooViewer/Services/FileSystem/Watch.swift | arrivalFlags |
+| qooViewer/Services/FileSystem/Watch.swift | box |
+| qooViewer/Services/FileSystem/Watch.swift | context |
+| qooViewer/Services/FileSystem/Watch.swift | deliveryQueue |
+| qooViewer/Services/FileSystem/Watch.swift | directoryFlag |
+| qooViewer/Services/FileSystem/Watch.swift | eventID |
+| qooViewer/Services/FileSystem/Watch.swift | fileFlag |
+| qooViewer/Services/FileSystem/Watch.swift | flags |
+| qooViewer/Services/FileSystem/Watch.swift | folderChangeCallback |
+| qooViewer/Services/FileSystem/Watch.swift | folderChangeRelease |
+| qooViewer/Services/FileSystem/Watch.swift | folderChangeRetain |
+| qooViewer/Services/FileSystem/Watch.swift | forgetLastEventID |
+| qooViewer/Services/FileSystem/Watch.swift | generation |
+| qooViewer/Services/FileSystem/Watch.swift | handle |
+| qooViewer/Services/FileSystem/Watch.swift | init |
+| qooViewer/Services/FileSystem/Watch.swift | isDirectoryCreatedOrRenamed |
+| qooViewer/Services/FileSystem/Watch.swift | isFileModificationOnly |
+| qooViewer/Services/FileSystem/Watch.swift | isStructuralChange |
+| qooViewer/Services/FileSystem/Watch.swift | latency |
+| qooViewer/Services/FileSystem/Watch.swift | makeFolderChangeStream |
+| qooViewer/Services/FileSystem/Watch.swift | mustScanSubdirectories |
+| qooViewer/Services/FileSystem/Watch.swift | notOnlyFileModification |
+| qooViewer/Services/FileSystem/Watch.swift | onChange |
+| qooViewer/Services/FileSystem/Watch.swift | path |
+| qooViewer/Services/FileSystem/Watch.swift | pendingDeliveryWindow |
+| qooViewer/Services/FileSystem/Watch.swift | pointers |
+| qooViewer/Services/FileSystem/Watch.swift | progress |
+| qooViewer/Services/FileSystem/Watch.swift | ref |
+| qooViewer/Services/FileSystem/Watch.swift | rescanFlags |
+| qooViewer/Services/FileSystem/Watch.swift | source |
+| qooViewer/Services/FileSystem/Watch.swift | startedAfter |
+| qooViewer/Services/FileSystem/Watch.swift | state |
+| qooViewer/Services/FileSystem/Watch.swift | stopStream |
+| qooViewer/Services/FileSystem/Watch.swift | streamProgress |
+| qooViewer/Services/FileSystem/Watch.swift | structuralFlags |
+| qooViewer/Services/FileSystem/Watch.swift | tearDown |
+| qooViewer/Services/FileSystem/Watch.swift | tearDownWithoutWaiting |
+| qooViewer/Services/FileSystem/Watch.swift | wasCalledBack |
+| qooViewer/Services/FileSystem/Watch.swift | watchedPaths |
+| qooViewer/Services/ImageDecoder.swift | fileSource |
+| qooViewer/Services/NetworkVolumeReading.swift | (ファイルの先頭) |
+| qooViewer/Services/NetworkVolumeReading.swift | callbacks |
+| qooViewer/Services/NetworkVolumeReading.swift | endTreatingAsRemoteForTesting |
+| qooViewer/Services/NetworkVolumeReading.swift | info |
+| qooViewer/Services/NetworkVolumeReading.swift | init |
+| qooViewer/Services/NetworkVolumeReading.swift | isTreatedAsRemoteForTesting |
+| qooViewer/Services/NetworkVolumeReading.swift | preferenceKey |
+| qooViewer/Services/NetworkVolumeReading.swift | source |
+| qooViewer/Services/NetworkVolumeReading.swift | stagedDataProvider |
+| qooViewer/Services/NetworkVolumeReading.swift | testLock |
+| qooViewer/Services/NetworkVolumeReading.swift | treatAsRemoteForTesting |
+| qooViewer/Services/PDFDocumentOpening.swift | (ファイルの先頭) |
+| qooViewer/Services/PDFDocumentOpening.swift | callbacks |
+| qooViewer/Services/PDFDocumentOpening.swift | info |
+| qooViewer/Services/PDFDocumentOpening.swift | readableFileDataProvider |
+| qooViewer/Services/RarArchiveReader.swift | positionalRead |
+| qooViewer/Services/RarArchiveReader.swift | positionalReader |
+| qooViewer/ViewModels/FileBrowserState.swift | watchedFolderIDs |
+| qooViewer/ViewModels/FileBrowserState.swift | watchedFolderSpellings |
+| qooViewer/ViewModels/FileBrowserState.swift | watcher |
+| qooViewer/ViewModels/SmartLibraryCatalog.swift | tagRefreshReader |
+| qooViewerTests/FileOperations/ReadSideTests.swift | 段 4 の読みの口(リンク・エイリアス・拡張属性・タグ・容量)の確かめを足した |
+| qooViewerTests/FileOperations/WatchTests.swift | FolderChangeWatcher のテストを窓口の Watch へ移した |
+| qooViewerTests/ReadableFileTests.swift | localReadsGoThroughReader・localImageHeaderGoesThroughReader・zipVerificationCountsWithOwnReader を足した |
+| qooViewerTests/Support/Fixtures.swift | ネットワーク扱いの reader を ReadableFile(source:) から作る |
+| qooViewer/Services/ComicInfoResolver.swift | resolve |
+| qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift | (ファイルの先頭) |
+| qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift | aliasBadge |
+| qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift | aliasBadgeDataStore |
+| qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift | loadedAliasBadgeData |
+| qooViewer/Services/FileBrowser/OpenWithApplications.swift | iconsLoading |
+| qooViewer/Services/FileBrowser/OpenWithApplications.swift | init |
+| qooViewer/Services/FileBrowser/OpenWithApplications.swift | loadIcon |
+| qooViewer/Services/FileBrowser/OpenWithApplications.swift | sized |
+| qooViewer/Services/FileBrowser/OpenWithApplications.swift | staleIcons |
+| qooViewer/Services/FileSystem/Access.swift | holdsAccess |
+| qooViewer/Services/FileSystem/Access.swift | init |
+| qooViewer/Services/FileSystem/Access.swift | scope |
+| qooViewer/Services/FileSystem/Access.swift | url |
+| qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift | aliasBadge |
+| qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift | aliasBadgeImage |
+| qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift | aliasBadgeRequested |
+| qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift | aliasIcon |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift | image |
+| qooViewerTests/FileBrowser/MainThreadIconReadTests.swift | openWithIconsLoadOffMain・aliasBadgeLoadsOffMain を足した(表 2 の 18) |
+| qooViewer/Services/FileNodeIdentifier.swift | current |
+| qooViewerTests/BackupFolderPathsTests.swift | (新)backupFolderPathsCheckedOffMain(表 2 の 5) |
+| qooViewerTests/BookContentsBrowserStateTests.swift | 状態を取っ手で作る(FileSystem.onCurrentThread) |
+| qooViewerTests/ContentFingerprintTests.swift | measure で事実を添える・aBookWithoutFactsHasNoFingerprint(表 2 の 2) |
+| qooViewerTests/EmbeddedDocumentBookTests.swift | 取っ手を受け取る口を FileSystem.onCurrentThread で呼ぶ |
+| qooViewerTests/HomeInspectorTests.swift | sum を FileSystem.onCurrentThread で呼ぶ |
+| qooViewerTests/ItemInfoTests.swift | listingFailuresKeepFoundationText・fileURLDoesNotTouchFileSystem |
+| qooViewerTests/ReadingStateReplacementTests.swift | 前提の確かめを事実から(表 2 の 2) |
+| qooViewer/App/DebugControlPort.swift | fileBrowserEntries |
+| qooViewer/Services/BookInternalBrowsing.swift | entries |
+| qooViewer/Services/BookInternalBrowsing.swift | walk |
+| qooViewer/Services/BookLoader.swift | collectPage |
+| qooViewer/Services/BookLoader.swift | isNotExistingDirectory |
+| qooViewer/Services/BookPageListCache.swift | shared |
+| qooViewer/Services/BookSourceFacts.swift | recordFileNodeIdentifier |
+| qooViewer/Services/CollectionAutoFolderScanner.swift | books |
+| qooViewer/Services/CollectionDropClassifier.swift | classify |
+| qooViewer/Services/ContentFingerprint.swift | looksReplaced |
+| qooViewer/Services/DirectoryBrowser.swift | entries |
+| qooViewer/Services/DirectoryBrowser.swift | entryFields |
+| qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift | symbolicLinkTarget |
+| qooViewer/Services/FileBrowser/FileBrowserListing.swift | listedFields |
+| qooViewer/Services/FileBrowser/FileBrowserListing.swift | resourceKeySet |
+| qooViewer/Services/FileBrowserThumbnails/BookThumbnailer.swift | render |
+| qooViewer/Services/FileBrowserThumbnails/FileBrowserVideoThumbnailWarmer.swift | restartDebounce |
+| qooViewer/Services/FileOperations/FileOperationService.swift | relock |
+| qooViewer/Services/FileOperations/FileOperationTypes.swift | matches |
+| qooViewer/Services/FileOperations/FileOperationTypes.swift | of |
+| qooViewer/Services/FileSystem/FileAccess.swift | isDataless |
+| qooViewer/Services/FileSystem/FileAccess.swift | treeContainsDataless |
+| qooViewer/Services/Identity/ItemFacts.swift | isSameEntry |
+| qooViewer/Services/Identity/ItemFacts.swift | kind |
+| qooViewer/Services/Identity/ItemStatus.swift | isDirectory |
+| qooViewer/Services/Identity/ItemStatus.swift | mountedVolumeUUIDs |
+| qooViewer/Services/Identity/ItemStatus.swift | presence |
+| qooViewer/Services/Persistence/SettingsBackup.swift | apply |
+| qooViewer/Services/Persistence/SettingsBackup.swift | importable |
+| qooViewer/Services/ShelfFolderResolver.swift | directBooks |
+| qooViewer/Services/SmartLibraryScanner.swift | fields |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | init |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | resolveLevel |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | rootWithoutFiles |
+| qooViewer/ViewModels/BookSavedDataEraser.swift | names |
+| qooViewer/ViewModels/FavoriteLocationStore.swift | importPath |
+| qooViewer/ViewModels/FileCommands/FileCommands.swift | partitionByIdentity |
+| qooViewer/ViewModels/LayoutStore.swift | acceptCurrentContent |
+| qooViewer/ViewModels/LayoutStore.swift | checkContentReplacement |
+| qooViewer/ViewModels/LayoutStore.swift | existingOrNewSettings |
+| qooViewer/ViewModels/ViewerViewModel.swift | legacyOrderedKeys |
+| qooViewer/ViewModels/ViewerViewModel.swift | openedFingerprint |
+| qooViewer/Views/FileBrowser/FileBrowserIconView.swift | entryAllowedToEdit |
+| qooViewer/Views/FileBrowser/FileBrowserIconView.swift | startEditing |
+| qooViewer/Views/FileBrowser/FileBrowserListView.swift | entryAllowedToEdit |
+| qooViewer/Views/FileBrowser/FileBrowserListView.swift | startEditingName |
+| qooViewer/Views/FileBrowser/FileBrowserNameEditing.swift | (ファイルの先頭) |
+| qooViewerTests/ReadSideTimingTests.swift | 段 4 の前後の計測(表 1 の 10。-only-testing で流す) |
 
 ## 表 6 確かめ
 
@@ -438,16 +692,24 @@
 |---|---|---|
 | 1 | (自動のテストなし: make-plan.py --count 247da6e3 で数える。表 7) | 手元の数え |
 | 2 | (自動のテストなし: 全体のテストと、段 2〜5 で数えた関数の画面の実機の目視。表 7) | 実機(メインから外した確かめの表示の順は画面でしか見えない。使い捨てボリュームの合成名の本で、GUI の操作が要るので事前に声かけ) |
+| 2 | aBookWithoutFactsHasNoFingerprint(事実の無い本には指紋が無く、記録した指紋と比べても差し替えなし)。テストの本(`FixtureBook.load`)は開く経路と同じく事実を添える | CI |
 | 3 | renameBeginsOnlyAfterOffMainCheck(確かめの答えの前に一覧が変わったら始めない。メインで lstat しない) | CI |
 | 4 | pathBarUsesVolumeNameReadOffMain(読む前は綴りの名前、読んだ後は表示名) | CI |
 | 5 | backupFolderPathsCheckedOffMain(落とす決まりが今と同じ ―― 繋がっていないボリューム・ネットワークは入れ、ローカルで無いものだけ落とす) | CI |
 | 6 | launchDocumentsLoadOffMain(作る所では読まない。読む前のストアから書き出した規則がファイルの中身 ―― 使う所が待つ。メインの外で読んだ中身が今と同じ) | CI |
 | 7 | terminationCleanupOffMain(終了の片付けがメインの外で済み、上限で待つのをやめる) | CI |
 | 8 | placeAnnouncesChange(本の書き出しと表紙の書き出しのどちらも、置いた後に FileSystemChange の created を出す) | CI |
-| 9 | headerReadsUseStagingOnNetworkVolume(4 か所の読みがネットワーク扱いのボリュームで読み込み層を通り、答えが今と同じ) | CI |
+| 9 | headerReadsUseStagingOnNetworkVolume(動画の形式の見分けと寸法の 3 か所の読みがネットワーク扱いのボリュームで読み込み層を通り、答えが今と同じ。写した後の確かめは段 5 ―― 表 7) | CI |
+| 17 | localReadsGoThroughReader(手元の 7z・rar・PDF を窓口の読み手で開き、全部の 7z・rar・PDF のフィクスチャでページの一覧・中身・描画が読み手を通らない読み方 ―― パッケージのメモリの口・CGPDFDocument(url) ―― と同じ) | CI |
+| 17 | localImageHeaderGoesThroughReader(画像ファイルの寸法・サムネイルが窓口の読み手で読まれ、ファイルを丸ごと読んだときと同じ) | CI |
+| 17 | rarReadFailureIsAnErrorNotAShorterList(手元の rar ―― pread の読み手 ―― の読みの失敗が短い一覧でなくエラーになる) | CI |
+| 17 | zipVerificationCountsWithOwnReader(圧縮した zip の確かめが自前の読み手で ZIPFoundation と同じ数を数える) | CI |
+| 18 | openWithIconsLoadOffMain(最初は 16pt の種類の絵で、読み終えるとアプリの絵 ―― 描き終えた画素 ―― になる) | CI |
+| 18 | aliasBadgeLoadsOffMain(バッジはメインの外で読み終えると出る) | CI |
+| 19 | aBookWithoutFactsRecordsNoIdentifier(実在するフォルダの本でも、事実が無ければ識別子は nil、記録は手がかり不足) | CI |
 | 10 | volumeListMatchesBetweenSkipHiddenAndDontBrowse(2 つの絞り方の顔ぶれを比べる) | CI |
 | 11 | volumeNameIsLocalizedEverywhere | CI |
-| 12 | stagingStopsBelowImportantUsageCapacity | CI |
+| 12 | availableCapacityIsTheLargerOfTheTwo(2 つの値の大きい方。書き出し・下調べ・ストアが同じ口を読む。読み込み層の開くときの確かめは同じ窓口の static の口 `FileAccess.availableCapacity(of:)` を読む ―― 非公開の関数なのでテストは口の答えまで。裏の取り寄せは statfs のまま) | CI |
 | 13 | watchOnNetworkVolumeDoesNotBlock(ネットワーク扱いのボリュームのフォルダを見張っても、作るのを待たずに返る ―― 今の FolderChangeWatcherTests の模擬) | CI |
 | FileSystem | runStartsWhilePoolIsBlocked | CI |
 | FileAccess | infoMatchesLstatAndStat(取っ手のメソッドの代表。取っ手を閉包の外へ持ち出せないことはコンパイラが止める ―― 表 7 の実測で、自動のテストは置かない) | CI |
@@ -456,13 +718,15 @@
 | ItemProblem | itemProblemFromErrnoAndNSError(機能が今分けている番号 ENOENT・ENOTDIR・EACCES・EPERM・EEXIST・ENOSPC・ENOTSUP・ELOOP・EINVAL・EIO・ETIMEDOUT と NSFileNoSuchFileError・NSFileReadNoPermissionError・NSFileReadCorruptFileError の写し方) | CI |
 | setInfo | setInfoDatesAndFlags | CI |
 | ListOptions | listMatchesEachExistingReading(上と同じ) | CI |
+| 一覧の失敗の文 | listingFailuresKeepFoundationText(「無い」「許可が無い」は名前で、ほかは Foundation の文のまま) | CI |
+| 自動リネームの走査 | listMatchesEachExistingReading(走査そのものの既存のテストは無い。今の `directoryEntryNames`(readdir)+ 項目ごとの lstat を、`list(includesHidden, includesSystemCompanions)`(窓口の中は readdir)+ `[.kind, .flags]`(lstat)に置き換えただけで、飛ばす項目(記号リンク・UF_HIDDEN・lstat できないもの)の判定は同じ。同じ項目・同じ種類とフラグになることは ItemInfoTests の listMatchesEachExistingReading(readdir と同じ項目)と欄の比較(lstat と同じ種類・フラグ)で確かめる) | CI |
 | VolumeInfo | volumeOfDisposableVolume(上と同じ) | CI |
 | VolumeTraits | volumeTraitsTable(下と同じ) | CI |
 | run | runStartsWhilePoolIsBlocked(今の FileIOTests の「プールが塞がっていても走り出す」を run へ移す) | CI |
 | withDeadline | deadlineStopsWaiting(今の FileIOTests の期限の 3 つ ―― deadlineStopsWaiting・deadlineForwardsCallerCancellation・deadlineReturnsTheResultWhenFastEnough ―― を移す) | CI |
 | onCurrentThread | onCurrentThreadCallers(いまのスレッドで走る ―― 今の DocumentFolder の onMainThread のテストを移す。呼ぶ所がストアを開く所の 5 か所だけかは scripts/ci/check-api-bans.py の Q41 の行) | CI |
-| fileURL | fileURLDoesNotTouchFileSystem(実在しないパスで向きのとおりの URL) | CI |
-| withoutDownloading | withoutDownloadingRestoresPolicy | CI |
+| fileURL | fileURLDoesNotTouchFileSystem(実在しないパスで向きのとおりの URL。取っ手の fileURL はフォルダ・ファイル・フォルダへのリンク・無いパス・末尾の `/` で今の `URL(fileURLWithPath:)` と同じ) | CI |
+| withoutDownloading | datalessPolicyIsScopedToTheRead(取っ手の withoutDownloading の中だけ方針が変わり、抜けたら戻る) | CI |
 | volumeDetails | volumeOfDisposableVolume(上と同じ) | CI |
 | hasTrash | trashFallsBackWithoutTrash(上と同じ) | CI |
 | 枠組みに URL で読ませる・書かせる | frameworkURLHoldsAccessScope(上と同じ) | CI |
@@ -490,7 +754,9 @@
 | list | listMatchesEachExistingReading(4 つのオプションの組み合わせごとに、今の enumerator・contentsOfDirectory・readdir と同じ項目) | CI |
 | forEachItem | forEachItemStopsOnCancellation(区切りごとの中止) | CI |
 | read | readReturnsWholeAndRange(写像しない。表紙の元画像の置き場の読みだけ文書の窓口が写像する ―― documentReadMapsCoverSources) | CI |
-| openForReading | openForReadingUsesStagingOnNetworkVolume(今の NetworkVolumeReadingTests を移す) | CI |
+| openForReading | remoteBookMatchesLocal(ネットワーク扱いのボリュームの書庫を `makeArchiveReader` → `FileSystem.openForReading` で読み、ローカルと同じページ一覧・バイト列。段 4b の実装では移さずに NetworkVolumeReadingTests のまま使った ―― 移す名前の新しいテストは作らない) | CI |
+| openForReading | remotePDFMatchesLocal(PDF も同じく `openPDFDocument` → `openForReading`) | CI |
+| openForReading | localReadsGoThroughReader(手元の書庫と PDF も読み手で読み、読み手を通らない読み方と同じ ―― ReadableFileTests) | CI |
 | frameworkURL | frameworkURLHoldsAccessScope | CI |
 | write | writeAtomicallyLeavesNoPartialFile | CI |
 | openForWriting | openForWritingModes | CI |
@@ -506,7 +772,6 @@
 | extendedAttribute | extendedAttributeRoundTrip | CI |
 | setExtendedAttribute | extendedAttributeRoundTrip(同じテスト) | CI |
 | volumeIdentifier | volumeIdentifierMatchesMountTable(今の MountTable.volumeIdentifier と同じ値) | CI |
-| openPDF | openPDFUsesStagingOnNetworkVolume(今の NetworkVolumeReadingTests の PDF の部分を移す) | CI |
 | submit | submitRunsWithoutWaiting | CI |
 | temporaryFile | temporaryFileKinds(置き場が今と同じ) | CI |
 | bookmark | bookmarkThenResolve | CI |
@@ -542,6 +807,11 @@
 | 種類(見送り・範囲外・先送り・台帳の漏れ・根拠を求められた判断) | 内容 | 根拠(事実) |
 |---|---|---|
 | 範囲外 | パッケージの中のファイル操作(ZIPFoundation 75 handle・73 attr、Unrar.swift 83 handle・48 attr、SevenZip.swift 17 handle、StackNestViewerKit 4、qooMeta 4)。アプリから渡す所(URL か位置を指定して読む取っ手)だけを窓口の `frameworkURL`・`openForReading` にする | 台帳 occ.tsv の pkg/ の行(247da6e3)。パッケージは外のリポジトリ・フォーク(docs/11)で、中を変えるには上流への変更が要る |
+| 先送り | ビューアの書庫・PDF の読みを actor の外へ出すこと(応答しない共有で協調スレッドを塞ぐ)。`makeArchiveReader` と `openPDFDocument`(と `NestedArchiveResolver`)を「開いた本」へ育て、本ごとの順番の場所・優先度(StackNest の 4 段階)・`run(優先度) { 部品 in … }` で頼む形にし、ビューア・PDF の書き出し・8 つの機能を移す。動き方が変わるので、この計画(動き方を変えない共通化)とは別の計画にする(依頼者 2026-12-17) | 2026-12-17 の検討(この計画の「## 引き継ぎ」)。`RemoteArchiveReading.pageData(at:priority:)`・`StackNestRequestGate` |
+| 先送り | 表 2 の 9 のうち写した後の確かめ(`MoveVerification.looksIdentical`)を窓口の範囲の読みにするのは段 5 へ。呼ぶのはコピーの仕組み(`FileCopyEngine.copy` → `sourceWasModified`)で、取っ手を通すのは段 5 の写す・移す口と同じ所 | FileOperationService.swift:166・1166 から `FileCopyEngine.copy` を呼ぶ所に取っ手が無い(2026-12-17 に読んだ)。段 4 だけ通すと、同じ関数の中で取っ手を通す読みと通さない読みが混ざる(表 7 の `volumeDetails` と同じ理由) |
+| 根拠を求められた判断 | PDFKit(PDF の目次と Info)・QuickLook・AVFoundation・NSWorkspace のアイコンは、窓口の読み手を受け取れないので今のまま場所を渡す(ネットワーク上の PDFKit は今と同じく読み込み層を通らない) | 依頼者 2026-12-17(「PDFKit が読み手を受け取れない機能についてのみ、共通部品の読み込みを使わずに直接開かせる」「できないものはできないのだから、PDFKit に揃えるしかない」)。PDFKit は場所か全体のデータしか受け取らない(GB の PDF をメモリに載せられない) |
+| 根拠を求められた判断 | 表 2 の 17 の速さ: 書庫・PDF は計測した(差 1% 未満)。画像の寸法・サムネイルは測らない。ネットワークで往復が減ることも改めて測らない | 依頼者 2026-12-17(「画像単体なんてたかが知れているから、わざわざ実測するまでもない」「ネットワークで往復云々は過去に実測したから今の実装になっている」)。計測: scratchpad の bench(120 ページ・約 360MB、5 回交互) |
+| 範囲外 | 分割された rar(新しくサポートしない。窓口の読み手では unrar が次の巻を自分で開けない) | 依頼者 2026-12-17「元から非サポート」。RarArchiveReader.swift の `entriesInArchiveOrder` のコメント「分割された書庫は扱わない」 |
 | 範囲外 | XPC サービス NetworkVolumeConnector の `NetFSMountURLAsync`(マウント 6 参照) | 別のプロセス・別のターゲット。アプリのモジュールの型を使えない |
 | 範囲外 | ファイルに触らない NSWorkspace の口(開く・Finder で表示・種類のアイコン・既定のアプリの設定)と QLPreviewPanel(QL 層 open 53)。ファイルの中身・情報を読まず、ほかのアプリ・システムの画面へ渡す。ファイルに触る 3 つ(`icon(forFile:)`・`urlForApplication(toOpen: URL)`・`urlsForApplications(toOpen: URL)`)は範囲の中(表 4 の 枠組みに URL で読ませる・書かせる) | 台帳の層 WS・QL の判定(symbols.tsv)と、FileBrowserSystemIcon.swift:23・FileBrowserLinkResolver.swift:20 の記録(icon(forFile:) は応答しない共有で 30 秒止まる) |
 | 台帳の漏れ | 書庫のパッケージを URL で開く所(`Archive(url:accessMode:)`・`SevenZip.Archive(fileURL:)`・`Unrar.Archive(fileURL:)`)は外部シンボルではなく、範囲の中のパッケージの関数の呼び出しなので、層 FS の行に出ない。表 1 の 8 の検査は calls.tsv でパッケージのファイル操作の関数を呼ぶアプリの関数も拾う | grep と台帳の突き合わせ(2026-12-17): grep にだけ出たファイルはコメントと名前の一致だけで、漏れはこの形だけ |
@@ -565,7 +835,7 @@
 | 根拠を求められた判断 | メインで同期に触ってよい例外を「ストアを開く所」とした: 開く前の 3 つに、開けなかったときの書けるかの確かめ(出すダイアログを決める)と消して作り直す前の削除を足した(5 か所、check-api-bans の Q41) | QooViewerApp.swift の modelContainer。ストアを開けないと画面を出せない(依頼者 2026-12-17 の基準) |
 | 根拠を求められた判断 | 起動の直後に規則を読み終える前に使う所のうち、待つのは保存データへ自動で書くビューアの書誌情報の取り込みだけにした。表示(本の題)は読み終えると描き直し、利用者の操作で走る所は読み終えるまでの間(1 万件で 0.037 秒)に押せない | 計画の review.md の照合役 3 回目の 1 |
 | 根拠を求められた判断 | `unmount` は自動のテストを置かない(表 6) | メモ sandboxed-test-host-cannot-run-hdiutil(テストのホストから hdiutil を起動できない)。テストのフォルダに取り外しのテストは今も無い(grep 2026-12-17) |
-| 根拠を求められた判断 | 取っ手を受け取れない読み手(`positionalReader`・`dataProvider` ―― パッケージと CGPDF が呼ぶ)と、`frameworkURL` で開かせた枠組みの読みは、コンパイラではメインからの読みを止められない。Debug の止め方(メインで読んだら止める)と、今の呼び出しがどれも `FileIO.perform` の中であることで守る | 2026-12-17 に読んで確かめた: PageLoader.swift:1326 の書庫の読みは `FileIO.perform` の中、書庫の読み手は ArchiveReading.swift:339〜349 で作って持つ |
+| 根拠を求められた判断 | 読み手 `ReadableFile` は取っ手を受け取らず、呼んだ側のスレッドで開いて読む(表 3 の FileSystem の行の例外)。今の動き方に合わせた: ビューア(`PageLoader`)はどの形式でも自分の actor の上で書庫・PDF を開いて読み、ほかの 8 つの機能は `FileSystem.run` の中で読む。メインの上の読みは Debug で止める。以前この行は「今の呼び出しはどれも FileIO.perform の中」としていたが、PageLoader.swift:1326 だけを読んだ誤り(2026-12-17 に依頼者と確かめた) | PageLoader.swift:2264〜2267 のコメント(書庫のエントリは reader がスレッド安全でないので actor の上)、`reader(for:)` を呼ぶ 8 か所・`pdfDocument(for:)` を呼ぶ 6 か所・`renderPDFPage`、PDFExporter.swift:218 |
 | 根拠を求められた判断 | Debug ビルドの制御口は、外のスクリプト(scripts/dev/qoo-debug-control.py・CI の確かめ)と取り決めた決まった場所に inbox・outbox を作って読み書きする。置き場を窓口が決める一時の場所では指せないので、「ほかのプログラムと取り決めたフォルダ」という意味の口 `agreedFolder(at:)` を置く(要求 Q39: 呼ぶ機能の名前を口にしない。呼ぶのは今 `#if DEBUG` の制御口だけ) | DebugControlPort.swift:1(`#if DEBUG`)・38–44(場所の決まり) |
 | 先送り | `volumeDetails`(ボリュームの resourceValues 13 関数・statfs 2・表 2 の 12)と、`volumeIdentifier` を取っ手のメソッドにすること(UUID を読む)を段 4 へ。段 2 では `volumeIdentifier` を `VolumeTable` のメソッドに置いた(答えは同じ) | 呼ぶ所(ファイル操作の下調べの空き容量・書き出し・ストア・取り外しの印・同期フォルダと自動リネームの判定 `ItemStatus.judgeFolder` ほか)は、どれも同じ関数の中で項目の情報(stat・resourceValues・UUID)も読んでいて、取っ手を渡すのは段 4 の項目の情報と同じ所(2026-12-17 に呼び出し 5 か所と 13 関数を読んだ)。段 2 だけ取っ手を通すと、同じ関数の中で取っ手を通す読みと通さない読みが混ざる |
 | 根拠を求められた判断 | 段 2 で以前の MountTableTests を VolumeTests へ移し、5 つのテストを新しい表 6 のテストへまとめた(bootVolumePathsResolveToRoot・disposableVolumeWinsTheLongestMatch → volumesMatchesMountTable、prefixSharingSiblingIsNotUnderAncestor → pathHelpersMatchMountTable、containsMountPointMatchesWholeComponents・absentVolumeIsReportedAsUnmounted は同じ名前)。期待値はどれも残した(`entry.isLocal`・`fileSystemType == "apfs"` は volumeTraitsTable と volumeOfDisposableVolume の性質で見る) | --consumed はファイルを移すと「消えた」と出す |
@@ -578,6 +848,18 @@
 | 根拠を求められた判断 | 段 3 で、自動登録フォルダの行の有無の確かめ(CollectionAutoFolderRow の FolderExistenceProbe)が持っていた自前の直列キューを `FileSystem.run` に替えた(FileSystem.swift の型コメントにあった、この例外の段落を外した) | 表 1 の 2: 実行の場は窓口の 1 つだけ |
 | 先送り | ファイルブラウザのエイリアスの読み取り(FileBrowserLinkResolver の `URL.bookmarkData(withContentsOf:)`・`resourceValues(forKeys:fromBookmarkData:)`・`resolvingBookmarkData`)は段 3 では替えず、表 3 の resolveAlias・aliasRecordedPath で段 4 に替える | 表 3 の resolveAlias の行 |
 | 計測 | 段 3 の前後(FileSystemTimingTests の folderAccessLaunch。ローカルの許可 1,000 件): 起動の時にストアを作るメインの時間 46.2 秒 → 0.14 秒(全部が開くまでは 50.9 秒。開いた 1 件ごとに `entries` を差し替えて一覧の状態を作り直す ―― 1,000 件では 1,000 × 1,000 回のブックマークのパスの読み ―― のは前からで、前は同じ仕事を 1 回のメインの塊でしていた)。許可を足す 1,000 回: 33.7 秒 → 34.0 秒(前はメインで、後はメインの外のブックマークの作成を待つ) | 実際の許可は数件なので、作り直しの 2 乗はこの段では直さない(新しい振る舞いを足さない) |
-| 先送り | 事実(`sourceFacts`)を持たない本の行に添える識別子(`MangaBook.recordFileNodeIdentifier`)は、まだメインで `FileNodeIdentifier.current(for:)` を問い合わせる(表 2 の 16 はブックマークだけ)。段 4 で `FileNodeIdentifier` の問い合わせを取っ手(`info`)へ移すときに、表 2 の 16 と同じ扱いにするかを伺う | 段 3 の照合で見つけた(BookSourceFacts.swift の recordFileNodeIdentifier) |
 | 先送り | 外した型(`BookmarkResolution`・`SecurityScopedHandoff`)と、ローカルの許可をその場で解決すると書いている文書のうち、表 1 の 9 の段 6 の一覧に無いもの: CLAUDE.md の Identity の段落(`BookmarkResolution`)・docs/02-project-and-build.md(`SecurityScopedHandoffTests`)・.claude/rules/windows-menus-appearance.md(「local ones stay synchronous」)。段 6 で一緒に直す(docs/13 は経過の記録なので残す) | 段 3 の照合で見つけた |
 | 根拠を求められた判断 | 段 3 の実機(2026-12-17。Debug を隠して起動し、合成名の使い捨てボリューム `qooS3Check` で、制御口に足した `folderAccess`・`collectionSync` と `createCollection` の `syncFolder` を使った): (1) 起動し直して制御口が答えた最初の時点(起動から 1.44 秒)で、許可はもう開いていて(状態「使える」)、使い捨てボリュームのフォルダは覆われていた。「解決中」の間は制御口が答える前に済んでいて見えない。(2) 起動前に同期フォルダの本を 1 冊消しておくと、その最初の時点で同期の確認の一覧に 1 冊出ていた。(3) シート・アラートは 0。ファイルブラウザの「アクセスを許可…」のボタンは、起動前(同期フォルダを出した状態)で 0。起動し直した後はブラウザが同期フォルダを出していなかったので、起動直後にそのボタンが出るかは確かめられていない。後片付け: 合成名のライブラリを消し、ホームのモードとフォルダを戻し、ボリュームを外した。Debug の許可の数は前と同じ 2 | 実機の出力(比べた結果だけ。パス・名前は出していない) |
+| 先送り | 段 4 のファイルブラウザの**ツリー**は、ネットワーク上の根の下を今までどおり見張らない(表 2 の 13 は右の一覧だけ)。ツリーの見張りは根のリンクを解いたパスで重なりを除くので、共有の中までリンクを解かないと見張る場所が決まらない(`FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes`)。見た目は今と同じ | FileBrowserTreeWatchPlan.swift の `RootSpellings.make`(`isWatchable` が mayStall で false) |
+| 先送り | `FinderTagStore` の書いた後の `FinderInfo` の読み(`syncFinderInfo`)と書き込みの失敗 `WriteError.failed(errno)` は、書く口(`setExtendedAttribute`・`setInfo` のタグの名前)を移す段 5 まで自前の getxattr のまま。インスペクタは書き込みの失敗に `strerror(errno)` を添える(`applyErrorText`)ので、`ItemProblem` へ替えると文言が変わる ―― 段 5 で `PosixFailure.reason` と一緒に伺う。読む側(`read`)は段 4 で窓口の `extendedAttribute` へ移した(`Reading.failed` は `ItemProblem` を持つ。画面は理由を出さないので見た目は同じ) | HomeInspectorTagsSection.swift の `applyErrorText`、FileOperationTypes.swift の `PosixFailure.reason` |
+| 根拠を求められた判断 | 表 3 の `linkTarget` は URL ではなく**リンクに書かれた字面(String)**を返す: zip に入れるリンク(`ZipCompressor`)は相対の字面のまま要り、絶対パスにするのは同定の `ItemFacts.symbolicLinkTarget`(字面で `..` を畳む)。`ItemProblem(errno:)` は `ETIMEDOUT` を `other` にする(機能が分けている所が 0 件。`timedOut` は窓口の期限が使う) | ZipCompressor.swift の `.symbolicLink`、grep ETIMEDOUT 0 件(2026-12-17) |
+| 先送り | Debug の制御口の受け箱(`DebugControlPort.inbox`)を作る・並べる・消すのは段 4 でも `FileManager` のまま(書く側。見張りは段 4 で `watchForWrites` へ)。`agreedFolder` へ移すのは段 5 | DebugControlPort.swift の `start()`・`scanInbox()` |
+| 先送り | 書き込みと対になっている在るかの確かめ・大きさの読み(`ExportArchiveWriter.create`・`PDFExporter` の書き出し先・`ShelfCoverArchive.write` の置き換え・`NestedArchiveResolver` の一時ファイルの大きさ)と、`ConflictFacts`(FileBrowserOperationViews)・`Services/FileOperations/` の残り・`TemporaryFileStore`・文書の窓口の中は、書く操作を移す段 5 で一緒に移す(段 4 では同一性の読み ―― `FileIdentity`・`isSameEntry`・`willBeCloned` ―― だけ取っ手を通した) | 段 4 の残りの洗い出し(2026-12-17、grep `fileExists`・`enumerator`・`contentsOfDirectory`・`attributesOfItem`・`resourceValues`・`stat` を Services/FileOperations・Services/FileSystem・Services/Persistence・TemporaryFileStore を除いて) |
+| 計測 | 段 4 の前後(ReadSideTimingTests、5 回の中央値。前は afb452d5、前後 2 回ずつ。`SWIFT_OPTIMIZATION_LEVEL=-O` で組んだ Debug ―― 最適化しない組み方では窓口の関数の呼び出しの重さが 1 回 1 µs ほど上乗せされ、配る組み方と違う): ファイルブラウザの一覧 1 万 0.350 → 0.360 秒、サイドパネルの一覧 1 万 0.320 → 0.342、フォルダの本の読み込み 1 万 0.203 → 0.211、スマートライブラリの走査 100 × 100 0.368 → 0.348(前の 2 回が 0.336・0.400 で揺れの中)、インスペクタの大きさの合計 100 × 100 0.029 → 0.035、同定の識別子 1 万 0.046 → 0.053、ページ一覧の控えの指紋 1 万 0.302 → 0.037(attributesOfItem → lstat)。途中で直した 2 つ: 一覧が種類と欄を別々に `resourceValues` で問い合わせ、キーの組を項目ごとに作り直していた(インスペクタ 0.074・一覧 +13〜20%)のを 1 回に、`info` が要らないパスを組み立てていた(一覧が返した URL では lstat より重い。識別子 0.076)のを要るときだけに | 2026-12-17〜18 の計測。標準出力の S4TIMING 行(scratchpad の before-O*.log・after-O*.log) |
+
+## 引き継ぎ
+
+- 段 4 の残り(2026-12-17 夜の時点。4b・4c・4d の大半は済み、未コミット): 済んだもの ―― list・forEachItem・info と、その呼び出し元(ファイルブラウザ・DirectoryBrowser・棚・スマートライブラリの走査・自動リネームの走査と写し・本の読み込みのフォルダの走査・本の中身ブラウザ・書き出し・インスペクタ・各画面の在るかの確かめ・Debug の制御口)、同定の層(`ItemFacts`・`FileNodeIdentifier`・`VolumeTable.volumeIdentifier`・`ItemStatus` の在るかの確かめと `mountedVolumeUUIDs`、`ItemFields.volume` を足した)とファイル操作の中の同一性(`FileIdentity`・`isSameEntry`・`isSameItemOrInside`・`willBeCloned`)、表 2 の 3・19。一覧の失敗の文は main と同じ(Foundation の文のまま。名前で分けるのは「無い」「許可が無い」だけ ―― 一度 POSIX の文になっていたのを表 2 に足さずに戻した、`listingFailuresKeepFoundationText`)。日時は `ItemTimestamp.date`(`attributesOfItem` とビットまで同じ式。自動リネームの写しもこれへ ―― 写しはメモリの中だけ)。読み込み層の鍵(`StagedFileRegistry.key`)は窓口の中なので取っ手を通さず stat する(同定の層は窓口の上)。全体のテスト 2,624 件が通った(fileURL の後)。表 2 の 2(指紋は 16・19 と同じ形に改めた)・5(`BackupFolderPaths.importable`)も済み。テストの本(`FixtureBook.load`)は開く経路と同じく事実を添える。fileURL も済み(向き無しの 22 か所 → 0。表 3)。段の終わりの計測(表 1 の 10)も済み(表 7 の「計測」の段 4 の行)。やること: 書き込みと対の在るかの確かめ 4 か所(ExportArchiveWriter・PDFExporter・ShelfCoverArchive・NestedArchiveResolver の一時ファイルの大きさ)と ConflictFacts・FileOperations の残り・TemporaryFileStore・文書の窓口の中は段 5 へ(表 7 に書く)、照合役(`--consumed`・`--count` は済み。表 5 は更新した。台帳は、同定の窓口(`scripts/ledger/identity.py` の `WINDOW`)をファイルシステムの窓口のフォルダ全体へ広げ、引数が増えて記号の変わった 7 関数の処置を前の行から移し、窓口の外で同定の素材を読まなくなった 13 関数の行を外した)。CLAUDE.md の台帳の段落(`MountTable`・`BookmarkResolution` と書いてある)は段 2・3 から古いまま ―― 文書の更新の指示で直す。(段 4b の記録: read・表 2 の 9 の動画の 3 か所・Data(contentsOf:) の 9 か所・frameworkURL の読む側 7 か所・表 2 の 18。文書の窓口の 3 か所はそのまま、写した後の確かめと frameworkURL の書く側は段 5 ―― 表 7。`volumeDetails` は済み(空き容量は 2 つの値の大きい方、依頼者 2026-12-17))
+- 段 4b の表の改訂(2026-12-17、依頼者と検討して「よい」): 書庫・PDF・画像の中身は、PDFKit(目次と Info)・QuickLook・AVFoundation・NSWorkspace のアイコンと開けるアプリを除き、ボリュームを問わず窓口の読み手 `ReadableFile` で読み、書庫を開く `makeArchiveReader`・PDF を開く `openPDFDocument`・画像の `ImageDecoder` がパッケージ・CoreGraphics・ImageIO へ読み手を渡す(表 1 の 6・8、表 2 の 17、表 3〜7)。以前の表 3・表 7 の「読み手も取っ手を受け取り run の中だけ」は、PageLoader.swift:1326 だけを読んだ誤りで、改訂で今の動き方(ビューアは PageLoader の actor の上で読む)に合わせた。手元の 7z・rar・PDF の速さは計測済み(差 1% 未満、scratchpad の bench)。分割 rar は範囲外、画像の速さとネットワークの往復は測らない(表 7)
+- 表 2 の 17 は実装済み(2026-12-17、未コミット): `ReadableFile`・`FileSystem.openForReading`(StagedFileSource.swift を FileSystem/ReadableFile.swift へ移し、読み込み層の判定 `NetworkVolumeReading` もそこへ)、書庫・PDF(PDFDocumentOpening.swift)・画像の寸法とサムネイル・zip と PDF の書き終えの確かめが読み手で読む。全体のテスト 2,607 件と check-all が通った。台帳(local.sh)は段 4 の前半の差で `identity-dispositions.tsv` に判定の要る差 22 件が残る
+- 表 1 の 6・8、表 2 の 17 の改訂は依頼者が同意した(2026-12-17、照合役の指摘で直した後の文面に「同意する」)。PDF の大きいファイルをメモリへ載せない(PDFKit を例外にした理由)ほかに、メモリの量は表で扱っていない(読み手を渡しても読む量は今と同じ見込み。2026-12-17 の計測では PDF のメモリは走らせた順の差に埋もれて分けられなかった)

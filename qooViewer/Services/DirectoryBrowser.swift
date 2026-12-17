@@ -61,31 +61,22 @@ nonisolated enum DirectoryBrowser {
         var id: String { url.path }
     }
 
-    /// 一覧を1件読むたびに取り出すリソース値。contentsOfDirectory(includingPropertiesForKeys:)へ
-    /// 渡してまとめて先読みさせることで、この後のresourceValues(forKeys:)がディスクを
-    /// 触り直さずに済む。
+    /// 一覧を1件読むたびに取り出す欄。窓口の一覧へ渡してまとめて先読みさせることで、項目ごとに
+    /// ディスクを触り直さずに済む(窓口の中は contentsOfDirectory(includingPropertiesForKeys:))。
     ///
     /// サイズは.totalFileSize(表示用の合計サイズ)を優先し、取れない場合に.fileSize
     /// (データフォークのみ)へ落とす。Finderの「サイズ」表示に近いのは前者。
     /// 種類(.localizedTypeDescription)だけはここに含めない ― 1件ごとにLaunchServicesへ
     /// 問い合わせる比較的重い値である一方、この一覧では拡張子ごとに同じ答えになるため、
-    /// typeDescription(for:isDirectory:cache:)側で拡張子単位にキャッシュして取得する。
-    private static let entryResourceKeys: Set<URLResourceKey> = [
-        .isDirectoryKey,
-        .isPackageKey,
-        .localizedNameKey,
-        .totalFileSizeKey,
-        .fileSizeKey,
-        .creationDateKey,
-        .contentModificationDateKey,
-    ]
+    /// typeDescription(for:isDirectory:cache:access:)側で拡張子単位にキャッシュして取得する。
+    private static let entryFields: ItemFields = [.kind, .package, .localizedName, .totalSize, .fileSize, .dates]
 
     /// FolderAccessStore.Entry.displayNameと同じ考え方(ボリュームのルートフォルダは
     /// lastPathComponentが"/"や空文字になってしまうため、可能ならFinderと同じ
     /// .localizedNameKeyを優先する)。Entry.displayNameだけでなく、現在地表示
     /// (SidePanelView、Entryを経由しない生のURL)からも使うためstatic funcとして公開する。
-    static func displayName(for url: URL) -> String {
-        if let localizedName = try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName,
+    static func displayName(for url: URL, access: borrowing FileAccess) -> String {
+        if let localizedName = (try? access.info(url, followingLinks: false, [.localizedName]).get())?.localizedName,
            !localizedName.isEmpty {
             return localizedName
         }
@@ -99,8 +90,8 @@ nonisolated enum DirectoryBrowser {
     /// アクセス権が無い場合は、FileManagerが投げるエラーをそのままthrowする(SiblingFinderの
     /// ようにtry?でもみ消さない)。空フォルダと権限エラーを区別し、呼び出し側で「その場で
     /// アクセスを許可」の案内を出し分けられるようにするため。
-    static func entries(in directory: URL, sort: FolderBrowserSort) throws -> [Entry] {
-        try listing(in: directory, sort: sort).entries
+    static func entries(in directory: URL, sort: FolderBrowserSort, access: borrowing FileAccess) throws -> [Entry] {
+        try listing(in: directory, sort: sort, access: access).entries
     }
 
     /// `entries(in:sort:)`に「直下に画像ファイルがあったか」を添えたもの。
@@ -118,15 +109,11 @@ nonisolated enum DirectoryBrowser {
         let containsImageFile: Bool
     }
 
-    static func listing(in directory: URL, sort: FolderBrowserSort) throws -> Listing {
-        let children = try FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: Array(entryResourceKeys),
-            options: [.skipsHiddenFiles]
-        )
+    static func listing(in directory: URL, sort: FolderBrowserSort, access: borrowing FileAccess) throws -> Listing {
+        let children = try access.list(directory, ListOptions(childFailure: .fail), entryFields)
         var kindCache: [String: String] = [:]
-        let entries = children.compactMap { makeEntry(for: $0, in: directory, kindCache: &kindCache) }
-        let containsImageFile = children.contains { isImageFile($0.lastPathComponent) }
+        let entries = children.compactMap { makeEntry(for: $0.url, info: $0.info, in: directory, kindCache: &kindCache, access: access) }
+        let containsImageFile = children.contains { isImageFile($0.name) }
         return Listing(entries: sortedEntries(entries, sort: sort), containsImageFile: containsImageFile)
     }
 
@@ -135,19 +122,20 @@ nonisolated enum DirectoryBrowser {
     /// たび・ボリュームを着脱するたびの読み直しが 1 本ずつ積み上がり、ページのデコードを含むすべての async 処理が止まりうる
     /// (FileSystem の型コメント)。
     static func listingAsync(in directory: URL, sort: FolderBrowserSort) async throws -> Listing {
-        try await FileSystem.run { _ in
-            try listing(in: directory, sort: sort)
+        try await FileSystem.run { access in
+            try listing(in: directory, sort: sort, access: access)
         }
     }
 
     /// 1件ぶんのEntryを組み立てる。開けない形式のファイルはここでnilを返して一覧から落とす
     /// (フォルダは中身に関わらず常に残す。この型の冒頭のコメント参照)。
-    private static func makeEntry(for url: URL, in directory: URL, kindCache: inout [String: String]) -> Entry? {
-        let values = try? url.resourceValues(forKeys: entryResourceKeys)
+    private static func makeEntry(
+        for url: URL, info values: ItemInfo?, in directory: URL, kindCache: inout [String: String], access: borrowing FileAccess
+    ) -> Entry? {
         // パッケージ(.app・.rtfd など)は本でも本棚でもないので並べない(2026-09-22 の監査。フォルダとして並べていたので、棚を開くと
         // 中へ降りて .app の中の画像を本として開くことがあった ―― ShelfFolderResolver.firstBook)。
         if values?.isPackage == true { return nil }
-        let isDirectory = values?.isDirectory ?? false
+        let isDirectory = values?.kind == .folder
         // ファイルは中身を持たないので調べない。フォルダは1件につき1回の列挙が増える
         // (directContentsのコメント参照)。この関数はもともとlistingAsync/entriesAsync/
         // mountedVolumeEntriesAsync経由でメインスレッド外から呼ばれる。
@@ -155,7 +143,7 @@ nonisolated enum DirectoryBrowser {
         // ホームの一覧を作るだけで「書類」「デスクトップ」などの中を読み、許可のダイアログが次々に出た ―― ファイルブラウザの右クリックの
         // 「コレクションを作成」、本棚へホームをドロップ、など)。読まなかったフォルダは「画像もサブフォルダも無い」扱い。
         let readsContents = isDirectory && DirectoryProbe.mayReadChild(url, of: directory)
-        let directContents = readsContents ? directContents(of: url) : (hasImageFile: false, hasSubdirectory: false)
+        let directContents = readsContents ? directContents(of: url, access: access) : (hasImageFile: false, hasSubdirectory: false)
         if !isDirectory {
             let name = url.lastPathComponent
             guard isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) else { return nil }
@@ -164,15 +152,15 @@ nonisolated enum DirectoryBrowser {
             if let localizedName = values?.localizedName, !localizedName.isEmpty { return localizedName }
             return url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
         }()
-        let fileSize: Int64? = isDirectory ? nil : (values?.totalFileSize ?? values?.fileSize).map(Int64.init)
+        let fileSize: Int64? = isDirectory ? nil : (values?.totalSize ?? values?.fileSize).map(Int64.init)
         return Entry(
             url: url,
             isDirectory: isDirectory,
             displayName: displayName,
             fileSize: fileSize,
-            typeDescription: typeDescription(for: url, isDirectory: isDirectory, cache: &kindCache),
-            creationDate: values?.creationDate,
-            modificationDate: values?.contentModificationDate,
+            typeDescription: typeDescription(for: url, isDirectory: isDirectory, cache: &kindCache, access: access),
+            creationDate: values?.created,
+            modificationDate: values?.modified,
             containsImageFile: directContents.hasImageFile,
             containsSubdirectory: directContents.hasSubdirectory
         )
@@ -187,12 +175,12 @@ nonisolated enum DirectoryBrowser {
     /// contentsOfDirectoryからはフォルダとして返ってくるが、種類は「アプリケーション」など
     /// 素のフォルダとは別物になるため、まとめてしまうと誤った種類で並べることになる。
     private static func typeDescription(
-        for url: URL, isDirectory: Bool, cache: inout [String: String]
+        for url: URL, isDirectory: Bool, cache: inout [String: String], access: borrowing FileAccess
     ) -> String? {
         let cacheKey = (isDirectory ? "d:" : "f:") + url.pathExtension.lowercased()
         if let cached = cache[cacheKey] { return cached }
-        guard let description = try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey])
-            .localizedTypeDescription else { return nil }
+        guard let description = (try? access.info(url, followingLinks: false, [.typeDescription]).get())?.typeDescription
+        else { return nil }
         cache[cacheKey] = description
         return description
     }
@@ -228,16 +216,14 @@ nonisolated enum DirectoryBrowser {
     /// (戻る/進む/1階層上)が移るたびに呼ぶ。数千枚の画像があるフォルダをネットワークボリューム上で
     /// 全走査すると秒単位で待たされる(監査で検出。当時はメインで同期に呼んでいてUIが固まった ――
     /// 2026-10-04 から FileSystem の上で呼ぶ)。ここは画像が1枚見つかった時点で打ち切る。
-    static func directlyContainsImageFile(_ directory: URL) -> Bool {
-        guard let enumerator = FileManager.default.enumerator(
-            at: directory,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
-        ) else { return false }
-        while let url = enumerator.nextObject() as? URL {
-            if isImageFile(url.lastPathComponent) { return true }
+    static func directlyContainsImageFile(_ directory: URL, access: borrowing FileAccess) -> Bool {
+        var found = false
+        try? access.forEachItem(in: directory) { item in
+            guard isImageFile(item.name) else { return .continue }
+            found = true
+            return .stop
         }
-        return false
+        return found
     }
 
     /// directory直下に画像ファイルがあるか・サブフォルダがあるかを、1回の列挙で調べる
@@ -247,24 +233,18 @@ nonisolated enum DirectoryBrowser {
     /// 終わり、画像だけのフォルダは(サブフォルダが無いと言い切るために)最後まで読む
     /// ことになるが、1階層ぶんのファイル名を読むだけなので、画像1枚のヘッダーを読むより軽い。
     /// 読み取れない場合は両方false。
-    static func directContents(of directory: URL) -> (hasImageFile: Bool, hasSubdirectory: Bool) {
-        guard let enumerator = FileManager.default.enumerator(
-            at: directory,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
-        ) else { return (false, false) }
+    static func directContents(of directory: URL, access: borrowing FileAccess) -> (hasImageFile: Bool, hasSubdirectory: Bool) {
         var hasImageFile = false
         var hasSubdirectory = false
-        while let url = enumerator.nextObject() as? URL {
-            // FileManagerの列挙器はディレクトリのURLを末尾スラッシュ付きで返すので、
-            // 1件ごとの属性問い合わせ(stat)をせずにhasDirectoryPathで判別できる
-            // (ネットワークボリュームではこの問い合わせが1件ごとの往復になる)。
-            if !hasSubdirectory, url.hasDirectoryPath {
+        try? access.forEachItem(in: directory, ListOptions(), [.kind]) { item in
+            // 種類は一覧が先読みしたもの(1件ごとの属性問い合わせ ―― stat ―― はしない。ネットワークボリュームではこの問い合わせが
+            // 1件ごとの往復になる)。
+            if !hasSubdirectory, item.info.kind == .folder {
                 hasSubdirectory = true
-            } else if !hasImageFile, isImageFile(url.lastPathComponent) {
+            } else if !hasImageFile, isImageFile(item.name) {
                 hasImageFile = true
             }
-            if hasImageFile && hasSubdirectory { break }
+            return hasImageFile && hasSubdirectory ? .stop : .continue
         }
         return (hasImageFile, hasSubdirectory)
     }
@@ -276,20 +256,23 @@ nonisolated enum DirectoryBrowser {
     /// ボリュームも通常のフォルダとまったく同じ手順でEntryにし、同じ並べ替え設定を通す。
     /// ボリュームはすべてフォルダなので、サイズは持たず、種類も揃うことが多く、結果として
     /// たいていは名前順(向きだけが効く)になる。
-    static func mountedVolumeEntries(sort: FolderBrowserSort) -> [Entry] {
+    static func mountedVolumeEntries(sort: FolderBrowserSort, access: borrowing FileAccess) -> [Entry] {
         var kindCache: [String: String] = [:]
         // 顔ぶれは窓口のボリュームの表の、一覧に並べるもの(`VolumeTable.browsable` ―― MNT_DONTBROWSE でないもの。以前は
         // `mountedVolumeURLs(options: .skipHiddenVolumes)`。2 つの顔ぶれが同じことは VolumeTests で確かめる。計画の表 2 の 10)。
         let entries = FileSystem.volumes().browsable.compactMap {
-            makeEntry(for: $0.root, in: URL(fileURLWithPath: "/", isDirectory: true), kindCache: &kindCache)
+            makeEntry(
+                for: $0.root, info: try? access.info($0.root, followingLinks: false, entryFields).get(),
+                in: URL(fileURLWithPath: "/", isDirectory: true), kindCache: &kindCache, access: access
+            )
         }
         return sortedEntries(entries, sort: sort)
     }
 
     static func mountedVolumeEntriesAsync(sort: FolderBrowserSort) async -> [Entry] {
         // FileSystem で(listingAsync のコメント。ボリュームの属性の読みも、応答しない共有では戻らない)。
-        await FileSystem.run(urgency: .soon) { _ in
-            mountedVolumeEntries(sort: sort)
+        await FileSystem.run(urgency: .soon) { access in
+            mountedVolumeEntries(sort: sort, access: access)
         }
     }
 

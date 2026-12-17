@@ -1015,7 +1015,7 @@ struct SidePanelView: View {
         // 状態と AppState を放さず、戻る・進む・上へのたびに 1 本ずつ積もった)。期限を過ぎたら画像が無いのと同じく何も開かない。
         Task { @MainActor [weak owner, weak folderState] in
             let hasImages = (try? await FileSystem.withDeadline(Self.imageCheckDeadline) {
-                await FileSystem.run { _ in DirectoryBrowser.directlyContainsImageFile(directory) }
+                await FileSystem.run { access in DirectoryBrowser.directlyContainsImageFile(directory, access: access) }
             }) ?? false
             guard hasImages, let folderState, folderState.currentDirectory?.path == directory.path,
                   owner?.isStillWanted(intent) == true
@@ -1510,9 +1510,8 @@ private struct BookContentsSectionView: View {
             let path = entry.matchKey
             Task { @MainActor in
                 // 在るかと向きを FileSystem の上で一緒に求め、URL はパスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
-                let found = await FileSystem.run { (_: borrowing FileAccess) -> Bool? in
-                    var isDirectory: ObjCBool = false
-                    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) ? isDirectory.boolValue : nil
+                let found = await FileSystem.run { (access: borrowing FileAccess) -> Bool? in
+                    (try? access.info(URL(filePath: path), followingLinks: true, [.kind]).get()).map { $0.kind == .folder }
                 }
                 if let isDirectory = found {
                     body(URL(filePath: path, directoryHint: isDirectory ? .isDirectory : .notDirectory))

@@ -85,15 +85,15 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         /// マウントごとに `getattrlist` を呼ぶので、落ちた SMB/WebDAV の共有が 1 つあると**そこで返ってこない**。マウントの一覧は
         /// `getmntinfo_r_np(MNT_NOWAIT)`(`VolumeTable`)で取り、UUID を読みにいくのは止まりえないボリューム(`VolumeTraits.mayStall` でないもの ―― `MNT_LOCAL`)だけ。読み方は窓口 B
         /// (`ItemFacts.volumeUUID`。記録が書く値と同じ読み方)。2026-12-13 に `BookLocationResolver.mountedVolumeUUIDs` から移した。
-        static func readLocalVolumeUUIDs(in mounts: VolumeTable) -> Set<String> {
-            Set(mounts.all.filter { !$0.traits.mayStall }.compactMap { ItemFacts.volumeUUID(of: $0.root) })
+        static func readLocalVolumeUUIDs(in mounts: VolumeTable, access: borrowing FileAccess) -> Set<String> {
+            Set(mounts.all.filter { !$0.traits.mayStall }.compactMap { ItemFacts.volumeUUID(of: $0.root, access: access) })
         }
 
         /// ローカルのボリュームの UUID。**初めて読むときはブロッキングする**(ボリュームごとの問い合わせ)ので、`FileSystem` の上で。
-        var mountedVolumeUUIDs: Set<String> {
+        func mountedVolumeUUIDs(access: borrowing FileAccess) -> Set<String> {
             if let known = uuids.withLock({ $0 }) { return known }
             // 読むのは鍵の外で(ボリュームへの問い合わせの間、ほかの糸を鍵で待たせない)。同時に読んだら先に書いたほうを使う。
-            let read = Self.readLocalVolumeUUIDs(in: mounts)
+            let read = Self.readLocalVolumeUUIDs(in: mounts, access: access)
             return uuids.withLock { state in
                 if let state { return state }
                 state = read
@@ -102,30 +102,19 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         }
     }
 
-    /// ファイルへの問い合わせの口(テストの口)。パスとリンクをたどるかを受け、在れば 0、無ければ `errno` を返す。アプリは `live`
-    /// (`stat` / `lstat`)だけを使う。テストは「許可が無い」(`EPERM`)・「応答しない」(`EIO`・`ETIMEDOUT`)を、ネットワークの共有や
-    /// 許可の外の場所を用意せずに作るために差し替える(CI で答えの 7 通りをすべて通すため)。
+    /// ファイルへの問い合わせの差し替え(テストの口)。パスとリンクをたどるかを受け、在れば 0、無ければ `errno` を返す。アプリは渡さず
+    /// (nil)、ファイルシステムの窓口の `info` で見る。テストは「許可が無い」(`EPERM`)・「応答しない」(`EIO`・`ETIMEDOUT`)を、ネットワークの
+    /// 共有や許可の外の場所を用意せずに作るために差し替える(CI で答えの 7 通りをすべて通すため)。
     struct FileProbe: Sendable {
         let errnoAt: @Sendable (_ path: String, _ followsLink: Bool) -> Int32
         /// 在るものがフォルダか(`judgeFolder` だけが使う。`followsLink` が false ならリンクそのものを見る ―― フォルダへのリンクはフォルダでない)。
-        let isDirectoryAt: @Sendable (_ path: String, _ followsLink: Bool) -> Bool
+        /// nil なら窓口の `info` で見る。
+        let isDirectoryAt: (@Sendable (_ path: String, _ followsLink: Bool) -> Bool)?
 
         init(errnoAt: @escaping @Sendable (_ path: String, _ followsLink: Bool) -> Int32,
-             isDirectoryAt: @escaping @Sendable (_ path: String, _ followsLink: Bool) -> Bool = FileProbe.liveIsDirectory) {
+             isDirectoryAt: (@Sendable (_ path: String, _ followsLink: Bool) -> Bool)? = nil) {
             self.errnoAt = errnoAt
             self.isDirectoryAt = isDirectoryAt
-        }
-
-        static let live = FileProbe { path, followsLink in
-            var info = stat()
-            let result = followsLink ? stat(path, &info) : lstat(path, &info)
-            return result == 0 ? 0 : errno
-        }
-
-        static let liveIsDirectory: @Sendable (String, Bool) -> Bool = { path, followsLink in
-            var info = stat()
-            let result = followsLink ? stat(path, &info) : lstat(path, &info)
-            return result == 0 && info.st_mode & S_IFMT == S_IFDIR
         }
     }
 
@@ -142,7 +131,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// 3. 記録したパスを stat する。在れば(ブックマークがあったなら `undetermined`、無ければ `present`)。無ければ `absent`、
     ///    許可が無ければ `noPermission`、それ以外は `notResponding`。ゴミ箱の中のパスなら `inTrash`。
     static func judge(
-        _ material: Material, volumes: Volumes, purpose: BookmarkPurpose = .background, files: FileProbe = .live,
+        _ material: Material, volumes: Volumes, purpose: BookmarkPurpose = .background, files: FileProbe? = nil,
         access: borrowing FileAccess
     ) -> ItemStatus {
         /// ブックマークが「その項目はもう無い」と言った(解いた先がスコープの中で無い、またはブックマーク自体がそう答えた)。
@@ -153,7 +142,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
             switch resolve(bookmark, purpose: purpose, access: access) {
             case .located(let url):
                 if isInTrash(url) { return .inTrash(url) }
-                switch statWithinScope(url, files: files) {
+                switch statWithinScope(url, files: files, access: access) {
                 case .exists: return .present(url)
                 case .notResponding: return .notResponding
                 case .absent: bookmarkSaysGone = true
@@ -166,23 +155,23 @@ nonisolated enum ItemStatus: Sendable, Equatable {
                 // 記録したパスに触るのはボリュームが繋がっているときだけ(2026-12-13 のレビューの M5。繋がっていないディスクイメージは
                 // 触ると付き直り、落ちた共有は返ってこない ―― `isVolumeConnected` のコメント。`main` の `BookLocationResolver` は使えない
                 // ブックマークで記録したパスに触らなかった)。
-                guard isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes) else {
+                guard isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes, access: access) else {
                     return .undetermined(somethingAtRecordedPath: nil)
                 }
-                switch presence(atPath: recordedPath, files: files) {
-                case .exists: return .undetermined(somethingAtRecordedPath: URL(fileURLWithPath: recordedPath))  // qoo-allow: COD-35 FileSystem の上でだけ呼ぶ。前身(StoredBookLocator など)と同じ URL の形(在るフォルダは末尾に /)を返すため
+                switch presence(atPath: recordedPath, files: files, access: access) {
+                case .exists: return .undetermined(somethingAtRecordedPath: access.fileURL(path: recordedPath))  // 前身(StoredBookLocator など)と同じ URL の形(在るフォルダは末尾に /)
                 case .notResponding: return .notResponding
                 case .absent, .noPermission: return .undetermined(somethingAtRecordedPath: nil)
                 }
             }
         }
         guard let recordedPath = material.recordedPath else { return .undetermined(somethingAtRecordedPath: nil) }
-        if !isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes) {
+        if !isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes, access: access) {
             return .volumeNotConnected
         }
-        switch presence(atPath: recordedPath, files: files) {
+        switch presence(atPath: recordedPath, files: files, access: access) {
         case .exists:
-            let url = URL(fileURLWithPath: recordedPath)  // qoo-allow: COD-35 FileSystem の上でだけ呼ぶ。前身と同じ URL の形を返すため
+            let url = access.fileURL(path: recordedPath)  // 前身と同じ URL の形
             if material.bookmark != nil { return .undetermined(somethingAtRecordedPath: url) }
             return isInTrash(url) ? .inTrash(url) : .present(url)
         // ブックマークが指した先を許可の外で見られなかったのなら、記録したパスに無くても「無い」とは言えない(動いた先に在るのかも
@@ -197,12 +186,13 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// パスだけの判定(ブックマークを持たない控え。最後に開いた本の URL・スマートライブラリの本・自動リネームの対象フォルダ)。
     /// `followsLink` が false なら lstat(リンクそのものを見る)。`scoped` は、ブックマークから解いた URL のスコープを開いて見るとき。
     static func judgePath(
-        _ url: URL, mounts: VolumeTable, followsLink: Bool = true, scoped: Bool = false, files: FileProbe = .live
+        _ url: URL, mounts: VolumeTable, followsLink: Bool = true, scoped: Bool = false, files: FileProbe? = nil,
+        access: borrowing FileAccess
     ) -> ItemStatus {
         if mounts.isOnDisconnectedVolume(url) { return .volumeNotConnected }
         let scope = scoped ? FileSystem.beginAccess(url) : nil
         defer { scope?.end() }
-        switch presence(atPath: url.path, followsLink: followsLink, files: files) {
+        switch presence(atPath: url.path, followsLink: followsLink, files: files, access: access) {
         case .exists: return .present(url)
         case .absent: return .absent
         case .noPermission: return .noPermission
@@ -224,14 +214,14 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// - Parameter followsLink: false ならリンクそのものを見る(フォルダへのリンクはフォルダでない ―― 自動リネーム)。
     static func judgeFolder(
         atPath path: String, recordedVolume: String?, hasAccess: Bool, bookmark: Data?, followsLink: Bool,
-        volumes: Volumes, files: FileProbe = .live, access: borrowing FileAccess
+        volumes: Volumes, files: FileProbe? = nil, access: borrowing FileAccess
     ) -> ItemStatus {
         let url = URL(filePath: path, directoryHint: .isDirectory)
         if volumes.mounts.isOnDisconnectedVolume(url) { return .volumeNotConnected }
-        if let recordedVolume, volumes.mounts.volumeIdentifier(of: url) != recordedVolume { return .volumeNotConnected }
+        if let recordedVolume, volumes.mounts.volumeIdentifier(of: url, access: access) != recordedVolume { return .volumeNotConnected }
         guard hasAccess else { return .noPermission }
-        let found = presence(atPath: path, followsLink: followsLink, files: files)
-        if found == .exists, files.isDirectoryAt(path, followsLink) { return .present(url) }
+        let found = presence(atPath: path, followsLink: followsLink, files: files, access: access)
+        if found == .exists, isDirectory(atPath: path, followsLink: followsLink, files: files, access: access) { return .present(url) }
         if let bookmark { return judge(.init(recordedPath: path, bookmark: bookmark), volumes: volumes, files: files, access: access) }
         switch found {
         case .exists, .absent: return .absent
@@ -262,20 +252,35 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         }
     }
 
-    private static func statWithinScope(_ url: URL, files: FileProbe) -> Presence {
+    private static func statWithinScope(_ url: URL, files: FileProbe?, access: borrowing FileAccess) -> Presence {
         let scope = FileSystem.beginAccess(url)
         defer { scope.end() }
-        return presence(atPath: url.path, files: files)
+        return presence(atPath: url.path, files: files, access: access)
     }
 
-    private static func presence(atPath path: String, followsLink: Bool = true, files: FileProbe) -> Presence {
-        let code = files.errnoAt(path, followsLink)
-        if code == 0 { return .exists }
-        switch code {
-        case ENOENT, ENOTDIR: return .absent
-        case EPERM, EACCES: return .noPermission
+    private static func presence(
+        atPath path: String, followsLink: Bool = true, files: FileProbe?, access: borrowing FileAccess
+    ) -> Presence {
+        let problem: ItemProblem?
+        if let files {
+            let code = files.errnoAt(path, followsLink)
+            problem = code == 0 ? nil : ItemProblem(errno: code)
+        } else if case .failure(let failure) = access.info(URL(filePath: path), followingLinks: followsLink) {
+            problem = failure
+        } else {
+            problem = nil
+        }
+        switch problem {
+        case nil: return .exists
+        case .notFound: return .absent  // ENOENT・ENOTDIR
+        case .notPermitted: return .noPermission  // EPERM・EACCES
         default: return .notResponding
         }
+    }
+
+    private static func isDirectory(atPath path: String, followsLink: Bool, files: FileProbe?, access: borrowing FileAccess) -> Bool {
+        if let isDirectoryAt = files?.isDirectoryAt { return isDirectoryAt(path, followsLink) }
+        return (try? access.info(URL(filePath: path), followingLinks: followsLink, [.kind]).get())?.kind == .folder
     }
 
     /// その項目があったボリュームが、いま付いているか。**ブックマークの解決結果からは判断しない**(未接続のボリュームを指すパスに
@@ -286,13 +291,15 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// UUID で照らせるのはローカルのボリュームだけ(`Volumes.mountedVolumeUUIDs` は応答しない共有で止まらないようローカルしか読まない)。
     /// 記録したパスがいまネットワークのボリュームの上なら、記録の UUID ではなくマウントの一覧で見る(2026-12-13 の見直し: 以前は UUID を持つ
     /// 共有の本を、繋がっていても「繋がっていない」と答えていた ―― 記録の UUID は `ItemFacts.volumeUUID` が共有でも読めれば書く)。
-    private static func isVolumeConnected(recordedPath: String, volumeUUID: String?, volumes: Volumes) -> Bool {
+    private static func isVolumeConnected(
+        recordedPath: String, volumeUUID: String?, volumes: Volumes, access: borrowing FileAccess
+    ) -> Bool {
         let url = URL(filePath: recordedPath)
         // ネットワークかは記録したパスの文字列のまま見る(2026-12-13 に、URL の標準化 ―― `/private` で始まるパスでは実在を見に行った ――
         // を避けてこの形にした。今の `traits(of:)` も綴りは文字列だけだが、記録の綴りをそのまま渡す形は残す)。
         // 共有が外れていれば、その下はネットワークのマウントに当たらないので UUID の照合へ進み「繋がっていない」になる(以前と同じ)。
         guard let volumeUUID, !volumes.mounts.traits(ofPath: recordedPath).mayStall else { return !volumes.mounts.isOnDisconnectedVolume(url) }
-        return volumes.mountedVolumeUUIDs.contains(volumeUUID)
+        return volumes.mountedVolumeUUIDs(access: access).contains(volumeUUID)
     }
 
     // MARK: - ゴミ箱(窓口 C の決まり。2026-12-13 に BookLocationResolver から移した)

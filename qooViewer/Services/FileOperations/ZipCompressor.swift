@@ -145,7 +145,8 @@ nonisolated enum ZipCompressor {
 
     /// `sources` を固めて `folder` に置く。中止なら nil(一時ファイルは消してある)。
     static func compress(
-        _ sources: [Source], into folder: URL, baseName: String, fileExtension: String, tracker: ProgressTracker
+        _ sources: [Source], into folder: URL, baseName: String, fileExtension: String, tracker: ProgressTracker,
+        access: borrowing FileAccess
     ) throws -> URL? {
         let temporary = folder.appendingPathComponent("\(temporaryFilePrefix)\(UUID().uuidString).zip")
         do {
@@ -154,7 +155,7 @@ nonisolated enum ZipCompressor {
                 if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
                 // 件数はファイルだけ数える(総数もファイルの数。FileOperationService.compress)。
                 if source.kind == .file { tracker.startEntry(named: source.url.lastPathComponent) }
-                try add(source, to: archive, tracker: tracker)
+                try add(source, to: archive, tracker: tracker, access: access)
                 if source.kind == .file { tracker.finishEntry() }
             }
             // ここで `archive` の寿命が終わり、ZIPFoundation が閉じる(最後のセントラルディレクトリと EOCD はそこで書かれる)。
@@ -166,7 +167,7 @@ nonisolated enum ZipCompressor {
         do {
             try verifyWrittenArchive(
                 at: temporary, expectedEntryCount: sources.count,
-                reportingAs: folder.appendingPathComponent(baseName + "." + fileExtension)
+                reportingAs: folder.appendingPathComponent(baseName + "." + fileExtension), access: access
             )
         } catch {
             try? FileManager.default.removeItem(at: temporary)
@@ -197,7 +198,9 @@ nonisolated enum ZipCompressor {
     /// `missingEndOfCentralDirectoryRecord`)。空き容量の事前検査は元の合計と余裕しか見ないので、管理情報の分で超えうる。
     /// `fsync` で遅れて返る書き込みの失敗(ネットワークの共有)を拾い、読み取りで開き直してエントリの数を数える。
     /// - Parameter reportedItem: 失敗の文に出す名前(一時ファイルの名前は利用者に意味が無い)。
-    static func verifyWrittenArchive(at url: URL, expectedEntryCount: Int, reportingAs reportedItem: URL) throws {
+    static func verifyWrittenArchive(
+        at url: URL, expectedEntryCount: Int, reportingAs reportedItem: URL, access: borrowing FileAccess
+    ) throws {
         let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW)
         guard descriptor >= 0 else { throw FileOperationError.posixFailure(item: reportedItem, errnoCode: errno) }
         let syncFailure = fsync(descriptor) == 0 ? 0 : errno
@@ -213,18 +216,15 @@ nonisolated enum ZipCompressor {
         close(descriptor)
         var count = -1
         if hasEndRecord {
-            do {
-                let archive = try Archive(url: url, accessMode: .read)
-                count = 0
-                for _ in archive { count += 1 }
-            } catch {
-                count = -1
-            }
+            // 数えるのは本を読むのと同じ自前の zip の読み手(窓口の読み手から。2026-12-17 まで ZIPFoundation の `.read` に場所を
+            // 渡していた ―― 中央ディレクトリの項目の数は両者で同じ。NetworkVolumeReadingTests がフィクスチャ全件で突き合わせる)。
+            count = (try? makeArchiveReader(kind: .zip, url: url).entriesInArchiveOrder().count) ?? -1
         }
         guard count == expectedEntryCount else {
             // 理由は分からない(書き込みは成功を返していた)ので、空きが余裕を割っていればディスクの不足、それ以外は入出力エラーとして伝える。
             let folder = url.deletingLastPathComponent()
-            let isFull = FileOperationPreflight.availableCapacity(at: folder).map { $0 < FileOperationPreflight.freeSpaceMargin(at: folder) } ?? false
+            let margin = FileOperationPreflight.freeSpaceMargin(at: folder, access: access)
+            let isFull = FileOperationPreflight.availableCapacity(at: folder, access: access).map { $0 < margin } ?? false
             throw FileOperationError.posixFailure(item: reportedItem, errnoCode: isFull ? ENOSPC : EIO)
         }
     }
@@ -252,7 +252,7 @@ nonisolated enum ZipCompressor {
         return false
     }
 
-    private static func add(_ source: Source, to archive: Archive, tracker: ProgressTracker) throws {
+    private static func add(_ source: Source, to archive: Archive, tracker: ProgressTracker, access: borrowing FileAccess) throws {
         // 日時と権限は lstat 1 回で(以前は `attributesOfItem` ―― 属性の辞書を作り、持ち主の名前の引き当てまでする ―― と、ファイルでは
         // 下の `MoveVerification.stamp` の lstat の 2 回。2026-10-05 の効率の監査 C15)。どちらもリンクを辿らない。値は同じ
         // (日時は秒 + ナノ秒、権限は `st_mode` の下位 12 ビット。zip の日時は 2 秒刻み)。
@@ -271,7 +271,7 @@ nonisolated enum ZipCompressor {
                 permissions: permissions, provider: { _, _ in Data() }
             )
         case .symbolicLink:
-            let target = Data(try FileManager.default.destinationOfSymbolicLink(atPath: source.url.path).utf8)
+            let target = Data(try access.linkTarget(of: source.url).utf8)
             try archive.addEntry(
                 with: source.entryPath, type: .symlink, uncompressedSize: Int64(target.count), modificationDate: modified,
                 permissions: permissions, provider: { _, _ in target }

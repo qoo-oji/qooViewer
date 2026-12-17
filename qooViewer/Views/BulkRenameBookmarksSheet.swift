@@ -466,7 +466,7 @@ struct BulkRenameBookmarksSheet: View {
                     }
                     let scope = FileSystem.beginAccess(url)
                     defer { scope.end() }
-                    return FileNodeIdentifier.current(for: url)
+                    return FileNodeIdentifier.current(for: url, access: access)
                 }
             }
             let target = follower.current

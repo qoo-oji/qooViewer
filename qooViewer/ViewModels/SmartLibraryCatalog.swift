@@ -95,7 +95,9 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 「タグを更新」の読み直し(`refreshTags`)。
     private var tagRefresh: Task<Void, Never>?
     /// 「タグを更新」の読み方(**テストのための口**: 応答しない共有の代わりに待たせる)。
-    var tagRefreshReader: @Sendable (inout [SmartLibraryScanner.ScannedBook]) -> Void = { SmartLibraryScanner.readTags(of: &$0) }
+    var tagRefreshReader: @Sendable (inout [SmartLibraryScanner.ScannedBook], borrowing FileAccess) -> Void = {
+        SmartLibraryScanner.readTags(of: &$0, access: $1)
+    }
 
     private func invalidateScan() {
         scanned = nil
@@ -119,8 +121,8 @@ final class SmartLibraryCatalog: ObservableObject {
         if let scanning, scanning.roots == roots, scanning.epoch == epoch { return await scanning.task.value }
         scanning?.task.cancel()
         let task = Task<SmartLibraryScanner.Result?, Never> { [weak self] in
-            let result = await FileSystem.run { (_: borrowing FileAccess) -> SmartLibraryScanner.Result? in
-                let result = SmartLibraryScanner.scan(roots: roots)
+            let result = await FileSystem.run { (access: borrowing FileAccess) -> SmartLibraryScanner.Result? in
+                let result = SmartLibraryScanner.scan(roots: roots, access: access)
                 // 探索は取り消されると途中で戻る(探し終えた起点の本だけを返す)。そうなった回は結果ごと捨てる。
                 return Cancellation.isRequestedInCurrentScope ? nil : result
             }
@@ -282,9 +284,9 @@ final class SmartLibraryCatalog: ObservableObject {
         let books = known.result.books
         let reader = tagRefreshReader
         let task = Task { [weak self] in
-            let updated = await FileSystem.run { (_: borrowing FileAccess) -> [SmartLibraryScanner.ScannedBook]? in
+            let updated = await FileSystem.run { (access: borrowing FileAccess) -> [SmartLibraryScanner.ScannedBook]? in
                 var books = books
-                reader(&books)
+                reader(&books, access)
                 return Cancellation.isRequestedInCurrentScope ? nil : books
             }
             // 読んでいる間に探し直しを頼まれた・機能を切られたら捨てる(探し直せばタグも読む)。旗は `invalidateScan` が戻してあり、

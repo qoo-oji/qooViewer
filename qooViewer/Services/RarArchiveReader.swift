@@ -18,12 +18,8 @@ nonisolated final class RarArchiveReader: ArchiveReading {
     /// ZipArchiveReaderのentryByCorrectedPathと同じ考え方。同名エントリが複数存在する場合は
     /// 元の`entries.first(where:)`と同じく最初に見つかったものを優先する)。
     private var entryByFileName: [String: Unrar.Entry] = [:]
-    /// 読み込み層から読むときだけ: 読み取りの失敗の記録(ReadFailureLog のコメント)。
+    /// 窓口の読み手から読むときだけ(メモリ上の Data から開く入れ子の rar には無い): 読み取りの失敗の記録(ReadFailureLog のコメント)。
     private let readFailures: ReadFailureLog?
-
-    convenience init(url: URL) throws {
-        try self.init(archive: Unrar.Archive(fileURL: url))
-    }
 
     /// 入れ子になった書庫を、ディスクへ書き出さずメモリ上のDataから直接開く
     /// (NestedArchiveResolver、およびArchiveKind.opensFromMemory参照)。
@@ -35,18 +31,22 @@ nonisolated final class RarArchiveReader: ArchiveReading {
         try self.init(archive: Unrar.Archive(data: data))
     }
 
-    /// ネットワークボリューム上の rar を、読み込み層(StagedFileSource)を通して読む(makeArchiveReader が選ぶ)。
+    /// ディスク上の rar を、窓口の読み手(`FileSystem.openForReading`)から読む(makeArchiveReader が開く。2026-12-17 からボリュームを
+    /// 問わず。以前の手元の rar は `Archive(fileURL:)` に場所を渡していて、読みの失敗に気づかなかった ―― ReadFailureLog)。
+    /// 分割された rar は読めない(次の巻を unrar が自分で開けない。元から扱っていない ―― `entriesInArchiveOrder`)。
     ///
-    /// フォークの `Archive.Source.reader`(unrar の `RAROpenArchiveCallback`)で、unrar の読み取りを読み込み層へ回す。
+    /// フォークの `Archive.Source.reader`(unrar の `RAROpenArchiveCallback`)で、unrar の読み取りを読み手へ回す。
     /// unrar はファイルごとのヘッダーを「7 バイト+残り」の 2 回の素の `read()` で読み、操作のたびに書庫を開き直すので、
-    /// 直接読むと Quick Open の無い書庫ではページを読むたびにヘッダーの数だけ往復した(1 往復 5ms の模擬で最初のページまで
-    /// 7.7 秒。docs/plans/network-volume-study.md)。読み込み層を通せば、一度取り寄せたヘッダーは手元から読む。
-    convenience init(source: RandomAccessSource) throws {
+    /// ネットワーク上で直接読むと Quick Open の無い書庫ではページを読むたびにヘッダーの数だけ往復した(1 往復 5ms の模擬で最初の
+    /// ページまで 7.7 秒。docs/plans/network-volume-study.md)。読み込み層を通せば、一度取り寄せたヘッダーは手元から読む。
+    convenience init(file: ReadableFile) throws {
         let failures = ReadFailureLog()
-        try self.init(
-            archive: Unrar.Archive(source: .reader(positionalReader(for: source, failures: failures))),
-            readFailures: failures
-        )
+        let reader = Unrar.Archive.PositionalReader(size: file.size) { offset, buffer in
+            let read = file.read(at: offset, into: buffer)
+            if read < 0 { failures.record() }
+            return read
+        }
+        try self.init(archive: Unrar.Archive(source: .reader(reader)), readFailures: failures)
     }
 
     private init(archive: Unrar.Archive, readFailures: ReadFailureLog? = nil) throws {
@@ -60,7 +60,7 @@ nonisolated final class RarArchiveReader: ArchiveReading {
         }
     }
 
-    /// 読み込み層からの読み取りの失敗を覚えておく(2026-09-27 の監査)。
+    /// 窓口の読み手からの読み取りの失敗を覚えておく(2026-09-27 の監査。2026-12-17 から手元の rar も)。
     ///
     /// unrar は DLL として組むと(`RARDLL` → `SILENT`)、読み取りの失敗を**「書庫がそこで終わった」として扱う**
     /// (`File::Read` が `AskRepeatRead` で「無視」を選び、以後の読みは 0 バイト)。一覧はそこまでの短いものになり、エラーにならない。
@@ -85,7 +85,7 @@ nonisolated final class RarArchiveReader: ArchiveReading {
         }
     }
 
-    /// 書庫の操作 1 回を、読み取りの失敗を確かめながら行う(読み込み層から読まないときは素通し)。
+    /// 書庫の操作 1 回を、読み取りの失敗を確かめながら行う(メモリ上の Data から開いたときは素通し)。
     private func checkingReads<T>(_ body: () throws -> T) throws -> T {
         readFailures?.reset()
         let result: T
@@ -272,24 +272,5 @@ nonisolated final class RarArchiveReader: ArchiveReading {
         guard let entry = entryByFileName[path] else { return nil }
         // clampingで変換する理由はSevenZipArchiveReaderの同名メソッド参照。
         return Int64(clamping: entry.uncompressedSize)
-    }
-}
-
-/// 読み込み層を、フォークの「位置を指定して読む」口の形に包む(rar・7z で共用)。短い読みは返さない
-/// (読み込み層はファイルの終わり以外で短く返さない)。失敗は -1。**7z はこれを読み取りのエラーにするが、unrar は
-/// 「書庫がそこで終わった」として扱う**ので、rar は失敗を別に覚えて投げ直す(RarArchiveReader.ReadFailureLog)。
-nonisolated func positionalRead(_ source: RandomAccessSource, _ offset: Int64, _ buffer: UnsafeMutableRawBufferPointer) -> Int {
-    guard offset >= 0, let data = try? source.read(at: UInt64(offset), count: buffer.count) else { return -1 }
-    data.copyBytes(to: buffer)
-    return data.count
-}
-
-private nonisolated func positionalReader(
-    for source: RandomAccessSource, failures: RarArchiveReader.ReadFailureLog
-) -> Unrar.Archive.PositionalReader {
-    Unrar.Archive.PositionalReader(size: Int64(source.size)) { offset, buffer in
-        let read = positionalRead(source, offset, buffer)
-        if read < 0 { failures.record() }
-        return read
     }
 }

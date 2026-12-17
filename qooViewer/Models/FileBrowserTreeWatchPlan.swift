@@ -34,8 +34,12 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
         /// FSEvents で見張れるか。リンクの先がネットワーク上のボリュームに入る・リンクが循環している根は false(配下の行を見張らない)。
         var isWatchable = true
 
-        static func make(rowPath: String, mountTable: VolumeTable = FileSystem.volumes()) -> RootSpellings {
-            guard let resolved = FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes(rowPath, mountTable: mountTable),
+        static func make(
+            rowPath: String, mountTable: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
+        ) -> RootSpellings {
+            guard let resolved = FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes(
+                rowPath, mountTable: mountTable, access: access
+            ),
                   !mountTable.traits(ofPath: resolved).mayStall
             else {
                 return RootSpellings(rowPath: rowPath, resolvedPath: rowPath, isWatchable: false)
@@ -50,13 +54,15 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
     /// **ネットワーク上のボリュームには触れない**: 次に `lstat` するパスがマウント表でネットワーク上のボリュームに入るなら、
     /// その手前でやめて nil を返す(型コメント)。リンクが循環している(解き直しが 40 回を超えた)ときも nil。無い階層から先は
     /// 書かれたまま残す(無いものの中にリンクは無い)。**ローカルのファイルシステムには触る(lstat・readlink)ので FileSystem の上で。**
-    static func resolvedWithoutTouchingRemoteVolumes(_ path: String, mountTable: VolumeTable) -> String? {
+    static func resolvedWithoutTouchingRemoteVolumes(
+        _ path: String, mountTable: VolumeTable, access: borrowing FileAccess
+    ) -> String? {
         guard path.hasPrefix("/") else { return nil }
         // 窓口 B のリンクの解き方(`ItemFacts.resolvingLinks`)に「ネットワーク上のボリュームに入る段には触れない」を渡す。
         // 2026-12-13 まではここに自前の解き方があった(段の上限 40。カーネルの上限が 32 なので、届くのは同じ所まで)。
-        guard case .target(let resolved) = ItemFacts.resolvingLinks(
-            URL(filePath: path), mayRead: { !mountTable.traits(ofPath: $0.path(percentEncoded: false)).mayStall }
-        ).outcome else { return nil }
+        guard case .target(let resolved) = ItemFacts.resolvingLinks(URL(filePath: path), access: access, mayRead: {
+            !mountTable.traits(ofPath: $0.path(percentEncoded: false)).mayStall
+        }).outcome else { return nil }
         return PlaceKey.trimmingTrailingSlashes(resolved.path(percentEncoded: false))
     }
 

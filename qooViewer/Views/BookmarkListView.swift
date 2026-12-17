@@ -2303,7 +2303,7 @@ private struct BookmarkDetailPane: View {
                 }
                 let scope = FileSystem.beginAccess(url)
                 defer { scope.end() }
-                return FileNodeIdentifier.current(for: url)
+                return FileNodeIdentifier.current(for: url, access: access)
             }
             // 書く瞬間の判定(要求 Q38。この画面の本の判定 ―― 本のパスと解決した場所 ―― は `viewModel.recording`)。
             bookmarkStore.addBookmark(

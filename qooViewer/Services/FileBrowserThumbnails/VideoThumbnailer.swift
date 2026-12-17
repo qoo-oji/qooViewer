@@ -28,15 +28,6 @@ nonisolated enum VideoThumbnailer {
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return false }
         return type.conforms(to: .movie)
     }
-
-    /// 実体が手元に無い(iCloud などに追い出された)ファイルか。判定できなければ false。
-    ///
-    /// 動画の絵は QuickLook がファイルを読むので、追い出されたファイルに頼むと**頼まれていないダウンロードが始まる**
-    /// (qooLibrary 実測: 1 件ずつ実際に落としてきた)。Finder も追い出されたファイルの絵は作らない。
-    /// 本・画像・フォルダの絵も同じ判定を使う(`DatalessFiles`。2026-09-14 の監査 6 まで動画だけが見ていた)。
-    static func isDataless(_ url: URL) -> Bool {
-        DatalessFiles.isDataless(url)
-    }
 }
 
 /// `QLThumbnailGenerator` で作る(qooLibrary の `QLVideoThumbnailLoader`)。mp4 / mov などは OS の標準で作れる。
@@ -90,8 +81,10 @@ nonisolated struct QuickLookVideoThumbnailLoader: VideoThumbnailLoading {
     @concurrent func makeThumbnail(for url: URL, maxPixelSize: Int) async -> CGImage? {
         let preparation = await Self.prepare(for: url, maxPixelSize: maxPixelSize)
         if Task.isCancelled { return nil }
+        let target = FileSystem.frameworkURL(for: url)
+        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
         let request = QLThumbnailGenerator.Request(
-            fileAt: url, size: preparation.size, scale: 1, representationTypes: .thumbnail
+            fileAt: target.url, size: preparation.size, scale: 1, representationTypes: .thumbnail
         )
         // `contentType` は null_resettable。拡張子任せのままにするときは代入自体をしない。
         if let contentType = preparation.contentType {

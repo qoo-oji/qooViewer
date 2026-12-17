@@ -109,8 +109,8 @@ nonisolated struct BookExistenceProbe: Sendable {
         switch status(volumes, access: access) {
         case .present(let url):
             return Self.withinScope(of: url) {
-                let result = Self.bookResult(at: url.path)
-                guard Self.isSamePlace(recorded: bookID, resolved: url) else {
+                let result = Self.bookResult(at: url.path, access: access)
+                guard Self.isSamePlace(recorded: bookID, resolved: url, access: access) else {
                     return (.missing, result == .exists ? url.path : nil)
                 }
                 return (result, nil)
@@ -129,10 +129,10 @@ nonisolated struct BookExistenceProbe: Sendable {
         case .absent, .noPermission, .undetermined:
             break
         }
-        let result = Self.bookResult(at: bookID)
+        let result = Self.bookResult(at: bookID, access: access)
         if result != .missing { return (result, nil) }
         // 見えないのが「無い」からか「アクセス権が無い」からかは、許可済みのフォルダの中でしか区別できない(evaluate と同じ)。
-        return (FileManager.default.fileExists(atPath: bookID) || (isPathCovered && !isOnAnUnmountedVolume(volumes)) ? .missing : .unknown, nil)
+        return (access.exists(URL(filePath: bookID), followingLinks: true) || (isPathCovered && !isOnAnUnmountedVolume(volumes)) ? .missing : .unknown, nil)
     }
 
     /// `locateAtRecordedPath().movedTo` だけを求める(起動後のアプリの外での移動の追従。ExternalMoveSweeper)。
@@ -143,8 +143,8 @@ nonisolated struct BookExistenceProbe: Sendable {
     func movedDestination(volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess) -> String? {
         // ゴミ箱の中へ移った本は付け替えない(locateAtRecordedPath と同じ)。在るかの判定は窓口 C。
         guard hasBookmark, case .present(let url) = status(volumes, access: access) else { return nil }
-        guard !Self.isSamePlace(recorded: bookID, resolved: url) else { return nil }
-        return Self.withinScope(of: url) { Self.bookResult(at: url.path) == .exists ? url.path : nil }
+        guard !Self.isSamePlace(recorded: bookID, resolved: url, access: access) else { return nil }
+        return Self.withinScope(of: url) { Self.bookResult(at: url.path, access: access) == .exists ? url.path : nil }
     }
 
     /// 記録したパスにあるのが**本ではないフォルダ**(棚・中間のフォルダ・空のフォルダ)だと確かめられたか。起動時の掃除
@@ -153,8 +153,8 @@ nonisolated struct BookExistenceProbe: Sendable {
     func isNonBookFolderAtRecordedPath(volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess) -> Bool {
         switch status(volumes, access: access) {
         case .present(let url):
-            guard Self.isSamePlace(recorded: bookID, resolved: url) else { return false }
-            return Self.withinScope(of: url) { Self.isNonBookFolder(at: url.path) }
+            guard Self.isSamePlace(recorded: bookID, resolved: url, access: access) else { return false }
+            return Self.withinScope(of: url) { Self.isNonBookFolder(at: url.path, access: access) }
         case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined:
             // `.undetermined(url)`(ブックマークが使えない・指す先が無いのに、記録したパスに何かある)も false(2026-12-13 のレビューの L1)。
             // ブックマークがどこを指していたかは答えに無く、別の場所へ解けた本(`main` はそこで false)と見分けられない ―― 保存データ一式を
@@ -173,20 +173,19 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// 保護下の場所の子フォルダがある)は「分からない」として false。以前は `isSingleBookFolder` の false をそのまま使っていたが、
     /// あちらは列挙の失敗を「画像が無い」と答えるので、章のフォルダが 1 つ読めないだけ(同期の途中・クラウドのフォルダ・権限)で章ごとに
     /// 画像を分けた本(規則 2)を棚と取り違え、保存データ一式(コレクションの所属・ブックマーク・ロック)を消しえた。
-    static func isNonBookFolder(at path: String) -> Bool {
+    static func isNonBookFolder(at path: String, access: borrowing FileAccess) -> Bool {
         let folder = URL(fileURLWithPath: path, isDirectory: true)
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue,
-              let names = try? FileManager.default.contentsOfDirectory(atPath: path)
+        guard (try? access.info(folder, followingLinks: true, [.kind]).get())?.kind == .folder,
+              let names = Self.names(in: folder, access: access)
         else { return false }
         var subfolders: [URL] = []
         var holdsBookFiles = false
         for name in names where !name.hasPrefix(".") {
             if isImageFile(name) { return false }
             let child = folder.appendingPathComponent(name)
-            var childIsDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: child.path, isDirectory: &childIsDirectory) else { continue }
-            if childIsDirectory.boolValue {
+            // リンクは辿る(リンクの先のフォルダも子フォルダ)。
+            guard let kind = (try? access.info(child, followingLinks: true, [.kind]).get())?.kind else { continue }
+            if kind == .folder {
                 subfolders.append(child)
             } else if isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) {
                 holdsBookFiles = true
@@ -196,32 +195,36 @@ nonisolated struct BookExistenceProbe: Sendable {
         guard !subfolders.isEmpty else { return false }
         for subfolder in subfolders {
             // パッケージ(.app など)と、読むと確認のダイアログが出る保護下の場所の子は、中を確かめられない。
-            guard (try? subfolder.resourceValues(forKeys: [.isPackageKey]))?.isPackage != true,
+            guard (try? access.info(subfolder, followingLinks: false, [.package]).get())?.isPackage != true,
                   DirectoryProbe.mayReadChild(subfolder, of: folder),
-                  let children = try? FileManager.default.contentsOfDirectory(atPath: subfolder.path)
+                  let children = Self.names(in: subfolder, access: access)
             else { return false }
             if children.contains(where: { !$0.hasPrefix(".") && isImageFile($0) }) { return false }
         }
         return true
     }
 
+    /// フォルダの中の名前全部(隠し項目も)。1 つでも読めなければ nil(「読み切って」確かめるため)。
+    private static func names(in folder: URL, access: borrowing FileAccess) -> [String]? {
+        (try? access.list(folder, ListOptions(includesHidden: true, childFailure: .fail)))?.map(\.name)
+    }
+
     /// `path` にあるものが本か。無ければ `.missing`、本でないフォルダも `.missing`、中を読めないフォルダは `.unknown`。
-    private static func bookResult(at path: String) -> Result {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return .missing }
-        guard isDirectory.boolValue else { return .exists }
-        if isNonBookFolder(at: path) { return .missing }
-        return ShelfFolderResolver.isSingleBookFolder(URL(fileURLWithPath: path, isDirectory: true)) ? .exists : .unknown
+    private static func bookResult(at path: String, access: borrowing FileAccess) -> Result {
+        guard let kind = (try? access.info(URL(filePath: path), followingLinks: true, [.kind]).get())?.kind else { return .missing }
+        guard kind == .folder else { return .exists }
+        if isNonBookFolder(at: path, access: access) { return .missing }
+        return ShelfFolderResolver.isSingleBookFolder(URL(fileURLWithPath: path, isDirectory: true), access: access) ? .exists : .unknown
     }
 
     /// ブックマークを解いた場所が、記録したパスと同じ場所か。記録したパスがシンボリックリンクを通っている(リンクの先のフォルダを
     /// 開いた本)ときは、解いた場所はリンクの先の実在のパスになるので、記録したパスのリンクも解いて比べる(2026-09-23 の 3 回目の
     /// 監査の低: 以前は「動いた」と数え、起動のたびに保存データを実在のパスへ付け替え、リンクから開くと戻す、を繰り返した)。
     /// **ファイルに触る**(リンクを解く)ので、ほかの確かめと同じくメインの外で呼ぶ。
-    static func isSamePlace(recorded: String, resolved: URL) -> Bool {
+    static func isSamePlace(recorded: String, resolved: URL, access: borrowing FileAccess) -> Bool {
         let resolvedKey = PlaceKey(resolved)
         if PlaceKey(path: recorded) == resolvedKey { return true }
-        return PlaceKey(ItemFacts.resolvingLinks(URL(filePath: recorded)).reached) == resolvedKey
+        return PlaceKey(ItemFacts.resolvingLinks(URL(filePath: recorded), access: access).reached) == resolvedKey
     }
 
     // パスの比べ方(`/private` の有無と Unicode の正規化。standardizedFileURL の `/private` は実在に左右される)は、共通部品の

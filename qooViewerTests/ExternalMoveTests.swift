@@ -79,15 +79,18 @@ struct ExternalMoveTests {
     }
 
     @Test("本を開いたときの追従: 識別子を持たないメタデータの行も、ほかのストアが見つけた元のパスで付いてくる")
-    func openingFollowsRowsWithoutIdentity() throws {
+    func openingFollowsRowsWithoutIdentity() async throws {
         // AppState.open と同じ手順(5 つの reconcile → 元のパスで applyBookRelocation)を、ストアの上で通す。
         let library = try InMemoryLibrary(label: "outside-move-open-all")
         defer { library.close() }
         let temporary = try TemporaryDirectory("outside-move-open-all")
         let old = temporary.file("before.cbz")
         try Data("a".utf8).write(to: old)
-        // レイアウトは識別子つき、メタデータは識別子無し(メタデータの編集ウインドウが作った形)。
-        library.layouts.setForcedDisplayMode(for: MangaBook(id: old.path, title: "before", sourceURL: old, pages: []), .single)
+        // レイアウトは識別子つき、メタデータは識別子無し(メタデータの編集ウインドウが作った形)。識別子は開いたときの事実から
+        // (アプリでは本を開く経路が `sourceFacts` を添える。事実の無い本の行には識別子が付かない ―― 計画 fs-commonization の表 2 の 19)。
+        var opened = MangaBook(id: old.path, title: "before", sourceURL: old, pages: [])
+        opened.sourceFacts = await BookSourceFacts.gather(old, makesBookmark: true)
+        library.layouts.setForcedDisplayMode(for: opened, .single)
         library.metadata.upsertAll([.init(bookID: old.path, values: BookMetadataValues(title: "直した題"), state: .locked)])
         let new = temporary.file("after.cbz")
         try FileManager.default.moveItem(at: old, to: new)

@@ -89,6 +89,13 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
 
     static func classify(_ error: Error, folder: URL, mountTable: VolumeTable = FileSystem.volumes()) -> FileBrowserLoadError {
         if let loadError = error as? FileBrowserLoadError { return loadError }
+        if let problem = error as? ItemProblem {
+            switch problem {
+            case .notPermitted: return .needsAccess
+            case .notFound: return mountTable.isOnDisconnectedVolume(folder) ? .volumeUnavailable : .notFound
+            default: return .other(problem.localizedDescription)
+            }
+        }
         let nsError = error as NSError
         if nsError.domain == NSCocoaErrorDomain {
             switch nsError.code {
@@ -118,14 +125,9 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
 /// (`DirectoryBrowser.listingAsync`は`Task.detached`で、応答しない共有で協調プールごと止まる ――
 /// FileSystemの型コメント)。
 nonisolated enum FileBrowserListing {
-    /// 列挙と一緒に先読みさせるキー。**ここに無いキーを後から読むと、1件ごとの往復になる**
-    /// (qooLibrary 実測)。種類(`localizedTypeDescription`)だけは拡張子ごとに1回で済むので含めない。
-    static let resourceKeys: [URLResourceKey] = [
-        .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isAliasFileKey, .localizedNameKey,
-        .totalFileSizeKey, .fileSizeKey, .creationDateKey, .contentModificationDateKey, .isHiddenKey,
-    ]
-    /// `resourceKeys` の Set(項目ごとに作り直さない。2026-10-05 の効率の監査 C15)。
-    private static let resourceKeySet = Set(resourceKeys)
+    /// 一覧と一緒に読む欄(窓口が列挙と一緒に先読みさせる。**ここに無い欄を後から読むと、1件ごとの往復になる** ―― qooLibrary 実測)。
+    /// 種類(`typeDescription`)だけは拡張子ごとに1回で済むので含めない。
+    static let listedFields: ItemFields = [.kind, .package, .alias, .localizedName, .totalSize, .fileSize, .dates, .hidden]
 
     /// フォルダの直下を読む。隠しファイルは既定では出さない(Finderの既定と同じ)。
     ///
@@ -148,65 +150,36 @@ nonisolated enum FileBrowserListing {
     /// - Parameter foldersOnly: 中へ移動できるフォルダ(`isNavigableFolder`)の行だけを組み立てる(ツリーの子。ファイルの行は種類の
     ///   問い合わせまでして作ってから捨てていた ―― 2026-10-05 の効率の監査 B13)。返る行は、全部を組み立ててから `isNavigableFolder` で
     ///   絞ったものと同じ。
-    static func entries(in folder: URL, includesHidden: Bool = false, foldersOnly: Bool = false) throws -> [FileBrowserEntry] {
-        var rootError: Error?
-        let folderKey = PlaceKey(folder)
-        guard let enumerator = FileManager.default.enumerator(
-            at: folder,
-            includingPropertiesForKeys: resourceKeys,
-            options: includesHidden
-                ? [.skipsSubdirectoryDescendants, .skipsPackageDescendants]
-                : [.skipsSubdirectoryDescendants, .skipsHiddenFiles, .skipsPackageDescendants],
-            errorHandler: { url, error in
-                // 子の1件が読めないだけなら続ける(その行は属性の欠けた行になる)。
-                if PlaceKey(url) == folderKey { rootError = error }
-                return true
-            }
-        ) else {
-            throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: folder.path])
-        }
+    static func entries(
+        in folder: URL, includesHidden: Bool = false, foldersOnly: Bool = false, access: borrowing FileAccess
+    ) throws -> [FileBrowserEntry] {
         var kindCache: [String: String] = [:]
         var result: [FileBrowserEntry] = []
-        var count = 0
-        while let url = enumerator.nextObject() as? URL {
-            count += 1
-            if count % 256 == 0, Cancellation.isRequestedInCurrentScope { throw CancellationError() }
-            if includesHidden, Self.isHiddenEvenWhenShowingHidden(url.lastPathComponent) { continue }
-            if foldersOnly {
-                // `makeEntry` と同じ決め方(先読み済みの値。読めなければ URL の綴り)。
-                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-                let isDirectory = values?.isDirectory ?? url.hasDirectoryPath
-                guard isDirectory, !(values?.isPackage ?? false) else { continue }
+        // 子の 1 件が読めないだけなら続ける(その行は属性の欠けた行になる)。根が無い・読めなければ窓口が投げる。
+        try access.forEachItem(in: folder, ListOptions(includesHidden: includesHidden), listedFields) { item in
+            if includesHidden, Self.isHiddenEvenWhenShowingHidden(item.name) { return .continue }
+            // `makeEntry` と同じ決め方(先読み済みの値。読めなければ URL の綴り)。
+            if foldersOnly, !(item.info.kind.map { $0 == .folder } ?? item.url.hasDirectoryPath) || item.info.isPackage == true {
+                return .continue
             }
-            result.append(makeEntry(url, kindCache: &kindCache))
+            result.append(makeEntry(item.url, info: item.info, kindCache: &kindCache, access: access))
+            return .continue
         }
-        if let rootError { throw rootError }
-        // 列挙器は存在しないフォルダでも空の列挙を返すことがあるので、空のときだけ確かめる
-        // (中身があるなら在るに決まっている。確かめるのは1回の stat)。
-        if result.isEmpty {
-            var isDirectory: ObjCBool = false
-            if !FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) {
-                throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: folder.path])
-            }
-            if !isDirectory.boolValue {
-                throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: folder.path])
-            }
-            // 読めないフォルダを空と取り違えない(列挙器がエラーハンドラを呼ばない場合への保険)。
-            if access(folder.path, R_OK) != 0 {
-                throw CocoaError(.fileReadNoPermission, userInfo: [NSFilePathErrorKey: folder.path])
-            }
+        // 読めないフォルダを空と取り違えない(列挙器がエラーハンドラを呼ばない場合への保険)。
+        if result.isEmpty, case .success(let info) = access.info(folder, followingLinks: true, [.accessibility]),
+           info.isReadable == false {
+            throw ItemProblem.notPermitted
         }
         return result
     }
 
-    /// 1行ぶんを組み立てる。先読み済みの値だけを読む。
-    /// - Parameter touchesFileSystem: false なら項目を読まず(stat も種類の問い合わせもしない)、URL の綴りだけで組む。
-    static func makeEntry(_ url: URL, touchesFileSystem: Bool = true, kindCache: inout [String: String]) -> FileBrowserEntry {
-        let values = touchesFileSystem ? try? url.resourceValues(forKeys: resourceKeySet) : nil
-        let isDirectory = values?.isDirectory ?? url.hasDirectoryPath
-        let isPackage = values?.isPackage ?? false
+    /// 1行ぶんを組み立てる(一覧が読んだ欄から。項目を 1 つだけ組むときは下の `makeEntry(_:kindCache:access:)`)。
+    /// 読めなかった欄は URL の綴りで代える。
+    static func makeEntry(_ url: URL, info: ItemInfo?, kindCache: inout [String: String], access: borrowing FileAccess) -> FileBrowserEntry {
+        let isDirectory = info?.kind.map { $0 == .folder } ?? url.hasDirectoryPath
+        let isPackage = info?.isPackage ?? false
         let name: String = {
-            if let localized = values?.localizedName, !localized.isEmpty { return localized }
+            if let localized = info?.localizedName, !localized.isEmpty { return localized }
             return url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
         }()
         return FileBrowserEntry(
@@ -214,18 +187,24 @@ nonisolated enum FileBrowserListing {
             displayName: name,
             isDirectory: isDirectory,
             isPackage: isPackage,
-            isSymbolicLink: values?.isSymbolicLink ?? false,
+            isSymbolicLink: info?.kind == .symbolicLink,
             isVolume: false,
-            fileSize: isDirectory && !isPackage ? nil : (values?.totalFileSize ?? values?.fileSize).map(Int64.init),
+            fileSize: isDirectory && !isPackage ? nil : (info?.totalSize ?? info?.fileSize).map(Int64.init),
             typeDescription: typeDescription(
-                for: url, isDirectory: isDirectory, isPackage: isPackage, isLink: values?.isAliasFile ?? false,
-                touchesFileSystem: touchesFileSystem, cache: &kindCache
+                for: url, isDirectory: isDirectory, isPackage: isPackage, isLink: info?.isAlias ?? false,
+                cache: &kindCache, access: access
             ),
-            creationDate: values?.creationDate,
-            modificationDate: values?.contentModificationDate,
-            isHidden: values?.isHidden ?? url.lastPathComponent.hasPrefix("."),
-            isAliasFile: values?.isAliasFile ?? false
+            creationDate: info?.created,
+            modificationDate: info?.modified,
+            isHidden: info?.isHidden ?? url.lastPathComponent.hasPrefix("."),
+            isAliasFile: info?.isAlias ?? false
         )
+    }
+
+    /// 項目 1 つの行(一覧の外から ―― 選んだ項目・最近の項目)。**ブロッキングする**(FileSystem の上で)。
+    static func makeEntry(_ url: URL, kindCache: inout [String: String], access: borrowing FileAccess) -> FileBrowserEntry {
+        let info = try? access.info(url, followingLinks: false, listedFields).get()
+        return makeEntry(url, info: info, kindCache: &kindCache, access: access)
     }
 
     /// 「コンピュータ」に並べるボリューム。マウント表から作り、**ネットワーク越しのボリュームには
@@ -235,7 +214,7 @@ nonisolated enum FileBrowserListing {
     /// だけ。`/System/Volumes/Data`やTime Machineのスナップショット、`-nobrowse`で付けたディスク
     /// イメージは出ない(Finderと同じ)。アンマウントできるか(`isUnmountable`)もここで決める(ローカルのボリュームには
     /// 問い合わせるので、ほかと同じく **FileSystem の上で呼ぶ**)。
-    static func volumeEntries(mountTable: VolumeTable) -> [FileBrowserEntry] {
+    static func volumeEntries(mountTable: VolumeTable, access: borrowing FileAccess) -> [FileBrowserEntry] {
         let volumeKind = UTType.volume.localizedDescription
         let entries: [FileBrowserEntry] = mountTable.browsable.compactMap { volume in
             guard volume.rootPath == "/" || PlaceKey.volumeRoot(of: volume.rootPath) == volume.rootPath else { return nil }
@@ -245,10 +224,10 @@ nonisolated enum FileBrowserListing {
             var creationDate: Date?
             var modificationDate: Date?
             if !volume.traits.mayStall,
-               let values = try? url.resourceValues(forKeys: [.localizedNameKey, .creationDateKey, .contentModificationDateKey]) {
-                if volume.name == nil, let localized = values.localizedName { name = localized }
-                creationDate = values.creationDate
-                modificationDate = values.contentModificationDate
+               case .success(let info) = access.info(url, followingLinks: false, [.localizedName, .dates]) {
+                if volume.name == nil, let localized = info.localizedName { name = localized }
+                creationDate = info.created
+                modificationDate = info.modified
             }
             return FileBrowserEntry(
                 url: url, displayName: name, isDirectory: true, isPackage: false, isSymbolicLink: false,
@@ -257,7 +236,7 @@ nonisolated enum FileBrowserListing {
                 creationDate: creationDate, modificationDate: modificationDate
             )
         }
-        let unmountable = VolumeUnmounting.unmountableMountPoints(of: entries.map(\.url), mountTable: mountTable)
+        let unmountable = VolumeUnmounting.unmountableMountPoints(of: entries.map(\.url), mountTable: mountTable, access: access)
         guard !unmountable.isEmpty else { return entries }
         return entries.map { entry in
             var entry = entry
@@ -294,13 +273,13 @@ nonisolated enum FileBrowserListing {
 
     /// `url`から上へたどって、最初に実在するフォルダ。消えたフォルダを表示していたときの退避先。
     /// ボリュームごと外れていれば nil(= コンピュータへ)。**ブロッキングするのでFileSystemの上で。**
-    static func nearestExistingAncestor(of url: URL, mountTable: VolumeTable = FileSystem.volumes()) -> URL? {
+    static func nearestExistingAncestor(
+        of url: URL, mountTable: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
+    ) -> URL? {
         if mountTable.isOnDisconnectedVolume(url) { return nil }
         var candidate = url.deletingLastPathComponent()
         while candidate.path != "/" {
-            var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory),
-               isDirectory.boolValue {
+            if case .success(let info) = access.info(candidate, followingLinks: true, [.kind]), info.kind == .folder {
                 return candidate
             }
             candidate = candidate.deletingLastPathComponent()
@@ -316,23 +295,18 @@ nonisolated enum FileBrowserListing {
     /// - Parameter isLink: 記号リンク・エイリアス(`isAliasFileKey`)。種類は「エイリアス」で、拡張子には依らない ―― 鍵を分けないと、
     ///   同じ拡張子の実体とリンクが混じったとき先に出た方の種類が両方に付いた(記号リンク「a.cbz」の後の「book.cbz」が「エイリアス」。
     ///   レビュー 2026-09-29)。
-    /// - Parameter touchesFileSystem: false なら項目に問い合わせず、拡張子の UTType の説明で代える(ネットワーク越しの最近の項目)。
     private static func typeDescription(
-        for url: URL, isDirectory: Bool, isPackage: Bool, isLink: Bool = false, touchesFileSystem: Bool = true,
-        cache: inout [String: String]
+        for url: URL, isDirectory: Bool, isPackage: Bool, isLink: Bool = false,
+        cache: inout [String: String], access: borrowing FileAccess
     ) -> String? {
-        // 名前だけの推測(`touchesFileSystem == false`)は LaunchServices の答えと別の鍵で覚える(レビュー 2026-09-29: 同じ鍵だと、
-        // 先に出た共有上の項目の推測が、後に出たローカルの項目にも付いた)。
-        let prefix = isLink ? "a:" : (isPackage ? "p:" : (isDirectory ? "d:" : (touchesFileSystem ? "f:" : "g:")))
+        let prefix = isLink ? "a:" : (isPackage ? "p:" : (isDirectory ? "d:" : "f:"))
         let key = prefix + (isLink ? "" : url.pathExtension.lowercased())
         if let cached = cache[key] { return cached }
         let description: String?
         if isDirectory, !isPackage, !isLink {
             description = UTType.folder.localizedDescription
-        } else if !touchesFileSystem {
-            description = UTType(filenameExtension: url.pathExtension).flatMap { $0.isDynamic ? nil : $0 }?.localizedDescription
         } else {
-            description = (try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription
+            description = (try? access.info(url, followingLinks: false, [.typeDescription]).get())?.typeDescription
         }
         if let description { cache[key] = description }
         return description

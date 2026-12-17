@@ -488,11 +488,11 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                 self.aliasResolutionCount += items.count
                 let mountTable = FileSystem.volumes()
                 let (protectedPrefixes, categoryPrefixes) = (self.protectedPrefixes, self.categoryPrefixes)
-                let resolved = await FileSystem.run { (_: borrowing FileAccess) -> [(key: String, outcome: FileBrowserLinkResolver.InfoOutcome)] in
+                let resolved = await FileSystem.run { (access: borrowing FileAccess) -> [(key: String, outcome: FileBrowserLinkResolver.InfoOutcome)] in
                     items.map { item in
                         (item.key, FileBrowserLinkResolver.backgroundInfo(
                             of: item.url, currentFolder: item.currentFolder, mountTable: mountTable,
-                            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
+                            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
                         ))
                     }
                 }
@@ -708,8 +708,8 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             // 表紙に指定したページ(型コメント「どこから」の 2)。本を丸ごと読むので重いが、指定した本だけ。
             guard let pageKey = snapshot.coverPageKey else { return nil }
             let mountTable = FileSystem.volumes()
-            let (fileKey, isDataless) = await FileSystem.run { _ in
-                (FileBrowserThumbnailKey.of(url, mountTable: mountTable), DatalessFiles.isDataless(url))
+            let (fileKey, isDataless) = await FileSystem.run { access in
+                (FileBrowserThumbnailKey.of(url, mountTable: mountTable, access: access), access.isDataless(url))
             }
             var key = fileKey
             // ディスクの鍵には、指定したページの向き(利用者の記録)と PDF の描き方の世代も入れる(2026-11-23)。この絵は
@@ -762,8 +762,8 @@ final class FileBrowserThumbnailProvider: ObservableObject {
 
         case .item(let url, .video):
             let mountTable = FileSystem.volumes()
-            let (key, isDataless) = await FileSystem.run { _ in
-                (FileBrowserThumbnailKey.ofVideo(url, mountTable: mountTable), VideoThumbnailer.isDataless(url))
+            let (key, isDataless) = await FileSystem.run { access in
+                (FileBrowserThumbnailKey.ofVideo(url, mountTable: mountTable, access: access), access.isDataless(url))
             }
             if let key, let data = await diskCache.data(for: key) {
                 if let pixels = await Self.decode(data, maxPixelSize: pixelSize) { return pixels }
@@ -786,14 +786,14 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                 key = knownKey
             } else {
                 let mountTable = FileSystem.volumes()
-                key = await FileSystem.run { _ in FileBrowserThumbnailKey.of(url, mountTable: mountTable) }
+                key = await FileSystem.run { access in FileBrowserThumbnailKey.of(url, mountTable: mountTable, access: access) }
             }
             if let key, let data = await diskCache.data(for: key) {
                 if let pixels = await Self.decode(data, maxPixelSize: pixelSize) { return pixels }
             }
             generatedCount += 1
-            let made = await FileSystem.run { (_: borrowing FileAccess) -> MadeThumbnail in
-                switch BookThumbnailer.make(of: url, kind: kind, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize) {
+            let made = await FileSystem.run { (access: borrowing FileAccess) -> MadeThumbnail in
+                switch BookThumbnailer.make(of: url, kind: kind, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize, access: access) {
                 case .image(let image):
                     guard let jpeg = Self.jpegData(from: image),
                           let pixels = ImageDecoder.decodePixels(jpeg, maxPixelSize: pixelSize)

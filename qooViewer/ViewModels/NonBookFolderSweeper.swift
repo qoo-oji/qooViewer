@@ -50,7 +50,7 @@ enum NonBookFolderSweeper {
                 guard ExternalMoveSweeper.isLocallyReachable(probe.bookID, mounts: mounts) else { return false }
                 if let root = PlaceKey.volumeRoot(of: probe.bookID) {
                     if currentVolumes[root] == nil {
-                        currentVolumes[root] = .some(mounts.volumeIdentifier(of: URL(fileURLWithPath: root, isDirectory: true)))
+                        currentVolumes[root] = .some(mounts.volumeIdentifier(of: URL(fileURLWithPath: root, isDirectory: true), access: access))
                     }
                     guard let current = currentVolumes[root] ?? nil,
                           recordedVolumes[probe.bookID]?.contains(current) == true else { return false }

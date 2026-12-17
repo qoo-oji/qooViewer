@@ -318,7 +318,7 @@ private struct HomeInspectorFileBrowserItem: View {
                 return
             }
             isBook = nil
-            let result = await FileSystem.run { _ in ShelfFolderResolver.isSingleBookFolder(url) }
+            let result = await FileSystem.run { access in ShelfFolderResolver.isSingleBookFolder(url, access: access) }
             guard !Task.isCancelled else { return }
             // 調べている間に「メタデータの編集…」で本と分かっていたら、そちらを残す(欄が出て頼みを拾ったあとで消さない)。
             isBook = result || bookPathConfirmedByRequest == url.path

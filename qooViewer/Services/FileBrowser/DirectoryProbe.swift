@@ -15,7 +15,7 @@ nonisolated enum DirectoryProbe {
     /// 直下に、ツリーに出るフォルダ(隠しでない・パッケージでない・記号リンクでない)が 1 つでもあるか。
     /// 判定できなければ nil。
     ///
-    /// `readdir(3)` を最初のサブフォルダで打ち切る。`d_type` を見れば 1 件ごとの `stat` が要らないので、
+    /// 窓口の一覧を種類で絞って読み(`ListOptions.kinds` ―― 窓口の中は `readdir(3)`)、最初のサブフォルダで打ち切る。`d_type` を見れば 1 件ごとの `stat` が要らないので、
     /// `contentsOfDirectory` + `resourceValues` より桁で速い(qooLibrary 実測: 2,000 件で 0.89ms 対 4.66ms)。
     /// ディレクトリの `st_nlink` や `.directoryEntryCount` は APFS では全エントリ数で、フォルダの数ではない
     /// (同実測)ので、これより安い手段は無い。
@@ -27,43 +27,24 @@ nonisolated enum DirectoryProbe {
     /// - パッケージは数えない(ツリーに出さない)
     /// - 記号リンクは数えない(一覧の `.isDirectoryKey` はリンク自身を見るので、ツリーに出ない)
     static func hasSubdirectory(
-        at url: URL, includesHidden: Bool = false, protectedPrefixes: [String] = protectedPrefixes
+        at url: URL, includesHidden: Bool = false, protectedPrefixes: [String] = protectedPrefixes, access: borrowing FileAccess
     ) -> Bool? {
         if isPrivacyProtected(url, prefixes: protectedPrefixes) { return nil }
-        guard let directory = opendir(url.path) else { return nil }
-        defer { closedir(directory) }
-        while let entry = readdir(directory) {
-            var value = entry.pointee
-            let name = withUnsafePointer(to: &value.d_name) {
-                String(cString: UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self))
+        // フォルダだけに絞って読む(窓口は `readdir` の種類で先に絞り、フォルダにだけ UF_HIDDEN とパッケージかを問い合わせる。
+        // UF_HIDDEN が引けなければ隠れていない側へ倒す ―― 型コメントの害の非対称。記号リンクは種類が違うので数えない)。
+        var found = false
+        do {
+            try access.forEachItem(in: url, ListOptions(includesHidden: includesHidden, kinds: [.folder]), [.package]) { item in
+                // 隠しファイルを表示していても一覧に出さないもの(このアプリの作業中の項目)は数えない(一覧と揃える)。
+                if includesHidden, FileBrowserListing.isHiddenEvenWhenShowingHidden(item.name) { return .continue }
+                if item.info.isPackage == true { return .continue }
+                found = true
+                return .stop
             }
-            if name == "." || name == ".." { continue }
-            if !includesHidden, name.hasPrefix(".") { continue }
-            // 隠しファイルを表示していても一覧に出さないもの(このアプリの作業中の項目)は数えない(一覧と揃える)。
-            if includesHidden, FileBrowserListing.isHiddenEvenWhenShowingHidden(name) { continue }
-            let type = Int32(value.d_type)
-            let child = url.appendingPathComponent(name)
-            var status = stat()
-            switch type {
-            case DT_DIR:
-                // UF_HIDDEN を見るための lstat。引けなければ隠れていない側へ倒す(型コメントの害の非対称)。
-                if !includesHidden, lstat(child.path, &status) == 0, status.st_flags & UInt32(UF_HIDDEN) != 0 { continue }
-            case DT_UNKNOWN:
-                // d_type を返さないファイルシステムのための保険。リンクは辿らない(lstat)。
-                guard lstat(child.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR,
-                      includesHidden || status.st_flags & UInt32(UF_HIDDEN) == 0
-                else { continue }
-            default:
-                continue
-            }
-            if !isPackage(child) { return true }
+        } catch {
+            return nil
         }
-        return false
-    }
-
-    /// Finder が 1 つの項目として扱うディレクトリか。引けなければ「パッケージではない」に倒す。
-    private static func isPackage(_ url: URL) -> Bool {
-        (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false
+        return found
     }
 
     // 比べる形。**起動ボリュームのデータ側の書き方(`FileBrowserState.dataVolumePrefix` を頭に付けたホーム)も頭を外して揃える**

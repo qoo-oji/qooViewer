@@ -78,9 +78,8 @@ nonisolated struct BookRelocationPlan: Sendable {
             guard FileSystemChange.mayAffect(old, displaced: displaced),
                   let new = relocator.relocatedPath(for: old), new != old else { continue }
             bookIDs[old] = new
-            let oldURL = URL(fileURLWithPath: old), newURL = URL(fileURLWithPath: new)
-            var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: new, isDirectory: &isDirectory), isDirectory.boolValue { directories.insert(new) }
+            let oldURL = access.fileURL(path: old), newURL = access.fileURL(path: new)
+            if (try? access.info(newURL, followingLinks: true, [.kind]).get())?.kind == .folder { directories.insert(new) }
             guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
             // 付け替え先の手がかりは記録の共通の手順で作る。
             locators[new] = BookRowAnchors.probe(newURL, access: access)

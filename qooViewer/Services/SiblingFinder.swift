@@ -26,23 +26,23 @@ nonisolated enum SiblingFinder {
     /// アクセス権が無い場合などのエラーはここで握りつぶし、空の一覧にする(DirectoryBrowserは
     /// throwする)。呼び出し側(AppState)は「一覧が空 = このフォルダを見られない」として
     /// 「このフォルダへのアクセスを許可」の導線を出す作りになっているため。
-    private static func siblingBooks(of url: URL, order: SiblingBookOrder) -> [DirectoryBrowser.Entry] {
-        readableSiblingBooks(of: url, order: order) ?? []
+    private static func siblingBooks(of url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [DirectoryBrowser.Entry] {
+        readableSiblingBooks(of: url, order: order, access: access) ?? []
     }
 
     /// 上と同じだが、親フォルダを読めなかったら nil(「次の本へ」が、端と読めないとを言い分けるため。`step(after:order:)`)。
-    private static func readableSiblingBooks(of url: URL, order: SiblingBookOrder) -> [DirectoryBrowser.Entry]? {
+    private static func readableSiblingBooks(of url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [DirectoryBrowser.Entry]? {
         let parent = url.deletingLastPathComponent()
-        guard let entries = try? DirectoryBrowser.entries(in: parent, sort: order.sort) else { return nil }
+        guard let entries = try? DirectoryBrowser.entries(in: parent, sort: order.sort, access: access) else { return nil }
         // フォルダはそれ自体が 1 冊の本(直下に画像がある、または章ごとに画像フォルダを分けた本)のものだけを残す。棚に並ぶ本と
         // 同じ判定(ShelfFolderResolver.isBookEntry。2026-09-22 の監査 ―― 以前は章ごとの本を飛ばした)。ファイルは
         // DirectoryBrowserの時点で開ける形式に絞られているため、そのまま通す。
-        return entries.filter(ShelfFolderResolver.isBookEntry)
+        return entries.filter { ShelfFolderResolver.isBookEntry($0, access: access) }
     }
 
     /// 上記のURLだけを取り出した版。
-    static func siblingBookURLs(of url: URL, order: SiblingBookOrder) -> [URL] {
-        siblingBooks(of: url, order: order).map(\.url)
+    static func siblingBookURLs(of url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [URL] {
+        siblingBooks(of: url, order: order, access: access).map(\.url)
     }
 
     /// siblingBookURLs(of:order:)をメインスレッド外で実行する版。
@@ -52,8 +52,8 @@ nonisolated enum SiblingFinder {
     /// 以前は `Task.detached` で、応答しない共有の上の本を開くたびに協調スレッドプールのスレッドを 1 本塞いだ)。一覧の途中では
     /// 取り消しを見ないので、取り消しても読み終えるまで走る(以前と同じ。結果を捨てるのは呼び出し側)。
     static func siblingBookURLsAsync(of url: URL, order: SiblingBookOrder) async -> [URL] {
-        await FileSystem.run(urgency: .soon) { _ in
-            siblingBookURLs(of: url, order: order)
+        await FileSystem.run(urgency: .soon) { access in
+            siblingBookURLs(of: url, order: order, access: access)
         }
     }
 
@@ -96,8 +96,8 @@ nonisolated enum SiblingFinder {
 
     private static func step(steppingBy offset: Int, from current: URL, order: SiblingBookOrder) async -> Step {
         // FileSystem で(DirectoryBrowser.listingAsync のコメント。隣のフォルダの一覧はブロッキングする I/O)。
-        guard let all = await FileSystem.run(urgency: .soon, { _ in
-            readableSiblingBooks(of: current, order: order)
+        guard let all = await FileSystem.run(urgency: .soon, { access in
+            readableSiblingBooks(of: current, order: order, access: access)
         }) else { return .unreadable }
 
         let currentPath = identityPath(of: current)

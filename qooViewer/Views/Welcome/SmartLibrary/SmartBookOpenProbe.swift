@@ -25,9 +25,9 @@ nonisolated enum SmartBookOpenProbe {
     }
 
     /// 1 冊ぶんの判定。**ブロッキングする**(`FileSystem` の上で呼ぶ)。
-    static func presence(atPath path: String, mounts: VolumeTable = FileSystem.volumes()) -> Presence {
+    static func presence(atPath path: String, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> Presence {
         // 判定は窓口 C(`ItemStatus.judgePath`)。
-        switch ItemStatus.judgePath(URL(fileURLWithPath: path), mounts: mounts) {
+        switch ItemStatus.judgePath(access.fileURL(path: path), mounts: mounts, access: access) {
         case .present: return .present
         case .volumeNotConnected: return .volumeNotConnected
         case .absent: return .missing
@@ -45,9 +45,9 @@ nonisolated enum SmartBookOpenProbe {
         do {
             return try await FileSystem.withDeadline(CollectionItemOpenProbe.limit) {
                 await prerequisite?()
-                return await FileSystem.run { _ in
+                return await FileSystem.run { access in
                     let mounts = FileSystem.volumes()
-                    return paths.map { presence(atPath: $0, mounts: mounts) }
+                    return paths.map { presence(atPath: $0, mounts: mounts, access: access) }
                 }
             }
         } catch {

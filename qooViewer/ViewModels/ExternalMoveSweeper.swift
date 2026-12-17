@@ -43,7 +43,7 @@ enum ExternalMoveSweeper {
                 // 動いていない本の中は読まない(`movedDestination` のコメント。答えは `locateAtRecordedPath().movedTo` と同じ)。
                 guard isLocallyReachable(probe.bookID, mounts: volumes.mounts),
                       let movedTo = probe.movedDestination(volumes: volumes, access: access) else { return nil }
-                return .init(from: URL(fileURLWithPath: probe.bookID), to: URL(fileURLWithPath: movedTo))
+                return .init(from: access.fileURL(path: probe.bookID), to: access.fileURL(path: movedTo))
             }
         }
     }

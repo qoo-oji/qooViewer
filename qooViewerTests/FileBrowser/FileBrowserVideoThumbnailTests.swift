@@ -205,7 +205,7 @@ struct FileBrowserVideoThumbnailTests {
         @MainActor
         func warmer(
             protectedPrefixes: [String] = [], isRemote: @escaping @Sendable (URL) -> Bool = { _ in false },
-            isDataless: @escaping @Sendable (URL) -> Bool = { _ in false }
+            isDataless: @escaping @Sendable (URL, borrowing FileAccess) -> Bool = { _, _ in false }
         ) -> FileBrowserVideoThumbnailWarmer {
             FileBrowserVideoThumbnailWarmer(
                 dependencies: .init(
@@ -294,7 +294,7 @@ struct FileBrowserVideoThumbnailTests {
             let cache = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: directory), configuration: .init(isEnabled: true, maxTotalBytes: limit))
             let warmer = FileBrowserVideoThumbnailWarmer(
                 dependencies: .init(
-                    diskCache: cache, loader: fixture.loader, isRemote: { _ in false }, isDataless: { _ in false },
+                    diskCache: cache, loader: fixture.loader, isRemote: { _ in false }, isDataless: { _, _ in false },
                     protectedPrefixes: [], formatFailureThreshold: 3
                 ),
                 debounce: .zero
@@ -341,7 +341,7 @@ struct FileBrowserVideoThumbnailTests {
         for index in 1...4 { try fixture.video("cloud\(index).mp4") }
         let warmer = fixture.warmer(
             isRemote: { $0.lastPathComponent == "mounted" },
-            isDataless: { $0.lastPathComponent.hasPrefix("cloud") }
+            isDataless: { url, _ in url.lastPathComponent.hasPrefix("cloud") }
         )
         let report = try #require(await sweep(warmer, roots: [fixture.root]))
         #expect(fixture.loader.calls.map(\.lastPathComponent) == ["real.mp4"])
@@ -393,7 +393,7 @@ struct FileBrowserVideoThumbnailTests {
         let stopping = FileBrowserVideoThumbnailWarmer(
             dependencies: .init(
                 diskCache: gated.disk, loader: GatedVideoLoader(gate: gate, wrapped: gated.loader),
-                isRemote: { _ in false }, isDataless: { _ in false }, protectedPrefixes: [], formatFailureThreshold: 3
+                isRemote: { _ in false }, isDataless: { _, _ in false }, protectedPrefixes: [], formatFailureThreshold: 3
             ),
             debounce: .zero
         )

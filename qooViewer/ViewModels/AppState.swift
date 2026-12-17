@@ -257,7 +257,7 @@ final class AppState: ObservableObject {
         let urls = last.request.urls
         lastBookProbeTask = Task { [weak self] in
             let presence = try? await FileSystem.withDeadline(Self.lastBookProbeLimit) {
-                await FileSystem.run { _ in LastBookPresence.probe(urls) }
+                await FileSystem.run { access in LastBookPresence.probe(urls, access: access) }
             }
             guard let self else { return }
             self.lastBookProbeTask = nil
@@ -1268,7 +1268,7 @@ final class AppState: ObservableObject {
             // 下調べはファイルを読むので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。O-7 の付記。以前は
             // `Task.detached` で、応答しない共有ではプールのスレッドを止めていた)。
             if candidates.count == 1, let url = candidates.first {
-                let verdict = await FileSystem.run { _ in DroppedBooks.single(url, order: order) }
+                let verdict = await FileSystem.run { access in DroppedBooks.single(url, order: order, access: access) }
                 guard let self, self.isStillWanted(intent), !self.isOpenWaitCancelled(wait) else { return }
                 guard verdict == .open else {
                     self.postViewerNotice(String(
@@ -1279,7 +1279,7 @@ final class AppState: ObservableObject {
                 self.open(request: request, intent: intent)
                 return
             }
-            let found = await FileSystem.run { _ in DroppedBooks.multiple(candidates, order: order) }
+            let found = await FileSystem.run { access in DroppedBooks.multiple(candidates, order: order, access: access) }
             guard let self, self.isStillWanted(intent), !self.isOpenWaitCancelled(wait) else { return }
             guard let first = found.books.first else {
                 self.postViewerNotice(String(localized: "None of the items can be opened as a book.", language: locale))

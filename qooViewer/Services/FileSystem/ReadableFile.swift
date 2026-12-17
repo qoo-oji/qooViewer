@@ -1,21 +1,213 @@
 import Foundation
 
-/// 書庫の reader が読むバイト列の出所(位置を指定して読む)。
+// MARK: - 窓口の読み手(表 3 の openForReading)
+
+/// 窓口の読み手。書庫・PDF・画像の中身を、ボリュームを問わずこれ 1 つで読む(2026-12-17、ファイルシステムの共通部品化の段 4b)。
 ///
-/// ネットワークボリューム上の書庫は `StagedFileSource`(下)を通して読む。zip は自前の `CentralDirectoryZipReader` が、
-/// 7z・rar はフォークの「呼び出し側の関数から読む」入口が、これだけを通して読む。ローカルの 7z・rar はこれを使わず、
-/// 従来どおり各ライブラリがファイルを直接開く(docs/plans/network-volume-study.md)。ローカルの zip・入れ子の zip は 2026-10-25 から
-/// `LocalFileSource` / `MemoryDataSource`(下)を通して `CentralDirectoryZipReader` が読む(`makeArchiveReader(kind:url:stagesWholeFile:)`)。
+/// 読む関数は `read(at:into:)` の 1 つだけ。SevenZip・Unrar の「位置を指定して読む」口、CoreGraphics・ImageIO の直接読み出しの
+/// 提供役(`readableFileDataProvider`)、自前の zip の読み手(`CentralDirectoryZipReader`)が、どれもこれを受け取る。どう読むか
+/// ―― 手元のボリュームなら pread、止まりうるボリューム(ネットワーク)なら読み込み層(下の `StagedFileSource`)、入れ子の書庫なら
+/// メモリ ―― は窓口(`FileSystem.openForReading`)が決め、機能はボリュームの種類を知らない。
 ///
-/// nonisolated: BookLoader(Task.detached)・PageLoader(actor)の reader から呼ばれる。
+/// 以前は手元の 7z・rar はパッケージに、PDF は CoreGraphics に、画像の寸法とサムネイルは ImageIO に場所(URL)を渡して直接
+/// 読ませ、読み手を渡すのはネットワーク上の書庫・PDF だけだった。同じ本が置き場所で別の経路を通り、手元の rar では読みの
+/// 失敗が書庫の終わりとみなされても気づかなかった(`RarArchiveReader.ReadFailureLog`)。手元の 7z・rar・PDF を読み手で読む差は、
+/// 120 ページ・約 360MB の合成の本で 1% 未満(2026-12-17 の計測)。
+///
+/// **取っ手(`FileAccess`)を受け取らない唯一の口**(計画の表 1 の 6・表 3)。パッケージ・CoreGraphics・ImageIO が解凍・描画の
+/// 途中で同期に呼ぶので、開くのも読むのも呼んだ側のスレッドで行う ―― ビューア(`PageLoader`)は自分の actor の上で、ほかの機能は
+/// `FileSystem.run` の中で。メインスレッドの上で開いたら Debug で止める。
+///
+/// nonisolated: BookLoader・PageLoader(actor)・`FileSystem.run` の中の reader から呼ばれる。1 つの読み手を同時に読むのは
+/// 読み込み層が守る(手元の pread・メモリは同時に読んでも壊れない)。
+nonisolated final class ReadableFile: @unchecked Sendable {
+    let size: Int64
+    private let source: any RandomAccessSource
+
+    /// メモリ上のデータを読む(入れ子の書庫)。Data は保持するだけで写さない(`makeArchiveReader(kind:data:)` のコメント)。
+    init(data: Data) {
+        self.source = MemoryDataSource(data)
+        self.size = Int64(data.count)
+    }
+
+    /// 出所から作る(窓口の中の `openForReading` と、読み方を差し替えて確かめるテストだけ)。
+    init(source: any RandomAccessSource) {
+        self.source = source
+        self.size = Int64(clamping: source.size)
+    }
+
+    /// `offset` から `buffer` の大きさまで読み、読めた数を返す(ファイルの終わりでだけ短い。終わりより後ろなら 0)。失敗は -1。
+    ///
+    /// 失敗の扱いは受け取る側による: 7z・CoreGraphics・ImageIO は読み取りのエラーにするが、unrar は「書庫がそこで終わった」と
+    /// みなすので、`RarArchiveReader` が失敗を覚えて投げ直す。
+    func read(at offset: Int64, into buffer: UnsafeMutableRawBufferPointer) -> Int {
+        guard offset >= 0 else { return -1 }
+        return (try? source.read(at: UInt64(offset), into: buffer)) ?? -1
+    }
+}
+
+nonisolated extension FileSystem {
+    /// `url` のファイルを読み手として開く(表 3 の openForReading)。
+    ///
+    /// 止まりうるボリューム(ネットワーク)の上なら読み込み層(同じファイルなら共有)、手元なら pread。読み込み層を使えない
+    /// (隠し設定で切ってある・一時ファイルの置き場所の空きが足りない・同一性を読めない)ときもネットワークのファイルを pread で読む
+    /// (以前はパッケージ・CoreGraphics に場所を渡して直接読ませていた)。
+    ///
+    /// - Parameter expectsToReadAll: 始めから終わりまで読み進める見込みがある(本をめくる画面 ―― ビューア・ブックマークと
+    ///   レイアウトの編集 ―― だけ)。ネットワーク上なら残りを裏で取り寄せる。一覧の絵・表紙・ComicInfo・画像の寸法のように最初の
+    ///   数か所しか読まない読みでは、フォルダを表示しただけで中の本を丸ごと取り寄せないよう false。
+    static func openForReading(_ url: URL, expectsToReadAll: Bool = false) throws(ItemProblem) -> ReadableFile {
+        #if DEBUG
+        assert(!Thread.isMainThread || RuntimeEnvironment.isRunningTests || FileSystem.isInsideOnCurrentThreadOnMain,
+               "FileSystem.openForReading was called on the main thread; see ReadableFile")
+        #endif
+        if let staged = NetworkVolumeReading.stagedSource(for: url, startsBackgroundFill: expectsToReadAll) {
+            return ReadableFile(source: staged)
+        }
+        do {
+            return ReadableFile(source: try LocalFileSource(url: url))
+        } catch {
+            throw ItemProblem(errno: error.errnoCode)
+        }
+    }
+}
+
+nonisolated extension FileAccess {
+    /// `url` の中身(表 3 の read)。`range` が nil なら全体、あれば範囲(ファイルの終わりで短くなる。終わりより後ろなら空)。
+    /// 写像しない(写像して読むのは文書の窓口が置き場の種類で決める ―― `DocumentRef.read(mapped:)`)。
+    ///
+    /// 全体の読みは今までの `Data(contentsOf:)` と同じく素の読み。範囲の読み(ファイルの先頭のヘッダー・写した後の確かめ)は窓口の読み手
+    /// (`FileSystem.openForReading`)で読む ―― 止まりうるボリュームなら書庫・PDF と同じ読み込み層を通る(表 2 の 9。以前は素の `FileHandle`)。
+    func read(_ url: URL, range: Range<UInt64>? = nil) throws(ItemProblem) -> Data {
+        guard let range else {
+            do {
+                let source = try LocalFileSource(url: url)
+                return try source.read(at: 0, count: Int(clamping: source.size))
+            } catch {
+                throw ItemProblem(errno: error.errnoCode)
+            }
+        }
+        let file = try FileSystem.openForReading(url)
+        guard !range.isEmpty, range.lowerBound < UInt64(file.size) else { return Data() }
+        var data = Data(count: Int(min(UInt64(range.count), UInt64(file.size) - range.lowerBound)))
+        let read = data.withUnsafeMutableBytes { file.read(at: Int64(range.lowerBound), into: $0) }
+        guard read >= 0 else { throw .ioError }
+        if read < data.count { data.removeSubrange(read...) }
+        return data
+    }
+}
+
+// MARK: - 窓口の中の読み方
+
+/// ネットワークボリューム上の書庫を、読み込み層(`StagedFileSource`)を通して読むかどうかの判定。
+///
+/// ■ 判定(docs/plans/network-volume-study.md §4.1)
+/// - 書庫ファイルが**ネットワーク越しのボリューム**にある(マウントの `MNT_LOCAL` が立っていない。`VolumeTraits.mayStall`)。
+///   SMB・AFP・NFS・WebDAV・macFUSE の既定などが当たる。ファイルシステムの型名の許可リストにはしない(FSKit のモジュールは
+///   型名を自分で名乗る)。Apple の推奨も `MNT_LOCAL`(Q&A NW09)。マウント表は `getmntinfo` で読むので、ネットワークの
+///   共有そのものには触らない(応答しない共有でも止まらない)。
+/// - ローカル・外付けのディスクは pread で読む(`LocalFileSource`。USB の HDD は遅いが、往復は短く帯域はある)。
+/// - 隠し設定 `qooViewer.pref.networkVolumeStagedReading` を false にすると、ネットワーク上でも従来の読み方になる
+///   (pread で直接読む。不具合のときの逃げ道。既定は true。保存データの書き出しには接頭辞で自動的に入る)。
+///
+/// テストは実物のネットワークボリュームを使えないので、自分の作業フォルダを `treatAsRemoteForTesting` で「ネットワーク上」に
+/// 見立てる。フォルダごとの登録なので、並行して走るほかのテストには影響しない。パスは `standardizedFileURL` で揃えない
+/// (先頭の `/private` を外すかどうかが実在に依存する。docs/13)。登録する側と開く側が同じ組み立て方のパスを使う。
+nonisolated enum NetworkVolumeReading {
+    static let preferenceKey = "qooViewer.pref.networkVolumeStagedReading"
+
+    private static let testLock = NSLock()
+    nonisolated(unsafe) private static var testRemoteFolders: Set<PlaceKey> = []
+
+    /// `url` の書庫を読み込み層で読むか。
+    static func usesStagedReading(for url: URL) -> Bool {
+        if isTreatedAsRemoteForTesting(url) { return true }
+        if (SavedSettings.app.value(forKey: preferenceKey) as Bool?) == false { return false }
+        return FileSystem.volumes().traits(of: url).mayStall
+    }
+
+    /// `url` がネットワークボリューム上か(隠し設定は見ない。読み方の逃げ道ではなく、ボリュームの種類そのものを聞きたいとき ――
+    /// インスペクタのタグは見るだけ)。マウント表を読むだけで、共有には触らない。
+    static func isOnNetworkVolume(_ url: URL, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
+        isTreatedAsRemoteForTesting(url) || mounts.traits(of: url).mayStall
+    }
+
+    /// 読み込み層(同じファイルなら共有)。使わない・作れないなら nil(`FileSystem.openForReading` が pread で読む)。
+    ///
+    /// 作れないのは、一時ファイルを置く場所の空きが本の大きさに足りないとき(裏の取り寄せで本 1 冊ぶんを書くため)と、
+    /// ファイルを開けないとき。
+    ///
+    /// - Parameter startsBackgroundFill: 残りを裏で取り寄せる(本をめくる画面だけ)。そのときは頼み(`StagedFillLease`)に
+    ///   包んで返す ―― 読み手(`ReadableFile`)を持つ reader・PDF の提供役が手放すと、裏の取り寄せも止まる(2026-09-27 の監査)。
+    fileprivate static func stagedSource(for url: URL, startsBackgroundFill: Bool) -> RandomAccessSource? {
+        guard usesStagedReading(for: url) else { return nil }
+        guard hasRoomForStaging(url) else { return nil }
+        guard let source = try? StagedFileRegistry.shared.source(for: url) else { return nil }
+        return startsBackgroundFill ? StagedFillLease(source) : source
+    }
+
+    /// 一時ファイルの置き場所に、本の大きさ+余裕(1GB)の空きがあるか。分からなければ「ある」とみなす
+    /// (大きさの問い合わせに失敗する書庫は、どのみち開く段階で失敗する)。空き容量は窓口の 2 つの値の大きい方(計画の表 2 の 12。
+    /// 1 冊を開くときに 1 回 ―― 約 15 ms。裏の取り寄せの確かめ `hasFreeSpaceForFill` は statfs のまま ―― 依頼者の判断 2026-12-18)。
+    private static func hasRoomForStaging(_ url: URL) -> Bool {
+        var st = stat()
+        guard stat(url.path, &st) == 0 else { return true }
+        guard let available = FileAccess.availableCapacity(of: FileManager.default.temporaryDirectory) else { return true }
+        let margin: Int64 = 1 << 30
+        // 大きさはサーバーの答え(macFUSE などでは任意の値)。`st_size + margin` と足さない(Int64 の上限近くで溢れて trap した。
+        // 2026-10-25 のハング・クラッシュの監査 A2-5)。負の大きさは読み込み層では読めないので「空きが無い」側(直接開く)へ。
+        guard st.st_size >= 0 else { return false }
+        return Int64(available) - margin >= Int64(st.st_size)
+    }
+
+    // MARK: - テスト
+
+    /// `folder` の下の書庫を「ネットワーク上」とみなす(テスト専用)。終わったら `endTreatingAsRemoteForTesting`。
+    static func treatAsRemoteForTesting(_ folder: URL) {
+        testLock.lock()
+        testRemoteFolders.insert(PlaceKey(folder))
+        testLock.unlock()
+    }
+
+    static func endTreatingAsRemoteForTesting(_ folder: URL) {
+        testLock.lock()
+        testRemoteFolders.remove(PlaceKey(folder))
+        testLock.unlock()
+    }
+
+    private static func isTreatedAsRemoteForTesting(_ url: URL) -> Bool {
+        testLock.lock()
+        defer { testLock.unlock() }
+        guard !testRemoteFolders.isEmpty else { return false }
+        return PlaceKey(url).isAtOrUnder(anyOf: testRemoteFolders)
+    }
+}
+
+
+/// 読み手が読むバイト列の出所(位置を指定して読む)。窓口の中だけで使う ―― 機能は `ReadableFile` だけを見る。
+///
+/// 手元のファイルは `LocalFileSource`(pread)、ネットワーク上は `StagedFileSource`(読み込み層)か、裏の取り寄せを頼む
+/// `StagedFillLease`、入れ子の書庫は `MemoryDataSource`。
 nonisolated protocol RandomAccessSource: AnyObject {
     var size: UInt64 { get }
     /// `offset` から最大 `count` バイト。ファイルの終わりでは短くなる(終わりより後ろなら空)。
     func read(at offset: UInt64, count: Int) throws -> Data
+    /// `offset` から `buffer` の大きさまで読み、読めた数(ファイルの終わりでだけ短い)。既定は上の `read(at:count:)` から写す。
+    func read(at offset: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws -> Int
+}
+
+nonisolated extension RandomAccessSource {
+    func read(at offset: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
+        let data = try read(at: offset, count: buffer.count)
+        data.copyBytes(to: buffer)
+        return data.count
+    }
 }
 
 nonisolated enum RandomAccessSourceError: Error {
     case cannotOpen
+    /// 開けなかった(open・fstat の errno)。
+    case cannotOpenWithErrno(Int32)
     case readFailed(Int32)
     /// 読み込み層を止めた後の読み(本を閉じた・中止した)。
     case stopped
@@ -23,19 +215,31 @@ nonisolated enum RandomAccessSourceError: Error {
     case cacheWriteFailed(Int32)
 }
 
-/// ローカルのファイルを pread で読む出所(ローカルの zip。2026-10-25 から。テストの比較にも使う)。
+private nonisolated extension Error {
+    /// 開けなかった理由の errno(`openForReading` が `ItemProblem` へ写す)。分からなければ EIO。
+    var errnoCode: Int32 {
+        switch self as? RandomAccessSourceError {
+        case .cannotOpenWithErrno(let code)?: return code
+        case .readFailed(let code)?, .cacheWriteFailed(let code)?: return code
+        default: return EIO
+        }
+    }
+}
+
+/// 手元のファイルを pread で読む出所(手元のボリュームのすべての読み手。zip は 2026-10-25 から、ほかは 2026-12-17 から)。
 nonisolated final class LocalFileSource: RandomAccessSource {
     let size: UInt64
     private let fd: Int32
 
     init(url: URL) throws {
         fd = open(url.path, O_RDONLY | O_CLOEXEC)
-        guard fd >= 0 else { throw RandomAccessSourceError.cannotOpen }
+        guard fd >= 0 else { throw RandomAccessSourceError.cannotOpenWithErrno(errno) }
         var st = stat()
         // 負の大きさ(壊れた・細工されたファイルシステムの答え)は `UInt64(…)` で trap するので開けない扱い(2026-10-25 の監査 A2-5)。
         guard fstat(fd, &st) == 0, st.st_size >= 0 else {
+            let code = errno
             close(fd)
-            throw RandomAccessSourceError.cannotOpen
+            throw RandomAccessSourceError.cannotOpenWithErrno(st.st_size < 0 ? EINVAL : code)
         }
         size = UInt64(st.st_size)
     }
@@ -44,6 +248,23 @@ nonisolated final class LocalFileSource: RandomAccessSource {
 
     func read(at offset: UInt64, count: Int) throws -> Data {
         try preadFully(fd: fd, offset: offset, count: count, size: size)
+    }
+
+    /// 呼んだ側のバッファへ直接読む(Data を挟まない。パッケージ・CoreGraphics・ImageIO の読みはどれもここを通る)。
+    func read(at offset: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
+        guard let base = buffer.baseAddress, buffer.count > 0, offset < size else { return 0 }
+        let length = Int(min(UInt64(buffer.count), size - offset))
+        var done = 0
+        while done < length {
+            let n = pread(fd, base + done, length - done, off_t(offset) + off_t(done))
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw RandomAccessSourceError.readFailed(errno)
+            }
+            if n == 0 { break }
+            done += n
+        }
+        return done
     }
 }
 
@@ -498,6 +719,8 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
     }
 
     /// 一時ファイルの置き場所に、裏の取り寄せを続けてよいだけの空きがあるか(`statfs` 1 回。分からなければ「ある」)。
+    /// 2 つの値の大きい方(表 2 の 12)にしないのは、2 MB ごとに錠の中で呼ぶため(大きい方の問い合わせは 1 回 約 15 ms で、その間
+    /// 前景の読みを待たせる。statfs は 0.0025 ms ―― 2026-12-18 の実測、依頼者の判断「A」)。
     private static func hasFreeSpaceForFill(_ cacheURL: URL) -> Bool {
         var fs = statfs()
         guard statfs(cacheURL.deletingLastPathComponent().path, &fs) == 0 else { return true }
@@ -545,9 +768,11 @@ nonisolated final class StagedFileRegistry: @unchecked Sendable {
     }
 
     /// ファイルの同一性の鍵。取れなければ nil(呼び出し側は読み込み層を使わずに開く)。
+    /// 窓口の中の読み込み層なので、取っ手を通さずにここで stat する(同定の `ItemFacts` は窓口の上の層 ―― 下から上を呼ばない)。
     static func key(for url: URL) -> String? {
-        guard let facts = ItemFacts.read(url, followsLink: true) else { return nil }
-        return "\(url.path)|\(facts.device)|\(facts.inode)|\(facts.size)|\(facts.modifiedSeconds).\(facts.modifiedNanoseconds)"
+        var status = stat()
+        guard stat(url.path, &status) == 0 else { return nil }
+        return "\(url.path)|\(status.st_dev)|\(status.st_ino)|\(status.st_size)|\(status.st_mtimespec.tv_sec).\(status.st_mtimespec.tv_nsec)"
     }
 
     /// `url` の読み込み層(あれば共有、無ければ作る)。裏の取り寄せは頼まない(`StagedFillLease` が頼む)。

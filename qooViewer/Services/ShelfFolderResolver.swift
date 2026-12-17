@@ -44,17 +44,14 @@ nonisolated enum ShelfFolderResolver {
     /// 前者はアクセス権を求める従来の導線へ、後者は「ページが見つかりません」へ落とす ――
     /// どちらもフォルダをそのまま開こうとしたときの結果と同じで、この解決役が新しい失敗を
     /// 持ち込まないようにするため。
-    static func resolvedBookURL(for url: URL, order: SiblingBookOrder) -> URL {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
-              isDirectory.boolValue
-        else { return url }
+    static func resolvedBookURL(for url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> URL {
+        guard (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder else { return url }
         // 規則 1(直下に画像)なら答えは `url` そのもの。開くフォルダの本はほとんどこれなので、属性付きの一覧(全子項目の 7 つの属性・
         // サブフォルダの中・種類の問い合わせ)を作る前に、名前だけの列挙で確かめる(最初の画像で打ち切る。結論は `firstBook` の
         // `isSingleBook` と同じ ―― どちらも隠し項目を除いた直下の名前に `isImageFile`。2026-10-05 の効率の監査 C2)。棚の中の子フォルダは
         // 一覧から分かるので、ここでだけ見る。
-        if DirectoryBrowser.directlyContainsImageFile(url) { return url }
-        return firstBook(in: url, order: order, depth: 0) ?? url
+        if DirectoryBrowser.directlyContainsImageFile(url, access: access) { return url }
+        return firstBook(in: url, order: order, depth: 0, access: access) ?? url
     }
 
     /// `resolvedBookURL(for:order:)`をメインスレッド外で行う版(本を開く経路が使う)。
@@ -62,8 +59,8 @@ nonisolated enum ShelfFolderResolver {
     /// 走らせるのは `FileSystem` の上(2026-10-04 の監査 §2-4。以前は Task.detached で、棚を何段も列挙する間 ―― 応答しない共有なら
     /// 30 秒 ―― 協調スレッドを 1 本塞いだ。サイドパネル・ホームのすべての「開く」がここを通る)。
     static func resolvedBookURLAsync(for url: URL, order: SiblingBookOrder) async -> URL {
-        await FileSystem.run { _ in
-            resolvedBookURL(for: url, order: order)
+        await FileSystem.run { access in
+            resolvedBookURL(for: url, order: order, access: access)
         }
     }
 
@@ -95,22 +92,20 @@ nonisolated enum ShelfFolderResolver {
 
     /// `url`が本なのか棚なのかを判定する。フォルダでないURLには`.neither`を返す
     /// (ファイルの本かどうかの判定は呼び出し側の仕事)。
-    static func role(of url: URL, order: SiblingBookOrder) -> FolderRole {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
-              isDirectory.boolValue,
-              let listing = try? DirectoryBrowser.listing(in: url, sort: order.sort)
+    static func role(of url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> FolderRole {
+        guard (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder,
+              let listing = try? DirectoryBrowser.listing(in: url, sort: order.sort, access: access)
         else { return .neither }
-        return role(of: listing)
+        return role(of: listing, access: access)
     }
 
     /// 読み終えた一覧から立ち位置を決める(同じフォルダを何度も読まないための版。`DroppedBooks`。2026-10-06 の応答性の点検 R2-6)。
-    static func role(of listing: DirectoryBrowser.Listing) -> FolderRole {
+    static func role(of listing: DirectoryBrowser.Listing, access: borrowing FileAccess) -> FolderRole {
         if isSingleBook(listing) { return .book }
         // 規則3: 直下に本のファイルがあるフォルダが棚。
         guard listing.entries.contains(where: { !$0.isDirectory }) else { return .neither }
         let books = listing.entries
-            .filter(isBookEntry)
+            .filter { isBookEntry($0, access: access) }
             .map(\.url)
         return .shelf(books: books)
     }
@@ -122,27 +117,37 @@ nonisolated enum ShelfFolderResolver {
     /// 画像が 1 つ見つかった時点で打ち切る(以前は `role` が一覧の全行の種類・日付まで引いた)。**子フォルダのうち TCC の保護下の
     /// 場所は、`url` と同じ保護下の場所でなければ読まない**(ホームで右クリックの「開く」を選んだだけで、「書類」「デスクトップ」などの
     /// 許可のダイアログが次々に出た。`DirectoryProbe.mayReadChild`)。
-    static func isSingleBookFolder(_ url: URL, protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes) -> Bool {
-        guard let enumerator = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
-        ) else { return false }
+    static func isSingleBookFolder(
+        _ url: URL, protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes, access: borrowing FileAccess
+    ) -> Bool {
         var subfolders: [URL] = []
         var holdsBookFiles = false
-        while let child = enumerator.nextObject() as? URL {
-            // 列挙器はフォルダを末尾の / 付きで返す(1 件ごとの stat が要らない。DirectoryBrowser.directContents と同じ)。
-            if child.hasDirectoryPath {
-                // パッケージ(.app など)は章のフォルダにしない(中を読まない。2026-09-22 の監査)。
-                if (try? child.resourceValues(forKeys: [.isPackageKey]))?.isPackage != true { subfolders.append(child) }
-                continue
+        var hasImage = false
+        do {
+            // 種類は一覧が先読みしたもの(1 件ごとの stat が要らない。DirectoryBrowser.directContents と同じ)。
+            try access.forEachItem(in: url, ListOptions(), [.kind]) { child in
+                if child.info.kind == .folder {
+                    // パッケージ(.app など)は章のフォルダにしない(中を読まない。2026-09-22 の監査)。
+                    if (try? access.info(child.url, followingLinks: false, [.package]).get())?.isPackage != true {
+                        subfolders.append(child.url)
+                    }
+                    return .continue
+                }
+                if isImageFile(child.name) {
+                    hasImage = true
+                    return .stop
+                }
+                if isArchiveFile(child.name) || isPDFFile(child.name) || isEpubFile(child.name) { holdsBookFiles = true }
+                return .continue
             }
-            let name = child.lastPathComponent
-            if isImageFile(name) { return true }
-            if isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) { holdsBookFiles = true }
+        } catch {
+            return false
         }
+        if hasImage { return true }
         guard !holdsBookFiles else { return false }
         return subfolders.contains { subfolder in
             DirectoryProbe.mayReadChild(subfolder, of: url, prefixes: protectedPrefixes)
-                && DirectoryBrowser.directlyContainsImageFile(subfolder)
+                && DirectoryBrowser.directlyContainsImageFile(subfolder, access: access)
         }
     }
 
@@ -150,24 +155,24 @@ nonisolated enum ShelfFolderResolver {
     /// (`SiblingFinder`)が同じこれを使う(2026-09-22 の監査。以前はどちらも「直下に画像があるフォルダ」だけを本として、章ごとに
     /// 画像フォルダを分けた本(規則 2)をコレクションへの追加や次の本から黙って落としていた)。規則 2 は子フォルダの中を見るので、
     /// 直下に画像の無いフォルダでだけ確かめる。
-    static func isBookEntry(_ entry: DirectoryBrowser.Entry) -> Bool {
+    static func isBookEntry(_ entry: DirectoryBrowser.Entry, access: borrowing FileAccess) -> Bool {
         guard entry.isDirectory else { return true }
         if entry.containsImageFile { return true }
-        return entry.containsSubdirectory && isSingleBookFolder(entry.url)
+        return entry.containsSubdirectory && isSingleBookFolder(entry.url, access: access)
     }
 
     /// `folder`が棚なら、その直下に並んでいる本。棚でなければnil。
-    static func directBooks(in folder: URL, order: SiblingBookOrder) -> [URL]? {
-        guard case .shelf(let books) = role(of: folder, order: order) else { return nil }
+    static func directBooks(in folder: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [URL]? {
+        guard case .shelf(let books) = role(of: folder, order: order, access: access) else { return nil }
         return books
     }
 
     /// `folder`を開いたときに実際に開くべき本。`folder`自身が1冊ならそれを返し、棚なら中を
     /// 順に見て最初に見つかった本を返す。本が1冊も無ければnil(呼び出し側は次の項目へ進むか、
     /// 元のフォルダをそのまま開く)。
-    private static func firstBook(in folder: URL, order: SiblingBookOrder, depth: Int) -> URL? {
+    private static func firstBook(in folder: URL, order: SiblingBookOrder, depth: Int, access: borrowing FileAccess) -> URL? {
         guard depth <= maxDepth,
-              let listing = try? DirectoryBrowser.listing(in: folder, sort: order.sort)
+              let listing = try? DirectoryBrowser.listing(in: folder, sort: order.sort, access: access)
         else { return nil }
         if isSingleBook(listing) { return folder }
         // 3. ここからは棚。並びの先頭から順に、最初に本として開けるものを探す。
@@ -179,7 +184,7 @@ nonisolated enum ShelfFolderResolver {
             if entry.containsImageFile { return entry.url }
             // どちらでもないフォルダは中間フォルダ。中をさらに同じ規則で見る
             // (本を1冊も含まなければ、次の項目へ進む)。
-            if let found = firstBook(in: entry.url, order: order, depth: depth + 1) { return found }
+            if let found = firstBook(in: entry.url, order: order, depth: depth + 1, access: access) { return found }
         }
         return nil
     }

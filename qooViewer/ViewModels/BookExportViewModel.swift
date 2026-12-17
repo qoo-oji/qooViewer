@@ -698,10 +698,10 @@ class BookExportViewModel: ObservableObject {
         guard settings.externalCoverPath != nil || settings.externalCoverBookmarkData != nil,
               let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID)
         else { return nil }
-        let data = await FileSystem.run { (_: borrowing FileAccess) -> Data? in
+        let data = await FileSystem.run { access -> Data? in
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
-            return try? Data(contentsOf: url)
+            return try? access.read(url)
         }
         guard let data else { return nil }
         let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased()
@@ -736,31 +736,29 @@ class BookExportViewModel: ObservableObject {
             guard let url = direct ?? StoredBookLocator.resolveNow(material, purpose: .background, volumes: volumes, access: access) else { continue }
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
-            total += sourceSize(of: url)
+            total += sourceSize(of: url, access: access)
         }
         return total
     }
 
-    nonisolated private static func sourceSize(of url: URL) -> Int64 {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return 0 }
-        if isDirectory.boolValue {
+    nonisolated private static func sourceSize(of url: URL, access: borrowing FileAccess) -> Int64 {
+        guard let root = try? access.info(url, followingLinks: true, [.kind]).get() else { return 0 }
+        if root.kind == .folder {
             var total: Int64 = 0
-            if let enumerator = FileManager.default.enumerator(
-                at: url, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey], options: [.skipsHiddenFiles]
-            ) {
-                for case let fileURL as URL in enumerator {
-                    if Cancellation.isRequestedInCurrentScope { break }
-                    let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
-                    if values?.isDirectory != true, let size = values?.fileSize {
-                        total += Int64(size)
-                    }
+            // 隠し項目を除いた全部(パッケージの中も)。中止されたらそこまでの合計。
+            try? access.forEachItem(
+                in: url, ListOptions(descends: true, descendsIntoPackages: true), [.kind, .fileSize]
+            ) { item in
+                if Cancellation.isRequestedInCurrentScope { return .stop }
+                if item.info.kind != .folder, let size = item.info.fileSize {
+                    total += Int64(size)
                 }
+                return .continue
             }
             return total
         }
-        let values = try? url.resourceValues(forKeys: [.fileSizeKey])
-        return Int64(values?.fileSize ?? 0)
+        let file = try? access.info(url, followingLinks: false, [.fileSize]).get()
+        return Int64(file?.fileSize ?? 0)
     }
 
     /// 出力先ボリュームの空き容量。取得できなければnil(その場合、呼び出し側は容量チェック自体を
@@ -776,15 +774,13 @@ class BookExportViewModel: ObservableObject {
     /// volumeAvailableCapacityKeyを優先して使い、それが取得できない場合にのみ
     /// ForImportantUsage版へフォールバックする形に変更する。
     ///
+    /// 2026-12-17(ファイルシステムの窓口の段 4、計画の表 2 の 12): 空き容量はどこも窓口の `volumeDetails` の値 ―― 2 つの値の
+    /// **大きい方** ―― に揃えた。上の誤警告(ForImportantUsage が小さすぎる)も、ファイル操作の下調べが見た「小さなボリュームでは
+    /// ForImportantUsage が 0」も、どちらも起きない。
+    ///
     /// **ブロッキングする**(ボリュームへの問い合わせ。FileSystem の上で ―― 監査 TW-21)。
-    nonisolated static func availableCapacity(at folderURL: URL) -> Int64? {
-        let values = try? folderURL.resourceValues(
-            forKeys: [.volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey]
-        )
-        if let plain = values?.volumeAvailableCapacity {
-            return Int64(plain)
-        }
-        return values?.volumeAvailableCapacityForImportantUsage
+    nonisolated static func availableCapacity(at folderURL: URL, access: borrowing FileAccess) -> Int64? {
+        access.availableCapacity(of: folderURL)
     }
 
     /// 合計を数えるのを待つ上限。過ぎたら確かめずに続ける(数え切れないことを「容量不足」と読み替えない ―― 上と同じ考え)。
@@ -800,7 +796,7 @@ class BookExportViewModel: ObservableObject {
         let materials = await sourceSizeMaterials()
         let check = try? await FileSystem.withDeadline(Self.diskSpaceCheckLimit) {
             await FileSystem.run { (access: borrowing FileAccess) -> Bool in
-                guard let available = Self.availableCapacity(at: folderURL) else { return true }
+                guard let available = Self.availableCapacity(at: folderURL, access: access) else { return true }
                 let required = Double(Self.totalSourceSize(of: materials, access: access)) * 1.2
                 return Double(available) >= required
             }
@@ -1207,11 +1203,12 @@ class BookExportViewModel: ObservableObject {
     /// いた(数百 MB のこともある)。起動時にはそのフォルダへの許可が無いので、**次にそのフォルダへ書き出すとき**に片付ける。消すのは
     /// 名前の形が合い、`staleTemporaryFileAge` より古いものだけ。FileSystem の上で。
     nonisolated static func sweepStaleTemporaryFiles(in folder: URL, now: Date = Date()) async {
-        await FileSystem.run(urgency: .soon) { _ in
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
-            for name in names where isTemporaryFileName(name) {
-                let url = folder.appendingPathComponent(name)
-                guard let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+        await FileSystem.run(urgency: .soon) { access in
+            // 一時ファイルは隠しファイル(名前がドットで始まる)。
+            guard let listed = try? access.list(folder, ListOptions(includesHidden: true), [.dates]) else { return }
+            for item in listed where isTemporaryFileName(item.name) {
+                let url = item.url
+                guard let modified = item.info.modified,
                       now.timeIntervalSince(modified) > staleTemporaryFileAge
                 else { continue }
                 try? FileManager.default.removeItem(at: url)
@@ -1230,7 +1227,7 @@ class BookExportViewModel: ObservableObject {
     }
 
     private nonisolated static func fileExists(_ url: URL) async -> Bool {
-        await FileSystem.run { _ in FileManager.default.fileExists(atPath: url.path) }
+        await FileSystem.run { access in access.exists(url, followingLinks: true) }
     }
 
     private nonisolated static func removeTemporaryFile(_ url: URL) async {

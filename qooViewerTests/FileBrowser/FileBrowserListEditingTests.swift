@@ -57,6 +57,7 @@ struct FileBrowserListEditingTests {
         // c.txt(2 行目)の名前の編集を始める。
         state.requestRename(FileBrowserState.id(for: root.appendingPathComponent("c.txt")))
         coordinator.update(from: view)
+        await coordinator.nameEditCheck?.value
         let editor = try #require(window.firstResponder as? NSTextView, "編集が始まっていない")
         #expect(editor.string == "c.txt")
 

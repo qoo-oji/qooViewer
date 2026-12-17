@@ -102,7 +102,7 @@ final class FolderSettingBookmarks {
     }
 
     nonisolated private static func isReachable(_ path: String, mounts: VolumeTable) -> Bool {
-        let url = URL(fileURLWithPath: path)
+        let url = FileSystem.fileURL(path: path, isFolder: true)  // 設定はフォルダ(ボリュームを見るだけ)
         return !mounts.isOnDisconnectedVolume(url) && !mounts.traits(of: url).mayStall
     }
 }

@@ -207,7 +207,7 @@ final class ViewerViewModel: ObservableObject {
     /// これを記録し直す(2026-10-04 のレビュー R1-2)―― 以前は答えたときにメインでもう一度 stat していた(ネットワークボリュームでは
     /// 往復。決定 18)。記録するのも「見せて尋ねた中身」の指紋のほうが正しい: 尋ねている間にファイルが変わったら、次に開いたときに
     /// また尋ねる。
-    private let openedFingerprint: ContentFingerprint.Snapshot
+    private let openedFingerprint: ContentFingerprint.Snapshot?
 
     /// この本のbookID(book.idと同じ値)。`book`は@Published(MainActor隔離)のため
     /// nonisolatedなdeinitから読めない。開いている本の一覧(openBookIDs)から外すためだけの控え。
@@ -664,7 +664,7 @@ final class ViewerViewModel: ObservableObject {
         // 枚数に記録し直す)。これが無いと、除外のある本はこの版へ上げた直後に一度だけ同じ誤判定で消えてしまう。
         var comparableFingerprint = currentFingerprint
         if let recordedCount = fetchedState?.recordedPageCount, recordedCount == preparedBook.pages.count {
-            comparableFingerprint.pageCount = recordedCount
+            comparableFingerprint?.pageCount = recordedCount
         }
         let contentLooksReplaced = ContentFingerprint.looksReplaced(
             recorded: recordedFingerprint, current: comparableFingerprint
@@ -759,9 +759,12 @@ final class ViewerViewModel: ObservableObject {
             prunesTrackedBooksAfterFirstSpread = true
         }
         // 今回の指紋を常に記録しておく(次回開いたときの比較対象になる)。
-        state.recordedPageCount = currentFingerprint.pageCount
-        state.recordedSourceModificationDate = currentFingerprint.modificationDate
-        state.recordedSourceFileSize = currentFingerprint.fileSize
+        // 指紋の無い本(事実を持たない本)では記録し直さない(比べようがない ―― ContentFingerprint.current)。
+        if let currentFingerprint {
+            state.recordedPageCount = currentFingerprint.pageCount
+            state.recordedSourceModificationDate = currentFingerprint.modificationDate
+            state.recordedSourceFileSize = currentFingerprint.fileSize
+        }
         if openingRecording == .kept {
             // 保存は窓口がこの回の終わりに送る。記録しない本は行の id を持たない(`readingStateID` が nil ―― 下の読書位置の書き込みが
             // 引く行が無い)ので、ここで分ける。
@@ -2315,8 +2318,8 @@ final class ViewerViewModel: ObservableObject {
         if isArchiveFile(sourceURL.lastPathComponent), archiveKind(forFileName: sourceURL.lastPathComponent) != .sevenZip {
             lookup = await pageLoader.bookArchiveComicInfo()
         } else {
-            lookup = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> ComicInfoResolver.Lookup in
-                ComicInfoResolver.lookup(bookAt: sourceURL)
+            lookup = await FileSystem.run(urgency: .soon) { access -> ComicInfoResolver.Lookup in
+                ComicInfoResolver.lookup(bookAt: sourceURL, access: access)
             }
         }
         guard !hasReleasedResources, !Task.isCancelled else { return }
