@@ -11,7 +11,7 @@ import Foundation
 /// ブックマークはたどらない。ボタンが開くのは控えてある URL そのもの(`BookOpenRequest.urls`)なので、本がよそへ移って
 /// いれば、ボタンからは開けない ―― 移った先を見つけて「在る」と答えてはいけない。
 ///
-/// nonisolated: `FileIO` の上(メインの外)で走らせる。ボリュームへ問い合わせるので、メインから呼ばない。
+/// nonisolated: `FileSystem` の上(メインの外)で走らせる。ボリュームへ問い合わせるので、メインから呼ばない。
 nonisolated enum LastBookPresence: Sendable, Equatable {
     case present
     case absent

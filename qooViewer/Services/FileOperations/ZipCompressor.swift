@@ -1,7 +1,7 @@
 import Foundation
 import ZIPFoundation
 
-/// 項目を zip に固める(改善要望7 段階 6、2026-09-14)。**ブロッキングする**ので FileIO の上で呼ぶ
+/// 項目を zip に固める(改善要望7 段階 6、2026-09-14)。**ブロッキングする**ので FileSystem の上で呼ぶ
 /// (段取りは FileOperationService の `compress`)。
 ///
 /// ■ ZIPFoundation で書く

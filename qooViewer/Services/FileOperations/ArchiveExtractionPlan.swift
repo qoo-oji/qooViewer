@@ -206,7 +206,7 @@ nonisolated private struct Namer {
     private var taken: [String: [String: Bool]] = [:]
 
     /// **親から順にループで組み立てる**(2026-09-14 の 2 回目の監査)。以前は要素ごとに自分を再帰で呼び、段ごとに畳んだキーを
-    /// 全要素から作り直していたので、3000 段の入れ子のエントリ 1 つだけの 12KB の zip で FileIO のスレッドのスタックが溢れて
+    /// 全要素から作り直していたので、3000 段の入れ子のエントリ 1 つだけの 12KB の zip で FileSystem のスレッドのスタックが溢れて
     /// アプリごと落ちた(抜き出したコードで実測)。段数そのものは `components(of:)` の全体長の上限で抑える。
     mutating func directory(for components: ArraySlice<String>) -> String {
         var parent = ""

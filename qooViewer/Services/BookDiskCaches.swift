@@ -29,7 +29,7 @@ nonisolated struct BookDiskCaches: Sendable {
     init(folder: DocumentFolder) {
         let pageLists = folder.subfolder("BookPageLists")
         let thumbnails = folder.subfolder("Thumbnails")
-        // ページ一覧の保管庫は自分ではフォルダを作らない(既定の置き場所は `shared` を作るときに作られる)。
+        // ページ一覧の保管庫は書き込みでフォルダを作らない(既定の置き場所は `shared` を作るときにメインの外で作る ―― `makeDefaultFolder`)。
         for folder in [pageLists, thumbnails] {
             try? folder.create()
         }

@@ -84,7 +84,7 @@ center `SecretFolderStore.changes` — `.default` for the app-wide list, a priva
   file-browser thumbnails, cover overrides) or, where the row is a collection's (always `.kept`) or a batch document, refuse by location with
   `SecretFolderStore.isSecretAppWide` (collection adds via `CollectionStore.makePendingItems`, cover extraction, smart library catalog,
   metadata generator corpus) — a new such path must do one of the two; both read `SecretFolderStore.currentAppWideMatcher` (the test's
-`Recording.$secretFoldersForTesting` if set), and **a TaskLocal does not reach into `FileIO`**, so code that judges inside `FileIO` captures that
+`Recording.$secretFoldersForTesting` if set), and **a TaskLocal does not reach into `FileSystem`**, so code that judges inside `FileSystem` captures that
 matcher before entering (video thumbnail warmer, scanner registration, `makePendingItems`; 2026-12-17); code that checks many books in a row builds
   one `SecretFolderStore.Matcher` and reuses it (per-call matching normalised every folder again: ~0.4 s per 50k books × 5 folders on the
   main actor, 2026-10-04 audit). The list lives in `qooViewer.secretFolders`

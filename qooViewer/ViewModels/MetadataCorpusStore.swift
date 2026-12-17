@@ -55,7 +55,8 @@ final class MetadataCorpusStore {
         return built
     }
 
-    private func invalidate() {
+    /// 行の控えを捨てる(書いたとき・付け替えの知らせ・起動の corpus.json の移し替えの後 ―― AppStores の `launchPreparation`)。
+    func invalidate() {
         cachedRows = nil
         recordedCollectionBookIDs = nil
     }

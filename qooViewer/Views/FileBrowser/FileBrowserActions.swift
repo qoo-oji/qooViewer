@@ -246,7 +246,7 @@ final class FileBrowserActions {
         // 新しいタブ・ウインドウはこの窓の本と競わないので、開く意図は取らない(SidePanelView.resolve と同じ)。札の「中止」だけを見る。
         let wait = appState.beginOpenWait()
         Task { @MainActor [weak appState, weak launchCoordinator] in
-            let answer = await FileIO.perform {
+            let answer = await FileSystem.run { _ in
                 ExternalOpenPreparation.prepareForNewWindow([url], order: order, locale: locale)
             }
             appState?.endOpenWait(wait)
@@ -575,7 +575,7 @@ final class FileBrowserActions {
 
     /// 記号リンク・エイリアスを開く: 先の項目を開いたのと同じことをする(Finder と同じ。2026-09-29 ―― それまで記号リンクは
     /// `resolvingSymlinksInPath` で解いていたがエイリアスは解かず、先がアプリだとバンドルの中へ移動し、先が画像フォルダでも開き方の設定を
-    /// 見なかった)。先は場所を選ばずに FileIO で解く(`FileBrowserLinkResolver.openingTargetInfo`)。先が無い・stat できない
+    /// 見なかった)。先は場所を選ばずに FileSystem で解く(`FileBrowserLinkResolver.openingTargetInfo`)。先が無い・stat できない
     /// (サンドボックスの外の実体)ときはリンク自身を LaunchServices に渡す ―― LaunchServices はサンドボックスの外でも解けることがあり、
     /// 先が本当に無ければ Finder と同じ「元の項目が見つかりません」のダイアログを出す(レビュー 2026-09-29。それまでは鳴らすだけだった)。
     ///
@@ -590,7 +590,7 @@ final class FileBrowserActions {
         // リンクの先を解く間にこの窓で別の本が頼まれたら、解けた先の本で置き換えない(R6-2 と同じ。AppState.OpenIntent)。
         let intent = appState?.beginOpenIntent()
         return Task { [weak self] in
-            let target = await FileIO.perform { FileBrowserLinkResolver.openingTargetInfo(of: link) }
+            let target = await FileSystem.run { _ in FileBrowserLinkResolver.openingTargetInfo(of: link) }
             guard let self else { return }
             self.state?.noteLinkTarget(target, for: entry)
             guard let target, target.exists else {
@@ -652,12 +652,12 @@ final class FileBrowserActions {
         }
     }
 
-    /// ダブルクリック / Return で本として開く画像フォルダか: **直下に画像があるか(規則 1)だけ**を、FileIO の上で名前の列挙だけで
+    /// ダブルクリック / Return で本として開く画像フォルダか: **直下に画像があるか(規則 1)だけ**を、FileSystem の上で名前の列挙だけで
     /// 調べる(子フォルダの中は読まない)。2026-10-24 までは `ShelfFolderResolver.isSingleBookFolder`(規則 1・2)で、章ごとに画像
     /// フォルダを分けた本も本としたが、画像入りのフォルダを 1 つ持つだけの棚のフォルダ・ボリュームまで本として開いた(ツリーの Return は
     /// 2026-09-30 に同じ理由で規則 1 だけにしていた。`openTreeRow`)。章のフォルダの本は「本として開く」(⌥)で開く。
     private nonisolated static func isImageFolder(_ url: URL) async -> Bool {
-        await FileIO.perform { DirectoryBrowser.directlyContainsImageFile(url) }
+        await FileSystem.run { _ in DirectoryBrowser.directlyContainsImageFile(url) }
     }
 }
 

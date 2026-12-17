@@ -12,7 +12,7 @@ import os
 /// さらに 3 回、最初の見開きを読む前にメインで走っていた。
 ///
 /// いまは本を読み終えた直後(`AppState.open` の反映の前、レイアウトの編集ウインドウ・カバーを選ぶ画面・保存データの取り込みの
-/// 読み込みの後)に `FileIO` の上で 1 度だけ求め、書き込み側はこの値だけを使う(`MangaBook.recordBookmarkData` ほか)。
+/// 読み込みの後)に `FileSystem` の上で 1 度だけ求め、書き込み側はこの値だけを使う(`MangaBook.recordBookmarkData` ほか)。
 ///
 /// **振る舞いの変わる所**: 識別子・指紋・ブックマークは**開いた時点の値**になる。以前は指紋(ビューアの初期化)だけが開いた直後の
 /// 値で、レイアウト・ブックマークの行は書く時点で問い合わせていた。開いている間に元ファイルが入れ替わっても、
@@ -29,7 +29,7 @@ nonisolated struct BookSourceFacts: Sendable {
     /// 行に添えるセキュリティスコープ付きブックマーク。記録しない本(シークレットウインドウ・記録の残らない本)では作らない。
     var bookmarkData: Data?
 
-    /// 求める本体。**ブロッキングする**ので `FileIO` の上で呼ぶ。サンドボックスで許可の要る場所なら、呼び出し側がスコープを開いておく
+    /// 求める本体。**ブロッキングする**ので `FileSystem` の上で呼ぶ。サンドボックスで許可の要る場所なら、呼び出し側がスコープを開いておく
     /// (`FileNodeIdentifier.current` と同じ役割分担)。
     ///
     /// - Parameter makesBookmark: ブックマークも作るか(記録する本だけ)。
@@ -44,9 +44,9 @@ nonisolated struct BookSourceFacts: Sendable {
         )
     }
 
-    /// `FileIO` の上で求める。
+    /// `FileSystem` の上で求める。
     static func gather(_ url: URL, makesBookmark: Bool) async -> BookSourceFacts {
-        await FileIO.perform { probe(url, makesBookmark: makesBookmark) }
+        await FileSystem.run { _ in probe(url, makesBookmark: makesBookmark) }
     }
 
     /// 事実を持たない本で、その場で問い合わせる代わりの道へ落ちた(Debug ビルドのアプリだけで知らせる。テストは事実の無い本を
@@ -73,7 +73,7 @@ nonisolated struct BookSourceFacts: Sendable {
 }
 
 /// 保存データの行に添える居場所の手がかり(ブックマークとファイルノード識別子)。**本を開かずに**行を作る所(カバーの指定・
-/// メタデータの登録)が、`FileIO` の上で求めてから書き込み側へ渡す(`BookSourceFacts` と同じ理由)。
+/// メタデータの登録)が、`FileSystem` の上で求めてから書き込み側へ渡す(`BookSourceFacts` と同じ理由)。
 nonisolated struct BookRowAnchors: Sendable {
     var fileNodeIdentifier: FileNodeIdentifier?
     var bookmarkData: Data?
@@ -87,7 +87,7 @@ nonisolated struct BookRowAnchors: Sendable {
         self.mountVolume = mountVolume
     }
 
-    /// 求める本体(記録の手がかりを作る共通の手順)。**ブロッキングする**ので `FileIO` の上で呼ぶ。ブックマークを作れなければ
+    /// 求める本体(記録の手がかりを作る共通の手順)。**ブロッキングする**ので `FileSystem` の上で呼ぶ。ブックマークを作れなければ
     /// 識別子だけ(`bookmarkData` が nil)。
     static func probe(_ url: URL) -> BookRowAnchors {
         let didAccess = url.startAccessingSecurityScopedResource()
@@ -109,10 +109,10 @@ nonisolated struct BookRowAnchors: Sendable {
         anchors?.bookmarkData == nil || FileNodeIdentifier.needsBackfill(anchors?.fileNodeIdentifier)
     }
 
-    /// `FileIO` の上で求める。`url` が nil なら nil。
+    /// `FileSystem` の上で求める。`url` が nil なら nil。
     static func gather(_ url: URL?) async -> BookRowAnchors? {
         guard let url else { return nil }
-        return await FileIO.perform(qos: .utility) { probe(url) }
+        return await FileSystem.run(urgency: .soon) { _ in probe(url) }
     }
 }
 

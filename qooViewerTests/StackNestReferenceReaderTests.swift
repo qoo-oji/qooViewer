@@ -6,7 +6,7 @@ import Testing
 @testable import qooViewer
 
 /// 参照ファイルの本を読む reader(StackNestViewerKit の上の薄い ArchiveReading)と、`makeArchiveReader(for:)` での振り分け。
-/// reader はブロックするので、試験でも必ず `FileIO.perform` の中で呼ぶ(メインスレッド・`Task` の中から呼ぶと、Debug では
+/// reader はブロックするので、試験でも必ず `FileSystem.run` の中で呼ぶ(メインスレッド・`Task` の中から呼ぶと、Debug では
 /// 部品が誤りとして止める)。
 struct StackNestReferenceReaderTests {
     @Test("一覧は manifest のページ数ぶんの仮の名前(画像の拡張子・名前順 = StackNest の順)")
@@ -16,7 +16,7 @@ struct StackNestReferenceReaderTests {
         // 正は manifest(参照ファイルの 3 は開いた時点の値)。
         fixture.setPageCount(12)
         let reader = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
-        let names = try await FileIO.perform { try reader.listFilePaths() }
+        let names = try await FileSystem.run { _ in try reader.listFilePaths() }
         #expect(names.count == 12)
         #expect(names.first == "000000.jpg")
         #expect(names.last == "000011.jpg")
@@ -29,7 +29,7 @@ struct StackNestReferenceReaderTests {
         let fixture = try StackNestTestBook(pageCount: 3, direction: "ltr")
         defer { fixture.close() }
         let reader = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
-        let manifest = try await FileIO.perform { try reader.manifest() }
+        let manifest = try await FileSystem.run { _ in try reader.manifest() }
         #expect(manifest.pageCount == 3)
         #expect(manifest.direction == .leftToRight)
     }
@@ -39,7 +39,7 @@ struct StackNestReferenceReaderTests {
         let fixture = try StackNestTestBook(pageCount: 4)
         defer { fixture.close() }
         let reader = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
-        let data = try await FileIO.perform { try reader.data(at: "000002.jpg") }
+        let data = try await FileSystem.run { _ in try reader.data(at: "000002.jpg") }
         #expect(PageColorReader.matches(data, number: 3))
         #expect(fixture.pageRequestIndices == [2])
         let request = try #require(fixture.requests.first)
@@ -53,9 +53,9 @@ struct StackNestReferenceReaderTests {
         let fixture = try StackNestTestBook(pageCount: 4)
         defer { fixture.close() }
         let reader = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
-        let first = try await FileIO.perform { try reader.data(at: "000001.jpg") }
-        let prefix = try await FileIO.perform { try reader.dataPrefix(at: "000001.jpg", maxByteCount: 64) }
-        let second = try await FileIO.perform { try reader.data(at: "000001.jpg") }
+        let first = try await FileSystem.run { _ in try reader.data(at: "000001.jpg") }
+        let prefix = try await FileSystem.run { _ in try reader.dataPrefix(at: "000001.jpg", maxByteCount: 64) }
+        let second = try await FileSystem.run { _ in try reader.data(at: "000001.jpg") }
         #expect(first == second)
         #expect(prefix == first)
         #expect(fixture.pageRequestIndices == [1])
@@ -68,8 +68,8 @@ struct StackNestReferenceReaderTests {
         let first = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
         let second = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
         #expect(first.book === second.book)
-        _ = try await FileIO.perform { try first.data(at: "000003.jpg") }
-        _ = try await FileIO.perform { try second.data(at: "000003.jpg") }
+        _ = try await FileSystem.run { _ in try first.data(at: "000003.jpg") }
+        _ = try await FileSystem.run { _ in try second.data(at: "000003.jpg") }
         #expect(fixture.pageRequestIndices == [3])
     }
 
@@ -79,7 +79,7 @@ struct StackNestReferenceReaderTests {
         defer { fixture.close() }
         let reader = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
         await #expect(throws: ArchiveReaderError.entryNotFound) {
-            try await FileIO.perform { try reader.data(at: "ComicInfo.xml") }
+            try await FileSystem.run { _ in try reader.data(at: "ComicInfo.xml") }
         }
         #expect(fixture.requests.isEmpty)
         #expect(reader.entryDates(at: "000000.jpg").created == nil)
@@ -92,18 +92,18 @@ struct StackNestReferenceReaderTests {
         defer { fixture.close() }
         let reader = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
         await #expect(throws: ArchiveReaderError.entryNotFound) {
-            try await FileIO.perform { try reader.data(at: "000003.jpg") }
+            try await FileSystem.run { _ in try reader.data(at: "000003.jpg") }
         }
         #expect(fixture.manifestRequestCount == 1)
         #expect(fixture.pageRequestIndices.isEmpty)
         // 2 度目以降は確かめ直さない(manifest はもう読んだ)。
         await #expect(throws: ArchiveReaderError.entryNotFound) {
-            try await FileIO.perform { try reader.data(at: "000999.jpg") }
+            try await FileSystem.run { _ in try reader.data(at: "000999.jpg") }
         }
         #expect(fixture.manifestRequestCount == 1)
         #expect(fixture.pageRequestIndices.isEmpty)
         // 最後のページ(2)は取れる。
-        _ = try await FileIO.perform { try reader.data(at: "000002.jpg") }
+        _ = try await FileSystem.run { _ in try reader.data(at: "000002.jpg") }
         #expect(fixture.pageRequestIndices == [2])
     }
 
@@ -113,13 +113,13 @@ struct StackNestReferenceReaderTests {
         defer { fixture.close() }
         fixture.setPageCount(12)
         let reader = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
-        let data = try await FileIO.perform { try reader.data(at: "000009.jpg") }
+        let data = try await FileSystem.run { _ in try reader.data(at: "000009.jpg") }
         #expect(PageColorReader.matches(data, number: 10))
         #expect(fixture.manifestRequestCount == 1)
         #expect(fixture.pageRequestIndices == [9])
         // 範囲の外(12)は、確かめ直し済みなので問い合わせない。
         await #expect(throws: ArchiveReaderError.entryNotFound) {
-            try await FileIO.perform { try reader.data(at: "000012.jpg") }
+            try await FileSystem.run { _ in try reader.data(at: "000012.jpg") }
         }
         #expect(fixture.manifestRequestCount == 1)
         #expect(fixture.pageRequestIndices == [9])
@@ -186,7 +186,7 @@ struct StackNestReferenceReaderTests {
         #expect(fixture.requests.isEmpty)
     }
 
-    @Test("取り消しは FileIO の旗として部品の読み出しへ届く(応答の止まったページを待っていても、取り消すと数秒以内に CancellationError)")
+    @Test("取り消しは FileSystem の旗として部品の読み出しへ届く(応答の止まったページを待っていても、取り消すと数秒以内に CancellationError)")
     func cancellationReachesThePageRead() async throws {
         let fixture = try StackNestTestBook(pageCount: 3)
         defer { fixture.close() }
@@ -194,14 +194,14 @@ struct StackNestReferenceReaderTests {
         let gate = fixture.holdPage(0)
         // 取り消しが届かなくても、試験自体は止まらないよう、最後に必ず流す。
         defer { gate.open() }
-        let read = Task { try await FileIO.perform { try reader.data(at: "000000.jpg") } }
+        let read = Task { try await FileSystem.run { _ in try reader.data(at: "000000.jpg") } }
         // 要求が見立てに届いた(= 読み出しが応答待ちに入った)まで待つ。
-        #expect(await FileIO.perform { gate.waitForArrival() })
+        #expect(await FileSystem.run { _ in gate.waitForArrival() })
         read.cancel()
         var cancelled = false
         do {
             // 応答は止めたまま。取り消しが読み出しに届いていれば、ここで CancellationError になる。
-            _ = try await FileIO.withDeadline(.seconds(2)) { try await read.value }
+            _ = try await FileSystem.withDeadline(.seconds(2)) { try await read.value }
         } catch is CancellationError {
             cancelled = true
         } catch {

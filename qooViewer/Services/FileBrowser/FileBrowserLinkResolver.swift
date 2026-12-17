@@ -20,7 +20,7 @@ import Foundation
 /// 読み違え、`icon(forFile:)` が応答しない共有で 30 秒待った ―― レビュー 2026-09-29)。先がさらにエイリアスのファイルなら追う
 /// (`maxAliasHops` 段まで。輪は諦める)。
 ///
-/// **FileIO の上で呼ぶ**(リンク自身と、先の各段の lstat。`opening…` は応答しない共有で待ちうる ―― 利用者の操作なので構わないが、
+/// **FileSystem の上で呼ぶ**(リンク自身と、先の各段の lstat。`opening…` は応答しない共有で待ちうる ―― 利用者の操作なので構わないが、
 /// メインでは呼ばない)。
 nonisolated enum FileBrowserLinkResolver {
     /// 先と、その項目として扱うのに要る属性(先の stat 1 回)。
@@ -199,7 +199,7 @@ nonisolated enum FileBrowserLinkResolver {
     }
 
     /// `path` の記号リンクを辿る(窓口 B の `ItemFacts.resolvingLinks`)。途中で `mayRead` が断れば `.refused`、段の上限を超える
-    /// (ループ)・読めない記号リンクなら `.unresolvable`。**FileIO の上で呼ぶ**。
+    /// (ループ)・読めない記号リンクなら `.unresolvable`。**FileSystem の上で呼ぶ**。
     static func followSymbolicLinks(_ path: URL, mayRead: (URL) -> Bool, maxHops: Int = ItemFacts.maxLinkHops) -> Outcome {
         switch ItemFacts.resolvingLinks(path, mayRead: mayRead, maxHops: maxHops).outcome {
         case .target(let target): .target(target)

@@ -216,10 +216,10 @@ struct CollectionAutoFolderRow: View {
     /// 落とされたものからフォルダを1つだけ採る(ファイルは無視する ―― ここが受けるのは
     /// 「どのフォルダを見張るか」であって、本ではない)。
     ///
-    /// フォルダかどうかは `FileIO` の上で確かめる(Finder から共有の上のフォルダを落とされても、メインを止めない。2026-10-11 の規約監査)。
+    /// フォルダかどうかは `FileSystem` の上で確かめる(Finder から共有の上のフォルダを落とされても、メインを止めない。2026-10-11 の規約監査)。
     private func adoptDroppedFolder(_ urls: [URL]) {
         Task { @MainActor in
-            let dropped = await FileIO.perform { () -> URL? in
+            let dropped = await FileSystem.run { (_: borrowing FileAccess) -> URL? in
                 urls.first { url in
                     var isDirectory: ObjCBool = false
                     return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
@@ -267,7 +267,7 @@ nonisolated enum FolderExistenceProbe {
 
     /// - Returns: フォルダがあるか。期限までに答えが返らなければ nil。
     static func isDirectory(atPath path: String) async -> Bool? {
-        try? await FileIO.withDeadline(limit) {
+        try? await FileSystem.withDeadline(limit) {
             await withCheckedContinuation { continuation in
                 queue.async {
                     // 判定は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動リネームの対象フォルダと同じ口。2026-12-17 ―― 以前は

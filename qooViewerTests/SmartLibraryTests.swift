@@ -1007,7 +1007,7 @@ struct SmartLibraryTests {
 
     // MARK: 環境設定で OFF にしたとき
 
-    /// 条件が満たされるまで待つ(本当の集め直しは FileIO と qooMeta を通るので、回数ではなく状態で待つ)。
+    /// 条件が満たされるまで待つ(本当の集め直しは FileSystem と qooMeta を通るので、回数ではなく状態で待つ)。
     /// 上限を長めにしてあるのは、全体を流すと同じテストホストで並列に走るほかのテストに押されて、単独では 1 秒の集め直しが
     /// 12 秒ほどかかったため(止まってはいない。2026-09-22 に実測)。
     private func wait(_ timeout: Duration = .seconds(60), until condition: () -> Bool) async -> Bool {

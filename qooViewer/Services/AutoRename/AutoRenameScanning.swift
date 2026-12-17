@@ -23,7 +23,7 @@ nonisolated enum AutoRenameTargetProbe {
         var hasAccess: Bool
     }
 
-    /// **ブロッキングする**(lstat・ボリュームの UUID の問い合わせ)ので `FileIO` の上で呼ぶ。
+    /// **ブロッキングする**(lstat・ボリュームの UUID の問い合わせ)ので `FileSystem` の上で呼ぶ。
     ///
     /// 見る順番に意味がある: 消えていないのに消えたと判定しないよう、ボリュームの接続(UUID の一致まで)を確かめてから、はじめて
     /// フォルダの有無を見る(§6.2)。順番とフォルダの有無は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動登録フォルダの欄と同じ口。
@@ -48,7 +48,7 @@ nonisolated enum AutoRenameTargetProbe {
     }
 }
 
-/// 走査 1 回ぶんの「どの規則をどのフォルダに掛けるか」。メインアクターで組み、値のまま `FileIO` へ渡す。
+/// 走査 1 回ぶんの「どの規則をどのフォルダに掛けるか」。メインアクターで組み、値のまま `FileSystem` へ渡す。
 nonisolated struct AutoRenamePlan: Sendable, Equatable {
     struct Rule: Sendable, Equatable {
         let id: UUID
@@ -112,7 +112,7 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
     }
 }
 
-/// フォルダを読んで、名前を変える候補を決める(**ブロッキングする**。`FileIO` の上で呼ぶ)。ファイルの名前はまだ変えない。
+/// フォルダを読んで、名前を変える候補を決める(**ブロッキングする**。`FileSystem` の上で呼ぶ)。ファイルの名前はまだ変えない。
 nonisolated enum AutoRenameScanner {
     struct Candidate: Sendable, Equatable {
         let folder: String
@@ -182,7 +182,7 @@ nonisolated enum AutoRenameScanner {
     /// `folder` から下を、**配下のフォルダを先に**(名前の順に)、その後でフォルダ自身の項目を決める。
     ///
     /// **再帰しない**(2026-10-25 のハング・クラッシュの監査 A3-3)。以前は 1 段ごとに自分を呼び直していて、短い名前の深い木
-    /// (`opendir` の PATH_MAX で約 500 段)で FileIO のスレッドのスタック(512KB)を使い切りえた。ほかの木の走査(`liftWriteProtection`・
+    /// (`opendir` の PATH_MAX で約 500 段)で FileSystem のスレッドのスタック(512KB)を使い切りえた。ほかの木の走査(`liftWriteProtection`・
     /// `firstUnremovableFolder`)と同じく、明示の積み上げで辿る。辿る順と決める順は再帰のときと同じ。
     private static func visit(
         _ folder: String, recursive: Bool, plan: AutoRenamePlan, inUseKeys: [PlaceKey.Candidate], takesSnapshots: Bool,

@@ -16,7 +16,7 @@ import Foundation
 /// 記録のファイル自体が無いので 1 回の stat で終わる。
 ///
 /// ■ 同期 API
-/// 呼ぶのは FileIO.perform の中を走るブロッキング側なので await できない。書き込みは `.replace` のときだけ。
+/// 呼ぶのは FileSystem.run の中を走るブロッキング側なので await できない。書き込みは `.replace` のときだけ。
 nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     /// 本番の記録。テスト中はプロセスごとの一時フォルダ(`DocumentRef.replaceBackups`)。
     static let shared = ReplaceBackupJournal()
@@ -45,7 +45,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     let document: DocumentRef
 
     /// - Parameter document: 記録の置き場所。**書き込み先のボリュームには置かない**(切断されたボリュームの
-    ///   記録を、そのボリュームの上から読むことはできない)。読み書きは呼ぶ側の FileIO の上(ファイル操作のエンジンと復旧)。
+    ///   記録を、そのボリュームの上から読むことはできない)。読み書きは呼ぶ側の FileSystem の上(ファイル操作のエンジンと復旧)。
     init(document: DocumentRef = .replaceBackups) {
         self.document = document
     }
@@ -75,7 +75,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
 
     // MARK: - 起動時の復旧
 
-    /// 起動時に 1 回だけ呼ぶ(FileIO の上で。退避先が応答しない共有のことがある)。
+    /// 起動時に 1 回だけ呼ぶ(FileSystem の上で。退避先が応答しない共有のことがある)。
     ///
     /// **元の場所に何も無いときだけ戻す。** 何かあるなら「書き込みは実は済んでいた(新しい内容)」か
     /// 「利用者が後から別のものを置いた」で、どちらも上書きしてはならない。退避を残したまま `orphaned` で報告する。

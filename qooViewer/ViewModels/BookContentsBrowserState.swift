@@ -257,8 +257,8 @@ final class BookContentsBrowserState: ObservableObject {
     /// 階層を 1 段ずつ辿る以後の操作は、型コメントのとおりメインのまま(最上位の一覧に比べて軽い)。
     static func make(book: MangaBook) async -> BookContentsBrowserState? {
         if book.origin == .imageFiles || book.isStackNestReference { return BookContentsBrowserState(book: book) }
-        // FileIO で(DirectoryBrowser.listingAsync のコメント。書庫を開いて一覧を取るのはブロッキングする I/O)。
-        let prepared = await FileIO.perform {
+        // FileSystem で(DirectoryBrowser.listingAsync のコメント。書庫を開いて一覧を取るのはブロッキングする I/O)。
+        let prepared = await FileSystem.run { _ in
             prepareRoot(of: book).map(PreparedRootHandoff.init)
         }
         guard let prepared else { return nil }
@@ -351,7 +351,7 @@ final class BookContentsBrowserState: ObservableObject {
         let urls = temporaryFileURLs
         guard !urls.isEmpty else { return }
         Task {
-            await FileIO.perform(qos: .utility) {
+            await FileSystem.run(urgency: .soon) { _ in
                 for url in urls {
                     try? FileManager.default.removeItem(at: url)
                 }
@@ -363,9 +363,9 @@ final class BookContentsBrowserState: ObservableObject {
         let urls = temporaryFileURLs
         temporaryFileURLs.removeAll()
         guard !urls.isEmpty else { return }
-        // 消すのは FileIO の上で(CLAUDE.md「ブロックするファイル I/O は FileIO を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
+        // 消すのは FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
         Task {
-            await FileIO.perform(qos: .utility) {
+            await FileSystem.run(urgency: .soon) { _ in
                 for url in urls {
                     try? FileManager.default.removeItem(at: url)
                 }
@@ -410,7 +410,7 @@ final class BookContentsBrowserState: ObservableObject {
         listingTask = Task { [weak self] in
             // 同じ回のうちに続けて頼まれていれば、最後の 1 回だけが取りに行く。
             guard let input = self?.listingInput(for: generation) else { return }
-            let result: Result<[BookInternalBrowsing.Entry], Error> = await FileIO.perform {
+            let result: Result<[BookInternalBrowsing.Entry], Error> = await FileSystem.run { _ in
                 Result { try BookInternalBrowsing.entries(from: input.source, pageOrder: input.pageOrder) }
             }
             self?.finishListing(result, generation: generation)
@@ -496,7 +496,7 @@ final class BookContentsBrowserState: ObservableObject {
         let input = ReaderHandoff(value: (target: target, level: currentLevel, locator: currentLocator, resolver: resolver))
         let serial = historyMoveSerial
         readerWorkTask = Task { [weak self] in
-            let output = await FileIO.perform {
+            let output = await FileSystem.run { _ in
                 ReaderHandoff(value: Result {
                     try Self.openContainer(
                         input.value.target, from: input.value.level, locator: input.value.locator, resolver: input.value.resolver
@@ -695,7 +695,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// **階層探しと一覧はメインの外で**(2026-09-27、表示の切り替えの監査の 11)。以前は一覧の作り直し(`reload`)と、ルートから
     /// たどり直すときの各階層の一覧(`resolveLevel`)をメインで取っていた。いまは:
     /// - 一覧を作っている・階層を探している最中なら、今の `entries` は古いので、済んでから当てる(`pendingRevealSortKeys`)。
-    /// - たどり直しは、reader の要らない容器(実在するフォルダ・書庫の中の仮想フォルダ)の分を `FileIO` の上で辿り
+    /// - たどり直しは、reader の要らない容器(実在するフォルダ・書庫の中の仮想フォルダ)の分を `FileSystem` の上で辿り
     ///   (`BookInternalBrowsing.walk`)、最後の段の一覧もそこで作ったものを使う(一覧を取り直さない)。書庫・PDF・EPUB を開く
     ///   必要が出たら、そこから先だけ従来どおりメインで辿る(reader はメインだけが触る。型コメント)。
     func revealCurrentPage(sortKeys: [String]) {
@@ -715,7 +715,7 @@ final class BookContentsBrowserState: ObservableObject {
         let order = pageOrder
         let matchKey = sortKeys[0]
         revealTask = Task { [weak self] in
-            let walk = await FileIO.perform {
+            let walk = await FileSystem.run { _ in
                 BookInternalBrowsing.walk(
                     from: start, toward: matchKey, pageOrder: order, maxDepth: BookContentsBrowserState.maxResolutionDepth
                 )
@@ -760,7 +760,7 @@ final class BookContentsBrowserState: ObservableObject {
                 target: target, last: last, levels: levels, resolver: resolver, pageOrder: pageOrder, matchKey: sortKeys[0]
             ))
             readerWorkTask = Task { [weak self] in
-                let output = await FileIO.perform {
+                let output = await FileSystem.run { _ in
                     let value = input.value
                     let next = try? Self.openContainer(
                         value.target, from: value.last.0, locator: value.last.1, resolver: value.resolver
@@ -912,7 +912,7 @@ final class BookContentsBrowserState: ObservableObject {
         guard locator.isNested else { return .openAsNewBook(locator.rootURL) }
         let input = ReaderHandoff(value: (locator: locator, resolver: resolver))
         readerWorkTask = Task { [weak self] in
-            let output = await FileIO.perform {
+            let output = await FileSystem.run { _ in
                 ReaderHandoff(value: try? input.value.resolver.materializeToIndependentFile(input.value.locator))
             }
             guard let url = output.value else {
@@ -920,8 +920,8 @@ final class BookContentsBrowserState: ObservableObject {
                 return
             }
             guard let self else {
-                // 窓(この状態)がもう無い。書き出したものを残さない(消すのは FileIO の上で)。
-                Task { await FileIO.perform(qos: .utility) { try? FileManager.default.removeItem(at: url) } }
+                // 窓(この状態)がもう無い。書き出したものを残さない(消すのは FileSystem の上で)。
+                Task { await FileSystem.run(urgency: .soon) { _ in try? FileManager.default.removeItem(at: url) } }
                 return
             }
             if self.finishMaterializing(url) { whenMaterialized(url) }
@@ -936,7 +936,7 @@ final class BookContentsBrowserState: ObservableObject {
         let released = finishReaderWork()
         guard let url else { return false }
         if released {
-            Task { await FileIO.perform(qos: .utility) { try? FileManager.default.removeItem(at: url) } }
+            Task { await FileSystem.run(urgency: .soon) { _ in try? FileManager.default.removeItem(at: url) } }
             return false
         }
         temporaryFileURLs.append(url)

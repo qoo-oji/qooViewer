@@ -54,7 +54,7 @@ final class SidePanelBrowserState: ObservableObject {
     /// **見出しの body で表示名を問い合わせない**(2026-10-06 の応答性の点検 R3-1)。以前は body の中で `resourceValues` を呼んでいて、
     /// URL の属性値の控えはランループ 1 周で捨てられる(実測)ので、パネルの body が評価されるたび ―― ページ送りごと(パネルは
     /// 今のページ番号を受け取る)・幅のドラッグの 1 コマごと ―― にメインでファイルシステムへ問い合わせていた。本のあるフォルダの
-    /// 共有が応答しなくなると、ステージ読みで本は読めているのに、ページ送り 1 回で約 30 秒止まった。移ったときに FileIO で 1 回だけ
+    /// 共有が応答しなくなると、ステージ読みで本は読めているのに、ページ送り 1 回で約 30 秒止まった。移ったときに FileSystem で 1 回だけ
     /// 求める。求めている間はパスの最後の成分(ファイルシステムに触らない)を出す。
     @Published private(set) var currentDirectoryName: String?
     private var directoryNameTask: Task<Void, Never>?
@@ -93,7 +93,7 @@ final class SidePanelBrowserState: ObservableObject {
     /// 規則 2(直下に画像が無く、章ごとの画像フォルダに分けた本)と分かったフォルダの行のパス(2026-10-04 の監査 SP-3・決定 14)。
     /// サイドパネルは今のまま規則 1 だけで「本」を数える(「開く」系は直下に画像がある行だけ。MANUAL)が、規則 2 の行の
     /// 「スマートライブラリの対象に追加」は押しても断られる(本のフォルダは対象にしない)ので、淡色にするためにこれを見る。
-    /// 一覧を読んだ後に、直下に画像が無くサブフォルダがある行だけを FileIO の上で調べる(probeChapterBooks)。分かるまでは空 ――
+    /// 一覧を読んだ後に、直下に画像が無くサブフォルダがある行だけを FileSystem の上で調べる(probeChapterBooks)。分かるまでは空 ――
     /// その間は押せて、押せば従来どおり断って知らせる。
     @Published private(set) var chapterBookFolderPaths: Set<String> = []
     private var chapterProbeTask: Task<Void, Never>?
@@ -502,7 +502,7 @@ final class SidePanelBrowserState: ObservableObject {
         }
         currentDirectoryName = directory.lastPathComponent.isEmpty ? directory.path : directory.lastPathComponent
         directoryNameTask = Task { [weak self] in
-            let name = await FileIO.perform(qos: .utility) { DirectoryBrowser.displayName(for: directory) }
+            let name = await FileSystem.run(urgency: .soon) { _ in DirectoryBrowser.displayName(for: directory) }
             guard !Task.isCancelled, let self, self.currentDirectory == directory, self.currentDirectoryName != name else { return }
             self.currentDirectoryName = name
         }
@@ -549,9 +549,9 @@ final class SidePanelBrowserState: ObservableObject {
                 if let directory {
                     switch FileBrowserLoadError.classify(error, folder: directory) {
                     case .notFound, .volumeUnavailable:
-                        // ブロッキングする探索は FileIO の上で(ファイルブラウザの同じ探索と同じ。2026-10-04 の監査 §2-4 ――
+                        // ブロッキングする探索は FileSystem の上で(ファイルブラウザの同じ探索と同じ。2026-10-04 の監査 §2-4 ――
                         // 以前は Task.detached で、応答しない共有で協調スレッドを塞いだ)。
-                        let ancestor = await FileIO.perform(qos: .utility) {
+                        let ancestor = await FileSystem.run(urgency: .soon) { _ in
                             FileBrowserListing.nearestExistingAncestor(of: directory)
                         }
                         guard let self, !Task.isCancelled, self.currentDirectory == directory else { return }
@@ -581,7 +581,7 @@ final class SidePanelBrowserState: ObservableObject {
 
     /// 一覧のうち、直下に画像が無くサブフォルダがある行が規則 2 の本か(ShelfFolderResolver.isSingleBookFolder)を調べ、
     /// chapterBookFolderPaths に入れる(SP-3・決定 14)。子フォルダの中を読むので一覧より I/O が増える ―― 調べるのはその形の行だけ、
-    /// FileIO の上で 1 行ずつ(応答しない共有で協調スレッドを止めない。CLAUDE.md)。ネットワークのボリュームでは調べない(行ごとに
+    /// FileSystem の上で 1 行ずつ(応答しない共有で協調スレッドを止めない。CLAUDE.md)。ネットワークのボリュームでは調べない(行ごとに
     /// 往復が増える。淡色にならないだけで、押せば従来どおり断る)。TCC の保護下の場所は、表示中のフォルダと同じ保護下でなければ
     /// 読まない(DirectoryProbe.mayReadChild。読むこと自体が許可のダイアログを出す)。
     private func probeChapterBooks(in entries: [DirectoryBrowser.Entry], directory: URL) {
@@ -593,7 +593,7 @@ final class SidePanelBrowserState: ObservableObject {
         let mounts = MountTable.current()
         guard !candidates.isEmpty, !mounts.isRemote(directory) else { return }
         // 行ごとにも見る(2026-10-05 の監査 A7-3): ローカルのフォルダの中の行がネットワークのマウントポイント(autofs・自前のマウント先)
-        // のこともある。表示中のフォルダだけ見ていたので、その中を読みに行き、応答しない hard の NFS では FileIO の糸が戻らなかった。
+        // のこともある。表示中のフォルダだけ見ていたので、その中を読みに行き、応答しない hard の NFS では FileSystem の糸が戻らなかった。
         let localCandidates = candidates.filter { !mounts.isRemote($0) }
         guard !localCandidates.isEmpty else { return }
         chapterProbeTask = Task { [weak self] in
@@ -603,7 +603,7 @@ final class SidePanelBrowserState: ObservableObject {
                 // 調べた。A7-3)。
                 // 強参照にしない(調べている間も窓を放せるように)。
                 guard !Task.isCancelled, self?.currentDirectory == directory else { return }
-                if await FileIO.perform({ ShelfFolderResolver.isSingleBookFolder(url) }) { found.insert(url.path) }
+                if await FileSystem.run({ _ in ShelfFolderResolver.isSingleBookFolder(url) }) { found.insert(url.path) }
             }
             guard !Task.isCancelled, let self, self.currentDirectory == directory else { return }
             self.chapterBookFolderPaths = found

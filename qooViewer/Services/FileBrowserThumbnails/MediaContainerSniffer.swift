@@ -96,7 +96,7 @@ nonisolated enum MediaContainerSniffer {
         return nil
     }
 
-    /// ファイルの先頭を読んで見分ける。**ブロッキングするので FileIO の上で呼ぶ。**
+    /// ファイルの先頭を読んで見分ける。**ブロッキングするので FileSystem の上で呼ぶ。**
     static func sniff(fileAt url: URL) -> MediaContainer? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }

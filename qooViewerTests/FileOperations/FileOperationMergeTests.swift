@@ -208,7 +208,7 @@ nonisolated final class ConflictLog: @unchecked Sendable {
     var conflicts: [FileConflict] { lock.withLock { storage } }
 }
 
-/// 進み具合の最後の報告(報告は FileIO のスレッドから来る)。
+/// 進み具合の最後の報告(報告は FileSystem のスレッドから来る)。
 private nonisolated final class LastProgress: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: FileOperationProgress?

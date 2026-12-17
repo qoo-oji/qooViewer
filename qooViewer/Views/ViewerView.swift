@@ -923,7 +923,7 @@ struct ViewerView: View {
                     contentType: ImageExporter.contentType(forExtension: exportable.fileExtension)
                 ) else { return }
                 let data = exportable.data
-                try await FileIO.perform { try ImageExporter.writeSinglePage(data: data, to: url) }
+                try await FileSystem.run { _ in try ImageExporter.writeSinglePage(data: data, to: url) }
             } catch {
                 isPreparingImageExport = false
                 imageExportErrorMessage = error.localizedDescription
@@ -975,9 +975,9 @@ struct ViewerView: View {
                         imageExportErrorMessage = String(localized: "Couldn't read the image to export.", language: preferences.effectiveLocale)
                         return
                     }
-                    // 書き込みは FileIO の上で(保存先が応答しない共有でもメインを止めない。2026-10-05 の効率の監査 A4)。
+                    // 書き込みは FileSystem の上で(保存先が応答しない共有でもメインを止めない。2026-10-05 の効率の監査 A4)。
                     let data = exportable.data
-                    try await FileIO.perform { try ImageExporter.writeSinglePage(data: data, to: url) }
+                    try await FileSystem.run { _ in try ImageExporter.writeSinglePage(data: data, to: url) }
                 } catch {
                     imageExportErrorMessage = error.localizedDescription
                 }
@@ -1030,8 +1030,8 @@ struct ViewerView: View {
                 }
                 do {
                     // 原寸の 2 枚を描いて符号化する(PNG なら数百 ms)のと書き込みは、メインの外で(2026-10-05 の効率の監査 A4)。
-                    // 書き込みを含むので FileIO の上で。
-                    try await FileIO.perform {
+                    // 書き込みを含むので FileSystem の上で。
+                    try await FileSystem.run { _ in
                         let data = try ImageExporter.combine(leftImage: leftImage, rightImage: rightImage, outputExtension: ext)
                         try ImageExporter.writeCombinedImage(data: data, to: url)
                     }

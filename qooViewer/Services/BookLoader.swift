@@ -7,7 +7,7 @@ import StackNestViewerKit
 /// フォルダの再帰スキャンやアーカイブの展開はファイルの数によっては時間がかかることがある。
 /// 以前はAppState(MainActor)から同期的に直接呼んでいたため、その間メインスレッドが
 /// 完全にブロックされ、操作不能な状態(レインボーカーソル)になってしまっていた。
-/// そのため実際の読み込み処理はメインスレッド外(FileIO の上。2026-10-06 までは Task.detached)に逃がし、`load`自体は
+/// そのため実際の読み込み処理はメインスレッド外(FileSystem の上。2026-10-06 までは Task.detached)に逃がし、`load`自体は
 /// async化して呼び出し側(AppState)がawaitで待てるようにしている。
 /// nonisolated: Xcode 26既定のMainActor自動分離の対象外にして、どのコンテキストからでも
 /// 呼べるようにしている(詳細はArchiveReading.swift冒頭のコメント参照)。
@@ -39,10 +39,10 @@ nonisolated enum BookLoader {
         // StackNest の本の参照ファイル。構造キャッシュの復元と書き戻しより前に分ける: ページ一覧の正は StackNest の
         // manifest で、参照ファイルは開くたびに書き直される(鍵・期限)ので、ページ一覧のキャッシュは読みも書きもしない。
         // 実ファイルだけ(同じ名前のフォルダは、従来どおりフォルダの本)。無いパスは参照ファイルとして進み、読み込みが notFound を返す。
-        // 実ファイルかどうかの確かめ(stat)は FileIO の上で行う: この関数は呼び出し側の actor(MainActor のことがある)で走るので、
+        // 実ファイルかどうかの確かめ(stat)は FileSystem の上で行う: この関数は呼び出し側の actor(MainActor のことがある)で走るので、
         // 応答しないボリュームの上の参照ファイルで stat が長く待つと、メインが塞がる。
         if isStackNestReferenceFile(url.lastPathComponent), !url.hasDirectoryPath,
-           await FileIO.perform({ isNotExistingDirectory(url) })
+           await FileSystem.run({ _ in isNotExistingDirectory(url) })
         {
             return try await loadStackNestReference(at: url)
         }
@@ -56,12 +56,12 @@ nonisolated enum BookLoader {
         }
 
         let limits = NestedArchiveResolver.Limits.standard(inMemoryBytes: nestedArchiveMemoryLimitBytes)
-        // 走査はブロッキングする I/O なので FileIO の上で(CLAUDE.md「Blocking file I/O goes through FileIO」。2026-10-06 の応答性の点検
+        // 走査はブロッキングする I/O なので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。2026-10-06 の応答性の点検
         // R7 ―― 以前は `Task.detached` で、応答しない共有の本を開くと協調スレッドプールのスレッドを 1 本塞いだ。プールが尽きると
         // 無関係な Task まで止まり、読み込み中の札の時限(`Task.sleep`)も発火しなくなる)。呼び出し側の Task(AppState.openTask)の
-        // 中止は FileIO が中の `Cancellation` へ橋渡しし、走査は区切りごとに `checkLoadCancellation()` で見る(以前の `Task.detached` は
+        // 中止は FileSystem が中の `Cancellation` へ橋渡しし、走査は区切りごとに `checkLoadCancellation()` で見る(以前の `Task.detached` は
         // 中止を継承しないので、手で中へ伝えていた)。
-        let book = try await FileIO.perform {
+        let book = try await FileSystem.run { _ in
             try loadSync(from: url, limits: limits, onProgress: onProgress)
         }
         // 中止が**間に合わなかった**場合も、結果は返さず中止として扱う。走査は投入した瞬間に別のスレッドで走り出すので、
@@ -90,17 +90,17 @@ nonisolated enum BookLoader {
         let bookID = book.id
         let pageListCache = caches.pageLists
         Task.detached(priority: .utility) {
-            // 指紋の stat を含むので FileIO の上で(R7)。
-            let entry = await FileIO.perform(qos: .utility) { structureCacheEntry(for: book) }
+            // 指紋の stat を含むので FileSystem の上で(R7)。
+            let entry = await FileSystem.run(urgency: .soon) { _ in structureCacheEntry(for: book) }
             await pageListCache.store(entry, forBookID: bookID, recording: pageListRecording)
             onPageListStored?()
         }
         return book
     }
 
-    /// 走査の区切りごとの中止の確かめ。FileIO の上(`load` の走査)では呼び出し側から橋渡しした旗を、外では `Task.isCancelled` を見る
-    /// (`Cancellation.isRequestedInCurrentScope`。FileIO の借りたスレッドには Task の文脈が無く、`Task.checkCancellation()` は
-    /// 常に通ってしまう ―― 2026-10-06 の応答性の点検 R7 で走査を FileIO へ移したため)。
+    /// 走査の区切りごとの中止の確かめ。FileSystem の上(`load` の走査)では呼び出し側から橋渡しした旗を、外では `Task.isCancelled` を見る
+    /// (`Cancellation.isRequestedInCurrentScope`。FileSystem の借りたスレッドには Task の文脈が無く、`Task.checkCancellation()` は
+    /// 常に通ってしまう ―― 2026-10-06 の応答性の点検 R7 で走査を FileSystem へ移したため)。
     static func checkLoadCancellation() throws {
         if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
     }
@@ -128,7 +128,7 @@ nonisolated enum BookLoader {
         probe?(url)
     }
 
-    /// ブロックしうる(stat)ので `FileIO` の上で呼ぶこと。
+    /// ブロックしうる(stat)ので `FileSystem` の上で呼ぶこと。
     private static func isNotExistingDirectory(_ url: URL) -> Bool {
         notifyReferenceRoutingProbe(for: url)
         return !isExistingDirectory(url)
@@ -140,10 +140,10 @@ nonisolated enum BookLoader {
     }
 
     /// StackNest の参照ファイルの本を開く。manifest を問い合わせ、そのページ数ぶんの仮の名前でページを作る(ページはまだ取らない)。
-    /// 通信は `FileIO` で待つ ―― `Task.detached` は協調スレッドで、応答しない StackNest がスレッドを塞ぐ(FileIO の型コメント)。
+    /// 通信は `FileSystem` で待つ ―― `Task.detached` は協調スレッドで、応答しない StackNest がスレッドを塞ぐ(FileSystem の型コメント)。
     /// 期限切れ・つないでよい宛先でないときは、通信せずに投げる(StackNestViewerKit)。
     static func loadStackNestReference(at url: URL) async throws -> MangaBook {
-        let book = try await FileIO.perform { try stackNestReferenceBook(at: url) }
+        let book = try await FileSystem.run { _ in try stackNestReferenceBook(at: url) }
         // 中止が間に合わなかった場合も本を返さない(load(from:) と同じ)。
         try Task.checkCancellation()
         return book
@@ -300,9 +300,9 @@ nonisolated enum BookLoader {
               !entry.pages.isEmpty
         else { return nil }
         // 保存時に指紋が取れていなかった場合(nil)は照合しようがないので使わない。
-        // 指紋の stat は FileIO の上で(応答しない共有で協調スレッドを塞がない。R7)。
+        // 指紋の stat は FileSystem の上で(応答しない共有で協調スレッドを塞がない。R7)。
         guard let saved = entry.fingerprint,
-              let current = await FileIO.perform(qos: .userInitiated, { BookPageListCache.Entry.Fingerprint.current(for: url) }),
+              let current = await FileSystem.run({ _ in BookPageListCache.Entry.Fingerprint.current(for: url) }),
               saved == current
         else { return nil }
 
@@ -817,8 +817,8 @@ nonisolated enum BookLoader {
     /// 複数枚の本のbookIDは開くたびに変わるランダム値なので、仮に書いても二度とヒットせず
     /// ゴミが増えるだけでもある(キャッシュのキーはSHA256(bookID)のみ)。
     static func load(imageFiles urls: [URL]) async throws -> MangaBook {
-        // 実在確認(stat)を含むので FileIO の上で(R7)。
-        try await FileIO.perform {
+        // 実在確認(stat)を含むので FileSystem の上で(R7)。
+        try await FileSystem.run { _ in
             try loadImageFilesSync(urls)
         }
     }

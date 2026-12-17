@@ -2,7 +2,7 @@ import Foundation
 
 // 事前検査と進捗の部品(改善要望7 段階 2、2026-09-13。qooLibrary の ProgressTracker / PathLimits /
 // VolumeCapacity / NameLengthLimit / MoveVerification を 1 ファイルに写したもの)。
-// どれも FileIO のスレッドの上で同期に呼ぶ。
+// どれも FileSystem のスレッドの上で同期に呼ぶ。
 
 /// 一括の移動・コピーの進み具合を数え、100ms に間引いて報告する。
 ///
@@ -16,7 +16,7 @@ import Foundation
 /// 100ms の窓に収まり、「最中」の報告が一度も出ない(qooLibrary の CI で踏んだ)。
 ///
 /// ■ 参照型 + 鍵
-/// copyfile の status callback は FileIO のスレッドの上で同期に呼ばれ、await できない。
+/// copyfile の status callback は FileSystem のスレッドの上で同期に呼ばれ、await できない。
 nonisolated final class ProgressTracker: @unchecked Sendable {
     private static let updateInterval: Duration = .milliseconds(100)
 

@@ -128,7 +128,7 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     /// 「置き換えると元の項目はすぐに削除されます」と続けていた ―― 2026-10-24 に Finder に揃えて外した)。
     /// 既定のボタンは無い(Finder の行と同じ。以前の「両方を残す」を既定にした安全側の決めは、Finder に揃える決定で外した ―― 2026-10-24)。
     func resolveConflict(_ conflict: FileConflict, replacingDeletesImmediately: Bool, cancellation: Cancellation) async -> ConflictDecision {
-        let facts = await FileIO.perform { ConflictFacts(conflict) }
+        let facts = await FileSystem.run { _ in ConflictFacts(conflict) }
         let age = conflict.isSingleItem ? facts.age : .same
         let name = conflict.destination.lastPathComponent
         let message: String
@@ -358,10 +358,10 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         NSImage(named: NSImage.trashFullName) ?? NSWorkspace.shared.icon(for: .folder)
     }
 
-    /// 項目のアイコン。フォルダかどうかだけ FileIO で確かめる(**メインで stat しない** ―― 応答しない共有で止まる。CLAUDE.md)。
+    /// 項目のアイコン。フォルダかどうかだけ FileSystem で確かめる(**メインで stat しない** ―― 応答しない共有で止まる。CLAUDE.md)。
     static func icon(for url: URL?) async -> NSImage {
         guard let url else { return NSWorkspace.shared.icon(for: .data) }
-        let kind = await FileIO.perform { () -> ItemKind in
+        let kind = await FileSystem.run { (_: borrowing FileAccess) -> ItemKind in
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
             return ItemKind(isDirectory: values?.isDirectory == true, isPackage: values?.isPackage == true)
         }
@@ -385,7 +385,7 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     }
 }
 
-/// 衝突の文とボタンを決めるために、両方の項目を 1 回だけ見る(FileIO の上で)。
+/// 衝突の文とボタンを決めるために、両方の項目を 1 回だけ見る(FileSystem の上で)。
 nonisolated struct ConflictFacts: Sendable {
     enum Age: Sendable { case same, destinationNewer, destinationOlder }
 

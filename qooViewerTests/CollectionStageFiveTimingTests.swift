@@ -63,7 +63,7 @@ struct CollectionStageFiveTimingTests {
     /// 3: 起動の流れ(1 万冊・100 コレクション・3 グループ)。ディスクのストアを開き直し、計画の「メインの重さ」の A1 の順に呼ぶ:
     /// CollectionStore の init(reload と scheduleExistenceRefresh の取得)→ 表紙と札の掃除 → knownBookIDs。
     /// (同期フォルダのボリュームの移行 `adoptLegacyAutoFolderVolumes` は 2026-12-17 に外した。外す前の 3 回は 0.10〜0.11 ms。)
-    @Test func launchFlow() throws {
+    @Test func launchFlow() async throws {
         let disk = try DisposableStore("s5-launch")
         do {
             let container = try disk.openCurrent()
@@ -94,7 +94,7 @@ struct CollectionStageFiveTimingTests {
         let rulesLease = TestDefaultsPool.checkout()
         let rows = Records(container: container)
         let metadata = BookMetadataStore(rows: rows)
-        let rules = MetadataRulesStore(document: .testFile(disk.file("settings.json")), legacyDefaults: rulesLease.defaults)
+        let rules = await MetadataRulesStore.loaded(document: .testFile(disk.file("settings.json")), legacyDefaults: rulesLease.defaults)
         let covers = CollectionCoverStore(folder: DocumentFolder(testRoot: disk.file("covers")))
         let tiles = CollectionTileImageStore(coverStore: covers, folder: DocumentFolder(testRoot: disk.file("tiles")))
         let resolver = BookTitleResolver(metadataStore: metadata, rulesStore: rules)

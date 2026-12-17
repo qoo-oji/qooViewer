@@ -81,7 +81,7 @@ nonisolated struct FileOperationProgress: Sendable, Equatable {
 }
 
 /// 進捗の受け取り口。**どのスレッドから呼ばれるか分からない**(copyfile の status callback は
-/// FileIO のスレッドの上)ので、受け取った側がメインアクターへ移すこと。間引きは送る側
+/// FileSystem のスレッドの上)ので、受け取った側がメインアクターへ移すこと。間引きは送る側
 /// (ProgressTracker)が 100ms で行う。
 nonisolated struct ProgressSink: Sendable {
     private let handler: @Sendable (FileOperationProgress) -> Void
@@ -168,7 +168,7 @@ nonisolated struct FileIdentity: Sendable, Hashable, Codable {
     let birthSeconds: Int
     let birthNanoseconds: Int
 
-    /// **リンクを辿らない**(lstat)。無ければ nil。ブロッキングするので FileIO の上で呼ぶ。
+    /// **リンクを辿らない**(lstat)。無ければ nil。ブロッキングするので FileSystem の上で呼ぶ。
     static func of(_ url: URL) -> FileIdentity? {
         guard let facts = ItemFacts.read(url, followsLink: false) else { return nil }
         return FileIdentity(

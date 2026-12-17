@@ -12,7 +12,7 @@ import Foundation
 /// `.background` で解決し、繋がっていないボリュームの本を素のパスで新しい窓に渡してエラーにした。
 ///
 /// ■ 形
-/// `CollectionItemOpenProbe`(コレクションの本を開く前の確かめ)と同じ: 材料(`Material`)はメインで値へ写し取り、解決は `FileIO` の上で
+/// `CollectionItemOpenProbe`(コレクションの本を開く前の確かめ)と同じ: 材料(`Material`)はメインで値へ写し取り、解決は `FileSystem` の上で
 /// 期限つき。手がかりは項目ごとの記録(窓口 C)のブックマーク(以前はブックマーク → レイアウト → メタデータ → コレクションの行の
 /// 写しを順に試した ―― 同じ本の同じ手がかり)、無ければ記録したパスそのもの。
 /// ゴミ箱の中まで追った場所は見つからない扱い(`ItemStatus.outsideTrash`。監査 O-11)。
@@ -70,12 +70,12 @@ nonisolated enum StoredBookLocator {
         }
     }
 
-    /// 何冊もまとめて、1 回の `FileIO` で解決する(メタデータの編集ウインドウの「コレクションに登録」。2026-10-11 の規約監査 ――
+    /// 何冊もまとめて、1 回の `FileSystem` で解決する(メタデータの編集ウインドウの「コレクションに登録」。2026-10-11 の規約監査 ――
     /// 以前は選んだ冊数ぶんメインで同期に解いていた)。冊数に比例して長くなるので期限は付けない。呼び出し側が取り消したら、
     /// 残りは解かずに nil を返す。
     static func resolveAll(_ materials: [Material], purpose: BookmarkResolution.Purpose) async -> [URL?] {
         guard !materials.isEmpty else { return [] }
-        return await FileIO.perform {
+        return await FileSystem.run { _ in
             let volumes = ItemStatus.Volumes.current()
             return materials.map {
                 Cancellation.isRequestedInCurrentScope ? nil : resolveNow($0, purpose: purpose, volumes: volumes)
@@ -83,11 +83,11 @@ nonisolated enum StoredBookLocator {
         }
     }
 
-    /// `FileIO` の上で、期限つきで解決する。
+    /// `FileSystem` の上で、期限つきで解決する。
     static func resolve(_ material: Material, purpose: BookmarkResolution.Purpose = .userOpen) async -> Outcome {
         do {
-            let url = try await FileIO.withDeadline(limit) {
-                await FileIO.perform { resolveNow(material, purpose: purpose) }
+            let url = try await FileSystem.withDeadline(limit) {
+                await FileSystem.run { _ in resolveNow(material, purpose: purpose) }
             }
             return url.map(Outcome.found) ?? .notFound
         } catch {

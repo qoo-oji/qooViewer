@@ -319,7 +319,7 @@ final class FileBrowserCellView: NSTableCellView {
 /// アプリ固有のアイコンは出ない ―― 本と画像の中身の絵は段階7のサムネイルで出す。
 ///
 /// 記号リンク・エイリアスは、自分の名前の種類のアイコンに矢印のバッジを重ねる(2026-09-29。それまでは拡張子の無い名前なので
-/// 白紙の書類だった)。先の項目のアイコンは `FileBrowserSystemIcon.renderAlias` が FileIO の上で作って差し替える ――
+/// 白紙の書類だった)。先の項目のアイコンは `FileBrowserSystemIcon.renderAlias` が FileSystem の上で作って差し替える ――
 /// ここに出るのは読み終わるまでの間と、先を読まない場所(ネットワーク越し・保護下)のもの。バッジは CoreTypes の絵
 /// (システムのバンドルの中の 1 ファイル。利用者の場所にもネットワークにも触らない)を 1 回だけ読む。
 @MainActor

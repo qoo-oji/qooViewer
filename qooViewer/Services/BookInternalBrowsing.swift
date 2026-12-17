@@ -106,7 +106,7 @@ nonisolated enum BookInternalBrowsing {
 
     /// 一覧を作る材料のうち、**スレッドを跨いで渡せるもの**(2026-09-27、表示の切り替えの監査の 11)。
     ///
-    /// 一覧はメインの外(`FileIO`)で作る ―― フォルダの本では `contentsOfDirectory` と子ごとの属性の問い合わせ、書庫の本では
+    /// 一覧はメインの外(`FileSystem`)で作る ―― フォルダの本では `contentsOfDirectory` と子ごとの属性の問い合わせ、書庫の本では
     /// 全エントリの切り出しと並べ替えで、ネットワークボリューム上の本・大きな書庫ではメインが目に見えて止まった(本を替えるたびに
     /// 最大 3 回)。`BookEntryLevel.archive` が持つ reader はスレッド安全ではないが、一覧を作るのに要るのは控えてあるパスの
     /// 一覧(`allPaths`)だけなので、それだけを写して渡す。
@@ -163,7 +163,7 @@ nonisolated enum BookInternalBrowsing {
 
     /// `matchKey`(ページの sortKey)を含む階層まで、**reader の要らない容器だけ**を 1 段ずつ辿る(実在するフォルダ、書庫の中の
     /// 仮想フォルダ)。辿り方は BookContentsBrowserState.resolveLevel と同じ(一覧の中から、目的のページを配下に含む容器を探して
-    /// 踏み込む)。**ブロッキングする**(フォルダの一覧)ので `FileIO` の上で呼ぶ(2026-09-27、表示の切り替えの監査の 11)。
+    /// 踏み込む)。**ブロッキングする**(フォルダの一覧)ので `FileSystem` の上で呼ぶ(2026-09-27、表示の切り替えの監査の 11)。
     static func walk(
         from start: ListingSource, toward matchKey: String, pageOrder: [String: Int], maxDepth: Int
     ) -> RevealWalk {

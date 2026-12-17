@@ -184,7 +184,7 @@ final class RecentFilesStore: ObservableObject {
         guard recording == .kept else { return Task {} }
         let previous = pendingRecord
         let task = Task { @MainActor [weak self] in
-            let prepared = await FileIO.perform { Self.prepareRecord(url: url) }
+            let prepared = await FileSystem.run { _ in Self.prepareRecord(url: url) }
             await previous?.value
             self?.insert(url: url, prepared: prepared, recording: recording)
         }
@@ -252,7 +252,7 @@ final class RecentFilesStore: ObservableObject {
     /// 外したボリュームの本は何度押しても何も起きず、消えた本は行が黙って一覧から消えた。知らせは入口ごとに書かず、
     /// `resolveForOpening(_:reportingTo:then:)` が 1 か所で出す。
     ///
-    /// **解決と存在の確かめは `FileIO` の上で、期限つき**(2026-10-04 の監査 §2-4・決定 18「ブロッキング I/O をメインで同期にしない」)。
+    /// **解決と存在の確かめは `FileSystem` の上で、期限つき**(2026-10-04 の監査 §2-4・決定 18「ブロッキング I/O をメインで同期にしない」)。
     /// 段 6 で理由を返す形にした後も、ここはメインで同期に解決していたので、眠っている共有の本を履歴から開くとその間アプリごと止まった。
     /// 期限(`CollectionItemOpenProbe.limit`。利用者が自分で開いた本なので、眠っていた共有へ繋ぎに行く時間は待つ)を過ぎたら、
     /// 行は残して `.timedOut`(無いとは言い切れない)。
@@ -276,8 +276,8 @@ final class RecentFilesStore: ObservableObject {
         let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
         let recordedPath = entry.path
         do {
-            return try await FileIO.withDeadline(CollectionItemOpenProbe.limit) {
-                await FileIO.perform { Self.probeForOpening(bookmark, recordedPath: recordedPath, volumeUUID: volumeUUID) }
+            return try await FileSystem.withDeadline(CollectionItemOpenProbe.limit) {
+                await FileSystem.run { _ in Self.probeForOpening(bookmark, recordedPath: recordedPath, volumeUUID: volumeUUID) }
             }
         } catch {
             return .failure(.timedOut)
@@ -289,7 +289,7 @@ final class RecentFilesStore: ObservableObject {
         if case .failure(let failure) = result, failure.removesEntry { remove(entry) }
     }
 
-    /// 開く前の確かめの本体(窓口 C の `ItemStatus.judge`。**ブロッキングする**ので FileIO の上で)を、履歴の扱いへ写す。
+    /// 開く前の確かめの本体(窓口 C の `ItemStatus.judge`。**ブロッキングする**ので FileSystem の上で)を、履歴の扱いへ写す。
     ///
     /// 「無い」(行を取り除く)と言うのは、OS がその名前のものは無いと答えたとき・許可が無くて見えないとき・ブックマークが使えないとき
     /// (以前どおり)。応答しない・読めない(ETIMEDOUT・EIO など)だけは「応答しません」で行を残す ―― 以前は解決の失敗も `fileExists` の
@@ -615,10 +615,10 @@ final class RecentFilesStore: ObservableObject {
         // concurrently-executing code」になる。QooViewerApp.swiftの
         // applicationDidFinishLaunchingにある同種のコメント参照)。
         //
-        // 解決と stat は FileIO の上で(CLAUDE.md の FileIO の約束。2026-10-05 の効率の監査 ―― 以前は Task.detached で、応答しない
+        // 解決と stat は FileSystem の上で(CLAUDE.md の FileSystem の約束。2026-10-05 の効率の監査 ―― 以前は Task.detached で、応答しない
         // 共有の上の履歴があると、アクティブ化・着脱のたびに協調スレッドを 1 本塞いだ)。
         Task { [weak self] in
-            let refreshed = await FileIO.perform(qos: .utility) { Self.revalidate(material) }
+            let refreshed = await FileSystem.run(urgency: .soon) { _ in Self.revalidate(material) }
             guard let self else { return }
             self.finishRefresh(refreshed, snapshot: snapshot)
         }

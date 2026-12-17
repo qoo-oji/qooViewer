@@ -431,6 +431,8 @@ struct CollectionCoverExtractorTests {
 
         // まだ世代を記録していない保存先 = 古い作り方で保存してあった、と見なす。
         let first = makeExtractor(library, suite: suite)
+        // 下ごしらえは表紙の分離の移行(絵をメインの外で写す)の後に続く(2026-12-17 から)。済むのを待つ。
+        await first.waitUntilPrepared()
         #expect(library.collections.current(item)?.coverState == .pending)
         #expect(library.collections.revision == revisionBefore + 1)
         #expect((suite.defaults.value(forKey: "qooViewer.collections.coverStorageGeneration") as Int? ?? 0)

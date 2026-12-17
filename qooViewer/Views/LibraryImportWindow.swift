@@ -34,7 +34,7 @@ struct LibraryImportWindow: View {
     /// カテゴリごとの取り込み方針(ピッカー)。開き直すたびに既定から始める(`resetForNextOpen`)。
     @State private var policies = Self.defaultPolicies
     @State private var isImporting = false
-    /// 選んだファイルを読んでいる間(読み込みは FileIO の上。`LibraryImportExportService.read`)。
+    /// 選んだファイルを読んでいる間(読み込みは FileSystem の上。`LibraryImportExportService.read`)。
     @State private var isReadingFile = false
     /// 読み始めるたびに進める番号。後から選び直した・窓をまっさらに戻した後に届いた古い読み込みの結果は捨てる。
     @State private var readGeneration = 0
@@ -480,7 +480,7 @@ struct LibraryImportWindow: View {
             guard let url = urls?.first, !isImporting else { return }
             LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())
 
-            // 読むのは FileIO の上(選んだファイルが応答しない共有の上でもメインを止めない。2026-10-11 の規約監査)。読んでいる間は
+            // 読むのは FileSystem の上(選んだファイルが応答しない共有の上でもメインを止めない。2026-10-11 の規約監査)。読んでいる間は
             // 前のファイルを手放し、「保存データを読み込む」を押せなくする(下の失敗と同じ理由)。
             readGeneration &+= 1
             let generation = readGeneration

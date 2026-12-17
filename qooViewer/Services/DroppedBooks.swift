@@ -137,7 +137,7 @@ nonisolated enum ExternalOpenPreparation {
     /// 「新規ウインドウで開く…」(本の窓に焦点が無いときの ⌘O も)の下調べ。`prepare` を通し、要求が無ければ窓を作らずに知らせる文を
     /// 返す(2026-10-04 の監査 O-6)。パネルで選んだ後の決め方をここへ出したのは、テストが**メニューの通る道**で確かめられるように
     /// (2026-10-04 のレビューの R6-6 ―― 以前のテストは `prepare` の規則だけを見ていて、メニューが下調べ前の要求で窓を作る形に
-    /// 戻っても通った)。ファイルに触るので `FileIO` の上で呼ぶ。本でないので並びに入れなかった数は知らせない(docs/04)。
+    /// 戻っても通った)。ファイルに触るので `FileSystem` の上で呼ぶ。本でないので並びに入れなかった数は知らせない(docs/04)。
     static func prepareForNewWindow(_ urls: [URL], order: SiblingBookOrder, locale: Locale) -> NewWindowOpen {
         if let request = prepare(urls, order: order).request { return .open(request) }
         let message = urls.count == 1
@@ -157,7 +157,7 @@ nonisolated enum ExternalOpenPreparation {
     /// 外から渡された並びに、シークレットフォルダの本とそうでない本が**混ざっていれば**、シークレットの本だけの要求とそれ以外の
     /// 要求に分ける(2026-10-05 の実機確認。`application(_:open:)` のコメント)。どちらも並びの順を保ち、それぞれ先頭から開く。
     /// 混ざっていない(片方しか無い)・並びが無いなら nil(分けずに 1 つの要求のまま扱う)。パスから URL を作る(フォルダかを
-    /// 確かめる)ので `FileIO` の上で呼ぶ。
+    /// 確かめる)ので `FileSystem` の上で呼ぶ。
     static func splitBySecrecy(
         _ request: BookOpenRequest, isSecret: (URL) -> Bool
     ) -> (secret: BookOpenRequest, other: BookOpenRequest)? {

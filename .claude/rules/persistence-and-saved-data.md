@@ -35,10 +35,12 @@ late writers write before the wait — never write on `willTerminateNotification
 that deletes its source checks `allIfReadable`/`isReadable` first (2026-12-17 review). **Files the app keeps in its container** — settings.json, drafts.json, the smart-library catalog, the
 replace-backup journal, the thumbnail/page-list/tile caches and the collection cover images — **go through the document window `DocumentFolder`**
 (`Services/Persistence/Documents.swift`, stage 10, 2026-12-16; docs/06「文書の窓口」): features hold a folder (`DocumentFolder.<kind>`) and a
-name or `DocumentRef`, never a container URL or `FileManager`; its operations are synchronous and run inside `FileIO` (exceptions, all synchronous on main before
-stage 10 too: the launch reads of rules/drafts with their `keepAside` copies, the one-time corpus.json migration (`BookListMigration`, stage 11), the scheduled full reset at launch and termination —
-`performPendingStoreResetIfNeeded`, `RecordStoreFiles` — the one-time cover-separation migration, and the first touch of `BookDiskCaches.shared` in `Dependencies.live()`, which creates the two cache folders; they are wrapped in
-`DocumentFolder.onMainThread`, and an unwrapped call on main stops the Debug app outside tests — 2026-12-17, checked by CI's control-port smoke);
+name or `DocumentRef`, never a container URL or `FileManager`; its operations are synchronous and run inside `FileSystem.run` (exceptions: only opening the store at launch — before it, the scheduled reset in
+`performPendingStoreResetIfNeeded`, `RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles` and the schema guard's `storeHashes` read; when it
+fails, `storeFolderCannotBeWritten` and `deleteStoreFiles` — wrapped in `FileSystem.onCurrentThread`; an unwrapped call on main stops the Debug app outside tests, checked by CI's
+control-port smoke. Since the file-system window's stage 1 (2026-12-17, Q41) the launch reads of rules/drafts, the corpus.json and
+cover-separation migrations, the cache folders and the termination cleanup run off main, and their users wait for them:
+`MetadataRulesStore.waitUntilLoaded`/`isLoaded`, `AppStores.launchPreparation`, `CollectionCoverExtractor.waitUntilPrepared`);
 tests pass `DocumentFolder(testRoot:)`. Fetch and save failures can be injected with `Records(container:faults:)` / `InMemoryLibrary(faults:)`. Tests that build or read models directly go through
 `InMemoryLibrary.storeContext` (`Records.withStoreContextForTesting`), never a context of their own on the library's container. Do not add
 `@Attribute(.unique)` to these models — it previously caused data loss when inserting+saving in quick

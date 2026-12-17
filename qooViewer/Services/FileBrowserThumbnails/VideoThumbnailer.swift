@@ -128,7 +128,7 @@ nonisolated struct QuickLookVideoThumbnailLoader: VideoThumbnailLoading {
         let made = ImageBox(image: thumbnail)
         let displaySize = preparation.displaySize
         // 縮め直しは画素を描くので、呼び出し側のアクターの外で。
-        return await FileIO.perform { ImageBox(image: VideoThumbnailAspect.corrected(made.image, displaySize: displaySize)) }.image
+        return await FileSystem.run { _ in ImageBox(image: VideoThumbnailAspect.corrected(made.image, displaySize: displaySize)) }.image
     }
 
     /// CGImage を借りたスレッドへ渡す箱(作ったあとは誰も書き換えない)。

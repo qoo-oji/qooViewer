@@ -39,10 +39,10 @@ enum NonBookFolderSweeper {
         for bookID in externalBookIDs {
             recordedVolumesByBookID[bookID] = Set([anchors[bookID]?.fileNodeIdentifier?.volumeUUID].compactMap { $0 })
         }
-        // ファイルに触る(ブックマークの解決は繋がっていないボリュームで秒単位止まる)ので、メインの外で。FileIO の上で(CLAUDE.md の
-        // FileIO の約束。以前は Task.detached。2026-10-05 の効率の監査)。
+        // ファイルに触る(ブックマークの解決は繋がっていないボリュームで秒単位止まる)ので、メインの外で。FileSystem の上で(CLAUDE.md の
+        // FileSystem の約束。以前は Task.detached。2026-10-05 の効率の監査)。
         let recordedVolumes = recordedVolumesByBookID
-        let targets = await FileIO.perform(qos: .utility) {
+        let targets = await FileSystem.run(urgency: .soon) { _ in
             let volumes = ItemStatus.Volumes.current()
             let mounts = volumes.mounts
             var currentVolumes: [String: String?] = [:]

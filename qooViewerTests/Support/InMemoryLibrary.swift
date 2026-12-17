@@ -282,3 +282,12 @@ final class StoreSaveCounter: @unchecked Sendable {
 
     deinit { if let token { NotificationCenter.default.removeObserver(token) } }
 }
+
+extension MetadataRulesStore {
+    /// 設定ファイルを読み終えたストア(テストの口。アプリは規則を変える画面を読み終えてから出す ―― `isLoaded`)。
+    static func loaded(document: DocumentRef, legacyDefaults: SavedSettings?) async -> MetadataRulesStore {
+        let store = MetadataRulesStore(document: document, legacyDefaults: legacyDefaults)
+        await store.waitUntilLoaded()
+        return store
+    }
+}

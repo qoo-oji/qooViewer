@@ -60,7 +60,7 @@ final class SecretFolderStore: ObservableObject {
     nonisolated static let appWideMatcher = Mutex<Matcher>(Matcher([]))
     /// アプリの一覧の写しの、いまの値。何冊も続けて確かめる所は、これを 1 度取って使い回す。場所で断る判定はすべてここを通る
     /// (`isSecretAppWide`・`Recording.of`)。テストが渡すシークレットフォルダ(`Recording.$secretFoldersForTesting`)があればそれを返す
-    /// (アプリでは常に nil)。**タスクの値は FileIO の実行先へ届かない**(`FileIO.submit` は呼ぶたびの `DispatchQueue`)ので、FileIO の中で
+    /// (アプリでは常に nil)。**タスクの値は FileSystem の実行先へ届かない**(`FileSystem.submit` は呼ぶたびの `DispatchQueue`)ので、FileSystem の中で
     /// 判定する所は、入る前にこれを読んで渡す(2026-12-17)。
     nonisolated static var currentAppWideMatcher: Matcher {
         Recording.secretFoldersForTesting ?? appWideMatcher.withLock { $0 }

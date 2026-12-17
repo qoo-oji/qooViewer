@@ -72,6 +72,8 @@ struct MetadataEditorWindow: View {
         }
         .frame(minWidth: 900, minHeight: 480)
         .task { [metadataStore, bookmarkStore, layoutStore, collectionStore, folderAccess, metadataGenerator] in
+            // 規則の設定ファイルを読み終えてから中身を出す(それまでは読み込み中の表示。MetadataRulesStore.isLoaded)。
+            await rulesStore.waitUntilLoaded()
             let model = MetadataEditorModel(
                 metadataStore: metadataStore, rulesStore: rulesStore,
                 stores: .init(collectionStore: collectionStore, bookmarkStore: bookmarkStore,
@@ -153,7 +155,7 @@ final class MetadataEditorModel {
         return url
     }
 
-    /// 何冊もまとめて(`locateBook` と同じ解き方。1 回の FileIO で)。
+    /// 何冊もまとめて(`locateBook` と同じ解き方。1 回の FileSystem で)。
     func locateBooks(_ bookIDs: [String]) async -> [URL?] {
         await StoredBookLocator.resolveAll(
             await StoredBookLocator.materials(forBookIDs: bookIDs, records: stores.metadataStore.records), purpose: .background)
@@ -285,14 +287,14 @@ final class MetadataEditorModel {
             // 並んだ確かめが全部いつまでも待ち、ファイルの変更のたびに 1 つずつ積もって、灰色の行も直らなくなった。期限を過ぎたら
             // 並びを諦めて自分の確かめを進める(遅れて届く前の答えが後から当たっても、次の確かめで直る)。
             if let previous {
-                _ = try? await FileIO.withDeadline(Self.previousExistenceCheckWait) { await previous.value }
+                _ = try? await FileSystem.withDeadline(Self.previousExistenceCheckWait) { await previous.value }
             }
             // 確かめの材料(本ごとに 5 つのストアのブックマークとアクセス権の判定)は、この Task の中で作る(表示の切り替えの
             // 監査の 17、2026-09-27)。以前は open の中でメインのまま全冊ぶん作ってから返っていたので、組み上がった一覧を
             // 描くのがその分遅れた。確かめ自体はもともと画面の外で、結果が届くのは後なので、材料を作る時が少し後になるだけ。
             await Task.yield()
             guard !Task.isCancelled, let probes = self?.makeProbes(bookIDs) else { return }
-            let located = await FileIO.perform(qos: .utility) {
+            let located = await FileSystem.run(urgency: .soon) { _ in
                 let volumes = ItemStatus.Volumes.current()
                 return probes.map { ($0.bookID, $0.locateAtRecordedPath(volumes: volumes)) }
             }
@@ -1193,7 +1195,7 @@ extension MetadataBookTableView {
         // 2026-10-11 の規約監査)。
         let paths = books.map(\.id)
         Task { @MainActor in
-            let folders = await FileIO.perform { () -> [URL] in
+            let folders = await FileSystem.run { (_: borrowing FileAccess) -> [URL] in
                 var folders: [URL] = []
                 for path in paths {
                     var folder = URL(filePath: path).deletingLastPathComponent()

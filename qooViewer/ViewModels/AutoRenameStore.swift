@@ -76,7 +76,7 @@ final class AutoRenameStore: ObservableObject {
         guard !legacy.isEmpty else { return }
         let known = records.anchorsNow(for: Array(legacy.keys))
         let wanted = legacy.filter { known[$0.key]?.bookmarkData == nil }
-        let created = await FileIO.perform(qos: .utility) { () -> [String: Data] in
+        let created = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [String: Data] in
             let mounts = MountTable.current()
             var created: [String: Data] = [:]
             for (path, oldData) in wanted {

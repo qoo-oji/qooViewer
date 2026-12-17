@@ -107,7 +107,7 @@ struct BookExportViewModelTests {
             (archive, StoredBookLocator.Material(bookID: "/not/recorded.cbz", bookmark: nil)),
             (nil, StoredBookLocator.Material(bookID: environment.temporary.file("gone.cbz").path, bookmark: nil)),
         ]
-        let total = await FileIO.perform { BookExportViewModel.totalSourceSize(of: materials) }
+        let total = await FileSystem.run { _ in BookExportViewModel.totalSourceSize(of: materials) }
         #expect(total == 1_500)
 
         let viewModel = environment.makeViewModel()

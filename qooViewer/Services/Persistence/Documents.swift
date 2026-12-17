@@ -11,11 +11,14 @@ import Synchronization
 //
 // - 置き場の場所は今の場所のまま(名前・`<bundle id>` の段の有無・求められなかったときの倒し方)。場所を変えると利用者の
 //   表紙・規則が見えなくなる。
-// - 口は呼んだスレッドで動く同期の関数。**呼ぶ側は FileIO の中から呼ぶ**(.claude/rules/concurrency-io-sandbox-localization.md
-//   「Blocking file I/O goes through FileIO」)。例外は、どれも以前からメインで同期だった 4 つ:
-//   起動時のメインの同期の読み込み(規則・下書き・コーパスと、読めなかったときの写し `keepAside`。段 8 で依頼者が残すと決めた)、起動と終了の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove` と `RecordStoreFiles`。ストアを開く前・終了の最後に順に終える)、表紙の分離の一度きりの移行(`CollectionCoverExtractor.migrateShelfCoverSeparationIfNeeded`。段 10 の計画の表 7)、本のキャッシュ 2 つの置き場を最初に作る所(`AppStores.Dependencies.live` が起動の途中のメインで `BookDiskCaches.shared` に初めて触り、`makeDefaultFolder` がフォルダを作る。2026-12-17 に CI の起動の確かめで見つけた)。`saveLatest` だけは窓口が自分で FileIO の上へ出す。
-//   例外の 4 つは `DocumentFolder.onMainThread` で包む。包まずにメインで呼ぶと、Debug のアプリ(テストのホストの外)が止まる
+// - 口は呼んだスレッドで動く同期の関数。**呼ぶ側はファイルシステムの窓口の実行の場(`FileSystem.run`・`submit`)の中から呼ぶ**
+//   (要求 Q41: メインスレッドではファイルシステムへ触らない)。例外は、それをしないと画面を出せない起動の手順だけ ―― ストアを
+//   開く前に済ませる、予約した全削除の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove`)。
+//   それは `FileSystem.onCurrentThread` で包む。包まずにメインで呼ぶと、Debug のアプリ(テストのホストの外)が止まる
 //   (2026-12-17。CI の起動の確かめ `scripts/ci/smoke-control-port.py` が Debug のアプリを動かすので、決まりの外れが CI で分かる)。
+//   以前メインで同期に行っていたほかの場面(規則・下書きの読み込み、一度きりの移行 2 つ、キャッシュの置き場の作成、終了の時の
+//   片付け)は、2026-12-17 にメインの外へ移した(計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6・7)。
+//   `saveLatest` だけは窓口が自分で実行の場へ出す。
 // - 書庫を読むための一時ファイル・ネットワークの写しなどの一時の作業ファイルは、永続化ではないのでここを通さない
 //   (依頼者 2026-12-16「つまり、dbではないんだよね」)。
 
@@ -308,17 +311,6 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
 
     // MARK: - メインでの呼び出し
 
-    /// メインで同期に呼んでよい例外の 4 つ(ファイルの先頭のコメント)だけが、口の呼び出しをこれで包む。
-    @MainActor
-    static func onMainThread<T>(_ body: () throws -> T) rethrows -> T {
-        mainThreadAllowance += 1
-        defer { mainThreadAllowance -= 1 }
-        return try body()
-    }
-
-    /// `onMainThread` の中にいるか(入れ子を数える)。
-    @MainActor private static var mainThreadAllowance = 0
-
     /// Debug のアプリだけで確かめる。テストは窓口を直にメインから呼ぶ(DocumentsTests など)ので、テストのホストでは確かめない。
     private static let checksMainThread: Bool = {
         #if DEBUG
@@ -328,19 +320,19 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         #endif
     }()
 
-    /// 口がメインで、`onMainThread` の外から呼ばれたら止める(Debug のアプリだけ)。
+    /// 口がメインで、`FileSystem.onCurrentThread` の外から呼ばれたら止める(Debug のアプリだけ)。
     private static func requireOffMain() {
         guard checksMainThread, Thread.isMainThread else { return }
-        let isAllowed = MainActor.assumeIsolated { mainThreadAllowance > 0 }
-        assert(isAllowed, "DocumentFolder was used on the main thread outside DocumentFolder.onMainThread (docs/06「文書の窓口」)")
+        assert(FileSystem.isInsideOnCurrentThreadOnMain,
+               "DocumentFolder was used on the main thread outside FileSystem.onCurrentThread; see docs/06「文書の窓口」")
     }
 
     // MARK: - 最新だけを保存する
 
-    /// 同じ文書の保存は、走っている間に頼まれた**最後の 1 つ**にまとめ、FileIO の上で 1 つずつ `make` を呼んで書く
+    /// 同じ文書の保存は、走っている間に頼まれた**最後の 1 つ**にまとめ、FileSystem の上で 1 つずつ `make` を呼んで書く
     /// (以前は規則・コーパス・スマートライブラリの一覧がそれぞれ同じことを持っていた ―― 頼まれるたびに写しを並べると、
     /// ディスクが遅いときに並んだ数だけ写しを持つ。2026-10-25 のリークの点検)。`done` は頼みごとに 1 回、書いた(または書けな
-    /// かった)ときに FileIO のスレッドで呼ばれる。後の頼みにまとめられて書かなかった頼みは、そのときに nil で呼ばれる
+    /// かった)ときに FileSystem のスレッドで呼ばれる。後の頼みにまとめられて書かなかった頼みは、そのときに nil で呼ばれる
     /// (保存を待つテストの口 `SmartLibraryCatalog.waitForPendingSaves` が数える)。
     /// `.discarded` なら書かず、`done` をすぐ nil で呼ぶ。
     func saveLatest(_ name: String, recording: Recording, make: @escaping @Sendable () throws -> DocumentSave,
@@ -361,7 +353,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         }
         dropped?.done?(nil)
         guard startsNow else { return }
-        FileIO.submit(qos: .utility) {
+        FileSystem.submit(urgency: .soon) { _ in
             var next: SaveJob? = job
             while let current = next {
                 current.run(in: self, name: name)
@@ -442,7 +434,7 @@ nonisolated enum DocumentSave: Sendable {
     case keep
 }
 
-/// `imageSource` から復号した絵を FileIO の閉包の外へ返す箱(CGImage は作った後は変わらない)。ページのサムネイル・表紙・タイルの
+/// `imageSource` から復号した絵を FileSystem の閉包の外へ返す箱(CGImage は作った後は変わらない)。ページのサムネイル・表紙・タイルの
 /// 3 つの読み出しが使う。
 nonisolated struct DecodedImage: @unchecked Sendable {
     let image: CGImage

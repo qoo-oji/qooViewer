@@ -97,7 +97,7 @@ final class ViewerViewModel: ObservableObject {
     }
 
     /// 今のページの絵が出ていなければ、少し待ってから回転表示を立てる(出ていれば下ろす)。
-    /// **`Task.sleep` ではなく `DispatchQueue`**: 協調スレッドプールが塞がると `Task.sleep` は発火しない(FileIO.swift の型コメントの
+    /// **`Task.sleep` ではなく `DispatchQueue`**: 協調スレッドプールが塞がると `Task.sleep` は発火しない(FileSystem.swift の型コメントの
     /// 実測)―― 待ちが長くなるのはまさにその場面。
     private func updatePageImageWait() {
         guard !book.pages.isEmpty, displayedImagesIndex != currentIndex else {
@@ -1704,7 +1704,7 @@ final class ViewerViewModel: ObservableObject {
                 return await loader.cachedPageImage(at: page)
             case .decodesBriefly:
                 if let cached = await loader.cachedPageImage(at: page) { return cached }
-                return try? await FileIO.withDeadline(Self.transitDecodeBudget) { await loader.pageImage(at: page) }
+                return try? await FileSystem.withDeadline(Self.transitDecodeBudget) { await loader.pageImage(at: page) }
             }
         }
         let loadedFirst = await transitImage(at: index)
@@ -2165,9 +2165,9 @@ final class ViewerViewModel: ObservableObject {
         let sourceURL = book.sourceURL
         // nil = 読めなかった(「目次が無い」とは覚えない。2026-09-26 ―― 瞬断した NAS の本が、ファイルが変わるまで目次を取り込まれ
         // なくなった。EpubStructureResolver.resolveTableOfContentsIfReadable)。
-        // 本のファイルを読むブロッキング I/O なので FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached` で、応答しない
+        // 本のファイルを読むブロッキング I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached` で、応答しない
         // 共有の本を開くと協調スレッドプールのスレッドを塞いだ)。下の書誌・ComicInfo・アウトラインも同じ。
-        let entries: [EpubTOCEntry]? = await FileIO.perform(qos: .utility) { () -> [EpubTOCEntry]? in
+        let entries: [EpubTOCEntry]? = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [EpubTOCEntry]? in
             guard let reader = try? makeArchiveReader(kind: .zip, url: sourceURL),
                   let structure = try? EpubStructureResolver.resolve(reader: reader)
             else { return nil }
@@ -2209,16 +2209,18 @@ final class ViewerViewModel: ObservableObject {
     /// 以前は「行が無い本だけ」に取り込んでいたが、解析した本はすべて行を持つようになったので、取り込んだかどうかを
     /// 行の印(`BookMetadata.didImportSourceMetadata`)で覚える。ファイル側に意味のある値が1つも無い場合は何もしない。
     ///
-    /// 読み込み・解析は本を開く処理をブロックしないよう FileIO の上で行う
+    /// 読み込み・解析は本を開く処理をブロックしないよう FileSystem の上で行う
     /// (autoImportEpubTableOfContentsAsBookmarksIfNeededと同じ方針)。
     private func importSourceMetadataIfNeeded(isEpub: Bool) async {
         guard needsSourceMetadataImport else { return }
+        // 書くときに使う規則(`storeSourceMetadata`)は、起動の直後なら設定ファイルを読み終えてから(読む前は同梱の規則)。
+        await MetadataRulesStore.waitUntilAppWideRulesLoaded()
         // 前に開いたとき書誌情報が空だった(同じ本体のまま)なら、読み直さない(sourceProbe のコメント)。行に「取り込み済み」の印を
         // 付けて済ませないのは、印の無い行だけが「ファイル名の読みだけの行」として掃除の対象になるため(BookMetadata.isParsedOnly)。
         if await sourceProbe()?.sourceMetadataIsEmpty == true { return }
         let sourceURL = book.sourceURL
         // nil = 読めなかった(「書誌情報が無い」とは覚えない。2026-09-26。resolveMetadataIfReadable)。
-        let metadataOrNil = await FileIO.perform(qos: .utility) { () -> SourceBookMetadata? in
+        let metadataOrNil = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> SourceBookMetadata? in
             if isEpub {
                 guard let reader = try? makeArchiveReader(kind: .zip, url: sourceURL) else { return nil }
                 return EpubStructureResolver.resolveMetadataIfReadable(reader: reader)
@@ -2267,7 +2269,7 @@ final class ViewerViewModel: ObservableObject {
     /// EPUB/PDFの取り込み(importSourceMetadataIfNeeded / autoImport*AsBookmarksIfNeeded)と
     /// 同じ方針:
     /// - 既にDB側に値がある項目には触れない(ファイル側はあくまで初期値)。
-    /// - 読み込み・解析は本を開く処理をブロックしないよう FileIO の上で行う。
+    /// - 読み込み・解析は本を開く処理をブロックしないよう FileSystem の上で行う。
     ///
     /// EPUB/PDFと違い、3種類の情報がすべて1つのXMLに入っているため、解析も1回にまとめている。
     /// そのぶん「3つとも取り込む必要が無い」ことを先に確かめ、必要が無ければ書庫を開くこと自体を
@@ -2289,6 +2291,8 @@ final class ViewerViewModel: ObservableObject {
         guard needsMetadata || needsBookmarks || needsReadingDirection else { return }
         // 前に開いたとき(同じ本体のまま)、要るものが ComicInfo.xml に無かったなら探し直さない(sourceProbe のコメント。
         // フォルダの本は中の一覧を取り直し、書庫の本は全エントリの名前を見て回るので、開くたびに払っていた)。
+        // 書くときに使う規則(`storeSourceMetadata`)は、起動の直後なら設定ファイルを読み終えてから(読む前は同梱の規則)。
+        if needsMetadata { await MetadataRulesStore.waitUntilAppWideRulesLoaded() }
         let probe = await sourceProbe()
         guard !hasReleasedResources, !Task.isCancelled else { return }
         if let probe {
@@ -2311,7 +2315,7 @@ final class ViewerViewModel: ObservableObject {
         if isArchiveFile(sourceURL.lastPathComponent), archiveKind(forFileName: sourceURL.lastPathComponent) != .sevenZip {
             lookup = await pageLoader.bookArchiveComicInfo()
         } else {
-            lookup = await FileIO.perform(qos: .utility) { () -> ComicInfoResolver.Lookup in
+            lookup = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> ComicInfoResolver.Lookup in
                 ComicInfoResolver.lookup(bookAt: sourceURL)
             }
         }
@@ -2408,7 +2412,7 @@ final class ViewerViewModel: ObservableObject {
         let sourceURL = book.sourceURL
         if await sourceProbe()?.tableOfContentsIsEmpty == true { return }
         // nil = PDF を開けなかった(「アウトラインが無い」とは覚えない。2026-09-26。resolveOutlineIfReadable)。
-        let entriesOrNil = await FileIO.perform(qos: .utility) { () -> [PDFOutlineEntry]? in
+        let entriesOrNil = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [PDFOutlineEntry]? in
             PDFStructureResolver.resolveOutlineIfReadable(url: sourceURL)
         }
         // 後始末をしたビューアは書かない(importComicInfoIfNeeded の頭のコメント)。
@@ -2419,7 +2423,7 @@ final class ViewerViewModel: ObservableObject {
 
     /// EPUBの目次/PDFのアウトラインから取り込んだ項目を、実際にブックマークとしてSwiftDataへ
     /// 挿入する共通処理。呼び出し元(autoImportEpubTableOfContentsAsBookmarksIfNeeded/
-    /// autoImportPDFOutlineAsBookmarksIfNeeded)が FileIO の上の読み込みを待っている間に、
+    /// autoImportPDFOutlineAsBookmarksIfNeeded)が FileSystem の上の読み込みを待っている間に、
     /// ユーザーが手動でブックマークを追加した可能性もゼロではないため、書き込み直前に
     /// もう一度bookmarks.isEmptyを確認する。
     private func importAutoTOCEntries(_ entries: [(title: String, pageIndex: Int)]) {

@@ -955,7 +955,7 @@ struct FileOperationServiceTests {
         #expect(!FileOperationService.overlaps(lower.appendingPathComponent("other.zip"), anyOf: [book.path]))
 
         let bookPath = book.path
-        let (folder, same, inside, other) = await FileIO.perform {
+        let (folder, same, inside, other) = await FileSystem.run { _ in
             (
                 FileOperationService.replacedItemOverlaps(lower, anyOf: [bookPath]),
                 FileOperationService.replacedItemOverlaps(lower.appendingPathComponent("CAFE\u{301}.ZIP"), anyOf: [bookPath]),
@@ -982,7 +982,7 @@ struct FileOperationServiceTests {
 
         let bookPath = book.path
         let linkedBook = link.appendingPathComponent("book.zip")
-        let (viaLink, folderViaLink, theLinkItself, other) = await FileIO.perform {
+        let (viaLink, folderViaLink, theLinkItself, other) = await FileSystem.run { _ in
             (
                 FileOperationService.replacedItemOverlaps(linkedBook, anyOf: [bookPath]),
                 // 開いている本の側がリンクの綴りでも同じ。
@@ -1014,7 +1014,7 @@ struct FileOperationServiceTests {
     @Test("起動ボリュームにはゴミ箱がある")
     func bootVolumeHasATrash() async {
         let url = temporary.url
-        let hasTrash = await FileIO.perform { TrashAvailability.hasTrash(for: url) }
+        let hasTrash = await FileSystem.run { _ in TrashAvailability.hasTrash(for: url) }
         #expect(hasTrash)
     }
 }

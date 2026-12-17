@@ -98,14 +98,13 @@ actor ThumbnailDiskCache {
         self.folder = folder
     }
 
+    /// 置き場のフォルダは、ここで頼んでメインの外で作る(待たない)。2026-12-17 までは起動の途中のメイン
+    /// (`AppStores.Dependencies.live` が最初に `BookDiskCaches.shared` に触る所)で作っていた(計画
+    /// docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。リソースモニタのサムネイルの行が、書く前から 0 になるように。
     private static func makeDefaultFolder() -> DocumentFolder? {
         guard let folder = DocumentFolder.pageThumbnails else { return nil }
-        do {
-            try folder.create()
-            return folder
-        } catch {
-            return nil
-        }
+        FileSystem.submit(urgency: .soon) { _ in try? folder.create() }
+        return folder
     }
 
     // MARK: - キー
@@ -146,7 +145,7 @@ actor ThumbnailDiskCache {
                       containsPDFPages: containsPDFPages)
         }
 
-        /// 本体の更新日時・サイズを呼び出し側が求めてある版(PageLoader は `FileIO` の上で 1 度だけ問い合わせる。2026-10-11 の規約監査)。
+        /// 本体の更新日時・サイズを呼び出し側が求めてある版(PageLoader は `FileSystem` の上で 1 度だけ問い合わせる。2026-10-11 の規約監査)。
         init(
             bookID: String, modificationDate: Date?, fileSize: Int64?, contrastCorrectionEnabled: Bool, maxPixelSize: CGFloat,
             containsPDFPages: Bool = false
@@ -196,14 +195,14 @@ actor ThumbnailDiskCache {
     /// PageLoader(actor)から呼べばそのactorの上で、画面(MainActor)から呼べばメインスレッドで
     /// ファイルI/Oが走っていた。`@concurrent`を付けて初めてグローバルエグゼキュータへ移る。
     /// この型の他の`nonisolated async`も同じ理由で付けてある。
-    /// 読み出しとデコードは FileIO の決まった実行先の上で(`FileIO.performInCacheLanes`。段 10 ―― 以前は協調スレッドプールの上で読んでいた。遅いディスクで詰まると
+    /// 読み出しとデコードは FileSystem の決まった実行先の上で(`FileSystem.run(touching: .appContainerOnly)`。段 10 ―― 以前は協調スレッドプールの上で読んでいた。遅いディスクで詰まると
     /// アプリ中の非同期の仕事が止まる。.claude/rules/concurrency-io-sandbox-localization.md)。
     @concurrent nonisolated func thumbnail(bookKey: BookKey, pageID: String) async -> CGImage? {
         // 無効のあいだはディスクに何も残っていないので読んでも無駄だが、それ以上に、
         // 読むだけでもヒットしたファイルの更新日時を触ってしまう(下記)ため、必ず先に弾く。
         guard await isEnabled, let folder else { return nil }
         let name = Self.entryName(bookKey: bookKey, pageID: pageID)
-        let image = await FileIO.performInCacheLanes { () -> DecodedImage? in
+        let image = await FileSystem.run(touching: .appContainerOnly) { (_: borrowing FileAccess) -> DecodedImage? in
             guard let source = folder.imageSource(name),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
             // 最終アクセス日時を更新しておく(刈り込み `trim` がこれを基準に捨てる)。書き込みに
@@ -219,7 +218,7 @@ actor ThumbnailDiskCache {
     @concurrent nonisolated func hasThumbnail(bookKey: BookKey, pageID: String) async -> Bool {
         guard await isEnabled, let folder else { return false }
         let name = Self.entryName(bookKey: bookKey, pageID: pageID)
-        return await FileIO.performInCacheLanes { folder.exists(name) }
+        return await FileSystem.run(touching: .appContainerOnly) { _ in folder.exists(name) }
     }
 
     /// デコード済みのサムネイルを保存する。失敗しても呼び出し側には影響しない
@@ -240,8 +239,8 @@ actor ThumbnailDiskCache {
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { return }
         let data = output as Data
-        // 書き込みは FileIO の上で(段 10 ―― 以前は協調スレッドプールの上で書いていた)。
-        let written = await FileIO.perform(qos: .utility) { (try? folder.write(data, as: name, recording: recording)) != nil }
+        // 書き込みは FileSystem の上で(段 10 ―― 以前は協調スレッドプールの上で書いていた)。
+        let written = await FileSystem.run(urgency: .soon) { _ in (try? folder.write(data, as: name, recording: recording)) != nil }
         guard written else { return }
 
         // 容量の点検。毎回走らせるほどの頻度は不要(点検自体がディレクトリ全走査になる)なので、
@@ -249,7 +248,7 @@ actor ThumbnailDiskCache {
         // 「走らせてよいか」の判定はactorの状態の読み書きを伴うのでactor上で行い、実際の走査は
         // その外で行う(走査中に他のサムネイル読み出しを待たせないため)。
         guard let limit = await claimTrim(afterWriting: data.count) else { return }
-        await FileIO.perform(qos: .utility) { folder.trim(toFit: limit) }
+        await FileSystem.run(urgency: .soon) { _ in folder.trim(toFit: limit) }
     }
 
     // MARK: - 設定
@@ -284,10 +283,10 @@ actor ThumbnailDiskCache {
             bytesWrittenSinceTrim = 0
             // 削除の完了は待たない(呼び出し元は環境設定のトグルで、待たせる意味が無い)。
             // 走査と削除をactorの上で行わないのは、読み書きと同じ理由(folderのコメント参照)。
-            // FileIO の上で(CLAUDE.md「ブロックするファイル I/O は FileIO を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
+            // FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
             // 空のフォルダを作り直さないのは、OFFにしたユーザーの~/Library/Caches配下に、使われない殻だけが残り続けるのを
             // 避けるため。store()は書くたびに親のフォルダを作るので、親が無くてもそのまま再開できる。
-            Task { await FileIO.perform(qos: .utility) { folder.removeAll() } }
+            Task { await FileSystem.run(urgency: .soon) { _ in folder.removeAll() } }
             return
         }
 
@@ -298,7 +297,7 @@ actor ThumbnailDiskCache {
         hasTrimmed = true
         bytesWrittenSinceTrim = 0
         Task {
-            await FileIO.perform(qos: .utility) { folder.trim(toFit: maxTotalBytes) }
+            await FileSystem.run(urgency: .soon) { _ in folder.trim(toFit: maxTotalBytes) }
         }
     }
 
@@ -338,10 +337,10 @@ actor ThumbnailDiskCache {
     /// 「どれだけ溜まっているのか」を実際の数字で見せるために使う
     /// (この機能の発端が「気づかないうちに数百MB」だったので、見えること自体に意味がある)。
     ///
-    /// `nonisolated`: ディレクトリ全走査をactorの上で行わないため。走査は FileIO の上で(段 10)。
+    /// `nonisolated`: ディレクトリ全走査をactorの上で行わないため。走査は FileSystem の上で(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
         guard let folder else { return 0 }
-        return await FileIO.perform(qos: .utility) { folder.totalBytes() }
+        return await FileSystem.run(urgency: .soon) { _ in folder.totalBytes() }
     }
 
     /// キャッシュを丸ごと捨てる(環境設定の「キャッシュ」画面と「リセット」画面から使う)。
@@ -353,7 +352,7 @@ actor ThumbnailDiskCache {
     /// actorが解放されるので、他の読み書きは通る。
     func removeAll() async {
         guard let folder else { return }
-        await FileIO.perform(qos: .utility) { folder.removeAll() }
+        await FileSystem.run(urgency: .soon) { _ in folder.removeAll() }
         hasTrimmed = false
         bytesWrittenSinceTrim = 0
     }

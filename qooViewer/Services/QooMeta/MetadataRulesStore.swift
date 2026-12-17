@@ -49,21 +49,48 @@ final class MetadataRulesStore {
     ///   - document: 設定ファイル。テストは使い捨ての置き場を渡す(共有の状態に触らない)。
     ///   - legacyDefaults: 以前の規則(`MetadataFormatStore`)を読む UserDefaults。nil なら引き継ぎをしない。
     ///   - isAppWide: アプリに 1 つのもの(`AppStores`)。真なら、規則を `appWideRules` にも写す。
+    ///
+    /// 設定ファイルはメインの外で読み、読み終えたら効かせる(`isLoaded`。2026-12-17 まではここでメインで同期に読んでいた ――
+    /// 計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。規則を変える画面は読み終えてから出し、起動の仕事で
+    /// 規則を使うものは `waitUntilLoaded` を待つ。
     init(document: DocumentRef = .metadataRules, legacyDefaults: SavedSettings? = .app, isAppWide: Bool = false) {
         self.document = document
         self.isAppWide = isAppWide
-        load()
-        if let legacyDefaults { migrateLegacyFormatsIfNeeded(from: legacyDefaults) }
         if isAppWide { Self.appWideRules.withLock { $0 = rules } }
+        loading = Task { [weak self] in
+            let read = await FileSystem.run { _ in Self.readFile(document) }
+            self?.applyLoaded(read, legacyDefaults: legacyDefaults)
+        }
+        if isAppWide { Self.appWideLoading = loading }
     }
 
     @ObservationIgnored private let isAppWide: Bool
+
+    /// 設定ファイルを読み終えて効かせたか。規則を変える画面は、読み終えるまで中身を出さない(読む前の変更を読んだ中身で
+    /// 上書きしないため)。
+    private(set) var isLoaded = false
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    /// 読み終える前に頼まれた保存(読み終えたら書く)。
+    @ObservationIgnored private var savesAfterLoading = false
+
+    /// 設定ファイルを読み終えて効かせるまで待つ。
+    func waitUntilLoaded() async {
+        await loading?.value
+    }
 
     /// アプリの規則の写し。ストアを受け取れない所(書き出しのウインドウの ViewModel が、題と著者の初期値をファイル名から
     /// 読むとき)が読む。テストの中で作ったストアは書かない(`isAppWide`)。
     nonisolated static let appWideRules = Mutex<CompiledRules>(.builtin)
     /// アプリの規則の写しの、いまの値。
     nonisolated static var currentAppWideRules: CompiledRules { appWideRules.withLock { $0 } }
+    /// アプリの規則のストアの読み込み(`waitUntilAppWideRulesLoaded`)。
+    private static var appWideLoading: Task<Void, Never>?
+
+    /// アプリの規則のストアが設定ファイルを読み終えるまで待つ。ストアを受け取れず写し(`currentAppWideRules`)を読む所が、
+    /// 起動の直後に読む前の同梱の規則で保存データを書かないように(ビューアの書誌情報の取り込み)。
+    static func waitUntilAppWideRulesLoaded() async {
+        await appWideLoading?.value
+    }
 
     /// 以前の一覧を空にする(シークレットフォルダへ移し終えた後)。
     func clearLegacyExcludedFolders() {
@@ -77,9 +104,9 @@ final class MetadataRulesStore {
     nonisolated static var dictionaries: [String: WordSet] { SystemDictionaries.all }
 
     /// 辞書を画面の外で読んでおく(メタデータの編集ウインドウを初めて開いたときに main で待たないため)。
-    /// 読むのは FileIO の上で(ファイルを読むので協調スレッドプールに載せない ―― CLAUDE.md の FileIO の決まり。2026-10-11 の規約監査)。
+    /// 読むのは FileSystem の上で(ファイルを読むので協調スレッドプールに載せない ―― CLAUDE.md の FileSystem の決まり。2026-10-11 の規約監査)。
     nonisolated static func warmUp() {
-        Task { await FileIO.perform(qos: .utility) { _ = SystemDictionaries.all } }
+        Task { await FileSystem.run(urgency: .soon) { _ in _ = SystemDictionaries.all } }
     }
 
     // MARK: - 規則の差分
@@ -149,7 +176,7 @@ final class MetadataRulesStore {
     @discardableResult
     func resetRules(_ half: RuleChanges.Half) -> [String] {
         // 読めない差分は半分だけ戻せない(どこが半分か分からない)ので、丸ごと既定に戻す。元の設定ファイルの写しは
-        // 読んだときに残してある(load)。
+        // 読んだときに残してある(readFile)。
         if unparsableDiffIssue != nil { return setRulesDiff("") }
         var next = changes
         next.reset(half)
@@ -445,31 +472,51 @@ final class MetadataRulesStore {
 
     func dismissStorageIssue() { storageIssue = nil }
 
-    /// 起動時にメインで同期に読む(段 8 で依頼者が残すと決めた起動の読み込み。文書の窓口の例外 ―― `onMainThread` で包む)。
-    private func load() {
-        DocumentFolder.onMainThread { loadOnMain() }
+    /// 設定ファイルを読んだ結果(メインの外で作る)。
+    nonisolated private enum FileRead: Sendable {
+        case missing
+        /// 読めた。一部を読み落とした・差分としても読めない差分を持つなら、写しを残した名前(`copy`。残せなければ `.some(nil)`)。
+        case read(Stored, copy: String??)
+        /// 読めなかった。写しを残した名前(残せなければ nil)。
+        case unreadable(keptAs: String?)
     }
 
-    private func loadOnMain() {
-        guard document.folder.exists(document.name) else { return }
-        do {
-            guard let data = document.read() else { throw CocoaError(.fileReadUnknown) }
-            let stored = try JSONDecoder().decode(Stored.self, from: data)
-            if stored.skippedSomething { keepCopy(partly: true) }
+    /// 設定ファイルを読み、読めなかった(または一部を読み落とした)なら写しを隣に残す(窓口の `keepAside`。同じ中身の写しがあれば
+    /// 足さない)。ファイルに触るので実行の場の上で呼ぶ。
+    nonisolated private static func readFile(_ document: DocumentRef) -> FileRead {
+        guard document.folder.exists(document.name) else { return .missing }
+        guard let data = document.read(), let stored = try? JSONDecoder().decode(Stored.self, from: data) else {
+            return .unreadable(keptAs: document.folder.keepAside(document.name))
+        }
+        // 差分としても読めない差分を持ち続けるなら、書き直される前に写しを残す(`unparsableDiffIssue`)。
+        let diff = stored.rulesDiff.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unparsable = !diff.isEmpty && (try? RuleChanges(data: Data(diff.utf8))) == nil
+        guard stored.skippedSomething || unparsable else { return .read(stored, copy: nil) }
+        return .read(stored, copy: .some(document.folder.keepAside(document.name)))
+    }
+
+    /// 読んだ結果を効かせる(メイン)。
+    private func applyLoaded(_ read: FileRead, legacyDefaults: SavedSettings?) {
+        switch read {
+        case .missing:
+            break
+        case .unreadable(let kept):
+            recordCopy(kept, partly: false)
+        case .read(let stored, let copy):
+            assert(!savesAfterLoading, "the metadata rules were changed before the settings file was read")
+            if let copy { recordCopy(copy, partly: true) }
             stamps = stored.stamps
             legacyExcludedFolders = stored.excludedFolders
             setRulesDiff(stored.rulesDiff, keepingUnreadable: true, saving: false)
-            // 差分としても読めない差分を持ち続けるなら、書き直される前に写しを残す(`unparsableDiffIssue`)。
-            if !stored.skippedSomething, unparsableDiffIssue != nil { keepCopy(partly: true) }
-        } catch {
-            keepCopy(partly: false)
         }
+        isLoaded = true
+        if let legacyDefaults { migrateLegacyFormatsIfNeeded(from: legacyDefaults) }
+        if savesAfterLoading { save() }
     }
 
-    /// 読めなかった(または一部を読み落とした)設定ファイルの写しを、隣に残す(窓口の `keepAside`。同じ中身の写しがあれば足さない)。
-    /// 残せなければ、上書きを止める。
-    private func keepCopy(partly: Bool) {
-        guard let kept = document.folder.keepAside(document.name) else {
+    /// 読めなかった(または一部を読み落とした)設定ファイルの写しを残した結果を持つ。残せなければ、上書きを止める。
+    private func recordCopy(_ kept: String?, partly: Bool) {
+        guard let kept else {
             holdsSaving = true
             storageIssue = .unreadableNotKept
             return
@@ -480,9 +527,13 @@ final class MetadataRulesStore {
 
     /// 書き込みは画面の外で、**1 つずつ**、書くのはそのときの最新の中身だけ(文書の窓口の `saveLatest`。段 8 ―― 以前はメインで
     /// 同期に書いていた。並べて走らせると古い中身が後から書き終えて残ることがあるので、走っている間の頼みは 1 回にまとめる)。
-    /// 渡すのは中身の写しで、符号化も FileIO の上で(段 10 ―― 以前はメインで符号化した)。書けなかった理由は `storageIssue` に残す。
+    /// 渡すのは中身の写しで、符号化も FileSystem の上で(段 10 ―― 以前はメインで符号化した)。書けなかった理由は `storageIssue` に残す。
     func save() {
         guard !holdsSaving else { return }
+        guard isLoaded else {
+            savesAfterLoading = true
+            return
+        }
         let stored = Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders)
         document.folder.saveLatest(document.name, recording: .kept, make: {  // 規則(本の痕跡ではない)
             let encoder = JSONEncoder()

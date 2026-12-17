@@ -56,7 +56,7 @@ struct HomeInspectorBookView: View {
     @State private var urlBox = URLBox()
     /// コレクションの本の、ブックマークを解いた場所(解けるまでは記録したパス)。
     @State private var resolvedURL: URL?
-    /// コレクションの本の、読み直した情報(ファイルに触るので FileIO の上で。読むまでは nil)。
+    /// コレクションの本の、読み直した情報(ファイルに触るので FileSystem の上で。読むまでは nil)。
     @State private var loadedFacts: HomeInspectorFileFacts?
     /// コレクションの本の記録(項目ごとの記録 ―― 窓口 C ―― から `loadCollectionItemFacts` が読む。読むまでは nil。
     /// 読み終えてもブックマークの無い本はある ―― その本は記録したパスで読む)。
@@ -264,7 +264,7 @@ struct HomeInspectorBookView: View {
     }
 
     /// コレクションの本の場所と情報を読む。ブックマークは裏の解決(繋がっていない共有へ繋ぎに行かない。BookmarkResolution)で、
-    /// 読むのは FileIO の上(応答しない共有で固まらない)。**読むのはブックマークのスコープを開けている間**(許可したフォルダの外の本は
+    /// 読むのは FileSystem の上(応答しない共有で固まらない)。**読むのはブックマークのスコープを開けている間**(許可したフォルダの外の本は
     /// そのブックマークでしか読めない ―― スコープを閉じてから確かめると、開ける本を「見つかりません」と出す)。フォルダの本の大きさも
     /// 同じスコープの中で数える(ネットワーク越し・保護下の場所では数えない)。解けなければ記録したパスを読み、それも無ければ
     /// 「見つかりません」。ゴミ箱の中まで追ったものは見つからない扱い(`CollectionStore.existingURL` と同じ)。
@@ -275,8 +275,8 @@ struct HomeInspectorBookView: View {
         let anchors = CollectionItemAnchors(bookmark: stored?.bookmarkData, volumeUUID: stored?.fileNodeIdentifier?.volumeUUID)
         guard !Task.isCancelled else { return }
         collectionItemAnchors = anchors
-        let outcome = try? await FileIO.withDeadline(.seconds(30)) {
-            await FileIO.perform { Self.readCollectionItem(anchors: anchors, recordedPath: recordedPath) }
+        let outcome = try? await FileSystem.withDeadline(.seconds(30)) {
+            await FileSystem.run { _ in Self.readCollectionItem(anchors: anchors, recordedPath: recordedPath) }
         }
         guard !Task.isCancelled else { return }
         // 期限切れ(応答しない共有)は「見つからない」と言い切らない(読めなかった理由が分からない)ので、情報の節を出さない。
@@ -302,7 +302,7 @@ struct HomeInspectorBookView: View {
     /// スマートライブラリの本の情報を、選んだ 1 冊だけ読み直す(2026-10-04 の監査 SL-8)。
     ///
     /// 一覧はアプリの外の変化では探し直さない(SmartLibraryCatalog の型コメントの仕様)ので、写しのままだと、消えた本・書き換わった本
-    /// でも探したときの大きさ・日付を出し続けた。読むのは FileIO の上で、期限つき。**ネットワーク越しの本は読まない**(写しのまま。
+    /// でも探したときの大きさ・日付を出し続けた。読むのは FileSystem の上で、期限つき。**ネットワーク越しの本は読まない**(写しのまま。
     /// 選ぶたびに共有へ往復しない)。「無い」と言うのは OS が無いと答えたときと、ボリュームが繋がっていないときだけ
     /// (`LastBookPresence` と同じ分け方 ―― 読めなかったことを「見つかりません」に読み替えない)。
     private func loadSmartBookFacts() async {
@@ -310,8 +310,8 @@ struct HomeInspectorBookView: View {
         let url = URL(fileURLWithPath: smartBook.id, isDirectory: smartBook.kind == .folder)
         let mounts = MountTable.current()
         guard !mounts.isRemote(url) else { return }
-        let reading = try? await FileIO.withDeadline(.seconds(10)) {
-            await FileIO.perform { Self.readSmartBook(url, mounts: mounts) }
+        let reading = try? await FileSystem.withDeadline(.seconds(10)) {
+            await FileSystem.run { _ in Self.readSmartBook(url, mounts: mounts) }
         }
         guard !Task.isCancelled, let reading else { return }
         switch reading {
@@ -332,7 +332,7 @@ struct HomeInspectorBookView: View {
         case unknown
     }
 
-    /// **ブロッキングする**(FileIO の上で)。
+    /// **ブロッキングする**(FileSystem の上で)。
     nonisolated private static func readSmartBook(_ url: URL, mounts: MountTable) -> SmartBookReading {
         // 在るかは窓口 C(`ItemStatus.judgePath`)。
         switch ItemStatus.judgePath(url, mounts: mounts) {
@@ -350,7 +350,7 @@ struct HomeInspectorBookView: View {
         var folderSize: Int64?
     }
 
-    /// **ブロッキングする**(FileIO の上で)。
+    /// **ブロッキングする**(FileSystem の上で)。
     nonisolated private static func readCollectionItem(anchors: CollectionItemAnchors, recordedPath: String) -> CollectionItemReading {
         var reading = CollectionItemReading()
         // 場所は窓口 C(`ItemStatus.judge`)。ブックマークで届かなければ、記録したパスに在るもの(以前どおり)。

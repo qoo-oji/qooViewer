@@ -42,7 +42,7 @@ final class TemporaryCopyRegistry {
             try? await Task.sleep(for: Self.unclaimedLifetime)
             guard let self, self.handedOff[key] == token, self.ownerCounts[key] == nil else { return }
             self.handedOff.removeValue(forKey: key)
-            await FileIO.perform(qos: .utility) { try? FileManager.default.removeItem(atPath: key) }
+            await FileSystem.run(urgency: .soon) { _ in try? FileManager.default.removeItem(atPath: key) }
         }
     }
 

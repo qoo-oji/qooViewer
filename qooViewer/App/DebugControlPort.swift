@@ -16,7 +16,7 @@ import AppKit
 /// - 頼む側は `inbox/<id>.json`(`{"id", "command", "arguments"}`)を**一時ファイルから rename で**置く。アプリは処理して
 ///   `outbox/<id>.json`(`{"id", "ok", "result" | "error"}`)を書き、inbox のファイルを消す。
 /// - 監視はフォルダの書き込みの知らせ(`DispatchSource`)。サンドボックスの中でもアプリ自身のコンテナなので許可は要らない。
-/// - ファイルの読み書きはすべて FileIO の上(メインで I/O しない約束。CLAUDE.md)。返事のファイル名は頼みのファイル名から作り、
+/// - ファイルの読み書きはすべて FileSystem の上(メインで I/O しない約束。CLAUDE.md)。返事のファイル名は頼みのファイル名から作り、
 ///   頼みの中の `id` は使わない(`../` を含む id で outbox の外へ書かせない。2026-10-11 のレビュー)。
 ///
 /// テストホストの中では始めない(テストは入口を直に叩く)。
@@ -55,7 +55,7 @@ final class DebugControlPort {
 
     private func start() async {
         let inbox = inbox, outbox = outbox, directory = directory
-        let descriptor = await FileIO.perform(qos: .utility) { () -> Int32 in
+        let descriptor = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> Int32 in
             let manager = FileManager.default
             do {
                 try manager.createDirectory(at: inbox, withIntermediateDirectories: true)
@@ -97,8 +97,8 @@ final class DebugControlPort {
         isScanning = true
         let inbox = inbox
         Task { @MainActor in
-            // 頼みを読み、inbox から消す(読めたものだけ)。読み書きは FileIO の上。
-            let requests = await FileIO.perform(qos: .userInitiated) { () -> [(name: String, data: Data)] in
+            // 頼みを読み、inbox から消す(読めたものだけ)。読み書きは FileSystem の上。
+            let requests = await FileSystem.run { (_: borrowing FileAccess) -> [(name: String, data: Data)] in
                 let files = (try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)) ?? []
                 return files.filter { $0.pathExtension == "json" }
                     .sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -147,12 +147,12 @@ final class DebugControlPort {
         await Self.write(reply, to: replyURL)
     }
 
-    /// 読む側が書きかけを読まないよう、一時ファイルから置き換える(FileIO の上で)。
+    /// 読む側が書きかけを読まないよう、一時ファイルから置き換える(FileSystem の上で)。
     private static func write(_ object: [String: Any], to url: URL) async {
         guard let data = try? JSONSerialization.data(
             withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed]
         ) else { return }
-        await FileIO.perform(qos: .utility) { try? data.write(to: url, options: .atomic) }
+        await FileSystem.run(urgency: .soon) { _ in try? data.write(to: url, options: .atomic) }
     }
 
     // MARK: - 頼み

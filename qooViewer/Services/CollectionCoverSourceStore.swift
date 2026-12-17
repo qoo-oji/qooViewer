@@ -96,11 +96,11 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     /// あらかじめ`startAccessingSecurityScopedResource()`を済ませておくこと。あの許可は
     /// プロセス全体に効くので、開いたままこの関数を待てばよい(LayoutStore.setShelfCoverImage)。
     ///
-    /// ファイルを読むのは `FileIO` の上で(2026-10-25 のハング・クラッシュの監査 A6-6)。画像は利用者が選んだ任意の場所(ネットワーク上も)
-    /// にあり、協調スレッドの上で読むと応答しない共有で 1 本が塞がった。復号はここ(協調スレッド)で、保管庫への書き込みは FileIO の上
+    /// ファイルを読むのは `FileSystem` の上で(2026-10-25 のハング・クラッシュの監査 A6-6)。画像は利用者が選んだ任意の場所(ネットワーク上も)
+    /// にあり、協調スレッドの上で読むと応答しない共有で 1 本が塞がった。復号はここ(協調スレッド)で、保管庫への書き込みは FileSystem の上
     /// (段 10)。
     @concurrent func store(imageAt fileURL: URL) async throws -> String {
-        let data = try await FileIO.perform { try Data(contentsOf: fileURL, options: .mappedIfSafe) }
+        let data = try await FileSystem.run { _ in try Data(contentsOf: fileURL, options: .mappedIfSafe) }
         return try await store(imageData: data)
     }
 
@@ -120,7 +120,7 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
         )
         guard CGImageDestinationFinalize(destination) else { throw StoreError.encodeFailed }
         let encoded = output as Data
-        return try await FileIO.perform { try write(encoded, fileExtension: "jpg") }
+        return try await FileSystem.run { _ in try write(encoded, fileExtension: "jpg") }
     }
 
     /// 外から持ち込まれた画像(zipから読み込んだコレクション表紙)を取り込む。
@@ -135,8 +135,8 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     ) async -> Result<(fileName: String, wasReencoded: Bool), ImageIntegrityCheck.Reason> {
         switch ImageIntegrityCheck.inspect(data, maxPixelSize: maxPixelSize) {
         case .verbatim(let fileExtension):
-            // 書き込みは FileIO の上で(段 10)。
-            guard let fileName = await FileIO.perform({ try? store.write(data, fileExtension: fileExtension) }) else {
+            // 書き込みは FileSystem の上で(段 10)。
+            guard let fileName = await FileSystem.run({ _ in try? store.write(data, fileExtension: fileExtension) }) else {
                 return .failure(.unreadable)
             }
             return .success((fileName, false))
@@ -161,7 +161,7 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
 
     /// バイト列をそのまま保管庫へ書き、保存名を返す。**内部用** ―― 外から来たバイト列を
     /// この入り口へ直接流さないこと(必ず`inspectAndStore`を通す)。
-    /// 呼んだスレッドで書く(呼ぶ側が FileIO の中から呼ぶ)。
+    /// 呼んだスレッドで書く(呼ぶ側が FileSystem の中から呼ぶ)。
     fileprivate func write(_ data: Data, fileExtension: String) throws -> String {
         let fileName = UUID().uuidString + "." + fileExtension
         guard let document = document(forFileName: fileName) else { throw StoreError.encodeFailed }
@@ -176,11 +176,11 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
 
     /// 1件消す。行(BookLayoutSettings)から参照を外す側が、**外す前に**名前を控え、**外した行の保存が済んでから**呼ぶこと
     /// (`LayoutStore.removeShelfCoverImageAfterSaving`。2026-12-17 のレビュー ―― 保存より先に消すと、落ちた・保存に失敗したときに
-    /// 行が消えた画像を指したまま残る)。消すのは FileIO の上で、終わりは待たない(段 10 ―― 以前は呼んだスレッド、
+    /// 行が消えた画像を指したまま残る)。消すのは FileSystem の上で、終わりは待たない(段 10 ―― 以前は呼んだスレッド、
     /// LayoutStore のメインで消していた)。名前は UUID なので、後から同じ名前で書かれることは無い。
     func remove(fileName: String?) {
         guard let fileName, let document = document(forFileName: fileName) else { return }
-        FileIO.submit(qos: .utility) { document.folder.remove(document.name) }
+        FileSystem.submit(urgency: .soon) { _ in document.folder.remove(document.name) }
     }
 
     /// どの行からも参照されていないファイルを掃除する。起動時に1回だけ呼ぶ
@@ -198,7 +198,7 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     /// **参照が戻っていれば隔離から戻す**(DBをバックアップから戻した・修復した、など)。
     ///
     /// - Parameter now: 隔離した時刻と経過の判定に使う(**テストのための口**)。
-    /// 呼んだスレッドで走る(呼ぶ側が FileIO の中から呼ぶ)。
+    /// 呼んだスレッドで走る(呼ぶ側が FileSystem の中から呼ぶ)。
     func sweepOrphans(keeping fileNames: Set<String>, now: Date = Date()) {
         let quarantine = folder.subfolder(Self.quarantineFolderName)
         func quarantined(_ name: String) -> String { "\(Self.quarantineFolderName)/\(name)" }

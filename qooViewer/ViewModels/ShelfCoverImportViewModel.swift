@@ -148,12 +148,12 @@ final class ShelfCoverImportViewModel: ObservableObject {
         loadedZipURL = url
         defer { isLoading = false }
 
-        // 展開・復号・検査はメインアクターの外(ShelfCoverArchive.readの約束)。ブロッキングする読み出しなので FileIO の上で
-        // (CLAUDE.md の FileIO の約束。取り込み側の `readEntries` と揃えた ―― 以前は Task.detached で協調スレッドを塞いだ。
+        // 展開・復号・検査はメインアクターの外(ShelfCoverArchive.readの約束)。ブロッキングする読み出しなので FileSystem の上で
+        // (CLAUDE.md の FileSystem の約束。取り込み側の `readEntries` と揃えた ―― 以前は Task.detached で協調スレッドを塞いだ。
         // 2026-10-04 のレビューの R8a-4)。
         let maxPixelSize = CollectionCoverSourceStore.maxPixelSize
         let didAccess = url.startAccessingSecurityScopedResource()
-        let outcome = await FileIO.perform {
+        let outcome = await FileSystem.run { _ in
             Result { try ShelfCoverArchive.read(zipAt: url, maxPixelSize: maxPixelSize) }
         }
         if didAccess { url.stopAccessingSecurityScopedResource() }
@@ -261,9 +261,9 @@ final class ShelfCoverImportViewModel: ObservableObject {
             var dataByPath: [String: Data] = [:]
             if let zipURL = loadedZipURL {
                 let didAccess = zipURL.startAccessingSecurityScopedResource()
-                // ブロッキングする読み出しは FileIO の上で(CLAUDE.md の FileIO の約束。以前は Task.detached で協調スレッドを塞いだ ――
+                // ブロッキングする読み出しは FileSystem の上で(CLAUDE.md の FileSystem の約束。以前は Task.detached で協調スレッドを塞いだ ――
                 // 決定 18 と同じ根で、監査 TW-18・TW-19 を直したときに一緒に移した)。
-                dataByPath = (try? await FileIO.perform {
+                dataByPath = (try? await FileSystem.run { _ in
                     try ShelfCoverArchive.readEntries(zipAt: zipURL, paths: paths)
                 }) ?? [:]
                 if didAccess { zipURL.stopAccessingSecurityScopedResource() }
@@ -326,9 +326,9 @@ final class ShelfCoverImportViewModel: ObservableObject {
     }
 
     /// 行を作るときの手がかり(BookLayoutSettingsの行がまだ無い本のため。行があれば使われないので解かない)。
-    /// 手がかりの並び(ブックマーク → レイアウト → メタデータ)は以前と同じで、**解くのは FileIO の上で期限つき**
+    /// 手がかりの並び(ブックマーク → レイアウト → メタデータ)は以前と同じで、**解くのは FileSystem の上で期限つき**
     /// (`StoredBookLocator`。2026-10-05 の監査の範囲外の指摘 ―― 以前は表紙 1 枚ごとにメインでブックマークを解き、応答しない共有の
-    /// 上の本が多いと読み込みの間メインが止まった)。解けた場所から作る行の手がかり(ブックマークと識別子)も FileIO の上で
+    /// 上の本が多いと読み込みの間メインが止まった)。解けた場所から作る行の手がかり(ブックマークと識別子)も FileSystem の上で
     /// (`BookRowAnchors`。2026-10-11 の規約監査 ―― 以前はストアがメインで作っていた)。解けなければ nil(行は手がかり無しで作る)。
     private func anchorsForNewRow(forBookID bookID: String) async -> BookRowAnchors? {
         guard sources.layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return nil }

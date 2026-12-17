@@ -1140,14 +1140,14 @@ final class CollectionStore: ObservableObject {
     ///   開いた後にそのフォルダをシークレットフォルダへ足すと、押せるのに断られた。開かずに書く経路(ドロップ・本を追加・ファイル
     ///   ブラウザ・サイドパネル)は渡さない(場所で決める。CLAUDE.md「Secret folders」)。
     ///
-    /// 1 冊ごとにファイルへ問い合わせるブロッキング I/O なので FileIO の上で(2026-10-06 の応答性の点検 R7 ―― 以前は `@concurrent` で
+    /// 1 冊ごとにファイルへ問い合わせるブロッキング I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7 ―― 以前は `@concurrent` で
     /// 協調スレッドプールの上を走り、応答しない共有の本を落とすとプールのスレッドを塞いだ)。
     nonisolated static func makePendingItems(
         for urls: [URL], decidedNotSecret: Set<String> = []
     ) async -> [PendingItem] {
-        // シークレットフォルダの一覧は FileIO に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileIO の中へ届かない)。
+        // シークレットフォルダの一覧は FileSystem に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileSystem の中へ届かない)。
         let secretFolders = SecretFolderStore.currentAppWideMatcher
-        return await FileIO.perform {
+        return await FileSystem.run { _ in
             urls.filter { decidedNotSecret.contains($0.path) || !secretFolders.contains(path: $0.path) }.compactMap(makePendingItem(for:))
         }
     }
@@ -1419,15 +1419,15 @@ final class CollectionStore: ObservableObject {
 
         private init(url: URL) { self.url = url }
 
-        /// 実体のパスにする(**ブロッキングする**ので `FileIO` の上で)。求め方は窓口 B(`ItemFacts.realPath`。2026-12-17 ―― 以前は
+        /// 実体のパスにする(**ブロッキングする**ので `FileSystem` の上で)。求め方は窓口 B(`ItemFacts.realPath`。2026-12-17 ―― 以前は
         /// ここが窓口 B の部品とネットワークの段で止まる決まりを自分で組んでいた)。
         static func canonicalBlocking(_ url: URL, mounts: MountTable = .current()) -> AutoFolder {
             AutoFolder(url: ItemFacts.realPath(url, mounts: mounts))
         }
 
-        /// 実体のパスにする(`FileIO` の上で確かめる)。
+        /// 実体のパスにする(`FileSystem` の上で確かめる)。
         static func canonical(_ url: URL) async -> AutoFolder {
-            await FileIO.perform { canonicalBlocking(url) }
+            await FileSystem.run { _ in canonicalBlocking(url) }
         }
     }
 
@@ -1626,7 +1626,7 @@ final class CollectionStore: ObservableObject {
     // MARK: - 開く前のURL解決・存在確認
 
     /// ブックマークを解決して、在れば URL を返す。ブックマークの解決と存在確認はボリュームへの問い合わせなので、多くを続けて
-    /// 確かめる所(一覧の並びをたどる「次の本へ」。`AppState.openInSequence`)は `FileIO` の上から呼ぶ。
+    /// 確かめる所(一覧の並びをたどる「次の本へ」。`AppState.openInSequence`)は `FileSystem` の上から呼ぶ。
     /// 「次の本へ」がたどるときは裏の解決(既定)―― 飛ばす本の共有へ繋ぎに行かない。
     ///
     /// 材料は記録の手がかり(ブックマーク・記録したパス・ボリュームの UUID)。ブックマークの無い本は記録したパスで見る(2026-12-13 の見直し。
@@ -1714,9 +1714,9 @@ final class CollectionStore: ObservableObject {
         }
         // [weak self]で受けたselfを、awaitをまたぐ前にguard letで強参照へ変換しておく
         // (理由はRecentFilesStore.scheduleRefresh()の同種のコメント参照)。
-        // 確かめ(ブックマークの解決・日付の読み取り)はブロッキングする I/O なので FileIO の上で(2026-10-06 の応答性の点検 R7。以前は
+        // 確かめ(ブックマークの解決・日付の読み取り)はブロッキングする I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は
         // `Task.detached` で、アクティブ化・ボリュームの着脱のたびに、応答しない共有の本があると協調スレッドプールのスレッドを冊数 ×
-        // 30 秒塞いだ)。取り消し(ライブラリ機能を OFF にした)は FileIO が中の旗へ橋渡しする。
+        // 30 秒塞いだ)。取り消し(ライブラリ機能を OFF にした)は FileSystem が中の旗へ橋渡しする。
         existenceRefreshTask = Task { [weak self] in
             struct Outcome: Sendable {
                 let locations: [UUID: BookLocation]
@@ -1728,7 +1728,7 @@ final class CollectionStore: ObservableObject {
                 /// `.missing` の本のうち、ブックマークがゴミ箱の中へ解けるもの(まだ戻せる)。
                 let inTrash: Set<UUID>
             }
-            let outcome = await FileIO.perform(qos: .utility) { () -> Outcome? in
+            let outcome = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> Outcome? in
                 // マウント中のボリュームは1回だけ数えて使い回す(本ごとに数え直すと、
                 // 数百冊の棚でマウント一覧の問い合わせがそのぶん繰り返される)。
                 let volumes = ItemStatus.Volumes.current()
@@ -1875,7 +1875,7 @@ final class CollectionStore: ObservableObject {
     /// 同期フォルダを読む許可があるか(パス → 許可。AppStores が `FolderAccessStore.isPathCovered` を渡す)。
     var syncFolderIsAccessible: (String) -> Bool = { _ in true }
 
-    /// 同期フォルダの様子を決める材料(メインアクターで写し取って `FileIO` へ渡す)。
+    /// 同期フォルダの様子を決める材料(メインアクターで写し取って `FileSystem` へ渡す)。
     nonisolated struct SyncFolderProbe: Sendable {
         let path: String
         /// 記録したボリュームの同定(フォルダの記録の `mountVolume`)。
@@ -1895,7 +1895,7 @@ final class CollectionStore: ObservableObject {
         case unknown
     }
 
-    /// 同期フォルダの様子を、状況の表の順に決める(**ブロッキングする**ので `FileIO` の上で)。順番(ボリュームの接続を同定まで → 許可 →
+    /// 同期フォルダの様子を、状況の表の順に決める(**ブロッキングする**ので `FileSystem` の上で)。順番(ボリュームの接続を同定まで → 許可 →
     /// そのパスに在るか → ブックマーク)は窓口 C(`ItemStatus.judgeFolder`。自動リネームの対象フォルダ・自動登録フォルダの欄と同じ口)が
     /// 持ち、ここは答えを状況の表へ写すだけ(2026-12-17。以前はここが自分で順番と `fileExists` を持っていた)。動いた・ゴミ箱の中・削除
     /// されたは、同期フォルダのブックマークで見分ける(ブックマークはフォルダそのものを指すので、フォルダ自身の改名も、上のフォルダの改名も、

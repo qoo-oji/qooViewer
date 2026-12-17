@@ -242,7 +242,7 @@ struct FileBrowserVideoThumbnailTests {
         return warmer.lastReport
     }
 
-    @Test("先に作る役: シークレットフォルダの中の動画は作らない(一覧は FileIO に入る前に読む ―― テストの一覧はタスクの値で、FileIO の中へ届かない)")
+    @Test("先に作る役: シークレットフォルダの中の動画は作らない(一覧は FileSystem に入る前に読む ―― テストの一覧はタスクの値で、FileSystem の中へ届かない)")
     func videoWarmerSkipsSecretFolders() async throws {
         let fixture = try warmerFixture("warm-secret")
         try fixture.video("open.mp4")

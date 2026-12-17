@@ -26,7 +26,7 @@ nonisolated struct HomeInspectorTagTarget: Hashable, Sendable {
     }
 }
 
-/// ネットワーク越しのタグの読み(**アプリ全体で 1 度に 1 本**)。`withDeadline` は待つのをやめるだけで I/O は続き、`FileIO` は投入ごとに
+/// ネットワーク越しのタグの読み(**アプリ全体で 1 度に 1 本**)。`withDeadline` は待つのをやめるだけで I/O は続き、`FileSystem` は投入ごとに
 /// スレッドを起こすので、眠っている NAS で選び直すたびに 1 本ずつ塞いでいた。待っている頼みは自分より新しい頼みが来たら降りる
 /// (`isStillWanted`)ので、走っている 1 本が返った後に読むのは最新の頼みだけ。節は本とそれ以外で作り直される(`@StateObject` が別になる)ので、節ごとでなく共有する。
 /// ローカルの項目はここを通らない(応答しない共有に待たされない)。
@@ -44,7 +44,7 @@ final class HomeInspectorRemoteTagReads {
             guard !Task.isCancelled, isStillWanted() else { return nil }
         }
         // 呼び出し側の取り消し・期限は読みへ伝えない(止まらない I/O が返るまで、次を走らせないため)。
-        let read = Task { await FileIO.perform(body) }
+        let read = Task { await FileSystem.run({ _ in body() }) }
         running = Task { [weak self] in
             _ = await read.value
             self?.running = nil
@@ -53,7 +53,7 @@ final class HomeInspectorRemoteTagReads {
     }
 }
 
-/// インスペクタの節の状態(2026-11-03)。読むのも書くのも `FileIO` の上で、書くのは 1 つずつ順に。
+/// インスペクタの節の状態(2026-11-03)。読むのも書くのも `FileSystem` の上で、書くのは 1 つずつ順に。
 @MainActor
 final class HomeInspectorTagsModel: ObservableObject {
     /// 読めなかった理由(「タグ無し」とは区別して見せる)。
@@ -103,7 +103,7 @@ final class HomeInspectorTagsModel: ObservableObject {
     let finderLocalization = FinderTagColor.finderLocalization()
 
     private let remoteReads: HomeInspectorRemoteTagReads
-    /// 読む直前に `FileIO` の上で呼ばれる(**テストのための口**: 応答しない共有の代わりに待たせ、読みの本数を数える)。
+    /// 読む直前に `FileSystem` の上で呼ばれる(**テストのための口**: 応答しない共有の代わりに待たせ、読みの本数を数える)。
     private let beforeRead: @Sendable (HomeInspectorTagTarget) -> Void
     /// 読まない場所(`DirectoryProbe`。**テストは自分の作業フォルダを渡す**: テストホストの一時フォルダは既定の一覧では保護下)。
     private let protectedPrefixes: [String]
@@ -136,9 +136,9 @@ final class HomeInspectorTagsModel: ObservableObject {
         let generation = readGeneration
         // ネットワーク越しかはリンクを辿ってから決める(`~/nas → /Volumes/NAS` の下は字面ではローカル)。ここでは共有に触らない。
         let url = target.url
-        let isRemote = await FileIO.perform { FinderTagStore.leadsToNetworkVolume(url) }
+        let isRemote = await FileSystem.run { _ in FinderTagStore.leadsToNetworkVolume(url) }
         guard !Task.isCancelled, generation == readGeneration else { return }
-        // ネットワーク越しは矢印キーで選び続ける間に読まない(眠っている NAS で 1 回ごとに `FileIO` のスレッドを塞ぐ)。
+        // ネットワーク越しは矢印キーで選び続ける間に読まない(眠っている NAS で 1 回ごとに `FileSystem` のスレッドを塞ぐ)。
         if isRemote {
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled, generation == readGeneration else { return }
@@ -149,8 +149,8 @@ final class HomeInspectorTagsModel: ObservableObject {
             beforeRead(target)
             return Self.read(target, protectedPrefixes: prefixes, categoryPrefixes: categories)
         }
-        let outcome: ReadOutcome? = try? await FileIO.withDeadline(Self.readLimit) { [weak self] () -> ReadOutcome? in
-            guard isRemote else { return await FileIO.perform(read) }
+        let outcome: ReadOutcome? = try? await FileSystem.withDeadline(Self.readLimit) { [weak self] () -> ReadOutcome? in
+            guard isRemote else { return await FileSystem.run({ _ in read() }) }
             return await remoteReads.perform(isStillWanted: { [weak self] in self?.readGeneration == generation }, read)
         }
         guard !Task.isCancelled, generation == readGeneration, self.target == target else { return }
@@ -212,7 +212,7 @@ final class HomeInspectorTagsModel: ObservableObject {
                 return
             }
             do {
-                let tags = try await FileIO.perform { try Self.write(edit, target: target) }
+                let tags = try await FileSystem.run { _ in try Self.write(edit, target: target) }
                 NotificationCenter.default.post(name: .finderTagsDidChange, object: target.url.path)
                 guard self.target?.isSameItem(as: target) == true else { return }
                 self.readGeneration &+= 1
@@ -247,7 +247,7 @@ final class HomeInspectorTagsModel: ObservableObject {
         return nil
     }
 
-    // MARK: - FileIO の上
+    // MARK: - FileSystem の上
 
     nonisolated private struct ReadOutcome: Sendable {
         /// 読まなかった(TCC の保護下)なら nil。

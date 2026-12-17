@@ -2,13 +2,14 @@ import Foundation
 
 /// 本ごとの 3 つの一覧を、以前の置き場(UserDefaults の 2 つの鍵と corpus.json)から行の窓口の表へ移す(2026-12-16、DB 段 11。
 /// 計画 docs/plans/db-stage11-book-lists-plan-2026-12-16.md の表 1 の 4)。移し替えは窓口の中で閉じ、外に出るのはきっかけ 1 つ
-/// (`AppStores` の組み立て。3 つのストアを作る前、`ItemRecords.migrateIfNeeded` の直後)。
+/// (`AppStores` の組み立て。履歴と表紙の作り直しは 3 つのストアを作る前、`ItemRecords.migrateIfNeeded` の直後。corpus.json は
+/// 組み立ての後の起動の仕事の初めで、母体を読む・書く所 ―― 名前の読みだけの行の片付けとメタデータ生成 ―― より前)。
 ///
 /// 表ごとに、表が空で元があるときだけ移し、**元は移したかどうかに関わらず消す**(残すと、表を空にした後の起動でやり直さないための印が
 /// 要る。古いアプリは新しい表を知らずに落とすので、元を残しても戻り道にならない)。ただし**表を読めなかった回と、移した行を保存できな
 /// かった回は元を残す**(次の起動でやり直す。読めなかった表は空と答え、足した行は書かれない ―― 元を消すと履歴がそのまま失われた。
-/// 2026-12-17 のレビュー)。保存は移した行があるときだけ待つ(下書きの移行と同じ)。起動の組み立ての中でメインで同期(以前の corpus.json の
-/// 起動の読み込みと同じ所。段 8 で依頼者が残すと決めた起動の読み込み)。
+/// 2026-12-17 のレビュー)。保存は移した行があるときだけ待つ(下書きの移行と同じ)。corpus.json を読む・消すのはメインの外(2026-12-17 までは
+/// 組み立ての中でメインで同期に読んでいた ―― 計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。
 nonisolated enum BookListMigration {
     /// 以前の履歴の置き場(並び・パス・フォルダか。2026-12-13 より前はブックマークも)。
     static let historyKey = "recentBookEntries"
@@ -25,17 +26,16 @@ nonisolated enum BookListMigration {
     }
 
     /// 以前の corpus.json の形。
-    private struct StoredCorpus: Decodable {
+    private struct StoredCorpus: Decodable, Sendable {
         var version: Int
         var collectionBookIDs: [String]
         var smartLibrary: [String: [String]]
     }
 
     @MainActor
-    static func migrateIfNeeded(records: Records, settings: SavedSettings, corpus: DocumentRef?) {
+    static func migrateIfNeeded(records: Records, settings: SavedSettings) {
         migrateHistory(records: records, settings: settings)
         migrateCoverRedo(records: records, settings: settings)
-        if let corpus { migrateCorpus(records: records, document: corpus) }
     }
 
     /// 履歴。ブックマークは記録(`ItemRecords`)がまだブックマークを持たない鍵にだけ移す(先に移した 4 つの表の記録のほうが新しい ――
@@ -84,13 +84,15 @@ nonisolated enum BookListMigration {
         settings.remove(forKey: coverRedoKey)
     }
 
+    /// 以前のメタデータ生成の母体の記録(corpus.json)を表へ移す。読むのと消すのは実行の場の上で、行を書くのはメイン。
     @MainActor
-    private static func migrateCorpus(records: Records, document: DocumentRef) {
-        // 文書の窓口の例外(起動時のメインの同期の読み込み。一度きりの移行)。
-        guard let data = DocumentFolder.onMainThread({ document.read() }),
-              let existing = records.allIfReadable(CorpusBookRow.self) else { return }
+    static func migrateCorpus(records: Records, document: DocumentRef) async {
         // 以前も版の違う・読めない corpus.json は無いものとして始めた(機能が記録し直す写し)。
-        if existing.isEmpty, let stored = try? JSONDecoder().decode(StoredCorpus.self, from: data), stored.version == 1 {
+        guard let read = await FileSystem.run(urgency: .soon, { (_: borrowing FileAccess) -> StoredCorpus?? in
+            guard let data = document.read() else { return nil }
+            return .some(try? JSONDecoder().decode(StoredCorpus.self, from: data))
+        }), let existing = records.allIfReadable(CorpusBookRow.self) else { return }
+        if existing.isEmpty, let stored = read, stored.version == 1 {
             var rows: [String: CorpusBookRow] = [:]
             for bookID in stored.collectionBookIDs { rows[bookID, default: CorpusBookRow(bookID: bookID)].inCollection = true }
             for (root, bookIDs) in stored.smartLibrary {
@@ -102,6 +104,6 @@ nonisolated enum BookListMigration {
                 guard records.waitForWrites() else { return }
             }
         }
-        DocumentFolder.onMainThread { document.folder.remove(document.name) }
+        await FileSystem.run(urgency: .soon) { _ in document.folder.remove(document.name) }
     }
 }

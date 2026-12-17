@@ -70,14 +70,14 @@ struct ArchiveExtractionPlanTests {
 
     @Test("深い入れ子: PATH_MAX を超えるパスは捨て、上限いっぱいの段数でもスタックを使わずに組み立てる(2 回目の監査)")
     func deepNestingIsBoundedAndIterative() async {
-        // 修正前は 3000 段のエントリ 1 つで、Namer の再帰が FileIO のスレッドのスタックを溢れさせてアプリごと落ちた。
+        // 修正前は 3000 段のエントリ 1 つで、Namer の再帰が FileSystem のスレッドのスタックを溢れさせてアプリごと落ちた。
         let tooDeep = String(repeating: "a/", count: 3000) + "x.txt"
         #expect(ArchiveExtractionPlan.components(of: tooDeep) == .failure(.nameTooLong))
-        // 上限ちょうど(510 段)。FileIO と同じ、スタックの小さい GCD のスレッドの上で組み立てる。
+        // 上限ちょうど(510 段)。FileSystem と同じ、スタックの小さい GCD のスレッドの上で組み立てる。
         let depth = (ArchiveExtractionPlan.maxPathBytes - "x.txt".utf8.count) / 2
         let deepest = String(repeating: "a/", count: depth) + "x.txt"
         #expect(deepest.utf8.count <= ArchiveExtractionPlan.maxPathBytes)
-        let plan = await FileIO.perform {
+        let plan = await FileSystem.run { _ in
             ArchiveExtractionPlan(entries: [
                 ArchiveEntryDescriptor(path: tooDeep, kind: .file, uncompressedSize: 1, modified: nil),
                 ArchiveEntryDescriptor(path: deepest, kind: .file, uncompressedSize: 1, modified: nil),

@@ -44,6 +44,8 @@ BANS = [
      "テストが共有の状態に触れる"),
     ("COD-297", "qooViewer/*.swift", [], r"String\(localized:[^\n]*\blocale:", "String(localized:locale:)"),
     ("COD-299", "qooViewer/*.swift", [], r"\bWindow\(\"", "Window(\"key\", id:)"),
+    ("Q41", "qooViewer/*.swift", ["qooViewer/Services/FileSystem/*"], r"\bFileSystem\.onCurrentThread\s*[({]",
+     "メインで同期にファイルへ触る(ストアを開く所だけ。docs/06「文書の窓口」)"),
 ]
 # 日本語の UI 文言(String Catalog)の禁止語(COD-301・COD-303)
 XCSTRINGS = "qooViewer/Resources/Localizable.xcstrings"

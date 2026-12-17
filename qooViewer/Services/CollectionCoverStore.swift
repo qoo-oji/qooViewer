@@ -31,7 +31,7 @@ actor CollectionCoverStore {
     static let jpegQuality: CGFloat = 0.8
 
     /// 置き場(文書の窓口。段 10)。`nonisolated let`にしてあるのは、読み書きの本体(復号・JPEGエンコード・ファイル
-    /// I/O)をこのactorの**外**(ファイルの読み書きは FileIO の上)で実行するため(ThumbnailDiskCache.folderと同じ理由)。
+    /// I/O)をこのactorの**外**(ファイルの読み書きは FileSystem の上)で実行するため(ThumbnailDiskCache.folderと同じ理由)。
     nonisolated let folder: DocumentFolder
 
     /// 復号済みのカバーのメモリキャッシュ(2026-09-25 の監査)。鍵は「item + 絵の差し替え回数 + 復号サイズ」
@@ -70,7 +70,7 @@ actor CollectionCoverStore {
 
     /// 抽出済みのカバーを読む。無ければnil。
     ///
-    /// `nonisolated`: ファイルの読み出しと復号をactorの上で行わない(folderのコメント参照)。読み出しと復号は FileIO の上(段 10)。
+    /// `nonisolated`: ファイルの読み出しと復号をactorの上で行わない(folderのコメント参照)。読み出しと復号は FileSystem の上(段 10)。
     /// グリッドのセルごとに呼ばれるため、1枚の復号で他のセルの読み出しを待たせたくない。
     ///
     /// **`@concurrent`が要る**(監査で指摘 2026-09-09)。このプロジェクトはApproachable
@@ -86,7 +86,7 @@ actor CollectionCoverStore {
     ///   (LazyCellImageBudget参照)ため、表示に必要な大きさで復号することが効いてくる。
     @concurrent nonisolated func image(for itemID: UUID, maxPixelSize: CGFloat? = nil) async -> CGImage? {
         let document = document(for: itemID)
-        return await FileIO.perform { () -> DecodedImage? in
+        return await FileSystem.run { (_: borrowing FileAccess) -> DecodedImage? in
             guard let source = document.imageSource() else { return nil }
             let image: CGImage?
             if let maxPixelSize {
@@ -126,7 +126,7 @@ actor CollectionCoverStore {
     /// `CollectionCoverStatus.failed`として記録する。
     ///
     /// 抽出そのものが同時1件で走る作り(CollectionCoverExtractor は 1 本の列)なので、書き込みは 1 件ずつ届く。
-    /// 書き込みを FileIO で待つ間は actor が空く(段 10 ―― 以前は actor の上で書いていた)が、同じ item の書き込みが
+    /// 書き込みを FileSystem で待つ間は actor が空く(段 10 ―― 以前は actor の上で書いていた)が、同じ item の書き込みが
     /// 重なるのは抽出の列を通らない呼び出しだけで、その場合も後から書き終えた 1 枚が残るだけ(どちらも完成した JPEG)。
     func write(_ image: CGImage, for itemID: UUID) async throws {
         // 一度メモリ上でJPEGにしてから、窓口の `write`(原子的。置き場のフォルダも作る)で書き出す。
@@ -142,10 +142,10 @@ actor CollectionCoverStore {
         )
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
         let data = output as Data, document = document(for: itemID)
-        // 書き込みは FileIO の上で(段 10 ―― 以前はこの actor の上で書いていた)。
+        // 書き込みは FileSystem の上で(段 10 ―― 以前はこの actor の上で書いていた)。
         // コレクションの表紙はコレクションの項目(行は常に `.kept`)の部品。シークレットフォルダの本は抽出の側が断る
         // (CollectionCoverExtractor ―― 要求 Q38 の表 4「コレクションへの追加と表紙」)。
-        try await FileIO.perform { try document.folder.write(data, as: document.name, recording: .kept) }
+        try await FileSystem.run { _ in try document.folder.write(data, as: document.name, recording: .kept) }
         memoryCache.removeAll(withPrefix: itemID.uuidString)
     }
 
@@ -153,21 +153,21 @@ actor CollectionCoverStore {
 
     /// 指定したitemのカバーを消す。行(CollectionItem)を消す側が、**消える前に**idを集めて
     /// 呼ぶこと(SwiftDataのcascadeはディスク上のファイルまでは面倒を見ない)。
-    /// 消すのは FileIO の上で(段 10)。
+    /// 消すのは FileSystem の上で(段 10)。
     func remove(_ itemIDs: [UUID]) async {
         for itemID in itemIDs {
             memoryCache.removeAll(withPrefix: itemID.uuidString)
         }
         let folder = folder
         let names = itemIDs.map { document(for: $0).name }
-        await FileIO.perform(qos: .utility) { names.forEach(folder.remove) }
+        await FileSystem.run(urgency: .soon) { _ in names.forEach(folder.remove) }
     }
 
     /// フォルダごと消す(「すべてのデータを削除」/ JSONの上書き取り込み)。
     func removeAll() async {
         memoryCache.removeAll()
         let folder = folder
-        await FileIO.perform(qos: .utility) { folder.removeAll() }
+        await FileSystem.run(urgency: .soon) { _ in folder.removeAll() }
     }
 
     /// 行が残っていないカバーファイルを掃除する。起動時に1回だけ呼ぶ(CollectionStoreの
@@ -178,7 +178,7 @@ actor CollectionCoverStore {
     /// 起動のたびに突き合わせておく。
     func sweepOrphans(keeping itemIDs: Set<UUID>) async {
         let folder = folder
-        await FileIO.perform(qos: .utility) {
+        await FileSystem.run(urgency: .soon) { _ in
             for entry in folder.entries() where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
                 let base = (entry.name as NSString).deletingPathExtension
                 // UUIDとして読めないファイルは、このアプリが書いたものではないので触らない。

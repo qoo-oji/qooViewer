@@ -166,7 +166,7 @@ final class FileBrowserVideoThumbnailWarmer {
         var seen: Set<String> = []
         // この掃引で書いてよい量(上限の半分まで。刈り込みとの追いかけっこをしない)。
         var budget = await dependencies.diskCache.bytesAvailableForWarming()
-        // シークレットフォルダの一覧は FileIO に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileIO の中へ届かない)。
+        // シークレットフォルダの一覧は FileSystem に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileSystem の中へ届かない)。
         let secretFolders = SecretFolderStore.currentAppWideMatcher
 
         for root in roots {
@@ -174,7 +174,7 @@ final class FileBrowserVideoThumbnailWarmer {
             if dependencies.isRemote(root) { continue }
             let prefixes = dependencies.protectedPrefixes
             let isRemote = dependencies.isRemote
-            let videos = await FileIO.perform(qos: .utility) {
+            let videos = await FileSystem.run(urgency: .soon) { _ in
                 videoFiles(under: root, protectedPrefixes: prefixes, isRemote: isRemote, secretFolders: secretFolders)
             }
             // マウント表は場所ごとに 1 回だけ読む(2026-09-14 の監査。以前は動画 1 本ごとに `getmntinfo_r_np` で写し直していた)。
@@ -185,7 +185,7 @@ final class FileBrowserVideoThumbnailWarmer {
                 let ext = video.pathExtension.lowercased()
                 if report.skippedExtensions.contains(ext) { continue }
                 let isDataless = dependencies.isDataless
-                let (key, dataless) = await FileIO.perform(qos: .utility) {
+                let (key, dataless) = await FileSystem.run(urgency: .soon) { _ in
                     (FileBrowserThumbnailKey.ofVideo(video, mountTable: mountTable), isDataless(video))
                 }
                 // 追い出されたファイルは、失敗としても数えない(数えると形式ごとの諦めを誤って引き起こす)。
@@ -219,9 +219,9 @@ final class FileBrowserVideoThumbnailWarmer {
         return report
     }
 
-    /// `root` の下の動画ファイル(並びはパスの自然順)。**ブロッキングするので FileIO の上で呼ぶ。**
+    /// `root` の下の動画ファイル(並びはパスの自然順)。**ブロッキングするので FileSystem の上で呼ぶ。**
     /// 辿らないところは型コメント。
-    /// - Parameter secretFolders: シークレットフォルダ(`SecretFolderStore.currentAppWideMatcher` を FileIO の外で読んだもの)。
+    /// - Parameter secretFolders: シークレットフォルダ(`SecretFolderStore.currentAppWideMatcher` を FileSystem の外で読んだもの)。
     nonisolated static func videoFiles(
         under root: URL, protectedPrefixes: [String], isRemote: (URL) -> Bool, secretFolders: SecretFolderStore.Matcher
     ) -> [URL] {

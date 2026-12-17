@@ -115,7 +115,7 @@ nonisolated struct StorageUsage: Equatable, Sendable {
 }
 
 /// `StorageUsage`を実際に測る。ディレクトリの全走査を伴うので、**必ずメインアクターの外**
-/// (`FileIO`の上)で呼ぶこと。走査の重さはコンテナの中身に比例し、サムネイルキャッシュを
+/// (`FileSystem`の上)で呼ぶこと。走査の重さはコンテナの中身に比例し、サムネイルキャッシュを
 /// 上限いっぱい(2000MB、数万ファイル)まで使っていれば1秒前後かかりうる。
 ///
 /// ■ シンボリックリンクは辿らない
@@ -125,7 +125,7 @@ nonisolated struct StorageUsage: Equatable, Sendable {
 /// 降りないが、リンク自体のサイズ(数十バイト)が乗るので、`isSymbolicLinkKey`で
 /// 明示的に除外している。
 ///
-/// nonisolated: 状態を持たない。`FileIO`の上から呼ぶため。
+/// nonisolated: 状態を持たない。`FileSystem`の上から呼ぶため。
 nonisolated enum StorageUsageScanner {
     /// 内訳の切り分けに使う場所。走査はメインアクターの外で行うが、`QooViewerApp.modelConfiguration`の参照は
     /// メインアクターに縛られているため、呼び出し側がメインアクター上で作って渡す(アプリ本体は `appLocations`)。
@@ -180,8 +180,8 @@ nonisolated enum StorageUsageScanner {
 
     /// 呼び出し側のTaskが取り消されたら、途中で打ち切ってnilを返す(ディレクトリの列挙の
     /// 途中で`Cancellation.isRequestedInCurrentScope`を見る)。「今すぐ更新」の連打で走査が丸ごと並走しないため。
-    /// 呼び出し側は`FileIO.perform`の上で走らせる(2026-10-04 の監査 §2-4。以前は`Task.detached`で、借りたスレッドの外の
-    /// `Task.isCancelled`を見ていた ―― FileIO の上では`Task.isCancelled`は常に false なので、旗のほうを読む)。
+    /// 呼び出し側は`FileSystem.run`の上で走らせる(2026-10-04 の監査 §2-4。以前は`Task.detached`で、借りたスレッドの外の
+    /// `Task.isCancelled`を見ていた ―― FileSystem の上では`Task.isCancelled`は常に false なので、旗のほうを読む)。
     ///
     /// ■ コンテナは 1 回だけ辿る(2026-09-25 の監査)
     /// 内訳のフォルダはどれもコンテナの中にある。以前はコンテナ全体を辿った後、内訳のフォルダをもう一度 1 つずつ辿っていた

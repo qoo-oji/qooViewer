@@ -16,7 +16,7 @@ nonisolated struct BookSequence: Codable, Hashable, Sendable {
     enum Entry: Codable, Hashable, Sendable {
         /// パスで開く本(スマートライブラリ。権限は対象フォルダの許可 ―― FolderAccessStore)。
         case file(path: String)
-        /// コレクションの本(開くときは項目のブックマークから、無ければ記録したパスで ―― `CollectionStore.existingURL(fromBookmark:recordedPath:)`、FileIO の上)。
+        /// コレクションの本(開くときは項目のブックマークから、無ければ記録したパスで ―― `CollectionStore.existingURL(fromBookmark:recordedPath:)`、FileSystem の上)。
         /// `path` は項目が見つからなくなったとき(コレクションから外した)の予備。
         case collectionItem(id: UUID, path: String)
 
@@ -52,7 +52,7 @@ nonisolated struct BookSequence: Codable, Hashable, Sendable {
 
 extension BookSequence {
     /// 並びの 1 冊を開けるかを確かめる材料。メインで集め(コレクションの項目は SwiftData の行)、**確かめ(`resolve`)は
-    /// `FileIO` の上で**行う(`AppState.openInSequence`)。
+    /// `FileSystem` の上で**行う(`AppState.openInSequence`)。
     nonisolated struct Probe: Sendable {
         /// 記録してあるパス(スマートライブラリの本、項目が見つからなくなったコレクションの本はこれで確かめる)。
         let path: String

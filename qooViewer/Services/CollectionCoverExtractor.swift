@@ -45,7 +45,7 @@ import CoreGraphics
 final class CollectionCoverExtractor: ObservableObject {
     /// いま抽出中のitem(表示側がスピナーを出すために見る)。同時1件なので高々1つ。
     @Published private(set) var inFlightItemIDs: Set<UUID> = []
-    /// 待ち行列から取り出して、ブックマークを解決している最中の item(`extract(itemID:)`。2026-09-25)。解決は FileIO の上で待つ
+    /// 待ち行列から取り出して、ブックマークを解決している最中の item(`extract(itemID:)`。2026-09-25)。解決は FileSystem の上で待つ
     /// ので、その間は待ち行列にも`inFlightItemIDs`にも居ない。ここに無いと、その間に届いた組み直し(存在確認の結果・コレクションの
     /// 変更の知らせ)が同じ本をもう一度積み、終わった直後にもう 1 回抽出していた。publish しない(一覧の「抽出中」の印は
     /// 解決が済んでから立てる ―― 見つからない本で印が点滅しないように)。`cancelAll()` で空にする。
@@ -160,6 +160,10 @@ final class CollectionCoverExtractor: ObservableObject {
     /// 判定する(OFF の間に顔ぶれが変わるのは保存データの読み込みだけで、その本はまだ表紙が無く ON へ戻した `refill` が拾う)。
     var isRecordedCollectionBook: ((String) -> Bool)?
     private var didPrepare = false
+    /// 分離の移行を待っている下ごしらえ(`prepareIfNeeded`)。テストの `waitUntilIdle` も待つ。
+    private var preparation: Task<Void, Never>?
+    /// `cancelAll()` を呼んだ回数。下ごしらえ(`preparation`)を待つ間に止められたかを見分ける。
+    private var cancellationCount = 0
     static let changedTooManyWhileDisabledKey = "qooViewer.collections.changedTooManyWhileLibraryDisabled"
     static let maxBooksChangedWhileDisabled = 500
     /// OFF の間に変わった本の作り直しで、まだ抽出が終わっていない登録と、積んだときの本(`isLibraryFeatureEnabled`のコメント)。本は
@@ -256,8 +260,30 @@ final class CollectionCoverExtractor: ObservableObject {
         didPrepare = true
         // **控えを取る前に**分離の移行を済ませる ―― 移行はshelfCover*の列を書き換えるので、
         // 先に控えを取ると「移行によって変わった」ことを変更と見なして全件抽出し直してしまう。
-        migrateShelfCoverSeparationIfNeeded()
+        // 移行は絵をメインの外で写すので、済んでから残りを行う(済み印のある起動 ―― 移行の後のすべての起動 ―― は今までどおりここで続ける)。
+        guard defaults.value(forKey: Self.shelfCoverSeparationKey) as Bool? ?? false else {
+            let cancellations = cancellationCount
+            preparation = Task { [weak self] in
+                await self?.migrateShelfCoverSeparation()
+                guard let self else { return }
+                self.finishPreparing()
+                // 待つ間に止められた(cancelAll・releaseResources)なら、下ごしらえが積んだ抽出も止め、積み直さない(以前は下ごしらえが
+                // 作ったその場で済み、その後の止め方がそれも止めていた)。`runGeneration` は抽出を始めるたびにも進むので使わない。
+                guard self.cancellationCount == cancellations else {
+                    self.cancelAll()
+                    return
+                }
+                // 待っている間に見送った積み直し(`refill(locations:)`)を拾う。積み直しは抽出待ちを拾うだけなので、余分に呼んでも収束する。
+                self.refill()
+            }
+            return
+        }
+        finishPreparing()
+    }
 
+    /// 起動時の下ごしらえの、分離の移行の後の残り。
+    private func finishPreparing() {
+        preparation = nil
         // 既に登録済みの本(前回の起動で抽出を終えているもの)の条件を先に控えておく
         // (signaturesのコメント参照)。
         seedSignatures(for: collectionStore.allRegisteredBookIDs())
@@ -434,6 +460,9 @@ final class CollectionCoverExtractor: ObservableObject {
     ///   (cachedFileExistsと同じ)。
     private func refill(locations: [UUID: BookLocation]) {
         guard isLibraryFeatureEnabled else { return }
+        // 分離の移行を待っている間は積まない(ここで取る控えが移行の前の値になり、移行の後の知らせで変わったと見なして作り直す。
+        // 以前は移行が作ったその場で済み、積み直しはその後だった)。移行が済んだら積み直す(`prepareIfNeeded`)。
+        guard preparation == nil else { return }
         seedSignatures(for: collectionStore.allRegisteredBookIDs())
         enqueue(collectionStore.itemsAwaitingCover().filter { item in
             // 一時的な理由で見送ったものは、アクティブ化まで積まない(deferredItemIDsのコメント)。
@@ -457,10 +486,16 @@ final class CollectionCoverExtractor: ObservableObject {
         }
     }
 
+    /// 起動時の下ごしらえ(分離の移行を含む)が済むまで待つ。掃除(行の無い表紙の元画像)は移行が作る複製の後に行う。
+    func waitUntilPrepared() async {
+        await preparation?.value
+    }
+
     /// 待ち行列が空になり、走っている抽出が終わるまで待つ(**テストのための口**。
     /// ViewerViewModel.settleと同じく、時間ではなく仕事の終わりで待つ)。
     /// 待っている間に積まれたぶんも含めて、静かになるまで繰り返す。
     func waitUntilIdle() async {
+        await waitUntilPrepared()
         while let task = currentTask ?? lastCancelledTask {
             await task.value
             if lastCancelledTask == task { lastCancelledTask = nil }
@@ -481,6 +516,7 @@ final class CollectionCoverExtractor: ObservableObject {
         currentTask = nil
         isRunning = false
         runGeneration &+= 1
+        cancellationCount &+= 1
         if !inFlightItemIDs.isEmpty { inFlightItemIDs = [] }
         resolvingItemIDs.removeAll()
         // 作り直しの途中なら、残りは控えの行に残っている(外すのは抽出が終わってから)。次に ON になったとき・次の起動で拾う。
@@ -536,7 +572,7 @@ final class CollectionCoverExtractor: ObservableObject {
         // 控えのほうは本を解決せずにDBの値から作る(signature(forBookID:)参照)。
         let snapshot = layoutStore.shelfCoverSnapshot(forBookID: bookID)
         // ブックマークの解決と存在確認はボリュームへの問い合わせなので、メインスレッドでは行わない(2026-09-25 の監査。応答しない
-        // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。`existingURL` は FileIO の上から呼ぶための口。
+        // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。`existingURL` は FileSystem の上から呼ぶための口。
         let generationBeforeResolving = runGeneration
         // 手がかりは項目ごとの記録(窓口 C)。
         let anchors = await collectionStore.records.anchors(for: bookID)
@@ -547,12 +583,12 @@ final class CollectionCoverExtractor: ObservableObject {
         resolvingItemIDs.insert(itemID)
         // **期限つきで待つ**(2026-09-27 の監査): 抽出は 1 冊ずつなので、応答しない共有(止まった NFS・答えなくなった SMB)の本の
         // 確かめが戻らないと、アプリ全体の表紙の抽出がそこで止まった。期限を過ぎたら、その本はアクティブ化まで見送って次へ進む
-        // (確かめ自体は止まらないが、結果は捨てる。FileIO.withDeadline)。
+        // (確かめ自体は止まらないが、結果は捨てる。FileSystem.withDeadline)。
         let url: URL?
         var timedOut = false
         do {
-            url = try await FileIO.withDeadline(Self.resolutionLimit) {
-                await FileIO.perform {
+            url = try await FileSystem.withDeadline(Self.resolutionLimit) {
+                await FileSystem.run { _ in
                     CollectionStore.existingURL(fromBookmark: bookmarkData, recordedPath: bookID, volumeUUID: volumeUUID)
                 }
             }
@@ -606,7 +642,7 @@ final class CollectionCoverExtractor: ObservableObject {
             let currentBookmark = currentAnchors?.bookmarkData
             let currentVolumeUUID = currentAnchors?.fileNodeIdentifier?.volumeUUID
             if url != nil, snapshot.chosenImage == nil,
-               await FileIO.perform({
+               await FileSystem.run({ _ in
                    CollectionStore.existingURL(
                        fromBookmark: currentBookmark, recordedPath: currentBookID, volumeUUID: currentVolumeUUID)
                }) == nil {
@@ -682,6 +718,9 @@ final class CollectionCoverExtractor: ObservableObject {
     /// - Parameter prioritizes: 作り直す本を列の先頭へ入れる(本を名指しした知らせ ―― 利用者が表紙を選び直した)。bookID の無い知らせ
     ///   (レイアウトの読み込み・全削除・付け替え)の本は末尾へ(大量の本が先頭へ逆順に割り込まないように。コードレビュー)。
     private func handleLayoutChange(bookID: String?, prioritizes: Bool = true) {
+        // 分離の移行を待っている間は比べない(控えがまだ無い。移行の後に取る控えが、それまでの変更を含む ―― 以前は移行も控えも
+        // 作ったその場で済み、その前の変更は控えに入っていた)。
+        guard preparation == nil else { return }
         // bookID の無い知らせ(レイアウトの全削除・付け替え・読み込み)では、控えのある本を全部比べる(2026-09-22 の監査。以前は
         // 捨てていて、表紙の指定を全部消しても棚の表紙が古いままだった)。比べるのは DB の値だけで、ファイルには触らない。
         guard let bookID else {
@@ -906,23 +945,25 @@ final class CollectionCoverExtractor: ObservableObject {
     ///
     /// キーが`qooViewer.pref.`で始まらないのはmigrateCoverStorageIfNeededと同じ理由
     /// (環境設定の「初期設定に戻す」で消えると、移行がもう一度走ってしまう)。
-    private func migrateShelfCoverSeparationIfNeeded() {
-        let key = "qooViewer.collections.shelfCoverSeparation"
-        guard !(defaults.value(forKey: key) as Bool? ?? false) else { return }
-
-        var didSkip = false
+    ///
+    /// 絵を写すのはメインの外(2026-12-17 まではメインで同期に写していた ―― 計画 docs/plans/fs-commonization-plan-2026-12-17.md の
+    /// 表 2 の 6)。引き取る本ごとの候補(その本の登録の表紙)をメインで集め、写してから行を書き換える。
+    private func migrateShelfCoverSeparation() async {
+        let key = Self.shelfCoverSeparationKey
         let sourceStore = layoutStore.coverSourceStore
-        // 文書の窓口の例外(表紙の分離の一度きりの移行。メインで同期 ―― docs/06「文書の窓口」)。
-        let result = DocumentFolder.onMainThread { layoutStore.migrateCoverSeparation { [collectionStore, coverStore] bookID in
-            for item in collectionStore.items(forBookID: bookID) {
-                let source = coverStore.document(for: item.id)
-                if let storedName = try? sourceStore.storeCopy(of: source) {
-                    return storedName
-                }
-            }
+        let candidates = Dictionary(
+            (layoutStore.booksAwaitingShelfCoverSeparation() ?? []).map { bookID in
+                (bookID, collectionStore.items(forBookID: bookID).map { coverStore.document(for: $0.id) })
+            }, uniquingKeysWith: { first, _ in first })
+        let stored = await FileSystem.run { _ in
+            candidates.compactMapValues { sources in sources.lazy.compactMap { try? sourceStore.storeCopy(of: $0) }.first }
+        }
+        var didSkip = false
+        let result = layoutStore.migrateCoverSeparation { bookID in
+            if let storedName = stored[bookID] { return storedName }
             didSkip = true
             return nil
-        } }
+        }
         // 行のフェッチ・保存に失敗したときも済み印を立てない(LayoutStore.migrateCoverSeparationの
         // 戻り値のコメント参照)。
         if !didSkip, result.completed {
@@ -936,6 +977,9 @@ final class CollectionCoverExtractor: ObservableObject {
             )
         }
     }
+
+    /// 分離の移行の済み印。
+    private static let shelfCoverSeparationKey = "qooViewer.collections.shelfCoverSeparation"
 
     // MARK: - 保存の仕方が変わったときの一度きりの作り直し
 

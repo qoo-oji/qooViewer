@@ -134,7 +134,7 @@ protocol ArchiveReading {
 /// 網越しに読む reader(StackNest の参照ファイルの本)。
 ///
 /// ページは `pageData(at:priority:)` / `pageDataHoldingPermit(at:priority:)` で **async に**待つ(スレッドを塞がない)。
-/// 要求の同時数は `requestGate` が絞る(StackNestRequestGate の型コメント。以前はページごとに `FileIO` のスレッドを塞いで待ち、
+/// 要求の同時数は `requestGate` が絞る(StackNestRequestGate の型コメント。以前はページごとに `FileSystem` のスレッドを塞いで待ち、
 /// 頼まれた数だけスレッドが増えた)。`ArchiveReading` の同期の口は応答が返るまでその場で待つので、PageLoader(actor)からは呼ばない。
 /// `Sendable`(どのスレッドから呼んでもよい作り)であることを印の条件にする ―― ほかの reader は
 /// スレッドセーフでなく actor の中から出せない。

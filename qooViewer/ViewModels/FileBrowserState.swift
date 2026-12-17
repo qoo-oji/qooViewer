@@ -16,9 +16,9 @@ protocol FileBrowserListScrollReporting: AnyObject {
 /// 同じ形)。本を開いて「ウェルカム画面へ戻る」で帰ってきたときは、離れたときのフォルダ・選択・
 /// 戻る/進むの履歴のまま。
 ///
-/// ■ 一覧の読み込みは`FileIO`の上
+/// ■ 一覧の読み込みは`FileSystem`の上
 /// `DirectoryBrowser.listingAsync`(`Task.detached`)を流用しない。応答しない共有のフォルダを1つ
-/// 開いただけで協調プールが塞がり、アプリの async 処理が全部止まりうる(FileIOの型コメント)。
+/// 開いただけで協調プールが塞がり、アプリの async 処理が全部止まりうる(FileSystemの型コメント)。
 /// 速く移動したときに前のフォルダの結果が後から届くことがあるので、**世代番号で古い結果を捨てる**。
 ///
 /// ■ 選択・スクロール先は「パス」で持つ
@@ -82,7 +82,7 @@ final class FileBrowserState: ObservableObject {
     @Published private(set) var loadError: FileBrowserLoadError?
     @Published private(set) var isLoading = false
     /// 表示中のフォルダの中身を変えられるか(`access(W_OK)` と読み取り専用のボリューム。`FileOperationPreflight.checkWritable`)。読み込むたびに
-    /// 一緒に求める(FileIO の上)。**false の間、その中の項目のカット・ゴミ箱・すぐに削除・名前の変更は淡色**(`FileBrowserActions.canChange`。
+    /// 一緒に求める(FileSystem の上)。**false の間、その中の項目のカット・ゴミ箱・すぐに削除・名前の変更は淡色**(`FileBrowserActions.canChange`。
     /// 2026-10-04 の監査 FBA-11: 親に書けない項目の「すぐに削除…」が中身を全部消してから失敗していた)。「コンピュータ」では true
     /// (項目ごとの親は見ない ―― 断るのは入口とエンジン)。
     @Published private(set) var isCurrentFolderWritable = true
@@ -578,7 +578,7 @@ final class FileBrowserState: ObservableObject {
 
     // MARK: - 記号リンク・エイリアスの先(2026-09-29)
 
-    /// 一覧の記号リンク・エイリアスの先(鍵は `linkKey`: 項目の id と更新日時)。一覧を読んだ後に FileIO で解く(`resolveLinkTargets`。
+    /// 一覧の記号リンク・エイリアスの先(鍵は `linkKey`: 項目の id と更新日時)。一覧を読んだ後に FileSystem で解く(`resolveLinkTargets`。
     /// 触ってよい先だけ ―― `FileBrowserLinkResolver.backgroundTargetInfo`)。開く・新規タブ・コレクション・メタデータ・書き出し・展開・
     /// 「このアプリケーションで開く」・ドロップ先の判定が `effective(_:)` で**先の項目として**見る(Finder と同じ扱い。
     /// docs/15「記号リンクとエイリアスの先」)。解けていない(断られた・まだ)リンクは自分自身として扱われる。開くときは控えを使わず、
@@ -641,7 +641,7 @@ final class FileBrowserState: ObservableObject {
         let keys = Set(links.map(Self.linkKey(for:)))
         linkTargets = linkTargets.filter { keys.contains($0.key) }
         let mountTable = linkTargetMountTable()
-        // FileIO の閉包へ渡すので配列にする(lazy の列は閉包を抱える。レビュー 2026-09-29)。
+        // FileSystem の閉包へ渡すので配列にする(lazy の列は閉包を抱える。レビュー 2026-09-29)。
         let pending: [(key: String, url: URL)] = links.compactMap {
             let key = Self.linkKey(for: $0)
             guard !mountTable.isRemote($0.url) else { return nil }
@@ -651,7 +651,7 @@ final class FileBrowserState: ObservableObject {
         let folder = currentFolder
         let (protectedPrefixes, categoryPrefixes) = (linkTargetProtectedPrefixes, linkTargetCategoryPrefixes)
         linkTargetsTask = Task { [weak self] in
-            let resolved = await FileIO.perform { () -> [(key: String, target: FileBrowserLinkResolver.Target?)] in
+            let resolved = await FileSystem.run { (_: borrowing FileAccess) -> [(key: String, target: FileBrowserLinkResolver.Target?)] in
                 pending.map { item in
                     guard !Cancellation.isRequestedInCurrentScope else { return (item.key, nil) }
                     return (item.key, FileBrowserLinkResolver.backgroundTargetInfo(
@@ -1036,7 +1036,7 @@ final class FileBrowserState: ObservableObject {
     /// 今のフォルダを読み直す(選択は、残っている項目のぶんだけ保つ)。
     ///
     /// **同じフォルダを読んでいる最中なら重ねない**(読み終えてから 1 回だけ読み直す。2026-09-14 の 2 回目の監査 18)。
-    /// `loadTask?.cancel()` は FileIO の上の列挙を止められないので、以前はアクティブ化・ボリュームの着脱のたびに、応答しない共有の
+    /// `loadTask?.cancel()` は FileSystem の上の列挙を止められないので、以前はアクティブ化・ボリュームの着脱のたびに、応答しない共有の
     /// 列挙で塞がったスレッドが 1 本ずつ積もった。
     func reload() {
         if let inFlight = inFlightFolderID, inFlight == location.selectionKey {
@@ -1047,7 +1047,7 @@ final class FileBrowserState: ObservableObject {
         let mine = generation
         loadTask?.cancel()
         let folder = currentFolder
-        // 並べ替えも読み込みと一緒に FileIO の上で(2026-09-25 の監査)。`localizedStandardCompare` の比較は数万件で数百ミリ秒に
+        // 並べ替えも読み込みと一緒に FileSystem の上で(2026-09-25 の監査)。`localizedStandardCompare` の比較は数万件で数百ミリ秒に
         // なり、以前はメインで、アクティブ化・ホームへ戻る・FSEvents のたびに走っていた。読んでいる間に並びの設定が変わっていたら、
         // `apply` がメインで並べ直す。
         let sort = self.sort
@@ -1075,7 +1075,7 @@ final class FileBrowserState: ObservableObject {
             var isWritable = true
             if let folder {
                 do {
-                    let listed = try await FileIO.perform { () -> ([FileBrowserEntry], Bool) in
+                    let listed = try await FileSystem.run { (_: borrowing FileAccess) -> ([FileBrowserEntry], Bool) in
                         let read = try FileBrowserListing.entries(in: folder, includesHidden: includesHidden)
                         let entries = Self.sameEntries(read, as: previousSorted) ?? sort.sorted(read)
                         return (entries, (try? FileOperationPreflight.checkWritable(folder)) != nil)
@@ -1088,7 +1088,7 @@ final class FileBrowserState: ObservableObject {
                     outcome = .failure(FileBrowserLoadError.classify(error, folder: folder))
                 }
             } else {
-                outcome = .success(await FileIO.perform { sort.sorted(FileBrowserListing.volumeEntries(mountTable: .current())) })
+                outcome = .success(await FileSystem.run { _ in sort.sorted(FileBrowserListing.volumeEntries(mountTable: .current())) })
             }
             guard let self, self.generation == mine else { return }
             switch outcome {
@@ -1102,7 +1102,7 @@ final class FileBrowserState: ObservableObject {
                 // 表示していたフォルダが消えた(移動・削除・ボリュームを外した)。空の一覧に
                 // 「見つかりません」を出して止まるより、残っている祖先へ移るほうが次の操作に進める。
                 guard let folder else { return }
-                let ancestor = await FileIO.perform { FileBrowserListing.nearestExistingAncestor(of: folder) }
+                let ancestor = await FileSystem.run { _ in FileBrowserListing.nearestExistingAncestor(of: folder) }
                 guard self.generation == mine else { return }
                 self.move(to: Self.location(of: ancestor), selecting: nil)
             case .failure(let error):
@@ -1645,7 +1645,7 @@ final class FileBrowserState: ObservableObject {
     /// FSEvents はリンクを解いた実際のパスで知らせる(`/var/…` は `/private/var/…`)。表示中のフォルダを、書いたままの鍵と
     /// リンクを解いた鍵の両方で持つ(`/private` の有無・データ側の頭の違いは場所の鍵が同じとみなす)。
     /// ブロッキングしうる問い合わせ(リンクの解決)をするので、ネットワーク上のフォルダには使わない(そもそも見張らない)。
-    /// メインからは `resolvingLinks: false`(文字列だけで作れる書き方)で呼び、リンクを解いた書き方は `FileIO` の上で求める
+    /// メインからは `resolvingLinks: false`(文字列だけで作れる書き方)で呼び、リンクを解いた書き方は `FileSystem` の上で求める
     /// (`updateWatcher`。2026-10-11 の規約監査)。
     nonisolated static func watchedFolderSpellings(of folder: URL, resolvingLinks: Bool = true) -> Set<PlaceKey> {
         var spellings: Set<PlaceKey> = [PlaceKey(folder)]
@@ -1668,7 +1668,7 @@ final class FileBrowserState: ObservableObject {
             watchedFolderIDs = Self.watchedFolderSpellings(of: currentFolder, resolvingLinks: false)
             let folder = currentFolder
             Task { [weak self] in
-                let spellings = await FileIO.perform { Self.watchedFolderSpellings(of: folder) }
+                let spellings = await FileSystem.run { _ in Self.watchedFolderSpellings(of: folder) }
                 guard let self, self.isVisible, self.currentFolder == folder else { return }
                 self.watchedFolderIDs = spellings
             }

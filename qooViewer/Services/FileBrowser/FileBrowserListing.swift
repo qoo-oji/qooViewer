@@ -114,9 +114,9 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
     }
 }
 
-/// ファイルブラウザの一覧を読む(改善要望7 段階3)。**ブロッキングする処理なので必ず`FileIO`の上から呼ぶ**
+/// ファイルブラウザの一覧を読む(改善要望7 段階3)。**ブロッキングする処理なので必ず`FileSystem`の上から呼ぶ**
 /// (`DirectoryBrowser.listingAsync`は`Task.detached`で、応答しない共有で協調プールごと止まる ――
-/// FileIOの型コメント)。
+/// FileSystemの型コメント)。
 nonisolated enum FileBrowserListing {
     /// 列挙と一緒に先読みさせるキー。**ここに無いキーを後から読むと、1件ごとの往復になる**
     /// (qooLibrary 実測)。種類(`localizedTypeDescription`)だけは拡張子ごとに1回で済むので含めない。
@@ -234,7 +234,7 @@ nonisolated enum FileBrowserListing {
     /// 出すのは起動ボリューム(`/`)と`/Volumes/`直下のうち、Finderに出すもの(`MNT_DONTBROWSE`でない)
     /// だけ。`/System/Volumes/Data`やTime Machineのスナップショット、`-nobrowse`で付けたディスク
     /// イメージは出ない(Finderと同じ)。アンマウントできるか(`isUnmountable`)もここで決める(ローカルのボリュームには
-    /// 問い合わせるので、ほかと同じく **FileIO の上で呼ぶ**)。
+    /// 問い合わせるので、ほかと同じく **FileSystem の上で呼ぶ**)。
     static func volumeEntries(mountTable: MountTable) -> [FileBrowserEntry] {
         let volumeKind = UTType.volume.localizedDescription
         let entries: [FileBrowserEntry] = mountTable.entries.compactMap { mount in
@@ -294,7 +294,7 @@ nonisolated enum FileBrowserListing {
     }
 
     /// `url`から上へたどって、最初に実在するフォルダ。消えたフォルダを表示していたときの退避先。
-    /// ボリュームごと外れていれば nil(= コンピュータへ)。**ブロッキングするのでFileIOの上で。**
+    /// ボリュームごと外れていれば nil(= コンピュータへ)。**ブロッキングするのでFileSystemの上で。**
     static func nearestExistingAncestor(of url: URL, mountTable: MountTable = .current()) -> URL? {
         if mountTable.isOnAnUnmountedVolume(url) { return nil }
         var candidate = url.deletingLastPathComponent()

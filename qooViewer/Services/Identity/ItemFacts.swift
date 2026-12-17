@@ -9,7 +9,7 @@ import Foundation
 /// - `resolvingLinks(_:mayRead:)`: 記号リンクを 1 段ずつ解く。触れてよいかは呼び出し元が渡す(遠いボリュームの手前で止まるなど)。
 /// - `onDiskSpelling(_:)`: 名前の書き方(大小文字・Unicode の正規化)をディスクのものに揃える。
 ///
-/// **どれもブロッキングする**(呼び出し元が `FileIO` の上で呼ぶ。今までの読み手と同じ)。
+/// **どれもブロッキングする**(呼び出し元が `FileSystem` の上で呼ぶ。今までの読み手と同じ)。
 ///
 /// 2026-12-13 まで、ファイル番号を読む所が 4 つ(`FileNodeIdentifier.current`・`FileIdentity.of`・サムネイルの鍵・`StagedFileSource.key`)、
 /// リンクの解き方が 4 系統(`FileBrowserLinkResolver.walk`・`FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes`・`realpath`・
@@ -82,8 +82,8 @@ nonisolated struct ItemFacts: Sendable, Equatable {
     {
         var components = lexicalComponents(of: path.path(percentEncoded: false))
         // 返す URL は前身(`FileBrowserLinkResolver.walk`)と同じく `fileURLWithPath` で作る(在るフォルダなら末尾に `/` が付く。
-        // 呼び出し元は URL のまま比べる)。ここは FileIO の上なので、その stat はかまわない。
-        func current() -> URL { URL(fileURLWithPath: "/" + components.joined(separator: "/")) }  // qoo-allow: COD-35 FileIO の上でだけ呼ぶ。前身と同じ URL の形(在るフォルダは末尾に /)を返すため
+        // 呼び出し元は URL のまま比べる)。ここは FileSystem の上なので、その stat はかまわない。
+        func current() -> URL { URL(fileURLWithPath: "/" + components.joined(separator: "/")) }  // qoo-allow: COD-35 FileSystem の上でだけ呼ぶ。前身と同じ URL の形(在るフォルダは末尾に /)を返すため
         var hops = 0
         var index = 0
         while index < components.count {
@@ -119,7 +119,7 @@ nonisolated struct ItemFacts: Sendable, Equatable {
         let absolute = destination.hasPrefix("/")
             ? destination
             : link.deletingLastPathComponent().path(percentEncoded: false) + "/" + destination
-        return URL(fileURLWithPath: "/" + lexicalComponents(of: absolute).joined(separator: "/"))  // qoo-allow: COD-35 FileIO の上でだけ呼ぶ。前身と同じ URL の形を返すため
+        return URL(fileURLWithPath: "/" + lexicalComponents(of: absolute).joined(separator: "/"))  // qoo-allow: COD-35 FileSystem の上でだけ呼ぶ。前身と同じ URL の形を返すため
     }
 
     /// パスの段(`.`・`..` を字面で畳んだもの)。
@@ -138,7 +138,7 @@ nonisolated struct ItemFacts: Sendable, Equatable {
     // MARK: - ディスク上の綴り
 
     /// 実体のパス(自動登録フォルダが持つパス。2026-12-17 に `CollectionStore.AutoFolder.canonicalBlocking` の中身を移した)。
-    /// **ブロッキングする**ので `FileIO` の上で。記号リンクを途中の段も解き、名前の書き方(大小文字・Unicode の正規化)をディスクのものに
+    /// **ブロッキングする**ので `FileSystem` の上で。記号リンクを途中の段も解き、名前の書き方(大小文字・Unicode の正規化)をディスクのものに
     /// 揃える。**ネットワークのボリュームの段には触らない**: リンクを辿る途中で着いたら、そこまで解いたパスにして、そこから先は渡したまま
     /// (共有のボリュームを指すリンクの下は共有のボリュームのパスになる。応答しない共有で止まらない)。綴りを直すのもローカルの上だけ。
     /// 辿れないリンク(ループ・読めない)は、渡したままにする。

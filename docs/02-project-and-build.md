@@ -238,7 +238,7 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 
 | suite | 見るもの |
 | --- | --- |
-| `FileIOTests` | ブロッキング I/O の窓口 ―― **協調スレッドプールをコア数ぶん塞いでも走り出すこと**(測定はプールの外で)、期限で待つのをやめること(本体は止めない)、タスクの取り消しと中止ボタンの旗が借りたスレッドの上で見えること |
+| `FileSystemRunTests` | ブロッキング I/O の窓口 ―― **協調スレッドプールをコア数ぶん塞いでも走り出すこと**(測定はプールの外で)、期限で待つのをやめること(本体は止めない)、タスクの取り消しと中止ボタンの旗が借りたスレッドの上で見えること |
 | `MountTableTests` | マウント表の最長一致(まだ無いパスも `/` へ後退しない)、外れたボリュームの判定、接頭辞が同じだけの隣を配下とみなさないこと |
 | `FileNameValidationTests` | 断る名前(`/`・`.`・`..`・NUL・NFD 後 255 単位)と断らない名前、Finder と同じ `name 2.ext`(既存の数字を解釈しない・大小文字と正規化を畳む)、新規フォルダの名前が表示言語に従うこと |
 | `FileOperationServiceTests` / `MoveVerificationTests` | 起動ボリュームの上で ―― 同一ボリュームの移動が i ノードを変えない、クローン、EXCL と縮退経路が上書きしない、自分の中へ運ばない、パス長、衝突 4 方針と「以降すべてに適用」、部分失敗の受領書、実コピーの進捗、**置き換えの最中に中止すると元が戻る**、ゴミ箱と戻す(擬似ゴミ箱)、完全削除、元が運ぶ間に変わったかの規則 |
@@ -315,7 +315,7 @@ attach の最初に外します)。テストは `qooViewerTests/Support/Disposab
 **保存データの失敗・シークレットフォルダ**もテストから起こせます(2026-12-17)。行の窓口は `InMemoryLibrary(faults:)`
 (`RecordFaults`: 表の名前ごとの取得の失敗・保存の失敗)で読めない回と保存の失敗を起こします(例は `qooViewerTests/RecordsFaultTests.swift`)。
 本を開かずに書く所のシークレットフォルダの判定は `Recording.$secretFoldersForTesting` でテスト自身の一覧を渡します(読むのは
-`SecretFolderStore.currentAppWideMatcher` だけ。FileIO の中では TaskLocal が届かないので、判定する所は入る前に写しを取る)。
+`SecretFolderStore.currentAppWideMatcher` だけ。FileSystem の中では TaskLocal が届かないので、判定する所は入る前に写しを取る)。
 一覧の変わったことの知らせはストアごとの `SecretFolderStore.changes`(アプリの一覧は `.default`、テストのストアは自分のもの)で、
 見張る側(`AppState`・`BookLayoutEditorViewModel`・`SmartLibraryCatalog`・`MetadataGenerator`)は引数で受けた先だけを見ます。
 
@@ -531,7 +531,7 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 
 | ワークフロー | ランナー | 内容 |
 |---|---|---|
-| `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本へ書かなくなること(`state` の `isRecorded`。2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`DocumentFolder.onMainThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
+| `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本へ書かなくなること(`state` の `isRecorded`。2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`FileSystem.onCurrentThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
 | `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**公開プレビュー・arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない。資源アクセス台帳は 2026-12-17 に CI から外した(手元の `scripts/ledger/local.sh`。[16-resource-ledger.md](16-resource-ledger.md)) |
 | `.github/workflows/build.yml`(`macos15` ジョブ) | `macos-15` + Xcode 26.3(`DEVELOPER_DIR` で固定) | 2026-12-16 追加。Debug を組み(警告はエラーにしない)、テストを **1 本ずつ**実行し、15 秒起動と制御口の確かめを通す。台帳は作らない |
 | `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、CLAUDE.md の決まりのうち grep で判定できる禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint。`docs/` のリンク切れ(`check-docs-links.sh`)は手元の `check-all.sh` だけが確かめ、CI では飛ばす(環境変数 `CI`。2026-12-17、依頼者の判断 ―― CI に文書の検査を置かない) |

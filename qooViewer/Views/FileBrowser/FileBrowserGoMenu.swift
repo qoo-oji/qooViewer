@@ -220,7 +220,7 @@ struct FileBrowserGoToFolderSheet: View {
         let endsWithSlash = typed.hasSuffix("/")
         let parent = endsWithSlash ? target : target.deletingLastPathComponent()
         let prefix = endsWithSlash ? "" : target.lastPathComponent
-        let found = await FileIO.perform { () -> [URL] in
+        let found = await FileSystem.run { (_: borrowing FileAccess) -> [URL] in
             guard !DirectoryProbe.isPrivacyProtected(parent), !MountTable.current().isRemote(parent) else { return [] }
             guard let names = try? FileManager.default.contentsOfDirectory(
                 at: parent, includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey], options: [.skipsHiddenFiles]
@@ -249,7 +249,7 @@ struct FileBrowserGoToFolderSheet: View {
         checkTask = Task {
             // 移る先は**ディスク上の名前の書き方**に直す(2026-10-10。大小文字・正規化が違う書き方のままだと、同じフォルダの
             // ツリーの行と別物になる ―― `FileBrowserListing.onDiskSpelling` のコメント)。
-            let folder = await FileIO.perform { () -> URL? in
+            let folder = await FileSystem.run { (_: borrowing FileAccess) -> URL? in
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory), isDirectory.boolValue
                 else { return nil }

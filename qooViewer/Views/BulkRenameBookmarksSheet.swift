@@ -447,7 +447,7 @@ struct BulkRenameBookmarksSheet: View {
         }
         // ユーザー要望: ここで作成するブックマークにもファイルノード識別子を記録したい
         // (BookmarkDetailPane.addBookmark(atPageIndex:)と同じ理由・同じ解決手段)。解決はメインの外で
-        // (FileIO。2026-10-11 の規約監査 ―― 以前はここだけメインで同期に解いていた。BookmarkDetailPane の側は
+        // (FileSystem。2026-10-11 の規約監査 ―― 以前はここだけメインで同期に解いていた。BookmarkDetailPane の側は
         // 2026-10-06 に移してあった)。DB を読む部分だけをここで済ませ、Sendable な値だけを渡す。
         //
         // 解決には期限を付け、過ぎたら識別子なしで作る(以前もそうだったように、識別子は無くてよい)。待っている間に本が移ったら、
@@ -459,8 +459,8 @@ struct BulkRenameBookmarksSheet: View {
             let anchors = await records.anchors(for: bookID)
             let bookmarkData = anchors?.bookmarkData
             let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
-            let lookup = try? await FileIO.withDeadline(StoredBookLocator.limit) {
-                await FileIO.perform { () -> FileNodeIdentifier? in
+            let lookup = try? await FileSystem.withDeadline(StoredBookLocator.limit) {
+                await FileSystem.run { (_: borrowing FileAccess) -> FileNodeIdentifier? in
                     guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: bookID, volumeUUID: volumeUUID) else {
                         return nil
                     }

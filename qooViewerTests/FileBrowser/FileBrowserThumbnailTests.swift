@@ -80,7 +80,7 @@ struct FileBrowserThumbnailTests {
     func applicationIcon() async throws {
         // 実在するアプリ(システムに必ずある Finder)。**描くだけで、何も書かない。**
         let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true)
-        let pixels = try #require(await FileIO.perform { FileBrowserSystemIcon.render(at: finder, pixelSize: 64) })
+        let pixels = try #require(await FileSystem.run { _ in FileBrowserSystemIcon.render(at: finder, pixelSize: 64) })
         #expect(pixels.width == 64 && pixels.height == 64)
         let appEntry = FileBrowserEntry(
             url: finder, displayName: "Finder", isDirectory: true, isPackage: true, isSymbolicLink: false, isVolume: false,
@@ -284,7 +284,7 @@ struct FileBrowserThumbnailTests {
             at: link, withDestinationURL: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true)
         )
         let mountTable = MountTable.current()
-        let outcome = await FileIO.perform {
+        let outcome = await FileSystem.run { _ in
             FileBrowserSystemIcon.renderAlias(at: link, currentFolder: folder, mountTable: mountTable, pixelSize: 64, protectedPrefixes: [])
         }
         guard case .made(let pixels) = outcome else {
@@ -299,7 +299,7 @@ struct FileBrowserThumbnailTests {
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
-        let refused = await FileIO.perform {
+        let refused = await FileSystem.run { _ in
             FileBrowserSystemIcon.renderAlias(at: toShare, currentFolder: folder, mountTable: remoteTable, pixelSize: 64, protectedPrefixes: [])
         }
         guard case .refused = refused else {
@@ -391,7 +391,7 @@ struct FileBrowserThumbnailTests {
         let results = await [first, second]
         #expect(results.allSatisfy { $0 == nil })
         #expect(provider.aliasResolutionCount == 1)
-        // 断られたことを覚えているので、頼み直しても FileIO へは行かない。
+        // 断られたことを覚えているので、頼み直しても FileSystem へは行かない。
         #expect(await provider.thumbnail(for: goneEntry, kind: .alias, pixelSize: 128, currentFolder: links) == nil)
         #expect(provider.aliasResolutionCount == 1)
         // ボリュームの着脱(の代わりに、その口)で忘れ、解き直す。
@@ -409,7 +409,7 @@ struct FileBrowserThumbnailTests {
         #expect(await provider.thumbnail(for: loopEntry, kind: .alias, pixelSize: 128, currentFolder: links) == nil)
         #expect(provider.aliasResolutionCount == 4)
 
-        // 取り消されたセルは待たずに nil で戻り、誰も待たなくなった頼みは FileIO へ渡さない。
+        // 取り消されたセルは待たずに nil で戻り、誰も待たなくなった頼みは FileSystem へ渡さない。
         let task = Task { await provider.thumbnail(for: goneEntry, kind: .alias, pixelSize: 128, currentFolder: links) }
         task.cancel()
         #expect(await task.value == nil)
@@ -893,7 +893,7 @@ struct FileBrowserThumbnailTests {
 
     @Test("追い出されたファイルを落としてこない方針は、読み取りの間だけこのスレッドに掛かり、終わると元へ戻る")
     func datalessPolicyIsScopedToTheRead() async {
-        let observed = await FileIO.perform { () -> (before: Int32, inside: Int32, after: Int32) in
+        let observed = await FileSystem.run { (_: borrowing FileAccess) -> (before: Int32, inside: Int32, after: Int32) in
             let before = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
             let inside = DatalessFiles.withoutDownloading {
                 getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)

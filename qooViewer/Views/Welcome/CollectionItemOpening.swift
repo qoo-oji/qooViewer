@@ -9,13 +9,13 @@ import Observation
 /// `CollectionStore.location(for:)` でもう一度解決していた。眠っている・応答しない NAS の本をダブルクリックすると、
 /// SMB のタイムアウト(約 30 秒)まで回転カーソルのままアプリ全体が固まり、そのあいだ何の表示も無かった。
 /// スマートライブラリ(`SmartLibraryPane.withResolvedURL`)と一覧の並びの「次の本へ」(`AppState.openInSequence`)は
-/// すでに `FileIO` の上で確かめているので、同じ形にそろえる。
+/// すでに `FileSystem` の上で確かめているので、同じ形にそろえる。
 ///
 /// ■ 期限
 /// 利用者が自分で開いた本なので、「次の本へ」の 5 秒(`AppState.sequenceProbeLimit`)よりずっと長く待つ ―― 眠っていた
 /// 共有へ繋ぎに行くのは数秒〜十数秒かかり、繋がらなければ macOS が 30 秒ほどで自分のダイアログを出して解決が失敗する
 /// (そのときは従来どおり「本が見つかりません」)。期限はそれより先の、返ってこない場合(NFS の hard マウントなど)だけの
-/// 歯止めで、過ぎたら鳴らして待つのをやめる(I/O 自体は止まらない。FileIO.withDeadline)。
+/// 歯止めで、過ぎたら鳴らして待つのをやめる(I/O 自体は止まらない。FileSystem.withDeadline)。
 nonisolated enum CollectionItemOpenProbe {
     /// 確かめの材料。SwiftData のモデルはアクターを跨げないので、メインにいるうちに値へ写し取る
     /// (`BookLocationResolver.Probe` と同じ理由)。
@@ -58,8 +58,8 @@ nonisolated enum CollectionItemOpenProbe {
 
     static func resolve(_ material: Material) async -> Outcome {
         do {
-            return try await FileIO.withDeadline(limit) {
-                await FileIO.perform { () -> Outcome in
+            return try await FileSystem.withDeadline(limit) {
+                await FileSystem.run { (_: borrowing FileAccess) -> Outcome in
                     if let url = CollectionStore.existingURL(
                         fromBookmark: material.bookmark, recordedPath: material.recordedPath, volumeUUID: material.volumeUUID,
                         purpose: .userOpen) {
@@ -97,7 +97,7 @@ final class CollectionItemOpenTracker {
     private(set) var resolvingItemID: UUID?
     @ObservationIgnored private var currentToken: UUID?
 
-    /// 回転表示を出すまでの待ち。**時限は `DispatchQueue`**(協調スレッドプールが塞がると `Task.sleep` は発火しない ―― FileIO.swift の
+    /// 回転表示を出すまでの待ち。**時限は `DispatchQueue`**(協調スレッドプールが塞がると `Task.sleep` は発火しない ―― FileSystem.swift の
     /// 型コメントの実測。2026-10-06 の応答性の点検 R7-2)。
     private static let indicatorDelay: TimeInterval = 0.25
 

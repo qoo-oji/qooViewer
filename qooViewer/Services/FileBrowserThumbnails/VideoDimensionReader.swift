@@ -31,7 +31,7 @@ nonisolated enum VideoDimensionReader {
     /// 先頭を読んで形式を見分け、表示の縦横を取り出す。
     @concurrent static func probe(_ url: URL) async -> Probe {
         // 署名とヘッダは同じ読み取りの中で(ファイルを開くのは 1 回)。
-        let header = await FileIO.perform { () -> Probe in
+        let header = await FileSystem.run { (_: borrowing FileAccess) -> Probe in
             guard let container = MediaContainerSniffer.sniff(fileAt: url) else { return Probe(container: nil, displaySize: nil) }
             switch container {
             case .matroska:
@@ -60,8 +60,8 @@ nonisolated enum VideoDimensionReader {
             options[AVURLAssetOverrideMIMETypeKey] = "video/mp4"
         }
         let box = OptionsBox(options: options)
-        let size = try? await FileIO.withDeadline(.seconds(timeoutSeconds)) { () -> CGSize? in
-            // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileIO は要らない。
+        let size = try? await FileSystem.withDeadline(.seconds(timeoutSeconds)) { () -> CGSize? in
+            // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileSystem は要らない。
             let asset = AVURLAsset(url: url, options: box.options)
             guard let track = try? await asset.loadTracks(withMediaType: .video).first,
                   let (natural, transform, descriptions) = try? await track.load(.naturalSize, .preferredTransform, .formatDescriptions)

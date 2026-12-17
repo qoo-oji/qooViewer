@@ -2296,9 +2296,8 @@ private struct BookmarkDetailPane: View {
             let anchors = await records.anchors(for: targetBookID)
             let bookmarkData = anchors?.bookmarkData
             let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
-            // FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-            let fileNodeIdentifier = await FileIO.perform {
-                () -> FileNodeIdentifier? in
+            // FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
+            let fileNodeIdentifier = await FileSystem.run { (_: borrowing FileAccess) -> FileNodeIdentifier? in
                 guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: targetBookID, volumeUUID: volumeUUID) else {
                     return nil
                 }

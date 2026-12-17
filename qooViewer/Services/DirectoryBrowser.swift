@@ -130,12 +130,12 @@ nonisolated enum DirectoryBrowser {
         return Listing(entries: sortedEntries(entries, sort: sort), containsImageFile: containsImageFile)
     }
 
-    /// 一覧を読む。**`Task.detached` ではなく FileIO で**(2026-09-27 の監査): 読むのはブロッキングする I/O で、応答しない共有の
+    /// 一覧を読む。**`Task.detached` ではなく FileSystem で**(2026-09-27 の監査): 読むのはブロッキングする I/O で、応答しない共有の
     /// フォルダでは 30 秒(NFS の hard マウントでは無限に)戻らない。協調スレッドプールのスレッドを塞ぐと、アプリをアクティブにする
     /// たび・ボリュームを着脱するたびの読み直しが 1 本ずつ積み上がり、ページのデコードを含むすべての async 処理が止まりうる
-    /// (FileIO の型コメント)。
+    /// (FileSystem の型コメント)。
     static func listingAsync(in directory: URL, sort: FolderBrowserSort) async throws -> Listing {
-        try await FileIO.perform {
+        try await FileSystem.run { _ in
             try listing(in: directory, sort: sort)
         }
     }
@@ -227,7 +227,7 @@ nonisolated enum DirectoryBrowser {
     /// ために画像だけのフォルダを最後まで読むが、この関数はSidePanelView.moveAndShowImages
     /// (戻る/進む/1階層上)が移るたびに呼ぶ。数千枚の画像があるフォルダをネットワークボリューム上で
     /// 全走査すると秒単位で待たされる(監査で検出。当時はメインで同期に呼んでいてUIが固まった ――
-    /// 2026-10-04 から FileIO の上で呼ぶ)。ここは画像が1枚見つかった時点で打ち切る。
+    /// 2026-10-04 から FileSystem の上で呼ぶ)。ここは画像が1枚見つかった時点で打ち切る。
     static func directlyContainsImageFile(_ directory: URL) -> Bool {
         guard let enumerator = FileManager.default.enumerator(
             at: directory,
@@ -283,13 +283,13 @@ nonisolated enum DirectoryBrowser {
     }
 
     static func mountedVolumeEntriesAsync(sort: FolderBrowserSort) async -> [Entry] {
-        // FileIO で(listingAsync のコメント。ボリュームの属性の読みも、応答しない共有では戻らない)。
-        await FileIO.perform(qos: .utility) {
+        // FileSystem で(listingAsync のコメント。ボリュームの属性の読みも、応答しない共有では戻らない)。
+        await FileSystem.run(urgency: .soon) { _ in
             mountedVolumeEntries(sort: sort)
         }
     }
 
-    /// マウント中のボリュームのURL一覧(ボリュームの一覧を作る `mountedVolumeEntries` だけが使う。FileIO の上で)。
+    /// マウント中のボリュームのURL一覧(ボリュームの一覧を作る `mountedVolumeEntries` だけが使う。FileSystem の上で)。
     private static func mountedVolumeURLs() -> [URL] {
         FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: [.volumeNameKey],

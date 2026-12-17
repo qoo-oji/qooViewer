@@ -329,7 +329,7 @@ final class FolderAccessStore: ObservableObject {
     ///
     /// - いま一覧にあるフォルダ(開いているもの)は解決し直さずにそのまま使う(2026-09-23 の 3 回目の監査の中 10 ―― 以前の
     ///   `reload(reusingOpenedFolders:)`)。外れたボリュームの上のものだけ閉じて一覧から外す(マウント表を読むだけ)。
-    /// - まだ開いていないブックマークのうち、ネットワークボリュームの上のものは 1 件ずつ `FileIO` の上で解決し、済んだものから開いて
+    /// - まだ開いていないブックマークのうち、ネットワークボリュームの上のものは 1 件ずつ `FileSystem` の上で解決し、済んだものから開いて
     ///   一覧へ足す。1 件ずつ別に待つので、応答しない共有の許可が 1 つあっても、ほかのフォルダの許可は遅れない。ローカルのものは
     ///   その場で解決する(下のループのコメント)。
     ///
@@ -337,7 +337,7 @@ final class FolderAccessStore: ObservableObject {
     /// そのフォルダは一覧に無い(`isPathCovered` は false)。**先に「ある」と答えてはいけない**: 許可済みの配下なのに見えない
     /// パスを「無い」と言い切る判定(BookExistenceProbe)が、スコープを開く前の `fileExists` の失敗を「消えた」と読んで保存データを
     /// 消しうる。答えが変わるのを待ちたい所は `waitForPendingResolutions(covering:)` を、やり直したい所は `accessGained` を使う。
-    /// 解決している最中の FileIO の仕事(ブックマークごと。`reloadInBackground` が同じブックマークで重ねて始めないため)と、
+    /// 解決している最中の FileSystem の仕事(ブックマークごと。`reloadInBackground` が同じブックマークで重ねて始めないため)と、
     /// それを始めた回(`resolutionGeneration`)。
     private var inFlightResolutions: [Data: (generation: Int, task: Task<Entry?, Never>, startedAt: ContinuousClock.Instant)] = [:]
 
@@ -379,7 +379,7 @@ final class FolderAccessStore: ObservableObject {
             }
             let key = path
             // 同じブックマークの解決がまだ走っていれば、新しく始めずにその答えを待つ(2026-10-25 のリークの点検)。以前は知らせの
-            // たびに前の待ちを捨てて解決し直し、応答しない共有の上の許可があると、ボリュームの着脱の知らせごとに FileIO の糸を
+            // たびに前の待ちを捨てて解決し直し、応答しない共有の上の許可があると、ボリュームの着脱の知らせごとに FileSystem の糸を
             // 1 本ずつ SMB の期限(約 30 秒。hard NFS なら戻らない)まで塞いだ。
             let resolution = backgroundResolution(of: data, generation: generation)
             pendingResolutions[key] = Task { [weak self] in
@@ -404,7 +404,7 @@ final class FolderAccessStore: ObservableObject {
         }
     }
 
-    /// `data` を FileIO の上で解決する仕事。同じブックマークの解決がまだ走っていればそれを返す(`inFlightResolutions`)。
+    /// `data` を FileSystem の上で解決する仕事。同じブックマークの解決がまだ走っていればそれを返す(`inFlightResolutions`)。
     ///
     /// 使い回すのは始めてから `resolutionReuseWindow` までのものだけ(レビューで指摘)。それより長く戻らない解決は、止まった共有の
     /// 上で SMB の期限を待っているか、hard NFS で戻らないもの ―― 繋ぎ直した後の知らせでもそれを待ち続けると、直った共有の許可が
@@ -416,7 +416,7 @@ final class FolderAccessStore: ObservableObject {
         }
         // 起動時・ボリュームの知らせで裏で解決するので、繋ぎに行かない(BookmarkResolution)。
         // 名前(Entry.displayName)も同じ糸の上で求める(ネットワークの上では問い合わせない ―― Entry のコメント)。
-        let task = Task<Entry?, Never> { await FileIO.perform { BookmarkResolution.resolve(data).map { Entry(url: $0) } } }
+        let task = Task<Entry?, Never> { await FileSystem.run { _ in BookmarkResolution.resolve(data).map { Entry(url: $0) } } }
         inFlightResolutions[data] = (generation, task, now)
         return (generation, task)
     }
@@ -443,7 +443,7 @@ final class FolderAccessStore: ObservableObject {
 
     /// 裏の解決がまだ済んでいない許可のうち、`url` を覆いうるもの(`url` の祖先を指すもの)を待つ。
     /// 無ければすぐ戻る。**解決は止められない**(応答しない共有では SMB のタイムアウトまで戻らない)ので、利用者の操作の
-    /// 途中で待つ所は `FileIO.withDeadline` で包むこと。
+    /// 途中で待つ所は `FileSystem.withDeadline` で包むこと。
     ///
     /// 起動直後に「同じフォルダの本」を開こうとした・フォルダの許可を確かめた、というときに、裏の解決がまだ済んでいない
     /// だけのフォルダを「許可が無い」としてパネルを出さないために使う(AppState.ensureAccess)。

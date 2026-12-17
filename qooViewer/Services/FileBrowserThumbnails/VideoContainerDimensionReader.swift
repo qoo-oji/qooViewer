@@ -29,7 +29,7 @@ nonisolated enum VideoContainerDimensionReader {
     /// 読む上限。ヘッダはふつう先頭の数 KB にある。
     static let maxScanBytes = 1024 * 1024
 
-    /// 映像の表示の縦横。対象外の形式・読めない・壊れている、のどれでも nil。**ブロッキングするので FileIO の上で呼ぶ。**
+    /// 映像の表示の縦横。対象外の形式・読めない・壊れている、のどれでも nil。**ブロッキングするので FileSystem の上で呼ぶ。**
     static func displaySize(of url: URL, container: MediaContainer, maxScanBytes: Int = maxScanBytes) -> CGSize? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }

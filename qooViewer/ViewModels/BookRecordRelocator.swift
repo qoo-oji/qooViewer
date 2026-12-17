@@ -105,8 +105,8 @@ final class BookRecordRelocator {
 
     /// 付け替えの計画を作る(手がかりの取り直しはファイルに触るので、メインアクターの外で)。
     private static func makePlan(knownBookIDs: Set<String>, change: FileSystemChange) async -> BookRelocationPlan {
-        // 手がかりの取り直しはボリュームに触るので FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-        await FileIO.perform(qos: .utility) {
+        // 手がかりの取り直しはボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
+        await FileSystem.run(urgency: .soon) { _ in
             BookRelocationPlan.make(knownBookIDs: knownBookIDs, change: change)
         }
     }

@@ -19,13 +19,13 @@ struct StackNestPageLoaderTests {
         let gate = fixture.holdPage(0)
         defer { gate.open() }
         let display = Task { await loader.pageImage(at: 0) }
-        // 要求が見立てに届く(= 読み出しが始まった)まで待つ。待つのは FileIO の上で(協調スレッドを塞がない)。
-        #expect(await FileIO.perform { gate.waitForArrival() })
+        // 要求が見立てに届く(= 読み出しが始まった)まで待つ。待つのは FileSystem の上で(協調スレッドを塞がない)。
+        #expect(await FileSystem.run { _ in gate.waitForArrival() })
         // 応答を止めたまま、同じ actor へ別の用事を頼む。actor が網越しの読み出しで塞がっていれば、ここで時間切れになる。
         // 時間切れでも、止めた読み出しを流して片付けてから(フィクスチャを閉じた後で通信が走らないよう)結果を見る。
         var actorBlocked = false
         do {
-            try await FileIO.withDeadline(.seconds(2)) {
+            try await FileSystem.withDeadline(.seconds(2)) {
                 await loader.setImageCacheLimit(bytes: 64 * 1024 * 1024)
             }
         } catch {
@@ -49,13 +49,13 @@ struct StackNestPageLoaderTests {
         defer { gates.forEach { $0.open() } }
         let stalled = [Task { await loader.pageImage(at: 0) }, Task { await loader.pageImage(at: 1) }]
         // 止めた要求が届くのを待つ(枠を取ってから取りに行く作りでは、枠が 1 の機で 2 件目は届かないので、届かなくても進む)。
-        _ = await FileIO.perform { gates[0].waitForArrival(timeout: 2) }
-        _ = await FileIO.perform { gates[1].waitForArrival(timeout: 2) }
+        _ = await FileSystem.run { _ in gates[0].waitForArrival(timeout: 2) }
+        _ = await FileSystem.run { _ in gates[1].waitForArrival(timeout: 2) }
         // 2 番は止めていない。枠を握ったまま網越しに待つ作りなら、2 つの枠が 0 番・1 番に握られていてここで時間切れになる。
         let third = Task { await loader.pageImage(at: 2).flatMap { PageColorReader.number(in: $0) } }
         var waitedForSlot = false
         do {
-            _ = try await FileIO.withDeadline(.seconds(3)) { await third.value }
+            _ = try await FileSystem.withDeadline(.seconds(3)) { await third.value }
         } catch {
             waitedForSlot = true
         }
@@ -80,7 +80,7 @@ struct StackNestPageLoaderTests {
         let gate = fixture.holdPage(0)
         defer { gate.open() }
         await loader.prefetch(around: 0, radius: 2)
-        #expect(await FileIO.perform { gate.waitForArrival() })
+        #expect(await FileSystem.run { _ in gate.waitForArrival() })
         #expect(await Self.waitUntil { await loader.decodeWaiterCountsForTesting.prefetch == 2 })
         // 0 番はまだ取り寄せの最中(枠待ちの列にいない)。ここへ表示要求が合流する。
         #expect(await loader.cancellableInFlightCountForTesting == 3)
@@ -295,7 +295,7 @@ struct StackNestPageLoaderTests {
         var waited = false
         let display = Task { await loader.pageImage(at: 7).flatMap { PageColorReader.number(in: $0) } }
         do {
-            _ = try await FileIO.withDeadline(.seconds(3)) { await display.value }
+            _ = try await FileSystem.withDeadline(.seconds(3)) { await display.value }
         } catch {
             waited = true
         }

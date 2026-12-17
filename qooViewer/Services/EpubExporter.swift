@@ -303,7 +303,7 @@ nonisolated enum EpubExporter {
         let navXML = makeNavDocument(title: bookTitle, tocEntries: tocEntries, fallbackHref: firstPageHref)
 
         do {
-            // zip の作成と書き込みは FileIO の上で(ExportArchiveWriter。2026-10-11 の規約監査)。
+            // zip の作成と書き込みは FileSystem の上で(ExportArchiveWriter。2026-10-11 の規約監査)。
             let archive = try await ExportArchiveWriter.create(at: destinationURL)
 
             // mimetypeファイルはEPUB仕様上、zip内の最初のエントリかつ無圧縮(格納)である必要がある。
@@ -397,7 +397,7 @@ nonisolated enum EpubExporter {
                 originalResolution: representativeResolution(of: pageResolutions)
             )
             try await addEntry(to: archive, path: "OEBPS/package.opf", data: Data(opfXML.utf8), compressed: true)
-            // 閉じる(最後の吐き出しと fclose)のも FileIO の上で(ExportArchiveWriter.close)。
+            // 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ExportArchiveWriter.close)。
             await archive.close()
         } catch let error as EpubExportError {
             throw error

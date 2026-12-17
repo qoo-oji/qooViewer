@@ -24,7 +24,7 @@
 | フォルダのアクセス権 | UserDefaults(`qooViewer.grantedFolderBookmarks`) | `FolderAccessStore` | 全削除でも残す。**保存データの書き出しには入らない**(書き出した端末でしか意味を持たないブックマーク) |
 | 最後に開いていた本 | UserDefaults(`qooViewer.lastActiveBookPath`)+ ブックマークは項目の記録(札 `.lastBook`。2026-12-13 まではブックマークだけを `qooViewer.lastActiveBookBookmark` に持っていた ―― 次に記録するまで読む) | `LastActiveBookStore` | 1件。パスは移動に付いていく(`relocate(using:)`) |
 | キー・マウスの割り当て | UserDefaults(JSON、`*.v1` キー) | `KeyBindingStore` | 保存データの書き出しに入る(2026-09-23。環境設定と同じカテゴリ) |
-| メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする。保存は FileIO の上で 1 つずつ、そのときの最新の中身だけ(段 11 までの corpus.json と同じ形。段 8 ―― 以前はメインで同期に書いていた) |
+| メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする。保存は FileSystem の上で 1 つずつ、そのときの最新の中身だけ(段 11 までの corpus.json と同じ形。段 8 ―― 以前はメインで同期に書いていた) |
 | シークレットフォルダ | UserDefaults(`qooViewer.secretFolders`、パスの配列。移行の印 `qooViewer.secretFolders.didMigrateLegacy` / 知らせの印 `…migrationNoticePending`) | `SecretFolderStore` | **`qooViewer.pref.*` には置かない**(「初期設定に戻す」で黙って消えると記録が再開する)。保存データの書き出しには「環境設定」のカテゴリと一緒に入る(取り込みは足すだけ。→ [08](08-export-and-import.md#シークレットフォルダformatversion-7)) |
 | メタデータの下書き(ロックしていない値) | Application Support/qooMeta/drafts.json | `MetadataDraftStore` | 移行のときだけ読む。読めなかったファイルは隣に `drafts.unreadable-<日時>.json` の写しを残し(同じ中身の写しがあれば足さない)、元のファイルも残す(2026-12-16、段 10 ―― 規則の settings.json と同じ形。以前は写しへ移して元を無くしていた) |
 | スマートライブラリ(対象フォルダ・スマートコレクション・ピン留め) | UserDefaults(JSON、`qooViewer.smartLibrary.store`) | `SmartLibraryStore` | 保存データの書き出しに入る(2026-09-23。対象フォルダはパスだけ)。読めなかった JSON は鍵の名前に `.unreadable-<日時>` を付けた鍵へ写してから空で始める(2026-12-16、段 9 の I13 → 「UserDefaults のストア」) |
@@ -140,9 +140,10 @@
 - 口は操作ごとに 1 つ: `read`・`write`(原子的。`creatingFolders`)・`remove`・`removeAll`・`create`・`exists`・`entries`・`move`・
   `keepAside`(読めない文書の写し `<名前>.unreadable-<日時>.<拡張子>`、同じ中身なら足さない)・`setModified`・`touchIfStale`(1 時間より
   古いときだけ日時を今に)・`totalBytes`・`trim`(上限を超えたら古いものから 8 割まで)・`imageSource`・`saveLatest`(同じ文書の保存は
-  走っている間の最後の頼みにまとめて FileIO の上で書く)・`subfolder`。
-- 口は同期で、**FileIO の中から呼ぶ**。例外は、どれも以前からメインで同期だった 4 つ: 起動時のメインの同期の読み込み(規則・下書き・コーパスと、読めなかったときの写し `keepAside`。段 8 で依頼者が残すと決めた)、起動と終了の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded` の `removeAll`・`remove` と `RecordStoreFiles`。ストアを開く前・終了の最後に順に終える)、表紙の分離の一度きりの移行(`CollectionCoverExtractor.migrateShelfCoverSeparationIfNeeded`。段 10 の計画の表 7)、本のキャッシュ 2 つの置き場を最初に作る所(`AppStores.Dependencies.live` が起動の途中のメインで `BookDiskCaches.shared` に初めて触り、`makeDefaultFolder` がフォルダを作る。2026-12-17 に CI の起動の確かめで見つけた)。
-  例外の 4 つは `DocumentFolder.onMainThread` で包み、包まずにメインで呼ぶと Debug のアプリ(テストのホストの外)が止まる(`assert`。
+  走っている間の最後の頼みにまとめて FileSystem の上で書く)・`subfolder`。
+- 口は同期で、**`FileSystem.run` の中から呼ぶ**。例外は、ストアを開く所だけ: 開く前の 3 つ ―― 起動の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded`)、`RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles`、新しい版のストアかの確かめの `StoreSchemaGuard.storeHashes` ―― と、開けなかったときの 2 つ ―― 書けるかの確かめ `RecordStoreFiles.storeFolderCannotBeWritten`(出すダイアログを決める)と、消して作り直す前の `deleteStoreFiles`(ストアはこの後でないと開けず、開けないと画面を出せない ―― 要求 Q41、2026-12-17)。
+  それまでの例外(起動時の規則・下書き・コーパスの読み込み、表紙の分離の移行、本のキャッシュの置き場を作る所、終了の片付け)は、ファイルシステムの窓口の段 1(2026-12-17)でメインの外へ移した。使う所は読み終える・移し終えるのを待つ(規則 `MetadataRulesStore.waitUntilLoaded`・`isLoaded` ―― 規則の設定の窓は読み終えるまで待ちの表示、下書き・コーパス `AppStores.launchPreparation`、表紙 `CollectionCoverExtractor.waitUntilPrepared`、キャッシュの置き場は最初に書くときに作る)。終了の片付けはメインの外で行い、メインは 10 秒まで待つ(過ぎたら予約を残して次の起動でやり直す ―― `QooViewerApp.cleanUpAtTermination`)。
+  例外は `FileSystem.onCurrentThread` で包み、包まずにメインで呼ぶと Debug のアプリ(テストのホストの外)が止まる(`assert`。
   2026-12-17 ―― CI の起動の確かめ `scripts/ci/smoke-control-port.py` が Debug のアプリを動かすので、決まりの外れが CI で分かる。テストは
   窓口を直にメインから呼ぶので、テストのホストでは確かめない)。
 - 置き場の外の機能へ表紙の画像を渡すときは URL ではなく `DocumentRef`(`CoverImageResolver.OverrideSnapshot.chosenImage`・書き出しの
@@ -501,7 +502,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
   ホームの履歴の吹き出し・旧ウェルカム画面・ファイル ▸ 最近使った項目)は `resolveForOpening(_:reportingTo:)` か
   `(_:locale:report:)` を通して同じ文を出す(窓のトースト。メニューバーで本の窓が無ければアラート)。以前はどの入口も黙って何もせず、
   外したボリュームの本は何度押しても何も起きず、消えた本は行が黙って消えた。新しい入口もこれを通すこと。
-- **開く前の解決はメインの外**(2026-10-04 の監査 §2-4・決定 18)。解決と存在の確かめは `FileIO` の上で期限つき
+- **開く前の解決はメインの外**(2026-10-04 の監査 §2-4・決定 18)。解決と存在の確かめは `FileSystem` の上で期限つき
   (`CollectionItemOpenProbe.limit`)。入口は開けたら呼ぶ閉包を渡し(`resolveForOpening(_:reportingTo:replacesBook:then:)`)、その窓の本を
   置き換えるなら待ち始めるときに開く意図を進め、待つ間にその窓で別の本が頼まれていたら開かない(`AppState.OpenIntent`。後から頼んだ方が
   勝つ。docs/04)。新しいタブ・ウインドウへ開くときは照合しない。期限切れは `.timedOut` で、行は残す(無いとは言い切れない)。
@@ -520,7 +521,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 **開いた今の場所**で比べる ―― 記録したパスは作ったときのままなので、許可したフォルダを動かした後で元の親を許可すると、動いた先の許可が
 「配下で不要」として消えた。2026-10-04 のレビューの R8a-FA)、解決するのは
 足した 1 件だけ(利用者がパネルで選んだばかり)。アプリの中で許可したフォルダの名前を変えたときは、そのフォルダだけ閉じて
-`reloadInBackground`(ローカルはその場、ネットワークの上は `FileIO`)で解決し直す。一覧の名前(`Entry.displayName`)は作るときに 1 度だけ
+`reloadInBackground`(ローカルはその場、ネットワークの上は `FileSystem`)で解決し直す。一覧の名前(`Entry.displayName`)は作るときに 1 度だけ
 求め、ネットワークの上では問い合わせない。以前は追加・取り消し・名前の変更のたびに全部のブックマークをメインで解決し(応答しない共有で約 30 秒)、
 環境設定の一覧は描くたびに `resourceValues` を引いていた。追加で取り除いた許可は、裏の解決(`pendingResolutions`)も捨て、裏の解決が返ったときにも
 そのブックマークがまだ保存されているかを確かめてから開く(2026-10-05 の監査 A4-F1。以前は遅れて返った古い許可の解決が採られ、新しい許可を
@@ -563,8 +564,8 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
 親フォルダにはブックマークを作る権限が無い)。選んだフォルダそのものから始めると、中に入った状態で開くため
 (2026-09-17、ユーザー指摘。よく使う項目の「＋」・自動リネームの「フォルダを追加…」・自動登録フォルダの「選択…」も同じ動き)。
 
-**ブックマークの解決と作成はメインの外で**(2026-10-11 の規約監査): `lastFolder(records:)` は `FileIO` の上で期限(5 秒)つきに解き
-(過ぎたら nil ―― 呼び出し側はパネルへ落とす)、固定の保存先の `remember(_:panelDirectory:records:)` も `FileIO` の上でブックマークを作る
+**ブックマークの解決と作成はメインの外で**(2026-10-11 の規約監査): `lastFolder(records:)` は `FileSystem` の上で期限(5 秒)つきに解き
+(過ぎたら nil ―― 呼び出し側はパネルへ落とす)、固定の保存先の `remember(_:panelDirectory:records:)` も `FileSystem` の上でブックマークを作る
 (どちらも async。パネルの前回位置の `remember(_:panelDirectory:)` はパスを書くだけ)。パネルの
 開始位置は解かずに記録したパスから作る(`panelStartFolder()`)。書き出しウインドウの「書き出す」ボタンの題は記憶があるかだけを見る
 (`hasRememberedFolder`。以前は描くたびにメインで解いていた)。
@@ -576,14 +577,14 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
 応答しない共有の上の本では 1 回ごとに最長約 30 秒止まりました(EPUB/PDF を初めて開くときは、レイアウトの取り込みで最初の
 見開きの前に 3 回)。いまは:
 
-- **本を開いた側が `FileIO` の上で 1 度だけ求め、`MangaBook.sourceFacts`(`BookSourceFacts`)で運ぶ**: 識別子・更新日時・大きさ・
+- **本を開いた側が `FileSystem` の上で 1 度だけ求め、`MangaBook.sourceFacts`(`BookSourceFacts`)で運ぶ**: 識別子・更新日時・大きさ・
   フォルダか・ブックマーク(記録する本だけ)。入れるのは `AppState.open`(反映の前)、レイアウトの編集ウインドウ、カバーを選ぶ画面、
   保存データの取り込みの読み込み。書き込み側(`LayoutStore.existingOrNewSettings(for:)`・`ViewerViewModel.addBookmark`・
   `BookMetadataStore.backfillIdentifiers`・`ContentFingerprint`)はこの値だけを使う(`MangaBook.recordBookmarkData` ほか)。
   **本を組み直す所は `sourceFacts` を引き継ぐ**(ビューアの `prepareBook` が落として、行を作るたびにメインで問い合わせていた ――
   2026-10-11 のレビュー)。事実の無い本で書き込みが走ると Debug ビルドが `BookSourceFacts` の fault ログを出す(テストは数えない)。
 - **本を開かずに作る行**(カバーの指定・メタデータの登録・表紙の zip の読み込み)は、呼び出し側が `BookRowAnchors.gather` で
-  `FileIO` の上で作ってから `anchors:` で渡す(以前の `sourceURL:` 引数は外した)。メタデータの編集ウインドウとインスペクタは、
+  `FileSystem` の上で作ってから `anchors:` で渡す(以前の `sourceURL:` 引数は外した)。メタデータの編集ウインドウとインスペクタは、
   行を書いた後に手がかりを外で作って `fillLocators` で入れる。
 - 手がかりは**開いた時点の値**になる(以前はレイアウト・ブックマークの行は書く時点で問い合わせていた)。待っている間に本が別の
   ボリュームへ移ったら手がかりは捨てる(古い場所の識別子・消えたファイルへのブックマークになるため。次に開いたときの補完が埋める)。
@@ -674,7 +675,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   新しい一覧で答える。受け手の `AppStores` の記録し直しも、届いた一覧で判定する)。
 - 本を開かずに書く所も場所で断る(アプリの一覧の写しで、テストの作ったストアは書かない。テストは `Recording.$secretFoldersForTesting`
   で自分の一覧を渡す。読むのは `SecretFolderStore.currentAppWideMatcher` だけで、`isSecretAppWide`・`Recording.of` もそこを通る。**タスクの値は
-  FileIO の実行先へ届かない**ので、FileIO の中で判定する所 ―― 動画の絵の先作りの `videoFiles`・走査役の登録・`makePendingItems` ―― は入る前に
+  FileSystem の実行先へ届かない**ので、FileSystem の中で判定する所 ―― 動画の絵の先作りの `videoFiles`・走査役の登録・`makePendingItems` ―― は入る前に
   写しを取って渡す。2026-12-17): 書く口へ `Recording.of` を渡す所 ―― `BookLoader.load` のページ一覧キャッシュ(全経路が通る 1 か所。呼ぶ側は重ねて
   判定しない)、`PageLoader` のサムネイル・ページ寸法のディスクキャッシュ、ファイルブラウザの絵のディスクキャッシュ
   (`FileBrowserThumbnailProvider`)、動画の絵の先作り、表紙の指定(`CoverOverrideController.allowsCoverChanges`)、コレクション表紙の zip の

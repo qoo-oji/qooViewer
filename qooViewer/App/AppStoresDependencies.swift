@@ -75,9 +75,9 @@ extension AppStores {
                 collectionTileFolder: nil,
                 coverSourceFolder: nil,
                 fileBrowserThumbnailDiskCache: .shared,
-                // 2 つのキャッシュの置き場は、最初に触ったときに作る(`makeDefaultFolder` の `create`)。ここが起動の途中のメインで最初に
-                // 触るので、文書の窓口の例外として包む(フォルダを 1 つ作るだけ。2026-12-17、CI の起動の確かめで見つけた)。
-                bookDiskCaches: DocumentFolder.onMainThread { BookDiskCaches.shared },
+                // 2 つのキャッシュの置き場は、書き込みの前に作る(2026-12-17 まではここで初めて触ったときにメインで作っていた ――
+                // `makeDefaultFolder` のコメント)。
+                bookDiskCaches: BookDiskCaches.shared,
                 // テストの中では記録を保存しない(共有の状態に触らない)。
                 metadataCorpus: isRunningTests ? nil : .metadataCorpus,
                 // 前回の一覧を保存して次の起動で先に出す。テストの中では保存しない(共有の状態に触らない)。

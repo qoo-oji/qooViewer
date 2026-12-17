@@ -25,7 +25,7 @@ import ImageIO
 /// - フォルダの本で、直下の画像よりサブフォルダの中の画像が先に並ぶもの・画像をサブフォルダにだけ持つもの
 ///
 /// ■ スレッド
-/// どれもブロッキングする読み取りなので、**FileIO の上で呼ぶ**(`FileBrowserThumbnailProvider`)。
+/// どれもブロッキングする読み取りなので、**FileSystem の上で呼ぶ**(`FileBrowserThumbnailProvider`)。
 nonisolated enum BookThumbnailer {
     /// 絵を作る対象の種類。**名前(とフォルダかどうか)だけで決める**(ファイルに触らない)。
     enum Kind: Sendable, Equatable {
@@ -285,7 +285,7 @@ nonisolated enum DatalessFiles {
 
     /// `body` の間だけ、**このスレッドの**読み取りが追い出されたファイルを落としてこないようにする
     /// (`setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, …_OFF)`)。そういうファイルの読み取りは
-    /// 失敗する。FileIO の借りたスレッドは使い回されうるので、終わったら元の方針へ戻す。
+    /// 失敗する。FileSystem の借りたスレッドは使い回されうるので、終わったら元の方針へ戻す。
     /// ImageIO・CGPDFDocument の読み取りも `body` の中で同じスレッドの上で起きるので効く。
     static func withoutDownloading<T>(_ body: () throws -> T) rethrows -> T {
         let previous = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)

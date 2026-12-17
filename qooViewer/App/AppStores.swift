@@ -136,6 +136,8 @@ final class AppStores: ObservableObject {
     private var metadataCorpusSubscriptions: Set<AnyCancellable> = []
     /// 起動時の掃除(行の無い表紙・元画像・札の絵)を済ませたか。ライブラリ機能がOFFで起動したら、最初にONになるまで先送りする。
     private var didSweepLibraryOrphans = false
+    /// 規則の設定ファイルを読み終えてから行う起動の仕事(init の中のコメント)。テストも待てるように持つ。
+    private(set) var launchPreparation: Task<Void, Never>?
     /// 作ったときの選択(AppStores.Dependencies)。起動の後で切り替わる仕事(機能の ON/OFF)も、これに従う。
     private let dependencies: Dependencies
     /// 保存データの行の窓口(2026-12-14 の段 1。docs/plans/db-commonization-plan-2026-12-14.md)。アプリに 1 つで、
@@ -172,7 +174,7 @@ final class AppStores: ObservableObject {
             // ブックマークは、4 つの表から移した記録にブックマークが無い鍵にだけ移す ―― 以前の prepareItemRecords と同じ順)。
             // テストの中では動かさない(テストのホストは Debug の保存データを使う)。
             ItemRecords(records: records).migrateIfNeeded(defaults: defaults)
-            BookListMigration.migrateIfNeeded(records: records, settings: defaults, corpus: dependencies.metadataCorpus)
+            BookListMigration.migrateIfNeeded(records: records, settings: defaults)
         }
         recentFiles = RecentFilesStore(defaults: defaults, records: ItemRecords(records: records))
         folderAccess = FolderAccessStore(defaults: defaults)
@@ -184,9 +186,6 @@ final class AppStores: ObservableObject {
             MetadataRulesStore(document: $0, legacyDefaults: dependencies.metadataRulesLegacyDefaults, isAppWide: dependencies.isAppWide)
         } ?? MetadataRulesStore(isAppWide: dependencies.isAppWide)
         secretFolderStore = SecretFolderStore(defaults: dependencies.secretFolderDefaults, isAppWide: dependencies.isAppWide)
-        if dependencies.isAppWide, dependencies.secretFolderDefaults != nil {
-            secretFolderStore.migrateLegacyExcludedFolders(from: metadataRulesStore)
-        }
         // 英単語の辞書(約 24 万語)を画面の外で読んでおく(メタデータの編集ウインドウを初めて開いたときに待たない)。
         MetadataRulesStore.warmUp()
         launchCoordinator = LaunchCoordinator()
@@ -326,27 +325,50 @@ final class AppStores: ObservableObject {
                 MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
             }
         }
-        // 解析した本はすべて DB に登録する(利用者の指示 2026-09-22。BookMetadataRecord の型コメント)。以前の下書き
-        // (drafts.json)を DB へ移し、規則が変わったらロックしていない行を読み直す。テストの中では動かさない(本物の
-        // drafts.json を読んで消すため。テストは自分のストアで確かめる)。
+        // 規則の設定ファイルを読み終えてから行う起動の仕事(規則・下書き・corpus.json はメインの外で読む ―― 2026-12-17 までは
+        // 組み立ての中でメインで同期に読んでいた。計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。順は以前の
+        // 組み立ての中と同じ: 以前の対象外のフォルダの引き継ぎ → corpus.json の移し替え → 下書きの移し替え → 名前の読みだけの行の片付け
+        // (母体の記録を読む)→ メタデータ生成(母体を読み書きする)。
+        launchPreparation = Task { [weak self] in
+            guard let self else { return }
+            await self.metadataRulesStore.waitUntilLoaded()
+            if self.dependencies.isAppWide, self.dependencies.secretFolderDefaults != nil {
+                self.secretFolderStore.migrateLegacyExcludedFolders(from: self.metadataRulesStore)
+            }
+            // 解析した本はすべて DB に登録する(利用者の指示 2026-09-22。BookMetadataRecord の型コメント)。以前の下書き
+            // (drafts.json)を DB へ移し、規則が変わったらロックしていない行を読み直す。テストの中では動かさない(本物の
+            // drafts.json を読んで消すため。テストは自分のストアで確かめる)。
+            if self.dependencies.runsLaunchSweeps {
+                if let corpus = self.dependencies.metadataCorpus {
+                    await BookListMigration.migrateCorpus(records: self.records, document: corpus)
+                    self.metadataCorpusStore.invalidate()
+                }
+                await self.dependencies.metadataDraftStore?.migrate(
+                    into: self.metadataStore, records: self.records, rules: self.metadataRulesStore.rules)
+                self.pruneParsedOnlyMetadata()
+            }
+            // メタデータ生成の母体の記録(コレクションの本・対象フォルダ)を保ち、メタデータ生成を動かす。規則の変更・付け替えた
+            // ロックしていない行の読み直しは、メタデータ生成が自分で受ける(以前はここで `reparseUnlockedRows` を呼んでいた)。
+            if self.dependencies.startsMetadataGeneration { self.startMetadataGeneration() }
+        }
         if dependencies.runsLaunchSweeps {
             // 居場所の手がかりの記録(窓口 C)。初めての起動では 4 つのストアの行の写しから作り、使われなくなった記録を片付ける
             // (`ItemRecords.keep` ―― 札ごとに起動のここ 1 か所だけ。行を消した取り消しが記録を当てにできるよう、セッションの途中では
             // 片付けない)。値の写しだけでファイルに触れない。テストの中では動かさない(テストのホストは Debug の保存データを使う)。
             prepareItemRecords()
             collectionStore.renameGroupsClashingWithDefaultName()
-            dependencies.metadataDraftStore?.migrate(into: metadataStore, records: records, rules: metadataRulesStore.rules)
-            pruneParsedOnlyMetadata()
             // アプリの外で名前を変えた本の保存データを付け替え(ExternalMoveSweeper)、本ではないフォルダ(棚を 1 冊として
             // 開いていた頃の記録)の保存データを消す(NonBookFolderSweeper)。どちらも 2026-09-22、利用者の指示。
             Task { [weak self] in
                 guard let self else { return }
+                // 下書きの移し替えと名前の読みだけの行の片付けの後に(以前の組み立ての中と同じ順。`launchPreparation`)。
+                await self.launchPreparation?.value
                 // フォルダの許可の解決(裏で走る。FolderAccessStore.reloadInBackground)が済んでから始める。済む前は許可したフォルダの
                 // 配下の本が「許可の外」に見え、在るかを確かめきれないまま見送られる(2026-09-27、表示の切り替えの監査の 11)。
                 // 応答しない共有の許可があると解決が戻らないので、待つのは期限まで(過ぎたら今の許可で進む ―― 見送った本は消さない側に
                 // 倒れるだけ。BookExistenceProbe)。
                 let folderAccess = self.folderAccess
-                _ = try? await FileIO.withDeadline(Self.launchFolderAccessWaitLimit) { @MainActor in
+                _ = try? await FileSystem.withDeadline(Self.launchFolderAccessWaitLimit) { @MainActor in
                     await folderAccess.waitForPendingResolutions()
                 }
                 // フォルダの設定が先(フォルダごと動いた本は、フォルダの付け替えでまとめて付いていく)。
@@ -390,9 +412,6 @@ final class AppStores: ObservableObject {
                 }
             })
         }
-        // メタデータ生成の母体の記録(コレクションの本・対象フォルダ)を保ち、メタデータ生成を動かす。規則の変更・付け替えた
-        // ロックしていない行の読み直しは、メタデータ生成が自分で受ける(以前はここで `reparseUnlockedRows` を呼んでいた)。
-        if dependencies.startsMetadataGeneration { startMetadataGeneration() }
         // 起動時の掃除(CollectionCoverExtractorのinitの移行の**後**であること。sweepLibraryOrphansIfNeeded のコメント)。
         if isLibraryEnabled { sweepLibraryOrphansIfNeeded() }
         // `@Published`の投影はwillSetで飛ぶので、届いた値のほうを使う。起動時の値は上で渡し済み。
@@ -511,13 +530,18 @@ final class AppStores: ObservableObject {
     private func sweepLibraryOrphansIfNeeded() {
         guard !didSweepLibraryOrphans else { return }
         didSweepLibraryOrphans = true
-        // 行の無いカバー画像(前回の起動が落ちた・ストアを作り直した等)を起動時に1度だけ掃除する。
-        collectionStore.sweepOrphanedCovers()
-        // コレクション表紙の元画像も同じく(CollectionCoverExtractorのinitが分離の移行で
-        // 複製を作るので、**その後で**掃除すること)。
-        layoutStore.sweepOrphanedShelfCoverImages()
-        // 焼いた札の絵も同じく(こちらは容量の刈り込みも兼ねる)。
-        collectionStore.sweepOrphanedTileImages()
+        let extractor = collectionCoverExtractor
+        Task { [weak self] in
+            // コレクション表紙の元画像は、CollectionCoverExtractor の下ごしらえが分離の移行で複製を作るので、**その後で**掃除すること
+            // (移行は複製をメインの外で作る ―― 2026-12-17 から。済むのを待つ)。
+            await extractor.waitUntilPrepared()
+            guard let self else { return }
+            // 行の無いカバー画像(前回の起動が落ちた・ストアを作り直した等)を起動時に1度だけ掃除する。
+            self.collectionStore.sweepOrphanedCovers()
+            self.layoutStore.sweepOrphanedShelfCoverImages()
+            // 焼いた札の絵も同じく(こちらは容量の刈り込みも兼ねる)。
+            self.collectionStore.sweepOrphanedTileImages()
+        }
     }
 
     /// パスだけで覚えているフォルダの設定(FolderSettingBookmarks の型コメント)。
@@ -562,12 +586,12 @@ final class AppStores: ObservableObject {
             let mountPoint = mounts.entry(containing: probe.bookID)?.mountPoint ?? "/"
             guard !stalledMounts.contains(mountPoint) else { continue }
             do {
-                let exists = try await FileIO.withDeadline(existenceProbeLimit) {
-                    await FileIO.perform(qos: .utility) { probe.locateAtRecordedPath(volumes: volumes).result == .exists }
+                let exists = try await FileSystem.withDeadline(existenceProbeLimit) {
+                    await FileSystem.run(urgency: .soon) { _ in probe.locateAtRecordedPath(volumes: volumes).result == .exists }
                 }
                 if exists { existing.insert(probe.bookID) }
             } catch {
-                // 期限切れ。同じボリュームの残りは確かめない(また 1 冊ずつ待たされ、FileIO の糸も積もる)。
+                // 期限切れ。同じボリュームの残りは確かめない(また 1 冊ずつ待たされ、FileSystem の糸も積もる)。
                 stalledMounts.insert(mountPoint)
             }
         }

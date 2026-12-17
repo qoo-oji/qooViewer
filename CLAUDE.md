@@ -27,9 +27,9 @@ scripts/ci/check-all.sh
 ## Architecture (overview)
 
 MVVM: `App/`, `Models/`, `Services/`, `ViewModels/`, `Views/`, `Resources/`. Default actor isolation is `MainActor`; code used off
-the main actor is `nonisolated`. Blocking file I/O goes through `FileIO`, never `Task.detached` and never synchronously on main.
+the main actor is `nonisolated`. Blocking file I/O goes through `FileSystem.run` (`Services/FileSystem/`), never `Task.detached` and never on main.
 Saved-data rows go through the row window `Records` (`Services/Persistence/`); one shared `ModelContext`, owned by its executor off main.
-Files the app keeps in its container (whole documents, caches, images) go through the document window `DocumentFolder` (same folder), called inside `FileIO`.
+Files the app keeps in its container (whole documents, caches, images) go through the document window `DocumentFolder` (same folder), called inside `FileSystem.run`.
 
 **Detailed rules live in `.claude/rules/`** (moved verbatim from this file on 2026-12-15, user decision, because the official
 guidance keeps CLAUDE.md under 200 lines — a 1,015-line file buries its lines). Each file has `paths:` and is loaded when a matching
@@ -42,7 +42,7 @@ file is read or edited. When planning work before opening code, read the files f
 | `stacknest-books.md` | StackNest books and the connector XPC |
 | `book-loading-and-pages.md` | `BookLoader`, network volumes, `PageLoader`, PDF geometry, rotation, resource monitor, EPUB/PDF layout seed |
 | `network-servers-file-browser-tree.md` | network servers in the file browser tree |
-| `concurrency-io-sandbox-localization.md` | actor isolation, `FileIO`, bookmarks/sandbox, localization |
+| `concurrency-io-sandbox-localization.md` | actor isolation, `FileSystem`, bookmarks/sandbox, localization |
 | `persistence-and-saved-data.md` | SwiftData, row window, schema guard, reading state, saved-data JSON |
 | `efficiency-rules.md` | per-window work only while on screen, FSEvents, unobserved stores |
 | `home-collections-file-browser.md` | Home, collections and sync, file browser, file operations |

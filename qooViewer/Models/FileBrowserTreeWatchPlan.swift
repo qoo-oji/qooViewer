@@ -18,13 +18,13 @@ import Foundation
 /// ■ リンクの先がネットワーク上なら、触らずに見張りから外す(2026-10-10 の監査の 1)
 /// 根の行のパスはローカルでも、リンクの先が共有の上のことがある(よく使う項目の `~/NAS` が共有の上のフォルダを指すなど)。
 /// `resolvingSymlinksInPath` で解くとリンクの先の共有に問い合わせ、応答しない共有では 1 回 30 秒(NFS の hard マウントなら無限)
-/// 塞がる。しかも解き直しは行の子を読むたびに走っていたので、塞がった FileIO のスレッドが積もり、最後はアプリの FileIO 全体
+/// 塞がる。しかも解き直しは行の子を読むたびに走っていたので、塞がった FileSystem のスレッドが積もり、最後はアプリの FileSystem 全体
 /// (一覧・本を開く)が止まりえた。そこで、リンクは自分で 1 階層ずつ解き、**次に触るパスがネットワーク上のボリュームに入るなら
 /// その手前でやめる**(`resolvedWithoutTouchingRemoteVolumes`。マウント表は文字列で引くのでファイルシステムに触れない)。
 /// そういう根の下の行は見張らない(FSEvents はネットワーク上では飛ばず、ストリームの生成も塞がる ―― 右ペインと同じ決まり)。
 /// 根の書き方は `FileBrowserTreeView` が根ごとに覚え、根を開き直したとき・マウント表が変わったときだけ調べ直す。
 nonisolated struct FileBrowserTreeWatchPlan: Equatable {
-    /// 根の行のパスの書き方(FSEvents が使いうるもの)。**ブロッキングする(ローカルのリンクを読む)ので FileIO の上で作る。**
+    /// 根の行のパスの書き方(FSEvents が使いうるもの)。**ブロッキングする(ローカルのリンクを読む)ので FileSystem の上で作る。**
     /// ネットワーク上のボリュームには触れない(型コメント)。
     struct RootSpellings: Equatable {
         /// 行のパス(`FileBrowserState.id(for:)` の形)。
@@ -49,7 +49,7 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
     /// `path` の記号リンクを 1 階層ずつ解いた実際のパス(`realpath` と同じ形 ―― `/var/…` は `/private/var/…`)。
     /// **ネットワーク上のボリュームには触れない**: 次に `lstat` するパスがマウント表でネットワーク上のボリュームに入るなら、
     /// その手前でやめて nil を返す(型コメント)。リンクが循環している(解き直しが 40 回を超えた)ときも nil。無い階層から先は
-    /// 書かれたまま残す(無いものの中にリンクは無い)。**ローカルのファイルシステムには触る(lstat・readlink)ので FileIO の上で。**
+    /// 書かれたまま残す(無いものの中にリンクは無い)。**ローカルのファイルシステムには触る(lstat・readlink)ので FileSystem の上で。**
     static func resolvedWithoutTouchingRemoteVolumes(_ path: String, mountTable: MountTable) -> String? {
         guard path.hasPrefix("/") else { return nil }
         // 窓口 B のリンクの解き方(`ItemFacts.resolvingLinks`)に「ネットワーク上のボリュームに入る段には触れない」を渡す。

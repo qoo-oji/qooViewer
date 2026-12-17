@@ -53,8 +53,8 @@ final class FolderSettingBookmarks {
         let wanted = paths()
         let known = records.anchorsNow(for: Array(wanted))
         let missing = wanted.filter { known[$0]?.bookmarkData == nil }
-        // ブックマークの作成・解決はボリュームに触るので FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-        let created = await FileIO.perform(qos: .utility) { () -> [String: Data] in
+        // ブックマークの作成・解決はボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
+        let created = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [String: Data] in
             let mounts = MountTable.current()
             var created: [String: Data] = [:]
             for path in missing where Self.isReachable(path, mounts: mounts) {
@@ -75,7 +75,7 @@ final class FolderSettingBookmarks {
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。
     func movedFolders() async -> [FileSystemChange.Relocation] {
         let snapshot = records.anchorsNow(for: Array(paths())).compactMapValues(\.bookmarkData)
-        return await FileIO.perform(qos: .utility) {
+        return await FileSystem.run(urgency: .soon) { _ in
             let volumes = ItemStatus.Volumes.current()
             return snapshot.keys.sorted().compactMap { path -> FileSystemChange.Relocation? in
                 guard Self.isReachable(path, mounts: volumes.mounts), let data = snapshot[path] else { return nil }

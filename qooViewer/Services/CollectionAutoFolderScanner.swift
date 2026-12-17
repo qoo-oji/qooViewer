@@ -209,7 +209,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
         }
         // [weak self]で受けたselfをawaitをまたぐ前に強参照へ変換する
         // (理由はRecentFilesStore.scheduleRefresh()の同種のコメント参照)。
-        // フォルダの列挙はブロッキングする I/O なので FileIO の上で、**フォルダごとに別々に**走らせ、待つのは期限まで
+        // フォルダの列挙はブロッキングする I/O なので FileSystem の上で、**フォルダごとに別々に**走らせ、待つのは期限まで
         // (2026-10-06 の応答性の点検 R7・R6-6。以前は全部のフォルダを 1 つの `Task.detached` で順に回し、応答しない共有のフォルダが
         // 1 つあると、協調スレッドプールのスレッドを塞いだうえに、ほかの全部のコレクションの自動登録もそこで止まった)。
         // 期限を過ぎたフォルダの列挙は**捨てずに走らせ続け**(`runningFolderScans`)、次の走査はそれを待ち直す ―― 大きくて遅いが応答は
@@ -220,7 +220,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
             if let running = runningFolderScans[key] { return (key, running) }
             let known = knownPathsByID[target.id] ?? []
             let task = Task<CollectionAutoFolderScan.FolderResult?, Never> {
-                await FileIO.perform(qos: .utility) { () -> CollectionAutoFolderScan.FolderResult? in
+                await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> CollectionAutoFolderScan.FolderResult? in
                     let books = CollectionAutoFolderScan.books(in: target.folder, order: order)
                     let fresh = books.filter { !known.contains($0.path) }
                     guard !fresh.isEmpty else { return nil }
@@ -246,7 +246,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
                 // 期限を過ぎたら今回は飛ばす(列挙は続く。上のコメント)。「本が無かった」(nil)と期限切れを取り違えない。
                 let result: CollectionAutoFolderScan.FolderResult?
                 do {
-                    result = try await FileIO.withDeadline(Self.folderScanLimit) { await scan.task.value }
+                    result = try await FileSystem.withDeadline(Self.folderScanLimit) { await scan.task.value }
                 } catch {
                     continue
                 }
@@ -363,11 +363,11 @@ final class CollectionAutoFolderScanner: ObservableObject {
         pendingCollectionIDByURL = stillWritingCollectionIDs
 
         if !toRegister.isEmpty {
-            // ブックマークの作成はボリュームに触るので FileIO の上で(R7。以前は `Task.detached`)。
+            // ブックマークの作成はボリュームに触るので FileSystem の上で(R7。以前は `Task.detached`)。
             let registering = toRegister
-            // シークレットフォルダの一覧は FileIO に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileIO の中へ届かない)。
+            // シークレットフォルダの一覧は FileSystem に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileSystem の中へ届かない)。
             let secretFolders = SecretFolderStore.currentAppWideMatcher
-            let registrations = await FileIO.perform(qos: .utility) {
+            let registrations = await FileSystem.run(urgency: .soon) { _ in
                 registering.map { entry in
                     // シークレットフォルダの本は入れない(SecretFolderStore。画面の入り口の makePendingItems と同じ)。
                     (id: entry.id, pending: entry.urls.filter { !secretFolders.contains(path: $0.path) }
@@ -441,9 +441,9 @@ final class CollectionAutoFolderScanner: ObservableObject {
             return
         }
         isScanning = true
-        // 見直しの stat も FileIO の上で(R7。以前は `Task.detached`)。
+        // 見直しの stat も FileSystem の上で(R7。以前は `Task.detached`)。
         scanTask = Task { [weak self] in
-            let found = await FileIO.perform(qos: .utility) { () -> [CollectionAutoFolderScan.FolderResult] in
+            let found = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [CollectionAutoFolderScan.FolderResult] in
                 var found: [CollectionAutoFolderScan.FolderResult] = []
                 for (id, entries) in Dictionary(grouping: pending, by: \.value) {
                     let books = entries.map(\.key)

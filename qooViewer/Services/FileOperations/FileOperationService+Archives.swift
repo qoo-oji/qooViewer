@@ -1,7 +1,7 @@
 import Foundation
 
 /// 圧縮・展開の段取り(改善要望7 段階 6、2026-09-14)。ブロッキングする仕事は ZipCompressor / ArchiveExtractor に追い出してあり、
-/// どれも `FileIO.perform` の中で走る(FileOperationService の型コメント)。
+/// どれも `FileSystem.run` の中で走る(FileOperationService の型コメント)。
 extension FileOperationService {
     /// `items`(同じフォルダの項目)を `folder` に zip で固める。中止なら nil。
     ///
@@ -11,7 +11,7 @@ extension FileOperationService {
         progress: ProgressSink?, cancellation: Cancellation
     ) async throws -> TransferReceipt? {
         guard !items.isEmpty else { return nil }
-        let placed: URL? = try await FileIO.perform(cancellation: cancellation) {
+        let placed: URL? = try await FileSystem.run(cancellation: cancellation) { _ in
             guard Self.itemExists(at: folder) else { throw FileOperationError.itemMissing(folder) }
             try FileOperationPreflight.checkWritable(folder)
             let sources = try ZipCompressor.collect(items)
@@ -30,7 +30,7 @@ extension FileOperationService {
             )
         }
         guard let placed else { return nil }
-        let identity = await FileIO.perform { FileIdentity.of(placed) }
+        let identity = await FileSystem.run { _ in FileIdentity.of(placed) }
         changeObserver?(FileSystemChange(created: [placed]))
         return TransferReceipt(source: items[0], destination: placed, replacedItemInTrash: nil, identity: identity)
     }
@@ -44,7 +44,7 @@ extension FileOperationService {
     ) async throws -> ArchiveExtractionOutcome {
         var outcome = ArchiveExtractionOutcome()
         guard !archives.isEmpty else { return outcome }
-        let prepared = try await FileIO.perform(cancellation: cancellation) { () -> [Result<ArchiveExtractor.Prepared, any Error>] in
+        let prepared = try await FileSystem.run(cancellation: cancellation) { (_: borrowing FileAccess) -> [Result<ArchiveExtractor.Prepared, any Error>] in
             guard Self.itemExists(at: folder) else { throw FileOperationError.itemMissing(folder) }
             try FileOperationPreflight.checkWritable(folder)
             var results: [Result<ArchiveExtractor.Prepared, any Error>] = []
@@ -92,7 +92,7 @@ extension FileOperationService {
                 continue
             }
             do {
-                let placed = try await FileIO.perform(cancellation: cancellation) {
+                let placed = try await FileSystem.run(cancellation: cancellation) { _ in
                     try ArchiveExtractor.extract(item, into: folder, placement: placement, limits: limits, tracker: tracker)
                 }
                 guard let placed else {

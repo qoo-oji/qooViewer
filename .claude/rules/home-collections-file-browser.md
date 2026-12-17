@@ -43,7 +43,7 @@ removed in store generation 11, unreleased) not connected there → nothing; no 
 follow will rewrite the path) or into the Trash → nothing; bookmark says no such file → flagged as a deletion candidate. A bar inside
 the collection ("Review…") and a sidebar mark open the **same sheet as the launch missing-book sweep** (`MissingBooksCleanupSheet`, one
 list for all synced collections — `syncReviewSweep`; per-row checkboxes; `DataUndoStack.applyMissingBookSweep`, one undo step). Folders without a recorded volume or a bookmark flag nothing unless present.
-**Auto-add folders (both modes) are registered as real paths** (`CollectionStore.AutoFolder`, only made by `AutoFolder.canonical` on `FileIO`, which calls window B's `ItemFacts.realPath`:
+**Auto-add folders (both modes) are registered as real paths** (`CollectionStore.AutoFolder`, only made by `AutoFolder.canonical` on `FileSystem`, which calls window B's `ItemFacts.realPath`:
 symlinks resolved, on-disk spelling, stopping before network volumes) — every entry point that sets one goes through it, so the sync
 review compares the folder and the books' resolved paths directly (no link resolving or case folding at refresh time).
 Out of scope for sync reviews (docs/14「範囲外」; misjudgments only add or omit a row in the review list): symlinked book files inside
@@ -76,12 +76,12 @@ adding books); group create/rename/delete sheets live in `CollectionGroupDialogs
 reaches them from any screen (handling such a request first switches to the Collections screen, the only place groups are visible). **「直前の本へ戻る」** (2026-09-28): the leftmost button of that row (and the top-left of the classic screen) reopens the book this
 tab last opened, and a `clock.arrow.circlepath` button right next to it drops down the history (`RecentBooksPopover`; the only history button on Home since 2026-09-28), from `AppState.lastOpenedBook` — a per-window, in-memory record (never written to disk, so private windows have it too; the button is
 also dimmed while the book cannot be reopened, 2026-09-29 — `AppState.lastBookAvailability`: a failed reopen, or not at the path it was
-opened from, rechecked on `FileIO` only while the button is on screen; `LastBookPresence` answers "absent" only for ENOENT/ENOTDIR or an
+opened from, rechecked on `FileSystem` only while the button is on screen; `LastBookPresence` answers "absent" only for ENOENT/ENOTDIR or an
 unmounted volume, and a book that came back is enabled again). The welcome screen has a second mode, the **file browser** (`WelcomeLibraryState.mode`, `Views/FileBrowser/`,
 `FileBrowserState` one-per-window — its place is a `FileBrowserLocation` (computer / folder; `currentFolder` is nil for the computer,
 which is what "no real folder" write refusals key on; the tree's optional 「最近の項目」 row and its `recents` location, 2026-09-28,
 were removed on 2026-12-05 once every Home got the history button — do not add another non-folder location without that weight) —
-its sort key/direction are the side panel's `AppPreferences.folderBrowserSortKey`/`…Direction`, shared on purpose, while "folders first" stays separate — `FavoriteLocationStore`): list, tree and icons are AppKit (`NSTableView`/`NSOutlineView`/`NSCollectionView` — the icon view was moved off SwiftUI on 2026-09-15 so all three share the same drop, menu, key and rename paths), listing runs on `FileIO` (never `Task.detached`), and new tabs/windows receive a folder through
+its sort key/direction are the side panel's `AppPreferences.folderBrowserSortKey`/`…Direction`, shared on purpose, while "folders first" stays separate — `FavoriteLocationStore`): list, tree and icons are AppKit (`NSTableView`/`NSOutlineView`/`NSCollectionView` — the icon view was moved off SwiftUI on 2026-09-15 so all three share the same drop, menu, key and rename paths), listing runs on `FileSystem` (never `Task.detached`), and new tabs/windows receive a folder through
 `WindowContentRequest.browse` (the value type of the book `WindowGroup`s). Every write operation (copy/cut/paste, trash, compress/extract,
 new folder, rename, bulk rename, undo/redo) goes through `FileBrowserOperations` (one per `FileBrowserState`, serial, confirmations via
 `FileBrowserOperationPresenting`), which is also the one place that refuses them while read-only mode is on — or the file browser feature is off —

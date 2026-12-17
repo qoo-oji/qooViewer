@@ -808,7 +808,7 @@ struct CollectionDetailView: View {
         copy(targets)
     }
 
-    /// 本の実体をペーストボードへ(HomeBookPasteboard)。ブックマークの解決と在るかの確かめは FileIO の上で(何冊もあり、
+    /// 本の実体をペーストボードへ(HomeBookPasteboard)。ブックマークの解決と在るかの確かめは FileSystem の上で(何冊もあり、
     /// ボリュームへの問い合わせになる。CollectionStore.existingURL のコメント)。見つかった本だけを載せ、1冊も無ければ
     /// 「本が見つかりません」。
     private func copy(_ targets: [CollectionItemRow]) {
@@ -821,7 +821,7 @@ struct CollectionDetailView: View {
                 (id: $0.id, bookID: $0.bookID, bookmark: anchors[$0.bookID]?.bookmarkData,
                  volumeUUID: anchors[$0.bookID]?.fileNodeIdentifier?.volumeUUID)
             }
-            let resolved = await FileIO.perform {
+            let resolved = await FileSystem.run { _ in
                 let volumes = ItemStatus.Volumes.current()
                 return requests.map {
                     (id: $0.id, url: CollectionStore.existingURL(
@@ -834,7 +834,7 @@ struct CollectionDetailView: View {
                 // 理由の割り出しもメインの外で(withExistingURL(of:) と同じ。2026-09-27、表示の切り替えの監査の 11)。
                 if let item = requests.first.flatMap({ collectionStore.item(withID: $0.id) }) {
                     let material = await CollectionItemOpenProbe.Material(item).withAnchors(from: records)
-                    let location = await FileIO.perform { CollectionItemOpenProbe.location(of: material) }
+                    let location = await FileSystem.run { _ in CollectionItemOpenProbe.location(of: material) }
                     missingBook = MissingBook(id: material.itemID, title: material.title, reason: location)
                 }
                 return

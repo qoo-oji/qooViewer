@@ -1,8 +1,19 @@
 import Foundation
 import Synchronization
 
-/// **ブロッキングするファイル I/O を、協調スレッドプールとメインアクターの外で走らせる窓口**
-/// (改善要望7 段階 2、2026-09-13。qooLibrary の `FileIO` を写したもの)。
+/// **ファイルシステムの窓口**(計画 docs/plans/fs-commonization-plan-2026-12-17.md)。アプリのファイルシステムへの操作は、すべて
+/// ここ(`Services/FileSystem/`)の口を通る。実行の場(`run`・`submit`・`withDeadline`)は以前の `FileIO`(改善要望7 段階 2、
+/// 2026-09-13。qooLibrary の `FileIO` を写したもの)を移したもの。
+///
+/// ■ 取っ手 `FileAccess`
+/// ファイルへ同期に触る口は、`run`・`submit`・`onCurrentThread` が閉包へ借用で渡す取っ手 `FileAccess` のメソッドにする
+/// (要求 Q41: メインスレッドではファイルシステムへ触らない)。取っ手は `~Copyable` で、閉包の外へ持ち出せない ―― 写す・
+/// 逃がす閉包で捕まえるとコンパイルが通らないので、メインの上から触る呼び出しはコンパイラが止める。
+///
+/// ■ 例外
+/// メインで同期に触ってよいのは、それをしないと画面を出せない起動の手順だけ ―― ストアを開く所(開く前の、予約した全削除の実行・
+/// 本体の無い -wal/-shm の片付け・ストアの世代の確かめと、開けなかったときの、書けるかの確かめ・消して作り直す前の削除)。
+/// それだけを `onCurrentThread` で包む(依頼者 2026-12-17)。
 ///
 /// ■ なぜ `Task.detached` では足りないのか(qooLibrary 実測、論理コア 10 の機)
 /// 協調スレッドプールは論理コア数ぶんしかスレッドを持たない。そこで同期のブロッキング I/O を
@@ -26,7 +37,7 @@ import Synchronization
 ///
 /// ■ 取り消し
 /// 借りたスレッドには Task の文脈が無いので、`body` の中の `Task.isCancelled` は**常に false**。
-/// 取り消しは `Cancellation` で伝える(`perform` が呼び出し元タスクの取り消しを橋渡しする)。
+/// 取り消しは `Cancellation` で伝える(`run` が呼び出し元タスクの取り消しを橋渡しする)。
 /// **`body` の中とその先では `Task.isCancelled` ではなく `Cancellation.isRequestedInCurrentScope` を読む。**
 ///
 /// ■ 期限
@@ -35,23 +46,26 @@ import Synchronization
 ///
 /// 既存の `FolderExistenceProbe`(CollectionAutoFolderRow.swift)も同じ理由で 1 本の直列キューを使う(打ち直すたびにスレッドを
 /// 増やさないため。2026-10-25 から待つのは `withDeadline` の期限まで)。
-nonisolated enum FileIO {
-    /// 同期のブロッキング処理を、プールとメインスレッドの外で実行する。
+nonisolated enum FileSystem {
+    /// 同期のブロッキング処理を、プールとメインスレッドの外で実行し、結果を待つ。
     ///
-    /// - Parameter cancellation: 呼び出し側が持つ中止ボタンの旗。`body` の中からは
-    ///   `Cancellation.isRequestedInCurrentScope` で、タスクの取り消しと合わせて見える。
+    /// - Parameters:
+    ///   - cancellation: 呼び出し側が持つ中止ボタンの旗。`body` の中からは `Cancellation.isRequestedInCurrentScope` で、
+    ///     タスクの取り消しと合わせて見える。
+    ///   - urgency: 待っている人がいるか(`Urgency`)。
+    ///   - reach: 閉包が何に触るか(`Reach`)。アプリのコンテナの中だけなら、決まった数の実行先へ載せる。
     ///
-    /// 取り消されても待つのはやめない(旗を立てて `body` に伝えるだけ)。`body` は最後まで走り、
-    /// その結果が返る。
-    static func perform<T: Sendable>(
-        cancellation: Cancellation? = nil,
-        _ body: @escaping @Sendable () throws -> T
+    /// 取り消されても待つのはやめない(旗を立てて `body` に伝えるだけ)。`body` は最後まで走り、その結果が返る。
+    static func run<T: Sendable>(
+        cancellation: Cancellation? = nil, urgency: Urgency = .userIsWaiting, touching reach: Reach = .anyVolume,
+        _ body: @escaping @Sendable (borrowing FileAccess) throws -> T
     ) async throws -> T {
         let scope = Cancellation(parent: cancellation)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                submit {
-                    continuation.resume(with: Result { try Cancellation.withScope(scope) { try body() } })
+                enqueue(urgency: urgency, reach: reach) {
+                    let access = FileAccess(Grant())
+                    continuation.resume(with: Result { try Cancellation.withScope(scope) { try body(access) } })
                 }
             }
         } onCancel: {
@@ -62,28 +76,19 @@ nonisolated enum FileIO {
     }
 
     /// 失敗しない処理向け。
-    static func perform<T: Sendable>(
-        cancellation: Cancellation? = nil,
-        _ body: @escaping @Sendable () -> T
-    ) async -> T {
-        await perform(cancellation: cancellation, qos: .userInitiated, body)
-    }
-
-    /// 失敗しない処理を、借りるスレッドの優先度を指定して。誰にも頼まれていない裏の仕事(よく使う項目の中の動画の絵を
-    /// 先に作る。段階 7b)は `.utility` を渡す。
     ///
-    /// - Note: 上の版に `qos` の既定値を足す形にはしない。既定値付きの引数が増えた版は、呼び出しの候補として throws の版
-    ///   より弱く数えられ、`try` の無い既存の呼び出しがすべて throws の版に解決されて通らなくなった(2026-09-14)。
-    static func perform<T: Sendable>(
-        cancellation: Cancellation? = nil,
-        qos: DispatchQoS,
-        _ body: @escaping @Sendable () -> T
+    /// - Note: 引数(既定値を含む)は上の版と同じに揃える。既定値付きの引数が片方にだけある版は、呼び出しの候補として throws の版
+    ///   より弱く数えられ、`try` の無い既存の呼び出しがすべて throws の版に解決されて通らなくなった(2026-09-14、以前の `FileIO`)。
+    static func run<T: Sendable>(
+        cancellation: Cancellation? = nil, urgency: Urgency = .userIsWaiting, touching reach: Reach = .anyVolume,
+        _ body: @escaping @Sendable (borrowing FileAccess) -> T
     ) async -> T {
         let scope = Cancellation(parent: cancellation)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                submit(qos: qos) {
-                    continuation.resume(returning: Cancellation.withScope(scope) { body() })
+                enqueue(urgency: urgency, reach: reach) {
+                    let access = FileAccess(Grant())
+                    continuation.resume(returning: Cancellation.withScope(scope) { body(access) })
                 }
             }
         } onCancel: {
@@ -91,35 +96,66 @@ nonisolated enum FileIO {
         }
     }
 
-    /// アプリのディスクキャッシュ(ページのサムネイル・ファイルブラウザの絵・コレクションの表紙の合成・ページ一覧)の読み出し。
+    /// 結果を待たずに投げるだけ(待たないことを前提にしている所 ―― 文書の `saveLatest`・表紙の元画像の削除)。
+    /// 実行先は `run` の `.anyVolume` と同じ(投入ごとに新しい直列の実行先)。
+    static func submit(urgency: Urgency = .userIsWaiting, _ body: @escaping @Sendable (borrowing FileAccess) -> Void) {
+        enqueue(urgency: urgency, reach: .anyVolume) { body(FileAccess(Grant())) }
+    }
+
+    /// いまのスレッドで同期に行う。**使ってよいのは、それをしないと画面を出せない起動の手順だけ**(ファイルの先頭の「例外」)。
+    /// メインの上で、この中から文書の窓口を呼んでも止めない(`isInsideOnCurrentThreadOnMain`)。
+    static func onCurrentThread<T>(_ body: (borrowing FileAccess) throws -> T) rethrows -> T {
+        let onMain = Thread.isMainThread
+        if onMain { mainThreadAllowance.withLock { $0 += 1 } }
+        defer { if onMain { mainThreadAllowance.withLock { $0 -= 1 } } }
+        return try body(FileAccess(Grant()))
+    }
+
+    /// メインの上で `onCurrentThread` の中にいるか(入れ子を数える)。文書の窓口が、メインからの呼び出しを止める前に見る。
+    static var isInsideOnCurrentThreadOnMain: Bool {
+        Thread.isMainThread && mainThreadAllowance.withLock { $0 > 0 }
+    }
+
+    private static let mainThreadAllowance = Mutex(0)
+
+    /// 取っ手を作る許し。作れるのはこのファイルの中(`run`・`submit`・`onCurrentThread`)だけ。
+    struct Grant {
+        fileprivate init() {}
+    }
+
+    // MARK: - 実行先
+
+    /// 閉包が何に触るかと急ぎ具合から、実行先を選んで載せる。
+    private static func enqueue(urgency: Urgency, reach: Reach, _ work: @escaping @Sendable () -> Void) {
+        switch reach {
+        case .anyVolume:
+            // 実行先は直列(overcommit を得る)で、使い回さない(待ち合いを作らない。型コメント)。
+            DispatchQueue(label: "jp.qooViewer.fileSystem", qos: urgency.qos).async(execute: work)
+        case .appContainerOnly:
+            nextContainerLane().async(execute: work)
+        }
+    }
+
+    /// アプリのコンテナの中だけに触る仕事(ページのサムネイル・ファイルブラウザの絵・コレクションの表紙の合成・ページ一覧の読み出し)。
     ///
-    /// `perform` は投入ごとに新しい実行先を作るので、一覧が一度に頼む数だけスレッドが立つ(小さな PNG 400 枚を一度に頼むと
-    /// 403 本・36 ms。2026-12-17 の実測 ―― 段 10 で協調スレッドプールの上からここへ移した読み出しが、一覧を開くたびにこの数を頼む)。
+    /// 投入ごとに新しい実行先を作ると、一覧が一度に頼む数だけスレッドが立つ(小さな PNG 400 枚を一度に頼むと 403 本・36 ms。
+    /// 2026-12-17 の実測 ―― 段 10 で協調スレッドプールの上からここへ移した読み出しが、一覧を開くたびにこの数を頼む)。
     /// ここは決まった数の直列の実行先へ順に載せる(同じ実測で 4 本なら 7 本・55〜69 ms、1 本では 160〜290 ms)。
-    /// **載せてよいのは、互いの終わりを待たない、アプリのコンテナの中の読み出しだけ**(待ち合うと止まり、応答しないボリュームを
-    /// 読むと全部の実行先を塞ぐ ―― 型コメントの「決まった本数を使い回すとデッドロックする」)。
-    static func performInCacheLanes<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
-        let scope = Cancellation(parent: nil)
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                nextCacheLane().async {
-                    continuation.resume(returning: Cancellation.withScope(scope) { body() })
-                }
-            }
-        } onCancel: {
-            scope.request()
-        }
+    /// **載せてよいのは、互いの終わりを待たない、アプリのコンテナの中の仕事だけ**(待ち合うと止まり、応答しないボリュームに
+    /// 触ると全部の実行先を塞ぐ ―― 型コメントの「決まった本数を使い回すとデッドロックする」)。
+    private static let containerLanes = (0..<4).map {
+        DispatchQueue(label: "jp.qooViewer.fileSystem.container\($0)", qos: .userInitiated)
     }
+    private static let containerLaneTurn = Mutex(0)
 
-    private static let cacheLanes = (0..<4).map { DispatchQueue(label: "jp.qooViewer.fileIO.cache\($0)", qos: .userInitiated) }
-    private static let cacheLaneTurn = Mutex(0)
-
-    private static func nextCacheLane() -> DispatchQueue {
-        cacheLanes[cacheLaneTurn.withLock { turn in
-            defer { turn = (turn + 1) % cacheLanes.count }
+    private static func nextContainerLane() -> DispatchQueue {
+        containerLanes[containerLaneTurn.withLock { turn in
+            defer { turn = (turn + 1) % containerLanes.count }
             return turn
         }]
     }
+
+    // MARK: - 期限
 
     /// 期限付きで待つ。**時間が来たら待つのをやめるだけで、I/O 自体は止まらない。**
     /// 期限を過ぎたら `FileOperationError.timedOut` を投げ、`operation` の結果は捨てる。
@@ -130,7 +166,7 @@ nonisolated enum FileIO {
     /// - Note: **構造化並行性で書かない。** TaskGroup で本体とスリープを競争させると、
     ///   抜けるときにグループが全子タスクの完了を暗黙に待つので期限が効かない。
     /// - Note: **呼び出し側の取り消しは `operation` へ伝える**(2026-09-14 の監査)。`operation` は構造化されていない `Task` で
-    ///   走るので、以前は呼び出し側(一覧の絵を頼んだセル)が取り消されても期限まで走り続けた。待つのは `perform` と同じく
+    ///   走るので、以前は呼び出し側(一覧の絵を頼んだセル)が取り消されても期限まで走り続けた。待つのは `run` と同じく
     ///   やめない(区切りを持つ処理はすぐ降りてくる)。
     static func withDeadline<T: Sendable>(
         _ limit: Duration,
@@ -188,15 +224,6 @@ nonisolated enum FileIO {
         }
     }
 
-    /// ブロッキングしてよい仕事を 1 件、そのためだけの実行先へ渡す。`perform` の土台で、テストが
-    /// 「プールが塞がっていても走り出す」を async を経ずに確かめるためにだけ internal にしてある。
-    ///
-    /// 実行先は直列(overcommit を得る)で、使い回さない(待ち合いを作らない)。
-    /// `.userInitiated`: 一覧を出す・ファイルを運ぶ、というユーザーの操作に直結する仕事なので。
-    static func submit(qos: DispatchQoS = .userInitiated, _ work: @escaping @Sendable () -> Void) {
-        DispatchQueue(label: "jp.qooViewer.fileIO", qos: qos).async(execute: work)
-    }
-
     /// 期限の発火専用。**I/O と混ぜない**(見張り役が見張りたい相手に待たされる)。
     /// ここに載るのは継続を 1 回再開するだけの処理なので 1 本を使い回してよい。
     private static let timerQueue = DispatchQueue(label: "jp.qooViewer.fileIO.deadline", qos: .userInitiated)
@@ -225,10 +252,10 @@ nonisolated enum FileIO {
     }
 }
 
-/// **1 つの仕事への取り消し要求**。借りたスレッドの上でも見える(`FileIO` の型コメント参照)。
+/// **1 つの仕事への取り消し要求**。借りたスレッドの上でも見える(`FileSystem` の型コメント参照)。
 ///
 /// - 中止ボタンを持つ呼び出し側は 1 つ作って `request()` を呼ぶ。
-/// - `FileIO.perform` はそれを親にした旗を作り、呼び出し元タスクの取り消しもそこへ立てる。
+/// - `FileSystem.run` はそれを親にした旗を作り、呼び出し元タスクの取り消しもそこへ立てる。
 /// - 中で働く側は `Cancellation.isRequestedInCurrentScope` を読む。スコープの中なら旗を、
 ///   外なら `Task.isCancelled` を見るので、どちらの世界から呼ばれても正しく動く。
 ///

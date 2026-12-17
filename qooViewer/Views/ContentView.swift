@@ -1542,8 +1542,8 @@ struct ContentView: View {
         // 期限を過ぎたら開き直しをあきらめてホームのまま(後から開くと、ホームを触り始めた利用者の前で画面が替わる)。
         let probe: Probe?
         do {
-            probe = try await FileIO.withDeadline(Self.lastActiveBookProbeLimit) {
-                await FileIO.perform { () -> Probe? in
+            probe = try await FileSystem.withDeadline(Self.lastActiveBookProbeLimit) {
+                await FileSystem.run { (_: borrowing FileAccess) -> Probe? in
                     guard let url = LastActiveBookStore.resolve(bookmarkData: bookmarkData) else { return nil }
                     let didStartAccessing = url.startAccessingSecurityScopedResource()
                     defer {

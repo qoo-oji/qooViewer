@@ -140,9 +140,9 @@ final class ShelfCoverExportViewModel: ObservableObject {
         }
 
         let locale = preferences.effectiveLocale
-        // ブロッキングする書き込みは FileIO の上で(CLAUDE.md の FileIO の約束。2026-10-05 の監査の範囲外の指摘 ―― 以前は Task.detached で、
+        // ブロッキングする書き込みは FileSystem の上で(CLAUDE.md の FileSystem の約束。2026-10-05 の監査の範囲外の指摘 ―― 以前は Task.detached で、
         // 保存先が応答しない共有だと協調スレッドを塞いだ。読み込み側の `readEntries` と揃えた)。
-        let outcome = await FileIO.perform {
+        let outcome = await FileSystem.run { _ in
             Result { try ShelfCoverArchive.write(entries: entries, to: url) }
         }
         switch outcome {

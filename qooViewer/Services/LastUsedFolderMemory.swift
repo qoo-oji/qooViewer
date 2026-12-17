@@ -47,8 +47,8 @@ struct LastUsedFolderMemory {
     func lastFolder(records: ItemRecords) async -> URL? {
         guard let path = lastFolderPath(), let data = await records.anchors(for: path)?.bookmarkData else { return nil }
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。在るとき(ゴミ箱の外)だけ使い、ほかはパネルへ落とす。
-        return try? await FileIO.withDeadline(Self.resolveLimit) {
-            await FileIO.perform {
+        return try? await FileSystem.withDeadline(Self.resolveLimit) {
+            await FileSystem.run { _ in
                 ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()).presentURL
             }
         }
@@ -80,7 +80,7 @@ struct LastUsedFolderMemory {
     /// 止めない)、項目の記録へ置いてからパスを書く。作れなければ何も変えない(以前どおり)。
     func remember(_ folderURL: URL, panelDirectory: URL? = nil, records: ItemRecords) async {
         // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`)。
-        guard let anchors = await FileIO.perform({ try? BookRowAnchors.probeRequiringBookmark(folderURL) }) else { return }
+        guard let anchors = await FileSystem.run({ _ in try? BookRowAnchors.probeRequiringBookmark(folderURL) }) else { return }
         // 選んだばかりのブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
         records.register(folderURL.path, anchors: anchors, owner: .exportFolder, recording: .kept)  // 本の痕跡ではない(書き出しの保存先)
         rememberPaths(folderURL, panelDirectory: panelDirectory)

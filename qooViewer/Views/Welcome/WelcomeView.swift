@@ -262,8 +262,8 @@ struct WelcomeView: View {
             // 方針(CollectionStore.createCollection)に阻まれて、行が作られないまま
             // 「本を追加」パネルだけが開くことになる。
             if books.isEmpty, let folder = canonicalFolder?.url, folderAccess.isPathCovered(folder) {
-                // フォルダを列挙するので FileIO の上で(R7。以前は `Task.detached`)。
-                books = await FileIO.perform {
+                // フォルダを列挙するので FileSystem の上で(R7。以前は `Task.detached`)。
+                books = await FileSystem.run { _ in
                     CollectionAutoFolderScan.books(in: folder, order: order)
                 }
             }

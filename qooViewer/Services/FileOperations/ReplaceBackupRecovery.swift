@@ -16,8 +16,8 @@ enum ReplaceBackupRecovery {
     static func runAtLaunch(journal: ReplaceBackupJournal = .shared) {
         guard !RuntimeEnvironment.isRunningTests else { return }
         Task { @MainActor in
-            // 退避先が応答しない共有のことがあるので FileIO の上で。
-            let outcomes = await FileIO.perform { journal.recoverAll() }
+            // 退避先が応答しない共有のことがあるので FileSystem の上で。
+            let outcomes = await FileSystem.run { _ in journal.recoverAll() }
             // 知らせはこの Task の中で runModal する(メインのキューは閉じるまで進まない ―― 起動で開く本の窓も、閉じてから作られる)。
             // 2026-10-25 の監査の直しでいったんランループのブロックへ移したが、モーダルの間に作られた本の窓はキーにもメインにも
             // なれず、窓の置き場所を当てる見張り(BookWindowOpener.prepareNextNewWindowOnceShown・起動の窓を隠す見張り)が働かずに

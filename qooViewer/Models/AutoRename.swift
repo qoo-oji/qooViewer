@@ -440,7 +440,7 @@ nonisolated enum AutoRename {
     }
 }
 
-/// 自動リネームがファイルシステムに触る部分(nonisolated。`FileIO` の上から呼ぶ)。
+/// 自動リネームがファイルシステムに触る部分(nonisolated。`FileSystem` の上から呼ぶ)。
 nonisolated enum AutoRenameFileSystem {
     /// Finder がコピー中のファイルに付ける FinderInfo の先頭 8 バイト(種類 `brok` + クリエータ `MACS`。§9.2 で実測)。
     static let finderCopyMarker: [UInt8] = Array("brokMACS".utf8)

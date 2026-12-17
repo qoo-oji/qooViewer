@@ -245,7 +245,7 @@ final class AppState: ObservableObject {
     /// (`HomeLastBookButton`: 出たとき・アプリが前面に戻ったとき・アプリ自身がファイルを動かしたとき・ボリュームの
     /// 付け外し)。開き直しに失敗したときは自分でも頼む。
     ///
-    /// 確かめは `FileIO` の上で、期限つき(応答しないボリュームでメインもプールも止めない)。確かめるのは**ボタンが開く
+    /// 確かめは `FileSystem` の上で、期限つき(応答しないボリュームでメインもプールも止めない)。確かめるのは**ボタンが開く
     /// もの**(`request.urls`。棚ならフォルダ、画像をまとめた 1 冊ならその画像)で、実際に開いた本(`sourceURL`)ではない。
     func refreshLastBookAvailability() {
         // StackNest から受け取った本は、在っても戻らないので確かめない(`LastOpenedBook.comesFromStackNest`)。
@@ -256,8 +256,8 @@ final class AppState: ObservableObject {
         }
         let urls = last.request.urls
         lastBookProbeTask = Task { [weak self] in
-            let presence = try? await FileIO.withDeadline(Self.lastBookProbeLimit) {
-                await FileIO.perform { LastBookPresence.probe(urls) }
+            let presence = try? await FileSystem.withDeadline(Self.lastBookProbeLimit) {
+                await FileSystem.run { _ in LastBookPresence.probe(urls) }
             }
             guard let self else { return }
             self.lastBookProbeTask = nil
@@ -1178,11 +1178,11 @@ final class AppState: ObservableObject {
         Self.removeTemporaryCopies(unused.filter { temporaryCopies.release($0) })
     }
 
-    /// 一時コピーを消す(FileIO の上で。待たない)。
+    /// 一時コピーを消す(FileSystem の上で。待たない)。
     private nonisolated static func removeTemporaryCopies(_ paths: Set<String>) {
         guard !paths.isEmpty else { return }
         Task {
-            await FileIO.perform(qos: .utility) {
+            await FileSystem.run(urgency: .soon) { _ in
                 for path in paths { try? FileManager.default.removeItem(atPath: path) }
             }
         }
@@ -1265,10 +1265,10 @@ final class AppState: ObservableObject {
         let wait = beginOpenWait(intent: intent)
         openProbeTask = Task { @MainActor [weak self] in
             defer { self?.endOpenWait(wait) }
-            // 下調べはファイルを読むので FileIO の上で(CLAUDE.md「Blocking file I/O goes through FileIO」。O-7 の付記。以前は
+            // 下調べはファイルを読むので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。O-7 の付記。以前は
             // `Task.detached` で、応答しない共有ではプールのスレッドを止めていた)。
             if candidates.count == 1, let url = candidates.first {
-                let verdict = await FileIO.perform { DroppedBooks.single(url, order: order) }
+                let verdict = await FileSystem.run { _ in DroppedBooks.single(url, order: order) }
                 guard let self, self.isStillWanted(intent), !self.isOpenWaitCancelled(wait) else { return }
                 guard verdict == .open else {
                     self.postViewerNotice(String(
@@ -1279,7 +1279,7 @@ final class AppState: ObservableObject {
                 self.open(request: request, intent: intent)
                 return
             }
-            let found = await FileIO.perform { DroppedBooks.multiple(candidates, order: order) }
+            let found = await FileSystem.run { _ in DroppedBooks.multiple(candidates, order: order) }
             guard let self, self.isStillWanted(intent), !self.isOpenWaitCancelled(wait) else { return }
             guard let first = found.books.first else {
                 self.postViewerNotice(String(localized: "None of the items can be opened as a book.", language: locale))
@@ -1615,7 +1615,7 @@ final class AppState: ObservableObject {
                 let recordsBook = !ViewerViewModel.recordingRule(
                     bookLeavesNoRecord: loaded.leavesNoRecord, isPrivateWindow: isPrivate
                 ).skipsPersistence
-                let facts = await FileIO.perform {
+                let facts = await FileSystem.run { _ in
                     var facts = BookSourceFacts.probe(sourceURL, makesBookmark: recordsBook)
                     if !recordsBook { facts.fileNodeIdentifier = nil }
                     return facts
@@ -1964,7 +1964,7 @@ final class AppState: ObservableObject {
     /// `siblingProbeLimit` を過ぎたら「応答しません」、端ならビープ、読めないフォルダなら理由を知らせる。スライドショーの末尾など
     /// 頼まれていない一歩は今までどおり黙る。
     ///
-    /// 同じ本から同じ向きの探索が走っている間は、重ねて探さない(押すたびに FileIO の糸が増え、応答しない共有では 1 本ずつ残った)。
+    /// 同じ本から同じ向きの探索が走っている間は、重ねて探さない(押すたびに FileSystem の糸が増え、応答しない共有では 1 本ずつ残った)。
     private func stepToSibling(
         from currentURL: URL, forward: Bool, claims: Bool, open: @escaping @MainActor (URL, OpenIntent) -> Void
     ) {
@@ -1987,7 +1987,7 @@ final class AppState: ObservableObject {
             }
             let step: SiblingFinder.Step?
             do {
-                step = try await FileIO.withDeadline(Self.siblingProbeLimit) {
+                step = try await FileSystem.withDeadline(Self.siblingProbeLimit) {
                     forward
                         ? await SiblingFinder.step(after: currentURL, order: order)
                         : await SiblingFinder.step(before: currentURL, order: order)
@@ -2056,7 +2056,7 @@ final class AppState: ObservableObject {
         case abandoned
     }
 
-    /// 並びの残りを近い順に確かめ、最初に開ける本の位置と URL を返す(見つからない本は飛ばす)。確かめは FileIO の上で、1 冊ごとに
+    /// 並びの残りを近い順に確かめ、最初に開ける本の位置と URL を返す(見つからない本は飛ばす)。確かめは FileSystem の上で、1 冊ごとに
     /// 期限つき。繋がっていないボリューム上のパスは触らずに飛ばす。openInSequence と、開いた本が画像の本でない EPUB だったときの
     /// 続き(open(request:step:))が使う。
     private func nextReachable(in steps: inout SequenceSteps, stillWanted: () -> Bool) async -> SequenceProbeResult {
@@ -2069,8 +2069,8 @@ final class AppState: ObservableObject {
             let probe = sequenceProbe(for: entry)
             let url: URL?
             do {
-                url = try await FileIO.withDeadline(Self.sequenceProbeLimit) {
-                    await FileIO.perform { probe.resolve() }
+                url = try await FileSystem.withDeadline(Self.sequenceProbeLimit) {
+                    await FileSystem.run { _ in probe.resolve() }
                 }
             } catch {
                 return Task.isCancelled || !stillWanted() ? .abandoned : .timedOut
@@ -2102,7 +2102,7 @@ final class AppState: ObservableObject {
     /// ■ 確かめはすべてメインの外で、1 冊ごとに期限つき(2026-09-22 の 2 回目の監査で指摘)
     /// 以前はコレクションの本をメインで解決・存在確認し(`CollectionStore.resolvedExistingURL`)、見つからない本を飛ばして
     /// **残りの候補すべて**を順に試していた。1 クリックで 1 冊を確かめる一覧と違い、ボリュームが応答しないと「候補の数 ×
-    /// ネットワークの待ち(SMB で 30 秒)」ぶんメインが止まる。いまは `FileIO` の上で確かめ、`sequenceProbeLimit` を過ぎたら
+    /// ネットワークの待ち(SMB で 30 秒)」ぶんメインが止まる。いまは `FileSystem` の上で確かめ、`sequenceProbeLimit` を過ぎたら
     /// **先へ進まずに止める**(鳴らす)。飛ばして先へ進むと、眠っていたディスクが起きるのを待てば開けた本を、黙って越えて
     /// しまう ―― 止めておけば、もう一度押したときにはディスクが起きている。繋がっていないボリューム上のパス(スマート
     /// ライブラリの本)は、マウント表の綴りだけで分かるので触らずに飛ばす。
@@ -2487,7 +2487,7 @@ final class AppState: ObservableObject {
         // FolderAccessStore.reloadInBackground)。そのフォルダを覆いうる解決だけを待ってから訊き直す ―― 待たないと、許可して
         // あるのに「許可してください」のパネルが出る。応答しない共有の許可で戻らないことがあるので、待つのは期限まで。
         if let folderAccess {
-            _ = try? await FileIO.withDeadline(Self.sequenceProbeLimit) { @MainActor in
+            _ = try? await FileSystem.withDeadline(Self.sequenceProbeLimit) { @MainActor in
                 await folderAccess.waitForPendingResolutions(covering: folderURL)
             }
             if folderAccess.isPathCovered(folderURL) { return true }
@@ -2763,7 +2763,7 @@ final class AppState: ObservableObject {
         guard let url = shownURL ?? currentBook?.sourceURL else { return }
         // 置き場所の無い本(StackNest の本)は示さない(MangaBook.hasBrowsableLocation。項目は淡色)。
         guard !lacksBrowsableLocation(url) else { return noteNoBrowsableLocation() }
-        // 開いている本の種別は、開いたときにメインの外で求めてある(`MangaBook.sourceFacts`)。それ以外は FinderReveal が FileIO の上で
+        // 開いている本の種別は、開いたときにメインの外で求めてある(`MangaBook.sourceFacts`)。それ以外は FinderReveal が FileSystem の上で
         // 確かめる(2026-10-11 の規約監査 ―― 以前はここでメインで stat していた)。
         let knownIsDirectory = currentBook.flatMap { $0.sourceURL == url ? $0.sourceFacts?.isDirectory : nil }
         FinderReveal.reveal(url, isDirectory: knownIsDirectory)

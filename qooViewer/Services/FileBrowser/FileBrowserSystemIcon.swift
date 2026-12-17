@@ -7,7 +7,7 @@ import Combine
 /// ■ なぜ別に読むのか
 /// 種類のアイコン(FileBrowserIconProvider)は**ファイルシステムに触らない**約束で、拡張子から引く。`.app` はそれだと
 /// どれも同じ汎用のアプリのアイコンになり、アプリケーションフォルダを開くと見分けがつかなかった。アプリ固有のアイコンは
-/// バンドルの中(Info.plist・Assets.car・.icns)を読まないと分からないので、`NSWorkspace.icon(forFile:)` を**FileIO の上で**
+/// バンドルの中(Info.plist・Assets.car・.icns)を読まないと分からないので、`NSWorkspace.icon(forFile:)` を**FileSystem の上で**
 /// 呼び、決まった画素数の絵に描き写してから持ち帰る。記号リンク・エイリアスは自分の名前に拡張子が無いことが多く、
 /// 種類だけで引くと白紙の書類になっていた。先の項目が何かはリンクを読まないと分からない。
 ///
@@ -25,7 +25,7 @@ import Combine
 /// - バンドルの中・リンクの先を読むのは「ユーザーが入っていないフォルダを読む」ことなので、フォルダの絵と同じく
 ///   ネットワーク越しのボリュームと TCC の保護下の場所では読まない(`FileBrowserThumbnailProvider.kind(for:...)` が項目を、
 ///   `FileBrowserLinkResolver.backgroundTarget` が先を、同じ規則 `DirectoryProbe.mayReadUnentered` で見る)。
-/// - `NSImage` は描くときに遅れて中身を読むことがあるので、**FileIO の上で描き終えた画素**(`PagePixelBuffer`)だけを渡す。
+/// - `NSImage` は描くときに遅れて中身を読むことがあるので、**FileSystem の上で描き終えた画素**(`PagePixelBuffer`)だけを渡す。
 nonisolated enum FileBrowserSystemIcon {
     /// アプリケーションのバンドルか。**名前だけで決める**(ファイルに触らない)。記号リンクは先が別の場所なので除く
     /// (記号リンクの `.app` は `.alias` として先のアイコンになる)。
@@ -33,7 +33,7 @@ nonisolated enum FileBrowserSystemIcon {
         isPackage && !isSymbolicLink && (name as NSString).pathExtension.lowercased() == "app"
     }
 
-    /// アプリのアイコンを `pixelSize` 四方の画素に描く。**FileIO の上で呼ぶ**(型コメント)。
+    /// アプリのアイコンを `pixelSize` 四方の画素に描く。**FileSystem の上で呼ぶ**(型コメント)。
     static func render(at url: URL, pixelSize: Int) -> PagePixelBuffer? {
         let icon = NSWorkspace.shared.icon(forFile: url.path)
         return render(pixelSize: pixelSize) { rect in
@@ -53,7 +53,7 @@ nonisolated enum FileBrowserSystemIcon {
         case unavailable
     }
 
-    /// 記号リンク・エイリアス `url` の先のアイコンに矢印のバッジを重ねて `pixelSize` 四方の画素に描く。**FileIO の上で呼ぶ**。
+    /// 記号リンク・エイリアス `url` の先のアイコンに矢印のバッジを重ねて `pixelSize` 四方の画素に描く。**FileSystem の上で呼ぶ**。
     ///
     /// - Parameter currentFolder: 利用者が見ているフォルダ。先がデスクトップ・書類・ダウンロードの中なら、同じ場所の中を
     ///   見ているときだけ読む(フォルダの絵と同じ規則)。
@@ -84,7 +84,7 @@ nonisolated enum FileBrowserSystemIcon {
     /// 公開 API には無いので CoreTypes の絵を読む。無ければ nil(先のアイコンだけになる)。
     ///
     /// ファイルは 1 回だけ読む(`aliasBadgeData`。2026-09-29 の監査: 以前はリンク 1 件ごとに読んでいた)。`NSImage` は呼ぶたびに作る
-    /// ―― FileIO の別々のスレッドから同時に描くので、1 つの `NSImage` を共有しない。
+    /// ―― FileSystem の別々のスレッドから同時に描くので、1 つの `NSImage` を共有しない。
     static func aliasBadge() -> NSImage? {
         aliasBadgeData.flatMap { NSImage(data: $0) }
     }
@@ -129,12 +129,12 @@ final class FileBrowserListSystemIcons {
     private var failed: Set<String> = []
     /// 場所の規則で先を読まなかった記号リンク・エイリアス(`AliasIconOutcome.refused`)。鍵は項目の鍵と見ているフォルダ(規則の
     /// 材料)。**ボリュームが付いたり外れたりしたら忘れる**(繋がっていなかった先が繋がる)。失敗とは別に持つ ―― 2026-09-29 の監査:
-    /// 覚えないと、共有を指すリンクの行が描き直されるたびに FileIO でリンクを読み直していた。
+    /// 覚えないと、共有を指すリンクの行が描き直されるたびに FileSystem でリンクを読み直していた。
     private var refused: Set<String> = []
     private var loading: Set<String> = []
     private var volumeObservation: AnyCancellable?
     /// 同時に読むのは `maxConcurrentLoads` 件まで(2026-09-14 の 2 回目の監査。以前は上限が無く、アプリケーションフォルダをリストで
-    /// スクロールすると行の数だけ FileIO のスレッドが同時に立った)。待っているものは**後から頼まれたものから**始める(画面に入ったばかりの行)。
+    /// スクロールすると行の数だけ FileSystem のスレッドが同時に立った)。待っているものは**後から頼まれたものから**始める(画面に入ったばかりの行)。
     private static let maxConcurrentLoads = 4
     private var runningCount = 0
     private var waiting: [(
@@ -176,7 +176,7 @@ final class FileBrowserListSystemIcons {
         let refusedKey = Self.refusedKey(key, currentFolder: currentFolder)
         guard !loading.contains(key), !failed.contains(key), !refused.contains(refusedKey) else { return }
         loading.insert(key)
-        // 画素数は先に値で取り出す。`Self.pixelSize` はメインアクターの型の静的プロパティなので、FileIO へ渡す閉包の中では読めない。
+        // 画素数は先に値で取り出す。`Self.pixelSize` はメインアクターの型の静的プロパティなので、FileSystem へ渡す閉包の中では読めない。
         let pixelSize = Self.pixelSize
         let url = entry.url
         let render: @Sendable () -> FileBrowserSystemIcon.AliasIconOutcome
@@ -188,7 +188,7 @@ final class FileBrowserListSystemIcons {
         }
         waiting.append((key, refusedKey, render, completion))
         // 待ちが長くなったら古い頼み(画面の外へ流れた行)から捨てる(2026-10-25 のリークの点検)。始めるのは後から頼まれたものからなので、
-        // 1 万件のフォルダを流すと、誰も見ていない行の頼みが全部 FileIO の上で描かれるまで並び続けた。捨てた行は、また画面に入って
+        // 1 万件のフォルダを流すと、誰も見ていない行の頼みが全部 FileSystem の上で描かれるまで並び続けた。捨てた行は、また画面に入って
         // 頼み直されたときに読む(`loading` からも外す)。
         if waiting.count > Self.waitingLimit {
             let dropped = waiting.prefix(waiting.count - Self.waitingLimit)
@@ -206,7 +206,7 @@ final class FileBrowserListSystemIcons {
             runningCount += 1
             let (key, refusedKey, render, completion) = next
             Task { [weak self] in
-                let outcome = await FileIO.perform { render() }
+                let outcome = await FileSystem.run { _ in render() }
                 guard let self else { return }
                 self.runningCount -= 1
                 self.loading.remove(key)

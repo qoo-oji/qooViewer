@@ -3,7 +3,7 @@ import SevenZip
 import Unrar
 
 /// 書庫の展開(改善要望7 段階 6、2026-09-14)。zip / cbz / epub / rar / cbr / 7z / cb7。
-/// **ブロッキングする**ので FileIO の上で呼ぶ(段取りは FileOperationService の `extract`)。
+/// **ブロッキングする**ので FileSystem の上で呼ぶ(段取りは FileOperationService の `extract`)。
 ///
 /// ■ 読むのは既存の ArchiveReading
 /// 形式ごとの違い(zip の文字コードの補正 = EntryNameDecoder、7z のストリーミング、rar のコールバック)は reader の中にある。

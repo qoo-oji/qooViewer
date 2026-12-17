@@ -271,12 +271,12 @@ final class LibraryCleanupViewModel: ObservableObject {
         existenceScanGeneration &+= 1
         let generation = existenceScanGeneration
         isCheckingExistence = true
-        // 判定は FileIO の上で(2026-10-05 の監査 A4-F2。CLAUDE.md の FileIO の約束)。以前は `Task.detached` で、応答しない共有の上の本の
+        // 判定は FileSystem の上で(2026-10-05 の監査 A4-F2。CLAUDE.md の FileSystem の約束)。以前は `Task.detached` で、応答しない共有の上の本の
         // 解決が協調スレッドを塞いだうえ、開き直すたびに全件の判定を新しく始めて前のものを止めなかった ―― 開き直すたびに 1 本ずつ塞がり、
         // コア数ほど開き直すとアプリの async 処理が止まりえた。前の判定は取り消す(結果は世代で捨てていたので、見え方は変わらない)。
         existenceScanTask?.cancel()
         existenceScanTask = Task { [weak self] in
-            let result = await FileIO.perform(qos: .utility) { Self.evaluateAll(probes) }
+            let result = await FileSystem.run(urgency: .soon) { _ in Self.evaluateAll(probes) }
             guard let self, !Task.isCancelled else { return }
             self.applyExistence(result, generation: generation)
         }

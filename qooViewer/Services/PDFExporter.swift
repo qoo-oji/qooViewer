@@ -255,9 +255,9 @@ nonisolated enum PDFExporter {
             if let context {
                 pdfContext = context
             } else {
-                // 既存の書き出し先の確かめと削除は FileIO の上で(2026-10-11 の規約監査)。ページを描く CGContext はその場で書くので、
+                // 既存の書き出し先の確かめと削除は FileSystem の上で(2026-10-11 の規約監査)。ページを描く CGContext はその場で書くので、
                 // 描画と一緒にこのタスクの上に残る(docs/08「共通の流れ」)。
-                await FileIO.perform {
+                await FileSystem.run { _ in
                     if FileManager.default.fileExists(atPath: destinationURL.path) {
                         try? FileManager.default.removeItem(at: destinationURL)
                     }
@@ -304,7 +304,7 @@ nonisolated enum PDFExporter {
 
         // Document Catalogにしか置けない情報を、書き終わったファイルへ追記する。
         // CGPDFContextにはこれらを書き込む手段が無い(PDFCatalogAugmenterのコメント参照)。
-        // 追記(ファイルを読んで書き足す)は FileIO の上で(2026-10-11 の規約監査)。
+        // 追記(ファイルを読んで書き足す)は FileSystem の上で(2026-10-11 の規約監査)。
         let augmentation = PDFCatalogAugmenter.Augmentation(
             xmpPacket: PDFXMPMetadata.packet(
                 title: bookTitle, authors: authors, subject: genre,
@@ -321,7 +321,7 @@ nonisolated enum PDFExporter {
                 for: input.forcedDisplayMode, direction: input.readingDirection
             )
         )
-        try await FileIO.perform { try PDFCatalogAugmenter.apply(augmentation, to: destinationURL) }
+        try await FileSystem.run { _ in try PDFCatalogAugmenter.apply(augmentation, to: destinationURL) }
     }
 
     /// ブックマーク一覧を、CGPDFContextSetOutlineが受け取る形式のCFDictionary木へ変換する

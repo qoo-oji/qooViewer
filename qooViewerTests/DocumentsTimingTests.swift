@@ -49,7 +49,7 @@ struct DocumentsTimingTests {
         Self.report("rules.save x\(count): main total \(save), longest \(longestSave)")
     }
 
-    /// サムネイル 5,000 枚の書き込みと読み出しにかかった時間(協調スレッドプールから FileIO へ移した前後)。
+    /// サムネイル 5,000 枚の書き込みと読み出しにかかった時間(協調スレッドプールから FileSystem へ移した前後)。
     @Test func cacheReadsThroughFileIO() async throws {
         let temporary = try TemporaryDirectory("s10-thumbnails")
         let cache = Self.makeThumbnailCache(temporary.file("thumbnails"))

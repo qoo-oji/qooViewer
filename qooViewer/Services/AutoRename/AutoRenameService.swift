@@ -185,7 +185,7 @@ final class AutoRenameService: ObservableObject {
     /// しか呼ばれず、どれも表に出なかった)。そのための約束が 3 つ:
     /// - Task の変数は取り消すだけでなく **nil に戻す**。取り消された Task は自分の後始末(`self.runScheduled = nil` など)を通らずに抜けるので、
     ///   残すと `scheduleRun` の `guard runScheduled == nil` が弾き続け、ON へ戻しても二度と走査しなかった。
-    /// - 走っている最中の Task は取り消しでは止まらない(`FileIO.perform` や名前の変更の await から戻ってくる)。戻ってきた側は `isCurrent` で
+    /// - 走っている最中の Task は取り消しでは止まらない(`FileSystem.run` や名前の変更の await から戻ってくる)。戻ってきた側は `isCurrent` で
     ///   世代を比べ、古ければ何も触らない ―― 下ろした監視を張り直したり、見直しを予約し直したりしない。
     /// - 止まっているあいだに外から呼ばれる口(`refreshAvailability`・`handle`)は `isStarted` を見て何もしない。
     /// 覚えている状態も捨てる: `missingSince` が残ると、再開の最初のパスで「1 秒置いて確かめ直す」を飛ばして対象を OFF にしうる。
@@ -262,7 +262,7 @@ final class AutoRenameService: ObservableObject {
     private func preview(plan: AutoRenamePlan, targetIDs: Set<UUID>) async -> [PreviewItem] {
         let roots = Set(store.rules.flatMap(\.targets).filter { targetIDs.contains($0.id) }.map(\.path))
         let currentLocale = locale()
-        let results = await FileIO.perform { () -> [AutoRenameScanner.Result] in
+        let results = await FileSystem.run { (_: borrowing FileAccess) -> [AutoRenameScanner.Result] in
             roots.sorted().map { root in
                 AutoRenameScanner.examine(folder: root, recursive: true, plan: plan, takesSnapshots: false)
             }
@@ -317,7 +317,7 @@ final class AutoRenameService: ObservableObject {
     func applyMoveSuggestions(_ suggestions: [MoveSuggestion]) async {
         for suggestion in suggestions where suggestion.status == .updatable {
             guard let found = suggestion.foundPath else { continue }
-            let anchors = await FileIO.perform { Self.anchors(for: found) }
+            let anchors = await FileSystem.run { _ in Self.anchors(for: found) }
             store.relocate(targetIDs: suggestion.targetIDs, to: found, anchors: anchors)
         }
         refreshAvailability()
@@ -348,11 +348,11 @@ final class AutoRenameService: ObservableObject {
             // 戻す直前の一覧で見る(前の項目を戻す間に開かれた本も当たる)。
             //
             // 照合は**実体の確かめ(`matches`)の await の後、名前を変える直前**(2026-10-04 のレビュー R3-3。以前は確かめの前に照合していたので、
-            // `FileIO` を待つ間に別のウインドウで開いた本を戻していた)。ここから `fileOps.rename` までは await を挟まない(`rename` の中の
-            // FileIO を待つ間に開かれたぶんは、ファイルブラウザの名前の変更と同じく防げない)。
+            // `FileSystem` を待つ間に別のウインドウで開いた本を戻していた)。ここから `fileOps.rename` までは await を挟まない(`rename` の中の
+            // FileSystem を待つ間に開かれたぶんは、ファイルブラウザの名前の変更と同じく防げない)。
             let identity = entry.identity
             // 名前を変えた後に同じパスへ別の項目が来ていたら触らない(ファイルブラウザの取り消しと同じ考え方)。
-            let matches = await FileIO.perform { FileIdentity.matches(current, identity) }
+            let matches = await FileSystem.run { _ in FileIdentity.matches(current, identity) }
             guard matches else {
                 firstProblem = firstProblem ?? String(
                     format: String(localized: "“%@” couldn’t be restored because it was moved, renamed or replaced.", language: currentLocale),
@@ -397,7 +397,7 @@ final class AutoRenameService: ObservableObject {
     }
 
     /// 対象として足すフォルダの手がかり(ボリューム・ブックマーク・識別子。記録 ―― 窓口 C ―― へ書く)。**ブロッキングする**ので
-    /// `FileIO` の上で。ブックマークはほかの記録と同じセキュリティスコープ付き(`BookRowAnchors.probe`。作れなければ無し)。
+    /// `FileSystem` の上で。ブックマークはほかの記録と同じセキュリティスコープ付き(`BookRowAnchors.probe`。作れなければ無し)。
     nonisolated static func anchors(for path: String) -> BookRowAnchors {
         let url = URL(fileURLWithPath: path, isDirectory: true)
         var anchors = BookRowAnchors.probe(url)
@@ -420,7 +420,7 @@ final class AutoRenameService: ObservableObject {
         guard let rule = store.rule(withID: ruleID) else { return .limitReached }
         if rule.targets.contains(where: { $0.path == path }) { return .alreadyAdded }
         guard rule.targets.count < AutoRename.maxTargetsPerRule else { return .limitReached }
-        let anchors = await FileIO.perform { Self.anchors(for: path) }
+        let anchors = await FileSystem.run { _ in Self.anchors(for: path) }
         return store.add(target: AutoRenameTarget(path: path), anchors: anchors, toRule: ruleID)
             ? .added : .alreadyAdded
     }
@@ -506,7 +506,7 @@ final class AutoRenameService: ObservableObject {
                 hasAccess: hasAccess(target.url)
             ))
         }
-        let probed = await FileIO.perform { () -> [UUID: AutoRenameTargetAvailability] in
+        let probed = await FileSystem.run { (_: borrowing FileAccess) -> [UUID: AutoRenameTargetAvailability] in
             let mounts = MountTable.current()
             var result: [UUID: AutoRenameTargetAvailability] = [:]
             // 同じパスは 1 回だけ見る。
@@ -615,7 +615,7 @@ final class AutoRenameService: ObservableObject {
         let recorded = await store.records.anchors(for: Array(groups.keys))
         guard isCurrent(generation) else { return }
         let bookmarks = Dictionary(uniqueKeysWithValues: groups.keys.map { ($0, recorded[$0]?.bookmarkData) })
-        let resolved = await FileIO.perform { () -> [String: (path: String, inTrash: Bool)] in
+        let resolved = await FileSystem.run { (_: borrowing FileAccess) -> [String: (path: String, inTrash: Bool)] in
             let volumes = ItemStatus.Volumes.current()
             var paths: [String: (path: String, inTrash: Bool)] = [:]
             for (original, data) in bookmarks {
@@ -707,7 +707,7 @@ final class AutoRenameService: ObservableObject {
     /// 対象そのものが消えたことはどの対象でもすぐ知りたい(§6.2)。
     ///
     /// - Parameter startingAt: 初めて張るストリームの起点。**状態を読む前に** `FSEventsGetCurrentEventId()` で控えた値を渡す(2026-12-14、
-    ///   ファイルブラウザの 2026-09-19 の監査 L3 と同じ形)。ストリームは `FileIO` の上で作るので、状態を公開してから立つまでに間がある。
+    ///   ファイルブラウザの 2026-09-19 の監査 L3 と同じ形)。ストリームは `FileSystem` の上で作るので、状態を公開してから立つまでに間がある。
     ///   以前は `SinceNow` で張り、その間に対象フォルダを移すと知らせが来ず、ほかの契機が起きるまで「使える」のままで OFF にも提案にも
     ///   ならなかった(負荷の高い CI でテストが落ちて見つかった。手元でも CPU に負荷をかけると再現した)。
     private func updateWatcher(startingAt: FSEventStreamEventId) {
@@ -828,7 +828,7 @@ final class AutoRenameService: ObservableObject {
                     ? MountTable.path(path, isAtOrUnder: scope)
                     : (path as NSString).deletingLastPathComponent == scope
             }
-            let (result, vanished) = await FileIO.perform { () -> (AutoRenameScanner.Result, [String]) in
+            let (result, vanished) = await FileSystem.run { (_: borrowing FileAccess) -> (AutoRenameScanner.Result, [String]) in
                 let result = AutoRenameScanner.examine(
                     folder: folder, recursive: recursive, plan: plan, inUsePaths: inUse, takesSnapshots: true
                 )

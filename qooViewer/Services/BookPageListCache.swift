@@ -193,7 +193,7 @@ actor BookPageListCache {
     /// このキャッシュは「常にミスする」だけの無害な存在になる。
     ///
     /// `nonisolated let`にしてあるのは、読み書きの本体(JSONの変換とファイルI/O)をこのactorの
-    /// **外**(FileIO の上)で実行するため。actor上で実行すると、1冊分の書き込みや容量点検のあいだ、他の本の
+    /// **外**(FileSystem の上)で実行するため。actor上で実行すると、1冊分の書き込みや容量点検のあいだ、他の本の
     /// ページ一覧の読み出しがすべて待たされる。読み出しは「ブックマーク・レイアウトの編集」
     /// ウインドウで本を選び直したときの表示速度に直結するため、待たせたくない
     /// (ThumbnailDiskCacheのfolderと同じ理由・同じ形)。
@@ -215,14 +215,14 @@ actor BookPageListCache {
         self.folder = folder
     }
 
+    /// 置き場のフォルダは、ここで頼んでメインの外で作る(待たない)。2026-12-17 までは起動の途中のメイン
+    /// (`AppStores.Dependencies.live` が最初に `BookDiskCaches.shared` に触る所)で作っていた(計画
+    /// docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。作るのは今と同じく起動ごとに 1 度(書き込みは親のフォルダを
+    /// 作らない。リソースモニタのページ一覧の行も、書く前から「—」ではなく 0 になる)。
     private static func makeDefaultFolder() -> DocumentFolder? {
         guard let folder = DocumentFolder.pageLists else { return nil }
-        do {
-            try folder.create()
-            return folder
-        } catch {
-            return nil
-        }
+        FileSystem.submit(urgency: .soon) { _ in try? folder.create() }
+        return folder
     }
 
     /// bookIDはファイルのパスなので、そのままではファイル名にできない。ハッシュ化して使う。
@@ -248,11 +248,11 @@ actor BookPageListCache {
     /// PageLoader(actor)から呼べばそのactorの上で、画面やViewModel(MainActor)から呼べばメインスレッドで
     /// ファイルI/Oが走っていた。`@concurrent`を付けて初めてグローバルエグゼキュータへ移る。
     /// この型の他の`nonisolated async`も同じ理由で付けてある。
-    /// 読み出しと復元は FileIO の決まった実行先の上で(`FileIO.performInCacheLanes`。段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
+    /// 読み出しと復元は FileSystem の決まった実行先の上で(`FileSystem.run(touching: .appContainerOnly)`。段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
     @concurrent nonisolated func pageList(forBookID bookID: String) async -> Entry? {
         guard let folder else { return nil }
         let name = Self.entryName(forBookID: bookID)
-        return await FileIO.performInCacheLanes { Self.read(name, in: folder) }
+        return await FileSystem.run(touching: .appContainerOnly) { _ in Self.read(name, in: folder) }
     }
 
     private nonisolated static func read(_ name: String, in folder: DocumentFolder) -> Entry? {
@@ -269,15 +269,15 @@ actor BookPageListCache {
     @concurrent nonisolated func store(_ entry: Entry, forBookID bookID: String, recording: Recording) async {
         guard recording == .kept, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
-        // 読み比べ・符号化・書き込みは FileIO の上で(段 10)。
-        let written = await FileIO.perform(qos: .utility) { Self.store(entry, as: name, in: folder, recording: recording) }
+        // 読み比べ・符号化・書き込みは FileSystem の上で(段 10)。
+        let written = await FileSystem.run(urgency: .soon) { _ in Self.store(entry, as: name, in: folder, recording: recording) }
 
         // 起動後の最初の書き込みと、その後は一定量書き足すたびに容量を点検する(ThumbnailDiskCacheと同じ考え方)。
         // 1冊あたり数十KB程度と小さいが、二度と開かない本のぶんが際限なく積もらないようにしておく。
         // 判定はhasTrimmedと帳簿の読み書きを伴うのでactor上で行い、実際の走査はその外で行う(走査中に他のページ一覧の
         // 読み出しを待たせないため)。直下だけを見る。
         guard await claimTrim(afterWriting: written) else { return }
-        await FileIO.perform(qos: .utility) { folder.trim(toFit: Self.maxTotalBytes, recursive: false) }
+        await FileSystem.run(urgency: .soon) { _ in folder.trim(toFit: Self.maxTotalBytes, recursive: false) }
     }
 
     /// 書いたバイト数を返す(同じ中身で書かなかったら 0)。
@@ -329,7 +329,7 @@ actor BookPageListCache {
     ) async {
         guard recording == .kept, !sizes.isEmpty, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
-        await FileIO.perform(qos: .utility) {
+        await FileSystem.run(urgency: .soon) { _ in
             Self.storePageSizes(sizes, as: name, fingerprint: fingerprint, in: folder, recording: recording)
         }
     }
@@ -361,10 +361,10 @@ actor BookPageListCache {
     /// 本のファイルに取り込むものが無かった記録(Entry.sourceProbe)。本体の今の指紋が保存時と一致するときだけ返す
     /// (指紋はここで読む ―― 呼び出し側のメインアクターでファイルに触らない)。
     ///
-    /// 指紋(本のファイルの stat)は `FileIO` で読む(2026-10-25 のハング・クラッシュの監査 #11)。本はネットワーク上にありうるので、
+    /// 指紋(本のファイルの stat)は `FileSystem` で読む(2026-10-25 のハング・クラッシュの監査 #11)。本はネットワーク上にありうるので、
     /// 協調スレッドの上で直に読むと、応答しない共有で取り込みの経路(ViewerViewModel から 4 か所)ぶんのスレッドが塞がった。
     @concurrent nonisolated func sourceProbe(forBookID bookID: String, sourceURL: URL) async -> Entry.SourceProbe? {
-        guard let fingerprint = await FileIO.perform(qos: .utility, { Entry.Fingerprint.current(for: sourceURL) }),
+        guard let fingerprint = await FileSystem.run(urgency: .soon, { _ in Entry.Fingerprint.current(for: sourceURL) }),
               let entry = await pageList(forBookID: bookID), entry.fingerprint == fingerprint
         else { return nil }
         return entry.sourceProbe
@@ -375,10 +375,10 @@ actor BookPageListCache {
     @concurrent nonisolated func storeSourceProbe(
         _ probe: Entry.SourceProbe, forBookID bookID: String, sourceURL: URL, recording: Recording
     ) async {
-        // 指紋は FileIO で(sourceProbe と同じ理由)。
+        // 指紋は FileSystem で(sourceProbe と同じ理由)。
         guard recording == .kept, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
-        await FileIO.perform(qos: .utility) {
+        await FileSystem.run(urgency: .soon) { _ in
             guard let fingerprint = Entry.Fingerprint.current(for: sourceURL),
                   var entry = Self.read(name, in: folder), entry.fingerprint == fingerprint
             else { return }
@@ -401,10 +401,10 @@ actor BookPageListCache {
     }
 
     /// いまディスク上で占めている合計バイト数(環境設定「キャッシュ」の表示用。直下だけ)。
-    /// `nonisolated`: ディレクトリの走査をactorの上で行わないため(folderのコメント参照)。走査は FileIO の上(段 10)。
+    /// `nonisolated`: ディレクトリの走査をactorの上で行わないため(folderのコメント参照)。走査は FileSystem の上(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
         guard let folder else { return 0 }
-        return await FileIO.perform(qos: .utility) { folder.totalBytes(recursive: false) }
+        return await FileSystem.run(urgency: .soon) { _ in folder.totalBytes(recursive: false) }
     }
 
     /// 1 冊ぶんを捨てる(本ごとの保存データの削除。中身は本のパスとページ名なので、保存データを消したのに残すと消え残りになる。
@@ -412,15 +412,15 @@ actor BookPageListCache {
     @concurrent nonisolated func remove(forBookIDs bookIDs: [String]) async {
         guard let folder else { return }
         let names = bookIDs.map(Self.entryName(forBookID:))
-        await FileIO.perform(qos: .utility) { names.forEach(folder.remove) }
+        await FileSystem.run(urgency: .soon) { _ in names.forEach(folder.remove) }
     }
 
     /// キャッシュを丸ごと捨てる(環境設定「リセット」タブの一括削除、および「キャッシュ」タブの
     /// 「ページ一覧のキャッシュを今すぐ削除」から呼ばれる)。消した後に空の置き場を作り直す(書き込みは親のフォルダを
-    /// 作らないため。リソースモニタのページ一覧の行も「—」ではなく 0 になる)。削除は FileIO の上(段 10)。
+    /// 作らないため。リソースモニタのページ一覧の行も「—」ではなく 0 になる)。削除は FileSystem の上(段 10)。
     func removeAll() async {
         guard let folder else { return }
-        await FileIO.perform(qos: .utility) {
+        await FileSystem.run(urgency: .soon) { _ in
             folder.removeAll()
             try? folder.create()
         }

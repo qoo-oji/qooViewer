@@ -668,7 +668,7 @@ struct HomeInspectorMetadataSection: View {
         Task { [metadataStore] in
             // 手がかりは項目ごとの記録(窓口 C)。足りているなら作らない。
             guard BookRowAnchors.isIncomplete(await metadataStore.records.anchors(for: bookID)) else { return }
-            let anchors = await FileIO.perform(qos: .utility) { BookRowAnchors.probe(url) }
+            let anchors = await FileSystem.run(urgency: .soon) { _ in BookRowAnchors.probe(url) }
             metadataStore.fillLocators([bookID: anchors])
         }
     }

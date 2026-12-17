@@ -70,3 +70,4 @@ COD-89 qooViewer/Services/BookLoader.swift 1
 COD-89 qooViewer/Services/NetworkVolumeReading.swift 2
 COD-89 qooViewer/Services/PDFCatalogAugmenter.swift 1
 COD-89 qooViewer/Services/PDFExporter.swift 1
+Q41 qooViewer/App/QooViewerApp.swift 5

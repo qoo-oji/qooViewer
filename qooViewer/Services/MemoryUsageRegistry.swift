@@ -123,7 +123,7 @@ nonisolated final class MemoryUsageRegistry: @unchecked Sendable {
             }
             return items
         }
-        if let items = try? await FileIO.withDeadline(Self.answerLimit, { await asking.value }) { return items }
+        if let items = try? await FileSystem.withDeadline(Self.answerLimit, { await asking.value }) { return items }
         return state.withLock { $0.lastAnswers[id] ?? [] }
     }
 }

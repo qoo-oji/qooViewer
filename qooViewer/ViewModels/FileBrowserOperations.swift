@@ -45,9 +45,9 @@ final class FileBrowserOperations: ObservableObject {
     // 以下はテストで差し替える口(本番は既定のまま)。
     var fileOps: FileOperationService = .shared
     var pasteboard: NSPasteboard = .general
-    /// ゴミ箱の有無の判定。FileIO の上で呼ばれる。
+    /// ゴミ箱の有無の判定。FileSystem の上で呼ばれる。
     var hasTrash: @Sendable (URL) -> Bool = { TrashAvailability.hasTrash(for: $0) }
-    /// 移動する項目を、取り消しで元のフォルダへ戻せるか。FileIO の上で呼ばれる。
+    /// 移動する項目を、取り消しで元のフォルダへ戻せるか。FileSystem の上で呼ばれる。
     var canPutBack: @Sendable (URL) -> Bool = { FileBrowserOperations.canPutBack($0) }
     /// 帯を出すまでの猶予(一瞬で終わる操作で帯がちらつかないように)。
     var activityRevealDelay: Duration = .milliseconds(400)
@@ -318,7 +318,7 @@ final class FileBrowserOperations: ObservableObject {
             var unlocksMovers = false
             if !movers.isEmpty {
                 let candidates = movers
-                let locked = await FileIO.perform {
+                let locked = await FileSystem.run { _ in
                     let mounts = MountTable.current()
                     return candidates.filter { FileOperationService.movingIsBlockedByLock($0, to: folder, mounts: mounts) }
                 }
@@ -342,7 +342,7 @@ final class FileBrowserOperations: ObservableObject {
             if !movers.isEmpty {
                 let canPutBack = self.canPutBack
                 let candidates = movers
-                let stranded = await FileIO.perform { candidates.filter { !canPutBack($0) } }
+                let stranded = await FileSystem.run { _ in candidates.filter { !canPutBack($0) } }
                 if !stranded.isEmpty {
                     switch await self.asking(openBookCheck: movers, { await $0.confirmIrreversibleMove(of: stranded, totalCount: movers.count + copies.count) }) ?? .stop {
                     case .move:
@@ -423,12 +423,12 @@ final class FileBrowserOperations: ObservableObject {
             // メニューバーの項目は押せるので、同じ項目への 2 回目の依頼が列に並び、1 回目で消えた後に「もう無い項目を削除しますか」と
             // 尋ね、承諾すると「見つかりませんでした」になっていた。受け付けた時点で在ったものが消えているのは、先に並んだ操作か
             // 外で消されたか ―― どちらも尋ねる相手ではない。1 つも残らなければ黙って終える(消したいものはもう無い)。
-            let remaining = await FileIO.perform { selected.filter { FileOperationService.itemExists(at: $0) } }
+            let remaining = await FileSystem.run { _ in selected.filter { FileOperationService.itemExists(at: $0) } }
             guard !remaining.isEmpty else { return }
             // ボリュームそのもの・ボリュームがマウントされているフォルダは、確認を出す前に断る(2026-09-23 の 3 回目の監査の高 1。
             // 画面は淡色にしている ―― `FileBrowserActions.canChange`。消すエンジンも断る)。ゴミ箱の無い共有のマウントポイントを
             // 「ゴミ箱に入れる」も、ここで止まる。
-            let mountPoints = await FileIO.perform {
+            let mountPoints = await FileSystem.run { _ in
                 let mounts = MountTable.current()
                 return remaining.filter { FileOperationService.containsMountPoint($0, mounts: mounts) }
             }
@@ -446,13 +446,13 @@ final class FileBrowserOperations: ObservableObject {
             let hasTrash = self.hasTrash
             let canTrash = immediately
                 ? false
-                : await FileIO.perform { TrashAvailability.hasTrash(forAll: selected, using: hasTrash) }
+                : await FileSystem.run { _ in TrashAvailability.hasTrash(forAll: selected, using: hasTrash) }
             if !canTrash {
                 // **完全に削除するなら、親を変える許可の無い項目は確認を出す前に断る**(2026-10-04 の監査 FBA-11、実測: 書き込めない親の
                 // 中のフォルダは、中身を全部消した後で「削除できませんでした」になり、フォルダだけが空で残った)。エンジンも消す前に断るが、
                 // 確認で「削除」を押させてから断るより先に知らせる。ゴミ箱へ送るほうは見ない(改名なので、許可が無ければ何も動かない)。
                 let deleting = urls
-                let refusal = await FileIO.perform { deleting.lazy.compactMap(FileOperationService.removalRefusal(for:)).first }
+                let refusal = await FileSystem.run { _ in deleting.lazy.compactMap(FileOperationService.removalRefusal(for:)).first }
                 if let refusal {
                     self.presenter?.showProblem(FileBrowserProblem(title: refusal.localizedDescription, message: "", presentation: .finderDialog))
                     return
@@ -463,7 +463,7 @@ final class FileBrowserOperations: ObservableObject {
             // ロックされた項目は確認してから(Finder と同じ「続ける / 中止」)。ゴミ箱へ送るなら項目自身のロックだけが
             // 邪魔をする(中にロックされた項目があるフォルダは送れる。実測)が、完全に削除するなら中の項目も見る。
             let candidates = urls
-            let locked = await FileIO.perform {
+            let locked = await FileSystem.run { _ in
                 candidates.filter { canTrash ? FileOperationService.isLocked($0) : FileOperationService.containsLockedItem($0) }
             }
             var unlocking = false
@@ -503,7 +503,7 @@ final class FileBrowserOperations: ObservableObject {
         guard !isReadOnly else { return Task {} }
         return enqueue(title: String(localized: "Creating a New Folder…", language: AppLanguage.currentLocale)) { [weak self] in
             guard let self else { return }
-            let existing = await FileIO.perform {
+            let existing = await FileSystem.run { _ in
                 Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
             }
             let name = FileNameValidation.untitledFolderName(existing: existing)
@@ -511,7 +511,7 @@ final class FileBrowserOperations: ObservableObject {
             let command = CreateFolderCommand(url: url, fileOps: self.fileOps)
             await self.run(command, title: nil, cancellation: nil, affected: [folder]) { _ in [url] }
             if let state = self.state, FileBrowserState.id(of: state.currentFolder) == FileBrowserState.id(for: folder),
-               await FileIO.perform({ FileOperationService.itemExists(at: url) }) {
+               await FileSystem.run({ _ in FileOperationService.itemExists(at: url) }) {
                 state.requestRename(FileBrowserState.id(for: url))
             }
         }
@@ -548,7 +548,7 @@ final class FileBrowserOperations: ObservableObject {
             guard let newName = await self.confirmedRenameName(for: entry, typed: newName) else { return }
             // ロックされた項目は尋ねてから(移動と同じ。2026-09-14)。
             var unlocking = false
-            if await FileIO.perform({ FileOperationService.isLocked(url) }) {
+            if await FileSystem.run({ _ in FileOperationService.isLocked(url) }) {
                 guard await self.asking(openBookCheck: [url], { await $0.confirmLockedItems([url], totalCount: 1, action: .rename) }) == .proceed else { return }
                 unlocking = true
             }
@@ -604,7 +604,7 @@ final class FileBrowserOperations: ObservableObject {
         // 何も変えていない「名前の変更」が取り消しに積まれた(2026-10-24 のレビュー、実機で再現)。
         if name == original { return nil }
         let target = url.deletingLastPathComponent().appendingPathComponent(name)
-        let taken = await FileIO.perform {
+        let taken = await FileSystem.run { _ in
             FileOperationService.itemExists(at: target) && !FileOperationService.isSameEntry(url, target)
         }
         if taken {
@@ -658,7 +658,7 @@ final class FileBrowserOperations: ObservableObject {
             guard !renames.isEmpty else { return }
             // ロックされた項目は尋ねてから(1 件の名前の変更と同じ)。
             let candidates = renames.map(\.item)
-            let locked = await FileIO.perform { candidates.filter { FileOperationService.isLocked($0) } }
+            let locked = await FileSystem.run { _ in candidates.filter { FileOperationService.isLocked($0) } }
             var unlocking = false
             if !locked.isEmpty {
                 switch await self.asking(openBookCheck: targets, { await $0.confirmLockedItems(locked, totalCount: renames.count, action: .rename) }) ?? .stop {
@@ -777,7 +777,7 @@ final class FileBrowserOperations: ObservableObject {
 
     /// フォルダの中の名前全部(隠しファイルを含む)。読めなければ nil。
     private nonisolated static func names(in folder: URL) async -> Set<String>? {
-        await FileIO.perform {
+        await FileSystem.run { _ in
             (try? FileManager.default.contentsOfDirectory(atPath: folder.path)).map(Set.init)
         }
     }
@@ -934,13 +934,13 @@ final class FileBrowserOperations: ObservableObject {
                 }
                 let hasTrash = self.hasTrash
                 let folder = conflict.destination.deletingLastPathComponent()
-                let deletesImmediately = await FileIO.perform { !hasTrash(folder) }
+                let deletesImmediately = await FileSystem.run { _ in !hasTrash(folder) }
                 var answer = await presenter.resolveConflict(conflict, replacingDeletesImmediately: deletesImmediately, cancellation: cancellation)
                 // 置き換えられる項目がロックされていたら、置き換える前に尋ねる(2026-09-14。以前はゴミ箱の無い場所で
                 // 中のロックに当たって退避を消しきれず、次の起動で警告が出た ―― 計画 §4.11)。
                 guard answer.policy == .replace else { return answer }
                 let target = conflict.destination
-                let blocked = await FileIO.perform {
+                let blocked = await FileSystem.run { _ in
                     FileOperationService.replacingIsBlockedByLock(target, deletesImmediately: deletesImmediately)
                 }
                 guard blocked else { return answer }

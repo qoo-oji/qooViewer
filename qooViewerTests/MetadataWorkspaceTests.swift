@@ -629,16 +629,16 @@ struct MetadataRulesStoreTests {
         defaults.set(try JSONEncoder().encode([Legacy(pattern: "@title - @author")]),
                      forKey: "qooViewer.metadata.filenameFormats")
 
-        let store = MetadataRulesStore(document: .testFile(url), legacyDefaults: defaults)
+        let store = await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: defaults)
         let entry = try #require(store.rules.presetCatalog.entries.first { $0.id == MetadataRulesStore.legacyPresetName })
         #expect(entry.preset.formats.map(\.text) == ["@title - @author"])
         #expect(store.rules.presetCatalog.defaultPreset == MetadataRulesStore.legacyPresetName)
         #expect((defaults.value(forKey: "qooViewer.metadata.filenameFormats") as Data?) == nil)
 
         // 保存したものを読み直しても残っている。
-        // 保存は FileIO の上で走る(段 8)。書き終えるまで条件を待つ。
+        // 保存は FileSystem の上で走る(段 8)。書き終えるまで条件を待つ。
         let hash = store.rules.contentHash
-        #expect(await eventuallyHere { MetadataRulesStore(document: .testFile(url), legacyDefaults: defaults).rules.contentHash == hash })
+        #expect(await eventuallyHereAwaiting { await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: defaults).rules.contentHash == hash })
     }
 
     @Test("qooMeta が読めない書式は外して残りを引き継ぎ、以前の値は消さずに残す(2026-09-22 の監査)")
@@ -654,7 +654,7 @@ struct MetadataRulesStoreTests {
         let stored = try JSONEncoder().encode(patterns.map { Legacy(pattern: $0) })
         defaults.set(stored, forKey: "qooViewer.metadata.filenameFormats")
 
-        let store = MetadataRulesStore(document: .testFile(url), legacyDefaults: defaults)
+        let store = await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: defaults)
         let entry = try #require(store.rules.presetCatalog.entries.first { $0.id == MetadataRulesStore.legacyPresetName })
         #expect(entry.preset.formats.map(\.text) == ["@title - @author"])
         #expect(entry.preset.note.contains("[@author] @ignore"))
@@ -662,13 +662,13 @@ struct MetadataRulesStoreTests {
         // 外した書式があるので、以前の値は残す。旗は立つので、次の起動でもう一度引き継がない。
         #expect((defaults.value(forKey: "qooViewer.metadata.filenameFormats") as Data?) == stored)
         #expect((defaults.value(forKey: "qooViewer.metadata.migratedToQooMeta") as Bool? ?? false))
-        // 保存は FileIO の上で走る(段 8)。書き終えるまで条件を待つ。
+        // 保存は FileSystem の上で走る(段 8)。書き終えるまで条件を待つ。
         let hash = store.rules.contentHash
-        #expect(await eventuallyHere { MetadataRulesStore(document: .testFile(url), legacyDefaults: defaults).rules.contentHash == hash })
+        #expect(await eventuallyHereAwaiting { await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: defaults).rules.contentHash == hash })
     }
 
     @Test("1 つも読めない書式だけなら、何も足さずに以前の値を残す")
-    func legacyFormatsNoneReadableAreKept() throws {
+    func legacyFormatsNoneReadableAreKept() async throws {
         let suite = TestDefaultsPool.checkout()
         let defaults = suite.defaults
         defer { suite.release() }
@@ -678,20 +678,20 @@ struct MetadataRulesStoreTests {
         let stored = try JSONEncoder().encode([Legacy(pattern: "[@author] @ignore")])
         defaults.set(stored, forKey: "qooViewer.metadata.filenameFormats")
 
-        let store = MetadataRulesStore(document: .testFile(url), legacyDefaults: defaults)
+        let store = await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: defaults)
         #expect(store.rulesDiff.isEmpty)
         #expect((defaults.value(forKey: "qooViewer.metadata.filenameFormats") as Data?) == stored)
     }
 
     @Test("以前の既定のままだったら何も引き継がない")
-    func untouchedLegacyFormatsAreNotMigrated() throws {
+    func untouchedLegacyFormatsAreNotMigrated() async throws {
         let suite = TestDefaultsPool.checkout()
         let defaults = suite.defaults
         defer { suite.release() }
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
-        let store = MetadataRulesStore(document: .testFile(url), legacyDefaults: defaults)
+        let store = await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: defaults)
         #expect(store.rulesDiff.isEmpty)
     }
 
@@ -704,7 +704,7 @@ struct MetadataRulesStoreTests {
 
 extension MetadataRulesStoreTests {
     @Test("差分として読めない保存済みの差分は、1 か所ずつの変更で上書きされず、写しも残る(2026-09-22 の監査)")
-    func unparsableDiffIsNotOverwrittenByAnEdit() throws {
+    func unparsableDiffIsNotOverwrittenByAnEdit() async throws {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.unparsable.\(UUID().uuidString)", isDirectory: true)
         let url = folder.appendingPathComponent("settings.json")
@@ -715,7 +715,7 @@ extension MetadataRulesStoreTests {
         let settings = try JSONSerialization.data(withJSONObject: ["rulesDiff": broken])
         try settings.write(to: url)
 
-        let store = MetadataRulesStore(document: .testFile(url), legacyDefaults: nil)
+        let store = await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: nil)
         #expect(store.unreadableRulesDiff == broken)
         let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("settings.unreadable-") }
         #expect(kept.count == 1)
@@ -723,7 +723,7 @@ extension MetadataRulesStoreTests {
         // 以前はここで「変更なし + 何もしない変更」の空の差分が保存され、壊れた差分が消えた。
         #expect(!store.update { _ in }.isEmpty)
         #expect(store.rulesDiff == broken)
-        #expect(MetadataRulesStore(document: .testFile(url), legacyDefaults: nil).rulesDiff == broken)
+        #expect(await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: nil).rulesDiff == broken)
 
         // すべてを既定に戻すのは通る(写しは残してある)。
         #expect(store.resetRules(.fileNames).isEmpty)
@@ -740,7 +740,7 @@ extension MetadataRulesStoreTests {
         // 以前の版が書いた設定ファイル(対象外のフォルダを持つ)。
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data(#"{"rulesDiff":"","stamps":[],"excludedFolders":["/架空/除外"]}"#.utf8).write(to: url)
-        let rules = MetadataRulesStore(document: .testFile(url), legacyDefaults: nil)
+        let rules = await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: nil)
         #expect(rules.legacyExcludedFolders == ["/架空/除外"])
 
         let suite = TestDefaultsPool.checkout()
@@ -751,13 +751,13 @@ extension MetadataRulesStoreTests {
         #expect(secret.hasPendingMigrationNotice)
         // 移した後は設定ファイルからも消える(読み直しても戻らない)。
         #expect(rules.legacyExcludedFolders.isEmpty)
-        // 保存は FileIO の上で走る(段 8)。書き終えるまで条件を待つ(この後でファイルを書き直すので、先の保存が後から上書きしない)。
-        #expect(await eventuallyHere { MetadataRulesStore(document: .testFile(url), legacyDefaults: nil).legacyExcludedFolders.isEmpty })
+        // 保存は FileSystem の上で走る(段 8)。書き終えるまで条件を待つ(この後でファイルを書き直すので、先の保存が後から上書きしない)。
+        #expect(await eventuallyHereAwaiting { await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: nil).legacyExcludedFolders.isEmpty })
         // 2 度目は何もしない(利用者が外したフォルダを戻さない)。
         secret.remove("/架空/除外")
         secret.markMigrationNoticeShown()
         try Data(#"{"rulesDiff":"","stamps":[],"excludedFolders":["/架空/除外"]}"#.utf8).write(to: url)
-        #expect(secret.migrateLegacyExcludedFolders(from: MetadataRulesStore(document: .testFile(url), legacyDefaults: nil)) == 0)
+        #expect(secret.migrateLegacyExcludedFolders(from: await MetadataRulesStore.loaded(document: .testFile(url), legacyDefaults: nil)) == 0)
         #expect(secret.folders.isEmpty)
         #expect(!secret.hasPendingMigrationNotice)
     }

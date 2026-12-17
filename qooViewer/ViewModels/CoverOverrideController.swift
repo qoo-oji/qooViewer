@@ -44,7 +44,7 @@ final class CoverOverrideController: ObservableObject {
     /// (BookExportViewModel.resolveSourceURL / MetadataEditorModel.locateBook)。
     ///
     /// **非同期**(2026-10-11 の規約監査)。以前は同期の閉包で、書き出しウインドウ・メタデータの編集ウインドウのカバー列が、見えている
-    /// 行ごとにメインでブックマークを解いて存在を確かめていた(ネットワークの本では行ごとに往復を待った)。渡す側は解決を `FileIO` の
+    /// 行ごとにメインでブックマークを解いて存在を確かめていた(ネットワークの本では行ごとに往復を待った)。渡す側は解決を `FileSystem` の
     /// 上で行う(`StoredBookLocator`)。
     private let resolveURL: @MainActor (String) async -> URL?
 
@@ -366,7 +366,7 @@ final class CoverOverrideController: ObservableObject {
         // シークレットフォルダの本かは BookLoader.load が決める(要求 Q38。ここでは重ねない)。
         let cachesPageList = usesPageListCache
         let caches = diskCaches
-        return try? await FileIO.withDeadline(Self.bookLoadLimit) {
+        return try? await FileSystem.withDeadline(Self.bookLoadLimit) {
             await CoverImageResolver.coverImage(
                 bookAt: bookURL, snapshot: snapshot, maxPixelSize: maxPixelSize,
                 cachesPageList: cachesPageList, caches: caches
@@ -382,7 +382,7 @@ final class CoverOverrideController: ObservableObject {
     /// (pickerScopedURLByBookIDのコメント参照)。
     ///
     /// 返す本は居場所の事実(`sourceFacts`)を持つ ―― ページを選んだときに行を作る書き込み(`setCover`)がメインでファイルに触らない
-    /// ように、読み込みの後に `FileIO` の上で求めておく(2026-10-11 の規約監査)。
+    /// ように、読み込みの後に `FileSystem` の上で求めておく(2026-10-11 の規約監査)。
     func loadBookForCoverPicker(bookID: String) async -> MangaBook? {
         guard let url = await resolveURL(bookID), !Task.isCancelled else { return nil }
         if pickerScopedURLByBookID[bookID] == nil, url.startAccessingSecurityScopedResource() {
@@ -420,7 +420,7 @@ final class CoverOverrideController: ObservableObject {
         defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
         let cachesPageList = usesPageListCache
         let caches = diskCaches
-        return try? await FileIO.withDeadline(Self.bookLoadLimit) {
+        return try? await FileSystem.withDeadline(Self.bookLoadLimit) {
             try await BookLoader.load(from: url, cachesPageList: cachesPageList, caches: caches)
         }
     }
@@ -655,7 +655,7 @@ final class CoverOverrideController: ObservableObject {
         return (target, anchors)
     }
 
-    /// 行がまだ無い本に添える手がかり。本の場所を解いて(`resolveURL`)、`FileIO` の上で作る。行が既にあれば要らない(nil)。
+    /// 行がまだ無い本に添える手がかり。本の場所を解いて(`resolveURL`)、`FileSystem` の上で作る。行が既にあれば要らない(nil)。
     private func rowAnchors(forBookID bookID: String) async -> BookRowAnchors? {
         guard layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return nil }
         return await BookRowAnchors.gather(await resolveURL(bookID))

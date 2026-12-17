@@ -3,17 +3,17 @@ import Testing
 
 @testable import qooViewer
 
-/// ブロッキング I/O の窓口(Services/FileOperations/FileIO.swift)。
+/// ファイルシステムの窓口の実行の場(Services/FileSystem/FileSystem.swift の `run`・`submit`・`withDeadline`・`onCurrentThread`)。
 ///
-/// いちばん大事なのは枯渇のテスト ―― 協調スレッドプールをコア数ぶん塞いだ状態でも `perform` が走り出すこと。
+/// いちばん大事なのは枯渇のテスト ―― 協調スレッドプールをコア数ぶん塞いだ状態でも `run` が走り出すこと。
 /// これが崩れると、応答しない共有 1 つでアプリの async 処理が全部止まる(qooLibrary 実測)。
-struct FileIOTests {
+struct FileSystemRunTests {
     /// **測定はすべてプールの外(Thread と semaphore)で行う。** プールを塞いでいる間は、テスト自身の
     /// await の継続も、`.timeLimit` の見張りも、同じテストホストで並行に走る他のテストも動けない ――
     /// async で書くと塞いだ瞬間にテストごと止まる(最初に書いた形がそうなった)。塞ぐのは測る間だけで、
     /// 放してから結果を受け取る。
     @Test("協調スレッドプールが塞がっていても 1 秒以内に走り出す")
-    func submittedWorkStartsWhileTheCooperativePoolIsStarved() async throws {
+    func runStartsWhilePoolIsBlocked() async throws {
         let cores = ProcessInfo.processInfo.activeProcessorCount
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
@@ -31,7 +31,7 @@ struct FileIOTests {
                 while blocked < cores, entered.wait(timeout: .now() + (blocked == 0 ? 5 : 1)) == .success { blocked += 1 }
                 let started = ContinuousClock.now
                 let ran = DispatchSemaphore(value: 0)
-                FileIO.submit { ran.signal() }
+                FileSystem.submit { _ in ran.signal() }
                 // 協調プールで走る作りなら、塞いだスレッドを放すまで走らない。締め切りは TestPatience と同じ考えで長くとる(走ればすぐ抜ける)。
                 let startedWithin: Duration? = ran.wait(timeout: .now() + 30) == .success ? ContinuousClock.now - started : nil
                 for _ in 0..<blockerCount { release.signal() }
@@ -53,7 +53,7 @@ struct FileIOTests {
     /// 見たいのは「本体を待たずに戻る」ことなので、本体の終わりと比べる。
     @Test("キャッシュの読み出しは決まった数の実行先で走り、一度に 200 件頼んでも同時に走るのは 4 つまで(2026-12-17 のレビュー)")
     func cacheLaneWorkRunsAtMostFourAtATime() async {
-        // nonisolated: 既定のメインアクターのままだと、FileIO の実行先から呼べない(CI の Xcode 26.6 は誤りとして止める)。
+        // nonisolated: 既定のメインアクターのままだと、FileSystem の実行先から呼べない(CI の Xcode 26.6 は誤りとして止める)。
         nonisolated final class Gauge: @unchecked Sendable {
             private let lock = NSLock()
             private var running = 0
@@ -65,7 +65,7 @@ struct FileIOTests {
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<200 {
                 group.addTask {
-                    await FileIO.performInCacheLanes {
+                    await FileSystem.run(touching: .appContainerOnly) { _ in
                         gauge.enter()
                         usleep(1_000)  // 待ち: 読み出しの代わりに 1 ms 塞ぐ(重なりを作る)
                         gauge.leave()
@@ -82,8 +82,8 @@ struct FileIOTests {
         let release = DispatchSemaphore(value: 0)
         let finished = Cancellation()
         await #expect(throws: FileOperationError.self) {
-            try await FileIO.withDeadline(.milliseconds(200)) {
-                await FileIO.perform {
+            try await FileSystem.withDeadline(.milliseconds(200)) {
+                await FileSystem.run { _ in
                     _ = release.wait(timeout: .now() + 20)
                     finished.request()
                 }
@@ -97,8 +97,8 @@ struct FileIOTests {
     func deadlineForwardsCallerCancellation() async throws {
         let entered = DispatchSemaphore(value: 0)
         let task = Task {
-            try await FileIO.withDeadline(.seconds(30)) {
-                await FileIO.perform { () -> Bool in
+            try await FileSystem.withDeadline(.seconds(30)) {
+                await FileSystem.run { (_: borrowing FileAccess) -> Bool in
                     entered.signal()
                     let start = Date()
                     while !Cancellation.isRequestedInCurrentScope, Date().timeIntervalSince(start) < 20 {
@@ -108,24 +108,24 @@ struct FileIOTests {
                 }
             }
         }
-        await FileIO.perform { _ = entered.wait(timeout: .now() + 20) }
+        await FileSystem.run { _ in _ = entered.wait(timeout: .now() + 20) }
         task.cancel()
         #expect(try await task.value == true, "期限(30 秒)を待たずに、取り消しを見て降りてくる")
     }
 
     @Test("期限より先に終われば結果が返る")
     func deadlineReturnsTheResultWhenFastEnough() async throws {
-        let value = try await FileIO.withDeadline(.seconds(5)) { await FileIO.perform { 42 } }
+        let value = try await FileSystem.withDeadline(.seconds(5)) { await FileSystem.run { _ in 42 } }
         #expect(value == 42)
     }
 
     @Test("呼び出し元タスクの取り消しは、借りたスレッドの上で Cancellation として見える", .timeLimit(.minutes(1)))
-    func taskCancellationIsVisibleOnTheBorrowedThread() async throws {
+    func cancellationReachesBody() async throws {
         let entered = DispatchSemaphore(value: 0)
         let task = Task {
-            await FileIO.perform { () -> (sawTaskCancelled: Bool, sawFlag: Bool) in
+            await FileSystem.run { (_: borrowing FileAccess) -> (sawTaskCancelled: Bool, sawFlag: Bool) in
                 entered.signal()
-                // 全テストを並べて走らせると FileIO のスレッドが埋まり、取り消しが届くまで 10 秒を超えることがあった(2026-09-15)。
+                // 全テストを並べて走らせると FileSystem のスレッドが埋まり、取り消しが届くまで 10 秒を超えることがあった(2026-09-15)。
                 // 上限は Test の timeLimit(1 分)に任せ、ここは十分長く待つ。
                 let deadline = Date().addingTimeInterval(45)
                 while !Cancellation.isRequestedInCurrentScope, Date() < deadline {
@@ -135,7 +135,7 @@ struct FileIOTests {
                 return (Task.isCancelled, Cancellation.isRequestedInCurrentScope)
             }
         }
-        // 待つのに FileIO のスレッドを借りない(埋まっていると、入ったことを知るまでに時間が掛かる)。
+        // 待つのに FileSystem のスレッドを借りない(埋まっていると、入ったことを知るまでに時間が掛かる)。
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             DispatchQueue.global().async {
                 entered.wait()
@@ -152,16 +152,38 @@ struct FileIOTests {
     func externalCancellationIsVisible() async throws {
         let cancellation = Cancellation()
         cancellation.request()
-        let seen = await FileIO.perform(cancellation: cancellation) { Cancellation.isRequestedInCurrentScope }
+        let seen = await FileSystem.run(cancellation: cancellation) { _ in Cancellation.isRequestedInCurrentScope }
         #expect(seen)
-        let unrelated = await FileIO.perform { Cancellation.isRequestedInCurrentScope }
+        let unrelated = await FileSystem.run { _ in Cancellation.isRequestedInCurrentScope }
         #expect(!unrelated)
+    }
+
+    @Test("投げるだけの口は、本体の終わりを待たずに戻る")
+    func submitRunsWithoutWaiting() async {
+        let release = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        FileSystem.submit { _ in
+            _ = release.wait(timeout: .now() + 20)
+            finished.signal()
+        }
+        // ここへ来た時点で本体はまだ待っている(戻るのに本体の終わりを待っていない)。
+        #expect(!hasSignaled(finished))
+        release.signal()
+        let done = await FileSystem.run { _ in finished.wait(timeout: .now() + 20) == .success }
+        #expect(done)
+    }
+
+    @Test("いまのスレッドで同期に走らせる口は、そのスレッドで本体を走らせる")
+    @MainActor
+    func onCurrentThreadCallers() {
+        let onMain = FileSystem.onCurrentThread { _ in Thread.isMainThread }
+        #expect(onMain)
     }
 
     @Test("メインスレッドの外で走る")
     @MainActor
     func performRunsOffTheMainThread() async {
-        let onMain = await FileIO.perform { Thread.isMainThread }
+        let onMain = await FileSystem.run { _ in Thread.isMainThread }
         #expect(!onMain)
     }
 }
@@ -170,4 +192,9 @@ struct FileIOTests {
 /// (ここでは協調プールのスレッドを塞ぐことそのものが目的)。
 private nonisolated func blockThisThread(until semaphore: DispatchSemaphore) {
     semaphore.wait()
+}
+
+/// 旗がもう立っているか(待たずに見る)。async の文脈から semaphore の wait を直に呼ぶと警告になるので、同期の関数に包む。
+private nonisolated func hasSignaled(_ semaphore: DispatchSemaphore) -> Bool {
+    semaphore.wait(timeout: .now()) == .success
 }

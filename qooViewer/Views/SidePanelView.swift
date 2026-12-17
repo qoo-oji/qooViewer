@@ -992,7 +992,7 @@ struct SidePanelView: View {
     /// 再アンカー(handlePanelRevealed)がそれで、あちらは「開いた本に合わせて表示を移す」
     /// 逆向きの動きなので、ここで本を開き直してはいけない(無限に開き直すことになる)。
     ///
-    /// 「直下に画像があるか」は `FileIO` の上で調べる(2026-10-04 の監査 §2-4・決定 18「ブロッキング I/O をメインで同期にしない」。
+    /// 「直下に画像があるか」は `FileSystem` の上で調べる(2026-10-04 の監査 §2-4・決定 18「ブロッキング I/O をメインで同期にしない」。
     /// 以前はメインで同期に列挙し、応答しない共有のフォルダへ移ると、その間アプリごと止まった)。待った後は、まだそのフォルダに
     /// いるか(その間に別の場所へ移っていないか)と、**その間にこの窓で何も頼まれていないか・開いていないか**を確かめ直す
     /// (2026-10-04 のレビューの R8a-1。以前は待つ前に取った表示中の本と比べていて、何も確かめておらず、待つ間に履歴・⌘→・ドロップで
@@ -1014,8 +1014,8 @@ struct SidePanelView: View {
         // 待つのは期限まで、窓の状態は弱く持つ(2026-10-05 の監査 A7-4。以前は応答しない hard の NFS で確かめが戻らないと、閉じた窓の
         // 状態と AppState を放さず、戻る・進む・上へのたびに 1 本ずつ積もった)。期限を過ぎたら画像が無いのと同じく何も開かない。
         Task { @MainActor [weak owner, weak folderState] in
-            let hasImages = (try? await FileIO.withDeadline(Self.imageCheckDeadline) {
-                await FileIO.perform { DirectoryBrowser.directlyContainsImageFile(directory) }
+            let hasImages = (try? await FileSystem.withDeadline(Self.imageCheckDeadline) {
+                await FileSystem.run { _ in DirectoryBrowser.directlyContainsImageFile(directory) }
             }) ?? false
             guard hasImages, let folderState, folderState.currentDirectory?.path == directory.path,
                   owner?.isStillWanted(intent) == true
@@ -1501,7 +1501,7 @@ private struct BookContentsSectionView: View {
             // 画像(またはその他のファイル)。フォルダの本ではmatchKeyが絶対パスそのもの
             // (BookInternalBrowsing.folderEntries/imageFileEntries参照)なので、それが実在
             // すればその実体を示す。書庫の中の画像ならパスではないので本そのものを示す。
-            // 実在の確かめはメインの外で(FileIO。CLAUDE.md の約束)。
+            // 実在の確かめはメインの外で(FileSystem。CLAUDE.md の約束)。
             let fallback = bookSourceURL
             guard entry.matchKey.hasPrefix("/") else {
                 if let fallback { body(fallback) }
@@ -1509,8 +1509,8 @@ private struct BookContentsSectionView: View {
             }
             let path = entry.matchKey
             Task { @MainActor in
-                // 在るかと向きを FileIO の上で一緒に求め、URL はパスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
-                let found = await FileIO.perform { () -> Bool? in
+                // 在るかと向きを FileSystem の上で一緒に求め、URL はパスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
+                let found = await FileSystem.run { (_: borrowing FileAccess) -> Bool? in
                     var isDirectory: ObjCBool = false
                     return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) ? isDirectory.boolValue : nil
                 }

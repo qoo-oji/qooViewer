@@ -467,7 +467,7 @@ extension SecretFolderTests {
         #expect(await library.collectionCovers.image(for: item.id) == nil)
     }
 
-    @Test("コレクションへの追加の材料は、シークレットフォルダの本を外す(FileIO に入る前に読んだ一覧で)")
+    @Test("コレクションへの追加の材料は、シークレットフォルダの本を外す(FileSystem に入る前に読んだ一覧で)")
     func collectionAddsRefuseSecretFolderBooks() async throws {
         let temporary = try TemporaryDirectory("secret-collection-adds")
         let secret = temporary.file("secret/a.cbz")

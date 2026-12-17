@@ -358,7 +358,7 @@ struct PageLoaderTests {
     }
 
     /// 走っている先読みタスクが無くなるまで待つ。**時間で待たないこと**(段階 2 の教訓)。以前は `Task.yield()` を 200 回回して
-    /// 見ていたが、フォルダの本のページを FileIO の上で読むようになり(2026-10-11)、重い機械では回し終える前に終わらなかった。
+    /// 見ていたが、フォルダの本のページを FileSystem の上で読むようになり(2026-10-11)、重い機械では回し終える前に終わらなかった。
     private func waitForPrefetchToSettle(_ loader: PageLoader) async throws {
         await loader.waitForPrefetches()
     }

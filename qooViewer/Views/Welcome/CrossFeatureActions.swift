@@ -165,7 +165,7 @@ enum SmartLibraryTargetAdding {
                                     language: locale), refused.count)
     }
 
-    /// 本(画像フォルダ・章のフォルダ)でないフォルダだけを対象フォルダに足す。本かどうかは `FileIO` の上で調べる
+    /// 本(画像フォルダ・章のフォルダ)でないフォルダだけを対象フォルダに足す。本かどうかは `FileSystem` の上で調べる
     /// (ShelfFolderResolver.isSingleBookFolder)。調べている間にスマートライブラリ機能を OFF にされたら足さない(nil)。
     /// 読む権限は FolderAccessStore に一本化(スマートライブラリの「フォルダを追加…」と同じ)。
     static func add(
@@ -175,7 +175,7 @@ enum SmartLibraryTargetAdding {
         let unlisted = folders.filter { !store.containsFolder($0) }
         let refusedSecret = unlisted.filter(isRefusedAsSecret)
         let candidates = unlisted.filter { !isRefusedAsSecret($0) }
-        let isBook = await FileIO.perform { candidates.map { ShelfFolderResolver.isSingleBookFolder($0) } }
+        let isBook = await FileSystem.run { _ in candidates.map { ShelfFolderResolver.isSingleBookFolder($0) } }
         guard isFeatureEnabled() else { return nil }
         var added: [URL] = []
         var refused: [URL] = []

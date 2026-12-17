@@ -214,7 +214,7 @@ enum ResourceMonitorFolding {
 /// コンテナのディスク使用量の走査と、その最新の結果(アプリで 1 つ。`ResourceMonitorView` の型コメント)。
 ///
 /// 走査は同時に 1 本だけ。走っている間に頼まれたら、それを待つ(「今すぐ更新」は、頼んだ時点より前に始まった走査なら、
-/// 終わるのを待ってからもう 1 本走らせる)。走査はブロッキングする列挙なので FileIO の上で(CLAUDE.md の FileIO の約束。
+/// 終わるのを待ってからもう 1 本走らせる)。走査はブロッキングする列挙なので FileSystem の上で(CLAUDE.md の FileSystem の約束。
 /// 2026-10-04 の監査 §2-4)。待っていた節が消えても走査は止めない ―― 1 本だけで、ほかのウインドウの節が待っていることがある。
 @MainActor
 final class SharedStorageUsageScan: ObservableObject {
@@ -244,7 +244,7 @@ final class SharedStorageUsageScan: ObservableObject {
         }
         lastRunID &+= 1
         let id = lastRunID
-        let task = Task { await FileIO.perform(qos: .utility) { StorageUsageScanner.scan(locations) } }
+        let task = Task { await FileSystem.run(urgency: .soon) { _ in StorageUsageScanner.scan(locations) } }
         running = (id, task, ContinuousClock.now)
         isScanning = true
         let result = await task.value

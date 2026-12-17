@@ -36,7 +36,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         return nil
     }
 
-    /// 1 件ぶんの材料。値だけ(メインで写し取ってから `FileIO` へ渡す)。
+    /// 1 件ぶんの材料。値だけ(メインで写し取ってから `FileSystem` へ渡す)。
     struct Material: Sendable, Equatable {
         /// 記録したパス(機能の鍵。本なら bookID)。持たない記録(最後の本の控え・古い履歴の行)では nil。
         var recordedPath: String?
@@ -91,7 +91,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
             })
         }
 
-        /// ローカルのボリュームの UUID。**初めて読むときはブロッキングする**(ボリュームごとの問い合わせ)ので、`FileIO` の上で。
+        /// ローカルのボリュームの UUID。**初めて読むときはブロッキングする**(ボリュームごとの問い合わせ)ので、`FileSystem` の上で。
         var mountedVolumeUUIDs: Set<String> {
             if let known = uuids.withLock({ $0 }) { return known }
             // 読むのは鍵の外で(ボリュームへの問い合わせの間、ほかの糸を鍵で待たせない)。同時に読んだら先に書いたほうを使う。
@@ -131,7 +131,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         }
     }
 
-    /// 判定の本体。**ブロッキングする**(ブックマークの解決とファイルへの問い合わせ)ので `FileIO` の上で呼ぶ。
+    /// 判定の本体。**ブロッキングする**(ブックマークの解決とファイルへの問い合わせ)ので `FileSystem` の上で呼ぶ。
     ///
     /// 順番:
     /// 1. ブックマークがあれば解く(`purpose` どおり。裏の確かめはボリュームへ繋ぎに行かない ―― `BookmarkResolution`)。
@@ -171,7 +171,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
                     return .undetermined(somethingAtRecordedPath: nil)
                 }
                 switch presence(atPath: recordedPath, files: files) {
-                case .exists: return .undetermined(somethingAtRecordedPath: URL(fileURLWithPath: recordedPath))  // qoo-allow: COD-35 FileIO の上でだけ呼ぶ。前身(StoredBookLocator など)と同じ URL の形(在るフォルダは末尾に /)を返すため
+                case .exists: return .undetermined(somethingAtRecordedPath: URL(fileURLWithPath: recordedPath))  // qoo-allow: COD-35 FileSystem の上でだけ呼ぶ。前身(StoredBookLocator など)と同じ URL の形(在るフォルダは末尾に /)を返すため
                 case .notResponding: return .notResponding
                 case .absent, .noPermission: return .undetermined(somethingAtRecordedPath: nil)
                 }
@@ -183,7 +183,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         }
         switch presence(atPath: recordedPath, files: files) {
         case .exists:
-            let url = URL(fileURLWithPath: recordedPath)  // qoo-allow: COD-35 FileIO の上でだけ呼ぶ。前身と同じ URL の形を返すため
+            let url = URL(fileURLWithPath: recordedPath)  // qoo-allow: COD-35 FileSystem の上でだけ呼ぶ。前身と同じ URL の形を返すため
             if material.bookmark != nil { return .undetermined(somethingAtRecordedPath: url) }
             return isInTrash(url) ? .inTrash(url) : .present(url)
         // ブックマークが指した先を許可の外で見られなかったのなら、記録したパスに無くても「無い」とは言えない(動いた先に在るのかも
@@ -213,7 +213,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
 
     /// フォルダの判定(同期フォルダ・自動リネームの対象フォルダ・自動登録フォルダの欄。2026-12-17 ―― 以前は 3 つが別々に順番と
     /// 確かめ方を持っていた: `CollectionStore.syncFolderStatus`・`AutoRenameTargetProbe.availability`・`FolderExistenceProbe`)。
-    /// **ブロッキングする**ので FileIO の上で。答えを自分の扱いへ写すのは機能(同期は「そのパスに在る」「無い」だけを使い、
+    /// **ブロッキングする**ので FileSystem の上で。答えを自分の扱いへ写すのは機能(同期は「そのパスに在る」「無い」だけを使い、
     /// 自動リネームはよく使う項目・ネットワーク・読み書きの許可を自分の決まりとして足す)。
     ///
     /// 順番に意味がある ―― 消えていないのに消えたと判定しないよう、ボリュームの接続を同定まで確かめてから、はじめてフォルダの有無を見る:

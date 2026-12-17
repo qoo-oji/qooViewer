@@ -23,7 +23,7 @@ import Foundation
 /// 2. 起動時に`removeStaleSessionDirectories()`で、**生きていないプロセスのサブディレクトリ**を
 ///    まとめて削除する。クラッシュ・強制終了・停電など、どんな終わり方をしても次の起動で
 ///    片付く。以前の版が`tmp/`直下へ直接書いていた`<UUID>.<書庫拡張子>`も同時に片付ける。
-/// 3. 正常終了時は`removeSessionDirectory()`(AppDelegate.applicationWillTerminate)で自分の
+/// 3. 正常終了時は`removeSessionDirectory()`(AppDelegate.applicationWillTerminate から `QooViewerApp.cleanUpAtTermination` がメインの外で)で自分の
 ///    ぶんをその場で消す。次回起動を待たずに空く。
 ///
 /// 本を閉じたときの個別削除(NestedArchiveResolver.purgeAll → TemporaryArchiveFile.deinit)は
@@ -49,9 +49,9 @@ nonisolated enum TemporaryFileStore {
             .appendingPathExtension(ext)
     }
 
-    /// 自分のセッションのディレクトリを丸ごと消す(正常終了時)。
-    static func removeSessionDirectory() {
-        try? FileManager.default.removeItem(at: sessionDirectory)
+    /// 自分のセッションのディレクトリを丸ごと消す(正常終了時)。`directory` はテストが自分の一時フォルダを渡すための口(既定は自分のセッション)。
+    static func removeSessionDirectory(_ directory: URL = sessionDirectory) {
+        try? FileManager.default.removeItem(at: directory)
     }
 
     /// 他のセッションが残した一時ファイルを消す(起動時)。

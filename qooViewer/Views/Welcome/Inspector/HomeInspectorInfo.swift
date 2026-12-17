@@ -237,7 +237,7 @@ struct HomeInspectorFileInfoSection: View {
     }
 }
 
-/// フォルダの中身の大きさを数える(Finder のプレビューのフォルダの「サイズ」)。**FileIO の上で**、選び直したら取り消す。
+/// フォルダの中身の大きさを数える(Finder のプレビューのフォルダの「サイズ」)。**FileSystem の上で**、選び直したら取り消す。
 nonisolated enum HomeInspectorFolderSize {
     enum Outcome: Equatable, Sendable {
         case measuring
@@ -251,11 +251,11 @@ nonisolated enum HomeInspectorFolderSize {
     /// 待つ上限。
     static let timeLimit: Duration = .seconds(20)
 
-    /// FileIO の上で数える(期限付き。選び直したら取り消す)。
+    /// FileSystem の上で数える(期限付き。選び直したら取り消す)。
     static func measure(_ folder: URL) async -> Outcome {
         do {
-            return try await FileIO.withDeadline(timeLimit) {
-                await FileIO.perform { sum(folder) }
+            return try await FileSystem.withDeadline(timeLimit) {
+                await FileSystem.run { _ in sum(folder) }
             }
         } catch {
             return .unavailable
@@ -391,7 +391,7 @@ struct HomeInspectorItemPreview: View {
         guard mayReadUnentered else { return }
         let url = entry.url
         let side = Int(pixelSize * 2)
-        let buffer = await FileIO.perform { FileBrowserSystemIcon.render(at: url, pixelSize: side) }
+        let buffer = await FileSystem.run { _ in FileBrowserSystemIcon.render(at: url, pixelSize: side) }
         guard !Task.isCancelled, let made = buffer?.makeImage() else { return }
         isIcon = true
         image = made

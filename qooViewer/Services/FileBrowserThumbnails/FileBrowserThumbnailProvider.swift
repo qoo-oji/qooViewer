@@ -27,10 +27,10 @@ import UniformTypeIdentifiers
 ///
 /// ■ 並べ方
 /// 作る仕事は同時に `maxConcurrentJobs`(4)件まで。**ネットワーク越しの項目はそれとは別に `maxConcurrentRemoteJobs`(2)件まで**
-/// (2026-09-14 の 2 回目の監査 18。枠が 1 つだったので、応答しない共有の 4 件で全ウインドウの絵が止まった ―― FileIO の上の読み取りは
+/// (2026-09-14 の 2 回目の監査 18。枠が 1 つだったので、応答しない共有の 4 件で全ウインドウの絵が止まった ―― FileSystem の上の読み取りは
 /// 期限を付けても止められないので、塞がる枠を分けるしかない)。待っている仕事は**後から頼まれたものから**始める(スクロールすると
 /// 画面に入ったばかりのセルが先に埋まる)。同じ絵を頼むセルが複数あれば 1 件にまとめる。頼んだセルが全部いなくなった
-/// (`.task` が取り消された)仕事は、始まる前なら捨てる。始まった仕事は止めない(FileIO の上の読み取りは中断できない)
+/// (`.task` が取り消された)仕事は、始まる前なら捨てる。始まった仕事は止めない(FileSystem の上の読み取りは中断できない)
 /// ―― 結果はキャッシュに入るので無駄にはならない。
 ///
 /// ■ 作れなかった絵
@@ -392,8 +392,8 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     private var aliasTargets: [String: AliasTarget] = [:]
     private static let aliasTargetsLimit = 2000
 
-    /// 先を解く頼み(`resolveAliasTarget`)。同じリンク(と見ているフォルダ)を待つセルを束ね、溜まった頼みを **1 本の FileIO で
-    /// まとめて**解く(2026-09-29 の監査: 以前はセルごとに `FileIO.perform` を呼び、エイリアスが数百並ぶフォルダでは見えているセルの
+    /// 先を解く頼み(`resolveAliasTarget`)。同じリンク(と見ているフォルダ)を待つセルを束ね、溜まった頼みを **1 本の FileSystem で
+    /// まとめて**解く(2026-09-29 の監査: 以前はセルごとに `FileSystem.run` を呼び、エイリアスが数百並ぶフォルダでは見えているセルの
     /// 数だけスレッドが同時に立ち、一覧を読み直すたびに繰り返した)。仕事の枠(`Job`)の外に置く理由は `aliasThumbnail` のコメント。
     private final class AliasResolution {
         let url: URL
@@ -411,17 +411,17 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     private static func aliasResolutionKey(for entry: FileBrowserEntry, currentFolder: URL?) -> String {
         itemKey(for: entry) + "|" + (currentFolder?.path ?? "")
     }
-    /// まだ FileIO に渡していない頼みの鍵(頼まれた順)。
+    /// まだ FileSystem に渡していない頼みの鍵(頼まれた順)。
     private var pendingAliasResolutionKeys: [String] = []
     private var aliasResolutionTask: Task<Void, Never>?
     /// 先を解くのを待っている `aliasThumbnail` の数(`waitUntilIdle` が見る ―― 起こされたセルが先の仕事を積むまでの間も「仕事中」)。
     private var aliasResolutionWaiterCount = 0
     /// 場所の規則で断られたリンク(`InfoOutcome.refused`。鍵は `aliasResolutionKey`)。リストのアイコン(`FileBrowserListSystemIcons.refused`)
     /// と同じ約束: **ボリュームの着脱まで覚え**、決められないだけのもの(壊れたエイリアス)は覚えない(レビュー 2026-09-29 ―― 以前は
-    /// セルが作り直されるたびに、共有を指すリンクを FileIO で解き直していた)。上限を超えたら丸ごと忘れる。
+    /// セルが作り直されるたびに、共有を指すリンクを FileSystem で解き直していた)。上限を超えたら丸ごと忘れる。
     private var refusedAliasKeys: Set<String> = []
     private var volumeObservation: AnyCancellable?
-    /// FileIO へ渡したリンクの数(**テストのための口**。束ねた頼み・覚えた断りは数えない)。
+    /// FileSystem へ渡したリンクの数(**テストのための口**。束ねた頼み・覚えた断りは数えない)。
     private(set) var aliasResolutionCount = 0
 
     /// 断られたリンクの記憶を捨てる(ボリュームの着脱。**テストのための口**でもある)。
@@ -429,7 +429,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         refusedAliasKeys.removeAll()
     }
 
-    /// 記号リンク・エイリアス `entry` の先(触ってよい場所だけ。断られたら nil)。同じ頼みは束ね、溜まった分を 1 本の FileIO で解く
+    /// 記号リンク・エイリアス `entry` の先(触ってよい場所だけ。断られたら nil)。同じ頼みは束ね、溜まった分を 1 本の FileSystem で解く
     /// (`AliasResolution` のコメント)。頼んだセルが取り消されたら、その分は待たずに nil(仕事も要らなくなれば頼みごと捨てる)。
     private func resolveAliasTarget(
         of entry: FileBrowserEntry, currentFolder: URL?
@@ -458,7 +458,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         }
     }
 
-    /// 取り消されたセルを起こし、誰も待たなくなった頼みは(まだ FileIO に渡していなければ)捨てる(`pixels` の `cancelWaiter` と同じ形)。
+    /// 取り消されたセルを起こし、誰も待たなくなった頼みは(まだ FileSystem に渡していなければ)捨てる(`pixels` の `cancelWaiter` と同じ形)。
     private func cancelAliasWaiter(_ waiterID: UUID, of key: String) {
         guard let resolution = aliasResolutions[key], let continuation = resolution.waiters.removeValue(forKey: waiterID) else { return }
         continuation.resume(returning: nil)
@@ -467,11 +467,11 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         aliasResolutions[key] = nil
     }
 
-    /// 1 回の FileIO で解く頼みの数。少しずつにするのは、後から画面に入ったセルが前の全部を待たないように(レビュー 2026-09-29:
+    /// 1 回の FileSystem で解く頼みの数。少しずつにするのは、後から画面に入ったセルが前の全部を待たないように(レビュー 2026-09-29:
     /// 溜まった全部を 1 回で解くと、記録されたパスに無いエイリアス 1 つの解決(ボリュームのファイル ID の探索)で全セルの絵が遅れた)。
     private static let aliasResolutionBatchSize = 8
 
-    /// 溜まった頼みを、後から頼まれたもの(画面に入ったばかりのセル)から `aliasResolutionBatchSize` 件ずつ 1 本の FileIO で解き、
+    /// 溜まった頼みを、後から頼まれたもの(画面に入ったばかりのセル)から `aliasResolutionBatchSize` 件ずつ 1 本の FileSystem で解き、
     /// 待っているセルに配る。解いている間に届いた頼みは次の回で(同じ鍵の頼みは解いている回の結果を受け取る ―― `aliasResolutions`
     /// から外すのは配るとき)。**待っているセルには必ず答える**: 提供役が解放されていても、解き終えた回の分は nil で起こす
     /// (CheckedContinuation を捨てると待つ側が永遠に止まる)。
@@ -494,7 +494,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                 self.aliasResolutionCount += items.count
                 let mountTable = MountTable.current()
                 let (protectedPrefixes, categoryPrefixes) = (self.protectedPrefixes, self.categoryPrefixes)
-                let resolved = await FileIO.perform { () -> [(key: String, outcome: FileBrowserLinkResolver.InfoOutcome)] in
+                let resolved = await FileSystem.run { (_: borrowing FileAccess) -> [(key: String, outcome: FileBrowserLinkResolver.InfoOutcome)] in
                     items.map { item in
                         (item.key, FileBrowserLinkResolver.backgroundInfo(
                             of: item.url, currentFolder: item.currentFolder, mountTable: mountTable,
@@ -529,7 +529,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     /// 記号リンク・エイリアスの先の絵。**先の項目そのものと同じ経路**で作る(ユーザーの要望 2026-09-29: 登録済みの本なら本棚と同じ表紙、
     /// 未登録なら 1 ページ目、画像・画像フォルダ・動画も直接置かれたときと同じ)。
     ///
-    /// 1. 先を決める(`resolveAliasTarget` → `FileBrowserLinkResolver.backgroundTargetInfo`。触ってよい場所か段ごとに確かめる。FileIO の上、
+    /// 1. 先を決める(`resolveAliasTarget` → `FileBrowserLinkResolver.backgroundTargetInfo`。触ってよい場所か段ごとに確かめる。FileSystem の上、
     ///    仕事の枠の外 ―― 枠の中で先の仕事を待つと、枠がリンクの仕事で埋まったとき先の仕事が始まれず止まる。セルごとに 1 本ではなく、
     ///    溜まった頼みをまとめて 1 本で解く)。断られたら nil で、失敗とは覚えない。
     /// 2. 先の種類を、先の項目が直接並んでいるときと同じ規則で決める(`kind(for:)`。先がデスクトップの中なら見ているフォルダ次第)。
@@ -703,7 +703,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         let baseKey = job.baseKey
         switch job.source {
         case .cover(let document):
-            let pixels = await FileIO.perform { () -> PagePixelBuffer? in
+            let pixels = await FileSystem.run { (_: borrowing FileAccess) -> PagePixelBuffer? in
                 guard let data = document.read() else { return nil }
                 return ImageDecoder.decodePixels(data, maxPixelSize: pixelSize)
             }
@@ -714,7 +714,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             // 表紙に指定したページ(型コメント「どこから」の 2)。本を丸ごと読むので重いが、指定した本だけ。
             guard let pageKey = snapshot.coverPageKey else { return nil }
             let mountTable = MountTable.current()
-            let (fileKey, isDataless) = await FileIO.perform {
+            let (fileKey, isDataless) = await FileSystem.run { _ in
                 (FileBrowserThumbnailKey.of(url, mountTable: mountTable), DatalessFiles.isDataless(url))
             }
             var key = fileKey
@@ -740,7 +740,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                 return nil
             }
             let box = ImageBox(image: image)
-            let made = await FileIO.perform { () -> (Data, PagePixelBuffer)? in
+            let made = await FileSystem.run { (_: borrowing FileAccess) -> (Data, PagePixelBuffer)? in
                 guard let jpeg = Self.jpegData(from: box.image),
                       let pixels = ImageDecoder.decodePixels(jpeg, maxPixelSize: pixelSize)
                 else { return nil }
@@ -758,7 +758,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             // ディスクキャッシュには入れない(アプリを入れ替えたときに古い絵が残らないように)。
             generatedCount += 1
             let size = Int(pixelSize)
-            let pixels = await FileIO.perform { FileBrowserSystemIcon.render(at: url, pixelSize: size) }
+            let pixels = await FileSystem.run { _ in FileBrowserSystemIcon.render(at: url, pixelSize: size) }
             if pixels == nil { remember(failure: baseKey) }
             return pixels
 
@@ -768,7 +768,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
 
         case .item(let url, .video):
             let mountTable = MountTable.current()
-            let (key, isDataless) = await FileIO.perform {
+            let (key, isDataless) = await FileSystem.run { _ in
                 (FileBrowserThumbnailKey.ofVideo(url, mountTable: mountTable), VideoThumbnailer.isDataless(url))
             }
             if let key, let data = await diskCache.data(for: key) {
@@ -792,13 +792,13 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                 key = knownKey
             } else {
                 let mountTable = MountTable.current()
-                key = await FileIO.perform { FileBrowserThumbnailKey.of(url, mountTable: mountTable) }
+                key = await FileSystem.run { _ in FileBrowserThumbnailKey.of(url, mountTable: mountTable) }
             }
             if let key, let data = await diskCache.data(for: key) {
                 if let pixels = await Self.decode(data, maxPixelSize: pixelSize) { return pixels }
             }
             generatedCount += 1
-            let made = await FileIO.perform { () -> MadeThumbnail in
+            let made = await FileSystem.run { (_: borrowing FileAccess) -> MadeThumbnail in
                 switch BookThumbnailer.make(of: url, kind: kind, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize) {
                 case .image(let image):
                     guard let jpeg = Self.jpegData(from: image),
@@ -825,7 +825,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         }
     }
 
-    /// 本・画像・フォルダの絵を作った結果(FileIO の上から持ち帰る)。
+    /// 本・画像・フォルダの絵を作った結果(FileSystem の上から持ち帰る)。
     private nonisolated enum MadeThumbnail: Sendable {
         case made(jpeg: Data, pixels: PagePixelBuffer)
         case failed
@@ -838,7 +838,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             for: url, maxPixelSize: Int(FileBrowserThumbnailDiskCache.maxPixelSize)
         ) else { return nil }
         let box = ImageBox(image: image)
-        return await FileIO.perform { jpegData(from: box.image) }
+        return await FileSystem.run { _ in jpegData(from: box.image) }
     }
 
     /// CGImage を借りたスレッドへ渡す箱(作ったあとは誰も書き換えない)。

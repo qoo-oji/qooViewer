@@ -25,7 +25,7 @@ import Foundation
 /// `RENAME_EXCL` で宛先の名前へ置く。**宛先の名前には、完成した自分の写しか、他人の項目のどちらかしか現れない**ので、
 /// 失敗・中止の片付けは一時名だけを消せばよく、宛先の名前にあるものには決して触らない。
 ///
-/// nonisolated: FileIO のスレッドの上で同期に走る。
+/// nonisolated: FileSystem のスレッドの上で同期に走る。
 nonisolated enum FileCopyEngine {
     enum Outcome: Equatable {
         /// 運び終えた。`bytes` は実際に書いたバイト数(クローンなら 0)。

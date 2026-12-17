@@ -528,7 +528,7 @@ final class MetadataWorkspace {
             // 利用者が手を入れた行(ロック・直した欄・ルールセット)には、本の場所の手がかり(識別子とブックマーク)を持たせる。
             // 無いと、アプリの外で名前を変えたときに行が古いパスに取り残される(開いたときの追従は識別子、起動後の追従は
             // ブックマークで探す。2026-09-22 の監査)。手がかりはストアが「まだ無いときだけ」書く。見つからない本とネットワークの
-            // 本には触らない(外で作るにしても、応答しない共有で FileIO のスレッドを塞がないように)。
+            // 本には触らない(外で作るにしても、応答しない共有で FileSystem のスレッドを塞がないように)。
             if state != BookMetadataRowState(isLocked: false), !missing.contains(id) {
                 // `URL(fileURLWithPath:)`(isDirectory 無し)はフォルダかどうかを lstat する ―― 下のネットワークの判定より前に触っていた
                 // (2026-10-06 の応答性の点検 R3-6)。パスから作るだけにする。
@@ -555,7 +555,7 @@ final class MetadataWorkspace {
                 let recorded = await store.records.anchors(for: ids)
                 let ids = ids.filter { BookRowAnchors.isIncomplete(recorded[$0]) }
                 guard !ids.isEmpty else { return }
-                let locators = await FileIO.perform(qos: .utility) {
+                let locators = await FileSystem.run(urgency: .soon) { _ in
                     Dictionary(ids.map { ($0, BookMetadataStore.makeLocator(for: URL(fileURLWithPath: $0))) },
                                uniquingKeysWith: { a, _ in a })
                 }

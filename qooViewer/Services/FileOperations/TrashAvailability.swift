@@ -24,7 +24,7 @@ import Foundation
 /// ネットワーク越しならない、とする。ネットワークホームのようにネットワーク越しでもゴミ箱が働く場所は、
 /// 問い合わせが通る(既に `.Trashes` がある)ので拾える。
 ///
-/// - Note: ボリュームへの問い合わせなので `FileIO` の上から呼ぶ。
+/// - Note: ボリュームへの問い合わせなので `FileSystem` の上から呼ぶ。
 nonisolated enum TrashAvailability {
     static func hasTrash(for url: URL, mounts: MountTable = .current()) -> Bool {
         // create: false ―― 確かめたいだけで、利用者のボリュームに .Trashes を作らない。
@@ -54,12 +54,12 @@ nonisolated enum TrashAvailability {
 /// 「テストは共有の状態に触れない」)。テストは `.pseudoTrash(at:)` で一時フォルダをゴミ箱の代わりにし、
 /// ゴミ箱の有無の判定と「戻す」の経路だけを確かめる(計画 §2.6)。
 nonisolated struct FileOperationEnvironment: Sendable {
-    /// その場所にゴミ箱があるか。FileIO の上で呼ばれる。
+    /// その場所にゴミ箱があるか。FileSystem の上で呼ばれる。
     var hasTrash: @Sendable (URL) -> Bool
     /// ゴミ箱へ送る。元の URL → ゴミ箱の中の URL の対応表と、失敗(一部だけ送れた場合も)を返す。
     /// 完了ハンドラが来ないことがある API なので、呼び出し側が期限を付ける。
     var recycle: @Sendable ([URL]) async -> (mapping: [URL: URL], error: (any Error)?)
-    /// 「置き換える」で退避した元の項目をゴミ箱へ送る(同期。FileIO の上で呼ばれる)。
+    /// 「置き換える」で退避した元の項目をゴミ箱へ送る(同期。FileSystem の上で呼ばれる)。
     /// 送った先を返す。送れなければ nil(呼び出し側は完全削除へ落とす)。
     var trashItemSynchronously: @Sendable (URL) -> URL?
     /// 「置き換える」の退避の記録(ReplaceBackupJournal)。テストは自分の一時フォルダの記録を使う。

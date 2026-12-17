@@ -169,7 +169,7 @@ nonisolated enum CbzExporter {
         var comicInfo = await pageLoader.sourceComicInfo(bookSourceURL: input.book.sourceURL) ?? ComicInfo()
 
         do {
-            // zip の作成と書き込みは FileIO の上で(ExportArchiveWriter。2026-10-11 の規約監査)。
+            // zip の作成と書き込みは FileSystem の上で(ExportArchiveWriter。2026-10-11 の規約監査)。
             let archive = try await ExportArchiveWriter.create(at: destinationURL)
 
             // ComicInfoの`Page@Image`は「アーカイブ内の画像を名前順に並べたときの位置」を
@@ -268,7 +268,7 @@ nonisolated enum CbzExporter {
                     data: Data(ComicInfoXML.makeDocument(comicInfo).utf8), compressed: true
                 )
             }
-            // 閉じる(最後の吐き出しと fclose)のも FileIO の上で(ExportArchiveWriter.close)。
+            // 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ExportArchiveWriter.close)。
             await archive.close()
         } catch let error as CbzExportError {
             throw error

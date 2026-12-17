@@ -48,11 +48,11 @@ nonisolated enum SiblingFinder {
     /// siblingBookURLs(of:order:)をメインスレッド外で実行する版。
     /// 「同じフォルダのファイルを開く」メニューの一覧取得に使う。
     ///
-    /// ブロッキングする一覧なので FileIO の上で(CLAUDE.md「Blocking file I/O goes through FileIO」。2026-10-06 の応答性の点検 R7 ――
+    /// ブロッキングする一覧なので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。2026-10-06 の応答性の点検 R7 ――
     /// 以前は `Task.detached` で、応答しない共有の上の本を開くたびに協調スレッドプールのスレッドを 1 本塞いだ)。一覧の途中では
     /// 取り消しを見ないので、取り消しても読み終えるまで走る(以前と同じ。結果を捨てるのは呼び出し側)。
     static func siblingBookURLsAsync(of url: URL, order: SiblingBookOrder) async -> [URL] {
-        await FileIO.perform(qos: .utility) {
+        await FileSystem.run(urgency: .soon) { _ in
             siblingBookURLs(of: url, order: order)
         }
     }
@@ -95,8 +95,8 @@ nonisolated enum SiblingFinder {
     }
 
     private static func step(steppingBy offset: Int, from current: URL, order: SiblingBookOrder) async -> Step {
-        // FileIO で(DirectoryBrowser.listingAsync のコメント。隣のフォルダの一覧はブロッキングする I/O)。
-        guard let all = await FileIO.perform(qos: .utility, {
+        // FileSystem で(DirectoryBrowser.listingAsync のコメント。隣のフォルダの一覧はブロッキングする I/O)。
+        guard let all = await FileSystem.run(urgency: .soon, { _ in
             readableSiblingBooks(of: current, order: order)
         }) else { return .unreadable }
 
