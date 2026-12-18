@@ -242,13 +242,13 @@ nonisolated extension TemporaryFileStore {
     /// 置くための一時の項目の残りとみなすまでの時間(`FileSystem.sweepPlacingLeftovers`)。
     static let placingLeftoverAge: TimeInterval = 24 * 60 * 60
 
-    /// 置くための一時の項目の名前か(頭・UUID・拡張子が合うものだけ。利用者のファイルを消さない)。拡張子は書き出しの 3 形式と表紙の zip。
+    /// 置くための一時の項目の名前か(頭と UUID が合うものだけ。利用者のファイルを消さない)。拡張子は問わない ―― `FileItems.place(_:at:)` の
+    /// 画像・保存データ・規則の書き出しは宛先の拡張子で作る(2026-12-18 のレビュー。以前は書き出しの 3 形式と表紙の zip だけを拾い、
+    /// それらの残りは片付ける時が無かった)。
     static func isPlacingLeftover(_ name: String) -> Bool {
         guard name.hasPrefix(placingPrefix) else { return false }
         let rest = String(name.dropFirst(placingPrefix.count))
-        let stem = (rest as NSString).deletingPathExtension
-        let ext = (rest as NSString).pathExtension.lowercased()
-        return UUID(uuidString: stem) != nil && ["cbz", "epub", "pdf", "zip"].contains(ext)
+        return UUID(uuidString: (rest as NSString).deletingPathExtension) != nil
     }
 
     /// 一時の項目(と、そのために作った入れ物)を消す。失敗しても投げない。

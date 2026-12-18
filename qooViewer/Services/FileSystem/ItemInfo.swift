@@ -307,16 +307,16 @@ nonisolated extension FileAccess {
         if fields.contains(.totalSize) { info.totalSize = values.totalFileSize }
         if fields.contains(.allocatedSize) {
             info.allocatedSize = values.totalFileAllocatedSize ?? values.fileAllocatedSize
-            }
-            if fields.contains(.dates) {
-                info.created = values.creationDate
-                info.modified = values.contentModificationDate
-                info.added = values.addedToDirectoryDate
-            }
-            if fields.contains(.localizedName) { info.localizedName = values.localizedName }
-            if fields.contains(.nameOnDisk) { info.nameOnDisk = values.name }
-            if fields.contains(.typeDescription) { info.typeDescription = values.localizedTypeDescription }
-            if fields.contains(.volume) { info.volumeUUID = values.volumeUUIDString }
+        }
+        if fields.contains(.dates) {
+            info.created = values.creationDate
+            info.modified = values.contentModificationDate
+            info.added = values.addedToDirectoryDate
+        }
+        if fields.contains(.localizedName) { info.localizedName = values.localizedName }
+        if fields.contains(.nameOnDisk) { info.nameOnDisk = values.name }
+        if fields.contains(.typeDescription) { info.typeDescription = values.localizedTypeDescription }
+        if fields.contains(.volume) { info.volumeUUID = values.volumeUUIDString }
     }
 }
 

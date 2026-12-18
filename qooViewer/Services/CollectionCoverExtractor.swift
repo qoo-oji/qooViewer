@@ -948,6 +948,10 @@ final class CollectionCoverExtractor: ObservableObject {
     ///
     /// 絵を写すのはメインの外(2026-12-17 まではメインで同期に写していた ―― 計画 docs/plans/fs-commonization-plan-2026-12-17.md の
     /// 表 2 の 6)。引き取る本ごとの候補(その本の登録の表紙)をメインで集め、写してから行を書き換える。
+    ///
+    /// 写している間にその本の表紙を指定されると、行の書き換えはその本を飛ばし、写した絵は保管庫に残る。範囲外(2026-12-18 のレビュー、
+    /// docs/plans/branch-review-triage-2026-12-18.md の A): 次の起動の `CollectionCoverSourceStore.sweepOrphans` が参照の無い写しを
+    /// 隔離して 30 日後に消す。
     private func migrateShelfCoverSeparation() async {
         let key = Self.shelfCoverSeparationKey
         let sourceStore = layoutStore.coverSourceStore

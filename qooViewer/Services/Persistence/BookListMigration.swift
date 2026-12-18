@@ -85,6 +85,8 @@ nonisolated enum BookListMigration {
     }
 
     /// 以前のメタデータ生成の母体の記録(corpus.json)を表へ移す。読むのと消すのは実行の場の上で、行を書くのはメイン。
+    /// **表に無い本の行だけを足す**(2026-12-18 のレビュー。以前は表が空のときだけ移していた ―― 移し替えは起動の後の仕事になり、
+    /// 待つ間にスマートライブラリの走査が行を書くと、移さずにファイルを消した)。先に書かれた行は機能の新しい記録なので変えない。
     @MainActor
     static func migrateCorpus(records: Records, document: DocumentRef) async {
         // 以前も版の違う・読めない corpus.json は無いものとして始めた(機能が記録し直す写し)。
@@ -92,13 +94,15 @@ nonisolated enum BookListMigration {
             guard let data = document.read(using: access) else { return nil }
             return .some(try? JSONDecoder().decode(StoredCorpus.self, from: data))
         }), let existing = records.allIfReadable(CorpusBookRow.self) else { return }
-        if existing.isEmpty, let stored = read, stored.version == 1 {
+        if let stored = read, stored.version == 1 {
+            let recorded = Set(existing.map(\.row.bookID))
             var rows: [String: CorpusBookRow] = [:]
             for bookID in stored.collectionBookIDs { rows[bookID, default: CorpusBookRow(bookID: bookID)].inCollection = true }
             for (root, bookIDs) in stored.smartLibrary {
                 rows[root, default: CorpusBookRow(bookID: root)].isScannedSmartLibraryRoot = true
                 for bookID in bookIDs { rows[bookID, default: CorpusBookRow(bookID: bookID)].inSmartLibrary = true }
             }
+            rows = rows.filter { !recorded.contains($0.key) }
             if !rows.isEmpty {
                 records.insert(rows.keys.sorted().compactMap { rows[$0] }, recording: .kept)
                 guard records.waitForWrites() else { return }

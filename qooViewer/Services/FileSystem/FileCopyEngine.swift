@@ -73,17 +73,9 @@ nonisolated enum FileCopyEngine {
         let staging = destination.deletingLastPathComponent()
             .appendingPathComponent(stagingPrefix + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased())
         let before = MoveVerification.stamp(of: source)
-        let outcome: Outcome
-        do {
-            outcome = try copyRetryingWithoutCloning(
-                from: source, to: staging, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied
-            )
-        } catch let problem as ItemProblem {
-            throw problem
-        } catch {
-            // CLONE 無しのやり直しは 1 回だけで、2 回目はやり直しを投げない(`copyOnce` は errno を `ItemProblem` で投げる)。
-            throw .ioError
-        }
+        let outcome = try copyRetryingWithoutCloning(
+            from: source, to: staging, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied
+        )
         guard case .completed = outcome else {
             FileSystem.removePartialWrite(at: staging)
             return outcome
@@ -120,32 +112,41 @@ nonisolated enum FileCopyEngine {
         to destination: URL,
         allowsCloning: Bool,
         onBytesCopied: @escaping (Int64) -> Void
-    ) throws -> Outcome {
-        do {
-            return try copyOnce(from: source, to: destination, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied)
-        } catch let retry as RetryWithoutCloning {
-            // **中身のある 0555 のサブフォルダを含む木は、CLONE 付きの再帰コピーが EACCES で必ず失敗する**(同じボリュームでも
-            // 別のボリュームでも。CLONE 無しなら同じ木が 0555 ごと写る。2026-09-14 実測)。読み取り専用のメディアから
-            // 戻したフォルダで普通に起きる。**ロックされたフォルダ(`uchg`。空でも)を含む木も、CLONE 付きは EPERM で必ず失敗する**
-            // (CLONE 無しならロックごと写る。ロックされたファイル・`uappnd` のフォルダは CLONE でも写る。2026-09-14 の 2 回目の監査で実測)。
-            // 書きかけは消してあるので、CLONE 無しで最初からやり直す。
-            // 1 回目で報告したバイト数は 2 回目で報告し直さない(進捗が 100% を超えて張り付く)。
-            var remainingToSkip = retry.bytesAlreadyReported
-            return try copyOnce(from: source, to: destination, allowsCloning: false) { delta in
+    ) throws(ItemProblem) -> Outcome {
+        var cloning = allowsCloning
+        var remainingToSkip: Int64 = 0
+        // 回るのは高々 2 回(`copyOnce` がやり直しを返すのは CLONE 付きのときだけ)。
+        while true {
+            let attempt = try copyOnce(from: source, to: destination, allowsCloning: cloning) { delta in
                 let skipped = min(delta, remainingToSkip)
                 remainingToSkip -= skipped
                 if delta > skipped { onBytesCopied(delta - skipped) }
             }
+            switch attempt {
+            case .finished(let outcome):
+                return outcome
+            case .retryWithoutCloning(let bytesAlreadyReported):
+                // **中身のある 0555 のサブフォルダを含む木は、CLONE 付きの再帰コピーが EACCES で必ず失敗する**(同じボリュームでも
+                // 別のボリュームでも。CLONE 無しなら同じ木が 0555 ごと写る。2026-09-14 実測)。読み取り専用のメディアから
+                // 戻したフォルダで普通に起きる。**ロックされたフォルダ(`uchg`。空でも)を含む木も、CLONE 付きは EPERM で必ず失敗する**
+                // (CLONE 無しならロックごと写る。ロックされたファイル・`uappnd` のフォルダは CLONE でも写る。2026-09-14 の 2 回目の監査で実測)。
+                // 書きかけは消してあるので、CLONE 無しで最初からやり直す。
+                // 1 回目で報告したバイト数は 2 回目で報告し直さない(進捗が 100% を超えて張り付く)。
+                cloning = false
+                remainingToSkip = bytesAlreadyReported
+            }
         }
     }
 
-    /// `copy` の 1 回ぶん。CLONE 無しでやり直すべき失敗なら `RetryWithoutCloning` を投げる(書きかけは消してある)。
+    /// `copy` の 1 回ぶん。CLONE 無しでやり直すべき失敗なら `.retryWithoutCloning` を返す(書きかけは消してある)。失敗は errno の
+    /// `ItemProblem` で投げる(2026-12-18 のレビュー: 以前はやり直しを別の型のエラーで投げ、`copy` がそれ以外のエラーを `.ioError` に
+    /// まとめる届かない `catch` を持っていた)。
     private static func copyOnce(
         from source: URL,
         to destination: URL,
         allowsCloning: Bool,
         onBytesCopied: @escaping (Int64) -> Void
-    ) throws -> Outcome {
+    ) throws(ItemProblem) -> Attempt {
         let context = CallbackContext(onBytesCopied: onBytesCopied, sourcePath: source.path)
         let state = copyfile_state_alloc()
         defer { copyfile_state_free(state) }
@@ -160,8 +161,8 @@ nonisolated enum FileCopyEngine {
         let result = copyfile(source.path, destination.path, state, flags)
         let failure = errno // 直後に読む(以降の呼び出しで壊れる)
 
-        if result == 0 { return .completed(bytes: context.totalCopied) }
-        if context.didCancel { return .cancelled }
+        if result == 0 { return .finished(.completed(bytes: context.totalCopied)) }
+        if context.didCancel { return .finished(.cancelled) }
         // EEXIST でも、中の項目まで進んでいたなら頂点は自分が作ったもの(大文字小文字だけが違う 2 つの名前を、区別しない
         // ボリュームへ写したときなど)。頂点で断られたときだけ、そこにあるのは他人の項目なので触らない
         // (いまの頂点は一意な一時名なので、ほぼ起きない)。
@@ -173,16 +174,18 @@ nonisolated enum FileCopyEngine {
         // errno で絞らない(EACCES・EPERM のほか、状態 callback を挟んで別の値が残ることがあった)。木を歩くのは失敗したときだけ。
         if allowsCloning, failure != EEXIST, !FileSystem.itemExists(at: destination),
            containsDirectoryBlockingClone(source) {
-            throw RetryWithoutCloning(bytesAlreadyReported: context.totalCopied)
+            return .retryWithoutCloning(bytesAlreadyReported: context.totalCopied)
         }
         // 木を歩いている間に中止された(`containsDirectoryBlockingClone` は中止で false を返す)なら、失敗ではなく中止として返す
         // (2026-09-15 の 3 回目の監査。以前は利用者の中止が「権限がありません」などの失敗として出た)。書きかけは上で消してある。
-        if Cancellation.isRequestedInCurrentScope { return .cancelled }
+        if Cancellation.isRequestedInCurrentScope { return .finished(.cancelled) }
         throw ItemProblem(errno: failure)
     }
 
-    private struct RetryWithoutCloning: Error {
-        let bytesAlreadyReported: Int64
+    /// `copyOnce` の結果: 終わった(写し終えた・中止した)か、CLONE 無しでやり直すか(1 回目で報告したバイト数を持つ)。
+    private enum Attempt {
+        case finished(Outcome)
+        case retryWithoutCloning(bytesAlreadyReported: Int64)
     }
 
     /// 木の中に、CLONE 付きの再帰コピーを必ず失敗させるフォルダ(持ち主に書き込み権が無い / ロックされている)があるか。

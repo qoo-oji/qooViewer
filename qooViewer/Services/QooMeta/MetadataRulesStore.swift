@@ -28,8 +28,8 @@ final class MetadataRulesStore {
     /// 画面で変えた規則(同梱の既定値に重ねる差分)。空なら既定のまま。
     private(set) var rulesDiff: String = ""
     /// スタンプ(qooMeta のアプリの機能)。**画面からは外した**(利用者の指示 2026-09-21: 欄をまとめて変更で足りる)が、
-    /// 保存してあるものは読み書きし続ける(また使うことになったときに消えていないように)。
-    var stamps: [MetadataStamp] = []
+    /// 保存してあるものは読み書きし続ける(また使うことになったときに消えていないように)。書くのは設定ファイルの読み込みだけ。
+    private(set) var stamps: [MetadataStamp] = []
     /// 以前の「メタデータの登録の対象外のフォルダ」(2026-09-21〜2026-10-03)。**読むだけ**で、起動時に 1 度だけ
     /// シークレットフォルダへ移して空にする(`SecretFolderStore.migrateLegacyExcludedFolders`)。2026-10-03 に、履歴・保存データ・
     /// メタデータ全般を残さないシークレットフォルダとして作り直した(docs/plans/secret-folder-plan.md)。
@@ -66,12 +66,11 @@ final class MetadataRulesStore {
 
     @ObservationIgnored private let isAppWide: Bool
 
-    /// 設定ファイルを読み終えて効かせたか。規則を変える画面は、読み終えるまで中身を出さない(読む前の変更を読んだ中身で
-    /// 上書きしないため)。
+    /// 設定ファイルを読み終えて効かせたか。規則を変える画面は、読み終えるまで中身を出さない。読み終える前の規則の変更は
+    /// `setRulesDiff` が断り、保存は書かない(読む前の変更を読んだ中身で上書きしない・既定の中身でファイルを上書きしない ――
+    /// 2026-12-18 のレビュー。以前は読み終えてから書く印を持ち、読む前の変更は Debug の assert だけが止めていた)。
     private(set) var isLoaded = false
     @ObservationIgnored private var loading: Task<Void, Never>?
-    /// 読み終える前に頼まれた保存(読み終えたら書く)。
-    @ObservationIgnored private var savesAfterLoading = false
 
     /// 設定ファイルを読み終えて効かせるまで待つ。
     func waitUntilLoaded() async {
@@ -197,6 +196,7 @@ final class MetadataRulesStore {
     /// `keepingUnreadable` は、設定ファイルから読むときだけ真にする: 組み立てられなかった差分も**文字のまま持ち続ける**。
     @discardableResult
     func setRulesDiff(_ text: String, keepingUnreadable: Bool = false, saving: Bool = true) -> [String] {
+        guard isLoaded else { return ["The metadata rules are still being read. Try again in a moment.".ui] }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let previousHash = rules.contentHash
         defer {
@@ -495,23 +495,22 @@ final class MetadataRulesStore {
         return .read(stored, copy: .some(document.folder.keepAside(document.name, using: access)))
     }
 
-    /// 読んだ結果を効かせる(メイン)。
+    /// 読んだ結果を効かせる(メイン)。読み込みを効かせる `setRulesDiff` が断らないよう、先に読み終えた印を立てる(同じメインの
+    /// 周回の中なので、印が立ってから中身が揃うまでの間に画面は描かれない)。
     private func applyLoaded(_ read: FileRead, legacyDefaults: SavedSettings?) {
+        isLoaded = true
         switch read {
         case .missing:
             break
         case .unreadable(let kept):
             recordCopy(kept, partly: false)
         case .read(let stored, let copy):
-            assert(!savesAfterLoading, "the metadata rules were changed before the settings file was read")
             if let copy { recordCopy(copy, partly: true) }
             stamps = stored.stamps
             legacyExcludedFolders = stored.excludedFolders
             setRulesDiff(stored.rulesDiff, keepingUnreadable: true, saving: false)
         }
-        isLoaded = true
         if let legacyDefaults { migrateLegacyFormatsIfNeeded(from: legacyDefaults) }
-        if savesAfterLoading { save() }
     }
 
     /// 読めなかった(または一部を読み落とした)設定ファイルの写しを残した結果を持つ。残せなければ、上書きを止める。
@@ -529,11 +528,7 @@ final class MetadataRulesStore {
     /// 同期に書いていた。並べて走らせると古い中身が後から書き終えて残ることがあるので、走っている間の頼みは 1 回にまとめる)。
     /// 渡すのは中身の写しで、符号化も FileSystem の上で(段 10 ―― 以前はメインで符号化した)。書けなかった理由は `storageIssue` に残す。
     func save() {
-        guard !holdsSaving else { return }
-        guard isLoaded else {
-            savesAfterLoading = true
-            return
-        }
+        guard !holdsSaving, isLoaded else { return }
         let stored = Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders)
         document.folder.saveLatest(document.name, recording: .kept, make: { _ in  // 規則(本の痕跡ではない)
             let encoder = JSONEncoder()

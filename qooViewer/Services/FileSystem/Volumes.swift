@@ -349,6 +349,9 @@ nonisolated extension FileSystem {
     /// ボリュームの入口(`/` と `/Volumes/<名前>` ―― パスバーの根と「コンピュータ」の一覧に出る所)の表示名を、1 つずつ別の実行先で読む
     /// (応答しない共有が 1 つあっても、ほかの名前は待たせない)。Finder に出さないボリューム(`-nobrowse` で付けたディスクイメージ)も
     /// 読む ―― 以前はパスバーがローカルなら問い合わせていた。外れたボリュームの名前は捨てる。読んだ名前が変わったら `.renamed` を流す。
+    ///
+    /// 応答しない共有があると、その名前を読み終えるまで戻らない。範囲外(2026-12-18 のレビュー、docs/plans/branch-review-triage-2026-12-18.md
+    /// の 6a): 戻りを待つ者がいない(`prepareAtLaunch` は投げっぱなしの Task、ボリュームの知らせも同じ)うえ、名前は 1 つ読むごとに知らせる。
     static func readVolumeNames() async {
         let roots = Set(VolumeTable.reading(names: [:]).all.map(\.rootPath).filter { $0 == "/" || PlaceKey.volumeRoot(of: $0) == $0 })
         let dropped = volumeNames.withLock { names in

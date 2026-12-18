@@ -373,6 +373,9 @@ final class FolderAccessStore: ObservableObject {
             // 解決の済む前に許可を読む仕事は、以前からネットワークの上の許可について使っていた口で待つ・やり直す: 起動時の掃除と
             // 「同じフォルダの本」は `waitForPendingResolutions`、自動登録フォルダの走査とスマートライブラリは `accessGained`、
             // 自動リネームは `objectWillChange`、ファイルブラウザの案内は `accessChanged`、同期フォルダの様子は `accessGained`(AppStores)。
+            // 解決の済む前に許可を見て表示を決める所(自動登録フォルダの行の注意・スマートライブラリの対象フォルダの印)は、その間
+            // 「許可なし」と出しうる。範囲外(2026-12-18 のレビュー、docs/plans/branch-review-triage-2026-12-18.md の 2): 表示だけで、
+            // 解決が済めば `entries` の変化で描き直される。起きるかも測っていない。
             // パスを読めないブックマーク(壊れている等)も解決を試す(以前の同期の経路と同じ)。どのフォルダを覆いうるか分からないので、
             // 鍵は空のパス(`waitForPendingResolutions(covering:)` はどのパスについても待つ)。
             let key = path ?? ""

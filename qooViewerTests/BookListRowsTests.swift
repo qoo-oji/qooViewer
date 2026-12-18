@@ -60,8 +60,8 @@ struct BookListRowsTests {
         #expect(suite.storedDomain[BookListMigration.coverRedoKey] == nil)
     }
 
-    @Test("母体の記録(corpus.json)は、表が空のときだけ表へ移り、ファイルは消える")
-    func corpusMovesIntoRowsOnce() async throws {
+    @Test("母体の記録(corpus.json)は表へ移り、ファイルは消える。表に行があっても、表に無い本の行だけを足す(先の行は変えない)")
+    func corpusMigrationAddsOnlyMissingBooks() async throws {
         let library = try InMemoryLibrary(label: "s11-corpus-migration")
         defer { library.close() }
         let suite = PreferencesSuite(label: "s11-corpus-migration")
@@ -81,11 +81,16 @@ struct BookListRowsTests {
         #expect(corpus.scannedSmartLibraryRoots() == ["/架空/s"])
         #expect(!folder.exists("corpus.json"))
 
-        // 表に行があれば移さない(ファイルは消す)。
-        try folder.write(Data(#"{"version":1,"collectionBookIDs":["/架空/別.cbz"],"smartLibrary":{}}"#.utf8), as: "corpus.json")
+        // 表に行があっても(移し替えを待つ間に機能が書いた)、表に無い本の行は足す。先に行がある本(c.cbz)は変えない
+        // (2026-12-18 のレビュー。以前は表が空でなければ移さずにファイルを消した)。
+        let later = #"{"version":1,"collectionBookIDs":["/架空/別.cbz"],"smartLibrary":{"/架空/t":["/架空/c.cbz"]}}"#
+        try folder.write(Data(later.utf8), as: "corpus.json")
         BookListMigration.migrateIfNeeded(records: library.records, settings: suite.defaults)
         await BookListMigration.migrateCorpus(records: library.records, document: document)
-        #expect(!bookIDs(CorpusBookRow.self, in: library.records).contains("/架空/別.cbz"))
+        let after = MetadataCorpusStore(records: library.records)
+        #expect(after.collectionBookIDs == ["/架空/c.cbz", "/架空/s/1.cbz", "/架空/別.cbz"])
+        #expect(after.smartLibraryBookIDs == ["/架空/s/1.cbz"])
+        #expect(after.scannedSmartLibraryRoots() == ["/架空/s", "/架空/t"])
         #expect(!folder.exists("corpus.json"))
     }
 

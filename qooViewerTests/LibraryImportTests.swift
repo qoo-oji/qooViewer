@@ -451,6 +451,8 @@ struct LibraryImportTests {
         let origin = try InMemoryLibrary(label: "rules-origin")
         let destination = try InMemoryLibrary(label: "rules-destination")
         defer { origin.close(); destination.close() }
+        // 規則を変えるのは設定ファイルを読み終えてから(読む前の変更はストアが断る ―― 2026-12-18 のレビュー)。
+        await origin.metadataRules.waitUntilLoaded()
         let errors = origin.metadataRules.update { $0.setPolicy("ownSeries", for: "compilations") }
         #expect(errors.isEmpty)
 

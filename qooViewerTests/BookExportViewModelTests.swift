@@ -401,16 +401,19 @@ struct BookExportViewModelTests {
         let prefix = TemporaryFileStore.placingPrefix
         let stale = folder.appendingPathComponent("\(prefix)\(UUID().uuidString).cbz")
         let fresh = folder.appendingPathComponent("\(prefix)\(UUID().uuidString).epub")
+        // 画像・保存データの書き出し(`FileItems.place(_:at:)`)は宛先の拡張子で作るので、拡張子は問わない(2026-12-18 のレビュー)。
+        let staleImage = folder.appendingPathComponent("\(prefix)\(UUID().uuidString).png")
         let lookalike = folder.appendingPathComponent("\(prefix)notes.cbz")
         let userFile = folder.appendingPathComponent("book.cbz")
-        for url in [stale, fresh, lookalike, userFile] { try Data("x".utf8).write(to: url) }
+        for url in [stale, staleImage, fresh, lookalike, userFile] { try Data("x".utf8).write(to: url) }
         let old = Date().addingTimeInterval(-2 * TemporaryFileStore.placingLeftoverAge)
-        for url in [stale, lookalike, userFile] {
+        for url in [stale, staleImage, lookalike, userFile] {
             try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
         }
 
         await FileSystem.sweepPlacingLeftovers(in: folder)
         #expect(!FileManager.default.fileExists(atPath: stale.path))
+        #expect(!FileManager.default.fileExists(atPath: staleImage.path))
         #expect(FileManager.default.fileExists(atPath: fresh.path), "走っているかもしれない書き出しの一時ファイルを消した")
         #expect(FileManager.default.fileExists(atPath: lookalike.path), "名前の形が違うファイルを消した")
         #expect(FileManager.default.fileExists(atPath: userFile.path))

@@ -72,6 +72,34 @@ struct LaunchAndTerminationFileWorkTests {
 
     /// 終了の片付けはメインの外で行い、メインは上限までしか待たない。上限で待つのをやめたら予約は残し(次の起動でやり直す)、
     /// 片付けはそのままメインの外で終わる。上限までに済めば予約を取り下げる。
+    /// 読み終える前の規則の変更は断る(2026-12-18 のレビュー。以前は Release では読んだ中身で黙って上書きされ、止めるのは Debug の
+    /// assert だけだった)。読み終えた後の中身はファイルのまま。
+    @Test("読み終える前の規則の変更は理由を返して何も変えず、読み終えた後の中身はファイルのまま")
+    func rulesAreNotChangedBeforeTheFileIsRead() async throws {
+        let temporary = try TemporaryDirectory("rules-before-load")
+        let folder = DocumentFolder(testRoot: temporary.file("rules"))
+        let document = DocumentRef(folder: folder, name: "settings.json")
+        let writer = await MetadataRulesStore.loaded(document: document, legacyDefaults: nil)
+        #expect(writer.update { $0.setPolicy("ownSeries", for: "compilations") }.isEmpty)
+        let saved = writer.rulesDiff
+        #expect(await eventuallyHere {
+            folder.read("settings.json").map { String(decoding: $0, as: UTF8.self).contains("compilations") } ?? false
+        })
+        let fileBefore = folder.read("settings.json")
+
+        let store = MetadataRulesStore(document: document, legacyDefaults: nil)
+        #expect(!store.isLoaded)
+        #expect(!store.setRulesDiff("").isEmpty)
+        #expect(!store.resetRules(.fileNames).isEmpty)
+        #expect(store.rulesDiff.isEmpty)
+        await store.waitUntilLoaded()
+        #expect(store.rulesDiff == saved)
+        #expect(folder.read("settings.json") == fileBefore)
+        // 読み終えた後は変えられる。
+        #expect(store.setRulesDiff("").isEmpty)
+        #expect(store.rulesDiff.isEmpty)
+    }
+
     @Test("終了の片付けはメインの外で済み、上限で待つのをやめる")
     func terminationCleanupOffMain() async throws {
         let temporary = try TemporaryDirectory("termination-cleanup")

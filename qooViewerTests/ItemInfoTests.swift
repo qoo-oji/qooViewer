@@ -193,6 +193,53 @@ struct ItemInfoTests {
         #expect(chmod(url.path, 0o644) == 0)
     }
 
+    /// 木を降りる一覧(readdir・contentsOfDirectory の読み方)は再帰せず、開いているフォルダは読む間の 1 つだけ。出す順は再帰のときと
+    /// 同じ(フォルダの中を出し終えてから次の項目。2026-12-18 のレビュー、A3-3 と同じ明示の積み上げ)。
+    @Test("深い木も、開いている記述子を深さで増やさずに、再帰のときと同じ順で全部出す")
+    func deepTreesAreWalkedOneFolderAtATime() throws {
+        let temp = try TemporaryDirectory("item-deep")
+        let depth = 300
+        var folder = temp.url
+        var expected: Set<String> = []
+        var relative = ""
+        for _ in 0..<depth {
+            try Data().write(to: folder.appendingPathComponent("f"))
+            expected.insert(relative + "f")
+            folder = folder.appendingPathComponent("d", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            relative += "d"
+            expected.insert(relative)
+            relative += "/"
+        }
+        let root = temp.url.standardizedFileURL.path(percentEncoded: false)
+        func openDescriptors() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0 }
+        for options in [
+            ListOptions(descends: true, includesHidden: true, includesSystemCompanions: true),
+            ListOptions(descends: true, childFailure: .fail),
+        ] {
+            let before = openDescriptors()
+            var mostOpen = before
+            var order: [String] = []
+            try FileSystem.onCurrentThread { access in
+                try access.forEachItem(in: temp.url, options) { item in
+                    mostOpen = max(mostOpen, openDescriptors())
+                    let path = item.url.standardizedFileURL.path(percentEncoded: false)
+                    order.append(String(path.dropFirst(root.hasSuffix("/") ? root.count : root.count + 1))
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+                    return .continue
+                }
+            }
+            #expect(Set(order) == expected)
+            #expect(order.count == expected.count)
+            #expect(mostOpen - before <= 2, "開いたままのフォルダが深さで増えた: \(mostOpen - before)")
+            // 再帰のときと同じ順: どのフォルダも、その中の項目はフォルダのすぐ後に切れ目無く並ぶ。
+            for (index, item) in order.enumerated() where !item.hasSuffix("f") {
+                let inside = order.indices.filter { order[$0].hasPrefix(item + "/") }
+                #expect(inside == Array((index + 1)..<(index + 1 + inside.count)), "\(item) の中が続いて出ていない")
+            }
+        }
+    }
+
     @Test("一覧は 256 件ごとに中止を見て、そこで投げる")
     func forEachItemStopsOnCancellation() throws {
         let temp = try TemporaryDirectory("item-cancel")
