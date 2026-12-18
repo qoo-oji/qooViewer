@@ -104,11 +104,11 @@ struct ContentView: View {
     @State private var bookContentsBrowserBookID: String?
     /// サイドパネル側のホバー検知用ローカルモニタ。ViewerView.makeScrollMonitorとは
     /// 完全に独立した、X座標の帯だけを見る単純なもの。
-    @State private var sidePanelHoverMonitor: Any?
+    @State private var sidePanelHoverMonitor = EventMonitor()
     /// カーソルがウインドウの外へ出たことを検知するためのグローバルモニタ(他のアプリ宛ての
     /// マウス移動を監視する)。自動表示中のもの(サイドパネル/ツールバー/プログレスバー)が
     /// 1つでもある間だけ取り付ける(updateOutsideWindowMonitor参照)。
-    @State private var outsideWindowMonitor: Any?
+    @State private var outsideWindowMonitor = EventMonitor()
     /// このアプリのメニューが今開かれているかどうか(installMenuTrackingObserversIfNeeded参照)。
     /// 開いている間は、ホバー表示中のサイドパネルを閉じない。
     @State private var isMenuTracking = false
@@ -1802,8 +1802,7 @@ struct ContentView: View {
     /// ホバー表示の判定には使わないが、そのときカーソルが幾何的にもこのウインドウの外にあれば、
     /// 自動表示中のものを閉じる対象になる(dismissAutoRevealedChromeIfCursorLeftWindow参照)。
     private func installSidePanelHoverMonitorIfNeeded() {
-        guard sidePanelHoverMonitor == nil else { return }
-        sidePanelHoverMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
+        sidePanelHoverMonitor.install(matching: [.mouseMoved]) { event in
             guard let window = appState.hostWindow else { return event }
             // カーソルがウインドウの外へ出ていれば、ホバー表示の判定より先にすべて閉じる。
             if dismissAutoRevealedChromeIfCursorLeftWindow(window) { return event }
@@ -2019,8 +2018,7 @@ struct ContentView: View {
             removeOutsideWindowMonitor()
             return
         }
-        guard outsideWindowMonitor == nil else { return }
-        outsideWindowMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { _ in
+        outsideWindowMonitor.installGlobal(matching: [.mouseMoved]) { _ in
             guard let window = appState.hostWindow else { return }
             dismissAutoRevealedChromeIfCursorLeftWindow(window)
         }
@@ -2072,18 +2070,12 @@ struct ContentView: View {
     }
 
     private func removeSidePanelHoverMonitor() {
-        if let sidePanelHoverMonitor {
-            NSEvent.removeMonitor(sidePanelHoverMonitor)
-        }
-        sidePanelHoverMonitor = nil
+        sidePanelHoverMonitor.remove()
         cancelPendingSidePanelReveal()
     }
 
     private func removeOutsideWindowMonitor() {
-        if let outsideWindowMonitor {
-            NSEvent.removeMonitor(outsideWindowMonitor)
-        }
-        outsideWindowMonitor = nil
+        outsideWindowMonitor.remove()
     }
 
     /// 本が切り替わる(開く/閉じる/次の本・前の本へ移動する)たびに、サイドパネル下段

@@ -37,7 +37,7 @@ struct ThumbnailGridView: View {
     /// 列の数が決まった・変わったときに知らせる(ViewerView が矢印キーの上下の行き先に使う。2026-09-27)。
     var onColumnCountChange: (Int) -> Void = { _ in }
     /// このパネルの上でのホイール・ピンチを自前で扱うNSEventローカルモニタの預かり先
-    /// (makeGridEventMonitor参照)。
+    /// (installGridEventMonitor参照)。
     ///
     /// 取り付け・取り外しはこのビューが行うが、**持ち主はViewerView**である。
     /// ページ一覧を出したままウインドウごと閉じられると、このビューの`.onDisappear`は
@@ -45,7 +45,7 @@ struct ThumbnailGridView: View {
     /// 残ってしまう。ViewerViewの`@State`にしておけば、あちらの`handleOnDisappear`からも
     /// 確実に外せる ―― 各モニタの解除を二重に置く、既存のやり方に揃えたもの
     /// (ViewerView.thumbnailGridEventMonitor参照)。
-    @Binding var eventMonitor: Any?
+    let eventMonitor: EventMonitor
     @EnvironmentObject private var preferences: AppPreferences
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
     @EnvironmentObject private var appearance: AppearanceSettings
@@ -61,17 +61,6 @@ struct ThumbnailGridView: View {
         let bucketed = (height * scale / 120).rounded(.up) * 120
         return min(max(bucketed, 240), 720)
     }
-    /// セル枠の縦横比(幅/高さ)。以前は正方形(120×120)だったが、漫画のページはほぼ縦長なので
-    /// 正方形の枠だと左右に常にプレースホルダーの余白が残り、「横の間隔を0にしても間隔が空いた
-    /// まま」に見えた(ユーザー報告)。サイドパネルのページモード(SidePanelPageCell、高さ×0.75)と
-    /// 同じ縦長の枠にして、枠とページの余白をほぼ無くす。見開き合成などの横長ページは上下に
-    /// 余白が出るが、そちらは少数派。環境設定「サムネイルのサイズ」は枠の高さを指す。
-    /// セル枠の縦横比(幅/高さ)の初期値。実際のページのサムネイルが1枚でも読めたら、その実寸から
-    /// 測った縦横比(measuredPageAspect)へ差し替える。以前は0.75固定だったが、多くの漫画はもっと
-    /// 縦長(≒0.66)で、固定値だとページより枠が広く、サムネイルの左右にプレースホルダの余白が
-    /// 残ってしまった(ユーザー報告)。実測に合わせることで、ページが均一な本ではレターボックスが
-    /// 出ず、枠がページにぴったり収まる。
-    private static let defaultCellAspectRatio: CGFloat = 0.66
 
     /// ホイールでのスクロール量を自前で決めるために掴んでおく、裏のNSScrollView
     /// (ScrollViewAccessor参照)。参照型の入れ物にしてあるのは、NSEventモニタの
@@ -91,29 +80,12 @@ struct ThumbnailGridView: View {
     /// 読み直される(多くはgridThumbnailCacheから即座に復元される)。
     var cellImageBudget = LazyCellImageBudget.ViewState(byteBudget: 256 * 1024 * 1024, memoryUsageRole: .pageListCells)
 
-    /// 実際に読み込めたサムネイルから測った縦横比(幅/高さ)のサンプル。列幅は「最初の1枚」では
-    /// なく、ここに溜めた**複数ページの中央値**から決める。先頭だけ横長のカバーがある本
-    /// (ユーザー報告)で、その1枚に列全体の幅が引きずられないようにするため。中央値なら
-    /// 少数の外れ値(横長カバーや見開き)は無視され、多数派の通常ページに枠が合う。
-    @State private var aspectSamples: [CGFloat] = []
-    /// 中央値を確定したら以降は動かさない(サンプルが増えるたびに列幅がぶれてちらつくのを防ぐ)。
-    @State private var measuredPageAspect: CGFloat?
-    /// 中央値を確定するのに必要なサンプル数。短い本では総ページ数で頭打ちにする。
-    private var aspectSampleTarget: Int { min(viewModel.pageCount, 9) }
+    /// サムネイルの枠の縦横比(PageAspectSampler。ページ一覧とプログレスバーで同じ決め方)。
+    @State private var pageAspect = PageAspectSampler()
+    private var effectiveCellAspect: CGFloat { pageAspect.aspect }
 
-    /// 実際に使う縦横比。確定前は既定値。極端な値でレイアウトが破綻しないよう安全域へ収める。
-    private var effectiveCellAspect: CGFloat {
-        let raw = measuredPageAspect ?? Self.defaultCellAspectRatio
-        return min(max(raw, 0.35), 2.0)
-    }
-
-    /// サンプルを1つ受け取り、目標数に達したら中央値を確定する。
     private func recordAspectSample(_ aspect: CGFloat) {
-        guard measuredPageAspect == nil, aspect.isFinite, aspect > 0 else { return }
-        aspectSamples.append(aspect)
-        guard aspectSamples.count >= aspectSampleTarget else { return }
-        let sorted = aspectSamples.sorted()
-        measuredPageAspect = sorted[sorted.count / 2]
+        pageAspect.record(aspect, pageCount: viewModel.pageCount)
     }
 
     /// 利用できる幅に何列入るか。サムネイルのサイズと横の間隔(どちらも環境設定)から決める。
@@ -354,12 +326,10 @@ struct ThumbnailGridView: View {
             .onAppear {
                 // 裏の NSScrollView がまだ見つかっていなくても、試し直しの末に必ず見せる(revealInitially)。
                 DispatchQueue.main.async { revealInitially(columns: count) }
-                guard eventMonitor == nil else { return }
-                eventMonitor = makeGridEventMonitor()
+                installGridEventMonitor()
             }
             .onDisappear {
-                if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
-                eventMonitor = nil
+                eventMonitor.remove()
             }
         }
     }
@@ -555,20 +525,11 @@ struct ThumbnailGridView: View {
     /// `handleOnDisappear`にも二重に置いているのはそのため)。
     /// そこで、クロージャが触るのは`scrollGeometryBox`(小さな入れ物)と
     /// `appearance`(外観の揃い。アプリ全体で2つだけ)だけに限り、寸法の計算も`static`にしてある。
-    private func makeGridEventMonitor() -> Any? {
+    private func installGridEventMonitor() {
         let scrollGeometryBox = self.scrollGeometryBox
         let appearance = self.appearance
-        return NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify]) { event in
-            guard let scrollView = scrollGeometryBox.scrollView,
-                  let window = scrollView.window, event.window === window,
-                  let contentView = window.contentView
-            else { return event }
-            // hitTest(_:)は「そのビューのsuperviewの座標系」で点を受け取る。contentViewの
-            // superviewはウインドウのフレームビューなので、event.locationInWindowをそのまま
-            // 渡せる(AppKitで定番の書き方)。
-            guard let hitView = contentView.hitTest(event.locationInWindow),
-                  hitView.isDescendant(of: scrollView)
-            else { return event }
+        eventMonitor.install(matching: [.scrollWheel, .magnify]) { event in
+            guard let scrollView = scrollGeometryBox.scrollView, EventMonitor.isEvent(event, over: scrollView) else { return event }
 
             switch event.type {
             case .magnify:
@@ -592,7 +553,7 @@ struct ThumbnailGridView: View {
     /// 環境設定のスライダーは10pt刻みだが、途中の値を与えても位置は正しく描かれる
     /// (次にスライダーを掴んだときに刻みへ吸着するだけ)。
     ///
-    /// `self`を捕まえないこと(makeGridEventMonitorのコメント参照)。そのためstaticにしてある。
+    /// `self`を捕まえないこと(installGridEventMonitorのコメント参照)。そのためstaticにしてある。
     private static func handleMagnify(_ event: NSEvent, appearance: AppearanceSettings) -> NSEvent? {
         guard event.magnification != 0 else { return event }
         let range = AppearanceSettings.thumbnailGridCellSizeRange
@@ -609,7 +570,7 @@ struct ThumbnailGridView: View {
     }
 
     /// 物理マウスホイール1ノッチぶんのスクロール量を、環境設定に従わせる
-    /// (makeGridEventMonitorのコメント参照)。`self`を捕まえないことが要るためstatic。
+    /// (installGridEventMonitorのコメント参照)。`self`を捕まえないことが要るためstatic。
     private static func handleWheel(
         _ event: NSEvent, appearance: AppearanceSettings, scrollGeometryBox: ScrollGeometryBox
     ) -> NSEvent? {
@@ -698,23 +659,14 @@ private struct ThumbnailCell: View {
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
     @EnvironmentObject private var appearance: AppearanceSettings
     @State private var image: CGImage?
-    /// `image` と `previewImage` がどの中身の絵か(`contentID`)。中身が変わったら、別のページの絵は出さずに読み直す。
+    /// `image` と `preview` がどの中身の絵か(`contentID`)。中身が変わったら、別のページの絵は出さずに読み直す。
     @State private var loadedContentID: String?
 
-    /// カーソルが小さいサムネイルの上にあるかどうか。拡大プレビュー用のpopoverの表示制御に使う
-    /// (BookmarkListView.PageRowView.thumbnailPreviewContentと同じ考え方・同じ操作性を、
-    /// この「ページ一覧」グリッドにも移植してほしいというユーザー要望)。
-    @State private var isHoveringThumbnail = false
-    /// 拡大プレビュー用の画像(ポップオーバーの枠に合わせた解像度。ViewerViewModel.
-    /// loadPreviewImage参照)。一度読み込めば、同じセルを何度ホバーしても読み込み直さない
-    /// よう@Stateにキャッシュしておく(素早くホバーを出し入れしたときのちらつき防止)。
-    @State private var previewImage: CGImage?
-    /// previewImageをデコードしたときの解像度(loadPreviewImageIfNeeded参照)。
-    @State private var previewPixelSize: CGFloat = 0
-    /// ホバー開始から実際にpopoverを出すまでの遅延用タスク。
-    @State private var hoverPreviewTask: Task<Void, Never>?
-    /// ホバー開始から実際にpopoverを出すまでの遅延(ナノ秒)。BookmarkListView.PageRowViewの
-    /// hoverPreviewDelayNanosecondsと同じ値(350ms)を使う。
+    /// 小さいサムネイルの上に一定時間カーソルを乗せたら拡大プレビューを出す(DelayedHover。「ブックマーク・レイアウトの編集」
+    /// ウインドウと同じ考え方・同じ操作性を、この「ページ一覧」グリッドにも移植してほしいというユーザー要望)。
+    @State private var hover = DelayedHover()
+    /// 拡大プレビュー用の画像(ポップオーバーの枠に合わせた解像度。ViewerViewModel.loadPreviewImage参照)。
+    @State private var preview = PagePreviewImage()
 
     var body: some View {
         VStack(spacing: 4) {
@@ -744,21 +696,12 @@ private struct ThumbnailCell: View {
             // BookmarkListView.PageRowViewと同じく、ホバーした瞬間に即座にpopoverを出さず、
             // 一定時間(hoverPreviewDelayNanoseconds)ホバーし続けた場合にだけ表示する。
             .onHover { hovering in
-                hoverPreviewTask?.cancel()
                 // ON/OFF(showThumbnailHoverPreview)はページ一覧だけに効く設定。遅延
                 // (thumbnailHoverPreviewDelay)はサイドパネル等の同種のプレビューと共通。
-                if hovering, appearance.showThumbnailHoverPreview {
-                    hoverPreviewTask = Task {
-                        try? await Task.sleep(nanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-                        guard !Task.isCancelled else { return }
-                        isHoveringThumbnail = true
-                    }
-                } else {
-                    hoverPreviewTask = nil
-                    isHoveringThumbnail = false
-                }
+                hover.update(hovering: hovering && appearance.showThumbnailHoverPreview,
+                             delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
             }
-            .popover(isPresented: $isHoveringThumbnail, arrowEdge: .trailing) {
+            .popover(isPresented: $hover.isPresented, arrowEdge: .trailing) {
                 thumbnailPreviewContent
             }
             // サムネイルの下に何を書くかは環境設定「外観」で選ぶ(ユーザー要望:
@@ -807,8 +750,7 @@ private struct ThumbnailCell: View {
             if loadedContentID != contentID {
                 if loadedContentID != nil {
                     image = nil
-                    previewImage = nil
-                    previewPixelSize = 0
+                    preview.reset()
                 }
                 loadedContentID = contentID
             }
@@ -840,56 +782,20 @@ private struct ThumbnailCell: View {
     /// `isHovered` は、ホバーしたプレビューの表示か(false は環境設定の先読み。ViewerViewModel.loadPreviewImage)。
     private func loadPreviewImageIfNeeded(isHovered: Bool = true) async {
         let pixelSize = preferences.thumbnailHoverPreviewPixelSize
-        guard previewImage == nil || previewPixelSize != pixelSize else { return }
+        guard preview.needsLoad(at: pixelSize) else { return }
         guard let loaded = await viewModel.loadPreviewImage(at: index, isHovered: isHovered), !Task.isCancelled else { return }
-        previewImage = loaded
-        previewPixelSize = pixelSize
+        preview.store(loaded, pixelSize: pixelSize)
         onRetainedImage(loaded)
     }
 
-    /// サムネイルをホバーしたときのpopoverの中身。プレビュー画像(previewImage)とファイル名を
-    /// 縦に並べる。BookmarkListView.PageRowView.thumbnailPreviewContentと同じ構成・同じサイズ
-    /// (環境設定で変えられる一辺。AppPreferences.thumbnailHoverPreviewSideLength)にしている。popoverが実際に画面へ表示されるたびに.taskが実行される
-    /// (SwiftUIのpopoverは表示のたびにコンテンツビューを作り直すため)ので、まだ読み込んでいなければ
-    /// そこで読み込む。previewImageは@Stateとして親(ThumbnailCell)側に持たせているため、閉じて
-    /// 再度ホバーしても読み込み直さない。
+    /// サムネイルをホバーしたときのpopoverの中身(PageHoverPreviewContent)。セル下のキャプションと同じ理由で、本の中での
+    /// 居場所も添える(location参照)。
     private var thumbnailPreviewContent: some View {
-        VStack(spacing: 8) {
-            Group {
-                if let previewImage {
-                    Image(decorative: previewImage, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView()
-                }
-            }
-            .frame(
-                width: preferences.thumbnailHoverPreviewSideLength,
-                height: preferences.thumbnailHoverPreviewSideLength
-            )
-
-            VStack(spacing: 2) {
-                // セル下のキャプションと同じ理由で、本の中での居場所も添える(location参照)。
-                if let folderPath = location.folderPath {
-                    Text(folderPath)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Text(location.fileName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: preferences.thumbnailHoverPreviewSideLength)
-            // 2 行に収まらない名前の全体(セル下のキャプションと同じ。2026-10-12)。
-            .help(location.fullPath)
-        }
-        .padding(12)
-        .task { await loadPreviewImageIfNeeded() }
+        PageHoverPreviewContent(
+            image: preview.image, sideLength: preferences.thumbnailHoverPreviewSideLength,
+            folderPath: location.folderPath, fileName: location.fileName, fullPath: location.fullPath,
+            load: { await loadPreviewImageIfNeeded() }
+        )
     }
 
     /// サムネイルの下に書く文字。環境設定が「表示なし」ならnil(呼び出し側はTextごと省く)。

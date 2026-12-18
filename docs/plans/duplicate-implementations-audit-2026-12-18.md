@@ -1,7 +1,7 @@
 # 同じ機能のばらばらな実装の洗い出し(2026-12-18)
 
 依頼: 共通部品になっていないソースコード全体から、同じ機能を 2 か所以上に実装している箇所を洗い出して一覧にする。
-直すこと・直し方はこの文書の範囲外(一覧だけ)。
+A1〜A14 は docs/plans/divergent-duplicates-2026-12-18.md で直した(bbde8e83)。B1〜B34・C1・D1 を置き換えた共通部品は §5。
 
 ## 調べ方と範囲
 
@@ -78,10 +78,78 @@
 
 | # | 機能 | 部品 | 部品の外 |
 |---|---|---|---|
-| C1 | 保存データの読み書き | `Services/Persistence/SavedSettings.swift` | `Views/Settings/SettingsNavigator.swift:97`・`:105` が `UserDefaults.standard` を直接書く |
+| C1 | 保存データの読み書き | `Services/Persistence/SavedSettings.swift` | `Views/Settings/SettingsNavigator.swift:97`・`:105` が `UserDefaults.standard` を直接書く。同じ鍵を `Views/SettingsView.swift:37` の `@AppStorage` が読む。`Views/ResourceMonitorView.swift:71` の `@AppStorage`(設定の読み書きを窓口と別の手段で実装した 2 つ目)。段 9(docs/plans/db-stage9-settings-plan-2026-12-16.md 表 7)で「窓口の外に残す」としたのは、窓口に変化の知らせの口が無いことを理由にしていた ―― 窓口が持たないことは外に置く理由にならないので、共通化の対象に入れる(2026-12-18 依頼者の指摘) |
 
 ## 4. 共通部品どうしの重複(参考)
 
 | # | 機能 | 実装の場所 |
 |---|---|---|
 | D1 | 読めなかった保存データの写しを日時付きで残す(同じ中身なら足さない) | `Services/Persistence/SavedSettings.swift:66` `keepUnreadable`、`Services/Persistence/Documents.swift:207` `keepAside` |
+
+## 5. 置き換えた共通部品(2026-12-18、依頼「すべて共通部品化して」)
+
+| # | 共通部品(1 つだけの実装) | 元の写しの扱い |
+|---|---|---|
+| B1 | `Services/BookExportSource.swift`(`BookExportSource`・`ExportText`・`BookExportError`) | CBZ・EPUB・PDF の前半と 3 つのエラー型を外した |
+| B2・B3 | `Services/PageFileName.swift`(`PageFileName`・`ImageFileFormat`) | 書き出し 3 つ・`ShelfCoverArchive`・`PageLoader`・`ImageExporter` の名前と形式の写しを外した |
+| B4 | `Services/MemoryLRUCache.swift`(`PagePixelCache`・`CollectionTileImageCache` は型の別名) | `CollectionTileImageCache.swift` を消した |
+| B5 | `Services/DiskCacheBudget.swift`、`DocumentFolder.removeOrphans`、`Models/SHA256Hex.swift` | 3 つのディスクキャッシュの刈り込みの勘定・名前・孤児の掃除の写しを外した。SHA256 の 16 進は札の署名・スキーマの指紋も同じ部品 |
+| B6 | `FileSystemChange.relocating` | 3 つのストアの付け替えの写しを外した |
+| B7 | `Views/PageHoverPreview.swift`(`DelayedHover`・`PagePreviewImage`・`PageHoverPreviewContent`) | ページ一覧・サイドパネル・ブックマーク・書き出しの 4 か所 |
+| B8 | `Views/ToastState.swift`(`ToastState`・`.toastOverlay`・`ToastLayer`) | ビューア・ファイルブラウザ・スマートライブラリ |
+| B9 | `Models/TypeSelect.swift` | `HomeTypeSelect` ほかを外した |
+| B10 | `Views/ContextMenuTargets.swift` | ホームのグリッド 2 つ・スマートライブラリ |
+| B11 | `HomeGridKeys`(`Views/Welcome/HomeGridInteraction.swift`)、`Views/Welcome/CollectionMenuParts.swift` | グリッド 2 つのクリック・キー、移動先メニューと名前の変更シートの 3 つの写し |
+| B12 | `Views/FileBrowser/FileBrowserPaneRequests.swift`、`Views/FileBrowser/FileBrowserPaneKeys.swift` | アイコン表示とリスト表示の取りまとめ役の写し |
+| B13 | `FolderSortMenu`、`FileBrowserListing.displayName`・`makeEntry`・`volumeEntries`・`listedFields`、`Models/NavigationHistory.swift` | `SidePanelSortMenu`・`FileBrowserSortMenu`・`DirectoryBrowser.displayName`・サイドパネル側の一覧の組み立てと戻る/進むの写し |
+| B14 | `FileOperationPreflight.nearestExistingFolder` | ファイルブラウザの写し |
+| B15 | `Services/BookOpenPanel.swift` | AppState・QooViewerApp |
+| B16 | `BookWindowOpener.frontExistingWindowOrHandOff` | `openInNewWindow` の写し |
+| B17 | `Views/PageRotationMenuItems.swift` | メニューバーと右クリック |
+| B18 | `LayoutAutoCalculator.pinStates` | ビューアと編集ウインドウ |
+| B19 | `Views/PageAspectSampler.swift` | 進捗バーとページ一覧 |
+| B20 | (外した) | 見た目だけの数行で、食い違っても不具合にならない(2026-12-18 の見直し。下の「外したもの」) |
+| B21 | (外した) | 同上 |
+| B22 | `Views/FileURLTransfer.swift` | ドロップとペーストボードの写し |
+| B23 | `PDFPageGeometry.draw` | サムネイルと PageLoader |
+| B24 | `ImageDecoder.pngData` | `PDFImageExtractor` の写し |
+| B25 | `Models/ShownSelection.swift`、`ExportColumnWidthEstimator` のパスの列 | 削除ウインドウ 2 つ・書き出し・表紙 |
+| B26 | `CoverOverrideController.chooseCoverFile` | 3 か所 |
+| B27 | (外した) | 同上 |
+| B28 | `CoverImageResolver.fittedSize(aspect:in:)` | スマートライブラリの写し(画像から縦横比を取るだけ残る) |
+| B29 | `Views/HistoryEntryRow.swift`(`HistoryEntryLabel`・`HistoryEntryMenuItems`) | サイドパネルとホームの履歴 |
+| B30 | `Views/EventMonitor.swift` | `NSEvent` の見張りの付け外し 14 か所 |
+| B31 | `Views/DisplayDateFormat.swift` | 3 か所の書式 |
+| B32 | `PageLocation.fullPath` | 編集ウインドウの写し |
+| B33 | `PageLoader.inFlightKey`、`CollectionStore` の名前の重なりの回避、`BookmarkListView` の `isDoubleClickOnRow`・`WindowCloseWatch` | 同じファイルの中の写し |
+| B34 | `CacheSettingsView` の文言は `BookPageListCache.maxTotalBytes` から | 手で揃えていた数。`FormatBadgeView` の余白の数は外した(同上) |
+| C1 | `Services/Persistence/SavedSettingBinding.swift` | `@AppStorage` と `UserDefaults.standard` の直書き |
+| D1 | `UnreadableCopy`(`Services/Persistence/SavedSettings.swift`) | `keepUnreadable` と `DocumentFolder.keepAside` が名前の付け方・同じ中身の判定をこれで共有 |
+
+### 外したもの(2026-12-18、依頼者の指示で 878fdb05 から外した)
+
+共通部品化の基準は「別々の手段で書かれ、食い違うと不具合になる処理・決まり事を 1 つにする」こと。見た目だけの数行・食い違っても困らないものは、部品にすると型が増えるだけで保守のコストが下がらないので外した。
+
+| # | 外した部品 | 理由 |
+|---|---|---|
+| B20 | `PrivateWindowNotice` | 説明文を出すだけの数行 |
+| B21 | `ClosureMenuItem`・`NSMenu.addItems`・`FileBrowserMenuBuilder.attach` | 閉包を持たせる箱の数行。どちらとも言える側で、依頼者が外すと決めた |
+| B27 | `PaneWidthDragHandle.homeLeftPane` | 設定値を渡すだけ。どちらとも言える側で、依頼者が外すと決めた |
+| B34 の後半 | `FormatBadgeView.label`・`horizontalPadding` | 同じファイルの中の余白の数。どちらとも言える側で、依頼者が外すと決めた |
+
+### 置き換えで変わったこと(2026-12-18 に依頼者が合意)
+
+| 番号 | 前 | 後 |
+|---|---|---|
+| 1 | CBZ・EPUB の書き出しで、大文字小文字だけ違うページ名を別の名前として扱う | 同じ名前とみなし、片方を「-2」付きにする |
+| 2 | PDF のシリーズ名・巻数はそのまま、EPUB は前後の空白を落とすだけ | 空白を落とし NFC にする |
+| 3 | ページ一覧のキャッシュは 5 MB 書くごとに合計を点検 | ほかのキャッシュと同じ 2.5 MB ごと(メインの外。計測なし) |
+| 4 | 操作の前の点検は在る項目なら何でも足場にする | 在る一番近いフォルダを探す |
+| 5 | スマートライブラリのリストの日付は絶対表記 | 「今日」「昨日」の相対表記(ファイルブラウザと同じ) |
+| 6 | ホームの履歴の吹き出しの右クリックに「ファイルブラウザで表示」が無い | ある(サイドパネルの履歴と同じ) |
+| 7 | サイドパネルのボリュームの一覧は独自の作り | ファイルブラウザの「コンピュータ」と同じ顔ぶれ・名前・種類 |
+| 8 | ネットワークボリュームにも名前を問い合わせる | 問い合わせない。外せるかの問い合わせが増える(メインの外。計測なし) |
+| 9 | サイドパネルの見出しの名前はどのボリュームでも問い合わせる | ネットワーク上・繋がっていないボリュームでは綴りのまま |
+| 10 | サイドパネルのフォルダ一覧のエイリアスの「種類」は独自の決め方 | ファイルブラウザと同じ決め方 |
+| 11 | キャッシュ設定の吹き出しは「合計50MB」 | 「合計50 MB」(定数から表示言語の書式で作る) |
+| 12 | コードの量 | アプリのコード(コメントを除く)は行 +1665 −2242(差 −577)、型の宣言 +29、func +40(B20・B21・B27・B34 の後半を外した後) |

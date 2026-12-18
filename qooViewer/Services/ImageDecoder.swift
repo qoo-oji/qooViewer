@@ -327,6 +327,11 @@ nonisolated enum ImageDecoder {
     /// デコードにdecode(_:maxPixelSize:)を使うのは、EXIFの回転指定をここでも反映させるため。
     static func pngData(from data: Data) -> Data? {
         guard let image = decode(data, maxPixelSize: exportMaxPixelSize) else { return nil }
+        return pngData(from: image)
+    }
+
+    /// 絵を PNG のバイト列にする(EPUB 書き出しの変換と、PDF から取り出した絵 ―― PDFImageExtractor ―― が使う。2026-12-18 に写しをまとめた。B24)。
+    static func pngData(from image: CGImage) -> Data? {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             output, UTType.png.identifier as CFString, 1, nil

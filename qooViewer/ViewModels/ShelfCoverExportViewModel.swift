@@ -94,17 +94,11 @@ final class ShelfCoverExportViewModel: ObservableObject {
     }
 
     var isEveryShownRowSelected: Bool {
-        let shown = shownRows
-        return !shown.isEmpty && shown.allSatisfy { selectedBookIDs.contains($0.bookID) }
+        selectedBookIDs.containsEvery(of: shownRows.map(\.bookID))
     }
 
     func setAllShownSelected(_ isSelected: Bool) {
-        let shown = shownRows.map(\.bookID)
-        if isSelected {
-            selectedBookIDs.formUnion(shown)
-        } else {
-            selectedBookIDs.subtract(shown)
-        }
+        selectedBookIDs.setSelected(shownRows.map(\.bookID), isSelected)
     }
 
     func setSelected(_ isSelected: Bool, bookID: String) {

@@ -163,7 +163,7 @@ nonisolated enum PDFImageExtractor {
             return (jpegMatchingPageAppearance(data, rotation: parts.rotation) ?? data, .jpeg)
         case .lossless(let image):
             let oriented = rotatedClockwise(image, by: parts.rotation) ?? image
-            guard let png = pngData(from: oriented) else {
+            guard let png = ImageDecoder.pngData(from: oriented) else {
                 throw ExtractionError.imageDataUnavailable(pageNumber: parts.pageNumber)
             }
             return (png, .losslessRaw)
@@ -571,15 +571,4 @@ nonisolated enum PDFImageExtractor {
         OrientationBaking.drawn(image, orientation: OrientationBaking.orientation(forClockwiseRotation: rotation))
     }
 
-    // MARK: - PNGエンコード
-
-    private static func pngData(from image: CGImage) -> Data? {
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            output, UTType.png.identifier as CFString, 1, nil
-        ) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return output as Data
-    }
 }

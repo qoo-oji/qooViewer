@@ -657,13 +657,12 @@ class BookExportViewModel: ObservableObject {
     /// 隠れている行の選択には触れないため、「Aで絞って全選択 → Bで絞ってさらに全選択 →
     /// まとめて書き出す」という積み上げ方ができる(保存データの削除ウインドウの
     /// LibraryCleanupViewModel.setAllShownRowsSelectedと同じ扱い)。
-    final func selectAll() { selectedBookIDs.formUnion(shownRows.map(\.bookID)) }
-    final func deselectAll() { selectedBookIDs.subtract(shownRows.map(\.bookID)) }
+    final func selectAll() { selectedBookIDs.setSelected(shownRows.map(\.bookID), true) }
+    final func deselectAll() { selectedBookIDs.setSelected(shownRows.map(\.bookID), false) }
 
     /// 今一覧に出ている行がすべて選択されているか(ツールバーの「すべて選択」トグルの状態)。
     var isEveryShownRowSelected: Bool {
-        let shown = shownRows
-        return !shown.isEmpty && shown.allSatisfy { selectedBookIDs.contains($0.bookID) }
+        selectedBookIDs.containsEvery(of: shownRows.map(\.bookID))
     }
 
     // MARK: - カバー画像(supportsCoverSelectionがtrueのサブクラスのみ使う)

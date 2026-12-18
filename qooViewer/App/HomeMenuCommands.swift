@@ -764,12 +764,10 @@ private struct HomeZoomInEqualsKey: ViewModifier {
 /// 効かなかった。US 配列の ⌘= はキーボードの種類を ANSI にした合成イベント(CGEvent の keyboardEventKeyboardType = 40)で確かめた。
 @MainActor
 final class HomeZoomInEqualsKeyMonitor {
-    /// deinitから外すためにnonisolated(unsafe)。触るのはメインスレッドだけ(FileBrowserNavigationGestureMonitor と同じ)。
-    nonisolated(unsafe) private var token: Any?
+    private let monitor = EventMonitor()
 
     func install(appState: AppState) {
-        guard token == nil else { return }
-        token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak appState] event in
+        monitor.install(matching: .keyDown) { [weak appState] event in
             guard let appState, let window = appState.hostWindow, event.window === window,
                   window.attachedSheet == nil,
                   event.modifierFlags.intersection([.command, .option, .control]) == .command,
@@ -782,13 +780,6 @@ final class HomeZoomInEqualsKeyMonitor {
     }
 
     func remove() {
-        guard let token else { return }
-        NSEvent.removeMonitor(token)
-        self.token = nil
-    }
-
-    // `.onDisappear`はウインドウを閉じたときに必ず来るとは限らない。取り外し損ねても、箱が解放されれば外れる。
-    deinit {
-        if let token { NSEvent.removeMonitor(token) }
+        monitor.remove()
     }
 }

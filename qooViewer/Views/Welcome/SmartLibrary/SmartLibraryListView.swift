@@ -300,7 +300,6 @@ struct SmartLibraryListView: NSViewRepresentable {
         private var locale: Locale?
         private var lastRevealSerial: Int?
         private var lastScrollResetSerial: Int?
-        private var dateFormatter = DateFormatter()
 
         func apply(_ parent: SmartLibraryListView, initial: Bool, restoringScroll: Bool = false) {
             self.parent = parent
@@ -311,10 +310,6 @@ struct SmartLibraryListView: NSViewRepresentable {
             if initial { expandedIDs = parent.expandedGroupIDs }
             if locale != parent.locale {
                 locale = parent.locale
-                dateFormatter = DateFormatter()
-                dateFormatter.locale = parent.locale
-                dateFormatter.dateStyle = .medium
-                dateFormatter.timeStyle = .short
                 for column in Column.allCases {
                     outline.tableColumn(withIdentifier: column.identifier)?.title =
                         String(localized: String.LocalizationValue(column.titleKey), language: parent.locale)
@@ -504,6 +499,7 @@ struct SmartLibraryListView: NSViewRepresentable {
         private func text(of book: SmartBook, column: Column) -> String {
             let locale = locale ?? .current
             let metadata = book.metadata
+            let listDate = { (date: Date) in DisplayDateFormat.string(date, locale: locale, style: .list) }
             switch column {
             case .title: return book.displayTitle
             case .authors: return metadata.authors.joined(separator: ", ")
@@ -515,9 +511,9 @@ struct SmartLibraryListView: NSViewRepresentable {
             case .kind: return String(localized: String.LocalizationValue(book.kind.titleKey), language: locale)
             case .progress: return book.progress.map { "\(Int(($0 * 100).rounded()))%" } ?? ""
             case .readState: return String(localized: String.LocalizationValue(book.readState.titleKey), language: locale)
-            case .dateAdded: return book.dateAdded.map(dateFormatter.string(from:)) ?? ""
-            case .lastRead: return book.lastRead.map(dateFormatter.string(from:)) ?? ""
-            case .dateModified: return book.modificationDate.map(dateFormatter.string(from:)) ?? ""
+            case .dateAdded: return book.dateAdded.map(listDate) ?? ""
+            case .lastRead: return book.lastRead.map(listDate) ?? ""
+            case .dateModified: return book.modificationDate.map(listDate) ?? ""
             case .fileName: return book.fileName
             }
         }

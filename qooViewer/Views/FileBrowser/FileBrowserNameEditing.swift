@@ -54,8 +54,9 @@ enum FileBrowserNameEditing {
 @MainActor
 final class FileBrowserNameClickRename {
     private var pending: Task<Void, Never>?
-    /// deinitから外すためにnonisolated(unsafe)(HomeWheelScroll の WheelMonitor と同じ)。触るのはメインスレッドだけ。
-    nonisolated(unsafe) private var monitor: Any?
+    /// 押し下げ・キーで予約を取りやめる見張り。待っている間に持ち主が手放されると、Task の `guard let self` が `stop()` より先に抜け、
+    /// モニタだけがアプリに残った(2026-10-25 のリークの点検)ので、持ち主と一緒に外れる EventMonitor に持たせる。
+    private let monitor = EventMonitor()
     /// 待つ(ダブルクリックの間隔。テストはすぐ戻る待ちに差し替える)。
     var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval)) }
 
@@ -65,9 +66,7 @@ final class FileBrowserNameClickRename {
     @discardableResult
     func schedule(_ begin: @escaping @MainActor () -> Void) -> Task<Void, Never> {
         cancel()
-        monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
-        ) { [weak self] event in
+        monitor.install(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
             self?.cancel()
             return event
         }
@@ -91,15 +90,6 @@ final class FileBrowserNameClickRename {
 
     private func stop() {
         pending = nil
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-    }
-
-    /// 待っている間に持ち主が手放されると、Task の `guard let self` が `stop()` より先に抜け、モニタだけがアプリに残った
-    /// (2026-10-25 のリークの点検。ふだんはリスト・アイコン表示の dismantleNSView が `cancel()` を呼ぶので、その保険)。
-    deinit {
-        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor.remove()
     }
 }

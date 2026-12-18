@@ -58,37 +58,6 @@ struct EpubExportInput {
     var pageRotations: [String: Int] = [:]
 }
 
-enum EpubExportError: LocalizedError {
-    /// 除外設定・空のページ一覧などにより、書き出せるページが1枚も無かった。
-    case noEligiblePages
-    /// あるページの画像データを読み出せなかった(書庫が壊れている、PDFを開けない等)。
-    ///
-    /// 黙ってそのページを飛ばすことはしない。package document(OPF)のmanifestは
-    /// **全ページぶん**を先に組み立ててあるため、画像だけ書き込まずに進むと、実体の無い
-    /// ファイルを参照するmanifestを持ったEPUBが出来上がる。EPUBの仕様上これは不正で、
-    /// リーダーによってはファイル自体を開けなくなる。PDFの非対応画像形式を
-    /// エラーにしているのと同じ考え方(PDFImageExtractor参照)。
-    case pageImageUnavailable(pageName: String)
-    case writeFailed(underlying: Error)
-
-    var errorDescription: String? {
-        switch self {
-        case .noEligiblePages:
-            return String(localized: "This book has no pages to export (all pages may be excluded).", language: AppLanguage.currentLocale)
-        case .pageImageUnavailable(let pageName):
-            return String(
-                format: String(localized: "Couldn't read the image for page “%@”, so this book can't be exported.", language: AppLanguage.currentLocale),
-                pageName
-            )
-        case .writeFailed(let underlying):
-            return String(
-                format: String(localized: "Couldn't write the EPUB file: %@", language: AppLanguage.currentLocale),
-                underlying.localizedDescription
-            )
-        }
-    }
-}
-
 /// EpubStructureResolverの逆方向。フォルダ・zip/cbz・rar/cbr・7z/cb7から読み込んだMangaBookと
 /// レイアウト・ブックマーク情報を、固定レイアウト(pre-paginated)のコミックEPUBとして書き出す
 /// (設計コンセプト7節)。
@@ -169,7 +138,7 @@ nonisolated enum EpubExporter {
     ) -> (fileName: String, data: Data, mediaType: String)? {
         let exportExtension = epubImageFileExtension(forSource: ext)
         guard let exportData = epubImageData(data, sourceExtension: ext) else { return nil }
-        return ("cover.\(exportExtension)", exportData, imageMediaType(forExtension: exportExtension))
+        return ("cover.\(exportExtension)", exportData, ImageFileFormat.mediaType(forExtension: exportExtension))
     }
 
     /// 既定のカバー(書き出し後の実質的な先頭ページ)。
@@ -182,22 +151,13 @@ nonisolated enum EpubExporter {
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
     @concurrent static func export(_ input: EpubExportInput, options: EpubExportOptions, to destination: WriteTarget) async throws {
-        let excludedKeys: Set<String> = options.includeExcludedPages
-            ? []
-            : Set(input.pageOverrides.filter { $0.value == .excluded }.map(\.key))
-        let orderedPages = EffectivePageOrder.orderedPages(
-            for: input.book, pageOrderOverride: input.pageOrderOverride, excludedKeys: excludedKeys
+        let source = try BookExportSource(
+            book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
+            includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations
         )
-        guard !orderedPages.isEmpty else { throw EpubExportError.noEligiblePages }
-
-        // pageKey -> 元のbook.pagesのインデックス(PageLoaderは元の並びのままbookを保持しているため)。
-        var originalIndexByKey: [String: Int] = [:]
-        for (index, page) in input.book.pages.enumerated() { originalIndexByKey[page.sortKey] = index }
-
-        // リソースモニタには本の名前を出さない(書き出しはシークレットウインドウの本でも走る)。
-        let pageLoader = PageLoader(
-            book: input.book, memoryUsageRole: .exporting, rotationOverrides: input.pageRotations
-        )
+        let orderedPages = source.orderedPages
+        let originalIndexByKey = source.originalIndexByKey
+        let pageLoader = source.pageLoader
 
         // 出力ファイル名の決定(7.2節)。連番の桁数は出力するページ数の桁数に応じて可変にする
         // (例: 100ページなら3桁で"000"〜)。
@@ -214,7 +174,7 @@ nonisolated enum EpubExporter {
             // 読み出せないページが含まれていればここでエラーになり、書き出し先を作る前に
             // 中断できる(下の書き込みループで初めて気付くと、途中まで書いたEPUBが残る)。
             guard let originalIndex = originalIndexByKey[page.sortKey] else {
-                throw EpubExportError.pageImageUnavailable(
+                throw BookExportError.pageImageUnavailable(
                     pageName: page.location(inBookAt: input.book.sourceURL).fullPath
                 )
             }
@@ -231,7 +191,9 @@ nonisolated enum EpubExporter {
                 imageFileName = String(format: "%0\(digitWidth)d.%@", sequenceIndex, ext)
                 usedFileNames.insert(imageFileName)
             } else {
-                imageFileName = uniqueFileName(basedOn: originalBaseName(for: page), extension: ext, used: &usedFileNames)
+                imageFileName = PageFileName.unique(
+                    base: PageFileName.originalBaseName(for: page), extension: ext, numbering: .hyphen, used: &usedFileNames
+                )
             }
             let xhtmlFileName = (imageFileName as NSString).deletingPathExtension + ".xhtml"
             let state = input.pageOverrides[page.sortKey]
@@ -258,16 +220,11 @@ nonisolated enum EpubExporter {
         // ようにしたい。空文字/空白のみの場合は編集していない扱いとし、元のbook.titleを使う。
         // book.titleは元のファイル/フォルダ名なので、ファイル名と同じ理由でNFCへ揃える
         // (nfcNormalizedForExportのコメント参照)。
-        let trimmedTitleOverride = input.titleOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let bookTitle = nfcNormalizedForExport(
-            (trimmedTitleOverride?.isEmpty == false) ? trimmedTitleOverride! : input.book.title
-        )
-        let trimmedAuthor = input.author?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let author = (trimmedAuthor?.isEmpty == false) ? trimmedAuthor.map(nfcNormalizedForExport) : nil
+        let bookTitle = ExportText.title(override: input.titleOverride, book: input.book)
+        let authors = ExportText.authors(input.author, additional: input.additionalAuthors)
         // dc:languageはEPUB3の必須要素のため、値が渡ってこなかった場合も省略はせず"en"にする
         // (EpubExportInput.languageのコメント参照)。
-        let trimmedLanguage = input.language?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let language = (trimmedLanguage?.isEmpty == false) ? trimmedLanguage! : "en"
+        let language = ExportText.trimmed(input.language) ?? "en"
         let identifier = "urn:uuid:\(UUID().uuidString)"
 
         // カバー画像の決定(ユーザー要望: EPUB出力時のカバー画像を選択・変更できるようにしたい)。
@@ -294,9 +251,8 @@ nonisolated enum EpubExporter {
         }
 
         let containerXML = makeContainerDocument()
-        let trimmedSeries = input.series?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let series = (trimmedSeries?.isEmpty == false) ? trimmedSeries : nil
-        let seriesIndex = input.seriesIndex?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let series = ExportText.cleaned(input.series)
+        let seriesIndex = ExportText.cleaned(input.seriesIndex)
 
         let firstPageHref = prepared.first.map { href(textDirectory, $0.xhtmlFileName) }
         let navXML = makeNavDocument(title: bookTitle, tocEntries: tocEntries, fallbackHref: firstPageHref)
@@ -328,17 +284,17 @@ nonisolated enum EpubExporter {
                 try Task.checkCancellation()
                 // 画像が読めないページがあれば、そこで書き出しを中断する。飛ばして進むと
                 // 実体の無いファイルを参照するmanifestを持った不正なEPUBが出来上がる
-                // (EpubExportError.pageImageUnavailableのコメント参照)。
+                // (BookExportError.pageImageUnavailableのコメント参照)。
                 guard let originalIndex = originalIndexByKey[page.sortKey],
                       let exportable = try await pageLoader.exportableImage(at: originalIndex)
                 else {
-                    throw EpubExportError.pageImageUnavailable(
+                    throw BookExportError.pageImageUnavailable(
                         pageName: page.location(inBookAt: input.book.sourceURL).fullPath
                     )
                 }
                 guard let imageData = epubImageData(exportable.data, sourceExtension: exportable.fileExtension)
                 else {
-                    throw EpubExportError.pageImageUnavailable(
+                    throw BookExportError.pageImageUnavailable(
                         pageName: page.location(inBookAt: input.book.sourceURL).fullPath
                     )
                 }
@@ -382,14 +338,11 @@ nonisolated enum EpubExporter {
 
             // package.opfは、上のページ書き出しループで集めたピクセルサイズが要るため最後に書く
             // (ループ冒頭のコメント参照)。
-            let extraAuthors = author == nil ? [] : input.additionalAuthors
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.map(nfcNormalizedForExport)
-            let trimmedGenre = input.genre?.trimmingCharacters(in: .whitespacesAndNewlines)
             let opfXML = makePackageDocument(
-                title: bookTitle, author: author, additionalAuthors: extraAuthors,
-                subject: (trimmedGenre?.isEmpty == false) ? trimmedGenre.map(nfcNormalizedForExport) : nil,
+                title: bookTitle, author: authors.first, additionalAuthors: Array(authors.dropFirst()),
+                subject: ExportText.cleaned(input.genre),
                 language: language,
-                series: series, seriesIndex: (seriesIndex?.isEmpty == false) ? seriesIndex : nil,
+                series: series, seriesIndex: seriesIndex,
                 identifier: identifier, pages: prepared,
                 readingDirection: input.readingDirectionOverride, forcedDisplayMode: input.forcedDisplayMode,
                 cover: resolvedCover, coverGuideHref: coverGuideHref,
@@ -398,10 +351,10 @@ nonisolated enum EpubExporter {
             try await addEntry(to: archive, path: "OEBPS/package.opf", data: Data(opfXML.utf8), compressed: true)
             // 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ZipWriter.close)。
             await FileSystem.run { archive.close(access: $0) }
-        } catch let error as EpubExportError {
+        } catch let error as BookExportError {
             throw error
         } catch {
-            throw EpubExportError.writeFailed(underlying: error)
+            throw BookExportError.writeFailed(.epub, underlying: error)
         }
     }
 
@@ -413,38 +366,6 @@ nonisolated enum EpubExporter {
     }
 
     // MARK: - ファイル名の決定(7.2節)
-
-    /// NFCへ揃えるのは、フォルダの本のファイル名がNFDのまま出てWindowsで濁点が分離して
-    /// 見える問題への対処(nfcNormalizedForExportのコメント参照)。ここで1回通せば、
-    /// zipのエントリ名・xhtmlのファイル名・OPF/XHTMLのhrefがすべて同じ文字列から
-    /// 組み立てられるため、参照が食い違うことは無い。
-    private static func originalBaseName(for page: PageRef) -> String {
-        switch page.source {
-        case .file(let url):
-            return nfcNormalizedForExport(url.deletingPathExtension().lastPathComponent)
-        case .archive(_, let entryPath):
-            return nfcNormalizedForExport(((entryPath as NSString).lastPathComponent as NSString).deletingPathExtension)
-        case .pdf:
-            // 元がPDFの本は、この関数を通らない常時6桁連番の経路になる(export内の
-            // isPDFSource参照)ため到達しない。
-            return "page"
-        }
-    }
-
-    /// 連番リネームがOFFの場合、元のファイル名をできるだけそのまま使うが、異なるサブフォルダに
-    /// 同名ファイルがあった場合の衝突を避けるため、必要なら"-2"のような連番を付けて一意にする
-    /// (7.1節は連番リネームOFF時の衝突回避策そのものには触れていないため、ここでの判断)。
-    private static func uniqueFileName(basedOn baseName: String, extension ext: String, used: inout Set<String>) -> String {
-        let sanitizedBase = baseName.isEmpty ? "page" : baseName
-        var candidate = "\(sanitizedBase).\(ext)"
-        var suffix = 2
-        while used.contains(candidate) {
-            candidate = "\(sanitizedBase)-\(suffix).\(ext)"
-            suffix += 1
-        }
-        used.insert(candidate)
-        return candidate
-    }
 
     // MARK: - 画像形式の調整
 
@@ -474,20 +395,6 @@ nonisolated enum EpubExporter {
             return OrientationBaking.bakedForExport(data) ?? data
         }
         return ImageDecoder.pngData(from: data)
-    }
-
-    private static func imageMediaType(forExtension ext: String) -> String {
-        switch ext.lowercased() {
-        case "jpg", "jpeg": return "image/jpeg"
-        case "png": return "image/png"
-        case "gif": return "image/gif"
-        case "bmp": return "image/bmp"
-        case "webp": return "image/webp"
-        case "heic": return "image/heic"
-        case "tif", "tiff": return "image/tiff"
-        case "avif": return "image/avif"
-        default: return "image/jpeg"
-        }
     }
 
     // MARK: - qooViewer側 → EPUB側の語彙変換(7.4節の対応表)
@@ -710,7 +617,7 @@ nonisolated enum EpubExporter {
             )
             manifestLines.append(
                 "    <item id=\"\(imageID)\" href=\"\(href(imagesDirectory, page.imageFileName))\" "
-                    + "media-type=\"\(imageMediaType(forExtension: ext))\"\(imageProperties)/>"
+                    + "media-type=\"\(ImageFileFormat.mediaType(forExtension: ext))\"\(imageProperties)/>"
             )
             if let property = epubSpreadProperty(page.spreadPosition) {
                 spineLines.append("    <itemref idref=\"\(itemID)\" properties=\"\(property)\"/>")

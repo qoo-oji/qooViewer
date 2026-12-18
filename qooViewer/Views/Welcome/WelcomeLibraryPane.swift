@@ -173,7 +173,7 @@ struct LibraryPaneControls: View {
 }
 
 /// 並べ替えメニュー。基準と向きを区切り線で分けた2つのPickerにするのは、サイドパネルの
-/// 並べ替え(SidePanelSortMenu)と同じ理由 ―― チェックマークの位置と字下げをSwiftUIに任せる。
+/// 並べ替え(FolderSortMenu)と同じ理由 ―― チェックマークの位置と字下げをSwiftUIに任せる。
 private struct WelcomeSortMenu: View {
     @Binding var option: ItemSortOption
     let fields: [ItemSortOption.Field]
@@ -204,7 +204,7 @@ private struct WelcomeSortMenu: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        // 以下2つはSidePanelSortMenuで実測済みの決まり事。同じ見た目のボタンなので同じ扱いにする。
+        // 以下2つはFolderSortMenuで実測済みの決まり事。同じ見た目のボタンなので同じ扱いにする。
         // - fixedSize: Menuは既定で横に伸びようとするため、ラベルの寸法へ固定する
         //   (frame(width:)では、AppKitが描くベゼル自体は伸びたままで隣との間隔がずれる)。
         // - panelOutlinedContent: ラベル側に掛けた輪郭は`.borderlessButton`のMenuでは効かない

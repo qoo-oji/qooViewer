@@ -39,10 +39,10 @@ nonisolated enum ImageExporter {
     /// - Parameter fileExtension: 実際に書き出す形式の拡張子。PDFのページは中の画像の形式
     ///   (JPEG/PNG)を読むまで確定しないため、呼び出し側が
     ///   `ViewerViewModel.exportableImageFileExtension(at:)`で解決したものを渡す。
-    ///   省略した場合は`fileExtension(for:)`(PDFなら常にjpg)を使う ―― 見開きの結合など、
+    ///   省略した場合は`PageFileName.fileExtension(for:)`(PDFなら常にjpg)を使う ―― 見開きの結合など、
     ///   出力形式をこちらで決める用途向け。
     static func defaultFileName(for page: PageRef, fileExtension: String? = nil) -> String {
-        "\(baseName(for: page)).\(fileExtension ?? self.fileExtension(for: page))"
+        "\(PageFileName.originalBaseName(for: page)).\(fileExtension ?? PageFileName.fileExtension(for: page))"
     }
 
     /// 見開きを結合してエクスポートする場合の既定のファイル名。
@@ -51,7 +51,7 @@ nonisolated enum ImageExporter {
     /// (呼び出し側がleading/trailingとして、読み順どおりに解決済みのPageRefを渡す)。
     static func defaultMergedFileName(leadingPage: PageRef, trailingPage: PageRef) -> String {
         let ext = mergedFileExtension(leadingPage: leadingPage, trailingPage: trailingPage)
-        return "\(baseName(for: leadingPage))-\(baseName(for: trailingPage)).\(ext)"
+        return "\(PageFileName.originalBaseName(for: leadingPage))-\(PageFileName.originalBaseName(for: trailingPage)).\(ext)"
     }
 
     /// 結合後に書き出すファイル形式(拡張子)。要望: 元の画像に揃える。左右で形式が異なる場合は
@@ -67,7 +67,7 @@ nonisolated enum ImageExporter {
     /// 実際のエンコードの3つが同じ値から決まっていないと、中身がPNGなのに名前が`.webp`という
     /// ファイルができる(ViewerView.exportImage(_:)の.mergedSpread参照)。
     static func mergedFileExtension(leadingPage: PageRef, trailingPage: PageRef) -> String {
-        mergedFileExtension(leadingSourceExtension: fileExtension(for: leadingPage))
+        mergedFileExtension(leadingSourceExtension: PageFileName.fileExtension(for: leadingPage))
     }
 
     /// 前の画像の形式(拡張子)が名前からは分からないとき(StackNest の本の仮の名前。中身から決めた拡張子を渡す)の版。
@@ -77,7 +77,7 @@ nonisolated enum ImageExporter {
 
     /// `defaultMergedFileName(leadingPage:trailingPage:)` の、拡張子を呼び出し側が決めた版。
     static func defaultMergedFileName(leadingPage: PageRef, trailingPage: PageRef, fileExtension ext: String) -> String {
-        "\(baseName(for: leadingPage))-\(baseName(for: trailingPage)).\(ext)"
+        "\(PageFileName.originalBaseName(for: leadingPage))-\(PageFileName.originalBaseName(for: trailingPage)).\(ext)"
     }
 
     /// ImageIOがこの拡張子の形式を**書き出せる**か。
@@ -113,33 +113,6 @@ nonisolated enum ImageExporter {
     static func contentType(forExtension ext: String) -> UTType {
         guard let type = UTType(filenameExtension: ext), !type.isDynamic else { return .png }
         return type
-    }
-
-    static func fileExtension(for page: PageRef) -> String {
-        switch page.source {
-        case .file(let url):
-            return url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased()
-        case .archive(_, let entryPath):
-            let ext = (entryPath as NSString).pathExtension
-            return ext.isEmpty ? "jpg" : ext.lowercased()
-        case .pdf:
-            // PDFページ自体には元のファイル形式が無いため、結合時はJPEGとして書き出す。
-            return "jpg"
-        }
-    }
-
-    /// NFCへ揃えるのは、EPUB/CBZ書き出しと同じ理由(nfcNormalizedForExportのコメント参照)。
-    /// 書き出し先はディスク上のフォルダだが、そのままWindowsへ渡されうるファイル名である点は
-    /// 書庫の中のエントリ名と変わらない。
-    private static func baseName(for page: PageRef) -> String {
-        switch page.source {
-        case .file(let url):
-            return nfcNormalizedForExport(url.deletingPathExtension().lastPathComponent)
-        case .archive(_, let entryPath):
-            return nfcNormalizedForExport(((entryPath as NSString).lastPathComponent as NSString).deletingPathExtension)
-        case .pdf(let container, let pageIndex):
-            return nfcNormalizedForExport("\(container.baseName)-\(pageIndex + 1)")
-        }
     }
 
     // MARK: - 見開きの結合

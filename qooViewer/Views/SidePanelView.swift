@@ -553,7 +553,7 @@ struct SidePanelView: View {
                 // 「Finderで表示」より**左**に置くこと(ユーザー要望)。並べ替えはこの一覧の
                 // 中で完結する操作で、「Finderで表示」はアプリの外へ出る操作なので、
                 // 影響範囲の小さいものから順に左から並ぶ形になる。
-                SidePanelSortMenu(
+                FolderSortMenu(
                     key: $preferences.folderBrowserSortKey,
                     direction: $preferences.folderBrowserSortDirection
                 )
@@ -1170,8 +1170,7 @@ private struct BookContentsSectionView: View {
     /// 寸法を測る前に頼まれた「今のページの行を見せる」の見せ方(次の実測でやり直す)。
     @State private var pendingRevealMode: PanelListScrollTracker.RevealMode?
     /// 出している「踏み込めなかった」の知らせ(BookContentsBrowserState.stepInFailure)と、それを下ろす待ち。
-    @State private var stepInFailureMessage: String?
-    @State private var stepInFailureDismissTask: Task<Void, Never>?
+    @State private var stepInFailureToast = ToastState()
 
     /// 絞り込みを適用した一覧。
     private var filteredEntries: [BookInternalBrowsing.Entry] {
@@ -1282,32 +1281,14 @@ private struct BookContentsSectionView: View {
         }
         // 踏み込みに失敗した知らせ(2026-10-04 の監査 SP-6。BookContentsBrowserState.stepInFailure)。一覧はそのまま残し、下に短く
         // 浮かべる(クリックは一覧へ通す)。見た目はビューアのトーストと共通(OverlayToast。文字の輪郭もそちらで掛ける)。
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if let stepInFailureMessage {
-                    OverlayToast(message: stepInFailureMessage)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 12)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.2), value: stepInFailureMessage)
-        }
+        .toastOverlay(stepInFailureToast, horizontalPadding: 8, bottomPadding: 12)
         .onChange(of: state.stepInFailure) { _, failure in
             guard let failure else { return }
             UserFeedback.beep()
-            stepInFailureMessage = failure.message
-            stepInFailureDismissTask?.cancel()
-            let message = failure.message
-            stepInFailureDismissTask = Task { @MainActor in
-                try? await Task.sleep(for: ToastDuration.duration(for: message))
-                guard !Task.isCancelled else { return }
-                stepInFailureMessage = nil
-            }
+            stepInFailureToast.show(failure.message)
         }
         .onDisappear {
-            stepInFailureDismissTask?.cancel()
+            stepInFailureToast.dismiss()
 
         }
         // 階層を離れるときに位置を答える(BookContentsBrowserState.listScrollReporter)。本が替わると状態も替わる。
@@ -1828,7 +1809,6 @@ private struct SidePanelHistorySectionView: View {
     @EnvironmentObject private var preferences: AppPreferences
     /// 開く前の確かめを待つ間に、この窓で別の本が頼まれたかを見る(開く意図 `AppState.OpenIntent`。`resolve(_:replacesBook:then:)`)。
     @EnvironmentObject private var appState: AppState
-    @Environment(\.revealInFileBrowser) private var revealInFileBrowser
     @ObservedObject var recentFiles: RecentFilesStore
     var currentBookPath: String?
     /// 行の「開く」(SidePanelView.onOpenFromHistory)。待ち始めたときの開く意図を添える(この窓の本を置き換えないなら nil)。
@@ -1946,19 +1926,7 @@ private struct SidePanelHistorySectionView: View {
         // entry.path/isDirectoryはキャッシュ済みの情報で、参照してもファイルアクセスは
         // 発生しない(RecentFilesStoreの型コメント参照)。
         let isCurrent = entry.path == currentBookPath
-        return HStack(spacing: 8) {
-            Image(
-                systemName: entry.isDirectory
-                    ? "folder"
-                    : sidePanelFileIconName(fileName: entry.displayURL.lastPathComponent)
-            )
-            .frame(width: 16)
-            .selectionEmphasisForeground(isCurrent, otherwise: .secondary)
-            Text(entry.displayName)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
-        }
+        return HistoryEntryLabel(entry: entry, isCurrent: isCurrent)
         .panelOutlinedContent()
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -1974,10 +1942,8 @@ private struct SidePanelHistorySectionView: View {
         }
         .sidePanelContextHighlight(rowID: "history:\(entry.id)")
         .contextMenu {
-            // 「開く」も「新規◯◯で開く」も、選ばれた時点で初めてブックマークを解決する
-            // (消えた本は履歴から取り除かれ、何も開かずに理由を知らせる)。行を描くたびに解決すると
-            // 一覧全体でディスクを触ることになるため、必ずクロージャの中で行うこと。
-            BookOpenContextMenuItems(
+            HistoryEntryMenuItems(
+                entry: entry,
                 onOpen: {
                     resolve(entry, replacesBook: appState.historyOpenReplacesCurrentBook) { url, intent in onOpen(url, intent) }
                 },
@@ -1985,35 +1951,6 @@ private struct SidePanelHistorySectionView: View {
                     resolve(entry, replacesBook: false) { url, _ in onOpenInNewWindow(url, destination) }
                 }
             )
-            Divider()
-            // entry.displayURLはセキュリティスコープの付いていない表示専用のURLなので、
-            // フォルダかどうかを**キャッシュ済みの値から渡す**。渡さないとFinderReveal側の
-            // 存在確認がサンドボックスに阻まれて失敗し、何も起きない
-            // (FinderReveal.reveal(_:isDirectory:)のコメント参照)。
-            // Finderへ場所を見せるよう頼むこと自体には、このアプリのアクセス権は要らない。
-            Button("Show in Finder") {
-                FinderReveal.reveal(entry.displayURL, isDirectory: entry.isDirectory)
-            }
-            // 同じ理由でフォルダかどうかはキャッシュ済みの値を渡す。一覧を読むのはファイルブラウザ側で、
-            // そのフォルダに許可が無ければ「アクセスを許可…」が出る。
-            // 環境設定「ファイルブラウザを有効にする」がOFFの間は出さない(RevealInFileBrowserAction.isFeatureEnabled)。
-            if revealInFileBrowser.isFeatureEnabled {
-                Button("Show in File Browser") {
-                    revealInFileBrowser(entry.displayURL, isDirectory: entry.isDirectory)
-                }
-            }
-
-            Divider()
-
-            // ユーザー要望: 「履歴をすべて消去」しかなく、見られたくない1件だけを
-            // 消すことができなかった。消えるのは履歴の項目だけで、ファイルの実体には
-            // 触れない(文言でもそれを明示する)。
-            //
-            // 「すべて消去」と違って確認のアラートは挟まない。対象が1件だけで、消えたことが
-            // 一覧からすぐ分かり、もう一度開けば履歴に戻る(record(url:))ため。
-            Button("Remove from History", role: .destructive) {
-                DataUndoStack.removeHistory([entry], in: recentFiles, recordingOn: dataUndo)
-            }
         }
     }
 }
@@ -2560,20 +2497,11 @@ private struct SidePanelPageCell: View {
 
     @State private var image: CGImage?
 
-    /// カーソルがサムネイルの上にあるかどうか。拡大プレビュー用のpopoverの表示制御に使う
-    /// (ページ一覧グリッド・「ブックマーク・レイアウトの編集」ウインドウと同じ拡大プレビューを
-    /// ここでも出してほしい、というユーザー要望)。
-    @State private var isHoveringThumbnail = false
-    /// 拡大プレビュー用のフル解像度画像。一度読み込めば、同じ行を何度ホバーしても読み込み直さない
-    /// よう@Stateにキャッシュしておく(素早くホバーを出し入れしたときのちらつき防止)。
-    @State private var previewImage: CGImage?
-    /// previewImageをデコードしたときの解像度。設定が変わっていれば読み直すための控え
-    /// (ThumbnailGridView.ThumbnailCell.loadPreviewImageIfNeeded参照)。
-    @State private var previewPixelSize: CGFloat = 0
-    /// ホバー開始から実際にpopoverを出すまでの遅延用タスク。
-    @State private var hoverPreviewTask: Task<Void, Never>?
-    /// ホバー開始から実際にpopoverを出すまでの遅延(ナノ秒)。ThumbnailGridView.ThumbnailCell /
-    /// BookmarkListView.PageRowViewのhoverPreviewDelayNanosecondsと同じ値(350ms)を使う。
+    /// サムネイルの上に一定時間カーソルを乗せたら拡大プレビューを出す(DelayedHover。ページ一覧グリッド・「ブックマーク・
+    /// レイアウトの編集」ウインドウと同じ拡大プレビューをここでも出してほしい、というユーザー要望)。
+    @State private var hover = DelayedHover()
+    /// 拡大プレビュー用のフル解像度画像(PagePreviewImage)。
+    @State private var preview = PagePreviewImage()
     /// 遅延は環境設定(AppPreferences.thumbnailHoverPreviewDelay)。ON/OFFの設定はページ一覧
     /// 専用で、ここには効かせない(サイズ調整の無いサムネイルでは、拡大が無いと何のページか
     /// 分からなくなるため。ユーザー指示)。
@@ -2623,19 +2551,10 @@ private struct SidePanelPageCell: View {
             // (hoverPreviewDelayNanoseconds)ホバーし続けた場合にだけ表示する。一覧を縦に
             // 通り抜けるだけの動きで次々popoverが開くのを避けるため。
             .onHover { hovering in
-                hoverPreviewTask?.cancel()
-                if hovering, loadPageImage != nil {
-                    hoverPreviewTask = Task {
-                        try? await Task.sleep(nanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-                        guard !Task.isCancelled else { return }
-                        isHoveringThumbnail = true
-                    }
-                } else {
-                    hoverPreviewTask = nil
-                    isHoveringThumbnail = false
-                }
+                hover.update(hovering: hovering && loadPageImage != nil,
+                             delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
             }
-            .popover(isPresented: $isHoveringThumbnail, arrowEdge: previewArrowEdge) {
+            .popover(isPresented: $hover.isPresented, arrowEdge: previewArrowEdge) {
                 thumbnailPreviewContent
             }
 
@@ -2702,56 +2621,19 @@ private struct SidePanelPageCell: View {
         }
     }
 
-    /// サムネイルをホバーしたときのpopoverの中身。フル解像度画像(previewImage)とファイル名を
-    /// 縦に並べる。構成・サイズ(一辺は環境設定。previewSize参照)はThumbnailGridView.ThumbnailCell /
-    /// BookmarkListView.PageRowViewのthumbnailPreviewContentと揃えてある(ユーザー要望)。
-    /// popoverが実際に画面へ表示されるたびに.taskが実行される(SwiftUIのpopoverは表示のたびに
-    /// コンテンツビューを作り直すため)ので、まだ読み込んでいなければそこで読み込む。
-    /// previewImageは@Stateとして親(SidePanelPageCell)側に持たせているため、閉じて再度
-    /// ホバーしても読み込み直さない。
+    /// サムネイルをホバーしたときのpopoverの中身(PageHoverPreviewContent)。行と同じ理由で、本の中での居場所も添える(location参照)。
     private var thumbnailPreviewContent: some View {
-        VStack(spacing: 8) {
-            Group {
-                if let previewImage {
-                    Image(decorative: previewImage, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView()
-                }
+        PageHoverPreviewContent(
+            image: preview.image, sideLength: previewSize,
+            folderPath: location.folderPath, fileName: location.fileName, fullPath: location.fullPath,
+            load: {
+                let pixelSize = preferences.thumbnailHoverPreviewPixelSize
+                guard preview.needsLoad(at: pixelSize) else { return }
+                guard let loaded = await loadPageImage?(index), !Task.isCancelled else { return }
+                preview.store(loaded, pixelSize: pixelSize)
+                onRetainedImage(loaded)
             }
-            .frame(width: previewSize, height: previewSize)
-
-            VStack(spacing: 2) {
-                // 行と同じ理由で、本の中での居場所も添える(location参照)。
-                if let folderPath = location.folderPath {
-                    Text(folderPath)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Text(location.fileName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: previewSize)
-            // 2 行に収まらない名前の全体(行と同じ)。
-            .help(location.fullPath)
-        }
-        .padding(12)
-        .task {
-            // 解像度が設定と違えば読み直す(ThumbnailGridView.ThumbnailCell.
-            // loadPreviewImageIfNeededと同じ理由)。
-            let pixelSize = preferences.thumbnailHoverPreviewPixelSize
-            guard previewImage == nil || previewPixelSize != pixelSize else { return }
-            guard let loaded = await loadPageImage?(index), !Task.isCancelled else { return }
-            previewImage = loaded
-            previewPixelSize = pixelSize
-            onRetainedImage(loaded)
-        }
+        )
     }
 }
 
@@ -2845,7 +2727,9 @@ struct SidePanelNavButton: View {
 /// SidePanelNavButtonと違いButtonではなくMenuのため、`.buttonStyle(.borderless)`ではなく
 /// `.menuStyle(.borderlessButton)`と`.menuIndicator(.hidden)`で枠と下向き矢印を消し、
 /// ラベル側は同じ`.panelIconButtonLabel()`を使って寸法・角丸を他のボタンと揃えている。
-private struct SidePanelSortMenu: View {
+/// 並べ替えメニュー(基準と向き)。サイドパネルのフォルダブラウザとファイルブラウザが同じものを使う(2026-12-18 にまとめた。
+/// 以前は FileBrowserSortMenu という同じ中身の写しがあった。docs/plans/duplicate-implementations-audit-2026-12-18.md の B13)。
+struct FolderSortMenu: View {
     @Binding var key: FolderBrowserSortKey
     @Binding var direction: FolderBrowserSortDirection
 

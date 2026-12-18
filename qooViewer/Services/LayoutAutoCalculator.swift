@@ -233,3 +233,26 @@ nonisolated enum LayoutAutoCalculator {
         return result
     }
 }
+
+nonisolated extension LayoutAutoCalculator.Anchor {
+    /// 起点に固定する状態。2 ページの組なら、読み方向に応じて前を「見開き右」/「見開き左」、後をその逆に、1 ページなら利用者が直接
+    /// 指定した状態にする。ビューアと「ブックマーク・レイアウトの編集」が同じ組み立てを写していたものをまとめた(2026-12-18、B18)。
+    ///
+    /// 書き込まずに値だけ返す(以前はこの場で setPageLayoutState を呼び、呼び出し元の setPageLayoutStates(まとめ書き)と合わせて
+    /// 1 回のレイアウト操作で save()+通知が最大 3 回起きていた。呼び出し元で planned へマージし、こちらの値が上書きすることで
+    /// 「ユーザーが直接指定した state が常に勝つ」順序も保たれる)。
+    func pinStates(explicitState: PageLayoutState, readingDirection: ReadingDirection) -> [String: PageLayoutState] {
+        if pageKeys.count >= 2, let earlier = pageKeys.first, let later = pageKeys.dropFirst().first {
+            let isRTL = readingDirection == .rightToLeft
+            // 辞書リテラルで一度に組み立てると、万一 earlier と later が同じキーだった場合に実行時トラップ(duplicate keys)になる。
+            // 1 件ずつ入れる(通常この 2 つは隣接する別ページのため一致しないが、ここでクラッシュさせる意味は無い)。
+            var states: [String: PageLayoutState] = [:]
+            states[earlier] = isRTL ? .spreadRight : .spreadLeft
+            states[later] = isRTL ? .spreadLeft : .spreadRight
+            return states
+        } else if let only = pageKeys.first {
+            return [only: explicitState]
+        }
+        return [:]
+    }
+}

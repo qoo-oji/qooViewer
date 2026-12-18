@@ -67,20 +67,9 @@ extension View {
 func loadDroppedFileURLs(from providers: [NSItemProvider]) async -> [URL] {
     var droppedURLs: [URL] = []
     for provider in providers {
-        if let url = await loadFileURL(from: provider) {
+        if let url = await FileURLTransfer.fileURL(from: provider) {
             droppedURLs.append(url)
         }
     }
     return droppedURLs
-}
-
-/// NSItemProvider.loadObjectのコールバックをasyncで待てるようにした薄いラッパー。
-/// コールバックは仕様上ちょうど1回だけ呼ばれるため、continuationの二重再開は起こらない。
-@MainActor
-private func loadFileURL(from provider: NSItemProvider) async -> URL? {
-    await withCheckedContinuation { continuation in
-        _ = provider.loadObject(ofClass: URL.self) { url, _ in
-            continuation.resume(returning: url)
-        }
-    }
 }

@@ -39,7 +39,7 @@ struct ViewerView: View {
     /// 既に新しい本のonAppearが登録した内容を誤って上書き消去してしまわないようにするための
     /// 仕組み。詳細はAppState.activeViewerTokenのコメント参照。
     @State private var viewerToken = UUID()
-    @State private var scrollMonitor: Any?
+    @State private var scrollMonitor = EventMonitor()
     /// 画面クリックでのページ送り(pageArea内の左右クリックゾーン)を有効にしてよいかどうか。
     /// ウェルカム画面の「最近開いたファイル」はシングル
     /// クリックで即座に本を開く仕様のため、普段の癖でダブルクリックしてしまうと、1回目の
@@ -100,16 +100,16 @@ struct ViewerView: View {
     @State private var thumbnailGridGesturePressBox = ThumbnailGridGesturePressBox()
     /// ページ一覧パネルを閉じるクリックを拾うNSEventローカルモニタ
     /// (installThumbnailGridDismissMonitorIfNeeded参照)。
-    @State private var thumbnailGridDismissMonitor: Any?
+    @State private var thumbnailGridDismissMonitor = EventMonitor()
     /// ページ一覧パネルの上でのホイールスクロール量とピンチ(サムネイルの大きさ)を自前で
-    /// 扱うNSEventローカルモニタ(ThumbnailGridView.makeGridEventMonitorが作る)。
+    /// 扱うNSEventローカルモニタ(ThumbnailGridView.installGridEventMonitorが作る)。
     ///
     /// **取り付けるのはパネル側だが、預かるのはこちら。** ページ一覧を出したまま
     /// ウインドウごと閉じられると、パネルの`.onDisappear`は呼ばれないことがあり
     /// (このリポジトリで確認済みの挙動)、パネル側だけで持つとモニタが残ってしまう。
     /// ここに置けば、上のthumbnailGridDismissMonitorと同じく`handleOnDisappear`からも
     /// 確実に外せる。
-    @State private var thumbnailGridEventMonitor: Any?
+    @State private var thumbnailGridEventMonitor = EventMonitor()
     /// 右クリックの「本の書き出し」で進行中の書き出し(OpenBookExportSheetの表示状態を兼ねる)。
     /// nilなら何も出ていない。
     @State private var openBookExport: OpenBookExportRequest?
@@ -184,14 +184,9 @@ struct ViewerView: View {
     /// 生かしておく必要がある ―― そのコメント参照)。ここにあるのは、このViewerViewが被せた
     /// ものへの手元の参照だけ。
     @State private var bookClosingDelegate: BookClosingWindowDelegate?
-    /// ブックマークの追加/削除トグルボタンなどを操作したときに、画面中央下部へ
-    /// 一時的に表示するフィードバック文言(例:「“Xxx”をブックマークから削除しました」)。
-    /// nilのときは非表示。showToast(_:)参照。
-    @State private var toastMessage: String?
-    /// toastMessageを一定時間後に自動的に消すためのタスク。表示中に別の操作でトーストが
-    /// 出し直された場合、古いタイマーが先に発火して消してしまわないようキャンセルしてから
-    /// 新しいタスクを積み直す。
-    @State private var toastDismissTask: Task<Void, Never>?
+    /// ブックマークの追加/削除トグルボタンなどを操作したときに、画面中央下部へ一時的に表示するフィードバック文言
+    /// (例:「“Xxx”をブックマークから削除しました」)。showToast(_:)参照。
+    @State private var toast = ToastState()
     /// レイアウト操作(3.2節)で状態を選んだ後、伝播範囲(3.3節)を確認するダイアログ用の
     /// 保留中の操作。nilなら非表示。「レイアウト情報を削除する」は伝播範囲ダイアログを
     /// 挟まない(3.3節)ため、この仕組みは使わず直接viewModel.clearPageLayoutを呼ぶ。
@@ -259,7 +254,7 @@ struct ViewerView: View {
     /// コンテキストメニュー起動クリックの検知(rightMouseDown/Control+leftMouseDown)用の
     /// ローカルイベントモニタ。scrollMonitorとは別に持つ理由は無いが、責務ごとに変数を
     /// 分けたほうが見通しが良いため独立させている。onDisappearで確実に解除する。
-    @State private var contextClickMonitor: Any?
+    @State private var contextClickMonitor = EventMonitor()
 
     /// - Parameter skipsPersistence: この本についてDBへ一切書かないかどうか
     ///   (シークレットウインドウ、またはその場限りの本。詳細はViewerViewModel.skipsPersistence参照)。
@@ -502,14 +497,14 @@ struct ViewerView: View {
         // メニューバーの「スライドショー」「見開き」「右から左へ」「表示モード切替」の
         // 左に表示するチェックマーク、およびEPUBによるグレーアウト状態の、現在値の初期反映。
         syncMenuCheckmarkState()
-        scrollMonitor = makeScrollMonitor()
-        contextClickMonitor = makeContextClickMonitor()
+        installScrollMonitor()
+        installContextClickMonitor()
     }
 
     /// スクロール/スワイプ/マウス移動/キー入力を監視するローカルモニタを作る
     /// (handleOnAppearのコメント参照。以前はonAppear内に直接書いていた)。
-    private func makeScrollMonitor() -> Any? {
-        NSEvent.addLocalMonitorForEvents(
+    private func installScrollMonitor() {
+        scrollMonitor.install(
             matching: [.scrollWheel, .swipe, .magnify, .smartMagnify, .mouseMoved, .keyDown]
         ) { event in
             // NSEvent.addLocalMonitorForEventsは「このアプリのどのウインドウ宛てのイベントか」に
@@ -626,8 +621,8 @@ struct ViewerView: View {
     /// どちらで起きたかを覚えておく。実際にメニューが開かれる少し前(mouseDown時点)に
     /// 判定しておき、contextMenuContentが呼ばれる時点ではこの保存済みの値を参照するだけ、
     /// という構成にしている。
-    private func makeContextClickMonitor() -> Any? {
-        NSEvent.addLocalMonitorForEvents(
+    private func installContextClickMonitor() {
+        contextClickMonitor.install(
             matching: [.rightMouseDown, .leftMouseDown]
         ) { (event: NSEvent) -> NSEvent? in
             guard let hostWindow, event.window === hostWindow else { return event }
@@ -689,8 +684,7 @@ struct ViewerView: View {
     /// ボタンを離す側(.leftMouseUp/.otherMouseUp)を見ているのは、パネルの**上での**
     /// ドラッグジェスチャーを拾うため(dismissThumbnailGridIfGestureAssigned参照)。
     private func installThumbnailGridDismissMonitorIfNeeded() {
-        guard thumbnailGridDismissMonitor == nil else { return }
-        thumbnailGridDismissMonitor = NSEvent.addLocalMonitorForEvents(
+        thumbnailGridDismissMonitor.install(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .otherMouseUp]
         ) { event in
             switch event.type {
@@ -773,20 +767,14 @@ struct ViewerView: View {
     /// showThumbnailGridがfalseになるたびに呼ばれる(handleOnDisappearからも、ウインドウごと
     /// 閉じられた場合の保険として呼ぶ)。
     private func removeThumbnailGridDismissMonitor() {
-        if let thumbnailGridDismissMonitor {
-            NSEvent.removeMonitor(thumbnailGridDismissMonitor)
-        }
-        thumbnailGridDismissMonitor = nil
+        thumbnailGridDismissMonitor.remove()
     }
 
     /// ページ一覧パネルが取り付けたホイール/ピンチのモニタを外す
     /// (thumbnailGridEventMonitorのコメント参照)。パネル自身の`.onDisappear`からも
-    /// 同じ処理が走るが、先に外したほうがnilを入れるので二重解除にはならない。
+    /// 同じ処理が走るが、EventMonitor は外した後の remove を何もしないので二重解除にはならない。
     private func removeThumbnailGridEventMonitor() {
-        if let thumbnailGridEventMonitor {
-            NSEvent.removeMonitor(thumbnailGridEventMonitor)
-        }
-        thumbnailGridEventMonitor = nil
+        thumbnailGridEventMonitor.remove()
     }
 
     /// .onDisappear{}の中身をprivateメソッドへ切り出したもの(handleOnAppearのコメント参照)。
@@ -811,8 +799,7 @@ struct ViewerView: View {
         // このviewModelがこのViewerView専用だからで、上のonPageBoundaryRequest等と同じ理由。
         viewModel.releaseResources()
         cursorAutoHide.cancel()
-        toastDismissTask?.cancel()
-        toastDismissTask = nil
+        toast.dismiss()
         zoomIndicatorTimer.cancel()
         cancelPendingChromeReveal()
         if isCursorHidden {
@@ -832,14 +819,8 @@ struct ViewerView: View {
     /// (2026-10-25 のリークの点検。実測した閉じ方 ―― 閉じるボタン・後ろのタブ ―― ではどれも onDisappear が来ていたので保険)。
     /// 2 度呼んでも何もしない。
     private func removeEventMonitors() {
-        if let scrollMonitor {
-            NSEvent.removeMonitor(scrollMonitor)
-        }
-        scrollMonitor = nil
-        if let contextClickMonitor {
-            NSEvent.removeMonitor(contextClickMonitor)
-        }
-        contextClickMonitor = nil
+        scrollMonitor.remove()
+        contextClickMonitor.remove()
         removeThumbnailGridDismissMonitor()
         removeThumbnailGridEventMonitor()
     }
@@ -1355,22 +1336,12 @@ struct ViewerView: View {
                 .animation(.easeInOut(duration: 0.15), value: showProgressBarOverlay)
             }
 
-            // ブックマークの追加/削除トグルなどを操作したときのフィードバック表示
-            // (ユーザー要望)。ツールバー・プログレスバーの自動隠し状態に関わらず、常に画面
-            // 中央下部に一時的に浮かせる(操作の結果がツールバー/コンテキストメニュー/
-            // メニューバー/キーボードショートカットのどこから行われても同じ見た目で分かるように、
-            // toggleCurrentPageBookmark()などからshowToast(_:)を呼ぶだけでよい形にしている)。
-            if let toastMessage {
-                VStack {
-                    Spacer()
-                    // 見た目はファイルブラウザの「コレクションに登録」と共通(OverlayToast)。
-                    OverlayToast(message: toastMessage)
-                        .padding(.bottom, 48)
-                }
-                .allowsHitTesting(false)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+
+            // ブックマークの追加/削除トグルなどを操作したときのフィードバック表示(ユーザー要望)。ツールバー・プログレスバーの自動隠し
+            // 状態に関わらず、常に画面中央下部に一時的に浮かせる(toggleCurrentPageBookmark()などからshowToast(_:)を呼ぶだけでよい形)。
+            // ページ一覧のパネル(zIndex 2)より下。
+            ToastLayer(toast: toast, horizontalPadding: 0, bottomPadding: 48)
                 .zIndex(1)
-            }
 
             // ピンチ拡大中の拡大率表示(ユーザー要望)。トーストと同じく画面に浮かせるが、
             // トーストが画面下部を使うのに対しこちらは上部に出す(拡大操作の直後に
@@ -1403,8 +1374,8 @@ struct ViewerView: View {
             // プログレスバー・pageAreaを含むビューア画面全体を覆う透明な背景レイヤー
             // (ThumbnailGridBackdropView)をこのZStackの最前面(トースト表示より上、zIndex参照)へ
             // 重ね、その上にパネル本体を中央揃えで置く2段構成にしている。表示中はスクロール/
-            // スワイプ/キーボードショートカットが背後の本へ影響しないよう、makeScrollMonitor/
-            // makeContextClickMonitor側でもshowThumbnailGridを見て無視している。
+            // スワイプ/キーボードショートカットが背後の本へ影響しないよう、installScrollMonitor/
+            // installContextClickMonitor側でもshowThumbnailGridを見て無視している。
             if showThumbnailGrid {
                 ZStack {
                     ThumbnailGridBackdropView()
@@ -1430,7 +1401,7 @@ struct ViewerView: View {
                         },
                         onPanelScreenFrameChange: { thumbnailPanelScreenFrame = $0 },
                         onColumnCountChange: { thumbnailGridColumns = $0 },
-                        eventMonitor: $thumbnailGridEventMonitor
+                        eventMonitor: thumbnailGridEventMonitor
                     )
                 }
                 .transition(.opacity)
@@ -1470,7 +1441,6 @@ struct ViewerView: View {
                 .zIndex(2)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: toastMessage)
         // ビューアの外(サイドパネル・メニューバー)や右クリックの「コレクションに登録」などの結果(AppState.viewerNotice。2026-09-23)。
         .onChange(of: appState.viewerNotice) { _, notice in
             if let notice { showToast(notice.message) }
@@ -1517,7 +1487,7 @@ struct ViewerView: View {
     /// 掛かるため、Xcodeが「The compiler is unable to type-check this expression in
     /// reasonable time」を出すようになった(ユーザー報告)。個々のクロージャ内の式を
     /// 型注釈で分割しても改善しなかったため、この処理全体をprivateメソッド
-    /// (handleOnAppear/makeScrollMonitor/makeContextClickMonitor)へ切り出し、
+    /// (handleOnAppear/installScrollMonitor/installContextClickMonitor)へ切り出し、
     /// ここからは`handleOnAppear()`という1つの関数呼び出しだけが見えるようにした。
     ///
     /// **さらに 3 つに分けてある**(2026-10-04): 監査の修正で onChange が 17 個まで増え、CI の Xcode 26.6 が
@@ -1535,7 +1505,7 @@ struct ViewerView: View {
             .onAppear {
                 handleOnAppear()
             }
-            // handleOnAppear/makeScrollMonitor/makeContextClickMonitorと同じ理由
+            // handleOnAppear/installScrollMonitor/installContextClickMonitorと同じ理由
             // (型チェックが長くかかりすぎる不具合対策)で、こちらもprivateメソッドへ
             // 切り出している。
             .onDisappear {
@@ -2657,26 +2627,12 @@ struct ViewerView: View {
         }
     }
 
-    /// 「画像を回転」サブメニュー(右クリックメニュー)の、1ページ分の項目。メニューバーの同じ項目は QooViewerApp の
-    /// `rotationMenuItems(target:hasOverride:)`(並びと文言を揃えること)。
-    @ViewBuilder
+    /// 「画像を回転」サブメニュー(右クリックメニュー)の、1ページ分の項目(PageRotationMenuItems。メニューバーと同じ)。
     private func rotationMenuItems(forPageIndex pageIndex: Int) -> some View {
         let relay = actionRelay
-        Button("Rotate Right 90°") {
-            relay.send { $0.rotatePage(atIndex: pageIndex, .rotateRight) }
+        return PageRotationMenuItems(hasOverride: viewModel.hasPageRotationOverride(atIndex: pageIndex)) { command in
+            relay.send { $0.rotatePage(atIndex: pageIndex, command) }
         }
-        Button("Rotate Left 90°") {
-            relay.send { $0.rotatePage(atIndex: pageIndex, .rotateLeft) }
-        }
-        Button("Rotate 180°") {
-            relay.send { $0.rotatePage(atIndex: pageIndex, .rotate180) }
-        }
-        Divider()
-        // 記録の無いページでは押しても何も起きないので淡色にする(押せるのに何もしない項目を作らない ―― CLAUDE.md)。
-        Button("Reset to Original Orientation") {
-            relay.send { $0.rotatePage(atIndex: pageIndex, .reset) }
-        }
-        .disabled(!viewModel.hasPageRotationOverride(atIndex: pageIndex))
     }
 
     /// ページを回す(右クリックメニュー・メニューバー共通の入口)。
@@ -3389,7 +3345,7 @@ struct ViewerView: View {
     /// ClickZoneArea(素のNSView)を重ねた構成になっており、SwiftUIのジェスチャーだと
     /// それらとの取り合いになるため。ホイール・スワイプ・キー入力と同じローカルモニタで
     /// 受けることで、「宛先ウインドウが自分か」「サムネイル一覧/サイドパネル表示中は無視」と
-    /// いった前処理もそのまま共有できる(makeScrollMonitor参照)。
+    /// いった前処理もそのまま共有できる(installScrollMonitor参照)。
     ///
     /// event.magnificationは1イベントぶんの**変化量**で、現在の倍率に(1 + magnification)を
     /// 掛けて積み上げるのが正しい(AppKitのNSScrollView.magnificationも同じ扱い)。倍率へ
@@ -4406,14 +4362,7 @@ struct ViewerView: View {
     }
 
     private func showToast(_ message: String) {
-        toastDismissTask?.cancel()
-        toastMessage = message
-        // 文の長さに応じた時間だけ出す(ToastDuration。以前は一律 2 秒)。
-        toastDismissTask = Task { @MainActor in
-            try? await Task.sleep(for: ToastDuration.duration(for: message))
-            guard !Task.isCancelled else { return }
-            toastMessage = nil
-        }
+        toast.show(message)
     }
 
     /// 見開きの左/右ページを原寸大の別ウインドウで表示する(cooViewerの「実寸表示ウィンドウ」相当)。

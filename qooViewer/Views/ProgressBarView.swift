@@ -104,13 +104,6 @@ struct ProgressBarView: View {
     /// 落ち着いてから初めてサムネイル読み込みを開始する(マウスを素早く動かしただけで
     /// 大量の読み込み要求が発生するのを防ぐため)。
     @State private var thumbnailLoadDebounceTask: Task<Void, Never>?
-    /// 実際に読み込めたサムネイルから測った縦横比(幅/高さ)のサンプル。セルの枠は「最初の1枚」
-    /// ではなく、ここに溜めた**複数ページの中央値**に合わせる ―― 先頭だけ横長のカバーがある本で、
-    /// その1枚に全セルの形が引きずられないようにするため(ページ一覧とまったく同じ理由・同じ
-    /// 手順。ThumbnailGridViewのaspectSamples参照)。
-    @State private var aspectSamples: [CGFloat] = []
-    /// 中央値を確定したら以降は動かさない(サンプルが増えるたびに枠の形が変わってちらつくのを防ぐ)。
-    @State private var measuredPageAspect: CGFloat?
 
     private let barHeight: CGFloat = 6
     private let hitAreaHeight: CGFloat = 28
@@ -130,32 +123,12 @@ struct ProgressBarView: View {
     /// 360ptは、サムネイルのデコード解像度の上限(720px)を2倍のRetina画面で使い切る大きさ。
     private let maxCellHeight: CGFloat = 360
 
-    /// セル枠の縦横比(幅/高さ)の初期値。実際のページのサムネイルが読めたら、その実寸から
-    /// 測った中央値(measuredPageAspect)へ差し替える。
-    ///
-    /// 以前はページの形に関わらず 1 : 1.2 の枠に`.fit`で収めていたため、多くの漫画
-    /// (≒0.66)ではサムネイルの左右に黒いプレースホルダーの帯が残っていた(ユーザー報告)。
-    /// ページ一覧が同じ指摘を受けて実測に合わせる形になっているので、こちらも揃える
-    /// (ThumbnailGridView.defaultCellAspectRatio参照。既定値0.66も同じ)。
-    private static let defaultCellAspectRatio: CGFloat = 0.66
+    /// サムネイルの枠の縦横比(PageAspectSampler。ページ一覧とプログレスバーで同じ決め方)。
+    @State private var pageAspect = PageAspectSampler()
+    private var effectiveCellAspect: CGFloat { pageAspect.aspect }
 
-    /// 中央値を確定するのに必要なサンプル数。短い本では総ページ数で頭打ちにする。
-    private var aspectSampleTarget: Int { min(viewModel.pageCount, 9) }
-
-    /// 実際に使う縦横比。確定前は既定値。極端な値でレイアウトが破綻しないよう安全域へ収める
-    /// (ページ一覧と同じ範囲)。
-    private var effectiveCellAspect: CGFloat {
-        let raw = measuredPageAspect ?? Self.defaultCellAspectRatio
-        return min(max(raw, 0.35), 2.0)
-    }
-
-    /// サンプルを1つ受け取り、目標数に達したら中央値を確定する。
     private func recordAspectSample(_ aspect: CGFloat) {
-        guard measuredPageAspect == nil, aspect.isFinite, aspect > 0 else { return }
-        aspectSamples.append(aspect)
-        guard aspectSamples.count >= aspectSampleTarget else { return }
-        let sorted = aspectSamples.sorted()
-        measuredPageAspect = sorted[sorted.count / 2]
+        pageAspect.record(aspect, pageCount: viewModel.pageCount)
     }
 
     /// セル1枚の高さ。幅はバーを均等割りして決まる(cellWidth(for:)参照)ので、

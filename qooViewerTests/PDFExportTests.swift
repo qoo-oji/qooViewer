@@ -66,7 +66,7 @@ struct PDFExportTests {
         let source = try await ExportSource.folder(pages: 2, label: "pdf-empty")
         let destination = source.destination("empty.pdf")
         let overrides = Dictionary(uniqueKeysWithValues: source.pageKeys.map { ($0, PageLayoutState.excluded) })
-        await #expect(throws: PDFExportError.self) {
+        await #expect(throws: BookExportError.self) {
             try await PDFExporter.export(
                 ExportInputs.pdf(source, pageOverrides: overrides),
                 options: ExportInputs.pdfOptions, to: .anyPlace(destination)

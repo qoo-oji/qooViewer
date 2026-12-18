@@ -163,10 +163,10 @@ struct CacheSettingsView: View {
                 // ページ一覧・構造・ページ寸法のキャッシュ(BookPageListCache)。サムネイルと違って
                 // ON/OFFは無い(上限50MB固定で、古いものから自動で削る)が、ユーザーが自分で消せる
                 // 手段と使用量の表示は要る(ユーザー要望: 知らないところでディスクが増えないこと)。
-                // 吹き出しの「50 MB」はBookPageListCache.maxTotalBytesと揃えること。
+                // 吹き出しの上限は BookPageListCache.maxTotalBytes から書く(以前は「50 MB」を手で揃えていた。B34)。
                 SettingRow(
                     "Page list cache",
-                    help: "The order, names and image sizes of the pages of books you have opened, so that a book opens without scanning its archive again. Kept under 50 MB, oldest first. Deleting it only means the next open of a book scans it again. Nothing is written for books opened in a private window."
+                    help: "The order, names and image sizes of the pages of books you have opened, so that a book opens without scanning its archive again. Kept under \(pageListLimitDescription), oldest first. Deleting it only means the next open of a book scans it again. Nothing is written for books opened in a private window."
                 ) {
                     HStack(spacing: 8) {
                         Text(pageListBytesDescription)
@@ -235,6 +235,11 @@ struct CacheSettingsView: View {
     private static func sizeDescription(_ bytes: Int?, locale: Locale) -> String {
         guard let bytes else { return "—" }
         return Int64(bytes).byteCountText(locale: locale)
+    }
+
+    /// ページ一覧のキャッシュの上限(吹き出しの文言)。
+    private var pageListLimitDescription: String {
+        Int64(BookPageListCache.maxTotalBytes).byteCountText(locale: preferences.effectiveLocale, style: .memory)
     }
 
     private var pageListBytesDescription: String {

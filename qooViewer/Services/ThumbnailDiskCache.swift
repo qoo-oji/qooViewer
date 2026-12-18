@@ -2,7 +2,6 @@ import Foundation
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
-import CryptoKit
 
 /// ページサムネイル(ImageDecoder.progressBarThumbnailMaxPixelSize = 240px)を、アプリの
 /// キャッシュディレクトリへ永続化しておくための保管庫。
@@ -28,29 +27,14 @@ import CryptoKit
 actor ThumbnailDiskCache {
     static let shared = ThumbnailDiskCache()
 
-    /// このキャッシュの振る舞いを決める設定。環境設定「キャッシュ」画面の2項目そのもので、
-    /// AppPreferencesがconfigure(isEnabled:maxTotalBytes:)で押し込む。
+    /// 設定と刈り込みの帳簿(DiskCacheBudget)。configure が届くまでは無効 ―― 起動直後に 1 枚でも書いてしまうことを防ぐ。
     ///
     /// ■ なぜON/OFFできるようにしたか
     /// ユーザー報告: 数日使っただけでキャッシュフォルダが数百MBに膨れていて驚いた。
     /// 以前はこのキャッシュを黙って作り続けており(上限200MB固定、ユーザーには存在も
     /// 止める手段も見えない)、ディスクを食っていることに気づく機会が無かった。
-    ///
-    /// ここの初期値を「無効」にしてあるのは意図的で、configure()が届くまでのごく短い間
-    /// (起動直後)に1枚でも書いてしまうことを防ぐ。設定を読む前に書き始めることはない。
-    struct Configuration: Sendable, Equatable {
-        var isEnabled: Bool
-        var maxTotalBytes: Int
-    }
-
-    /// 上限の既定値(200MB)。240pxのPNGは1枚あたりおおむね数十KBなので、200MBでも
-    /// 数千ページ分に相当する。値そのものの正典はAppPreferences側
-    /// (defaultThumbnailDiskCacheLimitMB)で、ここはconfigure()が届くまでの置き値。
-    private static let defaultMaxTotalBytes: Int = 200 * 1024 * 1024
-
-    private var configuration = Configuration(
-        isEnabled: false, maxTotalBytes: ThumbnailDiskCache.defaultMaxTotalBytes
-    )
+    /// 上限の初期値(200MB)は置き値で、正典はAppPreferences側(defaultThumbnailDiskCacheLimitMB)。
+    private var budget = DiskCacheBudget(.init(isEnabled: false, maxTotalBytes: 200 * 1024 * 1024))
 
     /// 保存先(~/Library/Caches/<bundle id>/PageThumbnails)。作成に失敗した場合はnilになり、
     /// このキャッシュは「常にミスする」だけの無害な存在になる。
@@ -59,35 +43,9 @@ actor ThumbnailDiskCache {
     /// このactorの**外**で実行するため。actor上で実行すると、1枚のサムネイルの書き込みや
     /// 容量点検のあいだ、他の本・他のウインドウからの読み出しがすべて待たされる
     /// (このactorはsharedの1インスタンスしか無く、全ての本のサムネイルがここを通る)。
-    /// 実際にactorの隔離が要るのは、設定(configuration)と刈り込みの帳簿(hasTrimmed /
-    /// bytesWrittenSinceTrim / hasConfigured)の読み書きだけなので、そこだけをactor上に残す。
+    /// 実際にactorの隔離が要るのは、設定と刈り込みの帳簿(budget)の読み書きだけなので、そこだけをactor上に残す。
     /// サムネイルの置き場(文書の窓口。段 10)。`nil`ならディスクキャッシュ自体が使えない(Cachesが取れなかった)。
     nonisolated let folder: DocumentFolder?
-    /// 起動後に一度でも容量の刈り込みを行ったか。
-    private var hasTrimmed = false
-    /// 前回の刈り込み以降に書き込んだバイト数。
-    ///
-    /// 以前は「起動後の最初の書き込みで一度だけ」点検していた。上限が固定200MBで、
-    /// そもそもユーザーからは見えない存在だったころはそれで足りたが、上限をユーザーが
-    /// 決めるようになった以上、「設定した値をはっきり超えたまま次の起動まで放置される」のは
-    /// 設定として破綻している。かといって書き込みのたびにディレクトリ全走査をするのは重いので、
-    /// 前回の点検から一定量(trimThreshold(for:))書き足したら、もう一度点検する。
-    private var bytesWrittenSinceTrim = 0
-    /// configure(isEnabled:maxTotalBytes:)を一度でも受け取ったか。
-    ///
-    /// 起動後の最初の1回だけは、設定が「初期値と同じ」であっても必ず後始末を走らせるために
-    /// 見ている。既定はOFFなので、この版を初めて起動したユーザーには
-    /// 「初期値(OFF)がそのまま届く」= 値が変わらない。そこで何もしないと、
-    /// **以前の版が黙って作った数百MBがいつまでも残る**ことになる。
-    private var hasConfigured = false
-    /// 最後に受け取ったconfigure(generation:...)の世代番号。
-    ///
-    /// AppPreferencesはdidSetのたびに独立した`Task`で設定を送ってくる。スライダーのドラッグ中は
-    /// それが連続し、Swiftは非構造化Task同士の到着順を保証しないため、理論上「OFF→ONと
-    /// 素早く切り替えたのにOFFが後から届き、UIはONのまま実体は無効化されてディレクトリも
-    /// 消える」が起こりうる(監査で指摘)。世代番号が既知のものより古い呼び出しは捨てる。
-    private var lastConfigurationGeneration: UInt64 = 0
-
     private init() {
         folder = Self.makeDefaultFolder()
     }
@@ -167,18 +125,10 @@ actor ThumbnailDiskCache {
         }
     }
 
-    /// 1ページ分のファイル名。PageRef.idは本の中でのパス相当で、そのままではファイル名に
-    /// できない(区切り文字・長さ・大文字小文字の扱い)ため、本の指紋と合わせてハッシュ化する。
-    private static func fileName(bookKey: BookKey, pageID: String) -> String {
-        let digest = SHA256.hash(data: Data("\(bookKey.fingerprint)\u{0}\(pageID)".utf8))
-        return digest.map { String(format: "%02x", $0) }.joined() + ".png"
-    }
-
-    /// 置き場の中の名前を求めるだけの純粋な計算(ディスクには触れない)。
+    /// 置き場の中の名前を求めるだけの純粋な計算(ディスクには触れない)。PageRef.idは本の中でのパス相当で、そのままではファイル名に
+    /// できないため、本の指紋と合わせてハッシュ化する。
     private nonisolated static func entryName(bookKey: BookKey, pageID: String) -> String {
-        let name = fileName(bookKey: bookKey, pageID: pageID)
-        // 1つのディレクトリにファイルが集中しないよう、先頭2文字でサブディレクトリを切る。
-        return "\(name.prefix(2))/\(name)"
+        DiskCacheBudget.entryName(hashing: "\(bookKey.fingerprint)\u{0}\(pageID)", extension: "png", sharded: true)
     }
 
     // MARK: - 読み書き
@@ -267,71 +217,26 @@ actor ThumbnailDiskCache {
     /// 有効化された瞬間と、上限が下がった瞬間には、書き込みを待たずに点検する。
     ///
     /// - Parameter generation: 呼び出し側が単調増加させる世代番号。これより新しい設定を
-    ///   既に受け取っていれば、この呼び出しは無視する(lastConfigurationGenerationのコメント参照)。
+    ///   既に受け取っていれば、この呼び出しは無視する(DiskCacheBudget のコメント参照)。
     func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) {
-        guard generation > lastConfigurationGeneration else { return }
-        lastConfigurationGeneration = generation
-        let previous = configuration
-        let isFirstConfiguration = !hasConfigured
-        hasConfigured = true
-        configuration = Configuration(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes)
-        // 起動後の1回目は、値が変わっていなくても素通りさせない(hasConfiguredのコメント参照)。
-        guard let folder, isFirstConfiguration || previous != configuration else { return }
-
-        guard isEnabled else {
-            hasTrimmed = false
-            bytesWrittenSinceTrim = 0
-            // 削除の完了は待たない(呼び出し元は環境設定のトグルで、待たせる意味が無い)。
-            // 走査と削除をactorの上で行わないのは、読み書きと同じ理由(folderのコメント参照)。
-            // FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-            // 空のフォルダを作り直さないのは、OFFにしたユーザーの~/Library/Caches配下に、使われない殻だけが残り続けるのを
-            // 避けるため。store()は書くたびに親のフォルダを作るので、親が無くてもそのまま再開できる。
-            Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
-            return
-        }
-
-        guard isFirstConfiguration || !previous.isEnabled || maxTotalBytes < previous.maxTotalBytes
-        else { return }
-        // ここで点検したぶんを「起動後の1回目」として数える(直後の書き込みで全走査が
-        // もう一度走らないように)。
-        hasTrimmed = true
-        bytesWrittenSinceTrim = 0
-        Task {
-            await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: maxTotalBytes, using: access) }
+        let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation)
+        guard let folder else { return }
+        // 削除・刈り込みの完了は待たない(呼び出し元は環境設定のトグルで、待たせる意味が無い)。actorの上で行わないのは、
+        // 読み書きと同じ理由(folderのコメント参照)。空のフォルダを作り直さないのは、OFFにしたユーザーの~/Library/Caches配下に、
+        // 使われない殻だけが残り続けるのを避けるため。store()は書くたびに親のフォルダを作るので、親が無くてもそのまま再開できる。
+        switch followUp {
+        case .nothing: return
+        case .removeAll: Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
+        case .trim(let limit): Task { await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, using: access) } }
         }
     }
 
     /// 読み書きの入口(thumbnail/store)が最初に見る値。
     /// actorの状態のうち、`nonisolated`な読み書きから参照する必要があるのはこれだけ。
     /// 設定でONかどうか(PageLoader.scanPageが「作っても捨てられるだけ」の判定に使う)。
-    var isEnabled: Bool { configuration.isEnabled }
+    var isEnabled: Bool { budget.isEnabled }
 
     // MARK: - 容量の管理
-
-    /// 前回の点検からこれだけ書き足したら、もう一度点検する。
-    ///
-    /// 上限の5%を目安にしつつ、上下に歯止めを置いてある。上限が小さいときに全走査が
-    /// 頻発しないよう最低1MB、上限が大きいときに上限からの超過が広がりすぎないよう最大16MB。
-    /// 実際の使用量は「上限の8割(刈り込みの目標値)〜上限 + この値」の範囲に収まる。
-    ///
-    /// privateでないのは、リソースモニタの異常判定(ResourceAnomalyDetector)が「上限を
-    /// 超えている」の境目をここと同じ式で引くため(刈り込みの余裕ぶんを誤報にしない)。
-    nonisolated static func trimThreshold(for maxTotalBytes: Int) -> Int {
-        min(max(maxTotalBytes / 20, 1024 * 1024), 16 * 1024 * 1024)
-    }
-
-    /// いま容量の点検を行ってよければ、そのときの上限を返す(不要ならnil)。
-    /// 走査そのものはこの外(actorの外)で行う。
-    private func claimTrim(afterWriting bytes: Int) -> Int? {
-        guard configuration.isEnabled else { return nil }
-        bytesWrittenSinceTrim += bytes
-        let shouldTrim =
-            !hasTrimmed || bytesWrittenSinceTrim >= Self.trimThreshold(for: configuration.maxTotalBytes)
-        guard shouldTrim else { return nil }
-        hasTrimmed = true
-        bytesWrittenSinceTrim = 0
-        return configuration.maxTotalBytes
-    }
 
     /// いまキャッシュが使っているディスク容量。環境設定「キャッシュ」画面が、
     /// 「どれだけ溜まっているのか」を実際の数字で見せるために使う
@@ -353,7 +258,10 @@ actor ThumbnailDiskCache {
     func removeAll() async {
         guard let folder else { return }
         await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
-        hasTrimmed = false
-        bytesWrittenSinceTrim = 0
+        budget.didRemoveAll()
+    }
+
+    private func claimTrim(afterWriting bytes: Int) -> Int? {
+        budget.claimTrim(afterWriting: bytes)
     }
 }

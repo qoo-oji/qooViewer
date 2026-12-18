@@ -68,7 +68,7 @@ struct ResourceMonitorView: View {
     /// 走査を今すぐやり直す合図(「今すぐ更新」ボタン)。値が変わるたびに`.task(id:)`が走り直す。
     @State private var storageScanRequest = 0
     /// 折り畳んだまとまり(`ResourceMonitorFolding`)。
-    @AppStorage(ResourceMonitorFolding.defaultsKey) private var collapsedGroupsRaw = ""
+    @SavedSettingBinding(ResourceMonitorFolding.defaultsKey) private var collapsedGroupsRaw = ""
 
     private static let storageScanInterval: TimeInterval = 15
 

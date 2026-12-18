@@ -1312,7 +1312,7 @@ struct FileBrowserIntegrationTests {
         await fixture.actions.addToSmartLibrary([shelf, imageFolder])?.value
         #expect(store.folders.map(\.path) == [PlaceKey.trimmingTrailingSlashes(shelfURL.standardizedFileURL.path)])
         #expect(fixture.presenter.problems.count == 1)
-        #expect(fixture.state.toastMessage != nil)
+        #expect(fixture.state.toast.message != nil)
         // 足したフォルダは登録済み ―― 画像フォルダは残っているので、2 つを選べばまだ押せる。
         #expect(!fixture.actions.canAddToSmartLibrary([shelf]))
     }
@@ -1469,12 +1469,12 @@ struct FileBrowserIntegrationTests {
         let items = { fixture.library.collections.items(in: collection, sort: .nameAscending) }
         #expect(Set(items().map(\.bookID)) == [first.path, second.path])
         // 登録の後に知らせが出る(棚の 2 冊のうち 1 冊は入っていた)。
-        #expect(fixture.state.toastMessage == FileBrowserActions.addedToCollectionMessage(
+        #expect(fixture.state.toast.message == FileBrowserActions.addedToCollectionMessage(
             addedTitles: ["02"], requestedCount: 2, collectionName: "Shelf", locale: locale
         ))
         await fixture.actions.addToCollection([fixture.entry(second)], collectionID: collection.id)?.value
         #expect(items().count == 2)
-        #expect(fixture.state.toastMessage == FileBrowserActions.addedToCollectionMessage(
+        #expect(fixture.state.toast.message == FileBrowserActions.addedToCollectionMessage(
             addedTitles: [], requestedCount: 1, collectionName: "Shelf", locale: locale
         ))
     }

@@ -35,11 +35,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
         var id: String { pageKey }
 
         /// ツールチップ等、1つの文字列で「本の中のどこの画像か」を示したいときに使う
-        /// (PageLocation.fullPathと同じ組み立て)。
-        var fullPath: String {
-            guard let folderPath else { return displayName }
-            return "\(folderPath)/\(displayName)"
-        }
+        /// (組み立ては PageLocation.fullPath)。
+        var fullPath: String { PageLocation.fullPath(folderPath: folderPath, fileName: displayName) }
     }
 
     /// rebuildRowsが必要とするページ情報だけを抜き出したもの。
@@ -741,29 +738,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
         }
     }
 
-    /// anchor.pageKeysは常に[先に読むページ, 2番目に読むページ]の順(anchor(forPageKey:
-    /// explicitState:in:)参照)。どちらに「見開き右」「見開き左」を割り当てるかは読み方向による。
-    ///
-    /// 以前(writeAnchorPin)はこの場でlayoutStore.setPageLayoutStateを直接呼んでいたが、
-    /// 呼び出し元が直前にsetPageLayoutStates(まとめ書き)を済ませているため、1回のレイアウト
-    /// 操作でsave()+通知が最大3回発生していた。値を返すだけにして呼び出し元でplannedへ
-    /// マージしてもらう(ViewerViewModel.anchorPinStatesと同じ修正・同じ理由)。
-    private func anchorPinStates(
-        _ anchor: LayoutAutoCalculator.Anchor, explicitState: PageLayoutState
-    ) -> [String: PageLayoutState] {
-        if anchor.pageKeys.count >= 2, let earlier = anchor.pageKeys.first, let later = anchor.pageKeys.dropFirst().first {
-            let isRTL = effectiveReadingDirection == .rightToLeft
-            // 辞書リテラルにしないのはViewerViewModel.anchorPinStatesと同じ理由(コメント参照)。
-            var states: [String: PageLayoutState] = [:]
-            states[earlier] = isRTL ? .spreadRight : .spreadLeft
-            states[later] = isRTL ? .spreadLeft : .spreadRight
-            return states
-        } else if let only = anchor.pageKeys.first {
-            return [only: explicitState]
-        }
-        return [:]
-    }
-
     private func isWideImage(width: Int, height: Int) -> Bool {
         guard height > 0 else { return false }
         let ratio = Double(width) / Double(height)
@@ -862,7 +836,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // 勝つようにする(2ページ揃った通常のケースでは、planned側のanchorPinと
         // anchorPinStatesが同じ値を書くため、どちらが勝っても結果は変わらない)。
         var merged = planned
-        for (pinnedPageKey, pinnedState) in anchorPinStates(pageAnchor, explicitState: state) {
+        for (pinnedPageKey, pinnedState) in pageAnchor.pinStates(explicitState: state, readingDirection: effectiveReadingDirection) {
             merged[pinnedPageKey] = pinnedState
         }
         layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)

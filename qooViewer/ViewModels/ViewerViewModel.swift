@@ -2037,7 +2037,7 @@ final class ViewerViewModel: ObservableObject {
     /// 上が返すであろう拡張子だけを、画像データを読まずに求める。
     /// 保存先を尋ねるパネルは書き出しより先に出るので、そこに入れる既定のファイル名
     /// (拡張子)を決めるのに使う。PDFのページは、中の画像がJPEGならjpg、可逆形式なら
-    /// pngになるため、`ImageExporter.fileExtension(for:)`の「PDFなら常にjpg」では
+    /// pngになるため、`PageFileName.fileExtension(for:)`の「PDFなら常にjpg」では
     /// **中身と拡張子が食い違う**(PNGのデータが.jpgという名前で保存される)。
     func exportableImageFileExtension(at index: Int) async throws -> String? {
         guard book.pages.indices.contains(index) else { return nil }
@@ -4026,38 +4026,6 @@ final class ViewerViewModel: ObservableObject {
         }
     }
 
-    /// anchorの示すページ(1件または2件)へ書き込むべき、明示的な状態を組み立てて返す。
-    /// anchor.pageKeysは常に[先に読むページ, 2番目に読むページ]の順(anchor(forPageAtIndex:
-    /// explicitState:)参照)。どちらに「見開き右」「見開き左」を割り当てるかは読み方向による
-    /// (同コメント参照)。
-    ///
-    /// 以前(writeAnchorPin)はこの場でlayoutStore.setPageLayoutStateを1〜2回呼んで直接
-    /// 書き込んでいたが、呼び出し元がその直前に既にsetPageLayoutStates(まとめ書き)を
-    /// 行っているため、1回のレイアウト操作でsave()+通知が最大3回発生していた。値を返すだけに
-    /// して呼び出し元でplannedへマージしてもらうことで、書き込みを1回のトランザクションに
-    /// まとめられる(setPageLayoutStatesのコメントにある「連続した通知が再読み込みの競合を
-    /// 生む」問題そのものへの対策)。マージの際にこちらの値がplannedを上書きすることで、
-    /// 「ユーザーが直接指定したstateが常に勝つ」という従来の順序の意味も保たれる
-    /// (setPageLayoutの該当箇所のコメント参照)。
-    private func anchorPinStates(
-        _ anchor: LayoutAutoCalculator.Anchor, explicitState: PageLayoutState
-    ) -> [String: PageLayoutState] {
-        if anchor.pageKeys.count >= 2, let earlier = anchor.pageKeys.first, let later = anchor.pageKeys.dropFirst().first {
-            let isRTL = readingDirection == .rightToLeft
-            // 辞書リテラルで一度に組み立てると、万一earlierとlaterが同じキーだった場合に
-            // 実行時トラップ(duplicate keys)になる。以前は同じキーへ2回書き込むだけで
-            // 済んでいた挙動を保つため、1件ずつ入れる(通常この2つは隣接する別ページのため
-            // 一致しないが、ここでクラッシュさせる意味は無い)。
-            var states: [String: PageLayoutState] = [:]
-            states[earlier] = isRTL ? .spreadRight : .spreadLeft
-            states[later] = isRTL ? .spreadLeft : .spreadRight
-            return states
-        } else if let only = anchor.pageKeys.first {
-            return [only: explicitState]
-        }
-        return [:]
-    }
-
     /// 3.2節: 指定したページ(単一表示なら現在のページ、見開き表示なら左右いずれか)を、
     /// 指定した状態に設定する。scopeが.thisPageOnly以外の場合、3.3節の伝播範囲選択に従って
     /// 周辺ページのレイアウトも横長ヒューリスティック+パリティ計算で再計算する。
@@ -4133,7 +4101,7 @@ final class ViewerViewModel: ObservableObject {
         // 勝つようにする(2ページ揃った通常のケースでは、planned側のanchorPinと
         // anchorPinStatesが同じ値を書くため、どちらが勝っても結果は変わらない)。
         var merged = planned
-        for (pinnedPageKey, pinnedState) in anchorPinStates(pageAnchor, explicitState: state) {
+        for (pinnedPageKey, pinnedState) in pageAnchor.pinStates(explicitState: state, readingDirection: readingDirection) {
             merged[pinnedPageKey] = pinnedState
         }
         layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)

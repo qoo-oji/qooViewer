@@ -55,14 +55,12 @@ private struct LibraryCleanupContentView: View {
     /// 変えられなかった(ユーザー指摘: 似た構成なのに片方だけできないのはUXとしてだめ)。
     @State private var columnCustomization = TableColumnCustomization<LibraryCleanupViewModel.Row>()
     /// パス列の「開いた直後の幅」。実際に並ぶパスの長さを実測して決める(下のautoSizeColumnsIfNeeded)。
-    @State private var pathColumnWidth: CGFloat = LibraryCleanupContentView.pathColumnMin
+    @State private var pathColumnWidth: CGFloat = ExportColumnWidthEstimator.pathColumnMin
     /// 自動調整を、行が出そろった時点で1回だけ実行するためのフラグ(以降はユーザーの
     /// ドラッグを優先し、削除のたびに勝手にリサイズしない。書き出しウインドウと同じ考え方)。
     @State private var didAutoSizeColumns = false
 
     /// パス列がこれ以上狭くならない下限と、自動調整の上限。
-    private static let pathColumnMin: CGFloat = 220
-    private static let pathColumnMax: CGFloat = 620
 
     /// 削除確認の対象。nilの間は確認ダイアログを出さない。
     /// 行の削除ボタンによる1冊だけの削除と、チェックボックスで選んだ複数冊の削除の両方を
@@ -268,7 +266,7 @@ private struct LibraryCleanupContentView: View {
                     FormatBadgeView(bookID: row.bookID)
                 }
             }
-            .width(min: Self.pathColumnMin, ideal: pathColumnWidth)
+            .width(min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
             .customizationID("path")
             .disabledCustomizationBehavior([.reorder, .visibility])
 
@@ -309,12 +307,7 @@ private struct LibraryCleanupContentView: View {
     /// 書き出しウインドウのファイル名列と同じ部品・同じ余白の足し方を使う。
     private func autoSizeColumnsIfNeeded() {
         guard !didAutoSizeColumns, !viewModel.rows.isEmpty else { return }
-        pathColumnWidth = ExportColumnWidthEstimator.idealWidth(
-            for: viewModel.rows.map(\.path),
-            minWidth: Self.pathColumnMin,
-            maxWidth: Self.pathColumnMax,
-            extraChrome: 44 // 形式バッジぶんの余白
-        )
+        pathColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: viewModel.rows.map(\.path))
         didAutoSizeColumns = true
     }
 

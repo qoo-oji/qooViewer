@@ -60,28 +60,6 @@ struct PDFExportInput {
     var pageRotations: [String: Int] = [:]
 }
 
-enum PDFExportError: LocalizedError {
-    /// 除外設定・空のページ一覧などにより、書き出せるページが1枚も無かった。
-    case noEligiblePages
-    /// PDFコンテキスト自体の作成に失敗した(書き込み先に書き込めない等)。
-    case creationFailed
-    case writeFailed(underlying: Error)
-
-    var errorDescription: String? {
-        switch self {
-        case .noEligiblePages:
-            return String(localized: "This book has no pages to export (all pages may be excluded).", language: AppLanguage.currentLocale)
-        case .creationFailed:
-            return String(localized: "Couldn't create the PDF file.", language: AppLanguage.currentLocale)
-        case .writeFailed(let underlying):
-            return String(
-                format: String(localized: "Couldn't write the PDF file: %@", language: AppLanguage.currentLocale),
-                underlying.localizedDescription
-            )
-        }
-    }
-}
-
 /// フォルダ・zip/cbz・rar/cbr・7z/cb7から読み込んだMangaBookとブックマーク情報を、qooViewer
 /// 自身のブックマークをPDFのアウトライン(しおり)として埋め込んだ1つのPDFファイルとして
 /// 書き出す。EpubExporterのPDF版(設計としてはEPUB書き出し機能と対になる)。
@@ -102,40 +80,20 @@ nonisolated enum PDFExporter {
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
     @concurrent static func export(_ input: PDFExportInput, options: PDFExportOptions, to destination: WriteTarget) async throws {
-        let excludedKeys: Set<String> = options.includeExcludedPages
-            ? []
-            : Set(input.pageOverrides.filter { $0.value == .excluded }.map(\.key))
-        let orderedPages = EffectivePageOrder.orderedPages(
-            for: input.book, pageOrderOverride: input.pageOrderOverride, excludedKeys: excludedKeys
+        let source = try BookExportSource(
+            book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
+            includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations
         )
-        guard !orderedPages.isEmpty else { throw PDFExportError.noEligiblePages }
-
-        // pageKey -> 元のbook.pagesのインデックス(PageLoaderは元の並びのままbookを保持しているため。
-        // EpubExporter.exportの同名の変数と同じ役割)。
-        var originalIndexByKey: [String: Int] = [:]
-        for (index, page) in input.book.pages.enumerated() { originalIndexByKey[page.sortKey] = index }
-
-        // リソースモニタには本の名前を出さない(書き出しはシークレットウインドウの本でも走る)。
-        let pageLoader = PageLoader(
-            book: input.book, memoryUsageRole: .exporting, rotationOverrides: input.pageRotations
-        )
+        let orderedPages = source.orderedPages
+        let originalIndexByKey = source.originalIndexByKey
+        let pageLoader = source.pageLoader
 
         // book.titleは元のファイル/フォルダ名。PDFにファイル名は入らないが、書誌メタデータは
         // EPUB/CBZと同じくNFCへ揃える(nfcNormalizedForExportのコメント参照)。
-        let trimmedTitleOverride = input.titleOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let bookTitle = nfcNormalizedForExport(
-            (trimmedTitleOverride?.isEmpty == false) ? trimmedTitleOverride! : input.book.title
-        )
-        let trimmedAuthor = input.author?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let author = (trimmedAuthor?.isEmpty == false) ? trimmedAuthor.map(nfcNormalizedForExport) : nil
-
+        let bookTitle = ExportText.title(override: input.titleOverride, book: input.book)
         // 著者の並び。Info辞書へは「, 」でつないで、XMPへは1人ずつ書く(同じ並びから作る)。
-        let authors: [String] = author.map { author in
-            [author] + input.additionalAuthors.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }.map(nfcNormalizedForExport)
-        } ?? []
-        let trimmedGenre = input.genre?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let genre = (trimmedGenre?.isEmpty == false) ? trimmedGenre.map(nfcNormalizedForExport) : nil
+        let authors = ExportText.authors(input.author, additional: input.additionalAuthors)
+        let genre = ExportText.cleaned(input.genre)
 
         var auxiliaryInfo: [String: Any] = [kCGPDFContextTitle as String: bookTitle]
         if !authors.isEmpty {
@@ -263,7 +221,7 @@ nonisolated enum PDFExporter {
                 guard let created = CGContext(
                     target.url as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary
                 ) else {
-                    throw PDFExportError.creationFailed
+                    throw BookExportError.creationFailed
                 }
                 context = created
                 pdfContext = created
@@ -277,10 +235,7 @@ nonisolated enum PDFExporter {
                 // 回転(`/Rotate`)・枠の原点・CropBox での切り取りを掛けてから写す。ビューアの描画(PageLoader.renderPDFPixels)と
                 // 同じ PDFPageGeometry なので、画面で見たとおりのものが書き出される(2026-11-23 まではどちらも `/Rotate` を
                 // 見ておらず、`/Rotate 180` のページは出力した PDF でも天地逆だった)。
-                pdfContext.saveGState()
-                sourceGeometry.prepare(pdfContext, scale: 1)
-                pdfContext.drawPDFPage(sourcePage)
-                pdfContext.restoreGState()
+                sourceGeometry.draw(sourcePage, in: pdfContext, scale: 1, onWhite: false)
             } else if let image {
                 // 向きは座標変換で付ける(上のコメント)。等倍で描くのでパススルーは保たれる。
                 pdfContext.saveGState()
@@ -293,7 +248,7 @@ nonisolated enum PDFExporter {
         // contextがnilであることと「1ページも書き出せなかった」ことは同値(上のとおり、最初の
         // 1ページを描画する直前にしか生成しないため)。この時点ではまだ何も作っていないので、
         // 後始末の必要なくそのままthrowできる。
-        guard let context else { throw PDFExportError.noEligiblePages }
+        guard let context else { throw BookExportError.noEligiblePages }
 
         if let outline = makeOutline(bookmarks: input.bookmarks, pageNumberByOriginalKey: pageNumberByOriginalKey) {
             CGPDFContextSetOutline(context, outline)
@@ -306,7 +261,7 @@ nonisolated enum PDFExporter {
         let augmentation = PDFCatalogAugmenter.Augmentation(
             xmpPacket: PDFXMPMetadata.packet(
                 title: bookTitle, authors: authors, subject: genre,
-                series: input.series ?? "", seriesIndex: input.seriesIndex
+                series: ExportText.cleaned(input.series) ?? "", seriesIndex: ExportText.cleaned(input.seriesIndex)
             ),
             // 読み方向は常に書く。本ごとの上書きが無い場合でも環境設定の既定値まで
             // 解決済みの値が渡ってくるので、EPUB書き出しがspineの

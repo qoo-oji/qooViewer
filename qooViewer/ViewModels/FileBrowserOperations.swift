@@ -247,7 +247,7 @@ final class FileBrowserOperations: ObservableObject {
 
     /// ペーストボードにファイルがあるか(メニューの淡色の判定。ファイルシステムには触らない)。
     var canPaste: Bool {
-        pasteboard.canReadObject(forClasses: [NSURL.self], options: Self.fileURLOptions)
+        FileURLTransfer.hasFileURLs(in: pasteboard)
     }
 
     /// ⌘V(`forceMove` なら ⌥⌘V「ここに項目を移動」)。`folder` へ貼る。
@@ -1006,10 +1006,8 @@ final class FileBrowserOperations: ObservableObject {
     }
 
     private func readPasteboardURLs() -> [URL] {
-        (pasteboard.readObjects(forClasses: [NSURL.self], options: Self.fileURLOptions) as? [URL]) ?? []
+        FileURLTransfer.fileURLs(in: pasteboard)
     }
-
-    private static let fileURLOptions: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
 
     /// `item` を移動したあと、取り消しで元のフォルダへ戻せるか = 元のフォルダへ書けるか。
     ///

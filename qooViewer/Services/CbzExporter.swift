@@ -60,35 +60,6 @@ struct CbzExportInput {
     var pageRotations: [String: Int] = [:]
 }
 
-enum CbzExportError: LocalizedError {
-    /// 除外設定・空のページ一覧などにより、書き出せるページが1枚も無かった。
-    case noEligiblePages
-    /// あるページの画像データを読み出せなかった(書庫が壊れている、PDFを開けない等)。
-    ///
-    /// 黙ってそのページを飛ばすことはしない。ComicInfo.xmlの`<Pages>`とPageCountは
-    /// 実際に書き込んだ枚数と一致している必要があり、途中で欠けると、ページ番号を根拠に
-    /// しているブックマーク(Page@Bookmark)がすべて1つずつずれるため。
-    case pageImageUnavailable(pageName: String)
-    case writeFailed(underlying: Error)
-
-    var errorDescription: String? {
-        switch self {
-        case .noEligiblePages:
-            return String(localized: "This book has no pages to export (all pages may be excluded).", language: AppLanguage.currentLocale)
-        case .pageImageUnavailable(let pageName):
-            return String(
-                format: String(localized: "Couldn't read the image for page “%@”, so this book can't be exported.", language: AppLanguage.currentLocale),
-                pageName
-            )
-        case .writeFailed(let underlying):
-            return String(
-                format: String(localized: "Couldn't write the CBZ file: %@", language: AppLanguage.currentLocale),
-                underlying.localizedDescription
-            )
-        }
-    }
-}
-
 /// フォルダ・zip/cbz・rar/cbr・7z/cb7・PDF・EPUBから読み込んだMangaBookを、ページ画像を
 /// そのまま格納したzip(=CBZ)として書き出し、DB上の書誌メタデータ・ブックマーク・
 /// レイアウトをルート直下の`ComicInfo.xml`として同梱する。
@@ -133,22 +104,14 @@ nonisolated enum CbzExporter {
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
     @concurrent static func export(_ input: CbzExportInput, options: CbzExportOptions, to destination: WriteTarget) async throws {
-        let excludedKeys: Set<String> = options.includeExcludedPages
-            ? []
-            : Set(input.pageOverrides.filter { $0.value == .excluded }.map(\.key))
-        let orderedPages = EffectivePageOrder.orderedPages(
-            for: input.book, pageOrderOverride: input.pageOrderOverride, excludedKeys: excludedKeys
+        let source = try BookExportSource(
+            book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
+            includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations
         )
-        guard !orderedPages.isEmpty else { throw CbzExportError.noEligiblePages }
+        let orderedPages = source.orderedPages
+        let originalIndexByKey = source.originalIndexByKey
+        let pageLoader = source.pageLoader
 
-        // pageKey -> 元のbook.pagesのインデックス(EpubExporter.exportの同名の変数と同じ役割)。
-        var originalIndexByKey: [String: Int] = [:]
-        for (index, page) in input.book.pages.enumerated() { originalIndexByKey[page.sortKey] = index }
-
-        // リソースモニタには本の名前を出さない(書き出しはシークレットウインドウの本でも走る)。
-        let pageLoader = PageLoader(
-            book: input.book, memoryUsageRole: .exporting, rotationOverrides: input.pageRotations
-        )
         let planned = try await planEntries(
             input: input, options: options, orderedPages: orderedPages,
             originalIndexByKey: originalIndexByKey, pageLoader: pageLoader
@@ -203,7 +166,7 @@ nonisolated enum CbzExporter {
                     sourceData = data
                 case .page(let originalIndex):
                     guard let exportable = try await pageLoader.exportableImage(at: originalIndex) else {
-                        throw CbzExportError.pageImageUnavailable(
+                        throw BookExportError.pageImageUnavailable(
                             pageName: input.book.pages[originalIndex]
                                 .location(inBookAt: input.book.sourceURL).fullPath
                         )
@@ -263,10 +226,10 @@ nonisolated enum CbzExporter {
             }
             // 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ZipWriter.close)。
             await FileSystem.run { archive.close(access: $0) }
-        } catch let error as CbzExportError {
+        } catch let error as BookExportError {
             throw error
         } catch {
-            throw CbzExportError.writeFailed(underlying: error)
+            throw BookExportError.writeFailed(.cbz, underlying: error)
         }
     }
 
@@ -315,7 +278,7 @@ nonisolated enum CbzExporter {
             if options.renumberImagesSequentially {
                 return String(format: "%0\(digitWidth)d.%@", sequenceIndex, ext)
             }
-            return uniqueFileName(basedOn: baseName, extension: ext, used: &usedFileNames)
+            return PageFileName.unique(base: baseName, extension: ext, numbering: .hyphen, used: &usedFileNames)
         }
 
         if let standaloneCover {
@@ -340,13 +303,13 @@ nonisolated enum CbzExporter {
             // PageLoaderに問い合わせる。読み出せないページがあればここでエラーになり、
             // 書き出し先を作る前に中断できる(EpubExporterと同じ理由)。
             guard let originalIndex = originalIndexByKey[page.sortKey] else {
-                throw CbzExportError.pageImageUnavailable(
+                throw BookExportError.pageImageUnavailable(
                     pageName: page.location(inBookAt: input.book.sourceURL).fullPath
                 )
             }
             let ext = try await pageLoader.exportableImageFileExtension(at: originalIndex)
             let name = fileName(
-                sequenceIndex: planned.count, baseName: originalBaseName(for: page), extension: ext
+                sequenceIndex: planned.count, baseName: PageFileName.originalBaseName(for: page), extension: ext
             )
             if options.renumberImagesSequentially || isPDFSource {
                 usedFileNames.insert(name)
@@ -368,7 +331,7 @@ nonisolated enum CbzExporter {
     ) async -> (data: Data, fileExtension: String)? {
         switch input.coverOverride {
         case .externalFile(let data, let ext):
-            return (data, normalizedExtension(ext))
+            return (data, PageFileName.normalizedExtension(ext))
         case .existingPage(let pageKey):
             // 本文に含まれているページなら、差し込まずにそのページへ印を付けるだけでよい。
             guard !orderedPages.contains(where: { $0.sortKey == pageKey }) else { return nil }
@@ -378,48 +341,10 @@ nonisolated enum CbzExporter {
             guard let originalIndex = originalIndexByKey[pageKey],
                   let exportable = try? await pageLoader.exportableImage(at: originalIndex)
             else { return nil }
-            return (exportable.data, normalizedExtension(exportable.fileExtension))
+            return (exportable.data, PageFileName.normalizedExtension(exportable.fileExtension))
         case nil:
             return nil
         }
-    }
-
-    private static func normalizedExtension(_ ext: String) -> String {
-        let lowered = ext.lowercased()
-        return lowered.isEmpty ? "jpg" : lowered
-    }
-
-    /// NFCへ揃えるのは、フォルダの本のファイル名がNFDのまま出てWindowsで濁点が分離して
-    /// 見える問題への対処(nfcNormalizedForExportのコメント参照)。
-    private static func originalBaseName(for page: PageRef) -> String {
-        switch page.source {
-        case .file(let url):
-            return nfcNormalizedForExport(url.deletingPathExtension().lastPathComponent)
-        case .archive(_, let entryPath):
-            return nfcNormalizedForExport(((entryPath as NSString).lastPathComponent as NSString).deletingPathExtension)
-        case .pdf:
-            // 元がPDFの本は常時6桁連番の経路になる(planEntriesのisPDFSource参照)ため到達しない。
-            return "page"
-        }
-    }
-
-    /// 連番リネームがOFFの場合、元のファイル名をできるだけそのまま使うが、異なるサブフォルダに
-    /// 同名ファイルがあった場合の衝突を避けるため、必要なら"-2"のような連番を付けて一意にする
-    /// (EpubExporterの同名メソッドと同じ)。
-    ///
-    /// CBZではzip内をフラットに並べる(サブフォルダを作らない)。サブフォルダがあっても
-    /// たいていのリーダーはパス全体で並べ替えるだけなので読めるが、フラットにしておくほうが
-    /// ページ順の解釈がリーダー間でぶれない。
-    private static func uniqueFileName(basedOn baseName: String, extension ext: String, used: inout Set<String>) -> String {
-        let sanitizedBase = baseName.isEmpty ? "page" : baseName
-        var candidate = "\(sanitizedBase).\(ext)"
-        var suffix = 2
-        while used.contains(candidate) {
-            candidate = "\(sanitizedBase)-\(suffix).\(ext)"
-            suffix += 1
-        }
-        used.insert(candidate)
-        return candidate
     }
 
     // MARK: - ComicInfo.xmlの組み立て
@@ -432,12 +357,12 @@ nonisolated enum CbzExporter {
     ) {
         // book.titleは元のファイル/フォルダ名なので、ファイル名と同じ理由でNFCへ揃える
         // (nfcNormalizedForExportのコメント参照)。ユーザーが入力した値も同じ扱いで通す。
-        let title = nfcNormalizedForExport(trimmedOrNil(input.titleOverride) ?? input.book.title)
+        let title = ExportText.title(override: input.titleOverride, book: input.book)
         info.title = title
         // シリーズ名が未登録の本では、タイトルをそのままSeriesにも入れる(ユーザー選択)。
         // Komgaはフォルダからシリーズを決めるためSeriesが空でも困らないが、Kavitaは
         // ファイル名のパースに戻ってしまうため、単巻の本が意図せず分裂することがある。
-        info.series = trimmedOrNil(input.series).map(nfcNormalizedForExport) ?? title
+        info.series = ExportText.cleaned(input.series) ?? title
 
         // 巻数。**並べ替え用の数があればそれを書く**(2026-09-22、利用者の判断)。ComicInfo v2.0 には表示用と
         // 並べ替え用を分けて持つ要素が無く、読み手は Number から並び順を作る(Komga は
@@ -446,7 +371,7 @@ nonisolated enum CbzExporter {
         // 並べ替え用の数が無ければ、これまでどおり表示用の巻数をそのまま書く。Number は xs:string のため、
         // 「上」「下」のような値もそのまま書ける(EPUBのgroup-positionやPDFのcalibreSI:series_indexと違い、
         // 数値へ丸める必要が無い)。
-        let number = trimmedOrNil(input.volumeSort) ?? trimmedOrNil(input.seriesIndex).map(nfcNormalizedForExport)
+        let number = ExportText.trimmed(input.volumeSort) ?? ExportText.cleaned(input.seriesIndex)
         if let number {
             info.number = number
             // Volumeはxs:intのため、整数として解釈できる場合だけ書ける(並べ替え用の 4.5 も書かない)。
@@ -459,20 +384,19 @@ nonisolated enum CbzExporter {
         // 同一人物であることが多く、Komga/Kavitaはどちらも役割ごとに著者を表示するため、
         // 片方だけだと「作画者不明」のように見えてしまう。
         // 2 人目以降の著者(qooMeta の欄)は「, 」でつなぐ(ComicInfo の人名の欄はカンマ区切りの並び)。
-        if let author = trimmedOrNil(input.author).map(nfcNormalizedForExport) {
-            let authors = ([author] + input.additionalAuthors.compactMap { trimmedOrNil($0).map(nfcNormalizedForExport) })
-                .joined(separator: ", ")
-            info.writer = authors
-            info.penciller = authors
+        let authors = ExportText.authors(input.author, additional: input.additionalAuthors)
+        if !authors.isEmpty {
+            info.writer = authors.joined(separator: ", ")
+            info.penciller = authors.joined(separator: ", ")
         }
-        if let genre = trimmedOrNil(input.genre).map(nfcNormalizedForExport) { info.genre = genre }
-        if let notes = trimmedOrNil(input.notes).map(nfcNormalizedForExport) { info.notes = notes }
+        if let genre = ExportText.cleaned(input.genre) { info.genre = genre }
+        if let notes = ExportText.cleaned(input.notes) { info.notes = notes }
 
         info.pageCount = pages.count
         // 言語は、本の内容ではなくアプリの表示言語設定から決めた推定値にすぎない
         // (BookExportViewModel.exportLanguageCode参照)。元ファイルに明示的な値が書かれて
         // いた場合はそちらのほうが確かなので、空のときだけ埋める。
-        if info.languageISO.isEmpty, let language = trimmedOrNil(input.language) {
+        if info.languageISO.isEmpty, let language = ExportText.trimmed(input.language) {
             info.languageISO = language
         }
         // 右開きを表せるのはYesAndRightToLeftだけ(ComicInfoMangaのコメント参照)。
@@ -491,12 +415,6 @@ nonisolated enum CbzExporter {
         info.pages = pages
     }
 
-    private static func trimmedOrNil(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return nil
-        }
-        return trimmed
-    }
 
     // MARK: - zip への書き込み
 

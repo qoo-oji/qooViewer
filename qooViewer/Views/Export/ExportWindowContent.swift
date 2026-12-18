@@ -656,15 +656,12 @@ struct ExportCoverCell: View {
     @State private var isCoverPickerPresented = false
     /// カバーの名前にカーソルを乗せている間に出す、いまのカバーの吹き出し(2026-09-23、ユーザー要望)。
     /// ページを選ぶ画面の行のサムネイルと同じく、環境設定の遅延の後にだけ出す。
-    @State private var isHoverPreviewPresented = false
-    @State private var hoverPreviewTask: Task<Void, Never>?
+    @State private var hover = DelayedHover()
     @EnvironmentObject private var preferences: AppPreferences
 
     var body: some View {
         Button {
-            hoverPreviewTask?.cancel()
-            hoverPreviewTask = nil
-            isHoverPreviewPresented = false
+            hover.dismiss()
             isCoverPickerPresented = true
         } label: {
             HStack(spacing: 4) {
@@ -688,23 +685,15 @@ struct ExportCoverCell: View {
             : controller.target == .coverImage
             ? Text("Change Cover Image") : Text("Change Collection Cover")))
         .onHover { hovering in
-            hoverPreviewTask?.cancel()
-            guard hovering, !isCoverPickerPresented else {
-                hoverPreviewTask = nil
-                isHoverPreviewPresented = false
-                return
-            }
-            hoverPreviewTask = Task {
-                try? await Task.sleep(nanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-                guard !Task.isCancelled, !isCoverPickerPresented else { return }
-                isHoverPreviewPresented = true
-            }
+            hover.update(hovering: hovering && !isCoverPickerPresented,
+                         delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds,
+                         canPresent: { !isCoverPickerPresented })
         }
         // 同じビューに.popoverを2つ重ねると片方しか出ないことがあるので、吹き出しは背景の透明なビューに付ける。
         // 列は一覧の右端なので、左へ出す。
         .background {
             Color.clear
-                .popover(isPresented: $isHoverPreviewPresented, arrowEdge: .leading) {
+                .popover(isPresented: $hover.isPresented, arrowEdge: .leading) {
                     CoverHoverPreview(bookID: bookID, controller: controller)
                 }
         }
@@ -724,16 +713,10 @@ struct ExportCoverCell: View {
         // メタデータの編集ウインドウの一覧では、このセルを別の本の行へ使い回す(NSHostingView の rootView を入れ替えるだけなので
         // `@State` が残る)。吹き出しの待ち・吹き出し・選ぶ画面を前の本のまま持ち越さない(2026-09-23 の 3 回目の監査の低)。
         .onChange(of: bookID) {
-            dismissTransientPresentation()
+            hover.dismiss()
             isCoverPickerPresented = false
         }
-        .onDisappear { dismissTransientPresentation() }
-    }
-
-    private func dismissTransientPresentation() {
-        hoverPreviewTask?.cancel()
-        hoverPreviewTask = nil
-        isHoverPreviewPresented = false
+        .onDisappear { hover.dismiss() }
     }
 }
 
@@ -995,18 +978,7 @@ struct ExportCoverPickerContent: View {
     }
 
     private func chooseExternalFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.image]
-        panel.message = String(localized: "Choose an image to use as the cover.", language: preferences.effectiveLocale)
-        panel.prompt = String(localized: "Choose", language: preferences.effectiveLocale)
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            Task { await controller.setCoverFile(forBookID: bookID, fileURL: url) }
-            dismiss()
-        }
+        controller.chooseCoverFile(forBookID: bookID, locale: preferences.effectiveLocale, onChosen: { dismiss() })
     }
 }
 
@@ -1104,16 +1076,10 @@ private struct ExportCoverPickerPageRow: View {
     let isSelected: Bool
     let onSelect: () -> Void
 
-    /// カーソルが小さいサムネイルの上にあるかどうか(拡大プレビュー用のpopoverの表示制御)。
-    @State private var isHoveringThumbnail = false
-    /// 拡大プレビュー用のフル解像度画像。一度読み込めば、同じ行を何度ホバーしても読み込み直さない
-    /// よう@Stateにキャッシュしておく。
-    @State private var previewImage: CGImage?
-    /// previewImageをデコードしたときの解像度。設定が変わっていれば読み直すための控え
-    /// (ThumbnailGridView.ThumbnailCell.loadPreviewImageIfNeeded参照)。
-    @State private var previewPixelSize: CGFloat = 0
-    /// ホバー開始から実際にpopoverを出すまでの遅延用タスク。
-    @State private var hoverPreviewTask: Task<Void, Never>?
+    /// 小さいサムネイルの上に一定時間カーソルを乗せたら拡大プレビューを出す(DelayedHover)。
+    @State private var hover = DelayedHover()
+    /// 拡大プレビュー用のフル解像度画像(PagePreviewImage)。
+    @State private var preview = PagePreviewImage()
     /// ホバー開始から実際にpopoverを出すまでの遅延(ナノ秒)。BookmarkListView.PageRowViewと同じ値。
     /// 遅延は環境設定(AppPreferences.thumbnailHoverPreviewDelay)。ON/OFFの設定はページ一覧
     /// 専用で、ここには効かせない(サイズ調整の無いサムネイルでは、拡大が無いと何のページか
@@ -1201,74 +1167,28 @@ private struct ExportCoverPickerPageRow: View {
         // 表示したい。BookmarkListView.PageRowViewと同じく、ホバーした瞬間に即座にpopoverを
         // 出さず、一定時間(hoverPreviewDelayNanoseconds)ホバーし続けた場合にだけ表示する。
         .onHover { hovering in
-            hoverPreviewTask?.cancel()
-            if hovering {
-                hoverPreviewTask = Task {
-                    try? await Task.sleep(nanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-                    guard !Task.isCancelled else { return }
-                    isHoveringThumbnail = true
-                }
-            } else {
-                hoverPreviewTask = nil
-                isHoveringThumbnail = false
-            }
+            hover.update(hovering: hovering, delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
         }
-        .popover(isPresented: $isHoveringThumbnail, arrowEdge: .trailing) {
+        .popover(isPresented: $hover.isPresented, arrowEdge: .trailing) {
             thumbnailPreviewContent
         }
     }
 
-    /// サムネイルをホバーしたときのpopoverの中身。フル解像度画像(previewImage)とファイル名を
-    /// 縦に並べる。BookmarkListView.PageRowView.thumbnailPreviewContentと同じ構成・同じサイズ
-    /// (一辺は環境設定。AppPreferences.thumbnailHoverPreviewSideLength)。
+    /// サムネイルをホバーしたときのpopoverの中身(PageHoverPreviewContent)。行と同じ理由で、本の中での居場所も添える(location参照)。
     private var thumbnailPreviewContent: some View {
-        VStack(spacing: 8) {
-            Group {
-                if let previewImage {
-                    Image(decorative: previewImage, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView()
-                }
+        PageHoverPreviewContent(
+            image: preview.image, sideLength: preferences.thumbnailHoverPreviewSideLength,
+            folderPath: location.folderPath, fileName: location.fileName, fullPath: location.fullPath,
+            load: {
+                // ポップオーバーの枠に合わせた解像度で読む(ViewerViewModel.loadPreviewImage参照)。
+                let pixelSize = preferences.thumbnailHoverPreviewPixelSize
+                guard preview.needsLoad(at: pixelSize), let pageLoader else { return }
+                guard let loaded = await pageLoader.gridThumbnail(
+                    at: index, maxPixelSize: pixelSize, usesDiskCache: false
+                ), !Task.isCancelled else { return }
+                preview.store(loaded, pixelSize: pixelSize)
             }
-            .frame(
-                width: preferences.thumbnailHoverPreviewSideLength,
-                height: preferences.thumbnailHoverPreviewSideLength
-            )
-
-            VStack(spacing: 2) {
-                // 行と同じ理由で、本の中での居場所も添える(location参照)。
-                if let folderPath = location.folderPath {
-                    Text(folderPath)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Text(location.fileName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: preferences.thumbnailHoverPreviewSideLength)
-            // 2 行に収まらない名前の全体(行と同じ。2026-10-12)。
-            .help(location.fullPath)
-        }
-        .padding(12)
-        .task {
-            // ポップオーバーの枠に合わせた解像度で読む(ViewerViewModel.loadPreviewImage参照)。
-            // 解像度が設定と違えば読み直す(ThumbnailGridView.ThumbnailCell.
-            // loadPreviewImageIfNeededと同じ理由)。
-            let pixelSize = preferences.thumbnailHoverPreviewPixelSize
-            guard previewImage == nil || previewPixelSize != pixelSize, let pageLoader else { return }
-            guard let loaded = await pageLoader.gridThumbnail(
-                at: index, maxPixelSize: pixelSize, usesDiskCache: false
-            ), !Task.isCancelled else { return }
-            previewImage = loaded
-            previewPixelSize = pixelSize
-        }
+        )
     }
 }
 

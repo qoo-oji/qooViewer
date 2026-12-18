@@ -221,11 +221,8 @@ nonisolated enum BookThumbnailer {
             space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ) else { return nil }
-        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
         context.interpolationQuality = .high
-        geometry.prepare(context, scale: scale)
-        context.drawPDFPage(page)
+        geometry.draw(page, in: context, scale: scale)
         return context.makeImage()
     }
 }

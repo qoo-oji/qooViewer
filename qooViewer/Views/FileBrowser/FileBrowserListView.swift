@@ -122,17 +122,8 @@ struct FileBrowserListView: NSViewRepresentable {
         // 名前の列を見えている幅に合わせる(保存された幅が今の幅より広いと、名前の列に余りがあるのに右の列が見切れていた。
         // TableFlexibleColumnFitter の型コメント)。
         coordinator.columnFitter.attach(to: table, flexibleColumn: Column.name.identifier)
-        // 前の一覧のスクロール位置へ戻す(本を開いてホームへ戻った・表示形式を切り替えて戻した。FileBrowserState.savedScrollOrigins)。
-        // 戻すときは、残っている「この項目まで見せて」の依頼を済んだことにする(作り直した一覧が古い依頼を拾うと、戻した位置から
-        // 動いてしまう)。
-        // 控えた後にもう一方の表示で選択を動かしていたら、そちらを見せる(FileBrowserState.takeSavedScrollRestoration。監査 FBU-8)。
-        let restoration = state.takeSavedScrollRestoration(for: .list)
-        if restoration != nil { coordinator.markScrollRequestApplied(state.scrollRequest) }
-        if case .reveal(let id) = restoration { coordinator.revealAfterRestoring(id: id) }
-        // 戻る/進むで着いたときの位置の依頼は、着いた時点の一覧だけが使う(FileBrowserState.scrollRestoreRequest)。
-        coordinator.markScrollRestoreApplied(state.scrollRestoreRequest)
-        coordinator.appliedFocusRequest = state.focusRequest
-        coordinator.appliedQuickLookRequest = state.quickLookRequest
+        // 前の一覧のスクロール位置へ戻す(FileBrowserPaneRequests.adoptWhenCreated)。
+        let restoration = coordinator.requests.adoptWhenCreated(from: state, mode: .list)
         coordinator.update(from: self)
         if case .origin(let savedOrigin) = restoration { scroll.restoreScrollOrigin(savedOrigin) }
         return scroll
@@ -230,7 +221,7 @@ struct FileBrowserListView: NSViewRepresentable {
     // MARK: - Coordinator
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
+    final class Coordinator: NSObject, FileBrowserPaneDisplay, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
         weak var table: FileBrowserTableView?
         /// 名前の列を見えている幅に合わせる(TableFlexibleColumnFitter)。
         let columnFitter = TableFlexibleColumnFitter()
@@ -242,7 +233,6 @@ struct FileBrowserListView: NSViewRepresentable {
         private var revision = -1
         private var outlineWidth: CGFloat = 0
         private var locale = Locale.current
-        private var appliedScroll: FileBrowserState.ScrollRequest?
         private var appliedRename: FileBrowserState.ScrollRequest?
         private var appliedCutPaths: Set<String> = []
         /// 名前の編集中に表の描き直しを待たせた(編集が終わったら取り込んで描き直す)。
@@ -267,35 +257,12 @@ struct FileBrowserListView: NSViewRepresentable {
         let nameClickRename = FileBrowserNameClickRename()
         /// 取り込んだ「名前の編集を取りやめて」の通し番号(`FileBrowserState.nameEditingCancelSerial`)。
         private var appliedNameEditingCancelSerial = 0
-        /// 取り込んだ「焦点を移して」(`FileBrowserState.focusRequest`)。作った時点のものは済んだことにする(`makeNSView`)。
-        var appliedFocusRequest: FileBrowserState.FocusRequest?
-        /// 取り込んだ「クイックルックを出して」(`FileBrowserState.quickLookRequest`)。作った時点のものは済んだことにする(`makeNSView`)。
-        var appliedQuickLookRequest: FileBrowserState.QuickLookRequest?
-        private lazy var dateFormatter: DateFormatter = makeDateFormatter()
-
-        /// 作り直した一覧が前の位置へ戻るとき、残っているスクロールの依頼を済んだことにする(makeNSView のコメント)。
-        func markScrollRequestApplied(_ request: FileBrowserState.ScrollRequest?) {
-            appliedScroll = request
-        }
-
-        /// 戻る/進むで着いたときの位置の依頼(`FileBrowserState.scrollRestoreRequest`)のうち、使い終えた(または使わない)もの。
-        private var appliedScrollRestore: FileBrowserState.ScrollRestoreRequest?
-
-        func markScrollRestoreApplied(_ request: FileBrowserState.ScrollRestoreRequest?) {
-            appliedScrollRestore = request
-        }
+        /// 状態からの依頼(スクロール・焦点・クイックルック)の取り込み(アイコン表示と共通)。
+        let requests = FileBrowserPaneRequests()
 
         /// 状態へ位置を答えるのをやめる(`dismantleNSView`。後から作られた別の一覧が答えているなら、そちらはそのまま)。
         func stopReportingScroll() {
             if state?.listScrollReporter === self { state?.listScrollReporter = nil }
-        }
-
-        /// 作り直した一覧で見せる項目(`FileBrowserState.SavedScrollRestoration.reveal`。監査 FBU-8)。スクロールの依頼と同じ所
-        /// (`update(from:)` の、一覧を取り込んだ後)で 1 度だけ使う。
-        private var pendingRevealID: String?
-
-        func revealAfterRestoring(id: String) {
-            pendingRevealID = id
         }
 
         /// 捨てる一覧のスクロール位置を状態へ控える(FileBrowserState.savedScrollOrigins)。表に出しているフォルダのものとして控える。
@@ -303,19 +270,26 @@ struct FileBrowserListView: NSViewRepresentable {
             state?.saveScrollOrigin(scroll.scrollOriginForSaving, for: .list, folder: displayedFolder)
         }
 
-        /// 作り直した直後の一覧で、行が見えていなければ中央へ ―― 一覧の大きさが決まるまで寄せ直す(`HomeWheelScrollView.centerWhenLaidOut`)。
-        private func centerRowWhenLaidOut(id: String) {
-            guard let table, let scroll = table.enclosingScrollView as? HomeWheelScrollView else { return }
-            scroll.centerWhenLaidOut { [weak self] in
-                guard let self, let table = self.table, let row = self.entries.firstIndex(where: { $0.id == id }) else { return nil }
-                return table.rect(ofRow: row)
-            }
+        // MARK: FileBrowserPaneDisplay
+
+        var paneListView: NSView? { table }
+        var paneScrollView: HomeWheelScrollView? { table?.enclosingScrollView as? HomeWheelScrollView }
+        var paneEntries: [FileBrowserEntry] { entries }
+
+        func paneFrame(ofEntryAt index: Int, layingOut: Bool) -> NSRect? {
+            table?.rect(ofRow: index)
         }
 
-        /// 行が見えていなければ一覧の縦の中央へ(`FileBrowserState.ScrollPlacement.centeredIfHidden`)。
-        private func centerRowIfHidden(id: String) {
-            guard let table, let row = entries.firstIndex(where: { $0.id == id }) else { return }
-            table.enclosingScrollView?.scrollToCenterVerticallyIfHidden(table.rect(ofRow: row))
+        func paneScrollToVisible(entryAt index: Int) {
+            table?.scrollRowToVisible(index)
+        }
+
+        func paneCanRestore(_ restore: FileBrowserState.ScrollRestoreRequest) -> Bool {
+            restore.mode == .list
+        }
+
+        func showPaneQuickLook(toggles: Bool) {
+            table?.showQuickLook(toggles: toggles)
         }
 
         func update(from view: FileBrowserListView) {
@@ -323,23 +297,10 @@ struct FileBrowserListView: NSViewRepresentable {
             state = view.state
             if view.state.listScrollReporter !== self { view.state.listScrollReporter = self }
             actions = view.actions
-            // ツリーからの Tab(FileBrowserState.requestFocus)。焦点を動かすので SwiftUI の更新の外で。
-            if let request = view.state.focusRequest, request.pane == .content, request != appliedFocusRequest {
-                appliedFocusRequest = request
-                DispatchQueue.main.async { [weak table] in
-                    guard let table, let window = table.window else { return }
-                    window.makeFirstResponder(table)
-                }
-            }
-            // 右クリック・メニューバーの「クイックルック」(FileBrowserState.requestQuickLook)。選択が表へ写った後で、更新の外で出す。
-            if let request = view.state.quickLookRequest, request != appliedQuickLookRequest {
-                appliedQuickLookRequest = request
-                DispatchQueue.main.async { [weak table] in table?.showQuickLook(toggles: request.toggles) }
-            }
+            requests.applyFocusAndQuickLook(from: view.state, to: self)
             var needsReload = false
             if view.locale != locale {
                 locale = view.locale
-                dateFormatter = makeDateFormatter()
                 for column in Column.allCases {
                     table.tableColumn(withIdentifier: column.identifier)?.title =
                         String(localized: column.title, language: locale)
@@ -422,39 +383,8 @@ struct FileBrowserListView: NSViewRepresentable {
             if needsReload || state.selectionRevision != appliedSelectionRevision {
                 applySelection(from: state)
             }
-            // 戻る/進むで着いた: 離れたときの位置へ戻す(FileBrowserState.scrollRestoreRequest)。元いたフォルダを見せる依頼が同じ読み終わりで
-            // 来ていれば、戻し終えてから、そこで見えていなければ中央へ寄せる(戻すのはレイアウトを待つことがあるので、その後で測る)。
-            var restoringOrigin: CGPoint?
-            if let restore = state.scrollRestoreRequest, restore != appliedScrollRestore {
-                appliedScrollRestore = restore
-                if restore.mode == .list { restoringOrigin = restore.origin }
-            }
-            if let request = state.scrollRequest, request != appliedScroll {
-                appliedScroll = request
-                if let row = entries.firstIndex(where: { $0.id == request.id }) {
-                    switch request.placement {
-                    case .minimal:
-                        table.scrollRowToVisible(row)
-                    case .centeredIfHidden:
-                        if let origin = restoringOrigin, let scroll = table.enclosingScrollView as? HomeWheelScrollView {
-                            restoringOrigin = nil
-                            let id = request.id
-                            scroll.restoreScrollOrigin(origin) { [weak self] in self?.centerRowIfHidden(id: id) }
-                        } else {
-                            centerRowIfHidden(id: request.id)
-                        }
-                    }
-                }
-            }
-            if let origin = restoringOrigin, let scroll = table.enclosingScrollView as? HomeWheelScrollView {
-                scroll.restoreScrollOrigin(origin)
-            }
-            if let id = pendingRevealID {
-                pendingRevealID = nil
-                // 作り直した一覧に選択を見せる: 見えていなければ中央へ(2026-11-29 のレビュー ―― 以前は端まで最小限)。作った直後は
-                // 一覧の大きさがまだ決まっていない(見える高さ 0)ので、決まるまで次の周回で試し直す(実機で、その場では何も動かなかった)。
-                centerRowWhenLaidOut(id: id)
-            }
+            // 戻る/進むで着いた位置・見せる項目(アイコン表示と共通。FileBrowserPaneRequests.applyScroll)。
+            requests.applyScroll(from: state, to: self)
             if let request = state.renameRequest, request != appliedRename,
                let row = entries.firstIndex(where: { $0.id == request.id }) {
                 appliedRename = request
@@ -609,15 +539,6 @@ struct FileBrowserListView: NSViewRepresentable {
             }
         }
 
-        private func makeDateFormatter() -> DateFormatter {
-            let formatter = DateFormatter()
-            formatter.locale = locale
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .short
-            formatter.doesRelativeDateFormatting = true
-            return formatter
-        }
-
         private func applySelection(from state: FileBrowserState) {
             guard let table else { return }
             appliedSelectionRevision = state.selectionRevision
@@ -677,10 +598,10 @@ struct FileBrowserListView: NSViewRepresentable {
                 cell.nameField.editingName = nil
                 cell.label.delegate = self
             case .modified:
-                cell.configure(text: entry.modificationDate.map(dateFormatter.string(from:)) ?? "--",
+                cell.configure(text: entry.modificationDate.map { DisplayDateFormat.string($0, locale: locale, style: .list) } ?? "--",
                                color: .secondaryLabelColor, outlineWidth: outlineWidth)
             case .created:
-                cell.configure(text: entry.creationDate.map(dateFormatter.string(from:)) ?? "--",
+                cell.configure(text: entry.creationDate.map { DisplayDateFormat.string($0, locale: locale, style: .list) } ?? "--",
                                color: .secondaryLabelColor, outlineWidth: outlineWidth)
             case .size:
                 cell.configure(text: entry.fileSize.map { $0.byteCountText(locale: locale) } ?? "--",
@@ -923,7 +844,12 @@ final class FileBrowserTableView: NSTableView, NSMenuItemValidation {
     var onInteraction: (() -> Void)?
     /// 選ばれている 1 行の名前の文字を、修飾キー無しで 1 回クリックした(引数は行)。
     var onNameClick: ((Int) -> Void)?
-    weak var editResponder: (any FileBrowserEditResponding)?
+    /// キー・編集メニュー・クイックルックの共通部分(リスト表示と同じもの)。
+    private lazy var paneKeys = FileBrowserPaneKeys(keyTarget: self)
+    var editResponder: (any FileBrowserEditResponding)? {
+        get { paneKeys.editResponder }
+        set { paneKeys.editResponder = newValue }
+    }
     var onWholeTableDropTargetChange: ((Bool) -> Void)?
     /// 作り直されても焦点を引き継ぐ(`FileBrowserPaneFocusKeeper`)。
     var focusKeeper: FileBrowserPaneFocusKeeper?
@@ -983,26 +909,8 @@ final class FileBrowserTableView: NSTableView, NSMenuItemValidation {
 
     override func keyDown(with event: NSEvent) {
         onInteraction?()
-        // スペースでクイックルック(NSTableView の頭文字での選択より先に受ける)。
-        if FileBrowserQuickLook.isToggleKey(event) {
-            currentQuickLook().toggle()
-            return
-        }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        // Return / Enter、⌘↓(Finderの「開く」)。
-        if (event.keyCode == 36 || event.keyCode == 76) && flags.subtracting([.numericPad, .function]).isEmpty
-            || (event.keyCode == 125 && flags.contains(.command)) {
-            onReturn?()
-            return
-        }
-        if isFileBrowserPaneSwitchKey(event) {
-            onTabKey?()
-            return
-        }
-        if let command = FileBrowserEditCommand.forKey(event), let editResponder {
-            if editResponder.canPerform(command) { editResponder.perform(command) }
-            return
-        }
+        // スペース(NSTableView の頭文字での選択より先に受ける)・Return・Tab・編集のキー(FileBrowserPaneKeys)。
+        if paneKeys.handleKey(event, open: { onReturn?() }, switchPane: { onTabKey?() }) { return }
         super.keyDown(with: event)
     }
 
@@ -1034,47 +942,29 @@ final class FileBrowserTableView: NSTableView, NSMenuItemValidation {
 
     // MARK: クイックルック
 
-    /// スペースキーのクイックルック(FileBrowserQuickLook の型コメント)。選択の持ち主は `editResponder` と同じもの。
-    private lazy var quickLook: FileBrowserQuickLook = {
-        let quickLook = FileBrowserQuickLook()
-        quickLook.keyTarget = self
-        return quickLook
-    }()
-
-    private func currentQuickLook() -> FileBrowserQuickLook {
-        quickLook.actions = editResponder as? FileBrowserActions
-        return quickLook
-    }
-
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
-        currentQuickLook().acceptsControl
+        paneKeys.currentQuickLook.acceptsControl
     }
 
     override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        currentQuickLook().beginControl(panel)
+        paneKeys.currentQuickLook.beginControl(panel)
     }
 
     override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        quickLook.endControl(panel)
+        paneKeys.endQuickLookControl(panel)
     }
 
     /// 右クリックメニュー・メニューバーの「クイックルック」(`FileBrowserState.requestQuickLook`、`FileBrowserQuickLook.show`)。
     func showQuickLook(toggles: Bool) {
-        currentQuickLook().show(toggles: toggles)
+        paneKeys.currentQuickLook.show(toggles: toggles)
     }
 
-    @objc func copy(_ sender: Any?) { editResponder?.perform(.copy) }
-    @objc func cut(_ sender: Any?) { editResponder?.perform(.cut) }
-    @objc func paste(_ sender: Any?) { editResponder?.perform(.paste) }
+    @objc func copy(_ sender: Any?) { paneKeys.perform(.copy) }
+    @objc func cut(_ sender: Any?) { paneKeys.perform(.cut) }
+    @objc func paste(_ sender: Any?) { paneKeys.perform(.paste) }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        switch menuItem.action {
-        case #selector(copy(_:)): editResponder?.canPerform(.copy) ?? false
-        case #selector(cut(_:)): editResponder?.canPerform(.cut) ?? false
-        case #selector(paste(_:)): editResponder?.canPerform(.paste) ?? false
-        case #selector(selectAll(_:)): numberOfRows > 0
-        default: true
-        }
+        paneKeys.validate(menuItem.action, hasItems: numberOfRows > 0)
     }
 }
 

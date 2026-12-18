@@ -559,7 +559,7 @@ actor PageLoader {
                 // 網越しのページ(StackNest)は取り寄せ直さない(2026-11-23 のレビュー: 以前は表示の列でページ全体をもう 1 回取り寄せ、
                 // awaitRemote も通らなかった)。進んでいる絵の取り寄せがあれば待ち、その中身から控えたヘッダーで答える
                 // (filePageSize と同じ)。無ければ分からないので 0 とし、覚えない(次に絵を読んだ後で読み直す)。
-                let inFlightKey = "\(ObjectIdentifier(imageCache))#\(cacheID(for: page))"
+                let inFlightKey = Self.inFlightKey(cache: imageCache, pageCacheID: cacheID(for: page))
                 if let imageTask = inFlightTasks[inFlightKey], !imageTask.isCancelled {
                     _ = await awaitRemote(imageTask, key: inFlightKey)
                 }
@@ -598,7 +598,7 @@ actor PageLoader {
     /// 網越しの本のページを待たないため ―― ViewerViewModel.loadTransitFrame)。
     func cachedPageImage(at index: Int) -> CGImage? {
         guard !isReleased, book.pages.indices.contains(index) else { return nil }
-        return imageCache.object(forKey: cacheID(for: book.pages[index]) as NSString)?.makeImage()
+        return imageCache.object(forKey: cacheID(for: book.pages[index]))?.makeImage()
     }
 
     /// プログレスバー用の小さいサムネイルを取得する
@@ -615,7 +615,7 @@ actor PageLoader {
         let page = book.pages[index]
         // 向きの記録があるページは、向きを含めた鍵で(rotationOverrides のコメント)。
         let pageCacheID = cacheID(for: page)
-        let key = pageCacheID as NSString
+        let key = pageCacheID
 
         if let cached = thumbnailCache.object(forKey: key) {
             return cached.makeImage()
@@ -689,7 +689,7 @@ actor PageLoader {
         // 向きの記録があるページは、向きを含めた鍵で(rotationOverrides のコメント)。
         let pageCacheID = cacheID(for: page)
         let rotation = rotationOverride(for: page)
-        let key = "\(pageCacheID)|\(Int(maxPixelSize))" as NSString
+        let key = "\(pageCacheID)|\(Int(maxPixelSize))"
 
         if let cached = gridThumbnailCache.object(forKey: key) {
             return cached.makeImage()
@@ -747,7 +747,7 @@ actor PageLoader {
     /// ディスクキャッシュへの書き込みは行わない ―― この経路が使えるのはページ画像が
     /// メモリにある間だけで、元ファイルから作る経路(thumbnail/gridThumbnail)が別途書く。
     private func thumbnailDerivedFromPageImage(pageID: String, maxPixelSize: CGFloat) async -> PagePixelBuffer? {
-        guard let pageImage = imageCache.peek(forKey: pageID as NSString) else { return nil }
+        guard let pageImage = imageCache.peek(forKey: pageID) else { return nil }
         let task = Task.detached(priority: .userInitiated) { () -> PagePixelBuffer? in
             pageImage.downscaled(toFit: maxPixelSize)
         }
@@ -808,7 +808,7 @@ actor PageLoader {
             // 向きの指定を焼き込む)。書き直しは重いので actor の外で。
             // 網越しのページの名前は仮のもの(exportableImageFileExtension(at:)のコメント)なので、拡張子は中身から。
             let sniffed = remoteReader(for: page.source) != nil ? ImageDecoder.fileExtension(sniffing: raw) : nil
-            let sourceExtension = sniffed ?? Self.fileExtension(forEntryPathOf: page)
+            let sourceExtension = sniffed ?? PageFileName.fileExtension(for: page)
             guard let rotation else { return (raw, sourceExtension) }
             let orientation = PageRotation.orientation(for: rotation)
             // ImageIO が同じ形式で書けない画像(WebP)は、回した画素を PNG で出す(拡張子も png ―― exportableImageFileExtension(at:)
@@ -844,7 +844,7 @@ actor PageLoader {
     ///
     /// PDFを開けない・そのページが取れない場合は、"jpg"を返して先へ進めるのではなくエラーを
     /// 投げる。そのまま進むと、拡張子だけは決まったのに後段のexportableImage(at:)がnilを返し、
-    /// manifestに載っているのに実体の無いページが生まれる(EpubExportError.
+    /// manifestに載っているのに実体の無いページが生まれる(BookExportError.
     /// pageImageUnavailableのコメント参照)。書き出し先を作る前のこの段階で止めるほうがよい。
     ///
     /// 網越しの本(StackNestの参照ファイルの本)のページは、名前が仮のもの(`000001.jpg`。StackNestReferenceReader)で、
@@ -858,7 +858,7 @@ actor PageLoader {
         }
         let page = book.pages[index]
         guard case .pdf(let container, let pdfPageIndex) = page.source else {
-            var ext = Self.fileExtension(forEntryPathOf: page)
+            var ext = PageFileName.fileExtension(for: page)
             if remoteReader(for: page.source) != nil,
                let sniffed = await rawData(for: page.source).flatMap(ImageDecoder.fileExtension(sniffing:)) {
                 ext = sniffed
@@ -873,21 +873,6 @@ actor PageLoader {
             throw PDFImageExtractor.ExtractionError.imageDataUnavailable(pageNumber: pdfPageIndex + 1)
         }
         return try PDFImageExtractor.imageFormat(of: pdfPage, pageNumber: pdfPageIndex + 1).fileExtension
-    }
-
-    /// フォルダ内の画像・書庫内エントリの拡張子(小文字)。拡張子を持たない場合はjpgとみなす
-    /// (EpubExporterが従来から使っていた既定と同じ)。
-    private static func fileExtension(forEntryPathOf page: PageRef) -> String {
-        switch page.source {
-        case .file(let url):
-            return url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased()
-        case .archive(_, let entryPath):
-            let ext = (entryPath as NSString).pathExtension
-            return ext.isEmpty ? "jpg" : ext.lowercased()
-        case .pdf:
-            // 呼び出し側でPDFを先に振り分けているため到達しない。
-            return "jpg"
-        }
     }
 
     /// 指定ページの画像サイズ(幅・高さ、ピクセル単位)だけを取得する。ピクセルデータの
@@ -934,7 +919,7 @@ actor PageLoader {
         // (2026-10-19 の実測: 横長の判定の下調べが先読みと同じページを別々に取りに行き、背景の枠を取り合っていた)。
         // 絵の取り寄せは先読み・表示の持ち物なので、ここで待つのをやめても取り消さない(awaitRemote にしない)。
         if waitsRemotely, !Task.isCancelled,
-           let imageTask = inFlightTasks["\(ObjectIdentifier(imageCache))#\(cacheID(for: page))"], !imageTask.isCancelled {
+           let imageTask = inFlightTasks[Self.inFlightKey(cache: imageCache, pageCacheID: cacheID(for: page))], !imageTask.isCancelled {
             _ = await imageTask.value
             if let key = Self.headerCacheKey(for: page.source), let cached = headerInfoCache[key] {
                 let size = (width: cached.header.pixelWidth, height: cached.header.pixelHeight)
@@ -1475,7 +1460,7 @@ actor PageLoader {
             let dates = (created: read.created, modified: read.modified)
             return PageImageInfo(
                 fileName: page.displayName,
-                formatDescription: Self.imageFormatDescription(forFileName: page.displayName),
+                formatDescription: ImageFileFormat.name(forFileName: page.displayName),
                 pixelWidth: header.pixelWidth,
                 pixelHeight: header.pixelHeight,
                 colorModel: header.colorModel,
@@ -1519,7 +1504,7 @@ actor PageLoader {
             if isRemote { location = "StackNest" }
             return PageImageInfo(
                 fileName: fileName,
-                formatDescription: Self.imageFormatDescription(forFileName: fileName),
+                formatDescription: ImageFileFormat.name(forFileName: fileName),
                 pixelWidth: header.pixelWidth,
                 pixelHeight: header.pixelHeight,
                 colorModel: header.colorModel,
@@ -1538,23 +1523,6 @@ actor PageLoader {
     private nonisolated static func fileSystemDates(for url: URL, access: borrowing FileAccess) -> (created: Date?, modified: Date?) {
         let values = try? access.info(url, followingLinks: false, [.dates]).get()
         return (values?.created, values?.modified)
-    }
-
-    /// ファイル名の拡張子から、表示用のフォーマット名を求める。EpubExporter.imageMediaType
-    /// (forExtension:)と同じ発想(拡張子ベースの簡易判定で十分)。
-    private static func imageFormatDescription(forFileName fileName: String) -> String {
-        let ext = (fileName as NSString).pathExtension.lowercased()
-        switch ext {
-        case "jpg", "jpeg": return "JPEG"
-        case "png": return "PNG"
-        case "gif": return "GIF"
-        case "bmp": return "BMP"
-        case "webp": return "WebP"
-        case "heic": return "HEIC"
-        case "tif", "tiff": return "TIFF"
-        case "avif": return "AVIF"
-        default: return ext.uppercased()
-        }
     }
 
     /// 画像のエクスポート機能(要望)向け: 「見開きを結合してエクスポート」で、2枚の画像を
@@ -1708,10 +1676,9 @@ actor PageLoader {
         for pageIndex in order {
             guard prefetchTasks[pageIndex] == nil else { continue }
             let page = book.pages[pageIndex]
-            guard imageCache.object(forKey: cacheID(for: page) as NSString) == nil else { continue }
+            guard imageCache.object(forKey: cacheID(for: page)) == nil else { continue }
 
-            // image(at:cache:maxPixelSize:isPrefetch:)へ渡すキーの組み立て方と揃えること。
-            let inFlightKey = "\(ObjectIdentifier(imageCache))#\(cacheID(for: page))"
+            let inFlightKey = Self.inFlightKey(cache: imageCache, pageCacheID: cacheID(for: page))
             let token = UUID()
             let task = Task { [weak self] in
                 guard let self else { return }
@@ -1720,6 +1687,12 @@ actor PageLoader {
             }
             prefetchTasks[pageIndex] = PrefetchEntry(task: task, inFlightKey: inFlightKey, token: token)
         }
+    }
+
+    /// 進行中の読み込み(`inFlightTasks`)の鍵。キャッシュごとに分ける。4 か所が同じ組み立てを手で揃えていたものをまとめた
+    /// (2026-12-18、B33)。
+    private static func inFlightKey(cache: PagePixelCache, pageCacheID: String) -> String {
+        "\(ObjectIdentifier(cache))#\(pageCacheID)"
     }
 
     /// 先読みが走っているか(始めたものがまだ終わっていないか)。本全体の下調べが、最初の先読みを待つのに使う
@@ -1784,14 +1757,14 @@ actor PageLoader {
         // 古い向きの絵は古い鍵へ入るだけで、新しい向きの要求とは合流しない。
         let pageCacheID = cacheID(for: page)
         let rotation = rotationOverride(for: page)
-        let key = pageCacheID as NSString
+        let key = pageCacheID
 
         if let cached = cache.object(forKey: key) {
             return cached
         }
 
         // cache(フルサイズ用/サムネイル用)ごとに分けて合流させるため、キーにcacheの識別子も含める
-        let inFlightKey = "\(ObjectIdentifier(cache))#\(pageCacheID)"
+        let inFlightKey = Self.inFlightKey(cache: cache, pageCacheID: pageCacheID)
         // 網越しの本(StackNest)のページは、待っている人(ページ一覧のセル・進捗バー・表示・先読み)が全員取り消したら取り寄せも
         // 取り消す(awaitRemote。2026-10-19 のレビュー: 以前は切り離した Task が最後まで走り、ページ一覧を流し読みしただけで全ページを
         // 取り寄せ、先読みがその後ろで何分も待った)。表示のページも同じ(2026-10-19 の実測: 表示の要求は合流した時点で打ち切れなく
@@ -2362,11 +2335,7 @@ actor PageLoader {
             width: pixelWidth, height: pixelHeight, grayscale: false,
             colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
         ) { context in
-            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-            context.fill(CGRect(x: 0, y: 0, width: CGFloat(pixelWidth), height: CGFloat(pixelHeight)))
-
-            geometry.prepare(context, scale: scale)
-            context.drawPDFPage(page)
+            geometry.draw(page, in: context, scale: scale)
         }
     }
 

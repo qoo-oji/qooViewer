@@ -34,16 +34,7 @@ final class FolderAccessStore: ObservableObject {
 
         init(url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) {
             self.url = url
-            displayName = Self.displayName(of: url, mounts: mounts, access: access)
-        }
-
-        static func displayName(of url: URL, mounts: VolumeTable, access: borrowing FileAccess) -> String {
-            if !mounts.traits(of: url).mayStall, !mounts.isOnDisconnectedVolume(url),
-               let localizedName = (try? access.info(url, followingLinks: false, [.localizedName]).get())?.localizedName,
-               !localizedName.isEmpty {
-                return localizedName
-            }
-            return url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+            displayName = FileBrowserListing.displayName(of: url, mounts: mounts, access: access)
         }
 
         static func == (a: Entry, b: Entry) -> Bool { a.url == b.url }

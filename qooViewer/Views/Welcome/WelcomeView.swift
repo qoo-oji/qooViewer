@@ -41,8 +41,7 @@ struct WelcomeView: View {
     /// 編集操作を許すか。シークレットウインドウでは常にfalse(型コメント参照)。
     private var allowsEditing: Bool { !appState.isPrivateWindow }
     /// ホームの下に短く出す知らせ(AppState.viewerNotice。ドロップで開かなかった・登録しなかったもの。2026-09-27)。
-    @State private var noticeMessage: String?
-    @State private var noticeDismissTask: Task<Void, Never>?
+    @State private var notice = ToastState()
     /// インスペクタの幅をドラッグしている間の幅(離したときに状態へ書く。毎フレーム保存しない)。
     @State private var liveInspectorWidth: CGFloat?
 
@@ -113,18 +112,7 @@ struct WelcomeView: View {
             }
         }
         // 知らせ(AppState.viewerNotice)。ビューアと同じく下に浮かべ、クリックは下へ通す。本を開く前に出した知らせも拾う(isFresh)。
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if let noticeMessage {
-                    OverlayToast(message: noticeMessage)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 48)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.2), value: noticeMessage)
-        }
+        .toastOverlay(notice, bottomPadding: 48)
         .onChange(of: appState.viewerNotice) { _, notice in
             if let notice { showNotice(notice.message) }
         }
@@ -198,13 +186,7 @@ struct WelcomeView: View {
     }
 
     private func showNotice(_ message: String) {
-        noticeDismissTask?.cancel()
-        noticeMessage = message
-        noticeDismissTask = Task { @MainActor in
-            try? await Task.sleep(for: ToastDuration.duration(for: message))
-            guard !Task.isCancelled else { return }
-            noticeMessage = nil
-        }
+        notice.show(message)
     }
 
     /// 保存されていた「見ているライブラリ」の実体が無い(別のウインドウ・このウインドウで消した)。ライブラリ機能が ON の間だけ見る。

@@ -800,8 +800,7 @@ struct MetadataBookTableView: View {
     @Environment(\.collectionAdding) private var collectionAdding
     @Environment(\.openWindow) private var openWindow
     /// 「コレクションに登録」の結果の知らせ(一覧の下に浮かべる)。
-    @State private var toastMessage: String?
-    @State private var toastDismissTask: Task<Void, Never>?
+    @State private var toast = ToastState()
     /// 「開く」が本の場所の解決を待っている間の表示(2026-10-06 の応答性の点検 R2-4。PendingBookOpens)。
     @State private var pendingOpen = PendingBookOpens()
     /// 出している確かめの窓(1 つの `.alert` で出す。body のコメント)。
@@ -882,33 +881,16 @@ struct MetadataBookTableView: View {
                 Text(verbatim: "%lld unlocked books are parsed and extracted again from their file names, and the values you edited are thrown away. Locked books are left alone. You can undo this with Undo.".ui(ids.count))
             }
         }
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if let toastMessage {
-                    OverlayToast(message: toastMessage)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 20)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.2), value: toastMessage)
-        }
+        .toastOverlay(toast)
         .pendingBookOpenIndicator(pendingOpen)
         .onDisappear {
-            toastDismissTask?.cancel()
+            toast.dismiss()
             pendingOpen.cancelAll()
         }
     }
 
     private func showToast(_ message: String) {
-        toastDismissTask?.cancel()
-        toastMessage = message
-        toastDismissTask = Task { @MainActor in
-            try? await Task.sleep(for: ToastDuration.duration(for: message))
-            guard !Task.isCancelled else { return }
-            toastMessage = nil
-        }
+        toast.show(message)
     }
 
     /// 巻数(表記・並べ替え用とも)は、シリーズ名の決まっている本にしか入らない(シリーズの中の番号なので)。

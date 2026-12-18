@@ -16,7 +16,7 @@ import SwiftUI
 /// (`default:` を書かないのはそのため。安易に `default:` を足さないこと)。
 ///
 /// ■ rawValue は永続化に使っている
-/// 前回開いていた画面を次回も開くため、`SettingsView` が `@AppStorage` で
+/// 前回開いていた画面を次回も開くため、`SettingsView` が `@SavedSettingBinding`(設定の窓口)で
 /// `rawValue` を保存している。既存のcaseの綴りを変えると保存済みの選択が読めなくなり、
 /// 「一般」に戻るだけ(実害はない)。ただし意味なく変えないこと。
 enum SettingsPane: String, CaseIterable, Identifiable, Hashable {

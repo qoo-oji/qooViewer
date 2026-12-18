@@ -17,7 +17,7 @@ struct PagePixelCacheTests {
     }
 
     private func store(_ cache: PagePixelCache, _ keys: [String], _ buffer: PagePixelBuffer) {
-        for key in keys { cache.store(buffer, forKey: key as NSString) }
+        for key in keys { cache.store(buffer, forKey: key) }
     }
 
     // MARK: - 出し入れ

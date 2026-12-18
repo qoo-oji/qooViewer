@@ -17,6 +17,15 @@ enum ExportColumnWidthEstimator {
     /// テキスト自体の幅以外に、列の左右パディングなどでおおよそ必要になる余白。
     private static let baseChrome: CGFloat = 20
 
+    /// 保存データの削除ウインドウ(本ごと・履歴)のパス列。下限と自動調整の上限、形式バッジ(・アイコン)ぶんの余白は 2 つで同じ
+    /// (2026-12-18 に写しをまとめた。B25)。
+    static let pathColumnMin: CGFloat = 220
+    static let pathColumnMax: CGFloat = 620
+
+    static func pathColumnWidth(for paths: [String]) -> CGFloat {
+        idealWidth(for: paths, minWidth: pathColumnMin, maxWidth: pathColumnMax, extraChrome: 44)
+    }
+
     /// - Parameters:
     ///   - texts: この列に実際に表示されるテキストの一覧。
     ///   - extraChrome: baseChromeに加えて確保しておきたい余白(例: フォーマットバッジの分)。

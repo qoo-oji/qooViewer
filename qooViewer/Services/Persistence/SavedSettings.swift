@@ -7,7 +7,7 @@ import Foundation
 /// - 写しを持たない(外から書かれた値とのずれを作らない)。呼んだスレッドでそのまま読み書きする(試作の実測で読みは 1 万回 4 ms、
 ///   書きは 1 回 約 64 µs ―― 提案 §6.6)。
 /// - 既定値と範囲の丸めは読む所(`AppPreferences` の init の `?? 既定値`・`storedDouble`)のまま。ここは「値が無い」を nil で返す。
-/// - 窓口の外に残すもの(計画の表 7): NSTableView の列の保存・`@AppStorage` とそこへ書く `SettingsNavigator`・Sparkle の口・
+/// - 画面の束縛は `SavedSettingBinding`(2026-12-18)。窓口の外に残すもの(計画の表 7): NSTableView の列の保存・Sparkle の口・
 ///   OS の共通の領域を読む `CFPreferencesCopyValue`・登録の領域(`register(defaults:)`、保存されない)。
 nonisolated struct SavedSettings: Hashable, @unchecked Sendable {
     /// アプリの設定。
@@ -64,11 +64,10 @@ nonisolated struct SavedSettings: Hashable, @unchecked Sendable {
     }
 
     private func keepUnreadable(_ data: Data, forKey key: String) {
-        let prefix = "\(key).unreadable-"
+        let prefix = UnreadableCopy.prefix(for: key)
         let kept = store.dictionaryRepresentation().filter { $0.key.hasPrefix(prefix) }
         guard !kept.values.contains(where: { ($0 as? Data) == data }) else { return }
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
-        store.set(data, forKey: prefix + stamp)
+        store.set(data, forKey: prefix + UnreadableCopy.stamp())
     }
 
     /// JSON にして保存する。符号化できなければ何も書かない(以前の各ストアの `guard let data = try? … else { return }` と同じ)。
@@ -107,5 +106,16 @@ nonisolated extension String: SettingValue {
     /// 数を文字にして読む(以前の `string(forKey:)` と同じ)。
     static func read(from store: UserDefaults, forKey key: String) -> String? {
         store.string(forKey: key)
+    }
+}
+
+/// 読めなかった保存データの写しの名前(`<名前>.unreadable-<日時>`)。設定の鍵(`SavedSettings.keepUnreadable`)と文書のファイル
+/// (`DocumentFolder.keepAside`)が同じ形を別々に組み立てていたものをまとめた(2026-12-18、D1)。
+nonisolated enum UnreadableCopy {
+    static func prefix(for name: String) -> String { "\(name).unreadable-" }
+
+    /// 名前に入れる日時(ISO 8601 から「:」を除いた形。ファイル名に使えるように)。
+    static func stamp(_ date: Date = Date()) -> String {
+        ISO8601DateFormatter().string(from: date).replacingOccurrences(of: ":", with: "")
     }
 }

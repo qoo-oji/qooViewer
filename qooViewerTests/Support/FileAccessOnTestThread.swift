@@ -457,9 +457,11 @@ nonisolated extension DirectoryBrowser {
     static func directlyContainsImageFile(_ directory: URL) -> Bool {
         FileSystem.onCurrentThread { directlyContainsImageFile(directory, access: $0) }
     }
+}
 
-    static func displayName(for url: URL) -> String {
-        FileSystem.onCurrentThread { displayName(for: url, access: $0) }
+nonisolated extension FileBrowserListing {
+    static func displayName(of url: URL) -> String {
+        FileSystem.onCurrentThread { displayName(of: url, access: $0) }
     }
 }
 

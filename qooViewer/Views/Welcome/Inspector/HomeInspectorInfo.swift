@@ -125,25 +125,12 @@ struct HomeInspectorFileFacts: Equatable {
     }
 }
 
-/// 値の書き方(日付はファイルブラウザのリストと同じ DateFormatter、ただし省かない長い形。大きさは Finder と同じ数え方)。
+/// 値の書き方(日付は DisplayDateFormat の省かない長い形。大きさは Finder と同じ数え方)。
 @MainActor
 enum HomeInspectorFormat {
-    private static var dateFormatters: [String: DateFormatter] = [:]
-
     static func date(_ date: Date?, locale: Locale) -> String {
         guard let date else { return "--" }
-        let key = locale.identifier
-        let formatter: DateFormatter
-        if let cached = dateFormatters[key] {
-            formatter = cached
-        } else {
-            formatter = DateFormatter()
-            formatter.locale = locale
-            formatter.dateStyle = .long
-            formatter.timeStyle = .short
-            dateFormatters[key] = formatter
-        }
-        return formatter.string(from: date)
+        return DisplayDateFormat.string(date, locale: locale, style: .detail)
     }
 
     /// 場所(入っているフォルダのパス)。ホームフォルダの中は `~` で縮める(実際のホーム。サンドボックスのコンテナではない)。

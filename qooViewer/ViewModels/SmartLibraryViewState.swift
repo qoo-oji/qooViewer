@@ -221,8 +221,7 @@ final class SmartLibraryViewState: ObservableObject {
     @Published private(set) var scrollResetSerial = 0
     private var pendingScrollReset = false
     /// type-select の溜めた文字と、最後に打った時刻(ファイルブラウザのアイコン表示と同じ規則。`typeSelect`)。
-    private var typeSelectBuffer = ""
-    private var typeSelectLastInput: Date?
+    private var typeSelector = TypeSelect()
     private var revealSerial = 0
 
     private let defaults: SavedSettings
@@ -492,35 +491,19 @@ final class SmartLibraryViewState: ObservableObject {
     }
 
     /// type-select(2026-09-22)。打った文字を表示名の先頭に持つ枠を 1 つだけ選び、その枠を返す(画面がスクロールする)。
-    /// 見つからなければ選択は変えず nil。規則はファイルブラウザのアイコン表示と同じ(`FileBrowserState.typeSelect`):
-    /// 前の入力から `FileBrowserState.typeSelectResetInterval` 過ぎたら打ち直し、1 文字(同じ文字の連打を含む)は今の選択の
-    /// 次から一巡、2 文字以上は先頭から。大小文字・濁点の有無・全角半角は区別しない。表示名は表紙の下の 1 行目
+    /// 見つからなければ選択は変えず nil。規則は `TypeSelect`。表示名は表紙の下の 1 行目
     /// (本は題 ―― 著者でまとめた一覧では著者名、束は束の名前)。
     func typeSelect(_ characters: String, now: Date = Date()) -> String? {
-        guard !characters.isEmpty else { return nil }
-        if let last = typeSelectLastInput, now.timeIntervalSince(last) < FileBrowserState.typeSelectResetInterval {
-            typeSelectBuffer += characters
-        } else {
-            typeSelectBuffer = characters
-        }
-        typeSelectLastInput = now
-        guard !gridItems.isEmpty else { return nil }
-        let buffer = typeSelectBuffer
-        let isSingleCharacter = Set(buffer.lowercased()).count == 1
-        let needle = isSingleCharacter ? String(buffer.prefix(1)) : buffer
         let current = selection.cursor.flatMap { cursor in
             selection.contains(cursor) ? gridItems.firstIndex(where: { $0.id == cursor }) : nil
         } ?? gridItems.firstIndex(where: { selection.contains($0.id) })
-        let start = isSingleCharacter ? ((current ?? -1) + 1) : 0
-        let options: String.CompareOptions = [.anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]
         let authorOnly = grouping == .author && openedGroup == nil
-        for offset in 0..<gridItems.count {
-            let item = gridItems[(start + offset) % gridItems.count]
-            guard displayName(of: item, authorOnly: authorOnly).range(of: needle, options: options) != nil else { continue }
-            selection.select(item.id)
-            return item.id
-        }
-        return nil
+        let items = gridItems
+        guard let index = typeSelector.match(
+            characters, count: items.count, current: current, now: now, name: { displayName(of: items[$0], authorOnly: authorOnly) }
+        ) else { return nil }
+        selection.select(items[index].id)
+        return items[index].id
     }
 
     /// 表紙の下の 1 行目(`SmartBookCell` / `SmartGroupCell` と同じ決め方)。
@@ -552,8 +535,9 @@ final class SmartLibraryViewState: ObservableObject {
     /// 右クリックした枠を相手にする操作の対象。**右クリックした枠が選択に入っていれば選択の全部、入っていなければ
     /// その枠だけ**(Finder と同じ。コレクションの中のカバーの `contextTargets` とも同じ)。
     func contextTargets(for item: SmartGridItem) -> [SmartGridItem] {
-        guard selection.contains(item.id), selection.ids.count > 1 else { return [item] }
-        return selectedItems
+        ContextMenuTargets.targets(
+            clicked: item, selectionCount: selection.ids.count, isSelected: { selection.contains($0.id) }, selected: { selectedItems }
+        )
     }
 
     func resizeCovers(byMagnification magnification: CGFloat) {

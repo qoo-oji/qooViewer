@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 
 /// 1冊分の「ページ一覧」(並び順・ファイル名)を、アプリのキャッシュディレクトリへ
 /// 永続化しておくための保管庫。
@@ -199,12 +198,9 @@ actor BookPageListCache {
     /// ウインドウで本を選び直したときの表示速度に直結するため、待たせたくない
     /// (ThumbnailDiskCacheのfolderと同じ理由・同じ形)。
     private nonisolated let folder: DocumentFolder?
-    /// 起動後に容量の刈り込みを行ったか。実際にactorの隔離が要るのはこれと下の帳簿だけなので、ここだけをactor上に残す。
-    private var hasTrimmed = false
-    /// 前回の点検から書き足した量。上限の 1 割を超えたらもう一度点検する(2026-10-25 のリークの点検。以前は起動後の最初の
-    /// 書き込みで 1 回だけで、長く起動したままだと上限の 50MB を超えて溜まり、次の起動まで刈られなかった ――
-    /// ThumbnailDiskCache は書いた量ごとに点検している)。
-    private var bytesWrittenSinceTrim = 0
+    /// 刈り込みの帳簿(DiskCacheBudget。いつも有効で、上限は固定)。実際にactorの隔離が要るのはこれだけなので、ここだけをactor上に残す。
+    /// 2026-10-25 のリークの点検までは起動後の最初の書き込みで 1 回だけ点検していて、長く起動したままだと上限の 50MB を超えて溜まった。
+    private var budget = DiskCacheBudget(.init(isEnabled: true, maxTotalBytes: BookPageListCache.maxTotalBytes), configured: true)
 
     private init() {
         folder = Self.makeDefaultFolder()
@@ -226,11 +222,9 @@ actor BookPageListCache {
         return folder
     }
 
-    /// bookIDはファイルのパスなので、そのままではファイル名にできない。ハッシュ化して使う。
-    /// 置き場の中の名前を求めるだけの純粋な計算(ディスクには触れない)。
+    /// bookIDはファイルのパスなので、そのままではファイル名にできない。ハッシュ化して使う(直下に置く)。
     private nonisolated static func entryName(forBookID bookID: String) -> String {
-        let digest = SHA256.hash(data: Data(bookID.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined() + ".json"
+        DiskCacheBudget.entryName(hashing: bookID, extension: "json", sharded: false)
     }
 
     /// 書き込み。**親のフォルダは作らない**(外から消されたら作り直さない ―― 以前の書き方のまま。表 4「書き込みの前のフォルダ作り」)。
@@ -279,8 +273,8 @@ actor BookPageListCache {
         // 1冊あたり数十KB程度と小さいが、二度と開かない本のぶんが際限なく積もらないようにしておく。
         // 判定はhasTrimmedと帳簿の読み書きを伴うのでactor上で行い、実際の走査はその外で行う(走査中に他のページ一覧の
         // 読み出しを待たせないため)。直下だけを見る。
-        guard await claimTrim(afterWriting: written) else { return }
-        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: Self.maxTotalBytes, recursive: false, using: access) }
+        guard let limit = await claimTrim(afterWriting: written) else { return }
+        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, recursive: false, using: access) }
     }
 
     /// 書いたバイト数を返す(同じ中身で書かなかったら 0)。
@@ -394,13 +388,8 @@ actor BookPageListCache {
         }
     }
 
-    /// 起動後まだ容量点検を行っていないか、前回から上限の 1 割を書き足していれば、行う権利を1つだけ取得する。
-    private func claimTrim(afterWriting bytes: Int) -> Bool {
-        bytesWrittenSinceTrim += bytes
-        guard !hasTrimmed || bytesWrittenSinceTrim >= Self.maxTotalBytes / 10 else { return false }
-        hasTrimmed = true
-        bytesWrittenSinceTrim = 0
-        return true
+    private func claimTrim(afterWriting bytes: Int) -> Int? {
+        budget.claimTrim(afterWriting: bytes)
     }
 
     /// いまディスク上で占めている合計バイト数(環境設定「キャッシュ」の表示用。直下だけ)。
@@ -427,7 +416,6 @@ actor BookPageListCache {
             folder.removeAll(using: access)
             try? folder.create(using: access)
         }
-        hasTrimmed = false
-        bytesWrittenSinceTrim = 0
+        budget.didRemoveAll()
     }
 }

@@ -34,11 +34,9 @@ struct HistoryCleanupWindow: View {
     /// 「本ごとの保存データの削除」とまったく同じ作りにしてある(ユーザー指摘: 似た構成の
     /// ウインドウで、片方だけ列幅を変えられない・幅が中身に合わないのはUXとしてだめ)。
     @State private var columnCustomization = TableColumnCustomization<RecentFilesStore.Entry>()
-    @State private var pathColumnWidth: CGFloat = HistoryCleanupWindow.pathColumnMin
+    @State private var pathColumnWidth: CGFloat = ExportColumnWidthEstimator.pathColumnMin
     @State private var didAutoSizeColumns = false
 
-    private static let pathColumnMin: CGFloat = 220
-    private static let pathColumnMax: CGFloat = 620
 
     @State private var searchText = ""
     /// チェックの付いている項目(RecentFilesStore.Entry.id、すなわちパス)。
@@ -71,8 +69,7 @@ struct HistoryCleanupWindow: View {
 
     /// 一覧に出ている項目がすべて選ばれているか(ツールバーの「すべて選択」の状態)。
     private var isEveryShownEntrySelected: Bool {
-        let shown = shownEntries
-        return !shown.isEmpty && shown.allSatisfy { selectedPaths.contains($0.id) }
+        selectedPaths.containsEvery(of: shownEntries.map(\.id))
     }
 
     /// `.searchable`はナビゲーションコンテナの中でだけツールバーへ載るため、Tableを
@@ -147,14 +144,7 @@ struct HistoryCleanupWindow: View {
             // 対象は今一覧に出ている項目だけで、検索で隠れている項目の選択には触れない。
             Toggle(isOn: Binding(
                 get: { isEveryShownEntrySelected },
-                set: { isSelected in
-                    let shown = shownEntries.map(\.id)
-                    if isSelected {
-                        selectedPaths.formUnion(shown)
-                    } else {
-                        selectedPaths.subtract(shown)
-                    }
-                }
+                set: { selectedPaths.setSelected(shownEntries.map(\.id), $0) }
             )) {
                 Label("Select All", systemImage: "checkmark.rectangle.stack")
             }
@@ -208,7 +198,7 @@ struct HistoryCleanupWindow: View {
                     FormatBadgeView(bookID: entry.path)
                 }
             }
-            .width(min: Self.pathColumnMin, ideal: pathColumnWidth)
+            .width(min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
             .customizationID("path")
             .disabledCustomizationBehavior([.reorder, .visibility])
 
@@ -234,12 +224,7 @@ struct HistoryCleanupWindow: View {
     /// パス列の幅を、実際に並ぶパスの長さから決める(LibraryCleanupWindowと同じ部品・同じ値)。
     private func autoSizeColumnsIfNeeded() {
         guard !didAutoSizeColumns, !recentFiles.entries.isEmpty else { return }
-        pathColumnWidth = ExportColumnWidthEstimator.idealWidth(
-            for: recentFiles.entries.map(\.path),
-            minWidth: Self.pathColumnMin,
-            maxWidth: Self.pathColumnMax,
-            extraChrome: 44 // 形式バッジ＋フォルダ/ファイルのアイコンぶんの余白
-        )
+        pathColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: recentFiles.entries.map(\.path))
         didAutoSizeColumns = true
     }
 

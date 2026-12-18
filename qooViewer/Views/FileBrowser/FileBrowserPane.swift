@@ -95,18 +95,7 @@ struct FileBrowserPane: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     // 操作の結果の知らせ(「コレクションに登録」。FileBrowserState.showToast)。一覧の下に浮かべ、
                     // クリックは一覧へ通す。見た目はビューアのトーストと共通(OverlayToast。文字の輪郭もそちらで掛ける)。
-                    .overlay(alignment: .bottom) {
-                        ZStack {
-                            if let message = state.toastMessage {
-                                OverlayToast(message: message)
-                                    .padding(.horizontal, 16)
-                                    .padding(.bottom, 20)
-                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                            }
-                        }
-                        .allowsHitTesting(false)
-                        .animation(.easeInOut(duration: 0.2), value: state.toastMessage)
-                    }
+                    .toastOverlay(state.toast)
                 FileBrowserProgressBar(operations: state.operations)
                 Divider()
                 FileBrowserPathBar(
@@ -260,7 +249,7 @@ struct FileBrowserPane: View {
                 ForEach(FileBrowserViewMode.allCases, id: \.self) { mode in
                     FileBrowserViewModeButton(mode: mode, selection: $state.viewMode)
                 }
-                FileBrowserSortMenu(key: $state.sortKey, direction: $state.sortDirection)
+                FolderSortMenu(key: $state.sortKey, direction: $state.sortDirection)
                 // いちばん右はインスペクタ(右ペイン)の出し入れ(2026-12-05 から、どの画面でも操作列の右端。それまでは帯の右端)。
                 HomeInspectorToggleButton(state: home)
             }
@@ -431,41 +420,3 @@ struct PanelViewModeButton: View {
     }
 }
 
-/// 並べ替えメニュー。サイドパネルの並べ替え(SidePanelSortMenu)と同じ作り・同じ決まり事。
-private struct FileBrowserSortMenu: View {
-    @Binding var key: FolderBrowserSortKey
-    @Binding var direction: FolderBrowserSortDirection
-
-    var body: some View {
-        Menu {
-            Picker(selection: $key) {
-                ForEach(FolderBrowserSortKey.allCases) { key in
-                    Text(key.titleKey).tag(key)
-                }
-            } label: {
-                EmptyView()
-            }
-            .pickerStyle(.inline)
-
-            Divider()
-
-            Picker(selection: $direction) {
-                ForEach(FolderBrowserSortDirection.allCases) { direction in
-                    Text(direction.titleKey).tag(direction)
-                }
-            } label: {
-                EmptyView()
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .panelIconButtonLabel()
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        // 以下2つはSidePanelSortMenuで実測済みの決まり事(あちらのコメント参照)。
-        .fixedSize()
-        .panelOutlinedContent()
-        .help("Sort By")
-    }
-}

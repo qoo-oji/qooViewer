@@ -138,27 +138,7 @@ struct CollectionSidebar: View {
                     .dimsInInactiveWindow(unless: dropTargetCollectionID != nil || isCreationDropTargeted)
             }
         }
-        // 名前を変えるシートは、相手を引ける間だけ出す(CollectionGridView と同じ。監査 H-3)。
-        .sheet(
-            isPresented: Binding(
-                get: { renamingCollection != nil },
-                set: { if !$0 { renamingCollectionID = nil } }
-            )
-        ) {
-            if let collection = renamingCollection {
-                CollectionNameSheet(
-                    kind: .renameCollection,
-                    initialName: collection.name,
-                    isDuplicate: { name in
-                        collectionStore.hasCollectionNamed(name, in: library, excluding: collection)
-                    },
-                    onCommit: { name, _ in collectionStore.rename(collection, to: name) }
-                )
-            }
-        }
-        .onChange(of: renamingCollectionID != nil && renamingCollection == nil) { _, isStale in
-            if isStale { renamingCollectionID = nil }
-        }
+        .collectionRenameSheet(renamingID: $renamingCollectionID, in: library, collectionStore: collectionStore)
         // 行の右クリックの「削除…」の確認(文言は中央の札の「削除…」と同じ。CollectionGridView)。
         .alert(
             "Delete the collection “\(deletingCollection?.name ?? "")”?",
@@ -232,13 +212,6 @@ struct CollectionSidebar: View {
                     .allowsHitTesting(false)
             }
         }
-    }
-
-    private var renamingCollection: CollectionRow? {
-        guard let collection = renamingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.libraryID == library.id
-        else { return nil }
-        return collection
     }
 
     // MARK: - コレクショングループ
@@ -637,12 +610,8 @@ struct CollectionSidebar: View {
             // フォルダと同期しているコレクションには手で足せない(CollectionRow.isSynced)。
             .disabled(!allowsEditing || collection.isSynced)
             Divider()
-            if allowsEditing {
-                moveMenu(for: collection)
-            } else if collectionStore.libraries.count > 1 {
-                // `.contextMenu` の中の `Menu` には `.disabled` が効かないので、押せない `Button` で描く
-                // (FileBrowserDisabledSubmenu の型コメント)。
-                FileBrowserDisabledSubmenu(title: String(localized: "Move to Collection Group", language: locale))
+            CollectionMoveMenu(targets: [collection], library: library, allowsEditing: allowsEditing) {
+                state.collectionsMovedAway($0)
             }
             Divider()
             Button("Rename…") { renamingCollectionID = collection.id }
@@ -700,32 +669,6 @@ struct CollectionSidebar: View {
         .buttonStyle(.plain)
         // グループのボタンと左右の端を揃える(2026-12-05、利用者の指摘。幅・角の丸み・中の文字の位置も同じ)。
         .padding(.horizontal, Self.groupPadding)
-    }
-
-    /// 別のコレクショングループへ移す(中央の札の右クリックと同じ。CollectionGridView.moveMenu)。グループが 1 つなら項目ごと
-    /// 出さない。移す先に同じ名前のコレクションがあるグループは選べないようにし、理由を名前に添える(CollectionStore.canMove)。
-    @ViewBuilder
-    private func moveMenu(for collection: CollectionRow) -> some View {
-        let others = collectionStore.libraries.filter { $0.id != library.id }
-        if !others.isEmpty {
-            Menu("Move to Collection Group") {
-                ForEach(others, id: \.id) { target in
-                    let canMove = collectionStore.canMove(collection, to: target)
-                    Button {
-                        guard collectionStore.move([collection], to: target) else { return }
-                        // 移したものは今見えていないので選択から外し、開いていたなら一覧へ戻る(WelcomeLibraryState.collectionsMovedAway)。
-                        state.collectionsMovedAway([collection.id])
-                    } label: {
-                        if canMove {
-                            Text(target.displayName(language: locale))
-                        } else {
-                            Text("\(target.displayName(language: locale)) (name already used)")
-                        }
-                    }
-                    .disabled(!canMove)
-                }
-            }
-        }
     }
 
     /// 削除の確認の相手。このグループにあるものだけ(確認の間に別のウインドウが消した・移したら nil ―― 確認を下ろす)。

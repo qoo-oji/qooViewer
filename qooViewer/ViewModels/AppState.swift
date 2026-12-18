@@ -1184,21 +1184,7 @@ final class AppState: ObservableObject {
     /// NSOpenPanelでフォルダ、またはzip/rar/7z/pdfファイルを選ばせる
     func openWithPanel() {
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        // 画像は複数選択して1冊としてまとめて開ける(ユーザー要望)。画像以外を複数選んだ場合は
-        // 従来どおり先頭の1つだけを開く(判定はBookOpenRequestに集約)。
-        panel.allowsMultipleSelection = true
-        panel.prompt = String(localized: "Open", language: locale)
-        panel.message = String(
-            // 画像ファイルも開けるようになったため文面を更新。画像は複数選択して1冊にまとめられる
-            // (BookOpenRequest.init(openingCandidates:)参照)。
-            localized: "Choose a book to open. Selecting several images opens them as one book.",
-            // `locale:` は書式だけを替え、訳文は OS の言語のものになる(CLAUDE.md「Localization」)。表示言語で引くのは `language:`
-            // (2026-10-11 の規約監査で直した)。
-            language: locale
-        )
+        let panel = BookOpenPanel.make(locale: locale)
         // このウインドウのシート(2026-09-27。WindowSheet)。以前はアプリモーダルで、選ぶ間ほかのウインドウも止まっていた。
         WindowSheet.beginChoosing(panel, for: hostWindow) { [weak self] urls in
             guard let urls else { return }

@@ -102,7 +102,7 @@ actor CollectionCoverStore {
     /// - Parameter revision: 絵の差し替え回数(CollectionStore.coverRevision(for:))。
     @concurrent nonisolated func cachedImage(for itemID: UUID, revision: Int, maxPixelSize: CGFloat) async -> CGImage? {
         let key = Self.memoryKey(for: itemID, revision: revision, maxPixelSize: maxPixelSize)
-        if let cached = memoryCache.image(forKey: key) { return cached }
+        if let cached = memoryCache.object(forKey: key) { return cached }
         guard let image = await image(for: itemID, maxPixelSize: maxPixelSize) else { return nil }
         memoryCache.store(image, forKey: key)
         return image
@@ -115,7 +115,7 @@ actor CollectionCoverStore {
     /// 戻るたびに表紙が一斉に「空 → 絵」と点滅していた。セルの body がこれで最初のフレームから絵を描く(棚の札の
     /// `CollectionTile.sheetImage(forKey:request:)` と同じ手)。ロック 1 回の辞書引きなのでメインから呼んでよい。
     nonisolated func memoryCachedImage(for itemID: UUID, revision: Int, maxPixelSize: CGFloat) -> CGImage? {
-        memoryCache.image(forKey: Self.memoryKey(for: itemID, revision: revision, maxPixelSize: maxPixelSize))
+        memoryCache.object(forKey: Self.memoryKey(for: itemID, revision: revision, maxPixelSize: maxPixelSize))
     }
 
     /// カバーを保存する。呼び出し側(CollectionCoverExtractor)は失敗を
@@ -175,14 +175,8 @@ actor CollectionCoverStore {
     func sweepOrphans(keeping itemIDs: Set<UUID>) async {
         let folder = folder
         await FileSystem.run(urgency: .soon) { access in
-            for entry in folder.entries(using: access) where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
-                let base = (entry.name as NSString).deletingPathExtension
-                // UUIDとして読めないファイルは、このアプリが書いたものではないので触らない。
-                guard let id = UUID(uuidString: base) else { continue }
-                if !itemIDs.contains(id) {
-                    folder.remove(entry.name, using: access)
-                }
-            }
+            // 名前は "<itemID>.jpg"。
+            folder.removeOrphans(withExtension: "jpg", keeping: itemIDs, owner: { UUID(uuidString: $0) }, using: access)
         }
     }
 }

@@ -37,16 +37,16 @@ struct ImageExporterTests {
 
     @Test("フォルダ・書庫のページは元の拡張子を小文字で使う")
     func theExtensionFollowsTheOriginalFile() {
-        #expect(ImageExporter.fileExtension(for: filePage("/books/vol1/001.PNG")) == "png")
-        #expect(ImageExporter.fileExtension(for: filePage("/books/vol1/001.jpeg")) == "jpeg")
-        #expect(ImageExporter.fileExtension(for: archivePage("ch01/002.WebP")) == "webp")
+        #expect(PageFileName.fileExtension(for: filePage("/books/vol1/001.PNG")) == "png")
+        #expect(PageFileName.fileExtension(for: filePage("/books/vol1/001.jpeg")) == "jpeg")
+        #expect(PageFileName.fileExtension(for: archivePage("ch01/002.WebP")) == "webp")
     }
 
     @Test("拡張子が無ければ jpg、PDF のページも jpg(元の形式が無いため)")
     func theFallbackExtensionIsJpeg() {
-        #expect(ImageExporter.fileExtension(for: filePage("/books/vol1/001")) == "jpg")
-        #expect(ImageExporter.fileExtension(for: archivePage("ch01/002")) == "jpg")
-        #expect(ImageExporter.fileExtension(for: pdfPage(0)) == "jpg")
+        #expect(PageFileName.fileExtension(for: filePage("/books/vol1/001")) == "jpg")
+        #expect(PageFileName.fileExtension(for: archivePage("ch01/002")) == "jpg")
+        #expect(PageFileName.fileExtension(for: pdfPage(0)) == "jpg")
     }
 
     @Test("結合後の形式は「読み順で先のページ」に合わせる")

@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -122,9 +121,8 @@ nonisolated struct CollectionTileImageRequest: Sendable, Equatable {
             text += "|\(cell.itemID.uuidString):\(cell.anchor.rawValue):"
             text += String(format: "%.4f", cell.coverAspect)
         }
-        let digest = SHA256.hash(data: Data(text.utf8))
         // 32文字(128bit)あれば衝突は考えなくてよく、ファイル名も短く保てる。
-        self.signature = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        self.signature = SHA256Hex.of(text, prefixBytes: 16)
     }
 }
 
@@ -240,13 +238,13 @@ actor CollectionTileImageStore {
     /// メモリにあるぶんだけを**同期で**返す。グリッドが作り直された直後の最初のフレームで、
     /// `.task`の到着を待たずに描くために使う(CollectionTileImageCacheの型コメント参照)。
     nonisolated func cachedImage(forKey key: String) -> CGImage? {
-        memoryCache.image(forKey: key)
+        memoryCache.object(forKey: key)
     }
 
     /// 同じ絵の、**大きさを問わない**復号済みの1枚(メモリにあるぶんだけ、同期で)。
-    /// ちょうどの大きさが届くまでのつなぎに使う(CollectionTileImageCache.mostRecentImageのコメント)。
+    /// ちょうどの大きさが届くまでのつなぎに使う(MemoryLRUCache.mostRecentのコメント)。
     nonisolated func cachedImage(anySizeFor request: CollectionTileImageRequest) -> CGImage? {
-        memoryCache.mostRecentImage(withPrefix: Self.sheetKeyPrefix(request))
+        memoryCache.mostRecent(withPrefix: Self.sheetKeyPrefix(request))
     }
 
     /// 焼いた絵を返す。まだ無ければ焼いてから返す。焼けなければnil(表示側はカバーを
@@ -255,7 +253,7 @@ actor CollectionTileImageStore {
     /// - Parameter pixelSize: 復号する最大辺。呼び出し側が表示サイズから量子化して渡す。
     func image(for request: CollectionTileImageRequest, pixelSize: Int) async -> CGImage? {
         let key = Self.cacheKey(request, pixelSize: pixelSize)
-        if let hit = memoryCache.image(forKey: key) { return hit }
+        if let hit = memoryCache.object(forKey: key) { return hit }
         guard let folder else { return nil }
         let name = Self.entryName(for: request)
 
@@ -431,18 +429,11 @@ actor CollectionTileImageStore {
     /// 同じ役目)。同じ通りがけに容量の刈り込みも済ませる。
     @concurrent nonisolated func sweepOrphans(keeping collectionIDs: Set<UUID>) async {
         guard let folder else { return }
-        let keep = Set(collectionIDs.map { $0.uuidString })
         await FileSystem.run(urgency: .soon) { access in
-            for entry in folder.entries(using: access) where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
-                let base = (entry.name as NSString).deletingPathExtension
-                // "<collectionID>-<署名>"。このアプリが書いたものでなければ触らない。
-                guard let separator = base.lastIndex(of: "-"),
-                      UUID(uuidString: String(base[base.startIndex..<separator])) != nil
-                else { continue }
-                if !keep.contains(String(base[base.startIndex..<separator])) {
-                    folder.remove(entry.name, using: access)
-                }
-            }
+            // 名前は "<collectionID>-<署名>.jpg"。
+            folder.removeOrphans(withExtension: "jpg", keeping: collectionIDs, owner: { base in
+                base.lastIndex(of: "-").flatMap { UUID(uuidString: String(base[..<$0])) }
+            }, using: access)
             folder.trim(toFit: Self.maxTotalBytes, using: access)
         }
     }

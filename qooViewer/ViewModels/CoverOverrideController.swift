@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import Combine
 import Foundation
 import SwiftUI
@@ -507,6 +508,24 @@ final class CoverOverrideController: ObservableObject {
         }
         resolvedCoverNames[bookID] = coverName
         noteCoverDidChange()
+    }
+
+    /// 表紙にする画像ファイルを選ばせて、選ばれたら表紙にする(ホームのインスペクタ・表紙の編集・書き出しの表紙の欄。2026-12-18 に
+    /// 3 つの写しをまとめた。docs/plans/duplicate-implementations-audit-2026-12-18.md の B26)。
+    /// - Parameter onChosen: 選ばれたとき(表紙にする前)に呼ぶ(書き出しの欄がシートを閉じる)。
+    func chooseCoverFile(forBookID bookID: String, locale: Locale, onChosen: (() -> Void)? = nil) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.message = String(localized: "Choose an image to use as the cover.", language: locale)
+        panel.prompt = String(localized: "Choose", language: locale)
+        WindowSheet.beginChoosing(panel) { [weak self] urls in
+            guard let self, let url = urls?.first else { return }
+            Task { await self.setCoverFile(forBookID: bookID, fileURL: url) }
+            onChosen?()
+        }
     }
 
     /// 本に含まれない画像ファイルを指定する。行き先で扱いが違う:

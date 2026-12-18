@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// ファイルブラウザの絵の鍵(改善要望7 段階 7a)。**`<ボリューム>-<inode>-<更新日時>-<サイズ>`**(検討メモ §6.3)。
@@ -45,8 +44,7 @@ nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
     var fileName: String {
         var text = "\(Self.generation)|\(volume)|\(inode)|\(modified)|\(size)"
         if let variant { text += "|\(variant)" }
-        let digest = SHA256.hash(data: Data(text.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined() + ".jpg"
+        return DiskCacheBudget.entryName(hashing: text, extension: "jpg", sharded: false)
     }
 }
 
@@ -66,17 +64,10 @@ actor FileBrowserThumbnailDiskCache {
     static let maxPixelSize: CGFloat = 512
     static let jpegQuality: CGFloat = 0.8
 
-    struct Configuration: Sendable, Equatable {
-        var isEnabled: Bool
-        var maxTotalBytes: Int
-    }
+    typealias Configuration = DiskCacheBudget.Configuration
 
-    /// configure が届くまでは無効(起動直後、設定を読む前に書き始めない。ThumbnailDiskCache と同じ)。
-    private var configuration = Configuration(isEnabled: false, maxTotalBytes: 200 * 1024 * 1024)
-    private var hasConfigured = false
-    private var lastConfigurationGeneration: UInt64 = 0
-    private var hasTrimmed = false
-    private var bytesWrittenSinceTrim = 0
+    /// 設定と刈り込みの帳簿。configure が届くまでは無効(起動直後、設定を読む前に書き始めない)。
+    private var budget = DiskCacheBudget(.init(isEnabled: false, maxTotalBytes: 200 * 1024 * 1024))
 
     /// 置き場(文書の窓口。段 10)。`nil` なら常にミスする。
     nonisolated let folder: DocumentFolder?
@@ -88,8 +79,7 @@ actor FileBrowserThumbnailDiskCache {
     /// 置き場を指定して作る。**テストのための口**(実物のキャッシュに書かない)。`isEnabled` の既定は有効。
     init(folder: DocumentFolder?, configuration: Configuration = Configuration(isEnabled: true, maxTotalBytes: 200 * 1024 * 1024)) {
         self.folder = folder
-        self.configuration = configuration
-        hasConfigured = true
+        budget = DiskCacheBudget(configuration, configured: true)
     }
 
     /// 置き場の中の名前(先頭 2 文字の下の段)。
@@ -141,7 +131,7 @@ actor FileBrowserThumbnailDiskCache {
         await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, using: access) }
     }
 
-    var isEnabled: Bool { configuration.isEnabled }
+    var isEnabled: Bool { budget.isEnabled }
 
     /// 先に作っておく役(FileBrowserVideoThumbnailWarmer)が、1 回の掃引で書いてよいバイト数。**上限の半分から、いまの使用量を引いた残り**
     /// (2026-09-14 の 2 回目の監査 22)。以前の先読み役は上限を知らずに書き続け、上限を超える量の動画がよく使う項目にあると、刈り込みが
@@ -149,7 +139,7 @@ actor FileBrowserThumbnailDiskCache {
     /// 使用量はディスクを数える(掃引の始めに 1 回だけ呼ぶ)。
     @concurrent nonisolated func bytesAvailableForWarming() async -> Int {
         guard let folder else { return 0 }
-        let limit = await configuration.maxTotalBytes
+        let limit = await budget.configuration.maxTotalBytes
         return max(0, limit / 2 - (await FileSystem.run(urgency: .soon) { access in folder.totalBytes(using: access) }))
     }
 
@@ -158,36 +148,18 @@ actor FileBrowserThumbnailDiskCache {
     /// OFF になったらその場で消し、有効化・上限を下げたときは書き込みを待たずに刈り込む。起動後の最初の 1 回は
     /// 値が変わっていなくても後始末を走らせる。古い世代の呼び出しは捨てる(ThumbnailDiskCache.configure と同じ)。
     func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) {
-        guard generation > lastConfigurationGeneration else { return }
-        lastConfigurationGeneration = generation
-        let previous = configuration
-        let isFirst = !hasConfigured
-        hasConfigured = true
-        configuration = Configuration(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes)
-        guard let folder, isFirst || previous != configuration else { return }
-        guard isEnabled else {
-            hasTrimmed = false
-            bytesWrittenSinceTrim = 0
-            // 消す・刈り込むのは FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-            Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
-            return
-        }
-        guard isFirst || !previous.isEnabled || maxTotalBytes < previous.maxTotalBytes else { return }
-        hasTrimmed = true
-        bytesWrittenSinceTrim = 0
-        Task {
-            await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: maxTotalBytes, using: access) }
+        let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation)
+        guard let folder else { return }
+        // 消す・刈り込むのは FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」)。
+        switch followUp {
+        case .nothing: return
+        case .removeAll: Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
+        case .trim(let limit): Task { await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, using: access) } }
         }
     }
 
     private func claimTrim(afterWriting bytes: Int) -> Int? {
-        guard configuration.isEnabled else { return nil }
-        bytesWrittenSinceTrim += bytes
-        guard !hasTrimmed || bytesWrittenSinceTrim >= ThumbnailDiskCache.trimThreshold(for: configuration.maxTotalBytes)
-        else { return nil }
-        hasTrimmed = true
-        bytesWrittenSinceTrim = 0
-        return configuration.maxTotalBytes
+        budget.claimTrim(afterWriting: bytes)
     }
 
     // MARK: - 使用量と削除(環境設定「キャッシュ」)
@@ -202,7 +174,6 @@ actor FileBrowserThumbnailDiskCache {
     func removeAll() async {
         guard let folder else { return }
         await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
-        hasTrimmed = false
-        bytesWrittenSinceTrim = 0
+        budget.didRemoveAll()
     }
 }

@@ -416,7 +416,7 @@ nonisolated enum CoverImageResolver {
     }
 
     /// 比(幅 ÷ 高さ)`aspect`の長方形を、縦横比を保ったまま`box`に収めた大きさ(`CoverFit.pad`の絵の大きさ)。
-    /// 比が分からない(0以下)ときは`box`そのもの。
+    /// 比が分からない(0以下)ときは`box`そのもの。スマートライブラリの表紙の枠もこれを使う(2026-12-18 に写しをまとめた。B28)。
     static func fittedSize(aspect: CGFloat, in box: CGSize) -> CGSize {
         guard aspect > 0, box.width > 0, box.height > 0 else { return box }
         if aspect > box.width / box.height {

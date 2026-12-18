@@ -149,7 +149,7 @@ struct ClassicWelcomeView: View {
 /// ウェルカム画面の「最近開いたファイル」の1件分の項目。
 ///
 /// privateでないのは、列幅の計算(WelcomeQuickOpenWidth.resolved)をテストから呼ぶため
-/// (ThumbnailDiskCache.trimThresholdと同じ理由)。使うのはこのファイルの中だけ。
+/// (DiskCacheBudget.trimThresholdと同じ理由)。使うのはこのファイルの中だけ。
 struct WelcomeQuickOpenItem: Identifiable {
     let id: String
     let title: String

@@ -178,7 +178,7 @@ extension View {
     ///     **閉包ではなく値で渡す** ―― モニタは最初に現れたときの1回だけ取り付けるので、閉包にすると
     ///     グリッドの大きさや設定が変わっても古い値のままになる。また、閉包が`View`の値(= その先の
     ///     `SwiftData`のモデルや状態)を捕まえると、モニタの取り外しに一度でも失敗しただけで
-    ///     プロセスの生存期間ずっと解放されない(`ThumbnailGridView.makeGridEventMonitor`のコメント)。
+    ///     プロセスの生存期間ずっと解放されない(`ThumbnailGridView.installGridEventMonitor`のコメント)。
     ///     値なら、`body`が組み直されるたびに小さな箱へ入れ直すだけで済む。
     func homeGridWheelScroll(scrollBox: ScrollGeometryBox, distancePerNotch: CGFloat) -> some View {
         modifier(HomeGridWheelScroll(scrollBox: scrollBox, distancePerNotch: distancePerNotch))
@@ -208,22 +208,14 @@ private struct HomeGridWheelScroll: ViewModifier {
 private final class WheelMonitor {
     /// ホイール1ノッチで動かす距離(pt)。モディファイアの`body`が毎回入れ直す。
     var distance: CGFloat = 0
-    /// deinitから外すためにnonisolated(unsafe)。触るのはメインスレッドだけ。
-    nonisolated(unsafe) private var token: Any?
+    private let monitor = EventMonitor()
 
     func install(scrollBox: ScrollGeometryBox) {
-        guard token == nil else { return }
-        token = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak scrollBox] event in
+        monitor.install(matching: .scrollWheel) { [weak self, weak scrollBox] event in
             // トラックパッドの細かい出来事や横のホイールは、ヒットテストの前に素通しする(アプリ中のスクロールの出来事ごとに
             // hitTest を走らせない。2026-09-23 の 3 回目の監査の低)。
             guard let self, self.distance > 0, HomeWheelScroll.isWheelOriginated(event), event.deltaY != 0, event.deltaX == 0,
-                  let scrollView = scrollBox?.scrollView,
-                  let window = scrollView.window, event.window === window,
-                  let contentView = window.contentView,
-                  // 矩形の内外ではなくヒットテストで見る(上に重なっているものを横取りしない。
-                  // ThumbnailGridView.makeGridEventMonitorのコメント)。
-                  let hitView = contentView.hitTest(event.locationInWindow),
-                  hitView.isDescendant(of: scrollView)
+                  let scrollView = scrollBox?.scrollView, EventMonitor.isEvent(event, over: scrollView)
             else { return event }
             // 自前で動かしたらイベントは流さない(流すとAppKitの標準の処理と二重になり、
             // 設定した量の何倍も動く)。
@@ -232,14 +224,7 @@ private final class WheelMonitor {
     }
 
     func remove() {
-        guard let token else { return }
-        NSEvent.removeMonitor(token)
-        self.token = nil
-    }
-
-    // `.onDisappear`はウインドウを閉じたときに必ず来るとは限らない(WelcomeGridPinchと同じ)。
-    deinit {
-        if let token { NSEvent.removeMonitor(token) }
+        monitor.remove()
     }
 }
 

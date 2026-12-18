@@ -72,7 +72,7 @@ struct CollectionGridView: View {
     /// 右クリックの相手の枠(HomeContextMenuTargetBorder)。
     @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
     /// 頭文字で選ぶ(type-select)の入力の控え。
-    @State private var typeSelect = HomeTypeSelect()
+    @State private var typeSelect = TypeSelect()
 
     /// 検索欄の文字列を照合できる形にしたもの。空欄ならnil(絞り込まない)。
     private var searchQuery: LibrarySearchQuery? {
@@ -134,25 +134,7 @@ struct CollectionGridView: View {
         .onChange(of: collections.map(\.id), initial: true) { _, order in
             state.showCollections(order)
         }
-        // 名前を変えるシートは、相手を解決できる間だけ出す(監査 H-3。以前は id の有無だけで出し、別のウインドウが消した・
-        // 選択に残った消えた棚だと、中身の無いシートが出た)。解決できなくなったら id も捨てる。
-        .sheet(
-            isPresented: Binding(
-                get: { renamingCollection != nil },
-                set: { if !$0 { renamingCollectionID = nil } }
-            )
-        ) {
-            if let collection = renamingCollection {
-                CollectionNameSheet(
-                    kind: .renameCollection,
-                    initialName: collection.name,
-                    isDuplicate: { name in
-                        collectionStore.hasCollectionNamed(name, in: library, excluding: collection)
-                    },
-                    onCommit: { name, _ in collectionStore.rename(collection, to: name) }
-                )
-            }
-        }
+        .collectionRenameSheet(renamingID: $renamingCollectionID, in: library, collectionStore: collectionStore)
         .alert(
             deletionTitle,
             isPresented: Binding(
@@ -164,9 +146,6 @@ struct CollectionGridView: View {
             Button("Delete", role: .destructive) { confirmDeletion() }
         } message: {
             Text("Book files aren’t deleted.")
-        }
-        .onChange(of: renamingCollectionID != nil && renamingCollection == nil) { _, isStale in
-            if isStale { renamingCollectionID = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in
             layoutRevision &+= 1
@@ -214,13 +193,6 @@ struct CollectionGridView: View {
     }
 
     /// 名前を変えるシートの相手。この一覧のライブラリにある棚だけ(別のウインドウが消した・移したら nil ―― シートを閉じる)。
-    private var renamingCollection: CollectionRow? {
-        guard let collection = renamingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.libraryID == library.id
-        else { return nil }
-        return collection
-    }
-
     private func confirmDeletion() {
         // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。**いま一覧に出ているものだけ**
         // (確認の間に別のウインドウが別のライブラリへ移した棚を、見えないまま消さない。監査 H-1)。
@@ -374,78 +346,43 @@ struct CollectionGridView: View {
     /// 札のクリック。ふつうは選び、ダブルクリックで中へ入る(環境設定「クリック 1 回で開く」なら 1 回で入る)。
     private func clicked(_ collection: CollectionRow) {
         isGridFocused = true
-        switch HomeGridInteraction.currentClickAction(opensWithSingleClick: preferences.homeOpensWithSingleClick) {
-        case .open:
-            open(collection)
-        case .select(let click):
-            state.collectionSelection.click(collection.id, click, order: collections.map(\.id))
-        case .ignore:
-            break
-        }
+        HomeGridKeys.click(
+            collection.id, selection: &state.collectionSelection, order: collections.map(\.id),
+            opensWithSingleClick: preferences.homeOpensWithSingleClick, open: { open(collection) }
+        )
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        // Tab は左ペインの一覧へ焦点を移す(ファイルブラウザのツリー ⇄ 一覧と同じ。2026-12-05)。
-        // ⇧Tab は受けない(標準のキーの巡回へ渡す。Tab を全部ここで取ると、検索欄やインスペクタの欄へキーで行けなくなる ――
-        // 8 回目のコードレビュー)。
-        if press.key == .tab, press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) {
-            state.requestCollectionSidebarFocus()
-            return .handled
-        }
-        // Delete(⌫ / ⌦)は、選んでいるコレクションの削除(確認を出す。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
-        if press.key == .delete || press.key == .deleteForward,
-           press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) {
-            guard allowsEditing, !selectedShownCollectionIDs.isEmpty else {
-                UserFeedback.beep()
-                return .handled
-            }
-            deletingCollectionIDs = selectedShownCollectionIDs
-            return .handled
-        }
-        guard let command = HomeGridInteraction.keyCommand(
-            key: press.key, characters: press.characters, modifiers: press.modifiers
-        ) else { return .ignored }
-        let order = collections.map(\.id)
-        var target: UUID?
-        switch command {
-        case .open:
-            let selected = collections.filter { state.selectedCollectionIDs.contains($0.id) }
-            guard let only = selected.first else { return .handled }
-            // 複数を選んでいるときに 1 つだけ開くと、どれが開いたのか読めない(スマートライブラリと同じ)。
-            guard selected.count == 1 else {
-                UserFeedback.beep()
-                return .handled
-            }
-            open(only)
-            return .handled
-        case .leave:
+        let shown = collections
+        return HomeGridKeys.handle(
+            press,
+            selection: &state.collectionSelection,
+            order: shown.map(\.id),
+            names: { shown.map(\.name) },
+            typeSelect: &typeSelect,
+            layout: .init(columns: columnCount, marquee: marquee, padding: Self.gridPadding, spacing: Self.spacing),
+            focusSidebar: { state.requestCollectionSidebarFocus() },
+            // Delete は、選んでいるコレクションの削除(確認を出す。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
+            delete: {
+                guard allowsEditing, !selectedShownCollectionIDs.isEmpty else {
+                    UserFeedback.beep()
+                    return
+                }
+                deletingCollectionIDs = selectedShownCollectionIDs
+            },
+            open: { id in if let collection = shown.first(where: { $0.id == id }) { open(collection) } },
             // 一覧はいちばん外側(出る先が無い)。Esc は検索欄などへ渡す。
-            return .ignored
-        case .move(let direction, let extending):
-            target = state.collectionSelection.move(direction, extending: extending, order: order, columns: columnCount)
-        case .jump(let kind, let extending):
-            let step = HomeGridReveal.rowsPerPage(marquee: marquee, spacing: Self.spacing) * columnCount
-            target = state.collectionSelection.jump(kind.gridJump(step: step), extending: extending, order: order)
-        case .typeSelect(let characters):
-            let current = state.collectionSelection.cursor.flatMap { order.firstIndex(of: $0) }
-            if let index = typeSelect.match(characters, names: collections.map(\.name), current: current) {
-                state.collectionSelection.select(order[index])
-                target = order[index]
-            }
-        }
-        if let target, let index = order.firstIndex(of: target) {
-            HomeGridReveal.reveal(row: index / columnCount, marquee: marquee, padding: Self.gridPadding, spacing: Self.spacing)
-        }
-        return .handled
+            leave: nil
+        )
     }
 
     /// この札が右クリックの相手か(枠を描く)。右クリックした札が選択の中なら選んだ札の全部(contextTargets と同じ規則)。
     private func isContextTarget(_ collection: CollectionRow) -> Bool {
-        guard let highlighted = contextHighlight.highlightedRowID else { return false }
-        if highlighted == collection.id.uuidString { return true }
         let selection = state.selectedCollectionIDs
-        return selection.count > 1 && selection.contains(collection.id)
-            && selection.contains(where: { $0.uuidString == highlighted })
+        return ContextMenuTargets.isTarget(
+            collection.id.uuidString, highlighted: contextHighlight.highlightedRowID, selectionCount: selection.count,
+            isSelected: { id in selection.contains(where: { $0.uuidString == id }) }
+        )
     }
 
     @ViewBuilder
@@ -504,12 +441,11 @@ struct CollectionGridView: View {
                 // フォルダと同期しているコレクションには手で足せない(CollectionRow.isSynced)。
                 .disabled(!isSingle || !allowsEditing || collection.isSynced)
                 Divider()
-                if allowsEditing {
-                    moveMenu(for: targets)
-                } else if collectionStore.libraries.count > 1 {
-                    // `.contextMenu` の中の `Menu` には `.disabled` が効かないので、押せない `Button` で描く
-                    // (FileBrowserDisabledSubmenu の型コメント)。
-                    FileBrowserDisabledSubmenu(title: String(localized: "Move to Collection Group", language: locale))
+                // 移したものは今見えていないので選択から外す(見えていないものをゴミ箱が消さないための決まり)。
+                // 選択の外のタイルを右クリックして移したときは、関係ない選択を残す(2026-10-04 の監査 H-13。以前は
+                // 選択を丸ごと捨てていた。ホーム ▸ 別のライブラリへ移動と共通の WelcomeLibraryState.collectionsMovedAway)。
+                CollectionMoveMenu(targets: targets, library: library, allowsEditing: allowsEditing) {
+                    state.collectionsMovedAway($0)
                 }
                 Divider()
                 Button("Rename…") { renamingCollectionID = collection.id }
@@ -538,49 +474,11 @@ struct CollectionGridView: View {
     /// ものが食い違わない ―― 以前は右クリックの「削除」だけが常に1つきりで、3つ選んだ状態から
     /// 右クリックしても1つしか消えなかった。
     private func contextTargets(for collection: CollectionRow) -> [CollectionRow] {
-        guard state.selectedCollectionIDs.count > 1,
-              state.selectedCollectionIDs.contains(collection.id)
-        else { return [collection] }
-        return collections.filter { state.selectedCollectionIDs.contains($0.id) }
-    }
-
-    /// 選んだコレクションを別のライブラリへ移す(ユーザー要望 2026-09-09)。
-    ///
-    /// **まとめて動かせる操作**(ユーザー指摘 2026-09-09)。複数選んで右クリックしたら、選んだ
-    /// ぶんが1回で移る ―― 棚をライブラリ間で整理するのに、1つずつ動かさせる理由が無い。
-    ///
-    /// ライブラリが1つしか無いときは項目ごと出さない ―― 行き先が存在しないメニューを開けても
-    /// 意味が無い(「項目が空のcontextMenuは付けない」と同じ判断)。
-    ///
-    /// 移す先に同じ名前のコレクションがあるときは**選べないようにし、理由を名前に添える**。
-    /// 押しても何も起きない項目にするより、なぜ選べないかがその場で分かるほうがよい
-    /// (CollectionStore.canMove参照)。まとめて動かすときは**1つでも名前が衝突したらその
-    /// 行き先ごと選べない** ―― 選んだうちのどれが動いてどれが残ったのかが読めない状態を作らない
-    /// ため(CollectionStore.move(_ collections:to:)参照)。
-    @ViewBuilder
-    private func moveMenu(for targets: [CollectionRow]) -> some View {
-        let others = collectionStore.libraries.filter { $0.id != library.id }
-        if !others.isEmpty {
-            Menu("Move to Collection Group") {
-                ForEach(others, id: \.id) { target in
-                    let canMove = targets.allSatisfy { collectionStore.canMove($0, to: target) }
-                    Button {
-                        guard collectionStore.move(targets, to: target) else { return }
-                        // 移したものは今見えていないので選択から外す(見えていないものをゴミ箱が消さないための決まり)。
-                        // 選択の外のタイルを右クリックして移したときは、関係ない選択を残す(2026-10-04 の監査 H-13。以前は
-                        // 選択を丸ごと捨てていた。ホーム ▸ 別のライブラリへ移動と共通の WelcomeLibraryState.collectionsMovedAway)。
-                        state.collectionsMovedAway(Set(targets.map(\.id)))
-                    } label: {
-                        if canMove {
-                            Text(target.displayName(language: locale))
-                        } else {
-                            Text("\(target.displayName(language: locale)) (name already used)")
-                        }
-                    }
-                    .disabled(!canMove)
-                }
-            }
-        }
+        let selection = state.selectedCollectionIDs
+        return ContextMenuTargets.targets(
+            clicked: collection, selectionCount: selection.count, isSelected: { selection.contains($0.id) },
+            selected: { collections.filter { selection.contains($0.id) } }
+        )
     }
 
     /// このカバーで残す位置。本ごとの上書き(BookLayoutSettings)があればそれ、無ければ

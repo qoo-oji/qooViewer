@@ -30705,18 +30705,18 @@
         }
       }
     },
-    "The order, names and image sizes of the pages of books you have opened, so that a book opens without scanning its archive again. Kept under 50 MB, oldest first. Deleting it only means the next open of a book scans it again. Nothing is written for books opened in a private window." : {
+    "The order, names and image sizes of the pages of books you have opened, so that a book opens without scanning its archive again. Kept under %@, oldest first. Deleting it only means the next open of a book scans it again. Nothing is written for books opened in a private window." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The order, names and image sizes of the pages of books you have opened, so that a book opens without scanning its archive again. Kept under 50 MB, oldest first. Deleting it only means the next open of a book scans it again. Nothing is written for books opened in a private window."
+            "value" : "The order, names and image sizes of the pages of books you have opened, so that a book opens without scanning its archive again. Kept under %@, oldest first. Deleting it only means the next open of a book scans it again. Nothing is written for books opened in a private window."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "開いた本のページの並び順・ファイル名・画像の寸法です。次に開くときに書庫を走査し直さずに済ませるために残しています。\n合計50MBを上限に、古いものから削除されます。\n削除しても、次にその本を開くときに走査し直すだけです。\nシークレットウインドウで開いた本については何も書きません。"
+            "value" : "開いた本のページの並び順・ファイル名・画像の寸法です。次に開くときに書庫を走査し直さずに済ませるために残しています。\n合計%@を上限に、古いものから削除されます。\n削除しても、次にその本を開くときに走査し直すだけです。\nシークレットウインドウで開いた本については何も書きません。"
           }
         }
       }

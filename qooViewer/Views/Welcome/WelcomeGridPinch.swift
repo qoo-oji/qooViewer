@@ -23,7 +23,7 @@ extension View {
 /// `welcomeGridPinch`の実体。
 ///
 /// ■ 判定は「ポインタの下にあるのがこのグリッドか」(矩形の内外ではない)
-/// ThumbnailGridView.makeGridEventMonitorと同じ理由 ―― 矩形だけで見ると、上に重なっている
+/// ThumbnailGridView.installGridEventMonitorと同じ理由 ―― 矩形だけで見ると、上に重なっている
 /// もの(ホバーで浮かせたサイドパネル)の上でのピンチまで横取りする。ウインドウのcontentViewで
 /// ヒットテストし、当たったビューがグリッドのNSScrollViewの子孫のときだけ受け取る。
 ///
@@ -47,34 +47,17 @@ private struct WelcomeGridPinch: ViewModifier {
 /// 写しごと状態を掴んでしまうので、小さな箱に分けてある(FocusReleasingFieldのFieldAnchorと同じ)。
 @MainActor
 private final class MagnifyMonitor {
-    /// deinitから外すためにnonisolated(unsafe)。触るのはメインスレッド(取り付け・取り外し・
-    /// SwiftUIが@Stateを手放すとき)だけ。
-    nonisolated(unsafe) private var token: Any?
+    private let monitor = EventMonitor()
 
     func install(scrollBox: ScrollGeometryBox, onMagnify: @escaping (CGFloat) -> Void) {
-        guard token == nil else { return }
-        token = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak scrollBox] event in
-            guard event.magnification != 0,
-                  let scrollView = scrollBox?.scrollView,
-                  let window = scrollView.window, event.window === window,
-                  let contentView = window.contentView,
-                  let hitView = contentView.hitTest(event.locationInWindow),
-                  hitView.isDescendant(of: scrollView)
-            else { return event }
+        monitor.install(matching: .magnify) { [weak scrollBox] event in
+            guard event.magnification != 0, EventMonitor.isEvent(event, over: scrollBox?.scrollView) else { return event }
             onMagnify(event.magnification)
             return nil
         }
     }
 
     func remove() {
-        guard let token else { return }
-        NSEvent.removeMonitor(token)
-        self.token = nil
-    }
-
-    // `.onDisappear`はウインドウを閉じたときに必ず来るとは限らない(ThumbnailGridViewの
-    // 同じ箇所のコメント)。取り外し損ねても、箱が解放されれば外れる。
-    deinit {
-        if let token { NSEvent.removeMonitor(token) }
+        monitor.remove()
     }
 }

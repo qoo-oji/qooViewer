@@ -2153,20 +2153,7 @@ struct QooViewerApp: App {
     /// NSApp.windowsの差分で新しいウインドウを見つけて後処理する形で行う。
     private func openPickedURLInNewWindow() {
         let locale = currentLocale
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        // AppState.openWithPanelと同じ理由で複数選択を許可する。
-        panel.allowsMultipleSelection = true
-        panel.prompt = String(localized: "Open", language: locale)
-        panel.message = String(
-            // 画像ファイルも開けるようになったため文面を更新。画像は複数選択して1冊にまとめられる
-            // (BookOpenRequest.init(openingCandidates:)参照)。
-            localized: "Choose a book to open. Selecting several images opens them as one book.",
-            // `locale:` は書式だけを替え、訳文は OS の言語のものになる(CLAUDE.md「Localization」)。表示言語で引くのは `language:`
-            // (2026-10-11 の規約監査で直した)。
-            language: locale
-        )
+        let panel = BookOpenPanel.make(locale: locale)
         // アプリモーダル(どのウインドウにも属さない頼み)。選ばれた場所は WindowSheet が読む(テストが答えを差し込める口)。
         guard let urls = WindowSheet.chooseURLsAppModally(panel) else { return }
         // 複数の本を選んだら、先頭を開いて残りを「次の本・前の本」でたどる(2026-09-27。DroppedBooks)。
@@ -2392,35 +2379,10 @@ struct QooViewerApp: App {
             return
         }
 
-        // すでにこの本を(このウインドウ以外の別のウインドウ/タブで)開いている場合は、
-        // 同じ本をもう1つ開いてしまわないよう、新しいウインドウ/タブを作る代わりに
-        // そのウインドウ/タブをアクティブにするだけにする(タブの場合、makeKeyAndOrderFrontで
-        // そのタブ自体も自動的に最前面に選択される)。
-        //
-        // 探す相手は「これから作ろうとしているウインドウと**同じ性質**のもの」に限る。
-        // 記録の残るウインドウで開きたいのに、同じ本を開いているシークレットウインドウが
-        // 前面に出てきてしまっては、開いたつもりの記録がどこにも残らない(その逆も同じ)。
-        // 複数の画像を1冊にまとめる要求は、この判定の対象外にする(まとめた本は「同じ本」という
-        // 同一性を持たない。LaunchCoordinator.openAppState(forBookAt:isPrivate:)参照)。
-        if !request.bundlesMultipleImages, let url = request.primaryURL,
-           let existingAppState = launchCoordinator.openAppState(forBookAt: url, isPrivate: opensPrivately),
-           let existingWindow = existingAppState.hostWindow {
-            // StackNest の参照ファイルを StackNest が書き直していたら(新しい鍵)、前へ出すだけでなく、そのウインドウで読み込み直す
-            // (AppState.reloadIfStackNestReferenceChanged)。
-            existingAppState.reloadIfStackNestReferenceChanged(request)
-            existingWindow.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+        // すでにこの本を開いているウインドウ/タブがあればそれを前へ出す。無ければ渡しのためのセキュリティスコープを開く
+        // (BookWindowOpener.frontExistingWindowOrHandOff)。
+        if BookWindowOpener.frontExistingWindowOrHandOff(request, opensPrivately: opensPrivately, launchCoordinator: launchCoordinator) {
             return
-        }
-
-        // 上限を超える要求は、この後どのウインドウが受け取っても`AppState.open(request:)`が
-        // 弾く。ここで渡しのためのセキュリティスコープまで開いてしまうと、拒否されるだけの
-        // 要求のためにURLの数だけ拡張を消費することになるため、そのときは開かない
-        // (BookOpenRequest.exceedsImageSelectionLimitのコメント参照)。
-        // ウインドウ自体は従来どおり開く ―― 開かずに黙って何も起きないより、開いた先で
-        // 「一度に開ける画像が多すぎる」というエラーが出るほうが、何が起きたのか分かる。
-        if !request.exceedsImageSelectionLimit {
-            FileSystem.beginAccess(request.urls).handOff()
         }
 
         // 画面に出る前に行き先を当てる(BookWindowOpener.expectNewWindow)。主ウインドウの代わりなら前回終了時のフレーム、
@@ -2630,24 +2592,11 @@ struct QooViewerApp: App {
         }
     }
 
-    /// 「画像を回転」の 1 ページ分の項目(右クリックメニューの ViewerView.rotationMenuItems(forPageIndex:) と並び・文言を揃える)。
-    /// 「元の向きに戻す」は記録のあるページでだけ押せる(項目の数は変えない)。
-    @ViewBuilder
+    /// 「画像を回転」の 1 ページ分の項目(PageRotationMenuItems。右クリックメニューと同じ)。
     private func rotationMenuItems(target: LayoutMenuTarget, hasOverride: Bool) -> some View {
-        Button("Rotate Right 90°") {
-            focusedAppState?.performPageRotation?(target, .rotateRight)
+        PageRotationMenuItems(hasOverride: hasOverride) { command in
+            focusedAppState?.performPageRotation?(target, command)
         }
-        Button("Rotate Left 90°") {
-            focusedAppState?.performPageRotation?(target, .rotateLeft)
-        }
-        Button("Rotate 180°") {
-            focusedAppState?.performPageRotation?(target, .rotate180)
-        }
-        Divider()
-        Button("Reset to Original Orientation") {
-            focusedAppState?.performPageRotation?(target, .reset)
-        }
-        .disabled(!hasOverride)
     }
 }
 

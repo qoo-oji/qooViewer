@@ -59,12 +59,12 @@ final class WindowActivationClickFilter {
     /// ウインドウごとの時刻は覆いが持つ(`WindowActivationClickShieldView`)。
     private var appActivatedAt: TimeInterval = 0
     private var appDeactivatedAt: TimeInterval = 0
-    private var monitor: Any?
+    private let monitor = EventMonitor()
     private var observers: [NSObjectProtocol] = []
 
     /// 起動の最初に呼ぶ(`AppDelegate.applicationWillFinishLaunching`)。二重には付けない。
     func install() {
-        guard monitor == nil else { return }
+        guard !monitor.isInstalled else { return }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) {
             [weak self] _ in
@@ -74,7 +74,7 @@ final class WindowActivationClickFilter {
             [weak self] _ in
             MainActor.assumeIsolated { self?.appDeactivatedAt = ProcessInfo.processInfo.systemUptime }
         })
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
+        monitor.install(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
             guard let self else { return event }
             if event.type == .leftMouseUp {
                 self.lowerShieldAfterDispatch()

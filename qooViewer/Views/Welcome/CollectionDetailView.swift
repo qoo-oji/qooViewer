@@ -102,7 +102,7 @@ struct CollectionDetailView: View {
     /// 右クリックの相手の枠(HomeContextMenuTargetBorder)。
     @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
     /// 頭文字で選ぶ(type-select)の入力の控え。
-    @State private var typeSelect = HomeTypeSelect()
+    @State private var typeSelect = TypeSelect()
 
     /// 「本が見つかりません」の対象(missingBookのコメント参照)。
     ///
@@ -198,14 +198,7 @@ struct CollectionDetailView: View {
         }
         .sheet(isPresented: $isRenaming) {
             if let library = collection.libraryID.flatMap({ collectionStore.library(withID: $0) }) {
-                CollectionNameSheet(
-                    kind: .renameCollection,
-                    initialName: collection.name,
-                    isDuplicate: { name in
-                        collectionStore.hasCollectionNamed(name, in: library, excluding: collection)
-                    },
-                    onCommit: { name, _ in collectionStore.rename(collection, to: name) }
-                )
+                CollectionRenameSheet(collection: collection, library: library)
             }
         }
         // Finder のエイリアスの元が見つからないときと同じ、ウインドウから切り離したダイアログ(右の「OK」が既定、左に赤い
@@ -913,10 +906,11 @@ struct CollectionDetailView: View {
     }
 
     private func contextTargets(for item: CollectionItemRow) -> [CollectionItemRow] {
-        guard state.selectedItemIDs.count > 1,
-              state.selectedItemIDs.contains(item.id)
-        else { return [item] }
-        return items.filter { state.selectedItemIDs.contains($0.id) }
+        let selection = state.selectedItemIDs
+        return ContextMenuTargets.targets(
+            clicked: item, selectionCount: selection.count, isSelected: { selection.contains($0.id) },
+            selected: { items.filter { selection.contains($0.id) } }
+        )
     }
 
     /// フォルダと同期しているコレクションで、利用者に決めてもらうことがあるときの帯(docs/14「同期」の尋ね方 ―― 判定が誤りうるものは
@@ -972,82 +966,44 @@ struct CollectionDetailView: View {
     /// カバーのクリック。ふつうは選び、ダブルクリックで開く(環境設定「クリック 1 回で開く」なら 1 回で開く)。
     private func clicked(_ item: CollectionItemRow) {
         isGridFocused = true
-        switch HomeGridInteraction.currentClickAction(opensWithSingleClick: preferences.homeOpensWithSingleClick) {
-        case .open:
-            open(item)
-        case .select(let click):
-            state.itemSelection.click(item.id, click, order: items.map(\.id))
-        case .ignore:
-            break
-        }
+        HomeGridKeys.click(
+            item.id, selection: &state.itemSelection, order: items.map(\.id),
+            opensWithSingleClick: preferences.homeOpensWithSingleClick, open: { open(item) }
+        )
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        // Tab は左ペインの一覧へ焦点を移す(CollectionGridView.handleKey と同じ)。
-        // ⇧Tab は受けない(標準のキーの巡回へ渡す。Tab を全部ここで取ると、検索欄やインスペクタの欄へキーで行けなくなる ――
-        // 8 回目のコードレビュー)。
-        if press.key == .tab, press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) {
-            state.requestCollectionSidebarFocus()
-            return .handled
-        }
-        // Delete(⌫ / ⌦)は、選んでいる本をコレクションから外す(⌘Z で取り消せる。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
-        // 断る場合(シークレットウインドウ・同期しているコレクション・何も選んでいない)は removeItems が鳴らして理由を知らせる。
-        if press.key == .delete || press.key == .deleteForward,
-           press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) {
-            if allowsEditing {
-                removeItems(items.map(\.id).filter(state.selectedItemIDs.contains))
-            } else {
-                UserFeedback.beep()
-            }
-            return .handled
-        }
-        guard let command = HomeGridInteraction.keyCommand(
-            key: press.key, characters: press.characters, modifiers: press.modifiers
-        ) else { return .ignored }
         let shown = items
-        let order = shown.map(\.id)
-        var target: UUID?
-        switch command {
-        case .open:
-            let selected = shown.filter { state.selectedItemIDs.contains($0.id) }
-            guard let only = selected.first else { return .handled }
-            // 複数を選んでいるときに 1 冊だけ開くと、どれが開いたのか読めない(スマートライブラリと同じ)。
-            guard selected.count == 1 else {
-                UserFeedback.beep()
-                return .handled
-            }
-            open(only)
-            return .handled
-        case .leave:
-            state.leaveCollection()
-            return .handled
-        case .move(let direction, let extending):
-            target = state.itemSelection.move(direction, extending: extending, order: order, columns: columnCount)
-        case .jump(let kind, let extending):
-            let step = HomeGridReveal.rowsPerPage(marquee: marquee, spacing: Self.spacing) * columnCount
-            target = state.itemSelection.jump(kind.gridJump(step: step), extending: extending, order: order)
-        case .typeSelect(let characters):
+        return HomeGridKeys.handle(
+            press,
+            selection: &state.itemSelection,
+            order: shown.map(\.id),
             // 頭文字はカバーの下に出している文字(出していなければファイル名)で見る。
-            let current = state.itemSelection.cursor.flatMap { order.firstIndex(of: $0) }
-            let names = shown.map { caption(for: $0) ?? $0.title }
-            if let index = typeSelect.match(characters, names: names, current: current) {
-                state.itemSelection.select(order[index])
-                target = order[index]
-            }
-        }
-        if let target, let index = order.firstIndex(of: target) {
-            HomeGridReveal.reveal(row: index / columnCount, marquee: marquee, padding: Self.gridPadding, spacing: Self.spacing)
-        }
-        return .handled
+            names: { shown.map { caption(for: $0) ?? $0.title } },
+            typeSelect: &typeSelect,
+            layout: .init(columns: columnCount, marquee: marquee, padding: Self.gridPadding, spacing: Self.spacing),
+            focusSidebar: { state.requestCollectionSidebarFocus() },
+            // Delete は、選んでいる本をコレクションから外す(⌘Z で取り消せる。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
+            // 断る場合(シークレットウインドウ・同期しているコレクション・何も選んでいない)は removeItems が鳴らして理由を知らせる。
+            delete: {
+                if allowsEditing {
+                    removeItems(shown.map(\.id).filter(state.selectedItemIDs.contains))
+                } else {
+                    UserFeedback.beep()
+                }
+            },
+            open: { id in if let item = shown.first(where: { $0.id == id }) { open(item) } },
+            leave: { state.leaveCollection() }
+        )
     }
 
     /// この本が右クリックの相手か(枠を描く)。右クリックした本が選択の中なら選んだ本の全部(contextTargets と同じ規則)。
     private func isContextTarget(_ item: CollectionItemRow) -> Bool {
-        guard let highlighted = contextHighlight.highlightedRowID else { return false }
-        if highlighted == item.id.uuidString { return true }
         let selection = state.selectedItemIDs
-        return selection.count > 1 && selection.contains(item.id)
-            && selection.contains(where: { $0.uuidString == highlighted })
+        return ContextMenuTargets.isTarget(
+            item.id.uuidString, highlighted: contextHighlight.highlightedRowID, selectionCount: selection.count,
+            isSelected: { id in selection.contains(where: { $0.uuidString == id }) }
+        )
     }
 
     private func open(_ item: CollectionItemRow) {

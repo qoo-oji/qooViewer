@@ -54,14 +54,9 @@ private struct FocusReleasingField: ViewModifier {
 @MainActor
 private final class FieldAnchor {
     weak var view: NSView?
-    /// deinitから外すためにnonisolated(unsafe)(HomeWheelScroll の WheelMonitor と同じ)。触るのはメインスレッドだけ。
-    nonisolated(unsafe) private var clickMonitor: Any?
-
-    /// onDisappear も背景のビューが外れた知らせも来ないまま手放されたときの保険(2026-10-25 のリークの点検。閉包は weak self で
-    /// 中身は空になるが、モニタの登録だけがアプリに残り、クリックのたびに呼ばれていた)。
-    deinit {
-        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
-    }
+    /// クリックの見張り。onDisappear も背景のビューが外れた知らせも来ないまま手放されても、持ち主と一緒に外れる(2026-10-25 の
+    /// リークの点検。閉包は weak self で中身は空になるが、モニタの登録だけがアプリに残り、クリックのたびに呼ばれていた)。
+    private let clickMonitor = EventMonitor()
 
     /// 欄が見えている間ずっと張っておく(フォーカスの有無で張り替える方式は、
     /// `@FocusState`の変化がAppKit側のフォーカス移動に追随しないことがあり、実機で
@@ -73,8 +68,7 @@ private final class FieldAnchor {
     /// `.onAppear`と、背景のNSViewがウインドウに載った時点(FieldAnchorNSView)の両方から
     /// 呼ぶ。二重には張らない。
     func installClickMonitorIfNeeded() {
-        guard clickMonitor == nil else { return }
-        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+        clickMonitor.install(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let view = self?.view, let window = view.window, event.window === window,
                   let editor = window.firstResponder as? NSTextView,
                   let field = editor.delegate as? NSTextField,
@@ -96,10 +90,7 @@ private final class FieldAnchor {
     /// 閉じられた場合を含む)でも外す(監査で指摘: ウインドウごと閉じると`.onDisappear`が
     /// 呼ばれないことがあり、そのぶんモニタが残っていた)。何度呼んでも安全。
     func removeClickMonitor() {
-        if let clickMonitor {
-            NSEvent.removeMonitor(clickMonitor)
-        }
-        clickMonitor = nil
+        clickMonitor.remove()
     }
 }
 
@@ -161,11 +152,10 @@ extension View {
 @MainActor
 private final class RegionAnchor {
     weak var view: NSView?
-    private var clickMonitor: Any?
+    private let clickMonitor = EventMonitor()
 
     func installClickMonitorIfNeeded() {
-        guard clickMonitor == nil else { return }
-        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+        clickMonitor.install(matching: [.leftMouseDown]) { [weak self] event in
             guard let view = self?.view, let window = view.window, event.window === window,
                   let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
                   let field = editor.delegate as? NSView,
@@ -189,10 +179,7 @@ private final class RegionAnchor {
     }
 
     func removeClickMonitor() {
-        if let clickMonitor {
-            NSEvent.removeMonitor(clickMonitor)
-        }
-        clickMonitor = nil
+        clickMonitor.remove()
     }
 }
 

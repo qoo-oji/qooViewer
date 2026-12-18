@@ -50,8 +50,6 @@ final class FileBrowserState: ObservableObject {
     /// (CollectionCoverStore.maxPixelSize)、アイコン表示のためだけに大きい段を足すことはしない(ユーザーの判断)。
     static let iconSizeRange: ClosedRange<CGFloat> = 48...450
     static let defaultIconSize: CGFloat = 96
-    /// 戻る/進むの履歴の上限。古いものから捨てる。
-    static let historyDepth = 100
 
     /// いま表示しているフォルダ。nil は「コンピュータ」(ボリュームの一覧。FileBrowserLocation の型コメント)。
     @Published private(set) var currentFolder: URL?
@@ -348,7 +346,7 @@ final class FileBrowserState: ObservableObject {
     @Published private(set) var loadedFolderListing: LoadedFolderListing?
     private var loadedFolderListingSerial = 0
     /// 右ペインの下に短い間だけ浮かべる知らせ(OverlayToast)。nil なら出していない。`showToast(_:)` で出す。
-    @Published private(set) var toastMessage: String?
+    let toast = ToastState()
     /// 検索欄を広げて焦点を入れてほしい(メニューバーの「検索」⌘F。2026-09-15)。値は増えるだけの通し番号で、ペインが変化を拾う。
     @Published private(set) var searchFocusRequest = 0
     /// よく使う項目の「＋」で最後に足したフォルダと、パネルを閉じた時点で見ていた場所(`NSOpenPanel.directoryURL`)。
@@ -566,8 +564,8 @@ final class FileBrowserState: ObservableObject {
         )
     }
 
-    var canGoBack: Bool { !backStack.isEmpty }
-    var canGoForward: Bool { !forwardStack.isEmpty }
+    var canGoBack: Bool { history.canGoBack }
+    var canGoForward: Bool { history.canGoForward }
     /// 「コンピュータ」より上は無い。
     var canGoUp: Bool { currentFolder != nil }
 
@@ -696,8 +694,8 @@ final class FileBrowserState: ObservableObject {
         normalizedNamesCache = names
         return FileBrowserListing.filtered(allEntries, normalizedNames: names, by: filterText)
     }
-    private var backStack: [HistoryEntry] = []
-    private var forwardStack: [HistoryEntry] = []
+    /// 戻る/進むの履歴(上限 NavigationHistory.depth。古いものから捨てる)。
+    private var history = NavigationHistory<HistoryEntry>()
     private var generation = 0
     private var hasStarted = false
     /// 次に画面に出たときの行き先(prepare / show)。
@@ -724,8 +722,7 @@ final class FileBrowserState: ObservableObject {
     /// ⇧ を付けずに動く・クリックで起点を置き直すと捨てる。
     private var selectionRangeOrigin: String?
     /// type-select で溜めている文字と、最後に打った時刻。
-    private var typeSelectBuffer = ""
-    private var typeSelectLastInput: Date?
+    private var typeSelector = TypeSelect()
     private var scrollSerial = 0
     private var watcher: FolderWatch?
     /// 見張っているフォルダを FSEvents が知らせてくる書き方で(`watchedFolderSpellings`)。
@@ -747,7 +744,6 @@ final class FileBrowserState: ObservableObject {
     /// アンマウントしている最中のボリューム(マウント先の `standardizedFileURL.path`。`FileBrowserActions.ejectVolume`、2026-10-27)。
     /// ツリーの取り出しの印と右クリックの「取り出す」を淡色にし、ツリーの行に回転表示を出す(押し重ねさせない)。
     @Published private(set) var unmountingVolumePaths: Set<String> = []
-    private var toastDismissTask: Task<Void, Never>?
     private let defaults: SavedSettings
     /// アプリ自身がファイルを動かした知らせ(`FileSystemChange` の型コメント)。操作の側(`FileBrowserOperations`)も、済んだ直後に
     /// ここへ溜まった知らせを配らせる。
@@ -903,9 +899,7 @@ final class FileBrowserState: ObservableObject {
         // (ViewerView.cancelOpenBookExportIfNeeded と同じ)。
         bookSheet?.cancelExport()
         bookSheet = nil
-        toastDismissTask?.cancel()
-        toastDismissTask = nil
-        toastMessage = nil
+        toast.dismiss()
     }
 
     // MARK: - 知らせ
@@ -913,13 +907,7 @@ final class FileBrowserState: ObservableObject {
     /// 操作の結果を右ペインの下に、文の長さに応じた時間(`ToastDuration`)だけ出す(ユーザー要望 2026-09-14: 右クリックから
     /// コレクションに登録したとき)。出している間に次が来たら差し替えて数え直す(ViewerView.showToast と同じ)。
     func showToast(_ message: String) {
-        toastDismissTask?.cancel()
-        toastMessage = message
-        toastDismissTask = Task { [weak self] in
-            try? await Task.sleep(for: ToastDuration.duration(for: message))
-            guard !Task.isCancelled else { return }
-            self?.toastMessage = nil
-        }
+        toast.show(message)
     }
 
     // MARK: - 移動
@@ -941,8 +929,7 @@ final class FileBrowserState: ObservableObject {
             updateWatcher()
             return
         }
-        pushBack(currentHistoryEntry())
-        forwardStack.removeAll()
+        history.visit(leaving: currentHistoryEntry())
         move(to: target, selecting: nil)
     }
 
@@ -953,9 +940,8 @@ final class FileBrowserState: ObservableObject {
     func goUp() {
         guard let leaving = currentFolder else { return }
         let destination = Self.normalized(Self.location(of: Self.parent(of: leaving)))
-        let restoring = backStack.last.flatMap { $0.location == destination ? $0.scroll : nil }
-        pushBack(currentHistoryEntry())
-        forwardStack.removeAll()
+        let restoring = history.lastBack.flatMap { $0.location == destination ? $0.scroll : nil }
+        history.visit(leaving: currentHistoryEntry())
         move(to: destination, selecting: Self.id(for: leaving), restoring: restoring)
     }
 
@@ -964,10 +950,9 @@ final class FileBrowserState: ObservableObject {
     ///
     /// 戻り先が親でなければ、戻り先で離れたときに選んでいた項目を選び直す(進むと同じ。2026-11-29)。
     func goBack() {
-        guard let entry = backStack.popLast() else { return }
-        let previous = entry.location
         let leaving = currentFolder
-        forwardStack.append(currentHistoryEntry())
+        guard let entry = history.goBack(leaving: currentHistoryEntry()) else { return }
+        let previous = entry.location
         if let leaving, Self.id(of: Self.parent(of: leaving)) == previous.folder.map(Self.id(for:)) {
             move(to: previous, selecting: Self.id(for: leaving), restoring: entry.scroll)
         } else {
@@ -979,8 +964,7 @@ final class FileBrowserState: ObservableObject {
     /// 位置で見えていれば位置のまま、見えていなければ中央へ寄せる(元いたフォルダを見せる戻ると同じ `.centeredIfHidden`)。選んで
     /// いた項目が無い(・もう無い)なら位置を戻すだけ。
     func goForward() {
-        guard let entry = forwardStack.popLast() else { return }
-        pushBack(currentHistoryEntry())
+        guard let entry = history.goForward(leaving: currentHistoryEntry()) else { return }
         move(to: entry.location, selecting: nil, restoring: entry.scroll, reselecting: entry.selection)
     }
 
@@ -1004,8 +988,7 @@ final class FileBrowserState: ObservableObject {
     func reveal(_ url: URL) {
         let parent = Self.location(of: Self.parent(of: url))
         if parent.selectionKey != location.selectionKey {
-            pushBack(currentHistoryEntry())
-            forwardStack.removeAll()
+            history.visit(leaving: currentHistoryEntry())
         }
         move(to: parent, selecting: Self.id(for: url))
     }
@@ -1170,7 +1153,7 @@ final class FileBrowserState: ObservableObject {
     /// type-select(アイコン表示。リスト表示は`NSTableView`の標準)。打った文字を名前の先頭に持つ項目を1件だけ選んで、
     /// 見える位置へスクロールする。見つからなければ選択は変えない。
     ///
-    /// - 前の入力から`typeSelectResetInterval`が過ぎたら打ち直し(溜めた文字を捨てる)。
+    /// - 前の入力から`TypeSelect.resetInterval`が過ぎたら打ち直し(溜めた文字を捨てる)。
     /// - **1文字のとき(同じ文字の連打を含む)は、いま選んでいる項目の次から**探して一巡する ―― 同じ頭文字の項目を
     ///   順に渡り歩ける。**2文字以上は先頭から**(打ち足すたびに選択が先へ逃げない)。
     /// - 比べ方は大小文字・濁点の有無・全角半角を区別しない、先頭一致(表示名)。
@@ -1178,38 +1161,18 @@ final class FileBrowserState: ObservableObject {
     /// - Returns: 選び直したか(テストのための戻り値。キーは見つからなくても受けたことにする)。
     @discardableResult
     func typeSelect(_ characters: String, now: Date = Date()) -> Bool {
-        guard !characters.isEmpty else { return false }
-        if let last = typeSelectLastInput, now.timeIntervalSince(last) < Self.typeSelectResetInterval {
-            typeSelectBuffer += characters
-        } else {
-            typeSelectBuffer = characters
-        }
-        typeSelectLastInput = now
-        guard !entries.isEmpty else { return false }
-
-        let buffer = typeSelectBuffer
-        let isSingleCharacter = Set(buffer.lowercased()).count == 1
-        let needle = isSingleCharacter ? String(buffer.prefix(1)) : buffer
         let current = selectionAnchor.flatMap { anchor in
             selection.contains(anchor) ? entries.firstIndex(where: { $0.id == anchor }) : nil
         } ?? entries.firstIndex(where: { selection.contains($0.id) })
-        let start = isSingleCharacter ? ((current ?? -1) + 1) : 0
-        let options: String.CompareOptions = [.anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]
-        for offset in 0..<entries.count {
-            let index = (start + offset) % entries.count
-            guard entries[index].displayName.range(of: needle, options: options) != nil else { continue }
-            let id = entries[index].id
-            selection = [id]
-            selectionAnchor = id
-            scrollSerial += 1
-            scrollRequest = ScrollRequest(id: id, serial: scrollSerial)
-            return true
-        }
-        return false
+        guard let index = typeSelector.match(characters, count: entries.count, current: current, now: now, name: { entries[$0].displayName })
+        else { return false }
+        let id = entries[index].id
+        selection = [id]
+        selectionAnchor = id
+        scrollSerial += 1
+        scrollRequest = ScrollRequest(id: id, serial: scrollSerial)
+        return true
     }
-
-    /// type-select の打ち直しまでの間隔(秒)。
-    static let typeSelectResetInterval: TimeInterval = 1
 
     /// 選んでいる項目(表示順)。**選択と一覧が変わるまでは作り直さない**(2026-09-15 の 4 回目の監査)。ContentView はこの状態の
     /// publish のたび(ピンチ・ツリーの幅のドラッグの 1 イベントごと)にメニューバーの値を作り、メニューバーも評価のたびに読むので、
@@ -1480,11 +1443,6 @@ final class FileBrowserState: ObservableObject {
         updateWatcher()
     }
 
-    private func pushBack(_ entry: HistoryEntry) {
-        backStack.append(entry)
-        if backStack.count > Self.historyDepth { backStack.removeFirst() }
-    }
-
     // MARK: - 起動時のフォルダ
 
     /// 環境設定「起動時に表示するフォルダ」を解決する(実フォルダ。コンピュータは nil)。`startupLocation` の
@@ -1567,8 +1525,7 @@ final class FileBrowserState: ObservableObject {
         func relocatedEntry(_ entry: HistoryEntry) -> HistoryEntry {
             HistoryEntry(location: relocated(entry.location), scroll: entry.scroll, selection: relocatedSelection(entry.selection))
         }
-        backStack = backStack.map(relocatedEntry)
-        forwardStack = forwardStack.map(relocatedEntry)
+        history.relocate(relocatedEntry)
         if displaced != nil {
             let moved = relocatedSelection(selection)
             if moved != selection { selection = moved }

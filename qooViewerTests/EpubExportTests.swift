@@ -93,7 +93,7 @@ struct EpubExportTests {
         let source = try await ExportSource.folder(pages: 2, label: "epub-empty")
         let destination = source.destination("empty.epub")
         let overrides = Dictionary(uniqueKeysWithValues: source.pageKeys.map { ($0, PageLayoutState.excluded) })
-        await #expect(throws: EpubExportError.self) {
+        await #expect(throws: BookExportError.self) {
             try await EpubExporter.export(
                 ExportInputs.epub(source, pageOverrides: overrides),
                 options: ExportInputs.epubOptions, to: .anyPlace(destination)

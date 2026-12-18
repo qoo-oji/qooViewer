@@ -146,15 +146,10 @@ final class SecretFolderStore: ObservableObject {
         setFolders(folders.filter { PlaceKey(path: $0) != target })
     }
 
-    /// アプリ自身・アプリの外で名前を変えた・移したフォルダの登録を付け替える(FavoriteLocationStore.relocate と同じ規則)。
+    /// アプリ自身・アプリの外で名前を変えた・移したフォルダの登録を付け替える(規則は FileSystemChange.relocating)。
     func relocate(using change: FileSystemChange) {
-        guard !change.relocations.isEmpty else { return }
-        var seen = Set<String>()
-        let relocated = folders.compactMap { path -> String? in
-            let new = change.relocatedPath(for: path).map(PlaceKey.trimmingTrailingSlashes) ?? path
-            return seen.insert(new).inserted ? new : nil
-        }
-        if relocated != folders { setFolders(relocated) }
+        guard let relocated = change.relocating(folders, path: { $0 }, rebuild: { $1 }) else { return }
+        setFolders(relocated)
     }
 
     /// 保存データの JSON から読み込む。**無いフォルダも落とさない** ―― 繋がっていないボリュームの上かもしれず、残しておいても

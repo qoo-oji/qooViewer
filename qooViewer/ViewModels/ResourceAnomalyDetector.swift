@@ -113,7 +113,7 @@ enum ResourceAnomaly: Hashable, Identifiable {
 ///   1枚が上限より大きい場合はその1枚を残す仕様なので、それを誤報にしない。
 /// - 先読みの判定は「残留しているページ」ではなく「先読みタスクが走っているページ」で見る。
 ///   残留は上限内ならいくら残っていても正常(それがキャッシュの役目)。
-/// - ディスクキャッシュの上限超過は、本体の刈り込みの余裕(`ThumbnailDiskCache.trimThreshold`)を
+/// - ディスクキャッシュの上限超過は、本体の刈り込みの余裕(`DiskCacheBudget.trimThreshold`)を
 ///   足した値を境目にする。本体が「まだ刈り込まなくてよい」と判断する範囲は異常ではない。
 ///   ページ一覧のキャッシュ(起動ごとに 1 度だけ刈り込む)とコレクションのタイル(数百枚ごと)は、刈り込みの間に上限を超えるのが
 ///   仕様なので、上限の 2 倍を超えたときだけにする(刈り込みが働いていないことを捕まえる)。
@@ -190,7 +190,7 @@ final class ResourceAnomalyDetector {
                     found.append(.diskCacheDisabledButPresent)
                 } else if input.isDiskCacheEnabled,
                           diskCacheBytes > input.diskCacheLimitBytes
-                            + ThumbnailDiskCache.trimThreshold(for: input.diskCacheLimitBytes) {
+                            + DiskCacheBudget.trimThreshold(for: input.diskCacheLimitBytes) {
                     found.append(.diskCacheOverLimit)
                 }
             }
@@ -199,7 +199,7 @@ final class ResourceAnomalyDetector {
                     found.append(.fileBrowserCacheDisabledButPresent)
                 } else if input.isFileBrowserCacheEnabled,
                           fileBrowserBytes > input.fileBrowserCacheLimitBytes
-                            + ThumbnailDiskCache.trimThreshold(for: input.fileBrowserCacheLimitBytes) {
+                            + DiskCacheBudget.trimThreshold(for: input.fileBrowserCacheLimitBytes) {
                     found.append(.fileBrowserCacheOverLimit)
                 }
             }

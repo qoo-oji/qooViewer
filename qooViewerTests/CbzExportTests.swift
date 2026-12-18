@@ -88,7 +88,7 @@ struct CbzExportTests {
         let source = try await ExportSource.folder(pages: 2, label: "cbz-empty")
         let destination = source.destination("empty.cbz")
         let overrides = Dictionary(uniqueKeysWithValues: source.pageKeys.map { ($0, PageLayoutState.excluded) })
-        await #expect(throws: CbzExportError.self) {
+        await #expect(throws: BookExportError.self) {
             try await CbzExporter.export(
                 ExportInputs.cbz(source, pageOverrides: overrides),
                 options: ExportInputs.cbzOptions, to: .anyPlace(destination)

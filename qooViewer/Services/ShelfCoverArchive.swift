@@ -114,16 +114,7 @@ nonisolated enum ShelfCoverArchive {
     static func uniqueFileName(
         forBaseName baseName: String, extension ext: String, used: inout Set<String>
     ) -> String {
-        let cleaned = sanitized(baseName)
-        var candidate = "\(cleaned).\(ext)"
-        var suffix = 2
-        // 大文字小文字を区別しないファイルシステムでぶつからないよう、畳んで比べる。
-        while used.contains(candidate.lowercased()) {
-            candidate = "\(cleaned) (\(suffix)).\(ext)"
-            suffix += 1
-        }
-        used.insert(candidate.lowercased())
-        return candidate
+        PageFileName.unique(base: sanitized(baseName), extension: ext, numbering: .parenthesized, used: &used)
     }
 
     private static func sanitized(_ baseName: String) -> String {

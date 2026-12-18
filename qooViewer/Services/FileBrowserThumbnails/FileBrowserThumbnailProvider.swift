@@ -331,7 +331,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     ) async -> PagePixelBuffer? {
         guard !failedKeys.contains(baseKey) else { return nil }
         let memoryKey = "\(baseKey)|\(Int(pixelSize))"
-        if let cached = memory.object(forKey: memoryKey as NSString) { return cached }
+        if let cached = memory.object(forKey: memoryKey) { return cached }
 
         let job: Job
         if let existing = jobs[memoryKey] {
@@ -596,11 +596,11 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             if let pictureKind = target.pictureKind {
                 return cachedThumbnail(for: target.entry, kind: pictureKind, pixelSize: pixelSize)
             }
-            return memory.object(forKey: "\(key)|\(Int(pixelSize))" as NSString)
+            return memory.object(forKey: "\(key)|\(Int(pixelSize))")
         }
         let (baseKey, _) = resolveSource(for: entry, kind: kind)
         guard !failedKeys.contains(baseKey) else { return nil }
-        return memory.object(forKey: "\(baseKey)|\(Int(pixelSize))" as NSString)
+        return memory.object(forKey: "\(baseKey)|\(Int(pixelSize))")
     }
 
     /// この項目の絵の出どころを表す鍵(段は含まない)。**セルが「頼み直すか」を決めるのに使う。**
@@ -680,7 +680,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         if job.isRemote { runningRemoteCount -= 1 } else { runningCount -= 1 }
         jobs[job.memoryKey] = nil
         if let result {
-            memory.store(result, forKey: job.memoryKey as NSString)
+            memory.store(result, forKey: job.memoryKey)
         }
         let waiters = job.waiters
         job.waiters = [:]

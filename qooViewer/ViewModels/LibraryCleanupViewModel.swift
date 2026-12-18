@@ -205,7 +205,7 @@ final class LibraryCleanupViewModel: ObservableObject {
 
     /// 一覧に出ている行がすべて選ばれているか(下部の「表示中をすべて選択」の状態)。
     var isEveryShownRowSelected: Bool {
-        !rows.isEmpty && rows.allSatisfy { selectedBookIDs.contains($0.bookID) }
+        selectedBookIDs.containsEvery(of: rows.map(\.bookID))
     }
 
     /// 一覧に出ている行だけをまとめて選ぶ/選択解除する。
@@ -214,12 +214,7 @@ final class LibraryCleanupViewModel: ObservableObject {
     /// 作りなので(selectedBookIDsのコメント参照)、ここで丸ごと空にすると、別の絞り込みで
     /// 付けたチェックまで巻き添えで消える。
     func setAllShownRowsSelected(_ isSelected: Bool) {
-        let shown = rows.map(\.bookID)
-        if isSelected {
-            selectedBookIDs.formUnion(shown)
-        } else {
-            selectedBookIDs.subtract(shown)
-        }
+        selectedBookIDs.setSelected(rows.map(\.bookID), isSelected)
     }
 
     private func rebuildRows() {

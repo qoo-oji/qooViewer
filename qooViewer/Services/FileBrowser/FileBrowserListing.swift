@@ -173,15 +173,30 @@ nonisolated enum FileBrowserListing {
         return result
     }
 
+    /// 項目の表示名(2026-12-18 にまとめた。ファイルブラウザ・サイドパネルのフォルダ一覧・現在地の見出し・フォルダの許可の一覧が
+    /// それぞれ同じ決め方を書いていた。docs/plans/duplicate-implementations-audit-2026-12-18.md の B13)。Finder の表示名
+    /// (`localizedName`)が読めていればそれ、無ければ綴りの最後の成分(ボリュームのルートは "/" や空になるので、そのときはパス)。
+    static func displayName(localizedName: String?, of url: URL) -> String {
+        if let localizedName, !localizedName.isEmpty { return localizedName }
+        return url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+    }
+
+    /// 一覧を通さず 1 つの項目の表示名を求める(現在地の見出し・フォルダの許可の一覧)。**ブロッキングする**(FileSystem の上で)。
+    /// ネットワークボリュームの上と、繋がっていないボリュームの上では問い合わせずに綴りの名前を使う(応答しない共有で止まらない ――
+    /// 2026-10-04 の監査 ST-16。共有のルートはマウントポイントの名前 = 共有の名前で足りる)。
+    static func displayName(of url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> String {
+        guard !mounts.traits(of: url).mayStall, !mounts.isOnDisconnectedVolume(url) else {
+            return displayName(localizedName: nil, of: url)
+        }
+        return displayName(localizedName: (try? access.info(url, followingLinks: false, [.localizedName]).get())?.localizedName, of: url)
+    }
+
     /// 1行ぶんを組み立てる(一覧が読んだ欄から。項目を 1 つだけ組むときは下の `makeEntry(_:kindCache:access:)`)。
     /// 読めなかった欄は URL の綴りで代える。
     static func makeEntry(_ url: URL, info: ItemInfo?, kindCache: inout [String: String], access: borrowing FileAccess) -> FileBrowserEntry {
         let isDirectory = info?.kind.map { $0 == .folder } ?? url.hasDirectoryPath
         let isPackage = info?.isPackage ?? false
-        let name: String = {
-            if let localized = info?.localizedName, !localized.isEmpty { return localized }
-            return url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
-        }()
+        let name = displayName(localizedName: info?.localizedName, of: url)
         return FileBrowserEntry(
             url: url,
             displayName: name,
@@ -277,14 +292,7 @@ nonisolated enum FileBrowserListing {
         of url: URL, mountTable: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
     ) -> URL? {
         if mountTable.isOnDisconnectedVolume(url) { return nil }
-        var candidate = url.deletingLastPathComponent()
-        while candidate.path != "/" {
-            if case .success(let info) = access.info(candidate, followingLinks: true, [.kind]), info.kind == .folder {
-                return candidate
-            }
-            candidate = candidate.deletingLastPathComponent()
-        }
-        return candidate
+        return FileOperationPreflight.nearestExistingFolder(atOrAbove: url.deletingLastPathComponent(), access: access)
     }
 
     /// Finderの「種類」。拡張子ごとに1回だけ LaunchServices へ問い合わせる(1 つの一覧に出る拡張子は数種類しかないのに、

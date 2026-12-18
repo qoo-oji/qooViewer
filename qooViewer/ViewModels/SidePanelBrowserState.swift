@@ -48,7 +48,7 @@ final class SidePanelBrowserState: ObservableObject {
     /// (2026-10-06 の応答性の点検 R5-3。以前は見出しだけ先に新しいフォルダになり、一覧は前のフォルダのまま押せる状態で、
     /// 遅い共有では数秒〜数十秒、何の印も無く残った)。
     @Published private(set) var isListingStale = false
-    /// パネルの上段の見出しに出す、現在のフォルダの名前(Finder の表示名。`DirectoryBrowser.displayName(for:)`)。nil なら
+    /// パネルの上段の見出しに出す、現在のフォルダの名前(Finder の表示名。`FileBrowserListing.displayName(of:access:)`)。nil なら
     /// ボリューム一覧。
     ///
     /// **見出しの body で表示名を問い合わせない**(2026-10-06 の応答性の点検 R3-1)。以前は body の中で `resourceValues` を呼んでいて、
@@ -130,8 +130,7 @@ final class SidePanelBrowserState: ObservableObject {
         let sort: FolderBrowserSort?
     }
 
-    private var backStack: [HistoryEntry] = []
-    private var forwardStack: [HistoryEntry] = []
+    private var history = NavigationHistory<HistoryEntry>()
 
     /// いま出ている一覧(上段。弱参照)。場所を離れるときにスクロール位置を聞く。
     weak var listScrollReporter: PanelListScrollReporting?
@@ -162,13 +161,6 @@ final class SidePanelBrowserState: ObservableObject {
     /// 読み直し・並べ替えで本の行へ引き戻さない。2026-11-29 のレビュー)。
     func userDidScroll() {
         if highlightPlacement == .keepCentered { highlightPlacement = .centerIfHidden }
-    }
-
-    /// 戻る先へ積む。深さはファイルブラウザと同じ(`FileBrowserState.historyDepth`。2026-10-25 のリークの点検 ―― 以前は上限が無く、
-    /// 1 つのウインドウで本を開くたび・フォルダを行き来するたびに増え、ファイル操作の知らせのたびに全部を付け替え直していた)。
-    private func pushBack(_ entry: HistoryEntry) {
-        backStack.append(entry)
-        if backStack.count > FileBrowserState.historyDepth { backStack.removeFirst() }
     }
 
     /// 今の場所を、履歴に積む 1 件にする。位置は、一覧が今の場所を読み終えていて、その行数を測っているときだけ添える
@@ -226,8 +218,8 @@ final class SidePanelBrowserState: ObservableObject {
     /// 見えていない間に読み直しを見送った。見えたら読み直す。
     private var needsReloadWhenVisible = false
 
-    var canGoBack: Bool { !backStack.isEmpty }
-    var canGoForward: Bool { !forwardStack.isEmpty }
+    var canGoBack: Bool { history.canGoBack }
+    var canGoForward: Bool { history.canGoForward }
     var canGoUp: Bool { currentDirectory != nil }
 
     /// - Parameter changeCenter: nil なら既定(アプリでは全体で 1 つ、テストの中ではこの状態だけのもの)。
@@ -291,10 +283,7 @@ final class SidePanelBrowserState: ObservableObject {
             return URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath)
         }
         // 位置は残す(名前が変わっただけで中身は同じ)。
-        backStack = backStack.map {
-            HistoryEntry(directory: relocated($0.directory), scroll: $0.scroll, highlighted: relocated($0.highlighted))
-        }
-        forwardStack = forwardStack.map {
+        history.relocate {
             HistoryEntry(directory: relocated($0.directory), scroll: $0.scroll, highlighted: relocated($0.highlighted))
         }
         if let highlightedURL, let moved = relocated(highlightedURL), moved != highlightedURL { self.highlightedURL = moved }
@@ -356,8 +345,7 @@ final class SidePanelBrowserState: ObservableObject {
         let bookPlacement: HighlightPlacement = openedFromList ? .centerIfHidden : .keepCentered
         let directoryChanged = anchor.directory != currentDirectory
         if directoryChanged {
-            pushBack(currentHistoryEntry())
-            forwardStack.removeAll()
+            history.visit(leaving: currentHistoryEntry())
             currentDirectory = anchor.directory
             // 別のフォルダへ着いたら先頭から置き、本の行を中央に保つ(以前は前の一覧の位置のまま最小限に動かし、本の行が一覧の
             // 一番下に来ていた ―― 2026-11-29 の実測)。同じフォルダの中で替わったとき(本の送り)も中央に保つ(利用者の指示)。
@@ -420,8 +408,7 @@ final class SidePanelBrowserState: ObservableObject {
 
     /// フォルダ行のシングルクリック。
     func navigate(into folder: URL) {
-        pushBack(currentHistoryEntry())
-        forwardStack.removeAll()
+        history.visit(leaving: currentHistoryEntry())
         currentDirectory = folder
         highlightedURL = nil
         // 入った先は先頭から(以前は親で見ていた位置のまま見せていた ―― 2026-11-29 の実測)。
@@ -439,9 +426,8 @@ final class SidePanelBrowserState: ObservableObject {
     func goUp() {
         guard let leaving = currentDirectory else { return }
         let destination = Self.parentPlace(of: leaving)
-        let restoring = backStack.last.flatMap { Self.isSamePlace($0.directory, destination) ? $0.scroll : nil }
-        pushBack(currentHistoryEntry())
-        forwardStack.removeAll()
+        let restoring = history.lastBack.flatMap { Self.isSamePlace($0.directory, destination) ? $0.scroll : nil }
+        history.visit(leaving: currentHistoryEntry())
         currentDirectory = destination
         highlightedURL = leaving
         arrive(restoring: restoring, placement: .centerIfHidden)
@@ -452,9 +438,8 @@ final class SidePanelBrowserState: ObservableObject {
     /// ファイルブラウザの戻ると同じ ―― 以前は何も目印にせず、位置も前の一覧のままだった。2026-11-29)。親でなければ、戻り先で
     /// 離れたときに示していた行を示し直す(進むと同じ)。
     func goBack() {
-        guard let entry = backStack.popLast() else { return }
         let leaving = currentDirectory
-        forwardStack.append(currentHistoryEntry())
+        guard let entry = history.goBack(leaving: currentHistoryEntry()) else { return }
         currentDirectory = entry.directory
         if let leaving, Self.isSamePlace(Self.parentPlace(of: leaving), entry.directory) {
             highlightedURL = leaving
@@ -468,8 +453,7 @@ final class SidePanelBrowserState: ObservableObject {
     /// 進む。進み先を離れたときの位置へ戻し、そのとき示していた行を示し直す(2026-11-29、利用者の指示)。その行が戻した位置で
     /// 見えていれば位置のまま、見えていなければ中央へ寄せる。示していた行が無いなら位置を戻すだけ。
     func goForward() {
-        guard let entry = forwardStack.popLast() else { return }
-        pushBack(currentHistoryEntry())
+        guard let entry = history.goForward(leaving: currentHistoryEntry()) else { return }
         currentDirectory = entry.directory
         highlightedURL = entry.highlighted
         arrive(restoring: entry.scroll, placement: .centerIfHidden)
@@ -495,9 +479,9 @@ final class SidePanelBrowserState: ObservableObject {
             currentDirectoryName = nil
             return
         }
-        currentDirectoryName = directory.lastPathComponent.isEmpty ? directory.path : directory.lastPathComponent
+        currentDirectoryName = FileBrowserListing.displayName(localizedName: nil, of: directory)
         directoryNameTask = Task { [weak self] in
-            let name = await FileSystem.run(urgency: .soon) { access in DirectoryBrowser.displayName(for: directory, access: access) }
+            let name = await FileSystem.run(urgency: .soon) { access in FileBrowserListing.displayName(of: directory, access: access) }
             guard !Task.isCancelled, let self, self.currentDirectory == directory, self.currentDirectoryName != name else { return }
             self.currentDirectoryName = name
         }

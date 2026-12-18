@@ -1098,8 +1098,7 @@ struct SmartLibraryContent: View {
     /// CollectionMenuLibrary.libraries)。本体評価の中で書き換えるので `@State` の値ではなく入れ物に持つ。
     @State private var collectionMenuCache = CollectionMenuCacheBox()
     /// 操作の結果の知らせ(「コレクションに登録」。ファイルブラウザの FileBrowserState.showToast と同じ見た目・長さ)。
-    @State private var toastMessage: String?
-    @State private var toastDismissTask: Task<Void, Never>?
+    @State private var toast = ToastState()
     /// 出している「本の書き出し」のシート。
     @State private var exportRequest: HomeBookExportRequest?
     /// レイアウトの DB が変わった回数(本ごとの「切り取るときに残す位置」を読み直す契機。`cropAnchor(for:)`)。
@@ -1157,19 +1156,8 @@ struct SmartLibraryContent: View {
             handleBookMenuRequest()
         }
         // 操作の結果の知らせ。一覧の下に浮かべ、クリックは一覧へ通す(FileBrowserPane と同じ作り。文字の輪郭は OverlayToast が掛ける)。
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if let toastMessage {
-                    OverlayToast(message: toastMessage)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 20)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.2), value: toastMessage)
-        }
-        .onDisappear { toastDismissTask?.cancel() }
+        .toastOverlay(toast)
+        .onDisappear { toast.dismiss() }
     }
 
     private var header: some View {
@@ -1579,10 +1567,12 @@ struct SmartLibraryContent: View {
     /// この枠が右クリックの相手か(枠を描く)。本は、右クリックした本が選択の中なら選んだ本の全部(`contextTargets`)。
     /// 束の右クリックは選択に関係なくその束だけが相手。
     private func isContextTarget(_ item: SmartGridItem) -> Bool {
-        guard let highlighted = contextHighlight.highlightedRowID else { return false }
-        if highlighted == item.id { return true }
-        guard case .book = item, state.selection.contains(highlighted), state.selection.ids.count > 1 else { return false }
-        return state.selection.contains(item.id)
+        // 束は選択に入っていても、右クリックした本の組には枠を描かない(束は 1 つずつの相手)。
+        guard case .book = item else { return contextHighlight.highlightedRowID == item.id }
+        return ContextMenuTargets.isTarget(
+            item.id, highlighted: contextHighlight.highlightedRowID, selectionCount: state.selection.ids.count,
+            isSelected: { state.selection.contains($0) }
+        )
     }
 
     /// 枠を開く: 本は開き、束はその中へ。
@@ -1940,13 +1930,7 @@ struct SmartLibraryContent: View {
     }
 
     private func showToast(_ message: String) {
-        toastDismissTask?.cancel()
-        toastMessage = message
-        toastDismissTask = Task { @MainActor in
-            try? await Task.sleep(for: ToastDuration.duration(for: message))
-            guard !Task.isCancelled else { return }
-            toastMessage = nil
-        }
+        toast.show(message)
     }
 
     /// 右クリックの「コピー」・⌘C。本の実体をペーストボードへ(Finder へ貼るとコピーになる。HomeBookTransfer.swift の冒頭)。
@@ -2419,7 +2403,7 @@ private struct SmartBookThumbnail: View {
                 let padding = mode == .pad ? frameAspect.map { (aspect: $0, color: marginColor) } : nil
                 // 絵を描く大きさ(紙とバッジをこの大きさに合わせる)。切らないなら絵を枠に収めた大きさ、切るならその比の枠。
                 let box = CGSize(width: width, height: height)
-                let size = (cropAspect ?? padding?.aspect).map { Self.fittedSize(aspect: $0, in: box) }
+                let size = (cropAspect ?? padding?.aspect).map { CoverImageResolver.fittedSize(aspect: $0, in: box) }
                     ?? Self.fittedSize(of: image, in: box)
                 // 切るのは表示のたび(ライブラリのカバーと同じ。CoverImageResolver.cropped のコメント)。CGImage の切り出しは
                 // 画素を写さないので軽い。切った後の端数は下の .fill と枠で吸収する。
@@ -2507,17 +2491,9 @@ private struct SmartBookThumbnail: View {
     /// 枠(`box`)に縦横比を保って収めた大きさ。
     static func fittedSize(of image: CGImage, in box: CGSize) -> CGSize {
         guard image.width > 0, image.height > 0 else { return box }
-        return fittedSize(aspect: CGFloat(image.width) / CGFloat(image.height), in: box)
+        return CoverImageResolver.fittedSize(aspect: CGFloat(image.width) / CGFloat(image.height), in: box)
     }
 
-    /// 比(幅 ÷ 高さ)`aspect` の長方形を、枠(`box`)に収めた大きさ。
-    static func fittedSize(aspect: CGFloat, in box: CGSize) -> CGSize {
-        guard aspect > 0, box.height > 0 else { return box }
-        if aspect > box.width / box.height {
-            return CGSize(width: box.width, height: box.width / aspect)
-        }
-        return CGSize(width: box.height * aspect, height: box.height)
-    }
 
     /// 選択の枠(コレクションの中のカバーと同じ形。すりガラス面の色に溶けないよう、呼ぶ側で反対色の縁も掛ける)。
     @ViewBuilder

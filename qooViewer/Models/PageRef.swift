@@ -173,7 +173,10 @@ nonisolated struct PageLocation: Hashable {
 
     /// 本の直下から見た相対パス全体。例: `"vol1.cbz/ch03/003.jpg"`。
     /// 1行に収める必要がある場所(ツールチップなど)で使う。
-    var fullPath: String {
+    var fullPath: String { Self.fullPath(folderPath: folderPath, fileName: fileName) }
+
+    /// 「フォルダ/名前」の 1 行(フォルダが無ければ名前だけ)。「ブックマーク・レイアウトの編集」の行も使う(2026-12-18、B32)。
+    static func fullPath(folderPath: String?, fileName: String) -> String {
         guard let folderPath else { return fileName }
         return "\(folderPath)/\(fileName)"
     }

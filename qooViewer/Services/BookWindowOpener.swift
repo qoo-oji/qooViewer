@@ -56,36 +56,44 @@ enum BookWindowOpener {
             return
         }
 
-        // すでにこの本を開いているウインドウ/タブがあれば、同じ本をもう1つ開く代わりに
-        // それをアクティブにする。探す相手は「これから作ろうとしているウインドウと**同じ
-        // 性質**のもの」に限る(記録の残るウインドウで開きたいのにシークレットウインドウが
-        // 前面に出てきては、開いたつもりの記録がどこにも残らない。その逆も同じ)。
-        // 複数の画像を1冊にまとめる要求は対象外(まとめた本は「同じ本」という同一性を
-        // 持たない。LaunchCoordinator.openAppState(forBookAt:isPrivate:)参照)。
-        if !request.bundlesMultipleImages, let url = request.primaryURL,
-           let existingAppState = launchCoordinator.openAppState(forBookAt: url, isPrivate: opensPrivately),
-           let existingWindow = existingAppState.hostWindow {
-            // StackNest の参照ファイルを StackNest が書き直していたら(新しい鍵)、前へ出すだけでなく、そのウインドウで読み込み直す
-            // (AppState.reloadIfStackNestReferenceChanged。StackNest から続けて渡された本を新しいタブで開くときなど)。
-            existingAppState.reloadIfStackNestReferenceChanged(request)
-            existingWindow.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+        if frontExistingWindowOrHandOff(request, opensPrivately: opensPrivately, launchCoordinator: launchCoordinator) {
             onOpened?()
             return
-        }
-
-        // 上限を超える要求は、この後どのウインドウが受け取っても`AppState.open(request:)`が
-        // 弾く。渡しのためのセキュリティスコープをここで開くと、拒否されるだけの要求のために
-        // URLの数だけ拡張を消費することになる(BookOpenRequest.exceedsImageSelectionLimit参照)。
-        // ウインドウ自体は開く ―― 黙って何も起きないより、開いた先でエラーが出るほうがよい。
-        if !request.exceedsImageSelectionLimit {
-            FileSystem.beginAccess(request.urls).handOff()
         }
 
         presentNewWindow(
             groupID: windowGroupID, value: .book(request), destination: destination,
             source: source, openWindow: openWindow, frameOverride: newWindowFrame, onOpened: onOpened
         )
+    }
+
+    /// 新しいウインドウを作る前の 2 手(メニューバーの `QooViewerApp.openInNewWindow` と共通。2026-12-18 に写しをまとめた。
+    /// docs/plans/duplicate-implementations-audit-2026-12-18.md の B16)。
+    ///
+    /// 1. すでにこの本を開いているウインドウ/タブがあれば、同じ本をもう1つ開く代わりにそれをアクティブにして true を返す
+    ///    (タブなら makeKeyAndOrderFront でそのタブも選ばれる)。探す相手は「これから作ろうとしているウインドウと**同じ性質**のもの」
+    ///    に限る(記録の残るウインドウで開きたいのにシークレットウインドウが前面に出てきては、開いたつもりの記録がどこにも残らない。
+    ///    その逆も同じ)。複数の画像を1冊にまとめる要求は対象外(まとめた本は「同じ本」という同一性を持たない。
+    ///    LaunchCoordinator.openAppState(forBookAt:isPrivate:)参照)。StackNest の参照ファイルを StackNest が書き直していたら
+    ///    (新しい鍵)、前へ出すだけでなく、そのウインドウで読み込み直す(AppState.reloadIfStackNestReferenceChanged)。
+    /// 2. 無ければ、渡しのためのセキュリティスコープを開いて false を返す。上限を超える要求は、この後どのウインドウが受け取っても
+    ///    `AppState.open(request:)`が弾くので開かない(拒否されるだけの要求のためにURLの数だけ拡張を消費しない ――
+    ///    BookOpenRequest.exceedsImageSelectionLimit)。ウインドウ自体は開く ―― 黙って何も起きないより、開いた先でエラーが出るほうがよい。
+    static func frontExistingWindowOrHandOff(
+        _ request: BookOpenRequest, opensPrivately: Bool, launchCoordinator: LaunchCoordinator
+    ) -> Bool {
+        if !request.bundlesMultipleImages, let url = request.primaryURL,
+           let existingAppState = launchCoordinator.openAppState(forBookAt: url, isPrivate: opensPrivately),
+           let existingWindow = existingAppState.hostWindow {
+            existingAppState.reloadIfStackNestReferenceChanged(request)
+            existingWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return true
+        }
+        if !request.exceedsImageSelectionLimit {
+            FileSystem.beginAccess(request.urls).handOff()
+        }
+        return false
     }
 
     // MARK: - シークレットフォルダの本をシークレットウインドウで開く(2026-10-03)

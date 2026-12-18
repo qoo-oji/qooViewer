@@ -1,5 +1,4 @@
 import CoreData
-import CryptoKit
 import Foundation
 import SwiftData
 
@@ -139,7 +138,7 @@ nonisolated enum StoreSchemaGuard {
             data.append(0)
             data.append(hash)
         }
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return SHA256Hex.of(data)
     }
 
     /// いまのモデルのエンティティごとの版の指紋(SwiftDataがストアのメタデータへ書くものと同じ)。

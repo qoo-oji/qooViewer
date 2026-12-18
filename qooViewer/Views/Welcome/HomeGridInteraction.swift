@@ -110,35 +110,6 @@ nonisolated enum HomeGridInteraction {
     }
 }
 
-/// 頭文字で選ぶ(type-select)の入力の控え。規則はファイルブラウザ・スマートライブラリと同じ(`FileBrowserState.typeSelect`):
-/// 前の入力から `FileBrowserState.typeSelectResetInterval` 過ぎたら打ち直し、1 文字(同じ文字の連打を含む)は今の位置の次から
-/// 一巡、2 文字以上は先頭から。大小文字・濁点の有無・全角半角は区別しない。
-struct HomeTypeSelect {
-    private var buffer = ""
-    private var lastInput: Date?
-
-    /// 打った文字に合う項目の位置。見つからなければ nil。
-    mutating func match(_ characters: String, names: [String], current: Int?, now: Date = Date()) -> Int? {
-        guard !characters.isEmpty else { return nil }
-        if let lastInput, now.timeIntervalSince(lastInput) < FileBrowserState.typeSelectResetInterval {
-            buffer += characters
-        } else {
-            buffer = characters
-        }
-        lastInput = now
-        guard !names.isEmpty else { return nil }
-        let isSingleCharacter = Set(buffer.lowercased()).count == 1
-        let needle = isSingleCharacter ? String(buffer.prefix(1)) : buffer
-        let start = isSingleCharacter ? ((current ?? -1) + 1) : 0
-        let options: String.CompareOptions = [.anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]
-        for offset in 0..<names.count {
-            let index = (start + offset) % names.count
-            if names[index].range(of: needle, options: options) != nil { return index }
-        }
-        return nil
-    }
-}
-
 /// グリッドの選んだ枠を見える位置へ送る(本棚の 2 画面。帯の `MarqueeSelection` が控えているセルの矩形と裏の `NSScrollView` を使う)。
 ///
 /// **どのセルも同じ高さ**(タイルは札 + 名前 1 行、コレクションの中はカバー + 文字 0〜1 行で、1 つの画面の中では揃う)なので、
@@ -171,5 +142,100 @@ enum HomeGridReveal {
               let bounds = ScrollViewBounds(marquee.scrollBox.scrollView)
         else { return 1 }
         return max(1, Int(bounds.visibleSize.height / (cellHeight + spacing)))
+    }
+}
+
+/// 本棚の 2 画面(コレクションの一覧・コレクションの中)のクリックとキーの扱い(2026-12-18。
+/// docs/plans/duplicate-implementations-audit-2026-12-18.md の B11)。2 つの画面が同じ `clicked`・`handleKey` を
+/// 写していたのを、ここ 1 つにした。画面ごとに違うのは、並び・頭文字で見る名前・Delete の意味・Esc の行き先だけ。
+@MainActor
+enum HomeGridKeys {
+    /// セルのクリック。ふつうは選び、ダブルクリックで開く(環境設定「クリック 1 回で開く」なら 1 回で開く)。
+    static func click<ID>(
+        _ id: ID, selection: inout GridSelection<ID>, order: [ID], opensWithSingleClick: Bool, open: () -> Void
+    ) {
+        switch HomeGridInteraction.currentClickAction(opensWithSingleClick: opensWithSingleClick) {
+        case .open:
+            open()
+        case .select(let click):
+            selection.click(id, click, order: order)
+        case .ignore:
+            break
+        }
+    }
+
+    /// 画面の形(1 行の数と帯)。PageUp / PageDown と、選んだ枠を見える位置へ送るのに使う。
+    struct Layout {
+        let columns: Int
+        let marquee: MarqueeSelection
+        let padding: CGFloat
+        let spacing: CGFloat
+    }
+
+    /// - Parameters:
+    ///   - names: 頭文字(type-select)で見る名前(`order` と同じ並び)。頭文字を打ったときだけ求める。
+    ///   - focusSidebar: Tab(左ペインの一覧へ焦点を移す。ファイルブラウザのツリー ⇄ 一覧と同じ。2026-12-05)。
+    ///     ⇧Tab は受けない(標準のキーの巡回へ渡す。Tab を全部ここで取ると、検索欄やインスペクタの欄へキーで行けなくなる ――
+    ///     8 回目のコードレビュー)。
+    ///   - delete: Delete(⌫ / ⌦)。断るときは呼ばれた側が鳴らす。
+    ///   - leave: Esc・⌘↑(入れ物から出る)。nil ならいちばん外側で、Esc は検索欄などへ渡す。
+    static func handle<ID>(
+        _ press: KeyPress,
+        selection: inout GridSelection<ID>,
+        order: [ID],
+        names: () -> [String],
+        typeSelect: inout TypeSelect,
+        layout: Layout,
+        focusSidebar: () -> Void,
+        delete: () -> Void,
+        open: (ID) -> Void,
+        leave: (() -> Void)?
+    ) -> KeyPress.Result {
+        let plain = press.modifiers.isDisjoint(with: [.command, .option, .control, .shift])
+        if press.key == .tab, plain {
+            focusSidebar()
+            return .handled
+        }
+        if press.key == .delete || press.key == .deleteForward, plain {
+            delete()
+            return .handled
+        }
+        guard let command = HomeGridInteraction.keyCommand(
+            key: press.key, characters: press.characters, modifiers: press.modifiers
+        ) else { return .ignored }
+        var target: ID?
+        switch command {
+        case .open:
+            let selected = order.filter(selection.ids.contains)
+            guard let only = selected.first else { return .handled }
+            // 複数を選んでいるときに 1 つだけ開くと、どれが開いたのか読めない(スマートライブラリと同じ)。
+            guard selected.count == 1 else {
+                UserFeedback.beep()
+                return .handled
+            }
+            open(only)
+            return .handled
+        case .leave:
+            guard let leave else { return .ignored }
+            leave()
+            return .handled
+        case .move(let direction, let extending):
+            target = selection.move(direction, extending: extending, order: order, columns: layout.columns)
+        case .jump(let kind, let extending):
+            let step = HomeGridReveal.rowsPerPage(marquee: layout.marquee, spacing: layout.spacing) * layout.columns
+            target = selection.jump(kind.gridJump(step: step), extending: extending, order: order)
+        case .typeSelect(let characters):
+            let current = selection.cursor.flatMap { order.firstIndex(of: $0) }
+            if let index = typeSelect.match(characters, names: names(), current: current) {
+                selection.select(order[index])
+                target = order[index]
+            }
+        }
+        if let target, let index = order.firstIndex(of: target) {
+            HomeGridReveal.reveal(
+                row: index / layout.columns, marquee: layout.marquee, padding: layout.padding, spacing: layout.spacing
+            )
+        }
+        return .handled
     }
 }

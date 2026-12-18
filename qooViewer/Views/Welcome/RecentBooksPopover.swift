@@ -20,8 +20,6 @@ import SwiftUI
 struct RecentBooksPopover: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var recentFiles: RecentFilesStore
-    /// 削除を取り消せるようにする積み場所(DataUndoStack。2026-09-27、監査 34)。
-    @Environment(\.dataUndoStack) private var dataUndo
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
@@ -86,20 +84,7 @@ struct RecentBooksPopover: View {
     }
 
     private func row(for entry: RecentFilesStore.Entry) -> some View {
-        HStack(spacing: 8) {
-            Image(
-                systemName: entry.isDirectory
-                    ? "folder"
-                    : sidePanelFileIconName(fileName: entry.displayURL.lastPathComponent)
-            )
-            .frame(width: 16)
-            .foregroundStyle(.secondary)
-            Text(entry.displayName)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
-            FormatBadgeView(bookID: entry.path)
-        }
+        HistoryEntryLabel(entry: entry, showsFormatBadge: true)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .contentShape(Rectangle())
@@ -110,7 +95,8 @@ struct RecentBooksPopover: View {
             open(entry)
         }
         .contextMenu {
-            BookOpenContextMenuItems(
+            HistoryEntryMenuItems(
+                entry: entry,
                 onOpen: { open(entry) },
                 onOpenIn: { destination in
                     dismiss()
@@ -122,16 +108,9 @@ struct RecentBooksPopover: View {
                             launchCoordinator: launchCoordinator, openWindow: openWindow
                         )
                     }
-                }
+                },
+                beforeLeaving: { dismiss() }
             )
-            Divider()
-            Button("Show in Finder") {
-                FinderReveal.reveal(entry.displayURL, isDirectory: entry.isDirectory)
-            }
-            Divider()
-            Button("Remove from History", role: .destructive) {
-                DataUndoStack.removeHistory([entry], in: recentFiles, recordingOn: dataUndo)
-            }
         }
     }
 

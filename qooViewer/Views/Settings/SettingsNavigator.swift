@@ -27,8 +27,8 @@ import SwiftUI
 final class SettingsNavigator: ObservableObject {
     static let shared = SettingsNavigator()
 
-    /// SettingsViewが`@AppStorage`で読み書きしているのと同じUserDefaultsのキー。
-    /// 画面の切り替えはこのキーへ書き込むだけで済む(`@AppStorage`は外部からの変更も拾う)ので、
+    /// SettingsViewが`SavedSettingBinding`で読み書きしているのと同じ設定の鍵。
+    /// 画面の切り替えはこのキーへ書き込むだけで済む(束縛は外部からの変更も拾う)ので、
     /// SettingsViewへ選択用の口を新設する必要が無い。**キーの綴りが2箇所に散らないよう、
     /// SettingsView側もこの定数を参照している。**
     static let selectedPaneDefaultsKey = "qooViewer.settings.selectedPane"
@@ -94,7 +94,7 @@ final class SettingsNavigator: ObservableObject {
     ///   いじっても右クリックした窓は変わらなかった。逆に、環境設定がシークレットの揃いを編集中のまま開いていると、ノーマルの窓の
     ///   「調整…」がシークレットの揃いを開いた)。
     func prepareAppearance(opening surface: PanelSurface, profile: AppearanceProfile = .normal) {
-        UserDefaults.standard.set(SettingsPane.appearance.rawValue, forKey: Self.selectedPaneDefaultsKey)
+        SavedSettings.app.set(SettingsPane.appearance.rawValue, forKey: Self.selectedPaneDefaultsKey)
         editingAppearanceProfile = profile
         appearanceTarget = surface
     }
@@ -102,6 +102,6 @@ final class SettingsNavigator: ObservableObject {
     /// 環境設定の画面を選んでおく(子ページを持たない画面へ飛ぶとき。インスペクタの「シークレットフォルダの設定…」など)。
     /// 開くのは呼び出し側の `openSettings()`(順序は `prepareAppearance` と同じ)。
     func preparePane(_ pane: SettingsPane) {
-        UserDefaults.standard.set(pane.rawValue, forKey: Self.selectedPaneDefaultsKey)
+        SavedSettings.app.set(pane.rawValue, forKey: Self.selectedPaneDefaultsKey)
     }
 }

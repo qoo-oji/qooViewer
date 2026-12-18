@@ -299,9 +299,8 @@ final class CollectionStore: ObservableObject {
         for library in allLibraries() where !library.usesDefaultName {
             let name = library.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard LibraryRow.allDefaultNames.contains(name) else { continue }
-            var number = 2
-            while hasLibraryNamed("\(name) \(number)") { number += 1 }
-            updateLibrary(library.id) { $0.name = "\(name) \(number)" }
+            let numbered = uniqueName(name, isTaken: { hasLibraryNamed($0) })
+            updateLibrary(library.id) { $0.name = numbered }
             didRename = true
         }
         guard didRename else { return }

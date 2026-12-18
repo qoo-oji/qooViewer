@@ -75,6 +75,54 @@ private final class ListAnchorBox {
         guard let view, view.window != nil else { return nil }
         return view.convert(view.bounds, to: nil)
     }
+
+    /// この一覧の**行の上**でのダブルクリックか(左ペインの本・右ペインのページの 2 つの見張りが同じ判定をそれぞれ書いていたのを
+    /// まとめた。B33)。行の無い余白をダブルクリックしただけで開いてしまわないよう、実際に行の上かを確かめる。SwiftUIのListの
+    /// 実体はNSTableViewのサブクラス(公開API)なので、クリック位置の祖先をたどって見つけ、row(at:)で判定できる(行の上でなければ-1)。
+    func isDoubleClickOnRow(_ event: NSEvent) -> Bool {
+        guard event.clickCount == 2,
+              let listFrame = frameInWindow,
+              view?.window === event.window,
+              listFrame.contains(event.locationInWindow),
+              let hitView = event.window?.contentView?.hitTest(event.locationInWindow)
+        else { return false }
+        var current: NSView? = hitView
+        while let candidate = current {
+            if let table = candidate as? NSTableView {
+                return table.row(at: table.convert(event.locationInWindow, from: nil)) >= 0
+            }
+            current = candidate.superview
+        }
+        return false
+    }
+}
+
+/// 編集ウインドウが閉じるときの保険の購読(左ペイン・右ペインが同じ「同じウインドウには一度だけ張り、閉じたら外す」を
+/// それぞれ書いていたのをまとめた。B33)。WindowAccessorは何度も呼ばれるので、同じウインドウには一度しか張らない。
+@MainActor
+private final class WindowCloseWatch {
+    private weak var window: NSWindow?
+    private let tokens = NotificationObserverTokens()
+
+    func watch(_ window: NSWindow?, onClose: @escaping @MainActor () -> Void) {
+        guard let window, self.window !== window else { return }
+        self.window = window
+        tokens.removeAll()
+        tokens.add(NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            // queue: .mainのため実行時には必ずMainActor上(プロジェクト内の同種の箇所と同じ対処)。
+            MainActor.assumeIsolated {
+                onClose()
+                self?.stop()
+            }
+        })
+    }
+
+    func stop() {
+        tokens.removeAll()
+        window = nil
+    }
 }
 
 /// 右ペインで「直前にサムネイルを読み込んだ行」のpageKeyを覚えておくための入れ物。
@@ -188,13 +236,11 @@ struct BookmarkEditorView: View {
     /// ファイル名のダブルクリックで本を開く機能(ユーザー要望)のための、NSEventローカルモニタの
     /// トークン。なぜSwiftUIのジェスチャーではなくこの方式なのかは、installDoubleClickMonitor()の
     /// コメント参照。
-    @State private var doubleClickMonitor: Any?
+    @State private var doubleClickMonitor = EventMonitor()
     /// 上のモニタが「この一覧の中で起きたクリックか」を判定するために使う、一覧の矩形。
     @State private var listAnchorBox = ListAnchorBox()
     /// ウインドウが閉じるときに上のモニタを確実に外すための購読(observeWindowClose参照)。
-    @State private var windowCloseTokens = NotificationObserverTokens()
-    /// その購読を張ったウインドウ(同じウインドウに二重に張らないため)。
-    @State private var closeObservedWindowBox = WeakWindowBox()
+    @State private var windowCloseWatch = WindowCloseWatch()
     @State private var renamingBookmark: BookmarkRow?
     /// 名前を変えようとしたブックマークが、保存の時点でもう無かった(BE-10)。
     @State private var isShowingRenamedBookmarkGone = false
@@ -337,29 +383,8 @@ struct BookmarkEditorView: View {
     /// 開く対象は「今選択されている本」でよい。ダブルクリックの1回目のクリックで、
     /// NSTableViewが既にその行を選択し終えているため。
     private func installDoubleClickMonitor() {
-        guard doubleClickMonitor == nil else { return }
-        doubleClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { event in
-            guard event.clickCount == 2,
-                  let listFrame = listAnchorBox.frameInWindow,
-                  listAnchorBox.view?.window === event.window,
-                  listFrame.contains(event.locationInWindow),
-                  let hitView = event.window?.contentView?.hitTest(event.locationInWindow)
-            else { return event }
-            // 行の無い余白をダブルクリックしただけで開いてしまわないよう、実際に行の上かを
-            // 確かめる。SwiftUIのListの実体はNSTableViewのサブクラス(公開API)なので、
-            // クリック位置の祖先をたどって見つけ、row(at:)で判定できる(行の上でなければ-1)。
-            var tableView: NSTableView?
-            var current: NSView? = hitView
-            while let view = current {
-                if let table = view as? NSTableView {
-                    tableView = table
-                    break
-                }
-                current = view.superview
-            }
-            guard let tableView else { return event }
-            let pointInTable = tableView.convert(event.locationInWindow, from: nil)
-            guard tableView.row(at: pointInTable) >= 0 else { return event }
+        doubleClickMonitor.install(matching: [.leftMouseDown]) { event in
+            guard listAnchorBox.isDoubleClickOnRow(event) else { return event }
             // 開くのは**ハイライトされている行の本**(一覧と同じ effectiveSelectedBookID)。以前は素の `selectedBookID` を開いていて、
             // 絞り込みで隠れた本 A の代わりに本 B がハイライトされているとき、B の行(既に選ばれているので List の setter が呼ばれない)
             // をダブルクリックすると、画面に見えていない A が開いた(2026-10-04、監査 BE-3。実機で確認)。
@@ -377,23 +402,11 @@ struct BookmarkEditorView: View {
     /// クロージャがこのビューのコピーを掴んだまま残り、開き直すたびに1本ずつ増える。
     /// WindowAccessorは何度も呼ばれるので、同じウインドウには一度しか張らない。
     private func observeWindowClose(_ window: NSWindow?) {
-        guard let window, closeObservedWindowBox.window !== window else { return }
-        closeObservedWindowBox.window = window
-        windowCloseTokens.removeAll()
-        windowCloseTokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            // queue: .mainのため実行時には必ずMainActor上(プロジェクト内の同種の箇所と同じ対処)。
-            MainActor.assumeIsolated {
-                if let doubleClickMonitor {
-                    NSEvent.removeMonitor(doubleClickMonitor)
-                }
-                doubleClickMonitor = nil
-                // 閉じた編集ウインドウの「開く」は、もう頼まれていない(R7-3)。
-                pendingOpen.cancelAll()
-                windowCloseTokens.removeAll()
-            }
-        })
+        windowCloseWatch.watch(window) {
+            doubleClickMonitor.remove()
+            // 閉じた編集ウインドウの「開く」は、もう頼まれていない(R7-3)。
+            pendingOpen.cancelAll()
+        }
     }
 
     /// 並べ替えメニューの「基準」側(名前/追加日時/更新日時)。昇順・降順は保ったまま基準だけを
@@ -761,10 +774,7 @@ struct BookmarkEditorView: View {
                     }
                 }
                 .onDisappear {
-                    if let doubleClickMonitor {
-                        NSEvent.removeMonitor(doubleClickMonitor)
-                    }
-                    doubleClickMonitor = nil
+                    doubleClickMonitor.remove()
                 }
                 .onChange(of: launchCoordinator.pendingEditorInitialFocus) { _, newValue in
                     // applyInitialFocus自身が末尾でpendingEditorInitialFocusをnilへ戻すため
@@ -1406,12 +1416,11 @@ private struct BookmarkDetailPane: View {
     @FocusState private var isPageListFocused: Bool
     /// ダブルクリックでのジャンプ用のNSEventローカルモニタ(installDoubleClickMonitor参照)と、
     /// 「そのクリックがこの一覧の中か」を判定するための一覧の矩形。
-    @State private var doubleClickMonitor: Any?
+    @State private var doubleClickMonitor = EventMonitor()
     @State private var listAnchorBox = ListAnchorBox()
     /// ウインドウが閉じるときにモニタとPageLoaderを確実に手放すための購読
-    /// (observeWindowClose参照)と、それを張ったウインドウ。
-    @State private var windowCloseTokens = NotificationObserverTokens()
-    @State private var closeObservedWindowBox = WeakWindowBox()
+    /// (observeWindowClose参照)。
+    @State private var windowCloseWatch = WindowCloseWatch()
     /// 各行が@Stateに保持したサムネイル・プレビューの合計量の帳簿。List(NSTableView backed)も
     /// 画面外へスクロールした行の保持物を半分程度は抱えたままにするため(LazyCellImageBudgetの
     /// 型コメント参照)、予算(128MB)を超えたら一覧を`.id(epoch)`で作り直してまとめて解放する。
@@ -1571,10 +1580,7 @@ private struct BookmarkDetailPane: View {
             installDoubleClickMonitor()
         }
         .onDisappear {
-            if let doubleClickMonitor {
-                NSEvent.removeMonitor(doubleClickMonitor)
-            }
-            doubleClickMonitor = nil
+            doubleClickMonitor.remove()
             // この右ペインはもう画面に無いので、この本のPageLoaderのメモリキャッシュと
             // 走っている読み込みを明示的に手放す(BookLayoutEditorViewModel.releaseResourcesの
             // コメント参照。ViewerView.handleOnDisappearと同じ考え方)。
@@ -1583,8 +1589,7 @@ private struct BookmarkDetailPane: View {
             // 新しいペインは空の @State から同じウインドウへ購読を足す。外していなかったので、古いペインの写し(=
             // BookLayoutEditorViewModel と PageLoader、セキュリティスコープ)が NotificationCenter に掴まれたままウインドウを
             // 閉じるまで残った(「ブックマークの編集」を 5 回呼び直して VM 5 個・PageLoader 5 個)。
-            windowCloseTokens.removeAll()
-            closeObservedWindowBox.window = nil
+            windowCloseWatch.stop()
         }
         .background(WindowAccessor { window in
             editorWindowBox.window = window
@@ -1665,26 +1670,8 @@ private struct BookmarkDetailPane: View {
     /// ジャンプ先は「今選択されているページ」でよい。ダブルクリックの1回目のクリックで、
     /// NSTableViewが既にその行を選択し終えているため。
     private func installDoubleClickMonitor() {
-        guard doubleClickMonitor == nil else { return }
-        doubleClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { event in
-            guard event.clickCount == 2,
-                  let listFrame = listAnchorBox.frameInWindow,
-                  listAnchorBox.view?.window === event.window,
-                  listFrame.contains(event.locationInWindow),
-                  let hitView = event.window?.contentView?.hitTest(event.locationInWindow)
-            else { return event }
-            var tableView: NSTableView?
-            var current: NSView? = hitView
-            while let view = current {
-                if let table = view as? NSTableView {
-                    tableView = table
-                    break
-                }
-                current = view.superview
-            }
-            guard let tableView else { return event }
-            let pointInTable = tableView.convert(event.locationInWindow, from: nil)
-            guard tableView.row(at: pointInTable) >= 0 else { return event }
+        doubleClickMonitor.install(matching: [.leftMouseDown]) { event in
+            guard listAnchorBox.isDoubleClickOnRow(event) else { return event }
             if let selectedPageKey,
                let row = displayedRows.first(where: { $0.pageKey == selectedPageKey }) {
                 openBookAndJump(toPageIndex: row.effectiveReadingIndex)
@@ -1700,25 +1687,14 @@ private struct BookmarkDetailPane: View {
     /// @StateObjectのBookLayoutEditorViewModel(=PageLoader。書庫のハンドルとサムネイル)を
     /// 抱えている。.onDisappearが呼ばれない経路で閉じられると、releaseResources()も走らず
     /// 本1冊ぶんの資源がウインドウを開き直すたびに積み上がる。二重に呼んでも害は無い
-    /// (removeMonitorはnilを見て何もせず、releaseResourcesは2回目以降何もしない)。
+    /// (モニタの remove は外した後なら何もせず、releaseResourcesは2回目以降何もしない)。
     private func observeWindowClose(_ window: NSWindow?) {
-        guard let window, closeObservedWindowBox.window !== window else { return }
-        closeObservedWindowBox.window = window
-        windowCloseTokens.removeAll()
-        windowCloseTokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            MainActor.assumeIsolated {
-                if let doubleClickMonitor {
-                    NSEvent.removeMonitor(doubleClickMonitor)
-                }
-                doubleClickMonitor = nil
-                viewModel.releaseResources()
-                // 閉じた編集ウインドウの「開く」は、もう頼まれていない(R7-3)。
-                pendingOpen.cancelAll()
-                windowCloseTokens.removeAll()
-            }
-        })
+        windowCloseWatch.watch(window) {
+            doubleClickMonitor.remove()
+            viewModel.releaseResources()
+            // 閉じた編集ウインドウの「開く」は、もう頼まれていない(R7-3)。
+            pendingOpen.cancelAll()
+        }
     }
 
     /// カーソルキーの上下で、右ペインのページ選択を1つ動かす(nextSelectionIndexのコメント参照)。
@@ -2565,18 +2541,10 @@ private struct PageRowView: View {
     var onRetainedImage: (CGImage) -> Void = { _ in }
 
     @State private var thumbnail: CGImage?
-    /// カーソルが小さいサムネイルの上にあるかどうか。拡大プレビュー用のpopoverの表示制御に使う
-    /// (thumbnailPreviewContent参照)。
-    @State private var isHoveringThumbnail = false
-    /// 拡大プレビュー用のフル解像度画像。一度読み込めば、同じ行を何度ホバーしても読み込み直さない
-    /// よう@Stateにキャッシュしておく(素早くホバーを出し入れしたときのちらつき防止)。
-    @State private var previewImage: CGImage?
-    /// previewImageをデコードしたときの解像度。設定が変わっていれば読み直すための控え
-    /// (ThumbnailGridView.ThumbnailCell.loadPreviewImageIfNeeded参照)。
-    @State private var previewPixelSize: CGFloat = 0
-    /// ホバー開始から実際にpopoverを出すまでの遅延用タスク(bodyの.onHoverのコメント参照)。
-    @State private var hoverPreviewTask: Task<Void, Never>?
-    /// ホバー開始から実際にpopoverを出すまでの遅延(ナノ秒)。
+    /// 小さいサムネイルの上に一定時間カーソルを乗せたら拡大プレビューを出す(DelayedHover。bodyの.onHoverのコメント参照)。
+    @State private var hover = DelayedHover()
+    /// 拡大プレビュー用のフル解像度画像(PagePreviewImage)。
+    @State private var preview = PagePreviewImage()
     /// 遅延は環境設定(AppPreferences.thumbnailHoverPreviewDelay)。ON/OFFの設定はページ一覧
     /// 専用で、ここには効かせない(サイズ調整の無いサムネイルでは、拡大が無いと何のページか
     /// 分からなくなるため。ユーザー指示)。
@@ -2723,19 +2691,9 @@ private struct PageRowView: View {
             // カーソルが離れてタスクがキャンセルされ、popoverは表示されない。意図的に静止して
             // 見るホバープレビューの用途では、この程度の遅延は体感上問題にならない。
             .onHover { hovering in
-                hoverPreviewTask?.cancel()
-                if hovering {
-                    hoverPreviewTask = Task {
-                        try? await Task.sleep(nanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-                        guard !Task.isCancelled else { return }
-                        isHoveringThumbnail = true
-                    }
-                } else {
-                    hoverPreviewTask = nil
-                    isHoveringThumbnail = false
-                }
+                hover.update(hovering: hovering, delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
             }
-            .popover(isPresented: $isHoveringThumbnail, arrowEdge: .trailing) {
+            .popover(isPresented: $hover.isPresented, arrowEdge: .trailing) {
                 thumbnailPreviewContent
             }
 
@@ -2886,62 +2844,19 @@ private struct PageRowView: View {
         // ハイライトがマウスダウンで確定し、並べ替えドラッグとも競合しない。
     }
 
-    /// サムネイルをホバーしたときのpopoverの中身。フル解像度画像(previewImage)とファイル名を
-    /// 縦に並べる。popoverが実際に画面へ表示されるたびに.taskが実行される(SwiftUIのpopoverは
-    /// 表示のたびにコンテンツビューを作り直すため)ので、まだ読み込んでいなければそこで
-    /// 読み込む。previewImageは@Stateとして親(PageRowView)側に持たせているため、閉じて
-    /// 再度ホバーしても読み込み直さない。
+    /// サムネイルをホバーしたときのpopoverの中身(PageHoverPreviewContent)。
     private var thumbnailPreviewContent: some View {
-        VStack(spacing: 8) {
-            Group {
-                if let previewImage {
-                    Image(decorative: previewImage, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView()
-                }
+        PageHoverPreviewContent(
+            image: preview.image, sideLength: preferences.thumbnailHoverPreviewSideLength,
+            folderPath: row.folderPath, fileName: row.displayName, fullPath: row.fullPath,
+            load: {
+                let pixelSize = preferences.thumbnailHoverPreviewPixelSize
+                guard preview.needsLoad(at: pixelSize) else { return }
+                guard let loaded = await viewModel.previewImage(rawIndex: row.rawIndex), !Task.isCancelled else { return }
+                preview.store(loaded, pixelSize: pixelSize)
+                onRetainedImage(loaded)
             }
-            // ユーザー要望により、以前(280x280)よりひとまわり…もうふたまわりほど大きくした。
-            .frame(
-                width: preferences.thumbnailHoverPreviewSideLength,
-                height: preferences.thumbnailHoverPreviewSideLength
-            )
-
-            VStack(spacing: 2) {
-                // 書庫の中のフォルダ・入れ子の書庫の中にある画像は、ファイル名だけでは
-                // どの章のページか分からない(章ごとに001.jpgから振り直されている本では
-                // 同じ名前が一覧に何度も並ぶ)。本の直下からの相対パスを、ファイル名より
-                // 一段弱い見た目で上に添える(ユーザー要望)。直下の画像ではnil。
-                if let folderPath = row.folderPath {
-                    Text(folderPath)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Text(row.displayName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: preferences.thumbnailHoverPreviewSideLength)
-            // 2 行に収まらない名前の全体(サムネイルと同じ。2026-10-12)。
-            .help(row.fullPath)
-        }
-        .padding(12)
-        .task {
-            // 解像度が設定と違えば読み直す(ThumbnailGridView.ThumbnailCell.
-            // loadPreviewImageIfNeededと同じ理由)。
-            let pixelSize = preferences.thumbnailHoverPreviewPixelSize
-            guard previewImage == nil || previewPixelSize != pixelSize else { return }
-            guard let loaded = await viewModel.previewImage(rawIndex: row.rawIndex), !Task.isCancelled
-            else { return }
-            previewImage = loaded
-            previewPixelSize = pixelSize
-            onRetainedImage(loaded)
-        }
+        )
     }
 }
 
