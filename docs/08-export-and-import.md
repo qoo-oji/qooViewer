@@ -58,7 +58,9 @@
    **置くのは `FileItems.place`**(2026-10-11。2026-12-18 までは `FileOperationService.placeExportedFile`): `FileSystemChange(created:)` を出すので、開いているファイルブラウザ・
    サイドパネルが新しいファイルを出す(FSEvents の届かないネットワークボリュームでは唯一の知らせ)。`replaced` にはしない ―― 同じ本を
    その場で作り直す書き出しで保存データを消さないため(以前も消していなかった)。
-   **zip(EPUB / CBZ)の作成・書き込み・閉じるのも `FileSystem` の上**(`ExportArchiveWriter`。1 エントリずつ。2026-10-11 ―― 書き出しは
+   **zip(EPUB / CBZ)の作成・書き込み・閉じるのも `FileSystem` の上**(書庫の共通部品の `ZipWriter`。口は取っ手を受け取り、書き出しは 1 エントリずつ
+   自分の `FileSystem.run` で呼ぶ。コレクション表紙の zip も同じ書き手 ―― 2026-12-18 までは書き出し用の `ExportArchiveWriter` と表紙の中に同じ書き方が
+   2 つあった。2026-10-11 ―― 書き出しは
    `@concurrent` で協調スレッドプールに載っていた)。PDF はページを描く CGContext がその場で書くので、ページの描画と一緒にプールの上に
    残っている(既存ファイルの確かめ・削除と、書き終えた後の Catalog の追記 ―― `PDFCatalogAugmenter` ―― は `FileSystem` の上。描く経路を FileSystem へ
    移すには、全体をメモリに描いてから書く形への作り直しが要る)。

@@ -1,5 +1,4 @@
 import Foundation
-import ZIPFoundation
 
 /// CBZ書き出しのオプション。
 struct CbzExportOptions {
@@ -169,8 +168,8 @@ nonisolated enum CbzExporter {
         var comicInfo = await pageLoader.sourceComicInfo(bookSourceURL: input.book.sourceURL) ?? ComicInfo()
 
         do {
-            // zip の作成と書き込みは FileSystem の上で(ExportArchiveWriter。2026-10-11 の規約監査)。
-            let archive = try await ExportArchiveWriter.create(at: destination)
+            // zip の作成と書き込みは FileSystem の上で(書庫の共通部品の ZipWriter。1 エントリずつ。2026-10-11 の規約監査)。
+            let archive = try await FileSystem.run { try ZipWriter.create(at: destination, access: $0) }
 
             // ComicInfoの`Page@Image`は「アーカイブ内の画像を名前順に並べたときの位置」を
             // 指す(0始まり)。書き込んだ順ではない。
@@ -268,8 +267,8 @@ nonisolated enum CbzExporter {
                     data: Data(ComicInfoXML.makeDocument(comicInfo).utf8), compressed: true
                 )
             }
-            // 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ExportArchiveWriter.close)。
-            await archive.close()
+            // 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ZipWriter.close)。
+            await FileSystem.run { archive.close(access: $0) }
         } catch let error as CbzExportError {
             throw error
         } catch {
@@ -505,7 +504,7 @@ nonisolated enum CbzExporter {
         return trimmed
     }
 
-    // MARK: - ZIPFoundationへの書き込み
+    // MARK: - zip への書き込み
 
     /// 既に圧縮済みの画像形式は格納(無圧縮)、それ以外(BMP/TIFFなど)とComicInfo.xmlは
     /// deflateする(型コメント参照)。
@@ -513,10 +512,8 @@ nonisolated enum CbzExporter {
         !alreadyCompressedExtensions.contains((fileName as NSString).pathExtension.lowercased())
     }
 
-    private static func addEntry(to archive: ExportArchiveWriter, path: String, data: Data, compressed: Bool) async throws {
-        // 格納のエントリは 1MB ずつ渡す(既定の 16KB だと、写しと書き込みの呼び出しが 16KB ごとに 1 回。2026-10-05 の効率の監査 C5)。
-        // 格納ではチャンクの切り方が中身・CRC・見出しに出ないので、書き出すバイト列は同じ。deflate は既定のまま(圧縮の出力が
-        // 入力の切り方に依らないことを確かめていない)。日時の扱いは ExportArchiveWriter.addEntry のコメント。
-        try await archive.addEntry(path: path, data: data, compressed: compressed, storedChunkSize: 1 << 20)
+    /// 1 エントリを FileSystem の上で書く(格納のチャンクと日時の扱いは ZipWriter.addEntry のコメント)。
+    private static func addEntry(to archive: ZipWriter, path: String, data: Data, compressed: Bool) async throws {
+        try await FileSystem.run { try archive.addEntry(path: path, data: data, compressed: compressed, access: $0) }
     }
 }

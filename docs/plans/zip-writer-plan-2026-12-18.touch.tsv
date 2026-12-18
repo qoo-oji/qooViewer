@@ -1,0 +1,11 @@
+qooViewer/Services/CbzExporter.swift	addEntry(to:path:data:compressed:)	call:ExportArchiveWriter.(型), call:ExportArchiveWriter.addEntry(path:data:compressed:storedChunkSize:)
+qooViewer/Services/CbzExporter.swift	export(_:options:to:)	call:ExportArchiveWriter.(型), call:ExportArchiveWriter.close(), call:ExportArchiveWriter.create(at:)
+qooViewer/Services/EpubExporter.swift	addEntry(to:path:data:compressed:)	call:ExportArchiveWriter.(型), call:ExportArchiveWriter.addEntry(path:data:compressed:storedChunkSize:)
+qooViewer/Services/EpubExporter.swift	export(_:options:to:)	call:ExportArchiveWriter.(型), call:ExportArchiveWriter.close(), call:ExportArchiveWriter.create(at:)
+qooViewer/Services/ShelfCoverArchive.swift	ShelfCoverArchive.lastComponent(_:)	path:NSString.lastPathComponent
+qooViewer/Services/ShelfCoverArchive.swift	ShelfCoverArchive.read(zipAt:maxPixelSize:)	path:NSString.deletingPathExtension
+qooViewer/ViewModels/LayoutStore.swift	shelfCoverArchiveEntries()	call:ShelfCoverArchive.(型), call:ShelfCoverArchive.uniqueFileName(forBaseName:extension:used:)
+qooViewer/ViewModels/ShelfCoverExportViewModel.swift	export(to:)	call:ShelfCoverArchive.(型), call:ShelfCoverArchive.write(entries:to:placingWith:)
+qooViewer/ViewModels/ShelfCoverExportViewModel.swift	reload(keepingSelection:)	call:ShelfCoverArchive.(型)
+qooViewer/ViewModels/ShelfCoverImportViewModel.swift	apply()	call:ShelfCoverArchive.(型), call:ShelfCoverArchive.maxBatchBytes, call:ShelfCoverArchive.readEntries(zipAt:paths:)
+qooViewer/ViewModels/ShelfCoverImportViewModel.swift	load(zipAt:)	call:ShelfCoverArchive.(型), call:ShelfCoverArchive.read(zipAt:maxPixelSize:)

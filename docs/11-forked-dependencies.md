@@ -5,7 +5,7 @@ qooViewer は6つの Swift パッケージに依存します(下の表の 5 つ�
 
 | パッケージ | 参照先 | 固定方法 | 用途 |
 |---|---|---|---|
-| ZIPFoundation | `weichsel/ZIPFoundation` | バージョン 0.9.20 | zip / cbz / EPUB(zip コンテナ)の読み取り、CBZ / EPUB の書き出し |
+| ZIPFoundation | `weichsel/ZIPFoundation` | バージョン 0.9.20 | zip / cbz / EPUB(zip コンテナ)の読み取り、CBZ / EPUB・コレクション表紙の書き出し、ファイルブラウザの圧縮。使うのは書庫の共通部品 `Services/Archives/` の中だけ(`ZipWriter`・`ZipCompressor`・読み手。2026-12-18、`check-api-bans.py` の Q42) |
 | SevenZip.swift | **`qoo-oji/SevenZip.swift`** ブランチ `streaming-extract` | revision `f7a59c1` | 7z / cb7 の読み取り |
 | Unrar.swift | **`qoo-oji/Unrar.swift`** ブランチ `memory-archive` | revision `1f375d3` | rar / cbr の読み取り |
 | Sparkle | `sparkle-project/Sparkle` | **正確な版** 2.10.1(`exactVersion`) | 自動アップデート(2026-10-10。→ [下](#sparkle2026-10-10)) |

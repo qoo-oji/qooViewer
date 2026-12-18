@@ -46,6 +46,8 @@ BANS = [
     ("COD-299", "qooViewer/*.swift", [], r"\bWindow\(\"", "Window(\"key\", id:)"),
     ("Q41", "qooViewer/*.swift", ["qooViewer/Services/FileSystem/*"], r"\bFileSystem\.onCurrentThread\s*[({]",
      "メインで同期にファイルへ触る(ストアを開く所だけ。docs/06「文書の窓口」)"),
+    ("Q42", "qooViewer/*.swift", ["qooViewer/Services/Archives/*"], r"^\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|typealias|func|var|let)\s+)?(?:ZIPFoundation|Unrar|SevenZip)\b",
+     "書庫の共通部品(Services/Archives)の外で書庫のパッケージを使う(2026-12-18、docs/plans/zip-writer-plan-2026-12-18.md)"),
 ]
 # 日本語の UI 文言(String Catalog)の禁止語(COD-301・COD-303)
 XCSTRINGS = "qooViewer/Resources/Localizable.xcstrings"

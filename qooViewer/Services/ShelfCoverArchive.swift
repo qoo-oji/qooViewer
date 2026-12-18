@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import ZIPFoundation
 
 /// コレクション表紙をzipにまとめて書き出す/読み戻すための、ファイル側の役
 /// (ユーザー要望 2026-09-11)。
@@ -81,11 +80,11 @@ nonisolated enum ShelfCoverArchive {
         return result
     }
 
-    /// `target`(窓口が払い出したばかりの一時の項目)へzipを書く。取っ手の上で呼ぶ。書かせる枠組み(ZIPFoundation の `.create`)へは、
-    /// 書き先の許可を握った URL で(表 3 の frameworkURL の書く側。本の書き出しの `ExportArchiveWriter.create` と同じ)。
+    /// `target`(窓口が払い出したばかりの一時の項目)へzipを書いて閉じる(書庫の共通部品の `ZipWriter`)。取っ手の上で呼ぶ。閉じてから
+    /// 返るので、呼んだ側はそのまま置ける。表紙は格納(JPEG は圧縮済み)、manifest は deflate。
     private static func writeArchive(entries: [Entry], at target: WriteTarget, access: borrowing FileAccess) throws -> ExportResult {
-        let workURL = FileSystem.frameworkURL(writingTo: target)
-        let archive = try Archive(url: workURL.url, accessMode: .create)
+        let archive = try ZipWriter.create(at: target, access: access)
+        defer { archive.close(access: access) }
         var written: [Manifest.Item] = []
         var skipped: [String] = []
         for entry in entries {
@@ -94,7 +93,7 @@ nonisolated enum ShelfCoverArchive {
                 skipped.append(entry.bookID)
                 continue
             }
-            try addEntry(to: archive, path: entry.fileName, data: data, compressed: false)
+            try archive.addEntry(path: entry.fileName, data: data, compressed: false, access: access)
             written.append(Manifest.Item(fileName: entry.fileName, bookID: entry.bookID))
         }
 
@@ -102,9 +101,7 @@ nonisolated enum ShelfCoverArchive {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        try addEntry(
-            to: archive, path: manifestFileName, data: try encoder.encode(manifest), compressed: true
-        )
+        try archive.addEntry(path: manifestFileName, data: try encoder.encode(manifest), compressed: true, access: access)
 
         return ExportResult(written: written.count, skipped: skipped)
     }
@@ -275,27 +272,5 @@ nonisolated enum ShelfCoverArchive {
     /// パス部分はここで完全に捨てるので、以降どこにも渡らない。
     private static func lastComponent(_ path: String) -> String {
         (path as NSString).lastPathComponent
-    }
-
-    // MARK: - ZIPFoundationへの書き込み
-
-    private static func addEntry(
-        to archive: Archive, path: String, data: Data, compressed: Bool
-    ) throws {
-        try archive.addEntry(
-            with: path,
-            type: .file,
-            uncompressedSize: Int64(data.count),
-            // ZIPFoundation は日時を UTC として書くので、書き出す時刻が現地時刻で入るようにずらして渡す(ZipDOSTime)。
-            // 省くと既定の「いま」が UTC のまま入り、日本では展開したファイルが 9 時間前の日時になる。
-            modificationDate: ZipDOSTime.zipFoundationDate(forLocal: Date()),
-            compressionMethod: compressed ? .deflate : .none,
-            // 格納のエントリは 1MB ずつ渡す(既定の 16KB だと、写しと書き込みの呼び出しが 16KB ごとに 1 回。2026-10-05 の効率の監査 C5)。
-            // 格納ではチャンクの切り方が中身・CRC・見出しに出ないので、書き出すバイト列は同じ。deflate は既定のまま(圧縮の出力が
-            // 入力の切り方に依らないことを確かめていない)。
-            bufferSize: compressed ? defaultWriteChunkSize : 1 << 20
-        ) { position, size in
-            data.subdata(in: Int(position)..<(Int(position) + size))
-        }
     }
 }

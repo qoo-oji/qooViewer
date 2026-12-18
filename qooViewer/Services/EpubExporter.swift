@@ -1,6 +1,5 @@
 import Foundation
 import ImageIO
-import ZIPFoundation
 
 /// EPUB書き出し(設計コンセプト7.2節)のオプション。
 struct EpubExportOptions {
@@ -96,8 +95,8 @@ enum EpubExportError: LocalizedError {
 ///
 /// 画像を直接spineに置く簡易方式ではなく、ページごとに画像を全画面表示する最小限のXHTML
 /// ラッパー(+インラインCSS)を生成する(7.4節、他の一般的なEPUBリーダーでも正しく開けるように
-/// するため)。zip書き込み自体はZIPFoundation(既存の依存、ZipArchiveReaderが読み込みに使っている
-/// のと同じパッケージ)の書き込みAPIを使う。
+/// するため)。zip の書き込みは書庫の共通部品の `ZipWriter`(中は ZIPFoundation ―― 読み込みの `ZipArchiveReader` と同じ
+/// パッケージ)。
 ///
 /// nonisolated: BookLoader/PageLoaderと同じくメインスレッド外(EpubExportWindowが管理する
 /// バックグラウンドタスク)から呼ばれるため、Xcode 26既定のMainActor自動分離の対象外にしている。
@@ -303,8 +302,8 @@ nonisolated enum EpubExporter {
         let navXML = makeNavDocument(title: bookTitle, tocEntries: tocEntries, fallbackHref: firstPageHref)
 
         do {
-            // zip の作成と書き込みは FileSystem の上で(ExportArchiveWriter。2026-10-11 の規約監査)。
-            let archive = try await ExportArchiveWriter.create(at: destination)
+            // zip の作成と書き込みは FileSystem の上で(書庫の共通部品の ZipWriter。1 エントリずつ。2026-10-11 の規約監査)。
+            let archive = try await FileSystem.run { try ZipWriter.create(at: destination, access: $0) }
 
             // mimetypeファイルはEPUB仕様上、zip内の最初のエントリかつ無圧縮(格納)である必要がある。
             try await addEntry(to: archive, path: "mimetype", data: Data("application/epub+zip".utf8), compressed: false)
@@ -397,8 +396,8 @@ nonisolated enum EpubExporter {
                 originalResolution: representativeResolution(of: pageResolutions)
             )
             try await addEntry(to: archive, path: "OEBPS/package.opf", data: Data(opfXML.utf8), compressed: true)
-            // 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ExportArchiveWriter.close)。
-            await archive.close()
+            // 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ZipWriter.close)。
+            await FileSystem.run { archive.close(access: $0) }
         } catch let error as EpubExportError {
             throw error
         } catch {
@@ -406,10 +405,11 @@ nonisolated enum EpubExporter {
         }
     }
 
-    // MARK: - ZIPFoundationへの書き込み
+    // MARK: - zip への書き込み
 
-    private static func addEntry(to archive: ExportArchiveWriter, path: String, data: Data, compressed: Bool) async throws {
-        try await archive.addEntry(path: path, data: data, compressed: compressed)
+    /// 1 エントリを FileSystem の上で書く(ZipWriter.addEntry)。
+    private static func addEntry(to archive: ZipWriter, path: String, data: Data, compressed: Bool) async throws {
+        try await FileSystem.run { try archive.addEntry(path: path, data: data, compressed: compressed, access: $0) }
     }
 
     // MARK: - ファイル名の決定(7.2節)

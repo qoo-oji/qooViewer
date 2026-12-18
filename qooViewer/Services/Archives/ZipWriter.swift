@@ -1,0 +1,55 @@
+import Foundation
+import ZIPFoundation
+
+/// アプリが zip を書く唯一の書き手(書庫の共通部品。2026-12-18、計画 docs/plans/zip-writer-plan-2026-12-18.md)。本の書き出し(CBZ・EPUB)と
+/// コレクション表紙の書き出しが使う。それまでは書き出し用の `ExportArchiveWriter` と表紙の `ShelfCoverArchive` の中に同じ書き方が 2 つあった。
+/// ファイルブラウザの「圧縮」(`ZipCompressor`)はディスクのファイルを流し込む別の書き方で、これを使わない(計画の表 7)。
+///
+/// **口はどれも取っ手を受け取る**(`FileSystem` の上でしか呼べない。出力先は利用者が選んだフォルダで、応答しない共有の上なら書き込み
+/// 1 回ごとにスレッドが塞がる ―― FileSystem の型コメント)。書き出しはページの取り出しで await を挟むので、1 エントリずつ自分の
+/// `FileSystem.run` で呼ぶ(以前の `ExportArchiveWriter` が中で呼んでいたのと同じ回数)。表紙は 1 回の run の中で作って書いて閉じる。
+///
+/// `@unchecked Sendable`: `Archive` はスレッド安全でないが、書き出しは 1 エントリずつ待ってから次を書く(同時に 2 つの書き込みが
+/// 走らない)ので、借りるスレッドが変わっても同時には触らない。
+nonisolated final class ZipWriter: @unchecked Sendable {
+    /// 書いている zip。`close(access:)` で手放す(最後の書き込みの吐き出しと `fclose` は `Archive` の deinit が行う)。
+    private var archive: Archive?
+
+    private init(archive: Archive) {
+        self.archive = archive
+    }
+
+    /// 出力先に新しい zip を作る。出力先はいつも窓口が払い出したばかりの一時の項目(`TemporaryKind.forPlacing`)なので、同名のファイルは
+    /// 無い(在れば ZIPFoundation の `.create` が失敗する)。書かせる枠組み(ZIPFoundation)へは、書き先の許可を握った URL で
+    /// (計画 fs-commonization の表 3 の frameworkURL の書く側)。
+    static func create(at target: WriteTarget, access: borrowing FileAccess) throws -> ZipWriter {
+        let url = FileSystem.frameworkURL(writingTo: target)
+        return ZipWriter(archive: try Archive(url: url.url, accessMode: .create))
+    }
+
+    /// 1 エントリを書く。`compressed` が偽なら格納(無圧縮)。
+    func addEntry(path: String, data: Data, compressed: Bool, access: borrowing FileAccess) throws {
+        guard let archive else { throw CocoaError(.fileWriteUnknown) }
+        try archive.addEntry(
+            with: path,
+            type: .file,
+            uncompressedSize: Int64(data.count),
+            // ZIPFoundation は日時を UTC として書くので、書き出す時刻が現地時刻で入るようにずらして渡す(ZipDOSTime)。
+            // 省くと既定の「いま」が UTC のまま入り、日本では展開したファイルが 9 時間前の日時になる。
+            modificationDate: ZipDOSTime.zipFoundationDate(forLocal: Date()),
+            compressionMethod: compressed ? .deflate : .none,
+            // 格納のエントリは 1MB ずつ渡す(既定の 16KB だと、写しと書き込みの呼び出しが 16KB ごとに 1 回。2026-10-05 の効率の監査 C5)。
+            // 格納ではチャンクの切り方が中身・CRC・見出しに出ないので、書き出すバイト列は同じ(ZipWriterTests で確かめている。
+            // 2026-12-18 までは EPUB だけ既定の 16KB だった)。deflate は既定のまま(圧縮の出力が入力の切り方に依らないことを確かめていない)。
+            bufferSize: compressed ? defaultWriteChunkSize : 1 << 20
+        ) { position, size in
+            data.subdata(in: Int(position)..<(Int(position) + size))
+        }
+    }
+
+    /// 書き終えた zip を閉じる。`Archive` の deinit が最後のバッファを吐き出して `fclose` するので、手放すのも取っ手の上で
+    /// (呼ばずに捨てると、その時に走っているスレッドで閉じる ―― 失敗で抜けたときはそうなる)。閉じた後の `addEntry` は失敗する。
+    func close(access: borrowing FileAccess) {
+        archive = nil
+    }
+}

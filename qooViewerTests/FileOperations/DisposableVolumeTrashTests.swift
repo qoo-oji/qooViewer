@@ -13,20 +13,24 @@ struct DisposableVolumeTrashTests {
     /// 本物のゴミ箱の口(`FileOperationEnvironment.live`)を、`volume` の中の項目だけに限って使う。退避の記録はこのテストの一時フォルダ。
     private static func realTrash(confinedTo volume: DisposableVolume, journalIn temporary: TemporaryDirectory) -> FileOperationEnvironment {
         let root = volume.mountPoint.standardizedFileURL.path + "/"
-        @Sendable func inside(_ url: URL) -> Bool { url.standardizedFileURL.path.hasPrefix(root) }
         let live = FileOperationEnvironment.live
         var environment = live
-        environment.hasTrash = { url in inside(url) && live.hasTrash(url) }
+        environment.hasTrash = { url in isUnder(url, root) && live.hasTrash(url) }
         environment.recycle = { urls in
-            guard urls.allSatisfy(inside) else {
+            guard urls.allSatisfy({ isUnder($0, root) }) else {
                 return ([:], ItemProblem(foundationError: CocoaError(.fileWriteNoPermission)))
             }
             return await live.recycle(urls)
         }
-        environment.trashItemSynchronously = { url, access in inside(url) ? live.trashItemSynchronously(url, access) : nil }
+        environment.trashItemSynchronously = { url, access in isUnder(url, root) ? live.trashItemSynchronously(url, access) : nil }
         environment.replaceJournal = ReplaceBackupJournal(
             document: DocumentRef(folder: DocumentFolder(testRoot: temporary.file("journal")), name: "replace-backups.json"))
         return environment
+    }
+
+    /// `url` が `root`(末尾に `/` の付いたマウント先)の下か。ゴミ箱の口の閉包はメインの外で呼ばれるので nonisolated。
+    private nonisolated static func isUnder(_ url: URL, _ root: String) -> Bool {
+        url.standardizedFileURL.path.hasPrefix(root)
     }
 
     private static func isInside(_ url: URL?, _ volume: DisposableVolume) -> Bool {
