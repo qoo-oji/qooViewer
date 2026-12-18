@@ -33,7 +33,7 @@ struct EpubExportTests {
     /// 直接は書けない ―― 既定引数はメインアクター外として検査されるため(`MangaBook` と同じく
     /// `EpubExportOptions` もメインアクターの型)。nil を受けて中で解く。
     private func export(
-        _ source: ExportSource, _ input: EpubExportInput,
+        _ source: ExportSource, _ input: BookExportInput,
         options: EpubExportOptions? = nil, name: String = "book"
     ) async throws -> Exported {
         let url = source.destination("\(name).epub")
@@ -163,11 +163,14 @@ struct EpubExportTests {
         #expect(book.sourceLayoutHint == SourceLayoutHint(pageProgressionDirection: direction, forcedDisplayMode: mode))
     }
 
-    @Test("指定が無ければ読み方向も見開き強制も書かない")
+    /// 読み方向は画面からは常に確定した値が渡る(PreparedBook.readingDirection)ので、常に書く。書くかどうかが
+    /// 指定で変わるのは見開き強制だけ(BookExportInput。2026-12-18 に 3 形式の入力を 1 つにまとめたとき、
+    /// 画面からは通らない「読み方向の指定無し」を外した)。
+    @Test("見開き強制の指定が無ければ rendition:spread を書かない(読み方向は常に書く)")
     func noLayoutHints() async throws {
         let source = try await ExportSource.folder(pages: 2, label: "epub-nolayout")
         let exported = try await export(source, ExportInputs.epub(source), name: "nolayout")
-        #expect(exported.structure.pageProgressionDirection == nil)
+        #expect(exported.structure.pageProgressionDirection == .rightToLeft)
         #expect(exported.structure.forcedDisplayMode == nil)
     }
 

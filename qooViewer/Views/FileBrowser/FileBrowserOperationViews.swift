@@ -282,12 +282,7 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     /// そのファイル 1 つぶんの許可しか付かず、同じフォルダに一時ファイルを書いてから置く形(ZipCompressor)が取れない。
     /// フォルダを選べばその中へ書く許可が付き、名前は「ここに圧縮」と同じ規則で決まる(塞がっていれば `name 2`)。
     func chooseDestinationFolder(for purpose: ArchiveDestinationPurpose, startingAt folder: URL) async -> URL? {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = folder
+        let panel = ChoosingPanel.open(.folders, canCreateFolders: true, startingAt: folder)
         switch purpose {
         case .compress:
             panel.prompt = String(localized: "Compress", language: locale)

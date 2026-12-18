@@ -1862,7 +1862,7 @@ actor PageLoader {
         }
         guard !Task.isCancelled else { return nil }
         // フルサイズのデコードは同時実行数を絞る(decodeSlotsのコメント参照)。サムネイルは
-        // 別の、より緩い枠で絞る(maxConcurrentThumbnailDecodesのコメント参照)。
+        // 別の、より緩い枠で絞る(thumbnailDecodeSlotsのコメント参照)。
         if isFullSize {
             await acquireDecodeSlot(isPrefetch: isPrefetch, waiterKey: waiterKey)
         } else {
@@ -1934,36 +1934,18 @@ actor PageLoader {
     ///
     /// 2は「メモリの頭打ち(2×3倍≒200MB)」と「コアを遊ばせない」の折衷。コア数の半分を
     /// 上限にし、コアが少ないマシンではそれに合わせて減らす(最低1)。
-    private static let maxConcurrentDecodes = max(1, min(2, ProcessInfo.processInfo.activeProcessorCount / 2))
-    private var activeDecodes = 0
-    /// 空き待ち。`key`はpixels(at:)のinFlightKey(合流の突き合わせ用。無い経路はnil)。
-    private struct DecodeWaiter {
-        let key: String?
-        let continuation: CheckedContinuation<Void, Never>
-    }
-    private var urgentDecodeWaiters: [DecodeWaiter] = []
-    private var prefetchDecodeWaiters: [DecodeWaiter] = []
+    private var decodeSlots = ConcurrencySlots(limit: max(1, min(2, ProcessInfo.processInfo.activeProcessorCount / 2)))
 
+    /// `waiterKey` は pixels(at:) の inFlightKey(合流の突き合わせ用。無い経路は nil)。
     private func acquireDecodeSlot(isPrefetch: Bool, waiterKey: String?) async {
-        if activeDecodes < Self.maxConcurrentDecodes {
-            activeDecodes += 1
-            return
-        }
-        // 空きが無ければ待つ。起こされた時点でスロットは自分のものになっている
-        // (releaseDecodeSlotがactiveDecodesを減らさずに次を起こす)。キャンセルされた
-        // タスクも一度は起こされ、呼び出し側のisCancelledチェックで即座に
-        // releaseDecodeSlotへ進むので、スロットが漏れることはない。
+        if decodeSlots.takeIfFree() { return }
+        // 空きが無ければ待つ(起こされた時点で枠は自分のもの。ConcurrencySlots のコメント)。
         await withCheckedContinuation { continuation in
-            let waiter = DecodeWaiter(key: waiterKey, continuation: continuation)
             // 先読みとして始まった読み込みでも、網越しのページを取り寄せている間(decodedPixels が枠の前に取る)に表示要求が
             // 合流していれば、先読みの列には並ばない: その合流の時点では列にまだいない(promoteDecodeWaiter は何もできない)ので、
             // ここで見る。合流した表示要求は pixels(at:) が cancellableInFlightKeys から外している。
             let queuesAsPrefetch = isPrefetch && (waiterKey.map { cancellableInFlightKeys.contains($0) } ?? true)
-            if queuesAsPrefetch {
-                prefetchDecodeWaiters.append(waiter)
-            } else {
-                urgentDecodeWaiters.append(waiter)
-            }
+            decodeSlots.enqueue(continuation, key: waiterKey, isDeferred: queuesAsPrefetch)
         }
     }
 
@@ -1981,15 +1963,12 @@ actor PageLoader {
         cachedStackNestReader?.requestGate.promote(key: key)
         // 同じ鍵の待ちが 2 つあるときは新しい方(後ろ)を移す。取り消した先読みが鍵に残ったまま、同じ鍵で新しい読み込みを始めることが
         // ある(上の inFlight の合流の決まり。2026-10-24 のレビュー)ので、前の方は取り消し済みの古い待ちでありうる。
-        guard let index = prefetchDecodeWaiters.lastIndex(where: { $0.key == key }) else { return }
-        urgentDecodeWaiters.append(prefetchDecodeWaiters.remove(at: index))
+        decodeSlots.promote(key: key)
     }
 
     /// テスト用: デコードの枠を、空いているぶんすべて塞ぐ(塞いだ数を返す)。待ち行列の順序を、デコードの速さに頼らずに見るため。
     func occupyDecodeSlotsForTesting() -> Int {
-        let free = max(Self.maxConcurrentDecodes - activeDecodes, 0)
-        activeDecodes += free
-        return free
+        decodeSlots.occupyAllForTesting()
     }
 
     /// テスト用: `occupyDecodeSlotsForTesting` で塞いだ枠を返す。
@@ -1999,7 +1978,7 @@ actor PageLoader {
 
     /// テスト用: デコードの空き待ちの数(表示要求の列・先読みの列)。
     var decodeWaiterCountsForTesting: (urgent: Int, prefetch: Int) {
-        (urgentDecodeWaiters.count, prefetchDecodeWaiters.count)
+        (decodeSlots.waiterCounts.urgent, decodeSlots.waiterCounts.deferred)
     }
 
     /// テスト用: まだ表示要求が合流していない読み込み(先読みだけが握っているもの)の数。表示要求が先読みの読み込みへ
@@ -2007,13 +1986,7 @@ actor PageLoader {
     var cancellableInFlightCountForTesting: Int { cancellableInFlightKeys.count }
 
     private func releaseDecodeSlot() {
-        if !urgentDecodeWaiters.isEmpty {
-            urgentDecodeWaiters.removeFirst().continuation.resume()
-        } else if !prefetchDecodeWaiters.isEmpty {
-            prefetchDecodeWaiters.removeFirst().continuation.resume()
-        } else {
-            activeDecodes -= 1
-        }
+        decodeSlots.release()
     }
 
     // MARK: - サムネイルデコードの同時実行数
@@ -2035,28 +2008,15 @@ actor PageLoader {
     /// (上限8・下限2)で頭打ちにすれば、体感の読み込み時間は変わらずに一時メモリだけが
     /// 「この数 × 元画像1枚」で止まる。ディスクキャッシュから戻る経路(renderBuffer)は
     /// デコードを伴わないのでこの枠を通らない。
-    private static let maxConcurrentThumbnailDecodes = max(2, min(8, ProcessInfo.processInfo.activeProcessorCount))
-    private var activeThumbnailDecodes = 0
-    private var thumbnailDecodeWaiters: [CheckedContinuation<Void, Never>] = []
+    private var thumbnailDecodeSlots = ConcurrencySlots(limit: max(2, min(8, ProcessInfo.processInfo.activeProcessorCount)))
 
     private func acquireThumbnailDecodeSlot() async {
-        if activeThumbnailDecodes < Self.maxConcurrentThumbnailDecodes {
-            activeThumbnailDecodes += 1
-            return
-        }
-        // acquireDecodeSlotと同じ規約: 起こされた時点でスロットは自分のもの
-        // (releaseThumbnailDecodeSlotがactiveThumbnailDecodesを減らさずに次を起こす)。
-        await withCheckedContinuation { continuation in
-            thumbnailDecodeWaiters.append(continuation)
-        }
+        if thumbnailDecodeSlots.takeIfFree() { return }
+        await withCheckedContinuation { thumbnailDecodeSlots.enqueue($0) }
     }
 
     private func releaseThumbnailDecodeSlot() {
-        if !thumbnailDecodeWaiters.isEmpty {
-            thumbnailDecodeWaiters.removeFirst().resume()
-        } else {
-            activeThumbnailDecodes -= 1
-        }
+        thumbnailDecodeSlots.release()
     }
 
     /// CGImage → PagePixelBufferの描き写しをバックグラウンドタスクで行う。

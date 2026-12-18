@@ -11,54 +11,6 @@ struct PDFExportOptions {
     var includeExcludedPages: Bool
 }
 
-/// 1冊分のPDF書き出しに必要な材料。EpubExportInputのPDF版だが、以下の理由でEPUB版に
-/// あった項目の一部を持たない(呼び出し元のPDFExportViewModel.exportOneのコメント参照)。
-///
-/// - coverOverride: PDFにはEPUBのproperties="cover-image"のような「ページではない埋め込み
-///   画像メタデータ」の仕組みが無く、実質的にPDFの1ページ目がカバーとして扱われる(Finderの
-///   Quick Look・Acrobat等の慣習)。カバー専用の指定機能自体をPDF出力からは省いた
-///   (ユーザーの意向)。
-/// - ページ単位のレイアウト: EPUBのrendition:page-spread-left/rightに相当するものがPDFには
-///   無い(本全体への指定である`/PageLayout`しかない)。qooViewer独自の表現を作ることもできるが、
-///   他のアプリが一切解釈できない形式を新たに増やさない方針(ユーザー選択)。
-struct PDFExportInput {
-    /// BookLoaderで読み込んだ、並べ替え前・除外前の生のMangaBook(EpubExportInput.bookと同じ)。
-    let book: MangaBook
-    let pageOrderOverride: [String]?
-    /// pageKey(PageRef.sortKey) -> レイアウト状態。除外(excluded)判定にのみ使う
-    /// (見開き配置の情報自体はPDFには埋め込まないため、それ以外の値は参照しない)。
-    let pageOverrides: [String: PageLayoutState]
-    /// ページ順に並んでいる必要はない(書き出し側で実際の出力順に変換する)。
-    let bookmarks: [ExportBookmark]
-    /// Apple Books互換性の項目と同じ考え方(EpubExportInput.titleOverride参照)。
-    /// 空文字/nilの場合はbook.titleをそのまま使う。
-    let titleOverride: String?
-    /// 空文字/nilの場合はPDFのAuthorメタデータを出力しない。
-    let author: String?
-    /// メタデータDBに登録されているシリーズ名。空文字/nilならXMPメタデータ自体を埋め込まない
-    /// (理由はPDFXMPMetadata.packetのコメント参照)。
-    let series: String?
-    /// 巻数。seriesが空の場合は使わない。
-    ///
-    /// **数値として解釈できる文字列(または空文字/nil)だけを渡すこと。** Calibreの
-    /// `calibreSI:series_index`は数値(float)として読まれるため、非数値を書くと往復できない
-    /// (EpubExportInput.seriesIndexと同じ制約。呼び出し側は
-    /// BookMetadata.exportableVolumeSortを通してから渡す)。
-    let seriesIndex: String?
-    /// 本全体の読み方向。`/ViewerPreferences`の`/Direction`として埋め込む。
-    /// PreparedBook.readingDirectionと同じく常に確定した値で、環境設定の既定値まで解決済み。
-    let readingDirection: ReadingDirection
-    /// 本ごとの見開き/単ページの強制指定。`/PageLayout`として埋め込む。
-    /// 指定が無ければnil(その場合は`/PageLayout`自体を書かない)。
-    let forcedDisplayMode: DisplayMode?
-    /// 2 人目以降の著者(qooMeta の欄。2026-09-21)。`Author` に「, 」でつなぐ。
-    var additionalAuthors: [String] = []
-    /// ジャンル。Document Info の `Subject` に書く。
-    var genre: String? = nil
-    /// ページごとの画像の向き(PageRotationOverride。pageKey → 元の画素から見た時計回りの回転。2026-11-23)。書き出す画像はこの向きの
-    /// 画素にする(ユーザー要望: 書き出しはアプリが記録した向きに従う。ファイルの向きの指定と食い違えばアプリの記録が勝つ)。
-    var pageRotations: [String: Int] = [:]
-}
 
 /// フォルダ・zip/cbz・rar/cbr・7z/cb7から読み込んだMangaBookとブックマーク情報を、qooViewer
 /// 自身のブックマークをPDFのアウトライン(しおり)として埋め込んだ1つのPDFファイルとして
@@ -79,7 +31,7 @@ nonisolated enum PDFExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: PDFExportInput, options: PDFExportOptions, to destination: WriteTarget) async throws {
+    @concurrent static func export(_ input: BookExportInput, options: PDFExportOptions, to destination: WriteTarget) async throws {
         let source = try BookExportSource(
             book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
             includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations
@@ -266,7 +218,7 @@ nonisolated enum PDFExporter {
             // 読み方向は常に書く。本ごとの上書きが無い場合でも環境設定の既定値まで
             // 解決済みの値が渡ってくるので、EPUB書き出しがspineの
             // page-progression-directionを常に出力しているのと同じ扱いにする
-            // (EpubExportInput/PreparedBook.readingDirectionのコメント参照)。
+            // (BookExportInput/PreparedBook.readingDirectionのコメント参照)。
             viewerPreferencesDirection: PDFStructureResolver.catalogDirectionName(
                 for: input.readingDirection
             ),

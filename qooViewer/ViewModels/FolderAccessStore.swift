@@ -460,14 +460,10 @@ final class FolderAccessStore: ObservableObject {
             }
             if isPathCovered(folder) { return true }
         }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = false
-        if let folder { panel.directoryURL = folder }
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = message
+        let panel = ChoosingPanel.open(
+            .folders, canCreateFolders: false,
+            prompt: String(localized: "Grant Access", language: locale), message: message, startingAt: folder
+        )
         guard let granted = await WindowSheet.chooseURLs(panel, for: window)?.first else { return false }
         _ = await add(url: granted)
         return folder.map(isPathCovered) ?? true

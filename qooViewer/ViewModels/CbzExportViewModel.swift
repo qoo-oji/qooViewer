@@ -4,7 +4,7 @@ import Combine
 
 /// CBZ出力ウインドウのロジック。EpubExportViewModelと同じく、共通部分は
 /// BookExportViewModelにあり、ここに残るのはCBZ固有の出力オプションと
-/// CbzExportInput/CbzExportOptionsへの詰め替えだけ。
+/// BookExportInput/CbzExportOptionsへの詰め替えだけ。
 final class CbzExportViewModel: BookExportViewModel {
     /// ComicInfo.xmlの`Volume`要素にも巻数を書き出すか(既定OFF)。
     /// 既定をOFFにしている理由はCbzExportOptions.writesVolumeElementのコメント参照。
@@ -41,7 +41,7 @@ final class CbzExportViewModel: BookExportViewModel {
     }
 
     override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
-        var input = CbzExportInput(
+        var input = BookExportInput(
             book: prepared.book,
             pageOrderOverride: prepared.pageOrderOverride,
             pageOverrides: prepared.pageOverrides,

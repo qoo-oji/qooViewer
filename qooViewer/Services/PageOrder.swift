@@ -80,7 +80,16 @@ nonisolated enum PageOrder {
     ///   (偽は「その範囲では変わらない」までしか言えない)。
     static func differsByOrderSetting(keys: [String]) -> Bool {
         guard keys.count > 1 else { return false }
-        return keys.sorted { compareCanonicalPageOrder($0, $1) == .orderedAscending }
-            != keys.sorted { compareLegacyPageOrder($0, $1) == .orderedAscending }
+        return canonicallySorted(keys) != keys.sorted { compareLegacyPageOrder($0, $1) == .orderedAscending }
+    }
+
+    /// ページのキーを正準順(`compareCanonicalPageOrder`)に並べる。
+    static func canonicallySorted(_ keys: [String]) -> [String] {
+        keys.sorted { compareCanonicalPageOrder($0, $1) == .orderedAscending }
+    }
+
+    /// ページを正準順(キー `sortKey` の `compareCanonicalPageOrder`)に並べる。
+    static func canonicallySorted(_ pages: [PageRef]) -> [PageRef] {
+        pages.sorted { compareCanonicalPageOrder($0.sortKey, $1.sortKey) == .orderedAscending }
     }
 }

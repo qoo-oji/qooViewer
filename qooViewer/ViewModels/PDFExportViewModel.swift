@@ -1,21 +1,23 @@
 import Foundation
 
 /// PDF出力ウインドウのロジック。EpubExportViewModelと同じく、共通部分は
-/// BookExportViewModelにあり、ここに残るのはPDFExportInput/PDFExportOptionsへの
+/// BookExportViewModelにあり、ここに残るのはBookExportInput/PDFExportOptionsへの
 /// 詰め替えだけ。
 ///
 /// カバー画像の選択機能は持たない(supportsCoverSelectionを上書きしない)。PDFには
 /// EPUBのproperties="cover-image"のような「ページではない埋め込み画像メタデータ」の
 /// 仕組みが無く、実質的にPDFの1ページ目がカバーとして扱われるため
-/// (PDFExportInputのコメント、ユーザーの意向参照)。
+/// (BookExportInputのコメント、ユーザーの意向参照)。
 final class PDFExportViewModel: BookExportViewModel {
     override var format: BookExportFormat { .pdf }
 
     override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
-        var input = PDFExportInput(
+        var input = BookExportInput(
             book: prepared.book,
             pageOrderOverride: prepared.pageOrderOverride,
             pageOverrides: prepared.pageOverrides,
+            readingDirection: prepared.readingDirection,
+            forcedDisplayMode: prepared.forcedDisplayMode,
             bookmarks: prepared.bookmarks,
             titleOverride: prepared.title,
             author: prepared.author,
@@ -23,8 +25,6 @@ final class PDFExportViewModel: BookExportViewModel {
             // 巻数は、Calibreのcalibre:series_indexが数値(シリーズの中の位置)として読まれるため、
             // 並べ替え用の数を書く(BookMetadata.exportableVolumeSort参照)。
             seriesIndex: prepared.metadata?.exportableVolumeSort,
-            readingDirection: prepared.readingDirection,
-            forcedDisplayMode: prepared.forcedDisplayMode,
             additionalAuthors: prepared.additionalAuthors,
             genre: prepared.metadata?.genre
         )

@@ -189,21 +189,10 @@ nonisolated enum ImageExporter {
 
     private static func encode(_ image: CGImage, extension ext: String) -> Data? {
         let type = contentType(forExtension: ext)
-        let mutableData = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            mutableData, type.identifier as CFString, 1, nil
-        ) else { return nil }
-
-        var options: [CFString: Any] = [:]
-        if type == .jpeg {
-            // 元がJPEGの場合、画質劣化をできるだけ抑えつつ現実的なファイルサイズに収める。
-            // (EPUB書き出しは生データをそのまま複製するため圧縮設定を持たないが、こちらは
-            // 結合のため再エンコードが避けられず、初めて圧縮率の指定が必要になる箇所)
-            options[kCGImageDestinationLossyCompressionQuality] = 0.92
-        }
-        CGImageDestinationAddImage(destination, image, options as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return mutableData as Data
+        // 元がJPEGの場合、画質劣化をできるだけ抑えつつ現実的なファイルサイズに収める。
+        // (EPUB書き出しは生データをそのまま複製するため圧縮設定を持たないが、こちらは
+        // 結合のため再エンコードが避けられず、初めて圧縮率の指定が必要になる箇所)
+        return ImageDecoder.encodedData(image, type: type.identifier, lossyQuality: type == .jpeg ? 0.92 : nil)
     }
 
     // MARK: - 単一ページの書き出し

@@ -47,7 +47,7 @@ actor ThumbnailDiskCache {
     /// サムネイルの置き場(文書の窓口。段 10)。`nil`ならディスクキャッシュ自体が使えない(Cachesが取れなかった)。
     nonisolated let folder: DocumentFolder?
     private init() {
-        folder = Self.makeDefaultFolder()
+        folder = DiskCacheFolder.creating(.pageThumbnails)
     }
 
     /// 置き場を指定して作る。**テストのための口**で、通常は`shared`だけを使う ――
@@ -56,14 +56,8 @@ actor ThumbnailDiskCache {
         self.folder = folder
     }
 
-    /// 置き場のフォルダは、ここで頼んでメインの外で作る(待たない)。2026-12-17 までは起動の途中のメイン
-    /// (`AppStores.Dependencies.live` が最初に `BookDiskCaches.shared` に触る所)で作っていた(計画
-    /// docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。リソースモニタのサムネイルの行が、書く前から 0 になるように。
-    private static func makeDefaultFolder() -> DocumentFolder? {
-        guard let folder = DocumentFolder.pageThumbnails else { return nil }
-        FileSystem.submit(urgency: .soon) { access in try? folder.create(using: access) }
-        return folder
-    }
+    /// 後始末(作る・刈り込む・合計・全削除)の部品。
+    private nonisolated var cacheFolder: DiskCacheFolder? { folder.map { DiskCacheFolder(folder: $0) } }
 
     // MARK: - キー
 
@@ -182,13 +176,7 @@ actor ThumbnailDiskCache {
         // actorの外へ出した今は、書き込み途中のファイルを他のタスクが読んでしまいうる。
         // .atomicは一時ファイルへ書いてからリネームするので、読み手は常に「以前の内容」か
         // 「完成した内容」のどちらかしか見ない。
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            output, UTType.png.identifier as CFString, 1, nil
-        ) else { return }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return }
-        let data = output as Data
+        guard let data = ImageDecoder.pngData(from: image) else { return }
         // 書き込みは FileSystem の上で(段 10 ―― 以前は協調スレッドプールの上で書いていた)。
         let written = await FileSystem.run(urgency: .soon) { access in (try? folder.write(data, as: name, recording: recording, using: access)) != nil }
         guard written else { return }
@@ -198,7 +186,7 @@ actor ThumbnailDiskCache {
         // 「走らせてよいか」の判定はactorの状態の読み書きを伴うのでactor上で行い、実際の走査は
         // その外で行う(走査中に他のサムネイル読み出しを待たせないため)。
         guard let limit = await claimTrim(afterWriting: data.count) else { return }
-        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, using: access) }
+        await cacheFolder?.trim(toFit: limit)
     }
 
     // MARK: - 設定
@@ -219,16 +207,11 @@ actor ThumbnailDiskCache {
     /// - Parameter generation: 呼び出し側が単調増加させる世代番号。これより新しい設定を
     ///   既に受け取っていれば、この呼び出しは無視する(DiskCacheBudget のコメント参照)。
     func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) {
+        // store()は書くたびに親のフォルダを作るので、OFF で消した後に親が無くてもそのまま再開できる(DiskCacheFolder.follow)。
+        // 予算(有効か・上限・世代)は置き場所が無くても受け取る(`cacheFolder?.follow(budget.configure(…))` と書くと、置き場所が
+        // nil のとき引数ごと評価されない)。
         let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation)
-        guard let folder else { return }
-        // 削除・刈り込みの完了は待たない(呼び出し元は環境設定のトグルで、待たせる意味が無い)。actorの上で行わないのは、
-        // 読み書きと同じ理由(folderのコメント参照)。空のフォルダを作り直さないのは、OFFにしたユーザーの~/Library/Caches配下に、
-        // 使われない殻だけが残り続けるのを避けるため。store()は書くたびに親のフォルダを作るので、親が無くてもそのまま再開できる。
-        switch followUp {
-        case .nothing: return
-        case .removeAll: Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
-        case .trim(let limit): Task { await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, using: access) } }
-        }
+        cacheFolder?.follow(followUp)
     }
 
     /// 読み書きの入口(thumbnail/store)が最初に見る値。
@@ -244,8 +227,7 @@ actor ThumbnailDiskCache {
     ///
     /// `nonisolated`: ディレクトリ全走査をactorの上で行わないため。走査は FileSystem の上で(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
-        guard let folder else { return 0 }
-        return await FileSystem.run(urgency: .soon) { access in folder.totalBytes(using: access) }
+        await cacheFolder?.totalBytes() ?? 0
     }
 
     /// キャッシュを丸ごと捨てる(環境設定の「キャッシュ」画面と「リセット」画面から使う)。
@@ -256,8 +238,7 @@ actor ThumbnailDiskCache {
     /// 待たされてページ一覧のサムネイルが止まる(監査で指摘)。`await`で待つあいだは
     /// actorが解放されるので、他の読み書きは通る。
     func removeAll() async {
-        guard let folder else { return }
-        await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
+        await cacheFolder?.removeAll()
         budget.didRemoveAll()
     }
 

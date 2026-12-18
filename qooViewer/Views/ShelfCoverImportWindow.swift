@@ -244,17 +244,11 @@ private struct ShelfCoverImportContentView: View {
     // MARK: - ファイルを選ぶ
 
     private func chooseFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.zip]
-        panel.message = String(
-            localized: "Choose a zip file of collection covers to import.", language: locale
+        let panel = ChoosingPanel.open(
+            .files([.zip]),
+            message: String(localized: "Choose a zip file of collection covers to import.", language: locale),
+            startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
         )
-        if let lastFolder = LastUsedFolderMemory.libraryIO.panelStartFolder() {
-            panel.directoryURL = lastFolder
-        }
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
             LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())

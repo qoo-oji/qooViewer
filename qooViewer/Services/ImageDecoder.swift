@@ -332,11 +332,18 @@ nonisolated enum ImageDecoder {
 
     /// 絵を PNG のバイト列にする(EPUB 書き出しの変換と、PDF から取り出した絵 ―― PDFImageExtractor ―― が使う。2026-12-18 に写しをまとめた。B24)。
     static func pngData(from image: CGImage) -> Data? {
+        encodedData(image, type: UTType.png.identifier)
+    }
+
+    /// 絵を `type`(UTI)の形式のバイト列にする。`lossyQuality` は非可逆の形式の画質(nil なら ImageIO の既定)。メモリの上で作るので、
+    /// 書き出す側は窓口の原子的な `write` で置ける(直接ファイルへ書くと、書き込み途中のファイルを読み手が読みうる)。
+    /// PNG・表紙・札・サムネイル・向きの焼き込み・ページ画像の書き出しがそれぞれ写していたものをまとめた(2026-12-18。
+    /// docs/plans/duplicate-implementations-audit-2026-12-18.md の E1)。
+    static func encodedData(_ image: CGImage, type: String, lossyQuality: CGFloat? = nil) -> Data? {
         let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            output, UTType.png.identifier as CFString, 1, nil
-        ) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
+        guard let destination = CGImageDestinationCreateWithData(output, type as CFString, 1, nil) else { return nil }
+        let properties: [CFString: Any] = lossyQuality.map { [kCGImageDestinationLossyCompressionQuality: $0] } ?? [:]
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return output as Data
     }

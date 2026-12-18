@@ -81,7 +81,7 @@ class BookExportViewModel: ObservableObject {
 
     /// 1冊ぶんの書き出しに必要な材料のうち、形式に依らない共通部分。
     /// 基底クラスがDB・ファイルから集めてサブクラスのexport(_:to:)へ渡す
-    /// (各形式のExportInputは、この内容を自分の語彙へ詰め替えるだけで済む)。
+    /// (各形式のBookExportInputは、この内容を自分の語彙へ詰め替えるだけで済む)。
     struct PreparedBook {
         let row: Row
         /// BookLoaderで読み込んだ、並べ替え前・除外前の生のMangaBook。
@@ -461,10 +461,10 @@ class BookExportViewModel: ObservableObject {
 
     /// カバー画像の選択機能を持つか。trueのサブクラス(EPUB / CBZ)では、カバー画像だけを
     /// 上書き設定している本も対象一覧に含め、カバー列の解決処理も動かす。
-    /// PDF出力はカバーの概念自体を持たないためfalse(PDFExportInputのコメント参照)。
+    /// PDF出力はカバーの概念自体を持たないためfalse(BookExportInputのコメント参照)。
     var supportsCoverSelection: Bool { false }
 
-    /// 1冊ぶんの実際の書き出し。基底クラスが集めた材料を、自分の形式のExportInput/Optionsへ
+    /// 1冊ぶんの実際の書き出し。基底クラスが集めた材料を、BookExportInputと自分の形式のOptionsへ
     /// 詰め替えてExporterを呼ぶだけでよい。
     func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
         preconditionFailure("サブクラスで必ず上書きすること")

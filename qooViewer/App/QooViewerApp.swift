@@ -678,58 +678,7 @@ struct QooViewerApp: App {
             // 別に、ウインドウの中身にも直接付ける。Sceneに付けただけでは中身の`Text`には届かず、
             // 環境設定ウインドウ(SettingsView自身に付けている)だけが言語を切り替えられて、本の
             // ウインドウはOSの言語のまま残っていた(監査で発覚)。
-            .environment(\.locale, currentLocale)
-            .environmentObject(preferences)
-            .environmentObject(preferences.appearance)
-            .environmentObject(keyBindingStore)
-            .environmentObject(recentFiles)
-            .environmentObject(folderAccess)
-            .environmentObject(favoriteLocations)
-            // ホームのスマートライブラリ(2026-09-21)。
-            .environmentObject(smartLibraryStore)
-            .environmentObject(smartLibraryCatalog)
-            // シークレットフォルダ(2026-10-03。右クリックの追加・外す、インスペクタの注意書き)。
-            .environmentObject(secretFolderStore)
-            .environmentObject(bookmarkStore)
-            .environmentObject(layoutStore)
-            .environmentObject(metadataStore)
-            .environmentObject(collectionStore)
-            .environmentObject(collectionCoverExtractor)
-            .environmentObject(collectionAutoFolderScanner)
-            .environmentObject(fileBrowserThumbnails)
-            // ファイルブラウザの右クリックの「自動リネーム」(2026-09-15)。
-            .environmentObject(autoRenameStore)
-            .environmentObject(autoRenameService)
-            // ホームのインスペクタのメタデータの欄(HomeInspectorMetadataSection)がファイル名からの推測に使う。
-            .environment(metadataRulesStore)
-            .environmentObject(launchCoordinator)
-            .environmentObject(resourceSampler)
-            // ビューア・サイドパネルの「コレクションに登録」(2026-09-23)。名前は写しから引き、ストアは購読しない
-            // (CollectionAddingContext の型コメント)。
-            .environmentObject(stores.homeMenuDirectory)
-            .environment(\.collectionAdding, collectionAddingContext)
-            // 描画では読まないストアを購読せずに渡す(UnobservedStores。2026-10-05 の効率の監査 B9)。
-            .environment(\.unobservedStores, unobservedStores)
-            // 保存データの行の窓口(2026-12-14 の段 1)。行を読み書きする画面へ届ける。
-            .environment(\.records, stores.records)
-    }
-
-    /// 購読せずに渡すストア(UnobservedStores)。
-    private var unobservedStores: UnobservedStores {
-        UnobservedStores(
-            collectionStore: collectionStore, coverExtractor: collectionCoverExtractor, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, recentFiles: recentFiles, folderAccess: folderAccess,
-            launchCoordinator: launchCoordinator, autoRenameStore: autoRenameStore, autoRenameService: autoRenameService,
-            smartLibraryStore: smartLibraryStore, secretFolderStore: secretFolderStore,
-            networkServers: stores.networkServers
-        )
-    }
-
-    /// 「コレクションに登録」に要るもの(CollectionAddingContext)。
-    private var collectionAddingContext: CollectionAddingContext {
-        CollectionAddingContext(
-            collectionStore: collectionStore, coverExtractor: collectionCoverExtractor, preferences: preferences
-        )
+            .appEnvironment(stores, locale: currentLocale)
     }
 
     /// 「自動リネームの設定」ウインドウ(2026-09-15、ユーザー要望。docs/plans/auto-rename-study.md)。
@@ -746,14 +695,7 @@ struct QooViewerApp: App {
     private func autoRenameSettingsScene(locale: Locale) -> some Scene {
         Window(String(localized: "Auto Rename Settings", language: locale), id: AutoRenameSettingsWindow.windowID) {
             AutoRenameSettingsWindow()
-                .environmentObject(autoRenameStore)
-                .environmentObject(autoRenameService)
-                .environmentObject(autoRenameLog)
-                .environmentObject(favoriteLocations)
-                .environmentObject(folderAccess)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -1065,7 +1007,7 @@ struct QooViewerApp: App {
                                 from: stores.homeMenuDirectory.directory, locale: AppLanguage.menuBarLocale
                             ),
                             locale: AppLanguage.menuBarLocale
-                        ) { [weak focusedAppState, collectionAddingContext] collectionID in
+                        ) { [weak focusedAppState, collectionAddingContext = stores.collectionAddingContext] collectionID in
                             focusedAppState?.addCurrentBook(toCollection: collectionID, using: collectionAddingContext)
                         })
                     }
@@ -1824,28 +1766,7 @@ struct QooViewerApp: App {
 
         Settings {
             SettingsView()
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environmentObject(keyBindingStore)
-                .environmentObject(folderAccess)
-                // 環境設定「ファイルブラウザ」の起動時のフォルダで、よく使う項目から選ばせる。
-                .environmentObject(favoriteLocations)
-                // 「リセット」画面が履歴(最近開いたファイル)の消去も担当するため
-                // (ResetDataSettingsView参照。ユーザー要望)。
-                .environmentObject(recentFiles)
-                // 「リセット」タブ(ResetDataSettingsView)がbookmarkStoreの
-                // 一括削除メソッド、および行の窓口経由で読書位置を操作する必要があるため、
-                // 他のScene(WindowGroup)と同様にここでもbookmarkStore/窓口を渡す。
-                    .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                // 「シークレットフォルダ」(2026-10-03)。一覧と、フォルダの中に残っている保存データ・履歴の削除。
-                .environmentObject(secretFolderStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                // 「一般」▸「アップデート」が、アップデーターが動いているか(Debug では動かない)で淡色を決める。
-                .environmentObject(stores.appUpdater)
-                .environment(\.records, stores.records)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         // 環境設定ウインドウを初めて開いたときの大きさ。
         // 2ペイン構成(サイドバー+右ペイン)にしたぶん、TabView時代の580×500では横が足りない。
@@ -1893,12 +1814,7 @@ struct QooViewerApp: App {
         Window(String(localized: "Edit Bookmarks & Layout", language: locale), id: "editBookmarks") {
             BookmarkEditorWindow()
                 .ownsDataUndoStack()
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(launchCoordinator)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -1916,25 +1832,7 @@ struct QooViewerApp: App {
         // 行の窓口も必要になる(他のシーンと同じく`\.records`で渡す)。
         Window(String(localized: "Edit Metadata", language: locale), id: "editMetadata") {
             MetadataEditorWindow()
-                .environmentObject(metadataStore)
-                // 実体の確かめ(フォルダのアクセス権)と、実体の無い本の保存データの削除(2026-09-21)。
-                .environmentObject(folderAccess)
-                .environment(metadataRulesStore)
-                // 並べる本と値はメタデータ生成から受け取る(2026-09-22。MetadataGenerator)。
-                .environment(\.metadataGenerator, stores.metadataGenerator)
-                // アプリの外で名前を変えた本の保存データの付け替え(2026-09-22)。
-                .environment(\.foundMoves, stores.foundMoves)
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                    .environmentObject(collectionStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                // 右クリックの「開く」「コレクションに登録」(2026-09-23)。
-                .environmentObject(launchCoordinator)
-                .environmentObject(stores.homeMenuDirectory)
-                .environment(\.collectionAdding, collectionAddingContext)
-                .environment(\.records, stores.records)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -1948,8 +1846,7 @@ struct QooViewerApp: App {
         // (qooMeta と同じ)。メタデータの編集ウインドウのツールバーと、一覧の右クリックから開く。
         Window(String(localized: "File Name Parsing", language: locale), id: FileNameRulesView.windowID) {
             MetadataRulesLoaded(store: metadataRulesStore) { FileNameRulesView(settings: metadataRulesStore) }
-                .environment(metadataRulesStore)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -1958,8 +1855,7 @@ struct QooViewerApp: App {
 
         Window(String(localized: "Series and Volume Extraction", language: locale), id: SeriesRulesView.windowID) {
             MetadataRulesLoaded(store: metadataRulesStore) { SeriesRulesView(settings: metadataRulesStore) }
-                .environment(metadataRulesStore)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -1968,13 +1864,7 @@ struct QooViewerApp: App {
         // 7節: EPUB出力専用ウインドウ。
         Window(String(localized: "Export as EPUB", language: locale), id: "epubExport") {
             EpubExportWindow()
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -1986,13 +1876,7 @@ struct QooViewerApp: App {
         // PDF出力専用ウインドウ。EPUB出力ウインドウと同じ構成。
         Window(String(localized: "Export as PDF", language: locale), id: "pdfExport") {
             PDFExportWindow()
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2004,13 +1888,7 @@ struct QooViewerApp: App {
         // CBZ出力専用ウインドウ。EPUB/PDF出力ウインドウと同じ構成。
         Window(String(localized: "Export as CBZ", language: locale), id: "cbzExport") {
             CbzExportWindow()
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2024,20 +1902,7 @@ struct QooViewerApp: App {
         // アプリ全体で1つだけのインスタンスをそのまま渡す。
         Window(String(localized: "Export Saved Data", language: locale), id: "libraryExport") {
             LibraryExportWindow()
-                    .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(smartLibraryStore)
-                .environmentObject(favoriteLocations)
-                .environmentObject(autoRenameStore)
-                .environmentObject(keyBindingStore)
-                .environmentObject(secretFolderStore)
-                .environment(metadataRulesStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
-                .environment(\.records, stores.records)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2045,21 +1910,7 @@ struct QooViewerApp: App {
 
         Window(String(localized: "Import Saved Data", language: locale), id: "libraryImport") {
             LibraryImportWindow()
-                    .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(collectionCoverExtractor)
-                .environmentObject(smartLibraryStore)
-                .environmentObject(favoriteLocations)
-                .environmentObject(autoRenameStore)
-                .environmentObject(keyBindingStore)
-                .environmentObject(secretFolderStore)
-                .environment(metadataRulesStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
-                .environment(\.records, stores.records)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2071,10 +1922,7 @@ struct QooViewerApp: App {
             String(localized: "Export Collection Covers", language: locale), id: "shelfCoverExport"
         ) {
             ShelfCoverExportWindow()
-                .environmentObject(layoutStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2087,14 +1935,7 @@ struct QooViewerApp: App {
             String(localized: "Import Collection Covers", language: locale), id: "shelfCoverImport"
         ) {
             ShelfCoverImportWindow()
-                .environmentObject(metadataStore)
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                    .environmentObject(collectionStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
-                .environment(\.records, stores.records)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2105,13 +1946,7 @@ struct QooViewerApp: App {
         // 実在判定にfolderAccess(許可済みフォルダ)を、読書履歴の削除に行の窓口を使う。
         Window(String(localized: "Delete Saved Data", language: locale), id: "libraryCleanup") {
             LibraryCleanupWindow()
-                    .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(folderAccess)
-                .environment(\.records, stores.records)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
@@ -2129,8 +1964,7 @@ struct QooViewerApp: App {
         Window(String(localized: "Delete History", language: locale), id: "historyCleanup") {
             HistoryCleanupWindow()
                 .ownsDataUndoStack()
-                .environmentObject(recentFiles)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])

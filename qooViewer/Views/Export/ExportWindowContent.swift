@@ -202,7 +202,6 @@ struct ExportWindowContent<Options: View>: View {
             // 閉じている間に変わった分を、出たときに読み直す(BookExportViewModel.isPresented のコメント)。
             viewModel.setPresented(presented)
         }
-        .onChange(of: viewModel.rows.count) { _, _ in autoSizeColumnsIfNeeded() }
         .alert(
             "Not Enough Free Space",
             isPresented: Binding(
@@ -572,13 +571,12 @@ struct ExportWindowContent<Options: View>: View {
 
     /// 保存先をパネルで選んでもらってから書き出す。
     private func chooseDestinationAndExport(locale: Locale) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = String(localized: "Choose", language: locale)
-        panel.message = configuration.destinationPanelMessage(locale)
-        panel.directoryURL = configuration.lastUsedFolder.folderPanelStartDirectory()
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: String(localized: "Choose", language: locale),
+            message: configuration.destinationPanelMessage(locale),
+            startingAt: configuration.lastUsedFolder.folderPanelStartDirectory()
+        )
         WindowSheet.beginChoosing(panel) { urls in
             guard let destination = urls?.first else { return }
             let panelDirectory = panel.directoryURL

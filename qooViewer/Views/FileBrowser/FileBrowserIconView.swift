@@ -267,7 +267,6 @@ struct FileBrowserIconView: NSViewRepresentable {
         private var entries: [FileBrowserEntry] = []
         private var revision = -1
         private var appliedCutPaths: Set<String> = []
-        private var appliedRename: FileBrowserState.ScrollRequest?
         /// 取り込んだ「名前の編集を取りやめて」の通し番号(`FileBrowserState.nameEditingCancelSerial`)。
         private var appliedNameEditingCancelSerial = 0
         /// 状態からの依頼(スクロール・焦点・クイックルック)の取り込み(リスト表示と共通)。
@@ -385,14 +384,10 @@ struct FileBrowserIconView: NSViewRepresentable {
         private func syncWithState(_ state: FileBrowserState, reconfiguringVisibleItems: Bool, refreshingThumbnails: Bool = false) {
             guard let collection else { return }
             var needsReload = false
-            if state.currentFolder != displayedFolder {
-                // 前のフォルダの位置へ戻している途中なら取りやめる(次のフォルダの一覧へ当てない。HomeWheelScrollView.cancelRestore)。
-                (collection.enclosingScrollView as? HomeWheelScrollView)?.cancelRestore()
-            }
-            if state.entriesRevision != revision || state.currentFolder != displayedFolder {
-                revision = state.entriesRevision
-                entries = state.entries
-                displayedFolder = state.currentFolder
+            if FileBrowserPaneRequests.adoptListing(
+                from: state, entries: &entries, revision: &revision, displayedFolder: &displayedFolder,
+                scrollView: collection.enclosingScrollView as? HomeWheelScrollView
+            ) {
                 mountTable = FileSystem.volumes()
                 needsReload = true
             }
@@ -415,10 +410,7 @@ struct FileBrowserIconView: NSViewRepresentable {
             }
             // 戻る/進むで着いた位置・見せる項目(リスト表示と共通。FileBrowserPaneRequests.applyScroll)。
             requests.applyScroll(from: state, to: self)
-            if let request = state.renameRequest, request != appliedRename,
-               let index = entries.firstIndex(where: { $0.id == request.id }) {
-                appliedRename = request
-                state.finishRenameRequest(request)
+            if let index = requests.takeRenameRequest(from: state, in: entries) {
                 scrollToItem(index)
                 beginEditing(index: index)
             }
@@ -737,21 +729,17 @@ struct FileBrowserIconView: NSViewRepresentable {
         private func beginEditing(index: Int) {
             nameClickRename.cancel()
             guard let entry = entryAllowedToEdit(index: index) else { return }
-            // ディスクにまだあるかをメインの外で確かめ、答えの後にもう一度同じ判定を通してから始める(FileBrowserNameEditing.canBegin)。
-            let id = entry.id
-            let itemExists = itemExistsForNameEdit
-            nameEditCheck = Task { [weak self] in
-                guard await itemExists(entry.url), let self, let index = self.entries.firstIndex(where: { $0.id == id }),
+            // ディスクにまだあるかをメインの外で確かめ、答えの後にもう一度同じ判定を通してから始める(FileBrowserNameEditCheck)。
+            nameEditCheck.begin(entry, recheck: { [weak self] id in
+                guard let self, let index = self.entries.firstIndex(where: { $0.id == id }),
                       self.entryAllowedToEdit(index: index) != nil
-                else { return }
-                self.startEditing(index: index)
-            }
+                else { return nil }
+                return index
+            }, start: { [weak self] index in self?.startEditing(index: index) })
         }
 
-        /// 確かめの答えを待っている編集の始まり(テストが待つ)。
-        private(set) var nameEditCheck: Task<Void, Never>?
-        /// 項目がディスクにまだあるか(テストで差し替える)。
-        var itemExistsForNameEdit: @Sendable (URL) async -> Bool = FileBrowserNameEditing.itemExists(at:)
+        /// 編集を始める前の、ディスクにまだあるかの確かめ(テストが待つ・差し替える)。
+        let nameEditCheck = FileBrowserNameEditCheck()
 
         /// 名前の編集を始めてよい項目(ディスクのほかの条件)。
         private func entryAllowedToEdit(index: Int) -> FileBrowserEntry? {
@@ -1047,9 +1035,9 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
         return characters
     }
 
-    @objc func copy(_ sender: Any?) { paneKeys.perform(.copy) }
-    @objc func cut(_ sender: Any?) { paneKeys.perform(.cut) }
-    @objc func paste(_ sender: Any?) { paneKeys.perform(.paste) }
+    @objc func copy(_ sender: Any?) { paneKeys.performEdit(.copy) }
+    @objc func cut(_ sender: Any?) { paneKeys.performEdit(.cut) }
+    @objc func paste(_ sender: Any?) { paneKeys.performEdit(.paste) }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         paneKeys.validate(menuItem.action, hasItems: numberOfItems(inSection: 0) > 0)

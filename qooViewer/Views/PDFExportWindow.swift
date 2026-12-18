@@ -13,7 +13,7 @@ struct PDFExportWindow: View {
     @State private var viewModel: PDFExportViewModel?
 
     private static let configuration = ExportWindowConfiguration(
-        // PDF出力はカバー画像の指定機能自体を持たない(PDFExportInputのコメント参照)。
+        // PDF出力はカバー画像の指定機能自体を持たない(BookExportInputのコメント参照)。
         showsCoverColumn: false,
         emptyDescription: "Books need bookmarks, page layout settings, or metadata before they can be exported as PDF.",
         // 以前はここに「見開き・読み方向は失われる」という警告を出していた。CGPDFContextに
@@ -22,7 +22,7 @@ struct PDFExportWindow: View {
         // 見開き強制はPDFにもそのまま入る(PDFCatalogAugmenter参照)。
         //
         // 残る制約はページ単位のレイアウト(このページだけ単独/見開き左右)で、これはPDFの
-        // 仕様に対応する概念が無い(PDFExportInputのコメント参照)。ただしこれは
+        // 仕様に対応する概念が無い(BookExportInputのコメント参照)。ただしこれは
         // 「PDFでは何も引き継げない」という以前の状況とは重みが違ううえ、ページ単位の指定を
         // 使っている本自体が限られるため、全員に常時見せる警告は出さない。
         warningBanner: nil,

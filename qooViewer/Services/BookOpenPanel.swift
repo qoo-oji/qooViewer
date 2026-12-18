@@ -7,18 +7,17 @@ enum BookOpenPanel {
     /// フォルダ、または本のファイルを選ばせるパネル。画像は複数選択して1冊としてまとめて開ける(ユーザー要望)。画像以外を複数
     /// 選んだ場合の扱いは BookOpenRequest に集約。
     static func make(locale: Locale) -> NSOpenPanel {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = String(localized: "Open", language: locale)
-        panel.message = String(
-            // 画像は複数選択して1冊にまとめられる(BookOpenRequest.init(openingCandidates:)参照)。
-            localized: "Choose a book to open. Selecting several images opens them as one book.",
-            // `locale:` は書式だけを替え、訳文は OS の言語のものになる(CLAUDE.md「Localization」)。表示言語で引くのは `language:`
-            // (2026-10-11 の規約監査で直した)。
-            language: locale
+        ChoosingPanel.open(
+            .filesAndFolders,
+            allowsMultiple: true,
+            prompt: String(localized: "Open", language: locale),
+            message: String(
+                // 画像は複数選択して1冊にまとめられる(BookOpenRequest.init(openingCandidates:)参照)。
+                localized: "Choose a book to open. Selecting several images opens them as one book.",
+                // `locale:` は書式だけを替え、訳文は OS の言語のものになる(CLAUDE.md「Localization」)。表示言語で引くのは `language:`
+                // (2026-10-11 の規約監査で直した)。
+                language: locale
+            )
         )
-        return panel
     }
 }

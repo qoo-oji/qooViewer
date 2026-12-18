@@ -44,7 +44,7 @@ struct StackNestPageLoaderTests {
         defer { fixture.close() }
         let book = try await FixtureBook.load(fixture.referenceURL)
         let loader = PageLoader(book: book, usesThumbnailDiskCache: false)
-        // 枠は最大 2(PageLoader.maxConcurrentDecodes)。0 番と 1 番の応答を止める(部品の見立ての門はページごと)。
+        // 枠は最大 2(PageLoader.decodeSlots)。0 番と 1 番の応答を止める(部品の見立ての門はページごと)。
         let gates = [fixture.holdPage(0), fixture.holdPage(1)]
         defer { gates.forEach { $0.open() } }
         let stalled = [Task { await loader.pageImage(at: 0) }, Task { await loader.pageImage(at: 1) }]

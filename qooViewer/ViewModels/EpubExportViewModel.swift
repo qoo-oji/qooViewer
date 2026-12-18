@@ -5,7 +5,7 @@ import Foundation
 /// 対象一覧・実在確認・タイトル/著者名の編集欄・カバー画像の選択・空き容量チェック・
 /// 進捗/キャンセル/同名確認/失敗集約は、PDF出力・CBZ出力とまったく同じ処理のため
 /// BookExportViewModelへ集約してある。このクラスに残っているのは、集めた材料を
-/// EpubExportInput/EpubExportOptionsへ詰め替えてEpubExporterを呼ぶところだけ。
+/// BookExportInput/EpubExportOptionsへ詰め替えてEpubExporterを呼ぶところだけ。
 final class EpubExportViewModel: BookExportViewModel {
     override var format: BookExportFormat { .epub }
 
@@ -13,14 +13,14 @@ final class EpubExportViewModel: BookExportViewModel {
     override var supportsCoverSelection: Bool { true }
 
     override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
-        var input = EpubExportInput(
+        var input = BookExportInput(
             book: prepared.book,
             pageOrderOverride: prepared.pageOrderOverride,
             pageOverrides: prepared.pageOverrides,
             // 本ごとの上書きが無い場合も環境設定の既定読み方向で埋めた値が渡ってくる
             // (常に明示的なpage-progression-directionを出力するため。
             // PreparedBook.readingDirectionのコメント参照)。
-            readingDirectionOverride: prepared.readingDirection,
+            readingDirection: prepared.readingDirection,
             forcedDisplayMode: prepared.forcedDisplayMode,
             bookmarks: prepared.bookmarks,
             coverOverride: prepared.coverOverride,

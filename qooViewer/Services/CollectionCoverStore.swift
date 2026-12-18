@@ -128,16 +128,9 @@ actor CollectionCoverStore {
         // 一度メモリ上でJPEGにしてから、窓口の `write`(原子的。置き場のフォルダも作る)で書き出す。
         // 直接ファイルへ書くと、書き込み途中のファイルを表示側(image(for:))が読みうる
         // (ThumbnailDiskCache.storeと同じ理由)。
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            output, UTType.jpeg.identifier as CFString, 1, nil
-        ) else { throw CocoaError(.fileWriteUnknown) }
-        CGImageDestinationAddImage(
-            destination, image,
-            [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality] as CFDictionary
-        )
-        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
-        let data = output as Data, document = document(for: itemID)
+        guard let data = ImageDecoder.encodedData(image, type: UTType.jpeg.identifier, lossyQuality: Self.jpegQuality)
+        else { throw CocoaError(.fileWriteUnknown) }
+        let document = document(for: itemID)
         // 書き込みは FileSystem の上で(段 10 ―― 以前はこの actor の上で書いていた)。
         // コレクションの表紙はコレクションの項目(行は常に `.kept`)の部品。シークレットフォルダの本は抽出の側が断る
         // (CollectionCoverExtractor ―― 要求 Q38 の表 4「コレクションへの追加と表紙」)。

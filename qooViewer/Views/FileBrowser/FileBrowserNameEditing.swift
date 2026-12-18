@@ -45,6 +45,29 @@ enum FileBrowserNameEditing {
     }
 }
 
+/// 名前の編集を始める前の、ディスクにまだあるかの確かめ(リストとアイコン表示が 1 つずつ持つ。2026-12-18 の E8 ―― 2 つの表示が同じ
+/// 確かめ方をそれぞれ書いていた)。確かめはメインの外で(`FileBrowserNameEditing.itemExists`)、答えの後に呼び出し側の判定を
+/// もう一度通してから始める(答えの前に一覧が変わった・ほかの操作が入ったら始めない)。
+@MainActor
+final class FileBrowserNameEditCheck {
+    /// 答えを待っている確かめ(テストが待つ)。
+    private(set) var task: Task<Void, Never>?
+    /// 項目がディスクにまだあるか(テストで差し替える)。
+    var itemExists: @Sendable (URL) async -> Bool = FileBrowserNameEditing.itemExists(at:)
+
+    /// - Parameters:
+    ///   - recheck: 答えの後に、その項目の今の位置を判定し直す(始めてはいけなければ nil)。
+    ///   - start: 位置を受けて編集を始める。
+    func begin(_ entry: FileBrowserEntry, recheck: @escaping @MainActor (String) -> Int?, start: @escaping @MainActor (Int) -> Void) {
+        let id = entry.id
+        let itemExists = itemExists
+        task = Task {
+            guard await itemExists(entry.url), let index = recheck(id) else { return }
+            start(index)
+        }
+    }
+}
+
 /// 選ばれている 1 件の名前をもう一度クリックしてから、ダブルクリックの間隔だけ待って名前の編集を始める予約(Finder と同じ)。
 /// リストとアイコン表示が 1 つずつ持つ。
 ///

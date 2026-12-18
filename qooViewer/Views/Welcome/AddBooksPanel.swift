@@ -194,14 +194,10 @@ struct AddBooksPanel: View {
     // MARK: - 追加
 
     private func chooseWithPanel() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = String(localized: "Add", language: locale)
-        panel.message = String(
-            localized: "Choose books to add to this collection.",
-            language: locale
+        let panel = ChoosingPanel.open(
+            .filesAndFolders, allowsMultiple: true,
+            prompt: String(localized: "Add", language: locale),
+            message: String(localized: "Choose books to add to this collection.", language: locale)
         )
         // このウインドウのシート(2026-09-27。WindowSheet)。その間にライブラリ機能が切られていたら足さない。
         WindowSheet.beginChoosing(panel) { urls in

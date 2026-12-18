@@ -497,15 +497,11 @@ final class FileBrowserActions {
     func addFavoriteLocation() {
         guard allowsSaving else { return }
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = favoriteLocationPanelStartDirectory()
-        panel.prompt = String(localized: "Add", language: locale)
-        panel.message = String(
-            localized: "Choose a folder to add to Favorite Locations.",
-            language: locale
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: String(localized: "Add", language: locale),
+            message: String(localized: "Choose a folder to add to Favorite Locations.", language: locale),
+            startingAt: favoriteLocationPanelStartDirectory()
         )
         // 操作されたウインドウのシート(2026-09-27。WindowSheet)。その間にファイルブラウザ機能が切られていたら足さない。
         WindowSheet.beginChoosing(panel) { [self] urls in
@@ -940,7 +936,13 @@ enum FileBrowserMenuCommand {
 
     private static func allGroups(for kind: FileBrowserMenuKind) -> [[FileBrowserMenuCommand]] {
         switch kind {
-        case .folder:
+        case .folder, .tree:
+            // ツリーの行も、同じフォルダなら右ペインのフォルダと同じメニューにする(2026-10-04、ユーザー要望)。コピー・カットはツリーの
+            // キー ⌘C / ⌘X と揃えた。根の行はカット・ゴミ箱に入れる(⌥ ですぐに削除)・名前を変更・クイックルック・メタデータの編集を淡色に
+            // する(isTreeRoot)。圧縮・エイリアス・コレクション・書き出しは項目の URL だけで済むので同じに出す(できたものは行のフォルダの
+            // 親に置かれる)。名前を変更・クイックルック・メタデータの編集は一覧の選択を使うので、右ペインを親フォルダへ移して選んでから行う
+            // (`FileBrowserActions.performOnTreeRowInList`)。表示中のフォルダをゴミ箱に入れたら、右ペインは残っている祖先へ移る
+            // (FileBrowserState の読み込みの notFound)。
             [[.open, .openInNewTab, .openInNewNormalWindow, .openInNewPrivateWindow, .openWith],
              [.moveToTrash],
              [.getInfo, .rename, .compress, .makeAlias, .quickLook],
@@ -958,22 +960,6 @@ enum FileBrowserMenuCommand {
              [.showInFinder],
              [.createCollection, .addToCollection],
              [.editMetadata, .exportBook]]
-        case .tree:
-            // 同じフォルダなら右ペインのフォルダと同じメニューにする(2026-10-04、ユーザー要望)。コピー・カットはツリーのキー ⌘C / ⌘X と
-            // 揃えた。根の行はカット・ゴミ箱に入れる(⌥ ですぐに削除)・名前を変更・クイックルック・メタデータの編集を淡色にする(isTreeRoot)。
-            // 圧縮・エイリアス・コレクション・書き出しは項目の URL だけで済むので同じに出す(できたものは行のフォルダの親に置かれる)。
-            // 名前を変更・クイックルック・メタデータの編集は一覧の選択を使うので、右ペインを親フォルダへ移して選んでから行う
-            // (`FileBrowserActions.performOnTreeRowInList`)。表示中のフォルダをゴミ箱に入れたら、右ペインは残っている祖先へ移る
-            // (FileBrowserState の読み込みの notFound)。
-            [[.open, .openInNewTab, .openInNewNormalWindow, .openInNewPrivateWindow, .openWith],
-             [.moveToTrash],
-             [.getInfo, .rename, .compress, .makeAlias, .quickLook],
-             [.copy, .cut, .paste, .newFolder],
-             [.showInFinder, .addToFavoriteLocations],
-             [.createCollection, .addToCollection],
-             [.editMetadata, .exportBook],
-             [.addToSmartLibrary, .autoRename],
-             [.secretFolder]]
         case .background:
             // 「表示」「表示順序」のサブメニューは組む側が足す(FileBrowserMenuBuilder)。
             [[.paste, .newFolder]]

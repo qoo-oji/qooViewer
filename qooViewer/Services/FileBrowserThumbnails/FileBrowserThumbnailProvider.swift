@@ -861,15 +861,9 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         context.fill(rect)
         context.draw(image, in: rect)
         guard let flattened = context.makeImage() else { return nil }
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
-        else { return nil }
-        CGImageDestinationAddImage(
-            destination, flattened,
-            [kCGImageDestinationLossyCompressionQuality: FileBrowserThumbnailDiskCache.jpegQuality] as CFDictionary
+        return ImageDecoder.encodedData(
+            flattened, type: UTType.jpeg.identifier, lossyQuality: FileBrowserThumbnailDiskCache.jpegQuality
         )
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return output as Data
     }
 
     // MARK: - キャッシュの削除

@@ -217,17 +217,12 @@ private struct ShelfCoverExportContentView: View {
     // MARK: - 保存先を選ぶ
 
     private func exportButtonTapped() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.zip]
-        panel.nameFieldStringValue = String(
-            localized: "qooViewer Collection Covers.zip", language: locale
+        let panel = ChoosingPanel.save(
+            [.zip],
+            name: String(localized: "qooViewer Collection Covers.zip", language: locale),
+            message: String(localized: "Choose where to save the exported zip file.", language: locale),
+            startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
         )
-        panel.message = String(
-            localized: "Choose where to save the exported zip file.", language: locale
-        )
-        if let lastFolder = LastUsedFolderMemory.libraryIO.panelStartFolder() {
-            panel.directoryURL = lastFolder
-        }
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
             LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())

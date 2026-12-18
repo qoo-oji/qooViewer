@@ -20,45 +20,6 @@ struct CbzExportOptions {
     var writesVolumeElement: Bool
 }
 
-/// 1冊分のCBZ書き出しに必要な材料。EpubExportInputのCBZ版。
-struct CbzExportInput {
-    /// BookLoaderで読み込んだ、並べ替え前・除外前の生のMangaBook。
-    let book: MangaBook
-    let pageOrderOverride: [String]?
-    /// pageKey(PageRef.sortKey) -> レイアウト状態。除外の判定と、ComicInfoの
-    /// `Page@DoublePage`(「単一ページ」指定のページ)の両方に使う。
-    let pageOverrides: [String: PageLayoutState]
-    /// ComicInfoの`Manga`要素の決定に使う。右開きなら`YesAndRightToLeft`。
-    let readingDirection: ReadingDirection
-    let bookmarks: [ExportBookmark]
-    let coverOverride: ExportCoverOverride?
-    /// 空文字/nilの場合はbook.title(元のファイル/フォルダ名相当)をそのまま使う。
-    let titleOverride: String?
-    /// 空文字/nilの場合は`Writer`/`Penciller`を出力しない。
-    let author: String?
-    /// メタデータDBに登録されているシリーズ名。空の場合はタイトルを`Series`に入れる
-    /// (Kavitaはシリーズ名を重視するため、単巻の本でも1つのシリーズとして認識させたい)。
-    let series: String?
-    /// 巻数(表示用)。**EPUB/PDFと違い、数値へ変換せず生の文字列のまま渡してよい** —
-    /// ComicInfoの`Number`はxs:stringで、「上」「下」のような値もそのまま書けるため。
-    /// `volumeSort`があるときは使わない。
-    let seriesIndex: String?
-    /// `LanguageISO`に書き出すBCP 47の言語タグ。空文字/nilなら要素自体を出力しない。
-    let language: String?
-    /// 2 人目以降の著者(qooMeta の欄。2026-09-21)。`author` に続けて `Writer`/`Penciller` へ「, 」でつなぐ。
-    var additionalAuthors: [String] = []
-    /// ジャンル(`Genre`)。空なら引き継いだ値に触れない。
-    var genre: String? = nil
-    /// 情報(名前の中の付記。`Notes`)。空なら引き継いだ値に触れない。原作とイベントは ComicInfo v2.0 に
-    /// 合う要素が無い(`Tags` は v2.1 草案)ので書かない。
-    var notes: String? = nil
-    /// 巻数(並べ替え用。qooMeta の `volumeSort`)を書き出す文字列にしたもの(BookMetadataRow.exportableVolumeText)。
-    /// あれば `seriesIndex` の代わりに `Number` へ書く(applyMetadataのコメント参照)。
-    var volumeSort: String? = nil
-    /// ページごとの画像の向き(PageRotationOverride。pageKey → 元の画素から見た時計回りの回転。2026-11-23)。書き出す画像はこの向きの
-    /// 画素にする(ユーザー要望: 書き出しはアプリが記録した向きに従う。ファイルの向きの指定と食い違えばアプリの記録が勝つ)。
-    var pageRotations: [String: Int] = [:]
-}
 
 /// フォルダ・zip/cbz・rar/cbr・7z/cb7・PDF・EPUBから読み込んだMangaBookを、ページ画像を
 /// そのまま格納したzip(=CBZ)として書き出し、DB上の書誌メタデータ・ブックマーク・
@@ -103,7 +64,7 @@ nonisolated enum CbzExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: CbzExportInput, options: CbzExportOptions, to destination: WriteTarget) async throws {
+    @concurrent static func export(_ input: BookExportInput, options: CbzExportOptions, to destination: WriteTarget) async throws {
         let source = try BookExportSource(
             book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
             includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations
@@ -237,7 +198,7 @@ nonisolated enum CbzExporter {
 
     /// カバー(必要なら)＋本文ページを、実際にzipへ書く順序で並べ、ファイル名まで確定させる。
     private static func planEntries(
-        input: CbzExportInput, options: CbzExportOptions, orderedPages: [PageRef],
+        input: BookExportInput, options: CbzExportOptions, orderedPages: [PageRef],
         originalIndexByKey: [String: Int], pageLoader: PageLoader
     ) async throws -> [PlannedEntry] {
         // 元がPDFの本は、ページに「元のファイル名」という単位が無いため、連番リネームの
@@ -327,7 +288,7 @@ nonisolated enum CbzExporter {
 
     /// 本文ページとは別に先頭へ差し込む必要があるカバー画像。差し込む必要が無ければnil。
     private static func resolveStandaloneCover(
-        input: CbzExportInput, orderedPages: [PageRef], originalIndexByKey: [String: Int], pageLoader: PageLoader
+        input: BookExportInput, orderedPages: [PageRef], originalIndexByKey: [String: Int], pageLoader: PageLoader
     ) async -> (data: Data, fileExtension: String)? {
         switch input.coverOverride {
         case .externalFile(let data, let ext):
@@ -353,7 +314,7 @@ nonisolated enum CbzExporter {
     /// 情報を上書きする。**qooViewerが値を持たない項目には触れない** — 引き継いだ内容を
     /// 消さないため(型コメント参照)。
     private static func applyMetadata(
-        to info: inout ComicInfo, input: CbzExportInput, options: CbzExportOptions, pages: [ComicInfoPage]
+        to info: inout ComicInfo, input: BookExportInput, options: CbzExportOptions, pages: [ComicInfoPage]
     ) {
         // book.titleは元のファイル/フォルダ名なので、ファイル名と同じ理由でNFCへ揃える
         // (nfcNormalizedForExportのコメント参照)。ユーザーが入力した値も同じ扱いで通す。

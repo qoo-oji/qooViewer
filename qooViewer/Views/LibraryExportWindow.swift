@@ -214,13 +214,12 @@ struct LibraryExportWindow: View {
 
     private func exportButtonTapped() {
         let locale = preferences.effectiveLocale
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = String(localized: "qooViewer Library.json", language: locale)
-        panel.message = String(localized: "Choose where to save the exported JSON file.", language: locale)
-        if let lastFolder = LastUsedFolderMemory.libraryIO.panelStartFolder() {
-            panel.directoryURL = lastFolder
-        }
+        let panel = ChoosingPanel.save(
+            [.json],
+            name: String(localized: "qooViewer Library.json", language: locale),
+            message: String(localized: "Choose where to save the exported JSON file.", language: locale),
+            startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
+        )
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
             LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())

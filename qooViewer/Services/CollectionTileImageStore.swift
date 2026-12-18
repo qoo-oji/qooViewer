@@ -191,8 +191,7 @@ actor CollectionTileImageStore {
 
     /// 合成中の注文(署名 → タスク)。同じ札を2枚同時に焼かない。
     private var inFlight: [String: Task<Void, Never>] = [:]
-    private var activeComposes = 0
-    private var composeWaiters: [CheckedContinuation<Void, Never>] = []
+    private var composeSlots = ConcurrencySlots(limit: CollectionTileImageStore.maxConcurrentComposes)
     /// 起動後に一度でも容量の刈り込みを行ったか。
     private var hasTrimmed = false
     /// 前回の刈り込み以降に焼いた枚数。点検はディレクトリの全走査なので毎回は走らせず、
@@ -364,16 +363,7 @@ actor CollectionTileImageStore {
     /// 書くと、書き込み途中のファイルを表示側(decode)が読みうる(CollectionCoverStore.writeと
     /// 同じ理由)。
     private nonisolated static func jpegData(_ image: CGImage) -> Data? {
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            output, UTType.jpeg.identifier as CFString, 1, nil
-        ) else { return nil }
-        CGImageDestinationAddImage(
-            destination, image,
-            [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality] as CFDictionary
-        )
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return output as Data
+        ImageDecoder.encodedData(image, type: UTType.jpeg.identifier, lossyQuality: Self.jpegQuality)
     }
 
     /// いま容量の点検を行ってよいか。走査そのものはこの外(actorの外)で行う。
@@ -387,24 +377,14 @@ actor CollectionTileImageStore {
 
     // MARK: - 同時実行数
 
+    /// 起こされた時点で枠は自分のもの(ConcurrencySlots のコメント)。
     private func acquireComposeSlot() async {
-        if activeComposes < Self.maxConcurrentComposes {
-            activeComposes += 1
-            return
-        }
-        // 起こされた時点でスロットは自分のもの(releaseComposeSlotがactiveComposesを
-        // 減らさずに次を起こす)。PageLoader.acquireDecodeSlotと同じ規約。
-        await withCheckedContinuation { continuation in
-            composeWaiters.append(continuation)
-        }
+        if composeSlots.takeIfFree() { return }
+        await withCheckedContinuation { composeSlots.enqueue($0) }
     }
 
     private func releaseComposeSlot() {
-        if !composeWaiters.isEmpty {
-            composeWaiters.removeFirst().resume()
-        } else {
-            activeComposes -= 1
-        }
+        composeSlots.release()
     }
 
     // MARK: - 後始末

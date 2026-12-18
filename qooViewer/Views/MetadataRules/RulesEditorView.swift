@@ -1425,8 +1425,7 @@ struct DiffPane: View {
     }
 
     private func importFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
+        let panel = ChoosingPanel.open(.files([.json]))
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
             // 読むのは FileSystem の上で(選んだファイルが応答しない共有の上でもメインを止めない。2026-10-11 の規約監査)。
@@ -1444,9 +1443,7 @@ struct DiffPane: View {
     }
 
     private func exportFile() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "qooMeta rule changes.json".ui
+        let panel = ChoosingPanel.save([.json], name: "qooMeta rule changes.json".ui)
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
             // 中身はここ(メイン)で作り、書き込みは窓口の一時の場所で書き上げてから置く(FileSystem の上で。計画 fs-commonization の表 2 の 14 ――

@@ -17,7 +17,7 @@ struct PDFExportTests {
     /// 直接は書けない ―― 既定引数はメインアクター外として検査されるため(`MangaBook` と同じく
     /// `PDFExportOptions` もメインアクターの型)。nil を受けて中で解く。
     private func export(
-        _ source: ExportSource, _ input: PDFExportInput,
+        _ source: ExportSource, _ input: BookExportInput,
         options: PDFExportOptions? = nil, name: String = "book"
     ) async throws -> URL {
         let url = source.destination("\(name).pdf")

@@ -33,6 +33,33 @@ final class FileBrowserPaneRequests {
     private var appliedFocusRequest: FileBrowserState.FocusRequest?
     /// 取り込んだ「クイックルックを出して」(`FileBrowserState.quickLookRequest`)。作った時点のものは済んだことにする。
     private var appliedQuickLookRequest: FileBrowserState.QuickLookRequest?
+    /// 取り込んだ「名前の編集を始めて」(`FileBrowserState.renameRequest`)。
+    private var appliedRename: FileBrowserState.ScrollRequest?
+
+    /// 状態の一覧を表示の写しへ取り込む(2026-12-18。E8 ―― 2 つの表示が同じ取り込みをそれぞれ書いていた)。一覧が新しい(番号か
+    /// フォルダが変わった)ときだけ取り込んで true。フォルダが変わったなら、前のフォルダの位置へ戻している途中を取りやめる
+    /// (次のフォルダの一覧へ当てない。HomeWheelScrollView.cancelRestore)。
+    static func adoptListing(
+        from state: FileBrowserState, entries: inout [FileBrowserEntry], revision: inout Int, displayedFolder: inout URL?,
+        scrollView: HomeWheelScrollView?
+    ) -> Bool {
+        if state.currentFolder != displayedFolder { scrollView?.cancelRestore() }
+        guard state.entriesRevision != revision || state.currentFolder != displayedFolder else { return false }
+        revision = state.entriesRevision
+        entries = state.entries
+        displayedFolder = state.currentFolder
+        return true
+    }
+
+    /// まだ取り込んでいない「名前の編集を始めて」の依頼を済ませ、その項目の位置を返す(一覧に無ければ nil で、依頼は残す)。
+    func takeRenameRequest(from state: FileBrowserState, in entries: [FileBrowserEntry]) -> Int? {
+        guard let request = state.renameRequest, request != appliedRename,
+              let index = entries.firstIndex(where: { $0.id == request.id })
+        else { return nil }
+        appliedRename = request
+        state.finishRenameRequest(request)
+        return index
+    }
 
     /// 一覧を作った時点(`makeNSView`)。前の一覧のスクロール位置へ戻すか(本を開いてホームへ戻った・表示形式を切り替えて戻した。
     /// FileBrowserState.savedScrollOrigins)を返す。戻すときは、残っている「この項目まで見せて」の依頼を済んだことにする(作り直した

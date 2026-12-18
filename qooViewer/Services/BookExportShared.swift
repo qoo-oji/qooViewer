@@ -22,7 +22,7 @@ nonisolated struct ExportBookmark {
 ///
 /// EPUB書き出し専用のEpubCoverOverrideとして始まったが、CBZ書き出し(ComicInfo.xmlの
 /// Page@Type="FrontCover")でも同じ指定をそのまま使えるため、共通の型に改名して共有している。
-/// PDF書き出しはカバーの概念自体を持たないため使わない(PDFExportInputのコメント参照)。
+/// PDF書き出しはカバーの概念自体を持たないため使わない(BookExportInputのコメント参照)。
 nonisolated enum ExportCoverOverride {
     /// 本に含まれる既存ページをカバーにする(pageKeyは元のPageRef.sortKey)。除外設定により
     /// このページ自体は通常の読書順に含まれない場合でも、カバーとしては使えるようにする

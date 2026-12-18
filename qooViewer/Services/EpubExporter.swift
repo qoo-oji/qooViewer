@@ -10,53 +10,6 @@ struct EpubExportOptions {
     var includeExcludedPages: Bool
 }
 
-/// 1冊分の書き出しに必要な材料。呼び出し側(EpubExportWindow)が、対象の本ごとにBookLoaderで
-/// 読み込んだMangaBookと、LayoutStore/BookmarkStoreから集めたデータをまとめて渡す。
-struct EpubExportInput {
-    /// BookLoaderで読み込んだ、並べ替え前・除外前の生のMangaBook(4節の編集ウインドウと同じく、
-    /// ViewerViewModelが加工した後のbookではなく、除外済みページも含む全ページ一覧が必要)。
-    let book: MangaBook
-    let pageOrderOverride: [String]?
-    /// pageKey(PageRef.sortKey) -> レイアウト状態。
-    let pageOverrides: [String: PageLayoutState]
-    let readingDirectionOverride: ReadingDirection?
-    let forcedDisplayMode: DisplayMode?
-    /// ページ順に並んでいる必要はない(書き出し側で実際の出力順に変換する)。
-    let bookmarks: [ExportBookmark]
-    let coverOverride: ExportCoverOverride?
-    /// Apple Books互換性(ユーザー要望): EPUB出力ウインドウのタイトル欄で編集された値。
-    /// 空文字/nilの場合はbook.title(元のファイル/フォルダ名相当)をそのまま使う。
-    let titleOverride: String?
-    /// Apple Books互換性(ユーザー要望): EPUB出力ウインドウの著者名欄で編集された値。
-    /// 空文字/nilの場合はdc:creatorを出力しない。
-    let author: String?
-    /// メタデータDBに登録されているシリーズ名。空文字/nilならシリーズ情報を出力しない。
-    let series: String?
-    /// 巻数。seriesが空の場合は使わない。
-    ///
-    /// **数値として解釈できる文字列(または空文字/nil)だけを渡すこと。** EPUB3の
-    /// group-positionは数値必須で、非数値を書くとepubcheckがエラーにする。呼び出し側は
-    /// BookMetadata.exportableVolumeSortを通してから渡す(値を決める責任は呼び出し側に
-    /// 寄せてある。languageと同じ方針)。
-    let seriesIndex: String?
-    /// dc:languageに書き出すBCP 47の言語タグ("ja"/"en"など)。
-    ///
-    /// ユーザー報告: 以前はここを常に"und"(undetermined。ISO 639-2の「言語不明」を表す
-    /// 正規のコード)で出力していたが、Kindle Previewerはこれをエラーとして弾く。qooViewerが
-    /// 扱うのは画像ベースのコミックで、本文テキストが無く言語を機械的に判定する手立てが
-    /// 無いため、アプリの表示言語設定(AppPreferences.displayLanguage、「システムに従う」なら
-    /// OSのロケール)から解決した言語コードを入れる(EpubExportViewModel参照)。
-    /// 空文字/nilの場合は"en"にフォールバックする(dc:languageはEPUB3の必須要素のため、
-    /// 省略という選択肢は取れない)。
-    let language: String?
-    /// 2 人目以降の著者(qooMeta の欄。2026-09-21)。`author` に続く `dc:creator` として書く。
-    var additionalAuthors: [String] = []
-    /// ジャンル。`dc:subject` として書く。
-    var genre: String? = nil
-    /// ページごとの画像の向き(PageRotationOverride。pageKey → 元の画素から見た時計回りの回転。2026-11-23)。書き出す画像はこの向きの
-    /// 画素にする(ユーザー要望: 書き出しはアプリが記録した向きに従う。ファイルの向きの指定と食い違えばアプリの記録が勝つ)。
-    var pageRotations: [String: Int] = [:]
-}
 
 /// EpubStructureResolverの逆方向。フォルダ・zip/cbz・rar/cbr・7z/cb7から読み込んだMangaBookと
 /// レイアウト・ブックマーク情報を、固定レイアウト(pre-paginated)のコミックEPUBとして書き出す
@@ -104,7 +57,7 @@ nonisolated enum EpubExporter {
     /// 呼び出し元がカバー指定を諦める(book.pagesが空でpreparedも空、という通常起こりえない
     /// ケースのみ)。
     private static func resolveCover(
-        input: EpubExportInput, prepared: [PreparedPage], originalIndexByKey: [String: Int], pageLoader: PageLoader
+        input: BookExportInput, prepared: [PreparedPage], originalIndexByKey: [String: Int], pageLoader: PageLoader
     ) async -> ResolvedCover? {
         switch input.coverOverride {
         case .existingPage(let pageKey):
@@ -150,7 +103,7 @@ nonisolated enum EpubExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: EpubExportInput, options: EpubExportOptions, to destination: WriteTarget) async throws {
+    @concurrent static func export(_ input: BookExportInput, options: EpubExportOptions, to destination: WriteTarget) async throws {
         let source = try BookExportSource(
             book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
             includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations
@@ -223,7 +176,7 @@ nonisolated enum EpubExporter {
         let bookTitle = ExportText.title(override: input.titleOverride, book: input.book)
         let authors = ExportText.authors(input.author, additional: input.additionalAuthors)
         // dc:languageはEPUB3の必須要素のため、値が渡ってこなかった場合も省略はせず"en"にする
-        // (EpubExportInput.languageのコメント参照)。
+        // (BookExportInput.languageのコメント参照)。
         let language = ExportText.trimmed(input.language) ?? "en"
         let identifier = "urn:uuid:\(UUID().uuidString)"
 
@@ -344,7 +297,7 @@ nonisolated enum EpubExporter {
                 language: language,
                 series: series, seriesIndex: seriesIndex,
                 identifier: identifier, pages: prepared,
-                readingDirection: input.readingDirectionOverride, forcedDisplayMode: input.forcedDisplayMode,
+                readingDirection: input.readingDirection, forcedDisplayMode: input.forcedDisplayMode,
                 cover: resolvedCover, coverGuideHref: coverGuideHref,
                 originalResolution: representativeResolution(of: pageResolutions)
             )

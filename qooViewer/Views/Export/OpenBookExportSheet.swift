@@ -287,13 +287,12 @@ enum ExportDestinationPanel {
     static func present(
         for format: BookExportFormat, startingAt: URL?, locale: Locale, window: NSWindow? = nil
     ) async -> URL? {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = String(localized: "Choose", language: locale)
-        panel.message = String(localized: "Choose a destination folder for the exported book.", language: locale)
-        panel.directoryURL = format.lastUsedFolder.folderPanelStartDirectory(current: startingAt)
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: String(localized: "Choose", language: locale),
+            message: String(localized: "Choose a destination folder for the exported book.", language: locale),
+            startingAt: format.lastUsedFolder.folderPanelStartDirectory(current: startingAt)
+        )
         guard let folder = await WindowSheet.chooseURLs(panel, for: window)?.first else { return nil }
         format.lastUsedFolder.remember(folder, panelDirectory: panel.directoryURL)
         return folder

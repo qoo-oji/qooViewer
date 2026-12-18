@@ -467,15 +467,11 @@ struct LibraryImportWindow: View {
 
     private func chooseFileButtonTapped() {
         let locale = preferences.effectiveLocale
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.json]
-        panel.message = String(localized: "Choose a JSON file exported from qooViewer.", language: locale)
-        if let lastFolder = LastUsedFolderMemory.libraryIO.panelStartFolder() {
-            panel.directoryURL = lastFolder
-        }
+        let panel = ChoosingPanel.open(
+            .files([.json]),
+            message: String(localized: "Choose a JSON file exported from qooViewer.", language: locale),
+            startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
+        )
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first, !isImporting else { return }
             LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())

@@ -52,7 +52,7 @@ final class FileBrowserPaneKeys {
         return false
     }
 
-    func perform(_ command: FileBrowserEditCommand) {
+    func performEdit(_ command: FileBrowserEditCommand) {
         editResponder?.perform(command)
     }
 

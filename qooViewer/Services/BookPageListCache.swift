@@ -203,7 +203,8 @@ actor BookPageListCache {
     private var budget = DiskCacheBudget(.init(isEnabled: true, maxTotalBytes: BookPageListCache.maxTotalBytes), configured: true)
 
     private init() {
-        folder = Self.makeDefaultFolder()
+        // 作るのは起動ごとに 1 度(書き込みは親のフォルダを作らない。リソースモニタのページ一覧の行も、書く前から「—」ではなく 0 になる)。
+        folder = DiskCacheFolder.creating(.pageLists)
     }
 
     /// 置き場を指定して作る。**テストのための口**で、通常は`shared`だけを使う ――
@@ -212,14 +213,9 @@ actor BookPageListCache {
         self.folder = folder
     }
 
-    /// 置き場のフォルダは、ここで頼んでメインの外で作る(待たない)。2026-12-17 までは起動の途中のメイン
-    /// (`AppStores.Dependencies.live` が最初に `BookDiskCaches.shared` に触る所)で作っていた(計画
-    /// docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。作るのは今と同じく起動ごとに 1 度(書き込みは親のフォルダを
-    /// 作らない。リソースモニタのページ一覧の行も、書く前から「—」ではなく 0 になる)。
-    private static func makeDefaultFolder() -> DocumentFolder? {
-        guard let folder = DocumentFolder.pageLists else { return nil }
-        FileSystem.submit(urgency: .soon) { access in try? folder.create(using: access) }
-        return folder
+    /// 後始末(刈り込む・合計・全削除)の部品。直下だけを見て、全削除の後は空の置き場を作り直す。
+    private nonisolated var cacheFolder: DiskCacheFolder? {
+        folder.map { DiskCacheFolder(folder: $0, directChildrenOnly: true, recreatesAfterRemovingAll: true) }
     }
 
     /// bookIDはファイルのパスなので、そのままではファイル名にできない。ハッシュ化して使う(直下に置く)。
@@ -274,7 +270,7 @@ actor BookPageListCache {
         // 判定はhasTrimmedと帳簿の読み書きを伴うのでactor上で行い、実際の走査はその外で行う(走査中に他のページ一覧の
         // 読み出しを待たせないため)。直下だけを見る。
         guard let limit = await claimTrim(afterWriting: written) else { return }
-        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, recursive: false, using: access) }
+        await cacheFolder?.trim(toFit: limit)
     }
 
     /// 書いたバイト数を返す(同じ中身で書かなかったら 0)。
@@ -395,8 +391,7 @@ actor BookPageListCache {
     /// いまディスク上で占めている合計バイト数(環境設定「キャッシュ」の表示用。直下だけ)。
     /// `nonisolated`: ディレクトリの走査をactorの上で行わないため(folderのコメント参照)。走査は FileSystem の上(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
-        guard let folder else { return 0 }
-        return await FileSystem.run(urgency: .soon) { access in folder.totalBytes(recursive: false, using: access) }
+        await cacheFolder?.totalBytes() ?? 0
     }
 
     /// 1 冊ぶんを捨てる(本ごとの保存データの削除。中身は本のパスとページ名なので、保存データを消したのに残すと消え残りになる。
@@ -411,11 +406,7 @@ actor BookPageListCache {
     /// 「ページ一覧のキャッシュを今すぐ削除」から呼ばれる)。消した後に空の置き場を作り直す(書き込みは親のフォルダを
     /// 作らないため。リソースモニタのページ一覧の行も「—」ではなく 0 になる)。削除は FileSystem の上(段 10)。
     func removeAll() async {
-        guard let folder else { return }
-        await FileSystem.run(urgency: .soon) { access in
-            folder.removeAll(using: access)
-            try? folder.create(using: access)
-        }
+        await cacheFolder?.removeAll()
         budget.didRemoveAll()
     }
 }

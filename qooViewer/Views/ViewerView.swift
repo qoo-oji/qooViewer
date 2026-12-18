@@ -1192,10 +1192,10 @@ struct ViewerView: View {
     /// (2026-09-27。WindowSheet。以前はアプリモーダルの runModal())。
     private func presentImageExportSavePanel(defaultFileName: String, contentType: UTType) async -> URL? {
         let locale = preferences.effectiveLocale
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [contentType]
-        panel.nameFieldStringValue = defaultFileName
-        panel.message = String(localized: "Choose where to save the exported image.", language: locale)
+        let panel = ChoosingPanel.save(
+            [contentType], name: defaultFileName,
+            message: String(localized: "Choose where to save the exported image.", language: locale)
+        )
         guard let url = await WindowSheet.chooseURLs(panel, for: hostWindow)?.first else { return nil }
         return url
     }

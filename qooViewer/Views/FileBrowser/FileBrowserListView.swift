@@ -233,7 +233,6 @@ struct FileBrowserListView: NSViewRepresentable {
         private var revision = -1
         private var outlineWidth: CGFloat = 0
         private var locale = Locale.current
-        private var appliedRename: FileBrowserState.ScrollRequest?
         private var appliedCutPaths: Set<String> = []
         /// 名前の編集中に表の描き直しを待たせた(編集が終わったら取り込んで描き直す)。
         private var needsReloadAfterEditing = false
@@ -365,14 +364,10 @@ struct FileBrowserListView: NSViewRepresentable {
                 appliedCutPaths = state.cutPaths
                 needsReload = true
             }
-            if state.currentFolder != displayedFolder {
-                // 前のフォルダの位置へ戻している途中なら取りやめる(次のフォルダの一覧へ当てない。HomeWheelScrollView.cancelRestore)。
-                (table.enclosingScrollView as? HomeWheelScrollView)?.cancelRestore()
-            }
-            if state.entriesRevision != revision || state.currentFolder != displayedFolder {
-                revision = state.entriesRevision
-                entries = state.entries
-                displayedFolder = state.currentFolder
+            if FileBrowserPaneRequests.adoptListing(
+                from: state, entries: &entries, revision: &revision, displayedFolder: &displayedFolder,
+                scrollView: table.enclosingScrollView as? HomeWheelScrollView
+            ) {
                 needsReload = true
             }
             if needsReload {
@@ -385,10 +380,7 @@ struct FileBrowserListView: NSViewRepresentable {
             }
             // 戻る/進むで着いた位置・見せる項目(アイコン表示と共通。FileBrowserPaneRequests.applyScroll)。
             requests.applyScroll(from: state, to: self)
-            if let request = state.renameRequest, request != appliedRename,
-               let row = entries.firstIndex(where: { $0.id == request.id }) {
-                appliedRename = request
-                state.finishRenameRequest(request)
+            if let row = requests.takeRenameRequest(from: state, in: entries) {
                 beginEditingName(row: row)
             }
         }
@@ -413,21 +405,17 @@ struct FileBrowserListView: NSViewRepresentable {
         private func beginEditingName(row: Int) {
             nameClickRename.cancel()
             guard let entry = entryAllowedToEdit(row: row) else { return }
-            // ディスクにまだあるかをメインの外で確かめ、答えの後にもう一度同じ判定を通してから始める(FileBrowserNameEditing.canBegin)。
-            let id = entry.id
-            let itemExists = itemExistsForNameEdit
-            nameEditCheck = Task { [weak self] in
-                guard await itemExists(entry.url), let self, let row = self.entries.firstIndex(where: { $0.id == id }),
+            // ディスクにまだあるかをメインの外で確かめ、答えの後にもう一度同じ判定を通してから始める(FileBrowserNameEditCheck)。
+            nameEditCheck.begin(entry, recheck: { [weak self] id in
+                guard let self, let row = self.entries.firstIndex(where: { $0.id == id }),
                       self.entryAllowedToEdit(row: row) != nil
-                else { return }
-                self.startEditingName(row: row)
-            }
+                else { return nil }
+                return row
+            }, start: { [weak self] row in self?.startEditingName(row: row) })
         }
 
-        /// 確かめの答えを待っている編集の始まり(テストが待つ)。
-        private(set) var nameEditCheck: Task<Void, Never>?
-        /// 項目がディスクにまだあるか(テストで差し替える)。
-        var itemExistsForNameEdit: @Sendable (URL) async -> Bool = FileBrowserNameEditing.itemExists(at:)
+        /// 編集を始める前の、ディスクにまだあるかの確かめ(テストが待つ・差し替える)。
+        let nameEditCheck = FileBrowserNameEditCheck()
 
         /// 名前の編集を始めてよい行の項目(ディスクのほかの条件)。
         private func entryAllowedToEdit(row: Int) -> FileBrowserEntry? {
@@ -959,9 +947,9 @@ final class FileBrowserTableView: NSTableView, NSMenuItemValidation {
         paneKeys.currentQuickLook.show(toggles: toggles)
     }
 
-    @objc func copy(_ sender: Any?) { paneKeys.perform(.copy) }
-    @objc func cut(_ sender: Any?) { paneKeys.perform(.cut) }
-    @objc func paste(_ sender: Any?) { paneKeys.perform(.paste) }
+    @objc func copy(_ sender: Any?) { paneKeys.performEdit(.copy) }
+    @objc func cut(_ sender: Any?) { paneKeys.performEdit(.cut) }
+    @objc func paste(_ sender: Any?) { paneKeys.performEdit(.paste) }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         paneKeys.validate(menuItem.action, hasItems: numberOfRows > 0)

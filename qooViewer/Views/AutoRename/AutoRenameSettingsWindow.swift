@@ -482,15 +482,14 @@ private struct AutoRenameRuleEditor: View {
 
     private func chooseFolder() {
         addProblem = nil
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = panelStartDirectory()
-        panel.prompt = String(localized: "Add", language: locale)
-        panel.message = String(
-            localized: "Choose a folder in Favorite Locations, or a folder inside one, to rename items in automatically.",
-            language: locale
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: String(localized: "Add", language: locale),
+            message: String(
+                localized: "Choose a folder in Favorite Locations, or a folder inside one, to rename items in automatically.",
+                language: locale
+            ),
+            startingAt: panelStartDirectory()
         )
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }

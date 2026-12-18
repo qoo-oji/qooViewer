@@ -304,12 +304,11 @@ struct SmartLibrarySidebar: View {
 
     /// 対象フォルダを足す。読む権限は FolderAccessStore に一本化(よく使う項目と同じ。SmartLibraryStore の型コメント)。
     private func addFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = String(localized: "Add", language: locale)
-        panel.message = String(localized: "Choose folders to show in the smart library.", language: locale)
+        let panel = ChoosingPanel.open(
+            .folders, allowsMultiple: true,
+            prompt: String(localized: "Add", language: locale),
+            message: String(localized: "Choose folders to show in the smart library.", language: locale)
+        )
         // このウインドウのシート(2026-09-27。WindowSheet)。その間にスマートライブラリ機能が切られていたら足さない(上のドロップと同じ)。
         let locale = locale
         WindowSheet.beginChoosing(panel) { [weak appState] urls in

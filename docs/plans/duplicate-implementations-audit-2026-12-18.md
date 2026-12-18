@@ -153,3 +153,71 @@ A1〜A14 は docs/plans/divergent-duplicates-2026-12-18.md で直した(bbde8e83
 | 10 | サイドパネルのフォルダ一覧のエイリアスの「種類」は独自の決め方 | ファイルブラウザと同じ決め方 |
 | 11 | キャッシュ設定の吹き出しは「合計50MB」 | 「合計50 MB」(定数から表示言語の書式で作る) |
 | 12 | コードの量 | アプリのコード(コメントを除く)は行 +1665 −2242(差 −577)、型の宣言 +29、func +40(B20・B21・B27・B34 の後半を外した後) |
+
+## 6. 次の候補(2026-12-18、878fdb05 の後に洗い直し)
+
+手段 1・2 を今のコードで流し直し、出た組を読んで確かめた(E12・E15 は一部だけ読んだ)。
+
+| # | 機能 | 実装の場所 | 備考 |
+|---|---|---|---|
+| E1 | 画像を JPEG・PNG などのバイト列へ書く | `ImageDecoder.pngData`、`OrientationBaking`(94・121)、`CollectionCoverSourceStore:116`、`CollectionCoverStore:132`、`CollectionTileImageStore:368`、`ThumbnailDiskCache:186`、`ImageExporter:193`、`FileBrowserThumbnailProvider:865` | 9 か所。画質の指定の仕方もばらばら |
+| E2 | ファイル・フォルダを選ぶパネル | `NSOpenPanel()` が 17 か所(フォルダを選ぶものは 13)、`NSSavePanel()` が 4 か所 | A6・B15・B26 は一部だけをまとめた |
+| E3 | 同時に走らせる数の枠(待ち行列つき) | `PageLoader` のデコード(1963)とサムネイル(2042)、`CollectionTileImageStore.acquireComposeSlot` | コメントで「同じ規約」と手で揃えている |
+| E4 | ディスクキャッシュの設定・合計・全削除の外回り | `ThumbnailDiskCache`(221〜261)、`FileBrowserThumbnailDiskCache`(150〜177)、`BookPageListCache`(397・413) | B5 の残り(勘定だけまとめ、外回りは写しのまま) |
+| E5 | 書き出しの入力(題・著者・シリーズ・巻数・ジャンル…)と、それを埋める画面側 | `CbzExportInput`・`EpubExportInput`・`PDFExportInput`、`PDFExportViewModel.export`・`EpubExportViewModel.export`・CBZ の同じ関数 | |
+| E6 | ウインドウに渡す環境(ストアの注入の連なり) | `App/QooViewerApp.swift`(1971〜2100 の 4 つのシーン) | |
+| E7 | ブックマーク編集ウインドウの 2 つのペインの「本を開く」 | `Views/BookmarkListView.swift`(982/1605 の失敗のアラート、1110/2293 の開く流れ、`observeWindowClose`・`installDoubleClickMonitor` の 2 つずつ) | B33 の残り |
+| E8 | ファイルブラウザのアイコン表示とリスト表示の残り | `syncWithState`(IconView:385・ListView:361、38 行の 6 割)、名前の編集の始め方(IconView:737・ListView:413)、クイックルックの転送(IconView:1021・ListView:937) | B12 の残り |
+| E9 | ビューアの枠の位置を知らせる NSView | `ViewerView.swift` の `PageAreaFrameReportingView`(4956)・`PanelScreenFrameReportingView`(5008) | |
+| E10 | ページの居場所の 2 段の表示(フォルダ/名前) | `Views/Export/ExportWindowContent.swift:1098`、`Views/SidePanelView.swift:2561` | B32 の残り(文字列はまとめたが表示は写し) |
+| E11 | 並べ替えのメニューボタンの見た目 | `FolderSortMenu`(`SidePanelView.swift:2753`)、`WelcomeLibraryPane.swift:193` | B13 の残り |
+| E12 | 本のページを正準順に並べて `MangaBook` を作る末尾 | `Services/BookLoader.swift`(409・519・748・783) | |
+| E13 | 削除ウインドウの削除ボタンの列幅・列幅の自動調整 | `HistoryCleanupWindow`(214〜238)、`LibraryCleanupWindow`(293〜352) | B25 の残り |
+| E14 | 書き出しの形式ごとの設定の読み書き | `AppPreferences`(1043・1054・1065・1111・1122)の `bookExport*Binding` と同じ形の読み書き | |
+| E15 | 表紙の書き出し・読み込みウインドウの結果の表示 | `ShelfCoverExportWindow:201`、`ShelfCoverImportWindow:227` | |
+| E16 | ファイルブラウザの右クリックの項目の並び | `FileBrowserActions.swift:942`(フォルダ)・`:966`(ツリーの行) | 同じ並びを 2 回書いている |
+
+### 6 の結果(2026-12-18、878fdb05 の後の作業ツリー)
+
+| # | 置き換えた先の共通部品 | 残したもの(理由) |
+|---|---|---|
+| E1 | `ImageDecoder.encodedData(_:type:lossyQuality:)` | `CopyImageSource` の向きだけ書き換える 1 か所(絵を描き直さない別の操作) |
+| E2 | `ChoosingPanel.open`・`ChoosingPanel.save`(21 か所) | — |
+| E3 | `ConcurrencySlots`(PageLoader のデコード・サムネイル、表紙の合成) | `StackNestRequestGate`(スレッドに安全な錠・上限 2 つ・取り消しで抜ける。決まり事が違う) |
+| E4 | `DiskCacheFolder`(`DiskCacheBudget.swift`) | — |
+| E5 | `BookExportInput`(`BookExportSource.swift`。3 形式の入力型を 1 つに) | — |
+| E6 | `View.appEnvironment(_:locale:)`(`App/AppEnvironment.swift`) | — |
+| E7 | `EditorBookOpening.locate`・`frontIfOpen`、`editorBookOpenFailureAlert`、`ListAnchorBox.watchRowDoubleClicks` | — |
+| E8 | `FileBrowserPaneRequests.adoptListing`・`takeRenameRequest`、`FileBrowserNameEditCheck` | クイックルックの 3 つのオーバーライド(別々の AppKit の親クラス。中身は `FileBrowserPaneKeys` へ渡すだけ) |
+| E9 | (外した) | 下の「6 から外したもの」 |
+| E10 | (外した) | 同上 |
+| E11 | (外した) | 同上 |
+| E12 | `BookLoader.book(at:pages:…)`、`PageOrder.canonicallySorted` | `naturalOrderSortedByPath`(比べ方が違う) |
+| E13 | (外した) | 同上 |
+| E14 | `AppPreferences.formatBinding`・`saveFormatValues`・`loadFormatValues` | — |
+| E15 | (外した) | 同上 |
+| E16 | `FileBrowserActions.allGroups` の `.folder, .tree` を 1 つに | — |
+
+- 確かめ: テスト 2706 件すべて通過、`scripts/ci/check-all.sh` 通過、台帳 `scripts/ledger/local.sh`(同定の処置・記録の書き手とも差 0)、読み取り専用の照合(spec-conformance-reviewer)。
+- 照合の指摘 5 件はすべて受けた: 置き場の無いときにキャッシュの予算が更新されない(直した)、消した関数名を指すコメント 2 か所と docs/09 の 1 か所(直した)、下の表の記録が無い(足した)。
+- ついでに直したもの: `FileBrowserPaneKeys.perform(_:)` が規約 COD-141 に当たっていた(878fdb05 で入れたもの)ので `performEdit(_:)` へ改名。
+
+### 6 から外したもの(2026-12-18、依頼者の指示で 55e0fa31 から外した)
+
+基準は §5「外したもの」と同じ。見た目だけの数行を部品にしていた。
+
+| # | 外した部品 | 理由 |
+|---|---|---|
+| E9 | `FrameReporter` | 枠の位置を知らせる十数行が 3 つ。食い違いは起きていなかった。どちらとも言える側で、依頼者が外すと決めた |
+| E10 | `PageFolderPathText` | フォルダの行を出す Text |
+| E11 | `SortMenu`・`SortMenuItems` | 並べ替えメニューの見た目(B13 の `FolderSortMenu` は 2 つのフォルダ一覧の項目と規則を揃えたもので、残す) |
+| E13 | `ColumnAutoSize`・`attemptsColumnAutoSize`・`RowDeleteButton` | 削除ボタンの見た目と列幅、列幅の自動調整を一度だけ走らせる数行 |
+| E15 | `OperationResultLabel` | 結果を 1 行で出すラベル |
+
+### 6 の置き換えで変わったこと(2026-12-18 に依頼者が合意)
+
+| 番号 | 前 | 後 |
+|---|---|---|
+| 1 | EPUB の書き出しの入力は読み方向を「指定無し」にでき、そのとき page-progression-direction を書かない(画面からは常に値が渡るので、使っていたのはテスト 1 件だけ) | 読み方向は常に値を持つ(3 形式と同じ)。テスト `noLayoutHints` は「見開き強制の指定が無ければ rendition:spread を書かない・読み方向は書く」に変えた |
+| 2 | ウインドウごとに注入するストアの組み合わせが違う(16 の連なり) | すべてのウインドウに同じ組み合わせを渡す(見た目・動きの変化は無い) |
+| 3 | コードの量 | アプリのコード(コメントを除く)は行 +592 −803(差 −211)、型の宣言 +6、func +22(E9・E10・E11・E13・E15 を外した後) |

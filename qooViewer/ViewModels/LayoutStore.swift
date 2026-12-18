@@ -426,7 +426,7 @@ final class LayoutStore: ObservableObject {
         guard book.pageOrderSource == .fileName else { return }
         guard bookLayoutSettings(forBookID: book.id)?.pageOrderOverride == nil else { return }
         guard PageOrder.differsByOrderSetting(keys: allPageKeys) else { return }
-        let pinned = allPageKeys.sorted { compareCanonicalPageOrder($0, $1) == .orderedAscending }
+        let pinned = PageOrder.canonicallySorted(allPageKeys)
         setPageOrderOverride(for: book, pinned, recording: recording)
     }
 

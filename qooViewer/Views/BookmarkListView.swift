@@ -95,6 +95,17 @@ private final class ListAnchorBox {
         }
         return false
     }
+
+    /// 一覧の行のダブルクリックで `action` を呼ぶ見張りを張る(左ペインの本・右ペインのページの 2 つが同じ張り方をそれぞれ
+    /// 書いていたのをまとめた。E7)。SwiftUI のジェスチャーをセルに置けないため SwiftUI の外(NSEvent のローカルモニタ)で検知する。
+    /// 開く対象は「今選択されている行」でよい ―― ダブルクリックの1回目のクリックで、NSTableView が既にその行を選択し終えている。
+    func watchRowDoubleClicks(with monitor: EventMonitor, _ action: @escaping @MainActor () -> Void) {
+        monitor.install(matching: [.leftMouseDown]) { [weak self] event in
+            guard let self, self.isDoubleClickOnRow(event) else { return event }
+            action()
+            return event
+        }
+    }
 }
 
 /// 編集ウインドウが閉じるときの保険の購読(左ペイン・右ペインが同じ「同じウインドウには一度だけ張り、閉じたら外す」を
@@ -122,6 +133,70 @@ private final class WindowCloseWatch {
     func stop() {
         tokens.removeAll()
         window = nil
+    }
+}
+
+/// 編集ウインドウ(左ペインの本・右ペインのページ)から本を開くときの、2 つのペインに共通の手順(2026-12-18。
+/// docs/plans/duplicate-implementations-audit-2026-12-18.md の E7。両ペインが同じ解決・同じ失敗の知らせ・同じアラートをそれぞれ
+/// 書いていたものをまとめた)。
+private struct EditorBookOpenFailure: Equatable {
+    enum Kind: Equatable { case notFound, timedOut }
+    let kind: Kind
+    let name: String
+}
+
+@MainActor
+private enum EditorBookOpening {
+    /// 場所を解く。見つからなければ(期限切れを含む)`failure` へ書いて nil。待つ間に取り消されたら(編集ウインドウを閉じた・置き換える
+    /// 「開く」をまた押した。PendingBookOpens。R7-3)何も知らせずに nil ―― 利用者はもう別のことをしている。
+    ///
+    /// 解決はメインの外で、期限つき(StoredBookLocator。2026-10-04 の監査 O-12 ―― 以前はメインで同期に `.userOpen` の解決をして、
+    /// 電源の落ちた NAS の本では約 30 秒アプリ全体が止まった)。場所はブックマーク → レイアウトの順(BE-12)。ゴミ箱の中まで追った場所は
+    /// 「見つからない」(O-11)。
+    static func locate(bookID: String, records: ItemRecords, failure: Binding<EditorBookOpenFailure?>) async -> URL? {
+        let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
+        guard !Task.isCancelled else { return nil }
+        guard case .found(let url) = outcome else {
+            // 期限切れは理由を出す(2026-10-06 の応答性の点検 R2-4。以前はビープだけだった)。
+            let kind: EditorBookOpenFailure.Kind
+            if case .timedOut = outcome { kind = .timedOut } else { kind = .notFound }
+            failure.wrappedValue = EditorBookOpenFailure(kind: kind, name: BookFileName.displayName(forBookID: bookID))
+            return nil
+        }
+        return url
+    }
+
+    /// その本を出している窓(ノーマルの窓)があれば前へ出して true。
+    static func frontIfOpen(bookID: String, launchCoordinator: LaunchCoordinator, before: (AppState) -> Void = { _ in }) -> Bool {
+        guard let existingAppState = launchCoordinator.openAppState(forBookID: bookID) else { return false }
+        before(existingAppState)
+        existingAppState.hostWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        return true
+    }
+}
+
+private extension View {
+    /// 開けなかった本のアラート(見つからない/期限切れ)。
+    func editorBookOpenFailureAlert(_ failure: Binding<EditorBookOpenFailure?>, locale: Locale) -> some View {
+        alert(
+            "Could Not Open Book",
+            isPresented: Binding(
+                get: { failure.wrappedValue != nil },
+                set: { isPresented in if !isPresented { failure.wrappedValue = nil } }
+            ),
+            presenting: failure.wrappedValue
+        ) { _ in
+            Button("OK") { failure.wrappedValue = nil }
+        } message: { failure in
+            switch failure.kind {
+            case .notFound:
+                Text("The file or folder for “") + Text(failure.name)
+                    + Text("” could not be found. It may have been moved or deleted.")
+            case .timedOut:
+                Text(RecentFilesStore.OpenFailure.timedOut.message(name: failure.name, locale: locale))
+            }
+        }
     }
 }
 
@@ -275,7 +350,7 @@ struct BookmarkEditorView: View {
     @State private var pendingDeleteBookmarksAndLayoutBookID: String?
 
     /// ユーザー要望: 左ペインでファイル名をダブルクリックしたら、その本を開く。
-    /// BookmarkDetailPane.editorWindow/openErrorBookNameと同じ役割・同じ仕組み(このView自身も
+    /// BookmarkDetailPane.editorWindow/openFailureと同じ役割・同じ仕組み(このView自身も
     /// 同じNSWindow上にあるため、独自にWindowAccessorで取得する)。
     /// 予防: NSWindowは強参照で持たない(ViewerView.WeakWindowBoxのコメント参照)。
     @State private var editorWindowBox = WeakWindowBox()
@@ -287,9 +362,8 @@ struct BookmarkEditorView: View {
     @State private var isEditorWindowPresented = true
     /// 場所の解決を待っている「開く」(PendingBookOpens。R7-3・RC-3)。
     @State private var pendingOpen = PendingBookOpens()
-    @State private var openErrorBookName: String?
-    /// 場所の解決が期限までに返ってこなかった本の名前(アラート)。
-    @State private var openTimedOutBookName: String?
+    /// 開けなかった本(見つからない/場所の解決が期限までに返ってこなかった。アラート)。
+    @State private var openFailure: EditorBookOpenFailure?
 
     @Environment(\.openWindow) private var openWindow
 
@@ -383,15 +457,13 @@ struct BookmarkEditorView: View {
     /// 開く対象は「今選択されている本」でよい。ダブルクリックの1回目のクリックで、
     /// NSTableViewが既にその行を選択し終えているため。
     private func installDoubleClickMonitor() {
-        doubleClickMonitor.install(matching: [.leftMouseDown]) { event in
-            guard listAnchorBox.isDoubleClickOnRow(event) else { return event }
+        listAnchorBox.watchRowDoubleClicks(with: doubleClickMonitor) {
             // 開くのは**ハイライトされている行の本**(一覧と同じ effectiveSelectedBookID)。以前は素の `selectedBookID` を開いていて、
             // 絞り込みで隠れた本 A の代わりに本 B がハイライトされているとき、B の行(既に選ばれているので List の setter が呼ばれない)
             // をダブルクリックすると、画面に見えていない A が開いた(2026-10-04、監査 BE-3。実機で確認)。
             if let bookID = effectiveSelectedBookID(in: filteredSortedRows) {
                 openBook(bookID: bookID)
             }
-            return event
         }
     }
 
@@ -979,29 +1051,7 @@ struct BookmarkEditorView: View {
                 observeWindowClose(window)
             })
             .auxiliaryWindowPresence { isEditorWindowPresented = $0 }
-            .alert(
-                "Could Not Open Book",
-                isPresented: Binding(
-                    get: { openErrorBookName != nil },
-                    set: { isPresented in if !isPresented { openErrorBookName = nil } }
-                )
-            ) {
-                Button("OK") { openErrorBookName = nil }
-            } message: {
-                Text("The file or folder for “") + Text(openErrorBookName ?? "")
-                    + Text("” could not be found. It may have been moved or deleted.")
-            }
-            .alert(
-                "Could Not Open Book",
-                isPresented: Binding(
-                    get: { openTimedOutBookName != nil },
-                    set: { isPresented in if !isPresented { openTimedOutBookName = nil } }
-                )
-            ) {
-                Button("OK") { openTimedOutBookName = nil }
-            } message: {
-                Text(RecentFilesStore.OpenFailure.timedOut.message(name: openTimedOutBookName ?? "", locale: preferences.effectiveLocale))
-            }
+            .editorBookOpenFailureAlert($openFailure, locale: preferences.effectiveLocale)
             .pendingBookOpenIndicator(pendingOpen)
             // 編集中の本が付け替えられた(改名・移動・自動リネーム・アプリの外での移動を見つけた付け替え)。選択と出している確認の
             // 相手を新しい bookID へ移す(2026-10-04 の監査 BE-7。BookRelocationNotice)。以前は選択が古いパスのまま行を失い、今の本か
@@ -1106,33 +1156,18 @@ struct BookmarkEditorView: View {
     /// それを前面に出す・無ければ既存のフロントウインドウで開くか新規ウインドウを作る」という
     /// 分岐を踏襲するが、こちらは特定のページへジャンプする必要が無いぶん単純になっている。
     private func openBook(bookID: String) {
-        if let existingAppState = launchCoordinator.openAppState(forBookID: bookID) {
-            existingAppState.hostWindow?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+        if EditorBookOpening.frontIfOpen(bookID: bookID, launchCoordinator: launchCoordinator) {
             closeEditorWindow()
             return
         }
 
-        // 場所の解決はメインの外で、期限つき(StoredBookLocator。2026-10-04 の監査 O-12 ―― 以前はメインで同期に `.userOpen` の
-        // 解決をして、電源の落ちた NAS の本では約 30 秒アプリ全体が止まった)。ゴミ箱の中まで追った場所は「見つからない」(O-11)。
+        // 場所の解決は EditorBookOpening.locate(メインの外・期限つき)。
         let records = layoutStore.records
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(待つ間にその窓で別の本を頼んで
         // いたら開かない ―― 後から頼んだ方が勝つ。AppState.OpenIntent、2026-10-04 のレビューの R7-3)。
         let intent = AppState.beginOpenIntentForAnyWindow()
         pendingOpen.startReplacing {
-            let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
-            // 待つ間に編集ウインドウを閉じた・置き換える「開く」をまた押した(PendingBookOpens)。鳴らさない ―― 利用者はもう別のことを
-            // している。
-            guard !Task.isCancelled else { return }
-            guard case .found(let url) = outcome else {
-                // 期限切れは理由を出す(2026-10-06 の応答性の点検 R2-4。以前はビープだけだった)。
-                if case .timedOut = outcome {
-                    openTimedOutBookName = BookFileName.displayName(forBookID: bookID)
-                } else {
-                    openErrorBookName = BookFileName.displayName(forBookID: bookID)
-                }
-                return
-            }
+            guard let url = await EditorBookOpening.locate(bookID: bookID, records: records, failure: $openFailure) else { return }
             // 開く先は、新しい窓と同じ性質の手前の窓(監査 M-8 = O-2。以前は性質を問わない手前の窓で、手前のシークレットウインドウで
             // 読んでいた本を置き換えた ―― 上の「もう開いている窓」はノーマルの窓しか探さないのに)。
             if let targetAppState = launchCoordinator.frontmostContentAppStateForUnfocusedOpen() {
@@ -1168,17 +1203,7 @@ struct BookmarkEditorView: View {
         // 「開く」では取り消さない ―― 続けて 2 冊を新しいタブで開くと、先の 1 冊が黙って開かれなかった(PendingBookOpens。
         // 2026-10-04 のレビューの RC-3)。
         pendingOpen.startInNewWindow {
-            let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
-            guard !Task.isCancelled else { return }
-            guard case .found(let url) = outcome else {
-                // 期限切れは理由を出す(2026-10-06 の応答性の点検 R2-4。以前はビープだけだった)。
-                if case .timedOut = outcome {
-                    openTimedOutBookName = BookFileName.displayName(forBookID: bookID)
-                } else {
-                    openErrorBookName = BookFileName.displayName(forBookID: bookID)
-                }
-                return
-            }
+            guard let url = await EditorBookOpening.locate(bookID: bookID, records: records, failure: $openFailure) else { return }
             BookWindowOpener.open(
                 BookOpenRequest(url),
                 to: destination,
@@ -1436,9 +1461,8 @@ private struct BookmarkDetailPane: View {
     /// その3倍強を固定値で持てば、作り直し直後の画面内ぶんの読み直しだけで再び予算へ達する
     /// ループは起きない(SidePanelPagesSectionViewと同じ考え方)。
     private static let budgetMinimumCellCount = 120
-    @State private var openErrorBookName: String?
-    /// 場所の解決が期限までに返ってこなかった本の名前(アラート)。
-    @State private var openTimedOutBookName: String?
+    /// 開けなかった本(見つからない/場所の解決が期限までに返ってこなかった。アラート)。
+    @State private var openFailure: EditorBookOpenFailure?
     /// 予防: NSWindowは強参照で持たない(ViewerView.WeakWindowBoxのコメント参照)。
     @State private var editorWindowBox = WeakWindowBox()
     private var editorWindow: NSWindow? { editorWindowBox.window }
@@ -1602,29 +1626,7 @@ private struct BookmarkDetailPane: View {
             // ツールバーの幅はボタンに使う。
             window?.titleVisibility = .hidden
         })
-        .alert(
-            "Could Not Open Book",
-            isPresented: Binding(
-                get: { openErrorBookName != nil },
-                set: { isPresented in if !isPresented { openErrorBookName = nil } }
-            )
-        ) {
-            Button("OK") { openErrorBookName = nil }
-        } message: {
-            Text("The file or folder for “") + Text(openErrorBookName ?? "")
-                + Text("” could not be found. It may have been moved or deleted.")
-        }
-        .alert(
-            "Could Not Open Book",
-            isPresented: Binding(
-                get: { openTimedOutBookName != nil },
-                set: { isPresented in if !isPresented { openTimedOutBookName = nil } }
-            )
-        ) {
-            Button("OK") { openTimedOutBookName = nil }
-        } message: {
-            Text(RecentFilesStore.OpenFailure.timedOut.message(name: openTimedOutBookName ?? "", locale: preferences.effectiveLocale))
-        }
+        .editorBookOpenFailureAlert($openFailure, locale: preferences.effectiveLocale)
         .pendingBookOpenIndicator(pendingOpen)
         // 3.3節の伝播範囲選択。ViewerView.swiftと全く同じ文言・選択肢・部品(ChoiceListSheet)を使う。
         // `.confirmationDialog`は選択肢 4 つ + キャンセルで 4 つ目を捨て、キャンセルを「OK」に変えた(2026-10-24 に実測)。
@@ -1670,13 +1672,11 @@ private struct BookmarkDetailPane: View {
     /// ジャンプ先は「今選択されているページ」でよい。ダブルクリックの1回目のクリックで、
     /// NSTableViewが既にその行を選択し終えているため。
     private func installDoubleClickMonitor() {
-        doubleClickMonitor.install(matching: [.leftMouseDown]) { event in
-            guard listAnchorBox.isDoubleClickOnRow(event) else { return event }
+        listAnchorBox.watchRowDoubleClicks(with: doubleClickMonitor) {
             if let selectedPageKey,
                let row = displayedRows.first(where: { $0.pageKey == selectedPageKey }) {
                 openBookAndJump(toPageIndex: row.effectiveReadingIndex)
             }
-            return event
         }
     }
 
@@ -2285,36 +2285,21 @@ private struct BookmarkDetailPane: View {
     private func openBookAndJump(toPageIndex pageIndex: Int?) {
         guard let pageIndex else { return }
 
-        if let existingAppState = launchCoordinator.openAppState(forBookID: bookID) {
-            // ページ番号を直接指定してジャンプする手段がperformViewerAction(ViewerActionは
-            // 相対移動のみ)経由には無いため、AppState.jumpToPageIndexという専用の橋渡しを使う
-            // (jumpToBookmarkと同じ仕組み。詳細はAppState.swiftのコメント参照)。
-            existingAppState.jumpToPageIndex?(pageIndex)
-            existingAppState.hostWindow?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+        // ページ番号を直接指定してジャンプする手段がperformViewerAction(ViewerActionは
+        // 相対移動のみ)経由には無いため、AppState.jumpToPageIndexという専用の橋渡しを使う
+        // (jumpToBookmarkと同じ仕組み。詳細はAppState.swiftのコメント参照)。
+        if EditorBookOpening.frontIfOpen(bookID: bookID, launchCoordinator: launchCoordinator, before: { $0.jumpToPageIndex?(pageIndex) }) {
             closeEditorWindow()
             return
         }
 
-        // 場所はブックマーク → レイアウトの順に、メインの外で期限つきで解決する(StoredBookLocator。2026-10-04 の監査 BE-12・O-12 ――
-        // 以前はレイアウトの行だけをメインで同期に解決し、ブックマークしか持たない本は左ペインのダブルクリックでは開けるのに
-        // ここでは「見つかりません」だった)。ゴミ箱の中まで追った場所は「見つからない」(O-11)。
+        // 場所の解決は EditorBookOpening.locate(ブックマーク → レイアウトの順に、メインの外で期限つき。以前はレイアウトの行だけを
+        // メインで同期に解決し、ブックマークしか持たない本は左ペインのダブルクリックでは開けるのにここでは「見つかりません」だった。BE-12)。
         let records = layoutStore.records
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(R7-3。左ペインの openBook(bookID:) と同じ)。
         let intent = AppState.beginOpenIntentForAnyWindow()
         pendingOpen.startReplacing {
-            let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
-            // 待つ間に編集ウインドウを閉じた・置き換える「開く」をまた押した(PendingBookOpens。R7-3)。
-            guard !Task.isCancelled else { return }
-            guard case .found(let url) = outcome else {
-                // 期限切れは理由を出す(2026-10-06 の応答性の点検 R2-4。以前はビープだけだった)。
-                if case .timedOut = outcome {
-                    openTimedOutBookName = BookFileName.displayName(forBookID: bookID)
-                } else {
-                    openErrorBookName = BookFileName.displayName(forBookID: bookID)
-                }
-                return
-            }
+            guard let url = await EditorBookOpening.locate(bookID: bookID, records: records, failure: $openFailure) else { return }
             // 開く先は新しい窓と同じ性質の手前の窓(監査 M-8 = O-2)。無ければ BookWindowOpener で新しい窓(監査 O-3。シークレット
             // フォルダの本は窓を作る前にシークレットウインドウへ回る)。
             let targetAppState = launchCoordinator.frontmostContentAppStateForUnfocusedOpen()

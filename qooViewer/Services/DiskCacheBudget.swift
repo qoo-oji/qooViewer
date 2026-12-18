@@ -99,3 +99,53 @@ nonisolated struct DiskCacheBudget: Sendable {
         return sharded ? "\(name.prefix(2))/\(name)" : name
     }
 }
+
+/// ディスクキャッシュの置き場に対する、FileSystem の上で行う後始末(作る・刈り込む・合計・全削除)。ページのサムネイル・
+/// ファイルブラウザの絵・ページ一覧の 3 つのキャッシュが同じ処理をそれぞれ写していたものをまとめた(2026-12-18。
+/// docs/plans/duplicate-implementations-audit-2026-12-18.md の E4)。どれも actor の外(FileSystem の決まった実行先)で走る ――
+/// actor の上で走らせると、走査・削除のあいだ他の本・他のウインドウの読み出しがすべて待たされる。
+nonisolated struct DiskCacheFolder: Sendable {
+    let folder: DocumentFolder
+    /// 直下だけを数える・刈り込む(ページ一覧のキャッシュ)。
+    var directChildrenOnly = false
+    /// 全削除の後に空の置き場を作り直す(書き込みが親のフォルダを作らないキャッシュ。リソースモニタの行も「—」ではなく 0 になる)。
+    var recreatesAfterRemovingAll = false
+
+    /// 置き場のフォルダを、ここで頼んでメインの外で作る(待たない)。2026-12-17 までは起動の途中のメイン(`AppStores.Dependencies.live` が
+    /// 最初に `BookDiskCaches.shared` に触る所)で作っていた(docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。
+    static func creating(_ folder: DocumentFolder?) -> DocumentFolder? {
+        guard let folder else { return nil }
+        FileSystem.submit(urgency: .soon) { access in try? folder.create(using: access) }
+        return folder
+    }
+
+    /// 設定が変わった後の後始末(`DiskCacheBudget.configure` の答え)。完了は待たない(呼び出し元は環境設定のトグルで、待たせる意味が
+    /// 無い)。OFF で消した後に空のフォルダを作り直さないのは、使われない殻だけが ~/Library/Caches に残り続けるのを避けるため。
+    func follow(_ followUp: DiskCacheBudget.FollowUp) {
+        switch followUp {
+        case .nothing: return
+        case .removeAll: Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
+        case .trim(let limit): Task { await trim(toFit: limit) }
+        }
+    }
+
+    /// 上限に収まるよう刈り込む(書き足した後の点検 `DiskCacheBudget.claimTrim` の答え)。
+    func trim(toFit limit: Int) async {
+        await FileSystem.run(urgency: .soon) { access in
+            folder.trim(toFit: limit, recursive: !directChildrenOnly, using: access)
+        }
+    }
+
+    /// ディスクの上で確保されている量(刈り込みと同じ数え方)。
+    func totalBytes() async -> Int {
+        await FileSystem.run(urgency: .soon) { access in folder.totalBytes(recursive: !directChildrenOnly, using: access) }
+    }
+
+    /// 丸ごと消す。終わってから戻る(呼び出し側が使用量を測り直す)。
+    func removeAll() async {
+        await FileSystem.run(urgency: .soon) { access in
+            folder.removeAll(using: access)
+            if recreatesAfterRemovingAll { try? folder.create(using: access) }
+        }
+    }
+}

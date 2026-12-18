@@ -180,15 +180,11 @@ struct CollectionAutoFolderRow: View {
     }
 
     private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = panelStartDirectory()
-        panel.prompt = String(localized: "Choose", language: locale)
-        panel.message = String(
-            localized: "Choose a folder whose new books are added to this collection.",
-            language: locale
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: String(localized: "Choose", language: locale),
+            message: String(localized: "Choose a folder whose new books are added to this collection.", language: locale),
+            startingAt: panelStartDirectory()
         )
         WindowSheet.beginChoosing(panel) { urls in
             guard let chosen = urls?.first else { return }

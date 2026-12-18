@@ -1,5 +1,69 @@
 import Foundation
 
+/// 1冊分の書き出し(CBZ・EPUB・PDF)に必要な材料。呼び出し側(BookExportViewModel)が、対象の本ごとに BookLoader で読み込んだ
+/// MangaBook と、LayoutStore/BookmarkStore から集めたデータをまとめて渡す。3 形式が同じ材料を別々の型(CbzExportInput・
+/// EpubExportInput・PDFExportInput)で写していたものをまとめた(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の
+/// E5)。形式が使わない項目は、その形式では読まない:
+/// - PDF はカバーの指定(`coverOverride`)・言語(`language`)・付記(`notes`)・並べ替え用の巻数(`volumeSort`)を読まない。PDF には EPUB の
+///   properties="cover-image" のような「ページではない埋め込み画像」の仕組みが無く、1ページ目がカバーとして扱われる(Quick Look・
+///   Acrobat 等の慣習)ので、カバー専用の指定機能自体を省いた(ユーザーの意向)。ページ単位のレイアウト(EPUB の
+///   rendition:page-spread-left/right)に当たるものも PDF には無い(本全体への `/PageLayout` だけ。他のアプリが解釈できない独自の
+///   形式は増やさない。ユーザー選択)。
+/// - EPUB・PDF は `notes`・`volumeSort` を読まない(CBZ の ComicInfo だけの要素)。
+struct BookExportInput {
+    /// BookLoader で読み込んだ、並べ替え前・除外前の生の MangaBook(編集ウインドウと同じく、ViewerViewModel が加工した後の book では
+    /// なく、除外済みページも含む全ページ一覧が要る)。
+    let book: MangaBook
+    let pageOrderOverride: [String]?
+    /// pageKey(PageRef.sortKey) -> レイアウト状態。除外の判定と、EPUB の spine の properties・ComicInfo の `Page@DoublePage`
+    /// (「単一ページ」指定のページ)に使う(PDF は除外の判定だけ)。
+    let pageOverrides: [String: PageLayoutState]
+    /// 本全体の読み方向。PreparedBook.readingDirection と同じく常に確定した値で、環境設定の既定値まで解決済み。
+    /// EPUB は spine の page-progression-direction、PDF は `/ViewerPreferences` の `/Direction`、CBZ は `Manga` 要素
+    /// (右開きなら `YesAndRightToLeft`)。
+    let readingDirection: ReadingDirection
+    /// 本ごとの見開き/単ページの強制指定。指定が無ければ nil(EPUB の rendition:spread・PDF の `/PageLayout` 自体を書かない)。
+    var forcedDisplayMode: DisplayMode? = nil
+    /// ページ順に並んでいる必要はない(書き出し側で実際の出力順に変換する)。
+    let bookmarks: [ExportBookmark]
+    var coverOverride: ExportCoverOverride? = nil
+    /// 書き出しウインドウのタイトル欄で編集された値(Apple Books 互換性。ユーザー要望)。空文字/nil なら book.title
+    /// (元のファイル/フォルダ名相当)をそのまま使う。
+    let titleOverride: String?
+    /// 著者名欄で編集された値。空文字/nil なら著者を書かない(dc:creator・PDF の Author・`Writer`/`Penciller`)。
+    let author: String?
+    /// メタデータ DB に登録されているシリーズ名。EPUB・PDF は空文字/nil ならシリーズ情報を書かない(PDF は XMP 自体を埋め込まない。
+    /// 理由は PDFXMPMetadata.packet のコメント)。CBZ は空ならタイトルを `Series` に入れる(Kavita はシリーズ名を重視するため、
+    /// 単巻の本でも 1 つのシリーズとして認識させたい)。
+    let series: String?
+    /// 巻数。series が空の場合は使わない(EPUB・PDF)。
+    ///
+    /// **EPUB・PDF には数値として解釈できる文字列(または空文字/nil)だけを渡すこと。** EPUB3 の group-position は数値必須で、
+    /// 非数値を書くと epubcheck がエラーにする。Calibre の `calibreSI:series_index` も数値として読まれる。呼び出し側は
+    /// BookMetadata.exportableVolumeSort を通してから渡す。**CBZ は生の文字列のまま** ―― ComicInfo の `Number` は xs:string で、
+    /// 「上」「下」もそのまま書ける(`volumeSort` があるときは使わない)。
+    let seriesIndex: String?
+    /// BCP 47 の言語タグ("ja"/"en"など)。アプリの表示言語設定から解決した値(BookExportViewModel.exportLanguageCode)。
+    ///
+    /// EPUB の dc:language(以前は常に "und" で出していたが、Kindle Previewer がこれをエラーとして弾く。画像ベースのコミックで本文が
+    /// 無く、言語を機械的に判定する手立てが無いため。空文字/nil なら "en"。dc:language は EPUB3 の必須要素)、CBZ の `LanguageISO`
+    /// (空文字/nil なら要素自体を書かない)。
+    var language: String? = nil
+    /// 2 人目以降の著者(qooMeta の欄。2026-09-21)。`author` に続けて書く。
+    var additionalAuthors: [String] = []
+    /// ジャンル(dc:subject・Document Info の `Subject`・`Genre`)。空なら書かない(CBZ は引き継いだ値に触れない)。
+    var genre: String? = nil
+    /// 情報(名前の中の付記。CBZ の `Notes`)。空なら引き継いだ値に触れない。原作とイベントは ComicInfo v2.0 に合う要素が無い
+    /// (`Tags` は v2.1 草案)ので書かない。
+    var notes: String? = nil
+    /// 巻数(並べ替え用。qooMeta の `volumeSort`)を書き出す文字列にしたもの(BookMetadataRow.exportableVolumeText)。CBZ は、あれば
+    /// `seriesIndex` の代わりに `Number` へ書く(CbzExporter.applyMetadata のコメント)。
+    var volumeSort: String? = nil
+    /// ページごとの画像の向き(PageRotationOverride。pageKey → 元の画素から見た時計回りの回転。2026-11-23)。書き出す画像はこの向きの
+    /// 画素にする(ユーザー要望: 書き出しはアプリが記録した向きに従う。ファイルの向きの指定と食い違えばアプリの記録が勝つ)。
+    var pageRotations: [String: Int] = [:]
+}
+
 /// 本の書き出し(CBZ・EPUB・PDF)が共通に使う、書き出すページの用意・書誌の整え方・失敗の知らせ(2026-12-18。
 /// docs/plans/duplicate-implementations-audit-2026-12-18.md の B1)。3 つの書き出しが同じ前半をそれぞれ写していたものをまとめた。
 nonisolated struct BookExportSource {

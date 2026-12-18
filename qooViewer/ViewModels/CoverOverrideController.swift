@@ -514,13 +514,11 @@ final class CoverOverrideController: ObservableObject {
     /// 3 つの写しをまとめた。docs/plans/duplicate-implementations-audit-2026-12-18.md の B26)。
     /// - Parameter onChosen: 選ばれたとき(表紙にする前)に呼ぶ(書き出しの欄がシートを閉じる)。
     func chooseCoverFile(forBookID bookID: String, locale: Locale, onChosen: (() -> Void)? = nil) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.image]
-        panel.message = String(localized: "Choose an image to use as the cover.", language: locale)
-        panel.prompt = String(localized: "Choose", language: locale)
+        let panel = ChoosingPanel.open(
+            .files([.image]),
+            prompt: String(localized: "Choose", language: locale),
+            message: String(localized: "Choose an image to use as the cover.", language: locale)
+        )
         WindowSheet.beginChoosing(panel) { [weak self] urls in
             guard let self, let url = urls?.first else { return }
             Task { await self.setCoverFile(forBookID: bookID, fileURL: url) }

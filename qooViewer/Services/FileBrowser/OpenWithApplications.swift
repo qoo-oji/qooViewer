@@ -205,13 +205,11 @@ final class OpenWithApplications {
     /// サンドボックスから開けないことがある(型コメント)。パネルは右クリックされたウインドウのシート(2026-09-27。WindowSheet)。
     /// - Parameter itemNames: 開く項目の名前(パネルの文に入れる。Finder の「書類“…”を開くアプリケーションを選択します。」と同じ文)。
     static func chooseApplication(locale: Locale, itemNames: [String] = [], then: @escaping (URL) -> Void) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        panel.prompt = String(localized: "Open", language: locale)
+        let panel = ChoosingPanel.open(
+            .files([.applicationBundle]),
+            prompt: String(localized: "Open", language: locale),
+            startingAt: URL(fileURLWithPath: "/Applications", isDirectory: true)
+        )
         panel.message = itemNames.count == 1
             ? String(format: String(localized: "Choose an application to open the document “%@”.", language: locale), itemNames[0])
             : String(format: String(localized: "Choose an application to open the %lld items.", language: locale), max(itemNames.count, 1))

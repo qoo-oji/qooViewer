@@ -1022,50 +1022,54 @@ final class AppPreferences: ObservableObject {
     /// 環境設定の画面は正しく描き直される。
     ///
     /// 未知のrawValueが保存されていた場合(将来caseを消した・改名したとき)は、読み込み時に
-    /// 既定値へ落とす(`loadFormatSetting`)。
+    /// 既定値へ落とす(`loadFormatValues`)。
     @Published private var bookExportDestinationModes: [BookExportFormat: BookExportDestinationMode] {
-        didSet { Self.saveFormatSettings(bookExportDestinationModes, key: Keys.bookExportDestinationMode, defaults: defaults) }
+        didSet { Self.saveFormatValues(bookExportDestinationModes, key: Keys.bookExportDestinationMode, defaults: defaults, stored: \.rawValue) }
     }
     @Published private var bookExportDataCleanups: [BookExportFormat: BookExportCleanup] {
-        didSet { Self.saveFormatSettings(bookExportDataCleanups, key: Keys.bookExportDataCleanup, defaults: defaults) }
+        didSet { Self.saveFormatValues(bookExportDataCleanups, key: Keys.bookExportDataCleanup, defaults: defaults, stored: \.rawValue) }
     }
     @Published private var bookExportHistoryCleanups: [BookExportFormat: BookExportCleanup] {
-        didSet { Self.saveFormatSettings(bookExportHistoryCleanups, key: Keys.bookExportHistoryCleanup, defaults: defaults) }
+        didSet { Self.saveFormatValues(bookExportHistoryCleanups, key: Keys.bookExportHistoryCleanup, defaults: defaults, stored: \.rawValue) }
     }
 
     /// 保存先の決め方(毎回確認 / 保存先を設定)。
     func bookExportDestinationMode(for format: BookExportFormat) -> BookExportDestinationMode {
-        bookExportDestinationModes[format] ?? .askEachTime
+        bookExportDestinationModeBinding(for: format).wrappedValue
     }
     func setBookExportDestinationMode(_ mode: BookExportDestinationMode, for format: BookExportFormat) {
         bookExportDestinationModes[format] = mode
     }
     func bookExportDestinationModeBinding(for format: BookExportFormat) -> Binding<BookExportDestinationMode> {
-        Binding(
-            get: { self.bookExportDestinationMode(for: format) },
-            set: { self.setBookExportDestinationMode($0, for: format) }
-        )
+        formatBinding(\.bookExportDestinationModes, format, fallback: .askEachTime)
     }
 
     /// 書き出し終わった本の保存データ(レイアウト・ブックマーク・メタデータ・読書位置)の扱い。
     func bookExportDataCleanup(for format: BookExportFormat) -> BookExportCleanup {
-        bookExportDataCleanups[format] ?? .keep
+        bookExportDataCleanupBinding(for: format).wrappedValue
     }
     func bookExportDataCleanupBinding(for format: BookExportFormat) -> Binding<BookExportCleanup> {
-        Binding(
-            get: { self.bookExportDataCleanup(for: format) },
-            set: { self.bookExportDataCleanups[format] = $0 }
-        )
+        formatBinding(\.bookExportDataCleanups, format, fallback: .keep)
     }
 
     /// 書き出し終わった本の履歴(「履歴」メニュー・ウェルカム画面に並ぶもの)の扱い。
     func bookExportHistoryCleanup(for format: BookExportFormat) -> BookExportCleanup {
-        bookExportHistoryCleanups[format] ?? .keep
+        bookExportHistoryCleanupBinding(for: format).wrappedValue
     }
     func bookExportHistoryCleanupBinding(for format: BookExportFormat) -> Binding<BookExportCleanup> {
+        formatBinding(\.bookExportHistoryCleanups, format, fallback: .keep)
+    }
+
+    /// 形式ごとの設定 1 つの Binding(`ForEach(BookExportFormat.allCases)` の中から画面の部品へ直接渡す)。形式ごとの設定 5 つが
+    /// それぞれ写していた読み書きをまとめた(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の E14)。
+    private func formatBinding<Value>(
+        _ path: ReferenceWritableKeyPath<AppPreferences, [BookExportFormat: Value]>,
+        _ format: BookExportFormat,
+        fallback: Value
+    ) -> Binding<Value> {
         Binding(
-            get: { self.bookExportHistoryCleanup(for: format) },
-            set: { self.bookExportHistoryCleanups[format] = $0 }
+            get: { self[keyPath: path][format] ?? fallback },
+            set: { self[keyPath: path][format] = $0 }
         )
     }
 
@@ -1084,15 +1088,15 @@ final class AppPreferences: ObservableObject {
     /// 出荷時の既定値は、この設定を入れる前の固定の初期値をそのまま引き継いでいる
     /// (CBZの連番リネームだけON。理由はCbzExportOptions.renumberImagesSequentially参照)。
     @Published private var bookExportRenumbersImages: [BookExportFormat: Bool] {
-        didSet { Self.saveFormatFlags(
-                bookExportRenumbersImages, key: Keys.bookExportRenumbersImages, defaults: defaults
+        didSet { Self.saveFormatValues(
+                bookExportRenumbersImages, key: Keys.bookExportRenumbersImages, defaults: defaults, stored: { $0 }
             ) }
     }
     @Published private var bookExportIncludesExcludedPages: [BookExportFormat: Bool] {
         didSet {
-            Self.saveFormatFlags(
+            Self.saveFormatValues(
                 bookExportIncludesExcludedPages, key: Keys.bookExportIncludesExcludedPages,
-                defaults: defaults
+                defaults: defaults, stored: { $0 }
             )
         }
     }
@@ -1106,60 +1110,38 @@ final class AppPreferences: ObservableObject {
     /// 画像ファイルを連番へリネームするか。PDF書き出しはページごとの画像ファイル名という概念を
     /// 持たないため、この値を使わない(画面にも出さない。PDFExportOptions参照)。
     func bookExportRenumbersImages(for format: BookExportFormat) -> Bool {
-        bookExportRenumbersImages[format] ?? (format == .cbz)
+        bookExportRenumbersImagesBinding(for: format).wrappedValue
     }
     func bookExportRenumbersImagesBinding(for format: BookExportFormat) -> Binding<Bool> {
-        Binding(
-            get: { self.bookExportRenumbersImages(for: format) },
-            set: { self.bookExportRenumbersImages[format] = $0 }
-        )
+        formatBinding(\.bookExportRenumbersImages, format, fallback: format == .cbz)
     }
 
     /// 除外(非表示)ページを書き出しに含めるか。
     func bookExportIncludesExcludedPages(for format: BookExportFormat) -> Bool {
-        bookExportIncludesExcludedPages[format] ?? false
+        bookExportIncludesExcludedPagesBinding(for: format).wrappedValue
     }
     func bookExportIncludesExcludedPagesBinding(for format: BookExportFormat) -> Binding<Bool> {
-        Binding(
-            get: { self.bookExportIncludesExcludedPages(for: format) },
-            set: { self.bookExportIncludesExcludedPages[format] = $0 }
-        )
+        formatBinding(\.bookExportIncludesExcludedPages, format, fallback: false)
     }
 
-    private static func saveFormatFlags(
-        _ values: [BookExportFormat: Bool], key: (BookExportFormat) -> String, defaults: SavedSettings
+    /// 形式ごとの設定を形式ごとの鍵へ書く・読む(読めない値・未知の rawValue は `fallback`)。
+    private static func saveFormatValues<Value, Stored: SettingValue>(
+        _ values: [BookExportFormat: Value], key: (BookExportFormat) -> String, defaults: SavedSettings,
+        stored: (Value) -> Stored
     ) {
         for format in BookExportFormat.allCases {
             guard let value = values[format] else { continue }
-            defaults.set(value, forKey: key(format))
+            defaults.set(stored(value), forKey: key(format))
         }
     }
 
-    private static func loadFormatFlags(
-        key: (BookExportFormat) -> String, fallback: (BookExportFormat) -> Bool, defaults: SavedSettings
-    ) -> [BookExportFormat: Bool] {
-        var result: [BookExportFormat: Bool] = [:]
-        for format in BookExportFormat.allCases {
-            result[format] = (defaults.value(forKey: key(format)) as Bool?) ?? fallback(format)
-        }
-        return result
-    }
-
-    private static func saveFormatSettings<Value: RawRepresentable>(
-        _ values: [BookExportFormat: Value], key: (BookExportFormat) -> String, defaults: SavedSettings
-    ) where Value.RawValue == String {
-        for format in BookExportFormat.allCases {
-            guard let value = values[format] else { continue }
-            defaults.set(value.rawValue, forKey: key(format))
-        }
-    }
-
-    private static func loadFormatSettings<Value: RawRepresentable>(
-        key: (BookExportFormat) -> String, fallback: Value, defaults: SavedSettings
-    ) -> [BookExportFormat: Value] where Value.RawValue == String {
+    private static func loadFormatValues<Value, Stored: SettingValue>(
+        key: (BookExportFormat) -> String, fallback: (BookExportFormat) -> Value, defaults: SavedSettings,
+        decode: (Stored) -> Value?
+    ) -> [BookExportFormat: Value] {
         var result: [BookExportFormat: Value] = [:]
         for format in BookExportFormat.allCases {
-            result[format] = Value(rawValue: (defaults.value(forKey: key(format)) as String?) ?? "") ?? fallback
+            result[format] = (defaults.value(forKey: key(format)) as Stored?).flatMap(decode) ?? fallback(format)
         }
         return result
     }
@@ -1545,20 +1527,25 @@ final class AppPreferences: ObservableObject {
             BookExportCompletionBehavior(
                 rawValue: (defaults.value(forKey: Keys.bookExportCompletionBehavior) as String?) ?? ""
             ) ?? .none
-        self.bookExportDestinationModes = Self.loadFormatSettings(
-            key: Keys.bookExportDestinationMode, fallback: .askEachTime, defaults: defaults
+        self.bookExportDestinationModes = Self.loadFormatValues(
+            key: Keys.bookExportDestinationMode, fallback: { _ in .askEachTime }, defaults: defaults,
+            decode: BookExportDestinationMode.init(rawValue:)
         )
-        self.bookExportDataCleanups = Self.loadFormatSettings(
-            key: Keys.bookExportDataCleanup, fallback: .keep, defaults: defaults
+        self.bookExportDataCleanups = Self.loadFormatValues(
+            key: Keys.bookExportDataCleanup, fallback: { _ in .keep }, defaults: defaults,
+            decode: BookExportCleanup.init(rawValue:)
         )
-        self.bookExportHistoryCleanups = Self.loadFormatSettings(
-            key: Keys.bookExportHistoryCleanup, fallback: .keep, defaults: defaults
+        self.bookExportHistoryCleanups = Self.loadFormatValues(
+            key: Keys.bookExportHistoryCleanup, fallback: { _ in .keep }, defaults: defaults,
+            decode: BookExportCleanup.init(rawValue:)
         )
-        self.bookExportRenumbersImages = Self.loadFormatFlags(
-            key: Keys.bookExportRenumbersImages, fallback: { $0 == .cbz }, defaults: defaults
+        self.bookExportRenumbersImages = Self.loadFormatValues(
+            key: Keys.bookExportRenumbersImages, fallback: { $0 == .cbz }, defaults: defaults,
+            decode: { (stored: Bool) in stored }
         )
-        self.bookExportIncludesExcludedPages = Self.loadFormatFlags(
-            key: Keys.bookExportIncludesExcludedPages, fallback: { _ in false }, defaults: defaults
+        self.bookExportIncludesExcludedPages = Self.loadFormatValues(
+            key: Keys.bookExportIncludesExcludedPages, fallback: { _ in false }, defaults: defaults,
+            decode: { (stored: Bool) in stored }
         )
         self.bookExportWritesVolumeElement =
             (defaults.value(forKey: Keys.bookExportWritesVolumeElement) as Bool?) ?? false

@@ -317,12 +317,7 @@ nonisolated enum BookLoader {
             ))
         }
         // 並べ替えはしない。保存されているのは読み込み時に並べ替え済みの順そのもの。
-        return MangaBook(
-            id: url.path,
-            title: BookFileName.displayName(forBookID: url.path),
-            sourceURL: url,
-            pages: pages
-        )
+        return book(at: url, pages: pages)
     }
 
     private static func loadSync(
@@ -410,15 +405,7 @@ nonisolated enum BookLoader {
 
         // 保存物は常に正準順。並べ替え・除外の適用は表示直前にEffectivePageOrderが行う
         // (PageOrder.swift冒頭の「並び順の全体設計」参照)。
-        let sortedPages = pages.sorted {
-            compareCanonicalPageOrder($0.sortKey, $1.sortKey) == .orderedAscending
-        }
-        return MangaBook(
-            id: url.path,
-            title: BookFileName.displayName(forBookID: url.path),
-            sourceURL: url,
-            pages: sortedPages
-        )
+        return book(at: url, pages: PageOrder.canonicallySorted(pages))
     }
 
     /// loadFolderの実処理。フォルダを再帰的に辿り、画像ファイルはそのままページ化し、
@@ -520,15 +507,7 @@ nonisolated enum BookLoader {
 
         // 保存物は常に正準順。並べ替え・除外の適用は表示直前にEffectivePageOrderが行う
         // (PageOrder.swift冒頭の「並び順の全体設計」参照)。
-        let sortedPages = pages.sorted {
-            compareCanonicalPageOrder($0.sortKey, $1.sortKey) == .orderedAscending
-        }
-        return MangaBook(
-            id: url.path,
-            title: BookFileName.displayName(forBookID: url.path),
-            sourceURL: url,
-            pages: sortedPages
-        )
+        return book(at: url, pages: PageOrder.canonicallySorted(pages))
     }
 
     /// 書庫の中に書庫が何重に入れ子になっていても壊れたアーカイブなどで無限に再帰しないための
@@ -745,10 +724,8 @@ nonisolated enum BookLoader {
         let pages = pdfPages(
             of: document, container: .file(url), idPrefix: url.path, sortKeyPrefix: nil
         )
-        return MangaBook(
-            id: url.path,
-            title: BookFileName.displayName(forBookID: url.path),
-            sourceURL: url,
+        return book(
+            at: url,
             pages: pages,
             // PDFのページ順はファイル自身のもの。名前順ではないので並べ替えない。
             pageOrderSource: .document,
@@ -780,10 +757,8 @@ nonisolated enum BookLoader {
         let pages = epubPages(
             of: structure, locator: ArchiveLocator(rootURL: url), idPrefix: url.path, sortKeyPrefix: nil
         )
-        return MangaBook(
-            id: url.path,
-            title: BookFileName.displayName(forBookID: url.path),
-            sourceURL: url,
+        return book(
+            at: url,
             pages: pages,
             // EPUBのページ順はspineが決める。名前順ではないので並べ替えない。
             pageOrderSource: .document,
@@ -860,14 +835,32 @@ nonisolated enum BookLoader {
     /// idには実在パスをそのまま使えるが、**それでもDBには一切書かない**(origin: .imageFiles)。
     /// 存在確認はloadSyncが済ませているためthrowしない。
     private static func loadSingleImage(_ url: URL) -> MangaBook {
-        MangaBook(
-            id: url.path,
-            // 拡張子を落とすのはloadPDF/loadEpubと同じ流儀。
-            title: BookFileName.displayName(forBookID: url.path),
-            sourceURL: url,
+        book(
+            at: url,
             // sortKeyにフルパスを使うのはloadFolderと同じ(collectPages(inFolder:)参照)。
             pages: [PageRef(id: url.path, sortKey: url.path, source: .file(url))],
             origin: .imageFiles
+        )
+    }
+
+    /// ファイル・フォルダ 1 つの本を組む。id はパス、題は本の名前の規則(`BookFileName`)。フォルダ・書庫・PDF・EPUB・画像 1 枚・
+    /// ページ一覧のキャッシュがそれぞれ同じ組み立てを写していたものをまとめた(2026-12-18。
+    /// docs/plans/duplicate-implementations-audit-2026-12-18.md の E12)。並べ替えは呼び出し側(名前順の本は `PageOrder.canonicallySorted`)。
+    private static func book(
+        at url: URL,
+        pages: [PageRef],
+        pageOrderSource: PageOrderSource = .fileName,
+        sourceLayoutHint: SourceLayoutHint? = nil,
+        origin: BookOrigin = .fileSystem
+    ) -> MangaBook {
+        MangaBook(
+            id: url.path,
+            title: BookFileName.displayName(forBookID: url.path),
+            sourceURL: url,
+            pages: pages,
+            pageOrderSource: pageOrderSource,
+            sourceLayoutHint: sourceLayoutHint,
+            origin: origin
         )
     }
 }

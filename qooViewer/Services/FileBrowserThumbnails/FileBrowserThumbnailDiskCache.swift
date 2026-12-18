@@ -71,6 +71,8 @@ actor FileBrowserThumbnailDiskCache {
 
     /// 置き場(文書の窓口。段 10)。`nil` なら常にミスする。
     nonisolated let folder: DocumentFolder?
+    /// 後始末(刈り込む・合計・全削除)の部品。
+    private nonisolated var cacheFolder: DiskCacheFolder? { folder.map { DiskCacheFolder(folder: $0) } }
 
     private init() {
         folder = .browserThumbnails
@@ -128,7 +130,7 @@ actor FileBrowserThumbnailDiskCache {
             return
         }
         guard let limit = await claimTrim(afterWriting: data.count) else { return }
-        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, using: access) }
+        await cacheFolder?.trim(toFit: limit)
     }
 
     var isEnabled: Bool { budget.isEnabled }
@@ -138,9 +140,9 @@ actor FileBrowserThumbnailDiskCache {
     /// 作ったばかりの絵やアイコン表示の絵を追い出し、次の起動でまた作り直す、を繰り返した。残りの半分はアイコン表示が見たものに空けておく。
     /// 使用量はディスクを数える(掃引の始めに 1 回だけ呼ぶ)。
     @concurrent nonisolated func bytesAvailableForWarming() async -> Int {
-        guard let folder else { return 0 }
+        guard let cacheFolder else { return 0 }
         let limit = await budget.configuration.maxTotalBytes
-        return max(0, limit / 2 - (await FileSystem.run(urgency: .soon) { access in folder.totalBytes(using: access) }))
+        return max(0, limit / 2 - (await cacheFolder.totalBytes()))
     }
 
     // MARK: - 設定(AppPreferences が押し込む)
@@ -148,14 +150,10 @@ actor FileBrowserThumbnailDiskCache {
     /// OFF になったらその場で消し、有効化・上限を下げたときは書き込みを待たずに刈り込む。起動後の最初の 1 回は
     /// 値が変わっていなくても後始末を走らせる。古い世代の呼び出しは捨てる(ThumbnailDiskCache.configure と同じ)。
     func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) {
+        // 予算(有効か・上限・世代)は置き場所が無くても受け取る(`cacheFolder?.follow(budget.configure(…))` と書くと、置き場所が
+        // nil のとき引数ごと評価されない)。
         let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation)
-        guard let folder else { return }
-        // 消す・刈り込むのは FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」)。
-        switch followUp {
-        case .nothing: return
-        case .removeAll: Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
-        case .trim(let limit): Task { await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, using: access) } }
-        }
+        cacheFolder?.follow(followUp)
     }
 
     private func claimTrim(afterWriting bytes: Int) -> Int? {
@@ -166,14 +164,12 @@ actor FileBrowserThumbnailDiskCache {
 
     /// 大きさはディスクの上で確保されている量で数える(窓口の `totalBytes`。刈り込みと同じ)。走査は FileSystem の上(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
-        guard let folder else { return 0 }
-        return await FileSystem.run(urgency: .soon) { access in folder.totalBytes(using: access) }
+        await cacheFolder?.totalBytes() ?? 0
     }
 
     /// 丸ごと消す。削除は actor の外で行い、終わってから戻る(呼び出し側が使用量を測り直す)。
     func removeAll() async {
-        guard let folder else { return }
-        await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
+        await cacheFolder?.removeAll()
         budget.didRemoveAll()
     }
 }
