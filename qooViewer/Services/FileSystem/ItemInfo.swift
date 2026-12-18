@@ -199,7 +199,9 @@ nonisolated extension FileAccess {
         var info = ItemInfo()
         // パスは要るときだけ作る(`resourceValues` の欄だけなら作らない ―― 一覧が返した URL ではパスの組み立てが lstat より重く、
         // 2026-12-17 の段 4 の計測で、ボリュームの UUID だけを読む同定の識別子が前の 1.6 倍かかった)。
-        lazy var path = url.path(percentEncoded: false)
+        // 窓口のパスは `path`(基準の URL を解いた絶対パス)。`path(percentEncoded:)` は macOS 15 では相対の URL(`Bundle` の
+        // resourceURL から作った URL など)に相対の部分だけを返し、stat が「無い」になる(2026-12-18 の macOS 15 の CI。macOS 26 から解く)。
+        lazy var path = url.path
         let readsStatus = !fields.isDisjoint(with: .fromStatus) || fields.isDisjoint(with: .fromResourceValues)
         if readsStatus {
             var status = stat()
@@ -254,13 +256,12 @@ nonisolated extension FileAccess {
         return .success(info)
     }
 
-    /// 向きの分からないパスから URL を作る。今までの向き無しの `URL(fileURLWithPath:)` と同じ形(末尾が `/` ならそのままフォルダ、
-    /// ほかは項目を **lstat** してフォルダなら末尾に `/`。リンクは辿らない ―― フォルダへのリンクも末尾に `/` が付かない。実測)。
-    /// 向きの分かるパスは `FileSystem.fileURL(path:isFolder:)`(ファイルに触らない)。
+    /// 向きの分からないパスから URL を作る。今までの向き無しの `URL(fileURLWithPath:)` そのもの(末尾が `/` ならそのままフォルダ、
+    /// ほかは項目を確かめてフォルダなら末尾に `/`)。向き無しで作るのはアプリでここだけ(check-api-bans COD-35)。
+    /// 自前の lstat で組み立てない: フォルダへのリンクの扱いが OS の版で違い(macOS 27 は辿らず `/` 無し、macOS 15 は辿って `/` 付き。
+    /// 2026-12-18 の macOS 15 の CI)、今までと同じ URL にならない。向きの分かるパスは `FileSystem.fileURL(path:isFolder:)`(ファイルに触らない)。
     func fileURL(path: String) -> URL {
-        let isFolder = path.hasSuffix("/")
-            || (try? info(URL(fileURLWithPath: path, isDirectory: false), followingLinks: false, [.kind]).get())?.kind == .folder
-        return FileSystem.fileURL(path: path, isFolder: isFolder)
+        URL(fileURLWithPath: path)
     }
 
     /// 有無だけ(`info` の欄なし。`followingLinks` が true なら `stat` ―― 今の `fileExists(atPath:)` と同じ)。

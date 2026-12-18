@@ -278,7 +278,8 @@ struct ItemInfoTests {
     }
 
     /// 計画の表 3 の fileURL。向きを渡す口はファイルに触らない(実在しないパスでも向きのとおり)。向きの分からない口は、今までの
-    /// 向き無しの `URL(fileURLWithPath:)` と同じ URL(lstat でフォルダなら末尾に `/`、フォルダへのリンクは付かない、末尾の `/` はそのまま)。
+    /// 向き無しの `URL(fileURLWithPath:)` と同じ URL(フォルダなら末尾に `/`、末尾の `/` はそのまま。フォルダへのリンクに `/` が付くかは
+    /// OS の版で違う ―― macOS 27 は付かず、macOS 15 は付く。2026-12-18 の macOS 15 の CI ―― ので、形は比べず同じ URL であることだけ)。
     @Test("fileURL は向きのとおりで、取っ手の fileURL は向き無しの URL(fileURLWithPath:) と同じ")
     func fileURLDoesNotTouchFileSystem() throws {
         let missing = "/qooViewer-test-nowhere-\(UUID().uuidString)/item"
@@ -294,6 +295,34 @@ struct ItemInfoTests {
         let paths = [folder.path, file.path, temp.url.path + "/link", missing, folder.path + "/", missing + "/"]
         let made = FileSystem.onCurrentThread { access in paths.map { access.fileURL(path: $0) } }
         #expect(made == paths.map { URL(fileURLWithPath: $0) })
-        #expect(made.map(\.hasDirectoryPath) == [true, false, false, false, true, true])
+        #expect([0, 1, 3, 4, 5].map { made[$0].hasDirectoryPath } == [true, false, false, true, true])
+    }
+
+    /// 基準の URL を持つ相対の URL(`Bundle` の resourceURL から作った URL など)も、窓口は絶対パスで読む。`path(percentEncoded:)` は
+    /// macOS 15 では相対の部分だけを返し、同梱の書庫がすべて「無い」になった(2026-12-18 の macOS 15 の CI)。
+    @Test("相対の URL も窓口は基準を解いたパスで読む")
+    func relativeURLsAreReadAtTheirAbsolutePath() throws {
+        let temp = try TemporaryDirectory("relative")
+        let folder = temp.url.appending(path: "folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data([1, 2, 3]).write(to: folder.appending(path: "file"))
+        let relativeFolder = URL(fileURLWithPath: "folder", isDirectory: true, relativeTo: temp.url)
+        let relativeFile = relativeFolder.appendingPathComponent("file", isDirectory: false)
+        #expect(relativeFile.baseURL != nil)
+        let (size, exists, head, names) = FileSystem.onCurrentThread { access in
+            let size = (try? access.info(relativeFile, followingLinks: true, [.kind, .size]).get())?.size
+            let exists = access.exists(relativeFile, followingLinks: false)
+            let head = try? access.read(relativeFile, range: 0..<2)
+            var names: [String] = []
+            try? access.forEachItem(in: relativeFolder, ListOptions()) { item in
+                names.append(item.url.lastPathComponent)
+                return .continue
+            }
+            return (size, exists, head, names)
+        }
+        #expect(size == 3)
+        #expect(exists)
+        #expect(head == Data([1, 2]))
+        #expect(names == ["file"])
     }
 }

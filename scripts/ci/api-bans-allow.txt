@@ -33,6 +33,7 @@ COD-283 qooViewerTests/AppPreferencesTests.swift 1
 COD-283 qooViewerTests/KeyBindingStoreTests.swift 2
 COD-297 qooViewer/ViewModels/FileBrowserOperations.swift 1
 COD-303 qooViewer/Resources/Localizable.xcstrings 18
+COD-35 qooViewer/Services/FileSystem/ItemInfo.swift 1
 COD-80 qooViewer/ViewModels/AppPreferences.swift 1
 COD-80 qooViewer/Views/CacheSettingsView.swift 5
 COD-80 qooViewer/Views/ResetDataSettingsView.swift 2

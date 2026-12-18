@@ -64,7 +64,7 @@ nonisolated extension FileAccess {
     /// 記号リンク `url` に書かれた先(`readlink` の字面のまま ―― 相対なら相対。絶対パスにするのは `ItemFacts.symbolicLinkTarget`)。
     /// 記号リンクでない・読めなければ投げる。書庫へ入れるリンクは字面のまま要るので、ここでは解かない。
     func linkTarget(of url: URL) throws -> String {
-        try FileManager.default.destinationOfSymbolicLink(atPath: url.path(percentEncoded: false))
+        try FileManager.default.destinationOfSymbolicLink(atPath: url.path)
     }
 }
 
@@ -76,7 +76,7 @@ nonisolated extension FileAccess {
     /// 大きさを聞いてから読む ―― その間に伸びると `ERANGE` なので数回だけ聞き直す(Finder が同時に書きうる。前身は `FinderTagStore` の読み方)。
     /// - Parameter followingLinks: false ならリンクそのものの属性(`XATTR_NOFOLLOW`)。
     func extendedAttribute(_ name: String, of url: URL, followingLinks: Bool = true) -> Result<Data?, ItemProblem> {
-        let path = url.path(percentEncoded: false)
+        let path = url.path
         let options: Int32 = followingLinks ? 0 : XATTR_NOFOLLOW
         for _ in 0..<4 {
             let size = getxattr(path, name, nil, 0, 0, options)
@@ -98,7 +98,7 @@ nonisolated extension FileAccess {
     /// 拡張属性を書く(表 3 の setExtendedAttribute)。リンクは辿る(`extendedAttribute` の既定と同じ)。消す口は持たない ―― `removexattr` は
     /// SMB の NAS で成功を返すのに消えない(`FinderTagStore` の型コメント。タグを外すのは `setInfo` の空の一覧)。
     func setExtendedAttribute(_ name: String, _ value: Data, of url: URL) throws(ItemProblem) {
-        let result = value.withUnsafeBytes { setxattr(url.path(percentEncoded: false), name, $0.baseAddress, value.count, 0, 0) }
+        let result = value.withUnsafeBytes { setxattr(url.path, name, $0.baseAddress, value.count, 0, 0) }
         if result != 0 { throw ItemProblem(errno: errno) }
     }
 }

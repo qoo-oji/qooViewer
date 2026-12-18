@@ -462,7 +462,7 @@ nonisolated enum AutoRenameFileSystem {
         var entries: [String: CollectionAutoFolderScan.Snapshot] = ["": root]
         var busy = false
         var truncated = false
-        let rootPath = PlaceKey.trimmingTrailingSlashes(url.path(percentEncoded: false))
+        let rootPath = PlaceKey.trimmingTrailingSlashes(url.path)
         // 中の項目を全部(隠し項目・付属の項目 `._*` も、パッケージの中も)。読めないフォルダは飛ばす。
         let everything = ListOptions(
             descends: true, includesHidden: true, descendsIntoPackages: true, includesSystemCompanions: true
@@ -473,7 +473,7 @@ nonisolated enum AutoRenameFileSystem {
                 truncated = true
                 return .stop
             }
-            let path = PlaceKey.trimmingTrailingSlashes(item.url.path(percentEncoded: false))
+            let path = PlaceKey.trimmingTrailingSlashes(item.url.path)
             let childRelative = String(path.dropFirst(rootPath.count + 1))
             entries[childRelative] = .init(size: size, modified: stamp.date)
             if item.info.kind == .file, isBeingCopiedByFinder(path, access: access) {

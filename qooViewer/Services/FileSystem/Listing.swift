@@ -99,7 +99,7 @@ nonisolated extension FileAccess {
         _ visit: (ListedItem) throws -> ListVisit
     ) throws {
         var rootError: (any Error)?
-        let folderPath = folder.standardizedFileURL.path(percentEncoded: false)
+        let folderPath = folder.standardizedFileURL.path
         var enumeratorOptions: FileManager.DirectoryEnumerationOptions = []
         if !options.descends { enumeratorOptions.insert(.skipsSubdirectoryDescendants) }
         if !options.includesHidden { enumeratorOptions.insert(.skipsHiddenFiles) }
@@ -109,7 +109,7 @@ nonisolated extension FileAccess {
             at: folder, includingPropertiesForKeys: Array(reading.keys), options: enumeratorOptions,
             errorHandler: { url, error in
                 // 子の 1 件が読めないだけなら続ける(その項目は欄の欠けた項目になる)。
-                if url.standardizedFileURL.path(percentEncoded: false) == folderPath { rootError = error }
+                if url.standardizedFileURL.path == folderPath { rootError = error }
                 return true
             }
         ) else {
@@ -186,13 +186,13 @@ nonisolated extension FileAccess {
             var status = stat()
             var statusRead = false
             if kind == nil {
-                guard lstat(url.path(percentEncoded: false), &status) == 0 else { return nil }
+                guard lstat(url.path, &status) == 0 else { return nil }
                 statusRead = true
                 kind = Self.kind(of: status.st_mode)
             }
             if let kinds = options.kinds, let kind, !kinds.contains(kind) { return nil }
             if !options.includesHidden {
-                if !statusRead, lstat(url.path(percentEncoded: false), &status) == 0 { statusRead = true }
+                if !statusRead, lstat(url.path, &status) == 0 { statusRead = true }
                 if statusRead, status.st_flags & UInt32(UF_HIDDEN) != 0 { return nil }
             }
             try checkCancellation(&counter)
@@ -236,7 +236,7 @@ nonisolated extension FileAccess {
     private static func forEachDirectoryEntry(
         _ folder: URL, _ options: ListOptions, _ body: (URL, ItemKind?) throws -> Bool
     ) throws {
-        let folderPath = folder.path(percentEncoded: false)
+        let folderPath = folder.path
         guard let directory = opendir(folderPath) else { throw ItemProblem(errno: errno) }
         defer { closedir(directory) }
         let base = URL(filePath: folderPath, directoryHint: .isDirectory)
@@ -287,7 +287,7 @@ nonisolated extension FileAccess {
     /// 根が無い・フォルダでない。stat の失敗はどの番号でも「無い」(以前の一覧の `fileExists(atPath:isDirectory:)` と同じ)。
     private func requireFolder(_ folder: URL) throws {
         var status = stat()
-        guard stat(folder.path(percentEncoded: false), &status) == 0 else { throw ItemProblem.notFound }
+        guard stat(folder.path, &status) == 0 else { throw ItemProblem.notFound }
         guard status.st_mode & S_IFMT == S_IFDIR else { throw ItemProblem.notFound }
     }
 
