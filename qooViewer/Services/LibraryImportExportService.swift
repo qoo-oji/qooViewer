@@ -90,6 +90,8 @@ enum LibraryImportExportService {
     ) async -> (QooLibraryExportFile, ExportResult) {
         var file = QooLibraryExportFile()
         var result = ExportResult()
+        // 規則は設定ファイルを読み終えてから写す(読む前の既定の規則を書き出さない。MetadataRulesStore.isLoaded)。
+        await metadataRulesStore.waitUntilLoaded()
 
         if selection.includeBookmarks {
             let (bookmarks, skipped) = await exportBookmarks(
@@ -180,7 +182,7 @@ enum LibraryImportExportService {
                 isAtLastPage: state.isAtLastPage ? true : nil
             ))
         }
-        // 識別子の取れない本の場所探しと識別子の取得は、まとめて `FileIO` の上で(`locateAll`)。
+        // 識別子の取れない本の場所探しと識別子の取得は、まとめて `FileSystem` の上で(`locateAll`)。
         let located = await locateAll(hints.map(\.hint), identifies: true)
         for (pending, found) in zip(hints, located) {
             guard let identifier = found?.identifier else { continue }
@@ -237,7 +239,7 @@ enum LibraryImportExportService {
     // 以前は `resolveURL` がメインで同期に、1 冊ごとにブックマークを解いて存在を確かめていた(書き出し・取り込みの全カテゴリで、
     // 本の数だけ)。応答しない共有の上の本が 1 冊あるだけで、その 1 冊で約 30 秒メインが止まった。いまはコレクションの取り込み
     // (2026-09-13)と同じ形 ―― メインでは手がかり(ブックマークのバイト列)を集めるだけ(`bookLocatorHints`)、解決と存在確認・
-    // 識別子の取得は `FileIO` の上で(`locate` / `locateAll`)。手がかりの優先順は以前と同じ(識別子が一致する
+    // 識別子の取得は `FileSystem` の上で(`locate` / `locateAll`)。手がかりの優先順は以前と同じ(識別子が一致する
     // レイアウト → ブックマーク、次に bookID のブックマーク → レイアウト、最後に記録したパス。2026-10-24 までは識別子が一致する
     // お気に入りが先頭だった)。違いは、確かめる前にセキュリティスコープを開くこと(許可の無い場所の本も見つかる。
     // StoredBookLocator と同じ)。
@@ -249,32 +251,32 @@ enum LibraryImportExportService {
         let identifier: FileNodeIdentifier?
     }
 
-    /// 手がかりから本の場所を探す。**ブロッキングする**(ボリュームへの問い合わせ)ので、`FileIO` の上で呼ぶ。
+    /// 手がかりから本の場所を探す。**ブロッキングする**(ボリュームへの問い合わせ)ので、`FileSystem` の上で呼ぶ。
     ///
     /// - Parameter identifies: 見つけた場所の識別子も求めるか(スコープを開いている間に求める)。
-    nonisolated static func locate(_ hints: BookLocatorHints, identifies: Bool) -> LocatedBook? {
+    nonisolated static func locate(_ hints: BookLocatorHints, identifies: Bool, access: borrowing FileAccess) -> LocatedBook? {
         let volumes = ItemStatus.Volumes.current()
         for data in hints.bookmarks {
             // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中まで追った本も以前どおり使う)。
             let url: URL
-            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes) {
+            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access) {
             case .present(let found), .inTrash(let found): url = found
             default: continue
             }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            return LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url) : nil)
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
+            return LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url, access: access) : nil)
         }
         guard hints.fallsBackToRecordedPath else { return nil }
-        let recorded = URL(fileURLWithPath: hints.bookID)
-        guard FileManager.default.fileExists(atPath: recorded.path) else { return nil }
-        return LocatedBook(url: recorded, identifier: identifies ? FileNodeIdentifier.current(for: recorded) : nil)
+        let recorded = access.fileURL(path: hints.bookID)
+        guard access.exists(recorded, followingLinks: true) else { return nil }
+        return LocatedBook(url: recorded, identifier: identifies ? FileNodeIdentifier.current(for: recorded, access: access) : nil)
     }
 
-    /// 何冊ぶんもまとめて、1 回の `FileIO` で探す(並びは `hints` のまま)。
+    /// 何冊ぶんもまとめて、1 回の `FileSystem` で探す(並びは `hints` のまま)。
     static func locateAll(_ hints: [BookLocatorHints], identifies: Bool) async -> [LocatedBook?] {
         guard !hints.isEmpty else { return [] }
-        return await FileIO.perform(qos: .utility) { hints.map { locate($0, identifies: identifies) } }
+        return await FileSystem.run(urgency: .soon) { access in hints.map { locate($0, identifies: identifies, access: access) } }
     }
 
     /// 1 冊ぶんの手がかりを集める(解決はしない。メインで DB を読むだけ)。
@@ -312,7 +314,7 @@ enum LibraryImportExportService {
     /// bookIDの本を実際に読み込む(URL解決 + セキュリティスコープの開始/終了 + BookLoader)。
     /// 失敗した場合(URLが解決できない/ファイルが見つからない/読み込みエラー)はnilを返す。
     ///
-    /// 場所の解決と、読み込んだ本の居場所の事実(識別子・指紋・ブックマーク。`BookSourceFacts`)は `FileIO` の上で求める
+    /// 場所の解決と、読み込んだ本の居場所の事実(識別子・指紋・ブックマーク。`BookSourceFacts`)は `FileSystem` の上で求める
     /// (`resolveURL` から置き換えた節のコメント)。返す本の `sourceFacts` が埋まっているので、レイアウトの行を作る書き込み
     /// (`LayoutStore.applyImportedLayout`)もメインでファイルに触らない。
     ///
@@ -327,12 +329,12 @@ enum LibraryImportExportService {
         // 読み込みでは `apply` が先に外している ―― removingStackNestBooks)。
         guard !isStackNestReferenceFile(bookID) else { return nil }
         let hints = bookLocatorHints(bookID: bookID, fileNodeIdentifier: fileNodeIdentifier, records: layoutStore.records)
-        guard let url = await FileIO.perform(qos: .utility, { locate(hints, identifies: false)?.url }) else { return nil }
-        let didAccess = url.startAccessingSecurityScopedResource()
-        defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+        guard let url = await FileSystem.run(urgency: .soon, { access in locate(hints, identifies: false, access: access)?.url }) else { return nil }
+        let scope = FileSystem.beginAccess(url)
+        defer { scope.end() }
         guard var book = try? await BookLoader.load(from: url, cachesPageList: cachesPageList) else { return nil }
         let sourceURL = book.sourceURL
-        book.sourceFacts = await FileIO.perform(qos: .utility) { BookSourceFacts.probe(sourceURL, makesBookmark: makesBookmark) }
+        book.sourceFacts = await FileSystem.run(urgency: .soon) { access in BookSourceFacts.probe(sourceURL, makesBookmark: makesBookmark, access: access) }
         return book
     }
 
@@ -366,7 +368,7 @@ enum LibraryImportExportService {
             // 今読み込めたbook.sourceURLから識別子を取得し直し、書き出すJSONに含める。
             // ついでにDB側の該当行にも補完しておく(ItemRecords.backfill 参照。
             // 次回以降のエクスポートで再び同じ手間をかけずに済む)。
-            // 識別子は読み込みと一緒に FileIO の上で求めてある(`loadBook` の `sourceFacts`)。
+            // 識別子は読み込みと一緒に FileSystem の上で求めてある(`loadBook` の `sourceFacts`)。
             if fileNodeIdentifier == nil {
                 fileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
                 if let fileNodeIdentifier {
@@ -412,13 +414,13 @@ enum LibraryImportExportService {
     /// レイアウト設定はpageKeyをそのまま使うため、本を読み込み直す必要が無く軽量に書き出せる。
     ///
     /// ユーザー要望(後方互換性): 識別子を持たない古いBookLayoutSettings行についても、
-    /// LayoutStore.resolvedURL(bookmarkData:bookID:)(FileIO の上)でファイルの実在が確認できる場合は、そこから
+    /// LayoutStore.resolvedURL(bookmarkData:bookID:)(FileSystem の上)でファイルの実在が確認できる場合は、そこから
     /// 改めて識別子を取得してJSONに含める(ついでにDB側にも補完しておく。exportBookmarksの
     /// 同種の処理と同じ理由)。resolvedURL自体はbookmarkDataの解決またはbookIDの生パスへの
     /// フォールバックのどちらもfileExistsで確認済みのURLしか返さないため、ここで本自体を
     /// 読み込み直す(BookLoader)必要は無い。
     ///
-    /// 存在の確かめと識別子の取得は、まとめて `FileIO` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで解いていた)。
+    /// 存在の確かめと識別子の取得は、まとめて `FileSystem` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで解いていた)。
     private static func exportLayouts(layoutStore: LayoutStore) async -> ([ExportedBookLayoutEntry], [String]) {
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
         var entries: [ExportedBookLayoutEntry] = []
@@ -457,17 +459,17 @@ enum LibraryImportExportService {
 
         // (見つかったか, 今の識別子)。識別子は記録に無い本だけ求める。
         let sendableProbes = probes
-        let probed: [(found: Bool, identifier: FileNodeIdentifier?)] = await FileIO.perform(qos: .utility) {
+        let probed: [(found: Bool, identifier: FileNodeIdentifier?)] = await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return sendableProbes.map { probe in
                 guard let url = LayoutStore.resolvedURL(
-                    bookmarkData: probe.bookmarkData, bookID: probe.bookID, volumeUUID: probe.volumeUUID, volumes: volumes) else {
+                    bookmarkData: probe.bookmarkData, bookID: probe.bookID, volumeUUID: probe.volumeUUID, volumes: volumes, access: access) else {
                     return (false, nil)
                 }
                 guard probe.needsIdentifier else { return (true, nil) }
-                let didAccess = url.startAccessingSecurityScopedResource()
-                defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-                return (true, FileNodeIdentifier.current(for: url))
+                let scope = FileSystem.beginAccess(url)
+                defer { scope.end() }
+                return (true, FileNodeIdentifier.current(for: url, access: access))
             }
         }
 
@@ -502,7 +504,7 @@ enum LibraryImportExportService {
     /// 並びは追加日時の昇順で固定する。同じ内容のライブラリから書き出したJSONが毎回同じ並びに
     /// なり、差分を取りやすい(exportMetadataがbookID順に揃えているのと同じ理由)。
     ///
-    /// 識別子を持たない行の実体探しと識別子の取得は、まとめて `FileIO` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで
+    /// 識別子を持たない行の実体探しと識別子の取得は、まとめて `FileSystem` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで
     /// 解いていた)。
     private static func exportCollections(collectionStore: CollectionStore) async -> [ExportedLibrary] {
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。識別子の欄は後から埋める。
@@ -554,14 +556,14 @@ enum LibraryImportExportService {
         }
 
         let bookmarks = missing.map { (bookID: $0.bookID, data: $0.bookmarkData) }
-        let identifiers: [FileNodeIdentifier?] = await FileIO.perform(qos: .utility) {
+        let identifiers: [FileNodeIdentifier?] = await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return bookmarks.map { pending in
                 guard let url = CollectionStore.existingURL(
-                    fromBookmark: pending.data, recordedPath: pending.bookID, volumes: volumes) else { return nil }
-                let didAccess = url.startAccessingSecurityScopedResource()
-                defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-                return FileNodeIdentifier.current(for: url)
+                    fromBookmark: pending.data, recordedPath: pending.bookID, volumes: volumes, access: access) else { return nil }
+                let scope = FileSystem.beginAccess(url)
+                defer { scope.end() }
+                return FileNodeIdentifier.current(for: url, access: access)
             }
         }
         for (pending, identifier) in zip(missing, identifiers) {
@@ -577,19 +579,21 @@ enum LibraryImportExportService {
 
     // MARK: - JSONの読み書き
 
-    /// 符号化はここ(メイン。JSON の型の `Codable` はメインに分離されている)、書き込みは FileIO の上で(保存先が応答しない共有でも
-    /// メインを止めない。2026-10-05 の効率の監査 A4)。
-    static func write(_ file: QooLibraryExportFile, to url: URL) async throws {
+    /// 符号化はここ(メイン。JSON の型の `Codable` はメインに分離されている)、書き込みは FileSystem の上で(保存先が応答しない共有でも
+    /// メインを止めない。2026-10-05 の効率の監査 A4)。窓口の一時の場所で書き上げてから置く(計画 fs-commonization の表 2 の 14 ――
+    /// 以前は選んだ場所へ直に書き、置いたことを知らせなかった)。
+    /// - Parameter fileItems: 置く窓口(アプリは `.shared`。テストは自前のもの)。
+    static func write(_ file: QooLibraryExportFile, to url: URL, placingWith fileItems: FileItems) async throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(file)
-        try await FileIO.perform { try data.write(to: url, options: .atomic) }
+        try await fileItems.place(data, at: url)
     }
 
-    /// 読み込みは FileIO の上で、復号はここ(メイン)で(`write` と同じ分け方。2026-10-11 の規約監査 ―― 以前はパネルの完了ハンドラ
+    /// 読み込みは FileSystem の上で、復号はここ(メイン)で(`write` と同じ分け方。2026-10-11 の規約監査 ―― 以前はパネルの完了ハンドラ
     /// から同期で読み、選んだファイルが応答しない共有の上だとメインが止まった)。
     static func read(from url: URL) async throws -> QooLibraryExportFile {
-        let data = try await FileIO.perform { try Data(contentsOf: url) }
+        let data = try await FileSystem.run { access in try access.read(url) }
         return try JSONDecoder().decode(QooLibraryExportFile.self, from: data)
     }
 
@@ -716,6 +720,8 @@ enum LibraryImportExportService {
         cachesPageList: Bool = true
     ) async -> ImportSummary {
         var summary = ImportSummary()
+        // 規則は設定ファイルを読み終えてから置き換える(読み終えた中身で上書きされない。MetadataRulesStore.isLoaded)。
+        await metadataRulesStore.waitUntilLoaded()
         // StackNest の本(参照ファイル)には保存データを残さない(MangaBook.leavesNoRecord)。取り込むファイルにあっても、どのカテゴリでも
         // 読み込まない(本を読み込むカテゴリは StackNest へ問い合わせることにもなる)。飛ばした冊数は結果に出す(見つからなかった本とは
         // 分けて数える)。
@@ -788,20 +794,28 @@ enum LibraryImportExportService {
                 )
             }
             if let smart = file.smartLibrary, policies.smartLibrary != .ignore {
+                // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
+                let importable = await BackupFolderPaths.importable(smart.folderPaths.map(PlaceKey.trimmingTrailingSlashes))
                 let added = backupStores.smartLibrary.importBackup(
                     shelves: smart.shelves, folderPaths: smart.folderPaths,
-                    pins: decodePins(smart.pins), replacingExisting: policies.smartLibrary == .overwrite
+                    pins: decodePins(smart.pins), replacingExisting: policies.smartLibrary == .overwrite, importable: importable
                 )
                 summary.smartLibraryImportedShelves += added.shelves
                 summary.smartLibraryImportedFolders += added.folders
             }
             if let browser = file.fileBrowser, policies.fileBrowser != .ignore {
                 let replacing = policies.fileBrowser == .overwrite
+                let rules = browser.autoRenameRules.map(\.rule)
+                // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
+                let importable = await BackupFolderPaths.importable(
+                    browser.favoriteLocationPaths.map(FavoriteLocationStore.importPath(for:))
+                        + rules.flatMap { $0.targets.map(\.path) }
+                )
                 summary.fileBrowserImportedLocations += backupStores.favoriteLocations.importBackup(
-                    paths: browser.favoriteLocationPaths, replacingExisting: replacing
+                    paths: browser.favoriteLocationPaths, replacingExisting: replacing, importable: importable
                 )
                 summary.fileBrowserImportedAutoRenameRules += backupStores.autoRename.importBackup(
-                    rules: browser.autoRenameRules.map(\.rule), replacingExisting: replacing
+                    rules: rules, replacingExisting: replacing, importable: importable
                 )
             }
             if let settings = file.settings, policies.settings != .ignore {
@@ -874,7 +888,7 @@ enum LibraryImportExportService {
         summary: inout ImportSummary
     ) async {
         // 他のカテゴリと同じく、ファイルノード識別子での照合を優先する(別の端末・移動後で
-        // パスが変わっていても引き継げる)。手がかりはメインで項目ごとの記録(窓口 C)から集め、解決はまとめて FileIO の上で(`locateAll`)。
+        // パスが変わっていても引き継げる)。手がかりはメインで項目ごとの記録(窓口 C)から集め、解決はまとめて FileSystem の上で(`locateAll`)。
         let located = await locateAll(await gatherHints(
             entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: layoutStore.records
         ), identifies: false)
@@ -936,7 +950,7 @@ enum LibraryImportExportService {
     /// 以前は 1 件ごとの場所の照合と、行ごとのブックマークの作成・識別子の stat(`upsertAll` の `sourceURL`)を、await を挟まずに
     /// メインで回していた。メタデータ生成が作った行はブックマークを持たないので、同じ Mac への復元でも行の数だけ作り、実在する本
     /// 5000 件で 8.6 秒止まった(実測。読み込み中の回転表示も止まる)。いまは照合を区切ってメインを譲り(`yieldPeriodically`)、書き込みも
-    /// 区切り(`upsertAllInBatches`)、手がかり(ブックマークと識別子)は FileIO の上でまとめて作ってから入れる(`fillLocators` ――
+    /// 区切り(`upsertAllInBatches`)、手がかり(ブックマークと識別子)は FileSystem の上でまとめて作ってから入れる(`fillLocators` ――
     /// メタデータの編集ウインドウの一括の操作と同じ)。
     private static func applyMetadata(
         _ entries: [ExportedBookMetadataEntry], policy: ImportPolicy,
@@ -951,7 +965,7 @@ enum LibraryImportExportService {
         var sourceImported = Set<String>()
         // 他のカテゴリと同じく、ファイルノード識別子による照合を優先し、解決できた場合は
         // 現在のパスをbookIDとして使う(別マシン/移動後でパスが変わっていても引き継げる)。手がかりはメインで集め
-        // (書き込みはループの後の upsertAll だけなので、識別子の索引を作って使う)、解決はまとめて FileIO の上で(`locateAll`)。
+        // (書き込みはループの後の upsertAll だけなので、識別子の索引を作って使う)、解決はまとめて FileSystem の上で(`locateAll`)。
         let located = await locateAll(await gatherHints(
             entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: layoutStore.records
         ), identifies: false)
@@ -987,12 +1001,12 @@ enum LibraryImportExportService {
         summary.metadataImportedBooks += await metadataStore.upsertAllInBatches(batch) { written in
             metadataStore.markSourceMetadataImported(Set(written.map(\.bookID)).intersection(sourceImported))
         }
-        // 手がかりはファイルに触るので FileIO の上でまとめて作る(上の型コメント)。書いた行のうち、まだ無いものにだけ入る。
+        // 手がかりはファイルに触るので FileSystem の上でまとめて作る(上の型コメント)。書いた行のうち、まだ無いものにだけ入る。
         let written = Set(batch.map(\.bookID))
         let targets = locatorTargets.filter { written.contains($0.key) }
         if !targets.isEmpty {
-            let locators = await FileIO.perform(qos: .utility) {
-                targets.mapValues { BookMetadataStore.makeLocator(for: $0) }
+            let locators = await FileSystem.run(urgency: .soon) { access in
+                targets.mapValues { BookMetadataStore.makeLocator(for: $0, access: access) }
             }
             metadataStore.fillLocators(locators)
         }
@@ -1018,8 +1032,8 @@ enum LibraryImportExportService {
 
     /// 手がかりから、コレクションへ登録する材料を作る。見つからなければその本はnil。
     ///
-    /// **`FileIO` の上で走る**(applyCollectionsのコメント参照)。以前は `@concurrent` で協調スレッドプールの上を走り、応答しない共有の
-    /// 本があるとプールのスレッドを塞いだ(同じ形の `CollectionStore.makePendingItems` は先に FileIO へ移してあった。2026-10-11 の
+    /// **`FileSystem` の上で走る**(applyCollectionsのコメント参照)。以前は `@concurrent` で協調スレッドプールの上を走り、応答しない共有の
+    /// 本があるとプールのスレッドを塞いだ(同じ形の `CollectionStore.makePendingItems` は先に FileSystem へ移してあった。2026-10-11 の
     /// 規約監査で揃えた)。
     ///
     /// **ブックマークを解決したURLは、アクセスを開始してから触る**(監査で指摘 2026-09-13)。
@@ -1030,24 +1044,24 @@ enum LibraryImportExportService {
     static func makePendingItems(
         for hints: [BookLocatorHints]
     ) async -> [CollectionStore.PendingItem?] {
-        await FileIO.perform(qos: .utility) {
+        await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return hints.map { hint in
                 for data in hint.bookmarks {
                     // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中まで追った本も以前どおり使う)。
                     let url: URL
-                    switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes) {
+                    switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access) {
                     case .present(let found), .inTrash(let found): url = found
                     default: continue
                     }
-                    let didAccess = url.startAccessingSecurityScopedResource()
-                    defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-                    guard let item = CollectionStore.makePendingItem(for: url) else { continue }
+                    let scope = FileSystem.beginAccess(url)
+                    defer { scope.end() }
+                    guard let item = CollectionStore.makePendingItem(for: url, access: access) else { continue }
                     return item
                 }
-                let fallback = URL(fileURLWithPath: hint.bookID)
-                guard FileManager.default.fileExists(atPath: fallback.path) else { return nil }
-                return CollectionStore.makePendingItem(for: fallback)
+                let fallback = access.fileURL(path: hint.bookID)
+                guard access.exists(fallback, followingLinks: true) else { return nil }
+                return CollectionStore.makePendingItem(for: fallback, access: access)
             }
         }
     }
@@ -1108,12 +1122,13 @@ enum LibraryImportExportService {
         // 自動登録フォルダを実体のパスにする(外。CollectionStore.AutoFolder ―― ほかの入り口と同じく、実体のパスで書く)。
         // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
         // マウントの一覧は MNT_NOWAIT で、応答しない共有でも止まらない。
-        let mounts = MountTable.current()
-        let folderPaths = Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }
-            .filter { !$0.isEmpty && BackupFolderPaths.shouldImport($0, mounts: mounts) })
-        let autoFolders: [String: CollectionStore.AutoFolder] = await FileIO.perform {
-            Dictionary(uniqueKeysWithValues: folderPaths.map {
-                ($0, CollectionStore.AutoFolder.canonicalBlocking(URL(fileURLWithPath: $0, isDirectory: true), mounts: mounts))
+        let mounts = FileSystem.volumes()
+        let candidates = Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }.filter { !$0.isEmpty })
+        let autoFolders: [String: CollectionStore.AutoFolder] = await FileSystem.run { access in
+            // 有無の確かめも外で(表 2 の 5)。
+            let folderPaths = candidates.filter { BackupFolderPaths.shouldImport($0, mounts: mounts, access: access) }
+            return Dictionary(uniqueKeysWithValues: folderPaths.map {
+                ($0, CollectionStore.AutoFolder.canonicalBlocking(URL(fileURLWithPath: $0, isDirectory: true), mounts: mounts, access: access))
             })
         }
 
@@ -1324,7 +1339,7 @@ enum LibraryImportExportService {
             // ファイルをバックアップからコピーしてきた場合など、実体のinodeがJSONの記録時点と
             // 変わっているケースに対応するため。qooViewer改善要望.md「ファイルパスならば実在する
             // 場合、inodeをDB上のinodeはそのファイルパスから再取得してinodeで設定すること」参照)。
-            // 読み込みと一緒に FileIO の上で(スコープを開いたまま)求めてある(`loadBook` の `sourceFacts`。2026-10-11 の規約監査)。
+            // 読み込みと一緒に FileSystem の上で(スコープを開いたまま)求めてある(`loadBook` の `sourceFacts`。2026-10-11 の規約監査)。
             let resolvedFileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
             // シークレットフォルダの本は、上書きで消す前に飛ばす(書く口は捨てるので、消して足せないことになる)。
             let recording = Recording.of(bookID: bookID, leavesNoRecord: false)

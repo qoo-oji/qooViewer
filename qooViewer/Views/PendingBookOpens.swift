@@ -30,7 +30,7 @@ final class PendingBookOpens: ObservableObject {
 
     /// 表示までの待ち(本を開く札 `BookLoadingOverlay` と同じ。ローカルの本はほぼ一瞬で解決するので、ちらつかせない)。
     /// **`Task.sleep` ではなく `DispatchQueue`**: 協調スレッドプールが塞がっていると `Task.sleep` は発火しない
-    /// (FileIO.swift の型コメントの実測)―― 待ちが長くなるのはまさにその場面。
+    /// (FileSystem.swift の型コメントの実測)―― 待ちが長くなるのはまさにその場面。
     static let waitIndicatorDelay: TimeInterval = 0.4
 
     /// 待っている「新しいタブ・ウインドウで開く」の数(テスト用。終わったものは外す)。

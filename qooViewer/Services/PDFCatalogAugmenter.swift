@@ -78,31 +78,31 @@ nonisolated enum PDFCatalogAugmenter {
     /// PDFExporterが「書き出しに失敗すると壊れたファイルだけが残る」不具合を直したときと
     /// 同じ考え方。呼び出し元(BookExportViewModel.exportOne)は一時ファイルへ書き出してから
     /// 出力先を置き換えるため、ここで投げても利用者の既存ファイルは失われない。
-    static func apply(_ augmentation: Augmentation, to url: URL) throws {
+    /// - Parameter target: 書き出しの書きかけ(窓口の一時の場所。`FileAccess.openForWriting` の `.update` で開く)。
+    static func apply(_ augmentation: Augmentation, to target: WriteTarget, access: borrowing FileAccess) throws {
         guard !augmentation.isEmpty else { return }
+        let url = target.url
 
         let originalLength: UInt64
         let originalHeaderVersionBytes: [UInt8]
         do {
-            let handle = try FileHandle(forUpdating: url)
+            let handle = try access.openForWriting(target, .update)
             defer { try? handle.close() }
 
-            originalLength = try handle.seekToEnd()
+            originalLength = try handle.length()
             let layout = try readLayout(handle: handle, fileLength: originalLength)
             originalHeaderVersionBytes = layout.headerVersionBytes
 
             let update = try makeIncrementalUpdate(
                 augmentation, layout: layout, appendingAt: originalLength
             )
-            try handle.seek(toOffset: originalLength)
-            try handle.write(contentsOf: update)
+            try handle.write(update, at: originalLength)
             // `/Metadata`はPDF 1.4で追加された項目。CoreGraphicsは`%PDF-1.3`と宣言するため、
             // 追記した内容に見合うようヘッダも引き上げる(桁数が同じなので既存のオフセットは
             // 1つもずれない)。厳密な1.3リーダーは/Metadataごと無視するだけで壊れはしないが、
             // 宣言と中身は揃えておく。
             if layout.needsVersionBump {
-                try handle.seek(toOffset: layout.headerVersionOffset)
-                try handle.write(contentsOf: Data(Self.minimumVersionBytes))
+                try handle.write(Data(Self.minimumVersionBytes), at: layout.headerVersionOffset)
             }
             // ここでsynchronize()(fsync)はしない。書き込んだ内容は閉じた時点でOSから見えており、
             // 下の読み直しにはそれで足りる。1冊が数百MBになりうるPDFでディスクへの同期を待つと、
@@ -117,24 +117,25 @@ nonisolated enum PDFCatalogAugmenter {
         // (万一CoreGraphicsの出力形式が変わって解析を誤っても、壊れたPDFを利用者へ
         //  渡さないため。想定外の構造は上のreadLayoutで弾いているので、通常ここは必ず通る)。
         if !verify(augmentation, at: url) {
-            restore(url: url, toLength: originalLength, headerVersionBytes: originalHeaderVersionBytes)
+            restore(target, toLength: originalLength, headerVersionBytes: originalHeaderVersionBytes, access: access)
             throw AugmentError.verificationFailed
         }
     }
 
     /// 追記前の状態へ戻す。ここでの失敗はもう報告しようがない(呼び出し元は元のエラーを投げる)。
-    private static func restore(url: URL, toLength length: UInt64, headerVersionBytes: [UInt8]) {
-        guard let handle = try? FileHandle(forUpdating: url) else { return }
+    private static func restore(
+        _ target: WriteTarget, toLength length: UInt64, headerVersionBytes: [UInt8], access: borrowing FileAccess
+    ) {
+        guard let handle = try? access.openForWriting(target, .update) else { return }
         defer { try? handle.close() }
-        try? handle.truncate(atOffset: length)
+        try? handle.truncate(at: length)
         if headerVersionBytes.count == minimumVersionBytes.count {
-            try? handle.seek(toOffset: headerVersionOffset)
-            try? handle.write(contentsOf: Data(headerVersionBytes))
+            try? handle.write(Data(headerVersionBytes), at: headerVersionOffset)
         }
     }
 
     private static func verify(_ augmentation: Augmentation, at url: URL) -> Bool {
-        guard let document = CGPDFDocument(url as CFURL), document.numberOfPages > 0,
+        guard let document = openPDFDocument(at: url), document.numberOfPages > 0,
               let catalog = document.catalog
         else { return false }
 
@@ -277,7 +278,7 @@ nonisolated enum PDFCatalogAugmenter {
     /// 末尾の`startxref`を探すために読む量。
     private static let trailerSearchLength = 2048
 
-    private static func readLayout(handle: FileHandle, fileLength: UInt64) throws -> FileLayout {
+    private static func readLayout(handle: WritableFile, fileLength: UInt64) throws -> FileLayout {
         guard fileLength > headerVersionOffset + 3 else { throw AugmentError.unsupportedStructure }
 
         let header = try read(handle: handle, at: 0, count: Int(headerVersionOffset) + 3)
@@ -344,9 +345,9 @@ nonisolated enum PDFCatalogAugmenter {
         )
     }
 
-    private static func read(handle: FileHandle, at offset: UInt64, count: Int) throws -> [UInt8] {
-        try handle.seek(toOffset: offset)
-        guard let data = try handle.read(upToCount: count), data.count == count else {
+    private static func read(handle: WritableFile, at offset: UInt64, count: Int) throws -> [UInt8] {
+        let data = try handle.read(at: offset, count: count)
+        guard data.count == count else {
             throw AugmentError.unsupportedStructure
         }
         return Array(data)

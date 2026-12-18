@@ -36,11 +36,9 @@ struct HomeLastBookButton: View {
     /// **型に 1 つだけ持つ**(`body` の中で作ると、描き直しのたびに購読し直す)。テストの中では、ファイルの変更の知らせは
     /// 自分だけの箱から来る = 何も届かない(`FileSystemChangeCenter.defaultForState`)。
     private static let recheckTriggers: AnyPublisher<FileSystemChange?, Never> = {
-        let workspace = NSWorkspace.shared.notificationCenter
-        let system = Publishers.Merge3(
-            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification),
-            workspace.publisher(for: NSWorkspace.didMountNotification),
-            workspace.publisher(for: NSWorkspace.didUnmountNotification)
+        let system = Publishers.Merge(
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).map { _ in () },
+            FileSystem.volumeChanges().map { _ in () }
         )
         .map { _ in FileSystemChange?.none }
         .receive(on: DispatchQueue.main)

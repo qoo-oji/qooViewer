@@ -17,7 +17,7 @@ import Quartz
 /// - 読み取り専用モードでも使える(何も書き換えない)。
 /// - **記号リンク・エイリアスは先を見せる**(2026-09-29 実測: `QLPreviewPanel` にリンクの URL をそのまま渡すと、Finder と違って
 ///   リンクのファイル自体 ―― 「エイリアス、14 バイト」 ―― が出た。Finder は先をプレビューし、題を「名前 (エイリアス)」にする)。
-///   先はアイコンと同じ規則(`FileBrowserLinkResolver.backgroundTarget`: 触ってよい場所だけ)で FileIO の上で解き、解けたら差し替えて
+///   先はアイコンと同じ規則(`FileBrowserLinkResolver.backgroundTarget`: 触ってよい場所だけ)で FileSystem の上で解き、解けたら差し替えて
 ///   `reloadData`。断られた先(共有・未接続・保護下)はリンク自身のまま。
 @MainActor
 final class FileBrowserQuickLook: NSObject {
@@ -44,17 +44,17 @@ final class FileBrowserQuickLook: NSObject {
     }
 
     /// 選択の項目からパネルの項目を作る。記号リンク・エイリアスは先を解く(`FileBrowserLinkResolver.backgroundTarget`。解けなければ
-    /// リンク自身)。**FileIO の上で呼ぶ**(先を解くのはリンクと先の各段の lstat)。
+    /// リンク自身)。**FileSystem の上で呼ぶ**(先を解くのはリンクと先の各段の lstat)。
     nonisolated static func previewItems(
-        for entries: [FileBrowserEntry], currentFolder: URL?, mountTable: MountTable,
+        for entries: [FileBrowserEntry], currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
-        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
+        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes, access: borrowing FileAccess
     ) -> [(url: URL, title: String)] {
         entries.map { entry in
             guard entry.isLink,
                   let target = FileBrowserLinkResolver.backgroundTarget(
                     of: entry.url, currentFolder: currentFolder, mountTable: mountTable,
-                    protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
+                    protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
                   )
             else { return (entry.url, entry.displayName) }
             // 種類の説明は Finder の「エイリアス」(OS の言語)。無ければ名前だけ。
@@ -128,7 +128,7 @@ final class FileBrowserQuickLook: NSObject {
         actions?.state?.selectedEntries.map(\.url) ?? []
     }
 
-    /// いまの選択をまず項目そのもので見せ、記号リンク・エイリアスがあれば先を FileIO で解いて差し替える(型コメント)。
+    /// いまの選択をまず項目そのもので見せ、記号リンク・エイリアスがあれば先を FileSystem で解いて差し替える(型コメント)。
     private func showSelection(in panel: QLPreviewPanel) {
         let entries = actions?.state?.selectedEntries ?? []
         items = entries.map { Item(url: $0.url, title: $0.displayName) }
@@ -136,10 +136,10 @@ final class FileBrowserQuickLook: NSObject {
         resolvingSelection = selection
         guard entries.contains(where: \.isLink) else { return }
         let currentFolder = actions?.state?.currentFolder
-        let mountTable = MountTable.current()
+        let mountTable = FileSystem.volumes()
         Task { [weak self, weak panel] in
-            let resolved = await FileIO.perform {
-                Self.previewItems(for: entries, currentFolder: currentFolder, mountTable: mountTable)
+            let resolved = await FileSystem.run { access in
+                Self.previewItems(for: entries, currentFolder: currentFolder, mountTable: mountTable, access: access)
             }
             guard let self, let panel, panel.dataSource === self, self.resolvingSelection == selection,
                   self.selectedURLs() == selection

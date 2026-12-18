@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import QooMetaKit
 import SwiftData
 import Testing
 
@@ -63,7 +64,7 @@ struct AppStoresWiringTests {
         #expect(stores.bookmarkStore.bookmarks(forBookID: book.path).isEmpty)
         #expect(stores.metadataStore.metadata(forBookID: newBookPath)?.author == "A")
         #expect(stores.favoriteLocations.items.map(\.path) == [to.path])
-        #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [MountTable.normalized(to.path)])
+        #expect(stores.secretFolderStore.folders.map(PlaceKey.trimmingTrailingSlashes) == [PlaceKey.trimmingTrailingSlashes(to.path)])
         #expect(stores.smartLibraryStore.folders.map(\.path) == [to.path])
     }
 
@@ -87,7 +88,7 @@ struct AppStoresWiringTests {
 
         #expect(outcome.accepted == [shelf.path])
         #expect(stores.metadataStore.metadata(forBookID: to.appendingPathComponent("book-a").path)?.author == "A")
-        #expect(stores.secretFolderStore.folders.map(MountTable.normalized) == [MountTable.normalized(to.path)])
+        #expect(stores.secretFolderStore.folders.map(PlaceKey.trimmingTrailingSlashes) == [PlaceKey.trimmingTrailingSlashes(to.path)])
         #expect(stores.smartLibraryStore.folders.map(\.path) == [to.path])
         // 同じ組をもう一度知らせても、本の付け替えは試さない(この起動の間に 1 度だけ)。
         #expect(stores.foundMoves.report([.init(from: shelf, to: to)]).accepted.isEmpty)
@@ -193,6 +194,48 @@ struct AppStoresWiringTests {
         #expect(MetadataGenerator.appWide === previousAppWide)
     }
 
+    // MARK: - 起動の下ごしらえ
+
+    /// 起動の下ごしらえの順(AppStores の `launchPreparation`: corpus.json の移し替え → 下書きの移し替え → 名前の読みだけの行の
+    /// 片付け)。片付けは母体の記録を読むので、corpus.json を移す前に片付けると、母体にある本の読みだけの行まで消える。
+    @Test("起動の下ごしらえは corpus.json と下書きを移してから読みだけの行を片付ける(母体にある本の行は残る)")
+    func launchPreparationMigratesBeforePruning() async throws {
+        let temporary = try TemporaryDirectory("wiring-launch-order")
+        let kept = temporary.file("books/kept.cbz").path
+        let dropped = temporary.file("books/dropped.cbz").path
+        let drafted = temporary.file("books/drafted.cbz").path
+        let corpusFolder = DocumentFolder(testRoot: temporary.file("corpus"))
+        try corpusFolder.write(
+            Data(#"{"version":1,"collectionBookIDs":["\#(kept)"],"smartLibrary":{}}"#.utf8), as: "corpus.json")
+        let draftsFolder = DocumentFolder(testRoot: temporary.file("drafts"))
+        let draft = MetadataDraftStore.Draft(
+            confirmation: .notInSeries(fields: ConfirmedFields([.title: ["架空の題"]])), preset: nil)
+        try draftsFolder.write(try JSONEncoder().encode([drafted: draft]), as: "drafts.json")
+
+        let harness = try AppStoresHarness(label: "wiring-launch-order") {
+            $0.runsLaunchSweeps = true
+            $0.metadataCorpus = DocumentRef(folder: corpusFolder, name: "corpus.json")
+            $0.metadataDraftStore = MetadataDraftStore(document: DocumentRef(folder: draftsFolder, name: "drafts.json"))
+        }
+        defer { harness.close() }
+        let stores = harness.stores
+        // 下ごしらえは規則を読み終えるのを待ってから走る。ここまでは同じメインの周回の中なので、先に読みだけの行を置ける。
+        let parsedOnly = BookMetadataRowState(isLocked: false)
+        stores.metadataStore.upsertAll([
+            .init(bookID: kept, values: BookMetadataValues(title: "残る"), state: parsedOnly),
+            .init(bookID: dropped, values: BookMetadataValues(title: "消える"), state: parsedOnly),
+        ])
+
+        await stores.launchPreparation?.value
+
+        #expect(!corpusFolder.exists("corpus.json"))
+        #expect(!draftsFolder.exists("drafts.json"))
+        #expect(stores.metadataCorpusStore.collectionBookIDs == [kept])
+        #expect(stores.metadataStore.record(forBookID: kept) != nil, "母体にある本の読みだけの行は残る")
+        #expect(stores.metadataStore.record(forBookID: dropped) == nil, "ほかに覚えている理由の無い読みだけの行は消える")
+        #expect(stores.metadataStore.record(forBookID: drafted) != nil, "下書きは行へ移り、片付けで消えない")
+    }
+
     // MARK: - 在るかの確かめ
 
     @Test("在るかの確かめは、記録どおりの場所にある本だけを返す")
@@ -205,7 +248,7 @@ struct AppStoresWiringTests {
         let missing = harness.temporary.file("missing")
         let probes = BookExistenceProbe.make(
             bookIDs: [present, missing].map(\.path), records: stores.metadataStore.records, folderAccess: stores.folderAccess)
-        let existing = await AppStores.probeExistence(probes, mounts: MountTable.current())
+        let existing = await AppStores.probeExistence(probes, mounts: FileSystem.volumes())
         #expect(existing == [present.path])
     }
 }

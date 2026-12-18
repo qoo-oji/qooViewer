@@ -6,7 +6,7 @@ import Testing
 /// ファイルブラウザのクイックルックに渡す項目(Views/FileBrowser/FileBrowserQuickLook.swift)。パネルそのものは AppKit なので、
 /// 記号リンク・エイリアスの先の解決だけを見る。
 struct FileBrowserQuickLookTests {
-    private static let localOnly = MountTable(entries: [
+    private static let localOnly = VolumeTable(mounts: [
         .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
     ])
 
@@ -24,7 +24,7 @@ struct FileBrowserQuickLookTests {
         )
         let toShare = folder.appendingPathComponent("to-share")
         try FileManager.default.createSymbolicLink(atPath: toShare.path, withDestinationPath: "/Volumes/Share")
-        let remote = MountTable(entries: [
+        let remote = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])

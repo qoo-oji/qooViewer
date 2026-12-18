@@ -87,7 +87,7 @@ struct ItemStatusTests {
         let temporary = try TemporaryDirectory("item-status-link")
         let link = temporary.file("link")
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: temporary.file("nowhere").path)
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
 
         #expect(ItemStatus.judgePath(link, mounts: mounts) == .absent)
         #expect(ItemStatus.judgePath(link, mounts: mounts, followsLink: false) == .present(link))
@@ -187,7 +187,7 @@ struct ItemStatusTests {
     @Test("記録に UUID があっても、ネットワークのボリュームの上ならマウントの一覧で繋がりを見る(2026-12-13 の見直し)")
     func aRemoteVolumeWithAUUIDIsJudgedByTheMountTable() {
         let share = "/Volumes/qooViewer-share-\(UUID().uuidString)"
-        let mounts = MountTable(entries: [
+        let mounts = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/disk3s1s1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: share, mountedFrom: "//user@nas._smb._tcp.local/share", fileSystemType: "smbfs",
                   isLocal: false, isHiddenFromBrowsing: false),
@@ -232,7 +232,7 @@ struct ItemStatusTests {
 
     @Test("パスだけの判定も同じ口で 4 通りに分かれ、リンクをたどるかを口へ渡す")
     func pathJudgementThroughTheProbe() throws {
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         let temporary = try TemporaryDirectory("item-status-path-probe")
         let url = temporary.file("x")
         let seen = Recorder()
@@ -261,7 +261,7 @@ struct ItemStatusTests {
         let temporary = try TemporaryDirectory("item-status-folder")
         let folder = try temporary.directory("shelf")
         let here = URL(filePath: folder.path, directoryHint: .isDirectory)
-        let volume = try #require(MountTable.current().volumeIdentifier(folder))
+        let volume = try #require(FileSystem.volumes().volumeIdentifier(of: folder))
 
         // 1. 繋がっていない・記録したボリュームがその位置に無い(在っても見ない)。
         #expect(Self.judgeFolder("/Volumes/qooViewer-not-mounted-\(UUID().uuidString)/shelf") == .volumeNotConnected)
@@ -308,6 +308,28 @@ struct ItemStatusTests {
         let deletedData = try Self.bookmark(deleted)
         try FileManager.default.removeItem(at: deleted)
         #expect(Self.judgeFolder(deleted.path, bookmark: deletedData) == .absent)
+    }
+
+    @Test("isOnRecordedVolume: 外付けの根の下だけ、根に今あるボリュームの同定が記録の UUID と同じときに true。記録のボリュームの同定は ItemFacts.mountVolume")
+    func onRecordedVolume() throws {
+        guard let volume = DisposableVolume.make(.apfs, "recorded-volume") else { return }
+        let mounts = FileSystem.volumes()
+        let book = volume.file("book").path
+        let current = try #require(FileSystem.onCurrentThread { ItemFacts.mountVolume(of: volume.mountPoint, access: $0) })
+        #expect(FileSystem.onCurrentThread { ItemFacts.mountVolume(of: URL(fileURLWithPath: book), access: $0) } == current)
+        func onRecorded(_ path: String, _ recorded: Set<String>, _ seen: inout [String: String?]) -> Bool {
+            FileSystem.onCurrentThread { ItemStatus.isOnRecordedVolume(path, recordedVolumeUUIDs: recorded, mounts: mounts, seen: &seen, access: $0) }
+        }
+        var seen: [String: String?] = [:]
+        #expect(onRecorded(book, [current], &seen))
+        #expect(!onRecorded(book, ["another-volume"], &seen))
+        #expect(!onRecorded(book, [], &seen))
+        // 根ごとに 1 回だけ読む。
+        #expect(seen.count == 1)
+        // 外付けの根の下でないパスは照らさない。
+        #expect(onRecorded(NSTemporaryDirectory() + "book", [], &seen))
+        // 繋がっていない名前の下は、同定が読めないので false。
+        #expect(!onRecorded("/Volumes/not-mounted-\(UUID().uuidString)/book", [current], &seen))
     }
 }
 

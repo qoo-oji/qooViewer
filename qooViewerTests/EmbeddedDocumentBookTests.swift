@@ -193,7 +193,7 @@ struct EmbeddedDocumentBookTests {
     func theContentsBrowserWalksIntoDocuments() async throws {
         let folder = try makeFolder("browser-documents")
         let book = try await FixtureBook.load(folder.root)
-        let state = try #require(BookContentsBrowserState(book: book))
+        let state = try #require(FileSystem.onCurrentThread { BookContentsBrowserState(book: book, access: $0) })
         defer { state.releaseResources() }
         state.pageOrder = Dictionary(
             uniqueKeysWithValues: book.pages.enumerated().map { ($0.element.sortKey, $0.offset) }

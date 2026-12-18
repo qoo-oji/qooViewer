@@ -142,13 +142,16 @@ nonisolated enum PDFStructureResolver {
     /// nil は「確かめられなかった」 ―― ViewerViewModel は前者だけを覚えて次から読まない(BookPageListCache.Entry.sourceProbe)。
     static func resolveMetadataIfReadable(url: URL) -> SourceBookMetadata? {
         var metadata = SourceBookMetadata()
-        // ネットワーク上の PDF は読み込み層を通す(openPDFDocument。mmap しない。2026-09-27 の監査)。下の PDFKit の
-        // `PDFDocument(url:)` はファイルから開くほかに手が無い(データから開くと全体をメモリに載せる)ので、そのまま。
+        // XMP は窓口の読み手で読む(openPDFDocument。ネットワーク上なら読み込み層 ―― mmap しない。2026-09-27 の監査)。下の PDFKit の
+        // `PDFDocument(url:)` はファイルから開くほかに手が無い(データから開くと全体をメモリに載せる)ので、場所を渡す(目次と Info。
+        // 読み手を受け取れない枠組みの例外 ―― ファイルシステムの共通部品化の計画の表 1 の 8)。
         if let document = openPDFDocument(at: url), let packet = PDFXMPMetadata.readPacket(from: document) {
             metadata = PDFXMPMetadata.parse(packet)
         }
 
-        guard let document = PDFDocument(url: url) else { return metadata.isEmpty ? nil : metadata }
+        let target = FileSystem.frameworkURL(for: url)
+        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
+        guard let document = PDFDocument(url: target.url) else { return metadata.isEmpty ? nil : metadata }
         let attributes = document.documentAttributes ?? [:]
 
         if metadata.title.isEmpty {
@@ -230,10 +233,12 @@ nonisolated enum PDFStructureResolver {
     ///
     /// `openPDFDocument(at:)`(ネットワーク上の PDF を読み込み層に通す窓口)を通さず PDFKit で直に開くのは、`resolveMetadataIfReadable`
     /// と同じ理由 ―― アウトライン(`PDFOutline`)は PDFKit の `PDFDocument` にしか無く、`PDFDocument` はファイルから開くほかに手が無い
-    /// (データから開くと全体をメモリに載せる)。呼び出し元は FileIO の上で呼ぶ(ViewerViewModel の目次の取り込み。2026-10-11 の規約監査で
+    /// (データから開くと全体をメモリに載せる)。呼び出し元は FileSystem の上で呼ぶ(ViewerViewModel の目次の取り込み。2026-10-11 の規約監査で
     /// 理由を書き足した)。
     static func resolveOutlineIfReadable(url: URL) -> [PDFOutlineEntry]? {
-        guard let document = PDFDocument(url: url) else { return nil }
+        let target = FileSystem.frameworkURL(for: url)
+        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
+        guard let document = PDFDocument(url: target.url) else { return nil }
         guard let root = document.outlineRoot else { return [] }
         var entries: [PDFOutlineEntry] = []
         collect(outline: root, document: document, into: &entries)

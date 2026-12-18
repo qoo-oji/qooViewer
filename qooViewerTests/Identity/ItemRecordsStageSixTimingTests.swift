@@ -43,7 +43,7 @@ struct ItemRecordsStageSixTimingTests {
         var moves: [String: String] = [:]
         for index in stride(from: 0, to: count, by: 2) { moves[keys[index]] = "/s6-moved/\(index).cbz" }
         let rekey = clock.measure {
-            records.rekey(moves, mounts: MountTable(entries: []))
+            records.rekey(moves, mounts: VolumeTable(mounts: []))
         }
         let kept = Set(keys.enumerated().filter { !$0.offset.isMultiple(of: 2) && $0.offset < count / 2 }.map(\.element))
         let keep = clock.measure {

@@ -156,6 +156,8 @@ struct ShelfCoverSeparationTests {
         try makeLostExternalCover(forBookID: item.bookID, sourceURL: url, in: library)
 
         let first = makeExtractor(library, suite: suite)
+        // 移行は絵をメインの外で写す(2026-12-17 から)。済むのを待つ。
+        await first.waitUntilPrepared()
         first.releaseResources()
         let storedName = try #require(
             library.layouts.bookLayoutSettings(forBookID: item.bookID)?.shelfCoverImageFileName
@@ -263,7 +265,7 @@ struct ShelfCoverSeparationTests {
         #expect(PageColorReader.number(in: data) == 9)
 
         // 既定へ戻せば複製も消える(参照されない絵を残さない)。
-        // 消すのは FileIO の上で、終わりは待たない(段 10 ―― 以前はメインで同期に消した)。
+        // 消すのは FileSystem の上で、終わりは待たない(段 10 ―― 以前はメインで同期に消した)。
         library.layouts.clearShelfCover(forBookID: bookID)
         #expect(await eventually { FileManager.default.fileExists(atPath: storedURL.path) == false })
     }

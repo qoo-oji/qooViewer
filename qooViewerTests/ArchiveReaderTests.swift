@@ -125,23 +125,21 @@ struct ArchiveReaderTests {
 
     // MARK: - ファイルへの書き出し
 
-    @Test("extract は data(at:) と同じバイト列を書く", arguments: Fixtures.archivePaths)
+    @Test("入れ子の書庫の書き出し(読み出し + 窓口の一時ファイル)は data(at:) と同じバイト列を書く", arguments: Fixtures.archivePaths)
     func extractWritesSameBytes(path: String) throws {
         let expectation = Fixtures.archiveExpectation(path)
         guard expectation.encrypted != true, let entryPath = expectation.imagePaths.first else { return }
         let reader = try FixtureArchive.reader(path)
         let whole = try reader.data(at: entryPath)
 
-        let temp = try TemporaryDirectory("extract")
-        let destination = temp.file("out.bin")
-        try reader.extract(at: entryPath, to: destination, maxByteCount: whole.count)
-        #expect(try Data(contentsOf: destination) == whole)
+        let spilled = try NestedArchiveResolver.spill(entryPath, of: reader, maxByteCount: whole.count)
+        #expect(spilled.byteCount == whole.count)
+        #expect(try Data(contentsOf: spilled.file.url) == whole)
     }
 
     /// 索引の申告より実体が大きい(細工された・壊れた)書庫を、上限で止められること。
-    /// **書きかけのファイルを残さない**ところまでが約束(NestedArchiveResolver が一時ファイルの
-    /// 所有権を渡す前提にしている)。
-    @Test("extract は上限を超えたら entryTooLarge で止まり、書きかけを残さない", arguments: Fixtures.archivePaths)
+    /// **書きかけのファイルを残さない**ところまでが約束(失敗を伝える前に窓口が消し終える)。
+    @Test("入れ子の書庫の書き出しは上限を超えたら entryTooLarge で止まり、書きかけを残さない", arguments: Fixtures.archivePaths)
     func extractStopsAtLimit(path: String) throws {
         let expectation = Fixtures.archiveExpectation(path)
         guard expectation.encrypted != true, let entryPath = expectation.imagePaths.first else { return }
@@ -149,11 +147,10 @@ struct ArchiveReaderTests {
         let whole = try reader.data(at: entryPath)
 
         let temp = try TemporaryDirectory("extract-limit")
-        let destination = temp.file("out.bin")
         #expect(throws: ArchiveReaderError.entryTooLarge) {
-            try reader.extract(at: entryPath, to: destination, maxByteCount: whole.count - 1)
+            _ = try NestedArchiveResolver.spill(entryPath, of: reader, maxByteCount: whole.count - 1, in: temp.url)
         }
-        #expect(!FileManager.default.fileExists(atPath: destination.path), "書きかけのファイルが残っている")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: temp.url.path).isEmpty, "書きかけのファイルが残っている")
     }
 
     // MARK: - ソリッド書庫

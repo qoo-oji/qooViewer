@@ -45,7 +45,7 @@ nonisolated final class DisposableVolume {
     /// `kind` のボリュームの上に作業フォルダを作る。ボリュームが無ければテストを失敗させて nil。
     static func make(_ kind: Kind, _ label: String, sourceLocation: SourceLocation = #_sourceLocation) -> DisposableVolume? {
         let mountPoint = URL(fileURLWithPath: "/Volumes/qooViewerTest-\(kind.rawValue)", isDirectory: true)
-        guard MountTable.current().isMounted(mountPoint.path) else {
+        guard FileSystem.volumes().isMountPoint(mountPoint.path) else {
             Issue.record(
                 "テスト用ボリューム \(mountPoint.path) がありません。スキーム qooViewer の Test から走らせてください(scripts/test/test-volumes.sh attach)。",
                 sourceLocation: sourceLocation

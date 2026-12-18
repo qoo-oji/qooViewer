@@ -53,11 +53,11 @@ enum LastActiveBookStore {
         let generation = recordGenerations[key]
         return Task { @MainActor in
             if let recorded, recorded.path == url.path {
-                let node = await FileIO.perform { FileNodeIdentifier.current(for: url) }
+                let node = await FileSystem.run { access in FileNodeIdentifier.current(for: url, access: access) }
                 if node != nil, node == recorded.node { return }
             }
             // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ記録しない ―― 以前どおり)。
-            let made = await FileIO.perform { try? BookRowAnchors.probeRequiringBookmark(url) }
+            let made = await FileSystem.run { access in try? BookRowAnchors.probeRequiringBookmark(url, access: access) }
             guard let made, made.bookmarkData != nil, generation == recordGenerations[key] else { return }
             // いま作ったブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
             records.register(url.path, anchors: made, owner: .lastBook, recording: recording)
@@ -119,12 +119,12 @@ enum LastActiveBookStore {
     /// resolveLastActiveBookURLIfUnchanged参照。BookReadingStateの指紋と比較する必要があり、
     /// SwiftDataのModelContextを使うため、ここでは行わない)。
     ///
-    /// ブックマークの解決と存在確認でファイルシステムに触れるので、メインの外(FileIO)から呼ぶ(2026-09-27、表示の切り替えの
+    /// ブックマークの解決と存在確認でファイルシステムに触れるので、メインの外(FileSystem)から呼ぶ(2026-09-27、表示の切り替えの
     /// 監査の 11。以前は起動時にメインで呼んでいて、応答しないボリューム上の本だと起動が止まった)。
-    nonisolated static func resolve(bookmarkData data: Data) -> URL? {
+    nonisolated static func resolve(bookmarkData data: Data, access: borrowing FileAccess) -> URL? {
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。起動時に自動で開き直すものなので、繋がっていない共有へは繋ぎに行かない
         // (既定の `.background`。NAS の電源が落ちていると起動のたびに 30 秒後にダイアログが出る)。ゴミ箱へ移した本は開き直さない
         // (ブックマークはゴミ箱の中まで追う。2026-09-22 の監査)。
-        ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()).presentURL
+        ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).presentURL
     }
 }

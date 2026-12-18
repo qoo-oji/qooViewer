@@ -112,7 +112,7 @@ struct AutoRenameServiceTests {
     }
 
     /// 2026-10-04 のレビュー R3-2。よく使う項目そのもの(ホームも)を対象にできるので、規則がホームの標準のフォルダの名前を変えた。
-    /// 本物の判定(`FileOperationService.isProtectedLocation`)は実際のホームのパスで答えるので、一時フォルダでは差し替えて確かめる
+    /// 本物の判定(`FileItems.isProtectedLocation`)は実際のホームのパスで答えるので、一時フォルダでは差し替えて確かめる
     /// (本物のホームを走査しない)。
     @Test("走査は macOS が要るフォルダの名前を変える候補にしない")
     func scannerLeavesProtectedLocationsAlone() throws {
@@ -132,7 +132,7 @@ struct AutoRenameServiceTests {
         #expect(result.candidates.map(\.name) == ["shelf [tag]"])
         #expect(result.skips.isEmpty)
         // 本物の判定はホームの標準のフォルダを当てる(文字列だけ)。
-        #expect(FileOperationService.isProtectedLocation(path: FileBrowserListing.realHomeDirectory().path + "/Movies"))
+        #expect(FileItems.isProtectedLocation(path: FileBrowserListing.realHomeDirectory().path + "/Movies"))
     }
 
     @Test("走査は、別の綴り(大文字小文字違い)で開いている本も候補にしない(2026-10-04 のレビューの R3-4)")
@@ -486,7 +486,7 @@ struct AutoRenameServiceTests {
         #expect(harness.exists("shelf/one.zip"))
     }
 
-    /// 2026-10-04 のレビュー R3-3。照合が実体の確かめ(FileIO を待つ)より前だったので、待つ間に開いた本を戻していた。
+    /// 2026-10-04 のレビュー R3-3。照合が実体の確かめ(FileSystem を待つ)より前だったので、待つ間に開いた本を戻していた。
     @Test("実行ログから元の名前に戻すとき、実体を確かめる間に開かれた本も戻さない")
     func restoringChecksOpenBooksRightBeforeRenaming() async throws {
         let harness = try Harness("restore-open-late")
@@ -498,7 +498,7 @@ struct AutoRenameServiceTests {
         #expect(await eventually { harness.log.entries.filter(\.isRestorable).count == 1 })
         let one = try #require(harness.log.entries.first { $0.originalName == "one [tag].zip" })
 
-        // `restore` はメインで動き、最初に手放すのは実体の確かめ(FileIO)を待つところ。その前に積んだこの Task は、確かめから戻る前に
+        // `restore` はメインで動き、最初に手放すのは実体の確かめ(FileSystem)を待つところ。その前に積んだこの Task は、確かめから戻る前に
         // メインで走る(メインのキューは積んだ順)―― 別のウインドウで、確かめている間にその本を開いたのと同じ。
         let opened = shelf.appendingPathComponent("one.zip").path
         Task { harness.inUse = [opened] }
@@ -786,7 +786,7 @@ struct AutoRenameServiceTests {
         harness.favorites.add(shelf)
         harness.addRule(find: " [tag]", replace: "", target: shelf)
 
-        // start の直後は最初のパスが FileIO の上で待っている。
+        // start の直後は最初のパスが FileSystem の上で待っている。
         harness.service.start()
         harness.service.stop()
         // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)

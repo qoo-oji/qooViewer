@@ -13,14 +13,14 @@ import Foundation
 /// `NSWorkspace.icon(forFile:)` や `QLPreviewPanel` にリンクの URL を渡しても先は解かれない(エイリアスは先がフォルダ・アプリのときしか
 /// 解かれず、先がファイルなら白紙)。そこでどちらも**先のパスを自分で、先に触らずに**決める ―― 記号リンクは `readlink` の字面を解き
 /// (`symbolicLinkTarget`。`standardizingPath` は `..` を実体で解こうとして先に触る)、エイリアスはブックマークデータに記録されたパスを
-/// 読む(`URL.resourceValues(forKeys:fromBookmarkData:)`)。記録されたパスに何も無いときだけブックマークを解く(同じボリュームの中を
-/// ファイル ID で追う。`BookmarkResolution` は使わない: あれはアプリが保存したセキュリティスコープ付きのブックマーク用で、エイリアス
+/// 読む(窓口の `aliasRecordedPath`)。記録されたパスに何も無いときだけエイリアスを解く(窓口の `resolveAlias`。同じボリュームの中を
+/// ファイル ID で追う。アプリが保存したセキュリティスコープ付きのブックマークを解く `resolveBookmark` は使わない: エイリアス
 /// ファイルのブックマークにスコープは無い)。そのパスを**段ごとに** `mayRead` で確かめてから lstat し、途中の記号リンクも追う
 /// (`followSymbolicLinks`。字面だけで判断すると `~/nas → /Volumes/NAS` のようなローカルの記号リンクを経由する先を「ローカル」と
 /// 読み違え、`icon(forFile:)` が応答しない共有で 30 秒待った ―― レビュー 2026-09-29)。先がさらにエイリアスのファイルなら追う
 /// (`maxAliasHops` 段まで。輪は諦める)。
 ///
-/// **FileIO の上で呼ぶ**(リンク自身と、先の各段の lstat。`opening…` は応答しない共有で待ちうる ―― 利用者の操作なので構わないが、
+/// **FileSystem の上で呼ぶ**(リンク自身と、先の各段の lstat。`opening…` は応答しない共有で待ちうる ―― 利用者の操作なので構わないが、
 /// メインでは呼ばない)。
 nonisolated enum FileBrowserLinkResolver {
     /// 先と、その項目として扱うのに要る属性(先の stat 1 回)。
@@ -71,26 +71,26 @@ nonisolated enum FileBrowserLinkResolver {
     /// - Parameter currentFolder: 利用者が見ているフォルダ。先がデスクトップ・書類・ダウンロードの中なら、同じ場所の中を
     ///   見ているときだけ読む(フォルダの絵と同じ規則)。
     static func backgroundTarget(
-        of url: URL, currentFolder: URL?, mountTable: MountTable,
+        of url: URL, currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
-        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
+        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes, access: borrowing FileAccess
     ) -> URL? {
         backgroundOutcome(
             of: url, currentFolder: currentFolder, mountTable: mountTable,
-            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
+            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
         ).target
     }
 
     /// `backgroundTarget` の、断ったのと決められなかったのを区別する版(`Outcome`)。
     static func backgroundOutcome(
-        of url: URL, currentFolder: URL?, mountTable: MountTable,
+        of url: URL, currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
-        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
+        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes, access: borrowing FileAccess
     ) -> Outcome {
-        target(of: url, bookmarkOptions: [.withoutUI, .withoutMounting]) { target in
+        target(of: url, purpose: .background, access: access) { target in
             // ネットワーク越し・繋がっていないボリューム(`/Volumes/<名前>` が表に無い。触ると自動マウントや 30 秒の待ちになりうる)・
             // TCC の保護下(見ている場所と同じデスクトップ等の中を除く)は断る。**触らずに**決める。
-            !mountTable.isOnAnUnmountedVolume(target)
+            !mountTable.isOnDisconnectedVolume(target)
                 && DirectoryProbe.mayReadUnentered(
                     target, from: currentFolder, mountTable: mountTable,
                     prefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
@@ -100,13 +100,13 @@ nonisolated enum FileBrowserLinkResolver {
 
     /// `backgroundTarget` に先の stat 1 回を足したもの。
     static func backgroundTargetInfo(
-        of url: URL, currentFolder: URL?, mountTable: MountTable,
+        of url: URL, currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
-        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
+        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes, access: borrowing FileAccess
     ) -> Target? {
         if case .target(let info) = backgroundInfo(
             of: url, currentFolder: currentFolder, mountTable: mountTable,
-            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
+            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
         ) { return info }
         return nil
     }
@@ -120,15 +120,15 @@ nonisolated enum FileBrowserLinkResolver {
     }
 
     static func backgroundInfo(
-        of url: URL, currentFolder: URL?, mountTable: MountTable,
+        of url: URL, currentFolder: URL?, mountTable: VolumeTable,
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
-        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
+        categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes, access: borrowing FileAccess
     ) -> InfoOutcome {
         switch backgroundOutcome(
             of: url, currentFolder: currentFolder, mountTable: mountTable,
-            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
+            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
         ) {
-        case .target(let target): .target(info(of: target))
+        case .target(let target): .target(info(of: target, access: access))
         case .refused: .refused
         case .unresolvable: .unresolvable
         }
@@ -137,71 +137,65 @@ nonisolated enum FileBrowserLinkResolver {
     // MARK: - 利用者の操作(どこへでも)
 
     /// 記号リンク・エイリアス `url` の先。場所は選ばない(Finder と同じ)。記号リンク・エイリアスでなければ nil。
-    static func openingTarget(of url: URL) -> URL? {
-        target(of: url, bookmarkOptions: [.withoutUI]) { _ in true }.target
+    static func openingTarget(of url: URL, access: borrowing FileAccess) -> URL? {
+        target(of: url, purpose: .userOpen, access: access) { _ in true }.target
     }
 
     /// `openingTarget` に先の stat 1 回を足したもの。
-    static func openingTargetInfo(of url: URL) -> Target? {
-        openingTarget(of: url).map(info(of:))
+    static func openingTargetInfo(of url: URL, access: borrowing FileAccess) -> Target? {
+        openingTarget(of: url, access: access).map { info(of: $0, access: access) }
     }
 
     // MARK: - 下請け
 
-    private static func info(of target: URL) -> Target {
-        let values = try? target.resourceValues(forKeys: [
-            .isDirectoryKey, .isPackageKey, .isAliasFileKey, .isSymbolicLinkKey, .totalFileSizeKey, .fileSizeKey,
-            .contentModificationDateKey,
-        ])
-        let isDirectory = values?.isDirectory ?? false
-        let isPackage = values?.isPackage ?? false
+    private static func info(of target: URL, access: borrowing FileAccess) -> Target {
+        let info = try? access.info(target, followingLinks: false, [.kind, .package, .alias, .totalSize, .fileSize, .dates]).get()
+        let isDirectory = info?.kind == .folder
+        let isPackage = info?.isPackage ?? false
         return Target(
-            url: target, exists: values != nil, isDirectory: isDirectory, isPackage: isPackage,
-            isAliasFile: values?.isAliasFile == true && values?.isSymbolicLink != true,
-            fileSize: isDirectory && !isPackage ? nil : (values?.totalFileSize ?? values?.fileSize).map(Int64.init),
-            modificationDate: values?.contentModificationDate
+            url: target, exists: info != nil, isDirectory: isDirectory, isPackage: isPackage,
+            isAliasFile: info?.isAlias == true && info?.kind != .symbolicLink,
+            fileSize: isDirectory && !isPackage ? nil : (info?.totalSize ?? info?.fileSize).map(Int64.init),
+            modificationDate: info?.modified
         )
     }
 
     /// 先がさらにエイリアスのファイルなら追う(記号リンクは `followSymbolicLinks` が解く)。鎖を追い切れなければ `.unresolvable`。
     private static func target(
-        of url: URL, bookmarkOptions: URL.BookmarkResolutionOptions, mayRead: (URL) -> Bool
+        of url: URL, purpose: BookmarkPurpose, access: borrowing FileAccess, mayRead: (URL) -> Bool
     ) -> Outcome {
         var current = url
         for _ in 0..<maxAliasHops {
-            let once = targetOnce(of: current, bookmarkOptions: bookmarkOptions, mayRead: mayRead)
+            let once = targetOnce(of: current, purpose: purpose, mayRead: mayRead, access: access)
             guard case .target(let target) = once else { return once }
             // 触ってよい先(mayRead 済み)の stat 1 回。
-            let values = try? target.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
-            guard values?.isAliasFile == true, values?.isSymbolicLink != true else { return .target(target) }
+            let info = try? access.info(target, followingLinks: false, [.alias, .kind]).get()
+            guard info?.isAlias == true, info?.kind != .symbolicLink else { return .target(target) }
             current = target
         }
         return .unresolvable
     }
 
     private static func targetOnce(
-        of url: URL, bookmarkOptions: URL.BookmarkResolutionOptions, mayRead: (URL) -> Bool
+        of url: URL, purpose: BookmarkPurpose, mayRead: (URL) -> Bool, access: borrowing FileAccess
     ) -> Outcome {
-        if let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: url.path) {
-            return followSymbolicLinks(symbolicLinkTarget(destination, linkAt: url), mayRead: mayRead)
+        if let destination = try? access.linkTarget(of: url) {
+            return followSymbolicLinks(symbolicLinkTarget(destination, linkAt: url, access: access), access: access, mayRead: mayRead)
         }
-        guard let data = try? URL.bookmarkData(withContentsOf: url),
-              let recorded = URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: data)?.path
-        else { return .unresolvable }
-        let recordedOutcome = followSymbolicLinks(URL(fileURLWithPath: recorded), mayRead: mayRead)
+        guard let recorded = access.aliasRecordedPath(url) else { return .unresolvable }
+        let recordedOutcome = followSymbolicLinks(access.fileURL(path: recorded), access: access, mayRead: mayRead)
         guard case .target(let recordedTarget) = recordedOutcome else { return recordedOutcome }
-        if FileManager.default.fileExists(atPath: recordedTarget.path) { return .target(recordedTarget) }
-        var isStale = false
-        guard let resolved = try? URL(
-            resolvingBookmarkData: data, options: bookmarkOptions, relativeTo: nil, bookmarkDataIsStale: &isStale
-        ) else { return .unresolvable }
-        return followSymbolicLinks(resolved, mayRead: mayRead)
+        if access.exists(recordedTarget, followingLinks: true) { return .target(recordedTarget) }
+        guard let resolved = try? access.resolveAlias(url, purpose: purpose) else { return .unresolvable }
+        return followSymbolicLinks(resolved, access: access, mayRead: mayRead)
     }
 
     /// `path` の記号リンクを辿る(窓口 B の `ItemFacts.resolvingLinks`)。途中で `mayRead` が断れば `.refused`、段の上限を超える
-    /// (ループ)・読めない記号リンクなら `.unresolvable`。**FileIO の上で呼ぶ**。
-    static func followSymbolicLinks(_ path: URL, mayRead: (URL) -> Bool, maxHops: Int = ItemFacts.maxLinkHops) -> Outcome {
-        switch ItemFacts.resolvingLinks(path, mayRead: mayRead, maxHops: maxHops).outcome {
+    /// (ループ)・読めない記号リンクなら `.unresolvable`。**FileSystem の上で呼ぶ**。
+    static func followSymbolicLinks(
+        _ path: URL, maxHops: Int = ItemFacts.maxLinkHops, access: borrowing FileAccess, mayRead: (URL) -> Bool
+    ) -> Outcome {
+        switch ItemFacts.resolvingLinks(path, maxHops: maxHops, access: access, mayRead: mayRead).outcome {
         case .target(let target): .target(target)
         case .refused: .refused
         case .unresolvable: .unresolvable
@@ -209,7 +203,7 @@ nonisolated enum FileBrowserLinkResolver {
     }
 
     /// `readlink` の値を絶対パスにする(`ItemFacts.symbolicLinkTarget`)。
-    static func symbolicLinkTarget(_ destination: String, linkAt link: URL) -> URL {
-        ItemFacts.symbolicLinkTarget(destination, linkAt: link)
+    static func symbolicLinkTarget(_ destination: String, linkAt link: URL, access: borrowing FileAccess) -> URL {
+        ItemFacts.symbolicLinkTarget(destination, linkAt: link, access: access)
     }
 }

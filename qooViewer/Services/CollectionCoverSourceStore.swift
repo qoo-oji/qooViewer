@@ -96,11 +96,12 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     /// あらかじめ`startAccessingSecurityScopedResource()`を済ませておくこと。あの許可は
     /// プロセス全体に効くので、開いたままこの関数を待てばよい(LayoutStore.setShelfCoverImage)。
     ///
-    /// ファイルを読むのは `FileIO` の上で(2026-10-25 のハング・クラッシュの監査 A6-6)。画像は利用者が選んだ任意の場所(ネットワーク上も)
-    /// にあり、協調スレッドの上で読むと応答しない共有で 1 本が塞がった。復号はここ(協調スレッド)で、保管庫への書き込みは FileIO の上
+    /// ファイルを読むのは `FileSystem` の上で(2026-10-25 のハング・クラッシュの監査 A6-6)。画像は利用者が選んだ任意の場所(ネットワーク上も)
+    /// にあり、協調スレッドの上で読むと応答しない共有で 1 本が塞がった。復号はここ(協調スレッド)で、保管庫への書き込みは FileSystem の上
     /// (段 10)。
     @concurrent func store(imageAt fileURL: URL) async throws -> String {
-        let data = try await FileIO.perform { try Data(contentsOf: fileURL, options: .mappedIfSafe) }
+        // 写像しない(窓口の read。以前は `.mappedIfSafe` ―― 読んだ Data はすぐ保管庫へ書くので、写像は長く持たれない)。
+        let data = try await FileSystem.run { access in try access.read(fileURL) }
         return try await store(imageData: data)
     }
 
@@ -120,7 +121,7 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
         )
         guard CGImageDestinationFinalize(destination) else { throw StoreError.encodeFailed }
         let encoded = output as Data
-        return try await FileIO.perform { try write(encoded, fileExtension: "jpg") }
+        return try await FileSystem.run { access in try write(encoded, fileExtension: "jpg", access: access) }
     }
 
     /// 外から持ち込まれた画像(zipから読み込んだコレクション表紙)を取り込む。
@@ -135,8 +136,8 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     ) async -> Result<(fileName: String, wasReencoded: Bool), ImageIntegrityCheck.Reason> {
         switch ImageIntegrityCheck.inspect(data, maxPixelSize: maxPixelSize) {
         case .verbatim(let fileExtension):
-            // 書き込みは FileIO の上で(段 10)。
-            guard let fileName = await FileIO.perform({ try? store.write(data, fileExtension: fileExtension) }) else {
+            // 書き込みは FileSystem の上で(段 10)。
+            guard let fileName = await FileSystem.run({ access in try? store.write(data, fileExtension: fileExtension, access: access) }) else {
                 return .failure(.unreadable)
             }
             return .success((fileName, false))
@@ -154,21 +155,21 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     /// 復号し直さないのは、移行元が`CollectionCovers/<itemID>.jpg` ―― 既に長辺768pxまで
     /// 縮めてこのアプリがエンコードしたJPEG ―― だから。ここで焼き直すとJPEGの世代がもう1つ
     /// 増えるだけで、得るものが何も無い。複製元が無ければ投げる。
-    func storeCopy(of source: DocumentRef) throws -> String {
-        guard let data = source.read(mapped: true) else { throw CocoaError(.fileReadNoSuchFile) }
-        return try write(data, fileExtension: "jpg")
+    func storeCopy(of source: DocumentRef, access: borrowing FileAccess) throws -> String {
+        guard let data = source.read(mapped: true, using: access) else { throw CocoaError(.fileReadNoSuchFile) }
+        return try write(data, fileExtension: "jpg", access: access)
     }
 
     /// バイト列をそのまま保管庫へ書き、保存名を返す。**内部用** ―― 外から来たバイト列を
     /// この入り口へ直接流さないこと(必ず`inspectAndStore`を通す)。
-    /// 呼んだスレッドで書く(呼ぶ側が FileIO の中から呼ぶ)。
-    fileprivate func write(_ data: Data, fileExtension: String) throws -> String {
+    /// 呼んだスレッドで書く(呼ぶ側が FileSystem の中から呼ぶ)。
+    fileprivate func write(_ data: Data, fileExtension: String, access: borrowing FileAccess) throws -> String {
         let fileName = UUID().uuidString + "." + fileExtension
         guard let document = document(forFileName: fileName) else { throw StoreError.encodeFailed }
         // 書き込み途中のファイルを表示側が読まないように(窓口の `write` は原子的。CollectionCoverStore.writeと同じ)。
         // 記録するかは呼ぶ側(LayoutStore.setShelfCoverImage・表紙の分離の移行)が行の書き込みと一緒に決め、`.discarded` なら
         // ここへ来ない。保管庫の画像は行から参照される部品なので、ここでは常に `.kept`(要求 Q38)。
-        try folder.write(data, as: document.name, recording: .kept)
+        try folder.write(data, as: document.name, recording: .kept, using: access)
         return fileName
     }
 
@@ -176,11 +177,11 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
 
     /// 1件消す。行(BookLayoutSettings)から参照を外す側が、**外す前に**名前を控え、**外した行の保存が済んでから**呼ぶこと
     /// (`LayoutStore.removeShelfCoverImageAfterSaving`。2026-12-17 のレビュー ―― 保存より先に消すと、落ちた・保存に失敗したときに
-    /// 行が消えた画像を指したまま残る)。消すのは FileIO の上で、終わりは待たない(段 10 ―― 以前は呼んだスレッド、
+    /// 行が消えた画像を指したまま残る)。消すのは FileSystem の上で、終わりは待たない(段 10 ―― 以前は呼んだスレッド、
     /// LayoutStore のメインで消していた)。名前は UUID なので、後から同じ名前で書かれることは無い。
     func remove(fileName: String?) {
         guard let fileName, let document = document(forFileName: fileName) else { return }
-        FileIO.submit(qos: .utility) { document.folder.remove(document.name) }
+        FileSystem.submit(urgency: .soon) { access in document.folder.remove(document.name, using: access) }
     }
 
     /// どの行からも参照されていないファイルを掃除する。起動時に1回だけ呼ぶ
@@ -198,39 +199,39 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     /// **参照が戻っていれば隔離から戻す**(DBをバックアップから戻した・修復した、など)。
     ///
     /// - Parameter now: 隔離した時刻と経過の判定に使う(**テストのための口**)。
-    /// 呼んだスレッドで走る(呼ぶ側が FileIO の中から呼ぶ)。
-    func sweepOrphans(keeping fileNames: Set<String>, now: Date = Date()) {
+    /// 呼んだスレッドで走る(呼ぶ側が FileSystem の中から呼ぶ)。
+    func sweepOrphans(keeping fileNames: Set<String>, now: Date = Date(), access: borrowing FileAccess) {
         let quarantine = folder.subfolder(Self.quarantineFolderName)
         func quarantined(_ name: String) -> String { "\(Self.quarantineFolderName)/\(name)" }
 
         // 1. 参照が戻っているものを隔離から戻す(同名のファイルが保管庫に無いときだけ)。
-        for entry in quarantine.entries() where fileNames.contains(entry.name) {
-            guard !folder.exists(entry.name) else { continue }
-            try? folder.move(quarantined(entry.name), to: entry.name)
+        for entry in quarantine.entries(using: access) where fileNames.contains(entry.name) {
+            guard !folder.exists(entry.name, using: access) else { continue }
+            try? folder.move(quarantined(entry.name), to: entry.name, using: access)
         }
 
         // 2. 参照の無いものを隔離する。隔離した時刻を更新時刻に刻む(期限はそこから数える)。
-        for entry in folder.entries() where !fileNames.contains(entry.name) {
+        for entry in folder.entries(using: access) where !fileNames.contains(entry.name) {
             guard !entry.isFolder else { continue }
             // **書いたばかりのファイルは触らない**(`recentFileGrace`のコメント)。
             if let modified = entry.modified, abs(now.timeIntervalSince(modified)) < Self.recentFileGrace {
                 continue
             }
-            folder.remove(quarantined(entry.name))
-            guard (try? folder.move(entry.name, to: quarantined(entry.name))) != nil else { continue }
+            folder.remove(quarantined(entry.name), using: access)
+            guard (try? folder.move(entry.name, to: quarantined(entry.name), using: access)) != nil else { continue }
             // **刻めなかったら隔離から戻す**(監査で指摘 2026-09-13)。刻めないまま置くと、
             // すぐ下の3.が元の更新時刻で期限を判定し、30日より古い画像をこの場で消してしまう
             // ―― 隔離の猶予がこの画像にだけ効かない。戻しておけば次の起動でやり直せる。
             do {
-                try folder.setModified(quarantined(entry.name), to: now)
+                try folder.setModified(quarantined(entry.name), to: now, using: access)
             } catch {
-                try? folder.move(quarantined(entry.name), to: entry.name)
+                try? folder.move(quarantined(entry.name), to: entry.name, using: access)
             }
         }
 
         // 3. 期限を過ぎた隔離を消す。
-        for entry in quarantine.entries() where now.timeIntervalSince(entry.modified ?? now) > Self.orphanRetention {
-            quarantine.remove(entry.name)
+        for entry in quarantine.entries(using: access) where now.timeIntervalSince(entry.modified ?? now) > Self.orphanRetention {
+            quarantine.remove(entry.name, using: access)
         }
     }
 

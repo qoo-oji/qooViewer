@@ -7,7 +7,7 @@ import Testing
 
 /// アプリ自身がファイルを動かした知らせ(Services/FileOperations/FileSystemChange.swift、2026-09-19 の監査)。
 ///
-/// 見るのは (1) 知らせの中身の読み方、(2) エンジン(`FileOperationService`)が済んだ分を漏れなく知らせること、
+/// 見るのは (1) 知らせの中身の読み方、(2) エンジン(`FileItems`)が済んだ分を漏れなく知らせること、
 /// (3) ファイルブラウザの状態が、別のウインドウの操作で読み直す・表示中のフォルダの名前の変更に付いていくこと。
 /// 状態はどれも `activate` しない(FSEvents を張らない)ので、読み直しは知らせだけが起こす。ただし読み直すのは
 /// 「見えている」状態だけなので、`makeVisibleWithoutWatching` で見えていることにする。
@@ -132,13 +132,13 @@ struct FileSystemChangeTests {
         var received = FileSystemChange()
         let subscription = center.changes.sink { received.merge($0) }
         defer { subscription.cancel() }
-        let service = FileOperationService(environment: .pseudoTrash(at: trash), changeObserver: { center.report($0) })
+        let service = FileItems(environment: .pseudoTrash(at: trash), changeObserver: { center.report($0) })
 
-        let folder = try await service.createDirectory(at: root.appendingPathComponent("made", isDirectory: true))
-        let copied = try await service.copy([file], to: other)
+        let folder = try await service.createFolder(at: root.appendingPathComponent("made", isDirectory: true))
+        let copied = try await service.transfer([file], to: other, .copy)
         let renamed = try await service.rename(file, to: "b.txt")
-        let moved = try await service.move([renamed.renamed], to: folder)
-        let trashed = try await service.trash([try #require(copied.receipts.first).destination])
+        let moved = try await service.transfer([renamed.renamed], to: folder, .move)
+        let trashed = try await service.moveToTrash([try #require(copied.receipts.first).destination])
         let restored = await service.restoreFromTrash(trashed.receipts)
         center.flush()
 
@@ -178,10 +178,10 @@ struct FileSystemChangeTests {
         var received = FileSystemChange()
         let subscription = center.changes.sink { received.merge($0) }
         defer { subscription.cancel() }
-        let service = FileOperationService(environment: .pseudoTrash(at: trash), changeObserver: { center.report($0) })
+        let service = FileItems(environment: .pseudoTrash(at: trash), changeObserver: { center.report($0) })
 
-        _ = try await service.move([source.appendingPathComponent("a.txt"), source.appendingPathComponent("b.txt")],
-                                   to: destination, options: FileOperationOptions(conflictPolicy: .replace))
+        _ = try await service.transfer([source.appendingPathComponent("a.txt"), source.appendingPathComponent("b.txt")],
+                                   to: destination, .move, options: TransferOptions(conflictPolicy: .replace))
         center.flush()
 
         #expect(received.replaced.map(\.lastPathComponent) == ["a.txt"], "置き換えなかった b.txt まで replaced に入った")
@@ -190,7 +190,7 @@ struct FileSystemChangeTests {
         let intoTrash = try #require(received.replacedIntoTrash.first)
         #expect(received.replacedIntoTrash.count == 1)
         #expect(intoTrash.from == destination.appendingPathComponent("a.txt"))
-        #expect(MountTable.path(PlaceKey(path: intoTrash.to.path).value, isAtOrUnder: PlaceKey(path: trash.path).value))
+        #expect(PlaceKey.path(PlaceKey(path: intoTrash.to.path).value, isAtOrUnder: PlaceKey(path: trash.path).value))
     }
 
     // MARK: ファイルブラウザの状態
@@ -353,7 +353,7 @@ struct FileSystemChangeTests {
         let center = FileSystemChangeCenter()
         let clipboard = FileCutClipboard()
         let pasteboard = NSPasteboard.withUniqueName()
-        let service: FileOperationService
+        let service: FileItems
         let root: URL
         let inner: URL
         let leaf: URL
@@ -369,7 +369,7 @@ struct FileSystemChangeTests {
             try Data("a".utf8).write(to: root.appendingPathComponent("a.txt"))
             try Data("x".utf8).write(to: leaf.appendingPathComponent("x.txt"))
             let center = center
-            service = FileOperationService(
+            service = FileItems(
                 environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")), changeObserver: { center.report($0) }
             )
         }

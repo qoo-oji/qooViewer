@@ -121,18 +121,18 @@ nonisolated enum FileBrowserImageFileOpening {
     /// 設定が「フォルダ全体を本として」でも、次のときは画像だけで開く(ファイルに触らない。マウント表とパスの文字列と許可の控えだけ):
     /// - 画像がボリュームの根(マウントポイントの直下)にある ―― ボリュームを 1 冊の本として読ませない(新規タブで開くの件と同じ決まり)
     /// - 画像がホーム・その標準のフォルダ(デスクトップ・書類・ダウンロード・ピクチャ…)・`/Users` などの直下にある
-    ///   (`FileOperationService.isProtectedLocation`)―― フォルダの本はサブフォルダまで集めるので、ホームなら `~/Library` まで、
+    ///   (`FileItems.isProtectedLocation`)―― フォルダの本はサブフォルダまで集めるので、ホームなら `~/Library` まで、
     ///   デスクトップ・書類なら中の TCC の保護下の場所まで降りて、許可のダイアログを出しうる(2026-10-24 のコードレビュー)
     /// - 隠しファイル(名前が `.` で始まる。「隠しファイルを表示」の間だけ一覧に出る)―― フォルダの本は隠しファイルを読まない
     ///   (`BookLoader` の `.skipsHiddenFiles`)ので、その画像に着地できない
     /// - そのフォルダを読む許可(`FolderAccessStore`)が無い ―― 開いても 1 枚も見つからず「対応する画像が見つかりません」になる。
     ///   許可のパネルは出さない(「このフォルダの画像をすべて開く」は出すが、あちらは利用者がフォルダ全体を名指しした操作)
     static func target(
-        for image: URL, action: FileBrowserImageFileOpenAction, mounts: MountTable, isFolderAccessible: (URL) -> Bool
+        for image: URL, action: FileBrowserImageFileOpenAction, mounts: VolumeTable, isFolderAccessible: (URL) -> Bool
     ) -> Target {
         guard action == .wholeFolder, !image.lastPathComponent.hasPrefix(".") else { return .image(image) }
         let folder = image.deletingLastPathComponent()
-        guard !mounts.isMounted(folder.path), !FileOperationService.isProtectedLocation(folder),
+        guard !mounts.isMountPoint(folder.path), !FileItems.isProtectedLocation(folder),
               isFolderAccessible(folder)
         else { return .image(image) }
         return .folder(folder, landingOn: image)

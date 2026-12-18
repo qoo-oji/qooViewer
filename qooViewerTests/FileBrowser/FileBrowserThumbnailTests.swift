@@ -53,7 +53,7 @@ struct FileBrowserThumbnailTests {
                 modificationDate: nil
             )
         }
-        func kind(_ entry: FileBrowserEntry, in current: String, mountTable: MountTable = MountTable(entries: [])) -> BookThumbnailer.Kind? {
+        func kind(_ entry: FileBrowserEntry, in current: String, mountTable: VolumeTable = VolumeTable(mounts: [])) -> BookThumbnailer.Kind? {
             FileBrowserThumbnailProvider.kind(
                 for: entry, currentFolder: URL(fileURLWithPath: current, isDirectory: true), mountTable: mountTable,
                 protectedPrefixes: prefixes, categoryPrefixes: categories
@@ -68,7 +68,7 @@ struct FileBrowserThumbnailTests {
         // 保護下でない場所。
         #expect(kind(folder("/opt/Book"), in: "/opt") == .folder)
         // ネットワーク越し。
-        let remote = MountTable(entries: [
+        let remote = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -80,7 +80,7 @@ struct FileBrowserThumbnailTests {
     func applicationIcon() async throws {
         // 実在するアプリ(システムに必ずある Finder)。**描くだけで、何も書かない。**
         let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true)
-        let pixels = try #require(await FileIO.perform { FileBrowserSystemIcon.render(at: finder, pixelSize: 64) })
+        let pixels = try #require(await FileSystem.run { _ in FileBrowserSystemIcon.render(at: finder, pixelSize: 64) })
         #expect(pixels.width == 64 && pixels.height == 64)
         let appEntry = FileBrowserEntry(
             url: finder, displayName: "Finder", isDirectory: true, isPackage: true, isSymbolicLink: false, isVolume: false,
@@ -91,7 +91,7 @@ struct FileBrowserThumbnailTests {
         let viaProvider = try #require(await provider.thumbnail(for: appEntry, kind: .application, pixelSize: 128))
         #expect(viaProvider.width == 128)
 
-        let remote = MountTable(entries: [
+        let remote = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/net/share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -107,7 +107,7 @@ struct FileBrowserThumbnailTests {
     // MARK: - 記号リンク・エイリアス(2026-09-29)
 
     // 既定引数(nonisolated な文脈)から参照するので nonisolated(CI の Xcode 26.6 はエラー、2026-09-29)。
-    private nonisolated static let localOnly = MountTable(entries: [
+    private nonisolated static let localOnly = VolumeTable(mounts: [
         .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
     ])
 
@@ -131,14 +131,14 @@ struct FileBrowserThumbnailTests {
         let support = "/Users/someone/Library/Application Support"
         let prefixes = [desktop, support]
         let categories: Set<String> = [desktop]
-        func resolved(_ url: URL, from current: URL?, mountTable: MountTable = Self.localOnly) -> URL? {
+        func resolved(_ url: URL, from current: URL?, mountTable: VolumeTable = Self.localOnly) -> URL? {
             FileBrowserLinkResolver.backgroundTarget(
                 of: url, currentFolder: current, mountTable: mountTable, protectedPrefixes: prefixes, categoryPrefixes: categories
             )
         }
         // 保護下でない場所の先。
         #expect(resolved(link, from: folder)?.path == target.path)
-        let remote = MountTable(entries: [
+        let remote = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -187,7 +187,7 @@ struct FileBrowserThumbnailTests {
 
         // 「場所の規則で断った」と「決められない」は別の結果(レビュー 2026-09-29: リストのアイコンは前者だけをボリュームの着脱まで覚える。
         // 区別しないと、先が一時的に無いエイリアスがこの起動の間ずっと種類のアイコンのままになる)。
-        func outcome(_ url: URL, mountTable: MountTable = Self.localOnly) -> FileBrowserLinkResolver.Outcome {
+        func outcome(_ url: URL, mountTable: VolumeTable = Self.localOnly) -> FileBrowserLinkResolver.Outcome {
             FileBrowserLinkResolver.backgroundOutcome(
                 of: url, currentFolder: folder, mountTable: mountTable, protectedPrefixes: prefixes, categoryPrefixes: categories
             )
@@ -283,9 +283,11 @@ struct FileBrowserThumbnailTests {
         try FileManager.default.createSymbolicLink(
             at: link, withDestinationURL: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true)
         )
-        let mountTable = MountTable.current()
-        let outcome = await FileIO.perform {
-            FileBrowserSystemIcon.renderAlias(at: link, currentFolder: folder, mountTable: mountTable, pixelSize: 64, protectedPrefixes: [])
+        let mountTable = FileSystem.volumes()
+        let outcome = await FileSystem.run { access in
+            FileBrowserSystemIcon.renderAlias(
+                at: link, currentFolder: folder, mountTable: mountTable, pixelSize: 64, protectedPrefixes: [], access: access
+            )
         }
         guard case .made(let pixels) = outcome else {
             Issue.record("先のアイコンが描けなかった: \(outcome)")
@@ -295,12 +297,14 @@ struct FileBrowserThumbnailTests {
         // 場所の規則で断ったものは「作れなかった」とは別(失敗として覚えない)。
         let toShare = folder.appendingPathComponent("to-share")
         try FileManager.default.createSymbolicLink(atPath: toShare.path, withDestinationPath: "/Volumes/Share")
-        let remoteTable = MountTable(entries: [
+        let remoteTable = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
-        let refused = await FileIO.perform {
-            FileBrowserSystemIcon.renderAlias(at: toShare, currentFolder: folder, mountTable: remoteTable, pixelSize: 64, protectedPrefixes: [])
+        let refused = await FileSystem.run { access in
+            FileBrowserSystemIcon.renderAlias(
+                at: toShare, currentFolder: folder, mountTable: remoteTable, pixelSize: 64, protectedPrefixes: [], access: access
+            )
         }
         guard case .refused = refused else {
             Issue.record("共有の先を断らなかった: \(refused)")
@@ -318,7 +322,7 @@ struct FileBrowserThumbnailTests {
         #expect(provider.aliasTargetKind(for: entry) == .application)
         #expect(provider.cachedThumbnail(for: entry, kind: .alias, pixelSize: 128) != nil)
 
-        let remote = MountTable(entries: [
+        let remote = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "disk", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/net/share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -391,7 +395,7 @@ struct FileBrowserThumbnailTests {
         let results = await [first, second]
         #expect(results.allSatisfy { $0 == nil })
         #expect(provider.aliasResolutionCount == 1)
-        // 断られたことを覚えているので、頼み直しても FileIO へは行かない。
+        // 断られたことを覚えているので、頼み直しても FileSystem へは行かない。
         #expect(await provider.thumbnail(for: goneEntry, kind: .alias, pixelSize: 128, currentFolder: links) == nil)
         #expect(provider.aliasResolutionCount == 1)
         // ボリュームの着脱(の代わりに、その口)で忘れ、解き直す。
@@ -409,7 +413,7 @@ struct FileBrowserThumbnailTests {
         #expect(await provider.thumbnail(for: loopEntry, kind: .alias, pixelSize: 128, currentFolder: links) == nil)
         #expect(provider.aliasResolutionCount == 4)
 
-        // 取り消されたセルは待たずに nil で戻り、誰も待たなくなった頼みは FileIO へ渡さない。
+        // 取り消されたセルは待たずに nil で戻り、誰も待たなくなった頼みは FileSystem へ渡さない。
         let task = Task { await provider.thumbnail(for: goneEntry, kind: .alias, pixelSize: 128, currentFolder: links) }
         task.cancel()
         #expect(await task.value == nil)
@@ -598,7 +602,7 @@ struct FileBrowserThumbnailTests {
         let temporary = try TemporaryDirectory("thumb-key")
         let url = temporary.file("a.png")
         try PageImageFactory.png(number: 1).write(to: url)
-        let table = MountTable.current()
+        let table = FileSystem.volumes()
         let original = try #require(FileBrowserThumbnailKey.of(url, mountTable: table))
         let renamed = temporary.file("b.png")
         try FileManager.default.moveItem(at: url, to: renamed)
@@ -672,7 +676,7 @@ struct FileBrowserThumbnailTests {
         let url = folder.appendingPathComponent("book.cbz")
         try zip.write(to: url)
         let bookEntry = try entry(url, in: folder)
-        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: MountTable.current()))
+        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: FileSystem.volumes()))
         let disk = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
         _ = try #require(await FileBrowserThumbnailProvider(diskCache: disk).thumbnail(for: bookEntry, kind: .archive, pixelSize: 128))
 
@@ -746,7 +750,7 @@ struct FileBrowserThumbnailTests {
         try zip.write(to: url)
         let bookEntry = try entry(url, in: folder)
         let disk = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
-        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: MountTable.current()))
+        let key = try #require(FileBrowserThumbnailKey.of(url, mountTable: FileSystem.volumes()))
 
         let privateProvider = FileBrowserThumbnailProvider(diskCache: disk)
         #expect(await privateProvider.thumbnail(for: bookEntry, kind: .archive, pixelSize: 128, savesToDisk: false) != nil)
@@ -893,9 +897,9 @@ struct FileBrowserThumbnailTests {
 
     @Test("追い出されたファイルを落としてこない方針は、読み取りの間だけこのスレッドに掛かり、終わると元へ戻る")
     func datalessPolicyIsScopedToTheRead() async {
-        let observed = await FileIO.perform { () -> (before: Int32, inside: Int32, after: Int32) in
+        let observed = await FileSystem.run { (access: borrowing FileAccess) -> (before: Int32, inside: Int32, after: Int32) in
             let before = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
-            let inside = DatalessFiles.withoutDownloading {
+            let inside = access.withoutDownloading {
                 getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
             }
             let after = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
@@ -905,7 +909,7 @@ struct FileBrowserThumbnailTests {
         #expect(observed.inside == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
         #expect(observed.after == observed.before)
         // 手元にある普通のファイルは「追い出された」ではない。
-        #expect(!DatalessFiles.isDataless(Fixtures.url("zip/zip-no-images.cbz")))
+        #expect(!FileSystem.onCurrentThread { $0.isDataless(Fixtures.url("zip/zip-no-images.cbz")) })
     }
 
     @Test("PDF の箱: 無限・NaN・巨大・0 の箱は描く大きさの計算に使わない(Int への換算でトラップしない)")

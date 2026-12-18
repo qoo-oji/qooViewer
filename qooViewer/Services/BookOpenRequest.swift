@@ -23,7 +23,7 @@ import Foundation
 ///
 /// nonisolated: このプロジェクトの既定のアクター隔離はMainActorのため、明示しないと
 /// メインアクター限定になり、`WindowGroup(for:)`の要求(Sendableな値型)と噛み合わなくなる
-/// (Services/ArchiveReading.swift冒頭のコメント参照)。
+/// (Services/Archives/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
     /// 1件のみなら従来どおりの1冊(フォルダ / zip・rar・7z / PDF / EPUB / 画像1枚)。
     /// 2件以上なら、それらの画像をまとめた「その場限りの本」(MangaBook.BookOrigin参照)。
@@ -48,7 +48,7 @@ nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
     /// 開く箇所は2つあり、以前は`AppState.open(request:)`にしか判定が無かった:
     ///   ・`AppState.open(request:)` … 開いた本のぶんを、次に本を開くまで握り続ける
     ///   ・`QooViewerApp.openInNewWindow` … 新しいウインドウへ渡すあいだだけ握る
-    ///     (SecurityScopedHandoff)
+    ///     (`AccessScope.handOff`)
     /// 後者に判定が無かったため、「新しいウインドウ/タブで開く」やFinderからの複数選択では、
     /// この後どのみち上限で弾かれる要求のために**URLの数だけ拡張を消費**していた
     /// (10秒で解放されるので恒久リークではないが、上限を設けた理由そのものに穴が空いていた)。

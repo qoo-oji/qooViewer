@@ -22,6 +22,30 @@ struct BookSourceFactsTests {
         return book
     }
 
+    @Test("事実を持たない本では、行に添えるブックマークを作らない(メインでファイルに触らない。計画 fs-commonization の表 2 の 16)")
+    func aBookWithoutFactsRecordsNoBookmark() throws {
+        let temporary = try TemporaryDirectory("source-facts-none")
+        let folder = try temporary.directory("book")
+        // 実在するフォルダ(以前はここでブックマークを作れた)。
+        let book = MangaBook(id: folder.path, title: "book", sourceURL: folder, pages: [], pageOrderSource: .fileName)
+        #expect(book.sourceFacts == nil)
+        #expect(book.recordBookmarkData == nil)
+        #expect(book.recordAnchors.bookmarkData == nil)
+        #expect(BookRowAnchors.isIncomplete(book.recordAnchors))
+    }
+
+    @Test("事実を持たない本は、行に添えるファイル識別子も作らない(計画 fs-commonization の表 2 の 19。以前はメインで stat していた)")
+    func aBookWithoutFactsRecordsNoIdentifier() throws {
+        let temporary = try TemporaryDirectory("source-facts-no-identifier")
+        let folder = try temporary.directory("book")
+        // 実在するフォルダ(以前はここで識別子を読めた)。
+        #expect(FileNodeIdentifier.current(for: folder) != nil, "前提: 読めば識別子がある")
+        let book = MangaBook(id: folder.path, title: "book", sourceURL: folder, pages: [], pageOrderSource: .fileName)
+        #expect(book.recordFileNodeIdentifier == nil)
+        #expect(book.recordAnchors.fileNodeIdentifier == nil)
+        #expect(BookRowAnchors.isIncomplete(book.recordAnchors))
+    }
+
     @Test("ビューアの本は事実を持ったまま(並べ替え・除外を当てて本を組み直しても落とさない)")
     func theViewerKeepsTheFacts() async throws {
         let harness = try ViewerHarness(label: "source-facts-viewer")
@@ -64,7 +88,7 @@ struct BookSourceFactsTests {
         defer { harness.close() }
         let book = Self.withSentinelFacts(try await harness.makeBook(pageCount: 2))
 
-        let snapshot = ContentFingerprint.current(for: book)
+        let snapshot = try #require(ContentFingerprint.current(for: book))
 
         #expect(snapshot.modificationDate == Self.sentinelDate)
         #expect(snapshot.isDirectory)

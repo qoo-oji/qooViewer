@@ -63,7 +63,7 @@ struct BookContentsBrowserStateTests {
         builder.omitContainer = true
         try builder.write(to: root.appendingPathComponent("broken.epub"))
         let book = try await FixtureBook.load(root)
-        let browser = try #require(BookContentsBrowserState(book: book))
+        let browser = try #require(FileSystem.onCurrentThread { BookContentsBrowserState(book: book, access: $0) })
         defer { browser.releaseResources() }
         await browser.waitUntilListed()
         let broken = try #require(browser.entries.first { $0.displayName == "broken.epub" && $0.navigateTarget != nil })
@@ -101,7 +101,7 @@ struct BookContentsBrowserStateTests {
         #expect(browser.resolveImageClick(on: image, bookPages: partial.pages) == .unavailable)
         await browser.waitUntilListed()
         let url = try #require(materialized)
-        #expect(MangaBook.isTemporaryCopy(url))
+        #expect(FileSystem.isTemporaryItem(url))
         #expect(FileManager.default.fileExists(atPath: url.path))
 
         // 渡さなかった(開かなかった)一時ファイルは、ブラウザを手放すと消える。

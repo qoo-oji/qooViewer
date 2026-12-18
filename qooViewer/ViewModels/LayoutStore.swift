@@ -103,22 +103,23 @@ final class LayoutStore: ObservableObject {
     /// フォルダがまだ存在するか確認する。無ければbookIDの素のパスへフォールバックする)。
     ///
     /// ブックマークの解決と存在確認は、対象が未接続の外付け/ネットワークボリュームを
-    /// 指していると秒単位ブロックしうるため、**`FileIO` の上から呼ぶ**(`nonisolated`に
+    /// 指していると秒単位ブロックしうるため、**`FileSystem` の上から呼ぶ**(`nonisolated`に
     /// してある(このプロジェクトの既定のアクター隔離はMainActorのため、明示しないと
-    /// メインアクター限定になってしまう。Services/ArchiveReading.swift冒頭のコメント参照)。
+    /// メインアクター限定になってしまう。Services/Archives/ArchiveReading.swift冒頭のコメント参照)。
     /// DBを読む部分(bookLayoutSettings)は呼び出し側がメインアクターで済ませ、ここへは
-    /// Sendableな値だけを渡す。メインから同期に解く版(`resolvedURL(forBookID:)`)は、呼び出し元がすべて `FileIO` へ移ったので
+    /// Sendableな値だけを渡す。メインから同期に解く版(`resolvedURL(forBookID:)`)は、呼び出し元がすべて `FileSystem` へ移ったので
     /// 2026-10-11 の規約監査で外した(ほかのストアの同期の解決 ―― `resolvedURL(matching:)` など ―― も同じ)。
     ///
-    /// `purpose`: 利用者が開く操作なら `.userOpen`(繋がっていないボリュームへ繋ぎに行く)。既定は繋ぎに行かない(BookmarkResolution)。
+    /// `purpose`: 利用者が開く操作なら `.userOpen`(繋がっていないボリュームへ繋ぎに行く)。既定は繋ぎに行かない(窓口の `resolveBookmark`)。
     /// `volumeUUID`: 記録したボリューム(繋がっていなければ記録したパスに触らない)。何冊も続けて解くときは `volumes` を 1 つ作って渡す。
     nonisolated static func resolvedURL(
-        bookmarkData: Data?, bookID: String, volumeUUID: String? = nil, purpose: BookmarkResolution.Purpose = .background,
-        volumes: ItemStatus.Volumes = .current()
+        bookmarkData: Data?, bookID: String, volumeUUID: String? = nil, purpose: BookmarkPurpose = .background,
+        volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess
     ) -> URL? {
         // 場所の割り出しは窓口 C(`BookURLResolver` と同じ写し方)。
         BookURLResolver.resolvedURL(
-            .init(bookID: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), purpose: purpose, volumes: volumes)
+            .init(bookID: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), purpose: purpose, volumes: volumes,
+            access: access)
     }
 
     /// ユーザー要望: レイアウト設定が付いている本が、同一ボリューム内で移動・リネームされた
@@ -288,10 +289,12 @@ final class LayoutStore: ObservableObject {
         // 識別子・指紋・ブックマークは、本を開いたときにメインの外で求めたもの(`MangaBook.sourceFacts`。2026-10-11 の規約監査 ――
         // 以前はここでメインで 3 回元ファイルに問い合わせ、EPUB/PDF を初めて開くときは最初の見開きを読む前に走っていた)。
         var created = BookLayoutRow(bookID: book.id)
-        let fingerprint = ContentFingerprint.current(for: book)
-        created.recordedPageCount = fingerprint.pageCount
-        created.recordedSourceModificationDate = fingerprint.modificationDate
-        created.recordedSourceFileSize = fingerprint.fileSize
+        // 指紋の無い本(事実を持たない本)では記録しない(比べようがない ―― ContentFingerprint.current)。
+        if let fingerprint = ContentFingerprint.current(for: book) {
+            created.recordedPageCount = fingerprint.pageCount
+            created.recordedSourceModificationDate = fingerprint.modificationDate
+            created.recordedSourceFileSize = fingerprint.fileSize
+        }
         // セキュリティスコープ付きブックマークを一緒に保存しておく(ViewerViewModel.addBookmarkと
         // 同じ理由。「ブックマーク・レイアウトの編集」ウインドウから、ブックマークを1件も
         // 持たない本のサムネイルを読み込むために必要。今この本を開けている=このURLへの
@@ -550,7 +553,7 @@ final class LayoutStore: ObservableObject {
     /// 外で作る(2026-10-11 の規約監査。呼び出し元の無かった MangaBook 版はこのとき外した)。
     func setExternalCover(forBookID bookID: String, anchors: BookRowAnchors?, fileURL: URL, recording: Recording) async throws {
         // 手がかりは記録の共通の手順で作る。作れなければその理由を投げる(カバーを選ぶ画面が知らせる)。
-        let coverAnchors = try await FileIO.perform { try BookRowAnchors.probeRequiringBookmark(fileURL) }
+        let coverAnchors = try await FileSystem.run { access in try BookRowAnchors.probeRequiringBookmark(fileURL, access: access) }
         applyExternalCover(
             to: existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: recording), bookID: bookID,
             fileURL: fileURL, coverAnchors: coverAnchors, recording: recording
@@ -614,7 +617,7 @@ final class LayoutStore: ObservableObject {
     /// 参照の無いファイルも、すぐには消さずに30日隔離する(CollectionCoverSourceStore.sweepOrphans。
     /// 2026-09-11に参照のほうが間違って消え、この掃除が元画像を131枚消した)。
     ///
-    /// 保管庫の走査・隔離は FileIO の上で(起動時に呼ばれ、画像の枚数ぶんの列挙・属性の問い合わせ・移動がメインで走っていた。
+    /// 保管庫の走査・隔離は FileSystem の上で(起動時に呼ばれ、画像の枚数ぶんの列挙・属性の問い合わせ・移動がメインで走っていた。
     /// 2026-10-11 の規約監査)。参照の一覧はここ(メイン)で写し取る。走っている間に作った新しい表紙は `recentFileGrace` が守る。
     /// 走っている間に古い画像が参照され直した(保存データの読み込み・取り消し)場合は隔離されうるが、隔離は 30 日消さず、次の起動の
     /// 掃除が参照の戻ったものを戻す(`CollectionCoverSourceStore.sweepOrphans` の 1)―― 受け入れた幅。
@@ -625,7 +628,7 @@ final class LayoutStore: ObservableObject {
         guard let all = rows.allIfReadable(BookLayoutRow.self) else { return nil }
         let names = Set(all.compactMap(\.row.shelfCoverImageFileName))
         let store = coverSourceStore
-        return Task { await FileIO.perform(qos: .utility) { store.sweepOrphans(keeping: names) } }
+        return Task { await FileSystem.run(urgency: .soon) { access in store.sweepOrphans(keeping: names, access: access) } }
     }
 
     /// 本に含まれる既存ページを表紙にする。displayNameはsetCoverPageKeyと同じ扱い
@@ -655,8 +658,8 @@ final class LayoutStore: ObservableObject {
     /// 止まらないように。CollectionCoverSourceStore.store(imageAt:)参照)。
     func setShelfCoverImage(forBookID bookID: String, anchors: BookRowAnchors?, fileURL: URL, recording: Recording) async throws {
         guard recording == .kept else { return }  // 記録しないなら画像の複製も作らない(参照の無い複製が保管庫に残る)
-        let didAccess = fileURL.startAccessingSecurityScopedResource()
-        defer { if didAccess { fileURL.stopAccessingSecurityScopedResource() } }
+        let scope = FileSystem.beginAccess(fileURL)
+        defer { scope.end() }
         // 先に複製を作る ―― 途中で失敗したときに、いま出ている表紙を壊さないため。
         let storedName = try await coverSourceStore.store(imageAt: fileURL)
         replaceShelfCoverImage(forBookID: bookID, anchors: anchors, with: storedName, recording: recording)
@@ -686,7 +689,7 @@ final class LayoutStore: ObservableObject {
         // 保管庫の画像を読むのはメインの外で(zip の読み込みでは 1 冊ずつ続く。2026-10-11 の規約監査)。
         if let existing = bookLayoutSettings(forBookID: bookID)?.shelfCoverImageFileName,
            let existingDocument = coverSourceStore.document(forFileName: existing),
-           let existingData = await FileIO.perform(qos: .utility, { existingDocument.read(mapped: true) }),
+           let existingData = await FileSystem.run(urgency: .soon, { access in existingDocument.read(mapped: true, using: access) }),
            existingData == data {
             return false
         }
@@ -785,6 +788,14 @@ final class LayoutStore: ObservableObject {
 
     // MARK: - カバー画像と表紙の分離(2026-09-11の一度きりの移行)
 
+    /// 分離の移行で、絵を引き取る本(外部ファイルのカバーの指定があり、まだ棚側の指定が無い)。行を読めなければ nil。
+    /// 移行は絵をメインの外で写してから `migrateCoverSeparation` を呼ぶ(CollectionCoverExtractor.migrateShelfCoverSeparation)。
+    func booksAwaitingShelfCoverSeparation() -> [String]? {
+        rows.allIfReadable(BookLayoutRow.self)?
+            .filter { !$0.row.hasShelfCoverOverride && $0.row.externalCoverBookmarkData != nil }
+            .map(\.row.bookID)
+    }
+
     /// 分離前に「カバー画像」として保存されていた指定を、コレクション表紙へ引き取る。
     ///
     /// ■ 何をするか
@@ -864,9 +875,9 @@ final class LayoutStore: ObservableObject {
         } else {
             return nil
         }
-        let url = await FileIO.perform(qos: .utility) { () -> URL? in
+        let url = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> URL? in
             // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中の画像も以前どおり使う)。
-            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current()) {
+            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access) {
             case .present(let url), .inTrash(let url): return url
             default: return nil
             }
@@ -1137,7 +1148,7 @@ final class LayoutStore: ObservableObject {
         book: MangaBook, currentFingerprint: ContentFingerprint.Snapshot? = nil
     ) -> LayoutContentReplacementStatus {
         guard let settings = bookLayoutSettings(forBookID: book.id) else { return .unaffected }
-        let current = currentFingerprint ?? ContentFingerprint.current(for: book)
+        guard let current = currentFingerprint ?? ContentFingerprint.current(for: book) else { return .unaffected }
         let recorded = ContentFingerprint.Recorded(
             pageCount: settings.recordedPageCount,
             modificationDate: settings.recordedSourceModificationDate,
@@ -1154,7 +1165,7 @@ final class LayoutStore: ObservableObject {
     ///   nil ならここで取る(元ファイルへの stat。メインで呼ぶならネットワークボリュームでは往復を待つ ―― 2026-10-04 のレビュー R1-2)。
     func acceptCurrentContent(book: MangaBook, recording: Recording, fingerprint given: ContentFingerprint.Snapshot? = nil) {
         guard let entry = settingsEntry(forBookID: book.id) else { return }
-        let fingerprint = given ?? ContentFingerprint.current(for: book)
+        guard let fingerprint = given ?? ContentFingerprint.current(for: book) else { return }
         rows.update(BookLayoutRow.self, id: entry.id, recording: recording) { settings in
             settings.recordedPageCount = fingerprint.pageCount
             settings.recordedSourceModificationDate = fingerprint.modificationDate

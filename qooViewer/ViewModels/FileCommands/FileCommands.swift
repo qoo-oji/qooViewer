@@ -5,10 +5,10 @@ import Foundation
 //
 // 圧縮・展開(段階 6)は CompressFilesCommand / ExtractArchivesCommand。
 
-extension FileOperationService {
+extension FileItems {
     /// ファイルブラウザのコマンドと自動リネームが既定で使うインスタンス。状態を持たないので 1 つで足りる。
     /// **変えたことをアプリ全体へ知らせるのはこれだけ**(`FileSystemChange` の型コメント)。
-    nonisolated static let shared = FileOperationService(changeObserver: { FileSystemChangeCenter.shared.report($0) })
+    nonisolated static let shared = FileItems(changeObserver: { FileSystemChangeCenter.shared.report($0) })
 }
 
 /// 移動。取り消しは逆向きの移動で、**戻す先に何かできていたら壊さず `name 2` で戻す**(`.keepBoth`)。
@@ -17,15 +17,15 @@ extension FileOperationService {
 final class MoveFilesCommand: FileCommand {
     private let items: [URL]
     private let destination: URL
-    private let options: FileOperationOptions
-    private let fileOps: FileOperationService
+    private let options: TransferOptions
+    private let fileOps: FileItems
     private(set) var outcome = TransferOutcome()
     /// false: 元のフォルダへ書けず戻せないと分かっていて、利用者が承知で移動した(FileBrowserOperations の transfer)。
     let isUndoable: Bool
 
     init(
-        items: [URL], destination: URL, options: FileOperationOptions, isUndoable: Bool = true,
-        fileOps: FileOperationService = .shared
+        items: [URL], destination: URL, options: TransferOptions, isUndoable: Bool = true,
+        fileOps: FileItems = .shared
     ) {
         self.items = items
         self.destination = destination
@@ -53,13 +53,13 @@ final class MoveFilesCommand: FileCommand {
 
     func execute() async throws -> FileCommandResult {
         remainingToUndo = nil
-        outcome = try await fileOps.move(items, to: destination, options: options)
+        outcome = try await fileOps.transfer(items, to: destination, .move, options: options)
         return .from(outcome)
     }
 
     func redo(in context: FileCommandContext) async throws -> FileCommandResult {
         remainingToUndo = nil
-        outcome = try await fileOps.move(items, to: destination, options: context.applied(to: options))
+        outcome = try await fileOps.transfer(items, to: destination, .move, options: context.applied(to: options))
         return .from(outcome)
     }
 
@@ -78,9 +78,9 @@ final class MoveFilesCommand: FileCommand {
             // 自分が運んだものなので、ロックされていても尋ねずに外して戻す(戻した先で掛け直す)。
             // 戻せたかは受領書で見る(エンジンは最後の項目を運び終えた直後に中止が立っても `wasCancelled` を立てる。3 回目の監査)。
             // 運ぶ直前にも実体を見させる(まとめて運ぶので、始める前の確認から時間が経つ。4 回目の監査)。
-            try await self.fileOps.move(
-                items, to: folder,
-                options: FileOperationOptions(
+            try await self.fileOps.transfer(
+                items, to: folder, .move,
+                options: TransferOptions(
                     conflictPolicy: .keepBoth, progress: progress, cancellation: context.cancellation, unlockingLocked: true,
                     expectedIdentities: identities
                 )
@@ -104,11 +104,11 @@ final class MoveFilesCommand: FileCommand {
 final class CopyFilesCommand: FileCommand {
     private let items: [URL]
     private let destination: URL
-    private let options: FileOperationOptions
-    private let fileOps: FileOperationService
+    private let options: TransferOptions
+    private let fileOps: FileItems
     private(set) var outcome = TransferOutcome()
 
-    init(items: [URL], destination: URL, options: FileOperationOptions, fileOps: FileOperationService = .shared) {
+    init(items: [URL], destination: URL, options: TransferOptions, fileOps: FileItems = .shared) {
         self.items = items
         self.destination = destination
         self.options = options
@@ -127,12 +127,12 @@ final class CopyFilesCommand: FileCommand {
     var primaryItems: [URL] { items }
 
     func execute() async throws -> FileCommandResult {
-        outcome = try await fileOps.copy(items, to: destination, options: options)
+        outcome = try await fileOps.transfer(items, to: destination, .copy, options: options)
         return .from(outcome)
     }
 
     func redo(in context: FileCommandContext) async throws -> FileCommandResult {
-        outcome = try await fileOps.copy(items, to: destination, options: context.applied(to: options))
+        outcome = try await fileOps.transfer(items, to: destination, .copy, options: context.applied(to: options))
         return .from(outcome)
     }
 
@@ -140,10 +140,10 @@ final class CopyFilesCommand: FileCommand {
         guard !outcome.receipts.isEmpty else { return .impossible(reason: TransferUndo.nothingToRestore) }
         // **作ったそのものだけを**ゴミ箱へ(FileIdentity の型コメント。同じ名前の別の項目に変わっていたら触らない)。
         let receipts = outcome.receipts
-        let (ours, changed) = await FileIO.perform { TransferUndo.partitionByIdentity(receipts) }
-        // 理由を決める確かめ(lstat)も FileIO の上で(ほかの `changedReason` の呼び出しと同じ。2026-10-11 の規約監査)。
-        let changedFailures = await FileIO.perform {
-            changed.map { FailedItem(url: $0.destination, reason: TransferUndo.changedReason(for: $0.destination)) }
+        let (ours, changed) = await FileSystem.run { access in TransferUndo.partitionByIdentity(receipts, access: access) }
+        // 理由を決める確かめ(lstat)も FileSystem の上で(ほかの `changedReason` の呼び出しと同じ。2026-10-11 の規約監査)。
+        let changedFailures = await FileSystem.run { access in
+            changed.map { FailedItem(url: $0.destination, reason: TransferUndo.changedReason(for: $0.destination, access: access)) }
         }
         guard !ours.isEmpty else { return .impossible(reason: changedFailures[0].reason) }
         // コピーの取り消しは受領書をまとめて 1 回でゴミ箱へ(ゴミ箱の無い場所では取り消せない ――
@@ -151,7 +151,7 @@ final class CopyFilesCommand: FileCommand {
         // 尋ねずにロックを外して送る(ゴミ箱の中でロックは掛け直される)。
         let trashed: TrashOutcome
         do {
-            trashed = try await fileOps.trash(ours.map(\.destination), unlockingLocked: true)
+            trashed = try await fileOps.moveToTrash(ours.map(\.destination), unlockingLocked: true)
         } catch {
             // 何も送れていない。作ったものは残っているので、原因が片付けば試し直せる(別の項目に変わったものが無ければ)。
             return .impossible(reason: error.localizedDescription, canRetry: changed.isEmpty && TransferUndo.canRetryTrashing(after: error))
@@ -181,12 +181,12 @@ final class CompressFilesCommand: FileCommand {
     private let fileExtension: String
     private var progress: ProgressSink?
     private var cancellation: Cancellation
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
     private(set) var receipt: TransferReceipt?
 
     init(
         items: [URL], destination: URL, baseName: String, fileExtension: String, progress: ProgressSink? = nil,
-        cancellation: Cancellation = Cancellation(), fileOps: FileOperationService = .shared
+        cancellation: Cancellation = Cancellation(), fileOps: FileItems = .shared
     ) {
         self.items = items
         self.destination = destination
@@ -240,12 +240,12 @@ final class ExtractArchivesCommand: FileCommand {
     private let limits: ArchiveExtractionLimits
     private var progress: ProgressSink?
     private var cancellation: Cancellation
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
     private(set) var receipts: [TransferReceipt] = []
 
     init(
         archives: [URL], destination: URL, placement: ArchiveExtractor.Placement, limits: ArchiveExtractionLimits = .standard,
-        progress: ProgressSink? = nil, cancellation: Cancellation = Cancellation(), fileOps: FileOperationService = .shared
+        progress: ProgressSink? = nil, cancellation: Cancellation = Cancellation(), fileOps: FileItems = .shared
     ) {
         self.archives = archives
         self.destination = destination
@@ -298,19 +298,19 @@ final class ExtractArchivesCommand: FileCommand {
 enum TransferUndo {
     /// 操作で**作った**項目をゴミ箱へ送る(圧縮・展開の取り消し)。作ったそのものでなくなった項目には触らない。
     /// 何も送れず、作ったものがまだそのまま残っているなら試し直せる。
-    static func trashCreated(_ receipts: [TransferReceipt], fileOps: FileOperationService) async -> FileUndoResult {
+    static func trashCreated(_ receipts: [TransferReceipt], fileOps: FileItems) async -> FileUndoResult {
         guard !receipts.isEmpty else { return .impossible(reason: nothingToRestore) }
-        let (ours, changed) = await FileIO.perform { partitionByIdentity(receipts) }
-        // 理由を決める確かめ(lstat)も FileIO の上で(2026-10-11 の規約監査)。
-        let changedFailures = await FileIO.perform {
-            changed.map { FailedItem(url: $0.destination, reason: changedReason(for: $0.destination)) }
+        let (ours, changed) = await FileSystem.run { access in partitionByIdentity(receipts, access: access) }
+        // 理由を決める確かめ(lstat)も FileSystem の上で(2026-10-11 の規約監査)。
+        let changedFailures = await FileSystem.run { access in
+            changed.map { FailedItem(url: $0.destination, reason: changedReason(for: $0.destination, access: access)) }
         }
         guard !ours.isEmpty else { return .impossible(reason: changedFailures[0].reason) }
         let trashed: TrashOutcome
         do {
             // 展開したものの中にロックされた項目は作らない(書庫のフラグは写さない)が、作った後で利用者がロックしたなら、
             // 自分が作ったものなので尋ねずに外して送る(コピーの取り消しと同じ)。
-            trashed = try await fileOps.trash(ours.map(\.destination), unlockingLocked: true)
+            trashed = try await fileOps.moveToTrash(ours.map(\.destination), unlockingLocked: true)
         } catch {
             return .impossible(reason: error.localizedDescription, canRetry: changed.isEmpty && canRetryTrashing(after: error))
         }
@@ -334,18 +334,18 @@ enum TransferUndo {
     }
 
     /// 操作のあとで、同じ場所の項目が別のものに変わっていた・無くなっていた。
-    nonisolated static func changedReason(for url: URL) -> String {
-        FileOperationService.itemExists(at: url)
+    nonisolated static func changedReason(for url: URL, access: borrowing FileAccess) -> String {
+        access.exists(url, followingLinks: false)
             ? String(localized: "The item at this location was replaced after the operation, so it was left as it is.", language: AppLanguage.currentLocale)
             : String(localized: "The item could not be found.", language: AppLanguage.currentLocale)
     }
 
-    /// 受領書を「置いたそのものがまだある」と「変わった・無い」に分ける。ブロッキングするので FileIO の上で呼ぶ。
-    nonisolated static func partitionByIdentity(_ receipts: [TransferReceipt]) -> (ours: [TransferReceipt], changed: [TransferReceipt]) {
+    /// 受領書を「置いたそのものがまだある」と「変わった・無い」に分ける。ブロッキングするので FileSystem の上で呼ぶ。
+    nonisolated static func partitionByIdentity(_ receipts: [TransferReceipt], access: borrowing FileAccess) -> (ours: [TransferReceipt], changed: [TransferReceipt]) {
         var ours: [TransferReceipt] = []
         var changed: [TransferReceipt] = []
         for receipt in receipts {
-            if FileIdentity.matches(receipt.destination, receipt.identity) {
+            if FileIdentity.matches(receipt.destination, receipt.identity, access: access) {
                 ours.append(receipt)
             } else {
                 changed.append(receipt)
@@ -371,7 +371,7 @@ enum TransferUndo {
     /// どの項目の失敗か分からないので、そのまとまりを半分ずつに割って確かめる。
     static func undo(
         _ receipts: [TransferReceipt],
-        fileOps: FileOperationService,
+        fileOps: FileItems,
         cancellation: Cancellation = Cancellation(),
         progress: ProgressSink? = nil,
         putBack: ([URL], URL, ProgressSink?) async throws -> TransferOutcome
@@ -386,7 +386,7 @@ enum TransferUndo {
         var resolved: Set<Int> = []
 
         // **運んだそのものだけを戻す**(FileIdentity の型コメント)。
-        let identities = await FileIO.perform { receipts.map { FileIdentity.matches($0.destination, $0.identity) } }
+        let identities = await FileSystem.run { access in receipts.map { FileIdentity.matches($0.destination, $0.identity, access: access) } }
         var ours: [Int] = []
         // 後に動かしたものから戻す(同じ名前の項目を続けて運んだとき、前のものの場所を先に空けない)。
         for index in receipts.indices.reversed() {
@@ -394,7 +394,7 @@ enum TransferUndo {
                 ours.append(index)
             } else {
                 let destination = receipts[index].destination
-                let reason = await FileIO.perform { changedReason(for: destination) }
+                let reason = await FileSystem.run { access in changedReason(for: destination, access: access) }
                 failures.append(FailedItem(url: destination, reason: reason))
                 hasPermanentFailure = true
                 resolved.insert(index)
@@ -552,10 +552,10 @@ final class RenameFileCommand: FileCommand {
     private let newName: String
     /// ロックされた項目もロックを外して変える(利用者が確認で「続ける」と答えた)。
     private let unlockingLocked: Bool
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
     private(set) var receipt: RenameReceipt?
 
-    init(item: URL, newName: String, unlockingLocked: Bool = false, fileOps: FileOperationService = .shared) {
+    init(item: URL, newName: String, unlockingLocked: Bool = false, fileOps: FileItems = .shared) {
         self.item = item
         self.newName = newName
         self.unlockingLocked = unlockingLocked
@@ -576,9 +576,9 @@ final class RenameFileCommand: FileCommand {
     func undo() async throws -> FileUndoResult {
         guard let receipt else { return .impossible(reason: TransferUndo.nothingToRestore) }
         // 名前を変えたそのものか(FileIdentity の型コメント)。
-        let isOurs = await FileIO.perform { FileIdentity.matches(receipt.renamed, receipt.identity) }
+        let isOurs = await FileSystem.run { access in FileIdentity.matches(receipt.renamed, receipt.identity, access: access) }
         guard isOurs else {
-            return .impossible(reason: await FileIO.perform { TransferUndo.changedReason(for: receipt.renamed) })
+            return .impossible(reason: await FileSystem.run { access in TransferUndo.changedReason(for: receipt.renamed, access: access) })
         }
         do {
             _ = try await fileOps.rename(receipt.renamed, to: receipt.original.lastPathComponent, unlockingLocked: true)
@@ -603,12 +603,12 @@ final class BulkRenameFileCommand: FileCommand {
     private let unlockingLocked: Bool
     private var progress: ProgressSink?
     private var cancellation: Cancellation
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
     private(set) var receipts: [RenameReceipt] = []
 
     init(
         renames: [(item: URL, newName: String)], unlockingLocked: Bool = false, progress: ProgressSink? = nil,
-        cancellation: Cancellation = Cancellation(), fileOps: FileOperationService = .shared
+        cancellation: Cancellation = Cancellation(), fileOps: FileItems = .shared
     ) {
         self.renames = renames
         self.unlockingLocked = unlockingLocked
@@ -663,10 +663,10 @@ final class BulkRenameFileCommand: FileCommand {
         var failures: [FailedItem] = []
         var hasPermanentFailure = false
         for receipt in receipts.reversed() {
-            let isOurs = await FileIO.perform { FileIdentity.matches(receipt.renamed, receipt.identity) }
+            let isOurs = await FileSystem.run { access in FileIdentity.matches(receipt.renamed, receipt.identity, access: access) }
             guard isOurs else {
                 failures.append(FailedItem(
-                    url: receipt.renamed, reason: await FileIO.perform { TransferUndo.changedReason(for: receipt.renamed) }
+                    url: receipt.renamed, reason: await FileSystem.run { access in TransferUndo.changedReason(for: receipt.renamed, access: access) }
                 ))
                 hasPermanentFailure = true
                 continue
@@ -693,10 +693,10 @@ final class TrashFilesCommand: FileCommand {
     private let items: [URL]
     /// ロックされた項目もロックを外して送る(利用者が確認で「続ける」と答えた)。
     private let unlockingLocked: Bool
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
     private(set) var outcome = TrashOutcome()
 
-    init(items: [URL], unlockingLocked: Bool = false, fileOps: FileOperationService = .shared) {
+    init(items: [URL], unlockingLocked: Bool = false, fileOps: FileItems = .shared) {
         self.items = items
         self.unlockingLocked = unlockingLocked
         self.fileOps = fileOps
@@ -713,7 +713,7 @@ final class TrashFilesCommand: FileCommand {
     let completionSound: SystemSoundEffect? = .moveToTrash
 
     func execute() async throws -> FileCommandResult {
-        outcome = try await fileOps.trash(items, unlockingLocked: unlockingLocked)
+        outcome = try await fileOps.moveToTrash(items, unlockingLocked: unlockingLocked)
         let restorable = outcome.receipts.filter { $0.trashURL != nil }.count
         guard !outcome.failures.isEmpty || restorable != items.count else { return .success }
         return .partial(succeeded: restorable, failures: outcome.failures, wasCancelled: false)
@@ -729,11 +729,11 @@ final class TrashFilesCommand: FileCommand {
         // 1 件も戻らなかった。どれもゴミ箱の中に残り、元のフォルダもあるなら、元の場所を埋めている項目を
         // どければ試し直せる(ゴミ箱が空にされた・元のフォルダが消えたなら直らない)。
         let receipts = outcome.receipts
-        let canRetry = await FileIO.perform {
+        let canRetry = await FileSystem.run { access in
             receipts.allSatisfy { receipt in
                 guard let trashURL = receipt.trashURL else { return false }
-                return FileOperationService.itemExists(at: trashURL)
-                    && FileOperationService.itemExists(at: receipt.originalURL.deletingLastPathComponent())
+                return access.exists(trashURL, followingLinks: false)
+                    && access.exists(receipt.originalURL.deletingLastPathComponent(), followingLinks: false)
             }
         }
         return .impossible(reason: restored.failures[0].reason, canRetry: canRetry)
@@ -746,10 +746,10 @@ final class DeleteFilesImmediatelyCommand: FileCommand {
     private let items: [URL]
     /// ロックされた項目もロックを外して消す(利用者が確認で「続ける」と答えた)。
     private let unlockingLocked: Bool
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
     private(set) var outcome = DeletionOutcome()
 
-    init(items: [URL], unlockingLocked: Bool = false, fileOps: FileOperationService = .shared) {
+    init(items: [URL], unlockingLocked: Bool = false, fileOps: FileItems = .shared) {
         self.items = items
         self.unlockingLocked = unlockingLocked
         self.fileOps = fileOps
@@ -783,10 +783,10 @@ final class DeleteFilesImmediatelyCommand: FileCommand {
 final class MakeAliasesCommand: FileCommand {
     private let items: [URL]
     private let localization: String
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
     private(set) var receipts: [TransferReceipt] = []
 
-    init(items: [URL], localization: String = FinderAliasName.finderLocalization(), fileOps: FileOperationService = .shared) {
+    init(items: [URL], localization: String = FinderAliasName.finderLocalization(), fileOps: FileItems = .shared) {
         self.items = items
         self.localization = localization
         self.fileOps = fileOps
@@ -801,7 +801,12 @@ final class MakeAliasesCommand: FileCommand {
     let isUndoable = true
 
     func execute() async throws -> FileCommandResult {
-        let outcome = await fileOps.makeAliases(of: items, localization: localization)
+        let localization = localization
+        let outcome = await fileOps.makeAliases(of: items) { shownName, isTaken in
+            FinderAliasName.firstAvailable(
+                base: FinderAliasName.baseName(displayName: shownName, localization: localization), isTaken: isTaken
+            )
+        }
         receipts = outcome.receipts
         if outcome.failures.isEmpty { return .success }
         // 1 つも作れなければ積まない(`hasEffect`)。失敗は「一部だけ済んだ」の知らせに並ぶ。
@@ -817,11 +822,11 @@ final class MakeAliasesCommand: FileCommand {
 @MainActor
 final class CreateFolderCommand: FileCommand {
     let url: URL
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
     /// 作った直後のフォルダの実体(FileIdentity の型コメント)。
     private var identity: FileIdentity?
 
-    init(url: URL, fileOps: FileOperationService = .shared) {
+    init(url: URL, fileOps: FileItems = .shared) {
         self.url = url
         self.fileOps = fileOps
     }
@@ -834,9 +839,9 @@ final class CreateFolderCommand: FileCommand {
     let isUndoable = true
 
     func execute() async throws -> FileCommandResult {
-        try await fileOps.createDirectory(at: url)
+        try await fileOps.createFolder(at: url)
         let target = url
-        identity = await FileIO.perform { FileIdentity.of(target) }
+        identity = await FileSystem.run { access in FileIdentity.of(target, access: access) }
         return .success
     }
 
@@ -844,16 +849,16 @@ final class CreateFolderCommand: FileCommand {
         let target = url
         let identity = identity
         // 作ったそのフォルダか(同じ名前の別のフォルダを、空だからといってゴミ箱へ送らない)。
-        let isOurs = await FileIO.perform { FileIdentity.matches(target, identity) }
+        let isOurs = await FileSystem.run { access in FileIdentity.matches(target, identity, access: access) }
         guard isOurs else {
-            return .impossible(reason: await FileIO.perform { TransferUndo.changedReason(for: target) })
+            return .impossible(reason: await FileSystem.run { access in TransferUndo.changedReason(for: target, access: access) })
         }
         // **メインアクターで一覧を読まない**(応答しない共有で ⌘Z がメインスレッドを止める)。
         // 読めなければ空とみなさない(2026-09-14 の 2 回目の監査。以前は読めないフォルダを空として、中身ごとゴミ箱へ送りえた)。
         // 一覧は `readdir` で(`contentsOfDirectory` は `._*` を黙って省くので、exFAT などで `._` だけが残ったフォルダを空とみなして
         // ゴミ箱へ送った ―― CLAUDE.md「1 件ずつ消すものは readdir で名前を並べる」。2026-10-11 の規約監査)。
-        let listing: Result<Bool, any Error> = await FileIO.perform {
-            Result { try FileOperationService.directoryEntryNames(atPath: target.path).isEmpty }
+        let listing: Result<Bool, any Error> = await FileSystem.run { access in
+            Result { try FileItems.directoryEntryNames(target, access: access).isEmpty }
         }
         let isEmpty: Bool
         switch listing {
@@ -866,7 +871,7 @@ final class CreateFolderCommand: FileCommand {
             ))
         }
         do {
-            _ = try await fileOps.trash([url])
+            _ = try await fileOps.moveToTrash([url])
             return .complete
         } catch {
             return .impossible(reason: error.localizedDescription, canRetry: TransferUndo.canRetryTrashing(after: error))

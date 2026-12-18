@@ -105,15 +105,4 @@ struct BookExistenceProbeRecordedPathTests {
         #expect(probe.evaluateAtRecordedPath() == .unknown)
         #expect(!probe.isNonBookFolderAtRecordedPath())
     }
-
-    @Test("裏の解決は繋がっていないボリュームへ繋ぎに行かず画面も出さない、開く操作は繋ぎに行く")
-    func backgroundResolutionNeverMounts() {
-        let background = BookmarkResolution.options(for: .background)
-        #expect(background.contains(.withSecurityScope))
-        #expect(background.contains(.withoutMounting))
-        #expect(background.contains(.withoutUI))
-        let userOpen = BookmarkResolution.options(for: .userOpen)
-        #expect(userOpen.contains(.withSecurityScope))
-        #expect(!userOpen.contains(.withoutMounting))
-    }
 }

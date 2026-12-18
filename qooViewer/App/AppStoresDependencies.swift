@@ -39,7 +39,7 @@ extension AppStores {
         /// アプリ自身がファイルを動かした知らせの箱。nil なら購読しない(テストホストとして起動したアプリ)。
         var changeCenter: FileSystemChangeCenter?
         /// 自動リネームが名前を変えるときに使うファイル操作(知らせは `changeCenter` へ届く組であること)。
-        var fileOperations: FileOperationService
+        var fileOperations: FileItems
         /// アプリで 1 つの写しを書き換えてよいか(`MetadataGenerator.appWide`、規則とシークレットフォルダの一覧の写し、
         /// 起動前の予約された全削除、以前の保存物の引き継ぎ)。テストが組み立てるときは false。
         var isAppWide: Bool
@@ -75,9 +75,9 @@ extension AppStores {
                 collectionTileFolder: nil,
                 coverSourceFolder: nil,
                 fileBrowserThumbnailDiskCache: .shared,
-                // 2 つのキャッシュの置き場は、最初に触ったときに作る(`makeDefaultFolder` の `create`)。ここが起動の途中のメインで最初に
-                // 触るので、文書の窓口の例外として包む(フォルダを 1 つ作るだけ。2026-12-17、CI の起動の確かめで見つけた)。
-                bookDiskCaches: DocumentFolder.onMainThread { BookDiskCaches.shared },
+                // 2 つのキャッシュの置き場は、書き込みの前に作る(2026-12-17 まではここで初めて触ったときにメインで作っていた ――
+                // `makeDefaultFolder` のコメント)。
+                bookDiskCaches: BookDiskCaches.shared,
                 // テストの中では記録を保存しない(共有の状態に触らない)。
                 metadataCorpus: isRunningTests ? nil : .metadataCorpus,
                 // 前回の一覧を保存して次の起動で先に出す。テストの中では保存しない(共有の状態に触らない)。

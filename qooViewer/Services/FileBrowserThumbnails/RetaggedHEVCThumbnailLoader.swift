@@ -43,14 +43,16 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
 
     @concurrent func makeThumbnail(for url: URL, maxPixelSize: Int) async -> CGImage? {
         // 1 本の異常なファイルで同時実行の枠をふさがないよう、QuickLook の経路と同じ上限を付ける。
-        try? await FileIO.withDeadline(.seconds(timeoutSeconds)) {
+        try? await FileSystem.withDeadline(.seconds(timeoutSeconds)) {
             await Self.makeThumbnailWithoutDeadline(for: url, maxPixelSize: maxPixelSize, scanLimit: keyframeScanLimit)
         }?.image
     }
 
     private static func makeThumbnailWithoutDeadline(for url: URL, maxPixelSize: Int, scanLimit: Int) async -> ImageBox? {
-        let asset = AVURLAsset(url: url)
-        // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileIO は要らない。
+        let target = FileSystem.frameworkURL(for: url)
+        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
+        let asset = AVURLAsset(url: target.url)
+        // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileSystem は要らない。
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let original = (try? await track.load(.formatDescriptions))?.first,
               let retagged = retaggedFormatDescription(for: original)
@@ -58,7 +60,7 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
         let start = await keyframeSearchStart(of: asset)
         // AVURLAsset / AVAssetTrack は Sendable ではない。借りたスレッド 1 本へ渡して、そこだけで触る。
         let box = AssetBox(asset: asset, track: track)
-        return await FileIO.perform {
+        return await FileSystem.run { _ in
             thumbnail(asset: box.asset, track: box.track, retagged: retagged, startSeconds: start,
                       maxPixelSize: maxPixelSize, scanLimit: scanLimit)
         }
@@ -88,7 +90,7 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
         return min(seconds * seekFraction, seekCapSeconds)
     }
 
-    /// **ブロッキング。FileIO の上で呼ぶ**(`copyNextSampleBuffer()` は実際に読む)。
+    /// **ブロッキング。FileSystem の上で呼ぶ**(`copyNextSampleBuffer()` は実際に読む)。
     private static func thumbnail(
         asset: AVURLAsset, track: AVAssetTrack, retagged: CMFormatDescription, startSeconds: Double,
         maxPixelSize: Int, scanLimit: Int

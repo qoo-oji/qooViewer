@@ -40,6 +40,18 @@ nonisolated(nonsending) func eventuallyHere(timeout: Duration = TestPatience.con
     return condition()
 }
 
+/// `eventuallyHere` の、条件を見るのに待つ版(設定ファイルを読み終えるのを待って作るストア ―― `MetadataRulesStore.loaded`)。
+nonisolated(nonsending) func eventuallyHereAwaiting(
+    timeout: Duration = TestPatience.condition, _ condition: () async -> Bool
+) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return await condition()
+}
+
 /// 一度だけ鳴る合図(`BookLoader.load(onPageListStored:)` などの閉包から受け取って、テストの本文で待つ)。
 nonisolated final class OneShotSignal: @unchecked Sendable {
     private let lock = NSLock()

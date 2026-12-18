@@ -187,7 +187,7 @@ struct NetworkServerDirectoryTests {
 struct VolumeUnmountingTests {
     @Test("起動ボリュームと /Volumes の外には付けず、ネットワーク越しのボリュームには問い合わせずに付ける")
     func unmountableMountPoints() {
-        let table = MountTable(entries: [
+        let table = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/disk3s1s1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/share", mountedFrom: "//user@nas._smb._tcp.local/share", fileSystemType: "smbfs",
                   isLocal: false, isHiddenFromBrowsing: false),
@@ -205,7 +205,7 @@ struct VolumeUnmountingTests {
 struct NetworkMountLookupTests {
     @Test("マウント元のホストが Bonjour の名前・.local・名前そのもののどれかなら当たる。大文字小文字と百分率符号化は畳む")
     func findsMountedShares() {
-        let table = MountTable(entries: [
+        let table = VolumeTable(mounts: [
             .init(mountPoint: "/Volumes/share", mountedFrom: "//user@NAS-01._smb._tcp.local/share", fileSystemType: "smbfs",
                   isLocal: false, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/other", mountedFrom: "//user@other._smb._tcp.local/other", fileSystemType: "smbfs",
@@ -220,7 +220,7 @@ struct NetworkMountLookupTests {
         #expect(NetworkMountLookup.mountPoints(ofServer: "NAS-01", in: table) == ["/Volumes/share", "/Volumes/plain"])
         #expect(NetworkMountLookup.mountPoints(ofServer: "Office NAS", in: table) == ["/Volumes/office"])
         #expect(NetworkMountLookup.mountPoints(ofServer: "nobody", in: table).isEmpty)
-        #expect(NetworkMountLookup.host(ofMountedFrom: "/dev/disk4s1") == nil)
+        #expect(VolumeTable.host(ofMountedFrom: "/dev/disk4s1") == nil)
     }
 }
 

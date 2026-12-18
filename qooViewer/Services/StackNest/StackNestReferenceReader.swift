@@ -16,6 +16,22 @@ nonisolated func isStackNestReferenceFile(_ path: String) -> Bool {
     StackNestBookReference.isReferenceFile(URL(fileURLWithPath: path, isDirectory: false))
 }
 
+nonisolated extension StackNestBookReference {
+    /// 参照ファイルを窓口の読み手(`FileSystem.openForReading`)で読む(部品の `load(contentsOf:)` と同じく、上限 + 1 バイトまでしか
+    /// 読まず、読めない理由は区別しない。呼んだスレッドで同期に ―― FileSystem などブロックしてよいスレッドで)。部品の `load(contentsOf:)`
+    /// は自分で `FileHandle` を開くので、ファイルへ触る所を窓口に揃えるためにこちらを使う(計画 fs-commonization の表 1 の 8)。
+    static func loadThroughFileSystem(_ url: URL) throws -> StackNestBookReference {
+        let invalid = StackNestViewerError(.invalidReference)
+        guard let file = try? FileSystem.openForReading(url) else { throw invalid }
+        let limit = StackNestFormat.maxFileBytes
+        var data = Data(count: Int(min(file.size, Int64(limit + 1))))
+        let read = data.withUnsafeMutableBytes { file.read(at: 0, into: $0) }
+        guard read >= 0, read <= limit else { throw invalid }
+        data.removeSubrange(read...)
+        return try parse(data)
+    }
+}
+
 /// 網越しのページを読む順番(StackNestRequestGate の列と、部品へ渡す優先度を決める)。
 nonisolated enum RemotePageReadPriority: Sendable {
     /// いま表示するページ・利用者の操作(1 ページの書き出し・情報を見る・原寸大など)。
@@ -43,9 +59,9 @@ nonisolated enum RemotePageReadPriority: Sendable {
 /// ■ ページは async で待つ(2026-10-18 のレビュー)
 /// ページの取り寄せは `pageData(at:priority:)` で、部品の async の口を使う(スレッドを塞がない)。要求の同時数は本ごとの門
 /// (`StackNestRequestGate`)が絞る。`ArchiveReading` の同期の口(`data(at:)` など)は残してあるが、応答が返るまでその場で
-/// 待つ(部品の `StackNestBlockingReader`)ので、必ず `FileIO.perform` の中から呼ぶ ―― メインスレッド・`Task` の中から呼ぶと、
+/// 待つ(部品の `StackNestBlockingReader`)ので、必ず `FileSystem.run` の中から呼ぶ ―― メインスレッド・`Task` の中から呼ぶと、
 /// Debug では部品が誤りとして止める。今これを呼ぶのは、本を開くときの manifest の問い合わせ(BookLoader)だけ。
-/// `init(referenceFileURL:)` は参照ファイルを読み(ブロックしうるので FileIO などの上で)、`init(reference:at:)` はもう読んだ参照から
+/// `init(referenceFileURL:)` は参照ファイルを読み(ブロックしうるので FileSystem などの上で)、`init(reference:at:)` はもう読んだ参照から
 /// 作る(ファイルにも触れない。PageLoader は actor の上で reader を作るのでこちら)。
 ///
 /// ■ セッションは本ごとに 1 つ
@@ -66,12 +82,12 @@ nonisolated final class StackNestReferenceReader: RemoteArchiveReading {
     /// 開いている参照ファイルの中身。
     var reference: StackNestBookReference { book.reference }
 
-    /// 呼んだスレッドで待つ読み手。取り消しは FileIO の旗(借りたスレッドでは `Task.isCancelled` が常に false のため)。
+    /// 呼んだスレッドで待つ読み手。取り消しは FileSystem の旗(借りたスレッドでは `Task.isCancelled` が常に false のため)。
     private var blocking: StackNestBlockingReader {
         StackNestBlockingReader(session: book.session, isCancelled: { Cancellation.isRequestedInCurrentScope })
     }
 
-    /// manifest(ページ数と読み方向の正。同期。FileIO の上で呼ぶ)。`refresh` が真なら覚えた manifest を使わずに StackNest へ
+    /// manifest(ページ数と読み方向の正。同期。FileSystem の上で呼ぶ)。`refresh` が真なら覚えた manifest を使わずに StackNest へ
     /// 問い合わせる(本を開くとき。StackNest は manifest の要求で「読み込まれた」と知る)。
     func manifest(refresh: Bool = false) throws -> StackNestBookManifest {
         try recordingFailure { try blocking.manifest(refresh: refresh) }
@@ -102,7 +118,7 @@ nonisolated final class StackNestReferenceReader: RemoteArchiveReading {
         }
     }
 
-    // MARK: - ArchiveReading(同期。FileIO の上でだけ呼ぶ)
+    // MARK: - ArchiveReading(同期。FileSystem の上でだけ呼ぶ)
 
     func listFilePaths() throws -> [String] {
         StackNestPageNaming.entryNames(pageCount: try manifest().pageCount)

@@ -3,8 +3,8 @@ import Foundation
 /// ファイルブラウザのツリーで、行に開閉の三角を出すかを決める「直下にサブフォルダがあるか」の問い合わせ
 /// (2026-09-13、ユーザー要望。qooLibrary の `DirectoryProbe.hasSubdirectory` を写したもの)。
 ///
-/// **FileIO の上で呼ぶこと。** 応答しない共有では `opendir(3)` の時点で止まる(呼び出し側はネットワーク越しの
-/// 場所をそもそも調べない ―― `MountTable.isRemote`)。
+/// **FileSystem の上で呼ぶこと。** 応答しない共有では `opendir(3)` の時点で止まる(呼び出し側はネットワーク越しの
+/// 場所をそもそも調べない ―― `VolumeTraits.mayStall`)。
 ///
 /// ■ 段階3で「調べない」にしていた理由と、それをどう避けるか
 /// 三角のために子フォルダの中を読むと、(1) TCC の保護下の場所で許可のダイアログが出る、(2) ネットワークでは
@@ -15,7 +15,7 @@ nonisolated enum DirectoryProbe {
     /// 直下に、ツリーに出るフォルダ(隠しでない・パッケージでない・記号リンクでない)が 1 つでもあるか。
     /// 判定できなければ nil。
     ///
-    /// `readdir(3)` を最初のサブフォルダで打ち切る。`d_type` を見れば 1 件ごとの `stat` が要らないので、
+    /// 窓口の一覧を種類で絞って読み(`ListOptions.kinds` ―― 窓口の中は `readdir(3)`)、最初のサブフォルダで打ち切る。`d_type` を見れば 1 件ごとの `stat` が要らないので、
     /// `contentsOfDirectory` + `resourceValues` より桁で速い(qooLibrary 実測: 2,000 件で 0.89ms 対 4.66ms)。
     /// ディレクトリの `st_nlink` や `.directoryEntryCount` は APFS では全エントリ数で、フォルダの数ではない
     /// (同実測)ので、これより安い手段は無い。
@@ -27,43 +27,24 @@ nonisolated enum DirectoryProbe {
     /// - パッケージは数えない(ツリーに出さない)
     /// - 記号リンクは数えない(一覧の `.isDirectoryKey` はリンク自身を見るので、ツリーに出ない)
     static func hasSubdirectory(
-        at url: URL, includesHidden: Bool = false, protectedPrefixes: [String] = protectedPrefixes
+        at url: URL, includesHidden: Bool = false, protectedPrefixes: [String] = protectedPrefixes, access: borrowing FileAccess
     ) -> Bool? {
         if isPrivacyProtected(url, prefixes: protectedPrefixes) { return nil }
-        guard let directory = opendir(url.path) else { return nil }
-        defer { closedir(directory) }
-        while let entry = readdir(directory) {
-            var value = entry.pointee
-            let name = withUnsafePointer(to: &value.d_name) {
-                String(cString: UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self))
+        // フォルダだけに絞って読む(窓口は `readdir` の種類で先に絞り、フォルダにだけ UF_HIDDEN とパッケージかを問い合わせる。
+        // UF_HIDDEN が引けなければ隠れていない側へ倒す ―― 型コメントの害の非対称。記号リンクは種類が違うので数えない)。
+        var found = false
+        do {
+            try access.forEachItem(in: url, ListOptions(includesHidden: includesHidden, kinds: [.folder]), [.package]) { item in
+                // 隠しファイルを表示していても一覧に出さないもの(このアプリの作業中の項目)は数えない(一覧と揃える)。
+                if includesHidden, FileBrowserListing.isHiddenEvenWhenShowingHidden(item.name) { return .continue }
+                if item.info.isPackage == true { return .continue }
+                found = true
+                return .stop
             }
-            if name == "." || name == ".." { continue }
-            if !includesHidden, name.hasPrefix(".") { continue }
-            // 隠しファイルを表示していても一覧に出さないもの(このアプリの作業中の項目)は数えない(一覧と揃える)。
-            if includesHidden, FileBrowserListing.isHiddenEvenWhenShowingHidden(name) { continue }
-            let type = Int32(value.d_type)
-            let child = url.appendingPathComponent(name)
-            var status = stat()
-            switch type {
-            case DT_DIR:
-                // UF_HIDDEN を見るための lstat。引けなければ隠れていない側へ倒す(型コメントの害の非対称)。
-                if !includesHidden, lstat(child.path, &status) == 0, status.st_flags & UInt32(UF_HIDDEN) != 0 { continue }
-            case DT_UNKNOWN:
-                // d_type を返さないファイルシステムのための保険。リンクは辿らない(lstat)。
-                guard lstat(child.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR,
-                      includesHidden || status.st_flags & UInt32(UF_HIDDEN) == 0
-                else { continue }
-            default:
-                continue
-            }
-            if !isPackage(child) { return true }
+        } catch {
+            return nil
         }
-        return false
-    }
-
-    /// Finder が 1 つの項目として扱うディレクトリか。引けなければ「パッケージではない」に倒す。
-    private static func isPackage(_ url: URL) -> Bool {
-        (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false
+        return found
     }
 
     // 比べる形。**起動ボリュームのデータ側の書き方(`FileBrowserState.dataVolumePrefix` を頭に付けたホーム)も頭を外して揃える**
@@ -101,10 +82,10 @@ nonisolated enum DirectoryProbe {
     ///   デスクトップ・書類・ダウンロードの**中を見ている**ときの、同じ場所の中は読む(許可は場所ごとに済んでいる。
     ///   `categoryProtectedPrefixes`)
     static func mayReadUnentered(
-        _ url: URL, from currentFolder: URL?, mountTable: MountTable,
+        _ url: URL, from currentFolder: URL?, mountTable: VolumeTable,
         prefixes: [String] = protectedPrefixes, categoryPrefixes: Set<String> = categoryProtectedPrefixes
     ) -> Bool {
-        if mountTable.isRemote(url) { return false }
+        if mountTable.traits(of: url).mayStall { return false }
         return !isOffLimitsUnentered(url, from: currentFolder, prefixes: prefixes, categoryPrefixes: categoryPrefixes)
     }
 
@@ -124,7 +105,7 @@ nonisolated enum DirectoryProbe {
     /// その中のどのフォルダを読んでも新しい確認は出ない。`~/Library` の中の他のアプリのデータは、アプリごとに確認が出うるので
     /// ここには入れない(ファイルブラウザの絵が、いま見ているフォルダと同じ場所なら中を読んでよい、と判断するのに使う。段階 7a)。
     static let categoryProtectedPrefixes: Set<String> = {
-        let home = MountTable.normalized(FileBrowserListing.realHomeDirectory().path)
+        let home = PlaceKey.trimmingTrailingSlashes(FileBrowserListing.realHomeDirectory().path)
         return [home + "/Desktop", home + "/Documents", home + "/Downloads"]
     }()
 
@@ -136,7 +117,7 @@ nonisolated enum DirectoryProbe {
     /// TCC のダイアログが出る(段階3の約束「入ったときだけ 1 回出る」を破る)。qooLibrary は許可の無い場所として
     /// `opendir` が失敗するのに任せていた。
     static let protectedPrefixes: [String] = {
-        let home = MountTable.normalized(FileBrowserListing.realHomeDirectory().path)
+        let home = PlaceKey.trimmingTrailingSlashes(FileBrowserListing.realHomeDirectory().path)
         let library = home + "/Library"
         return [
             home + "/Desktop",

@@ -194,9 +194,12 @@ struct CollectionAutoFolderRow: View {
             guard let chosen = urls?.first else { return }
             // パネルで選んだ時点で権限は付いているので、そのままFolderAccessStoreへ預ける
             // (自前でstartAccessing…しないこと。FolderAccessStore参照)。
-            folderAccess.add(url: chosen)
-            folder = chosen
-            lastChoice = (chosen, panel.directoryURL ?? chosen.deletingLastPathComponent())
+            let start = panel.directoryURL ?? chosen.deletingLastPathComponent()
+            Task {
+                await folderAccess.add(url: chosen)
+                folder = chosen
+                lastChoice = (chosen, start)
+            }
         }
     }
 
@@ -216,17 +219,16 @@ struct CollectionAutoFolderRow: View {
     /// 落とされたものからフォルダを1つだけ採る(ファイルは無視する ―― ここが受けるのは
     /// 「どのフォルダを見張るか」であって、本ではない)。
     ///
-    /// フォルダかどうかは `FileIO` の上で確かめる(Finder から共有の上のフォルダを落とされても、メインを止めない。2026-10-11 の規約監査)。
+    /// フォルダかどうかは `FileSystem` の上で確かめる(Finder から共有の上のフォルダを落とされても、メインを止めない。2026-10-11 の規約監査)。
     private func adoptDroppedFolder(_ urls: [URL]) {
         Task { @MainActor in
-            let dropped = await FileIO.perform { () -> URL? in
+            let dropped = await FileSystem.run { (access: borrowing FileAccess) -> URL? in
                 urls.first { url in
-                    var isDirectory: ObjCBool = false
-                    return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+                    (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
                 }
             }
             guard let dropped else { return }
-            folderAccess.add(url: dropped)
+            await folderAccess.add(url: dropped)
             folder = dropped
         }
     }
@@ -246,37 +248,33 @@ struct CollectionAutoFolderRow: View {
         )
         WindowSheet.beginChoosing(panel) { urls in
             guard let granted = urls?.first else { return }
-            folderAccess.add(url: granted)
+            Task { await folderAccess.add(url: granted) }
         }
     }
 }
 
-/// フォルダの有無を、**Swift Concurrencyのスレッドプールの外で1本ずつ**確かめる
-/// (CollectionAutoFolderRowの`.task`のコメント参照)。
+/// フォルダの有無を、**Swift Concurrencyのスレッドプールの外で**確かめる(CollectionAutoFolderRowの`.task`のコメント参照)。
 ///
-/// 到達できないネットワーク上のパスでは`fileExists`がタイムアウトまで返ってこない(hard マウントの NFS では返らない)。直列の
-/// DispatchQueue に載せておけば、塞がるのはこのキューの 1 本だけ(打ち直すたびにスレッドが増えない)。待っている側は
-/// continuation で待つのでスレッドを握らない。
+/// 到達できないネットワーク上のパスでは`fileExists`がタイムアウトまで返ってこない(hard マウントの NFS では返らない)。以前は自前の
+/// 直列の DispatchQueue に載せていた(塞がるのはそのキューの 1 本だけ)。2026-12-17 の段 3 で、ほかのブロッキングする確かめと同じ
+/// `FileSystem.run` に載せた(判定の窓口 C がファイルへ触る取っ手を受け取るため。欄が確かめるのはフォルダを選び直したときだけ)。
 ///
 /// **待つのは `limit` まで**(2026-10-25 のハング・クラッシュの監査 A7-3)。以前は期限が無く、1 度キューが止まると、後のすべての
 /// 確かめ(どのコレクションの自動登録フォルダでも)が答えを待ち続けた。期限を過ぎたら nil(分からない)を返す ―― キューの
 /// 後ろに並んだ確かめも、止まっている間は期限で nil になる。
 nonisolated enum FolderExistenceProbe {
-    private static let queue = DispatchQueue(label: "jp.qooViewer.folderExistenceProbe", qos: .userInitiated)
     static let limit: Duration = .seconds(10)
 
     /// - Returns: フォルダがあるか。期限までに答えが返らなければ nil。
     static func isDirectory(atPath path: String) async -> Bool? {
-        try? await FileIO.withDeadline(limit) {
-            await withCheckedContinuation { continuation in
-                queue.async {
-                    // 判定は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動リネームの対象フォルダと同じ口。2026-12-17 ―― 以前は
-                    // `fileExists` を自分で呼んでいた)。欄は許可を問わず、そのパスにフォルダが在るかだけを答える(案内は欄が許可を別に見る)。
-                    let status = ItemStatus.judgeFolder(
-                        atPath: path, recordedVolume: nil, hasAccess: true, bookmark: nil, followsLink: true, volumes: .current()
-                    )
-                    continuation.resume(returning: status.presentURL != nil)
-                }
+        try? await FileSystem.withDeadline(limit) {
+            await FileSystem.run { access in
+                // 判定は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動リネームの対象フォルダと同じ口。2026-12-17 ―― 以前は
+                // `fileExists` を自分で呼んでいた)。欄は許可を問わず、そのパスにフォルダが在るかだけを答える(案内は欄が許可を別に見る)。
+                ItemStatus.judgeFolder(
+                    atPath: path, recordedVolume: nil, hasAccess: true, bookmark: nil, followsLink: true, volumes: .current(),
+                    access: access
+                ).presentURL != nil
             }
         }
     }

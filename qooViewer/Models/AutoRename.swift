@@ -153,7 +153,7 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
     var id: UUID
     /// 揃えたパス(`PlaceKey.spelling(of:)`)。
     var path: String
-    /// **以前の置き場所(移行の元だけ。2026-12-13 から書かない)。** 登録したときのボリューム(`MountTable.volumeIdentifier`)は
+    /// **以前の置き場所(移行の元だけ。2026-12-13 から書かない)。** 登録したときのボリューム(`VolumeTable.volumeIdentifier`)は
     /// 対象フォルダの記録(窓口 C の `ItemRecord.mountVolume`)に置く。**「ボリュームは繋がっているのにフォルダが無い」の判定は、
     /// パスが載っているマウントの値がこれと一致したときだけ行う**(同じ名前の別のディスク・起動ボリュームに残った空の
     /// `/Volumes/X` を削除扱いにしない。§6.2)のは変わらない。`AutoRenameStore.init` が記録へ移して空にする。
@@ -208,7 +208,7 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
     /// `folder` の直下の項目がこの対象に含まれるか(対象そのもの、または「サブフォルダを含める」ときの配下のフォルダ)。
     func covers(folder: String) -> Bool {
         let folder = PlaceKey.spelling(of: folder)
-        return folder == path || (includesSubfolders && MountTable.path(folder, isAtOrUnder: path))
+        return folder == path || (includesSubfolders && PlaceKey.path(folder, isAtOrUnder: path))
     }
 }
 
@@ -440,62 +440,55 @@ nonisolated enum AutoRename {
     }
 }
 
-/// 自動リネームがファイルシステムに触る部分(nonisolated。`FileIO` の上から呼ぶ)。
+/// 自動リネームがファイルシステムに触る部分(nonisolated。`FileSystem` の上から呼ぶ)。
 nonisolated enum AutoRenameFileSystem {
     /// Finder がコピー中のファイルに付ける FinderInfo の先頭 8 バイト(種類 `brok` + クリエータ `MACS`。§9.2 で実測)。
     static let finderCopyMarker: [UInt8] = Array("brokMACS".utf8)
 
-    static func isBeingCopiedByFinder(_ path: String) -> Bool {
-        var buffer = [UInt8](repeating: 0, count: 32)
-        let length = getxattr(path, "com.apple.FinderInfo", &buffer, buffer.count, 0, XATTR_NOFOLLOW)
-        guard length >= 8 else { return false }
-        return Array(buffer.prefix(8)) == finderCopyMarker
+    static func isBeingCopiedByFinder(_ path: String, access: borrowing FileAccess) -> Bool {
+        guard case .success(let info?) = access.extendedAttribute(
+            FinderTagStore.finderInfoAttribute, of: URL(filePath: path), followingLinks: false
+        ), info.count >= 8 else { return false }
+        return Array(info.prefix(8)) == finderCopyMarker
     }
 
     /// 項目の様子を 1 回読む。読めなければ nil。
-    static func snapshot(of url: URL, isDirectory: Bool) -> AutoRename.ItemSnapshot? {
+    static func snapshot(of url: URL, isDirectory: Bool, access: borrowing FileAccess) -> AutoRename.ItemSnapshot? {
         if !isDirectory {
-            guard let file = fileSnapshot(url.path) else { return nil }
-            return .file(AutoRename.FileSnapshot(size: file.size, modified: file.modified, isBeingCopiedByFinder: isBeingCopiedByFinder(url.path)))
+            guard let file = fileSnapshot(url, access: access) else { return nil }
+            return .file(AutoRename.FileSnapshot(size: file.size, modified: file.modified, isBeingCopiedByFinder: isBeingCopiedByFinder(url.path, access: access)))
         }
-        guard let root = fileSnapshot(url.path) else { return nil }
+        guard let root = fileSnapshot(url, access: access) else { return nil }
         var entries: [String: CollectionAutoFolderScan.Snapshot] = ["": root]
         var busy = false
         var truncated = false
-        var stack: [(path: String, relative: String)] = [(url.path, "")]
-        while let (path, relative) = stack.popLast() {
-            guard let names = try? FileOperationService.directoryEntryNames(atPath: path) else {
-                continue
+        let rootPath = PlaceKey.trimmingTrailingSlashes(url.path)
+        // 中の項目を全部(隠し項目・付属の項目 `._*` も、パッケージの中も)。読めないフォルダは飛ばす。
+        let everything = ListOptions(
+            descends: true, includesHidden: true, descendsIntoPackages: true, includesSystemCompanions: true
+        )
+        try? access.forEachItem(in: url, everything, [.kind, .size, .timestamps]) { item in
+            guard let size = item.info.size, let stamp = item.info.modifiedStamp else { return .continue }
+            if entries.count >= AutoRename.FolderSnapshot.maxEntries {
+                truncated = true
+                return .stop
             }
-            for name in names {
-                let childPath = path + "/" + name
-                let childRelative = relative.isEmpty ? name : relative + "/" + name
-                var info = stat()
-                guard lstat(childPath, &info) == 0 else { continue }
-                if entries.count >= AutoRename.FolderSnapshot.maxEntries {
-                    truncated = true
-                    break
-                }
-                entries[childRelative] = .init(size: Int64(info.st_size), modified: modificationDate(info))
-                let kind = info.st_mode & S_IFMT
-                if kind == S_IFDIR {
-                    stack.append((childPath, childRelative))
-                } else if kind == S_IFREG, isBeingCopiedByFinder(childPath) {
-                    busy = true
-                }
+            let path = PlaceKey.trimmingTrailingSlashes(item.url.path)
+            let childRelative = String(path.dropFirst(rootPath.count + 1))
+            entries[childRelative] = .init(size: size, modified: stamp.date)
+            if item.info.kind == .file, isBeingCopiedByFinder(path, access: access) {
+                busy = true
             }
-            if truncated { break }
+            return .continue
         }
         return .folder(AutoRename.FolderSnapshot(entries: entries, containsItemBeingCopiedByFinder: busy, isTruncated: truncated))
     }
 
-    private static func fileSnapshot(_ path: String) -> CollectionAutoFolderScan.Snapshot? {
-        var info = stat()
-        guard lstat(path, &info) == 0 else { return nil }
-        return .init(size: Int64(info.st_size), modified: modificationDate(info))
+    private static func fileSnapshot(_ url: URL, access: borrowing FileAccess) -> CollectionAutoFolderScan.Snapshot? {
+        guard let info = try? access.info(url, followingLinks: false, [.size, .timestamps]).get(),
+              let size = info.size, let stamp = info.modifiedStamp
+        else { return nil }
+        return .init(size: size, modified: stamp.date)
     }
 
-    private static func modificationDate(_ info: stat) -> Date {
-        Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000)
-    }
 }

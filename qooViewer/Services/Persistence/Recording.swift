@@ -21,6 +21,6 @@ nonisolated enum Recording: Sendable, Equatable {
 
     /// テストだけが使う、シークレットフォルダの一覧の差し替え。アプリの一覧(`SecretFolderStore.appWideMatcher`)は共有の状態なので
     /// テストは触らず、この値で自分の一覧を渡す(`UserFeedback.$recorder`・`SheetScripting.$responder` と同じ形)。アプリでは常に nil。
-    /// 読むのは `SecretFolderStore.currentAppWideMatcher` だけ(FileIO の中へは届かない ―― そこを読む所は入る前に写しを取る)。
+    /// 読むのは `SecretFolderStore.currentAppWideMatcher` だけ(FileSystem の中へは届かない ―― そこを読む所は入る前に写しを取る)。
     @TaskLocal static var secretFoldersForTesting: SecretFolderStore.Matcher?
 }

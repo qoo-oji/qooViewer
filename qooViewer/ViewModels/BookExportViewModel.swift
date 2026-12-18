@@ -278,9 +278,9 @@ class BookExportViewModel: ObservableObject {
     var diskCaches: BookDiskCaches = .shared {
         didSet { coverController.diskCaches = diskCaches }
     }
-    /// 書き出したファイルを出力先へ置く窓口(`write`。アプリの変更の知らせを出す ―― FileOperationService.placeExportedFile)。
+    /// 書き出したファイルを出力先へ置く窓口(`write`。アプリの変更の知らせを出す ―― FileItems.place)。
     /// テストは知らせ先を持たないものを入れられる。
-    var fileOperations: FileOperationService = .shared
+    var fileOperations: FileItems = .shared
 
     /// これらの画面はWindow(id:)という単一インスタンスのシーンで開くため、一度表示された
     /// ViewModelはウインドウを閉じても(BookmarkListView.BookmarkEditorViewの
@@ -466,7 +466,7 @@ class BookExportViewModel: ObservableObject {
 
     /// 1冊ぶんの実際の書き出し。基底クラスが集めた材料を、自分の形式のExportInput/Optionsへ
     /// 詰め替えてExporterを呼ぶだけでよい。
-    func export(_ prepared: PreparedBook, to destinationURL: URL) async throws {
+    func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
         preconditionFailure("サブクラスで必ず上書きすること")
     }
 
@@ -524,7 +524,7 @@ class BookExportViewModel: ObservableObject {
         isLoadingRows = true
         // [weak self]で受けたselfを、awaitをまたぐ前にguard letで強参照へ変換しておく
         // (理由はRecentFilesStore.scheduleRefresh()の同種のコメント参照)。
-        // ブックマークの解決はボリュームに触るので FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached` で、期限も無く、
+        // ブックマークの解決はボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached` で、期限も無く、
         // 応答しない共有の本があると協調スレッドプールのスレッドを塞いだ)。
         //
         // **1 冊ごとに待つのは `eligibilityCheckLimit` まで**(2026-10-25 のハング・クラッシュの監査 #13)。以前は期限が無く、マウント
@@ -533,7 +533,7 @@ class BookExportViewModel: ObservableObject {
         // 数える ―― 書き出しは本ごとに場所を解き直す)。同じボリュームの残りの本も、この回は確かめずに並べる(止まった共有で 1 冊ずつ
         // 期限まで待ち、確かめのスレッドを積み上げない)。確かめずに並ぶのは、期限を過ぎたボリュームの本だけ(ほかの本は 1 冊ずつ
         // 確かめる ―― 以前の案の「全体で 30 秒」では、止まった 1 冊の後ろの本がすべて確かめられずに並んだ。直しのレビュー)。
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         Task { [weak self] in
             // 手がかりは記録(窓口 C)から。
             let anchors = await records.anchors(for: Array(bookIDs))
@@ -544,13 +544,13 @@ class BookExportViewModel: ObservableObject {
             var eligible: Set<String> = []
             var stalledMountPoints: Set<String> = []
             for candidate in candidates {
-                let mountPoint = mounts.entry(containing: candidate.bookID)?.mountPoint
+                let mountPoint = mounts.volume(containing: candidate.bookID)?.rootPath
                 if let mountPoint, stalledMountPoints.contains(mountPoint) {
                     eligible.insert(candidate.bookID)
                     continue
                 }
-                let found = try? await FileIO.withDeadline(Self.eligibilityCheckLimit) {
-                    await FileIO.perform { BookURLResolver.resolvedURL(candidate) != nil }
+                let found = try? await FileSystem.withDeadline(Self.eligibilityCheckLimit) {
+                    await FileSystem.run { access in BookURLResolver.resolvedURL(candidate, access: access) != nil }
                 }
                 switch found {
                 case true?:
@@ -698,10 +698,10 @@ class BookExportViewModel: ObservableObject {
         guard settings.externalCoverPath != nil || settings.externalCoverBookmarkData != nil,
               let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID)
         else { return nil }
-        let data = await FileIO.perform(qos: .userInitiated) { () -> Data? in
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            return try? Data(contentsOf: url)
+        let data = await FileSystem.run { access -> Data? in
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
+            return try? access.read(url)
         }
         guard let data else { return nil }
         let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased()
@@ -715,7 +715,7 @@ class BookExportViewModel: ObservableObject {
     ///
     /// **メインでは走らせない**(2026-10-04 の監査 TW-21・決定 18)。以前はメインアクターで本の場所を解決し、フォルダを再帰で列挙して
     /// いたので、書き出す本が多い・フォルダの本が大きい・眠っている共有の本を含むと、「書き出す」を押した後に窓ごと固まった。
-    /// 手がかり(ブックマーク)はメインで値へ写し取り(`StoredBookLocator.Material`)、解決と列挙は `FileIO` の上で行う。
+    /// 手がかり(ブックマーク)はメインで値へ写し取り(`StoredBookLocator.Material`)、解決と列挙は `FileSystem` の上で行う。
     private func sourceSizeMaterials() async -> [(direct: URL?, material: StoredBookLocator.Material)] {
         let bookIDs = rows.filter { selectedBookIDs.contains($0.bookID) }.map(\.bookID)
         let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: layoutStore.records)
@@ -724,43 +724,41 @@ class BookExportViewModel: ObservableObject {
         }
     }
 
-    /// **ブロッキングする**(FileIO の上で)。見つからない本は 0 として数える(以前と同じ)。
+    /// **ブロッキングする**(FileSystem の上で)。見つからない本は 0 として数える(以前と同じ)。
     nonisolated static func totalSourceSize(
-        of materials: [(direct: URL?, material: StoredBookLocator.Material)]
+        of materials: [(direct: URL?, material: StoredBookLocator.Material)], access: borrowing FileAccess
     ) -> Int64 {
         var total: Int64 = 0
         let volumes = ItemStatus.Volumes.current()
         for (direct, material) in materials {
             if Cancellation.isRequestedInCurrentScope { break }
             // 開いている本を書き出すときの URL はそのまま(利用者が実際に開いた URL。`directSourceURLs`)。
-            guard let url = direct ?? StoredBookLocator.resolveNow(material, purpose: .background, volumes: volumes) else { continue }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            total += sourceSize(of: url)
+            guard let url = direct ?? StoredBookLocator.resolveNow(material, purpose: .background, volumes: volumes, access: access) else { continue }
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
+            total += sourceSize(of: url, access: access)
         }
         return total
     }
 
-    nonisolated private static func sourceSize(of url: URL) -> Int64 {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return 0 }
-        if isDirectory.boolValue {
+    nonisolated private static func sourceSize(of url: URL, access: borrowing FileAccess) -> Int64 {
+        guard let root = try? access.info(url, followingLinks: true, [.kind]).get() else { return 0 }
+        if root.kind == .folder {
             var total: Int64 = 0
-            if let enumerator = FileManager.default.enumerator(
-                at: url, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey], options: [.skipsHiddenFiles]
-            ) {
-                for case let fileURL as URL in enumerator {
-                    if Cancellation.isRequestedInCurrentScope { break }
-                    let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
-                    if values?.isDirectory != true, let size = values?.fileSize {
-                        total += Int64(size)
-                    }
+            // 隠し項目を除いた全部(パッケージの中も)。中止されたらそこまでの合計。
+            try? access.forEachItem(
+                in: url, ListOptions(descends: true, descendsIntoPackages: true), [.kind, .fileSize]
+            ) { item in
+                if Cancellation.isRequestedInCurrentScope { return .stop }
+                if item.info.kind != .folder, let size = item.info.fileSize {
+                    total += Int64(size)
                 }
+                return .continue
             }
             return total
         }
-        let values = try? url.resourceValues(forKeys: [.fileSizeKey])
-        return Int64(values?.fileSize ?? 0)
+        let file = try? access.info(url, followingLinks: false, [.fileSize]).get()
+        return Int64(file?.fileSize ?? 0)
     }
 
     /// 出力先ボリュームの空き容量。取得できなければnil(その場合、呼び出し側は容量チェック自体を
@@ -776,15 +774,13 @@ class BookExportViewModel: ObservableObject {
     /// volumeAvailableCapacityKeyを優先して使い、それが取得できない場合にのみ
     /// ForImportantUsage版へフォールバックする形に変更する。
     ///
-    /// **ブロッキングする**(ボリュームへの問い合わせ。FileIO の上で ―― 監査 TW-21)。
-    nonisolated static func availableCapacity(at folderURL: URL) -> Int64? {
-        let values = try? folderURL.resourceValues(
-            forKeys: [.volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey]
-        )
-        if let plain = values?.volumeAvailableCapacity {
-            return Int64(plain)
-        }
-        return values?.volumeAvailableCapacityForImportantUsage
+    /// 2026-12-17(ファイルシステムの窓口の段 4、計画の表 2 の 12): 空き容量はどこも窓口の `volumeDetails` の値 ―― 2 つの値の
+    /// **大きい方** ―― に揃えた。上の誤警告(ForImportantUsage が小さすぎる)も、ファイル操作の下調べが見た「小さなボリュームでは
+    /// ForImportantUsage が 0」も、どちらも起きない。
+    ///
+    /// **ブロッキングする**(ボリュームへの問い合わせ。FileSystem の上で ―― 監査 TW-21)。
+    nonisolated static func availableCapacity(at folderURL: URL, access: borrowing FileAccess) -> Int64? {
+        access.availableCapacity(of: folderURL)
     }
 
     /// 合計を数えるのを待つ上限。過ぎたら確かめずに続ける(数え切れないことを「容量不足」と読み替えない ―― 上と同じ考え)。
@@ -792,16 +788,16 @@ class BookExportViewModel: ObservableObject {
 
     /// 出力先の空き容量が合計サイズの1.2倍未満なら警告(false)。
     /// どの形式も画像を再圧縮せずそのまま埋め込むため、元とおおむね近いサイズになる想定で、
-    /// 同じ倍率をそのまま使う。数えるのは FileIO の上で、期限つき(上のコメント)。
+    /// 同じ倍率をそのまま使う。数えるのは FileSystem の上で、期限つき(上のコメント)。
     final func hasSufficientDiskSpace(at folderURL: URL) async -> Bool {
         // 数えている間は書き出しと同じく操作を淡色にする(`isBusy`。「書き出す」を待つ間にもう一度押させない)。
         isCheckingDiskSpace = true
         defer { isCheckingDiskSpace = false }
         let materials = await sourceSizeMaterials()
-        let check = try? await FileIO.withDeadline(Self.diskSpaceCheckLimit) {
-            await FileIO.perform { () -> Bool in
-                guard let available = Self.availableCapacity(at: folderURL) else { return true }
-                let required = Double(Self.totalSourceSize(of: materials)) * 1.2
+        let check = try? await FileSystem.withDeadline(Self.diskSpaceCheckLimit) {
+            await FileSystem.run { (access: borrowing FileAccess) -> Bool in
+                guard let available = Self.availableCapacity(at: folderURL, access: access) else { return true }
+                let required = Double(Self.totalSourceSize(of: materials, access: access)) * 1.2
                 return Double(available) >= required
             }
         }
@@ -837,7 +833,7 @@ class BookExportViewModel: ObservableObject {
 
     /// 書き出す本の場所(`exportOne` とカバー列)。開いている本の URL があればそれ ―― この本はどのストアにも1行も無いことがあり
     /// (レイアウトもブックマークもメタデータも付けずに読んでいる本)、保存データからは見つからない。ほかは保存データの手がかり
-    /// (ブックマーク → レイアウト → メタデータ → コレクション、どれも無ければ記録したパス)を **FileIO の上で期限つき**で解く(`StoredBookLocator`。2026-10-05 の監査の
+    /// (ブックマーク → レイアウト → メタデータ → コレクション、どれも無ければ記録したパス)を **FileSystem の上で期限つき**で解く(`StoredBookLocator`。2026-10-05 の監査の
     /// 範囲外の指摘 ―― 以前は `resolveURL(forBookID:)` で 1 冊ごとにメインでブックマークを解き、応答しない共有の上の本では書き出しの
     /// 間メインが止まった)。ゴミ箱の中まで追った場所は見つからない扱い(ほかの入口と同じ)。
     private func resolveSourceURL(forBookID bookID: String) async -> URL? {
@@ -996,12 +992,12 @@ class BookExportViewModel: ObservableObject {
         didFinish = false
         relocationsDuringExport = []
         defer { relocationsDuringExport = [] }
-        // 前に落ちた書き出しの一時ファイルを片付ける(`sweepStaleTemporaryFiles` のコメント)。片付けは本筋ではないので
+        // 前に落ちた書き出しの一時ファイルを片付ける(`FileSystem.sweepPlacingLeftovers` のコメント)。片付けは本筋ではないので
         // 待つのは `temporarySweepLimit` まで(2026-10-25 の監査 #13: 以前はここで期限なく待ち、まだ本の書き出しが始まっていない
         // ので「中止」も効かなかった)。片付けは止まった後も裏で走りうる。**出力先そのものが応答しなければ、この後の書き込みは
         // やはり待つ**(Finder の書き込みと同じ。中止は本ごとの区切りで効く)。
-        _ = try? await FileIO.withDeadline(Self.temporarySweepLimit) {
-            await Self.sweepStaleTemporaryFiles(in: destinationFolder)
+        _ = try? await FileSystem.withDeadline(Self.temporarySweepLimit) {
+            await FileSystem.sweepPlacingLeftovers(in: destinationFolder)
         }
 
         for target in targets {
@@ -1053,8 +1049,8 @@ class BookExportViewModel: ObservableObject {
         guard let sourceURL = await resolveSourceURL(forBookID: row.bookID) else {
             throw SimpleError(message: String(localized: "The original file/folder couldn't be found.", language: preferences.effectiveLocale))
         }
-        let didAccess = sourceURL.startAccessingSecurityScopedResource()
-        defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+        let scope = FileSystem.beginAccess(sourceURL)
+        defer { scope.end() }
 
         // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
         let book = try await BookLoader.load(
@@ -1151,7 +1147,7 @@ class BookExportViewModel: ObservableObject {
             .appendingPathComponent("\(row.displayName).\(outputFileExtension)")
         // 本を読んでいる間に取り消されたら、ここで止める(TW-4)。
         try Task.checkCancellation()
-        // 出力先への問い合わせ・置き換えは FileIO の上で(2026-10-05 の監査の範囲外の指摘。以前はメインで、保存先が応答しない共有だと
+        // 出力先への問い合わせ・置き換えは FileSystem の上で(2026-10-05 の監査の範囲外の指摘。以前はメインで、保存先が応答しない共有だと
         // その間アプリごと止まった)。
         if await Self.fileExists(destinationFileURL) {
             let decision = await askOverwriteDecision(for: row.displayName)
@@ -1167,74 +1163,33 @@ class BookExportViewModel: ObservableObject {
         // ページ画像は書き込みループの中で元ファイルから1枚ずつ読み出す作りなので、
         // 削除された直後に読み出しが失敗し、元の本も出力も両方失われていた。
         //
-        // 一時ファイルは出力先と同じフォルダに作る。別ボリュームをまたがないため最後の
-        // 置き換えが単なるリネームで済み、書き出しの途中で失敗したり、ユーザーがキャンセル
-        // したりした場合も、出力先には中途半端なファイルが残らない
-        // (PDFExporterが「壊れたファイルだけが残る」不具合を直したときと同じ考え方を、
-        //  3つの形式すべてに効く1か所へ寄せたもの)。
-        let temporaryURL = destinationFolder.appendingPathComponent(
-            "\(Self.temporaryFilePrefix)\(UUID().uuidString).\(outputFileExtension)"
-        )
-        do {
-            try await export(prepared, to: temporaryURL)
-            // 書き終えた直後に取り消されていても、出力先へは置かない(取り消した本の後片付けへ進ませないのと揃える。TW-4)。
-            try Task.checkCancellation()
-        } catch {
-            await Self.removeTemporaryFile(temporaryURL)
-            throw error
+        // 一時ファイルは窓口の一時の場所(`TemporaryKind.forPlacing` ―― 出力先のフォルダに書ければその中の隠しファイル)に作る。
+        // 別ボリュームをまたがないため最後の置き換えが単なるリネームで済み、書き出しの途中で失敗したり、ユーザーがキャンセル
+        // したりした場合も、出力先には中途半端なファイルが残らない(PDFExporterが「壊れたファイルだけが残る」不具合を直したときと
+        // 同じ考え方を、3つの形式すべてに効く1か所へ寄せたもの)。失敗・中止で置かなかった一時ファイルは、手放した時点で窓口が消す。
+        let outputFileExtension = outputFileExtension
+        let temporary = try await FileSystem.run { access in
+            try access.temporaryFile(.forPlacing(at: destinationFileURL), extension: outputFileExtension)
         }
         do {
-            // 置くのは FileOperationService を通して(ファイルブラウザ・サイドパネルへ変更が届くように。2026-10-11 の規約監査)。
-            try await fileOperations.placeExportedFile(temporaryURL, at: destinationFileURL)
+            try await export(prepared, to: .temporary(temporary))
+            // 書き終えた直後に取り消されていても、出力先へは置かない(取り消した本の後片付けへ進ませないのと揃える。TW-4)。
+            try Task.checkCancellation()
+            // 置くのは FileItems を通して(ファイルブラウザ・サイドパネルへ変更が届くように。2026-10-11 の規約監査)。
+            try await fileOperations.place(temporary, at: destinationFileURL)
         } catch {
-            await Self.removeTemporaryFile(temporaryURL)
+            // 失敗・中止を伝える前に書きかけを消し終える(以前の `removeTemporaryFile` と同じ順。手放すのを待つと、結果が出た後も
+            // 出力先に隠しファイルが少しの間残る)。
+            await FileSystem.run { access in temporary.discard(using: access) }
             throw error
         }
     }
-
-    /// 書き出しの一時ファイルの名前の頭(出力先のフォルダに隠しファイルとして作る。`write` のコメント)。
-    nonisolated static let temporaryFilePrefix = ".qooViewer-export-"
-
-    /// 一時ファイルの残りとみなすまでの時間(`sweepStaleTemporaryFiles`)。走っているほかの書き出し(別のウインドウ)の一時ファイルを
-    /// 消さないよう、十分に長く取る。
-    nonisolated static let staleTemporaryFileAge: TimeInterval = 24 * 60 * 60
 
     /// 一時ファイルの片付けを待つ上限(`runExport`)。
     static let temporarySweepLimit: Duration = .seconds(10)
 
-    /// 出力先のフォルダに残った、前の書き出しの一時ファイル(`temporaryFilePrefix` + UUID + 拡張子の隠しファイル)を消す(2026-10-05 の
-    /// 監査の範囲外の指摘)。書き出しの途中でアプリが落ちる・強制終了されると、一時ファイルは消す機会が無く、保存先に隠れたまま残って
-    /// いた(数百 MB のこともある)。起動時にはそのフォルダへの許可が無いので、**次にそのフォルダへ書き出すとき**に片付ける。消すのは
-    /// 名前の形が合い、`staleTemporaryFileAge` より古いものだけ。FileIO の上で。
-    nonisolated static func sweepStaleTemporaryFiles(in folder: URL, now: Date = Date()) async {
-        await FileIO.perform(qos: .utility) {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
-            for name in names where isTemporaryFileName(name) {
-                let url = folder.appendingPathComponent(name)
-                guard let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-                      now.timeIntervalSince(modified) > staleTemporaryFileAge
-                else { continue }
-                try? FileManager.default.removeItem(at: url)
-            }
-        }
-    }
-
-    /// `write` が作る一時ファイルの名前か(頭・UUID・拡張子が合うものだけ。利用者のファイルを消さない)。
-    nonisolated static func isTemporaryFileName(_ name: String) -> Bool {
-        guard name.hasPrefix(temporaryFilePrefix) else { return false }
-        let rest = name.dropFirst(temporaryFilePrefix.count)
-        let stem = (String(rest) as NSString).deletingPathExtension
-        let ext = (String(rest) as NSString).pathExtension.lowercased()
-        // 拡張子は BookExportFormat の 3 形式(fileExtension)。
-        return UUID(uuidString: stem) != nil && ["cbz", "epub", "pdf"].contains(ext)
-    }
-
     private nonisolated static func fileExists(_ url: URL) async -> Bool {
-        await FileIO.perform { FileManager.default.fileExists(atPath: url.path) }
-    }
-
-    private nonisolated static func removeTemporaryFile(_ url: URL) async {
-        await FileIO.perform { try? FileManager.default.removeItem(at: url) }
+        await FileSystem.run { access in access.exists(url, followingLinks: true) }
     }
 
     /// 出力ファイルへ書き出す言語タグ(EPUBのdc:language、CBZのComicInfo.xmlのLanguageISO)。

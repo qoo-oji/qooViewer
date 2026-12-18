@@ -125,12 +125,12 @@ struct NestedArchiveResolverTests {
     @Test("materializeToIndependentFile は解決役の寿命と切り離されたファイルを返す")
     func materializeToIndependentFile() async throws {
         let resolver = NestedArchiveResolver(limits: .standard(inMemoryBytes: 64 * 1024 * 1024))
-        let url = try resolver.materializeToIndependentFile(locator("ch01.cbz"))
-        defer { try? FileManager.default.removeItem(at: url) }
+        let file = try #require(try resolver.materializeToIndependentFile(locator("ch01.cbz")))
+        let url = file.url
         #expect(FileManager.default.fileExists(atPath: url.path))
         #expect(url.pathExtension == "cbz")
 
-        // 解決役が全部手放しても、このファイルは消えない(削除の責任は呼び出し側)。
+        // 解決役が全部手放しても、このファイルは消えない(持ち主は呼び出し側)。
         // 内部の一時ファイルなら deinit の Task.detached がこの間に消しているはずの間隔を置く。
         resolver.purgeAll()
         // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
@@ -138,9 +138,14 @@ struct NestedArchiveResolverTests {
         #expect(FileManager.default.fileExists(atPath: url.path))
         #expect(try makeArchiveReader(for: url).listFilePaths().count == 3)
 
-        // 入れ子でない書庫は書き出さず、そのままのパスを返す。
+        // 入れ子でない書庫は書き出さない(nil ―― 開くのはそのままのパス)。
         let rootURL = Fixtures.url(nestedFixture)
-        #expect(try resolver.materializeToIndependentFile(ArchiveLocator(rootURL: rootURL)) == rootURL)
+        #expect(try resolver.materializeToIndependentFile(ArchiveLocator(rootURL: rootURL)) == nil)
+
+        // 持ち主(呼び出し側)が手放したら窓口が消す。
+        _ = consume file
+        _ = await eventuallyHere { !FileManager.default.fileExists(atPath: url.path) }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
     // MARK: - 道具

@@ -43,7 +43,7 @@ removed in store generation 11, unreleased) not connected there → nothing; no 
 follow will rewrite the path) or into the Trash → nothing; bookmark says no such file → flagged as a deletion candidate. A bar inside
 the collection ("Review…") and a sidebar mark open the **same sheet as the launch missing-book sweep** (`MissingBooksCleanupSheet`, one
 list for all synced collections — `syncReviewSweep`; per-row checkboxes; `DataUndoStack.applyMissingBookSweep`, one undo step). Folders without a recorded volume or a bookmark flag nothing unless present.
-**Auto-add folders (both modes) are registered as real paths** (`CollectionStore.AutoFolder`, only made by `AutoFolder.canonical` on `FileIO`, which calls window B's `ItemFacts.realPath`:
+**Auto-add folders (both modes) are registered as real paths** (`CollectionStore.AutoFolder`, only made by `AutoFolder.canonical` on `FileSystem`, which calls window B's `ItemFacts.realPath`:
 symlinks resolved, on-disk spelling, stopping before network volumes) — every entry point that sets one goes through it, so the sync
 review compares the folder and the books' resolved paths directly (no link resolving or case folding at refresh time).
 Out of scope for sync reviews (docs/14「範囲外」; misjudgments only add or omit a row in the review list): symlinked book files inside
@@ -76,12 +76,12 @@ adding books); group create/rename/delete sheets live in `CollectionGroupDialogs
 reaches them from any screen (handling such a request first switches to the Collections screen, the only place groups are visible). **「直前の本へ戻る」** (2026-09-28): the leftmost button of that row (and the top-left of the classic screen) reopens the book this
 tab last opened, and a `clock.arrow.circlepath` button right next to it drops down the history (`RecentBooksPopover`; the only history button on Home since 2026-09-28), from `AppState.lastOpenedBook` — a per-window, in-memory record (never written to disk, so private windows have it too; the button is
 also dimmed while the book cannot be reopened, 2026-09-29 — `AppState.lastBookAvailability`: a failed reopen, or not at the path it was
-opened from, rechecked on `FileIO` only while the button is on screen; `LastBookPresence` answers "absent" only for ENOENT/ENOTDIR or an
+opened from, rechecked on `FileSystem` only while the button is on screen; `LastBookPresence` answers "absent" only for ENOENT/ENOTDIR or an
 unmounted volume, and a book that came back is enabled again). The welcome screen has a second mode, the **file browser** (`WelcomeLibraryState.mode`, `Views/FileBrowser/`,
 `FileBrowserState` one-per-window — its place is a `FileBrowserLocation` (computer / folder; `currentFolder` is nil for the computer,
 which is what "no real folder" write refusals key on; the tree's optional 「最近の項目」 row and its `recents` location, 2026-09-28,
 were removed on 2026-12-05 once every Home got the history button — do not add another non-folder location without that weight) —
-its sort key/direction are the side panel's `AppPreferences.folderBrowserSortKey`/`…Direction`, shared on purpose, while "folders first" stays separate — `FavoriteLocationStore`): list, tree and icons are AppKit (`NSTableView`/`NSOutlineView`/`NSCollectionView` — the icon view was moved off SwiftUI on 2026-09-15 so all three share the same drop, menu, key and rename paths), listing runs on `FileIO` (never `Task.detached`), and new tabs/windows receive a folder through
+its sort key/direction are the side panel's `AppPreferences.folderBrowserSortKey`/`…Direction`, shared on purpose, while "folders first" stays separate — `FavoriteLocationStore`): list, tree and icons are AppKit (`NSTableView`/`NSOutlineView`/`NSCollectionView` — the icon view was moved off SwiftUI on 2026-09-15 so all three share the same drop, menu, key and rename paths), listing runs on `FileSystem` (never `Task.detached`), and new tabs/windows receive a folder through
 `WindowContentRequest.browse` (the value type of the book `WindowGroup`s). Every write operation (copy/cut/paste, trash, compress/extract,
 new folder, rename, bulk rename, undo/redo) goes through `FileBrowserOperations` (one per `FileBrowserState`, serial, confirmations via
 `FileBrowserOperationPresenting`), which is also the one place that refuses them while read-only mode is on — or the file browser feature is off —
@@ -98,23 +98,23 @@ context menu is open swaps Copy → Copy as Pathname, Open With → Always Open 
 `groups(for:)`; Always Open With writes a per-file xattr, so it is refused in read-only mode). "Replace" moves the existing item into a hidden
 `.qooViewer-replace-<UUID>/` folder only after recording it in `ReplaceBackupJournal`, and `ReplaceBackupRecovery` puts it back at launch
 (skipped under tests) — keep that record-before-backup order. Anything that deletes a tree item by item lists names with `readdir`
-(`FileOperationService.directoryEntryNames`): `FileManager.contentsOfDirectory` silently omits `._*` names even on APFS, and a
+(`FileItems.directoryEntryNames`, `Services/FileItems/`): `FileManager.contentsOfDirectory` silently omits `._*` names even on APFS, and a
 `rmdir` on an exFAT folder left with only `._` files hung the kernel (and Finder) during the 2026-09-15 audit — do not run such
 experiments on FAT/exFAT disk images from parallel agents. A recursive delete refuses *before* deleting anything it could not finish
-(`FileOperationService.removalRefusal` / `firstUnremovableFolder`: `removeItem` empties a folder whose parent is not writable and only then
+(`FileItems.removalRefusal` / `firstUnremovableFolder`: `removeItem` empties a folder whose parent is not writable and only then
 fails, measured 2026-10-04), and the home folder and its standard folders are refused by path (`isProtectedLocation`). On FAT/exFAT `st_ctime` is just the modification date (measured
-2026-09-15), so "has the source changed" checks there compare size and mtime with the copy (`FileOperationService.SourceChangeCheck`),
+2026-09-15), so "has the source changed" checks there compare size and mtime with the copy (`FileItems.SourceChangeCheck`),
 never ctime against the clock. **The app mutates the file system while it stays active** (file browser operations, undo/redo,
-auto rename), so "refresh on app activation" is not enough any more: every such change is reported from one place, `FileOperationService`'s
-`changeObserver` (only `FileOperationService.shared` is wired, to `FileSystemChangeCenter.shared`; both file-browser commands and
+auto rename), so "refresh on app activation" is not enough any more: every such change is reported from one place, `FileItems`'
+`changeObserver` (only `FileItems.shared` is wired, to `FileSystemChangeCenter.shared`; both file-browser commands and
 `AutoRenameService` use `.shared`), as a `FileSystemChange` carrying old → new paths. Consumers: every `FileBrowserState` and
 `SidePanelBrowserState` (rewrite path-held state, follow a renamed current folder, reload — the only signal on network volumes),
 `FavoriteLocationStore.relocate`, `FileCutClipboard` (the cut memory is app-wide), and `AppStores.handleFileSystemChange`
 (`BookRecordRelocator` rekeys the four stores + `BookReadingState` by path, across volumes too, then existence refreshes). New code that
-moves/renames/deletes user files must go through `FileOperationService`, and new UI that mirrors the file system must subscribe. Under tests
+moves/renames/deletes user files must go through `FileItems` (which touches files only through the FileSystem window's ports), and new UI that mirrors the file system must subscribe. Under tests
 each state gets a private center/clipboard and `AppStores` does not subscribe. Operations on a book open in any viewer are refused
 (`FileBrowserOperations.refusesBecauseOpenInViewer`; a conflict's "Replace" skips and reports an open book in the engine,
-`FileOperationOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
+`TransferOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
 "restore" checks `inUsePaths` too; matching folds case through `PlaceKey.Candidate` (`FileOperationService.comparisonKey` until 2026-12-13) — a replace target arrives in the
 source's spelling — and the engine confirms by `FileIdentity`, never raw path strings, 2026-10-04 review R3-1), and a book whose bookmark resolves into the Trash counts as missing
 (`ItemStatus.isInTrash`; entry points that open a book from saved data filter with `ItemStatus.outsideTrash`, and `AppState.open` never

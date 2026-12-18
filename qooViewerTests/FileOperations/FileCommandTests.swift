@@ -299,11 +299,11 @@ struct FileCommandStackTests {
 @MainActor
 struct FileCommandsTests {
     private let temporary: TemporaryDirectory
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
 
     init() throws {
         temporary = try TemporaryDirectory("file-commands")
-        fileOps = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
+        fileOps = FileItems(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
     }
 
     private func write(_ text: String, to relativePath: String) throws -> URL {
@@ -469,7 +469,7 @@ struct FileCommandsTests {
     @Test("ゴミ箱の無い場所への操作の取り消しは、試し直せる扱いにしない(履歴の一番上に居座らない)")
     func undoWhereThereIsNoTrashIsNotRetryable() async throws {
         // 2 回目の監査 13: 以前は trashUnavailable でも canRetry のまま履歴に残り、その下の操作へ ⌘Z が届かなかった。
-        let noTrash = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("NoTrash"), hasTrash: { _ in false }))
+        let noTrash = FileItems(environment: .pseudoTrash(at: try temporary.directory("NoTrash"), hasTrash: { _ in false }))
         let file = try write("x", to: "no-trash-undo/a.txt")
         let destination = try temporary.directory("no-trash-undo/dst")
         let stack = FileCommandStack()
@@ -596,7 +596,7 @@ struct FileCommandsTests {
             guard items.count <= 8 else {
                 throw FileOperationError.insufficientFreeSpace(required: 2, available: 1, destination: folder)
             }
-            return try await fileOps.move(items, to: folder, options: FileOperationOptions(conflictPolicy: .keepBoth, progress: progress))
+            return try await fileOps.transfer(items, to: folder, .move, options: TransferOptions(conflictPolicy: .keepBoth, progress: progress))
         }
 
         #expect(undone.result == .complete)
@@ -662,7 +662,7 @@ struct FileCommandsTests {
     }
 
     /// 取り消しの下に積む、ゴミ箱を使う別の操作(新規フォルダ)。
-    private func olderFolder(url: URL, fileOps: FileOperationService) -> CreateFolderCommand {
+    private func olderFolder(url: URL, fileOps: FileItems) -> CreateFolderCommand {
         CreateFolderCommand(url: url, fileOps: fileOps)
     }
 

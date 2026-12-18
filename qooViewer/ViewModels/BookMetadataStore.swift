@@ -389,7 +389,7 @@ final class BookMetadataStore: ObservableObject {
         let targets = allEntries().filter { target in
             let row = target.row
             guard row.isParsedOnly, !known.contains(row.bookID) else { return false }
-            guard folders.contains(where: { MountTable.path(row.bookID, isAtOrUnder: $0) }) else { return true }
+            guard folders.contains(where: { PlaceKey.path(row.bookID, isAtOrUnder: $0) }) else { return true }
             return folderBooks.map { !$0.contains(row.bookID) } ?? false
         }
         guard !targets.isEmpty else { return 0 }
@@ -525,8 +525,8 @@ final class BookMetadataStore: ObservableObject {
     /// 本の場所の手がかり(ブックマークと識別子)。**ファイルに触る**ので、多くの本をまとめて作るときはメインの外で
     /// (`fillLocators`。2026-09-23 の 3 回目の監査の低: メタデータの編集ウインドウの一括の操作で、数千冊ぶんをメインで作っていた)。
     /// 作るのは記録の共通の手順(`BookRowAnchors.probe`)。
-    nonisolated static func makeLocator(for url: URL) -> BookRowAnchors {
-        BookRowAnchors.probe(url)
+    nonisolated static func makeLocator(for url: URL, access: borrowing FileAccess) -> BookRowAnchors {
+        BookRowAnchors.probe(url, access: access)
     }
 
     /// 手がかり(窓口 C の記録)。

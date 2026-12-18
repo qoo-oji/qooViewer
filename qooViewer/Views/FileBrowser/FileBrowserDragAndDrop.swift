@@ -131,7 +131,7 @@ struct DropDecisionMemoKey: Equatable {
     let modifiers: Int
     let externalAction: FileBrowserExternalDropAction
     let allowsFileChanges: Bool
-    let mounts: [MountTable.Entry]
+    let mounts: VolumeTable
 }
 
 extension NSDragOperation {
@@ -161,7 +161,7 @@ extension FileBrowserActions {
         modifiers: FileDropPlan.Modifiers? = nil
     ) -> FileBrowserDropDecision {
         let internalItems = FileBrowserDragTracker.items
-        let mountTable = MountTable.current()
+        let mountTable = FileSystem.volumes()
         // ドラッグの間、受け口はカーソルが動くたび(止まっていても周期的に)これを求める。材料がすべて前と同じなら前の答えを返す
         // (2026-10-05 の効率の監査 B13。以前は運ぶ項目の全部について、パスの正規化とボリュームの判定を毎回やり直していた ――
         // 1000 件で 1 回数 ms を毎秒数十回)。材料には判定が読むものを全部入れる(マウント表も)。
@@ -169,7 +169,7 @@ extension FileBrowserActions {
             urls: internalItems ?? urls, destination: destination, isInternal: internalItems != nil, allowsMove: allowsMove,
             modifiers: (modifiers ?? .current).rawValue,
             externalAction: preferences?.fileBrowserExternalDropAction ?? .openInViewer,
-            allowsFileChanges: allowsFileChanges, mounts: mountTable.entries
+            allowsFileChanges: allowsFileChanges, mounts: mountTable
         )
         if let memo = dropDecisionMemo, memo.key == key { return memo.decision }
         let decision = FileBrowserDropDecision.make(

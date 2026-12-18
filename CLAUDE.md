@@ -27,9 +27,11 @@ scripts/ci/check-all.sh
 ## Architecture (overview)
 
 MVVM: `App/`, `Models/`, `Services/`, `ViewModels/`, `Views/`, `Resources/`. Default actor isolation is `MainActor`; code used off
-the main actor is `nonisolated`. Blocking file I/O goes through `FileIO`, never `Task.detached` and never synchronously on main.
+the main actor is `nonisolated`. Blocking file I/O goes through `FileSystem.run` (`Services/FileSystem/`), never `Task.detached` and never on main.
 Saved-data rows go through the row window `Records` (`Services/Persistence/`); one shared `ModelContext`, owned by its executor off main.
-Files the app keeps in its container (whole documents, caches, images) go through the document window `DocumentFolder` (same folder), called inside `FileIO`.
+Files the app keeps in its container (whole documents, caches, images) go through the document window `DocumentFolder` (same folder), called inside `FileSystem.run`.
+Operations on the user's files and folders (copy, move, rename, trash, place, extract/compress) go through `actor FileItems` (`Services/FileItems/`);
+archive formats — reading, extracting, compressing and every zip write (`ZipWriter`) — live only in `Services/Archives/` (check-api-bans Q42).
 
 **Detailed rules live in `.claude/rules/`** (moved verbatim from this file on 2026-12-15, user decision, because the official
 guidance keeps CLAUDE.md under 200 lines — a 1,015-line file buries its lines). Each file has `paths:` and is loaded when a matching
@@ -42,7 +44,7 @@ file is read or edited. When planning work before opening code, read the files f
 | `stacknest-books.md` | StackNest books and the connector XPC |
 | `book-loading-and-pages.md` | `BookLoader`, network volumes, `PageLoader`, PDF geometry, rotation, resource monitor, EPUB/PDF layout seed |
 | `network-servers-file-browser-tree.md` | network servers in the file browser tree |
-| `concurrency-io-sandbox-localization.md` | actor isolation, `FileIO`, bookmarks/sandbox, localization |
+| `concurrency-io-sandbox-localization.md` | actor isolation, `FileSystem`, bookmarks/sandbox, localization |
 | `persistence-and-saved-data.md` | SwiftData, row window, schema guard, reading state, saved-data JSON |
 | `efficiency-rules.md` | per-window work only while on screen, FSEvents, unobserved stores |
 | `home-collections-file-browser.md` | Home, collections and sync, file browser, file operations |
@@ -72,7 +74,7 @@ file is read or edited. When planning work before opening code, read the files f
   judgment (the two identity tables below, the layer of symbols that wrap persistence, a new external symbol with no layer candidate,
   duplicate keys); other new or vanished items are listed in `check.log` and filled from the candidates. When investigating anything
   that touches resources, list the targets from these tables, not by grep.
-  Two tables guard the identity common parts (`Services/Identity/`, `MountTable`, `BookmarkResolution`): `identity-dispositions.tsv`
+  Two tables guard the identity common parts (`Services/Identity/` and the FileSystem window `Services/FileSystem/`, which holds volumes and bookmark resolution since 2026-12-17): `identity-dispositions.tsv`
   (every function that normalizes paths or reads identity material outside the window needs `除外:<区分>` from a fixed list —
   anything that stores or compares the user's paths itself is moved to the window instead) and `record-owners.tsv` (every caller of
   `ItemRecords`' write entry points, with owner/operation/phase; each owner must write, relocate — or declare why not — and clean up).

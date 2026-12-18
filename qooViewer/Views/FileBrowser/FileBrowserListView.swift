@@ -488,13 +488,38 @@ struct FileBrowserListView: NSViewRepresentable {
         /// (ふだんは編集できない欄なので、AppKit が自分の判断で編集を始めることはない。型コメント)。
         private func beginEditingName(row: Int) {
             nameClickRename.cancel()
-            guard let table, let state, !isEditingName, entries.indices.contains(row) else { return }
+            guard let entry = entryAllowedToEdit(row: row) else { return }
+            // ディスクにまだあるかをメインの外で確かめ、答えの後にもう一度同じ判定を通してから始める(FileBrowserNameEditing.canBegin)。
+            let id = entry.id
+            let itemExists = itemExistsForNameEdit
+            nameEditCheck = Task { [weak self] in
+                guard await itemExists(entry.url), let self, let row = self.entries.firstIndex(where: { $0.id == id }),
+                      self.entryAllowedToEdit(row: row) != nil
+                else { return }
+                self.startEditingName(row: row)
+            }
+        }
+
+        /// 確かめの答えを待っている編集の始まり(テストが待つ)。
+        private(set) var nameEditCheck: Task<Void, Never>?
+        /// 項目がディスクにまだあるか(テストで差し替える)。
+        var itemExistsForNameEdit: @Sendable (URL) async -> Bool = FileBrowserNameEditing.itemExists(at:)
+
+        /// 名前の編集を始めてよい行の項目(ディスクのほかの条件)。
+        private func entryAllowedToEdit(row: Int) -> FileBrowserEntry? {
+            guard let state, !isEditingName, entries.indices.contains(row) else { return nil }
             let entry = entries[row]
             guard FileBrowserNameEditing.canBegin(
                 entry, displayedFolder: displayedFolder, state: state,
                 // 読み取り専用モードとビューアで開いている本(打ち終えてから断られていた。2026-09-19 の総点検)。
                 allowsFileChanges: actions?.canChange([entry]) ?? false
-            ) else { return }
+            ) else { return nil }
+            return entry
+        }
+
+        private func startEditingName(row: Int) {
+            guard let table, let state else { return }
+            let entry = entries[row]
             let column = table.column(withIdentifier: Column.name.identifier)
             guard column >= 0 else { return }
             table.scrollRowToVisible(row)
@@ -687,7 +712,7 @@ struct FileBrowserListView: NSViewRepresentable {
             let icons = FileBrowserListSystemIcons.shared
             if let cached = icons.cachedIcon(for: entry) { return cached }
             guard FileBrowserThumbnailProvider.kind(
-                for: entry, currentFolder: displayedFolder, mountTable: .current()
+                for: entry, currentFolder: displayedFolder, mountTable: FileSystem.volumes()
             ) == kind else { return typeIcon }
             let id = entry.id
             icons.load(entry, currentFolder: displayedFolder) { [weak self] image in

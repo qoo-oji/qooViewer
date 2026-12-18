@@ -121,7 +121,7 @@ struct ItemFactsTests {
         let temporary = try TemporaryDirectory("item-facts-real-path")
         let real = try temporary.directory("Real/Shelf")
         try FileManager.default.createSymbolicLink(atPath: temporary.file("alias").path, withDestinationPath: "Real")
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
 
         // 途中の段のリンク。
         #expect(ItemFacts.realPath(temporary.file("alias/Shelf"), mounts: mounts).path == real.path)

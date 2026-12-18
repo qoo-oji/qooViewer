@@ -1,7 +1,7 @@
 import Foundation
 
 /// スマートライブラリの対象フォルダの中の本を探す
-/// (2026-09-21)。**ブロッキングするので必ず `FileIO.perform` の上から呼ぶ**(FileIO の型コメント)。
+/// (2026-09-21)。**ブロッキングするので必ず `FileSystem.run` の上から呼ぶ**(FileSystem の型コメント)。
 ///
 /// 何を 1 冊と数えるかは qooViewer が開けるものと同じ: 書庫(zip・cbz・rar・cbr・7z・cb7)・PDF・EPUB と、
 /// **直下に画像を持つフォルダ**(画像フォルダの本。その中のフォルダは同じ本の一部なので数えない)。読むのは名前と属性だけで、
@@ -38,10 +38,7 @@ nonisolated enum SmartLibraryScanner {
     static let maxDepth = 12
     static let maxEntries = 400_000
 
-    private static let keys: [URLResourceKey] = [
-        .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .creationDateKey, .contentModificationDateKey, .fileSizeKey,
-        .addedToDirectoryDateKey,
-    ]
+    private static let fields: ItemFields = [.kind, .package, .dates, .fileSize]
 
     /// 列挙が返したパスを、起点の綴りへ戻す閉包。
     ///
@@ -49,36 +46,38 @@ nonisolated enum SmartLibraryScanner {
     /// `/var/folders/…` を起点にすると `/private/var/folders/…` が返る)。そのままでは起点との「配下か」の比べ方がすべて外れ、章ごとの
     /// フォルダの本が章ごとの別の本になった(CI のサンドボックス無しのテストホストで落ちて分かった。手元はコンテナの `tmp/` で素通り)。
     /// 本の id は利用者が登録した綴りのほうに揃える(保存データ・ほかの画面のパスと一致させる)。起点が解決できなければ何もしない。
-    static func pathRespeller(root: String) -> (String) -> String {
-        let spelled = MountTable.normalized(root)
+    static func pathRespeller(root: String, access: borrowing FileAccess) -> (String) -> String {
+        let spelled = PlaceKey.trimmingTrailingSlashes(root)
         // リンクの解決は窓口 B(2026-12-13 までは `realpath`)。起点が無ければ何もしない(`realpath` と同じ)。
-        guard FileManager.default.fileExists(atPath: spelled),
-              case .target(let resolvedURL) = ItemFacts.resolvingLinks(URL(filePath: spelled)).outcome
+        guard access.exists(URL(filePath: spelled), followingLinks: true),
+              case .target(let resolvedURL) = ItemFacts.resolvingLinks(URL(filePath: spelled), access: access).outcome
         else { return { $0 } }
-        let enumerated = MountTable.normalized(resolvedURL.path(percentEncoded: false))
+        let enumerated = PlaceKey.trimmingTrailingSlashes(resolvedURL.path(percentEncoded: false))
         guard enumerated != spelled else { return { $0 } }
         return { path in PlaceKey.respell(path, from: enumerated, to: spelled) ?? path }
     }
 
     /// 起点のフォルダ(重なっていてよい。同じ本は 1 度だけ返す)を探す。
-    static func scan(roots: [String], protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes) -> Result {
+    static func scan(
+        roots: [String], protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes, access: borrowing FileAccess
+    ) -> Result {
         var result = Result()
         var seen = Set<String>()
         var visited = 0
-        let mountTable = MountTable.current()
+        let mountTable = FileSystem.volumes()
         // 起点どうしが入れ子なら、外側だけを歩く。
-        let normalizedRoots = Array(Set(roots.map(MountTable.normalized))).sorted()
+        let normalizedRoots = Array(Set(roots.map(PlaceKey.trimmingTrailingSlashes))).sorted()
         let outermost = normalizedRoots.filter { root in
-            !normalizedRoots.contains { $0 != root && MountTable.path(root, isAtOrUnder: $0) }
+            !normalizedRoots.contains { $0 != root && PlaceKey.path(root, isAtOrUnder: $0) }
         }
         for root in outermost {
             if Cancellation.isRequestedInCurrentScope { break }
             // 起点がすでに保護下なら、その中は許す(利用者が選んだ)。
-            let skips = protectedPrefixes.filter { !MountTable.path(root, isAtOrUnder: $0) }
-            scan(root: root, skipping: skips, mountTable: mountTable, visited: &visited, seen: &seen, into: &result)
+            let skips = protectedPrefixes.filter { !PlaceKey.path(root, isAtOrUnder: $0) }
+            scan(root: root, skipping: skips, mountTable: mountTable, visited: &visited, seen: &seen, into: &result, access: access)
             if result.isTruncated { break }
         }
-        readTags(of: &result.books)
+        readTags(of: &result.books, access: access)
         return result
     }
 
@@ -88,15 +87,15 @@ nonisolated enum SmartLibraryScanner {
     /// 期限は設けない(同じ共有を歩く探索そのものにも無い。止めるのは「本を探し直す」・ボリュームの着脱・機能 OFF)。
     /// - Parameter read: 1 冊を読む(テストのための口)。
     static func readTags(
-        of books: inout [ScannedBook],
-        read: (URL, String) -> FinderTagStore.Reading = { FinderTagStore.read(at: $0, localization: $1) }
+        of books: inout [ScannedBook], access: borrowing FileAccess,
+        read: (URL, String, borrowing FileAccess) -> FinderTagStore.Reading = { FinderTagStore.read(at: $0, localization: $1, access: $2) }
     ) {
         // 言語は 1 回だけ引く(古いラベルだけの本の名前に使う。本ごとに設定を読まない)。
         let localization = FinderTagColor.finderLocalization()
         for index in books.indices {
             if Cancellation.isRequestedInCurrentScope { return }
             let url = URL(fileURLWithPath: books[index].path, isDirectory: books[index].isFolder)
-            if case .tags(let tags) = read(url, localization) {
+            if case .tags(let tags) = read(url, localization, access) {
                 books[index].tags = tags.map(\.name)
             } else {
                 books[index].tags = nil
@@ -104,62 +103,70 @@ nonisolated enum SmartLibraryScanner {
         }
     }
 
-    private static func scan(root: String, skipping protectedPrefixes: [String], mountTable: MountTable, visited: inout Int,
-                             seen: inout Set<String>, into result: inout Result) {
+    private static func scan(root: String, skipping protectedPrefixes: [String], mountTable: VolumeTable, visited: inout Int,
+                             seen: inout Set<String>, into result: inout Result, access: borrowing FileAccess) {
         let rootURL = URL(fileURLWithPath: root, isDirectory: true)
-        guard let enumerator = FileManager.default.enumerator(
-            at: rootURL, includingPropertiesForKeys: keys,
-            options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, _ in true }
-        ) else { return }
+        let rootDepth = URL(filePath: PlaceKey.trimmingTrailingSlashes(root)).pathComponents.count
         /// フォルダ → そのフォルダの属性(直下に画像があれば本になる)。
         var folderFacts: [String: ScannedBook] = [:]
         var imageFolders = Set<String>()
         /// 書庫・PDF・EPUB を直下に持つフォルダ(規則 2 の「本のファイルが無い」を確かめる)。
         var bookFileFolders = Set<String>()
         var files: [ScannedBook] = []
-        let respell = pathRespeller(root: root)
-        for case let url as URL in enumerator {
-            if Cancellation.isRequestedInCurrentScope { return }
-            visited += 1
-            if visited > maxEntries {
-                result.isTruncated = true
-                break
-            }
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            let path = respell(MountTable.normalized(url.path))
-            if values?.isDirectory == true, values?.isPackage != true {
-                if enumerator.level > maxDepth || protectedPrefixes.contains(where: { MountTable.path(path, isAtOrUnder: $0) }) {
-                    enumerator.skipDescendants()
-                    continue
+        let respell = pathRespeller(root: root, access: access)
+        var cancelled = false
+        do {
+            // 読めない枝は飛ばして続ける(根が読めなければ何も無い)。
+            try access.forEachItem(in: rootURL, ListOptions(descends: true), fields) { item in
+                visited += 1
+                if visited > maxEntries {
+                    result.isTruncated = true
+                    return .stop
                 }
-                folderFacts[path] = ScannedBook(path: path, isFolder: true, creationDate: values?.creationDate,
-                                                modificationDate: values?.contentModificationDate, fileSize: nil,
-                                                addedDate: values?.addedToDirectoryDate)
-                continue
+                let url = item.url
+                let values = item.info
+                let path = respell(PlaceKey.trimmingTrailingSlashes(url.path))
+                if values.kind == .folder, values.isPackage != true {
+                    // 起点からの深さ(直下が 1 ―― 以前の列挙器の `level`)。登録した綴りに直したパスで数える(下の pathRespeller)。
+                    if URL(filePath: path).pathComponents.count - rootDepth > maxDepth
+                        || protectedPrefixes.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) {
+                        return .skipDescendants
+                    }
+                    folderFacts[path] = ScannedBook(path: path, isFolder: true, creationDate: values.created,
+                                                    modificationDate: values.modified, fileSize: nil,
+                                                    addedDate: values.added)
+                    return .continue
+                }
+                guard values.kind != .symbolicLink else { return .continue }
+                let name = item.name
+                if isImageFile(name) {
+                    imageFolders.insert((path as NSString).deletingLastPathComponent)
+                } else if isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) {
+                    bookFileFolders.insert((path as NSString).deletingLastPathComponent)
+                    files.append(ScannedBook(path: path, isFolder: false, creationDate: values.created,
+                                             modificationDate: values.modified,
+                                             fileSize: values.fileSize.map(Int64.init),
+                                             addedDate: values.added))
+                }
+                return .continue
             }
-            guard values?.isSymbolicLink != true else { continue }
-            let name = url.lastPathComponent
-            if isImageFile(name) {
-                imageFolders.insert((path as NSString).deletingLastPathComponent)
-            } else if isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) {
-                bookFileFolders.insert((path as NSString).deletingLastPathComponent)
-                files.append(ScannedBook(path: path, isFolder: false, creationDate: values?.creationDate,
-                                         modificationDate: values?.contentModificationDate,
-                                         fileSize: values?.fileSize.map(Int64.init),
-                                         addedDate: values?.addedToDirectoryDate))
-            }
+        } catch is CancellationError {
+            cancelled = true
+        } catch {
+            // 根が読めない(以前の列挙器も何も返さなかった)。
         }
+        if cancelled { return }
         // 画像フォルダの本。その中のフォルダ(章ごとのフォルダなど)は同じ本の一部なので外す。起点そのものは本にしない
         // (登録したフォルダ = 本棚。フォルダ 1 つを 1 冊として登録したいなら、その親を登録する)。
         //
         // 本のフォルダの決まりはアプリのほかの所と同じ(ShelfFolderResolver の規則 1・2。2026-09-22 の監査 ―― 以前は直下に画像のある
         // フォルダだけを本にし、章ごとに画像フォルダを分けた本を章ごとの別の本として並べていた): 直下に画像がある(規則 1)か、
         // 直下に画像も本のファイルも無く、直下に画像フォルダがある(規則 2)。いちばん外側のものが本。
-        let normalizedRoot = MountTable.normalized(root)
+        let normalizedRoot = PlaceKey.trimmingTrailingSlashes(root)
         var candidates = imageFolders
         for folder in imageFolders {
-            let parent = MountTable.normalized((folder as NSString).deletingLastPathComponent)
-            guard parent != normalizedRoot, MountTable.path(parent, isAtOrUnder: normalizedRoot),
+            let parent = PlaceKey.trimmingTrailingSlashes((folder as NSString).deletingLastPathComponent)
+            guard parent != normalizedRoot, PlaceKey.path(parent, isAtOrUnder: normalizedRoot),
                   !imageFolders.contains(parent), !bookFileFolders.contains(parent) else { continue }
             candidates.insert(parent)
         }
@@ -168,23 +175,23 @@ nonisolated enum SmartLibraryScanner {
         // 1 つずつ比べると 2 乗になる。2026-09-23 の 3 回目の監査の低 ―― 下の書庫の除外も同じ)。
         var bookFolders: [String] = []
         var bookFolderSet = Set<String>()
-        for folder in sortedImageFolders where !MountTable.path(folder, isAtOrUnderAnyOf: bookFolderSet) {
+        for folder in sortedImageFolders where !PlaceKey.path(folder, isAtOrUnderAnyOf: bookFolderSet) {
             if Cancellation.isRequestedInCurrentScope { return }
             bookFolders.append(folder)
-            bookFolderSet.insert(MountTable.normalized(folder))
+            bookFolderSet.insert(PlaceKey.trimmingTrailingSlashes(folder))
         }
         // 本にしたものだけ、表紙の鍵を作る(1 冊に 1 回の lstat。ネットワークでもフォルダを列挙した直後は属性のキャッシュに載っている)。
         for folder in bookFolders where seen.insert(folder).inserted {
             var book = folderFacts[folder] ?? ScannedBook(path: folder, isFolder: true, creationDate: nil,
                                                          modificationDate: nil, fileSize: nil)
-            book.thumbnailKey = FileBrowserThumbnailKey.of(URL(fileURLWithPath: folder, isDirectory: true), mountTable: mountTable)
+            book.thumbnailKey = FileBrowserThumbnailKey.of(URL(fileURLWithPath: folder, isDirectory: true), mountTable: mountTable, access: access)
             result.books.append(book)
         }
         // 本のフォルダの中にある書庫・PDF・EPUB は、そのフォルダの本のページ(BookLoader はフォルダの本の中の書庫も読み込む)なので、
         // 別の本として重ねて並べない(2026-09-22 の監査。以前は「フォルダの本は画像だけを読む」として 1 冊ずつ数えていたが、誤り)。
-        for var file in files where !MountTable.path(file.path, isAtOrUnderAnyOf: bookFolderSet)
+        for var file in files where !PlaceKey.path(file.path, isAtOrUnderAnyOf: bookFolderSet)
             && seen.insert(file.path).inserted {
-            file.thumbnailKey = FileBrowserThumbnailKey.of(URL(fileURLWithPath: file.path, isDirectory: false), mountTable: mountTable)
+            file.thumbnailKey = FileBrowserThumbnailKey.of(URL(fileURLWithPath: file.path, isDirectory: false), mountTable: mountTable, access: access)
             result.books.append(file)
         }
     }

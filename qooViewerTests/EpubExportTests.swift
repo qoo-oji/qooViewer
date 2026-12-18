@@ -37,7 +37,7 @@ struct EpubExportTests {
         options: EpubExportOptions? = nil, name: String = "book"
     ) async throws -> Exported {
         let url = source.destination("\(name).epub")
-        try await EpubExporter.export(input, options: options ?? ExportInputs.epubOptions, to: url)
+        try await EpubExporter.export(input, options: options ?? ExportInputs.epubOptions, to: .anyPlace(url))
         // EPUBCheck にかけるため、CI では実物を控える(手元では何もしない)。
         ExportArtifacts.keep(url, as: "\(name).epub")
         let reader = try ZipArchiveReader(url: url)
@@ -96,7 +96,7 @@ struct EpubExportTests {
         await #expect(throws: EpubExportError.self) {
             try await EpubExporter.export(
                 ExportInputs.epub(source, pageOverrides: overrides),
-                options: ExportInputs.epubOptions, to: destination
+                options: ExportInputs.epubOptions, to: .anyPlace(destination)
             )
         }
         #expect(!FileManager.default.fileExists(atPath: destination.path))

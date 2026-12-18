@@ -15,7 +15,7 @@ import Foundation
 /// ■ 監視する(2026-09-09に方針変更)
 /// 最初は FSEvents を入れず、契機を人の操作(アプリのアクティブ化・画面の表示)だけにしていた。
 /// 「見にきたときに走査すれば見え方は同じ」という判断だったが、**ユーザーの要望は「コピーした
-/// 瞬間に増えてほしい」**だったので、`FolderChangeWatcher` で実際に監視する形へ変えた。
+/// 瞬間に増えてほしい」**だったので、`FolderChangeWatcher`(今の窓口の `FolderWatch`)で実際に監視する形へ変えた。
 ///
 /// 人の操作を契機にする経路は**残してある**。FSEvents はネットワークボリューム(SMB/AFP)では
 /// 飛ばず、アプリが止められている間の変更も取りこぼしうるため、監視は「見ている間の即時反映」、
@@ -74,11 +74,11 @@ final class CollectionAutoFolderScanner: ObservableObject {
         let folderPath: String
     }
     private var activationObserver: NSObjectProtocol?
-    private var volumeObservers: [NSObjectProtocol] = []
+    private var volumeObservation: AnyCancellable?
 
     /// 監視役。**`init`の中では作れない** ―― あそこの`self`はまだ確定しておらず、並行に走る
     /// クロージャへ渡せない(Swift 6 ではエラー)。最初に`scheduleScan()`が呼ばれたときに作る。
-    private var watcher: FolderChangeWatcher?
+    private var watcher: FolderWatch?
     /// `releaseResources()`を通ったか(**テストのための口**)。通ったあとは監視を作り直さない。
     private var didRelease = false
     /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.applyLibraryFeature)。OFFの間は走査も監視もしない。
@@ -121,21 +121,14 @@ final class CollectionAutoFolderScanner: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleScan() }
         }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        volumeObservers = [NSWorkspace.didMountNotification].map { name in
-            workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scheduleScan() }
-            }
+        volumeObservation = FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleScan() }
         }
     }
 
     deinit {
         if let activationObserver {
             NotificationCenter.default.removeObserver(activationObserver)
-        }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for observer in volumeObservers {
-            workspaceCenter.removeObserver(observer)
         }
     }
 
@@ -152,11 +145,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
             NotificationCenter.default.removeObserver(activationObserver)
             self.activationObserver = nil
         }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for observer in volumeObservers {
-            workspaceCenter.removeObserver(observer)
-        }
-        volumeObservers = []
+        volumeObservation = nil
     }
 
     /// 自動登録フォルダを持つコレクションを全部見に行き、監視の対象も今の顔ぶれへ合わせる。
@@ -178,7 +167,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
         ensureWatcher()
         // 監視するパスの入れ替えは**待たない**。`FSEventStreamCreate`は到達できない共有上の
         // パスを含むと30秒返ってこないことがあり、ここで待つとアプリが固まる
-        // (FolderChangeWatcherの型コメント参照)。
+        // (FolderWatch の型コメント参照)。
         let watchedPaths = Set(targets.map(\.folder.path))
         if let watcher {
             Task { await watcher.watch(watchedPaths) }
@@ -209,7 +198,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
         }
         // [weak self]で受けたselfをawaitをまたぐ前に強参照へ変換する
         // (理由はRecentFilesStore.scheduleRefresh()の同種のコメント参照)。
-        // フォルダの列挙はブロッキングする I/O なので FileIO の上で、**フォルダごとに別々に**走らせ、待つのは期限まで
+        // フォルダの列挙はブロッキングする I/O なので FileSystem の上で、**フォルダごとに別々に**走らせ、待つのは期限まで
         // (2026-10-06 の応答性の点検 R7・R6-6。以前は全部のフォルダを 1 つの `Task.detached` で順に回し、応答しない共有のフォルダが
         // 1 つあると、協調スレッドプールのスレッドを塞いだうえに、ほかの全部のコレクションの自動登録もそこで止まった)。
         // 期限を過ぎたフォルダの列挙は**捨てずに走らせ続け**(`runningFolderScans`)、次の走査はそれを待ち直す ―― 大きくて遅いが応答は
@@ -220,13 +209,13 @@ final class CollectionAutoFolderScanner: ObservableObject {
             if let running = runningFolderScans[key] { return (key, running) }
             let known = knownPathsByID[target.id] ?? []
             let task = Task<CollectionAutoFolderScan.FolderResult?, Never> {
-                await FileIO.perform(qos: .utility) { () -> CollectionAutoFolderScan.FolderResult? in
-                    let books = CollectionAutoFolderScan.books(in: target.folder, order: order)
+                await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> CollectionAutoFolderScan.FolderResult? in
+                    let books = CollectionAutoFolderScan.books(in: target.folder, order: order, access: access)
                     let fresh = books.filter { !known.contains($0.path) }
                     guard !fresh.isEmpty else { return nil }
                     return .init(
                         id: target.id,
-                        books: fresh.map { .init(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0)) },
+                        books: fresh.map { .init(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0, access: access)) },
                         observedAt: Date()
                     )
                 }
@@ -246,7 +235,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
                 // 期限を過ぎたら今回は飛ばす(列挙は続く。上のコメント)。「本が無かった」(nil)と期限切れを取り違えない。
                 let result: CollectionAutoFolderScan.FolderResult?
                 do {
-                    result = try await FileIO.withDeadline(Self.folderScanLimit) { await scan.task.value }
+                    result = try await FileSystem.withDeadline(Self.folderScanLimit) { await scan.task.value }
                 } catch {
                     continue
                 }
@@ -291,7 +280,8 @@ final class CollectionAutoFolderScanner: ObservableObject {
     /// 監視役を用意する(watcherのコメント参照。`init`ではなくここで作る)。
     private func ensureWatcher() {
         guard watcher == nil, !didRelease else { return }
-        watcher = FolderChangeWatcher { [weak self] in
+        // 変わったパスは使わない(どの本が増えたかはフォルダを一覧して決める ―― FolderWatch の型コメント)。
+        watcher = FileSystem.makeFolderWatch { [weak self] _ in
             // `[weak self]`で入る`self`は**var**なので、そのまま中のTaskへ持ち込めない
             // (Swift 6: reference to captured var in concurrently-executing code)。
             // letへ束ね直してから渡す。
@@ -363,15 +353,15 @@ final class CollectionAutoFolderScanner: ObservableObject {
         pendingCollectionIDByURL = stillWritingCollectionIDs
 
         if !toRegister.isEmpty {
-            // ブックマークの作成はボリュームに触るので FileIO の上で(R7。以前は `Task.detached`)。
+            // ブックマークの作成はボリュームに触るので FileSystem の上で(R7。以前は `Task.detached`)。
             let registering = toRegister
-            // シークレットフォルダの一覧は FileIO に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileIO の中へ届かない)。
+            // シークレットフォルダの一覧は FileSystem に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileSystem の中へ届かない)。
             let secretFolders = SecretFolderStore.currentAppWideMatcher
-            let registrations = await FileIO.perform(qos: .utility) {
+            let registrations = await FileSystem.run(urgency: .soon) { access in
                 registering.map { entry in
                     // シークレットフォルダの本は入れない(SecretFolderStore。画面の入り口の makePendingItems と同じ)。
                     (id: entry.id, pending: entry.urls.filter { !secretFolders.contains(path: $0.path) }
-                        .compactMap(CollectionStore.makePendingItem(for:)))
+                        .compactMap { CollectionStore.makePendingItem(for: $0, access: access) })
                 }
             }
             // 待っている間にライブラリ機能をOFFにされていたら足さない(上の guard と同じ)。
@@ -441,14 +431,14 @@ final class CollectionAutoFolderScanner: ObservableObject {
             return
         }
         isScanning = true
-        // 見直しの stat も FileIO の上で(R7。以前は `Task.detached`)。
+        // 見直しの stat も FileSystem の上で(R7。以前は `Task.detached`)。
         scanTask = Task { [weak self] in
-            let found = await FileIO.perform(qos: .utility) { () -> [CollectionAutoFolderScan.FolderResult] in
+            let found = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> [CollectionAutoFolderScan.FolderResult] in
                 var found: [CollectionAutoFolderScan.FolderResult] = []
                 for (id, entries) in Dictionary(grouping: pending, by: \.value) {
                     let books = entries.map(\.key)
-                        .filter { FileManager.default.fileExists(atPath: $0.path) }
-                        .map { CollectionAutoFolderScan.FreshBook(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0)) }
+                        .filter { access.exists($0, followingLinks: true) }
+                        .map { CollectionAutoFolderScan.FreshBook(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0, access: access)) }
                     guard !books.isEmpty else { continue }
                     found.append(.init(id: id, books: books, observedAt: Date()))
                 }
@@ -508,8 +498,8 @@ nonisolated enum CollectionAutoFolderScan {
     ///
     /// **書き込み中かどうかはここでは見ない**(isSettled の仕事)。ここが返すのは
     /// 「その棚に並んでいる本」だけで、ドロップの振り分けとまったく同じ結果になる。
-    static func books(in folder: URL, order: SiblingBookOrder) -> [URL] {
-        guard case .shelf(let books) = ShelfFolderResolver.role(of: folder, order: order) else {
+    static func books(in folder: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [URL] {
+        guard case .shelf(let books) = ShelfFolderResolver.role(of: folder, order: order, access: access) else {
             return []
         }
         return books
@@ -519,11 +509,11 @@ nonisolated enum CollectionAutoFolderScan {
     ///
     /// フォルダの本(画像を直接持つフォルダ)では、フォルダ自身の更新時刻が中身の増減で動く。
     /// 大きさは意味を持たないが、更新時刻だけでも「まだ書かれている」は捕まえられる。
-    static func snapshot(of url: URL) -> Snapshot? {
-        guard let values = try? url.resourceValues(
-            forKeys: [.contentModificationDateKey, .totalFileSizeKey, .fileSizeKey]
-        ), let modified = values.contentModificationDate else { return nil }
-        let size = Int64(values.totalFileSize ?? values.fileSize ?? 0)
+    static func snapshot(of url: URL, access: borrowing FileAccess) -> Snapshot? {
+        guard let info = try? access.info(url, followingLinks: false, [.dates, .totalSize, .fileSize]).get(),
+              let modified = info.modified
+        else { return nil }
+        let size = Int64(info.totalSize ?? info.fileSize ?? 0)
         return Snapshot(size: size, modified: modified)
     }
 

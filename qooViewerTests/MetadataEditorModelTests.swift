@@ -53,7 +53,7 @@ struct MetadataEditorModelTests {
         try registerBook(other, in: library)
         // 消えた本を「無い」と言い切れるのは、許可したフォルダの中だけ(BookExistenceProbe)。
         let access = FolderAccessStore(defaults: suite.defaults)
-        #expect(access.add(url: temporary.url))
+        #expect(await access.add(url: temporary.url))
         let center = FileSystemChangeCenter()
         let model = makeModel(library, books: [book.path, other.path], center: center, access: access)
         defer { model.close() }

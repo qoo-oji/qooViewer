@@ -98,7 +98,7 @@ struct StackNestUIRulesTests {
         // 書き戻しの応答を止めたまま本を閉じる(閉じたときの送信が飛んだまま。役は送り終えるまで自分を保ち、登録簿に残る)。
         let held = fixture.server.gate(.progress)
         viewer.releaseResources()
-        #expect(await FileIO.perform { held.waitForArrival() })
+        #expect(await FileSystem.run { _ in held.waitForArrival() })
         // 応答は少し後に流す(送り切りはメインで待つので、流すのはメインの外から)。
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { held.open() }
         let started = ContinuousClock.now

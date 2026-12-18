@@ -119,17 +119,17 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// シークレットフォルダの一覧の変わった知らせを聞く先(`AppState.init(secretFolderChanges:)` と同じ)。
     private let secretFolderChanges: NotificationCenter
 
-    /// load()でstartAccessingSecurityScopedResource()に成功したURL(していなければnil)。
+    /// load()で開いたセキュリティスコープ(窓口の `AccessScope`)。
     ///
     /// このViewModelは、読み込みが終わった後もサムネイル・フル解像度画像の取得のために
     /// pageLoader経由で元のファイルを読み続けるため、load()の中でアクセスを閉じることはできず、
-    /// このインスタンスが生きている間ずっと開いたままにしておく必要がある。そのため対になる
-    /// stopAccessingSecurityScopedResource()はdeinitで呼ぶ。
+    /// このインスタンスが生きている間ずっと開いたままにしておく必要がある。そのため閉じるのは
+    /// deinitで。
     ///
     /// 以前は`_ = url.startAccessingSecurityScopedResource()`と開きっぱなしにしており、
     /// 左ペインで本を選び替えるたび(このViewModelは右ペインごと.id(bookID)で作り直される)に
     /// 1つずつアクセス権がリークしていた。
-    private var securityScopedURL: URL?
+    private var securityScope: AccessScope?
 
     /// この本の実効的な読み方向。「見開き右/見開き左」を実際の画面上の右/左と一致させるため、
     /// anchor(forPageKey:explicitState:in:)/anchorPinStates/setPageLayoutの計算にこれを使う。
@@ -241,10 +241,10 @@ final class BookLayoutEditorViewModel: ObservableObject {
         if let secretFoldersObserver {
             secretFolderChanges.removeObserver(secretFoldersObserver)
         }
-        // load()で開いたセキュリティスコープ付きアクセスを閉じる(securityScopedURLのコメント参照)。
+        // load()で開いたセキュリティスコープ付きアクセスを閉じる(securityScopeのコメント参照)。
         // pageLoaderが既に開いているファイルハンドルはこの呼び出しでは無効にならないため、
         // 読み込み中のサムネイル取得が残っていても影響しない(どのみち結果はもう表示されない)。
-        securityScopedURL?.stopAccessingSecurityScopedResource()
+        securityScope?.end()
     }
 
     /// 右ペインが画面から外れた(左ペインで別の本へ切り替えた、またはウインドウを閉じた)ときに、
@@ -295,7 +295,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         }
 
         // URLの解決(セキュリティスコープ付きブックマーク)自体もメインスレッドを止めうるため、
-        // DBを読む部分だけをここで済ませ、解決はメインアクターの外(FileIO、期限つき)で行う。
+        // DBを読む部分だけをここで済ませ、解決はメインアクターの外(FileSystem、期限つき)で行う。
         // 手がかりはブックマーク → レイアウトの順(StoredBookLocator。2026-10-04 の監査 BE-12 ―― 以前はレイアウトの行の
         // ブックマークだけを見たので、ブックマークしか持たない本(許可の無い場所の本を直接開いてブックマークだけ付けた)は素のパスが
         // サンドボックスの外で読めず「見つかりません」になった。左ペインのダブルクリックでは開けるのに)。裏の読み込みなので
@@ -308,10 +308,10 @@ final class BookLayoutEditorViewModel: ObservableObject {
             return
         }
         // 万一load()が複数回呼ばれた場合に備えて、前回のアクセスを閉じてから開き直す
-        // (startAccessingSecurityScopedResourceは参照カウント式のため、開いた回数と同じだけ
+        // (スコープの開閉は参照カウント式のため、開いた回数と同じだけ
         // 閉じないと解放されない)。
-        securityScopedURL?.stopAccessingSecurityScopedResource()
-        securityScopedURL = url.startAccessingSecurityScopedResource() ? url : nil
+        securityScope?.end()
+        securityScope = FileSystem.beginAccess(url)
         // シークレットフォルダの本は、ページ一覧とサムネイルのディスクキャッシュも保存データも書かない(SecretFolderStore。要求 Q38・
         // 例外なし)。材料は本のパスと解決した場所の 2 つ: 解決した場所は BookLoader.load と PageLoader が、本のパスはここで
         // `Recording.of` に通す。

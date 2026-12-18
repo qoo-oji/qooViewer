@@ -15,6 +15,7 @@
 #   /Volumes/qooViewerTest-exfat  exFAT 64MB  renamex_np(RENAME_EXCL) が ENOTSUP を返す形式(実測)
 #   /Volumes/qooViewerTest-fat32  FAT32 64MB  1 ファイル 4GB 弱の上限
 #   /Volumes/qooViewerTest-tiny   APFS 20MB   空き容量の事前検査
+#   /Volumes/qooViewerTest-unmount APFS 20MB  アンマウント専用(テストが窓口から外す。ほかのテストは使わない。2026-12-18)
 #
 # 前の実行が落ちて残ったものは attach の最初に外す。イメージは $TMPDIR の下に置き、detach で消す。
 #
@@ -25,7 +26,7 @@
 set -u
 
 base="${TMPDIR:-/tmp}/qooViewerTestVolumes"
-names="apfs exfat fat32 tiny"
+names="apfs exfat fat32 tiny unmount"
 status_log="/tmp/qooViewerTestVolumes-status.log"
 
 status() {
@@ -51,6 +52,13 @@ detach_all() {
             diskutil eject "$mount_point" >/dev/null 2>&1 \
                 || { diskutil unmount force "$mount_point" >/dev/null 2>&1; diskutil eject "$device" >/dev/null 2>&1; }
         fi
+    done
+    # テストがアンマウントしたボリューム(unmount)は、マウント表から消えてもディスクイメージは付いたまま残る。イメージの場所で探して外す。
+    hdiutil info 2>/dev/null | awk '
+        /^image-path/ { keep = index($0, "/qooViewerTestVolumes/") > 0; next }
+        keep && /^\/dev\/disk[0-9]+[ \t]/ { print $1; keep = 0 }
+    ' | while IFS= read -r device; do
+        diskutil eject "$device" >/dev/null 2>&1 || hdiutil detach -force "$device" >/dev/null 2>&1
     done
     rm -rf "$base"
 }
@@ -95,6 +103,7 @@ attach_all() {
     attach_one exfat "ExFAT" 64
     attach_one fat32 "FAT32" 64
     attach_one tiny "APFS" 20
+    attach_one unmount "APFS" 20
     status attach >>"$status_log" 2>&1
 }
 

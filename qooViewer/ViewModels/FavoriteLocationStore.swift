@@ -61,15 +61,15 @@ final class FavoriteLocationStore: ObservableObject {
     /// **上書きでも、手元にあった同じパスの項目は id をそのまま使う**(2026-10-04 の監査 ST-12)。以前は毎回 id を振り直したので、
     /// 環境設定「起動時のフォルダ: よく使う項目」(項目の id を持つ)が、同じ Mac で上書きしただけでも外れた。
     @discardableResult
-    func importBackup(paths: [String], replacingExisting: Bool) -> Int {
+    /// - Parameter importable: 取り込んでよいパス(`importPaths(for:)` の形で `BackupFolderPaths.importable` が先に確かめたもの)。
+    func importBackup(paths: [String], replacingExisting: Bool, importable: Set<String>) -> Int {
         let previousIDs = Dictionary(items.map { ($0.path, $0.id) }, uniquingKeysWith: { first, _ in first })
         if replacingExisting { items = [] }
         var added = 0
-        let mounts = MountTable.current()
         for path in paths {
-            let normalized = Self.path(for: URL(fileURLWithPath: path, isDirectory: true))
+            let normalized = Self.importPath(for: path)
             guard !items.contains(where: { $0.path == normalized }),
-                  BackupFolderPaths.shouldImport(normalized, mounts: mounts)
+                  importable.contains(normalized)
             else { continue }
             items.append(Item(id: previousIDs[normalized] ?? UUID(), path: normalized))
             added += 1
@@ -102,6 +102,11 @@ final class FavoriteLocationStore: ObservableObject {
     /// 登録する綴り(窓口 A の `PlaceKey.spelling`。SecretFolderStore.add と同じ。2026-12-13 まで `standardizedFileURL` で自前に揃えていた)。
     private static func path(for folder: URL) -> String {
         PlaceKey.spelling(of: folder)
+    }
+
+    /// バックアップのパスを、一覧に置く形にする(取り込みが先に有無を確かめる形と同じ)。
+    nonisolated static func importPath(for path: String) -> String {
+        PlaceKey.spelling(of: URL(filePath: path, directoryHint: .isDirectory))
     }
 
     func remove(id: UUID) {
@@ -138,7 +143,7 @@ final class FavoriteLocationStore: ObservableObject {
         var seen = Set<String>()
         var changed = false
         for item in items {
-            let path = change.relocatedPath(for: item.path).map(MountTable.normalized) ?? item.path
+            let path = change.relocatedPath(for: item.path).map(PlaceKey.trimmingTrailingSlashes) ?? item.path
             if path != item.path { changed = true }
             guard seen.insert(path).inserted else { continue }
             relocated.append(path == item.path ? item : Item(id: item.id, path: path))

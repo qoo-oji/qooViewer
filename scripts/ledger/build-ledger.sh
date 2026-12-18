@@ -25,10 +25,13 @@ python3 "$HERE/items.py" "$OUT" "$HERE/drafts" "$OUT/items" "$HERE/tables" "$OUT
 python3 "$HERE/ledger.py" "$OUT" "$OUT/tables" "$A/sg/qooViewer" "$REPO"
 set +e
 python3 "$HERE/check.py" "$OUT/items" "$HERE/tables" > "$OUT/check.log"; rc=$?
+# 漏れの検査(ファイルへ触る所が共通部品の外に無いか。leaks.py の冒頭)。結果は check.log の後ろへ
+python3 "$HERE/leaks.py" "$OUT" >> "$OUT/check.log"; leak=$?
+[ $leak -ne 0 ] && rc=1
 set -e
 grep -v '^==' "$OUT/check.log" | head -200 || true
 grep '^==' "$OUT/check.log" || true
 if [ $rc -ne 0 ]; then
-  echo "判定の要る差があります。同定の処置・記録の書き手・永続化を包む記号の層・候補の出ない外部シンボルの行を tables/ に足してください(docs/16「検査」の表)。" >&2
+  echo "判定の要る差があります。同定の処置・記録の書き手・永続化を包む記号の層・候補の出ない外部シンボルの行を tables/ に足すか、漏れ(leaks:)を窓口の口へ移してください(docs/16「検査」の表)。" >&2
 fi
 exit $rc

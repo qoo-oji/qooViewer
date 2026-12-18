@@ -3,7 +3,7 @@ import Testing
 
 @testable import qooViewer
 
-/// 拡張子から「何のファイルか」を決める判定(Services/ArchiveReading.swift)。
+/// 拡張子から「何のファイルか」を決める判定(Services/Archives/ArchiveReading.swift)。
 ///
 /// ページの数え上げ・Reader の選択・入れ子書庫の解決がすべてこの数本の関数を通るため、
 /// 判定が1つずれると開けないページが混ざる。判定を増やすときは Info.plist の書類の型も

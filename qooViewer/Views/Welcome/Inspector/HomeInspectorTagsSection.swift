@@ -26,7 +26,7 @@ nonisolated struct HomeInspectorTagTarget: Hashable, Sendable {
     }
 }
 
-/// ネットワーク越しのタグの読み(**アプリ全体で 1 度に 1 本**)。`withDeadline` は待つのをやめるだけで I/O は続き、`FileIO` は投入ごとに
+/// ネットワーク越しのタグの読み(**アプリ全体で 1 度に 1 本**)。`withDeadline` は待つのをやめるだけで I/O は続き、`FileSystem` は投入ごとに
 /// スレッドを起こすので、眠っている NAS で選び直すたびに 1 本ずつ塞いでいた。待っている頼みは自分より新しい頼みが来たら降りる
 /// (`isStillWanted`)ので、走っている 1 本が返った後に読むのは最新の頼みだけ。節は本とそれ以外で作り直される(`@StateObject` が別になる)ので、節ごとでなく共有する。
 /// ローカルの項目はここを通らない(応答しない共有に待たされない)。
@@ -37,14 +37,14 @@ final class HomeInspectorRemoteTagReads {
 
     /// - Returns: 読んだ結果。順番が来る前に要らなくなった・取り消されたら nil。
     func perform<T: Sendable>(
-        isStillWanted: @MainActor () -> Bool, _ body: @escaping @Sendable () -> T
+        isStillWanted: @MainActor () -> Bool, _ body: @escaping @Sendable (borrowing FileAccess) -> T
     ) async -> T? {
         while let running {
             await running.value
             guard !Task.isCancelled, isStillWanted() else { return nil }
         }
         // 呼び出し側の取り消し・期限は読みへ伝えない(止まらない I/O が返るまで、次を走らせないため)。
-        let read = Task { await FileIO.perform(body) }
+        let read = Task { await FileSystem.run({ access in body(access) }) }
         running = Task { [weak self] in
             _ = await read.value
             self?.running = nil
@@ -53,7 +53,7 @@ final class HomeInspectorRemoteTagReads {
     }
 }
 
-/// インスペクタの節の状態(2026-11-03)。読むのも書くのも `FileIO` の上で、書くのは 1 つずつ順に。
+/// インスペクタの節の状態(2026-11-03)。読むのも書くのも `FileSystem` の上で、書くのは 1 つずつ順に。
 @MainActor
 final class HomeInspectorTagsModel: ObservableObject {
     /// 読めなかった理由(「タグ無し」とは区別して見せる)。
@@ -103,7 +103,7 @@ final class HomeInspectorTagsModel: ObservableObject {
     let finderLocalization = FinderTagColor.finderLocalization()
 
     private let remoteReads: HomeInspectorRemoteTagReads
-    /// 読む直前に `FileIO` の上で呼ばれる(**テストのための口**: 応答しない共有の代わりに待たせ、読みの本数を数える)。
+    /// 読む直前に `FileSystem` の上で呼ばれる(**テストのための口**: 応答しない共有の代わりに待たせ、読みの本数を数える)。
     private let beforeRead: @Sendable (HomeInspectorTagTarget) -> Void
     /// 読まない場所(`DirectoryProbe`。**テストは自分の作業フォルダを渡す**: テストホストの一時フォルダは既定の一覧では保護下)。
     private let protectedPrefixes: [String]
@@ -136,21 +136,21 @@ final class HomeInspectorTagsModel: ObservableObject {
         let generation = readGeneration
         // ネットワーク越しかはリンクを辿ってから決める(`~/nas → /Volumes/NAS` の下は字面ではローカル)。ここでは共有に触らない。
         let url = target.url
-        let isRemote = await FileIO.perform { FinderTagStore.leadsToNetworkVolume(url) }
+        let isRemote = await FileSystem.run { access in FinderTagStore.leadsToNetworkVolume(url, access: access) }
         guard !Task.isCancelled, generation == readGeneration else { return }
-        // ネットワーク越しは矢印キーで選び続ける間に読まない(眠っている NAS で 1 回ごとに `FileIO` のスレッドを塞ぐ)。
+        // ネットワーク越しは矢印キーで選び続ける間に読まない(眠っている NAS で 1 回ごとに `FileSystem` のスレッドを塞ぐ)。
         if isRemote {
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled, generation == readGeneration else { return }
         }
         let (beforeRead, remoteReads) = (beforeRead, remoteReads)
         let (prefixes, categories) = (protectedPrefixes, categoryPrefixes)
-        let read: @Sendable () -> ReadOutcome = {
+        let read: @Sendable (borrowing FileAccess) -> ReadOutcome = { access in
             beforeRead(target)
-            return Self.read(target, protectedPrefixes: prefixes, categoryPrefixes: categories)
+            return Self.read(target, protectedPrefixes: prefixes, categoryPrefixes: categories, access: access)
         }
-        let outcome: ReadOutcome? = try? await FileIO.withDeadline(Self.readLimit) { [weak self] () -> ReadOutcome? in
-            guard isRemote else { return await FileIO.perform(read) }
+        let outcome: ReadOutcome? = try? await FileSystem.withDeadline(Self.readLimit) { [weak self] () -> ReadOutcome? in
+            guard isRemote else { return await FileSystem.run({ access in read(access) }) }
             return await remoteReads.perform(isStillWanted: { [weak self] in self?.readGeneration == generation }, read)
         }
         guard !Task.isCancelled, generation == readGeneration, self.target == target else { return }
@@ -212,7 +212,7 @@ final class HomeInspectorTagsModel: ObservableObject {
                 return
             }
             do {
-                let tags = try await FileIO.perform { try Self.write(edit, target: target) }
+                let tags = try await FileSystem.run { access in try Self.write(edit, target: target, access: access) }
                 NotificationCenter.default.post(name: .finderTagsDidChange, object: target.url.path)
                 guard self.target?.isSameItem(as: target) == true else { return }
                 self.readGeneration &+= 1
@@ -247,7 +247,7 @@ final class HomeInspectorTagsModel: ObservableObject {
         return nil
     }
 
-    // MARK: - FileIO の上
+    // MARK: - FileSystem の上
 
     nonisolated private struct ReadOutcome: Sendable {
         /// 読まなかった(TCC の保護下)なら nil。
@@ -258,10 +258,10 @@ final class HomeInspectorTagsModel: ObservableObject {
     /// **ブロッキングする。** ファイルブラウザの項目は、リンク(途中の段も)を**段ごとにパスの字面で確かめてから** lstat する
     /// (`FileBrowserLinkResolver.followSymbolicLinks`)。先に `access`・`getxattr` で触ると、触ること自体が TCC の問い合わせになりうる。
     nonisolated private static func read(
-        _ target: HomeInspectorTagTarget, protectedPrefixes: [String], categoryPrefixes: Set<String>
+        _ target: HomeInspectorTagTarget, protectedPrefixes: [String], categoryPrefixes: Set<String>, access: borrowing FileAccess
     ) -> ReadOutcome {
-        withAccess(target) { url in
-            let followed = FileBrowserLinkResolver.followSymbolicLinks(url) { candidate in
+        withAccess(target, access: access) { url in
+            let followed = FileBrowserLinkResolver.followSymbolicLinks(url, access: access) { candidate in
                 guard let browsed = target.browsed else { return true }
                 return !DirectoryProbe.isOffLimitsUnentered(
                     candidate, from: browsed.currentFolder, prefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
@@ -269,30 +269,36 @@ final class HomeInspectorTagsModel: ObservableObject {
             }
             switch followed {
             case .target(let real):
-                return ReadOutcome(reading: FinderTagStore.read(at: real), location: FinderTagStore.location(of: real))
+                return ReadOutcome(
+                    reading: FinderTagStore.read(at: real, access: access), location: FinderTagStore.location(of: real, access: access)
+                )
             case .refused:
                 return ReadOutcome(reading: nil, location: nil)
             case .unresolvable:
-                return ReadOutcome(reading: .failed(ELOOP), location: nil)
+                return ReadOutcome(reading: .failed(.tooManyLinks), location: nil)
             }
         }
     }
 
     /// **ブロッキングする。**
-    nonisolated private static func write(_ edit: FinderTagEdit, target: HomeInspectorTagTarget) throws -> [FinderTag] {
-        try withAccess(target) { url in try FinderTagStore.apply(edit, at: url) }
+    nonisolated private static func write(
+        _ edit: FinderTagEdit, target: HomeInspectorTagTarget, access: borrowing FileAccess
+    ) throws -> [FinderTag] {
+        try withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) }
     }
 
     /// ブックマークのスコープを開けている間に読み書きする(解けなければ記録したパスのまま。裏の解決なので繋がっていない共有へ繋ぎに行かない)。
-    nonisolated private static func withAccess<T>(_ target: HomeInspectorTagTarget, _ body: (URL) throws -> T) rethrows -> T {
+    nonisolated private static func withAccess<T>(
+        _ target: HomeInspectorTagTarget, access: borrowing FileAccess, _ body: (URL) throws -> T
+    ) rethrows -> T {
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。
         guard let bookmark = target.bookmark,
-              let resolved = ItemStatus.judge(.init(recordedPath: nil, bookmark: bookmark), volumes: .current()).presentURL
+              let resolved = ItemStatus.judge(.init(recordedPath: nil, bookmark: bookmark), volumes: .current(), access: access).presentURL
         else {
             return try body(target.url)
         }
-        let scoped = resolved.startAccessingSecurityScopedResource()
-        defer { if scoped { resolved.stopAccessingSecurityScopedResource() } }
+        let scope = FileSystem.beginAccess(resolved)
+        defer { scope.end() }
         return try body(resolved)
     }
 }

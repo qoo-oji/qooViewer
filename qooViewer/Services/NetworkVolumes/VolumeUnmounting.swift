@@ -12,21 +12,20 @@ nonisolated enum VolumeUnmounting {
     static let releaseLimit: Duration = .seconds(5)
 
     /// `volumes` のうちアンマウントのボタンを付けるマウント先。ローカルのボリュームには問い合わせる(`resourceValues`)ので
-    /// **FileIO の上で呼ぶ**。ネットワーク越しのボリュームには問い合わせない(マウント表だけで決める ―― 応答しない共有で止まらない)。
-    static func unmountableMountPoints(of volumes: [URL], mountTable: MountTable) -> Set<String> {
+    /// **FileSystem の上で呼ぶ**。ネットワーク越しのボリュームには問い合わせない(マウント表だけで決める ―― 応答しない共有で止まらない)。
+    static func unmountableMountPoints(of volumes: [URL], mountTable: VolumeTable, access: borrowing FileAccess) -> Set<String> {
         var result = Set<String>()
         for url in volumes {
             let path = url.standardizedFileURL.path
-            guard path != "/", MountTable.path(path, isAtOrUnder: "/Volumes"), path != "/Volumes",
-                  let entry = mountTable.entry(containing: path), entry.mountPoint == path
+            guard path != "/", PlaceKey.path(path, isAtOrUnder: "/Volumes"), path != "/Volumes",
+                  let volume = mountTable.volume(containing: path), volume.rootPath == path
             else { continue }
-            if !entry.isLocal {
+            if volume.traits.mayStall {
                 result.insert(path)
                 continue
             }
-            let keys: Set<URLResourceKey> = [.volumeIsInternalKey, .volumeIsEjectableKey, .volumeIsRemovableKey]
-            guard let values = try? url.resourceValues(forKeys: keys) else { continue }
-            if values.volumeIsEjectable == true || values.volumeIsRemovable == true || values.volumeIsInternal == false {
+            guard let details = access.volumeDetails(of: url) else { continue }
+            if details.isEjectable || details.isRemovable || details.isInternal == false {
                 result.insert(path)
             }
         }
@@ -37,21 +36,22 @@ nonisolated enum VolumeUnmounting {
     ///
     /// - 先に、ネットワーク上の書庫の読み込み層が猶予の間だけ持っている記述子を手放させる(`StagedFileRegistry.releaseHolds`。
     ///   本を閉じた直後に押すと、アプリ自身が持つ記述子で「使用中」になった ―― 2026-10-25 のレビュー)。
-    /// - `.withoutUI`: 失敗の知らせはアプリが出す(docs/09 の作法の文面)。macOS 自身の表示と二重にしない(同レビュー)。
+    /// - 外すのは窓口(`FileSystem.unmount`。`.withoutUI` ―― 失敗の知らせはアプリが出す。同レビュー)。
     ///
-    /// 記述子を手放すのは `FileIO` の上で(2026-10-25 のハング・クラッシュの監査 A2-7)。この関数は `nonisolated async` なので呼んだ側
+    /// 記述子を手放すのは `FileSystem` の上で(2026-10-25 のハング・クラッシュの監査 A2-7)。この関数は `nonisolated async` なので呼んだ側
     /// (メイン)で走り、最後の強参照が外れた読み込み層の deinit の `close()` が、応答しない共有ではメインで止まりえた。待つのは
     /// `releaseLimit` まで(close が返らなくてもアンマウントは試す ―― 使用中なら失敗の理由が返る)。パスは文字列だけで揃える
     /// (登録簿の鍵は本の URL の `path` そのまま)。
     static func unmount(_ volume: URL, stagedFiles: StagedFileRegistry = .shared) async -> (any Error)? {
-        let mountPoint = MountTable.normalized(volume.path)
-        _ = try? await FileIO.withDeadline(releaseLimit) {
-            await FileIO.perform(qos: .userInitiated) { stagedFiles.releaseHolds(onVolume: mountPoint) }
+        let mountPoint = PlaceKey.trimmingTrailingSlashes(volume.path)
+        _ = try? await FileSystem.withDeadline(releaseLimit) {
+            await FileSystem.run { _ in stagedFiles.releaseHolds(onVolume: mountPoint) }
         }
-        return await withCheckedContinuation { continuation in
-            FileManager.default.unmountVolume(at: volume, options: [.withoutUI]) { error in
-                continuation.resume(returning: error)
-            }
+        do {
+            try await FileSystem.unmount(volume)
+            return nil
+        } catch {
+            return error
         }
     }
 }

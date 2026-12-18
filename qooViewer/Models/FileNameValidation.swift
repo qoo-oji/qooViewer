@@ -18,7 +18,7 @@ import Foundation
 /// ■ 長さ
 /// 単位が形式ごとに違う(APFS/HFS+ は NFD 後の UTF-16 単位 255、SMB は UTF-8 で 255 バイト、UDF は
 /// さらに短い)。ここでは**いちばん緩い APFS の規則**だけを見る。より短い上限の宛先(SMB)は
-/// FileOperationService の事前検査が宛先ごとに見る ―― ここで UTF-8 255 バイトまで一律に断ると、
+/// FileItems の事前検査が宛先ごとに見る ―― ここで UTF-8 255 バイトまで一律に断ると、
 /// Mac の中では作れる日本語 86 文字以上の名前が作れなくなる。
 nonisolated enum FileNameValidation {
     enum Failure: Error, Sendable, Equatable {

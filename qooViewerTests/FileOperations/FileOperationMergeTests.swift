@@ -8,12 +8,12 @@ import Testing
 struct FileOperationMergeTests {
     private let temporary: TemporaryDirectory
     private let trash: URL
-    private let service: FileOperationService
+    private let service: FileItems
 
     init() throws {
         temporary = try TemporaryDirectory("file-merge")
         trash = try temporary.directory("PseudoTrash")
-        service = FileOperationService(environment: .pseudoTrash(at: trash))
+        service = FileItems(environment: .pseudoTrash(at: trash))
     }
 
     private func write(_ text: String, to relativePath: String, age: TimeInterval? = nil) throws -> URL {
@@ -49,9 +49,9 @@ struct FileOperationMergeTests {
     @Test("結合は宛先に無い項目を置き、両方にあるフォルダは中をまとめ、両方にあるファイルは新しい方を残す")
     func mergeKeepsNewerItems() async throws {
         let (source, destination) = try makeFolders()
-        let options = FileOperationOptions(conflictPolicy: .ask, conflictResolver: { _ in ConflictDecision(.merge) })
+        let options = TransferOptions(conflictPolicy: .ask, conflictResolver: { _ in ConflictDecision(.merge) })
 
-        let outcome = try await service.copy([source], to: destination, options: options)
+        let outcome = try await service.transfer([source], to: destination, .copy, options: options)
 
         let merged = destination.appendingPathComponent("F")
         #expect(outcome.isCompleteSuccess)
@@ -75,9 +75,9 @@ struct FileOperationMergeTests {
         _ = try write("deep", to: "m2/a/a/a/deep.txt")
         let source = temporary.file("m2/a/a")
         let destination = temporary.file("m2")
-        let options = FileOperationOptions(conflictPolicy: .ask, conflictResolver: { _ in ConflictDecision(.merge) })
+        let options = TransferOptions(conflictPolicy: .ask, conflictResolver: { _ in ConflictDecision(.merge) })
 
-        let outcome = try? await service.copy([source], to: destination, options: options)
+        let outcome = try? await service.transfer([source], to: destination, .copy, options: options)
 
         #expect(outcome?.isCompleteSuccess != true)
         #expect(try names(in: temporary.file("m2/a")) == ["a"], "宛先(運ぶ側の親)に中身を書き足さない")
@@ -88,14 +88,14 @@ struct FileOperationMergeTests {
     @Test("結合で運ばなかった項目(宛先の方が新しい)のバイト数は進み具合の総量から外し、最後は総量に届く")
     func mergeReportsSkippedBytes() async throws {
         let (source, destination) = try makeFolders()
-        let service = FileOperationService(environment: .pseudoTrash(at: trash), allowsCloning: false)
+        let service = FileItems(environment: .pseudoTrash(at: trash), allowsCloning: false)
         let last = LastProgress()
-        let options = FileOperationOptions(
+        let options = TransferOptions(
             conflictPolicy: .ask, conflictResolver: { _ in ConflictDecision(.merge) },
             progress: ProgressSink { last.set($0) }
         )
 
-        let outcome = try await service.copy([source], to: destination, options: options)
+        let outcome = try await service.transfer([source], to: destination, .copy, options: options)
 
         #expect(outcome.isCompleteSuccess)
         let progress = try #require(last.value)
@@ -109,7 +109,7 @@ struct FileOperationMergeTests {
     func undoingMergeRestoresTheFolder() async throws {
         let (source, destination) = try makeFolders()
         let merged = destination.appendingPathComponent("F")
-        let options = FileOperationOptions(conflictPolicy: .ask, conflictResolver: { _ in ConflictDecision(.merge) })
+        let options = TransferOptions(conflictPolicy: .ask, conflictResolver: { _ in ConflictDecision(.merge) })
         let command = CopyFilesCommand(items: [source], destination: destination, options: options, fileOps: service)
 
         _ = try await command.execute()
@@ -128,12 +128,12 @@ struct FileOperationMergeTests {
         let file = try write("new", to: "pair/src/g.txt")
         _ = try write("old", to: "pair/dst/g.txt")
         let asked = AskCounter()
-        let options = FileOperationOptions(conflictPolicy: .ask, conflictResolver: { _ in
+        let options = TransferOptions(conflictPolicy: .ask, conflictResolver: { _ in
             asked.count += 1
             return asked.count == 1 ? ConflictDecision(.merge, applyToRemaining: true) : ConflictDecision(.skip)
         })
 
-        let outcome = try await service.copy([folder, file], to: temporary.file("pair/dst"), options: options)
+        let outcome = try await service.transfer([folder, file], to: temporary.file("pair/dst"), .copy, options: options)
 
         #expect(asked.count == 2, "ファイルの衝突ではもう一度尋ねる")
         #expect(outcome.skipped.map(\.lastPathComponent) == ["g.txt"])
@@ -147,12 +147,12 @@ struct FileOperationMergeTests {
         _ = try write("old", to: "info/dst/a.txt")
         _ = try write("old", to: "info/dst/b.txt")
         let seen = ConflictLog()
-        let options = FileOperationOptions(conflictPolicy: .ask, conflictResolver: { conflict in
+        let options = TransferOptions(conflictPolicy: .ask, conflictResolver: { conflict in
             seen.append(conflict)
             return ConflictDecision(.skip)
         })
 
-        _ = try await service.move([a, b], to: temporary.file("info/dst"), options: options)
+        _ = try await service.transfer([a, b], to: temporary.file("info/dst"), .move, options: options)
 
         #expect(seen.conflicts.map(\.isMove) == [true, true])
         #expect(seen.conflicts.map(\.hasMoreItems) == [true, false], "最後の 1 件には「すべてに適用」を出さない")
@@ -162,28 +162,28 @@ struct FileOperationMergeTests {
     @Test("衝突の手がかり: 新しい・古いは宛先の項目から見る。フォルダ同士なら結合で残る項目を数える")
     func conflictFacts() throws {
         let (source, destination) = try makeFolders()
-        let folders = ConflictFacts(FileConflict(source: source, destination: destination.appendingPathComponent("F")))
+        let folders = FileSystem.onCurrentThread { access in ConflictFacts(FileConflict(source: source, destination: destination.appendingPathComponent("F")), access: access) }
         #expect(folders.isFolderPair)
         #expect(folders.keptByMerge.count == 3, "only.txt・newer.txt・Sub/inner.txt")
         #expect(folders.keptByMerge.firstName == "inner.txt" || folders.keptByMerge.firstName == "newer.txt")
 
-        let newer = ConflictFacts(FileConflict(
+        let newer = FileSystem.onCurrentThread { access in ConflictFacts(FileConflict(
             source: source.appendingPathComponent("older.txt"), destination: destination.appendingPathComponent("F/older.txt")
-        ))
+        ), access: access) }
         #expect(!newer.isFolderPair)
         #expect(newer.age == .destinationNewer)
-        let older = ConflictFacts(FileConflict(
+        let older = FileSystem.onCurrentThread { access in ConflictFacts(FileConflict(
             source: source.appendingPathComponent("newer.txt"), destination: destination.appendingPathComponent("F/newer.txt")
-        ))
+        ), access: access) }
         #expect(older.age == .destinationOlder)
         // 移動では結合を出さないので数えない。
-        let moving = ConflictFacts(FileConflict(source: source, destination: destination.appendingPathComponent("F"), isMove: true))
+        let moving = FileSystem.onCurrentThread { access in ConflictFacts(FileConflict(source: source, destination: destination.appendingPathComponent("F"), isMove: true), access: access) }
         #expect(moving.keptByMerge.count == 0)
     }
 
     @Test("名前が宛先の上限を超える項目は、SMB の宛先でだけ、運ぶ項目そのものの名前で選ぶ")
     func itemsWithNamesTooLong() {
-        let mounts = MountTable(entries: [
+        let mounts = VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/x", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
             .init(mountPoint: "/Volumes/Share", mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
         ])
@@ -208,7 +208,7 @@ nonisolated final class ConflictLog: @unchecked Sendable {
     var conflicts: [FileConflict] { lock.withLock { storage } }
 }
 
-/// 進み具合の最後の報告(報告は FileIO のスレッドから来る)。
+/// 進み具合の最後の報告(報告は FileSystem のスレッドから来る)。
 private nonisolated final class LastProgress: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: FileOperationProgress?

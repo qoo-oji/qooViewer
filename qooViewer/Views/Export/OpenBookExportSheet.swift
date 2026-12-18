@@ -246,8 +246,8 @@ struct OpenBookExportSheet: View {
     private func run(_ destination: Destination) async {
         didStart = true
         let folder = destination.url
-        let didAccess = destination.isSecurityScoped && folder.startAccessingSecurityScopedResource()
-        defer { if didAccess { folder.stopAccessingSecurityScopedResource() } }
+        let scope = destination.isSecurityScoped ? FileSystem.beginAccess(folder) : nil
+        defer { scope?.end() }
 
         // 空き容量チェック(BookExportViewModel.hasSufficientDiskSpace)は行わない。あれは
         // 一覧で選択した本の合計サイズを見るもので、一覧を通らないこの経路では常に0冊ぶん=

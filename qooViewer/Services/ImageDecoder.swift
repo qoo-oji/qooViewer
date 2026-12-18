@@ -61,8 +61,9 @@ nonisolated enum ImageDecoder {
 
     /// ディスク上の画像ファイルを縮小して読む(ファイルブラウザの絵、BookThumbnailer)。`Data` に読み込まないので、
     /// JPEG なら ImageIO が縮小に要る部分だけを読む。画素数の上限は `decode(_:maxPixelSize:)` と同じ。
+    /// 読むのは窓口の読み手(`fileSource(at:)`)。
     static func decode(fileAt url: URL, maxPixelSize: CGFloat, maxFullDecodePixelCount: Int? = nil) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
+        guard let source = fileSource(at: url) else { return nil }
         guard hasAcceptablePixelCount(source, maxFullDecodePixelCount: maxFullDecodePixelCount) else { return nil }
         return decodeThumbnail(from: source, maxPixelSize: maxPixelSize)
     }
@@ -248,9 +249,8 @@ nonisolated enum ImageDecoder {
     /// headerInfo(of:)のファイルURL版。
     ///
     /// フォルダの本(PageSource.file)のように、画像が独立したファイルとして存在する場合に使う。
-    /// Dataを経由する版と違い、ファイル全体をメモリへ読み込まない: CGImageSourceCreateWithURLは
-    /// Image I/Oが必要な範囲だけをファイルから逐次読むため、ヘッダーの解析に必要な先頭の
-    /// 数KBしか実際には触らない。
+    /// Dataを経由する版と違い、ファイル全体をメモリへ読み込まない: Image I/Oは必要な範囲だけを
+    /// 読み手(`fileSource(at:)`)から逐次読むため、ヘッダーの解析に必要な先頭の数KBしか実際には触らない。
     ///
     /// 経緯: 以前はフォルダの本でも、ページの縦横比を知りたいだけの場面(横長判定。
     /// ViewerViewModel.warmUpWideImageCacheForEntireBookが本を開いた直後に全ページへ行う)で
@@ -258,8 +258,16 @@ nonisolated enum ImageDecoder {
     /// ファイルを丸ごと読み込んでいた。1冊あたりの総読み込み量がページ数×ファイルサイズに
     /// なるため、高解像度スキャンのフォルダ本を開いた直後に大量のディスクI/Oが発生していた。
     static func headerInfo(ofFileAt url: URL) -> HeaderInfo? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
+        guard let source = fileSource(at: url) else { return nil }
         return headerInfo(from: source)
+    }
+
+    /// ディスク上の画像ファイルの ImageIO の出所。**窓口の読み手(`FileSystem.openForReading`)を直接読み出しの提供役で渡す**
+    /// (2026-12-17。以前は `CGImageSourceCreateWithURL` に場所を渡していた)。ImageIO は提供役からも要る範囲だけを読むので、
+    /// 手元では読む量は変わらない。ネットワーク上では読み込み層を通る(64KB の区切りで一時の写しへ。残りは裏で取り寄せない)。
+    private static func fileSource(at url: URL) -> CGImageSource? {
+        guard let file = try? FileSystem.openForReading(url), let provider = readableFileDataProvider(file) else { return nil }
+        return CGImageSourceCreateWithDataProvider(provider, sourceOptions)
     }
 
     /// kCGImageSourceShouldCache: false — Image I/Oにデコード結果を保持させない。

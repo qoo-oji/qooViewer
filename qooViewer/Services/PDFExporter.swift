@@ -101,7 +101,7 @@ nonisolated enum PDFExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: PDFExportInput, options: PDFExportOptions, to destinationURL: URL) async throws {
+    @concurrent static func export(_ input: PDFExportInput, options: PDFExportOptions, to destination: WriteTarget) async throws {
         let excludedKeys: Set<String> = options.includeExcludedPages
             ? []
             : Set(input.pageOverrides.filter { $0.value == .excluded }.map(\.key))
@@ -214,7 +214,7 @@ nonisolated enum PDFExporter {
                 if sourcePDFDocuments[key] == nil {
                     switch container {
                     case .file(let url):
-                        // ネットワーク上の PDF は読み込み層を通す(mmap しない。openPDFDocument のコメント。2026-09-27 の監査)。
+                        // 窓口の読み手で読む(ネットワーク上なら読み込み層 ―― mmap しない。openPDFDocument のコメント。2026-09-27 の監査)。
                         sourcePDFDocuments[key] = openPDFDocument(at: url)
                     case .entry:
                         sourcePDFDocuments[key] = await pageLoader.rawPDFFileData(at: originalIndex)
@@ -255,15 +255,13 @@ nonisolated enum PDFExporter {
             if let context {
                 pdfContext = context
             } else {
-                // 既存の書き出し先の確かめと削除は FileIO の上で(2026-10-11 の規約監査)。ページを描く CGContext はその場で書くので、
-                // 描画と一緒にこのタスクの上に残る(docs/08「共通の流れ」)。
-                await FileIO.perform {
-                    if FileManager.default.fileExists(atPath: destinationURL.path) {
-                        try? FileManager.default.removeItem(at: destinationURL)
-                    }
-                }
+                // 書き出し先はいつも窓口が払い出したばかりの一時の項目(`BookExportViewModel.write` ―― `TemporaryKind.forPlacing`)なので、
+                // 消しておく既存のファイルは無い(段 5 までは在れば消していた)。ページを描く CGContext はその場で書くので、描画と一緒に
+                // このタスクの上に残る(docs/08「共通の流れ」)。
+                // 書かせる枠組み(CGPDFContext)へは、書き先の許可を握った URL で(表 3 の frameworkURL の書く側)。
+                let target = FileSystem.frameworkURL(writingTo: destination)
                 guard let created = CGContext(
-                    destinationURL as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary
+                    target.url as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary
                 ) else {
                     throw PDFExportError.creationFailed
                 }
@@ -304,7 +302,7 @@ nonisolated enum PDFExporter {
 
         // Document Catalogにしか置けない情報を、書き終わったファイルへ追記する。
         // CGPDFContextにはこれらを書き込む手段が無い(PDFCatalogAugmenterのコメント参照)。
-        // 追記(ファイルを読んで書き足す)は FileIO の上で(2026-10-11 の規約監査)。
+        // 追記(ファイルを読んで書き足す)は FileSystem の上で(2026-10-11 の規約監査)。
         let augmentation = PDFCatalogAugmenter.Augmentation(
             xmpPacket: PDFXMPMetadata.packet(
                 title: bookTitle, authors: authors, subject: genre,
@@ -321,7 +319,7 @@ nonisolated enum PDFExporter {
                 for: input.forcedDisplayMode, direction: input.readingDirection
             )
         )
-        try await FileIO.perform { try PDFCatalogAugmenter.apply(augmentation, to: destinationURL) }
+        try await FileSystem.run { access in try PDFCatalogAugmenter.apply(augmentation, to: destination, access: access) }
     }
 
     /// ブックマーク一覧を、CGPDFContextSetOutlineが受け取る形式のCFDictionary木へ変換する

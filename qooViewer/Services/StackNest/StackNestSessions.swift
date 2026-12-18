@@ -116,25 +116,25 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    /// 参照ファイルのパス(`MountTable.normalized`)→ 本。`lock` の中でだけ読み書きする。
+    /// 参照ファイルのパス(`PlaceKey.trimmingTrailingSlashes`)→ 本。`lock` の中でだけ読み書きする。
     private var books: [String: WeakBook] = [:]
     /// 接続先(`scheme://host:port`)→ 要求の門。`lock` の中でだけ読み書きする(接続先の数は StackNest の起動の回数ほどで、小さい)。
     private var gates: [String: StackNestRequestGate] = [:]
-    /// 試験の差し込み: フォルダ(`MountTable.normalized`)→ そのフォルダの下の参照ファイルから作るセッションの設定。
+    /// 試験の差し込み: フォルダ(`PlaceKey.trimmingTrailingSlashes`)→ そのフォルダの下の参照ファイルから作るセッションの設定。
     private var testConfigurations: [String: StackNestBookSession.Configuration] = [:]
 
     init() {}
 
-    /// 参照ファイルを読み(呼んだスレッドで同期に。応答しないボリュームの上ではブロックしうるので、FileIO などブロックしてよい
+    /// 参照ファイルを読み(呼んだスレッドで同期に。応答しないボリュームの上ではブロックしうるので、FileSystem などブロックしてよい
     /// スレッドで呼ぶ)、その本のセッションを返す。読めないファイルは部品の `.invalidReference`・`.unsupportedVersion`。
     func book(forReferenceAt url: URL) throws -> Book {
-        try book(for: StackNestBookReference.load(contentsOf: url), at: url)
+        try book(for: StackNestBookReference.loadThroughFileSystem(url), at: url)
     }
 
     /// 読んだ参照ファイルの中身から(ファイルは読まない)。接続先と鍵が今のセッションと同じなら使い回し、違えば作り直す。
     /// つないでよい宛先(既定は 127.0.0.1 と ::1)でなければ、要求を出さずに `.hostNotAllowed`。
     func book(for reference: StackNestBookReference, at url: URL) throws -> Book {
-        let key = MountTable.normalized(url.path)
+        let key = PlaceKey.trimmingTrailingSlashes(url.path)
         return try lock.withLock {
             let (configuration, testFolder) = configurationLocked(forPath: key)
             guard configuration.allowedHosts.allows(reference.bookURL) else {
@@ -168,17 +168,17 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
     /// `folder` の下の参照ファイルから作るセッションに、`configuration`(部品の `StackNestStubServer.configuration()`)を使う。
     /// フォルダごとの登録なので、並行して走るほかの試験には効かない。**必ず `endUsingConfigurationForTesting(under:)` で外す。**
     func useConfigurationForTesting(_ configuration: StackNestBookSession.Configuration, under folder: URL) {
-        lock.withLock { testConfigurations[MountTable.normalized(folder.path)] = configuration }
+        lock.withLock { testConfigurations[PlaceKey.trimmingTrailingSlashes(folder.path)] = configuration }
     }
 
     func endUsingConfigurationForTesting(under folder: URL) {
-        lock.withLock { testConfigurations[MountTable.normalized(folder.path)] = nil }
+        lock.withLock { testConfigurations[PlaceKey.trimmingTrailingSlashes(folder.path)] = nil }
     }
 
     /// その参照ファイルのセッションの設定と、試験の差し込みに当たったならそのフォルダ。
     private func configurationLocked(forPath path: String) -> (StackNestBookSession.Configuration, String?) {
         if !testConfigurations.isEmpty,
-           let match = testConfigurations.first(where: { MountTable.path(path, isAtOrUnder: $0.key) })
+           let match = testConfigurations.first(where: { PlaceKey.path(path, isAtOrUnder: $0.key) })
         {
             return (match.value, match.key)
         }

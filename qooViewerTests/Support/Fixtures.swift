@@ -111,9 +111,20 @@ nonisolated struct FixtureManifest: Decodable, Sendable {
 /// テストから本を開く入口。**共有の構造キャッシュに触れない**(`cachesPageList: false`)ことを
 /// ここで固定する ―― TEST_HOST は実物のアプリなので、手元では自分の履歴・キャッシュと同じ
 /// コンテナで走る。テスト本文から `BookLoader.load` を直接呼ばないこと。
+///
+/// 開いた本には、アプリの開く経路(`AppState.open` ほか)と同じく元ファイルの事実(`sourceFacts`)を添える(ブックマークは作らない)。
+/// 指紋・識別子は事実からしか作らない(計画 fs-commonization の表 2 の 2・16・19)ので、事実の無い本は「不具合の形」になる ――
+/// それを確かめるテストは `MangaBook(...)` を直接組む。
 nonisolated enum FixtureBook {
     static func load(_ url: URL) async throws -> MangaBook {
-        try await BookLoader.load(from: url, cachesPageList: false)
+        let book = try await BookLoader.load(from: url, cachesPageList: false)
+        return await withFacts(book, await BookSourceFacts.gather(url, makesBookmark: false))
+    }
+
+    @MainActor private static func withFacts(_ book: MangaBook, _ facts: BookSourceFacts) -> MangaBook {
+        var opened = book
+        opened.sourceFacts = facts
+        return opened
     }
 
     static func load(fixture relativePath: String) async throws -> MangaBook {
@@ -127,10 +138,11 @@ nonisolated enum FixtureBook {
         nestedArchiveMemoryLimitBytes: Int = AppPreferences.defaultNestedArchiveMemoryLimitBytes,
         onProgress: (@Sendable (BookLoadProgress) -> Void)? = nil
     ) async throws -> MangaBook {
-        try await BookLoader.load(
+        let book = try await BookLoader.load(
             from: url, cachesPageList: false,
             nestedArchiveMemoryLimitBytes: nestedArchiveMemoryLimitBytes, onProgress: onProgress
         )
+        return await withFacts(book, await BookSourceFacts.gather(url, makesBookmark: false))
     }
 }
 
@@ -168,9 +180,9 @@ nonisolated enum FixtureArchive {
             let source = try StagedFileSource(url: url)
             source.startBackgroundFill()
             switch kind {
-            case .zip: return try CentralDirectoryZipReader(source: source)
-            case .sevenZip: return try SevenZipArchiveReader(source: source)
-            case .rar: return try RarArchiveReader(source: source)
+            case .zip: return try CentralDirectoryZipReader(file: ReadableFile(source: source))
+            case .sevenZip: return try SevenZipArchiveReader(file: ReadableFile(source: source))
+            case .rar: return try RarArchiveReader(file: ReadableFile(source: source))
             }
         }
     }

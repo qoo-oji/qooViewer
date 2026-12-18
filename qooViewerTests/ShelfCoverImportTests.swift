@@ -103,8 +103,8 @@ struct ShelfCoverImportTests {
             )
         }
         let zipURL = temporary.file("\(label).zip")
-        _ = try ShelfCoverArchive.write(
-            entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL
+        _ = try await ShelfCoverArchive.write(
+            entries: library.layouts.shelfCoverArchiveEntries(), to: zipURL, placingWith: FileItems()
         )
         return (library, zipURL)
     }

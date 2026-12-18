@@ -49,7 +49,7 @@ final class SecretFolderStore: ObservableObject {
         self.defaults = defaults
         isAppWideStore = isAppWide
         changes = isAppWide ? .default : NotificationCenter()
-        folders = ((defaults?.value(forKey: Self.defaultsKey) as [String]?) ?? []).map(MountTable.normalized)
+        folders = ((defaults?.value(forKey: Self.defaultsKey) as [String]?) ?? []).map(PlaceKey.trimmingTrailingSlashes)
         matcher = Matcher(folders)
         if isAppWideStore { Self.appWideMatcher.withLock { [matcher] in $0 = matcher } }
     }
@@ -60,7 +60,7 @@ final class SecretFolderStore: ObservableObject {
     nonisolated static let appWideMatcher = Mutex<Matcher>(Matcher([]))
     /// アプリの一覧の写しの、いまの値。何冊も続けて確かめる所は、これを 1 度取って使い回す。場所で断る判定はすべてここを通る
     /// (`isSecretAppWide`・`Recording.of`)。テストが渡すシークレットフォルダ(`Recording.$secretFoldersForTesting`)があればそれを返す
-    /// (アプリでは常に nil)。**タスクの値は FileIO の実行先へ届かない**(`FileIO.submit` は呼ぶたびの `DispatchQueue`)ので、FileIO の中で
+    /// (アプリでは常に nil)。**タスクの値は FileSystem の実行先へ届かない**(`FileSystem.submit` は呼ぶたびの `DispatchQueue`)ので、FileSystem の中で
     /// 判定する所は、入る前にこれを読んで渡す(2026-12-17)。
     nonisolated static var currentAppWideMatcher: Matcher {
         Recording.secretFoldersForTesting ?? appWideMatcher.withLock { $0 }
@@ -80,7 +80,7 @@ final class SecretFolderStore: ObservableObject {
 
         var isEmpty: Bool { folders.isEmpty }
 
-        /// `path` がどれかのフォルダそのものか、その中にあるか(`MountTable.path(_:isAtOrUnder:)` と同じ規則を、バイト列で)。
+        /// `path` がどれかのフォルダそのものか、その中にあるか(`PlaceKey.path(_:isAtOrUnder:)` と同じ規則を、バイト列で)。
         func contains(path: String) -> Bool {
             guard !folders.isEmpty else { return false }
             let target = Array(PlaceKey(path: path).value.utf8)
@@ -151,7 +151,7 @@ final class SecretFolderStore: ObservableObject {
         guard !change.relocations.isEmpty else { return }
         var seen = Set<String>()
         let relocated = folders.compactMap { path -> String? in
-            let new = change.relocatedPath(for: path).map(MountTable.normalized) ?? path
+            let new = change.relocatedPath(for: path).map(PlaceKey.trimmingTrailingSlashes) ?? path
             return seen.insert(new).inserted ? new : nil
         }
         if relocated != folders { setFolders(relocated) }

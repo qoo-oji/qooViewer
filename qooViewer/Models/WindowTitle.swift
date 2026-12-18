@@ -13,9 +13,11 @@ import Foundation
 ///
 /// シークレットの印は呼び出し側(ContentView.windowTitle)が付ける。
 nonisolated enum WindowTitle {
-    /// 起動ディスクの名前(ローカルなので一度だけ引いて覚える)。ファイルブラウザの上の段と共有する。
-    static let startupVolumeName: String =
-        (try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeLocalizedNameKey]))?.volumeLocalizedName ?? "/"
+    /// 起動ディスクの名前。窓口がメインの外で読んで持つ表示名(`VolumeInfo.name`。ファイルブラウザの上の段と同じ出どころ ―― 以前は
+    /// 初めて使うときにメインで問い合わせていた。計画の表 2 の 4)。読む前は "/"。
+    static var startupVolumeName: String {
+        FileSystem.volumes().all.first { $0.rootPath == "/" }?.name ?? "/"
+    }
 
     /// ファイルブラウザのいまのフォルダの名前。名前はパスの綴りのまま(パスバーと同じ。`FileManager.displayName(atPath:)` は
     /// ファイルシステムに問い合わせ、ネットワークで止まりうるので使わない)。

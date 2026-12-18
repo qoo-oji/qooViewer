@@ -32,14 +32,14 @@ final class FolderAccessStore: ObservableObject {
         /// 最後の部分を使う(共有のルートはマウントポイントの名前 = 共有の名前で足りる)。
         let displayName: String
 
-        init(url: URL, mounts: MountTable = .current()) {
+        init(url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) {
             self.url = url
-            displayName = Self.displayName(of: url, mounts: mounts)
+            displayName = Self.displayName(of: url, mounts: mounts, access: access)
         }
 
-        static func displayName(of url: URL, mounts: MountTable) -> String {
-            if !mounts.isRemote(url), !mounts.isOnAnUnmountedVolume(url),
-               let localizedName = try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName,
+        static func displayName(of url: URL, mounts: VolumeTable, access: borrowing FileAccess) -> String {
+            if !mounts.traits(of: url).mayStall, !mounts.isOnDisconnectedVolume(url),
+               let localizedName = (try? access.info(url, followingLinks: false, [.localizedName]).get())?.localizedName,
                !localizedName.isEmpty {
                 return localizedName
             }
@@ -112,9 +112,9 @@ final class FolderAccessStore: ObservableObject {
     /// 書き戻す(QooViewerApp.performPendingStoreResetIfNeeded参照。ユーザーの指示: アクセス権は対象外)。
     static let defaultsKey = "qooViewer.grantedFolderBookmarks"
 
-    /// 今アクセスを開いている(startAccessingSecurityScopedResourceを呼んだ)URL。
-    /// パス → 実際に開いたURLオブジェクト。stopは**開いたのと同じURLオブジェクト**へ
-    /// 呼ぶ必要があるため、Entryとは別にここで持つ。
+    /// 今アクセスを開いているスコープ(窓口の `AccessScope`)。
+    /// パス → 実際に開いたスコープ。閉じるのは**開いたのと同じURLオブジェクト**へ
+    /// 行う必要があるため(`AccessScope` が持つ)、Entryとは別にここで持つ。
     ///
     /// バグ修正: 以前はinit()の中で一度だけentriesを開いており、以後のreload()が
     /// entriesを差し替えても開き直していなかった。reload()はブックマークを解決し直して
@@ -125,7 +125,7 @@ final class FolderAccessStore: ObservableObject {
     ///   ・それまで開いていたURLオブジェクトはstopされないまま捨てられる
     /// という2つの漏れが同時に起きていた。開閉の管理をこのストアに閉じ、差分だけを開閉する
     /// (足すのは `adoptResolvedFolder`、閉じるのは `close(paths:)` と `reloadInBackground` の外れたボリューム)。
-    private var accessedURLsByPath: [String: URL] = [:]
+    private var accessedURLsByPath: [String: AccessScope] = [:]
 
     /// アクセス権の保存先。通常はアプリの `SavedSettings.app` で、テストだけが専用の
     /// suite を渡す(`AppPreferences.defaults` と同じ理由)。
@@ -141,11 +141,8 @@ final class FolderAccessStore: ObservableObject {
         reloadInBackground()
         // ボリュームを付けた・外したら解決し直す(2026-09-22 の監査。以前は起動時・追加・削除のときしか解決せず、外付けを挿さずに
         // 起動すると、挿した後も次の起動まで「許可が無い」扱いで、自動登録・自動リネーム・スマートライブラリ・隣の本が黙って止まった)。
-        let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            volumeObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reloadInBackground() }
-            })
+        volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadInBackground() }
         }
     }
 
@@ -163,7 +160,7 @@ final class FolderAccessStore: ObservableObject {
     /// 同期の `reload()` は無くした ―― 追加・取り消しは記録したパスで照合し、名前の変更は動いたフォルダだけを解決し直す)。
     private var resolutionGeneration = 0
 
-    private var volumeObservers: [NSObjectProtocol] = []
+    private var volumeObservation: AnyCancellable?
 
     /// アプリの中で、許可したフォルダ(またはその親)の名前を変えた・移した(AppStores.handleFileSystemChange から)。
     /// 一覧のパスが古いままだと `isPathCovered` が新しいパスを「許可なし」と答えるので、そのフォルダだけ閉じて解決し直す
@@ -179,7 +176,7 @@ final class FolderAccessStore: ObservableObject {
     /// 開いているフォルダを閉じて一覧から外す(取り消し・移動の後。解決はしない)。
     private func close(paths: Set<String>) {
         for path in paths {
-            accessedURLsByPath.removeValue(forKey: path)?.stopAccessingSecurityScopedResource()
+            accessedURLsByPath.removeValue(forKey: path)?.end()
         }
         resolvedPathByBookmark = resolvedPathByBookmark.filter { !paths.contains($0.value) }
         let kept = entries.filter { !paths.contains($0.id) }
@@ -187,10 +184,9 @@ final class FolderAccessStore: ObservableObject {
     }
 
     deinit {
-        for url in accessedURLsByPath.values {
-            url.stopAccessingSecurityScopedResource()
+        for scope in accessedURLsByPath.values {
+            scope.end()
         }
-        for observer in volumeObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 
     /// フォルダへのアクセスを新たに許可する(既に同じパスがあれば入れ替える)。
@@ -198,19 +194,26 @@ final class FolderAccessStore: ObservableObject {
     /// 新しいブックマークを重複して追加せず、既存の許可がそのまま使われる(すでに
     /// アクセス可能なため)。逆に、新しく許可するフォルダの配下にあたる既存の許可は、
     /// 冗長になるため取り除く(一覧を整理された状態に保つため)。
+    ///
+    /// ブックマークの作成と解決はメインの外で(要求 Q41、計画の表 2 の 2)。呼ぶ所は戻るのを待ってから次へ進む。
     @discardableResult
-    func add(url: URL) -> Bool {
+    func add(url: URL) async -> Bool {
         if isPathCovered(url) {
             // 既に祖先フォルダが許可済み。macOSのサンドボックスでは、フォルダへの
             // アクセス許可はその配下すべてに及ぶため、追加の処理は不要。
             return true
         }
 
-        guard let newData = try? url.bookmarkData(
-            options: .withSecurityScope,
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        ) else { return false }
+        // 新しい許可だけを解決して開く(利用者が今パネルで選んだフォルダなので応答する。呼び出し側とテストは、戻った時点で
+        // `isPathCovered` が新しい答えを返すことを当てにしている)。
+        // 一覧の名前(Entry.displayName は名前を問い合わせる)も同じ糸の上で。
+        let made = await FileSystem.run { (access: borrowing FileAccess) -> (data: Data, entry: Entry)? in
+            guard let data = try? access.bookmark(for: url, use: .reopenLater) else { return nil }
+            return (data, Entry(url: (try? access.resolveBookmark(data, purpose: .background).url) ?? url, access: access))
+        }
+        guard let (newData, resolvedEntry) = made else { return false }
+        // 待つ間にほかの追加が覆った(上と同じ答え)。
+        if isPathCovered(url) { return true }
 
         // 同じパス、または新しく許可するフォルダの配下(子孫)にあたる既存の許可を取り除く。**照合は解決し直さずに**(2026-10-04 の
         // 監査 ST-16。以前は全部のブックマークをメインで解決して比べたので、応答しない共有の許可が 1 つあると、追加のたびに止まりえた)。
@@ -234,12 +237,9 @@ final class FolderAccessStore: ObservableObject {
             if let recorded = Self.recordedPath(of: data) { pendingResolutions.removeValue(forKey: recorded)?.cancel() }
         }
         close(paths: Set(redundant.compactMap { resolvedPathByBookmark[$0] ?? Self.recordedPath(of: $0) }))
-        // 新しい許可だけを解決して開く(利用者が今パネルで選んだフォルダなので応答する。呼び出し側とテストは、戻った時点で
-        // `isPathCovered` が新しい答えを返すことを当てにしている)。
         // `accessGained`(裏の解決で開いた、の知らせ)は送らない ―― 以前の追加と同じく、起動直後に見送った仕事のやり直しは頼まない
         // (`accessChanged` は送る)。
-        let resolved = BookmarkResolution.resolve(newData) ?? url
-        adoptResolvedFolder(resolved, from: newData, announcesGain: false)
+        adoptResolvedFolder(resolvedEntry, from: newData, announcesGain: false)
         rebuildGrants()
         return true
     }
@@ -265,12 +265,12 @@ final class FolderAccessStore: ObservableObject {
 
     /// ブックマークに記録したパス(データを読むだけで、ファイルにもボリュームにも触らない)。
     nonisolated static func recordedPath(of data: Data) -> String? {
-        URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: data)?.path
+        FileSystem.bookmarkRecordedPath(data)
     }
 
     /// 環境設定の一覧(`grants`)を作り直す。ファイルには触らない(マウント表を読むだけ)。
     private func rebuildGrants() {
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         let entriesByPath = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let next = rawBookmarks().map { data -> Grant in
             let recorded = Self.recordedPath(of: data)
@@ -278,7 +278,7 @@ final class FolderAccessStore: ObservableObject {
                 return Grant(bookmarkData: data, recordedPath: recorded, status: .active, entry: entry)
             }
             let status: Grant.Status
-            if let recorded, mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: recorded, isDirectory: true)) {
+            if let recorded, mounts.isOnDisconnectedVolume(URL(fileURLWithPath: recorded, isDirectory: true)) {
                 status = .notConnected
             } else if let recorded, pendingResolutions[recorded] != nil {
                 status = .resolving
@@ -329,15 +329,15 @@ final class FolderAccessStore: ObservableObject {
     ///
     /// - いま一覧にあるフォルダ(開いているもの)は解決し直さずにそのまま使う(2026-09-23 の 3 回目の監査の中 10 ―― 以前の
     ///   `reload(reusingOpenedFolders:)`)。外れたボリュームの上のものだけ閉じて一覧から外す(マウント表を読むだけ)。
-    /// - まだ開いていないブックマークのうち、ネットワークボリュームの上のものは 1 件ずつ `FileIO` の上で解決し、済んだものから開いて
-    ///   一覧へ足す。1 件ずつ別に待つので、応答しない共有の許可が 1 つあっても、ほかのフォルダの許可は遅れない。ローカルのものは
-    ///   その場で解決する(下のループのコメント)。
+    /// - まだ開いていないブックマークは 1 件ずつ `FileSystem` の上で解決し、済んだものから開いて
+    ///   一覧へ足す。1 件ずつ別に待つので、応答しない共有の許可が 1 つあっても、ほかのフォルダの許可は遅れない。ローカルのものも
+    ///   同じ(2026-12-17 まではその場で解決していた。下のループのコメント)。
     ///
     /// ■ 解決が済むまでの間
     /// そのフォルダは一覧に無い(`isPathCovered` は false)。**先に「ある」と答えてはいけない**: 許可済みの配下なのに見えない
     /// パスを「無い」と言い切る判定(BookExistenceProbe)が、スコープを開く前の `fileExists` の失敗を「消えた」と読んで保存データを
     /// 消しうる。答えが変わるのを待ちたい所は `waitForPendingResolutions(covering:)` を、やり直したい所は `accessGained` を使う。
-    /// 解決している最中の FileIO の仕事(ブックマークごと。`reloadInBackground` が同じブックマークで重ねて始めないため)と、
+    /// 解決している最中の FileSystem の仕事(ブックマークごと。`reloadInBackground` が同じブックマークで重ねて始めないため)と、
     /// それを始めた回(`resolutionGeneration`)。
     private var inFlightResolutions: [Data: (generation: Int, task: Task<Entry?, Never>, startedAt: ContinuousClock.Instant)] = [:]
 
@@ -345,13 +345,13 @@ final class FolderAccessStore: ObservableObject {
         resolutionGeneration &+= 1
         let generation = resolutionGeneration
         pendingResolutions = [:]
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
 
         // 外れたボリュームの上のフォルダを閉じる(以前の同期の経路と同じ。ファイルには触らない)。
-        let kept = entries.filter { !mounts.isOnAnUnmountedVolume($0.url) }
+        let kept = entries.filter { !mounts.isOnDisconnectedVolume($0.url) }
         let keptPaths = Set(kept.map(\.id))
-        for (path, url) in accessedURLsByPath where !keptPaths.contains(path) {
-            url.stopAccessingSecurityScopedResource()
+        for (path, scope) in accessedURLsByPath where !keptPaths.contains(path) {
+            scope.end()
             accessedURLsByPath.removeValue(forKey: path)
         }
         if kept.count != entries.count { entries = kept }
@@ -362,24 +362,25 @@ final class FolderAccessStore: ObservableObject {
             let path = Self.recordedPath(of: data)
             if resolvedPathByBookmark[data] != nil { continue }
             if let path {
-                if mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: path, isDirectory: true)) { continue }
+                if mounts.isOnDisconnectedVolume(URL(fileURLWithPath: path, isDirectory: true)) { continue }
                 if keptPaths.contains(path) {
                     resolvedPathByBookmark[data] = path
                     continue
                 }
             }
-            // ネットワークボリューム(MNT_LOCAL でないもの)の上のものだけを裏へ回し、ローカルのものは今までどおりその場で解決する。
-            // 止まるのは応答しない共有で、ローカルの解決は数 ms。起動直後の仕事(スマートライブラリの集め直し・ファイルブラウザの
-            // 最初の一覧など。どれも許可の一覧を待たずに読みに行く)が、解決の済む前に読んで空の結果を出す・保存するのを、
-            // ローカルのフォルダについては今までどおり起こさない(解決の済む前は「許可なし」として扱う ―― 下の ■)。
-            // パスを読めないブックマーク(壊れている等)もその場で解決を試す(以前の同期の経路と同じ)。
-            guard let path, mounts.isRemote(URL(fileURLWithPath: path, isDirectory: true)) else {
-                if let url = BookmarkResolution.resolve(data) { adoptResolvedFolder(url, from: data) }
-                continue
-            }
-            let key = path
+            // ローカルのものもネットワークの上のものも、1 件ずつ `FileSystem` の上で解決する(要求 Q41、計画の表 2。2026-12-17 までは
+            // ローカルのものをメインでその場で解決していた ―― 起動直後の仕事が解決の済む前に読んで空の結果を出さないように)。
+            // 解決の済む前に許可を読む仕事は、以前からネットワークの上の許可について使っていた口で待つ・やり直す: 起動時の掃除と
+            // 「同じフォルダの本」は `waitForPendingResolutions`、自動登録フォルダの走査とスマートライブラリは `accessGained`、
+            // 自動リネームは `objectWillChange`、ファイルブラウザの案内は `accessChanged`、同期フォルダの様子は `accessGained`(AppStores)。
+            // 解決の済む前に許可を見て表示を決める所(自動登録フォルダの行の注意・スマートライブラリの対象フォルダの印)は、その間
+            // 「許可なし」と出しうる。範囲外(2026-12-18 のレビュー、docs/plans/branch-review-triage-2026-12-18.md の 2): 表示だけで、
+            // 解決が済めば `entries` の変化で描き直される。起きるかも測っていない。
+            // パスを読めないブックマーク(壊れている等)も解決を試す(以前の同期の経路と同じ)。どのフォルダを覆いうるか分からないので、
+            // 鍵は空のパス(`waitForPendingResolutions(covering:)` はどのパスについても待つ)。
+            let key = path ?? ""
             // 同じブックマークの解決がまだ走っていれば、新しく始めずにその答えを待つ(2026-10-25 のリークの点検)。以前は知らせの
-            // たびに前の待ちを捨てて解決し直し、応答しない共有の上の許可があると、ボリュームの着脱の知らせごとに FileIO の糸を
+            // たびに前の待ちを捨てて解決し直し、応答しない共有の上の許可があると、ボリュームの着脱の知らせごとに FileSystem の糸を
             // 1 本ずつ SMB の期限(約 30 秒。hard NFS なら戻らない)まで塞いだ。
             let resolution = backgroundResolution(of: data, generation: generation)
             pendingResolutions[key] = Task { [weak self] in
@@ -399,12 +400,12 @@ final class FolderAccessStore: ObservableObject {
                 // あっても、保存されていない許可でフォルダを開かない)。
                 guard self.rawBookmarks().contains(data) else { return self.rebuildGrants() }
                 guard let entry else { return self.rebuildGrants() }
-                self.adoptResolvedFolder(entry.url, from: data, entry: entry)
+                self.adoptResolvedFolder(entry, from: data)
             }
         }
     }
 
-    /// `data` を FileIO の上で解決する仕事。同じブックマークの解決がまだ走っていればそれを返す(`inFlightResolutions`)。
+    /// `data` を FileSystem の上で解決する仕事。同じブックマークの解決がまだ走っていればそれを返す(`inFlightResolutions`)。
     ///
     /// 使い回すのは始めてから `resolutionReuseWindow` までのものだけ(レビューで指摘)。それより長く戻らない解決は、止まった共有の
     /// 上で SMB の期限を待っているか、hard NFS で戻らないもの ―― 繋ぎ直した後の知らせでもそれを待ち続けると、直った共有の許可が
@@ -414,9 +415,13 @@ final class FolderAccessStore: ObservableObject {
         if let running = inFlightResolutions[data], now - running.startedAt < Self.resolutionReuseWindow {
             return (running.generation, running.task)
         }
-        // 起動時・ボリュームの知らせで裏で解決するので、繋ぎに行かない(BookmarkResolution)。
+        // 起動時・ボリュームの知らせで裏で解決するので、繋ぎに行かない(窓口の `resolveBookmark` の `.background`)。
         // 名前(Entry.displayName)も同じ糸の上で求める(ネットワークの上では問い合わせない ―― Entry のコメント)。
-        let task = Task<Entry?, Never> { await FileIO.perform { BookmarkResolution.resolve(data).map { Entry(url: $0) } } }
+        let task = Task<Entry?, Never> {
+            await FileSystem.run { access in
+                (try? access.resolveBookmark(data, purpose: .background)).map { Entry(url: $0.url, access: access) }
+            }
+        }
         inFlightResolutions[data] = (generation, task, now)
         return (generation, task)
     }
@@ -429,27 +434,31 @@ final class FolderAccessStore: ObservableObject {
     }
 
     /// 解決したフォルダを開いて一覧へ足す。
-    private func adoptResolvedFolder(_ url: URL, from data: Data, entry: Entry? = nil, announcesGain: Bool = true) {
+    /// 名前(`Entry.displayName`)は問い合わせるので、`Entry` は解決と同じ FileSystem の糸の上で作って渡す。
+    private func adoptResolvedFolder(_ entry: Entry, from data: Data, announcesGain: Bool = true) {
+        let url = entry.url
         let path = url.path
         resolvedPathByBookmark[data] = path
         // 別のブックマーク(同じフォルダを指す古いもの)が先に足していれば、一覧はそのまま(状態だけ作り直す)。
         guard !entries.contains(where: { $0.id == path }) else { return rebuildGrants() }
-        if accessedURLsByPath[path] == nil, url.startAccessingSecurityScopedResource() {
-            accessedURLsByPath[path] = url
+        if accessedURLsByPath[path] == nil {
+            let scope = FileSystem.beginAccess(url)
+            if scope.isOpen { accessedURLsByPath[path] = scope }
         }
-        entries = (entries + [entry ?? Entry(url: url)]).sorted { $0.url.path < $1.url.path }
+        entries = (entries + [entry]).sorted { $0.url.path < $1.url.path }
         if announcesGain { accessGained.send() }
     }
 
     /// 裏の解決がまだ済んでいない許可のうち、`url` を覆いうるもの(`url` の祖先を指すもの)を待つ。
     /// 無ければすぐ戻る。**解決は止められない**(応答しない共有では SMB のタイムアウトまで戻らない)ので、利用者の操作の
-    /// 途中で待つ所は `FileIO.withDeadline` で包むこと。
+    /// 途中で待つ所は `FileSystem.withDeadline` で包むこと。
     ///
     /// 起動直後に「同じフォルダの本」を開こうとした・フォルダの許可を確かめた、というときに、裏の解決がまだ済んでいない
     /// だけのフォルダを「許可が無い」としてパネルを出さないために使う(AppState.ensureAccess)。
     func waitForPendingResolutions(covering url: URL) async {
+        // 空の鍵 = 記録したパスを読めないブックマーク(どこを覆うか分からないので待つ。`reloadInBackground`)。
         let tasks = pendingResolutions.filter { key, _ in
-            isAncestor(URL(fileURLWithPath: key, isDirectory: true), of: url)
+            key.isEmpty || isAncestor(URL(fileURLWithPath: key, isDirectory: true), of: url)
         }.map(\.value)
         for task in tasks { await task.value }
     }

@@ -276,24 +276,26 @@ struct ImageExporterTests {
     // MARK: - 書き込み
 
     @Test("単一ページの書き出しは生データをそのまま置く(再エンコードしない)")
-    func writingASinglePageCopiesTheRawBytes() throws {
+    func writingASinglePageCopiesTheRawBytes() async throws {
         let temporary = try TemporaryDirectory("image-export")
         let source = PageImageFactory.data(number: 7, wide: false, fileExtension: "png")
         let url = temporary.file("out.png")
-        try ImageExporter.writeSinglePage(data: source, to: url)
+        try await ImageExporter.writeSinglePage(data: source, to: url, placingWith: FileItems())
         #expect(try Data(contentsOf: url) == source)
+        // 書き上げた一時の項目は残らない(窓口の一時の場所で書いてから置く ―― 表 2 の 14)。
+        #expect(try FileManager.default.contentsOfDirectory(atPath: temporary.url.path) == ["out.png"])
     }
 
     @Test("書き込めない場所へのエラーは writeFailed に包む")
-    func aFailedWriteIsWrappedInExportError() throws {
+    func aFailedWriteIsWrappedInExportError() async throws {
         let temporary = try TemporaryDirectory("image-export-fail")
-        // 存在しない中間フォルダ ―― `Data.write` は失敗する。
+        // 存在しない中間フォルダ ―― 置けない。
         let url = temporary.file("no-such-directory/out.png")
-        #expect(throws: ImageExporter.ExportError.self) {
-            try ImageExporter.writeSinglePage(data: Data([1, 2, 3]), to: url)
+        await #expect(throws: ImageExporter.ExportError.self) {
+            try await ImageExporter.writeSinglePage(data: Data([1, 2, 3]), to: url, placingWith: FileItems())
         }
-        #expect(throws: ImageExporter.ExportError.self) {
-            try ImageExporter.writeCombinedImage(data: Data([1, 2, 3]), to: url)
+        await #expect(throws: ImageExporter.ExportError.self) {
+            try await ImageExporter.writeCombinedImage(data: Data([1, 2, 3]), to: url, placingWith: FileItems())
         }
     }
 }

@@ -202,7 +202,8 @@ struct QooViewerApp: App {
         // 残っている状態も片付ける(本体を消した直後の書き込みでSQLiteが作り直したもの。
         // 本体と対応しないWALはSQLiteが無視するが、無用なファイルを残さない)。
         performPendingStoreResetIfNeeded()
-        RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles(at: modelConfiguration.url)
+        // ストアを開く前の手順は、メインで同期に触ってよい例外(FileSystem の型コメント「例外」)。
+        FileSystem.onCurrentThread { RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles(at: modelConfiguration.url, using: $0) }
         // **開く前に**、このストアが新しいqooViewerのものではないかを確かめる
         // (StoreSchemaGuardの型コメント。古いアプリで開くと、SwiftDataが黙って列を消す)。
         confirmOpeningNewerStoreIfNeeded(at: modelConfiguration.url)
@@ -216,7 +217,8 @@ struct QooViewerApp: App {
             // 空きが無い・保存データのフォルダへ書けないなら、消しても開けない(2026-10-25 のハング・クラッシュの監査 A4-4)。
             // 以前はどんな失敗でも「削除して続行」を勧め、消した後の作り直しもやはり失敗して落ち、保存データは無駄に失われていた。
             // その場合は消さずに理由を伝えて終わる。
-            if RecordStoreFiles.storeFolderCannotBeWritten(storeURL: modelConfiguration.url) {
+            // 開けなかったときの確かめと削除も、ストアを開く所の例外(FileSystem の型コメント「例外」。出すダイアログを決める)。
+            if FileSystem.onCurrentThread({ RecordStoreFiles.storeFolderCannotBeWritten(storeURL: modelConfiguration.url, access: $0) }) {
                 let alert = NSAlert()
                 alert.alertStyle = .critical
                 alert.messageText = String(localized: "Your saved data can’t be opened.", language: AppLanguage.currentLocale)
@@ -253,7 +255,7 @@ struct QooViewerApp: App {
                 exit(0)
             }
 
-            RecordStoreFiles.deleteStoreFiles(at: modelConfiguration.url)
+            FileSystem.onCurrentThread { RecordStoreFiles.deleteStoreFiles(at: modelConfiguration.url, using: $0) }
             do {
                 let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
                 StoreSchemaGuard.recordOpened(in: .app)
@@ -435,7 +437,8 @@ struct QooViewerApp: App {
     /// 同期で出し、終了はexit(0)で行う。
     private static func confirmOpeningNewerStoreIfNeeded(at url: URL) {
         let verdict = StoreSchemaGuard.verdict(
-            storeHashes: StoreSchemaGuard.storeHashes(at: url),
+            // ストアのファイルを読む(メインで同期に触ってよい例外 ―― ストアを開く前の手順。FileSystem の型コメント「例外」)。
+            storeHashes: FileSystem.onCurrentThread { StoreSchemaGuard.storeHashes(at: url, using: $0) },
             currentHashes: StoreSchemaGuard.currentHashes(for: modelTypes),
             recordedGeneration: StoreSchemaGuard.recordedGeneration(in: .app)
         )
@@ -510,33 +513,87 @@ struct QooViewerApp: App {
         defaults: SavedSettings = .app, storeURL: URL? = nil,
         folders: [DocumentFolder]? = nil, replaceBackups: DocumentRef? = nil
     ) {
-        guard (defaults.value(forKey: pendingStoreResetDefaultsKey) as Bool? ?? false) else { return }
-        RecordStoreFiles.deleteStoreFiles(at: storeURL ?? modelConfiguration.url)
-        defaults.remove(forKey: pendingStoreResetDefaultsKey)
-        guard (defaults.value(forKey: pendingFullResetDefaultsKey) as Bool? ?? false) else { return }
+        guard let reset = PendingStoreReset(defaults: defaults, storeURL: storeURL, folders: folders, replaceBackups: replaceBackups)
+        else { return }
+        // 起動の組み立ての中で、ストアを開く前に順に行う(メインで同期に触ってよい例外 ―― FileSystem の型コメント「例外」)。
+        FileSystem.onCurrentThread { access in reset.removeFiles(access) }
+        reset.finish(defaults)
+    }
 
-        // ディスクキャッシュ。ResetDataSettingsViewが予約時にも消しているが、その後の終了までに
-        // 書かれたぶん(ページ寸法の書き戻しなど)を取りこぼさないよう、ここでもう一度消す。
-        //
-        // コレクション表紙の元画像と焼いた札の絵も入れる(ResetDataSettingsView.performResetと
-        // 同じ範囲)。以前はこの経路にだけ入っておらず、終了前に落ちた場合の全削除では残っていた
-        // (元画像は参照を失って隔離されるだけで、30日間ディスクに残る)。
-        // 起動の組み立ての中で、ストアを開く前に順に行う(FileIO へ移さない例外。段 10 の計画の表 1 の 4)。
-        DocumentFolder.onMainThread {
-            for folder in folders ?? DocumentFolder.resetTargets {
-                folder.removeAll()
-            }
+    /// 終了の時の片付け: この起動が作った一時ファイル(`TemporaryFileStore` のセッションのフォルダ)と、予約した全削除のファイル。
+    ///
+    /// ファイルに触るのはメインの外(`FileSystem.submit`)で、メインはその終わりを上限付きで待つだけ(要求 Q41。2026-12-17 まではメインで
+    /// 同期に消していた ―― 計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 7)。終了の手続きは同期なので、Task ではなく
+    /// 実行先の終わりを待つ(Task.detached へ逃がすと、終了のほうが先に進んで走らないことがある)。上限を過ぎたら全削除の予約を
+    /// 取り下げずに終わる ―― 次の起動のストアを開く前にもう一度消す(`performPendingStoreResetIfNeeded`。消すのは同じ置き場なので、
+    /// 2 度目は残りを消すだけ)。
+    /// - Parameter limit: 待つ上限。置き場はどれもアプリのコンテナと一時フォルダ(この Mac のディスク)の中で、実測で 1 万ファイルずつ
+    ///   1.2 秒(2026-12-17)。
+    static func cleanUpAtTermination(
+        defaults: SavedSettings = .app, storeURL: URL? = nil,
+        folders: [DocumentFolder]? = nil, replaceBackups: DocumentRef? = nil,
+        sessionDirectory: URL = TemporaryFileStore.sessionDirectory, limit: Duration = terminationCleanupLimit
+    ) {
+        let reset = PendingStoreReset(defaults: defaults, storeURL: storeURL, folders: folders, replaceBackups: replaceBackups)
+        let done = DispatchSemaphore(value: 0)
+        FileSystem.submit { access in
+            access.removeTemporaryItemsOfThisLaunch(sessionDirectory)
+            reset?.removeFiles(access)
+            done.signal()
         }
-        // 「置き換える」の退避の記録(ReplaceBackupJournal)も消す(2026-09-14、ユーザー判断)。記録が消えると、途中で落ちて
-        // 隠しフォルダ(.qooViewer-replace-<UUID>/)に残った元の項目は次の起動で戻されず、知らされもしない。それでも
-        // 「このアプリが保存したすべて」に含める。予約時(ResetDataSettingsView.performReset)には消さない ――
-        // 終了までの間に走る置き換えが記録を必要とするため。AppStores.init でこれを済ませてから ReplaceBackupRecovery が走る。
-        let journal = replaceBackups ?? .replaceBackups
-        DocumentFolder.onMainThread { journal.folder.remove(journal.name) }
-        // 設定の保存先を丸ごと消す(環境設定・割り当て・履歴・ウインドウの位置・
-        // 表示言語のAppleLanguages上書きなど)。フォルダのアクセス権だけは控えて書き戻す(SavedSettings.removeAll)。
-        // 予約のキー自身もドメインごと消えるので、取り下げは要らない。
-        defaults.removeAll(keeping: [FolderAccessStore.defaultsKey])
+        guard done.wait(timeout: .now() + limit.fileIOSeconds) == .success else {
+            NSLog("qooViewer: the cleanup at termination did not finish within %.0f seconds", limit.fileIOSeconds)
+            return
+        }
+        reset?.finish(defaults)
+    }
+
+    /// 終了の時の片付けを待つ上限(`cleanUpAtTermination`)。
+    nonisolated static let terminationCleanupLimit: Duration = .seconds(10)
+
+    /// 予約された削除 1 回ぶん。読むのはメイン(予約の保存先)、ファイルを消すのは取っ手の上、予約を取り下げるのはメイン。
+    private struct PendingStoreReset: Sendable {
+        let storeURL: URL
+        /// 全削除の予約なら、消す置き場と「置き換える」の退避の記録。ストアだけの予約なら nil。
+        let full: (folders: [DocumentFolder], replaceBackups: DocumentRef)?
+
+        @MainActor
+        init?(defaults: SavedSettings, storeURL: URL?, folders: [DocumentFolder]?, replaceBackups: DocumentRef?) {
+            guard (defaults.value(forKey: QooViewerApp.pendingStoreResetDefaultsKey) as Bool? ?? false) else { return nil }
+            self.storeURL = storeURL ?? QooViewerApp.modelConfiguration.url
+            full = (defaults.value(forKey: QooViewerApp.pendingFullResetDefaultsKey) as Bool? ?? false)
+                ? (folders ?? DocumentFolder.resetTargets, replaceBackups ?? .replaceBackups) : nil
+        }
+
+        nonisolated func removeFiles(_ access: borrowing FileAccess) {
+            RecordStoreFiles.deleteStoreFiles(at: storeURL, using: access)
+            guard let full else { return }
+            // ディスクキャッシュ。ResetDataSettingsViewが予約時にも消しているが、その後の終了までに
+            // 書かれたぶん(ページ寸法の書き戻しなど)を取りこぼさないよう、ここでもう一度消す。
+            //
+            // コレクション表紙の元画像と焼いた札の絵も入れる(ResetDataSettingsView.performResetと
+            // 同じ範囲)。以前はこの経路にだけ入っておらず、終了前に落ちた場合の全削除では残っていた
+            // (元画像は参照を失って隔離されるだけで、30日間ディスクに残る)。
+            for folder in full.folders {
+                folder.removeAll(using: access)
+            }
+            // 「置き換える」の退避の記録(ReplaceBackupJournal)も消す(2026-09-14、ユーザー判断)。記録が消えると、途中で落ちて
+            // 隠しフォルダ(.qooViewer-replace-<UUID>/)に残った元の項目は次の起動で戻されず、知らされもしない。それでも
+            // 「このアプリが保存したすべて」に含める。予約時(ResetDataSettingsView.performReset)には消さない ――
+            // 終了までの間に走る置き換えが記録を必要とするため。AppStores.init でこれを済ませてから ReplaceBackupRecovery が走る。
+            full.replaceBackups.folder.remove(full.replaceBackups.name, using: access)
+        }
+
+        /// 予約を取り下げる(ファイルを消し終えてから ―― 途中で終わったら次の起動でやり直せるように)。
+        @MainActor
+        func finish(_ defaults: SavedSettings) {
+            defaults.remove(forKey: QooViewerApp.pendingStoreResetDefaultsKey)
+            guard full != nil else { return }
+            // 設定の保存先を丸ごと消す(環境設定・割り当て・履歴・ウインドウの位置・
+            // 表示言語のAppleLanguages上書きなど)。フォルダのアクセス権だけは控えて書き戻す(SavedSettings.removeAll)。
+            // 予約のキー自身もドメインごと消えるので、取り下げは要らない。
+            defaults.removeAll(keeping: [FolderAccessStore.defaultsKey])
+        }
     }
 
     /// 環境設定「表示言語」を実際のLocaleに変換したもの。「システムに従う」のときはnilを渡し、
@@ -1045,7 +1102,7 @@ struct QooViewerApp: App {
                                 recentFiles.resolveForOpening(
                                     entry, reportingTo: target, replacesBook: target?.historyOpenReplacesCurrentBook ?? false
                                 ) { [weak target] url, intent in
-                                    SecurityScopedHandoff.begin(url)
+                                    FileSystem.beginAccess(url).handOff()
                                     openRecentAccordingToPreference(url, in: target, intent: intent)
                                 }
                             }
@@ -1890,7 +1947,7 @@ struct QooViewerApp: App {
         // qooMeta の規則の窓(2026-09-21、ファイル名の解析を qooMeta へ置き換えたときに移植)。**当たる処理の段ごとに窓を分ける**
         // (qooMeta と同じ)。メタデータの編集ウインドウのツールバーと、一覧の右クリックから開く。
         Window(String(localized: "File Name Parsing", language: locale), id: FileNameRulesView.windowID) {
-            FileNameRulesView(settings: metadataRulesStore)
+            MetadataRulesLoaded(store: metadataRulesStore) { FileNameRulesView(settings: metadataRulesStore) }
                 .environment(metadataRulesStore)
                 .environment(\.locale, locale)
         }
@@ -1900,7 +1957,7 @@ struct QooViewerApp: App {
         .defaultSize(width: 1240, height: 820)
 
         Window(String(localized: "Series and Volume Extraction", language: locale), id: SeriesRulesView.windowID) {
-            SeriesRulesView(settings: metadataRulesStore)
+            MetadataRulesLoaded(store: metadataRulesStore) { SeriesRulesView(settings: metadataRulesStore) }
                 .environment(metadataRulesStore)
                 .environment(\.locale, locale)
         }
@@ -2122,7 +2179,7 @@ struct QooViewerApp: App {
         let order = preferences.siblingBookOrder
         Task { @MainActor in
             // 決め方は `prepareForNewWindow`(テストはそこを通る。2026-10-04 のレビューの R6-6)。
-            switch await FileIO.perform({ ExternalOpenPreparation.prepareForNewWindow(urls, order: order, locale: locale) }) {
+            switch await FileSystem.run({ access in ExternalOpenPreparation.prepareForNewWindow(urls, order: order, locale: locale, access: access) }) {
             case .open(let request):
                 openInNewWindow(request, asTab: false, tabTarget: nil)
             case .refuse(let message):
@@ -2371,7 +2428,7 @@ struct QooViewerApp: App {
         // ウインドウ自体は従来どおり開く ―― 開かずに黙って何も起きないより、開いた先で
         // 「一度に開ける画像が多すぎる」というエラーが出るほうが、何が起きたのか分かる。
         if !request.exceedsImageSelectionLimit {
-            SecurityScopedHandoff.begin(request.urls)
+            FileSystem.beginAccess(request.urls).handOff()
         }
 
         // 画面に出る前に行き先を当てる(BookWindowOpener.expectNewWindow)。主ウインドウの代わりなら前回終了時のフレーム、
@@ -2688,13 +2745,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isLaunchingToOpenDocuments = true
         // 本を渡されての起動なら SwiftUI が作る主ウインドウを見せないよう、いったん透明にする(hideLaunchWindowWhenShown)。
         hideLaunchWindowWhenShown()
-        // 前回までの起動が残した一時ファイル(入れ子の書庫の展開物)を片付ける。
-        // ディレクトリの走査を伴うので、起動の邪魔をしないようメインスレッドの外で行う
-        // (TemporaryFileStoreの型コメント参照)。
-        // FileIO の上で(CLAUDE.md「ブロックするファイル I/O は FileIO を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-        Task {
-            await FileIO.perform(qos: .utility) { TemporaryFileStore.removeStaleSessionDirectories() }
-        }
+        // 窓口の起動時の準備(メインの外で): 前回までの起動が残した一時の項目(入れ子の書庫の展開物)を片付け、ボリュームの表示名を読み、
+        // 着脱の知らせの購読を始める(パスバー・ウインドウのタイトルは読み終えるまで綴りの名前)。
+        Task { await FileSystem.prepareAtLaunch() }
         UserDefaults.standard.register(defaults: [
             "NSInitialToolTipDelay": 200,
         ])
@@ -2909,13 +2962,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // 開く前に下調べする(DroppedBooks。ウインドウへのドロップと同じ): 開けないものは開かない(読み込みでエラーになり、
             // ホームのウインドウが残っていた)、複数の本は先頭を開いて残りを「次の本・前の本」でたどる。
-            // 下調べはファイルを読むので FileIO の上で(CLAUDE.md「Blocking file I/O goes through FileIO」。2026-10-04 の監査 O-7 の付記)。
+            // 下調べはファイルを読むので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。2026-10-04 の監査 O-7 の付記)。
             // 先の回でシークレットウインドウへ回した本は入れない(O-9。ExternalOpenPreparation.prepare の routed)。
             // 並びをシークレットフォルダの本とそれ以外に分けるのも、パスから URL を作るので同じ上で(splitBySecrecy)。
-            let (prepared, secretSplit) = await FileIO.perform {
-                let prepared = ExternalOpenPreparation.prepare(candidates, order: order, excluding: routed)
+            let (prepared, secretSplit) = await FileSystem.run { access in
+                let prepared = ExternalOpenPreparation.prepare(candidates, order: order, excluding: routed, access: access)
                 return (prepared, prepared.request.flatMap {
-                    ExternalOpenPreparation.splitBySecrecy($0, isSecret: SecretFolderStore.isSecretAppWide)
+                    ExternalOpenPreparation.splitBySecrecy($0, isSecret: SecretFolderStore.isSecretAppWide, access: access)
                 })
             }
             guard !Task.isCancelled, let self else { return }
@@ -3357,17 +3410,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///
     /// 本を開いたまま終了すると、本の解放(deinit)による個別削除は走らない。以前はこれが
     /// 原因で、終了のたびに展開した書庫が`tmp/`に溜まり続けていた(TemporaryFileStoreの
-    /// 型コメント参照)。ここで消すのは自分の起動ぶんだけで、数ファイルの削除なので同期で
-    /// 行ってよい(Task.detachedへ逃がすと、終了のほうが先に進んで走らないことがある)。
+    /// 型コメント参照)。ここで消すのは自分の起動ぶんだけ。メインの外で消し、メインは上限付きで
+    /// 終わりを待つ(QooViewerApp.cleanUpAtTermination)。
     func applicationWillTerminate(_ notification: Notification) {
         // 窓口の実行者に残った書き込みを保存してから終わる(段 8。保存はメインの外で進むので、送ったままでは終了に間に合わないことがある。
         // 段 7 まではメインのコンテキストの自動保存が書いた後のメインの仕事で保存していて、ここで残っている物は無かった)。
         // 終了の時に書く所(インスペクタの書きかけのメタデータ)にも、待つ前に書かせる(`Records.willFinishWritesNotification`)。
         records?.finishWritesBeforeTermination()
-        TemporaryFileStore.removeSessionDirectory()
-        // 環境設定「リセット」の「すべて削除」の予約があれば、ここで実ファイルを消す
-        // (QooViewerApp.pendingStoreResetDefaultsKeyのコメント参照)。
-        QooViewerApp.performPendingStoreResetIfNeeded()
+        // この起動の一時ファイルと、環境設定「リセット」の「すべて削除」の予約があれば実ファイルを消す
+        // (QooViewerApp.pendingStoreResetDefaultsKey・cleanUpAtTermination のコメント参照)。
+        QooViewerApp.cleanUpAtTermination()
     }
 }
 

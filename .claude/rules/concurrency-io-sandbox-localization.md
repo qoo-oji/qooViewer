@@ -9,30 +9,30 @@ paths:
 **Actor isolation gotcha**: this project targets Swift 6.2 with default actor isolation set to `MainActor`,
 so any type/function not explicitly marked is implicitly main-actor-only. Code that must run off the main
 actor (used from `PageLoader`, an actor, or from `BookLoader`'s detached tasks) is explicitly marked
-`nonisolated` — see the top of Services/ArchiveReading.swift. Keep this in mind when adding new
-free functions/types touched from those code paths. **Blocking file I/O goes through `FileIO`, never `Task.detached`**: a hung
-share (SMB 30 s, hard NFS forever) parks cooperative-pool threads until every async task in the app stalls (FileIO's type comment;
+`nonisolated` — see the top of Services/Archives/ArchiveReading.swift. Keep this in mind when adding new
+free functions/types touched from those code paths. **Blocking file I/O goes through `FileSystem.run`, never `Task.detached`, and not on main** (Q41, 2026-12-17: even local volumes and the app container; the only exceptions are the steps that open the store at launch, wrapped in `FileSystem.onCurrentThread`): a hung
+share (SMB 30 s, hard NFS forever) parks cooperative-pool threads until every async task in the app stalls (FileSystem's type comment;
 the side panel listing, next/previous book and the book-contents root moved over 2026-09-27; `BookLoader.load`'s scan, the sibling list,
 the viewer's TOC/metadata/ComicInfo imports, collection existence checks, drop classification, auto-folder scans and FSEvents stream
-creation on 2026-10-06 — inside FileIO `Task.isCancelled` is always false, so check `Cancellation.isRequestedInCurrentScope` /
+creation on 2026-10-06 — inside FileSystem `Task.isCancelled` is always false, so check `Cancellation.isRequestedInCurrentScope` /
 `BookLoader.checkLoadCancellation()`) — **and never runs synchronously on
 the main actor either** (decision 18 of the 2026-10-04 audit: e.g. `FolderAccessStore` matches grants by the path recorded in the
 bookmark data and resolves only the one just added, instead of resolving every grant on main). **Saved-data rows get their
-identifier, fingerprint and bookmark from `MangaBook.sourceFacts`** (`BookSourceFacts`, gathered on `FileIO` when a book is opened or
+identifier, fingerprint and bookmark from `MangaBook.sourceFacts`** (`BookSourceFacts`, gathered on `FileSystem` when a book is opened or
 loaded for editing/import, 2026-10-11) — code that rebuilds a `MangaBook` must carry `sourceFacts` (the viewer's `prepareBook` once
 dropped it and every layout/bookmark write queried the file on main), and book-less writes (cover choices, metadata) take
-`BookRowAnchors` built on `FileIO` (`anchors:`), never a URL to stat on main; the Debug build logs a fault when a write falls back to
+`BookRowAnchors` built on `FileSystem` (`anchors:`), never a URL to stat on main; the Debug build logs a fault when a write falls back to
 querying the file (docs/06「行に添える手がかりはメインの外で」).
 
 **Sandboxing**: the app is (or is meant to be) sandboxed with user-selected read/write file access.
 Directly opening a single archive/PDF file only grants access to that file, not sibling files in the same
 folder — features like "open file in same folder" / "previous/next book" need the user to separately grant
 folder access (`FolderAccessStore`, security-scoped bookmarks). Keep this constraint in mind for any
-feature that reads files the user didn't explicitly pick. **Resolve bookmarks only through `BookmarkResolution`**
+feature that reads files the user didn't explicitly pick. **Resolve bookmarks only through the window's `FileAccess.resolveBookmark`** (`BookmarkPurpose`; `BookmarkResolution` until 2026-12-17)
 (2026-09-24): the default `.background` adds `.withoutMounting` + `.withoutUI`, because a plain `.withSecurityScope`
 resolution mounts the volume — a powered-off NAS then shows macOS's "problem connecting to the server" dialog 30 s later,
 and ejected disk images get re-attached. Only explicit open actions pass `.userOpen`. An unmounted volume fails with the
-same `NSFileNoSuchFileError` as a deleted file, so never read "missing" from a failed resolution alone — check `MountTable`
+same `NSFileNoSuchFileError` as a deleted file, so never read "missing" from a failed resolution alone — check the volume table (`FileSystem.volumes()`)
 (docs/10「裏の解決は繋がっていないボリュームへ繋ぎに行かない」).
 
 **Localization**: `Resources/Localizable.xcstrings` is a String Catalog (English base + Japanese). The

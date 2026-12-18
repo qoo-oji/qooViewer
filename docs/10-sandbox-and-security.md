@@ -29,7 +29,7 @@ appcast と更新の書庫だけ。→ [自動アップデート](#自動アッ�
 
 2026-12-13 から、項目(本・フォルダ・画像)のブックマークは**項目ごとに 1 つの記録**(`ItemRecord`、窓口 `ItemRecords`)に置き、
 機能は記録に札を付けて使います(同じ項目の手がかりを機能ごとに写しで持たない ―― [06](06-persistence.md))。記録のブックマークは
-どれもセキュリティスコープ付きです(`BookmarkResolution` が `.withSecurityScope` で解くので、スコープの無いものを混ぜない)。
+どれもセキュリティスコープ付きです(`FileAccess.resolveBookmark` が `.withSecurityScope` で解くので、スコープの無いものを混ぜない)。
 記録へ置くブックマークとファイル番号を作るのは `BookRowAnchors.probe` / `probeRequiringBookmark`(作れなければ投げる)の 1 か所だけで、
 置き場所が在るか・どこへ移ったかの判定は `ItemStatus.judge` です(機能ごとにブックマークを作ったり解いたりしない)。権限の
 `FolderAccessStore` とエイリアスファイルは別です。
@@ -78,7 +78,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
 - `FolderAccessStore.accessedURLsByPath`: `reload()` のたびに差分だけ開閉。追加した直後の
   フォルダも同じ経路で開く(呼び出し側で開かない)。
   起動時とボリュームの取り付け・取り外しでは `reloadInBackground`(2026-09-27、表示の切り替えの監査の 11): 開いているものは
-  そのまま使い、ローカルのブックマークはその場で解決し、**ネットワークボリュームの上のものだけ**を 1 件ずつ `FileIO` で解決して、
+  そのまま使い、ローカルのブックマークはその場で解決し、**ネットワークボリュームの上のものだけ**を 1 件ずつ `FileSystem` で解決して、
   済んだものから開いて一覧へ足す(`accessGained` を送る ―― 自動登録フォルダの走査とスマートライブラリの集め直しがやり直す)。
   以前は起動時にすべてをメインで解決し、応答しない共有の許可が 1 つあると最初のウインドウが出る前に約 30 秒止まった。
   解決が済むまでそのフォルダは「許可なし」(先に「ある」と答えると、スコープを開く前の `fileExists` の失敗を「消えた」と
@@ -87,7 +87,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
 - `BookLayoutEditorViewModel.securityScopedURL` / `BookExportViewModel.securityScopedURLs`:
   ウインドウが生きている間はサムネイルのために開いたままにし、`deinit` で閉じる。
   同じ本を何度読み込んでも開くのは1回だけ(Set)。
-- `SecurityScopedHandoff`: 履歴・コレクション・ブックマーク一覧から**別のウインドウ/タブ**へ
+- `AccessScope.handOff`(以前の `SecurityScopedHandoff`): 履歴・コレクション・ブックマーク一覧から**別のウインドウ/タブ**へ
   URL を渡すとき、受け取った側の `AppState.open(url:)` が走るのは次以降のランループなので、
   渡す直前に開き、10 秒以内に受け取り側が引き取る(引き取ったら渡し側が閉じる)。
 - 存在確認だけの一時的な open/close(`fileExists(bookmark:)`)は、その場で対にする。
@@ -115,14 +115,14 @@ NAS の電源が落ちていると約 30 秒後に macOS の「サーバ“…�
 ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetAuthAgent が起動したのを確かめた。取り出した
 ディスクイメージも既定の解決で**勝手に付け直される**(実測)。
 
-解決はすべて `BookmarkResolution` を通す。裏で自動に行う解決(在りかの確かめ・移動の検出・カバーの抽出・書き出し・
+解決はすべて窓口の `FileAccess.resolveBookmark`(`BookmarkPurpose`。以前の `BookmarkResolution`)を通す。裏で自動に行う解決(在りかの確かめ・移動の検出・カバーの抽出・書き出し・
 取り込み・起動時の復元・パネルの最初の場所)は `.background` = `.withoutMounting` + `.withoutUI`、利用者が本を**開く**
 操作(コレクション・ブックマーク一覧から開く、Finder に表示…)だけ `.userOpen` で従来どおり繋ぎに行く。
 引数の既定は `.background`(新しい呼び出しが既定のままでも、ダイアログを出す側には倒れない)。
 
 繋がっていないボリュームの上の本は、`.withoutMounting` で**約 10ms で `NSFileNoSuchFileError`(4)** ―― 実体が無いときと
 同じコードで失敗する(実測 2026-09-24)。したがって「無い」と言い切る所は、ボリュームが付いているかを**マウントの一覧で**
-別に確かめる(`ItemStatus.judge` の「ボリュームが繋がっていない」の段 ―― `MountTable.isOnAnUnmountedVolume` と記録したボリュームの UUID。2026-12-13 までは `BookLocationResolver.isVolumeAvailable`。`BookExistenceProbe` は以前、
+別に確かめる(`ItemStatus.judge` の「ボリュームが繋がっていない」の段 ―― `VolumeTable.isOnDisconnectedVolume` と記録したボリュームの UUID。2026-12-13 までは `BookLocationResolver.isVolumeAvailable`。`BookExistenceProbe` は以前、
 許可済みの共有の上の本を NAS が落ちている間「実体の無い本」に数えていた)。
 
 ### 存在確認の判定順(LibraryCleanupViewModel.evaluate)
@@ -403,7 +403,7 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
 ### ページの読み方(スレッドとメモリ)
 
 - ページは部品の **async の口**で待ちます(`StackNestReferenceReader.pageData`)。最初の案は `ArchiveReading` の同期の口を
-  `FileIO` のスレッドで待っていて、ページ一覧のセル・先読み・寸法の下調べが頼んだ数だけスレッドが塞がり(1 本最長 25 秒×最大 3 回)、
+  `FileSystem` のスレッドで待っていて、ページ一覧のセル・先読み・寸法の下調べが頼んだ数だけスレッドが塞がり(1 本最長 25 秒×最大 3 回)、
   StackNest が応答しないと数ウインドウでプロセスのスレッドの上限(512)に届いて、ほかの本・ファイルブラウザの読み書きまで止まりえました。
 - 要求の同時数は接続先(StackNest の 127.0.0.1 のポート)ごとの門 **`StackNestRequestGate`** が絞ります(同じ StackNest の本どうしで共有。
   本ごとに持つと 2 冊で接続数を超え、サービスの URLSession の中で待つ): 合わせて 6(接続先 1 つの同時の接続数と同じ。サービスは門を通らない

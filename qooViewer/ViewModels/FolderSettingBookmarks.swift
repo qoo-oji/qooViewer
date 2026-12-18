@@ -9,7 +9,7 @@ import Foundation
 ///
 /// - 控えを作るのは、設定を足した直後とアプリから離れるとき(`sync`)。ファイル選択のパネルで選んだ場所は、その起動の間は読めるので、
 ///   その間にブックマークを作れる。読めない場所(以前の版で足した、権限の無いフォルダ)は作れず、今までどおりパスだけになる。
-/// - 解決は画面の外で、繋がっていないボリュームとネットワークのボリュームのものはしない(秒単位で止まる。MountTable だけで判定)。
+/// - 解決は画面の外で、繋がっていないボリュームとネットワークのボリュームのものはしない(秒単位で止まる。VolumeTable だけで判定)。
 ///   ゴミ箱の中へ移ったものは「動いた」にしない(ItemStatus.isInTrash)。
 ///
 /// ■ 置き場所(2026-12-13、窓口 C の C-1)
@@ -53,14 +53,14 @@ final class FolderSettingBookmarks {
         let wanted = paths()
         let known = records.anchorsNow(for: Array(wanted))
         let missing = wanted.filter { known[$0]?.bookmarkData == nil }
-        // ブックマークの作成・解決はボリュームに触るので FileIO の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-        let created = await FileIO.perform(qos: .utility) { () -> [String: Data] in
-            let mounts = MountTable.current()
+        // ブックマークの作成・解決はボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
+        let created = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> [String: Data] in
+            let mounts = FileSystem.volumes()
             var created: [String: Data] = [:]
             for path in missing where Self.isReachable(path, mounts: mounts) {
                 let url = URL(fileURLWithPath: path, isDirectory: true)
                 // 記録の共通の手順で作る(`BookRowAnchors.probe`)。
-                if let data = BookRowAnchors.probe(url).bookmarkData { created[path] = data }
+                if let data = BookRowAnchors.probe(url, access: access).bookmarkData { created[path] = data }
             }
             return created
         }
@@ -75,16 +75,16 @@ final class FolderSettingBookmarks {
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。
     func movedFolders() async -> [FileSystemChange.Relocation] {
         let snapshot = records.anchorsNow(for: Array(paths())).compactMapValues(\.bookmarkData)
-        return await FileIO.perform(qos: .utility) {
+        return await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return snapshot.keys.sorted().compactMap { path -> FileSystemChange.Relocation? in
                 guard Self.isReachable(path, mounts: volumes.mounts), let data = snapshot[path] else { return nil }
                 // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中へ移ったものは「動いた」にしない。
-                guard let url = ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes).presentURL,
+                guard let url = ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access).presentURL,
                       PlaceKey(url) != PlaceKey(path: path)
                 else { return nil }
                 return .init(from: URL(fileURLWithPath: path, isDirectory: true),
-                             to: URL(fileURLWithPath: MountTable.normalized(url.path), isDirectory: true))
+                             to: URL(fileURLWithPath: PlaceKey.trimmingTrailingSlashes(url.path), isDirectory: true))
             }
         }
     }
@@ -95,14 +95,14 @@ final class FolderSettingBookmarks {
         guard !change.relocations.isEmpty else { return }
         var moves: [String: String] = [:]
         for path in paths() {
-            if let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path { moves[path] = moved }
+            if let moved = change.relocatedPath(for: path).map(PlaceKey.trimmingTrailingSlashes), moved != path { moves[path] = moved }
         }
         guard !moves.isEmpty else { return }
         records.rekey(moves)
     }
 
-    nonisolated private static func isReachable(_ path: String, mounts: MountTable) -> Bool {
-        let url = URL(fileURLWithPath: path)
-        return !mounts.isOnAnUnmountedVolume(url) && !mounts.isRemote(url)
+    nonisolated private static func isReachable(_ path: String, mounts: VolumeTable) -> Bool {
+        let url = FileSystem.fileURL(path: path, isFolder: true)  // 設定はフォルダ(ボリュームを見るだけ)
+        return !mounts.isOnDisconnectedVolume(url) && !mounts.traits(of: url).mayStall
     }
 }

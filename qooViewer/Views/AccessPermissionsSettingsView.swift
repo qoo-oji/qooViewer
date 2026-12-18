@@ -101,7 +101,7 @@ struct AccessPermissionsSettingsView: View {
             // ここでstartAccessingSecurityScopedResource()を呼ぶ必要は無い(対になるstopが無く、
             // 呼ぶたびにカーネルリソースを漏らしていた)。アクセスの開閉はFolderAccessStoreが
             // 一手に管理する(FolderAccessStore.accessedURLsByPathのコメント参照)。
-            folderAccess.add(url: url)
+            Task { await folderAccess.add(url: url) }
         }
     }
 }

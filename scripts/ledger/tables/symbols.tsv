@@ -460,7 +460,7 @@ s:So4statV7st_modes6UInt16Vvg	FS	attr	?|stat|st_mode	なし
 s:So4statV12st_mtimespecSo8timespecVvg	FS	attr	?|stat|st_mtimespec	なし
 s:So4statV7st_sizes5Int64Vvg	FS	attr	?|stat|st_size	なし
 s:So4statV6st_uids6UInt32Vvg	FS	attr	?|stat|st_uid	なし
-s:So4statVABycfc	FS	attr	?|stat|init()	なし
+s:So4statVABycfc	NONE	none	?|stat|init()	なし
 s:So6statfsV8f_bavails6UInt64Vvg	VOL	query	?|statfs|f_bavail	なし
 s:So6statfsV7f_bsizes6UInt32Vvg	VOL	query	?|statfs|f_bsize	なし
 s:So6statfsV7f_flagss6UInt32Vvg	VOL	query	?|statfs|f_flags	なし
@@ -2042,7 +2042,7 @@ c:@F@CGContextFillRect	NONE	decode	CoreGraphics|(top)|fill(_:)	なし
 c:@F@CGPDFPageGetBoxRect	NONE	decode	CoreGraphics|(top)|getBoxRect(_:)	なし
 c:@F@CGImageGetHeight	NONE	decode	CoreGraphics|(top)|height	なし
 c:@F@CGPDFDocumentCreateWithURL	FS	read	CoreGraphics|(top)|init(_:)	なし
-c:@F@CGPDFDocumentCreateWithProvider	FS	read	CoreGraphics|(top)|init(_:)	なし
+c:@F@CGPDFDocumentCreateWithProvider	NONE	decode	CoreGraphics|(top)|init(_:)	なし
 c:@F@CGPDFContextCreateWithURL	FS	write	CoreGraphics|(top)|init(_:mediaBox:_:)	なし
 c:@F@CGDataProviderCreateWithCFData	NONE	decode	CoreGraphics|(top)|init(data:)	なし
 c:@F@__CGBitmapContextCreate	NONE	decode	CoreGraphics|(top)|init(data:width:height:bitsPerComponent:bytesPerRow:space:bitmapInfo:)	なし
@@ -2297,9 +2297,9 @@ c:@F@getxattr	FS	xattr	Darwin|(top)|getxattr(_:_:_:_:_:_:)	なし
 s:6Darwin5log10yS2dF	NONE	none	Darwin|(top)|log10(_:)	なし
 c:@F@mach_timebase_info	EXEC	exec	Darwin|(top)|mach_timebase_info(_:)	なし
 c:@T@mach_timebase_info_data_t	EXEC	exec	Darwin|(top)|mach_timebase_info_data_t	なし
-c:@F@mmap	FS	read	Darwin|(top)|mmap(_:_:_:_:_:_:)	なし
+c:@F@mmap	NONE	none	Darwin|(top)|mmap(_:_:_:_:_:_:)	なし
 s:6Darwin4modfyx_xtxSFRzlF	NONE	none	Darwin|(top)|modf(_:)	なし
-c:@F@munmap	FS	read	Darwin|(top)|munmap(_:_:)	なし
+c:@F@munmap	NONE	none	Darwin|(top)|munmap(_:_:)	なし
 s:6Darwin5noErrs5Int32Vvp	NONE	none	Darwin|(top)|noErr	なし
 s:6Darwin4openys5Int32VSPys4Int8VG_ADtF	FS	handle	Darwin|(top)|open(_:_:)	なし
 s:6Darwin4openys5Int32VSPys4Int8VG_ADs6UInt16VtF	FS	handle	Darwin|(top)|open(_:_:_:)	なし
@@ -2869,9 +2869,9 @@ c:objc(cs)NSISO8601DateFormatter(im)setFormatOptions:	NONE	none	Foundation|NSISO
 c:objc(cs)NSISO8601DateFormatter(im)setTimeZone:	NONE	none	Foundation|NSISO8601DateFormatter|=timeZone	なし
 c:objc(cs)NSISO8601DateFormatter(im)stringFromDate:	NONE	none	Foundation|NSISO8601DateFormatter|string(from:)	なし
 c:objc(cs)NSISO8601DateFormatter(py)timeZone	NONE	none	Foundation|NSISO8601DateFormatter|timeZone	なし
-c:objc(cs)NSInputStream(im)hasBytesAvailable	FS	read	Foundation|NSInputStream|hasBytesAvailable	なし
-c:objc(cs)NSInputStream(py)hasBytesAvailable	FS	read	Foundation|NSInputStream|hasBytesAvailable	なし
-c:objc(cs)NSInputStream(im)read:maxLength:	FS	read	Foundation|NSInputStream|read(_:maxLength:)	なし
+c:objc(cs)NSInputStream(im)hasBytesAvailable	IPC	query	Foundation|NSInputStream|hasBytesAvailable	なし
+c:objc(cs)NSInputStream(py)hasBytesAvailable	IPC	query	Foundation|NSInputStream|hasBytesAvailable	なし
+c:objc(cs)NSInputStream(im)read:maxLength:	IPC	query	Foundation|NSInputStream|read(_:maxLength:)	なし
 c:objc(cs)NSItemProvider	PB	read	Foundation|NSItemProvider|NSItemProvider	なし
 c:objc(cs)NSItemProvider(im)init	PB	read	Foundation|NSItemProvider|init()	なし
 c:objc(cs)NSItemProvider(im)initWithObject:	PB	read	Foundation|NSItemProvider|init(object:)	なし

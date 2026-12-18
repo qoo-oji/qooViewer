@@ -53,6 +53,21 @@ struct FileBrowserStateTests {
         #expect(FileBrowserState.id(of: fixture.state.currentFolder) == fixture.id(fixture.root))
     }
 
+    @Test("見えているフォルダは、ボリュームの種類を問わず移った同じ周回で見張りの対象になる(作るのは待たない。計画 fs-commonization の表 2 の 13)")
+    func watchOnNetworkVolumeDoesNotBlock() async throws {
+        // 以前はネットワーク上のフォルダを見張らなかった。今は種類を見ずに見張りの対象にし、ストリームを作るのは窓口が
+        // メインの外で待たずに行う(応答しない共有で 30 秒止まってもメインは待たない)。テストは本物の共有を使えないので、
+        // 「移った同じ周回で(await の前に)対象が決まる」ことを見る ―― 種類で分ける分岐はもう無い。
+        let fixture = try Fixture("fb-watch-any-volume")
+        fixture.state.activate(showing: fixture.root)
+        #expect(fixture.state.watchedFolderIDs.contains(PlaceKey(fixture.root)))
+        fixture.state.navigate(to: fixture.aFolder)
+        #expect(fixture.state.watchedFolderIDs.contains(PlaceKey(fixture.aFolder)))
+        fixture.state.deactivate()
+        #expect(fixture.state.watchedFolderIDs.isEmpty)
+        await fixture.state.settle()
+    }
+
     @Test("読み終えるたびに、ツリーへ出るフォルダだけの一覧を(中身が同じでも番号を進めて)出し、別の場所へ移ったら下ろす")
     func loadedFolderListingIsPublishedForTheTree() async throws {
         // 2026-10-10、ユーザー報告「サブフォルダを右と同じ順に並べる ON + 変更日順で左右の並びがずれる」。ツリーはこの値で揃える。
@@ -154,7 +169,7 @@ struct FileBrowserStateTests {
         let access = FolderAccessStore(defaults: fixture.suite.defaults)
         fixture.state.folderAccess = access
         let revision = fixture.state.folderAccessRevision
-        #expect(access.add(url: fixture.bFolder))
+        #expect(await access.add(url: fixture.bFolder))
         #expect(fixture.state.folderAccessRevision != revision)
         await fixture.state.settle()
         #expect(fixture.state.loadError == nil)
@@ -609,10 +624,10 @@ struct FileBrowserStateTests {
     func structuralGrandchildChangesAndOverflowsReload() {
         // 2026-09-19 の監査の L1・L4。
         let spellings: Set<PlaceKey> = [PlaceKey(path: "/v/shelf")]
-        func reloads(_ event: FolderChangeWatcher.Event) -> Bool {
+        func reloads(_ event: FolderEvent) -> Bool {
             FileBrowserState.eventsRequireReload([event], ofFolderSpelledAs: spellings)
         }
-        typealias Event = FolderChangeWatcher.Event
+        typealias Event = FolderEvent
         #expect(reloads(Event(path: "/v/shelf/sub/new.zip", mustScanSubdirectories: false, isStructuralChange: true)))
         #expect(!reloads(Event(path: "/v/shelf/sub/growing.zip", mustScanSubdirectories: false)), "書き換えだけで読み直した")
         #expect(!reloads(Event(path: "/v/shelf/sub/deep/new.zip", mustScanSubdirectories: false, isStructuralChange: true)))
@@ -864,11 +879,11 @@ struct FileBrowserStateTests {
         try FileManager.default.createSymbolicLink(
             at: fixture.root.appendingPathComponent("to-a"), withDestinationURL: fixture.aFolder
         )
-        // 作業フォルダをネットワーク越しに見立てる(マウント表は文字列の比較だけ)。マウント先は `MountTable` が比べる形
+        // 作業フォルダをネットワーク越しに見立てる(マウント表は文字列の比較だけ)。マウント先は `VolumeTable` が比べる形
         // (`standardizedFileURL`: 実在するパスの先頭の /private を外す。CI の一時フォルダは /private/var/… ―― docs/13)で書く。
         let remoteRoot = fixture.root.standardizedFileURL.path
         state.linkTargetMountTable = {
-            MountTable(entries: [
+            VolumeTable(mounts: [
                 .init(mountPoint: "/", mountedFrom: "/dev/disk1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
                 .init(mountPoint: remoteRoot, mountedFrom: "//server/share", fileSystemType: "smbfs", isLocal: false, isHiddenFromBrowsing: false),
             ])
@@ -882,7 +897,7 @@ struct FileBrowserStateTests {
         #expect(state.effective(link) == link)
 
         // ローカルなら解ける。
-        state.linkTargetMountTable = { MountTable(entries: [
+        state.linkTargetMountTable = { VolumeTable(mounts: [
             .init(mountPoint: "/", mountedFrom: "/dev/disk1", fileSystemType: "apfs", isLocal: true, isHiddenFromBrowsing: false),
         ]) }
         state.reload()

@@ -32,8 +32,8 @@ nonisolated final class TemporaryDirectory {
     deinit {
         // ロックのテスト(uchg)が途中で落ちても片付くよう、先にロックを外す(ロックされた項目があると removeItem が途中で止まる)。
         if let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil) {
-            for case let child as URL in enumerator where FileOperationService.isLocked(child) {
-                FileOperationService.setLocked(child, false)
+            for case let child as URL in enumerator where FileItems.isLocked(child) {
+                FileItems.setLocked(child, false)
             }
         }
         try? FileManager.default.removeItem(at: url)

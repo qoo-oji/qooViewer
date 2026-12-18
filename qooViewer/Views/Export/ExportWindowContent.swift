@@ -589,11 +589,11 @@ struct ExportWindowContent<Options: View>: View {
     }
 
     private func startExport(to destination: URL, isSecurityScoped: Bool, locale: Locale) {
-        let didAccess = isSecurityScoped && destination.startAccessingSecurityScopedResource()
+        let scope = isSecurityScoped ? FileSystem.beginAccess(destination) : nil
         let viewModel = viewModel
 
         Task {
-            defer { if didAccess { destination.stopAccessingSecurityScopedResource() } }
+            defer { scope?.end() }
             // 空き容量の確かめはメインの外で(BookExportViewModel.hasSufficientDiskSpace。2026-10-04 の監査 TW-21 ―― 以前はメインで
             // 元の本を走査し、その間ウインドウが固まった)。確かめている間に閉じられたら書き出さない(exportAfterCheckingDiskSpace。
             // 2026-10-04 のレビューの R8a-2)。
@@ -1063,7 +1063,7 @@ private struct CoverPickerPreviewPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
 
-            let caption = selected.map { $0.page.location(inBookAt: book?.sourceURL ?? URL(fileURLWithPath: bookID)).fullPath }
+            let caption = selected.map { $0.page.location(inBookAt: book?.sourceURL ?? URL(filePath: bookID)).fullPath }
                 ?? controller.coverDisplayName(forBookID: bookID)
             Text(verbatim: caption)
                 .font(.caption)

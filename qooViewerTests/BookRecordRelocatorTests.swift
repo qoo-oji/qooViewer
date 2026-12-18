@@ -174,8 +174,8 @@ struct BookRecordRelocatorTests {
         _ = try register(book, in: library)
         let before = try #require(FileNodeIdentifier.current(for: book))
 
-        let service = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
-        let outcome = try await service.move([book], to: volume.url)
+        let service = FileItems(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
+        let outcome = try await service.transfer([book], to: volume.url, .move)
         let moved = try #require(outcome.receipts.first).destination
         await makeRelocator(library).apply(FileSystemChange(relocations: [.init(from: book, to: moved)])).value
 

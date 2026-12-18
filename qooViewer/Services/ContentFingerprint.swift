@@ -36,25 +36,20 @@ enum ContentFingerprint {
     ///
     /// 更新日時・大きさは、本を開いたときにメインの外で求めたもの(`MangaBook.sourceFacts`)を使う(2026-10-11 の規約監査 ――
     /// 以前は本を開くたびにここでメインで stat し、ネットワークボリュームでは最初の見開きを読む前に往復を待った)。
-    /// 事実を持たない本(テストが直接組んだ本)だけ、その場で問い合わせる。
-    static func current(for book: MangaBook) -> Snapshot {
-        if let facts = book.sourceFacts {
-            return Snapshot(
-                pageCount: book.pages.count,
-                modificationDate: facts.modificationDate,
-                fileSize: facts.fileSize,
-                isDirectory: facts.isDirectory
-            )
+    /// 事実を持たない本(テストが直接組んだ本・事実を落とした不具合)では作らない(nil)。2026-12-17 まではその場でメインで問い合わせて
+    /// いた(計画 fs-commonization の表 2 の 2、依頼者の決定 ―― 表 2 の 16・19 と同じ形)。nil は「比べようがない」で、記録しない・
+    /// 照合は差し替えなし(指紋の仕組みを入れる前の行と同じ扱い。日時の無い指紋を記録すると、次に事実を持って開いたときに「日時が
+    /// 違う」と誤って差し替えと判定する)。
+    static func current(for book: MangaBook) -> Snapshot? {
+        guard let facts = book.sourceFacts else {
+            BookSourceFacts.noteMissingFacts(book, "ContentFingerprint.current")
+            return nil
         }
-        BookSourceFacts.noteMissingFacts(book, "ContentFingerprint.current")
-        let sourceResourceValues = try? book.sourceURL.resourceValues(
-            forKeys: [.contentModificationDateKey, .fileSizeKey, .isDirectoryKey]
-        )
         return Snapshot(
             pageCount: book.pages.count,
-            modificationDate: sourceResourceValues?.contentModificationDate,
-            fileSize: sourceResourceValues?.fileSize.map(Int64.init),
-            isDirectory: sourceResourceValues?.isDirectory ?? false
+            modificationDate: facts.modificationDate,
+            fileSize: facts.fileSize,
+            isDirectory: facts.isDirectory
         )
     }
 
@@ -63,8 +58,8 @@ enum ContentFingerprint {
     /// - recordedがnil、またはrecorded.pageCountがnil(指紋の仕組みを導入する前に保存された
     ///   古いデータで、そもそも比較のしようがない)の場合は、「差し替えなし」として扱う
     ///   (既存のBookReadingStateの挙動をそのまま踏襲)。
-    static func looksReplaced(recorded: Recorded?, current: Snapshot) -> Bool {
-        guard let recorded, let recordedPageCount = recorded.pageCount else { return false }
+    static func looksReplaced(recorded: Recorded?, current: Snapshot?) -> Bool {
+        guard let recorded, let recordedPageCount = recorded.pageCount, let current else { return false }
         if recordedPageCount != current.pageCount { return true }
         // フォルダの本は更新日時(とサイズ。フォルダでは取れない)を比べない(Snapshot.isDirectory のコメント)。
         if current.isDirectory { return false }

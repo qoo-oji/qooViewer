@@ -231,15 +231,19 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 
 | suite | 見るもの |
 | --- | --- |
-| `SecurityScopedHandoffTests` | 別のウインドウ / タブへ渡すあいだだけ開けておくスコープの**収支** ―― 開けた URL だけを 1 本の Task がまとめて閉じること(URL の数だけ Task を作らないこと)、開けなかった URL には手を出さないこと、渡す URL が無ければ Task を作らないこと、猶予がウインドウの出現待ちよりずっと長いこと |
+| `AccessTests`(以前の `SecurityScopedHandoffTests`) | 別のウインドウ / タブへ渡すあいだだけ開けておくスコープの**収支** ―― 開けた URL だけを 1 本の Task がまとめて閉じること(URL の数だけ Task を作らないこと)、開けなかった URL には手を出さないこと、渡す URL が無ければ Task を作らないこと、猶予がウインドウの出現待ちよりずっと長いこと |
 | `ExportFormatViewModelTests` | 3 つの書き出し ViewModel の**形式ごとの差分** ―― どの Exporter が呼ばれるか(拡張子とその形式として開き直せること)、オプションが出力まで届くこと(除外ページ・CBZ の Volume・言語)、巻数の書き方の違い(CBZ は生のまま / EPUB・PDF は数値のときだけ)、カバーの上書きが PDF には渡らないこと、開いた直後のオプションが環境設定の既定から始まること |
 
-ファイル操作(改善要望7 段階 2、2026-09-13 追加。`Services/FileOperations/` と `ViewModels/FileCommands/`):
+ファイル操作(改善要望7 段階 2、2026-09-13 追加。2026-12-18 からはファイルシステムの窓口 `Services/FileSystem/`・利用者の項目の操作 `Services/FileItems/`・書庫 `Services/Archives/` と `ViewModels/FileCommands/`):
 
 | suite | 見るもの |
 | --- | --- |
-| `FileIOTests` | ブロッキング I/O の窓口 ―― **協調スレッドプールをコア数ぶん塞いでも走り出すこと**(測定はプールの外で)、期限で待つのをやめること(本体は止めない)、タスクの取り消しと中止ボタンの旗が借りたスレッドの上で見えること |
-| `MountTableTests` | マウント表の最長一致(まだ無いパスも `/` へ後退しない)、外れたボリュームの判定、接頭辞が同じだけの隣を配下とみなさないこと |
+| `FileSystemRunTests` | ブロッキング I/O の窓口 ―― **協調スレッドプールをコア数ぶん塞いでも走り出すこと**(測定はプールの外で)、期限で待つのをやめること(本体は止めない)、タスクの取り消しと中止ボタンの旗が借りたスレッドの上で見えること |
+| `ReadSideTests` / `WriteSideTests` / `ItemChangesTests` / `WatchTests` / `WorkFolderTests`(2026-12-17〜18) | 窓口の口そのもの ―― 読む側(リンク・エイリアス・拡張属性・空き容量・失敗の意味)、書く側(書く・作る・移す・写す・消す・一時の場所)、利用者の項目と書庫の部品が使う口(置き換え方・消す範囲・ロック・写す間の変化・書き上げの確かめ)、見張り(FSEvents・1 項目の書き込み)、作業フォルダ(外へ出る名前を断る・空のときだけ外す) |
+| `FileItemsFailurePathTests` / `FileOperationErrorTextTests` / `ZipWriterTests`(2026-12-18) | 失敗と巻き戻しの道筋(展開の配置・圧縮・エイリアスの名前の取り直し・バイト数)、失敗の文がすべて対象を名指すこと、zip の書き手(順・圧縮・現地時刻・格納のバイト列が既定の大きさと同じこと) |
+| `DisposableVolumeTrashTests` / `VolumeUnmountTests`(2026-12-18) | 使い捨てボリュームの中だけで、本物のゴミ箱へ送って戻す・「置き換える」の元をゴミ箱へ・ゴミ箱が別のボリュームのときの戻し方、アンマウント専用のボリュームを窓口から外す(使用中なら断る) |
+| `LaunchAndTerminationFileWorkTests` | 起動の読み込み(規則・下書き・corpus.json)はメインで読まず読み終えてから揃うこと、終了の片付けはメインの外で上限まで待つこと |
+| `VolumeTests`(以前の `MountTableTests`) | マウント表の最長一致(まだ無いパスも `/` へ後退しない)、外れたボリュームの判定、接頭辞が同じだけの隣を配下とみなさないこと |
 | `FileNameValidationTests` | 断る名前(`/`・`.`・`..`・NUL・NFD 後 255 単位)と断らない名前、Finder と同じ `name 2.ext`(既存の数字を解釈しない・大小文字と正規化を畳む)、新規フォルダの名前が表示言語に従うこと |
 | `FileOperationServiceTests` / `MoveVerificationTests` | 起動ボリュームの上で ―― 同一ボリュームの移動が i ノードを変えない、クローン、EXCL と縮退経路が上書きしない、自分の中へ運ばない、パス長、衝突 4 方針と「以降すべてに適用」、部分失敗の受領書、実コピーの進捗、**置き換えの最中に中止すると元が戻る**、ゴミ箱と戻す(擬似ゴミ箱)、完全削除、元が運ぶ間に変わったかの規則 |
 | `FileOperationVolumeTests` | 使い捨てボリュームの上で ―― 別ボリュームへの移動(ファイル・フォルダ)、**exFAT の `RENAME_EXCL` が ENOTSUP を返すこと**と縮退経路、クローンできない形式のコピー、FAT32 の 4GB 上限、空き容量の事前検査、作ったばかりのボリュームにもゴミ箱があること |
@@ -260,13 +264,16 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 `hdiutil` は止められます(2026-09-13 実測: `hdiutil create` が「装置が構成されていません」、カーネルの
 ログに `deny(1) mach-lookup com.apple.system.hdiejectd.xpc`)。一方、外で付けたボリュームへはテストから
 読み書きできます。そこで**スキーム qooViewer の Test の Pre-action / Post-action** が
-`scripts/test/test-volumes.sh attach` / `detach` を呼び、`/Volumes/qooViewerTest-{apfs,exfat,fat32,tiny}` を
+`scripts/test/test-volumes.sh attach` / `detach` を呼び、`/Volumes/qooViewerTest-{apfs,exfat,fat32,tiny,unmount}` を
 `-nobrowse` で付け外しします(イメージは `$TMPDIR/qooViewerTestVolumes/`。前の実行が落ちて残ったものは
 attach の最初に外します)。テストは `qooViewerTests/Support/DisposableVolume.swift` でその上に UUID 付きの
 作業フォルダを作り、**ボリュームが無ければ失敗します**(黙って飛ばさない)。スキームを通さずに
 テストを走らせたときは、先に `scripts/test/test-volumes.sh attach` を手で呼んでください。CI の Debug ジョブは
 `test-without-building` の前後でも同じスクリプトを呼びます。ゴミ箱は本物に触れず、
-`FileOperationEnvironment.pseudoTrash(at:)` で一時フォルダを代わりにします。
+`FileOperationEnvironment.pseudoTrash(at:)` で一時フォルダを代わりにします。例外は使い捨てボリュームの中だけで、
+`DisposableVolumeTrashTests` がそのボリュームの `.Trashes` へ本物の口で送ります(2026-12-18、利用者の判断)。
+`qooViewerTest-unmount` はアンマウント専用で、`VolumeUnmountTests` だけが窓口から外します(ほかのテストは使わない。外れた後も
+付いたままのディスクイメージは detach がイメージの場所で探して外す。2026-12-18、利用者の判断)。
 
 ビューアは `qooViewerTests/Support/ViewerHarness.swift` から開きます ―― 作業フォルダ・
 `InMemoryLibrary`・その場限りの環境設定を束ね、`ViewerViewModel(usesDiskCaches: false)` で
@@ -315,7 +322,7 @@ attach の最初に外します)。テストは `qooViewerTests/Support/Disposab
 **保存データの失敗・シークレットフォルダ**もテストから起こせます(2026-12-17)。行の窓口は `InMemoryLibrary(faults:)`
 (`RecordFaults`: 表の名前ごとの取得の失敗・保存の失敗)で読めない回と保存の失敗を起こします(例は `qooViewerTests/RecordsFaultTests.swift`)。
 本を開かずに書く所のシークレットフォルダの判定は `Recording.$secretFoldersForTesting` でテスト自身の一覧を渡します(読むのは
-`SecretFolderStore.currentAppWideMatcher` だけ。FileIO の中では TaskLocal が届かないので、判定する所は入る前に写しを取る)。
+`SecretFolderStore.currentAppWideMatcher` だけ。FileSystem の中では TaskLocal が届かないので、判定する所は入る前に写しを取る)。
 一覧の変わったことの知らせはストアごとの `SecretFolderStore.changes`(アプリの一覧は `.default`、テストのストアは自分のもの)で、
 見張る側(`AppState`・`BookLayoutEditorViewModel`・`SmartLibraryCatalog`・`MetadataGenerator`)は引数で受けた先だけを見ます。
 
@@ -355,9 +362,13 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
   量る読み・書きそのものがメインを使う(以前の形はメインのコンテキスト、窓口の最初の読みは実行者を待つ)ので、CI の遅い VM ではメインが
   20 秒前後ふさがり、並んで走るほかのテストの期限が切れる(run 49731578492: 5 万行の読みの間に `FinderTagStoreTests` の 10 秒の期限が
   切れた)。行を作る所はメインの外で(`fillOffMain`)、量る所は `RecordsTimingTests`・`RecordExecutorTimingTests`・
-  `CollectionStageFiveTimingTests`・`CollectionStageSevenTimingTests`・`ItemRecordsStageSixTimingTests` に置き、build.yml の Test は
-  これらを `-skip-testing` で外して、後の「Timing tests」で 1 本ずつ流す。**計測のテストを足したら build.yml の両方の一覧に足す。**
-  手元の全体のテストでは今まで通りほかと一緒に走る(M4 ではふさがるのは 2 秒前後)。
+  `CollectionStageFiveTimingTests`・`CollectionStageSevenTimingTests`・`ItemRecordsStageSixTimingTests`、ファイルシステムの窓口の計測は
+  `DocumentsTimingTests`・`FileSystemTimingTests`・`VolumeTimingTests`・`ReadSideTimingTests`・`WriteSideTimingTests`・`ItemChangesTimingTests`
+  に置き、build.yml の Test はこれらを `-skip-testing` で外して、後の「Timing tests」で 1 本ずつ流す。**計測のテストを足したら build.yml の両方の
+  一覧に足す。**(`BookListsTimingTests` は 2026-12-18 の時点で一覧に入っていない。)
+  手元の全体のテストでは今まで通りほかと一緒に走る。2026-12-18 には、そのせいと見られる期限切れが手元(M4)でも出た: 3 回の全体のテストのうち
+  2 回で、無関係な `FinderTagStoreTests`(タグ読みの 60 秒の期限)・`StackNestReferenceReaderTests`(取り消し)が落ち、計測の組を外すと同じ変更で
+  すべて通った(235 秒 → 49 秒)。仕組みは確かめていない。手元で全体を流して無関係な期限切れが出たら、CI と同じく計測の組を外して流し直す。
 
 ### テストのウインドウ(2026-10-25)
 
@@ -531,7 +542,7 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 
 | ワークフロー | ランナー | 内容 |
 |---|---|---|
-| `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本へ書かなくなること(`state` の `isRecorded`。2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`DocumentFolder.onMainThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
+| `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本へ書かなくなること(`state` の `isRecorded`。2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`FileSystem.onCurrentThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
 | `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**公開プレビュー・arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない。資源アクセス台帳は 2026-12-17 に CI から外した(手元の `scripts/ledger/local.sh`。[16-resource-ledger.md](16-resource-ledger.md)) |
 | `.github/workflows/build.yml`(`macos15` ジョブ) | `macos-15` + Xcode 26.3(`DEVELOPER_DIR` で固定) | 2026-12-16 追加。Debug を組み(警告はエラーにしない)、テストを **1 本ずつ**実行し、15 秒起動と制御口の確かめを通す。台帳は作らない |
 | `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、CLAUDE.md の決まりのうち grep で判定できる禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint。`docs/` のリンク切れ(`check-docs-links.sh`)は手元の `check-all.sh` だけが確かめ、CI では飛ばす(環境変数 `CI`。2026-12-17、依頼者の判断 ―― CI に文書の検査を置かない) |
@@ -651,7 +662,7 @@ Debug ビルドからは解決できず、本はほぼ「場所を確定でき�
 
 「Swift 5 モード + 既定隔離 MainActor」という組み合わせがこのプロジェクトの最大の落とし穴です。
 Swift 6 モードのようなデータ競合の完全検査はされませんが、**隔離のミスマッチは厳しくエラーに
-なります**。`Services/ArchiveReading.swift` 冒頭のコメントが正典で、`PageLoader`(actor)や
+なります**。`Services/Archives/ArchiveReading.swift` 冒頭のコメントが正典で、`PageLoader`(actor)や
 `Task.detached` から触る型・関数・static プロパティは `nonisolated` を明示しています。
 Models にも `nonisolated enum` / `nonisolated struct` が多いのはそのためです
 (→ [03](03-architecture.md#並行処理の規約))。

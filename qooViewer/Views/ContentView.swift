@@ -1542,20 +1542,16 @@ struct ContentView: View {
         // 期限を過ぎたら開き直しをあきらめてホームのまま(後から開くと、ホームを触り始めた利用者の前で画面が替わる)。
         let probe: Probe?
         do {
-            probe = try await FileIO.withDeadline(Self.lastActiveBookProbeLimit) {
-                await FileIO.perform { () -> Probe? in
-                    guard let url = LastActiveBookStore.resolve(bookmarkData: bookmarkData) else { return nil }
-                    let didStartAccessing = url.startAccessingSecurityScopedResource()
-                    defer {
-                        if didStartAccessing {
-                            url.stopAccessingSecurityScopedResource()
-                        }
-                    }
-                    let resourceValues = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            probe = try await FileSystem.withDeadline(Self.lastActiveBookProbeLimit) {
+                await FileSystem.run { (access: borrowing FileAccess) -> Probe? in
+                    guard let url = LastActiveBookStore.resolve(bookmarkData: bookmarkData, access: access) else { return nil }
+                    let scope = FileSystem.beginAccess(url)
+                    defer { scope.end() }
+                    let info = try? access.info(url, followingLinks: false, [.dates, .fileSize]).get()
                     return Probe(
                         url: url,
-                        modificationDate: resourceValues?.contentModificationDate,
-                        fileSize: resourceValues?.fileSize.map(Int64.init)
+                        modificationDate: info?.modified,
+                        fileSize: info?.fileSize.map(Int64.init)
                     )
                 }
             }

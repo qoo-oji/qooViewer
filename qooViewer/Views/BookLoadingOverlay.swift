@@ -52,7 +52,7 @@ struct BookLoadingOverlay: View {
         // 待ち時間が測り直されることはない。
         //
         // **時限は `DispatchQueue`**(2026-10-06 の応答性の点検 R7-2)。以前は `.task` の中の `Task.sleep` で、協調スレッドプールが
-        // 塞がっていると発火しなかった(FileIO.swift の型コメントの実測)―― 待ちが長くなるのはまさにその場面で、札が出なかった。
+        // 塞がっていると発火しなかった(FileSystem.swift の型コメントの実測)―― 待ちが長くなるのはまさにその場面で、札が出なかった。
         .onAppear { scheduleVisibility(isLoading: progress != nil) }
         .onChange(of: progress == nil) { _, isIdle in scheduleVisibility(isLoading: !isIdle) }
     }

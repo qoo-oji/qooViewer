@@ -85,7 +85,10 @@ struct LibraryImportTests {
         let renamed = source.temp.file("book-renamed")
         try FileManager.default.moveItem(at: source.book.sourceURL, to: renamed)
         // 取り込み先には、名前を変えた後のパスでこの本を知っている行がある(識別子で照合される)。
-        let renamedBook = try await FixtureBook.load(renamed)
+        var renamedBook = try await FixtureBook.load(renamed)
+        // アプリが開いた本と同じく、行に添える事実(ブックマークを含む)を持たせる(事実を持たない本ではブックマークを作らない ――
+        // 計画 fs-commonization の表 2 の 16)。
+        renamedBook.sourceFacts = await BookSourceFacts.gather(renamed, makesBookmark: true)
         library.layouts.setForcedDisplayMode(for: renamedBook, .single)
         var bookmarks = bookmarkEntry(source, [(source.key(2), "二枚目")])
         bookmarks.inodeNumber = identifier.inodeNumber
@@ -448,6 +451,8 @@ struct LibraryImportTests {
         let origin = try InMemoryLibrary(label: "rules-origin")
         let destination = try InMemoryLibrary(label: "rules-destination")
         defer { origin.close(); destination.close() }
+        // 規則を変えるのは設定ファイルを読み終えてから(読む前の変更はストアが断る ―― 2026-12-18 のレビュー)。
+        await origin.metadataRules.waitUntilLoaded()
         let errors = origin.metadataRules.update { $0.setPolicy("ownSeries", for: "compilations") }
         #expect(errors.isEmpty)
 

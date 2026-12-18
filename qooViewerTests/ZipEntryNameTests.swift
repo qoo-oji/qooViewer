@@ -84,7 +84,7 @@ struct ZipEntryNameTests {
         #expect(String(decoding: try reader.data(at: "a.txt"), as: UTF8.self) == "first")
         #expect(try reader.entriesInArchiveOrder().map(\.path) == ["a.txt", "a.txt"])
 
-        let service = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
+        let service = FileItems(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
         let destination = try temporary.directory("out")
         _ = try await service.extract([url], into: destination, placement: .contents, limits: .standard, progress: nil, cancellation: Cancellation())
         #expect(String(decoding: try Data(contentsOf: destination.appendingPathComponent("a.txt")), as: UTF8.self) == "first")

@@ -10,7 +10,7 @@ import SwiftData
 /// 対象は**スマートライブラリに登録した対象フォルダ(`SmartLibraryStore.folders`)の中の本だけ**(2026-09-22、利用者の指示)。
 /// 最初はライブラリの本とファイルブラウザの「よく使う項目」の中の本も混ぜていたが、ライブラリとファイルブラウザは環境設定で
 /// 個別に OFF にできるので、その中身がここへ漏れ出さないように切り分けた。フォルダの中は `SmartLibraryScanner` で探す
-/// (FileIO の上)。
+/// (FileSystem の上)。
 ///
 /// **スマートライブラリは読むだけ**(2026-09-22、利用者の方針。docs/plans/metadata-generator-plan.md): 探した本の一覧を
 /// 記録し(`MetadataCorpusStore` ―― メタデータ生成の母体)、並べるメタデータは DB の値(メタデータ生成が書いたもの)。行が
@@ -84,7 +84,7 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 覚える**(2026-09-27 の監査): 以前は取り消された集め直しが探し終えた結果を捨て、後の集め直しがもう一度探していた。探すのは
     /// ネットワーク上のフォルダでは数十秒かかり、メタデータの更新の知らせ(400ms ごとにまとめる)が続く間は、探し終えることが無かった。
     /// **覚えるのは探し終えた結果だけ**(2026-10-25 の機能の ON/OFF の監査): 探すのは集め直しとは別の仕事(`scanning`)にし、
-    /// 集め直しを取り消しても止めない。それまでは集め直しの取り消しが FileIO を通って探索まで届き(`FileIO.perform` は取り消しを
+    /// 集め直しを取り消しても止めない。それまでは集め直しの取り消しが FileSystem を通って探索まで届き(`FileSystem.run` は取り消しを
     /// 中へ伝える)、途中で戻った一覧 ―― 探し終えた起点の本だけ、探していた起点の本は無し ―― を探し終えた結果として覚え、
     /// 次の集め直しがそのまま並べ、corpus.json・catalog.json にも書いていた。
     private var scanned: (roots: [String], result: SmartLibraryScanner.Result)?
@@ -95,12 +95,14 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 「タグを更新」の読み直し(`refreshTags`)。
     private var tagRefresh: Task<Void, Never>?
     /// 「タグを更新」の読み方(**テストのための口**: 応答しない共有の代わりに待たせる)。
-    var tagRefreshReader: @Sendable (inout [SmartLibraryScanner.ScannedBook]) -> Void = { SmartLibraryScanner.readTags(of: &$0) }
+    var tagRefreshReader: @Sendable (inout [SmartLibraryScanner.ScannedBook], borrowing FileAccess) -> Void = {
+        SmartLibraryScanner.readTags(of: &$0, access: $1)
+    }
 
     private func invalidateScan() {
         scanned = nil
         scanEpoch &+= 1
-        // 探している最中のものは古い(探し直し・ボリュームの着脱・機能 OFF)。止める ―― 取り消しは FileIO を通って探索の中へ届く。
+        // 探している最中のものは古い(探し直し・ボリュームの着脱・機能 OFF)。止める ―― 取り消しは FileSystem を通って探索の中へ届く。
         scanning?.task.cancel()
         scanning = nil
         // 読み直している本の一覧も古い(結果は `scanEpoch` を見て捨てる)。**ボタンはここで戻す**: 取り消しが届いても、応答しない共有の
@@ -119,8 +121,8 @@ final class SmartLibraryCatalog: ObservableObject {
         if let scanning, scanning.roots == roots, scanning.epoch == epoch { return await scanning.task.value }
         scanning?.task.cancel()
         let task = Task<SmartLibraryScanner.Result?, Never> { [weak self] in
-            let result = await FileIO.perform { () -> SmartLibraryScanner.Result? in
-                let result = SmartLibraryScanner.scan(roots: roots)
+            let result = await FileSystem.run { (access: borrowing FileAccess) -> SmartLibraryScanner.Result? in
+                let result = SmartLibraryScanner.scan(roots: roots, access: access)
                 // 探索は取り消されると途中で戻る(探し終えた起点の本だけを返す)。そうなった回は結果ごと捨てる。
                 return Cancellation.isRequestedInCurrentScope ? nil : result
             }
@@ -157,15 +159,10 @@ final class SmartLibraryCatalog: ObservableObject {
         self.catalogDocument = catalogDocument
         // ボリュームを付けた・外したら、前に探した結果は捨てる(2026-09-22 の監査。以前は捨てず、外付けが無いときに探した空の結果が
         // 付けた後も残った)。画面が出ていなくても捨てる。
-        let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            // 知らせを出すスレッドは文書に無いので、メインで受ける(ほかの購読と同じ。assumeIsolated がメインの外でトラップしない
-            // ように。2026-09-23 の 3 回目の監査の低)。
-            workspace.publisher(for: name)
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in MainActor.assumeIsolated { self?.handleVolumeChange() } }
-                .store(in: &volumeSubscriptions)
-        }
+        // 知らせはメインで届く(窓口が揃える。2026-09-23 の 3 回目の監査の低 ―― 以前は購読ごとにメインへ移していた)。
+        FileSystem.volumeChanges()
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.handleVolumeChange() } }
+            .store(in: &volumeSubscriptions)
     }
 
     private var volumeSubscriptions: Set<AnyCancellable> = []
@@ -184,11 +181,11 @@ final class SmartLibraryCatalog: ObservableObject {
         handleVolumeChange()
     }
 
-    /// 以前の保存先(Caches。2026-09-22 の 1 日だけ)。残っていれば消す。起動時に呼ばれるので、消すのは FileIO の上で
+    /// 以前の保存先(Caches。2026-09-22 の 1 日だけ)。残っていれば消す。起動時に呼ばれるので、消すのは FileSystem の上で
     /// (2026-10-11 の規約監査)。
     static func removeLegacyCache() {
         guard let legacy = DocumentFolder.smartLibraryLegacyCache else { return }
-        Task { await FileIO.perform(qos: .utility) { legacy.removeAll() } }
+        Task { await FileSystem.run(urgency: .soon) { access in legacy.removeAll(using: access) } }
     }
 
     /// 環境設定「スマートライブラリを有効にする」(型コメント「OFF にしたとき」)。
@@ -287,9 +284,9 @@ final class SmartLibraryCatalog: ObservableObject {
         let books = known.result.books
         let reader = tagRefreshReader
         let task = Task { [weak self] in
-            let updated = await FileIO.perform { () -> [SmartLibraryScanner.ScannedBook]? in
+            let updated = await FileSystem.run { (access: borrowing FileAccess) -> [SmartLibraryScanner.ScannedBook]? in
                 var books = books
-                reader(&books)
+                reader(&books, access)
                 return Cancellation.isRequestedInCurrentScope ? nil : books
             }
             // 読んでいる間に探し直しを頼まれた・機能を切られたら捨てる(探し直せばタグも読む)。旗は `invalidateScan` が戻してあり、
@@ -313,7 +310,7 @@ final class SmartLibraryCatalog: ObservableObject {
         guard isFeatureEnabled, activeCount > 0 || scanned != nil else { return }
         let roots = scanRoots()
         let touched = change.affectedFolderPaths.contains { folder in
-            roots.contains { MountTable.path(folder, isAtOrUnder: $0) }
+            roots.contains { PlaceKey.path(folder, isAtOrUnder: $0) }
         }
         guard touched else { return }
         invalidateScan()
@@ -418,12 +415,12 @@ final class SmartLibraryCatalog: ObservableObject {
             if !self.hasLoaded { self.hasLoaded = true }
             if changed { self.revision += 1 }
             // 対象フォルダのボリュームが繋がっていない回は保存しない(2026-09-22 の監査。以前は空の一覧で上書きし、次の起動の
-            // 先出しも失った)。判定は MountTable だけで、パスには触らない。
+            // 先出しも失った)。判定は VolumeTable だけで、パスには触らない。
             // シークレットウインドウだけで出している間も保存しない(`persistingCount`。後から記録の残るウインドウが来れば `activate` が
             // 集め直して、そこで保存する)。
-            let mounts = MountTable.current()
+            let mounts = FileSystem.volumes()
             if self.persistingCount > 0,
-               !roots.contains(where: { mounts.isOnAnUnmountedVolume(URL(fileURLWithPath: $0, isDirectory: true)) }) {
+               !roots.contains(where: { mounts.isOnDisconnectedVolume(URL(fileURLWithPath: $0, isDirectory: true)) }) {
                 self.saveCache(roots: roots, books: books, isTruncated: scan.isTruncated)
             }
             self.building = nil
@@ -460,9 +457,9 @@ final class SmartLibraryCatalog: ObservableObject {
         let roots = scanRoots()
         let epoch = restoreEpoch
         Task { [weak self] in
-            // 読み込みと解読は FileIO の上で(CLAUDE.md「ブロックするファイル I/O は FileIO を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-            let cached = await FileIO.perform(qos: .userInitiated) { () -> CachedCatalog? in
-                guard let data = catalogDocument.read(),
+            // 読み込みと解読は FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
+            let cached = await FileSystem.run { (access: borrowing FileAccess) -> CachedCatalog? in
+                guard let data = catalogDocument.read(using: access),
                       let cached = try? JSONDecoder().decode(CachedCatalog.self, from: data),
                       cached.version == CachedCatalog.currentVersion, cached.roots == roots
                 else { return nil }
@@ -524,11 +521,11 @@ final class SmartLibraryCatalog: ObservableObject {
         // **保存は 1 本ずつ、頼まれた順に。後から頼まれた保存があれば、前のものは書かない**(2026-09-27 の監査。文書の窓口の
         // `saveLatest`)。以前はそれぞれが独立した Task で、最初の保存(ファイルを読んで比べる分だけ遅い)が後の保存より後に終わり、
         // 古い一覧で上書きしていた。メタデータを続けて直している間は、数 MB の符号化が直した回数だけ並んでいた。
-        // 読み比べ・符号化・書き込みは FileIO の上で(段 10 ―― 以前は `Task.detached` の上で順を待っていた)。
+        // 読み比べ・符号化・書き込みは FileSystem の上で(段 10 ―― 以前は `Task.detached` の上で順を待っていた)。
         pendingSaves += 1
-        catalogDocument.folder.saveLatest(catalogDocument.name, recording: .kept, make: {
+        catalogDocument.folder.saveLatest(catalogDocument.name, recording: .kept, make: { access in
             if roots.isEmpty { return .remove }
-            if comparesWithFile, let data = catalogDocument.read(),
+            if comparesWithFile, let data = catalogDocument.read(using: access),
                let saved = try? JSONDecoder().decode(CachedCatalog.self, from: data),
                saved.version == cached.version, saved.roots == cached.roots, saved.isTruncated == cached.isTruncated,
                saved.books == cached.books {

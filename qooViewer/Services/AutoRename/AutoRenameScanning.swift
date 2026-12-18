@@ -23,32 +23,35 @@ nonisolated enum AutoRenameTargetProbe {
         var hasAccess: Bool
     }
 
-    /// **ブロッキングする**(lstat・ボリュームの UUID の問い合わせ)ので `FileIO` の上で呼ぶ。
+    /// **ブロッキングする**(lstat・ボリュームの UUID の問い合わせ)ので `FileSystem` の上で呼ぶ。
     ///
     /// 見る順番に意味がある: 消えていないのに消えたと判定しないよう、ボリュームの接続(UUID の一致まで)を確かめてから、はじめて
     /// フォルダの有無を見る(§6.2)。順番とフォルダの有無は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動登録フォルダの欄と同じ口。
     /// 2026-12-17 ―― 以前はここが自分で持っていた)。よく使う項目・ネットワーク・読み書きの許可は自動リネームの決まりとしてここで足し、
     /// ブックマークは渡さない(渡すと、動いた対象フォルダを「無い」で OFF にしなくなる ―― §6.2 の今の振る舞い)。
-    static func availability(_ input: Input, mounts: MountTable) -> AutoRenameTargetAvailability {
+    static func availability(_ input: Input, mounts: VolumeTable, access: borrowing FileAccess) -> AutoRenameTargetAvailability {
         guard input.isUnderFavorite else { return .outsideFavorites }
         // ネットワークかは、繋がっているかより先に見ても答えは変わらない(繋がっていないボリュームの下はネットワークのマウントに当たらない)。
-        if mounts.isRemote(URL(fileURLWithPath: input.path, isDirectory: true)) { return .networkVolume }
+        if mounts.volume(containing: input.path)?.location == .network { return .networkVolume }
         // リンクそのものを見る(以前の lstat。フォルダへのリンクはフォルダでない)。
         switch ItemStatus.judgeFolder(
             atPath: input.path, recordedVolume: input.volumeUUID, hasAccess: input.hasAccess, bookmark: nil, followsLink: false,
-            volumes: .init(mounts: mounts)
+            volumes: .init(mounts: mounts), access: access
         ) {
         case .present: break
         case .absent: return .missing
         case .volumeNotConnected: return .volumeNotConnected
         case .inTrash, .notResponding, .noPermission, .undetermined: return .noAccess
         }
-        guard access(input.path, R_OK | W_OK | X_OK) == 0 else { return .noAccess }
+        // 読めて書けて入れるか(以前の access(2) の R_OK | W_OK | X_OK。窓口の info の accessibility も access(2)、リンクを辿る)。
+        guard let info = try? access.info(URL(filePath: input.path, directoryHint: .isDirectory), followingLinks: true, [.accessibility]).get(),
+              info.isReadable == true, info.isWritable == true, info.isTraversable == true
+        else { return .noAccess }
         return .available
     }
 }
 
-/// 走査 1 回ぶんの「どの規則をどのフォルダに掛けるか」。メインアクターで組み、値のまま `FileIO` へ渡す。
+/// 走査 1 回ぶんの「どの規則をどのフォルダに掛けるか」。メインアクターで組み、値のまま `FileSystem` へ渡す。
 nonisolated struct AutoRenamePlan: Sendable, Equatable {
     struct Rule: Sendable, Equatable {
         let id: UUID
@@ -82,7 +85,7 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
     func ruleIndices(forFolder folder: String) -> [Int] {
         let folder = PlaceKey.spelling(of: folder)
         let indices = Set(targets.filter {
-            folder == $0.path || ($0.includesSubfolders && MountTable.path(folder, isAtOrUnder: $0.path))
+            folder == $0.path || ($0.includesSubfolders && PlaceKey.path(folder, isAtOrUnder: $0.path))
         }.map(\.ruleIndex))
         return indices.sorted()
     }
@@ -91,8 +94,8 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
     func shouldDescend(into folder: String) -> Bool {
         let folder = PlaceKey.spelling(of: folder)
         return targets.contains {
-            ($0.includesSubfolders && MountTable.path(folder, isAtOrUnder: $0.path))
-                || ($0.path != folder && MountTable.path($0.path, isAtOrUnder: folder))
+            ($0.includesSubfolders && PlaceKey.path(folder, isAtOrUnder: $0.path))
+                || ($0.path != folder && PlaceKey.path($0.path, isAtOrUnder: folder))
         }
     }
 
@@ -105,14 +108,14 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
     var roots: [String] {
         let paths = Set(targets.map(\.path)).sorted { $0.count < $1.count }
         var kept: [String] = []
-        for path in paths where !kept.contains(where: { MountTable.path(path, isAtOrUnder: $0) }) {
+        for path in paths where !kept.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) {
             kept.append(path)
         }
         return kept
     }
 }
 
-/// フォルダを読んで、名前を変える候補を決める(**ブロッキングする**。`FileIO` の上で呼ぶ)。ファイルの名前はまだ変えない。
+/// フォルダを読んで、名前を変える候補を決める(**ブロッキングする**。`FileSystem` の上で呼ぶ)。ファイルの名前はまだ変えない。
 nonisolated enum AutoRenameScanner {
     struct Candidate: Sendable, Equatable {
         let folder: String
@@ -146,12 +149,12 @@ nonisolated enum AutoRenameScanner {
     /// - Parameters:
     ///   - recursive: 配下へ降りるか(`plan.shouldDescend` が通すフォルダだけ)。false なら `folder` の直下だけ。
     ///   - inUsePaths: ビューアで開いている本のパス。それ自身か、それを中に持つ項目の名前は変えない。
-    ///   - isProtected: macOS が要るフォルダか(`FileOperationService.isProtectedLocation`)。当たる項目の名前は変えない(テストが差し替える ――
+    ///   - isProtected: macOS が要るフォルダか(`FileItems.isProtectedLocation`)。当たる項目の名前は変えない(テストが差し替える ――
     ///     本物の判定は実際のホームのパスなので、一時フォルダでは当たらない)。
     static func examine(
         folder: String, recursive: Bool, plan: AutoRenamePlan, inUsePaths: [String] = [], takesSnapshots: Bool,
         isRegistered: @escaping (String) -> Bool = BulkRename.isRegisteredExtension,
-        isProtected: (String) -> Bool = FileOperationService.isProtectedLocation(path:)
+        isProtected: (String) -> Bool = FileItems.isProtectedLocation(path:), access: borrowing FileAccess
     ) -> Result {
         var result = Result()
         var visited = 0
@@ -161,7 +164,8 @@ nonisolated enum AutoRenameScanner {
         visit(
             PlaceKey.spelling(of: folder), recursive: recursive, plan: plan,
             inUseKeys: inUsePaths.map { PlaceKey.Candidate(path: $0) },
-            takesSnapshots: takesSnapshots, isRegistered: isRegistered, isProtected: isProtected, result: &result, visited: &visited
+            takesSnapshots: takesSnapshots, isRegistered: isRegistered, isProtected: isProtected, result: &result, visited: &visited,
+            access: access
         )
         return result
     }
@@ -182,30 +186,33 @@ nonisolated enum AutoRenameScanner {
     /// `folder` から下を、**配下のフォルダを先に**(名前の順に)、その後でフォルダ自身の項目を決める。
     ///
     /// **再帰しない**(2026-10-25 のハング・クラッシュの監査 A3-3)。以前は 1 段ごとに自分を呼び直していて、短い名前の深い木
-    /// (`opendir` の PATH_MAX で約 500 段)で FileIO のスレッドのスタック(512KB)を使い切りえた。ほかの木の走査(`liftWriteProtection`・
+    /// (`opendir` の PATH_MAX で約 500 段)で FileSystem のスレッドのスタック(512KB)を使い切りえた。ほかの木の走査(`liftWriteProtection`・
     /// `firstUnremovableFolder`)と同じく、明示の積み上げで辿る。辿る順と決める順は再帰のときと同じ。
     private static func visit(
         _ folder: String, recursive: Bool, plan: AutoRenamePlan, inUseKeys: [PlaceKey.Candidate], takesSnapshots: Bool,
-        isRegistered: @escaping (String) -> Bool, isProtected: (String) -> Bool, result: inout Result, visited: inout Int
+        isRegistered: @escaping (String) -> Bool, isProtected: (String) -> Bool, result: inout Result, visited: inout Int,
+        access: borrowing FileAccess
     ) {
-        func enter(_ folder: String) -> VisitFrame? {
+        func enter(_ folder: String, access: borrowing FileAccess) -> VisitFrame? {
+            // 名前は付属の項目(`._*`)も含めてディスクにあるとおり(衝突の判定に使う)。
+            let everything = ListOptions(includesHidden: true, includesSystemCompanions: true)
             guard visited < maxFoldersPerExamination, !Cancellation.isRequestedInCurrentScope,
-                  let names = try? FileOperationService.directoryEntryNames(atPath: folder)
+                  let listed = try? access.list(URL(filePath: folder, directoryHint: .isDirectory), everything, [.kind, .flags])
             else { return nil }
+            let names = listed.map(\.name)
             visited += 1
             let ruleIndices = plan.ruleIndices(forFolder: folder)
             var subfolders: [String] = []
             var items: [(name: String, isDirectory: Bool)] = []
-            for name in names {
+            for item in listed {
+                let name = item.name
                 // 隠し項目(ドットで始まる名前。qooViewer の作業用の `.qooViewer-*` もここで外れる)は扱わない。
                 guard !name.hasPrefix(".") else { continue }
                 let path = folder + "/" + name
-                var info = stat()
-                guard lstat(path, &info) == 0 else { continue }
-                let kind = info.st_mode & S_IFMT
-                guard kind != S_IFLNK, info.st_flags & UInt32(UF_HIDDEN) == 0 else { continue }
-                var isDirectory = kind == S_IFDIR
-                if isDirectory, isPackage(path) {
+                // 読めなかった項目(フラグが無い)・記号リンク・UF_HIDDEN は扱わない。
+                guard let flags = item.info.flags, item.info.kind != .symbolicLink, !flags.contains(.hidden) else { continue }
+                var isDirectory = item.info.kind == .folder
+                if isDirectory, isPackage(path, access: access) {
                     // パッケージ(.app など)は 1 つのファイルとして扱い、中へ降りない(ファイルブラウザの一覧と同じ)。
                     isDirectory = false
                 } else if isDirectory, recursive, plan.shouldDescend(into: path) {
@@ -219,19 +226,19 @@ nonisolated enum AutoRenameScanner {
             )
         }
 
-        guard let root = enter(folder) else { return }
+        guard let root = enter(folder, access: access) else { return }
         var stack = [root]
         while var frame = stack.popLast() {
             if frame.nextSubfolder < frame.subfolders.count {
                 let subfolder = frame.subfolders[frame.nextSubfolder]
                 frame.nextSubfolder += 1
                 stack.append(frame)
-                if let child = enter(subfolder) { stack.append(child) }
+                if let child = enter(subfolder, access: access) { stack.append(child) }
                 continue
             }
             decideItems(
                 in: frame, plan: plan, inUseKeys: inUseKeys, takesSnapshots: takesSnapshots,
-                isRegistered: isRegistered, isProtected: isProtected, result: &result
+                isRegistered: isRegistered, isProtected: isProtected, result: &result, access: access
             )
         }
     }
@@ -239,7 +246,7 @@ nonisolated enum AutoRenameScanner {
     /// 1 つのフォルダの項目の新しい名前を決める(`visit`。配下のフォルダを見終えた後)。
     private static func decideItems(
         in frame: VisitFrame, plan: AutoRenamePlan, inUseKeys: [PlaceKey.Candidate], takesSnapshots: Bool,
-        isRegistered: @escaping (String) -> Bool, isProtected: (String) -> Bool, result: inout Result
+        isRegistered: @escaping (String) -> Bool, isProtected: (String) -> Bool, result: inout Result, access: borrowing FileAccess
     ) {
         let folder = frame.folder
         guard !frame.ruleIndices.isEmpty else { return }
@@ -268,7 +275,7 @@ nonisolated enum AutoRenameScanner {
                     continue
                 }
                 let snapshot = takesSnapshots
-                    ? AutoRenameFileSystem.snapshot(of: URL(fileURLWithPath: path), isDirectory: item.isDirectory) : nil
+                    ? AutoRenameFileSystem.snapshot(of: access.fileURL(path: path), isDirectory: item.isDirectory, access: access) : nil
                 result.candidates.append(Candidate(
                     folder: folder, name: item.name, isDirectory: item.isDirectory, newName: newName,
                     ruleNames: applicable.map(\.name), snapshot: snapshot
@@ -279,8 +286,8 @@ nonisolated enum AutoRenameScanner {
         }
     }
 
-    private static func isPackage(_ path: String) -> Bool {
-        (try? URL(fileURLWithPath: path, isDirectory: true).resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false
+    private static func isPackage(_ path: String, access: borrowing FileAccess) -> Bool {
+        (try? access.info(URL(fileURLWithPath: path, isDirectory: true), followingLinks: false, [.package]).get())?.isPackage ?? false
     }
 }
 

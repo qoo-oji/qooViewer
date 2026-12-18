@@ -5,7 +5,7 @@ import Foundation
 ///
 /// パスではなく inode で持つのは、名前を変えた・移動した項目の絵を作り直さないため。inode だけにしないのは、
 /// 外で中身を差し替えたファイルに古い絵が出続けるのと、消した項目の inode が別の項目に使い回されて無関係な絵が
-/// 出るのを避けるため(qooLibrary はこれで誤った絵が残った)。ボリュームは `MountTable.volumeIdentifier`
+/// 出るのを避けるため(qooLibrary はこれで誤った絵が残った)。ボリュームは `VolumeTable.volumeIdentifier`
 /// (マウント順で変わらない UUID。`st_dev` は他のボリュームを先に挿すだけで変わる)。
 nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
     let volume: String
@@ -21,9 +21,10 @@ nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
     /// 絵の作り方の世代。**選び方や大きさを変えたら上げる**(古い絵は鍵が合わなくなり、刈り込みで消える)。
     static let generation = 1
 
-    /// 項目の今の状態から鍵を作る。**リンクを辿らない**(lstat)。ブロッキングするので FileIO の上で呼ぶ。
-    static func of(_ url: URL, mountTable: MountTable) -> FileBrowserThumbnailKey? {
-        guard let facts = ItemFacts.read(url, followsLink: false), let volume = mountTable.volumeIdentifier(url) else { return nil }
+    /// 項目の今の状態から鍵を作る。**リンクを辿らない**(lstat)。ブロッキングするので FileSystem の上で呼ぶ。
+    static func of(_ url: URL, mountTable: VolumeTable, access: borrowing FileAccess) -> FileBrowserThumbnailKey? {
+        guard let facts = ItemFacts.read(url, followsLink: false, access: access),
+              let volume = mountTable.volumeIdentifier(of: url, access: access) else { return nil }
         return FileBrowserThumbnailKey(
             volume: volume, inode: facts.inode,
             // **桁あふれで落とさない**(2026-09-14 の監査 12)。APFS は mtime をクランプするが、SMB / NFS / 他社ドライバの壊れた日時では
@@ -34,8 +35,8 @@ nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
     }
 
     /// 動画の絵の鍵。`of` に作り方の世代を足したもの(提供役と、先に作っておく役が同じ鍵を使う)。
-    static func ofVideo(_ url: URL, mountTable: MountTable) -> FileBrowserThumbnailKey? {
-        var key = of(url, mountTable: mountTable)
+    static func ofVideo(_ url: URL, mountTable: VolumeTable, access: borrowing FileAccess) -> FileBrowserThumbnailKey? {
+        var key = of(url, mountTable: mountTable, access: access)
         key?.variant = VideoThumbnailer.cacheVariant
         return key
     }
@@ -58,7 +59,7 @@ nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
 /// ON/OFF・上限・使用量・削除を並べて**見える**ようにした。OFF にするとその場で消える。
 ///
 /// 刈り込みの規則(上限を超えたら最終アクセスの古い順に 8 割まで)と、読み書きを actor の外で行う作りは
-/// ThumbnailDiskCache と同じ(刈り込み・使用量・消すのは文書の窓口の `trim`・`totalBytes`・`removeAll`。読み書きは FileIO の上 ―― 段 10)。
+/// ThumbnailDiskCache と同じ(刈り込み・使用量・消すのは文書の窓口の `trim`・`totalBytes`・`removeAll`。読み書きは FileSystem の上 ―― 段 10)。
 actor FileBrowserThumbnailDiskCache {
     static let shared = FileBrowserThumbnailDiskCache()
 
@@ -101,13 +102,13 @@ actor FileBrowserThumbnailDiskCache {
 
     /// 保存してある JPEG。無ければ nil。読めたら最終アクセスとして更新日時を触る(刈り込みの基準。古くなったときだけ ――
     /// 窓口の `touchIfStale`)。
-    /// `@concurrent`: 呼び出し側(メインアクター)の上でファイルを読まない(ThumbnailDiskCache.thumbnail のコメント)。読むのは FileIO の決まった実行先の上(段 10。`FileIO.performInCacheLanes` のコメント)。
+    /// `@concurrent`: 呼び出し側(メインアクター)の上でファイルを読まない(ThumbnailDiskCache.thumbnail のコメント)。読むのは FileSystem の決まった実行先の上(段 10。`FileSystem.run(touching: .appContainerOnly)` のコメント)。
     @concurrent nonisolated func data(for key: FileBrowserThumbnailKey) async -> Data? {
         guard await isEnabled, let folder else { return nil }
         let name = Self.entryName(for: key)
-        return await FileIO.performInCacheLanes {
-            guard let data = folder.read(name) else { return nil }
-            folder.touchIfStale(name)
+        return await FileSystem.run(touching: .appContainerOnly) { access in
+            guard let data = folder.read(name, using: access) else { return nil }
+            folder.touchIfStale(name, using: access)
             return data
         }
     }
@@ -117,7 +118,7 @@ actor FileBrowserThumbnailDiskCache {
     @concurrent nonisolated func contains(_ key: FileBrowserThumbnailKey) async -> Bool {
         guard await isEnabled, let folder else { return false }
         let name = Self.entryName(for: key)
-        return await FileIO.performInCacheLanes { folder.exists(name) }
+        return await FileSystem.run(touching: .appContainerOnly) { access in folder.exists(name, using: access) }
     }
 
     /// `recording` が `.discarded`(シークレットウインドウのセルだけが待つ絵・シークレットフォルダの中の項目)なら書かない
@@ -126,18 +127,18 @@ actor FileBrowserThumbnailDiskCache {
         guard recording == .kept, await isEnabled, let folder else { return }
         let name = Self.entryName(for: key)
         // 書き込み途中のファイルを読み手に見せない(窓口の `write` は原子的)。
-        let written = await FileIO.perform(qos: .utility) {
-            (try? folder.write(data, as: name, recording: recording)) != nil
+        let written = await FileSystem.run(urgency: .soon) { access in
+            (try? folder.write(data, as: name, recording: recording, using: access)) != nil
         }
         guard written else { return }
         // 書いている間に OFF になった(その場で消した後に書いた)なら、書いたものも消す(2026-09-14 の 2 回目の監査。以前は OFF にした
         // 瞬間に走っていた書き込みが、空にしたはずのキャッシュに残った)。
         guard await isEnabled else {
-            await FileIO.perform(qos: .utility) { folder.remove(name) }
+            await FileSystem.run(urgency: .soon) { access in folder.remove(name, using: access) }
             return
         }
         guard let limit = await claimTrim(afterWriting: data.count) else { return }
-        await FileIO.perform(qos: .utility) { folder.trim(toFit: limit) }
+        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, using: access) }
     }
 
     var isEnabled: Bool { configuration.isEnabled }
@@ -149,7 +150,7 @@ actor FileBrowserThumbnailDiskCache {
     @concurrent nonisolated func bytesAvailableForWarming() async -> Int {
         guard let folder else { return 0 }
         let limit = await configuration.maxTotalBytes
-        return max(0, limit / 2 - (await FileIO.perform(qos: .utility) { folder.totalBytes() }))
+        return max(0, limit / 2 - (await FileSystem.run(urgency: .soon) { access in folder.totalBytes(using: access) }))
     }
 
     // MARK: - 設定(AppPreferences が押し込む)
@@ -167,15 +168,15 @@ actor FileBrowserThumbnailDiskCache {
         guard isEnabled else {
             hasTrimmed = false
             bytesWrittenSinceTrim = 0
-            // 消す・刈り込むのは FileIO の上で(CLAUDE.md「ブロックするファイル I/O は FileIO を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-            Task { await FileIO.perform(qos: .utility) { folder.removeAll() } }
+            // 消す・刈り込むのは FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
+            Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
             return
         }
         guard isFirst || !previous.isEnabled || maxTotalBytes < previous.maxTotalBytes else { return }
         hasTrimmed = true
         bytesWrittenSinceTrim = 0
         Task {
-            await FileIO.perform(qos: .utility) { folder.trim(toFit: maxTotalBytes) }
+            await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: maxTotalBytes, using: access) }
         }
     }
 
@@ -191,16 +192,16 @@ actor FileBrowserThumbnailDiskCache {
 
     // MARK: - 使用量と削除(環境設定「キャッシュ」)
 
-    /// 大きさはディスクの上で確保されている量で数える(窓口の `totalBytes`。刈り込みと同じ)。走査は FileIO の上(段 10)。
+    /// 大きさはディスクの上で確保されている量で数える(窓口の `totalBytes`。刈り込みと同じ)。走査は FileSystem の上(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
         guard let folder else { return 0 }
-        return await FileIO.perform(qos: .utility) { folder.totalBytes() }
+        return await FileSystem.run(urgency: .soon) { access in folder.totalBytes(using: access) }
     }
 
     /// 丸ごと消す。削除は actor の外で行い、終わってから戻る(呼び出し側が使用量を測り直す)。
     func removeAll() async {
         guard let folder else { return }
-        await FileIO.perform(qos: .utility) { folder.removeAll() }
+        await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
         hasTrimmed = false
         bytesWrittenSinceTrim = 0
     }

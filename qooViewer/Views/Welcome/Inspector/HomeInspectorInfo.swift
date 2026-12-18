@@ -195,7 +195,7 @@ struct HomeInspectorFileInfoSection: View {
                 folderSize = nil
                 guard let measuringKey, case .ifReadable(let currentFolder) = folderSizePolicy else { return }
                 let folder = URL(fileURLWithPath: measuringKey, isDirectory: true)
-                guard DirectoryProbe.mayReadUnentered(folder, from: currentFolder, mountTable: .current()) else { return }
+                guard DirectoryProbe.mayReadUnentered(folder, from: currentFolder, mountTable: FileSystem.volumes()) else { return }
                 folderSize = .measuring
                 folderSize = await HomeInspectorFolderSize.measure(folder)
             }
@@ -237,7 +237,7 @@ struct HomeInspectorFileInfoSection: View {
     }
 }
 
-/// フォルダの中身の大きさを数える(Finder のプレビューのフォルダの「サイズ」)。**FileIO の上で**、選び直したら取り消す。
+/// フォルダの中身の大きさを数える(Finder のプレビューのフォルダの「サイズ」)。**FileSystem の上で**、選び直したら取り消す。
 nonisolated enum HomeInspectorFolderSize {
     enum Outcome: Equatable, Sendable {
         case measuring
@@ -251,11 +251,11 @@ nonisolated enum HomeInspectorFolderSize {
     /// 待つ上限。
     static let timeLimit: Duration = .seconds(20)
 
-    /// FileIO の上で数える(期限付き。選び直したら取り消す)。
+    /// FileSystem の上で数える(期限付き。選び直したら取り消す)。
     static func measure(_ folder: URL) async -> Outcome {
         do {
-            return try await FileIO.withDeadline(timeLimit) {
-                await FileIO.perform { sum(folder) }
+            return try await FileSystem.withDeadline(timeLimit) {
+                await FileSystem.run { access in sum(folder, access: access) }
             }
         } catch {
             return .unavailable
@@ -263,25 +263,35 @@ nonisolated enum HomeInspectorFolderSize {
     }
 
     /// **ブロッキングする。** 取り消し(`Cancellation`)を 256 件ごとに見る。
-    static func sum(_ folder: URL) -> Outcome {
-        let keys: [URLResourceKey] = [.totalFileSizeKey, .fileSizeKey, .isRegularFileKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: folder, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in true }
-        ) else { return .unavailable }
+    static func sum(_ folder: URL, access: borrowing FileAccess) -> Outcome {
         var total: Int64 = 0
         var count = 0
-        while let url = enumerator.nextObject() as? URL {
-            count += 1
-            if count % 256 == 0, Cancellation.isRequestedInCurrentScope { return .unavailable }
-            if count > itemLimit { return .measured(total, isPartial: true) }
-            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
-            let size = Int64(values.totalFileSize ?? values.fileSize ?? 0)
-            // 値はファイルシステムから来る。足して溢れるなら打ち切る(ありえない大きさでも落ちない)。
-            let (next, overflow) = total.addingReportingOverflow(max(0, size))
-            if overflow { return .measured(total, isPartial: true) }
-            total = next
+        var isPartial = false
+        // 隠し項目もパッケージの中も全部。読めない枝は飛ばす。
+        let everything = ListOptions(descends: true, includesHidden: true, descendsIntoPackages: true)
+        do {
+            try access.forEachItem(in: folder, everything, [.kind, .fileSize, .totalSize]) { item in
+                count += 1
+                if count > itemLimit {
+                    isPartial = true
+                    return .stop
+                }
+                guard item.info.kind == .file else { return .continue }
+                let size = Int64(item.info.totalSize ?? item.info.fileSize ?? 0)
+                // 値はファイルシステムから来る。足して溢れるなら打ち切る(ありえない大きさでも落ちない)。
+                let (next, overflow) = total.addingReportingOverflow(max(0, size))
+                if overflow {
+                    isPartial = true
+                    return .stop
+                }
+                total = next
+                return .continue
+            }
+        } catch {
+            // 取り消し(窓口が 256 件ごとに見る)・根が読めない。
+            return .unavailable
         }
-        return .measured(total, isPartial: false)
+        return .measured(total, isPartial: isPartial)
     }
 }
 
@@ -391,7 +401,7 @@ struct HomeInspectorItemPreview: View {
         guard mayReadUnentered else { return }
         let url = entry.url
         let side = Int(pixelSize * 2)
-        let buffer = await FileIO.perform { FileBrowserSystemIcon.render(at: url, pixelSize: side) }
+        let buffer = await FileSystem.run { _ in FileBrowserSystemIcon.render(at: url, pixelSize: side) }
         guard !Task.isCancelled, let made = buffer?.makeImage() else { return }
         isIcon = true
         image = made
@@ -400,7 +410,7 @@ struct HomeInspectorItemPreview: View {
     /// フォルダの中(画像の入ったフォルダの絵)・フォルダ自身のアイコン(カスタムアイコンはフォルダの中のファイル)を読んでよいか。
     /// ネットワーク越しは種類のアイコンのまま(応答しない共有で待たない)、保護下の場所は見ているフォルダと同じ場所のときだけ。
     private var mayReadUnentered: Bool {
-        DirectoryProbe.mayReadUnentered(entry.url, from: currentFolder, mountTable: .current())
+        DirectoryProbe.mayReadUnentered(entry.url, from: currentFolder, mountTable: FileSystem.volumes())
     }
 }
 
@@ -438,8 +448,10 @@ nonisolated enum HomeInspectorQuickLook {
     }
 
     @concurrent static func image(for url: URL, pixelSize: CGFloat) async -> Made? {
+        let target = FileSystem.frameworkURL(for: url)
+        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
         let request = QLThumbnailGenerator.Request(
-            fileAt: url, size: CGSize(width: pixelSize, height: pixelSize), scale: 1, representationTypes: .all
+            fileAt: target.url, size: CGSize(width: pixelSize, height: pixelSize), scale: 1, representationTypes: .all
         )
         let box = RequestBox(request: request)
         let once = Once()

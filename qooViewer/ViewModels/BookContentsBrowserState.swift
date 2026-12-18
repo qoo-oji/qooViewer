@@ -138,7 +138,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// 渡したら(`handOffTemporaryFile`)寿命は開いた側 ―― その本を表示しているウインドウの `AppState`(`AppState.ownedTemporaryCopies`)――
     /// へ移る(2026-10-04 の監査 SP-4、実測)。以前は渡した後もここで持ち、本が替わった直後にこの状態(古い本のもの)が解放されて消して
     /// いたので、開いたばかりの一時コピーの本のページが真っ黒になった(新しい本の読み手が書庫を開くのと削除が競争した)。
-    private var temporaryFileURLs: [URL] = []
+    private var temporaryFiles: [TemporaryFile] = []
     /// 渡した一時コピーの持ち主の数(アプリで 1 つ。テストは自前のものを入れる)。
     var temporaryCopies: TemporaryCopyRegistry = .shared
 
@@ -223,29 +223,36 @@ final class BookContentsBrowserState: ObservableObject {
     /// 下段セクションを表示しない)。
     /// PDF/EPUBはページがファイル単位で存在しない、またはzipコンテナの生の中身を見せても
     /// かえって分かりづらいため非対応(SidePanelViewのコメントも参照)。
-    convenience init?(book: MangaBook) {
+    convenience init?(book: MangaBook, access: borrowing FileAccess) {
+        if let root = Self.rootWithoutFiles(of: book) {
+            self.init(book: book, root: root)
+            return
+        }
+        guard let root = Self.prepareRoot(of: book, access: access) else { return nil }
+        self.init(book: book, root: root)
+    }
+
+    /// ファイルに触らずに最上位が決まる本(画像ファイルの本・StackNest の本)の最上位。それ以外は nil。メインで呼んでよい。
+    private static func rootWithoutFiles(of book: MangaBook) -> PreparedRoot? {
         // 直接渡された画像ファイルの本(ユーザー要望)。sourceURLは先頭1ページの画像でしかなく
         // フォルダでも書庫でもないため、以下のsourceURLを見る判定には掛けられない。
         // 辿るべき中身の階層が無いので、渡された画像そのものを平坦な1階層として見せる。
         if book.origin == .imageFiles {
-            self.init(book: book, root: .imageFiles(book.pages.compactMap { page in
+            return .imageFiles(book.pages.compactMap { page in
                 guard case .file(let url) = page.source else { return nil }
                 return url
-            }))
-            return
+            })
         }
         // StackNest の本(2026-10-18、利用者の指示「本の中身ブラウザは出す」): 参照ファイルは書庫ではなく、ページは StackNest から
         // 1 枚ずつ取り寄せるので、書庫として開いて一覧を取らない(開けば manifest の問い合わせが増え、同期の読み手で待つことになる)。
         // 本のページ(名前は StackNest の番号)をそのまま平坦な 1 階層として見せる。行の鍵はページの sortKey(押すとそのページへ)。
         // ファイルに触らないので、メインで作ってよい。
         if book.isStackNestReference {
-            self.init(book: book, root: .pages(fileName: book.title, book.pages.map {
+            return .pages(fileName: book.title, book.pages.map {
                 BookDocumentPage(displayName: $0.displayName, matchKey: $0.sortKey)
-            }))
-            return
+            })
         }
-        guard let root = Self.prepareRoot(of: book) else { return nil }
-        self.init(book: book, root: root)
+        return nil
     }
 
     /// 本の最上位の階層を、**メインスレッドを塞がずに**用意してから作る(ContentView はこちらを使う)。
@@ -256,21 +263,20 @@ final class BookContentsBrowserState: ObservableObject {
     /// 遅れた。docs/plans/network-volume-study.md §2.1)。一覧までを裏で済ませ、状態オブジェクトはメインで組み立てる。
     /// 階層を 1 段ずつ辿る以後の操作は、型コメントのとおりメインのまま(最上位の一覧に比べて軽い)。
     static func make(book: MangaBook) async -> BookContentsBrowserState? {
-        if book.origin == .imageFiles || book.isStackNestReference { return BookContentsBrowserState(book: book) }
-        // FileIO で(DirectoryBrowser.listingAsync のコメント。書庫を開いて一覧を取るのはブロッキングする I/O)。
-        let prepared = await FileIO.perform {
-            prepareRoot(of: book).map(PreparedRootHandoff.init)
+        if let root = rootWithoutFiles(of: book) { return BookContentsBrowserState(book: book, root: root) }
+        // FileSystem で(DirectoryBrowser.listingAsync のコメント。書庫を開いて一覧を取るのはブロッキングする I/O)。
+        let prepared = await FileSystem.run { access in
+            prepareRoot(of: book, access: access).map(PreparedRootHandoff.init)
         }
         guard let prepared else { return nil }
         return BookContentsBrowserState(book: book, root: prepared.root)
     }
 
     /// 本の最上位の階層(フォルダ・書庫)。書庫なら開いて一覧まで取る。どちらでもなければ nil。
-    private nonisolated static func prepareRoot(of book: MangaBook) -> PreparedRoot? {
+    private nonisolated static func prepareRoot(of book: MangaBook, access: borrowing FileAccess) -> PreparedRoot? {
         let url = book.sourceURL
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return nil }
-        if isDirectory.boolValue { return .folder(url) }
+        guard let info = try? access.info(url, followingLinks: true, [.kind]).get() else { return nil }
+        if info.kind == .folder { return .folder(url) }
         guard isArchiveFile(url.lastPathComponent),
               let archive = try? NestedArchiveResolver.openRootArchive(at: url),
               let allPaths = try? archive.reader.listFilePaths()
@@ -345,32 +351,12 @@ final class BookContentsBrowserState: ObservableObject {
     }
 
     deinit {
-        // releaseResources()が呼ばれていれば空。取りこぼしの保険として残す。
-        // deinitはnonisolatedな文脈なのでMainActorのメソッドは呼べず、ここだけ手で書く
-        // (ファイルI/Oをdeinitのスレッドで行わない点は従来どおり)。
-        let urls = temporaryFileURLs
-        guard !urls.isEmpty else { return }
-        Task {
-            await FileIO.perform(qos: .utility) {
-                for url in urls {
-                    try? FileManager.default.removeItem(at: url)
-                }
-            }
-        }
+        // 持っている一時ファイル(`temporaryFiles`)は、この値と一緒に手放され、窓口が消す(FileSystem の上で)。
     }
 
+    /// 渡していない一時ファイルを手放す(窓口が FileSystem の上で消す)。
     private func removeIndependentTemporaryFiles() {
-        let urls = temporaryFileURLs
-        temporaryFileURLs.removeAll()
-        guard !urls.isEmpty else { return }
-        // 消すのは FileIO の上で(CLAUDE.md「ブロックするファイル I/O は FileIO を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-        Task {
-            await FileIO.perform(qos: .utility) {
-                for url in urls {
-                    try? FileManager.default.removeItem(at: url)
-                }
-            }
-        }
+        temporaryFiles.removeAll()
     }
 
     /// 今開いている本の実際のページ順(sortKey → 読書順の位置)。一覧の並びはこれに従う
@@ -410,8 +396,8 @@ final class BookContentsBrowserState: ObservableObject {
         listingTask = Task { [weak self] in
             // 同じ回のうちに続けて頼まれていれば、最後の 1 回だけが取りに行く。
             guard let input = self?.listingInput(for: generation) else { return }
-            let result: Result<[BookInternalBrowsing.Entry], Error> = await FileIO.perform {
-                Result { try BookInternalBrowsing.entries(from: input.source, pageOrder: input.pageOrder) }
+            let result: Result<[BookInternalBrowsing.Entry], Error> = await FileSystem.run { access in
+                Result { try BookInternalBrowsing.entries(from: input.source, pageOrder: input.pageOrder, access: access) }
             }
             self?.finishListing(result, generation: generation)
         }
@@ -496,7 +482,7 @@ final class BookContentsBrowserState: ObservableObject {
         let input = ReaderHandoff(value: (target: target, level: currentLevel, locator: currentLocator, resolver: resolver))
         let serial = historyMoveSerial
         readerWorkTask = Task { [weak self] in
-            let output = await FileIO.perform {
+            let output = await FileSystem.run { _ in
                 ReaderHandoff(value: Result {
                     try Self.openContainer(
                         input.value.target, from: input.value.level, locator: input.value.locator, resolver: input.value.resolver
@@ -695,7 +681,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// **階層探しと一覧はメインの外で**(2026-09-27、表示の切り替えの監査の 11)。以前は一覧の作り直し(`reload`)と、ルートから
     /// たどり直すときの各階層の一覧(`resolveLevel`)をメインで取っていた。いまは:
     /// - 一覧を作っている・階層を探している最中なら、今の `entries` は古いので、済んでから当てる(`pendingRevealSortKeys`)。
-    /// - たどり直しは、reader の要らない容器(実在するフォルダ・書庫の中の仮想フォルダ)の分を `FileIO` の上で辿り
+    /// - たどり直しは、reader の要らない容器(実在するフォルダ・書庫の中の仮想フォルダ)の分を `FileSystem` の上で辿り
     ///   (`BookInternalBrowsing.walk`)、最後の段の一覧もそこで作ったものを使う(一覧を取り直さない)。書庫・PDF・EPUB を開く
     ///   必要が出たら、そこから先だけ従来どおりメインで辿る(reader はメインだけが触る。型コメント)。
     func revealCurrentPage(sortKeys: [String]) {
@@ -715,9 +701,10 @@ final class BookContentsBrowserState: ObservableObject {
         let order = pageOrder
         let matchKey = sortKeys[0]
         revealTask = Task { [weak self] in
-            let walk = await FileIO.perform {
+            let walk = await FileSystem.run { access in
                 BookInternalBrowsing.walk(
-                    from: start, toward: matchKey, pageOrder: order, maxDepth: BookContentsBrowserState.maxResolutionDepth
+                    from: start, toward: matchKey, pageOrder: order, maxDepth: BookContentsBrowserState.maxResolutionDepth,
+                    access: access
                 )
             }
             self?.finishReveal(walk, sortKeys: sortKeys, generation: generation, token: token)
@@ -760,7 +747,7 @@ final class BookContentsBrowserState: ObservableObject {
                 target: target, last: last, levels: levels, resolver: resolver, pageOrder: pageOrder, matchKey: sortKeys[0]
             ))
             readerWorkTask = Task { [weak self] in
-                let output = await FileIO.perform {
+                let output = await FileSystem.run { access in
                     let value = input.value
                     let next = try? Self.openContainer(
                         value.target, from: value.last.0, locator: value.last.1, resolver: value.resolver
@@ -768,7 +755,7 @@ final class BookContentsBrowserState: ObservableObject {
                     return ReaderHandoff(value: next.flatMap {
                         Self.resolveLevel(
                             forMatchKey: value.matchKey, from: $0, path: value.levels,
-                            pageOrder: value.pageOrder, resolver: value.resolver
+                            pageOrder: value.pageOrder, resolver: value.resolver, access: access
                         )
                     })
                 }
@@ -839,7 +826,8 @@ final class BookContentsBrowserState: ObservableObject {
     /// **裏で呼ぶ**(reader を使う)ので nonisolated。並び順と解決役は呼ぶ側のものを渡す。
     private nonisolated static func resolveLevel(
         forMatchKey matchKey: String, from start: (BookEntryLevel, ArchiveLocator?),
-        path initialPath: [(BookEntryLevel, ArchiveLocator?)], pageOrder: [String: Int], resolver: NestedArchiveResolver
+        path initialPath: [(BookEntryLevel, ArchiveLocator?)], pageOrder: [String: Int], resolver: NestedArchiveResolver,
+        access: borrowing FileAccess
     ) -> (
         path: [(BookEntryLevel, ArchiveLocator?)], final: (BookEntryLevel, ArchiveLocator?),
         entries: [BookInternalBrowsing.Entry]
@@ -849,7 +837,7 @@ final class BookContentsBrowserState: ObservableObject {
         var path = initialPath
         for _ in 0..<Self.maxResolutionDepth {
             guard let levelEntries = try? BookInternalBrowsing.entries(
-                at: level, pageOrder: pageOrder
+                at: level, pageOrder: pageOrder, access: access
             ) else { return nil }
             if levelEntries.contains(where: { $0.matchKey == matchKey }) {
                 return (path, (level, locator), levelEntries)
@@ -912,19 +900,15 @@ final class BookContentsBrowserState: ObservableObject {
         guard locator.isNested else { return .openAsNewBook(locator.rootURL) }
         let input = ReaderHandoff(value: (locator: locator, resolver: resolver))
         readerWorkTask = Task { [weak self] in
-            let output = await FileIO.perform {
-                ReaderHandoff(value: try? input.value.resolver.materializeToIndependentFile(input.value.locator))
+            let output = await FileSystem.run { _ in
+                ReaderHandoff(value: (try? input.value.resolver.materializeToIndependentFile(input.value.locator)) ?? nil)
             }
-            guard let url = output.value else {
+            // 窓(この状態)がもう無いなら、書き出したものはここで手放され、窓口が消す。
+            guard let self, let file = output.value else {
                 self?.finishMaterializing(nil)
                 return
             }
-            guard let self else {
-                // 窓(この状態)がもう無い。書き出したものを残さない(消すのは FileIO の上で)。
-                Task { await FileIO.perform(qos: .utility) { try? FileManager.default.removeItem(at: url) } }
-                return
-            }
-            if self.finishMaterializing(url) { whenMaterialized(url) }
+            if self.finishMaterializing(file) { whenMaterialized(file.url) }
         }
         return .materializingNewBook
     }
@@ -932,14 +916,11 @@ final class BookContentsBrowserState: ObservableObject {
     /// 裏の書き出しが終わった(`resolveImageClick`)。書き出したものはこの状態が持ち、使ってよければ true。`releaseResources` が待つ間に
     /// 呼ばれていたら、書き出したものも消して false。
     @discardableResult
-    private func finishMaterializing(_ url: URL?) -> Bool {
+    private func finishMaterializing(_ file: TemporaryFile?) -> Bool {
         let released = finishReaderWork()
-        guard let url else { return false }
-        if released {
-            Task { await FileIO.perform(qos: .utility) { try? FileManager.default.removeItem(at: url) } }
-            return false
-        }
-        temporaryFileURLs.append(url)
+        // 解放の後なら持たない(手放され、窓口が消す)。
+        guard let file, !released else { return false }
+        temporaryFiles.append(file)
         return true
     }
 
@@ -972,12 +953,11 @@ final class BookContentsBrowserState: ObservableObject {
     }
 
     /// 「新しい本として開く」で書き出した一時ファイルを、開く側へ渡す(以後ここでは消さない)。開く側の `AppState` が引き受ける
-    /// (`AppState.ownedTemporaryCopies`。`temporaryFileURLs` のコメント)。書き出したものでなければ何もしない。
+    /// (`AppState.ownedTemporaryCopies`。`temporaryFiles` のコメント)。書き出したものでなければ何もしない。
     func handOffTemporaryFile(_ url: URL) {
-        guard temporaryFileURLs.contains(url) else { return }
-        temporaryFileURLs.removeAll { $0 == url }
-        // 渡したものだけが、窓が引き受けて消してよい一時コピーになる(TemporaryCopyRegistry。2026-10-05 の監査 A7-2)。
-        temporaryCopies.handOff(url)
+        guard let index = temporaryFiles.firstIndex(where: { $0.url == url }) else { return }
+        // 渡したものだけが、窓が引き受けて持つ一時コピーになる(TemporaryCopyRegistry。2026-10-05 の監査 A7-2)。
+        temporaryCopies.handOff(temporaryFiles.remove(at: index))
     }
 
     private func localizedErrorMessage(for error: Error, fallback: String.LocalizationValue) -> String {

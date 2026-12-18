@@ -19,7 +19,7 @@ two independent reads with different refresh triggers put "Sort Subfolders Like 
 decided by read-start order (`takeReadTicket`, `LoadedFolderListing.treeAction`), never by which read finished first. FSEvents reports
 symlink-resolved paths, so the tree maps them back to rows under linked roots through `FileBrowserTreeWatchPlan` (and dedupes watched folders by
 resolved path; each root's spellings are resolved once and cached, link by link, stopping before any path on a network volume —
-`resolvingSymlinksInPath` there blocked a FileIO thread on every watch update); Go to Folder moves to the on-disk spelling (`FileBrowserListing.onDiskSpelling`) so a typed `/volumes/x` matches the tree's rows. Store
+`resolvingSymlinksInPath` there blocked a FileSystem thread on every watch update); Go to Folder moves to the on-disk spelling (`FileBrowserListing.onDiskSpelling`) so a typed `/volumes/x` matches the tree's rows. Store
 notifications that concern particular books carry their IDs (`BookRelocationPlan.relocatedBookIDsUserInfoKey`,
 `ViewerViewModel.notificationConcerns`). **UI that holds bookIDs follows relocations through `BookRelocationNotice`**
 (`.booksDidRelocate`, 2026-10-04): `BookRecordRelocator.apply` (in-app moves and moves found outside the app alike) and the open-time

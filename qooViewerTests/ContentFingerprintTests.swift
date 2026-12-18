@@ -71,6 +71,13 @@ struct ContentFingerprintTests {
 
     // MARK: - 実際の本から測る
 
+    /// 開いた本と同じく、事実(`sourceFacts`)を添えて測る(指紋は事実から作る。事実の無い本には指紋が無い ―― 計画 fs-commonization の表 2 の 2)。
+    private func measure(_ book: MangaBook) async throws -> ContentFingerprint.Snapshot {
+        var opened = book
+        opened.sourceFacts = await BookSourceFacts.gather(book.sourceURL, makesBookmark: false)
+        return try #require(ContentFingerprint.current(for: opened))
+    }
+
     @Test("フォルダの本: ページ数と更新日時は取れ、ファイルサイズは取れない")
     func aFolderBookHasNoFileSize() async throws {
         let temporary = try TemporaryDirectory("fingerprint-folder")
@@ -80,7 +87,7 @@ struct ContentFingerprintTests {
         ])
         let book = try await FixtureBook.load(directory)
 
-        let snapshot = ContentFingerprint.current(for: book)
+        let snapshot = try await measure(book)
         #expect(snapshot.pageCount == 3)
         #expect(snapshot.modificationDate != nil)
         // `.fileSizeKey` は通常ファイルにしか付かない。フォルダの本はページ数と更新日時の
@@ -93,10 +100,10 @@ struct ContentFingerprintTests {
         let temporary = try TemporaryDirectory("fingerprint-grow")
         let directory = temporary.file("book")
         try FixtureFolder.make(at: directory, pages: [.init("p1.png", number: 1), .init("p2.png", number: 2)])
-        let before = ContentFingerprint.current(for: try await FixtureBook.load(directory))
+        let before = try await measure(try await FixtureBook.load(directory))
 
         try FixtureFolder.make(at: directory, pages: [.init("p3.png", number: 3)])
-        let after = ContentFingerprint.current(for: try await FixtureBook.load(directory))
+        let after = try await measure(try await FixtureBook.load(directory))
 
         #expect(before.pageCount == 2 && after.pageCount == 3)
         let recorded = ContentFingerprint.Recorded(
@@ -110,7 +117,7 @@ struct ContentFingerprintTests {
         let url = Fixtures.url("zip/zip-zipcli.cbz")
         let book = try await FixtureBook.load(url)
 
-        let snapshot = ContentFingerprint.current(for: book)
+        let snapshot = try await measure(book)
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         #expect(snapshot.fileSize == (attributes[.size] as? NSNumber)?.int64Value)
         #expect(snapshot.pageCount == book.pages.count)
@@ -123,12 +130,25 @@ struct ContentFingerprintTests {
         let directory = temporary.file("book")
         try FixtureFolder.make(at: directory, pages: [.init("p1.png", number: 1), .init("p2.png", number: 2)])
 
-        let first = ContentFingerprint.current(for: try await FixtureBook.load(directory))
-        let second = ContentFingerprint.current(for: try await FixtureBook.load(directory))
+        let first = try await measure(try await FixtureBook.load(directory))
+        let second = try await measure(try await FixtureBook.load(directory))
         #expect(first == second)
         let recorded = ContentFingerprint.Recorded(
             pageCount: first.pageCount, modificationDate: first.modificationDate, fileSize: first.fileSize
         )
         #expect(!ContentFingerprint.looksReplaced(recorded: recorded, current: second))
+    }
+
+    @Test("事実を持たない本には指紋が無く、比べようがない(差し替えなし)。以前はメインでその場で測っていた(計画 fs-commonization の表 2 の 2)")
+    func aBookWithoutFactsHasNoFingerprint() async throws {
+        let temporary = try TemporaryDirectory("fingerprint-no-facts")
+        let directory = temporary.file("book")
+        try FixtureFolder.make(at: directory, pages: [.init("p1.png", number: 1)])
+        let loaded = try await FixtureBook.load(directory)
+        let book = MangaBook(id: loaded.id, title: loaded.title, sourceURL: loaded.sourceURL, pages: loaded.pages)
+        #expect(book.sourceFacts == nil)
+        #expect(ContentFingerprint.current(for: book) == nil)
+        let recorded = ContentFingerprint.Recorded(pageCount: 5, modificationDate: .distantPast, fileSize: 1)
+        #expect(!ContentFingerprint.looksReplaced(recorded: recorded, current: nil))
     }
 }

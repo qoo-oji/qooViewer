@@ -34,28 +34,25 @@ enum NonBookFolderSweeper {
         // `/Volumes/<名前>` の名前は別のディスクでも同じになりうるので、同じ名前の別のディスクのフォルダを見て消しかねない)。
         // 記録したボリュームは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
         var recordedVolumesByBookID: [String: Set<String>] = [:]
-        let externalBookIDs = bookIDs.filter { MountTable.volumeRoot(of: $0) != nil }
+        let externalBookIDs = bookIDs.filter { PlaceKey.volumeRoot(of: $0) != nil }
         let anchors = metadataStore.records.anchorsNow(for: externalBookIDs)
         for bookID in externalBookIDs {
             recordedVolumesByBookID[bookID] = Set([anchors[bookID]?.fileNodeIdentifier?.volumeUUID].compactMap { $0 })
         }
-        // ファイルに触る(ブックマークの解決は繋がっていないボリュームで秒単位止まる)ので、メインの外で。FileIO の上で(CLAUDE.md の
-        // FileIO の約束。以前は Task.detached。2026-10-05 の効率の監査)。
+        // ファイルに触る(ブックマークの解決は繋がっていないボリュームで秒単位止まる)ので、メインの外で。FileSystem の上で(CLAUDE.md の
+        // FileSystem の約束。以前は Task.detached。2026-10-05 の効率の監査)。
         let recordedVolumes = recordedVolumesByBookID
-        let targets = await FileIO.perform(qos: .utility) {
+        let targets = await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             let mounts = volumes.mounts
             var currentVolumes: [String: String?] = [:]
             return probes.filter { probe in
-                guard ExternalMoveSweeper.isLocallyReachable(probe.bookID, mounts: mounts) else { return false }
-                if let root = MountTable.volumeRoot(of: probe.bookID) {
-                    if currentVolumes[root] == nil {
-                        currentVolumes[root] = .some(mounts.volumeIdentifier(URL(fileURLWithPath: root, isDirectory: true)))
-                    }
-                    guard let current = currentVolumes[root] ?? nil,
-                          recordedVolumes[probe.bookID]?.contains(current) == true else { return false }
-                }
-                return probe.isNonBookFolderAtRecordedPath(volumes: volumes)
+                guard ExternalMoveSweeper.isLocallyReachable(probe.bookID, mounts: mounts),
+                      ItemStatus.isOnRecordedVolume(
+                          probe.bookID, recordedVolumeUUIDs: recordedVolumes[probe.bookID] ?? [], mounts: mounts,
+                          seen: &currentVolumes, access: access)
+                else { return false }
+                return probe.isNonBookFolderAtRecordedPath(volumes: volumes, access: access)
             }.map(\.bookID)
         }
         guard !targets.isEmpty else { return 0 }

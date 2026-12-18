@@ -43,12 +43,12 @@ extension ItemRecords {
 
 extension DocumentFolder {
     func write(_ data: Data, as name: String, creatingFolders: Bool = true) throws {
-        try write(data, as: name, recording: .kept, creatingFolders: creatingFolders)
+        try FileSystem.onCurrentThread { try write(data, as: name, recording: .kept, creatingFolders: creatingFolders, using: $0) }
     }
 
     func saveLatest(_ name: String, make: @escaping @Sendable () throws -> DocumentSave,
                     done: (@Sendable (Error?) -> Void)? = nil) {
-        saveLatest(name, recording: .kept, make: make, done: done)
+        saveLatest(name, recording: .kept, make: { _ in try make() }, done: done)
     }
 }
 

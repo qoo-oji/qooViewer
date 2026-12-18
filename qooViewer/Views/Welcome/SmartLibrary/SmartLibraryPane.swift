@@ -262,11 +262,11 @@ struct SmartLibrarySidebar: View {
         ))
     }
 
-    /// 対象フォルダを Finder で開く。在るかの確かめは FileIO の上で(ネットワークのボリュームで main を止めない)。
+    /// 対象フォルダを Finder で開く。在るかの確かめは FileSystem の上で(ネットワークのボリュームで main を止めない)。
     private func showFolderInFinder(_ url: URL) {
         let path = url.path
         Task { @MainActor in
-            if await FileIO.perform({ FileManager.default.fileExists(atPath: path) }) {
+            if await FileSystem.run({ access in access.exists(URL(filePath: path), followingLinks: true) }) {
                 FinderReveal.reveal(url)
             } else {
                 UserFeedback.beep()
@@ -281,10 +281,9 @@ struct SmartLibrarySidebar: View {
         // AppState は弱く持つ(応答しない共有から落とされたフォルダの確かめが終わらなくても、閉じたウインドウを生かし続けない。
         // 2026-09-23 の 3 回目の監査の低)。
         Task { @MainActor [weak appState, store, folderAccess] in
-            let folders = await FileIO.perform {
+            let folders = await FileSystem.run { access in
                 urls.filter { url in
-                    var isDirectory: ObjCBool = false
-                    return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+                    (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
                 }
             }
             let result = await SmartLibraryTargetAdding.add(
@@ -317,12 +316,15 @@ struct SmartLibrarySidebar: View {
             guard let urls, appState?.preferences?.smartLibraryFeatureEnabled ?? false else { return }
             // シークレットフォルダそのもの・その中は足さずに知らせる(2026-10-04 の監査 X-7。以前は足して、一冊も並ばなかった)。
             let refused = urls.filter(SmartLibraryTargetAdding.isRefusedAsSecret)
-            for url in urls where !SmartLibraryTargetAdding.isRefusedAsSecret(url) {
-                folderAccess.add(url: url)
-                store.addFolder(url)
+            Task { [weak appState] in
+                let accepted = urls.filter { !SmartLibraryTargetAdding.isRefusedAsSecret($0) }
+                for url in accepted { await folderAccess.add(url: url) }
+                // 許可の追加を待つ間に機能が切られていたら足さない(許可は機能のものではないので残す)。
+                guard appState?.preferences?.smartLibraryFeatureEnabled ?? false else { return }
+                accepted.forEach { store.addFolder($0) }
+                // 知らせはホームの下(AppState.postViewerNotice)。
+                if !refused.isEmpty { appState?.postViewerNotice(SmartLibraryTargetAdding.secretRefusedMessage(refused, locale: locale)) }
             }
-            // 知らせはホームの下(AppState.postViewerNotice)。
-            if !refused.isEmpty { appState?.postViewerNotice(SmartLibraryTargetAdding.secretRefusedMessage(refused, locale: locale)) }
         }
     }
 
@@ -2056,7 +2058,7 @@ struct SmartLibraryContent: View {
     /// 本の実体の URL(パスそのもの。FolderAccessStore が許可した対象フォルダの中)を確かめてから `body` を呼ぶ。
     /// 見つからなければ理由を添えて「本が見つかりません」(SmartBookOpenProbe)。
     ///
-    /// **在るかの確かめは FileIO の上で**(2026-09-22 の監査で指摘)。一覧は保存した前回のものを先に出すので、対象フォルダが
+    /// **在るかの確かめは FileSystem の上で**(2026-09-22 の監査で指摘)。一覧は保存した前回のものを先に出すので、対象フォルダが
     /// 眠っている・切れているネットワークのボリュームでも表紙は並ぶ。そこで main から `fileExists` を呼ぶと、クリック 1 回で
     /// SMB のタイムアウト(30 秒)までアプリ全体が固まった。返ってこなければ期限で鳴らしてやめる(2026-10-04 の監査 O-5)。
     ///
@@ -2092,7 +2094,7 @@ struct SmartLibraryContent: View {
     }
 
     /// 何冊か(右クリックの相手)の URL を確かめてから `body` を呼ぶ。見つかった本だけを渡し、1 冊も見つからなければ
-    /// 「本が見つかりません」(先頭の本の理由)。確かめは FileIO の上で、期限つき(`withResolvedURL` と同じ理由)。
+    /// 「本が見つかりません」(先頭の本の理由)。確かめは FileSystem の上で、期限つき(`withResolvedURL` と同じ理由)。
     private func withResolvedURLs(for books: [SmartBook], _ body: @escaping @MainActor ([URL]) -> Void) {
         let urls = books.map { URL(fileURLWithPath: $0.id, isDirectory: $0.kind == .folder) }
         let paths = urls.map(\.path)

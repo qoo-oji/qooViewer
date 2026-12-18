@@ -81,6 +81,55 @@ struct DebugControlPortTests {
         #expect(inner.first?["title"] as? String == "Inner")
     }
 
+    /// 段 3 で実機の確かめに足した 4 つの頼み(許可のブックマーク・同期フォルダ付きのコレクション・同期の様子・フォルダの許可)。
+    /// 実機ではアプリの外のパスに使うが、ここではテストの一時フォルダ(サンドボックスの中でも自分で作った場所)で入口の形を確かめる。
+    @Test("許可のブックマーク・同期フォルダ付きのコレクション・同期の様子・フォルダの許可の頼みが、窓口を通って答える")
+    func grantAndSyncCommands() async throws {
+        let harness = try AppStoresHarness(label: "debug-port-grants")
+        defer { harness.close() }
+        let port = makePort(harness)
+        let shelf = try harness.temporary.directory("shelf")
+        let book = shelf.appendingPathComponent("book")
+        try FixtureFolder.make(at: book, pages: [.init("001.jpg", number: 1)])
+
+        // 許可のブックマーク: 窓口が作ったブックマークを base64 で返す(解けば同じ場所)。
+        let grant = try #require(try await port.perform("makeGrantBookmark", arguments: ["path": shelf.path]) as? [String: String])
+        let encoded = try #require(grant["base64"])
+        let data = try #require(Data(base64Encoded: encoded))
+        var isStale = false
+        let resolved = try URL(resolvingBookmarkData: data, options: [.withSecurityScope], bookmarkDataIsStale: &isStale)
+        #expect(resolved.standardizedFileURL.path == shelf.standardizedFileURL.path)
+
+        // 同期フォルダ付きのコレクション → 同期の様子 → ライブラリごと消す。
+        let created = try #require(try await port.perform("createCollection", arguments: [
+            "library": "Port Library", "name": "Port Shelf", "paths": [book.path], "syncFolder": shelf.path,
+        ]) as? [String: Int])
+        #expect(created["items"] == 1)
+        let store = harness.stores.collectionStore
+        let library = try #require(store.libraries.first { $0.name == "Port Library" })
+        let collection = try #require(store.collections(in: library).first)
+        #expect(collection.autoFolderSyncs)
+        let sync = try #require(try await port.perform("collectionSync", arguments: ["library": "Port Library"]) as? [String: Any])
+        #expect(sync["exists"] as? Bool == true)
+        #expect((sync["reviewCounts"] as? [Int])?.count == 1)
+        let deleted = try #require(try await port.perform(
+            "collectionSync", arguments: ["library": "Port Library", "deleteLibrary": true]) as? [String: Bool])
+        #expect(deleted["deleted"] == true)
+        #expect(!store.libraries.contains { $0.name == "Port Library" })
+        let gone = try #require(try await port.perform("collectionSync", arguments: ["library": "Port Library"]) as? [String: Bool])
+        #expect(gone["exists"] == false)
+
+        // フォルダの許可: 足すと覆われ、取り消すと覆われない(パスは返さない)。
+        let added = try #require(try await port.perform("folderAccess", arguments: ["add": shelf.path, "path": shelf.path]) as? [String: Any])
+        #expect(added["covered"] as? Bool == true)
+        #expect((added["statuses"] as? [String])?.isEmpty == false)
+        let removed = try #require(try await port.perform(
+            "folderAccess", arguments: ["remove": shelf.path, "path": shelf.path]) as? [String: Any])
+        #expect(removed["covered"] as? Bool == false)
+        #expect(removed["status"] is NSNull)
+        #expect(JSONSerialization.isValidJSONObject(removed))
+    }
+
     @Test("返事のファイル名は頼みのファイル名だけ(outbox の外を指す名前・隠しファイル・区切りを含む名前は使わない)")
     func replyNamesStayInsideTheOutbox() {
         #expect(DebugControlPort.isSafeReplyName("1791678932904-c3d37685"))

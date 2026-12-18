@@ -262,9 +262,9 @@ struct WelcomeView: View {
             // 方針(CollectionStore.createCollection)に阻まれて、行が作られないまま
             // 「本を追加」パネルだけが開くことになる。
             if books.isEmpty, let folder = canonicalFolder?.url, folderAccess.isPathCovered(folder) {
-                // フォルダを列挙するので FileIO の上で(R7。以前は `Task.detached`)。
-                books = await FileIO.perform {
-                    CollectionAutoFolderScan.books(in: folder, order: order)
+                // フォルダを列挙するので FileSystem の上で(R7。以前は `Task.detached`)。
+                books = await FileSystem.run { access in
+                    CollectionAutoFolderScan.books(in: folder, order: order, access: access)
                 }
             }
             // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
@@ -311,19 +311,21 @@ struct WelcomeView: View {
                 )
                 return
             }
+            // 棚のフォルダを落として作ったときは、そのフォルダの許可も預ける(2026-09-27)。落としたフォルダにはドロップの
+            // 許可が付いているが、自動登録フォルダを走査するのは FolderAccessStore が覆う場所だけなので、預けないと
+            // 「アクセスを許可」待ちのまま止まっていた(docs/14 の「フォルダをドロップ → 権限も付いてくる」はこれで本当になる)。
+            // シートで別のフォルダへ変えたときは、そのフォルダの許可は付いてこないので預けない。
+            // 預けるのはメインの外でブックマークを作るので待つ(以前は同じ周回で預けていた)。待つのは行を作る**前** ―― 作った
+            // コレクションと自動登録フォルダの書き込みの間に待ちを挟まない(計画 fs-commonization の段 3 の照合)。
+            if let autoFolder, canonicalFolder != nil, creation.fromDrop, creation.fromShelf,
+               autoFolder == creation.autoFolder, !folderAccess.isPathCovered(autoFolder) {
+                await folderAccess.add(url: autoFolder)
+            }
             guard let created = collectionStore.createCollection(
                 name: name, in: library, items: pending
             ) else { return }
-            if let autoFolder, let canonicalFolder {
+            if autoFolder != nil, let canonicalFolder {
                 collectionStore.setAutoFolder(canonicalFolder, for: created)
-                // 棚のフォルダを落として作ったときは、そのフォルダの許可も預ける(2026-09-27)。落としたフォルダにはドロップの
-                // 許可が付いているが、自動登録フォルダを走査するのは FolderAccessStore が覆う場所だけなので、預けないと
-                // 「アクセスを許可」待ちのまま止まっていた(docs/14 の「フォルダをドロップ → 権限も付いてくる」はこれで本当になる)。
-                // シートで別のフォルダへ変えたときは、そのフォルダの許可は付いてこないので預けない。
-                if creation.fromDrop, creation.fromShelf, autoFolder == creation.autoFolder,
-                   !folderAccess.isPathCovered(autoFolder) {
-                    folderAccess.add(url: autoFolder)
-                }
             }
             coverExtractor.enqueue(collectionStore.items(in: created, sort: .dateAddedAscending))
             // **ドロップで作ったときはパネルを出さない**(ユーザー指示 2026-09-09)。

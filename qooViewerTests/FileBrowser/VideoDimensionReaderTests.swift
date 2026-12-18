@@ -218,7 +218,7 @@ struct VideoDimensionReaderTests {
         let temporary = try TemporaryDirectory("video-key")
         let url = temporary.file("clip.mp4")
         try Data("bytes".utf8).write(to: url)
-        let table = MountTable.current()
+        let table = FileSystem.volumes()
         let plain = try #require(FileBrowserThumbnailKey.of(url, mountTable: table))
         let video = try #require(FileBrowserThumbnailKey.ofVideo(url, mountTable: table))
         #expect(video.variant == VideoThumbnailer.cacheVariant)

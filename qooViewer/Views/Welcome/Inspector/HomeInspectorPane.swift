@@ -309,16 +309,16 @@ private struct HomeInspectorFileBrowserItem: View {
         } else {
             // 利用者が入っていないフォルダの中を自分から読むので、ファイルブラウザの約束に従う(docs/15「サンドボックスと TCC の約束」):
             // ネットワーク越しのボリュームは読まない(矢印キーで選ぶたびに共有へ取りに行き、眠っている NAS では 1 つごとに 30 秒
-            // FileIO を塞ぐ)、TCC の保護下の場所は見ているフォルダと同じ場所のときだけ(読むと許可のダイアログが出る)。
+            // FileSystem を塞ぐ)、TCC の保護下の場所は見ているフォルダと同じ場所のときだけ(読むと許可のダイアログが出る)。
             // 読まなかったフォルダは本でないものとして出す(右クリックの「メタデータの編集…」なら、確かめたうえで本として出る)。
             // 判定そのものは子フォルダの中を全部読まない `ShelfFolderResolver.isSingleBookFolder`(右クリックと同じ)。
             let url = effective.url
-            guard DirectoryProbe.mayReadUnentered(url, from: currentFolder, mountTable: .current()) else {
+            guard DirectoryProbe.mayReadUnentered(url, from: currentFolder, mountTable: FileSystem.volumes()) else {
                 isBook = false
                 return
             }
             isBook = nil
-            let result = await FileIO.perform { ShelfFolderResolver.isSingleBookFolder(url) }
+            let result = await FileSystem.run { access in ShelfFolderResolver.isSingleBookFolder(url, access: access) }
             guard !Task.isCancelled else { return }
             // 調べている間に「メタデータの編集…」で本と分かっていたら、そちらを残す(欄が出て頼みを拾ったあとで消さない)。
             isBook = result || bookPathConfirmedByRequest == url.path

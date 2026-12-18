@@ -74,7 +74,7 @@ final class CollectionStore: ObservableObject {
     // 本 1 冊ぶんを引くたびに全件を線形に舐めていた)と id の索引(2026-09-25 の監査)を作り、insert/delete のたびに捨てていた)。
 
     private var activationObserver: NSObjectProtocol?
-    private var volumeObservers: [NSObjectProtocol] = []
+    private var volumeObservation: AnyCancellable?
     private var isRefreshingExistence = false
     private var needsAnotherExistenceRefresh = false
     /// 走っている存在確認(settleExistenceRefreshが待つためだけに持つ)。
@@ -107,21 +107,14 @@ final class CollectionStore: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleExistenceRefresh() }
         }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        volumeObservers = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification].map { name in
-            workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scheduleExistenceRefresh() }
-            }
+        volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleExistenceRefresh() }
         }
     }
 
     deinit {
         if let activationObserver {
             NotificationCenter.default.removeObserver(activationObserver)
-        }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for observer in volumeObservers {
-            workspaceCenter.removeObserver(observer)
         }
     }
 
@@ -133,11 +126,7 @@ final class CollectionStore: ObservableObject {
             NotificationCenter.default.removeObserver(activationObserver)
             self.activationObserver = nil
         }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for observer in volumeObservers {
-            workspaceCenter.removeObserver(observer)
-        }
-        volumeObservers = []
+        volumeObservation = nil
         // 走っている実体の確認は捨て、以後は予約も受けない(確認の後ろの仕事が、閉じた後のストアを読みに行かないように。テストで、
         // 閉じた後に終わった確認がコンテナの無い文脈を読んで落ちた)。
         didRelease = true
@@ -667,11 +656,11 @@ final class CollectionStore: ObservableObject {
         return ids
     }
 
-    /// `allRegisteredBookIDs` を `MountTable.normalized` で揃えたもの(`FileSystemChange.touchesAny` の材料。AppStores)。
+    /// `allRegisteredBookIDs` を `PlaceKey.trimmingTrailingSlashes` で揃えたもの(`FileSystemChange.touchesAny` の材料。AppStores)。
     func normalizedRegisteredBookPaths() -> Set<String> {
         let ids = allRegisteredBookIDs()
         if let normalized = registeredBookIDsMemo?.normalized { return normalized }
-        let normalized = Set(ids.map(MountTable.normalized))
+        let normalized = Set(ids.map(PlaceKey.trimmingTrailingSlashes))
         registeredBookIDsMemo?.normalized = normalized
         return normalized
     }
@@ -1100,25 +1089,24 @@ final class CollectionStore: ObservableObject {
     /// `nonisolated`: ブックマークの生成はファイルへの問い合わせを伴い、1件あたりは短いが
     /// 千冊規模の棚では合計で秒に近づく。自動登録フォルダの走査はこれをメインアクターの外で
     /// 回す(CollectionAutoFolderScanner.finishScan参照)。ストアの状態には一切触れない。
-    nonisolated static func makePendingItem(for url: URL) -> PendingItem? {
+    nonisolated static func makePendingItem(for url: URL, access: borrowing FileAccess) -> PendingItem? {
         // ブックマークから解決した URL(メタデータの編集・ビューアの「コレクションに登録」。2026-09-23)は、スコープを開けて
         // いないとブックマークを作れない。落とされた URL・対象フォルダの中の本では何もしない。
-        let didAccess = url.startAccessingSecurityScopedResource()
-        defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-        var isDirectory: ObjCBool = false
-        _ = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        let scope = FileSystem.beginAccess(url)
+        defer { scope.end() }
+        let isDirectory = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
         // StackNest の参照ファイルの本は、どの入口から来ても入れない(2026-10-18 のレビュー。守りを入口ごとに足すと漏れるので
         // ここで): 参照ファイルは StackNest が開くたびに書き直し期限が切れると消すファイルで、行が消えるパスを指し、表紙を作る
         // 待ち行列が鍵の付いた要求を StackNest へ出し続ける。名前だけでなく実ファイルかも見る(同じ名前のフォルダは、BookLoader と
         // 同じくフォルダの本)。
-        if !isDirectory.boolValue, isStackNestReferenceFile(url.lastPathComponent) { return nil }
+        if !isDirectory, isStackNestReferenceFile(url.lastPathComponent) { return nil }
         // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ入れない ―― 以前どおり)。
-        guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url), let bookmarkData = anchors.bookmarkData else { return nil }
-        let title = itemTitle(for: url, isDirectory: isDirectory.boolValue)
+        guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url, access: access), let bookmarkData = anchors.bookmarkData else { return nil }
+        let title = itemTitle(for: url, isDirectory: isDirectory)
         return PendingItem(
             url: url, bookmarkData: bookmarkData, title: title,
             identifier: anchors.fileNodeIdentifier,
-            fileDates: BookFileDates.read(at: url)
+            fileDates: BookFileDates.read(at: url, access: access)
         )
     }
 
@@ -1140,15 +1128,16 @@ final class CollectionStore: ObservableObject {
     ///   開いた後にそのフォルダをシークレットフォルダへ足すと、押せるのに断られた。開かずに書く経路(ドロップ・本を追加・ファイル
     ///   ブラウザ・サイドパネル)は渡さない(場所で決める。CLAUDE.md「Secret folders」)。
     ///
-    /// 1 冊ごとにファイルへ問い合わせるブロッキング I/O なので FileIO の上で(2026-10-06 の応答性の点検 R7 ―― 以前は `@concurrent` で
+    /// 1 冊ごとにファイルへ問い合わせるブロッキング I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7 ―― 以前は `@concurrent` で
     /// 協調スレッドプールの上を走り、応答しない共有の本を落とすとプールのスレッドを塞いだ)。
     nonisolated static func makePendingItems(
         for urls: [URL], decidedNotSecret: Set<String> = []
     ) async -> [PendingItem] {
-        // シークレットフォルダの一覧は FileIO に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileIO の中へ届かない)。
+        // シークレットフォルダの一覧は FileSystem に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileSystem の中へ届かない)。
         let secretFolders = SecretFolderStore.currentAppWideMatcher
-        return await FileIO.perform {
-            urls.filter { decidedNotSecret.contains($0.path) || !secretFolders.contains(path: $0.path) }.compactMap(makePendingItem(for:))
+        return await FileSystem.run { access in
+            urls.filter { decidedNotSecret.contains($0.path) || !secretFolders.contains(path: $0.path) }
+                .compactMap { makePendingItem(for: $0, access: access) }
         }
     }
 
@@ -1419,15 +1408,17 @@ final class CollectionStore: ObservableObject {
 
         private init(url: URL) { self.url = url }
 
-        /// 実体のパスにする(**ブロッキングする**ので `FileIO` の上で)。求め方は窓口 B(`ItemFacts.realPath`。2026-12-17 ―― 以前は
+        /// 実体のパスにする(**ブロッキングする**ので `FileSystem` の上で)。求め方は窓口 B(`ItemFacts.realPath`。2026-12-17 ―― 以前は
         /// ここが窓口 B の部品とネットワークの段で止まる決まりを自分で組んでいた)。
-        static func canonicalBlocking(_ url: URL, mounts: MountTable = .current()) -> AutoFolder {
-            AutoFolder(url: ItemFacts.realPath(url, mounts: mounts))
+        static func canonicalBlocking(
+            _ url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
+        ) -> AutoFolder {
+            AutoFolder(url: ItemFacts.realPath(url, mounts: mounts, access: access))
         }
 
-        /// 実体のパスにする(`FileIO` の上で確かめる)。
+        /// 実体のパスにする(`FileSystem` の上で確かめる)。
         static func canonical(_ url: URL) async -> AutoFolder {
-            await FileIO.perform { canonicalBlocking(url) }
+            await FileSystem.run { access in canonicalBlocking(url, access: access) }
         }
     }
 
@@ -1481,7 +1472,7 @@ final class CollectionStore: ObservableObject {
         var moves: [String: String] = [:]
         for collection in allCollections() {
             guard let path = collection.autoFolderPath,
-                  let moved = change.relocatedPath(for: path).map(MountTable.normalized), moved != path else { continue }
+                  let moved = change.relocatedPath(for: path).map(PlaceKey.trimmingTrailingSlashes), moved != path else { continue }
             updateCollection(collection.id) { $0.autoFolderPath = moved }
             moves[path] = moved
             changed = true
@@ -1626,19 +1617,19 @@ final class CollectionStore: ObservableObject {
     // MARK: - 開く前のURL解決・存在確認
 
     /// ブックマークを解決して、在れば URL を返す。ブックマークの解決と存在確認はボリュームへの問い合わせなので、多くを続けて
-    /// 確かめる所(一覧の並びをたどる「次の本へ」。`AppState.openInSequence`)は `FileIO` の上から呼ぶ。
+    /// 確かめる所(一覧の並びをたどる「次の本へ」。`AppState.openInSequence`)は `FileSystem` の上から呼ぶ。
     /// 「次の本へ」がたどるときは裏の解決(既定)―― 飛ばす本の共有へ繋ぎに行かない。
     ///
     /// 材料は記録の手がかり(ブックマーク・記録したパス・ボリュームの UUID)。ブックマークの無い本は記録したパスで見る(2026-12-13 の見直し。
     /// 以前は空のデータを「使えないブックマーク」として渡し、そこに在る本も開けなかった)。何冊も続けて確かめる所は `volumes` を 1 回作って渡す。
     nonisolated static func existingURL(
         fromBookmark data: Data?, recordedPath: String?, volumeUUID: String? = nil,
-        purpose: BookmarkResolution.Purpose = .background, volumes: ItemStatus.Volumes? = nil
+        purpose: BookmarkPurpose = .background, volumes: ItemStatus.Volumes? = nil, access: borrowing FileAccess
     ) -> URL? {
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中まで追ったものは開かない(一覧で「見つからない」と出している本。
         // BookLocationResolver.resolve のコメント)。
         ItemStatus.judge(.init(recordedPath: recordedPath, bookmark: data, volumeUUID: volumeUUID),
-                         volumes: volumes ?? .current(), purpose: purpose).presentURL
+                         volumes: volumes ?? .current(), purpose: purpose, access: access).presentURL
     }
 
     /// キャッシュ済みの存在確認結果。**ファイルアクセスを一切行わない**ので、一覧の描画から
@@ -1700,7 +1691,7 @@ final class CollectionStore: ObservableObject {
         let syncFolders: [UUID: SyncFolderProbe] = Dictionary(
             allCollections().compactMap { collection -> (UUID, SyncFolderProbe)? in
                 guard collection.isSynced, let path = collection.autoFolderPath else { return nil }
-                let normalized = MountTable.normalized(path)
+                let normalized = PlaceKey.trimmingTrailingSlashes(path)
                 return (collection.id, SyncFolderProbe(
                     path: path, recordedVolume: recordedFolderVolumes[path]?.mountVolume,
                     isAccessible: syncFolderIsAccessible(normalized), bookmark: syncFolderBookmark(normalized)))
@@ -1714,9 +1705,9 @@ final class CollectionStore: ObservableObject {
         }
         // [weak self]で受けたselfを、awaitをまたぐ前にguard letで強参照へ変換しておく
         // (理由はRecentFilesStore.scheduleRefresh()の同種のコメント参照)。
-        // 確かめ(ブックマークの解決・日付の読み取り)はブロッキングする I/O なので FileIO の上で(2026-10-06 の応答性の点検 R7。以前は
+        // 確かめ(ブックマークの解決・日付の読み取り)はブロッキングする I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は
         // `Task.detached` で、アクティブ化・ボリュームの着脱のたびに、応答しない共有の本があると協調スレッドプールのスレッドを冊数 ×
-        // 30 秒塞いだ)。取り消し(ライブラリ機能を OFF にした)は FileIO が中の旗へ橋渡しする。
+        // 30 秒塞いだ)。取り消し(ライブラリ機能を OFF にした)は FileSystem が中の旗へ橋渡しする。
         existenceRefreshTask = Task { [weak self] in
             struct Outcome: Sendable {
                 let locations: [UUID: BookLocation]
@@ -1728,7 +1719,7 @@ final class CollectionStore: ObservableObject {
                 /// `.missing` の本のうち、ブックマークがゴミ箱の中へ解けるもの(まだ戻せる)。
                 let inTrash: Set<UUID>
             }
-            let outcome = await FileIO.perform(qos: .utility) { () -> Outcome? in
+            let outcome = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> Outcome? in
                 // マウント中のボリュームは1回だけ数えて使い回す(本ごとに数え直すと、
                 // 数百冊の棚でマウント一覧の問い合わせがそのぶん繰り返される)。
                 let volumes = ItemStatus.Volumes.current()
@@ -1738,7 +1729,7 @@ final class CollectionStore: ObservableObject {
                 for probe in probes {
                     // 取り消し = ライブラリ機能を OFF にした(setLibraryFeatureEnabled)。残りは確かめない。
                     guard !Cancellation.isRequestedInCurrentScope else { return nil }
-                    let status = BookLocationResolver.status(of: probe, volumes: volumes)
+                    let status = BookLocationResolver.status(of: probe, volumes: volumes, access: access)
                     let location = BookLocationResolver.location(for: status)
                     result[probe.itemID] = location
                     // 見つからない本のうち、ゴミ箱の中にあるもの(戻せるので、同期でも尋ねない)。以前はブックマークをもう一度解いていた。
@@ -1748,19 +1739,19 @@ final class CollectionStore: ObservableObject {
                     // 実体に届いた本だけ、ついでに作成日・変更日を読む(fileDatesByItemIDのコメント)。
                     // 読むのは属性だけだが、サンドボックスの外の本なのでスコープを開けてから。
                     if let url = location.url {
-                        let didStart = url.startAccessingSecurityScopedResource()
-                        dates[probe.itemID] = BookFileDates.read(at: url)
-                        if didStart { url.stopAccessingSecurityScopedResource() }
+                        let scope = FileSystem.beginAccess(url)
+                        dates[probe.itemID] = BookFileDates.read(at: url, access: access)
+                        scope.end()
                     }
                 }
                 var folderStatuses: [UUID: SyncFolderStatus] = [:]
                 var folderVolumes: [UUID: String] = [:]
                 for (id, folder) in syncFolders {
                     guard !Cancellation.isRequestedInCurrentScope else { return nil }
-                    let status = Self.syncFolderStatus(folder, volumes: volumes)
+                    let status = Self.syncFolderStatus(folder, volumes: volumes, access: access)
                     folderStatuses[id] = status
                     if status == .present, folder.recordedVolume == nil,
-                       let volume = volumes.mounts.volumeIdentifier(URL(fileURLWithPath: folder.path, isDirectory: true)) {
+                       let volume = ItemFacts.mountVolume(of: URL(fileURLWithPath: folder.path, isDirectory: true), access: access) {
                         folderVolumes[id] = volume
                     }
                 }
@@ -1875,7 +1866,7 @@ final class CollectionStore: ObservableObject {
     /// 同期フォルダを読む許可があるか(パス → 許可。AppStores が `FolderAccessStore.isPathCovered` を渡す)。
     var syncFolderIsAccessible: (String) -> Bool = { _ in true }
 
-    /// 同期フォルダの様子を決める材料(メインアクターで写し取って `FileIO` へ渡す)。
+    /// 同期フォルダの様子を決める材料(メインアクターで写し取って `FileSystem` へ渡す)。
     nonisolated struct SyncFolderProbe: Sendable {
         let path: String
         /// 記録したボリュームの同定(フォルダの記録の `mountVolume`)。
@@ -1895,15 +1886,17 @@ final class CollectionStore: ObservableObject {
         case unknown
     }
 
-    /// 同期フォルダの様子を、状況の表の順に決める(**ブロッキングする**ので `FileIO` の上で)。順番(ボリュームの接続を同定まで → 許可 →
+    /// 同期フォルダの様子を、状況の表の順に決める(**ブロッキングする**ので `FileSystem` の上で)。順番(ボリュームの接続を同定まで → 許可 →
     /// そのパスに在るか → ブックマーク)は窓口 C(`ItemStatus.judgeFolder`。自動リネームの対象フォルダ・自動登録フォルダの欄と同じ口)が
     /// 持ち、ここは答えを状況の表へ写すだけ(2026-12-17。以前はここが自分で順番と `fileExists` を持っていた)。動いた・ゴミ箱の中・削除
     /// されたは、同期フォルダのブックマークで見分ける(ブックマークはフォルダそのものを指すので、フォルダ自身の改名も、上のフォルダの改名も、
     /// 同じく「動いた」)。
-    nonisolated static func syncFolderStatus(_ probe: SyncFolderProbe, volumes: ItemStatus.Volumes) -> SyncFolderStatus {
+    nonisolated static func syncFolderStatus(
+        _ probe: SyncFolderProbe, volumes: ItemStatus.Volumes, access: borrowing FileAccess
+    ) -> SyncFolderStatus {
         let status = ItemStatus.judgeFolder(
             atPath: probe.path, recordedVolume: probe.recordedVolume, hasAccess: probe.isAccessible, bookmark: probe.bookmark,
-            followsLink: true, volumes: volumes
+            followsLink: true, volumes: volumes, access: access
         )
         // 3. そのパスに在る(動いた先に在る ―― ブックマークの答え ―― は 4 で、何もしない)。比べるのは窓口 A の鍵。
         if let found = status.presentURL, PlaceKey(found) == PlaceKey(path: probe.path) { return .present }

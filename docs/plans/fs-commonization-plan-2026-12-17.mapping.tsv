@@ -1,0 +1,288 @@
+番号	ファイル	関数	今の操作(台帳)	窓口の口	判定	理由
+1	App/AppStores.swift	AppStores.init	observe	volumeChanges	G17	マウントの知らせ。購読が 15 か所あり、1 人しか読めない AsyncStream では配れない
+2	App/DebugControlPort.swift	DebugControlPort.open	attr	info	組める	
+3	App/DebugControlPort.swift	DebugControlPort.perform	ident	bookmark	組める	
+4	App/DebugControlPort.swift	DebugControlPort.scanInbox	delete,list,read	list・read・作る・消す(agreedFolder の中)	組める	
+5	App/DebugControlPort.swift	DebugControlPort.source	watch	watchForWrites	組める	
+6	App/DebugControlPort.swift	DebugControlPort.start	create,delete,handle,list,watch	watchForWrites・list・openForReading/openForWriting・作る・消す(agreedFolder の中)	組める	
+7	App/DebugControlPort.swift	DebugControlPort.write	read,write	write(agreedFolder の中)	組める	取り決めたフォルダの口 agreedFolder(表 7)
+8	Models/AutoRename.swift	AutoRenameFileSystem.fileSnapshot	attr	info	組める	
+9	Models/AutoRename.swift	AutoRenameFileSystem.isBeingCopiedByFinder	xattr	extendedAttribute/setExtendedAttribute	組める	
+10	Models/AutoRename.swift	AutoRenameFileSystem.modificationDate	attr	-	対象外	stat の値の解釈
+11	Models/AutoRename.swift	AutoRenameFileSystem.snapshot	attr	info	組める	
+12	Models/WindowTitle.swift	WindowTitle.startupVolumeName	attr,query	VolumeTable の VolumeInfo.name(メインの外で読んで持った表示名)	G6	起動ボリュームの表示名をメインで読みうる。表 2 の 4 の出る場所に「ウインドウのタイトル」が無い
+13	Services/ArchiveReading.swift	ArchiveReading.extract	write	write	組める	
+14	Services/AutoRename/AutoRenameScanning.swift	AutoRenameScanner.decideItems	attr	info	組める	
+15	Services/AutoRename/AutoRenameScanning.swift	AutoRenameScanner.isPackage	attr	info	組める	
+16	Services/AutoRename/AutoRenameScanning.swift	AutoRenameScanner.visit	attr	info	組める	
+17	Services/AutoRename/AutoRenameScanning.swift	AutoRenameTargetProbe.availability	attr	info	G7	access(R|W|X)。ItemInfo に「中へ入れるか(X)」が無い
+18	Services/AutoRename/AutoRenameService.swift	AutoRenameService.performAvailabilityPass	watch	currentWatchPosition	組める	
+19	Services/AutoRename/AutoRenameService.swift	AutoRenameService.readOnlyDidChange	watch	currentWatchPosition	組める	
+20	Services/AutoRename/AutoRenameService.swift	AutoRenameService.runPendingWork	attr	info	組める	
+21	Services/AutoRename/AutoRenameService.swift	AutoRenameService.start	observe	volumeChanges	G17	マウントの知らせの購読
+22	Services/AutoRename/AutoRenameService.swift	AutoRenameService.updateWatcher	watch	WatchPosition	組める	
+23	Services/BookFileDates.swift	BookFileDates.read	attr	info	組める	
+24	Services/BookInternalBrowsing.swift	BookInternalBrowsing.folderEntries	attr,list	list・info	組める	
+25	Services/BookLoader.swift	BookLoader.collectPages	attr,list	forEachItem・info	組める	
+26	Services/BookLoader.swift	BookLoader.isExistingDirectory	attr	info	組める	
+27	Services/BookLoader.swift	BookLoader.loadImageFilesSync	attr	info	組める	
+28	Services/BookLoader.swift	BookLoader.loadSync	attr	info	組める	
+29	Services/BookLoader.swift	BookLoader.pdfDocument	read	info	組める	
+30	Services/BookLoader.swift	BookLoader.stackNestReferenceBook	attr	info	組める	
+31	Services/BookPageListCache.swift	Fingerprint.current	attr	info	組める	
+32	Services/BookRelocation.swift	BookRelocationPlan.make	attr	info	組める	
+33	Services/BookSourceFacts.swift	BookRowAnchors.probe	scope	beginAccess	組める	
+34	Services/BookSourceFacts.swift	BookRowAnchors.probeRequiringBookmark	scope	beginAccess	組める	
+35	Services/BookSourceFacts.swift	BookSourceFacts.makeBookmark	ident	bookmark	組める	
+36	Services/BookSourceFacts.swift	BookSourceFacts.probe	attr	info	組める	
+37	Services/CentralDirectoryZipReader.swift	CentralDirectoryZipReader.extract	create,delete,handle,write	openForReading/openForWriting・作る・消す(置き場で決まる)	組める	
+38	Services/CentralDirectoryZipReader.swift	CentralDirectoryZipReader.kind	attr	-	対象外	書庫の項目の属性のビット(S_IFMT)を読むだけ
+39	Services/CollectionAutoFolderScanner.swift	CollectionAutoFolderScan.snapshot	attr	info	G9	totalFileSize
+40	Services/CollectionAutoFolderScanner.swift	CollectionAutoFolderScanner.init	observe	volumeChanges	G17	マウントの知らせの購読
+41	Services/CollectionAutoFolderScanner.swift	CollectionAutoFolderScanner.recheckPendingFiles	attr	info	組める	
+42	Services/CollectionCoverExtractor.swift	CollectionCoverExtractor.extract	scope	beginAccess	組める	
+43	Services/CollectionCoverSourceStore.swift	CollectionCoverSourceStore.store	read	read	組める	
+44	Services/CollectionDropClassifier.swift	CollectionDropClassifier.classifyOne	attr	info	組める	
+45	Services/ComicInfoResolver.swift	ComicInfoResolver.lookup	attr	info	組める	
+46	Services/ComicInfoResolver.swift	ComicInfoResolver.lookupInFolder	attr,list	list・info	組める	
+47	Services/ComicInfoResolver.swift	ComicInfoResolver.parseFile	attr,read	read・info	組める	
+48	Services/ContentFingerprint.swift	ContentFingerprint.current	attr	info	組める	
+49	Services/CoverImageResolver.swift	CoverImageResolver.coverImage	attr,read	read・info	組める	
+50	Services/DirectoryBrowser.swift	DirectoryBrowser.directContents	list	forEachItem	組める	
+51	Services/DirectoryBrowser.swift	DirectoryBrowser.directlyContainsImageFile	list	forEachItem	組める	
+52	Services/DirectoryBrowser.swift	DirectoryBrowser.displayName	attr	info	組める	
+53	Services/DirectoryBrowser.swift	DirectoryBrowser.entryResourceKeys	attr	info	組める	
+54	Services/DirectoryBrowser.swift	DirectoryBrowser.listing	list	list	組める	
+55	Services/DirectoryBrowser.swift	DirectoryBrowser.makeEntry	attr	info	G9	totalFileSize(Finder と同じ大きさ)と表示名。ItemInfo に totalSize が無い
+56	Services/DirectoryBrowser.swift	DirectoryBrowser.mountedVolumeURLs	query	volumeDetails	組める	
+57	Services/DirectoryBrowser.swift	DirectoryBrowser.typeDescription	attr	info	G9	localizedTypeDescription(種類の説明)が無い
+58	Services/DroppedBooks.swift	DroppedBooks.booksIn	attr	info	組める	
+59	Services/DroppedBooks.swift	DroppedBooks.single	attr	info	組める	
+60	Services/DroppedBooks.swift	ExternalOpenPreparation.splitBySecrecy	attr	fileURL(path:isFolder:)(向き無しの URL の作り方)	組める	
+61	Services/ExportArchiveWriter.swift	ExportArchiveWriter.create	attr,delete	作る・消す(置き場で決まる)・info	組める	
+62	Services/FileBrowser/DirectoryProbe.swift	DirectoryProbe.hasSubdirectory	attr,list	list・info	組める	
+63	Services/FileBrowser/DirectoryProbe.swift	DirectoryProbe.isPackage	attr	info	組める	
+64	Services/FileBrowser/FileBrowserLinkResolver.swift	FileBrowserLinkResolver.info	attr	info	G9	totalFileSize
+65	Services/FileBrowser/FileBrowserListing.swift	FileBrowserListing.entries	attr,list	forEachItem・info	G10	失敗を CocoaError の番号で投げ直し、利用者への文を分けている
+66	Services/FileBrowser/FileBrowserListing.swift	FileBrowserListing.makeEntry	attr	info	G9	totalFileSize
+67	Services/FileBrowser/FileBrowserListing.swift	FileBrowserListing.nearestExistingAncestor	attr	info	組める	
+68	Services/FileBrowser/FileBrowserListing.swift	FileBrowserListing.resourceKeys	attr	info	組める	
+69	Services/FileBrowser/FileBrowserListing.swift	FileBrowserListing.typeDescription	attr	info	G9	同上
+70	Services/FileBrowser/FileBrowserListing.swift	FileBrowserListing.volumeEntries	attr,query	volumeDetails・info	組める	
+71	Services/FileBrowser/FileBrowserListing.swift	FileBrowserLoadError.classify	attr	info	G10	NSError の下の POSIX の番号で失敗を分ける
+72	Services/FileBrowser/FileBrowserSystemIcon.swift	FileBrowserListSystemIcons.init	observe	volumeChanges	G17	マウントの知らせの購読
+73	Services/FileBrowser/FileBrowserSystemIcon.swift	FileBrowserSystemIcon.aliasBadgeData	attr,read	read・info	組める	
+74	Services/FileBrowser/FinderTagStore.swift	FinderTagStore.attribute	xattr	extendedAttribute/setExtendedAttribute	組める	
+75	Services/FileBrowser/FinderTagStore.swift	FinderTagStore.location	attr,query	volumeDetails・info	組める	
+76	Services/FileBrowser/FinderTagStore.swift	FinderTagStore.posixCode	attr	info	G10	同上
+77	Services/FileBrowser/FinderTagStore.swift	FinderTagStore.setAttribute	xattr	extendedAttribute/setExtendedAttribute	組める	
+78	Services/FileBrowser/FinderTagStore.swift	FinderTagStore.write	attr	info	組める	
+79	Services/FileBrowser/OpenWithApplications.swift	OpenWithApplications.applications	attr	info	組める	
+80	Services/FileBrowser/OpenWithApplications.swift	OpenWithApplications.failureTitle	attr	info	組める	
+81	Services/FileBrowserThumbnails/BookThumbnailer.swift	BookThumbnailer.firstImageFile	attr,list	list・info	組める	
+82	Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	FileBrowserThumbnailProvider.init	observe	volumeChanges	G17	マウントの知らせの購読
+83	Services/FileBrowserThumbnails/FileBrowserVideoThumbnailWarmer.swift	FileBrowserVideoThumbnailWarmer.videoFiles	attr,list	forEachItem・info	組める	
+84	Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	MatroskaDimensionReader.dimensions	handle	openForReading/openForWriting	組める	
+85	Services/FileBrowserThumbnails/MediaContainerSniffer.swift	MediaContainerSniffer.sniff	handle	openForReading/openForWriting	組める	
+86	Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift	AssetBox.asset	read	frameworkURL	G11	AVURLAsset は自分のスレッドで後から読む(閉包の中だけ、が成り立たない)
+87	Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift	RetaggedHEVCThumbnailLoader.copyKeyframe	read	frameworkURL	G11	同上
+88	Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift	RetaggedHEVCThumbnailLoader.keyframeSearchStart	read	frameworkURL	G11	同上
+89	Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift	RetaggedHEVCThumbnailLoader.makeThumbnailWithoutDeadline	read	frameworkURL	G11	同上
+90	Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift	RetaggedHEVCThumbnailLoader.thumbnail	read	frameworkURL	G11	同上
+91	Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	VideoContainerDimensionReader.displaySize	handle	openForReading/openForWriting	組める	
+92	Services/FileBrowserThumbnails/VideoDimensionReader.swift	VideoDimensionReader.assetDisplaySize	read	frameworkURL	G11	同上
+93	Services/FileOperations/ArchiveExtractionPlan.swift	ArchiveExtractionPlan.maxPathBytes	attr	-	対象外	定数 PATH_MAX
+94	Services/FileOperations/ArchiveExtractor.swift	ArchiveExtractor.makeDirectories	attr,create	作る・消す(置き場で決まる)・info	G12	作業フォルダの中で mkdir 0o755
+95	Services/FileOperations/ArchiveExtractor.swift	ArchiveExtractor.place	attr,delete,list	list・作る・消す(置き場で決まる)・info	G12	取り出した項目を、利用者のフォルダへ自分で置く(重ならない名前の決め方も)
+96	Services/FileOperations/ArchiveExtractor.swift	ArchiveExtractor.posixFailure	attr	info	G10	同上
+97	Services/FileOperations/ArchiveExtractor.swift	ArchiveExtractor.prepare	attr	info	組める	
+98	Services/FileOperations/ArchiveExtractor.swift	ArchiveExtractor.setModificationDate	attr	info	G12	作業フォルダの中の日時
+99	Services/FileOperations/ArchiveExtractor.swift	OpenEntry.abandon	handle	openForReading/openForWriting	組める	
+100	Services/FileOperations/ArchiveExtractor.swift	OpenEntry.handle	handle	openForReading/openForWriting	組める	
+101	Services/FileOperations/ArchiveExtractor.swift	OpenEntry.init	handle	openForReading/openForWriting	G12	作業フォルダの中で作る O_EXCL|O_NOFOLLOW
+102	Services/FileOperations/ArchiveExtractor.swift	OpenEntry.write	write	write	組める	
+103	Services/FileOperations/ZipCompressor.swift	ZipCompressor.collect	attr,list	list・info(圧縮する元の項目を読む)	組める	
+104	Services/FileOperations/ZipCompressor.swift	ZipCompressor.endOfCentralDirectoryIsPresent	attr,read	info	組める	
+105	Services/FileOperations/ZipCompressor.swift	ZipCompressor.kindAndSize	attr	info	組める	
+106	Services/FileOperations/ZipCompressor.swift	ZipCompressor.posixCode	attr	info	G10	同上
+107	Services/FileOperations/ZipCompressor.swift	ZipCompressor.sourceKind	attr	-	対象外	stat の値の解釈だけ(呼び出し元 #103・#105 で扱う)
+108	Services/FileOperations/ZipCompressor.swift	ZipCompressor.verifyWrittenArchive	handle,write	openForReading/openForWriting	G12	書いた書庫を fsync(作業フォルダの中)
+109	Services/FinderReveal.swift	FinderReveal.reveal	attr,scope	beginAccess・info	組める	
+110	Services/Identity/ItemFacts.swift	ItemFacts.getter:isDirectory	attr	-	対象外	ItemFacts の値の解釈
+111	Services/Identity/ItemFacts.swift	ItemFacts.getter:isSymbolicLink	attr	-	対象外	ItemFacts の値の解釈
+112	Services/Identity/ItemFacts.swift	ItemFacts.onDiskSpelling	attr	info	G9	ディスク上の綴りの名前(nameKey)が無い
+113	Services/Identity/ItemFacts.swift	ItemFacts.read	attr	info	組める	
+114	Services/Identity/ItemFacts.swift	ItemFacts.resolvingLinks	attr,link	info	組める	
+115	Services/Identity/ItemFacts.swift	ItemFacts.symbolicLinkTarget	attr	info	組める	
+116	Services/Identity/ItemFacts.swift	ItemFacts.volumeUUID	attr,query	volumeDetails・info	組める	
+117	Services/Identity/ItemStatus.swift	FileProbe.live	attr	info	組める	
+118	Services/Identity/ItemStatus.swift	FileProbe.liveIsDirectory	attr	info	組める	
+119	Services/Identity/ItemStatus.swift	ItemStatus.judgePath	scope	beginAccess	組める	
+120	Services/Identity/ItemStatus.swift	ItemStatus.saysNoSuchFile	ident	resolveBookmark	組める	
+121	Services/Identity/ItemStatus.swift	ItemStatus.statWithinScope	scope	beginAccess	組める	
+122	Services/ImageDecoder.swift	ImageDecoder.decode	read	frameworkURL	組める	
+123	Services/ImageDecoder.swift	ImageDecoder.headerInfo	read	frameworkURL	組める	
+124	Services/ImageExporter.swift	ImageExporter.writeCombinedImage	read,write	write	G8	ビューアの画像の保存が、保存パネルで選んだ場所へ直に書く(FileItems を通らず、変化の知らせも出ない)
+125	Services/ImageExporter.swift	ImageExporter.writeSinglePage	read,write	write	G8	同上
+126	Services/LibraryImportExportService.swift	LibraryImportExportService.exportCollections	scope	beginAccess	組める	
+127	Services/LibraryImportExportService.swift	LibraryImportExportService.exportLayouts	scope	beginAccess	組める	
+128	Services/LibraryImportExportService.swift	LibraryImportExportService.loadBook	scope	beginAccess	組める	
+129	Services/LibraryImportExportService.swift	LibraryImportExportService.locate	attr,scope	beginAccess・info	組める	
+130	Services/LibraryImportExportService.swift	LibraryImportExportService.makePendingItems	attr,scope	beginAccess・info	組める	
+131	Services/LibraryImportExportService.swift	LibraryImportExportService.read	read	read	組める	
+132	Services/LibraryImportExportService.swift	LibraryImportExportService.write	read,write	write	G8	保存データの書き出しが、選んだ場所へ直に書く
+133	Services/NestedArchiveResolver.swift	NestedArchiveResolver.materialize	attr	info	組める	
+134	Services/NestedArchiveResolver.swift	NestedArchiveResolver.materializeToIndependentFile	delete	作る・消す(置き場で決まる)	組める	
+135	Services/NestedArchiveResolver.swift	TemporaryArchiveFile.deinit	delete	作る・消す(置き場で決まる)	組める	
+136	Services/NetworkVolumes/VolumeUnmounting.swift	VolumeUnmounting.unmount	unmount	unmount	組める	
+137	Services/NetworkVolumes/VolumeUnmounting.swift	VolumeUnmounting.unmountableMountPoints	attr,query	volumeDetails・info	組める	
+138	Services/PDFCatalogAugmenter.swift	PDFCatalogAugmenter.apply	handle,write	openForReading/openForWriting	組める	
+139	Services/PDFCatalogAugmenter.swift	PDFCatalogAugmenter.read	handle	openForReading/openForWriting	組める	
+140	Services/PDFCatalogAugmenter.swift	PDFCatalogAugmenter.readLayout	handle	openForReading/openForWriting	組める	
+141	Services/PDFCatalogAugmenter.swift	PDFCatalogAugmenter.restore	handle,write	openForReading/openForWriting	組める	
+142	Services/PDFCatalogAugmenter.swift	PDFCatalogAugmenter.verify	read	info	組める	
+143	Services/PDFExporter.swift	PDFExporter.export	attr,delete,read,write	write・作る・消す(置き場で決まる)・info	組める	
+144	Services/PDFStructureResolver.swift	PDFStructureResolver.resolveMetadataIfReadable	read	info	組める	
+145	Services/PDFStructureResolver.swift	PDFStructureResolver.resolveOutlineIfReadable	read	info	組める	
+146	Services/PageLoader.swift	PageLoader.filePageImageInfo	attr	info	組める	
+147	Services/PageLoader.swift	PageLoader.fileSystemDates	attr	info	組める	
+148	Services/PageLoader.swift	PageLoader.rawPDFFileData	read	read	組める	
+149	Services/PageLoader.swift	PageLoader.readPageFile	attr,read	read・info	組める	
+150	Services/PageLoader.swift	PageLoader.sourceFileAttributes	attr	info	組める	
+151	Services/PagePixelBuffer.swift	PagePixelBuffer.makePixelStorage	read,xattr	-	対象外	匿名の mmap(メモリ)
+152	Services/Persistence/Documents.swift	DocumentFolder.create	create	作る・消す(置き場で決まる)	組める	
+153	Services/Persistence/Documents.swift	DocumentFolder.entries	attr,list	forEachItem・info	組める	
+154	Services/Persistence/Documents.swift	DocumentFolder.entryKeys	attr	info	組める	
+155	Services/Persistence/Documents.swift	DocumentFolder.exists	attr	info	組める	
+156	Services/Persistence/Documents.swift	DocumentFolder.imageSource	read	frameworkURL	組める	
+157	Services/Persistence/Documents.swift	DocumentFolder.keepAside	create,list,read	list・read・作る・消す(置き場で決まる)	組める	
+158	Services/Persistence/Documents.swift	DocumentFolder.move	create,move	作る・消す(置き場で決まる)	組める	
+159	Services/Persistence/Documents.swift	DocumentFolder.read	read	read	組める	
+160	Services/Persistence/Documents.swift	DocumentFolder.remove	delete	作る・消す(置き場で決まる)	組める	
+161	Services/Persistence/Documents.swift	DocumentFolder.removeAll	delete	作る・消す(置き場で決まる)	組める	
+162	Services/Persistence/Documents.swift	DocumentFolder.setModified	attr	info	組める	
+163	Services/Persistence/Documents.swift	DocumentFolder.totalBytes	attr,list	forEachItem・info	組める	
+164	Services/Persistence/Documents.swift	DocumentFolder.touchIfStale	attr	info	組める	
+165	Services/Persistence/Documents.swift	DocumentFolder.trim	attr,delete,list	forEachItem・作る・消す(置き場で決まる)・info	組める	
+166	Services/Persistence/Documents.swift	DocumentFolder.write	create,read,write	write・作る・消す(置き場で決まる)	組める	
+167	Services/Persistence/RecordStoreFiles.swift	RecordStoreFiles.deleteStoreFiles	delete	作る・消す(置き場で決まる)	組める	
+168	Services/Persistence/RecordStoreFiles.swift	RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles	attr,delete	作る・消す(置き場で決まる)・info	組める	
+169	Services/Persistence/RecordStoreFiles.swift	RecordStoreFiles.storeFolderCannotBeWritten	attr,query	volumeDetails・info	組める	
+170	Services/Persistence/SettingsBackup.swift	BackupFolderPaths.shouldImport	attr	info	組める	
+171	Services/Persistence/StorageUsageScanner.swift	DiskFootprint.bytes	attr	info	組める	
+172	Services/Persistence/StorageUsageScanner.swift	DiskFootprint.bytes	attr	info	組める	
+173	Services/Persistence/StorageUsageScanner.swift	DiskFootprint.resourceKeys	attr	info	組める	
+174	Services/Persistence/StorageUsageScanner.swift	StorageUsageScanner.directorySize	attr,list	forEachItem・info	組める	
+175	Services/Persistence/StorageUsageScanner.swift	StorageUsageScanner.isExistingDirectory	attr	info	組める	
+176	Services/Persistence/StorageUsageScanner.swift	StorageUsageScanner.scan	attr,list	forEachItem・info	組める	
+177	Services/Persistence/StorageUsageScanner.swift	StorageUsageScanner.sizeKeys	attr	info	組める	
+178	Services/Persistence/StorageUsageScanner.swift	StorageUsageScanner.splitTemporary	attr,list	forEachItem・info	G14	一時の場所の中を自分で数える
+179	Services/Persistence/StorageUsageScanner.swift	StorageUsageScanner.staleTemporaryEntries	attr,list	list・info	G14	一時の場所の古い項目を自分で判定する
+180	Services/Persistence/StoreSchemaGuard.swift	StoreSchemaGuard.storeHashes	attr	info	組める	
+181	Services/RarArchiveReader.swift	RarArchiveReader.extract	create,delete,handle,write	openForReading/openForWriting・作る・消す(置き場で決まる)	組める	
+182	Services/SevenZipArchiveReader.swift	SevenZipArchiveReader.extract	create,delete,handle,write	openForReading/openForWriting・作る・消す(置き場で決まる)	組める	
+183	Services/ShelfCoverArchive.swift	ShelfCoverArchive.write	attr,delete,move	作る・消す(置き場で決まる)・info	組める	
+184	Services/ShelfFolderResolver.swift	ShelfFolderResolver.isSingleBookFolder	attr,list	forEachItem・info	組める	
+185	Services/ShelfFolderResolver.swift	ShelfFolderResolver.resolvedBookURL	attr	info	組める	
+186	Services/ShelfFolderResolver.swift	ShelfFolderResolver.role	attr	info	組める	
+187	Services/SmartLibraryScanner.swift	SmartLibraryScanner.keys	attr	info	G9	同上
+188	Services/SmartLibraryScanner.swift	SmartLibraryScanner.pathRespeller	attr	info	組める	
+189	Services/SmartLibraryScanner.swift	SmartLibraryScanner.scan	attr,list	forEachItem・info	G9	addedToDirectoryDate(追加日)が無い
+190	Services/StackNest/StackNestConnectorTransport.swift	StackNestConnectorURLProtocol.body	read	-	対象外	HTTP の本文の InputStream
+191	Services/ThumbnailDiskCache.swift	BookKey.init	attr	info	組める	
+192	Services/ZipArchiveReader.swift	EntryNameDecoder.detect	attr	-	対象外	文字コードの判定
+193	Services/ZipArchiveReader.swift	ZipArchiveReader.entriesInArchiveOrder	attr	-	対象外	書庫の中の項目の日時
+194	Services/ZipArchiveReader.swift	ZipArchiveReader.entryDates	attr	-	対象外	書庫の中の項目の日時
+195	Services/ZipArchiveReader.swift	ZipArchiveReader.extract	create,delete,handle,write	openForReading/openForWriting・作る・消す(置き場で決まる)	組める	
+196	ViewModels/AppState.swift	AppState.adoptCandidateScope	scope	beginAccess	組める	
+197	ViewModels/AppState.swift	AppState.closeBook	scope	beginAccess	組める	
+198	ViewModels/AppState.swift	AppState.deinit	scope	beginAccess	組める	
+199	ViewModels/AppState.swift	AppState.open	scope	beginAccess	組める	
+200	ViewModels/AppState.swift	AppState.releaseScopes	scope	beginAccess	組める	
+201	ViewModels/AppState.swift	AppState.removeTemporaryCopies	delete	作る・消す(置き場で決まる)	G20	窓どうしで分け合う一時の写しをパスで消す(TemporaryCopyRegistry)
+202	ViewModels/AppState.swift	AppState.restoreState	scope	beginAccess	組める	
+203	ViewModels/AutoRenameStore.swift	AutoRenameStore.adoptLegacyBookmarks	attr,ident	resolveBookmark・info	組める	
+204	ViewModels/BookContentsBrowserState.swift	BookContentsBrowserState.deinit	delete	作る・消す(置き場で決まる)	組める	
+205	ViewModels/BookContentsBrowserState.swift	BookContentsBrowserState.finishMaterializing	delete	作る・消す(置き場で決まる)	組める	
+206	ViewModels/BookContentsBrowserState.swift	BookContentsBrowserState.prepareRoot	attr	info	組める	
+207	ViewModels/BookContentsBrowserState.swift	BookContentsBrowserState.removeIndependentTemporaryFiles	delete	作る・消す(置き場で決まる)	組める	
+208	ViewModels/BookContentsBrowserState.swift	BookContentsBrowserState.resolveImageClick	delete	作る・消す(置き場で決まる)	組める	
+209	ViewModels/BookExportViewModel.swift	BookExportViewModel.availableCapacity	attr,query	volumeDetails・info	組める	
+210	ViewModels/BookExportViewModel.swift	BookExportViewModel.exportOne	scope	beginAccess	組める	
+211	ViewModels/BookExportViewModel.swift	BookExportViewModel.fileExists	attr	info	組める	
+212	ViewModels/BookExportViewModel.swift	BookExportViewModel.removeTemporaryFile	delete	作る・消す(置き場で決まる)	組める	
+213	ViewModels/BookExportViewModel.swift	BookExportViewModel.resolveCoverOverride	read,scope	beginAccess・read	組める	
+214	ViewModels/BookExportViewModel.swift	BookExportViewModel.sourceSize	attr,list	forEachItem・info	組める	
+215	ViewModels/BookExportViewModel.swift	BookExportViewModel.sweepStaleTemporaryFiles	attr,delete,list	list・作る・消す(置き場で決まる)・info	組める	
+216	ViewModels/BookExportViewModel.swift	BookExportViewModel.totalSourceSize	scope	beginAccess	組める	
+217	ViewModels/BookLayoutEditorViewModel.swift	BookLayoutEditorViewModel.deinit	scope	beginAccess	組める	
+218	ViewModels/BookLayoutEditorViewModel.swift	BookLayoutEditorViewModel.load	scope	beginAccess	組める	
+219	ViewModels/BookSavedDataEraser.swift	BookExistenceProbe.bookResult	attr	info	組める	
+220	ViewModels/BookSavedDataEraser.swift	BookExistenceProbe.isNonBookFolder	attr,list	list・info	組める	
+221	ViewModels/BookSavedDataEraser.swift	BookExistenceProbe.locateAtRecordedPath	attr	info	組める	
+222	ViewModels/BookSavedDataEraser.swift	BookExistenceProbe.withinScope	scope	beginAccess	組める	
+223	ViewModels/CollectionStore.swift	CollectionStore.init	observe	volumeChanges	G17	マウントの知らせの購読
+224	ViewModels/CollectionStore.swift	CollectionStore.makePendingItem	attr,scope	beginAccess・info	組める	
+225	ViewModels/CollectionStore.swift	CollectionStore.scheduleExistenceRefresh	scope	beginAccess	組める	
+226	ViewModels/CoverOverrideController.swift	CoverOverrideController.coverPreviewImage	scope	beginAccess	組める	
+227	ViewModels/CoverOverrideController.swift	CoverOverrideController.deinit	scope	beginAccess	組める	
+228	ViewModels/CoverOverrideController.swift	CoverOverrideController.endCoverPicker	scope	beginAccess	組める	
+229	ViewModels/CoverOverrideController.swift	CoverOverrideController.loadBookForCoverName	scope	beginAccess	組める	
+230	ViewModels/CoverOverrideController.swift	CoverOverrideController.loadBookForCoverPicker	scope	beginAccess	組める	
+231	ViewModels/ExternalMoveSweeper.swift	ExternalMoveSweeper.movedBooks	attr	fileURL(path:isFolder:)	組める	
+232	ViewModels/FileBrowserOperations.swift	FileBrowserOperations.canPutBack	attr,query	volumeDetails・info	G2	POSIX の権限では書けるのにサンドボックスが断るか。ItemInfo で表せない
+233	ViewModels/FileBrowserOperations.swift	FileBrowserOperations.names	list	list	組める	
+234	ViewModels/FileBrowserOperations.swift	FileBrowserOperations.newFolder	list	list	組める	
+235	ViewModels/FileBrowserOperations.swift	FileBrowserOperations.posixModeAllowsWrite	attr	info	G2	同上
+236	ViewModels/FileBrowserReveal.swift	FileBrowserReveal.isDirectory	attr,scope	beginAccess・info	組める	
+237	ViewModels/FileBrowserState.swift	FileBrowserState.observeSystem	observe	volumeChanges	G17	マウントの知らせの購読
+238	ViewModels/FileBrowserState.swift	FileBrowserState.updateWatcher	watch	currentWatchPosition(F2 の対象に足す)	組める	
+239	ViewModels/FolderAccessStore.swift	Entry.displayName	attr	info	組める	
+240	ViewModels/FolderAccessStore.swift	FolderAccessStore.add	ident	bookmark	組める	
+241	ViewModels/FolderAccessStore.swift	FolderAccessStore.adoptResolvedFolder	scope	beginAccess	組める	
+242	ViewModels/FolderAccessStore.swift	FolderAccessStore.close	scope	beginAccess	組める	
+243	ViewModels/FolderAccessStore.swift	FolderAccessStore.deinit	scope	beginAccess	組める	
+244	ViewModels/FolderAccessStore.swift	FolderAccessStore.init	observe	volumeChanges	G17	マウントの知らせの購読
+245	ViewModels/FolderAccessStore.swift	FolderAccessStore.recordedPath	attr,ident	bookmarkRecordedPath(G16)・info	G16	ブックマークに記録されたパスを解かずに読む口が無い(エイリアスのファイル用の aliasRecordedPath だけ)
+246	ViewModels/FolderAccessStore.swift	FolderAccessStore.reloadInBackground	scope	beginAccess	組める	
+247	ViewModels/FolderSettingBookmarks.swift	FolderSettingBookmarks.isReachable	attr	fileURL(path:isFolder:)	組める	
+248	ViewModels/LayoutStore.swift	LayoutStore.setShelfCoverImage	scope	beginAccess	組める	
+249	ViewModels/MetadataGenerator.swift	MetadataGenerator.start	observe	volumeChanges	G17	マウントの知らせの購読
+250	ViewModels/RecentFilesStore.swift	RecentFilesStore.init	observe	volumeChanges	G17	マウントの知らせの購読
+251	ViewModels/RecentFilesStore.swift	RecentFilesStore.prepareRecord	attr	info	組める	
+252	ViewModels/RecentFilesStore.swift	RecentFilesStore.revalidate	attr,scope	beginAccess・info	組める	
+253	ViewModels/ShelfCoverImportViewModel.swift	ShelfCoverImportViewModel.apply	scope	beginAccess	組める	
+254	ViewModels/ShelfCoverImportViewModel.swift	ShelfCoverImportViewModel.load	scope	beginAccess	組める	
+255	ViewModels/SidePanelBrowserState.swift	SidePanelBrowserState.init	observe	volumeChanges	G17	マウントの知らせの購読
+256	ViewModels/SmartLibraryCatalog.swift	SmartLibraryCatalog.init	observe	volumeChanges	G17	マウントの知らせの購読
+257	Views/BookmarkListView.swift	BookmarkDetailPane.addBookmark	scope	beginAccess	組める	
+258	Views/BulkRenameBookmarksSheet.swift	BulkRenameBookmarksSheet.applyRenaming	scope	beginAccess	組める	
+259	Views/ContentView.swift	ContentView.resolveLastActiveBookURLIfUnchanged	attr,scope	beginAccess・info	組める	
+260	Views/Export/ExportWindowContent.swift	CoverPickerPreviewPane.getter:body	attr	fileURL(path:isFolder:)	組める	
+261	Views/Export/ExportWindowContent.swift	ExportWindowContent.startExport	scope	beginAccess	組める	
+262	Views/Export/OpenBookExportSheet.swift	OpenBookExportSheet.run	scope	beginAccess	組める	
+263	Views/FileBrowser/FileBrowserGoMenu.swift	FileBrowserGoToFolderSheet.go	attr	info	組める	
+264	Views/FileBrowser/FileBrowserGoMenu.swift	FileBrowserGoToFolderSheet.updateSuggestions	attr,list	list・info	組める	
+265	Views/FileBrowser/FileBrowserNameEditing.swift	FileBrowserNameEditing.itemExists	attr	info	組める	
+266	Views/FileBrowser/FileBrowserOperationViews.swift	ConflictFacts.init	attr	info	組める	
+267	Views/FileBrowser/FileBrowserOperationViews.swift	FileBrowserSheetPresenter.icon	attr	info	組める	
+268	Views/FileBrowser/FileBrowserPathBar.swift	Coordinator.components	attr,query	VolumeTable の VolumeInfo.name(メインの外で読んで持った表示名)	組める	
+269	Views/FileBrowser/FileBrowserTreeView.swift	Coordinator.start	observe	volumeChanges	G17	マウントの知らせの購読
+270	Views/MetadataEditor/MetadataEditorView.swift	MetadataBookTableView.showInFinder	attr	info	組める	
+271	Views/MetadataEditor/MetadataEditorView.swift	MetadataEditorModel.observeStoreChanges	observe	volumeChanges	G17	マウントの知らせの購読
+272	Views/MetadataEditor/MetadataWorkspace.swift	MetadataWorkspace.commit	attr	fileURL(path:isFolder:)	組める	
+273	Views/MetadataRules/RulesEditorView.swift	DiffPane.exportFile	read,write	write	G8	規則の書き出しが、選んだ場所へ直に書く
+274	Views/MetadataRules/RulesEditorView.swift	DiffPane.importFile	read	read	組める	
+275	Views/SidePanelView.swift	BookContentsSectionView.withRevealTarget	attr	info	組める	
+276	Views/Welcome/CollectionAutoFolderRow.swift	CollectionAutoFolderRow.adoptDroppedFolder	attr	info	組める	
+277	Views/Welcome/CrossFeatureActions.swift	HomeBookOpenWith.open	scope	beginAccess	組める	
+278	Views/Welcome/HomeBookTransfer.swift	HomeBookDragSource.begin	scope	beginAccess	組める	
+279	Views/Welcome/HomeBookTransfer.swift	HomeBookDragSource.draggingSession	scope	beginAccess	組める	
+280	Views/Welcome/HomeBookTransfer.swift	HomeBookPasteboard.copy	scope	beginAccess	組める	
+281	Views/Welcome/HomeLastBookButton.swift	HomeLastBookButton.recheckTriggers	observe	volumeChanges	G17	マウントの知らせの購読
+282	Views/Welcome/Inspector/HomeInspectorBookView.swift	HomeInspectorBookView.readCollectionItem	scope	beginAccess	組める	
+283	Views/Welcome/Inspector/HomeInspectorInfo.swift	HomeInspectorFolderSize.sum	attr,list	forEachItem・info	G9	totalFileSize
+284	Views/Welcome/Inspector/HomeInspectorTagsSection.swift	HomeInspectorTagsModel.withAccess	scope	beginAccess	組める	
+285	Views/Welcome/SmartLibrary/SmartBookOpenProbe.swift	SmartBookOpenProbe.presence	attr	fileURL(path:isFolder:)。判定は同定の窓口	組める	
+286	Views/Welcome/SmartLibrary/SmartLibraryPane.swift	SmartLibrarySidebar.addDroppedFolders	attr	info	組める	
+287	Views/Welcome/SmartLibrary/SmartLibraryPane.swift	SmartLibrarySidebar.showFolderInFinder	attr	info	組める	

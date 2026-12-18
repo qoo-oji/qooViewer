@@ -11,7 +11,7 @@ python3 - <<'EOF'
 import plistlib, re, sys
 
 def swift_set(name):
-    src = open("qooViewer/Services/ArchiveReading.swift", encoding="utf-8").read()
+    src = open("qooViewer/Services/Archives/ArchiveReading.swift", encoding="utf-8").read()
     m = re.search(r"let %s: Set<String> = \[([^\]]*)\]" % name, src)
     if not m:
         sys.exit("FAIL: ArchiveReading.swift に %s の宣言が見つからない" % name)

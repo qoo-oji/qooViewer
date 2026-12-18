@@ -21,19 +21,19 @@ struct StackNestPageFailureTests {
         fixture.server.respond(.page(1), with: Self.locked)
         let reader = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
         await #expect(throws: StackNestViewerError(.libraryLocked)) {
-            try await FileIO.perform { try reader.data(at: "000001.jpg") }
+            try await FileSystem.run { _ in try reader.data(at: "000001.jpg") }
         }
         #expect(reader.book.permanentFailure == StackNestViewerError(.libraryLocked))
         await #expect(throws: StackNestViewerError(.libraryLocked)) {
-            try await FileIO.perform { try reader.data(at: "000002.jpg") }
+            try await FileSystem.run { _ in try reader.data(at: "000002.jpg") }
         }
         await #expect(throws: StackNestViewerError(.libraryLocked)) {
-            try await FileIO.perform { try reader.manifest(refresh: true) }
+            try await FileSystem.run { _ in try reader.manifest(refresh: true) }
         }
         // 同じ参照ファイルから作ったほかの reader(ほかのウインドウのビューア)も問い合わせない。
         let other = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
         await #expect(throws: StackNestViewerError(.libraryLocked)) {
-            try await FileIO.perform { try other.data(at: "000003.jpg") }
+            try await FileSystem.run { _ in try other.data(at: "000003.jpg") }
         }
         #expect(fixture.pageRequestIndices == [1])
         #expect(fixture.manifestRequestCount == 0)
@@ -47,17 +47,17 @@ struct StackNestPageFailureTests {
         fixture.server.respond(.page(2), with: .failure(.cannotConnectToHost))
         let reader = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)
         await #expect(throws: StackNestViewerError(.httpStatus, statusCode: 500)) {
-            try await FileIO.perform { try reader.data(at: "000001.jpg") }
+            try await FileSystem.run { _ in try reader.data(at: "000001.jpg") }
         }
         await #expect(throws: StackNestViewerError(.cannotConnect)) {
-            try await FileIO.perform { try reader.data(at: "000002.jpg") }
+            try await FileSystem.run { _ in try reader.data(at: "000002.jpg") }
         }
         #expect(reader.book.permanentFailure == nil)
         fixture.setPageCount(6)
         fixture.server.respond(
             .page(1), with: .status(200, headers: ["Content-Type": "image/png"], body: PageImageFactory.png(number: 2))
         )
-        let data = try await FileIO.perform { try reader.data(at: "000001.jpg") }
+        let data = try await FileSystem.run { _ in try reader.data(at: "000001.jpg") }
         #expect(PageColorReader.matches(data, number: 2))
         #expect(fixture.pageRequestIndices == [1, 2, 1])
     }

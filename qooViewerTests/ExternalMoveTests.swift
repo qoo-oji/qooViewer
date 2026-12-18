@@ -79,15 +79,18 @@ struct ExternalMoveTests {
     }
 
     @Test("本を開いたときの追従: 識別子を持たないメタデータの行も、ほかのストアが見つけた元のパスで付いてくる")
-    func openingFollowsRowsWithoutIdentity() throws {
+    func openingFollowsRowsWithoutIdentity() async throws {
         // AppState.open と同じ手順(5 つの reconcile → 元のパスで applyBookRelocation)を、ストアの上で通す。
         let library = try InMemoryLibrary(label: "outside-move-open-all")
         defer { library.close() }
         let temporary = try TemporaryDirectory("outside-move-open-all")
         let old = temporary.file("before.cbz")
         try Data("a".utf8).write(to: old)
-        // レイアウトは識別子つき、メタデータは識別子無し(メタデータの編集ウインドウが作った形)。
-        library.layouts.setForcedDisplayMode(for: MangaBook(id: old.path, title: "before", sourceURL: old, pages: []), .single)
+        // レイアウトは識別子つき、メタデータは識別子無し(メタデータの編集ウインドウが作った形)。識別子は開いたときの事実から
+        // (アプリでは本を開く経路が `sourceFacts` を添える。事実の無い本の行には識別子が付かない ―― 計画 fs-commonization の表 2 の 19)。
+        var opened = MangaBook(id: old.path, title: "before", sourceURL: old, pages: [])
+        opened.sourceFacts = await BookSourceFacts.gather(old, makesBookmark: true)
+        library.layouts.setForcedDisplayMode(for: opened, .single)
         library.metadata.upsertAll([.init(bookID: old.path, values: BookMetadataValues(title: "直した題"), state: .locked)])
         let new = temporary.file("after.cbz")
         try FileManager.default.moveItem(at: old, to: new)
@@ -133,7 +136,7 @@ struct ExternalMoveTests {
         let suite = PreferencesSuite(label: "folder-setting-bookmarks")
         let temporary = try TemporaryDirectory("folder-setting-bookmarks")
         let folder = try temporary.directory("excluded")
-        let path = MountTable.normalized(folder.path)
+        let path = PlaceKey.trimmingTrailingSlashes(folder.path)
         let records = library.layouts.records
         // フォルダの設定(のパス)は設定そのものが答える。ここでは箱で持つ。
         // Sendable な閉包から捕まえた変数を書き換えると CI(古いコンパイラ)だけ落ちるので、鍵つきの箱に入れる。
@@ -174,7 +177,7 @@ struct ExternalMoveTests {
         let temporary = try TemporaryDirectory("folder-setting-trash")
         let trashed = try temporary.directory("trashed")
         let deleted = try temporary.directory("deleted")
-        let paths: Set<String> = [MountTable.normalized(trashed.path), MountTable.normalized(deleted.path)]
+        let paths: Set<String> = [PlaceKey.trimmingTrailingSlashes(trashed.path), PlaceKey.trimmingTrailingSlashes(deleted.path)]
         let bookmarks = FolderSettingBookmarks(records: library.layouts.records, defaults: suite.defaults) { paths }
         await bookmarks.sync()
         #expect(paths.allSatisfy { bookmarks.bookmark(for: $0) != nil })
@@ -398,7 +401,7 @@ struct ExternalMoveTests {
 
     @Test("繋がっていないボリュームの本は見ない")
     func unmountedVolumesAreSkipped() {
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         #expect(ExternalMoveSweeper.isLocallyReachable("/Users/someone/book.cbz", mounts: mounts))
         #expect(!ExternalMoveSweeper.isLocallyReachable(
             "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz", mounts: mounts))

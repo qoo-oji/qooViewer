@@ -3,7 +3,7 @@ import AppKit
 /// **起動時に、「置き換える」の途中で見失った項目を元の場所へ戻し、利用者に知らせる**
 /// (改善要望7 段階 4b、2026-09-14。qooLibrary の同名の型を写したもの)。
 ///
-/// 戻すのは `ReplaceBackupJournal.recoverAll()`、ここは**いつ呼ぶかと、どう伝えるか**だけを持つ。
+/// 戻すのは窓口の `FileItems.recoverAtLaunch`(中身は `ReplaceBackupJournal.recoverAll()`)、ここは**いつ呼ぶかと、どう伝えるか**だけを持つ。
 /// 通常時は記録のファイルが無く、何も起きない。
 ///
 /// - Note: サンドボックスでは、退避のあるフォルダに今回の起動でも触れる必要がある。ファイルブラウザが書けるのは
@@ -16,8 +16,8 @@ enum ReplaceBackupRecovery {
     static func runAtLaunch(journal: ReplaceBackupJournal = .shared) {
         guard !RuntimeEnvironment.isRunningTests else { return }
         Task { @MainActor in
-            // 退避先が応答しない共有のことがあるので FileIO の上で。
-            let outcomes = await FileIO.perform { journal.recoverAll() }
+            // 戻す手順は窓口(`FileItems.recoverAtLaunch`。メインの外で)。ここは知らせだけ(表 3 の recoverAtLaunch)。
+            let outcomes = await FileItems.recoverAtLaunch(journal: journal)
             // 知らせはこの Task の中で runModal する(メインのキューは閉じるまで進まない ―― 起動で開く本の窓も、閉じてから作られる)。
             // 2026-10-25 の監査の直しでいったんランループのブロックへ移したが、モーダルの間に作られた本の窓はキーにもメインにも
             // なれず、窓の置き場所を当てる見張り(BookWindowOpener.prepareNextNewWindowOnceShown・起動の窓を隠す見張り)が働かずに
@@ -74,7 +74,7 @@ enum ReplaceBackupRecovery {
                 ) + "\n" + listing(orphaned.map {
                     // 同じフォルダに戻せなかった退避が 2 つ以上あっても見分けられるよう、隠しフォルダの名前を頭だけ添える(UUID まで
                     // 全部出すと 7 行に折り返した ―― 2026-10-24 の実機確認。頭の 8 字で Finder の一覧でも見分けられる)。
-                    "\($0.target.path) (\(String($0.backup.deletingLastPathComponent().lastPathComponent.prefix(FileOperationService.replaceHolderPrefix.count + 8)))…): \($0.reason)"
+                    "\($0.target.path) (\(String($0.backup.deletingLastPathComponent().lastPathComponent.prefix(FileItems.replaceHolderPrefix.count + 8)))…): \($0.reason)"
                 }, locale: locale),
                 isWarning: true
             ))

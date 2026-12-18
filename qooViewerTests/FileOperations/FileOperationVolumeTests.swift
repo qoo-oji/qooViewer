@@ -10,12 +10,12 @@ import Testing
 /// I/O 律速なので並べる価値もない。
 @Suite(.serialized)
 struct FileOperationVolumeTests {
-    private let service: FileOperationService
+    private let service: FileItems
     private let temporary: TemporaryDirectory
 
     init() throws {
         temporary = try TemporaryDirectory("file-ops-volume")
-        service = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
+        service = FileItems(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
     }
 
     @Test("別ボリュームへの移動は、運んでから元を消す(進捗も届く)")
@@ -25,8 +25,8 @@ struct FileOperationVolumeTests {
         let content = Data((0..<(3 * 1024 * 1024)).map { UInt8($0 % 253) })
         try content.write(to: source)
         let reports = ProgressLog()
-        let outcome = try await service.move(
-            [source], to: volume.url, options: .init(conflictPolicy: .ask, progress: ProgressSink { reports.append($0) })
+        let outcome = try await service.transfer(
+            [source], to: volume.url, .move, options: .init(conflictPolicy: .ask, progress: ProgressSink { reports.append($0) })
         )
         let moved = volume.file("book.bin")
         #expect(outcome.isCompleteSuccess)
@@ -54,7 +54,7 @@ struct FileOperationVolumeTests {
         try Data("1".utf8).write(to: folder.appendingPathComponent("01.cbz"))
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("extra"), withIntermediateDirectories: true)
         try Data("2".utf8).write(to: folder.appendingPathComponent("extra/02.cbz"))
-        let outcome = try await service.move([folder], to: volume.url, options: .init(conflictPolicy: .ask))
+        let outcome = try await service.transfer([folder], to: volume.url, .move, options: .init(conflictPolicy: .ask))
         #expect(outcome.isCompleteSuccess)
         #expect(!FileManager.default.fileExists(atPath: folder.path))
         #expect(FileManager.default.fileExists(atPath: volume.file("Series/extra/02.cbz").path))
@@ -67,21 +67,21 @@ struct FileOperationVolumeTests {
         let inner = folder.appendingPathComponent("extra/02.cbz")
         try FileManager.default.createDirectory(at: inner.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("2".utf8).write(to: inner)
-        FileOperationService.setLocked(inner, true)
-        #expect(FileOperationService.movingIsBlockedByLock(folder, to: volume.url, mounts: .current()))
+        FileItems.setLocked(inner, true)
+        #expect(FileItems.movingIsBlockedByLock(folder, to: volume.url, mounts: FileSystem.volumes()))
 
         await #expect(throws: FileOperationError.itemLocked(folder)) {
-            _ = try await service.move([folder], to: volume.url, options: .init(conflictPolicy: .ask))
+            _ = try await service.transfer([folder], to: volume.url, .move, options: .init(conflictPolicy: .ask))
         }
-        #expect(FileOperationService.isLocked(inner))
+        #expect(FileItems.isLocked(inner))
         #expect(!FileManager.default.fileExists(atPath: volume.file("LockedSeries").path))
 
-        let outcome = try await service.move([folder], to: volume.url, options: .init(conflictPolicy: .ask, unlockingLocked: true))
+        let outcome = try await service.transfer([folder], to: volume.url, .move, options: .init(conflictPolicy: .ask, unlockingLocked: true))
         #expect(outcome.isCompleteSuccess)
         #expect(!FileManager.default.fileExists(atPath: folder.path))
         let moved = volume.file("LockedSeries/extra/02.cbz")
-        #expect(FileOperationService.isLocked(moved))
-        FileOperationService.setLocked(moved, false)
+        #expect(FileItems.isLocked(moved))
+        FileItems.setLocked(moved, false)
     }
 
     @Test("別ボリュームへの移動で元の削除が途中で止まっても、宛先の写しは消さずに残し「元を消せなかった」と伝える")
@@ -100,7 +100,7 @@ struct FileOperationVolumeTests {
             chflags(moved.appendingPathComponent("log.txt").path, 0)
         }
 
-        let outcome = try await service.move([folder], to: volume.url, options: .init(conflictPolicy: .ask))
+        let outcome = try await service.transfer([folder], to: volume.url, .move, options: .init(conflictPolicy: .ask))
         #expect(outcome.receipts.map(\.destination) == [moved], "写しは宛先に揃っているので受領書を返す")
         #expect(outcome.failures.map(\.url) == [folder])
         #expect(!outcome.isCompleteSuccess)
@@ -127,7 +127,7 @@ struct FileOperationVolumeTests {
 
         for destination in [sameVolume, volume.url] {
             // 以前は `COPYFILE_CLONE | COPYFILE_RECURSIVE` が EACCES で失敗し、作りかけの木を宛先に残した。
-            let outcome = try await service.copy([folder], to: destination, options: .init(conflictPolicy: .ask))
+            let outcome = try await service.transfer([folder], to: destination, .copy, options: .init(conflictPolicy: .ask))
             #expect(outcome.isCompleteSuccess)
         }
         for copy in copies {
@@ -150,32 +150,32 @@ struct FileOperationVolumeTests {
         try FileManager.default.createDirectory(at: lockedEmpty, withIntermediateDirectories: true)
         try Data("a".utf8).write(to: locked.appendingPathComponent("a.cbz"))
         try Data("b".utf8).write(to: folder.appendingPathComponent("b.cbz"))
-        #expect(FileOperationService.setLocked(locked, true))
-        #expect(FileOperationService.setLocked(lockedEmpty, true))
+        #expect(FileItems.setLocked(locked, true))
+        #expect(FileItems.setLocked(lockedEmpty, true))
         let sameVolume = try temporary.directory("LockedCopies")
         try Data("old".utf8).write(to: volume.file("LockedInside"))
         let copies = [sameVolume.appendingPathComponent("LockedInside"), volume.file("LockedInside")]
         defer {
             for root in [folder] + copies {
-                FileOperationService.setLocked(root.appendingPathComponent("locked"), false)
-                FileOperationService.setLocked(root.appendingPathComponent("empty"), false)
+                FileItems.setLocked(root.appendingPathComponent("locked"), false)
+                FileItems.setLocked(root.appendingPathComponent("empty"), false)
             }
         }
 
-        let copied = try await service.copy([folder], to: sameVolume, options: .init(conflictPolicy: .ask))
+        let copied = try await service.transfer([folder], to: sameVolume, .copy, options: .init(conflictPolicy: .ask))
         #expect(copied.isCompleteSuccess)
         // 別のボリュームには同じ名前のファイルがあるので「置き換える」で。
-        let replaced = try await service.copy([folder], to: volume.url, options: .init(conflictPolicy: .replace))
+        let replaced = try await service.transfer([folder], to: volume.url, .copy, options: .init(conflictPolicy: .replace))
         #expect(replaced.isCompleteSuccess)
         #expect(replaced.receipts.first?.replacedItemInTrash != nil)
         for copy in copies {
             #expect(try Data(contentsOf: copy.appendingPathComponent("locked/a.cbz")) == Data("a".utf8))
             #expect(FileManager.default.fileExists(atPath: copy.appendingPathComponent("b.cbz").path))
-            #expect(FileOperationService.isLocked(copy.appendingPathComponent("locked")), "ロックごと写る")
-            #expect(FileOperationService.isLocked(copy.appendingPathComponent("empty")))
+            #expect(FileItems.isLocked(copy.appendingPathComponent("locked")), "ロックごと写る")
+            #expect(FileItems.isLocked(copy.appendingPathComponent("empty")))
         }
         let hidden = try FileManager.default.contentsOfDirectory(atPath: volume.url.path)
-            .filter { $0.hasPrefix(FileOperationService.replaceHolderPrefix) }
+            .filter { $0.hasPrefix(FileItems.replaceHolderPrefix) }
         #expect(hidden.isEmpty)
     }
 
@@ -187,11 +187,11 @@ struct FileOperationVolumeTests {
         let link = temporary.file("LinkToVolume")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: external)
         let local = try temporary.directory("Local")
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         let throughLink = link.appendingPathComponent("a.cbz")
         #expect(mounts.areOnSameVolume(throughLink, local), "文字列だけなら同じボリュームに見える")
-        #expect(!FileOperationService.isOnSameVolume(throughLink, local, mounts: mounts))
-        #expect(FileOperationService.isOnSameVolume(link, local, mounts: mounts), "リンクそのものはリンクとして運ぶので、置き場所で決める")
+        #expect(!FileItems.isOnSameVolume(throughLink, local, mounts: mounts))
+        #expect(FileItems.isOnSameVolume(link, local, mounts: mounts), "リンクそのものはリンクとして運ぶので、置き場所で決める")
     }
 
     @Test("ボリュームそのものは移動しない(1 バイトも書かず、ボリュームの中身にも触らない)")
@@ -201,7 +201,7 @@ struct FileOperationVolumeTests {
         try Data("keep".utf8).write(to: volume.file("keep.txt"))
         let destination = try temporary.directory("VolumeMoveDestination")
         await #expect(throws: FileOperationError.volumeCannotBeMoved(volume.mountPoint)) {
-            _ = try await service.move([volume.mountPoint], to: destination, options: .init(conflictPolicy: .ask))
+            _ = try await service.transfer([volume.mountPoint], to: destination, .move, options: .init(conflictPolicy: .ask))
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
         #expect(try Data(contentsOf: volume.file("keep.txt")) == Data("keep".utf8))
@@ -218,13 +218,13 @@ struct FileOperationVolumeTests {
         defer { chmod(unreadable.path, 0o644) }
 
         await #expect(throws: FileOperationError.self) {
-            _ = try await service.copy([folder], to: volume.url, options: .init(conflictPolicy: .ask))
+            _ = try await service.transfer([folder], to: volume.url, .copy, options: .init(conflictPolicy: .ask))
         }
-        #expect(!FileOperationService.itemExists(at: volume.file("Unreadable")))
+        #expect(!FileItems.itemExists(at: volume.file("Unreadable")))
         await #expect(throws: FileOperationError.self) {
-            _ = try await service.move([folder], to: volume.url, options: .init(conflictPolicy: .ask))
+            _ = try await service.transfer([folder], to: volume.url, .move, options: .init(conflictPolicy: .ask))
         }
-        #expect(!FileOperationService.itemExists(at: volume.file("Unreadable")))
+        #expect(!FileItems.itemExists(at: volume.file("Unreadable")))
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("01.cbz").path), "元は触らない")
     }
 
@@ -240,13 +240,13 @@ struct FileOperationVolumeTests {
         let code = renamex_np(probe.path, volume.file("probe2.txt").path, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
         #expect(code == ENOTSUP)
 
-        let outcome = try await service.move([file], to: destination, options: .init(conflictPolicy: .ask))
+        let outcome = try await service.transfer([file], to: destination, .move, options: .init(conflictPolicy: .ask))
         #expect(outcome.isCompleteSuccess)
         #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent("a.txt").path))
         // 縮退経路でも上書きはしない。
         try Data("old".utf8).write(to: volume.file("b.txt"))
         try Data("healthy".utf8).write(to: destination.appendingPathComponent("b.txt"))
-        let collide = try await service.move([volume.file("b.txt")], to: destination, options: .init(conflictPolicy: .keepBoth))
+        let collide = try await service.transfer([volume.file("b.txt")], to: destination, .move, options: .init(conflictPolicy: .keepBoth))
         #expect(collide.receipts.first?.destination.lastPathComponent == "b 2.txt")
         #expect(String(decoding: try Data(contentsOf: destination.appendingPathComponent("b.txt")), as: UTF8.self) == "healthy")
     }
@@ -257,8 +257,8 @@ struct FileOperationVolumeTests {
         let source = volume.file("src.bin")
         try Data(count: 2 * 1024 * 1024).write(to: source)
         let reports = ProgressLog()
-        let outcome = try await service.copy(
-            [source], to: try volume.directory("dst"), options: .init(conflictPolicy: .ask, progress: ProgressSink { reports.append($0) })
+        let outcome = try await service.transfer(
+            [source], to: try volume.directory("dst"), .copy, options: .init(conflictPolicy: .ask, progress: ProgressSink { reports.append($0) })
         )
         #expect(outcome.isCompleteSuccess)
         let total: Int64 = 2 * 1024 * 1024
@@ -279,7 +279,7 @@ struct FileOperationVolumeTests {
         let source = temporary.file("large.bin")
         try Data(count: 40 * 1024 * 1024).write(to: source)
         await #expect {
-            _ = try await service.copy([source], to: volume.url, options: .init(conflictPolicy: .keepBoth))
+            _ = try await service.transfer([source], to: volume.url, .copy, options: .init(conflictPolicy: .keepBoth))
         } throws: { error in
             // 見せる必要量は比べた値(余裕込み)なので、空きより必ず大きい(「1.5 GB 必要、空き 1.5 GB」と読めない)。
             guard case let .insufficientFreeSpace(required, available, _) = error as? FileOperationError else { return false }
@@ -316,7 +316,7 @@ struct FileOperationVolumeTests {
     func freshLocalVolumeHasATrash() async throws {
         guard let volume = DisposableVolume.make(.fat32, "fresh-trash") else { return }
         let url = volume.url
-        let hasTrash = await FileIO.perform { TrashAvailability.hasTrash(for: url) }
+        let hasTrash = await FileSystem.run { _ in TrashAvailability.hasTrash(for: url) }
         #expect(hasTrash)
     }
 }

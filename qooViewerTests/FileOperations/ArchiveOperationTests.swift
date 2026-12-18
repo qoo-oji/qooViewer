@@ -4,7 +4,7 @@ import ZIPFoundation
 
 @testable import qooViewer
 
-/// 展開で書く場所の決め方(Services/FileOperations/ArchiveExtractionPlan.swift)。純粋関数なのでファイルに触らない。
+/// 展開で書く場所の決め方(Services/Archives/ArchiveExtractionPlan.swift)。純粋関数なのでファイルに触らない。
 struct ArchiveExtractionPlanTests {
     private func file(_ path: String, size: UInt64 = 1) -> ArchiveEntryDescriptor {
         ArchiveEntryDescriptor(path: path, kind: .file, uncompressedSize: size, modified: nil)
@@ -70,14 +70,14 @@ struct ArchiveExtractionPlanTests {
 
     @Test("深い入れ子: PATH_MAX を超えるパスは捨て、上限いっぱいの段数でもスタックを使わずに組み立てる(2 回目の監査)")
     func deepNestingIsBoundedAndIterative() async {
-        // 修正前は 3000 段のエントリ 1 つで、Namer の再帰が FileIO のスレッドのスタックを溢れさせてアプリごと落ちた。
+        // 修正前は 3000 段のエントリ 1 つで、Namer の再帰が FileSystem のスレッドのスタックを溢れさせてアプリごと落ちた。
         let tooDeep = String(repeating: "a/", count: 3000) + "x.txt"
         #expect(ArchiveExtractionPlan.components(of: tooDeep) == .failure(.nameTooLong))
-        // 上限ちょうど(510 段)。FileIO と同じ、スタックの小さい GCD のスレッドの上で組み立てる。
+        // 上限ちょうど(510 段)。FileSystem と同じ、スタックの小さい GCD のスレッドの上で組み立てる。
         let depth = (ArchiveExtractionPlan.maxPathBytes - "x.txt".utf8.count) / 2
         let deepest = String(repeating: "a/", count: depth) + "x.txt"
         #expect(deepest.utf8.count <= ArchiveExtractionPlan.maxPathBytes)
-        let plan = await FileIO.perform {
+        let plan = await FileSystem.run { _ in
             ArchiveExtractionPlan(entries: [
                 ArchiveEntryDescriptor(path: tooDeep, kind: .file, uncompressedSize: 1, modified: nil),
                 ArchiveEntryDescriptor(path: deepest, kind: .file, uncompressedSize: 1, modified: nil),
@@ -151,14 +151,14 @@ struct ArchiveExtractionPlanTests {
     }
 }
 
-/// 展開(ArchiveExtractor / FileOperationService.extract)。書庫は ZipFixtureBuilder で組むか、コミットしてあるフィクスチャ。
+/// 展開(ArchiveExtractor / FileItems.extract)。書庫は ZipFixtureBuilder で組むか、コミットしてあるフィクスチャ。
 struct ArchiveExtractorTests {
     private let temporary: TemporaryDirectory
-    private let service: FileOperationService
+    private let service: FileItems
 
     init() throws {
         temporary = try TemporaryDirectory("extract")
-        service = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
+        service = FileItems(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
     }
 
     private func names(in folder: URL) -> [String] {
@@ -315,14 +315,14 @@ struct ArchiveExtractorTests {
     }
 }
 
-/// 圧縮(ZipCompressor / FileOperationService.compress)。
+/// 圧縮(ZipCompressor / FileItems.compress)。
 struct ZipCompressorTests {
     private let temporary: TemporaryDirectory
-    private let service: FileOperationService
+    private let service: FileItems
 
     init() throws {
         temporary = try TemporaryDirectory("compress")
-        service = FileOperationService(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
+        service = FileItems(environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")))
     }
 
     private func compress(_ items: [URL], into folder: URL, cancellation: Cancellation = Cancellation()) async throws -> URL? {
@@ -487,9 +487,8 @@ struct ZipCompressorTests {
     }
 
     private func hasEndRecord(_ url: URL) -> Bool {
-        let descriptor = open(url.path, O_RDONLY)
-        defer { close(descriptor) }
-        return descriptor >= 0 && ZipCompressor.endOfCentralDirectoryIsPresent(descriptor: descriptor)
+        guard let file = try? FileSystem.openForReading(url, followingLinks: false, readsOnce: true) else { return false }
+        return ZipCompressor.endOfCentralDirectoryIsPresent(in: file)
     }
 
     @Test("並べた後で伸びた・縮んだファイルは、数えた大きさで切って入れずに失敗にし、zip も一時ファイルも残さない(2026-10-05 の効率の監査)")

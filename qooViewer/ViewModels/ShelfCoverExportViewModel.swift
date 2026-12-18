@@ -118,8 +118,8 @@ final class ShelfCoverExportViewModel: ObservableObject {
 
     /// 選ばれている行をzipへ書き出す。
     ///
-    /// 複製とzipの書き込みは`Task.detached`でメインアクターの外へ出す(数百件のファイル複製が
-    /// 画面を止めないように。ShelfCoverArchive.writeの約束)。
+    /// 複製とzipの書き込みはメインアクターの外(FileSystem の上 ―― ShelfCoverArchive.write の中)で行う(数百件のファイル複製が
+    /// 画面を止めないように)。
     func export(to url: URL) async {
         let entries = rows
             .filter { selectedBookIDs.contains($0.bookID) }
@@ -140,10 +140,13 @@ final class ShelfCoverExportViewModel: ObservableObject {
         }
 
         let locale = preferences.effectiveLocale
-        // ブロッキングする書き込みは FileIO の上で(CLAUDE.md の FileIO の約束。2026-10-05 の監査の範囲外の指摘 ―― 以前は Task.detached で、
-        // 保存先が応答しない共有だと協調スレッドを塞いだ。読み込み側の `readEntries` と揃えた)。
-        let outcome = await FileIO.perform {
-            Result { try ShelfCoverArchive.write(entries: entries, to: url) }
+        // ブロッキングする書き込みは FileSystem の上で(`ShelfCoverArchive.write` の中。2026-10-05 の監査の範囲外の指摘 ―― 以前は Task.detached で、
+        // 保存先が応答しない共有だと協調スレッドを塞いだ)。置くのは FileItems を通して(変更の知らせが届く)。
+        let outcome: Result<ShelfCoverArchive.ExportResult, Error>
+        do {
+            outcome = .success(try await ShelfCoverArchive.write(entries: entries, to: url, placingWith: .shared))
+        } catch {
+            outcome = .failure(error)
         }
         switch outcome {
         case .success(let result):

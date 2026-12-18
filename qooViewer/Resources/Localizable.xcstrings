@@ -30507,6 +30507,23 @@
         }
       }
     },
+    "The metadata rules are still being read. Try again in a moment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The metadata rules are still being read. Try again in a moment."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メタデータの規則をまだ読み込んでいます。少し待ってからやり直してください。"
+          }
+        }
+      }
+    },
     "The metadata rules could not be saved: %@" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -165,7 +165,7 @@ enum SmartLibraryTargetAdding {
                                     language: locale), refused.count)
     }
 
-    /// 本(画像フォルダ・章のフォルダ)でないフォルダだけを対象フォルダに足す。本かどうかは `FileIO` の上で調べる
+    /// 本(画像フォルダ・章のフォルダ)でないフォルダだけを対象フォルダに足す。本かどうかは `FileSystem` の上で調べる
     /// (ShelfFolderResolver.isSingleBookFolder)。調べている間にスマートライブラリ機能を OFF にされたら足さない(nil)。
     /// 読む権限は FolderAccessStore に一本化(スマートライブラリの「フォルダを追加…」と同じ)。
     static func add(
@@ -175,7 +175,7 @@ enum SmartLibraryTargetAdding {
         let unlisted = folders.filter { !store.containsFolder($0) }
         let refusedSecret = unlisted.filter(isRefusedAsSecret)
         let candidates = unlisted.filter { !isRefusedAsSecret($0) }
-        let isBook = await FileIO.perform { candidates.map { ShelfFolderResolver.isSingleBookFolder($0) } }
+        let isBook = await FileSystem.run { access in candidates.map { ShelfFolderResolver.isSingleBookFolder($0, access: access) } }
         guard isFeatureEnabled() else { return nil }
         var added: [URL] = []
         var refused: [URL] = []
@@ -183,11 +183,13 @@ enum SmartLibraryTargetAdding {
             if book {
                 refused.append(url)
             } else {
-                folderAccess?.add(url: url)
-                store.addFolder(url)
+                await folderAccess?.add(url: url)
                 added.append(url)
             }
         }
+        // 許可の追加を待つ間に機能が切られていたら足さない(許可は機能のものではないので残す)。
+        guard isFeatureEnabled() else { return nil }
+        added.forEach { store.addFolder($0) }
         return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret)
     }
 
@@ -211,9 +213,9 @@ enum HomeBookOpenWith {
     /// アプリが受け取り終えてから閉じる。失敗はアラートで知らせる(アプリの起動を待つ間に画面が消えていてもよいように、
     /// ビューの状態は使わない)。
     static func open(_ url: URL, withApplicationAt application: URL, scoped: Bool, locale: Locale) {
-        let didStartAccessing = scoped && url.startAccessingSecurityScopedResource()
+        let scope = scoped ? FileSystem.beginAccess(url) : nil
         Task { @MainActor in
-            defer { if didStartAccessing { url.stopAccessingSecurityScopedResource() } }
+            defer { scope?.end() }
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
             do {

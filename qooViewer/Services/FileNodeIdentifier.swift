@@ -60,16 +60,16 @@ struct FileNodeIdentifier: Hashable, Codable {
     /// 一切触れない。一方でこの問い合わせは、対象が未接続の外付け/ネットワークボリュームを
     /// 指していると秒単位ブロックしうるため、メインアクターの外から呼べる必要がある
     /// (このプロジェクトの既定のアクター隔離はMainActorなので、明示しないとメインアクター
-    /// 限定になってしまう。Services/ArchiveReading.swift冒頭のコメント参照)。
-    nonisolated static func current(for url: URL) -> FileNodeIdentifier? {
+    /// 限定になってしまう。Services/Archives/ArchiveReading.swift冒頭のコメント参照)。
+    nonisolated static func current(for url: URL, access: borrowing FileAccess) -> FileNodeIdentifier? {
         // 実体の事実は窓口 B で読む(`attributesOfItem` と同じくリンクそのもの ―― lstat)。
-        guard let facts = ItemFacts.read(url, followsLink: false) else { return nil }
+        guard let facts = ItemFacts.read(url, followsLink: false, access: access) else { return nil }
         // iノード/デバイス番号とは別の問い合わせになる(attributesOfItemはst_devしか返さない)。
         // 失敗してもここで諦めない ―― 上のguardを通った時点で従来と同じ識別子は作れている。
         return FileNodeIdentifier(
             inodeNumber: Int64(bitPattern: facts.inode),
             volumeDeviceNumber: Int64(facts.device),
-            volumeUUID: ItemFacts.volumeUUID(of: url)
+            volumeUUID: ItemFacts.volumeUUID(of: url, access: access)
         )
     }
 

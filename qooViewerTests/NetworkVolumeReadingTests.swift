@@ -51,7 +51,7 @@ struct NetworkVolumeReadingTests {
         let zip64URL = folder.file("zip64.cbz")
         try zip64.write(to: zip64URL, zip64EndRecord: true)
         try expectSameAnswers(zip64URL)
-        #expect(try CentralDirectoryZipReader(source: LocalFileSource(url: zip64URL)).listFilePaths().sorted()
+        #expect(try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: zip64URL))).listFilePaths().sorted()
                 == ["000.jpg", "001.jpg", "002.jpg"])
         // 先頭のエントリを ZIP64 の欄で書くと、拡張欄の位置 0 は使われず 0xFFFFFFFF を読みに行って一覧が止まる(ZIPFoundation)。
         // こちらも読まずに同じところで止まる。
@@ -79,7 +79,7 @@ struct NetworkVolumeReadingTests {
         let duplicatedURL = folder.file("duplicated.cbz")
         try duplicated.write(to: duplicatedURL)
         try expectSameAnswers(duplicatedURL)
-        #expect(try CentralDirectoryZipReader(source: LocalFileSource(url: duplicatedURL)).data(at: "same.jpg") == Data("first".utf8))
+        #expect(try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: duplicatedURL))).data(at: "same.jpg") == Data("first".utf8))
 
         // 暗号化フラグの立ったエントリがあると、そこで一覧が止まる(ZIPFoundation と同じ)。
         var encrypted = RawZipWriter()
@@ -89,7 +89,7 @@ struct NetworkVolumeReadingTests {
         let encryptedURL = folder.file("encrypted.cbz")
         try encrypted.write(to: encryptedURL)
         try expectSameAnswers(encryptedURL)
-        #expect(try CentralDirectoryZipReader(source: LocalFileSource(url: encryptedURL)).listFilePaths() == ["001.jpg"])
+        #expect(try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: encryptedURL))).listFilePaths() == ["001.jpg"])
     }
 
     @Test("意図した違い: 途中のローカルヘッダーだけが壊れた書庫は、一覧に含めて取り出しで失敗する")
@@ -110,7 +110,7 @@ struct NetworkVolumeReadingTests {
         // ZIPFoundation はそこで一覧を打ち切る。
         #expect(try ZipArchiveReader(url: url).listFilePaths().sorted() == ["001.jpg"])
         // こちらは中央ディレクトリどおりに並べ、壊れたエントリだけ読めない。
-        let reader = try CentralDirectoryZipReader(source: LocalFileSource(url: url))
+        let reader = try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: url)))
         #expect(try reader.listFilePaths().sorted() == ["001.jpg", "002.jpg", "003.jpg"])
         #expect(try reader.data(at: "001.jpg") == Data(repeating: 1, count: 100))
         #expect(throws: (any Error).self) { try reader.data(at: "002.jpg") }
@@ -125,7 +125,7 @@ struct NetworkVolumeReadingTests {
         let url = folder.file("not-a-zip.cbz")
         try Data(repeating: 0x41, count: 4 << 20).write(to: url)
         let source = CountingSource(try LocalFileSource(url: url))
-        #expect(throws: (any Error).self) { _ = try CentralDirectoryZipReader(source: source) }
+        #expect(throws: (any Error).self) { _ = try CentralDirectoryZipReader(file: ReadableFile(source: source)) }
         #expect(source.bytesRequested <= 128 * 1024, "\(source.bytesRequested) バイト読んだ")
     }
 
@@ -139,7 +139,7 @@ struct NetworkVolumeReadingTests {
         let url = folder.file("trailing.cbz")
         try (try Data(contentsOf: zipURL) + Data(repeating: 0x41, count: 70_000)).write(to: url)
         #expect(try ZipArchiveReader(url: url).listFilePaths() == ["001.jpg"])
-        #expect(throws: (any Error).self) { _ = try CentralDirectoryZipReader(source: LocalFileSource(url: url)) }
+        #expect(throws: (any Error).self) { _ = try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: url))) }
     }
 
     @Test("細工された ZIP64 の値(上限近くの位置・大きさ)で落ちない")
@@ -155,7 +155,7 @@ struct NetworkVolumeReadingTests {
         offsetWriter.add("001.jpg", payload, zip64: true, centralZIP64: (64, 64, UInt64.max - 10))
         let offsetURL = folder.file("offset.cbz")
         try offsetWriter.write(to: offsetURL)
-        #expect(try CentralDirectoryZipReader(source: LocalFileSource(url: offsetURL)).listFilePaths() == ["000.jpg"])
+        #expect(try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: offsetURL))).listFilePaths() == ["000.jpg"])
 
         // 圧縮サイズが Int64 の上限を超え、ローカルヘッダーは deflate → 取り出しは失敗するだけ。
         var sizeWriter = RawZipWriter()
@@ -163,7 +163,7 @@ struct NetworkVolumeReadingTests {
         sizeWriter.add("001.jpg", payload, zip64: true, centralZIP64: (64, UInt64.max, nil), localMethod: 8)
         let sizeURL = folder.file("size.cbz")
         try sizeWriter.write(to: sizeURL)
-        let sizeReader = try CentralDirectoryZipReader(source: LocalFileSource(url: sizeURL))
+        let sizeReader = try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: sizeURL)))
         #expect(throws: (any Error).self) { try sizeReader.data(at: "001.jpg") }
         #expect(try sizeReader.data(at: "000.jpg") == payload)
 
@@ -172,22 +172,24 @@ struct NetworkVolumeReadingTests {
         cdWriter.add("000.jpg", payload)
         let cdURL = folder.file("cd.cbz")
         try cdWriter.write(to: cdURL, zip64EndRecord: true, zip64CentralOffset: UInt64.max - 5)
-        #expect(try CentralDirectoryZipReader(source: LocalFileSource(url: cdURL)).listFilePaths().isEmpty)
+        #expect(try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: cdURL))).listFilePaths().isEmpty)
     }
 
-    @Test("rar: 読み込み層の読みが途中で失敗したら、短い一覧ではなくエラーになる", arguments: ["rar/rar-flat.cbr", "rar/rar-solid.cbr"])
+    @Test("rar: 窓口の読み手の読みが途中で失敗したら、手元の書庫でも短い一覧ではなくエラーになる",
+          arguments: ["rar/rar-flat.cbr", "rar/rar-solid.cbr"])
     func rarReadFailureIsAnErrorNotAShorterList(path: String) throws {
         // 2026-09-27 の監査: unrar は読み取りの失敗を「書庫がそこで終わった」として扱い、ページの少ない本として開いていた
-        // (「中身が差し替わった本」と判断されて読書位置・ブックマークが消え、短い一覧が構造キャッシュに残った)。
+        // (「中身が差し替わった本」と判断されて読書位置・ブックマークが消え、短い一覧が構造キャッシュに残った)。2026-12-17 まで
+        // 手元の rar はパッケージに場所を渡していて、この確かめはネットワーク上の書庫(読み込み層)だけだった。手元の pread の上で確かめる。
         let url = Fixtures.url(path)
-        let full = try RarArchiveReader(source: LocalFileSource(url: url)).listFilePaths()
+        let full = try RarArchiveReader(file: ReadableFile(source: LocalFileSource(url: url))).listFilePaths()
         #expect(full.count > 1)
         let failing = FailingSource(try LocalFileSource(url: url), failsFrom: try LocalFileSource(url: url).size / 2)
-        #expect(throws: ArchiveReaderError.readFailed) { _ = try RarArchiveReader(source: failing) }
+        #expect(throws: ArchiveReaderError.readFailed) { _ = try RarArchiveReader(file: ReadableFile(source: failing)) }
 
         // 一覧を取った後に失敗し始めた場合も、ページの読みは(途中までのデータではなく)エラーになる。
         let later = FailingSource(try LocalFileSource(url: url), failsFrom: .max)
-        let reader = try RarArchiveReader(source: later)
+        let reader = try RarArchiveReader(file: ReadableFile(source: later))
         #expect(try reader.listFilePaths().sorted() == full.sorted())
         later.failsFrom = 0
         #expect(throws: ArchiveReaderError.readFailed) { _ = try reader.data(at: full.sorted().last!) }
@@ -200,11 +202,11 @@ struct NetworkVolumeReadingTests {
             expected = try ZipArchiveReader(url: url)
         } catch {
             #expect(throws: (any Error).self, "ZIPFoundation は開けないのに開けた: \(url.lastPathComponent)", sourceLocation: sourceLocation) {
-                _ = try CentralDirectoryZipReader(source: LocalFileSource(url: url))
+                _ = try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: url)))
             }
             return
         }
-        let actual = try CentralDirectoryZipReader(source: StagedFileSource(url: url))
+        let actual = try CentralDirectoryZipReader(file: ReadableFile(source: StagedFileSource(url: url)))
         let paths = try expected.listFilePaths().sorted()
         #expect(try actual.listFilePaths().sorted() == paths, sourceLocation: sourceLocation)
         let actualEntries = try actual.entriesInArchiveOrder(), expectedEntries = try expected.entriesInArchiveOrder()

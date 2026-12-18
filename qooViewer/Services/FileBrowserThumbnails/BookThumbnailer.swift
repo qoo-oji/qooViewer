@@ -25,7 +25,7 @@ import ImageIO
 /// - フォルダの本で、直下の画像よりサブフォルダの中の画像が先に並ぶもの・画像をサブフォルダにだけ持つもの
 ///
 /// ■ スレッド
-/// どれもブロッキングする読み取りなので、**FileIO の上で呼ぶ**(`FileBrowserThumbnailProvider`)。
+/// どれもブロッキングする読み取りなので、**FileSystem の上で呼ぶ**(`FileBrowserThumbnailProvider`)。
 nonisolated enum BookThumbnailer {
     /// 絵を作る対象の種類。**名前(とフォルダかどうか)だけで決める**(ファイルに触らない)。
     enum Kind: Sendable, Equatable {
@@ -98,8 +98,8 @@ nonisolated enum BookThumbnailer {
     /// 絵を作る。作れなければ nil(画像が無い・読めない・壊れている・実体が手元に無い)。
     ///
     /// - Parameter maxPixelSize: 長辺の上限(画素)。これより小さい画像は拡大しない。
-    static func thumbnail(of url: URL, kind: Kind, maxPixelSize: CGFloat) -> CGImage? {
-        if case .image(let image) = make(of: url, kind: kind, maxPixelSize: maxPixelSize) { return image }
+    static func thumbnail(of url: URL, kind: Kind, maxPixelSize: CGFloat, access: borrowing FileAccess) -> CGImage? {
+        if case .image(let image) = make(of: url, kind: kind, maxPixelSize: maxPixelSize, access: access) { return image }
         return nil
     }
 
@@ -109,18 +109,18 @@ nonisolated enum BookThumbnailer {
     /// 一覧の絵のために、iCloud などに追い出されたファイルを落としてこない(Finder も作らない。動画は以前から
     /// `VideoThumbnailer.isDataless` で避けていた)。「ストレージを最適化」したデスクトップをアイコン表示で開くと、
     /// 並んだ書庫が 4 本ずつ落ちてきていた。項目そのもの・フォルダの中の先頭の画像は `SF_DATALESS` を見て作らず、
-    /// さらに**読み取り全体をこのスレッドだけ「実体化しない」方針で包む**(`DatalessFiles.withoutDownloading`)ので、
+    /// さらに**読み取り全体をこのスレッドだけ「実体化しない」方針で包む**(窓口の `FileAccess.withoutDownloading`)ので、
     /// 確かめた後に追い出された・EPUB の中から辿った、などの取りこぼしも読み取りの失敗になるだけでダウンロードは起きない。
-    static func make(of url: URL, kind: Kind, maxPixelSize: CGFloat) -> Outcome {
+    static func make(of url: URL, kind: Kind, maxPixelSize: CGFloat, access: borrowing FileAccess) -> Outcome {
         guard kind != .video, kind != .application, kind != .alias else { return .unavailable }
-        if DatalessFiles.isDataless(url) { return .notDownloaded }
-        return DatalessFiles.withoutDownloading { () -> Outcome in
+        if access.isDataless(url) { return .notDownloaded }
+        return access.withoutDownloading { () -> Outcome in
             switch kind {
             case .image:
                 return outcome(ImageDecoder.decode(fileAt: url, maxPixelSize: maxPixelSize, maxFullDecodePixelCount: maxFullDecodePixelCount))
             case .folder:
-                guard let first = firstImageFile(inFolder: url) else { return .unavailable }
-                if DatalessFiles.isDataless(first) { return .notDownloaded }
+                guard let first = firstImageFile(inFolder: url, access: access) else { return .unavailable }
+                if access.isDataless(first) { return .notDownloaded }
                 return outcome(ImageDecoder.decode(fileAt: first, maxPixelSize: maxPixelSize, maxFullDecodePixelCount: maxFullDecodePixelCount))
             case .archive:
                 guard let reader = try? makeArchiveReader(for: url),
@@ -161,26 +161,17 @@ nonisolated enum BookThumbnailer {
     /// フォルダの直下の画像ファイルのうち、正準順の先頭。**サブフォルダには降りない**(型コメント)。
     ///
     /// 数える規則はフォルダの本(`BookLoader.collectPages(inFolder:)` の `.skipsHiddenFiles`)と揃える:
-    /// 名前が `.` で始まるもの・`UF_HIDDEN` のものは数えない。記号リンクは辿らない。`readdir` なので
-    /// 1 件ごとの `stat` は画像の名前のものだけ(`DirectoryProbe` と同じ手)。
-    static func firstImageFile(inFolder url: URL) -> URL? {
-        guard let directory = opendir(url.path) else { return nil }
-        defer { closedir(directory) }
+    /// 名前が `.` で始まるもの・`UF_HIDDEN` のものは数えない。記号リンクは辿らない。窓口の一覧をファイルだけに絞って読む
+    /// (`ListOptions.kinds` ―― 窓口の中は `readdir` で、1 件ごとの `lstat` はファイルだけ。`DirectoryProbe` と同じ手)。
+    static func firstImageFile(inFolder url: URL, access: borrowing FileAccess) -> URL? {
         var names: [String] = []
-        while let entry = readdir(directory) {
-            var value = entry.pointee
-            let name = withUnsafePointer(to: &value.d_name) {
-                String(cString: UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self))
+        do {
+            try access.forEachItem(in: url, ListOptions(kinds: [.file])) { item in
+                if isImageFile(item.name) { names.append(item.name) }
+                return .continue
             }
-            guard !name.hasPrefix("."), isImageFile(name) else { continue }
-            let type = Int32(value.d_type)
-            guard type == DT_REG || type == DT_UNKNOWN else { continue }
-            var status = stat()
-            guard lstat(url.appendingPathComponent(name).path, &status) == 0,
-                  status.st_mode & S_IFMT == S_IFREG,
-                  status.st_flags & UInt32(UF_HIDDEN) == 0
-            else { continue }
-            names.append(name)
+        } catch {
+            return nil
         }
         return firstInCanonicalOrder(names).map { url.appendingPathComponent($0, isDirectory: false) }
     }
@@ -251,53 +242,6 @@ nonisolated enum BookThumbnailer {
         geometry.prepare(context, scale: scale)
         context.drawPDFPage(page)
         return context.makeImage()
-    }
-}
-
-/// iCloud などに追い出された(実体が手元に無い)ファイルの扱い(2026-09-14 の監査 6)。
-nonisolated enum DatalessFiles {
-    /// 実体が手元に無い(`SF_DATALESS`)か。判定できなければ false。lstat は実体を落としてこない。
-    static func isDataless(_ url: URL) -> Bool {
-        var info = stat()
-        guard lstat(url.path, &info) == 0 else { return false }
-        return info.st_flags & UInt32(SF_DATALESS) != 0
-    }
-
-    /// `root` 自身か、その中(リンクの先へは入らない)に実体が手元に無い項目があるか。**`lstat` と `readdir` だけで歩く**(実体を落としてこない)。
-    /// 読めないフォルダは飛ばす。
-    static func treeContainsDataless(_ root: URL) -> Bool {
-        var pending = [root.path]
-        while let path = pending.popLast() {
-            var info = stat()
-            guard lstat(path, &info) == 0 else { continue }
-            if info.st_flags & UInt32(SF_DATALESS) != 0 { return true }
-            guard info.st_mode & S_IFMT == S_IFDIR, let directory = opendir(path) else { continue }
-            defer { closedir(directory) }
-            while let entry = readdir(directory) {
-                let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
-                    String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
-                }
-                if name != ".", name != ".." { pending.append(path + "/" + name) }
-            }
-        }
-        return false
-    }
-
-    /// `body` の間だけ、**このスレッドの**読み取りが追い出されたファイルを落としてこないようにする
-    /// (`setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, …_OFF)`)。そういうファイルの読み取りは
-    /// 失敗する。FileIO の借りたスレッドは使い回されうるので、終わったら元の方針へ戻す。
-    /// ImageIO・CGPDFDocument の読み取りも `body` の中で同じスレッドの上で起きるので効く。
-    static func withoutDownloading<T>(_ body: () throws -> T) rethrows -> T {
-        let previous = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
-        let changed = setiopolicy_np(
-            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF
-        ) == 0
-        defer {
-            if changed, previous >= 0 {
-                setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, previous)
-            }
-        }
-        return try body()
     }
 }
 

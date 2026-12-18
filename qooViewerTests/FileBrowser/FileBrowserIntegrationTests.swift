@@ -308,7 +308,7 @@ struct FileBrowserIntegrationTests {
     func imageFileOpeningTarget() {
         let image = URL(filePath: "/tmp/qoo-image-open/Pictures/p02.png")
         let folder = image.deletingLastPathComponent()
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         #expect(FileBrowserImageFileOpening.target(for: image, action: .onlyThatImage, mounts: mounts) { _ in true }
                 == .image(image))
         #expect(FileBrowserImageFileOpening.target(for: image, action: .wholeFolder, mounts: mounts) { _ in true }
@@ -1310,7 +1310,7 @@ struct FileBrowserIntegrationTests {
         #expect(fixture.presenter.problems.count == 1)
 
         await fixture.actions.addToSmartLibrary([shelf, imageFolder])?.value
-        #expect(store.folders.map(\.path) == [MountTable.normalized(shelfURL.standardizedFileURL.path)])
+        #expect(store.folders.map(\.path) == [PlaceKey.trimmingTrailingSlashes(shelfURL.standardizedFileURL.path)])
         #expect(fixture.presenter.problems.count == 1)
         #expect(fixture.state.toastMessage != nil)
         // 足したフォルダは登録済み ―― 画像フォルダは残っているので、2 つを選べばまだ押せる。

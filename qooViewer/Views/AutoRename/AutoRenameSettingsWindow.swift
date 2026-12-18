@@ -617,8 +617,10 @@ private struct AutoRenameTargetRow: View {
         panel.message = String(localized: "To rename items in this folder automatically, please select and grant access to it.", language: locale)
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
-            _ = folderAccess.add(url: url)
-            service.refreshAvailability()
+            Task {
+                await folderAccess.add(url: url)
+                service.refreshAvailability()
+            }
         }
     }
 }

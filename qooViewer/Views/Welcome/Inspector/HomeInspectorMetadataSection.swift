@@ -148,11 +148,19 @@ struct HomeInspectorMetadataSection: View {
                 .panelOutlinedContent()
             }
             fields
-                .disabled(isExcluded || isLocked || !allowsEditing)
+                .disabled(isExcluded || isLocked || !allowsEditing || !didLoad)
         }
+        // 規則の設定ファイルを読み終えてから欄を読み込む(未登録の本の提案・巻の読み直しに規則を使う。読む前の同梱の規則で
+        // 提案を作って書かないように ―― 2026-12-18 のレビュー。docs/06-persistence.md「規則を使う所は読み終えるのを待つ」)。
+        // それまでは欄を淡色にし、焦点の頼みは読み込んだ後に受ける(`takeFocusRequest`)。
         .onAppear {
             isVisible = true
-            if !didLoad { load() }
+            if !didLoad, rulesStore.isLoaded { load() }
+            takeFocusRequest()
+        }
+        .onChange(of: rulesStore.isLoaded) { _, loaded in
+            guard loaded, isVisible, !didLoad else { return }
+            load()
             takeFocusRequest()
         }
         .onChange(of: home.inspectorFocusRequest) { _, _ in takeFocusRequest() }
@@ -529,7 +537,7 @@ struct HomeInspectorMetadataSection: View {
     /// 頼みがある間と拾った直後は控える(`WelcomeLibraryState.isInspectorTakingFocus`)。焦点を入れるのは次の周回 ―― 現れたばかりの
     /// 欄は、同じ更新の中ではまだ焦点を受けられない。その間に欄が消えていたら何もしない。
     private func takeFocusRequest() {
-        guard allowsEditing, home.takeInspectorFocusRequest(for: bookID) else { return }
+        guard allowsEditing, didLoad, home.takeInspectorFocusRequest(for: bookID) else { return }
         DispatchQueue.main.async {
             guard isVisible else { return }
             focusedField = .title
@@ -664,11 +672,11 @@ struct HomeInspectorMetadataSection: View {
     /// メタデータの編集ウインドウの `commit` と同じ)。以前は書き込みに本の URL を渡し、ストアがメインで作っていた ―― ネットワークの本でも
     /// 欄を確定するたびにメインでブックマークの作成と stat が走った(2026-10-11 の規約監査)。繋がっていないボリュームの本には触らない。
     private func fillLocatorIfNeeded(bookID: String, url: URL) {
-        guard metadataStore.metadata(forBookID: bookID) != nil, !MountTable.current().isOnAnUnmountedVolume(url) else { return }
+        guard metadataStore.metadata(forBookID: bookID) != nil, !FileSystem.volumes().isOnDisconnectedVolume(url) else { return }
         Task { [metadataStore] in
             // 手がかりは項目ごとの記録(窓口 C)。足りているなら作らない。
             guard BookRowAnchors.isIncomplete(await metadataStore.records.anchors(for: bookID)) else { return }
-            let anchors = await FileIO.perform(qos: .utility) { BookRowAnchors.probe(url) }
+            let anchors = await FileSystem.run(urgency: .soon) { access in BookRowAnchors.probe(url, access: access) }
             metadataStore.fillLocators([bookID: anchors])
         }
     }

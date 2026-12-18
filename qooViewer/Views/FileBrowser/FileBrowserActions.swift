@@ -127,7 +127,7 @@ final class FileBrowserActions {
         let isFolderAccessible = folderAccessCheck ?? { folderAccess?.isPathCovered($0) == true }
         return FileBrowserImageFileOpening.target(
             for: entry.url, action: preferences?.fileBrowserImageFileOpenAction ?? .wholeFolder,
-            mounts: .current(), isFolderAccessible: isFolderAccessible
+            mounts: FileSystem.volumes(), isFolderAccessible: isFolderAccessible
         )
     }
 
@@ -222,8 +222,8 @@ final class FileBrowserActions {
 
     /// ボリュームそのもの(「コンピュータ」・ツリーの根の行)か、マウントポイントか(`/Volumes` をフォルダとして開いたときの行・
     /// リンクの先は `isVolume` が偽)。マウント表とパスの文字列だけで決める(ファイルに触らない)。
-    nonisolated static func isVolumeOrMountPoint(_ entry: FileBrowserEntry, mounts: MountTable = .current()) -> Bool {
-        entry.isVolume || mounts.isMounted(entry.url.path)
+    nonisolated static func isVolumeOrMountPoint(_ entry: FileBrowserEntry, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
+        entry.isVolume || mounts.isMountPoint(entry.url.path)
     }
 
     /// 右クリックで ⌥ を押している間の「本として開く」「本として新規タブ/ノーマル/シークレットウインドウで開く」(2026-10-24)。
@@ -246,8 +246,8 @@ final class FileBrowserActions {
         // 新しいタブ・ウインドウはこの窓の本と競わないので、開く意図は取らない(SidePanelView.resolve と同じ)。札の「中止」だけを見る。
         let wait = appState.beginOpenWait()
         Task { @MainActor [weak appState, weak launchCoordinator] in
-            let answer = await FileIO.perform {
-                ExternalOpenPreparation.prepareForNewWindow([url], order: order, locale: locale)
+            let answer = await FileSystem.run { access in
+                ExternalOpenPreparation.prepareForNewWindow([url], order: order, locale: locale, access: access)
             }
             appState?.endOpenWait(wait)
             guard appState?.isOpenWaitCancelled(wait) != true, let launchCoordinator else { return }
@@ -305,12 +305,12 @@ final class FileBrowserActions {
     /// マウント表とパスの文字列だけ(ファイルに触らない)。移す・消すエンジンも断る。
     ///
     /// **macOS が要るフォルダ(ホーム・その標準のフォルダ・/Users など)と、中身を変えられないフォルダの中の項目も淡色**(2026-10-04 の
-    /// 監査 FBA-11。ツリーの根の行と揃える)。前者はパスの文字列だけ(`FileOperationService.isProtectedLocation`)、後者は表示中のフォルダを
+    /// 監査 FBA-11。ツリーの根の行と揃える)。前者はパスの文字列だけ(`FileItems.isProtectedLocation`)、後者は表示中のフォルダを
     /// 読んだときに一緒に求めた値(`FileBrowserState.isCurrentFolderWritable`)だけを見る ―― ここではファイルに触らない。ほかのフォルダの
     /// 項目(ツリーの行・最近の項目)は淡色にしないが、入口とエンジンが断る。
     func canChange(_ entries: [FileBrowserEntry]) -> Bool {
         canWrite(entries) && !isOpenInViewer(entries) && !containsMountPoint(entries)
-            && !entries.contains { FileOperationService.isProtectedLocation($0.url) } && !isInUnwritableFolder(entries)
+            && !entries.contains { FileItems.isProtectedLocation($0.url) } && !isInUnwritableFolder(entries)
     }
 
     /// どれかが、中身を変えられない表示中のフォルダの中の項目か(`canChange`)。
@@ -322,8 +322,8 @@ final class FileBrowserActions {
 
     /// どれかがマウントポイントそのものか、配下にマウントポイントを含むか(`canChange`)。
     func containsMountPoint(_ entries: [FileBrowserEntry]) -> Bool {
-        let mounts = MountTable.current()
-        return entries.contains { FileOperationService.containsMountPoint(path: $0.url.path, mounts: mounts) }
+        let mounts = FileSystem.volumes()
+        return entries.contains { FileItems.containsMountPoint(path: $0.url.path, mounts: mounts) }
     }
 
     /// 読み取り専用モードでなく、運べる項目か(圧縮・展開の前提。元のファイルは変えないので、開いている本でもよい)。
@@ -496,8 +496,10 @@ final class FileBrowserActions {
         // 操作されたウインドウのシート(2026-09-27。WindowSheet)。
         WindowSheet.beginChoosing(panel) { [self] urls in
             guard let granted = urls?.first else { return }
-            folderAccess?.add(url: granted)
-            state.reload()
+            Task {
+                await folderAccess?.add(url: granted)
+                state.reload()
+            }
         }
     }
 
@@ -520,14 +522,19 @@ final class FileBrowserActions {
         WindowSheet.beginChoosing(panel) { [self] urls in
             guard let granted = urls?.first,
                   preferences?.fileBrowserFeatureEnabled ?? true else { return }
-            folderAccess?.add(url: granted)
-            favoriteLocations?.add(granted)
-            state?.navigate(to: granted)
-            // 次の「＋」は**パネルを閉じた時点で見ていた場所**から始める(2026-09-15、ユーザー判断)。FolderB の中まで入って
-            // 何も選ばずに「追加」したなら FolderB の中から。
-            // 以前の案は「足したフォルダの親」(granted.deletingLastPathComponent())で、入ってから追加しても FolderA に
-            // 戻る。要望があればそちらへ戻すかもしれないので、戻すときはこの右辺を親に替えるだけでよい。
-            state?.lastAddedFavoriteLocation = (granted, panel.directoryURL ?? granted.deletingLastPathComponent())
+            let panelDirectory = panel.directoryURL
+            Task {
+                await folderAccess?.add(url: granted)
+                // 許可の追加を待つ間にファイルブラウザ機能が切られていたら足さない(許可は機能のものではないので残す)。
+                guard preferences?.fileBrowserFeatureEnabled ?? true else { return }
+                favoriteLocations?.add(granted)
+                state?.navigate(to: granted)
+                // 次の「＋」は**パネルを閉じた時点で見ていた場所**から始める(2026-09-15、ユーザー判断)。FolderB の中まで入って
+                // 何も選ばずに「追加」したなら FolderB の中から。
+                // 以前の案は「足したフォルダの親」(granted.deletingLastPathComponent())で、入ってから追加しても FolderA に
+                // 戻る。要望があればそちらへ戻すかもしれないので、戻すときはこの右辺を親に替えるだけでよい。
+                state?.lastAddedFavoriteLocation = (granted, panelDirectory ?? granted.deletingLastPathComponent())
+            }
         }
     }
 
@@ -575,7 +582,7 @@ final class FileBrowserActions {
 
     /// 記号リンク・エイリアスを開く: 先の項目を開いたのと同じことをする(Finder と同じ。2026-09-29 ―― それまで記号リンクは
     /// `resolvingSymlinksInPath` で解いていたがエイリアスは解かず、先がアプリだとバンドルの中へ移動し、先が画像フォルダでも開き方の設定を
-    /// 見なかった)。先は場所を選ばずに FileIO で解く(`FileBrowserLinkResolver.openingTargetInfo`)。先が無い・stat できない
+    /// 見なかった)。先は場所を選ばずに FileSystem で解く(`FileBrowserLinkResolver.openingTargetInfo`)。先が無い・stat できない
     /// (サンドボックスの外の実体)ときはリンク自身を LaunchServices に渡す ―― LaunchServices はサンドボックスの外でも解けることがあり、
     /// 先が本当に無ければ Finder と同じ「元の項目が見つかりません」のダイアログを出す(レビュー 2026-09-29。それまでは鳴らすだけだった)。
     ///
@@ -590,7 +597,7 @@ final class FileBrowserActions {
         // リンクの先を解く間にこの窓で別の本が頼まれたら、解けた先の本で置き換えない(R6-2 と同じ。AppState.OpenIntent)。
         let intent = appState?.beginOpenIntent()
         return Task { [weak self] in
-            let target = await FileIO.perform { FileBrowserLinkResolver.openingTargetInfo(of: link) }
+            let target = await FileSystem.run { access in FileBrowserLinkResolver.openingTargetInfo(of: link, access: access) }
             guard let self else { return }
             self.state?.noteLinkTarget(target, for: entry)
             guard let target, target.exists else {
@@ -652,12 +659,12 @@ final class FileBrowserActions {
         }
     }
 
-    /// ダブルクリック / Return で本として開く画像フォルダか: **直下に画像があるか(規則 1)だけ**を、FileIO の上で名前の列挙だけで
+    /// ダブルクリック / Return で本として開く画像フォルダか: **直下に画像があるか(規則 1)だけ**を、FileSystem の上で名前の列挙だけで
     /// 調べる(子フォルダの中は読まない)。2026-10-24 までは `ShelfFolderResolver.isSingleBookFolder`(規則 1・2)で、章ごとに画像
     /// フォルダを分けた本も本としたが、画像入りのフォルダを 1 つ持つだけの棚のフォルダ・ボリュームまで本として開いた(ツリーの Return は
     /// 2026-09-30 に同じ理由で規則 1 だけにしていた。`openTreeRow`)。章のフォルダの本は「本として開く」(⌥)で開く。
     private nonisolated static func isImageFolder(_ url: URL) async -> Bool {
-        await FileIO.perform { DirectoryBrowser.directlyContainsImageFile(url) }
+        await FileSystem.run { access in DirectoryBrowser.directlyContainsImageFile(url, access: access) }
     }
 }
 

@@ -60,8 +60,8 @@ struct ExportFormatViewModelTests {
                 bookmarkStore: library.bookmarks, layoutStore: library.layouts,
                 metadataStore: library.metadata, preferences: preferences, loadsEligibleRows: false
             )
-            // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileOperationService.shared に触れない)。
-            viewModel.fileOperations = FileOperationService()
+            // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileItems.shared に触れない)。
+            viewModel.fileOperations = FileItems()
             return viewModel
         }
 
@@ -70,8 +70,8 @@ struct ExportFormatViewModelTests {
                 bookmarkStore: library.bookmarks, layoutStore: library.layouts,
                 metadataStore: library.metadata, preferences: preferences, loadsEligibleRows: false
             )
-            // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileOperationService.shared に触れない)。
-            viewModel.fileOperations = FileOperationService()
+            // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileItems.shared に触れない)。
+            viewModel.fileOperations = FileItems()
             return viewModel
         }
 
@@ -80,8 +80,8 @@ struct ExportFormatViewModelTests {
                 bookmarkStore: library.bookmarks, layoutStore: library.layouts,
                 metadataStore: library.metadata, preferences: preferences, loadsEligibleRows: false
             )
-            // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileOperationService.shared に触れない)。
-            viewModel.fileOperations = FileOperationService()
+            // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileItems.shared に触れない)。
+            viewModel.fileOperations = FileItems()
             return viewModel
         }
 

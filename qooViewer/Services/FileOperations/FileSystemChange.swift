@@ -10,7 +10,7 @@ import Foundation
 /// 棚・保存データが古いままになった。FSEvents が補えるのはローカルのボリュームの、見張っているフォルダだけ。
 ///
 /// ■ どこから出すか
-/// `FileOperationService` の入り口(`changeObserver`)。実行も取り消しもやり直しも自動リネームも必ずそこを通るので、
+/// `FileItems` の入り口(`changeObserver`)。実行も取り消しもやり直しも自動リネームも必ずそこを通るので、
 /// 経路ごとに出し忘れない。**新旧のパスが分かる**(受領書)のが FSEvents との違いで、受け手はパスで覚えている状態
 /// (表示中のフォルダ・履歴・よく使う項目・DB の bookID)を付け替えられる。
 nonisolated struct FileSystemChange: Sendable, Equatable {
@@ -88,7 +88,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
     /// `path` の元より下の成分を元の綴りのまま付けたもの(`PlaceKey.respell`)。
     func relocatedPath(for path: String) -> String? {
         if relocationsAreSimultaneous { return simultaneouslyRelocatedPath(for: path) }
-        var current = MountTable.normalized(path)
+        var current = PlaceKey.trimmingTrailingSlashes(path)
         var changed = false
         for relocation in relocations {
             guard let moved = PlaceKey.respell(current, from: relocation.from.path, to: Self.path(of: relocation.to)) else { continue }
@@ -143,7 +143,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
         /// `FileSystemChange.relocatedPath(for:)` と同じ答え。
         func relocatedPath(for path: String) -> String? {
             guard !indicesByFrom.isEmpty else { return nil }
-            var current = MountTable.normalized(path)
+            var current = PlaceKey.trimmingTrailingSlashes(path)
             if isSimultaneous {
                 // いちばん深く当たる組(同じ元が並べば先のもの)を 1 つだけ。祖先を深い方から見るので、最初に当たったものがそれ。
                 guard let position = firstMatch(for: current, after: -1) else { return nil }
@@ -234,13 +234,13 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
     }
 
     private static func path(of url: URL) -> String {
-        MountTable.normalized(url.path)
+        PlaceKey.trimmingTrailingSlashes(url.path)
     }
 }
 
 /// `FileSystemChange` を配る(アプリで 1 つ。`shared`)。
 ///
-/// 出す側はどのスレッドからでも `report` する(`FileOperationService` は actor)。続けて届いた知らせは**起きた順のまま 1 つにまとめ**、
+/// 出す側はどのスレッドからでも `report` する(`FileItems` は actor)。続けて届いた知らせは**起きた順のまま 1 つにまとめ**、
 /// 少し間を置いてメインアクターで配る(一括リネームは 1 件ごとに届く)。操作を終えた側は `flush()` で待たずに配れる。
 ///
 /// **テストは自分の箱を作って渡す**(`FileBrowserState` / `SidePanelBrowserState` は、テストの中では既定で自分だけの箱を持つ)。

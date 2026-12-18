@@ -116,7 +116,7 @@
 		  CFBundleDocumentTypes に宣言された型しか受け付けない。
 		  - LSItemContentTypes(public.image 等のUTI)ではなく CFBundleTypeExtensions を使う。
 		    webp/avif はUTIでの取りこぼしが起こりうるのに対し、拡張子指定なら確実に拾えるため。
-		    一覧は Services/ArchiveReading.swift の imageExtensions と一致させること
+		    一覧は Services/Archives/ArchiveReading.swift の imageExtensions と一致させること
 		    (片方だけ増やすと「Finderからは開けるがフォルダ走査では無視される」等の食い違いになる)。
 		  - **同じdictにLSItemContentTypesを併記しないこと。** UTI側が優先されて拡張子側が
 		    無視されるため。

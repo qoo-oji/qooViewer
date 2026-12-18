@@ -5,7 +5,7 @@ qooViewer は6つの Swift パッケージに依存します(下の表の 5 つ�
 
 | パッケージ | 参照先 | 固定方法 | 用途 |
 |---|---|---|---|
-| ZIPFoundation | `weichsel/ZIPFoundation` | バージョン 0.9.20 | zip / cbz / EPUB(zip コンテナ)の読み取り、CBZ / EPUB の書き出し |
+| ZIPFoundation | `weichsel/ZIPFoundation` | バージョン 0.9.20 | zip / cbz / EPUB(zip コンテナ)の読み取り、CBZ / EPUB・コレクション表紙の書き出し、ファイルブラウザの圧縮。使うのは書庫の共通部品 `Services/Archives/` の中だけ(`ZipWriter`・`ZipCompressor`・読み手。2026-12-18、`check-api-bans.py` の Q42) |
 | SevenZip.swift | **`qoo-oji/SevenZip.swift`** ブランチ `streaming-extract` | revision `f7a59c1` | 7z / cb7 の読み取り |
 | Unrar.swift | **`qoo-oji/Unrar.swift`** ブランチ `memory-archive` | revision `1f375d3` | rar / cbr の読み取り |
 | Sparkle | `sparkle-project/Sparkle` | **正確な版** 2.10.1(`exactVersion`) | 自動アップデート(2026-10-10。→ [下](#sparkle2026-10-10)) |
@@ -92,7 +92,7 @@ let bytes = archive.residentDecoderBytes
 
 ### qooViewer 側の使い方と約束事
 
-`Services/SevenZipArchiveReader.swift` がこのフォークの利用者です。ここで決めていること:
+`Services/Archives/SevenZipArchiveReader.swift` がこのフォークの利用者です。ここで決めていること:
 
 - `data(at:)` は `readData(entry:)`、先頭だけ要る `dataPrefix(at:maxByteCount:)` は
   `readData(entry:maxByteCount:)`、`extract(to:maxByteCount:)` は `read(entry:chunkSize:)` で
@@ -264,7 +264,7 @@ unrar の公開 API(`RAROpenArchiveEx`)は書庫を**ファイルパスでしか
 
 ### qooViewer 側の使い方
 
-`Services/RarArchiveReader.swift` がこのフォークの利用者で、`ArchiveReading` に
+`Services/Archives/RarArchiveReader.swift` がこのフォークの利用者で、`ArchiveReading` に
 `init(data:)` 相当の入口があります。入れ子の rar も 7z と同じく、予算内ならメモリから、
 超えれば一時ファイルから開きます(`NestedArchiveResolver`)。展開(`ArchiveReading.readEntriesInArchiveOrder`)は
 `forEachEntry` を使います。ビューアの本全体の下調べ(ページの寸法)も、ルートが rar の本は専用の reader で `forEachEntry` を
@@ -399,7 +399,7 @@ revision を固定し、`scripts/ci/check-package-pins.sh` が exactVersion と�
 成績で、Foundation の `NSString.stringEncoding(for:...)` に**書庫全体を連結して1回**渡す方式なら
 日本語(CP932 / EUC-JP)・韓国語(CP949)・中国語(GBK / Big5)とも全件正しく戻せました。
 依存ごと削除し、判定結果は「そのエンコーディングで実際に読めるか」を検証してから採用する
-形にしてあります(`Services/ZipArchiveReader.swift` の `EntryNameDecoder`)。
+形にしてあります(`Services/Archives/ZipArchiveReader.swift` の `EntryNameDecoder`)。
 
 (CLAUDE.md の古い記述は 2026-09-05 に修正済みです。)
 

@@ -34,17 +34,17 @@ nonisolated enum CollectionDropClassifier {
 
     /// - Parameter order: 棚の中の本を並べる順(サイドパネルのフォルダブラウザと同じもの)。
     ///   コレクションへ入る順が、フォルダを開いたときに見える並びと一致するようにするため。
-    static func classify(_ urls: [URL], order: SiblingBookOrder) -> [Item] {
-        urls.map { classifyOne($0, order: order) }
+    static func classify(_ urls: [URL], order: SiblingBookOrder, access: borrowing FileAccess) -> [Item] {
+        urls.map { classifyOne($0, order: order, access: access) }
     }
 
     /// `classify(_:order:)`をメインスレッド外で行う版(ドロップの受け口が使う)。
     ///
-    /// フォルダを列挙するブロッキング I/O なので FileIO の上で(CLAUDE.md「Blocking file I/O goes through FileIO」。2026-10-06 の
+    /// フォルダを列挙するブロッキング I/O なので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。2026-10-06 の
     /// 応答性の点検 R7 ―― 以前は `Task.detached` で、応答しない共有のフォルダを落とすと協調スレッドプールのスレッドを塞いだ)。
     static func classifyAsync(_ urls: [URL], order: SiblingBookOrder) async -> [Item] {
-        await FileIO.perform {
-            classify(urls, order: order)
+        await FileSystem.run { access in
+            classify(urls, order: order, access: access)
         }
     }
 
@@ -66,12 +66,11 @@ nonisolated enum CollectionDropClassifier {
         }
     }
 
-    private static func classifyOne(_ url: URL, order: SiblingBookOrder) -> Item {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+    private static func classifyOne(_ url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> Item {
+        guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else {
             return .ignored(url)
         }
-        guard isDirectory.boolValue else {
+        guard kind == .folder else {
             // ファイル。開ける形式(DirectoryBrowserが一覧に残すのと同じ3種)だけを本として扱う。
             // 画像ファイル1枚は本にしない ―― ビューアは「その場限りの本」として開けるが、
             // それは開いている間だけのもので、登録して開き直せる対象ではない
@@ -80,7 +79,7 @@ nonisolated enum CollectionDropClassifier {
             return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)
                 ? .book(url) : .ignored(url)
         }
-        switch ShelfFolderResolver.role(of: url, order: order) {
+        switch ShelfFolderResolver.role(of: url, order: order, access: access) {
         case .book:
             return .book(url)
         case .shelf(let books):

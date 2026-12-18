@@ -12,7 +12,7 @@ import SwiftUI
 ///
 /// ■ 何を見せるか
 /// 「Finder で開く」(FinderReveal)と同じ規則: フォルダはその中を、ファイルは入っているフォルダでその項目を選ぶ。
-/// フォルダかどうかは呼び出し側が分かっていれば渡してもらい、分からなければ `FileIO` の上で調べる
+/// フォルダかどうかは呼び出し側が分かっていれば渡してもらい、分からなければ `FileSystem` の上で調べる
 /// (履歴の表示用 URL のようにスコープの付かない URL では調べられない ―― FinderReveal.reveal のコメント)。
 ///
 /// ■ 読む許可
@@ -51,12 +51,11 @@ enum FileBrowserReveal {
     /// フォルダかどうか。スコープ付きで解決された URL ならここで開いてから調べる(FinderReveal.reveal と同じ)。
     /// 見つからなければ nil。
     nonisolated static func isDirectory(at url: URL) async -> Bool? {
-        await FileIO.perform {
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return nil }
-            return isDirectory.boolValue
+        await FileSystem.run { access in
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
+            guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else { return nil }
+            return kind == .folder
         }
     }
 }

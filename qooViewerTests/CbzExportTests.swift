@@ -41,7 +41,7 @@ struct CbzExportTests {
                 pageOrderOverride: source.pageKeys.reversed(),
                 pageOverrides: [source.key(3): .excluded]
             ),
-            options: ExportInputs.cbzOptions, to: destination
+            options: ExportInputs.cbzOptions, to: .anyPlace(destination)
         )
 
         let book = try await FixtureBook.load(destination)
@@ -61,7 +61,7 @@ struct CbzExportTests {
             options: CbzExportOptions(
                 renumberImagesSequentially: false, includeExcludedPages: false, writesVolumeElement: false
             ),
-            to: destination
+            to: .anyPlace(destination)
         )
 
         let book = try await FixtureBook.load(destination)
@@ -78,7 +78,7 @@ struct CbzExportTests {
             options: CbzExportOptions(
                 renumberImagesSequentially: true, includeExcludedPages: true, writesVolumeElement: false
             ),
-            to: destination
+            to: .anyPlace(destination)
         )
         #expect(try await exportedPageNumbers(destination) == [1, 2, 3])
     }
@@ -91,7 +91,7 @@ struct CbzExportTests {
         await #expect(throws: CbzExportError.self) {
             try await CbzExporter.export(
                 ExportInputs.cbz(source, pageOverrides: overrides),
-                options: ExportInputs.cbzOptions, to: destination
+                options: ExportInputs.cbzOptions, to: .anyPlace(destination)
             )
         }
         #expect(!FileManager.default.fileExists(atPath: destination.path))
@@ -112,7 +112,7 @@ struct CbzExportTests {
                 title: "テスト本", author: "作者", series: "テストシリーズ", seriesIndex: "3",
                 language: "ja"
             ),
-            options: ExportInputs.cbzOptions, to: destination
+            options: ExportInputs.cbzOptions, to: .anyPlace(destination)
         )
 
         let info = try comicInfo(in: destination)
@@ -142,7 +142,7 @@ struct CbzExportTests {
         let destination = source.destination("ltr.cbz")
         try await CbzExporter.export(
             ExportInputs.cbz(source, readingDirection: .leftToRight),
-            options: ExportInputs.cbzOptions, to: destination
+            options: ExportInputs.cbzOptions, to: .anyPlace(destination)
         )
         #expect(try comicInfo(in: destination).manga == .yes)
     }
@@ -162,7 +162,7 @@ struct CbzExportTests {
             options: CbzExportOptions(
                 renumberImagesSequentially: false, includeExcludedPages: false, writesVolumeElement: false
             ),
-            to: destination
+            to: .anyPlace(destination)
         )
 
         let info = try comicInfo(in: destination)
@@ -181,14 +181,14 @@ struct CbzExportTests {
         )
         let numeric = source.destination("volume.cbz")
         try await CbzExporter.export(
-            ExportInputs.cbz(source, series: "シリーズ", seriesIndex: "3"), options: options, to: numeric
+            ExportInputs.cbz(source, series: "シリーズ", seriesIndex: "3"), options: options, to: .anyPlace(numeric)
         )
         #expect(try comicInfo(in: numeric).volume == 3)
 
         // Number は xs:string なので「上」も書けるが、Volume は xs:int で書けない。
         let textual = source.destination("volume-text.cbz")
         try await CbzExporter.export(
-            ExportInputs.cbz(source, series: "シリーズ", seriesIndex: "上"), options: options, to: textual
+            ExportInputs.cbz(source, series: "シリーズ", seriesIndex: "上"), options: options, to: .anyPlace(textual)
         )
         let info = try comicInfo(in: textual)
         #expect(info.number == "上")
@@ -208,7 +208,7 @@ struct CbzExportTests {
         let destination = source.destination("inherited.cbz")
         try await CbzExporter.export(
             ExportInputs.cbz(source, title: "新しいタイトル"), options: ExportInputs.cbzOptions,
-            to: destination
+            to: .anyPlace(destination)
         )
 
         let info = try comicInfo(in: destination)
@@ -235,7 +235,7 @@ struct CbzExportTests {
             options: CbzExportOptions(
                 renumberImagesSequentially: false, includeExcludedPages: false, writesVolumeElement: false
             ),
-            to: destination
+            to: .anyPlace(destination)
         )
 
         let entryPath = try #require(
@@ -255,7 +255,7 @@ struct CbzExportTests {
         let source = try await ExportSource.folder(pages: 2, label: "cbz-dates")
         let destination = source.destination("dates.cbz")
         let before = Date()
-        try await CbzExporter.export(ExportInputs.cbz(source), options: ExportInputs.cbzOptions, to: destination)
+        try await CbzExporter.export(ExportInputs.cbz(source), options: ExportInputs.cbzOptions, to: .anyPlace(destination))
         try ExportedZipTimestamps.expectWrittenInLocalTime(destination, between: before, and: Date())
     }
 
@@ -269,7 +269,7 @@ struct CbzExportTests {
             ExportInputs.cbz(
                 source, coverOverride: .externalFile(data: PageImageFactory.png(number: 99), fileExtension: "png")
             ),
-            options: ExportInputs.cbzOptions, to: destination
+            options: ExportInputs.cbzOptions, to: .anyPlace(destination)
         )
 
         #expect(try await exportedPageNumbers(destination) == [99, 1, 2])

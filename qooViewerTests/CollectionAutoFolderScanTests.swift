@@ -201,7 +201,7 @@ struct CollectionAutoFolderScanTests {
             harness.library.collections.createCollection(name: "Shelf", in: library, items: [seedItem])
         )
         harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(shelf), for: collection)
-        #expect(harness.folderAccess.add(url: shelf))
+        #expect(await harness.folderAccess.add(url: shelf))
 
         // 更新が止まって久しいもの(同じボリューム内の移動など)と、書かれたばかりのもの。
         let settled = shelf.appendingPathComponent("01.cbz")
@@ -284,7 +284,7 @@ struct CollectionAutoFolderScanTests {
         )
         harness.library.collections.setAutoFolder(await CollectionStore.AutoFolder.canonical(shelf), for: collection)
         harness.library.collections.setAutoFolderSyncs(true, for: collection)
-        #expect(harness.folderAccess.add(url: shelf))
+        #expect(await harness.folderAccess.add(url: shelf))
         // 返すのはフォルダと同期を入れた後の行(作った直後の写しには入っていない ―― 行は値)。
         return (shelf, first, second, try #require(harness.library.collections.current(collection)))
     }
@@ -368,7 +368,7 @@ struct CollectionAutoFolderScanTests {
         let probe = { (accessible: Bool) in
             CollectionStore.SyncFolderProbe(path: folder.path, recordedVolume: nil, isAccessible: accessible, bookmark: nil)
         }
-        let volumes = ItemStatus.Volumes(mounts: MountTable.current(), mountedVolumeUUIDs: [])
+        let volumes = ItemStatus.Volumes(mounts: FileSystem.volumes(), mountedVolumeUUIDs: [])
         #expect(CollectionStore.syncFolderStatus(probe(true), volumes: volumes) == .present)
         #expect(CollectionStore.syncFolderStatus(probe(false), volumes: volumes) == .unknown)
     }

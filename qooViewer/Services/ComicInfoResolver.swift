@@ -11,7 +11,7 @@ import Foundation
 ///   書き出しのたびに失わないようにするため)。
 ///
 /// nonisolated: BookLoader(Task.detached)・CbzExporterから呼ばれるため
-/// (詳細はServices/ArchiveReading.swift冒頭のコメント参照)。
+/// (詳細はServices/Archives/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated enum ComicInfoResolver {
     /// 読み込む`ComicInfo.xml`の上限バイト数。
     ///
@@ -46,16 +46,15 @@ nonisolated enum ComicInfoResolver {
 
     /// フォルダでもアーカイブでも、この1つで扱えるようにした入口。
     /// PDF・EPUBはComicInfo.xmlを持たない形式のため常にnilを返す。
-    static func resolve(bookAt url: URL) -> ComicInfo? {
-        lookup(bookAt: url).comicInfo
+    static func resolve(bookAt url: URL, access: borrowing FileAccess) -> ComicInfo? {
+        lookup(bookAt: url, access: access).comicInfo
     }
 
     /// `resolve(bookAt:)` の、無いのか読めなかったのかも答える版(`Lookup`)。
-    static func lookup(bookAt url: URL) -> Lookup {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return .unreadable }
-        if isDirectory.boolValue {
-            return lookupInFolder(url)
+    static func lookup(bookAt url: URL, access: borrowing FileAccess) -> Lookup {
+        guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else { return .unreadable }
+        if kind == .folder {
+            return lookupInFolder(url, access: access)
         }
         guard isArchiveFile(url.lastPathComponent) else { return .absent }
         guard let reader = try? makeArchiveReader(for: url) else { return .unreadable }
@@ -76,24 +75,24 @@ nonisolated enum ComicInfoResolver {
         return ComicInfoXML.parse(data).map(Lookup.found) ?? .absent
     }
 
-    private static func lookupInFolder(_ url: URL) -> Lookup {
+    private static func lookupInFolder(_ url: URL, access: borrowing FileAccess) -> Lookup {
         let fileURL = url.appendingPathComponent(ComicInfoXML.fileName)
         // 大文字小文字を区別しないファイルシステム(macOSの既定)ではこれで"comicinfo.xml"も
         // 拾えるが、区別する設定のボリュームもあるため、見つからなければ直下を走査する。
-        if FileManager.default.fileExists(atPath: fileURL.path) { return parseFile(at: fileURL) }
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return .unreadable }
-        guard let match = names.first(where: { $0.caseInsensitiveCompare(ComicInfoXML.fileName) == .orderedSame })
+        if access.exists(fileURL, followingLinks: true) { return parseFile(at: fileURL, access: access) }
+        guard let items = try? access.list(url, ListOptions(includesHidden: true, childFailure: .fail)) else { return .unreadable }
+        guard let match = items.map(\.name).first(where: { $0.caseInsensitiveCompare(ComicInfoXML.fileName) == .orderedSame })
         else { return .absent }
-        return parseFile(at: url.appendingPathComponent(match))
+        return parseFile(at: url.appendingPathComponent(match), access: access)
     }
 
     /// 上限を超える大きさのファイルは読まずに諦める(maxByteCountのコメント参照)。
     /// フォルダの場合はアーカイブと違って伸長による増幅は起きないが、巨大なファイルを
     /// メモリへ載せない点は同じにしておく。先に大きさだけを問い合わせてから読む。
-    private static func parseFile(at url: URL) -> Lookup {
-        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return .unreadable }
+    private static func parseFile(at url: URL, access: borrowing FileAccess) -> Lookup {
+        guard let size = (try? access.info(url, followingLinks: false, [.fileSize]).get())?.fileSize else { return .unreadable }
         guard size <= maxByteCount else { return .absent }
-        guard let data = try? Data(contentsOf: url) else { return .unreadable }
+        guard let data = try? access.read(url) else { return .unreadable }
         return ComicInfoXML.parse(data).map(Lookup.found) ?? .absent
     }
 

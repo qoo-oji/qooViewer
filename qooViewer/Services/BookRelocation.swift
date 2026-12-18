@@ -16,7 +16,7 @@ import Foundation
 ///   混ぜない)。
 /// - 別ボリュームへ移した本は inode もブックマークも変わるので、新しい場所で取り直す(`locators`)。同じボリュームの中なら
 ///   どちらもそのまま使える(ブックマークは移動に付いていく)。
-/// - 取り消しで戻したときも、同じ仕組みで元のパスへ戻る(取り消しも `FileOperationService` を通る)。
+/// - 取り消しで戻したときも、同じ仕組みで元のパスへ戻る(取り消しも `FileItems` を通る)。
 nonisolated struct BookRelocationPlan: Sendable {
     /// 古い `bookID` → 新しい `bookID`。
     let bookIDs: [String: String]
@@ -65,7 +65,7 @@ nonisolated struct BookRelocationPlan: Sendable {
 
     /// `knownBookIDs`(どれかのストアに行のある本)のうち、`change` で移ったものの付け替えを組む。
     /// 手がかりの取り直しはファイルに触るので、**メインアクターの外で呼ぶ**。
-    static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: MountTable = .current()) -> BookRelocationPlan {
+    static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> BookRelocationPlan {
         var bookIDs: [String: String] = [:]
         var locators: [String: BookRowAnchors] = [:]
         var directories: Set<String> = []
@@ -78,12 +78,11 @@ nonisolated struct BookRelocationPlan: Sendable {
             guard FileSystemChange.mayAffect(old, displaced: displaced),
                   let new = relocator.relocatedPath(for: old), new != old else { continue }
             bookIDs[old] = new
-            let oldURL = URL(fileURLWithPath: old), newURL = URL(fileURLWithPath: new)
-            var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: new, isDirectory: &isDirectory), isDirectory.boolValue { directories.insert(new) }
+            let oldURL = access.fileURL(path: old), newURL = access.fileURL(path: new)
+            if (try? access.info(newURL, followingLinks: true, [.kind]).get())?.kind == .folder { directories.insert(new) }
             guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
             // 付け替え先の手がかりは記録の共通の手順で作る。
-            locators[new] = BookRowAnchors.probe(newURL)
+            locators[new] = BookRowAnchors.probe(newURL, access: access)
         }
         return BookRelocationPlan(bookIDs: bookIDs, locators: locators, directoryBookIDs: directories)
     }

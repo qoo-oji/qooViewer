@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 ///
 /// ■ 画像フォルダかどうかは選んだときに調べる
 /// 一覧の読み込みでは子フォルダの中を見ない(FileBrowserEntry の型コメント)。フォルダの項目は淡色にせず出しておき、
-/// 選んだときに `FileIO` の上で `ShelfFolderResolver` に訊く(右クリックの「開く」と同じ。計画 §3.8)。
+/// 選んだときに `FileSystem` の上で `ShelfFolderResolver` に訊く(右クリックの「開く」と同じ。計画 §3.8)。
 /// 本にならないフォルダだったら、そう伝える。
 ///
 /// ■ シークレットウインドウ
@@ -54,7 +54,7 @@ extension FileBrowserActions {
         let urls = entries.map { effective($0).url }
         let order = preferences?.siblingBookOrder ?? .byName
         return Task { [weak self] in
-            let classified = await FileIO.perform { CollectionDropClassifier.classify(urls, order: order) }
+            let classified = await FileSystem.run { access in CollectionDropClassifier.classify(urls, order: order, access: access) }
             // 分類を待っているあいだにライブラリ機能を OFF にされていたら、名前を訊くシートを積まない(2026-09-21 の監査の §4)。
             guard let self, self.isLibraryFeatureEnabled, let welcomeLibrary = self.appState?.welcomeLibrary else { return }
             if !WelcomeDropHandling.queueCreations(from: classified, into: welcomeLibrary, libraryID: libraryID) {
@@ -85,7 +85,7 @@ extension FileBrowserActions {
         let urls = entries.map { effective($0).url }
         let order = preferences?.siblingBookOrder ?? .byName
         return Task { [weak self] in
-            let classified = await FileIO.perform { CollectionDropClassifier.classify(urls, order: order) }
+            let classified = await FileSystem.run { access in CollectionDropClassifier.classify(urls, order: order, access: access) }
             // 分類を待っているあいだにライブラリ機能を OFF にされていたら登録しない(OFF の間はコレクションの行に触らない。
             // AppStores.applyLibraryFeature。「コレクションを作成」と同じ)。
             guard self?.isLibraryFeatureEnabled == true else { return }
@@ -396,7 +396,7 @@ extension FileBrowserActions {
         let url = entry.url
         return Task { [weak self] in
             // 子フォルダの中を全部読まず、保護下の場所にも入らない判定(ShelfFolderResolver.isSingleBookFolder。2 回目の監査 15)。
-            let isBook = await FileIO.perform { ShelfFolderResolver.isSingleBookFolder(url) }
+            let isBook = await FileSystem.run { access in ShelfFolderResolver.isSingleBookFolder(url, access: access) }
             if isBook {
                 perform(url)
             } else if let notABook {

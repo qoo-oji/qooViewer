@@ -12,49 +12,59 @@ import QooMetaKit
 /// 読めなかった drafts.json(qooMeta の版が上がって `Confirmation` の形が変わった、など)は、隣へ写しを残す(`drafts.unreadable-<日時>.json`)。
 @MainActor
 final class MetadataDraftStore {
-    struct Draft: Codable, Hashable {
+    nonisolated struct Draft: Codable, Hashable, Sendable {
         var confirmation: Confirmation
         /// 右クリックで選んだルールセット(nil なら自動)。
         var preset: String?
     }
 
-    private(set) var drafts: [String: Draft] = [:]
     /// 下書きのファイル(文書の窓口。段 10)。
     let document: DocumentRef
 
-    /// 読めなかったファイルの写しを残せなかった。このあいだは上書きしない(型コメント「読めないファイル」)。
+    /// 読めなかったファイルの写しを残せなかった。このあいだは消さない(型コメント「読めないファイル」)。
     private(set) var holdsSaving = false
 
-    /// 起動時にメインで同期に読む(移行のときだけ。段 8 で依頼者が残すと決めた起動の読み込みと同じ扱い)。
     init(document: DocumentRef = .metadataDrafts) {
         self.document = document
-        // 文書の窓口の例外(起動時のメインの同期の読み込み)。
-        DocumentFolder.onMainThread {
-            guard let data = document.read() else { return }
-            if let decoded = try? JSONDecoder().decode([String: Draft].self, from: data) {
-                drafts = decoded
-            } else {
-                keepUnreadableCopy()
-            }
-        }
     }
 
-    /// 読めなかったファイルの写しを隣に残す(drafts.unreadable-<日時>.json。同じ中身の写しがあれば足さない)。写せなければ保存を止める。
-    /// 規則の settings.json と同じ形(文書の窓口の `keepAside`。段 10、計画の表 2 の 2 ―― 以前は写しへ移し、元のファイルは無くなった)。
-    private func keepUnreadableCopy() {
-        if let copy = document.folder.keepAside(document.name) {
-            NSLog("qooViewer: the metadata drafts could not be read and were kept as %@", copy)
-        } else {
-            holdsSaving = true
-            NSLog("qooViewer: the metadata drafts could not be read or kept aside; drafts are not saved")
-        }
+    /// ファイルを読んだ結果(メインの外で作る)。
+    nonisolated private enum FileRead: Sendable {
+        case drafts([String: Draft])
+        /// 読めなかった。写しを残した名前(残せなければ nil)。
+        case unreadable(keptAs: String?)
     }
 
-    /// 下書きを DB へ移し、ファイルを消す。行の無い本はロックせずに登録し(直した欄とルールセットつき)、ロックしていない
+    /// 下書きを読み、読めなかったら写しを隣に残す(drafts.unreadable-<日時>.json。同じ中身の写しがあれば足さない)。規則の settings.json と
+    /// 同じ形(文書の窓口の `keepAside`。段 10、計画の表 2 の 2 ―― 以前は写しへ移し、元のファイルは無くなった)。ファイルに触るので実行の場の上で。
+    nonisolated private static func readFile(_ document: DocumentRef, access: borrowing FileAccess) -> FileRead {
+        guard let data = document.read(using: access) else { return .drafts([:]) }
+        if let decoded = try? JSONDecoder().decode([String: Draft].self, from: data) { return .drafts(decoded) }
+        return .unreadable(keptAs: document.folder.keepAside(document.name, using: access))
+    }
+
+    /// 下書きを読んで DB へ移し、ファイルを消す。行の無い本はロックせずに登録し(直した欄とルールセットつき)、ロックしていない
     /// 行には直した欄とルールセットを入れる。**ロックした行は変えない**(以前から、登録した値が下書きより優先だった)。
+    ///
+    /// ファイルを読む・消すのはメインの外(2026-12-17 まではストアを作るときにメインで同期に読んでいた ―― 計画
+    /// docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。`rules` は読み終えた規則を渡す(`MetadataRulesStore.waitUntilLoaded`)。
     /// - Returns: 移した本の数。
     @discardableResult
-    func migrate(into metadataStore: BookMetadataStore, records: Records, rules: CompiledRules) -> Int {
+    func migrate(into metadataStore: BookMetadataStore, records: Records, rules: CompiledRules) async -> Int {
+        let document = document
+        let drafts: [String: Draft]
+        switch await FileSystem.run(urgency: .soon, { access in Self.readFile(document, access: access) }) {
+        case .drafts(let read):
+            drafts = read
+        case .unreadable(let kept):
+            if let kept {
+                NSLog("qooViewer: the metadata drafts could not be read and were kept as %@", kept)
+            } else {
+                holdsSaving = true
+                NSLog("qooViewer: the metadata drafts could not be read or kept aside; drafts are not saved")
+            }
+            return 0
+        }
         // メタデータの表を読めなかった回は移さない(行は足されないのに記録の保存は成り、下のファイルを消していた ―― 2026-12-17 のレビュー)。
         guard !drafts.isEmpty, records.isReadable(BookMetadataRow.self) else { return 0 }
         var entries: [BookMetadataStore.BatchEntry] = []
@@ -71,10 +81,8 @@ final class MetadataDraftStore {
         // DB への保存が失敗したら、ファイルは消さない(次の起動でもう一度移す。2026-09-22 の 2 回目の監査の 6)。
         // 保存はメインの外で走る(段 8)ので、終わるまで待って答えを見る。起動時に一度だけ、移す下書きがあるときだけ待つ。
         guard records.waitForWrites() else { return 0 }
-        drafts = [:]
-        // 消すのは FileIO の上で(段 10 ―― 以前はメインで同期に消した)。
-        let document = document
-        Task { await FileIO.perform(qos: .utility) { document.folder.remove(document.name) } }
+        // 消すのは実行の場の上で(段 10 ―― 以前はメインで同期に消した)。
+        await FileSystem.run(urgency: .soon) { access in document.folder.remove(document.name, using: access) }
         return count
     }
 }

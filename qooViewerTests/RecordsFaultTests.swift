@@ -78,7 +78,7 @@ struct RecordsFaultTests {
     }
 
     @Test("本ごとの 3 つの一覧の移行は、表を読めなかった回と保存できなかった回は元を消さず、次の起動で移す")
-    func bookListMigrationKeepsItsSourcesUntilSaved() throws {
+    func bookListMigrationKeepsItsSourcesUntilSaved() async throws {
         let store = try DisposableStore("records-book-list-migration")
         let suite = PreferencesSuite(label: "records-book-list-migration")
         defer { withExtendedLifetime(suite) {} }
@@ -98,24 +98,27 @@ struct RecordsFaultTests {
         let tables: Set<String> = ["RecentBookRow", "CoverRedoRow", "CorpusBookRow"]
         do {
             let records = Records(container: try store.openCurrent(), faults: RecordFaults(failsFetch: { tables.contains($0) }))
-            BookListMigration.migrateIfNeeded(records: records, settings: suite.defaults, corpus: corpus)
+            BookListMigration.migrateIfNeeded(records: records, settings: suite.defaults)
+            await BookListMigration.migrateCorpus(records: records, document: corpus)
             #expect(sourcesRemain(), "表を読めなかった回に元を消した")
         }
         do {
             let records = Records(container: try store.openCurrent(), faults: RecordFaults(failsSave: { true }))
-            BookListMigration.migrateIfNeeded(records: records, settings: suite.defaults, corpus: corpus)
+            BookListMigration.migrateIfNeeded(records: records, settings: suite.defaults)
+            await BookListMigration.migrateCorpus(records: records, document: corpus)
             #expect(sourcesRemain(), "保存できなかった回に元を消した")
         }
         do {
             // 記録の表を読めない回は、履歴を移さない(ブックマークを記録へ移せない)。
             let records = Records(container: try store.openCurrent(), faults: RecordFaults(failsFetch: { $0 == "ItemRecordRow" }))
-            BookListMigration.migrateIfNeeded(records: records, settings: suite.defaults, corpus: nil)
+            BookListMigration.migrateIfNeeded(records: records, settings: suite.defaults)
             #expect(suite.storedDomain[BookListMigration.historyKey] != nil, "記録の表を読めなかった回に履歴の元を消した")
             #expect(records.all(RecentBookRow.self).isEmpty)
         }
         do {
             let records = Records(container: try store.openCurrent())
-            BookListMigration.migrateIfNeeded(records: records, settings: suite.defaults, corpus: corpus)
+            BookListMigration.migrateIfNeeded(records: records, settings: suite.defaults)
+            await BookListMigration.migrateCorpus(records: records, document: corpus)
             #expect(suite.storedDomain[BookListMigration.historyKey] == nil)
             #expect(suite.storedDomain[BookListMigration.coverRedoKey] == nil)
             #expect(!folder.exists("corpus.json"))

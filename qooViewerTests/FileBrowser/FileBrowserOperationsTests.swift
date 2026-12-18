@@ -138,8 +138,7 @@ struct FileBrowserOperationsTests {
             trash = try temporary.directory("PseudoTrash")
             try Data("a".utf8).write(to: root.appendingPathComponent("a.txt"))
             let operations = state.operations
-            operations.fileOps = FileOperationService(environment: .pseudoTrash(at: trash, hasTrash: { _ in hasTrash }))
-            operations.hasTrash = { _ in hasTrash }
+            operations.fileOps = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _ in hasTrash }))
             operations.pasteboard = pasteboard
             operations.presenter = presenter
         }
@@ -221,11 +220,11 @@ struct FileBrowserOperationsTests {
         let fixture = try Fixture("fbops-cut-stopped")
         await fixture.showRoot()
         let file = fixture.root.appendingPathComponent("a.txt")
-        FileOperationService.setLocked(file, true)
+        FileItems.setLocked(file, true)
         defer {
             // 一時フォルダを片付けられるように(ロックされた項目は消せない)。
-            FileOperationService.setLocked(file, false)
-            FileOperationService.setLocked(fixture.other.appendingPathComponent("a.txt"), false)
+            FileItems.setLocked(file, false)
+            FileItems.setLocked(fixture.other.appendingPathComponent("a.txt"), false)
         }
         fixture.state.operations.cut([fixture.entry(file)])
 
@@ -292,7 +291,7 @@ struct FileBrowserOperationsTests {
     func irreversibleMoveAsksAndStops() async throws {
         let fixture = try Fixture("fbops-putback-stop")
         let file = fixture.root.appendingPathComponent("a.txt")
-        fixture.state.operations.canPutBack = { _ in false }
+        fixture.state.operations.canPutBack = { _, _ in false }
         fixture.presenter.irreversibleMoveAnswer = .stop
         fixture.state.operations.copy([fixture.entry(file)])
         fixture.state.operations.paste(into: fixture.other, forceMove: true)
@@ -312,7 +311,7 @@ struct FileBrowserOperationsTests {
         await fixture.finish()
         let previousTitle = fixture.state.commandStack.undoTitle
 
-        fixture.state.operations.canPutBack = { _ in false }
+        fixture.state.operations.canPutBack = { _, _ in false }
         fixture.presenter.irreversibleMoveAnswer = .move
         fixture.state.operations.drop(FileDropPlan(moves: [file], copies: []), into: fixture.other)
         await fixture.finish()
@@ -329,7 +328,7 @@ struct FileBrowserOperationsTests {
         let stranded = fixture.root.appendingPathComponent("a.txt")
         let movable = fixture.sub.appendingPathComponent("b.txt")
         try Data("b".utf8).write(to: movable)
-        fixture.state.operations.canPutBack = { $0 != stranded }
+        fixture.state.operations.canPutBack = { url, _ in url != stranded }
         fixture.presenter.irreversibleMoveAnswer = .copy
         fixture.state.operations.copy([fixture.entry(stranded), fixture.entry(movable)])
         fixture.state.operations.paste(into: fixture.other, forceMove: true)
@@ -539,7 +538,7 @@ struct FileBrowserOperationsTests {
         let file = fixture.root.appendingPathComponent("a.txt")
         let plain = fixture.root.appendingPathComponent("b.txt")
         try Data("b".utf8).write(to: plain)
-        FileOperationService.setLocked(file, true)
+        FileItems.setLocked(file, true)
 
         fixture.presenter.lockedAnswer = .stop
         fixture.state.operations.moveToTrash([fixture.entry(file), fixture.entry(plain)])
@@ -554,13 +553,13 @@ struct FileBrowserOperationsTests {
         fixture.state.operations.moveToTrash([fixture.entry(file), fixture.entry(plain)])
         await fixture.finish()
         #expect(!fixture.exists(file))
-        #expect(FileOperationService.isLocked(fixture.trash.appendingPathComponent("a.txt")))
+        #expect(FileItems.isLocked(fixture.trash.appendingPathComponent("a.txt")))
         #expect(fixture.presenter.problems.isEmpty)
 
         fixture.state.operations.undo()
         await fixture.finish()
         #expect(fixture.exists(file))
-        #expect(FileOperationService.isLocked(file))
+        #expect(FileItems.isLocked(file))
     }
 
     @Test("ゴミ箱の無い場所では、中にロックされた項目があるフォルダも確認してから消す")
@@ -568,7 +567,7 @@ struct FileBrowserOperationsTests {
         let fixture = try Fixture("fbops-delete-locked", hasTrash: false)
         let inner = fixture.sub.appendingPathComponent("inner.txt")
         try Data("x".utf8).write(to: inner)
-        FileOperationService.setLocked(inner, true)
+        FileItems.setLocked(inner, true)
         fixture.presenter.confirmsDeletion = true
 
         fixture.presenter.lockedAnswer = .stop
@@ -590,16 +589,16 @@ struct FileBrowserOperationsTests {
         let file = fixture.root.appendingPathComponent("a.txt")
         let plain = fixture.root.appendingPathComponent("b.txt")
         try Data("b".utf8).write(to: plain)
-        FileOperationService.setLocked(file, true)
+        FileItems.setLocked(file, true)
         fixture.presenter.lockedAnswer = .skipLocked
         fixture.state.operations.moveToTrash([fixture.entry(file), fixture.entry(plain)])
         await fixture.finish()
         #expect(fixture.exists(file))
-        #expect(FileOperationService.isLocked(file))
+        #expect(FileItems.isLocked(file))
         #expect(!fixture.exists(plain))
         #expect(fixture.names(in: fixture.trash) == ["b.txt"])
         #expect(fixture.presenter.problems.isEmpty)
-        FileOperationService.setLocked(file, false)
+        FileItems.setLocked(file, false)
     }
 
     // MARK: - ロックされた項目の移動・名前の変更・置き換え
@@ -608,7 +607,7 @@ struct FileBrowserOperationsTests {
     func movingLockedItemsAsksAndKeepsTheLock() async throws {
         let fixture = try Fixture("fbops-move-locked")
         let file = fixture.root.appendingPathComponent("a.txt")
-        FileOperationService.setLocked(file, true)
+        FileItems.setLocked(file, true)
 
         fixture.presenter.lockedAnswer = .stop
         fixture.state.operations.transfer([file], to: fixture.other, isMove: true)
@@ -621,15 +620,15 @@ struct FileBrowserOperationsTests {
         await fixture.finish()
         let moved = fixture.other.appendingPathComponent("a.txt")
         #expect(!fixture.exists(file))
-        #expect(FileOperationService.isLocked(moved))
+        #expect(FileItems.isLocked(moved))
         #expect(fixture.presenter.problems.isEmpty)
 
         fixture.state.operations.undo()
         await fixture.finish()
         #expect(fixture.exists(file))
-        #expect(FileOperationService.isLocked(file))
+        #expect(FileItems.isLocked(file))
         #expect(fixture.presenter.problems.isEmpty)
-        FileOperationService.setLocked(file, false)
+        FileItems.setLocked(file, false)
     }
 
     @Test("ロックされた項目の移動で「スキップ」なら、ロックされていない項目だけを運ぶ")
@@ -638,14 +637,14 @@ struct FileBrowserOperationsTests {
         let file = fixture.root.appendingPathComponent("a.txt")
         let plain = fixture.root.appendingPathComponent("b.txt")
         try Data("b".utf8).write(to: plain)
-        FileOperationService.setLocked(file, true)
+        FileItems.setLocked(file, true)
         fixture.presenter.lockedAnswer = .skipLocked
         fixture.state.operations.transfer([file, plain], to: fixture.other, isMove: true)
         await fixture.finish()
         #expect(fixture.presenter.lockedPrompts.map(\.totalCount) == [2])
         #expect(fixture.exists(file))
         #expect(fixture.names(in: fixture.other) == ["b.txt"])
-        FileOperationService.setLocked(file, false)
+        FileItems.setLocked(file, false)
     }
 
     @Test("名前の変更は Finder と同じ 3 つの確認を出す: ドットで始まる名前・拡張子の変更・同じ名前(断れば変えずに編集へ戻す)")
@@ -713,7 +712,7 @@ struct FileBrowserOperationsTests {
     func renamingLockedItemAsks() async throws {
         let fixture = try Fixture("fbops-rename-locked")
         let file = fixture.root.appendingPathComponent("a.txt")
-        FileOperationService.setLocked(file, true)
+        FileItems.setLocked(file, true)
 
         fixture.presenter.lockedAnswer = .stop
         fixture.state.operations.rename(fixture.entry(file), to: "b.txt")
@@ -726,13 +725,13 @@ struct FileBrowserOperationsTests {
         fixture.state.operations.rename(fixture.entry(file), to: "b.txt")
         await fixture.finish()
         let renamed = fixture.root.appendingPathComponent("b.txt")
-        #expect(FileOperationService.isLocked(renamed))
+        #expect(FileItems.isLocked(renamed))
 
         fixture.state.operations.undo()
         await fixture.finish()
-        #expect(FileOperationService.isLocked(file))
+        #expect(FileItems.isLocked(file))
         #expect(fixture.presenter.problems.isEmpty)
-        FileOperationService.setLocked(file, false)
+        FileItems.setLocked(file, false)
     }
 
     @Test("ゴミ箱の無い場所で、中にロックされた項目があるフォルダを置き換えるときは尋ね、断れば触らない。続ければ残さず消す")
@@ -743,7 +742,7 @@ struct FileBrowserOperationsTests {
         let existing = try fixture.temporary.directory("other/box")
         let inner = existing.appendingPathComponent("inner.txt")
         try Data("old".utf8).write(to: inner)
-        FileOperationService.setLocked(inner, true)
+        FileItems.setLocked(inner, true)
         fixture.presenter.conflictAnswer = ConflictDecision(.replace)
 
         fixture.presenter.lockedAnswer = .stop
@@ -774,7 +773,7 @@ struct FileBrowserOperationsTests {
 
         let stranger = fixture.sub.appendingPathComponent("a.txt")
         try Data("stranger".utf8).write(to: stranger)
-        fixture.state.operations.canPutBack = { _ in false }
+        fixture.state.operations.canPutBack = { _, _ in false }
         fixture.presenter.irreversibleMoveAnswer = .move
         fixture.state.operations.transfer([stranger], to: fixture.other, isMove: true)
         await fixture.finish()
@@ -795,7 +794,7 @@ struct FileBrowserOperationsTests {
         let away = fixture.sub.appendingPathComponent("b.txt")
         try Data("b".utf8).write(to: away)
         try Data("other".utf8).write(to: fixture.other.appendingPathComponent("b.txt"))
-        fixture.state.operations.canPutBack = { $0 == away }
+        fixture.state.operations.canPutBack = { url, _ in url == away }
         fixture.presenter.irreversibleMoveAnswer = .move
         // 移動(a.txt)の後のコピー(b.txt)が衝突し、「中止」を選ぶ。
         fixture.presenter.conflictAnswer = ConflictDecision(.skip)
@@ -1147,7 +1146,7 @@ struct FileBrowserOperationsTests {
         let fixture = try Fixture("fbops-delete-now-locked")
         let inner = fixture.sub.appendingPathComponent("inner.txt")
         try Data("x".utf8).write(to: inner)
-        FileOperationService.setLocked(inner, true)
+        FileItems.setLocked(inner, true)
         fixture.presenter.confirmsDeletion = true
 
         fixture.presenter.lockedAnswer = .stop
@@ -1256,7 +1255,7 @@ struct FileBrowserOperationsTests {
             #expect(target.standardizedFileURL.path == original.standardizedFileURL.path)
         }
         // 書く途中の一時ファイルは残さない。
-        #expect(!fixture.names(in: fixture.root).contains { $0.hasPrefix(FileOperationService.aliasTemporaryFilePrefix) })
+        #expect(!fixture.names(in: fixture.root).contains { $0.hasPrefix(FileItems.aliasTemporaryFilePrefix) })
 
         // 窓口から: 作ったものが選ばれ、取り消すと作ったものだけがゴミ箱へ(元はそのまま)。
         fixture.state.operations.makeAliases([fixture.entry(file)])
@@ -1408,8 +1407,8 @@ struct FileBrowserOperationsTests {
         let file = fixture.root.appendingPathComponent("a.txt")
         try Data("b".utf8).write(to: fixture.root.appendingPathComponent("b.txt"))
         await fixture.showRoot()
-        FileOperationService.setLocked(file, true)
-        defer { FileOperationService.setLocked(file, false) }
+        FileItems.setLocked(file, true)
+        defer { FileItems.setLocked(file, false) }
         fixture.presenter.bulkRenameAnswer = Self.counterAnswer("F")
         fixture.presenter.lockedAnswer = .skipLocked
         fixture.state.operations.bulkRename(["a.txt", "b.txt"].map { fixture.entry(fixture.root.appendingPathComponent($0)) })

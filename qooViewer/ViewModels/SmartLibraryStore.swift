@@ -86,7 +86,7 @@ final class SmartLibraryStore: ObservableObject {
     @discardableResult
     func importBackup(
         shelves importedShelves: [SmartShelf], folderPaths: [String],
-        pins importedPins: [SmartFacetField: [SmartFacetValue]], replacingExisting: Bool
+        pins importedPins: [SmartFacetField: [SmartFacetValue]], replacingExisting: Bool, importable: Set<String>
     ) -> (shelves: Int, folders: Int) {
         if replacingExisting {
             shelves = []
@@ -99,13 +99,12 @@ final class SmartLibraryStore: ObservableObject {
             addedShelves += 1
         }
         var addedFolders = 0
-        let mounts = MountTable.current()
         for path in folderPaths {
-            let normalized = MountTable.normalized(path)
+            let normalized = PlaceKey.trimmingTrailingSlashes(path)
             guard !folders.contains(where: { $0.path == normalized }) else { continue }
             // 繋がっているローカルのボリュームで無いフォルダだけ落とす(繋がっていないボリュームの上のものは残す。
             // BackupFolderPaths。2026-09-23 の 3 回目の監査の中 5)。
-            guard BackupFolderPaths.shouldImport(normalized, mounts: mounts) else { continue }
+            guard importable.contains(normalized) else { continue }
             folders.append(Folder(id: UUID(), path: normalized))
             addedFolders += 1
         }
@@ -200,7 +199,7 @@ final class SmartLibraryStore: ObservableObject {
         var seen = Set<String>()
         var changed = false
         for folder in folders {
-            let path = change.relocatedPath(for: folder.path).map(MountTable.normalized) ?? folder.path
+            let path = change.relocatedPath(for: folder.path).map(PlaceKey.trimmingTrailingSlashes) ?? folder.path
             if path != folder.path { changed = true }
             guard seen.insert(path).inserted else { continue }
             relocated.append(path == folder.path ? folder : Folder(id: folder.id, path: path))

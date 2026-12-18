@@ -23,7 +23,9 @@ The file-operation engine for the file browser (`Services/FileOperations/`, `Vie
 covered, partly on disposable disk-image volumes that the scheme's Test pre-/post-action attaches with
 `scripts/test/test-volumes.sh` — the sandboxed test host cannot run `hdiutil` itself (tests fail, not skip, when the
 volumes are missing; run the script by hand if you test outside the scheme). Tests never touch the real Trash
-(`FileOperationEnvironment.pseudoTrash`). Tests run inside the real app (TEST_HOST) — its window and startup code really run, so anything the app would do on
+(`FileOperationEnvironment.pseudoTrash`) — one exception (2026-12-18, user decision): `DisposableVolumeTrashTests` sends items
+that live on a disposable volume to that volume's own `.Trashes`, through a `live` environment confined to the volume (it refuses
+anything outside), and removes what it sent; nothing reaches `~/.Trash`. Tests run inside the real app (TEST_HOST) — its window and startup code really run, so anything the app would do on
 its own that touches shared state or makes noise is switched off under `RuntimeEnvironment.isRunningTests` (the welcome
 screen starts on the bookshelf instead of listing the real home folder, file-operation sounds are silent); the window
 still shows a spinning cursor while main-actor tests run, which is expected. Tests must never touch shared state — open books through

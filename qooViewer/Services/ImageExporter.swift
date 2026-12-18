@@ -235,21 +235,23 @@ nonisolated enum ImageExporter {
 
     // MARK: - 単一ページの書き出し
 
-    /// このページの生データ(デコード前、画質を落とさない)をそのままファイルへ書き込む。
-    static func writeSinglePage(data: Data, to url: URL) throws {
+    /// このページの生データ(デコード前、画質を落とさない)をそのまま `url` へ置く(窓口の一時の場所で書き上げてから置く ――
+    /// `FileItems.place(_:at:)`。計画 fs-commonization の表 2 の 14)。
+    /// - Parameter fileItems: 置く窓口(アプリは `.shared` ―― ファイルブラウザ・サイドパネルへ変更が届く。テストは自前のもの)。
+    static func writeSinglePage(data: Data, to url: URL, placingWith fileItems: FileItems) async throws {
         do {
-            try data.write(to: url, options: .atomic)
+            try await fileItems.place(data, at: url)
         } catch {
             throw ExportError.writeFailed(underlying: error)
         }
     }
 
-    /// 結合後の画像データをファイルへ書き込む(writeSinglePageと処理自体は同じだが、
+    /// 結合後の画像データを `url` へ置く(writeSinglePageと処理自体は同じだが、
     /// エラーになったときの意味(元ファイルの複製 or 新規生成物)を呼び出し側で区別しやすいよう
     /// 別名で用意している)。
-    static func writeCombinedImage(data: Data, to url: URL) throws {
+    static func writeCombinedImage(data: Data, to url: URL, placingWith fileItems: FileItems) async throws {
         do {
-            try data.write(to: url, options: .atomic)
+            try await fileItems.place(data, at: url)
         } catch {
             throw ExportError.writeFailed(underlying: error)
         }

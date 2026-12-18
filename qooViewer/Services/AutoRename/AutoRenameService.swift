@@ -21,7 +21,7 @@ import Foundation
 /// ボリュームは繋がっているのにフォルダが無ければ、1 秒ほど置いて確かめ直してから、その対象を自動で OFF にする。そのうえで保存しておいた
 /// ブックマークを解き、移動したと思われる場所を提案として出す(`moveSuggestions`)。
 ///
-/// 名前の変更は `FileOperationService.rename`(RENAME_EXCL・名前を正確に保つ・宛先の名前の長さの上限・ロックされた項目は断る)。
+/// 名前の変更は `FileItems.rename`(RENAME_EXCL・名前を正確に保つ・宛先の名前の長さの上限・ロックされた項目は断る)。
 /// ウインドウの ⌘Z の履歴には積まない(どのウインドウの操作でもない)。戻すのは実行ログから(段階 7)。
 @MainActor
 final class AutoRenameService: ObservableObject {
@@ -72,7 +72,7 @@ final class AutoRenameService: ObservableObject {
     private let log: AutoRenameActivityLog
     private let favorites: FavoriteLocationStore
     private let preferences: AppPreferences
-    private let fileOps: FileOperationService
+    private let fileOps: FileItems
     /// そのフォルダに読み書きの許可があるか。本番は `FolderAccessStore.isPathCovered`。テストはコンテナの中を許可済みとして渡す。
     private let hasAccess: @MainActor (URL) -> Bool
     /// ビューアで開いている本のパス。
@@ -80,7 +80,7 @@ final class AutoRenameService: ObservableObject {
     private let locale: @MainActor () -> Locale
 
     private var subscriptions: [AnyCancellable] = []
-    private var watcher: FolderChangeWatcher?
+    private var watcher: FolderWatch?
     /// 動いているか。**外から呼ばれる口と、予約・走査の入口はどれもこれを見る**(`stop()` のコメント)。
     private(set) var isStarted = false
     /// `stop()` のたびに進む世代。`stop()` より前に作った Task は、await から戻るたびに自分の世代と比べ、古ければ何も触らずに抜ける
@@ -132,7 +132,7 @@ final class AutoRenameService: ObservableObject {
         log: AutoRenameActivityLog,
         favorites: FavoriteLocationStore,
         preferences: AppPreferences,
-        fileOps: FileOperationService = FileOperationService(),
+        fileOps: FileItems = FileItems(),
         hasAccess: @escaping @MainActor (URL) -> Bool,
         inUsePaths: @escaping @MainActor () -> [String] = { [] },
         locale: @escaping @MainActor () -> Locale = { AppLanguage.currentLocale }
@@ -166,15 +166,11 @@ final class AutoRenameService: ObservableObject {
         folderAccessChanges?
             .sink { [weak self] _ in self?.refreshAvailabilitySoon() }
             .store(in: &subscriptions)
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            // メインで受ける(2026-10-25 のハング・クラッシュの監査 A3-4)。NSWorkspace のマウントの知らせはメインで届くが、それに
-            // 頼って assumeIsolated すると、別のスレッドから届いた回に落ちる。ほかの同じ知らせの購読(FileBrowserSystemIcon)と揃える。
-            center.publisher(for: name)
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in MainActor.assumeIsolated { self?.refreshAvailabilitySoon() } }
-                .store(in: &subscriptions)
-        }
+        // 知らせはメインで届く(窓口が揃える。2026-10-25 のハング・クラッシュの監査 A3-4 ―― NSWorkspace の知らせに頼って
+        // assumeIsolated すると、別のスレッドから届いた回に落ちる)。
+        FileSystem.volumeChanges()
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.refreshAvailabilitySoon() } }
+            .store(in: &subscriptions)
         isPausedForReadOnly = preferences.fileBrowserReadOnly
         refreshAvailability(thenScanEverything: true)
     }
@@ -185,7 +181,7 @@ final class AutoRenameService: ObservableObject {
     /// しか呼ばれず、どれも表に出なかった)。そのための約束が 3 つ:
     /// - Task の変数は取り消すだけでなく **nil に戻す**。取り消された Task は自分の後始末(`self.runScheduled = nil` など)を通らずに抜けるので、
     ///   残すと `scheduleRun` の `guard runScheduled == nil` が弾き続け、ON へ戻しても二度と走査しなかった。
-    /// - 走っている最中の Task は取り消しでは止まらない(`FileIO.perform` や名前の変更の await から戻ってくる)。戻ってきた側は `isCurrent` で
+    /// - 走っている最中の Task は取り消しでは止まらない(`FileSystem.run` や名前の変更の await から戻ってくる)。戻ってきた側は `isCurrent` で
     ///   世代を比べ、古ければ何も触らない ―― 下ろした監視を張り直したり、見直しを予約し直したりしない。
     /// - 止まっているあいだに外から呼ばれる口(`refreshAvailability`・`handle`)は `isStarted` を見て何もしない。
     /// 覚えている状態も捨てる: `missingSince` が残ると、再開の最初のパスで「1 秒置いて確かめ直す」を飛ばして対象を OFF にしうる。
@@ -262,9 +258,9 @@ final class AutoRenameService: ObservableObject {
     private func preview(plan: AutoRenamePlan, targetIDs: Set<UUID>) async -> [PreviewItem] {
         let roots = Set(store.rules.flatMap(\.targets).filter { targetIDs.contains($0.id) }.map(\.path))
         let currentLocale = locale()
-        let results = await FileIO.perform { () -> [AutoRenameScanner.Result] in
+        let results = await FileSystem.run { (access: borrowing FileAccess) -> [AutoRenameScanner.Result] in
             roots.sorted().map { root in
-                AutoRenameScanner.examine(folder: root, recursive: true, plan: plan, takesSnapshots: false)
+                AutoRenameScanner.examine(folder: root, recursive: true, plan: plan, takesSnapshots: false, access: access)
             }
         }
         var seen: Set<String> = []
@@ -317,7 +313,7 @@ final class AutoRenameService: ObservableObject {
     func applyMoveSuggestions(_ suggestions: [MoveSuggestion]) async {
         for suggestion in suggestions where suggestion.status == .updatable {
             guard let found = suggestion.foundPath else { continue }
-            let anchors = await FileIO.perform { Self.anchors(for: found) }
+            let anchors = await FileSystem.run { access in Self.anchors(for: found, access: access) }
             store.relocate(targetIDs: suggestion.targetIDs, to: found, anchors: anchors)
         }
         refreshAvailability()
@@ -344,15 +340,15 @@ final class AutoRenameService: ObservableObject {
             // **ビューアで開いている本(それを含むフォルダ・その中の項目)は戻さない**(2026-10-04 の監査 TW-16)。自動の改名が開いている本を
             // 飛ばす(`inUsePaths`)・ファイルブラウザの名前の変更が断る(`FileBrowserOperations.refusesBecauseOpenInViewer`)のと同じ決まりで、
             // 以前はここだけ素通しだった ―― 開いたまま名前が変わり、フォルダの本ならページのパスが切れた。規則は開いている本との照合の
-            // 共通のもの(`FileOperationService.overlaps`)、パスの書き方は自動の改名と同じ `PlaceKey.spelling(of:)` で揃える。項目ごとに、
+            // 共通のもの(`FileItems.overlaps`)、パスの書き方は自動の改名と同じ `PlaceKey.spelling(of:)` で揃える。項目ごとに、
             // 戻す直前の一覧で見る(前の項目を戻す間に開かれた本も当たる)。
             //
             // 照合は**実体の確かめ(`matches`)の await の後、名前を変える直前**(2026-10-04 のレビュー R3-3。以前は確かめの前に照合していたので、
-            // `FileIO` を待つ間に別のウインドウで開いた本を戻していた)。ここから `fileOps.rename` までは await を挟まない(`rename` の中の
-            // FileIO を待つ間に開かれたぶんは、ファイルブラウザの名前の変更と同じく防げない)。
+            // `FileSystem` を待つ間に別のウインドウで開いた本を戻していた)。ここから `fileOps.rename` までは await を挟まない(`rename` の中の
+            // FileSystem を待つ間に開かれたぶんは、ファイルブラウザの名前の変更と同じく防げない)。
             let identity = entry.identity
             // 名前を変えた後に同じパスへ別の項目が来ていたら触らない(ファイルブラウザの取り消しと同じ考え方)。
-            let matches = await FileIO.perform { FileIdentity.matches(current, identity) }
+            let matches = await FileSystem.run { access in FileIdentity.matches(current, identity, access: access) }
             guard matches else {
                 firstProblem = firstProblem ?? String(
                     format: String(localized: "“%@” couldn’t be restored because it was moved, renamed or replaced.", language: currentLocale),
@@ -364,7 +360,7 @@ final class AutoRenameService: ObservableObject {
             guard !preferences.fileBrowserReadOnly else {
                 return String(localized: "Original names can’t be restored while the file browser is in read-only mode.", language: currentLocale)
             }
-            if FileOperationService.overlaps(
+            if FileItems.overlaps(
                 URL(fileURLWithPath: PlaceKey.spelling(of: current.path), isDirectory: false),
                 anyOf: inUsePaths().map { PlaceKey.spelling(of: $0) }
             ) {
@@ -397,11 +393,11 @@ final class AutoRenameService: ObservableObject {
     }
 
     /// 対象として足すフォルダの手がかり(ボリューム・ブックマーク・識別子。記録 ―― 窓口 C ―― へ書く)。**ブロッキングする**ので
-    /// `FileIO` の上で。ブックマークはほかの記録と同じセキュリティスコープ付き(`BookRowAnchors.probe`。作れなければ無し)。
-    nonisolated static func anchors(for path: String) -> BookRowAnchors {
+    /// `FileSystem` の上で。ブックマークはほかの記録と同じセキュリティスコープ付き(`BookRowAnchors.probe`。作れなければ無し)。
+    nonisolated static func anchors(for path: String, access: borrowing FileAccess) -> BookRowAnchors {
         let url = URL(fileURLWithPath: path, isDirectory: true)
-        var anchors = BookRowAnchors.probe(url)
-        anchors.mountVolume = MountTable.current().volumeIdentifier(url)
+        var anchors = BookRowAnchors.probe(url, access: access)
+        anchors.mountVolume = ItemFacts.mountVolume(of: url, access: access)
         return anchors
     }
 
@@ -420,7 +416,7 @@ final class AutoRenameService: ObservableObject {
         guard let rule = store.rule(withID: ruleID) else { return .limitReached }
         if rule.targets.contains(where: { $0.path == path }) { return .alreadyAdded }
         guard rule.targets.count < AutoRename.maxTargetsPerRule else { return .limitReached }
-        let anchors = await FileIO.perform { Self.anchors(for: path) }
+        let anchors = await FileSystem.run { access in Self.anchors(for: path, access: access) }
         return store.add(target: AutoRenameTarget(path: path), anchors: anchors, toRule: ruleID)
             ? .added : .alreadyAdded
     }
@@ -429,13 +425,13 @@ final class AutoRenameService: ObservableObject {
     func eligibility(ofFolder url: URL) -> AutoRenameTargetAvailability {
         let path = PlaceKey.spelling(of: url)
         guard isUnderFavorite(path) else { return .outsideFavorites }
-        if MountTable.current().isRemote(URL(fileURLWithPath: path, isDirectory: true)) { return .networkVolume }
+        if FileSystem.volumes().volume(containing: path)?.location == .network { return .networkVolume }
         return .available
     }
 
     func isUnderFavorite(_ path: String) -> Bool {
         let path = PlaceKey.spelling(of: path)
-        return favorites.items.contains { MountTable.path(path, isAtOrUnder: PlaceKey.spelling(of: $0.path)) }
+        return favorites.items.contains { PlaceKey.path(path, isAtOrUnder: PlaceKey.spelling(of: $0.path)) }
     }
 
     // MARK: - 変化
@@ -455,7 +451,7 @@ final class AutoRenameService: ObservableObject {
             requestFullScan()
         }
         // 起点は、上で予約した読み直しが対象を読む前(`updateWatcher` のコメント)。
-        updateWatcher(startingAt: FSEventsGetCurrentEventId())
+        updateWatcher(startingAt: FileSystem.currentWatchPosition())
     }
 
     private func refreshAvailabilitySoon() {
@@ -495,7 +491,7 @@ final class AutoRenameService: ObservableObject {
 
     private func performAvailabilityPass(generation: UInt64) async {
         // 見張りの起点は、対象を読む**前**に控える(`updateWatcher` のコメント)。
-        let watchStartingAt = FSEventsGetCurrentEventId()
+        let watchStartingAt = FileSystem.currentWatchPosition()
         let targets = store.rules.flatMap(\.targets)
         // 登録したときのボリュームは対象フォルダの記録(窓口 C)から。
         let recorded = await store.records.anchors(for: targets.map(\.path))
@@ -506,8 +502,8 @@ final class AutoRenameService: ObservableObject {
                 hasAccess: hasAccess(target.url)
             ))
         }
-        let probed = await FileIO.perform { () -> [UUID: AutoRenameTargetAvailability] in
-            let mounts = MountTable.current()
+        let probed = await FileSystem.run { (access: borrowing FileAccess) -> [UUID: AutoRenameTargetAvailability] in
+            let mounts = FileSystem.volumes()
             var result: [UUID: AutoRenameTargetAvailability] = [:]
             // 同じパスは 1 回だけ見る。
             var byPath: [String: AutoRenameTargetAvailability] = [:]
@@ -516,7 +512,7 @@ final class AutoRenameService: ObservableObject {
                 if let known = byPath[key] {
                     result[id] = known
                 } else {
-                    let value = AutoRenameTargetProbe.availability(input, mounts: mounts)
+                    let value = AutoRenameTargetProbe.availability(input, mounts: mounts, access: access)
                     byPath[key] = value
                     result[id] = value
                 }
@@ -574,7 +570,7 @@ final class AutoRenameService: ObservableObject {
             for target in rule.targets where target.state == .enabled && availability[target.id] == .available
                 && !target.isConfirmed(for: rule) {
                 let items = await preview(targetIDs: [target.id]).filter { item in
-                    MountTable.path(item.folder, isAtOrUnder: target.path)
+                    PlaceKey.path(item.folder, isAtOrUnder: target.path)
                         && (item.folder == target.path || target.includesSubfolders)
                 }
                 guard isCurrent(generation) else { return }
@@ -615,12 +611,12 @@ final class AutoRenameService: ObservableObject {
         let recorded = await store.records.anchors(for: Array(groups.keys))
         guard isCurrent(generation) else { return }
         let bookmarks = Dictionary(uniqueKeysWithValues: groups.keys.map { ($0, recorded[$0]?.bookmarkData) })
-        let resolved = await FileIO.perform { () -> [String: (path: String, inTrash: Bool)] in
+        let resolved = await FileSystem.run { (access: borrowing FileAccess) -> [String: (path: String, inTrash: Bool)] in
             let volumes = ItemStatus.Volumes.current()
             var paths: [String: (path: String, inTrash: Bool)] = [:]
             for (original, data) in bookmarks {
                 guard let data else { continue }
-                switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes) {
+                switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access) {
                 case .present(let url): paths[original] = (PlaceKey.spelling(of: url.path), false)
                 case .inTrash(let url): paths[original] = (PlaceKey.spelling(of: url.path), true)
                 default: break
@@ -629,7 +625,7 @@ final class AutoRenameService: ObservableObject {
             return paths
         }
         guard isCurrent(generation) else { return }
-        let mounts = MountTable.current()
+        let mounts = FileSystem.volumes()
         var suggestions: [MoveSuggestion] = []
         for (original, group) in groups.sorted(by: { $0.key < $1.key }) {
             let found = resolved[original]?.path
@@ -637,7 +633,7 @@ final class AutoRenameService: ObservableObject {
             if let found {
                 if resolved[original]?.inTrash == true {
                     status = .inTrash
-                } else if mounts.isRemote(URL(fileURLWithPath: found, isDirectory: false)) {
+                } else if mounts.volume(containing: found)?.location == .network {
                     status = .networkVolume
                 } else if !isUnderFavorite(found) {
                     status = .outsideFavorites
@@ -706,19 +702,19 @@ final class AutoRenameService: ObservableObject {
     /// 見張るのは**使える ON の対象全部**(確認待ちも含む)。名前を変えるのは確認済みだけ(`handle` が計画で振り分ける)だが、
     /// 対象そのものが消えたことはどの対象でもすぐ知りたい(§6.2)。
     ///
-    /// - Parameter startingAt: 初めて張るストリームの起点。**状態を読む前に** `FSEventsGetCurrentEventId()` で控えた値を渡す(2026-12-14、
-    ///   ファイルブラウザの 2026-09-19 の監査 L3 と同じ形)。ストリームは `FileIO` の上で作るので、状態を公開してから立つまでに間がある。
+    /// - Parameter startingAt: 初めて張るストリームの起点。**状態を読む前に** `FileSystem.currentWatchPosition()` で控えた値を渡す(2026-12-14、
+    ///   ファイルブラウザの 2026-09-19 の監査 L3 と同じ形)。ストリームは `FileSystem` の上で作るので、状態を公開してから立つまでに間がある。
     ///   以前は `SinceNow` で張り、その間に対象フォルダを移すと知らせが来ず、ほかの契機が起きるまで「使える」のままで OFF にも提案にも
     ///   ならなかった(負荷の高い CI でテストが落ちて見つかった。手元でも CPU に負荷をかけると再現した)。
-    private func updateWatcher(startingAt: FSEventStreamEventId) {
+    private func updateWatcher(startingAt: WatchPosition) {
         // 止まっている間に監視を張り直さない(`stop()` のコメント)。
         guard isStarted else { return }
         let usable = store.rules.filter(\.isEnabled).flatMap(\.targets)
             .filter { $0.state == .enabled && availability[$0.id] == .available }
         let paths = isPausedForReadOnly ? [] : Set(usable.map(\.path))
         if watcher == nil, !paths.isEmpty {
-            watcher = FolderChangeWatcher(onEvents: { [weak self] events in
-                // FSEvents 自身のキューから呼ばれる(FolderChangeWatcher.init のコメント)。
+            watcher = FileSystem.makeFolderWatch(onEvents: { [weak self] events in
+                // FSEvents 自身のキューから呼ばれる(FolderWatch.init のコメント)。
                 Task { @MainActor [weak self] in self?.handle(events) }
             })
         }
@@ -726,7 +722,7 @@ final class AutoRenameService: ObservableObject {
         Task { await watcher.watch(paths, startingAt: startingAt) }
     }
 
-    func handle(_ events: [FolderChangeWatcher.Event]) {
+    func handle(_ events: [FolderEvent]) {
         // 下ろした監視のイベントが、メインへ渡る途中で遅れて届くことがある。
         guard isStarted else { return }
         let now = Date()
@@ -736,7 +732,7 @@ final class AutoRenameService: ObservableObject {
         var touchesTargetRoot = false
         for event in events {
             let path = PlaceKey.spelling(of: event.path)
-            if allTargetPaths.contains(where: { MountTable.path($0, isAtOrUnder: path) }) {
+            if allTargetPaths.contains(where: { PlaceKey.path($0, isAtOrUnder: path) }) {
                 // 対象そのもの(か祖先)が改名・削除された。WatchRoot が無くても対象自身のパスで届く(§9.1)。
                 touchesTargetRoot = true
             }
@@ -811,9 +807,9 @@ final class AutoRenameService: ObservableObject {
         }
         // 深く読むフォルダの配下は浅く読む必要が無い。祖先を深く読むなら子を深く読む必要も無い。
         let deep = pendingDeepFolders.sorted { $0.count < $1.count }.reduce(into: [String]()) { kept, path in
-            if !kept.contains(where: { MountTable.path(path, isAtOrUnder: $0) }) { kept.append(path) }
+            if !kept.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) { kept.append(path) }
         }
-        let shallow = pendingShallowFolders.filter { folder in !deep.contains { MountTable.path(folder, isAtOrUnder: $0) } }
+        let shallow = pendingShallowFolders.filter { folder in !deep.contains { PlaceKey.path(folder, isAtOrUnder: $0) } }
         pendingDeepFolders.removeAll()
         pendingShallowFolders.removeAll()
         let jobs = deep.map { ($0, true) } + shallow.sorted().map { ($0, false) }
@@ -825,16 +821,16 @@ final class AutoRenameService: ObservableObject {
             let scope = PlaceKey.spelling(of: folder)
             let observed = observations.keys.filter { path in
                 recursive
-                    ? MountTable.path(path, isAtOrUnder: scope)
+                    ? PlaceKey.path(path, isAtOrUnder: scope)
                     : (path as NSString).deletingLastPathComponent == scope
             }
-            let (result, vanished) = await FileIO.perform { () -> (AutoRenameScanner.Result, [String]) in
+            let (result, vanished) = await FileSystem.run { (access: borrowing FileAccess) -> (AutoRenameScanner.Result, [String]) in
                 let result = AutoRenameScanner.examine(
-                    folder: folder, recursive: recursive, plan: plan, inUsePaths: inUse, takesSnapshots: true
+                    folder: folder, recursive: recursive, plan: plan, inUsePaths: inUse, takesSnapshots: true, access: access
                 )
                 let vanished = observed.filter { path in
-                    var info = stat()
-                    return lstat(path, &info) != 0 && errno == ENOENT
+                    if case .failure(.notFound) = access.info(URL(filePath: path), followingLinks: false) { return true }
+                    return false
                 }
                 return (result, vanished)
             }
@@ -922,7 +918,7 @@ final class AutoRenameService: ObservableObject {
             // 読み取り専用は設定の値も直に見る(上の runPendingWork と同じ)。
             guard isCurrent(generation), !isPausedForReadOnly, !preferences.fileBrowserReadOnly else { break }
             guard let snapshot = candidate.snapshot else { continue }
-            if candidate.isDirectory, heldBack.contains(where: { MountTable.path($0, isAtOrUnder: candidate.path) }) {
+            if candidate.isDirectory, heldBack.contains(where: { PlaceKey.path($0, isAtOrUnder: candidate.path) }) {
                 scheduleRecheck(folder: candidate.folder, after: recheckDelay)
                 continue
             }

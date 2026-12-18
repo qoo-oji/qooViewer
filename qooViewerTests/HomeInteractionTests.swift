@@ -260,7 +260,7 @@ struct HomeInteractionTests {
         let secret2 = secretFolder.appendingPathComponent("2.cbz")
         let normal = temporary.file("3.cbz")
         for (index, url) in [secret1, secret2, normal].enumerated() { try makeArchive(url, number: UInt8(index + 1)) }
-        let isSecret: (URL) -> Bool = { MountTable.path($0.path, isAtOrUnder: secretFolder.path) }
+        let isSecret: (URL) -> Bool = { PlaceKey.path($0.path, isAtOrUnder: secretFolder.path) }
 
         let prepared = ExternalOpenPreparation.prepare([normal, secret2, secret1], order: .byName)
         let request = try #require(prepared.request)

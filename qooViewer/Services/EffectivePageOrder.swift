@@ -30,7 +30,7 @@ nonisolated protocol PageOrderSortable {
 
 // このプロジェクトの既定のアクター隔離はMainActorのため、extension自体にも`nonisolated`を
 // 付けないと「メインアクター隔離の準拠」になり、nonisolatedな文脈(EpubExporterなど)から
-// 使えない(Services/ArchiveReading.swift冒頭のコメント参照)。
+// 使えない(Services/Archives/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated extension PageRef: PageOrderSortable {}
 nonisolated extension BookPageListCache.Entry.Page: PageOrderSortable {}
 // 「ブックマーク・レイアウトの編集」ウインドウの右ペインの行の材料。ビューアと同じ実効順で

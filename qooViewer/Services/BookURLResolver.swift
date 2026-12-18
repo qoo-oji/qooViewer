@@ -13,7 +13,7 @@ import Foundation
 /// 行い、ここへはSendableな値だけを渡す。
 ///
 /// `nonisolated`: このプロジェクトの既定のアクター隔離はMainActorのため、明示しないと
-/// メインアクター限定になってしまう(Services/ArchiveReading.swift冒頭のコメント参照)。
+/// メインアクター限定になってしまう(Services/Archives/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated enum BookURLResolver {
     /// 1冊分の解決材料。手がかりは項目ごとに 1 つの記録(窓口 C)のブックマーク。以前は 3 つのストアの行の写し
     /// (ブックマーク・レイアウト・メタデータ)を順に当たっていた ―― 同じ本の同じ手がかりなので、1 つで同じ答えになる。
@@ -27,11 +27,12 @@ nonisolated enum BookURLResolver {
     /// ブックマーク → 素のパスの順に、在る URL を返す。場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中まで追った本も
     /// 「在る」に数える(以前どおり ―― 書き出しの一覧の絞り込みは、開けるかどうかだけを見る)。
     static func resolvedURL(
-        _ candidates: Candidates, purpose: BookmarkResolution.Purpose = .background, volumes: ItemStatus.Volumes = .current()
+        _ candidates: Candidates, purpose: BookmarkPurpose = .background, volumes: ItemStatus.Volumes = .current(),
+        access: borrowing FileAccess
     ) -> URL? {
         let status = ItemStatus.judge(
             .init(recordedPath: candidates.bookID, bookmark: candidates.bookmark, volumeUUID: candidates.volumeUUID),
-            volumes: volumes, purpose: purpose)
+            volumes: volumes, purpose: purpose, access: access)
         switch status {
         case .present(let url), .inTrash(let url): return url
         case .undetermined(let atRecordedPath): return atRecordedPath

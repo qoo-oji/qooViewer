@@ -18,13 +18,13 @@ import Foundation
 /// ■ リンクの先がネットワーク上なら、触らずに見張りから外す(2026-10-10 の監査の 1)
 /// 根の行のパスはローカルでも、リンクの先が共有の上のことがある(よく使う項目の `~/NAS` が共有の上のフォルダを指すなど)。
 /// `resolvingSymlinksInPath` で解くとリンクの先の共有に問い合わせ、応答しない共有では 1 回 30 秒(NFS の hard マウントなら無限)
-/// 塞がる。しかも解き直しは行の子を読むたびに走っていたので、塞がった FileIO のスレッドが積もり、最後はアプリの FileIO 全体
+/// 塞がる。しかも解き直しは行の子を読むたびに走っていたので、塞がった FileSystem のスレッドが積もり、最後はアプリの FileSystem 全体
 /// (一覧・本を開く)が止まりえた。そこで、リンクは自分で 1 階層ずつ解き、**次に触るパスがネットワーク上のボリュームに入るなら
 /// その手前でやめる**(`resolvedWithoutTouchingRemoteVolumes`。マウント表は文字列で引くのでファイルシステムに触れない)。
 /// そういう根の下の行は見張らない(FSEvents はネットワーク上では飛ばず、ストリームの生成も塞がる ―― 右ペインと同じ決まり)。
 /// 根の書き方は `FileBrowserTreeView` が根ごとに覚え、根を開き直したとき・マウント表が変わったときだけ調べ直す。
 nonisolated struct FileBrowserTreeWatchPlan: Equatable {
-    /// 根の行のパスの書き方(FSEvents が使いうるもの)。**ブロッキングする(ローカルのリンクを読む)ので FileIO の上で作る。**
+    /// 根の行のパスの書き方(FSEvents が使いうるもの)。**ブロッキングする(ローカルのリンクを読む)ので FileSystem の上で作る。**
     /// ネットワーク上のボリュームには触れない(型コメント)。
     struct RootSpellings: Equatable {
         /// 行のパス(`FileBrowserState.id(for:)` の形)。
@@ -34,9 +34,13 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
         /// FSEvents で見張れるか。リンクの先がネットワーク上のボリュームに入る・リンクが循環している根は false(配下の行を見張らない)。
         var isWatchable = true
 
-        static func make(rowPath: String, mountTable: MountTable = .current()) -> RootSpellings {
-            guard let resolved = FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes(rowPath, mountTable: mountTable),
-                  !mountTable.isRemote(path: resolved)
+        static func make(
+            rowPath: String, mountTable: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
+        ) -> RootSpellings {
+            guard let resolved = FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes(
+                rowPath, mountTable: mountTable, access: access
+            ),
+                  !mountTable.traits(ofPath: resolved).mayStall
             else {
                 return RootSpellings(rowPath: rowPath, resolvedPath: rowPath, isWatchable: false)
             }
@@ -49,15 +53,17 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
     /// `path` の記号リンクを 1 階層ずつ解いた実際のパス(`realpath` と同じ形 ―― `/var/…` は `/private/var/…`)。
     /// **ネットワーク上のボリュームには触れない**: 次に `lstat` するパスがマウント表でネットワーク上のボリュームに入るなら、
     /// その手前でやめて nil を返す(型コメント)。リンクが循環している(解き直しが 40 回を超えた)ときも nil。無い階層から先は
-    /// 書かれたまま残す(無いものの中にリンクは無い)。**ローカルのファイルシステムには触る(lstat・readlink)ので FileIO の上で。**
-    static func resolvedWithoutTouchingRemoteVolumes(_ path: String, mountTable: MountTable) -> String? {
+    /// 書かれたまま残す(無いものの中にリンクは無い)。**ローカルのファイルシステムには触る(lstat・readlink)ので FileSystem の上で。**
+    static func resolvedWithoutTouchingRemoteVolumes(
+        _ path: String, mountTable: VolumeTable, access: borrowing FileAccess
+    ) -> String? {
         guard path.hasPrefix("/") else { return nil }
         // 窓口 B のリンクの解き方(`ItemFacts.resolvingLinks`)に「ネットワーク上のボリュームに入る段には触れない」を渡す。
         // 2026-12-13 まではここに自前の解き方があった(段の上限 40。カーネルの上限が 32 なので、届くのは同じ所まで)。
-        guard case .target(let resolved) = ItemFacts.resolvingLinks(
-            URL(filePath: path), mayRead: { !mountTable.isRemote(path: $0.path(percentEncoded: false)) }
-        ).outcome else { return nil }
-        return MountTable.normalized(resolved.path(percentEncoded: false))
+        guard case .target(let resolved) = ItemFacts.resolvingLinks(URL(filePath: path), access: access, mayRead: {
+            !mountTable.traits(ofPath: $0.path(percentEncoded: false)).mayStall
+        }).outcome else { return nil }
+        return PlaceKey.trimmingTrailingSlashes(resolved.path(percentEncoded: false))
     }
 
     struct Alias: Equatable {
@@ -77,7 +83,7 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
     ///   - pendingRoots: 書き方をまだ調べている根の行のパス。その配下の行は、調べ終えるまで見張らない(調べ終えたら作り直す)。
     ///   - mountTable: 解いたパスがネットワーク上なら見張らない(根の書き方を調べた後にマウントされた場合の保険)。
     static func make(
-        rows: [String], roots: [RootSpellings], pendingRoots: Set<String> = [], mountTable: MountTable? = nil
+        rows: [String], roots: [RootSpellings], pendingRoots: Set<String> = [], mountTable: VolumeTable? = nil
     ) -> FileBrowserTreeWatchPlan {
         // 行ごとの解いたパス: いちばん深い根の解いたパス + 根より下の部分(子の行はリンクを出さないので、根の部分だけ解けばよい)。
         // いちばん深い根が見張れない・まだ調べている根なら、その行は見張らない(nil)。
@@ -85,14 +91,14 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
         let deepestFirst = rootPaths.sorted { $0.count > $1.count }
         let spellingsByRow = Dictionary(roots.map { ($0.rowPath, $0) }, uniquingKeysWith: { first, _ in first })
         func resolved(_ row: String) -> String? {
-            guard let rootPath = deepestFirst.first(where: { MountTable.path(row, isAtOrUnder: $0) }) else { return row }
+            guard let rootPath = deepestFirst.first(where: { PlaceKey.path(row, isAtOrUnder: $0) }) else { return row }
             guard let root = spellingsByRow[rootPath], root.isWatchable else { return nil }
             let path = replacingPrefix(root.rowPath, with: root.resolvedPath, in: row)
-            if let mountTable, mountTable.isRemote(path: path) { return nil }
+            if let mountTable, mountTable.traits(ofPath: path).mayStall { return nil }
             return path
         }
         var watched: [String] = []
-        for path in Set(rows.compactMap(resolved)).sorted() where !watched.contains(where: { MountTable.path(path, isAtOrUnder: $0) }) {
+        for path in Set(rows.compactMap(resolved)).sorted() where !watched.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) {
             watched.append(path)
         }
         let aliases = roots.filter { $0.isWatchable && PlaceKey(path: $0.resolvedPath) != PlaceKey(path: $0.rowPath) }

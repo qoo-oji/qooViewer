@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import ZIPFoundation
 
 /// コレクション表紙をzipにまとめて書き出す/読み戻すための、ファイル側の役
 /// (ユーザー要望 2026-09-11)。
@@ -61,37 +60,40 @@ nonisolated enum ShelfCoverArchive {
     /// zipを1つ作る。`destination`に既にファイルがあれば置き換える(保存パネルが上書きの確認を
     /// 済ませている)。
     ///
-    /// **必ずメインアクターの外から呼ぶこと。** ファイルの複製とzipの書き込みを行う。
-    static func write(entries: [Entry], to destination: URL) throws -> ExportResult {
-        // 途中で失敗したときに、書きかけのzipを保存先に残さない ―― 一時ファイルへ作ってから
-        // 差し替える(CollectionCoverStore.writeが`.atomic`で書くのと同じ考え方)。
-        //
-        // 一時ファイルは**保存先と同じボリューム**の置き換え用フォルダに作る(下の差し替えを
-        // 名前の付け替えだけで済ませるため。サンドボックスでも使える、`.atomic`の書き込みと
-        // 同じ場所)。取れなければ従来どおりアプリの一時フォルダ。
-        let workDirectory = (try? FileManager.default.url(
-            for: .itemReplacementDirectory, in: .userDomainMask,
-            appropriateFor: destination, create: true
-        )) ?? FileManager.default.temporaryDirectory
-        let workURL = workDirectory
-            .appendingPathComponent("qooViewer-covers-\(UUID().uuidString).zip", isDirectory: false)
-        defer {
-            try? FileManager.default.removeItem(at: workURL)
-            if workDirectory != FileManager.default.temporaryDirectory {
-                try? FileManager.default.removeItem(at: workDirectory)
+    /// 途中で失敗したときに、書きかけのzipを保存先に残さない ―― 窓口の一時の場所(`TemporaryKind.forPlacing`: 保存先と同じフォルダの
+    /// 隠しファイル、だめなら同じボリュームの置き換え用フォルダ)へ作ってから `FileItems.place` で置く(計画 fs-commonization の表 2 の 14。
+    /// 以前はここで置き換え用フォルダを取り、自分で差し替えていた)。置くのは **消してから移さない**(監査で指摘 2026-09-13: 以前は既存の
+    /// ファイルを先に消していたので、その後の移動が失敗すると、置き換えるはずだった前のzip ―― 表紙の唯一の控えかもしれない ―― だけが
+    /// 消えていた。`place` は差し替えに失敗したら元のファイルを残す)。失敗したら結果を返す前に書きかけを消し終える。
+    /// - Parameter fileItems: 置く窓口(アプリは `.shared` ―― ファイルブラウザ・サイドパネルへ変更が届く。テストは自前のもの)。
+    static func write(entries: [Entry], to destination: URL, placingWith fileItems: FileItems) async throws -> ExportResult {
+        let (result, temporary) = try await FileSystem.run { access in
+            let temporary = try access.temporaryFile(.forPlacing(at: destination), extension: "zip")
+            do {
+                return (try writeArchive(entries: entries, at: .temporary(temporary), access: access), temporary)
+            } catch {
+                temporary.discard(using: access)
+                throw error
             }
         }
+        try await fileItems.place(temporary, at: destination)
+        return result
+    }
 
-        let archive = try Archive(url: workURL, accessMode: .create)
+    /// `target`(窓口が払い出したばかりの一時の項目)へzipを書いて閉じる(書庫の共通部品の `ZipWriter`)。取っ手の上で呼ぶ。閉じてから
+    /// 返るので、呼んだ側はそのまま置ける。表紙は格納(JPEG は圧縮済み)、manifest は deflate。
+    private static func writeArchive(entries: [Entry], at target: WriteTarget, access: borrowing FileAccess) throws -> ExportResult {
+        let archive = try ZipWriter.create(at: target, access: access)
+        defer { archive.close(access: access) }
         var written: [Manifest.Item] = []
         var skipped: [String] = []
         for entry in entries {
-            guard let data = entry.source.read(mapped: true) else {
+            guard let data = entry.source.read(mapped: true, using: access) else {
                 // 保管庫のファイルが消えている(ストアを作り直した等)。1件で全体を止めない。
                 skipped.append(entry.bookID)
                 continue
             }
-            try addEntry(to: archive, path: entry.fileName, data: data, compressed: false)
+            try archive.addEntry(path: entry.fileName, data: data, compressed: false, access: access)
             written.append(Manifest.Item(fileName: entry.fileName, bookID: entry.bookID))
         }
 
@@ -99,19 +101,8 @@ nonisolated enum ShelfCoverArchive {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        try addEntry(
-            to: archive, path: manifestFileName, data: try encoder.encode(manifest), compressed: true
-        )
+        try archive.addEntry(path: manifestFileName, data: try encoder.encode(manifest), compressed: true, access: access)
 
-        // **消してから移さない**(監査で指摘 2026-09-13)。以前は既存のファイルを先に消して
-        // いたので、その後の移動が失敗すると(別ボリューム・権限・容量)、書き出したzipは
-        // 残らず、置き換えるはずだった前のzip ―― 表紙の唯一の控えかもしれない ―― だけが
-        // 消えていた。replaceItemAtは、差し替えに失敗したら元のファイルを残す。
-        if FileManager.default.fileExists(atPath: destination.path) {
-            _ = try FileManager.default.replaceItemAt(destination, withItemAt: workURL)
-        } else {
-            try FileManager.default.moveItem(at: workURL, to: destination)
-        }
         return ExportResult(written: written.count, skipped: skipped)
     }
 
@@ -281,27 +272,5 @@ nonisolated enum ShelfCoverArchive {
     /// パス部分はここで完全に捨てるので、以降どこにも渡らない。
     private static func lastComponent(_ path: String) -> String {
         (path as NSString).lastPathComponent
-    }
-
-    // MARK: - ZIPFoundationへの書き込み
-
-    private static func addEntry(
-        to archive: Archive, path: String, data: Data, compressed: Bool
-    ) throws {
-        try archive.addEntry(
-            with: path,
-            type: .file,
-            uncompressedSize: Int64(data.count),
-            // ZIPFoundation は日時を UTC として書くので、書き出す時刻が現地時刻で入るようにずらして渡す(ZipDOSTime)。
-            // 省くと既定の「いま」が UTC のまま入り、日本では展開したファイルが 9 時間前の日時になる。
-            modificationDate: ZipDOSTime.zipFoundationDate(forLocal: Date()),
-            compressionMethod: compressed ? .deflate : .none,
-            // 格納のエントリは 1MB ずつ渡す(既定の 16KB だと、写しと書き込みの呼び出しが 16KB ごとに 1 回。2026-10-05 の効率の監査 C5)。
-            // 格納ではチャンクの切り方が中身・CRC・見出しに出ないので、書き出すバイト列は同じ。deflate は既定のまま(圧縮の出力が
-            // 入力の切り方に依らないことを確かめていない)。
-            bufferSize: compressed ? defaultWriteChunkSize : 1 << 20
-        ) { position, size in
-            data.subdata(in: Int(position)..<(Int(position) + size))
-        }
     }
 }
