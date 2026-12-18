@@ -43,7 +43,9 @@ struct DisposableVolumeTrashTests {
         let temporary = try TemporaryDirectory("real-trash")
         let volume = try #require(DisposableVolume.make(.apfs, "real-trash"))
         let items = FileItems(environment: Self.realTrash(confinedTo: volume, journalIn: temporary))
-        let file = volume.file("a.txt")
+        // 名前は一意に: ボリュームとその `.Trashes` はほかのテストと共有で、同じ名前が並んで入ると Finder 式に改名される
+        // (2026-12-18 の CI で、下の置き換えのテストと同時に「a.txt」を送って時刻付きの名前になった)。
+        let file = volume.file("sent-\(UUID().uuidString).txt")
         try Data("sent".utf8).write(to: file)
 
         let outcome = try await items.moveToTrash([file])
@@ -78,10 +80,12 @@ struct DisposableVolumeTrashTests {
         let volume = try #require(DisposableVolume.make(.apfs, "real-trash-replace"))
         let environment = Self.realTrash(confinedTo: volume, journalIn: temporary)
         let items = FileItems(environment: environment)
-        let source = try volume.directory("src").appendingPathComponent("a.txt")
+        // 名前は一意に(上のテストのコメントのとおり、ゴミ箱はほかのテストと共有)。
+        let name = "replaced-\(UUID().uuidString).txt"
+        let source = try volume.directory("src").appendingPathComponent(name)
         try Data("new".utf8).write(to: source)
         let destination = try volume.directory("dst")
-        try Data("old".utf8).write(to: destination.appendingPathComponent("a.txt"))
+        try Data("old".utf8).write(to: destination.appendingPathComponent(name))
 
         let outcome = try await items.transfer([source], to: destination, .copy, options: .init(conflictPolicy: .replace))
         let receipt = try #require(outcome.receipts.first)
@@ -89,10 +93,10 @@ struct DisposableVolumeTrashTests {
         defer { try? FileManager.default.removeItem(at: replaced) }
         #expect(outcome.failures.isEmpty)
         #expect(Self.isInside(replaced, volume), "置き換えた元は使い捨てボリュームのゴミ箱")
-        #expect(replaced.lastPathComponent == "a.txt", "ゴミ箱には元の名前で入る")
+        #expect(replaced.lastPathComponent == name, "ゴミ箱には元の名前で入る")
         #expect(try String(contentsOf: replaced, encoding: .utf8) == "old")
-        #expect(try String(contentsOf: destination.appendingPathComponent("a.txt"), encoding: .utf8) == "new")
-        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path) == ["a.txt"])
+        #expect(try String(contentsOf: destination.appendingPathComponent(name), encoding: .utf8) == "new")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path) == [name])
         #expect(environment.replaceJournal.pendingBackupCount() == 0)
         withExtendedLifetime(volume) {}
     }
