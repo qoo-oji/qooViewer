@@ -279,22 +279,10 @@ final class BookmarkStore: ObservableObject {
     private static func sortedGroups(
         _ groups: [BookmarkBookGroup], by option: ItemSortOption
     ) -> [BookmarkBookGroup] {
-        switch option {
-        // 「タイトル」(書誌のタイトル)はコレクションの中でしか選べない基準で、ここには
-        // 出さない(ブックマークが持つのは自分に付けた名前だけ。ItemSortOptionの型コメント
-        // 参照)。保存してある値が何かの拍子に回ってきても並びが崩れないよう、名前として扱う。
-        case .nameAscending, .titleAscending, .dateCreatedAscending, .dateModifiedAscending:
-            return groups.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
-        case .nameDescending, .titleDescending, .dateCreatedDescending, .dateModifiedDescending:
-            return groups.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedDescending }
-        case .dateAddedAscending:
-            return groups.sorted { $0.earliestCreatedAt < $1.earliestCreatedAt }
-        case .dateAddedDescending:
-            return groups.sorted { $0.earliestCreatedAt > $1.earliestCreatedAt }
-        case .dateUpdatedAscending:
-            return groups.sorted { $0.latestUpdatedAt < $1.latestUpdatedAt }
-        case .dateUpdatedDescending:
-            return groups.sorted { $0.latestUpdatedAt > $1.latestUpdatedAt }
+        // 「タイトル」(書誌のタイトル)はコレクションの中でしか選べない基準で、ここには出さない(ブックマークが持つのは自分に付けた
+        // 名前だけ。ItemSortOptionの型コメント)。名前として並ぶ(`ItemSortOption.sortedItems`)。
+        option.sortedItems(groups) {
+            ItemSortKeys(name: $0.displayName, added: $0.earliestCreatedAt, updated: $0.latestUpdatedAt, id: $0.bookID)
         }
     }
 
@@ -465,21 +453,9 @@ final class BookmarkStore: ObservableObject {
     /// 行は窓口の本ごとの索引から引く(段 2。以前は #Predicate の不具合 ―― LayoutStore.pageOverrides(forBookID:) のコメント ――
     /// を避けて、全件から Swift 側で選んでいた)。
     func bookmarks(forBookID bookID: String) -> [BookmarkRow] {
-        let fetched = entries(forBookID: bookID).map(\.row)
-        switch sortOption {
         // 「タイトル」を名前として扱う理由はsortedGroups(_:by:)と同じ。
-        case .nameAscending, .titleAscending, .dateCreatedAscending, .dateModifiedAscending:
-            return fetched.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case .nameDescending, .titleDescending, .dateCreatedDescending, .dateModifiedDescending:
-            return fetched.sorted { $0.name.localizedStandardCompare($1.name) == .orderedDescending }
-        case .dateAddedAscending:
-            return fetched.sorted { $0.createdAt < $1.createdAt }
-        case .dateAddedDescending:
-            return fetched.sorted { $0.createdAt > $1.createdAt }
-        case .dateUpdatedAscending:
-            return fetched.sorted { $0.updatedAt < $1.updatedAt }
-        case .dateUpdatedDescending:
-            return fetched.sorted { $0.updatedAt > $1.updatedAt }
+        sortOption.sortedItems(entries(forBookID: bookID).map(\.row)) {
+            ItemSortKeys(name: $0.name, added: $0.createdAt, updated: $0.updatedAt, id: $0.id.uuidString)
         }
     }
 

@@ -577,44 +577,6 @@ nonisolated enum EpubExporter {
         "\(directory)/\(urlPathComponent(fileName))"
     }
 
-    /// XMLのテキスト・属性値としての最小限のエスケープに加えて、XML 1.0が文書内に持てない
-    /// 制御文字を取り除く。
-    ///
-    /// 取り除きが必要なのは、ここへ来る文字列にユーザーが自由入力したブックマーク名・
-    /// タイトル・著者名・シリーズ名が含まれるため(nav.xhtmlの目次項目、package.opfの
-    /// dc:title/dc:creator/belongs-to-collection)。制御文字が1文字混ざっただけでEPUBは
-    /// XMLとして不正になり、リーダーによってはファイル自体を開けなくなる
-    /// (ファイル名の"&"をエスケープせずに書いてOPFが壊れたのと同じ種類の問題。
-    ///  ComicInfoXML.escapeも同じ理由で同じ処理を行っている)。
-    private static func xmlEscape(_ text: String) -> String {
-        var result = ""
-        result.reserveCapacity(text.count)
-        for scalar in text.unicodeScalars {
-            switch scalar {
-            case "&": result += "&amp;"
-            case "<": result += "&lt;"
-            case ">": result += "&gt;"
-            case "\"": result += "&quot;"
-            case "'": result += "&apos;"
-            default:
-                guard isAllowedInXML(scalar) else { continue }
-                result.unicodeScalars.append(scalar)
-            }
-        }
-        return result
-    }
-
-    /// XML 1.0のChar生成規則で許される文字かどうか(ComicInfoXML.isAllowedInXMLと同じ判定)。
-    private static func isAllowedInXML(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x9, 0xA, 0xD: return true
-        case 0x20...0xD7FF: return true
-        case 0xE000...0xFFFD: return true
-        case 0x10000...0x10FFFF: return true
-        default: return false
-        }
-    }
-
     private static func makeContainerDocument() -> String {
         """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -640,9 +602,9 @@ nonisolated enum EpubExporter {
         let modified = modifiedFormatter.string(from: Date())
 
         var metadataLines = [
-            "    <dc:identifier id=\"book-id\">\(xmlEscape(identifier))</dc:identifier>",
-            "    <dc:title>\(xmlEscape(title))</dc:title>",
-            "    <dc:language>\(xmlEscape(language))</dc:language>",
+            "    <dc:identifier id=\"book-id\">\(identifier.escapedForXML())</dc:identifier>",
+            "    <dc:title>\(title.escapedForXML())</dc:title>",
+            "    <dc:language>\(language.escapedForXML())</dc:language>",
             "    <meta property=\"dcterms:modified\">\(modified)</meta>",
             "    <meta property=\"rendition:layout\">pre-paginated</meta>"
         ]
@@ -683,14 +645,14 @@ nonisolated enum EpubExporter {
         // Apple Books互換性(ユーザー要望): タイトルに加えて著者名も設定できるようにしたい。
         // id="creator"を付けたうえでrole(aut=著者)を明示しておく(EPUB3の推奨形式)。
         if let author {
-            metadataLines.append("    <dc:creator id=\"creator\">\(xmlEscape(author))</dc:creator>")
+            metadataLines.append("    <dc:creator id=\"creator\">\(author.escapedForXML())</dc:creator>")
             metadataLines.append(
                 "    <meta refines=\"#creator\" property=\"role\" scheme=\"marc:relators\">aut</meta>"
             )
             // 2 人目以降の著者(qooMeta の欄)。1 人ずつ dc:creator にする(EPUB3 の書き方)。
             for (offset, extra) in additionalAuthors.enumerated() {
                 let id = "creator\(offset + 2)"
-                metadataLines.append("    <dc:creator id=\"\(id)\">\(xmlEscape(extra))</dc:creator>")
+                metadataLines.append("    <dc:creator id=\"\(id)\">\(extra.escapedForXML())</dc:creator>")
                 metadataLines.append(
                     "    <meta refines=\"#\(id)\" property=\"role\" scheme=\"marc:relators\">aut</meta>"
                 )
@@ -698,7 +660,7 @@ nonisolated enum EpubExporter {
         }
         // ジャンル(qooMeta の欄)。
         if let subject {
-            metadataLines.append("    <dc:subject>\(xmlEscape(subject))</dc:subject>")
+            metadataLines.append("    <dc:subject>\(subject.escapedForXML())</dc:subject>")
         }
 
         // ユーザー要望: メタデータのシリーズ名と巻数を、2種類の形式の両方で埋め込む。
@@ -710,20 +672,20 @@ nonisolated enum EpubExporter {
         //    Calibreをはじめ、この形式にしか対応していない読み手が多いため併記する。
         if let series {
             metadataLines.append(
-                "    <meta property=\"belongs-to-collection\" id=\"series\">\(xmlEscape(series))</meta>"
+                "    <meta property=\"belongs-to-collection\" id=\"series\">\(series.escapedForXML())</meta>"
             )
             metadataLines.append(
                 "    <meta refines=\"#series\" property=\"collection-type\">series</meta>"
             )
             if let seriesIndex {
                 metadataLines.append(
-                    "    <meta refines=\"#series\" property=\"group-position\">\(xmlEscape(seriesIndex))</meta>"
+                    "    <meta refines=\"#series\" property=\"group-position\">\(seriesIndex.escapedForXML())</meta>"
                 )
             }
-            metadataLines.append("    <meta name=\"calibre:series\" content=\"\(xmlEscape(series))\"/>")
+            metadataLines.append("    <meta name=\"calibre:series\" content=\"\(series.escapedForXML())\"/>")
             if let seriesIndex {
                 metadataLines.append(
-                    "    <meta name=\"calibre:series_index\" content=\"\(xmlEscape(seriesIndex))\"/>"
+                    "    <meta name=\"calibre:series_index\" content=\"\(seriesIndex.escapedForXML())\"/>"
                 )
             }
         }
@@ -797,7 +759,7 @@ nonisolated enum EpubExporter {
             """
 
               <guide>
-                <reference type="cover" title="Cover" href="\(xmlEscape(href))"/>
+                <reference type="cover" title="Cover" href="\(href.escapedForXML())"/>
               </guide>
             """
         } ?? ""
@@ -831,7 +793,7 @@ nonisolated enum EpubExporter {
             entries = tocEntries
         }
         let listItems = entries
-            .map { "      <li><a href=\"\($0.href)\">\(xmlEscape($0.title))</a></li>" }
+            .map { "      <li><a href=\"\($0.href)\">\($0.title.escapedForXML())</a></li>" }
             .joined(separator: "\n")
 
         return """
@@ -840,11 +802,11 @@ nonisolated enum EpubExporter {
         <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
         <head>
           <meta charset="UTF-8"/>
-          <title>\(xmlEscape(title))</title>
+          <title>\(title.escapedForXML())</title>
         </head>
         <body>
           <nav epub:type="toc" id="toc">
-            <h1>\(xmlEscape(title))</h1>
+            <h1>\(title.escapedForXML())</h1>
             <ol>
         \(listItems)
             </ol>
@@ -865,7 +827,7 @@ nonisolated enum EpubExporter {
         <html xmlns="http://www.w3.org/1999/xhtml">
         <head>
           <meta charset="UTF-8"/>
-          <title>\(xmlEscape(title))</title>\(viewportMeta)
+          <title>\(title.escapedForXML())</title>\(viewportMeta)
           <style>
             html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000000; }
             img { display: block; width: 100%; height: 100%; object-fit: contain; }

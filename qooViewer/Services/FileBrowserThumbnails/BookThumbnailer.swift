@@ -187,7 +187,7 @@ nonisolated enum BookThumbnailer {
     /// フォルダを表示しただけで数 GB を確保させられた。`dataPrefix` は rar が全体読みに落ちるので使わず、3 形式とも
     /// チャンクで渡す `readEntry` で数える。
     static func decodeEntry(_ path: String, in reader: ArchiveReading, maxPixelSize: CGFloat) -> CGImage? {
-        guard let data = boundedEntryData(path, in: reader, maxByteCount: maxEntryBytes) else { return nil }
+        guard let data = try? reader.data(at: path, limit: maxEntryBytes) else { return nil }
         return ImageDecoder.decode(data, maxPixelSize: maxPixelSize, maxFullDecodePixelCount: maxFullDecodePixelCount)
     }
 
@@ -205,21 +205,6 @@ nonisolated enum BookThumbnailer {
             if total > limit { return true }
         }
         return false
-    }
-
-    /// エントリの中身。宣言か実際の伸長が `maxByteCount` を超えたら nil(テストのための口)。
-    static func boundedEntryData(_ path: String, in reader: ArchiveReading, maxByteCount: Int64) -> Data? {
-        if let declared = reader.entryUncompressedSize(at: path), declared > maxByteCount { return nil }
-        var data = Data()
-        do {
-            try reader.readEntry(at: path) { chunk in
-                guard Int64(data.count) + Int64(chunk.count) <= maxByteCount else { throw ArchiveReaderError.entryTooLarge }
-                data.append(chunk)
-            }
-        } catch {
-            return nil
-        }
-        return data
     }
 
     /// PDF のページを長辺 `maxPixelSize` で描く(白地。透明な PDF が一覧の地の色に溶けないように)。

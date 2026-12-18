@@ -779,11 +779,8 @@ actor PageLoader {
             return await FileSystem.run { access in try? access.read(url) }
         case .entry(let locator, let entryPath):
             guard let reader = reader(for: locator) else { return nil }
-            if let declared = reader.entryUncompressedSize(at: entryPath),
-               Int64(declared) > BookLoader.maxInMemoryPDFBytes {
-                return nil
-            }
-            return try? reader.data(at: entryPath)
+            // 上限は BookLoader.pdfDocument(atEntry:in:) と同じ(申告と伸長した量の両方。ArchiveReading.data(at:limit:))。
+            return try? reader.data(at: entryPath, limit: BookLoader.maxInMemoryPDFBytes)
         }
     }
 
@@ -1302,7 +1299,7 @@ actor PageLoader {
             return await filePageSize(at: index)
         }
 
-        // 解凍爆弾よけはrawData(for:)と同じ。
+        // 解凍爆弾よけはrawData(for:)と同じ(下の読みが申告と伸長した量の両方で上限を見る)。申告が上限を超えていれば、順番待ちの前に断る。
         if let declared = reader.entryUncompressedSize(at: entryPath), declared > Self.maxDecodableEntryBytes {
             return nil
         }
@@ -1323,7 +1320,7 @@ actor PageLoader {
         guard !isReleased, !Task.isCancelled else { return nil }
         isScanReadInFlight = true
         let handoff = ScanReaderHandoff(reader: reader)
-        let read = await FileSystem.run(urgency: .soon) { _ in try? handoff.reader.data(at: entryPath) }
+        let read = await FileSystem.run(urgency: .soon) { _ in try? handoff.reader.data(at: entryPath, limit: Self.maxDecodableEntryBytes) }
         isScanReadInFlight = false
         // 使い終えた今なら reader を読んでよい(`scanReaderDecoderBytes`)。下調べを止めていれば(scanReader が nil)0。
         scanReaderDecoderBytes = scanReader != nil ? reader.residentDecompressionBufferBytes : 0
@@ -2274,13 +2271,9 @@ actor PageLoader {
             // 今までどおり actor の中で、待ちを挟まずに読む(この case の残り)。
             if let remote = remoteReader(for: source) { return try? await remote.pageData(at: entryPath, priority: .display) }
             guard let reader = reader(for: locator) else { return nil }
-            // 解凍爆弾よけ: 展開後サイズが上限を超えるエントリは読み込まない
-            // (maxDecodableEntryBytesのコメント参照)。申告サイズを取れない形式でも、
-            // reader 側が事前確保を抑えているためトラップ/過大確保にはならない(zip・rar とも上限 64MB)。
-            if let size = reader.entryUncompressedSize(at: entryPath), size > Self.maxDecodableEntryBytes {
-                return nil
-            }
-            return try? reader.data(at: entryPath)
+            // 解凍爆弾よけ: 展開後サイズが上限を超えるエントリは読み込まない(maxDecodableEntryBytesのコメント参照)。申告だけでなく
+            // 伸長した量でも見る(ArchiveReading.data(at:limit:)。2026-12-18 まで申告だけで、小さく偽ったエントリは際限なく伸びた)。
+            return try? reader.data(at: entryPath, limit: Self.maxDecodableEntryBytes)
         case .pdf:
             // PDFはdecodedImage(for:maxPixelSize:)側で直接renderPDFPageに振り分けられるため、
             // ここが実際に呼ばれることはない(switchを網羅させるためのプレースホルダー)。

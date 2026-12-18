@@ -19,6 +19,7 @@ struct PageInfoPanelView: View {
     let info: PageImageInfo
 
     @State private var thumbnail: CGImage?
+    @Environment(\.locale) private var locale
 
     private static let dateFormatStyle = Date.FormatStyle(date: .abbreviated, time: .shortened)
 
@@ -37,7 +38,7 @@ struct PageInfoPanelView: View {
                 }
                 if let fileSizeBytes = info.fileSizeBytes {
                     row(label: "Size") {
-                        Text(ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file))
+                        Text(fileSizeBytes.byteCountText(locale: locale))
                     }
                 }
                 if let location = info.location {

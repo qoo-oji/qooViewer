@@ -827,10 +827,10 @@ struct FileBrowserThumbnailTests {
     func entryLimitIsCountedWhileInflating() throws {
         // 宣言サイズを答えない(= 偽る)reader。1KB ずつ 100 回渡そうとする。
         let liar = StreamingReader(chunk: Data(count: 1024), chunkCount: 100)
-        #expect(BookThumbnailer.boundedEntryData("a.png", in: liar, maxByteCount: 4096) == nil)
+        #expect((try? liar.data(at: "a.png", limit: 4096)) == nil)
         #expect(liar.deliveredChunks == 5, "上限を超えた 5 回目で止まり、残りを伸長しない")
         let honest = StreamingReader(chunk: Data(count: 1024), chunkCount: 4)
-        #expect(BookThumbnailer.boundedEntryData("a.png", in: honest, maxByteCount: 4096)?.count == 4096)
+        #expect((try? honest.data(at: "a.png", limit: 4096))?.count == 4096)
 
         // 本物の zip でも、上限は宣言と実際の両方で効く。
         let temporary = try TemporaryDirectory("thumb-bounded")
@@ -840,8 +840,8 @@ struct FileBrowserThumbnailTests {
         try zip.write(to: url)
         let reader = try ZipArchiveReader(url: url)
         let size = PageImageFactory.png(number: 1).count
-        #expect(BookThumbnailer.boundedEntryData("1.png", in: reader, maxByteCount: Int64(size))?.count == size)
-        #expect(BookThumbnailer.boundedEntryData("1.png", in: reader, maxByteCount: Int64(size - 1)) == nil)
+        #expect((try? reader.data(at: "1.png", limit: Int64(size)))?.count == size)
+        #expect((try? reader.data(at: "1.png", limit: Int64(size - 1))) == nil)
     }
 
     @Test("書庫の順で先頭の画像より前にある量が上限を超えたら読まない。zip は見ない(2 回目の監査 21)")

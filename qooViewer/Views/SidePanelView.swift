@@ -790,7 +790,7 @@ struct SidePanelView: View {
     }
 
     /// 絞り込み検索欄(folderFilterText)を適用した一覧。空欄のときは全件そのまま
-    /// (フォルダ・ファイルの区別はせず、表示名に対する大文字小文字を区別しない部分一致で絞る)。
+    /// (フォルダ・ファイルの区別はせず、表示名をホームの検索と同じ規則 ―― LibrarySearchQuery ―― で絞る)。
     /// ブックマークが付いているページ番号の集合。ページモードの行のしおりアイコンと、
     /// 右クリックメニューの文言(追加/削除)の両方が使う。
     ///
@@ -800,9 +800,8 @@ struct SidePanelView: View {
     private var bookmarkedPageIndices: Set<Int> { Set(bookmarks.map(\.pageIndex)) }
 
     private var filteredFolderEntries: [DirectoryBrowser.Entry] {
-        let trimmed = folderFilterText.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return folderState.entries }
-        return folderState.entries.filter { $0.displayName.localizedCaseInsensitiveContains(trimmed) }
+        guard let query = LibrarySearchQuery(folderFilterText) else { return folderState.entries }
+        return folderState.entries.filter { query.matches(normalized: $0.searchKey) }
     }
 
     private func folderRow(_ entry: DirectoryBrowser.Entry) -> some View {
@@ -1176,9 +1175,9 @@ private struct BookContentsSectionView: View {
 
     /// 絞り込みを適用した一覧。
     private var filteredEntries: [BookInternalBrowsing.Entry] {
-        let trimmed = filterText.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return state.entries }
-        return state.entries.filter { $0.displayName.localizedCaseInsensitiveContains(trimmed) }
+        // 本の中の 1 階層ぶんの行なので、打つたびに畳む。
+        guard let query = LibrarySearchQuery(filterText) else { return state.entries }
+        return state.entries.filter { query.matches(normalized: LibrarySearchQuery.normalized($0.displayName)) }
     }
 
     var body: some View {
@@ -1842,9 +1841,9 @@ private struct SidePanelHistorySectionView: View {
     @State private var filterText = ""
 
     private var filteredEntries: [RecentFilesStore.Entry] {
-        let trimmed = filterText.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return recentFiles.entries }
-        return recentFiles.entries.filter { $0.displayName.localizedCaseInsensitiveContains(trimmed) }
+        // 履歴は高々 200 件(AppPreferences.recentFilesLimitRange)なので、打つたびに畳む。
+        guard let query = LibrarySearchQuery(filterText) else { return recentFiles.entries }
+        return recentFiles.entries.filter { query.matches(normalized: LibrarySearchQuery.normalized($0.displayName)) }
     }
 
     var body: some View {

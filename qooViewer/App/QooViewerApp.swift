@@ -2183,16 +2183,8 @@ struct QooViewerApp: App {
             case .open(let request):
                 openInNewWindow(request, asTab: false, tabTarget: nil)
             case .refuse(let message):
-                if let target = focusedAppState ?? launchCoordinator.frontmostContentAppState() {
-                    target.postViewerNotice(message)
-                } else {
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = String(localized: "The book couldn’t be opened.", language: locale)
-                    alert.informativeText = message
-                    alert.addButton(withTitle: String(localized: "OK", language: locale))
-                    _ = await WindowSheet.run(alert)
-                }
+                let target = focusedAppState ?? launchCoordinator.frontmostContentAppState()
+                await OpenFailureNotice.show(message, locale: locale, toast: target.map { target in { target.postViewerNotice($0) } })
             }
         }
     }

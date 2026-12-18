@@ -257,7 +257,7 @@ final class FileBrowserActions {
                     request, to: destination, from: appState, launchCoordinator: launchCoordinator, openWindow: openWindow
                 )
             case .refuse(let message):
-                if let appState { appState.postViewerNotice(message) } else { UserFeedback.beep() }
+                await OpenFailureNotice.show(message, locale: locale, toast: appState.map { appState in { appState.postViewerNotice($0) } })
             }
         }
     }
@@ -479,27 +479,16 @@ final class FileBrowserActions {
 
     // MARK: - アクセス権・よく使う項目
 
-    /// いま見ようとしているフォルダの読み取りを許可してもらう(SidePanelBrowserState.requestFolderAccessと同じ形)。
+    /// いま見ようとしているフォルダの読み取りを許可してもらう(FolderAccessStore.requestAccess。許可が付いた・既に覆われていたら読み直す)。
     func requestAccessToCurrentFolder() {
-        guard let state, let folder = state.currentFolder else { return }
+        guard let state, let folder = state.currentFolder, let folderAccess else { return }
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = folder
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = String(
-            localized: "Grant access to this folder.",
-            language: locale
-        )
-        // 操作されたウインドウのシート(2026-09-27。WindowSheet)。
-        WindowSheet.beginChoosing(panel) { [self] urls in
-            guard let granted = urls?.first else { return }
-            Task {
-                await folderAccess?.add(url: granted)
-                state.reload()
-            }
+        Task {
+            guard await folderAccess.requestAccess(
+                toFolder: folder, message: String(localized: "Grant access to this folder.", language: locale),
+                locale: locale
+            ) else { return }
+            state.reload()
         }
     }
 

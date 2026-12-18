@@ -105,7 +105,7 @@ struct HomeInspectorBookView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .panelOutlinedContent()
             }
-            HomeInspectorTitle(name: name, subtitle: HomeInspectorFormat.subtitle(kind: facts?.kind, size: facts?.size))
+            HomeInspectorTitle(name: name, subtitle: HomeInspectorFormat.subtitle(kind: facts?.kind, size: facts?.size, locale: locale))
             HomeInspectorTagsSection(target: tagTarget, allowsEditing: allowsEditing, width: width)
             HomeInspectorMetadataSection(bookID: bookID, sourceURL: sourceURL, allowsEditing: allowsEditing, home: home)
                 .id(bookID)

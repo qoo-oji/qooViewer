@@ -99,19 +99,13 @@ enum CbzExportError: LocalizedError {
 ///   (WebP/HEIC/AVIF等)も行わない — 変換すると可逆でもファイルサイズが数倍に膨らむうえ、
 ///   Komga/Kavita/YACReaderはいずれもこれらの形式を扱えるため、変換は害のほうが大きい。
 /// - **既に圧縮されている画像形式は無圧縮(格納)でzipへ入れる。** JPEG/PNG等をdeflateしても
-///   数%も縮まらず、ページ数ぶんのCPU時間だけが積み上がるため(alreadyCompressedExtensions参照)。
+///   数%も縮まらず、ページ数ぶんのCPU時間だけが積み上がるため(ZipWriter.storedExtensions参照)。
 /// - **元ファイルにComicInfo.xmlがあれば引き継ぐ。** qooViewerが管理しない項目(出版社・
 ///   あらすじ・発行年・ジャンルなど)を、書き出しのたびに失わないようにする。
 ///
 /// nonisolated: BookLoader/EpubExporterと同じくメインスレッド外から呼ばれるため、
 /// Xcode 26既定のMainActor自動分離の対象外にしている。
 nonisolated enum CbzExporter {
-    /// zipへ入れる前に改めてdeflateしても、ほぼ縮まらない(既に圧縮済みの)画像形式。
-    /// これらは圧縮方式`.none`(格納)で入れる。
-    private static let alreadyCompressedExtensions: Set<String> = [
-        "jpg", "jpeg", "png", "gif", "webp", "heic", "avif", "jp2"
-    ]
-
     /// zipへ書き込む1エントリぶんの計画。ファイル名(=読み順)を先に全部確定させてから
     /// 書き込みループへ入るのは、EpubExporterがmanifestを先に組み立てるのと同じ理由:
     /// 途中で「このページは読めなかった」と分かってから引き返せる作りにしないと、
@@ -507,9 +501,9 @@ nonisolated enum CbzExporter {
     // MARK: - zip への書き込み
 
     /// 既に圧縮済みの画像形式は格納(無圧縮)、それ以外(BMP/TIFFなど)とComicInfo.xmlは
-    /// deflateする(型コメント参照)。
+    /// deflateする(型コメント参照。一覧は書庫の部品の `ZipWriter.storedExtensions`)。
     private static func shouldCompress(_ fileName: String) -> Bool {
-        !alreadyCompressedExtensions.contains((fileName as NSString).pathExtension.lowercased())
+        ZipWriter.compresses(fileName)
     }
 
     /// 1 エントリを FileSystem の上で書く(格納のチャンクと日時の扱いは ZipWriter.addEntry のコメント)。

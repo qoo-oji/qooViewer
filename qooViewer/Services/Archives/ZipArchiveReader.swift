@@ -150,7 +150,13 @@ nonisolated final class ZipArchiveReader: ArchiveReading {
     private static let maximumReadChunk = 4 * 1024 * 1024
 
     func data(at path: String) throws -> Data {
+        try data(at: path, limit: .max)
+    }
+
+    /// 伸長した量は足すたびに `limit` と比べる(ArchiveReading.data(at:limit:))。
+    func data(at path: String, limit: Int64) throws -> Data {
         guard let entry = entryByCorrectedPath[path] else { throw ArchiveReaderError.entryNotFound }
+        try checkDeclaredSize(at: path, limit: limit)
         var result = Data()
         // 読みの単位はエントリの圧縮後の大きさ(16KB〜4MB)。ZIPFoundation の既定(16KB)だと 1 ページ 1MB で 60 回ほどの
         // read() になり、1 回ごとに往復するボリューム(ネットワーク越し)では往復の数だけ待った(2026-09-24)。Apple の fread は
@@ -167,6 +173,7 @@ nonisolated final class ZipArchiveReader: ArchiveReading {
         let declaredSize = Int(clamping: entry.uncompressedSize)
         var isFirstChunk = true
         _ = try archive.extract(entry, bufferSize: bufferSize, skipCRC32: true) { chunk in
+            guard Int64(result.count) + Int64(chunk.count) <= limit else { throw ArchiveReaderError.entryTooLarge }
             if isFirstChunk {
                 isFirstChunk = false
                 if adoptsWholeChunk, chunk.count >= declaredSize {

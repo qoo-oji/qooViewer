@@ -148,7 +148,7 @@ nonisolated enum AutoRenameScanner {
 
     /// - Parameters:
     ///   - recursive: 配下へ降りるか(`plan.shouldDescend` が通すフォルダだけ)。false なら `folder` の直下だけ。
-    ///   - inUsePaths: ビューアで開いている本のパス。それ自身か、それを中に持つ項目の名前は変えない。
+    ///   - inUsePaths: ビューアで開いている本のパス。それ自身・それを中に持つ項目・その中の項目の名前は変えない(`FileItems.overlaps`)。
     ///   - isProtected: macOS が要るフォルダか(`FileItems.isProtectedLocation`)。当たる項目の名前は変えない(テストが差し替える ――
     ///     本物の判定は実際のホームのパスなので、一時フォルダでは当たらない)。
     static func examine(
@@ -269,8 +269,10 @@ nonisolated enum AutoRenameScanner {
                 // 名前の変更は FBA-11 から断っていたが、自動の改名は素通りだった ―― よく使う項目そのものも対象にできるので、ホームを
                 // 対象にすると規則がホームの標準のフォルダの名前を変えた)。見送りとしては残さない(規則の誤りではなく、毎回同じ)。
                 if isProtected(path) { continue }
-                let key = PlaceKey.Candidate(path: path)
-                if inUseKeys.contains(where: { $0.isAtOrUnder(key) }) {
+                // 開いている本そのもの・それを中に持つ項目・開いている本の中の項目(フォルダの本のページ)は変えない。規則は
+                // 「元の名前に戻す」・ファイルブラウザと同じ `FileItems.overlaps`(2026-12-18。以前ここだけ「中に持つ」向きしか見ず、
+                // 開いているフォルダの本のページの名前を変えた)。
+                if FileItems.overlaps(PlaceKey.Candidate(path: path), anyOf: inUseKeys) {
                     result.foldersWithItemsInUse.insert(folder)
                     continue
                 }

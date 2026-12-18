@@ -608,19 +608,13 @@ private struct AutoRenameTargetRow: View {
     }
 
     private func grantAccess() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = target.url
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = String(localized: "To rename items in this folder automatically, please select and grant access to it.", language: locale)
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            Task {
-                await folderAccess.add(url: url)
-                service.refreshAvailability()
-            }
+        Task {
+            guard await folderAccess.requestAccess(
+                toFolder: target.url,
+                message: String(localized: "To rename items in this folder automatically, please select and grant access to it.", language: locale),
+                locale: locale
+            ) else { return }
+            service.refreshAvailability()
         }
     }
 }

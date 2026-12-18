@@ -17,7 +17,8 @@ struct DirectoryBrowserSortTests {
     ) -> DirectoryBrowser.Entry {
         DirectoryBrowser.Entry(
             url: URL(fileURLWithPath: "\(parent)/\(name)"), isDirectory: isDirectory,
-            displayName: name, fileSize: isDirectory ? nil : size, typeDescription: kind,
+            displayName: name, searchKey: LibrarySearchQuery.normalized(name),
+            fileSize: isDirectory ? nil : size, typeDescription: kind,
             creationDate: created, modificationDate: modified,
             containsImageFile: false, containsSubdirectory: false
         )

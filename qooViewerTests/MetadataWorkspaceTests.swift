@@ -517,7 +517,7 @@ extension MetadataWorkspaceTests {
         ])
 
         // アプリでの順(BookRecordRelocator.apply): ストアとメタデータ生成を付け替えてから、知らせが届く。
-        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], locators: [:], directoryBookIDs: []))
+        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], locators: [:]))
         generator.relocate(using: change)
         workspace.followRelocation(BookRelocationNotice(change: change))
         await workspace.settle()
@@ -546,7 +546,7 @@ extension MetadataWorkspaceTests {
         let change = FileSystemChange(relocations: [
             .init(from: URL(fileURLWithPath: first), to: URL(fileURLWithPath: moved)),
         ])
-        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], locators: [:], directoryBookIDs: []))
+        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], locators: [:]))
         generator.relocate(using: change)
         workspace.followRelocation(BookRelocationNotice(change: change))
 

@@ -31,14 +31,14 @@ struct CollectionStageSevenTimingTests {
             for index in 0..<10 {
                 let new = "/s7-moved/\(index).cbz"
                 let book = MangaBook(id: new, title: "\(index)", sourceURL: URL(filePath: new), pages: [])
-                store.reconcileBookIDIfMoved(book: book, candidates: ["/s7-books/\(index).cbz"], isDirectory: false)
+                store.reconcileBookIDIfMoved(book: book, candidates: ["/s7-books/\(index).cbz"])
             }
         }
         #expect(store.items(forBookID: "/s7-moved/0.cbz").first?.title == "0")
 
         var moves: [String: String] = [:]
         for index in 100..<200 { moves["/s7-books/\(index).cbz"] = "/s7-renamed/\(index).cbz" }
-        let plan = BookRelocationPlan(bookIDs: moves, locators: [:], directoryBookIDs: [])
+        let plan = BookRelocationPlan(bookIDs: moves, locators: [:])
         let relocate = clock.measure { store.applyBookRelocation(plan) }
         #expect(store.items(forBookID: "/s7-renamed/150.cbz").first?.title == "150")
 

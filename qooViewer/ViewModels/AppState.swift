@@ -1612,12 +1612,11 @@ final class AppState: ObservableObject {
                 }
                 loaded.sourceFacts = facts
                 let book = loaded
-                let probedLocation: (identifier: FileNodeIdentifier?, isDirectory: Bool)? =
-                    recordsBook ? (facts.fileNodeIdentifier, facts.isDirectory) : nil
+                let probedIdentifier = recordsBook ? facts.fileNodeIdentifier : nil
                 guard !Task.isCancelled, let self else { return }
                 // 同じファイルノードを指す記録の鍵(窓口 C)。下の反映の中で 4 つのストアへ同じ値を渡す(以前は各ストアが自分の行の
                 // 識別子の写しと比べていた)。
-                let movedCandidates: [String] = if let identifier = probedLocation?.identifier, let itemRecords = self.metadataStore?.records {
+                let movedCandidates: [String] = if let identifier = probedIdentifier, let itemRecords = self.metadataStore?.records {
                     await itemRecords.keys(sharing: identifier)
                 } else {
                     []
@@ -1663,7 +1662,7 @@ final class AppState: ObservableObject {
                     // 行の無いストアごとと補完とで最大 7 回、ボリュームへ問い合わせていた ―― 未接続・遅いボリュームでは秒単位で
                     // 止まりうる)。記録の残らない本では使わないので求めない。
                     // 上(反映の前)でメインの外で求めた値(2026-09-27)。ここではボリュームへ問い合わせない。
-                    let identifier = skipsPersistence ? nil : probedLocation?.identifier
+                    let identifier = skipsPersistence ? nil : probedIdentifier
                     // **ゴミ箱の中の本では、付け替え・ページの鍵の修理・識別子の補完をしない**(2026-10-04 の監査 O-11)。ブックマークも iノードも
                     // ゴミ箱へ送った本に付いていくので、Finder・ドロップ・編集ウインドウからゴミ箱の中の本を開くと、5 つのストアと読書位置が
                     // ゴミ箱の中のパスへ移っていた ―― 元へ戻しても次に開くまで付いてこず、ゴミ箱を空にすると取り残された。外での移動の追従
@@ -1680,20 +1679,16 @@ final class AppState: ObservableObject {
                         // ONへ戻したときの存在確認がブックマークで追う」としたが、存在確認が埋めるのは場所の辞書だけで`bookID`は直さない。
                         // 上の3つだけを付け替えると、コレクションの行だけが古いパスに残り、その行から`bookID`で引くもの(表紙の指定・
                         // メタデータ)が、ONへ戻してその本をもう一度開くまで外れたままになった。4つは必ず揃えて付け替える(2026-10-24 にお気に入りを削除するまでは5つ)。
-                        movedFrom.append(self.collectionStore?.reconcileBookIDIfMoved(
-                            book: book, candidates: movedCandidates, isDirectory: probedLocation?.isDirectory == true
-                        ))
+                        movedFrom.append(self.collectionStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
                         // 上の 4 つのどれかが元のパスを見つけたら、その元のパスで**4 つと読書位置をまとめて**付け替える(2026-09-22)。
                         // 識別子で探せるのは識別子を持つ行だけで、読書位置は識別子を持たず、メタデータの編集ウインドウ・スマートライブラリ
                         // が作った行も持たないことがある ―― 1 つずつだと、そういう行が古いパスに取り残された(読書位置が無いと 1 ページ目
                         // から始まり、直したメタデータが付いてこなかった。2026-09-22 の利用者の報告と監査)。付け替えの決まり(移った先に
                         // 行があるストアは付け替えない、メタデータの読みだけの行は置き換える)は BookRecordRelocator と同じ。
                         if let oldBookID = movedFrom.compactMap({ $0 }).first {
-                            // フォルダの本は棚のキャプションの決め方が違う(BookRelocationPlan.derivedTitle)。種別は上でメインの外で
-                            // 求めてある(2026-09-27)。
-                            let isDirectory = probedLocation?.isDirectory == true
-                            let plan = BookRelocationPlan(bookIDs: [oldBookID: book.id], locators: [:],
-                                                          directoryBookIDs: isDirectory ? [book.id] : [])
+                            let plan = BookRelocationPlan(bookIDs: [oldBookID: book.id], locators: [:])
+                            // 知らせの URL の向き。上でメインの外で求めた本の事実(2026-09-27)。
+                            let isDirectory = book.sourceFacts?.isDirectory == true
                             // 4 つのストア・読書位置・記録(窓口 C)をまとめて(アプリの中の移動と同じ手順。記録は次の保存に任せる ―― 以前から)。
                             BookRecordRelocator.relocate(
                                 plan, bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore,
@@ -2472,30 +2467,9 @@ final class AppState: ObservableObject {
     ///
     /// パネルはこのウインドウのシート(2026-09-27。WindowSheet)なので async。
     private func ensureAccess(toFolder folderURL: URL, message: String) async -> Bool {
-        if let folderAccess, folderAccess.isPathCovered(folderURL) { return true }
-        // 起動直後は、許可したフォルダのブックマークがまだ裏で解決中のことがある(2026-09-27、表示の切り替えの監査の 11。
-        // FolderAccessStore.reloadInBackground)。そのフォルダを覆いうる解決だけを待ってから訊き直す ―― 待たないと、許可して
-        // あるのに「許可してください」のパネルが出る。応答しない共有の許可で戻らないことがあるので、待つのは期限まで。
-        if let folderAccess {
-            _ = try? await FileSystem.withDeadline(Self.sequenceProbeLimit) { @MainActor in
-                await folderAccess.waitForPendingResolutions(covering: folderURL)
-            }
-            if folderAccess.isPathCovered(folderURL) { return true }
-        }
-
-        let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = folderURL
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = message
-        guard let grantedURL = await WindowSheet.chooseURLs(panel, for: hostWindow)?.first else { return false }
-        _ = await folderAccess?.add(url: grantedURL)
-        // ユーザーが親フォルダなど別の場所を選んだ場合でも、目的のフォルダが配下に入っていれば
-        // 列挙できる。入っていなければこの後の読み込みが素直にエラーになる。
-        return folderAccess?.isPathCovered(folderURL) ?? false
+        await folderAccess?.requestAccess(
+            toFolder: folderURL, message: message, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent, window: hostWindow
+        ) ?? false
     }
 
     /// 「同じフォルダのファイルを開く」が常に空になってしまう場合の対処。

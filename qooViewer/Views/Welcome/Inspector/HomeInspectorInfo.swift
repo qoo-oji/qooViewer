@@ -146,10 +146,6 @@ enum HomeInspectorFormat {
         return formatter.string(from: date)
     }
 
-    static func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-
     /// 場所(入っているフォルダのパス)。ホームフォルダの中は `~` で縮める(実際のホーム。サンドボックスのコンテナではない)。
     static func location(of url: URL) -> String {
         abbreviated(url.deletingLastPathComponent().path)
@@ -164,8 +160,8 @@ enum HomeInspectorFormat {
     }
 
     /// 名前の下の 1 行(種類・サイズ)。
-    static func subtitle(kind: String?, size: Int64?) -> String {
-        [kind, size.map(Self.size)].compactMap { $0 }.joined(separator: " – ")
+    static func subtitle(kind: String?, size: Int64?, locale: Locale) -> String {
+        [kind, size.map { $0.byteCountText(locale: locale) }].compactMap { $0 }.joined(separator: " – ")
     }
 }
 
@@ -225,12 +221,12 @@ struct HomeInspectorFileInfoSection: View {
     }
 
     private var sizeText: String? {
-        if let size = facts.size { return HomeInspectorFormat.size(size) }
+        if let size = facts.size { return size.byteCountText(locale: locale) }
         guard facts.isFolder else { return nil }
         switch folderSize {
         case .measuring?: return String(localized: "Calculating…", language: locale)
         case .measured(let bytes, let isPartial)?:
-            let text = HomeInspectorFormat.size(bytes)
+            let text = bytes.byteCountText(locale: locale)
             return isPartial ? String(format: String(localized: "More than %@", language: locale), text) : text
         case .unavailable?, nil: return "--"
         }

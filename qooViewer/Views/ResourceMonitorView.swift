@@ -447,11 +447,11 @@ private struct GraphsSection: View, Equatable {
     }
 
     private func memoryText(_ bytes: Int) -> String {
-        Int64(bytes).formatted(.byteCount(style: .memory).locale(locale))
+        Int64(bytes).byteCountText(locale: locale, style: .memory)
     }
 
     private func fileSizeText(_ bytes: Int) -> String {
-        Int64(bytes).formatted(.byteCount(style: .file).locale(locale))
+        Int64(bytes).byteCountText(locale: locale)
     }
 
     private func rateText(_ bytesPerSecond: Double) -> String {
@@ -533,7 +533,7 @@ private struct MemorySection: View, Equatable {
     }
 
     private func memoryText(_ bytes: Int) -> String {
-        Int64(bytes).formatted(.byteCount(style: .memory).locale(locale))
+        Int64(bytes).byteCountText(locale: locale, style: .memory)
     }
 }
 
@@ -555,7 +555,7 @@ private struct UnattributedMemoryRow: View, Equatable {
     }
 
     private func memoryText(_ bytes: Int) -> String {
-        Int64(bytes).formatted(.byteCount(style: .memory).locale(locale))
+        Int64(bytes).byteCountText(locale: locale, style: .memory)
     }
 }
 
@@ -759,7 +759,7 @@ private struct ThisBookBlock: View {
     }
 
     private func memoryText(_ bytes: Int) -> String {
-        Int64(bytes).formatted(.byteCount(style: .memory).locale(locale))
+        Int64(bytes).byteCountText(locale: locale, style: .memory)
     }
 }
 
@@ -794,7 +794,7 @@ private struct OwnerBlock: View {
     private static let alwaysShownKinds: Set<MemoryUsageKind> = [.pageImages, .thumbnails, .gridThumbnails]
 
     private func memoryText(_ bytes: Int) -> String {
-        Int64(bytes).formatted(.byteCount(style: .memory).locale(locale))
+        Int64(bytes).byteCountText(locale: locale, style: .memory)
     }
 }
 
@@ -838,7 +838,7 @@ private struct MemoryItemRow: View {
     }
 
     private func memoryText(_ bytes: Int) -> String {
-        Int64(bytes).formatted(.byteCount(style: .memory).locale(locale))
+        Int64(bytes).byteCountText(locale: locale, style: .memory)
     }
 }
 
@@ -914,7 +914,7 @@ private struct UsageBarRow: View {
     }
 
     private func memoryText(_ bytes: Int) -> String {
-        Int64(bytes).formatted(.byteCount(style: .memory).locale(locale))
+        Int64(bytes).byteCountText(locale: locale, style: .memory)
     }
 }
 
@@ -1298,7 +1298,7 @@ private struct StorageSection: View, Equatable {
     }
 
     private func fileSizeText(_ bytes: Int) -> String {
-        Int64(bytes).formatted(.byteCount(style: .file).locale(locale))
+        Int64(bytes).byteCountText(locale: locale)
     }
 
     private func optionalSizeText(_ bytes: Int?) -> String {

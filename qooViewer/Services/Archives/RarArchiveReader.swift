@@ -127,10 +127,30 @@ nonisolated final class RarArchiveReader: ArchiveReading {
     /// ページの寸法を調べるだけの `dataPrefix` もここへ来ていたので、そういう rar は本を開いただけで落ちた。
     /// コールバック版で受け、確保は上限までにする。申告と大きさが違えば失敗にするのはフォークと同じ(「不明」なら比べない)。
     func data(at path: String) throws -> Data {
+        try data(at: path, limit: .max)
+    }
+
+    /// 伸長した量は足すたびに `limit` と比べ、超えたら伸長を打ち切る(ArchiveReading.data(at:limit:))。
+    func data(at path: String, limit: Int64) throws -> Data {
         let entry = try extractableEntry(at: path)
+        try checkDeclaredSize(at: path, limit: limit)
         var result = Data()
         result.reserveCapacity(Int(min(entry.uncompressedSize, Self.reserveCapByteCount)))
-        try checkingReads { try archive.extract(entry) { chunk, _ in result.append(chunk) } }
+        var exceeded = false
+        do {
+            try checkingReads { try archive.extract(entry) { chunk, progress in
+                guard !exceeded else { return }
+                guard Int64(result.count) + Int64(chunk.count) <= limit else {
+                    exceeded = true
+                    progress.cancel()
+                    return
+                }
+                result.append(chunk)
+            } }
+        } catch where exceeded {
+            throw ArchiveReaderError.entryTooLarge
+        }
+        if exceeded { throw ArchiveReaderError.entryTooLarge }
         guard entry.uncompressedSize == Self.unknownUncompressedSize || UInt64(result.count) == entry.uncompressedSize else {
             throw UnrarError.unknown
         }

@@ -86,22 +86,15 @@ struct AccessPermissionsSettingsView: View {
 
     private func addFolder() {
         let locale = preferences.effectiveLocale
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = false
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = String(
-            localized: "Select a folder to grant qooViewer access to (e.g. your home folder, an external volume, or a drive's root folder).",
-            language: locale
-        )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            // ここでstartAccessingSecurityScopedResource()を呼ぶ必要は無い(対になるstopが無く、
-            // 呼ぶたびにカーネルリソースを漏らしていた)。アクセスの開閉はFolderAccessStoreが
-            // 一手に管理する(FolderAccessStore.accessedURLsByPathのコメント参照)。
-            Task { await folderAccess.add(url: url) }
+        Task {
+            _ = await folderAccess.requestAccess(
+                toFolder: nil,
+                message: String(
+                    localized: "Select a folder to grant qooViewer access to (e.g. your home folder, an external volume, or a drive's root folder).",
+                    language: locale
+                ),
+                locale: locale
+            )
         }
     }
 }

@@ -370,19 +370,8 @@ final class RecentFilesStore: ObservableObject {
             case .success(let url):
                 body(url)
             case .failure(let failure):
-                let message = failure.message(name: entry.displayName, locale: locale)
-                if let report {
-                    // トーストでは名前を「」で括る(文はアラートと共通で “…”。docs/09 の括りの決まり ―― 2026-10-24 の実機確認で
-                    // トーストに “履歴C” と出ていた)。
-                    report(message.quotedForToast(locale: locale))
-                } else {
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = String(localized: "The book couldn’t be opened.", language: locale)
-                    alert.informativeText = message
-                    alert.addButton(withTitle: String(localized: "OK", language: locale))
-                    _ = await WindowSheet.run(alert)
-                }
+                // トーストでは名前を「」で括る(文はアラートと共通で “…”。2026-10-24 の実機確認でトーストに “履歴C” と出ていた)。
+                await OpenFailureNotice.show(failure.message(name: entry.displayName, locale: locale), locale: locale, toast: report)
             }
         }
     }

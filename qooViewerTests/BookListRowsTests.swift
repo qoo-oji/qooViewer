@@ -167,7 +167,7 @@ struct BookListRowsTests {
         // 開いたときに見つけた移動(`AppState.open` が通る `BookRecordRelocator.relocate`)では 3 つの表は動かない(付け替えは `apply` だけ)。
         let reopened = harness.temporary.file("reopened.cbz").path
         BookRecordRelocator.relocate(
-            BookRelocationPlan(bookIDs: [outside.path: reopened], locators: [:], directoryBookIDs: []),
+            BookRelocationPlan(bookIDs: [outside.path: reopened], locators: [:]),
             bookmarkStore: nil, layoutStore: nil, metadataStore: nil, collectionStore: nil, records: records)
         #expect(bookIDs(RecentBookRow.self, in: records) == [outside.path])
         #expect(bookIDs(CoverRedoRow.self, in: records) == [outside.path])

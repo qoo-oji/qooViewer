@@ -334,6 +334,7 @@ private struct HomeInspectorPlainItemView: View {
     let currentFolder: URL?
     let width: CGFloat
     let allowsEditing: Bool
+    @Environment(\.locale) private var locale
 
     var body: some View {
         let facts = HomeInspectorFileFacts(entry: entry)
@@ -343,7 +344,7 @@ private struct HomeInspectorPlainItemView: View {
                 savesToDisk: allowsEditing
             )
             HomeInspectorTitle(
-                name: entry.displayName, subtitle: HomeInspectorFormat.subtitle(kind: facts.kind, size: facts.size)
+                name: entry.displayName, subtitle: HomeInspectorFormat.subtitle(kind: facts.kind, size: facts.size, locale: locale)
             )
             // ボリュームそのものにタグは付かない(Finder の情報を見るにも無い)。
             if !effective.isVolume {

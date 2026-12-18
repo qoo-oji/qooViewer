@@ -272,11 +272,6 @@ struct FileBrowserListView: NSViewRepresentable {
         /// 取り込んだ「クイックルックを出して」(`FileBrowserState.quickLookRequest`)。作った時点のものは済んだことにする(`makeNSView`)。
         var appliedQuickLookRequest: FileBrowserState.QuickLookRequest?
         private lazy var dateFormatter: DateFormatter = makeDateFormatter()
-        private let sizeFormatter: ByteCountFormatter = {
-            let formatter = ByteCountFormatter()
-            formatter.countStyle = .file
-            return formatter
-        }()
 
         /// 作り直した一覧が前の位置へ戻るとき、残っているスクロールの依頼を済んだことにする(makeNSView のコメント)。
         func markScrollRequestApplied(_ request: FileBrowserState.ScrollRequest?) {
@@ -345,7 +340,6 @@ struct FileBrowserListView: NSViewRepresentable {
             if view.locale != locale {
                 locale = view.locale
                 dateFormatter = makeDateFormatter()
-                sizeFormatter.formattingContext = .standalone
                 for column in Column.allCases {
                     table.tableColumn(withIdentifier: column.identifier)?.title =
                         String(localized: column.title, language: locale)
@@ -689,7 +683,7 @@ struct FileBrowserListView: NSViewRepresentable {
                 cell.configure(text: entry.creationDate.map(dateFormatter.string(from:)) ?? "--",
                                color: .secondaryLabelColor, outlineWidth: outlineWidth)
             case .size:
-                cell.configure(text: entry.fileSize.map(sizeFormatter.string(fromByteCount:)) ?? "--",
+                cell.configure(text: entry.fileSize.map { $0.byteCountText(locale: locale) } ?? "--",
                                color: .secondaryLabelColor, outlineWidth: outlineWidth)
                 cell.label.alignment = .right
             case .kind:

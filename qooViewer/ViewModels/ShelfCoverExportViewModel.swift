@@ -18,6 +18,8 @@ final class ShelfCoverExportViewModel: ObservableObject {
         let fileName: String
         /// 保管庫の中の実体。
         let source: DocumentRef
+        /// 検索欄の照合用に畳んだファイル名と bookID(LibrarySearchQuery.matchesAny。行を組むときに 1 度だけ)。
+        let searchFields: [String]
     }
 
     @Published private(set) var rows: [Row] = []
@@ -56,7 +58,10 @@ final class ShelfCoverExportViewModel: ObservableObject {
     func reload(keepingSelection: Bool = false) {
         let previousIDs = Set(rows.map(\.bookID))
         rows = layoutStore.shelfCoverArchiveEntries().map {
-            Row(bookID: $0.bookID, fileName: $0.fileName, source: $0.source)
+            Row(
+                bookID: $0.bookID, fileName: $0.fileName, source: $0.source,
+                searchFields: [LibrarySearchQuery.normalized($0.fileName), LibrarySearchQuery.normalized($0.bookID)]
+            )
         }
         let currentIDs = Set(rows.map(\.bookID))
         if keepingSelection {
@@ -84,12 +89,8 @@ final class ShelfCoverExportViewModel: ObservableObject {
     }
 
     var shownRows: [Row] {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return rows }
-        return rows.filter {
-            $0.fileName.localizedCaseInsensitiveContains(query)
-                || $0.bookID.localizedCaseInsensitiveContains(query)
-        }
+        guard let query = LibrarySearchQuery(searchText) else { return rows }
+        return rows.filter { query.matchesAny(normalized: $0.searchFields) }
     }
 
     var isEveryShownRowSelected: Bool {

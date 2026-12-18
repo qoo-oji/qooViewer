@@ -255,8 +255,8 @@ final class CollectionStore: ObservableObject {
     }
 
     /// 本の付け替え(移動・名前の変更)で本の行の鍵を書き換える。
-    private func rekeyItems(_ moves: [String: String], directoryBookIDs: Set<String>) {
-        rows.rekeyBooks(moves, in: [CollectionItemRow.self], directoryBookIDs: directoryBookIDs)
+    private func rekeyItems(_ moves: [String: String]) {
+        rows.rekeyBooks(moves, in: [CollectionItemRow.self])
         didWriteMembership()
     }
 
@@ -396,7 +396,7 @@ final class CollectionStore: ObservableObject {
     ///
     /// 「名前」は登録した時点のファイル名(CollectionItem.title)、「タイトル」は書誌の
     /// タイトル(BookTitleResolver)で、この2つは別物。前者はDBの列を読むだけだが、後者は
-    /// 未登録の本ではファイル名からの推測が走る(sortedByTitle参照)。
+    /// 未登録の本ではファイル名からの推測が走る(ItemSortOption.sortedItems の bookTitle)。
     func items(in collection: CollectionRow, sort: ItemSortOption) -> [CollectionItemRow] {
         sorted(itemsOf(collection.id), sort: sort)
     }
@@ -714,28 +714,11 @@ final class CollectionStore: ObservableObject {
 
     // MARK: - 並び順
 
+    /// コレクションには書誌のタイトルもファイルの日付も無い(棚に付けた名前がすべて)。「タイトル」・作成日・変更日はメニューにも出さない
+    /// (ItemSortOptionの型コメント)ので、名前として並ぶ(`ItemSortOption.sortedItems`)。
     private func sorted(_ collections: [CollectionRow], sort: ItemSortOption) -> [CollectionRow] {
-        switch sort {
-        case .nameAscending:
-            return collections.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case .nameDescending:
-            return collections.sorted { $0.name.localizedStandardCompare($1.name) == .orderedDescending }
-        // コレクションには書誌のタイトルが無い(棚に付けた名前がすべて)。「タイトル」は本を
-        // 並べるときだけの基準なのでメニューにも出さない(ItemSortOptionの型コメント)が、
-        // 保存してある値が何かの拍子にこちらへ回ってきても並びが崩れないよう、名前として扱う。
-        // 作成日・変更日もコレクションには無い(ファイルシステム上の日付を持つのは本だけ)。
-        case .titleAscending, .dateCreatedAscending, .dateModifiedAscending:
-            return collections.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case .titleDescending, .dateCreatedDescending, .dateModifiedDescending:
-            return collections.sorted { $0.name.localizedStandardCompare($1.name) == .orderedDescending }
-        case .dateAddedAscending:
-            return collections.sorted { $0.createdAt < $1.createdAt }
-        case .dateAddedDescending:
-            return collections.sorted { $0.createdAt > $1.createdAt }
-        case .dateUpdatedAscending:
-            return collections.sorted { $0.updatedAt < $1.updatedAt }
-        case .dateUpdatedDescending:
-            return collections.sorted { $0.updatedAt > $1.updatedAt }
+        sort.sortedItems(collections) {
+            ItemSortKeys(name: $0.name, added: $0.createdAt, updated: $0.updatedAt, id: $0.id.uuidString)
         }
     }
 
@@ -763,73 +746,17 @@ final class CollectionStore: ObservableObject {
         return head + middle + tail
     }
 
+    /// 本を並べる。比べる値は 1 冊 1 回だけ取り出す(2026-10-06 の応答性の点検 R4-4。`ItemSortOption.sortedItems`)。
+    /// - 本には「更新日時」に相当する情報が無いため、追加日時と同じものとして扱う(items(in:sort:)のコメント参照)。
+    /// - タイトルは書誌のタイトル(BookTitleResolver。ユーザー要望 2026-09-10)、作成日・変更日は本のファイル/フォルダの日付
+    ///   (ユーザー要望 2026-09-13。分からない本は末尾へ)。
     private func sorted(_ items: [CollectionItemRow], sort: ItemSortOption) -> [CollectionItemRow] {
-        switch sort {
-        // 比べる値は 1 冊 1 回だけ取り出す(2026-10-06 の応答性の点検 R4-4 ―― 当時は SwiftData の行の属性を読むたびに重かった。
-        // 行の値になった今も形は変えない)。比べ方・入力の順は以前と同じなので並びも同じ。
-        case .nameAscending:
-            return items.map { (item: $0, name: $0.title) }
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.item)
-        case .nameDescending:
-            return items.map { (item: $0, name: $0.title) }
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedDescending }.map(\.item)
-        case .titleAscending, .titleDescending:
-            return sortedByTitle(items, ascending: sort.isAscending)
-        case .dateCreatedAscending, .dateCreatedDescending:
-            return sortedByFileDate(items, ascending: sort.isAscending, date: \.created)
-        case .dateModifiedAscending, .dateModifiedDescending:
-            return sortedByFileDate(items, ascending: sort.isAscending, date: \.modified)
-        // 本には「更新日時」に相当する情報が無いため、追加日時と同じものとして扱う
-        // (items(in:sort:)のコメント参照)。
-        case .dateAddedAscending, .dateUpdatedAscending:
-            return items.map { (item: $0, date: $0.addedAt) }.sorted { $0.date < $1.date }.map(\.item)
-        case .dateAddedDescending, .dateUpdatedDescending:
-            return items.map { (item: $0, date: $0.addedAt) }.sorted { $0.date > $1.date }.map(\.item)
-        }
-    }
-
-    /// 本のファイル/フォルダの作成日・変更日で並べる(ユーザー要望 2026-09-13)。
-    ///
-    /// **日付の分からない本は、昇順・降順のどちらでも末尾へ**まとめる(実体が見つからない本・
-    /// まだ読めていない本)。先頭に来ると、並べ替えた直後に淡く描かれた本が並んで目的の本が
-    /// 押し出される。日付が同じ本(と日付の分からない本どうし)は名前で決める ―― `sorted(by:)`は
-    /// 安定ではないので、描き直すたびに順番が入れ替わらないよう最後まで決め手を用意する
-    /// (sortedByTitleと同じ)。
-    private func sortedByFileDate(
-        _ items: [CollectionItemRow], ascending: Bool, date: KeyPath<BookFileDates, Date?>
-    ) -> [CollectionItemRow] {
-        let keyed = items.map { (item: $0, date: fileDatesByItemID[$0.id]?[keyPath: date], name: $0.title) }
-        return keyed.sorted { lhs, rhs in
-            switch (lhs.date, rhs.date) {
-            case let (left?, right?) where left != right:
-                return ascending ? left < right : left > right
-            case (.some, nil):
-                return true
-            case (nil, .some):
-                return false
-            default:
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
-        }.map(\.item)
-    }
-
-    /// 書誌のタイトル(BookTitleResolver)で本を並べる(ユーザー要望 2026-09-10)。
-    ///
-    /// **タイトルは1冊ずつ求めてから並べる**(比較のたびに引き直さない)。キャッシュが効いて
-    /// いても辞書引き × 比較回数ぶんになるうえ、キャッシュが空の1回目は推測が走る
-    /// (BookTitleResolverの型コメント参照)。
-    ///
-    /// タイトルが同じ本(同じ作品の別ファイル・タイトルを空にして登録した本)はファイル名で
-    /// 決める。`sorted(by:)`は安定ではないので、決め手を最後まで用意しておかないと、
-    /// 同じ並びを描き直すたびに順番が入れ替わりうる。
-    private func sortedByTitle(_ items: [CollectionItemRow], ascending: Bool) -> [CollectionItemRow] {
-        let wanted: ComparisonResult = ascending ? .orderedAscending : .orderedDescending
-        let keyed = items.map { (item: $0, title: titleResolver.title(forBookID: $0.bookID), name: $0.title) }
-        return keyed.sorted { lhs, rhs in
-            let order = lhs.title.localizedStandardCompare(rhs.title)
-            guard order == .orderedSame else { return order == wanted }
-            return lhs.name.localizedStandardCompare(rhs.name) == wanted
-        }.map(\.item)
+        sort.sortedItems(
+            items,
+            keys: { ItemSortKeys(name: $0.title, added: $0.addedAt, updated: $0.addedAt, id: $0.id.uuidString) },
+            bookTitle: { self.titleResolver.title(forBookID: $0.bookID) },
+            fileDates: { self.fileDatesByItemID[$0.id] }
+        )
     }
 
     // MARK: - ライブラリ
@@ -1102,7 +1029,7 @@ final class CollectionStore: ObservableObject {
         if !isDirectory, isStackNestReferenceFile(url.lastPathComponent) { return nil }
         // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ入れない ―― 以前どおり)。
         guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url, access: access), let bookmarkData = anchors.bookmarkData else { return nil }
-        let title = itemTitle(for: url, isDirectory: isDirectory)
+        let title = BookFileName.displayName(forBookID: url.path)
         return PendingItem(
             url: url, bookmarkData: bookmarkData, title: title,
             identifier: anchors.fileNodeIdentifier,
@@ -1160,17 +1087,6 @@ final class CollectionStore: ObservableObject {
     /// シークレットフォルダの本を入れなかったことの知らせ(入り口が結果の文に添える)。
     nonisolated static func secretBooksNotAddedMessage(count: Int, locale: Locale) -> String {
         String(format: String(localized: "%lld books in secret folders were not added.", language: locale), count)
-    }
-
-    /// CollectionItem.titleの作り方。BookLoaderがMangaBook.titleを決めるのと同じ流儀
-    /// (フォルダはそのまま、ファイルは拡張子を落とす)。
-    ///
-    /// 登録時(makePendingItem)とリネーム追従時(reconcileBookIDIfMoved)で同じ文字列になる
-    /// 必要があるため、規則はここ1箇所に置く。追従側は`MangaBook.title`をそのまま使う
-    /// ―― .fileSystemの本(フォルダ/書庫/PDF/EPUB)についてはBookLoaderの全経路がこの規則で
-    /// titleを決めており、ファイルへの問い合わせを足さずに同じ値が得られる。
-    nonisolated static func itemTitle(for url: URL, isDirectory: Bool) -> String {
-        isDirectory ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
     }
 
     /// コレクションへ本をまとめて追加する。**同じコレクションに同じ本は入らない**
@@ -1585,13 +1501,13 @@ final class CollectionStore: ObservableObject {
     /// 1冊開いただけで棚全体の順番が入れ替わるのは操作と結果が噛み合わない。
     /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState がこの元のパスで、4 つのストア・読書位置・記録をまとめて付け替える(`BookRecordRelocator.relocate`)。
     @discardableResult
-    func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String], isDirectory: Bool) -> String? {
+    func reconcileBookIDIfMoved(book: MangaBook, candidates oldBookIDs: [String]) -> String? {
         guard items(forBookID: book.id).isEmpty else { return nil }
         let sources = Set(oldBookIDs.filter { $0 != book.id && !items(forBookID: $0).isEmpty })
         guard let oldBookID = sources.sorted().first else { return nil }
         // 候補の全部を今のパスへ(本ごとに何行も持つ表なので、窓口は同じ行き先へ全部を動かす)。題の決まりは行の型(`relocateTitle`。
         // 段 7 ―― 以前はここで書き換え、新しい題は開いた本の題 `book.title` だった。記録を残す本の題は BookLoader がファイル名から作るので同じ値)。
-        rekeyItems(Dictionary(uniqueKeysWithValues: sources.map { ($0, book.id) }), directoryBookIDs: isDirectory ? [book.id] : [])
+        rekeyItems(Dictionary(uniqueKeysWithValues: sources.map { ($0, book.id) }))
         notifyChanged(bookID: book.id)
         return oldBookID
     }
@@ -1609,7 +1525,7 @@ final class CollectionStore: ObservableObject {
         // 名前の順で先のほうだけ ―― 窓口は本ごとに何行も持つ表なら全部を動かすので、ここで絞ってから渡す。閉じた後は `allItems` が空なので動かさない)。
         let moves = plan.moves(present: knownBookIDs)
         guard !moves.isEmpty else { return 0 }
-        rekeyItems(moves, directoryBookIDs: plan.directoryBookIDs)
+        rekeyItems(moves)
         notifyChanged()
         return moves.count
     }

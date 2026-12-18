@@ -88,11 +88,10 @@ final class ShelfCoverImportViewModel: ObservableObject {
 
     /// 検索で絞り込んだ後の行。
     var shownRows: [Row] {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return rows }
+        // 行は取り込む zip の中の絵の数(上限つき)なので、打つたびに畳む。
+        guard let query = LibrarySearchQuery(searchText) else { return rows }
         return rows.filter { row in
-            row.entryName.localizedCaseInsensitiveContains(query)
-                || (row.selectedBookID?.localizedCaseInsensitiveContains(query) ?? false)
+            query.matchesAny(normalized: ([row.entryName] + (row.selectedBookID.map { [$0] } ?? [])).map(LibrarySearchQuery.normalized))
         }
     }
 

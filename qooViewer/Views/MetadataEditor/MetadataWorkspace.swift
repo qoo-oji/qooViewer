@@ -64,8 +64,10 @@ nonisolated struct MetadataBookRow: Identifiable, Hashable, Sendable {
         }
         seriesKey = proposal.metadata.series.isEmpty
             ? "\u{10FFFF}" + proposal.metadata.title : proposal.metadata.series + "\u{1}" + volumeKey
-        searchText = ([proposal.name] + QMBookMetadata.Field.allCases.flatMap { proposal.metadata.values($0) })
-            .joined(separator: "\u{1}")
+        // 検索欄の照合用に 1 度だけ畳む(LibrarySearchQuery。欄の区切りは語が当たらない文字)。
+        searchText = LibrarySearchQuery.normalized(
+            ([proposal.name] + QMBookMetadata.Field.allCases.flatMap { proposal.metadata.values($0) }).joined(separator: "\u{1}")
+        )
         tallFields = Self.tallFields(of: proposal.metadata)
         var hasher = Hasher()
         hasher.combine(proposal.metadata)
@@ -107,7 +109,7 @@ nonisolated struct MetadataBookRow: Identifiable, Hashable, Sendable {
         contentID = hasher.finalize()
     }
 
-    func matches(_ query: String) -> Bool { searchText.localizedCaseInsensitiveContains(query) }
+    func matches(_ query: LibrarySearchQuery) -> Bool { query.matches(normalized: searchText) }
 
     nonisolated private static func tallFields(of metadata: QMBookMetadata) -> [QMBookMetadata.Field: Int] {
         var tall: [QMBookMetadata.Field: Int] = [:]
@@ -1333,14 +1335,14 @@ final class MetadataWorkspace {
 
     private func applyFilters() {
         pendingSearch?.cancel()
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        let plain = genreFilter == nil && authorFilter == nil && stateFilter == .all && query.isEmpty
+        let query = LibrarySearchQuery(searchText)
+        let plain = genreFilter == nil && authorFilter == nil && stateFilter == .all && query == nil
         visiblePositions = plain ? sortedPositions : sortedPositions.filter { position in
             let book = books[position]
             guard matchesGenre(book) else { return false }
             if let a = authorFilter, !Self.matches(book.metadata.authors, a) { return false }
             guard stateFilter.contains(book) else { return false }
-            return query.isEmpty || book.matches(query)
+            return query.map(book.matches) ?? true
         }
         // 選択を見えている行へ絞る(Finder と同じ。2026-10-04、監査 MD-4)。以前は選択を残したまま `selectedBooks` だけを見えている
         // 行にしていたので、帯は隠れた本も数えて「10 冊選択」と出し、ツールバーのロック・再生成は見えている 3 冊にだけ効き、

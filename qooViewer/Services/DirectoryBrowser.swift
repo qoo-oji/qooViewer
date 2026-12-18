@@ -23,6 +23,9 @@ nonisolated enum DirectoryBrowser {
         let isDirectory: Bool
         /// 一覧に表示する名前(DirectoryBrowser.displayName(for:)と同じ考え方)。
         let displayName: String
+        /// 絞り込みの照合用に畳んだ名前(LibrarySearchQuery。一覧を読むときに 1 度だけ畳む ―― 数千件のフォルダで 1 文字ごとに
+        /// 全件を畳まないように)。
+        let searchKey: String
         /// ファイルサイズ(バイト)。フォルダは常にnil ― Finderと同じく中身の再帰計算は
         /// 行わない(数千ファイル規模のフォルダを開くたびに走らせるには重すぎ、ネットワーク
         /// ボリュームやアクセス権の無い場所では失敗もする)。読み取れなかったファイルもnil。
@@ -68,8 +71,8 @@ nonisolated enum DirectoryBrowser {
     /// (データフォークのみ)へ落とす。Finderの「サイズ」表示に近いのは前者。
     /// 種類(.localizedTypeDescription)だけはここに含めない ― 1件ごとにLaunchServicesへ
     /// 問い合わせる比較的重い値である一方、この一覧では拡張子ごとに同じ答えになるため、
-    /// typeDescription(for:isDirectory:cache:access:)側で拡張子単位にキャッシュして取得する。
-    private static let entryFields: ItemFields = [.kind, .package, .localizedName, .totalSize, .fileSize, .dates]
+    /// FileBrowserListing.typeDescription(ファイルブラウザと同じ口)で拡張子単位にキャッシュして取得する。
+    private static let entryFields: ItemFields = [.kind, .package, .alias, .localizedName, .totalSize, .fileSize, .dates]
 
     /// FolderAccessStore.Entry.displayNameと同じ考え方(ボリュームのルートフォルダは
     /// lastPathComponentが"/"や空文字になってしまうため、可能ならFinderと同じ
@@ -157,32 +160,16 @@ nonisolated enum DirectoryBrowser {
             url: url,
             isDirectory: isDirectory,
             displayName: displayName,
+            searchKey: LibrarySearchQuery.normalized(displayName),
             fileSize: fileSize,
-            typeDescription: typeDescription(for: url, isDirectory: isDirectory, cache: &kindCache, access: access),
+            typeDescription: FileBrowserListing.typeDescription(
+                for: url, isDirectory: isDirectory, isPackage: false, isLink: values?.isAlias ?? false, cache: &kindCache, access: access
+            ),
             creationDate: values?.created,
             modificationDate: values?.modified,
             containsImageFile: directContents.hasImageFile,
             containsSubdirectory: directContents.hasSubdirectory
         )
-    }
-
-    /// Finderの「種類」に相当する説明を、拡張子ごとに1回だけ問い合わせて使い回す。
-    /// 1つの一覧に出てくる拡張子は数種類しかない(フォルダ/zip/cbz/rar/cbr/7z/cb7/pdf/epub)
-    /// のに対し、.localizedTypeDescriptionはファイル1件ごとにLaunchServicesへの問い合わせに
-    /// なるため、数千件のフォルダではキャッシュの有無が体感差になる。
-    ///
-    /// フォルダも拡張子を見てキャッシュを分けている。`.app`のようなパッケージは
-    /// contentsOfDirectoryからはフォルダとして返ってくるが、種類は「アプリケーション」など
-    /// 素のフォルダとは別物になるため、まとめてしまうと誤った種類で並べることになる。
-    private static func typeDescription(
-        for url: URL, isDirectory: Bool, cache: inout [String: String], access: borrowing FileAccess
-    ) -> String? {
-        let cacheKey = (isDirectory ? "d:" : "f:") + url.pathExtension.lowercased()
-        if let cached = cache[cacheKey] { return cached }
-        guard let description = (try? access.info(url, followingLinks: false, [.typeDescription]).get())?.typeDescription
-        else { return nil }
-        cache[cacheKey] = description
-        return description
     }
 
     /// フォルダ・ファイルの一覧を、並べ替え設定に従って並べ替える。nonisolated enum

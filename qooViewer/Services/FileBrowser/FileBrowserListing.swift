@@ -287,15 +287,17 @@ nonisolated enum FileBrowserListing {
         return candidate
     }
 
-    /// Finderの「種類」。拡張子ごとに1回だけ LaunchServices へ問い合わせる
-    /// (DirectoryBrowser.typeDescriptionと同じ考え方。パッケージは素のフォルダと分ける)。
+    /// Finderの「種類」。拡張子ごとに1回だけ LaunchServices へ問い合わせる(1 つの一覧に出る拡張子は数種類しかないのに、
+    /// 問い合わせはファイル 1 件ごとになるので、数千件のフォルダでは控えの有無が体感差になる)。パッケージ(`.app` など。一覧からは
+    /// フォルダとして返るが種類は別物)は素のフォルダと分ける。サイドパネルのフォルダ一覧(DirectoryBrowser)もこれを使う
+    /// (2026-12-18 にまとめた。サイドパネルの写しはリンクの鍵を分けておらず、下の isLink の直しが届いていなかった)。
     ///
     /// **文字列はOSの言語で返る**(環境設定の表示言語には従わない)。LaunchServicesの説明文を
     /// アプリの言語で引く手段が無いため。Finderの「種類」列と同じ文字列になる、というほうを取った。
     /// - Parameter isLink: 記号リンク・エイリアス(`isAliasFileKey`)。種類は「エイリアス」で、拡張子には依らない ―― 鍵を分けないと、
     ///   同じ拡張子の実体とリンクが混じったとき先に出た方の種類が両方に付いた(記号リンク「a.cbz」の後の「book.cbz」が「エイリアス」。
     ///   レビュー 2026-09-29)。
-    private static func typeDescription(
+    static func typeDescription(
         for url: URL, isDirectory: Bool, isPackage: Bool, isLink: Bool = false,
         cache: inout [String: String], access: borrowing FileAccess
     ) -> String? {

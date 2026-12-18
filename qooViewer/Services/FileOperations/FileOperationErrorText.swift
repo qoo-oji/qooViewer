@@ -19,10 +19,9 @@ extension FileOperationError: LocalizedError {
             return String(format: String(localized: "The operation couldn’t be completed for “%1$@”. %2$@", language: locale),
                           item.lastPathComponent, reason)
         case let .insufficientFreeSpace(required, available, destination):
-            let formatter = ByteCountFormatter()
             return String(
                 format: String(localized: "There isn’t enough free space on “%1$@”. %2$@ is needed, but only %3$@ is available.", language: locale),
-                destination.lastPathComponent, formatter.string(fromByteCount: required), formatter.string(fromByteCount: available)
+                destination.lastPathComponent, required.byteCountText(locale: locale), available.byteCountText(locale: locale)
             )
         case let .destinationInsideSource(source, _):
             // Finder の文(それ自身へペーストしようとしたときのアラート。2026-10-24 に揃えた)。

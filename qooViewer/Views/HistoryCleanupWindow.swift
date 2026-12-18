@@ -62,11 +62,10 @@ struct HistoryCleanupWindow: View {
     /// 「最近開いたファイル」メニューやサイドパネルの履歴モードと同じ並びで探せるほうが、
     /// 消したい項目に行き着きやすい。
     private var shownEntries: [RecentFilesStore.Entry] {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return recentFiles.entries }
+        // 履歴は高々 200 件(AppPreferences.recentFilesLimitRange)なので、打つたびに畳む。
+        guard let query = LibrarySearchQuery(searchText) else { return recentFiles.entries }
         return recentFiles.entries.filter {
-            $0.displayName.localizedCaseInsensitiveContains(query)
-                || $0.path.localizedCaseInsensitiveContains(query)
+            query.matchesAny(normalized: [LibrarySearchQuery.normalized($0.displayName), LibrarySearchQuery.normalized($0.path)])
         }
     }
 

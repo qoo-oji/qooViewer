@@ -1994,13 +1994,7 @@ struct SmartLibraryContent: View {
     }
 
     private func showInFinder(_ books: [SmartBook]) {
-        withResolvedURLs(for: books) { urls in
-            if urls.count == 1, let url = urls.first {
-                FinderReveal.reveal(url)
-            } else {
-                NSWorkspace.shared.activateFileViewerSelecting(urls)
-            }
-        }
+        withResolvedURLs(for: books) { FinderReveal.reveal($0) }
     }
 
     private func showInFileBrowser(_ book: SmartBook) {

@@ -630,34 +630,18 @@ final class SidePanelBrowserState: ObservableObject {
         entries = DirectoryBrowser.sortedEntries(entries, sort: sort)
     }
 
-    /// AppState.grantAccessToCurrentFolder()と同じ形のNSOpenPanel。対象が「現在の本の親」
-    /// 固定のあちらと異なり、こちらはパネルで今見ようとしている任意の場所が対象のため、
-    /// 共通化はせず別実装にしている。
+    /// 今見ようとしている場所の読み取りを許可してもらう(パネルは FolderAccessStore.requestAccess。許可が付いた・既に覆われていたら読み直す)。
     func requestFolderAccess() {
         guard let directory = currentDirectory else { return }
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = directory
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = String(
-            localized: "Grant access to this folder.",
-            language: locale
-        )
-        // 操作されたウインドウ(キー)のシート(2026-09-27。WindowSheet)。
-        WindowSheet.beginChoosing(panel) { [weak self] urls in
-            guard let grantedURL = urls?.first else { return }
-            // アクセスの開閉はFolderAccessStoreが一手に管理する(以前はここでも
-            // startAccessingSecurityScopedResource()を呼んでいたが、対になるstopが無く
-            // 漏れていた。FolderAccessStore.accessedURLsByPathのコメント参照)。
-            // 許可の追加はメインの外でブックマークを作るので、済んでから読み直す。
-            Task { [weak self] in
-                await self?.folderAccess?.add(url: grantedURL)
-                self?.reload()
-            }
+        Task { [weak self] in
+            guard let folderAccess = self?.folderAccess,
+                  await folderAccess.requestAccess(
+                      toFolder: directory, message: String(localized: "Grant access to this folder.", language: locale),
+                      locale: locale
+                  )
+            else { return }
+            self?.reload()
         }
     }
 

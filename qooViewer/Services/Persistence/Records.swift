@@ -235,11 +235,11 @@ final class Records {
     /// していたこと ―― 解析した本はすべて行を持つので、新しい名前の読みだけの行が先にできていると、直した値とロックが古い名前に残った)。
     ///
     /// 行の題がファイル名から作った題なら、新しいファイル名の題にするのも行の型(`RecordRow.relocateTitle`。コレクションの本 ―― 段 7。
-    /// 以前は CollectionStore が自分で書き換えていた)。`directoryBookIDs` は新しい `bookID` のうちフォルダの本(題の作り方が違う)。
+    /// 以前は CollectionStore が自分で書き換えていた)。
     /// - Returns: 実際に動かした組(古い → 新しい)。付け替えの知らせ・数を決める所が使う。
     @discardableResult
     func rekeyBooks(
-        _ moves: [String: String], in kinds: [any RecordRow.Type], directoryBookIDs: Set<String> = []
+        _ moves: [String: String], in kinds: [any RecordRow.Type]
     ) -> [String: String] {
         guard !moves.isEmpty else { return [:] }
         // 行のある本は、組に出てくる本の中だけを見る(組を決める所はそれしか問わない。表の全部の本の集合を作らない ―― 段 7。開いたときの
@@ -270,10 +270,10 @@ final class Records {
         let mergesSources = kinds.allSatisfy { $0.holdsManyRowsPerBook }
         let actual = mergesSources
             ? Self.mergingMoves(moves, present: present)
-            : BookRelocationPlan(bookIDs: moves, locators: [:], directoryBookIDs: []).moves(present: present)
+            : BookRelocationPlan(bookIDs: moves, locators: [:]).moves(present: present)
         var changed = !yielded.isEmpty
         for kind in kinds where !actual.isEmpty {
-            changed = rekey(actual, in: kind, directoryBookIDs: directoryBookIDs) || changed
+            changed = rekey(actual, in: kind) || changed
         }
         if changed { saveAtEndOfTurn() }
         return actual
@@ -410,7 +410,7 @@ final class Records {
     }
 
     /// 決まった組(`rekeyBooks` が付け替えの後の姿で決めたもの)で、この表の行を付け替える。
-    private func rekey<R: RecordRow>(_ actual: [String: String], in type: R.Type, directoryBookIDs: Set<String>) -> Bool {
+    private func rekey<R: RecordRow>(_ actual: [String: String], in type: R.Type) -> Bool {
         let table = table(type)
         var changed = false
         // 動かす本の行だけ(本の索引から。表の全行を回らない ―― 段 7)。書き換えで索引が変わるので、先に id を写す。
@@ -419,7 +419,7 @@ final class Records {
             guard let old = table.rows[id] as? R, let newBookID = actual[old.bookID] else { continue }
             var new = old
             new.relocatePageKeys { PageKeyRelocation.relocated($0, fromBookID: old.bookID, toBookID: newBookID) }
-            new.relocateTitle(fromBookID: old.bookID, toBookID: newBookID, isDirectory: directoryBookIDs.contains(newBookID))
+            new.relocateTitle(fromBookID: old.bookID, toBookID: newBookID)
             new.bookID = newBookID
             table.replace(id: id, old: old, new: new)
             executor.update(type, id: id, old: old, new: new)

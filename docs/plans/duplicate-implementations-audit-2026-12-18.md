@@ -1,0 +1,87 @@
+# 同じ機能のばらばらな実装の洗い出し(2026-12-18)
+
+依頼: 共通部品になっていないソースコード全体から、同じ機能を 2 か所以上に実装している箇所を洗い出して一覧にする。
+直すこと・直し方はこの文書の範囲外(一覧だけ)。
+
+## 調べ方と範囲
+
+| 項目 | 内容 |
+|---|---|
+| 対象 | `qooViewer/` の Swift 466 ファイル・約 16 万行(App・Models・Services・ViewModels・Views) |
+| 対象外 | テスト(`qooViewerTests/`)・スクリプト・`.xcstrings`。共通部品(`Services/FileSystem`・`Identity`・`Persistence`・`FileItems`・`Archives`)の**中だけ**で閉じた重複(§4 に部品どうしの重複だけ別に書いた) |
+| 手段 1 | 字句の写しの検出(コメントを除いた連続 6 行の一致、識別子を伏せた連続 8・10 行の一致)。道具は scratchpad の `clones.py` |
+| 手段 2 | 同じ名前の関数・違う名前の関数で中身が 6 割以上同じものの検出(`samefunc.py`) |
+| 手段 3 | コメントの手がかり(「〜と同じ処理/判定/規則/作り」「〜を写した」「必ず揃えること」「片方だけ」) 487 行を全部読んだ |
+| 手段 4 | 機能の種類ごとの検索(画像の縮小・PDF の描画・XML の書き出し・キャッシュ・名前の衝突回避・並べ替え・検索・書式・Finder で表示・許可のパネル・ドロップ・トースト・type-select・空き容量・存在の判定・書庫の大きさの上限 など) |
+| 確かめ方 | 表に載せたものはすべて両方のコードを読んで確かめた。「食い違い」の欄は読んで分かった事実だけで、実機では確かめていない |
+| 残り | 手段 1・2 は字句が似ていないと拾えない。手段 4 で種類を挙げなかった機能の、書き方の違う重複は残っている可能性がある(これで全部、とは言えない) |
+
+## 1. 既に食い違っているもの(一方だけ直っている・規則が違う)
+
+| # | 機能 | 実装の場所 | 食い違い(コードから読める事実) |
+|---|---|---|---|
+| A1 | XML の文字のエスケープ | `Services/ComicInfoXML.swift:136` `escape`、`Services/EpubExporter.swift:589` `xmlEscape`、`Services/PDFXMPMetadata.swift:159` `escape` | 前 2 つは XML で許されない制御文字を落とす(`isAllowedInXML`、2 つとも同じ写し)。PDF の XMP だけは 5 文字の置き換えだけで、制御文字が残る |
+| A2 | フォルダ一覧の「種類」 | `Services/DirectoryBrowser.swift:177`(サイドパネル)、`Services/FileBrowser/FileBrowserListing.swift:298`(ファイルブラウザ) | ファイルブラウザは記号リンク・パッケージ・フォルダで控えの鍵を分ける(2026-09-29 のレビューの修正: リンク「a.cbz」の後の「book.cbz」に「エイリアス」が付いた)。サイドパネルは拡張子だけで控えるので、同じ並びで同じことが起きうる |
+| A3 | 「本として開けない」知らせのトースト | `ViewModels/RecentFilesStore.swift:377`、`App/QooViewerApp.swift:2185`、`Views/FileBrowser/FileBrowserActions.swift:259` | 履歴は「“…”」の文をトーストへ出す前に「」へ直す(`quotedForToast`、docs/09 の括りの決まり)。新規ウインドウで開く・ファイルブラウザの 2 か所は `ExternalOpenPreparation.prepareForNewWindow` の「“%@” can’t be opened as a book.」をそのままトーストに出す |
+| A4 | 並べ替え(`ItemSortOption`)の適用 | `ViewModels/CollectionStore.swift:717`・`:768`、`ViewModels/BookmarkStore.swift:282`・`:469`、`Views/BookmarkListView.swift:446` | `sorted` は安定でないので決め手を最後まで用意する、という直しがコレクションの本の「タイトル」「作成日/変更日」にだけある。名前・追加日時・更新日時と、ブックマークの 3 か所には無い(同じ名前・同じ日時の項目は描き直すたびに入れ替わりうる) |
+| A5 | 一覧の検索欄の照合 | 規則 1: `Services/LibrarySearchQuery.swift:19`(ホームの 3 画面・ファイルブラウザ・スマートライブラリ)。規則 2: `localizedCaseInsensitiveContains` ―― `Views/SidePanelView.swift:805`・`:1181`・`:1847`、`Views/BookmarkListView.swift:443`、`Views/HistoryCleanupWindow.swift:68`、`ViewModels/LibraryCleanupViewModel.swift:228`、`ViewModels/ShelfCoverExportViewModel.swift:90`、`ViewModels/ShelfCoverImportViewModel.swift:94`、`Views/MetadataEditor/MetadataWorkspace.swift:110` | 規則 1 は空白で区切った語の AND・全角半角を区別しない・NFC へ揃える。規則 2 は打った文字列全体の部分一致で、全角半角を区別する。同じフォルダの一覧でも、ファイルブラウザとサイドパネルで当たる名前が違う |
+| A6 | フォルダの許可を頼むパネル | `ViewModels/AppState.swift:2474` `ensureAccess`、`ViewModels/SidePanelBrowserState.swift:636`、`Views/AccessPermissionsSettingsView.swift:87`、`Views/Welcome/CollectionAutoFolderRow.swift:238`、`Views/AutoRename/AutoRenameSettingsWindow.swift:610`、`Views/FileBrowser/FileBrowserActions.swift:483` | パネルの組み立て(フォルダだけ・1 つ・「Grant Access」)は 6 か所の写し。選ばれたフォルダが頼んだフォルダを覆うかを確かめるのは AppState だけで、ほかの 5 か所は選ばれたものを足して終わる |
+| A7 | 自動リネームの「開いている本」の判定 | `Services/AutoRename/AutoRenameScanning.swift:273`(走査)、`Services/AutoRename/AutoRenameService.swift:365`(元の名前に戻す)、`ViewModels/FileBrowserOperations.swift:155` `openBookConflict` | 戻す側とファイルブラウザは `FileItems.overlaps`(本そのもの・祖先・中身)。走査だけは「項目が開いている本を中に持つ」向きしか見ず、開いているフォルダの本の中の項目は飛ばさない |
+| A8 | 書庫の中の PDF を開くときの大きさの上限 | `Services/BookLoader.swift:675` `pdfDocument(atEntry:in:)`、`Services/PageLoader.swift:773` `rawPDFFileData`(PDF の書き出しが `Services/PDFExporter.swift:221` で使う) | BookLoader は申告の大きさと、読んだ後の実際の大きさの両方を上限と比べる。PageLoader は申告の大きさだけ |
+| A9 | 書庫のエントリを上限つきで読む | `Services/FileBrowserThumbnails/BookThumbnailer.swift:211` `boundedEntryData`、`Services/ShelfCoverArchive.swift:235` `boundedData`(この 2 つは同じ写し)、`Services/PageLoader.swift:1306`・`:2280` | 前 2 つは伸長しながら数えて打ち切る(2026-09-14 の監査 7: 申告を小さく偽った伸長爆弾)。PageLoader は申告の大きさだけを見て `data(at:)` で全部読む(コメントは「reader 側が事前確保を抑えている」) |
+| A10 | 本の表示名をパスから作る | 規則 1(書庫・PDF・EPUB の拡張子だけを外す。2026-09-22 の監査の直し): `Models/BookFileName.swift:17`、`Services/QooMeta/MetadataRulesStore.swift:247`。規則 2(フォルダはそのまま・ファイルは拡張子を外す): `Services/BookLoader.swift`(192・322・528・752・787・868)、`ViewModels/CollectionStore.swift:1173` `itemTitle`、`Services/BookRelocation.swift:102` `derivedTitle`。規則なし: `Views/Export/OpenBookExportSheet.swift:232` | 開いている本の書き出しのシートは、フォルダの本でも `deletingPathExtension` するので「作品名 vol.3」が「作品名 vol」と出る(実際に書くファイル名は規則 1 の `BookExportViewModel.Row.displayName`)。規則 1 と 2 は本のファイルでは同じ答えで、同じことを 2 通りに書いている |
+| A11 | Finder で表示 | `Services/FinderReveal.swift:36`(フォルダは中を開く・ファイルは選ぶ)、`Views/Welcome/SmartLibrary/SmartLibraryPane.swift:2001`、`Views/MetadataEditor/MetadataEditorView.swift:1186`、`Views/FileBrowser/FileBrowserActions.swift:267` | スマートライブラリは 1 冊なら FinderReveal、2 冊以上なら親で選ぶ。メタデータの編集とファイルブラウザは常に親で選ぶ。同じ「Finder で表示」でもフォルダの本の見せ方が画面と冊数で違う |
+| A12 | バイト数の書式 | OS の言語: `ByteCountFormatter` ―― `Views/Welcome/Inspector/HomeInspectorInfo.swift:150`、`Views/PageInfoPanelView.swift:40`、`Views/FileBrowser/FileBrowserListView.swift:275`、`Views/FileBrowser/FileBrowserOperationViews.swift:530`、`Services/FileOperations/FileOperationErrorText.swift:22`、`Services/Archives/ArchiveExtractor.swift:274`。表示言語: `.byteCount(...).locale(locale)` ―― `Views/CacheSettingsView.swift:239`、`Views/ResourceMonitorView.swift:450` ほか | 表示言語の設定と OS の言語が違うと、画面によって数の書き方が変わる |
+| A13 | 無圧縮で zip へ入れる拡張子 | `Services/CbzExporter.swift:111` `alreadyCompressedExtensions`、`Services/Archives/ZipCompressor.swift:127` `storedExtensions` | 一覧が違う(CBZ は heif・jxl が無く jp2 がある。書庫の部品は逆)。CBZ も書庫の部品(`ZipWriter`)で書いている |
+| A14 | 画像を縮小して復号 | 部品: `Services/ImageDecoder.swift:49`。部品の外: `Services/CollectionCoverStore.swift:93`、`Services/CollectionTileImageStore.swift:277` | 部品は元の画素数の上限(`maxSourcePixelCount`)を先に確かめ、`ShouldCache: false` を付ける。外の 2 つはどちらも無く、向きの反映も片方(タイル)は指定しない。読むのはアプリが書いた 768px の絵なので、実害は小さい |
+
+## 2. 同じコードの写し(今は同じ答え)
+
+| # | 機能 | 実装の場所 | 備考 |
+|---|---|---|---|
+| B1 | 書き出しの前半(除外の鍵・実効順・元の位置の索引・`PageLoader` の作成・ページ無しのエラー) | `Services/CbzExporter.swift:141`、`Services/EpubExporter.swift:184`、`Services/PDFExporter.swift:104`。エラーの型 `CbzExporter.swift:63`・`EpubExporter.swift:61`・`PDFExporter.swift:63` | 題・著者・2 人目以降の著者・ジャンルの空白落としと NFC も 3 か所(`EpubExporter.swift:261`・`:385`、`PDFExporter.swift:125`〜`:138`、`CbzExporter.swift:455`〜`:475`)で、書き方だけ違う |
+| B2 | 書き出すページのファイル名(元の名前・衝突回避) | `Services/CbzExporter.swift:400`・`:419`、`Services/EpubExporter.swift:421`・`:437`(同じ写し)、`Services/ShelfCoverArchive.swift:114`(「 (2)」の形) | |
+| B3 | ページの拡張子・拡張子から形式 | `Services/ImageExporter.swift:118`、`Services/PageLoader.swift:884`(同じ写し)、`Services/CbzExporter.swift:393`。形式の名前: `Services/EpubExporter.swift:479` `imageMediaType`、`Services/PageLoader.swift:1548` `imageFormatDescription`、`Services/ImageExporter.swift:113` `contentType` | |
+| B4 | メモリの LRU キャッシュ(バイト数・件数・メモリ圧迫で半分) | `Services/PagePixelCache.swift:35`、`Services/CollectionTileImageCache.swift:25` | `touch`・`remove`・`evictToFit`・`trim`・`removeAll`・`memoryUsage` が同じ写し |
+| B5 | ディスクキャッシュ(置き場の作成・書いた量で刈り込む・合計・全削除・SHA256 の名前) | `Services/ThumbnailDiskCache.swift`(91・173・271・325・353)、`Services/FileBrowserThumbnails/FileBrowserThumbnailDiskCache.swift`(48・160・183・202)、`Services/BookPageListCache.swift`(209〜226・232・400・424)。名前の SHA256 は `Services/CollectionTileImageStore.swift:125` も | 刈り込みの間隔は ThumbnailDiskCache の `trimThreshold` を 2 つが使い、ページ一覧のキャッシュは自前の「上限の 1/10」。孤児の掃除 `Services/CollectionCoverStore.swift:179`・`Services/CollectionTileImageStore.swift:435` |
+| B6 | パスで覚えたフォルダの設定を移動・改名へ付け替える | `ViewModels/FavoriteLocationStore.swift:140`、`ViewModels/SmartLibraryStore.swift:196`、`ViewModels/SecretFolderStore.swift:150` | 3 つとも「FavoriteLocationStore.relocate と同じ規則」の写し。機能ごとにパスを持って付け替えている(CLAUDE.md「No feature manages file or folder paths on its own」に当たる形)。アプリの外の移動は別に `FolderSettingBookmarks` |
+| B7 | サムネイルのホバーのプレビュー(遅延・ポップオーバー・中身) | `Views/ThumbnailGridView.swift:746`〜`:891`、`Views/SidePanelView.swift:2626`〜`:2752`、`Views/BookmarkListView.swift:2738`〜`:2954`、`Views/Export/ExportWindowContent.swift:1203`〜`:1263` | |
+| B8 | トースト(出す・文の長さで消す・重ねて出す) | `Views/ViewerView.swift:4408`、`ViewModels/FileBrowserState.swift:915`、`Views/Welcome/SmartLibrary/SmartLibraryPane.swift:1942`、`Views/MetadataEditor/MetadataEditorView.swift:904`、`Views/Welcome/WelcomeView.swift:200`、`Views/SidePanelView.swift:1298` | 出す場所の重ね方(`OverlayToast` を下に置く overlay)も画面ごとの写し |
+| B9 | type-select(打った文字で選ぶ) | `Views/Welcome/HomeGridInteraction.swift:116` `HomeTypeSelect`、`ViewModels/FileBrowserState.swift:1180`、`ViewModels/SmartLibraryViewState.swift:499` | 3 つとも同じ規則の写し |
+| B10 | 右クリックの相手(選んだもの全部か、その 1 つか) | `Views/Welcome/CollectionGridView.swift:540`・`:443`、`Views/Welcome/CollectionDetailView.swift:915`・`:1045`、`ViewModels/SmartLibraryViewState.swift:554`・`Views/Welcome/SmartLibrary/SmartLibraryPane.swift:1581` | |
+| B11 | ホームのグリッドのクリック・キー・移動先メニュー・名前の変更シート | `Views/Welcome/CollectionGridView.swift`(139・375〜448・561)、`Views/Welcome/CollectionDetailView.swift`(973〜1050)、`Views/Welcome/CollectionSidebar.swift`(142・708) | |
+| B12 | ファイルブラウザのアイコン表示とリスト表示の取りまとめ役 | `Views/FileBrowser/FileBrowserIconView.swift`(100〜120・317〜370・426・474〜493・802〜822・1144)、`Views/FileBrowser/FileBrowserListView.swift`(129〜141・282〜344・406・445〜509・1076) | スクロール位置の戻し・焦点・クイックルック・選択の同期・メニューの可否が「リスト表示と同じ」の写し |
+| B13 | フォルダを見て回る画面が 2 つ | 一覧: `Services/DirectoryBrowser.swift`(サイドパネル)と `Services/FileBrowser/FileBrowserListing.swift`(`makeEntry` 132/178、ボリュームの一覧 259/217、表示名 78 ―― 表示名は `ViewModels/FolderAccessStore.swift:40` にも)。並べ替えメニュー: `Views/SidePanelView.swift:2849`、`Views/FileBrowser/FileBrowserPane.swift:435`。戻る・進む: `ViewModels/SidePanelBrowserState.swift`、`ViewModels/FileBrowserState.swift` | A2 はここから出た食い違い。比べ方(`FolderBrowserSort`)だけは共有済み |
+| B14 | 祖先をたどって在るフォルダを探す | `Services/FileBrowser/FileBrowserListing.swift:276`、`Services/FileItems/FileOperationPreflight.swift:289` | |
+| B15 | 本を開くパネル | `ViewModels/AppState.swift:1187`、`App/QooViewerApp.swift:2156` | |
+| B16 | 本のウインドウを作って開く(同じ本の窓を前へ出す・シークレットへ回す) | `App/QooViewerApp.swift:2364` `openInNewWindow`、`Services/BookWindowOpener.swift:38` `open` | |
+| B17 | 「画像を回転」の項目 | `App/QooViewerApp.swift:2644`(メニューバー)、`Views/ViewerView.swift:2663`(右クリック) | コメントで「並びと文言を揃えること」と手で揃えている |
+| B18 | 見開きの起点の固定(`anchorPinStates`) | `ViewModels/ViewerViewModel.swift:4042`、`ViewModels/BookLayoutEditorViewModel.swift:751` | |
+| B19 | ページの縦横比の見本取り | `Views/ProgressBarView.swift:143`、`Views/ThumbnailGridView.swift:102` | |
+| B20 | シークレットウインドウの説明 | `Views/Welcome/ClassicWelcomeView.swift:75`、`Views/Welcome/CollectionGridView.swift:597` | |
+| B21 | 表の右クリックメニューの項目(閉包の箱・列の表示切り替え) | `Views/MetadataEditor/MetadataBookTable.swift:978`〜`:1008`、`Views/Welcome/SmartLibrary/SmartLibraryListView.swift:643`〜`:671` | |
+| B22 | ドロップ・ペーストボードからファイルの URL を取り出す | `Views/BookFileDropTarget.swift:80`(コメントに「ドロップから URL を取り出すのはここだけ」)、`Views/FileBrowser/FileBrowserDragAndDrop.swift:333`。ペーストボード: `ViewModels/FileBrowserOperations.swift:1009`、`Views/FileBrowser/FileBrowserDragAndDrop.swift:214` | |
+| B23 | PDF のページを描く | `Services/FileBrowserThumbnails/BookThumbnailer.swift:228`、`Services/PageLoader.swift:2354` | 2026-11-23 まで片方だけ `/Rotate` を見ていた(今は 2 つとも `PDFPageGeometry`) |
+| B24 | 画像を PNG にする | `Services/ImageDecoder.swift:321`、`Services/PDFImageExtractor.swift:576` | |
+| B25 | 保存データの削除ウインドウの形(列幅の自動調整・見えている行を全部選ぶ) | `Views/HistoryCleanupWindow.swift:236`、`Views/LibraryCleanupWindow.swift:310`。`ViewModels/LibraryCleanupViewModel.swift:211`、`ViewModels/ShelfCoverExportViewModel.swift:100` | |
+| B26 | 表紙の画像ファイルを選ぶ | `Views/Welcome/BookCoverEditAreas.swift:116`・`:354`、`Views/Export/ExportWindowContent.swift:997` | |
+| B27 | 左ペインの幅のつまみ | `Views/Welcome/SmartLibrary/SmartLibraryPane.swift:77`、`Views/FileBrowser/FileBrowserPane.swift:361` | |
+| B28 | 枠に収める大きさ | `Views/Welcome/SmartLibrary/SmartLibraryPane.swift:2520`、`Services/CoverImageResolver.swift:420` | |
+| B29 | 履歴の 1 行 | `Views/SidePanelView.swift:1942`、`Views/Welcome/RecentBooksPopover.swift:88` | |
+| B30 | ホームのホイール・ピンチの見張りの取り付け | `Views/Welcome/HomeWheelScroll.swift:214`、`Views/Welcome/WelcomeGridPinch.swift:54`、`App/HomeMenuCommands.swift:780` | |
+| B31 | 日時の書式 | `Views/FileBrowser/FileBrowserListView.swift:618`、`Views/Welcome/SmartLibrary/SmartLibraryListView.swift:314`、`Views/Welcome/Inspector/HomeInspectorInfo.swift:140` | 相対表記の有無・長さが違う(わざとかは書かれていない) |
+| B32 | ページの居場所の 1 行(フォルダ/名前) | `Models/PageRef.swift:176` `PageLocation.fullPath`、`ViewModels/BookLayoutEditorViewModel.swift:39` | |
+| B33 | 同じファイルの中の写し | `Views/BookmarkListView.swift:339`/`:1680`(ダブルクリックの見張り)・`:379`/`:1717`(窓を閉じたとき)、`ViewModels/CollectionStore.swift:303`/`:2602`(「名前 2」)、`Services/PageLoader.swift:1716`(進行中の鍵の組み立てを手で揃える) | |
+| B34 | 数を手で揃えている文言 | `Views/CacheSettingsView.swift:166`(「50 MB」と `BookPageListCache.maxTotalBytes`)、`Views/FormatBadgeView.swift:42`(幅の見積もりと本体の余白) | |
+
+## 3. 共通部品を通らずに同じことをしている所(参考)
+
+| # | 機能 | 部品 | 部品の外 |
+|---|---|---|---|
+| C1 | 保存データの読み書き | `Services/Persistence/SavedSettings.swift` | `Views/Settings/SettingsNavigator.swift:97`・`:105` が `UserDefaults.standard` を直接書く |
+
+## 4. 共通部品どうしの重複(参考)
+
+| # | 機能 | 実装の場所 |
+|---|---|---|
+| D1 | 読めなかった保存データの写しを日時付きで残す(同じ中身なら足さない) | `Services/Persistence/SavedSettings.swift:66` `keepUnreadable`、`Services/Persistence/Documents.swift:207` `keepAside` |

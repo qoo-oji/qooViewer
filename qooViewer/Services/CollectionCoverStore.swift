@@ -90,11 +90,7 @@ actor CollectionCoverStore {
             guard let source = document.imageSource() else { return nil }
             let image: CGImage?
             if let maxPixelSize {
-                image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize.rounded()),
-                ] as CFDictionary)
+                image = ImageDecoder.decode(source: source, maxPixelSize: maxPixelSize)
             } else {
                 image = CGImageSourceCreateImageAtIndex(source, 0, nil)
             }

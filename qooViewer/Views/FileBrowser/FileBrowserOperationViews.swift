@@ -527,9 +527,7 @@ struct FileBrowserProgressBar: View {
             ))
         }
         if progress.totalBytes > 0 {
-            let formatter = ByteCountFormatter()
-            formatter.countStyle = .file
-            parts.append("\(formatter.string(fromByteCount: progress.completedBytes)) / \(formatter.string(fromByteCount: progress.totalBytes))")
+            parts.append("\(progress.completedBytes.byteCountText(locale: locale)) / \(progress.totalBytes.byteCountText(locale: locale))")
         }
         if let remaining = activity.estimatedSecondsRemaining(now: now) {
             let formatter = DateComponentsFormatter()

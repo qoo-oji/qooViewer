@@ -274,10 +274,7 @@ actor CollectionTileImageStore {
     private nonisolated static func decode(_ name: String, in folder: DocumentFolder, maxPixelSize: Int) async -> CGImage? {
         await FileSystem.run(touching: .appContainerOnly) { (_: borrowing FileAccess) -> DecodedImage? in
             guard let source = folder.imageSource(name),
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                      kCGImageSourceCreateThumbnailFromImageAlways: true,
-                      kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
-                  ] as CFDictionary)
+                  let image = ImageDecoder.decode(source: source, maxPixelSize: CGFloat(maxPixelSize))
             else { return nil }
             return DecodedImage(image: image)
         }?.image

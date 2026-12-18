@@ -119,7 +119,7 @@ struct ExternalMoveTests {
         ) { _ in notified.withLock { $0 = true } }
         defer { NotificationCenter.default.removeObserver(observer) }
 
-        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [old: new], locators: [:], directoryBookIDs: []))
+        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [old: new], locators: [:]))
         #expect(notified.withLock { $0 })
         #expect(library.metadata.record(forBookID: new)?.values.title == "月の庭", "付け替えだけでは古い読みのまま")
 
@@ -272,7 +272,7 @@ struct ExternalMoveTests {
     @Test("動かす組は付け替えの後の姿で決める: 出ていく行の先は空く・止まった行の先へは入らない・入れ替えもできる(2026-09-22 の監査)")
     func movesAreDecidedAfterTheRelocation() {
         func plan(_ pairs: [String: String]) -> BookRelocationPlan {
-            BookRelocationPlan(bookIDs: pairs, locators: [:], directoryBookIDs: [])
+            BookRelocationPlan(bookIDs: pairs, locators: [:])
         }
         // A → B、C → A が続けて届いた。A は出ていくので C は A へ入れる。
         #expect(plan(["/A": "/B", "/C": "/A"]).moves(present: ["/A", "/C"]) == ["/A": "/B", "/C": "/A"])

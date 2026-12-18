@@ -438,25 +438,12 @@ struct BookmarkEditorView: View {
         case .hasLayout:
             rows = rows.filter { $0.hasLayoutData }
         }
-        let trimmedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedSearch.isEmpty {
-            rows = rows.filter { $0.displayName.localizedCaseInsensitiveContains(trimmedSearch) }
+        if let query = LibrarySearchQuery(searchText) {
+            rows = rows.filter { query.matches(normalized: LibrarySearchQuery.normalized($0.displayName)) }
         }
-        switch bookmarkStore.bookSortOption {
-        // 「タイトル」(書誌のタイトル)はこの一覧の基準には出さない。名前として扱う理由は
-        // BookmarkStore.sortedGroups(_:by:)と同じ。
-        case .nameAscending, .titleAscending, .dateCreatedAscending, .dateModifiedAscending:
-            rows.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
-        case .nameDescending, .titleDescending, .dateCreatedDescending, .dateModifiedDescending:
-            rows.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedDescending }
-        case .dateAddedAscending:
-            rows.sort { $0.earliestDate < $1.earliestDate }
-        case .dateAddedDescending:
-            rows.sort { $0.earliestDate > $1.earliestDate }
-        case .dateUpdatedAscending:
-            rows.sort { $0.latestDate < $1.latestDate }
-        case .dateUpdatedDescending:
-            rows.sort { $0.latestDate > $1.latestDate }
+        // 「タイトル」(書誌のタイトル)はこの一覧の基準には出さない。名前として扱う理由は BookmarkStore.sortedGroups(_:by:)と同じ。
+        rows = bookmarkStore.bookSortOption.sortedItems(rows) {
+            ItemSortKeys(name: $0.displayName, added: $0.earliestDate, updated: $0.latestDate, id: $0.bookID)
         }
         return rows
     }

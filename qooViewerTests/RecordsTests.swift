@@ -172,7 +172,7 @@ struct RecordsTests {
 
         let moved = library.records.rekeyBooks(
             ["/x/vol-01.cbz": "/y/vol-02.cbz", "/x/folder": "/y/series.vol2", "/x/kept.cbz": "/y/renamed.cbz"],
-            in: [CollectionItemRow.self], directoryBookIDs: ["/y/series.vol2"]
+            in: [CollectionItemRow.self]
         )
 
         #expect(moved.count == 3)

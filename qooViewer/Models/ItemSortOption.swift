@@ -19,7 +19,7 @@ import SwiftUI
 /// - 追加日時: CollectionItem / BookCollection の追加・作成日時、またはBookmark.createdAt(追加した日時)。
 /// - 更新日時: 各モデルの updatedAt(Bookmark ならリネームされた日時)。詳細は各モデルのupdatedAtのコメント、
 ///   およびCollectionStore/BookmarkStoreの各メソッド参照。
-enum ItemSortOption: String, CaseIterable, Identifiable, Codable, Hashable {
+nonisolated enum ItemSortOption: String, CaseIterable, Identifiable, Codable, Hashable {
     case nameAscending
     case nameDescending
     case titleAscending
@@ -145,6 +145,80 @@ enum ItemSortOption: String, CaseIterable, Identifiable, Codable, Hashable {
         case .dateUpdatedAscending, .dateUpdatedDescending: return "clock.arrow.circlepath"
         case .dateCreatedAscending, .dateCreatedDescending: return "calendar.badge.plus"
         case .dateModifiedAscending, .dateModifiedDescending: return "pencil.and.list.clipboard"
+        }
+    }
+}
+
+/// `ItemSortOption.sortedItems` に渡す、1 項目ぶんの並べ替えの値(比べるたびに引き直さないよう、1 項目 1 回だけ取り出す)。
+nonisolated struct ItemSortKeys {
+    var name: String
+    /// 追加日時(本ならコレクションに入れた日時、ブックマークなら作った日時)。
+    var added: Date
+    /// 更新日時(更新日時を持たないものは追加日時を渡す)。
+    var updated: Date
+    /// 名前も日時も同じ項目の順を決める最後の決め手(行の識別子)。
+    var id: String
+}
+
+nonisolated extension ItemSortOption {
+    /// 並べ替えの本体(2026-12-18 に 5 か所の写しをここへまとめた。コレクションの本のタイトル・作成日・変更日にだけ「決め手を最後まで
+    /// 用意する」直しがあり、名前・追加日時・更新日時と、コレクション・ブックマークの並べ替えには無かった)。
+    ///
+    /// **`sorted(by:)` は安定ではない**ので、同じ値の項目は名前、名前も同じなら識別子で決める ―― 決め手が尽きると、同じ並びを描き直す
+    /// たびに順番が入れ替わりうる。
+    /// - 名前・タイトル: 同じなら名前(向きは並べ替えの向き)、それも同じなら識別子。
+    /// - 日時: 同じなら名前の昇順、それも同じなら識別子(日付の分からない本どうしも同じ)。
+    ///
+    /// タイトル・作成日・変更日は本だけの基準(型コメント)。`bookTitle`・`fileDates` を渡さない所(コレクション・ブックマーク)では、
+    /// 保存してある値が何かの拍子に回ってきても並びが崩れないよう、名前として扱う。
+    ///
+    /// - Parameters:
+    ///   - bookTitle: 書誌のタイトル。並べ替えが「タイトル」のときだけ 1 項目 1 回呼ぶ(求めるのが重いので ―― BookTitleResolver の型コメント)。
+    ///   - fileDates: 本のファイル・フォルダの日付。nil を返した本(実体が見つからない・まだ読めていない)は、昇順・降順のどちらでも
+    ///     末尾へまとめる(先頭に来ると、淡く描かれた本が並んで目的の本が押し出される。ユーザー要望 2026-09-13)。
+    func sortedItems<T>(
+        _ items: [T], keys: (T) -> ItemSortKeys,
+        bookTitle: ((T) -> String)? = nil, fileDates: ((T) -> BookFileDates?)? = nil
+    ) -> [T] {
+        let ascending = isAscending
+        let wanted: ComparisonResult = ascending ? .orderedAscending : .orderedDescending
+        func byName(_ l: ItemSortKeys, _ r: ItemSortKeys, _ order: ComparisonResult) -> Bool? {
+            let compared = l.name.localizedStandardCompare(r.name)
+            return compared == .orderedSame ? nil : compared == order
+        }
+        func lastResort(_ l: ItemSortKeys, _ r: ItemSortKeys) -> Bool { l.id < r.id }
+        func byDate(_ l: Date?, _ r: Date?, _ lk: ItemSortKeys, _ rk: ItemSortKeys) -> Bool {
+            switch (l, r) {
+            case let (left?, right?) where left != right: return ascending ? left < right : left > right
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return byName(lk, rk, .orderedAscending) ?? lastResort(lk, rk)
+            }
+        }
+        switch field {
+        case .title where bookTitle != nil:
+            let keyed = items.map { (item: $0, keys: keys($0), title: bookTitle!($0)) }
+            return keyed.sorted { l, r in
+                let compared = l.title.localizedStandardCompare(r.title)
+                guard compared == .orderedSame else { return compared == wanted }
+                return byName(l.keys, r.keys, wanted) ?? lastResort(l.keys, r.keys)
+            }.map(\.item)
+        case .dateCreated where fileDates != nil, .dateModified where fileDates != nil:
+            let created = field == .dateCreated
+            let keyed = items.map { item in
+                let dates = fileDates!(item)
+                return (item: item, keys: keys(item), date: created ? dates?.created : dates?.modified)
+            }
+            return keyed.sorted { l, r in byDate(l.date, r.date, l.keys, r.keys) }.map(\.item)
+        case .name, .title, .dateCreated, .dateModified:
+            let keyed = items.map { (item: $0, keys: keys($0)) }
+            return keyed.sorted { l, r in byName(l.keys, r.keys, wanted) ?? lastResort(l.keys, r.keys) }.map(\.item)
+        case .dateAdded, .dateUpdated:
+            let added = field == .dateAdded
+            let keyed = items.map { (item: $0, keys: keys($0)) }
+            return keyed.sorted { l, r in
+                added ? byDate(l.keys.added, r.keys.added, l.keys, r.keys) : byDate(l.keys.updated, r.keys.updated, l.keys, r.keys)
+            }.map(\.item)
         }
     }
 }

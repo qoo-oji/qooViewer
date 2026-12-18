@@ -319,7 +319,7 @@ nonisolated enum BookLoader {
         // 並べ替えはしない。保存されているのは読み込み時に並べ替え済みの順そのもの。
         return MangaBook(
             id: url.path,
-            title: url.deletingPathExtension().lastPathComponent,
+            title: BookFileName.displayName(forBookID: url.path),
             sourceURL: url,
             pages: pages
         )
@@ -415,7 +415,7 @@ nonisolated enum BookLoader {
         }
         return MangaBook(
             id: url.path,
-            title: url.lastPathComponent,
+            title: BookFileName.displayName(forBookID: url.path),
             sourceURL: url,
             pages: sortedPages
         )
@@ -525,7 +525,7 @@ nonisolated enum BookLoader {
         }
         return MangaBook(
             id: url.path,
-            title: url.deletingPathExtension().lastPathComponent,
+            title: BookFileName.displayName(forBookID: url.path),
             sourceURL: url,
             pages: sortedPages
         )
@@ -673,10 +673,8 @@ nonisolated enum BookLoader {
     /// (CGDataProvider)から作ると、そのバイト列を丸ごと抱えたままになるため、ディスク上の
     /// PDF(CoreGraphicsがmmapで必要なところだけ読む)と違って中身のぶんだけ常駐する。
     static func pdfDocument(atEntry path: String, in reader: ArchiveReading) -> CGPDFDocument? {
-        if let declared = reader.entryUncompressedSize(at: path), Int64(declared) > maxInMemoryPDFBytes {
-            return nil
-        }
-        guard let data = try? reader.data(at: path), Int64(data.count) <= maxInMemoryPDFBytes,
+        // 上限は申告と、伸長した量の両方で見る(ArchiveReading.data(at:limit:))。
+        guard let data = try? reader.data(at: path, limit: maxInMemoryPDFBytes),
               let provider = CGDataProvider(data: data as CFData)
         else { return nil }
         return CGPDFDocument(provider)
@@ -749,7 +747,7 @@ nonisolated enum BookLoader {
         )
         return MangaBook(
             id: url.path,
-            title: url.deletingPathExtension().lastPathComponent,
+            title: BookFileName.displayName(forBookID: url.path),
             sourceURL: url,
             pages: pages,
             // PDFのページ順はファイル自身のもの。名前順ではないので並べ替えない。
@@ -784,7 +782,7 @@ nonisolated enum BookLoader {
         )
         return MangaBook(
             id: url.path,
-            title: url.deletingPathExtension().lastPathComponent,
+            title: BookFileName.displayName(forBookID: url.path),
             sourceURL: url,
             pages: pages,
             // EPUBのページ順はspineが決める。名前順ではないので並べ替えない。
@@ -847,7 +845,7 @@ nonisolated enum BookLoader {
             id: "qooviewer-image-files:\(UUID().uuidString)",
             // 先頭ページのファイル名。枚数を添えた表示名の組み立ては、アプリ内の表示言語設定を
             // 参照できる表示層が行う(MangaBook.displayName(locale:)参照)。
-            title: sortedURLs[0].deletingPathExtension().lastPathComponent,
+            title: BookFileName.displayName(forBookID: sortedURLs[0].path),
             // 「Finderで表示」やサイドパネルのフォルダアンカーが自然に動くよう、先頭ページの
             // URLを入れておく。これが実在ファイルを指すため、本を開くときのiノードによる移動追従
             // (AppState.open内のreconcileBookIDIfMoved)を通すと**既存のDB行のbookIDが破壊される**。
@@ -865,7 +863,7 @@ nonisolated enum BookLoader {
         MangaBook(
             id: url.path,
             // 拡張子を落とすのはloadPDF/loadEpubと同じ流儀。
-            title: url.deletingPathExtension().lastPathComponent,
+            title: BookFileName.displayName(forBookID: url.path),
             sourceURL: url,
             // sortKeyにフルパスを使うのはloadFolderと同じ(collectPages(inFolder:)参照)。
             pages: [PageRef(id: url.path, sortKey: url.path, source: .file(url))],

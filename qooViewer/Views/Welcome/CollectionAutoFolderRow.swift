@@ -24,7 +24,7 @@ import SwiftUI
 ///
 /// **落とされたファイルの入っていたフォルダにも、打ったパスにも権限は付いてこない。**
 /// その場合は「アクセスを許可」を出して、既存の導線
-/// (AppState.ensureAccess(toFolder:message:)と同じ形のNSOpenPanel)で許可してもらう。
+/// (FolderAccessStore.requestAccess。本の「同じフォルダ」の許可と同じ口)で許可してもらう。
 /// 許可されるまで自動登録は静かに何もしない。
 ///
 /// シート/ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない
@@ -233,22 +233,13 @@ struct CollectionAutoFolderRow: View {
         }
     }
 
-    /// 権限の付いていないフォルダ(落とされたファイルの親など)への許可を求める。
-    /// AppState.ensureAccess(toFolder:message:)と同じ形・同じ保存先。
+    /// 権限の付いていないフォルダ(落とされたファイルの親など)への許可を求める(FolderAccessStore.requestAccess)。
     private func grantAccess(to folder: URL) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = folder
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = String(
-            localized: "Grant access to this folder.",
-            language: locale
-        )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let granted = urls?.first else { return }
-            Task { await folderAccess.add(url: granted) }
+        Task {
+            _ = await folderAccess.requestAccess(
+                toFolder: folder, message: String(localized: "Grant access to this folder.", language: locale),
+                locale: locale
+            )
         }
     }
 }

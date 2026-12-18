@@ -271,9 +271,8 @@ extension ArchiveOperationError: LocalizedError {
             return String(format: String(localized: "“%1$@” contains %2$@ files, more than qooViewer extracts at once (%3$@).", language: locale),
                           archive.lastPathComponent, count.formatted(.number.locale(locale)), limit.formatted(.number.locale(locale)))
         case let .tooLarge(archive, limit):
-            let formatter = ByteCountFormatter()
             return String(format: String(localized: "“%1$@” would expand to more than %2$@, so it wasn’t extracted.", language: locale),
-                          archive.lastPathComponent, formatter.string(fromByteCount: Int64(clamping: limit)))
+                          archive.lastPathComponent, Int64(clamping: limit).byteCountText(locale: locale))
         case let .suspiciousCompressionRatio(archive):
             return String(format: String(localized: "“%@” expands to far more than its size, which is typical of a damaged or malicious archive, so it wasn’t extracted.", language: locale),
                           archive.lastPathComponent)

@@ -229,21 +229,17 @@ struct CacheSettingsView: View {
             // 測っている最中。空("0 バイト")と紛らわしくならない表示にしておく。
             return "—"
         }
-        return Int64(usedBytes).formatted(
-            .byteCount(style: .file).locale(preferences.effectiveLocale)
-        )
+        return Int64(usedBytes).byteCountText(locale: preferences.effectiveLocale)
     }
 
     private static func sizeDescription(_ bytes: Int?, locale: Locale) -> String {
         guard let bytes else { return "—" }
-        return Int64(bytes).formatted(.byteCount(style: .file).locale(locale))
+        return Int64(bytes).byteCountText(locale: locale)
     }
 
     private var pageListBytesDescription: String {
         guard let pageListBytes else { return "—" }
-        return Int64(pageListBytes).formatted(
-            .byteCount(style: .file).locale(preferences.effectiveLocale)
-        )
+        return Int64(pageListBytes).byteCountText(locale: preferences.effectiveLocale)
     }
 
     private func refreshUsage() async {

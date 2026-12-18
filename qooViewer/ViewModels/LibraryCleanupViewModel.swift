@@ -47,6 +47,9 @@ final class LibraryCleanupViewModel: ObservableObject {
         let hasLayout: Bool
         let hasMetadata: Bool
 
+        /// 検索欄の照合用に畳んだ名前とパス(LibrarySearchQuery.matchesAny。行を組むときに 1 度だけ)。
+        let searchFields: [String]
+
         var id: String { bookID }
         /// ファイルパス列に表示する文字列(bookIDそのもの)。
         var path: String { bookID }
@@ -138,9 +141,10 @@ final class LibraryCleanupViewModel: ObservableObject {
 
         allRows = bookIDs
             .map { bookID in
-                Row(
+                let fileName = URL(fileURLWithPath: bookID, isDirectory: false).lastPathComponent
+                return Row(
                     bookID: bookID,
-                    fileName: URL(fileURLWithPath: bookID, isDirectory: false).lastPathComponent,
+                    fileName: fileName,
                     // 実在判定はここでは行わない(下のscheduleExistenceScanが後から埋める)。
                     // 既に判定済みならその結果を引き継ぎ、再スキャン中に表示が
                     // 「確認中」へ巻き戻らないようにする。
@@ -149,7 +153,8 @@ final class LibraryCleanupViewModel: ObservableObject {
                     bookmarkCount: bookmarkStore.bookmarks(forBookID: bookID).count,
                     hasLayout: layoutStore.bookLayoutSettings(forBookID: bookID) != nil
                         || !layoutStore.pageOverrides(forBookID: bookID).isEmpty,
-                    hasMetadata: hasUserMetadata(bookID)
+                    hasMetadata: hasUserMetadata(bookID),
+                    searchFields: [LibrarySearchQuery.normalized(fileName), LibrarySearchQuery.normalized(bookID)]
                 )
             }
             // 一覧に出すのはフルパス1列だけになったため、並び順もパス基準にする
@@ -222,12 +227,8 @@ final class LibraryCleanupViewModel: ObservableObject {
         if filter == .missingOnly {
             filtered = filtered.filter { $0.existence == .missing }
         }
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        if !query.isEmpty {
-            filtered = filtered.filter {
-                $0.fileName.localizedCaseInsensitiveContains(query)
-                    || $0.path.localizedCaseInsensitiveContains(query)
-            }
+        if let query = LibrarySearchQuery(searchText) {
+            filtered = filtered.filter { query.matchesAny(normalized: $0.searchFields) }
         }
         rows = filtered
     }
@@ -300,7 +301,8 @@ final class LibraryCleanupViewModel: ObservableObject {
                 collectionCount: row.collectionCount,
                 bookmarkCount: row.bookmarkCount,
                 hasLayout: row.hasLayout,
-                hasMetadata: row.hasMetadata
+                hasMetadata: row.hasMetadata,
+                searchFields: row.searchFields
             )
         }
         rebuildRows()

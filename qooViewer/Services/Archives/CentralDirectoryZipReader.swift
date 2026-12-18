@@ -424,11 +424,21 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
     }
 
     func data(at path: String) throws -> Data {
+        try data(at: path, limit: .max)
+    }
+
+    /// 伸長した量は足すたびに `limit` と比べる(ArchiveReading.data(at:limit:))。deflate の出力は申告に縛られないので、ここで数えないと
+    /// 申告を小さく偽ったエントリが際限なく伸びる。
+    func data(at path: String, limit: Int64) throws -> Data {
         let r = try record(at: path)
+        try checkDeclaredSize(at: path, limit: limit)
         var result = Data()
         // 事前確保の上限は ZipArchiveReader と同じ(索引の申告は信用しない)。
         result.reserveCapacity(Int(min(r.uncompressedSize, 64 * 1024 * 1024)))
-        try stream(r, outputChunk: 1 << 20) { result.append($0) }
+        try stream(r, outputChunk: 1 << 20) { chunk in
+            guard Int64(result.count) + Int64(chunk.count) <= limit else { throw ArchiveReaderError.entryTooLarge }
+            result.append(chunk)
+        }
         return result
     }
 

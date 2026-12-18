@@ -76,16 +76,16 @@ nonisolated enum PDFXMPMetadata {
 
         var descriptions: [String] = []
 
-        var dublinCore = ["   <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">\(escape(title))</rdf:li></rdf:Alt></dc:title>"]
+        var dublinCore = ["   <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">\(title.escapedForXML())</rdf:li></rdf:Alt></dc:title>"]
         let authors = authors.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         if !authors.isEmpty {
             // dc:creatorは順序つきの並び(rdf:Seq)。1人ずつrdf:liにする(Calibreのcreate_sequence_propertyと同じ形)。
-            let items = authors.map { "<rdf:li>\(escape($0))</rdf:li>" }.joined()
+            let items = authors.map { "<rdf:li>\($0.escapedForXML())</rdf:li>" }.joined()
             dublinCore.append("   <dc:creator><rdf:Seq>\(items)</rdf:Seq></dc:creator>")
         }
         if let subject = subject?.trimmingCharacters(in: .whitespacesAndNewlines), !subject.isEmpty {
             // dc:subjectは順序の無い集まり(rdf:Bag)。
-            dublinCore.append("   <dc:subject><rdf:Bag><rdf:li>\(escape(subject))</rdf:li></rdf:Bag></dc:subject>")
+            dublinCore.append("   <dc:subject><rdf:Bag><rdf:li>\(subject.escapedForXML())</rdf:li></rdf:Bag></dc:subject>")
         }
         descriptions.append("""
               <rdf:Description rdf:about="" xmlns:dc="\(Namespace.dc)">
@@ -99,7 +99,7 @@ nonisolated enum PDFXMPMetadata {
               </rdf:Description>
             """)
 
-        var seriesChildren = ["    <rdf:value>\(escape(series))</rdf:value>"]
+        var seriesChildren = ["    <rdf:value>\(series.escapedForXML())</rdf:value>"]
         if let index = formattedSeriesIndex(seriesIndex) {
             seriesChildren.append("    <calibreSI:series_index>\(index)</calibreSI:series_index>")
         }
@@ -153,15 +153,6 @@ nonisolated enum PDFXMPMetadata {
         // localizedStringWithFormatのほうで、こちらではない。
         let twoDecimals = String(format: "%.2f", value)
         return Double(twoDecimals) == value ? twoDecimals : trimmed
-    }
-
-    /// XML本文へ埋め込む文字列のエスケープ(EpubExporter.xmlEscape / ComicInfoXML.escapeと同じ)。
-    private static func escape(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&apos;")
     }
 
     // MARK: - 読み取り

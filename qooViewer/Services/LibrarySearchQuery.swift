@@ -39,4 +39,14 @@ nonisolated struct LibrarySearchQuery: Equatable, Sendable {
     func matches(normalized haystack: String) -> Bool {
         terms.allSatisfy { haystack.contains($0) }
     }
+
+    /// 正規化済みの欄(名前とパスなど)のどれかが、語ごとに含むか(語は欄をまたいで当たってよい ―― ホームの本の検索が名前と
+    /// メタデータをまたいで当たるのと同じ)。サイドパネル・ブックマークの編集・保存データの削除・表紙の書き出しと読み込み・メタデータの
+    /// 編集の検索欄もこの規則で照合する(2026-12-18 にまとめた。それまでは打った文字列全体の部分一致で、全角半角を区別していた)。
+    ///
+    /// 欄は先に `normalized(_:)` で畳んでおく。数千件を超えうる一覧は行を組むときに 1 度だけ畳んで持つ(畳むのは 1 件数マイクロ秒で、
+    /// 1 文字打つたびに全件を畳むと数万件では数十ミリ秒になる ―― FileBrowserListing.filtered のコメント)。
+    func matchesAny(normalized fields: [String]) -> Bool {
+        terms.allSatisfy { term in fields.contains { $0.contains(term) } }
+    }
 }

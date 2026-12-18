@@ -540,7 +540,7 @@ struct LayoutStoreTests {
         row.updatedAt = Self.olderDate
         library.records.insert(row, anchors: nil)
         let plan = BookRelocationPlan(
-            bookIDs: ["/qooViewerTests/relocate/old.cbz": "/qooViewerTests/relocate/new.cbz"], locators: [:], directoryBookIDs: []
+            bookIDs: ["/qooViewerTests/relocate/old.cbz": "/qooViewerTests/relocate/new.cbz"], locators: [:]
         )
         #expect(library.layouts.applyBookRelocation(plan) == 1)
         #expect(library.layouts.bookLayoutSettings(forBookID: "/qooViewerTests/relocate/new.cbz")?.updatedAt == Self.olderDate)

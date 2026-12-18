@@ -285,7 +285,7 @@ extension FileBrowserBookSheet.Export {
         )
         viewModel.usesPageListCache = usesPageListCache
         let book = MangaBook(
-            id: bookID, title: CollectionStore.itemTitle(for: url, isDirectory: isDirectory), sourceURL: url, pages: []
+            id: bookID, title: BookFileName.displayName(forBookID: url.path), sourceURL: url, pages: []
         )
         return .init(format: format, viewModel: viewModel, book: book, destination: destination, asksBeforeExporting: asks)
     }

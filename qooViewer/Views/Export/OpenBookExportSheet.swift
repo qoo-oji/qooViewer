@@ -230,7 +230,7 @@ struct OpenBookExportSheet: View {
     // MARK: - 実行
 
     private var displayName: String {
-        book.sourceURL.deletingPathExtension().lastPathComponent
+        BookFileName.displayName(forBookID: book.sourceURL.path)
     }
 
     private func chooseDestination() {

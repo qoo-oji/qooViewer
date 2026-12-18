@@ -165,6 +165,8 @@
 - CoreGraphics には `/ViewerPreferences`(読み方向)・`/PageLayout`(見開き)・XMP を書く API が
   無いため、**書き終えたあとに `PDFCatalogAugmenter` が増分更新で Catalog へ書き加える**。
   XMP には dc:title/creator(著者の全員)/subject(ジャンル)と calibre の `series` / `series_index`(`PDFXMPMetadata`)。
+  値の書き方は ComicInfo.xml・EPUB と同じ 1 つ(`String.escapedForXML`: 5 文字の置き換えと、XML に書けない制御文字を落とす。2026-12-18 ――
+  それまで XMP だけ制御文字をそのまま書き、題に制御文字のある本で不正な XML になった)。
   XMP は Info 辞書より優先されるので、Info 辞書と同じ値を書く(2026-09-22 までは先頭の著者だけで、XMP を読む Calibre では
   2 人目以降が消えていた)。シリーズ名が無ければ XMP 自体を書かない(`PDFXMPMetadata.packet`)。
 - ページ単位のレイアウト(このページだけ単独/左右)は PDF に対応する概念が無く、失われる

@@ -68,6 +68,13 @@ nonisolated enum ImageDecoder {
         return decodeThumbnail(from: source, maxPixelSize: maxPixelSize)
     }
 
+    /// 開いてある画像の源を縮小して読む(アプリの入れ物の絵: コレクションの表紙・タイル。2026-12-18 にまとめた ―― それまで両者は素の
+    /// ImageIO で、画素数の上限を見ず、ImageIO のキャッシュに載せていた)。画素数の上限・キャッシュの扱い・向きは `decode(_:maxPixelSize:)` と同じ。
+    static func decode(source: CGImageSource, maxPixelSize: CGFloat) -> CGImage? {
+        guard hasAcceptablePixelCount(source) else { return nil }
+        return decodeThumbnail(from: source, maxPixelSize: max(1, maxPixelSize.rounded()))
+    }
+
     /// 縮小を**間引いて読める**形式(2026-09-14 の 2 回目の監査で実測: 16000² の画像の `CGImageSourceCreateThumbnailAtIndex` は
     /// PNG / TIFF / HEIC で数十 MB、無圧縮の BMP は約 2GB)。ここに無い形式は元の大きさぶん展開してから縮小するものとして扱う。
     static let subsamplingTypeIdentifiers: Set<String> = [

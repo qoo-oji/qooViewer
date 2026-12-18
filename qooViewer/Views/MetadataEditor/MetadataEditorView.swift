@@ -1177,13 +1177,15 @@ extension MetadataBookTableView {
         return libraries.map { Item(title: $0.name, children: items($0)) }
     }
 
-    /// 「Finder で表示」。実在する本は Finder で選び(`activateFileViewerSelecting` はこのアプリの読む権限を要らない)、
+    /// 「Finder で表示」。実在する本は Finder で見せ(FinderReveal。Finder へ頼むのはこのアプリの読む権限を要らない)、
     /// 見つからない本(名前を変えた・消した・未接続のボリューム)は、残っているいちばん近いフォルダを開く。
     fileprivate func showInFinder(_ books: [MetadataBookRow]) {
         // パスから作るだけ(`URL(fileURLWithPath:)` は本ごとに lstat する。2026-10-06 の応答性の点検 R3-6)。
         let found = books.filter { !$0.isMissing }.map { URL(filePath: $0.id) }
         if !found.isEmpty {
-            NSWorkspace.shared.activateFileViewerSelecting(found)
+            // 見せ方はほかの画面と同じ(FinderReveal: 1 冊のフォルダの本は開く)。種別は名前から(BookFileName.looksLikeFolderBook ――
+            // 確かめにファイルへ触らない。スコープの無い URL では確かめられない。FinderReveal.reveal のコメント)。
+            FinderReveal.reveal(found, isDirectory: found.count == 1 ? BookFileName.looksLikeFolderBook(found[0].path) : nil)
             return
         }
         // 残っているフォルダを辿るのはメインの外で(親ごとに在るかを確かめる ―― 応答しない共有の上の本では 1 回ごとに待つ。

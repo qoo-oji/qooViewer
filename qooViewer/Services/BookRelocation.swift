@@ -22,8 +22,6 @@ nonisolated struct BookRelocationPlan: Sendable {
     let bookIDs: [String: String]
     /// 新しい `bookID` → 取り直した手がかり(別ボリュームへ移したものだけ)。記録(窓口 C)の付け替えが書く(`ItemRecords.rekey`)。
     let locators: [String: BookRowAnchors]
-    /// 新しい `bookID` のうちフォルダの本(棚のキャプションの付け替えに使う。`derivedTitle`)。
-    let directoryBookIDs: Set<String>
 
     var isEmpty: Bool { bookIDs.isEmpty }
 
@@ -68,7 +66,6 @@ nonisolated struct BookRelocationPlan: Sendable {
     static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> BookRelocationPlan {
         var bookIDs: [String: String] = [:]
         var locators: [String: BookRowAnchors] = [:]
-        var directories: Set<String> = []
         // 移った元の祖先を持たない本は、組を 1 つずつ当てる前に外す(パスの深さぶんの辞書引き)。以前は記録のある全冊に
         // `relocatedPath`(組の数ぶん回る)を当てていたので、2 万冊 × 2000 件の一括リネームで数十秒ぶんの CPU を使った
         // (2026-10-05 の効率の監査 A3)。
@@ -79,12 +76,11 @@ nonisolated struct BookRelocationPlan: Sendable {
                   let new = relocator.relocatedPath(for: old), new != old else { continue }
             bookIDs[old] = new
             let oldURL = access.fileURL(path: old), newURL = access.fileURL(path: new)
-            if (try? access.info(newURL, followingLinks: true, [.kind]).get())?.kind == .folder { directories.insert(new) }
             guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
             // 付け替え先の手がかりは記録の共通の手順で作る。
             locators[new] = BookRowAnchors.probe(newURL, access: access)
         }
-        return BookRelocationPlan(bookIDs: bookIDs, locators: locators, directoryBookIDs: directories)
+        return BookRelocationPlan(bookIDs: bookIDs, locators: locators)
     }
 
     /// 2 つの計画を合わせる(`BookRecordRelocator.apply` が、計画を作っている間に増えた行のぶんを足す。2026-10-04 のレビューの R4-1)。
@@ -92,16 +88,8 @@ nonisolated struct BookRelocationPlan: Sendable {
     func merging(_ other: BookRelocationPlan) -> BookRelocationPlan {
         BookRelocationPlan(
             bookIDs: bookIDs.merging(other.bookIDs) { mine, _ in mine },
-            locators: locators.merging(other.locators) { mine, _ in mine },
-            directoryBookIDs: directoryBookIDs.union(other.directoryBookIDs)
+            locators: locators.merging(other.locators) { mine, _ in mine }
         )
-    }
-
-    /// 本のファイル名から決まる題(`BookLoader` が `MangaBook.title` に入れるのと同じ: フォルダは名前そのまま、ファイルは拡張子を除く)。
-    /// パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
-    static func derivedTitle(forBookID bookID: String, isDirectory: Bool) -> String {
-        let url = URL(filePath: bookID, directoryHint: isDirectory ? .isDirectory : .notDirectory)
-        return isDirectory ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
     }
 }
 
