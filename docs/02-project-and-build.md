@@ -234,11 +234,15 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 | `AccessTests`(以前の `SecurityScopedHandoffTests`) | 別のウインドウ / タブへ渡すあいだだけ開けておくスコープの**収支** ―― 開けた URL だけを 1 本の Task がまとめて閉じること(URL の数だけ Task を作らないこと)、開けなかった URL には手を出さないこと、渡す URL が無ければ Task を作らないこと、猶予がウインドウの出現待ちよりずっと長いこと |
 | `ExportFormatViewModelTests` | 3 つの書き出し ViewModel の**形式ごとの差分** ―― どの Exporter が呼ばれるか(拡張子とその形式として開き直せること)、オプションが出力まで届くこと(除外ページ・CBZ の Volume・言語)、巻数の書き方の違い(CBZ は生のまま / EPUB・PDF は数値のときだけ)、カバーの上書きが PDF には渡らないこと、開いた直後のオプションが環境設定の既定から始まること |
 
-ファイル操作(改善要望7 段階 2、2026-09-13 追加。`Services/FileOperations/` と `ViewModels/FileCommands/`):
+ファイル操作(改善要望7 段階 2、2026-09-13 追加。2026-12-18 からはファイルシステムの窓口 `Services/FileSystem/`・利用者の項目の操作 `Services/FileItems/`・書庫 `Services/Archives/` と `ViewModels/FileCommands/`):
 
 | suite | 見るもの |
 | --- | --- |
 | `FileSystemRunTests` | ブロッキング I/O の窓口 ―― **協調スレッドプールをコア数ぶん塞いでも走り出すこと**(測定はプールの外で)、期限で待つのをやめること(本体は止めない)、タスクの取り消しと中止ボタンの旗が借りたスレッドの上で見えること |
+| `ReadSideTests` / `WriteSideTests` / `ItemChangesTests` / `WatchTests` / `WorkFolderTests`(2026-12-17〜18) | 窓口の口そのもの ―― 読む側(リンク・エイリアス・拡張属性・空き容量・失敗の意味)、書く側(書く・作る・移す・写す・消す・一時の場所)、利用者の項目と書庫の部品が使う口(置き換え方・消す範囲・ロック・写す間の変化・書き上げの確かめ)、見張り(FSEvents・1 項目の書き込み)、作業フォルダ(外へ出る名前を断る・空のときだけ外す) |
+| `FileItemsFailurePathTests` / `FileOperationErrorTextTests` / `ZipWriterTests`(2026-12-18) | 失敗と巻き戻しの道筋(展開の配置・圧縮・エイリアスの名前の取り直し・バイト数)、失敗の文がすべて対象を名指すこと、zip の書き手(順・圧縮・現地時刻・格納のバイト列が既定の大きさと同じこと) |
+| `DisposableVolumeTrashTests` / `VolumeUnmountTests`(2026-12-18) | 使い捨てボリュームの中だけで、本物のゴミ箱へ送って戻す・「置き換える」の元をゴミ箱へ・ゴミ箱が別のボリュームのときの戻し方、アンマウント専用のボリュームを窓口から外す(使用中なら断る) |
+| `LaunchAndTerminationFileWorkTests` | 起動の読み込み(規則・下書き・corpus.json)はメインで読まず読み終えてから揃うこと、終了の片付けはメインの外で上限まで待つこと |
 | `VolumeTests`(以前の `MountTableTests`) | マウント表の最長一致(まだ無いパスも `/` へ後退しない)、外れたボリュームの判定、接頭辞が同じだけの隣を配下とみなさないこと |
 | `FileNameValidationTests` | 断る名前(`/`・`.`・`..`・NUL・NFD 後 255 単位)と断らない名前、Finder と同じ `name 2.ext`(既存の数字を解釈しない・大小文字と正規化を畳む)、新規フォルダの名前が表示言語に従うこと |
 | `FileOperationServiceTests` / `MoveVerificationTests` | 起動ボリュームの上で ―― 同一ボリュームの移動が i ノードを変えない、クローン、EXCL と縮退経路が上書きしない、自分の中へ運ばない、パス長、衝突 4 方針と「以降すべてに適用」、部分失敗の受領書、実コピーの進捗、**置き換えの最中に中止すると元が戻る**、ゴミ箱と戻す(擬似ゴミ箱)、完全削除、元が運ぶ間に変わったかの規則 |
@@ -358,9 +362,13 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
   量る読み・書きそのものがメインを使う(以前の形はメインのコンテキスト、窓口の最初の読みは実行者を待つ)ので、CI の遅い VM ではメインが
   20 秒前後ふさがり、並んで走るほかのテストの期限が切れる(run 49731578492: 5 万行の読みの間に `FinderTagStoreTests` の 10 秒の期限が
   切れた)。行を作る所はメインの外で(`fillOffMain`)、量る所は `RecordsTimingTests`・`RecordExecutorTimingTests`・
-  `CollectionStageFiveTimingTests`・`CollectionStageSevenTimingTests`・`ItemRecordsStageSixTimingTests` に置き、build.yml の Test は
-  これらを `-skip-testing` で外して、後の「Timing tests」で 1 本ずつ流す。**計測のテストを足したら build.yml の両方の一覧に足す。**
-  手元の全体のテストでは今まで通りほかと一緒に走る(M4 ではふさがるのは 2 秒前後)。
+  `CollectionStageFiveTimingTests`・`CollectionStageSevenTimingTests`・`ItemRecordsStageSixTimingTests`、ファイルシステムの窓口の計測は
+  `DocumentsTimingTests`・`FileSystemTimingTests`・`VolumeTimingTests`・`ReadSideTimingTests`・`WriteSideTimingTests`・`ItemChangesTimingTests`
+  に置き、build.yml の Test はこれらを `-skip-testing` で外して、後の「Timing tests」で 1 本ずつ流す。**計測のテストを足したら build.yml の両方の
+  一覧に足す。**(`BookListsTimingTests` は 2026-12-18 の時点で一覧に入っていない。)
+  手元の全体のテストでは今まで通りほかと一緒に走る。2026-12-18 には、そのせいと見られる期限切れが手元(M4)でも出た: 3 回の全体のテストのうち
+  2 回で、無関係な `FinderTagStoreTests`(タグ読みの 60 秒の期限)・`StackNestReferenceReaderTests`(取り消し)が落ち、計測の組を外すと同じ変更で
+  すべて通った(235 秒 → 49 秒)。仕組みは確かめていない。手元で全体を流して無関係な期限切れが出たら、CI と同じく計測の組を外して流し直す。
 
 ### テストのウインドウ(2026-10-25)
 
