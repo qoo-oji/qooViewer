@@ -191,6 +191,24 @@ struct WatchTests {
         #expect(smallestGrowth < 8, "fds \(measurements.joined(separator: ", "))")
     }
 
+    @Test("1 つの項目の見張り(watchForWrites): 書くと知らせが届き、見張りを手放すと止まる(Debug の制御口の受け口と同じ使い方)", .timeLimit(.minutes(1)))
+    func writeWatchReportsWrites() async throws {
+        let temporary = try TemporaryDirectory("item-write-watch")
+        let inbox = try temporary.directory("inbox")
+        let (writes, continuation) = AsyncStream<Void>.makeStream()
+        let onWrite: @MainActor () -> Void = { continuation.yield() }
+        let watch = await FileSystem.run { access in access.watchForWrites(inbox, onWrite: onWrite) }
+        #expect(watch != nil)
+        try Data("{}".utf8).write(to: inbox.appendingPathComponent("request.json"))
+        for await _ in writes { break }
+        withExtendedLifetime(watch) {}
+        // 無い場所は見張れない(nil)。
+        let missing = await FileSystem.run { access in
+            access.watchForWrites(temporary.file("missing"), onWrite: {}) == nil
+        }
+        #expect(missing)
+    }
+
     private static func openFileDescriptorCount() -> Int {
         (0..<getdtablesize()).reduce(into: 0) { count, fd in
             if fcntl(fd, F_GETFD) != -1 { count += 1 }

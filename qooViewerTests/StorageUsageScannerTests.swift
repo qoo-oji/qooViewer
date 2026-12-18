@@ -262,4 +262,24 @@ struct StorageUsageScannerTests {
         #expect(usage.stagedTemporaryBytes >= block)
         #expect(usage.nestedTemporaryFileCount == 0)
     }
+
+    @Test("コンテナの外にある内訳(テスト・サンドボックスでない実行)は別に辿る: 中のファイルだけ、リンクは数えず、無ければ nil・空なら 0")
+    func aBucketOutsideTheContainerIsWalkedOnItsOwn() throws {
+        let container = try fullContainer(label: "storage-outside")
+        let outside = container.temporary.file("Elsewhere/thumbnails")
+        try FileManager.default.createDirectory(at: outside.appendingPathComponent("v"), withIntermediateDirectories: true)
+        try Data(repeating: 0x41, count: 2 * block).write(to: outside.appendingPathComponent("a.bin"))
+        try Data(repeating: 0x41, count: 3 * block).write(to: outside.appendingPathComponent("v/.hidden.bin"))
+        try FileManager.default.createSymbolicLink(
+            at: outside.appendingPathComponent("link"), withDestinationURL: outside.appendingPathComponent("a.bin"))
+        let emptyOutside = try container.temporary.directory("Elsewhere/pagelist")
+        var locations = container.locations
+        locations.thumbnailCacheDirectory = outside
+        locations.pageListCacheDirectory = emptyOutside
+        locations.collectionTileDirectory = container.temporary.file("Elsewhere/missing")
+        let usage = try #require(FileSystem.onCurrentThread { StorageUsageScanner.scan(locations, using: $0) })
+        #expect(usage.thumbnailCacheBytes == 5 * block, "隠し項目も数え、リンクは数えない")
+        #expect(usage.pageListCacheBytes == 0)
+        #expect(usage.collectionTileBytes == nil)
+    }
 }

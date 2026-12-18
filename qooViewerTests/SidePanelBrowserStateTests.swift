@@ -264,6 +264,29 @@ struct SidePanelBrowserStateTests {
 
     // MARK: - 移動と履歴
 
+    @Test("許可のパネルで選んだフォルダは、許可に足し終えてから一覧を読み直す(段 3 で許可の追加をメインの外へ移した後の順)")
+    func grantingAccessAddsThenReloads() async throws {
+        let fixture = try Fixture("browser-grant")
+        let folderAccess = FolderAccessStore(defaults: fixture.suite.defaults)
+        fixture.state.folderAccess = folderAccess
+        await fixture.settle()
+        fixture.state.navigate(into: fixture.root)
+        await fixture.settle()
+        #expect(folderAccess.isPathCovered(fixture.root) == false)
+        // 一覧を読んだ後に置いた項目は、読み直したときだけ一覧に現れる(テストではファイルの変化を見張らない)。
+        try FixtureFolder.make(at: fixture.root.appendingPathComponent("added"), pages: [.init("001.png", number: 1)])
+        #expect(!fixture.state.entries.contains { $0.url.lastPathComponent == "added" })
+
+        let responder = ScriptedSheetResponder(replies: [.choose([fixture.root])])
+        SheetScripting.$responder.withValue(responder) {
+            fixture.state.requestFolderAccess()
+        }
+
+        #expect(await eventually { @MainActor in fixture.state.entries.contains { $0.url.lastPathComponent == "added" } })
+        #expect(folderAccess.isPathCovered(fixture.root))
+        #expect(responder.presentations.first?.directoryURL?.standardizedFileURL.path == fixture.root.standardizedFileURL.path)
+    }
+
     @Test("作りたてはボリューム一覧(currentDirectory は nil)で、どこへも戻れない")
     func afreshStateShowsTheVolumeList() async throws {
         let fixture = try Fixture("browser-fresh")

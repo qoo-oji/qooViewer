@@ -260,13 +260,16 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 `hdiutil` は止められます(2026-09-13 実測: `hdiutil create` が「装置が構成されていません」、カーネルの
 ログに `deny(1) mach-lookup com.apple.system.hdiejectd.xpc`)。一方、外で付けたボリュームへはテストから
 読み書きできます。そこで**スキーム qooViewer の Test の Pre-action / Post-action** が
-`scripts/test/test-volumes.sh attach` / `detach` を呼び、`/Volumes/qooViewerTest-{apfs,exfat,fat32,tiny}` を
+`scripts/test/test-volumes.sh attach` / `detach` を呼び、`/Volumes/qooViewerTest-{apfs,exfat,fat32,tiny,unmount}` を
 `-nobrowse` で付け外しします(イメージは `$TMPDIR/qooViewerTestVolumes/`。前の実行が落ちて残ったものは
 attach の最初に外します)。テストは `qooViewerTests/Support/DisposableVolume.swift` でその上に UUID 付きの
 作業フォルダを作り、**ボリュームが無ければ失敗します**(黙って飛ばさない)。スキームを通さずに
 テストを走らせたときは、先に `scripts/test/test-volumes.sh attach` を手で呼んでください。CI の Debug ジョブは
 `test-without-building` の前後でも同じスクリプトを呼びます。ゴミ箱は本物に触れず、
-`FileOperationEnvironment.pseudoTrash(at:)` で一時フォルダを代わりにします。
+`FileOperationEnvironment.pseudoTrash(at:)` で一時フォルダを代わりにします。例外は使い捨てボリュームの中だけで、
+`DisposableVolumeTrashTests` がそのボリュームの `.Trashes` へ本物の口で送ります(2026-12-18、利用者の判断)。
+`qooViewerTest-unmount` はアンマウント専用で、`VolumeUnmountTests` だけが窓口から外します(ほかのテストは使わない。外れた後も
+付いたままのディスクイメージは detach がイメージの場所で探して外す。2026-12-18、利用者の判断)。
 
 ビューアは `qooViewerTests/Support/ViewerHarness.swift` から開きます ―― 作業フォルダ・
 `InMemoryLibrary`・その場限りの環境設定を束ね、`ViewerViewModel(usesDiskCaches: false)` で

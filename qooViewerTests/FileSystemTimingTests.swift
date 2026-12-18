@@ -66,11 +66,13 @@ struct FileSystemTimingTests {
     }
 
     /// 終了の時の片付け(セッションの一時フォルダと、予約した全削除)。返すのはメインが待った時間(メインはファイルに触らない)。
-    private static func cleanUpAtTermination(suite: PreferencesSuite, folders: [DocumentFolder], storeURL: URL) -> Duration {
+    private static func cleanUpAtTermination(
+        suite: PreferencesSuite, folders: [DocumentFolder], storeURL: URL, sessionDirectory: URL
+    ) -> Duration {
         ContinuousClock().measure {
             QooViewerApp.cleanUpAtTermination(
                 defaults: suite.defaults, storeURL: storeURL, folders: folders,
-                replaceBackups: DocumentRef(folder: folders[0], name: "replace-backups.json"))
+                replaceBackups: DocumentRef(folder: folders[0], name: "replace-backups.json"), sessionDirectory: sessionDirectory)
         }
     }
 
@@ -208,19 +210,23 @@ struct FileSystemTimingTests {
     /// セッションの一時フォルダ 1 万ファイルと、予約した全削除(置き場 1 万ファイル)。
     @Test func termination() async throws {
         let count = 10_000
-        try FileManager.default.createDirectory(at: TemporaryFileStore.sessionDirectory, withIntermediateDirectories: true)
-        for index in 0..<count {
-            try Data("x".utf8).write(to: TemporaryFileStore.sessionDirectory.appendingPathComponent("\(index).tmp"))
-        }
+        // セッションの一時フォルダは自分の一時フォルダの中に作って渡す(テストのホストの本物を消すと、並んで走るほかのテストの
+        // 一時ファイルまで消える ―― 2026-12-18 の点検。terminationCleanupOffMain と同じ渡し方)。
         let temporary = try TemporaryDirectory("s1-termination")
+        let session = temporary.file("session")
+        try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
+        for index in 0..<count {
+            try Data("x".utf8).write(to: session.appendingPathComponent("\(index).tmp"))
+        }
         let folder = DocumentFolder(testRoot: temporary.file("caches"))
         for index in 0..<count { try folder.write(Data("x".utf8), as: "\(index).bin") }
         let suite = PreferencesSuite(label: "s1-termination")
         defer { withExtendedLifetime(suite) {} }
         suite.defaults.set(true, forKey: QooViewerApp.pendingStoreResetDefaultsKey)
         suite.defaults.set(true, forKey: QooViewerApp.pendingFullResetDefaultsKey)
-        let main = Self.cleanUpAtTermination(suite: suite, folders: [folder], storeURL: temporary.file("store/default.store"))
-        #expect(!FileManager.default.fileExists(atPath: TemporaryFileStore.sessionDirectory.path))
+        let main = Self.cleanUpAtTermination(
+            suite: suite, folders: [folder], storeURL: temporary.file("store/default.store"), sessionDirectory: session)
+        #expect(!FileManager.default.fileExists(atPath: session.path))
         #expect(!folder.exists("0.bin"))
         Self.report("termination (\(count) session files + \(count) reset files): main \(main)")
     }
