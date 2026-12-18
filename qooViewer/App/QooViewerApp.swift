@@ -203,7 +203,7 @@ struct QooViewerApp: App {
         // 本体と対応しないWALはSQLiteが無視するが、無用なファイルを残さない)。
         performPendingStoreResetIfNeeded()
         // ストアを開く前の手順は、メインで同期に触ってよい例外(FileSystem の型コメント「例外」)。
-        FileSystem.onCurrentThread { _ in RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles(at: modelConfiguration.url) }
+        FileSystem.onCurrentThread { RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles(at: modelConfiguration.url, using: $0) }
         // **開く前に**、このストアが新しいqooViewerのものではないかを確かめる
         // (StoreSchemaGuardの型コメント。古いアプリで開くと、SwiftDataが黙って列を消す)。
         confirmOpeningNewerStoreIfNeeded(at: modelConfiguration.url)
@@ -255,7 +255,7 @@ struct QooViewerApp: App {
                 exit(0)
             }
 
-            FileSystem.onCurrentThread { _ in RecordStoreFiles.deleteStoreFiles(at: modelConfiguration.url) }
+            FileSystem.onCurrentThread { RecordStoreFiles.deleteStoreFiles(at: modelConfiguration.url, using: $0) }
             do {
                 let container = try ModelContainer(for: modelSchema, configurations: [modelConfiguration])
                 StoreSchemaGuard.recordOpened(in: .app)
@@ -438,7 +438,7 @@ struct QooViewerApp: App {
     private static func confirmOpeningNewerStoreIfNeeded(at url: URL) {
         let verdict = StoreSchemaGuard.verdict(
             // ストアのファイルを読む(メインで同期に触ってよい例外 ―― ストアを開く前の手順。FileSystem の型コメント「例外」)。
-            storeHashes: FileSystem.onCurrentThread { _ in StoreSchemaGuard.storeHashes(at: url) },
+            storeHashes: FileSystem.onCurrentThread { StoreSchemaGuard.storeHashes(at: url, using: $0) },
             currentHashes: StoreSchemaGuard.currentHashes(for: modelTypes),
             recordedGeneration: StoreSchemaGuard.recordedGeneration(in: .app)
         )
@@ -566,7 +566,7 @@ struct QooViewerApp: App {
         }
 
         nonisolated func removeFiles(_ access: borrowing FileAccess) {
-            RecordStoreFiles.deleteStoreFiles(at: storeURL)
+            RecordStoreFiles.deleteStoreFiles(at: storeURL, using: access)
             guard let full else { return }
             // ディスクキャッシュ。ResetDataSettingsViewが予約時にも消しているが、その後の終了までに
             // 書かれたぶん(ページ寸法の書き戻しなど)を取りこぼさないよう、ここでもう一度消す。

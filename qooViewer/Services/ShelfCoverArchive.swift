@@ -71,7 +71,7 @@ nonisolated enum ShelfCoverArchive {
         let (result, temporary) = try await FileSystem.run { access in
             let temporary = try access.temporaryFile(.forPlacing(at: destination), extension: "zip")
             do {
-                return (try writeArchive(entries: entries, at: .temporary(temporary)), temporary)
+                return (try writeArchive(entries: entries, at: .temporary(temporary), access: access), temporary)
             } catch {
                 temporary.discard(using: access)
                 throw error
@@ -83,13 +83,13 @@ nonisolated enum ShelfCoverArchive {
 
     /// `target`(窓口が払い出したばかりの一時の項目)へzipを書く。取っ手の上で呼ぶ。書かせる枠組み(ZIPFoundation の `.create`)へは、
     /// 書き先の許可を握った URL で(表 3 の frameworkURL の書く側。本の書き出しの `ExportArchiveWriter.create` と同じ)。
-    private static func writeArchive(entries: [Entry], at target: WriteTarget) throws -> ExportResult {
+    private static func writeArchive(entries: [Entry], at target: WriteTarget, access: borrowing FileAccess) throws -> ExportResult {
         let workURL = FileSystem.frameworkURL(writingTo: target)
         let archive = try Archive(url: workURL.url, accessMode: .create)
         var written: [Manifest.Item] = []
         var skipped: [String] = []
         for entry in entries {
-            guard let data = entry.source.read(mapped: true) else {
+            guard let data = entry.source.read(mapped: true, using: access) else {
                 // 保管庫のファイルが消えている(ストアを作り直した等)。1件で全体を止めない。
                 skipped.append(entry.bookID)
                 continue

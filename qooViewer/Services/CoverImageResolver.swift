@@ -236,7 +236,7 @@ nonisolated enum CoverImageResolver {
         if let chosen = snapshot.chosenImage {
             let data = await FileSystem.run(urgency: .soon) { access -> Data? in
                 switch chosen {
-                case .stored(let document): document.read()
+                case .stored(let document): document.read(using: access)
                 case .external(let fileURL): try? access.read(fileURL)
                 }
             }

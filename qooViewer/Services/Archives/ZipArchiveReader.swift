@@ -25,9 +25,13 @@ nonisolated final class ZipArchiveReader: ArchiveReading {
     private var descriptors: [ArchiveEntryDescriptor]?
     private var allEntries: [Entry] = []
     private var nameDecoder: EntryNameDecoder?
+    /// URL で開いたときの書庫の場所と許可(枠組みが読み終えるまで ―― 読み手の寿命の間 ―― 握る。表 1 の 8)。
+    private var location: FrameworkFileURL?
 
     init(url: URL) throws {
-        self.archive = try Archive(url: url, accessMode: .read)
+        let location = FileSystem.frameworkURL(for: url)
+        self.archive = try Archive(url: location.url, accessMode: .read)
+        self.location = location
         indexEntries()
     }
 

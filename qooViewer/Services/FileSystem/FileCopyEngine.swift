@@ -52,10 +52,10 @@ nonisolated enum FileCopyEngine {
     static let stagingNameBytes = stagingPrefix.utf8.count + 12
 
     /// `source` を `destination` へ複製する。`destination` は無い前提(衝突は呼び出し側が解決済み)。
-    /// 一時名へ写してから置く(型コメント)。宛先の名前が埋まっていたら一時名を消して `alreadyExists` を投げる。
+    /// 一時名へ写してから置く(型コメント)。宛先の名前が埋まっていたら一時名を消して `.exists` を投げる(段 6 から `ItemProblem`。利用者に見せる文へは `FileItems` が写す)。
     ///
     /// **写し終えたら、置く前に元が運ぶ間に変わっていないかを確かめる**(`MoveVerification`。変わっていたら一時名を消して
-    /// `sourceChangedDuringOperation`)。以前は呼び出し側が宛先の名前に置いてから確かめて消していたので、その名前にあるものを
+    /// `.changedWhileCopying`)。以前は呼び出し側が宛先の名前に置いてから確かめて消していたので、その名前にあるものを
     /// 自分の写しと決めつけていた。
     ///
     /// - Parameter allowsCloning: false で必ず実コピーにする。**テストのための逃げ道**
@@ -69,29 +69,36 @@ nonisolated enum FileCopyEngine {
         to destination: URL,
         allowsCloning: Bool = true,
         onBytesCopied: @escaping (Int64) -> Void
-    ) throws -> Outcome {
+    ) throws(ItemProblem) -> Outcome {
         let staging = destination.deletingLastPathComponent()
             .appendingPathComponent(stagingPrefix + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased())
         let before = MoveVerification.stamp(of: source)
-        let outcome = try copyRetryingWithoutCloning(
-            from: source, to: staging, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied
-        )
+        let outcome: Outcome
+        do {
+            outcome = try copyRetryingWithoutCloning(
+                from: source, to: staging, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied
+            )
+        } catch let problem as ItemProblem {
+            throw problem
+        } catch {
+            // CLONE 無しのやり直しは 1 回だけで、2 回目はやり直しを投げない(`copyOnce` は errno を `ItemProblem` で投げる)。
+            throw .ioError
+        }
         guard case .completed = outcome else {
-            FileItems.removePartialWrite(at: staging)
+            FileSystem.removePartialWrite(at: staging)
             return outcome
         }
         let trustsModificationDate = FileSystem.volumes().traits(of: source).trustsModificationDate
         if MoveVerification.sourceWasModified(
             before: before, source: source, destination: staging, trustsModificationDate: trustsModificationDate
         ) {
-            FileItems.removePartialWrite(at: staging)
-            throw FileOperationError.sourceChangedDuringOperation(source)
+            FileSystem.removePartialWrite(at: staging)
+            throw .changedWhileCopying
         }
         let code = renameLiftingProtection(from: staging, to: destination)
         guard code == 0 else {
-            FileItems.removePartialWrite(at: staging)
-            if code == EEXIST { throw FileOperationError.alreadyExists(destination) }
-            throw FileOperationError.posixFailure(item: source, errnoCode: code)
+            FileSystem.removePartialWrite(at: staging)
+            throw ItemProblem(errno: code)
         }
         return outcome
     }
@@ -103,7 +110,7 @@ nonisolated enum FileCopyEngine {
         var info = stat()
         let flags = lstat(staging.path, &info) == 0 ? info.st_flags : 0
         let lifted = flags & blocking != 0 && lchflags(staging.path, flags & ~blocking) == 0
-        let code = FileItems.exclusiveRename(from: staging, to: destination)
+        let code = FileSystem.exclusiveRename(from: staging, to: destination)
         if lifted { lchflags((code == 0 ? destination : staging).path, flags) }
         return code
     }
@@ -159,19 +166,19 @@ nonisolated enum FileCopyEngine {
         // ボリュームへ写したときなど)。頂点で断られたときだけ、そこにあるのは他人の項目なので触らない
         // (いまの頂点は一意な一時名なので、ほぼ起きない)。
         if failure != EEXIST || context.reachedChild {
-            FileItems.removePartialWrite(at: destination)
+            FileSystem.removePartialWrite(at: destination)
         }
         // やり直すのは**書きかけが本当に消えたときだけ**。残っていると、copyfile は宛先の既存のフォルダの中へ合流して書く
         // (`宛先/名前/…`。2026-09-14 の 2 回目の監査で実測)ので、2 回目が「成功」しても中身の違う木ができる。
         // errno で絞らない(EACCES・EPERM のほか、状態 callback を挟んで別の値が残ることがあった)。木を歩くのは失敗したときだけ。
-        if allowsCloning, failure != EEXIST, !FileItems.itemExists(at: destination),
+        if allowsCloning, failure != EEXIST, !FileSystem.itemExists(at: destination),
            containsDirectoryBlockingClone(source) {
             throw RetryWithoutCloning(bytesAlreadyReported: context.totalCopied)
         }
         // 木を歩いている間に中止された(`containsDirectoryBlockingClone` は中止で false を返す)なら、失敗ではなく中止として返す
         // (2026-09-15 の 3 回目の監査。以前は利用者の中止が「権限がありません」などの失敗として出た)。書きかけは上で消してある。
         if Cancellation.isRequestedInCurrentScope { return .cancelled }
-        throw FileOperationError.posixFailure(item: source, errnoCode: failure)
+        throw ItemProblem(errno: failure)
     }
 
     private struct RetryWithoutCloning: Error {

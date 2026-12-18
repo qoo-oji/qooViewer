@@ -218,7 +218,7 @@ actor ThumbnailDiskCache {
     @concurrent nonisolated func hasThumbnail(bookKey: BookKey, pageID: String) async -> Bool {
         guard await isEnabled, let folder else { return false }
         let name = Self.entryName(bookKey: bookKey, pageID: pageID)
-        return await FileSystem.run(touching: .appContainerOnly) { _ in folder.exists(name) }
+        return await FileSystem.run(touching: .appContainerOnly) { access in folder.exists(name, using: access) }
     }
 
     /// デコード済みのサムネイルを保存する。失敗しても呼び出し側には影響しない
@@ -340,7 +340,7 @@ actor ThumbnailDiskCache {
     /// `nonisolated`: ディレクトリ全走査をactorの上で行わないため。走査は FileSystem の上で(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
         guard let folder else { return 0 }
-        return await FileSystem.run(urgency: .soon) { _ in folder.totalBytes() }
+        return await FileSystem.run(urgency: .soon) { access in folder.totalBytes(using: access) }
     }
 
     /// キャッシュを丸ごと捨てる(環境設定の「キャッシュ」画面と「リセット」画面から使う)。

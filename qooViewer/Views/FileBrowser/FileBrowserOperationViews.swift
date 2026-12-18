@@ -402,7 +402,7 @@ nonisolated struct ConflictFacts: Sendable {
         let destination = try? access.info(conflict.destination, followingLinks: false, fields).get()
         sourceIsDirectory = source?.kind == .folder
         sourceIsPackage = source?.isPackage == true
-        isFolderPair = access.isMergeableFolder(conflict.source) && access.isMergeableFolder(conflict.destination)
+        isFolderPair = FileItems.isMergeableFolder(conflict.source, access: access) && FileItems.isMergeableFolder(conflict.destination, access: access)
         if let a = source?.modified, let b = destination?.modified, a != b {
             age = b > a ? .destinationNewer : .destinationOlder
         } else {
@@ -427,7 +427,7 @@ nonisolated struct ConflictFacts: Sendable {
         // 再帰しない(以前は入れ子の関数の再帰。取っ手を入れ子の関数に持ち込まず、積み上げで同じ順に辿る ―― 各フォルダの中は名前の順、
         // 両方にあるフォルダはその場で中へ。`FileItems.merge` と同じ形)。読めないフォルダは以前と同じく飛ばす。
         var stack: [(from: URL, to: URL, names: [String], next: Int)] = []
-        if let names = try? access.directoryEntryNames(source) { stack.append((source, destination, names.sorted(), 0)) }
+        if let names = try? FileItems.directoryEntryNames(source, access: access) { stack.append((source, destination, names.sorted(), 0)) }
         while var frame = stack.popLast() {
             guard frame.next < frame.names.count else { continue }
             let name = frame.names[frame.next]
@@ -439,9 +439,9 @@ nonisolated struct ConflictFacts: Sendable {
             let target = frame.to.appendingPathComponent(name)
             if !access.exists(target, followingLinks: false) {
                 note(name)
-            } else if access.isMergeableFolder(child), access.isMergeableFolder(target) {
-                if let names = try? access.directoryEntryNames(child) { stack.append((child, target, names.sorted(), 0)) }
-            } else if access.isNewer(child, than: target) {
+            } else if FileItems.isMergeableFolder(child, access: access), FileItems.isMergeableFolder(target, access: access) {
+                if let names = try? FileItems.directoryEntryNames(child, access: access) { stack.append((child, target, names.sorted(), 0)) }
+            } else if FileItems.isNewer(child, than: target, access: access) {
                 note(name)
             }
         }

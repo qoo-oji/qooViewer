@@ -55,6 +55,13 @@ nonisolated struct ItemFacts: Sendable, Equatable {
         (try? access.info(url, followingLinks: false, [.volume]).get())?.volumeUUID
     }
 
+    /// 項目の記録(窓口 C の `ItemRecord.mountVolume`)に置く、項目が載っているボリュームの同定(`VolumeTable.volumeIdentifier`。
+    /// 止まりうるボリュームへは問い合わせない)。同期フォルダ・自動リネームの対象フォルダの記録が使う(2026-12-18、計画 fs-commonization の
+    /// 段 6 の照合で、機能がそれぞれファイルシステムの窓口から読んでいたのをここへ寄せた。依頼者「A」)。
+    static func mountVolume(of url: URL, access: borrowing FileAccess) -> String? {
+        FileSystem.volumes().volumeIdentifier(of: url, access: access)
+    }
+
     /// 2 つの綴りが同じ実体か(リンクそのものを比べる ―― デバイスとファイル番号)。どちらかが無ければ false。
     static func isSameEntry(_ lhs: URL, _ rhs: URL, access: borrowing FileAccess) -> Bool {
         guard let left = read(lhs, followsLink: false, access: access),

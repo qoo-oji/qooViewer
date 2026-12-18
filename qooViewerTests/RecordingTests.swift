@@ -87,7 +87,7 @@ struct RecordingTests {
         #expect(!folder.exists("a.json"))
 
         let finished = OneShotSignal()
-        folder.saveLatest("b.json", recording: .discarded, make: { .write(Data([0x02])) }, done: { _ in finished.fire() })
+        folder.saveLatest("b.json", recording: .discarded, make: { _ in .write(Data([0x02])) }, done: { _ in finished.fire() })
         #expect(await finished.wait())
         #expect(!folder.exists("b.json"))
 

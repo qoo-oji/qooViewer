@@ -262,3 +262,26 @@
 | 7 展開した項目の日時が `setInfo` を通らず、`WorkFolder.setModificationDate` という別の口がある | 仕様(表 3 の setInfo・CLAUDE.md の one entry point per operation) | 採る | `access.setInfo(_, ItemInfoChange(modified:))` へ替え、`setModificationDate` を外した |
 | 8 照合に渡した差分の後に `RemoveScope`・ロック・アクセス権の欄を外したが、表 3・表 6 が直っていない | 表の書き方 | 一部採る | 表 3 の remove・setInfo の行は段 5 の実装の注記で済んでいた。表 6 の「ロック(変更不可の印)」の行に残っていた `setInfoDatesAndFlags` を `setInfoDateAndTags` へ直した |
 
+
+## 段 6 の見直しの計画の照合(2026-12-18)
+
+| # | 指摘 | 振り分け | 理由・直したこと |
+|---|---|---|---|
+| 1 | 表 2 の 21 の「ENOTDIR だけ」は Foundation の文を出す経路を見落としている | 採る | FileItems.swift の 408・474・1090・1115・1128・1153、FileItems+Archives.swift の 91・117 を読んで確かめた。21 を (a) errno の経路と (b) Foundation の経路に分けて書き直し、表 6 の 21 も広げた。採るかは依頼者に伺う |
+| 2 | FileCopyEngine を窓口に残すのに、使う MoveVerification・FileOperationError を外へ出している | 採る | FileCopyEngine.swift の 75・84・88・94・174 で確かめた。MoveVerification は窓口に残し、copyItem は ItemProblem を投げる(`.changedWhileCopying` を足す) |
+| 3 | readsOnlySpots は読み込み層を選ばせる引数で、表 7 の判断と食い違う | 採る | 2 の直しで要らなくなったので外した |
+| 4 | 圧縮の元を窓口の読み手で読むと、ネットワークで読み込み層を通るようになる | 採る | 表 2 の 9 と同じ遅くなり方になる。使い方の意味の引数 `readsOnce` を足し、窓口はどのボリュームでも素の読みにする(今と同じ読み方) |
+| 5 | synchronize の形が今の型・書き手と合わない | 採る | ZipCompressor.swift:184 は ZIPFoundation が書いたファイルを開き直して fsync する。URL を受け取る取っ手のメソッドに書き直した |
+| 6 | 表 7 の古い 3 行が改訂と逆のまま | 採る | 印と置き換え先を書いた。差し替えの口は FileOperationEnvironment に残ると表 3 の trash に書いた |
+| 7 | volumeDetails・hasTrash・trash の文言が古い配置のまま | 採る | volumeDetails に `supportsCloning` を足し(FileOperationPreflight.swift:142 の直の読みの置き換え先)、hasTrash・trash を書き直した |
+| 8 | 許すフォルダ Services/FileOperations/ に部品でないファイルがある | 採る | 部品の置き場を新しいフォルダ Services/FileItems/ に分け、Services/FileOperations/ には機能側の文言・音・知らせ・アラートを残す |
+| 9 | 新しい口・引数の確かめが表 6 に無い | 採る | move・remove・openForReading・setInfo・ItemProblem・copy の行にテストを足した |
+| 補 | 引き継ぎに段 6 の見直しが無い | 採る | 1 行足した |
+
+## 段 6 の実装の照合(2026-12-18)
+
+| # | 指摘 | 振り分け | 理由・直したこと |
+|---|---|---|---|
+| 1 | 表 1 の 9 の文書(.claude/rules の 4 ファイル・docs/02・03・06・08・10)に、移した型(`FileOperationService`・`MountTable`・`BookmarkResolution`・`SecurityScopedHandoff`)が今の入口として残っている | 採る | 当たる行を読んで確かめた。今の名前(`FileItems`・`VolumeTable`・`FileAccess.resolveBookmark`・`AccessScope.handOff`・`AccessTests`・`VolumeTests`)へ直した。段 5 で改名した `FileOperationOptions` → `TransferOptions`・`placeExportedFile` → `FileItems.place` も一緒に。「〜までは」の履歴の書き方と docs/13(履歴)は残した |
+| 2 | 表 1 の 8 の最後の文(窓口の同定の材料を読む関数も処置の表の対象)が台帳に入っていない | 採る | identity.py に `material_readers` を足した。上がった 12 件のうち 9 件は本体を読んで決まった区分を付けた。残る 3 件(同期フォルダ・自動リネームの対象フォルダの記録のボリューム、本でないフォルダの片付けの照合)は窓口の仕事なので伺い、依頼者が案 A(窓口へ口を足す)を選んだ(2026-12-18「A」): `ItemFacts.mountVolume`・`ItemStatus.isOnRecordedVolume`(表 3)。答えは前と同じ |
+| 3 | 書き上げた zip の末尾の確かめに `readsOnce` を使うのが表 3 に無く、引数の意味(始めから終わりまで)とも合わない | 採る(表とコメントを直す。コードはそのまま) | 段 6 の前も `open(O_NOFOLLOW)` の直の読みで一時の写しを作っていなかった(HEAD の ZipCompressor.swift:184)ので、振る舞いは同じ。引数の意味を「同じ所を 1 回だけ読む」に直し、表 3 に使い所を書き足した |

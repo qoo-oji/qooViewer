@@ -1751,7 +1751,7 @@ final class CollectionStore: ObservableObject {
                     let status = Self.syncFolderStatus(folder, volumes: volumes, access: access)
                     folderStatuses[id] = status
                     if status == .present, folder.recordedVolume == nil,
-                       let volume = volumes.mounts.volumeIdentifier(of: URL(fileURLWithPath: folder.path, isDirectory: true), access: access) {
+                       let volume = ItemFacts.mountVolume(of: URL(fileURLWithPath: folder.path, isDirectory: true), access: access) {
                         folderVolumes[id] = volume
                     }
                 }

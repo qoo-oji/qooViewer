@@ -66,9 +66,9 @@ nonisolated struct WorkFolder: Sendable {
         chmod(path, mode)
     }
 
-    /// 直下の名前(`readdir`。`._*` も省かない ―― `FileItems.directoryEntryNames`)。
+    /// 直下の名前(`readdir`。`._*` も省かない ―― `FileSystem.entryNames(inFolderAt:)`)。
     func entryNames(_ relative: String = "", using access: borrowing FileAccess) throws -> [String] {
-        try FileItems.directoryEntryNames(atPath: try location(relative).path)
+        try FileSystem.entryNames(inFolderAt: try location(relative).path)
     }
 
     /// 空になった作業フォルダを外す。FAT/exFAT でカーネルが作った AppleDouble(`._*`)は先に消し、**空のときだけ** `rmdir` する ――
@@ -105,11 +105,12 @@ nonisolated enum WorkPurpose: Sendable {
 
 nonisolated extension FileAccess {
     /// `folder` の中に作業フォルダを作る(所有者だけが読める 0o700 ―― 書いている途中を他人に見せない)。最後の移動を名前の付け替えで
-    /// 一瞬にするため、置き先と同じフォルダに作る(別のボリュームから運ぶと全部をもう一度写す)。失敗は `folder` についての errno。
-    func makeWorkFolder(in folder: URL, _ purpose: WorkPurpose) throws -> WorkFolder {
+    /// 一瞬にするため、置き先と同じフォルダに作る(別のボリュームから運ぶと全部をもう一度写す)。失敗は `ItemProblem`(利用者に見せる文へは
+    /// 呼んだ `FileItems` が `folder` についての失敗として写す。段 6)。
+    func makeWorkFolder(in folder: URL, _ purpose: WorkPurpose) throws(ItemProblem) -> WorkFolder {
         let url = folder.appendingPathComponent("\(purpose.prefix)\(UUID().uuidString)", isDirectory: true)
         guard mkdir(url.path, 0o700) == 0 else {
-            throw FileOperationError.posixFailure(item: folder, errnoCode: errno)
+            throw ItemProblem(errno: errno)
         }
         return WorkFolder(url: url)
     }

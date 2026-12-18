@@ -424,7 +424,7 @@ actor CollectionTileImageStore {
         guard let folder else { return }
         let prefixes = Set(collectionIDs.map { $0.uuidString + "-" })
         await FileSystem.run(urgency: .soon) { access in
-            for entry in folder.entries() where prefixes.contains(where: { entry.name.hasPrefix($0) }) {
+            for entry in folder.entries(using: access) where prefixes.contains(where: { entry.name.hasPrefix($0) }) {
                 folder.remove(entry.name, using: access)
             }
         }
@@ -436,7 +436,7 @@ actor CollectionTileImageStore {
         guard let folder else { return }
         let keep = Set(collectionIDs.map { $0.uuidString })
         await FileSystem.run(urgency: .soon) { access in
-            for entry in folder.entries() where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
+            for entry in folder.entries(using: access) where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
                 let base = (entry.name as NSString).deletingPathExtension
                 // "<collectionID>-<署名>"。このアプリが書いたものでなければ触らない。
                 guard let separator = base.lastIndex(of: "-"),
@@ -461,7 +461,7 @@ actor CollectionTileImageStore {
     /// 容量の刈り込みは窓口の `trim`(上限は固定なので世代管理は持たない)。
     private nonisolated static func pruneOldSheets(in folder: DocumentFolder, collectionID: UUID, access: borrowing FileAccess) {
         let prefix = collectionID.uuidString + "-"
-        let mine = folder.entries()
+        let mine = folder.entries(using: access)
             .filter { $0.name.hasPrefix(prefix) }
             .sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
         for entry in mine.dropFirst(sheetsPerCollection) {

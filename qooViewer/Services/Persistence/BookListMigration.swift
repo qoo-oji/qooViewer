@@ -88,8 +88,8 @@ nonisolated enum BookListMigration {
     @MainActor
     static func migrateCorpus(records: Records, document: DocumentRef) async {
         // 以前も版の違う・読めない corpus.json は無いものとして始めた(機能が記録し直す写し)。
-        guard let read = await FileSystem.run(urgency: .soon, { (_: borrowing FileAccess) -> StoredCorpus?? in
-            guard let data = document.read() else { return nil }
+        guard let read = await FileSystem.run(urgency: .soon, { (access: borrowing FileAccess) -> StoredCorpus?? in
+            guard let data = document.read(using: access) else { return nil }
             return .some(try? JSONDecoder().decode(StoredCorpus.self, from: data))
         }), let existing = records.allIfReadable(CorpusBookRow.self) else { return }
         if existing.isEmpty, let stored = read, stored.version == 1 {

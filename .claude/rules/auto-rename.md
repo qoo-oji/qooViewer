@@ -33,6 +33,6 @@ answers a request with an earlier picture of the same long side, so the display 
 returned picture of another aspect is resampled (2026-09-29); a change in how video pictures are made bumps
 `VideoThumbnailer.cacheVariant`, never `FileBrowserThumbnailKey.generation`. Anything in the file browser that reads a folder the user has not entered
 (tree triangles, thumbnails, the video warmer) must skip TCC-protected locations by path string alone
-(`DirectoryProbe.protectedPrefixes`) and network volumes by `MountTable` — checking by touching them is itself what
+(`DirectoryProbe.protectedPrefixes`) and network volumes by `VolumeTable` (`FileSystem.volumes()`) — checking by touching them is itself what
 raises the TCC dialog or blocks for 30 s (docs/15 「サンドボックスと TCC の約束」). Design in `docs/15-file-browser.md`,
 remaining stages and the handoff in `docs/plans/file-browser-plan.md`.

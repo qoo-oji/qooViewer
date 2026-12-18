@@ -9,7 +9,7 @@ import Foundation
 /// 材料自体は完全に同一のため)。
 ///
 /// nonisolated: 各Exporter(nonisolated enum、メインアクター外)が受け取るため
-/// (詳細はServices/ArchiveReading.swift冒頭のコメント参照)。
+/// (詳細はServices/Archives/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated struct ExportBookmark {
     /// 元のPageRef.sortKey(BookLoaderが読み込んだ、並べ替え前のページキー)。
     let pageKey: String

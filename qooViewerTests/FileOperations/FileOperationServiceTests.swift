@@ -211,7 +211,8 @@ struct FileOperationServiceTests {
     func copyEngineRefusesToOverwrite() throws {
         let source = try write("new", to: "excl/src.txt")
         let destination = try write("healthy", to: "excl/dst.txt")
-        #expect(throws: FileOperationError.self) {
+        // 段 6 から写す手順は窓口の答え(`ItemProblem`)で失敗を返す(表 3 の copy)。
+        #expect(throws: ItemProblem.exists) {
             _ = try FileCopyEngine.copy(from: source, to: destination, allowsCloning: false) { _ in }
         }
         #expect(try read(destination) == "healthy")
@@ -221,10 +222,10 @@ struct FileOperationServiceTests {
     func degradedRenameRefusesToOverwrite() throws {
         let source = try write("new", to: "degraded/src.txt")
         let destination = try write("healthy", to: "degraded/dst.txt")
-        #expect(FileItems.renameCheckingDestinationFirst(from: source, to: destination) == EEXIST)
+        #expect(FileSystem.renameCheckingDestinationFirst(from: source, to: destination) == EEXIST)
         #expect(try read(destination) == "healthy")
         let free = temporary.file("degraded/free.txt")
-        #expect(FileItems.renameCheckingDestinationFirst(from: source, to: free) == 0)
+        #expect(FileSystem.renameCheckingDestinationFirst(from: source, to: free) == 0)
         #expect(try read(free) == "new")
     }
 
@@ -323,7 +324,7 @@ struct FileOperationServiceTests {
         _ = try write("old", to: "replace-trash-fails/dst/a.txt")
         let destination = temporary.file("replace-trash-fails/dst")
         var environment = FileOperationEnvironment.pseudoTrash(at: trash)
-        environment.trashItemSynchronously = { _ in nil }
+        environment.trashItemSynchronously = { _, _ in nil }
         let failingTrash = FileItems(environment: environment)
 
         let outcome = try await failingTrash.transfer([source], to: destination, .copy, options: .init(conflictPolicy: .replace))
@@ -1003,8 +1004,9 @@ struct FileOperationServiceTests {
         for index in 0..<50 { try Data().write(to: root.appendingPathComponent("f\(index).jpg")) }
         let inner = root.appendingPathComponent("inner", isDirectory: true)
         try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
-        let entries = try FileItems.directoryEntries(atPath: root.path)
-        #expect(entries.filter { $0.type == UInt8(DT_DIR) }.map(\.name) == ["inner"])
+        // 種類はディレクトリの項目から(段 6 から窓口の一覧の `kinds` ―― readdir の d_type)。
+        let folders = try FileSystem.onCurrentThread { try $0.list(root, ListOptions(includesHidden: true, kinds: [.folder])) }
+        #expect(folders.map(\.name) == ["inner"])
         #expect(FileItems.firstUnremovableFolder(under: root) == nil)
         chmod(inner.path, 0o555)
         defer { chmod(inner.path, 0o755) }

@@ -107,7 +107,7 @@ actor FileBrowserThumbnailDiskCache {
         guard await isEnabled, let folder else { return nil }
         let name = Self.entryName(for: key)
         return await FileSystem.run(touching: .appContainerOnly) { access in
-            guard let data = folder.read(name) else { return nil }
+            guard let data = folder.read(name, using: access) else { return nil }
             folder.touchIfStale(name, using: access)
             return data
         }
@@ -118,7 +118,7 @@ actor FileBrowserThumbnailDiskCache {
     @concurrent nonisolated func contains(_ key: FileBrowserThumbnailKey) async -> Bool {
         guard await isEnabled, let folder else { return false }
         let name = Self.entryName(for: key)
-        return await FileSystem.run(touching: .appContainerOnly) { _ in folder.exists(name) }
+        return await FileSystem.run(touching: .appContainerOnly) { access in folder.exists(name, using: access) }
     }
 
     /// `recording` が `.discarded`(シークレットウインドウのセルだけが待つ絵・シークレットフォルダの中の項目)なら書かない
@@ -150,7 +150,7 @@ actor FileBrowserThumbnailDiskCache {
     @concurrent nonisolated func bytesAvailableForWarming() async -> Int {
         guard let folder else { return 0 }
         let limit = await configuration.maxTotalBytes
-        return max(0, limit / 2 - (await FileSystem.run(urgency: .soon) { _ in folder.totalBytes() }))
+        return max(0, limit / 2 - (await FileSystem.run(urgency: .soon) { access in folder.totalBytes(using: access) }))
     }
 
     // MARK: - 設定(AppPreferences が押し込む)
@@ -195,7 +195,7 @@ actor FileBrowserThumbnailDiskCache {
     /// 大きさはディスクの上で確保されている量で数える(窓口の `totalBytes`。刈り込みと同じ)。走査は FileSystem の上(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
         guard let folder else { return 0 }
-        return await FileSystem.run(urgency: .soon) { _ in folder.totalBytes() }
+        return await FileSystem.run(urgency: .soon) { access in folder.totalBytes(using: access) }
     }
 
     /// 丸ごと消す。削除は actor の外で行い、終わってから戻る(呼び出し側が使用量を測り直す)。

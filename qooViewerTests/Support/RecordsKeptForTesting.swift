@@ -48,7 +48,7 @@ extension DocumentFolder {
 
     func saveLatest(_ name: String, make: @escaping @Sendable () throws -> DocumentSave,
                     done: (@Sendable (Error?) -> Void)? = nil) {
-        saveLatest(name, recording: .kept, make: make, done: done)
+        saveLatest(name, recording: .kept, make: { _ in try make() }, done: done)
     }
 }
 

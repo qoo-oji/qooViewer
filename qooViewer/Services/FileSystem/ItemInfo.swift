@@ -19,6 +19,10 @@ nonisolated enum ItemProblem: Error, Sendable, Equatable {
     case invalid
     case ioError
     case timedOut(seconds: Double)
+    /// 別のボリュームへの名前の変更(EXDEV)。写して消すかは呼んだ側(`FileItems`)が決める(段 6)。
+    case crossesVolumes
+    /// 写す口(`copyItem`)が、元が運ぶ間に変わったので置かずに止めた(`MoveVerification`。段 6)。
+    case changedWhileCopying
     case other(message: String)
 
     /// errno の写し。機能が分けている番号だけを名前の付いた場合にし、残りは OS の説明を持つ `other`。
@@ -37,6 +41,7 @@ nonisolated enum ItemProblem: Error, Sendable, Equatable {
         case ELOOP: self = .tooManyLinks
         case EINVAL: self = .invalid
         case EIO: self = .ioError
+        case EXDEV: self = .crossesVolumes
         default: self = .other(message: NSError(domain: NSPOSIXErrorDomain, code: Int(code)).localizedDescription)
         }
     }
@@ -46,6 +51,11 @@ nonisolated extension ItemProblem: LocalizedError {
     /// 利用者に見せる説明(OS の説明。名前の付いた場合は、その代表の errno の説明)。
     var errorDescription: String? {
         if case .other(let message) = self { return message }
+        // 期限(`FileSystem.withDeadline`)は、以前それを投げていた `FileOperationError.timedOut` と同じ文(段 6 で窓口の型へ)。
+        if case .timedOut(let seconds) = self {
+            let shown = seconds < 1 ? String(format: "%.1f", seconds) : String(Int(seconds))
+            return String(format: String(localized: "The volume didn’t respond within %@ seconds.", language: AppLanguage.currentLocale), shown)
+        }
         return NSError(domain: NSPOSIXErrorDomain, code: Int(representativeErrno)).localizedDescription
     }
 
@@ -63,8 +73,9 @@ nonisolated extension ItemProblem: LocalizedError {
         case .notSupported: ENOTSUP
         case .tooManyLinks: ELOOP
         case .invalid: EINVAL
-        case .ioError, .other: EIO
+        case .ioError, .other, .changedWhileCopying: EIO
         case .timedOut: ETIMEDOUT
+        case .crossesVolumes: EXDEV
         }
     }
 }
@@ -149,6 +160,8 @@ nonisolated struct ItemInfo: Sendable, Equatable {
     var statusChangedStamp: ItemTimestamp?
     /// 権限の設定(所有者・グループ・その他のビット)だけで見て、書けるか(サンドボックスが断っているのかを `isWritable` と比べて知る)。
     var permissionsAllowWriting: Bool?
+    /// 権限のビット(`st_mode` の下位 12 ビット。zip に書く ―― 段 6 の `ZipCompressor`)。
+    var mode: UInt16?
     // `resourceValues`
     var isPackage: Bool?
     var isAlias: Bool?
@@ -219,7 +232,10 @@ nonisolated extension FileAccess {
                 info.createdStamp = ItemTimestamp(status.st_birthtimespec)
                 info.statusChangedStamp = ItemTimestamp(status.st_ctimespec)
             }
-            if fields.contains(.permissions) { info.permissionsAllowWriting = Self.modeAllowsWriting(status) }
+            if fields.contains(.permissions) {
+                info.permissionsAllowWriting = Self.modeAllowsWriting(status)
+                info.mode = UInt16(status.st_mode & 0o7777)
+            }
         }
         let resourceFields = fields.intersection(.fromResourceValues)
         if !resourceFields.isEmpty {

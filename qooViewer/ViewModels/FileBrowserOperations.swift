@@ -318,7 +318,7 @@ final class FileBrowserOperations: ObservableObject {
                 let candidates = movers
                 let locked = await FileSystem.run { access in
                     let mounts = FileSystem.volumes()
-                    return candidates.filter { access.movingIsBlockedByLock($0, to: folder, mounts: mounts) }
+                    return candidates.filter { FileItems.movingIsBlockedByLock($0, to: folder, mounts: mounts, access: access) }
                 }
                 if !locked.isEmpty {
                     switch await self.asking(openBookCheck: movers, { await $0.confirmLockedItems(locked, totalCount: movers.count + copies.count, action: .move) }) ?? .stop {
@@ -428,7 +428,7 @@ final class FileBrowserOperations: ObservableObject {
             // 「ゴミ箱に入れる」も、ここで止まる。
             let mountPoints = await FileSystem.run { access in
                 let mounts = FileSystem.volumes()
-                return remaining.filter { access.containsMountPoint($0, mounts: mounts) }
+                return remaining.filter { FileItems.containsMountPoint($0, mounts: mounts, access: access) }
             }
             if let volume = mountPoints.first {
                 self.presenter?.showProblem(FileBrowserProblem(
@@ -450,7 +450,7 @@ final class FileBrowserOperations: ObservableObject {
                 let refusal = await FileSystem.run { (access: borrowing FileAccess) -> FileOperationError? in
                     // 最初に断る 1 件で止める(`lazy` の閉包は逃げるので取っ手を捕まえられない ―― 素の繰り返しで書く)。
                     for item in deleting {
-                        if let refusal = access.removalRefusal(for: item) { return refusal }
+                        if let refusal = FileItems.removalRefusal(for: item, access: access) { return refusal }
                     }
                     return nil
                 }
@@ -465,7 +465,7 @@ final class FileBrowserOperations: ObservableObject {
             // 邪魔をする(中にロックされた項目があるフォルダは送れる。実測)が、完全に削除するなら中の項目も見る。
             let candidates = urls
             let locked = await FileSystem.run { access in
-                candidates.filter { canTrash ? access.isLocked($0) : access.containsLockedItem($0) }
+                candidates.filter { canTrash ? FileItems.isLocked($0, access: access) : FileItems.containsLockedItem($0, access: access) }
             }
             var unlocking = false
             if !locked.isEmpty {
@@ -547,7 +547,7 @@ final class FileBrowserOperations: ObservableObject {
             guard let newName = await self.confirmedRenameName(for: entry, typed: newName) else { return }
             // ロックされた項目は尋ねてから(移動と同じ。2026-09-14)。
             var unlocking = false
-            if await FileSystem.run({ access in access.isLocked(url) }) {
+            if await FileSystem.run({ access in FileItems.isLocked(url, access: access) }) {
                 guard await self.asking(openBookCheck: [url], { await $0.confirmLockedItems([url], totalCount: 1, action: .rename) }) == .proceed else { return }
                 unlocking = true
             }
@@ -604,7 +604,7 @@ final class FileBrowserOperations: ObservableObject {
         if name == original { return nil }
         let target = url.deletingLastPathComponent().appendingPathComponent(name)
         let taken = await FileSystem.run { access in
-            access.exists(target, followingLinks: false) && !access.isSameEntry(url, target)
+            access.exists(target, followingLinks: false) && !FileItems.isSameEntry(url, target, access: access)
         }
         if taken {
             await presenter?.reportNameTaken(name)
@@ -657,7 +657,7 @@ final class FileBrowserOperations: ObservableObject {
             guard !renames.isEmpty else { return }
             // ロックされた項目は尋ねてから(1 件の名前の変更と同じ)。
             let candidates = renames.map(\.item)
-            let locked = await FileSystem.run { access in candidates.filter { access.isLocked($0) } }
+            let locked = await FileSystem.run { access in candidates.filter { FileItems.isLocked($0, access: access) } }
             var unlocking = false
             if !locked.isEmpty {
                 switch await self.asking(openBookCheck: targets, { await $0.confirmLockedItems(locked, totalCount: renames.count, action: .rename) }) ?? .stop {
@@ -939,7 +939,7 @@ final class FileBrowserOperations: ObservableObject {
                 guard answer.policy == .replace else { return answer }
                 let target = conflict.destination
                 let blocked = await FileSystem.run { access in
-                    access.replacingIsBlockedByLock(target, deletesImmediately: deletesImmediately)
+                    FileItems.replacingIsBlockedByLock(target, deletesImmediately: deletesImmediately, access: access)
                 }
                 guard blocked else { return answer }
                 switch await presenter.confirmLockedItems([target], totalCount: 1, action: .replace(deletesImmediately: deletesImmediately)) {

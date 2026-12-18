@@ -23,7 +23,7 @@ import Foundation
 ///
 /// nonisolated: このプロジェクトの既定のアクター隔離はMainActorのため、明示しないと
 /// メインアクター限定になり、`WindowGroup(for:)`の要求(Sendableな値型)と噛み合わなくなる
-/// (Services/ArchiveReading.swift冒頭のコメント参照)。
+/// (Services/Archives/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
     /// 1件のみなら従来どおりの1冊(フォルダ / zip・rar・7z / PDF / EPUB / 画像1枚)。
     /// 2件以上なら、それらの画像をまとめた「その場限りの本」(MangaBook.BookOrigin参照)。

@@ -17,10 +17,17 @@ nonisolated enum DiskFootprint {
         values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? values.fileSize ?? 0
     }
 
+    /// 窓口の情報で頼む欄(段 6 ―― 文書の窓口・容量の走査は窓口の一覧と情報で読む)。
+    static let fields: ItemFields = [.allocatedSize, .fileSize]
+
+    /// 確保されている大きさ(取れなければ見かけの長さ。上と同じ決め方)。
+    static func bytes(_ info: ItemInfo) -> Int {
+        info.allocatedSize ?? info.fileSize ?? 0
+    }
+
     /// 1 つのファイルの、確保されている大きさ(読めなければ nil)。
-    static func bytes(of url: URL) -> Int? {
-        guard let values = try? url.resourceValues(forKeys: resourceKeys) else { return nil }
-        return bytes(values)
+    static func bytes(of url: URL, access: borrowing FileAccess) -> Int? {
+        (try? access.info(url, followingLinks: false, fields).get()).map(bytes)
     }
 }
 
@@ -195,10 +202,10 @@ nonisolated enum StorageUsageScanner {
     static func scan(_ locations: Locations, using access: borrowing FileAccess) -> StorageUsage? {
         let rootPath = comparablePath(locations.containerRoot)
         // 内訳のフォルダがあれば 0 から数え始める。コンテナの中にあれば、下の 1 回の走査で振り分けるための接頭辞を持つ。
-        func bucket(_ directory: URL?) -> Bucket {
-            guard let directory, isExistingDirectory(directory) else { return Bucket(directory: directory) }
+        func bucket(_ directory: URL?, _ access: borrowing FileAccess) -> Bucket {
+            guard let directory, isExistingDirectory(directory, access) else { return Bucket(directory: directory) }
             let path = comparablePath(directory)
-            guard path.hasPrefix(rootPath + "/") else { return Bucket(directory: directory, size: directorySize(at: directory)) }
+            guard path.hasPrefix(rootPath + "/") else { return Bucket(directory: directory, size: directorySize(at: directory, access)) }
             return Bucket(directory: directory, size: DirectorySize(bytes: 0, fileCount: 0), prefix: path)
         }
         enum Name: CaseIterable {
@@ -220,7 +227,7 @@ nonisolated enum StorageUsageScanner {
             }
         }
         var buckets: [Name: Bucket] = [:]
-        for name in Name.allCases { buckets[name] = bucket(directory(name)) }
+        for name in Name.allCases { buckets[name] = bucket(directory(name), access) }
         // 一時フォルダ(この起動の一時の項目・前の起動の残り)は窓口が 1 回の走査で数える(`FileAccess.temporaryUsage`。段 5 ――
         // 以前はここで一時フォルダの中を数え、残りの判定もしていた)。コンテナの中にあれば、下の走査ではその下へ降りずに合計へ足す。
         guard let temporary = access.temporaryUsage(
@@ -231,28 +238,32 @@ nonisolated enum StorageUsageScanner {
         let prefixed = Name.allCases.compactMap { name in buckets[name]?.prefix.map { (name, $0) } }
 
         var container: DirectorySize?
-        if isExistingDirectory(locations.containerRoot),
-           let enumerator = FileManager.default.enumerator(
-               at: locations.containerRoot, includingPropertiesForKeys: Array(sizeKeys), options: []
-           ) {
+        if isExistingDirectory(locations.containerRoot, access) {
             var total = DirectorySize(bytes: temporaryIsInside ? temporary.totalBytes : 0, fileCount: 0)
-            for case let url as URL in enumerator {
-                if Cancellation.isRequestedInCurrentScope { return nil }
-                guard let values = try? url.resourceValues(forKeys: sizeKeys), values.isSymbolicLink != true else { continue }
-                guard values.isRegularFile == true else {
-                    if temporaryIsInside, comparablePath(url) == temporaryRootPath { enumerator.skipDescendants() }
-                    continue
+            do {
+                try access.forEachItem(in: locations.containerRoot, Self.walkOptions, Self.sizeFields) { item in
+                    if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
+                    // 種類を読めなかった項目とリンクは数えない(以前の `resourceValues` の失敗・`isSymbolicLink` と同じ)。
+                    guard let kind = item.info.kind, kind != .symbolicLink else { return .continue }
+                    guard kind == .file else {
+                        return temporaryIsInside && comparablePath(item.url) == temporaryRootPath ? .skipDescendants : .continue
+                    }
+                    let size = DiskFootprint.bytes(item.info)
+                    total.bytes += size
+                    total.fileCount += 1
+                    let path = comparablePath(item.url)
+                    if let (name, _) = prefixed.first(where: { path.hasPrefix($0.1 + "/") }) {
+                        buckets[name]?.size?.bytes += size
+                        buckets[name]?.size?.fileCount += 1
+                    }
+                    return .continue
                 }
-                let size = DiskFootprint.bytes(values)
-                total.bytes += size
-                total.fileCount += 1
-                let path = comparablePath(url)
-                if let (name, _) = prefixed.first(where: { path.hasPrefix($0.1 + "/") }) {
-                    buckets[name]?.size?.bytes += size
-                    buckets[name]?.size?.fileCount += 1
-                }
+                container = total
+            } catch is CancellationError {
+                return nil
+            } catch {
+                // コンテナを辿れなかった(以前の `enumerator` が nil)。
             }
-            container = total
         }
         guard !Cancellation.isRequestedInCurrentScope else { return nil }
         func bytes(_ name: Name) -> Int? { buckets[name]?.size?.bytes }
@@ -273,7 +284,7 @@ nonisolated enum StorageUsageScanner {
             smartLibraryCatalogBytes: bytes(.smartLibrary),
             metadataRulesBytes: bytes(.metadataRules),
             metadataCorpusBytes: bytes(.metadataCorpus),
-            databaseBytes: databaseSize(storeURL: locations.databaseStoreURL),
+            databaseBytes: databaseSize(storeURL: locations.databaseStoreURL, access),
             preferencesBytes: bytes(.preferences),
             scannedAt: Date()
         )
@@ -284,9 +295,9 @@ nonisolated enum StorageUsageScanner {
         PlaceKey(url).value
     }
 
-    private static func isExistingDirectory(_ url: URL) -> Bool {
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    /// フォルダがあるか(リンクの先で見る ―― 以前の `fileExists(atPath:isDirectory:)` と同じ)。
+    private static func isExistingDirectory(_ url: URL, _ access: borrowing FileAccess) -> Bool {
+        (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
     }
 
     private struct DirectorySize {
@@ -294,39 +305,37 @@ nonisolated enum StorageUsageScanner {
         var fileCount: Int
     }
 
-    private static let sizeKeys: Set<URLResourceKey> = DiskFootprint.resourceKeys.union([.isRegularFileKey, .isSymbolicLinkKey])
+    /// 辿り方(以前の `enumerator(options: [])` と同じく隠し項目もパッケージの中も)と読む欄。
+    private static let walkOptions = ListOptions(descends: true, includesHidden: true, descendsIntoPackages: true)
+    private static let sizeFields: ItemFields = DiskFootprint.fields.union(.kind)
 
     /// ディレクトリが存在しなければnil(「無い」と「空」を区別する)。
-    private static func directorySize(at directory: URL) -> DirectorySize? {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
-              isDirectory.boolValue,
-              let enumerator = FileManager.default.enumerator(
-                at: directory, includingPropertiesForKeys: Array(sizeKeys), options: []
-              )
-        else { return nil }
+    private static func directorySize(at directory: URL, _ access: borrowing FileAccess) -> DirectorySize? {
+        guard isExistingDirectory(directory, access) else { return nil }
         var total = 0
         var count = 0
-        for case let url as URL in enumerator {
-            if Cancellation.isRequestedInCurrentScope { return nil }
-            guard let values = try? url.resourceValues(forKeys: sizeKeys),
-                  values.isSymbolicLink != true,
-                  values.isRegularFile == true
-            else { continue }
-            total += DiskFootprint.bytes(values)
-            count += 1
+        do {
+            try access.forEachItem(in: directory, walkOptions, sizeFields) { item in
+                if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
+                guard item.info.kind == .file else { return .continue }
+                total += DiskFootprint.bytes(item.info)
+                count += 1
+                return .continue
+            }
+        } catch {
+            // 中止なら nil。辿れなかった(以前の `enumerator` が nil)のも nil。
+            return nil
         }
         return DirectorySize(bytes: total, fileCount: count)
     }
 
     /// ストア本体が無ければnil。WAL/SHMは無いことも普通なので、あるぶんだけ足す。
-    private static func databaseSize(storeURL: URL) -> Int? {
-        func size(_ url: URL) -> Int? { DiskFootprint.bytes(of: url) }
-        guard let base = size(storeURL) else { return nil }
+    private static func databaseSize(storeURL: URL, _ access: borrowing FileAccess) -> Int? {
+        guard let base = DiskFootprint.bytes(of: storeURL, access: access) else { return nil }
         let directory = storeURL.deletingLastPathComponent()
         let name = storeURL.lastPathComponent
         return base
-            + (size(directory.appendingPathComponent(name + "-wal")) ?? 0)
-            + (size(directory.appendingPathComponent(name + "-shm")) ?? 0)
+            + (DiskFootprint.bytes(of: directory.appendingPathComponent(name + "-wal"), access: access) ?? 0)
+            + (DiskFootprint.bytes(of: directory.appendingPathComponent(name + "-shm"), access: access) ?? 0)
     }
 }

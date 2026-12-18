@@ -1,6 +1,6 @@
 import Foundation
 
-// ファイル操作の失敗(`FileOperationError`。値の型は窓口の Services/FileSystem/FileOperationTypes.swift)を利用者に見せる文言。
+// ファイル操作の失敗(`FileOperationError`。値の型は利用者の項目の部品 Services/FileItems/FileOperationTypes.swift)を利用者に見せる文言。
 // 表 1 の 2: 値の型は窓口へ、Finder と同じ言い回しの説明は機能の側のファイルへ分けて残す(段 5、2026-12-18)。
 
 extension FileOperationError: LocalizedError {
@@ -15,6 +15,9 @@ extension FileOperationError: LocalizedError {
         case let .posixFailure(item, code):
             return String(format: String(localized: "The operation couldn’t be completed for “%1$@”. %2$@", language: locale),
                           item.lastPathComponent, PosixFailure.reason(code))
+        case let .failedWithReason(item, reason):
+            return String(format: String(localized: "The operation couldn’t be completed for “%1$@”. %2$@", language: locale),
+                          item.lastPathComponent, reason)
         case let .insufficientFreeSpace(required, available, destination):
             let formatter = ByteCountFormatter()
             return String(
@@ -131,6 +134,20 @@ nonisolated enum PosixFailure {
         default:
             return NSError(domain: NSPOSIXErrorDomain, code: Int(code)).localizedDescription
         }
+    }
+    /// 窓口の答えから(表 2 の 21、段 6): 名前の付いた場合はその代表の errno の文、`other` は OS の説明のまま、期限はその文。
+    static func reason(_ problem: ItemProblem) -> String {
+        switch problem {
+        case .other(let message): message
+        case .timedOut: problem.localizedDescription
+        default: reason(problem.representativeErrno)
+        }
+    }
+
+    /// 窓口の答えならそれから、ほかの失敗はその説明(`FileItems.failureReason` と同じ)。
+    static func reason(_ error: any Error) -> String {
+        if let problem = error as? ItemProblem { return reason(problem) }
+        return error.localizedDescription
     }
 }
 

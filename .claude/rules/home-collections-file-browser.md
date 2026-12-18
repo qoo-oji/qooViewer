@@ -98,23 +98,23 @@ context menu is open swaps Copy → Copy as Pathname, Open With → Always Open 
 `groups(for:)`; Always Open With writes a per-file xattr, so it is refused in read-only mode). "Replace" moves the existing item into a hidden
 `.qooViewer-replace-<UUID>/` folder only after recording it in `ReplaceBackupJournal`, and `ReplaceBackupRecovery` puts it back at launch
 (skipped under tests) — keep that record-before-backup order. Anything that deletes a tree item by item lists names with `readdir`
-(`FileOperationService.directoryEntryNames`): `FileManager.contentsOfDirectory` silently omits `._*` names even on APFS, and a
+(`FileItems.directoryEntryNames`, `Services/FileItems/`): `FileManager.contentsOfDirectory` silently omits `._*` names even on APFS, and a
 `rmdir` on an exFAT folder left with only `._` files hung the kernel (and Finder) during the 2026-09-15 audit — do not run such
 experiments on FAT/exFAT disk images from parallel agents. A recursive delete refuses *before* deleting anything it could not finish
-(`FileOperationService.removalRefusal` / `firstUnremovableFolder`: `removeItem` empties a folder whose parent is not writable and only then
+(`FileItems.removalRefusal` / `firstUnremovableFolder`: `removeItem` empties a folder whose parent is not writable and only then
 fails, measured 2026-10-04), and the home folder and its standard folders are refused by path (`isProtectedLocation`). On FAT/exFAT `st_ctime` is just the modification date (measured
-2026-09-15), so "has the source changed" checks there compare size and mtime with the copy (`FileOperationService.SourceChangeCheck`),
+2026-09-15), so "has the source changed" checks there compare size and mtime with the copy (`FileItems.SourceChangeCheck`),
 never ctime against the clock. **The app mutates the file system while it stays active** (file browser operations, undo/redo,
-auto rename), so "refresh on app activation" is not enough any more: every such change is reported from one place, `FileOperationService`'s
-`changeObserver` (only `FileOperationService.shared` is wired, to `FileSystemChangeCenter.shared`; both file-browser commands and
+auto rename), so "refresh on app activation" is not enough any more: every such change is reported from one place, `FileItems`'
+`changeObserver` (only `FileItems.shared` is wired, to `FileSystemChangeCenter.shared`; both file-browser commands and
 `AutoRenameService` use `.shared`), as a `FileSystemChange` carrying old → new paths. Consumers: every `FileBrowserState` and
 `SidePanelBrowserState` (rewrite path-held state, follow a renamed current folder, reload — the only signal on network volumes),
 `FavoriteLocationStore.relocate`, `FileCutClipboard` (the cut memory is app-wide), and `AppStores.handleFileSystemChange`
 (`BookRecordRelocator` rekeys the four stores + `BookReadingState` by path, across volumes too, then existence refreshes). New code that
-moves/renames/deletes user files must go through `FileOperationService`, and new UI that mirrors the file system must subscribe. Under tests
+moves/renames/deletes user files must go through `FileItems` (which touches files only through the FileSystem window's ports), and new UI that mirrors the file system must subscribe. Under tests
 each state gets a private center/clipboard and `AppStores` does not subscribe. Operations on a book open in any viewer are refused
 (`FileBrowserOperations.refusesBecauseOpenInViewer`; a conflict's "Replace" skips and reports an open book in the engine,
-`FileOperationOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
+`TransferOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
 "restore" checks `inUsePaths` too; matching folds case through `PlaceKey.Candidate` (`FileOperationService.comparisonKey` until 2026-12-13) — a replace target arrives in the
 source's spelling — and the engine confirms by `FileIdentity`, never raw path strings, 2026-10-04 review R3-1), and a book whose bookmark resolves into the Trash counts as missing
 (`ItemStatus.isInTrash`; entry points that open a book from saved data filter with `ItemStatus.outsideTrash`, and `AppState.open` never

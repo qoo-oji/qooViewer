@@ -148,8 +148,8 @@ nonisolated enum StoreSchemaGuard {
     }
 
     /// ストアのメタデータに書かれた、エンティティごとの版の指紋。ストアが無い・読めなければnil。
-    static func storeHashes(at url: URL) -> [String: Data]? {
-        guard FileManager.default.fileExists(atPath: url.path),
+    static func storeHashes(at url: URL, using access: borrowing FileAccess) -> [String: Data]? {
+        guard access.exists(url, followingLinks: true),
               let metadata = try? NSPersistentStoreCoordinator.metadataForPersistentStore(
                   type: .sqlite, at: url
               )

@@ -128,7 +128,7 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
     /// 参照ファイルを読み(呼んだスレッドで同期に。応答しないボリュームの上ではブロックしうるので、FileSystem などブロックしてよい
     /// スレッドで呼ぶ)、その本のセッションを返す。読めないファイルは部品の `.invalidReference`・`.unsupportedVersion`。
     func book(forReferenceAt url: URL) throws -> Book {
-        try book(for: StackNestBookReference.load(contentsOf: url), at: url)
+        try book(for: StackNestBookReference.loadThroughFileSystem(url), at: url)
     }
 
     /// 読んだ参照ファイルの中身から(ファイルは読まない)。接続先と鍵が今のセッションと同じなら使い回し、違えば作り直す。

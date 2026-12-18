@@ -231,7 +231,7 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 
 | suite | 見るもの |
 | --- | --- |
-| `SecurityScopedHandoffTests` | 別のウインドウ / タブへ渡すあいだだけ開けておくスコープの**収支** ―― 開けた URL だけを 1 本の Task がまとめて閉じること(URL の数だけ Task を作らないこと)、開けなかった URL には手を出さないこと、渡す URL が無ければ Task を作らないこと、猶予がウインドウの出現待ちよりずっと長いこと |
+| `AccessTests`(以前の `SecurityScopedHandoffTests`) | 別のウインドウ / タブへ渡すあいだだけ開けておくスコープの**収支** ―― 開けた URL だけを 1 本の Task がまとめて閉じること(URL の数だけ Task を作らないこと)、開けなかった URL には手を出さないこと、渡す URL が無ければ Task を作らないこと、猶予がウインドウの出現待ちよりずっと長いこと |
 | `ExportFormatViewModelTests` | 3 つの書き出し ViewModel の**形式ごとの差分** ―― どの Exporter が呼ばれるか(拡張子とその形式として開き直せること)、オプションが出力まで届くこと(除外ページ・CBZ の Volume・言語)、巻数の書き方の違い(CBZ は生のまま / EPUB・PDF は数値のときだけ)、カバーの上書きが PDF には渡らないこと、開いた直後のオプションが環境設定の既定から始まること |
 
 ファイル操作(改善要望7 段階 2、2026-09-13 追加。`Services/FileOperations/` と `ViewModels/FileCommands/`):
@@ -239,7 +239,7 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 | suite | 見るもの |
 | --- | --- |
 | `FileSystemRunTests` | ブロッキング I/O の窓口 ―― **協調スレッドプールをコア数ぶん塞いでも走り出すこと**(測定はプールの外で)、期限で待つのをやめること(本体は止めない)、タスクの取り消しと中止ボタンの旗が借りたスレッドの上で見えること |
-| `MountTableTests` | マウント表の最長一致(まだ無いパスも `/` へ後退しない)、外れたボリュームの判定、接頭辞が同じだけの隣を配下とみなさないこと |
+| `VolumeTests`(以前の `MountTableTests`) | マウント表の最長一致(まだ無いパスも `/` へ後退しない)、外れたボリュームの判定、接頭辞が同じだけの隣を配下とみなさないこと |
 | `FileNameValidationTests` | 断る名前(`/`・`.`・`..`・NUL・NFD 後 255 単位)と断らない名前、Finder と同じ `name 2.ext`(既存の数字を解釈しない・大小文字と正規化を畳む)、新規フォルダの名前が表示言語に従うこと |
 | `FileOperationServiceTests` / `MoveVerificationTests` | 起動ボリュームの上で ―― 同一ボリュームの移動が i ノードを変えない、クローン、EXCL と縮退経路が上書きしない、自分の中へ運ばない、パス長、衝突 4 方針と「以降すべてに適用」、部分失敗の受領書、実コピーの進捗、**置き換えの最中に中止すると元が戻る**、ゴミ箱と戻す(擬似ゴミ箱)、完全削除、元が運ぶ間に変わったかの規則 |
 | `FileOperationVolumeTests` | 使い捨てボリュームの上で ―― 別ボリュームへの移動(ファイル・フォルダ)、**exFAT の `RENAME_EXCL` が ENOTSUP を返すこと**と縮退経路、クローンできない形式のコピー、FAT32 の 4GB 上限、空き容量の事前検査、作ったばかりのボリュームにもゴミ箱があること |
@@ -651,7 +651,7 @@ Debug ビルドからは解決できず、本はほぼ「場所を確定でき�
 
 「Swift 5 モード + 既定隔離 MainActor」という組み合わせがこのプロジェクトの最大の落とし穴です。
 Swift 6 モードのようなデータ競合の完全検査はされませんが、**隔離のミスマッチは厳しくエラーに
-なります**。`Services/ArchiveReading.swift` 冒頭のコメントが正典で、`PageLoader`(actor)や
+なります**。`Services/Archives/ArchiveReading.swift` 冒頭のコメントが正典で、`PageLoader`(actor)や
 `Task.detached` から触る型・関数・static プロパティは `nonisolated` を明示しています。
 Models にも `nonisolated enum` / `nonisolated struct` が多いのはそのためです
 (→ [03](03-architecture.md#並行処理の規約))。

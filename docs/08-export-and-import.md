@@ -55,7 +55,7 @@
    監査の範囲外の指摘)。出力先への問い合わせと置き換え、書き出す本の場所の解決(`resolveSourceURL` → `StoredBookLocator`)は `FileSystem` の上で
    (同 ―― 以前はメインで、応答しない共有ではその間アプリごと止まった)。カバー列の本の場所(`CoverOverrideController.resolveURL` は
    async)と外部カバー画像の読み込みも `resolveSourceURL` / `FileSystem` の上(2026-10-11 の規約監査。以前は見えている行ごとにメインで解いた)。
-   **置くのは `FileOperationService.placeExportedFile`**(2026-10-11): `FileSystemChange(created:)` を出すので、開いているファイルブラウザ・
+   **置くのは `FileItems.place`**(2026-10-11。2026-12-18 までは `FileOperationService.placeExportedFile`): `FileSystemChange(created:)` を出すので、開いているファイルブラウザ・
    サイドパネルが新しいファイルを出す(FSEvents の届かないネットワークボリュームでは唯一の知らせ)。`replaced` にはしない ―― 同じ本を
    その場で作り直す書き出しで保存データを消さないため(以前も消していなかった)。
    **zip(EPUB / CBZ)の作成・書き込み・閉じるのも `FileSystem` の上**(`ExportArchiveWriter`。1 エントリずつ。2026-10-11 ―― 書き出しは

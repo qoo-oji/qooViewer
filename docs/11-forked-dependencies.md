@@ -92,7 +92,7 @@ let bytes = archive.residentDecoderBytes
 
 ### qooViewer 側の使い方と約束事
 
-`Services/SevenZipArchiveReader.swift` がこのフォークの利用者です。ここで決めていること:
+`Services/Archives/SevenZipArchiveReader.swift` がこのフォークの利用者です。ここで決めていること:
 
 - `data(at:)` は `readData(entry:)`、先頭だけ要る `dataPrefix(at:maxByteCount:)` は
   `readData(entry:maxByteCount:)`、`extract(to:maxByteCount:)` は `read(entry:chunkSize:)` で
@@ -264,7 +264,7 @@ unrar の公開 API(`RAROpenArchiveEx`)は書庫を**ファイルパスでしか
 
 ### qooViewer 側の使い方
 
-`Services/RarArchiveReader.swift` がこのフォークの利用者で、`ArchiveReading` に
+`Services/Archives/RarArchiveReader.swift` がこのフォークの利用者で、`ArchiveReading` に
 `init(data:)` 相当の入口があります。入れ子の rar も 7z と同じく、予算内ならメモリから、
 超えれば一時ファイルから開きます(`NestedArchiveResolver`)。展開(`ArchiveReading.readEntriesInArchiveOrder`)は
 `forEachEntry` を使います。ビューアの本全体の下調べ(ページの寸法)も、ルートが rar の本は専用の reader で `forEachEntry` を
@@ -399,7 +399,7 @@ revision を固定し、`scripts/ci/check-package-pins.sh` が exactVersion と�
 成績で、Foundation の `NSString.stringEncoding(for:...)` に**書庫全体を連結して1回**渡す方式なら
 日本語(CP932 / EUC-JP)・韓国語(CP949)・中国語(GBK / Big5)とも全件正しく戻せました。
 依存ごと削除し、判定結果は「そのエンコーディングで実際に読めるか」を検証してから採用する
-形にしてあります(`Services/ZipArchiveReader.swift` の `EntryNameDecoder`)。
+形にしてあります(`Services/Archives/ZipArchiveReader.swift` の `EntryNameDecoder`)。
 
 (CLAUDE.md の古い記述は 2026-09-05 に修正済みです。)
 

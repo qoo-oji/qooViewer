@@ -255,11 +255,11 @@ actor BookPageListCache {
     @concurrent nonisolated func pageList(forBookID bookID: String) async -> Entry? {
         guard let folder else { return nil }
         let name = Self.entryName(forBookID: bookID)
-        return await FileSystem.run(touching: .appContainerOnly) { _ in Self.read(name, in: folder) }
+        return await FileSystem.run(touching: .appContainerOnly) { access in Self.read(name, in: folder, access: access) }
     }
 
-    private nonisolated static func read(_ name: String, in folder: DocumentFolder) -> Entry? {
-        guard let data = folder.read(name) else { return nil }
+    private nonisolated static func read(_ name: String, in folder: DocumentFolder, access: borrowing FileAccess) -> Entry? {
+        guard let data = folder.read(name, using: access) else { return nil }
         return try? JSONDecoder().decode(Entry.self, from: data)
     }
 
@@ -288,7 +288,7 @@ actor BookPageListCache {
         _ entry: Entry, as name: String, in folder: DocumentFolder, recording: Recording, access: borrowing FileAccess
     ) -> Int {
         var entry = entry
-        let previousData = folder.read(name)
+        let previousData = folder.read(name, using: access)
         // 本を開くたびに書き直すが、ページ寸法は読み込みでは分からない(Entry.pageSizesの
         // コメント参照)。同じ本体なら前回のぶんを引き継ぐ。
         if entry.fingerprint != nil, entry.pageSizes == nil || entry.sourceProbe == nil, let previousData,
@@ -341,7 +341,7 @@ actor BookPageListCache {
         _ sizes: [String: [Int]], as name: String, fingerprint: Entry.Fingerprint, in folder: DocumentFolder,
         recording: Recording, access: borrowing FileAccess
     ) {
-        guard var entry = read(name, in: folder), entry.fingerprint == fingerprint else { return }
+        guard var entry = read(name, in: folder, access: access), entry.fingerprint == fingerprint else { return }
         // 測り方の版が違う古い寸法は混ぜない(捨てて、今の測り方の寸法だけにする)。
         let isCurrent = entry.pageSizesVersion == Entry.currentPageSizesVersion
         var merged = isCurrent ? entry.pageSizes ?? [:] : [:]
@@ -383,7 +383,7 @@ actor BookPageListCache {
         let name = Self.entryName(forBookID: bookID)
         await FileSystem.run(urgency: .soon) { access in
             guard let fingerprint = Entry.Fingerprint.current(for: sourceURL, access: access),
-                  var entry = Self.read(name, in: folder), entry.fingerprint == fingerprint
+                  var entry = Self.read(name, in: folder, access: access), entry.fingerprint == fingerprint
             else { return }
             var merged = entry.sourceProbe ?? Entry.SourceProbe()
             merged.merge(probe)
@@ -407,7 +407,7 @@ actor BookPageListCache {
     /// `nonisolated`: ディレクトリの走査をactorの上で行わないため(folderのコメント参照)。走査は FileSystem の上(段 10)。
     @concurrent nonisolated func totalBytes() async -> Int {
         guard let folder else { return 0 }
-        return await FileSystem.run(urgency: .soon) { _ in folder.totalBytes(recursive: false) }
+        return await FileSystem.run(urgency: .soon) { access in folder.totalBytes(recursive: false, using: access) }
     }
 
     /// 1 冊ぶんを捨てる(本ごとの保存データの削除。中身は本のパスとページ名なので、保存データを消したのに残すと消え残りになる。

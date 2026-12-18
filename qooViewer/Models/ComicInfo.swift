@@ -21,7 +21,7 @@ import Foundation
 /// (Komgaは空文字を「値がある」と解釈してシリーズ名を空にしてしまうことがある)。
 ///
 /// nonisolated: ComicInfoXML(生成・解析)とCbzExporter(どちらもメインアクター外)から使うため
-/// (詳細はServices/ArchiveReading.swift冒頭のコメント参照)。
+/// (詳細はServices/Archives/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated struct ComicInfo: Equatable, Sendable {
     // MARK: - 書誌(v2.0 XSDの順序)
 

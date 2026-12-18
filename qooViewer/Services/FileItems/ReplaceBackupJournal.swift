@@ -98,7 +98,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
             // `.qooViewer-replace-<UUID>/` に隠れたまま二度と知らされない(`restoreReplacedItem` が「次は繋がっているかも
             // しれない」と残した記録を、起動時の復旧が打ち消していた)。サンドボックスの許可を取り消したときの
             // EPERM / EACCES も同じく「見えない」側。
-            switch Self.presence(of: backup, mounts: mounts) {
+            switch Self.presence(of: backup, mounts: mounts, access: access) {
             case .present:
                 break
             case .unreachable:
@@ -107,11 +107,11 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
                 continue
             case .absent:
                 // 退避用の隠しフォルダだけが残っていることがある(作った直後に落ちた)。空なら片付ける。
-                Self.removeHolderIfEmpty(holder)
+                Self.removeHolderIfEmpty(holder, access: access)
                 outcomes.append(.alreadyClean)
                 continue
             }
-            if FileItems.itemExists(at: target) {
+            if FileItems.itemExists(at: target, access: access) {
                 outcomes.append(.orphaned(
                     backup: backup, target: target,
                     reason: String(localized: "An item with the same name already exists.", language: locale)
@@ -119,12 +119,12 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
                 survivors.append(entry)
                 continue
             }
-            let code = FileItems.exclusiveRename(from: backup, to: target)
-            if code == 0 {
-                Self.removeHolderIfEmpty(holder)
+            do {
+                try access.move(backup, to: target, replacing: .never)
+                Self.removeHolderIfEmpty(holder, access: access)
                 outcomes.append(.restored(target: target))
-            } else {
-                outcomes.append(.orphaned(backup: backup, target: target, reason: PosixFailure.reason(code)))
+            } catch {
+                outcomes.append(.orphaned(backup: backup, target: target, reason: PosixFailure.reason(error)))
                 survivors.append(entry)
             }
         }
@@ -146,19 +146,21 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     }
 
     /// 退避があるか。**確かに無いと言えるときだけ `.absent`**(記録を捨ててよいのはそのときだけ)。
-    static func presence(of backup: URL, mounts: VolumeTable) -> Presence {
-        var info = stat()
-        if lstat(backup.path, &info) == 0 { return .present }
-        let code = errno
-        guard code == ENOENT || code == ENOTDIR else { return .unreachable }
+    static func presence(of backup: URL, mounts: VolumeTable, access: borrowing FileAccess) -> Presence {
+        // lstat の ENOENT・ENOTDIR は窓口の答えでは `.notFound`。
+        switch access.info(backup, followingLinks: false) {
+        case .success: return .present
+        case .failure(.notFound): break
+        case .failure: return .unreachable
+        }
         return mounts.isOnDisconnectedVolume(backup) ? .unreachable : .absent
     }
 
     /// 退避用の隠しフォルダ(`.qooViewer-replace-<UUID>`)が空なら消す。rmdir は中身があれば失敗するので、
     /// 利用者のファイルを巻き込むことはない。
-    static func removeHolderIfEmpty(_ holder: URL) {
+    static func removeHolderIfEmpty(_ holder: URL, access: borrowing FileAccess) {
         guard holder.lastPathComponent.hasPrefix(FileItems.replaceHolderPrefix) else { return }
-        rmdir(holder.path)
+        try? access.remove(holder, .emptyFolderOnly)
     }
 
     // MARK: - 永続化
@@ -172,7 +174,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     }
 
     private func loadLocked(access: borrowing FileAccess) -> [Entry] {
-        guard let data = document.read() else { return [] }
+        guard let data = document.read(using: access) else { return [] }
         guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
             // 読めない記録は写しを隣に残す(規則の settings.json と同じ形。段 10、計画の表 2 の 3 ―― 以前は
             // `<名前>.corrupt-<UUID>` へ移した)。元のファイルは次の書き込みで上書きされ、空なら消える。

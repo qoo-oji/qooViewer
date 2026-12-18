@@ -81,7 +81,8 @@ struct FileSystemRunTests {
     func deadlineStopsWaiting() async throws {
         let release = DispatchSemaphore(value: 0)
         let finished = Cancellation()
-        await #expect(throws: FileOperationError.self) {
+        // 段 6 から期限の失敗は窓口の答え `ItemProblem.timedOut`(利用者の項目の操作が `FileOperationError.timedOut` へ写す)。
+        await #expect(throws: ItemProblem.timedOut(seconds: 0.2)) {
             try await FileSystem.withDeadline(.milliseconds(200)) {
                 await FileSystem.run { _ in
                     _ = release.wait(timeout: .now() + 20)

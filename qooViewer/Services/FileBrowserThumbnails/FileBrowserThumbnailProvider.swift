@@ -697,8 +697,8 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         let baseKey = job.baseKey
         switch job.source {
         case .cover(let document):
-            let pixels = await FileSystem.run { (_: borrowing FileAccess) -> PagePixelBuffer? in
-                guard let data = document.read() else { return nil }
+            let pixels = await FileSystem.run { (access: borrowing FileAccess) -> PagePixelBuffer? in
+                guard let data = document.read(using: access) else { return nil }
                 return ImageDecoder.decodePixels(data, maxPixelSize: pixelSize)
             }
             if pixels == nil { remember(failure: baseKey) }

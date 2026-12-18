@@ -58,6 +58,9 @@ nonisolated struct VolumeDetails: Sendable, Equatable {
     let isInternal: Bool?
     /// 1 ファイルの上限(FAT32 は 4 GB 弱)。答えない形式では nil。
     let maximumFileSize: Int64?
+    /// クローン(APFS の複製)で写せるか(`volumeSupportsFileCloning`)。利用者の項目の操作の下調べが「バイトを運ばない」と見るのに使う
+    /// (段 6 まで `FileOperationPreflight.willBeCloned` が resourceValues を直に読んでいた)。
+    let supportsCloning: Bool
 }
 
 nonisolated extension FileAccess {
@@ -67,6 +70,7 @@ nonisolated extension FileAccess {
         guard let values = try? url.resourceValues(forKeys: [
             .volumeTotalCapacityKey,
             .volumeIsReadOnlyKey, .volumeIsRemovableKey, .volumeIsEjectableKey, .volumeIsInternalKey, .volumeMaximumFileSizeKey,
+            .volumeSupportsFileCloningKey,
         ]) else { return nil }
         return VolumeDetails(
             totalCapacity: values.volumeTotalCapacity.map(Int64.init),
@@ -74,7 +78,8 @@ nonisolated extension FileAccess {
             isRemovable: values.volumeIsRemovable == true,
             isEjectable: values.volumeIsEjectable == true,
             isInternal: values.volumeIsInternal,
-            maximumFileSize: values.volumeMaximumFileSize.flatMap { $0 > 0 ? Int64($0) : nil }
+            maximumFileSize: values.volumeMaximumFileSize.flatMap { $0 > 0 ? Int64($0) : nil },
+            supportsCloning: values.volumeSupportsFileCloning == true
         )
     }
 

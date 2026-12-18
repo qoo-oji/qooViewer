@@ -458,8 +458,8 @@ final class SmartLibraryCatalog: ObservableObject {
         let epoch = restoreEpoch
         Task { [weak self] in
             // 読み込みと解読は FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
-            let cached = await FileSystem.run { (_: borrowing FileAccess) -> CachedCatalog? in
-                guard let data = catalogDocument.read(),
+            let cached = await FileSystem.run { (access: borrowing FileAccess) -> CachedCatalog? in
+                guard let data = catalogDocument.read(using: access),
                       let cached = try? JSONDecoder().decode(CachedCatalog.self, from: data),
                       cached.version == CachedCatalog.currentVersion, cached.roots == roots
                 else { return nil }
@@ -523,9 +523,9 @@ final class SmartLibraryCatalog: ObservableObject {
         // 古い一覧で上書きしていた。メタデータを続けて直している間は、数 MB の符号化が直した回数だけ並んでいた。
         // 読み比べ・符号化・書き込みは FileSystem の上で(段 10 ―― 以前は `Task.detached` の上で順を待っていた)。
         pendingSaves += 1
-        catalogDocument.folder.saveLatest(catalogDocument.name, recording: .kept, make: {
+        catalogDocument.folder.saveLatest(catalogDocument.name, recording: .kept, make: { access in
             if roots.isEmpty { return .remove }
-            if comparesWithFile, let data = catalogDocument.read(),
+            if comparesWithFile, let data = catalogDocument.read(using: access),
                let saved = try? JSONDecoder().decode(CachedCatalog.self, from: data),
                saved.version == cached.version, saved.roots == cached.roots, saved.isTruncated == cached.isTruncated,
                saved.books == cached.books {

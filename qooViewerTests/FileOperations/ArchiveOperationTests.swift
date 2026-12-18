@@ -4,7 +4,7 @@ import ZIPFoundation
 
 @testable import qooViewer
 
-/// 展開で書く場所の決め方(Services/FileOperations/ArchiveExtractionPlan.swift)。純粋関数なのでファイルに触らない。
+/// 展開で書く場所の決め方(Services/Archives/ArchiveExtractionPlan.swift)。純粋関数なのでファイルに触らない。
 struct ArchiveExtractionPlanTests {
     private func file(_ path: String, size: UInt64 = 1) -> ArchiveEntryDescriptor {
         ArchiveEntryDescriptor(path: path, kind: .file, uncompressedSize: size, modified: nil)
@@ -487,9 +487,8 @@ struct ZipCompressorTests {
     }
 
     private func hasEndRecord(_ url: URL) -> Bool {
-        let descriptor = open(url.path, O_RDONLY)
-        defer { close(descriptor) }
-        return descriptor >= 0 && ZipCompressor.endOfCentralDirectoryIsPresent(descriptor: descriptor)
+        guard let file = try? FileSystem.openForReading(url, followingLinks: false, readsOnce: true) else { return false }
+        return ZipCompressor.endOfCentralDirectoryIsPresent(in: file)
     }
 
     @Test("並べた後で伸びた・縮んだファイルは、数えた大きさで切って入れずに失敗にし、zip も一時ファイルも残さない(2026-10-05 の効率の監査)")

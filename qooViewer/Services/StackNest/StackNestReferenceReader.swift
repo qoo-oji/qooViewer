@@ -16,6 +16,22 @@ nonisolated func isStackNestReferenceFile(_ path: String) -> Bool {
     StackNestBookReference.isReferenceFile(URL(fileURLWithPath: path, isDirectory: false))
 }
 
+nonisolated extension StackNestBookReference {
+    /// 参照ファイルを窓口の読み手(`FileSystem.openForReading`)で読む(部品の `load(contentsOf:)` と同じく、上限 + 1 バイトまでしか
+    /// 読まず、読めない理由は区別しない。呼んだスレッドで同期に ―― FileSystem などブロックしてよいスレッドで)。部品の `load(contentsOf:)`
+    /// は自分で `FileHandle` を開くので、ファイルへ触る所を窓口に揃えるためにこちらを使う(計画 fs-commonization の表 1 の 8)。
+    static func loadThroughFileSystem(_ url: URL) throws -> StackNestBookReference {
+        let invalid = StackNestViewerError(.invalidReference)
+        guard let file = try? FileSystem.openForReading(url) else { throw invalid }
+        let limit = StackNestFormat.maxFileBytes
+        var data = Data(count: Int(min(file.size, Int64(limit + 1))))
+        let read = data.withUnsafeMutableBytes { file.read(at: 0, into: $0) }
+        guard read >= 0, read <= limit else { throw invalid }
+        data.removeSubrange(read...)
+        return try parse(data)
+    }
+}
+
 /// 網越しのページを読む順番(StackNestRequestGate の列と、部品へ渡す優先度を決める)。
 nonisolated enum RemotePageReadPriority: Sendable {
     /// いま表示するページ・利用者の操作(1 ページの書き出し・情報を見る・原寸大など)。

@@ -137,9 +137,9 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         return url.appendingPathComponent(name, isDirectory: false)
     }
 
-    func read(_ name: String, mapped: Bool = false) -> Data? {
+    func read(_ name: String, mapped: Bool = false, using access: borrowing FileAccess) -> Data? {
         guard let file = location(name) else { return nil }
-        return try? Data(contentsOf: file, options: mapped ? .mappedIfSafe : [])
+        return try? access.read(file, mapped: mapped)
     }
 
     /// 原子的に書く(読み手は前の中身か書き終えた中身のどちらかしか見ない)。`creatingFolders` が真なら、書く前に親のフォルダを作る
@@ -170,34 +170,30 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         try access.createFolder(url)
     }
 
-    func exists(_ name: String) -> Bool {
+    func exists(_ name: String, using access: borrowing FileAccess) -> Bool {
         guard let file = location(name) else { return false }
-        return FileManager.default.fileExists(atPath: file.path)
+        return access.exists(file, followingLinks: true)
     }
 
-    /// 置き場の中身。`recursive` が偽なら直下だけ。
-    func entries(recursive: Bool = false) -> [DocumentEntry] {
+    /// 置き場の中身。`recursive` が偽なら直下だけ。隠し項目もパッケージの中も(以前の `enumerator`・`contentsOfDirectory` の既定と同じ)。
+    func entries(recursive: Bool = false, using access: borrowing FileAccess) -> [DocumentEntry] {
         Self.requireOffMain()
-        let keys = Self.entryKeys
-        let urls: [URL]
-        if recursive {
-            guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys)) else { return [] }
-            urls = enumerator.compactMap { $0 as? URL }
-        } else {
-            urls = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys))) ?? []
-        }
         let root = url.resolvingSymlinksInPath().path + "/"
-        return urls.compactMap { item in
-            guard let values = try? item.resourceValues(forKeys: keys) else { return nil }
-            let path = item.resolvingSymlinksInPath().path
-            let name = path.hasPrefix(root) ? String(path.dropFirst(root.count)) : item.lastPathComponent
-            return DocumentEntry(name: name, bytes: values.isRegularFile == true ? DiskFootprint.bytes(values) : 0,
-                                 modified: values.contentModificationDate, isFolder: values.isDirectory == true)
+        return listing(recursive: recursive, DiskFootprint.fields.union([.kind, .dates]), using: access).compactMap { item in
+            // 種類を読めなかった項目は以前の `resourceValues` の失敗と同じく落とす。
+            guard let kind = item.info.kind else { return nil }
+            let path = item.url.resolvingSymlinksInPath().path
+            let name = path.hasPrefix(root) ? String(path.dropFirst(root.count)) : item.url.lastPathComponent
+            return DocumentEntry(name: name, bytes: kind == .file ? DiskFootprint.bytes(item.info) : 0,
+                                 modified: item.info.modified, isFolder: kind == .folder)
         }
     }
 
-    private static let entryKeys: Set<URLResourceKey> =
-        DiskFootprint.resourceKeys.union([.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey])
+    /// 置き場の中の項目(読めなければ空)。
+    private func listing(recursive: Bool, _ fields: ItemFields, using access: borrowing FileAccess) -> [ListedItem] {
+        let options = ListOptions(descends: recursive, includesHidden: true, descendsIntoPackages: true)
+        return (try? access.list(url, options, fields)) ?? []
+    }
 
     func move(_ name: String, to newName: String, using access: borrowing FileAccess) throws {
         guard let from = location(name), let to = location(newName) else { throw CocoaError(.fileWriteInvalidFileName) }
@@ -213,14 +209,16 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         let base = (name as NSString).deletingPathExtension
         let fileExtension = (name as NSString).pathExtension
         let prefix = "\((base as NSString).lastPathComponent).unreadable-"
-        let original = try? Data(contentsOf: file)
+        let original = try? access.read(file)
         let folder = file.deletingLastPathComponent()
-        let kept = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasPrefix(prefix) }
+        let kept = ((try? access.list(folder, ListOptions(includesHidden: true))) ?? [])
+            .map(\.url).filter { $0.lastPathComponent.hasPrefix(prefix) }
         let directory = (name as NSString).deletingLastPathComponent
         func relative(_ fileName: String) -> String { directory.isEmpty ? fileName : "\(directory)/\(fileName)" }
-        if let original, let same = kept.first(where: { (try? Data(contentsOf: $0)) == original }) {
-            return relative(same.lastPathComponent)
+        if let original {
+            for candidate in kept where (try? access.read(candidate)) == original {
+                return relative(candidate.lastPathComponent)
+            }
         }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
         let copyName = prefix + stamp + (fileExtension.isEmpty ? "" : ".\(fileExtension)")
@@ -241,9 +239,8 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     /// ときだけ付ける(刈り込み `trim` が日時の古いものから捨てる。以前の `DiskCacheAccessStamp`)。
     func touchIfStale(_ name: String, now: Date = Date(), using access: borrowing FileAccess) {
         guard let file = location(name) else { return }
-        var info = stat()
-        if stat(file.path, &info) == 0 {
-            let modified = TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000
+        if let stamp = (try? access.info(file, followingLinks: true, [.timestamps]).get())?.modifiedStamp {
+            let modified = TimeInterval(stamp.seconds) + TimeInterval(stamp.nanoseconds) / 1_000_000_000
             guard now.timeIntervalSince1970 - modified >= Self.accessStampRefreshInterval else { return }
         }
         try? access.setInfo(file, ItemInfoChange(modified: now))
@@ -253,24 +250,10 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     static let accessStampRefreshInterval: TimeInterval = 60 * 60
 
     /// 置き場のファイルがディスクの上で確保している量(`DiskFootprint`)。
-    func totalBytes(recursive: Bool = true) -> Int {
+    func totalBytes(recursive: Bool = true, using access: borrowing FileAccess) -> Int {
         Self.requireOffMain()
-        let keys: Set<URLResourceKey> = DiskFootprint.resourceKeys.union([.isRegularFileKey])
-        let urls: [URL]
-        if recursive {
-            guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys)) else { return 0 }
-            var total = 0
-            for case let item as URL in enumerator {
-                guard let values = try? item.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
-                total += DiskFootprint.bytes(values)
-            }
-            return total
-        }
-        urls = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys))) ?? []
-        return urls.reduce(0) { total, item in
-            guard let values = try? item.resourceValues(forKeys: keys), values.isRegularFile == true else { return total }
-            return total + DiskFootprint.bytes(values)
-        }
+        return listing(recursive: recursive, DiskFootprint.fields.union(.kind), using: access)
+            .reduce(0) { total, item in item.info.kind == .file ? total + DiskFootprint.bytes(item.info) : total }
     }
 
     /// 上限を超えていたら、日時(最終アクセスの印)の古いものから上限の 8 割まで消す(削除のたびにすぐ上限へ戻らないように)。
@@ -279,20 +262,10 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         Self.requireOffMain()
         var files: [(url: URL, size: Int, date: Date)] = []
         var total = 0
-        let keys: Set<URLResourceKey> = DiskFootprint.resourceKeys.union([.contentModificationDateKey, .isRegularFileKey])
-        func add(_ item: URL) {
-            guard let values = try? item.resourceValues(forKeys: keys), values.isRegularFile == true else { return }
-            let size = DiskFootprint.bytes(values)
-            files.append((item, size, values.contentModificationDate ?? .distantPast))
+        for item in listing(recursive: recursive, DiskFootprint.fields.union([.kind, .dates]), using: access) where item.info.kind == .file {
+            let size = DiskFootprint.bytes(item.info)
+            files.append((item.url, size, item.info.modified ?? .distantPast))
             total += size
-        }
-        if recursive {
-            guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys)) else { return }
-            for case let item as URL in enumerator { add(item) }
-        } else {
-            guard let contents = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys))
-            else { return }
-            contents.forEach(add)
         }
         guard total > maxTotalBytes else { return }
         let target = maxTotalBytes * 8 / 10
@@ -304,9 +277,12 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     }
 
     /// 画像として開く(読み込みは ImageIO に任せる ―― 縮めた復号で全体を読まずに済む)。
+    /// 段 6 から窓口の読み手で(ImageIO は読み手を受け取れる ―― 表 2 の 17)。
     func imageSource(_ name: String) -> CGImageSource? {
-        guard let file = location(name) else { return nil }
-        return CGImageSourceCreateWithURL(file as CFURL, nil)
+        guard let file = location(name), let reader = try? FileSystem.openForReading(file),
+              let provider = readableFileDataProvider(reader)
+        else { return nil }
+        return CGImageSourceCreateWithDataProvider(provider, nil)
     }
 
     // MARK: - メインでの呼び出し
@@ -334,8 +310,8 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     /// ディスクが遅いときに並んだ数だけ写しを持つ。2026-10-25 のリークの点検)。`done` は頼みごとに 1 回、書いた(または書けな
     /// かった)ときに FileSystem のスレッドで呼ばれる。後の頼みにまとめられて書かなかった頼みは、そのときに nil で呼ばれる
     /// (保存を待つテストの口 `SmartLibraryCatalog.waitForPendingSaves` が数える)。
-    /// `.discarded` なら書かず、`done` をすぐ nil で呼ぶ。
-    func saveLatest(_ name: String, recording: Recording, make: @escaping @Sendable () throws -> DocumentSave,
+    /// `.discarded` なら書かず、`done` をすぐ nil で呼ぶ。`make` は取っ手を受け取る(今のファイルと読み比べる所 ―― 段 6 から読む口も取っ手の上)。
+    func saveLatest(_ name: String, recording: Recording, make: @escaping @Sendable (borrowing FileAccess) throws -> DocumentSave,
                     done: (@Sendable (Error?) -> Void)? = nil) {
         guard recording == .kept else {
             done?(nil)
@@ -373,12 +349,12 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     private static let saving = Mutex<[DocumentRef: SaveJob?]>([:])
 
     private struct SaveJob: Sendable {
-        let make: @Sendable () throws -> DocumentSave
+        let make: @Sendable (borrowing FileAccess) throws -> DocumentSave
         let done: (@Sendable (Error?) -> Void)?
 
         func run(in folder: DocumentFolder, name: String, access: borrowing FileAccess) {
             do {
-                switch try make() {
+                switch try make(access) {
                 case .write(let data): try folder.write(data, as: name, recording: .kept, using: access)  // 記録するかは saveLatest が決めた
                 case .remove: folder.remove(name, using: access)
                 case .keep: break
@@ -409,7 +385,7 @@ nonisolated struct DocumentRef: Hashable, Sendable {
     /// 「置き換える」の退避の記録。
     static var replaceBackups: DocumentRef { DocumentRef(folder: .fileOperations, name: "replace-backups.json") }
 
-    func read(mapped: Bool = false) -> Data? { folder.read(name, mapped: mapped) }
+    func read(mapped: Bool = false, using access: borrowing FileAccess) -> Data? { folder.read(name, mapped: mapped, using: access) }
     func imageSource() -> CGImageSource? { folder.imageSource(name) }
     /// 名前の拡張子(書き出しの zip の中の名前に使う)。
     var fileExtension: String { (name as NSString).pathExtension }

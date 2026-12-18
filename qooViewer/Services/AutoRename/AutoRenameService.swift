@@ -397,7 +397,7 @@ final class AutoRenameService: ObservableObject {
     nonisolated static func anchors(for path: String, access: borrowing FileAccess) -> BookRowAnchors {
         let url = URL(fileURLWithPath: path, isDirectory: true)
         var anchors = BookRowAnchors.probe(url, access: access)
-        anchors.mountVolume = FileSystem.volumes().volumeIdentifier(of: url, access: access)
+        anchors.mountVolume = ItemFacts.mountVolume(of: url, access: access)
         return anchors
     }
 

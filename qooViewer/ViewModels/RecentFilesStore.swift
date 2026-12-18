@@ -696,7 +696,7 @@ final class RecentFilesStore: ObservableObject {
     /// 対象が未接続の外付け/ネットワークボリュームを指している場合は解決だけで秒単位ブロック
     /// しうる。メインアクターの外(scheduleRefresh()のTask.detached)から呼べるよう`nonisolated`を
     /// 明示している(このプロジェクトの既定のアクター隔離はMainActorのため、明示しないと
-    /// メインアクター限定になってしまう。Services/ArchiveReading.swift冒頭のコメント参照)。
+    /// メインアクター限定になってしまう。Services/Archives/ArchiveReading.swift冒頭のコメント参照)。
     ///
     /// **繋がっていないボリュームの本は確かめずに残す**(2026-09-22 の監査。以前は解決に失敗して落とし、外付けを外すと ――
     /// 外した知らせでもこの確認が走る ―― その上の本の履歴が永久に消えた。「確かめられない」は「無い」ではない。

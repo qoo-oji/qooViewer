@@ -13,7 +13,7 @@ import Foundation
 /// 行い、ここへはSendableな値だけを渡す。
 ///
 /// `nonisolated`: このプロジェクトの既定のアクター隔離はMainActorのため、明示しないと
-/// メインアクター限定になってしまう(Services/ArchiveReading.swift冒頭のコメント参照)。
+/// メインアクター限定になってしまう(Services/Archives/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated enum BookURLResolver {
     /// 1冊分の解決材料。手がかりは項目ごとに 1 つの記録(窓口 C)のブックマーク。以前は 3 つのストアの行の写し
     /// (ブックマーク・レイアウト・メタデータ)を順に当たっていた ―― 同じ本の同じ手がかりなので、1 つで同じ答えになる。

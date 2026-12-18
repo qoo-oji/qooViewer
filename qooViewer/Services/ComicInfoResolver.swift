@@ -11,7 +11,7 @@ import Foundation
 ///   書き出しのたびに失わないようにするため)。
 ///
 /// nonisolated: BookLoader(Task.detached)・CbzExporterから呼ばれるため
-/// (詳細はServices/ArchiveReading.swift冒頭のコメント参照)。
+/// (詳細はServices/Archives/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated enum ComicInfoResolver {
     /// 読み込む`ComicInfo.xml`の上限バイト数。
     ///

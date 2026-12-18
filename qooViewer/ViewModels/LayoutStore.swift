@@ -105,7 +105,7 @@ final class LayoutStore: ObservableObject {
     /// ブックマークの解決と存在確認は、対象が未接続の外付け/ネットワークボリュームを
     /// 指していると秒単位ブロックしうるため、**`FileSystem` の上から呼ぶ**(`nonisolated`に
     /// してある(このプロジェクトの既定のアクター隔離はMainActorのため、明示しないと
-    /// メインアクター限定になってしまう。Services/ArchiveReading.swift冒頭のコメント参照)。
+    /// メインアクター限定になってしまう。Services/Archives/ArchiveReading.swift冒頭のコメント参照)。
     /// DBを読む部分(bookLayoutSettings)は呼び出し側がメインアクターで済ませ、ここへは
     /// Sendableな値だけを渡す。メインから同期に解く版(`resolvedURL(forBookID:)`)は、呼び出し元がすべて `FileSystem` へ移ったので
     /// 2026-10-11 の規約監査で外した(ほかのストアの同期の解決 ―― `resolvedURL(matching:)` など ―― も同じ)。
@@ -689,7 +689,7 @@ final class LayoutStore: ObservableObject {
         // 保管庫の画像を読むのはメインの外で(zip の読み込みでは 1 冊ずつ続く。2026-10-11 の規約監査)。
         if let existing = bookLayoutSettings(forBookID: bookID)?.shelfCoverImageFileName,
            let existingDocument = coverSourceStore.document(forFileName: existing),
-           let existingData = await FileSystem.run(urgency: .soon, { _ in existingDocument.read(mapped: true) }),
+           let existingData = await FileSystem.run(urgency: .soon, { access in existingDocument.read(mapped: true, using: access) }),
            existingData == data {
             return false
         }

@@ -35,14 +35,44 @@ def _rows(W):
     return [l.rstrip("\n").split("\t") for l in open(os.path.join(W, "main.tsv"), encoding="utf-8") if l.strip()]
 
 
-def disposition_items(function_rows):
+# ファイルシステムの窓口が返す同定の材料(計画 fs-commonization の表 1 の 8、段 6 の見直し 2026-12-18)。窓口のフォルダで定義された
+# この名前の記号を窓口の外で読む関数も、外部シンボルの「揃える」「同定」と同じく処置の対象にする。
+MATERIALS = ("node", "nameOnDisk", "volumeIdentifier", "bookmark", "resolveBookmark", "bookmarkRecordedPath")
+FS_WINDOW = "qooViewer/Services/FileSystem/"
+
+
+def material_readers(W):
+    """窓口の同定の材料を読む、窓口の外の関数(USR → 名前 @ 場所)。"""
+    rows = _rows(W)
+    materials = set(); name = {}; where = {}
+    for c in rows:
+        if len(c) > 11 and in_scope(c[2]) and int(c[5]) & 2:
+            name.setdefault(c[10], c[9]); where.setdefault(c[10], f"{c[2]}:{c[3]}")
+            if c[2].startswith(FS_WINDOW) and c[9].split("(", 1)[0] in MATERIALS:
+                materials.add(c[10])
+    out = {}
+    for c in rows:
+        if len(c) < 12 or not in_scope(c[2]) or c[2].startswith(WINDOW) or not int(c[5]) & 4 or c[10] not in materials:
+            continue
+        if not c[2].startswith("qooViewer/") or not c[11]:
+            continue
+        cu = c[11].split(" | ")[0].split(" ", 1)[0]
+        out.setdefault(cu, f"{name.get(cu, cu)} @ {where.get(cu, '?')}")
+    return out
+
+
+def disposition_items(function_rows, W=None):
     out = []
+    seen = set()
     for key, label, _ in function_rows:
         usr, _, vops = (key.split("|") + ["", ""])[:3]
         if not ({"揃える", "同定"} & set(vops.split(","))):
             continue
         where = label.partition(" @ ")[2]
         out.append((usr, label, "窓口" if where.startswith(WINDOW) else ""))
+        seen.add(usr)
+    if W is not None:
+        out += [(u, label, "") for u, label in material_readers(W).items() if u not in seen]
     return sorted(out)
 
 

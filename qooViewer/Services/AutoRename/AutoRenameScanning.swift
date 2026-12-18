@@ -43,7 +43,10 @@ nonisolated enum AutoRenameTargetProbe {
         case .volumeNotConnected: return .volumeNotConnected
         case .inTrash, .notResponding, .noPermission, .undetermined: return .noAccess
         }
-        guard Darwin.access(input.path, R_OK | W_OK | X_OK) == 0 else { return .noAccess }
+        // 読めて書けて入れるか(以前の access(2) の R_OK | W_OK | X_OK。窓口の info の accessibility も access(2)、リンクを辿る)。
+        guard let info = try? access.info(URL(filePath: input.path, directoryHint: .isDirectory), followingLinks: true, [.accessibility]).get(),
+              info.isReadable == true, info.isWritable == true, info.isTraversable == true
+        else { return .noAccess }
         return .available
     }
 }
@@ -272,7 +275,7 @@ nonisolated enum AutoRenameScanner {
                     continue
                 }
                 let snapshot = takesSnapshots
-                    ? AutoRenameFileSystem.snapshot(of: URL(fileURLWithPath: path), isDirectory: item.isDirectory, access: access) : nil
+                    ? AutoRenameFileSystem.snapshot(of: access.fileURL(path: path), isDirectory: item.isDirectory, access: access) : nil
                 result.candidates.append(Candidate(
                     folder: folder, name: item.name, isDirectory: item.isDirectory, newName: newName,
                     ruleNames: applicable.map(\.name), snapshot: snapshot

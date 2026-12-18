@@ -229,7 +229,8 @@ def consumed(path, base):
                             if len(r) > 1 and any(n in r[0] for n in agreed_numbers))
     # 期待の行だけ(#require(…).name = … のような準備の代入は除く)
     asserts = lambda l: "#expect(" in l or ("#require(" in l and not re.search(r"\)\s*\.\w+\s*=[^=]", l))
-    lit = re.compile(r'"[^"]*"|\b\d+(?:\.\d+)?\b|\btrue\b|\bfalse\b|\bnil\b')
+    # 数は閉包の引数の略記(`$0`)を除く(期待値ではない)
+    lit = re.compile(r'"[^"]*"|(?<!\$)\b\d+(?:\.\d+)?\b|\btrue\b|\bfalse\b|\bnil\b')
     for f in sorted(changed):
         if not (f.startswith("qooViewerTests/") and f.endswith(".swift")):
             continue

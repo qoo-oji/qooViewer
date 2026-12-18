@@ -156,7 +156,7 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     /// 縮めてこのアプリがエンコードしたJPEG ―― だから。ここで焼き直すとJPEGの世代がもう1つ
     /// 増えるだけで、得るものが何も無い。複製元が無ければ投げる。
     func storeCopy(of source: DocumentRef, access: borrowing FileAccess) throws -> String {
-        guard let data = source.read(mapped: true) else { throw CocoaError(.fileReadNoSuchFile) }
+        guard let data = source.read(mapped: true, using: access) else { throw CocoaError(.fileReadNoSuchFile) }
         return try write(data, fileExtension: "jpg", access: access)
     }
 
@@ -205,13 +205,13 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
         func quarantined(_ name: String) -> String { "\(Self.quarantineFolderName)/\(name)" }
 
         // 1. 参照が戻っているものを隔離から戻す(同名のファイルが保管庫に無いときだけ)。
-        for entry in quarantine.entries() where fileNames.contains(entry.name) {
-            guard !folder.exists(entry.name) else { continue }
+        for entry in quarantine.entries(using: access) where fileNames.contains(entry.name) {
+            guard !folder.exists(entry.name, using: access) else { continue }
             try? folder.move(quarantined(entry.name), to: entry.name, using: access)
         }
 
         // 2. 参照の無いものを隔離する。隔離した時刻を更新時刻に刻む(期限はそこから数える)。
-        for entry in folder.entries() where !fileNames.contains(entry.name) {
+        for entry in folder.entries(using: access) where !fileNames.contains(entry.name) {
             guard !entry.isFolder else { continue }
             // **書いたばかりのファイルは触らない**(`recentFileGrace`のコメント)。
             if let modified = entry.modified, abs(now.timeIntervalSince(modified)) < Self.recentFileGrace {
@@ -230,7 +230,7 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
         }
 
         // 3. 期限を過ぎた隔離を消す。
-        for entry in quarantine.entries() where now.timeIntervalSince(entry.modified ?? now) > Self.orphanRetention {
+        for entry in quarantine.entries(using: access) where now.timeIntervalSince(entry.modified ?? now) > Self.orphanRetention {
             quarantine.remove(entry.name, using: access)
         }
     }

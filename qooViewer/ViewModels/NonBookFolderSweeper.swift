@@ -47,14 +47,11 @@ enum NonBookFolderSweeper {
             let mounts = volumes.mounts
             var currentVolumes: [String: String?] = [:]
             return probes.filter { probe in
-                guard ExternalMoveSweeper.isLocallyReachable(probe.bookID, mounts: mounts) else { return false }
-                if let root = PlaceKey.volumeRoot(of: probe.bookID) {
-                    if currentVolumes[root] == nil {
-                        currentVolumes[root] = .some(mounts.volumeIdentifier(of: URL(fileURLWithPath: root, isDirectory: true), access: access))
-                    }
-                    guard let current = currentVolumes[root] ?? nil,
-                          recordedVolumes[probe.bookID]?.contains(current) == true else { return false }
-                }
+                guard ExternalMoveSweeper.isLocallyReachable(probe.bookID, mounts: mounts),
+                      ItemStatus.isOnRecordedVolume(
+                          probe.bookID, recordedVolumeUUIDs: recordedVolumes[probe.bookID] ?? [], mounts: mounts,
+                          seen: &currentVolumes, access: access)
+                else { return false }
                 return probe.isNonBookFolderAtRecordedPath(volumes: volumes, access: access)
             }.map(\.bookID)
         }

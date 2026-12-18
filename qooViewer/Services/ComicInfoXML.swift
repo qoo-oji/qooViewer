@@ -10,7 +10,7 @@ import Foundation
 /// (他アプリが書いたファイルを読むため。Postelの法則)。
 ///
 /// nonisolated: CbzExporter / ComicInfoResolver(いずれもメインアクター外)から呼ばれるため
-/// (詳細はServices/ArchiveReading.swift冒頭のコメント参照)。
+/// (詳細はServices/Archives/ArchiveReading.swift冒頭のコメント参照)。
 nonisolated enum ComicInfoXML {
     /// アーカイブのルート直下に置くファイル名。Komga・Kavitaのどちらも「ルート直下・この名前」を
     /// 要求するため、サブフォルダに入れたり別名にしたりしてはいけない。

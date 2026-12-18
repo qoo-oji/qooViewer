@@ -38,6 +38,10 @@ final class OpenWithApplications {
     private var staleIcons: [String: NSImage] = [:]
     /// メインの外で読んでいる最中のアプリ(同じアプリを重ねて読まない)。
     private var iconsLoading: Set<String> = []
+    /// メインの外で読んだ手元のアプリの名前と bundle id(パスごと)。アプリが入れ替わりうる契機に捨てる。
+    private var details: [String: Candidate] = [:]
+    /// メインの外で名前を読んでいる最中のアプリ。
+    private var detailsLoading: Set<String> = []
     private var activationObserver: NSObjectProtocol?
 
     /// 1 つはアプリ全体の `shared`。テストは自分のものを作る(共有の控えに触らない)。
@@ -50,6 +54,7 @@ final class OpenWithApplications {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.cache.removeAll()
+                self.details.removeAll()
                 self.staleIcons = self.iconCache
                 self.iconCache.removeAll()
             }
@@ -68,23 +73,27 @@ final class OpenWithApplications {
         // 応答しない共有の上のアプリではメインがそこで止まった(2026-10-25 のハング・クラッシュの監査 A3-5)。ネットワーク上の
         // アプリ・繋がっていないボリュームのアプリには触らず、ファイル名から名前を作る(bundle id は無し。自分自身を除く照合にしか
         // 使わない)。マウント表は MNT_NOWAIT で読むので止まらない。
+        // 手元のアプリの名前と bundle id もアプリの中を読むので、**メインの外で読む**(2026-12-18、依頼者の判断 ―― ファイルシステムの
+        // 共通部品化の段 6、アイコンと同じ扱い)。読み終えるまではネットワーク上のアプリと同じくファイル名から名前を作り、読み終えたら
+        // 覚えて種類ごとの控え(`cache`)を捨てる ―― 次にメニューを開いたときから読んだ名前になる。
         let mounts = FileSystem.volumes()
-        func candidate(for appURL: URL) -> Candidate {
-            if mounts.traits(of: appURL).mayStall || mounts.isOnDisconnectedVolume(appURL) {
-                return Candidate(url: appURL, name: appURL.deletingPathExtension().lastPathComponent, bundleIdentifier: nil)
-            }
-            return Candidate(
-                url: appURL,
-                name: FileManager.default.displayName(atPath: appURL.path),
-                bundleIdentifier: Bundle(url: appURL)?.bundleIdentifier
-            )
+        func readsDetails(_ appURL: URL) -> Bool {
+            !mounts.traits(of: appURL).mayStall && !mounts.isOnDisconnectedVolume(appURL)
         }
-        // ネットワーク上のアプリは bundle id を読まないので、`arrange` の bundle id での重複の除去が効かない。手元に同じ名前の
-        // アプリがあるもの・qooViewer 自身と同じ名前のものは、名前で落とす(同じアプリの共有の上の写しが 2 度並ばないように)。
-        let localNames = Set(all.filter { !mounts.traits(of: $0).mayStall && !mounts.isOnDisconnectedVolume($0) }.map(\.lastPathComponent))
+        loadDetails(of: all.filter(readsDetails))
+        func candidate(for appURL: URL) -> Candidate {
+            if readsDetails(appURL), let details = details[appURL.path] { return details }
+            return Candidate(url: appURL, name: Self.nameFromFileName(appURL), bundleIdentifier: nil)
+        }
+        // 名前だけの候補(ネットワーク上のアプリと、まだ読んでいない手元のアプリ)は bundle id が無いので、`arrange` の bundle id での
+        // 重複の除去が効かない。qooViewer 自身と同じ名前のもの、ネットワーク上のアプリで手元に同じ名前のアプリがあるものは、名前で落とす
+        // (同じアプリの共有の上の写しが 2 度並ばないように)。
+        let localNames = Set(all.filter(readsDetails).map(\.lastPathComponent))
         let ownName = Bundle.main.bundleURL.lastPathComponent
         let candidates = all.filter { appURL in
-            guard mounts.traits(of: appURL).mayStall || mounts.isOnDisconnectedVolume(appURL) else { return true }
+            if readsDetails(appURL) {
+                return details[appURL.path] != nil || appURL.lastPathComponent != ownName
+            }
             return !localNames.contains(appURL.lastPathComponent) && appURL.lastPathComponent != ownName
         }.map(candidate(for:))
         let defaultCandidate = defaultApp.map { appURL in
@@ -114,6 +123,36 @@ final class OpenWithApplications {
         }
         loadIcon(at: application.url)
         return staleIcons[path] ?? Self.sized(NSWorkspace.shared.icon(for: .applicationBundle))
+    }
+
+    /// ファイル名から作る名前(拡張子を外す)。アプリの中を読まない。
+    nonisolated static func nameFromFileName(_ appURL: URL) -> String {
+        appURL.deletingPathExtension().lastPathComponent
+    }
+
+    /// 手元のアプリの名前(Finder に見えている名前)と bundle id を FileSystem の上でまとめて読み、メインで覚える。読み終えたら
+    /// 種類ごとの控えを捨てる(名前だけで組んだ一覧を次に使わないように)。
+    private func loadDetails(of appURLs: [URL]) {
+        let pending = appURLs.filter { details[$0.path] == nil && detailsLoading.insert($0.path).inserted }
+        guard !pending.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            let read = await FileSystem.run { access in
+                pending.map { appURL in
+                    let name = (try? access.info(appURL, followingLinks: true, [.localizedName]).get())?.localizedName
+                    return Candidate(
+                        url: appURL,
+                        name: name.flatMap { $0.isEmpty ? nil : $0 } ?? Self.nameFromFileName(appURL),
+                        bundleIdentifier: Bundle(url: appURL)?.bundleIdentifier
+                    )
+                }
+            }
+            guard let self else { return }
+            for candidate in read {
+                self.detailsLoading.remove(candidate.url.path)
+                self.details[candidate.url.path] = candidate
+            }
+            self.cache.removeAll()
+        }
     }
 
     /// アプリの絵を FileSystem の上で 32 画素四方(16pt の 2 倍)に描き、メインで覚える。
@@ -182,11 +221,12 @@ final class OpenWithApplications {
         }
     }
 
-    /// 失敗を知らせる題(「“%@”で開けませんでした」)。
+    /// 失敗を知らせる題(「“%@”で開けませんでした」)。名前はメインの外で読んで覚えたもの、無ければファイル名から(アプリの中を
+    /// メインで読まない。`applications(for:isDirectory:isPackage:)` と同じ扱い)。
     static func failureTitle(application: URL, locale: Locale) -> String {
         String(
             format: String(localized: "The items couldn’t be opened with “%@”.", language: locale),
-            FileManager.default.displayName(atPath: application.path)
+            shared.details[application.path]?.name ?? nameFromFileName(application)
         )
     }
 

@@ -179,7 +179,7 @@ actor CollectionCoverStore {
     func sweepOrphans(keeping itemIDs: Set<UUID>) async {
         let folder = folder
         await FileSystem.run(urgency: .soon) { access in
-            for entry in folder.entries() where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
+            for entry in folder.entries(using: access) where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
                 let base = (entry.name as NSString).deletingPathExtension
                 // UUIDとして読めないファイルは、このアプリが書いたものではないので触らない。
                 guard let id = UUID(uuidString: base) else { continue }

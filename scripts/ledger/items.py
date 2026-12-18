@@ -88,5 +88,5 @@ from identity import disposition_items, owner_items  # noqa: E402
 function_rows = function_items(W, E, gen_usrs)
 w("functions.tsv", function_rows)
 merge("functions", function_rows, T, E)
-w("identity-dispositions.tsv", disposition_items(function_rows))
+w("identity-dispositions.tsv", disposition_items(function_rows, W))
 w("record-owners.tsv", owner_items(W))

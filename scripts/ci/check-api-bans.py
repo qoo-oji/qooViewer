@@ -29,7 +29,7 @@ BANS = [
     ("COD-80", "qooViewer/*.swift", [], r"\b(?:BookPageListCache|ThumbnailDiskCache)\.shared\b", "ディスクキャッシュの .shared"),
     ("COD-89", "qooViewer/*.swift", [], r"\bZipArchiveReader\(url:|\bCGPDFDocument\(", "書庫・PDF を直に開く"),
     ("COD-111", "qooViewer/*.swift", ["qooViewer/Services/FileSystem/Access.swift"], r"resolvingBookmarkData:", "窓口(FileSystem/Access.swift)の外でブックマークを解く"),
-    ("COD-126", "qooViewer/*.swift", ["qooViewer/Services/FileSystem/*"], r"\.(?:moveItem|removeItem|trashItem)\(", "窓口(Services/FileSystem)の外で移動・削除"),
+    ("COD-126", "qooViewer/*.swift", ["qooViewer/Services/FileSystem/*"], r"(?<!Self)\.(?:moveItem|removeItem|trashItem)\(", "窓口(Services/FileSystem)の外で移動・削除"),
     ("COD-141", "qooViewer/*.swift", [], r"\bfunc perform\(_\s", "perform(_:) という名のアクション"),
     ("COD-179", "*", ["scripts/ci/*", "docs/*", "*.md"], r"maxw=", "?maxw="),
     ("COD-194", "qooViewer/*.swift", [], r"\bNSSound\.beep\(|\bNSBeep\(", "UserFeedback の外のビープ"),

@@ -309,6 +309,28 @@ struct ItemStatusTests {
         try FileManager.default.removeItem(at: deleted)
         #expect(Self.judgeFolder(deleted.path, bookmark: deletedData) == .absent)
     }
+
+    @Test("isOnRecordedVolume: 外付けの根の下だけ、根に今あるボリュームの同定が記録の UUID と同じときに true。記録のボリュームの同定は ItemFacts.mountVolume")
+    func onRecordedVolume() throws {
+        guard let volume = DisposableVolume.make(.apfs, "recorded-volume") else { return }
+        let mounts = FileSystem.volumes()
+        let book = volume.file("book").path
+        let current = try #require(FileSystem.onCurrentThread { ItemFacts.mountVolume(of: volume.mountPoint, access: $0) })
+        #expect(FileSystem.onCurrentThread { ItemFacts.mountVolume(of: URL(fileURLWithPath: book), access: $0) } == current)
+        func onRecorded(_ path: String, _ recorded: Set<String>, _ seen: inout [String: String?]) -> Bool {
+            FileSystem.onCurrentThread { ItemStatus.isOnRecordedVolume(path, recordedVolumeUUIDs: recorded, mounts: mounts, seen: &seen, access: $0) }
+        }
+        var seen: [String: String?] = [:]
+        #expect(onRecorded(book, [current], &seen))
+        #expect(!onRecorded(book, ["another-volume"], &seen))
+        #expect(!onRecorded(book, [], &seen))
+        // 根ごとに 1 回だけ読む。
+        #expect(seen.count == 1)
+        // 外付けの根の下でないパスは照らさない。
+        #expect(onRecorded(NSTemporaryDirectory() + "book", [], &seen))
+        // 繋がっていない名前の下は、同定が読めないので false。
+        #expect(!onRecorded("/Volumes/not-mounted-\(UUID().uuidString)/book", [current], &seen))
+    }
 }
 
 /// 口の閉包から数を数える(テストの中で同じスレッドから順に呼ばれる)。

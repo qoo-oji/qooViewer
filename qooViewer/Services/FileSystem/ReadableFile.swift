@@ -56,16 +56,22 @@ nonisolated extension FileSystem {
     /// - Parameter expectsToReadAll: 始めから終わりまで読み進める見込みがある(本をめくる画面 ―― ビューア・ブックマークと
     ///   レイアウトの編集 ―― だけ)。ネットワーク上なら残りを裏で取り寄せる。一覧の絵・表紙・ComicInfo・画像の寸法のように最初の
     ///   数か所しか読まない読みでは、フォルダを表示しただけで中の本を丸ごと取り寄せないよう false。
-    static func openForReading(_ url: URL, expectsToReadAll: Bool = false) throws(ItemProblem) -> ReadableFile {
+    ///
+    /// 段 6(2026-12-18): `followingLinks` が false ならリンクを開かない(O_NOFOLLOW ―― 圧縮の元のファイル)。`readsOnce` は「同じ所を
+    /// 1 回だけ読む」の意味の引数(圧縮の元のファイルの全体、書き上げた zip の末尾の確かめ)(`expectsToReadAll` と同じく使い方を言うだけで、読み方は窓口が決める): 1 回だけ読むなら一時の
+    /// 写しの得が無く、開くたびの空きの確かめ(約 15 ms)だけが乗る(表 2 の 9 の実測)ので、どのボリュームでも素の読みにする。
+    static func openForReading(
+        _ url: URL, expectsToReadAll: Bool = false, followingLinks: Bool = true, readsOnce: Bool = false
+    ) throws(ItemProblem) -> ReadableFile {
         #if DEBUG
         assert(!Thread.isMainThread || RuntimeEnvironment.isRunningTests || FileSystem.isInsideOnCurrentThreadOnMain,
                "FileSystem.openForReading was called on the main thread; see ReadableFile")
         #endif
-        if let staged = NetworkVolumeReading.stagedSource(for: url, startsBackgroundFill: expectsToReadAll) {
+        if !readsOnce, followingLinks, let staged = NetworkVolumeReading.stagedSource(for: url, startsBackgroundFill: expectsToReadAll) {
             return ReadableFile(source: staged)
         }
         do {
-            return ReadableFile(source: try LocalFileSource(url: url))
+            return ReadableFile(source: try LocalFileSource(url: url, followingLinks: followingLinks))
         } catch {
             throw ItemProblem(errno: error.errnoCode)
         }
@@ -78,7 +84,16 @@ nonisolated extension FileAccess {
     ///
     /// 全体の読みは今までの `Data(contentsOf:)` と同じく素の読み。範囲の読み(ファイルの先頭のヘッダー・写した後の確かめ)は窓口の読み手
     /// (`FileSystem.openForReading`)で読む ―― 止まりうるボリュームなら書庫・PDF と同じ読み込み層を通る(表 2 の 9。以前は素の `FileHandle`)。
-    func read(_ url: URL, range: Range<UInt64>? = nil) throws(ItemProblem) -> Data {
+    ///
+    /// `mapped` は全体の読みだけ: 写像して読む(`.mappedIfSafe`。文書の窓口の置き場の種類で決める ―― 段 6 で文書の窓口から移した)。
+    func read(_ url: URL, range: Range<UInt64>? = nil, mapped: Bool = false) throws(ItemProblem) -> Data {
+        if mapped, range == nil {
+            do {
+                return try Data(contentsOf: url, options: .mappedIfSafe)
+            } catch {
+                throw ItemProblem(foundationError: error)
+            }
+        }
         guard let range else {
             do {
                 let source = try LocalFileSource(url: url)
@@ -231,8 +246,8 @@ nonisolated final class LocalFileSource: RandomAccessSource {
     let size: UInt64
     private let fd: Int32
 
-    init(url: URL) throws {
-        fd = open(url.path, O_RDONLY | O_CLOEXEC)
+    init(url: URL, followingLinks: Bool = true) throws {
+        fd = open(url.path, O_RDONLY | O_CLOEXEC | (followingLinks ? 0 : O_NOFOLLOW))
         guard fd >= 0 else { throw RandomAccessSourceError.cannotOpenWithErrno(errno) }
         var st = stat()
         // 負の大きさ(壊れた・細工されたファイルシステムの答え)は `UInt64(…)` で trap するので開けない扱い(2026-10-25 の監査 A2-5)。

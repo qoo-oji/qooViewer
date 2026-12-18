@@ -12,9 +12,9 @@ extension FileItems {
     ) async throws -> TransferReceipt? {
         guard !items.isEmpty else { return nil }
         let placed: URL? = try await FileSystem.run(cancellation: cancellation) { (access: borrowing FileAccess) -> URL? in
-            guard Self.itemExists(at: folder) else { throw FileOperationError.itemMissing(folder) }
+            guard Self.itemExists(at: folder, access: access) else { throw FileOperationError.itemMissing(folder) }
             try FileOperationPreflight.checkWritable(folder, access: access)
-            let sources = try ZipCompressor.collect(items)
+            let sources = try ZipCompressor.collect(items, access: access)
             let total = sources.reduce(Int64(0)) { $0 + $1.size }
             // 見せる「必要な量」は余裕を足した値(FileItems.preflight のコメント)。
             let needed = total + FileOperationPreflight.freeSpaceMargin(at: folder, access: access)
@@ -45,12 +45,16 @@ extension FileItems {
         var outcome = ArchiveExtractionOutcome()
         guard !archives.isEmpty else { return outcome }
         let prepared = try await FileSystem.run(cancellation: cancellation) { (access: borrowing FileAccess) -> [Result<ArchiveExtractor.Prepared, any Error>] in
-            guard Self.itemExists(at: folder) else { throw FileOperationError.itemMissing(folder) }
+            guard Self.itemExists(at: folder, access: access) else { throw FileOperationError.itemMissing(folder) }
             try FileOperationPreflight.checkWritable(folder, access: access)
             var results: [Result<ArchiveExtractor.Prepared, any Error>] = []
             for archive in archives {
                 if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
-                results.append(Result { try ArchiveExtractor.prepare(archive, limits: limits) })
+                do {
+                    results.append(.success(try ArchiveExtractor.prepare(archive, limits: limits, access: access)))
+                } catch {
+                    results.append(.failure(error))
+                }
             }
             let total = results.reduce(UInt64(0)) { sum, result in
                 guard case let .success(item) = result else { return sum }
@@ -88,21 +92,21 @@ extension FileItems {
                 item = value
             case let .failure(error):
                 firstError = firstError ?? error
-                outcome.failures.append(FailedItem(url: archive, reason: error.localizedDescription))
+                outcome.failures.append(FailedItem(url: archive, reason: Self.failureReason(error)))
                 continue
             }
             do {
                 let placed = try await FileSystem.run(cancellation: cancellation) { access -> [TransferReceipt]? in
                     // 作業フォルダに全部書いてから置く(`ArchiveExtractor` の型コメント)。中止・失敗なら作業フォルダごと消す。
-                    let work = try access.makeWorkFolder(in: folder, .extracting)
+                    let work = try Self.makeWorkFolder(in: folder, .extracting, access: access)
                     do {
                         guard try ArchiveExtractor.extract(item, into: work, limits: limits, tracker: tracker, access: access) else {
-                            try? Self.removeAbsorbingTransientFailure(at: work.url)
+                            try? access.remove(work.url, .recursively)
                             return nil
                         }
                         return try Self.placeExtracted(work, of: item.archive, into: folder, placement: placement, access: access)
                     } catch {
-                        try? Self.removeAbsorbingTransientFailure(at: work.url)
+                        try? access.remove(work.url, .recursively)
                         throw error
                     }
                 }
@@ -114,7 +118,7 @@ extension FileItems {
                 outcome.rejections += item.plan.rejections.map { (archive, $0) }
             } catch {
                 firstError = firstError ?? error
-                outcome.failures.append(FailedItem(url: archive, reason: error.localizedDescription))
+                outcome.failures.append(FailedItem(url: archive, reason: Self.failureReason(error)))
             }
         }
         if outcome.receipts.isEmpty, !outcome.wasCancelled, outcome.failures.count == archives.count, let firstError {
@@ -132,22 +136,22 @@ extension FileItems {
         access: borrowing FileAccess
     ) throws -> URL? {
         let preferredName = baseName + "." + fileExtension
-        let work = try access.makeWorkFolder(in: folder, .compressing)
+        let work = try makeWorkFolder(in: folder, .compressing, access: access)
         do {
             guard try ZipCompressor.compress(
                 sources, into: work, reportingAs: folder.appendingPathComponent(preferredName), tracker: tracker, access: access
             ) else {
-                try? removeAbsorbingTransientFailure(at: work.url)
+                try? access.remove(work.url, .recursively)
                 return nil
             }
             let placed = try placeExclusively(
-                try work.location(ZipCompressor.workArchiveName), into: folder, preferredName: preferredName, isDirectory: false
+                try work.location(ZipCompressor.workArchiveName), into: folder, preferredName: preferredName, isDirectory: false, access: access
             )
             // 空になった作業フォルダを外す(`removeIfEmpty`。readdir で空と確かめてから)。
             work.removeIfEmpty(using: access)
             return placed
         } catch {
-            try? removeAbsorbingTransientFailure(at: work.url)
+            try? access.remove(work.url, .recursively)
             throw error
         }
     }
@@ -161,22 +165,22 @@ extension FileItems {
             // 作業フォルダは 0700 で作った(書いている途中を他人に見せない)。見える名前にする前に普通のフォルダの権限へ。
             work.setPermissions("", 0o755, using: access)
             let name = ArchiveExtractor.folderName(for: archive)
-            let placed = try placeExclusively(work.url, into: folder, preferredName: name, isDirectory: true)
+            let placed = try placeExclusively(work.url, into: folder, preferredName: name, isDirectory: true, access: access)
             return [TransferReceipt(source: archive, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed, access: access))]
         case .contents:
-            let children = ((try? FileManager.default.contentsOfDirectory(atPath: work.url.path)) ?? [])
+            // 隠し項目も、`._*` は除いて(今までの `contentsOfDirectory(atPath:)` と同じ顔ぶれ ―― 下で `._*` を別に見る)。
+            let children = ((try? access.list(work.url, ListOptions(includesHidden: true, childFailure: .fail)).map(\.name)) ?? [])
                 .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             var receipts: [TransferReceipt] = []
-            func placeChild(_ child: String) throws {
+            func placeChild(_ child: String, _ access: borrowing FileAccess) throws {
                 let source = work.url.appendingPathComponent(child)
-                var info = stat()
-                let isDirectory = lstat(source.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
-                let placed = try placeExclusively(source, into: folder, preferredName: child, isDirectory: isDirectory)
+                let isDirectory = (try? access.info(source, followingLinks: false, [.kind]).get())?.kind == .folder
+                let placed = try placeExclusively(source, into: folder, preferredName: child, isDirectory: isDirectory, access: access)
                 receipts.append(TransferReceipt(source: archive, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed, access: access)))
             }
             do {
                 for child in children {
-                    try placeChild(child)
+                    try placeChild(child, access)
                 }
                 // `contentsOfDirectory` は `._*` を黙って省くので、残りを `readdir` で見る(2026-10-11 の規約監査)。書庫の `._*` は計画の
                 // 段階で除いてある(`ArchiveExtractionPlan` の `isAppleDoubleEntry`)ので、残っている `._*` は FAT/exFAT でカーネルが作った
@@ -186,14 +190,14 @@ extension FileItems {
                     if name.hasPrefix("._") {
                         try? work.remove(name, using: access)
                     } else {
-                        try placeChild(name)
+                        try placeChild(name, access)
                     }
                 }
             } catch {
                 // 途中まで置いたものは受領書ごと返せないので、置いたものを作業フォルダへ戻してから失敗させる
                 // (呼び出し側が作業フォルダごと消す。取り消しの手段の無い半端な展開を残さない)。
                 for receipt in receipts {
-                    _ = exclusiveRename(from: receipt.destination, to: work.url.appendingPathComponent(UUID().uuidString))
+                    try? access.move(receipt.destination, to: work.url.appendingPathComponent(UUID().uuidString), replacing: .never)
                 }
                 throw error
             }
@@ -207,17 +211,32 @@ extension FileItems {
     /// 作業の項目を `folder` へ `preferredName` で置く。塞がっていれば `name 2`…(確かめてから置くまでの間に塞がっても RENAME_EXCL が
     /// 断るので、次の名前で試し直す)。展開と圧縮で同じ(段 5 まで `ArchiveExtractor.moveExclusively` と `ZipCompressor.compress` の
     /// 末尾に同じ形が 2 つあった)。
-    nonisolated static func placeExclusively(_ source: URL, into folder: URL, preferredName: String, isDirectory: Bool) throws -> URL {
+    nonisolated static func placeExclusively(
+        _ source: URL, into folder: URL, preferredName: String, isDirectory: Bool, access: borrowing FileAccess
+    ) throws -> URL {
         var tried: Set<String> = []
         while true {
             let name = FileNameValidation.nextAvailableName(for: preferredName, isDirectory: isDirectory) { candidate in
-                tried.contains(candidate) || itemExists(at: folder.appendingPathComponent(candidate))
+                tried.contains(candidate) || itemExists(at: folder.appendingPathComponent(candidate), access: access)
             }
             let target = folder.appendingPathComponent(name, isDirectory: isDirectory)
-            let code = exclusiveRename(from: source, to: target)
-            if code == 0 { return target }
-            guard code == EEXIST else { throw FileOperationError.posixFailure(item: target, errnoCode: code) }
-            tried.insert(name)
+            do {
+                try access.move(source, to: target, replacing: .never)
+                return target
+            } catch ItemProblem.exists {
+                tried.insert(name)
+            } catch {
+                throw failure(error, item: target)
+            }
+        }
+    }
+
+    /// 作業フォルダを作る(窓口の `makeWorkFolder`)。失敗は `folder` についての失敗として見せる(以前の `posixFailure(item: folder)` と同じ)。
+    nonisolated static func makeWorkFolder(in folder: URL, _ purpose: WorkPurpose, access: borrowing FileAccess) throws -> WorkFolder {
+        do {
+            return try access.makeWorkFolder(in: folder, purpose)
+        } catch {
+            throw failure(error, item: folder)
         }
     }
 }

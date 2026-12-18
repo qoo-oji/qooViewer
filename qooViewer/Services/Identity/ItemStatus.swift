@@ -302,6 +302,25 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         return volumes.mountedVolumeUUIDs(access: access).contains(volumeUUID)
     }
 
+    // MARK: - 記録したボリューム
+
+    /// 外付けのボリュームの上のパス(`/Volumes/<名前>/…`)が、いま記録したボリュームの上か。`/Volumes/<名前>` の名前は別のディスクでも
+    /// 同じになりうるので、根に今あるボリュームの同定(`VolumeTable.volumeIdentifier`)が記録の UUID のどれかと同じときだけ true。
+    /// 外付けのボリュームの根の下でないパスは照らさず true。**ブロッキングする**ので `FileSystem` の上で。
+    /// 2026-12-18 に `NonBookFolderSweeper.sweep` から移した(計画 fs-commonization の段 6 の照合。依頼者「A」)。
+    /// - Parameter seen: 根ごとに読んだ同定(何件かを続けて照らすときに使い回す)。
+    static func isOnRecordedVolume(
+        _ path: String, recordedVolumeUUIDs: Set<String>, mounts: VolumeTable, seen: inout [String: String?],
+        access: borrowing FileAccess
+    ) -> Bool {
+        guard let root = PlaceKey.volumeRoot(of: path) else { return true }
+        if seen[root] == nil {
+            seen[root] = .some(mounts.volumeIdentifier(of: URL(fileURLWithPath: root, isDirectory: true), access: access))
+        }
+        guard let current = seen[root] ?? nil else { return false }
+        return recordedVolumeUUIDs.contains(current)
+    }
+
     // MARK: - ゴミ箱(窓口 C の決まり。2026-12-13 に BookLocationResolver から移した)
 
     /// ゴミ箱の中のパスか。ホームの `~/.Trash` と、ボリュームごとの `/.Trashes/<uid>/`。**パスの綴りだけで見る**

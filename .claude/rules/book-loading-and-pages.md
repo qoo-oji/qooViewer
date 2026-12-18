@@ -16,14 +16,14 @@ Standard MVVM layout: `App/`, `Models/`, `Services/`, `ViewModels/`, `Views/`, `
 
 **Book loading pipeline**: `BookLoader.load(from:)` (Services/BookLoader.swift) dispatches on file type —
 folder (recursive scan), archive (zip/rar/7z via the `ArchiveReading` protocol in
-Services/ArchiveReading.swift), PDF (`CGPDFDocument`), or EPUB (`EpubStructureResolver` resolves the
+Services/Archives/ArchiveReading.swift), PDF (`CGPDFDocument`), or EPUB (`EpubStructureResolver` resolves the
 package document's spine — EPUB is the only format where page order/spread hints come from the file
 itself rather than filename sort). All of this runs off the main actor via `Task.detached`, since
 scanning/extracting can be slow. The result is a `MangaBook` (Models/MangaBook.swift), whose `pages: [PageRef]`
 array is mutable so the viewer can reorder/exclude pages live without reopening the book.
 
 **Network volumes (2026-09-24/25)**: archives and PDFs on a volume without `MNT_LOCAL` (`NetworkVolumeReading`, via
-`MountTable`) are read through `StagedFileSource` — 64 KB blocks copied into a temp file (`TemporaryFileStore`), one large read
+`VolumeTable`) are read through `StagedFileSource` — 64 KB blocks copied into a temp file (`TemporaryFileStore`), one large read
 per missing run, read-ahead scaled by bytes actually read sequentially, and (for books opened in a page-turning screen — the viewer
 and Edit Bookmarks & Layout pass `PageLoader(stagesWholeFile: true)`; covers, thumbnails and exports must not) the rest fetched in
 the background **only while a `StagedFillLease` is held** — the reader/PDF provider holds it, so releasing the book stops the fill

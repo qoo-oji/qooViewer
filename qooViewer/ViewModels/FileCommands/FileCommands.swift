@@ -858,7 +858,7 @@ final class CreateFolderCommand: FileCommand {
         // 一覧は `readdir` で(`contentsOfDirectory` は `._*` を黙って省くので、exFAT などで `._` だけが残ったフォルダを空とみなして
         // ゴミ箱へ送った ―― CLAUDE.md「1 件ずつ消すものは readdir で名前を並べる」。2026-10-11 の規約監査)。
         let listing: Result<Bool, any Error> = await FileSystem.run { access in
-            Result { try access.directoryEntryNames(target).isEmpty }
+            Result { try FileItems.directoryEntryNames(target, access: access).isEmpty }
         }
         let isEmpty: Bool
         switch listing {

@@ -9,7 +9,7 @@ paths:
 **Actor isolation gotcha**: this project targets Swift 6.2 with default actor isolation set to `MainActor`,
 so any type/function not explicitly marked is implicitly main-actor-only. Code that must run off the main
 actor (used from `PageLoader`, an actor, or from `BookLoader`'s detached tasks) is explicitly marked
-`nonisolated` — see the top of Services/ArchiveReading.swift. Keep this in mind when adding new
+`nonisolated` — see the top of Services/Archives/ArchiveReading.swift. Keep this in mind when adding new
 free functions/types touched from those code paths. **Blocking file I/O goes through `FileSystem.run`, never `Task.detached`, and not on main** (Q41, 2026-12-17: even local volumes and the app container; the only exceptions are the steps that open the store at launch, wrapped in `FileSystem.onCurrentThread`): a hung
 share (SMB 30 s, hard NFS forever) parks cooperative-pool threads until every async task in the app stalls (FileSystem's type comment;
 the side panel listing, next/previous book and the book-contents root moved over 2026-09-27; `BookLoader.load`'s scan, the sibling list,
@@ -28,11 +28,11 @@ querying the file (docs/06「行に添える手がかりはメインの外で」
 Directly opening a single archive/PDF file only grants access to that file, not sibling files in the same
 folder — features like "open file in same folder" / "previous/next book" need the user to separately grant
 folder access (`FolderAccessStore`, security-scoped bookmarks). Keep this constraint in mind for any
-feature that reads files the user didn't explicitly pick. **Resolve bookmarks only through `BookmarkResolution`**
+feature that reads files the user didn't explicitly pick. **Resolve bookmarks only through the window's `FileAccess.resolveBookmark`** (`BookmarkPurpose`; `BookmarkResolution` until 2026-12-17)
 (2026-09-24): the default `.background` adds `.withoutMounting` + `.withoutUI`, because a plain `.withSecurityScope`
 resolution mounts the volume — a powered-off NAS then shows macOS's "problem connecting to the server" dialog 30 s later,
 and ejected disk images get re-attached. Only explicit open actions pass `.userOpen`. An unmounted volume fails with the
-same `NSFileNoSuchFileError` as a deleted file, so never read "missing" from a failed resolution alone — check `MountTable`
+same `NSFileNoSuchFileError` as a deleted file, so never read "missing" from a failed resolution alone — check the volume table (`FileSystem.volumes()`)
 (docs/10「裏の解決は繋がっていないボリュームへ繋ぎに行かない」).
 
 **Localization**: `Resources/Localizable.xcstrings` is a String Catalog (English base + Japanese). The

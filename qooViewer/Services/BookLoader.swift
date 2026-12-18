@@ -152,7 +152,7 @@ nonisolated enum BookLoader {
             // 同じ参照ファイルのセッションがまだ生きていて接続先・鍵・版が同じなら使い回される(StackNestSessions.book(for:at:))ので、
             // 開く位置・題名だけを書き直した参照ファイルでは古い値になる。今の StackNest は渡すたびに新しい鍵を出すので本番では
             // 起きないが、試験が同じ鍵で書き直し、閉じたビューアの解放が遅れた CI で古い開始ページから開いた(v1.85 のリリースの CI)。
-            let reference = try StackNestBookReference.load(contentsOf: url)
+            let reference = try StackNestBookReference.loadThroughFileSystem(url)
             let reader = try StackNestReferenceReader(reference: reference, at: url)
             // manifest がページ数と読み方向の正(参照ファイルの値は開いた時点のもの)。開くたびに問い合わせる: 覚えた manifest を
             // 使うと要求が出ず、StackNest が「読み込まれた」と知る合図にならない。

@@ -38,7 +38,7 @@ final class MetadataDraftStore {
     /// 下書きを読み、読めなかったら写しを隣に残す(drafts.unreadable-<日時>.json。同じ中身の写しがあれば足さない)。規則の settings.json と
     /// 同じ形(文書の窓口の `keepAside`。段 10、計画の表 2 の 2 ―― 以前は写しへ移し、元のファイルは無くなった)。ファイルに触るので実行の場の上で。
     nonisolated private static func readFile(_ document: DocumentRef, access: borrowing FileAccess) -> FileRead {
-        guard let data = document.read() else { return .drafts([:]) }
+        guard let data = document.read(using: access) else { return .drafts([:]) }
         if let decoded = try? JSONDecoder().decode([String: Draft].self, from: data) { return .drafts(decoded) }
         return .unreadable(keptAs: document.folder.keepAside(document.name, using: access))
     }

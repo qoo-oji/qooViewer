@@ -155,7 +155,7 @@ nonisolated enum FileSystem {
     // MARK: - 期限
 
     /// 期限付きで待つ。**時間が来たら待つのをやめるだけで、I/O 自体は止まらない。**
-    /// 期限を過ぎたら `FileOperationError.timedOut` を投げ、`operation` の結果は捨てる。
+    /// 期限を過ぎたら `ItemProblem.timedOut` を投げ、`operation` の結果は捨てる。
     ///
     /// - Note: **タイマーは `DispatchSource`**。`Task.sleep` も `DispatchQueue.asyncAfter`(global)も、
     ///   プールが塞がっていると 5 秒待っても発火しなかった ―― 期限が要るのはまさにその場面
@@ -185,7 +185,7 @@ nonisolated enum FileSystem {
                 timer.schedule(deadline: .now() + limit.fileIOSeconds)
                 timer.setEventHandler {
                     timer.cancel()
-                    guard box.resume(.failure(FileOperationError.timedOut(seconds: limit.fileIOSeconds))) else { return }
+                    guard box.resume(.failure(ItemProblem.timedOut(seconds: limit.fileIOSeconds))) else { return }
                     // 待つのはやめたが、区切りを持つ処理には中止を伝える。
                     work.cancel()
                 }

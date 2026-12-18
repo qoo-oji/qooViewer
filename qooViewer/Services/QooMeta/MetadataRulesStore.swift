@@ -484,8 +484,8 @@ final class MetadataRulesStore {
     /// 設定ファイルを読み、読めなかった(または一部を読み落とした)なら写しを隣に残す(窓口の `keepAside`。同じ中身の写しがあれば
     /// 足さない)。ファイルに触るので実行の場の上で呼ぶ。
     nonisolated private static func readFile(_ document: DocumentRef, access: borrowing FileAccess) -> FileRead {
-        guard document.folder.exists(document.name) else { return .missing }
-        guard let data = document.read(), let stored = try? JSONDecoder().decode(Stored.self, from: data) else {
+        guard document.folder.exists(document.name, using: access) else { return .missing }
+        guard let data = document.read(using: access), let stored = try? JSONDecoder().decode(Stored.self, from: data) else {
             return .unreadable(keptAs: document.folder.keepAside(document.name, using: access))
         }
         // 差分としても読めない差分を持ち続けるなら、書き直される前に写しを残す(`unparsableDiffIssue`)。
@@ -535,7 +535,7 @@ final class MetadataRulesStore {
             return
         }
         let stored = Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders)
-        document.folder.saveLatest(document.name, recording: .kept, make: {  // 規則(本の痕跡ではない)
+        document.folder.saveLatest(document.name, recording: .kept, make: { _ in  // 規則(本の痕跡ではない)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             return .write(try encoder.encode(stored))

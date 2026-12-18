@@ -271,6 +271,48 @@ nonisolated extension ZipCompressor {
 }
 
 nonisolated extension FileItems {
+    // 段 6(2026-12-18): 利用者の項目の部品へ移した問い合わせ(取っ手を受け取る)。
+    @discardableResult
+    static func setLocked(_ url: URL, _ locked: Bool) -> Bool {
+        FileSystem.onCurrentThread { setLocked(url, locked, access: $0) }
+    }
+
+    static func isLocked(_ url: URL) -> Bool {
+        FileSystem.onCurrentThread { isLocked(url, access: $0) }
+    }
+
+    static func itemExists(at url: URL) -> Bool {
+        FileSystem.onCurrentThread { itemExists(at: url, access: $0) }
+    }
+
+    static func lockedItems(atOrUnder url: URL, stopAtFirst: Bool = false) -> [URL] {
+        FileSystem.onCurrentThread { lockedItems(atOrUnder: url, stopAtFirst: stopAtFirst, access: $0) }
+    }
+
+    static func removeTransferredSource(_ source: URL, copiedTo copy: URL, changeCheck: SourceChangeCheck = .none) throws {
+        try FileSystem.onCurrentThread { try removeTransferredSource(source, copiedTo: copy, changeCheck: changeCheck, access: $0) }
+    }
+
+    static func directoryEntryNames(atPath path: String) throws -> [String] {
+        try FileSystem.onCurrentThread { try directoryEntryNames(FileSystem.fileURL(path: path, isFolder: true), access: $0) }
+    }
+
+    static func firstUnremovableFolder(under item: URL) -> URL? {
+        FileSystem.onCurrentThread { firstUnremovableFolder(under: item, access: $0) }
+    }
+
+    static func isMergeableFolder(_ url: URL) -> Bool {
+        FileSystem.onCurrentThread { isMergeableFolder(url, access: $0) }
+    }
+
+    static func removePartialWrite(at url: URL) {
+        FileSystem.removePartialWrite(at: url)
+    }
+
+    static func isTransientRemovalFailure(_ error: any Error) -> Bool {
+        FileSystem.isTransientRemovalFailure(error)
+    }
+
     static func movingIsBlockedByLock(_ item: URL, to folder: URL, mounts: VolumeTable) -> Bool {
         FileSystem.onCurrentThread { movingIsBlockedByLock(item, to: folder, mounts: mounts, access: $0) }
     }
@@ -295,6 +337,10 @@ nonisolated extension FileBrowserListing {
 }
 
 nonisolated extension ZipCompressor {
+    static func collect(_ items: [URL]) throws -> [Source] {
+        try FileSystem.onCurrentThread { try collect(items, access: $0) }
+    }
+
     static func verifyWrittenArchive(at url: URL, expectedEntryCount: Int, reportingAs reportedItem: URL) throws {
         try FileSystem.onCurrentThread {
             try verifyWrittenArchive(at: url, expectedEntryCount: expectedEntryCount, reportingAs: reportedItem, access: $0)
@@ -661,6 +707,26 @@ nonisolated extension DocumentFolder {
     func trim(toFit maxTotalBytes: Int, recursive: Bool = true) {
         FileSystem.onCurrentThread { trim(toFit: maxTotalBytes, recursive: recursive, using: $0) }
     }
+    // 段 6 から読む口も取っ手を受け取る。
+    func read(_ name: String, mapped: Bool = false) -> Data? { FileSystem.onCurrentThread { read(name, mapped: mapped, using: $0) } }
+    func exists(_ name: String) -> Bool { FileSystem.onCurrentThread { exists(name, using: $0) } }
+    func entries(recursive: Bool = false) -> [DocumentEntry] { FileSystem.onCurrentThread { entries(recursive: recursive, using: $0) } }
+    func totalBytes(recursive: Bool = true) -> Int { FileSystem.onCurrentThread { totalBytes(recursive: recursive, using: $0) } }
+}
+
+nonisolated extension DocumentRef {
+    func read(mapped: Bool = false) -> Data? { FileSystem.onCurrentThread { read(mapped: mapped, using: $0) } }
+}
+
+nonisolated extension RecordStoreFiles {
+    static func deleteStoreFiles(at url: URL) { FileSystem.onCurrentThread { deleteStoreFiles(at: url, using: $0) } }
+    static func removeOrphanedAuxiliaryStoreFiles(at url: URL) {
+        FileSystem.onCurrentThread { removeOrphanedAuxiliaryStoreFiles(at: url, using: $0) }
+    }
+}
+
+nonisolated extension StoreSchemaGuard {
+    static func storeHashes(at url: URL) -> [String: Data]? { FileSystem.onCurrentThread { storeHashes(at: url, using: $0) } }
 }
 
 nonisolated extension CollectionCoverSourceStore {

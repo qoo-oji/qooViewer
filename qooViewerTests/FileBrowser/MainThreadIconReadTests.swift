@@ -25,6 +25,25 @@ struct MainThreadIconReadTests {
         #expect(applications.icon(for: app).size == NSSize(width: 16, height: 16))
     }
 
+    @Test("「このアプリで開く」のアプリの名前と bundle id は、最初はファイル名からで、メインの外で読み終えると読んだものになる")
+    func openWithNamesLoadOffMain() async throws {
+        let applications = OpenWithApplications()
+        let file = URL(fileURLWithPath: "/nonexistent/note.txt")
+        let first = applications.applications(for: file, isDirectory: false, isPackage: false)
+        try #require(!first.isEmpty)
+        // 手元のアプリでも、読み終えるまでは bundle id を持たない(アプリの中をメインで読んでいない)。
+        #expect(first.allSatisfy { $0.bundleIdentifier == nil })
+        #expect(first.allSatisfy { $0.name == OpenWithApplications.nameFromFileName($0.url) })
+        let loaded = await eventuallyHere {
+            applications.applications(for: file, isDirectory: false, isPackage: false).contains { $0.bundleIdentifier != nil }
+        }
+        #expect(loaded)
+        let textEdit = applications.applications(for: file, isDirectory: false, isPackage: false)
+            .first { $0.bundleIdentifier == "com.apple.TextEdit" }
+        // 名前は Finder に見えている名前(以前メインで読んでいた displayName(atPath:) と同じ)。
+        #expect(textEdit?.name == FileManager.default.displayName(atPath: "/System/Applications/TextEdit.app"))
+    }
+
     @Test("リンク・エイリアスのバッジは、メインの外で読み終えると出る")
     func aliasBadgeLoadsOffMain() async {
         _ = FileBrowserIconProvider.aliasBadgeImage

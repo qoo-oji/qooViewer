@@ -161,6 +161,7 @@ Xcode の版で、同じコードでも結果が少し違うことがありま�
 | 外部シンボルで、表に無く層の候補が出ない(`層の候補が出ない`) | 値の操作が同定の処置の項目の元になる | 読んで行を足す |
 | `symbols.tsv` の行の層か値の操作が空・プロパティとアクセサの値の操作が違う | 同上 | 直す |
 | どの表でも鍵の重なり | 表の書き損じ | 直す |
+| `leaks:`(`scripts/ledger/leaks.py`、2026-12-18、ファイルシステムの共通部品化の段 6)の 3 種: ① `Services/FileSystem/` の外で、層 FS・VOL・TRASH の値の操作(`path` を除く)をする呼び出し(URL しか受けない枠組み ―― PDFKit・AVFoundation・QuickLook・NSWorkspace の 3 つ・`CGContext(_:mediaBox:_:)` ―― は、同じ関数が `frameworkURL` を通していれば通す)、② 取っ手の変える口(フォルダを作る・移動・複製・削除・ゴミ箱・エイリアス・リンク)と `FileSystem.trash`・`WriteTarget.anyPlace` を `Services/FileSystem/`・`Persistence/`・`FileItems/` の外から呼ぶ所、③ `frameworkURL` を通さない ZIPFoundation の `Archive(url:)` | ファイルへ触るのは窓口の口だけ(計画 fs-commonization の表 1 の 8)。数えるのは呼び出せる記号だけ | 窓口の口へ移す。口に無いものは窓口を広げる案を出す(機能ごとに例外を足さない) |
 
 それ以外(`files`・`symbols`・`fs-owners`・`path-decls`・`functions` の「(差)表に無い」「(差)今は無い」「(差)判定が空」)は、数と一覧を
 出すだけです。候補と違う判定を残したい項目だけ、表に行を足します。

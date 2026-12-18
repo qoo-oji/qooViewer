@@ -36,7 +36,7 @@ nonisolated enum ArchiveExtractor {
     }
 
     /// 開いて一覧を作り、限度を確かめる。1 バイトも書かない。
-    static func prepare(_ archive: URL, limits: ArchiveExtractionLimits) throws -> Prepared {
+    static func prepare(_ archive: URL, limits: ArchiveExtractionLimits, access: borrowing FileAccess) throws -> Prepared {
         let reader = try openReader(archive)
         let entries: [ArchiveEntryDescriptor]
         do {
@@ -46,7 +46,7 @@ nonisolated enum ArchiveExtractor {
         }
         let plan = ArchiveExtractionPlan(entries: entries)
         if plan.hasEncryptedEntries { throw ArchiveOperationError.encrypted(archive: archive) }
-        let archiveSize = (try? archive.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
+        let archiveSize = Self.archiveSize(archive, access: access)
         try plan.checkLimits(limits, archiveSize: archiveSize, archive: archive)
         return Prepared(archive: archive, plan: plan)
     }
@@ -59,7 +59,7 @@ nonisolated enum ArchiveExtractor {
     ) throws -> Bool {
         let archive = prepared.archive
         let reader = try openReader(archive)
-        let archiveSize = (try? archive.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
+        let archiveSize = Self.archiveSize(archive, access: access)
         var written: UInt64 = 0
         // 作った・フォルダだと確かめた場所(`makeDirectories`)。ファイルごとに親を頭から mkdir し直さない。
         var madeDirectories = Set<[UInt8]>()
@@ -220,6 +220,11 @@ nonisolated enum ArchiveExtractor {
             return FileOperationError.posixFailure(item: item, errnoCode: Int32(underlying.code))
         }
         return error
+    }
+
+    /// 書庫の大きさ(展開の限度の比に使う。読めなければ 0 ―― 以前の `resourceValues(.fileSizeKey)` と同じ)。
+    private static func archiveSize(_ archive: URL, access: borrowing FileAccess) -> Int64 {
+        ((try? access.info(archive, followingLinks: false, [.fileSize]).get())?.fileSize).map(Int64.init) ?? 0
     }
 
     /// reader の失敗を、利用者に伝える形へ。
