@@ -572,7 +572,7 @@ final class CollectionCoverExtractor: ObservableObject {
         // 控えのほうは本を解決せずにDBの値から作る(signature(forBookID:)参照)。
         let snapshot = layoutStore.shelfCoverSnapshot(forBookID: bookID)
         // ブックマークの解決と存在確認はボリュームへの問い合わせなので、メインスレッドでは行わない(2026-09-25 の監査。応答しない
-        // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。`existingURL` は FileSystem の上から呼ぶための口。
+        // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。
         let generationBeforeResolving = runGeneration
         // 手がかりは項目ごとの記録(窓口 C)。
         let anchors = await collectionStore.records.anchors(for: bookID)
@@ -589,7 +589,9 @@ final class CollectionCoverExtractor: ObservableObject {
         do {
             url = try await FileSystem.withDeadline(Self.resolutionLimit) {
                 await FileSystem.run { access in
-                    CollectionStore.existingURL(fromBookmark: bookmarkData, recordedPath: bookID, volumeUUID: volumeUUID, access: access)
+                    ItemStatus.judge(
+                        .init(recordedPath: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), volumes: .current(),
+                        access: access).usableURL
                 }
             }
         } catch {
@@ -643,8 +645,9 @@ final class CollectionCoverExtractor: ObservableObject {
             let currentVolumeUUID = currentAnchors?.fileNodeIdentifier?.volumeUUID
             if url != nil, snapshot.chosenImage == nil,
                await FileSystem.run({ access in
-                   CollectionStore.existingURL(
-                       fromBookmark: currentBookmark, recordedPath: currentBookID, volumeUUID: currentVolumeUUID, access: access)
+                   ItemStatus.judge(
+                       .init(recordedPath: currentBookID, bookmark: currentBookmark, volumeUUID: currentVolumeUUID),
+                       volumes: .current(), access: access).usableURL
                }) == nil {
                 return
             }

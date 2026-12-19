@@ -1529,23 +1529,7 @@ final class CollectionStore: ObservableObject {
         return moves.count
     }
 
-    // MARK: - 開く前のURL解決・存在確認
-
-    /// ブックマークを解決して、在れば URL を返す。ブックマークの解決と存在確認はボリュームへの問い合わせなので、多くを続けて
-    /// 確かめる所(一覧の並びをたどる「次の本へ」。`AppState.openInSequence`)は `FileSystem` の上から呼ぶ。
-    /// 「次の本へ」がたどるときは裏の解決(既定)―― 飛ばす本の共有へ繋ぎに行かない。
-    ///
-    /// 材料は記録の手がかり(ブックマーク・記録したパス・ボリュームの UUID)。ブックマークの無い本は記録したパスで見る(2026-12-13 の見直し。
-    /// 以前は空のデータを「使えないブックマーク」として渡し、そこに在る本も開けなかった)。何冊も続けて確かめる所は `volumes` を 1 回作って渡す。
-    nonisolated static func existingURL(
-        fromBookmark data: Data?, recordedPath: String?, volumeUUID: String? = nil,
-        purpose: BookmarkPurpose = .background, volumes: ItemStatus.Volumes? = nil, access: borrowing FileAccess
-    ) -> URL? {
-        // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中まで追ったものは開かない(一覧で「見つからない」と出している本。
-        // BookLocationResolver.resolve のコメント)。
-        ItemStatus.judge(.init(recordedPath: recordedPath, bookmark: data, volumeUUID: volumeUUID),
-                         volumes: volumes ?? .current(), purpose: purpose, access: access).presentURL
-    }
+    // MARK: - 存在確認
 
     /// キャッシュ済みの存在確認結果。**ファイルアクセスを一切行わない**ので、一覧の描画から
     /// 自由に呼んでよい。まだ確認できていない項目は「存在する」として扱う
@@ -1598,8 +1582,6 @@ final class CollectionStore: ObservableObject {
                 volumeUUID: anchors[$0.bookID]?.fileNodeIdentifier?.volumeUUID
             )
         }
-        // 同期しているコレクションの本(ゴミ箱の中かを確かめるのは、同期の確認の一覧に使うこれらだけ)。
-        let syncedItemIDs = Set(allCollections().filter(\.isSynced).flatMap { itemsOf($0.id).map(\.id) })
         // 同期しているコレクションのフォルダ(パスと、フォルダの設定の控えのブックマーク ―― SyncFolderStatus)。
         // 記録したボリュームはフォルダの記録(窓口 C)から 1 回の問い合わせで。
         let recordedFolderVolumes = records.anchorsNow(for: allCollections().filter(\.isSynced).compactMap(\.autoFolderPath))
@@ -1615,7 +1597,7 @@ final class CollectionStore: ObservableObject {
             isRefreshingExistence = false
             if !locationByItemID.isEmpty { locationByItemID = [:] }
             if !fileDatesByItemID.isEmpty { fileDatesByItemID = [:] }
-            publishSyncAttention(folderStatuses: [:], inTrash: [])
+            publishSyncAttention(folderStatuses: [:])
             return
         }
         // [weak self]で受けたselfを、awaitをまたぐ前にguard letで強参照へ変換しておく
@@ -1631,8 +1613,6 @@ final class CollectionStore: ObservableObject {
                 let folderStatuses: [UUID: SyncFolderStatus]
                 /// 在るのを見た同期フォルダのうち、ボリュームをまだ記録していないものの同定(フォルダの記録の `mountVolume`)。
                 let folderVolumes: [UUID: String]
-                /// `.missing` の本のうち、ブックマークがゴミ箱の中へ解けるもの(まだ戻せる)。
-                let inTrash: Set<UUID>
             }
             let outcome = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> Outcome? in
                 // マウント中のボリュームは1回だけ数えて使い回す(本ごとに数え直すと、
@@ -1640,17 +1620,12 @@ final class CollectionStore: ObservableObject {
                 let volumes = ItemStatus.Volumes.current()
                 var result: [UUID: BookLocation] = [:]
                 var dates: [UUID: BookFileDates] = [:]
-                var inTrash: Set<UUID> = []
                 for probe in probes {
                     // 取り消し = ライブラリ機能を OFF にした(setLibraryFeatureEnabled)。残りは確かめない。
                     guard !Cancellation.isRequestedInCurrentScope else { return nil }
-                    let status = BookLocationResolver.status(of: probe, volumes: volumes, access: access)
-                    let location = BookLocationResolver.location(for: status)
+                    let location = BookLocationResolver.location(
+                        for: BookLocationResolver.status(of: probe, volumes: volumes, access: access))
                     result[probe.itemID] = location
-                    // 見つからない本のうち、ゴミ箱の中にあるもの(戻せるので、同期でも尋ねない)。以前はブックマークをもう一度解いていた。
-                    if case .inTrash = status, syncedItemIDs.contains(probe.itemID) {
-                        inTrash.insert(probe.itemID)
-                    }
                     // 実体に届いた本だけ、ついでに作成日・変更日を読む(fileDatesByItemIDのコメント)。
                     // 読むのは属性だけだが、サンドボックスの外の本なのでスコープを開けてから。
                     if let url = location.url {
@@ -1672,7 +1647,7 @@ final class CollectionStore: ObservableObject {
                 }
                 return Outcome(
                     locations: result, dates: dates, folderStatuses: folderStatuses,
-                    folderVolumes: folderVolumes, inTrash: inTrash)
+                    folderVolumes: folderVolumes)
             }
             guard let self else { return }
             // 途中でやめた結果は一部の本しか含まないので、公開しない。
@@ -1694,7 +1669,7 @@ final class CollectionStore: ObservableObject {
             }
             self.recordSyncFolderVolumes(foundVolumes)
             self.publishSyncAttention(
-                folderStatuses: outcome.folderStatuses.filter { current.contains($0.key) }, inTrash: outcome.inTrash)
+                folderStatuses: outcome.folderStatuses.filter { current.contains($0.key) })
         }
     }
 
@@ -1794,9 +1769,10 @@ final class CollectionStore: ObservableObject {
     nonisolated enum SyncFolderStatus: Sendable, Equatable {
         /// そのパスにフォルダが在る(表の 3)。フォルダの外の本・見つからない本を尋ねる。
         case present
-        /// 削除された(表の 6: ボリュームは繋がっていて、パスに無く、ブックマークが「そのファイルは無い」)。コレクションを削除するか尋ねる。
+        /// 削除された(表の 5・6: ボリュームは繋がっていて、パスに無く、ブックマークが「そのファイルは無い」か、ゴミ箱の中を指す ――
+        /// 利用者にとって、ゴミ箱に入れた = 削除した。要求 Q43)。コレクションを削除するか尋ねる。
         case missing
-        /// それ以外: ボリュームが繋がっていない(1)・許可が無い(2)・動いた(4。既存の付け替えを待つ)・ゴミ箱の中(5)・
+        /// それ以外: ボリュームが繋がっていない(1)・許可が無い(2)・動いた(4。既存の付け替えを待つ)・
         /// 見分けられない(ボリュームの記録・ブックマークが無い)。何もしない。
         case unknown
     }
@@ -1814,13 +1790,16 @@ final class CollectionStore: ObservableObject {
             followsLink: true, volumes: volumes, access: access
         )
         // 3. そのパスに在る(動いた先に在る ―― ブックマークの答え ―― は 4 で、何もしない)。比べるのは窓口 A の鍵。
-        if let found = status.presentURL, PlaceKey(found) == PlaceKey(path: probe.path) { return .present }
+        if case .present(let found) = status, PlaceKey(found) == PlaceKey(path: probe.path) { return .present }
         // ボリュームを記録していない・ブックマークが無いと、在るとき以外は見分けられない。
         guard probe.recordedVolume != nil, probe.bookmark != nil else { return .unknown }
-        // 6. 削除された: 窓口 C が「無い」と言い切ったときだけ(docs/14 の表の 6)。ブックマークが解けて先がスコープの中で無いと分かったもの
+        // 5・6. 削除された: ゴミ箱の中か、窓口 C が「無い」と言い切ったときだけ(docs/14 の表の 5・6)。ブックマークが解けて先がスコープの中で無いと分かったもの
         // ―― 消えたフォルダ ―― は「無い」。解けた先が許可の外で見えなかったもの(動いた先に在るのかもしれない)は窓口が「無い」と言わない
-        // (2026-12-13 の見直し)。1・2・4・5 はどれも何もしない。
-        return status == .absent ? .missing : .unknown
+        // (2026-12-13 の見直し)。1・2・4 はどれも何もしない。
+        switch status {
+        case .inTrash, .absent: return .missing
+        case .present, .volumeNotConnected, .notResponding, .noPermission, .undetermined: return .unknown
+        }
     }
 
     /// 在るのを初めて見た同期フォルダのボリュームを、フォルダの記録(窓口 C の `mountVolume`、札 `.folderSetting`)に書く。
@@ -1839,8 +1818,6 @@ final class CollectionStore: ObservableObject {
 
     /// 同期フォルダが見つからないコレクション(確認の一覧に削除の候補として並べる)。
     @Published private(set) var missingSyncFolderCollectionIDs: Set<UUID> = []
-    /// `.missing` の本のうち、ゴミ箱の中にあるもの(同期でも尋ねない ―― まだ戻せる)。
-    @Published private(set) var inTrashItemIDs: Set<UUID> = []
     /// 同期フォルダがそのパスに在るコレクション。フォルダの外の本・見つからない本を尋ねるのはここだけ(フォルダが無い・読めない・
     /// 動いた間は尋ねない)。帯・左ペインの印が読むので、変わったら知らせる。
     @Published private var presentSyncFolderIDs: Set<UUID> = []
@@ -1852,22 +1829,19 @@ final class CollectionStore: ObservableObject {
         if presentSyncFolderIDs.contains(collection.id) { presentSyncFolderIDs.remove(collection.id) }
     }
 
-    private func publishSyncAttention(
-        folderStatuses: [UUID: SyncFolderStatus], inTrash: Set<UUID>
-    ) {
+    private func publishSyncAttention(folderStatuses: [UUID: SyncFolderStatus]) {
         let missing = Set(folderStatuses.filter { $0.value == .missing }.keys)
         syncAttentionCache = nil
         let present = Set(folderStatuses.filter { $0.value == .present }.keys)
         if present != presentSyncFolderIDs { presentSyncFolderIDs = present }
-        if inTrash != inTrashItemIDs { inTrashItemIDs = inTrash }
         if missing != missingSyncFolderCollectionIDs { missingSyncFolderCollectionIDs = missing }
     }
 
     /// 同期しているコレクションで、確認してほしい本(docs/14「同期」 ―― **外すものはすべて確認の一覧を通す**。2026-12-06、利用者の
     /// 決定)。同期フォルダがそのパスに在るときだけ。判定は既存の `BookLocation` をそのまま使う:
     /// - `.found` で、見つかった場所がフォルダの外(フォルダの外へ移した・元から外に在った)→ `.outsideFolder`
-    /// - `.missing` で、ゴミ箱の中でない(削除した・ゴミ箱を空にした)→ `.missing`
-    /// - それ以外(ゴミ箱の中・ボリュームが外れている・場所を確定できない)→ 尋ねない(今までどおり淡く出る)
+    /// - `.missing`(削除した・ゴミ箱へ入れた)→ `.missing`
+    /// - それ以外(ボリュームが外れている・場所を確定できない)→ 尋ねない(今までどおり淡く出る)
     func syncReviewItems(in collection: CollectionRow) -> [(item: CollectionItemRow, reason: MissingBookSweep.Reason)] {
         guard let collection = currentCollection(collection), collection.isSynced, let folderPath = collection.autoFolderPath,
               presentSyncFolderIDs.contains(collection.id)
@@ -1879,7 +1853,7 @@ final class CollectionStore: ObservableObject {
             case .found(let url)?:
                 return matcher.contains(url.path) ? nil : (item, .outsideFolder)
             case .missing?:
-                return inTrashItemIDs.contains(item.id) ? nil : (item, .missing)
+                return (item, .missing)
             default:
                 return nil
             }
@@ -1907,7 +1881,7 @@ final class CollectionStore: ObservableObject {
     ///
     /// 対象は`BookLocation.missing`の本だけ ―― **ボリュームは付いているのに、ブックマークでも
     /// 記録してあるパスでも実体に届かない**本に限る。外付けを外しているだけの本
-    /// (`.volumeUnavailable`)や、ブックマークが使えなくなっただけの本(`.unreachable`)は
+    /// (`.volumeUnavailable`)や、ブックマークが使えず記録したパスにも無い本(`.unreachable`)は
     /// 入らない(判定の根拠はBookLocationの型コメント)。
     ///
     /// 実体確認が済んでいない本(辞書に無い)も入らない。呼ぶ側は
@@ -1930,7 +1904,7 @@ final class CollectionStore: ObservableObject {
         enum Reason: Equatable {
             /// 同期フォルダの外に在る(フォルダの外へ移した・元から外に在った)。
             case outsideFolder
-            /// 見つからない(削除した・ゴミ箱を空にした)。
+            /// 見つからない(削除した・ゴミ箱へ入れた)。
             case missing
         }
         /// 同期フォルダが見つからないコレクション(同期の一覧だけ。チェックしたものを削除する)。

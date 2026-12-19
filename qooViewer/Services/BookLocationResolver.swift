@@ -12,14 +12,14 @@ import Foundation
 nonisolated enum BookLocation: Equatable, Sendable {
     /// 場所が分かり、実体もある。
     case found(URL)
-    /// **ボリュームは付いているのに、どの手がかりでも実体に届かない。** 削除・ゴミ箱を空にした・
-    /// 別のボリュームへ移した、のいずれか(この3つは区別できない。だから文言は「見つからない」
+    /// **ボリュームは付いているのに、どの手がかりでも実体に届かない。** 削除・ゴミ箱へ入れた・
+    /// 別のボリュームへ移した、のいずれか(表示では区別しない。だから文言は「見つからない」
     /// であって「削除された」ではない)。掃除の対象になるのはこれだけ。
     case missing
     /// その本があったボリュームがマウントされていない。外付けを外しているだけなので何も言えない。
     case volumeUnavailable
-    /// ボリュームは付いているが、場所を確定できない。保存してあるブックマークが使えなくなった
-    /// (別のMacへ移行した・Time Machineから戻した等)場合がこれで、**実体は別の場所に生きて
+    /// ボリュームは付いているが、場所を確定できない。保存してあるブックマークが使えなくなり
+    /// (別のMacへ移行した・Time Machineから戻した等)、記録したパスにも無い場合がこれで、**実体は別の場所に生きて
     /// いるかもしれない**。消してはいけない。
     case unreachable
 
@@ -60,7 +60,9 @@ nonisolated enum BookLocationResolver {
     ///   ゴミ箱から戻せば(取り消しでも)また見つかる。
     /// - 許可が無くて見えないのは「場所を確定できない」(2026-12-13 の見直し。以前は `fileExists` の false と同じく「見つからない」で、見えないだけの
     ///   本が起動時の掃除に並んだ。ブックマークの無い本を記録したパスで見るようにしたので、許可の外の本の行が消す候補になるのを防ぐ)。
-    /// - 応答しない・場所を確定できない(ブックマークが使えない・指す先が無いのに記録したパスに何かある)は、何も判断しない。
+    /// - ブックマークが使えなくても、記録したパスに在れば「ある」(`ItemStatus.usableURL`。2026-12-19 ―― 以前は「場所を確定できない」で、別の
+    ///   Mac へ移した・バックアップから戻した後に、そこに在る本が淡色のまま開けなかった)。
+    /// - 応答しない・場所を確定できない(ブックマークが使えず、記録したパスにも無い)は、何も判断しない。
     ///   応答しない共有の本は、以前はブックマークの指す先が無いとき「見つからない」になりえた ―― 掃除に並ばないほうへ倒した。
     static func resolve(
         _ probe: Probe, mountedVolumeUUIDs: Set<String>, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
@@ -68,7 +70,7 @@ nonisolated enum BookLocationResolver {
         location(for: status(of: probe, volumes: .init(mounts: mounts, mountedVolumeUUIDs: mountedVolumeUUIDs), access: access))
     }
 
-    /// 窓口 C の判定そのもの(ゴミ箱の中かも知りたい所 ―― 同期の確かめ ―― が使う)。**ブロッキングする**。
+    /// 窓口 C の判定そのもの。**ブロッキングする**。
     static func status(of probe: Probe, volumes: ItemStatus.Volumes, access: borrowing FileAccess) -> ItemStatus {
         ItemStatus.judge(.init(recordedPath: probe.recordedPath, bookmark: probe.bookmark, volumeUUID: probe.volumeUUID),
                          volumes: volumes, access: access)
@@ -76,11 +78,11 @@ nonisolated enum BookLocationResolver {
 
     /// 窓口 C の答えを、コレクションの扱いへ写す(上の `resolve` のコメント)。
     static func location(for status: ItemStatus) -> BookLocation {
+        if let url = status.usableURL { return .found(url) }
         switch status {
-        case .present(let url): return .found(url)
         case .inTrash, .absent: return .missing
         case .volumeNotConnected: return .volumeUnavailable
-        case .noPermission, .notResponding, .undetermined: return .unreachable
+        case .present, .noPermission, .notResponding, .undetermined: return .unreachable
         }
     }
 }

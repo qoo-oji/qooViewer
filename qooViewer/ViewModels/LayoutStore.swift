@@ -99,29 +99,6 @@ final class LayoutStore: ObservableObject {
         }
     }
 
-    /// bookIDからこの本のURLを解決する(セキュリティスコープ付きブックマークがあればそれを解決し、実際にファイル/
-    /// フォルダがまだ存在するか確認する。無ければbookIDの素のパスへフォールバックする)。
-    ///
-    /// ブックマークの解決と存在確認は、対象が未接続の外付け/ネットワークボリュームを
-    /// 指していると秒単位ブロックしうるため、**`FileSystem` の上から呼ぶ**(`nonisolated`に
-    /// してある(このプロジェクトの既定のアクター隔離はMainActorのため、明示しないと
-    /// メインアクター限定になってしまう。Services/Archives/ArchiveReading.swift冒頭のコメント参照)。
-    /// DBを読む部分(bookLayoutSettings)は呼び出し側がメインアクターで済ませ、ここへは
-    /// Sendableな値だけを渡す。メインから同期に解く版(`resolvedURL(forBookID:)`)は、呼び出し元がすべて `FileSystem` へ移ったので
-    /// 2026-10-11 の規約監査で外した(ほかのストアの同期の解決 ―― `resolvedURL(matching:)` など ―― も同じ)。
-    ///
-    /// `purpose`: 利用者が開く操作なら `.userOpen`(繋がっていないボリュームへ繋ぎに行く)。既定は繋ぎに行かない(窓口の `resolveBookmark`)。
-    /// `volumeUUID`: 記録したボリューム(繋がっていなければ記録したパスに触らない)。何冊も続けて解くときは `volumes` を 1 つ作って渡す。
-    nonisolated static func resolvedURL(
-        bookmarkData: Data?, bookID: String, volumeUUID: String? = nil, purpose: BookmarkPurpose = .background,
-        volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess
-    ) -> URL? {
-        // 場所の割り出しは窓口 C(`BookURLResolver` と同じ写し方)。
-        BookURLResolver.resolvedURL(
-            .init(bookID: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), purpose: purpose, volumes: volumes,
-            access: access)
-    }
-
     /// ユーザー要望: レイアウト設定が付いている本が、同一ボリューム内で移動・リネームされた
     /// 場合でも設定を引き継げるようにしたい(ボリュームを跨いだ移動は諦める)。
     ///
@@ -859,7 +836,7 @@ final class LayoutStore: ObservableObject {
         return (images, pages, completed)
     }
 
-    /// 専用ファイルのカバーの URL(resolvedURL(bookmarkData:bookID:)と同じ考え方)。解決と存在確認はメインの外で
+    /// 専用ファイルのカバーの URL。解決と存在確認はメインの外で
     /// (2026-10-11 の規約監査。以前はメインで同期に解き、書き出しウインドウのカバーの吹き出し・書き出しの準備で待った)。
     ///
     /// ブックマークは画像の記録(窓口 C)から。以前の行(列 `externalCoverBookmarkData` にブックマークを持つ)は、ここで解けたら記録へ
@@ -876,11 +853,8 @@ final class LayoutStore: ObservableObject {
             return nil
         }
         let url = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> URL? in
-            // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中の画像も以前どおり使う)。
-            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access) {
-            case .present(let url), .inTrash(let url): return url
-            default: return nil
-            }
+            // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中の画像は使わない。
+            ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).usableURL
         }
         if let legacy, let url, let entry = settingsEntry(forBookID: bookID),
            entry.row.externalCoverPath == nil, entry.row.externalCoverBookmarkData == legacy {

@@ -293,7 +293,7 @@ final class HomeInspectorTagsModel: ObservableObject {
     ) rethrows -> T {
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。
         guard let bookmark = target.bookmark,
-              let resolved = ItemStatus.judge(.init(recordedPath: nil, bookmark: bookmark), volumes: .current(), access: access).presentURL
+              let resolved = ItemStatus.judge(.init(recordedPath: nil, bookmark: bookmark), volumes: .current(), access: access).usableURL
         else {
             return try body(target.url)
         }

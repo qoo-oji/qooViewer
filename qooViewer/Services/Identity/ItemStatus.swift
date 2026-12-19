@@ -5,7 +5,7 @@ import os
 /// (docs/plans/identity-complete-plan-2026-12-13.md の C-2)。
 ///
 /// 以前は機能ごとに判定を持っていた(コレクションの `BookLocationResolver.resolve`・履歴の `probeForOpening` / `revalidate`・
-/// 最後の本の `LastActiveBookStore.resolve` / `LastBookPresence`・`StoredBookLocator`・`BookURLResolver`・スマートライブラリの
+/// 最後の本の `LastActiveBookStore.resolve` / `LastBookPresence`・`StoredBookLocator`・書き出しの一覧・スマートライブラリの
 /// `SmartBookOpenProbe`・同期フォルダ・自動リネームの対象フォルダ ……)。手がかり(ブックマーク・記録したパス・ボリューム)から
 /// 場所を割り出す手順はここ 1 か所にし、各機能は答えを自分の扱い(淡色・掃除・尋ねる・開く)へ写すだけにする。
 ///
@@ -30,10 +30,26 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// ―― ブックマークが指していた項目かは分からない(同じパスに別のファイルが置かれたのかもしれない)。
     case undetermined(somethingAtRecordedPath: URL?)
 
-    /// 在る場所(`present` のときだけ)。
-    var presentURL: URL? {
-        if case .present(let url) = self { return url }
-        return nil
+    // 答えの読み方は 2 つ(2026-12-19。以前は 15 か所が、ゴミ箱の中・場所を確定できない本をそれぞれに写していた)。どちらでもない扱い
+    // (保存データを動かす・消す、理由を言い分ける)だけが 7 通りを自分で写す。
+
+    /// **利用者が使う**項目の場所(開く・一覧・書き出す・表紙・情報の表示・履歴の掃除)。ゴミ箱の中は使えない ―― 利用者にとって、ゴミ箱に
+    /// 入れた = 削除した(要求 Q43)。ブックマークが使えなくても、記録したパスに在れば(ゴミ箱の外なら)それ。
+    var usableURL: URL? {
+        switch self {
+        case .present(let url): url
+        case .undetermined(let url?): Self.isInTrash(url) ? nil : url
+        case .undetermined(nil), .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission: nil
+        }
+    }
+
+    /// **保存データのために同じ本を見分ける**所(識別子を求める・保存データの書き出しと読み込み)の場所。ゴミ箱の中も追う
+    /// (ゴミ箱から戻したときに辿れるように。保存データの JSON はバックアップ)。利用者に見せる・開く所には使わない。
+    var trackedURL: URL? {
+        switch self {
+        case .present(let url), .inTrash(let url), .undetermined(let url?): url
+        case .undetermined(nil), .absent, .volumeNotConnected, .notResponding, .noPermission: nil
+        }
     }
 
     /// 1 件ぶんの材料。値だけ(メインで写し取ってから `FileSystem` へ渡す)。
@@ -185,6 +201,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
 
     /// パスだけの判定(ブックマークを持たない控え。最後に開いた本の URL・スマートライブラリの本・自動リネームの対象フォルダ)。
     /// `followsLink` が false なら lstat(リンクそのものを見る)。`scoped` は、ブックマークから解いた URL のスコープを開いて見るとき。
+    /// ゴミ箱の中のパスに在れば、`judge` と同じく `inTrash`。
     static func judgePath(
         _ url: URL, mounts: VolumeTable, followsLink: Bool = true, scoped: Bool = false, files: FileProbe? = nil,
         access: borrowing FileAccess
@@ -193,7 +210,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         let scope = scoped ? FileSystem.beginAccess(url) : nil
         defer { scope?.end() }
         switch presence(atPath: url.path, followsLink: followsLink, files: files, access: access) {
-        case .exists: return .present(url)
+        case .exists: return isInTrash(url) ? .inTrash(url) : .present(url)
         case .absent: return .absent
         case .noPermission: return .noPermission
         case .notResponding: return .notResponding
@@ -327,13 +344,5 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// (`FileManager.getRelationship(_:of: .trashDirectory, …)` は付けたばかりのボリュームで問い合わせに失敗する ―― 実測)。
     static func isInTrash(_ url: URL) -> Bool {
         url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
-    }
-
-    /// 本を開く入口の解決の結果から、ゴミ箱の中まで追った場所を外す(nil = 見つからない)。保存データの行のブックマークはゴミ箱へ送った本にも
-    /// 付いていくので、編集ウインドウ(ブックマーク・レイアウト / メタデータ)の「開く」だけがゴミ箱の中の本を開き、開いたときの付け替えで
-    /// 保存データがゴミ箱の中のパスへ移っていた(2026-10-04 の監査 O-11)。棚・履歴・前回の本と同じく「無い」にそろえる。
-    static func outsideTrash(_ url: URL?) -> URL? {
-        guard let url, !isInTrash(url) else { return nil }
-        return url
     }
 }

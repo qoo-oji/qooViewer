@@ -255,22 +255,29 @@ enum LibraryImportExportService {
     ///
     /// - Parameter identifies: 見つけた場所の識別子も求めるか(スコープを開いている間に求める)。
     nonisolated static func locate(_ hints: BookLocatorHints, identifies: Bool, access: borrowing FileAccess) -> LocatedBook? {
-        let volumes = ItemStatus.Volumes.current()
+        firstLocated(hints, volumes: .current(), access: access) { url, access in
+            LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url, access: access) : nil)
+        }
+    }
+
+    /// 手がかりを順に試し、見つけた場所から `make` が作れた最初のもの(作れなければ次の手がかりへ)。`make` はスコープを開いている間に呼ぶ。
+    /// `locate` と `makePendingItems` が使う(2026-12-19 まで、同じ順番を 2 か所に書いていた)。
+    nonisolated private static func firstLocated<T>(
+        _ hints: BookLocatorHints, volumes: ItemStatus.Volumes, access: borrowing FileAccess,
+        make: (URL, borrowing FileAccess) -> T?
+    ) -> T? {
         for data in hints.bookmarks {
-            // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中まで追った本も以前どおり使う)。
-            let url: URL
-            switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access) {
-            case .present(let found), .inTrash(let found): url = found
-            default: continue
-            }
+            // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中の本も追う(保存データの JSON はバックアップ ―― `trackedURL`)。
+            guard let url = ItemStatus.judge(
+                .init(recordedPath: nil, bookmark: data), volumes: volumes, access: access).trackedURL else { continue }
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
-            return LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url, access: access) : nil)
+            if let made = make(url, access) { return made }
         }
         guard hints.fallsBackToRecordedPath else { return nil }
         let recorded = access.fileURL(path: hints.bookID)
         guard access.exists(recorded, followingLinks: true) else { return nil }
-        return LocatedBook(url: recorded, identifier: identifies ? FileNodeIdentifier.current(for: recorded, access: access) : nil)
+        return make(recorded, access)
     }
 
     /// 何冊ぶんもまとめて、1 回の `FileSystem` で探す(並びは `hints` のまま)。
@@ -414,11 +421,9 @@ enum LibraryImportExportService {
     /// レイアウト設定はpageKeyをそのまま使うため、本を読み込み直す必要が無く軽量に書き出せる。
     ///
     /// ユーザー要望(後方互換性): 識別子を持たない古いBookLayoutSettings行についても、
-    /// LayoutStore.resolvedURL(bookmarkData:bookID:)(FileSystem の上)でファイルの実在が確認できる場合は、そこから
+    /// 記録の手がかり(`ItemStatus.trackedURL`。FileSystem の上)でファイルの実在が確認できる場合は、そこから
     /// 改めて識別子を取得してJSONに含める(ついでにDB側にも補完しておく。exportBookmarksの
-    /// 同種の処理と同じ理由)。resolvedURL自体はbookmarkDataの解決またはbookIDの生パスへの
-    /// フォールバックのどちらもfileExistsで確認済みのURLしか返さないため、ここで本自体を
-    /// 読み込み直す(BookLoader)必要は無い。
+    /// 同種の処理と同じ理由)。返るのは在ると確かめた場所だけなので、ここで本自体を読み込み直す(BookLoader)必要は無い。
     ///
     /// 存在の確かめと識別子の取得は、まとめて `FileSystem` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで解いていた)。
     private static func exportLayouts(layoutStore: LayoutStore) async -> ([ExportedBookLayoutEntry], [String]) {
@@ -462,8 +467,9 @@ enum LibraryImportExportService {
         let probed: [(found: Bool, identifier: FileNodeIdentifier?)] = await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return sendableProbes.map { probe in
-                guard let url = LayoutStore.resolvedURL(
-                    bookmarkData: probe.bookmarkData, bookID: probe.bookID, volumeUUID: probe.volumeUUID, volumes: volumes, access: access) else {
+                guard let url = ItemStatus.judge(
+                    .init(recordedPath: probe.bookID, bookmark: probe.bookmarkData, volumeUUID: probe.volumeUUID), volumes: volumes,
+                    access: access).trackedURL else {
                     return (false, nil)
                 }
                 guard probe.needsIdentifier else { return (true, nil) }
@@ -559,8 +565,9 @@ enum LibraryImportExportService {
         let identifiers: [FileNodeIdentifier?] = await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return bookmarks.map { pending in
-                guard let url = CollectionStore.existingURL(
-                    fromBookmark: pending.data, recordedPath: pending.bookID, volumes: volumes, access: access) else { return nil }
+                guard let url = ItemStatus.judge(
+                    .init(recordedPath: pending.bookID, bookmark: pending.data), volumes: volumes, access: access).trackedURL
+                else { return nil }
                 let scope = FileSystem.beginAccess(url)
                 defer { scope.end() }
                 return FileNodeIdentifier.current(for: url, access: access)
@@ -1047,21 +1054,9 @@ enum LibraryImportExportService {
         await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return hints.map { hint in
-                for data in hint.bookmarks {
-                    // 場所の割り出しは窓口 C(`ItemStatus.judge`。ゴミ箱の中まで追った本も以前どおり使う)。
-                    let url: URL
-                    switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access) {
-                    case .present(let found), .inTrash(let found): url = found
-                    default: continue
-                    }
-                    let scope = FileSystem.beginAccess(url)
-                    defer { scope.end() }
-                    guard let item = CollectionStore.makePendingItem(for: url, access: access) else { continue }
-                    return item
+                firstLocated(hint, volumes: volumes, access: access) { url, access in
+                    CollectionStore.makePendingItem(for: url, access: access)
                 }
-                let fallback = access.fileURL(path: hint.bookID)
-                guard access.exists(fallback, followingLinks: true) else { return nil }
-                return CollectionStore.makePendingItem(for: fallback, access: access)
             }
         }
     }

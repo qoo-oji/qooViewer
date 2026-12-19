@@ -1257,6 +1257,14 @@ struct SmartLibraryTests {
         let checked = await SmartBookOpenProbe.check(paths: [present.path, gone.path, offline])
         #expect(checked == [.present, .missing, .volumeNotConnected])
     }
+
+    @Test("ゴミ箱の中の本は「見つかりません」(要求 Q43)")
+    func aSmartBookInTheTrashIsMissing() throws {
+        let temporary = try TemporaryDirectory("smart-open-trash")
+        let book = try temporary.directory(".Trash").appendingPathComponent("book.cbz")
+        try Data().write(to: book)
+        #expect(SmartBookOpenProbe.presence(atPath: book.path) == .missing)
+    }
 }
 
 /// 閉包から書き換える値の箱(`$books` の購読で出た冊数を控える)。

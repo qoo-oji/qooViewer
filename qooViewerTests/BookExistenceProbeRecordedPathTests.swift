@@ -33,8 +33,6 @@ struct BookExistenceProbeRecordedPathTests {
         let probe = try probe(original.path, bookmarkOf: original)
         try FileManager.default.moveItem(at: original, to: workspace.file("after.cbz"))
 
-        // 素の evaluate は移動を追って exists と答える(本ごとの保存データを削除ウインドウはそれでよい)。
-        #expect(probe.evaluate() == .exists)
         #expect(probe.evaluateAtRecordedPath() == .missing)
         // 付け替え先(保存データを新しい名前へ移すのに使う)。
         #expect(probe.locateAtRecordedPath().movedTo?.hasSuffix("/after.cbz") == true)
@@ -90,7 +88,6 @@ struct BookExistenceProbeRecordedPathTests {
         // マウントされていない /Volumes の下(マウントの一覧だけで判定するので、パスには触らない)。
         let path = "/Volumes/qooViewerTestsNotMounted-\(UUID().uuidString)/book.cbz"
         let probe = BookExistenceProbe(bookID: path, bookmarkCandidates: [], isPathCovered: true)
-        #expect(probe.evaluate() == .unknown)
         #expect(probe.evaluateAtRecordedPath() == .unknown)
     }
 
@@ -101,7 +98,6 @@ struct BookExistenceProbeRecordedPathTests {
         try Data("a".utf8).write(to: url)
         let probe = BookExistenceProbe(
             bookID: url.path, bookmarkCandidates: [], isPathCovered: true, volumeUUID: "NOT-MOUNTED-\(UUID().uuidString)")
-        #expect(probe.evaluate() == .unknown)
         #expect(probe.evaluateAtRecordedPath() == .unknown)
         #expect(!probe.isNonBookFolderAtRecordedPath())
     }

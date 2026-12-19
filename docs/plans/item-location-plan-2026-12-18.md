@@ -28,11 +28,11 @@
 
 ## 表 3 窓口の形
 
-| 口 | シグネチャ |
-|---|---|
-| usableURL | `ItemStatus` の `var usableURL: URL? { get }`。`present(url)` は url、`undetermined(somethingAtRecordedPath: url?)` はゴミ箱の外の url、ほかは nil |
-| trackedURL | `ItemStatus` の `var trackedURL: URL? { get }`。`present(url)`・`inTrash(url)`・`undetermined(somethingAtRecordedPath: url?)` の url、ほかは nil |
-| judgePath | シグネチャは変えない。ゴミ箱の中のパスで在れば `.inTrash(url)` |
+| 口 | シグネチャ | 既存の同じ働き(移す元の関数と行。無ければ「無し」と調べた共通部品の場所) |
+|---|---|---|
+| usableURL | `ItemStatus` の `var usableURL: URL? { get }`。`present(url)` は url、`undetermined(somethingAtRecordedPath: url?)` はゴミ箱の外の url、ほかは nil | 移す: `StoredBookLocator.resolveNow` の振り分け(Services/StoredBookLocator.swift 66〜70)。中身は同じ。ゴミ箱の判定は既存の `ItemStatus.isInTrash` |
+| trackedURL | `ItemStatus` の `var trackedURL: URL? { get }`。`present(url)`・`inTrash(url)`・`undetermined(somethingAtRecordedPath: url?)` の url、ほかは nil | 移す: `BookURLResolver.resolvedURL` の振り分け(Services/BookURLResolver.swift 36〜40)。中身は同じ |
+| judgePath | シグネチャは変えない。ゴミ箱の中のパスで在れば `.inTrash(url)` | 既存の口(新しく書かない)。ゴミ箱の判定は既存の `ItemStatus.isInTrash` を使う |
 
 ## 表 4 統一の組
 
@@ -45,30 +45,36 @@
 
 ## 表 5 一覧に無い触る所(新しいファイル・新しい関数・宣言の型だけが変わる所)
 
-| 場所 | 関数 |
-|---|---|
-| qooViewer/Services/Identity/ItemStatus.swift | usableURL |
-| qooViewer/Services/Identity/ItemStatus.swift | trackedURL |
-| qooViewer/Services/Identity/ItemStatus.swift | presentURL |
-| qooViewer/Services/Identity/ItemStatus.swift | outsideTrash(_:) |
-| qooViewer/Services/Identity/ItemStatus.swift | judgePath(_:mounts:followsLink:scoped:files:access:) |
-| qooViewer/Services/BookURLResolver.swift | (ファイルの先頭) |
-| qooViewer/ViewModels/CollectionStore.swift | syncReviewItems(in:) |
-| qooViewer/ViewModels/CollectionStore.swift | publishSyncAttention(folderStatuses:inTrash:) |
-| qooViewer/ViewModels/CollectionStore.swift | (ファイルの先頭) |
-| qooViewer/Views/Welcome/CollectionAutoFolderRow.swift | isDirectory(atPath:) |
-| qooViewerTests/Identity/ItemStatusTests.swift | usableURL・trackedURL・judgePath のゴミ箱のテストを足す。`presentURL` の期待値を `.present` の照合へ |
-| qooViewerTests/BookURLResolverTests.swift | 消す(確かめていた順番は ItemStatusTests の usableURL・trackedURL のテストへ) |
-| qooViewerTests/BookLocationTests.swift | 場所を確定できない本の期待値を found へ |
-| qooViewerTests/CollectionAutoFolderScanTests.swift | ゴミ箱の本・同期フォルダの期待値を「尋ねる」へ |
-| qooViewerTests/BookExportViewModelTests.swift | ゴミ箱の本が一覧に出ない・ゴミ箱のカバー画像を使わないテストを足す |
-| qooViewerTests/LibraryBackupTests.swift | コレクションのゴミ箱の本にも識別子を書くテストを足す |
-| qooViewerTests/RecentFilesAndAccessTests.swift | ブックマークが使えず記録したパスに在る本が開ける・掃除で残るテストを足す |
-| qooViewerTests/Support/FileAccessOnTestThread.swift | existingURL の呼び出しを usableURL へ、`extension BookURLResolver` を消す |
-| qooViewerTests/BookExistenceProbeRecordedPathTests.swift | `evaluate()` の期待値 3 つを消す |
-| qooViewerTests/AppStateOpenTests.swift | `outsideTrash` の期待値を `usableURL` へ。ゴミ箱の中の前回の本のテストを足す |
-| qooViewerTests/SmartLibraryTests.swift | ゴミ箱の中のスマートライブラリの本のテストを足す |
-| qooViewer/ViewModels/CollectionStore.swift | syncFolderStatus(_:volumes:access:) |
+| 場所 | 関数 | 共通部品との重なり(移す元・使う共通部品。無ければ「無し」と調べた場所。テストは「テスト」) |
+|---|---|---|
+| qooViewer/Services/Identity/ItemStatus.swift | usableURL | 移す元は `StoredBookLocator.resolveNow`(66〜70)。表 3 の usableURL |
+| qooViewer/Services/Identity/ItemStatus.swift | trackedURL | 移す元は `BookURLResolver.resolvedURL`(36〜40)。表 3 の trackedURL |
+| qooViewer/Services/Identity/ItemStatus.swift | presentURL | 消す(usableURL・trackedURL と `.present` の照合へ) |
+| qooViewer/Services/Identity/ItemStatus.swift | outsideTrash(_:) | 消す(usableURL へ) |
+| qooViewer/Services/Identity/ItemStatus.swift | judgePath(_:mounts:followsLink:scoped:files:access:) | 既存の口。ゴミ箱は既存の `isInTrash` |
+| qooViewer/Services/BookURLResolver.swift | (ファイルの先頭) | 消す(trackedURL へ) |
+| qooViewer/ViewModels/CollectionStore.swift | syncReviewItems(in:) | 新しく書かない。場所の判定は既存の `ItemStatus.judge` の答えを読む |
+| qooViewer/ViewModels/CollectionStore.swift | publishSyncAttention(folderStatuses:inTrash:) | 新しく書かない。既存の関数の分岐だけ変える |
+| qooViewer/ViewModels/CollectionStore.swift | (ファイルの先頭) | 消す(`existingURL` を usableURL へ) |
+| qooViewer/Views/Welcome/CollectionAutoFolderRow.swift | isDirectory(atPath:) | 新しく書かない。既存の `ItemStatus.judgeFolder` の `.present` を読む |
+| qooViewerTests/Identity/ItemStatusTests.swift | usableURL・trackedURL・judgePath のゴミ箱のテストを足す。`presentURL` の期待値を `.present` の照合へ | テスト |
+| qooViewerTests/BookURLResolverTests.swift | 消す(確かめていた順番は ItemStatusTests の usableURL・trackedURL のテストへ) | テスト |
+| qooViewerTests/BookLocationTests.swift | 場所を確定できない本の期待値を found へ | テスト |
+| qooViewerTests/CollectionAutoFolderScanTests.swift | ゴミ箱の本・同期フォルダの期待値を「尋ねる」へ | テスト |
+| qooViewerTests/BookExportViewModelTests.swift | ゴミ箱の本が一覧に出ない・ゴミ箱のカバー画像を使わないテストを足す | テスト |
+| qooViewerTests/LibraryBackupTests.swift | コレクションのゴミ箱の本にも識別子を書くテストを足す | テスト |
+| qooViewerTests/RecentFilesAndAccessTests.swift | ブックマークが使えず記録したパスに在る本が開ける・掃除で残るテストを足す | テスト |
+| qooViewerTests/Support/FileAccessOnTestThread.swift | existingURL の呼び出しを usableURL へ、`extension BookURLResolver` を消す | テスト |
+| qooViewerTests/BookExistenceProbeRecordedPathTests.swift | `evaluate()` の期待値 3 つを消す | テスト |
+| qooViewerTests/AppStateOpenTests.swift | `outsideTrash` の期待値を `usableURL` へ。ゴミ箱の中の前回の本のテストを足す | テスト |
+| qooViewerTests/SmartLibraryTests.swift | ゴミ箱の中のスマートライブラリの本のテストを足す | テスト |
+| qooViewer/Services/LibraryImportExportService.swift | firstLocated(_:volumes:access:make:) | 移す元は同じファイルの `locate` と `makePendingItems` の中の同じループ(表 1 の 4)。場所の判定は既存の `ItemStatus.judge`。機能の側の private(共通部品には足さない) |
+| qooViewer/Models/BookSequence.swift | resolve(access:) | 新しく書かない。`existingURL` の呼び出しを既存の `ItemStatus.judge` と usableURL へ |
+| qooViewer/Services/CollectionCoverExtractor.swift | extract(itemID:) | 同上 |
+| qooViewer/Views/Welcome/CollectionItemOpening.swift | resolve(_:) | 同上 |
+| qooViewer/Views/BookmarkListView.swift | addBookmark(atPageIndex:pageKey:) | 新しく書かない。`LayoutStore.resolvedURL` の呼び出しを既存の `ItemStatus.judge` と trackedURL へ |
+| qooViewer/ViewModels/CollectionStore.swift | inTrashItemIDs | 消す(同期でもゴミ箱の本を尋ねるので、ゴミ箱の中かを覚えない) |
+| qooViewer/ViewModels/CollectionStore.swift | syncFolderStatus(_:volumes:access:) | 新しく書かない。既存の `ItemStatus.judgeFolder` の `.present` を読む |
 
 ## 表 6 確かめ
 
@@ -90,6 +96,8 @@
 | C パスだけの判定 | pathJudgementReportsTheTrash(ItemStatusTests) | CI |
 | 7 | aSmartBookInTheTrashIsMissing(SmartLibraryTests。`SmartBookOpenProbe.presence` が missing) | CI |
 | 7 | aLastBookInTheTrashIsAbsent(AppStateOpenTests。`LastBookPresence` が absent) | CI |
+| 1 | aGoneBookmarkFallsBackToTheRecordedPath(ItemStatusTests。`BookURLResolver` と一緒に消した BookURLResolverTests の確かめ ―― aBareExistingPathIsEnough・nothingAtAllYieldsNil・aBookmarkWinsOverTheBarePath・abrokenBookmarkFallsThrough・aBookmarkToADeletedFileIsSkipped・everyCandidateFailingYieldsNil ―― は、これと ItemStatusTests の pathOnly・anUnusableBookmarkIsUndetermined が見る。theResolverRunsOffTheMainActor は、取っ手 `FileAccess` が `FileSystem.run` の中でしか得られないので型が保証する) | CI |
+| 4 | anItemWithoutABookmarkIsFoundAtItsRecordedPath(BookLocationTests。期待値は同じで、消した `existingURL` の呼び出しを usableURL へ。anExistingRecordedPathPreventsMissing は anExistingRecordedPathIsFound へ名前と期待値を変えた) | CI |
 | 8 | theOldPathOfARenamedFileIsMissing(BookExistenceProbeRecordedPathTests。`evaluate()` の期待値を消す。aBookOnAnUnmountedVolumeIsUnknown・aBookWhoseRecordedVolumeIsGoneIsUnknown も同じ) | CI |
 
 ## 表 7 別の課題

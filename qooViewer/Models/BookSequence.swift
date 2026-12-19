@@ -16,7 +16,7 @@ nonisolated struct BookSequence: Codable, Hashable, Sendable {
     enum Entry: Codable, Hashable, Sendable {
         /// パスで開く本(スマートライブラリ。権限は対象フォルダの許可 ―― FolderAccessStore)。
         case file(path: String)
-        /// コレクションの本(開くときは項目のブックマークから、無ければ記録したパスで ―― `CollectionStore.existingURL(fromBookmark:recordedPath:)`、FileSystem の上)。
+        /// コレクションの本(開くときは項目のブックマークから、無ければ記録したパスで ―― `Probe.resolve`、FileSystem の上)。
         /// `path` は項目が見つからなくなったとき(コレクションから外した)の予備。
         case collectionItem(id: UUID, path: String)
 
@@ -61,10 +61,11 @@ extension BookSequence {
 
         /// 開く URL。見つからなければ nil。ボリュームへ問い合わせるので、メインから呼ばない。
         func resolve(access: borrowing FileAccess) -> URL? {
-            // 場所の割り出しは窓口 C(`CollectionStore.existingURL` → `ItemStatus.judge`)。コレクションの本は項目のブックマークを先に
+            // 場所の割り出しは窓口 C(`ItemStatus.judge`)。コレクションの本は項目のブックマークを先に
             // (パスだけで在るかを確かめると、許可の無い場所の本はサンドボックスで「無い」になる)、ブックマークの無い本は記録したパスで。
             // 2026-12-13 の見直し: 以前はブックマークの無い本を `fileExists` で自前に見ていた(繋がっていないボリュームのパスにも触った)。
-            CollectionStore.existingURL(fromBookmark: bookmark, recordedPath: path, access: access)
+            // 裏の解決(既定)―― 飛ばす本の共有へ繋ぎに行かない。
+            ItemStatus.judge(.init(recordedPath: path, bookmark: bookmark), volumes: .current(), access: access).usableURL
         }
     }
 }

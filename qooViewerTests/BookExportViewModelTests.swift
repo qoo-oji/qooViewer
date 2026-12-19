@@ -530,4 +530,43 @@ struct BookExportViewModelTests {
         await controller.refreshCoverName(forBookID: book.id)
         #expect(controller.coverDisplayName(forBookID: book.id) == "p3.jpg")
     }
+
+    // MARK: - ゴミ箱(要求 Q43)
+
+    @Test("ゴミ箱へ入れた本は、書き出しの一覧に出ない")
+    func aTrashedBookIsNotListed() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let kept = env.temporary.file("kept.cbz")
+        let trashed = env.temporary.file("trashed.cbz")
+        for url in [kept, trashed] {
+            try Data("a".utf8).write(to: url)
+            env.library.metadata.upsert(
+                bookID: url.path, author: "a", title: "t", series: "", seriesIndex: "", anchors: .probe(url))
+        }
+        let trash = try env.temporary.directory(".Trash")
+        try FileManager.default.moveItem(at: trashed, to: trash.appendingPathComponent("trashed.cbz"))
+
+        let viewModel = env.makeViewModel()
+        viewModel.reload()
+        _ = await eventuallyHere { !viewModel.isLoadingRows }
+        #expect(viewModel.rows.map(\.bookID) == [kept.path])
+    }
+
+    @Test("カバーに選んだ画像をゴミ箱へ入れたら使わない。戻せばまた使う")
+    func aTrashedCoverImageIsNotUsed() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let book = env.book("book")
+        let cover = env.temporary.file("cover.jpg")
+        try Data("a".utf8).write(to: cover)
+        try await env.library.layouts.setExternalCover(forBookID: book.id, anchors: nil, fileURL: cover)
+        #expect(await env.library.layouts.resolvedExternalCoverURL(forBookID: book.id) != nil)
+
+        let trashed = try env.temporary.directory(".Trash").appendingPathComponent("cover.jpg")
+        try FileManager.default.moveItem(at: cover, to: trashed)
+        #expect(await env.library.layouts.resolvedExternalCoverURL(forBookID: book.id) == nil)
+        try FileManager.default.moveItem(at: trashed, to: cover)
+        #expect(await env.library.layouts.resolvedExternalCoverURL(forBookID: book.id) != nil)
+    }
 }

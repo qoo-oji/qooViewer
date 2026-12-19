@@ -352,7 +352,7 @@ ComicInfo.xml だけは開いた後に非同期で読むので、読み終える
 行のある本は見つからなくても並べます(灰色)。右クリックの「Finder で表示」は、実在する本はほかの画面と同じく Finder で見せ
 (`FinderReveal`: フォルダの本 1 冊ならそのフォルダを開き、ほかは親で選ぶ。2026-12-18 まではフォルダの本 1 冊でも親で選んだ)、見つからない本は
 残っているいちばん近いフォルダを開きます。
-判定は `BookExistenceProbe.locateAtRecordedPath`: 素の `evaluate` はブックマークが改名を追って「ある」と答えるので、**記録したパスに
+判定は `BookExistenceProbe.locateAtRecordedPath`: 素の `ItemStatus.judge` はブックマークが改名を追って「在る」と答えるので、**記録したパスに
 今あるか**で見て、フォルダは 1 冊のとき(`ShelfFolderResolver.isSingleBookFolder`)だけ本とする。ブックマークが別の場所の本を指して
 いれば、アプリの外での改名・移動として保存データ一式を `BookRecordRelocator` で付け替えてから数え直す(それまでは本を開いたときの
 `reconcileBookIDIfMoved` でしか付け替えなかった)。ブックマークを持たない記録(読書位置だけ)は追えないので、灰色で残り、削除すれば戻らない。

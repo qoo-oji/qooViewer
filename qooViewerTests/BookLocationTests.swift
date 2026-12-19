@@ -104,8 +104,8 @@ struct BookLocationTests {
         #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .unreachable)
     }
 
-    @Test("ブックマークが使えなくても、記録してあるパスに実体があれば unreachable")
-    func anExistingRecordedPathPreventsMissing() throws {
+    @Test("ブックマークが使えなくても、記録してあるパスに実体があれば found(ゴミ箱の中なら unreachable)")
+    func anExistingRecordedPathIsFound() throws {
         let workspace = try TemporaryDirectory("location-path")
         let url = workspace.file("a.cbz")
         try Data("a".utf8).write(to: url)
@@ -114,7 +114,10 @@ struct BookLocationTests {
             itemID: UUID(), bookmark: Data(repeating: 0xAB, count: 256),
             recordedPath: url.path, volumeUUID: nil
         )
-        #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .unreachable)
+        #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .found(URL(fileURLWithPath: url.path)))
+
+        let trashed = try workspace.directory(".Trash").appendingPathComponent("a.cbz")
+        #expect(BookLocationResolver.location(for: .undetermined(somethingAtRecordedPath: trashed)) == .unreachable)
     }
 
     @Test("許可の外で見えない本は unreachable ―― 掃除の対象(missing)にしない(2026-12-13 の見直し、H2)")
@@ -129,8 +132,8 @@ struct BookLocationTests {
         let url = workspace.file("a.cbz")
         try Data("a".utf8).write(to: url)
 
-        #expect(CollectionStore.existingURL(fromBookmark: nil, recordedPath: url.path)?.path == url.path)
-        #expect(CollectionStore.existingURL(fromBookmark: nil, recordedPath: workspace.file("gone.cbz").path) == nil)
+        #expect(ItemStatus.judge(.init(recordedPath: url.path), volumes: .current()).usableURL?.path == url.path)
+        #expect(ItemStatus.judge(.init(recordedPath: workspace.file("gone.cbz").path), volumes: .current()).usableURL == nil)
         let probe = BookLocationResolver.Probe(itemID: UUID(), bookmark: nil, recordedPath: url.path, volumeUUID: nil)
         #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .found(URL(fileURLWithPath: url.path)))
     }

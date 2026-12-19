@@ -309,7 +309,7 @@ final class LibraryCleanupViewModel: ObservableObject {
     }
 
     /// 判定は**記録したパスに今あるか**(`evaluateAtRecordedPath`。メタデータの編集ウインドウと同じ。2026-09-22 の監査)。
-    /// 素の `evaluate` はブックマークが改名・ゴミ箱を追って「ある」と答え、アプリの外で名前を変えた本の古いパス・ゴミ箱の本・
+    /// 以前はブックマークが改名・ゴミ箱を追った先を見て「ある」と答え、アプリの外で名前を変えた本の古いパス・ゴミ箱の本・
     /// 本ではないフォルダを「ある」と出していた ―― 「見つからない本だけ」の絞り込みで掃除したい行そのもの。
     private nonisolated static func evaluateAll(_ probes: [ExistenceProbe], access: borrowing FileAccess) -> [String: FileExistence] {
         var result: [String: FileExistence] = [:]

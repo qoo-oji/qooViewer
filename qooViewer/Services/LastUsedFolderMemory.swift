@@ -49,7 +49,7 @@ struct LastUsedFolderMemory {
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。在るとき(ゴミ箱の外)だけ使い、ほかはパネルへ落とす。
         return try? await FileSystem.withDeadline(Self.resolveLimit) {
             await FileSystem.run { access in
-                ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).presentURL
+                ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).usableURL
             }
         }
     }

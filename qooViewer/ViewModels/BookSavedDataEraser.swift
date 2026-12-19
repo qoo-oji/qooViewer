@@ -4,7 +4,7 @@ import SwiftData
 /// 本の実体があるかを確かめる材料と、その判定(「本ごとの保存データを削除」ウインドウとメタデータの編集ウインドウが使う)。
 ///
 /// 元は LibraryCleanupViewModel の中にあった(2026-09-21、メタデータの編集ウインドウの「実体の無い本の削除」で同じ判定が
-/// 要るので切り出した)。判定の順序と理由は `evaluate` のコメント。メインアクターの外で判定するので、材料は Sendable な値で持つ。
+/// 要るので切り出した)。判定の順序と理由は `evaluateAtRecordedPath` のコメント。メインアクターの外で判定するので、材料は Sendable な値で持つ。
 nonisolated struct BookExistenceProbe: Sendable {
     enum Result: Sendable, Equatable {
         case exists
@@ -41,35 +41,6 @@ nonisolated struct BookExistenceProbe: Sendable {
         }
     }
 
-    /// 元のファイル/フォルダが今も存在するかどうかを判定する。**ブロッキングする**(ブックマークの解決は、未接続の
-    /// 外付け/ネットワークボリュームを指していると秒単位で止まる)ので、メインアクターの外で呼ぶ。
-    ///
-    /// 判定の順序:
-    /// 1. いずれかのストアが持つセキュリティスコープ付きブックマークからURLを解決できるなら、
-    ///    それを開いて確認する(最も確実。環境設定「フォルダのアクセス権」でフォルダを許可していなくても判定できる)。
-    /// 2. 解決できない場合でも、環境設定「フォルダのアクセス権」で許可済みのフォルダ配下のパスなら、
-    ///    素のパスに対する存在確認の結果をそのまま信用してよい。
-    /// 3. どちらでもない場合、存在確認が成功すれば存在する(見えている以上は確実)。
-    ///    失敗した場合は「無い」のか「アクセス権が無くて見えない」のか区別できないため、
-    ///    `.unknown` として扱う(誤って「消えた」と表示して削除を促さないため)。
-    ///
-    /// 場所の割り出しは窓口 C(`ItemStatus.judge`)。ここはその答えを上の順序の扱いへ写すだけ(ゴミ箱の中まで追った本も、以前どおり
-    /// 「ある」に数える)。
-    ///
-    /// 何冊も続けて確かめるときは `volumes` を 1 つ作って渡す(マウント表とボリュームの UUID を 1 冊ごとに読み直さない)。ほかの確かめも同じ。
-    func evaluate(volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess) -> Result {
-        switch status(volumes, access: access) {
-        case .present, .inTrash, .undetermined(_?): return .exists
-        // ブックマークが無いと言った(指す先が無い・ブックマーク自体がそう答えた)。
-        case .absent where hasBookmark: return .missing
-        // 記録したパスだけで見たときは、見えないのが「無い」からか「アクセス権が無い」からかは、許可済みのフォルダの中でしか区別
-        // できない(以前どおり)。
-        case .absent, .noPermission, .undetermined(nil):
-            return isPathCovered && !isOnAnUnmountedVolume(volumes) ? .missing : .unknown
-        case .volumeNotConnected, .notResponding: return .unknown
-        }
-    }
-
     /// 窓口 C の判定(**ブロッキングする**)。手がかりは記録のブックマーク 1 つと、記録したパス。
     private func status(_ volumes: ItemStatus.Volumes, access: borrowing FileAccess) -> ItemStatus {
         ItemStatus.judge(.init(recordedPath: bookID, bookmark: bookmarkCandidates.first, volumeUUID: volumeUUID), volumes: volumes,
@@ -94,9 +65,11 @@ nonisolated struct BookExistenceProbe: Sendable {
 
     /// **記録したパス(`bookID`)に今**、本があるか。メタデータの編集ウインドウが使う(本をパスで並べ、パスで登録するため)。
     ///
-    /// `evaluate()` との違いは 2 つ:
+    /// **ブロッキングする**(ブックマークの解決は、未接続のボリュームを指していると秒単位で止まる)ので、メインアクターの外で呼ぶ。
+    /// 何冊も続けて確かめるときは `volumes` を 1 つ作って渡す(マウント表とボリュームの UUID を 1 冊ごとに読み直さない)。
+    ///
     /// - ブックマークはアプリの外での移動・改名を追うので、解決した場所が `bookID` と違えば「無い」(古いパスには無い)。
-    ///   `evaluate()` はここで「ある」と答え、改名した本の古いパスがメタデータの編集に並び続けた(2026-09-22、利用者の報告)。
+    ///   以前は「ある」と答え、改名した本の古いパスがメタデータの編集に並び続けた(2026-09-22、利用者の報告)。
     /// - フォルダは、それ自体で 1 冊のとき(画像フォルダ。`ShelfFolderResolver.isSingleBookFolder`)だけ「ある」。棚(本が
     ///   並んでいるだけのフォルダ)や中間フォルダは本ではないので「無い」にする(棚を 1 冊として開いていた頃の古い読書位置が残っている)。
     func evaluateAtRecordedPath(volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess) -> Result {
@@ -131,7 +104,8 @@ nonisolated struct BookExistenceProbe: Sendable {
         }
         let result = Self.bookResult(at: bookID, access: access)
         if result != .missing { return (result, nil) }
-        // 見えないのが「無い」からか「アクセス権が無い」からかは、許可済みのフォルダの中でしか区別できない(evaluate と同じ)。
+        // 見えないのが「無い」からか「アクセス権が無い」からかは、許可済みのフォルダの中でしか区別できない(区別できなければ `.unknown`
+        // ―― 誤って「消えた」と表示して削除を促さない)。
         return (access.exists(URL(filePath: bookID), followingLinks: true) || (isPathCovered && !isOnAnUnmountedVolume(volumes)) ? .missing : .unknown, nil)
     }
 

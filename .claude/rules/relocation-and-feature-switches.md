@@ -19,7 +19,7 @@ through `FileSystemChange.foundOutsideTheApp` (applied simultaneously, never cha
 in-app changes stay chained. Which rows move is decided after the
 move (`BookRelocationPlan.moves`), a "Replace" destination's old rows move to the replaced item's Trash path (`replacedIntoTrash`) and back
 on undo (`returnedFromTrash`) — only rows of an item not trashed are erased (`FileSystemChange.replaced`), and "is it there *at this
-path*" is `BookExistenceProbe.locateAtRecordedPath` — plain `evaluate()` follows the bookmark and says "exists" for an old path. **What
+path*" is `BookExistenceProbe.locateAtRecordedPath` — a plain `ItemStatus.judge` follows the bookmark and says "present" for an old path. **What
 counts as a book** is one rule (`ShelfFolderResolver.isBookEntry`: rule 1 images inside, rule 2 chapter folders; packages never) shared by
 shelves, siblings and `SmartLibraryScanner`; non-book folders' saved data is erased at launch (`NonBookFolderSweeper`), but only for folders
 confirmed by reading every child (`BookExistenceProbe.isNonBookFolder` — "could not read" is never "not a book"). When a feature

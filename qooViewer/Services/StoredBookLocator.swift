@@ -15,7 +15,8 @@ import Foundation
 /// `CollectionItemOpenProbe`(コレクションの本を開く前の確かめ)と同じ: 材料(`Material`)はメインで値へ写し取り、解決は `FileSystem` の上で
 /// 期限つき。手がかりは項目ごとの記録(窓口 C)のブックマーク(以前はブックマーク → レイアウト → メタデータ → コレクションの行の
 /// 写しを順に試した ―― 同じ本の同じ手がかり)、無ければ記録したパスそのもの。
-/// ゴミ箱の中まで追った場所は見つからない扱い(`ItemStatus.outsideTrash`。監査 O-11)。
+/// ゴミ箱の中まで追った場所は見つからない扱い(`ItemStatus.usableURL`)。以前は編集ウインドウの「開く」だけがゴミ箱の中の本を開き、
+/// 開いたときの付け替えで保存データがゴミ箱の中のパスへ移っていた(監査 O-11)。
 nonisolated enum StoredBookLocator {
     /// 解決の材料。SwiftData のモデルはアクターを跨げないので、メインにいるうちに値へ写し取る。
     struct Material: Sendable {
@@ -60,14 +61,9 @@ nonisolated enum StoredBookLocator {
     static func resolveNow(
         _ material: Material, purpose: BookmarkPurpose, volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess
     ) -> URL? {
-        let status = ItemStatus.judge(
+        ItemStatus.judge(
             .init(recordedPath: material.bookID, bookmark: material.bookmark, volumeUUID: material.volumeUUID),
-            volumes: volumes, purpose: purpose, access: access)
-        switch status {
-        case .present(let url): return url
-        case .undetermined(let atRecordedPath): return ItemStatus.outsideTrash(atRecordedPath)
-        case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission: return nil
-        }
+            volumes: volumes, purpose: purpose, access: access).usableURL
     }
 
     /// 何冊もまとめて、1 回の `FileSystem` で解決する(メタデータの編集ウインドウの「コレクションに登録」。2026-10-11 の規約監査 ――

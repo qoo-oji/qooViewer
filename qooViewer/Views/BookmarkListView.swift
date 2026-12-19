@@ -2249,8 +2249,7 @@ private struct BookmarkDetailPane: View {
         //
         // 解決はメインアクターの外で行う。セキュリティスコープ付きブックマークの解決と存在確認は、
         // 対象が未接続の外付け/ネットワークボリュームを指していると秒単位ブロックしうるため、
-        // メインスレッドで行うとブックマークを1つ付けるだけで画面が固まる
-        // (LayoutStore.resolvedURL(bookmarkData:bookID:)のコメント参照)。DBを読む部分だけを
+        // メインスレッドで行うとブックマークを1つ付けるだけで画面が固まる。DBを読む部分だけを
         // ここで済ませ、Sendableな値だけを渡す。
         let records = layoutStore.records
         let targetBookID = bookID
@@ -2261,7 +2260,9 @@ private struct BookmarkDetailPane: View {
             let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
             // FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
             let fileNodeIdentifier = await FileSystem.run { (access: borrowing FileAccess) -> FileNodeIdentifier? in
-                guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: targetBookID, volumeUUID: volumeUUID, access: access) else {
+                guard let url = ItemStatus.judge(
+                    .init(recordedPath: targetBookID, bookmark: bookmarkData, volumeUUID: volumeUUID), volumes: .current(),
+                    access: access).trackedURL else {
                     return nil
                 }
                 let scope = FileSystem.beginAccess(url)

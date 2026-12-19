@@ -175,6 +175,28 @@ struct RecentFilesAndAccessTests {
         #expect(store.entries.map(\.path) == [book.path])
     }
 
+    @Test("ブックマークが使えなくても、記録したパスに在る本は開け、掃除でも行が残る(別の Mac へ移した・バックアップから戻した後)")
+    func aBookWithAnUnusableBookmarkOpensFromItsPath() async throws {
+        let suite = PreferencesSuite(label: "recent-unusable-bookmark")
+        let temporary = try TemporaryDirectory("recent-unusable-bookmark")
+        let book = temporary.file("book.cbz")
+        let gone = temporary.file("gone.cbz")
+        try Data().write(to: book)
+        let broken = Data([0xFF, 0x00, 0x01])
+        let records = try TestItemRecords.make()
+        Self.seedHistory(records, [(book.path, broken), (gone.path, broken)])
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
+
+        let entry = RecentFilesStore.Entry(path: book.path, isDirectory: false)
+        let opened = try await store.resolveForOpening(entry).get()
+        #expect(opened.standardizedFileURL.path == book.standardizedFileURL.path)
+
+        store.scheduleRefresh()
+        // 無い本の行が落ちたら確かめ直しは済んでいる。
+        _ = await eventuallyHere { !store.entries.contains(where: { $0.path == gone.path }) }
+        #expect(store.entries.map(\.path) == [book.path])
+    }
+
     @Test("「すべて削除」で表の行が消える")
     func removeAllClearsStoredRows() async throws {
         let suite = PreferencesSuite(label: "recent")

@@ -483,15 +483,13 @@ class BookExportViewModel: ObservableObject {
     /// バグ修正(ユーザー報告): 過去にレイアウトやブックマークを編集した本の元ファイル/フォルダを
     /// 後から削除しても、DB上のBookLayoutSettings/Bookmarkレコード自体は(設計コンセプト10.3節の
     /// 方針により)自動削除されず残り続けるため、それだけで一覧に表示されてしまっていた。
-    /// BookURLResolverはセキュリティスコープ付きブックマークの解決先(無ければ生パス)について
-    /// FileManager.fileExistsを確認したうえで返す(見つからなければnil)ため、これを使って
-    /// 実在が確認できた本だけに絞り込む。
+    /// 実在が確認できた本だけに絞り込む(`StoredBookLocator.resolveNow`。ゴミ箱の中の本は出さない ―― 要求 Q43)。
     ///
     /// ユーザー報告と同じ構図の改善: この実在確認は、登録済みの本1冊ごとにセキュリティスコープ
     /// 付きブックマークの解決を行う。以前はこれをメインスレッドで同期実行していたため、本体が
     /// 未接続の外付け/ネットワークボリューム上にあると、このウインドウを開くだけでその間ずっと
     /// 操作を受け付けなくなっていた。SwiftDataから材料を集める部分(軽い)だけをここで行い、
-    /// 解決本体はメインアクターの外へ逃がす(BookURLResolver参照)。結果が返るまでは一覧を
+    /// 解決本体はメインアクターの外へ逃がす。結果が返るまでは一覧を
     /// 空にせず、直前の内容をそのまま見せておく。
     ///
     /// 絞り込みが実行中に呼ばれた場合は、その場では走らせず1回ぶんだけ覚えておいて、
@@ -536,11 +534,7 @@ class BookExportViewModel: ObservableObject {
         let mounts = FileSystem.volumes()
         Task { [weak self] in
             // 手がかりは記録(窓口 C)から。
-            let anchors = await records.anchors(for: Array(bookIDs))
-            let candidates = bookIDs.map {
-                BookURLResolver.Candidates(
-                    bookID: $0, bookmark: anchors[$0]?.bookmarkData, volumeUUID: anchors[$0]?.fileNodeIdentifier?.volumeUUID)
-            }
+            let candidates = await StoredBookLocator.materials(forBookIDs: Array(bookIDs), records: records)
             var eligible: Set<String> = []
             var stalledMountPoints: Set<String> = []
             for candidate in candidates {
@@ -550,7 +544,9 @@ class BookExportViewModel: ObservableObject {
                     continue
                 }
                 let found = try? await FileSystem.withDeadline(Self.eligibilityCheckLimit) {
-                    await FileSystem.run { access in BookURLResolver.resolvedURL(candidate, access: access) != nil }
+                    await FileSystem.run { access in
+                        StoredBookLocator.resolveNow(candidate, purpose: .background, access: access) != nil
+                    }
                 }
                 switch found {
                 case true?:

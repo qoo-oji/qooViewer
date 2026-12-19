@@ -267,7 +267,7 @@ struct HomeInspectorBookView: View {
     /// 読むのは FileSystem の上(応答しない共有で固まらない)。**読むのはブックマークのスコープを開けている間**(許可したフォルダの外の本は
     /// そのブックマークでしか読めない ―― スコープを閉じてから確かめると、開ける本を「見つかりません」と出す)。フォルダの本の大きさも
     /// 同じスコープの中で数える(ネットワーク越し・保護下の場所では数えない)。解けなければ記録したパスを読み、それも無ければ
-    /// 「見つかりません」。ゴミ箱の中まで追ったものは見つからない扱い(`CollectionStore.existingURL` と同じ)。
+    /// 「見つかりません」。ゴミ箱の中まで追ったものは見つからない扱い(`ItemStatus.usableURL`)。
     private func loadCollectionItemFacts() async {
         guard case .collectionItem = book, let item = collectionItem else { return }
         let recordedPath = item.bookID
@@ -337,8 +337,8 @@ struct HomeInspectorBookView: View {
         // 在るかは窓口 C(`ItemStatus.judgePath`)。
         switch ItemStatus.judgePath(url, mounts: mounts, access: access) {
         case .present: break
-        case .absent, .volumeNotConnected: return .absent
-        case .inTrash, .notResponding, .noPermission, .undetermined: return .unknown
+        case .inTrash, .absent, .volumeNotConnected: return .absent
+        case .notResponding, .noPermission, .undetermined: return .unknown
         }
         var kindCache: [String: String] = [:]
         return .present(FileBrowserListing.makeEntry(url, kindCache: &kindCache, access: access))
@@ -353,14 +353,10 @@ struct HomeInspectorBookView: View {
     /// **ブロッキングする**(FileSystem の上で)。
     nonisolated private static func readCollectionItem(anchors: CollectionItemAnchors, recordedPath: String, access: borrowing FileAccess) -> CollectionItemReading {
         var reading = CollectionItemReading()
-        // 場所は窓口 C(`ItemStatus.judge`)。ブックマークで届かなければ、記録したパスに在るもの(以前どおり)。
-        let url: URL
-        switch ItemStatus.judge(
-            .init(recordedPath: recordedPath, bookmark: anchors.bookmark, volumeUUID: anchors.volumeUUID), volumes: .current(), access: access) {
-        case .present(let found): url = found
-        case .undetermined(let atRecordedPath?): url = atRecordedPath
-        case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined(nil): return reading
-        }
+        // 場所は窓口 C(`ItemStatus.judge`)。
+        guard let url = ItemStatus.judge(
+            .init(recordedPath: recordedPath, bookmark: anchors.bookmark, volumeUUID: anchors.volumeUUID), volumes: .current(),
+            access: access).usableURL else { return reading }
         let scope = FileSystem.beginAccess(url)
         defer { scope.end() }
         reading.resolvedURL = url

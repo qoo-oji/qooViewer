@@ -403,9 +403,9 @@ struct CollectionAutoFolderScanTests {
         #expect(undo.undoTop == nil)
     }
 
-    @Test("ゴミ箱へ入れた本は、尋ねずに残す(戻せる)")
+    @Test("ゴミ箱へ入れた本は、削除した本と同じく尋ねる(自動では外さない。戻せば一覧から消える)")
     @MainActor
-    func aTrashedBookIsKeptWithoutAsking() async throws {
+    func aTrashedBookIsAskedAbout() async throws {
         let harness = try ScannerHarness("sync-trash-book")
         defer { harness.close() }
         let temporary = try TemporaryDirectory("sync-trash-book")
@@ -413,11 +413,19 @@ struct CollectionAutoFolderScanTests {
         let store = harness.library.collections
         harness.scanner.folderDidChange()
         await harness.settle()
-        let trash = try temporary.directory(".Trash")
-        try FileManager.default.moveItem(at: first, to: trash.appendingPathComponent(first.lastPathComponent))
+        let trashed = try temporary.directory(".Trash").appendingPathComponent(first.lastPathComponent)
+        try FileManager.default.moveItem(at: first, to: trashed)
         store.scheduleExistenceRefresh()
         await harness.settle()
         #expect(store.items(in: collection).contains { $0.bookID == first.path })
+        let review = store.syncReviewItems(in: collection)
+        #expect(review.map(\.item.bookID) == [first.path])
+        #expect(review.map(\.reason) == [.missing])
+        #expect(store.needsSyncAttention(collection))
+
+        try FileManager.default.moveItem(at: trashed, to: first)
+        store.scheduleExistenceRefresh()
+        await harness.settle()
         #expect(store.syncReviewItems(in: collection).isEmpty)
     }
 
@@ -458,9 +466,9 @@ struct CollectionAutoFolderScanTests {
         #expect(store.isSyncFolderMissing(collection))
     }
 
-    @Test("同期フォルダが見つからなければ尋ね、ゴミ箱の中・控えが無いなら尋ねない")
+    @Test("同期フォルダが見つからない・ゴミ箱の中なら尋ね、控えが無いなら尋ねない")
     @MainActor
-    func aMissingSyncFolderIsAskedAboutOnlyWhenItIsGone() async throws {
+    func aMissingSyncFolderIsAskedAboutWhenGoneOrTrashed() async throws {
         let harness = try ScannerHarness("sync-folder-missing")
         defer { harness.close() }
         let temporary = try TemporaryDirectory("sync-folder-missing")
@@ -478,14 +486,14 @@ struct CollectionAutoFolderScanTests {
         await harness.settle()
         #expect(!store.isSyncFolderMissing(collection))
 
-        // 控えがゴミ箱の中へ解ける: まだ戻せるので尋ねない。コレクションも本も何も変わらない。
+        // 控えがゴミ箱の中へ解ける: 削除したのと同じく尋ねる。コレクションも本も自動では何も変わらない。
         store.syncFolderBookmark = { _ in bookmark }
         store.scheduleExistenceRefresh()
         await harness.settle()
-        #expect(!store.isSyncFolderMissing(collection))
+        #expect(store.isSyncFolderMissing(collection))
         #expect(store.items(in: collection).count == 2)
 
-        // ゴミ箱を空にした: 見つからないので尋ねる(コレクションは自動では消えない)。一覧に削除の候補として並ぶ。
+        // ゴミ箱を空にした: 同じく尋ねる(コレクションは自動では消えない)。一覧に削除の候補として並ぶ。
         try FileManager.default.removeItem(at: trashed)
         store.scheduleExistenceRefresh()
         await harness.settle()

@@ -80,7 +80,7 @@ final class FolderSettingBookmarks {
             return snapshot.keys.sorted().compactMap { path -> FileSystemChange.Relocation? in
                 guard Self.isReachable(path, mounts: volumes.mounts), let data = snapshot[path] else { return nil }
                 // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中へ移ったものは「動いた」にしない。
-                guard let url = ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access).presentURL,
+                guard case .present(let url) = ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access),
                       PlaceKey(url) != PlaceKey(path: path)
                 else { return nil }
                 return .init(from: URL(fileURLWithPath: path, isDirectory: true),

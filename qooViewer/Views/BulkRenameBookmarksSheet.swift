@@ -461,7 +461,9 @@ struct BulkRenameBookmarksSheet: View {
             let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
             let lookup = try? await FileSystem.withDeadline(StoredBookLocator.limit) {
                 await FileSystem.run { (access: borrowing FileAccess) -> FileNodeIdentifier? in
-                    guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: bookID, volumeUUID: volumeUUID, access: access) else {
+                    guard let url = ItemStatus.judge(
+                        .init(recordedPath: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), volumes: .current(),
+                        access: access).trackedURL else {
                         return nil
                     }
                     let scope = FileSystem.beginAccess(url)

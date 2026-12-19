@@ -66,8 +66,9 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
 
 `bookID` はパス文字列でしかなく、それだけでは(許可済みフォルダの配下でない限り)開けません。
 ブックマークを持たない古い行は、本を開けた(=アクセス権がある)タイミングで補完します(`backfill*`)。
-複数のストアが同じ本のブックマークを持ちうるので、`BookURLResolver.Candidates` は全部を集めて
-解決できたものを使います。
+ブックマークは項目ごとの記録(`ItemRecords`)に 1 つだけ持ち、場所は `ItemStatus.judge` の答えから読みます: 利用者が使う所(開く・
+一覧・書き出し・表紙・情報の表示)は `usableURL`(ゴミ箱の中は使えない)、保存データのために同じ本を見分ける所(識別子・保存データの
+書き出しと読み込み)は `trackedURL`(ゴミ箱の中も追う)。
 
 ## 約束事
 
@@ -104,7 +105,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
   ボリュームのマウント/アンマウントで非同期に(`RecentFilesStore`)。
 - コレクションの本の実在確認はキャッシュ(`CollectionStore.locationByItemID`)を読むだけ。未確認は「存在する」扱い
   (起動直後に全部が消えたように見えないため)。確認はメインアクターの外。
-- 書き出しウインドウの対象一覧の実在確認は `BookURLResolver` でメインアクターの外。
+- 書き出しウインドウの対象一覧の実在確認は `StoredBookLocator.resolveNow` でメインアクターの外。
 - 「保存データの削除」の実在判定は3値(exists / missing / **unknown**)。アクセス権が無くて確認
   できない本を「消えた」と表示して削除を促さない。判定済みの本は再判定しない。
 - 履歴の削除ウインドウには「実在するか」の列を**意図的に置かない**。
@@ -128,11 +129,11 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 別に確かめる(`ItemStatus.judge` の「ボリュームが繋がっていない」の段 ―― `VolumeTable.isOnDisconnectedVolume` と記録したボリュームの UUID。2026-12-13 までは `BookLocationResolver.isVolumeAvailable`。`BookExistenceProbe` は以前、
 許可済みの共有の上の本を NAS が落ちている間「実体の無い本」に数えていた)。
 
-### 存在確認の判定順(LibraryCleanupViewModel.evaluate)
+### 存在確認の判定順(`BookExistenceProbe.locateAtRecordedPath`)
 
-1. いずれかのストアのブックマークから URL を解決できるなら、開いて `fileExists`(最も確実)。
-2. 解決できなくても許可済みフォルダの配下なら、素のパスの `fileExists` を信用する。
-3. どちらでもなければ、`fileExists` が成功すれば存在する。失敗は「無い」のか「見えない」のか
+1. 記録のブックマークから場所を割り出せるなら、それが記録したパスと同じ場所かを見る(別の場所・ゴミ箱の中なら、記録したパスには無い)。
+2. 割り出せなくても許可済みフォルダの配下なら、記録したパスに在るかの答えを信用する。
+3. どちらでもなければ、在ると見えれば存在する。見えないのは「無い」のか「許可が無い」のか
    区別できないので `.unknown`。
 
 ### ブックマークの解決は削除されていても成功しうる

@@ -18,7 +18,7 @@ nonisolated enum SmartBookOpenProbe {
         case present
         /// 載っていたボリュームが繋がっていない。
         case volumeNotConnected
-        /// その名前のものが無い(移動と削除は区別できない)。
+        /// その名前のものが無い(移動と削除は区別できない)、またはゴミ箱の中(要求 Q43)。
         case missing
         /// 在るかどうか分からない(許可が無い・読めない)。
         case unreadable
@@ -30,8 +30,8 @@ nonisolated enum SmartBookOpenProbe {
         switch ItemStatus.judgePath(access.fileURL(path: path), mounts: mounts, access: access) {
         case .present: return .present
         case .volumeNotConnected: return .volumeNotConnected
-        case .absent: return .missing
-        case .inTrash, .notResponding, .noPermission, .undetermined: return .unreadable
+        case .inTrash, .absent: return .missing
+        case .notResponding, .noPermission, .undetermined: return .unreadable
         }
     }
 

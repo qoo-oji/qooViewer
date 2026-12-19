@@ -802,7 +802,7 @@ struct CollectionDetailView: View {
     }
 
     /// 本の実体をペーストボードへ(HomeBookPasteboard)。ブックマークの解決と在るかの確かめは FileSystem の上で(何冊もあり、
-    /// ボリュームへの問い合わせになる。CollectionStore.existingURL のコメント)。見つかった本だけを載せ、1冊も無ければ
+    /// ボリュームへの問い合わせになる)。見つかった本だけを載せ、1冊も無ければ
     /// 「本が見つかりません」。
     private func copy(_ targets: [CollectionItemRow]) {
         let pending = targets.map { (id: $0.id, bookID: $0.bookID) }
@@ -817,9 +817,9 @@ struct CollectionDetailView: View {
             let resolved = await FileSystem.run { access in
                 let volumes = ItemStatus.Volumes.current()
                 return requests.map {
-                    (id: $0.id, url: CollectionStore.existingURL(
-                        fromBookmark: $0.bookmark, recordedPath: $0.bookID, volumeUUID: $0.volumeUUID, purpose: .userOpen,
-                        volumes: volumes, access: access))
+                    (id: $0.id, url: ItemStatus.judge(
+                        .init(recordedPath: $0.bookID, bookmark: $0.bookmark, volumeUUID: $0.volumeUUID),
+                        volumes: volumes, purpose: .userOpen, access: access).usableURL)
                 }
             }
             let urls = resolved.compactMap(\.url)

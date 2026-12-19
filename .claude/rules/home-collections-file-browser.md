@@ -34,13 +34,13 @@ manual adds/removes (dim with `isSynced`, or refuse with
 `CollectionStore.syncedAddRefusal` / `syncedRemoveRefusal`; a new entry point that adds to or removes from a collection must check
 it, saved-data import included). The scanner only adds. **Sync has no existence logic of its own** and **follows the existing spec (docs/14「同期」, agreed
 2026-12-06): it only ever adds automatically; everything it would remove goes through a review list.** After each existence refresh,
-while the sync folder exists at its path, books whose `BookLocation` is `.found` outside the folder or `.missing` (not in the Trash) are
+while the sync folder exists at its path, books whose `BookLocation` is `.found` outside the folder or `.missing` (in the Trash included — 2026-12-18, user decision: to the user, trashed = deleted) are
 flagged (`syncReviewItems`), and the sync folder's situation comes from window C's `ItemStatus.judgeFolder` (2026-12-17; the same function
 decides auto rename's `AutoRenameTargetProbe.availability` and the settings field's `FolderExistenceProbe` — `syncFolderStatus` only maps its
 answer): the recorded volume (the folder's item record `mountVolume` — `ItemRecords`; the old column `BookCollection.autoFolderVolume` was
 removed in store generation 11, unreleased) not connected there → nothing; no access
 → nothing; present → review books; absent with its bookmark resolving elsewhere (renamed/moved — the existing `FolderSettingBookmarks`
-follow will rewrite the path) or into the Trash → nothing; bookmark says no such file → flagged as a deletion candidate. A bar inside
+follow will rewrite the path) → nothing; bookmark resolving into the Trash or saying no such file → flagged as a deletion candidate. A bar inside
 the collection ("Review…") and a sidebar mark open the **same sheet as the launch missing-book sweep** (`MissingBooksCleanupSheet`, one
 list for all synced collections — `syncReviewSweep`; per-row checkboxes; `DataUndoStack.applyMissingBookSweep`, one undo step). Folders without a recorded volume or a bookmark flag nothing unless present.
 **Auto-add folders (both modes) are registered as real paths** (`CollectionStore.AutoFolder`, only made by `AutoFolder.canonical` on `FileSystem`, which calls window B's `ItemFacts.realPath`:
@@ -76,8 +76,8 @@ adding books); group create/rename/delete sheets live in `CollectionGroupDialogs
 reaches them from any screen (handling such a request first switches to the Collections screen, the only place groups are visible). **「直前の本へ戻る」** (2026-09-28): the leftmost button of that row (and the top-left of the classic screen) reopens the book this
 tab last opened, and a `clock.arrow.circlepath` button right next to it drops down the history (`RecentBooksPopover`; the only history button on Home since 2026-09-28), from `AppState.lastOpenedBook` — a per-window, in-memory record (never written to disk, so private windows have it too; the button is
 also dimmed while the book cannot be reopened, 2026-09-29 — `AppState.lastBookAvailability`: a failed reopen, or not at the path it was
-opened from, rechecked on `FileSystem` only while the button is on screen; `LastBookPresence` answers "absent" only for ENOENT/ENOTDIR or an
-unmounted volume, and a book that came back is enabled again). The welcome screen has a second mode, the **file browser** (`WelcomeLibraryState.mode`, `Views/FileBrowser/`,
+opened from, rechecked on `FileSystem` only while the button is on screen; `LastBookPresence` answers "absent" only for ENOENT/ENOTDIR, an
+unmounted volume or a path in the Trash, and a book that came back is enabled again). The welcome screen has a second mode, the **file browser** (`WelcomeLibraryState.mode`, `Views/FileBrowser/`,
 `FileBrowserState` one-per-window — its place is a `FileBrowserLocation` (computer / folder; `currentFolder` is nil for the computer,
 which is what "no real folder" write refusals key on; the tree's optional 「最近の項目」 row and its `recents` location, 2026-09-28,
 were removed on 2026-12-05 once every Home got the history button — do not add another non-folder location without that weight) —
@@ -117,7 +117,7 @@ each state gets a private center/clipboard and `AppStores` does not subscribe. O
 `TransferOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
 "restore" checks `inUsePaths` too; matching folds case through `PlaceKey.Candidate` (`FileOperationService.comparisonKey` until 2026-12-13) — a replace target arrives in the
 source's spelling — and the engine confirms by `FileIdentity`, never raw path strings, 2026-10-04 review R3-1), and a book whose bookmark resolves into the Trash counts as missing
-(`ItemStatus.isInTrash`; entry points that open a book from saved data filter with `ItemStatus.outsideTrash`, and `AppState.open` never
+(`ItemStatus.isInTrash`; everything the user uses — opening, lists, export, covers, info — reads `ItemStatus.usableURL` (Trash excluded); only code that identifies the same book for saved data — identifiers, saved-data export/import — reads `trackedURL` (Trash followed); never map the 7 answers by hand for these two, and `AppState.open` never
 relocates saved data to a path in the Trash). Audit and rationale: `docs/plans/fs-ui-consistency-audit.md`, docs/15「アプリ自身の変更の知らせ」.
 Tab / ⇧Tab moves keyboard focus between the tree and the list/icon view through `FileBrowserState.requestFocus`
 (the AppKit lists never reached each other through the key view loop; a Tab from the right pane reveals the current folder's row through

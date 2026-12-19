@@ -22,3 +22,10 @@
 | 表 2 の 7 の「main」が違う(`judgePath` はゴミ箱の中を `.present` と答えるので、スマートライブラリは普通に開く)。「後」には 3 か所の写し替えが要り、テストが `ItemStatus` だけ | ItemStatus.swift 196、SmartBookOpenProbe.swift 34、HomeInspectorBookView.swift 341、LastBookPresence.swift 42 | 採る | 表 2 の 7 の「main」を直し、表 1 の 8(3 か所の写し替え)と表 6 のテスト 2 つを足した |
 | `syncFolderStatus` が `presentURL` を読むのに、どの組にも無い。`usableURL` にすると答えが変わる | CollectionStore.swift 1817、judgeFolder の 4 で `undetermined(そのパス)` が出うる | 採る | 表 1 の 7(フォルダの判定は `.present` だけを読む。答えは今と同じ)と表 5 に足した |
 | 消す口(`evaluate`・`outsideTrash`・`presentURL`・`BookURLResolver`)を既存のテストが使っているのに表 5 に無い。`evaluate()` の期待値が表 2 に属さない | BookExistenceProbeRecordedPathTests.swift 37・93・104、AppStateOpenTests.swift 395・396、ItemStatusTests.swift 36・279・295、FileAccessOnTestThread.swift 51 | 採る | 表 5 に足し、表 2 の 8(呼び出し元の無い関数と期待値を消す。見える変化なし)と表 6 を足した |
+
+## 3 回目(2026-12-20、実装の差分。spec-conformance-reviewer)
+
+| 指摘 | 確かめた事実 | 判断 | 直したこと |
+|---|---|---|---|
+| `firstLocated` の記録したパスへの落ち先が `judge`・`trackedURL` を通らず `access.exists` で見る(main のまま。見える変化は無い) | LibraryImportExportService.swift 277〜280 | 直さない。手がかりのブックマークが何件もあり、記録したパスは全部が外れた後に 1 度だけ見る形なので、`judge` の 1 件ぶんの材料に合わない。`judge` へ替えると繋がっていないボリューム・許可の無い所の答えが変わり、表 2 に無い変化になる | 無し |
+| 古い記述 6 件(`LastBookPresence` の「無い」の条件 2 か所、消した `evaluate` の説明 2 か所、`.unreachable`・`.missing` の説明) | 各行を読んだ | 採る(Q30) | .claude/rules/home-collections-file-browser.md・docs/02・07・09・10、LibraryCleanupViewModel・CollectionStore・BookLocationResolver のコメントを直した |

@@ -25,16 +25,6 @@ nonisolated extension CollectionStore {
         FileSystem.onCurrentThread { makePendingItem(for: url, access: $0) }
     }
 
-    nonisolated static func existingURL(
-        fromBookmark data: Data?, recordedPath: String?, volumeUUID: String? = nil,
-        purpose: BookmarkPurpose = .background, volumes: ItemStatus.Volumes? = nil
-    ) -> URL? {
-        FileSystem.onCurrentThread {
-            existingURL(fromBookmark: data, recordedPath: recordedPath, volumeUUID: volumeUUID, purpose: purpose,
-                        volumes: volumes, access: $0)
-        }
-    }
-
     nonisolated static func syncFolderStatus(_ probe: SyncFolderProbe, volumes: ItemStatus.Volumes) -> SyncFolderStatus {
         FileSystem.onCurrentThread { syncFolderStatus(probe, volumes: volumes, access: $0) }
     }
@@ -48,19 +38,7 @@ nonisolated extension BookLocationResolver {
     }
 }
 
-nonisolated extension BookURLResolver {
-    static func resolvedURL(
-        _ candidates: Candidates, purpose: BookmarkPurpose = .background, volumes: ItemStatus.Volumes = .current()
-    ) -> URL? {
-        FileSystem.onCurrentThread { resolvedURL(candidates, purpose: purpose, volumes: volumes, access: $0) }
-    }
-}
-
 nonisolated extension BookExistenceProbe {
-    func evaluate(volumes: ItemStatus.Volumes = .current()) -> Result {
-        FileSystem.onCurrentThread { evaluate(volumes: volumes, access: $0) }
-    }
-
     func evaluateAtRecordedPath(volumes: ItemStatus.Volumes = .current()) -> Result {
         FileSystem.onCurrentThread { evaluateAtRecordedPath(volumes: volumes, access: $0) }
     }

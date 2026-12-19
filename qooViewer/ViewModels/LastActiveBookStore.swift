@@ -125,6 +125,6 @@ enum LastActiveBookStore {
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。起動時に自動で開き直すものなので、繋がっていない共有へは繋ぎに行かない
         // (既定の `.background`。NAS の電源が落ちていると起動のたびに 30 秒後にダイアログが出る)。ゴミ箱へ移した本は開き直さない
         // (ブックマークはゴミ箱の中まで追う。2026-09-22 の監査)。
-        ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).presentURL
+        ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).usableURL
     }
 }

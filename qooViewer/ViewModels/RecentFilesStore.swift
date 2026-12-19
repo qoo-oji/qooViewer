@@ -282,8 +282,10 @@ final class RecentFilesStore: ObservableObject {
 
     /// 開く前の確かめの本体(窓口 C の `ItemStatus.judge`。**ブロッキングする**ので FileSystem の上で)を、履歴の扱いへ写す。
     ///
-    /// 「無い」(行を取り除く)と言うのは、OS がその名前のものは無いと答えたとき・許可が無くて見えないとき・ブックマークが使えないとき
-    /// (以前どおり)。応答しない・読めない(ETIMEDOUT・EIO など)だけは「応答しません」で行を残す ―― 以前は解決の失敗も `fileExists` の
+    /// 開けるのは `ItemStatus.usableURL`(ブックマークが使えなくても、記録したパスに在れば開く。2026-12-19 ―― 以前は「無い」として行を
+    /// 消し、別の Mac へ移した・バックアップから戻した後に、そこに在る本の履歴が消えた)。
+    /// 「無い」(行を取り除く)と言うのは、OS がその名前のものは無いと答えたとき・許可が無くて見えないとき・ブックマークが使えず記録した
+    /// パスにも無いとき。応答しない・読めない(ETIMEDOUT・EIO など)だけは「応答しません」で行を残す ―― 以前は解決の失敗も `fileExists` の
     /// false も理由を見ずに「無い」とし、マウントが残ったまま応答しない共有の本は約 30 秒後に「見つかりません」になって**履歴の行が
     /// 消えた**(2026-10-06 の応答性の点検 R2-3)。許可の無さを「応答しません」にすると、消した本の行がいつまでも残る(コードレビュー)。
     /// 記録したボリュームが繋がっていなければ「ボリュームが繋がっていません」(行は残す。2026-12-13 のレビューの M3)。
@@ -293,11 +295,11 @@ final class RecentFilesStore: ObservableObject {
         let status = ItemStatus.judge(
             .init(recordedPath: recordedPath.isEmpty ? nil : recordedPath, bookmark: bookmark, volumeUUID: volumeUUID),
             volumes: .current(), access: access)
+        if let url = status.usableURL { return .success(url) }
         switch status {
-        case .present(let url): return .success(url)
         case .inTrash: return .failure(.inTrash)
         case .volumeNotConnected: return .failure(.volumeNotConnected)
-        case .absent, .noPermission, .undetermined: return .failure(.missing)
+        case .present, .absent, .noPermission, .undetermined: return .failure(.missing)
         case .notResponding: return .failure(.timedOut)
         }
     }
@@ -703,15 +705,15 @@ final class RecentFilesStore: ObservableObject {
                 result.append(keep)
                 continue
             }
-            // 場所の割り出しは窓口 C(`ItemStatus.judge`)。残すのは在るもの(ゴミ箱の外)と繋がっていないボリュームのものだけ ―― 解決できない・
-            // 応答しない・ゴミ箱の中は以前どおり落とす。
+            // 場所の割り出しは窓口 C(`ItemStatus.judge`)。残すのは使えるもの(`usableURL`。開くときと同じ)と繋がっていないボリュームの
+            // ものだけ ―― 解決できない・応答しない・ゴミ箱の中は落とす。
             let status = ItemStatus.judge(
                 .init(recordedPath: item.path, bookmark: item.bookmark, volumeUUID: item.volumeUUID), volumes: volumes, access: access)
             if status == .volumeNotConnected {
                 result.append(keep)
                 continue
             }
-            guard let url = status.presentURL else {
+            guard let url = status.usableURL else {
                 result.append(Verdict(oldPath: item.path, path: nil, isDirectory: item.isDirectory, bookmark: nil))
                 continue
             }

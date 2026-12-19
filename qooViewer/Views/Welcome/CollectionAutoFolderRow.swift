@@ -258,10 +258,11 @@ nonisolated enum FolderExistenceProbe {
             await FileSystem.run { access in
                 // 判定は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動リネームの対象フォルダと同じ口。2026-12-17 ―― 以前は
                 // `fileExists` を自分で呼んでいた)。欄は許可を問わず、そのパスにフォルダが在るかだけを答える(案内は欄が許可を別に見る)。
-                ItemStatus.judgeFolder(
+                if case .present = ItemStatus.judgeFolder(
                     atPath: path, recordedVolume: nil, hasAccess: true, bookmark: nil, followsLink: true, volumes: .current(),
                     access: access
-                ).presentURL != nil
+                ) { return true }
+                return false
             }
         }
     }

@@ -46,7 +46,7 @@ nonisolated enum CollectionItemOpenProbe {
     }
 
     enum Outcome: Sendable {
-        /// 解決でき、実体もある(スコープはもう閉じてある。`CollectionStore.existingURL` と同じ)。
+        /// 解決でき、実体もある(`ItemStatus.usableURL`。スコープはもう閉じてある)。
         case found(URL)
         /// 見つからなかった。理由は `CollectionStore.location(for:)` と同じ割り出し(裏の解決。繋ぎに行かない)。
         case notFound(BookLocation)
@@ -60,9 +60,9 @@ nonisolated enum CollectionItemOpenProbe {
         do {
             return try await FileSystem.withDeadline(limit) {
                 await FileSystem.run { (access: borrowing FileAccess) -> Outcome in
-                    if let url = CollectionStore.existingURL(
-                        fromBookmark: material.bookmark, recordedPath: material.recordedPath, volumeUUID: material.volumeUUID,
-                        purpose: .userOpen, access: access) {
+                    if let url = ItemStatus.judge(
+                        .init(recordedPath: material.recordedPath, bookmark: material.bookmark, volumeUUID: material.volumeUUID),
+                        volumes: .current(), purpose: .userOpen, access: access).usableURL {
                         return .found(url)
                     }
                     return .notFound(location(of: material, access: access))
