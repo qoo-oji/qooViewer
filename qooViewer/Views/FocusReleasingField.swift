@@ -29,100 +29,71 @@ extension View {
 
 private struct FocusReleasingField: ViewModifier {
     @FocusState private var isFocused: Bool
-    /// 欄の位置を、クリックのたびにAppKitの座標変換で取り直すためのアンカー
-    /// (フレームをキャッシュすると、パネルの幅を変えた後などにずれる)。
-    /// クリックのモニタもこの箱が持つ(FieldAnchor.clickMonitorのコメント参照)。
-    @State private var anchor = FieldAnchor()
 
     func body(content: Content) -> some View {
         content
             .focused($isFocused)
             .onSubmit { isFocused = false }
             .onExitCommand { isFocused = false }
-            .background(FieldAnchorView(anchor: anchor))
-            .onAppear { anchor.installClickMonitorIfNeeded() }
-            .onDisappear { anchor.removeClickMonitor() }
+            .background(ClickWatch(events: [.leftMouseDown, .rightMouseDown]) { area, _, event in
+                !area.contains(event.locationInWindow)
+            })
     }
 }
 
-/// 欄の背後に置く、何も描画しないNSViewへの参照。欄そのもののNSTextFieldはSwiftUIの内部に
-/// 隠れていて取れないため、同じ大きさの背景ビューを位置の基準にする。
+/// 欄・領域の背後に敷く、何も描かないビュー。欄そのもののNSTextFieldはSwiftUIの内部に隠れていて取れないため、同じ大きさの
+/// このビューを位置の基準にする。位置はクリックのたびに座標変換で取り直す(控えると、パネルの幅を変えた後などにずれる)。
 ///
-/// クリックのローカルモニタもこの箱が持つ。モディファイア(struct)側に持たせると、モニタの
-/// クロージャがモディファイアのコピーごと欄の状態を掴んでしまい、外し損ねたときの道連れが
-/// 大きくなる。ここに置けばクロージャが掴むのはこの小さな箱だけになる。
-@MainActor
-private final class FieldAnchor {
-    weak var view: NSView?
-    /// クリックの見張り。onDisappear も背景のビューが外れた知らせも来ないまま手放されても、持ち主と一緒に外れる(2026-10-25 の
-    /// リークの点検。閉包は weak self で中身は空になるが、モニタの登録だけがアプリに残り、クリックのたびに呼ばれていた)。
+/// **ウインドウに載っている間ずっと**クリックを見張り(フォーカスの有無で張り替える方式は、`@FocusState`の変化がAppKit側の
+/// フォーカス移動に追随しないことがあり、実機でクリックが拾えなかった)、自分の範囲の中の欄が編集中で `releases` が true なら
+/// フォーカスを外す。判定はAppKitのファーストレスポンダ(編集中はフィールドエディタのNSTextView。その`delegate`が実体の欄)を
+/// 直接見るので、SwiftUI側の状態に依存しない。イベントは消費しない。
+private struct ClickWatch: NSViewRepresentable {
+    let events: NSEvent.EventTypeMask
+    /// フォーカスを外すクリックか(自分の範囲 ―― ウインドウの座標 ―― ・ウインドウ・クリック)。
+    let releases: @MainActor (NSRect, NSWindow, NSEvent) -> Bool
+
+    func makeNSView(context: Context) -> ClickWatchNSView { ClickWatchNSView(events: events, releases: releases) }
+
+    func updateNSView(_ nsView: ClickWatchNSView, context: Context) {}
+}
+
+private final class ClickWatchNSView: NSView {
+    private let events: NSEvent.EventTypeMask
+    private let releases: @MainActor (NSRect, NSWindow, NSEvent) -> Bool
+    /// ビューが外れた知らせの来ないまま手放されても、持ち主と一緒に外れる(2026-10-25 のリークの点検)。
     private let clickMonitor = EventMonitor()
 
-    /// 欄が見えている間ずっと張っておく(フォーカスの有無で張り替える方式は、
-    /// `@FocusState`の変化がAppKit側のフォーカス移動に追随しないことがあり、実機で
-    /// クリックが拾えなかった)。クリックのたびに「このウインドウで編集中のテキスト欄が
-    /// 自分で、クリックがその外」のときだけフォーカスを外す。判定はAppKitの
-    /// ファーストレスポンダ(編集中はフィールドエディタのNSTextView。その`delegate`が
-    /// 実体のNSTextField)を直接見るので、SwiftUI側の状態に依存しない。
-    ///
-    /// `.onAppear`と、背景のNSViewがウインドウに載った時点(FieldAnchorNSView)の両方から
-    /// 呼ぶ。二重には張らない。
-    func installClickMonitorIfNeeded() {
-        clickMonitor.install(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            guard let view = self?.view, let window = view.window, event.window === window,
-                  let editor = window.firstResponder as? NSTextView,
-                  let field = editor.delegate as? NSTextField,
-                  // ウインドウを前に出すだけのクリックでは焦点を外さない(WindowActivationClickFilter。2026-10-07)。
-                  !WindowActivationClickFilter.shared.isActivationClick(event)
-            else { return event }
-            // 自分の欄(アンカーの背景ビューと同じ領域)で編集中か。
-            let fieldFrame = field.convert(field.bounds, to: nil)
-            let anchorFrame = view.convert(view.bounds, to: nil)
-            guard anchorFrame.intersects(fieldFrame) else { return event }
-            if !anchorFrame.contains(event.locationInWindow) {
-                window.makeFirstResponder(nil)
-            }
+    init(events: NSEvent.EventTypeMask, releases: @escaping @MainActor (NSRect, NSWindow, NSEvent) -> Bool) {
+        self.events = events
+        self.releases = releases
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("コードで組み立てる") }
+
+    /// 載ったら張り、外れたら外す。`.onDisappear`には頼らない(ウインドウごと閉じると呼ばれないことがあり、モニタが残った)。
+    /// 別のウインドウへ移された(タブをドラッグして独立させた等)場合は、載り直した時点で張り直す。
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return clickMonitor.remove() }
+        clickMonitor.install(matching: events) { [weak self] event in
+            self?.releaseFocusIfNeeded(for: event)
             return event
         }
     }
 
-    /// `.onDisappear`だけに頼らず、背景のNSViewがウインドウから外れた時点(ウインドウごと
-    /// 閉じられた場合を含む)でも外す(監査で指摘: ウインドウごと閉じると`.onDisappear`が
-    /// 呼ばれないことがあり、そのぶんモニタが残っていた)。何度呼んでも安全。
-    func removeClickMonitor() {
-        clickMonitor.remove()
-    }
-}
-
-private struct FieldAnchorView: NSViewRepresentable {
-    let anchor: FieldAnchor
-
-    func makeNSView(context: Context) -> FieldAnchorNSView {
-        let view = FieldAnchorNSView()
-        view.anchor = anchor
-        anchor.view = view
-        return view
-    }
-
-    func updateNSView(_ nsView: FieldAnchorNSView, context: Context) {
-        nsView.anchor = anchor
-        anchor.view = nsView
-    }
-}
-
-/// FieldAnchorViewの実体。ウインドウから外れたとき(ウインドウを閉じたときにAppKitが
-/// ビュー階層を畳む経路)に、アンカーが持つモニタを外す。別のウインドウへ移された
-/// (タブをドラッグして独立させた等)場合は、載り直した時点で張り直す。
-private final class FieldAnchorNSView: NSView {
-    weak var anchor: FieldAnchor?
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil {
-            anchor?.removeClickMonitor()
-        } else {
-            anchor?.installClickMonitorIfNeeded()
-        }
+    private func releaseFocusIfNeeded(for event: NSEvent) {
+        guard let window, event.window === window,
+              let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+              let field = editor.delegate as? NSView,
+              // ウインドウを前に出すだけのクリックでは焦点を外さない(WindowActivationClickFilter。2026-10-07)。
+              !WindowActivationClickFilter.shared.isActivationClick(event)
+        else { return }
+        let area = convert(bounds, to: nil)
+        guard area.intersects(field.convert(field.bounds, to: nil)), releases(area, window, event) else { return }
+        window.makeFirstResponder(nil)
     }
 
     /// 背景として敷くだけのビューなので、クリックなどの操作は一切受け取らない
@@ -145,79 +116,15 @@ extension View {
     /// 外さない ―― 「上へ」「下へ」はフォーカスのある入力欄を動かすボタンで、押す前に外すと動かす相手が無くなる。
     /// イベントは消費しない。
     func releasesFieldFocusOnBackgroundClick() -> some View {
-        background(RegionAnchorView())
-    }
-}
-
-@MainActor
-private final class RegionAnchor {
-    weak var view: NSView?
-    private let clickMonitor = EventMonitor()
-
-    func installClickMonitorIfNeeded() {
-        clickMonitor.install(matching: [.leftMouseDown]) { [weak self] event in
-            guard let view = self?.view, let window = view.window, event.window === window,
-                  let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
-                  let field = editor.delegate as? NSView,
-                  !WindowActivationClickFilter.shared.isActivationClick(event)
-            else { return event }
-            let region = view.convert(view.bounds, to: nil)
-            // この領域の中の入力欄を編集していて、クリックもこの領域の中のときだけ。
-            guard region.contains(event.locationInWindow),
-                  region.intersects(field.convert(field.bounds, to: nil)) else { return event }
-            if let content = window.contentView, let frameView = content.superview,
-               let hit = content.hitTest(frameView.convert(event.locationInWindow, from: nil)) {
-                var current: NSView? = hit
-                while let candidate = current {
-                    if candidate is NSControl || candidate is NSText { return event }
-                    current = candidate.superview
-                }
+        background(ClickWatch(events: [.leftMouseDown]) { area, window, event in
+            guard area.contains(event.locationInWindow) else { return false }
+            guard let content = window.contentView, let frameView = content.superview else { return true }
+            var hit = content.hitTest(frameView.convert(event.locationInWindow, from: nil))
+            while let view = hit {
+                if view is NSControl || view is NSText { return false }
+                hit = view.superview
             }
-            window.makeFirstResponder(nil)
-            return event
-        }
+            return true
+        })
     }
-
-    func removeClickMonitor() {
-        clickMonitor.remove()
-    }
-}
-
-/// 領域の背後に敷く、何も描かないビュー。`RegionAnchor`(クリックのモニタの持ち主)は Coordinator として持つ
-/// (描き直しをまたいで 1 つ)。
-private struct RegionAnchorView: NSViewRepresentable {
-    func makeCoordinator() -> RegionAnchor { RegionAnchor() }
-
-    func makeNSView(context: Context) -> RegionAnchorNSView {
-        let view = RegionAnchorNSView()
-        view.anchor = context.coordinator
-        context.coordinator.view = view
-        return view
-    }
-
-    func updateNSView(_ nsView: RegionAnchorNSView, context: Context) {
-        nsView.anchor = context.coordinator
-        context.coordinator.view = nsView
-    }
-
-    static func dismantleNSView(_ nsView: RegionAnchorNSView, coordinator: RegionAnchor) {
-        coordinator.removeClickMonitor()
-    }
-}
-
-/// `RegionAnchorView` の実体。ウインドウに載ったらモニタを張り、外れたら外す(FieldAnchorNSView と同じ)。
-private final class RegionAnchorNSView: NSView {
-    weak var anchor: RegionAnchor?
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil {
-            anchor?.removeClickMonitor()
-        } else {
-            anchor?.installClickMonitorIfNeeded()
-        }
-    }
-
-    /// 背景として敷くだけのビューなので、クリックなどの操作は一切受け取らない。
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

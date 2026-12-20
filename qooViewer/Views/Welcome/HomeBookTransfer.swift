@@ -75,7 +75,7 @@ enum HomeBookDragTracker {
     }
 
     /// どのウインドウからであれ、ホームから始まった本のドラッグの最中か(左ペインのコレクションの行が「登録済みの本を
-    /// 運んできた」と読むため。CollectionTileDropTarget)。
+    /// 運んできた」と読むため。`fileURLDropTarget`)。
     static var isDraggingFromHome: Bool { isActive }
 }
 

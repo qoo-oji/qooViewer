@@ -1099,7 +1099,7 @@ extension MetadataBookTableView {
                 )
             } else if let failure = BookOpenFailure(status) {
                 // 理由を書き分ける(2026-12-20。以前は「応答しません」のほかはどれも「見つかりません」だった)。
-                showToast(failure.message(name: name, locale: locale).quotedForToast(locale: locale))
+                showToast(failure.toast(name: name, locale: locale))
             }
         }
     }

@@ -1465,7 +1465,7 @@ private struct BookmarkDetailPane: View {
         }
         let included = base.filter { $0.effectiveReadingIndex != nil }
         let excluded = base.filter { $0.effectiveReadingIndex == nil }
-            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            .sorted { $0.location.fileName.localizedStandardCompare($1.location.fileName) == .orderedAscending }
         return included + excluded
     }
 
@@ -2353,8 +2353,6 @@ private struct PageRowView: View {
     var onRetainedImage: (CGImage) -> Void = { _ in }
 
     @State private var thumbnail: CGImage?
-    /// 小さいサムネイルの上に一定時間カーソルを乗せたら拡大プレビューを出す(DelayedHover。bodyの.onHoverのコメント参照)。
-    @State private var hover = DelayedHover()
     /// 拡大プレビュー用のフル解像度画像(PagePreviewImage)。
     @State private var preview = PagePreviewImage()
     /// 遅延は環境設定(AppPreferences.thumbnailHoverPreviewDelay)。ON/OFFの設定はページ一覧
@@ -2474,7 +2472,7 @@ private struct PageRowView: View {
             }
             .frame(width: columnWidths.thumbnail, height: columnWidths.thumbnailHeight)
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .help(row.fullPath)
+            .help(row.location.fullPath)
             // ユーザー報告(ラグの原因調査): 以前はここに専用の.onTapGesture(count: 2){ onJump() }を
             // 付けていたが、行全体(selectableContent末尾の.simultaneousGesture)が同じクリックを
             // 既に検知してonJump()を呼ぶため、実質的に不要な重複だった。この位置にクリック回数2の
@@ -2491,23 +2489,10 @@ private struct PageRowView: View {
                     onRetainedImage(thumbnail)
                 }
             }
-            // カーソルをホバーしている間、大きなプレビューとファイル名を表示する(ユーザー要望)。
-            // 一覧に常時並ぶ小さいサムネイル(44x60、進捗バー用の軽量な解像度)だけでは
-            // ファイル名も読みづらく、絵柄の確認もしづらいための補助。
-            //
-            // ホバーした瞬間に即座にpopoverを出さず、一定時間(hoverPreviewDelayNanoseconds)
-            // ホバーし続けた場合にだけ表示するようにしている。ドラッグ&ドロップ並べ替え
-            // (List.onMove)の掴み始めの位置がこのサムネイル・ドラッグハンドル付近になりやすく、
-            // 即座にホバー判定・popover表示が走ると、ドラッグでの並べ替え操作が意図せず妨げられる
-            // (ユーザー報告)ため。ドラッグ操作では指を置いてすぐ動かすため、この遅延の間に
-            // カーソルが離れてタスクがキャンセルされ、popoverは表示されない。意図的に静止して
-            // 見るホバープレビューの用途では、この程度の遅延は体感上問題にならない。
-            .onHover { hovering in
-                hover.update(hovering: hovering, delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-            }
-            .popover(isPresented: $hover.isPresented, arrowEdge: .trailing) {
-                thumbnailPreviewContent
-            }
+            // 小さいサムネイル(44x60、進捗バー用の軽量な解像度)だけではファイル名も絵柄も確かめづらいための補助。出すまでの遅延は、
+            // 並べ替えのドラッグ(List.onMove)の掴み始めを吹き出しが妨げないためでもある(ユーザー報告。DelayedHover)。
+            .pageHoverPreview($preview, location: row.location,
+                              onRetained: onRetainedImage) { _ in await viewModel.previewImage(rawIndex: row.rawIndex) }
 
             ColumnDividerLine(measurementKey: "row:1")
                 .offset(x: columnDividerCorrections[1] ?? 0)
@@ -2654,21 +2639,6 @@ private struct PageRowView: View {
         //   自前のNSEvent.doubleClickInterval比較(ユーザー報告)
         // どちらもセル内にジェスチャーが在ることに起因していた問題であり、ネイティブ選択では
         // ハイライトがマウスダウンで確定し、並べ替えドラッグとも競合しない。
-    }
-
-    /// サムネイルをホバーしたときのpopoverの中身(PageHoverPreviewContent)。
-    private var thumbnailPreviewContent: some View {
-        PageHoverPreviewContent(
-            image: preview.image, sideLength: preferences.thumbnailHoverPreviewSideLength,
-            folderPath: row.folderPath, fileName: row.displayName, fullPath: row.fullPath,
-            load: {
-                let pixelSize = preferences.thumbnailHoverPreviewPixelSize
-                guard preview.needsLoad(at: pixelSize) else { return }
-                guard let loaded = await viewModel.previewImage(rawIndex: row.rawIndex), !Task.isCancelled else { return }
-                preview.store(loaded, pixelSize: pixelSize)
-                onRetainedImage(loaded)
-            }
-        )
     }
 }
 

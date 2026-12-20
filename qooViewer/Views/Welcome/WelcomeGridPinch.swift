@@ -44,7 +44,7 @@ private struct WelcomeGridPinch: ViewModifier {
 }
 
 /// NSEventモニタの持ち主。モディファイア(struct)にモニタを持たせると、閉包がモディファイアの
-/// 写しごと状態を掴んでしまうので、小さな箱に分けてある(FocusReleasingFieldのFieldAnchorと同じ)。
+/// 写しごと状態を掴んでしまうので、小さな箱に分けてある。
 @MainActor
 private final class MagnifyMonitor {
     private let monitor = EventMonitor()

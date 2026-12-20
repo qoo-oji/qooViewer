@@ -94,13 +94,8 @@ struct FileBrowserIconView: NSViewRepresentable {
         collection.menu = menu
 
         // ホイール1ノッチのスクロール量を設定に従わせる(HomeWheelScroll)。
-        let scroll = HomeWheelScrollView()
-        scroll.documentView = collection
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
+        let scroll = HomeWheelScrollView(document: collection)
         scroll.contentView.drawsBackground = false
-        scroll.borderType = .noBorder
 
         coordinator.collection = collection
         coordinator.layout = layout

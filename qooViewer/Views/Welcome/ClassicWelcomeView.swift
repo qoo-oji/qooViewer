@@ -322,3 +322,30 @@ struct EmptyHomeHeader: View {
             .panelOutlinedContent()
     }
 }
+
+/// 並べるものが無いホームの中央の案内(コレクションの一覧・コレクションの中・スマートライブラリ)。
+struct HomeEmptyMessage<Header: View, Footer: View>: View {
+    let title: LocalizedStringKey
+    let hint: LocalizedStringKey
+    @ViewBuilder var header: Header
+    @ViewBuilder var footer: Footer
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Spacer(minLength: 0)
+            header
+            Text(title)
+                .foregroundStyle(.secondary)
+                .panelOutlinedContent()
+            Text(hint)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .panelOutlinedContent()
+            footer
+            Spacer(minLength: 0)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

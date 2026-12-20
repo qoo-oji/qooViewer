@@ -63,6 +63,19 @@ enum HomeWheelScroll {
     }
 }
 
+extension NSScrollView {
+    /// 一覧を入れる、地も枠も描かないスクロールビュー。
+    convenience init(document: NSView, scrollsHorizontally: Bool = false) {
+        self.init()
+        documentView = document
+        hasVerticalScroller = true
+        hasHorizontalScroller = scrollsHorizontally
+        autohidesScrollers = true
+        drawsBackground = false
+        borderType = .noBorder
+    }
+}
+
 /// `scrollWheel`を自前で扱う`NSScrollView`。ホーム画面のAppKitの一覧
 /// (ファイルブラウザのリスト・フォルダツリー・アイコン表示、スマートライブラリのリスト)が使う。
 ///
@@ -103,6 +116,12 @@ final class HomeWheelScrollView: NSScrollView {
         guard pendingRestoreOrigin != nil, let documentView else { return }
         documentView.layoutSubtreeIfNeeded()
         applyPendingRestoreOrigin(isFinalAttempt: false)
+    }
+
+    /// 1ノッチ = 設定の行数ぶん(行の高さ + 行間)。行の高さは`rowSizeStyle`に従ってAppKitが決めることがあるので、表から読む。
+    func setWheelStep(rows: Double) {
+        guard let table = documentView as? NSTableView else { return }
+        wheelStepDistance = (table.rowHeight + table.intercellSpacing.height) * CGFloat(rows)
     }
 
     override func scrollWheel(with event: NSEvent) {

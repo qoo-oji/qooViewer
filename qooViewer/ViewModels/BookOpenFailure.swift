@@ -51,6 +51,9 @@ nonisolated enum BookOpenFailure: Error, Equatable {
         return String(format: format, name)
     }
 
+    /// `message` をトーストの括りで。
+    func toast(name: String, locale: Locale) -> String { message(name: name, locale: locale).quotedForToast(locale: locale) }
+
     /// ホームの本(コレクション・スマートライブラリ)が開けないときのアラートの題(2026-10-24、Finder に揃えた)。Finder のエイリアスの元が
     /// 見つからないときと同じく、**題 1 文で本の名前と理由を言う**(本文は付けない ―― ダイアログの作法、docs/09)。元が無いときは Finder の
     /// 「“…”は、オリジナルの項目が見つからなかったため開けません。」をそのまま使う。

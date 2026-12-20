@@ -1316,6 +1316,36 @@ final class BookOpening: ObservableObject {
         return isEnabled() && isWanted() ? result : nil
     }
 
+    /// コレクションの本の場所を確かめて `perform` へ渡す(ホームのコレクションの中と、サイドパネルのツリーの共通の入口)。
+    ///
+    /// **解決と在るかの確かめはメインの外で**(2026-09-27、表示の切り替えの監査の 11)。以前はメインのまま `.userOpen` で解決していて、
+    /// 眠っている・応答しない NAS の本だと、SMB のタイムアウト(約 30 秒)まで何も出ないまま固まった(StoredBookLocator の型コメント)。
+    /// 待つ間の札と、待つ間にライブラリ機能が OFF になったときの取りやめは `waitToOpen`。行の値は呼ばれた時点で写し取る(待つ間に
+    /// 外されていることがある)。
+    ///
+    /// 見つからなければ理由を窓の下に短く知らせる。`missing` があれば、期限切れのほかはそちらへ渡す。
+    static func locate(
+        _ item: CollectionItemRow, records: ItemRecords, for appState: AppState?, preferences: AppPreferences,
+        purpose: Wait.Purpose, intent: Intent?, missing: (@MainActor (BookOpenFailure) -> Void)? = nil,
+        perform: @escaping @MainActor (URL) -> Void
+    ) {
+        let (bookID, title) = (item.bookID, item.title)
+        Task { @MainActor [weak appState] in
+            let answer = await waitToOpen(
+                in: appState?.opening, purpose, intent: intent, isEnabled: { preferences.libraryFeatureEnabled }
+            ) {
+                await StoredBookLocator.check(
+                    [await StoredBookLocator.material(forBookID: bookID, records: records)], purpose: .userOpen)
+            }
+            guard let answer else { return }
+            let status = answer?.first
+            if let url = status?.usableURL { return perform(url) }
+            guard let failure = BookOpenFailure(status) else { return }
+            if let missing, status != nil { return missing(failure) }
+            appState?.postViewerNotice(failure.toast(name: title, locale: preferences.effectiveLocale))
+        }
+    }
+
     /// 開く意図が先へ進んだ(この窓で別の本が頼まれた・中止した)ので、それより前の意図の札を下ろす。今の意図の札(読み込みへ移る
     /// 入口のもの)は残す ―― 読み込みの札へ途切れずに移るため(`endOpenWait` のコメント)。
     private func dropSupersededOpenWaits() {

@@ -661,9 +661,6 @@ private struct ThumbnailCell: View {
     /// `image` と `preview` がどの中身の絵か(`contentID`)。中身が変わったら、別のページの絵は出さずに読み直す。
     @State private var loadedContentID: String?
 
-    /// 小さいサムネイルの上に一定時間カーソルを乗せたら拡大プレビューを出す(DelayedHover。「ブックマーク・レイアウトの編集」
-    /// ウインドウと同じ考え方・同じ操作性を、この「ページ一覧」グリッドにも移植してほしいというユーザー要望)。
-    @State private var hover = DelayedHover()
     /// 拡大プレビュー用の画像(ポップオーバーの枠に合わせた解像度。ViewerViewModel.loadPreviewImage参照)。
     @State private var preview = PagePreviewImage()
 
@@ -691,18 +688,8 @@ private struct ThumbnailCell: View {
                     // effectiveCurrentPageBorderColor参照)。
                     .stroke(isCurrent ? appearance.effectiveCurrentPageBorderColor : Color.clear, lineWidth: 3)
             )
-            // カーソルをホバーしている間、大きなプレビューとファイル名を表示する(ユーザー要望)。
-            // BookmarkListView.PageRowViewと同じく、ホバーした瞬間に即座にpopoverを出さず、
-            // 一定時間(hoverPreviewDelayNanoseconds)ホバーし続けた場合にだけ表示する。
-            .onHover { hovering in
-                // ON/OFF(showThumbnailHoverPreview)はページ一覧だけに効く設定。遅延
-                // (thumbnailHoverPreviewDelay)はサイドパネル等の同種のプレビューと共通。
-                hover.update(hovering: hovering && appearance.showThumbnailHoverPreview,
-                             delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-            }
-            .popover(isPresented: $hover.isPresented, arrowEdge: .trailing) {
-                thumbnailPreviewContent
-            }
+            .pageHoverPreview($preview, location: location, isEnabled: appearance.showThumbnailHoverPreview,
+                              onRetained: onRetainedImage) { _ in await viewModel.loadPreviewImage(at: index, isHovered: true) }
             // サムネイルの下に何を書くかは環境設定「外観」で選ぶ(ユーザー要望:
             // ページ番号のみ/ファイル名/表示なし)。「表示なし」のときは`Text`自体を
             // 置かないので、VStackのspacingぶんの隙間も消え、サムネイルだけが詰まって並ぶ。
@@ -765,36 +752,12 @@ private struct ThumbnailCell: View {
             // 出る)。LazyVGridは画面内のセルしか作らないため「表示中」に自然と限定される。
             if preferences.preloadThumbnailGridPreviews, appearance.showThumbnailHoverPreview,
                !Task.isCancelled {
-                await loadPreviewImageIfNeeded(isHovered: false)
+                let loaded = await $preview.load(at: preferences.thumbnailHoverPreviewPixelSize) {
+                    await viewModel.loadPreviewImage(at: index, isHovered: false)
+                }
+                if let loaded { onRetainedImage(loaded) }
             }
         }
-    }
-
-    /// 拡大プレビュー用の画像を、まだ無いか**解像度が今の設定と違う**ときだけ読む。
-    ///
-    /// 環境設定「プレビューの大きさ」を上げると、必要なデコード解像度
-    /// (AppPreferences.thumbnailHoverPreviewPixelSize)も上がる。読んだ時点の解像度を
-    /// 覚えておかないと、小さく読んだ画像を大きな枠へ引き伸ばしてぼやけたまま出し続ける
-    /// (監査で指摘。PageLoader側のキャッシュは解像度込みのキーなので、古いのはこの
-    /// @Stateだけだった)。サイドパネルのページモード・ブックマーク編集・書き出しウインドウの
-    /// 同種のプレビューも同じ判定を持つ。
-    /// `isHovered` は、ホバーしたプレビューの表示か(false は環境設定の先読み。ViewerViewModel.loadPreviewImage)。
-    private func loadPreviewImageIfNeeded(isHovered: Bool = true) async {
-        let pixelSize = preferences.thumbnailHoverPreviewPixelSize
-        guard preview.needsLoad(at: pixelSize) else { return }
-        guard let loaded = await viewModel.loadPreviewImage(at: index, isHovered: isHovered), !Task.isCancelled else { return }
-        preview.store(loaded, pixelSize: pixelSize)
-        onRetainedImage(loaded)
-    }
-
-    /// サムネイルをホバーしたときのpopoverの中身(PageHoverPreviewContent)。セル下のキャプションと同じ理由で、本の中での
-    /// 居場所も添える(location参照)。
-    private var thumbnailPreviewContent: some View {
-        PageHoverPreviewContent(
-            image: preview.image, sideLength: preferences.thumbnailHoverPreviewSideLength,
-            folderPath: location.folderPath, fileName: location.fileName, fullPath: location.fullPath,
-            load: { await loadPreviewImageIfNeeded() }
-        )
     }
 
     /// サムネイルの下に書く文字。環境設定が「表示なし」ならnil(呼び出し側はTextごと省く)。

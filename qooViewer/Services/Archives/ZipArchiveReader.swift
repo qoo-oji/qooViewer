@@ -194,11 +194,6 @@ nonisolated final class ZipArchiveReader: ArchiveReading {
         return Int(min(max(size, UInt64(minimumReadChunk)), UInt64(maximumReadChunk)))
     }
 
-    /// 目的のバイト数に達したことを伝えるためだけの内部エラー。ZIPFoundationのextractは
-    /// 「途中で止める」APIを持たないが、チャンクを受け取るクロージャ(Consumer)がthrowできる
-    /// ので、それを打ち切りの合図として使い、呼び出し側で握り潰す。
-    private struct PrefixReached: Error {}
-
     /// ArchiveReading.dataPrefix(at:maxByteCount:)のzip実装(プロトコル側のコメント参照)。
     /// 必要なバイト数が溜まった時点で伸長を打ち切る。
     ///
@@ -212,23 +207,15 @@ nonisolated final class ZipArchiveReader: ArchiveReading {
     func dataPrefix(at path: String, maxByteCount: Int) throws -> Data {
         guard let entry = entryByCorrectedPath[path] else { throw ArchiveReaderError.entryNotFound }
         guard maxByteCount > 0 else { return Data() }
-        var result = Data()
-        // maxByteCountで頭打ちになるが、Int(_:)はInt.max超えの申告値でトラップするため
-        // clampingで安全に変換する(reserveCapByteCountのコメント参照)。
-        result.reserveCapacity(min(maxByteCount, Int(clamping: entry.uncompressedSize)))
         // 読みの単位は `data(at:)` と同じ考え方で、欲しいぶん(`maxByteCount`)を超えない大きさ。以前は既定の 16KB で、入れ子の書庫
         // (最大 256MB を丸ごと読む ―― NestedArchiveResolver)を 1 万回を超える読みと写しで取り出していた(2026-10-05 の効率の監査 C3)。
         // 頭の 128KB だけを覗く読みは 128KB 以下で止まるので、読みすぎない。
         let bufferSize = Self.readChunkSize(forCompressedSize: entry.compressedSize, limit: maxByteCount)
-        do {
-            _ = try archive.extract(entry, bufferSize: bufferSize, skipCRC32: true) { chunk in
-                result.append(chunk)
-                if result.count >= maxByteCount { throw PrefixReached() }
-            }
-        } catch is PrefixReached {
-            // 必要なぶんが読めたので打ち切っただけ。正常系。
+        // maxByteCountで頭打ちになるが、Int(_:)はInt.max超えの申告値でトラップするため
+        // clampingで安全に変換する(reserveCapByteCountのコメント参照)。
+        return try collectPrefix(upTo: maxByteCount, reserving: min(maxByteCount, Int(clamping: entry.uncompressedSize))) { consume in
+            _ = try archive.extract(entry, bufferSize: bufferSize, skipCRC32: true, consumer: consume)
         }
-        return result
     }
 
     /// zipのセントラルディレクトリはMS-DOS形式の更新日時しか持たず、作成日時という概念が無い

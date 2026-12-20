@@ -2183,21 +2183,8 @@ private struct SidePanelPageCell: View {
 
     @State private var image: CGImage?
 
-    /// サムネイルの上に一定時間カーソルを乗せたら拡大プレビューを出す(DelayedHover。ページ一覧グリッド・「ブックマーク・
-    /// レイアウトの編集」ウインドウと同じ拡大プレビューをここでも出してほしい、というユーザー要望)。
-    @State private var hover = DelayedHover()
     /// 拡大プレビュー用のフル解像度画像(PagePreviewImage)。
     @State private var preview = PagePreviewImage()
-    /// 遅延は環境設定(AppPreferences.thumbnailHoverPreviewDelay)。ON/OFFの設定はページ一覧
-    /// 専用で、ここには効かせない(サイズ調整の無いサムネイルでは、拡大が無いと何のページか
-    /// 分からなくなるため。ユーザー指示)。
-    @EnvironmentObject private var preferences: AppPreferences
-    /// 拡大プレビューの一辺。ページ一覧グリッド・「ブックマーク・レイアウトの編集」ウインドウ・
-    /// 書き出しウインドウの拡大プレビューと揃える(ユーザー要望)。以前は4箇所それぞれに440と
-    /// 直接書いていたが、環境設定から変えられるようにしたため、そちらを読む
-    /// (AppPreferences.thumbnailHoverPreviewSideLength参照)。
-    private var previewSize: CGFloat { preferences.thumbnailHoverPreviewSideLength }
-
     private static let thumbnailHeight: CGFloat = 72
 
     var body: some View {
@@ -2232,31 +2219,11 @@ private struct SidePanelPageCell: View {
             // 今のページの枠はアクセント色の状態そのもの ―― 面をアクセント色で塗ると消える(監査 SP-11)。
             // 反対色の縁は同じ形の内側に重なる(右クリックの枠 HomeContextMenuTargetBorder と同じ描き方)。
             .panelOutlinedAccent(in: RoundedRectangle(cornerRadius: 4), isEnabled: isCurrent)
-            // サムネイルにカーソルを乗せている間、拡大プレビューとファイル名を表示する
-            // (ユーザー要望)。ホバーした瞬間に即座にpopoverを出さず、一定時間
-            // (hoverPreviewDelayNanoseconds)ホバーし続けた場合にだけ表示する。一覧を縦に
-            // 通り抜けるだけの動きで次々popoverが開くのを避けるため。
-            .onHover { hovering in
-                hover.update(hovering: hovering && loadPageImage != nil,
-                             delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-            }
-            .popover(isPresented: $hover.isPresented, arrowEdge: previewArrowEdge) {
-                thumbnailPreviewContent
-            }
+            .pageHoverPreview($preview, location: location, isEnabled: loadPageImage != nil, arrowEdge: previewArrowEdge,
+                              onRetained: onRetainedImage) { _ in await loadPageImage?(index) }
 
             VStack(alignment: .leading, spacing: 1) {
-                // 書庫の中のフォルダ・入れ子の書庫の中にある画像は、ファイル名だけでは
-                // どの章のページか分からない(章ごとに001.jpgから振り直されている本では
-                // 同じ名前が一覧に何度も並ぶ)。本の直下からの相対パスを、ファイル名より
-                // 一段弱い見た目で上に添える(ユーザー要望)。直下の画像ではnilになり、
-                // 従来どおりファイル名だけの1行になる。
-                if let folderPath = location.folderPath {
-                    Text(folderPath)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                location.folderPathLine
                 Text(location.fileName)
                     .font(.caption)
                     .selectionEmphasisForeground(isCurrent, otherwise: .secondary)
@@ -2305,21 +2272,6 @@ private struct SidePanelPageCell: View {
                 onRetainedImage(image)
             }
         }
-    }
-
-    /// サムネイルをホバーしたときのpopoverの中身(PageHoverPreviewContent)。行と同じ理由で、本の中での居場所も添える(location参照)。
-    private var thumbnailPreviewContent: some View {
-        PageHoverPreviewContent(
-            image: preview.image, sideLength: previewSize,
-            folderPath: location.folderPath, fileName: location.fileName, fullPath: location.fullPath,
-            load: {
-                let pixelSize = preferences.thumbnailHoverPreviewPixelSize
-                guard preview.needsLoad(at: pixelSize) else { return }
-                guard let loaded = await loadPageImage?(index), !Task.isCancelled else { return }
-                preview.store(loaded, pixelSize: pixelSize)
-                onRetainedImage(loaded)
-            }
-        )
     }
 }
 

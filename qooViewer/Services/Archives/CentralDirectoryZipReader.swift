@@ -442,8 +442,6 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
         return result
     }
 
-    private struct PrefixReached: Error {}
-
     /// 先頭だけ要るとき。格納(cbz の多く)なら要るぶんだけを 1 回で読む。deflate は伸長の流れのまま、溜まったら打ち切る。
     func dataPrefix(at path: String, maxByteCount: Int) throws -> Data {
         let r = try record(at: path)
@@ -457,16 +455,7 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
             }
             // 中央ディレクトリとローカルヘッダーで方式が違う(壊れた・細工された書庫)。ローカルヘッダーに従う通常の経路へ。
         }
-        var result = Data()
-        do {
-            try stream(r, outputChunk: 256 * 1024) { chunk in
-                result.append(chunk)
-                if result.count >= maxByteCount { throw PrefixReached() }
-            }
-        } catch is PrefixReached {
-            // 必要なぶんが読めたので打ち切っただけ。
-        }
-        return result
+        return try collectPrefix(upTo: maxByteCount) { try stream(r, outputChunk: 256 * 1024, $0) }
     }
 
     func entryDates(at path: String) -> (created: Date?, modified: Date?) {

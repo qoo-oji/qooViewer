@@ -489,15 +489,7 @@ struct ProgressBarView: View {
             // ファイル名を出さない設定のときは、この行も出さない(ファイル名を補うための
             // 行なので、単独で残しても手掛かりにならない。FilmstripCaptionStyle参照)。
             if captionStyle.showsFileName, let folderPath = location.folderPath {
-                Text(folderPath)
-                    .font(labelFont)
-                    .foregroundStyle(.white.opacity(isDimmed ? 0.5 : 0.7))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 3))
-                    .frame(width: cellWidth)
+                nameLabel(folderPath, opacity: isDimmed ? 0.5 : 0.7, width: cellWidth)
             }
 
             ZStack {
@@ -557,15 +549,7 @@ struct ProgressBarView: View {
             )
 
             if captionStyle.showsFileName {
-                Text(location.fileName)
-                    .font(labelFont)
-                    .foregroundStyle(.white.opacity(isDimmed ? 0.7 : 0.95))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 3))
-                    .frame(width: cellWidth)
+                nameLabel(location.fileName, opacity: isDimmed ? 0.7 : 0.95, width: cellWidth)
             }
 
             if isHighlighted {
@@ -592,6 +576,19 @@ struct ProgressBarView: View {
             }
         }
         .frame(width: cellWidth)
+    }
+
+    /// セルに添える名前の 1 行(暗い地の上の白い文字)。
+    private func nameLabel(_ text: String, opacity: Double, width: CGFloat) -> some View {
+        Text(text)
+            .font(labelFont)
+            .foregroundStyle(.white.opacity(opacity))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 3))
+            .frame(width: width)
     }
 
     /// ページに対応する画像の、本の中での居場所(ファイル名と、書庫内フォルダ/入れ子の書庫の

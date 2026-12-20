@@ -941,16 +941,8 @@ private struct ExportCoverPickerPageRow: View {
     let isSelected: Bool
     let onSelect: () -> Void
 
-    /// 小さいサムネイルの上に一定時間カーソルを乗せたら拡大プレビューを出す(DelayedHover)。
-    @State private var hover = DelayedHover()
     /// 拡大プレビュー用のフル解像度画像(PagePreviewImage)。
     @State private var preview = PagePreviewImage()
-    /// ホバー開始から実際にpopoverを出すまでの遅延(ナノ秒)。BookmarkListView.PageRowViewと同じ値。
-    /// 遅延は環境設定(AppPreferences.thumbnailHoverPreviewDelay)。ON/OFFの設定はページ一覧
-    /// 専用で、ここには効かせない(サイズ調整の無いサムネイルでは、拡大が無いと何のページか
-    /// 分からなくなるため。ユーザー指示)。
-    @EnvironmentObject private var preferences: AppPreferences
-
     /// このページの本の中での居場所(ファイル名 + 書庫内フォルダ/入れ子書庫の相対パス)。
     private var location: PageLocation { page.location(inBookAt: bookSourceURL) }
 
@@ -961,18 +953,7 @@ private struct ExportCoverPickerPageRow: View {
             HStack(spacing: 8) {
                 thumbnailView
                 VStack(alignment: .leading, spacing: 1) {
-                    // 書庫の中のフォルダ・入れ子の書庫の中にある画像は、ファイル名だけでは
-                    // どの章のページか分からない(章ごとに001.jpgから振り直されている本では
-                    // 同じ名前が一覧に何度も並ぶ)。本の直下からの相対パスを、ファイル名より
-                    // 一段弱い見た目で上に添える(ユーザー要望)。直下の画像ではnilになり、
-                    // 従来どおりファイル名だけの1行になる。
-                    if let folderPath = location.folderPath {
-                        Text(folderPath)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
+                    location.folderPathLine
                     Text(location.fileName)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1028,32 +1009,9 @@ private struct ExportCoverPickerPageRow: View {
         }
         .frame(width: 32, height: 44)
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        // ユーザー要望: サムネイルにカーソルを乗せている間、拡大プレビューとファイル名を
-        // 表示したい。BookmarkListView.PageRowViewと同じく、ホバーした瞬間に即座にpopoverを
-        // 出さず、一定時間(hoverPreviewDelayNanoseconds)ホバーし続けた場合にだけ表示する。
-        .onHover { hovering in
-            hover.update(hovering: hovering, delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
+        .pageHoverPreview($preview, location: location) { pixelSize in
+            await pageLoader?.gridThumbnail(at: index, maxPixelSize: pixelSize, usesDiskCache: false)
         }
-        .popover(isPresented: $hover.isPresented, arrowEdge: .trailing) {
-            thumbnailPreviewContent
-        }
-    }
-
-    /// サムネイルをホバーしたときのpopoverの中身(PageHoverPreviewContent)。行と同じ理由で、本の中での居場所も添える(location参照)。
-    private var thumbnailPreviewContent: some View {
-        PageHoverPreviewContent(
-            image: preview.image, sideLength: preferences.thumbnailHoverPreviewSideLength,
-            folderPath: location.folderPath, fileName: location.fileName, fullPath: location.fullPath,
-            load: {
-                // ポップオーバーの枠に合わせた解像度で読む(ViewerViewModel.loadPreviewImage参照)。
-                let pixelSize = preferences.thumbnailHoverPreviewPixelSize
-                guard preview.needsLoad(at: pixelSize), let pageLoader else { return }
-                guard let loaded = await pageLoader.gridThumbnail(
-                    at: index, maxPixelSize: pixelSize, usesDiskCache: false
-                ), !Task.isCancelled else { return }
-                preview.store(loaded, pixelSize: pixelSize)
-            }
-        )
     }
 }
 

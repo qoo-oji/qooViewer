@@ -174,12 +174,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         outline.menu = menu
 
         // ホイール1ノッチのスクロール量を設定に従わせる(HomeWheelScroll)。
-        let scroll = HomeWheelScrollView()
-        scroll.documentView = outline
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
+        let scroll = HomeWheelScrollView(document: outline)
 
         coordinator.outline = outline
         coordinator.scrollView = scroll
@@ -196,10 +191,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: HomeWheelScrollView, context: Context) {
-        // 1ノッチ = 設定の行数ぶん(行の高さ + 行間)。行の高さは`rowSizeStyle`に従ってAppKitが決める。
-        if let outline = context.coordinator.outline {
-            scroll.wheelStepDistance = (outline.rowHeight + outline.intercellSpacing.height) * CGFloat(wheelScrollRows)
-        }
+        scroll.setWheelStep(rows: wheelScrollRows)
         context.coordinator.update(from: self)
     }
 
@@ -207,18 +199,12 @@ struct FileBrowserTreeView: NSViewRepresentable {
         coordinator.saveTreeState(scrollOrigin: scroll.scrollOriginForSaving)
         coordinator.stop()
         if let outline = coordinator.outline {
-            outline.dataSource = nil
-            outline.delegate = nil
-            outline.unregisterDraggedTypes()
+            outline.disconnect()
             outline.editResponder = nil
             outline.onTabKey = nil
             outline.onReturnKey = nil
             outline.canPerformEdit = nil
             outline.onEdit = nil
-            outline.target = nil
-            outline.action = nil
-            outline.menu?.delegate = nil
-            outline.menu = nil
         }
         coordinator.outline = nil
         coordinator.scrollView = nil
@@ -1532,11 +1518,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
             }
         }
 
-        @objc private func connectFromMenu(_ sender: NSMenuItem) {
-            guard let server = sender.representedObject as? String else { return }
-            servers.connect(to: server)
-        }
-
         // MARK: アンマウント
 
         /// ボリュームの行の取り出しの印(型コメント「アンマウント」)。右クリックの「取り出す」と同じ入り口へ渡す。
@@ -1561,17 +1542,12 @@ struct FileBrowserTreeView: NSViewRepresentable {
             guard let outline else { return }
             let row = outline.clickedRow
             if row >= 0, let node = outline.item(atRow: row) as? Node, let server = node.serverName {
-                // サーバの行は「接続」だけ(ファイルの項目は無い)。淡色を自分で決めるので自動の有効化を切る(既定の ON のままだと
-                // `isEnabled` が無視される ―― 2026-10-25 のレビュー)。
+                // サーバの行は「接続」だけ(ファイルの項目は無い)。
                 menu.removeAllItems()
-                menu.autoenablesItems = false
-                let item = NSMenuItem(
-                    title: locale.text("Connect"), action: #selector(connectFromMenu(_:)), keyEquivalent: ""
-                )
-                item.target = self
-                item.representedObject = server
-                item.isEnabled = !(servers.directory?.isConnecting(to: server) ?? true)
-                menu.addItem(item)
+                menu.add([.item(title: locale.text("Connect"),
+                                isEnabled: !(servers.directory?.isConnecting(to: server) ?? true)) { [weak self] in
+                    self?.servers.connect(to: server)
+                }])
                 return
             }
             guard row >= 0, let node = outline.item(atRow: row) as? Node, let entry = volumeEntry(for: node) ?? node.entry else {
@@ -1585,21 +1561,13 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 actions: actions, locale: locale
             )
             if case .favorite(let id) = node.kind {
-                menu.addItem(.separator())
-                let item = NSMenuItem(
-                    title: locale.text("Remove from Favorite Locations"),
-                    action: #selector(removeFavorite(_:)), keyEquivalent: ""
-                )
-                item.target = self
-                item.representedObject = id
-                item.isEnabled = allowsEditingFavorites
-                menu.addItem(item)
+                menu.add([
+                    .separator,
+                    .item(title: locale.text("Remove from Favorite Locations"), isEnabled: allowsEditingFavorites) { [weak self] in
+                        self?.actions?.removeFavoriteLocation(id: id)
+                    },
+                ])
             }
-        }
-
-        @objc private func removeFavorite(_ sender: NSMenuItem) {
-            guard let id = sender.representedObject as? UUID else { return }
-            actions?.removeFavoriteLocation(id: id)
         }
     }
 

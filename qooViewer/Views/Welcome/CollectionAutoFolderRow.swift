@@ -138,7 +138,7 @@ struct CollectionAutoFolderRow: View {
             // 空にすれば自動登録なしへ戻る(「クリア」のボタンを置かない理由)。
             folder = derived.isEmpty ? nil : URL(fileURLWithPath: derived, isDirectory: true)
         }
-        .fileURLDropTarget(isTargeted: $isDropTargeted) { urls in
+        .fileURLDropTarget(isTargeted: $isDropTargeted) { urls, _ in
             adoptDroppedFolder(urls)
         }
     }

@@ -226,32 +226,13 @@ struct SidePanelLibraryTreeSection: View {
         return { url in BookOpenRequest(url, sequence: sequence) }
     }
 
-    /// 開く直前にブックマークを解決する(メインの外で。StoredBookLocator.check ―― 2026-09-27、表示の切り替えの監査の 11。以前はここで
-    /// メインのまま `.userOpen` で解決し、応答しない共有の本だと約 30 秒固まった)。待つ間は窓の札(BookOpening.waitToOpen)。
-    /// 見つからなければ理由を窓の下に短く知らせる(以前は警告音だけだった。2026-10-06 の応答性の点検 R2-5)。
+    /// 開く直前に本の場所を確かめる(BookOpening.locate)。
     private func withResolvedURL(
         _ item: CollectionItemRow, purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
         perform body: @escaping @MainActor (URL) -> Void
     ) {
-        let preferences = preferences
         guard let records = collectionStore?.records else { return UserFeedback.beep() }
-        let (bookID, title) = (item.bookID, item.title)
-        Task { @MainActor [weak appState] in
-            // このツリーはライブラリ機能の一部。待つ間に OFF になったら捨てる。
-            let answer = await BookOpening.waitToOpen(
-                in: appState?.opening, purpose, intent: intent, isEnabled: { preferences.libraryFeatureEnabled }
-            ) {
-                await StoredBookLocator.check(
-                    [await StoredBookLocator.material(forBookID: bookID, records: records)], purpose: .userOpen)
-            }
-            guard let answer else { return }
-            let status = answer?.first
-            if let url = status?.usableURL { return body(url) }
-            let locale = preferences.effectiveLocale
-            if let failure = BookOpenFailure(status) {
-                appState?.postViewerNotice(failure.message(name: title, locale: locale).quotedForToast(locale: locale))
-            }
-        }
+        BookOpening.locate(item, records: records, for: appState, preferences: preferences, purpose: purpose, intent: intent, perform: body)
     }
 
     /// 本の行のアイコン。コレクションに入るのは書庫・PDF・EPUB・フォルダだけなので、

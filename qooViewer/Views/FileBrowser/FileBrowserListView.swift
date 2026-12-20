@@ -55,22 +55,8 @@ struct FileBrowserListView: NSViewRepresentable {
     func makeNSView(context: Context) -> HomeWheelScrollView {
         let coordinator = context.coordinator
         let table = FileBrowserTableView()
-        table.style = .plain
-        table.backgroundColor = .clear
-        table.usesAlternatingRowBackgroundColors = false
-        table.allowsMultipleSelection = true
-        table.allowsEmptySelection = true
-        table.allowsColumnReordering = true
-        table.allowsColumnResizing = true
-        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        table.rowHeight = 22
-        table.intercellSpacing = NSSize(width: 6, height: 0)
-        table.gridStyleMask = []
-        table.focusRingType = .none
+        table.styleAsHomeList()
         table.focusKeeper = FileBrowserPaneFocusKeeper(state: state, pane: .content)
-        // 不透明な地を持つ見出しに差し替える(FileBrowserTableHeaderViewのコメント)。高さは既定のものを引き継ぐ。
-        let headerHeight = table.headerView?.frame.height ?? 28
-        table.headerView = FileBrowserTableHeaderView(frame: NSRect(x: 0, y: 0, width: 0, height: headerHeight))
 
         for column in Column.allCases {
             let tableColumn = NSTableColumn(identifier: column.identifier)
@@ -110,13 +96,7 @@ struct FileBrowserListView: NSViewRepresentable {
         if nameIndex > 0 { table.moveColumn(nameIndex, toColumn: 0) }
 
         // ホイール1ノッチのスクロール量を設定に従わせる(HomeWheelScroll)。
-        let scroll = HomeWheelScrollView()
-        scroll.documentView = table
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
+        let scroll = HomeWheelScrollView(document: table, scrollsHorizontally: true)
 
         coordinator.table = table
         // 名前の列を見えている幅に合わせる(保存された幅が今の幅より広いと、名前の列に余りがあるのに右の列が見切れていた。
@@ -131,10 +111,7 @@ struct FileBrowserListView: NSViewRepresentable {
 
     func updateNSView(_ scroll: HomeWheelScrollView, context: Context) {
         context.coordinator.table?.onWholeTableDropTargetChange = onWholeListDropTargetChange
-        // 1ノッチ = 設定の行数ぶん(行の高さ + 行間)。
-        if let table = context.coordinator.table {
-            scroll.wheelStepDistance = (table.rowHeight + table.intercellSpacing.height) * CGFloat(wheelScrollRows)
-        }
+        scroll.setWheelStep(rows: wheelScrollRows)
         context.coordinator.update(from: self)
     }
 
@@ -146,10 +123,7 @@ struct FileBrowserListView: NSViewRepresentable {
         coordinator.saveScrollOrigin(of: scroll)
         coordinator.stopReportingScroll()
         if let table = coordinator.table {
-            table.dataSource = nil
-            table.delegate = nil
-            table.target = nil
-            table.doubleAction = nil
+            table.disconnect()
             table.onReturn = nil
             table.onTabKey = nil
             table.onInteraction = nil
@@ -160,11 +134,6 @@ struct FileBrowserListView: NSViewRepresentable {
             // 閉包を先に切る(SwiftUI の更新の最中に @State を書かない)。
             table.onWholeTableDropTargetChange = nil
             table.isWholeTableDropTarget = false
-            table.unregisterDraggedTypes()
-            table.menu?.delegate = nil
-            table.menu = nil
-            table.headerView?.menu?.delegate = nil
-            table.headerView?.menu = nil
         }
         coordinator.nameClickRename.cancel()
         coordinator.columnFitter.detach()
@@ -630,18 +599,8 @@ struct FileBrowserListView: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            let rowView = (tableView.makeView(withIdentifier: Self.rowIdentifier, owner: nil) as? FileBrowserRowView)
-                ?? {
-                    let view = FileBrowserRowView()
-                    view.identifier = Self.rowIdentifier
-                    return view
-                }()
-            rowView.outlineWidth = outlineWidth
-            rowView.isStriped = row % 2 == 1
-            return rowView
+            tableView.homeListRowView(row: row, outlineWidth: outlineWidth)
         }
-
-        private static let rowIdentifier = NSUserInterfaceItemIdentifier("fileBrowser.row")
 
         func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
             guard tableColumn?.identifier == Column.name.identifier, entries.indices.contains(row) else { return nil }
@@ -776,12 +735,7 @@ struct FileBrowserListView: NSViewRepresentable {
                 )
                 return
             }
-            let targets: [FileBrowserEntry]
-            if table.selectedRowIndexes.contains(clicked) {
-                targets = table.selectedRowIndexes.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
-            } else {
-                targets = [entries[clicked]]
-            }
+            let targets = table.contextRows.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
             FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: .of(entries[clicked]), entries: targets, folder: folder),
                 actions: actions, locale: locale

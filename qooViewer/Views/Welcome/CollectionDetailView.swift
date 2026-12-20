@@ -223,38 +223,17 @@ struct CollectionDetailView: View {
     }
 
     /// 本の実体のURLを解決して渡す。見つからなければ「本が見つかりません」を出す(開く・右クリックの各項目の共通の入口)。
-    ///
-    /// **解決と在るかの確かめはメインの外で**(2026-09-27、表示の切り替えの監査の 11)。以前はここで
-    /// `CollectionStore.resolvedExistingURL(for:purpose: .userOpen)` と `location(for:)` をメインで呼んでいて、眠っている・
-    /// 応答しない NAS の本を開こうとすると、SMB のタイムアウト(約 30 秒)まで何も出ないまま固まった
-    /// (StoredBookLocator の型コメント)。いまは待つ間もアプリは動き、長引けばウインドウに「中止」の付いた札が出る
-    /// (BookOpening.waitToOpen。2026-12-20 ―― 以前はカバーの小さな回転表示だけで、取りやめる手段が無かった)。
     /// `perform` は待った後に呼ばれるので、**モデル(`CollectionItem`)をそこで読まない** ―― 必要な値は呼ぶ前に写し取る
     /// (待つ間に別のウインドウが外していれば、モデルは使えなくなっている。missingBook のコメントと同じ理由)。
     private func withExistingURL(
         of item: CollectionItemRow, purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
         perform: @escaping @MainActor (URL) -> Void
     ) {
-        let (id, bookID, title) = (item.id, item.bookID, item.title)
-        let preferences = preferences
-        let records = collectionStore.records
-        Task { @MainActor [weak appState] in
-            let answer = await BookOpening.waitToOpen(
-                in: appState?.opening, purpose, intent: intent, isEnabled: { preferences.libraryFeatureEnabled }
-            ) {
-                await StoredBookLocator.check(
-                    [await StoredBookLocator.material(forBookID: bookID, records: records)], purpose: .userOpen)
-            }
-            guard let answer else { return }
-            guard let status = answer?.first else {
-                appState?.postViewerNotice(
-                    BookOpenFailure.timedOut.message(name: title, locale: preferences.effectiveLocale)
-                        .quotedForToast(locale: preferences.effectiveLocale))
-                return
-            }
-            if let url = status.usableURL { return perform(url) }
-            missingBook = BookOpenFailure(status).map { MissingBook(id: id, title: title, reason: $0) }
-        }
+        let (id, title) = (item.id, item.title)
+        BookOpening.locate(
+            item, records: collectionStore.records, for: appState, preferences: preferences, purpose: purpose, intent: intent,
+            missing: { missingBook = MissingBook(id: id, title: title, reason: $0) }, perform: perform
+        )
     }
 
     private var header: some View {
@@ -747,29 +726,19 @@ struct CollectionDetailView: View {
     }
 
     private var emptyMessage: some View {
-        VStack(spacing: 12) {
-            Spacer(minLength: 0)
-            Text("No books in this collection")
-                .foregroundStyle(.secondary)
-                .panelOutlinedContent()
-            // 案内は本の入れ方を言う(ここへ落とした本は、コレクションに入らず開く ―― 2026-12-05 から、足すのは「＋」か
-            // 左ペインの行へのドロップ)。
-            // フォルダと同期しているコレクションは、手では足せない(落としても入らない)。入れ方を言う。
-            // シークレットウインドウでは足せない(「＋」は淡色で、左の行は受け口を持たない)ので、できること ―― 落とせば
-            // 開く ―― だけを言う(10 回目のコードレビュー)。
-            Text(
-                collection.isSynced
-                    ? "Books put in the synced folder appear here"
-                    : allowsEditing
-                        ? "Add books with ＋, or drop them on this collection in the left pane"
-                        : "You can also open by dragging and dropping here"
-            )
-            .font(.caption)
-            .foregroundStyle(.tertiary)
-            .panelOutlinedContent()
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 案内は本の入れ方を言う(ここへ落とした本は、コレクションに入らず開く ―― 2026-12-05 から、足すのは「＋」か
+        // 左ペインの行へのドロップ)。
+        // フォルダと同期しているコレクションは、手では足せない(落としても入らない)。入れ方を言う。
+        // シークレットウインドウでは足せない(「＋」は淡色で、左の行は受け口を持たない)ので、できること ―― 落とせば
+        // 開く ―― だけを言う(10 回目のコードレビュー)。
+        HomeEmptyMessage(
+            title: "No books in this collection",
+            hint: collection.isSynced
+                ? "Books put in the synced folder appear here"
+                : allowsEditing
+                    ? "Add books with ＋, or drop them on this collection in the left pane"
+                    : "You can also open by dragging and dropping here"
+        ) {} footer: {}
     }
 
     private func open(_ item: CollectionItemRow) {

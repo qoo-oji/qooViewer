@@ -364,3 +364,24 @@ private nonisolated func makeArchiveReader(kind: ArchiveKind, file: ReadableFile
         return try RarArchiveReader(file: file)
     }
 }
+
+/// 目的のバイト数に達したことを伝えるためだけの内部エラー。読み出し側は「途中で止める」APIを持たないが、チャンクを受け取る
+/// クロージャがthrowできるので、それを打ち切りの合図として使い、`collectPrefix` で握り潰す。
+private nonisolated struct PrefixReached: Error {}
+
+/// `read` が流すチャンクを、`maxByteCount` に達するまで溜めて返す。
+nonisolated func collectPrefix(
+    upTo maxByteCount: Int, reserving capacity: Int = 0, _ read: (_ consume: (Data) throws -> Void) throws -> Void
+) throws -> Data {
+    var result = Data()
+    result.reserveCapacity(capacity)
+    do {
+        try read { chunk in
+            result.append(chunk)
+            if result.count >= maxByteCount { throw PrefixReached() }
+        }
+    } catch is PrefixReached {
+        // 必要なぶんが読めたので打ち切っただけ。正常系。
+    }
+    return result
+}

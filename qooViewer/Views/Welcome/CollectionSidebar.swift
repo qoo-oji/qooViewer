@@ -180,11 +180,10 @@ struct CollectionSidebar: View {
         // 行の無い所(見出し・一覧の余白・「すべてのコレクション」)へ落とした本・フォルダから、新しいコレクションを作る
         // (名前を訊く。ばらの本はまとめて 1 つ、棚のフォルダはフォルダごとに 1 つ ―― WelcomeDropHandling.createCollections)。
         // 行の上は行の受け口が先に受ける(そのコレクションへ足す)。2026-12-05 までは、編集モードの間に中央へ落とした。
-        .modifier(CollectionTileDropTarget(
+        .fileURLDropTarget(
             isEnabled: allowsEditing,
             isTargeted: $isCreationDropTargeted,
-            refusesDrop: { false },
-            receive: { [weak appState, weak state, collectionStore, preferences] urls, isFromHome in
+            receiveURLs: { [weak appState, weak state, collectionStore, preferences] urls, isFromHome in
                 guard let state else { return }
                 WelcomeDropHandling.createCollections(
                     fromDropped: urls, allowsEditing: true, state: state,
@@ -192,7 +191,7 @@ struct CollectionSidebar: View {
                     notify: { appState?.postViewerNotice($0) }, isFromHome: isFromHome, waitHost: appState
                 )
             }
-        ))
+        )
         // 落とし先の印(行の上に居る間は、行の枠だけを出す)。
         .overlay {
             if isCreationDropTargeted, dropTargetCollectionID == nil {
@@ -545,7 +544,7 @@ struct CollectionSidebar: View {
         // ファイルも。編集モードは無い: 落とした場所が左ペインの行なら「足す」、中央なら「開く」)。中央から運んだ本は足すだけで、
         // 元のコレクションからは外さない(ミュージックのプレイリストと同じ)。
         // フォルダと同期しているコレクションの行は、落とされても足さずに理由を知らせる(WelcomeDropHandling.add)。
-        .modifier(CollectionTileDropTarget(
+        .fileURLDropTarget(
             isEnabled: allowsEditing,
             isTargeted: Binding(
                 get: { dropTargetCollectionID == collection.id },
@@ -557,8 +556,7 @@ struct CollectionSidebar: View {
                     }
                 }
             ),
-            refusesDrop: { false },
-            receive: { [weak appState, collectionStore, unobservedStores, preferences] urls, isFromHome in
+            receiveURLs: { [weak appState, collectionStore, unobservedStores, preferences] urls, isFromHome in
                 let coverExtractor = UnobservedStores.required(unobservedStores.coverExtractor)
                 // 中央から運んできた本(どれも登録済み)は、登録のブックマークを引き継いで足す(ファイルには触らない)。
                 // **ホームから始まったドラッグのときだけ**(10 回目のコードレビュー): Finder から落としたファイルは、パスが
@@ -574,7 +572,7 @@ struct CollectionSidebar: View {
                     notify: { appState?.postViewerNotice($0) }, waitHost: appState
                 )
             }
-        ))
+        )
         // **中央の札と同じメニュー**(2026-12-05 のレビュー。ファイルブラウザの「ツリーの行は、右ペインのそのフォルダと同じメニュー」と
         // 同じ決まり ―― CollectionGridView.tile)。相手はこの行の 1 つだけ(左の一覧は選択を持たない)。書き込む項目は消さずに
         // 淡色(シークレットウインドウ)。

@@ -162,7 +162,7 @@ struct AddBooksPanel: View {
                 )
                 .allowsHitTesting(false)
         }
-        .fileURLDropTarget(isTargeted: $isDropTargeted) { urls in
+        .fileURLDropTarget(isTargeted: $isDropTargeted) { urls, _ in
             add(urls)
         }
     }

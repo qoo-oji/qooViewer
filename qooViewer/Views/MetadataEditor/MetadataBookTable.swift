@@ -227,12 +227,7 @@ struct MetadataBookTable: NSViewRepresentable {
         coordinator.table = table
         coordinator.refreshVisibleColumns()
 
-        let scroll = NSScrollView()
-        scroll.documentView = table
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
+        let scroll = NSScrollView(document: table, scrollsHorizontally: true)
         coordinator.apply(self, initial: true)
         #if DEBUG
         DebugScrollProbes.register("metadataTable") { [weak table] in DebugScrollProbes.selectedRowGeometry(table) }
@@ -940,10 +935,7 @@ struct MetadataBookTable: NSViewRepresentable {
         private func clickedIDs(in table: NSTableView) -> Set<String> {
             let clicked = table.clickedRow
             guard clicked >= 0, clicked < rowCount else { return [] }
-            if table.selectedRowIndexes.contains(clicked) {
-                return Set(table.selectedRowIndexes.compactMap { $0 < rowCount ? book($0).id : nil })
-            }
-            return [book(clicked).id]
+            return Set(table.contextRows.compactMap { $0 < rowCount ? book($0).id : nil })
         }
 
         private func fillRowMenu(_ menu: NSMenu, in table: NSTableView) {

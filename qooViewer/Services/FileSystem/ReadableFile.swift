@@ -267,19 +267,7 @@ nonisolated final class LocalFileSource: RandomAccessSource {
 
     /// 呼んだ側のバッファへ直接読む(Data を挟まない。パッケージ・CoreGraphics・ImageIO の読みはどれもここを通る)。
     func read(at offset: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
-        guard let base = buffer.baseAddress, buffer.count > 0, offset < size else { return 0 }
-        let length = Int(min(UInt64(buffer.count), size - offset))
-        var done = 0
-        while done < length {
-            let n = pread(fd, base + done, length - done, off_t(offset) + off_t(done))
-            if n < 0 {
-                if errno == EINTR { continue }
-                throw RandomAccessSourceError.readFailed(errno)
-            }
-            if n == 0 { break }
-            done += n
-        }
-        return done
+        try preadFully(fd: fd, offset: offset, into: buffer, size: size)
     }
 }
 
@@ -302,24 +290,29 @@ nonisolated final class MemoryDataSource: RandomAccessSource {
     }
 }
 
-/// `offset` から `count` バイト(ファイルの終わりで短くなる)を、短い読みを繰り返して読み切る。
+/// `offset` から `buffer` の大きさまで(ファイルの終わりで短くなる)を、短い読みを繰り返して読み切る。読めた数を返す。
+nonisolated func preadFully(fd: Int32, offset: UInt64, into buffer: UnsafeMutableRawBufferPointer, size: UInt64) throws -> Int {
+    guard let base = buffer.baseAddress, buffer.count > 0, offset < size else { return 0 }
+    let length = Int(min(UInt64(buffer.count), size - offset))
+    var done = 0
+    while done < length {
+        let n = pread(fd, base + done, length - done, off_t(offset) + off_t(done))
+        if n < 0 {
+            if errno == EINTR { continue }
+            throw RandomAccessSourceError.readFailed(errno)
+        }
+        if n == 0 { break }
+        done += n
+    }
+    return done
+}
+
+/// `offset` から `count` バイト(ファイルの終わりで短くなる)。
 nonisolated func preadFully(fd: Int32, offset: UInt64, count: Int, size: UInt64) throws -> Data {
     guard count > 0, offset < size else { return Data() }
     let length = Int(min(UInt64(count), size - offset))
     var data = Data(count: length)
-    var done = 0
-    try data.withUnsafeMutableBytes { buffer in
-        guard let base = buffer.baseAddress else { return }
-        while done < length {
-            let n = pread(fd, base + done, length - done, off_t(offset) + off_t(done))
-            if n < 0 {
-                if errno == EINTR { continue }
-                throw RandomAccessSourceError.readFailed(errno)
-            }
-            if n == 0 { break }
-            done += n
-        }
-    }
+    let done = try data.withUnsafeMutableBytes { try preadFully(fd: fd, offset: offset, into: $0, size: size) }
     if done < length { data.removeSubrange(done..<length) }
     return data
 }

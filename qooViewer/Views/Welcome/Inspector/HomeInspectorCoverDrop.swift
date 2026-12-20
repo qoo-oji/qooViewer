@@ -170,7 +170,7 @@ struct CoverImageDropModifier: ViewModifier {
                 .onDisappear { coverDrop.unregister(id) }
                 .onChange(of: coverDrop.isTargeted(by: id)) { _, targeted in isTargeted = targeted }
         } else {
-            content.fileURLDropTarget(isTargeted: $isTargeted) { urls in
+            content.fileURLDropTarget(isTargeted: $isTargeted) { urls, _ in
                 guard let imageURL = urls.first(where: { isImageFile($0.lastPathComponent) }) else { return }
                 onDropImage(imageURL)
             }

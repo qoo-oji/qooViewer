@@ -469,6 +469,56 @@ final class FileBrowserTableHeaderView: NSTableHeaderView {
     }
 }
 
+extension NSTableView {
+    /// ホームの面の上の、列のあるリスト(ファイルブラウザ・スマートライブラリ)の見た目。
+    func styleAsHomeList() {
+        style = .plain
+        backgroundColor = .clear
+        usesAlternatingRowBackgroundColors = false
+        allowsMultipleSelection = true
+        allowsEmptySelection = true
+        allowsColumnReordering = true
+        allowsColumnResizing = true
+        columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        rowHeight = 22
+        intercellSpacing = NSSize(width: 6, height: 0)
+        gridStyleMask = []
+        focusRingType = .none
+        // 不透明な地を持つ見出しに差し替える(FileBrowserTableHeaderViewのコメント)。高さは既定のものを引き継ぐ。
+        let headerHeight = headerView?.frame.height ?? 28
+        headerView = FileBrowserTableHeaderView(frame: NSRect(x: 0, y: 0, width: 0, height: headerHeight))
+    }
+
+    /// ホームのリストの行の地(使い回す)。
+    func homeListRowView(row: Int, outlineWidth: CGFloat) -> FileBrowserRowView {
+        let identifier = NSUserInterfaceItemIdentifier("home.row")
+        let rowView = makeView(withIdentifier: identifier, owner: nil) as? FileBrowserRowView ?? FileBrowserRowView()
+        rowView.identifier = identifier
+        rowView.outlineWidth = outlineWidth
+        rowView.isStriped = row >= 0 && row % 2 == 1
+        return rowView
+    }
+
+    /// 右クリックされた行に効く行: 選択の中ならまとめて、外ならその 1 行だけ(Finder と同じ)。
+    var contextRows: IndexSet {
+        selectedRowIndexes.contains(clickedRow) ? selectedRowIndexes : IndexSet(integer: clickedRow)
+    }
+
+    /// 捨てる前に、相手(Coordinator)への参照をまとめて切る。
+    func disconnect() {
+        dataSource = nil
+        delegate = nil
+        target = nil
+        action = nil
+        doubleAction = nil
+        unregisterDraggedTypes()
+        menu?.delegate = nil
+        menu = nil
+        headerView?.menu?.delegate = nil
+        headerView?.menu = nil
+    }
+}
+
 /// 開閉の三角に輪郭を付ける`NSOutlineView`。
 ///
 /// 三角はAppKitが作るボタン(`disclosureButtonIdentifier`)で、灰色の線画。面を文字色で塗ると

@@ -60,21 +60,82 @@ struct PagePreviewImage {
     }
 }
 
-/// サムネイルをホバーしたときの吹き出しの中身。拡大した絵と、ファイル名(書庫の中のフォルダ・入れ子の書庫の中の画像は、本の
-/// 直下からの相対パスを一段弱い見た目で上に添える ―― 章ごとに 001.jpg から振り直されている本で、どの章のページか分かるように)。
-/// 吹き出しは表示のたびに中身を作り直すので、表示されるたびに `load` が走る(読むかどうかは呼び出し側の PagePreviewImage が決める)。
-struct PageHoverPreviewContent: View {
-    let image: CGImage?
-    let sideLength: CGFloat
-    let folderPath: String?
-    let fileName: String
-    let fullPath: String
-    let load: @MainActor () async -> Void
+extension Binding where Value == PagePreviewImage {
+    /// 拡大プレビュー用の画像を、まだ無いか**解像度が今の設定と違う**ときだけ読む。読んで控えたときだけその絵を返す。
+    ///
+    /// 読んだ時点の解像度を覚えておかないと、小さく読んだ画像を大きな枠へ引き伸ばしてぼやけたまま出し続ける
+    /// (監査で指摘。PageLoader側のキャッシュは解像度込みのキーなので、古いのはセルの@Stateだけだった)。
+    @MainActor @discardableResult
+    func load(at pixelSize: CGFloat, _ read: () async -> CGImage?) async -> CGImage? {
+        guard wrappedValue.needsLoad(at: pixelSize) else { return nil }
+        guard let loaded = await read(), !Task.isCancelled else { return nil }
+        wrappedValue.store(loaded, pixelSize: pixelSize)
+        return loaded
+    }
+}
 
-    var body: some View {
-        VStack(spacing: 8) {
+extension PageLocation {
+    /// ファイル名の上に添える、本の直下からの相対パスの 1 行。書庫の中のフォルダ・入れ子の書庫の中にある画像は、ファイル名だけでは
+    /// どの章のページか分からない(章ごとに001.jpgから振り直されている本では同じ名前が並ぶ)ので、一段弱い見た目で添える
+    /// (ユーザー要望)。本の直下の画像では何も出ない。
+    @ViewBuilder var folderPathLine: some View {
+        if let folderPath {
+            Text(folderPath)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+}
+
+extension View {
+    /// 小さいサムネイルの上に一定時間カーソルを乗せたら、拡大した絵とファイル名の吹き出しを出す(DelayedHover)。ページ一覧・
+    /// サイドパネルのページ・「ブックマーク・レイアウトの編集」のページ行・書き出しのカバーを選ぶ行で共通(ユーザー要望)。
+    ///
+    /// - Parameters:
+    ///   - preview: 読んだ絵の控え(セルが `@State` に持つ)。
+    ///   - isEnabled: ON/OFF の設定(`showThumbnailHoverPreview`)はページ一覧専用で、ほかの画面には効かせない(サイズ調整の無い
+    ///     サムネイルでは、拡大が無いと何のページか分からなくなるため。ユーザー指示)。遅延と大きさは共通の設定。
+    ///   - onRetained: 絵を控えに持ったときに呼ぶ(一覧の帳簿。LazyCellImageBudget)。
+    ///   - read: 絵を読む。引数は吹き出しの枠に合わせた解像度。
+    func pageHoverPreview(
+        _ preview: Binding<PagePreviewImage>, location: @autoclosure @escaping () -> PageLocation,
+        isEnabled: Bool = true, arrowEdge: Edge = .trailing,
+        onRetained: @escaping (CGImage) -> Void = { _ in },
+        read: @escaping @MainActor (_ pixelSize: CGFloat) async -> CGImage?
+    ) -> some View {
+        modifier(PageHoverPreview(preview: preview, location: location, isEnabled: isEnabled, arrowEdge: arrowEdge,
+                                  onRetained: onRetained, read: read))
+    }
+}
+
+private struct PageHoverPreview: ViewModifier {
+    @Binding var preview: PagePreviewImage
+    let location: () -> PageLocation
+    let isEnabled: Bool
+    let arrowEdge: Edge
+    let onRetained: (CGImage) -> Void
+    let read: @MainActor (CGFloat) async -> CGImage?
+    @State private var hover = DelayedHover()
+    @EnvironmentObject private var preferences: AppPreferences
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering in
+                hover.update(hovering: hovering && isEnabled,
+                             delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
+            }
+            .popover(isPresented: $hover.isPresented, arrowEdge: arrowEdge) { balloon }
+    }
+
+    /// 吹き出しは表示のたびに中身を作り直すので、表示されるたびに読みが走る(読むかどうかは控えが決める)。
+    private var balloon: some View {
+        let location = location()
+        let sideLength = preferences.thumbnailHoverPreviewSideLength
+        return VStack(spacing: 8) {
             Group {
-                if let image {
+                if let image = preview.image {
                     Image(decorative: image, scale: 1)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
@@ -85,14 +146,8 @@ struct PageHoverPreviewContent: View {
             .frame(width: sideLength, height: sideLength)
 
             VStack(spacing: 2) {
-                if let folderPath {
-                    Text(folderPath)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Text(fileName)
+                location.folderPathLine
+                Text(location.fileName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -100,9 +155,12 @@ struct PageHoverPreviewContent: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: sideLength)
             // 2 行に収まらない名前の全体(2026-10-12)。
-            .help(fullPath)
+            .help(location.fullPath)
         }
         .padding(12)
-        .task { await load() }
+        .task {
+            let pixelSize = preferences.thumbnailHoverPreviewPixelSize
+            if let loaded = await $preview.load(at: pixelSize, { await read(pixelSize) }) { onRetained(loaded) }
+        }
     }
 }

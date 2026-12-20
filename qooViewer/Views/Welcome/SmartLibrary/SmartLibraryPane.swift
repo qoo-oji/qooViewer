@@ -238,11 +238,11 @@ struct SmartLibrarySidebar: View {
                     .allowsHitTesting(false)
             }
         }
-        .modifier(SmartFolderDropTarget(
+        .fileURLDropTarget(
             isEnabled: allowsEditing, isTargeted: $isFolderDropTargeted,
             refusesDrop: { [weak appState] in appState.map { HomeBookDragTracker.isDragging(from: $0) } ?? false },
-            receive: { urls in addDroppedFolders(urls) }
-        ))
+            receiveURLs: { urls, _ in addDroppedFolders(urls) }
+        )
     }
 
     /// 対象フォルダを Finder で開く。在るかの確かめは FileSystem の上で(ネットワークのボリュームで main を止めない)。
@@ -1228,25 +1228,16 @@ struct SmartLibraryContent: View {
     }
 
     private var emptyMessage: some View {
-        VStack(spacing: 10) {
-            Spacer(minLength: 0)
-            Text(catalog.books.isEmpty ? "No books to show" : "No books match")
-                .foregroundStyle(.secondary)
-                .panelOutlinedContent()
-            Text(catalog.books.isEmpty
-                 ? "Books in the target folders you add on the left appear here."
-                 : "Change the conditions or the filters on the left.")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .panelOutlinedContent()
+        HomeEmptyMessage(
+            title: catalog.books.isEmpty ? "No books to show" : "No books match",
+            hint: catalog.books.isEmpty
+                ? "Books in the target folders you add on the left appear here."
+                : "Change the conditions or the filters on the left."
+        ) {} footer: {
             if state.isNarrowing {
                 Button("Clear All Filters") { state.clearNarrowing() }
             }
-            Spacer(minLength: 0)
         }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// その本の表紙を切るときに残す位置(2026-09-23、利用者の要望)。ライブラリと同じく**本ごとの指定
@@ -1321,17 +1312,21 @@ struct SmartLibraryContent: View {
             ScrollView {
                 LazyVGrid(columns: columns.gridItems(alignment: .top), spacing: Self.spacing) {
                     ForEach(state.gridItems) { item in
-                        let isSelected = state.selection.contains(item.id)
+                        let style = { (first: SmartBook?) in
+                            SmartCoverStyle(
+                                shape: preferences.smartLibraryCoverShape, fit: preferences.smartLibraryCoverFit,
+                                cropAnchor: first.map(cropAnchor(for:)) ?? .center,
+                                isSelected: state.selection.contains(item.id), isFocused: isGridFocused,
+                                isContextTarget: isContextTarget(item),
+                                savesToDisk: !appState.isPrivateWindow, onImageRetained: noteRetained
+                            )
+                        }
                         switch item {
                         case .book(let book):
                             SmartBookCell(
-                                book: book, width: state.coverSize, coverShape: preferences.smartLibraryCoverShape,
-                                coverFit: preferences.smartLibraryCoverFit, cropAnchor: cropAnchor(for: book),
+                                book: book, width: state.coverSize, style: style(book),
                                 // 著者でまとめている一覧では、束と同じく著者名だけを出す(2026-09-22、利用者の指示)。
-                                showsAuthorOnly: state.grouping == .author && state.openedGroup == nil,
-                                isSelected: isSelected, isFocused: isGridFocused,
-                                isContextTarget: isContextTarget(item),
-                                savesToDisk: !appState.isPrivateWindow, onImageRetained: noteRetained
+                                showsAuthorOnly: state.grouping == .author && state.openedGroup == nil
                             )
                                 .onTapGesture { clicked(item) }
                                 .contextMenuHover(id: item.id, in: contextHighlight)
@@ -1341,12 +1336,7 @@ struct SmartLibraryContent: View {
                                 .contextMenu { MenuNodeItems(nodes: contextMenu(clicked: item, targets: state.contextTargets(for: item))) }
                         case .group(let grouping, let name, let books):
                             SmartGroupCell(grouping: grouping, name: name, books: books, width: state.coverSize,
-                                           coverShape: preferences.smartLibraryCoverShape,
-                                           coverFit: preferences.smartLibraryCoverFit,
-                                           cropAnchor: books.first.map(cropAnchor(for:)) ?? .center,
-                                           isSelected: isSelected, isFocused: isGridFocused,
-                                           isContextTarget: isContextTarget(item),
-                                           savesToDisk: !appState.isPrivateWindow, onImageRetained: noteRetained)
+                                           style: style(books.first))
                                 .onTapGesture { clicked(item) }
                                 .contextMenuHover(id: item.id, in: contextHighlight)
                                 .marqueeCell(item.id, in: marquee)
@@ -1892,9 +1882,7 @@ struct SmartLibraryContent: View {
             if !found.isEmpty { return body(found) }
             guard let status = answer?.first else {
                 // 期限切れ。以前はビープだけで、45 秒待たせた理由が分からなかった(R2-5)。
-                appState?.postViewerNotice(
-                    BookOpenFailure.timedOut.message(name: first.fileName, locale: preferences.effectiveLocale)
-                        .quotedForToast(locale: preferences.effectiveLocale))
+                appState?.postViewerNotice(BookOpenFailure.timedOut.toast(name: first.fileName, locale: preferences.effectiveLocale))
                 return
             }
             missingBook = BookOpenFailure(status).map { MissingBook(path: first.id, reason: $0) }
@@ -1914,28 +1902,34 @@ struct SmartLibraryContent: View {
     }
 }
 
+/// 表紙 1 枚の見せ方(本のセル・束のセルから `SmartBookThumbnail` へそのまま渡る)。
+private struct SmartCoverStyle {
+    /// 表紙の形(環境設定「スマートライブラリ」。枠の高さと、切るかどうか)。
+    let shape: SmartLibraryCoverShape
+    /// 形の合わせ方(環境設定「スマートライブラリ」)。余白を付けるなら切らない。
+    let fit: CoverFit
+    /// 切るときに残す位置(本ごとの指定 ?? 環境設定。`SmartLibraryContent.cropAnchor(for:)`)。
+    let cropAnchor: CoverCropAnchor
+    /// 選択の枠(表紙の絵の実際の大きさに掛ける ―― 枠に掛けると細長い表紙の左右が空く。紙と同じ理由)と、グリッドがキーの
+    /// 行き先か(その色)。
+    let isSelected: Bool
+    let isFocused: Bool
+    /// 右クリックの相手か(枠を描く。HomeContextMenuTargetBorder。2026-09-27)。
+    let isContextTarget: Bool
+    /// 作った表紙をディスクキャッシュへ書くか(シークレットウインドウは false。FileBrowserThumbnailProvider の型コメント)。
+    let savesToDisk: Bool
+    /// 表紙の絵をセルが持ったときに呼ぶ(グリッドの帳簿。SmartLibraryContent.cellImageBudget)。
+    let onImageRetained: (CGImage) -> Void
+}
+
 /// 表紙 1 枚と、その下の題・著者。
 private struct SmartBookCell: View {
     let book: SmartBook
     let width: CGFloat
-    /// 表紙の形(環境設定「スマートライブラリ」。枠の高さと、切るかどうか)。
-    var coverShape: SmartLibraryCoverShape = .matchImage
-    /// 形の合わせ方(環境設定「スマートライブラリ」)。余白を付けるなら切らない。
-    var coverFit: CoverFit = .crop
-    /// 切るときに残す位置(本ごとの指定 ?? 環境設定。`SmartLibraryContent.cropAnchor(for:)`)。
-    var cropAnchor: CoverCropAnchor = .center
+    let style: SmartCoverStyle
     /// 著者名だけを出す(著者でまとめた一覧の、1 冊だけの著者の本。束の下と揃える)。著者の無い本は題を出す
     /// (出せる名前が無いので)。
     var showsAuthorOnly = false
-    /// 選んでいるか・グリッドがキーの行き先か(選択の枠の色。`SmartBookThumbnail`)。
-    var isSelected = false
-    var isFocused = true
-    /// 右クリックの相手か(`SmartBookThumbnail`)。
-    var isContextTarget = false
-    /// 作った表紙をディスクキャッシュへ書くか(シークレットウインドウは false。FileBrowserThumbnailProvider の型コメント)。
-    var savesToDisk = true
-    /// 表紙の絵をセルが持ったときに呼ぶ(グリッドの帳簿。SmartLibraryContent.cellImageBudget)。
-    var onImageRetained: (CGImage) -> Void = { _ in }
     @EnvironmentObject private var appearance: AppearanceSettings
 
     var body: some View {
@@ -1943,12 +1937,7 @@ private struct SmartBookCell: View {
         // (設定にする前の .caption / .caption2 は macOS ではどちらも 10pt)。
         let fontSize = appearance.smartLibraryCaptionFontSize
         VStack(spacing: 4) {
-            SmartBookThumbnail(book: book, width: width, height: width * coverShape.heightRatio,
-                               frameAspect: coverShape.cropAspect, fit: coverFit, cropAnchor: cropAnchor,
-                               marginColor: appearance.effectiveSmartLibraryCoverMargin,
-                               alignment: coverShape.uncroppedAlignment, isSelected: isSelected, isFocused: isFocused,
-                               isContextTarget: isContextTarget,
-                               savesToDisk: savesToDisk, onImageRetained: onImageRetained)
+            SmartBookThumbnail(book: book, width: width, height: width * style.shape.heightRatio, style: style)
             SmartCaptionLines(fontSize: fontSize, width: width) {
                 if showsAuthorOnly, let author = book.metadata.authors.first, !author.isEmpty {
                     Text(verbatim: author)
@@ -2024,15 +2013,8 @@ private struct SmartGroupCell: View {
     let name: String
     let books: [SmartBook]
     let width: CGFloat
-    var coverShape: SmartLibraryCoverShape = .matchImage
-    var coverFit: CoverFit = .crop
-    /// 前に出す 1 冊目の表紙を切るときに残す位置。
-    var cropAnchor: CoverCropAnchor = .center
-    var isSelected = false
-    var isFocused = true
-    var isContextTarget = false
-    var savesToDisk = true
-    var onImageRetained: (CGImage) -> Void = { _ in }
+    /// 切るときに残す位置は、前に出す 1 冊目の表紙のもの。
+    let style: SmartCoverStyle
     @EnvironmentObject private var appearance: AppearanceSettings
 
     /// 名前の下の 2 行目。シリーズの束は著者。**著者の束は何も出さない**(2026-09-22、利用者の指示: 著者でまとめたら、
@@ -2063,18 +2045,13 @@ private struct SmartGroupCell: View {
     private var offset: CGFloat { max(3, width * 0.035) }
 
     var body: some View {
-        let height = width * coverShape.heightRatio
+        let height = width * style.shape.heightRatio
         VStack(spacing: 4) {
             if let first = books.first {
                 // 紙をずらすぶん(右と上に 2 枚ぶん)を空けて、表紙はその内側に描く。
                 SmartBookThumbnail(
-                    book: first, width: width - offset * 2, height: height - offset * 2,
-                    frameAspect: coverShape.cropAspect, fit: coverFit, cropAnchor: cropAnchor,
-                    marginColor: appearance.effectiveSmartLibraryCoverMargin,
-                    alignment: coverShape.uncroppedAlignment,
-                    stack: .init(layers: 2, offset: offset, count: books.count),
-                    isSelected: isSelected, isFocused: isFocused, isContextTarget: isContextTarget,
-                    savesToDisk: savesToDisk, onImageRetained: onImageRetained
+                    book: first, width: width - offset * 2, height: height - offset * 2, style: style,
+                    stack: .init(layers: 2, offset: offset, count: books.count)
                 )
                 .frame(width: width, height: height, alignment: .bottomLeading)
             }
@@ -2109,27 +2086,15 @@ private struct SmartBookThumbnail: View {
     let book: SmartBook
     let width: CGFloat
     let height: CGFloat
-    /// 枠の比(幅 ÷ 高さ。`SmartLibraryCoverShape.cropAspect`)。nil(「実際の画像に合わせる」)なら切らずに箱へ収める。
+    let style: SmartCoverStyle
+    var stack: Stack?
+
+    /// 枠の比(幅 ÷ 高さ)。nil(「実際の画像に合わせる」)なら切らずに箱へ収める。
     /// 枠があるときは、その比の枠を `width`×`height` に収めた大きさで描く(束は紙のずらし幅を引いた箱なので、箱の比と
     /// 少し違う)。切るか余白を付けるかは `fit` を**この表紙の比で**解決して決める(`CoverFit.resolved`。「向きで切り替える」は
     /// 表紙ごとに違うので、絵が届いてから決める)。切るなら絵をその比に切って(`cropAnchor` の所を残す)枠いっぱいに、
-    /// 余白なら枠を `marginColor` で塗って絵を中央に収め、枠ごと 1 枚の表紙として描く(紙・バッジ・選択の枠も枠に合わせる)。
-    var frameAspect: CGFloat?
-    var fit: CoverFit = .crop
-    /// 切るときに残す位置(切らないときは使わない)。
-    var cropAnchor: CoverCropAnchor = .center
-    /// 余白を付けるときの余白の色。
-    var marginColor: Color = AppearanceSettings.defaultCoverMargin
-    /// 絵を枠のどこへ置くか(切らないときだけ違いが出る。`SmartLibraryCoverShape.uncroppedAlignment`)。
-    var alignment: Alignment = .bottom
-    var stack: Stack?
-    /// 選択の枠(表紙の絵の実際の大きさに掛ける ―― 枠に掛けると細長い表紙の左右が空く。紙と同じ理由)。
-    var isSelected = false
-    var isFocused = true
-    /// 右クリックの相手か(枠を描く。HomeContextMenuTargetBorder。2026-09-27)。
-    var isContextTarget = false
-    var savesToDisk = true
-    var onImageRetained: (CGImage) -> Void = { _ in }
+    /// 余白なら枠を余白の色で塗って絵を中央に収め、枠ごと 1 枚の表紙として描く(紙・バッジ・選択の枠も枠に合わせる)。
+    private var frameAspect: CGFloat? { style.shape.cropAspect }
     @EnvironmentObject private var appearance: AppearanceSettings
 
     @EnvironmentObject private var thumbnails: FileBrowserThumbnailProvider
@@ -2184,21 +2149,21 @@ private struct SmartBookThumbnail: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: CollectionCoverThumbnail.cornerRadius(forWidth: width), style: .continuous)
-        ZStack(alignment: alignment) {
+        ZStack(alignment: style.shape.uncroppedAlignment) {
             if let image = displayedImage {
                 // この表紙に実際に使う合わせ方(枠が無ければ nil = 切らずに収める)。
                 let mode = frameAspect.map {
-                    fit.resolved(imageAspect: image.height > 0 ? CGFloat(image.width) / CGFloat(image.height) : 0, frameAspect: $0)
+                    style.fit.resolved(imageAspect: image.height > 0 ? CGFloat(image.width) / CGFloat(image.height) : 0, frameAspect: $0)
                 }
                 let cropAspect = mode == .crop ? frameAspect : nil
-                let padding = mode == .pad ? frameAspect.map { (aspect: $0, color: marginColor) } : nil
+                let padding = mode == .pad ? frameAspect.map { (aspect: $0, color: appearance.effectiveSmartLibraryCoverMargin) } : nil
                 // 絵を描く大きさ(紙とバッジをこの大きさに合わせる)。切らないなら絵を枠に収めた大きさ、切るならその比の枠。
                 let box = CGSize(width: width, height: height)
                 let size = (cropAspect ?? padding?.aspect).map { CoverImageResolver.fittedSize(aspect: $0, in: box) }
                     ?? Self.fittedSize(of: image, in: box)
                 // 切るのは表示のたび(ライブラリのカバーと同じ。CoverImageResolver.cropped のコメント)。CGImage の切り出しは
                 // 画素を写さないので軽い。切った後の端数は下の .fill と枠で吸収する。
-                let drawn = cropAspect.map { cropCache.cropped(image, to: $0, anchor: cropAnchor) } ?? image
+                let drawn = cropAspect.map { cropCache.cropped(image, to: $0, anchor: style.cropAnchor) } ?? image
                 ZStack {
                     // 余白を付けるときは枠を余白の色で塗る(ライブラリの CollectionCoverThumbnail と同じ見た目)。
                     if let padding { padding.color }
@@ -2211,15 +2176,15 @@ private struct SmartBookThumbnail: View {
                     .clipShape(shape)
                     .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
                     .overlay { selectionBorder(shape: shape) }
-                    .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-                    .overlay { HomeContextMenuTargetBorder(shape: shape, isTarget: isContextTarget) }
+                    .panelOutlinedAccent(in: shape, isEnabled: style.isSelected)
+                    .overlay { HomeContextMenuTargetBorder(shape: shape, isTarget: style.isContextTarget) }
                     .background(alignment: .bottomLeading) { stackedSheets(shape: shape) }
                     .overlay(alignment: .bottomTrailing) { countBadge }
             } else {
                 shape.fill(Color.secondary.opacity(0.15))
                     .panelOutlinedFrame(in: shape)
                     .overlay { selectionBorder(shape: shape) }
-                    .overlay { HomeContextMenuTargetBorder(shape: shape, isTarget: isContextTarget) }
+                    .overlay { HomeContextMenuTargetBorder(shape: shape, isTarget: style.isContextTarget) }
                     .background(alignment: .bottomLeading) { stackedSheets(shape: shape) }
                     .overlay(alignment: .bottomTrailing) { countBadge }
                     .overlay {
@@ -2233,7 +2198,7 @@ private struct SmartBookThumbnail: View {
                     }
             }
         }
-        .frame(width: width, height: height, alignment: alignment)
+        .frame(width: width, height: height, alignment: style.shape.uncroppedAlignment)
         // 引き直しの契機は「出どころ」(`contentKey`)と「段」(`pixelSize`)だけ(2026-09-25 の監査)。以前は表示の幅(pt)と
         // 提供役の `revision` を入れていたので、スライダー・ピンチで幅が 1pt 変わるたび、表紙が 1 冊できるたびに、見えている
         // 全セルが頼み直して使い捨ての CGImage を作り、帳簿(LazyCellImageBudget)に積んでグリッドの作り直しを呼び込んでいた。
@@ -2267,7 +2232,7 @@ private struct SmartBookThumbnail: View {
     /// 引く段。切るときは、枠からはみ出して捨てるぶんも見込んで 1.5 倍で引く(2:3 の絵を 1:1 や 3:2 の枠いっぱいに合わせると、
     /// 長いほうの辺は枠の長いほうの辺の 1.5 倍になる。3:2 の絵を 2:3 の枠に合わせても同じ)。
     private var pixelSize: CGFloat {
-        let displaySize = max(width, height) * (frameAspect == nil || fit == .pad ? 1 : 1.5)
+        let displaySize = max(width, height) * (frameAspect == nil || style.fit == .pad ? 1 : 1.5)
         return FileBrowserThumbnailProvider.pixelTier(forDisplaySize: displaySize, scale: displayScale)
     }
 
@@ -2289,8 +2254,8 @@ private struct SmartBookThumbnail: View {
     /// 選択の枠(コレクションの中のカバーと同じ形。すりガラス面の色に溶けないよう、呼ぶ側で反対色の縁も掛ける)。
     @ViewBuilder
     private func selectionBorder(shape: RoundedRectangle) -> some View {
-        if isSelected {
-            SelectionEmphasisBorder(shape: shape, isFocused: isFocused)
+        if style.isSelected {
+            SelectionEmphasisBorder(shape: shape, isFocused: style.isFocused)
         }
     }
 
@@ -2346,7 +2311,7 @@ private struct SmartBookThumbnail: View {
             image = early
             loadedTier = pixelSize
             loadedContentKey = contentKey
-            onImageRetained(early)
+            style.onImageRetained(early)
             return
         }
         // スピナーは、絵が少し待っても届かないときだけ出す(2026-09-27、表示の切り替えの監査)。ディスクキャッシュから引ける
@@ -2362,7 +2327,7 @@ private struct SmartBookThumbnail: View {
         }
         defer { spinnerTimer?.isCancelled = true }
         // 探したときに記録した鍵で引く(ネットワークの本でもファイルを読みに行かずに、保存してある表紙が出る)。
-        let buffer = await thumbnails.thumbnail(for: entry, kind: kind, pixelSize: pixelSize, savesToDisk: savesToDisk,
+        let buffer = await thumbnails.thumbnail(for: entry, kind: kind, pixelSize: pixelSize, savesToDisk: style.savesToDisk,
                                                 knownKey: book.thumbnailKey)
         guard !Task.isCancelled else { return }
         guard let made = buffer?.makeImage() else {
@@ -2373,27 +2338,11 @@ private struct SmartBookThumbnail: View {
         image = made
         loadedTier = pixelSize
         loadedContentKey = contentKey
-        onImageRetained(made)
+        style.onImageRetained(made)
     }
 }
 
 /// 表紙のスピナーを出すまでの時限の取り消し印(`asyncAfter` は取り消せないので、届いたときに見る)。
 private final class SpinnerTimer {
     var isCancelled = false
-}
-
-/// 対象フォルダの欄の受け口(使えないときは付けない ―― 付けたまま断ると、ウインドウ全体の受け口へ回らない)。
-private struct SmartFolderDropTarget: ViewModifier {
-    let isEnabled: Bool
-    @Binding var isTargeted: Bool
-    let refusesDrop: () -> Bool
-    let receive: ([URL]) -> Void
-
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.fileURLDropTarget(isTargeted: $isTargeted, refusesDrop: refusesDrop, receiveURLs: receive)
-        } else {
-            content
-        }
-    }
 }

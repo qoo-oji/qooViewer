@@ -24,32 +24,23 @@ final class BookLayoutEditorViewModel: ObservableObject {
         /// BookLoaderが返す自然順のbook.pages内でのインデックス。PageLoader.thumbnail(at:)は
         /// この自然順インデックスを基準にするため、並べ替え後の表示位置とは別に保持する。
         let rawIndex: Int
-        let displayName: String
-        /// この画像が入っているフォルダ/書庫の、本の直下からの相対パス(PageLocation.folderPath)。
-        /// 本の直下にある画像ではnil。
-        let folderPath: String?
+        /// 名前と、本の中での居場所。
+        let location: PageLocation
         /// 除外ページを取り除いた「読書順」でのインデックス(ViewerViewModel.currentIndexと
         /// 同じ空間)。ジャンプ先・＋で作るブックマークの番号に使う。除外ページはnil。
         /// ブックマークとの突き合わせは番号ではなく鍵(pageKey)で行う(bookmarksByRowKey。監査 BE-1)。
-        let effectiveReadingIndex: Int?
+        var effectiveReadingIndex: Int?
         var id: String { pageKey }
-
-        /// ツールチップ等、1つの文字列で「本の中のどこの画像か」を示したいときに使う
-        /// (組み立ては PageLocation.fullPath)。
-        var fullPath: String { PageLocation.fullPath(folderPath: folderPath, fileName: displayName) }
     }
 
     /// rebuildRowsが必要とするページ情報だけを抜き出したもの。
     ///
-    /// 行の組み立てにはPageRef.sortKeyとdisplayName、それにその画像の居場所(folderPath)しか
-    /// 要らない。MangaBookから作る経路と、ディスクキャッシュ(BookPageListCache)から作る経路の
+    /// 行の組み立てにはPageRef.sortKeyと、その画像の名前と居場所しか要らない。MangaBookから作る経路と、ディスクキャッシュ(BookPageListCache)から作る経路の
     /// 両方でこの型を使うことで、本体の読み込みを待たずに同じ行を組み立てられるようにしている。
     struct PageDescriptor: Equatable, Sendable {
         let sortKey: String
-        let displayName: String
-        /// PageLocation.folderPath。キャッシュがこの項目を持たない古い版だった場合はnilになり、
-        /// 本体の読み込み完了後に行が組み立て直されて埋まる。
-        let folderPath: String?
+        /// キャッシュが folderPath を持たない古い版だった場合はそこが nil になり、本体の読み込み完了後に行が組み立て直されて埋まる。
+        let location: PageLocation
     }
 
     enum LoadState: Equatable {
@@ -255,7 +246,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
         let cached = await diskCaches.pageLists.pageList(forBookID: bookID)
         let cachedDescriptors = cached?.pages.map {
-            PageDescriptor(sortKey: $0.sortKey, displayName: $0.displayName, folderPath: $0.folderPath)
+            PageDescriptor(sortKey: $0.sortKey, location: PageLocation(fileName: $0.displayName, folderPath: $0.folderPath))
         }
         if let cachedDescriptors, !cachedDescriptors.isEmpty {
             rebuildRows(from: cachedDescriptors)
@@ -308,13 +299,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         pageLoaderGeneration &+= 1
         isBookReady = true
 
-        let descriptors = loaded.pages.map {
-            PageDescriptor(
-                sortKey: $0.sortKey,
-                displayName: $0.displayName,
-                folderPath: $0.location(inBookAt: loaded.sourceURL).folderPath
-            )
-        }
+        let descriptors = Self.descriptors(of: loaded)
         // キャッシュから描いた内容と同じなら組み立て直さない(無駄な再描画とちらつきを避ける)。
         // キャッシュへの書き戻しはBookLoader.load(from:)側で一括して行うため、ここでは不要
         // (BookLoader.loadのコメント参照)。
@@ -346,19 +331,12 @@ final class BookLayoutEditorViewModel: ObservableObject {
         )
         pageLoaderGeneration &+= 1
         isBookReady = true
-        rebuildRows(from: loaded)
+        rebuildRows(from: Self.descriptors(of: loaded))
         loadState = .loaded
     }
 
-    /// pageOrderOverride(2.3節)を反映した表示順でrowsを組み立て直す。
-    private func rebuildRows(from book: MangaBook) {
-        rebuildRows(from: book.pages.map {
-            PageDescriptor(
-                sortKey: $0.sortKey,
-                displayName: $0.displayName,
-                folderPath: $0.location(inBookAt: book.sourceURL).folderPath
-            )
-        })
+    private static func descriptors(of book: MangaBook) -> [PageDescriptor] {
+        book.pages.map { PageDescriptor(sortKey: $0.sortKey, location: $0.location(inBookAt: book.sourceURL)) }
     }
 
     /// この本のページ順の由来。本体を読み込めた後はMangaBookの値そのもの。キャッシュから
@@ -379,6 +357,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         ).map(\.sortKey)
     }
 
+    /// pageOrderOverride(2.3節)を反映した表示順でrowsを組み立て直す。
     private func rebuildRows(from pages: [PageDescriptor]) {
         pageDescriptors = pages
         let overrideOrder = layoutStore.bookLayoutSettings(forBookID: bookID)?.pageOrderOverride
@@ -401,13 +380,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
             pages.enumerated().map { ($1.sortKey, $0) }, uniquingKeysWith: { first, _ in first }
         )
         let baseRows = orderedPages.map { page in
-            Row(
-                pageKey: page.sortKey,
-                rawIndex: rawIndexByKey[page.sortKey] ?? 0,
-                displayName: page.displayName,
-                folderPath: page.folderPath,
-                effectiveReadingIndex: nil
-            )
+            Row(pageKey: page.sortKey, rawIndex: rawIndexByKey[page.sortKey] ?? 0, location: page.location)
         }
         let overridesByKey = currentOverridesByKey()
         pageLayoutStates = overridesByKey
@@ -436,24 +409,13 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private func recomputeEffectiveIndices(for rows: [Row], overridesByKey: [String: PageLayoutState]) -> [Row] {
         var counter = 0
         return rows.map { row in
-            guard overridesByKey[row.pageKey] != .excluded else {
-                return Row(
-                pageKey: row.pageKey,
-                rawIndex: row.rawIndex,
-                displayName: row.displayName,
-                folderPath: row.folderPath,
-                effectiveReadingIndex: nil
-            )
+            var row = row
+            row.effectiveReadingIndex = nil
+            if overridesByKey[row.pageKey] != .excluded {
+                row.effectiveReadingIndex = counter
+                counter += 1
             }
-            let index = counter
-            counter += 1
-            return Row(
-                pageKey: row.pageKey,
-                rawIndex: row.rawIndex,
-                displayName: row.displayName,
-                folderPath: row.folderPath,
-                effectiveReadingIndex: index
-            )
+            return row
         }
     }
 
@@ -578,7 +540,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     func resetOrder() {
         guard let book else { return }
         layoutStore.setPageOrderOverride(for: book, nil, recording: recording)
-        rebuildRows(from: book)
+        rebuildRows(from: Self.descriptors(of: book))
     }
 
     /// 見開きの隣り合い(次・前のページ)。**読めるページだけ**で見る(除外ページは読む流れに無いので、除外ページを挟んで

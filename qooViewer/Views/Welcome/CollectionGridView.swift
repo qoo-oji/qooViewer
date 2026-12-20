@@ -290,59 +290,17 @@ struct CollectionGridView: View {
     }
 
     private var emptyMessage: some View {
-        VStack(spacing: 16) {
-            Spacer(minLength: 0)
+        // コレクションの作り方を言う(2026-12-05 から、左ペインの「＋」か、左の一覧へのドロップ。中央へのドロップは開く)。
+        // シークレットウインドウでは作れない(「＋」は淡色で、左の一覧は受け口を持たない)ので、できること ―― 落とせば
+        // 開く ―― だけを言う(10 回目のコードレビュー)。
+        HomeEmptyMessage(
+            title: "No collections to show",
+            hint: allowsEditing
+                ? "Use ＋ in the left pane, or drop books or folders on the list there, to make a collection"
+                : "You can also open by dragging and dropping here"
+        ) {
             EmptyHomeHeader(isPrivateWindow: appState.isPrivateWindow)
-            Text("No collections to show")
-                .foregroundStyle(.secondary)
-                .panelOutlinedContent()
-            // コレクションの作り方を言う(2026-12-05 から、左ペインの「＋」か、左の一覧へのドロップ。中央へのドロップは開く)。
-            // シークレットウインドウでは作れない(「＋」は淡色で、左の一覧は受け口を持たない)ので、できること ―― 落とせば
-            // 開く ―― だけを言う(10 回目のコードレビュー)。
-            Text(
-                allowsEditing
-                    ? "Use ＋ in the left pane, or drop books or folders on the list there, to make a collection"
-                    : "You can also open by dragging and dropping here"
-            )
-            .font(.caption)
-            .foregroundStyle(.tertiary)
-            .panelOutlinedContent()
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } footer: {}
     }
 
-}
-
-/// 行をファイルの落とし先にする(左ペインのコレクションの行。CollectionSidebar.row)。受け口の中身は本を開く経路と同じ
-/// `fileURLDropTarget`(URL の取り出しを 1 か所に保つ ―― BookFileDropTarget.swift)。
-struct CollectionTileDropTarget: ViewModifier {
-    let isEnabled: Bool
-    @Binding var isTargeted: Bool
-    let refusesDrop: () -> Bool
-    /// - Parameter isFromHome: 落とした時点で、ホームから始まった本のドラッグの最中だったか(HomeBookDragTracker)。
-    ///   **落とした時点で**訊いておく ―― URL の取り出しは非同期で、終わる頃にはドラッグ元の記録が下りている。
-    let receive: (_ urls: [URL], _ isFromHome: Bool) -> Void
-
-    /// 落とした時点の「ホームからのドラッグか」を、URL を取り出し終えるまで持っておく入れ物。
-    @MainActor
-    private final class DropOrigin {
-        var isFromHome = false
-    }
-
-    func body(content: Content) -> some View {
-        if isEnabled {
-            let origin = DropOrigin()
-            content.fileURLDropTarget(
-                isTargeted: $isTargeted,
-                refusesDrop: { [refusesDrop] in
-                    origin.isFromHome = HomeBookDragTracker.isDraggingFromHome
-                    return refusesDrop()
-                },
-                receiveURLs: { [receive] urls in receive(urls, origin.isFromHome) }
-            )
-        } else {
-            content
-        }
-    }
 }

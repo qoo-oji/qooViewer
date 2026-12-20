@@ -71,22 +71,8 @@ struct SmartLibraryListView: NSViewRepresentable {
     func makeNSView(context: Context) -> HomeWheelScrollView {
         let coordinator = context.coordinator
         let outline = SmartLibraryOutlineView()
-        outline.style = .plain
-        outline.backgroundColor = .clear
-        outline.usesAlternatingRowBackgroundColors = false
-        outline.allowsMultipleSelection = true
-        outline.allowsEmptySelection = true
-        outline.allowsColumnReordering = true
-        outline.allowsColumnResizing = true
-        outline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        outline.rowHeight = 22
-        outline.intercellSpacing = NSSize(width: 6, height: 0)
-        outline.gridStyleMask = []
-        outline.focusRingType = .none
+        outline.styleAsHomeList()
         outline.indentationPerLevel = 14
-        // 不透明な地を持つ見出しに差し替える(FileBrowserTableHeaderView のコメント)。
-        let headerHeight = outline.headerView?.frame.height ?? 28
-        outline.headerView = FileBrowserTableHeaderView(frame: NSRect(x: 0, y: 0, width: 0, height: headerHeight))
 
         for column in Column.allCases {
             let tableColumn = NSTableColumn(identifier: column.identifier)
@@ -126,13 +112,7 @@ struct SmartLibraryListView: NSViewRepresentable {
         coordinator.headerMenu = headerMenu
 
         // ホイール1ノッチのスクロール量を設定に従わせる(HomeWheelScroll)。
-        let scroll = HomeWheelScrollView()
-        scroll.documentView = outline
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
+        let scroll = HomeWheelScrollView(document: outline, scrollsHorizontally: true)
 
         coordinator.outline = outline
         // 題の列を見えている幅に合わせる(保存された幅が今の幅より広いと、題の列に余りがあるのに右の列が見切れる。
@@ -149,10 +129,7 @@ struct SmartLibraryListView: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: HomeWheelScrollView, context: Context) {
-        // 1ノッチ = 設定の行数ぶん(行の高さ + 行間)。
-        if let outline = context.coordinator.outline {
-            scroll.wheelStepDistance = (outline.rowHeight + outline.intercellSpacing.height) * CGFloat(wheelScrollRows)
-        }
+        scroll.setWheelStep(rows: wheelScrollRows)
         context.coordinator.apply(self, initial: false)
     }
 
@@ -162,18 +139,11 @@ struct SmartLibraryListView: NSViewRepresentable {
             parent.scrollMemory.save(scroll.scrollOriginForSaving, for: parent.scrollKey)
         }
         if let outline = coordinator.outline {
-            outline.dataSource = nil
-            outline.delegate = nil
-            outline.target = nil
-            outline.doubleAction = nil
+            outline.disconnect()
             outline.onOpenSelection = nil
             outline.onLeaveGroup = nil
             outline.onCopy = nil
             outline.canCopy = nil
-            outline.menu?.delegate = nil
-            outline.menu = nil
-            outline.headerView?.menu?.delegate = nil
-            outline.headerView?.menu = nil
         }
         coordinator.columnFitter.detach()
         coordinator.headerMenu = nil
@@ -420,19 +390,8 @@ struct SmartLibraryListView: NSViewRepresentable {
         }
 
         func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-            let rowView = (outlineView.makeView(withIdentifier: Self.rowIdentifier, owner: nil) as? FileBrowserRowView)
-                ?? {
-                    let view = FileBrowserRowView()
-                    view.identifier = Self.rowIdentifier
-                    return view
-                }()
-            rowView.outlineWidth = outlineWidth
-            let row = outlineView.row(forItem: item)
-            rowView.isStriped = row >= 0 && row % 2 == 1
-            return rowView
+            outlineView.homeListRowView(row: outlineView.row(forItem: item), outlineWidth: outlineWidth)
         }
-
-        private static let rowIdentifier = NSUserInterfaceItemIdentifier("smartLibrary.row")
 
         func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
             guard tableColumn?.identifier == Column.title.identifier, let node = item as? Node else { return nil }
@@ -617,10 +576,7 @@ struct SmartLibraryListView: NSViewRepresentable {
             }
             let clicked = outline.clickedRow
             guard clicked >= 0, let clickedNode = node(atRow: clicked), let parent else { return }
-            let targets: [SmartGridItem] = outline.selectedRowIndexes.contains(clicked)
-                ? outline.selectedRowIndexes.compactMap { node(atRow: $0)?.item }
-                : [clickedNode.item]
-            menu.add(parent.menu(clickedNode.item, targets))
+            menu.add(parent.menu(clickedNode.item, outline.contextRows.compactMap { node(atRow: $0)?.item }))
         }
 
     }

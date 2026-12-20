@@ -934,6 +934,14 @@ final class AutoRenameService: ObservableObject {
             let item = URL(fileURLWithPath: candidate.path, isDirectory: candidate.isDirectory)
             recentlyRenamed[candidate.path] = Date()
             recentlyRenamed[candidate.folder + "/" + candidate.newName] = Date()
+            func recordFailure(_ error: Error) {
+                guard loggedSkips.insert(candidate.path + "\u{0}failed\u{0}" + candidate.newName).inserted else { return }
+                entries.append(.init(
+                    folderPath: candidate.folder, originalName: candidate.name,
+                    outcome: .failed(newName: candidate.newName, message: error.localizedDescription),
+                    ruleNames: candidate.ruleNames
+                ))
+            }
             do {
                 let receipt = try await fileOps.rename(item, to: candidate.newName, keepsNameExactly: true)
                 collisionAttempts[candidate.path + "\u{0}" + candidate.newName] = nil
@@ -953,21 +961,9 @@ final class AutoRenameService: ObservableObject {
                     scheduleRecheck(folder: candidate.folder, after: recheckDelay)
                     continue
                 }
-                let key = candidate.path + "\u{0}failed\u{0}" + candidate.newName
-                guard loggedSkips.insert(key).inserted else { continue }
-                entries.append(.init(
-                    folderPath: candidate.folder, originalName: candidate.name,
-                    outcome: .failed(newName: candidate.newName, message: error.localizedDescription),
-                    ruleNames: candidate.ruleNames
-                ))
+                recordFailure(error)
             } catch {
-                let key = candidate.path + "\u{0}failed\u{0}" + candidate.newName
-                guard loggedSkips.insert(key).inserted else { continue }
-                entries.append(.init(
-                    folderPath: candidate.folder, originalName: candidate.name,
-                    outcome: .failed(newName: candidate.newName, message: error.localizedDescription),
-                    ruleNames: candidate.ruleNames
-                ))
+                recordFailure(error)
             }
         }
         log.append(entries)
