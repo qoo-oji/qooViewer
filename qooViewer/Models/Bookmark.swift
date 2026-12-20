@@ -61,8 +61,7 @@ nonisolated final class Bookmark {
     var updatedAt: Date = Date()
 
     /// EPUBの目次(nav.xhtml)、またはPDFのアウトライン(しおり)から自動的に取り込んだ
-    /// ブックマークかどうか(ViewerViewModel.autoImportEpubTableOfContentsAsBookmarksIfNeeded/
-    /// autoImportPDFOutlineAsBookmarksIfNeeded参照)。
+    /// ブックマークかどうか(ViewerViewModel.autoImportTableOfContentsIfNeeded参照)。
     ///
     /// 名前はEPUB対応時の名残でisEpubDerivedのままだが、PDFのアウトライン由来のブックマークにも
     /// 同じ意味で使う(SwiftDataの永続化属性のため、意味を広げた後付けのリネームは既存ユーザーの

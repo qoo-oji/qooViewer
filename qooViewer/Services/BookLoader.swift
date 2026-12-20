@@ -714,7 +714,7 @@ nonisolated enum BookLoader {
     /// PDFStructureResolver.resolveLayoutHintのコメント参照)。目次(アウトライン)の読み取りは
     /// ここでは行わない。EPUBの目次と同じく、ブックマークが1件も無い場合にのみ意味を持つ処理の
     /// ため、本を開くたびに毎回コストをかける必要が無く、ViewerViewModelが必要になったタイミングで
-    /// 都度読み込む(autoImportPDFOutlineAsBookmarksIfNeeded参照)。
+    /// 都度読み込む(autoImportTableOfContentsIfNeeded参照)。
     private static func loadPDF(_ url: URL) throws -> MangaBook {
         // 窓口の読み手で読む(ネットワークボリューム上なら読み込み層。openPDFDocument のコメント)。
         guard let document = openPDFDocument(at: url) else { throw BookLoaderError.notFound }

@@ -40,14 +40,14 @@ extension EpubStructureResolver {
         resolveMetadataIfReadable(reader: reader) ?? SourceBookMetadata()
     }
 
-    nonisolated static func resolveTableOfContents(reader: ArchiveReading, structure: EpubStructure) -> [EpubTOCEntry] {
+    nonisolated static func resolveTableOfContents(reader: ArchiveReading, structure: EpubStructure) -> [TableOfContentsEntry] {
         resolveTableOfContentsIfReadable(reader: reader, structure: structure) ?? []
     }
 }
 
 extension PDFStructureResolver {
     nonisolated static func resolveMetadata(url: URL) -> SourceBookMetadata { resolveMetadataIfReadable(url: url) ?? SourceBookMetadata() }
-    nonisolated static func resolveOutline(url: URL) -> [PDFOutlineEntry] { resolveOutlineIfReadable(url: url) ?? [] }
+    nonisolated static func resolveOutline(url: URL) -> [TableOfContentsEntry] { resolveOutlineIfReadable(url: url) ?? [] }
 }
 
 extension BookLocationResolver {

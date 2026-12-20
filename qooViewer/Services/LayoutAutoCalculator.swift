@@ -13,15 +13,15 @@ import Foundation
 /// (ユーザー期待の挙動: 起点から前方・後方へそれぞれペアを広げていく)。そのため
 /// 「起点より前のページ全体」を再計算する場合は、本の先頭から前方へシミュレーションする
 /// のではなく、起点の直前のページから本の先頭へ向かって逆順にシミュレーションし
-/// (simulateBackward参照)、端数が出る場合は起点から最も離れた位置(=本の先頭側)に
+/// (pairUp参照)、端数が出る場合は起点から最も離れた位置(=本の先頭側)に
 /// 単独ページとして押し出す。「起点より後のページ全体」は、逆に起点の直後のページから
-/// 本の末尾へ向かって前方にシミュレーションする(simulateForward参照)。
+/// 本の末尾へ向かって前方にシミュレーションする。
 nonisolated enum LayoutAutoCalculator {
     /// 現在表示されている組み合わせ(自動レイアウトの起点、3.1節)。
     /// 単ページ表示中、または見開き表示中でも実際には相手が見つからず1枚だけ表示されている
     /// 場合は1件、見開きで2ページとも表示されている場合は2件(読み順)。
     struct Anchor {
-        let pageKeys: [String]
+        var pageKeys: [String]
     }
 
     /// 再計算を行う。
@@ -38,7 +38,7 @@ nonisolated enum LayoutAutoCalculator {
     /// - isWideImage: pageKeyに対応する画像が、見開き表示中でも単ページ扱いにすべき横長画像かどうか。
     ///   画像の読み込みは呼び出し側の責務とする(この関数自体は同期的な計算のみを行う)。
     /// - isRightToLeft: この本の読み方向(右開き=true、左開き=false)。ページの組を「見開き左/
-    ///   見開き右」のどちらに割り当てるかを決める(下のsimulateForward/anchorPinのコメント参照)。
+    ///   見開き右」のどちらに割り当てるかを決める(下のspreadStatesのコメント参照)。
     ///
     /// - Returns: 書き込むべき[pageKey: PageLayoutState]。除外ページの状態を変更することは無い
     ///   (除外の設定・解除は別の操作(3.2節「除外(非表示)に設定する」)で行う)。
@@ -55,120 +55,89 @@ nonisolated enum LayoutAutoCalculator {
         }
         let anchorEndIndex = anchorStartIndex + anchor.pageKeys.count // exclusive
 
-        // 「起点より前」は、起点に隣接するページ(anchorStartIndexの直前)から本の先頭へ
-        // 向かって逆順にペアを広げていく(simulateBackward参照。ユーザー期待の挙動:
-        // 端数は起点から最も離れた位置に押し出す)。
-        let before = simulateBackward(
-            orderedPageKeys: orderedPageKeys, upperBoundExclusive: anchorStartIndex,
-            isWideImage: isWideImage, isRightToLeft: isRightToLeft
-        )
-        // 「起点より後」は、起点に隣接するページ(anchorEndIndex)から本の末尾へ向かって
-        // 前方にペアを広げていく(simulateForward参照)。
-        let after = simulateForward(
-            orderedPageKeys: orderedPageKeys, from: anchorEndIndex, to: orderedPageKeys.count,
-            isWideImage: isWideImage, isRightToLeft: isRightToLeft
-        )
+        // どちらの向きも、起点に隣接するページから起点より遠いページへ向かってペアを広げていく(ファイル冒頭のコメント参照)。
+        let states = spreadStates(isRightToLeft: isRightToLeft)
+        func before() -> [String: PageLayoutState] {
+            pairUp(orderedPageKeys[..<anchorStartIndex].reversed(), nearer: states.later, farther: states.earlier, isWideImage)
+        }
+        func after() -> [String: PageLayoutState] {
+            pairUp(Array(orderedPageKeys.dropFirst(anchorEndIndex)), nearer: states.earlier, farther: states.later, isWideImage)
+        }
 
         switch scope {
         case .thisPageOnly:
             return [:]
         case .beforeThisPage:
-            return before
+            return before()
         case .afterThisPage:
-            return after
+            return after()
         case .wholeBook:
-            var result = anchorPin(for: anchor, isRightToLeft: isRightToLeft)
-            result.merge(before) { _, new in new }
-            result.merge(after) { _, new in new }
+            var result = anchor.pinStates(explicitState: .single, isRightToLeft: isRightToLeft)
+            result.merge(before()) { _, new in new }
+            result.merge(after()) { _, new in new }
             return result
         }
     }
 
-    /// 起点自体(現在表示されている組み合わせ)を、そのまま明示的な状態として固定する。
-    /// 2ページ表示の場合、読み順で先に読むページ(=画面上で最初に見えるページ)を「最初に
-    /// 読むページの位置」、後で読むページを「2番目に読むページの位置」に割り当てる
-    /// (simulateForwardのコメント参照)。1ページ表示なら単一ページとして書き込む。
-    private static func anchorPin(for anchor: Anchor, isRightToLeft: Bool) -> [String: PageLayoutState] {
-        if anchor.pageKeys.count >= 2, let earlier = anchor.pageKeys.first, let later = anchor.pageKeys.dropFirst().first {
-            let earlierState: PageLayoutState = isRightToLeft ? .spreadRight : .spreadLeft
-            let laterState: PageLayoutState = isRightToLeft ? .spreadLeft : .spreadRight
-            // 辞書リテラルにしない: earlier と later が同じキー(入れ子の `a.zip` と `a.zip/` フォルダが同居する書庫などで
-            // sortKey が重なった本)だと実行時トラップ(duplicate keys)になり、「先頭を見開き」の自動配置では本を開いた瞬間に
-            // 落ちた(2026-10-25 のハング・クラッシュの監査 #2。ViewerViewModel / BookLayoutEditorViewModel の anchorPinStates は
-            // 先に同じ理由で直してあった)。1 件ずつ入れる。
-            var states: [String: PageLayoutState] = [:]
-            states[earlier] = earlierState
-            states[later] = laterState
-            return states
-        } else if let only = anchor.pageKeys.first {
-            return [only: .single]
-        }
-        return [:]
+    /// 1ページ(`pageKey`)の状態を`state`にする操作(3.2節・3.3節)で書き込む状態。ビューアと「ブックマーク・レイアウトの編集」が使う。
+    ///
+    /// - orderedPageKeys: recalculateと同じ(除外ページを含めない。`state`が除外なら`pageKey`自身も)。
+    /// - 「このページだけ」は、ユーザーが直接操作したページ自身の行だけを書き換える。以前は見開き左/右の相方ページへも
+    ///   書き込んでいたが、「ページ2を見開き左に設定すると、指示していないページ3まで見開き右に変わる」というユーザー報告により、
+    ///   相方ページへは触れない仕様に変更した。見開き左/右は、相方ページに明示的な設定が無くても表示時に自動でペアと判定される
+    ///   (ViewerViewModel.shouldPairWithNextPage/layoutHint参照: 隣接する2ページのどちらか一方でも明示指定があれば、もう一方が
+    ///   center/left(またはcenter/right)相当でない限りペア表示になる)ため、相方ページの行を書き換える必要は無い。
+    /// - 起点の状態(`Anchor.pinStates`)は計算結果を**上書きする**。経緯(ユーザー報告): 本の先頭ページを「見開き左」に設定しても、
+    ///   実際には「単一ページ」に置き換わってしまう不具合があった。先頭ページは相方(1つ前のページ)が存在しないためAnchorが
+    ///   1件だけになり、recalculateは「本全体」の起点を単ページとして固定する(ユーザーが直接指定したstateそのものは知らない)ため。
+    ///   ユーザーが直接指定したstateが常に勝つようにする。
+    static func states(
+        setting pageKey: String, to state: PageLayoutState, in orderedPageKeys: [String], scope: LayoutPropagationScope,
+        isWideImage: (String) -> Bool, isRightToLeft: Bool
+    ) -> [String: PageLayoutState] {
+        guard scope != .thisPageOnly else { return [pageKey: state] }
+        let anchor = Anchor(setting: pageKey, to: state, in: orderedPageKeys, isRightToLeft: isRightToLeft)
+        return recalculate(
+            orderedPageKeys: orderedPageKeys, anchor: anchor, scope: scope, isWideImage: isWideImage, isRightToLeft: isRightToLeft
+        ).merging(anchor.pinStates(explicitState: state, isRightToLeft: isRightToLeft)) { _, pinned in pinned }
     }
 
-    /// [from, to)の範囲を、先頭から順にヒューリスティックでパリティ計算する。
+    /// 見開きの2ページの状態(読み順で先に読むページ・後に読むページ)。
     ///
-    /// 各位置(cursor)について:
+    /// 経緯: 以前は読み方向に関わらず常に先→見開き左、後→見開き右と固定で割り当てていた。実際の画面表示
+    /// (ViewerView.orderedCurrentImages)は読み方向に応じてファイル順を反転させて並べるため、右開き(RTL)の本では
+    /// 「最初に読むページ」が画面の右側に表示され、画面の右に表示されているページの設定が「見開き左」になるという食い違いが
+    /// 生じていた(ユーザー報告)。「見開き右/見開き左」のラベルが常に実際の画面上の右/左と一致するようにする。
+    fileprivate static func spreadStates(isRightToLeft: Bool) -> (earlier: PageLayoutState, later: PageLayoutState) {
+        isRightToLeft ? (.spreadRight, .spreadLeft) : (.spreadLeft, .spreadRight)
+    }
+
+    /// 起点に近い順に並べた`keys`を、ヒューリスティックで端から2枚ずつ組む。
+    ///
     /// - その画像が横長(isWideImage)なら単一ページとして確定し、1つだけ進む。
-    /// - そうでなく、かつ次の位置がまだ範囲内(to未満)、かつ次のページ自身も横長でなければ、
-    ///   その2ページを見開き左/右のペアとして確定し、2つ進む。
-    /// - そうでなく(相手が見つからない、または相手が横長画像である)、単一ページとして確定し、
-    ///   1つだけ進む(3.1節「端数が出た場合のフォールバック」。相手が横長の場合、その相手自身は
-    ///   次のcursorで改めて評価され、横長ゆえに単独で単一ページとして確定する)。
+    /// - そうでなく、次のページがあり、それも横長でなければ、その2ページをペア(起点に近い側`nearer`・遠い側`farther`)として
+    ///   確定し、2つ進む。
+    /// - そうでなければ(相手が見つからない、または相手が横長画像である)単一ページとして確定し、1つだけ進む(3.1節「端数が出た
+    ///   場合のフォールバック」。相手が横長の場合、その相手自身は次の番で改めて評価され、単独で単一ページとして確定する)。
     ///
-    /// 横長画像は常に単独ページとして扱う(見開きの相手にしない)という制約は、cursor自身が
-    /// 横長の場合だけでなく、ペア候補となる「次のページ」が横長の場合にも及ぶ。以前は
-    /// cursor自身の横長判定しか行っておらず、縦長ページの直後に横長ページが来ると、その横長
-    /// ページを見開き右として無理やりペアにしてしまう不具合があった(ユーザー報告の決定表:
-    /// 「1ページ後(A+1)が横長の場合、(A)は単一ページ・レイアウトなし・除外の3つしか選べない」
-    /// =横長ページを相手にした見開きは常に不成立であるべき)。
+    /// 横長画像は常に単独ページとして扱う(見開きの相手にしない)という制約は、ペア候補となる「次のページ」が横長の場合にも及ぶ。
+    /// 以前は自分自身の横長判定しか行っておらず、縦長ページの直後に横長ページが来ると、その横長ページを見開き右として無理やり
+    /// ペアにしてしまう不具合があった(ユーザー報告の決定表: 「1ページ後(A+1)が横長の場合、(A)は単一ページ・レイアウトなし・
+    /// 除外の3つしか選べない」=横長ページを相手にした見開きは常に不成立であるべき)。
     ///
-    /// recalculateからは「起点より後」の範囲(from: anchorEndIndex)にのみ使う。「起点より前」の
-    /// 範囲はsimulateBackward(起点に隣接する側から逆順に辻褄を合わせる)を使う
-    /// (ファイル冒頭のコメント参照。以前はこちらも「起点より前」に使っており、本の先頭から
-    /// 前方に辻褄を合わせていたため、端数となる単独ページが起点のすぐ隣に生まれてしまう
-    /// 不具合があった。ユーザー報告: 起点として指定したページのすぐ前のページが、意図せず
-    /// 単独ページになってしまう)。
-    ///
-    /// ペアが確定した際、cursor側(読み順で先に読むページ)とpartner側(2番目に読むページ)への
-    /// 「見開き左/見開き右」の割り当ては、読み方向(isRightToLeft)に応じて決める。
-    ///
-    /// 経緯: 以前はisRightToLeftに関わらず常にcursor→見開き左、partner→見開き右と固定で
-    /// 割り当てていた。この「見開き左/見開き右」は元々「(cursor側)常に次のページと組む=
-    /// 見開きの起点(最初に読むページ)」「(partner側)常に直前のページと組む」という読み順上の
-    /// 意味で設計されていたが、実際の画面表示(ViewerView.orderedCurrentImages)は読み方向に
-    /// 応じてファイル順を反転させて並べるため、右開き(RTL)の本では「最初に読むページ」が
-    /// 画面の右側に表示される。そのため右開きの本で自動レイアウトを実行すると、実際には画面の
-    /// 右に表示されているページの設定が「見開き左」に、画面の左に表示されているページの設定が
-    /// 「見開き右」になるという食い違いが生じていた(ユーザー報告)。読み方向を考慮し、
-    /// 「見開き右/見開き左」のラベルが常に実際の画面上の右/左と一致するようにする
-    /// (右開き: cursor(先に読む=画面右)→見開き右、partner(後に読む=画面左)→見開き左。
-    /// 左開き: 従来通りcursor→見開き左、partner→見開き右)。
-    private static func simulateForward(
-        orderedPageKeys: [String],
-        from startIndex: Int,
-        to endIndex: Int,
-        isWideImage: (String) -> Bool,
-        isRightToLeft: Bool
+    /// 「起点より前」は起点の直前のページから本の先頭へ向かう並びで渡すので、端数の単独ページは起点から最も離れた位置に出る。
+    /// 以前は本の先頭から前方へ辻褄を合わせていたため、端数が起点のすぐ隣に生まれてしまっていた(例: 起点を9ページ目に設定して
+    /// 自動レイアウトを実行すると、8ページ目ではなくその手前の7ページ目が意図せず単独ページになる。ユーザー報告)。
+    private static func pairUp(
+        _ keys: [String], nearer: PageLayoutState, farther: PageLayoutState, _ isWideImage: (String) -> Bool
     ) -> [String: PageLayoutState] {
-        guard startIndex < endIndex, endIndex <= orderedPageKeys.count, startIndex >= 0 else { return [:] }
-
-        let cursorState: PageLayoutState = isRightToLeft ? .spreadRight : .spreadLeft
-        let partnerState: PageLayoutState = isRightToLeft ? .spreadLeft : .spreadRight
-
         var result: [String: PageLayoutState] = [:]
-        var cursor = startIndex
-        while cursor < endIndex {
-            let key = orderedPageKeys[cursor]
-            if isWideImage(key) {
-                result[key] = .single
-                cursor += 1
-                continue
-            }
-            let partnerIndex = cursor + 1
-            if partnerIndex < endIndex, !isWideImage(orderedPageKeys[partnerIndex]) {
-                result[key] = cursorState
-                result[orderedPageKeys[partnerIndex]] = partnerState
+        var cursor = 0
+        while cursor < keys.count {
+            let key = keys[cursor]
+            if cursor + 1 < keys.count, !isWideImage(key), !isWideImage(keys[cursor + 1]) {
+                result[key] = nearer
+                result[keys[cursor + 1]] = farther
                 cursor += 2
             } else {
                 result[key] = .single
@@ -177,82 +146,36 @@ nonisolated enum LayoutAutoCalculator {
         }
         return result
     }
-
-    /// [0, upperBoundExclusive)の範囲を、末尾(upperBoundExclusive - 1、=起点の直前のページ)
-    /// から先頭(本の最初のページ)へ向かって逆順にヒューリスティックでパリティ計算する。
-    /// recalculateの「起点より前」の計算に使う(ファイル冒頭のコメント参照)。
-    ///
-    /// 判定基準(横長画像は常に単独ページとして扱う、等)はsimulateForwardと全く同じで、
-    /// 走査する順序(末尾から先頭へ)だけが異なる。起点に隣接するページ同士を先にペアにして
-    /// いき、端数が出る場合は本の先頭側(=起点から最も離れた位置)に単独ページとして押し
-    /// 出す。
-    ///
-    /// 経緯(ユーザー報告): 以前はこの「起点より前」の計算もsimulateForward(本の先頭から
-    /// 前方へ)を使っていたため、範囲内のページ数が奇数だと、端数の単独ページが起点のすぐ
-    /// 隣に生まれてしまっていた(例: 起点を9ページ目に設定して自動レイアウトを実行すると、
-    /// 8ページ目ではなくその手前の7ページ目が意図せず単独ページになる)。「自動レイアウト
-    /// 計算は起点から前方・後方へそれぞれペアにしていく挙動が期待」というユーザー指摘を
-    /// 受け、この関数を新設して差し替えた。
-    ///
-    /// ペアが確定した際、cursor(走査上は後ろ側、=読み順ではpartnerIndexより後)とpartner
-    /// (走査上は前側、=読み順ではcursorより前)への「見開き左/見開き右」の割り当ては、
-    /// simulateForwardと同じく「読み順で先に読むページ」にcursorStateを割り当てる
-    /// (partnerIndexの方が読み順で先なのでcursorState、cursor自身にはpartnerState。
-    /// simulateForwardとは変数名の対応が逆になる点に注意)。
-    private static func simulateBackward(
-        orderedPageKeys: [String],
-        upperBoundExclusive: Int,
-        isWideImage: (String) -> Bool,
-        isRightToLeft: Bool
-    ) -> [String: PageLayoutState] {
-        guard upperBoundExclusive > 0, upperBoundExclusive <= orderedPageKeys.count else { return [:] }
-
-        let cursorState: PageLayoutState = isRightToLeft ? .spreadRight : .spreadLeft
-        let partnerState: PageLayoutState = isRightToLeft ? .spreadLeft : .spreadRight
-
-        var result: [String: PageLayoutState] = [:]
-        var cursor = upperBoundExclusive - 1
-        while cursor >= 0 {
-            let key = orderedPageKeys[cursor]
-            if isWideImage(key) {
-                result[key] = .single
-                cursor -= 1
-                continue
-            }
-            let partnerIndex = cursor - 1
-            if partnerIndex >= 0, !isWideImage(orderedPageKeys[partnerIndex]) {
-                // partnerIndexの方が読み順で先(cursorより手前)なのでcursorStateを割り当てる。
-                result[orderedPageKeys[partnerIndex]] = cursorState
-                result[key] = partnerState
-                cursor -= 2
-            } else {
-                result[key] = .single
-                cursor -= 1
-            }
-        }
-        return result
-    }
 }
 
 nonisolated extension LayoutAutoCalculator.Anchor {
-    /// 起点に固定する状態。2 ページの組なら、読み方向に応じて前を「見開き右」/「見開き左」、後をその逆に、1 ページなら利用者が直接
-    /// 指定した状態にする。ビューアと「ブックマーク・レイアウトの編集」が同じ組み立てを写していたものをまとめた(2026-12-18、B18)。
+    /// `pageKey`を`state`にするときの起点。
     ///
-    /// 書き込まずに値だけ返す(以前はこの場で setPageLayoutState を呼び、呼び出し元の setPageLayoutStates(まとめ書き)と合わせて
-    /// 1 回のレイアウト操作で save()+通知が最大 3 回起きていた。呼び出し元で planned へマージし、こちらの値が上書きすることで
-    /// 「ユーザーが直接指定した state が常に勝つ」順序も保たれる)。
-    func pinStates(explicitState: PageLayoutState, readingDirection: ReadingDirection) -> [String: PageLayoutState] {
-        if pageKeys.count >= 2, let earlier = pageKeys.first, let later = pageKeys.dropFirst().first {
-            let isRTL = readingDirection == .rightToLeft
-            // 辞書リテラルで一度に組み立てると、万一 earlier と later が同じキーだった場合に実行時トラップ(duplicate keys)になる。
-            // 1 件ずつ入れる(通常この 2 つは隣接する別ページのため一致しないが、ここでクラッシュさせる意味は無い)。
-            var states: [String: PageLayoutState] = [:]
-            states[earlier] = isRTL ? .spreadRight : .spreadLeft
-            states[later] = isRTL ? .spreadLeft : .spreadRight
-            return states
-        } else if let only = pageKeys.first {
-            return [only: explicitState]
+    /// 「見開き右」「見開き左」は実際の画面上の右/左と常に一致させる(LayoutAutoCalculator.spreadStatesのコメント参照)ため、
+    /// どちらのページと組むか(前のページ/次のページ)の判定も読み方向で入れ替える。
+    /// - 右開き: 「見開き右」は最初に読むページ=次のページと組む(自身が見開きの起点)。「見開き左」は2番目に読むページ=直前の
+    ///   ページと組む。
+    /// - 左開き: 「見開き右」は直前のページと組む。「見開き左」は次のページと組む。
+    fileprivate init(setting pageKey: String, to state: PageLayoutState, in orderedPageKeys: [String], isRightToLeft: Bool) {
+        pageKeys = [pageKey]
+        guard state == .spreadRight || state == .spreadLeft, let index = orderedPageKeys.firstIndex(of: pageKey) else { return }
+        if state == LayoutAutoCalculator.spreadStates(isRightToLeft: isRightToLeft).earlier {
+            if index + 1 < orderedPageKeys.count { pageKeys.append(orderedPageKeys[index + 1]) }
+        } else if index > 0 {
+            pageKeys.insert(orderedPageKeys[index - 1], at: 0)
         }
-        return [:]
+    }
+
+    /// 起点に固定する状態。2 ページの組なら読み方向に応じた見開きの左右、1 ページなら利用者が直接指定した状態にする。
+    ///
+    /// 辞書リテラルにしない: 2 ページが同じキー(入れ子の `a.zip` と `a.zip/` フォルダが同居する書庫などで sortKey が重なった本)だと
+    /// 実行時トラップ(duplicate keys)になり、「先頭を見開き」の自動配置では本を開いた瞬間に落ちた(2026-10-25 のハング・クラッシュの
+    /// 監査 #2)。1 件ずつ入れる。
+    fileprivate func pinStates(explicitState: PageLayoutState, isRightToLeft: Bool) -> [String: PageLayoutState] {
+        guard pageKeys.count >= 2 else { return pageKeys.first.map { [$0: explicitState] } ?? [:] }
+        let spread = LayoutAutoCalculator.spreadStates(isRightToLeft: isRightToLeft)
+        var states = [pageKeys[0]: spread.earlier]
+        states[pageKeys[1]] = spread.later
+        return states
     }
 }

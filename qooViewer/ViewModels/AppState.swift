@@ -959,15 +959,8 @@ final class AppState: ObservableObject {
 /// focusedValues の保存領域が閉じたウインドウの AppState を掴んでいた(後ろのタブを閉じたときに `leaks --traceTree` で確認。
 /// docs/13 の「AppState が 1 つ残る」の持ち主)。箱はウインドウごとに 1 つ(AppState が持つ)なので、フォーカスの移り変わりは
 /// 今までどおり箱が替わることで伝わる。
-private struct AppStateFocusedValueKey: FocusedValueKey {
-    typealias Value = FocusedAppStateReference
-}
-
 extension FocusedValues {
-    var qooViewerAppStateReference: FocusedAppStateReference? {
-        get { self[AppStateFocusedValueKey.self] }
-        set { self[AppStateFocusedValueKey.self] = newValue }
-    }
+    @Entry var qooViewerAppStateReference: FocusedAppStateReference?
 }
 
 /// フォーカス中のウインドウの AppState を、メニューバーへ**弱く**渡す箱(上の FocusedValues のコメント)。
@@ -1138,15 +1131,8 @@ enum ViewerZoomStep {
     case reset
 }
 
-private struct MenuCheckmarkStateFocusedValueKey: FocusedValueKey {
-    typealias Value = MenuCheckmarkState
-}
-
 extension FocusedValues {
-    var qooViewerMenuCheckmarkState: MenuCheckmarkState? {
-        get { self[MenuCheckmarkStateFocusedValueKey.self] }
-        set { self[MenuCheckmarkStateFocusedValueKey.self] = newValue }
-    }
+    @Entry var qooViewerMenuCheckmarkState: MenuCheckmarkState?
 }
 
 /// 表示中のビューアへの、メニューバー・サイドパネル・編集ウインドウからの操作の橋渡し。ViewerViewが現れたときに 1 つにまとめて

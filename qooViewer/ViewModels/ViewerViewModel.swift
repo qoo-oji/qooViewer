@@ -769,7 +769,7 @@ final class ViewerViewModel: ObservableObject {
             //
             // 末尾は「最後のページ」ではなく**最後の見開き**の先頭を指す。見開き表示で
             // 最終ページ単体へ着地すると、組になるはずの1つ前のページを飛ばして相方の
-            // 無い1枚だけが出てしまう(handleBackwardBoundaryのループ処理と同じ考え方)。
+            // 無い1枚だけが出てしまう(performFirstPageBehaviorのループと同じ考え方)。
             // 実際の枚数はまだ画像を読んでいないので分からないため、ここでは表示モードから
             // 見積もり、この後のnormalizedAnchorIndexで見開き指定によるずれを補正する。
             switch initialEdge {
@@ -919,23 +919,15 @@ final class ViewerViewModel: ObservableObject {
             MetadataGenerator.appWide?.noteBookOpened(book.id, anchors: book.recordAnchors)
         }
         let sourceFileName = book.sourceURL.lastPathComponent
-        if isEpubFile(sourceFileName) {
+        let isEpub = isEpubFile(sourceFileName)
+        if isEpub || isPDFFile(sourceFileName) {
             if !hasAnyBookmark {
                 startupTasks.append(Task { [weak self] in
-                    await self?.autoImportEpubTableOfContentsAsBookmarksIfNeeded()
+                    await self?.autoImportTableOfContentsIfNeeded(isEpub: isEpub)
                 })
             }
             startupTasks.append(Task { [weak self] in
-                await self?.importSourceMetadataIfNeeded(isEpub: true)
-            })
-        } else if isPDFFile(sourceFileName) {
-            if !hasAnyBookmark {
-                startupTasks.append(Task { [weak self] in
-                    await self?.autoImportPDFOutlineAsBookmarksIfNeeded()
-                })
-            }
-            startupTasks.append(Task { [weak self] in
-                await self?.importSourceMetadataIfNeeded(isEpub: false)
+                await self?.importSourceMetadataIfNeeded(isEpub: isEpub)
             })
         } else {
             // cbz/cbr/cb7、および画像フォルダ。ルート直下にComicInfo.xmlがあれば、書誌メタデータ・
@@ -1169,9 +1161,7 @@ final class ViewerViewModel: ObservableObject {
         // 1世代ぶん残留していた。currentImagesのdidSet→scheduleHighResolutionSourceLoadは
         // 空の範囲を見て即座に戻るだけなので、この代入順で問題ない。
         currentImages = []
-        highResolutionSourceImages = []
-        highResolutionSourceKeys = []
-        loupeCombinedSourceImage = nil
+        discardHighResolutionSource()
         zoomMemoryRegistration.end()
         // StackNest の本のセッションと書き戻しの役も手放す(2026-10-18 のレビュー: 手放していなかったので、SwiftUI が旧世代の
         // ビューモデルを抱えている間、部品のページのキャッシュ(最大 64 MiB)と URLSession が残った)。書き戻しの役は上の
@@ -1343,7 +1333,7 @@ final class ViewerViewModel: ObservableObject {
                 // アニメーションで通過中(待ち行列に処理待ちが残っている)にページ境界へ
                 // 達した場合、次の本への移動などの境界処理は待ち行列が空になってから、
                 // あらためてこの関数が呼ばれたときに行う(ここでは何もしない)。
-                handleForwardBoundary()
+                performLastPageBehavior(preferences.lastPageBehavior)
             }
         } else {
             let step = backwardStepSize(from: baseIndex, fallback: forwardStep)
@@ -1352,7 +1342,7 @@ final class ViewerViewModel: ObservableObject {
             } else if baseIndex != 0 {
                 enqueuePageFlip(to: 0)
             } else if pageFlipQueue.isEmpty {
-                handleBackwardBoundary()
+                performFirstPageBehavior(preferences.firstPageBehavior)
             }
         }
     }
@@ -1837,8 +1827,7 @@ final class ViewerViewModel: ObservableObject {
     /// 引き起こさない。(実体のキャッシュはPageLoaderのNSCacheが担うので、
     /// 呼び出し側でThumbnailを保持しておけば、二重にキャッシュすることにはならない)
     func loadThumbnail(at index: Int) async -> CGImage? {
-        guard book.pages.indices.contains(index) else { return nil }
-        return await pageLoader.thumbnail(at: index)
+        await pageLoader.thumbnail(at: index)
     }
 
     /// ページ一覧(グリッド)用。セルの大きさに合わせた解像度でサムネイルを返す
@@ -1857,8 +1846,7 @@ final class ViewerViewModel: ObservableObject {
     }
 
     func loadGridThumbnail(at index: Int, maxPixelSize: CGFloat) async -> CGImage? {
-        guard book.pages.indices.contains(index) else { return nil }
-        return await pageLoader.gridThumbnail(at: index, maxPixelSize: maxPixelSize)
+        await pageLoader.gridThumbnail(at: index, maxPixelSize: maxPixelSize)
     }
 
     /// ページ一覧(グリッド)のセルにカーソルをホバーしたときの拡大プレビュー用
@@ -1873,8 +1861,7 @@ final class ViewerViewModel: ObservableObject {
     /// - Parameter isHovered: 利用者がいまホバーしているプレビューか(StackNest の本では表示の列で取り寄せる ――
     ///   PageLoader.gridThumbnail の asksAsDisplay)。環境設定「表示中のサムネイルの拡大画像を先読み」の先読みは false。
     func loadPreviewImage(at index: Int, isHovered: Bool = true) async -> CGImage? {
-        guard book.pages.indices.contains(index) else { return nil }
-        return await pageLoader.gridThumbnail(
+        await pageLoader.gridThumbnail(
             at: index, maxPixelSize: preferences.thumbnailHoverPreviewPixelSize, usesDiskCache: false,
             asksAsDisplay: isHovered
         )
@@ -1897,8 +1884,7 @@ final class ViewerViewModel: ObservableObject {
     /// そちらへ委譲する。書き出す拡張子も一緒に返るため、呼び出し側は
     /// PDFのときだけ拡張子を読み替える、といった場合分けを持たずに済む。
     func exportableImage(at index: Int) async throws -> (data: Data, fileExtension: String)? {
-        guard book.pages.indices.contains(index) else { return nil }
-        return try await pageLoader.exportableImage(at: index)
+        try await pageLoader.exportableImage(at: index)
     }
 
     /// 上が返すであろう拡張子だけを、画像データを読まずに求める。
@@ -1914,14 +1900,12 @@ final class ViewerViewModel: ObservableObject {
     /// 「見開きを結合してエクスポート」で、2枚の画像を合成するために使う、ダウンサンプリング
     /// しないフルサイズの画像。
     func fullResolutionImage(at index: Int) async -> CGImage? {
-        guard book.pages.indices.contains(index) else { return nil }
-        return await pageLoader.fullResolutionImage(at: index)
+        await pageLoader.fullResolutionImage(at: index)
     }
 
     /// 「原寸大」のウインドウに出す、表示用より大きい元の寸法の画像(PageLoader.actualSizeImage)。表示用と同じなら nil。
     func actualSizeImage(at index: Int) async -> CGImage? {
-        guard book.pages.indices.contains(index) else { return nil }
-        return await pageLoader.actualSizeImage(at: index)
+        await pageLoader.actualSizeImage(at: index)
     }
 
     // MARK: - ブックマーク
@@ -1996,16 +1980,16 @@ final class ViewerViewModel: ObservableObject {
         }.sorted { $0.pageIndex < $1.pageIndex }
     }
 
-    /// EPUBの目次(nav.xhtml)から、ブックマークを自動的に取り込む(設計コンセプト7.5節「逆方向」)。
+    /// EPUBの目次(nav.xhtml)・PDFのアウトライン(しおり)から、ブックマークを自動的に取り込む(設計コンセプト7.5節「逆方向」)。
     /// この本にまだブックマークが1件も無い場合に限り行う。目次が無い/解析できない/リンク先が
     /// どのページにも一致しない場合は何もしない。EPUB2形式のtoc.ncxへのフォールバックは
     /// 未対応(EpubStructureResolver.resolveTableOfContentsIfReadableのコメント参照)。
     ///
-    /// EPUBのzipコンテナを(BookLoader.loadEpubとは別に)もう一度読み直す必要がある
-    /// (MangaBook自体は目次データを保持していないため。本を開くたびに毎回この処理を行うのは
-    /// 無駄になるが、実際にファイルへ書き込む(ブックマークを追加する)のは最初の1回だけで、
+    /// ファイルを(BookLoaderとは別に)もう一度読み直す必要がある(MangaBook自体は目次データを保持していないため。PDFは
+    /// BookLoader側がページ描画用のCGPDFDocumentしか開いておらず、アウトラインの読み取りにはPDFKitを使う。本を開くたびに毎回
+    /// この処理を行うのは無駄になるが、実際にファイルへ書き込む(ブックマークを追加する)のは最初の1回だけで、
     /// 2回目以降はbookmarks.isEmptyがfalseになるため、そもそもこのメソッド自体が呼ばれない)。
-    private func autoImportEpubTableOfContentsAsBookmarksIfNeeded() async {
+    private func autoImportTableOfContentsIfNeeded(isEpub: Bool) async {
         guard !hasAnyBookmark else { return }
         // 前に開いたとき目次が空だった(同じ本体のまま)なら、読み直さない(sourceProbe のコメント)。
         if await sourceProbe()?.tableOfContentsIsEmpty == true { return }
@@ -2013,8 +1997,9 @@ final class ViewerViewModel: ObservableObject {
         // nil = 読めなかった(「目次が無い」とは覚えない。2026-09-26 ―― 瞬断した NAS の本が、ファイルが変わるまで目次を取り込まれ
         // なくなった。EpubStructureResolver.resolveTableOfContentsIfReadable)。
         // 本のファイルを読むブロッキング I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached` で、応答しない
-        // 共有の本を開くと協調スレッドプールのスレッドを塞いだ)。下の書誌・ComicInfo・アウトラインも同じ。
-        let entries: [EpubTOCEntry]? = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [EpubTOCEntry]? in
+        // 共有の本を開くと協調スレッドプールのスレッドを塞いだ)。下の書誌・ComicInfo も同じ。
+        let entries = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [TableOfContentsEntry]? in
+            guard isEpub else { return PDFStructureResolver.resolveOutlineIfReadable(url: sourceURL) }
             guard let reader = try? makeArchiveReader(kind: .zip, url: sourceURL),
                   let structure = try? EpubStructureResolver.resolve(reader: reader)
             else { return nil }
@@ -2023,7 +2008,7 @@ final class ViewerViewModel: ObservableObject {
         // 後始末をしたビューアは書かない(importComicInfoIfNeeded の頭のコメント)。
         guard let entries, !hasReleasedResources else { return }
         if entries.isEmpty { noteSourceProbe(.init(tableOfContentsIsEmpty: true)) }
-        importAutoTOCEntries(entries.map { (title: $0.title, pageIndex: $0.pageIndex) })
+        importAutoTOCEntries(entries)
     }
 
     /// この本のファイルに取り込むものが無かった記録(BookPageListCache.Entry.sourceProbe。2026-09-25 の監査)。取り込み
@@ -2057,7 +2042,7 @@ final class ViewerViewModel: ObservableObject {
     /// 行の印(`BookMetadata.didImportSourceMetadata`)で覚える。ファイル側に意味のある値が1つも無い場合は何もしない。
     ///
     /// 読み込み・解析は本を開く処理をブロックしないよう FileSystem の上で行う
-    /// (autoImportEpubTableOfContentsAsBookmarksIfNeededと同じ方針)。
+    /// (autoImportTableOfContentsIfNeededと同じ方針)。
     private func importSourceMetadataIfNeeded(isEpub: Bool) async {
         guard needsSourceMetadataImport else { return }
         // 書くときに使う規則(`storeSourceMetadata`)は、起動の直後なら設定ファイルを読み終えてから(読む前は同梱の規則)。
@@ -2113,7 +2098,7 @@ final class ViewerViewModel: ObservableObject {
     /// cbz/cbr/cb7・画像フォルダを初めて開いたときに、ルート直下の`ComicInfo.xml`から
     /// 書誌メタデータ・読み方向・ブックマークをDBの初期値として取り込む。
     ///
-    /// EPUB/PDFの取り込み(importSourceMetadataIfNeeded / autoImport*AsBookmarksIfNeeded)と
+    /// EPUB/PDFの取り込み(importSourceMetadataIfNeeded / autoImportTableOfContentsIfNeeded)と
     /// 同じ方針:
     /// - 既にDB側に値がある項目には触れない(ファイル側はあくまで初期値)。
     /// - 読み込み・解析は本を開く処理をブロックしないよう FileSystem の上で行う。
@@ -2242,38 +2227,15 @@ final class ViewerViewModel: ObservableObject {
             guard rawPages.indices.contains(bookmark.pageIndex),
                   let index = effectiveIndexByKey[rawPages[bookmark.pageIndex].sortKey]
             else { return nil }
-            return (title: bookmark.name, pageIndex: index)
+            return TableOfContentsEntry(title: bookmark.name, pageIndex: index)
         })
     }
 
-    /// PDFのアウトライン(しおり)から、ブックマークを自動的に取り込む。autoImportEpub
-    /// TableOfContentsAsBookmarksIfNeededのPDF版で、役割・タイミングの制約(ブックマークが
-    /// 1件も無い場合に限る等)はすべて同じ(詳細はそちらのコメント参照)。
-    ///
-    /// PDFもEPUBと同じく(BookLoader.loadPDFとは別に)PDFKitでもう一度読み直す必要がある
-    /// (MangaBook自体はアウトラインデータを保持していないため。BookLoader側はページ描画に
-    /// 使うCGPDFDocumentしか開いておらず、アウトラインの読み取りにはPDFKitを使うため
-    /// (PDFStructureResolver.resolveOutlineIfReadable参照)、どのみち専用の読み込みが必要になる)。
-    private func autoImportPDFOutlineAsBookmarksIfNeeded() async {
-        guard !hasAnyBookmark else { return }
-        let sourceURL = book.sourceURL
-        if await sourceProbe()?.tableOfContentsIsEmpty == true { return }
-        // nil = PDF を開けなかった(「アウトラインが無い」とは覚えない。2026-09-26。resolveOutlineIfReadable)。
-        let entriesOrNil = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> [PDFOutlineEntry]? in
-            PDFStructureResolver.resolveOutlineIfReadable(url: sourceURL)
-        }
-        // 後始末をしたビューアは書かない(importComicInfoIfNeeded の頭のコメント)。
-        guard let entries = entriesOrNil, !hasReleasedResources else { return }
-        if entries.isEmpty { noteSourceProbe(.init(tableOfContentsIsEmpty: true)) }
-        importAutoTOCEntries(entries.map { (title: $0.title, pageIndex: $0.pageIndex) })
-    }
-
     /// EPUBの目次/PDFのアウトラインから取り込んだ項目を、実際にブックマークとしてSwiftDataへ
-    /// 挿入する共通処理。呼び出し元(autoImportEpubTableOfContentsAsBookmarksIfNeeded/
-    /// autoImportPDFOutlineAsBookmarksIfNeeded)が FileSystem の上の読み込みを待っている間に、
+    /// 挿入する共通処理。呼び出し元(autoImportTableOfContentsIfNeeded)が FileSystem の上の読み込みを待っている間に、
     /// ユーザーが手動でブックマークを追加した可能性もゼロではないため、書き込み直前に
     /// もう一度bookmarks.isEmptyを確認する。
-    private func importAutoTOCEntries(_ entries: [(title: String, pageIndex: Int)]) {
+    private func importAutoTOCEntries(_ entries: [TableOfContentsEntry]) {
         guard !entries.isEmpty, !hasAnyBookmark else { return }
 
         let rows = entries.filter { book.pages.indices.contains($0.pageIndex) }.map { entry in
@@ -2330,7 +2292,7 @@ final class ViewerViewModel: ObservableObject {
         return bookmarkStore.addBookmark(
             bookID: book.id, pageIndex: index,
             // 鍵を必ず持たせる(Bookmark.pageKey参照)。並び順が変わっても同じ画像を指し続ける。
-            pageKey: book.pages.indices.contains(index) ? book.pages[index].sortKey : nil,
+            pageKey: pageKey(at: index),
             name: "\(pagePrefix) \(index + 1)", anchors: book.recordAnchors, recording: recording
         )
     }
@@ -2429,10 +2391,7 @@ final class ViewerViewModel: ObservableObject {
             onPageBoundaryRequest?(.openSiblingBook(
                 forward: true, landsOnEdge: behavior == .nextBookFirstPage, continuesSlideshow: true
             ))
-        case .ask:
-            stopSlideshow()
-            pendingBoundaryPrompt = .forward
-        case .returnToWelcome, .closeTab, .closeWindow, .none:
+        case .ask, .returnToWelcome, .closeTab, .closeWindow, .none:
             stopSlideshow()
             performLastPageBehavior(behavior)
         }
@@ -2511,10 +2470,14 @@ final class ViewerViewModel: ObservableObject {
         } else {
             highResolutionSourceLoadTask?.cancel()
             highResolutionSourceLoadTask = nil
-            highResolutionSourceImages = []
-            highResolutionSourceKeys = []
-            loupeCombinedSourceImage = nil
+            discardHighResolutionSource()
         }
+    }
+
+    private func discardHighResolutionSource() {
+        highResolutionSourceImages = []
+        highResolutionSourceKeys = []
+        loupeCombinedSourceImage = nil
     }
 
     /// 画面に出ている見開き(currentIndex..<currentIndex+currentImages.count)のページの鍵。
@@ -2534,9 +2497,7 @@ final class ViewerViewModel: ObservableObject {
         highResolutionSourceLoadTask?.cancel()
         let indices = Array(currentIndex..<(currentIndex + currentImages.count))
         guard !indices.isEmpty else {
-            highResolutionSourceImages = []
-            highResolutionSourceKeys = []
-            loupeCombinedSourceImage = nil
+            discardHighResolutionSource()
             return
         }
         // 別のページへ移ったなら、取得を待たずに前のページの像を捨てる(監査 V-2)。その間は ViewerView が表示用の
@@ -2544,9 +2505,7 @@ final class ViewerViewModel: ObservableObject {
         // 捨てない ―― 拡大鏡が一瞬だけ粗い像に落ちるのを避ける。
         let keys = currentSpreadPageKeys
         if keys != highResolutionSourceKeys {
-            highResolutionSourceImages = []
-            highResolutionSourceKeys = []
-            loupeCombinedSourceImage = nil
+            discardHighResolutionSource()
         }
         // ここで取得するimages自体はbook順(currentIndexが先頭)のまま保持する
         // (highResolutionSourceImagesはcurrentImagesと同じ順序であるという前提を崩さないため)。
@@ -2595,29 +2554,12 @@ final class ViewerViewModel: ObservableObject {
 
     // MARK: - 境界処理(最初/最後のページでの挙動)
 
-    private func handleForwardBoundary() {
-        // 「毎回確認」だけは、ここでは何も実行せずViewerViewへシートの表示を頼む。
-        // 選ばれた挙動はperformLastPageBehavior(_:)へ戻ってくる。
-        guard preferences.lastPageBehavior != .ask else {
-            pendingBoundaryPrompt = .forward
-            return
-        }
-        performLastPageBehavior(preferences.lastPageBehavior)
-    }
-
-    private func handleBackwardBoundary() {
-        guard preferences.firstPageBehavior != .ask else {
-            pendingBoundaryPrompt = .backward
-            return
-        }
-        performFirstPageBehavior(preferences.firstPageBehavior)
-    }
-
     /// 最後のページで「次のページへ」の操作をしたときの挙動を実行する。
-    /// 環境設定がそのまま実行できる場合(handleForwardBoundary)と、「毎回確認」のシートで
-    /// ユーザーが選んだ場合(ViewerView)の両方から呼ばれる。
+    /// 環境設定に従う場合(advance・スライドショー)と、「毎回確認」のシートでユーザーが選んだ場合(ViewerView)の両方から
+    /// 呼ばれる。「毎回確認」だけは何も実行せずViewerViewへシートの表示を頼む(シートの選択肢には出さない ――
+    /// LastPageBehavior.promptChoices。選ばれた挙動はここへ戻ってくる)。
     func performLastPageBehavior(_ behavior: LastPageBehavior) {
-        pendingBoundaryPrompt = nil
+        pendingBoundaryPrompt = behavior == .ask ? .forward : nil
         switch behavior {
         case .loop:
             cancelPendingPageFlip()
@@ -2634,9 +2576,6 @@ final class ViewerViewModel: ObservableObject {
             onPageBoundaryRequest?(.closeTab)
         case .closeWindow:
             onPageBoundaryRequest?(.closeWindow)
-        // .askはシートの選択肢には出さない(LastPageBehavior.promptChoices参照)ので、
-        // ここへ来るのは環境設定が.askのまま渡された場合だけ。無限にシートを出し直しても
-        // 仕方がないので何もしない。
         case .none, .ask:
             break
         }
@@ -2645,7 +2584,7 @@ final class ViewerViewModel: ObservableObject {
     /// 最初のページで「前のページへ」の操作をしたときの挙動を実行する
     /// (performLastPageBehavior(_:)の逆向き。呼ばれ方も同じ)。
     func performFirstPageBehavior(_ behavior: FirstPageBehavior) {
-        pendingBoundaryPrompt = nil
+        pendingBoundaryPrompt = behavior == .ask ? .backward : nil
         switch behavior {
         case .loop:
             cancelPendingPageFlip()
@@ -2671,8 +2610,7 @@ final class ViewerViewModel: ObservableObject {
         // StackNest へ書き戻すページ。番号は今の並び(除外・並べ替えの後)の位置ではなく、ページの名前が持つ StackNest の
         // ページ番号(StackNestPageNaming)。読書位置の行を消した後(readingStateID が nil)でも StackNest の位置は進めてよいので、
         // その判定より前に置く。
-        if let stackNestProgress, book.pages.indices.contains(currentIndex),
-           let page = StackNestPageNaming.pageIndex(fromEntryName: book.pages[currentIndex].sortKey) {
+        if let stackNestProgress, let page = pageKey(at: currentIndex).flatMap(StackNestPageNaming.pageIndex(fromEntryName:)) {
             stackNestProgress.note(page: page)
         }
         // DB へ書かない本・消した行へは何も書かない(readingStateIDのコメント参照)。手放した後の書き込みも窓口が保存する
@@ -2688,7 +2626,7 @@ final class ViewerViewModel: ObservableObject {
         let (index, shownMode, shownDirection, shownScaling) = (currentIndex, displayMode, readingDirection, scalingMode)
         // 鍵も一緒に保存する。並び順が変わっても同じページに戻れるようにするため
         // (Bookmark.pageKey / BookReadingState.lastPageKeyのコメント参照)。
-        let pageKey = book.pages.indices.contains(currentIndex) ? book.pages[currentIndex].sortKey : nil
+        let pageKey = pageKey(at: currentIndex)
         // 保存は窓口がこの回の終わりに送る(段 8。以前はこのビューアの 0.4 秒のデバウンスで、メインで保存していた頃に
         // ホイールの連続のページ送りで画像の更新が遅れないためのものだった ―― 保存はもうメインの外)。
         // 表示の設定が変わったら、本を開いていない画面(編集ウインドウの右ペイン)の「最後に表示していた向き」が読み直す
@@ -2861,8 +2799,8 @@ final class ViewerViewModel: ObservableObject {
         guard height > 0 else { return false }
         let ratio = Double(width) / Double(height)
         let result = ratio >= preferences.singlePageAspectRatioThreshold
-        if let pageIndex, book.pages.indices.contains(pageIndex) {
-            wideImageCache[book.pages[pageIndex].sortKey] = result
+        if let pageKey = pageIndex.flatMap(pageKey(at:)) {
+            wideImageCache[pageKey] = result
         }
         return result
     }
@@ -2871,8 +2809,7 @@ final class ViewerViewModel: ObservableObject {
     /// backwardStepSize/forwardStepSizeが、画像を読み込み直さずに同期的に参照するために使う
     /// (wideImageCacheのコメント参照)。
     private func cachedIsWideImage(at index: Int) -> Bool? {
-        guard book.pages.indices.contains(index) else { return nil }
-        return wideImageCache[book.pages[index].sortKey]
+        pageKey(at: index).flatMap { wideImageCache[$0] }
     }
 
     /// コンテキストメニュー「情報を見る」(ユーザー要望)から、指定ページの画像ファイル情報を
@@ -2880,8 +2817,7 @@ final class ViewerViewModel: ObservableObject {
     /// 返す(通常は現在表示中のページのため、loadCurrentSpreadの時点で取得を開始しており、
     /// メニューを開くまでには揃っているはず)。
     func pageImageInfo(atIndex index: Int) -> PageImageInfo? {
-        guard book.pages.indices.contains(index) else { return nil }
-        return pageImageInfoCache[book.pages[index].sortKey]
+        pageKey(at: index).flatMap { pageImageInfoCache[$0] }
     }
 
     /// 鍵のページの画像ファイル情報。キャッシュに無ければ取得して入れてから返す。「情報を見る」のパネルが、
@@ -2900,9 +2836,7 @@ final class ViewerViewModel: ObservableObject {
     /// indexのページの画像ファイル情報を取得し、pageImageInfoCacheへ格納する。既に取得済みの
     /// ページは何もしない(同じページに何度も右クリックしても取得し直さない)。
     private func cachePageImageInfo(at index: Int) {
-        guard book.pages.indices.contains(index) else { return }
-        let key = book.pages[index].sortKey
-        guard pageImageInfoCache[key] == nil else { return }
+        guard let key = pageKey(at: index), pageImageInfoCache[key] == nil else { return }
         let task = Task { [weak self] in
             guard let self, let info = await self.pageLoader.pageImageInfo(at: index) else { return }
             self.pageImageInfoCache[key] = info
@@ -3004,8 +2938,7 @@ final class ViewerViewModel: ObservableObject {
     /// ページの一時的な失敗)。ページを送るたびに呼ばれる。恒久的な失敗は、直前に知らせたのと同じ種類なら showStackNestFailure が
     /// 出さない。一時的な失敗は読めなかったページのたびに出す(直ったかどうかは、次に読めるかで分かる)。
     private func showStackNestPageFailureIfNeeded(at index: Int) {
-        let page = book.pages.indices.contains(index)
-            ? StackNestPageNaming.pageIndex(fromEntryName: book.pages[index].sortKey) : nil
+        let page = pageKey(at: index).flatMap(StackNestPageNaming.pageIndex(fromEntryName:))
         guard let failure = stackNestBook?.pageFailureToShow(page: page) else { return }
         showStackNestFailure(failure)
     }
@@ -3147,7 +3080,7 @@ final class ViewerViewModel: ObservableObject {
     ///
     /// page-spread-left/rightは実際の画面上の左右を指す(EPUB仕様上、page-progression-directionに
     /// 応じて著者側が画面上の位置として付与する値。DB由来のPageLayoutState.spreadLeft/
-    /// spreadRightも、anchor(forPageAtIndex:explicitState:)/anchorPinStatesのコメントで説明して
+    /// spreadRightも、LayoutAutoCalculator.spreadStatesのコメントで説明して
     /// いる通り、常に画面上の左右と一致させる設計にしている)。そのため「targetIndex自身が
     /// 見開きの起点(1枚目、=読み順で先に読むページ)にはなれない位置」「次のページ
     /// (targetIndex+1)が単独、またはtargetIndexより後ろのページと組むべき位置」は、読み方向に
@@ -3431,12 +3364,8 @@ final class ViewerViewModel: ObservableObject {
     func resolveLayoutReplacement(applyExisting: Bool) {
         guard pendingLayoutReplacementStatus != nil else { return }
         // 指紋は開いたときに取ったもの(openedFingerprint。ここで stat し直さない ―― R1-2)。
-        if applyExisting {
-            layoutStore.acceptCurrentContent(book: book, recording: recording, fingerprint: openedFingerprint)
-        } else {
-            layoutStore.discardPageLayout(forBookID: book.id)
-            layoutStore.acceptCurrentContent(book: book, recording: recording, fingerprint: openedFingerprint)
-        }
+        if !applyExisting { layoutStore.discardPageLayout(forBookID: book.id) }
+        layoutStore.acceptCurrentContent(book: book, recording: recording, fingerprint: openedFingerprint)
         pendingLayoutReplacementStatus = nil
         // 差し替えの疑いがある間は見送っていたEPUB/PDFのレイアウト情報の取り込みを、
         // ここで行う(init冒頭のコメント参照)。「破棄する」を選んだ場合はレイアウトが消え、取り込み済みの印も
@@ -3658,7 +3587,7 @@ final class ViewerViewModel: ObservableObject {
         // (honorsPredecessorClaimのコメント参照)。
         currentIndex = normalizedAnchorIndex(clampedIndex, honorsPredecessorClaim: focusPageKey != nil)
 
-        // 以下2つの枝はどちらもignorePreviousDisplayedRange: trueでloadCurrentSpreadを呼ぶ。
+        // 下のloadCurrentSpreadはignorePreviousDisplayedRange: trueで呼ぶ。
         // レイアウトデータの読み直しは「同じ位置の描き直し」であってページ送りではないため、
         // 「直前に表示していたページを新しい相方として再利用しない」制約(lastDisplayedPageRange、
         // shouldPairWithNextPage参照)を適用してはいけない ―― その「直前に表示していたページ」は、
@@ -3671,52 +3600,29 @@ final class ViewerViewModel: ObservableObject {
         // ペア判定が横長ヒューリスティック側へ落ち、そこで初めてこの制約に引っかかっていた
         // (明示指定が残っているうちはshouldPairWithNextPageが手前で結論を出すため表面化しない)。
         //
-        // ページ一覧を作り直した場合(updatedBookがある側)は、lastDisplayedPageRangeの
+        // ページ一覧を作り直した場合(updatedBookがある)は、lastDisplayedPageRangeの
         // インデックス自体が古い並びを指していて意味を失っているため、なおさら参照しない。
-        if let updatedBook {
-            startRedraw { viewer in
-                // コントラスト補正設定が(他ウインドウ等から)変わっていれば、表示の再計算より
-                // 前にpageLoaderへ反映しておく(setContrastCorrectionEnabledがキャッシュを
-                // 消去するため、これより後にloadCurrentSpreadを呼ばないと古い見た目のまま
-                // キャッシュから返ってしまう)。
-                if newContrastCorrectionEnabled != previousContrastCorrectionEnabled {
-                    await viewer.pageLoader.setContrastCorrectionEnabled(newContrastCorrectionEnabled)
-                }
-                if rotationsChanged { await viewer.pageLoader.setRotationOverrides(newRotations) }
-                // pageLoader(actor)側のindex基準の参照も、新しいbook.pagesの並びに揃える。
-                // 表示の再計算(loadCurrentSpread)より前に必ず終えておく必要があるため、
-                // 同じTask内で順番に行う。
-                await viewer.pageLoader.updateBook(updatedBook)
-                await viewer.loadCurrentSpread(ignorePreviousDisplayedRange: true)
+        //
+        // ページが同じでも、読み方向・見開き強制(この関数の冒頭で反映済み)や、focusPageKeyによる表示移動、
+        // コントラスト補正設定が変わった可能性があるため、現在の表示は必ず再計算する。
+        startRedraw { [updatedBook] viewer in
+            // コントラスト補正設定が(他ウインドウ等から)変わっていれば、表示の再計算より
+            // 前にpageLoaderへ反映しておく(setContrastCorrectionEnabledがキャッシュを
+            // 消去するため、これより後にloadCurrentSpreadを呼ばないと古い見た目のまま
+            // キャッシュから返ってしまう)。
+            if newContrastCorrectionEnabled != previousContrastCorrectionEnabled {
+                await viewer.pageLoader.setContrastCorrectionEnabled(newContrastCorrectionEnabled)
             }
-        } else {
-            // 読み方向・見開き強制(この関数の冒頭で反映済み)や、focusPageKeyによる表示移動、
-            // コントラスト補正設定が変わった可能性があるため、現在の表示を再計算する。
-            startRedraw { viewer in
-                if newContrastCorrectionEnabled != previousContrastCorrectionEnabled {
-                    await viewer.pageLoader.setContrastCorrectionEnabled(newContrastCorrectionEnabled)
-                }
-                if rotationsChanged { await viewer.pageLoader.setRotationOverrides(newRotations) }
-                await viewer.loadCurrentSpread(ignorePreviousDisplayedRange: true)
-            }
+            if rotationsChanged { await viewer.pageLoader.setRotationOverrides(newRotations) }
+            // pageLoader(actor)側のindex基準の参照も、新しいbook.pagesの並びに揃える。
+            // 表示の再計算(loadCurrentSpread)より前に必ず終えておく必要があるため、
+            // 同じTask内で順番に行う。
+            if let updatedBook { await viewer.pageLoader.updateBook(updatedBook) }
+            await viewer.loadCurrentSpread(ignorePreviousDisplayedRange: true)
         }
     }
 
     // MARK: - レイアウト操作(3節)
-
-    /// 現在表示中のページの並び(pageKey)。単一表示、または見開き表示中でも実際には
-    /// 相手が見つからず1枚だけ表示されている場合は1件、見開きで2ページとも表示されている
-    /// 場合は2件(読み順)。3.1節「自動でレイアウトする」の起点(anchor)、および3.2節の
-    /// 個別ページ操作の対象特定に使う。
-    private var currentAnchorPageKeys: [String] {
-        guard book.pages.indices.contains(currentIndex) else { return [] }
-        var keys = [book.pages[currentIndex].sortKey]
-        let partnerIndex = currentIndex + 1
-        if currentImages.count > 1, book.pages.indices.contains(partnerIndex) {
-            keys.append(book.pages[partnerIndex].sortKey)
-        }
-        return keys
-    }
 
     /// orderedPageKeysの各ページについて、横長画像(見開き表示中でも単ページ扱いにすべき)
     /// かどうかを判定する。PageLoader.pageSize(at:)(ピクセルデコードを伴わない、フォーマットの
@@ -3757,38 +3663,6 @@ final class ViewerViewModel: ObservableObject {
         return result
     }
 
-    /// 3.2節の操作で選んだstateから、LayoutAutoCalculatorへ渡すべきAnchor(伝播計算の起点)を
-    /// 組み立てる。
-    ///
-    /// 「見開き右」「見開き左」は、実際の画面上の右/左と常に一致させる(ユーザー報告:
-    /// 右開きの本で自動レイアウトすると、画面右のページが「見開き左」、画面左のページが
-    /// 「見開き右」として編集ウインドウに表示され、実際の表示とズレていた)。読み方向
-    /// (readingDirection)によって「最初に読むページ(ファイル順で早い方)」が画面のどちら側に
-    /// 表示されるかが変わる(右開き=右、左開き=左。orderedCurrentImages参照)ため、
-    /// どちらのページと組むか(前のページ/次のページ)の判定も読み方向で入れ替える。
-    /// - 右開き(readingDirection == .rightToLeft): 「見開き右」は最初に読むページ=次の
-    ///   ページと組む(自身が見開きの起点)。「見開き左」は2番目に読むページ=直前のページと組む。
-    /// - 左開き: 「見開き右」は直前のページと組む(従来通り)。「見開き左」は次のページと組む。
-    private func anchor(forPageAtIndex index: Int, explicitState: PageLayoutState) -> LayoutAutoCalculator.Anchor {
-        let pageKey = book.pages[index].sortKey
-        let pairsWithNextPage: Bool
-        switch explicitState {
-        case .spreadRight:
-            pairsWithNextPage = readingDirection == .rightToLeft
-        case .spreadLeft:
-            pairsWithNextPage = readingDirection != .rightToLeft
-        case .single, .excluded:
-            return .init(pageKeys: [pageKey])
-        }
-        if pairsWithNextPage {
-            guard index + 1 < book.pages.count else { return .init(pageKeys: [pageKey]) }
-            return .init(pageKeys: [pageKey, book.pages[index + 1].sortKey])
-        } else {
-            guard index - 1 >= 0 else { return .init(pageKeys: [pageKey]) }
-            return .init(pageKeys: [book.pages[index - 1].sortKey, pageKey])
-        }
-    }
-
     /// 3.2節: 指定したページ(単一表示なら現在のページ、見開き表示なら左右いずれか)を、
     /// 指定した状態に設定する。scopeが.thisPageOnly以外の場合、3.3節の伝播範囲選択に従って
     /// 周辺ページのレイアウトも横長ヒューリスティック+パリティ計算で再計算する。
@@ -3801,83 +3675,36 @@ final class ViewerViewModel: ObservableObject {
     /// 選択肢(2.3節・3.3節で触れられている「既存の除外設定を保持しますか、それとも解除しますか」)
     /// は未実装で、常に「保持する」(既存の除外ページには触れない)として動作する。
     func setPageLayout(atIndex index: Int, to state: PageLayoutState, scope: LayoutPropagationScope) async {
-        guard recording == .kept, book.pages.indices.contains(index) else { return }
-        // 呼び出し元(コンテキストメニュー/Layoutメニュー)が直接操作したページ。anchorPinStates/
-        // 伝播計算より前、book.pagesがまだ書き換わっていない時点で控えておく(ユーザー要望:
-        // 更新後のビューア画面にこのページを表示に含める。reloadLayoutData(focusPageKey:)参照)。
-        let targetPageKey = book.pages[index].sortKey
-
-        guard scope != .thisPageOnly else {
-            // 「このページだけ」は、ユーザーが直接操作したページ自身の行だけを書き換える。
-            // 以前はここでもwriteAnchorPin(見開き左/右の相方ページへの書き込みを含む)を
-            // 呼んでいたが、「ページ2を見開き左に設定すると、指示していないページ3まで
-            // 見開き右に変わる」というユーザー報告により、相方ページへは触れない仕様に変更した。
-            // 見開き左/右は、相方ページに明示的な設定が無くても表示時に自動でペアと判定される
-            // (shouldPairWithNextPage/layoutHint参照: 隣接する2ページのどちらか一方でも
-            // 明示指定があれば、もう一方がcenter/left(または center/right)相当でない限りペア
-            // 表示になる)ため、相方ページの行を書き換える必要は無い。
-            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
-            layoutStore.setPageLayoutState(for: book, pageKey: targetPageKey, state: state, recording: recording)
-            reloadLayoutData(focusPageKey: targetPageKey)
-            layoutStore.noteEditedPage(targetPageKey, ofBookID: book.id)
-            return
-        }
-
-        let pageAnchor = anchor(forPageAtIndex: index, explicitState: state)
+        // 呼び出し元(コンテキストメニュー/Layoutメニュー)が直接操作したページ。伝播計算より前、book.pagesがまだ
+        // 書き換わっていない時点で控えておく(ユーザー要望: 更新後のビューア画面にこのページを表示に含める。
+        // reloadLayoutData(focusPageKey:)参照)。
+        guard recording == .kept, let targetPageKey = pageKey(at: index) else { return }
 
         // 除外に設定した場合、このページ自身はパリティ計算の対象から外す(2.2節・3.3節: 除外
         // ページは計算から除外する)。それ以外の既存の除外ページは、そもそもbook.pagesに
         // 含まれていない(prepareBook時点で除去済み)ため、自然に計算対象から外れている。
-        var orderedKeys = book.pages.map(\.sortKey)
-        if state == .excluded {
-            orderedKeys.removeAll { $0 == book.pages[index].sortKey }
-        }
-
+        var orderedKeys = scope == .thisPageOnly ? [] : book.pages.map(\.sortKey)
+        if state == .excluded { orderedKeys.removeAll { $0 == targetPageKey } }
         let wideness = await wideImageAspectRatios(for: orderedKeys)
-        let planned = LayoutAutoCalculator.recalculate(
-            orderedPageKeys: orderedKeys, anchor: pageAnchor, scope: scope,
+        writeLayout(LayoutAutoCalculator.states(
+            setting: targetPageKey, to: state, in: orderedKeys, scope: scope,
             isWideImage: { wideness[$0] ?? false }, isRightToLeft: readingDirection == .rightToLeft
-        )
-        // 1件ずつではなく、まとめて1回のトランザクションとして書き込む
-        // (LayoutStore.setPageLayoutStatesのコメント参照)。起点ページ自身への書き込み
-        // (anchorPinStates)も、別の書き込みとして分けずにここへマージして1回で済ませる
-        // (以前は後続のwriteAnchorPinが更に1〜2回setPageLayoutStateを呼んでいたため、
-        // 1回のレイアウト操作でsave()+通知が最大3回発生していた。anchorPinStatesのコメント参照)。
-        //
-        // マージの向きは「anchorPinStatesがplannedを上書きする」。これは以前
-        // writeAnchorPinをplannedの適用より後に呼んでいたのと同じ意味になる(以前はplannedより
-        // 前に呼んでいたため、直後にplannedで上書きされてしまうケースがあった。下のコメント参照)。
-        //
-        // 経緯(ユーザー報告): 本の先頭ページを「見開き左」に設定しても、実際には「単一
-        // ページ」に置き換わってしまう不具合があった。原因は書き込み順序にあった:
-        // writeAnchorPinを先に呼ぶと、いったんは正しくspreadLeftが書き込まれるが、
-        // scope==.wholeBookの場合、直後にLayoutAutoCalculator.recalculateが内部で
-        // anchorPin(起点の組み合わせをそのまま固定する処理。本来はautoLayoutFromCurrentView()
-        // 向けに「現在表示されている組み合わせ」から起点の状態を再構成するための関数で、
-        // ユーザーが直接指定したstateそのものは知らない)を再計算し、plannedに含めてしまう。
-        // 先頭ページは相方(1つ前のページ)が存在しないためAnchorが1件だけになり、この場合
-        // anchorPinの実装は常に.singleを返す(2ページ揃った通常のケースでは「見開き左/右」を
-        // 返すため、この不具合は表面化しなかった)。この.singleが後から
-        // layoutStore.setPageLayoutStates(planned)で書き込まれ、直前にwriteAnchorPinが
-        // 書いた正しいspreadLeftを上書きしてしまっていた。writeAnchorPinをplannedの適用
-        // より後に呼ぶことで、ユーザーが直接指定したstateが常に最終的な書き込みとして
-        // 勝つようにする(2ページ揃った通常のケースでは、planned側のanchorPinと
-        // anchorPinStatesが同じ値を書くため、どちらが勝っても結果は変わらない)。
-        var merged = planned
-        for (pinnedPageKey, pinnedState) in pageAnchor.pinStates(explicitState: state, readingDirection: readingDirection) {
-            merged[pinnedPageKey] = pinnedState
-        }
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
-        layoutStore.setPageLayoutStates(for: book, merged, recording: recording)
-        reloadLayoutData(focusPageKey: targetPageKey)
+        ), focusPageKey: targetPageKey)
         layoutStore.noteEditedPage(targetPageKey, ofBookID: book.id)
+    }
+
+    /// ページ単位のレイアウトをまとめて1回のトランザクションとして書き込み(LayoutStore.setPageLayoutStatesのコメント参照)、
+    /// 表示に当てる。並びも固定する(LayoutStore.pinPageOrderIfNeeded)。
+    private func writeLayout(_ states: [String: PageLayoutState], focusPageKey: String? = nil) {
+        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
+        layoutStore.setPageLayoutStates(for: book, states, recording: recording)
+        reloadLayoutData(focusPageKey: focusPageKey)
     }
 
     /// 3.2節: 指定したページのレイアウト情報を削除する(「レイアウトなし」に戻す)。
     /// 伝播範囲の選択(3.3節)は行わない(このページ自体を未設定に戻すだけの操作のため)。
     func clearPageLayout(atIndex index: Int) {
-        guard recording == .kept, book.pages.indices.contains(index) else { return }
-        let targetPageKey = book.pages[index].sortKey
+        guard recording == .kept, let targetPageKey = pageKey(at: index) else { return }
         layoutStore.setPageLayoutState(for: book, pageKey: targetPageKey, state: nil, recording: recording)
         reloadLayoutData(focusPageKey: targetPageKey)
         layoutStore.noteEditedPage(targetPageKey, ofBookID: book.id)
@@ -3888,8 +3715,7 @@ final class ViewerViewModel: ObservableObject {
     /// 「レイアウト情報を削除する」項目を表示するかどうかの判定に使う(3.2節: 「既に設定が
     /// ある場合のみ表示」)。
     func hasPageLayoutOverride(atIndex index: Int) -> Bool {
-        guard book.pages.indices.contains(index) else { return false }
-        return pageLayoutStates[book.pages[index].sortKey] != nil
+        pageKey(at: index).flatMap { pageLayoutStates[$0] } != nil
     }
 
     // MARK: - 画像の回転(PageRotationOverride、2026-11-23)
@@ -3915,14 +3741,12 @@ final class ViewerViewModel: ObservableObject {
 
     /// このページに、アプリが記録した向きがあるか(「元の向きに戻す」を押せるか)。
     func hasPageRotationOverride(atIndex index: Int) -> Bool {
-        guard book.pages.indices.contains(index) else { return false }
-        return pageRotations[book.pages[index].sortKey] != nil
+        pageRotation(atIndex: index) != nil
     }
 
     /// このページのアプリの記録の向き(サムネイルの描き直しの目印。無ければ nil)。
     func pageRotation(atIndex index: Int) -> Int? {
-        guard book.pages.indices.contains(index) else { return nil }
-        return pageRotations[book.pages[index].sortKey]
+        pageKey(at: index).flatMap { pageRotations[$0] }
     }
 
     /// 「画像を回転」(右クリックメニュー・メニューバー)。今見えている向きから回して、その向きを記録する。
@@ -3934,28 +3758,26 @@ final class ViewerViewModel: ObservableObject {
     /// 断るとき(差し替えの確認中・古いメニューの写しで記録の無いページの「元の向きに戻す」・待つ間にページが入れ替わった)は
     /// ビープを鳴らす(押せる見た目の項目が黙って何もしない、をなくす ―― CLAUDE.md)。
     func rotatePage(atIndex index: Int, _ command: PageRotationCommand) async {
-        guard canRotatePages, book.pages.indices.contains(index) else { return UserFeedback.beep() }
-        let page = book.pages[index]
+        guard canRotatePages, let pageKey = pageKey(at: index) else { return UserFeedback.beep() }
         let newRotation: Int?
         if let delta = command.delta {
             // 今の向きはファイルの向きを知らないと決まらない(記録の無いページ)。待つ間にページが入れ替わったら何もしない。
             let current = await pageLoader.effectiveRotation(at: index)
-            guard canRotatePages, book.pages.indices.contains(index), book.pages[index].sortKey == page.sortKey
+            guard canRotatePages, self.pageKey(at: index) == pageKey
             else { return UserFeedback.beep() }
             newRotation = PageRotation.normalized(current + delta)
         } else {
-            guard pageRotations[page.sortKey] != nil else { return UserFeedback.beep() }
+            guard pageRotations[pageKey] != nil else { return UserFeedback.beep() }
             newRotation = nil
         }
         if skipsPersistence {
-            inMemoryRotations[page.sortKey] = .some(newRotation)
-            // 保存データへは書かないので知らせは来ない。自分で読み直す。
-            reloadLayoutData(focusPageKey: page.sortKey)
+            inMemoryRotations[pageKey] = .some(newRotation)
         } else {
-            layoutStore.setPageRotation(for: book, pageKey: page.sortKey, rotation: newRotation, recording: recording)
-            reloadLayoutData(focusPageKey: page.sortKey)
-            layoutStore.noteEditedPage(page.sortKey, ofBookID: book.id)
+            layoutStore.setPageRotation(for: book, pageKey: pageKey, rotation: newRotation, recording: recording)
         }
+        // メモリの上だけの向きは保存データへ書かないので知らせも来ない。どちらも自分で読み直す。
+        reloadLayoutData(focusPageKey: pageKey)
+        if !skipsPersistence { layoutStore.noteEditedPage(pageKey, ofBookID: book.id) }
     }
 
     /// 3.1節: 「現在の表示を基準に自動でレイアウトする」。今表示している組み合わせを起点として、
@@ -3965,19 +3787,22 @@ final class ViewerViewModel: ObservableObject {
     /// ユーザー要望によりファイル側の指定はDBの初期値として取り込むだけの扱いになったため、
     /// どの形式の本でも実行できる(LayoutStore.importSourceLayoutIfNeeded参照)。
     func autoLayoutFromCurrentView() async {
-        guard recording == .kept, !book.pages.isEmpty else { return }
-        let anchorKeys = currentAnchorPageKeys
+        guard recording == .kept else { return }
+        // 起点は現在表示中のページ。単一表示、または見開き表示中でも実際には相手が見つからず1枚だけ表示されている
+        // 場合は1件、見開きで2ページとも表示されている場合は2件(読み順)。
+        let anchorKeys = (currentIndex..<(currentIndex + max(currentImages.count, 1))).compactMap { pageKey(at: $0) }
         guard !anchorKeys.isEmpty else { return }
-        let pageAnchor = LayoutAutoCalculator.Anchor(pageKeys: anchorKeys)
+        writeLayout(await wholeBookLayout(from: anchorKeys))
+    }
+
+    /// `anchorKeys` を起点に、本全体のレイアウトを計算する。
+    private func wholeBookLayout(from anchorKeys: [String]) async -> [String: PageLayoutState] {
         let orderedKeys = book.pages.map(\.sortKey)
         let wideness = await wideImageAspectRatios(for: orderedKeys)
-        let planned = LayoutAutoCalculator.recalculate(
-            orderedPageKeys: orderedKeys, anchor: pageAnchor, scope: .wholeBook,
+        return LayoutAutoCalculator.recalculate(
+            orderedPageKeys: orderedKeys, anchor: .init(pageKeys: anchorKeys), scope: .wholeBook,
             isWideImage: { wideness[$0] ?? false }, isRightToLeft: readingDirection == .rightToLeft
         )
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
-        layoutStore.setPageLayoutStates(for: book, planned, recording: recording)
-        reloadLayoutData()
     }
 
     /// 環境設定「レイアウト」の「レイアウトの保存データを持っていない本を開いたとき」
@@ -3999,37 +3824,21 @@ final class ViewerViewModel: ObservableObject {
     /// 成り立っており、ここで書き込むとその約束を破ることになる(init内で
     /// importSourceLayoutIfNeeded を見送っているのと同じ理由)。
     private func autoLayoutForBookWithoutLayoutData() async {
-        let mode = preferences.missingLayoutAutoLayout
-        guard mode != .none, recording == .kept, pendingLayoutReplacementStatus == nil,
+        // 2ページ目が無い(1ページだけの本)なら見開きにしようがないので、「見開きの1枚目」でも単ページ扱いになる。
+        let anchorCount = switch preferences.missingLayoutAutoLayout {
+        case .none: 0
+        case .firstPageSingle: 1
+        case .firstPageSpread: 2
+        }
+        guard anchorCount > 0, recording == .kept, pendingLayoutReplacementStatus == nil,
               pageLayoutStates.isEmpty, !book.pages.isEmpty
         else { return }
-
-        let orderedKeys = book.pages.map(\.sortKey)
-        let anchorKeys: [String]
-        switch mode {
-        case .none:
-            return
-        case .firstPageSingle:
-            anchorKeys = [orderedKeys[0]]
-        case .firstPageSpread:
-            // 2ページ目が無い(1ページだけの本)なら見開きにしようがないので単ページ扱い。
-            anchorKeys = orderedKeys.count >= 2 ? Array(orderedKeys.prefix(2)) : [orderedKeys[0]]
-        }
-
-        let wideness = await wideImageAspectRatios(for: orderedKeys)
+        let planned = await wholeBookLayout(from: book.pages.prefix(anchorCount).map(\.sortKey))
         // 待っているあいだに本を閉じた/レイアウトを手で編集した可能性があるので、
         // 書き込む直前にもう一度、前提が崩れていないことを確かめる(後始末をしたビューアは書かない ―― importComicInfoIfNeeded の
         // 頭のコメント)。
-        guard !hasReleasedResources, pageLayoutStates.isEmpty, pendingLayoutReplacementStatus == nil else { return }
-
-        let planned = LayoutAutoCalculator.recalculate(
-            orderedPageKeys: orderedKeys, anchor: .init(pageKeys: anchorKeys), scope: .wholeBook,
-            isWideImage: { wideness[$0] ?? false }, isRightToLeft: readingDirection == .rightToLeft
-        )
-        guard !planned.isEmpty else { return }
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
-        layoutStore.setPageLayoutStates(for: book, planned, recording: recording)
-        reloadLayoutData()
+        guard !hasReleasedResources, !planned.isEmpty, pageLayoutStates.isEmpty, pendingLayoutReplacementStatus == nil else { return }
+        writeLayout(planned)
     }
 
     /// 書き出し後の後始末(環境設定「レイアウト」の「保存データ: 削除」)で、この本の

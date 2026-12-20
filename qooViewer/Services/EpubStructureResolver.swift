@@ -24,14 +24,15 @@ struct EpubPageEntry {
     let sourceHref: String
 }
 
-/// EPUBの目次(nav.xhtml)から読み取った1項目。設計コンセプト7.5節「逆方向」
+/// EPUBの目次(nav.xhtml)・PDFのアウトライン(Acrobatでいう「しおり」)・ComicInfo.xmlから読み取った1項目。設計コンセプト7.5節「逆方向」
 /// (目次があり、その本にまだブックマークが1件も無い場合に自動でブックマークとして取り込む)で使う。
 /// EPUB3のnav.xhtmlのみに対応し、EPUB2のtoc.ncxへのフォールバックは行わない
 /// (未対応であることを明示。13節の未確定事項の一つとして扱う)。
-struct EpubTOCEntry {
+struct TableOfContentsEntry {
     let title: String
-    /// EpubStructure.pagesのインデックス(=BookLoader.loadEpubが作るMangaBook.pagesのインデックスと
-    /// 同じ空間。EPUBはPageLayoutOverrideの対象外のため、この2つの配列の並びは常に一致する)。
+    /// BookLoaderが作るMangaBook.pagesのインデックス(0始まり)。EPUBはEpubStructure.pagesと同じ空間(PageLayoutOverrideの
+    /// 対象外のため、この2つの配列の並びは常に一致する)、PDFはPDFDocument.index(for:)がそのまま返す値
+    /// (CGPDFDocumentの1始まりのページ番号とは異なる)。
     let pageIndex: Int
 }
 
@@ -452,7 +453,7 @@ nonisolated enum EpubStructureResolver {
     /// 書庫を読めなかったら nil を返す(2026-09-26)。nav 文書が無い・目次の
     /// 項目が無い・壊れている(同じファイルなら何度読んでも同じ)は空の配列、パッケージ文書・一覧・nav 文書を**読めなかった**
     /// ときは nil(「目次が無い本」と覚えない。`resolveMetadataIfReadable` と同じ)。
-    static func resolveTableOfContentsIfReadable(reader: ArchiveReading, structure: EpubStructure) -> [EpubTOCEntry]? {
+    static func resolveTableOfContentsIfReadable(reader: ArchiveReading, structure: EpubStructure) -> [TableOfContentsEntry]? {
         guard let (packageDocument, opfDirectory) = try? packageDocument(reader: reader) else { return nil }
 
         guard let navItem = packageDocument.manifestItems.values.first(where: { $0.properties.contains("nav") })
@@ -473,12 +474,12 @@ nonisolated enum EpubStructureResolver {
         }
 
         let navDirectory = directory(of: navPath)
-        var result: [EpubTOCEntry] = []
+        var result: [TableOfContentsEntry] = []
         for entry in delegate.entries {
             let candidatePath = resolvedPath(base: navDirectory, relative: entry.href)
             let resolvedHref = matchExistingPath(candidatePath, in: allPaths) ?? candidatePath
             guard let pageIndex = hrefToPageIndex[resolvedHref] else { continue }
-            result.append(EpubTOCEntry(title: entry.title, pageIndex: pageIndex))
+            result.append(TableOfContentsEntry(title: entry.title, pageIndex: pageIndex))
         }
         return result
     }

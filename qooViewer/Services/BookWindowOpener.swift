@@ -668,18 +668,8 @@ enum BookWindowOpener {
                 y: previousKeyWindow.frame.origin.y - cascadeOffset
             )
             if let visibleFrame = (previousKeyWindow.screen ?? NSScreen.main)?.visibleFrame {
-                if origin.x + frame.size.width > visibleFrame.maxX {
-                    origin.x = visibleFrame.maxX - frame.size.width
-                }
-                if origin.x < visibleFrame.minX {
-                    origin.x = visibleFrame.minX
-                }
-                if origin.y + frame.size.height > visibleFrame.maxY {
-                    origin.y = visibleFrame.maxY - frame.size.height
-                }
-                if origin.y < visibleFrame.minY {
-                    origin.y = visibleFrame.minY
-                }
+                origin.x = max(visibleFrame.minX, min(origin.x, visibleFrame.maxX - frame.size.width))
+                origin.y = max(visibleFrame.minY, min(origin.y, visibleFrame.maxY - frame.size.height))
             }
             frame.origin = origin
         }

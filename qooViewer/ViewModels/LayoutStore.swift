@@ -795,23 +795,11 @@ final class LayoutStore: ObservableObject {
     /// PageLayoutOverride全件のpageKeyをsort+joinして出力するものが、書き込み前・insert直後・
     /// save後の3箇所)も、真因(@Attribute(.unique))の判明・対処に伴って撤去した。
     func setPageLayoutState(for book: MangaBook, pageKey: String, state: PageLayoutState?, recording: Recording) {
-        let bookID = book.id
-        let existing = rows.rows(PageLayoutRow.self, bookID: bookID).first { $0.row.pageKey == pageKey }
-        if let state {
-            if let existing {
-                rows.update(PageLayoutRow.self, id: existing.id, recording: recording) { $0.state = state }
-            } else {
-                // ページ単位のデータを新規に書き込むタイミングでも、本全体の指紋アンカー
-                // (BookLayoutSettings行)が存在することを保証しておく(差し替え検知の対象を
-                // 本全体設定だけでなくページ単位設定も含めるため)。
-                _ = existingOrNewSettings(for: book, recording: recording)
-                rows.insert(PageLayoutRow(bookID: bookID, pageKey: pageKey, state: state), recording: recording)
-            }
-            notifyChanged(bookID: bookID, recording: recording)
-        } else if let existing {
-            rows.delete([existing.id])  // 消すのは記録するかに関わらない(窓口の消す口)
-            notifyChanged(bookID: bookID, recording: .kept)
-        }
+        if let state { return setPageLayoutStates(for: book, [pageKey: state], recording: recording) }
+        let existing = rows.rows(PageLayoutRow.self, bookID: book.id).first { $0.row.pageKey == pageKey }
+        guard let existing else { return }
+        rows.delete([existing.id])  // 消すのは記録するかに関わらない(窓口の消す口)
+        notifyChanged(bookID: book.id, recording: .kept)
     }
 
     /// 複数ページの状態を1回のトランザクションとしてまとめて書き込む(3.3節の伝播範囲。

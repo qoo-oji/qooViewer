@@ -2,17 +2,6 @@ import Foundation
 import CoreGraphics
 import PDFKit
 
-/// PDFの目次(アウトライン、Acrobatでいう「しおり」)から読み取った1項目。
-/// EpubStructureResolver.EpubTOCEntryのPDF版。
-struct PDFOutlineEntry {
-    let title: String
-    /// MangaBook.pagesのインデックス(=BookLoader.loadPDFが作るPageRef配列のインデックスと
-    /// 同じ空間、0始まり)。CGPDFDocumentのページ番号(BookLoader.loadPDF/PageLoader.
-    /// renderPDFPageでは1始まりに変換して使っている)とは異なり、ここで扱うのはPDFKitの
-    /// PDFDocument.index(for:)がそのまま返す0始まりの値であり、変換不要。
-    let pageIndex: Int
-}
-
 /// PDFファイルの内部構造のうち、ページ描画そのものには関わらない「メタ情報」
 /// (本全体の読み方向・見開き強制ヒント、目次=アウトライン)を読み取るための処理をまとめたもの。
 /// EpubStructureResolverのPDF版に相当する。
@@ -229,23 +218,23 @@ nonisolated enum PDFStructureResolver {
     /// と同じ理由 ―― アウトライン(`PDFOutline`)は PDFKit の `PDFDocument` にしか無く、`PDFDocument` はファイルから開くほかに手が無い
     /// (データから開くと全体をメモリに載せる)。呼び出し元は FileSystem の上で呼ぶ(ViewerViewModel の目次の取り込み。2026-10-11 の規約監査で
     /// 理由を書き足した)。
-    static func resolveOutlineIfReadable(url: URL) -> [PDFOutlineEntry]? {
+    static func resolveOutlineIfReadable(url: URL) -> [TableOfContentsEntry]? {
         let target = FileSystem.frameworkURL(for: url)
         defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
         guard let document = PDFDocument(url: target.url) else { return nil }
         guard let root = document.outlineRoot else { return [] }
-        var entries: [PDFOutlineEntry] = []
+        var entries: [TableOfContentsEntry] = []
         collect(outline: root, document: document, into: &entries)
         return entries
     }
 
-    private static func collect(outline: PDFOutline, document: PDFDocument, into entries: inout [PDFOutlineEntry]) {
+    private static func collect(outline: PDFOutline, document: PDFDocument, into entries: inout [TableOfContentsEntry]) {
         for childIndex in 0..<outline.numberOfChildren {
             guard let child = outline.child(at: childIndex) else { continue }
             if let label = child.label, !label.isEmpty, let page = child.destination?.page {
                 let pageIndex = document.index(for: page)
                 if pageIndex != NSNotFound {
-                    entries.append(PDFOutlineEntry(title: label, pageIndex: pageIndex))
+                    entries.append(TableOfContentsEntry(title: label, pageIndex: pageIndex))
                 }
             }
             collect(outline: child, document: document, into: &entries)

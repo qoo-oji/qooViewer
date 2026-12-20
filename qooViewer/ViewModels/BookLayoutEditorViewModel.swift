@@ -64,7 +64,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// layoutStore.pageOverride(forBookID:pageKey:)でSwiftDataへ直接フェッチしていたが、
     /// 「あるページのレイアウトを変更すると無関係な他のページまで変わって見える/レイアウトなしに
     /// 戻ってしまう」という不具合が報告された(ユーザー報告)。1回のレイアウト変更の中で
-    /// 複数ページへの書き込み(anchorPinStates + LayoutAutoCalculator.recalculateの結果の反映)が
+    /// 複数ページへの書き込み(LayoutAutoCalculator.statesの結果の反映)が
     /// 連続して発生する際、各行が「今この瞬間のSwiftDataの状態」を都度フェッチしに行くと、
     /// 書き込みの合間の一時的な状態を拾ってしまう余地があった。そのため、書き込みが完了した
     /// 後にこのViewModelが1回だけ確定させたスナップショットをPublishし、各行はそれだけを
@@ -118,7 +118,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private var securityScope: AccessScope?
 
     /// この本の実効的な読み方向。「見開き右/見開き左」を実際の画面上の右/左と一致させるため、
-    /// anchor(forPageKey:explicitState:in:)/anchorPinStates/setPageLayoutの計算にこれを使う。
+    /// setPageLayoutの計算にこれを使う。
     /// 優先順位はビューアで開いたときと同じ: 本ごとの上書き(BookLayoutSettings) > まだ取り込んでいない
     /// ファイル自身(EPUB/PDF/ComicInfo)の指定 > 最後にビューアで表示していた向き(BookReadingState) > 環境設定の既定値。
     ///
@@ -638,31 +638,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
         }
     }
 
-    /// 「見開き右/見開き左」を実際の画面上の右/左と一致させるため、どちらのページと組むか
-    /// (前のページ/次のページ)の判定を読み方向(effectiveReadingDirection)で入れ替える
-    /// (ViewerViewModel.anchor(forPageAtIndex:explicitState:)の同種のコメント参照)。
-    private func anchor(forPageKey pageKey: String, explicitState: PageLayoutState, in readableKeys: [String]) -> LayoutAutoCalculator.Anchor {
-        guard explicitState != .excluded, let index = readableKeys.firstIndex(of: pageKey) else {
-            return LayoutAutoCalculator.Anchor(pageKeys: [pageKey])
-        }
-        let pairsWithNextPage: Bool
-        switch explicitState {
-        case .spreadRight:
-            pairsWithNextPage = effectiveReadingDirection == .rightToLeft
-        case .spreadLeft:
-            pairsWithNextPage = effectiveReadingDirection != .rightToLeft
-        case .single, .excluded:
-            return LayoutAutoCalculator.Anchor(pageKeys: [pageKey])
-        }
-        if pairsWithNextPage {
-            guard index + 1 < readableKeys.count else { return LayoutAutoCalculator.Anchor(pageKeys: [pageKey]) }
-            return LayoutAutoCalculator.Anchor(pageKeys: [pageKey, readableKeys[index + 1]])
-        } else {
-            guard index - 1 >= 0 else { return LayoutAutoCalculator.Anchor(pageKeys: [pageKey]) }
-            return LayoutAutoCalculator.Anchor(pageKeys: [readableKeys[index - 1], pageKey])
-        }
-    }
-
     private func isWideImage(width: Int, height: Int) -> Bool {
         guard height > 0 else { return false }
         let ratio = Double(width) / Double(height)
@@ -692,7 +667,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// ビューアのViewerViewModel.setPageLayout(atIndex:to:scope:)と同じアルゴリズムを、
     /// この編集ウインドウのrows(除外ページも含む)向けに再構成したもの。
     ///
-    /// overridesByKeyは、起点ページ自身への書き込み(anchorPinStates)より前の時点で1回だけ
+    /// overridesByKeyは、書き込みより前の時点で1回だけ
     /// 取得したスナップショットを使う。そちら自体が「他のページ」の除外状態を変えることは無い
     /// (起点ページ自身の状態しか書き込まない)ため、この後のreadableKeys/
     /// wideImageAspectRatios/recalculateの計算中に除外状態が変化する心配はない。
@@ -709,63 +684,17 @@ final class BookLayoutEditorViewModel: ObservableObject {
             repositionExcludedPageByFilename(pageKey: pageKey, overridesByKey: overridesByKey)
         }
 
-        guard scope != .thisPageOnly else {
-            // 「このページだけ」は、ユーザーが直接操作したページ自身の行だけを書き換える。
-            // 以前はここでもwriteAnchorPin(見開き左/右の相方ページへの書き込みを含む)を
-            // 呼んでいたが、「ページ2を見開き左に設定すると、指示していないページ3まで
-            // 見開き右に変わる」というユーザー報告により、相方ページへは触れない仕様に変更した。
-            // 見開き左/右は、相方ページに明示的な設定が無くても表示時に自動でペアと判定される
-            // (ViewerViewModel.shouldPairWithNextPage/layoutHint参照: 隣接する2ページの
-            // どちらか一方でも明示指定があれば、もう一方がcenter/left(またはcenter/right)相当
-            // でない限りペア表示になる)ため、相方ページの行を書き換える必要は無い。
-            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
-            layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: state, recording: recording)
-            // 除外状態が変わった可能性がある(このページ自身が除外される/除外から戻る)ため、
-            // effectiveReadingIndexを振り直す。
-            refreshEffectiveIndices()
-            layoutStore.noteEditedPage(pageKey, ofBookID: bookID)
-            return
-        }
-
-        let readable = readableKeys(currentPageKey: pageKey, newState: state, overridesByKey: overridesByKey)
-        let pageAnchor = anchor(forPageKey: pageKey, explicitState: state, in: readable)
+        // 書くのはreadable(除外ページを取り除いた読書順キー列)の範囲だけなので、「除外」設定済みのページに触れることは無い
+        // (3.3節・要望)。まとめて1回のトランザクションとして書き込む(setPageLayoutStatesのコメント参照)。
+        let readable = scope == .thisPageOnly ? []
+            : readableKeys(currentPageKey: pageKey, newState: state, overridesByKey: overridesByKey)
         let wideness = await wideImageAspectRatios(for: readable)
-        let planned = LayoutAutoCalculator.recalculate(
-            orderedPageKeys: readable, anchor: pageAnchor, scope: scope,
+        let states = LayoutAutoCalculator.states(
+            setting: pageKey, to: state, in: readable, scope: scope,
             isWideImage: { wideness[$0] ?? false }, isRightToLeft: effectiveReadingDirection == .rightToLeft
         )
-        // plannedはreadable(既に除外ページを取り除いた読書順キー列)の範囲内でしか計算されない
-        // ため、この書き込みが「除外」設定済みのページに触れることは無い(3.3節・要望)。
-        // 1件ずつsetPageLayoutStateを呼ぶのではなく、まとめて1回のトランザクションとして
-        // 書き込む(setPageLayoutStatesのコメント参照。連続した個別書き込みが原因と思われる
-        // 不具合(ユーザー報告)への対策)。起点ページ自身への書き込み(anchorPinStates)も、
-        // 別の書き込みとして分けずにここへマージして1回で済ませる。
-        //
-        // マージの向きは「anchorPinStatesがplannedを上書きする」。これは以前
-        // writeAnchorPinをplannedの適用より後に呼んでいたのと同じ意味になる
-        // (ViewerViewModel.setPageLayoutと同じ修正・同じ理由)。
-        //
-        // 経緯(ユーザー報告): 本の先頭ページを「見開き左」に設定しても、実際には「単一
-        // ページ」に置き換わってしまう不具合があった。原因は書き込み順序にあった:
-        // writeAnchorPinを先に呼ぶと、いったんは正しくspreadLeftが書き込まれるが、
-        // scope==.wholeBookの場合、直後にLayoutAutoCalculator.recalculateが内部で
-        // anchorPin(起点の組み合わせをそのまま固定する処理。本来はViewerViewModel.
-        // autoLayoutFromCurrentView()向けに「現在表示されている組み合わせ」から起点の状態を
-        // 再構成するための関数で、ユーザーが直接指定したstateそのものは知らない)を再計算し、
-        // plannedに含めてしまう。先頭ページは相方(1つ前のページ)が存在しないためAnchorが
-        // 1件だけになり、この場合anchorPinの実装は常に.singleを返す(2ページ揃った通常の
-        // ケースでは「見開き左/右」を返すため、この不具合は表面化しなかった)。この.singleが
-        // 後からlayoutStore.setPageLayoutStates(planned)で書き込まれ、直前にwriteAnchorPinが
-        // 書いた正しいspreadLeftを上書きしてしまっていた。writeAnchorPinをplannedの適用
-        // より後に呼ぶことで、ユーザーが直接指定したstateが常に最終的な書き込みとして
-        // 勝つようにする(2ページ揃った通常のケースでは、planned側のanchorPinと
-        // anchorPinStatesが同じ値を書くため、どちらが勝っても結果は変わらない)。
-        var merged = planned
-        for (pinnedPageKey, pinnedState) in pageAnchor.pinStates(explicitState: state, readingDirection: effectiveReadingDirection) {
-            merged[pinnedPageKey] = pinnedState
-        }
         layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
-        layoutStore.setPageLayoutStates(for: book, merged, recording: recording)
+        layoutStore.setPageLayoutStates(for: book, states, recording: recording)
         // 除外状態が変わった可能性があるため、effectiveReadingIndex(ブックマークの突き合わせに
         // 使う空間)を振り直す。並び順自体(rowsの順序)は変わらない。
         refreshEffectiveIndices()
