@@ -216,7 +216,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             layoutObserver = NotificationCenter.default.addObserver(
                 forName: .layoutDataDidChange, object: nil, queue: .main
             ) { [weak self] notification in
-                let bookID = notification.userInfo?["bookID"] as? String
+                let bookID = SavedDataChange(notification)?.onlyBookID
                 MainActor.assumeIsolated { self?.handleLayoutChange(bookID: bookID) }
             }
         }

@@ -153,7 +153,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         return lastShownReadingDirection ?? preferences.defaultReadingDirection
     }
 
-    /// 最後にビューアで表示していた読み方向(LayoutStore.lastShownDisplaySettings)。effectiveReadingDirection は
+    /// 最後にビューアで表示していた読み方向(ReadingStates.lastShownDisplaySettings)。effectiveReadingDirection は
     /// ページごとの計算で何度も読まれるので、DB の全件フェッチを毎回しないよう控えておく。作ったときと load()、
     /// この本宛ての layoutDataDidChange と lastShownDisplaySettingsDidChange で読み直す(2026-10-04 の監査 BE-5 まで、
     /// BookReadingState の変化は誰も知らせず、ビューアの r キーで向きを変えても右ペインは古い向きのままだった)。
@@ -189,7 +189,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         self.layoutStore = layoutStore
         self.preferences = preferences
         self.bookmarkStore = bookmarkStore
-        self.lastShownReadingDirection = layoutStore.lastShownDisplaySettings(forBookID: bookID)?.readingDirection
+        self.lastShownReadingDirection = ReadingStates(records: layoutStore.rows).lastShownDisplaySettings(forBookID: bookID)?.readingDirection
 
         let ownBookID = bookID
         // シークレットフォルダの一覧が変わったら、編集の可否を決め直して描き直させる(canEdit は書く瞬間の一覧を読む)。
@@ -203,20 +203,19 @@ final class BookLayoutEditorViewModel: ObservableObject {
         ) { [weak self] notification in
             // queue: .mainを指定しているため実行時には必ずMainActor上で呼ばれるが、クロージャ
             // 自体の型はMainActorに分離されていないため、コンパイラは静的にそれを保証できない
-            // (ViewerViewModel.layoutDataChangeObserver/BookmarkStore.changeObserverの
+            // (ViewerViewModel.layoutDataChangeObserverの
             // 同種のコメント参照)。
             MainActor.assumeIsolated {
-                let changedBookID = notification.userInfo?["bookID"] as? String
-                guard changedBookID == nil || changedBookID == ownBookID else { return }
+                guard SavedDataChange(notification)?.concerns(ownBookID) == true else { return }
                 self?.reloadLastShownReadingDirection()
                 self?.refreshEffectiveIndices()
             }
         }
         lastShownDisplayObserver = NotificationCenter.default.addObserver(
-            forName: LayoutStore.lastShownDisplaySettingsDidChange, object: nil, queue: .main
+            forName: .lastShownDisplaySettingsDidChange, object: nil, queue: .main
         ) { [weak self] notification in
             MainActor.assumeIsolated {
-                guard notification.userInfo?["bookID"] as? String == ownBookID else { return }
+                guard SavedDataChange(notification)?.concerns(ownBookID) == true else { return }
                 self?.reloadLastShownReadingDirection()
             }
         }
@@ -257,7 +256,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     }
 
     private func reloadLastShownReadingDirection() {
-        lastShownReadingDirection = layoutStore.lastShownDisplaySettings(forBookID: bookID)?.readingDirection
+        lastShownReadingDirection = ReadingStates(records: layoutStore.rows).lastShownDisplaySettings(forBookID: bookID)?.readingDirection
     }
 
     /// releaseResources()が既に走ったか(二重の後始末を避ける。ViewerViewModelと同じ形)。
@@ -528,7 +527,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 正しく反映することを優先している。
     func movePages(displayedPageKeys: [String], fromOffsets source: IndexSet, toOffset destination: Int) {
         // ドラッグでつまんだ(=ユーザーが直接操作した)ページを、更新後のビューア画面の表示に
-        // 含めるための対象として通知する(ユーザー要望。postLayoutFocusChange参照)。
+        // 含めるための対象として通知する(ユーザー要望。LayoutStore.noteEditedPage参照)。
         // 複数選択のドラッグは現状のUIでは起こらない想定だが、念のため最初の1件を使う。
         let focusPageKey = source.first.flatMap { displayedPageKeys.indices.contains($0) ? displayedPageKeys[$0] : nil }
 
@@ -634,7 +633,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// - Parameter focusPageKey: ユーザーが直接動かしたページ(ドラッグでつまんだ行、または
     ///   上下ボタンで動かした選択中の行)。指定があれば、この本を今開いている他のウインドウ/
     ///   タブへ「更新後の表示にこのページを含めてほしい」と伝える(ユーザー要望。
-    ///   postLayoutFocusChange参照)。resetOrder(本全体の並び順初期化)には単一の対象ページが
+    ///   LayoutStore.noteEditedPage参照)。resetOrder(本全体の並び順初期化)には単一の対象ページが
     ///   無いため、呼び出し元では渡さない。
     private func applyNewOrder(_ newRows: [Row], focusPageKey: String? = nil) {
         guard let book else { return }
@@ -683,7 +682,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // 動かしえた ―― 2026-10-04、監査 BE-1)。
         renumberBookmarks()
         if let focusPageKey {
-            postLayoutFocusChange(pageKey: focusPageKey)
+            layoutStore.noteEditedPage(focusPageKey, ofBookID: bookID)
         }
         if didClearAny {
             reorderWarningMessage = String(localized: "Pages were reordered. Some layout settings need to be redone.", language: preferences.effectiveLocale)
@@ -798,7 +797,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
             // 除外状態が変わった可能性がある(このページ自身が除外される/除外から戻る)ため、
             // effectiveReadingIndexを振り直す。
             refreshEffectiveIndices()
-            postLayoutFocusChange(pageKey: pageKey)
+            layoutStore.noteEditedPage(pageKey, ofBookID: bookID)
             return
         }
 
@@ -844,7 +843,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // 除外状態が変わった可能性があるため、effectiveReadingIndex(ブックマークの突き合わせに
         // 使う空間)を振り直す。並び順自体(rowsの順序)は変わらない。
         refreshEffectiveIndices()
-        postLayoutFocusChange(pageKey: pageKey)
+        layoutStore.noteEditedPage(pageKey, ofBookID: bookID)
     }
 
     /// 4.2節の「レイアウト」ドロップダウンで「レイアウトなし」に戻した場合。伝播範囲の選択は
@@ -861,7 +860,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
             repositionExcludedPageByFilename(pageKey: pageKey, overridesByKey: overridesByKey)
         }
         refreshEffectiveIndices()
-        postLayoutFocusChange(pageKey: pageKey)
+        layoutStore.noteEditedPage(pageKey, ofBookID: bookID)
     }
 
     /// 除外(非表示)から除外以外の状態に変更されたページを、ファイル名基準の自然順で想定される
@@ -908,20 +907,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
         }
         rows = reordered
         layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey), recording: recording)
-    }
-
-    /// この本のレイアウト設定を、この編集ウインドウから直接操作したページ(pageKey)込みで
-    /// 変更したことを、この本を今開いているウインドウ/タブ(ビューア)へ伝える。
-    /// layoutStore.setPageLayoutState/setPageOrderOverride自体が既にbookIDのみの通知
-    /// (.layoutDataDidChange)を投げているが、userInfoに"focusPageKey"を追加したこの通知を
-    /// 別途投げることで、ViewerViewModel.layoutDataChangeObserverが「どのページを更新後の
-    /// 表示に含めるべきか」を判定できるようにする(ユーザー要望: 「更新後のビューア画面は、
-    /// 直接操作されたページを表示に含める」。ViewerViewModel.postLayoutFocusChangeと対になる)。
-    private func postLayoutFocusChange(pageKey: String) {
-        guard let book else { return }
-        NotificationCenter.default.post(
-            name: .layoutDataDidChange, object: nil, userInfo: ["bookID": book.id, "focusPageKey": pageKey]
-        )
     }
 
     /// ページごとの画像の向き(PageRotationOverride。2026-11-23)。サムネイルをビューアで見たとおりの向きにする。

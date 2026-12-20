@@ -256,33 +256,11 @@ struct ViewerView: View {
     /// 分けたほうが見通しが良いため独立させている。onDisappearで確実に解除する。
     @State private var contextClickMonitor = EventMonitor()
 
-    /// - Parameter skipsPersistence: この本についてDBへ一切書かないかどうか
-    ///   (シークレットウインドウ、またはその場限りの本。詳細はViewerViewModel.skipsPersistence参照)。
-    ///   呼び出し側(ContentView)が`isPrivateWindow || book.isTransient`をORして渡す。
-    ///   ViewerViewModelの生成時に確定させる必要があるため、EnvironmentObjectのappStateではなく
-    ///   initの引数で受け取る(initの時点ではEnvironmentObjectはまだ読めない)。
-    /// - Parameter initialPageID: 開いた直後に表示したいページ(ViewerViewModel.init参照)。
-    ///   StateObjectの生成時にしか渡せないため、skipsPersistenceと同じくinitで受け取る。
-    /// - Parameter initialEdge: 開いた直後に着地させたい端(ViewerViewModel.init参照)。
-    ///   initialPageIDと同じ理由でinitで受け取る。
-    init(
-        book: MangaBook, records: Records, preferences: AppPreferences,
-        layoutStore: LayoutStore, metadataStore: BookMetadataStore, skipsPersistence: Bool = false,
-        initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil,
-        preparedModel: ViewerViewModel? = nil,
-        startsInFullScreen: Bool = false
-    ) {
+    /// - Parameter viewModel: ContentView の ViewerHandoff が先に作って最初の見開きを読ませたもの(本が出る前の黒いフレームを
+    ///   無くすため。ViewerHandoff の型コメント。作り方は ContentView.makeViewerModel)。
+    init(viewModel: ViewerViewModel, preferences: AppPreferences, startsInFullScreen: Bool) {
         _isFullScreen = State(initialValue: startsInFullScreen)
-        // preparedModel: ContentView の ViewerHandoff が先に作って最初の見開きを読ませたもの(本が出る前の黒いフレームを
-        // 無くすため。ViewerHandoff の型コメント)。渡されたら、ほかのビューモデル用の引数は使わない。
-        _viewModel = StateObject(
-            wrappedValue: preparedModel ?? ViewerViewModel(
-                book: book, records: records, preferences: preferences,
-                layoutStore: layoutStore, metadataStore: metadataStore,
-                skipsPersistence: skipsPersistence, initialPageID: initialPageID,
-                initialEdge: initialEdge
-            )
-        )
+        _viewModel = StateObject(wrappedValue: viewModel)
         _preferences = ObservedObject(wrappedValue: preferences)
     }
 

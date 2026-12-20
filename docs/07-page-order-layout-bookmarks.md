@@ -28,8 +28,8 @@
 ブックマーク・読書位置・ページ単位のレイアウトは、ページを **`PageRef.sortKey`** で指します
 (→ [04](04-book-loading.md#ページの識別子))。`Bookmark.pageIndex` と
 `BookReadingState.lastPageIndex` は**導出値**で、本を開くたび、並び順が変わるたびに鍵から
-振り直します(`BookmarkStore.resolveKeys`、`ViewerViewModel.reloadBookmarks`。本を開いていない経路 ―― 編集ウインドウ ――
-は `BookmarkStore.renumberBookmarks`)。
+振り直します(`BookmarkStore.resolveKeys`。開くときと、本を開いていない経路 ―― 編集ウインドウ・保存データの読み込み ――
+は `renumberBookmarks`、並びが変わった後は `ViewerViewModel.reloadBookmarks` から)。
 
 **ページは鍵で突き合わせる**(2026-10-04、状態と画面の監査 §1-2。**新しい画面・操作もこれを守る**):
 - 行・印・重複判定・「同じページか」は `pageKey` で比べる。番号で比べてよいのは鍵を持たない古い行だけ。番号は並びの変化で
@@ -280,7 +280,7 @@ ComicInfo.xml だけは開いた後に非同期で読むので、読み終える
   書き込みの合間の状態を拾う)。
 - `effectiveReadingDirection` はビューアで開いたときと同じ順: DB の上書き > まだ取り込んでいないファイルのヒント >
   最後にビューアで表示していた向き(`BookReadingState`。作成時・`load`・この本宛ての `layoutDataDidChange` と
-  `LayoutStore.lastShownDisplaySettingsDidChange` で読み直す ―― 後者はビューアが向き・見開きを書いたときに出す。2026-10-04 の監査 BE-5 までは
+  `.lastShownDisplaySettingsDidChange` で読み直す ―― 後者はビューアが向き・見開きを書いたときに出す。2026-10-04 の監査 BE-5 までは
   無く、開いたままの右ペインは r キーで変えた向きを知らずに見開き右/左を計算した) > 既定。
   2026-09-26 まではファイルのヒント > DB > 既定で、取り込み後に変えた EPUB の向きと、r キーで切り替えただけの本の向きが
   見開き右/左の計算に効いていなかった。
@@ -297,7 +297,10 @@ ComicInfo.xml だけは開いた後に非同期で読むので、読み終える
 
 - `Bookmark`: `bookID` + `pageKey`(権威)+ `pageIndex`(導出)+ 名前 + `bookmarkData`
   (今開いていない本を開くため)+ `isEpubDerived` + inode。
-- 追加は `ViewerViewModel.addBookmark(atIndex:)`。同じページには2つ付けない(同じページかは鍵で見る ―― 上の「ページの鍵」)。
+- 足す・直す・消すのは `BookmarkStore` だけ(2026-12-20)。どの入口(ビューアの追加・目次の取り込み・編集ウインドウ・一括リネーム・
+  保存データの読み込み・取り消しの書き戻し)でも同じページには2つ付けず、先のものを残す。同じページかは `BookmarkedPages` が
+  決める(両方に鍵があれば鍵、無ければ番号)。目次に同じページを指す見出しが並んでいれば、最初の見出しだけになる(以前は
+  ふつうのウインドウだけ全部付き、読み込みと取り消しは番号で比べていた)。
   ビューアの一覧(`ViewerViewModel.bookmarks`)には、除外したページのブックマークを出さない(除外を解けば戻る。自動取り込みの
   「1 件も無いか」は出していないものも数える ―― `hasAnyBookmark`)。ビューアのトグル(ツールバー・メニュー・キー・右クリック・
   サイドパネル)の削除側も、この一覧に出ている行だけを相手にする(`ViewerViewModel.storedBookmarksShown`。2026-10-05 の監査 A3-1 ――

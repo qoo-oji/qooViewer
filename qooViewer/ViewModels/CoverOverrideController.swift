@@ -176,18 +176,13 @@ final class CoverOverrideController: ObservableObject {
         self.layoutStore = layoutStore
         self.preferences = preferences
         self.resolveURL = resolveURL
-        // ほかの画面でのカバーの指定・並べ替え・除外で控えを捨てる(invalidateCoverNames)。知らせの "bookID" があればその本だけ、
-        // 付け替えなら関わった本(古い・新しい bookID)、どちらも無ければ全部。
+        // ほかの画面でのカバーの指定・並べ替え・除外で控えを捨てる(invalidateCoverNames)。知らせに本があればその本だけ、
+        // 無ければ全部。
         layoutChangeSubscription = NotificationCenter.default.publisher(for: .layoutDataDidChange)
             .sink { [weak self] notification in
                 MainActor.assumeIsolated {
-                    if let bookID = notification.userInfo?["bookID"] as? String {
-                        self?.invalidateCoverNames(forBookIDs: [bookID])
-                    } else if let relocated = notification.userInfo?[BookRelocationPlan.relocatedBookIDsUserInfoKey] as? Set<String> {
-                        self?.invalidateCoverNames(forBookIDs: relocated)
-                    } else {
-                        self?.invalidateCoverNames(forBookIDs: nil)
-                    }
+                    guard let change = SavedDataChange(notification) else { return }
+                    self?.invalidateCoverNames(forBookIDs: change.bookIDs)
                 }
             }
         relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)

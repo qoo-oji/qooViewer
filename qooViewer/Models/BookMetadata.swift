@@ -13,7 +13,7 @@ import SwiftData
 /// ものとして扱う(ツールバーのファイル名表示は、タイトルのみ登録なら「タイトル」、
 /// 著者も登録済みなら「[著者] タイトル」を表示する。ViewerViewModel.displayTitle参照)。
 ///
-/// `BookReadingState`と異なり`LibraryDataPruner`による自動削除の対象外とし、無制限に保持する
+/// `BookReadingState`と異なり`ReadingStates.prune`による自動削除の対象外とし、無制限に保持する
 /// (Bookmark/BookLayoutSettingsと同じ扱い。設計コンセプト10.3節「手間をかけて登録した情報が
 /// アプリの都合で勝手に消えることを避ける」という方針に従う)。
 ///
@@ -277,14 +277,13 @@ nonisolated struct BookMetadataExtraValues: Hashable, Sendable, Codable {
     var isEmpty: Bool { moreValues.isEmpty }
 }
 
-/// 書誌メタデータの追加・変更・削除が、変更した側(BookMetadataStore、または今開いている
-/// ViewerViewModel)以外にも通知されるようにするための共通の通知名。
+/// 書誌メタデータの追加・変更・削除が、変更した側(BookMetadataStore)
+/// 以外にも通知されるようにするための共通の通知名。
 /// Notification.Name.bookmarksDidChange / .layoutDataDidChangeと同じ考え方・同じ理由
 /// (「メタデータの編集」ウインドウ・EPUB/PDF出力ウインドウ・今開いている本のビューアが、
 /// 同じSwiftDataのモデルを同時に参照しうるため)。
 ///
-/// userInfoの"bookID"(String)には、変更があった本のbookIDを入れる。全件リセットの場合は
-/// userInfoを付けずに投げる。
+/// 中身は`SavedDataChange`。出すのはBookMetadataStoreだけ。
 extension Notification.Name {
     static let bookMetadataDidChange = Notification.Name("qooViewer.bookMetadataDidChange")
     /// ロックしていない行を新しいパスへ付け替えた(移動・名前の変更への追従)。その行の値は古いファイル名の読みなので、

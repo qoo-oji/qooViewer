@@ -335,7 +335,7 @@ extension SecretFolderTests {
             editor.setReadingDirectionOverride(.leftToRight)
             editor.clearPageLayout(pageKey: book.pages[1].sortKey)
             harness.library.bookmarks.addBookmark(
-                bookID: book.id, pageIndex: 1, pageKey: book.pages[1].sortKey, name: "足した", recording: editor.recording
+                bookID: book.id, pageIndex: 1, pageKey: book.pages[1].sortKey, name: "足した", anchors: nil, recording: editor.recording
             )
         }
         #expect(harness.library.layouts.bookLayoutSettings(forBookID: book.id)?.readingDirectionOverride == nil)

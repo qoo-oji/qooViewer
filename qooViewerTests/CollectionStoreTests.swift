@@ -374,9 +374,8 @@ struct CollectionStoreTests {
         let observer = NotificationCenter.default.addObserver(
             forName: .collectionsDidChange, object: nil, queue: nil
         ) { note in
-            guard note.userInfo?["bookID"] as? String == bookID else { return }
-            let mark = note.userInfo?[Notification.Name.collectionsDidChangeIsCoverResultKey] as? Bool ?? false
-            MainActor.assumeIsolated { marks.append(mark) }
+            guard let change = SavedDataChange(note), change.onlyBookID == bookID else { return }
+            MainActor.assumeIsolated { marks.append(change.isCoverResult) }
         }
         defer { NotificationCenter.default.removeObserver(observer) }
 

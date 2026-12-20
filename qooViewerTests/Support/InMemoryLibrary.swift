@@ -24,7 +24,7 @@ import SwiftData
 ///   処理はテストのストアが消えた時点で何もしなくなるが、影響はテストホストのメニューの
 ///   更新だけで、保存されるものは何も無い。
 /// - ブックマークの書き込みは `NotificationCenter.default` へ `.bookmarksDidChange` を投げる。
-///   アプリ側のストアはこれを受けて**自分の**保存先を読み直すだけ(読み取りのみ)。
+///   アプリ側で受けるものは**自分の**保存先を読み直すだけ(読み取りのみ)。
 @MainActor
 final class InMemoryLibrary {
     let container: ModelContainer
@@ -135,12 +135,11 @@ final class InMemoryLibrary {
     /// このライブラリを閉じる。**テストの最後に必ず呼ぶこと**(`defer { library.close() }`)。
     ///
     /// ストアが張っている通知の購読を、コンテナが解放されるより**前に**外すためのもの。
-    /// 外さないと、捨てられている最中のストアが他のテストの `.bookmarksDidChange` で
+    /// 外さないと、捨てられている最中のストアがほかの通知で
     /// 目を覚まし、解放されかけた保存先へフェッチしに行ってテストホストごと落ちる
-    /// (2026-09-06 に実測。`BookmarkStore.releaseResources` のコメント参照)。
+    /// (2026-09-06 に実測)。
     /// deinit に任せられないのは、解放がメインスレッド以外で始まると通知の処理と重なるため。
     func close() {
-        bookmarks.releaseResources()
         collections.releaseResources()
         metadataRulesSuite.release()
         backupSuite.release()

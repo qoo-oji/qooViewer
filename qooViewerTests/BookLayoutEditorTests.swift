@@ -82,6 +82,19 @@ struct BookLayoutEditorTests {
         await viewer.settle()
     }
 
+    @Test("右ペインで操作したページへ、その本を開いているビューアが移る")
+    func anEditedPageIsShownInTheViewer() async throws {
+        let harness = try ViewerHarness()
+        defer { harness.close() }
+        let book = try await harness.makeBook(pageCount: 6)
+        let viewer = await harness.open(book)
+        #expect(viewer.currentIndex == 0)
+
+        await makeEditor(harness, book).setPageLayout(pageKey: book.pages[4].sortKey, to: .single, scope: .thisPageOnly)
+        #expect(await eventuallyHere { viewer.currentIndex == 4 })
+        await viewer.settle()
+    }
+
     @Test("行は本のページ順に並び、除外ページだけ読書順の番号を持たない")
     func rowsFollowThePageOrder() async throws {
         let harness = try ViewerHarness()

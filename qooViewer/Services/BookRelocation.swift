@@ -25,13 +25,7 @@ nonisolated struct BookRelocationPlan: Sendable {
 
     var isEmpty: Bool { bookIDs.isEmpty }
 
-    /// 付け替えの知らせ(`.layoutDataDidChange` / `.bookmarksDidChange`)の userInfo の鍵。値は付け替えた本の古い・新しい
-    /// `bookID`(`Set<String>`)。`"bookID"` の無い知らせは「全部が変わった」として受け手が全部を読み直すので、開いている本の
-    /// ビューアはこれを見て、自分の本が入っていなければ読み直さない(2026-09-25 の監査。以前はアプリの中でファイルを 1 つ
-    /// 動かすたびに、開いている全冊のビューアが Bookmark の全件のフェッチとレイアウトの組み直しをしていた)。
-    static let relocatedBookIDsUserInfoKey = "relocatedBookIDs"
-
-    /// `moves` で付け替えた本の古い・新しい `bookID`(知らせに付ける)。
+    /// `moves` で付け替えた本の古い・新しい `bookID`(`SavedDataChange.bookIDs`)。
     static func relocatedBookIDs(_ moves: [String: String]) -> Set<String> {
         Set(moves.keys).union(moves.values)
     }
@@ -145,7 +139,7 @@ nonisolated enum PageKeyRelocation {
 /// ■ なぜ要るか
 /// 付け替えはストアの行を書き換えるだけで、**画面の側が握っている bookID**(書き出しウインドウのチェックと題の編集、編集ウインドウの
 /// 選択・保留中の確認・取り消しの控え、メタデータの編集の一覧、インスペクタの打ちかけ)は古いパスのまま残った(TW-5・BE-7・BE-13・
-/// MD-2・SL-1)。ストアの知らせ(`relocatedBookIDsUserInfoKey`)は古い・新しい bookID を混ぜた集合で、対応が無い。
+/// MD-2・SL-1)。ストアの知らせ(`SavedDataChange`)は古い・新しい bookID を混ぜた集合で、対応が無い。
 ///
 /// ■ なぜこの形か(採らなかった案)
 /// - 画面が `FileSystemChangeCenter` を購読する案: あの箱が運ぶのは**アプリの中の操作**だけで、アプリの外での移動を見つけた経路

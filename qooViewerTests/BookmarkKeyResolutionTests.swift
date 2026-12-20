@@ -27,8 +27,8 @@ struct BookmarkKeyResolutionTests {
         let library = try InMemoryLibrary(label: "bookmark-resolve-keys")
         defer { library.close() }
         for target in targets { library.records.insert(target, anchors: nil) }
-        let result = BookmarkStore.resolveKeys(
-            for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: current, persists: persists, records: library.records)
+        let result = library.bookmarks.resolveKeys(
+            for: targets, legacyOrderedKeys: legacy, currentOrderedKeys: current, persists: persists)
         let stored = Set(targets.map(\.bookID))
             .flatMap { library.records.rows(BookmarkRow.self, bookID: $0) }
             .map { ($0.row.id, $0.row) }
@@ -141,8 +141,8 @@ struct BookmarkKeyResolutionTests {
         let library = try InMemoryLibrary(label: "bookmark-resolve-ephemeral")
         defer { library.close() }
         let ephemeral = bookmark(0, key: "c.jpg")
-        let result = BookmarkStore.resolveKeys(
-            for: [ephemeral], legacyOrderedKeys: [], currentOrderedKeys: ["c.jpg"], persists: true, records: library.records)
+        let result = library.bookmarks.resolveKeys(
+            for: [ephemeral], legacyOrderedKeys: [], currentOrderedKeys: ["c.jpg"], persists: true)
         #expect(result.resolved[ephemeral.id] == 0)
         #expect(!result.didChange)
         #expect(library.records.rows(BookmarkRow.self, bookID: ephemeral.bookID).isEmpty)

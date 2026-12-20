@@ -464,7 +464,7 @@ rar 7.2x は `-ma4` が無く RAR4 を作れない。
 
 **変更しなくても書ける(単に無い)テスト**(→ **段階 6 ですべて実装した**。下の「段階 6」参照):
 `ResourceAnomalyDetector.evaluate`、
-`TitleAuthorFilenameParser`、`ContentFingerprint`、`LibraryDataPruner`、`StorageUsageScanner`、
+`TitleAuthorFilenameParser`、`ContentFingerprint`、`LibraryDataPruner`(今は `ReadingStates.prune`)、`StorageUsageScanner`、
 `ImageExporter`、`PagePixelBuffer`、`ResourceHistory`、`PageLoader`(`usesThumbnailDiskCache: false`。
 テストからの参照は 2 か所だけ)、`FavoritesStore` の上限と `move(folder:to:)` の循環禁止、
 `BookmarkStore.resolveKeys` / `updatePageIndices` / `renameBookmarks`、`LayoutStore` の
@@ -810,7 +810,7 @@ Mirror で間接的に押さえているものを除くと、**段階 5 の項�
 | `ThumbnailDiskCache.init(directory:)` / `BookPageListCache.init(directory:)` | ディスクキャッシュの保存先を作業フォルダへ |
 | `ViewerViewModel(usesDiskCaches:)` / `AppState(usesPageListCache:)` / `BookLayoutEditorViewModel.load(book:usesDiskCaches:)` | DB へは書くがディスクキャッシュには触れない、を表す |
 | `ViewerViewModel.settle()` / `AppState.openTask`(`private(set)`) | 起動時に投げた `Task` を待ち合わせる |
-| `BookmarkStore.releaseResources()` / `CollectionStore.releaseResources()` | 張った購読を外す(下の「必ず守ること」参照) |
+| `CollectionStore.releaseResources()` | 張った購読を外す(下の「必ず守ること」参照) |
 | `BookExportViewModel.prepare(row:book:displayState:)` / `write(_:to:)` | 材料集めと書き込みを分ける |
 | `QooViewerApp.performPendingStoreResetIfNeeded(defaults:storeURL:domainName:cacheDirectories:)` / `removeOrphanedAuxiliaryStoreFiles(at:)` | 実物のストア・キャッシュ・環境設定を消さずに確かめる |
 | `MetadataEditorViewModel.releaseResources()`(段階 6) | 張った通知の購読を deinit を待たずに外す |
@@ -834,7 +834,7 @@ SwiftData + 5 つのストア)、`PreferencesSuite`(その場限りの `UserDefa
 - **共有の保存先に触れない。** `UserDefaults.standard` / `*.shared` のキャッシュ /
   `QooViewerApp.modelContainer.mainContext` は不可。上の口を使う。
 - **`InMemoryLibrary` は `defer { library.close() }`。** 外さないと、捨てられている最中のストアが
-  他のテストの `.bookmarksDidChange` で目を覚まし、テストホストごと落ちる(B3 参照)。
+  他のテストの通知で目を覚まし、テストホストごと落ちる(B3 参照)。
 - **時間で待たない。** `settle()` / `await openTask?.value` のように、合図は処理そのものから出す
   (段階 2 参照)。
 - **環境で変わる既定値は明示する。** 読み方向の既定は表示言語(テストではシステムの言語)から決まる(手元は右開き、

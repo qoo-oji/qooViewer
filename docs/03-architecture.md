@@ -240,25 +240,27 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 
 ## 通知(NotificationCenter)
 
-SwiftData のモデルの変更は SwiftUI の再描画を自動では起こしません。このアプリでは各ストアと
-`ViewerViewModel` がそれぞれ配列のキャッシュを持ち、変更した側が通知を投げ、購読側が読み直す
-方式で統一しています。
+保存データの行の変更は SwiftUI の再描画を自動では起こしません。行を書いたストアが通知を投げ、購読側が読み直す
+方式で統一しています。**表ごとに書く口は 1 つ(ストア)で、通知を出すのもその口だけ**です(2026-12-20。以前はビューアも
+ブックマーク・読書位置を直接書いて通知していた)。中身は `SavedDataChange`(変わった本 ―― 1 冊・付け替えの新旧・全部 ―― と、
+操作したページ・番号だけ・表紙の結果の印)で、受け手は `concerns(_:)` で自分の本かを見ます。
 
-| 通知名 | 投げる側 | userInfo | 購読側 |
+| 通知名 | 投げる側 | 中身 | 購読側 |
 |---|---|---|---|
-| `bookmarksDidChange` | `BookmarkStore`、`ViewerViewModel` | `bookID`(全件リセット時は無し) | `ViewerViewModel`、`BookmarkStore`、書き出し・メタデータ編集の VM |
-| `layoutDataDidChange` | `LayoutStore`、`ViewerViewModel`、`BookLayoutEditorViewModel` | `bookID`、任意で `focusPageKey` | `ViewerViewModel`(16ms のデバウンス)、編集 VM、書き出し VM |
-| `bookMetadataDidChange` | `BookMetadataStore` | `bookID` | `ViewerViewModel`(ツールバーの表示名)、各 VM |
-| `bookReadingStatesDidDelete` | `LibraryCleanupViewModel` | `bookIDs`(Set) | `ViewerViewModel`(以後その行へ書かない) |
+| `bookmarksDidChange` | `BookmarkStore` | 本。番号を振り直しただけなら `renumberedOnly` | `ViewerViewModel`(`renumberedOnly` は読み飛ばす)、書き出し・メタデータ編集の VM |
+| `layoutDataDidChange` | `LayoutStore` | 本、任意で `focusPageKey`(`noteEditedPage`) | `ViewerViewModel`(16ms のデバウンス)、編集 VM、書き出し VM |
+| `bookMetadataDidChange` | `BookMetadataStore` | 本 | `ViewerViewModel`(ツールバーの表示名)、各 VM |
+| `lastShownDisplaySettingsDidChange` | `ReadingStates`(読み方向・見開きが変わったときだけ) | 本 | 編集 VM |
 | `recentFilesLimitDidChange` | `AppPreferences.recentFilesLimit` の didSet | ― | `RecentFilesStore` |
-| `collectionsDidChange` | `CollectionStore`(`notifyChanged`) | 本に関わる変更のときだけ `bookID`(複数の本にまたがる一括削除では無し) | ホームの各ビュー、`CollectionCoverExtractor`、書き出し・メタデータ編集・掃除の VM |
+| `collectionsDidChange` | `CollectionStore`(`notifyChanged`) | 本に関わる変更のときだけ本(複数の本にまたがる一括削除では無し)。表紙の結果だけなら `isCoverResult` | ホームの各ビュー、`CollectionCoverExtractor`、書き出し・メタデータ編集・掃除の VM |
 
 約束事:
 
 - 購読は `queue: .main` で登録し、クロージャの中は `MainActor.assumeIsolated { }` で包む。
   `Task { @MainActor in }` にすると Swift 6 の並行性チェックで別の警告になるうえ、余分な
   非同期ホップが増える。
-- 自分が投げた通知は `notification.object === self` で読み飛ばす(全件フェッチが二重に走る)。
+- 書いた側は、通知とは別に自分で読み直さない(ビューアの一覧も、自分の追加をストアの通知で読み直す)。
+- 本を開く途中(ビューアの init)から書く口は、一覧の組み直しと通知をメインの次の番で行う(`BookmarkStore.postChangeNextTurn`)。
 - `deinit` で `removeObserver` する。`deinit` の中で `MainActor.assumeIsolated` は使わない
   (メインスレッド以外で解放された瞬間にトラップする。`SidePanelContextMenuHighlight` のコメント)。
 

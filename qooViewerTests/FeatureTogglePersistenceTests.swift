@@ -76,7 +76,7 @@ struct FeatureTogglePersistenceTests {
             let book = try #require(state.currentBook, "\(flags) \(kind): 開けなかった")
             let viewer = ViewerViewModel(
                 book: book, records: library.records, preferences: preferences,
-                layoutStore: library.layouts, metadataStore: library.metadata,
+                layoutStore: library.layouts, metadataStore: library.metadata, bookmarkStore: library.bookmarks,
                 skipsPersistence: false, usesDiskCaches: false
             )
             await viewer.settle()

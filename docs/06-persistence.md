@@ -107,8 +107,8 @@
   値を持つと知らせで読み直すまで古い値が残る)。
 - ブックマーク: 画面・取り消しの控えはブックマーク自身の id(`BookmarkRow.id`。窓口の `RecordID` とは別)で指し、書く・消す・控える前に
   窓口の今の行を引き直す(シートやサイドパネルが持つ値は古いことがある)。行は値なので、以前 `@Model` の観察で届いていた書き込み
-  (鍵の付け替え漏れの直し・ビューアの番号の振り直し)も `.bookmarksDidChange` を出す。ビューアの振り直しの知らせには
-  `BookmarkStore.renumberedOnlyUserInfoKey` を付け、ほかのビューアは読み飛ばす(番号は各ビューアが自分の並びと鍵から求めるので
+  (鍵の付け替え漏れの直し・番号の振り直し)も `.bookmarksDidChange` を出す。振り直しの知らせには
+  `SavedDataChange.renumberedOnly` を付け、ビューアは読み飛ばす(番号は各ビューアが自分の並びと鍵から求めるので
   読み直す要が無く、並びの違う 2 つのビューアが知らせ合うと振り直しを書き合って止まらない)。
 - メタデータ: `BookMetadataStore` は全件の写しを持たず窓口を通す。書かなくなった旧列(ブックマーク・識別子)は値の型が書かないので残る。
   保存データの JSON の書き出しの識別子は、ほかの項目と同じく同定の記録から読む(段 6。段 4〜5 は旧列の識別子を値の型の読みだけの欄で
@@ -123,7 +123,7 @@
   2026-12-16): 窓口が行を足すのと同じ所でその本の記録へ表の札(`OwnedRow.owner`)を付け、手がかり(メインの外で求めた
   `BookRowAnchors`。無ければ nil で札だけ)を入れる。手がかりの無い `insert(_:)` は札を持たない表(`UnownedRow`)にしか使えない ――
   以前は行を作る所がそれぞれ `register` を呼び、取り消し(⌘Z)で戻した行は呼んでいなかった。行を作らずに記録だけを書く所
-  (目次の取り込みで足す行が無かったとき・本の行の無い設定の札)は今も `ItemRecords` を直に呼ぶ。
+  (本の行の無い設定の札)は今も `ItemRecords` を直に呼ぶ。
   窓口の写しは全行の全部の列を値の型へ写すので、5 万行ではストアの init が約 0.8 秒長くなる(以前は起動の 2 秒後のメタデータ生成が
   同じだけ読んでいた。起動の流れ全体の差は約 +0.2 秒。利用者の判断で受け入れた ―― 計画の「段 4 の中身」。段 8 で読むのは実行者に
   なったが、最初の窓の前にメインが読み終えるまで待つ形は残した ―― 窓を隠してメインを止めない形は依頼者の判断で見送り、段 8 の計画の表 7)。
@@ -188,7 +188,7 @@
 9. **削除済みオブジェクトへ書かない。** 窓口(`Records`)へ移した表は、窓口が行を値で渡し、書き込みを行の id で受ける。
    消えた id への書き込みは何もしないので、ほかの所が行を消しても書き手へ知らせなくてよい(2026-12-14。以前の読書位置は
    `ViewerViewModel` が行を握ったまま書くので、消す側が `bookReadingStatesDidDelete` を投げて書かせなかった)。
-   `LibraryDataPruner` は今開いている本(`ViewerViewModel.openBookIDs`)を消さないまま(消すとそのウインドウはもう書けない)。
+   `ReadingStates.prune` は今開いている本(`ViewerViewModel.openBookIDs`)を消さないまま(消すとそのウインドウはもう書けない)。
    窓口へまだ移していない表は、これまでどおり消した行を握らないこと。
 10. 保存はまとめて行う。窓口が書いた回の終わりに 1 回(段 8。以前はページ送りのたびの保存を 400ms デバウンスし、本を閉じるときに
     確定させていた)。一括登録(`upsertAll`、`setPageLayoutStates`、`clearPageLayoutStates`)は 1 回の処理の中で書き、通知を1回にする
@@ -351,7 +351,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
   古いパスに行を作る・窓の中身ごと作り直す、が起きていた。いまは付け替えを終えた 2 か所 ―― `BookRecordRelocator.apply`(アプリの中の操作も、
   外での移動を見つけた経路もここを通る)と `BookOpening.open` の開いたときの追従 ―― が、ストアと読書位置を書き換え終えた直後に、付け替えに使った
   `FileSystemChange` を知らせる。受け手は握っている bookID を `newBookID(for:)` で引き直す(どのストアにも行の無い本にも答える)。
-  ストアの知らせ(`relocatedBookIDsUserInfoKey`)に旧 → 新を載せる案は採らなかった: ストアごとに「そのストアで動いた行」しか言えず、
+  ストアの知らせ(`SavedDataChange`)に旧 → 新を載せる案は採らなかった: ストアごとに「そのストアで動いた行」しか言えず、
   メタデータのストアは本を問わない知らせを出すので、画面が 5 つを継ぎ合わせることになる。`FileSystemChangeCenter` を購読する案は、
   アプリの外での移動を受けられない。**画面の書き込み先は、この知らせで初めて移す**(2026-10-04 のレビューの R4-1。インスペクタは最初
   `FileSystemChangeCenter` でも移していたが、あの知らせはストアの付け替えより先に届くので、その間に欄が消えると行の無い新しいパスへ書き、
@@ -419,13 +419,13 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 ## 通知と自己エコー
 
 各ストアは変更後に通知を投げ、購読側が読み直します(→ [03](03-architecture.md#通知notificationcenter))。
-`ViewerViewModel` は自分が投げた通知を `object === self` で読み飛ばし、`reloadLayoutData` は
+`ViewerViewModel` は通知を出さず、自分の操作の分もストアの通知で受けて読み直します。`reloadLayoutData` は
 「マネージドオブジェクトは既に新しい値になっていて変更前が読めない」ため、自分の現在値
 (`isContrastCorrectionEnabled` / `readingDirection` / `displayMode`)との比較で差分を取ります。
 
 通知は**どの本のものかを付ける**(2026-09-25 の監査)。本を問わない通知は開いている全冊のビューアに全件のフェッチと組み直しをさせる
 (付け替えは移動・リネームのたびに起きる)ので、`LayoutStore` / `BookmarkStore` の付け替え(`applyBookRelocation`)は付け替えた本の ID を
-`BookRelocationPlan.relocatedBookIDsUserInfoKey` で付け、ビューアは `ViewerViewModel.notificationConcerns` で自分の本(新旧どちらか)の
+`SavedDataChange.bookIDs` に入れ、ビューアは `concerns(_:)` で自分の本(新旧どちらか)の
 ものだけ受ける。本を開くときの Bookmark の全件フェッチ・ファイルの識別子(`FileNodeIdentifier`)は 1 回ずつにして、5 つのストアの
 `reconcileBookIDIfMoved(book:knownIdentifier:)` へ同じ値を渡す(以前は全件フェッチが 2〜3 回、識別子が最大 7 回)。差し替えと判断して
 ブックマークを消したときも `.bookmarksDidChange` を出す(以前は出さず、編集ウインドウの一覧が消えた行を持ち続けた)。
@@ -625,7 +625,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
 - 実装: `ViewerViewModel` は読書位置の行の id を持たず(`readingStateID` が nil。保存済みの値を写した `ReadingStateRow` だけ)、
   `persistState` は何も書かない。ファイル由来のブックマーク・メタデータは
   `ephemeralBookmarks` / `ephemeralMetadata`(メモリ上)に置いて合成する。`resolveKeys` は
-  `persists: false` で「あるべき番号」を返すだけにし、表示用の独立コピーへ反映する
+  `recording: .discarded` で「あるべき番号」を返すだけにし、表示用の独立コピーへ反映する
   (共有コンテキストのモデルは save せずに書き換えても保存される ―― 段 8 からは窓口がその回の終わりに保存する)。
 - ファイルブラウザ(改善要望7)は、ファイル操作そのものは許し、よく使う項目・最後に表示したフォルダ・一括リネームの前回の入力を書かない。
   `FileBrowserState.isPrivate` は ContentView が `@StateObject` を作る時点で渡す(タブバーの「＋」のタブは、つなぐのが正当なタブと

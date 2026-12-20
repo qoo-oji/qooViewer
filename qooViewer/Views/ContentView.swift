@@ -1389,9 +1389,7 @@ struct ContentView: View {
                 // ビューモデルは ViewerHandoff が先に作って最初の見開きを読ませたもの(makeViewerModel)。
                 // それが揃うまでは、この分岐は前の本のまま(またはホームのまま)になる。
                 ViewerView(
-                    book: shown.book, records: Records.required(records), preferences: preferences,
-                    layoutStore: layoutStore, metadataStore: metadataStore,
-                    preparedModel: shown.model,
+                    viewModel: shown.model, preferences: preferences,
                     // フルスクリーンのまま本を替えても、最初のフレームからフルスクリーンの配置で描く(ViewerView.isFullScreen)。
                     startsInFullScreen: appState.hostWindow?.styleMask.contains(.fullScreen) ?? false
                 )
@@ -1477,7 +1475,7 @@ struct ContentView: View {
         let rule = ViewerViewModel.recordingRule(bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: isPrivateWindow)
         return ViewerViewModel(
             book: book, records: Records.required(records), preferences: preferences,
-            layoutStore: layoutStore, metadataStore: metadataStore,
+            layoutStore: layoutStore, metadataStore: metadataStore, bookmarkStore: bookmarkStore,
             skipsPersistence: rule.skipsPersistence,
             writesBackToStackNest: rule.writesBackToStackNest,
             // 「同じフォルダの画像をすべて開く」で着地したいページ。
@@ -1562,7 +1560,7 @@ struct ContentView: View {
 
         let bookID = probe.url.path
         // 行は窓口の写しから。重なっていれば最初の行(以前の全件フェッチの最初の行と同じ)。
-        guard let state = Records.required(records).rows(ReadingStateRow.self, bookID: bookID).first?.row,
+        guard let state = ReadingStates(records: Records.required(records)).entry(forBookID: bookID)?.row,
               let recordedModificationDate = state.recordedSourceModificationDate else {
             // 指紋の記録がまだない(初めて記録される、またはこの仕組みを導入する前の
             // データ)場合は、比較のしようがないので復元してよいものとして扱う。

@@ -438,7 +438,7 @@ struct BulkRenameBookmarksSheet: View {
         let store = bookmarkStore
 
         // 先頭ページにブックマークが無い場合は自動で追加する(5節)。本を今開いているかどうかに
-        // 関わらず動作させる必要があるため、BookmarkStore.addBookmark(bookID:pageIndex:name:)を
+        // 関わらず動作させる必要があるため、BookmarkStore.addBookmarkを
         // 直接呼ぶ(ViewerViewModel.addBookmarkは今開いている本にしか使えないため)。
         // 名前の決定そのものは、この後の共通の規則(BulkBookmarkRenaming)に任せる。
         guard assignFixedCover, !bookmarks.contains(where: isOnCoverPage) else {
@@ -482,7 +482,7 @@ struct BulkRenameBookmarksSheet: View {
             store.addBookmark(
                 bookID: target, pageIndex: 0, pageKey: targetCoverKey,
                 name: options.coverName,
-                fileNodeIdentifier: fileNodeIdentifier,
+                anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier),
                 recording: Recording.of(bookID: target, leavesNoRecord: false)
             )
             let sorted = store.bookmarks(forBookID: target).sorted { $0.pageIndex < $1.pageIndex }

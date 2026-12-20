@@ -396,8 +396,9 @@ final class MetadataEditorModel {
         ) { [weak self, weak workspace] notification in
             MainActor.assumeIsolated {
                 guard let self, let workspace, !workspace.isWritingBack else { return }
+                let changedBookID = SavedDataChange(notification)?.onlyBookID
                 let ids: [String]
-                if let bookID = notification.userInfo?["bookID"] as? String {
+                if let bookID = changedBookID {
                     ids = workspace.contains(bookID) ? [bookID] : []
                 } else {
                     ids = workspace.bookIDs
@@ -409,7 +410,7 @@ final class MetadataEditorModel {
                 let gone = Set(changes.filter {
                     $0.value == nil && workspace.row($0.key) != nil && self.metadataStore.deletedThisSession.contains($0.key) == false
                 }.keys)
-                if notification.userInfo?["bookID"] == nil, !gone.isEmpty {
+                if changedBookID == nil, !gone.isEmpty {
                     // 付け替えなら、続いて届く付け替えの知らせで行が移る(作り直さない。MD-2)。届かなければ作り直す。
                     if gone.isSubset(of: workspace.relocatingBookIDs) { return }
                     self.goneAwaitingRelocation.formUnion(gone)

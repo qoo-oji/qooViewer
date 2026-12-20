@@ -118,9 +118,8 @@ final class CollectionStore: ObservableObject {
         }
     }
 
-    /// このストアが張った購読を外す。**テストのための口**(BookmarkStore.releaseResourcesと
-    /// 同じ理由・同じ形。deinitでは間に合わない ―― 解放がメインスレッド以外で始まると
-    /// 通知の処理と重なる)。
+    /// このストアが張った購読を外す。**テストのための口**(アプリのストアはアプリと同じ寿命。
+    /// deinitでは間に合わない ―― 解放がメインスレッド以外で始まると通知の処理と重なり、テストホストごと落ちる。2026-09-06 に実測)。
     func releaseResources() {
         if let activationObserver {
             NotificationCenter.default.removeObserver(activationObserver)
@@ -1164,7 +1163,7 @@ final class CollectionStore: ObservableObject {
 
     /// 本をまとめてコレクションから外す(編集モードで選んだぶんをゴミ箱から)。
     ///
-    /// `.collectionsDidChange`のuserInfoに**bookIDは付けない** ―― 複数の本にまたがるので
+    /// `.collectionsDidChange`に**本は付けない** ―― 複数の本にまたがるので
     /// 1冊ぶんしか入らない枠に何を入れても正しくない(Notification.Name.collectionsDidChangeの
     /// コメント参照。付けなければ受け手は「何かが変わった」として全体を見直す)。
     func remove(_ items: [CollectionItemRow]) {
@@ -2516,7 +2515,7 @@ final class CollectionStore: ObservableObject {
     /// (Notification.Name.collectionsDidChangeのコメント参照)。
     ///
     /// 前の知らせから後の書き込みが本の行の表紙の結果(状態と比。表紙待ちへ戻したものを除く)だけなら、通知に
-    /// `Notification.Name.collectionsDidChangeIsCoverResultKey` を付ける(抽出役の積み直し・シークレットフォルダの数え直しが読み飛ばす)。
+    /// `SavedDataChange.isCoverResult` を付ける(抽出役の積み直し・シークレットフォルダの数え直しが読み飛ばす)。
     /// 決めるのは書き込みの口(段 8。以前は呼ぶ側が `isCoverResult` を渡していた)。並びの控えも書き込みの口が捨てる。
     private func notifyChanged(bookID: String? = nil) {
         let isCoverResult = writesSinceNotice.any && writesSinceNotice.onlyCoverResults
@@ -2526,12 +2525,6 @@ final class CollectionStore: ObservableObject {
         // 値は同じまま)。「何かが変わった」ことだけを表す通し番号を進めて描き直させる
         // (MenuBarMenuRefresher.revisionと同じ手。値そのものは誰も読まない)。
         revision &+= 1
-        var userInfo: [String: Any] = [:]
-        if let bookID { userInfo["bookID"] = bookID }
-        if isCoverResult { userInfo[Notification.Name.collectionsDidChangeIsCoverResultKey] = true }
-        NotificationCenter.default.post(
-            name: .collectionsDidChange, object: nil,
-            userInfo: userInfo.isEmpty ? nil : userInfo
-        )
+        SavedDataChange(bookIDs: bookID.map { [$0] }, isCoverResult: isCoverResult).post(.collectionsDidChange, from: nil)
     }
 }

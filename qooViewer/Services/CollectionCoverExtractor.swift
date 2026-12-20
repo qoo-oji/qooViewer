@@ -210,19 +210,19 @@ final class CollectionCoverExtractor: ObservableObject {
             forName: .layoutDataDidChange, object: nil, queue: .main
         ) { [weak self] notification in
             MainActor.assumeIsolated {
-                self?.handleLayoutChange(bookID: notification.userInfo?["bookID"] as? String)
+                self?.handleLayoutChange(bookID: SavedDataChange(notification)?.onlyBookID)
             }
         }
         // 本が増えた/やり直しの印が付いた、を取りこぼさないための保険。まだ抽出していない本を
         // 拾うだけなので、自分の書き込みで呼ばれても何も起きない(収束する)。
         //
-        // 抽出の結果を書いただけの知らせ(`collectionsDidChangeIsCoverResultKey`)では組み直さない(2026-09-25 の監査)。
+        // 抽出の結果を書いただけの知らせ(`SavedDataChange.isCoverResult`)では組み直さない(2026-09-25 の監査)。
         // 結果は新しい「抽出待ち」を生まないのに、組み直しは全登録を走査する(`seedSignatures` と `itemsAwaitingCover`)ので、
         // 1 冊終わるたびに走らせると、登録の多い棚の作り直しでメインを冊数の 2 乗ぶん使っていた。
         let collectionsObserver = NotificationCenter.default.addObserver(
             forName: .collectionsDidChange, object: nil, queue: .main
         ) { [weak self] notification in
-            let isCoverResult = notification.userInfo?[Notification.Name.collectionsDidChangeIsCoverResultKey] as? Bool == true
+            let isCoverResult = SavedDataChange(notification)?.isCoverResult == true
             MainActor.assumeIsolated {
                 guard !isCoverResult else { return }
                 self?.scheduleRefill()

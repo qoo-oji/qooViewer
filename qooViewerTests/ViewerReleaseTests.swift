@@ -24,11 +24,10 @@ struct ViewerReleaseTests {
         harness = nil
 
         // ほかのテスト・ウインドウの知らせ。並行して走るほかのテストのビューアを起こさないよう、この本の ID だけを付ける。
-        let center = NotificationCenter.default
-        let userInfo: [String: Any] = ["bookID": book.id]
-        center.post(name: .layoutDataDidChange, object: nil, userInfo: userInfo)
-        center.post(name: .bookmarksDidChange, object: nil, userInfo: userInfo)
-        center.post(name: .bookMetadataDidChange, object: nil, userInfo: userInfo)
+        let change = SavedDataChange(bookIDs: [book.id])
+        change.post(.layoutDataDidChange, from: nil)
+        change.post(.bookmarksDidChange, from: nil)
+        change.post(.bookMetadataDidChange, from: nil)
         // レイアウトの読み直しは約 1 フレームまとめてから走る(scheduleLayoutDataReload)。走ってしまえばここで落ちる。
         // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
         try await Task.sleep(for: .milliseconds(200))

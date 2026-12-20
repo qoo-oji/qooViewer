@@ -358,8 +358,7 @@ struct BookListRowsTests {
 
         extractor.setLibraryFeatureEnabled(false)
         for index in 0...CollectionCoverExtractor.maxBooksChangedWhileDisabled {
-            NotificationCenter.default.post(
-                name: .layoutDataDidChange, object: library.layouts, userInfo: ["bookID": temporary.file("fake-\(index).cbz").path])
+            SavedDataChange(bookIDs: [temporary.file("fake-\(index).cbz").path]).post(.layoutDataDidChange, from: library.layouts)
         }
         #expect(!bookIDs(CoverRedoRow.self, in: library.records).contains { $0.hasPrefix(temporary.url.path) })
         #expect(suite.defaults.value(forKey: CollectionCoverExtractor.changedTooManyWhileDisabledKey) as Bool? == true)

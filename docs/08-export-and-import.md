@@ -84,7 +84,7 @@
 
 3 つの書き出しウインドウ(画面の状態が無い)では、読み方向と見開きを **本ごとの上書き > まだ取り込んでいないファイル自身の
 指定(`sourceLayoutHint`、`didImportSourceLayout` が立っていないときだけ) > 最後にビューアで表示していた状態
-(`LayoutStore.lastShownDisplaySettings` = `BookReadingState`) > 環境設定の既定** の順で決めます(ビューアで開いたときと同じ順)。
+(`ReadingStates.lastShownDisplaySettings` = `BookReadingState`) > 環境設定の既定** の順で決めます(ビューアで開いたときと同じ順)。
 2026-09-26 までは上書きが無ければすぐ既定で、r キーで左開きに直して読んでいた本(上書きは作られない)が既定の右開きで、
 一度も開いていない EPUB/PDF もファイルの向きではなく既定で書き出されていました。見開きは、どれも無ければ指定を書きません。
 

@@ -107,7 +107,7 @@ struct SecretFolderSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .bookMetadataDidChange)) { _ in scheduleRecount() }
         .onReceive(NotificationCenter.default.publisher(for: .collectionsDidChange)) { note in
             // 表紙の抽出・実在の確かめの知らせは保存データの増減ではない(CollectionStore を購読しないのと同じ理由で数え直さない)。
-            if note.userInfo?[Notification.Name.collectionsDidChangeIsCoverResultKey] as? Bool == true { return }
+            if SavedDataChange(note)?.isCoverResult == true { return }
             scheduleRecount()
         }
         .onDisappear {

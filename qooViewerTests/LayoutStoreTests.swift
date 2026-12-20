@@ -275,7 +275,7 @@ struct LayoutStoreTests {
         let token = NotificationCenter.default.addObserver(
             forName: .layoutDataDidChange, object: nil, queue: nil
         ) { notification in
-            guard let bookID = notification.userInfo?["bookID"] as? String,
+            guard let bookID = SavedDataChange(notification)?.onlyBookID,
                   bookID.hasPrefix(prefix) else { return }
             counter.increment()
         }
@@ -294,7 +294,7 @@ struct LayoutStoreTests {
         let secondToken = NotificationCenter.default.addObserver(
             forName: .layoutDataDidChange, object: nil, queue: nil
         ) { notification in
-            guard notification.userInfo?["bookID"] as? String == notifiedPrefix else { return }
+            guard SavedDataChange(notification)?.onlyBookID == notifiedPrefix else { return }
             secondCounter.increment()
         }
         defer { NotificationCenter.default.removeObserver(secondToken) }

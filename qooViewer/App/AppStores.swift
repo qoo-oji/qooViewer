@@ -817,7 +817,6 @@ final class AppStores: ObservableObject {
         collectionAutoFolderScanner.releaseResources()
         collectionCoverExtractor.releaseResources()
         collectionStore.releaseResources()
-        bookmarkStore.releaseResources()
     }
 
     /// 最後に受けたファイルの変化の後始末(付け替えの完了 → 実体の確かめ直しの予約)。**テストのための口**で、テストは知らせを

@@ -795,8 +795,7 @@ enum LibraryImportExportService {
         if let backupStores {
             if let states = file.readingStates, policies.readingStates != .ignore {
                 await applyReadingStates(
-                    states, policy: policies.readingStates, records: backupStores.records,
-                    bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+                    states, policy: policies.readingStates, records: backupStores.records, layoutStore: layoutStore,
                     summary: &summary
                 )
             }
@@ -891,8 +890,7 @@ enum LibraryImportExportService {
     /// - merge: まだ読書位置を持っていない本にだけ入れる。
     private static func applyReadingStates(
         _ entries: [ExportedBookReadingState], policy: ImportPolicy, records: Records,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
-        summary: inout ImportSummary
+        layoutStore: LayoutStore, summary: inout ImportSummary
     ) async {
         // 他のカテゴリと同じく、ファイルノード識別子での照合を優先する(別の端末・移動後で
         // パスが変わっていても引き継げる)。手がかりはメインで項目ごとの記録(窓口 C)から集め、解決はまとめて FileSystem の上で(`locateAll`)。
@@ -918,26 +916,16 @@ enum LibraryImportExportService {
             // 溢れた ―― 2026-10-25 のハング・クラッシュの監査 #7)。0 以上、ページ数が分かればその範囲へ丸める。
             let lastPageIndex = Self.clampedPageIndex(entry.lastPageIndex, pageCount: entry.recordedPageCount)
             // 生の rawValue で写す(知らない値でも落とさない。読む側が既定へ落とす)。
-            func fill(_ row: inout ReadingStateRow) {
-                row.lastPageIndex = lastPageIndex
-                row.lastPageKey = lastPageKey
-                row.displayModeRaw = entry.displayMode
-                row.readingDirectionRaw = entry.readingDirection
-                row.scalingModeRaw = entry.scalingMode
-                row.updatedAt = entry.updatedAt
-                row.recordedPageCount = entry.recordedPageCount
-                row.recordedSourceModificationDate = entry.recordedSourceModificationDate
-                row.recordedSourceFileSize = entry.recordedSourceFileSize
-                row.isAtLastPage = entry.isAtLastPage ?? false
-            }
-            if let existing = records.rows(ReadingStateRow.self, bookID: bookID).first {
-                guard policy == .overwrite else { continue }
-                records.update(ReadingStateRow.self, id: existing.id, recording: recording, fill)
-            } else {
-                var row = ReadingStateRow(bookID: bookID)
-                fill(&row)
-                records.insert(row, recording: recording)
-            }
+            var row = ReadingStateRow(bookID: bookID, lastPageIndex: lastPageIndex, lastPageKey: lastPageKey)
+            row.displayModeRaw = entry.displayMode
+            row.readingDirectionRaw = entry.readingDirection
+            row.scalingModeRaw = entry.scalingMode
+            row.updatedAt = entry.updatedAt
+            row.recordedPageCount = entry.recordedPageCount
+            row.recordedSourceModificationDate = entry.recordedSourceModificationDate
+            row.recordedSourceFileSize = entry.recordedSourceFileSize
+            row.isAtLastPage = entry.isAtLastPage ?? false
+            guard ReadingStates(records: records).restore(row, overwrites: policy == .overwrite, recording: recording) else { continue }
             summary.readingStatesImportedBooks += 1
         }
     }
@@ -1358,15 +1346,8 @@ enum LibraryImportExportService {
                 // merge時、この本の記録が識別子を持たなければ、ついでに補完しておく(exportBookmarksの同種の処理と同じ理由)。
                 bookmarkStore.itemRecords.backfill(bookID, identifier: resolvedFileNodeIdentifier, recording: recording)
             }
-            // 経緯(ユーザー報告): JSONインポートが非常に遅い。Xcodeのコンソールを見る限りJSONを
-            // 1行読むたびにSQLiteへの書き込みが起きているように見える、との指摘。実際、以前は
-            // ここでbookmarkStore.addBookmark(bookID:pageIndex:name:)をこの本のブックマーク件数
-            // ぶんループで個別に呼んでおり、そのたびに同期save()+reload()+通知が走っていた
-            // (本1冊で数百件になることも珍しくない)。対象ページが見つかったブックマークを
-            // いったんpendingEntriesに貯めておき、addBookmarks(bookID:entries:)へまとめて渡す
-            // ことで、この本につき保存・再フェッチ・通知を1回にまとめる(重複防止の意味は
-            // addBookmarkのループ呼び出しと変わらない)。
-            var pendingEntries: [(pageIndex: Int, pageKey: String?, name: String)] = []
+            // この本の分をまとめて 1 回で足す(`BookmarkStore.addBookmarks`)。
+            var pendingRows: [BookmarkRow] = []
             for bookmarkEntry in entry.bookmarks {
                 // フォルダの本の鍵は絶対パスなので、書き出した後に本が動いていれば鍵の頭も付け替える(2026-09-22 の監査。
                 // 以前はそのまま引いて見つからず、ブックマークが数えられもせずに黙って落ちた。PageKeyRelocation)。
@@ -1375,12 +1356,11 @@ enum LibraryImportExportService {
                 guard let pageIndex = keyToIndex[pageKey] else { continue }
                 // JSONは元から鍵で持っているので、そのまま鍵として保存する
                 // (番号だけの行にしない。Bookmark.pageKeyのコメント参照)。
-                pendingEntries.append(
-                    (pageIndex: pageIndex, pageKey: pageKey, name: bookmarkEntry.name)
-                )
+                pendingRows.append(BookmarkRow(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: bookmarkEntry.name))
             }
             let addedCount = bookmarkStore.addBookmarks(
-                bookID: bookID, entries: pendingEntries, fileNodeIdentifier: resolvedFileNodeIdentifier, recording: recording
+                pendingRows, forBookID: bookID, anchors: BookRowAnchors(fileNodeIdentifier: resolvedFileNodeIdentifier),
+                recording: recording
             )
             if addedCount > 0 {
                 summary.bookmarksImportedBooks += 1

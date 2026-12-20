@@ -4,7 +4,7 @@ import Testing
 
 @testable import qooViewer
 
-/// 読書状態の刈り込み(Services/LibraryDataPruner.swift)。
+/// 読書状態の刈り込み(ReadingStates.prune)。
 ///
 /// 消える側の処理なので、**何を消さないか**が本題:
 /// - ブックマーク・レイアウト設定・書誌メタデータは対象外(設計コンセプト 10.3。手間をかけて
@@ -37,9 +37,9 @@ struct LibraryDataPrunerTests {
         defer { library.close() }
         seed(library, count: 5)
 
-        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: 5, excludedBookIDs: [])
+        ReadingStates(records: library.records).prune(keeping: 5, excluding: [])
         #expect(bookIDs(library).count == 5)
-        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: 10, excludedBookIDs: [])
+        ReadingStates(records: library.records).prune(keeping: 10, excluding: [])
         #expect(bookIDs(library).count == 5)
     }
 
@@ -49,8 +49,8 @@ struct LibraryDataPrunerTests {
         defer { library.close() }
         seed(library, count: 5)
 
-        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: 0, excludedBookIDs: [])
-        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: -1, excludedBookIDs: [])
+        ReadingStates(records: library.records).prune(keeping: 0, excluding: [])
+        ReadingStates(records: library.records).prune(keeping: -1, excluding: [])
         #expect(bookIDs(library).count == 5)
     }
 
@@ -60,7 +60,7 @@ struct LibraryDataPrunerTests {
         defer { library.close() }
         seed(library, count: 10)
 
-        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: 6, excludedBookIDs: [])
+        ReadingStates(records: library.records).prune(keeping: 6, excluding: [])
         #expect(bookIDs(library) == (4..<10).map { "/books/book\($0)" })
     }
 
@@ -71,9 +71,8 @@ struct LibraryDataPrunerTests {
         seed(library, count: 10)
 
         // 最も古い book0 と book1 が開きっぱなし。消えるのは book2〜book5。
-        LibraryDataPruner.pruneIfNeeded(
-            records: library.records, maxTrackedBooks: 6,
-            excludedBookIDs: ["/books/book0", "/books/book1"]
+        ReadingStates(records: library.records).prune(keeping: 6,
+            excluding: ["/books/book0", "/books/book1"]
         )
         #expect(bookIDs(library) == ["/books/book0", "/books/book1"] + (6..<10).map { "/books/book\($0)" })
     }
@@ -86,8 +85,7 @@ struct LibraryDataPrunerTests {
 
         // 全部開いている ―― 削除済みのオブジェクトへ書き込ませないことを、上限より優先する。
         let allIDs = Set((0..<8).map { "/books/book\($0)" })
-        LibraryDataPruner.pruneIfNeeded(
-            records: library.records, maxTrackedBooks: 3, excludedBookIDs: allIDs)
+        ReadingStates(records: library.records).prune(keeping: 3, excluding: allIDs)
         #expect(bookIDs(library).count == 8)
     }
 
@@ -113,7 +111,7 @@ struct LibraryDataPrunerTests {
         _ = library.metadata.upsert(
             bookID: book.id, author: "山田太郎", title: "第 1 巻", series: "", seriesIndex: "")
 
-        LibraryDataPruner.pruneIfNeeded(records: library.records, maxTrackedBooks: 3, excludedBookIDs: [])
+        ReadingStates(records: library.records).prune(keeping: 3, excluding: [])
 
         #expect(!bookIDs(library).contains(book.id))
         #expect(library.bookmarkRows(forBookID: book.id).count == 1)

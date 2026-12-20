@@ -48,7 +48,7 @@ struct SourceLayoutHint: Equatable {
 ///    経路へ流すと、iノードが一致してしまった**既存のレイアウト/ブックマークのbookIDが、
 ///    その場限りのIDへ恒久的に書き換えられる**(LayoutStoreはPageLayoutOverride.compositeKeyまで
 ///    書き換えるため復旧不能)。「画像Aを単体で開いてブックマーク → 後でA+Bをドロップ」だけで
-///    再現する。またBookReadingStateが際限なく増え、LibraryDataPrunerが**実在する本の読書位置を
+///    再現する。またBookReadingStateが際限なく増え、ReadingStates.pruneが**実在する本の読書位置を
 ///    消す**。
 /// 2. **1枚のときは実在パスをidに使えるが、それでも記録しない**(ユーザー要望)。画像を直接開く
 ///    のは「ちょっと見る」操作であり、枚数によって記録される/されないが変わるほうが分かりにくい。

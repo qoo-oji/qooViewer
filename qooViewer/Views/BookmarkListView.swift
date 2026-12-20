@@ -2222,7 +2222,7 @@ private struct BookmarkDetailPane: View {
     /// アクションであり、(1)この本を今開いていなければopenAppStateがnilになり常に無反応、
     /// (2)開いていても、クリックした行のページとビューアの現在ページが一致しない限り
     /// 別のページに追加されてしまう、という2つの不具合があった(ユーザー報告により発覚)。
-    /// bookmarkStore.addBookmark(bookID:pageIndex:name:)は本を開いているかどうかに関わらず
+    /// bookmarkStore.addBookmarkは本を開いているかどうかに関わらず
     /// 直接SwiftDataへ書き込めるため、ここではそちらを使い、指定したpageIndexへ確実に
     /// 追加する。ブックマークの命名規則(「Page N」+作成時点の表示言語)はViewerViewModel.
     /// addBookmark()と同じものをそろえる。
@@ -2264,7 +2264,7 @@ private struct BookmarkDetailPane: View {
             bookmarkStore.addBookmark(
                 bookID: targetBookID, pageIndex: pageIndex, pageKey: pageKey,
                 name: "\(pagePrefix) \(pageIndex + 1)",
-                fileNodeIdentifier: fileNodeIdentifier, recording: viewModel.recording
+                anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), recording: viewModel.recording
             )
         }
     }

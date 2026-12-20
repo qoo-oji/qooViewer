@@ -1101,7 +1101,7 @@ class BookExportViewModel: ObservableObject {
         // 一度も開いていない EPUB/PDF も、ファイル自身の向きではなく既定値で書き出されていた(2026-09-26 の点検)。
         // 順序はビューアで開いたときと同じ(ファイルの指定は初めて開いたときに上書きとして取り込まれ、以後は見ない)。
         let unimportedHint = settings?.didImportSourceLayout == true ? nil : book.sourceLayoutHint
-        let lastShown = displayState == nil ? layoutStore.lastShownDisplaySettings(forBookID: row.bookID) : nil
+        let lastShown = displayState == nil ? ReadingStates(records: layoutStore.rows).lastShownDisplaySettings(forBookID: row.bookID) : nil
         var prepared = PreparedBook(
             row: row,
             book: book,

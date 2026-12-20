@@ -408,7 +408,7 @@ final class AppPreferences: ObservableObject {
     }
     /// 本ごとの読書状態(最後に読んだページなど)とブックマークを保持しておく本の数の上限。
     /// これを超えて新しい本を開くと、最後に読んだ時刻が古い本のデータから自動的に削除される
-    /// (LibraryDataPruner参照)。データが際限なく増え続けるのを防ぐための設定(既定500冊)。
+    /// (ReadingStates.prune参照)。データが際限なく増え続けるのを防ぐための設定(既定500冊)。
     @Published var maxTrackedBooksCount: Double {
         didSet { defaults.set(maxTrackedBooksCount, forKey: Keys.maxTrackedBooksCount) }
     }
@@ -1602,7 +1602,7 @@ extension AppPreferences {
     /// ■ 対象外にしている設定(画面には並んでいるが、あえて戻さないもの)
     /// 「一般」の**保管件数の2つ** ―― `maxTrackedBooksCount`(本ごとのデータを残す冊数)と
     /// `recentFilesLimit`(履歴の保持件数)は、値を下げると**保存済みのデータがその場で消える**。
-    ///   ・maxTrackedBooksCount … 次に新しい本を開いた時点でLibraryDataPrunerが、上限を超えた
+    ///   ・maxTrackedBooksCount … 次に新しい本を開いた時点でReadingStates.pruneが、上限を超えた
     ///     ぶんのBookReadingState(最後に読んだページと本ごとの表示設定)を古い順に削除する
     ///   ・recentFilesLimit … didSetの通知でRecentFilesStoreがその場で履歴を切り詰めて保存する
     /// どちらも取り消せない。この2つを戻すと、確認ダイアログも無いボタン1つで

@@ -20,8 +20,8 @@ decided by read-start order (`takeReadTicket`, `LoadedFolderListing.treeAction`)
 symlink-resolved paths, so the tree maps them back to rows under linked roots through `FileBrowserTreeWatchPlan` (and dedupes watched folders by
 resolved path; each root's spellings are resolved once and cached, link by link, stopping before any path on a network volume —
 `resolvingSymlinksInPath` there blocked a FileSystem thread on every watch update); Go to Folder moves to the on-disk spelling (`FileBrowserListing.onDiskSpelling`) so a typed `/volumes/x` matches the tree's rows. Store
-notifications that concern particular books carry their IDs (`BookRelocationPlan.relocatedBookIDsUserInfoKey`,
-`ViewerViewModel.notificationConcerns`). **UI that holds bookIDs follows relocations through `BookRelocationNotice`**
+notifications are posted only by the store that wrote the rows and carry a `SavedDataChange` (`concerns(_:)`; 2026-12-20 — bookmark rows are
+written only by `BookmarkStore`, reading-state rows only by `ReadingStates`). **UI that holds bookIDs follows relocations through `BookRelocationNotice`**
 (`.booksDidRelocate`, 2026-10-04): `BookRecordRelocator.apply` (in-app moves and moves found outside the app alike) and the open-time
 reconcile post the `FileSystemChange` right after the stores are rewritten, and the holder rewrites its IDs with `newBookID(for:)` —
 new windows/sheets/undo snapshots that keep bookIDs must subscribe (docs/06「移動・リネームへの追従」). Move a *write target* only on this
