@@ -148,8 +148,7 @@ private struct PageHoverPreview: ViewModifier {
             VStack(spacing: 2) {
                 location.folderPathLine
                 Text(location.fileName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .lineLimit(2)
             }
             .multilineTextAlignment(.center)

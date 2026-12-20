@@ -1892,15 +1892,13 @@ private struct BookmarkDetailPane: View {
             Divider()
 
             Text("Page")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .frame(width: columnWidths.pageNumber, alignment: .trailing)
 
             ResizableColumnDivider(width: $columnWidths.pageNumber, measurementKey: "header:0")
 
             Text("Thumbnail")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .frame(width: columnWidths.thumbnail)
@@ -1908,15 +1906,13 @@ private struct BookmarkDetailPane: View {
             ResizableColumnDivider(width: $columnWidths.thumbnail, measurementKey: "header:1")
 
             Text("Layout")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .frame(width: columnWidths.layout, alignment: .leading)
 
             ResizableColumnDivider(width: $columnWidths.layout, measurementKey: "header:2")
 
             Text("Bookmark")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         // バグ修正: HStackに明示的な高さが無いと、内部のDivider()やResizableColumnDividerの
@@ -2520,8 +2516,7 @@ private struct PageRowView: View {
             } else {
                 // 除外ページ(通常の読書フローに存在しないため、ブックマークは追加できない)。
                 Text("Excluded (Hidden)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

@@ -48,7 +48,7 @@ struct FormatsPane: View {
                     let mine = catalog.entries.filter { !$0.isBuiltIn }
                     Section("Your rule sets") {
                         if mine.isEmpty {
-                            Text("Change a rule set and choose “Save As…” and it appears here.").font(.caption).foregroundStyle(.secondary)
+                            Text("Change a rule set and choose “Save As…” and it appears here.").secondaryNote()
                         }
                         ForEach(mine) { PresetRow(entry: $0).tag($0.id) }
                     }
@@ -134,7 +134,7 @@ struct FormatsPane: View {
                     } message: { Text("Books this rule set was chosen for are read with the default rule set from now on.") }
             }
             if let first = problems.first { Label(first, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red) }
-            else if isDirty { Text("There are unsaved changes").font(.caption).foregroundStyle(.secondary) }
+            else if isDirty { Text("There are unsaved changes").secondaryNote() }
             Spacer()
             Button("Discard changes") { draft = saved }.disabled(!isDirty)
             Button("Save As New Rule Set…") { showsSaveAs = true }
@@ -378,7 +378,7 @@ private struct LabeledBox<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(key: title).font(.caption).foregroundStyle(.secondary)
+            Text(key: title).secondaryNote()
             content
         }
     }
@@ -416,9 +416,9 @@ private struct PresetGroupEditor: View {
 
     @ViewBuilder private var formats: some View {
         Text("Formats are tried **from the top down**, and the first one that matches the whole name reads it. Put the shapes with more fields above the ones with fewer.")
-            .font(.callout).foregroundStyle(.secondary).frame(maxWidth: helpWidth, alignment: .leading)
+            .secondaryNote(.callout).frame(maxWidth: helpWidth, alignment: .leading)
         Text("Reserved words: @title @author @genre @event @source @info @series @volume @ignore. @author and @ignore may appear any number of times; a format needs either @title or @series.")
-            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            .secondaryNote().textSelection(.enabled)
             .frame(maxWidth: helpWidth, alignment: .leading)
         VStack(spacing: 4) {
             // 行は ID で指す(番号で指すと、消した直後に無い番号を読んで落ちる)。
@@ -445,7 +445,7 @@ private struct PresetGroupEditor: View {
             Text("Treat a bracket inside the title as part of the title")
         }
         Text("A format reads a bracket as a field only at the head of a name, right after the authors, or at the end. A bracket in the middle of a title could never have become a field, so it is not counted as left over. The ones at the title's head and end are still counted — they may have been a source work or a volume.")
-            .font(.caption).foregroundStyle(.secondary).frame(maxWidth: helpWidth, alignment: .leading)
+            .secondaryNote().frame(maxWidth: helpWidth, alignment: .leading)
         Divider().padding(.vertical, 4)
         PlainTextEditor(plain: $draft.plain)
     }
@@ -457,14 +457,14 @@ private struct PresetGroupEditor: View {
 
     @ViewBuilder private var separators: some View {
         Text("The characters that split the authors read from a name. A format can set its own instead.")
-            .font(.callout).foregroundStyle(.secondary).frame(maxWidth: helpWidth, alignment: .leading)
+            .secondaryNote(.callout).frame(maxWidth: helpWidth, alignment: .leading)
         InlineArrayEditor(items: draft.separators ?? FilenameFormats.defaultSeparators,
                           placeholder: "Separator") { draft.separators = $0 }
     }
 
     @ViewBuilder private var defaults: some View {
         Text("A field read from the name is never overwritten. These also go into names that matched no format.")
-            .font(.callout).foregroundStyle(.secondary).frame(maxWidth: helpWidth, alignment: .leading)
+            .secondaryNote(.callout).frame(maxWidth: helpWidth, alignment: .leading)
         DefaultsFields(defaults: $draft.defaults)
     }
 }
@@ -493,13 +493,13 @@ struct AutoRuleEditor: View {
             // qooMeta 本体の「段 2 で『自動』を選べない」のままだった。qooViewer に段は無く、決まらない本は既定のルールセットで読む
             // (2026-10-04 の監査 MD-12)。
             Text("“Automatic” reads a book with this rule set when the book meets both ① and ② below. A book that no rule set takes, or that more than one takes, is read with the default rule set, “%@”.".ui(defaultTitle))
-                .font(.callout).foregroundStyle(.secondary).frame(maxWidth: helpWidth, alignment: .leading)
+                .secondaryNote(.callout).frame(maxWidth: helpWidth, alignment: .leading)
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("① Words in the folder path or the name").font(.subheadline.bold())
                     Text("A book whose folders or name contain any one of these. Upper and lower case, and full and half width, are not told apart. With no word, this rule set is never chosen automatically.")
-                        .font(.caption).foregroundStyle(.secondary).frame(maxWidth: helpWidth, alignment: .leading)
+                        .secondaryNote().frame(maxWidth: helpWidth, alignment: .leading)
                     InlineArrayEditor(items: rule.words, placeholder: "Word") { rule.words = $0 }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(4)
@@ -509,7 +509,7 @@ struct AutoRuleEditor: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("② Phrases at the start of the file name").font(.subheadline.bold())
                     Text("Narrows the books ① found by how their file names start. Leave both empty and ① alone decides.")
-                        .font(.caption).foregroundStyle(.secondary).frame(maxWidth: helpWidth, alignment: .leading)
+                        .secondaryNote().frame(maxWidth: helpWidth, alignment: .leading)
                     Text("Required — only books whose file name starts with one of these").font(.caption.bold()).padding(.top, 2)
                     InlineArrayEditor(items: rule.headRequired, placeholder: "Phrase") { rule.headRequired = $0 }
                     Text("Excluded — not books whose file name starts with one of these").font(.caption.bold()).padding(.top, 2)
@@ -657,7 +657,7 @@ private struct FormatRowView: View {
                 .popover(isPresented: $showsOptions, arrowEdge: .trailing) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Acts only on books read with this format").font(.headline)
-                        Text("What a format sets beats what the rule set sets.").font(.caption).foregroundStyle(.secondary)
+                        Text("What a format sets beats what the rule set sets.").secondaryNote()
                         Toggle("Set separators for this format alone", isOn: Binding(get: { row.format.separators != nil },
                                                                  set: { row.format.separators = $0 ? [","] : nil }))
                         if let separators = row.format.separators {
@@ -700,7 +700,7 @@ private struct SampleReading: View {
                         .foregroundStyle(.orange).font(.callout)
                     if let nearest = reading.nearest {
                         Text("The closest is the format on line %1$lld; it looked for the next fixed character at character %2$lld and did not find it.".ui(usable.line(nearest.formatIndex), nearest.brokeAt + 1))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .secondaryNote()
                     }
                 }
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
@@ -729,7 +729,7 @@ private struct PlainTextEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             if showsHelp {
                 Text("This part of a name is **not read as a format bracket**, even when it is one: it does not divide fields, and it stays in the title or whatever value holds it. Use it so that the “(2026)” of “Garden of the Moon (2026)” becomes neither a source work nor a volume.")
-                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: helpWidth, alignment: .leading)
+                    .secondaryNote().frame(maxWidth: helpWidth, alignment: .leading)
             }
             Text("Words, matched exactly as written").font(.caption.bold())
             InlineArrayEditor(items: plain.words, placeholder: "For example: (draft)") { plain = PlainText(words: $0, patterns: plain.patterns) }
@@ -753,7 +753,7 @@ private struct SaveAsView: View {
             : trimmed.count > 100 ? "That name is too long".ui : nil
         Form {
             TextField("Name of the rule set", text: $name, prompt: Text("For example: My shelf"))
-            Text("Saves what you have on screen as a new rule set. The one you started from is left alone.").font(.caption).foregroundStyle(.secondary)
+            Text("Saves what you have on screen as a new rule set. The one you started from is left alone.").secondaryNote()
             if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
             HStack {
                 Spacer()

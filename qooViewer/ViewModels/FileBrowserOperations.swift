@@ -394,14 +394,7 @@ final class FileBrowserOperations: ObservableObject {
             let title = Self.activityTitle(count: count, kind: kind)
             // ここから先は運ぶ(途中で中止しても、運び終えたぶんはもう移っている)。
             releasingCut?.clipboard.clear(ifHolding: releasingCut?.paths ?? [])
-            await self.run(command, title: title, cancellation: cancellation, affected: [folder] + urls.map { $0.deletingLastPathComponent() }) { result in
-                // 運んだものを選ぶ(今のフォルダへ貼ったとき)。
-                let placed = commands.flatMap { child -> [URL] in
-                    (child as? MoveFilesCommand)?.outcome.receipts.map(\.destination)
-                        ?? (child as? CreateItemsCommand)?.receipts.map(\.destination) ?? []
-                }
-                return placed
-            }
+            await self.run(command, title: title, cancellation: cancellation, affected: [folder] + urls.map { $0.deletingLastPathComponent() })
         }
     }
 
@@ -482,7 +475,7 @@ final class FileBrowserOperations: ObservableObject {
             let title = canTrash
                 ? locale.text(urls, one: "Moving “%@” to the Trash…", many: "Moving %lld items to the Trash…")
                 : locale.text(urls, one: "Deleting “%@”…", many: "Deleting %lld items…")
-            await self.run(command, title: title, cancellation: nil, affected: urls.map { $0.deletingLastPathComponent() }) { _ in [] }
+            await self.run(command, title: title, cancellation: nil, affected: urls.map { $0.deletingLastPathComponent() })
         }
     }
 
@@ -497,7 +490,7 @@ final class FileBrowserOperations: ObservableObject {
             let name = FileNameValidation.untitledFolderName(existing: existing)
             let url = folder.appendingPathComponent(name, isDirectory: true)
             let command = CreateFolderCommand(url: url, fileOps: self.fileOps)
-            await self.run(command, title: nil, cancellation: nil, affected: [folder]) { _ in [url] }
+            await self.run(command, title: nil, cancellation: nil, affected: [folder])
             if let state = self.state, FileBrowserState.id(of: state.currentFolder) == FileBrowserState.id(for: folder),
                await FileSystem.run({ access in access.exists(url, followingLinks: false) }) {
                 state.requestRename(FileBrowserState.id(for: url))
@@ -514,7 +507,7 @@ final class FileBrowserOperations: ObservableObject {
             guard let self, !items.isEmpty else { return }
             let command = CreateItemsCommand.makeAliases(items, fileOps: self.fileOps)
             let affected = Array(Set(items.map { $0.deletingLastPathComponent() }))
-            await self.run(command, title: nil, cancellation: nil, affected: affected) { _ in command.receipts.map(\.destination) }
+            await self.run(command, title: nil, cancellation: nil, affected: affected)
         }
     }
 
@@ -535,12 +528,11 @@ final class FileBrowserOperations: ObservableObject {
                 on: [url], action: .rename, totalCount: 1, openBookCheck: [url], isBlocked: { FileItems.isLocked($0, access: $1) }
             ), !confirmed.urls.isEmpty else { return }
             let command = RenameFileCommand(item: url, newName: newName, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
-            await self.run(command, title: nil, cancellation: nil, affected: [url.deletingLastPathComponent()]) { [weak self] _ in
+            await self.run(command, title: nil, cancellation: nil, affected: [url.deletingLastPathComponent()]) {
                 // **名前を変えた項目がまだ選ばれているときだけ**選び直す(2026-09-14)。アイコン表示で編集中に余白をクリックすると、
                 // 焦点が外れて確定する間に余白のクリックが選択を外すが、確定した名前の変更が済んでから選び直していたので、
                 // 選択が外れなかった(計画 §4.10)。Return で確定したときは選ばれたままなので、今までどおり選ぶ。
-                guard self?.state?.selection.contains(FileBrowserState.id(for: url)) == true else { return [] }
-                return command.receipt.map { [$0.renamed] } ?? []
+                self.state?.selection.contains(FileBrowserState.id(for: url)) == true
             }
         }
     }
@@ -611,13 +603,10 @@ final class FileBrowserOperations: ObservableObject {
             .sorted { (order[$0.element.id] ?? Int.max, $0.offset) < (order[$1.element.id] ?? Int.max, $1.offset) }
             .map(\.element.url)
         return enqueue { [weak self] in
-            guard let self, let state = self.state, let first = targets.first else { return }
+            guard let self, let state = self.state else { return }
             guard !self.refusesBecauseOpenInViewer(targets), !self.refusesProtectedLocation(targets) else { return }
-            let folder = first.deletingLastPathComponent()
-            let folderID = FileBrowserState.id(for: folder)
-            guard targets.allSatisfy({ FileBrowserState.id(for: $0.deletingLastPathComponent()) == folderID }) else { return }
             let names = targets.map(\.lastPathComponent)
-            guard let existing = await Self.names(in: folder) else { return }
+            guard let folder = Self.commonFolder(of: targets), let existing = await Self.names(in: folder) else { return }
             let request = BulkRenameRequest(names: names, existingNames: existing, settings: state.bulkRenameSettings)
             guard let settings = await self.asking(openBookCheck: targets, { await $0.requestBulkRename(request) }) ?? nil else { return }
             state.bulkRenameSettings = settings
@@ -650,9 +639,7 @@ final class FileBrowserOperations: ObservableObject {
                 renames: renames, unlockingLocked: confirmed.unlocks, context: FileCommandContext(progress: sink, cancellation: cancellation), fileOps: self.fileOps
             )
             let title = locale.text("Renaming %lld items…", renames.count)
-            await self.run(command, title: title, cancellation: cancellation, affected: [folder]) { _ in
-                command.receipts.map(\.renamed)
-            }
+            await self.run(command, title: title, cancellation: cancellation, affected: [folder])
         }
     }
 
@@ -671,16 +658,9 @@ final class FileBrowserOperations: ObservableObject {
         let urls = items ?? selected
         let fileExtension = state?.preferences?.fileBrowserCompressionFormat.fileExtension ?? "zip"
         return enqueue { [weak self] in
-            guard let self, !urls.isEmpty, let anchor = selected.first else { return }
-            let parent = anchor.deletingLastPathComponent()
-            let parentID = FileBrowserState.id(for: parent)
-            guard selected.allSatisfy({ FileBrowserState.id(for: $0.deletingLastPathComponent()) == parentID }) else { return }
-            var destination = parent
-            if choosingDestination {
-                guard let chosen = await self.asking({ await $0.chooseDestinationFolder(for: .compress(count: urls.count), startingAt: parent) }) ?? nil
-                else { return }
-                destination = chosen
-            }
+            guard let self, !urls.isEmpty, let parent = Self.commonFolder(of: selected),
+                  let destination = await self.destination(for: .compress(count: urls.count), in: parent, choosing: choosingDestination)
+            else { return }
             let cancellation = Cancellation()
             // 名前: 1 つなら入れるものの名前(エイリアスなら先の実体の名前)、複数なら選んだ項目のフォルダの名前。
             let command = CreateItemsCommand.compress(
@@ -688,9 +668,7 @@ final class FileBrowserOperations: ObservableObject {
                 fileExtension: fileExtension, context: FileCommandContext(progress: self.progressSink(), cancellation: cancellation), fileOps: self.fileOps
             )
             let title = AppLanguage.currentLocale.text(urls, one: "Compressing “%@”…", many: "Compressing %lld items…")
-            await self.run(command, title: title, cancellation: cancellation, affected: [destination]) { _ in
-                command.receipts.map(\.destination)
-            }
+            await self.run(command, title: title, cancellation: cancellation, affected: [destination])
         }
     }
 
@@ -707,25 +685,29 @@ final class FileBrowserOperations: ObservableObject {
         let anchor = entries.first?.url
         let limits = extractionLimits
         return enqueue { [weak self] in
-            guard let self, !archives.isEmpty, let anchor else { return }
-            var destination = anchor.deletingLastPathComponent()
-            if choosingDestination {
-                let startingFolder = destination
-                guard let chosen = await self.asking({
-                    await $0.chooseDestinationFolder(for: .extract(count: archives.count), startingAt: startingFolder)
-                }) ?? nil else { return }
-                destination = chosen
-            }
+            guard let self, !archives.isEmpty, let anchor, let destination = await self.destination(
+                for: .extract(count: archives.count), in: anchor.deletingLastPathComponent(), choosing: choosingDestination
+            ) else { return }
             let cancellation = Cancellation()
             let command = CreateItemsCommand.extract(
                 archives, into: destination, placement: placement, limits: limits,
                 context: FileCommandContext(progress: self.progressSink(), cancellation: cancellation), fileOps: self.fileOps
             )
             let title = AppLanguage.currentLocale.text(archives, one: "Extracting “%@”…", many: "Extracting %lld archives…")
-            await self.run(command, title: title, cancellation: cancellation, affected: [destination]) { _ in
-                command.receipts.map(\.destination)
-            }
+            await self.run(command, title: title, cancellation: cancellation, affected: [destination])
         }
+    }
+
+    /// 圧縮・展開したものの置き場所: 選んだ項目のあるフォルダか、尋ねて選んだフォルダ(やめたら nil)。
+    private func destination(for purpose: ArchiveDestinationPurpose, in folder: URL, choosing: Bool) async -> URL? {
+        choosing ? await asking { await $0.chooseDestinationFolder(for: purpose, startingAt: folder) } ?? nil : folder
+    }
+
+    /// 項目がどれも同じフォルダにあれば、そのフォルダ。
+    static func commonFolder(of urls: [URL]) -> URL? {
+        guard let folder = urls.first?.deletingLastPathComponent() else { return nil }
+        let id = FileBrowserState.id(for: folder)
+        return urls.allSatisfy { FileBrowserState.id(for: $0.deletingLastPathComponent()) == id } ? folder : nil
     }
 
     /// 帯へ繋ぐ進捗の受け口。**最新の 1 件だけを、間を空けてメインアクターへ渡す**(`ProgressRelay`。2026-09-15 の実機検証)。
@@ -815,18 +797,17 @@ final class FileBrowserOperations: ObservableObject {
 
     /// コマンドを積み場所で実行し、帯・読み直し・選択・報告までを済ませる。
     ///
-    /// - Parameter placed: 成功後に選ぶ項目(今のフォルダの中のものだけが効く)。
+    /// 置いた項目(`FileCommand.placedItems`)を選ぶ(今のフォルダの中のものだけが効く)。
+    /// - Parameter selectsPlaced: 済んだ時点で、選んでよいか。
     private func run(
         _ command: any FileCommand, title: String?, cancellation: Cancellation?, affected: [URL],
-        placed: (FileCommandResult?) -> [URL]
+        selectsPlaced: () -> Bool = { true }
     ) async {
         guard let stack = commandStack else { return }
         let token = title.map { beginActivity(title: $0, cancellation: cancellation) }
         var problem: FileBrowserProblem?
-        var result: FileCommandResult?
         do {
-            result = try await stack.run(command)
-            problem = result.flatMap { FileBrowserProblem.afterRun($0, operationName: command.displayName) }
+            problem = FileBrowserProblem.afterRun(try await stack.run(command), operationName: command.displayName)
         } catch let rollback as CompositeRollbackError {
             problem = FileBrowserProblem(
                 title: rollback.localizedDescription, message: FileBrowserProblem.listing(rollback.failures), presentation: .row(item: nil)
@@ -837,7 +818,7 @@ final class FileBrowserOperations: ObservableObject {
             }
         }
         if let token { endActivity(token) }
-        didChangeFileSystem(affected: affected, selecting: placed(result))
+        didChangeFileSystem(affected: affected, selecting: selectsPlaced() ? command.placedItems : [])
         // **帯を片付けてから見せる**(型コメント)。
         if let problem { presenter?.showProblem(problem) }
     }

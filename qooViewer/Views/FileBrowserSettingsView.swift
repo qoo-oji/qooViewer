@@ -45,8 +45,7 @@ struct FileBrowserSettingsView: View {
                 Text("File Operations")
             } footer: {
                 Text("Auto rename renames items in Favorite Locations automatically by your rules. It doesn’t run while Read-Only is on or while the file browser is turned off.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
             }
 
             Section("Drag and Drop") {

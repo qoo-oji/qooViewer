@@ -306,8 +306,7 @@ struct EmptyHomeHeader: View {
                 Label("Private Window", systemImage: "eyeglasses")
                     .font(.headline)
                 Text("Books opened in this window leave no trace: no history, reading position, bookmarks, layouts, metadata, or thumbnail cache is saved.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote(.callout)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 420)
             }

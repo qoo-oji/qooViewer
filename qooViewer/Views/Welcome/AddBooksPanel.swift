@@ -100,8 +100,7 @@ struct AddBooksPanel: View {
             HStack(alignment: .firstTextBaseline) {
                 if let notice {
                     Text(verbatim: notice)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()

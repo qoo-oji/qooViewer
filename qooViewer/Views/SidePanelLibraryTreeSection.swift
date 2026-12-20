@@ -105,8 +105,7 @@ struct SidePanelLibraryTreeSection: View {
         case .empty:
             // 親の深さに合わせて字下げする(ライブラリの下なら1段、コレクションの下なら2段)。
             Text("(Empty)")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .secondaryNote(.callout)
                 .panelOutlinedContent()
                 .padding(.leading, Self.leadingInset(depth: row.depth) + Self.chevronWidth + 6)
                 .padding(.vertical, 4)
@@ -127,8 +126,7 @@ struct SidePanelLibraryTreeSection: View {
                 .frame(width: Self.chevronWidth)
             SidePanelRowTitle(icon: icon, title: title)
             Text("\(count)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .monospacedDigit()
         }
         .panelOutlinedContent()

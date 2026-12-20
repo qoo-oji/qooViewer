@@ -24,8 +24,7 @@ struct HomeInspectorTitle: View {
                 .help(name)
             if let subtitle, !subtitle.isEmpty {
                 Text(verbatim: subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
             }
@@ -471,8 +470,7 @@ struct HomeInspectorMessage: View {
                     .foregroundStyle(.secondary)
             }
             Text(verbatim: text)
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .secondaryNote(.callout)
                 .multilineTextAlignment(.center)
         }
         .panelOutlinedContent()

@@ -91,7 +91,7 @@ struct SeriesRulesView: View {
                     // 窓を開いた人が最初に読む 1 行。ここが何をする場所かを言っておかないと、
                     // 項目の意味も読み取れない(2026-09-20、設計の見直し)。
                     Text("Pick what is going wrong and the settings that bear on it appear on the right.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .secondaryNote()
                         .fixedSize(horizontal: false, vertical: true)
                     ForEach(Goal.all) { goal in
                         Label(LocalizedStringKey(goal.title), systemImage: goal.symbol)
@@ -105,7 +105,7 @@ struct SeriesRulesView: View {
                     // ここにしかないもの(順番・例外の追加・正規表現)を先に言う。ただの「詳しい」では、
                     // 開く理由が分からない(2026-09-20、利用者の問い)。
                     Text("Change the order rules are looked at in, write an exception of your own, use a regular expression.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .secondaryNote()
                         .fixedSize(horizontal: false, vertical: true)
                     ForEach(Pane.allCases) { pane in
                         Label(LocalizedStringKey(pane.title), systemImage: pane.symbol)
@@ -334,7 +334,7 @@ private struct GoalPane: View {
     var body: some View {
         Form {
             Section {
-                Text(key: goal.help).font(.callout).foregroundStyle(.secondary)
+                Text(key: goal.help).secondaryNote(.callout)
             }
             Section("Try these first") {
                 ForEach(Array(goal.controls.enumerated()), id: \.offset) { _, control in row(control) }
@@ -349,7 +349,7 @@ private struct GoalPane: View {
             Section {
                 HStack {
                     Text("These settings also sit in “All the settings”, each in its own place — they are the same settings.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .secondaryNote()
                     Spacer()
                     Button("Put this back to the default") { confirmsReset = true }
                         .disabled(!isModified)
@@ -443,7 +443,7 @@ private struct GoalList: View {
                 Spacer()
                 Text(verbatim: "\(list.items.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             }
-            if !label.help.isEmpty { Text(key: label.help).font(.caption).foregroundStyle(.secondary) }
+            if !label.help.isEmpty { Text(key: label.help).secondaryNote() }
             RuleListEditor(editing: editing, list: list)
         }
     }
@@ -485,7 +485,7 @@ struct StatusBar: View {
             }
             HStack {
                 Text(changed == 0 ? "Unchanged from the defaults".ui : "Changed in %lld places".ui(changed))
-                    .font(.callout).foregroundStyle(.secondary)
+                    .secondaryNote(.callout)
                 Spacer()
                 Button("Reset Everything…") { confirmsReset = true }
                     .disabled(changed == 0 && editing.settings.changes.isEmpty(half)
@@ -508,7 +508,7 @@ private struct TitleWithHelp: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             title
-            if !help.isEmpty { Text(key: help).font(.caption).foregroundStyle(.secondary) }
+            if !help.isEmpty { Text(key: help).secondaryNote() }
         }
     }
 }
@@ -543,7 +543,7 @@ private struct PoliciesPane: View {
         Form {
             Section {
                 Text("These settle **what to do** with what qooMeta found. There is no single right answer, so choose what suits your books.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .secondaryNote(.callout)
                 Label("If you know what you want to change, “What do you want to change?” at the top of the list gets you there faster.", systemImage: "arrow.up.left.circle")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -640,7 +640,7 @@ private struct CompilationPlacementRow: View {
                 }
             }
             Text("A book put in the main series falls back to “X Compilation” when no main series was found — with one compilation enough to make it.")
-                .font(.caption).foregroundStyle(.secondary)
+                .secondaryNote()
         }
     }
 
@@ -716,7 +716,7 @@ private struct ParameterRow: View {
                 if let reference = parameter.current.stringValue, reference.hasPrefix("@list:"), let catalog,
                    let list = catalog.lists.first(where: { $0.id == String(reference.dropFirst("@list:".count)) }) {
                     Text("Uses the list “%@”, which you can also edit under “Word lists”.".ui(RuleLabels.list(list.id).title.ui))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .secondaryNote()
                     RuleListEditor(editing: editing, list: list)
                 } else {
                     InlineArrayEditor(items: parameter.current.arrayValue?.compactMap(\.stringValue) ?? [],
@@ -860,7 +860,7 @@ private struct RulePaneSplit<List: View, Detail: View>: View {
 private struct OrderExplanation: View {
     var text: LocalizedStringKey
     var body: some View {
-        Text(text).font(.callout).foregroundStyle(.secondary)
+        Text(text).secondaryNote(.callout)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(.quaternary.opacity(0.5))
     }
@@ -884,7 +884,7 @@ private struct OrderedRuleList: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: RuleLabels.title(ofRule: rule.id)).foregroundStyle(rule.isEnabled ? .primary : .secondary)
                         let sub = subtitle(rule)
-                        if !sub.isEmpty { Text(key: sub).font(.caption).foregroundStyle(.secondary) }
+                        if !sub.isEmpty { Text(key: sub).secondaryNote() }
                     }
                     Spacer()
                     if rule.isUserAdded { Text("Added rule").font(.caption2).padding(.horizontal, 5).background(.tint.opacity(0.18), in: .capsule) }
@@ -928,12 +928,12 @@ private struct AddMarkerView: View {
             // **名前は札で、語ではない。** ここへ除きたい語そのものを書いてしまうのを防ぐため、何を書く欄なのかと、
             // 語は次の画面で足すことを先に言う(2026-09-20、設計の見直し)。
             Text("Name the rule after what it is for. The words it acts on are added on the next screen, once it exists.")
-                .font(.callout).foregroundStyle(.secondary)
+                .secondaryNote(.callout)
             TextField("Name of the rule", text: $name, prompt: Text("For example: art books are not editions"))
             Picker("What the words in it mean", selection: $treat) {
                 ForEach(RuleChanges.markerTreatments, id: \.self) { Text(key: RuleLabels.treatment($0).title).tag($0) }
             }
-            Text(key: RuleLabels.treatment(treat).help).font(.caption).foregroundStyle(.secondary)
+            Text(key: RuleLabels.treatment(treat).help).secondaryNote()
             Label("A new rule goes to the top of the list, where it is looked at before the others.", systemImage: "arrow.up")
                 .font(.caption).foregroundStyle(.secondary)
             if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
@@ -992,7 +992,7 @@ private struct RuleDetail: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: RuleLabels.title(ofRule: rule.id)).font(.title3.bold())
-                        if !label.help.isEmpty { Text(key: label.help).font(.callout).foregroundStyle(.secondary) }
+                        if !label.help.isEmpty { Text(key: label.help).secondaryNote(.callout) }
                     }
                     Spacer()
                     if rule.isUserAdded {
@@ -1006,7 +1006,7 @@ private struct RuleDetail: View {
                 }
                 if let treat = rule.parameter("treat") {
                     ParameterRow(editing: editing, entry: rule, parameter: treat)
-                    Text(key: RuleLabels.treatment(treat.current.stringValue ?? "").help).font(.caption).foregroundStyle(.secondary)
+                    Text(key: RuleLabels.treatment(treat.current.stringValue ?? "").help).secondaryNote()
                     Divider()
                 }
                 // 同じ設定を 2 か所に出さない。総集編の値は「分類の設定」で決めるので、ここでは行き先だけ示す
@@ -1109,7 +1109,7 @@ private struct StageHeader: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(key: RuleLabels.stages[stage.id] ?? stage.id)
                 if let flow = stage.flow {
-                    Text(key: flow).font(.caption).foregroundStyle(.secondary).textCase(nil)
+                    Text(key: flow).secondaryNote().textCase(nil)
                 }
             }
         }
@@ -1147,7 +1147,7 @@ private struct ListsPane: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(key: RuleLabels.list(list.id).title).font(.title3.bold())
                         let help = RuleLabels.list(list.id).help
-                        if !help.isEmpty { Text(key: help).font(.callout).foregroundStyle(.secondary) }
+                        if !help.isEmpty { Text(key: help).secondaryNote(.callout) }
                         RuleListEditor(editing: editing, list: list)
                     }
                     .padding(16)
@@ -1196,7 +1196,7 @@ private struct RuleListEditor: View {
                     .disabled(!list.isModified)
             }
             if !list.removed.isEmpty {
-                Text("Bundled words you removed. Click one to put it back").font(.caption).foregroundStyle(.secondary)
+                Text("Bundled words you removed. Click one to put it back").secondaryNote()
                 FlowLayout(spacing: 6) {
                     ForEach(list.removed, id: \.self) { item in
                         Button { restore(item) } label: { Text(RuleLabels.visible(item)).strikethrough() }
@@ -1337,7 +1337,7 @@ struct DiffPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("What you change on screen is kept as a **diff** laid over the bundled defaults. You can edit it here directly, or write it to a file and carry it elsewhere. If a word you added holds the name of one of your books, the written file holds it too.")
-                .font(.callout).foregroundStyle(.secondary)
+                .secondaryNote(.callout)
             TextEditor(text: $text).font(.body.monospaced()).border(.separator)
             HStack {
                 Button("Apply") {
@@ -1355,7 +1355,7 @@ struct DiffPane: View {
                     }
                 }
                 Button("Back to the current settings") { reload() }
-                Text(message).font(.caption).foregroundStyle(.secondary)
+                Text(message).secondaryNote()
                 Spacer()
                 Button("Load…") { importFile() }
                 Button("Write…") { exportFile() }.disabled(editing.settings.changes.isEmpty(half))

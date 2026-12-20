@@ -418,17 +418,12 @@ final class MetadataWorkspace {
         self.books = []
         for id in update.changedIDs {
             guard let position = positionByID[id], let proposal = generator.proposal(for: id) else { continue }
-            books[position] = makeRow(proposal)
+            books[position] = Self.makeRow(proposal, state: states[id], isMissing: missing.contains(id), fileRank: fileRanks[id] ?? 0)
             changed.append(position)
         }
         self.books = books
         resort(changed)
         booksChanged()
-    }
-
-    private func makeRow(_ proposal: BookProposal) -> MetadataBookRow {
-        let id = proposal.id
-        return Self.makeRow(proposal, state: states[id], isMissing: missing.contains(id), fileRank: fileRanks[id] ?? 0)
     }
 
     /// 行を作る本体(画面の外で最初の行を組む `buildRows` と共有するため、持ちものを引数で受ける)。
@@ -439,10 +434,6 @@ final class MetadataWorkspace {
     }
 
     /// 行に持たせる確定した内容(直した欄の青い字・確定したシリーズの印に使う)。ロックした本はすべての欄。
-    private func displayConfirmation(_ id: String, values: BookMetadataValues) -> Confirmation {
-        Self.displayConfirmation(states[id], values: values)
-    }
-
     nonisolated private static func displayConfirmation(_ state: BookMetadataRowState?, values: BookMetadataValues) -> Confirmation {
         guard let state else { return .none }
         return state.isLocked ? values.confirmation : state.edits
@@ -454,7 +445,7 @@ final class MetadataWorkspace {
         for id in ids {
             guard let position = positionByID[id] else { continue }
             let old = books[position]
-            let confirmation = displayConfirmation(id, values: old.values)
+            let confirmation = Self.displayConfirmation(states[id], values: old.values)
             guard old.isLocked != isLocked(id) || old.confirmation != confirmation || old.isMissing != missing.contains(id)
             else { continue }
             books[position] = old.with(confirmation: confirmation, isLocked: isLocked(id), isMissing: missing.contains(id))
@@ -479,14 +470,7 @@ final class MetadataWorkspace {
 
     private func booksChanged() {
         booksRevision &+= 1
-        isBatching = true
         rebuildCounts()
-        if let g = genreFilter, !genreValues.contains(where: { $0.key == g }) {
-            genreFilter = nil
-            rebuildCounts()
-        }
-        if let a = authorFilter, !authorValues.contains(where: { $0.key == a }) { authorFilter = nil }
-        isBatching = false
         applyFilters()
     }
 
@@ -614,19 +598,13 @@ final class MetadataWorkspace {
     /// 以前は付け替えのたびに窓の中身を作り直していた(`MetadataEditorModel.reopen`)ので、書き換えていたセル・絞り込み・検索・
     /// 並べ替え・選択・取り消しが黙って消えた。行の入れ替えはメタデータ生成の回(`generatorDidUpdate` → `reloadAll`。行の形は DB から
     /// 読み直す)に任せ、絞り込み・検索・並べ替えはそのまま残る。
-    /// - Returns: 移った、並べている本(古い bookID)。
-    @discardableResult
-    func followRelocation(_ notice: BookRelocationNotice) -> Set<String> {
+    func followRelocation(_ notice: BookRelocationNotice) {
         for (old, new) in pendingRelocations {
             if let newer = notice.newBookID(for: new) { pendingRelocations[old] = newer }
         }
-        var moved = Set<String>()
         for id in order {
-            guard let new = notice.newBookID(for: id) else { continue }
-            pendingRelocations[id] = new
-            moved.insert(id)
+            if let new = notice.newBookID(for: id) { pendingRelocations[id] = new }
         }
-        return moved
     }
 
     /// 付け替えを待っている本(古い bookID)。
@@ -697,10 +675,10 @@ final class MetadataWorkspace {
         let list = newValues.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         // 1 つに固定した欄(タイトル・ジャンル・イベント・シリーズ・巻数)は先頭だけ(`holdsSeveralInQooViewer`)。
         let values = field.holdsSeveralInQooViewer ? list : Array(list.prefix(1))
-        edit("Change %@".ui(field.labelKey.ui), ids) { input in
-            var fields = input.confirmation.fields
+        edit("Change %@".ui(field.labelKey.ui), ids) { _, confirmation in
+            var fields = confirmation.fields
             fields[field] = values
-            input.confirmation = input.confirmation.withFields(fields)
+            confirmation = confirmation.withFields(fields)
         }
     }
 
@@ -714,9 +692,9 @@ final class MetadataWorkspace {
     func setSeries(_ name: String, for ids: Set<MetadataBookRow.ID>) {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        edit("Set the series to “%@”".ui(trimmed), ids) { input in
-            guard let row = self.row(input.id) else { return }
-            input.confirmation = Self.seriesConfirmation(trimmed, for: row, edits: input.confirmation)
+        edit("Set the series to “%@”".ui(trimmed), ids) { id, confirmation in
+            guard let row = row(id) else { return }
+            confirmation = Self.seriesConfirmation(trimmed, for: row, edits: confirmation)
         }
     }
 
@@ -735,48 +713,44 @@ final class MetadataWorkspace {
     }
 
     func removeFromSeries(_ ids: Set<MetadataBookRow.ID>) {
-        edit("Remove from the series".ui, ids) { input in
-            input.confirmation = .notInSeries(fields: input.confirmation.fields)
+        edit("Remove from the series".ui, ids) { _, confirmation in
+            confirmation = .notInSeries(fields: confirmation.fields)
         }
     }
 
-    func numberSequentially(_ orderedIDs: [MetadataBookRow.ID], start: Int = 1, step: Int = 1, width: Int = 0) {
-        var numbers: [String: (name: String, volume: String)] = [:]
-        var number = start
-        for id in orderedIDs {
-            guard let name = row(id).map(Self.currentSeriesName), !name.isEmpty else { continue }
-            let digits = String(abs(number))
-            numbers[id] = (name, (number < 0 ? "-" : "") + String(repeating: "0", count: max(0, width - digits.count)) + digits)
-            number += step
+    func numberSequentially(_ orderedIDs: [MetadataBookRow.ID], start: Int, width: Int) {
+        var volumes: [String: String] = [:]
+        for id in orderedIDs where row(id).map({ !Self.currentSeriesName($0).isEmpty }) == true {
+            let digits = String(start + volumes.count)
+            volumes[id] = String(repeating: "0", count: max(0, width - digits.count)) + digits
         }
-        edit("Number the volumes again".ui, Set(numbers.keys)) { input in
-            guard let (name, volume) = numbers[input.id] else { return }
-            input.confirmation = .series(name: name, volume: volume, fields: Self.fieldsForNewVolume(input.confirmation))
-        }
+        editVolumes("Number the volumes again".ui, Set(volumes.keys)) { volumes[$0] }
     }
 
     func setVolumes(_ volume: String, for ids: Set<MetadataBookRow.ID>) {
-        edit("Set the volume".ui, ids) { input in
-            guard let name = self.row(input.id).map(Self.currentSeriesName), !name.isEmpty else { return }
-            input.confirmation = .series(name: name, volume: volume, fields: Self.fieldsForNewVolume(input.confirmation))
-        }
+        editVolumes("Set the volume".ui, ids) { _ in volume }
     }
 
     func clearVolumes(_ ids: Set<MetadataBookRow.ID>) {
-        edit("Clear the volume".ui, ids) { input in
-            guard let name = self.row(input.id).map(Self.currentSeriesName), !name.isEmpty else { return }
-            input.confirmation = .series(name: name, volume: "", fields: Self.fieldsForNewVolume(input.confirmation))
+        editVolumes("Clear the volume".ui, ids) { _ in "" }
+    }
+
+    /// 巻を確定する(シリーズ名のある本だけ)。
+    private func editVolumes(_ name: String, _ ids: Set<MetadataBookRow.ID>, _ volume: (String) -> String?) {
+        edit(name, ids) { id, confirmation in
+            guard let series = row(id).map(Self.currentSeriesName), !series.isEmpty, let volume = volume(id) else { return }
+            confirmation = .series(name: series, volume: volume, fields: Self.fieldsForNewVolume(confirmation))
         }
     }
 
     /// 巻数(並べ替え用)を確定する(nil なら確定を外し、巻の表記から読んだ数に戻す)。シリーズ名のある本だけ
     /// (2026-09-22、利用者の要望: 並べ替え用の巻数を直したい)。巻の表記とシリーズは確定しない ―― 並びの位置だけを直す。
     func setVolumeSort(_ value: Double?, for ids: Set<MetadataBookRow.ID>) {
-        edit("Set the volume for sorting".ui, ids) { input in
-            guard value == nil || self.row(input.id).map({ !Self.currentSeriesName($0).isEmpty }) == true else { return }
-            var fields = input.confirmation.fields
+        edit("Set the volume for sorting".ui, ids) { id, confirmation in
+            guard value == nil || row(id).map({ !Self.currentSeriesName($0).isEmpty }) == true else { return }
+            var fields = confirmation.fields
             fields.volumeSort = value
-            input.confirmation = input.confirmation.withFields(fields)
+            confirmation = confirmation.withFields(fields)
         }
     }
 
@@ -796,10 +770,10 @@ final class MetadataWorkspace {
     }
 
     func revertSeries(_ ids: Set<MetadataBookRow.ID>) {
-        edit("Revert the series to the proposal".ui, ids) { input in
+        edit("Revert the series to the proposal".ui, ids) { _, confirmation in
             // 巻数(並べ替え用)もシリーズの中の位置なので、一緒に提案へ戻す。
-            let fields = Self.fieldsForNewVolume(input.confirmation)
-            input.confirmation = fields.isEmpty ? .none : .fields(fields)
+            let fields = Self.fieldsForNewVolume(confirmation)
+            confirmation = fields.isEmpty ? .none : .fields(fields)
         }
     }
 
@@ -852,15 +826,10 @@ final class MetadataWorkspace {
         return pieces.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
-    /// その段の数(今の値で。段が 1 つも無い欄も、見た目は空の 1 段)。
-    private func lineCount(_ field: QMBookMetadata.Field, of id: MetadataBookRow.ID) -> Int {
-        max(1, currentValues(field, of: id).count)
-    }
-
     /// その段を、その本の中で上 / 下へ動かせるか。ロックした本と、セルを書き換えている最中(`isEditingCell`)は動かさない。
     func canMoveLine(_ line: LineSelection, up: Bool) -> Bool {
         guard !isEditingCell, let row = row(line.id), !row.isLocked else { return false }
-        let count = lineCount(line.column, of: line.id)
+        let count = currentValues(line.column, of: line.id).count
         let target = line.index + (up ? -1 : 1)
         return line.index < count && (0..<count).contains(target)
     }
@@ -882,9 +851,7 @@ final class MetadataWorkspace {
     func reparseFromFileNames(_ ids: Set<MetadataBookRow.ID>) {
         // 打ちかけの値を先に確定させる(MD-7。確定した直しも、この再生成で提案へ戻る ―― 確かめの後に押したのは利用者)。
         commitEditingCellIfNeeded()
-        edit("Redo parsing and extraction".ui, ids) { input in
-            input.confirmation = .none
-        }
+        edit("Redo parsing and extraction".ui, ids) { _, confirmation in confirmation = .none }
     }
 
     /// ツールバーの「メタデータを再生成」の相手: **選んだ本のうち**ロックしていない本(選んでいなければ無し。一覧の全部に
@@ -909,13 +876,7 @@ final class MetadataWorkspace {
         guard positionByID[id] != nil else { return false }
         if !visiblePositions.contains(where: { books[$0].id == id }) {
             searchText = ""
-            isBatching = true
-            genreFilter = nil
-            authorFilter = nil
-            stateFilter = .all
-            isBatching = false
-            rebuildCounts()
-            applyFilters()
+            clearFilters()
         }
         selection = [id]
         revealSerial += 1
@@ -942,18 +903,16 @@ final class MetadataWorkspace {
         for proposal in delta?.changed ?? [] {
             let old = row(proposal.id)?.metadata.series ?? ""
             guard old != proposal.metadata.series else { continue }
-            if ids.contains(proposal.id) { preview.selected += 1 } else { preview.others += 1 }
+            if !ids.contains(proposal.id) { preview.others += 1 }
             if old.isEmpty { preview.gained += 1 } else if proposal.metadata.series.isEmpty { preview.lost += 1 }
         }
         return preview
     }
 
-    struct SeriesChangePreview: Hashable {
-        var selected = 0
+    struct SeriesChangePreview {
         var others = 0
         var gained = 0
         var lost = 0
-        var isEmpty: Bool { selected == 0 && others == 0 }
     }
 
     func row(_ id: String) -> MetadataBookRow? { positionByID[id].map { books[$0] } }
@@ -982,9 +941,6 @@ final class MetadataWorkspace {
 
     // MARK: - ルールセット
 
-    /// その本の名前を読んだ型の並び。
-    func formats(for id: String) -> FilenameFormats { formats[generator.input(for: id)?.preset] }
-
     /// その本を読んでいるルールセットの名前(割り当てが無ければ既定のもの)。
     ///
     /// 行が消したルールセットを指したままなら既定の名前(読むのも既定 ―― `FormatPresets` の subscript)。2026-10-04 の監査 MD-13(a) ――
@@ -1002,7 +958,7 @@ final class MetadataWorkspace {
     /// 「メタデータを再生成」(利用者の指示 2026-09-21: 切り替えと再解析を分ける)。ロックした本は変えない。
     func setRuleSet(_ ids: Set<MetadataBookRow.ID>, to name: String?) {
         let title = name.map { "Use the rule set “%@”".ui(formats.displayName(of: $0)) } ?? "Choose the rule set automatically".ui
-        edit(title, ids, presetChange: { _ in name }) { _ in }
+        edit(title, ids, ruleSet: .some(name))
     }
 
     // MARK: - ロック・実体・削除
@@ -1181,12 +1137,14 @@ final class MetadataWorkspace {
         return counts.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
     }
 
-    func setGenreFilter(_ key: MetadataValueKey?) {
+    /// 絞り込みをすべて外す。
+    func clearFilters() {
         isBatching = true
-        genreFilter = key
-        rebuildCounts()
-        if let a = authorFilter, !authorValues.contains(where: { $0.key == a }) { authorFilter = nil }
+        genreFilter = nil
+        authorFilter = nil
+        stateFilter = .all
         isBatching = false
+        rebuildCounts()
         applyFilters()
     }
 
@@ -1203,12 +1161,17 @@ final class MetadataWorkspace {
         }
     }
 
+    /// 絞り込みのメニューの値を数え直す。値が無くなった絞り込みは外す。
     private func rebuildCounts() {
+        isBatching = true
+        defer { isBatching = false }
         // 同じなら入れ直さない(入れ直すと、値の数だけ項目を持つ絞り込みのメニューが描き直される。2026-10-05 の効率の監査 C15)。
         let genres = Self.counts(books) { $0.metadata.values(.genre) }
         if !Self.sameCounts(genres, genreValues) { genreValues = genres }
+        if let g = genreFilter, !genres.contains(where: { $0.key == g }) { genreFilter = nil }
         let authors = Self.counts(genreFilter == nil ? books : books.filter(matchesGenre)) { $0.metadata.authors }
         if !Self.sameCounts(authors, authorValues) { authorValues = authors }
+        if let a = authorFilter, !authors.contains(where: { $0.key == a }) { authorFilter = nil }
     }
 
     private static func sameCounts(
@@ -1237,10 +1200,6 @@ final class MetadataWorkspace {
             guard !Task.isCancelled else { return }
             self?.applyFilters()
         }
-    }
-
-    private func precedes(_ a: Int, _ b: Int) -> Bool {
-        Self.precedes(a, b, in: books, by: sortOrder)
     }
 
     /// 並べ替えの比べ方の本体(画面の外で最初の行を組む `buildRows` と共有する)。
@@ -1281,7 +1240,7 @@ final class MetadataWorkspace {
             var low = 0, high = sortedPositions.count
             while low < high {
                 let middle = (low + high) / 2
-                if precedes(sortedPositions[middle], position) { low = middle + 1 } else { high = middle }
+                if Self.precedes(sortedPositions[middle], position, in: books, by: sortOrder) { low = middle + 1 } else { high = middle }
             }
             sortedPositions.insert(position, at: low)
         }
@@ -1353,42 +1312,30 @@ final class MetadataWorkspace {
         redoSteps = redoSteps.compactMap { $0.removing(ids) }
     }
 
-    /// 直す操作の相手(本と、その直した欄)。
-    struct Draft {
-        let id: String
-        var confirmation: Confirmation
-    }
-
     /// 本ごとの直した欄を書き換える操作を、取り消せる 1 歩として行う。**ロックした本は変えない**。書き換えたらその場で DB へ書く。
-    /// `presetChange` は、その本のルールセットの選び直し(nil を返せば選択を外す)。
-    private func edit(_ name: String, _ ids: Set<String>,
-                      presetChange: ((String) -> String?)? = nil, _ change: (inout Draft) -> Void) {
+    /// `ruleSet` は、ルールセットの選び直し(`.some(nil)` なら選択を外す)。
+    private func edit(_ name: String, _ ids: Set<String>, ruleSet: String?? = nil,
+                      _ change: (String, inout Confirmation) -> Void = { _, _ in }) {
         var previous: [String: BookMetadataRowState] = [:]
         var changed: [String] = []
         for id in ids.map(currentID) {
             guard positionByID[id] != nil else { continue }
             let before = states[id] ?? BookMetadataRowState(isLocked: false)
             guard !before.isLocked else { continue }
-            var draft = Draft(id: id, confirmation: before.edits)
-            change(&draft)
             var after = before
-            after.edits = draft.confirmation
-            after.ruleSet = presetChange.map { $0(id) } ?? before.ruleSet
+            change(id, &after.edits)
+            if let ruleSet { after.ruleSet = ruleSet }
             guard after != before else { continue }
             previous[id] = before
             states[id] = after
             changed.append(id)
         }
         guard !changed.isEmpty else { return }
-        pushUndo(Step(name: name, states: previous))
-        refreshRegistration(changed)
-        commit(changed)
-    }
-
-    private func pushUndo(_ step: Step) {
-        undoSteps.append(step)
+        undoSteps.append(Step(name: name, states: previous))
         if undoSteps.count > Self.undoLimit { undoSteps.removeFirst() }
         redoSteps.removeAll()
+        refreshRegistration(changed)
+        commit(changed)
     }
 
     func undo() {

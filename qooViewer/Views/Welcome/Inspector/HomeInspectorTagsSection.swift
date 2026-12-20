@@ -505,8 +505,7 @@ struct HomeInspectorTagsSection: View {
 
     private func message(_ text: String) -> some View {
         Text(verbatim: text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .secondaryNote()
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .panelOutlinedContent()

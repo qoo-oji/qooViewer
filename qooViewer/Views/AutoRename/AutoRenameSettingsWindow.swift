@@ -172,8 +172,7 @@ struct AutoRenameSettingsWindow: View {
                 .help(Text("Delete Rule"))
                 Spacer()
                 Text("Applied from top to bottom")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -418,8 +417,7 @@ private struct AutoRenameRuleEditor: View {
                     .disabled(rule.targets.count >= AutoRename.maxTargetsPerRule)
                     Spacer()
                     Text(locale.text("%1$lld / %2$lld", rule.targets.count, AutoRename.maxTargetsPerRule))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                 }
                 if let addProblem {
                     Label(addProblem, systemImage: "exclamationmark.triangle")
@@ -430,8 +428,7 @@ private struct AutoRenameRuleEditor: View {
                 Text("Target Folders")
             } footer: {
                 Text("Only folders in Favorite Locations, or folders inside them, can be targets. Folders on network volumes can’t be used.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
             }
         }
         .formStyle(.grouped)

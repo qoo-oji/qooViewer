@@ -38,8 +38,7 @@ struct LibraryExportWindow: View {
                         .disabled(selection.count == LibraryImportExportService.Category.allCases.count)
                 } footer: {
                     Text("Together with the collection covers, a file that includes everything restores this Mac's setup, apart from folder access permissions. This creates a single JSON file that only qooViewer can read back in. ComicInfo.xml is not supported.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote()
                 }
 
                 if let resultMessage {
@@ -60,12 +59,10 @@ struct LibraryExportWindow: View {
                 if !skippedFilePaths.isEmpty {
                     Section {
                         Text("The following files were skipped because they couldn't be found")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .secondaryNote()
                         ForEach(skippedFilePaths, id: \.self) { path in
                             Text(path)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .secondaryNote()
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .help(path)
@@ -167,8 +164,7 @@ struct SavedDataTransferBar: View {
                 // 実行中は止められない(読み込みは途中で切ると保存データが半分だけ書き換わる)。以前は「キャンセル」が押せて、
                 // 窓を閉じるだけで処理は最後まで続いていた(2026-10-04 の監査 TW-12)。淡色にして、閉じても続くことを言葉で示す。
                 Text(runningMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
             }
             Button("Cancel") { dismiss() }
                 .keyboardShortcut(.cancelAction)

@@ -418,8 +418,7 @@ private struct GraphsSection: View, Equatable {
                 .overlay(alignment: .center) {
                     if !isRecording {
                         Text("Start recording to see a graph")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .secondaryNote()
                             .panelOutlinedContent()
                     }
                 }
@@ -1221,8 +1220,7 @@ private struct SectionTitle: View {
 
     var body: some View {
         Text(key)
-            .font(.callout)
-            .foregroundStyle(.secondary)
+            .secondaryNote(.callout)
             .lineLimit(1)
             .panelOutlinedContent()
     }

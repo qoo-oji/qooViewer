@@ -278,8 +278,7 @@ struct HomeInspectorMetadataSection: View {
     private func labelRow(_ label: LocalizedStringKey, @ViewBuilder trailing: () -> some View = { EmptyView() }) -> some View {
         HStack(spacing: 6) {
             Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .panelOutlinedContent()
             Spacer(minLength: 0)
             trailing()

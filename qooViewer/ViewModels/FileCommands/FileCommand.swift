@@ -29,6 +29,8 @@ protocol FileCommand: AnyObject {
     /// `any FileCommand` から読んだときに型ごとの値ではなく既定の `[]` が返った(2026-10-24 の実機確認で、空き不足の文が Finder の文に
     /// ならなかった)。
     var primaryItems: [URL] { get }
+    /// 済んだ後に一覧で選ぶ、操作が置いた項目。
+    var placedItems: [URL] { get }
 }
 
 /// 取り消し・やり直しのときに、そのとき出している進捗の帯へ繋ぐもの。
@@ -55,6 +57,8 @@ extension FileCommand {
     var completionSound: SystemSoundEffect? { nil }
 
     var primaryItems: [URL] { [] }
+
+    var placedItems: [URL] { [] }
 }
 
 nonisolated enum FileCommandResult: Sendable, Equatable {
@@ -139,6 +143,7 @@ final class CompositeFileCommand: FileCommand {
     private var executed: [(command: any FileCommand, hasEffect: Bool)] = []
 
     var primaryItems: [URL] { children.flatMap(\.primaryItems) }
+    var placedItems: [URL] { children.flatMap(\.placedItems) }
 
     func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         executed = []

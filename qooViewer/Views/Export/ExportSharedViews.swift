@@ -72,8 +72,7 @@ struct ExportProgressSheet: View {
             )
             .frame(width: 320)
             Text(viewModel.currentBookDisplayName ?? "")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(viewModel.currentBookDisplayName ?? "")
@@ -81,14 +80,12 @@ struct ExportProgressSheet: View {
             Text(
                 locale.text("%d of %d", viewModel.completedCount, viewModel.totalCount)
             )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .secondaryNote()
             // 押したら見た目でも分かるようにする(2026-10-04 の監査 TW-4。以前は押しても何も変わらず、いま書いている本は
             // 最後まで書かれていた)。止まるのはいま書いているページの次。
             if viewModel.wasCancelled {
                 Text("Cancelling…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
             }
             Button("Cancel") {
                 viewModel.cancel()
@@ -156,8 +153,7 @@ struct ExportResultSheet: View {
                         Text(failure.displayName)
                             .font(.callout)
                         Text(failure.message)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .secondaryNote()
                     }
                 }
                 .frame(minHeight: 120)

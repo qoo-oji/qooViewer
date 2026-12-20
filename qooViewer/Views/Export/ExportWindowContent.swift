@@ -611,8 +611,7 @@ private struct CoverHoverPreview: View {
             .frame(width: side, height: side)
 
             Text(controller.coverDisplayName(forBookID: bookID))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .multilineTextAlignment(.center)
@@ -637,8 +636,7 @@ private struct LoadedPreviewImage: View {
                     .aspectRatio(contentMode: .fit)
             } else {
                 Text("No Preview")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
             }
         } else {
             ProgressView()
@@ -894,8 +892,7 @@ private struct CoverPickerPreviewPane: View {
             let caption = selected.map { $0.page.location(inBookAt: book?.sourceURL ?? URL(filePath: bookID)).fullPath }
                 ?? controller.coverDisplayName(forBookID: bookID)
             Text(verbatim: caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .multilineTextAlignment(.center)

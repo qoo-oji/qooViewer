@@ -103,8 +103,7 @@ struct LibraryImportWindow: View {
                     }
                 } footer: {
                     Text("Overwrite replaces existing data for the books mentioned in the file. Merge only adds what's missing, without changing anything that already exists. Ignore skips that category entirely.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote()
                 }
 
                 if let outcome {

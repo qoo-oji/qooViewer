@@ -110,8 +110,7 @@ struct ResetDataSettingsView: View {
                 Text("Clean Up")
             } footer: {
                 Text("Each opens a window listing what qooViewer has saved, so you can pick what you no longer need and delete it. The files themselves are never touched.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .fixedSize(horizontal: false, vertical: true)
             }
 

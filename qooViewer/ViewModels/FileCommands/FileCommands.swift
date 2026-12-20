@@ -46,6 +46,7 @@ final class MoveFilesCommand: FileCommand {
     /// ペースト・D&D の完了音(Finder もペーストで鳴らす)。
     let completionSound: SystemSoundEffect? = .operationComplete
     var primaryItems: [URL] { items }
+    var placedItems: [URL] { outcome.receipts.map(\.destination) }
 
     func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         remainingToUndo = nil
@@ -95,6 +96,7 @@ final class CreateItemsCommand: FileCommand {
     let completionSound: SystemSoundEffect?
     let primaryItems: [URL]
     private(set) var receipts: [TransferReceipt] = []
+    var placedItems: [URL] { receipts.map(\.destination) }
 
     private init(
         name: @escaping (Locale) -> String, sound: SystemSoundEffect? = .operationComplete, primaryItems: [URL] = [], fileOps: FileItems,
@@ -469,6 +471,8 @@ final class RenameFileCommand: FileCommand {
         AppLanguage.currentLocale.text("Rename of “%@”", item.lastPathComponent)
     }
 
+    var placedItems: [URL] { receipt.map { [$0.renamed] } ?? [] }
+
     func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         receipt = try await fileOps.rename(item, to: newName, unlockingLocked: unlockingLocked)
         return .success
@@ -504,6 +508,7 @@ final class BulkRenameFileCommand: FileCommand {
     private let context: FileCommandContext
     private let fileOps: FileItems
     private(set) var receipts: [RenameReceipt] = []
+    var placedItems: [URL] { receipts.map(\.renamed) }
 
     init(
         renames: [(item: URL, newName: String)], unlockingLocked: Bool = false,
@@ -659,6 +664,7 @@ final class DeleteFilesImmediatelyCommand: FileCommand {
 @MainActor
 final class CreateFolderCommand: FileCommand {
     let url: URL
+    var placedItems: [URL] { [url] }
     private let fileOps: FileItems
     /// 作った直後のフォルダの実体(FileIdentity の型コメント)。
     private var identity: FileIdentity?

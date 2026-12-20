@@ -94,8 +94,7 @@ struct BookLoadingOverlay: View {
                 }
                 if let name = progress.currentArchiveName {
                     Text(name)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote()
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(name)

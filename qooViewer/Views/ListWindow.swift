@@ -212,3 +212,10 @@ extension View {
         }
     }
 }
+
+extension Text {
+    /// 説明・補足の文字の見た目。
+    func secondaryNote(_ font: Font = .caption) -> Text {
+        self.font(font).foregroundStyle(.secondary)
+    }
+}

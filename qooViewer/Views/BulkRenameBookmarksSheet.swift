@@ -336,8 +336,7 @@ struct BulkRenameBookmarksSheet: View {
     private func prefixSuffixEditorPopover(title: LocalizedStringKey, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
             TextField("", text: text)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 160)

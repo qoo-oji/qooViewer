@@ -396,9 +396,7 @@ final class FileBrowserActions {
 
     /// 圧縮できるか(段階 6)。同じフォルダの項目だけ(1 つの zip の置き場所が決まらない)。
     func canCompress(_ entries: [FileBrowserEntry]) -> Bool {
-        guard canWrite(entries), let parent = entries.first?.url.deletingLastPathComponent() else { return false }
-        let parentID = FileBrowserState.id(for: parent)
-        return entries.allSatisfy { FileBrowserState.id(for: $0.url.deletingLastPathComponent()) == parentID }
+        canWrite(entries) && FileBrowserOperations.commonFolder(of: entries.map(\.url)) != nil
     }
 
     /// 展開できるか(段階 6)。**選んだ全部が書庫のときだけ**(書庫でない項目が混ざったら淡色。何が展開されるのか曖昧にしない)。

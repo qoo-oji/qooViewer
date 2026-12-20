@@ -23,8 +23,7 @@ struct AutoRenameConfirmationSheet: View {
             Text("Rename Items Already in the Folders?")
                 .font(.headline)
             Text("These rules apply to items that are already in their target folders. Items added later are renamed without asking.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .secondaryNote(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             if didRebuildPreview {
                 Label(
@@ -80,8 +79,7 @@ struct AutoRenameConfirmationSheet: View {
                         items.filter { $0.newName != nil }.count,
                         items.filter { $0.newName == nil }.count
                     ))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                 }
                 SheetButtons(cancel: "Not Now", confirm: "Rename", isDisabled: items == nil, minWidth: 80) {
                     dismiss()
@@ -121,8 +119,7 @@ struct AutoRenameMoveSuggestionsSheet: View {
             Text("Target Folders That Seem to Have Moved")
                 .font(.headline)
             Text("These target folders weren’t found where they were, so they were turned off. Choose the ones to update to the new location. Rules that were on go back on after you check the changes.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .secondaryNote(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             Table(service.moveSuggestions, selection: $rowSelection) {
                 TableColumn("Update") { suggestion in
@@ -270,8 +267,7 @@ struct AutoRenameActivityLogSheet: View {
             }
             HStack {
                 Text(locale.text("%lld entries", log.entries.count))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                 Spacer()
                 Button("Restore Original Names") {
                     Task { restoreProblem = await service.restore(entryIDs: selection) }

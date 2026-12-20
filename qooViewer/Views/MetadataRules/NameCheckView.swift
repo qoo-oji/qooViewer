@@ -407,7 +407,7 @@ private struct NameCheckRow: View {
                 // 2 行に収まらない名前の全体(2026-10-12)。
                 Text(marked).font(.body.monospaced()).textSelection(.enabled).lineLimit(2)
                     .help(String(marked.characters))
-                Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(reason).secondaryNote().lineLimit(2)
             }
             Spacer(minLength: 0)
             // 読み残しの行だけ、その括弧を除外する文字列へ足す釦を出す。

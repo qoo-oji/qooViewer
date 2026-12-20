@@ -146,31 +146,19 @@ final class MetadataEditorModel {
     /// 手がかりの順(ブックマーク → レイアウト → メタデータ → コレクション)とゴミ箱の中を「見つからない」とする決まり
     /// (ItemStatus.usableURL。2026-10-04 の監査 O-11)は以前と同じ。見つからなければ nil(呼び出し側は素のパスを使う)。
     func locateBook(_ bookID: String) async -> URL? {
-        await Self.locateBook(bookID, stores: stores)
+        await Self.locateBook(bookID, records: metadataStore.records)
     }
 
-    private static func locateBook(_ bookID: String, stores: Stores) async -> URL? {
-        let material = await locatorMaterial(forBookID: bookID, stores: stores)
-        guard let url = await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL else { return nil }
-        return url
+    private static func locateBook(_ bookID: String, records: ItemRecords) async -> URL? {
+        let material = await StoredBookLocator.material(forBookID: bookID, records: records)
+        return await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL
     }
 
     /// 何冊もまとめて(`locateBook` と同じ解き方。1 回の FileSystem で)。
     func locateBooks(_ bookIDs: [String]) async -> [URL?] {
         // 冊数に比例して長くなるので期限は付けない(2026-10-11 の規約監査 ―― 以前は選んだ冊数ぶんメインで同期に解いていた)。
-        let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: stores.metadataStore.records)
+        let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: metadataStore.records)
         return (await StoredBookLocator.check(materials, purpose: .background, within: nil) ?? []).map(\.usableURL)
-    }
-
-    /// 「開く」の前に場所を解決する材料(StoredBookLocator。2026-10-04 の監査 O-12 ―― 「開く」はメインの外で期限つき・`.userOpen` で
-    /// 解決する。以前は上の resolveURL(既定の `.background`、メインで同期)で、繋がっていないボリュームの本は解決できず素のパスで
-    /// 新しい窓を開いてエラーにした)。
-    func locatorMaterial(forBookID bookID: String) async -> ItemStatus.Material {
-        await Self.locatorMaterial(forBookID: bookID, stores: stores)
-    }
-
-    private static func locatorMaterial(forBookID bookID: String, stores: Stores) async -> ItemStatus.Material {
-        await StoredBookLocator.material(forBookID: bookID, records: stores.metadataStore.records)
     }
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, stores: Stores,
@@ -185,7 +173,7 @@ final class MetadataEditorModel {
         // ストアはアプリで 1 つずつなので、閉包が持っても窓を残さない。
         coverController = CoverOverrideController(target: .collectionCover, layoutStore: stores.layoutStore,
                                                   preferences: preferences,
-                                                  resolveURL: { [stores] bookID in await Self.locateBook(bookID, stores: stores) })
+                                                  resolveURL: { [records = metadataStore.records] in await Self.locateBook($0, records: records) })
     }
 
     /// 開くたびに進める番号(`close` で進む)。待っている間に閉じられた・作り直しが重なった `open` は、待ち終えてから何もしない
@@ -262,7 +250,7 @@ final class MetadataEditorModel {
     }
 
     private func makeProbes(_ bookIDs: some Sequence<String>) -> [BookExistenceProbe] {
-        BookExistenceProbe.make(bookIDs: bookIDs, records: stores.metadataStore.records, folderAccess: stores.folderAccess)
+        BookExistenceProbe.make(bookIDs: bookIDs, records: metadataStore.records, folderAccess: stores.folderAccess)
     }
 
     /// 本の実体があるかを、画面の外で確かめる(`BookExistenceProbe.evaluateAtRecordedPath`。この窓は本をパスで並べるので、
@@ -662,7 +650,7 @@ struct MetadataFilterBar: View {
     var body: some View {
         HStack(spacing: 16) {
             MetadataValueFilterMenu(title: "Genre", values: workspace.genreValues, selection: workspace.genreFilter) {
-                workspace.setGenreFilter($0)
+                workspace.genreFilter = $0
             }
             MetadataValueFilterMenu(title: "Authors", values: workspace.authorValues, selection: workspace.authorFilter) {
                 workspace.authorFilter = $0
@@ -673,11 +661,7 @@ struct MetadataFilterBar: View {
             .pickerStyle(.menu)
             .fixedSize()
             if isFiltering {
-                Button("Clear the filters") {
-                    workspace.setGenreFilter(nil)
-                    workspace.authorFilter = nil
-                    workspace.stateFilter = .all
-                }
+                Button("Clear the filters") { workspace.clearFilters() }
                 .buttonStyle(.link)
             }
             Spacer()
@@ -871,10 +855,6 @@ struct MetadataBookTableView: View {
         }
     }
 
-    private func showToast(_ message: String) {
-        toast.show(message)
-    }
-
     /// 巻数(表記・並べ替え用とも)は、シリーズ名の決まっている本にしか入らない(シリーズの中の番号なので)。
     /// 巻数(並べ替え用)は巻の表記が空の本でも入る(2026-09-22、利用者の要望)。ロック(登録)した本は直せない。
     private func canEdit(_ column: MetadataBookTable.Column, _ book: MetadataBookRow, _ line: Int) -> Bool {
@@ -982,40 +962,9 @@ struct MetadataBookTableView: View {
         // 一覧の順(連番はこの順に振る)。
         let orderedEditable = workspace.rows.map(\.id).filter { editable.contains($0) }
 
-        var items: [MenuNode] = []
-        // ロック
-        if !lockedIDs.isEmpty && lockedIDs.count == ids.count {
-            items.append(.item(title: "Unlock".ui) { workspace.setLocked(ids, false) })
-        } else {
-            items.append(.item(title: "Lock".ui) { workspace.setLocked(ids, true) })
-            if !lockedIDs.isEmpty {
-                items.append(.item(title: "Unlock".ui) { workspace.setLocked(lockedIDs, false) })
-            }
-        }
-        items.append(.separator)
-        // シリーズと巻
-        items.append(.item(title: "Make Into One Series…".ui, isEnabled: hasEditable) { sheet = .series(editable) })
-        items.append(.item(title: "Number the Volumes…".ui, isEnabled: orderedEditable.count > 1) {
-            sheet = .numbering(orderedEditable)
-        })
-        items.append(.item(title: "Remove From Series".ui, isEnabled: hasEditable) { workspace.removeFromSeries(editable) })
-        items.append(.item(title: "Clear Volume Number".ui, isEnabled: hasEditable) { workspace.clearVolumes(editable) })
-        items.append(.item(title: "Revert Series to Proposal".ui, isEnabled: hasEditable) {
-            workspace.revertSeries(editable)
-        })
-        items.append(.separator)
         // 欄。シリーズと巻も並べる(2026-09-22、利用者の指摘: まとめて変える所にシリーズが無い)。中身は一覧の欄を
         // 直接直したときと同じ(`commit`): シリーズは確定した名前、空ならシリーズから外す。巻はシリーズ名のある本だけ。
         let fields: [QMBookMetadata.Field] = [.title, .authors, .series, .volume, .genre, .event, .source, .info]
-        items.append(.submenu(title: "Change a Field".ui, isEnabled: hasEditable, children: fields.map { field in
-            .item(title: field.labelKey.ui + "…") { sheet = .field(field, editable) }
-        }))
-        items.append(.separator)
-        // 読み直す
-        // 名前はツールバーのボタンと揃える(利用者の指示 2026-09-21)。
-        items.append(.item(title: "Regenerate Metadata".ui, isEnabled: hasEditable) {
-            tableAlert = .regenerate(editable)
-        })
         // ファイル名の解析ルール: 使うルールセットを切り替えるだけ(読み直しは「メタデータを再生成」。利用者の指示 2026-09-21)。
         let overridden = Set(ids.filter { workspace.hasPresetOverride($0) })
         var ruleSetItems: [MenuNode] = [
@@ -1032,16 +981,32 @@ struct MetadataBookTableView: View {
                 workspace.setRuleSet(editable, to: entry.id)
             }
         }
-        items.append(.submenu(title: "File Name Parsing Rules".ui, isEnabled: hasEditable, children: ruleSetItems))
-        items.append(.separator)
-        // どの本でも削除できる: 一覧から消え、DB の登録と下書きも消える(利用者の指示 2026-09-22。以前は「登録か下書きが
-        // ある本だけ」で、提案のままの本では淡色だった ―― 削除したいのに押せず、押せない理由も見えなかった)。
-        // 「このフォルダを対象外にする」は、一覧に並ぶのは本なのにフォルダを指す項目で分かりにくい、と外した(同日)。
-        // 対象外のフォルダは、ツールバーの対象外のフォルダのシートで足す。
-        items.append(.item(title: "Delete Metadata…".ui) {
-            tableAlert = .delete(ids)
-        })
-        items.append(.separator)
+        var items: [MenuNode] = []
+        if lockedIDs.count < ids.count { items.append(.item(title: "Lock".ui) { workspace.setLocked(ids, true) }) }
+        if !lockedIDs.isEmpty { items.append(.item(title: "Unlock".ui) { workspace.setLocked(lockedIDs, false) }) }
+        items += [
+            .separator,
+            .item(title: "Make Into One Series…".ui, isEnabled: hasEditable) { sheet = .series(editable) },
+            .item(title: "Number the Volumes…".ui, isEnabled: orderedEditable.count > 1) { sheet = .numbering(orderedEditable) },
+            .item(title: "Remove From Series".ui, isEnabled: hasEditable) { workspace.removeFromSeries(editable) },
+            .item(title: "Clear Volume Number".ui, isEnabled: hasEditable) { workspace.clearVolumes(editable) },
+            .item(title: "Revert Series to Proposal".ui, isEnabled: hasEditable) { workspace.revertSeries(editable) },
+            .separator,
+            .submenu(title: "Change a Field".ui, isEnabled: hasEditable, children: fields.map { field in
+                .item(title: field.labelKey.ui + "…") { sheet = .field(field, editable) }
+            }),
+            .separator,
+            // 読み直す。名前はツールバーのボタンと揃える(利用者の指示 2026-09-21)。
+            .item(title: "Regenerate Metadata".ui, isEnabled: hasEditable) { tableAlert = .regenerate(editable) },
+            .submenu(title: "File Name Parsing Rules".ui, isEnabled: hasEditable, children: ruleSetItems),
+            .separator,
+            // どの本でも削除できる: 一覧から消え、DB の登録と下書きも消える(利用者の指示 2026-09-22。以前は「登録か下書きが
+            // ある本だけ」で、提案のままの本では淡色だった ―― 削除したいのに押せず、押せない理由も見えなかった)。
+            // 「このフォルダを対象外にする」は、一覧に並ぶのは本なのにフォルダを指す項目で分かりにくい、と外した(同日)。
+            // 対象外のフォルダは、ツールバーの対象外のフォルダのシートで足す。
+            .item(title: "Delete Metadata…".ui) { tableAlert = .delete(ids) },
+            .separator,
+        ]
         // ほかの機能へ(2026-09-23、利用者の指示)。開く・ファイルブラウザで表示は 1 冊だけ、見つからない本では淡色。
         // 「コレクションに登録」は見つかる本だけを入れる。相手の機能が OFF なら出さない。
         let found = books.filter { !$0.isMissing }
@@ -1080,11 +1045,13 @@ extension MetadataBookTableView {
     /// 場所はメインの外で期限つきに解決し、見つからなければ開かずに知らせる(2026-10-04 の監査 O-12。ブックマーク・レイアウトの
     /// 編集ウインドウと同じ StoredBookLocator。以前は解決できないと素のパスで新しい窓を開き、窓の中でエラーにした)。
     fileprivate func openBook(_ book: MetadataBookRow) {
-        let model = model
+        let records = model.metadataStore.records
         let name = URL(fileURLWithPath: book.id, isDirectory: false).lastPathComponent
         let locale = preferences.effectiveLocale
         pendingOpen.startInNewWindow { @MainActor in
-            let status = await StoredBookLocator.check([await model.locatorMaterial(forBookID: book.id)], purpose: .userOpen)?.first
+            // 利用者が頼んだ「開く」なので `.userOpen`(繋がっていないボリュームへも繋ぎに行く)。
+            let material = await StoredBookLocator.material(forBookID: book.id, records: records)
+            let status = await StoredBookLocator.check([material], purpose: .userOpen)?.first
             guard !Task.isCancelled else { return }
             if let url = status?.usableURL {
                 BookWindowOpener.open(
@@ -1093,7 +1060,7 @@ extension MetadataBookTableView {
                 )
             } else if let failure = BookOpenFailure(status) {
                 // 理由を書き分ける(2026-12-20。以前は「応答しません」のほかはどれも「見つかりません」だった)。
-                showToast(failure.toast(name: name, locale: locale))
+                toast.show(failure.toast(name: name, locale: locale))
             }
         }
     }
@@ -1114,7 +1081,7 @@ extension MetadataBookTableView {
         Task { @MainActor in
             let located = await model.locateBooks(ids)
             let urls = zip(ids, located).map { id, url in url ?? URL(filePath: id) }
-            adding.add(urls, to: collectionID) { [self] message in showToast(message) }
+            adding.add(urls, to: collectionID) { [toast] in toast.show($0) }
         }
     }
 
@@ -1194,12 +1161,12 @@ struct MetadataEditorSheetView: View {
         case .series(let ids):
             TextField("Series name", text: $text, prompt: Text(verbatim: workspace.suggestedSeriesName(for: ids) ?? ""))
                 .textFieldStyle(.roundedBorder)
-            Text("Leave it empty to use the suggested name.").font(.caption).foregroundStyle(.secondary)
+            Text("Leave it empty to use the suggested name.").secondaryNote()
         case .numbering:
             Stepper(value: $start, in: 0...9999) { Text(verbatim: "Start at %lld".ui(start)) }
             Stepper(value: $width, in: 0...4) { Text(verbatim: "Digits %lld".ui(width)) }
             Text("Numbers the books in the order the list shows them. Books with no series name are left alone.")
-                .font(.caption).foregroundStyle(.secondary)
+                .secondaryNote()
                 .fixedSize(horizontal: false, vertical: true)
         case .field(let field, _):
             if field.holdsSeveralInQooViewer {
@@ -1208,7 +1175,7 @@ struct MetadataEditorSheetView: View {
                     .font(.body)
                     .frame(height: 90)
                     .border(.separator)
-                Text("Write one value per line.").font(.caption).foregroundStyle(.secondary)
+                Text("Write one value per line.").secondaryNote()
             } else {
                 TextField("", text: $text)
                     .textFieldStyle(.roundedBorder)
@@ -1216,16 +1183,16 @@ struct MetadataEditorSheetView: View {
             switch field {
             case .series:
                 Text("Every book you picked is put in this series. Empty removes them from their series.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .secondaryNote()
             case .volume:
                 Text("Every book you picked gets this volume. Books with no series name are left alone. Empty clears the volume.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .secondaryNote()
                     .fixedSize(horizontal: false, vertical: true)
             default:
                 if field == .authors {
-                    Text("Separate several authors with 、").font(.caption).foregroundStyle(.secondary)
+                    Text("Separate several authors with 、").secondaryNote()
                 }
-                Text("Every book you picked gets this value. Empty clears the field.").font(.caption).foregroundStyle(.secondary)
+                Text("Every book you picked gets this value. Empty clears the field.").secondaryNote()
             }
         }
     }

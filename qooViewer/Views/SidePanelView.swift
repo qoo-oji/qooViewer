@@ -1465,8 +1465,7 @@ private struct SidePanelBookmarksSectionView: View {
             SidePanelRowTitle(icon: isCurrent ? "bookmark.fill" : "bookmark", title: bookmark.name, isCurrent: isCurrent)
             // ページ番号は1始まりで表示する(メニューバーの「ブックマーク一覧」と同じ)。
             Text("\(bookmark.pageIndex + 1)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .monospacedDigit()
         }
         .panelOutlinedContent()
